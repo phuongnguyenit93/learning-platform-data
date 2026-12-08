@@ -1,611 +1,610 @@
-# Ưu tiên cải tiến sản phẩm khi chi phí kiểm tra xuất phát từ thiết kế khó quan sát
+# Prioritizing Product Improvements When Testing Costs Stem from Unobservable Design
 
-Một nhóm có thể đầu tư nhiều vào framework, test data và pipeline nhưng vẫn mất nhiều thời gian để xác minh một hành vi đơn giản. Test phải chờ bằng sleep dài vì không biết tác vụ đã hoàn tất chưa; người kiểm thử phải đọc trực tiếp nhiều bảng dữ liệu để suy ra trạng thái; một lỗi chỉ xuất hiện trong môi trường tích hợp vì các phụ thuộc bị kết nối cứng; hoặc khi E2E thất bại, nhóm không biết request đã dừng ở API, queue hay worker. Trong những trường hợp này, chi phí kiểm tra có thể bắt nguồn từ cách sản phẩm được thiết kế, chứ không chỉ từ chất lượng mã kiểm thử.
+A team may invest heavily in frameworks, test data, and pipelines yet still spend excessive time verifying a simple behavior. Tests wait on long sleeps because they cannot tell if a task finished; testers query multiple database tables directly to infer state; a bug appears only in integration environments due to hardwired dependencies; or when E2E fails, the team cannot tell whether the request stopped at the API, queue, or worker. In such cases, testing costs stem from how the product is designed, not merely from test code quality.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, cần nhận diện lúc nào nên ưu tiên cải tiến thiết kế sản phẩm để giảm chi phí kiểm tra. Mục tiêu là làm cho hành vi quan trọng dễ quan sát, trạng thái có thể xác minh, phụ thuộc có thể kiểm soát và lỗi có thể truy vết. Nhóm cần đánh giá lợi ích của cải tiến so với rủi ro thay đổi, mức đầu tư và tác động đến người dùng. Không phải mọi khó khăn khi kiểm thử đều đòi hỏi thay đổi sản phẩm; quyết định phải dựa trên bằng chứng về nguyên nhân và giá trị lâu dài.
+Within **VALIDATION_TESTING_STRATEGY**, teams must recognize when to prioritize product design improvements to reduce testing costs. The goal is making critical behaviors observable, state verifiable, dependencies controllable, and failures traceable. Teams should weigh improvement benefits against change risk, investment effort, and user impact. Not every testing difficulty demands a product change; decisions must rest on evidence of root causes and long-term value.
 
-## 1. Hiểu khả năng kiểm thử và chi phí kiểm tra
+## 1. Understanding Testability and Testing Costs
 
-### Khả năng kiểm thử là thuộc tính của sản phẩm
+### Testability Is a Product Property
 
-Khả năng kiểm thử (testability) là mức độ dễ dàng để xác định sản phẩm có đáp ứng yêu cầu hay không trong các điều kiện xác định. Một sản phẩm có khả năng kiểm thử tốt cho phép nhóm:
+Testability is how easily a team can determine whether a product meets requirements under defined conditions. A product with good testability enables the team to:
 
-- Đưa hệ thống vào trạng thái cần kiểm tra một cách có kiểm soát.
-- Tạo đầu vào và điều kiện cần thiết mà không phải thao tác thủ công phức tạp.
-- Quan sát hành vi và trạng thái thông qua tín hiệu đáng tin cậy.
-- Phân biệt kết quả đúng, sai và chưa xác định.
-- Tái hiện tình huống lỗi và xác định thành phần liên quan.
-- Dọn dẹp hoặc khôi phục trạng thái sau kiểm tra.
+- Put the system into the target state in a controlled manner.
+- Supply required inputs and conditions without complex manual steps.
+- Observe behavior and state through reliable signals.
+- Distinguish valid, invalid, and undetermined outcomes.
+- Reproduce failure scenarios and pinpoint involved components.
+- Clean up or restore state after testing.
 
-Khả năng kiểm thử chịu ảnh hưởng bởi kiến trúc, giao diện, mô hình trạng thái, ranh giới phụ thuộc, dữ liệu, cơ chế bất đồng bộ, khả năng quan sát và tài liệu vận hành. Nó cần được xem xét từ yêu cầu và thiết kế, không chỉ sau khi sản phẩm đã hoàn thành.
+Testability is shaped by architecture, interfaces, state models, dependency boundaries, data, asynchronous mechanisms, observability, and operational documentation. It must be considered from requirements and design onward, not only after the product is built.
 
-### Phân biệt khả năng kiểm thử với khả năng quan sát
+### Distinguishing Testability from Observability
 
-Khả năng quan sát (observability) là mức độ có thể suy ra trạng thái và hành vi bên trong hệ thống từ các đầu ra mà hệ thống cung cấp, chẳng hạn log, metric, trace, sự kiện và trạng thái nghiệp vụ.
+Observability is how well internal system state and behavior can be inferred from outputs the system emits, such as logs, metrics, traces, events, and business state.
 
-Khả năng kiểm thử rộng hơn. Ngoài việc quan sát, nhóm còn cần kiểm soát hoặc tạo ra điều kiện kiểm tra. Ví dụ:
+Testability is broader. Beyond observing, teams must control or create test conditions. For example:
 
-- Một hệ thống có log chi tiết nhưng không có cách tạo trạng thái lỗi có thể quan sát tốt nhưng khó kiểm thử phục hồi.
-- Một API cho phép tạo dữ liệu thử nghiệm nhưng không trả trạng thái xử lý có thể điều khiển được đầu vào nhưng khó xác minh kết quả.
-- Một worker có thể chạy lại với dữ liệu cố định và phát trạng thái có correlation ID hỗ trợ cả điều khiển lẫn quan sát.
+- A system with detailed logs yet no way to trigger error states may be observable yet hard to test for recovery.
+- An API that creates test data yet exposes no processing status offers input control yet makes outcome verification hard.
+- A worker that can replay fixed data and emit correlation-ID-tagged statuses supports both control and observation.
 
-Hai thuộc tính liên quan chặt chẽ. Cải thiện khả năng quan sát thường giảm chi phí chẩn đoán; cải thiện khả năng điều khiển trạng thái thường giảm chi phí chuẩn bị và tái hiện.
+These two properties are tightly linked. Improving observability typically cuts diagnosis costs; improving state controllability typically cuts setup and reproduction costs.
 
-### Chi phí kiểm tra gồm nhiều phần
+### Testing Costs Have Multiple Components
 
-Không chỉ tính thời gian chạy test. Tổng chi phí kiểm tra có thể gồm:
+Do not measure only test execution time. Total testing cost includes:
 
-| Thành phần chi phí | Ví dụ |
+| Cost Component | Examples |
 |---|---|
-| Chuẩn bị | Tạo tài khoản, dữ liệu, quyền và trạng thái ban đầu bằng thao tác thủ công |
-| Thực thi | Test phải chờ lâu, chạy nhiều bước hoặc khởi động nhiều dịch vụ |
-| Xác minh | Đọc nhiều bảng, gọi nhiều API hoặc đối chiếu thủ công để biết kết quả |
-| Chẩn đoán | Điều tra timeout, log rời rạc hoặc lỗi không có định danh xuyên dịch vụ |
-| Khôi phục | Dọn dữ liệu, reset môi trường hoặc xử lý tác dụng phụ còn sót |
-| Bảo trì | Sửa test khi cấu trúc nội bộ thay đổi dù hành vi nghiệp vụ không đổi |
-| Điều phối | Chờ môi trường, người có quyền hoặc dịch vụ phụ thuộc để chạy kiểm tra |
+| Preparation | Manually creating accounts, data, permissions, and initial state |
+| Execution | Tests waiting long durations, running many steps, or spinning up numerous services |
+| Verification | Querying multiple tables, calling several APIs, or manually reconciling outcomes |
+| Diagnosis | Investigating timeouts, fragmented logs, or errors lacking cross-service IDs |
+| Restoration | Cleaning data, resetting environments, or handling leftover side effects |
+| Maintenance | Updating tests when internal structure changes while business behavior stays constant |
+| Coordination | Waiting on environments, privileged personnel, or dependent services to run checks |
 
-Một thay đổi thiết kế có thể giảm nhiều khoản cùng lúc. Ví dụ, bổ sung trạng thái job có định danh và API truy vấn giúp test không cần sleep, giảm truy vấn trực tiếp database và làm lỗi timeout dễ chẩn đoán hơn.
+One design improvement can reduce several cost items simultaneously. For example, adding an identifiable job status and query API eliminates test sleeps, avoids direct database queries, and makes timeouts far easier to diagnose.
 
-### Nhận biết dấu hiệu chi phí bắt nguồn từ thiết kế
+### Recognizing Signs That Costs Stem from Design
 
-Một số dấu hiệu lặp lại cho thấy nhóm nên xem xét cải tiến sản phẩm:
+Recurring signs suggest the team should consider product improvements:
 
-- Không thể biết một thao tác bất đồng bộ đã hoàn tất hay chưa nếu không chờ tùy ý.
-- Không có cách tạo hoặc đọc trạng thái cần kiểm tra qua giao diện được hỗ trợ.
-- Logic phụ thuộc đồng hồ, số ngẫu nhiên hoặc dịch vụ bên ngoài mà không có điểm kiểm soát.
-- Trạng thái nghiệp vụ bị phân tán và không có nguồn có thẩm quyền rõ ràng.
-- Một lỗi chỉ được phát hiện bằng cách suy luận từ nhiều log không liên kết.
-- Test phải truy cập chi tiết nội bộ dễ thay đổi vì sản phẩm thiếu hợp đồng quan sát ổn định.
-- Một thay đổi nhỏ khiến nhiều test phải viết lại do các thành phần kết nối quá chặt.
-- Không thể cô lập một tenant, tài khoản, giao dịch hoặc luồng xử lý trong môi trường kiểm thử.
-- Nhóm thường xuyên phải nhờ vận hành hoặc nhà phát triển thực hiện thao tác thủ công để đưa hệ thống vào trạng thái test.
+- Impossible to tell whether an async operation finished without arbitrary waits.
+- No supported interface exists to create or read target test state.
+- Logic depends directly on the clock, randomness, or external services with no control seam.
+- Business state is scattered with no single authoritative source.
+- Failures can be detected only by piecing together unlinked logs.
+- Tests must tap brittle internal details because the product lacks a stable observation contract.
+- A minor change forces rewriting many tests due to tightly coupled components.
+- Impossible to isolate a single tenant, account, transaction, or flow in test environments.
+- Teams frequently ask operations or developers to perform manual steps to prepare test state.
 
-Một lần test khó chạy chưa đủ để kết luận thiết kế kém. Cần xem xét tần suất, mức ảnh hưởng, nguyên nhân và khả năng giải quyết ở tầng test hoặc môi trường.
+One difficult test run is not enough to conclude design is poor. Evaluate frequency, impact, root cause, and whether fixes belong at the test or environment layer.
 
-## 2. Phân biệt vấn đề thiết kế với vấn đề của bộ kiểm thử
+## 2. Separating Design Issues from Test-Suite Issues
 
-### Kiểm tra nguyên nhân trước khi đề xuất thay đổi sản phẩm
+### Check Root Causes Before Proposing Product Changes
 
-Không phải mọi test chập chờn đều là vấn đề thiết kế sản phẩm. Có thể test đang dùng locator không ổn định, assertion quá chặt, dữ liệu dùng chung hoặc timeout sai. Trước khi đề xuất thay đổi, hãy xác định vấn đề thuộc nhóm nào:
+Not every flaky test indicates a product design flaw. A test might suffer from unstable locators, overly strict assertions, shared data, or bad timeouts. Before proposing product changes, determine which category owns the problem:
 
-| Nguồn vấn đề | Dấu hiệu | Hướng xử lý ban đầu |
+| Problem Source | Symptoms | Initial Action |
 |---|---|---|
-| Test code | Assertion sai, setup lặp, selector phụ thuộc cấu trúc giao diện | Sửa test, helper và oracle |
-| Test data | Dữ liệu trùng, fixture không xác định, trạng thái cũ | Cải thiện factory, seed và cô lập dữ liệu |
-| Môi trường | Tài nguyên thiếu, cấu hình khác nhau, sandbox không ổn định | Chuẩn hóa và quản lý môi trường |
-| Pipeline | Concurrency sai, timeout không hợp lý, artifact thiếu | Sửa cách lập lịch, cấu hình và thu thập bằng chứng |
-| Phụ thuộc bên ngoài | Nhà cung cấp không ổn định hoặc không có sandbox | Contract test, simulator hoặc thỏa thuận môi trường |
-| Thiết kế sản phẩm | Không có trạng thái quan sát, ranh giới khó kiểm soát, dữ liệu không thể truy vết | Đề xuất cải tiến kiến trúc hoặc hợp đồng sản phẩm |
+| Test code | Wrong assertions, duplicated setup, UI-structure-coupled selectors | Fix tests, helpers, and oracles |
+| Test data | Duplicate data, nondeterministic fixtures, stale state | Improve factories, seeding, and data isolation |
+| Environment | Scarce resources, config drift, unstable sandboxes | Standardize and manage environments |
+| Pipeline | Wrong concurrency, bad timeouts, missing artifacts | Fix scheduling, settings, and evidence collection |
+| External dependencies | Unstable provider or missing sandbox | Contract tests, simulators, or environment agreements |
+| Product design | Missing observable status, uncontrollable boundaries, untraceable data | Propose architectural or product contract improvements |
 
-Một test có thể chứa nhiều nguyên nhân. Ví dụ, test phải sleep 60 giây có thể do worker xử lý chậm, nhưng cũng có thể do hệ thống không cung cấp trạng thái để biết khi nào xử lý xong. Cần đo thời gian xử lý thật và kiểm tra cách quan sát trước khi quyết định.
+A single test can combine multiple causes. For instance, a test sleeping 60 seconds might face a slow worker, yet also lack a status endpoint indicating completion. Measure actual processing times and inspect observation options before deciding.
 
-### Dùng bằng chứng để xác nhận nguyên nhân
+### Using Evidence to Confirm Root Causes
 
-Thu thập các bằng chứng sau:
+Collect evidence such as:
 
-- Số lần nhóm phải thực hiện thao tác thủ công cho cùng một loại kiểm tra.
-- Thời gian trung bình từ khi bắt đầu test đến khi xác định được kết quả.
-- Số lần test timeout do không biết trạng thái thực.
-- Tỷ lệ thất bại không thể phân loại vì thiếu log hoặc correlation ID.
-- Số test phải truy cập trực tiếp cấu trúc dữ liệu nội bộ.
-- Mức độ phụ thuộc vào thứ tự hoặc trạng thái còn sót.
-- Số lần phải sửa test do thay đổi triển khai không ảnh hưởng hợp đồng.
-- Tần suất cần hỗ trợ từ nhóm sở hữu dịch vụ hoặc vận hành.
-- Các lỗi sản phẩm từng bị bỏ sót vì không thể quan sát hoặc tạo điều kiện kiểm tra.
+- Number of manual interventions required for the same verification type.
+- Average duration from test start to outcome determination.
+- Count of test timeouts caused by unknown actual status.
+- Rate of failures unclassifiable due to missing logs or correlation IDs.
+- Number of tests reading internal data structures directly.
+- Degree of sensitivity to execution order or leftover state.
+- Frequency of test rewrites triggered by non-contract implementation changes.
+- Frequency of assistance needed from service owners or operations.
+- Product bugs previously missed because conditions could not be observed or created.
 
-Bằng chứng cần gắn với một hành trình hoặc loại kiểm tra cụ thể. Không nên yêu cầu cải tiến lớn chỉ dựa trên cảm nhận rằng hệ thống “khó test”.
+Tie evidence to a specific journey or verification category. Never request major design overhauls merely from a vague feeling that the system is "hard to test".
 
-### Xác định phần khó có thể giải quyết ở tầng test
+### Identifying What Cannot Be Solved Cleanly at the Test Layer
 
-Trước khi sửa sản phẩm, thử các biện pháp ít xâm lấn khi phù hợp:
+Before modifying the product, try less invasive measures where suitable:
 
-- Dùng fixture hoặc API setup đã được hỗ trợ.
-- Thay sleep cố định bằng polling có timeout.
-- Dùng clock hoặc random seed giả lập trong unit test.
-- Dùng contract test cho ranh giới dịch vụ.
-- Cải thiện correlation ID trong test harness nếu hệ thống đã phát tín hiệu tương ứng.
-- Tạo test data namespace riêng.
-- Dùng sandbox hoặc test double cho nhà cung cấp ngoài phạm vi.
+- Use already-supported fixtures or setup APIs.
+- Replace fixed sleeps with bounded-timeout polling.
+- Use fake clocks or fixed random seeds in unit tests.
+- Add contract tests at service boundaries.
+- Improve correlation IDs inside the test harness if the system already emits matching signals.
+- Create isolated test data namespaces.
+- Use sandboxes or test doubles for out-of-scope providers.
 
-Nếu các biện pháp này vẫn cần truy cập nội bộ không ổn định, thao tác thủ công hoặc suy luận không đáng tin cậy, đó là tín hiệu mạnh hơn để xem xét cải tiến thiết kế sản phẩm.
+If these measures still force brittle internal access, manual steps, or unreliable inference, that provides strong justification for product design improvements.
 
-## 3. Những đặc điểm thiết kế thường làm tăng chi phí kiểm tra
+## 3. Design Characteristics That Inflate Testing Costs
 
-### Trạng thái ẩn hoặc không có nguồn có thẩm quyền
+### Hidden State or Missing Authoritative Source
 
-Khi trạng thái nghiệp vụ nằm rải rác trong nhiều bảng hoặc chỉ thể hiện qua giao diện, test khó xác minh kết quả. Ví dụ, một job xuất báo cáo có thể có bản ghi trong database, message trong queue và file trên storage nhưng không có trạng thái thống nhất cho người gọi.
+When business state scatters across multiple tables or surfaces only in UI rendering, tests struggle to verify outcomes. For example, a report-export job might hold database rows, queue messages, and storage files without exposing unified status to callers.
 
-Cải tiến có thể gồm:
+Possible improvements:
 
-- Định nghĩa mô hình trạng thái nghiệp vụ rõ ràng.
-- Xác định nguồn dữ liệu có thẩm quyền cho từng trạng thái.
-- Cung cấp cách truy vấn trạng thái qua API hoặc giao diện quản trị được kiểm soát.
-- Ghi nhận thời điểm chuyển trạng thái và mã tương quan.
-- Quy định trạng thái trung gian, trạng thái cuối và điều kiện lỗi.
+- Define an explicit business state model.
+- Establish an authoritative data source for each state.
+- Expose status queries via controlled APIs or admin interfaces.
+- Record state-transition timestamps and correlation IDs.
+- Specify intermediate states, terminal states, and error conditions.
 
-Không nhất thiết công khai mọi trường nội bộ. Chỉ cần cung cấp hợp đồng ổn định đủ để người dùng, vận hành và kiểm thử xác minh kết quả.
+There is no need to expose every internal column. Providing a stable contract sufficient for users, operations, and testing to verify outcomes is enough.
 
-### Phụ thuộc kết nối cứng
+### Hardwired Dependencies
 
-Một thành phần gọi trực tiếp đồng hồ hệ thống, dịch vụ thanh toán, gửi email hoặc broker khiến test khó thay thế phụ thuộc và khó tạo lỗi có kiểm soát.
+A component calling the system clock, payment service, mailer, or broker directly blocks substituting dependencies and simulating controlled failures.
 
-Cải tiến có thể gồm:
+Possible improvements:
 
-- Đưa phụ thuộc qua interface hoặc adapter có ranh giới rõ.
-- Tiêm dependency trong cấu hình phù hợp.
-- Cung cấp clock abstraction cho logic thời gian.
-- Tách logic nghiệp vụ khỏi client của nhà cung cấp.
-- Cho phép cấu hình endpoint sandbox và test double qua cơ chế an toàn.
-- Định nghĩa hợp đồng lỗi, timeout và retry.
+- Route dependencies through clear interfaces or adapters.
+- Inject dependencies through appropriate configuration.
+- Provide a clock abstraction for time logic.
+- Separate business logic from provider SDK/clients.
+- Support configurable sandbox endpoints and test doubles safely.
+- Define error, timeout, and retry contracts.
 
-Mục tiêu là kiểm tra logic nghiệp vụ mà không cần gọi dịch vụ thật trong mọi bài test. Khi cần xác minh chính tích hợp thật, vẫn phải có contract hoặc integration test tương ứng.
+The goal is verifying business logic without hitting real services in every test. When verifying real integration itself, matching contract or integration tests remain essential.
 
-### Tác dụng phụ không thể cô lập
+### Unisolatable Side Effects
 
-Nếu một hành động luôn gửi email thật, phát sự kiện đến hệ thống dùng chung hoặc tạo giao dịch không thể đảo ngược, test sẽ tốn chi phí và có thể gây ảnh hưởng ngoài ý muốn.
+If an action always sends real emails, publishes to shared systems, or executes irreversible transactions, testing becomes expensive and risks unintended fallout.
 
-Cải tiến có thể gồm:
+Possible improvements:
 
-- Hỗ trợ sandbox hoặc sink nhận email và webhook.
-- Tách việc ghi nhận ý định nghiệp vụ khỏi việc gửi tác dụng phụ.
-- Dùng idempotency key và event ID ổn định.
-- Cung cấp cơ chế truy vết tác dụng phụ theo giao dịch.
-- Cho phép cấu hình adapter trong môi trường kiểm thử.
-- Có quy trình bù trừ hoặc hủy trong phạm vi nghiệp vụ cho phép.
+- Support sandboxes or sinks capturing emails and webhooks.
+- Separate recording business intent from dispatching external side effects.
+- Use idempotency keys and stable event IDs.
+- Provide transaction-scoped tracing of side effects.
+- Allow adapter configuration in test environments.
+- Support compensation or cancellation workflows within allowed business rules.
 
-Không thêm cờ tắt tác dụng phụ tùy tiện vào production path. Cấu hình test cần được giới hạn, xác thực và không thể vô tình vô hiệu hóa kiểm soát nghiệp vụ hoặc bảo mật.
+Never drop arbitrary "skip side effects" flags into production paths. Test configurations must be bounded, authenticated, and unable to disable business or security controls accidentally.
 
-### Không kiểm soát được thời gian và tính ngẫu nhiên
+### Uncontrollable Time and Randomness
 
-Logic gọi trực tiếp thời gian hệ thống hoặc random generator ở nhiều nơi làm test phụ thuộc thời điểm chạy. Điều này thường gây lỗi quanh hạn sử dụng, lịch định kỳ, phân bổ hoặc mã sinh tự động.
+Logic calling wall-clock time or random generators across scattered sites makes test outcomes vary by execution time. This commonly causes bugs around expirations, recurring schedules, allocations, or auto-generated codes.
 
-Cải tiến có thể gồm:
+Possible improvements:
 
-- Truyền Clock hoặc nguồn thời gian vào thành phần cần dùng.
-- Tách random generator khỏi logic nghiệp vụ.
-- Cho phép seed trong môi trường test.
-- Định nghĩa timezone và cách xử lý ngày giờ.
-- Lưu nguồn thời gian hoặc seed trong audit/diagnostic context khi phù hợp.
+- Inject `Clock` or a time source into components that need it.
+- Separate random generators from business logic.
+- Permit seeding in test environments.
+- Define time zones and date/time handling rules.
+- Record time source or seed in audit/diagnostic context when helpful.
 
-Không nên tạo một cơ chế thay đổi thời gian tùy ý có thể được kích hoạt trong môi trường thật. Quyền điều khiển clock và seed phải được giới hạn theo cấu hình hoặc dependency injection.
+Never expose arbitrary time-altering switches triggerable in production. Control over clocks and seeds must stay confined to configuration or dependency injection.
 
-### Thiếu ranh giới và trạng thái cho xử lý bất đồng bộ
+### Missing Boundaries and Status for Asynchronous Processing
 
-Một API trả về đã tiếp nhận nhưng không cung cấp mã job, trạng thái hoặc cách truy vấn kết quả khiến test phải chờ tùy ý hoặc đọc database nội bộ.
+An API returning "accepted" without returning a job ID, status, or query endpoint forces tests into arbitrary waits or raw database reads.
 
-Cải tiến có thể gồm:
+Possible improvements:
 
-- Trả về định danh tác vụ hoặc correlation ID.
-- Cung cấp trạng thái đã tiếp nhận, đang xử lý, hoàn tất hoặc thất bại.
-- Định nghĩa cách truy vấn trạng thái và thời gian lưu trạng thái.
-- Ghi nhận lỗi cuối và thông tin có thể điều tra.
-- Hỗ trợ idempotency để request lặp không tạo job trùng.
-- Phân biệt trạng thái tiếp nhận với trạng thái hoàn tất nghiệp vụ.
+- Return a task identifier or correlation ID.
+- Expose `accepted`, `processing`, `completed`, or `failed` statuses.
+- Define status query methods and status retention duration.
+- Record terminal errors and investigable details.
+- Support idempotency so retried requests do not spawn duplicate jobs.
+- Distinguish request acceptance from business completion.
 
-Trạng thái cần phản ánh nguồn có thẩm quyền và cập nhật theo semantics đã định. Không trả về hoàn tất trước khi công việc thực sự đáp ứng tiêu chí hoàn tất.
+Statuses must reflect the authoritative source and update per defined semantics. Never report completion before work truly satisfies completion criteria.
 
-### Không có khả năng truy vết xuyên thành phần
+### Lack of Cross-Component Traceability
 
-Một request qua API, queue, worker và nhà cung cấp có thể tạo nhiều log nhưng không có định danh liên kết. Khi test fail, nhóm không biết log nào thuộc giao dịch đó.
+A request crossing APIs, queues, workers, and providers can emit scattered logs lacking linking IDs. When tests fail, the team cannot tell which logs belong to that transaction.
 
-Cải tiến có thể gồm:
+Possible improvements:
 
-- Truyền correlation ID hoặc trace context xuyên ranh giới.
-- Gắn ID nghiệp vụ vào event và log.
-- Ghi các mốc quan trọng như nhận request, commit, publish, consume và hoàn tất.
-- Định nghĩa trường log có cấu trúc.
-- Cung cấp liên kết từ báo cáo test đến trace hoặc log theo quyền truy cập.
-- Che giấu dữ liệu nhạy cảm trong log và artifact.
+- Propagate correlation IDs or trace context across boundaries.
+- Attach business IDs to events and logs.
+- Log key milestones: request intake, commit, publish, consume, and completion.
+- Define structured log fields.
+- Link test reports to traces or logs under access controls.
+- Mask sensitive data across logs and artifacts.
 
-Không cần log toàn bộ payload. Cần đủ định danh và sự kiện để tái dựng luồng mà không làm lộ bí mật.
+There is no need to log full payloads. Emit sufficient identifiers and events to reconstruct flows without leaking secrets.
 
-## 4. Xác định loại cải tiến sản phẩm có giá trị cao
+## 4. Identifying High-Value Product Improvements
 
-### Cải thiện khả năng quan sát
+### Improving Observability
 
-Ưu tiên khi nhóm không thể xác định trạng thái, nguyên nhân hoặc tiến trình xử lý.
+Prioritize when teams cannot determine state, root cause, or processing progress.
 
-Các cải tiến thường gặp:
+Common improvements:
 
-- Trạng thái nghiệp vụ có ý nghĩa và API truy vấn.
-- Log có cấu trúc với correlation ID.
-- Metric phản ánh tỷ lệ hoàn tất, độ trễ và lỗi.
-- Trace xuyên dịch vụ.
-- Audit event cho thay đổi quan trọng.
-- Thông tin lỗi ổn định, có mã và phân loại.
+- Meaningful business statuses and query APIs.
+- Structured logs carrying correlation IDs.
+- Metrics reflecting completion rates, latency, and errors.
+- Cross-service traces.
+- Audit events for critical transitions.
+- Stable, coded, categorized error details.
 
-Lợi ích không chỉ dành cho kiểm thử. Vận hành, hỗ trợ khách hàng và điều tra sự cố cũng có thể sử dụng các tín hiệu đó.
+Benefits extend beyond testing. Operations, customer support, and incident response leverage the exact same signals.
 
-### Cải thiện khả năng điều khiển
+### Improving Controllability
 
-Ưu tiên khi khó tạo điều kiện đầu vào hoặc trạng thái cần kiểm tra.
+Prioritize when input conditions or target test states are hard to set up.
 
-Ví dụ:
+Examples:
 
-- Clock abstraction.
-- Seedable random source.
-- Fixture builder hoặc API tạo dữ liệu có kiểm soát.
-- Adapter cho phụ thuộc bên ngoài.
-- Cơ chế tạo trạng thái lỗi trong môi trường test.
-- Cấu hình concurrency hoặc retry có thể điều chỉnh trong môi trường cô lập.
+- Clock abstractions.
+- Seedable randomness sources.
+- Fixture builders or controlled data-creation APIs.
+- Adapters for external dependencies.
+- Mechanisms for producing error states in test environments.
+- Configurable concurrency or retry settings in isolated environments.
 
-Các điểm điều khiển cần có ranh giới rõ và quyền hạn phù hợp. Không biến test hook thành đường truy cập đặc quyền trong production.
+Control points require clear boundaries and strict permissions. Never turn test hooks into privileged production backdoors.
 
-### Cải thiện ranh giới và hợp đồng
+### Improving Boundaries and Contracts
 
-Ưu tiên khi test phải phụ thuộc vào cấu trúc nội bộ dễ thay đổi hoặc các thành phần hiểu khác nhau về cùng một trạng thái.
+Prioritize when tests couple to brittle internal structures or components disagree on state semantics.
 
-Ví dụ:
+Examples:
 
-- Tách domain logic khỏi I/O.
-- Định nghĩa API và event schema rõ ràng.
-- Chuẩn hóa mã lỗi và semantics timeout.
-- Tách command tạo tác dụng phụ khỏi phần xử lý nghiệp vụ.
-- Thiết kế transaction/outbox hoặc cơ chế idempotency khi cần.
-- Định nghĩa nguồn dữ liệu có thẩm quyền và quy tắc nhất quán.
+- Separating domain logic from I/O.
+- Defining clear API and event schemas.
+- Standardizing error codes and timeout semantics.
+- Separating side-effect commands from business processing.
+- Applying transactional outbox or idempotency patterns where needed.
+- Defining authoritative data sources and consistency rules.
 
-Ranh giới tốt giúp test ở đúng cấp: unit test cho logic, contract test cho giao tiếp, integration test cho hành vi thành phần và E2E cho hành trình.
+Clean boundaries allow testing at the right level: unit tests for logic, contract tests for communication, integration tests for components, and E2E for journeys.
 
-### Cải thiện khả năng khôi phục và reset
+### Improving Recoverability and Reset
 
-Ưu tiên khi test để lại trạng thái khiến môi trường khó dùng lại hoặc phải reset toàn bộ.
+Prioritize when tests leave lingering state that blocks reuse or requires wiping entire environments.
 
-Ví dụ:
+Examples:
 
-- Dữ liệu có namespace và vòng đời rõ.
-- Cleanup theo run ID.
-- API quản trị được bảo vệ để reset fixture test.
-- Transaction rollback hoặc database/schema riêng.
-- Cơ chế purge message và job trong môi trường test.
-- Seed dữ liệu có thể lặp lại.
+- Namespaced data with clear lifecycles.
+- Run-ID-scoped cleanup.
+- Protected admin APIs to reset test fixtures.
+- Transaction rollbacks or isolated databases/schemas.
+- Message and job purge mechanisms in test environments.
+- Repeatable data seeding.
 
-Reset phải có phạm vi và quyền an toàn. Không cung cấp thao tác xóa rộng có thể nhắm nhầm dữ liệu dùng chung.
+Resets require safe scopes and permissions. Never provide broad wipe operations capable of hitting shared data by mistake.
 
-## 5. Đánh giá lợi ích và chi phí của cải tiến
+## 5. Evaluating Benefits and Costs of Improvements
 
-### Ước lượng chi phí hiện tại
+### Estimating Current Costs
 
-Để xác định giá trị, ước lượng chi phí lặp lại trong một khoảng thời gian:
+To establish value, estimate recurring costs over a time period:
 
-- Số lần chạy test liên quan mỗi tuần hoặc mỗi tháng.
-- Thời gian chuẩn bị và thực thi.
-- Thời gian chẩn đoán khi fail.
-- Thời gian hỗ trợ thủ công từ nhóm khác.
-- Chi phí bảo trì test do thay đổi nội bộ.
-- Chi phí do lỗi bị phát hiện muộn hoặc bị bỏ sót.
-- Thời gian chờ môi trường và tác dụng phụ.
+- Monthly or weekly execution counts for affected tests.
+- Setup and execution durations.
+- Diagnosis time per failure.
+- Manual assistance hours from other teams.
+- Test maintenance costs caused by internal changes.
+- Costs from late-detected or escaped defects.
+- Environment wait times and side-effect cleanup overhead.
 
-Không cần tạo mô hình tài chính chính xác cho mọi đề xuất. Ước lượng nhất quán đủ để so sánh các lựa chọn và nêu giả định.
+You do not need an exact financial model for every proposal. Consistent estimates suffice to compare options and state assumptions.
 
-### Ước lượng lợi ích dự kiến
+### Estimating Expected Benefits
 
-Một cải tiến có thể tạo giá trị thông qua:
+An improvement creates value by:
 
-- Giảm thời gian chạy và chờ.
-- Giảm thao tác setup/cleanup.
-- Giảm số lần test flaky.
-- Giảm thời gian xác định nguyên nhân.
-- Giảm phụ thuộc vào người có chuyên môn hoặc quyền đặc biệt.
-- Tăng khả năng chạy song song.
-- Tăng độ tin cậy của bằng chứng.
-- Giảm lỗi lọt đến production hoặc giảm thời gian xử lý sự cố.
-- Tái sử dụng được cho nhiều test, dịch vụ hoặc nhóm.
+- Cutting execution and wait durations.
+- Reducing setup/cleanup steps.
+- Lowering flaky test rates.
+- Shortening root-cause identification time.
+- Reducing reliance on specialists or privileged access.
+- Enabling safe parallel execution.
+- Raising evidence reliability.
+- Reducing production escapes or incident resolution times.
+- Being reusable across multiple tests, services, or teams.
 
-Ưu tiên cải tiến có tác động rộng và giải quyết nguyên nhân gốc. Một trạng thái job dùng chung có thể giúp nhiều E2E, giám sát vận hành và hỗ trợ khách hàng.
+Prioritize improvements with broad leverage that address root causes. A shared job-status model can benefit multiple E2E suites, operational monitoring, and customer support.
 
-### Ước lượng chi phí và rủi ro thay đổi
+### Estimating Change Costs and Risks
 
-Cần tính đến:
+Account for:
 
-- Thay đổi API hoặc schema và ảnh hưởng đến consumer.
-- Công sức triển khai, review và tài liệu.
-- Khả năng phát sinh lỗi trong quá trình thay đổi.
-- Yêu cầu bảo mật và quyền truy cập.
-- Tác động hiệu năng hoặc dung lượng log.
-- Tính tương thích ngược và kế hoạch chuyển đổi.
-- Chi phí duy trì cơ chế mới.
+- API or schema changes and consumer impact.
+- Implementation, review, and documentation effort.
+- Regression risk introduced during modification.
+- Security and access-control requirements.
+- Performance impact or log storage overhead.
+- Backward compatibility and migration plans.
+- Ongoing maintenance cost of the new mechanism.
 
-Một cải tiến giúp test dễ hơn nhưng làm API phức tạp, tăng bề mặt tấn công hoặc tạo gánh nặng vận hành có thể không đáng ưu tiên.
+An improvement that simplifies testing yet complicates APIs, expands attack surface, or burdens operations may not justify priority.
 
-### Dùng mô hình so sánh đơn giản
+### Using a Simple Comparison Model
 
-Có thể đánh giá mỗi đề xuất theo thang định tính:
+Evaluate proposals qualitatively against these criteria:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| Tác động đến rủi ro | Có giúp phát hiện hoặc ngăn lỗi quan trọng không? |
-| Phạm vi tái sử dụng | Bao nhiêu test, hành trình hoặc nhóm hưởng lợi? |
-| Tiết kiệm lặp lại | Giảm bao nhiêu thời gian hoặc thao tác qua mỗi lần chạy? |
-| Chất lượng bằng chứng | Có làm kết quả đáng tin và dễ xác minh hơn không? |
-| Chi phí thực hiện | Cần bao nhiêu công sức và thay đổi phụ thuộc? |
-| Rủi ro thay đổi | Có ảnh hưởng tương thích, bảo mật hoặc vận hành không? |
-| Độ chắc chắn | Nguyên nhân và lợi ích dự kiến có bằng chứng đến đâu? |
+| Risk impact | Does it help catch or prevent critical defects? |
+| Reuse scope | How many tests, journeys, or teams benefit? |
+| Recurring savings | How much time or manual effort is saved per run? |
+| Evidence quality | Does it make results more trustworthy and verifiable? |
+| Implementation cost | How much effort and dependency coordination are required? |
+| Change risk | Are compatibility, security, or operations impacted? |
+| Confidence level | How strong is the evidence supporting root cause and benefit? |
 
-Có thể xếp hạng cao cho đề xuất có tác động lớn, tái sử dụng rộng, chi phí vừa phải và bằng chứng nguyên nhân rõ. Không nên cộng điểm máy móc khi các tiêu chí có mức độ quan trọng khác nhau; dùng ma trận để hỗ trợ thảo luận và ghi lại lý do quyết định.
+Rank proposals high when they deliver wide impact, broad reuse, moderate cost, and evidence-backed root causes. Avoid mechanically summing scores across unequally weighted criteria; use the matrix to guide discussion and document rationale.
 
-## 6. Quy trình ưu tiên cải tiến theo từng bước
+## 6. Step-by-Step Process for Prioritizing Improvements
 
-### Bước 1: Chọn hành trình hoặc nhóm test có chi phí cao
+### Step 1: Select a High-Cost Journey or Test Group
 
-Dùng dữ liệu pipeline, báo cáo lỗi và phản hồi của người thực hiện để chọn một khu vực cụ thể. Ví dụ: E2E thanh toán mất nhiều thời gian vì phải chờ callback và kiểm tra nhiều bảng.
+Use pipeline telemetry, bug reports, and practitioner feedback to target a concrete area. Example: payment E2E tests take excessively long waiting on callbacks and querying multiple tables.
 
-Tránh bắt đầu bằng mục tiêu chung như “làm hệ thống dễ test hơn”. Hãy chọn hành trình, loại kiểm tra và khoản chi phí có thể đo.
+Avoid starting with vague goals like "make the system easier to test". Pick a measurable journey, check type, and cost component.
 
-### Bước 2: Lập bản đồ điểm quan sát và điểm điều khiển
+### Step 2: Map Observation and Control Points
 
-Vẽ luồng từ đầu vào đến kết quả:
+Trace the flow from input to outcome:
 
-- Đầu vào được tạo ở đâu?
-- Ai xác thực và cấp quyền?
-- Trạng thái được ghi ở đâu?
-- Thành phần nào xử lý bất đồng bộ?
-- Tác dụng phụ xảy ra tại đâu?
-- Test có thể quan sát trạng thái nào?
-- Có thể tạo lỗi hoặc trạng thái biên bằng cách nào?
-- Cần truy vấn nguồn dữ liệu nào để xác minh?
+- Where are inputs created?
+- Who handles authentication and authorization?
+- Where is state persisted?
+- Which components process asynchronously?
+- Where do side effects occur?
+- Which states can tests observe?
+- How can faults or boundary states be triggered?
+- Which data sources must be queried for verification?
 
-Đánh dấu nơi phải dùng thao tác thủ công, truy cập nội bộ hoặc chờ không có tín hiệu.
+Mark places requiring manual steps, internal access, or signal-free waits.
 
-### Bước 3: Xác định nguyên nhân gốc
+### Step 3: Identify Root Causes
 
-Phân biệt thiếu công cụ với thiếu khả năng của sản phẩm. Ví dụ:
+Separate tooling gaps from product capability gaps. For instance:
 
-- Không có trace do pipeline chưa thu thập hay do ứng dụng không truyền trace context?
-- Không biết job hoàn tất vì test chưa gọi API trạng thái hay vì sản phẩm không có trạng thái?
-- Không thể tạo dữ liệu vì thiếu factory hay vì quy tắc nghiệp vụ không có giao diện tạo hợp lệ?
-- Test phải mock nhiều lớp vì kiến trúc không có ranh giới hay vì test đang chọn sai cấp?
+- Are traces missing because pipelines fail to collect them, or because applications drop trace context?
+- Is job completion unknown because tests skip calling a status API, or because the product lacks job status?
+- Is data creation blocked due to missing test factories, or because business rules offer no valid creation interface?
+- Do tests mock too many layers because architecture lacks boundaries, or because tests target the wrong level?
 
-Ghi giả thuyết, bằng chứng hỗ trợ và điều gì cần kiểm tra để xác nhận.
+Record hypotheses, supporting evidence, and verification steps.
 
-### Bước 4: Đề xuất thay đổi nhỏ nhất giải quyết nguyên nhân
+### Step 4: Propose the Smallest Change Addressing the Cause
 
-Mỗi đề xuất nên mô tả:
+Each proposal should state:
 
-- Vấn đề quan sát được.
-- Thay đổi thiết kế dự kiến.
-- Hành vi hoặc hợp đồng sau thay đổi.
-- Nhóm và thành phần được hưởng lợi.
-- Rủi ro tương thích, bảo mật và vận hành.
-- Cách kiểm tra thay đổi đã tạo giá trị.
+- Observed problem.
+- Proposed design change.
+- Post-change behavior or contract.
+- Benefiting teams and components.
+- Compatibility, security, and operational risks.
+- How value will be verified post-change.
 
-Ưu tiên thay đổi có ranh giới rõ và có thể triển khai từng bước. Không thiết kế lại toàn hệ thống chỉ để giải quyết một test riêng lẻ nếu có cách nhỏ hơn.
+Favor changes with clear boundaries that ship incrementally. Never redesign an entire system solely for one isolated test if a smaller fix exists.
 
-### Bước 5: Xếp ưu tiên và thống nhất chủ sở hữu
+### Step 5: Prioritize and Assign Owners
 
-Đối chiếu lợi ích, rủi ro, chi phí và mức bất định. Giao chủ sở hữu sản phẩm hoặc kỹ thuật phù hợp. Nếu thay đổi ảnh hưởng nhiều dịch vụ, cần xác định người điều phối và consumer cần tham gia review.
+Weigh benefits, risks, costs, and uncertainty. Assign appropriate product or engineering owners. If changes cross services, identify a coordinator and involve consumers in review.
 
-### Bước 6: Xác minh trước và sau cải tiến
+### Step 6: Verify Before and After Improvement
 
-Ghi baseline trước khi sửa:
+Record baselines before modifying:
 
-- Thời gian setup, chạy, xác minh và chẩn đoán.
-- Tỷ lệ timeout hoặc flaky.
-- Số thao tác thủ công.
-- Số nguồn dữ liệu cần đối chiếu.
-- Khả năng tái hiện lỗi.
+- Setup, execution, verification, and diagnosis times.
+- Timeout or flakiness rates.
+- Number of manual steps.
+- Number of data sources requiring reconciliation.
+- Bug reproducibility.
 
-Sau thay đổi, chạy cùng bộ kiểm tra trong điều kiện tương đương. Đo lại và xác minh rằng sản phẩm vẫn đáp ứng yêu cầu chức năng, bảo mật và vận hành.
+After the change, run the same test suite under equivalent conditions. Re-measure and verify the product still satisfies functional, security, and operational requirements.
 
-### Bước 7: Cập nhật chuẩn và tái sử dụng
+### Step 7: Standardize and Reuse
 
-Nếu cải tiến giải quyết vấn đề chung, cập nhật helper, test template, hướng dẫn kiến trúc hoặc tiêu chí review. Theo dõi việc sử dụng và các ngoại lệ để tránh tạo ra một cơ chế mới chỉ một nhóm biết cách dùng.
+If the improvement solves a recurring problem, update helpers, test templates, architecture guidelines, or review criteria. Track adoption and exceptions so new mechanisms do not remain known to only one team.
 
-## 7. Ví dụ: giảm chi phí kiểm tra luồng xử lý đơn hàng bất đồng bộ
+## 7. Example: Cutting Verification Costs for Asynchronous Order Processing
 
-Giả sử người dùng tạo đơn hàng. API lưu đơn vào database, phát sự kiện vào queue, worker kiểm tra tồn kho và gửi yêu cầu đến dịch vụ thanh toán sandbox. Giao diện hiển thị trạng thái đơn.
+Suppose a user places an order. The API saves the order to the database, emits a queue event, a worker checks inventory, and submits a payment request to a sandbox. The UI displays order status.
 
-### Hiện trạng và chi phí
+### Current State and Costs
 
-Nhóm E2E hiện phải:
+The E2E team currently must:
 
-1. Tạo tài khoản và sản phẩm bằng script riêng.
-2. Gửi request tạo đơn.
-3. Chờ 45 giây vì không biết worker đã xử lý xong chưa.
-4. Truy vấn nhiều bảng để suy ra đơn đã thanh toán hay chưa.
-5. Tìm log của API và worker theo timestamp.
-6. Dọn đơn, message và giao dịch sandbox thủ công khi test fail.
+1. Create accounts and products via a separate script.
+2. Submit the order creation request.
+3. Sleep 45 seconds because worker completion is unknown.
+4. Query multiple tables to deduce whether payment succeeded.
+5. Search API and worker logs by timestamp.
+6. Manually clean orders, messages, and sandbox transactions on failure.
 
-Các vấn đề lặp lại gồm timeout không giải thích được, test phụ thuộc dữ liệu dùng chung và khó phân biệt callback chậm với worker không chạy.
+Recurring issues include unexplained timeouts, shared-data interference, and inability to separate slow callbacks from dead workers.
 
-### Phân tích nguyên nhân
+### Root-Cause Analysis
 
-- API chỉ trả mã tiếp nhận, không trả định danh tác vụ ổn định.
-- Không có API trạng thái đơn đủ thông tin để xác minh.
-- Correlation ID không được truyền qua message.
-- Logic gọi nhà cung cấp thanh toán được tạo trực tiếp trong handler.
-- Dữ liệu test không có namespace theo run.
+- The API returns only an acceptance code without a stable task ID.
+- No order status API exposes sufficient verification details.
+- Correlation IDs are not propagated through queue messages.
+- Payment provider client logic sits directly inside the handler.
+- Test data lacks run-scoped namespaces.
 
-Các vấn đề này bắt nguồn một phần từ thiết kế ranh giới và trạng thái của sản phẩm.
+These problems stem partly from product boundary and state design.
 
-### Các đề xuất cải tiến
+### Improvement Proposals
 
-| Đề xuất | Lợi ích | Chi phí hoặc rủi ro cần xem xét |
+| Proposal | Benefit | Costs or Risks to Weigh |
 |---|---|---|
-| Trả order ID và trạng thái tiếp nhận rõ ràng | Test biết tài nguyên cần theo dõi | Cần giữ hợp đồng API tương thích |
-| Cung cấp API đọc trạng thái đơn theo quyền | Không phải suy luận từ nhiều bảng | Phải xác định nguồn có thẩm quyền và tránh lộ dữ liệu |
-| Truyền correlation ID qua outbox, queue và worker | Nối log/trace xuyên luồng | Cần chuẩn hóa propagation và chính sách lưu |
-| Tách payment adapter và cấu hình sandbox | Điều khiển phản hồi phụ thuộc | Cần bảo vệ cấu hình và bí mật |
-| Hỗ trợ idempotency key | Chạy lại request an toàn | Phải định nghĩa phạm vi và thời hạn khóa |
-| Namespace dữ liệu theo run ID | Chạy song song và cleanup chính xác | Cần giới hạn quyền tạo và xóa tài nguyên |
+| Return explicit order ID and accepted status | Tests know which resource to track | Must keep API contract compatible |
+| Expose authorized order status API | Eliminates multi-table inference | Must define authoritative source and prevent data leaks |
+| Propagate correlation ID across outbox, queue, and worker | Connects logs/traces end-to-end | Requires standardizing propagation and retention rules |
+| Extract payment adapter and sandbox config | Controls dependency responses | Must protect configs and secrets |
+| Support idempotency keys | Enables safe request retries | Must define key scope and expiration window |
+| Namespace data by run ID | Enables parallel runs and exact cleanup | Must restrict resource creation and deletion permissions |
 
-### Đo kết quả sau cải tiến
+### Measuring Post-Improvement Outcomes
 
-Nhóm chạy lại cùng hành trình và so sánh:
+The team reruns the same journey and compares:
 
-- Thời gian chờ cố định được thay bằng chờ trạng thái có timeout.
-- Số bước truy vấn database nội bộ giảm.
-- Tỷ lệ test timeout và flaky giảm.
-- Thời gian từ fail đến xác định thành phần lỗi giảm.
-- Hai run song song không ghi đè dữ liệu.
-- Tác dụng phụ thanh toán vẫn được xác minh qua sandbox.
-- API và log không làm lộ dữ liệu hoặc quyền vượt phạm vi.
+- Fixed sleeps replaced by timeout-bounded status waits.
+- Internal database queries reduced.
+- Timeout and flaky rates reduced.
+- Time from failure to pinpointing the failing component reduced.
+- Two parallel runs no longer overwrite data.
+- Payment side effects remain verified via sandbox.
+- APIs and logs leak no out-of-scope data or privileges.
 
-Không giả định mọi cải tiến đều phải triển khai cùng lúc. Có thể bắt đầu với trạng thái và correlation ID vì chúng giúp cả kiểm thử lẫn vận hành, sau đó xử lý adapter và namespace dữ liệu theo mức ưu tiên.
+Do not assume every improvement must land simultaneously. Start with status and correlation IDs—since both aid testing and operations—then tackle adapters and data namespaces by priority.
 
-## 8. Đảm bảo cải tiến không làm suy giảm sản phẩm
+## 8. Ensuring Improvements Do Not Degrade the Product
 
-### Bảo vệ hợp đồng và trải nghiệm người dùng
+### Protecting Contracts and User Experience
 
-Một API trạng thái mới cần được thiết kế theo quyền và nhu cầu thực tế. Không trả toàn bộ trạng thái nội bộ hoặc thông tin nhạy cảm chỉ để test dễ đọc. Hãy cung cấp trạng thái nghiệp vụ ổn định, tài liệu rõ và xử lý lỗi nhất quán.
+A new status API must reflect real permissions and user needs. Never dump all internal fields or sensitive data merely to simplify test assertions. Provide stable business statuses, clear documentation, and consistent error handling.
 
-Nếu thay đổi hợp đồng hiện có, cần đánh giá consumer, phiên bản, tương thích ngược và lộ trình chuyển đổi. Không để testability trở thành lý do phá vỡ tích hợp đang hoạt động.
+When modifying existing contracts, assess consumers, versioning, backward compatibility, and migration paths. Never let testability break working integrations.
 
-### Giới hạn test hook và cấu hình đặc biệt
+### Bounding Test Hooks and Special Configurations
 
-Test hook có thể giúp tạo trạng thái lỗi, giả lập thời gian hoặc kiểm tra tác dụng phụ. Cần bảo đảm:
+Test hooks help trigger error states, simulate time, or verify side effects. Ensure they:
 
-- Chỉ khả dụng trong môi trường hoặc vai trò được phép.
-- Không tạo đường bỏ qua xác thực hoặc phân quyền.
-- Không thể vô tình kích hoạt trên production.
-- Có log/audit cho thao tác quản trị nhạy cảm.
-- Có giới hạn dữ liệu và phạm vi tài nguyên.
-- Được review bảo mật và có người sở hữu.
+- Work only in authorized environments or roles.
+- Never create authentication or authorization bypasses.
+- Cannot activate accidentally in production.
+- Emit logs/audits for sensitive admin actions.
+- Enforce data caps and resource scopes.
+- Pass security review with explicit owners.
 
-Khi có thể, ưu tiên thiết kế dependency injection và adapter ở ranh giới thay vì thêm endpoint đặc quyền chỉ để phục vụ test.
+Whenever possible, favor dependency injection and boundary adapters over adding privileged test-only endpoints.
 
-### Đánh giá hiệu năng và vận hành
+### Evaluating Performance and Operational Impact
 
-Log, trace và trạng thái bổ sung có thể tăng dung lượng hoặc độ trễ. Hãy chọn mức chi tiết phù hợp:
+Extra logs, traces, and statuses can increase storage or latency. Pick appropriate granularity:
 
-- Dùng sampling cho trace khi tải lớn.
-- Giữ metric có cardinality được kiểm soát.
-- Tránh đưa ID duy nhất vào label metric không giới hạn.
-- Đặt retention cho log và sự kiện.
-- Không ghi payload nhạy cảm.
-- Đo overhead trước và sau thay đổi.
+- Sample traces under heavy load.
+- Keep metric cardinality bounded.
+- Avoid placing unique IDs in unbounded metric labels.
+- Set retention policies on logs and events.
+- Never log sensitive payloads.
+- Measure overhead before and after changes.
 
-Một cải tiến có giá trị khi lợi ích về kiểm thử và vận hành lớn hơn chi phí duy trì, đồng thời đáp ứng yêu cầu bảo mật và hiệu năng.
+An improvement creates value when testing and operational gains outweigh maintenance costs while meeting security and performance targets.
 
-## 9. Đo lường hiệu quả của cải tiến khả năng kiểm thử
+## 9. Measuring Effectiveness of Testability Improvements
 
-### Đo chi phí trước và sau
+### Measuring Before and After Costs
 
-Nên theo dõi một số chỉ số có thể so sánh:
+Track comparable indicators:
 
-| Chỉ số | Cách đo | Ý nghĩa |
+| Metric | How Measured | Meaning |
 |---|---|---|
-| Thời gian chuẩn bị | Từ setup đến khi test sẵn sàng | Đo độ phức tạp tạo trạng thái |
-| Thời gian xác minh | Từ hành động đến khi có oracle đáng tin | Đo khả năng quan sát kết quả |
-| Thời gian chẩn đoán | Từ test fail đến khi xác định nguyên nhân | Đo khả năng truy vết |
-| Tỷ lệ flaky | Số lần chạy cho kết quả không nhất quán trên tổng lần chạy tương đương | Đo độ tin cậy của suite |
-| Số thao tác thủ công | Số bước cần người hỗ trợ ngoài pipeline | Đo mức tự phục vụ |
-| Phạm vi tái sử dụng | Số test hoặc nhóm dùng được cơ chế mới | Đo lợi ích lan tỏa |
-| Chi phí bảo trì | Thời gian sửa test do thay đổi không ảnh hưởng hợp đồng | Đo độ ổn định của ranh giới |
+| Setup time | From setup start to test readiness | Measures state-creation complexity |
+| Verification time | From action to reliable oracle | Measures outcome observability |
+| Diagnosis time | From test failure to root cause | Measures traceability |
+| Flaky rate | Inconsistent runs over equivalent total runs | Measures suite reliability |
+| Manual step count | Steps requiring human help outside pipeline | Measures self-service level |
+| Reuse scope | Tests or teams adopting the new mechanism | Measures leverage |
+| Maintenance cost | Time fixing tests due to non-contract changes | Measures boundary stability |
 
-Định nghĩa cách đo nhất quán. Ví dụ, thời gian chẩn đoán nên tính đến lúc có phân loại nguyên nhân có thể hành động, không chỉ thời điểm mở log.
+Define measurements consistently. For example, diagnosis time should run until an actionable cause classification, not merely until opening logs.
 
-### Kết hợp số liệu với phản hồi định tính
+### Combining Metrics with Qualitative Feedback
 
-Số liệu không cho biết mọi khía cạnh. Hãy hỏi người viết test, người phát triển và vận hành:
+Metrics miss nuances. Ask test authors, developers, and operators:
 
-- Có còn cần truy cập database trực tiếp để xác minh không?
-- Khi test fail, có biết bước nào và thành phần nào gây lỗi không?
-- Có thể tạo lại điều kiện lỗi mà không nhờ người khác không?
-- Test có chạy song song an toàn không?
-- Hợp đồng quan sát có ổn định khi cấu trúc nội bộ thay đổi không?
-- Cơ chế mới có gây thêm gánh nặng vận hành không?
+- Do we still need direct database access to verify outcomes?
+- When tests fail, do we know which step and component failed?
+- Can failure conditions be reproduced without asking others?
+- Do tests run safely in parallel?
+- Do observation contracts stay stable across internal refactors?
+- Did the new mechanism add operational burden?
 
-Phản hồi cần được gắn với ví dụ cụ thể để xác định hành động tiếp theo.
+Tie qualitative feedback to concrete examples to drive next actions.
 
-### Tránh tối ưu sai chỉ số
+### Avoiding Gaming the Wrong Metrics
 
-Không nên:
+Never:
 
-- Giảm thời gian test bằng cách bỏ assertion quan trọng.
-- Tăng log vô hạn để giảm thời gian điều tra.
-- Công khai trạng thái nội bộ hoặc endpoint quản trị không cần thiết.
-- Thêm test hook chỉ phục vụ một bài test khó bảo trì.
-- Đo số lượng test có thể truy cập API nội bộ như chỉ số testability.
-- Xem giảm flaky là thành công nếu test đã bị bỏ qua hoặc cách ly vô thời hạn.
+- Cut test duration by deleting critical assertions.
+- Inflate logs endlessly to shorten debugging time.
+- Expose unnecessary internal state or admin endpoints.
+- Add test hooks serving only one brittle test.
+- Count how many tests hit internal APIs as a testability score.
+- Declare flakiness solved by skipping or quarantining tests indefinitely.
 
-Mục tiêu là giảm chi phí tạo bằng chứng đáng tin cậy trong khi vẫn giữ yêu cầu sản phẩm.
+The goal is lowering the cost of producing trustworthy evidence while upholding product requirements.
 
-## 10. Quản trị danh mục cải tiến
+## 10. Governing the Improvement Backlog
 
-### Ghi nhận đề xuất có thể xem xét
+### Documenting Actionable Proposals
 
-Một đề xuất nên nêu:
+A proposal should specify:
 
-1. Hành trình hoặc nhóm kiểm thử bị ảnh hưởng.
-2. Triệu chứng và chi phí đang phát sinh.
-3. Bằng chứng xác nhận nguyên nhân thiết kế.
-4. Thay đổi sản phẩm dự kiến và hợp đồng liên quan.
-5. Lợi ích cho kiểm thử, vận hành và người dùng.
-6. Chi phí, phụ thuộc và rủi ro thay đổi.
-7. Phương án thay thế ở tầng test hoặc môi trường.
-8. Cách đo trước/sau và tiêu chí hoàn tất.
-9. Chủ sở hữu, người review và thời hạn.
+1. Affected journey or test group.
+2. Observed symptoms and recurring costs.
+3. Evidence confirming design root cause.
+4. Proposed product change and related contracts.
+5. Benefits to testing, operations, and users.
+6. Implementation cost, dependencies, and change risks.
+7. Alternative options at the test or environment layer.
+8. Before/after measurement plan and completion criteria.
+9. Owner, reviewers, and target timeline.
 
-Điều này giúp nhóm so sánh các đề xuất dựa trên giá trị thay vì mức độ khó chịu của một lần test.
+This lets teams compare proposals by value rather than whichever test annoyed someone most recently.
 
-### Ưu tiên theo phạm vi ảnh hưởng
+### Prioritizing by Impact Scope
 
-Một cải tiến nên được ưu tiên khi:
+Prioritize an improvement when:
 
-- Nguyên nhân thiết kế đã được xác nhận.
-- Vấn đề lặp lại ở nhiều test hoặc hành trình.
-- Rủi ro sản phẩm có thể được phát hiện sớm hơn.
-- Cải tiến giúp nhiều nhóm hoặc cả vận hành.
-- Có thể triển khai theo bước với rủi ro kiểm soát được.
-- Có cách đo hiệu quả rõ ràng.
+- Design root cause is confirmed.
+- The issue recurs across multiple tests or journeys.
+- Product risks can be detected earlier.
+- Multiple teams or operations benefit.
+- Incremental rollout carries controllable risk.
+- Impact measurement is clear.
 
-Một vấn đề chỉ xuất hiện ở một test đơn lẻ có thể phù hợp để sửa test trước. Một thiếu sót như không có trạng thái job hoặc correlation ID xuyên hệ thống thường có phạm vi ảnh hưởng lớn hơn.
+An issue confined to one single test may fit a test-level fix first. Missing job statuses or system-wide correlation IDs typically have far broader leverage.
 
-### Theo dõi ngoại lệ và nợ testability
+### Tracking Exceptions and Testability Debt
 
-Nếu chưa thể cải tiến, ghi nhận nợ khả năng kiểm thử với:
+When an improvement cannot ship immediately, record testability debt with:
 
-- Mô tả giới hạn.
-- Test hoặc hành trình bị ảnh hưởng.
-- Chi phí lặp lại và rủi ro.
-- Biện pháp tạm thời.
-- Người sở hữu.
-- Mốc đánh giá lại.
+- Limitation description.
+- Affected tests or journeys.
+- Recurring cost and risk.
+- Temporary workaround.
+- Owner.
+- Re-evaluation date.
 
-Biện pháp tạm thời có thể là polling, test double hoặc thao tác thủ công được kiểm soát. Cần tránh để giải pháp tạm thời trở thành quy trình lâu dài mà không có đánh giá.
+Temporary workarounds might be polling, test doubles, or controlled manual steps. Prevent workarounds from turning into permanent unreviewed processes.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Pitfalls
 
-- **Đổ mọi lỗi flaky cho thiết kế sản phẩm:** có thể nguyên nhân nằm ở assertion, dữ liệu hoặc pipeline.
-- **Thêm log mà không có cấu trúc:** tăng dung lượng nhưng không giúp truy vết.
-- **Dùng API nội bộ làm oracle lâu dài:** test phụ thuộc chi tiết triển khai dễ thay đổi.
-- **Thêm endpoint đặc quyền thiếu kiểm soát:** tạo rủi ro bảo mật để giảm công sức kiểm thử.
-- **Coi mọi thao tác thủ công là lỗi kiến trúc:** một số bước cần kiểm soát hoặc phê duyệt có chủ đích.
-- **Cải tiến quá rộng:** tăng chi phí và rủi ro mà không giải quyết nguyên nhân ưu tiên.
-- **Không đo baseline:** không chứng minh được thay đổi đã giảm chi phí.
-- **Chỉ đo thời gian chạy:** bỏ qua setup, chẩn đoán, cleanup và bảo trì.
-- **Mock mọi phụ thuộc:** làm test nhanh nhưng không tạo bằng chứng cho tích hợp thật.
-- **Không xét tương thích ngược:** thay đổi hợp đồng làm hỏng consumer hiện có.
-- **Bỏ qua chi phí vận hành:** log, trace và trạng thái bổ sung có thể tạo tải đáng kể.
-- **Không giao chủ sở hữu:** đề xuất được ghi nhận nhưng không chuyển thành cải tiến.
+- **Blaming product design for every flaky test:** root causes may lie in assertions, data, or pipelines.
+- **Adding unstructured logs:** grows volume without aiding traceability.
+- **Using internal APIs as permanent oracles:** couples tests to volatile implementation details.
+- **Adding uncontrolled privileged endpoints:** trades security risk for test convenience.
+- **Treating every manual step as an architectural flaw:** some steps require intentional human control or approval.
+- **Over-broad improvements:** raises cost and risk without fixing top-priority causes.
+- **Skipping baselines:** cannot prove the change lowered costs.
+- **Measuring execution time alone:** ignores setup, diagnosis, cleanup, and maintenance.
+- **Mocking all dependencies:** speeds up tests while yielding zero evidence of real integration.
+- **Ignoring backward compatibility:** contract changes break existing consumers.
+- **Overlooking operational costs:** extra logs, traces, and states can add significant load.
+- **Assigning no owner:** proposals get logged without turning into delivered improvements.
 
-## 12. Đầu ra cần có trước khi chốt ưu tiên cải tiến
+## 12. Deliverables Before Locking Improvement Priorities
 
-Một quyết định ưu tiên cải tiến nên có:
+An improvement prioritization decision should include:
 
-1. **Hành trình hoặc vùng kiểm thử:** phạm vi, người dùng, thành phần và rủi ro liên quan.
-2. **Bằng chứng chi phí:** thời gian setup, thực thi, xác minh, chẩn đoán, cleanup và bảo trì.
-3. **Phân tích nguyên nhân:** phần thuộc test, dữ liệu, môi trường, phụ thuộc hay thiết kế sản phẩm.
-4. **Bản đồ quan sát và điều khiển:** trạng thái, nguồn dữ liệu, phụ thuộc và điểm tạo lỗi.
-5. **Đề xuất thay đổi:** hợp đồng, ranh giới, trạng thái hoặc tín hiệu sẽ được cải thiện.
-6. **Lợi ích dự kiến:** giảm chi phí, tăng độ tin cậy, khả năng tái sử dụng và giá trị vận hành.
-7. **Chi phí và rủi ro:** tương thích, bảo mật, hiệu năng, triển khai và duy trì.
-8. **Thứ tự ưu tiên:** căn cứ, mức bất định, phụ thuộc và người ra quyết định.
-9. **Kế hoạch xác minh:** baseline, kiểm tra sau thay đổi và tiêu chí hoàn tất.
-10. **Chủ sở hữu và theo dõi:** người thực hiện, người review, thời hạn và cách quản lý ngoại lệ.
+1. **Journey or test area:** scope, users, components, and related risks.
+2. **Cost evidence:** setup, execution, verification, diagnosis, cleanup, and maintenance times.
+3. **Root-cause analysis:** breakdown across tests, data, environment, dependencies, and product design.
+4. **Observation and control map:** states, data sources, dependencies, and fault-injection points.
+5. **Proposed change:** contracts, boundaries, states, or signals to improve.
+6. **Expected benefits:** cost reduction, reliability gain, reuse scope, and operational value.
+7. **Costs and risks:** compatibility, security, performance, rollout, and maintenance.
+8. **Priority order:** rationale, uncertainty, dependencies, and decision-maker.
+9. **Verification plan:** baseline, post-change checks, and completion criteria.
+10. **Ownership and tracking:** implementer, reviewers, timeline, and exception handling.
 
-Trước khi chốt, hãy rà soát:
+Before finalizing, review:
 
-- Chi phí kiểm tra có lặp lại và được đo bằng dữ liệu không?
-- Nguyên nhân có thực sự nằm ở thiết kế sản phẩm không?
-- Đã xem xét giải pháp ở tầng test và môi trường chưa?
-- Cải tiến có làm hành vi quan trọng dễ quan sát hoặc điều khiển hơn không?
-- Hợp đồng mới có ổn định, an toàn và hữu ích cho người dùng hoặc vận hành không?
-- Có tránh lộ dữ liệu, mở quyền hoặc tạo test hook nguy hiểm không?
-- Lợi ích có tương xứng với chi phí và rủi ro thay đổi không?
-- Có baseline và tiêu chí đo sau cải tiến không?
-- Có chủ sở hữu và kế hoạch duy trì không?
+- Is testing cost recurring and backed by data?
+- Does the root cause truly lie in product design?
+- Have test-layer and environment-layer solutions been evaluated?
+- Does the improvement make critical behavior easier to observe or control?
+- Is the new contract stable, safe, and useful to users or operations?
+- Does it avoid data leaks, privilege escalation, or dangerous test hooks?
+- Do benefits outweigh change costs and risks?
+- Are baselines and post-improvement metrics defined?
+- Are ownership and maintenance plans assigned?
 
-Ưu tiên cải tiến sản phẩm khi chi phí kiểm tra bắt nguồn từ thiết kế khó quan sát giúp nhóm xử lý nguyên nhân lặp lại thay vì liên tục bù đắp bằng thao tác thủ công và test phức tạp. Hãy dựa vào bằng chứng, chọn thay đổi có phạm vi và lợi ích rõ, rồi đo lại khả năng tạo, quan sát và chẩn đoán kết quả. Nhờ đó, khả năng kiểm thử trở thành một thuộc tính được thiết kế và duy trì cùng chất lượng sản phẩm.
-
+Prioritizing product improvements when testing costs stem from unobservable design addresses recurring causes instead of compensating endlessly with manual steps and brittle tests. Rely on evidence, choose changes with clear boundaries and benefits, and re-measure ability to set up, observe, and diagnose outcomes. Through this practice, testability becomes an engineered property sustained alongside product quality.

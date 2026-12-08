@@ -1,45 +1,45 @@
-# Quản lý bí mật và tránh sao chép cấu hình không còn phù hợp phiên bản
+# Managing Secrets and Avoiding Copying Version-Incompatible Configurations
 
-Apache Tomcat cần cấu hình để mở connector, triển khai ứng dụng, kết nối database, xác thực người dùng và bảo vệ kết nối TLS. Một phần cấu hình là thông tin vận hành thông thường như cổng lắng nghe, timeout hoặc context path. Phần khác là **bí mật** (secret), chẳng hạn mật khẩu database, token, private key, mật khẩu keystore và thông tin xác thực để kết nối LDAP hoặc dịch vụ bên ngoài.
+Apache Tomcat requires configuration to open connectors, deploy applications, connect to databases, authenticate users, and secure TLS connections. Part of the configuration consists of ordinary operational details such as listening ports, timeouts, or context paths. Another part consists of **secrets**, such as database passwords, tokens, private keys, keystore passwords, and credentials for connecting to LDAP or external services.
 
-Hai nhóm thông tin cần được quản lý theo cách khác nhau. Cấu hình thông thường có thể được lưu trong file cấu hình hoặc hệ thống quản lý mã nguồn. Bí mật cần có nơi lưu trữ, quyền truy cập, cách cấp phát, luân chuyển và thu hồi riêng. Khi nâng cấp Tomcat, đội vận hành cũng cần xem lại cấu hình theo phiên bản mới để tránh mang theo các thuộc tính cũ, mặc định bảo mật đã thay đổi hoặc cấu hình không còn được hỗ trợ.
+These two groups of information must be managed differently. Ordinary configuration can live in configuration files or a source control system. Secrets require dedicated storage, access permissions, provisioning, rotation, and revocation. When upgrading Tomcat, the operations team also needs to review configuration against the new version to avoid carrying over legacy attributes, altered security defaults, or unsupported settings.
 
-## 1. Nhận diện bí mật trong hệ thống Tomcat
+## 1. Identifying Secrets in a Tomcat System
 
-### 1.1. Những loại bí mật thường gặp
+### 1.1. Common Types of Secrets
 
-Một hệ thống Tomcat có thể sử dụng nhiều loại bí mật ở các lớp khác nhau:
+A Tomcat system may use multiple types of secrets across different layers:
 
-| Loại bí mật | Ví dụ | Nơi có thể được sử dụng |
+| Secret type | Examples | Where it may be used |
 |---|---|---|
-| Tài khoản database | Username/password của PostgreSQL, MySQL hoặc Oracle | JNDI DataSource, JDBC pool, ứng dụng Java |
-| Thông tin xác thực directory | Bind DN và password LDAP | `JNDIRealm`, thư viện LDAP của ứng dụng |
-| Token dịch vụ | API key, OAuth client secret, token truy cập object storage | Ứng dụng, job nền, tích hợp hệ thống |
-| Khóa TLS | Private key, mật khẩu keystore hoặc truststore | HTTPS Connector, reverse proxy, kết nối TLS outbound |
-| Tài khoản quản trị | Tài khoản Tomcat Manager, JMX hoặc công cụ triển khai | `tomcat-users.xml`, Realm, hệ thống quản trị |
-| Khóa ký và mã hóa | Khóa ký JWT, khóa mã hóa dữ liệu hoặc khóa bảo vệ cookie | Ứng dụng và dịch vụ phụ trợ |
-| Bí mật CI/CD | Token tải artifact, credential triển khai hoặc tài khoản service | Pipeline build, release và deploy |
+| Database credentials | PostgreSQL, MySQL, or Oracle username/password | JNDI DataSource, JDBC pool, Java application |
+| Directory credentials | LDAP Bind DN and password | `JNDIRealm`, application LDAP libraries |
+| Service tokens | API keys, OAuth client secrets, object storage access tokens | Application, background jobs, system integrations |
+| TLS keys | Private keys, keystore or truststore passwords | HTTPS Connector, reverse proxy, outbound TLS connections |
+| Administrative accounts | Tomcat Manager, JMX, or deployment tool accounts | `tomcat-users.xml`, Realm, management systems |
+| Signing and encryption keys | JWT signing keys, data encryption keys, or cookie protection keys | Application and auxiliary services |
+| CI/CD secrets | Artifact download tokens, deployment credentials, or service accounts | Build, release, and deploy pipelines |
 
-Không phải mọi giá trị trong cấu hình đều là secret. Hostname database, tên pool, context path và số cổng thường là cấu hình thông thường. Password, private key và token có khả năng cấp quyền truy cập nên phải được bảo vệ như bí mật.
+Not every value in configuration is a secret. Database hostnames, pool names, context paths, and port numbers are typically ordinary configuration. Passwords, private keys, and tokens grant access and must be protected as secrets.
 
-### 1.2. Vì sao file cấu hình dễ làm lộ bí mật?
+### 1.2. Why Configuration Files Easily Expose Secrets
 
-Tomcat sử dụng nhiều file XML và properties. Một số ví dụ:
+Tomcat uses many XML and properties files. Examples include:
 
-- `conf/server.xml`: Connector, Engine, Host, Realm và GlobalNamingResources.
-- `conf/context.xml` hoặc Context descriptor riêng: Resource, DataSource, Environment và cấu hình ứng dụng.
-- `conf/tomcat-users.xml`: tài khoản và role cho các Realm sử dụng user database.
-- `conf/catalina.properties`: system properties và cấu hình classloader.
-- `bin/setenv.sh` hoặc `bin/setenv.bat`: tùy chỉnh JVM options và biến khởi động.
-- File cấu hình của ứng dụng trong WAR, chẳng hạn `WEB-INF/classes/application.properties`.
+- `conf/server.xml`: Connectors, Engine, Host, Realm, and GlobalNamingResources.
+- `conf/context.xml` or per-app Context descriptors: Resources, DataSources, Environments, and application settings.
+- `conf/tomcat-users.xml`: accounts and roles for user-database-backed Realms.
+- `conf/catalina.properties`: system properties and classloader settings.
+- `bin/setenv.sh` or `bin/setenv.bat`: custom JVM options and startup variables.
+- Application configuration files inside the WAR, such as `WEB-INF/classes/application.properties`.
 
-Nếu ghi mật khẩu thật trực tiếp vào những file này, bí mật có thể đi theo Git commit, bản build, WAR, container image, bản backup, log hỗ trợ hoặc bản sao cấu hình giữa môi trường development, staging và production. Quyền đọc file cấu hình thường rộng hơn quyền cần thiết để sử dụng một bí mật cụ thể.
+If real passwords are written directly into these files, secrets can travel through Git commits, builds, WARs, container images, backups, support logs, or configuration copies between development, staging, and production. Read permissions on configuration files are often broader than the permissions required to use a specific secret.
 
-Một cấu hình có thể hợp lệ về cú pháp XML nhưng vẫn không an toàn về vận hành. Ví dụ, `server.xml` có thể chứa password database và được cấp quyền đọc cho nhiều nhóm hỗ trợ. Vì vậy, kiểm tra cấu hình phải xem cả tính đúng đắn kỹ thuật lẫn đường đi của dữ liệu nhạy cảm.
+A configuration can be syntactically valid XML yet operationally unsafe. For instance, `server.xml` might contain a database password while granting read permissions to multiple support groups. Therefore, configuration reviews must inspect both technical correctness and the path of sensitive data.
 
-### 1.3. Phân biệt cấu hình và secret
+### 1.3. Distinguishing Configuration from Secrets
 
-Ví dụ một cấu hình DataSource:
+Example DataSource configuration:
 
 ```xml
 <Resource
@@ -53,86 +53,86 @@ Ví dụ một cấu hình DataSource:
     maxTotal="30" />
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `url`, `driverClassName` và `maxTotal` là cấu hình kết nối/pool.
-- `username` là thông tin nhận diện tài khoản; tùy chính sách, có thể được coi là dữ liệu nhạy cảm.
-- `password` là secret cần được cấp từ hệ thống quản lý bí mật.
+- `url`, `driverClassName`, and `maxTotal` are connection/pool configuration.
+- `username` is account identification info; depending on policy, it may be treated as sensitive data.
+- `password` is a secret that must be supplied from a secret management system.
 
-Không đưa password thật vào file ví dụ, tài liệu, issue, ticket hoặc đoạn cấu hình được chia sẻ. Khi cần trao đổi, dùng tên biến hoặc giá trị giả rõ ràng như `ORDERS_DB_PASSWORD`.
+Never put real passwords into example files, documentation, issues, tickets, or shared configuration snippets. When discussing configuration, use variable names or clear dummy values such as `ORDERS_DB_PASSWORD`.
 
-## 2. Nguyên tắc quản lý bí mật
+## 2. Principles of Secret Management
 
-### 2.1. Lưu bí mật trong hệ thống chuyên dụng
+### 2.1. Store Secrets in Dedicated Systems
 
-Ưu tiên dùng secret manager hoặc cơ chế secret của nền tảng triển khai. Một hệ thống phù hợp nên hỗ trợ:
+Prefer using a secret manager or the deployment platform's secret mechanism. A suitable system should support:
 
-- Mã hóa dữ liệu khi lưu trữ và khi truyền.
-- Phân quyền chi tiết theo ứng dụng, môi trường và từng secret.
-- Ghi audit log về việc tạo, đọc, cập nhật, xoay vòng và thu hồi.
-- Luân chuyển định kỳ hoặc theo sự kiện, có thể tự động hóa.
-- Thu hồi nhanh khi nghi ngờ bị lộ.
-- Cấp credential ngắn hạn hoặc credential động nếu hệ thống phụ trợ hỗ trợ.
+- Encryption at rest and in transit.
+- Granular access control per application, environment, and individual secret.
+- Audit logging for creation, reads, updates, rotation, and revocation.
+- Periodic or event-driven rotation, ideally automated.
+- Rapid revocation upon suspected compromise.
+- Short-lived or dynamic credentials if supported by downstream systems.
 
-Ví dụ về loại giải pháp là Vault hoặc secret manager do cloud provider cung cấp. Tomcat không bắt buộc phải phụ thuộc một nhà cung cấp cụ thể; cách tích hợp cần phù hợp với nền tảng và mô hình định danh workload của tổ chức.
+Examples of this class of solution are Vault or secret managers provided by cloud providers. Tomcat does not mandate a specific vendor; integration should fit the organization's platform and workload identity model.
 
-### 2.2. Nguyên tắc least privilege
+### 2.2. Principle of Least Privilege
 
-Mỗi ứng dụng nên dùng tài khoản và secret có quyền tối thiểu để thực hiện công việc của nó. Ví dụ, ứng dụng `orders` chỉ cần quyền đọc/ghi một số bảng nghiệp vụ thì tài khoản database của nó không nên có quyền quản trị toàn bộ database hoặc truy cập schema của ứng dụng khác.
+Each application should use accounts and secrets with the minimum privileges needed for its job. For instance, if the `orders` application only needs read/write access to specific business tables, its database account should not have full database administration rights or access to another application's schema.
 
-Nên áp dụng các quy tắc sau:
+Apply these rules:
 
-- Tạo credential riêng cho từng ứng dụng và từng môi trường.
-- Không dùng chung mật khẩu production với staging hoặc development.
-- Không dùng tài khoản quản trị database cho kết nối runtime thông thường.
-- Giới hạn ai có thể đọc, cập nhật và thu hồi từng secret.
-- Dùng danh tính workload hoặc service account thay cho credential người dùng khi nền tảng hỗ trợ.
-- Ghi nhận mục đích, chủ sở hữu, ứng dụng sử dụng và thời điểm cần xoay vòng.
+- Create separate credentials for each application and each environment.
+- Never share production passwords with staging or development.
+- Never use database administrator accounts for ordinary runtime connections.
+- Restrict who can read, update, and revoke each secret.
+- Use workload identities or service accounts instead of human user credentials where supported by the platform.
+- Record purpose, owner, consuming application, and rotation schedule.
 
-Phân quyền nhỏ giúp giảm phạm vi ảnh hưởng nếu một ứng dụng hoặc một credential bị xâm phạm.
+Fine-grained authorization shrinks the blast radius if an application or credential is compromised.
 
-### 2.3. Giảm số lần bí mật xuất hiện
+### 2.3. Minimize the Number of Times a Secret Appears
 
-Một secret càng được sao chép qua nhiều file, pipeline và môi trường thì càng khó kiểm soát. Chỉ nên cấp bí mật cho thành phần thực sự cần sử dụng. Pipeline build thông thường không cần đọc password database production nếu ứng dụng chỉ cần credential lúc chạy.
+The more files, pipelines, and environments a secret is copied across, the harder it is to control. Provision secrets only to components that genuinely need them. Typical build pipelines do not need to read production database passwords if the application only needs credentials at runtime.
 
-Ưu tiên để workload sau khi triển khai tự xác thực với secret manager bằng identity của nền tảng, sau đó lấy secret cần thiết khi runtime. Nếu mô hình này chưa khả thi, orchestrator có thể cấp secret qua file mount hoặc cơ chế inject có kiểm soát. Hạn chế để con người sao chép password qua clipboard, chat, ticket hoặc biến môi trường được ghi lại trong log.
+Prefer letting the deployed workload authenticate to the secret manager using platform identity and fetch needed secrets at runtime. If that model is unavailable, the orchestrator can deliver secrets via mounted files or controlled injection mechanisms. Avoid humans copying passwords via clipboards, chat, tickets, or environment variables printed into logs.
 
-### 2.4. Luân chuyển, thu hồi và hết hạn
+### 2.4. Rotation, Revocation, and Expiration
 
-Secret có vòng đời gồm tạo, cấp phát, sử dụng, luân chuyển, thu hồi và hết hạn. Cần thiết kế trước cách thay credential để khi có sự cố không phải tìm thủ công mọi file đang chứa mật khẩu cũ.
+Secrets have a lifecycle covering creation, provisioning, usage, rotation, revocation, and expiration. Design credential replacement ahead of time so during an incident you do not have to hunt manually through every file holding an old password.
 
-Với credential database tĩnh, một quy trình luân chuyển an toàn thường gồm:
+For static database credentials, a safe rotation workflow typically includes:
 
-1. Tạo credential mới với quyền tương đương hoặc hẹp hơn credential cũ.
-2. Cấp credential mới cho secret manager hoặc nguồn cấp secret của workload.
-3. Cập nhật cấu hình runtime và làm mới connection pool theo quy trình phù hợp.
-4. Kiểm tra kết nối mới, health check và các thao tác database quan trọng.
-5. Thu hồi credential cũ sau khi xác nhận không còn client hợp lệ sử dụng nó.
-6. Ghi nhận thời điểm, người hoặc workload thực hiện, kết quả và các hệ thống liên quan.
+1. Create a new credential with equivalent or narrower permissions than the old credential.
+2. Supply the new credential to the secret manager or workload secret source.
+3. Update runtime configuration and refresh the connection pool via the appropriate procedure.
+4. Test new connections, health checks, and critical database operations.
+5. Revoke the old credential after confirming no legitimate clients still use it.
+6. Record timestamp, operator or workload performing the rotation, result, and affected systems.
 
-Nếu database hỗ trợ hai credential hoạt động song song, có thể dùng giai đoạn chuyển tiếp để giảm gián đoạn. Nếu không, cần lập kế hoạch thời điểm thay đổi, restart hoặc refresh pool, và chuẩn bị rollback trong giới hạn an toàn. Restart Tomcat tự nó không thu hồi credential đã bị lộ; credential cũ vẫn có thể được sử dụng cho tới khi hệ thống phụ trợ vô hiệu hóa nó.
+If the database supports two active credentials concurrently, use a transition period to minimize disruption. Otherwise, schedule the change window, restart or refresh the pool, and prepare a rollback within safe boundaries. Restarting Tomcat by itself does not revoke a compromised credential; the old credential remains usable until the downstream system disables it.
 
-### 2.5. Không ghi secret vào log
+### 2.5. Never Log Secrets
 
-Không ghi password, token, private key, cookie xác thực hoặc toàn bộ connection string chứa credential vào log. Điều này áp dụng cho:
+Never write passwords, tokens, private keys, authentication cookies, or full connection strings containing credentials into logs. This applies to:
 
-- Log startup và log ứng dụng.
-- Access log và log debug của framework.
-- Exception message và log khi kết nối database thất bại.
-- Pipeline output, shell trace và log của container runtime.
-- JMX dump, heap dump, thread dump hoặc gói hỗ trợ vận hành.
+- Startup logs and application logs.
+- Access logs and framework debug logs.
+- Exception messages and database connection failure logs.
+- Pipeline output, shell traces, and container runtime logs.
+- JMX dumps, heap dumps, thread dumps, or operational support bundles.
 
-Khi cần xác nhận cấu hình đã được nạp, chỉ log tên secret, trạng thái có/không có, phiên bản hoặc fingerprint phù hợp; không log giá trị bí mật. Nếu cần fingerprint, phải dùng phương pháp không cho phép suy ra secret có entropy thấp.
+When confirming configuration loaded, log only the secret name, present/absent status, version, or a safe fingerprint; never log the secret value. If a fingerprint is needed, use a method that does not allow inferring low-entropy secrets.
 
-## 3. Nạp secret vào cấu hình Tomcat
+## 3. Loading Secrets into Tomcat Configuration
 
-Tomcat hỗ trợ thay thế thuộc tính trong các file cấu hình XML bằng cú pháp `${propertyName}`. Cần hiểu nguồn thuộc tính nào được bật trong phiên bản đang chạy để tránh nhầm rằng mọi biến môi trường đều tự động được đọc.
+Tomcat supports property replacement in XML configuration files via `${propertyName}` syntax. Understand which property sources are enabled in the running version to avoid mistakenly assuming all environment variables are read automatically.
 
-### 3.1. Thay thế bằng JVM system properties
+### 3.1. Replacement via JVM System Properties
 
-Trong cấu hình Tomcat, property replacement mặc định hỗ trợ system properties. Các giá trị có thể được cung cấp bằng `-D` hoặc từ những system properties mà JVM/Tomcat đã thiết lập.
+In Tomcat configuration, default property replacement supports system properties. Values can be passed with `-D` or come from system properties already set by the JVM/Tomcat.
 
-Ví dụ cấu hình một thuộc tính không nhạy cảm:
+Example configuring a non-sensitive attribute:
 
 ```xml
 <Connector
@@ -140,35 +140,35 @@ Ví dụ cấu hình một thuộc tính không nhạy cảm:
     protocol="org.apache.coyote.http11.Http11NioProtocol" />
 ```
 
-JVM có thể được khởi chạy với một system property tương ứng:
+The JVM can be launched with the corresponding system property:
 
 ```bash
 CATALINA_OPTS="$CATALINA_OPTS -Dtomcat.http.port=8080"
 export CATALINA_OPTS
 ```
 
-Đây là ví dụ cho giá trị cổng, không phải hướng dẫn truyền password qua dòng lệnh. Giá trị đặt sau `-D` có thể xuất hiện trong thông tin tiến trình, công cụ chẩn đoán hoặc log khởi chạy tùy môi trường. Không nên truyền secret thật bằng command-line argument nếu có phương thức cấp secret an toàn hơn.
+This is an example for a port value, not an instruction to pass passwords on the command line. Values placed after `-D` can appear in process listings, diagnostic tools, or startup logs depending on the environment. Do not pass real secrets via command-line arguments if a safer secret delivery method exists.
 
-### 3.2. Đọc biến môi trường bằng EnvironmentPropertySource
+### 3.2. Reading Environment Variables with EnvironmentPropertySource
 
-Trong các phiên bản Tomcat có hỗ trợ `org.apache.tomcat.util.digester.EnvironmentPropertySource`, có thể cấu hình property source để lấy placeholder từ environment của tiến trình. Theo tài liệu Tomcat 11, property source này phải được thêm qua system property `org.apache.tomcat.util.digester.PROPERTY_SOURCE`; nó không nên được giả định là đã bật nếu chưa cấu hình.
+In Tomcat versions supporting `org.apache.tomcat.util.digester.EnvironmentPropertySource`, you can configure the property source to pull placeholders from the process environment. Per Tomcat 11 documentation, this property source must be added via the `org.apache.tomcat.util.digester.PROPERTY_SOURCE` system property; do not assume it is enabled unless configured.
 
-Ví dụ trong `bin/setenv.sh`:
+Example in `bin/setenv.sh`:
 
 ```bash
 CATALINA_OPTS="$CATALINA_OPTS -Dorg.apache.tomcat.util.digester.PROPERTY_SOURCE=org.apache.tomcat.util.digester.EnvironmentPropertySource"
 export CATALINA_OPTS
 ```
 
-Trên Windows, có thể cấu hình trong `bin/setenv.bat`:
+On Windows, configure it in `bin/setenv.bat`:
 
 ```bat
 set "CATALINA_OPTS=%CATALINA_OPTS% -Dorg.apache.tomcat.util.digester.PROPERTY_SOURCE=org.apache.tomcat.util.digester.EnvironmentPropertySource"
 ```
 
-Hai ví dụ trên chỉ bật nguồn đọc biến môi trường. Không ghi giá trị secret thật vào `setenv.sh`, `setenv.bat`, `server.xml` hoặc file được quản lý trong Git. Secret phải được nền tảng triển khai cấp cho môi trường runtime theo chính sách riêng.
+The two examples above only enable the environment-variable reader. Do not write real secret values into `setenv.sh`, `setenv.bat`, `server.xml`, or files tracked in Git. Secrets must be supplied by the deployment platform into the runtime environment under separate policy.
 
-Sau khi property source được bật, Context descriptor có thể tham chiếu tên biến:
+Once the property source is enabled, Context descriptors can reference variable names:
 
 ```xml
 <Context>
@@ -185,54 +185,54 @@ Sau khi property source được bật, Context descriptor có thể tham chiế
 </Context>
 ```
 
-Orchestrator hoặc service manager cần cấp `ORDERS_DB_USER` và `ORDERS_DB_PASSWORD` cho đúng tiến trình Tomcat. Ví dụ tên biến chỉ là placeholder; không đặt giá trị thật vào file XML.
+The orchestrator or service manager must supply `ORDERS_DB_USER` and `ORDERS_DB_PASSWORD` to the exact Tomcat process. Variable names in the example are placeholders only; never place real values in XML files.
 
-**Lưu ý về phiên bản:** kiểm tra tài liệu Configuration Reference của đúng nhánh Tomcat để xác nhận property source và cú pháp đang dùng. Không sao chép cấu hình `PROPERTY_SOURCE` từ một bản mới sang bản cũ mà chưa xác minh class đó có tồn tại và hoạt động trong phiên bản đích.
+**Version note:** check the Configuration Reference documentation for the exact Tomcat branch to verify supported property sources and syntax. Do not copy a `PROPERTY_SOURCE` setting from a newer release to an older one without verifying that the class exists and works in the target version.
 
-### 3.3. System properties và environment variables khác nhau
+### 3.3. System Properties and Environment Variables Differ
 
-| Nguồn | Cách cung cấp | Đặc điểm và giới hạn |
+| Source | Delivery mechanism | Characteristics and limitations |
 |---|---|---|
-| JVM system property | `-Dname=value`, JVM hoặc file `catalina.properties` | Tomcat hỗ trợ property replacement mặc định; giá trị có thể lộ qua thông tin tiến trình hoặc công cụ chẩn đoán |
-| Environment variable | Môi trường của tiến trình | Cần cấu hình `EnvironmentPropertySource` cho XML Tomcat; có thể bị tiến trình khác, log hoặc system dump quan sát tùy hệ điều hành |
-| Secret file mount | File được orchestrator mount vào runtime | Có thể giới hạn quyền đọc và không đưa giá trị vào command line; ứng dụng hoặc property source phù hợp phải đọc file |
-| Secret manager API | Workload xác thực rồi đọc secret lúc runtime | Có thể hỗ trợ credential ngắn hạn, audit và rotation; cần tích hợp identity, mạng và xử lý lỗi |
-| Custom PropertySource | Lớp Java do tổ chức triển khai | Có thể tích hợp nguồn bí mật riêng; cần quản lý dependency, classloader, lỗi, cache và lifecycle |
+| JVM system property | `-Dname=value`, JVM, or `catalina.properties` | Supported by Tomcat property replacement by default; values may be exposed via process inspection or diagnostic tools |
+| Environment variable | Process environment | Requires configuring `EnvironmentPropertySource` for Tomcat XML; may be observable by other processes, logs, or system dumps depending on OS |
+| Secret file mount | File mounted into runtime by orchestrator | Can restrict read permissions and keeps values off the command line; app or an appropriate property source must read the file |
+| Secret manager API | Workload authenticates and reads secrets at runtime | Supports short-lived credentials, auditing, and rotation; requires identity, network, and error-handling integration |
+| Custom PropertySource | Organization-implemented Java class | Integrates custom secret backends; requires managing dependencies, classloaders, error handling, caching, and lifecycle |
 
-Environment variable thuận tiện nhưng không mặc nhiên là nơi an toàn nhất. OWASP lưu ý biến môi trường thường có thể được các process khác đọc hoặc xuất hiện trong log và system dump. Khi nền tảng hỗ trợ, file mount chỉ đọc hoặc lấy secret trực tiếp từ secret manager có thể phù hợp hơn. Không hard-code secret trong Dockerfile bằng `ENV` hoặc `ARG` vì giá trị có thể lưu trong metadata/layer của image.
+Environment variables are convenient but are not inherently the safest option. OWASP notes that environment variables can often be read by other processes or appear in logs and system dumps. When supported by the platform, read-only mounted files or fetching secrets directly from a secret manager may be preferable. Do not hardcode secrets in a Dockerfile using `ENV` or `ARG`, because values can persist in image metadata/layers.
 
-### 3.4. Property replacement không phải tính năng chung cho mọi file
+### 3.4. Property Replacement Is Not a Universal Feature for Every File
 
-Tomcat đọc và thay thế thuộc tính trong các file cấu hình do Tomcat phân tích bằng cơ chế của nó. Điều này không có nghĩa mọi file `.properties`, YAML hoặc XML nằm trong WAR đều tự động hiểu `${NAME}` theo cùng một quy tắc.
+Tomcat reads and substitutes properties in configuration files parsed by Tomcat using its own mechanism. That does not mean every `.properties`, YAML, or XML file inside the WAR automatically resolves `${NAME}` under the same rules.
 
-Ví dụ:
+For example:
 
-- `server.xml` và Context descriptor được Tomcat phân tích theo cơ chế property replacement của container.
-- `application.properties` có thể được Spring Boot hoặc thư viện khác đọc bằng cơ chế riêng.
-- File cấu hình do ứng dụng tự đọc cần được ứng dụng hoặc framework hỗ trợ biến môi trường/secret file.
+- `server.xml` and Context descriptors are parsed by Tomcat using the container's property replacement mechanism.
+- `application.properties` may be read by Spring Boot or another library using its own mechanism.
+- Configuration files read directly by the application require application or framework support for environment variables/secret files.
 
-Không giả định rằng cấu hình trong `WEB-INF/classes` sẽ được thay thế giống `server.xml`. Hãy xác định thành phần nào đọc file và kiểm tra tài liệu của chính thành phần đó.
+Do not assume settings in `WEB-INF/classes` are substituted the same way as `server.xml`. Identify which component reads each file and check that component's own documentation.
 
-### 3.5. Không dùng giá trị mặc định cho secret production
+### 3.5. Never Use Default Values for Production Secrets
 
-Tomcat hỗ trợ cú pháp placeholder có thể kèm giá trị mặc định, tùy property source và phiên bản. Giá trị mặc định phù hợp với cấu hình không nhạy cảm như cổng development, nhưng không nên dùng để âm thầm thay thế một secret bị thiếu.
+Tomcat supports placeholder syntax with optional default values depending on the property source and version. Default values are suited for non-sensitive settings such as development ports, but should never be used to silently substitute for a missing secret.
 
-Không dùng cách như:
+Avoid patterns like:
 
 ```xml
-<!-- Không dùng fallback yếu cho môi trường production -->
+<!-- Do not use weak fallbacks for production environments -->
 <Resource password="${ORDERS_DB_PASSWORD:-changeme}" />
 ```
 
-Nếu secret không được cấp, ứng dụng phải không khởi động hoặc không chuyển sang trạng thái sẵn sàng theo cách có thể quan sát được. Cần kiểm tra việc nạp secret bằng trạng thái/health check mà không in giá trị ra log. Không để password mặc định, password rỗng hoặc tài khoản dùng chung làm phương án dự phòng.
+If a secret is not supplied, the application must fail to start or fail to enter ready state in an observable way. Verify secret loading via readiness/health status without printing values to logs. Never leave default passwords, empty passwords, or shared accounts as fallbacks.
 
-## 4. Quản lý DataSource và JNDI có chứa bí mật
+## 4. Managing DataSources and JNDI Containing Secrets
 
-### 4.1. Đặt cấu hình DataSource ở phạm vi phù hợp
+### 4.1. Placing DataSource Configuration at the Right Scope
 
-Tomcat có thể cung cấp DataSource qua JNDI. Resource có thể được khai báo trong Context của ứng dụng hoặc trong `GlobalNamingResources` nếu cần chia sẻ theo phạm vi server và được liên kết tới ứng dụng bằng ResourceLink.
+Tomcat can provide DataSources via JNDI. Resources can be declared in the application's Context, or in `GlobalNamingResources` if server-wide sharing is needed and linked to the application via `ResourceLink`.
 
-Với DataSource riêng cho ứng dụng, Context descriptor thường giúp giới hạn cấu hình trong đúng ứng dụng. Ví dụ:
+For application-specific DataSources, a Context descriptor usually helps confine configuration to that specific application. Example:
 
 ```xml
 <Context>
@@ -250,11 +250,11 @@ Với DataSource riêng cho ứng dụng, Context descriptor thường giúp gi�
 </Context>
 ```
 
-Ví dụ dùng thuộc tính pool minh họa; hãy xác minh đúng resource factory và phiên bản pool đang sử dụng. Tomcat JDBC Pool và Apache Commons DBCP có tên thuộc tính cũng như hành vi khác nhau giữa các phiên bản. Không lấy nguyên một Resource definition cũ mà không kiểm tra migration guide.
+The example uses illustrative pool attributes; verify the exact resource factory and pool version in use. Tomcat JDBC Pool and Apache Commons DBCP differ in attribute names and behavior across versions. Do not copy an old Resource definition verbatim without checking the migration guide.
 
-### 4.2. Ứng dụng tra cứu DataSource
+### 4.2. Application DataSource Lookup
 
-Ứng dụng khai báo tham chiếu resource trong `WEB-INF/web.xml`:
+The application declares the resource reference in `WEB-INF/web.xml`:
 
 ```xml
 <resource-ref>
@@ -265,7 +265,7 @@ Ví dụ dùng thuộc tính pool minh họa; hãy xác minh đúng resource fac
 </resource-ref>
 ```
 
-Mã ứng dụng tra cứu qua JNDI:
+Application code looks it up via JNDI:
 
 ```java
 import java.sql.Connection;
@@ -277,38 +277,38 @@ DataSource dataSource = (DataSource) context.lookup(
         "java:comp/env/jdbc/OrdersDB");
 
 try (Connection connection = dataSource.getConnection()) {
-    // Thực hiện thao tác database
+    // Perform database operations
 }
 ```
 
-`javax.sql.DataSource` và `javax.naming.InitialContext` là API Java SE nên vẫn dùng namespace `javax` kể cả khi ứng dụng chuyển sang Jakarta Servlet API. JNDI giúp ứng dụng chỉ biết tên resource, còn thông tin kết nối và credential do container/environment quản lý.
+`javax.sql.DataSource` and `javax.naming.InitialContext` are Java SE APIs and remain under the `javax` namespace even when an application migrates to Jakarta Servlet API. JNDI keeps the application aware only of the resource name, while connection details and credentials are managed by the container/environment.
 
-### 4.3. Phân biệt password DataSource và password của Realm
+### 4.3. Distinguishing DataSource Passwords from Realm Passwords
 
-Tomcat có `CredentialHandler` để Realm so sánh credential người dùng cung cấp với credential được lưu trong nguồn dữ liệu xác thực của Realm. Cơ chế này có thể lưu password người dùng dưới dạng digest/hash phù hợp.
+Tomcat provides `CredentialHandler` for Realms to compare user-supplied credentials against credentials stored in the Realm's authentication data source. This mechanism can store user passwords as appropriate digests/hashes.
 
-CredentialHandler không phải công cụ mã hóa password database trong thuộc tính `password` của DataSource. Password database cần được sử dụng để xác thực với database, vì vậy không thể thay bằng một digest một chiều. Không dùng `digest.sh` hoặc `CredentialHandler` để tạo giá trị rồi đưa vào thuộc tính password của JDBC Resource với kỳ vọng Tomcat tự giải mã.
+`CredentialHandler` is not an encryption tool for database passwords in a DataSource's `password` attribute. The database password must be presented to authenticate against the database, so it cannot be replaced with a one-way digest. Do not use `digest.sh` or `CredentialHandler` to generate a value and place it in a JDBC Resource's password attribute expecting Tomcat to decrypt it automatically.
 
-Nếu cần bảo vệ password người dùng cho Realm, cấu hình CredentialHandler theo tài liệu Realm. Nếu cần bảo vệ database credential, dùng secret manager, quyền file, property source hoặc tích hợp bí mật phù hợp với runtime.
+To protect user passwords for a Realm, configure `CredentialHandler` per Realm documentation. To protect database credentials, use a secret manager, file permissions, property sources, or runtime-appropriate secret integration.
 
-## 5. Bảo vệ TLS keystore và private key
+## 5. Protecting TLS Keystores and Private Keys
 
-### 5.1. Phân biệt chứng thư và private key
+### 5.1. Distinguishing Certificates from Private Keys
 
-Chứng thư TLS có thể được phân phối công khai, nhưng private key phải được bảo vệ. Keystore thường chứa private key và certificate chain; truststore chứa các CA/chứng thư được tin cậy. Mật khẩu keystore/truststore cũng là secret nếu nó bảo vệ quyền truy cập khóa.
+TLS certificates can be distributed publicly, but private keys must be protected. A keystore typically holds the private key and certificate chain; a truststore holds trusted CAs/certificates. Keystore/truststore passwords are also secrets because they protect access to keys.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Không commit file keystore chứa private key vào repository.
-- Không đóng gói private key hoặc mật khẩu keystore vào WAR/container image dùng chung.
-- Giới hạn quyền đọc file theo tài khoản chạy Tomcat.
-- Lưu bản backup khóa theo quy trình bảo vệ và phục hồi được kiểm soát.
-- Ghi nhận chủ sở hữu, mục đích, hostname, ngày hết hạn và quy trình gia hạn chứng thư.
-- Luân chuyển private key và chứng thư theo chính sách PKI của tổ chức.
+- Never commit keystore files containing private keys to repositories.
+- Never package private keys or keystore passwords into shared WARs/container images.
+- Restrict file read permissions to the Tomcat service account.
+- Store key backups under controlled protection and recovery procedures.
+- Record owner, purpose, hostname, expiration date, and renewal process for certificates.
+- Rotate private keys and certificates according to organizational PKI policy.
 
-### 5.2. Tham chiếu đường dẫn và mật khẩu từ cấu hình runtime
+### 5.2. Referencing Paths and Passwords from Runtime Configuration
 
-Ví dụ Connector HTTPS sử dụng đường dẫn keystore và placeholder cho mật khẩu:
+Example HTTPS Connector using a keystore path and password placeholder:
 
 ```xml
 <Connector
@@ -324,64 +324,64 @@ Ví dụ Connector HTTPS sử dụng đường dẫn keystore và placeholder ch
 </Connector>
 ```
 
-Đây là ví dụ cho connector TLS trực tiếp trên Tomcat. Property source cần được cấu hình nếu các placeholder lấy từ environment variables. File keystore nên được mount hoặc cấp từ kho khóa với quyền truy cập tối thiểu; placeholder chỉ thay giá trị cấu hình tại thời điểm Tomcat đọc XML.
+This is an example for a direct TLS connector on Tomcat. A property source must be configured if placeholders come from environment variables. The keystore file should be mounted or delivered from a key vault with least-privilege permissions; placeholders only substitute configuration values when Tomcat parses XML.
 
-Nếu TLS kết thúc tại reverse proxy, private key công khai có thể nằm ở proxy thay vì Tomcat. Khi đó vẫn cần đánh giá bảo vệ khóa ở proxy và bảo vệ chặng proxy–Tomcat theo yêu cầu mạng nội bộ.
+If TLS terminates at a reverse proxy, the public private key may live on the proxy instead of Tomcat. Even then, evaluate key protection on the proxy and protection of the proxy-to-Tomcat hop per internal network requirements.
 
-### 5.3. Lập kế hoạch gia hạn và thay khóa
+### 5.3. Planning Renewal and Key Replacement
 
-Không chờ tới ngày chứng thư hết hạn mới xử lý. Theo dõi thời hạn và tạo cảnh báo trước ngày hết hạn đủ lâu để có thể cấp chứng thư mới, triển khai, xác minh hostname/chain và rollback nếu cần.
+Do not wait until the certificate expiration date to act. Track expiration dates and alert far enough ahead to issue new certificates, deploy, verify hostname/chain, and roll back if needed.
 
-Khi thay private key hoặc keystore:
+When replacing a private key or keystore:
 
-1. Xác định các connector/virtual host đang dùng keystore đó.
-2. Tạo hoặc nhận keystore mới từ quy trình PKI đã được phê duyệt.
-3. Cấp file và mật khẩu theo kênh secret an toàn.
-4. Cập nhật đường dẫn/secret reference cho đúng instance.
-5. Reload hoặc restart theo cơ chế được hỗ trợ ở phiên bản Tomcat đang dùng.
-6. Kiểm tra chứng thư thực tế được client nhận, chain, hostname và giao thức TLS.
-7. Thu hồi hoặc lưu trữ khóa cũ theo chính sách PKI và yêu cầu khôi phục.
+1. Identify all connectors/virtual hosts using that keystore.
+2. Generate or obtain the new keystore via an approved PKI workflow.
+3. Deliver the file and password over a secure secret channel.
+4. Update the path/secret reference for the target instance.
+5. Reload or restart using a mechanism supported by the running Tomcat version.
+6. Verify the actual certificate received by clients, the chain, hostname, and TLS protocols.
+7. Revoke or archive the old key according to PKI policy and recovery requirements.
 
-Không ghi private key, nội dung keystore hoặc mật khẩu vào log khi kiểm tra TLS. Có thể kiểm tra fingerprint, subject, SAN và thời hạn mà không cần hiển thị private key.
+Never log private keys, keystore contents, or passwords during TLS checks. You can inspect fingerprints, subjects, SANs, and validity dates without displaying the private key.
 
-## 6. Tránh sao chép cấu hình không còn phù hợp phiên bản
+## 6. Avoiding Copying Version-Incompatible Configurations
 
-### 6.1. Vì sao không nên chép nguyên `conf` từ phiên bản cũ?
+### 6.1. Why Not Copy `conf` Verbatim from an Older Version?
 
-Tomcat thay đổi cấu hình mặc định, thuộc tính, implementation và yêu cầu bảo mật theo từng nhánh. Một file cấu hình cũ có thể chứa:
+Tomcat changes default settings, attributes, implementations, and security requirements across branches. An old configuration file may contain:
 
-- Thuộc tính đã deprecated hoặc bị loại bỏ.
-- Giá trị mặc định cũ làm vô hiệu cải tiến bảo mật của bản mới.
-- Cấu hình Connector hoặc TLS không còn phù hợp với Java runtime.
-- Thuộc tính pool không tương thích với phiên bản DBCP/JDBC pool mới.
-- Realm, Valve hoặc module tùy biến dùng API cũ.
-- Namespace hoặc version của descriptor không tương thích Servlet/Jakarta EE.
-- Đường dẫn tuyệt đối, tên biến môi trường hoặc secret reference của môi trường cũ.
+- Deprecated or removed attributes.
+- Legacy defaults that disable security improvements of the newer release.
+- Connector or TLS settings incompatible with the Java runtime.
+- Pool attributes incompatible with newer DBCP/JDBC pool versions.
+- Custom Realms, Valves, or modules using old APIs.
+- Descriptor namespaces or versions incompatible with Servlet/Jakarta EE.
+- Absolute paths, environment variable names, or secret references from an older environment.
 
-Việc copy nguyên thư mục `conf` có thể làm mất các mặc định an toàn mới hoặc khiến Tomcat không khởi động. Tương tự, copy toàn bộ `webapps` mặc định cũ có thể mang theo ứng dụng mẫu, tài khoản hoặc nội dung không còn cần thiết.
+Copying the entire `conf` directory verbatim can wipe out new secure defaults or prevent Tomcat from starting. Similarly, copying the entire old default `webapps` directory can carry over sample applications, accounts, or content no longer needed.
 
-### 6.2. Bắt đầu từ cấu hình stock của phiên bản đích
+### 6.2. Start from the Target Version's Stock Configuration
 
-Khi nâng cấp major version, hướng dẫn Apache khuyến nghị bắt đầu từ một bản cài đặt Tomcat mới (stock installation), sau đó điều chỉnh cấu hình mới theo nhu cầu môi trường và triển khai ứng dụng. `server.xml` là file quan trọng cần rà soát.
+When upgrading major versions, Apache guidelines recommend starting from a fresh Tomcat installation (stock installation), then adapting the new configuration to environment needs and deploying applications. `server.xml` is a key file to review.
 
-Quy trình so sánh:
+Comparison workflow:
 
-1. Giữ bản cấu hình hiện tại và distribution stock của phiên bản đang chạy.
-2. Tạo distribution stock của phiên bản đích.
-3. So sánh file cấu hình tùy chỉnh với file stock cùng phiên bản nguồn để xác định delta do tổ chức tạo ra.
-4. Đọc migration guide và changelog của phiên bản đích.
-5. So sánh delta cũ với file stock của phiên bản đích.
-6. Chuyển từng thay đổi còn cần thiết sang file mới, đồng thời cập nhật cú pháp/thuộc tính theo tài liệu phiên bản đích.
-7. Kiểm thử trên staging, xem log startup và xác minh chức năng trước khi triển khai production.
+1. Keep the current configuration and the stock distribution of the running version.
+2. Obtain the stock distribution of the target version.
+3. Compare customized config files against the stock files of the same source version to isolate organization-specific deltas.
+4. Read the migration guide and changelogs for the target version.
+5. Compare the old delta against the target version's stock files.
+6. Port each still-needed change into the new files while updating syntax/attributes per target documentation.
+7. Test on staging, review startup logs, and verify functionality before deploying to production.
 
-Ví dụ dùng `diff` trên Linux:
+Example using `diff` on Linux:
 
 ```bash
 diff -u /opt/tomcat-old-stock/conf/server.xml \
         /srv/tomcat-old/conf/server.xml
 ```
 
-Ví dụ so sánh file trên Windows PowerShell:
+Example comparing files on Windows PowerShell:
 
 ```powershell
 Compare-Object `
@@ -389,84 +389,84 @@ Compare-Object `
   (Get-Content 'C:\tomcat-old\conf\server.xml')
 ```
 
-Các lệnh trên giúp tìm khác biệt giữa file stock và file đã tùy chỉnh ở phiên bản cũ. Tiếp theo, người vận hành phải đánh giá từng khác biệt và áp dụng có chọn lọc vào cấu hình stock của phiên bản mới. Không lấy output diff rồi dán toàn bộ sang file mới mà chưa đọc migration guide.
+These commands identify differences between stock and customized files in the old version. Next, the operator must evaluate each difference and apply it selectively to the new version's stock configuration. Never copy diff output blindly into new files without reading the migration guide.
 
-### 6.3. Những file thường cần rà soát
+### 6.3. Files Typically Requiring Review
 
-Khi nâng cấp, kiểm tra các file sau nếu tổ chức đã tùy chỉnh chúng:
+When upgrading, inspect the following files if your organization customized them:
 
-| File | Nội dung cần xem lại |
+| File | Items to review |
 |---|---|
-| `conf/server.xml` | Connector, Engine, Host, Realm, Valve, GlobalNamingResources, TLS và các thuộc tính đã đổi |
-| `conf/web.xml` | Default servlet, MIME mapping, session cookie, security constraint và cấu hình mặc định cho ứng dụng |
-| `conf/context.xml` | Cấu hình Context mặc định, Resource và watched resources |
-| `conf/tomcat-users.xml` | User, role, Realm và quyền truy cập Manager/Host Manager |
-| `conf/logging.properties` | Handler, logger, đường dẫn và mức log |
-| `conf/catalina.properties` | Classloader, package access và system properties |
-| `conf/catalina.policy` | Chính sách quyền nếu môi trường có sử dụng SecurityManager/cơ chế liên quan |
-| `conf/jaspic-providers.xml` | Provider xác thực nếu còn được dùng ở phiên bản đích |
-| `bin/setenv.sh` / `bin/setenv.bat` | JVM options, heap, system properties và property source |
-| Context descriptor riêng | JNDI Resource, docBase, Realm, Valve và placeholder secret |
+| `conf/server.xml` | Connectors, Engine, Host, Realm, Valve, `GlobalNamingResources`, TLS, and changed attributes |
+| `conf/web.xml` | Default servlet, MIME mappings, session cookies, security constraints, and application defaults |
+| `conf/context.xml` | Default Context configuration, Resources, and watched resources |
+| `conf/tomcat-users.xml` | Users, roles, Realm, and Manager/Host Manager access |
+| `conf/logging.properties` | Handlers, loggers, paths, and log levels |
+| `conf/catalina.properties` | Classloaders, package access, and system properties |
+| `conf/catalina.policy` | Permission policies if the environment uses SecurityManager/related mechanisms |
+| `conf/jaspic-providers.xml` | Authentication providers if still used in the target version |
+| `bin/setenv.sh` / `bin/setenv.bat` | JVM options, heap, system properties, and property sources |
+| Custom Context descriptors | JNDI Resources, `docBase`, Realm, Valve, and secret placeholders |
 
-Không phải mọi file đều tồn tại hoặc cần tùy chỉnh trong mọi cài đặt. Chỉ chuyển những thay đổi có chủ đích và vẫn cần thiết.
+Not every file exists or requires customization in every installation. Carry over only intentional changes that remain necessary.
 
-### 6.4. Tách `CATALINA_HOME` và `CATALINA_BASE`
+### 6.4. Separating `CATALINA_HOME` and `CATALINA_BASE`
 
-Tomcat hỗ trợ dùng `CATALINA_HOME` cho distribution cài đặt và `CATALINA_BASE` cho một instance với cấu hình, log, ứng dụng và dữ liệu runtime riêng. Tách hai thư mục giúp quản lý nhiều instance và nâng cấp distribution thuận tiện hơn.
+Tomcat supports using `CATALINA_HOME` for the installed distribution and `CATALINA_BASE` for an instance with its own configuration, logs, applications, and runtime data. Separating these two directories simplifies managing multiple instances and upgrading distributions.
 
-Ví dụ bố cục:
+Example layout:
 
 ```text
 /opt/tomcat/
-└── bin/                  # CATALINA_HOME: script và binary
+└── bin/                  # CATALINA_HOME: scripts and binaries
 
 /srv/tomcat-orders/
-├── conf/                 # Cấu hình instance
-├── logs/                 # Log instance
-├── webapps/              # Ứng dụng triển khai
-├── work/                 # Dữ liệu làm việc sinh ra
-├── temp/                 # File tạm
-└── bin/setenv.sh         # JVM options của instance (nếu dùng)
+├── conf/                 # Instance configuration
+├── logs/                 # Instance logs
+├── webapps/              # Deployed applications
+├── work/                 # Generated work data
+├── temp/                 # Temporary files
+└── bin/setenv.sh         # Instance JVM options (if used)
 ```
 
-Khi nâng cấp distribution, có thể cài `CATALINA_HOME` mới rồi trỏ instance tới nó sau khi cấu hình đã được rà soát. Tuy nhiên, không nên copy đè `CATALINA_BASE/conf` cũ vào bản mới một cách máy móc. `CATALINA_BASE` vẫn cần được đối chiếu với cấu hình stock và migration guide của phiên bản đích.
+When upgrading the distribution, you can install a new `CATALINA_HOME` and point the instance to it after reviewing the configuration. However, do not mechanically overwrite with old `CATALINA_BASE/conf`. `CATALINA_BASE` must still be reconciled against the target version's stock configuration and migration guide.
 
-Secret nên được cấp ngoài repository và ngoài artifact distribution. Nếu file secret được mount vào instance, đặt nó ở vị trí có quyền truy cập hạn chế, không đặt trong thư mục được phục vụ như web resource và không đưa vào backup thông thường nếu chưa có cơ chế mã hóa/kiểm soát phù hợp.
+Secrets should be provisioned outside repositories and distribution artifacts. If secret files are mounted into the instance, place them in a location with restricted permissions, outside directories served as web resources, and excluded from ordinary backups unless encrypted and controlled properly.
 
-### 6.5. Phân biệt cấu hình tùy chỉnh và mặc định cũ
+### 6.5. Distinguishing Customizations from Legacy Defaults
 
-Khi rà soát một khác biệt, hãy trả lời:
+When reviewing a difference, answer:
 
-- Ai đã thêm cấu hình này và vì mục đích gì?
-- Ứng dụng hoặc connector nào đang phụ thuộc vào nó?
-- Phiên bản mới có còn hỗ trợ thuộc tính hoặc implementation đó không?
-- Giá trị mới có trùng với mặc định stock không?
-- Việc giữ giá trị cũ có vô hiệu thay đổi bảo mật hoặc cải tiến mới không?
-- Có thể bỏ cấu hình tùy chỉnh và dùng mặc định mới không?
+- Who added this setting and for what purpose?
+- Which application or connector depends on it?
+- Does the new version still support that attribute or implementation?
+- Does the new value already match the stock default?
+- Would keeping the old value disable a new security fix or improvement?
+- Can the customization be dropped in favor of the new default?
 
-Nếu không xác định được chủ sở hữu hoặc lý do tồn tại của một thuộc tính cũ, không nên tự động mang nó sang production. Ghi nhận quyết định, người xác nhận và kết quả kiểm thử trong tài liệu thay đổi cấu hình.
+If an owner or rationale for an old attribute cannot be identified, do not carry it blindly into production. Record decisions, approvers, and test results in configuration change documentation.
 
-## 7. Quản lý cấu hình theo môi trường
+## 7. Managing Configuration by Environment
 
-### 7.1. Tách cấu hình chung và cấu hình riêng môi trường
+### 7.1. Separating Common Configuration from Environment-Specific Configuration
 
-Thông thường, development, staging và production dùng cùng một cấu trúc ứng dụng nhưng có endpoint, tài nguyên và credential khác nhau. Nên giữ template cấu hình chung và cấp giá trị riêng từ hệ thống triển khai.
+Typically, development, staging, and production share the same application structure while differing in endpoints, resources, and credentials. Keep common configuration templates and inject environment-specific values from the deployment system.
 
-Ví dụ:
+Example:
 
-| Thông tin | Development | Staging | Production |
+| Information | Development | Staging | Production |
 |---|---|---|---|
 | Database host | `db-dev.internal` | `db-stg.internal` | `db-prod.internal` |
 | Database name | `orders_dev` | `orders_stg` | `orders` |
-| Credential | Secret riêng dev | Secret riêng staging | Secret riêng production |
-| TLS certificate | Chứng thư dev/test | Chứng thư staging | Chứng thư production |
-| Logging | Debug có kiểm soát | Info | Info/Warn theo chính sách |
+| Credential | Dedicated dev secret | Dedicated staging secret | Dedicated production secret |
+| TLS certificate | Dev/test certificate | Staging certificate | Production certificate |
+| Logging | Controlled debug | Info | Info/Warn per policy |
 
-Không sao chép secret từ production sang staging để “giống môi trường thật”. Nếu cần dữ liệu thử nghiệm, dùng tài khoản và dữ liệu đã được cấp riêng theo chính sách bảo vệ dữ liệu.
+Never copy production secrets to staging to "match production." If test data is needed, use dedicated accounts and anonymized datasets compliant with data protection policies.
 
-### 7.2. Template cấu hình có placeholder
+### 7.2. Configuration Templates with Placeholders
 
-Có thể quản lý template cấu hình không chứa secret trong Git:
+Non-secret configuration templates can be managed in Git:
 
 ```xml
 <Resource
@@ -479,146 +479,146 @@ Có thể quản lý template cấu hình không chứa secret trong Git:
     maxTotal="30" />
 ```
 
-Repository chỉ lưu tên biến và cấu trúc cấu hình. Pipeline hoặc orchestrator cấp giá trị thật cho đúng instance khi triển khai. Quyền đọc template trong Git không đồng nghĩa quyền đọc secret production.
+The repository stores only variable names and configuration structure. The pipeline or orchestrator supplies real values to the target instance at deploy time. Read access to templates in Git does not equate to read access to production secrets.
 
-Không đưa secret vào file `.env` đã commit hoặc vào giá trị mặc định trong template. Nếu cần file `.env` cho local development, phải dùng giá trị giả hoặc secret local riêng và loại file chứa giá trị thật khỏi repository.
+Do not place secrets inside committed `.env` files or default values in templates. If a `.env` file is needed for local development, use dummy values or isolated local secrets and exclude real-value files from the repository.
 
-### 7.3. Ghi nhận metadata cho cấu hình
+### 7.3. Recording Metadata for Configuration
 
-Mỗi cấu hình quan trọng nên có thông tin:
+Every important configuration should document:
 
-- Chủ sở hữu và ứng dụng sử dụng.
-- Phiên bản Tomcat/Java mà cấu hình đã được xác minh.
-- Môi trường áp dụng.
-- Lý do tồn tại và tác động nếu thay đổi.
-- Secret reference hoặc tên biến, không ghi giá trị secret.
-- Ngày rà soát gần nhất và người phê duyệt.
-- Quy trình triển khai, kiểm thử và rollback.
+- Owner and consuming application.
+- Tomcat/Java version on which the configuration was verified.
+- Applicable environments.
+- Rationale and impact of modification.
+- Secret reference or variable name, without recording the secret value.
+- Last review date and approver.
+- Deployment, testing, and rollback procedures.
 
-Metadata giúp phân biệt cấu hình còn cần thiết với cấu hình sót lại từ lần cài đặt cũ.
+Metadata distinguishes still-needed configuration from leftovers of earlier installations.
 
-## 8. Kiểm tra và xác minh sau khi thay cấu hình
+## 8. Checking and Verifying After Configuration Changes
 
-### 8.1. Kiểm tra trước khi khởi động
+### 8.1. Pre-Startup Checks
 
-Trước khi triển khai cấu hình mới, xác minh:
+Before deploying new configuration, verify:
 
-1. Phiên bản Tomcat và Java runtime đúng với mục tiêu.
-2. File XML hợp lệ, tên thuộc tính và phần tử đúng với tài liệu phiên bản đích.
-3. Placeholder được hỗ trợ bởi property source đã cấu hình.
-4. Secret được cấp cho đúng tiến trình và có quyền truy cập phù hợp.
-5. Không có secret thật trong Git diff, WAR, image, script hoặc log pipeline.
-6. Đường dẫn keystore, truststore, certificate và file mount tồn tại, quyền truy cập đúng.
-7. Resource factory, JDBC driver và thuộc tính pool tương thích.
-8. Có phương án rollback cấu hình và artifact.
+1. Tomcat and Java runtime versions match the target.
+2. XML files are valid, with attribute and element names matching target-version documentation.
+3. Placeholders are supported by configured property sources.
+4. Secrets are provisioned to the exact process with proper access permissions.
+5. No real secrets appear in Git diffs, WARs, images, scripts, or pipeline logs.
+6. Keystore, truststore, certificate, and mounted file paths exist with proper permissions.
+7. Resource factories, JDBC drivers, and pool attributes are compatible.
+8. A rollback plan exists for both configuration and artifacts.
 
-Không kiểm tra secret bằng cách in giá trị ra terminal. Có thể kiểm tra biến có tồn tại, file có thể đọc hoặc thao tác kết nối có thành công hay không mà không hiển thị nội dung.
+Never verify a secret by printing its value to a terminal. Verify variable existence, file readability, or connection success without displaying the secret contents.
 
-### 8.2. Kiểm tra log startup
+### 8.2. Checking Startup Logs
 
-Sau khi khởi động, xem log để phát hiện:
+After starting, inspect logs for:
 
-- Cảnh báo thuộc tính cấu hình không được nhận diện.
-- Lỗi parse XML hoặc placeholder chưa được thay thế.
-- Lỗi đọc keystore/truststore hoặc khởi tạo TLS.
-- Lỗi tạo JNDI DataSource, JDBC driver hoặc connection pool.
-- Lỗi khởi tạo Realm, listener hoặc ứng dụng.
-- Cảnh báo về API hoặc cấu hình đã deprecated.
+- Warnings about unrecognized configuration attributes.
+- XML parse errors or unsubstituted placeholders.
+- Keystore/truststore read failures or TLS initialization errors.
+- JNDI DataSource, JDBC driver, or connection pool creation errors.
+- Realm, listener, or application initialization failures.
+- Warnings about deprecated APIs or configurations.
 
-Không bật debug logging kéo dài nếu có nguy cơ in dữ liệu nhạy cảm. Khi cần tăng mức log để điều tra, giới hạn thời gian và kiểm tra nội dung trước khi chia sẻ.
+Do not leave debug logging enabled for extended periods if it risks printing sensitive data. When increasing log levels to investigate, limit duration and inspect contents before sharing.
 
-### 8.3. Kiểm thử chức năng sau khi cấu hình
+### 8.3. Functional Testing After Configuration
 
-Kiểm thử theo các luồng thực tế:
+Test realistic flows:
 
-- Ứng dụng khởi động và Context ở trạng thái sẵn sàng.
-- DataSource JNDI lấy được connection và thực hiện được truy vấn tối thiểu.
-- Realm hoặc cơ chế xác thực kết nối được tới nguồn identity.
-- HTTPS trả đúng certificate chain, hostname và phiên bản TLS được phép.
-- Session, cookie và proxy scheme hoạt động như thiết kế.
-- Logging và monitoring vẫn ghi nhận đủ thông tin vận hành nhưng không lộ secret.
-- Redeploy hoặc restart không để lại thread, resource hoặc pool cũ.
+- The application starts and the Context reaches ready state.
+- The JNDI DataSource acquires a connection and executes a minimal query.
+- The Realm or authentication mechanism connects to the identity source.
+- HTTPS serves the expected certificate chain, hostname, and allowed TLS versions.
+- Sessions, cookies, and proxy scheme work as designed.
+- Logging and monitoring capture sufficient operational details without leaking secrets.
+- Redeploys or restarts leave no dangling threads, resources, or old pools.
 
-Kiểm tra cả trường hợp secret bị thiếu hoặc hết hạn. Hệ thống phải thất bại theo cách rõ ràng và không dùng credential mặc định yếu.
+Also test missing or expired secrets. The system must fail visibly and never fall back to weak default credentials.
 
-### 8.4. Kiểm tra secret có bị đưa vào artifact hay không
+### 8.4. Checking Whether Secrets Leaked into Artifacts
 
-Trước khi phát hành, kiểm tra các nơi dễ bị bỏ sót:
+Before releasing, inspect commonly overlooked places:
 
-- `git diff` và lịch sử commit của thay đổi cấu hình.
-- File WAR, thư mục `WEB-INF/classes` và `META-INF`.
-- Container image layer, build argument và image metadata.
-- Log pipeline, output của shell và file sinh ra trong build.
-- Backup cấu hình, support bundle và file tạm.
-- Log Tomcat, log ứng dụng và log của proxy.
+- `git diff` and commit history of configuration changes.
+- WAR files, `WEB-INF/classes`, and `META-INF` directories.
+- Container image layers, build arguments, and image metadata.
+- Pipeline logs, shell outputs, and build-generated files.
+- Configuration backups, support bundles, and temporary files.
+- Tomcat logs, application logs, and proxy logs.
 
-Có thể dùng secret scanning trong repository và CI/CD. Công cụ scanning giúp phát hiện mẫu có khả năng là secret nhưng không thay thế việc thu hồi credential nếu đã bị lộ.
+Secret scanning can be enabled in repositories and CI/CD. Scanning tools help catch potential secret patterns but do not replace revoking credentials once exposed.
 
-## 9. Xử lý khi secret bị lộ
+## 9. Responding When a Secret Is Compromised
 
-Nếu password, token hoặc private key xuất hiện trong Git, log, image hoặc ticket, hãy coi secret đó đã bị lộ. Xóa dòng cấu hình hiện tại không làm credential cũ mất hiệu lực.
+If a password, token, or private key appears in Git, logs, images, or tickets, treat that secret as compromised. Deleting the current configuration line does not invalidate the old credential.
 
-Quy trình ứng phó:
+Incident response workflow:
 
-1. **Khoanh vùng:** xác định secret, hệ thống phụ thuộc, thời gian và nơi nó xuất hiện.
-2. **Thu hồi:** vô hiệu hóa credential cũ ở database, identity provider, secret manager hoặc CA theo loại secret.
-3. **Tạo mới:** sinh credential mới có quyền tối thiểu và cập nhật secret store.
-4. **Triển khai:** cấp credential mới cho workload, refresh pool/restart/reload theo quy trình và kiểm tra chức năng.
-5. **Xác minh:** kiểm tra credential cũ không còn truy cập được và hệ thống sử dụng credential mới.
-6. **Làm sạch bản sao:** xử lý repository, artifact, image, log, backup và support bundle theo quy trình ứng phó; bảo toàn bằng chứng cần thiết.
-7. **Điều tra:** xem audit log để xác định ai hoặc workload nào đã truy cập secret và có dấu hiệu sử dụng trái phép không.
-8. **Phòng ngừa tái diễn:** sửa pipeline, quyền truy cập, quy trình review và secret scanning.
+1. **Containment:** identify the secret, dependent systems, timeframe, and all places it appeared.
+2. **Revocation:** disable the old credential in the database, identity provider, secret manager, or CA depending on secret type.
+3. **Regeneration:** create a new least-privilege credential and update the secret store.
+4. **Deployment:** deliver the new credential to workloads, refresh pools/restart/reload per procedure, and test functionality.
+5. **Verification:** confirm the old credential no longer grants access and the system uses the new credential.
+6. **Clean up copies:** handle repositories, artifacts, images, logs, backups, and support bundles per incident response procedures; preserve necessary evidence.
+7. **Investigation:** review audit logs to determine who or which workload accessed the secret and whether unauthorized use occurred.
+8. **Prevention:** fix pipelines, access permissions, review workflows, and secret scanning.
 
-Nếu secret nằm trong lịch sử Git, việc rewrite history có thể làm thay đổi commit hash và ảnh hưởng người đang dùng repository. Chỉ thực hiện theo quy trình incident response và phối hợp với các nhóm liên quan. Dù lịch sử đã được làm sạch, credential cũ vẫn phải được thu hồi.
+If a secret resides in Git history, rewriting history alters commit hashes and affects repository users. Execute only under incident response procedures and in coordination with relevant teams. Even after history is scrubbed, the old credential must still be revoked.
 
-## 10. Checklist nâng cấp cấu hình Tomcat an toàn
+## 10. Checklist for Safely Upgrading Tomcat Configuration
 
-Khi chuyển từ một phiên bản Tomcat sang phiên bản khác, có thể dùng trình tự sau:
+When moving from one Tomcat version to another, follow this sequence:
 
-1. Ghi nhận chính xác phiên bản Tomcat, Java, connector, native library và cách triển khai.
-2. Lấy distribution stock của phiên bản đích.
-3. Đọc migration guide của từng phiên bản đi qua và changelog liên quan.
-4. So sánh cấu hình stock cũ với cấu hình tùy chỉnh cũ để tìm delta.
-5. Đối chiếu từng delta với file stock và tài liệu của phiên bản đích.
-6. Loại bỏ cấu hình không còn cần thiết; thay thế thuộc tính deprecated/removed.
-7. Chuyển secret sang secret manager, file mount hoặc property source đã được xác minh.
-8. Giữ template cấu hình không chứa giá trị secret trong repository.
-9. Kiểm thử trên staging: startup, connector, TLS, JNDI, Realm, session, logging và health check.
-10. Triển khai từng instance/nhóm nhỏ, quan sát metric và log.
-11. Xác minh phiên bản thực tế, cấu hình được nạp và secret không xuất hiện trong log/artifact.
-12. Lưu lại cấu hình baseline, chủ sở hữu, quyết định giữ/bỏ và phương án rollback.
+1. Record the exact Tomcat, Java, connector, native library versions, and deployment method.
+2. Obtain the stock distribution of the target version.
+3. Read migration guides for every intermediate version and relevant changelogs.
+4. Diff old stock configuration against old customized configuration to identify deltas.
+5. Cross-check each delta against target stock files and target documentation.
+6. Remove obsolete configuration; replace deprecated/removed attributes.
+7. Move secrets to a verified secret manager, mounted file, or property source.
+8. Keep secret-free configuration templates in the repository.
+9. Test on staging: startup, connectors, TLS, JNDI, Realm, sessions, logging, and health checks.
+10. Roll out instance by instance or in small groups, monitoring metrics and logs.
+11. Verify actual runtime version, loaded configuration, and absence of secrets in logs/artifacts.
+12. Save baseline configuration, owner, keep/drop decisions, and rollback plan.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Ghi password trực tiếp trong `server.xml` hoặc Context descriptor | Secret có thể bị commit, backup hoặc chia sẻ ngoài ý muốn | Dùng secret manager hoặc nguồn cấp runtime và placeholder |
-| Đặt secret trong `setenv.sh`/`setenv.bat` | Người đọc script hoặc hệ thống quản lý mã nguồn có thể thấy secret | Chỉ đặt JVM options không nhạy cảm; cấp secret riêng lúc runtime |
-| Dùng `-Ddb.password=...` trong command line | Giá trị có thể lộ trong process inspection hoặc diagnostic output | Dùng secret injection phù hợp; chỉ dùng `-D` để bật property source không nhạy cảm |
-| Cho rằng Tomcat tự đọc mọi environment variable | Placeholder không được thay thế như mong đợi | Cấu hình `EnvironmentPropertySource` theo tài liệu phiên bản hoặc dùng cơ chế phù hợp khác |
-| Đưa secret vào Dockerfile `ENV`/`ARG` | Secret có thể nằm trong image metadata/layer | Cấp secret ở runtime bằng orchestrator/secret store |
-| Dùng environment variable mà không đánh giá rủi ro | Process khác hoặc system dump có thể đọc giá trị | Ưu tiên file mount/secret manager khi nền tảng hỗ trợ và giới hạn quyền |
-| Dùng `CredentialHandler` để mã hóa password JDBC | Giá trị hash không thể dùng để đăng nhập database | Phân biệt Realm password hash với secret kết nối dịch vụ |
-| Copy toàn bộ `conf` từ Tomcat cũ | Có thể mang theo thuộc tính lỗi thời và ghi đè mặc định mới | Bắt đầu từ stock config mới và chuyển delta có chọn lọc |
-| Giữ thuộc tính deprecated vì “vẫn chạy” | Nâng cấp sau có thể thất bại hoặc giữ hành vi không an toàn | Tìm phương án thay thế và loại bỏ theo migration guide |
-| Dùng chung credential giữa nhiều ứng dụng/môi trường | Tăng phạm vi ảnh hưởng khi một secret bị lộ | Tách credential theo ứng dụng, môi trường và vai trò |
-| Chỉ xóa secret khỏi Git mà không thu hồi | Credential cũ vẫn có thể được sử dụng | Thu hồi/rotate trước, sau đó xử lý các bản sao và lịch sử |
-| Log nguyên nhân lỗi kèm connection string | Log có thể chứa password/token | Mask dữ liệu nhạy cảm và chỉ log mã lỗi/định danh cấu hình |
+| Putting plaintext passwords in `server.xml` or Context descriptors | Secrets may be committed, backed up, or unintentionally shared | Use a secret manager or runtime source with placeholders |
+| Putting secrets in `setenv.sh`/`setenv.bat` | Script readers or source control users can see secrets | Place only non-sensitive JVM options; inject secrets separately at runtime |
+| Using `-Ddb.password=...` on command line | Values may leak via process inspection or diagnostic output | Use proper secret injection; use `-D` only to enable non-sensitive property sources |
+| Assuming Tomcat reads every environment variable automatically | Placeholders are not substituted as expected | Configure `EnvironmentPropertySource` per version docs or use another suitable mechanism |
+| Putting secrets into Dockerfile `ENV`/`ARG` | Secrets can remain in image metadata/layers | Supply secrets at runtime via orchestrator/secret store |
+| Using environment variables without risk assessment | Other processes or system dumps may read values | Prefer mounted files/secret managers when supported and restrict permissions |
+| Using `CredentialHandler` to hash JDBC passwords | Hashed values cannot authenticate to a database | Distinguish Realm password hashes from service connection secrets |
+| Copying all of `conf` from an older Tomcat | May carry over obsolete attributes and override new defaults | Start from new stock config and port deltas selectively |
+| Keeping deprecated attributes because "it still runs" | Future upgrades may fail or retain insecure behavior | Find replacements and remove per the migration guide |
+| Sharing credentials across apps/environments | Widens blast radius if one secret leaks | Separate credentials by application, environment, and role |
+| Only deleting a secret from Git without revoking | Old credentials remain usable | Revoke/rotate first, then clean up copies and history |
+| Logging error root causes with connection strings | Logs may contain passwords/tokens | Mask sensitive data and log only error codes/config identifiers |
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-- Bí mật gồm password, token, private key, mật khẩu keystore và credential kết nối dịch vụ; không đặt chúng trong source, WAR, image hoặc log.
-- Dùng secret manager hoặc cơ chế cấp phát runtime có quyền tối thiểu, audit, rotation và revocation.
-- Tomcat hỗ trợ `${propertyName}` trong cấu hình XML; system properties có thể được dùng mặc định, còn environment variables cần property source phù hợp như `EnvironmentPropertySource`.
-- `-D` có thể hữu ích để cấu hình Tomcat, nhưng không nên truyền secret thật qua command-line argument nếu có lựa chọn an toàn hơn.
-- Environment variables tiện dụng nhưng có thể bị process khác, log hoặc system dump quan sát; cân nhắc file mount hoặc truy cập secret manager trực tiếp.
-- `CredentialHandler` phục vụ password của Realm; không thay thế secret manager và không mã hóa password JDBC.
-- DataSource JNDI giúp tách mã ứng dụng khỏi chi tiết kết nối; credential vẫn phải được cấp và bảo vệ ở runtime.
-- Khi nâng cấp, bắt đầu từ cấu hình stock của phiên bản đích, đọc migration guide, so sánh delta cũ và chuyển từng thay đổi còn cần thiết.
-- Không copy nguyên `conf` từ phiên bản cũ; kiểm tra `server.xml`, `context.xml`, `web.xml`, Realm, logging, JNDI và script khởi động.
-- Khi secret bị lộ, thu hồi và xoay vòng credential; xóa khỏi file hiện tại không làm credential cũ mất hiệu lực.
+- Secrets include passwords, tokens, private keys, keystore passwords, and service connection credentials; never store them in source, WARs, images, or logs.
+- Use a secret manager or runtime provisioning mechanism with least privilege, auditing, rotation, and revocation.
+- Tomcat supports `${propertyName}` in XML configuration; system properties work by default, while environment variables require an appropriate property source such as `EnvironmentPropertySource`.
+- `-D` is useful for configuring Tomcat, but real secrets should not be passed via command-line arguments when safer options exist.
+- Environment variables are convenient but observable by other processes, logs, or system dumps; consider mounted files or direct secret manager access.
+- `CredentialHandler` serves Realm passwords; it does not replace a secret manager and does not encrypt JDBC passwords.
+- JNDI DataSources decouple application code from connection details; credentials must still be provisioned and protected at runtime.
+- When upgrading, start from the target version's stock configuration, read the migration guide, compare old deltas, and port only still-needed changes.
+- Do not copy `conf` verbatim from older versions; review `server.xml`, `context.xml`, `web.xml`, Realms, logging, JNDI, and startup scripts.
+- When a secret is compromised, revoke and rotate the credential; deleting it from the current file does not invalidate the old credential.
 
-## Tài liệu tham chiếu
+## References
 
 - [Apache Tomcat 11 — Configuration Reference](https://tomcat.apache.org/tomcat-11.0-doc/config/index.html)
 - [Apache Tomcat 11 — System Properties](https://tomcat.apache.org/tomcat-11.0-doc/config/systemprops.html)

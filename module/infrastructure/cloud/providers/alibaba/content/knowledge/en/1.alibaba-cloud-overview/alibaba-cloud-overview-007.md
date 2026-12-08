@@ -1,165 +1,165 @@
-# Vòng đời tài nguyên và quan hệ phụ thuộc trên Alibaba Cloud
+# Resource Lifecycle and Dependencies on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một ứng dụng chạy trên Alibaba Cloud hiếm khi chỉ có một tài nguyên độc lập. Máy chủ ECS cần mạng VPC, vSwitch và Security Group; ứng dụng có thể truy cập ApsaraDB RDS, lưu tệp trên Object Storage Service (OSS), nhận lưu lượng qua bộ cân bằng tải và dùng các dịch vụ quan sát, phân quyền. Mỗi thành phần có vòng đời riêng, nhưng thao tác với một thành phần có thể ảnh hưởng đến nhiều thành phần khác.
+An application running on Alibaba Cloud rarely consists of a single standalone resource. An ECS server needs a VPC network, vSwitch, and Security Group; an application may access ApsaraDB RDS, store files on Object Storage Service (OSS), receive traffic through a load balancer, and use observability and authorization services. Each component has its own lifecycle, yet acting on one component can affect many others.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích các giai đoạn từ thiết kế, tạo, cấu hình, vận hành, thay đổi đến thu hồi tài nguyên Alibaba Cloud.
-- Phân biệt trạng thái kỹ thuật, khả năng phục vụ, thời hạn thanh toán và sự tồn tại của dữ liệu.
-- Nhận diện phụ thuộc bắt buộc khi tạo/xóa, phụ thuộc kết nối lúc chạy và phụ thuộc về bảo mật, dữ liệu, chi phí.
-- Vẽ đồ thị phụ thuộc cho hệ thống dùng VPC, vSwitch, ECS, RDS, OSS và cân bằng tải.
-- Đề xuất thứ tự triển khai, cập nhật, sao lưu và tháo dỡ có kiểm soát.
-- Dùng Infrastructure as Code (IaC), nhật ký và kiểm kê để giảm lỗi thao tác thủ công.
+- Explain the stages from designing, creating, configuring, operating, and modifying to decommissioning Alibaba Cloud resources.
+- Distinguish technical state, service readiness, billing duration, and data existence.
+- Identify mandatory creation/deletion dependencies, runtime connectivity dependencies, and security, data, and cost dependencies.
+- Draw a dependency graph for a system using VPC, vSwitch, ECS, RDS, OSS, and load balancing.
+- Propose controlled ordering for deployment, updates, backups, and teardown.
+- Use Infrastructure as Code (IaC), logs, and inventories to reduce manual operational errors.
 
-**Phạm vi:** Bài tập trung vào tư duy quản lý vòng đời và phụ thuộc của hạ tầng Alibaba Cloud. Các tham số, hạn mức, tên trạng thái và khả năng xóa của từng dịch vụ có thể khác theo loại tài nguyên, region và phiên bản API; khi triển khai thật cần đối chiếu tài liệu của chính dịch vụ đó.
+**Scope:** This lesson focuses on lifecycle and dependency management mindset for Alibaba Cloud infrastructure. Exact parameters, quotas, state names, and deletion behaviors of each service may differ by resource type, region, and API version; always verify against the specific service's documentation during real deployments.
 
-## 2. Tài nguyên, trạng thái và phụ thuộc là gì?
+## 2. What Are Resources, States, and Dependencies?
 
-**Tài nguyên (resource)** là một thực thể được Alibaba Cloud quản lý, thường có mã định danh, vị trí triển khai, cấu hình, trạng thái và các thao tác API riêng. Ví dụ:
+A **resource** is an entity managed by Alibaba Cloud, typically having an identifier, deployment location, configuration, state, and dedicated API operations. For example:
 
-| Tài nguyên | Vai trò | Phạm vi/vị trí cần chú ý |
+| Resource | Role | Scope / Placement to Watch |
 |---|---|---|
-| VPC | Mạng riêng cô lập cho hệ thống | Theo region |
-| vSwitch | Phân chia không gian địa chỉ của VPC | Theo zone trong VPC |
-| Security Group | Kiểm soát lưu lượng mạng cho ECS và tài nguyên hỗ trợ | Gắn với VPC hoặc mạng tương ứng |
-| ECS instance | Chạy hệ điều hành và ứng dụng | Một zone; gắn mạng, đĩa và cấu hình bảo mật |
-| Cloud disk, snapshot | Lưu trữ khối, bản chụp dữ liệu | Có ràng buộc về vùng/zone và chính sách lưu giữ |
-| ApsaraDB RDS | Cơ sở dữ liệu được quản lý | Region, cấu hình mạng và zone theo phiên bản/kiến trúc |
-| OSS bucket | Không gian lưu object | Region của bucket; object có vòng đời riêng |
-| ALB/NLB và thành phần gắn backend | Phân phối lưu lượng | Phụ thuộc cấu hình mạng và các đối tượng được liên kết |
+| VPC | Isolated private network for the system | By region |
+| vSwitch | Partitions the VPC's address space | By zone within the VPC |
+| Security Group | Controls network traffic for ECS and supported resources | Bound to VPC or corresponding network |
+| ECS instance | Runs the operating system and application | Single zone; attaches networking, disks, and security configs |
+| Cloud disk, snapshot | Block storage, data point-in-time capture | Bound by region/zone and retention policies |
+| ApsaraDB RDS | Managed database | Region, network config, and zones per edition/architecture |
+| OSS bucket | Object storage namespace | Bucket's region; objects have an independent lifecycle |
+| ALB/NLB and backend attachments | Distributes traffic | Depends on network config and linked targets |
 
-**Trạng thái** là điều hệ thống quản lý báo cáo tại một thời điểm. **Sức khỏe dịch vụ** là khả năng đáp ứng yêu cầu thực tế. Hai khái niệm không tương đương: một ECS báo Running nhưng ứng dụng HTTP bên trong vẫn có thể lỗi; một RDS tồn tại nhưng người dùng không kết nối được do Security Group, định tuyến, cấu hình tài khoản hoặc lỗi ứng dụng.
+**State** is what the management system reports at a given moment. **Service health** is the ability to serve actual requests. The two concepts are not equivalent: an ECS instance can report Running while the HTTP application inside it is failing; an RDS instance can exist while users cannot connect due to Security Groups, routing, account config, or application errors.
 
-**Quan hệ phụ thuộc** là điều kiện khiến thao tác trên tài nguyên A cần một tài nguyên hoặc một cấu hình B. Trong bài này, ký hiệu **B → A** nghĩa là A cần B tồn tại hoặc được chuẩn bị trước cho thao tác đang xét. Đây là hướng phân tích để lập kế hoạch, không nhất thiết là một liên kết cha–con mà Alibaba Cloud cưỡng chế ở mọi API.
+A **dependency** is a condition where an operation on resource A requires another resource or configuration B. In this lesson, the notation **B → A** means A requires B to exist or be prepared first for the operation under consideration. This is an analytical direction for planning, not necessarily a parent–child link enforced by Alibaba Cloud across every API.
 
-Phân loại quan hệ để tránh nhầm lẫn:
+Categorize relationships to avoid confusion:
 
-1. **Phụ thuộc tạo lập bắt buộc:** vSwitch cần VPC; ECS triển khai trong VPC cần vSwitch và cấu hình mạng phù hợp.
-2. **Phụ thuộc liên kết:** EIP có thể được cấp phát trước nhưng muốn truy cập một đối tượng đích thì cần thao tác associate; đăng ký một backend yêu cầu backend và đối tượng nhận liên kết tồn tại.
-3. **Phụ thuộc vận hành:** ứng dụng chạy trên ECS cần RDS hoạt động để xử lý đơn hàng; hệ thống vẫn có thể tạo ECS khi RDS chưa sẵn sàng.
-4. **Phụ thuộc dữ liệu và bảo mật:** dữ liệu đĩa cần bản sao lưu, ứng dụng cần quyền RAM và bí mật truy cập; xóa một đối tượng được dùng chung có thể ảnh hưởng nhiều dịch vụ.
-5. **Phụ thuộc quản trị:** Resource Group, tag, hạn mức (quota), chính sách chi phí và quyền thao tác giúp quản lý tài nguyên nhưng không nên mặc định hiểu là một cây sở hữu vật lý.
+1. **Mandatory creation dependency:** a vSwitch requires a VPC; an ECS instance deployed in a VPC requires a vSwitch and appropriate network configuration.
+2. **Association dependency:** an EIP can be allocated beforehand, yet reaching a target object requires an associate action; registering a backend requires both the backend and target group to exist.
+3. **Runtime dependency:** an application running on ECS needs RDS up to process orders; the system can still create the ECS instance before RDS is ready.
+4. **Data and security dependency:** disk data requires backups, and an application needs RAM permissions and access secrets; deleting a shared object can impact multiple services.
+5. **Governance dependency:** Resource Groups, tags, quotas, cost policies, and operational permissions help manage resources, but should not be assumed to form a physical ownership tree.
 
-Ví dụ: **RDS không nhất thiết là điều kiện để API tạo ECS thành công**, nhưng lại có thể là điều kiện để ứng dụng trên ECS vượt qua kiểm tra readiness. Phải vẽ đúng loại quan hệ trước khi sắp thứ tự triển khai.
+For example: **RDS is not necessarily a prerequisite for the ECS creation API to succeed**, yet it may be a prerequisite for the application on ECS to pass readiness checks. Draw the exact relationship types before sequencing deployment.
 
-## 3. Các giai đoạn trong vòng đời tài nguyên
+## 3. Stages in the Resource Lifecycle
 
-Một vòng đời tham khảo có thể mô tả như sau:
+A reference lifecycle can be described as follows:
 
 ~~~mermaid
 flowchart LR
-    A["Thiết kế và kiểm tra điều kiện"] --> B["Tạo / cấp phát"]
-    B --> C["Chờ sẵn sàng"]
-    C --> D["Cấu hình và liên kết"]
-    D --> E["Vận hành, giám sát"]
-    E --> F["Thay đổi / mở rộng"]
+    A["Design and verify prerequisites"] --> B["Create / provision"]
+    B --> C["Wait for readiness"]
+    C --> D["Configure and associate"]
+    D --> E["Operate and monitor"]
+    E --> F["Modify / scale"]
     F --> E
-    E --> G["Ngừng sử dụng"]
-    G --> H["Sao lưu, tách phụ thuộc"]
-    H --> I["Release / xóa"]
-    I --> J["Kiểm tra phần còn lại và chi phí"]
+    E --> G["Decommission"]
+    G --> H["Back up and detach dependencies"]
+    H --> I["Release / delete"]
+    I --> J["Verify leftovers and costs"]
 ~~~
 
-| Giai đoạn | Việc cần quyết định | Bằng chứng để chuyển bước |
+| Stage | Decisions Needed | Evidence to Advance |
 |---|---|---|
-| Thiết kế | Region/zone, CIDR, hạn mức, mô hình quyền, chi phí, dữ liệu cần giữ | Sơ đồ, danh sách phụ thuộc, cấu hình được duyệt |
-| Cấp phát | Tạo VPC, vSwitch, Security Group, ECS, RDS, OSS... | API tạo tài nguyên trả về ID hoặc mã tác vụ |
-| Chờ sẵn sàng | Theo dõi trạng thái chuyển tiếp, không giả định tài nguyên dùng được ngay | Trạng thái ổn định cùng kiểm tra cần thiết |
-| Cấu hình/liên kết | Gắn đĩa, cấu hình mạng, quyền, bí mật, backend, DNS | Liên kết và truy cập đúng mục tiêu |
-| Vận hành | Kiểm tra sức khỏe, log, cảnh báo, sao lưu, sử dụng và chi phí | SLO/health check, metric, bản sao lưu |
-| Thay đổi | Tăng cấu hình, thay image, mở rộng, nâng cấp, cập nhật quyền | Kế hoạch thay đổi và xác minh sau triển khai |
-| Ngừng sử dụng | Chặn traffic mới, chuyển người dùng, kết thúc tiến trình | Không còn workload phụ thuộc |
-| Thu hồi | Tháo liên kết, xuất dữ liệu, xóa theo thứ tự phù hợp | Xác nhận tài nguyên và khoản phí còn tồn tại |
+| Design | Region/zone, CIDR, quotas, permission model, costs, data to retain | Diagrams, dependency list, approved config |
+| Provision | Create VPC, vSwitch, Security Group, ECS, RDS, OSS... | Resource creation API returns ID or task ID |
+| Wait for readiness | Monitor transitional states; never assume immediate usability | Stable state plus required checks |
+| Configure / associate | Attach disks, configure network, permissions, secrets, backends, DNS | Associations established and target reachable |
+| Operate | Health checks, logs, alerts, backups, utilization, and costs | SLO/health checks, metrics, backups |
+| Modify | Scale up, swap images, scale out, upgrade, update permissions | Change plan and post-deploy verification |
+| Decommission | Block new traffic, drain/migrate users, stop processes | No dependent workloads remain |
+| Teardown | Disassociate links, export data, delete in proper order | Confirmed remaining resources and charges |
 
-Đây là **mô hình quản trị**, không phải danh sách trạng thái API chung cho tất cả dịch vụ. Một tài nguyên có thể quay lại giai đoạn thay đổi nhiều lần; có dịch vụ chỉ hỗ trợ một số phép chuyển trạng thái, có thay đổi buộc phải thay thế hoàn toàn tài nguyên.
+This is a **governance model**, not a universal API state machine across all services. A resource may return to the modify stage many times; some services support only certain state transitions, while some changes force full resource replacement.
 
-### 3.1. Phân biệt trạng thái tồn tại, phục vụ và tính phí
+### 3.1. Distinguishing Existence, Serving Status, and Billing
 
-Với **ECS**, các trạng thái API có thể bao gồm Pending, Starting, Running, Stopping và Stopped. Trạng thái chuyển tiếp cần được theo dõi cho đến khi kết thúc. Một số trạng thái hiển thị trên Console được ánh xạ về trạng thái API khác nhau, vì vậy cần dùng thông tin phù hợp với công cụ tự động hóa.
+For **ECS**, API states may include Pending, Starting, Running, Stopping, and Stopped. Transitional states must be tracked until completion. Some statuses displayed in the Console map differently to API states, so use information aligned with your automation tools.
 
-- **Stop**: dừng hệ điều hành và workload; instance còn tồn tại và có thể khởi động lại. Chi phí còn phát sinh tùy hình thức thanh toán, chế độ dừng và các tài nguyên gắn kèm.
-- **Release**: thu hồi instance. Đĩa hệ thống và các đĩa có tùy chọn xóa cùng instance có thể bị xóa; đĩa độc lập, EIP và snapshot được giữ lại theo cấu hình có thể tiếp tục phát sinh phí.
-- **Delete object trong OSS**: thao tác trên dữ liệu, không phải thao tác xóa bucket. **Lifecycle rule của OSS** dùng để chuyển lớp lưu trữ hoặc xóa object theo điều kiện; đây là một vòng đời dữ liệu khác với vòng đời bucket.
+- **Stop**: halts the OS and workload; the instance still exists and can be restarted. Charges may still accrue depending on billing method, stop mode, and attached resources.
+- **Release**: reclaims/terminates the instance. The system disk and disks set to delete with the instance may be deleted; standalone disks, EIPs, and snapshots retained per configuration may continue incurring charges.
+- **Delete object in OSS**: an operation on data, not deleting the bucket. **OSS lifecycle rules** transition storage classes or delete objects based on conditions; this is a data lifecycle distinct from the bucket lifecycle.
 
-Vì vậy, trước mỗi thao tác hãy trả lời bốn câu: **tài nguyên còn tồn tại không, ứng dụng có phục vụ không, dữ liệu nào còn lại và khoản phí nào vẫn chạy?**
+Therefore, before any operation, answer four questions: **does the resource still exist, is the application serving traffic, what data remains, and which charges are still running?**
 
-### 3.2. Bất đồng bộ và tính nhất quán
+### 3.2. Asynchrony and Consistency
 
-Lệnh tạo tài nguyên có thể thành công ở tầng API trước khi tài nguyên sẵn sàng để kết nối. Tự động hóa cần:
+A resource creation command can succeed at the API layer before the resource is ready for connections. Automation must:
 
-- Đọc lại tài nguyên bằng ID; theo dõi trạng thái bằng cơ chế polling có giới hạn và timeout rõ ràng.
-- Phân biệt lỗi tạm thời do chờ khởi tạo với lỗi cấu hình vĩnh viễn (sai region/zone, CIDR xung đột, thiếu quyền, vượt quota).
-- Trước khi retry lệnh tạo, kiểm tra kết quả trước đó để tránh tạo trùng nếu yêu cầu đã được nhận nhưng phản hồi bị mất; dùng cơ chế idempotency/token nếu API hỗ trợ.
-- Chạy health check ở tầng ứng dụng sau khi tài nguyên báo sẵn sàng; không dùng một lần gọi create thành công làm bằng chứng end-to-end.
+- Re-read the resource by ID; track state via bounded polling with explicit timeouts.
+- Distinguish transient initialization waits from permanent configuration errors (wrong region/zone, CIDR conflict, missing permissions, exceeded quota).
+- Before retrying a create command, check the previous outcome to avoid duplicates if the request was received yet the response was lost; use idempotency/client tokens when supported by the API.
+- Run application-level health checks after the resource reports ready; never treat a single successful create call as end-to-end proof.
 
-## 4. Đọc đồ thị phụ thuộc của một ứng dụng Alibaba Cloud
+## 4. Reading an Alibaba Cloud Application Dependency Graph
 
-Giả sử ứng dụng bán hàng có một ECS chạy API, RDS lưu đơn hàng, OSS lưu ảnh, ALB phân phối lưu lượng. ECS và RDS dùng hạ tầng mạng thuộc cùng một VPC. Sơ đồ sau thể hiện **các điều kiện triển khai tiêu biểu**, không phải toàn bộ các ràng buộc bắt buộc của từng SKU/dịch vụ:
+Suppose an e-commerce app has one ECS running APIs, RDS storing orders, OSS storing images, and ALB distributing traffic. ECS and RDS use networking inside the same VPC. The diagram below shows **typical deployment prerequisites**, not every constraint of every SKU/service:
 
 ~~~mermaid
 flowchart TD
     VPC["VPC (region)"] --> VSA["vSwitch A (zone A)"]
     VPC --> VSB["vSwitch B (zone B)"]
     VPC --> SG["Security Group"]
-    VSA --> ECS["ECS chạy ứng dụng"]
+    VSA --> ECS["ECS running application"]
     SG --> ECS
     VSB --> RDS["ApsaraDB RDS"]
-    VSA --> ALB["ALB / cấu hình zone"]
+    VSA --> ALB["ALB / zone configuration"]
     VSB --> ALB
-    ECS --> REG["Đăng ký backend"]
+    ECS --> REG["Register backend"]
     ALB --> REG
-    ECS --> APP["Ứng dụng sẵn sàng"]
+    ECS --> APP["Application ready"]
     RDS --> APP
-    OSS["OSS bucket chứa ảnh"] --> APP
-    REG --> SERVE["Phục vụ lưu lượng"]
+    OSS["OSS bucket for images"] --> APP
+    REG --> SERVE["Serve traffic"]
     APP --> SERVE
 ~~~
 
-Cách đọc:
+How to read it:
 
-- **VPC → vSwitch → ECS**: chuỗi phụ thuộc tạo lập. Khi xóa, phải giải phóng hoặc chuyển các tài nguyên sử dụng vSwitch trước rồi mới xóa vSwitch; VPC được xóa cuối trong nhóm mạng.
-- **VPC → Security Group → ECS**: Security Group cần được cấu hình trong mạng thích hợp; ECS cần gắn nhóm bảo mật theo thiết kế.
-- **ECS và ALB → đăng ký backend**: không nhầm thao tác tạo ALB với thao tác đăng ký ECS làm backend. ALB có thể tồn tại khi chưa gắn ECS.
-- **RDS/OSS → ứng dụng sẵn sàng**: đường phụ thuộc lúc chạy. Nếu chức năng ảnh có phương án hoạt động suy giảm, OSS có thể là phụ thuộc tùy chọn với một số endpoint; hãy ghi rõ theo nghiệp vụ.
+- **VPC → vSwitch → ECS**: creation dependency chain. When deleting, release or move resources using the vSwitch first before deleting the vSwitch; VPC is deleted last in the network group.
+- **VPC → Security Group → ECS**: Security Group must be configured in the appropriate network; ECS attaches the security group per design.
+- **ECS and ALB → register backend**: do not confuse creating an ALB with registering ECS as a backend. An ALB can exist without ECS attached yet.
+- **RDS/OSS → application ready**: runtime dependency paths. If the image feature supports graceful degradation, OSS may be an optional dependency for certain endpoints; document per business rules.
 
-**Những gì sơ đồ chưa thể hiện:** tuyến mạng, ACL, DNS, EIP/NAT, quyền truy cập dịch vụ, credential, snapshot, backup, kỳ hạn thanh toán, vùng hỗ trợ và những thay đổi do hệ thống tự co giãn. Đồ thị cần có thêm các lớp này khi dùng cho production.
+**What the diagram does not yet show:** route tables, ACLs, DNS, EIP/NAT, service permissions, credentials, snapshots, backups, billing terms, supported zones, and autoscaling-driven changes. Production graphs must include these layers.
 
-### 4.1. Region và zone là ràng buộc thiết kế
+### 4.1. Region and Zone Are Design Constraints
 
-VPC là tài nguyên **cấp region**; vSwitch thuộc **một zone** trong region đó. ECS phải dùng vSwitch ở zone phù hợp với instance, dòng máy và dung lượng còn sẵn. Các thành phần RDS, ALB/NLB có cấu hình zone riêng tùy sản phẩm. Một mô hình multi-zone cần chọn được zone hỗ trợ cho từng dịch vụ, dự trù CIDR không trùng, xem kết nối nội vùng và chi phí truyền dữ liệu.
+A VPC is a **regional** resource; a vSwitch belongs to **one zone** inside that region. ECS must use a vSwitch in a zone matching the instance, instance family, and available capacity. RDS and ALB/NLB components have product-specific zone configs. A multi-zone design must select zones supported by each service, reserve non-overlapping CIDRs, and account for intra-region connectivity and data transfer costs.
 
-Không giả định có thể đổi region hoặc zone của mọi tài nguyên bằng một thuộc tính. Nhiều thay đổi mạng/vị trí yêu cầu tạo tài nguyên thay thế và di chuyển dữ liệu hoặc lưu lượng.
+Do not assume every resource's region or zone can be changed via a single attribute. Many network/location changes require provisioning replacement resources and migrating data or traffic.
 
-### 4.2. Đồ thị tạo khác đồ thị tháo dỡ
+### 4.2. Creation Graph Differs from Teardown Graph
 
-Với quan hệ bắt buộc **A → B**, thường tạo A trước B, nhưng khi tháo dỡ phải tách/xóa B trước A. Tuy nhiên **không được máy móc đảo ngược toàn bộ đồ thị**:
+Given a mandatory dependency **A → B**, A is typically created before B, while during teardown B must be detached/deleted before A. However, **never mechanically reverse the entire graph**:
 
-- Phải bảo toàn dữ liệu trước khi xóa workload hoặc cơ sở dữ liệu.
-- Cần gỡ backend, DNS, kết nối hay cấu hình chia sẻ đúng thứ tự để tránh gián đoạn.
-- Dịch vụ dùng chung (VPC, KMS key, bucket chứa log tập trung) có thể còn người sử dụng khác; không được xóa chỉ vì ứng dụng A ngừng hoạt động.
-- Một số tài nguyên được bảo vệ bằng chính sách hoặc chưa đủ điều kiện xóa, dù các thành phần trực tiếp đã tháo.
+- Preserve data before deleting workloads or databases.
+- Detach backends, DNS, connections, or shared configs in the right order to avoid outages.
+- Shared services (VPC, KMS keys, centralized log buckets) may have other consumers; never delete them simply because application A stops running.
+- Some resources are protected by policies or fail deletion checks even after direct components are removed.
 
-## 5. Ma trận phụ thuộc thường gặp
+## 5. Common Dependency Matrix
 
-| Đối tượng cần quản lý | Phải có/kiểm tra trước khi tạo hoặc gắn | Trước khi xóa hoặc thay thế |
+| Managed Object | Must Exist / Check Before Creating or Attaching | Before Deleting or Replacing |
 |---|---|---|
-| VPC | Region, CIDR, quota, quy hoạch kết nối | Giải phóng tài nguyên trong VPC; tháo kết nối mạng liên quan như CEN nếu có |
-| vSwitch | VPC tồn tại; zone, CIDR hợp lệ và không xung đột | Gỡ ECS/RDS/ENI và các liên kết còn sử dụng; kiểm tra route table, network ACL, chia sẻ |
-| Security Group | Mạng phù hợp; quy tắc ingress/egress theo nguyên tắc tối thiểu | Gỡ khỏi instance/network interface hoặc tài nguyên liên quan |
-| ECS instance | Image, instance type/zone còn sẵn, vSwitch, Security Group, quyền và quota | Chuyển traffic, sao lưu, kiểm tra đĩa/EIP/snapshot được xóa hay giữ |
-| Cloud disk | Loại đĩa, zone tương thích, dung lượng, chính sách mã hóa | Ngắt sử dụng an toàn, snapshot, detach khi cần, kiểm tra tùy chọn release |
-| RDS instance | Engine, gói dịch vụ, VPC/vSwitch, zone, tài khoản/quyền truy cập | Xuất/backup dữ liệu, chuyển kết nối, xem chính sách giữ backup và phí |
-| OSS bucket | Region, tên bucket hợp lệ, quyền, mã hóa, quy tắc truy cập | Ngừng ghi; xử lý object hiện hành, các version, delete marker và multipart upload trước khi xóa bucket |
-| Backend của cân bằng tải | Backend và các đối tượng target/listener/server group phù hợp tồn tại | Gỡ backend khỏi nhóm và chuyển lưu lượng trước khi release backend |
-| Function Compute/event trigger | Hàm, nguồn sự kiện, quyền thực thi, kết nối VPC nếu dùng | Ngắt trigger/nguồn phát, kiểm tra retry/sự kiện tồn đọng và log trước khi xóa |
+| VPC | Region, CIDR, quotas, connectivity plan | Release resources inside VPC; detach related network links such as CEN if any |
+| vSwitch | VPC exists; valid, non-overlapping zone and CIDR | Remove ECS/RDS/ENIs and active links; check route tables, network ACLs, shares |
+| Security Group | Matching network; ingress/egress rules per least privilege | Detach from instances/network interfaces or related resources |
+| ECS instance | Image, available instance type/zone, vSwitch, Security Group, permissions, and quotas | Drain traffic, back up, verify whether disks/EIPs/snapshots are deleted or retained |
+| Cloud disk | Disk type, compatible zone, capacity, encryption policy | Unmount safely, snapshot, detach if needed, check release options |
+| RDS instance | Engine, service tier, VPC/vSwitch, zone, access accounts/permissions | Export/back up data, switch connections, check backup retention policy and charges |
+| OSS bucket | Region, valid bucket name, permissions, encryption, access rules | Stop writes; clean up current objects, versions, delete markers, and multipart uploads before deleting bucket |
+| Load balancer backend | Backend and corresponding target/listener/server group objects exist | Remove backend from group and drain traffic before releasing backend |
+| Function Compute / event trigger | Function, event source, execution role, VPC connectivity if used | Disable triggers/sources, check retries/pending events, and preserve logs before deleting |
 
-Ma trận là khung kiểm tra. Tên chính xác của thao tác và điều kiện xóa phụ thuộc vào tài nguyên, phương thức tạo và tài liệu dịch vụ tại thời điểm sử dụng.
+This matrix is a verification checklist. Exact operation names and deletion rules depend on the resource, creation method, and service documentation at the time of use.
 
-## 6. Mô hình hóa phụ thuộc bằng Infrastructure as Code
+## 6. Modeling Dependencies with Infrastructure as Code
 
-IaC cho phép mô tả mục tiêu bằng mã, review thay đổi và nhận biết quan hệ từ các tham chiếu tài nguyên. Ví dụ tối thiểu với Terraform và Alibaba Cloud provider:
+IaC expresses target state as code, enables change review, and infers relationships from resource references. Minimal example with Terraform and the Alibaba Cloud provider:
 
 ~~~hcl
 terraform {
@@ -200,156 +200,156 @@ resource "alicloud_security_group" "app" {
 }
 ~~~
 
-Điểm cần quan sát: **alicloud_vswitch.app.vpc_id** tham chiếu ID của VPC, vì vậy Terraform biết vSwitch phụ thuộc VPC. Security Group cũng tham chiếu VPC. Hai tài nguyên con có thể được lập kế hoạch song song sau khi VPC sẵn sàng nếu không có thêm ràng buộc.
+Key observation: **alicloud_vswitch.app.vpc_id** references the VPC's ID, so Terraform knows the vSwitch depends on the VPC. Security Group also references the VPC. The two child resources can be planned in parallel once the VPC is ready if no further constraints exist.
 
-Chạy trong môi trường thử nghiệm đã được cấp quyền, với region/zone thực tế có hỗ trợ tài nguyên:
+Run in an authorized test environment with a region/zone that actually supports the resources:
 
 ~~~bash
 terraform init
 terraform fmt -check
 terraform validate
-terraform plan -var="region=<region-phu-hop>" -var="zone_id=<zone-phu-hop>"
-# Xem kỹ plan, quyền, quota và chi phí trước khi thực hiện:
-terraform apply -var="region=<region-phu-hop>" -var="zone_id=<zone-phu-hop>"
+terraform plan -var="region=<appropriate-region>" -var="zone_id=<appropriate-zone>"
+# Carefully review plan, permissions, quotas, and costs before executing:
+terraform apply -var="region=<appropriate-region>" -var="zone_id=<appropriate-zone>"
 ~~~
 
-Đây là ví dụ cấu trúc phụ thuộc, chưa tạo ECS/RDS và chưa cấu hình Security Group rule. Trong dự án thật cần **khóa phiên bản provider đã được thử nghiệm**, quản lý thông tin xác thực an toàn, chọn backend lưu state có kiểm soát truy cập và khóa đồng thời (nếu backend hỗ trợ), review plan và tránh đưa secret vào mã/state không được bảo vệ.
+This example demonstrates dependency structure; it does not yet create ECS/RDS or Security Group rules. In real projects, **pin tested provider versions**, manage credentials securely, choose a state backend with access control and concurrency locking (if supported), review plans, and avoid placing secrets in unprotected code/state.
 
-**Phụ thuộc ngầm** xuất hiện khi một tài nguyên tham chiếu thuộc tính tài nguyên khác. **Phụ thuộc tường minh** (ví dụ thuộc tính Terraform depends_on) chỉ nên dùng khi tồn tại điều kiện thứ tự thật sự mà tham chiếu không biểu diễn được. Thêm phụ thuộc giả sẽ làm triển khai chậm, khó bảo trì và không giải quyết được phụ thuộc ứng dụng như việc RDS đã sẵn sàng nhận kết nối.
+**Implicit dependencies** arise when one resource references an attribute of another. **Explicit dependencies** (such as Terraform's `depends_on` attribute) should be used only when a real ordering constraint exists that attribute references cannot express. Adding artificial dependencies slows deployments, complicates maintenance, and does not solve application-level readiness such as RDS accepting connections.
 
-### 6.1. Không đồng nhất IaC state với trạng thái thực tế
+### 6.1. Mismatch Between IaC State and Live State
 
-- IaC state lưu ánh xạ giữa cấu hình và tài nguyên đã quản lý. Nếu ai đó chỉnh Security Group trực tiếp trên Console, có thể phát sinh **configuration drift**.
-- Chạy plan/refresh theo quy trình để phát hiện drift; xem log ActionTrail hoặc Cloud Config để xác định thay đổi và bên thực hiện.
-- Không tự ý xóa/tái tạo state để "sửa" lỗi; thay vào đó xác định tài nguyên thật còn tồn tại hay không, import hoặc điều chỉnh cấu hình khi thích hợp.
-- Khi đổi thuộc tính buộc thay thế tài nguyên, hãy chuẩn bị phương án tạo mới, sao lưu/đồng bộ, chuyển lưu lượng và cuối cùng thu hồi tài nguyên cũ.
+- IaC state stores the mapping between configuration and managed resources. If someone edits a Security Group directly in the Console, **configuration drift** can occur.
+- Run plan/refresh periodically to detect drift; check ActionTrail logs or Cloud Config to identify the change and actor.
+- Never arbitrarily delete/recreate state to "fix" errors; instead check whether the real resource exists and import or adjust configuration appropriately.
+- When changing an attribute that forces resource replacement, prepare a plan to create the new resource, back up/sync, shift traffic, and finally decommission the old resource.
 
-## 7. Thiết kế vòng đời cho một hệ thống nhiều dịch vụ
+## 7. Designing Lifecycle for a Multi-Service System
 
-Lấy yêu cầu: dịch vụ API lưu đơn hàng trong RDS và ảnh sản phẩm trong OSS, có cân bằng tải phía trước. Trình tự hợp lý có thể là:
+Take a requirement: an API service stores orders in RDS and product images in OSS, fronted by a load balancer. A sound sequence can be:
 
-1. **Thiết kế:** chọn region, các zone cần dùng, CIDR VPC và từng vSwitch; xác định cách ECS/ALB kết nối, cổng truy cập RDS, mô hình lưu object, yêu cầu RPO/RTO và ngân sách.
-2. **Thiết lập quyền và nhận diện:** dùng RAM role/policy tối thiểu cho người và workload; thống nhất tag như environment, application, owner, cost-center trên các tài nguyên hỗ trợ; tổ chức theo Resource Group.
-3. **Tạo nền tảng mạng:** VPC, vSwitch ở các zone phù hợp, Security Group, quy tắc egress/ingress và tuyến đi cần thiết.
-4. **Tạo tầng dữ liệu:** RDS, tài khoản/schema và cơ chế backup; OSS bucket với chính sách truy cập riêng tư, mã hóa, versioning/lifecycle khi phù hợp.
-5. **Tạo tầng tính toán:** ECS, đĩa, cấu hình khởi động và quyền truy cập dịch vụ; đưa secret qua cơ chế quản lý bí mật thích hợp, không viết cố định trong image hoặc repository.
-6. **Kết nối và mở lưu lượng:** triển khai ứng dụng, kiểm tra truy cập RDS/OSS, tạo hoặc cấu hình ALB và đăng ký backend, kiểm tra health rồi mới chuyển DNS/traffic.
-7. **Vận hành:** thu thập metric và log, đặt cảnh báo, xác nhận backup có thể khôi phục, theo dõi quota và phí.
-8. **Thay đổi có kiểm soát:** tạo phiên bản mới hoặc thêm capacity, thử nghiệm, chuyển dần lưu lượng, quan sát lỗi, quay lui nếu cần.
-9. **Thu hồi:** khóa ghi/chuyển người dùng, sao lưu dữ liệu, ngắt liên kết, release tài nguyên dùng riêng, giữ lại tài nguyên dùng chung; xác minh hóa đơn và kiểm kê.
+1. **Design:** select region, target zones, VPC and per-vSwitch CIDRs; define how ECS/ALB connect, RDS access ports, object storage model, RPO/RTO targets, and budget.
+2. **Establish permissions and identification:** configure least-privilege RAM roles/policies for users and workloads; standardize tags such as environment, application, owner, cost-center on supported resources; organize via Resource Groups.
+3. **Create network foundation:** VPC, vSwitches in target zones, Security Groups, ingress/egress rules, and needed routes.
+4. **Create data tier:** RDS, accounts/schemas, and backup mechanisms; OSS bucket with private access policies, encryption, and versioning/lifecycle when appropriate.
+5. **Create compute tier:** ECS, disks, startup configuration, and service permissions; inject secrets via an appropriate secrets manager rather than hardcoding in images or repositories.
+6. **Connect and open traffic:** deploy the app, test RDS/OSS access, create/configure ALB and register backends, verify health checks, then switch DNS/traffic.
+7. **Operate:** collect metrics and logs, set alerts, verify backup restorability, monitor quotas and costs.
+8. **Controlled changes:** deploy a new version or add capacity, test, shift traffic gradually, watch errors, and roll back if needed.
+9. **Decommission:** block writes/drain users, back up data, detach links, release dedicated resources while keeping shared resources; verify billing and inventory.
 
-Phân biệt **thứ tự tạo tài nguyên** và **thứ tự kích hoạt dịch vụ**. Có thể tạo trước một ALB chưa có backend để chuẩn bị hạ tầng, nhưng không nên chuyển traffic vào listener khi backend chưa vượt qua health check.
+Distinguish **resource creation order** from **service activation order**. You can pre-create an ALB with no backends to prepare infrastructure, yet never route listener traffic until backends pass health checks.
 
-## 8. Thu hồi tài nguyên an toàn: tình huống thực tế
+## 8. Safe Resource Teardown: Practical Scenario
 
-Giả sử môi trường thực hành gồm một ECS, một RDS, một OSS bucket, một ALB và mạng VPC. Nhóm đã kết thúc bài tập và muốn tránh chi phí kéo dài.
+Suppose a lab environment has one ECS, one RDS, one OSS bucket, one ALB, and a VPC network. The team has finished the exercise and wants to avoid ongoing charges.
 
-**Bước 1 — Lập danh sách:** thu thập ID, region, Resource Group, tag, chủ sở hữu, tài nguyên phụ thuộc, chính sách thanh toán. Kiểm tra xem bất kỳ bucket, VPC, key hoặc log nào có đang được môi trường khác dùng chung hay không.
+**Step 1 — Inventory:** collect IDs, regions, Resource Groups, tags, owners, dependent resources, and billing terms. Verify whether any bucket, VPC, key, or log store is shared with another environment.
 
-**Bước 2 — Chấm dứt sử dụng:** dừng việc nhận request mới, gỡ backend khỏi cân bằng tải sau khi ứng dụng đã drain kết nối, dừng cron/event trigger có thể tiếp tục ghi vào RDS/OSS. Nếu có DNS hoặc hệ thống ngoài trỏ vào dịch vụ thì xử lý chuyển hướng.
+**Step 2 — Stop usage:** stop accepting new requests, deregister backends from the load balancer after draining active connections, and disable cron/event triggers that could keep writing to RDS/OSS. Handle any DNS or external systems pointing to the service.
 
-**Bước 3 — Bảo toàn dữ liệu:** xác nhận bản backup RDS và khả năng khôi phục; lưu snapshot/image ECS hoặc xuất dữ liệu đĩa cần giữ; quyết định thời gian giữ object, version, log và bản backup. Bản sao lưu phải có nơi lưu độc lập với tài nguyên chuẩn bị release khi cần.
+**Step 3 — Preserve data:** confirm RDS backups and restorability; save ECS snapshots/images or export disk data worth keeping; decide retention periods for objects, versions, logs, and backups. Backups must be stored independently of resources about to be released when needed.
 
-**Bước 4 — Tháo liên kết và release:** gỡ backend, đĩa/EIP/ENI và các liên kết liên quan theo khả năng của từng dịch vụ; release ECS/RDS và cấu hình cân bằng tải khi chắc chắn không còn người dùng. Ghi lại tài nguyên được giữ: EIP, snapshot, đĩa độc lập, backup, log.
+**Step 4 — Detach and release:** detach backends, disks/EIPs/ENIs, and related associations per service capability; release ECS/RDS and load balancer configs once certain no users remain. Record retained resources: EIPs, snapshots, standalone disks, backups, logs.
 
-**Bước 5 — Dọn storage:** khi dữ liệu thật sự không cần nữa, xóa object OSS và các phiên bản/phần tải lên còn tồn tại, sau đó mới xóa bucket. OSS không cho xóa bucket chưa rỗng. Việc xóa bucket có thể không phục hồi; cần kiểm tra các ứng dụng phụ thuộc và tên bucket trước.
+**Step 5 — Clean up storage:** when data is genuinely no longer needed, delete OSS objects along with existing versions/multipart upload parts, then delete the bucket. OSS forbids deleting non-empty buckets. Bucket deletion can be irreversible; verify dependent applications and the bucket name beforehand.
 
-**Bước 6 — Dọn mạng:** giải phóng tài nguyên còn chiếm vSwitch, gỡ liên kết route/network ACL/share khi thích hợp, xóa vSwitch, Security Group và cuối cùng VPC. Trước khi xóa VPC, tháo các kết nối với dịch vụ mạng khác nếu có.
+**Step 6 — Clean up networking:** release any remaining resources occupying vSwitches, detach routes/network ACLs/shares as appropriate, and delete vSwitches, Security Groups, and finally the VPC. Before deleting the VPC, detach connections to other network services if present.
 
-**Bước 7 — Xác minh:** kiểm kê lại ở từng region, xem dữ liệu/snapshot/log được giữ theo quyết định, các khoản phí còn phát sinh và sự kiện thay đổi trên ActionTrail. Ghi nhận tài nguyên đã thu hồi và các ngoại lệ cần theo dõi.
+**Step 7 — Verify:** re-inventory across regions, verify retained data/snapshots/logs per decisions, inspect remaining accruing charges, and review change events in ActionTrail. Document released resources and exceptions to monitor.
 
-Các nhầm lẫn phổ biến:
+Common misconceptions:
 
-| Tưởng rằng | Thực tế cần xác minh |
+| Assumed | Reality to Verify |
 |---|---|
-| ECS Stopped là hết tính phí | Nhiều thành phần vẫn có thể tính phí; phụ thuộc phương thức thanh toán và chế độ dừng |
-| Release ECS sẽ dọn sạch mọi thứ | Đĩa, EIP, snapshot hoặc nguồn log độc lập có thể còn lại |
-| Xóa bucket giống xóa một thư mục | Bucket cần trống, gồm cả phiên bản object/phần multipart liên quan; thao tác có thể không đảo ngược |
-| Xóa ứng dụng xong là xóa được VPC | vSwitch, ENI, route, kết nối mạng và các tài nguyên khác vẫn có thể cản trở |
-| Xóa resource group sẽ xóa tài nguyên bên trong | Resource Group là phương tiện quản lý; trước khi xóa phải chuyển hoặc xử lý tài nguyên còn thuộc nhóm |
+| Stopped ECS incurs no charges | Several components may still incur charges depending on billing method and stop mode |
+| Releasing ECS cleans up everything | Standalone disks, EIPs, snapshots, or log sources may remain |
+| Deleting a bucket is like deleting a folder | Bucket must be empty, including object versions/multipart parts; action can be irreversible |
+| Deleting the app lets you delete the VPC | vSwitches, ENIs, routes, network connections, and other resources can still block it |
+| Deleting a resource group deletes resources inside | Resource Group is a management grouping; move or handle remaining resources before deleting |
 
-## 9. Xử lý lỗi từ góc nhìn phụ thuộc
+## 9. Troubleshooting from a Dependency Perspective
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý theo thứ tự |
+| Symptom | Causes to Check | Ordered Resolution |
 |---|---|---|
-| Không tạo được ECS | Zone/instance type không tương thích, thiếu vSwitch/SG, quota, quyền | Xác định region/zone, đọc lỗi API, kiểm tra quota và quyền rồi điều chỉnh trước khi retry |
-| ECS Running nhưng API không healthy | Ứng dụng chưa sẵn sàng, RDS/OSS không kết nối được, sai rule/route/secret | Kiểm tra health/log ứng dụng, DNS và đường mạng, quyền truy cập, cấu hình kết nối |
-| Không xóa được vSwitch/VPC | Vẫn có tài nguyên hoặc liên kết đang sử dụng | Liệt kê tài nguyên phụ thuộc, gỡ đúng liên kết, xác minh rồi xóa theo thứ tự ngược |
-| Không xóa được OSS bucket | Còn object, version, delete marker, multipart upload hoặc thành phần liên quan | Kiểm kê, sao lưu nếu cần, dọn tất cả thành phần, thử xóa lại |
-| IaC báo cần thay thế tài nguyên | Thuộc tính bất biến hoặc drift | Đọc plan và ảnh hưởng dữ liệu, lên phương án chuyển đổi trước khi apply |
-| Chi phí vẫn tăng sau teardown | EIP, đĩa, snapshot, backup, lưu trữ log hoặc dịch vụ dùng chung vẫn tính phí | Đối chiếu billing theo loại dịch vụ/region/tag; gán chủ sở hữu và quyết định giữ/xóa |
-| Thay đổi bất ngờ nhưng khó xác định người làm | Có thao tác ngoài IaC hoặc thiếu lưu vết | Tra ActionTrail và lịch sử cấu hình/quan hệ của Cloud Config nếu loại tài nguyên được hỗ trợ |
+| Cannot create ECS | Incompatible zone/instance type, missing vSwitch/SG, quota, permissions | Confirm region/zone, read API error, check quotas and permissions, adjust before retrying |
+| ECS Running but API unhealthy | App not ready yet, RDS/OSS unreachable, wrong rule/route/secret | Check app health/logs, DNS and network paths, access permissions, connection config |
+| Cannot delete vSwitch/VPC | Resources or associations are still using it | List dependent resources, detach properly, verify, then delete in reverse order |
+| Cannot delete OSS bucket | Objects, versions, delete markers, multipart uploads, or related items remain | Inventory, back up if needed, purge all components, retry deletion |
+| IaC plans resource replacement | Immutable attribute changed or drift | Review plan and data impact; prepare transition plan before applying |
+| Costs keep rising after teardown | EIPs, disks, snapshots, backups, log storage, or shared services still billing | Reconcile billing by service/region/tag; assign owner and decide keep vs. delete |
+| Unexpected change with unclear actor | Out-of-band change outside IaC or missing audit trail | Inspect ActionTrail and Cloud Config configuration/relationship history if supported |
 
-Một quy trình xử lý lỗi tốt ưu tiên: **xác nhận ID và region → phân loại lỗi và phụ thuộc → kiểm tra tác động dữ liệu → sửa điều kiện gốc → thực hiện lại → đọc lại trạng thái**. Không giải quyết lỗi xóa phụ thuộc bằng cách cưỡng bức xóa dữ liệu chưa được đánh giá.
+A sound troubleshooting workflow prioritizes: **verify ID and region → classify error and dependencies → assess data impact → fix root condition → retry → re-read state**. Never resolve a dependency deletion error by blindly force-deleting unassessed data.
 
-## 10. Quan sát, bảo mật và chi phí xuyên suốt vòng đời
+## 10. Observability, Security, and Cost Across the Lifecycle
 
-**Kiểm kê:** dùng Resource Center/Resource Management và các trang tài nguyên của dịch vụ để rà soát resource ID, loại, region, tag, Resource Group và chủ sở hữu. Cloud Config có thể hiển thị cấu hình và quan hệ của **các loại tài nguyên được hỗ trợ**, theo dõi lịch sử thay đổi và đánh giá tuân thủ.
+**Inventory:** use Resource Center/Resource Management and service resource pages to review resource IDs, types, regions, tags, Resource Groups, and owners. Cloud Config can display configurations and relationships for **supported resource types**, track change history, and evaluate compliance.
 
-**Kiểm toán:** ActionTrail ghi lại thao tác quản lý qua Console, API và công cụ phát triển; hữu ích khi cần biết ai tạo, sửa hoặc xóa tài nguyên và khi nào. Với nhu cầu lưu trữ dài hạn hoặc thu thập sự kiện dữ liệu, cần cấu hình trail phù hợp thay vì chỉ dựa vào lịch sử truy vấn mặc định.
+**Auditing:** ActionTrail records management operations via Console, API, and developer tools; useful when determining who created, modified, or deleted a resource and when. For long-term retention or data event capture, configure an appropriate trail rather than relying solely on default query history.
 
-**Giám sát:** dùng CloudMonitor, log ứng dụng, health check và cảnh báo ngân sách/quota. Theo dõi cả mức tiêu thụ tài nguyên, số lỗi kết nối và khả năng phục vụ ứng dụng. Tài nguyên còn Running không chứng minh rằng người dùng vẫn thao tác thành công.
+**Monitoring:** use CloudMonitor, application logs, health checks, and budget/quota alerts. Track resource consumption, connection error counts, and application serving health. A Running resource does not prove users are succeeding.
 
-**Phân quyền:** tránh sử dụng quyền quản trị tài khoản cho vận hành thường nhật; giới hạn thao tác tạo/xóa và quyền truy cập dữ liệu theo RAM role/policy. Với môi trường production, áp dụng kiểm soát thay đổi cho resource có dữ liệu và bổ sung biện pháp bảo vệ xóa nếu dịch vụ hỗ trợ.
+**Authorization:** avoid using account-admin privileges for daily operations; restrict create/delete actions and data access via RAM roles/policies. For production, enforce change control on stateful resources and enable deletion protection where supported by the service.
 
-**Chi phí:** gán tag khi có hỗ trợ; xem chi phí theo dịch vụ, region và vòng đời. Đặc biệt tính đến tài nguyên **đang dừng**, **đã tách nhưng còn tồn tại**, bản sao lưu và lưu trữ liên quan, cũng như phí truyền dữ liệu. Quyết định giữ dữ liệu phải ghi rõ **thời hạn và người chịu trách nhiệm**.
+**Cost:** apply tags where supported; track costs by service, region, and lifecycle stage. Specifically account for **stopped** resources, **detached yet existing** resources, backups and related storage, as well as data transfer fees. Data retention decisions must specify **duration and accountable owner**.
 
-## 11. Bài thực hành: dựng và tháo đồ thị mạng nhỏ
+## 11. Hands-On Exercise: Build and Tear Down a Small Network Graph
 
-**Bối cảnh:** môi trường thử nghiệm tạo một VPC, một vSwitch, một Security Group; chưa tạo ECS/RDS để tránh phí tính toán không cần thiết. Thực hiện trên tài khoản có quyền phù hợp và dự kiến chi phí/hạn mức của region lựa chọn.
+**Context:** A test environment creates one VPC, one vSwitch, and one Security Group; do not create ECS/RDS yet to avoid unnecessary compute fees. Execute on an account with appropriate permissions and verify costs/quotas for the selected region.
 
-**Nhiệm vụ A — Thiết kế**
+**Task A — Design**
 
-1. Chọn region và zone hỗ trợ tạo vSwitch. Quy hoạch VPC CIDR 10.20.0.0/16 và vSwitch CIDR 10.20.1.0/24; xác nhận không trùng với mạng dự kiến kết nối.
-2. Vẽ ba nút VPC, vSwitch, Security Group. Đánh dấu mũi tên phụ thuộc bắt buộc và ghi rõ trường tham chiếu ID.
-3. Dự đoán điều gì xảy ra nếu xóa VPC trước vSwitch.
+1. Choose a region and zone supporting vSwitch creation. Plan VPC CIDR `10.20.0.0/16` and vSwitch CIDR `10.20.1.0/24`; confirm no overlap with networks planned for connection.
+2. Draw the three nodes: VPC, vSwitch, Security Group. Mark mandatory dependency arrows and note the ID reference fields.
+3. Predict what happens if you delete the VPC before the vSwitch.
 
-**Nhiệm vụ B — Triển khai và quan sát**
+**Task B — Deploy and Observe**
 
-1. Tạo bộ cấu hình Terraform ở mục 6, điền region/zone và kiểm tra plan; chỉ apply khi đã hiểu thay đổi và đã xác nhận quyền.
-2. Ghi lại ID VPC, vSwitch, Security Group trong môi trường thử nghiệm. Đọc trạng thái trên Console/API và đối chiếu với state IaC.
-3. Nếu bài tập dùng Cloud Config/ActionTrail, tìm cấu hình và sự kiện tạo tài nguyên tương ứng; ghi nhận giới hạn phạm vi theo dõi thực tế.
+1. Create the Terraform configuration from Section 6, supply region/zone, and inspect the plan; apply only after understanding the changes and confirming permissions.
+2. Record the VPC, vSwitch, and Security Group IDs in the test environment. Read their state via Console/API and cross-check with the IaC state.
+3. If the lab uses Cloud Config/ActionTrail, locate the corresponding resource configs and creation events; note actual tracking scope limitations.
 
-**Nhiệm vụ C — Tháo dỡ**
+**Task C — Teardown**
 
-1. Chạy Terraform plan ở chế độ destroy để xem các đối tượng được đề nghị xóa và mối quan hệ giữa chúng.
-2. Kiểm tra lại không có tài nguyên mới nào được gắn thủ công vào VPC/vSwitch; sau đó thực hiện destroy theo quy trình thử nghiệm đã được duyệt.
-3. Rà soát lại các tài nguyên qua Console và kiểm tra chi phí sau khi thu hồi. Không xóa nguồn dùng chung hoặc dữ liệu ngoài phạm vi bài tập.
+1. Run Terraform plan in destroy mode to preview proposed deletions and relationships among objects.
+2. Verify no new resources were manually attached to the VPC/vSwitch; then execute destroy following approved test procedures.
+3. Re-inspect resources in the Console and check costs after teardown. Never delete shared resources or data outside the exercise scope.
 
 ~~~bash
-terraform plan -destroy -var="region=<region-phu-hop>" -var="zone_id=<zone-phu-hop>"
-# Chỉ chạy sau khi đã kiểm tra mục tiêu thu hồi:
-terraform destroy -var="region=<region-phu-hop>" -var="zone_id=<zone-phu-hop>"
+terraform plan -destroy -var="region=<appropriate-region>" -var="zone_id=<appropriate-zone>"
+# Run only after verifying teardown targets:
+terraform destroy -var="region=<appropriate-region>" -var="zone_id=<appropriate-zone>"
 ~~~
 
-**Tiêu chí hoàn thành:** giải thích được vì sao vSwitch và Security Group cùng phụ thuộc VPC; chứng minh đã tạo đúng region/zone; nêu được thứ tự tháo dỡ; đọc lại được trạng thái sau xóa và xác định bất kỳ tài nguyên dư nào.
+**Completion criteria:** able to explain why both vSwitch and Security Group depend on VPC; verify creation in the right region/zone; state teardown order; re-read state after deletion and identify any leftover resources.
 
-### Bài tập mở rộng trên giấy
+### Paper Extension Exercise
 
-Nếu bổ sung ECS chạy API, một RDS và OSS bucket, hãy lập bảng cho mỗi đối tượng gồm: ID dự kiến, region/zone, điều kiện trước khi tạo, phụ thuộc runtime, dữ liệu cần bảo vệ, cách thu hồi và tài nguyên có thể tiếp tục tính phí. Sau đó mô tả quy trình thay ECS cũ bằng ECS mới mà không mất đơn hàng, gồm health check, chuyển traffic, rollback và sao lưu RDS.
+If adding an ECS running an API, an RDS instance, and an OSS bucket, build a table for each object listing: expected ID, region/zone, pre-creation prerequisites, runtime dependencies, data to protect, teardown steps, and resources that might continue billing. Then describe a zero-order-loss procedure to replace the old ECS with a new ECS, including health checks, traffic shifting, rollback, and RDS backups.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Tại sao một API create ECS trả về thành công chưa chứng minh ứng dụng đã sẵn sàng nhận traffic?
-2. Trong quan hệ VPC → vSwitch → ECS, thứ tự tạo và thứ tự xóa khác nhau ra sao? Có trường hợp nào phải thêm bước trước khi xóa ECS?
-3. Tại sao RDS thường là phụ thuộc vận hành của API nhưng có thể không phải phụ thuộc tạo lập của ECS?
-4. Vì sao một ECS đã Stopped hoặc Release vẫn có thể liên quan đến chi phí?
-5. Terraform biết thứ tự tạo VPC và vSwitch trong ví dụ từ đâu? Khi nào mới cần khai báo depends_on?
-6. Vì sao không được xóa một OSS bucket dùng chung chỉ vì một dịch vụ đã dừng?
-7. Khi tài nguyên bị thay đổi ngoài IaC, nên dùng nguồn thông tin nào để xác định thay đổi và tác nhân thực hiện?
-8. Cần kiểm chứng những gì để kết luận một môi trường thử nghiệm thực sự đã được thu hồi?
+1. Why does a successful ECS create API call not prove the application is ready to receive traffic?
+2. In the VPC → vSwitch → ECS chain, how do creation order and deletion order differ? When are extra steps needed before deleting ECS?
+3. Why is RDS typically a runtime dependency of an API yet not necessarily a creation dependency of ECS?
+4. Why can a Stopped or Released ECS instance still be associated with ongoing costs?
+5. How does Terraform know the creation order of VPC and vSwitch in the example? When is `depends_on` actually needed?
+6. Why must a shared OSS bucket not be deleted merely because one service stopped?
+7. When a resource is modified outside IaC, which sources help identify the change and the actor?
+8. What must be verified to conclude a test environment has truly been decommissioned?
 
-**Gợi ý đáp án ngắn:** (1) phải chờ trạng thái ổn định, xác minh cấu hình và health; (2) tạo VPC trước, xóa ECS/phụ thuộc trước vSwitch rồi VPC và bảo vệ dữ liệu trước; (3) phụ thuộc kết nối ứng dụng không nhất thiết ràng buộc API cấp phát; (4) tùy chế độ tính phí và tài nguyên còn giữ; (5) tham chiếu ID sinh phụ thuộc ngầm, depends_on cho điều kiện không thể biểu diễn qua tham chiếu; (6) còn ứng dụng, dữ liệu và chủ sở hữu khác; (7) plan/state, ActionTrail, Cloud Config khi hỗ trợ; (8) kiểm kê theo region, dữ liệu còn giữ và đối soát phí.
+**Brief answer hints:** (1) must wait for stable state, verify config and health; (2) create VPC first; delete ECS/dependencies before vSwitch then VPC, and protect data first; (3) application connectivity dependencies do not necessarily constrain provisioning APIs; (4) depends on billing mode and retained resources; (5) ID references create implicit dependencies, `depends_on` is for constraints references cannot express; (6) other apps, data, and owners remain; (7) plan/state, ActionTrail, Cloud Config when supported; (8) regional inventory, retained data, and billing reconciliation.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official Reference Documentation
 
-- [Alibaba Cloud VPCs and vSwitches](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch) — phạm vi region/zone, tạo và xóa mạng, ví dụ Terraform.
-- [ECS instance overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-52) — vòng đời và trạng thái instance.
-- [Release an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance) và [Stop an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance) — khác biệt stop/release và lưu ý phí, dữ liệu.
-- [Release a cloud disk](https://www.alibabacloud.com/help/en/ecs/user-guide/release-a-disk) — cơ chế giữ/xóa đĩa.
-- [Delete OSS buckets](https://www.alibabacloud.com/help/en/oss/user-guide/delete-buckets) và [OSS lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/) — xóa bucket và vòng đời object.
-- [Terraform Alibaba Cloud provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs) — tài nguyên, tham số, phiên bản provider.
-- [Cloud Config configuration timeline](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-configuration-timeline-of-a-resource) và [ActionTrail overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) — theo dõi thay đổi cấu hình, quan hệ và thao tác quản lý.
-- [Delete a resource group](https://www.alibabacloud.com/help/en/resource-management/resource-group/user-guide/delete-a-resource-group) — điều kiện xóa Resource Group.
+- [Alibaba Cloud VPCs and vSwitches](https://www.alibabacloud.com/help/en/vpc/vpc-and-vswitch) — region/zone scope, creating and deleting networks, Terraform examples.
+- [ECS instance overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-52) — instance lifecycle and states.
+- [Release an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance) and [Stop an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance) — stop/release differences and cost/data notes.
+- [Release a cloud disk](https://www.alibabacloud.com/help/en/ecs/user-guide/release-a-disk) — disk retention/deletion mechanics.
+- [Delete OSS buckets](https://www.alibabacloud.com/help/en/oss/user-guide/delete-buckets) and [OSS lifecycle overview](https://www.alibabacloud.com/help/en/oss/user-guide/overview-54/) — bucket deletion and object lifecycle.
+- [Terraform Alibaba Cloud provider](https://registry.terraform.io/providers/aliyun/alicloud/latest/docs) — resources, parameters, provider versions.
+- [Cloud Config configuration timeline](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-configuration-timeline-of-a-resource) and [ActionTrail overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail) — tracking configuration/relationship changes and management actions.
+- [Delete a resource group](https://www.alibabacloud.com/help/en/resource-management/resource-group/user-guide/delete-a-resource-group) — Resource Group deletion conditions.
 
-Các ví dụ trong bài dùng để học phương pháp. Trước khi thực hành trên môi trường thực tế, luôn xác minh tài liệu, khả năng dịch vụ tại region đã chọn, tác động dữ liệu và phí ở thời điểm triển khai.
+Examples in this lesson are for learning methodology. Before practicing in a live environment, always verify documentation, service availability in the chosen region, data impact, and costs at deployment time.

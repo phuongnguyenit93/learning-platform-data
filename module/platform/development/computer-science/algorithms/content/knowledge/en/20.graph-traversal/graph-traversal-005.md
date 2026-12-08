@@ -1,18 +1,18 @@
-# Thời điểm đánh dấu đã thăm và tránh đưa đỉnh vào nhiều lần
+# When to Mark Visited and Avoiding Duplicate Enqueues
 
-**Thời điểm đánh dấu một đỉnh là đã thăm (visited)** quyết định cách thuật toán duyệt đồ thị quản lý hàng đợi, ngăn xếp và các cạnh đi tới cùng một đỉnh. Trong **BFS (breadth-first search)** chuẩn trên đồ thị không trọng số, quy tắc an toàn và tiết kiệm là: **đánh dấu ngay khi đỉnh được phát hiện và đưa vào hàng đợi (enqueue)**, không đợi tới lúc lấy đỉnh ra (dequeue). Nhờ vậy, mỗi đỉnh được đưa vào hàng đợi **tối đa một lần**, ngay cả khi có nhiều đường tới nó, nhiều cạnh song song, cạnh tự khép hoặc chu trình.
+**When a vertex is marked as visited** determines how a graph traversal algorithm manages its queue, stack, and edges leading to the same vertex. In standard **BFS (breadth-first search)** on unweighted graphs, the safe and efficient rule is: **mark right when the vertex is discovered and added to the queue (enqueue)**, without waiting until it is removed (dequeue). That way, each vertex is added to the queue **at most once**, even when multiple paths lead to it, or there are parallel edges, self-loops, or cycles.
 
-Trong **DFS (depth-first search)**, nguyên tắc tương ứng là đánh dấu một đỉnh **ngay khi quyết định bắt đầu khám phá nó**, trước khi mở rộng các cạnh đi ra. Với DFS đệ quy, đó là khi vừa vào lời gọi; với DFS dùng ngăn xếp, có thể đánh dấu khi đưa đỉnh vào stack. Tuy nhiên, **DFS stack đơn giản đánh dấu khi push không mặc nhiên tái tạo đúng thứ tự và cây cha của DFS đệ quy**. Nếu cần khớp chính xác với đệ quy theo thứ tự danh sách kề, hãy dùng **stack gồm các khung duyệt (frames)** có vị trí cạnh tiếp theo, như chương trình Java 17+ ở dưới.
+In **DFS (depth-first search)**, the corresponding rule is to mark a vertex **right when deciding to start exploring it**, before expanding outgoing edges. For recursive DFS, that is upon entering the call; for stack-based DFS, marking can happen when pushing the vertex onto the stack. However, **a simple mark-on-push stack DFS does not automatically reproduce the exact order and parent tree of recursive DFS**. If an exact match with recursion in adjacency-list order is required, use a **stack of traversal frames** storing the next edge position, as shown in the Java 17+ program below.
 
-Bài thuộc chủ đề **Duyệt đồ thị**. Trọng tâm là phân biệt **chưa phát hiện**, **đã phát hiện nhưng chưa xử lý xong**, và **đã hoàn tất xử lý**; hiểu vì sao phát hiện sớm giúp tránh đưa đỉnh vào cấu trúc chờ nhiều lần; nắm bất biến BFS/DFS, chứng minh tính đúng, các ca có cạnh lặp và chu trình, sự khác biệt với Dijkstra và những lỗi triển khai thường gặp.
+This lesson falls under **Graph Traversal**. The focus is distinguishing **undiscovered**, **discovered but not yet finished**, and **finished processing**; understanding why early discovery marking prevents duplicate queue/stack insertions; mastering BFS/DFS invariants, correctness proofs, duplicate-edge and cycle cases, differences from Dijkstra, and common implementation bugs.
 
-**Mục tiêu học tập:** chọn được thời điểm cập nhật visited; biết vì sao BFS cho đường đi ngắn nhất theo số cạnh khi đánh dấu lúc enqueue; phân tích chính xác số lần enqueue và bộ nhớ; triển khai BFS một nguồn, BFS nhiều nguồn, DFS mô phỏng đệ quy; phân biệt trạng thái discovered/finished; kiểm thử các ca nhiều cha, song song, self-loop, disconnected và khôi phục đường đi.
+**Learning objectives:** choose the right time to update `visited`; know why BFS produces minimum-edge shortest paths when marking on enqueue; accurately analyze enqueue counts and memory; implement single-source BFS, multi-source BFS, and recursion-equivalent DFS; distinguish discovered vs. finished states; test multi-parent, parallel-edge, self-loop, disconnected, and path-reconstruction cases.
 
-## 1. Một đỉnh có thể được gặp từ nhiều cạnh
+## 1. A Vertex Can Be Reached via Multiple Edges
 
-Cho đồ thị có hướng `G=(V,E)`, trong đó `V` là tập đỉnh và `E` là các cạnh. Ta lưu bằng **danh sách kề**: `adj[v]` chứa các đỉnh mà có cạnh `v→u`. Nếu là đồ thị vô hướng, mỗi cạnh `{v,u}` thường xuất hiện trong hai danh sách kề `adj[v]` và `adj[u]`; vòng lặp thuật toán không thay đổi về nguyên lý.
+Given a directed graph `G=(V,E)`, where `V` is the vertex set and `E` is the edge set. We store it as an **adjacency list**: `adj[v]` contains vertices u having an edge `v→u`. For an undirected graph, each edge `{v,u}` typically appears in both `adj[v]` and `adj[u]`; the algorithm loop remains unchanged in principle.
 
-Xét cấu trúc hình thoi:
+Consider the diamond structure:
 
 ~~~text
       0
@@ -24,31 +24,31 @@ Xét cấu trúc hình thoi:
       3
 ~~~
 
-Hai cạnh `1→3` và `2→3` đều dẫn tới đỉnh 3. Nếu BFS từ 0 đưa 1,2 vào queue và chỉ đánh dấu mỗi đỉnh khi **lấy khỏi queue**, thì lúc đang mở rộng 1 và 2, cả hai đều có thể thấy đỉnh 3 “chưa được đánh dấu” và cùng đưa 3 vào queue.
+Both edges `1→3` and `2→3` lead to vertex 3. If BFS from 0 puts 1 and 2 into the queue and only marks each vertex when **dequeued**, then while expanding 1 and 2, both can see vertex 3 as "unmarked" and both will enqueue 3.
 
-Điều này không có nghĩa rằng tồn tại hai đỉnh 3 khác nhau. Queue chứa **hai bản ghi cho cùng một đỉnh**, làm tăng bộ nhớ và số lần lấy ra. Với đồ thị có nhiều cạnh hội tụ hoặc nhiều cạnh song song, mức lãng phí có thể đáng kể.
+This does not mean there are two distinct vertices 3. The queue holds **two entries for the same vertex**, increasing memory and pop operations. On graphs with many converging or parallel edges, the waste can be substantial.
 
-**Điểm phân biệt:** “đỉnh đã được phát hiện” không đồng nghĩa “đã xử lý xong danh sách kề”. Ta có thể đánh dấu nó đã phát hiện dù nó vẫn đang **chờ trong queue**. Về mặt tránh lặp, đây chính là thông tin cần thiết.
+**Key distinction:** "the vertex has been discovered" is not the same as "its adjacency list has been fully processed." We can mark it discovered even while it is still **waiting in the queue**. For avoiding duplicates, that is precisely the needed information.
 
-## 2. Ba trạng thái khái niệm của một đỉnh
+## 2. Three Conceptual States of a Vertex
 
-Mặc dù BFS cơ bản chỉ cần một mảng boolean, nên hiểu ba trạng thái sau:
+Although basic BFS needs only one boolean array, it is helpful to understand these three states:
 
-| Trạng thái | Ý nghĩa | BFS | DFS |
+| State | Meaning | BFS | DFS |
 |---|---|---|---|
-| **WHITE / chưa phát hiện** | Chưa được đưa vào cấu trúc tìm kiếm | `visited[v]=false` | `color[v]=WHITE` |
-| **GRAY / đã phát hiện** | Đã lên lịch duyệt nhưng chưa hoàn tất mọi cạnh | Đang chờ queue hoặc đang mở rộng | Đang nằm trên stack đệ quy/khung |
-| **BLACK / đã hoàn tất** | Đã xét xong mọi cạnh đi ra | Đã mở rộng xong hàng kề | Đã quay lui khỏi khung |
+| **WHITE / undiscovered** | Not yet placed into the search structure | `visited[v]=false` | `color[v]=WHITE` |
+| **GRAY / discovered** | Scheduled for traversal, not all edges finished | Waiting in queue or currently expanding | Currently on recursion/frame stack |
+| **BLACK / finished** | All outgoing edges inspected | Neighbor list completely expanded | Backtracked out of frame |
 
-Nếu bài toán chỉ hỏi “đỉnh này có được lên lịch lần nào chưa?”, **GRAY và BLACK đều được tính là visited=true**. Không phải chờ BLACK mới cấm đưa đỉnh vào queue/stack lần nữa.
+If a problem only asks "has this vertex ever been scheduled?", **both GRAY and BLACK count as `visited=true`**. You do not wait until BLACK to forbid re-adding a vertex to the queue/stack.
 
-Trong BFS, có thể không lưu GRAY và BLACK riêng: dùng `seen[v]` từ lúc enqueue là đủ cho reachability và khoảng cách ngắn nhất không trọng số. Trong một số bài DFS như phát hiện chu trình có hướng, phân biệt GRAY với BLACK là **cần thiết**: một cạnh hướng tới đỉnh GRAY trên ngăn xếp đệ quy là back edge, còn cạnh tới BLACK không có cùng ý nghĩa.
+In BFS, storing GRAY and BLACK separately is unnecessary: using `seen[v]` from enqueue time suffices for reachability and unweighted shortest paths. In certain DFS problems such as directed cycle detection, distinguishing GRAY from BLACK is **essential**: a directed edge to a GRAY vertex on the recursion stack is a back edge, whereas an edge to BLACK does not carry the same meaning.
 
-**Lưu ý thuật ngữ:** tài liệu khác nhau có thể dùng tên `visited` để chỉ discovered hoặc processed. Trước khi sao chép mã, hãy xác định nó được bật **ở thời điểm nào**. Đặt tên `discovered` hoặc `seen` giúp tránh hiểu nhầm.
+**Terminology note:** different texts use the name `visited` to mean discovered or processed. Before copying code, verify **when** it is set. Naming it `discovered` or `seen` helps avoid confusion.
 
-## 3. Quy tắc BFS: đánh dấu trước khi enqueue
+## 3. The BFS Rule: Mark Before Enqueue
 
-BFS duyệt theo từng **lớp khoảng cách** tính bằng số cạnh từ nguồn. Mã lõi cho một nguồn s:
+BFS explores by **distance layers** measured in number of edges from the source. Core single-source code:
 
 ~~~text
 seen[s] = true
@@ -60,108 +60,108 @@ while queue is not empty:
     for each u in adj[v]:
         if seen[u]:
             continue
-        seen[u] = true        // ĐÁNH DẤU NGAY!
+        seen[u] = true        // MARK IMMEDIATELY!
         distance[u] = distance[v] + 1
         parent[u] = v
         queue.add(u)
 ~~~
 
-Thứ tự trong một lần phát hiện đỉnh u là:
+The sequence upon discovering vertex u is:
 
-**kiểm tra chưa phát hiện → đánh dấu seen[u] → gán distance/parent → enqueue(u).**
+**check undiscovered → mark `seen[u]` → assign `distance/parent` → `enqueue(u)`.**
 
-Với thực thi tuần tự thông thường, có thể gán thông tin và đánh dấu trước khi queue.add, miễn sao **đỉnh được đặt vào queue đúng một lần** và không có đoạn mở rộng khác thấy nó ở trạng thái chưa phát hiện. Mã Java dùng rõ thứ tự đánh dấu trước enqueue để minh họa.
+In normal sequential execution, assigning metadata and marking can precede `queue.add`, as long as **the vertex is placed in the queue once** and no other expansion sees it as undiscovered. The Java code explicitly marks before enqueueing for clarity.
 
-### Nguồn cũng phải được đánh dấu trước
+### The Source Must Also Be Marked First
 
-Ngay khi bắt đầu BFS:
+Right when BFS starts:
 
-`seen[s]=true` và `queue.add(s)`.
+`seen[s]=true` and `queue.add(s)`.
 
-Nếu quên bước này, một vòng khép hoặc cạnh đi về nguồn có thể khiến s bị enqueue thêm lần nữa. Chẳng hạn có cạnh `s→s` (self-loop). Nếu nguồn chưa được đánh dấu, khi xử lý nó ta sẽ thấy chính nó “chưa được thăm”, rồi enqueue lại.
+Forgetting this step lets a cycle or edge back to the source enqueue s a second time. For instance, with a self-loop `s→s`, if the source is unmarked, processing it sees itself as "unvisited" and re-enqueues it.
 
-Trong BFS nhiều nguồn, phải đánh dấu **từng nguồn khi cho vào queue lần đầu**. Nếu danh sách nguồn chứa trùng một đỉnh, không thêm trùng; các nguồn khác nhau ban đầu đều có khoảng cách 0.
+In multi-source BFS, mark **each source when placing it in the queue for the first time**. If the source list contains duplicate vertices, do not re-add duplicates; all distinct initial sources start at distance 0.
 
-### Tại sao kiểm tra nằm bên trong vòng lặp cạnh?
+### Why Is the Check Inside the Edge Loop?
 
-Một đỉnh v có thể có nhiều hàng xóm. Mỗi hàng xóm u cần một phép `if (!seen[u])` riêng. Không thể chỉ đánh dấu v một lần rồi enqueue mọi u vô điều kiện: khi một cạnh khác đi vào cùng u, queue sẽ lại chứa u.
+A vertex v may have many neighbors. Each neighbor u needs its own `if (!seen[u])` check. You cannot mark v once and unconditionally enqueue every u: when another edge enters the same u, the queue will receive u again.
 
-**Đánh dấu u là công việc diễn ra tại thời điểm phát hiện u qua cạnh v→u, không chờ đến lượt xử lý hàng kề của u.**
+**Marking u happens when discovering u via edge `v→u`, without waiting for u's turn to expand its own adjacency list.**
 
-## 4. Ví dụ cụ thể có cạnh lặp, hội tụ và chu trình
+## 4. Concrete Example with Duplicate Edges, Convergence, and Cycles
 
-Xét đồ thị **có hướng** 7 đỉnh, đánh số 0..6, với danh sách kề được duyệt đúng thứ tự hiển thị:
+Consider a 7-vertex **directed** graph numbered 0..6, with adjacency lists traversed in the exact order shown:
 
 ~~~text
-0: [1, 2, 1]   // Hai cạnh 0→1, một cạnh 0→2.
+0: [1, 2, 1]   // Two edges 0→1, one edge 0→2.
 1: [3, 4]
 2: [3, 4]
 3: [5]
 4: [5]
-5: [2]         // Tạo chu trình 2→3→5→2.
-6: []          // Không nối với các đỉnh còn lại.
+5: [2]         // Creates cycle 2→3→5→2.
+6: []          // Disconnected from the other vertices.
 ~~~
 
-Đỉnh 3 có thể được gặp từ cả 1 và 2; đỉnh 4 tương tự; đỉnh 5 từ cả 3 và 4; đỉnh 1 còn có **hai cạnh song song** đi từ 0. Đỉnh 6 không thể tới từ 0.
+Vertex 3 is reachable from both 1 and 2; likewise vertex 4; vertex 5 from both 3 and 4; vertex 1 even has **two parallel edges** from 0. Vertex 6 is unreachable from 0.
 
-### BFS từ 0: đánh dấu ngay lúc enqueue
+### BFS from 0: Mark Immediately on Enqueue
 
-- Ban đầu: `queue=[0]`, seen={0}, distance[0]=0.
-- Lấy 0: phát hiện 1, đánh dấu và enqueue 1; phát hiện 2, đánh dấu và enqueue 2; cạnh 0→1 thứ hai thấy 1 đã seen nên bỏ. Queue còn `[1,2]`.
-- Lấy 1: phát hiện 3 rồi 4. Queue còn `[2,3,4]`.
-- Lấy 2: cả 3 và 4 đã được phát hiện, không enqueue lại.
-- Lấy 3: phát hiện 5, enqueue 5.
-- Lấy 4: cạnh tới 5 đã seen, bỏ.
-- Lấy 5: cạnh tới 2 đã seen, bỏ, nên không lặp vô tận trong chu trình.
-- Queue rỗng; đỉnh 6 chưa được phát hiện.
+- Initially: `queue=[0]`, `seen={0}`, `distance[0]=0`.
+- Pop 0: discover 1, mark and enqueue 1; discover 2, mark and enqueue 2; second `0→1` edge sees 1 already seen and skips. Queue is `[1,2]`.
+- Pop 1: discover 3 then 4. Queue is `[2,3,4]`.
+- Pop 2: both 3 and 4 are already discovered, do not re-enqueue.
+- Pop 3: discover 5, enqueue 5.
+- Pop 4: edge to 5 is already seen, skip.
+- Pop 5: edge to 2 is already seen, skip, so no infinite cycle looping.
+- Queue is empty; vertex 6 was never discovered.
 
-Thứ tự lấy ra:
+Dequeue order:
 
 **`[0,1,2,3,4,5]`.**
 
-Mảng khoảng cách:
+Distance array:
 
 **`[0,1,1,2,2,3,-1]`**,
 
-trong đó -1 nghĩa là chưa tới được từ nguồn 0. Mảng cha:
+where -1 means unreachable from source 0. Parent array:
 
 **`[-1,0,0,1,1,3,-1]`**.
 
-Đỉnh 3 nhận cha 1 vì 1 được lấy ra và phát hiện 3 trước 2. Nếu đổi thứ tự danh sách kề, một đường đi ngắn nhất khác có thể được chọn, nhưng **độ dài ngắn nhất vẫn không đổi**.
+Vertex 3 gets parent 1 because 1 is dequeued and discovers 3 before 2. Changing adjacency list order can pick a different shortest path, yet the **shortest path length stays the same**.
 
-### Đếm số lần thêm queue
+### Counting Queue Insertions
 
-Có 6 đỉnh tới được từ 0, và mỗi đỉnh được enqueue đúng một lần:
+Six vertices are reachable from 0, and each vertex is enqueued once:
 
 **`enqueueCount=6`**.
 
-Đây là số lần enqueue **tổng cộng**, gồm cả lần thêm nguồn 0. Đỉnh 6 không được enqueue trong BFS từ 0.
+This is the **total** number of enqueues, including seeding source 0. Vertex 6 is never enqueued in BFS from 0.
 
-## 5. Nếu đánh dấu lúc dequeue thì sao?
+## 5. What Happens If Marking on Dequeue?
 
-Một phiên bản khác có thể thực hiện:
+An alternative version might do:
 
 ~~~text
 queue.add(source)
 while queue is not empty:
     v = queue.remove()
     if seen[v]:
-        continue          // BẮT BUỘC nếu đã để trùng trong queue.
+        continue          // MANDATORY when duplicates enter the queue.
     seen[v] = true
     process(v)
     for each u in adj[v]:
-        queue.add(u)       // Có thể thêm cùng u nhiều lần.
+        queue.add(u)       // May add the same u multiple times.
 ~~~
 
-Với phiên bản có `if seen[v] continue` trước khi mở rộng, mỗi đỉnh được **mở rộng danh sách kề tối đa một lần**, nên cách này vẫn có thể cho reachability đúng. Tuy nhiên, **queue có thể chứa nhiều bản ghi cho cùng một đỉnh**, tốn thêm số lần enqueue/dequeue và bộ nhớ.
+With `if seen[v] continue` before expanding, each vertex **expands its adjacency list at most once**, so this still computes reachability correctly. However, **the queue can hold multiple entries for the same vertex**, increasing enqueue/dequeue operations and memory.
 
-### Đếm chính xác trên ví dụ 7 đỉnh
+### Exact Count on the 7-Vertex Example
 
-Duyệt cùng thứ tự danh sách kề như phần trên:
+Traversing the same adjacency list order as above:
 
-| Đỉnh được lấy lần đầu | Các bản ghi được thêm tiếp | Tổng số lần enqueue sau đó |
+| Vertex Popped First Time | Entries Added Next | Cumulative Enqueues Afterward |
 |---|---|---:|
-| Khởi tạo | 0 | 1 |
+| Initialization | 0 | 1 |
 | 0 | 1, 2, 1 | 4 |
 | 1 | 3, 4 | 6 |
 | 2 | 3, 4 | 8 |
@@ -169,44 +169,44 @@ Duyệt cùng thứ tự danh sách kề như phần trên:
 | 4 | 5 | 10 |
 | 5 | 2 | 11 |
 
-Các bản ghi 1,3,4,5,2 xuất hiện lặp trong queue khi chúng đã/đang được chờ xử lý. Sau khi kiểm tra `seen[v]` ở dequeue, các bản ghi lặp được bỏ. Tổng:
+Entries 1,3,4,5,2 appear repeatedly in the queue while already queued or processed. After the `seen[v]` check at dequeue, duplicates are skipped. Totals:
 
-- Mark-on-enqueue: **6 lần enqueue, 6 lần dequeue**.
-- Mark-on-dequeue với bỏ bản ghi lặp: **11 lần enqueue, 11 lần dequeue**, nhưng vẫn chỉ mở rộng hàng kề của 6 đỉnh.
+- Mark-on-enqueue: **6 enqueues, 6 dequeues**.
+- Mark-on-dequeue skipping duplicates: **11 enqueues, 11 dequeues**, while still expanding only 6 vertices' neighbor lists.
 
-**Không khẳng định mark-on-dequeue luôn sai về kết quả.** Khi có kiểm tra bỏ trùng thật sự và xử lý khoảng cách/cha nhất quán, nó vẫn có thể tính reachability; vấn đề là thừa bản ghi và dễ sai nếu thiết kế thông tin đường đi không cẩn thận.
+**Do not claim mark-on-dequeue always produces wrong results.** With proper duplicate skipping and consistent distance/parent handling, it can still compute reachability; the downside is redundant entries and higher bug risk if path metadata is handled carelessly.
 
-### Khi nào bản mark-on-dequeue thực sự gây lỗi nặng?
+### When Does Mark-on-Dequeue Cause Severe Failure?
 
-Nếu dequeue một đỉnh đã visited mà **không bỏ qua việc mở rộng cạnh**, một đỉnh có thể sinh thêm các bản ghi lặp, tạo vòng lặp vô hạn trên chu trình. Nếu ghi đè `parent[u]` hoặc `distance[u]` ở mỗi lần enqueue mà không kiểm tra lần phát hiện đầu, có thể mất thông tin đường đi ngắn nhất.
+If a dequeued vertex already visited is **not skipped before expanding edges**, a vertex can spawn further duplicate entries, looping forever on cycles. If `parent[u]` or `distance[u]` is overwritten on every enqueue without checking first discovery, shortest-path data can be lost.
 
-Phân tích chính xác với danh sách kề:
+Exact analysis with adjacency lists:
 
-- Mark-on-enqueue: tổng enqueue tối đa số đỉnh tới được, O(V); queue tối đa O(V).
-- Mark-on-dequeue **có skip trước khi mở rộng**: mỗi đỉnh vẫn chỉ mở rộng một lần, mỗi cạnh trong danh sách kề được duyệt một lần; số lần enqueue tối đa `1+E_reachable`, nên **vẫn O(V+E) thời gian** theo cận thông thường, nhưng queue có thể lên tới O(E) bản ghi.
-- Mark-on-dequeue **không skip trước khi mở rộng**: không có bất biến mỗi đỉnh mở rộng một lần, và chu trình có thể khiến thuật toán không kết thúc.
+- Mark-on-enqueue: total enqueues at most reachable vertices, O(V); queue at most O(V).
+- Mark-on-dequeue **with skip before expansion**: each vertex still expands once, each adjacency entry is scanned once; total enqueues at most `1+E_reachable`, so **still O(V+E) time** under standard bounds, though the queue can grow to O(E) entries.
+- Mark-on-dequeue **without skip before expansion**: no once-per-vertex expansion invariant, and cycles may prevent termination.
 
-Điểm học thuật là **đúng đắn, hằng số vận hành và bộ nhớ**; không nên tuyên bố bản có skip ở dequeue mặc nhiên chạy thời gian hàm mũ nếu mỗi cạnh chỉ được mở rộng một lần.
+The academic takeaway is **correctness, operational constants, and space**; never claim the dequeue-skipping version automatically takes exponential time when each edge is expanded once.
 
-## 6. Vì sao BFS mark-on-enqueue vẫn tìm đường đi ngắn nhất?
+## 6. Why Does Mark-on-Enqueue BFS Still Find Shortest Paths?
 
-Với đồ thị **không trọng số** hoặc mọi cạnh có cùng chi phí một đơn vị, định nghĩa `dist[v]` là số cạnh ít nhất từ s đến v.
+In an **unweighted** graph (or one where all edges cost one unit), define `dist[v]` as the minimum number of edges from s to v.
 
-**Bất biến 1: hàng đợi FIFO xử lý các lớp khoảng cách theo thứ tự không giảm.** Ban đầu nguồn có khoảng cách 0. Khi đang lấy v ở lớp d, mọi đỉnh u mới phát hiện qua v được gán d+1 và thêm vào **cuối** queue. Không có đỉnh thuộc lớp lớn hơn bị xử lý trước một đỉnh lớp nhỏ hơn còn đang chờ.
+**Invariant 1: the FIFO queue processes distance layers in non-decreasing order.** Initially, the source has distance 0. When popping v at layer d, any newly discovered vertex u via v gets d+1 and goes to the **back** of the queue. No vertex in a larger layer is processed ahead of a waiting vertex in a smaller layer.
 
-**Bất biến 2: lần đầu một đỉnh được phát hiện là qua đường đi có số cạnh nhỏ nhất.** Giả sử u được phát hiện với khoảng cách d+1 từ v. Nếu tồn tại đường ngắn hơn, tiền nhiệm của u trên đường ấy phải thuộc một lớp nhỏ hơn d và đã được xử lý trước v; khi đó u đã được phát hiện sớm hơn — mâu thuẫn.
+**Invariant 2: the first time a vertex is discovered is via a minimum-edge path.** Suppose u is discovered with distance d+1 from v. If a shorter path existed, u's predecessor on that shorter path would lie in a layer smaller than d and would have been processed before v; u would have been discovered earlier—a contradiction.
 
-Vì vậy sau lần phát hiện đầu:
+Therefore, after first discovery:
 
-- `seen[u]=true` là an toàn: không cần cho u vào queue lần nữa chỉ để xét một đường dài hơn hoặc bằng.
-- `dist[u]=dist[v]+1` là khoảng cách ngắn nhất.
-- `parent[u]=v` xác định một đường đi ngắn nhất từ s tới u.
+- `seen[u]=true` is safe: no need to re-enqueue u just to inspect an equal or longer path.
+- `dist[u]=dist[v]+1` is the shortest distance.
+- `parent[u]=v` defines a shortest path from s to u.
 
-**Quan trọng:** bằng chứng dựa vào cấu trúc **FIFO và độ dài cạnh bằng nhau**. Không tự áp dụng “mark ngay khi thấy” cho mọi thuật toán đường đi ngắn nhất có trọng số.
+**Important:** the proof relies on **FIFO order and equal edge lengths**. Do not blindly apply "mark immediately on sight" to arbitrary weighted shortest-path algorithms.
 
-### Cách dựng đường đi từ parent
+### Reconstructing the Path from `parent`
 
-Nếu `dist[target]==-1`, không có đường từ source tới target. Nếu có:
+If `dist[target]==-1`, no path exists from source to target. Otherwise:
 
 ~~~text
 path = []
@@ -216,19 +216,19 @@ while v != -1:
     v = parent[v]
 ~~~
 
-Với parent nguồn bằng -1, chuỗi ngược dừng đúng ở source. Trên đồ thị ví dụ, từ 0 tới 5 sẽ có một đường đi ngắn nhất:
+With `parent[source]=-1`, backtracking stops cleanly at `source`. On the sample graph, from 0 to 5 a shortest path is:
 
-**`[0,1,3,5]`**, dài **3 cạnh**.
+**`[0,1,3,5]`**, of length **3 edges**.
 
-Nếu source=target, đường đi chỉ gồm một đỉnh. Nếu muốn thứ tự đường đi từ source tới target, có thể ghi theo chiều target→source rồi đảo ngược danh sách.
+If `source=target`, the path has one vertex. If building the path from source to target, you can record `target→source` and reverse the list.
 
-## 7. DFS: đánh dấu lúc bắt đầu khám phá đỉnh
+## 7. DFS: Marking at Start of Vertex Exploration
 
-DFS ưu tiên đi sâu theo một nhánh trước khi quay lại. Trong DFS đệ quy chuẩn, một lời gọi:
+DFS prioritizes going deep down one branch before returning. In standard recursive DFS, a call does:
 
 ~~~text
 dfs(v):
-    seen[v] = true            // Ngay khi vào v.
+    seen[v] = true            // Immediately upon entering v.
     processOnEntry(v)
     for each u in adj[v]:
         if not seen[u]:
@@ -237,15 +237,15 @@ dfs(v):
     processOnExit(v)
 ~~~
 
-Đánh dấu **ngay lúc bắt đầu dfs(v)** giúp ngăn một cạnh quay lại v tạo thêm lời gọi dfs(v) trong khi v còn nằm trên stack, tránh lặp vô tận trên chu trình.
+Marking **right at the start of `dfs(v)`** prevents an edge leading back to v from spawning another `dfs(v)` call while v is still on the stack, preventing infinite loops on cycles.
 
-Một DFS không đệ quy đơn giản có thể dùng `stack.push` để đưa các đỉnh được phát hiện vào stack; khi ấy thường đánh dấu **trước hoặc ngay lúc push**. Điều này đảm bảo không có hai bản ghi của cùng đỉnh trong stack, giống quy tắc mark-on-enqueue của BFS.
+A simple non-recursive DFS can use `stack.push` to place discovered vertices on the stack; it typically marks **before or right at push**. That prevents duplicate copies of the same vertex on the stack, analogous to BFS's mark-on-enqueue rule.
 
-**Nhưng có một khác biệt quan trọng về thứ tự DFS.** Nếu một vòng lặp stack đơn giản **push tất cả hàng xóm** (đánh dấu ngay khi push), những đỉnh được push sớm có thể bị xem là đã phát hiện **trước khi khám phá xong nhánh của hàng xóm khác**. Cây cha và thứ tự vào đỉnh có thể khác DFS đệ quy.
+**Yet there is a crucial difference in DFS order.** If a simple stack loop **pushes all neighbors** (marking on push), vertices pushed early may be treated as discovered **before finishing the branch of another neighbor**. The parent tree and entry order can differ from recursive DFS.
 
-## 8. “Đảo thứ tự push” chưa chắc tái tạo DFS đệ quy
+## 8. "Reversing Push Order" Does Not Guarantee Matching Recursive DFS
 
-Xét đồ thị:
+Consider the graph:
 
 ~~~text
 0: [1,2]
@@ -253,34 +253,34 @@ Xét đồ thị:
 2: []
 ~~~
 
-DFS đệ quy theo thứ tự danh sách kề:
+Recursive DFS in adjacency list order:
 
-1. Vào 0.
-2. Từ 0 gọi DFS(1).
-3. Từ 1 phát hiện 2 rồi gọi DFS(2).
-4. Quay lui; cạnh 0→2 sau đó thấy 2 đã visited.
+1. Enter 0.
+2. From 0 call `DFS(1)`.
+3. From 1 discover 2 and call `DFS(2)`.
+4. Backtrack; edge `0→2` later sees 2 is already visited.
 
-**Cha của 2 là 1**, thứ tự vào đỉnh là `[0,1,2]`.
+**Parent of 2 is 1**, entry order is `[0,1,2]`.
 
-Nếu DFS stack đơn giản từ 0 **push các hàng xóm theo thứ tự ngược** để khi pop được 1 trước 2:
+If a simple stack DFS from 0 **pushes neighbors in reverse order** so popping gets 1 before 2:
 
-- Push 2 và **đánh dấu 2 ngay**.
-- Push 1 và **đánh dấu 1 ngay**.
-- Pop 1; cạnh 1→2 thấy 2 đã seen nên không đi tiếp.
-- Pop 2 sau đó.
+- Push 2 and **mark 2 immediately**.
+- Push 1 and **mark 1 immediately**.
+- Pop 1; edge `1→2` sees 2 already seen and skips.
+- Pop 2 afterward.
 
-Thứ tự pop có thể vẫn là `[0,1,2]`, nhưng **cha của 2 là 0, không phải 1**. Vì vậy “đảo thứ tự hàng xóm khi push” chỉ có thể mô phỏng một số thứ tự thăm, **không đảm bảo trùng cây DFS đệ quy trên đồ thị tổng quát**.
+Pop order happens to remain `[0,1,2]`, yet **parent of 2 is 0, not 1**. Thus "reversing neighbor push order" only mimics some visit sequences; it **does not guarantee matching the recursive DFS tree on general graphs**.
 
-Điều này đặc biệt quan trọng nếu kết quả cần **cạnh cây DFS, thời điểm vào/ra, phát hiện chu trình, articulation points, bridges, hoặc thứ tự hậu duyệt**. Một “stack DFS” phát hiện trước toàn bộ hàng xóm không thể thay thế trực tiếp khung đệ quy mà không xem lại bất biến.
+This matters greatly if results require **DFS tree edges, entry/exit times, cycle detection, articulation points, bridges, or postorder**. A "stack DFS" that pre-discovers all neighbors cannot directly replace recursion frames without re-checking invariants.
 
-## 9. Stack gồm khung: mô phỏng đúng DFS đệ quy
+## 9. Frame Stack: Faithfully Simulating Recursive DFS
 
-Muốn bảo toàn chính xác thứ tự DFS đệ quy theo `adj[v]`, mỗi khung stack lưu:
+To preserve exact recursive DFS order according to `adj[v]`, each stack frame stores:
 
-- `v`: đỉnh đang được khám phá.
-- `nextNeighbor`: chỉ số của **cạnh kề tiếp theo** chưa xét trong `adj[v]`.
+- `v`: vertex currently being explored.
+- `nextNeighbor`: index of the **next unchecked neighbor** in `adj[v]`.
 
-Thuật toán:
+Algorithm:
 
 ~~~text
 seen[source] = true
@@ -297,7 +297,7 @@ while stack is not empty:
         continue
 
     u = adj[v][frame.nextNeighbor]
-    frame.nextNeighbor++     // Ghi nhớ vị trí trước khi vào u.
+    frame.nextNeighbor++     // Remember position before entering u.
 
     if seen[u]:
         continue
@@ -308,45 +308,45 @@ while stack is not empty:
     stack.push(Frame(u, nextNeighbor=0))
 ~~~
 
-Vòng lặp chỉ xem **một cạnh kề mỗi lần**. Khi gặp đỉnh u chưa thấy, nó đánh dấu u và đẩy **một khung mới**; các cạnh còn lại của v sẽ được xét **sau khi khung u đã hoàn tất** — đúng hành vi DFS đệ quy.
+The loop inspects **one adjacent edge at a time**. Upon meeting an unseen vertex u, it marks u and pushes **a new frame**; v's remaining edges will be examined **after u's frame finishes**—matching recursive DFS behavior.
 
-**Bất biến stack frames:** những khung trên stack chính là đường đi đệ quy đang mở. Mỗi frame nhớ đã xét bao nhiêu cạnh, nên khi con hoàn tất, frame cha tiếp tục từ vị trí cũ. Mỗi đỉnh được push tối đa một lần vì đánh dấu trước push; mỗi cạnh trong danh sách kề được xét một lần.
+**Frame stack invariant:** frames on the stack form the open recursive path. Each frame tracks how many edges it has checked, so when a child finishes, the parent frame resumes from its old position. Each vertex is pushed at most once due to mark-before-push; each adjacency entry is checked once.
 
-Thời gian O(V+E) và bộ nhớ phụ O(V) cho seen/parent/frames trong đồ thị đã lưu bằng danh sách kề; độ sâu stack không vượt số đỉnh tới được.
+Time is O(V+E) and auxiliary space is O(V) for `seen/parent/frames` on an adjacency list graph; stack depth never exceeds reachable vertices.
 
-### Truy vết trên đồ thị 7 đỉnh
+### Trace on the 7-Vertex Graph
 
-Với `adj` ở phần 4 và DFS bắt đầu ở 0, khung DFS lần lượt đi:
+With `adj` from Section 4 and DFS starting at 0, the DFS frames proceed:
 
 `0→1→3→5→2→4`.
 
-Thứ tự **vào đỉnh** là:
+The **entry order** is:
 
 **`[0,1,3,5,2,4]`**.
 
-Mảng parent:
+The parent array:
 
 **`[-1,0,5,1,2,3,-1]`**.
 
-Đỉnh 2 có parent=5 vì 2 được phát hiện **từ cạnh 5→2** trước khi DFS quay về 0 và xem cạnh 0→2. Ngược lại BFS có parent[2]=0 vì BFS phát hiện 2 trực tiếp từ nguồn. Do đó **đường đi cha của DFS không nhất thiết là đường đi ngắn nhất**.
+Vertex 2 has `parent=5` because 2 was discovered **from edge `5→2`** before DFS backtracked to 0 and checked `0→2`. Conversely, BFS has `parent[2]=0` because BFS discovered 2 directly from the source. Hence **DFS parent paths are not necessarily shortest paths**.
 
-## 10. DFS ba màu: khi cần phân biệt đang mở và hoàn tất
+## 10. Three-Color DFS: Distinguishing Active vs. Finished
 
-Một mảng boolean có thể đủ cho reachability. Nhưng một số tác vụ phụ thuộc vào **trạng thái đang nằm trên stack**:
+A boolean array suffices for reachability. Some tasks, however, depend on **whether a vertex is still on the stack**:
 
-- **WHITE:** chưa khám phá.
-- **GRAY:** đã vào DFS nhưng còn trên stack đệ quy/frames.
-- **BLACK:** đã xét xong toàn bộ cạnh ra.
+- **WHITE:** undiscovered.
+- **GRAY:** entered DFS and still on the recursion/frame stack.
+- **BLACK:** finished all outgoing edges.
 
-Trong đồ thị **có hướng**, cạnh từ đỉnh v đang GRAY tới một đỉnh u cũng đang GRAY biểu thị **back edge** và cho biết có một chu trình có hướng. Cạnh tới BLACK có thể là cạnh chéo hoặc xuôi, **không tự chứng minh chu trình**.
+In a **directed** graph, an edge from a GRAY vertex v to a GRAY vertex u indicates a **back edge** and reveals a directed cycle. An edge to BLACK can be a cross or forward edge and **does not by itself prove a cycle**.
 
-Với đồ thị **vô hướng**, một cạnh ngược về parent là bình thường, nên phát hiện chu trình phải phân biệt cạnh parent. Khi có **nhiều cạnh song song**, chỉ kiểm tra “u != parent[v]” có thể chưa đủ để phân biệt đúng từng **cạnh**; thuật toán tinh tế có thể cần **edge ID** thay vì chỉ vertex ID.
+In an **undirected** graph, a back edge to `parent` is normal, so cycle detection must distinguish the parent edge. With **parallel edges**, simply checking `u != parent[v]` may not distinguish individual **edges**; subtle algorithms may need **edge IDs** rather than just vertex IDs.
 
-**Không đánh đồng** “đã visited” với “đã finished”. Cấm enqueue lại một đỉnh là một mục tiêu; nhận diện cạnh ngược trên stack là mục tiêu khác. Hãy chọn số trạng thái tối thiểu nhưng đủ cho chứng minh của bài toán.
+**Do not equate** "visited" with "finished." Preventing duplicate enqueues is one goal; identifying back edges on the stack is another. Choose the minimal state representation sufficient for your algorithm's proof.
 
-## 11. BFS nhiều nguồn: đánh dấu từng nguồn khi khởi tạo
+## 11. Multi-Source BFS: Marking Each Source on Initialization
 
-Nếu muốn khoảng cách ngắn nhất từ **một trong nhiều nguồn** tới mọi đỉnh trong đồ thị không trọng số, dùng multi-source BFS:
+When finding the shortest distance from **any of several sources** to every vertex in an unweighted graph, use multi-source BFS:
 
 ~~~text
 for each vertex v:
@@ -369,20 +369,20 @@ while queue not empty:
             queue.add(u)
 ~~~
 
-Tất cả nguồn hợp lệ có khoảng cách 0. Nguồn bị lặp trong danh sách chỉ được đưa vào queue một lần. Khi một đỉnh lần đầu được phát hiện, đường đi đó có số cạnh ngắn nhất tính từ **tập nguồn**.
+All valid sources start at distance 0. Duplicate sources in the input list are enqueued only once. When a vertex is first discovered, its path has the minimum number of edges from the **source set**.
 
-Với đồ thị mẫu và `sources=[0,6,0]`:
+With the sample graph and `sources=[0,6,0]`:
 
-- Queue khởi tạo chứa 0,6; phần tử 0 lặp không được thêm.
-- Thứ tự dequeue là **`[0,6,1,2,3,4,5]`**.
-- Khoảng cách tới tập nguồn là **`[0,1,1,2,2,3,0]`**.
-- Tổng số lần enqueue là **7**: cả 7 đỉnh đều được phát hiện một lần.
+- Initial queue contains 0,6; duplicate 0 is skipped.
+- Dequeue order is **`[0,6,1,2,3,4,5]`**.
+- Distance to the source set is **`[0,1,1,2,2,3,0]`**.
+- Total enqueues is **7**: all 7 vertices are discovered once.
 
-Nếu `sources=[]`, không có đỉnh nào được phát hiện và tất cả khoảng cách giữ -1. Nếu nguồn ngoài miền 0..V−1, API nên từ chối; không bỏ qua âm thầm một chỉ số không hợp lệ trừ khi hợp đồng quy định.
+If `sources=[]`, no vertex is discovered and all distances remain -1. If a source is outside `0..V−1`, the API should reject it; never silently ignore invalid indices unless the contract states otherwise.
 
-### Duyệt tất cả thành phần
+### Traversing All Components
 
-BFS/DFS từ một nguồn chỉ tới các đỉnh **có đường đi từ nguồn**. Muốn duyệt tất cả đỉnh, đặt vòng lặp ngoài:
+Single-source BFS/DFS only reaches vertices **having a path from the source**. To visit all vertices, wrap in an outer loop:
 
 ~~~text
 for s from 0 to V-1:
@@ -392,13 +392,13 @@ for s from 0 to V-1:
         run the standard BFS expansion from s
 ~~~
 
-Mảng `seen` phải **tồn tại xuyên suốt các thành phần**. Trong đồ thị có hướng, vòng lặp này tạo một rừng duyệt theo các lần đạt tới; nó **không tự tìm strong connected components**. Để tìm SCC, dùng thuật toán chuyên biệt như Kosaraju hoặc Tarjan.
+The `seen` array must **persist across components**. In directed graphs, this loop yields a reachability search forest; it **does not automatically find strongly connected components**. To find SCCs, use specialized algorithms like Kosaraju or Tarjan.
 
-## 12. Đánh dấu sớm không áp dụng nguyên xi cho Dijkstra
+## 12. Early Marking Does Not Transfer Verbatim to Dijkstra
 
-Đây là một giới hạn quan trọng: quy tắc **“đánh dấu ngay khi đưa vào queue”** là đúng cho BFS đường đi ngắn nhất **không trọng số**. Với Dijkstra trên đồ thị có **trọng số không âm**, lần đầu phát hiện một đỉnh **chưa chắc** là khi đã biết đường đi rẻ nhất tới nó.
+This is an important boundary: the rule **"mark right when adding to the queue"** holds for **unweighted** shortest-path BFS. In Dijkstra on graphs with **non-negative weights**, first discovering a vertex **does not guarantee** the cheapest path to it is already known.
 
-Phản ví dụ:
+Counterexample:
 
 ~~~text
 s --10--> A
@@ -406,34 +406,34 @@ s --10--> A
   \--1--> B --1--> A
 ~~~
 
-Từ s, ta có thể phát hiện A với chi phí 10 và B với chi phí 1. Nhưng đường `s→B→A` có chi phí **2**, tốt hơn 10.
+From s, we can discover A with cost 10 and B with cost 1. Yet path `s→B→A` costs **2**, better than 10.
 
-Nếu đánh dấu A là “đã chốt” ngay lúc đưa nó vào **priority queue**, rồi cấm mọi cập nhật tới A, thuật toán sẽ giữ sai chi phí 10. Dijkstra chuẩn cho phép **relax** một đỉnh nhiều lần; nó **chốt (settle/finalize)** khoảng cách khi lấy ra đỉnh có khoảng cách tạm nhỏ nhất phù hợp từ priority queue, với điều kiện trọng số không âm. Với heap không hỗ trợ decrease-key, có thể có nhiều bản ghi cho cùng đỉnh và **bỏ bản ghi lỗi thời (stale)** khi pop.
+If you mark A as "settled" right when pushing it into the **priority queue** and forbid further updates to A, the algorithm retains the wrong cost 10. Standard Dijkstra allows **relaxing** a vertex multiple times; it **settles/finalizes** distance when popping the valid minimum tentative distance from the priority queue, given non-negative weights. With heaps lacking decrease-key, multiple entries for the same vertex can exist, and **stale entries are skipped** on pop.
 
-Do đó:
+Summary:
 
-| Thuật toán | Thời điểm đánh dấu chính | Vì sao |
+| Algorithm | Primary Marking Moment | Why |
 |---|---|---|
-| BFS không trọng số | **Lần đầu enqueue** | FIFO theo lớp số cạnh, lần đầu đã tối ưu |
-| DFS reachability | **Lúc bắt đầu khám phá / push frame** | Tránh lặp, mô tả nhánh đang mở |
-| DFS phát hiện chu trình có hướng | GRAY khi vào, BLACK khi ra | Phân biệt đang trên stack với đã xong |
-| Dijkstra trọng số không âm | Chốt khi lấy được khoảng cách nhỏ nhất hợp lệ từ PQ | Một đỉnh có thể được cải thiện sau lần phát hiện đầu |
-| Bellman-Ford | Không dùng visited kiểu “cấm relax” | Cạnh cần được relax nhiều lượt |
+| Unweighted BFS | **First enqueue** | FIFO by edge-count layers, first discovery is optimal |
+| DFS reachability | **Start of exploration / frame push** | Prevents loops, models active branch |
+| DFS directed cycle check | GRAY on entry, BLACK on exit | Distinguishes on-stack from finished |
+| Non-negative Dijkstra | Settle when popping valid min distance from PQ | A vertex can be improved after first discovery |
+| Bellman–Ford | Do not use "forbid relax" visited | Edges need multiple relaxation passes |
 
-Không chuyển một mẫu visited từ BFS sang Dijkstra, 0-1 BFS, A* hoặc thuật toán khác mà không kiểm tra **bất biến tối ưu** và mục tiêu của nó. Trong một số thuật toán tìm đường, đưa một trạng thái vào cấu trúc chờ nhiều lần **là chủ đích** khi tìm được giá trị tốt hơn.
+Never port a `visited` pattern from BFS to Dijkstra, 0-1 BFS, A*, or other algorithms without checking its **optimality invariant** and goal. In several pathfinding algorithms, pushing a state into the pending structure multiple times **is intentional** whenever a better value is found.
 
-## 13. Java 17+ hoàn chỉnh: BFS, DFS frames, multi-source và đối chứng
+## 13. Complete Java 17+: BFS, DFS Frames, Multi-Source, and Benchmark
 
-Chương trình sau minh họa ba kỹ thuật có chủ đích:
+The program below intentionally demonstrates four techniques:
 
-1. **`bfs`:** mark-on-enqueue, tìm thứ tự duyệt, khoảng cách, parent và số lần enqueue.
-2. **`dfsRecursiveOrderWithFrames`:** dùng stack khung, đánh dấu ngay khi push khung, tái hiện thứ tự vào đỉnh và cây cha của DFS đệ quy theo đúng `adj[v]`.
-3. **`multiSourceBfs`:** khởi tạo các nguồn không trùng, tất cả ở distance 0.
-4. **`countEnqueuesMarkOnDequeue`:** chỉ là **đối chứng số thao tác**; đánh dấu khi dequeue và bỏ các bản ghi trùng trước khi mở rộng, để thấy chi phí dư thừa nhưng không sinh vòng vô hạn.
+1. **`bfs`:** mark-on-enqueue, recording visit order, distances, parents, and enqueue count.
+2. **`dfsRecursiveOrderWithFrames`:** uses a frame stack, marks right on frame push, and reproduces the entry order and parent tree of recursive DFS following `adj[v]`.
+3. **`multiSourceBfs`:** seeds deduplicated sources all at distance 0.
+4. **`countEnqueuesMarkOnDequeue`:** purely an **operation-count comparison**; marks on dequeue and skips duplicates before expanding, showing redundant queue work without infinite looping.
 
-**Hợp đồng đầu vào:** đồ thị được lưu bằng `int[][]` danh sách kề có hướng; các hàng phải khác null, mọi hàng xóm phải thuộc `0..V−1`; cạnh trùng, self-loop và chu trình được chấp nhận. BFS/DFS một nguồn yêu cầu source hợp lệ. Multi-source yêu cầu mảng nguồn không null; danh sách nguồn rỗng được chấp nhận. Mọi khoảng cách là **số cạnh**, không phải tổng trọng số.
+**Input contract:** graphs are stored as `int[][]` directed adjacency lists; rows must be non-null and neighbors within `0..V−1`; duplicate edges, self-loops, and cycles are accepted. Single-source BFS/DFS requires a valid source. Multi-source requires a non-null source array; an empty source list is accepted. All distances are **edge counts**, not total weights.
 
-Lưu thành **`VisitTimingGraphDemo.java`**:
+Save as **`VisitTimingGraphDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -485,7 +485,7 @@ public final class VisitTimingGraphDemo {
         }
     }
 
-    // BFS chuẩn: đánh dấu ngay lúc phát hiện, trước enqueue.
+    // Standard BFS: mark immediately on discovery, before enqueue.
     static BfsResult bfs(int[][] graph, int source) {
         validateGraph(graph);
         int n = graph.length;
@@ -513,7 +513,7 @@ public final class VisitTimingGraphDemo {
                 if (seen[u]) {
                     continue;
                 }
-                seen[u] = true;      // Trước khi đưa vào queue.
+                seen[u] = true;      // Before adding to queue.
                 dist[u] = dist[v] + 1;
                 parent[u] = v;
                 queue.addLast(u);
@@ -524,7 +524,7 @@ public final class VisitTimingGraphDemo {
                 List.copyOf(order), dist, parent, enqueues);
     }
 
-    // Đối chứng: bỏ bản ghi lặp khi dequeue, nhưng enqueue dư.
+    // Comparison: skip duplicates on dequeue, but over-enqueue.
     static long countEnqueuesMarkOnDequeue(
             int[][] graph, int source) {
         validateGraph(graph);
@@ -538,7 +538,7 @@ public final class VisitTimingGraphDemo {
         while (!queue.isEmpty()) {
             int v = queue.removeFirst();
             if (seen[v]) {
-                continue; // Phải bỏ qua trước khi mở rộng hàng kề.
+                continue; // Must skip before expanding neighbors.
             }
             seen[v] = true;
             for (int u : graph[v]) {
@@ -549,7 +549,7 @@ public final class VisitTimingGraphDemo {
         return enqueues;
     }
 
-    // Stack frame giữ đúng vị trí cạnh kế tiếp của DFS đệ quy.
+    // Frame stack preserves exact next-edge position of recursive DFS.
     static DfsResult dfsRecursiveOrderWithFrames(
             int[][] graph, int source) {
         validateGraph(graph);
@@ -571,7 +571,7 @@ public final class VisitTimingGraphDemo {
             int v = frame.vertex;
 
             if (frame.nextNeighbor == graph[v].length) {
-                stack.pop(); // Tương đương kết thúc dfs(v).
+                stack.pop(); // Equivalent to returning from dfs(v).
                 continue;
             }
 
@@ -589,7 +589,7 @@ public final class VisitTimingGraphDemo {
         return new DfsResult(List.copyOf(order), parent);
     }
 
-    // Nhiều nguồn, mỗi nguồn khác nhau chỉ enqueue một lần.
+    // Multi-source, each distinct source enqueued once.
     static BfsResult multiSourceBfs(
             int[][] graph, int[] sources) {
         validateGraph(graph);
@@ -641,8 +641,8 @@ public final class VisitTimingGraphDemo {
     }
 
     public static void main(String[] args) {
-        // Đồ thị có hướng; 0→1 xuất hiện hai lần,
-        // 2→3→5→2 là một chu trình; 6 đứng riêng.
+        // Directed graph; 0→1 appears twice,
+        // 2→3→5→2 is a cycle; 6 is isolated.
         int[][] graph = {
             {1, 2, 1}, // 0
             {3, 4},    // 1
@@ -681,14 +681,14 @@ public final class VisitTimingGraphDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac VisitTimingGraphDemo.java
 java VisitTimingGraphDemo
 ~~~
 
-**Đầu ra chính xác (danh sách kề và thứ tự duyệt như mã):**
+**Exact output (adjacency lists and traversal order as coded):**
 
 ~~~text
 BFS order: [0, 1, 2, 3, 4, 5]
@@ -703,124 +703,124 @@ Multi-source distances: [0, 1, 1, 2, 2, 3, 0]
 Multi-source enqueues: 7
 ~~~
 
-### Đọc các kết quả
+### Reading the Results
 
-**BFS:** đỉnh 3 và 4 thuộc lớp khoảng cách 2; đỉnh 5 thuộc lớp 3; đỉnh 6 không tới được từ nguồn 0 nên có distance và parent là -1.
+**BFS:** vertices 3 and 4 belong to distance layer 2; vertex 5 belongs to layer 3; vertex 6 is unreachable from source 0, so its distance and parent are -1.
 
-**Enqueue count:** 6 lần khi mark-on-enqueue; 11 lần với bản đối chứng chỉ mark khi dequeue và kiểm tra bỏ trùng. Bản đối chứng không đo thời gian CPU, mà đo **số bản ghi đưa vào queue** trên chính đồ thị này.
+**Enqueue count:** 6 times with mark-on-enqueue; 11 times in the comparison version that only marks on dequeue and checks for duplicates. The comparison does not measure CPU time; it measures the **number of entries placed into the queue** on this exact graph.
 
-**DFS:** thứ tự `[0,1,3,5,2,4]` khác BFS vì DFS đi sâu qua 1→3→5→2 trước khi quay lại cạnh 0→2. Các parent DFS cũng khác, và chúng không nhằm tối ưu số cạnh.
+**DFS:** order `[0,1,3,5,2,4]` differs from BFS because DFS goes deep via 1→3→5→2 before returning to edge 0→2. DFS parents also differ, and are not meant to optimize edge count.
 
-**Multi-source:** hai nguồn thực sự khác nhau là 0 và 6 (0 lặp lại bị bỏ). Queue đầu là [0,6], vì vậy order đưa 6 vào ngay sau 0, và mọi đỉnh đều được khám phá một lần.
+**Multi-source:** the two actually distinct sources are 0 and 6 (duplicate 0 is skipped). Initial queue is `[0,6]`, so `order` puts 6 right after 0, and every vertex is discovered once.
 
-## 14. Độ phức tạp: thứ gì giảm khi đánh dấu sớm?
+## 14. Complexity: What Shrinks When Marking Early?
 
-Giả sử đồ thị biểu diễn bằng danh sách kề, có V đỉnh, E phần tử cạnh. Với đồ thị vô hướng lưu hai chiều, E trong công thức có thể hiểu là số **mục danh sách kề**, khoảng 2 lần số cạnh vô hướng.
+Assume the graph is represented by an adjacency list with V vertices and E edge entries. For an undirected graph stored bidirectionally, E in the formula can be read as the number of **adjacency entries**, roughly twice the undirected edge count.
 
-### BFS mark-on-enqueue
+### Mark-on-Enqueue BFS
 
-- Mỗi đỉnh được enqueue/dequeue tối đa một lần.
-- Mỗi hàng kề của đỉnh được khám phá được quét một lần.
-- Tổng công việc **O(V+E)** nếu bao gồm khởi tạo mảng `seen/dist/parent` cho V đỉnh.
-- Bộ nhớ phụ: mảng trạng thái, distance, parent và queue, tất cả **O(V)**; nếu lưu thứ tự duyệt cũng O(V).
-- Các cạnh song song làm tăng E và số lần kiểm tra `seen[u]` nhưng **không làm tăng số lần enqueue một đỉnh**.
+- Each vertex is enqueued/dequeued at most once.
+- Each adjacency row of a discovered vertex is scanned once.
+- Total work is **O(V+E)** including initialization of `seen/dist/parent` arrays for V vertices.
+- Auxiliary space: state, distance, parent arrays, and queue, all **O(V)**; if storing traversal order, also O(V).
+- Parallel edges increase E and the number of `seen[u]` checks, but **do not increase how many times a vertex is enqueued**.
 
-Nếu chỉ thăm một thành phần, chính xác hơn có thể nói quét các cạnh đi ra từ các đỉnh đạt tới và vẫn tốn O(V) khi cấp phát/khởi tạo mảng dài V.
+If only one component is visited, it is more precise to say we scan outgoing edges of reachable vertices while still spending O(V) to allocate/initialize length-V arrays.
 
-### Bản mark-on-dequeue có bỏ trùng
+### Mark-on-Dequeue with Duplicate Skipping
 
-Nếu mỗi đỉnh chỉ được mở rộng **ở lần dequeue đầu**, số lần quét cạnh vẫn O(E) và thời gian tổng thể thường vẫn **O(V+E)**. Nhưng có thể enqueue mỗi mục cạnh đi ra từ các đỉnh được mở rộng, tức O(E) bản ghi, khiến queue chiếm **O(V+E)** bộ nhớ theo cận trên tổng quát, không còn bảo đảm O(V) bản ghi trong hàng đợi.
+If each vertex is expanded **only on its first dequeue**, edge scans remain O(E) and overall time usually stays **O(V+E)**. However, every outgoing edge entry from expanded vertices can be enqueued—O(E) entries—raising worst-case queue space to **O(V+E)** in general rather than guaranteeing O(V) queue entries.
 
-Ví dụ có nhiều cạnh song song cùng đi tới một đỉnh: queue có thể chứa rất nhiều bản ghi giống nhau trước khi bất kỳ bản nào được dequeue. Mark-on-enqueue tránh hoàn toàn tình huống này.
+For example, with many parallel edges pointing to the same vertex, the queue can accumulate many duplicate entries before any is dequeued. Mark-on-enqueue eliminates this completely.
 
-### DFS frames
+### DFS Frames
 
-Mỗi đỉnh được đánh dấu và push frame tối đa một lần; mỗi cạnh kề được xét một lần; **O(V+E)** thời gian, O(V) bộ nhớ phụ cho seen/parent/stack/order. Stack chỉ chứa **đường đi DFS đang mở**, độ sâu tối đa số đỉnh tới được. Đây là lý do DFS đệ quy cũng dùng O(V) stack trong trường hợp xấu và có nguy cơ `StackOverflowError` khi đường đi rất sâu.
+Each vertex is marked and pushed as a frame at most once; each adjacency edge is inspected once; **O(V+E)** time, O(V) auxiliary space for `seen/parent/stack/order`. The stack holds only the **currently open DFS path**, with max depth at most the number of reachable vertices. This is why recursive DFS also uses O(V) stack space in the worst case and risks `StackOverflowError` on very deep paths.
 
-### Biểu diễn bằng ma trận kề
+### Adjacency Matrix Representation
 
-Nếu dùng ma trận V×V và với mỗi đỉnh phải quét **toàn bộ V cột** để tìm hàng xóm, duyệt có thể mất **O(V²)** thay vì O(V+E). Mark-on-enqueue vẫn quan trọng để không đưa lặp đỉnh, nhưng **không thể tự giảm chi phí quét ma trận** xuống O(V+E) nếu thuật toán vẫn duyệt mọi ô của từng hàng.
+If using a V×V matrix and scanning **all V columns** per vertex to find neighbors, traversal can take **O(V²)** instead of O(V+E). Mark-on-enqueue still prevents duplicate insertions, yet **cannot by itself reduce matrix scanning cost** to O(V+E) if the algorithm still inspects every cell of each row.
 
-## 15. Kiểm thử và các bất biến dễ xác nhận
+## 15. Testing and Easily Verified Invariants
 
-Một bài kiểm thử tốt cần kiểm tra **không chỉ thứ tự in ra**, mà cả các đặc tính cơ bản:
+A good test suite checks **not only the printed order**, but also fundamental properties:
 
-1. Với BFS mark-on-enqueue, **không có đỉnh lặp** trong order, và `enqueues==order.size()`.
-2. Đỉnh nguồn có `distance[source]=0`, `parent[source]=-1`.
-3. Đỉnh không đạt tới có `distance[v]=-1` và `parent[v]=-1`.
-4. Với mọi đỉnh v đạt tới, v khác nguồn, parent[v] phải có cạnh `parent[v]→v` trong đồ thị và `distance[parent[v]]+1==distance[v]`.
-5. Độ dài ngắn nhất độc lập với thứ tự duyệt các cạnh kề, mặc dù parent và thứ tự khám phá có thể khác.
-6. Với DFS frames, order không lặp đỉnh; parent mô tả cạnh thực và cây DFS trùng DFS đệ quy theo thứ tự hàng kề.
-7. Với multi-source, mọi nguồn phân biệt có distance=0, mỗi đỉnh enqueue tối đa một lần và khoảng cách là min của khoảng cách từ các nguồn.
-8. Với self-loop và chu trình, thuật toán vẫn kết thúc nhờ seen được đánh dấu trước lịch duyệt.
-9. Với đồ thị không có cạnh, BFS từ một nguồn chỉ trả một đỉnh; multi-source trả các nguồn phân biệt.
-10. Đồ thị có đỉnh ngoài thành phần của source thì BFS không tự động thăm chúng.
+1. In mark-on-enqueue BFS, **no duplicate vertices** appear in `order`, and `enqueues==order.size()`.
+2. The source has `distance[source]=0`, `parent[source]=-1`.
+3. Unreachable vertices have `distance[v]=-1` and `parent[v]=-1`.
+4. For every reachable vertex v other than source, `parent[v]` has edge `parent[v]→v` in the graph and `distance[parent[v]]+1==distance[v]`.
+5. Shortest path lengths are independent of neighbor iteration order, even though parents and discovery order may vary.
+6. With DFS frames, `order` has no duplicates; `parent` denotes real edges and the DFS tree matches recursive DFS under the same neighbor order.
+7. In multi-source BFS, every distinct source has `distance=0`, each vertex is enqueued at most once, and distances equal the minimum distance across all sources.
+8. With self-loops and cycles, algorithms still terminate because `seen` is marked before scheduling.
+9. On an edge-less graph, single-source BFS returns one vertex; multi-source returns the distinct sources.
+10. For graphs with vertices outside the source's component, BFS does not visit them automatically.
 
-### Oracle độc lập cho khoảng cách
+### Independent Oracle for Distances
 
-Với đồ thị nhỏ, có thể tính khoảng cách ngắn nhất bằng **lặp thư giãn theo số cạnh** (dùng V−1 lượt trên các cạnh; hoặc Floyd–Warshall cho mọi cặp). So mảng distance của BFS với kết quả này. Với multi-source, khởi tạo tất cả nguồn có khoảng cách 0 rồi thực hiện các lượt thư giãn. Đây là kiểm thử độc lập hơn việc chỉ chạy hai phiên bản BFS giống nhau.
+On small graphs, compute shortest distances via **iterative edge-count relaxation** (using V−1 passes over edges, or Floyd–Warshall for all pairs). Compare BFS's `distance` array against it. For multi-source, initialize all sources to distance 0 and run the relaxation passes. This is a more independent check than running two similar BFS implementations.
 
-### Oracle độc lập cho DFS frames
+### Independent Oracle for DFS Frames
 
-Viết một DFS **đệ quy trực tiếp** cho đồ thị nhỏ, đánh dấu khi vào hàm và đi lần lượt các cạnh `adj[v]`. So **order và parent** với bản stack frames. Thử:
-- Đồ thị hình cây (không có cạnh chéo).
-- Đồ thị có nhiều cạnh hội tụ.
-- Đồ thị có chu trình.
-- Hai hoặc nhiều cạnh song song.
-- Self-loop `v→v`.
-- Đồ thị nhiều thành phần và nguồn bất kỳ.
+Write a **direct recursive** DFS for small graphs, marking on function entry and iterating edges in `adj[v]` sequentially. Compare **`order` and `parent`** with the frame stack version. Test:
+- Tree graphs (no cross edges).
+- Graphs with many converging edges.
+- Graphs with cycles.
+- Two or more parallel edges.
+- Self-loops `v→v`.
+- Disconnected graphs and arbitrary sources.
 
-### Tạo ca ngẫu nhiên
+### Randomized Test Generation
 
-Với V từ 1 tới 10, sinh các danh sách kề gồm cạnh ngẫu nhiên (cho phép trùng và tự khép), rồi:
+For V from 1 to 10, generate random adjacency lists (allowing duplicates and self-loops), then:
 
-- Chọn nguồn s ngẫu nhiên.
-- Chạy BFS mark-on-enqueue, kiểm tra order không trùng và enqueue count bằng số đỉnh được phát hiện.
-- So distance với oracle relax V−1 vòng.
-- Chạy DFS frames và DFS đệ quy trực tiếp, so toàn bộ order/parent.
-- Chọn một tập nguồn ngẫu nhiên có thể chứa lặp, so multi-source distances với oracle đa nguồn.
-- Kiểm tra số lần enqueue của bản đối chứng mark-on-dequeue **không nhỏ hơn** bản mark-on-enqueue, và xác nhận bản đối chứng kết thúc.
+- Pick a random source s.
+- Run mark-on-enqueue BFS, check `order` has no duplicates and enqueue count equals discovered vertex count.
+- Compare `distance` with the V−1-pass relaxation oracle.
+- Run frame DFS and direct recursive DFS, comparing full `order/parent`.
+- Pick a random source set possibly with duplicates, compare `multiSourceBfs` distances against the multi-source oracle.
+- Check that the mark-on-dequeue comparison's enqueue count is **at least** mark-on-enqueue's, and confirm the comparison terminates.
 
-**Cẩn thận với số đỉnh bằng 0:** graph rỗng là biểu diễn hợp lệ của đồ thị không đỉnh, nhưng không có source hợp lệ cho BFS một nguồn/DFS một nguồn. API trong mã ném lỗi nếu gọi `bfs(empty,0)`; multi-source với nguồn rỗng vẫn có thể trả mảng kết quả rỗng. Điều này là một **hợp đồng API**, không phải mâu thuẫn với lý thuyết đồ thị.
+**Watch out for zero vertices:** an empty graph is a valid representation of a zero-vertex graph, yet has no valid source for single-source BFS/DFS. The API in the code throws an error on `bfs(empty,0)`; multi-source with empty sources can still return an empty array. This is an **API contract**, not a contradiction with graph theory.
 
-## 16. Các lỗi phổ biến và cách sửa
+## 16. Common Bugs and Fixes
 
-1. **Đánh dấu khi dequeue nhưng không bỏ bản ghi lặp:** dễ mở rộng một đỉnh nhiều lần; trên chu trình có thể không kết thúc.
-2. **Không đánh dấu source trước enqueue:** self-loop/cạnh quay về source có thể enqueue lại source.
-3. **Dùng `visited[v]` thay cho `visited[u]` trong vòng hàng xóm:** đánh dấu sai đỉnh mới phát hiện.
-4. **Enqueue trước, đánh dấu sau một đoạn xử lý dài:** nhiều cạnh khác có thể nhận u là chưa phát hiện; trong mã tuần tự đơn giản, nên đặt sát nhau và đánh dấu trước.
-5. **Ghi đè parent/distance dù u đã discovered:** phá cây đường đi ngắn nhất của BFS.
-6. **Bỏ toàn bộ cạnh song song vì chúng “không có ý nghĩa”:** về reachability có thể không đổi, nhưng thuật toán vẫn phải xử lý đúng nếu đầu vào chứa chúng.
-7. **Không kiểm tra chỉ số cạnh hợp lệ:** `adj[v]` chứa u âm hoặc ≥V làm truy cập mảng sai.
-8. **Tạo lại visited ở mỗi vòng lặp thành phần:** mất thông tin duyệt cũ, mở rộng lặp nhiều đỉnh.
-9. **Cho rằng DFS stack push ngược hàng xóm luôn trùng DFS đệ quy:** thứ tự và parent có thể khác do đánh dấu các hàng xóm trước khi khám phá nhánh.
-10. **Đánh dấu DFS quá muộn:** một đỉnh đang nằm trên stack vẫn có thể bị thêm lần nữa qua chu trình.
-11. **Dùng một boolean để phát hiện mọi loại chu trình:** DFS có hướng cần phân biệt GRAY/BLACK; vô hướng cần xem parent và có thể cần edge ID với cạnh song song.
-12. **Dùng BFS cho đồ thị có trọng số không đều rồi tin khoảng cách tối ưu theo tổng trọng số:** BFS chỉ tối ưu số cạnh khi các cạnh có cùng trọng số.
-13. **Đánh dấu Dijkstra đã chốt lúc push vào priority queue:** một đường tốt hơn có thể được tìm thấy sau đó.
-14. **Nói mark-on-dequeue có skip luôn có thời gian hàm mũ:** không đúng với mỗi đỉnh được mở rộng một lần; nó thường vẫn O(V+E) nhưng tốn bản ghi và bộ nhớ.
-15. **Không tính biểu diễn đồ thị:** O(V+E) cho danh sách kề, nhưng quét ma trận có thể O(V²).
-16. **Nhầm distance=-1 với một khoảng cách thực:** -1 là sentinel “chưa tới được” theo hợp đồng code.
-17. **Không phân biệt đường đi có hướng và vô hướng:** cạnh `v→u` không ngụ ý `u→v` trong đồ thị có hướng.
-18. **Dùng order duyệt làm đường đi tối ưu:** order là thứ tự phát hiện/hoàn tất, không phải đường path từ source tới target; cần parent.
-19. **Cần kiểm soát đồng thời nhưng dùng boolean không đồng bộ:** khi nhiều luồng khám phá song song, kiểm tra và đánh dấu phải là thao tác đồng bộ/atomic để giữ “enqueue một lần”. Bài này xét phiên bản tuần tự.
-20. **Tái sử dụng seen không reset giữa những lần duyệt độc lập:** một lượt BFS mới từ nguồn khác cần trạng thái mới hoặc cơ chế thế hệ (timestamp) có quy tắc reset rõ ràng.
+1. **Marking on dequeue without skipping duplicates:** expands a vertex multiple times; can fail to terminate on cycles.
+2. **Not marking `source` before enqueueing:** a self-loop or edge back to `source` can re-enqueue `source`.
+3. **Using `visited[v]` instead of `visited[u]` inside the neighbor loop:** marks the wrong vertex instead of the newly discovered one.
+4. **Enqueuing first, marking after a long block of work:** other paths could see u as undiscovered; in sequential code, keep them adjacent and mark before enqueue.
+5. **Overwriting `parent/distance` when u is already discovered:** corrupts BFS's shortest-path tree.
+6. **Dropping all parallel edges because they are "redundant":** reachability may not change, yet the algorithm must handle them properly if present in input.
+7. **Not validating edge indices:** `adj[v]` containing negative u or ≥V causes out-of-bounds array access.
+8. **Recreating `visited` inside every component loop:** loses prior traversal state and re-expands vertices.
+9. **Assuming stack DFS pushing neighbors in reverse always matches recursive DFS:** order and parents can differ due to marking siblings before descending into the first branch.
+10. **Marking DFS too late:** a vertex currently on the stack can be re-added around a cycle.
+11. **Using a single boolean to detect all cycle types:** directed DFS needs GRAY/BLACK distinction; undirected needs parent handling and possibly edge IDs for parallel edges.
+12. **Using BFS on non-uniform weighted graphs and trusting total-weight optimality:** BFS only minimizes edge count when edges have equal weight.
+13. **Marking Dijkstra nodes finalized when pushing into the priority queue:** a cheaper path may be discovered afterward.
+14. **Saying mark-on-dequeue with skipping always takes exponential time:** false when each vertex expands once; it still typically runs in O(V+E) at higher queue-entry and memory cost.
+15. **Ignoring graph representation:** O(V+E) holds for adjacency lists, whereas matrix scans can take O(V²).
+16. **Confusing `distance=-1` with a real distance:** `-1` is the "unreachable" sentinel per code contract.
+17. **Not distinguishing directed vs. undirected paths:** edge `v→u` does not imply `u→v` in a directed graph.
+18. **Using traversal `order` as an optimal path:** `order` is discovery/finish sequence, not the path from source to target; use `parent`.
+19. **Needing concurrency control while using unsynchronized booleans:** when multiple threads explore in parallel, check-and-mark must be atomic/synchronized to keep "enqueue once." This lesson covers the sequential version.
+20. **Reusing un-reset `seen` across independent traversals:** a new BFS from a different source needs fresh state or a timestamp/generation scheme with clear reset rules.
 
-## 17. Checklist trước khi nộp lời giải BFS/DFS
+## 17. Pre-Submission BFS/DFS Checklist
 
-- Đề bài là **reachability, shortest unweighted path, DFS order, detect cycle** hay một mục tiêu khác?
-- `visited` có nghĩa là **đã phát hiện** hay **đã xử lý xong**?
-- Source có được đánh dấu trước khi enqueue/push không?
-- Trong BFS, hàng xóm u có được đánh dấu **tại lần phát hiện đầu**, trước enqueue không?
-- Một đỉnh có thể đi vào queue/stack **hơn một lần** không? Nếu có, đó là chủ đích hay lỗi?
-- Nếu mark-on-dequeue, đã `continue` ngay khi lấy được bản ghi lặp chưa?
-- Có xử lý duplicate edges, self-loop, chu trình và đồ thị không liên thông không?
-- `parent[u]` và `distance[u]` có được ghi **một lần khi phát hiện** trong BFS chuẩn không?
-- DFS iterative có cần **trùng thứ tự/cây cha** DFS đệ quy không? Nếu cần, đã dùng stack frames hoặc cơ chế tương đương chưa?
-- Nếu tìm chu trình có hướng, có phân biệt GRAY và BLACK không?
-- Nếu dùng priority queue và trọng số, có kiểm tra điều kiện Dijkstra thay vì sao chép quy tắc BFS không?
-- Đã tính đúng thời gian **O(V+E)** và bộ nhớ **O(V)** cho bản mark-on-enqueue với danh sách kề chưa?
-- Có kiểm thử độc lập khoảng cách BFS và thứ tự/cha DFS không?
-- Các chỉ số, nguồn rỗng, graph rỗng và cạnh ngoài miền có được xử lý theo hợp đồng không?
+- Is the task **reachability, shortest unweighted path, DFS order, cycle detection**, or another goal?
+- Does `visited` mean **discovered** or **finished**?
+- Is `source` marked before enqueue/push?
+- In BFS, is neighbor u marked **at first discovery**, before enqueue?
+- Can a vertex enter the queue/stack **more than once**? If so, is that intentional or a bug?
+- If marking on dequeue, do you `continue` immediately upon popping a duplicate?
+- Are duplicate edges, self-loops, cycles, and disconnected graphs handled?
+- Are `parent[u]` and `distance[u]` written **once upon discovery** in standard BFS?
+- Does iterative DFS need to **match recursive DFS order/parent tree**? If so, are you using stack frames or an equivalent mechanism?
+- If detecting directed cycles, are GRAY and BLACK distinguished?
+- If using a priority queue with weights, are Dijkstra's invariants checked instead of copying BFS rules?
+- Have you accurately accounted for **O(V+E)** time and **O(V)** auxiliary space for mark-on-enqueue on adjacency lists?
+- Have you independently tested BFS distances and DFS order/parents?
+- Are out-of-range indices, empty sources, empty graphs, and bad edges handled according to contract?
 
-**Ghi nhớ:** với **BFS trên đồ thị không trọng số**, đánh dấu đỉnh **ngay khi đưa vào hàng đợi** bảo đảm mỗi đỉnh được enqueue tối đa một lần và lần phát hiện đầu đã cho khoảng cách ngắn nhất. Với **DFS**, đánh dấu ngay khi bắt đầu khám phá ngăn lặp; nếu muốn mô phỏng chính xác đệ quy, lưu **khung duyệt và vị trí hàng xóm kế tiếp**. Việc chọn thời điểm đánh dấu phải xuất phát từ **bất biến của thuật toán**, không từ một quy tắc thuộc lòng áp dụng cho mọi cấu trúc dữ liệu chờ xử lý.
+**Key takeaway:** for **BFS on unweighted graphs**, marking a vertex **right when placing it in the queue** ensures each vertex is enqueued at most once and first discovery already gives the shortest distance. For **DFS**, marking right when starting exploration prevents loops; to accurately simulate recursion, store **traversal frames and the next neighbor index**. Choosing when to mark must come from the **algorithm's invariants**, never from a rote rule applied blindly to every pending data structure.

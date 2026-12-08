@@ -1,25 +1,25 @@
-# Phối hợp nhiều thao tác trong cùng một giao dịch
+# Coordinating Multiple Operations Within a Single Transaction
 
-Một nghiệp vụ thường gồm nhiều thao tác dữ liệu có quan hệ với nhau. Khi tạo đơn hàng, ứng dụng có thể phải lưu đơn, lưu các dòng hàng, cập nhật số lượng tồn và ghi lịch sử. Nếu một bước thất bại, các thay đổi trước đó cần được hoàn tác để dữ liệu không rơi vào trạng thái dở dang. Giao dịch (transaction) cung cấp ranh giới nguyên tử cho nhóm thao tác đó.
+A business operation often consists of multiple interrelated data operations. When creating an order, an application may need to save the order, save its line items, update inventory counts, and write audit history. If one step fails, prior changes must be undone so data does not end up in a half-completed state. A transaction provides an atomic boundary for that group of operations.
 
-Trong ứng dụng reactive dùng Spring và R2DBC, transaction gắn với subscription và Reactor Context. Vì vậy, các thao tác repository phải được compose trong cùng một pipeline và cùng ranh giới transaction. `TransactionalOperator` cho phép bọc publisher bằng transaction; `@Transactional` cũng hỗ trợ phương thức trả về reactive type khi ứng dụng dùng reactive transaction manager. Gọi `subscribe()` hoặc `block()` giữa các bước sẽ tách công việc khỏi ranh giới này và làm mất khả năng điều phối transaction thống nhất.
+In reactive applications using Spring and R2DBC, transactions are tied to subscriptions and Reactor Context. Therefore, repository operations must be composed within the same pipeline and the same transaction boundary. `TransactionalOperator` lets you wrap a publisher in a transaction; `@Transactional` also supports methods returning reactive types when the application uses a reactive transaction manager. Calling `subscribe()` or `block()` between steps detaches work from this boundary and breaks unified transaction coordination.
 
-## 1. Xác định những thao tác phải cùng thành công
+## 1. Identify Which Operations Must Succeed Together
 
-Giả sử nghiệp vụ tạo đơn hàng cần thực hiện các bước sau:
+Suppose creating an order requires the following steps:
 
-1. Lưu bản ghi đơn hàng.
-2. Lưu từng dòng hàng gắn với mã đơn vừa tạo.
-3. Cập nhật bản ghi tồn kho trong cùng cơ sở dữ liệu.
-4. Hoàn tất và trả đơn hàng cho caller.
+1. Save the order record.
+2. Save each line item linked to the newly created order ID.
+3. Update the inventory record in the same database.
+4. Complete and return the order to the caller.
 
-Nếu bước 1 và 2 thành công nhưng bước 3 thất bại, hệ thống không nên giữ lại đơn hàng cùng các dòng hàng mà tồn kho chưa được cập nhật. Các thao tác ghi thuộc cùng một cơ sở dữ liệu và cùng transaction manager có thể được gom vào một transaction để commit hoặc rollback cùng nhau.
+If steps 1 and 2 succeed but step 3 fails, the system must not leave behind the order and line items without updated inventory. Write operations targeting the same database and transaction manager can be grouped into one transaction to commit or roll back together.
 
-Không phải mọi công việc xảy ra trong một request đều nên nằm trong transaction. Gọi dịch vụ thanh toán bên ngoài, gửi email hoặc chờ người dùng xác nhận có thể kéo dài transaction và giữ connection/lock lâu. Transaction cơ sở dữ liệu nên bao quanh nhóm thao tác dữ liệu cần tính nguyên tử; tác dụng phụ ở hệ thống khác cần một chiến lược phối hợp riêng.
+Not everything happening in a request belongs inside a transaction. Calling an external payment service, sending emails, or waiting for user confirmation can prolong a transaction and hold connections/locks too long. A database transaction should wrap the group of data operations needing atomicity; side effects in external systems require a separate coordination strategy.
 
-## 2. Transaction reactive được gắn với subscription
+## 2. Reactive Transactions Are Tied to Subscription
 
-Trong R2DBC, reactive transaction manager lấy connection và gắn tài nguyên giao dịch vào Reactor Context của subscription. Các repository tham gia cùng transaction cần dùng cùng cấu hình `ConnectionFactory` và reactive transaction manager. Khi publisher được subscribe, transaction được bắt đầu; khi chuỗi hoàn tất bình thường, transaction commit; khi chuỗi phát lỗi, transaction rollback theo chính sách mặc định.
+In R2DBC, the reactive transaction manager acquires a connection and binds transactional resources to the subscription's Reactor Context. Repositories joining the same transaction must share the same `ConnectionFactory` and reactive transaction manager configuration. When the publisher is subscribed to, the transaction begins; when the chain completes normally, the transaction commits; when the chain emits an error, the transaction rolls back according to default policy.
 
 ```mermaid
 sequenceDiagram
@@ -27,25 +27,25 @@ sequenceDiagram
     participant T as TransactionalOperator
     participant R as Repositories
     participant DB as Database
-    C->>T: subscribe vào publisher đã bọc
-    T->>DB: bắt đầu transaction / lấy connection
-    T->>R: thực thi các thao tác trong cùng Context
+    C->>T: subscribe to wrapped publisher
+    T->>DB: begin transaction / acquire connection
+    T->>R: execute operations in the same Context
     R->>DB: INSERT / UPDATE
-    DB-->>R: kết quả từng thao tác
-    alt Tất cả hoàn tất thành công
+    DB-->>R: result of each operation
+    alt All complete successfully
         T->>DB: COMMIT
-        T-->>C: onComplete / kết quả
-    else Có lỗi
+        T-->>C: onComplete / result
+    else Error occurs
         T->>DB: ROLLBACK
         T-->>C: onError
     end
 ```
 
-Transaction không được tạo chỉ vì phương thức service được gọi hoặc publisher được lắp ráp. Nó bắt đầu khi subscription đi qua ranh giới transaction. Đây là lý do phương thức reactive nên trả publisher cho caller và để framework hoặc tầng điều phối đăng ký subscription.
+A transaction is not created just because a service method is called or a publisher is assembled. It starts when a subscription crosses the transaction boundary. This is why reactive methods should return the publisher to the caller and let the framework or orchestration layer manage subscription.
 
-## 3. Phối hợp tuần tự bằng flatMap và then
+## 3. Sequential Coordination Using flatMap and then
 
-Khi bước sau cần dữ liệu của bước trước, dùng `flatMap`. Khi chỉ cần chờ bước trước hoàn tất rồi chạy bước tiếp theo, dùng `then`:
+When a later step needs data from an earlier step, use `flatMap`. When it only needs to wait for the previous step to finish before running the next, use `then`:
 
 ```java
 Mono<Order> createOrder(CreateOrder command) {
@@ -66,15 +66,15 @@ private Mono<Void> saveLines(Order order, List<CreateOrderItem> items) {
 }
 ```
 
-`orderRepository.save` phát đơn hàng đã lưu. `flatMap` lấy mã đơn đó để tạo các dòng hàng. `concatMap` lưu từng dòng theo thứ tự, còn `then` chờ toàn bộ publisher lưu dòng hàng hoàn tất trước khi cập nhật tồn kho. `thenReturn` phát lại đơn hàng sau khi cập nhật tồn kho hoàn tất.
+`orderRepository.save` emits the saved order. `flatMap` takes that order ID to create the line items. `concatMap` saves each line item in order, and `then` waits for the entire line-item saving publisher to finish before updating inventory. `thenReturn` re-emits the order once the inventory update completes.
 
-Các phương thức repository trong ví dụ phải tham gia cùng reactive transaction manager và cùng transaction context. Khi được bọc bởi transaction ở tầng service hoặc caller, toàn bộ thao tác ghi nằm trong một ranh giới commit/rollback.
+The repository methods in this example must participate in the same reactive transaction manager and transaction context. When wrapped in a transaction at the service or caller layer, all writes sit within a single commit/rollback boundary.
 
-Nếu các dòng hàng độc lập, có thể cân nhắc `flatMap` để xử lý nhiều thao tác đồng thời. Tuy nhiên, không nên mặc định một connection R2DBC có thể thực thi nhiều câu lệnh đồng thời an toàn. Một số driver tuần tự hóa lệnh trên connection hoặc không hỗ trợ nhiều statement đang chạy cùng lúc. Với các thao tác cùng transaction dùng chung connection, `concatMap` là lựa chọn dễ dự đoán; chỉ tăng concurrency sau khi xác minh driver và semantics của repository.
+If line items are independent, you might consider `flatMap` to handle multiple operations concurrently. However, do not assume a single R2DBC connection can safely execute multiple concurrent statements. Some drivers serialize statements on a connection or do not support multiple simultaneous statements. For operations sharing a connection in the same transaction, `concatMap` is the more predictable choice; only raise concurrency after verifying driver and repository semantics.
 
-## 4. Bọc chuỗi thao tác bằng TransactionalOperator
+## 4. Wrapping an Operation Chain with TransactionalOperator
 
-`TransactionalOperator` là cách tường minh để đặt ranh giới transaction quanh một publisher:
+`TransactionalOperator` is the explicit way to set a transaction boundary around a publisher:
 
 ```java
 @Service
@@ -107,19 +107,19 @@ class OrderService {
 }
 ```
 
-`tx.transactional(work)` tạo publisher được quản lý bởi transaction. Khi caller subscribe vào publisher trả về, transaction được mở trước khi công việc repository thực thi. Kết quả `Order` chỉ được chuyển xuống downstream sau khi transaction hoàn tất theo semantics của operator.
+`tx.transactional(work)` creates a transaction-managed publisher. When the caller subscribes to the returned publisher, the transaction opens before repository work runs. The `Order` result is forwarded downstream only after the transaction completes according to the operator's semantics.
 
-Cũng có thể dùng dạng compose:
+You can also use the compose style:
 
 ```java
 return work.as(tx::transactional);
 ```
 
-Hai cách đều thể hiện việc bọc publisher. Chọn một kiểu nhất quán trong codebase để người đọc nhận ra ranh giới transaction dễ dàng.
+Both styles express wrapping the publisher. Choose one consistent style in your codebase so readers recognize transaction boundaries easily.
 
-## 5. Dùng @Transactional cho phương thức reactive
+## 5. Using @Transactional on Reactive Methods
 
-Spring hỗ trợ khai báo transaction cho phương thức trả về reactive type khi cấu hình reactive transaction manager phù hợp:
+Spring supports declarative transactions for methods returning reactive types when a matching reactive transaction manager is configured:
 
 ```java
 @Service
@@ -138,25 +138,25 @@ class OrderService {
 }
 ```
 
-Với phương thức reactive, transaction được gắn với quá trình subscribe vào publisher được trả về, không phải một block đồng bộ kết thúc ngay khi phương thức Java return. Cần bảo đảm lời gọi đi qua Spring proxy; self-invocation trong cùng bean thường không kích hoạt interceptor `@Transactional`. Không gọi `subscribe()` bên trong phương thức vì transaction interceptor không còn kiểm soát subscription tách rời đó.
+With reactive methods, the transaction binds to subscribing to the returned publisher, not to a synchronous block ending when the Java method returns. Ensure calls pass through the Spring proxy; self-invocation within the same bean typically does not trigger the `@Transactional` interceptor. Do not call `subscribe()` inside the method because the transaction interceptor cannot control a detached subscription.
 
-Chọn `@Transactional` khi transaction là một phần ổn định của hợp đồng service. Chọn `TransactionalOperator` khi cần đặt ranh giới theo từng pipeline, phối hợp nhiều publisher hoặc muốn thấy rõ phạm vi transaction trong code. Tránh bọc cùng một chuỗi bằng nhiều ranh giới transaction không cần thiết vì propagation và rollback có thể trở nên khó hiểu.
+Choose `@Transactional` when the transaction is a stable part of a service's contract. Choose `TransactionalOperator` when you need per-pipeline boundaries, want to compose multiple publishers, or want the transaction scope visibly explicit in code. Avoid wrapping the same chain in multiple unnecessary transaction boundaries because propagation and rollback behavior can become confusing.
 
-## 6. Tất cả thao tác phải tham gia cùng transaction manager
+## 6. All Operations Must Join the Same Transaction Manager
 
-Một transaction local chỉ bảo đảm tính nguyên tử cho tài nguyên do transaction manager đó quản lý. Để nhiều repository cùng tham gia một transaction R2DBC:
+A local transaction only guarantees atomicity for resources managed by that transaction manager. For multiple repositories to join one R2DBC transaction:
 
-- Chúng phải sử dụng cùng `ConnectionFactory` hoặc tài nguyên được transaction manager quản lý.
-- Các thao tác phải chạy trong cùng subscription/context transaction.
-- Không tạo subscription mới bằng `subscribe()` cho từng repository call.
-- Không gọi `.block()` để lấy kết quả giữa các bước.
-- Không mở connection độc lập ngoài cơ chế quản lý của transaction manager.
+- They must use the same `ConnectionFactory` or resources managed by the transaction manager.
+- Operations must run within the same subscription/transaction context.
+- Do not create new subscriptions with `subscribe()` per repository call.
+- Do not call `.block()` to obtain intermediate results between steps.
+- Do not open independent connections outside the transaction manager's control.
 
-Nếu hai repository dùng hai `ConnectionFactory` khác nhau, việc bọc publisher bằng một `TransactionalOperator` không tự biến chúng thành một transaction phân tán. Một thao tác có thể commit trong database A trong khi database B rollback. Với nhiều database hoặc nhiều dịch vụ, cần thiết kế saga, outbox/inbox, hoặc cơ chế distributed transaction được hỗ trợ rõ ràng; không giả định transaction reactive local bao trùm mọi hệ thống.
+If two repositories use two different `ConnectionFactory` instances, wrapping the publisher with one `TransactionalOperator` does not automatically turn them into a distributed transaction. One operation can commit in database A while database B rolls back. Across multiple databases or services, design sagas, outbox/inbox, or an explicitly supported distributed transaction mechanism; never assume a local reactive transaction spans all systems.
 
-## 7. Lỗi làm rollback; vị trí phục hồi lỗi rất quan trọng
+## 7. Errors Trigger Rollback; Error Recovery Placement Matters
 
-Khi một publisher bên trong transaction phát `onError`, transaction operator nhận được lỗi và thực hiện rollback theo chính sách của nó. Các bước sau trong chuỗi `then` hoặc `flatMap` không được tiếp tục theo đường thành công.
+When a publisher inside a transaction emits `onError`, the transaction operator receives the error and rolls back per its policy. Subsequent steps in the `then` or `flatMap` chain do not continue along the success path.
 
 ```java
 Mono<Order> work = orderRepository.save(order)
@@ -166,17 +166,17 @@ Mono<Order> work = orderRepository.save(order)
 return tx.transactional(work);
 ```
 
-Nếu `reserve` lỗi, lỗi thoát khỏi `work` và transaction rollback cả thao tác lưu order, miễn là chúng cùng tham gia transaction.
+If `reserve` errors, the error escapes `work` and the transaction rolls back the order save as well, provided both participate in the same transaction.
 
-Một lỗi thường gặp là phục hồi lỗi bên trong ranh giới transaction:
+A common mistake is recovering from errors inside the transaction boundary:
 
 ```java
-// Cẩn thận: lỗi được biến thành kết quả thành công bên trong transaction.
+// Caution: the error is turned into a success result inside the transaction.
 return tx.transactional(work
     .onErrorResume(error -> Mono.just(fallbackOrder)));
 ```
 
-Sau `onErrorResume`, publisher bên trong có thể hoàn tất bình thường. Transaction operator nhìn thấy complete thay vì error và có thể commit những thay đổi đã thực hiện trước lỗi. Nếu mục tiêu là rollback rồi mới chuyển lỗi thành response nghiệp vụ, đặt phục hồi bên ngoài transaction:
+After `onErrorResume`, the inner publisher can complete normally. The transaction operator sees completion instead of an error and can commit changes made prior to the error. If the goal is to roll back and then translate the error into a business response, place recovery outside the transaction:
 
 ```java
 Order fallbackOrder = Order.unavailable(orderId);
@@ -186,13 +186,13 @@ return tx.transactional(work)
         error -> Mono.just(fallbackOrder));
 ```
 
-Ở cách này, kiểu kết quả của publisher phục hồi vẫn là `Mono<Order>`, tương thích với `work`; transaction operator quan sát lỗi và rollback trước khi publisher ngoài phát giá trị dự phòng. Trong nghiệp vụ thực tế, chỉ trả một giá trị dự phòng nếu hợp đồng cho phép biểu diễn tình trạng không cập nhật được theo cách đó. Nếu cần một chính sách rollback khác, có thể dùng transaction status và đánh dấu rollback-only trong callback `TransactionalOperator.execute`; phải làm rõ quyết định commit/rollback thay vì nuốt lỗi một cách vô tình.
+In this approach, the return type of the recovered publisher remains `Mono<Order>`, compatible with `work`; the transaction operator observes the error and rolls back before the outer publisher emits the fallback value. In real business logic, only return a fallback value if the contract allows representing an un-updated state that way. If a different rollback policy is needed, use transaction status and mark rollback-only inside `TransactionalOperator.execute`; make commit/rollback decisions explicit instead of swallowing errors accidentally.
 
-## 8. Empty completion không tự động rollback
+## 8. Empty Completion Does Not Automatically Roll Back
 
-`Mono.empty()` là hoàn tất bình thường, không phải lỗi. Nếu một thao tác repository không tìm thấy bản ghi và trả empty, transaction có thể commit những thay đổi trước đó nếu publisher tổng thể hoàn tất bình thường.
+`Mono.empty()` is a normal completion, not an error. If a repository operation finds no record and returns empty, the transaction may commit earlier changes if the overall publisher completes normally.
 
-Ví dụ, nếu cần bảo đảm đơn hàng phải tồn tại trước khi cập nhật:
+For example, if you must ensure an order exists before updating:
 
 ```java
 Mono<Void> updateOrder(String id, OrderChange change) {
@@ -205,15 +205,15 @@ Mono<Void> updateOrder(String id, OrderChange change) {
 }
 ```
 
-`switchIfEmpty` chuyển trường hợp không có đơn hàng thành lỗi miền nghiệp vụ. Lỗi đó thoát khỏi transaction và kích hoạt rollback. Nếu nghiệp vụ coi không tìm thấy là kết quả bình thường, có thể trả empty và chấp nhận commit/no-op; điều quan trọng là phải quyết định rõ semantics.
+`switchIfEmpty` converts a missing order into a domain exception. That error escapes the transaction and triggers rollback. If business logic treats not-found as a normal outcome, you can return empty and accept a commit/no-op; the key is making the semantics explicit.
 
-Không dùng `switchIfEmpty` sau một `Mono<Void>` để phát hiện thao tác thành công hay thất bại. `Mono<Void>` hoàn tất thành công cũng không phát `onNext`, nên nó vốn là empty completion theo góc nhìn payload.
+Do not use `switchIfEmpty` after a `Mono<Void>` to detect whether an operation succeeded or failed. A `Mono<Void>` completing successfully emits no `onNext` either, so it is inherently an empty completion from a payload perspective.
 
-## 9. Không chạy công việc độc lập song song một cách tùy tiện trong transaction
+## 9. Do Not Arbitrarily Run Independent Work in Parallel Inside a Transaction
 
-`Mono.when` hoặc `flatMap` có thể subscribe nhiều publisher đồng thời. Điều đó phù hợp với các lời gọi độc lập khi tài nguyên hỗ trợ concurrency. Nhưng trong một transaction R2DBC, các repository thường chia sẻ connection gắn với transaction context. Không phải mọi driver đều cho phép nhiều statement đồng thời trên cùng connection.
+`Mono.when` or `flatMap` can subscribe to multiple publishers concurrently. That fits independent calls when resources support concurrency. Inside an R2DBC transaction, however, repositories typically share a connection bound to the transaction context. Not every driver permits concurrent statements on the same connection.
 
-Với các lệnh ghi phụ thuộc hoặc cùng dùng một connection, ưu tiên tuần tự:
+For dependent writes or operations sharing one connection, prefer sequential execution:
 
 ```java
 Mono<Void> work = repository.save(first)
@@ -222,15 +222,15 @@ Mono<Void> work = repository.save(first)
     .then();
 ```
 
-Nếu cần xử lý song song, hãy xác minh semantics của driver, connection và transaction manager; đo concurrency thực tế và kiểm tra thứ tự commit. Tạo nhiều transaction riêng để chạy song song sẽ không còn bảo đảm tất cả thao tác thuộc cùng một transaction nguyên tử.
+If parallel execution is needed, verify driver, connection, and transaction manager semantics; measure actual concurrency and check commit ordering. Creating separate transactions to run in parallel no longer guarantees all operations belong to a single atomic transaction.
 
-## 10. Giữ transaction ngắn và tránh gọi dịch vụ bên ngoài
+## 10. Keep Transactions Short and Avoid Calling External Services
 
-Một transaction giữ connection và có thể giữ lock cho tới khi commit hoặc rollback. Nếu trong transaction có HTTP request chậm, gửi email hoặc chờ broker, connection database bị giữ trong thời gian chờ đó. Điều này làm giảm pool capacity và tăng nguy cơ timeout/deadlock.
+A transaction holds a connection and possibly locks until commit or rollback. If a transaction contains a slow HTTP request, email send, or broker wait, the database connection stays pinned during that wait. This reduces pool capacity and raises timeout/deadlock risks.
 
-Thực hiện các bước xác thực hoặc lấy dữ liệu không cần transaction trước khi mở transaction nếu có thể. Trong transaction, chỉ giữ các thao tác dữ liệu cần tính nguyên tử và cố gắng hoàn tất nhanh. Không gọi API thanh toán bên ngoài rồi mới quyết định commit database nếu không có cơ chế phối hợp rõ ràng.
+Perform validations or non-transactional reads before opening the transaction whenever possible. Inside the transaction, keep only the data operations requiring atomicity and aim to finish quickly. Do not call an external payment API and only decide afterward whether to commit the database unless a clear coordination mechanism exists.
 
-Một mẫu thường dùng là transactional outbox: trong cùng transaction, ghi dữ liệu nghiệp vụ và một bản ghi outbox. Sau khi commit, một worker riêng đọc outbox và gửi sự kiện tới broker hoặc dịch vụ ngoài. Nếu gửi thất bại, worker có thể retry dựa trên trạng thái outbox; sự kiện không bị mất chỉ vì process dừng sau commit.
+A common pattern is the transactional outbox: inside the same transaction, write business data and an outbox record. After commit, a separate worker reads the outbox and sends events to the broker or external service. If delivery fails, the worker can retry based on outbox state; events are not lost just because the process stops after commit.
 
 ```mermaid
 flowchart LR
@@ -243,15 +243,15 @@ flowchart LR
     F --> G[External broker/service]
 ```
 
-Outbox không tạo một transaction phân tán với broker; nó lưu ý định phát sự kiện cùng dữ liệu trong database. Worker cần xử lý gửi lặp an toàn, đánh dấu trạng thái và có chính sách retry.
+An outbox does not create a distributed transaction with the broker; it records the intent to publish an event alongside data in the database. Workers must handle duplicate sends safely, track state, and implement a retry policy.
 
-## 11. Isolation và xung đột dữ liệu
+## 11. Isolation and Data Contention
 
-Transaction bảo đảm các thao tác thuộc cùng ranh giới commit/rollback, nhưng mức độ cô lập giữa các transaction đồng thời phụ thuộc isolation level của database và transaction manager. Một transaction không tự ngăn mọi race nghiệp vụ.
+Transactions ensure operations share a commit/rollback boundary, while isolation between concurrent transactions depends on the database and transaction manager isolation levels. A transaction alone does not prevent every business race condition.
 
-Ví dụ, hai request cùng đọc số lượng tồn là 1 rồi cùng tạo đơn hàng. Nếu cả hai cùng quyết định rằng còn hàng trước khi ghi giảm số lượng, dữ liệu có thể bị oversell nếu câu lệnh cập nhật không bảo vệ điều kiện cạnh tranh.
+For example, two requests simultaneously read an available stock count of 1 and both create orders. If both decide stock is available before decrementing, data can be oversold if the update statement does not guard against the race condition.
 
-Có thể dùng cập nhật có điều kiện:
+You can use a conditional update:
 
 ```sql
 UPDATE inventory
@@ -260,26 +260,26 @@ WHERE product_id = :productId
   AND available >= :quantity;
 ```
 
-Sau đó kiểm tra số dòng được cập nhật. Nếu không có dòng nào thay đổi, tồn kho không đủ hoặc bản ghi không tồn tại; chuyển kết quả đó thành lỗi miền nghiệp vụ nếu transaction cần rollback. Tùy mô hình, có thể dùng optimistic locking với version, khóa bi quan hoặc isolation level cao hơn. Cần cân nhắc deadlock và khả năng retry transaction khi database báo lỗi xung đột.
+Then check the updated row count. If zero rows changed, inventory was insufficient or the record did not exist; convert that result into a domain error if the transaction must roll back. Depending on the model, you can use optimistic locking with a version column, pessimistic locking, or a higher isolation level. Weigh deadlocks and transaction retry capability when the database reports conflict errors.
 
-## 12. Cancellation và rollback
+## 12. Cancellation and Rollback
 
-Downstream có thể hủy subscription trước khi transaction hoàn tất, ví dụ client ngắt kết nối hoặc timeout ở tầng gọi. Transaction manager nhận cancellation và thực hiện cleanup/rollback theo semantics của reactive transaction manager. Không nên giả định một tác vụ đã commit chỉ vì một bước repository đã phát `onNext`; commit xảy ra ở ranh giới transaction khi chuỗi kết thúc thành công.
+Downstream can cancel a subscription before a transaction finishes, such as when a client disconnects or the caller times out. The transaction manager receives cancellation and performs cleanup/rollback according to reactive transaction manager semantics. Never assume work committed just because one repository step emitted `onNext`; commit occurs at the transaction boundary when the chain completes successfully.
 
-Cancellation có thể đến sau khi database đã thực thi một câu lệnh nhưng trước khi transaction commit. Khi transaction còn mở, rollback có thể hoàn tác thay đổi. Nếu commit đã hoàn tất trước khi cancellation được xử lý, dữ liệu đã được ghi. Vì vậy, caller có thể không nhận được response dù thao tác đã commit; với các lệnh có thể được gửi lại, nên dùng idempotency key hoặc mã nghiệp vụ duy nhất để tránh tạo dữ liệu trùng.
+Cancellation can arrive after the database has executed a statement but before the transaction commits. While the transaction is still open, rollback can undo the changes. If commit already finished before cancellation was processed, the data is already persisted. Thus, the caller might not receive a response even though the operation committed; for retryable commands, use idempotency keys or unique business IDs to prevent duplicate records.
 
-Không tự gọi `subscribe()` bên trong transaction để chạy một bước “nền”. Subscription mới có thể không tham gia transaction và không bị hủy/rollback cùng chuỗi chính. Hãy trả publisher để transaction operator quản lý toàn bộ vòng đời.
+Never call `subscribe()` inside a transaction to launch a "background" step. The new subscription might not participate in the transaction and will not be canceled/rolled back with the main chain. Return the publisher so the transaction operator manages the full lifecycle.
 
-## 13. Kiểm thử tính nguyên tử bằng StepVerifier và database thật
+## 13. Testing Atomicity with StepVerifier and a Real Database
 
-Kiểm thử đơn vị có thể xác minh thứ tự publisher, nhưng tính nguyên tử cần được kiểm tra với transaction manager và database tương ứng. Một test tích hợp có thể thực hiện:
+Unit tests can verify publisher ordering, but atomicity must be verified against the corresponding transaction manager and database. An integration test can:
 
-1. Gọi service tạo đơn hàng với dữ liệu hợp lệ và xác minh đơn cùng các dòng hàng được lưu.
-2. Cấu hình một bước giữa chuỗi phát lỗi sau khi bước trước đã ghi.
-3. Subscribe và xác minh publisher kết thúc bằng lỗi.
-4. Truy vấn lại database bằng một transaction/test scope độc lập và xác minh không còn bản ghi được ghi trước lỗi.
+1. Call the order creation service with valid data and verify the order and line items are saved.
+2. Configure a middle step in the chain to emit an error after an earlier step has written.
+3. Subscribe and verify the publisher terminates with an error.
+4. Re-query the database in an independent transaction/test scope and verify no records written before the error remain.
 
-Ví dụ cấu trúc kiểm thử publisher:
+Example publisher test structure:
 
 ```java
 StepVerifier.create(orderService.create(commandThatFailsAtInventory))
@@ -290,20 +290,20 @@ StepVerifier.create(orderRepository.findByBusinessKey(commandThatFailsAtInventor
     .verifyComplete();
 ```
 
-Phần truy vấn kiểm tra phải chạy sau khi transaction của thao tác chính đã kết thúc và cần bảo đảm nó không vô tình tham gia cùng transaction test đang mở. Nếu dùng test transaction tự rollback sau mỗi test, hãy kiểm tra cách test framework quản lý transaction reactive để assertion quan sát được trạng thái commit/rollback thực tế.
+The verification query must run after the main operation's transaction has ended and must not accidentally participate in an open test transaction. If using test transactions that auto-rollback after each test, inspect how the test framework manages reactive transactions so assertions observe the true commit/rollback state.
 
-Nên kiểm thử thêm các trường hợp: repository trả empty; lỗi ở thao tác đầu, giữa và cuối; lỗi được phục hồi bên trong hay bên ngoài transaction; cancellation; xung đột optimistic lock; và retry sau lỗi deadlock/serialization nếu ứng dụng hỗ trợ. Kiểm tra cả trạng thái dữ liệu, không chỉ tín hiệu `onError`.
+Also test additional cases: repository returning empty; errors at the first, middle, and final steps; errors recovered inside vs. outside the transaction; cancellation; optimistic lock conflicts; and retries after deadlock/serialization errors if supported by the application. Inspect database state directly, not just `onError` signals.
 
-## 14. Chọn ranh giới transaction theo nghiệp vụ
+## 14. Choosing Transaction Boundaries by Business Logic
 
-| Tình huống | Cách phối hợp |
+| Scenario | Coordination Approach |
 | --- | --- |
-| Nhiều thao tác ghi cùng database phải cùng thành công | Bọc một pipeline bằng `TransactionalOperator` hoặc `@Transactional` reactive |
-| Bước sau cần ID/kết quả bước trước | Dùng `flatMap` |
-| Bước sau chỉ cần chờ bước trước hoàn tất | Dùng `then`/`thenReturn` |
-| Một thao tác không tìm thấy dữ liệu phải làm rollback | Chuyển empty thành lỗi trước khi thoát transaction |
-| Cần chuyển lỗi thành response sau rollback | Phục hồi lỗi bên ngoài publisher đã bọc transaction |
-| Ghi database rồi phát sự kiện ra ngoài | Ghi outbox trong transaction, phát sau commit |
-| Nhiều database hoặc dịch vụ phải phối hợp | Dùng saga/outbox hoặc cơ chế phân tán được thiết kế rõ |
+| Multiple writes to the same database must succeed together | Wrap one pipeline with `TransactionalOperator` or reactive `@Transactional` |
+| Later step needs ID/result from earlier step | Use `flatMap` |
+| Later step only waits for earlier step to finish | Use `then`/`thenReturn` |
+| Missing data in one step must trigger rollback | Convert empty to error before leaving the transaction |
+| Must turn error into a response after rollback | Recover errors outside the transaction-wrapped publisher |
+| Write to database then emit external event | Write outbox inside transaction, publish after commit |
+| Multiple databases or services must coordinate | Use saga/outbox or an explicitly designed distributed mechanism |
 
-Hãy xác định những thay đổi dữ liệu nào phải nguyên tử, bảo đảm tất cả repository tham gia cùng transaction manager và compose chúng trong một subscription. Dùng `flatMap` cho quan hệ phụ thuộc, `then` cho thứ tự hoàn tất, và giới hạn transaction vào các thao tác dữ liệu cần bảo vệ. Xử lý empty/error có chủ đích, tránh nuốt lỗi trước ranh giới commit và không tự subscribe trong service. Khi cần phối hợp với hệ thống ngoài, dùng outbox hoặc saga thay vì kéo dài transaction database qua các lời gọi mạng. Như vậy, một chuỗi thao tác reactive có thể giữ tính nhất quán dữ liệu mà vẫn tận dụng được cách thực thi bất đồng bộ của Project Reactor.
+Determine which data changes must be atomic, ensure all repositories share the same transaction manager, and compose them within one subscription. Use `flatMap` for dependencies, `then` for completion order, and restrict transactions to the data operations needing protection. Handle empty and error deliberately, avoid swallowing errors before the commit boundary, and never self-subscribe inside services. When coordinating with external systems, use outbox or sagas instead of stretching database transactions across network calls. That way, a reactive chain preserves data consistency while leveraging Project Reactor's asynchronous execution model.

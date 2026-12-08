@@ -1,44 +1,44 @@
-# Vì sao bảng băm thông thường không hỗ trợ hiệu quả truy vấn thứ tự
+# Why Standard Hash Tables Do Not Efficiently Support Order Queries
 
-Một bảng băm (*hash table*) rất hợp để trả lời câu hỏi **“Khóa `K` có tồn tại không, và giá trị của nó là gì?”**. Nhưng khi cần câu trả lời như **“Khóa nhỏ nhất là gì?”, “Khóa nào đứng ngay sau `K`?”, “Các khóa từ 100 đến 200 là những khóa nào?”**, bảng băm thông thường không còn phát huy ưu thế giống như tra cứu chính xác.
+A **hash table** excels at answering **"Does key `K` exist, and what is its value?"**. Yet when asked **"What is the smallest key?", "Which key comes right after `K`?", or "Which keys lie between 100 and 200?"**, a standard hash table loses the edge it had on exact lookups.
 
-Ví dụ, một hệ thống học tập lưu ánh xạ `studentId → điểm`. Truy vấn `studentId = 1024` là **tra cứu bằng khóa chính xác**; còn truy vấn **mọi ID trong khoảng `[1000, 2000]` theo thứ tự tăng dần** là **truy vấn thứ tự**. Có thể dùng bảng băm để làm cả hai, nhưng chi phí khác nhau rất nhiều.
+For example, a learning system stores `studentId → score`. Querying `studentId = 1024` is an **exact-key lookup**; querying **all IDs in `[1000, 2000]` in ascending order** is an **order query**. Both can be answered using a hash table, yet their costs differ dramatically.
 
-Bài thuộc chương **Bảng băm** trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, tập trung vào **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ** khi lựa chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Mục tiêu là hiểu **vì sao tính chất định vị bằng hash không bảo toàn thứ tự khóa**, phân biệt các loại “thứ tự”, tự phân tích những truy vấn bị chậm và chọn được cấu trúc thay thế hoặc chỉ mục phụ phù hợp.
+This lesson belongs to the **Hash Tables** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course, focusing on **invariants, operations, and time/memory complexity** when choosing among arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. The goal is to understand **why hash-based placement does not preserve key order**, distinguish types of "order", analyze slow queries yourself, and pick suitable replacement structures or secondary indices.
 
-## 1. Phân loại truy vấn trước khi chọn cấu trúc
+## 1. Classifying queries before picking a structure
 
-Ta giả sử một map lưu cặp `key → value`, với các khóa có thể so sánh thứ tự, chẳng hạn số nguyên, thời gian hoặc chuỗi có quy tắc so sánh xác định.
+Assume a map stores `key → value` pairs with comparable keys, such as integers, timestamps, or strings under a deterministic comparison rule.
 
-| Nhóm truy vấn | Ví dụ | Cần biết gì? |
+| Query category | Example | What does it require? |
 | --- | --- | --- |
-| **Khóa chính xác** (*exact match*) | `get(120)`, `contains(120)` | Có đúng khóa `120` hay không |
-| **Min/max** | Khóa nhỏ nhất/lớn nhất | So sánh thứ tự trên nhiều khóa |
-| **Predecessor** | Khóa lớn nhất nhỏ hơn `120` | Quan hệ `<` giữa các khóa |
-| **Successor** | Khóa nhỏ nhất lớn hơn `120` | Quan hệ `>` giữa các khóa |
-| **Lower bound** | Khóa đầu tiên `>= 120` | Khả năng định vị điểm bắt đầu một khoảng |
-| **Range query** | Mọi khóa `100 <= k <= 200` | Lọc theo thứ tự và có thể xuất theo thứ tự |
-| **Sorted iteration** | Duyệt các khóa từ nhỏ tới lớn | Duy trì hoặc dựng thứ tự toàn cục |
-| **Rank** | Có bao nhiêu khóa nhỏ hơn `120`? | Đếm khóa đứng trước |
-| **Select** | Khóa nhỏ thứ `i` là gì? | Vị trí theo thứ tự sau khi sắp xếp |
+| **Exact match** | `get(120)`, `contains(120)` | Whether exact key `120` is present |
+| **Min/max** | Smallest/largest key | Order comparison across keys |
+| **Predecessor** | Largest key strictly `< 120` | `<` relation among keys |
+| **Successor** | Smallest key strictly `> 120` | `>` relation among keys |
+| **Lower bound** | First key `>= 120` | Locating the start of a range |
+| **Range query** | All keys `100 <= k <= 200` | Filtering by order and potentially returning in order |
+| **Sorted iteration** | Visit keys smallest to largest | Maintaining or building global order |
+| **Rank** | How many keys are `< 120`? | Counting preceding keys |
+| **Select** | What is the `i`-th smallest key? | Positional index after sorting |
 
-**Hash map thông thường tối ưu chủ yếu cho nhóm đầu tiên: tìm khóa bằng phép bằng nhau (*equality*)**, chứ không được thiết kế như một chỉ mục có thể định vị theo `<`, `>` hoặc khoảng.
+**Standard hash maps optimize mainly for the first group: locating keys via equality**, rather than serving as an index capable of navigating `<`, `>`, or ranges.
 
-Đừng nhầm truy vấn **“điểm cao nhất”** với **“khóa lớn nhất”**. Nếu map là `studentId → score`, thì `max(key)` chọn ID lớn nhất, không chọn điểm cao nhất. Nếu cần thứ tự theo **giá trị điểm**, phải thiết kế chỉ mục theo `score` hoặc dùng thuật toán tìm trên tất cả cặp khóa–giá trị.
+Do not confuse **"highest score"** with **"largest key"**. If the map is `studentId → score`, then `max(key)` picks the largest ID, not the top score. Ordering by **score values** requires an index keyed by `score` or scanning all key–value pairs.
 
-## 2. Cách bảng băm định vị entry không giữ quan hệ thứ tự
+## 2. How hash-table placement loses key order
 
-Một bảng băm có `m` bucket có thể lấy vị trí lưu một khóa bằng:
+A hash table with `m` buckets may determine storage position via:
 
 \[
 \operatorname{bucket}(k)=h(k)\bmod m.
 \]
 
-Hàm băm `h` được dùng để **phân tán khóa** tới các vị trí lưu, nhằm làm cho bucket có ít phần tử trong tình huống thông thường. Nó **không có hợp đồng** rằng khóa nhỏ sẽ nằm ở bucket nhỏ, hoặc các bucket liên tiếp chứa các khóa liên tiếp.
+Hash function `h` is designed to **scatter keys** across locations so buckets stay small in typical cases. It carries **no contract** that smaller keys land in smaller buckets, or that adjacent buckets hold adjacent keys.
 
-Ví dụ với `h(k)=k`, `m=7`:
+Example with `h(k)=k`, `m=7`:
 
-| Khóa | Bucket `k % 7` |
+| Key | Bucket `k % 7` |
 | ---: | ---: |
 | 10 | 3 |
 | 20 | 6 |
@@ -46,10 +46,10 @@ Ví dụ với `h(k)=k`, `m=7`:
 | 40 | 5 |
 | 50 | 1 |
 
-Sắp xếp khóa tăng: `10, 20, 30, 40, 50`. Sắp xếp theo **chỉ số bucket**: `50, 30, 10, 40, 20`.
+Sorting keys ascending gives: `10, 20, 30, 40, 50`. Traversing by **bucket index** gives: `50, 30, 10, 40, 20`.
 
 ```text
-Mảng bucket (m=7):
+Bucket array (m=7):
 
 bucket[0] :  —
 bucket[1] :  50
@@ -59,65 +59,65 @@ bucket[4] :  —
 bucket[5] :  40
 bucket[6] :  20
 
-Thứ tự vật lý bucket ≠ thứ tự số học của khóa.
+Physical bucket order ≠ numeric key order.
 ```
 
-Đây còn là một hàm băm ví dụ đơn giản, chưa xét hash được trộn bit, dùng seed ngẫu nhiên hoặc bucket có nhiều khóa va chạm. Với các hash map thực tế, việc suy ra thứ tự khóa từ vị trí bucket càng không phải hợp đồng có thể dựa vào.
+This is even a simple illustrative hash function, without bit mixing, random seeds, or multiple colliding keys per bucket. In real hash maps, inferring key order from bucket slots is even less of a valid assumption.
 
-### 2.1. Va chạm làm bucket có nhiều khóa, nhưng không sinh ra thứ tự
+### 2.1. Collisions put multiple keys in a bucket without creating order
 
-Giả sử `m=5`, các khóa `7, 12, 17` cùng tới bucket `2`. Nếu dùng **separate chaining** với danh sách liên kết, bucket này có thể chứa:
+Suppose `m=5`, and keys `7, 12, 17` all go to bucket `2`. With linked-list **separate chaining**, that bucket might hold:
 
 ```text
 bucket[2] → [17] → [12] → [7] → null
 ```
 
-hoặc thứ tự khác tùy thao tác chèn. **Linked list trong bucket không phải danh sách được sắp theo khóa** trừ khi triển khai cố ý duy trì thứ tự. Ngay cả khi ta giữ **mỗi bucket riêng lẻ** có thứ tự, toàn bộ bảng vẫn không tự có thứ tự toàn cục vì vị trí bucket không phản ánh thứ tự khóa.
+or another order depending on insertion sequence. **Linked lists in buckets are not sorted by key** unless an implementation explicitly maintains sorting. Even if **each bucket individually** were kept sorted, the whole table still lacks global order because bucket positions themselves do not follow key order.
 
-Với **open addressing**, các entry còn có thể được dời tới ô trống khác theo quy tắc dò, nên thứ tự địa chỉ vật lý lại càng không có ý nghĩa như một thứ tự khóa.
+With **open addressing**, entries can also be shifted to other slots by probing rules, so physical slot order has even less relation to key order.
 
-### 2.2. Hash dùng quan hệ bằng nhau; thứ tự cần quan hệ so sánh
+### 2.2. Hashing uses equality; ordering needs comparison
 
-Để tìm khóa chính xác `q`, bảng băm thường:
+To look up exact key `q`, a hash table typically:
 
-1. Tính `h(q)` rồi tìm bucket/chuỗi thăm dò tương ứng.
-2. So sánh khóa đã gặp với `q` bằng quan hệ **bằng nhau**.
-3. Trả kết quả nếu có khóa bằng `q`.
+1. Computes `h(q)` to find the corresponding bucket/probe path.
+2. Compares encountered keys with `q` via **equality**.
+3. Returns the result if a key equals `q`.
 
-Để tìm khóa nhỏ nhất `>= q`, ta phải biết **khóa nào lớn hơn hoặc bằng `q` và khóa nào là nhỏ nhất trong số đó**. Đây là bài toán dựa trên **quan hệ thứ tự**, không chỉ equality.
+To find the smallest key `>= q`, we need to know **which keys are greater than or equal to `q` and which among them is smallest**. That requires an **order relation**, not just equality.
 
-Một hợp đồng hash hợp lệ yêu cầu:
+A valid hash contract requires:
 
 \[
 a=b \Longrightarrow h(a)=h(b),
 \]
 
-nhưng **không** yêu cầu:
+yet **does not** require:
 
 \[
 a<b \Longrightarrow h(a)<h(b).
 \]
 
-Kể cả trường hợp ngẫu nhiên hash có vẻ tăng theo một dải khóa, phép nén vào `m` bucket và chính sách va chạm vẫn có thể phá tính đó. **Hash table tổng quát không bảo đảm thứ tự**, nên không được dùng tính chất tình cờ của một hàm hash cụ thể như bằng chứng cho truy vấn thứ tự.
+Even if hashes happen to increase across one range of keys, modulo compression into `m` buckets and collision handling can break monotonicity. **General hash tables do not preserve order**, so never rely on an accidental property of one hash function to answer order queries.
 
-## 3. Hai bất biến rất khác nhau: hash map và cây tìm kiếm
+## 3. Two very different invariants: hash map vs. search tree
 
-Để hiểu vì sao một cấu trúc hỗ trợ truy vấn thứ tự nhanh, hãy so sánh các **bất biến**.
+To see why one structure supports order queries efficiently, compare **invariants**.
 
-### 3.1. Bất biến của bảng băm
+### 3.1. Invariants of a hash table
 
-Một hash map hợp lệ thường bảo đảm:
+A valid hash map generally guarantees:
 
-- Mỗi khóa logic xuất hiện nhiều nhất một lần.
-- Các khóa bằng nhau theo quy tắc equality phải có hash tương thích.
-- Entry nằm tại vị trí cho phép tìm lại từ hash của khóa.
-- Số phần tử lưu và liên kết bucket/chuỗi thăm dò được quản lý chính xác.
+- Each logical key appears at most once.
+- Keys equal under equality have compatible hashes.
+- Entries sit where lookup from the key's hash reaches them.
+- Entry count and bucket links/probe paths are managed accurately.
 
-**Không có bất biến “mọi khóa bên trái nhỏ hơn mọi khóa bên phải”**.
+**There is no invariant saying "every key on the left is smaller than every key on the right".**
 
-### 3.2. Bất biến của cây tìm kiếm nhị phân
+### 3.2. Invariants of a binary search tree
 
-Một **binary search tree (BST)** theo khóa có điều kiện:
+A key-ordered **binary search tree (BST)** maintains the condition:
 
 ```text
                 [30]
@@ -127,52 +127,52 @@ Một **binary search tree (BST)** theo khóa có điều kiện:
           [10] [20][40] [50]
 ```
 
-Với mỗi nút có khóa `k`, **mọi khóa trong cây con trái nhỏ hơn `k`**, còn **mọi khóa trong cây con phải lớn hơn `k`** (giả định các khóa phân biệt). Nhờ điều kiện này:
+For every node with key `k`, **all keys in the left subtree are less than `k`**, and **all keys in the right subtree are greater than `k`** (assuming distinct keys). Thanks to this condition:
 
-- Tìm `>= 23`: nếu nút `30` thỏa, có thể tìm ứng viên tốt hơn ở nhánh trái; nếu nút `15` không thỏa, bỏ hẳn cây con trái của `15`.
-- Duyệt *in-order* (trái–nút–phải) thu được khóa theo thứ tự tăng.
-- Truy vấn khoảng có thể bỏ qua **toàn bộ nhánh** nằm ngoài khoảng.
+- Finding `>= 23`: if node `30` qualifies, better candidates can lie in its left branch; if node `15` does not qualify, its entire left subtree can be skipped.
+- *In-order* traversal (left–node–right) yields keys in ascending order.
+- Range queries can skip **entire branches** outside the range.
 
-Một BST **không cân bằng** có thể thành một chuỗi dài `n`, làm thao tác `O(n)`. Những cấu trúc như **AVL tree** hoặc **red-black tree** duy trì cân bằng để chiều cao nằm ở `O(log n)`; khi đó ta mới có các bảo đảm logarit thông thường.
+An **unbalanced** BST can degenerate into a chain of length `n`, making operations `O(n)`. Structures like **AVL trees** or **red-black trees** maintain balance so height stays `O(log n)`; only then do standard logarithmic guarantees hold.
 
-### 3.3. Vì sao bảng băm không thể “bỏ qua cả nhánh”?
+### 3.3. Why can a hash table not "skip an entire branch"?
 
-Trong BST, nếu `k < low`, các khóa ở cây con trái của nút `k` cũng nhỏ hơn `low`: có thể **cắt tỉa** toàn bộ cây con.
+In a BST, if `k < low`, keys in `k`'s left subtree are also less than `low`: the entire subtree can be **pruned**.
 
-Trong bảng băm, một bucket chứa khóa `10` không nói gì về bucket kế tiếp: nó có thể chứa `10000`, `3` hoặc rỗng. Không có điều kiện nào cho phép loại cả một vùng bucket dựa trên `low` và `high`. Muốn chắc chắn không bỏ sót, thuật toán dùng riêng hash map thường phải **xem mọi khóa**.
+In a hash table, one bucket holding key `10` says nothing about the next bucket: it might hold `10000`, `3`, or be empty. Nothing lets you discard an entire range of buckets based on `low` and `high`. To avoid missing matches, an algorithm using only a hash map usually must **inspect every key**.
 
-## 4. Phân biệt ba loại “thứ tự”
+## 4. Distinguishing three meanings of "order"
 
-Từ “map có thứ tự” có thể gây hiểu nhầm nếu không nói rõ **thứ tự gì**.
+Saying "ordered map" can mislead unless you clarify **ordered by what**.
 
-| Loại thứ tự | Quy tắc | Có giúp lấy khóa nhỏ nhất nhanh không? |
+| Order type | Rule | Helps find minimum key quickly? |
 | --- | --- | --- |
-| **Thứ tự theo khóa** (*sorted/key order*) | So sánh khóa bằng `<`, `>` hoặc comparator | Có, nếu cấu trúc có chỉ mục tương ứng |
-| **Thứ tự chèn** (*insertion order*) | Khóa được duyệt theo lần đầu được thêm vào | **Không**; khóa chèn đầu không nhất thiết nhỏ nhất |
-| **Thứ tự truy cập** (*access order*) | Entry gần đây truy cập được di chuyển theo chính sách, ví dụ LRU | **Không**; phản ánh lịch sử sử dụng |
+| **Sorted / key order** | Compares keys via `<`, `>`, or comparator | Yes, if the structure maintains the corresponding index |
+| **Insertion order** | Keys visited in the order first added | **No**; the first inserted key need not be smallest |
+| **Access order** | Recently accessed entries move per policy, e.g., LRU | **No**; reflects usage history |
 
-Ví dụ:
+Example:
 
 ```text
-Chèn theo thứ tự: 40, 10, 30, 20
-Thứ tự chèn:      40, 10, 30, 20
-Thứ tự theo khóa: 10, 20, 30, 40
+Insert in order: 40, 10, 30, 20
+Insertion order: 40, 10, 30, 20
+Key-sorted order: 10, 20, 30, 40
 ```
 
-Một map giữ **thứ tự chèn** rất hữu ích để hiển thị dữ liệu theo thứ tự người dùng thêm hoặc duy trì lịch sử, nhưng không tự giúp trả **min/max, predecessor, successor hoặc range theo khóa** nhanh.
+A map preserving **insertion order** is great for displaying items as added or tracking history, yet does not natively speed up **min/max, predecessor, successor, or key ranges**.
 
-### 4.1. Một số API thực tế
+### 4.1. Examples in real APIs
 
-- **Python `dict`:** từ Python 3.7, thứ tự chèn là một phần đặc tả ngôn ngữ. Tuy vậy `for k in d` **không** duyệt khóa theo thứ tự số học hay từ điển, trừ khi bạn đã chèn theo thứ tự ấy và chưa có thay đổi làm thay đổi lịch sử chèn.
-- **Java `LinkedHashMap`:** có thể giữ thứ tự chèn hoặc thứ tự truy cập theo cách cấu hình; **Java `TreeMap`** mới cung cấp thứ tự theo khóa dựa trên comparator.
-- **C++ `std::unordered_map`:** không hứa thứ tự lặp theo khóa; **`std::map`** duyệt theo comparator của khóa.
-- **Go `map`:** không quy định thứ tự duyệt. Không được dựa vào kết quả của một lần lặp để suy ra sorted order.
+- **Python `dict`:** since Python 3.7, insertion order is part of the language spec. Even so, `for k in d` **does not** iterate keys in numeric or lexicographical order, unless you inserted them in that order and never altered insertion history.
+- **Java `LinkedHashMap`:** can preserve insertion order or access order by configuration; **Java `TreeMap`** is what provides key-sorted order via a comparator.
+- **C++ `std::unordered_map`:** promises no key-sorted iteration order; **`std::map`** iterates by the key comparator.
+- **Go `map`:** specifies no deterministic iteration order. Never rely on one run's iteration to infer sorted order.
 
-**Sự phân biệt quan trọng:** có thể nói “một thư viện hash map có thứ tự duyệt được bảo đảm” nhưng đó vẫn có thể là **thứ tự chèn**, **không phải thứ tự so sánh khóa**. Các thư viện kết hợp thêm chỉ mục có thứ tự là một mô hình khác, không còn chỉ có một bảng băm thuần túy.
+**Important distinction:** documentation may say "a hash map library has guaranteed iteration order", yet that can still mean **insertion order**, **not key-comparison order**. Libraries combining an extra sorted index are a hybrid model, no longer just a pure hash table.
 
-## 5. Truy vấn min/max trên hash map
+## 5. Min/max queries on a hash map
 
-Cho map có `n` khóa. Nếu không duy trì sẵn thông tin thứ tự, để tìm **khóa nhỏ nhất** ta cần xem các khóa đang có:
+Given a map with `n` keys and no maintained order metadata, finding the **smallest key** requires scanning current keys:
 
 ```python
 scores = {40: 8, 10: None, 30: 0, 20: 9}
@@ -184,48 +184,48 @@ assert minimum_id == 10
 assert maximum_id == 40
 ```
 
-Hai lời gọi `min(scores)`, `max(scores)` kiểm tra các khóa của dict, thường cần **`O(n)` phép so sánh**; các giá trị `None` hoặc `0` không làm thay đổi thứ tự **khóa**.
+Both `min(scores)` and `max(scores)` scan the dict's keys, usually needing **`O(n)` comparisons**; values like `None` or `0` do not change **key** order.
 
-Một biểu diễn giả mã:
+Pseudocode representation:
 
 ```text
 find_min_key(map):
-    if map rỗng:
-        báo EMPTY hoặc trả None trong kiểu Option
+    if map is empty:
+        report EMPTY or return None in Option type
 
-    candidate = khóa đầu tiên khi duyệt
-    for mỗi khóa k còn lại:
+    candidate = first key when iterating
+    for each remaining key k:
         if k < candidate:
             candidate = k
     return candidate
 ```
 
-Không được lấy “khóa đầu tiên khi duyệt” làm **min** nếu map chỉ duy trì thứ tự chèn hoặc thứ tự nội bộ. Nếu map rỗng, `min` không có kết quả; trong Python `min({})` ném `ValueError` trừ khi chỉ định `default`.
+Never take "the first key yielded by iteration" as **min** if the map only maintains insertion order or internal bucket order. If the map is empty, `min` has no result; in Python `min({})` raises `ValueError` unless `default` is supplied.
 
-### 5.1. Tại sao worst-case cần xem nhiều khóa?
+### 5.1. Why must worst-case examine every key?
 
-Giả sử thuật toán chưa xem một khóa `u` nào đó. Vì bảng băm không ràng buộc thứ tự khóa của `u` dựa vào các bucket đã xem, khóa `u` **có thể nhỏ hơn mọi khóa đã gặp**. Nếu thuật toán dừng trước khi kiểm tra, nó không thể đảm bảo kết quả đúng cho mọi đầu vào.
+Suppose an algorithm has skipped inspecting some key `u`. Because a hash table imposes no key-order constraint on `u` from already-visited buckets, `u` **could be smaller than every key seen so far**. If the algorithm stops early without checking, it cannot guarantee the right answer on all inputs.
 
-Vì vậy, với **hash map không có metadata thứ tự bổ sung**, tìm min/max bằng duyệt thường có cận **`\Omega(n)` trong mô hình so sánh tổng quát**, và thuật toán quét đạt `O(n)`.
+Therefore, on a **hash map without extra order metadata**, finding min/max via scanning has an **`\Omega(n)` lower bound in the general comparison model**, and scanning achieves `O(n)`.
 
-Có thể duy trì một biến `current_min` để **đọc min nhanh `O(1)`**, nhưng cần cập nhật bất biến đó trên mọi thao tác, đặc biệt khi **xóa chính khóa nhỏ nhất**: có thể phải quét lại `O(n)` hoặc dùng một chỉ mục có thứ tự. Cải thiện một phép đọc không có nghĩa tất cả thao tác vẫn giữ `O(1)`.
+One could maintain a `current_min` variable for **`O(1)` min reads**, yet that invariant must be kept across every operation—especially when **deleting the minimum key itself**, which can force an `O(n)` rescan or an ordered index. Speeding up one read does not keep every operation `O(1)`.
 
-## 6. Predecessor, successor và lower_bound
+## 6. Predecessor, successor, and lower_bound
 
-Với tập khóa `K = {10, 20, 30, 40, 60}`:
+For key set `K = {10, 20, 30, 40, 60}`:
 
-- **Predecessor nghiêm ngặt của 30:** khóa lớn nhất **`< 30`**, tức `20`.
-- **Successor nghiêm ngặt của 30:** khóa nhỏ nhất **`> 30`**, tức `40`.
-- **Lower bound của 35:** khóa nhỏ nhất **`>= 35`**, tức `40`.
-- **Upper bound của 30:** khóa nhỏ nhất **`> 30`**, tức `40`.
+- **Strict predecessor of 30:** largest key **`< 30`**, i.e., `20`.
+- **Strict successor of 30:** smallest key **`> 30`**, i.e., `40`.
+- **Lower bound of 35:** smallest key **`>= 35`**, i.e., `40`.
+- **Upper bound of 30:** smallest key **`> 30`**, i.e., `40`.
 
-Điểm tinh tế: `lower_bound(30) = 30`, còn `successor(30) = 40`. Hai thao tác không đồng nhất khi khóa truy vấn đã tồn tại.
+Subtle detail: `lower_bound(30) = 30`, whereas `successor(30) = 40`. The two differ when the query key already exists.
 
-### 6.1. Cách làm trên hash map: quét toàn bộ
+### 6.1. Approach on a hash map: full scan
 
 ```python
 def predecessor(keys_map: dict, q: int):
-    candidate = None  # Ở ví dụ này, mọi khóa đều là int
+    candidate = None  # In this example, all keys are int
     for k in keys_map:
         if k < q and (candidate is None or k > candidate):
             candidate = k
@@ -249,11 +249,11 @@ assert lower_bound(data, 30) == 30
 assert lower_bound(data, 61) is None
 ```
 
-Độ phức tạp mỗi truy vấn là **`O(n)` thời gian, `O(1)` bộ nhớ phụ** nếu chỉ lưu một ứng viên. Ở ví dụ này, `None` dùng để báo **không có khóa thỏa** vì kiểu khóa bị giới hạn là `int`; nếu `None` cũng có thể là một khóa hợp lệ, phải dùng một sentinel/kiểu kết quả phân biệt trạng thái.
+Each query costs **`O(n)` time and `O(1)` auxiliary space** storing one candidate. Here `None` signals **no qualifying key** because keys are restricted to `int`; if `None` were a valid key, a sentinel or explicit presence type would be required.
 
-Không có phép tìm bucket đơn lẻ nào cho biết ngay khóa đứng trước/sau `q`: `hash(q)` chỉ giúp định vị **khóa bằng `q`**, không cho biết vị trí của những khóa lân cận về thứ tự.
+No single-bucket check can directly reveal the key just before or after `q`: `hash(q)` only locates **keys equal to `q`**, telling nothing about ordered neighbors.
 
-### 6.2. Cách làm trên dãy khóa đã sắp xếp
+### 6.2. Approach on a sorted key sequence
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -277,11 +277,11 @@ assert lower_bound_sorted(sorted_keys, 30) == 30
 assert successor_sorted(sorted_keys, 30) == 40
 ```
 
-Nhờ **bất biến khóa đã sắp xếp**, phép tìm vị trí bằng binary search dùng **`O(log n)`** phép so sánh. Tuy vậy, nếu dùng **mảng/list** làm dãy sắp xếp, chèn hoặc xóa khóa ở giữa có thể cần dời **`O(n)` phần tử**. Ta đang đổi chi phí cập nhật lấy chi phí truy vấn thứ tự.
+Thanks to the **sorted-keys invariant**, binary search locates the position in **`O(log n)`** comparisons. However, using an **array/list** as the sorted sequence means inserting or deleting in the middle can shift **`O(n)` elements**. We trade update cost for order-query speed.
 
-## 7. Range query: tìm tất cả khóa trong một khoảng
+## 7. Range query: finding all keys in an interval
 
-Giả sử cần lấy những khóa `low <= k <= high`:
+Suppose we need keys `low <= k <= high`:
 
 ```python
 prices = {
@@ -294,26 +294,26 @@ prices = {
 
 low, high = 20, 40
 
-# Trên hash map: phải xét tất cả khóa.
+# On a hash map: must inspect all keys.
 matching = [(k, v) for k, v in prices.items() if low <= k <= high]
 assert {k for k, _ in matching} == {20, 35, 40}
 
-# Nếu API yêu cầu tăng dần theo khóa, còn phải sắp xếp kết quả.
+# If the API requires ascending keys, results must also be sorted.
 matching.sort(key=lambda item: item[0])
 assert matching == [
     (20, "sp-20"), (35, "sp-35"), (40, "sp-40")
 ]
 ```
 
-Gọi `n` là tổng số entry, `k` là số entry thuộc khoảng:
+Let `n` be total entries and `k` be matching entries in range:
 
-1. **Lọc** bằng quét hash map: `O(n)` thời gian và `O(k)` bộ nhớ để giữ kết quả.
-2. Nếu phải **trả theo thứ tự tăng**, sắp xếp `k` kết quả: thêm `O(k log k)` phép so sánh (bộ nhớ phụ tùy thuật toán sắp xếp).
-3. Tổng thời gian là **`O(n + k log k)`** trong mô hình so sánh khóa chi phí hằng số.
+1. **Filtering** by scanning the hash map: `O(n)` time and `O(k)` memory to hold results.
+2. If **sorted output** is required, sorting `k` matches adds `O(k log k)` comparisons (extra space depending on sort algorithm).
+3. Total time is **`O(n + k log k)`** under constant-cost key comparisons.
 
-Khi khoảng **không có kết quả** (`k=0`), hash map vẫn thường phải quét **`n` khóa** để chứng minh rằng không có phần tử nào trong khoảng. Đây là điểm rất khác với một cây có thứ tự: nó có thể đi tới vị trí bắt đầu trong `O(log n)` rồi phát hiện khoảng rỗng mà không quét tất cả khóa.
+When the range has **zero matches** (`k=0`), a hash map still normally scans **`n` keys** to prove nothing lies in the range. That contrasts sharply with an ordered tree, which jumps to the start bound in `O(log n)` and sees the empty range without scanning all keys.
 
-### 7.1. Range query trên mảng khóa sắp xếp
+### 7.1. Range query on a sorted key array
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -331,15 +331,15 @@ assert result == [
 ]
 ```
 
-**Sau khi đã có** `ordered_keys`, xác định hai ranh giới dùng `O(log n)`, lấy `k` kết quả dùng `O(k)`; tổng **`O(log n+k)`** cho truy vấn (bỏ qua chi phí sao chép slice nếu chỉ dùng iterator). Nhưng dựng `ordered_keys = sorted(data)` từ đầu tốn **`O(n log n)`** thời gian và **`O(n)`** bộ nhớ để lưu danh sách khóa.
+**Once `ordered_keys` is built**, finding both bounds takes `O(log n)`, and collecting `k` results takes `O(k)`; totaling **`O(log n+k)`** per query (excluding slice-copying cost if iterating). Yet building `ordered_keys = sorted(data)` upfront costs **`O(n log n)`** time and **`O(n)`** extra space.
 
-Nếu mỗi lần truy vấn lại sắp xếp từ đầu, lợi thế này không còn. Muốn nhiều range query nhanh, phải **giữ chỉ mục có thứ tự qua các lần cập nhật**.
+Re-sorting from scratch on every query forfeits this advantage. To make frequent range queries fast, **maintain the ordered index across updates**.
 
-## 8. Sorted iteration, rank, select và truy vấn top-k
+## 8. Sorted iteration, rank, select, and top-k queries
 
-Những truy vấn này đều đòi hỏi nhiều thông tin hơn phép tra cứu equality.
+These queries all need more structure than equality lookups.
 
-### 8.1. Duyệt toàn bộ khóa tăng dần
+### 8.1. Iterating all keys in ascending order
 
 ```python
 mapping = {30: "c", 10: "a", 20: "b"}
@@ -350,154 +350,154 @@ for key in sorted(mapping):
 # 30 c
 ```
 
-Hash map hỗ trợ lấy `n` khóa trong **`O(n)`** thời gian duyệt, nhưng **sắp xếp khóa** bằng thuật toán so sánh tổng quát thường tốn thêm **`O(n log n)`**. Nếu cấu trúc đã là **balanced search tree**, một lần duyệt *in-order* có thể xuất `n` entry theo khóa tăng với chi phí **`O(n)`** sau khi cây đã được xây dựng.
+A hash map extracts `n` keys in **`O(n)`** traversal time, yet **sorting keys** with a general comparison sort adds **`O(n log n)`**. If the structure is already a **balanced search tree**, an *in-order* traversal emits all `n` entries in ascending key order in **`O(n)`** once the tree is built.
 
-### 8.2. Rank và select
+### 8.2. Rank and select
 
-Với khóa đã sắp `[10, 20, 30, 40, 60]`:
+For sorted keys `[10, 20, 30, 40, 60]`:
 
-- `rank(30) = 2` nếu đếm số khóa **nhỏ hơn 30** theo quy ước đánh chỉ số từ `0`.
-- `select(2) = 30` nếu chọn **khóa nhỏ thứ ba** theo chỉ số `0`.
+- `rank(30) = 2` counting keys **strictly less than 30** under 0-based indexing.
+- `select(2) = 30` picking the **3rd smallest key** at 0-based index `2`.
 
-Trên hash map thông thường:
+On a standard hash map:
 
-- `rank(q)`: phải đếm bao nhiêu khóa `< q`, thường **`O(n)`**.
-- `select(i)`: có thể dựng danh sách sắp xếp rồi lấy phần tử ở `i`, mất **`O(n log n)`** cho cách đơn giản; thuật toán chọn thứ hạng có thể đạt **`O(n)` kỳ vọng** trên tập khóa trích ra, nhưng vẫn không phải tra cứu trực tiếp **`O(log n)`** nhờ chỉ mục hash.
+- `rank(q)`: must count how many keys `< q`, typically **`O(n)`**.
+- `select(i)`: can build a sorted list and index `i` in **`O(n log n)`** simply; a selection algorithm can achieve **`O(n)` expected** on extracted keys, yet still is not **`O(log n)`** direct indexing via hash.
 
-**Balanced BST thông thường** chưa tự hỗ trợ `rank/select` trong `O(log n)`: để có điều này, có thể bổ sung metadata **kích thước cây con** vào mỗi nút và duy trì nó sau mọi phép xoay/chèn/xóa (*order-statistic tree*). Đây là ví dụ rõ về việc **bất biến phụ** tạo ra khả năng truy vấn mới.
+A **standard balanced BST** does not automatically support `rank/select` in `O(log n)`: to get that, augment each node with **subtree-size** metadata and maintain it across rotations, inserts, and deletes (*order-statistic tree*). This is a clear example of how an **auxiliary invariant** unlocks new query capabilities.
 
-### 8.3. Top-k, ưu tiên và nhầm lẫn với heap
+### 8.3. Top-k, priority, and confusion with heaps
 
-Nếu cần **`k` giá trị lớn nhất** theo một trường điểm số, quét `n` entry rồi duy trì một **min-heap kích thước `k`** có thể tốn **`O(n log k)`** thời gian, `O(k)` bộ nhớ phụ với `1 <= k <= n`. Điều này có thể tốt hơn sắp xếp toàn bộ `n` entry trong `O(n log n)` khi `k` nhỏ.
+To find the **`k` largest values** by a score field, scanning `n` entries while maintaining a **min-heap of size `k`** takes **`O(n log k)`** time and `O(k)` auxiliary space for `1 <= k <= n`. That can beat sorting all `n` entries in `O(n log n)` when `k` is small.
 
-**Heap** rất hợp nếu bài toán cần xem/lấy phần tử có ưu tiên cao nhất: đọc đỉnh thường `O(1)`, thêm/lấy đỉnh `O(log n)`. Nhưng heap **không hỗ trợ hiệu quả mọi range query và predecessor theo khóa**; mảng heap chỉ bảo đảm quan hệ ưu tiên **cha–con**, không sắp toàn bộ phần tử.
+**Heaps** shine when an application needs to peek/pop the highest-priority element: peeking the top is usually `O(1)`, pushing/popping is `O(log n)`. Yet a heap **does not efficiently support arbitrary range queries and key predecessors**; the heap array enforces only **parent–child** priority invariants, not full sorting.
 
-Nếu cần **định vị entry theo ID** và **lấy công việc có deadline sớm nhất**, có thể cân nhắc **hash map + priority queue/heap**, kèm chính sách đồng bộ hai cấu trúc và xử lý xóa/cập nhật ưu tiên.
+If you need both **lookup by ID** and **popping the task with earliest deadline**, consider **hash map + priority queue/heap**, alongside a policy syncing both structures and handling deletion or priority updates.
 
-## 9. Bảng so sánh độ phức tạp theo mục tiêu
+## 9. Complexity comparison table by goal
 
-Đặt `n` là số khóa, `k` là số kết quả của truy vấn khoảng. Giả sử hash/equality và phép so sánh khóa mất `O(1)`; với hash map, `O(1)` biểu thị **kỳ vọng/trung bình trong điều kiện phân bố hash hợp lý**, không phải worst-case tuyệt đối.
+Let `n` be key count and `k` be result count in a range query. Assume key hashing/equality and key comparisons cost `O(1)`; for hash maps, `O(1)` denotes **expected/average under reasonable hash distribution**, not an absolute worst-case bound.
 
-| Thao tác | Hash map thông thường | Cây tìm kiếm cân bằng theo khóa | Mảng khóa sắp xếp |
+| Operation | Standard hash map | Key-balanced search tree | Sorted key array |
 | --- | --- | --- | --- |
-| `get(key)` chính xác | Kỳ vọng `O(1)` | `O(log n)` | `O(log n)` để tìm vị trí |
-| Chèn khóa mới | Kỳ vọng `O(1)` khấu hao | `O(log n)` | `O(n)` do dịch ô |
-| Xóa khóa | Kỳ vọng `O(1)` | `O(log n)` | `O(n)` do dịch ô |
-| Lấy min/max theo khóa | `O(n)` nếu quét | `O(log n)` tìm nút biên; có thể `O(1)` nếu lưu con trỏ biên hợp lệ | `O(1)` |
-| Predecessor/successor | `O(n)` nếu quét | `O(log n)` | `O(log n)` |
-| Lower/upper bound | `O(n)` nếu quét | `O(log n)` | `O(log n)` |
-| Range theo khóa | `O(n+k log k)` nếu cần kết quả đã sắp | `O(log n+k)` | `O(log n+k)` |
-| Xuất toàn bộ khóa đã sắp | `O(n log n)` | `O(n)` | `O(n)` |
-| Rank/select | Thường `O(n)` trở lên nếu chưa có chỉ mục | `O(log n)` **nếu** có bổ sung subtree-size | Rank `O(log n)`, select `O(1)` |
-| Bộ nhớ cấu trúc | `O(n)` khi giữ hệ số tải phù hợp | `O(n)` | `O(n)` |
+| Exact `get(key)` | Expected `O(1)` | `O(log n)` | `O(log n)` to locate |
+| Insert new key | Expected `O(1)` amortized | `O(log n)` | `O(n)` due to shifting |
+| Delete key | Expected `O(1)` | `O(log n)` | `O(n)` due to shifting |
+| Min/max by key | `O(n)` if scanning | `O(log n)` to boundary; `O(1)` if valid boundary pointers kept | `O(1)` |
+| Predecessor/successor | `O(n)` if scanning | `O(log n)` | `O(log n)` |
+| Lower/upper bound | `O(n)` if scanning | `O(log n)` | `O(log n)` |
+| Key range | `O(n+k log k)` if sorted output needed | `O(log n+k)` | `O(log n+k)` |
+| Export all keys sorted | `O(n log n)` | `O(n)` | `O(n)` |
+| Rank/select | Usually `O(n)`+ without index | `O(log n)` **if** augmented with subtree-size | Rank `O(log n)`, select `O(1)` |
+| Structure memory | `O(n)` with controlled load factor | `O(n)` | `O(n)` |
 
-**Điều kiện của bảng:** đây là mô hình **map theo khóa có thể so sánh**, không phải hash map có bổ sung sorted index. Với range query, chi phí sinh ra `k` kết quả không thể nhỏ hơn `\Omega(k)` chỉ riêng việc xuất chúng. Với mảng sắp xếp, bảng giả định có đủ quyền truy cập ngẫu nhiên và đang duy trì đúng bất biến sắp xếp. Với cây cân bằng, `O(log n+k)` giả định thuật toán range traversal có thể chuyển sang kế tiếp theo in-order mà không bắt đầu tìm kiếm từ gốc cho từng phần tử.
+**Table caveats:** this models **maps keyed by comparable keys**, not hash maps paired with a sorted index. For range queries, emitting `k` results cannot take less than `\Omega(k)` just for output. For sorted arrays, random access and maintaining sorted invariants are assumed. For balanced trees, `O(log n+k)` assumes range traversal advances in-order to successive elements without restarting from the root for each element.
 
-### 9.1. Khi `n` rất nhỏ, Big-O chưa quyết định tất cả
+### 9.1. When `n` is tiny, Big-O isn't everything
 
-Với vài chục phần tử, quét tuyến tính một mảng hoặc hash map có thể nhanh hơn thao tác trên cây do **cache locality**, chi phí cấp phát node và hằng số triển khai. Lựa chọn dựa trên **tần suất truy vấn/cập nhật, kích thước dữ liệu, yêu cầu độ trễ và bộ nhớ**, không chỉ một ô Big-O.
+For a few dozen elements, scanning an array or hash map linearly can beat tree operations due to **cache locality**, node allocation costs, and implementation constants. Choose based on **query/update frequency, dataset size, latency requirements, and memory**, not just one Big-O cell.
 
-## 10. Vì sao thêm “thứ tự chèn” vào hash map chưa đủ?
+## 10. Why adding "insertion order" to a hash map isn't enough
 
-Một số map duy trì danh sách liên kết giữa các entry theo thứ tự chèn:
+Some maps thread a linked list across entries in insertion order:
 
 ```text
-Hash index:      key ─► entry cụ thể
+Hash index:      key ─► concrete entry
 Insertion list:  40 ⇄ 10 ⇄ 30 ⇄ 20
 ```
 
-Cấu trúc này có thể:
+This structure can:
 
-- Tra khóa chính xác nhanh nhờ hash.
-- Duyệt theo thứ tự chèn nhanh, mỗi entry một lần.
-- Xóa entry khỏi danh sách thứ tự chèn khi đã có tham chiếu tới entry.
+- Look up exact keys fast via hashing.
+- Iterate in insertion order fast, once per entry.
+- Unlink an entry from the insertion list once a reference to it is found.
 
-Nhưng **`40 ⇄ 10 ⇄ 30 ⇄ 20` không được sắp theo khóa**. Muốn tìm min, predecessor hay range theo khóa vẫn phải quét hoặc tạo thêm một **chỉ mục sắp xếp**.
+Yet **`40 ⇄ 10 ⇄ 30 ⇄ 20` is not sorted by key**. Finding min, predecessor, or key ranges still requires scanning or adding a **sorted index**.
 
-Tương tự, một số hash table dùng **cây trong bucket** để chống va chạm dài. Cây đó chỉ tổ chức **các khóa cùng bucket**, không có nghĩa toàn bộ bucket được sắp theo khóa trong một cây tìm kiếm toàn cục. Trừ khi API hứa điều đó, **treeified bucket không tạo ra sorted map**.
+Similarly, some hash tables use **trees inside buckets** to defend against long collision chains. Those trees organize only **keys sharing that bucket**; they do not sort all buckets globally in one search tree. Unless an API promises otherwise, **treeified buckets do not create a sorted map**.
 
-## 11. Thay thế nào phù hợp khi cần thứ tự?
+## 11. Which alternatives fit when ordering is needed?
 
-| Yêu cầu chủ yếu | Cấu trúc đáng cân nhắc | Lý do |
+| Primary requirement | Structure to consider | Reason |
 | --- | --- | --- |
-| Tra cứu bằng khóa chính xác, nhiều lần | **Hash map** | Lookup kỳ vọng hằng số |
-| Tra cứu và duyệt khóa theo thứ tự | **Balanced BST / ordered map** | Điều hướng theo comparator, `O(log n)` |
-| Nhiều range query trên dữ liệu lớn lưu trữ | **B-tree / B+ tree index** | Khóa có thứ tự trong các trang/nút, thuận cho range scan |
-| Dữ liệu tương đối tĩnh, nhiều truy vấn lower_bound | **Mảng khóa sắp xếp + binary search** | Truy vấn `O(log n)`, tuần tự bộ nhớ tốt |
-| Chỉ cần công việc ưu tiên cao nhất | **Heap / priority queue** | Xem/lấy đỉnh hiệu quả, không cần toàn bộ thứ tự |
-| Vừa tìm ID chính xác vừa cần range theo điểm | **Hash map + ordered secondary index** | Hai đường truy vấn độc lập, đánh đổi cập nhật và bộ nhớ |
-| Cần thứ tự chèn hoặc LRU | **Ordered-by-insertion/access map** | Thứ tự phản ánh lịch sử, **không** phải khóa tăng dần |
+| Frequent exact-key lookup | **Hash map** | Expected constant-time lookup |
+| Key-ordered lookup and iteration | **Balanced BST / ordered map** | Navigates by comparator, `O(log n)` |
+| Heavy range queries on large stored data | **B-tree / B+ tree index** | Keys ordered across pages/nodes, favorable for range scans |
+| Relatively static data, many `lower_bound` queries | **Sorted key array + binary search** | `O(log n)` queries, good memory sequentiality |
+| Only highest-priority job needed | **Heap / priority queue** | Fast top peek/pop, no full order needed |
+| Need exact ID lookup plus range by score | **Hash map + ordered secondary index** | Two independent access paths, trading updates and memory |
+| Need insertion order or LRU | **Insertion/access-ordered map** | Order reflects history, **not** ascending keys |
 
-### 11.1. Ordered map dựa trên cây cân bằng
+### 11.1. Ordered maps backed by balanced trees
 
-Một **ordered map** đặt cặp khóa–giá trị trong cây tìm kiếm cân bằng, theo comparator xác định. Nó cung cấp các thao tác như `lower_bound`, `upper_bound`, `firstKey`, `lastKey`, `subMap` trong thư viện hỗ trợ.
+An **ordered map** stores key–value pairs in a balanced search tree under a defined comparator. Supporting libraries expose operations such as `lower_bound`, `upper_bound`, `firstKey`, `lastKey`, and `subMap`.
 
-Đánh đổi:
+Trade-offs:
 
-- `get/put/remove` thường **`O(log n)`**, thay vì kỳ vọng `O(1)` của hash map.
-- Range query không phải bắt đầu quét toàn bộ `n` entry.
-- Mỗi nút cây có tham chiếu và metadata cân bằng; yêu cầu comparator ổn định, nhất quán và **quan hệ thứ tự toàn phần** hoặc strict weak ordering tùy API.
+- `get/put/remove` typically cost **`O(log n)`**, rather than a hash map's expected `O(1)`.
+- Range queries avoid scanning all `n` entries.
+- Each tree node carries pointers and balance metadata; requires a stable, consistent comparator satisfying **total order** or strict weak ordering per API.
 
-Ví dụ các thư viện thường gặp: **Java `TreeMap`**, **C++ `std::map`**. Trong Python, **`dict` tích hợp không phải ordered map theo khóa**; có thể dùng sorted list kết hợp `bisect` trong thư viện chuẩn, hoặc một thư viện ordered index phù hợp khi bài toán cho phép.
+Common library examples: **Java `TreeMap`**, **C++ `std::map`**. In Python, **built-in `dict` is not a key-sorted ordered map**; you can use a sorted list with `bisect` from the standard library, or a suitable ordered-index library when permitted.
 
-### 11.2. B-tree và B+ tree cho range scan lớn
+### 11.2. B-trees and B+ trees for large range scans
 
-Với dữ liệu nằm trên ổ đĩa hoặc bộ nhớ phân trang, cây đa nhánh như **B-tree/B+ tree** giữ nhiều khóa trong mỗi node/page, giảm số lần truy cập trang so với một BST nhị phân đơn giản. B+ tree thường thuận lợi cho **quét khoảng** vì các khóa/record theo thứ tự trong lá và có thể nối các lá.
+For disk-backed or paged-memory data, multi-way trees such as **B-trees/B+ trees** pack many keys per node/page, reducing page accesses compared to a plain binary BST. B+ trees are especially favorable for **range scans** because keys/records sit in order inside leaves and leaves can be linked.
 
-Trong mô hình I/O với kích thước block `B`, một range scan tốt có thể cần khoảng **`O(log_B n + k/B)` lần đọc block**, dưới giả thiết tổ chức khóa/lá và tính chất lưu trữ phù hợp. Đây là ước lượng I/O, **không phải** công thức thời gian CPU áp dụng tự động cho mọi database. Ngoài ra, truy vấn range theo trường không có index có thể vẫn quét toàn bảng.
+In an I/O model with block size `B`, a good range scan can take roughly **`O(log_B n + k/B)` block reads**, assuming suitable key/leaf layout and storage properties. That is an I/O estimate, **not** a CPU-time formula applying automatically to every database. Moreover, range queries on unindexed columns may still scan the entire table.
 
-### 11.3. Mảng sắp xếp và tính bất biến
+### 11.3. Sorted arrays and invariants
 
-Nếu các khóa hiếm khi thay đổi, lưu một mảng khóa sắp tăng rất đơn giản:
+If keys rarely change, storing a sorted key array is very clean:
 
 ```text
 keys = [10, 20, 30, 40, 60]
        ↑
-    luôn duy trì keys[i] < keys[i+1]
+    always maintain keys[i] < keys[i+1]
 ```
 
-Tìm bằng `bisect` là `O(log n)`, range scan là `O(log n+k)`. Nhưng **chèn vào vị trí giữa** cần dịch phần tử nên `O(n)`. Một tập khóa cập nhật liên tục cần cân nhắc ordered tree thay vì sorted list thuần.
+Searching with `bisect` is `O(log n)`, and range scans take `O(log n+k)`. Yet **mid-array insertion** shifts elements, costing `O(n)`. Continually updated key sets should consider an ordered tree instead of a plain sorted list.
 
-## 12. Kết hợp hash map và chỉ mục thứ tự
+## 12. Combining a hash map and an ordered index
 
-Nhiều hệ thống cần **cả hai** loại truy vấn:
+Many systems need **both** query types:
 
-1. `get(id)`: xem hồ sơ theo ID.
-2. `list_by_score(low, high)`: liệt kê hồ sơ có điểm trong một khoảng, theo điểm tăng.
+1. `get(id)`: fetch a profile by ID.
+2. `list_by_score(low, high)`: list profiles whose score falls in an interval, sorted by ascending score.
 
-Một cách tổ chức là:
+One organization is:
 
 ```text
                ┌────────────────────────┐
-id ────────────►│ Hash map id → record   │  (lookup chính xác)
+id ───────────►│ Hash map id → record   │  (exact lookup)
                └────────────────────────┘
                             ▲
-                            │ dùng id để lấy record
+                            │ use id to fetch record
                ┌────────────────────────┐
-score range ──►│ Ordered index (score,id)│  (range/sorted scan)
+score range ──►│ Ordered index (score,id)│ (range/sorted scan)
                └────────────────────────┘
 ```
 
-Chỉ mục thứ tự cần lưu `(score, id)` thay vì chỉ `score` nếu nhiều hồ sơ cùng điểm. Tổ hợp này tạo **khóa chỉ mục phân biệt**, giúp không đánh mất những entry có giá trị xếp hạng trùng nhau. Comparator phải ổn định và quy định rõ cách xử lý `None`/chưa có điểm.
+The ordered index should store `(score, id)` rather than just `score` if multiple profiles can tie on score. That forms a **distinct index key**, preventing tied entries from colliding or overwriting one another. The comparator must be stable and specify how `None`/unscored records are handled.
 
-### 12.1. Bất biến của hai cấu trúc đi song song
+### 12.1. Invariants of two parallel structures
 
-- Mọi `id` có trong chỉ mục thứ tự đều có record tương ứng trong hash map.
-- Mọi record đủ điều kiện lập chỉ mục phải xuất hiện **đúng một lần** dưới khóa thứ tự tương ứng.
-- Khi điểm thay đổi, phải **xóa entry chỉ mục cũ** và **chèn entry mới**; không được chỉ cập nhật record trong hash map.
-- Khi xóa hồ sơ, phải xóa cả chỉ mục.
-- Khi nhiều tác nhân có thể cập nhật, hai thay đổi phải được thực hiện **nhất quán/atomic** theo yêu cầu, ví dụ dùng transaction.
+- Every `id` in the ordered index has a corresponding record in the hash map.
+- Every index-eligible record appears **exactly once** under its corresponding order key.
+- When a score changes, you must **delete the old index entry** and **insert the new index entry**; never update only the hash-map record.
+- When deleting a profile, delete from the index too.
+- When multiple actors can update concurrently, both updates must run **consistently/atomically** as required, e.g., via transactions.
 
-Hash map không bỗng có range query nhanh vì nó có con trỏ tới ordered index. **Chính chỉ mục thứ tự** cung cấp khả năng đó, đổi lại thường thêm **`O(n)` bộ nhớ** và phí duy trì `O(log n)` mỗi cập nhật nếu chỉ mục dùng cây cân bằng.
+A hash map does not magically gain fast range queries just by holding a pointer to an ordered index. **The ordered index itself** supplies that capability, at the price of typically **`O(n)` extra space** and `O(log n)` update maintenance if backed by a balanced tree.
 
-## 13. Ví dụ Python: hash map kết hợp danh sách khóa sắp xếp
+## 13. Python example: hash map combined with a sorted key list
 
-Để thấy rõ đánh đổi, ta cài một **mô hình học thuật** chỉ nhận **khóa `int`**:
+To highlight trade-offs, let us implement an **academic model** accepting only **`int` keys**:
 
-- `_values`: Python `dict`, phục vụ tra cứu chính xác.
-- `_keys`: Python `list` chứa khóa tăng dần, phục vụ truy vấn thứ tự.
+- `_values`: Python `dict`, serving exact lookups.
+- `_keys`: Python `list` keeping keys ascending, serving order queries.
 
-**Lưu ý:** đây là chỉ mục phụ **bằng mảng sắp xếp**, không phải cây cân bằng. Vì vậy, chèn/xóa khóa mới có thể **`O(n)`**, dù `get`, `lower_bound`, `range` rất tiện. Mục đích là phơi bày bất biến và sự đánh đổi mà không cần cài AVL/red-black tree từ đầu.
+**Note:** this uses a **sorted array** secondary index, not a balanced tree. Hence inserting/deleting new keys can take **`O(n)`**, even though `get`, `lower_bound`, and `range` are clean. The goal is exposing invariants and trade-offs without building an AVL/red-black tree from scratch.
 
 ```python
 from bisect import bisect_left, bisect_right
@@ -511,7 +511,7 @@ class IndexedMap:
     @staticmethod
     def _require_int(key):
         if type(key) is not int:
-            raise TypeError("Ví dụ chỉ nhận khóa int")
+            raise TypeError("Example accepts only int keys")
 
     def __len__(self):
         return len(self._values)
@@ -526,12 +526,12 @@ class IndexedMap:
         self._require_int(key)
         if key in self._values:
             self._values[key] = value
-            return False  # Cập nhật, không thêm khóa
+            return False  # Update, no new key added
 
         pos = bisect_left(self._keys, key)
         self._keys.insert(pos, key)
         self._values[key] = value
-        return True       # Có thêm một khóa mới
+        return True       # Added a new key
 
     def delete(self, key):
         self._require_int(key)
@@ -572,9 +572,9 @@ class IndexedMap:
 
     def select(self, index):
         if type(index) is not int:
-            raise TypeError("index phải là int")
+            raise TypeError("index must be int")
         if index < 0 or index >= len(self._keys):
-            raise IndexError("index ngoài tập khóa")
+            raise IndexError("index outside key set")
         return self._keys[index]
 
     def range_items(self, low, high):
@@ -596,14 +596,14 @@ class IndexedMap:
         return True
 ```
 
-### 13.1. Thử đủ tra cứu chính xác, cập nhật, xóa và truy vấn thứ tự
+### 13.1. Exercising exact lookups, updates, deletions, and order queries
 
 ```python
 index = IndexedMap()
 
 assert index.put(40, "D")
-assert index.put(10, None)  # None là value hợp lệ
-assert index.put(30, 0)     # 0 là value hợp lệ
+assert index.put(10, None)  # None is a valid value
+assert index.put(30, 0)     # 0 is a valid value
 assert index.put(20, "B")
 assert index.validate()
 
@@ -618,7 +618,7 @@ assert index.rank(30) == 2
 assert index.select(2) == 30
 assert index.range_items(15, 35) == [(20, "B"), (30, 0)]
 
-assert not index.put(30, 99)   # Chỉ đổi value
+assert not index.put(30, 99)   # Value change only
 assert index.lookup(30) == (True, 99)
 assert len(index) == 4
 
@@ -628,31 +628,31 @@ assert index.min_key() == 20
 assert index.validate()
 ```
 
-Trong cài đặt này, `min_key()` và `max_key()` trả `None` khi rỗng; điều đó không mơ hồ vì khóa bị giới hạn là số nguyên `int`, không có khóa `None`. `lookup()` và `delete()` dùng cờ `found` để **không nhầm khóa thiếu với giá trị `None` hợp lệ**.
+In this implementation, `min_key()` and `max_key()` return `None` when empty; that is unambiguous because keys are restricted to `int`, excluding `None`. `lookup()` and `delete()` return a `found` flag so **missing keys are never confused with valid `None` values**.
 
-### 13.2. Độ phức tạp của mô hình
+### 13.2. Complexity of the model
 
-| Phương thức | Thời gian |
+| Method | Time |
 | --- | --- |
-| `lookup` | Kỳ vọng `O(1)` từ hash map |
-| `put` cập nhật khóa cũ | Kỳ vọng `O(1)` |
-| `put` khóa mới | `O(log n)` tìm vị trí + **`O(n)` dời phần tử** = `O(n)` |
-| `delete` khóa có mặt | `O(log n)` tìm vị trí + **`O(n)` dời phần tử** = `O(n)` |
+| `lookup` | Expected `O(1)` from hash map |
+| `put` updating old key | Expected `O(1)` |
+| `put` new key | `O(log n)` to locate + **`O(n)` element shift** = `O(n)` |
+| `delete` present key | `O(log n)` to locate + **`O(n)` element shift** = `O(n)` |
 | `min_key`, `max_key`, `select(i)` | `O(1)` |
 | `lower_bound`, `predecessor`, `successor`, `rank` | `O(log n)` |
-| `range_items` với `k` kết quả | `O(log n+k)` |
-| `validate` | `O(n)` kỳ vọng để so sánh các tập, không gọi ở đường chạy nóng |
-| Bộ nhớ | **`O(n)`** cho dict + danh sách khóa |
+| `range_items` with `k` results | `O(log n+k)` |
+| `validate` | `O(n)` expected to compare sets, never called on hot path |
+| Space | **`O(n)`** for dict + key list |
 
-**Giới hạn về ngoại lệ và đồng thời:** ví dụ phục vụ học thuật trong môi trường tuần tự, chưa bảo đảm *failure atomicity* nếu cấp phát bộ nhớ thất bại giữa các bước cập nhật hai cấu trúc. Trong ứng dụng thực, cần cơ chế khôi phục/transaction, khóa hoặc cấu trúc chỉ mục được thiết kế để cập nhật nhất quán. Đừng diễn giải ví dụ là một ordered map production-ready.
+**Exception and concurrency limitations:** this is an educational model for sequential execution, offering no *failure atomicity* if memory allocation fails between updating the two structures. In real applications, use recovery/transactions, locks, or an index structure designed for atomic updates. Do not treat the example as a production-ready ordered map.
 
-### 13.3. Khi nào thay list bằng cây cân bằng?
+### 13.3. When to replace the list with a balanced tree?
 
-Nếu `n` lớn và **chèn/xóa liên tục**, thời gian dời `O(n)` của `_keys` có thể trở thành nút thắt. Thay `_keys` bằng một **ordered tree** sẽ đưa cập nhật chỉ mục về `O(log n)`, đồng thời hỗ trợ `lower_bound` và duyệt khoảng với `O(log n+k)`. Nếu cần `rank/select` logarit, tree cần thêm metadata kích thước cây con như đã nêu.
+If `n` is large with **frequent inserts/deletes**, `_keys`'s `O(n)` shift cost becomes a bottleneck. Replacing `_keys` with an **ordered tree** drops index updates to `O(log n)` while keeping `lower_bound` and range scans at `O(log n+k)`. If logarithmic `rank/select` is needed, the tree needs subtree-size metadata as noted earlier.
 
-## 14. Trường hợp cần thứ tự theo giá trị thay vì theo khóa
+## 14. Cases needing ordering by value instead of key
 
-Trong thực tế, “thứ tự” thường không phải thứ tự của ID:
+In practice, "order" often does not mean ID order:
 
 ```text
 id → score
@@ -661,100 +661,100 @@ id → score
 103 → 80
 ```
 
-Một chỉ mục sắp theo ID giúp tìm `id` nhỏ nhất, **không** giúp lấy các học viên đạt điểm `80..90` nhanh. Muốn truy vấn theo điểm, chỉ mục nên có dạng:
+An index sorted by ID helps find the smallest `id`, **not** students scoring `80..90` quickly. To query by score, the index should look like:
 
 ```text
-(score, id) → tham chiếu tới record
+(score, id) → reference to record
 
 (80,101)
 (80,103)
 (95,102)
 ```
 
-Thêm `id` vào khóa chỉ mục giúp phân biệt các record có **điểm bằng nhau**. Sau đó, range theo điểm có thể dùng khoảng khóa tổng hợp hoặc comparator phù hợp.
+Including `id` in the index key distinguishes records with **tied scores**. Range queries on score can then use composite-key bounds or a fitting comparator.
 
-Các hệ thống hỗ trợ truy vấn theo nhiều cột (điểm, thời gian, tên, trạng thái) có thể cần **nhiều chỉ mục**, mỗi chỉ mục được tổ chức theo thứ tự riêng. Giá phải trả là **bộ nhớ và chi phí cập nhật**, không thể có mọi truy vấn tốt mà không có đánh đổi.
+Systems supporting queries across multiple columns (score, timestamp, name, status) may need **multiple indices**, each organized in its own order. The price paid is **memory and update cost**; you cannot optimize every query without trade-offs.
 
-### 14.1. `None`, NaN và comparator
+### 14.1. `None`, NaN, and comparators
 
-Nếu điểm có thể chưa được chấm (`None`) hoặc chứa `NaN`, cần quy định cách lập chỉ mục:
+If a score can be ungraded (`None`) or contain `NaN`, define indexing rules explicitly:
 
-- Bỏ record chưa chấm khỏi index điểm, hoặc đặt chúng vào một nhóm riêng theo chính sách.
-- Không áp phép so sánh số trực tiếp cho `None` với số nguyên/float trong Python.
-- Với số thực, `NaN` không tuân theo phép so sánh thứ tự thông thường; trước khi dùng ordered index phải có chính sách **chuẩn hóa hoặc tổng thứ tự** rõ ràng.
+- Exclude ungraded records from the score index, or place them in a dedicated group by policy.
+- Do not apply direct numeric comparisons between `None` and integers/floats in Python.
+- For floats, `NaN` violates standard ordering comparisons; before using an ordered index, define an explicit **canonicalization or total-order** policy.
 
-**Bất biến comparator** quan trọng không kém bất biến hash/equality: thứ tự phải ổn định, nhất quán, và không thay đổi ngầm sau khi phần tử đã nằm trong chỉ mục.
+**Comparator invariants** matter just as much as hash/equality invariants: ordering must be stable, consistent, and never mutate silently after an element enters the index.
 
-## 15. Một trường hợp khác: ưu tiên, deadline và truy vấn “sắp tới”
+## 15. Another scenario: priorities, deadlines, and "upcoming" queries
 
-Giả sử cần quản lý tác vụ:
+Suppose a task manager needs:
 
-- Tìm tác vụ theo ID: `get(taskId)`.
-- Lấy tác vụ có **deadline sớm nhất**: `min(deadline)`.
-- Liệt kê các tác vụ có deadline từ hôm nay đến cuối tuần: **range theo deadline**.
+- Find a task by ID: `get(taskId)`.
+- Get the task with the **earliest deadline**: `min(deadline)`.
+- List tasks with deadlines from today through week's end: **range by deadline**.
 
-Hash map `taskId → task` chỉ tối ưu tra ID. **Heap theo deadline** phù hợp khi chủ yếu cần lấy deadline sớm nhất; **ordered map/tree theo `(deadline, taskId)`** phù hợp hơn khi cần **liệt kê cả một khoảng deadline** và xóa/sửa theo thứ tự.
+A `taskId → task` hash map optimizes only ID lookups. A **heap by deadline** fits when mainly fetching the earliest deadline; an **ordered map/tree by `(deadline, taskId)`** fits better when **listing an entire deadline range** and deleting/editing in order.
 
-Khi kết hợp nhiều cấu trúc, cần cập nhật các bất biến:
+When combining structures, maintain update invariants:
 
 ```text
-Thêm task    → thêm vào hash map và index deadline
-Sửa deadline → xóa khóa deadline cũ, thêm khóa mới
-Xóa task     → xóa khỏi cả hai index
+Add task      → add to hash map and deadline index
+Edit deadline → delete old deadline key, insert new key
+Delete task   → remove from both indices
 ```
 
-Nếu thay đổi deadline trong record mà không sửa index phụ, các truy vấn min/range có thể trả dữ liệu **sai dù phép `get(taskId)` vẫn đúng**. Đó là một lỗi **không nhất quán giữa các cấu trúc dữ liệu**.
+Updating a deadline in the record without updating the secondary index causes min/range queries to return **stale results even while `get(taskId)` stays right**. That is an **inter-structure inconsistency bug**.
 
-## 16. Độ phức tạp khấu hao và sai lầm về “bảng băm nhanh”
+## 16. Amortized complexity and myths about "fast hash tables"
 
-Đôi khi ta nghe câu: “Hash table `O(1)`, còn cây `O(log n)`, vậy hash table luôn nhanh hơn.” Cách suy luận này thiếu ít nhất bốn điều kiện:
+One sometimes hears: "Hash tables are `O(1)` and trees are `O(log n)`, so hash tables are always faster." That reasoning misses at least four conditions:
 
-1. **Loại truy vấn:** `O(1)` của hash map nói về **tra cứu bằng khóa chính xác**, không phải `lower_bound/range/min`.
-2. **Giả thiết phân bố hash:** va chạm xấu có thể làm lookup của hash map thành `O(n)`; resize cũng làm một lần chèn tốn nhiều công.
-3. **Chi phí khóa:** hash chuỗi dài, so sánh khóa hoặc tính comparator đều có chi phí theo kích thước dữ liệu; Big-O của cấu trúc thường giả định các phép đó hằng số.
-4. **Workload:** hệ thống có nhiều truy vấn khoảng, duyệt có thứ tự hay cập nhật liên tục có đánh đổi khác hệ thống chỉ đọc theo ID.
+1. **Query kind:** a hash map's `O(1)` describes **exact-key lookup**, not `lower_bound/range/min`.
+2. **Hash distribution assumptions:** bad collisions can turn hash-map lookup into `O(n)`; resizing also makes individual insertions expensive.
+3. **Key cost:** hashing long strings, comparing keys, or evaluating comparators scales with data size; structural Big-O usually assumes those operations take constant time.
+4. **Workload:** systems heavy on range queries, sorted iteration, or steady updates face different trade-offs from ID-only read workloads.
 
-Tăng số bucket và giảm load factor có thể cải thiện **tra cứu chính xác** bằng cách giảm va chạm, nhưng **không tự tạo thứ tự**. Khi toàn bộ bucket đã rất ngắn, range query vẫn phải kiểm tra nhiều khóa nếu không có ordered index.
+Adding buckets and lowering load factor improves **exact lookups** by reducing collisions, yet **never creates ordering**. Even when every bucket has length at most 1, range queries still must inspect keys across the table without an ordered index.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-1. **Duyệt hash map rồi coi entry đầu tiên là khóa nhỏ nhất.** Thứ tự lặp không nhất thiết là thứ tự khóa.
-2. **Nhầm thứ tự chèn với thứ tự theo khóa.** `40,10,30` được chèn theo thứ tự ấy không thành `10,30,40`.
-3. **Tính `hash(q)` rồi tìm bucket kế tiếp để lấy successor.** Chỉ số bucket không có quan hệ bảo đảm với `q+1` hoặc khóa lớn hơn gần nhất.
-4. **Cho rằng tăng số bucket sẽ làm range query nhanh.** Tăng bucket giảm va chạm, nhưng không cung cấp khả năng bỏ qua vùng khóa ngoài khoảng.
-5. **Mỗi range query lại gọi `sorted(map)` rồi nói thời gian `O(log n+k)`.** Phải tính cả `O(n log n)` dựng danh sách khóa sắp xếp ở mỗi lần gọi.
-6. **Sử dụng `OrderedDict`/map theo thứ tự chèn như sorted map.** Ordered-by-insertion không đồng nghĩa ordered-by-key.
-7. **Giả định heap có thứ tự toàn cục.** Heap chỉ bảo đảm quan hệ ưu tiên cha–con, không hỗ trợ mọi phép predecessor/range hiệu quả.
-8. **Dùng BST không cân bằng rồi hứa `O(log n)` worst-case.** Một BST lệch có thể cao `O(n)`.
-9. **Nghĩ cây tìm kiếm cân bằng tự có rank/select `O(log n)`.** Cần augmentation như subtree-size nếu muốn bảo đảm này.
-10. **Chỉ mục phụ sắp theo ID nhưng truy vấn theo score.** Chỉ mục phải được tổ chức theo **trường cần lọc/sắp xếp**.
-11. **Quên cập nhật chỉ mục phụ khi sửa/xóa entry.** Hai đường truy vấn có thể mâu thuẫn.
-12. **Không quy định comparator cho giá trị đặc biệt hoặc khóa hỗn hợp.** `None`, `NaN`, collation và quy tắc chuỗi có thể gây lỗi hoặc thứ tự không mong đợi.
-13. **Quên tính chi phí trả `k` kết quả.** Không cấu trúc nào có thể liệt kê `k` entry trong ít hơn `\Omega(k)` bước xuất cơ bản.
-14. **Coi Big-O là toàn bộ hiệu năng.** Chi phí RAM, bộ nhớ phụ, độ cục bộ cache, số lượng cập nhật và ổn định độ trễ đều quan trọng.
+1. **Iterating a hash map and treating the first entry as the minimum key.** Iteration order need not equal key order.
+2. **Confusing insertion order with key-sorted order.** `40,10,30` inserted in that order does not become `10,30,40`.
+3. **Computing `hash(q)` and checking the next bucket for successor.** Bucket indices have no guaranteed relation to `q+1` or the nearest larger key.
+4. **Assuming adding buckets speeds up range queries.** More buckets reduce collisions, yet provide no way to skip out-of-range key regions.
+5. **Calling `sorted(map)` on every range query while claiming `O(log n+k)`.** You must include the `O(n log n)` cost of building the sorted key list on every call.
+6. **Using `OrderedDict`/insertion-ordered maps as sorted maps.** Insertion-ordered does not mean key-ordered.
+7. **Assuming heaps maintain total sorted order.** Heaps enforce only parent–child priority, not efficient general predecessors or range queries.
+8. **Using an unbalanced BST and promising `O(log n)` worst case.** A skewed BST can have `O(n)` height.
+9. **Thinking balanced search trees automatically give `O(log n)` `rank/select`.** Augmentation such as subtree-size is required for that guarantee.
+10. **Secondary index sorted by ID while querying by score.** Indices must be organized by **the field being filtered/sorted**.
+11. **Forgetting to update the secondary index on entry edit/delete.** The two query paths fall out of sync.
+12. **Not defining comparators for special values or mixed keys.** `None`, `NaN`, collation, and string rules can throw or yield unexpected ordering.
+13. **Forgetting the cost of returning `k` results.** No structure can emit `k` entries in fewer than `\Omega(k)` basic output steps.
+14. **Treating Big-O as the whole performance picture.** RAM cost, auxiliary space, cache locality, update frequency, and latency stability all matter.
 
-## 18. Kiểm thử tính đúng đắn của truy vấn thứ tự
+## 18. Testing correctness of order queries
 
-Không chỉ kiểm tra `get(id)`. Hãy thử **min/max, lower_bound, range**, cả khi khóa không tồn tại và khi cập nhật/xóa:
+Do not test only `get(id)`. Test **min/max, lower_bound, and range**, including absent keys and updates/deletions:
 
-| Trạng thái/đầu vào | Truy vấn | Kỳ vọng |
+| State / input | Query | Expectation |
 | --- | --- | --- |
-| Map rỗng | `min_key()` | Không có kết quả; trả kiểu `Option` hoặc báo lỗi theo contract |
-| `{30,10,20}` | Min/max | `10` / `30` dù thứ tự chèn khác |
+| Empty map | `min_key()` | No result; return `Option` or raise per contract |
+| `{30,10,20}` | Min/max | `10` / `30` regardless of insertion order |
 | `{10,20,30}` | `lower_bound(20)` | `20` |
 | `{10,20,30}` | `successor(20)` | `30` |
-| `{10,20,30}` | `predecessor(10)` | Không có |
-| `{10,20,30}` | Range `[11,29]` | Chỉ `20` |
-| `{10,20,30}` | Range `[21,29]` | Rỗng |
-| `{10,20,30}` | Range `[30,20]` | Rỗng hoặc lỗi input theo contract |
-| Có khóa `10 → None` | `lookup(10)` | `Present(None)`, không phải Missing |
-| Cập nhật giá trị của `20` | Kiểm tra khóa đã sắp | Thứ tự khóa không đổi |
-| Xóa khóa nhỏ nhất `10` | Min mới | `20` |
-| Xóa khóa giữa | Range tiếp theo | Không còn khóa đã xóa |
+| `{10,20,30}` | `predecessor(10)` | Absent |
+| `{10,20,30}` | Range `[11,29]` | Only `20` |
+| `{10,20,30}` | Range `[21,29]` | Empty |
+| `{10,20,30}` | Range `[30,20]` | Empty or input error per contract |
+| Key `10 → None` present | `lookup(10)` | `Present(None)`, not Missing |
+| Update value of `20` | Check sorted keys | Key order unchanged |
+| Delete minimum key `10` | New min | `20` |
+| Delete middle key | Subsequent range | Deleted key gone |
 
-### 18.1. Đối chiếu với oracle đã sắp
+### 18.1. Cross-checking against a sorted oracle
 
-Đoạn mã sau kiểm thử `IndexedMap` ở mục 13 với Python `dict` làm oracle:
+The following tests `IndexedMap` from Section 13 using Python `dict` as an oracle:
 
 ```python
 idx = IndexedMap()
@@ -784,59 +784,59 @@ assert idx.range_items(0, 100) == [
 ]
 ```
 
-Đoạn kiểm thử cố ý gọi `sorted(oracle)` vì oracle chỉ dùng để **xác minh**, không phải để bảo đảm hiệu năng production. Với bộ kiểm thử lớn, có thể sinh ngẫu nhiên các thao tác chèn/xóa/cập nhật rồi so sánh range/rank/select với oracle đã sắp, đồng thời kiểm tra bất biến chỉ mục sau mỗi thao tác.
+The test intentionally calls `sorted(oracle)` because the oracle exists solely for **verification**, not production performance. For thorough suites, randomly generate inserts/deletes/updates, verify range/rank/select against a sorted oracle, and check index invariants after every step.
 
-## 19. Bài tập tự luyện có gợi ý
+## 19. Practice exercises with hints
 
-**Bài 1.** Với `m=7`, `bucket(k)=k%7`, hãy tính bucket của `10,20,30,40,50`. Thứ tự duyệt bucket từ `0` đến `6` có giống thứ tự khóa tăng dần không?
+**Exercise 1.** With `m=7`, `bucket(k)=k%7`, compute buckets for `10,20,30,40,50`. Does scanning buckets `0` through `6` match ascending key order?
 
-*Gợi ý:* Vị trí lần lượt là `3,6,2,5,1`. Duyệt bucket không thể tạo ra `10,20,30,40,50`.
+*Hint:* Positions are `3,6,2,5,1`. Scanning buckets cannot produce `10,20,30,40,50`.
 
-**Bài 2.** Một `dict` Python được chèn khóa theo `[30,10,20]`. Vì sao `next(iter(d))` không phải cách đáng tin cậy để lấy khóa nhỏ nhất? Hãy viết phép đúng.
+**Exercise 2.** A Python `dict` has keys inserted in order `[30,10,20]`. Why is `next(iter(d))` not a reliable way to get the smallest key? Write the right expression.
 
-*Gợi ý:* Thứ tự lặp phản ánh thứ tự chèn. `min(d)` cho khóa nhỏ nhất, nhưng thường cần `O(n)`.
+*Hint:* Iteration order reflects insertion order. `min(d)` returns the smallest key, yet usually costs `O(n)`.
 
-**Bài 3.** Với `K={10,20,30,50}`, hãy tìm `predecessor(30)`, `successor(30)`, `lower_bound(31)`, `upper_bound(20)` và `rank(30)` theo quy ước đếm từ 0.
+**Exercise 3.** Given `K={10,20,30,50}`, find `predecessor(30)`, `successor(30)`, `lower_bound(31)`, `upper_bound(20)`, and `rank(30)` under 0-based counting.
 
-*Gợi ý:* Các kết quả lần lượt là `20,50,50,30,2`.
+*Hint:* Results are `20, 50, 50, 30, 2` respectively.
 
-**Bài 4.** Một hash map có `10^6` khóa, query `[100,101]` không chứa khóa nào. Vì sao việc khoảng rỗng không giúp hash map thuần bỏ qua phần lớn khóa?
+**Exercise 4.** A hash map holds `10^6` keys, and query `[100,101]` matches zero keys. Why does an empty range not let a pure hash map skip most keys?
 
-*Gợi ý:* Bucket không có thông tin về thứ tự. Muốn chứng minh không có khóa trong khoảng, cách tổng quát phải kiểm tra các khóa đang lưu; một ordered index có thể đi tới ranh giới rồi kết luận nhanh.
+*Hint:* Buckets carry no order metadata. Proving no key falls in the range generally requires checking stored keys; an ordered index jumps to the boundary and stops quickly.
 
-**Bài 5.** Hãy so sánh hai chiến lược cho `1000` range query trên một map ít thay đổi: (a) mỗi lần quét và lọc; (b) sắp xếp khóa **một lần** rồi dùng `bisect`.
+**Exercise 5.** Compare two strategies for `1000` range queries on a rarely changing map: (a) scan and filter each time; (b) sort keys **once** then use `bisect`.
 
-*Gợi ý:* (a) khoảng `O(1000n)` nếu bỏ chi phí sắp kết quả; (b) `O(n log n + 1000 log n + K)` nếu `K` là tổng số kết quả trả về. Khi có cập nhật, phải tính thêm phí duy trì chỉ mục.
+*Hint:* (a) roughly `O(1000n)` excluding result sorting; (b) `O(n log n + 1000 log n + K)` where `K` is total returned matches. When updates occur, index-maintenance cost must be added.
 
-**Bài 6.** Một hệ thống vừa tra hồ sơ theo `id` vừa cần tìm khoảng `score`. Vì sao sorted index chỉ theo `id` không giải quyết được range theo `score`?
+**Exercise 6.** A system both looks up profiles by `id` and queries ranges by `score`. Why can a sorted index on `id` alone not answer `score` range queries efficiently?
 
-*Gợi ý:* Comparator của chỉ mục phải dựa trên trường được dùng trong điều kiện khoảng. Dùng `(score,id)` nếu có nhiều hồ sơ cùng điểm.
+*Hint:* An index comparator must match the field used in range predicates. Use `(score,id)` when multiple profiles can tie on score.
 
-**Bài 7.** `TreeMap` hoặc một balanced BST hỗ trợ `rank/select` `O(log n)` chỉ nhờ cân bằng hay cần thêm thông tin?
+**Exercise 7.** Does a `TreeMap` or balanced BST support `O(log n)` `rank/select` purely from balance, or does it need extra information?
 
-*Gợi ý:* Cần metadata như kích thước cây con để biết bao nhiêu khóa nằm trước một nút.
+*Hint:* It needs metadata such as subtree sizes to know how many keys precede a node.
 
-**Bài 8.** Khi nào nên dùng heap thay vì ordered map? Cho một ví dụ heap không đủ cho truy vấn cần thiết.
+**Exercise 8.** When should a heap be used instead of an ordered map? Give an example query where a heap is insufficient.
 
-*Gợi ý:* Heap hợp khi chỉ cần ưu tiên cao nhất/thấp nhất. Truy vấn **mọi deadline trong khoảng** hoặc **predecessor của một deadline** không được giải quyết hiệu quả chỉ bởi heap.
+*Hint:* A heap fits when only the highest/lowest priority item is needed. Querying **all deadlines in an interval** or **a deadline's predecessor** is not answered efficiently by a heap alone.
 
-**Bài 9.** Hãy tính thời gian của `range_items(low,high)` trong lớp `IndexedMap` và của `put` thêm khóa mới. Vì sao hai chi phí khác nhau dù lớp có hash map?
+**Exercise 9.** Compute the time complexity of `range_items(low,high)` in `IndexedMap` and of `put` adding a new key. Why do the two costs differ even though the class uses a hash map?
 
-*Gợi ý:* Range `O(log n+k)` nhờ list khóa đã sắp; thêm mới `O(n)` do phải dời phần tử trong list, trong khi dict vẫn có lookup kỳ vọng hằng số.
+*Hint:* Range takes `O(log n+k)` via the sorted key list; inserting a new key takes `O(n)` due to shifting elements in the list, even while `dict` lookup stays expected constant.
 
-**Bài 10.** Chỉ mục phụ lưu `(score,id)` và một học viên đổi điểm từ `70` sang `90`. Nêu các bước cập nhật cần thiết và lỗi sẽ xảy ra nếu chỉ sửa record trong hash map.
+**Exercise 10.** A secondary index stores `(score,id)`, and a student's score changes from `70` to `90`. State the required update steps and the bug if only the hash-map record is updated.
 
-*Gợi ý:* Xóa entry `(70,id)` khỏi ordered index, cập nhật record rồi chèn `(90,id)` (trong transaction hoặc cơ chế nhất quán thích hợp). Nếu bỏ cập nhật index, truy vấn range theo điểm sẽ sai.
+*Hint:* Remove `(70,id)` from the ordered index, update the record, then insert `(90,id)` (inside a transaction or consistent sync). Skipping the index update causes score range queries to return wrong results.
 
-## 20. Ghi nhớ trọng tâm
+## 20. Key takeaways
 
-- **Hash map thông thường được tổ chức để tìm khóa bằng equality**, không chứa bất biến thứ tự toàn cục giữa các bucket hoặc các nút va chạm.
-- **Thứ tự vật lý bucket**, **thứ tự chèn**, **thứ tự truy cập** và **thứ tự theo khóa** là những khái niệm khác nhau. Có thứ tự chèn **không đồng nghĩa** có sorted map.
-- Không có ordered index, **min/max, predecessor, successor, lower_bound, rank** thường phải quét **`O(n)`** khóa.
-- **Range query** trên hash map cần kiểm tra toàn bộ `n` khóa; nếu cần kết quả đã sắp, thường thêm `O(k log k)` để sắp `k` kết quả.
-- **Balanced BST/ordered map** dùng bất biến thứ tự để `lower_bound` `O(log n)` và range `O(log n+k)`; sorted array cũng giúp đọc nhanh nhưng chèn/xóa có thể `O(n)`.
-- **Heap** hợp cho ưu tiên đỉnh nhưng không phải thay thế trực tiếp của ordered map khi cần range hoặc predecessor. **B-tree/B+ tree** thường thích hợp với dữ liệu theo trang và range scan lớn.
-- **Hash map + secondary ordered index** có thể phục vụ cả lookup chính xác và range query, nhưng làm tăng bộ nhớ/phí cập nhật và đòi hỏi bất biến nhất quán giữa hai cấu trúc.
-- Không có cấu trúc “nhanh nhất” cho mọi truy vấn. Cần chọn theo **thao tác cần hỗ trợ, tần suất truy vấn và cập nhật, giới hạn bộ nhớ, độ trễ và quy tắc so sánh khóa**.
+- **Standard hash maps are organized for equality-based key lookup**, holding no global order invariant across buckets or colliding nodes.
+- **Physical bucket order**, **insertion order**, **access order**, and **key-sorted order** are distinct concepts. Having insertion order **does not mean** having a sorted map.
+- Without an ordered index, **min/max, predecessor, successor, lower_bound, and rank** usually must scan **`O(n)`** keys.
+- **Range queries** on a hash map inspect all `n` keys; if sorted output is needed, sorting `k` matches typically adds `O(k log k)`.
+- **Balanced BSTs/ordered maps** use ordering invariants for `O(log n)` `lower_bound` and `O(log n+k)` ranges; sorted arrays also read fast yet inserts/deletes can cost `O(n)`.
+- **Heaps** fit top-priority access yet do not directly replace ordered maps for range or predecessor queries. **B-trees/B+ trees** generally suit paged storage and large range scans.
+- **Hash map + secondary ordered index** serves both exact lookups and range queries, at the cost of extra memory/update work and consistency invariants across both structures.
+- No single structure is "fastest" for every query. Choose based on **operations required, query/update frequencies, memory limits, latency, and key-comparison rules**.
 
-Trước khi quyết định dùng bảng băm, hãy hỏi: **“Mình chỉ cần biết một khóa có tồn tại, hay còn cần biết khóa nào đứng trước/sau và các khóa nằm trong một khoảng?”** Nếu câu trả lời có **min/max, range, rank, predecessor hoặc sorted traversal**, hãy cân nhắc ordered index, balanced tree hay một cấu trúc kết hợp ngay từ khi thiết kế, thay vì kỳ vọng hash tự duy trì thứ tự.
+Before deciding on a hash table, ask: **"Do I only need to check whether a key exists, or do I also need to know which keys come before/after it and which keys fall inside an interval?"** If the answer includes **min/max, range, rank, predecessor, or sorted traversal**, consider an ordered index, a balanced tree, or a hybrid structure upfront rather than expecting hashing to preserve order.

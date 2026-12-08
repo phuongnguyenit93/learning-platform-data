@@ -1,29 +1,29 @@
-# Kiểm thử tích hợp với cơ sở dữ liệu và broker thực trong Microservices
+# Integration Testing with Real Databases and Brokers in Microservices
 
-Microservices thường lưu trạng thái trong cơ sở dữ liệu và trao đổi sự kiện qua message broker. Unit test có thể xác nhận một hàm xử lý đúng với dữ liệu giả lập, nhưng chưa chứng minh được câu SQL có chạy trên đúng database engine, transaction có được commit như mong đợi, message có đi qua exchange/topic, hay consumer có xử lý được sự kiện bất đồng bộ sau khi service đã trả HTTP response.
+Microservices typically store state in databases and exchange events through message brokers. Unit tests can confirm a function processes mocked data correctly, yet fail to prove SQL runs on the real database engine, transactions commit as expected, messages traverse exchanges/topics, or consumers process asynchronous events after the service returns an HTTP response.
 
-**Kiểm thử tích hợp (integration testing) với cơ sở dữ liệu và broker thực** chạy ứng dụng hoặc một phần ứng dụng cùng các hạ tầng thử nghiệm dùng **đúng engine, protocol và hành vi quan trọng** như production. Ví dụ: PostgreSQL trong container thật, RabbitMQ thật hoặc Kafka broker thật; ứng dụng kết nối bằng driver/client thật và thực hiện migration, truy vấn, publish, consume, acknowledge và retry theo cấu hình được chọn.
+**Integration testing with real databases and brokers** runs the application—or part of it—against test infrastructure using **the same engines, protocols, and critical behaviors** as production. For example: PostgreSQL in a real container, real RabbitMQ, or a real Kafka broker; the application connects with real drivers/clients and executes migrations, queries, publishing, consuming, acknowledgements, and retries per chosen configuration.
 
-Mục tiêu là phát hiện lỗi tại **ranh giới giữa code và hạ tầng** trước khi triển khai: SQL dialect, schema migration, transaction boundary, locking, serialization, routing, consumer concurrency, duplicate delivery và xử lý lỗi. Mục tiêu không phải chứng minh mọi tính chất của toàn bộ môi trường production chỉ bằng một test container.
+The goal is to catch bugs at the **boundary between code and infrastructure** before deployment: SQL dialects, schema migrations, transaction boundaries, locking, serialization, routing, consumer concurrency, duplicate delivery, and error handling. The goal is not to prove every property of the entire production environment using a single test container.
 
-## 1. Phân biệt unit test, integration test và end-to-end test
+## 1. Distinguishing Unit, Integration, and End-to-End Tests
 
-| Mức kiểm thử | Thành phần được chạy | Điều cần chứng minh | Giới hạn |
+| Test Level | Components Executed | What Must Be Proven | Limitations |
 | --- | --- | --- | --- |
-| Unit test | Một lớp/hàm và dependency giả lập | Logic nghiệp vụ, thuật toán, validation | Không kiểm chứng driver, SQL, broker hoặc cấu hình thật |
-| Integration test với database | Repository, transaction, migration và database engine thật | SQL, mapping, constraint, isolation, migration | Chưa xác nhận message broker và toàn luồng phân tán |
-| Integration test với broker | Producer/consumer, serializer và broker thật | Publish, routing, delivery, acknowledgment, retry | Không tự kiểm chứng tất cả downstream hoặc nhà cung cấp ngoài |
-| Integration test DB + broker | Service, database và broker thực trong môi trường cô lập | Tương tác giữa lưu dữ liệu, phát sự kiện và xử lý async | Chưa tương đương production nhiều vùng hoặc cả hệ thống |
-| Contract test | Hợp đồng API/event giữa producer và consumer | Schema và tương thích các phiên bản | Không bảo đảm mọi thành phần vận hành cùng nhau |
-| End-to-end test | Nhiều service và đường đi người dùng thực tế | Hành vi xuyên hệ thống từ đầu đến cuối | Tốn kém, khó cô lập lỗi và có thể không ổn định |
+| Unit test | A single class/function and mocked dependencies | Business logic, algorithms, validation | Does not verify real drivers, SQL, brokers, or config |
+| Database integration test | Real repository, transactions, migrations, and DB engine | SQL, mappings, constraints, isolation, migrations | Does not verify message brokers or full distributed flows |
+| Broker integration test | Real producer/consumer, serializers, and broker | Publish, routing, delivery, acknowledgement, retries | Does not independently verify all downstreams or external providers |
+| DB + broker integration test | Real service, database, and broker in an isolated environment | Interaction among persistence, event emission, and async handling | Not equivalent to multi-region production or the entire system |
+| Contract test | API/event contracts between producer and consumer | Schemas and version compatibility | Does not guarantee all components operate together |
+| End-to-end test | Multiple services and real user paths | End-to-end cross-system behavior | Expensive, hard to isolate faults, potentially unstable |
 
-Một hệ thống khỏe mạnh thường có nhiều unit test nhanh, số lượng integration test đủ bao phủ các ranh giới có rủi ro, contract test khi các team phát hành độc lập và một nhóm nhỏ bài end-to-end cho luồng then chốt.
+A healthy system usually has many fast unit tests, enough integration tests to cover risky boundaries, contract tests when teams release independently, and a small set of end-to-end tests for critical journeys.
 
-**“Thực” ở đây có nghĩa gì?** PostgreSQL chạy trong Testcontainers vẫn là PostgreSQL thật, xử lý SQL, index, constraint, transaction và lock theo engine đó. RabbitMQ container vẫn là một broker AMQP thật. Tuy nhiên một container đơn lẻ chưa mô phỏng hoàn toàn managed database với replica, failover, network policy hoặc một cụm broker nhiều node. Các đặc điểm đó cần thêm kiểm thử hạ tầng hoặc môi trường staging phù hợp.
+**What does "real" mean here?** PostgreSQL running in Testcontainers is still real PostgreSQL, handling SQL, indexes, constraints, transactions, and locks according to that engine. A RabbitMQ container is still a real AMQP broker. However, a single container does not fully replicate a managed database with replicas, failover, network policies, or a multi-node broker cluster. Those traits require additional infrastructure tests or appropriate staging environments.
 
-## 2. Vì sao H2 hoặc mock broker có thể bỏ lọt lỗi?
+## 2. Why Can H2 or Mock Brokers Miss Bugs?
 
-Giả sử Order Service ghi đơn hàng vào PostgreSQL và phát OrderCreated tới RabbitMQ:
+Suppose Order Service writes an order to PostgreSQL and emits OrderCreated to RabbitMQ:
 
 ~~~text
 HTTP POST /orders
@@ -45,57 +45,57 @@ HTTP POST /orders
                                   INSERT notification_jobs
 ~~~
 
-Một unit test giả lập repository có thể cho rằng INSERT thành công; thực tế production có thể lỗi do unique constraint, JSONB, kiểu UUID, foreign key hoặc lock. Một mock publisher có thể trả thành công; thực tế RabbitMQ có thể không có exchange, binding key sai, quyền publish thiếu hoặc consumer không deserialize được payload.
+A unit test mocking the repository might assume INSERT succeeds; in production, it may fail due to unique constraints, JSONB, UUID types, foreign keys, or locks. A mock publisher might return success; in reality, RabbitMQ may lack the exchange, have a wrong binding key, lack publish permissions, or the consumer may fail to deserialize the payload.
 
-Các trường hợp dễ bị bỏ sót khi dùng hạ tầng giả:
+Issues commonly missed by fake infrastructure:
 
-- **SQL dialect:** PostgreSQL có kiểu JSONB, UUID, cú pháp upsert, index và isolation khác H2.
-- **Schema:** tên cột, NOT NULL, UNIQUE, khóa ngoại, migration và default value chỉ bộc lộ rõ khi chạy engine thật.
-- **Transaction:** rollback/commit, visibility, lock contention và deadlock phụ thuộc DB engine, driver và cấu hình.
-- **Connection pool:** sai URL, credential, timeout hoặc số connection không được thấy khi chỉ mock repository.
-- **Message routing:** exchange/topic, routing key, queue binding, partition và subscription group là cơ chế thực của broker.
-- **Serialization:** producer và consumer có thể không đồng ý về JSON schema, enum, timestamp, content type, headers hoặc version.
-- **Delivery:** một message có thể được giao lại; acknowledgment và retry có thể tạo bản ghi trùng nếu consumer không idempotent.
-- **Async timing:** consumer có thể chạy sau khi request gốc trả về; assert ngay tức thì thường gây flaky test.
+- **SQL dialect:** PostgreSQL has JSONB, UUID types, upsert syntax, indexes, and isolation differing from H2.
+- **Schema:** column names, NOT NULL, UNIQUE, foreign keys, migrations, and default values only become clear on the real engine.
+- **Transactions:** rollback/commit, visibility, lock contention, and deadlocks depend on the DB engine, driver, and config.
+- **Connection pools:** wrong URLs, credentials, timeouts, or pool sizes go unseen when merely mocking repositories.
+- **Message routing:** exchanges/topics, routing keys, queue bindings, partitions, and subscription groups are real broker mechanics.
+- **Serialization:** producer and consumer may disagree on JSON schemas, enums, timestamps, content types, headers, or versions.
+- **Delivery:** messages can be redelivered; acknowledgements and retries can create duplicate records if consumers are not idempotent.
+- **Async timing:** consumers may run after the original request returns; asserting immediately often produces flaky tests.
 
-Do đó, mỗi điểm tích hợp rủi ro cao cần ít nhất một bài kiểm thử đi qua driver, giao thức và hạ tầng tương ứng.
+Therefore, each high-risk integration point needs at least one test traversing the real driver, protocol, and corresponding infrastructure.
 
-## 3. Xác định mục tiêu kiểm thử trước khi dựng container
+## 3. Defining Test Objectives Before Starting Containers
 
-Tránh dựng cả hệ thống microservices chỉ vì test một repository. Hãy chọn ranh giới nhỏ nhất vẫn đi qua thành phần thực cần chứng minh.
+Avoid spinning up the entire microservices system just to test one repository. Pick the smallest boundary that still crosses the real components needing proof.
 
-Ví dụ đối với Order Service:
+Example for Order Service:
 
-| Cần kiểm tra | Hạ tầng phải chạy thật | Thành phần có thể thay bằng test double |
+| What to Verify | Must-Run Real Infrastructure | Replaceable with Test Doubles |
 | --- | --- | --- |
-| Migration tạo bảng và index đúng | PostgreSQL | Email gateway bên ngoài |
-| Transaction rollback khi lưu đơn lỗi | PostgreSQL | Hệ thống thanh toán ngoài phạm vi test |
-| Publish event với routing key/schema đúng | RabbitMQ + producer thật | Dịch vụ nhận email bên ngoài |
-| Consumer xử lý message và lưu projection | RabbitMQ + PostgreSQL + consumer thật | API bên thứ ba được consumer gọi |
-| Idempotency khi cùng event được giao hai lần | RabbitMQ + PostgreSQL | Clock hoặc nguồn ngẫu nhiên có thể điều khiển |
-| Phục hồi sau broker restart | Broker thật với kịch bản failure có kiểm soát | Một số service không liên quan |
+| Migrations create tables and indexes properly | PostgreSQL | External email gateway |
+| Transaction rollback on failed order save | PostgreSQL | Payment system outside test scope |
+| Publish event with right routing key/schema | Real RabbitMQ + producer | External email-receiving service |
+| Consumer handles message and stores projection | Real RabbitMQ + PostgreSQL + consumer | Third-party API called by consumer |
+| Idempotency when same event delivered twice | RabbitMQ + PostgreSQL | Controllable clock or randomness source |
+| Recovery after broker restart | Real broker with controlled failure scenario | Unrelated services |
 
-**Không mock chính thứ đang được kiểm thử.** Nếu mục tiêu là kiểm chứng giao tiếp với PostgreSQL, dùng PostgreSQL thật và repository/JDBC thật. Nếu mục tiêu là xử lý message RabbitMQ, dùng publisher/listener/broker thật. Có thể mock một nhà cung cấp SMS hoặc payment bên ngoài nếu nó nằm ngoài ranh giới cần kiểm tra.
+**Do not mock the exact thing under test.** If the goal is verifying PostgreSQL interaction, use real PostgreSQL and the real repository/JDBC. If the goal is RabbitMQ message handling, use real publisher/listener/broker. You may mock an external SMS or payment provider if it sits outside the target boundary.
 
-## 4. Môi trường thử nghiệm: container cô lập và tái lập được
+## 4. Test Environments: Isolated and Reproducible Containers
 
-**Testcontainers** là một lựa chọn phổ biến cho integration test Java. Thư viện tạo container Docker từ test, cung cấp host/port/credential thực tế và dừng container theo vòng đời phù hợp.
+**Testcontainers** is a popular choice for Java integration tests. The library starts Docker containers from tests, provides real host/port/credentials, and stops containers per the appropriate lifecycle.
 
-Một môi trường lý tưởng có các tính chất:
+An ideal environment has these properties:
 
-1. **Tái lập:** dùng image version rõ ràng, migration cùng version ứng dụng, không phụ thuộc database cài tay trên laptop.
-2. **Cô lập:** mỗi test hoặc test suite sở hữu dữ liệu, queue, topic, consumer group phù hợp; không dùng chung trạng thái production.
-3. **Tự khởi động:** test có cơ chế chờ readiness, không yêu cầu người chạy mở terminal dựng hệ thống trước.
-4. **Rõ ràng về quyền:** credential riêng cho test, không dùng secret production, không truy cập broker production.
-5. **Dễ chạy ở CI:** runner có khả năng thực thi container, tải image, dung lượng và thời gian phù hợp.
-6. **Không phụ thuộc thứ tự:** chạy riêng từng test hoặc đổi thứ tự không làm kết quả khác nhau.
-7. **Có khả năng điều tra:** khi lỗi, lưu exception, container logs có chọn lọc, trạng thái migration và thông tin kết nối không nhạy cảm.
+1. **Reproducible:** explicit image versions, migrations matching application version, no reliance on manually installed laptop databases.
+2. **Isolated:** each test or suite owns appropriate data, queues, topics, consumer groups; never shares production state.
+3. **Self-starting:** tests wait for readiness without requiring runners to open terminals and launch systems beforehand.
+4. **Clear permissions:** test-dedicated credentials, no production secrets, no access to production brokers.
+5. **CI-friendly:** runners have container execution capability, image pulling, disk space, and reasonable runtimes.
+6. **Order-independent:** running tests individually or reordering them does not alter outcomes.
+7. **Investigatable:** on failure, captures exceptions, selective container logs, migration status, and non-sensitive connection info.
 
-Không dùng Docker container sống sẵn do người lập trình tạo bằng tay làm giả định bắt buộc cho toàn bộ test; điều đó khiến CI và máy khác khó tái hiện.
+Never assume manually pre-started Docker containers on a developer machine as a prerequisite for the entire suite; that makes CI and other machines hard to reproduce.
 
-### 4.1. Phụ thuộc Gradle minh họa
+### 4.1. Illustrative Gradle Dependencies
 
-Một dự án Spring Boot dùng Gradle Groovy có thể khai báo các dependency test sau. Version của Testcontainers và các image phải được pin hoặc quản lý bằng BOM tương thích với bản Spring Boot/Java của dự án; ví dụ không tự quy định version cho repository đang dùng.
+A Spring Boot project using Gradle Groovy can declare these test dependencies. Testcontainers and image versions must be pinned or managed via a BOM compatible with your project's Spring Boot/Java version; examples do not dictate versions for your repository.
 
 ~~~groovy
 dependencies {
@@ -115,13 +115,13 @@ tasks.named('test') {
 }
 ~~~
 
-Nếu dự án không dùng JPA thì thay starter bằng JDBC hoặc R2DBC đúng công nghệ thật. Nếu dùng Kafka, thay module RabbitMQ bằng module Kafka tương ứng; không kéo cả hai broker vào một test khi hệ thống chỉ dùng một.
+If the project does not use JPA, replace the starter with JDBC or R2DBC matching the real technology. If using Kafka, swap the RabbitMQ module for the corresponding Kafka module; do not pull both brokers into a test when the system uses only one.
 
-Ngoài dependencies, runtime test cần Docker hoặc một container runtime tương thích. Trong CI nên dùng image cache hoặc registry mirror có kiểm soát, tránh phụ thuộc ngẫu nhiên vào tốc độ tải image ngoài Internet.
+Besides dependencies, test runtime needs Docker or a compatible container runtime. In CI, use image caches or controlled registry mirrors to avoid random failures from public internet download speeds.
 
-## 5. Cấu hình Spring Boot kết nối PostgreSQL và RabbitMQ thật
+## 5. Configuring Spring Boot to Connect to Real PostgreSQL and RabbitMQ
 
-Đoạn sau minh họa một test Spring Boot dùng **PostgreSQLContainer** và **RabbitMQContainer**. Các tên loại container và image có thể thay đổi theo major version Testcontainers đang dùng; ví dụ cần căn chỉnh với bộ thư viện được pin trong dự án.
+The snippet below illustrates a Spring Boot test using **PostgreSQLContainer** and **RabbitMQContainer**. Container class names and image names may vary across Testcontainers major versions; align examples with your project's pinned libraries.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -175,19 +175,19 @@ class InfrastructureIntegrationTest {
 }
 ~~~
 
-**Ý nghĩa kỹ thuật:**
+**Technical meaning:**
 
-- Testcontainers cung cấp một database engine và broker thật; Spring Boot khởi tạo application context và bean thực.
-- DynamicPropertySource đưa endpoint/credential được cấp ở runtime vào đúng property Spring Boot; không hardcode cổng 5432/5672 của máy host.
-- Đoạn code giả định ứng dụng có migration tạo bảng orders. Nếu không có migration, bài kiểm thử này phải báo lỗi; không nên âm thầm dùng Hibernate ddl-auto=create để che lỗi migration cần kiểm tra.
-- Hai container được chia sẻ trong một test class. Các test method vẫn cần chiến lược cô lập dữ liệu, vì container class-level không có nghĩa trạng thái tự reset giữa từng phương thức.
-- PostgreSQL và RabbitMQ image tag chỉ là ví dụ; pin theo chính sách cập nhật và version production mục tiêu. Đặc biệt với major-version thay đổi, cần xác minh module/container API tương thích.
+- Testcontainers supplies a real database engine and broker; Spring Boot boots the real application context and beans.
+- DynamicPropertySource injects runtime-assigned endpoints/credentials into the right Spring Boot properties; never hardcode host ports 5432/5672.
+- The snippet assumes the application has migrations creating the orders table. Without migrations, this test must fail; do not silently enable Hibernate ddl-auto=create to mask migration bugs under test.
+- Both containers are shared across the test class. Test methods still need a data-isolation strategy because class-level containers do not auto-reset state between methods.
+- PostgreSQL and RabbitMQ image tags are illustrative; pin per update policies and target production versions. Especially across major-version upgrades, verify compatible container/module APIs.
 
-### 5.1. Cấu hình migration
+### 5.1. Migration Configuration
 
-Nếu dùng Flyway hoặc Liquibase, nên để integration test thực thi **chính bộ migration của ứng dụng** lên database sạch. Khi ứng dụng chạy, test kiểm chứng bảng, constraint, index và dữ liệu seed cần thiết.
+With Flyway or Liquibase, let integration tests run **the application's actual migration suite** against a clean database. Once the app starts, tests verify tables, constraints, indexes, and necessary seed data.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ~~~yaml
 spring:
@@ -198,20 +198,20 @@ spring:
     enabled: true
 ~~~
 
-Điểm quan trọng là tránh để ORM tự tạo schema mới làm test “xanh” trong khi migration đã quên cột hoặc tạo constraint sai. Với dự án dùng Liquibase, cấu hình tương đương theo engine đó; không bật song song hai công cụ nếu không phải thiết kế đã được thống nhất.
+Crucially, avoid letting the ORM auto-generate schemas that make tests "green" while migrations forgot a column or defined wrong constraints. For projects using Liquibase, configure equivalently for that engine; do not run both tools simultaneously unless explicitly designed.
 
-### 5.2. Kiểm thử SQL và constraint
+### 5.2. Testing SQL and Constraints
 
-Một repository test nên kiểm tra những điều mà mock không tái hiện được:
+A repository test should verify things mocks cannot reproduce:
 
-- Insert/read/update với kiểu UUID, numeric, timestamp, JSONB và nullability phù hợp.
-- Unique constraint ngăn hai thực thể có business key trùng nhau.
-- Foreign key và cascade/delete theo hợp đồng dữ liệu.
-- Transaction rollback: lỗi ở giữa một nhóm thao tác không để lại nửa đơn hàng.
-- Quy tắc locking khi hai giao dịch cùng cập nhật tồn kho hoặc trạng thái đơn.
-- Mapping từ enum/string, timezone và số thập phân chính xác.
+- Insert/read/update with UUID, numeric, timestamp, JSONB types, and proper nullability.
+- Unique constraints blocking two entities with duplicate business keys.
+- Foreign keys and cascades/deletes per data contract.
+- Transaction rollbacks: mid-group errors leave no partial orders behind.
+- Locking rules when two transactions concurrently update inventory or order status.
+- Exact mappings from enums/strings, timezones, and decimal numbers.
 
-Ví dụ kiểm tra constraint ở tầng database:
+Database-layer constraint check example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -238,36 +238,36 @@ void duplicateBusinessReferenceIsRejected() {
 }
 ~~~
 
-Đoạn code giả định bảng orders có các cột id, business_ref, status và ràng buộc UNIQUE trên business_ref. Trong dự án thực, dùng schema và dữ liệu hợp lệ từ migration. Trọng tâm không phải tên cột mà là **constraint thật của PostgreSQL từ chối dữ liệu trùng**.
+This snippet assumes the orders table has id, business_ref, status columns and a UNIQUE constraint on business_ref. In real projects, use valid schemas and data from migrations. The focus is not column names, but **real PostgreSQL constraints rejecting duplicate data**.
 
-## 6. Kiểm thử broker thực: publish, routing, consume và ack
+## 6. Testing Real Brokers: Publish, Routing, Consume, and Ack
 
-Một broker test cần xác nhận đường đi qua cơ chế mà broker triển khai, không chỉ kiểm tra method publish đã được gọi.
+A broker test must verify the path through mechanisms implemented by the broker, not just check that a publish method was called.
 
-### Với RabbitMQ
+### With RabbitMQ
 
-- **Exchange** nhận message đã publish; loại exchange và routing key quyết định cách chuyển tiếp.
-- **Queue và binding** quyết định consumer nào có thể nhận message.
-- **Message serialization** quyết định JSON/headers/content type mà consumer có thể đọc.
-- **Acknowledgment** thông báo message đã được xử lý theo chính sách.
-- **Retry, dead-letter exchange/queue, TTL** phụ thuộc cấu hình producer, consumer và broker.
-- **Publisher confirms/returns** có thể giúp xác định tình trạng message được broker tiếp nhận/routing trong phạm vi phù hợp, nhưng không chứng minh consumer đã hoàn tất side effect.
+- **Exchanges** receive published messages; exchange type and routing key determine forwarding.
+- **Queues and bindings** determine which consumers can receive messages.
+- **Message serialization** governs JSON/headers/content types consumers can read.
+- **Acknowledgements** report messages processed per policy.
+- **Retries, dead-letter exchanges/queues, TTL** depend on producer, consumer, and broker settings.
+- **Publisher confirms/returns** can help confirm broker receipt/routing status within scope, yet do not prove consumers completed side effects.
 
-### Với Kafka
+### With Kafka
 
-- **Topic/partition** xác định lưu trữ và thứ tự bên trong một partition.
-- **Producer acknowledgment** thể hiện mức xác nhận theo cấu hình acks, replica và broker.
-- **Consumer group/offset commit** quyết định vị trí đọc và khả năng phát lại.
-- **Serializer/Schema Registry** có thể ảnh hưởng tính tương thích schema và khả năng decode.
-- **Retry/DLQ** có thể do ứng dụng/framework quản lý và phải được kiểm tra trong môi trường thực.
+- **Topics/partitions** define storage and ordering within a partition.
+- **Producer acknowledgements** reflect confirmation guarantees per acks, replica, and broker settings.
+- **Consumer group/offset commits** determine read position and replayability.
+- **Serializers/Schema Registry** affect schema compatibility and decodability.
+- **Retries/DLQ** may be managed by applications/frameworks and must be tested in a real environment.
 
-Hai broker có ngữ nghĩa khác nhau. RabbitMQ ack và Kafka offset commit không phải một cơ chế; không thiết kế test chung bằng cách coi chúng tương đương hoàn toàn.
+The two brokers have different semantics. RabbitMQ acks and Kafka offset commits are not identical mechanisms; never design generic tests assuming complete equivalence.
 
-## 7. Kiểm thử hành vi bất đồng bộ mà không dùng sleep cố định
+## 7. Testing Asynchronous Behavior Without Fixed Sleeps
 
-Consumer chạy ở thread khác hoặc process khác. Test phát message rồi gọi assert ngay thường thất bại vì consumer chưa kịp xử lý. Một cách chờ hợp lý là **poll cho đến khi trạng thái sau cùng xuất hiện hoặc hết deadline**, ví dụ dùng Awaitility.
+Consumers run on different threads or processes. Publishing a message and asserting immediately often fails because the consumer has not finished processing yet. A sound waiting approach is to **poll until the final state appears or a deadline expires**, for example using Awaitility.
 
-Giả sử hệ thống có listener thật nhận OrderCreated từ RabbitMQ, sau đó ghi một bản ghi vào notification_jobs. Khi cả broker và database thật cùng chạy, có thể kiểm tra end-to-end ở phạm vi consumer bằng cách publish vào exchange thật:
+Suppose the system has a real listener receiving OrderCreated from RabbitMQ and writing a row to notification_jobs. With both real broker and database running, you can test end-to-end at consumer scope by publishing to the real exchange:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -316,44 +316,44 @@ class OrderCreatedConsumerIntegrationTest {
 }
 ~~~
 
-Đây là ví dụ cho **phần thân test**: test class cần kế thừa hoặc dùng cùng cấu hình container/Spring context đã trình bày ở phần 5. Ứng dụng cũng phải có exchange, binding, listener, schema message và bảng notification_jobs đúng hợp đồng; các tên ở đây là minh họa để thay bằng tên thật của module.
+This illustrates **the test body**: the test class must inherit or reuse the container/Spring context configuration shown in section 5. The application must also have matching exchanges, bindings, listeners, message schemas, and the notification_jobs table; names here are illustrative placeholders for your module's real names.
 
-Vì sao Awaitility tốt hơn Thread.sleep(5000)?
+Why is Awaitility better than Thread.sleep(5000)?
 
-- Nếu xử lý xong sau 100 ms, test có thể hoàn thành sớm.
-- Nếu hệ thống thực sự lỗi, chờ đến thời hạn rõ ràng rồi đưa ra assert failure.
-- Poll interval và timeout được khai báo tập trung, dễ hiệu chỉnh.
-- Không dựa vào một thời gian giả định cố định trên máy phát triển hoặc CI chậm.
+- If processing finishes in 100 ms, the test can complete early.
+- If the system truly fails, it waits until an explicit deadline then raises an assertion failure.
+- Poll interval and timeout are declared centrally and easy to tune.
+- Does not rely on fixed timing assumptions across developer machines or slow CI runners.
 
-**Không kéo dài timeout vô hạn để làm test “xanh”.** Timeout phải có căn cứ từ hành vi của hệ thống và đặc điểm môi trường CI. Khi hết deadline, log container, trạng thái queue, consumer và database phải có đủ thông tin điều tra.
+**Do not extend timeouts indefinitely just to make tests "green."** Timeouts must be grounded in system behavior and CI characteristics. On deadline expiry, container logs, queue status, consumers, and database state must provide enough diagnostic detail.
 
-## 8. Tại sao phải kiểm thử trạng thái sau commit?
+## 8. Why Must State Be Tested After Commit?
 
-Một lỗi rất thường gặp: service ghi database trong transaction rồi publish event **trước khi transaction commit**. Consumer nhận event tức thì, truy vấn DB nhưng chưa thấy dữ liệu; hoặc DB rollback sau khi broker đã nhận event, khiến sự kiện mô tả một đơn hàng không tồn tại.
+A very common bug: a service writes to the database inside a transaction then publishes an event **before transaction commit**. The consumer receives the event immediately, queries the DB, and does not yet see the data; or the DB rolls back after the broker received the event, creating an event describing a non-existent order.
 
 ~~~text
-Tình huống không an toàn:
+Unsafe scenario:
 
 BEGIN
   INSERT orders
-  PUBLISH OrderCreated  ---> consumer có thể chạy ngay
-ROLLBACK / COMMIT lỗi
-  => broker đã có sự kiện, DB chưa lưu đơn hàng
+  PUBLISH OrderCreated  ---> consumer may run immediately
+ROLLBACK / COMMIT failure
+  => broker has event, DB has not saved order
 ~~~
 
-Việc đổi thứ tự thành “commit DB trước, rồi publish” cũng không tự tạo atomicity:
+Reversing the order to "commit DB first, then publish" does not automatically achieve atomicity either:
 
 ~~~text
-COMMIT orders thành công
-Process crash trước khi publish
-  => DB có đơn, broker không có sự kiện
+COMMIT orders succeeds
+Process crashes before publish
+  => DB has order, broker lacks event
 ~~~
 
-Đó là **dual-write problem**: database và broker là hai hệ thống độc lập, một transaction database thông thường không bao trùm broker.
+That is the **dual-write problem**: databases and brokers are two independent systems, and a typical database transaction does not span the broker.
 
 ### Transactional Outbox
 
-Một giải pháp phổ biến là ghi dữ liệu nghiệp vụ và outbox event **trong cùng transaction database**, rồi một publisher riêng đọc outbox và gửi broker.
+A common solution writes business data and an outbox event **in the same database transaction**, then a separate publisher reads the outbox and sends to the broker.
 
 ~~~text
 BEGIN
@@ -362,33 +362,33 @@ BEGIN
 COMMIT
           |
           v
-Outbox publisher đọc event chưa gửi
+Outbox publisher reads unsent events
           |
           v
-Publish đến RabbitMQ/Kafka
+Publish to RabbitMQ/Kafka
           |
           v
-Ghi nhận trạng thái publish theo policy
+Record publish status per policy
           |
           v
-Consumer xử lý event, bảo vệ idempotency
+Consumer processes event, enforcing idempotency
 ~~~
 
-Test tích hợp nên kiểm tra:
+Integration tests should check:
 
-1. Transaction thành công: có cả orders và outbox_events.
-2. Transaction thất bại: không có một trong hai bản ghi bị commit riêng lẻ.
-3. Publisher đọc outbox và gửi message thực đến broker.
-4. Publisher hoặc process lỗi sau khi broker đã nhận nhưng trước khi mark sent: event có thể được gửi lại.
-5. Consumer nhận message trùng nhưng chỉ tạo side effect nghiệp vụ một lần.
+1. Successful transaction: both orders and outbox_events exist.
+2. Failed transaction: neither record commits in isolation.
+3. Publisher reads outbox and sends real messages to the broker.
+4. Publisher or process fails after broker receipt yet before marking sent: event can be resent.
+5. Consumer receives duplicate messages yet creates the business side effect only once.
 
-Outbox **không tự mang lại exactly-once delivery** trên toàn hệ thống. Nó giúp không mất intent phát sự kiện sau commit, nhưng duplicate vẫn có thể xuất hiện. Consumer idempotency là phần bắt buộc của thiết kế.
+Outbox **does not automatically deliver system-wide exactly-once delivery**. It prevents losing emission intent after commit, yet duplicates can still occur. Consumer idempotency is a mandatory part of the design.
 
-## 9. At-least-once delivery, idempotency và sự kiện trùng
+## 9. At-Least-Once Delivery, Idempotency, and Duplicate Events
 
-Trong đa số hệ thống message thực tế, consumer phải chịu được **at-least-once** hoặc việc phát lại do retry/rebalance/restart. Một message bị xử lý xong nhưng ack/offset commit thất bại có thể được giao lại.
+In most real messaging systems, consumers must tolerate **at-least-once** delivery or replays due to retries/rebalances/restarts. A message that finished processing before ack/offset commit failed can be redelivered.
 
-Một thiết kế idempotent thường dùng event_id hoặc idempotency key bền vững:
+An idempotent design commonly uses a durable event_id or idempotency key:
 
 ~~~sql
 create table processed_events (
@@ -399,229 +399,229 @@ create table processed_events (
 );
 ~~~
 
-Trong cùng transaction xử lý side effect ở database, consumer có thể cố ghi processed_events; nếu khóa duy nhất đã tồn tại, bỏ qua xử lý lặp theo chính sách đã xác định. Tuy nhiên phải **gắn kiểm tra trùng và side effect trong cùng transaction** khi có thể. Kiểm tra SELECT “chưa có” rồi INSERT ở hai bước riêng mà không có constraint vẫn có race condition.
+Within the same database transaction applying side effects, the consumer attempts to insert into processed_events; if the primary/unique key already exists, skip duplicate processing per defined policy. However, **bind duplicate detection and side effects in the same transaction** whenever possible. Running a SELECT "not present" followed by an INSERT in two separate steps without a constraint still leaves a race condition.
 
-Ví dụ tình huống cần test:
+Example scenario to test:
 
 ~~~text
-Given OrderCreated(eventId=E1) được publish hai lần.
-When consumer nhận hai lần, kể cả chạy đồng thời.
-Then notification_jobs chỉ có một bản ghi nghiệp vụ của E1.
-And không có side effect gửi email/thu tiền thêm lần nữa.
+Given OrderCreated(eventId=E1) published twice.
+When consumer receives both, even concurrently.
+Then notification_jobs has only one business record for E1.
+And no duplicate email/charge side effect occurs.
 ~~~
 
-Nếu side effect nằm ở API bên ngoài như SMS hoặc payment, giao dịch database không thể tự rollback email đã gửi. Cần idempotency key với bên thứ ba nếu được hỗ trợ, hoặc state machine và cơ chế đối soát riêng. Đừng kiểm tra “đã gửi một lần” chỉ bằng việc đếm row ở bảng processed_events nếu thực tế đã gọi API hai lần.
+If the side effect hits an external API like SMS or payment, a database transaction cannot automatically roll back an already-sent email. Use an idempotency key with the third party if supported, or a dedicated state machine and reconciliation mechanism. Never assert "sent once" merely by counting rows in processed_events if the external API was actually called twice.
 
-## 10. Transaction boundary và bẫy @Transactional trong test
+## 10. Transaction Boundaries and the `@Transactional` Test Trap
 
-Spring test có thể chạy method trong transaction riêng và rollback sau khi test kết thúc. Điều này hữu ích cho kiểm thử repository đồng bộ, nhưng dễ gây nhầm lẫn ở luồng asynchronous.
+Spring tests can run methods inside a test transaction and roll back after completion. This is helpful for synchronous repository tests, yet easily causes confusion in asynchronous flows.
 
-Ví dụ một test có @Transactional, insert order nhưng chưa commit, rồi publish message. Consumer trên connection khác không nhìn thấy order chưa commit. Test fail không phải vì broker sai mà vì **transaction của test đã che dữ liệu cần quan sát**.
+For example, a test annotated with `@Transactional` inserts an order without committing, then publishes a message. The consumer on another connection cannot see the uncommitted order. The test fails not because the broker is broken, but because **the test's transaction hid the data needing observation**.
 
-Nguyên tắc:
+Principles:
 
-- Dùng @Transactional rollback cho bài kiểm tra repository đồng bộ khi phù hợp.
-- Với test publish/consume qua thread hoặc process khác, **ưu tiên tạo dữ liệu đã commit** trước khi gửi event.
-- Khi cần điều khiển transaction trong test, dùng TransactionTemplate, TestTransaction hoặc gọi endpoint/service thật bảo đảm commit, tùy kiến trúc.
-- Đối với kiểm thử lỗi và rollback, xác nhận trạng thái database **sau** khi transaction kết thúc.
-- Không viết assert ở cùng persistence context rồi kết luận database thật đã commit; cần đọc lại với transaction/connection độc lập nếu muốn chứng minh visibility.
+- Use `@Transactional` rollback for synchronous repository checks when suitable.
+- For publish/consume tests across separate threads or processes, **prefer creating committed data** before emitting events.
+- When controlling transactions in tests, use TransactionTemplate, TestTransaction, or call real endpoints/services guaranteeing commit depending on architecture.
+- For error and rollback tests, verify database state **after** the transaction ends.
+- Do not assert inside the same persistence context and conclude the real database committed; re-read on an independent transaction/connection to prove visibility.
 
-Một bài test “đơn hàng đã được commit thì consumer đọc được” khác về mục đích với bài test “repository save gọi đúng entity manager”. Cần chọn transaction boundary tương ứng.
+A test checking "once an order is committed, the consumer can read it" differs in purpose from "repository save calls the entity manager properly." Choose transaction boundaries accordingly.
 
-## 11. Kiểm thử migration và tương thích schema
+## 11. Testing Migrations and Schema Compatibility
 
-Microservices có thể được triển khai độc lập. Khi version mới thay đổi database hoặc cấu trúc message, integration test cần bao phủ cả schema hiện tại lẫn quá trình chuyển đổi.
+Microservices can deploy independently. When a new version changes database or message structures, integration tests must cover both current schemas and transition paths.
 
-### 11.1. Migration từ database sạch
+### 11.1. Clean-Database Migrations
 
-Bắt đầu bằng PostgreSQL container mới, chạy toàn bộ migration của module từ version đầu. Xác nhận:
+Start with a fresh PostgreSQL container and run all module migrations from the first version. Verify:
 
-- Không lỗi cú pháp SQL trên engine mục tiêu.
-- Bảng/index/constraint tồn tại đúng như ứng dụng yêu cầu.
-- Hibernate/JDBC mapping tương thích schema sau migration.
-- Seed/reference data cần thiết có và không bị chèn trùng.
-- Những migration dữ liệu có tính idempotent hoặc có điều kiện rõ ràng.
+- No SQL syntax errors on the target engine.
+- Tables/indexes/constraints exist exactly as the application requires.
+- Hibernate/JDBC mappings match the post-migration schema.
+- Required seed/reference data exists without duplicate insertions.
+- Data migrations are idempotent or have explicit conditions.
 
-Nếu hệ thống có database đã tồn tại từ nhiều version trước, bài test từ database sạch **chưa đủ**. Cần kiểm thử đường nâng cấp từ snapshot/schema version được hỗ trợ, với dữ liệu đã có, đúng quy định bảo mật của dữ liệu test.
+If production has long-lived databases across multiple prior versions, clean-database tests **are not enough**. Test upgrade paths from supported schema/snapshot versions containing existing data, respecting test data security policies.
 
-### 11.2. Thay đổi event schema
+### 11.2. Event Schema Changes
 
-Một producer mới có thể thêm trường tùy chọn; consumer cũ phải biết bỏ qua trường không quen thuộc nếu hợp đồng cho phép. Ngược lại, việc đổi tên trường bắt buộc hoặc thay enum có thể làm consumer crash.
+A new producer may add optional fields; older consumers must ignore unknown fields if the contract allows. Conversely, renaming required fields or changing enums can crash consumers.
 
-Nên có test với các payload điển hình:
+Test representative payloads:
 
-- Producer mới → consumer hiện tại.
-- Producer cũ → consumer mới trong giai đoạn rollout.
-- Thiếu trường tùy chọn, xuất hiện trường mới.
-- Trường bắt buộc bị thiếu/sai kiểu.
-- Event được phát lại sau nhiều giờ/ngày từ DLQ hoặc log broker.
+- New producer → current consumer.
+- Old producer → new consumer during rollout windows.
+- Optional field missing, new field present.
+- Required field missing/wrong type.
+- Events replayed hours/days later from DLQs or broker logs.
 
-Contract test kiểm tra tương thích schema, còn broker integration test xác nhận serializer, content type, headers, routing và consumer configuration cùng hoạt động thật.
+Contract tests verify schema compatibility, while broker integration tests confirm serializers, content types, headers, routing, and consumer configs all work together for real.
 
-## 12. Cô lập dữ liệu, queue và consumer giữa các test
+## 12. Isolating Data, Queues, and Consumers Between Tests
 
-Testcontainers giúp tạo môi trường thật, nhưng **không tự cô lập mọi phương thức test**. Nếu nhiều test dùng chung database hoặc queue, có thể ảnh hưởng lẫn nhau.
+Testcontainers creates real environments, yet **does not automatically isolate every test method**. If multiple tests share a database or queue, they can interfere with one another.
 
-Các phương án:
+Options:
 
 ### 12.1. Database
 
-- Dùng database/schema/container riêng cho từng test class khi cần cô lập mạnh.
-- Dùng @Transactional rollback cho repository test đồng bộ phù hợp.
-- Dọn dữ liệu bằng SQL có kiểm soát giữa các test; tôn trọng thứ tự foreign key và các background worker đang chạy.
-- Sinh ID/business key độc nhất bằng UUID, tránh hardcode cùng một order ID cho mọi test.
-- Đối với test async, chờ consumer hoàn tất rồi mới dọn; nếu dọn quá sớm consumer có thể ghi lại dữ liệu sau cleanup.
-- Không tái dùng database production hoặc staging dùng chung để thử các thao tác phá hủy.
+- Use separate databases/schemas/containers per test class when strong isolation is needed.
+- Use `@Transactional` rollback for appropriate synchronous repository tests.
+- Clean up data via controlled SQL between tests; respect foreign-key order and running background workers.
+- Generate unique IDs/business keys with UUIDs, avoiding hardcoding the same order ID across tests.
+- For async tests, wait for consumers to finish before cleaning up; premature cleanup lets consumers write data afterward.
+- Never reuse production or shared staging databases for destructive cleanup tests.
 
 ### 12.2. RabbitMQ
 
-- Tạo queue/exchange/routing key riêng cho nhóm test hoặc dùng test namespace hợp lệ.
-- Nếu các test dùng chung queue, consumer có thể “ăn” message của bài khác; tránh tranh chấp.
-- Dọn queue sau khi chắc chắn không còn consumer đang xử lý; cân nhắc việc purge có thể xóa message của test song song.
-- Kiểm tra policy retry/DLQ bằng queue quan sát riêng, đừng giả định message đi thẳng về queue gốc khi fail.
-- Broker side effect có thể không rollback khi transaction của test kết thúc.
+- Create dedicated queues/exchanges/routing keys per test group or use valid test namespaces.
+- If tests share a queue, consumers can "steal" another test's messages; avoid contention.
+- Clean queues only after ensuring no active consumers remain; note purging can delete messages belonging to parallel tests.
+- Test retry/DLQ policies using dedicated observation queues; do not assume failed messages go straight back to the original queue.
+- Broker side effects may not roll back when a test transaction ends.
 
 ### 12.3. Kafka
 
-- Dùng topic và consumer group riêng cho test khi phù hợp.
-- Đọc từ đúng offset và bảo đảm consumer đã sẵn sàng; nếu test bắt đầu subscribe sau khi publish, hành vi phụ thuộc auto-offset-reset và group state.
-- Dùng event key nhất quán khi cần kiểm thử thứ tự theo partition.
-- Khi test chạy song song, tránh cùng group/topic/offset làm test tranh nhau message ngoài ý muốn.
-- Cleanup topic và trạng thái consumer group cần cân nhắc chi phí và giới hạn API broker.
+- Use dedicated test topics and consumer groups when appropriate.
+- Read from the right offset and ensure consumers are ready; subscribing after publishing depends on auto-offset-reset and group state.
+- Use consistent event keys when testing per-partition ordering.
+- When running tests in parallel, avoid sharing groups/topics/offsets that cause tests to compete unexpectedly for messages.
+- Cleaning up topics and consumer group state must weigh broker API costs and limits.
 
-**Test isolation là một phần của tính đúng đắn.** Một bài test chỉ pass khi chạy riêng nhưng fail khi chạy cả suite thường báo hiệu trạng thái dùng chung, race condition hoặc phụ thuộc thứ tự.
+**Test isolation is part of correctness.** A test passing alone yet failing when running the whole suite usually signals shared state, race conditions, or ordering dependencies.
 
-## 13. Kiểm thử consumer failure và chính sách retry
+## 13. Testing Consumer Failures and Retry Policies
 
-Không chỉ kiểm tra happy path. Một consumer thực có thể gặp dữ liệu không hợp lệ, DB unavailable, lỗi tạm thời, lỗi vĩnh viễn hoặc việc xử lý kéo dài.
+Do not test only happy paths. A real consumer can face invalid data, unavailable DBs, transient errors, permanent errors, or slow processing.
 
-| Sự cố | Hành vi cần định nghĩa | Điều cần assert |
+| Fault | Behavior to Define | What to Assert |
 | --- | --- | --- |
-| Payload JSON sai hoặc schema không hỗ trợ | Reject hoặc chuyển DLQ theo policy | Không mất dấu sự kiện, không retry vô hạn |
-| DB timeout tạm thời | Retry/backoff có giới hạn | Không tạo side effect trùng |
-| Event đã xử lý | Idempotent skip hoặc xác nhận an toàn | Không thêm business record mới |
-| Consumer crash trước ack | Broker có thể redeliver | Kết quả cuối cùng đúng |
-| Publish đến exchange/topic sai | Báo lỗi hoặc unroutable theo broker config | Có tín hiệu vận hành, không giả thành công |
-| Hàng đợi tăng nhanh | Backpressure và giới hạn concurrency | Không cạn toàn bộ thread/connection |
-| Lỗi nghiệp vụ không thể khắc phục | Không retry vô hạn | Chuyển DLQ hoặc trạng thái xử lý lỗi |
-| Event cũ sau schema upgrade | Tương thích hoặc từ chối có kiểm soát | Không crash loop hoặc mất dữ liệu |
+| Bad JSON payload or unsupported schema | Reject or move to DLQ per policy | No silent event loss, no infinite retry |
+| Transient DB timeout | Bounded retry/backoff | No duplicate side effects |
+| Already-processed event | Idempotent skip or safe ack | No new business records added |
+| Consumer crashes before ack | Broker may redeliver | Final outcome remains right |
+| Publish to wrong exchange/topic | Report error or unroutable per broker config | Operational signal emitted, no false success |
+| Rapid queue growth | Backpressure and concurrency limits | Does not exhaust all threads/connections |
+| Unrecoverable business error | Do not retry forever | Move to DLQ or error state |
+| Old event after schema upgrade | Compatible or controlled rejection | No crash loop or data loss |
 
-Một integration test “publish thành công” không chứng minh message được xử lý thành công. Nên có ít nhất một test xác nhận **trạng thái sau cùng** của consumer bằng dữ liệu được commit hoặc output quan sát được.
+An integration test asserting only "publish succeeded" does not prove the message was processed successfully. Include at least one test verifying the consumer's **final state** via committed data or observable outputs.
 
-### 13.1. Dead-letter queue
+### 13.1. Dead-Letter Queues
 
-Nếu hệ thống định nghĩa DLQ, hãy gửi message lỗi có chủ đích, chờ message xuất hiện trong DLQ và xác nhận metadata lý do phù hợp. Không để test thực hiện vòng retry dài theo cấu hình production; có thể dùng policy retry rút gọn cho môi trường test nhưng phải giữ cùng kiểu xử lý và ranh giới ngữ nghĩa.
+If the system defines a DLQ, intentionally send a failing message, await its appearance in the DLQ, and verify appropriate reason metadata. Do not let tests wait through production-length retry cycles; use shortened test retry policies while keeping identical handling flow and semantic boundaries.
 
-Một poison message không được làm tất cả message hợp lệ phía sau ngừng xử lý vô hạn, trừ khi đây là chính sách đã cân nhắc về thứ tự và an toàn.
+One poison message must not block all subsequent valid messages indefinitely, unless that is a deliberate policy for ordering and safety.
 
-### 13.2. Broker unavailable và network failure
+### 13.2. Broker Unavailable and Network Failures
 
-Có thể kiểm thử quá trình service ứng xử khi broker không khả dụng bằng cách dừng kết nối hoặc mô phỏng fault mạng có kiểm soát. Kiểm tra:
+Test how a service behaves when the broker is unavailable by stopping connectivity or injecting controlled network faults. Check:
 
-- Producer timeout/confirm failure có được truyền thành trạng thái đúng không?
-- Outbox có giữ event chưa phát để retry sau khi broker phục hồi không?
-- Retry có backoff, giới hạn và không làm tăng request vô hạn không?
-- Khi broker trở lại, event có được phát/consume và kết quả cuối có đúng không?
-- Telemetry có cho thấy publish failure, outbox backlog hoặc consumer lag không?
+- Are producer timeouts/confirm failures propagated to the right state?
+- Does the outbox retain unsent events to retry after broker recovery?
+- Do retries use backoff and bounds without growing requests unboundedly?
+- Once the broker returns, are events published/consumed and final outcomes right?
+- Does telemetry show publish failures, outbox backlogs, or consumer lag?
 
-Các bài failure test nên cô lập riêng để không làm ảnh hưởng test khác sử dụng chung container; chạy song song mà dừng broker chung sẽ tạo kết quả không xác định.
+Isolate failure tests so they do not disrupt other tests sharing a container; stopping a shared broker during parallel runs causes nondeterministic results.
 
-## 14. Kiểm thử nhất quán và độ trễ trong microservices
+## 14. Testing Consistency and Latency in Microservices
 
-Phần lớn giao tiếp qua broker là **eventual consistency**: một service commit dữ liệu, service khác cập nhật read model hoặc trạng thái sau đó. Test cần xác định đúng mốc hoàn tất thay vì assert đồng bộ không có căn cứ.
+Most broker-based communication is **eventual consistency**: one service commits data, and another updates its read model or state afterward. Tests must define exact completion milestones instead of baseless synchronous assertions.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /orders -> 201 Created
-  Order DB có order trạng thái CREATED
-  Outbox có OrderCreated
-  Publisher gửi broker
-  Inventory consumer cập nhật reservation
-  Notification consumer tạo notification job
-  API query cuối cùng thấy trạng thái READY
+  Order DB has order in CREATED status
+  Outbox has OrderCreated
+  Publisher sends to broker
+  Inventory consumer updates reservation
+  Notification consumer creates notification job
+  Query API eventually sees READY status
 ~~~
 
-Một test nên định nghĩa **điều kiện cuối** và **deadline**:
+A test should define the **final condition** and **deadline**:
 
-- Khi tạo order thành công, record orders phải commit ngay theo hợp đồng.
-- Outbox event phải tồn tại trong cùng transaction.
-- Trong khoảng thời gian phù hợp, consumer dự kiến tạo kết quả và không nhân đôi.
-- Nếu chưa đạt trạng thái cuối trước timeout, test thất bại với đủ thông tin.
-- Không coi eventual consistency là lý do cho phép mọi trạng thái không rõ ràng vô thời hạn.
+- Upon order creation success, the orders record must commit immediately per contract.
+- The outbox event must exist in the same transaction.
+- Within an appropriate window, expected consumers produce results without duplication.
+- If the final state is not reached before timeout, the test fails with sufficient diagnostics.
+- Do not treat eventual consistency as an excuse to allow indefinite ambiguous states.
 
-Nếu hệ thống có saga hoặc workflow nhiều bước, test cần bao phủ chuyển trạng thái và bù trừ (compensation). Ví dụ thanh toán thất bại sau khi giữ hàng cần có hành vi hoàn trả trạng thái nhất quán; không kiểm tra chỉ rằng một message đã được publish.
+If the system uses sagas or multi-step workflows, tests must cover state transitions and compensations. For instance, payment failure after reserving stock must yield consistent state reversal; do not test merely that a message was published.
 
-## 15. Đồng thời, lock và race condition trên database thật
+## 15. Concurrency, Locks, and Race Conditions on Real Databases
 
-Mô hình microservices có thể xử lý nhiều yêu cầu song song. Repository fake chạy tuần tự thường không lộ race condition mà PostgreSQL thật sẽ thể hiện.
+Microservices process many requests in parallel. Sequential fake repositories rarely expose race conditions that real PostgreSQL reveals.
 
-Một bài test đặt hàng cạnh tranh có thể tạo hai tác vụ cùng giữ một đơn vị tồn kho:
+A concurrent ordering test can launch two tasks competing for one unit of stock:
 
 ~~~text
 Stock(item A) = 1
 
 Request 1: reserve(A, quantity=1) ----+
-                                      +---- chạy đồng thời
+                                      +---- run concurrently
 Request 2: reserve(A, quantity=1) ----+
 
-Kỳ vọng:
-- Chỉ một reservation thành công.
-- Stock không âm.
-- Request còn lại nhận kết quả hết hàng hoặc conflict hợp lệ.
+Expectations:
+- Only one reservation succeeds.
+- Stock never goes negative.
+- The other request receives a valid out-of-stock or conflict result.
 ~~~
 
-Để kiểm chứng, test phải tạo **concurrency thật**, ví dụ hai task với barrier để bắt đầu gần đồng thời, mỗi task dùng transaction/connection riêng. Assert kết quả sau commit và kiểm tra ràng buộc DB. Không gọi hai method liên tiếp trong một thread rồi coi đó là concurrency test.
+To prove this, tests must generate **real concurrency**, such as two tasks synchronized at a barrier to start nearly simultaneously, each using its own transaction/connection. Assert outcomes after commit and check DB constraints. Calling two methods sequentially on one thread does not constitute a concurrency test.
 
-Các kỹ thuật ứng dụng có thể dùng gồm:
+Application techniques include:
 
-- Update có điều kiện: UPDATE stock SET quantity = quantity - 1 WHERE item_id = ? AND quantity >= 1.
-- Optimistic locking với version column và retry có giới hạn.
-- Pessimistic locking khi yêu cầu serialize thao tác.
-- Unique constraint bảo vệ business key.
-- Transaction isolation phù hợp với bất biến nghiệp vụ.
+- Conditional updates: UPDATE stock SET quantity = quantity - 1 WHERE item_id = ? AND quantity >= 1.
+- Optimistic locking with version columns and bounded retries.
+- Pessimistic locking when serialized operations are required.
+- Unique constraints protecting business keys.
+- Transaction isolation aligned with business invariants.
 
-Test cần kiểm chứng **invariant**, không quá phụ thuộc vào thứ tự scheduling. Ví dụ “có đúng một giao dịch thành công, tồn kho cuối bằng 0” bền vững hơn “request số 1 phải thắng”.
+Tests should verify **invariants**, not depend heavily on scheduling order. For instance, "exactly one transaction succeeds and final stock equals 0" is far sturdier than "request #1 must win."
 
-## 16. Test broker không phải lúc nào cũng cần cả hệ thống
+## 16. Testing Brokers Does Not Always Require the Entire System
 
-Để giữ integration test nhanh và ổn định, có thể chia bộ kiểm thử:
+To keep integration tests fast and stable, split the suite:
 
-**Repository integration tests:** chạy PostgreSQL thật, test migrations, mapping, transaction, constraints và SQL dialect. Không bật Rabbit listener nếu không liên quan.
+**Repository integration tests:** run real PostgreSQL, testing migrations, mappings, transactions, constraints, and SQL dialect. Do not start unrelated Rabbit listeners.
 
-**Messaging integration tests:** chạy broker thật, producer/consumer và serializer đúng; dùng handler test hoặc DB thật tùy side effect cần chứng minh.
+**Messaging integration tests:** run real brokers, producers/consumers, and real serializers; use test handlers or real DB depending on the side effects being proven.
 
-**DB + broker workflow tests:** chạy cả PostgreSQL và broker thật, kiểm tra outbox, consumer idempotency và kết quả sau cùng.
+**DB + broker workflow tests:** run both real PostgreSQL and broker, checking outbox, consumer idempotency, and final outcomes.
 
-**Contract tests:** kiểm tra schema và phiên bản event/API mà không cần toàn bộ topology chạy mỗi lần.
+**Contract tests:** verify event/API schemas and versions without running the whole topology every time.
 
-**End-to-end smoke tests:** triển khai những service quan trọng trong staging hoặc môi trường tạm và kiểm tra luồng nghiệp vụ người dùng.
+**End-to-end smoke tests:** deploy critical services in staging or an ephemeral environment and verify user business flows.
 
-Nên ưu tiên các bài kiểm thử **có tín hiệu phân biệt được lỗi nằm ở đâu**. Nếu một bài test khởi động 15 service, fail có thể rất khó khoanh vùng; với test nhỏ, lỗi được quy về ranh giới database hoặc broker rõ hơn.
+Prefer tests with **signals that distinguish where a defect resides**. If a test starts 15 services, pinpointing failures is hard; smaller tests isolate bugs directly to database or broker boundaries.
 
-## 17. Tổ chức fixture và dữ liệu kiểm thử
+## 17. Organizing Fixtures and Test Data
 
-Dữ liệu test nên rõ ràng, tối thiểu và sinh theo một quy ước nhất quán:
+Test data should be clear, minimal, and generated under consistent conventions:
 
-- Mỗi test chỉ tạo entity cần thiết; dùng builder hoặc fixture factory cho trạng thái nghiệp vụ.
-- Sinh ID độc nhất, nhất là khi chạy nhiều class song song.
-- Dùng dữ liệu không nhạy cảm; không sao chép production database chứa PII vào CI.
-- Schema migration được chạy trước fixture.
-- Sử dụng Clock có thể kiểm soát khi logic dựa trên thời gian (TTL, expiration, retry).
-- Không phụ thuộc timezone của máy chạy; dùng UTC hoặc format xác định.
-- Với event, có event_id, event_type, version, occurred_at, correlation_id nếu là một phần hợp đồng.
-- Tách test payload hợp lệ và payload cố tình bị lỗi; giải thích vì sao expected outcome khác nhau.
-- Nếu test consumer retry, chọn số lần retry/deadline đủ nhỏ để test chạy nhanh nhưng vẫn phản ánh policy.
+- Each test creates only needed entities; use builders or fixture factories for business state.
+- Generate unique IDs, especially when running multiple classes in parallel.
+- Use non-sensitive data; never copy production databases containing PII into CI.
+- Schema migrations run prior to fixtures.
+- Use controllable Clocks for time-dependent logic (TTL, expiration, retries).
+- Avoid relying on runner time zones; use UTC or explicit formats.
+- For events, include event_id, event_type, version, occurred_at, correlation_id when part of the contract.
+- Separate valid payload tests from intentionally invalid payload tests; explain why expected outcomes differ.
+- When testing consumer retries, keep retry counts/deadlines small enough for fast tests while still reflecting policy.
 
-Tránh seed quá nhiều dòng, nhất là nếu không kiểm tra logic query lớn. Dữ liệu lớn cho performance test nên nằm trong suite riêng, có mục đích và giới hạn rõ.
+Avoid seeding excessive rows, especially when not testing large-query logic. Large datasets for performance tests belong in a separate suite with explicit goals and limits.
 
-### Phân biệt fixture và production-like data
+### Distinguishing fixtures from production-like data
 
-Fixture nhỏ xác nhận đúng hành vi. Dữ liệu có kích thước và phân phối giống production giúp phát hiện vấn đề index, query plan hoặc tải broker; đó là bài **performance/capacity test** khác với integration test thông thường. Đừng yêu cầu mỗi integration test seed hàng triệu bản ghi mới coi là “thật”.
+Small fixtures confirm behavioral correctness. Production-sized and distributed data helps uncover index issues, query plans, or broker load; that is a **performance/capacity test**, distinct from regular integration tests. Do not demand seeding millions of records in every integration test to consider it "real."
 
-## 18. Gợi ý cấu trúc test suite trong repository Java
+## 18. Suggested Test Suite Structure in a Java Repository
 
-Một cấu trúc có thể điều chỉnh theo dự án:
+An adaptable project layout:
 
 ~~~text
 src/test/java/com/example/orders/
@@ -646,140 +646,140 @@ src/test/resources/
     order-created-v2.json
 ~~~
 
-Không bắt buộc tên class kết thúc bằng IT; quan trọng là **cấu hình Gradle/JUnit thật sự phát hiện và chạy test**. Một số build chia task test và integrationTest để tối ưu feedback. Khi có task riêng, hãy chắc CI chạy task đó trong pipeline thích hợp; test bị bỏ qua âm thầm còn nguy hiểm hơn test chậm.
+Suffixing class names with IT is not mandatory; what matters is that **Gradle/JUnit configuration genuinely discovers and executes the tests**. Some builds separate test and integrationTest tasks to optimize feedback. When using separate tasks, verify CI executes them in the right pipeline; silently skipped tests are riskier than slow tests.
 
-Dùng profile test để tắt job nền không liên quan, chặn outbound calls tới hệ thống ngoài và chỉ chạy những consumer cần thiết. Tuy nhiên không tắt chính listener, transaction manager, serializer hoặc policy retry đang là mục tiêu kiểm thử.
+Use test profiles to disable unrelated background jobs, block outbound calls to external systems, and run only required consumers. However, never disable the very listeners, transaction managers, serializers, or retry policies under test.
 
-## 19. Chiến lược chạy trên máy phát triển và CI
+## 19. Execution Strategy on Developer Machines and CI
 
-Quy trình có thể là:
+A possible workflow:
 
 ~~~text
 Pull Request
   |-- compile + unit tests
-  |-- integration tests có DB thật
-  |-- integration tests có broker thật
+  |-- integration tests with real DB
+  |-- integration tests with real broker
   |-- selected DB + broker workflow tests
   |-- contract tests
   |
 Merge / release candidate
   |-- extended integration / failure scenarios
   |-- staged end-to-end smoke tests
-  |-- performance / resilience suites theo lịch
+  |-- scheduled performance / resilience suites
 ~~~
 
-Lựa chọn bước nào chạy mỗi PR phụ thuộc thời gian, tần suất thay đổi và mức rủi ro. Một test rủi ro cao như ràng buộc không trừ tồn kho âm hoặc idempotency thanh toán đáng được chạy thường xuyên dù có chi phí lớn hơn unit test.
+Choosing which steps run per PR depends on duration, change frequency, and risk. High-risk checks like preventing negative inventory deductions or payment idempotency merit frequent execution despite costing more than unit tests.
 
-### 19.1. CI runner
+### 19.1. CI Runners
 
-Cần kiểm tra:
+Verify:
 
-1. Runner có thể chạy container với quyền và cấu hình phù hợp.
-2. Image tải từ registry được phép, được pin và quét theo policy.
-3. CPU, RAM, disk và cổng đủ cho database, broker, application context và collector khi cần.
-4. Test không phụ thuộc cổng cố định hoặc container tồn tại từ job trước.
-5. Nguồn dữ liệu, credential, queue/topic dành riêng cho test; không kết nối production.
-6. Có giới hạn tổng thời gian, chẩn đoán khi timeout và lưu artifact log cần thiết.
-7. Chạy song song không làm nhiều test dừng cùng một broker hoặc dùng chung key/queue.
-8. Nếu dùng cache/reuse container để tăng tốc, phải có cơ chế reset để bảo đảm tính độc lập.
+1. Runners can execute containers with proper permissions and configuration.
+2. Images pull from permitted registries, are pinned, and are scanned per policy.
+3. CPU, RAM, disk, and ports suffice for databases, brokers, application contexts, and collectors as needed.
+4. Tests do not depend on fixed ports or leftover containers from previous jobs.
+5. Data sources, credentials, queues/topics are test-dedicated; never connect to production.
+6. Overall timeouts, timeout diagnostics, and retention of necessary log artifacts are configured.
+7. Parallel runs do not let multiple tests stop the same broker or share keys/queues.
+8. If using container caching/reuse for speed, implement reset mechanisms preserving independence.
 
-Trong môi trường CI bảo mật nghiêm ngặt, không phải runner nào cũng cho phép Docker-in-Docker hoặc socket Docker. Có thể dùng runner có container runtime, dịch vụ CI phù hợp hoặc môi trường ephemeral được cấp trước, miễn là test vẫn kết nối đến hạ tầng thật và có cô lập.
+In strictly secured CI environments, not all runners permit Docker-in-Docker or mounting the Docker socket. Use runners with native container runtimes, suitable CI services, or pre-provisioned ephemeral environments, provided tests still talk to real, isolated infrastructure.
 
-### 19.2. Chi phí khởi động và tối ưu
+### 19.2. Startup Cost and Optimization
 
-Khởi động DB và broker là phần tốn thời gian. Có thể chia sẻ container giữa nhiều test class **khi chắc chắn không rò rỉ trạng thái**, gom các test có cùng Spring context, tối ưu migration, chọn image gọn và dùng suite riêng cho failure test. Không bật reuse container xuyên nhiều lần chạy một cách tùy tiện nếu khiến test phụ thuộc dữ liệu cũ.
+Starting DBs and brokers is the expensive part. You can share containers across multiple test classes **when guaranteed no state leaks**, group tests sharing a Spring context, optimize migrations, pick slim images, and isolate failure tests into a separate suite. Never turn on cross-run container reuse arbitrarily if it makes tests depend on stale data.
 
-Không cần dựng lại toàn bộ hạ tầng cho từng assert nhỏ; cũng không dùng một hệ thống chung lâu dài khiến test trở thành kiểm thử “ai chạy trước người đó thắng”.
+You do not need to rebuild all infrastructure for every tiny assertion; nor use one long-lived shared system that turns tests into "whoever runs first wins."
 
-## 20. Phân tích failure: test fail vì ứng dụng hay vì môi trường?
+## 20. Failure Analysis: Did the Test Fail Because of the Application or the Environment?
 
-Một integration test có thể thất bại do logic ứng dụng hoặc do hạ tầng test không sẵn sàng. Cần phân biệt từ chứng cứ:
+An integration test can fail due to application logic or unready test infrastructure. Distinguish via evidence:
 
-| Triệu chứng | Giả thuyết có thể kiểm tra | Bằng chứng hữu ích |
+| Symptom | Hypothesis to Check | Useful Evidence |
 | --- | --- | --- |
-| Không kết nối được PostgreSQL | Container chưa ready, network, URL, credential | Container health/log, JDBC exception, URL đã cấu hình |
-| Migration fail | SQL syntax, phụ thuộc migration, extension thiếu | Flyway/Liquibase logs, schema version |
-| Producer thành công nhưng không có consumer effect | Sai binding/group, serializer, listener chưa start, event chưa commit | Broker topology, headers, consumer log, DB state |
-| Test async timeout không ổn định | Race, shared state, scheduling, quá ngắn, retry | Timeline, queue lag, concurrent tests, latency |
-| Double side effect | At-least-once delivery, idempotency thiếu hoặc race | Duplicate event IDs, unique constraint, transaction logs |
-| Test chỉ fail khi chạy cả suite | Data leak, container/queue shared, order dependency | Test order, IDs, cleanup, parallel policy |
-| Crash sau khi DB commit | Publish không atomic, outbox chưa có | Orders/outbox rows, publisher checkpoint |
-| Chỉ fail trên CI | Tài nguyên, image, runtime hoặc timing khác | Runner metrics, container logs, startup/migration time |
+| Cannot connect to PostgreSQL | Container not ready, network, URL, credentials | Container health/logs, JDBC exception, configured URL |
+| Migration failed | SQL syntax, migration ordering, missing extension | Flyway/Liquibase logs, schema version |
+| Producer succeeded yet no consumer effect | Wrong binding/group, serializer, listener unstarted, uncommitted event | Broker topology, headers, consumer logs, DB state |
+| Flaky async timeout | Race, shared state, scheduling, too short, retry | Timeline, queue lag, concurrent tests, latency |
+| Double side effect | At-least-once delivery, missing idempotency or race | Duplicate event IDs, unique constraints, transaction logs |
+| Fails only when running full suite | Data leak, shared container/queue, order dependency | Test order, IDs, cleanup, parallel policy |
+| Crash after DB commit | Non-atomic publish, missing outbox | Orders/outbox rows, publisher checkpoint |
+| Fails only on CI | Different resources, images, runtimes, or timing | Runner metrics, container logs, startup/migration times |
 
-Thay vì tăng Thread.sleep từ 1 giây lên 30 giây mà không hiểu lý do, hãy đo readiness, event flow, queue, transaction visibility và trạng thái consumer. Một sửa chữa đúng thường là chờ điều kiện có ý nghĩa, cô lập dữ liệu, thêm transaction boundary hoặc sửa cấu hình.
+Instead of bumping Thread.sleep from 1 second to 30 seconds without understanding why, measure readiness, event flow, queues, transaction visibility, and consumer state. Proper fixes usually mean waiting on meaningful conditions, isolating data, adding transaction boundaries, or fixing config.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-**“Dùng H2 là đã kiểm thử PostgreSQL.”** H2 kiểm tra một số tích hợp JDBC/JPA nhưng khác SQL dialect, kiểu dữ liệu, index, lock và transaction. Với hành vi phụ thuộc PostgreSQL, cần PostgreSQL thật.
+**"Using H2 means we tested PostgreSQL."** H2 tests some JDBC/JPA integration yet differs in SQL dialect, types, indexes, locks, and transactions. For PostgreSQL-dependent behavior, use real PostgreSQL.
 
-**“Mock RabbitTemplate là đã kiểm thử messaging.”** Mock chỉ xác nhận code gọi một method. Nó chưa kiểm tra exchange, routing, content type, queue binding hoặc consumer thật.
+**"Mocking RabbitTemplate means we tested messaging."** Mocks only verify code invoked a method. They do not test exchanges, routing, content types, queue bindings, or real consumers.
 
-**“Test chạy xanh vì có Thread.sleep đủ dài.”** Sleep không chứng minh điều kiện sau cùng, làm test chậm và vẫn flaky khi CI thay đổi tải. Poll vào trạng thái có thể quan sát với timeout.
+**"Tests pass because Thread.sleep is long enough."** Sleeps do not prove final conditions, slow tests down, and still flake under varying CI load. Poll observable state with a timeout.
 
-**“Test @Transactional rollback mọi thứ, kể cả broker.”** Database transaction không tự rollback message đã publish và thường không chia sẻ context với consumer ở thread khác.
+**"Test `@Transactional` rolls back everything, including the broker."** Database transactions do not automatically roll back published messages and usually do not share contexts with consumers on other threads.
 
-**“Consumer nhận một lần nên có exactly-once.”** Broker có thể redeliver khi crash/ack lỗi. Cần thử duplicate và bảo vệ idempotency của side effect.
+**"Consumers receive once, so we have exactly-once."** Brokers can redeliver on crashes/ack failures. Test duplicates and protect side-effect idempotency.
 
-**“Producer publish trả success nghĩa là đơn đã xử lý xong.”** Publish/confirm, consumer ack và nghiệp vụ hoàn thành là ba mốc khác nhau.
+**"Producer publish returning success means the order finished processing."** Publish/confirm, consumer ack, and business completion are three separate milestones.
 
-**“Có outbox là không bao giờ xuất hiện message trùng.”** Publisher có thể gửi lại sau crash. Outbox giải quyết sự mất đồng bộ DB–publish theo thiết kế, không loại bỏ mọi duplicate.
+**"Having an outbox means duplicate messages never occur."** Publishers can resend after crashes. Outboxes solve DB–publish desynchronization by design, not eliminating all duplicates.
 
-**“Container được chia sẻ thì test nào cũng độc lập.”** Row, queue, topic, offset hoặc consumer group có thể tồn tại qua test; phải thiết kế isolation và cleanup.
+**"Shared containers keep every test independent."** Rows, queues, topics, offsets, or consumer groups can persist across tests; design isolation and cleanup.
 
-**“Test trên container đã tương đương cluster production.”** Single-node container không tái hiện đầy đủ replica/failover, bảo mật mạng, managed-service limits hoặc khả năng chịu tải thật.
+**"Container tests equal a production cluster."** Single-node containers do not replicate replicas/failovers, network security, managed-service limits, or real load capacity.
 
-**“Chỉ cần happy path.”** Những lỗi quan trọng nhất thường ở rollback, duplicate event, poison message, broker unavailable, migration và concurrency.
+**"Happy paths are enough."** The most critical bugs live in rollbacks, duplicate events, poison messages, unavailable brokers, migrations, and concurrency.
 
-## 22. Checklist thiết kế một bài integration test có giá trị
+## 22. Checklist for Designing a Valuable Integration Test
 
-Trước khi thêm test, trả lời:
+Before adding a test, answer:
 
-1. **Hợp đồng:** hành vi cụ thể nào cần chứng minh? Repository, event, transaction hay workflow?
-2. **Ranh giới thực:** DB engine, broker, serializer, migration và listener nào phải là thật?
-3. **Điều kiện bắt đầu:** container và application đã ready, schema đã migrate, binding/topic đã tạo?
-4. **Fixture:** dữ liệu tối thiểu, ID độc nhất, credential test và thời gian xác định?
-5. **Trigger:** gọi service/API thật hay publish message qua client thật?
-6. **Quan sát kết quả:** đọc lại database đã commit, broker state hoặc side effect được kiểm soát?
-7. **Async:** điều kiện cuối và deadline đủ rõ, có poll thay vì sleep?
-8. **Failure:** rollback, retry, duplicate, malformed payload, unavailable có được bao phủ?
-9. **Isolation:** test độc lập khi chạy cùng suite hoặc song song?
-10. **Chẩn đoán:** khi fail có log/schema/queue/trace đủ để tìm nguyên nhân?
-11. **CI:** test thực sự được discovery và chạy trong pipeline, không bị skip âm thầm?
-12. **An toàn:** không đụng production hoặc làm lộ credential/dữ liệu nhạy cảm?
+1. **Contract:** what specific behavior needs proof? Repository, event, transaction, or workflow?
+2. **Real boundaries:** which DB engine, broker, serializer, migration, and listener must be real?
+3. **Preconditions:** are containers and application ready, schemas migrated, bindings/topics created?
+4. **Fixtures:** minimal data, unique IDs, test credentials, and deterministic time?
+5. **Trigger:** calling real service/API or publishing messages through a real client?
+6. **Observing outcomes:** re-reading committed database state, broker state, or controlled side effects?
+7. **Async:** are final conditions and deadlines explicit, using polling instead of sleeps?
+8. **Failures:** are rollbacks, retries, duplicates, malformed payloads, and unavailabilities covered?
+9. **Isolation:** is the test independent when run with the suite or in parallel?
+10. **Diagnostics:** on failure, are logs/schemas/queues/traces sufficient to find root cause?
+11. **CI:** are tests genuinely discovered and executed in the pipeline, not silently skipped?
+12. **Safety:** no touching production or exposing credentials/sensitive data?
 
-## 23. Bài tập thực hành: Order Service với PostgreSQL và RabbitMQ
+## 23. Practical Exercise: Order Service with PostgreSQL and RabbitMQ
 
-Bạn có Order Service lưu bảng orders, outbox_events; một publisher đọc outbox và gửi OrderCreated; Notification Service nhận event và ghi notification_jobs. Hệ thống yêu cầu: một đơn hợp lệ luôn được lưu trước khi phát event, sự kiện không mất khi publisher crash, và cùng event không tạo hai thông báo.
+You have Order Service writing to orders and outbox_events tables; a publisher reading outbox and sending OrderCreated; Notification Service receiving the event and writing notification_jobs. System requirements: a valid order is always saved before emitting an event, events are not lost if the publisher crashes, and the same event never creates two notifications.
 
-Hãy viết các integration test cho những kịch bản:
+Write integration tests for these scenarios:
 
-**A. Lưu đơn và outbox cùng transaction**
+**A. Saving order and outbox in the same transaction**
 
-- Tạo order với dữ liệu hợp lệ; sau khi commit, assert có một order và một outbox event tương ứng.
-- Gây lỗi ràng buộc khi ghi order; assert không còn outbox event orphan.
-- Xác minh schema từ migration thật trong PostgreSQL container.
+- Create an order with valid data; after commit, assert one order and one matching outbox event exist.
+- Trigger a constraint failure when writing the order; assert no orphan outbox event remains.
+- Verify the schema comes from real migrations in a PostgreSQL container.
 
-**B. Publish và consume qua broker thật**
+**B. Publishing and consuming via a real broker**
 
-- Để outbox publisher gửi OrderCreated tới exchange thật.
-- Dùng Awaitility kiểm tra notification_jobs có record tương ứng.
-- Kiểm tra event_id và schema/version được consumer hiểu đúng.
+- Let the outbox publisher send OrderCreated to a real exchange.
+- Use Awaitility to check notification_jobs has the matching record.
+- Verify event_id and schema/version are understood properly by the consumer.
 
-**C. Duplicate delivery và sự cố**
+**C. Duplicate delivery and faults**
 
-- Publish cùng event_id hai lần; assert chỉ một business side effect.
-- Mô phỏng lỗi DB tạm thời trong consumer, xác nhận retry/backoff không tạo trùng.
-- Dừng publisher sau khi broker nhận nhưng trước khi mark sent, khởi động lại và kiểm tra idempotency.
-- Gửi payload không hợp lệ và xác nhận xử lý theo DLQ policy.
+- Publish the same event_id twice; assert only one business side effect.
+- Simulate a transient DB failure inside the consumer; verify retry/backoff creates no duplicates.
+- Stop the publisher after broker receipt yet before marking sent, restart, and verify idempotency.
+- Send an invalid payload and confirm handling per DLQ policy.
 
-**D. Cô lập và CI**
+**D. Isolation and CI**
 
-- Sinh event_id/order_id riêng cho từng test, không phụ thuộc thứ tự.
-- Thử chạy cả suite nhiều lần và chạy song song theo phạm vi được hỗ trợ.
-- Xác nhận Docker runtime, migration, broker topology và test task luôn sẵn có trong CI.
+- Generate dedicated event_id/order_id per test with no ordering dependencies.
+- Run the entire suite multiple times and in parallel within supported scope.
+- Verify Docker runtime, migrations, broker topology, and test tasks are always available in CI.
 
-**Tiêu chí đạt:** Test chạy qua PostgreSQL và RabbitMQ thật; quan sát **trạng thái nghiệp vụ đã commit**, không chỉ method invocation; phản ánh đúng trường hợp thành công, lỗi, retry và duplicate; lỗi có thể chẩn đoán từ database/broker/log. Không cần khởi động toàn bộ các microservice không liên quan.
+**Acceptance criteria:** Tests run against real PostgreSQL and RabbitMQ; observe **committed business state**, not just method invocations; accurately reflect success, failure, retry, and duplicate cases; failures are diagnosable from database/broker/logs. No need to start all unrelated microservices.
 
 ---
 
-**Điểm cần nhớ:** Kiểm thử tích hợp với database và broker thực xác nhận rằng những lời hứa của ứng dụng vẫn đúng khi bước ra khỏi unit test: schema thật chấp nhận dữ liệu, transaction thật giữ invariant, broker thật định tuyến và chuyển message, consumer thật xử lý bất đồng bộ và hệ thống chịu được giao lại. Chọn đúng ranh giới, kiểm tra kết quả sau commit và thiết kế isolation là nền tảng để test có giá trị và đáng tin cậy.
+**Key takeaway:** Integration testing with real databases and brokers confirms that application promises hold true outside unit tests: real schemas accept data, real transactions preserve invariants, real brokers route and deliver messages, real consumers process asynchronously, and the system withstands redelivery. Choosing the right boundaries, inspecting post-commit outcomes, and designing isolation are the foundation of valuable, trustworthy tests.

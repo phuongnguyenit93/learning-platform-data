@@ -1,30 +1,30 @@
-# Chuyển build script từ Groovy DSL sang Kotlin DSL trong Gradle
+# Migrating Build Scripts from Groovy DSL to Kotlin DSL in Gradle
 
-## 1. Mục tiêu và những gì thực sự thay đổi
+## 1. Objectives and What Actually Changes
 
-Gradle hỗ trợ **Groovy DSL** (file `build.gradle`, `settings.gradle`) và **Kotlin DSL** (file `build.gradle.kts`, `settings.gradle.kts`). Chuyển từ Groovy sang Kotlin là thay **ngôn ngữ của build script** và cách gọi API Gradle. Các khái niệm Project, Plugin, Task, Configuration, Dependency, Provider và vòng đời build vẫn là những khái niệm Gradle như trước.
+Gradle supports **Groovy DSL** (`build.gradle`, `settings.gradle` files) and **Kotlin DSL** (`build.gradle.kts`, `settings.gradle.kts` files). Moving from Groovy to Kotlin changes the **build script language** and how Gradle APIs are invoked. Project, Plugin, Task, Configuration, Dependency, Provider, and build lifecycle concepts remain the same Gradle concepts as before.
 
-**Không nhầm lẫn ba việc khác nhau:**
+**Do not confuse three distinct activities:**
 
-- **Đổi DSL:** thay cú pháp và tên file cấu hình của Gradle, chẳng hạn `dependencies { implementation 'g:a:v' }` thành `dependencies { implementation("g:a:v") }`.
-- **Nâng Gradle/plugin:** thay phiên bản Gradle Wrapper, Java toolchain hoặc plugin; việc này có thể làm thay đổi hành vi và nên được kiểm tra riêng.
-- **Chuyển ngôn ngữ ứng dụng:** thay mã Java bằng Kotlin hay ngược lại. Chuyển DSL **không yêu cầu** chuyển mã ứng dụng hoặc cài Kotlin JVM plugin cho một dự án thuần Java.
+- **Changing DSL:** changing Gradle's configuration syntax and filenames, such as `dependencies { implementation 'g:a:v' }` into `dependencies { implementation("g:a:v") }`.
+- **Upgrading Gradle/plugins:** changing the Gradle Wrapper, Java toolchain, or plugin versions; this can alter behavior and should be tested separately.
+- **Changing application language:** replacing Java code with Kotlin or vice versa. Migrating the DSL **does not require** converting application code or installing the Kotlin JVM plugin for a pure Java project.
 
-Migration thành công khi các project và plugin được cấu hình đúng, dependencies được resolve tương đương, task quan trọng vẫn tồn tại, test/build chạy thành công, artifact cần thiết không đổi bất ngờ, và pipeline/IDE dùng đúng tên file mới.
+A migration succeeds when projects and plugins are configured properly, dependencies resolve equivalently, key tasks still exist, builds and tests pass, required artifacts remain unchanged unexpectedly, and pipelines/IDEs reference the new filenames.
 
-## 2. Kiểm kê file, chọn thứ tự chuyển và chốt baseline
+## 2. File Inventory, Migration Order, and Establishing a Baseline
 
-| Mục đích | Tên Groovy DSL | Tên Kotlin DSL |
+| Purpose | Groovy DSL Name | Kotlin DSL Name |
 | --- | --- | --- |
-| Settings của build | `settings.gradle` | `settings.gradle.kts` |
+| Build settings | `settings.gradle` | `settings.gradle.kts` |
 | Root project | `build.gradle` | `build.gradle.kts` |
-| Project con | `app/build.gradle` | `app/build.gradle.kts` |
-| Script cấu hình được apply | `gradle/quality.gradle` | `gradle/quality.gradle.kts` |
-| Init script (nếu dùng) | `init.gradle` | `init.gradle.kts` |
+| Subproject | `app/build.gradle` | `app/build.gradle.kts` |
+| Applied configuration script | `gradle/quality.gradle` | `gradle/quality.gradle.kts` |
+| Init script (if used) | `init.gradle` | `init.gradle.kts` |
 
-Gradle cho phép **các project khác nhau dùng hai DSL trong cùng một multi-project build**. Bạn có thể chuyển từng file hoặc từng module, không buộc chuyển toàn bộ trong một commit. Trong cùng thư mục project, hãy chỉ giữ **một build script hoạt động** được Gradle nhận là nguồn cấu hình; giữ bản cũ trong hệ thống quản lý phiên bản. Khi đổi tên script được apply từ chỗ khác, cập nhật đường dẫn người gọi.
+Gradle allows **different projects to use both DSLs within the same multi-project build**. You can migrate file by file or module by module without having to convert everything in a single commit. Within a single project directory, keep only **one active build script** recognized by Gradle as the configuration source; rely on version control to preserve the old version. When renaming scripts applied from elsewhere, update the callers' paths.
 
-Trước khi chuyển, trên nhánh có thể quay lại được, ghi lại các đầu vào và kết quả hiện tại:
+Before migrating, on a revertible branch, record current inputs and baseline results:
 
 ```bash
 ./gradlew --version
@@ -33,67 +33,67 @@ Trước khi chuyển, trên nhánh có thể quay lại được, ghi lại cá
 ./gradlew build
 ```
 
-Với dự án lớn, chạy thêm các task quan trọng của module như `:app:build`, `:app:test`, `:app:run`, `:service:bootJar` hoặc task publish/codegen nếu chúng thật sự tồn tại. Lưu tên artifact, dependency graph, báo cáo test và các project path. Không lấy việc “script compile được” làm bằng chứng đầy đủ rằng toàn bộ behavior đã được giữ nguyên.
+For larger projects, also run key module tasks such as `:app:build`, `:app:test`, `:app:run`, `:service:bootJar`, or publish/codegen tasks if they actually exist. Save artifact names, dependency graphs, test reports, and project paths. Do not treat "the script compiles" as sufficient proof that all behavior was preserved.
 
-**Chiến lược chuyển an toàn:** chuẩn hóa cú pháp Groovy trước; chuyển `settings.gradle` và từng `build.gradle` theo phạm vi nhỏ; sau mỗi thay đổi chạy lại Gradle Wrapper; cuối cùng mới xử lý plugin Groovy động, CI và refactor build logic. Tránh trộn migration DSL với cập nhật plugin/Gradle không liên quan, vì khi lỗi sẽ khó phân biệt nguyên nhân.
+**Safe migration strategy:** clean up Groovy syntax first; migrate `settings.gradle` and each `build.gradle` in small increments; re-run the Gradle Wrapper after every change; handle dynamic Groovy plugins, CI, and build-logic refactoring last. Avoid mixing DSL migration with unrelated plugin/Gradle upgrades, since errors become hard to isolate.
 
-## 3. Khác biệt cú pháp Groovy và Kotlin cần thuộc
+## 3. Groovy and Kotlin Syntax Differences to Know
 
-Groovy cho phép bỏ ngoặc tròn khi gọi phương thức và hỗ trợ kiểu động. Kotlin kiểm tra kiểu khi biên dịch script, phân biệt chuỗi với ký tự, dùng `val`/`var` thay vì `def`, và cần lời gọi hàm rõ ràng.
+Groovy allows omitting parentheses on method calls and supports dynamic typing. Kotlin checks types at script compilation time, distinguishes strings from characters, uses `val`/`var` instead of `def`, and requires explicit function calls.
 
-| Thành phần | Groovy DSL | Kotlin DSL |
+| Element | Groovy DSL | Kotlin DSL |
 | --- | --- | --- |
-| Chuỗi | `'java'` hoặc `"java"` | `"java"`; `'j'` là kiểu `Char` |
-| Gọi method | `id 'java'` | `id("java")` |
-| Gán property | `group = 'com.acme'` | `group = "com.acme"` |
-| Biến local | `def mode = 'dev'` | `val mode = "dev"` hoặc `var mode = "dev"` |
-| List | `['dev', 'prod']` | `listOf("dev", "prod")` |
-| Map | `[dev: 1, prod: 3]` | `mapOf("dev" to 1, "prod" to 3)` |
-| In ra màn hình | `println 'Hello'` | `println("Hello")` |
-| Chuỗi có biến | `"mode=${mode}"` | `"mode=$mode"` hoặc `"mode=${mode}"` |
-| Extra property | `ext.channel = 'beta'` | `extra["channel"] = "beta"` |
-| Đăng ký task | `tasks.register('hello') { }` | `tasks.register("hello") { }` |
-| Apply script | `apply from: 'quality.gradle'` | `apply(from = "quality.gradle")` |
+| Strings | `'java'` or `"java"` | `"java"`; `'j'` is of type `Char` |
+| Method calls | `id 'java'` | `id("java")` |
+| Property assignment | `group = 'com.acme'` | `group = "com.acme"` |
+| Local variables | `def mode = 'dev'` | `val mode = "dev"` or `var mode = "dev"` |
+| Lists | `['dev', 'prod']` | `listOf("dev", "prod")` |
+| Maps | `[dev: 1, prod: 3]` | `mapOf("dev" to 1, "prod" to 3)` |
+| Printing output | `println 'Hello'` | `println("Hello")` |
+| String with variable | `"mode=${mode}"` | `"mode=$mode"` or `"mode=${mode}"` |
+| Extra properties | `ext.channel = 'beta'` | `extra["channel"] = "beta"` |
+| Task registration | `tasks.register('hello') { }` | `tasks.register("hello") { }` |
+| Applying scripts | `apply from: 'quality.gradle'` | `apply(from = "quality.gradle")` |
 
-**Phân biệt assignment và method:** `group = "com.acme"` là gán property `group` trên Project; `implementation("g:a:v")` là lời gọi API dependency. Thêm `()` cho mọi dòng Groovy sẽ gây lỗi khi dòng đó thực chất là property. Ngược lại, đổi lời gọi `implementation '...'` thành `implementation = "..."` cũng sai.
+**Distinguish assignment from method calls:** `group = "com.acme"` assigns the `group` property on `Project`; `implementation("g:a:v")` is a dependency API call. Adding `()` to every Groovy line causes errors when a line is actually a property. Conversely, turning `implementation '...'` into `implementation = "..."` is also wrong.
 
-Đối với điều kiện, Groovy truth khác Kotlin:
+For conditionals, Groovy truth differs from Kotlin:
 
 ```groovy
 def targets = []
 if (!targets) {
-    println 'Không có target'
+    println 'No targets'
 }
 ```
 
 ```kotlin
 val targets = emptyList<String>()
 if (targets.isEmpty()) {
-    println("Không có target")
+    println("No targets")
 }
 ```
 
-Groovy chấp nhận list rỗng, số `0`, chuỗi rỗng... như false trong điều kiện; Kotlin cần một `Boolean` rõ ràng. Cú pháp Elvis `?:` cũng khác: trong Groovy chọn fallback khi giá trị là “falsey”, trong Kotlin chỉ chọn fallback khi giá trị `null`. Nếu cấu hình có ý nghĩa riêng cho `0` hoặc `false`, phải chuyển theo **ngữ nghĩa mong muốn**.
+Groovy treats empty lists, `0`, empty strings, etc. as false in conditions; Kotlin requires an explicit `Boolean`. The Elvis operator `?:` also differs: in Groovy it triggers the fallback on "falsy" values, whereas in Kotlin it only triggers on `null`. If configuration assigns specific meaning to `0` or `false`, translate according to the **intended semantics**.
 
-## 4. Settings: chuyển tên project và cấu trúc multi-project
+## 4. Settings: Migrating Project Name and Multi-Project Structure
 
-**Trước – `settings.gradle`:**
+**Before – `settings.gradle`:**
 
 ```groovy
 rootProject.name = 'migration-lab'
 include 'core', 'app'
 ```
 
-**Sau – `settings.gradle.kts`:**
+**After – `settings.gradle.kts`:**
 
 ```kotlin
 rootProject.name = "migration-lab"
 include(":core", ":app")
 ```
 
-`rootProject.name` và `include` thuộc API của **Settings**, khác với `Project` trong `build.gradle.kts`. `:core` và `:app` là path logic của project, không phải package Java hay tên class.
+`rootProject.name` and `include` belong to the **`Settings`** API, distinct from `Project` in `build.gradle.kts`. `:core` and `:app` are logical project paths, not Java packages or class names.
 
-Nếu build dùng `pluginManagement`:
+If the build uses `pluginManagement`:
 
 ```groovy
 pluginManagement {
@@ -104,7 +104,7 @@ pluginManagement {
 }
 ```
 
-thì Kotlin DSL có thể giữ gần như nguyên văn:
+then Kotlin DSL can keep it nearly verbatim:
 
 ```kotlin
 pluginManagement {
@@ -115,9 +115,9 @@ pluginManagement {
 }
 ```
 
-Khối `pluginManagement.repositories` dùng để tìm **plugin**, còn `repositories` của project hoặc `dependencyResolutionManagement.repositories` trong settings (nếu được cấu hình) dùng cho **module dependency**. Chuyển syntax không phải cơ hội tự ý đổi nguồn repository, policy, nội dung dependency catalog hay cách giải quyết dependency.
+The `pluginManagement.repositories` block finds **plugins**, whereas project `repositories` or `dependencyResolutionManagement.repositories` in settings (if configured) resolves **module dependencies**. Converting syntax is not an occasion to arbitrarily change repository sources, policies, dependency catalogs, or dependency resolution behavior.
 
-## 5. Plugins: thay cú pháp và hiểu thời điểm sinh accessor
+## 5. Plugins: Updating Syntax and Understanding Accessor Generation Timing
 
 **Groovy:**
 
@@ -139,21 +139,21 @@ plugins {
 }
 ```
 
-Plugin `com.example.demo-plugin` là ví dụ cú pháp và không bảo đảm tồn tại trên plugin repository. Với core plugins của Gradle, Kotlin DSL cũng có cú pháp accessor của plugin khi thích hợp. Trong migration, dạng `id("java-library")` thường dễ đối chiếu nguồn Groovy nhất.
+The `com.example.demo-plugin` plugin is a syntax illustration and is not guaranteed to exist on plugin repositories. For Gradle core plugins, Kotlin DSL also provides plugin accessor syntax when appropriate. During migration, the `id("java-library")` form is usually easiest to cross-check against the Groovy source.
 
-**Groovy kiểu cũ:**
+**Legacy Groovy style:**
 
 ```groovy
 apply plugin: 'java'
 ```
 
-Kotlin tương ứng: `apply(plugin = "java")`. Tuy nhiên, **nên sử dụng khối `plugins { id("java") }` khi có thể**. Kotlin DSL sinh nhiều *type-safe model accessors* dựa trên plugin/mô hình đã có trước khi thực thi thân script. Nếu plugin được áp dụng muộn trong thân script bằng `apply(plugin = ...)`, lời gọi như `implementation("...")` hay `java { ... }` có thể không có accessor để compile.
+Kotlin equivalent: `apply(plugin = "java")`. However, **you should use the `plugins { id("java") }` block whenever possible**. Kotlin DSL generates many *type-safe model accessors* based on plugins/models present before evaluating the script body. If a plugin is applied late in the script body via `apply(plugin = ...)`, calls like `implementation("...")` or `java { ... }` may lack generated accessors to compile.
 
-Trong trường hợp apply muộn bắt buộc, dùng API tường minh theo **tên hoặc kiểu** (xem mục 10); không thêm `afterEvaluate` như một mẹo chung để che lỗi. Các plugin cộng đồng có thể có hạn chế riêng đối với Kotlin DSL, cần dựa vào tài liệu của đúng phiên bản plugin.
+When late application is unavoidable, use explicit APIs by **name or type** (see Section 10); do not add `afterEvaluate` as a blanket trick to mask errors. Community plugins may have specific Kotlin DSL caveats; consult the documentation for that exact plugin version.
 
-## 6. Repositories và Dependencies: chuyển method call đúng API
+## 6. Repositories and Dependencies: Calling the Right APIs
 
-### Repository
+### Repositories
 
 **Groovy:**
 
@@ -177,11 +177,11 @@ repositories {
 }
 ```
 
-`mavenCentral()` là method không đối số; `url` là property nhận kiểu URI, nên dạng `url = uri("...")` là cách rõ ràng. URL ở trên chỉ minh họa cú pháp; muốn build thật phải có repository hoạt động, quyền truy cập và artifact thích hợp.
+`mavenCentral()` is a zero-argument method; `url` is a property accepting a URI, so `url = uri("...")` is clear. The URL above only illustrates syntax; a real build needs a working repository, access permissions, and matching artifacts.
 
-### Dependency từ module ngoài và project trong build
+### External Module Dependencies and In-Build Project Dependencies
 
-**Groovy (đã áp dụng Java plugin):**
+**Groovy (Java plugin applied):**
 
 ```groovy
 dependencies {
@@ -201,9 +201,9 @@ dependencies {
 }
 ```
 
-`implementation`, `testImplementation` là các API theo configuration do plugin tạo ra; chúng không phải từ khóa Kotlin toàn cục. `project(":core")` chỉ tồn tại nếu settings khai báo project tương ứng. File `libs/test-utils.jar` là đầu vào ví dụ, muốn chạy cần file đó có thật. Với dependency module từ Maven Central phải khai báo repository, đồng thời kiểm tra tính hợp lệ của phiên bản.
+`implementation` and `testImplementation` are configuration APIs created by plugins; they are not global Kotlin keywords. `project(":core")` only exists if settings declares that project. The file `libs/test-utils.jar` is a sample input; running requires that file to exist. External Maven Central module dependencies require declaring a repository and verifying version validity.
 
-Nếu build dùng version catalog `gradle/libs.versions.toml`:
+If the build uses a version catalog `gradle/libs.versions.toml`:
 
 ```groovy
 dependencies {
@@ -211,7 +211,7 @@ dependencies {
 }
 ```
 
-chuyển sang:
+translates to:
 
 ```kotlin
 dependencies {
@@ -219,9 +219,9 @@ dependencies {
 }
 ```
 
-Chỉ dùng được `libs.guava` khi catalog thực sự có alias đó. Không tạo thư viện hoặc thay version chỉ vì thay ngôn ngữ build script.
+Only use `libs.guava` if the catalog actually defines that alias. Do not invent libraries or alter versions just because the build script language changed.
 
-### Exclude dependency
+### Excluding Dependencies
 
 **Groovy:**
 
@@ -243,9 +243,9 @@ dependencies {
 }
 ```
 
-Đây là minh họa API `exclude` phổ biến; dependency `com.example:feature:1.0` không được khẳng định là có thật. Với method Groovy bất kỳ nhận “named arguments”, không mặc nhiên dịch được thành Kotlin named parameters: có method thật nhận `Map`, khi đó phải dùng `mapOf(...)` hoặc API tương ứng.
+This illustrates the common `exclude` API; the dependency `com.example:feature:1.0` is not claimed to exist. For arbitrary Groovy methods taking "named arguments", do not assume they always translate to Kotlin named parameters: some methods actually accept a `Map`, in which case you must use `mapOf(...)` or the corresponding API.
 
-## 7. Property, toolchain, nguồn mã và plugin extension
+## 7. Properties, Toolchains, Sources, and Plugin Extensions
 
 **Groovy:**
 
@@ -289,22 +289,22 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ```
 
-`java` là extension do Java plugin cung cấp; `languageVersion` là một `Property<JavaLanguageVersion>`, có thể cấu hình bằng `set(...)`. Một số phiên bản Gradle hiện đại còn hỗ trợ `languageVersion = JavaLanguageVersion.of(17)` cho lazy property assignment; dạng `set` tiện khi muốn rõ ràng về Provider API và tính tương thích. `JavaCompile` là task type của Gradle; nếu import mặc định không đáp ứng IDE của dự án, thêm `import org.gradle.api.tasks.compile.JavaCompile` ở đầu script.
+`java` is an extension provided by the Java plugin; `languageVersion` is a `Property<JavaLanguageVersion>`, configurable via `set(...)`. Recent Gradle versions also support `languageVersion = JavaLanguageVersion.of(17)` for lazy property assignment; the `set` form is helpful when you want clarity around the Provider API and compatibility. `JavaCompile` is a Gradle task type; if default imports do not satisfy your project's IDE, add `import org.gradle.api.tasks.compile.JavaCompile` at the top of the script.
 
-**Không thay thế việc chọn toolchain bằng cách chỉ đổi đuôi file.** Khi build chạy bằng JDK 21 nhưng Java toolchain yêu cầu 17, môi trường phải có JDK17 tương ứng hoặc cơ chế tải toolchain đã được cấu hình. Gradle Wrapper version, Gradle JVM và Java toolchain là ba thông số cần phân biệt.
+**Do not replace toolchain selection merely by changing the file extension.** When the build runs on JDK 21 yet the Java toolchain requires 17, the environment must have a matching JDK 17 or a configured toolchain download resolver. Gradle Wrapper version, Gradle JVM, and Java toolchain are three separate settings to distinguish.
 
-Plugin khác có thể tạo extension kiểu riêng. Một khối Groovy như `somePlugin { option = 'x' }` chỉ có thể chuyển đúng khi biết plugin ID, kiểu extension và API của phiên bản đó. Nếu thiếu accessor, cách tiếp cận là cấu hình theo kiểu extension hoặc kiểm tra tài liệu plugin, không đoán tên hàm từ Groovy.
+Other plugins can create their own extension types. A Groovy block like `somePlugin { option = 'x' }` can only be migrated accurately once you know the plugin ID, extension type, and that version's API. When accessors are missing, configure by extension type or consult plugin documentation rather than guessing function names from Groovy.
 
-## 8. Task: chuyển closure Groovy thành lambda Kotlin
+## 8. Tasks: Converting Groovy Closures to Kotlin Lambdas
 
-### Đăng ký task và giữ đúng giai đoạn thực thi
+### Registering Tasks and Preserving Execution Phases
 
 **Groovy:**
 
 ```groovy
 tasks.register('greet') {
     group = 'learning'
-    description = 'In lời chào'
+    description = 'Print greeting'
     doLast {
         println 'Hello from Gradle'
     }
@@ -316,31 +316,31 @@ tasks.register('greet') {
 ```kotlin
 tasks.register("greet") {
     group = "learning"
-    description = "In lời chào"
+    description = "Print greeting"
     doLast {
         println("Hello from Gradle")
     }
 }
 ```
 
-`tasks.register` trả về `TaskProvider`, giúp Gradle trì hoãn cấu hình task không được dùng. `group` và `description` được cấu hình khi task được hiện thực hóa; `doLast` là **action** chạy trong giai đoạn execution khi task nằm trong graph và không bị bỏ qua.
+`tasks.register` returns a `TaskProvider`, letting Gradle defer configuring unused tasks. `group` and `description` are configured when the task is realized; `doLast` is an **action** that runs during the execution phase if the task is in the graph and not skipped.
 
-**Không trộn hai thời điểm sau:**
+**Do not mix up these timings:**
 
 ```kotlin
-println("Đang đánh giá script")
+println("Evaluating script")
 
 tasks.register("example") {
-    println("Đang cấu hình task")
+    println("Configuring task")
     doLast {
-        println("Đang chạy task")
+        println("Running task")
     }
 }
 ```
 
-Dòng đầu chạy khi Gradle đánh giá script; dòng thứ hai chỉ chạy khi task được hiện thực hóa/cấu hình (có thể trì hoãn nhờ `register`); dòng trong `doLast` chạy lúc task action được thực thi. Việc chuyển DSL không biến code ở cấp script thành action của task.
+The first line runs when Gradle evaluates the script; the second runs only when the task is realized/configured (which can be deferred thanks to `register`); the line in `doLast` runs when the task action executes. Switching DSLs does not turn script-level code into task actions.
 
-### Task có kiểu cụ thể
+### Typed Tasks
 
 **Groovy:**
 
@@ -360,9 +360,9 @@ tasks.register<Copy>("copyAssets") {
 }
 ```
 
-`Copy` là task type. `<Copy>` trong Kotlin cung cấp API có kiểu, và `layout.buildDirectory` trả về Provider/Directory tương thích. Đây là ví dụ khai báo; muốn thực sự copy file phải có thư mục `src/assets` và task được yêu cầu chạy. Không cần dùng API `tasks.create` nếu chỉ muốn cấu hình/đăng ký lazy.
+`Copy` is a task type. `<Copy>` in Kotlin provides the typed API, and `layout.buildDirectory` returns a compatible Provider/Directory. This is a declarative example; actually copying files requires the `src/assets` directory to exist and the task to be invoked. Avoid `tasks.create` when you want lazy configuration and registration.
 
-### Cấu hình task plugin đã tạo
+### Configuring Plugin-Created Tasks
 
 **Groovy:**
 
@@ -386,9 +386,9 @@ tasks.named<Test>("test") {
 }
 ```
 
-Những task-specific methods như `useJUnitPlatform()` cần đúng kiểu `Test`. Nếu lấy `tasks.named("test")` mà Gradle/Kotlin chỉ biết kiểu chung `Task`, compiler có thể báo `Unresolved reference: useJUnitPlatform`. Có thể dùng accessor `tasks.test { useJUnitPlatform() }` khi plugin đã được áp dụng và accessor sẵn có.
+Task-specific methods like `useJUnitPlatform()` require the exact `Test` type. If you call `tasks.named("test")` and Gradle/Kotlin only knows the general `Task` type, the compiler may report `Unresolved reference: useJUnitPlatform`. You can use the `tasks.test { useJUnitPlatform() }` accessor when the plugin has been applied and the accessor is available.
 
-### Task dependency vẫn phải được giữ nguyên
+### Task Dependencies Must Still Be Preserved
 
 **Groovy:**
 
@@ -416,22 +416,22 @@ tasks.register("executeDemo") {
 }
 ```
 
-Chạy `./gradlew -q executeDemo` sẽ in do hai action này:
+Running `./gradlew -q executeDemo` prints from these two actions:
 
 ```text
 prepare
 executeDemo
 ```
 
-`dependsOn` kết nối task graph; nó không thay thế `implementation(project(":core"))` vốn dùng để khai báo dependency phần mềm/classpath. `mustRunAfter` và `shouldRunAfter` quy định thứ tự khi các task cùng được chọn, không tự làm task khác xuất hiện trong graph.
+`dependsOn` wires the task graph; it does not replace `implementation(project(":core"))`, which declares software/classpath dependencies. `mustRunAfter` and `shouldRunAfter` establish ordering when tasks are both selected, and do not pull another task into the graph on their own.
 
-## 9. Provider, biến local và extra property
+## 9. Providers, Local Variables, and Extra Properties
 
-### Biến local
+### Local Variables
 
-`def channel = 'dev'` trong Groovy thường chuyển thành `val channel = "dev"` trong Kotlin; dùng `var` nếu biến phải được gán lại. List/map thay bằng `listOf`, `mapOf`, hoặc collection biến đổi được khi cần. Một `val` chứa `MutableList` không khiến chính list trở nên bất biến.
+`def channel = 'dev'` in Groovy usually converts to `val channel = "dev"` in Kotlin; use `var` if the variable must be reassigned. Lists and maps convert to `listOf`, `mapOf`, or mutable collections when needed. A `val` holding a `MutableList` does not make the list itself immutable.
 
-### Extra property
+### Extra Properties
 
 **Groovy:**
 
@@ -447,9 +447,9 @@ extra["releaseChannel"] = "beta"
 println(extra["releaseChannel"] as String)
 ```
 
-`ext` và `extra` là API Gradle của đối tượng có hỗ trợ extra properties; không phải biến local. Trong multi-project build, lưu ý property thuộc root project hay subproject. Không chuyển việc đọc `rootProject.ext` sang `extra` của project con rồi cho rằng chúng tương đương. Với cấu hình được chia sẻ rộng, cân nhắc convention plugin hoặc cấu hình có kiểu trong một đợt refactor riêng.
+`ext` and `extra` are Gradle APIs on objects supporting extra properties; they are not local variables. In multi-project builds, watch whether a property belongs to the root project or a subproject. Do not convert reads of `rootProject.ext` into subproject `extra` and assume they are equivalent. For widely shared configuration, consider convention plugins or typed configuration in a separate refactor pass.
 
-### Project property và Provider
+### Project Properties and Providers
 
 **Groovy:**
 
@@ -473,28 +473,28 @@ tasks.register("showStage") {
 }
 ```
 
-Lệnh `./gradlew -q showStage` in `stage=dev`. Lệnh `./gradlew -q showStage -Pstage=prod` in `stage=prod`. `Provider<String>` là API Gradle về giá trị trì hoãn; đây không phải string Groovy/Kotlin thông thường. Dùng `map`, `flatMap` và `set`/assignment vào Gradle property khi API hỗ trợ, tránh gọi `get()` ở giai đoạn cấu hình chỉ vì thuận tay.
+`./gradlew -q showStage` prints `stage=dev`. `./gradlew -q showStage -Pstage=prod` prints `stage=prod`. `Provider<String>` is Gradle's API for deferred values; it is not a regular Groovy/Kotlin string. Use `map`, `flatMap`, and `set`/assignment into Gradle properties where supported, avoiding calling `get()` during configuration merely for convenience.
 
-## 10. Bản migration đầy đủ có thể chạy: :core và :app
+## 10. Complete Runnable Migration: :core and :app
 
-Bài tập có một thư viện Java `:core` và một ứng dụng `:app`; project dependency giữ nguyên sau migration. Chỉ cần Gradle Wrapper phù hợp và JDK 17 cho Java toolchain (hoặc toolchain resolver đã cấu hình), không cần tải dependency ngoài.
+The exercise has a Java library `:core` and an application `:app`; the project dependency remains intact after migration. Only a compatible Gradle Wrapper and JDK 17 for the Java toolchain (or a configured toolchain resolver) are needed, with no external dependencies to download.
 
-### Cấu trúc
+### Structure
 
 ```text
 migration-lab/
-├── settings.gradle               # Trước migration
+├── settings.gradle               # Before migration
 ├── core/
-│   ├── build.gradle              # Trước migration
+│   ├── build.gradle              # Before migration
 │   └── src/main/java/demo/core/Greeting.java
 └── app/
-    ├── build.gradle              # Trước migration
+    ├── build.gradle              # Before migration
     └── src/main/java/demo/app/Main.java
 ```
 
-Khi chuyển, đổi từng file `*.gradle` thành `*.gradle.kts` tương ứng. Không để song song hai bản cấu hình trong cùng project như hai file active. Có thể chưa cần root `build.gradle`: root Project vẫn tồn tại nhờ settings. Nếu cần tạo Wrapper cho bài tập mới và máy đã có Gradle, chạy `gradle wrapper` tại root; dự án thực tế nên dùng Wrapper hiện có.
+When migrating, replace each `*.gradle` file with its corresponding `*.gradle.kts` file. Do not leave two parallel configuration scripts in the same project as two active files. A root `build.gradle` is not strictly required: the root `Project` still exists via settings. If you need to generate a Wrapper for a new exercise and Gradle is installed locally, run `gradle wrapper` at the root; real projects should use their existing Wrapper.
 
-### Ba script Groovy trước migration
+### Three Groovy Scripts Before Migration
 
 **`settings.gradle`:**
 
@@ -548,7 +548,7 @@ tasks.register('showEnvironment') {
 }
 ```
 
-### Ba script Kotlin sau migration
+### Three Kotlin Scripts After Migration
 
 **`settings.gradle.kts`:**
 
@@ -602,7 +602,7 @@ tasks.register("showEnvironment") {
 }
 ```
 
-### Hai file Java không cần thay đổi
+### Two Java Files Requiring No Changes
 
 **`core/src/main/java/demo/core/Greeting.java`:**
 
@@ -636,7 +636,7 @@ public final class Main {
 }
 ```
 
-Để xác nhận source Java độc lập với Gradle, từ root trên macOS/Linux:
+To verify the Java sources independently of Gradle, from the root on macOS/Linux:
 
 ```bash
 mkdir -p out
@@ -644,15 +644,15 @@ javac -d out core/src/main/java/demo/core/Greeting.java app/src/main/java/demo/a
 java -cp out demo.app.Main
 ```
 
-`javac -d out` đặt `.class` theo package dưới thư mục `out`, rồi lệnh `java -cp out` chạy main class. Trên Windows, thay `mkdir -p out` bằng `mkdir out` nếu thư mục chưa tồn tại; các lệnh `javac`/`java` còn lại tương tự.
+`javac -d out` writes `.class` files by package under `out`, and `java -cp out` executes the main class. On Windows, replace `mkdir -p out` with `mkdir out` if the directory does not exist yet; the remaining `javac`/`java` commands are identical.
 
-**Stdout chính xác do Java in:**
+**Exact stdout printed by Java:**
 
 ```text
 Application: Hello from core
 ```
 
-### Chạy Gradle trước và sau chuyển
+### Running Gradle Before and After Migration
 
 ```bash
 ./gradlew projects
@@ -664,7 +664,7 @@ Application: Hello from core
 ./gradlew -q :app:showEnvironment -Penvironment=prod
 ```
 
-Trên Windows, dùng `gradlew.bat` thay `./gradlew`. Chương trình từ `:app:run` in dòng `Application: Hello from core`. Hai lần `showEnvironment` in tương ứng:
+On Windows, use `gradlew.bat` instead of `./gradlew`. The program from `:app:run` prints `Application: Hello from core`. The two `showEnvironment` runs print respectively:
 
 ```text
 environment=dev
@@ -674,13 +674,13 @@ environment=dev
 environment=prod
 ```
 
-**Vì sao hai DSL tương đương ở ví dụ này?** Cả hai settings khai báo đúng hai Project; `:core` áp dụng `java-library`; `:app` áp dụng `application` và có dependency `implementation(project(":core"))`; Java toolchain là 17; main class là `demo.app.Main`; task `showEnvironment` nhận cùng property và in cùng giá trị. Gradle có thể in log hoặc trạng thái task khác nhau do cache/trạng thái build, nhưng hành vi chương trình và dependency graph thiết yếu phải tương đương.
+**Why are both DSLs equivalent in this example?** Both settings declare the same two Projects; `:core` applies `java-library`; `:app` applies `application` and has dependency `implementation(project(":core"))`; Java toolchain is 17; main class is `demo.app.Main`; and task `showEnvironment` reads the same property and prints the same values. Gradle may print different status logs or task states due to caching/build state, yet essential program behavior and dependency graphs must match.
 
-## 11. Type-safe accessors: khi nào có, khi nào không?
+## 11. Type-Safe Accessors: When Are They Present and When Not?
 
-Một ưu điểm của Kotlin DSL là Gradle sinh accessors có kiểu cho nhiều model elements (configuration, extension, task, source set) **đã được tạo ở thời điểm định hình schema trước khi thực thi thân script**. Thông thường, plugin trong khối `plugins { }` cung cấp những phần này.
+One benefit of Kotlin DSL is that Gradle generates typed accessors for many model elements (configurations, extensions, tasks, source sets) **created when the schema is shaped before executing the script body**. Typically, plugins in the `plugins { }` block provide these elements.
 
-Ví dụ sau **có** accessor `implementation(...)` nhờ Java plugin:
+The following example **has** the `implementation(...)` accessor thanks to the Java plugin:
 
 ```kotlin
 plugins {
@@ -692,7 +692,7 @@ dependencies {
 }
 ```
 
-Khi áp dụng plugin muộn, có thể cần API theo chuỗi:
+When applying a plugin late, string-based APIs may be needed:
 
 ```kotlin
 apply(plugin = "java")
@@ -702,7 +702,7 @@ dependencies {
 }
 ```
 
-Tương tự, khi tự tạo configuration trong thân script:
+Similarly, when creating a custom configuration in the script body:
 
 ```kotlin
 val tooling by configurations.creating
@@ -712,9 +712,9 @@ dependencies {
 }
 ```
 
-`tooling("...")` chưa chắc có type-safe accessor, bởi configuration đó được tạo sau điểm Gradle sinh accessors. Đoạn trên minh họa cú pháp khai báo; một custom configuration muốn dùng thực tế còn phải có vai trò resolvable/consumable và cách đưa vào task phù hợp.
+`tooling("...")` is unlikely to have a type-safe accessor, since that configuration was created after the point where Gradle generates accessors. The snippet above shows declaration syntax; a real custom configuration also needs proper resolvable/consumable roles and wiring into an appropriate task.
 
-Nếu cần cấu hình extension Java sau khi apply muộn, dùng kiểu extension:
+To configure the Java extension after late application, use the extension type:
 
 ```kotlin
 import org.gradle.api.plugins.JavaPluginExtension
@@ -726,18 +726,18 @@ configure<JavaPluginExtension> {
 }
 ```
 
-Nếu không thấy accessor của plugin khác, tìm class extension thật trong tài liệu plugin và cấu hình bằng `configure<ActualExtension>`. Với task có API cụ thể, dùng `tasks.named<Test>("test")` thay vì `tasks.named("test")` nếu cần gọi API thuộc `Test`. Lệnh `./gradlew :app:kotlinDslAccessorsReport` có thể giúp xem accessors Gradle sinh cho project `:app` khi task tồn tại.
+If accessors for another plugin are missing, look up its actual extension class in the plugin docs and configure via `configure<ActualExtension>`. For tasks with specialized APIs, use `tasks.named<Test>("test")` instead of `tasks.named("test")` when calling `Test`-specific APIs. Running `./gradlew :app:kotlinDslAccessorsReport` can inspect the accessors Gradle generated for project `:app` when the task exists.
 
-## 12. Plugin phụ thuộc Groovy động và môi trường đa script
+## 12. Dynamic Groovy-Dependent Plugins and Multi-Script Environments
 
-Một số plugin viết bằng Groovy nhận `groovy.lang.Closure`, dùng named map arguments hoặc dynamic method/property. Kotlin DSL không tự chuyển mọi biểu thức Groovy động thành Kotlin có kiểu. Các lựa chọn:
+Some Groovy-authored plugins accept `groovy.lang.Closure`, use named map arguments, or rely on dynamic methods/properties. Kotlin DSL does not automatically convert every dynamic Groovy expression into typed Kotlin. Options:
 
-1. Dùng cú pháp Kotlin DSL chính thức của **đúng phiên bản plugin**, nếu có.
-2. Dùng plugin API dạng `Action<T>` hoặc extension có kiểu; Kotlin lambda thường tương tác trực tiếp với API này.
-3. Nếu plugin thật sự yêu cầu Groovy Closure, Kotlin DSL có các trợ giúp như `closureOf<T>`, `delegateClosureOf<T>` và `withGroovyBuilder`. Chỉ áp dụng khi đã xác định method/delegate thực, vì không có một adapter chung đúng cho mọi plugin.
-4. Tạm giữ một Groovy script riêng cho phần cấu hình rất động, áp dụng bằng `apply(from = "legacy-config.gradle")` trong script Kotlin, rồi chuyển dần khi plugin hỗ trợ.
+1. Use the official Kotlin DSL syntax for **that exact plugin version**, if available.
+2. Use `Action<T>`-based plugin APIs or typed extensions; Kotlin lambdas normally interoperate directly with these APIs.
+3. If a plugin strictly requires a Groovy Closure, Kotlin DSL offers helpers such as `closureOf<T>`, `delegateClosureOf<T>`, and `withGroovyBuilder`. Apply only after confirming the actual method/delegate, as no single adapter works universally for every plugin.
+4. Temporarily keep a separate Groovy script for highly dynamic configuration, applying it via `apply(from = "legacy-config.gradle")` from the Kotlin script, and migrate incrementally once supported by the plugin.
 
-Ví dụ áp dụng script Groovy từ Kotlin:
+Example applying a Groovy script from Kotlin:
 
 ```kotlin
 plugins {
@@ -747,33 +747,33 @@ plugins {
 apply(from = "legacy-config.gradle")
 ```
 
-Ví dụ này **chỉ chạy khi** `legacy-config.gradle` tồn tại và chứa build logic hợp lệ. Trong multi-project build, script con Groovy và Kotlin có thể cùng tồn tại; tuy nhiên việc apply script/plugin sau `plugins { }` không bảo đảm tạo type-safe accessor trong thân script đang biên dịch.
+This example **only runs when** `legacy-config.gradle` exists and contains valid build logic. In multi-project builds, Groovy and Kotlin child scripts can coexist; however, applying scripts/plugins after `plugins { }` does not guarantee generating type-safe accessors inside the script body being compiled.
 
-Nếu bản Groovy dùng `allprojects { ... }`, `subprojects { ... }`, `buildSrc` hoặc included build, phân tích từng phần trước khi thay. Chuyển DSL không đồng nghĩa với di chuyển cấu hình từ root xuống module hay đổi chiến lược convention plugins. Nếu thực sự muốn tái cấu trúc, cần một lượt kiểm thử riêng để tránh làm lệch semantics trong cùng migration.
+If the Groovy build uses `allprojects { ... }`, `subprojects { ... }`, `buildSrc`, or included builds, analyze each part before changing it. Switching DSLs does not mean moving configuration from root down to modules or changing convention plugin strategies. If you do want to restructure, use a separate test pass to avoid altering semantics within the same migration.
 
-## 13. Lỗi điển hình và cách sửa
+## 13. Typical Errors and How to Fix Them
 
-| Lỗi/triệu chứng | Nguyên nhân | Cách xử lý |
+| Error/Symptom | Cause | How to Handle |
 | --- | --- | --- |
-| `Unexpected tokens`, `Expecting an expression` | Còn cú pháp Groovy `id 'java'`, `def`, map `[key: value]`. | Viết lời gọi Kotlin có ngoặc, `val/var`, `mapOf`. |
-| `Too many characters in a character literal` | Giữ `'java'` như String trong Kotlin. | Đổi thành `"java"`. |
-| `Unresolved reference: implementation` | Chưa áp dụng plugin có configuration trước khi sinh accessors. | Dùng `plugins { }` đúng plugin hoặc `add("implementation", ...)`. |
-| `Unresolved reference: java` | Java extension chưa tồn tại/không có accessor. | Kiểm tra plugin, dùng `configure<JavaPluginExtension>` khi cần. |
-| `Unresolved reference: useJUnitPlatform` | Cấu hình `test` với kiểu chung `Task`. | Dùng `tasks.named<Test>("test")`/accessor của `Test`. |
-| `Type mismatch` cho repository URL | Dùng `url "..."` hoặc string sai kiểu. | Viết `url = uri("...")`. |
-| `Unresolved reference: it` | Closure Groovy và Kotlin lambda có receiver/parameter khác. | Xem API, dùng tham số tường minh hoặc receiver đúng. |
-| `Property 'foo' not found` | Biến `def`/`ext` trong ngữ cảnh Groovy động không còn được tra cứu như cũ. | Xác định Project/Settings/extension sở hữu property; dùng `extra`/API có kiểu. |
-| Task action chạy khác trước | Vô ý đổi `dependsOn`, cấu hình task, `doLast` hoặc Provider. | So sánh task graph và output thực, giữ ngữ nghĩa cũ. |
-| Dependency không resolve | Sai repo, project path, configuration hoặc version. | So sánh `dependencies --configuration ...` trước/sau, xác nhận repository và plugin. |
-| IDE báo lỗi nhưng CLI thành công | IDE chưa reload model Kotlin DSL. | Sync lại Gradle project, dùng Wrapper để xác định lỗi thật. |
-| CI vẫn tìm `build.gradle` | Đường dẫn script cũ trong CI hoặc `apply(from = ...)`. | Cập nhật tham chiếu và chạy clean checkout. |
-| Plugin Groovy không compile trong Kotlin DSL | API dynamic/Closure chưa tương thích. | Tra tài liệu/plugin version; dùng API typed/interop hoặc giữ script Groovy riêng. |
+| `Unexpected tokens`, `Expecting an expression` | Leftover Groovy syntax like `id 'java'`, `def`, map `[key: value]`. | Write Kotlin calls with parentheses, `val/var`, `mapOf`. |
+| `Too many characters in a character literal` | Kept `'java'` as a String in Kotlin. | Change to `"java"`. |
+| `Unresolved reference: implementation` | Plugin providing the configuration was not applied before accessor generation. | Use `plugins { }` with the right plugin or `add("implementation", ...)`. |
+| `Unresolved reference: java` | Java extension does not exist or lacks an accessor. | Check the plugin, use `configure<JavaPluginExtension>` when needed. |
+| `Unresolved reference: useJUnitPlatform` | Configuring `test` with the generic `Task` type. | Use `tasks.named<Test>("test")` / `Test` accessor. |
+| `Type mismatch` for repository URL | Used `url "..."` or wrong string type. | Write `url = uri("...")`. |
+| `Unresolved reference: it` | Groovy closures and Kotlin lambdas differ in receivers vs. parameters. | Check the API, use an explicit parameter or the right receiver. |
+| `Property 'foo' not found` | Dynamic `def`/`ext` variables from Groovy are no longer looked up the old way. | Identify which Project/Settings/extension owns the property; use `extra`/typed APIs. |
+| Task actions run differently than before | Accidentally changed `dependsOn`, task config, `doLast`, or Provider usage. | Compare task graphs and real outputs, preserving old semantics. |
+| Dependencies fail to resolve | Wrong repo, project path, configuration, or version. | Compare `dependencies --configuration ...` before/after, verify repositories and plugins. |
+| IDE shows errors while CLI succeeds | IDE has not reloaded the Kotlin DSL model. | Re-sync the Gradle project, use the Wrapper to confirm real errors. |
+| CI still looks for `build.gradle` | Old script path references in CI or `apply(from = ...)`. | Update references and run a clean checkout. |
+| Groovy plugin does not compile in Kotlin DSL | Dynamic/Closure API incompatible. | Check plugin version docs; use typed/interop APIs or keep a separate Groovy script. |
 
-**Ví dụ đặc biệt:** khi Groovy viết `project.version` ở thời điểm cấu hình và sau đó đổi version, một chuỗi đã được nội suy sớm sẽ **không tự cập nhật**. Khi migrate, tránh ngẫu nhiên đọc Provider/property sớm rồi làm thay đổi kết quả. Tương tự, đổi `tasks.create` thành `tasks.register` có thể có lợi cho cấu hình lười, nhưng hãy kiểm tra thứ tự/lúc hiện thực hóa task nếu build cũ có side effect.
+**Special example:** when Groovy writes `project.version` during configuration and later mutates the version, a string interpolated early **will not automatically update**. During migration, avoid accidentally reading Providers/properties early and changing the result. Similarly, switching `tasks.create` to `tasks.register` benefits lazy configuration, yet verify task realization order/timing if the old build relied on side effects.
 
-## 14. Quy trình QA migration có thể áp dụng cho dự án thật
+## 14. Practical Migration QA Process for Real Projects
 
-### 14.1. Kiểm tra mô hình và script compilation
+### 14.1. Verify Model and Script Compilation
 
 ```bash
 ./gradlew --version
@@ -783,9 +783,9 @@ Nếu bản Groovy dùng `allprojects { ... }`, `subprojects { ... }`, `buildSrc
 ./gradlew :app:tasks --all
 ```
 
-Xem project path, các plugin/task đã có, các unresolved reference hoặc script compilation error. Kotlin DSL có thể mất thêm thời gian biên dịch script trên clean checkout; khác biệt thời gian lần đầu không tự chứng minh chức năng đổi.
+Check project paths, existing plugins/tasks, and any unresolved references or script compilation errors. Kotlin DSL may take extra script compilation time on a clean checkout; initial timing differences alone do not prove functional changes.
 
-### 14.2. Kiểm tra dependency và task graph
+### 14.2. Verify Dependencies and Task Graph
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
@@ -793,9 +793,9 @@ Xem project path, các plugin/task đã có, các unresolved reference hoặc sc
 ./gradlew :app:build --dry-run
 ```
 
-`--dry-run` cho biết task nào được lên lịch, không thực thi action và **không chứng minh** Java/test thực sự chạy đúng. So sánh dependency, classpath, toolchain, task order cần thiết và artifact producer với baseline.
+`--dry-run` shows which tasks are scheduled without executing actions and **does not prove** Java code or tests actually succeed. Compare dependencies, classpaths, toolchains, required task order, and artifact producers against the baseline.
 
-### 14.3. Chạy build/test/artifact thật
+### 14.3. Run Real Builds, Tests, and Artifacts
 
 ```bash
 ./gradlew :app:build
@@ -803,25 +803,25 @@ Xem project path, các plugin/task đã có, các unresolved reference hoặc sc
 ./gradlew -q :app:showEnvironment -Penvironment=prod
 ```
 
-Với project có test integration, publishing, code generation, signing, Docker/Android... thì cần chạy task liên quan trong môi trường cho phép. So sánh tên/nội dung artifact, báo cáo test, main class, manifest, compiler options và các output có ý nghĩa. Không yêu cầu log giống từng byte, vì cache và version có thể làm thay đổi dòng trạng thái.
+For projects with integration tests, publishing, code generation, signing, Docker/Android, etc., run the corresponding tasks in an allowed environment. Compare artifact names/contents, test reports, main class, manifests, compiler options, and meaningful outputs. Do not demand byte-for-byte identical logs, since caches and versions can alter status lines.
 
-### 14.4. Kiểm tra IDE và CI
+### 14.4. Verify IDE and CI
 
-Reload project bằng Gradle Wrapper trong IDE; kiểm tra type-safe accessors, imports, Kotlin script errors. Chạy pipeline trên clean checkout với JDK/Gradle version đã ghi. Dò các tham chiếu đến `build.gradle`, `settings.gradle`, `gradle/quality.gradle` trong CI, wrapper scripts và các `apply(from = ...)` có liên quan. Nếu một plugin yêu cầu credentials, dịch vụ nội bộ hoặc toolchain chưa sẵn, ghi rõ hạn chế kiểm thử thay vì suy đoán.
+Reload the project via the Gradle Wrapper in the IDE; check type-safe accessors, imports, and Kotlin script errors. Run the pipeline on a clean checkout with the recorded JDK/Gradle versions. Search for references to `build.gradle`, `settings.gradle`, and `gradle/quality.gradle` in CI, wrapper scripts, and any `apply(from = ...)`. If a plugin requires credentials, internal services, or unavailable toolchains, explicitly document the testing limitation instead of guessing.
 
-**Không nhầm lẫn:** script Kotlin DSL compile thành công là cổng đầu; `:app:build`, test, dependency resolution, artifact và CI hoạt động đúng mới là bằng chứng migration ở phạm vi thực tế.
+**Do not confuse:** a Kotlin DSL script compiling cleanly is only the first gate; `:app:build`, tests, dependency resolution, artifacts, and CI working properly are the actual proof of migration.
 
-## 15. Bảng tra nhanh cuối bài
+## 15. End-of-Lesson Quick Reference Table
 
 | Groovy DSL | Kotlin DSL |
 | --- | --- |
 | `plugins { id 'java' }` | `plugins { id("java") }` |
 | `id 'x.y' version '1.2'` | `id("x.y") version "1.2"` |
-| `apply plugin: 'java'` | `apply(plugin = "java")`, ưu tiên `plugins { }` |
+| `apply plugin: 'java'` | `apply(plugin = "java")`, prefer `plugins { }` |
 | `implementation 'g:a:v'` | `implementation("g:a:v")` |
 | `implementation project(':core')` | `implementation(project(":core"))` |
 | `testImplementation files('libs/x.jar')` | `testImplementation(files("libs/x.jar"))` |
-| `exclude group: 'g', module: 'm'` | `exclude(group = "g", module = "m")` trong DSL tương ứng |
+| `exclude group: 'g', module: 'm'` | `exclude(group = "g", module: "m")` in the matching DSL |
 | `def opts = ['dev', 'prod']` | `val opts = listOf("dev", "prod")` |
 | `def flags = [debug: true]` | `val flags = mapOf("debug" to true)` |
 | `ext.branch = 'main'` | `extra["branch"] = "main"` |
@@ -833,9 +833,9 @@ Reload project bằng Gradle Wrapper trong IDE; kiểm tra type-safe accessors, 
 | `apply from: 'rules.gradle'` | `apply(from = "rules.gradle")` |
 | `include 'core', 'app'` | `include(":core", ":app")` |
 
-Cách tư duy khi gặp dòng chưa biết chuyển thế nào: **xác định đó là biểu thức Groovy hay một API Gradle; biết đối tượng đang cấu hình; tra method/property/kiểu thực; chuyển bằng Kotlin có kiểu; kiểm chứng bằng chính Gradle Wrapper của dự án**. Đó là cách giữ nguyên hành vi build thay vì chỉ khiến file mới trông giống Kotlin.
+How to think when encountering a line you aren't sure how to convert: **determine whether it is a Groovy expression or a Gradle API; identify the object being configured; look up the actual method/property/type; translate with typed Kotlin; and verify with the project's own Gradle Wrapper**. That is how you preserve build behavior instead of merely making the new file look like Kotlin.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Gradle — Migrating build logic from Groovy to Kotlin](https://docs.gradle.org/current/userguide/migrating_from_groovy_to_kotlin_dsl.html)
 - [Gradle — Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html)

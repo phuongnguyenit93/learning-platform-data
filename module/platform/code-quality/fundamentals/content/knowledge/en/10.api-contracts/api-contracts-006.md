@@ -1,57 +1,57 @@
-# Tác dụng phụ, quyền sở hữu và trách nhiệm đóng tài nguyên
+# Side Effects, Ownership, and Resource-Closing Responsibilities
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Hợp đồng API** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu một phần thường bị bỏ sót khi thiết kế phương thức và lớp: **ngoài giá trị trả về, lời gọi còn làm thay đổi điều gì, ai chịu trách nhiệm với đối tượng hoặc tài nguyên được truyền qua ranh giới, và ai phải đóng tài nguyên đó?**
+In the **API Contracts** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we examine an aspect often overlooked when designing methods and classes: **besides the return value, what else does the call change, who is responsible for objects or resources passed across the boundary, and who must close those resources?**
 
-Module hướng đến việc hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Làm rõ tác dụng phụ và quyền sở hữu giúp người đọc dự đoán hành vi, ngăn lỗi rò rỉ tài nguyên hoặc đóng tài nguyên quá sớm, đồng thời cho phép thay đổi triển khai mà vẫn giữ đúng hợp đồng.
+The module aims to understand the properties that determine whether source code is **reliable, understandable, and easy to change**. Clarifying side effects and ownership helps readers predict behavior, prevent resource leaks or premature resource closing, and allow implementation changes while still upholding the contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết quả trả về với **tác dụng phụ (side effect)** của một API.
-- Xác định ai **sở hữu (owns)**, ai chỉ **mượn (borrows)** và khi nào quyền sở hữu được **chuyển giao (transfers)**.
-- Giải thích quy tắc đóng `AutoCloseable`, phạm vi `try-with-resources` và việc truyền lỗi khi ghi/đóng thất bại.
-- Thiết kế API Java cho phép ghi vào `Writer` do caller cung cấp và một API khác tự mở/đóng file.
-- Nhận biết lỗi khi trả về stream đã đóng, đóng phụ thuộc dùng chung hoặc thực hiện bất đồng bộ ngoài vòng đời tài nguyên.
-- Viết kiểm thử xác minh quyền sở hữu, đường lỗi và trạng thái tài nguyên ở ranh giới API.
+- Distinguish a return value from the **side effects** of an API.
+- Identify who **owns**, who merely **borrows**, and when ownership **transfers**.
+- Explain the closing rules for `AutoCloseable`, `try-with-resources` scope, and error propagation when writing/closing fails.
+- Design a Java API that writes to a caller-provided `Writer` and another API that opens/closes a file itself.
+- Recognize bugs such as returning an already-closed stream, closing shared dependencies, or running async work beyond a resource's lifetime.
+- Write tests verifying ownership, error paths, and resource states at API boundaries.
 
-## 2. Hợp đồng API bao gồm nhiều hơn chữ ký phương thức
+## 2. An API Contract Includes More Than a Method Signature
 
-Một chữ ký như sau mô tả tên, kiểu đầu vào và kiểu trả về, nhưng **chưa cho biết đầy đủ hành vi**:
+A signature like this describes the name, input types, and return type, yet **does not convey full behavior**:
 
 ```java
 void exportReport(List<ReportRow> rows, Writer destination)
         throws IOException;
 ```
 
-Người gọi cần biết: phương thức có ghi vào `destination` không? Có đóng nó khi xong không? Có gọi `flush` không? Nếu ghi một nửa rồi gặp lỗi, dữ liệu đã ghi có bị hoàn tác không? Phương thức có được giữ lại `destination` để dùng sau khi trả về không?
+Callers need to know: does the method write to `destination`? Does it close it when done? Does it call `flush`? If an error occurs halfway through writing, is the already-written data rolled back? May the method retain `destination` for use after returning?
 
-Những câu trả lời này thuộc **hợp đồng hành vi** của API, dù không được Java biểu diễn hết qua kiểu dữ liệu.
+These answers belong to the API's **behavioral contract**, even though Java does not express all of them through data types.
 
-| Thành phần hợp đồng | Ví dụ câu hỏi |
+| Contract Component | Example Questions |
 | --- | --- |
-| Ý nghĩa nghiệp vụ | API đang xuất báo cáo, thực hiện giao dịch hay chỉ tính toán? |
-| Đầu vào/đầu ra | Loại dữ liệu nào hợp lệ; trả lại hoặc ném lỗi gì? |
-| Tác dụng phụ | Có ghi file, cập nhật trạng thái, gửi mạng, ghi log, tiêu thụ dữ liệu không? |
-| Quyền sở hữu | Caller có còn được sử dụng đối tượng sau lời gọi không? |
-| Vòng đời | Ai mở, ai đóng, ai chịu trách nhiệm khi thao tác thất bại? |
-| Thời điểm hoàn tất | Tác dụng phụ hoàn thành khi phương thức trả về hay sau một tác vụ bất đồng bộ? |
-| Tính an toàn khi lặp lại | Có thể gọi lại sau timeout mà không tạo thao tác trùng không? |
+| Business intent | Is the API exporting a report, executing a transaction, or merely calculating? |
+| Input/output | Which data types are valid; what is returned or thrown? |
+| Side effects | Does it write files, update state, send network requests, log, or consume data? |
+| Ownership | May the caller still use the object after the call? |
+| Lifecycle | Who opens, who closes, and who is responsible when an operation fails? |
+| Completion timing | Do side effects finish when the method returns or after an async task? |
+| Safety on repeat | Can it be called again after a timeout without creating duplicate operations? |
 
-Một API được coi là **dễ hiểu** khi các quyết định này có thể suy ra hợp lý từ tên, kiểu và tài liệu ngắn gọn; **đáng tin cậy** khi hiện thực tuân thủ cam kết; **dễ thay đổi** khi chi tiết nội bộ được sửa mà caller không phải học lại những quy tắc vòng đời ngầm.
+An API is considered **understandable** when these decisions can be reasonably inferred from names, types, and concise docs; **reliable** when the implementation honors its commitments; and **easy to change** when internal details can be modified without forcing callers to relearn implicit lifecycle rules.
 
-## 3. Tác dụng phụ: điều gì xảy ra ngoài giá trị trả về?
+## 3. Side Effects: What Happens Outside the Return Value?
 
-**Tác dụng phụ** là sự thay đổi hoặc tương tác quan sát được vượt ra ngoài kết quả tính toán trả về. Ví dụ:
+A **side effect** is any observable change or interaction beyond the computed return value. Examples:
 
-- Sửa một đối tượng hoặc collection mà caller vẫn giữ tham chiếu.
-- Ghi file, ghi cơ sở dữ liệu hoặc phát thông điệp.
-- Gửi HTTP request, gọi cổng thanh toán, gửi email.
-- Tiêu thụ một `InputStream` làm vị trí đọc tiến lên.
-- Đóng, flush hoặc giải phóng tài nguyên do thành phần khác sở hữu.
-- Ghi log, tăng metric, hoặc đọc thời gian/hệ thống ngẫu nhiên khiến kết quả phụ thuộc vào môi trường.
+- Modifying an object or collection to which the caller still holds a reference.
+- Writing to a file, writing to a database, or publishing a message.
+- Sending an HTTP request, calling a payment gateway, sending an email.
+- Consuming an `InputStream`, advancing its read position.
+- Closing, flushing, or releasing a resource owned by another component.
+- Logging, incrementing a metric, or reading system time/randomness so results depend on the environment.
 
-Ví dụ hai API cùng trả `long` nhưng có đặc tính rất khác:
+Consider two APIs that both return `long` yet have vastly different characteristics:
 
 ```java
 long calculateTotal(long subtotalVnd, long feeVnd);
@@ -59,78 +59,78 @@ long calculateTotal(long subtotalVnd, long feeVnd);
 long chargeCustomer(String orderId, long amountVnd);
 ```
 
-`calculateTotal` có thể là phép tính thuần: cùng đầu vào cho cùng kết quả và không sửa trạng thái bên ngoài. `chargeCustomer` có thể tạo giao dịch thực tế. Dù đều trả `long`, không thể đối xử với chúng như những phép tính tương đương khi retry hoặc kiểm thử.
+`calculateTotal` can be a pure calculation: same inputs yield the same result and mutate no external state. `chargeCustomer` can create a real financial transaction. Even though both return `long`, they cannot be treated as equivalent computations when retrying or testing.
 
-**Tác dụng phụ không mặc nhiên là mã xấu.** Một chương trình hữu ích thường phải ghi dữ liệu và giao tiếp với bên ngoài. Vấn đề phát sinh khi tác dụng phụ **bị ẩn, không có ranh giới rõ hoặc không được kiểm soát**.
+**Side effects are not inherently bad code.** Useful programs usually have to write data and communicate externally. Problems arise when side effects **are hidden, lack clear boundaries, or are uncontrolled**.
 
-### Mức độ ảnh hưởng khi gọi lặp lại
+### Impact When Called Repeatedly
 
-| Kiểu thao tác | Khi gọi lại với cùng đầu vào | Điều cần làm rõ |
+| Operation Kind | When Called Again With Same Inputs | What Needs Clarifying |
 | --- | --- | --- |
-| Tính thuần | Không tạo thêm thay đổi bên ngoài | Kiểu dữ liệu, trường hợp biên, lỗi |
-| Đọc stream | Có thể đọc từ vị trí tiếp theo thay vì dữ liệu ban đầu | Stream có thể đọc lại không, ai quản lý vị trí và đóng? |
-| Ghi báo cáo vào `Writer` | Có thể ghi thêm cùng nội dung lần nữa | Ghi nối tiếp hay ghi đè? Có thể xuất lại không? |
-| Gửi một thông báo | Có thể gửi hai lần | Có khóa chống trùng hoặc kết quả lần đầu không? |
-| Ghi giao dịch | Có thể trùng tác động dù lần trước bị timeout | Idempotency, đối soát và trạng thái giao dịch |
+| Pure calculation | Creates no extra external changes | Data types, edge cases, errors |
+| Reading a stream | May read from the next position instead of initial data | Can the stream be reread; who manages position and closing? |
+| Writing report to `Writer` | May append the same content a second time | Append or overwrite? Can it be re-exported? |
+| Sending a notification | May send twice | Is there a deduplication key or first-attempt outcome? |
+| Recording a transaction | May duplicate impact even if prior attempt timed out | Idempotency, reconciliation, and transaction state |
 
-**Idempotent** nghĩa là lặp lại thao tác theo hợp đồng không tạo thêm ảnh hưởng quan sát được ngoài lần áp dụng đầu tiên. Một lời gọi HTTP dùng phương thức nhất định không tự bảo đảm hiện thực có tính idempotent; phải xem quy tắc của chính API, lưu trữ và tác dụng phụ thực tế.
+**Idempotent** means repeating the operation per contract produces no additional observable impact beyond the first application. An HTTP call using a specific method does not by itself guarantee the implementation is idempotent; you must check the actual API's rules, persistence, and real side effects.
 
-## 4. Quyền sở hữu tài nguyên: ba quan hệ thường gặp
+## 4. Resource Ownership: Three Common Relationships
 
-Với một đối tượng có vòng đời (file, kết nối, stream, socket, transaction), cần xác định **ai có quyền quyết định khi nào nó hết sử dụng**.
+For an object with a lifecycle (file, connection, stream, socket, transaction), you must define **who has the authority to decide when it is no longer in use**.
 
-### 4.1. Caller sở hữu, callee chỉ mượn
+### 4.1. Caller Owns, Callee Only Borrows
 
-Caller tạo hoặc nhận trách nhiệm quản lý tài nguyên và truyền vào phương thức khác. Callee chỉ sử dụng trong thời gian lời gọi được phép; **không tự đóng hoặc giữ lại** nếu hợp đồng không cho phép.
+The caller creates or accepts responsibility for managing the resource and passes it into another method. The callee only uses it for the permitted duration of the call; **it does not close or retain it** unless the contract permits.
 
-Ví dụ:
+Example:
 
 ```java
 void writeRows(List<ReportRow> rows, Writer destination)
         throws IOException;
 ```
 
-`destination` thuộc caller. `writeRows` được phép ghi trong lời gọi đồng bộ, nhưng không được đóng/flush hoặc giữ tham chiếu để ghi về sau nếu hợp đồng không nói vậy. Caller có thể cần viết nhiều phần vào cùng một file.
+`destination` belongs to the caller. `writeRows` may write during the synchronous call, yet must not close, flush, or retain a reference for later writing unless the contract says so. The caller may need to write multiple sections into the same file.
 
-### 4.2. Callee tạo và sở hữu
+### 4.2. Callee Creates and Owns
 
-Nếu phương thức tự mở tài nguyên để hoàn thành toàn bộ công việc đồng bộ, chính phương thức đó thường **đóng tài nguyên trên cả đường thành công và thất bại**.
+If a method opens a resource itself to complete an entire synchronous job, that same method usually **closes the resource on both success and failure paths**.
 
-Ví dụ `writeFile(Path path, ...)` tự mở `Writer`; phần triển khai dùng `try-with-resources` và trả về sau khi thao tác ghi/đóng kết thúc. Caller chỉ cần xử lý kết quả hoặc ngoại lệ.
+For example, `writeFile(Path path, ...)` opens a `Writer` itself; its implementation uses `try-with-resources` and returns after writing/closing finishes. The caller only handles the outcome or exception.
 
-### 4.3. Chuyển giao quyền sở hữu cho caller
+### 4.3. Transferring Ownership to the Caller
 
-Một số API **trả về tài nguyên đang mở** để caller sử dụng sau khi phương thức kết thúc. Khi đó caller phải đóng theo hợp đồng.
+Some APIs **return an open resource** for the caller to use after the method finishes. In that case, the caller must close it per contract.
 
 ```java
 Stream<String> openLines(Path path) throws IOException;
 ```
 
-Nếu phương thức dùng `Files.lines(path)` và trả stream, stream còn gắn với file. Caller phải đặt nó trong `try-with-resources`; callee **không được đóng trước khi trả về**.
+If the method uses `Files.lines(path)` and returns the stream, the stream remains tied to the file. The caller must place it in `try-with-resources`; the callee **must not close it before returning**.
 
-### Các mô hình khác cần ghi rõ
+### Other Models That Must Be Explicitly Documented
 
-| Mô hình | Ai quyết định đóng? | Lưu ý |
+| Model | Who Decides Closing? | Notes |
 | --- | --- | --- |
-| **Sở hữu riêng** | Thành phần tạo và giữ tài nguyên trong vòng đời của mình | Đóng khi xong, kể cả có ngoại lệ. |
-| **Mượn tạm thời** | Bên sở hữu ban đầu | Không đóng và không giữ tham chiếu quá thời hạn cho phép. |
-| **Chuyển giao** | Bên nhận sau khi chuyển giao | Tài liệu phải nêu rõ trách nhiệm mới và thời điểm hiệu lực. |
-| **Dùng chung** | Một chủ sở hữu vòng đời cấp cao, như container hoặc application | Không để từng request tự đóng phụ thuộc dùng chung. |
-| **Mượn từ pool** | Theo hợp đồng pool: thường `close` là trả tài nguyên về pool | Không mặc định rằng `close` luôn phá hủy kết nối vật lý. |
+| **Exclusive ownership** | Component creating and holding the resource during its lifecycle | Close when done, even on exception. |
+| **Temporary borrowing** | Original owner | Do not close and do not retain reference past permitted duration. |
+| **Ownership transfer** | Recipient after transfer | Documentation must state the new responsibility and effective point. |
+| **Shared** | A higher-level lifecycle owner, such as container or application | Do not let individual requests close shared dependencies. |
+| **Borrowed from pool** | Per pool contract: `close` usually returns the resource to the pool | Do not assume `close` always destroys the physical connection. |
 
-**Quy tắc thực hành:** người tạo thường sở hữu tài nguyên, **trừ khi hợp đồng chuyển giao hoặc hạ tầng quản lý vòng đời có quy định khác**. “Ai tạo thì người đó đóng” là điểm xuất phát hữu ích nhưng chưa đủ cho factory trả stream mở, pool kết nối hoặc dependency được injection.
+**Practical rule:** the creator usually owns the resource, **unless transfer of ownership or lifecycle infrastructure dictates otherwise**. "Whoever creates it closes it" is a useful starting point, yet insufficient for factories returning open streams, connection pools, or injected dependencies.
 
-## 5. Ví dụ Java 17: xuất CSV với hợp đồng quyền sở hữu rõ ràng
+## 5. Java 17 Example: Exporting CSV With a Clear Ownership Contract
 
-Giả sử module báo cáo xuất một danh sách số lượng hàng theo SKU. Yêu cầu được xác định:
+Suppose a reporting module exports a list of item quantities by SKU. The requirements are defined as:
 
-1. `sku` không rỗng, `quantity` là số nguyên không âm.
-2. `writeRows` ghi CSV **đồng bộ** vào `Writer` do caller cung cấp; **không đóng, không flush, không giữ tham chiếu**.
-3. `writeFile` tự mở file UTF-8; **tự đóng tài nguyên nó đã mở**, kể cả khi ghi thất bại.
-4. Nếu `IOException` xảy ra, lỗi được truyền lên caller; nội dung ở đích có thể **đã được ghi một phần**.
-5. Ví dụ minh họa quản lý tài nguyên và không bảo đảm việc ghi file có tính nguyên tử hoặc an toàn giao dịch.
+1. `sku` is non-blank, `quantity` is a non-negative integer.
+2. `writeRows` writes CSV **synchronously** to a caller-supplied `Writer`; **it does not close, flush, or retain a reference**.
+3. `writeFile` opens a UTF-8 file itself; **it closes the resource it opened**, even when writing fails.
+4. If an `IOException` occurs, the error propagates to the caller; content at the destination may be **partially written**.
+5. The example illustrates resource management and does not guarantee atomic or transaction-safe file writes.
 
-### 5.1. Kiểu dữ liệu và phương thức ghi vào tài nguyên mượn
+### 5.1. Data Types and Method Writing to a Borrowed Resource
 
 ```java
 // CsvReportExporter.java
@@ -158,15 +158,15 @@ public final class CsvReportExporter {
     }
 
     /**
-     * Ghi các dòng CSV đồng bộ. destination do caller sở hữu;
-     * phương thức không close, flush hoặc giữ tham chiếu này.
-     * Nếu có IOException, dữ liệu đã ghi có thể là một phần.
+     * Writes CSV rows synchronously. destination is owned by the caller;
+     * this method does not close, flush, or retain this reference.
+     * If an IOException occurs, written data may be partial.
      */
     public static void writeRows(
             List<ReportRow> rows, Writer destination) throws IOException {
         Objects.requireNonNull(rows, "rows");
         Objects.requireNonNull(destination, "destination");
-        // Chụp danh sách tham chiếu; record ReportRow có thành phần bất biến.
+        // Snapshot the list references; record ReportRow has immutable components.
         List<ReportRow> snapshot = List.copyOf(rows);
 
         destination.write("sku,quantity\n");
@@ -183,8 +183,8 @@ public final class CsvReportExporter {
     }
 
     /**
-     * Tự tạo và đóng Writer của file này.
-     * Nếu lỗi, file có thể đang chứa dữ liệu chưa hoàn chỉnh.
+     * Creates and closes its own Writer for this file.
+     * On error, the file may contain incomplete data.
      */
     public static void writeFile(
             Path file, List<ReportRow> rows) throws IOException {
@@ -200,16 +200,16 @@ public final class CsvReportExporter {
 }
 ```
 
-Hợp đồng được thể hiện ở hai cấp:
+The contract is expressed at two levels:
 
-- `writeRows` nhận **tài nguyên mượn**. Nó không gọi `close` hay `flush`, nên caller có thể tiếp tục ghi hoặc tự quyết định khi đưa dữ liệu từ bộ đệm ra đích. `IOException` không bị nuốt.
-- `writeFile` **sở hữu** `Writer` do nó tạo ra. `try-with-resources` sẽ đóng tài nguyên khi rời khối, dù có ngoại lệ trong quá trình ghi.
-- `List.copyOf` tạo snapshot danh sách trước khi viết, tránh thay đổi cấu trúc danh sách đầu vào trong lúc duyệt từ cùng một tham chiếu; ví dụ dùng `record` chứa `String` và `long` nên các dòng cũng không bị sửa nội dung sau khởi tạo. Với báo cáo rất lớn, sao chép toàn danh sách có thể không phù hợp và cần một giao thức streaming riêng.
-- `quoteCsv` là chi tiết định dạng, không phải ví dụ về quản lý tài nguyên. Việc CSV được escape theo cú pháp vẫn **không** tự giải quyết các rủi ro riêng khi mở dữ liệu không tin cậy bằng phần mềm bảng tính; sản phẩm thực phải có chính sách đầu ra tương ứng.
+- `writeRows` receives a **borrowed resource**. It calls neither `close` nor `flush`, so the caller can keep writing or decide when to flush buffered data to the target. `IOException` is not swallowed.
+- `writeFile` **owns** the `Writer` it creates. `try-with-resources` closes the resource upon exiting the block, even if an exception occurs during writing.
+- `List.copyOf` snapshots the list before writing, avoiding structural modification of the input list during iteration through the same reference; the example uses a `record` holding `String` and `long`, so rows cannot be mutated after creation either. For very large reports, copying the entire list may be unsuitable and require a dedicated streaming protocol.
+- `quoteCsv` is a formatting detail, not a resource-management example. Syntactically escaping CSV still **does not** by itself address separate risks when opening untrusted data in spreadsheet software; real products require corresponding output policies.
 
-### 5.2. Caller sử dụng đúng hợp đồng
+### 5.2. Caller Using the Contract Correctly
 
-Khi caller đã sở hữu `Writer` và muốn ghi nhiều thành phần vào cùng file:
+When the caller already owns the `Writer` and wants to write multiple sections into the same file:
 
 ```java
 import java.io.Writer;
@@ -228,37 +228,37 @@ public class ReportJob {
         try (Writer writer = Files.newBufferedWriter(
                 output, StandardCharsets.UTF_8)) {
             CsvReportExporter.writeRows(rows, writer);
-            // Caller vẫn sở hữu writer và có thể ghi thêm nếu
-            // định dạng báo cáo quy định một phần tiếp theo.
+            // Caller still owns writer and can write more if
+            // the report format specifies a subsequent section.
         }
     }
 }
 ```
 
-Caller là bên mở `Writer` nên tự đặt nó trong `try-with-resources`. Nếu thay vào đó gọi `CsvReportExporter.writeFile(output, rows)`, caller không nhận một `Writer` đang mở để quản lý; chính phương thức xuất file đóng tài nguyên.
+The caller opened `Writer`, so it places it in `try-with-resources`. If instead it calls `CsvReportExporter.writeFile(output, rows)`, the caller does not receive an open `Writer` to manage; the export method itself closes the resource.
 
-Việc **flush** và **close** cần phân biệt. `flush` yêu cầu đẩy dữ liệu đang đệm ở những lớp liên quan nhưng không kết thúc vòng đời; `close` kết thúc sử dụng tài nguyên và thường thực hiện flush phần đệm còn lại. Một API mượn `Writer` không nên tự flush nếu hợp đồng dành quyền quyết định thời điểm flush cho caller. Ngược lại, API sở hữu `Writer` phải bảo đảm đóng khi xong. Cả hai thao tác đều có thể ném `IOException`.
+**`flush`** and **`close`** must be distinguished. `flush` requests pushing buffered data in relevant layers without ending the lifecycle; `close` ends resource usage and typically flushes remaining buffers. An API borrowing a `Writer` should not auto-flush if the contract leaves flush timing to the caller. Conversely, an API owning the `Writer` must ensure it is closed when finished. Both operations can throw `IOException`.
 
-### 5.3. Ngoại lệ trong lúc đóng không được bỏ quên
+### 5.3. Exceptions During Closing Must Not Be Forgotten
 
-`try-with-resources` đóng tài nguyên theo thứ tự ngược với thứ tự khai báo, kể cả khi phần thân khối ném ngoại lệ. Nếu **cả thao tác chính và `close` cùng ném lỗi**, ngoại lệ từ thao tác chính được giữ làm ngoại lệ chính, còn lỗi đóng được gắn dưới dạng **suppressed exception**.
+`try-with-resources` closes resources in reverse order of declaration, even when the block body throws an exception. If **both the primary operation and `close` throw errors**, the exception from the primary operation is kept as the primary exception, while the closing error is attached as a **suppressed exception**.
 
 ```java
 try (Writer writer = Files.newBufferedWriter(
         path, StandardCharsets.UTF_8)) {
     CsvReportExporter.writeRows(rows, writer);
 } catch (IOException e) {
-    // Ghi nhận/ngữ cảnh ở ranh giới xử lý lỗi phù hợp.
-    // e.getSuppressed() có thể chứa lỗi phát sinh lúc close.
+    // Log/add context at an appropriate error-handling boundary.
+    // e.getSuppressed() may contain errors thrown during close.
     throw e;
 }
 ```
 
-Đừng tự đóng trong `finally` rồi vô tình làm mất ngoại lệ ban đầu. Nếu chọn tự quản lý tài nguyên ngoài `try-with-resources` vì một hợp đồng đặc biệt, cần xác định cách giữ đầy đủ lỗi chính và lỗi khi giải phóng.
+Do not manually close in `finally` and accidentally lose the original exception. If you choose to manage a resource manually outside `try-with-resources` for a special contract, define how both the primary error and release error are preserved.
 
-## 6. Kiểm thử quyền sở hữu và đường thất bại
+## 6. Testing Ownership and Failure Paths
 
-Ngoài kiểm tra CSV đúng nội dung, cần kiểm tra rằng **API không đóng tài nguyên mượn** và **không che giấu lỗi ghi**. Ví dụ JUnit 5:
+Beyond verifying valid CSV content, you must verify that **the API does not close borrowed resources** and **does not hide write errors**. JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -313,7 +313,7 @@ class CsvReportExporterTest {
         assertFalse(writer.closed);
         assertEquals(0, writer.flushCount);
 
-        // Caller vẫn sử dụng được tài nguyên sau lời gọi.
+        // Caller can still use the resource after the call.
         writer.write("next section");
     }
 
@@ -340,13 +340,13 @@ class CsvReportExporterTest {
 }
 ```
 
-Các kiểm thử này xác minh hợp đồng ở phía tài nguyên mượn. Với `writeFile`, cần bổ sung kiểm thử đường thành công sử dụng file tạm, kiểm thử lỗi I/O khi hệ thống tệp có sự cố và xác nhận đường xử lý không coi file ghi một phần là báo cáo hoàn chỉnh. Trong thực tế, **việc file ghi xong và stream đã đóng không đồng nghĩa dữ liệu đã được đồng bộ bền vững xuống thiết bị lưu trữ**; nếu có yêu cầu chống mất dữ liệu khi mất điện, cần hợp đồng độ bền và cơ chế lưu trữ phù hợp.
+These tests verify the contract on the borrowed-resource side. For `writeFile`, add tests for the happy path using temporary files, tests for I/O errors when the filesystem fails, and verification that the caller path does not treat a partially written file as a complete report. In practice, **finishing file writes and closing the stream does not mean data has been durably synced to the storage device**; if there is a requirement against data loss on power failure, an appropriate durability contract and storage mechanism are required.
 
-## 7. Ba lỗi vòng đời điển hình
+## 7. Three Classic Lifecycle Bugs
 
-### 7.1. Đóng tài nguyên trước khi caller có thể sử dụng
+### 7.1. Closing a Resource Before the Caller Can Use It
 
-Ví dụ sai:
+Broken example:
 
 ```java
 import java.io.IOException;
@@ -356,18 +356,18 @@ import java.util.stream.Stream;
 
 static Stream<String> brokenLines(Path path) throws IOException {
     try (Stream<String> lines = Files.lines(path)) {
-        return lines; // Đã đóng khi rời khối try.
+        return lines; // Already closed upon leaving the try block.
     }
 }
 ```
 
-Phương thức trả một `Stream` nhưng đóng nó trước khi caller xử lý. Với stream gắn với file, caller có thể gặp lỗi khi đọc dữ liệu.
+The method returns a `Stream` yet closes it before the caller processes it. With a file-backed stream, the caller can hit errors when reading data.
 
-Một hợp đồng đúng khi **chuyển quyền sở hữu**:
+A proper contract when **transferring ownership**:
 
 ```java
 static Stream<String> openLines(Path path) throws IOException {
-    return Files.lines(path); // Caller chịu trách nhiệm close.
+    return Files.lines(path); // Caller is responsible for closing.
 }
 
 static long countNonBlank(Path path) throws IOException {
@@ -377,23 +377,23 @@ static long countNonBlank(Path path) throws IOException {
 }
 ```
 
-Nếu chỉ cần một danh sách đã nạp hoàn toàn, có thể dùng API trả `List<String>` bằng cách đọc hết và đóng file bên trong. Nhưng lựa chọn đó có chi phí bộ nhớ khác so với stream lười.
+If you only need a fully loaded list, you can use an API returning `List<String>` by reading everything and closing the file internally. However, that choice has different memory costs compared to a lazy stream.
 
-### 7.2. Đóng tài nguyên dùng chung từ một thành phần con
+### 7.2. Closing a Shared Resource From a Subcomponent
 
-Giả sử ứng dụng tạo một HTTP client dùng chung và truyền nó cho nhiều service. Một service gọi `close()` của client sau mỗi request có thể làm hỏng các lời gọi khác. Hợp đồng phải nêu rõ **ai quản lý vòng đời client**: ví dụ container/application tạo và đóng khi ứng dụng dừng, các service chỉ mượn để thực hiện yêu cầu.
+Suppose the application creates a shared HTTP client and passes it to multiple services. A service calling `close()` on the client after each request can break other calls. The contract must state **who manages the client's lifecycle**: for instance, the container/application creates it and closes it on shutdown, while services only borrow it to make requests.
 
-Không nên suy diễn từ tên `close` rằng mọi thư viện làm cùng một việc. Với kết nối từ pool, `close` thường trả kết nối về pool; với tài nguyên dùng chung, đóng có thể ảnh hưởng tất cả người dùng. Cần tuân theo vòng đời được tài liệu thư viện và thiết kế ứng dụng xác định.
+Do not infer from the name `close` that every library does the same thing. For pooled connections, `close` typically returns the connection to the pool; for shared resources, closing can affect every user. Follow the lifecycle defined in library documentation and application design.
 
-### 7.3. Tác vụ bất đồng bộ sống lâu hơn phạm vi tài nguyên
+### 7.3. Asynchronous Tasks Outliving Resource Scope
 
-Ví dụ về lỗi thiết kế: mở `InputStream` trong `try-with-resources`, khởi động một tác vụ đọc stream trên luồng khác rồi trả `CompletableFuture` ngay. Khi hàm trả về, stream đã bị đóng trong khi tác vụ chưa đọc xong.
+Design bug example: opening an `InputStream` inside `try-with-resources`, starting a task to read the stream on another thread, and returning a `CompletableFuture` immediately. When the method returns, the stream is already closed while the task has not finished reading.
 
-Với API bất đồng bộ, cần quy định **tài nguyên thuộc ai cho đến lúc future/stream hoàn thành**, ai đóng khi thành công, thất bại hoặc hủy, và ai chịu trách nhiệm khi caller không chờ kết quả. Một lựa chọn là tạo và đóng tài nguyên **bên trong công việc bất đồng bộ**; lựa chọn khác là chuyển quyền sở hữu rõ cho một đối tượng kết quả có vòng đời. Chỉ chuyển `Writer` hoặc `InputStream` sang thread khác mà không xác định hợp đồng đồng thời thường gây lỗi khó tái hiện.
+For async APIs, define **who owns the resource until the future/stream completes**, who closes it on success, failure, or cancellation, and who is responsible when the caller does not wait for the result. One option is creating and closing the resource **inside the async work**; another is explicitly transferring ownership to a result object with a lifecycle. Passing a `Writer` or `InputStream` across to another thread without defining a concurrency contract typically causes hard-to-reproduce bugs.
 
-## 8. Tác dụng phụ ảnh hưởng đến kiểm thử và khả năng thay đổi
+## 8. Side Effects Affect Testability and Changeability
 
-Khi tác dụng phụ được gom tại ranh giới rõ, logic nghiệp vụ có thể được kiểm thử bằng đối tượng giả phù hợp:
+When side effects are gathered at clear boundaries, business logic can be tested with suitable test doubles:
 
 ```java
 interface NotificationSender {
@@ -409,85 +409,85 @@ class DeliveryException extends Exception {
 }
 ```
 
-Nếu một service chỉ cần gửi thông báo, nó có thể phụ thuộc vào `NotificationSender` thay vì tự mở socket hoặc gọi API cụ thể. Một fake sender ghi lại thông báo được yêu cầu cho phép test logic lựa chọn nội dung. Tuy nhiên, test với fake **không xác nhận** adapter thật dùng đúng xác thực, timeout, retry hay hành vi lỗi của bên thứ ba: các phần đó cần kiểm thử tại ranh giới tích hợp.
+If a service only needs to send notifications, it can depend on `NotificationSender` instead of opening sockets or calling a concrete API directly. A fake sender recording requested notifications allows testing message-selection logic. However, tests with fakes **do not verify** that the real adapter uses the right authentication, timeouts, retries, or third-party error behavior: those parts need testing at integration boundaries.
 
-Cần tránh **giấu tác dụng phụ sau tên gây hiểu nhầm**. Ví dụ `calculateInvoice()` nghe như chỉ tính toán nhưng âm thầm lưu hóa đơn và gửi email khiến caller dễ gọi lặp hoặc gọi trong luồng chỉ xem trước. Nên tách `calculateInvoice` khỏi `saveInvoice` và `sendInvoiceNotification` nếu các trách nhiệm thực sự độc lập và cần vòng đời khác nhau.
+Avoid **hiding side effects behind misleading names**. For instance, `calculateInvoice()` sounds read-only, yet silently saving the invoice and emailing it makes callers prone to retrying it or calling it during preview flows. Separate `calculateInvoice` from `saveInvoice` and `sendInvoiceNotification` if those responsibilities are genuinely independent and need different lifecycles.
 
-Mặt khác, không cần tạo interface cho mọi phép ghi hoặc mọi đối tượng tài nguyên. Chỉ thêm ranh giới khi nó giúp diễn đạt trách nhiệm, kiểm thử hành vi hoặc cô lập một phụ thuộc có lý do thay đổi rõ ràng.
+On the other hand, there is no need to create an interface for every write or every resource object. Add boundaries only when they help express responsibilities, test behavior, or isolate a dependency with a clear reason to change.
 
-## 9. Khi lỗi xảy ra giữa chừng: trách nhiệm và tính nguyên tử
+## 9. When Errors Occur Mid-Way: Responsibility and Atomicity
 
-Một hợp đồng có ghi dữ liệu phải trả lời cả câu hỏi **“đã ghi được bao nhiêu khi xảy ra lỗi?”**.
+A data-writing contract must also answer **"how much was written when an error occurs?"**.
 
-Trong ví dụ CSV, `writeRows` có thể đã xuất header và vài dòng trước khi ném `IOException`. Vì `Writer` thuộc caller, phương thức không thể tự biết có nên xóa toàn bộ file, quay lại vị trí cũ hay giữ dữ liệu đã viết. Do đó hợp đồng nêu rõ **có thể có kết quả một phần**.
+In the CSV example, `writeRows` may have written the header and several rows before throwing `IOException`. Since the `Writer` belongs to the caller, the method cannot decide on its own whether to delete the whole file, rewind to a previous position, or keep already-written data. Therefore, the contract explicitly states **partial results are possible**.
 
-Nếu nghiệp vụ yêu cầu báo cáo chỉ xuất hiện khi hoàn chỉnh, có thể thiết kế ở tầng cao hơn:
+If business logic requires a report to appear only when complete, you can design at a higher level:
 
-1. Ghi nội dung vào một **file tạm** trong cùng vùng lưu trữ phù hợp.
-2. Hoàn thành ghi, đóng tài nguyên và kiểm tra lỗi.
-3. Thay thế đích bằng thao tác di chuyển phù hợp với khả năng của hệ thống tệp.
-4. Xác định cách xử lý khi di chuyển hoặc dọn file tạm thất bại.
+1. Write content to a **temporary file** in the appropriate same storage area.
+2. Finish writing, close the resource, and check for errors.
+3. Replace the target using a move operation suited to the filesystem's capabilities.
+4. Define how to handle failures during the move or temporary-file cleanup.
 
-Lưu ý: **atomic move** chỉ có thể dùng khi hệ thống tệp hỗ trợ và phải xử lý trường hợp không hỗ trợ; nguyên tử ở mức thay tên không tự bảo đảm tính bền vững khi mất điện. Vì vậy không nên tuyên bố `writeFile` trong ví dụ tự bảo đảm “hoặc toàn bộ hoặc không gì cả”.
+Note: an **atomic move** can only be used when the filesystem supports it, and unsupported cases must be handled; atomicity at the rename level does not by itself guarantee durability on power loss. Hence, do not claim that `writeFile` in the example guarantees "all-or-nothing."
 
-Với database, việc ghi một phần được xử lý theo transaction và phạm vi commit; với hệ thống gửi thông điệp hay thanh toán, có thể phải dùng idempotency/outbox hoặc cơ chế đối soát. Quy tắc chung là **không làm lộ thành công giả khi tác dụng phụ đã thất bại hoặc chỉ hoàn thành một phần**.
+With databases, partial writes are handled via transactions and commit scopes; with messaging or payment systems, idempotency/outbox or reconciliation mechanisms may be required. The general rule is **do not expose false success when a side effect failed or only partially completed**.
 
-## 10. Cách ghi hợp đồng rõ ràng trong Java
+## 10. How to Write Clear Contracts in Java
 
-Một tài liệu API tốt nên diễn đạt các điều caller **cần biết để sử dụng đúng**, thay vì giải thích từng dòng cài đặt. Chẳng hạn:
+Good API documentation should express what callers **need to know to use it rightly**, rather than explaining implementation line by line. For instance:
 
 ```java
 /**
- * Ghi các dòng báo cáo vào Writer do caller cung cấp.
+ * Writes report rows synchronously to a caller-supplied Writer.
  *
- * <p>Ghi đồng bộ, không đóng, không flush và không giữ Writer.
- * Caller quản lý vòng đời Writer. Nếu IOException xảy ra,
- * một phần đầu ra có thể đã được ghi.</p>
+ * <p>Writes synchronously, and does not close, flush, or retain the Writer.
+ * The caller manages the Writer lifecycle. If an IOException occurs,
+ * partial output may have been written.</p>
  *
- * @param rows danh sách các dòng hợp lệ, không chứa null
- * @param destination Writer còn mở do caller sở hữu
- * @throws NullPointerException nếu tham số hoặc phần tử null
- * @throws IOException nếu thao tác ghi thất bại
+ * @param rows list of valid rows, containing no nulls
+ * @param destination open Writer owned by the caller
+ * @throws NullPointerException if any argument or element is null
+ * @throws IOException if writing fails
  */
 static void writeRows(
         List<ReportRow> rows, Writer destination) throws IOException {
-    // ... phần hiện thực đã trình bày ở trên
+    // ... implementation shown above
 }
 ```
 
-Đây là **minh họa cách ghi Javadoc**, không phải một định nghĩa thứ hai cần chép vào cùng lớp. Tài liệu nói về nghĩa và trách nhiệm, còn phần mã hiện thực phải tuân thủ đúng nội dung đó. Nếu một ngày chuyển từ ghi đồng bộ sang bất đồng bộ, sự thay đổi về **thời điểm hoàn tất và quyền sở hữu Writer** là thay đổi hợp đồng, dù tên phương thức vẫn giữ nguyên.
+This is an **illustration of Javadoc writing**, not a second definition to copy into the same class. Documentation describes semantics and responsibilities, while the implementation must honor that exact text. If one day writing changes from synchronous to asynchronous, the change in **completion timing and `Writer` ownership** is a contract change, even if the method name stays the same.
 
-Không nên diễn giải `throws IOException` là lời hứa rằng **chỉ** có `IOException` có thể xảy ra: Java vẫn có unchecked exceptions, chẳng hạn do đầu vào null hoặc lỗi lập trình. Hợp đồng nên xác định rõ lỗi đầu vào và phản ứng với tình huống mà caller cần xử lý.
+Do not interpret `throws IOException` as a promise that **only** `IOException` can happen: Java still has unchecked exceptions, such as from null input or programming bugs. The contract should specify input errors and reactions to situations callers need to handle.
 
-## 11. Checklist khi review API có tài nguyên
+## 11. Checklist When Reviewing Resource-Handling APIs
 
-Trước khi chấp nhận một API nhận hoặc tạo tài nguyên, có thể lần lượt hỏi:
+Before accepting an API that receives or creates a resource, ask sequentially:
 
-1. **API có tác dụng phụ nào?** Ghi dữ liệu, tiêu thụ input, gọi mạng, mutate collection, ghi log, thay trạng thái hay khởi động tác vụ nền?
-2. **Ai sở hữu từng tài nguyên?** Được mượn, tạo cục bộ, chuyển giao hay cấp bởi pool/container?
-3. **Ai đóng và khi nào?** Có `try-with-resources` hoặc ranh giới đóng rõ ràng trên cả đường thành công, lỗi và hủy không?
-4. **Có flush hoặc giữ lại tham chiếu không?** Caller có được báo trước nếu phương thức ghi sau khi trả về hay không?
-5. **Nếu thao tác thất bại một phần thì sao?** Có thể tiếp tục, thử lại, ghi đè, phục hồi hoặc phải loại bỏ kết quả?
-6. **Gọi lại có an toàn không?** Có nguy cơ gửi trùng thông báo, tính tiền hai lần hoặc xuất thêm dòng không?
-7. **Tài nguyên có dùng chung hoặc có nhiều luồng sử dụng không?** Hợp đồng của thư viện và thiết kế có hỗ trợ kiểu sử dụng ấy không?
-8. **Kiểm thử có xác minh hợp đồng không?** Có thử đường I/O lỗi, caller còn sử dụng được tài nguyên mượn, tài nguyên sở hữu được đóng và trạng thái lỗi truyền đúng không?
+1. **What side effects does the API have?** Writing data, consuming input, network calls, mutating collections, logging, changing state, or starting background tasks?
+2. **Who owns each resource?** Borrowed, locally created, transferred, or provided by a pool/container?
+3. **Who closes it and when?** Is there `try-with-resources` or a clear closing boundary on success, error, and cancellation paths?
+4. **Does it flush or retain references?** Are callers warned if the method writes after returning?
+5. **What if the operation partially fails?** Can it resume, retry, overwrite, recover, or must results be discarded?
+6. **Is calling it again safe?** Is there risk of duplicate notifications, double charges, or duplicate lines?
+7. **Is the resource shared or used across multiple threads?** Do library contracts and design support that usage pattern?
+8. **Do tests verify the contract?** Are I/O error paths tested, can callers still use borrowed resources, are owned resources closed, and do errors propagate properly?
 
-Khi reviewer viết “phương thức này không nên đóng `Writer`”, nên kèm lý do: **caller sở hữu và còn cần ghi tiếp**. Khi reviewer đề nghị “hãy đóng stream tại đây”, cũng cần kiểm tra phương thức **có phải bên sở hữu stream hay đã chuyển quyền cho caller**. Như vậy review dựa trên hợp đồng thay vì một quy tắc máy móc.
+When a reviewer writes "this method should not close `Writer`," they should include the reason: **the caller owns it and still needs to write more**. When a reviewer suggests "close the stream here," also check whether the method **actually owns the stream or transferred ownership to the caller**. That grounds reviews in the contract rather than mechanical rules.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Hàm `render(Writer writer)` được caller truyền một `Writer` để ghép nhiều phần báo cáo. Nếu hàm tự gọi `writer.close()`, vấn đề nào xuất hiện?
+**Question 1.** `render(Writer writer)` receives a `Writer` from the caller to assemble multiple report sections. If the function calls `writer.close()` itself, what problem arises?
 
-**Câu 2.** Một factory trả `Stream<String>` lấy từ `Files.lines`. Ai phải đóng stream, và lỗi gì xảy ra nếu factory dùng `try-with-resources` trước khi trả về?
+**Question 2.** A factory returns a `Stream<String>` obtained from `Files.lines`. Who must close the stream, and what bug occurs if the factory uses `try-with-resources` before returning?
 
-**Câu 3.** `writeFile` đã ghi 90% dữ liệu rồi gặp `IOException`. Có thể kết luận file hoàn chỉnh chỉ vì `try-with-resources` đã chạy không?
+**Question 3.** `writeFile` wrote 90% of the data and then hit an `IOException`. Can we conclude the file is complete just because `try-with-resources` ran?
 
-**Câu 4.** Một hàm gửi thanh toán có thể bị retry sau timeout. Những thông tin/hợp đồng nào cần làm rõ trước khi gọi lại?
+**Question 4.** A payment-sending function may be retried after a timeout. What contract/information must be clarified before calling it again?
 
-**Câu 5.** Một service nhận HTTP client dùng chung do ứng dụng tạo. Service có nên đóng client sau mỗi request không?
+**Question 5.** A service receives a shared HTTP client created by the application. Should the service close the client after each request?
 
-**Gợi ý trả lời:** (1) Nó vi phạm quyền sở hữu, khiến caller không thể ghi tiếp và có thể gây lỗi hoặc kết thúc đầu ra sớm. (2) Caller nhận quyền sở hữu phải đóng; nếu factory đóng trước khi trả, stream không còn dùng đúng được. (3) Không: đóng không hoàn tác phần ghi trước đó; cần chính sách dữ liệu một phần hoặc cơ chế thay thế nguyên tử phù hợp. (4) Phải biết thao tác cũ có thể đã thành công, có idempotency key hay cơ chế truy vấn/đối soát không, và hậu quả khi lặp lại. (5) Không, trừ khi hợp đồng vòng đời giao trách nhiệm đó; tài nguyên dùng chung nên được chủ sở hữu ở tầng thích hợp đóng.
+**Answer hints:** (1) It violates ownership, preventing the caller from writing further and potentially causing errors or premature output termination. (2) The caller receiving ownership must close it; if the factory closes it before returning, the stream can no longer be used properly. (3) No: closing does not undo earlier writes; a partial-data policy or suitable atomic replacement mechanism is needed. (4) You must know that the previous attempt may have succeeded, whether there is an idempotency key or lookup/reconciliation mechanism, and the consequences of repeating. (5) No, unless the lifecycle contract assigns that responsibility; shared resources should be closed by the owner at the appropriate layer.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Một hợp đồng API đáng tin cậy phải nêu được cả kết quả, tác dụng phụ và trách nhiệm với tài nguyên.** Caller cần biết liệu lời gọi chỉ mượn tài nguyên, có chuyển giao quyền sở hữu hay tự tạo/đóng tài nguyên nội bộ; đồng thời biết điều gì xảy ra khi ghi thất bại hoặc thao tác chưa hoàn tất. Trong Java, `try-with-resources` là công cụ quan trọng để đóng tài nguyên đúng phạm vi, nhưng nó không thể thay thế một hợp đồng vòng đời rõ ràng. Khi quyền sở hữu và tác dụng phụ được thể hiện minh bạch, mã nguồn trở nên **dễ hiểu hơn, dễ kiểm chứng hơn và an toàn hơn khi thay đổi**.
+**A reliable API contract must state results, side effects, and resource responsibilities.** Callers need to know whether a call merely borrows a resource, transfers ownership, or creates/closes a resource internally; as well as what happens when writing fails or an operation is incomplete. In Java, `try-with-resources` is an essential tool for closing resources in the right scope, yet it cannot replace an explicit lifecycle contract. When ownership and side effects are transparent, source code becomes **easier to understand, easier to verify, and safer to change**.

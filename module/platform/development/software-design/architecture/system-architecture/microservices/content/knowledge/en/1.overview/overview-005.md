@@ -1,84 +1,84 @@
-# Luồng minh họa đặt hàng, thanh toán và giao hàng trong kiến trúc Microservices
+# Illustrative Flow of Ordering, Payment, and Shipping in Microservices Architecture
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Hãy hình dung một hệ thống thương mại điện tử: khách chọn sản phẩm, đặt hàng, thanh toán và chờ đơn vị vận chuyển giao hàng. Trên giao diện, người dùng thấy một hành trình liên tục; ở phía sau, nhiều dịch vụ có thể xử lý những phần việc độc lập.
+Imagine an e-commerce system: a customer selects products, places an order, pays, and waits for a carrier to deliver it. On the UI, the user sees one continuous journey; behind the scenes, multiple services may handle independent parts of the work.
 
-Bài học này dùng **một đơn hàng mẫu** để giải thích cách các Microservices phối hợp, trạng thái được cập nhật và hệ thống xử lý lỗi khi các thao tác không thể nằm trong cùng một giao dịch cơ sở dữ liệu. Đây là luồng minh họa để học kiến trúc, không phải quy định cứng rằng mọi hệ thống thương mại điện tử phải có cùng thứ tự hoặc cùng số lượng dịch vụ.
+This lesson uses **one sample order** to explain how Microservices coordinate, how states are updated, and how the system handles failures when operations cannot sit inside a single database transaction. This is an illustrative flow for learning architecture—not a rigid prescription that every e-commerce system must have the same ordering or number of services.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra trách nhiệm của các dịch vụ Đơn hàng, Tồn kho, Thanh toán và Giao hàng.
-- Theo dõi một đơn từ lúc khách bấm “Đặt hàng” đến lúc được giao.
-- Phân biệt lệnh yêu cầu thực hiện công việc với sự kiện thông báo việc đã xảy ra.
-- Giải thích vì sao cần xử lý nhất quán cuối cùng, giao dịch bù, xử lý trùng lặp và khả năng quan sát.
-- Tự vẽ lại luồng thành công cũng như một số luồng thất bại thường gặp.
+- Point out the responsibilities of Order, Inventory, Payment, and Shipping services.
+- Trace an order from when the customer clicks "Place Order" until delivery.
+- Distinguish commands requesting work to be done from events announcing facts that have occurred.
+- Explain why eventual consistency, compensating transactions, duplicate handling, and observability are required.
+- Sketch the happy path as well as several common failure flows yourself.
 
-## 2. Bối cảnh: một đơn hàng cụ thể
+## 2. Context: A Concrete Order
 
-Giả sử khách đặt **2 sản phẩm** từ một cửa hàng. Hệ thống tạo mã đơn **ORD-1001**, tổng tiền phải thanh toán là **500.000 VND**. Tồn kho có hàng, cổng thanh toán xác nhận giao dịch và đối tác vận chuyển chấp nhận tạo vận đơn.
+Suppose a customer orders **2 items** from a store. The system generates order ID **`ORD-1001`**, with a total payable amount of **500,000 VND**. Inventory has stock, the payment gateway confirms the transaction, and the shipping carrier accepts shipment creation.
 
-Các khái niệm cốt lõi:
+Core concepts:
 
-| Thành phần | Trách nhiệm chính | Dữ liệu do thành phần sở hữu |
+| Component | Primary Responsibility | Data Owned by the Component |
 | --- | --- | --- |
-| API Gateway/BFF | Tiếp nhận yêu cầu từ web/mobile, xác thực và định tuyến | Không sở hữu trạng thái nghiệp vụ của đơn hàng |
-| Order Service | Tạo đơn, lưu dòng hàng, tổng tiền, điều phối hoặc theo dõi tiến trình | Đơn hàng, trạng thái đơn, lịch sử chuyển trạng thái |
-| Inventory Service | Kiểm tra và giữ trước số lượng hàng có thể bán | Số lượng khả dụng, lượng đã giữ, mã đặt giữ |
-| Payment Service | Làm việc với nhà cung cấp thanh toán, ghi nhận thu tiền/hoàn tiền | Giao dịch thanh toán, trạng thái, tham chiếu cổng thanh toán |
-| Shipping Service | Đặt vận chuyển, tạo mã vận đơn, theo dõi giao nhận | Shipment, mã vận đơn, trạng thái vận chuyển |
-| Notification Service | Gửi email, SMS hoặc thông báo ứng dụng | Tác vụ và kết quả gửi thông báo |
-| Message broker | Truyền sự kiện/lệnh bất đồng bộ giữa các dịch vụ | Message và metadata truyền tải; không thay thế cơ sở dữ liệu nghiệp vụ |
+| API Gateway/BFF | Receive requests from web/mobile, authenticate, and route | Does not own business state of the order |
+| Order Service | Create orders, store line items, totals, coordinate or track progress | Orders, order status, state transition history |
+| Inventory Service | Check and reserve sellable stock quantities ahead of fulfillment | Available quantity, reserved quantity, reservation IDs |
+| Payment Service | Integrate with payment providers, record charges/refunds | Payment transactions, status, gateway references |
+| Shipping Service | Book shipping, generate tracking codes, track delivery | Shipments, tracking codes, delivery status |
+| Notification Service | Send email, SMS, or in-app notifications | Notification jobs and delivery outcomes |
+| Message broker | Deliver asynchronous events/commands between services | Messages and delivery metadata; does not replace business databases |
 
-Trong ví dụ này, **Order Service hoặc một thành phần Saga Orchestrator** dẫn dắt quy trình. Mỗi dịch vụ có cơ sở dữ liệu thuộc quyền quản lý của mình. Order Service không tự cập nhật bảng tồn kho hoặc giao dịch thanh toán trong cơ sở dữ liệu của dịch vụ khác.
+In this example, **Order Service or a Saga Orchestrator component** drives the workflow. Each service has a database under its own ownership. Order Service does not directly update inventory tables or payment transaction tables in another service's database.
 
-**Điểm phân biệt:** “Đã đặt hàng” nghĩa là yêu cầu đã được tiếp nhận và lưu thành đơn; “Đã thanh toán” nghĩa là có kết quả tài chính hợp lệ; “Đã tạo vận đơn” chỉ nghĩa là đơn đã được đối tác nhận xử lý; “Đã giao” cần tín hiệu giao hàng thành công. Không đồng nhất các mốc này.
+**Key distinction:** "Order placed" means the request was accepted and persisted as an order; "Paid" means a valid financial outcome exists; "Shipment created" only means the carrier accepted the shipment for processing; "Delivered" requires a confirmed delivery signal. Never conflate these milestones.
 
-## 3. Toàn cảnh luồng thành công
+## 3. End-to-End Happy Path
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor C as Khách hàng
+    actor C as Customer
     participant A as API Gateway
     participant O as Order Service / Saga
     participant I as Inventory Service
     participant P as Payment Service
-    participant G as Cổng thanh toán
+    participant G as Payment Gateway
     participant S as Shipping Service
     participant N as Notification Service
 
-    C->>A: POST /orders (giỏ hàng, địa chỉ, idempotencyKey)
-    A->>O: Yêu cầu tạo đơn
-    O->>O: Lưu ORD-1001, trạng thái PENDING
+    C->>A: POST /orders (cart, address, idempotencyKey)
+    A->>O: Request order creation
+    O->>O: Save ORD-1001, status PENDING
     O-->>C: 202 Accepted + orderId
-    O->>I: ReserveStock(ORD-1001, 2 sản phẩm)
+    O->>I: ReserveStock(ORD-1001, 2 items)
     I-->>O: StockReserved(reservationId)
     O->>P: ChargePayment(ORD-1001, 500000 VND)
-    P->>G: Tạo/xác nhận giao dịch
-    G-->>P: Thanh toán thành công
+    P->>G: Create/confirm transaction
+    G-->>P: Payment succeeded
     P-->>O: PaymentSucceeded(paymentId)
-    O->>S: CreateShipment(ORD-1001, địa chỉ)
+    O->>S: CreateShipment(ORD-1001, address)
     S-->>O: ShipmentCreated(trackingCode)
-    O->>O: Trạng thái FULFILLING
-    O->>N: Thông báo xác nhận đơn
-    N-->>C: Email / thông báo
+    O->>O: Status FULFILLING
+    O->>N: Notify order confirmation
+    N-->>C: Email / notification
     S-->>O: ShipmentDelivered(trackingCode)
-    O->>O: Trạng thái DELIVERED
-    O->>N: Thông báo đã giao
+    O->>O: Status DELIVERED
+    O->>N: Notify delivered
 ~~~
 
-Sơ đồ nhấn mạnh **quan hệ nhân quả**; các mũi tên không có nghĩa mọi lời gọi đều là HTTP đồng bộ. Trong triển khai bất đồng bộ, ReserveStock, StockReserved, PaymentSucceeded và ShipmentCreated có thể đi qua broker. Một số tích hợp với đối tác bên ngoài vẫn cần HTTP hoặc webhook.
+The diagram emphasizes **causal relationships**; arrows do not imply every call is synchronous HTTP. In an asynchronous implementation, `ReserveStock`, `StockReserved`, `PaymentSucceeded`, and `ShipmentCreated` can travel through a broker. Some integrations with external partners still require HTTP or webhooks.
 
-Ở ví dụ này, hệ thống **giữ hàng trước, thu tiền sau, tạo vận đơn sau khi thanh toán**. Một doanh nghiệp khác có thể chỉ ủy quyền thanh toán (authorize) lúc đặt hàng và thu tiền (capture) khi xuất kho. Phải chọn thứ tự theo quy tắc bán hàng, tồn kho và hoàn tiền của hệ thống thực tế.
+In this example, the system **reserves stock first, captures payment second, and creates the shipment after payment**. Another business might only authorize payment at checkout and capture funds upon warehouse dispatch. Choose the order according to the real system's sales, inventory, and refund rules.
 
-## 4. Đi từng bước qua hành trình của ORD-1001
+## 4. Walking Step-by-Step Through `ORD-1001`'s Journey
 
-### Bước 1 — Tiếp nhận yêu cầu và tạo đơn
+### Step 1 — Receiving the Request and Creating the Order
 
-Khách gửi giỏ hàng, địa chỉ và một khóa chống gửi trùng. Gateway xác thực, chuyển yêu cầu về Order Service. Order Service kiểm tra dữ liệu cơ bản, lấy giá và ưu đãi từ nguồn có thẩm quyền, tính tổng, rồi tạo đơn ở trạng thái **PENDING**.
+The customer submits the cart, shipping address, and a duplicate-prevention key. The gateway authenticates and forwards the request to Order Service. Order Service performs basic validation, retrieves authoritative prices and promotions, computes the total, and creates the order in **`PENDING`** status.
 
-Ví dụ yêu cầu rút gọn:
+Abbreviated example request:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -94,7 +94,7 @@ Idempotency-Key: checkout-7f21
 }
 ~~~
 
-Một phản hồi hợp lý khi xử lý nền:
+A sensible response for background processing:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -107,41 +107,41 @@ Content-Type: application/json
 }
 ~~~
 
-**202 Accepted** nghĩa là tiến trình đã được chấp nhận để xử lý, chưa xác nhận đã thanh toán hay giao hàng. Một thiết kế khác có thể dùng **201 Created** khi tài nguyên đơn hàng được tạo ngay; điều quan trọng là tài liệu API mô tả rõ trạng thái thực tế.
+**`202 Accepted`** means the workflow was accepted for processing—not that payment or delivery has been confirmed. An alternative design may return **`201 Created`** when the order resource is created immediately; what matters is that API documentation accurately describes the actual state.
 
-Giá, khuyến mãi và phí vận chuyển phải được tính hoặc xác minh tại phía máy chủ. Không tin tổng tiền do trình duyệt tự gửi; payment token không phải số thẻ thô.
+Prices, promotions, and shipping fees must be computed or verified server-side. Never trust totals sent by a browser; a payment token is not a raw card number.
 
-### Bước 2 — Giữ tồn kho, không chỉ “kiểm tra còn hàng”
+### Step 2 — Reserving Stock, Not Just "Checking Availability"
 
-Order phát lệnh **ReserveStock** với mã đơn, dòng hàng và mã yêu cầu duy nhất. Inventory Service thực hiện một giao dịch cục bộ: kiểm tra lượng có thể bán, trừ lượng khả dụng hoặc tăng lượng đang giữ, rồi ghi lại **reservationId**.
+Order issues **`ReserveStock`** with the order ID, line items, and a unique request ID. Inventory Service executes a local transaction: it checks sellable stock, deducts available quantity or increments reserved quantity, and persists a **`reservationId`**.
 
-Kết quả thành công: **StockReserved**. Nếu không đủ hàng: **StockReservationRejected**, Saga kết thúc theo nhánh lỗi mà không thu tiền.
+Success result: **`StockReserved`**. If stock is insufficient: **`StockReservationRejected`**, and the Saga terminates along the failure branch without collecting payment.
 
-Tại sao cần “giữ” hàng? Hai khách có thể nhìn thấy cùng một sản phẩm còn 1 chiếc. Nếu cả hai chỉ gọi API kiểm tra rồi mới đặt, cả hai đều có thể tin rằng mình mua thành công. Quyết định giữ hàng cần được thực hiện **nguyên tử trong Inventory Service** bằng cơ chế phù hợp với kho dữ liệu (ví dụ update có điều kiện, khóa giao dịch hoặc kiểm soát phiên bản).
+Why "reserve" stock? Two customers might both see 1 unit remaining of the same product. If both only called a check-availability API before ordering, both could believe their purchase succeeded. The reservation decision must execute **atomically inside Inventory Service** using a mechanism appropriate to its data store (such as conditional updates, transaction locks, or version control).
 
-Reservation nên có thời hạn và quy tắc hết hạn. Nếu thanh toán quá lâu, lượng giữ có thể được giải phóng theo một tác vụ có kiểm soát. Không được tự ý hết hạn một reservation đang được chuyển sang bước hoàn tất mà không xét trạng thái hiện hành.
+Reservations should carry a TTL and expiration rules. If payment takes too long, reserved stock can be released by a controlled background job. Never expire a reservation that is actively transitioning to completion without checking its current state.
 
-### Bước 3 — Thanh toán
+### Step 3 — Payment
 
-Khi có **StockReserved**, Saga phát **ChargePayment**. Payment Service ghi nhận một payment attempt, sử dụng khóa idempotency khi gọi nhà cung cấp thanh toán, và lưu mối liên hệ giữa **orderId**, **paymentId** cùng tham chiếu giao dịch bên ngoài.
+Upon **`StockReserved`**, the Saga issues **`ChargePayment`**. Payment Service records a payment attempt, passes an idempotency key when calling the payment provider, and stores the mapping between **`orderId`**, **`paymentId`**, and the external transaction reference.
 
-Nếu cổng thanh toán trả kết quả thành công, Payment Service công bố **PaymentSucceeded**. Nếu từ chối, công bố **PaymentFailed** với mã lỗi nghiệp vụ thích hợp; Order yêu cầu giải phóng phần tồn kho đã giữ.
+If the payment gateway returns success, Payment Service publishes **`PaymentSucceeded`**. If declined, it publishes **`PaymentFailed`** with an appropriate business error code; Order requests releasing the reserved inventory.
 
-Có tình huống cổng thanh toán phản hồi chậm hoặc mất kết nối. **Timeout không đồng nghĩa thanh toán thất bại**: giao dịch có thể đã thành công tại nhà cung cấp nhưng phản hồi bị mất. Payment Service cần tra cứu hoặc đối soát trạng thái giao dịch trước khi tạo khoản thu mới hay quyết định hoàn tiền.
+Sometimes the payment gateway responds slowly or drops the connection. **A timeout does not mean payment failed**: the transaction may have succeeded at the provider while the response was lost. Payment Service must query or reconcile transaction status before initiating a new charge or deciding to refund.
 
-Không ghi trực tiếp thông tin thẻ nhạy cảm vào log, sự kiện hoặc cơ sở dữ liệu của Order Service. Chỉ truyền token/tham chiếu cần thiết theo phạm vi trách nhiệm.
+Never log or store sensitive raw card data in logs, events, or Order Service's database. Pass only the token/reference needed for each service's scope of responsibility.
 
-### Bước 4 — Tạo vận đơn và tiến hành giao
+### Step 4 — Creating the Shipment and Delivering
 
-Sau **PaymentSucceeded**, Saga yêu cầu **CreateShipment**. Shipping Service xác thực thông tin giao hàng, gọi hệ thống giao vận (nếu có), lưu bản ghi shipment và phát **ShipmentCreated** cùng **trackingCode**.
+After **`PaymentSucceeded`**, the Saga requests **`CreateShipment`**. Shipping Service validates shipping details, calls the carrier system (if applicable), persists a shipment record, and emits **`ShipmentCreated`** with a **`trackingCode`**.
 
-Lúc này, đơn có thể chuyển sang **FULFILLING** hoặc **READY_TO_SHIP**, tùy ngôn ngữ trạng thái của hệ thống. Nó **chưa phải DELIVERED**. Những sự kiện tiếp theo như ShipmentPickedUp, ShipmentInTransit và ShipmentDelivered đến từ hệ thống quản lý vận chuyển hoặc webhook đã được xác minh.
+At this point, the order can move to **`FULFILLING`** or **`READY_TO_SHIP`**, depending on the system's status vocabulary. It is **not yet `DELIVERED`**. Subsequent events such as `ShipmentPickedUp`, `ShipmentInTransit`, and `ShipmentDelivered` arrive from the logistics system or verified webhooks.
 
-Khi Shipping Service nhận **ShipmentDelivered**, Order Service cập nhật trạng thái **DELIVERED** nếu chuyển trạng thái đó hợp lệ. Notification Service có thể gửi thông báo; gửi thông báo lỗi không được tự động khiến đơn đã giao bị hoàn tác.
+When Shipping Service receives **`ShipmentDelivered`**, Order Service updates status to **`DELIVERED`** if that transition is valid. Notification Service can send a notification; a notification delivery failure must never automatically undo a delivered order.
 
-### Bước 5 — Khách xem tiến độ
+### Step 5 — Customer Checking Progress
 
-Frontend gọi **GET /orders/ORD-1001** hoặc nhận cập nhật qua WebSocket/SSE/polling. API trả trạng thái mà hệ thống **đã xác nhận**, chẳng hạn:
+The frontend calls **`GET /orders/ORD-1001`** or receives updates via WebSocket/SSE/polling. The API returns statuses the system has **confirmed**, such as:
 
 ~~~json
 {
@@ -154,30 +154,30 @@ Frontend gọi **GET /orders/ORD-1001** hoặc nhận cập nhật qua WebSocket
 }
 ~~~
 
-Không trả trạng thái DELIVERED chỉ vì đã có trackingCode. Giao diện nên diễn đạt rõ “Đang xử lý thanh toán”, “Đang chuẩn bị hàng”, “Đang vận chuyển” hoặc “Đã giao”, tránh một nhãn “Thành công” duy nhất cho nhiều mốc khác nhau.
+Never return `DELIVERED` merely because a `trackingCode` exists. The UI should clearly express "Processing payment," "Preparing order," "In transit," or "Delivered," avoiding a single generic "Success" label for distinct milestones.
 
-## 5. Lệnh, sự kiện và quyền sở hữu dữ liệu
+## 5. Commands, Events, and Data Ownership
 
-**Command** thể hiện ý định cần một thành phần thực hiện, thường ở thì mệnh lệnh: **ReserveStock**, **ChargePayment**, **CreateShipment**, **ReleaseStock**, **RefundPayment**. Command có thể bị từ chối hoặc thất bại.
+A **Command** expresses intent for a component to perform work, typically phrased in the imperative: **`ReserveStock`**, **`ChargePayment`**, **`CreateShipment`**, **`ReleaseStock`**, **`RefundPayment`**. A command can be rejected or fail.
 
-**Event** thông báo một sự thật đã xảy ra trong một bounded context, thường ở thì quá khứ: **OrderPlaced**, **StockReserved**, **PaymentSucceeded**, **ShipmentCreated**, **ShipmentDelivered**. Dịch vụ phát event chịu trách nhiệm bảo đảm dữ kiện đó là đúng theo dữ liệu mình sở hữu.
+An **Event** announces a fact that already occurred within a bounded context, typically phrased in the past tense: **`OrderPlaced`**, **`StockReserved`**, **`PaymentSucceeded`**, **`ShipmentCreated`**, **`ShipmentDelivered`**. The publishing service is responsible for ensuring the fact is true according to the data it owns.
 
-Bảng ví dụ:
+Example table:
 
-| Tín hiệu | Nơi phát | Nơi tiếp nhận | Ý nghĩa |
+| Signal | Emitter | Receiver | Meaning |
 | --- | --- | --- | --- |
-| OrderPlaced | Order | Saga, Analytics | Đơn ORD-1001 đã được lưu |
-| ReserveStock | Saga | Inventory | Hãy thử giữ 2 sản phẩm |
-| StockReserved | Inventory | Saga | Đã giữ hàng thành công |
-| ChargePayment | Saga | Payment | Hãy thực hiện/kiểm tra khoản thanh toán |
-| PaymentSucceeded | Payment | Saga, Order | Khoản thanh toán đã được xác nhận |
-| CreateShipment | Saga | Shipping | Hãy tạo vận đơn cho đơn |
-| ShipmentCreated | Shipping | Saga, Order | Đã có bản ghi vận chuyển và mã theo dõi |
-| ShipmentDelivered | Shipping | Order, Notification | Đơn vận chuyển đã được xác nhận giao |
+| `OrderPlaced` | Order | Saga, Analytics | Order `ORD-1001` has been persisted |
+| `ReserveStock` | Saga | Inventory | Attempt to reserve 2 items |
+| `StockReserved` | Inventory | Saga | Stock reservation succeeded |
+| `ChargePayment` | Saga | Payment | Execute/verify the payment |
+| `PaymentSucceeded` | Payment | Saga, Order | Payment was confirmed |
+| `CreateShipment` | Saga | Shipping | Create shipment for the order |
+| `ShipmentCreated` | Shipping | Saga, Order | Shipment record and tracking code created |
+| `ShipmentDelivered` | Shipping | Order, Notification | Shipment delivery confirmed |
 
-Trong kiến trúc orchestration, Saga biết bước nào tiếp theo; các dịch vụ nghiệp vụ không cần biết toàn bộ quy trình. Trong kiến trúc choreography, mỗi dịch vụ có thể tự phản ứng với event của dịch vụ trước. Cả hai đều có thể phù hợp, nhưng **một quy trình có nhiều bước bù phức tạp thường dễ quan sát hơn khi có một nơi lưu tiến độ Saga rõ ràng**.
+In orchestration, the Saga knows which step comes next; business services do not need to know the entire workflow. In choreography, each service reacts directly to the preceding service's events. Both can work well, though **workflows with complex compensation steps are often easier to observe when Saga progress is stored explicitly in one place**.
 
-Sự kiện nên có metadata đủ để định tuyến và truy vết:
+Events should carry enough metadata for routing and tracing:
 
 ~~~json
 {
@@ -194,157 +194,157 @@ Sự kiện nên có metadata đủ để định tuyến và truy vết:
 }
 ~~~
 
-Dữ liệu ví dụ không đại diện cho một schema chuẩn bắt buộc. **eventId** nhận diện sự kiện để xử lý trùng; **correlationId** kết nối các thao tác của một lần checkout; **causationId** chỉ ra tác nhân trực tiếp sinh ra event. Đối với VND, amountMinor ở đây là đơn vị số nguyên theo quy ước của hệ thống ví dụ; trong hệ thống thật, chuẩn hóa đơn vị tiền và quy tắc làm tròn phải nhất quán giữa các bên.
+This sample payload does not represent a mandatory standard schema. **`eventId`** identifies the event for deduplication; **`correlationId`** links operations from a single checkout; **`causationId`** points to the direct trigger that produced the event. For VND, `amountMinor` here is an integer unit per the example system's convention; in real systems, currency unit normalization and rounding rules must be consistent across all parties.
 
-Không đưa toàn bộ hồ sơ khách hàng hoặc bí mật thanh toán vào event vì nhiều consumer có thể đọc được event đó.
+Do not stuff full customer profiles or payment secrets into events, since many consumers may read those events.
 
-## 6. Trạng thái của đơn hàng khác trạng thái của từng dịch vụ
+## 6. Order State vs. Individual Service States
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
-| Trạng thái đơn | Ý nghĩa | Thao tác tiếp theo |
+| Order State | Meaning | Next Operation |
 | --- | --- | --- |
-| PENDING | Đã nhận đơn, chờ giữ hàng | ReserveStock |
-| STOCK_RESERVED | Đã giữ hàng, chờ thanh toán | ChargePayment |
-| PAID | Thanh toán thành công, chưa tạo vận đơn | CreateShipment |
-| FULFILLING | Vận đơn đã được tạo, đang chuẩn bị/giao | Theo dõi Shipping |
-| DELIVERED | Vận chuyển xác nhận đã giao | Hoàn tất phần giao nhận |
-| REJECTED | Không thể tạo đơn hợp lệ hoặc không đủ hàng trước thu tiền | Thông báo kết quả |
-| COMPENSATING | Một bước đã thành công nhưng bước sau thất bại; đang xử lý bù | RefundPayment/ReleaseStock |
-| CANCELLED | Hủy đã được xác nhận theo quy tắc nghiệp vụ | Kết thúc quy trình hủy |
-| MANUAL_REVIEW | Cần xử lý ngoại lệ/đối soát | Nhân sự hoặc tiến trình reconciliation |
+| `PENDING` | Order received, awaiting stock reservation | `ReserveStock` |
+| `STOCK_RESERVED` | Stock reserved, awaiting payment | `ChargePayment` |
+| `PAID` | Payment succeeded, shipment not yet created | `CreateShipment` |
+| `FULFILLING` | Shipment created, preparing/in transit | Monitor Shipping |
+| `DELIVERED` | Carrier confirmed delivery | Complete fulfillment |
+| `REJECTED` | Invalid order or out of stock before payment | Notify outcome |
+| `COMPENSATING` | An earlier step succeeded but a later step failed; compensating | `RefundPayment`/`ReleaseStock` |
+| `CANCELLED` | Cancellation confirmed per business rules | End cancellation flow |
+| `MANUAL_REVIEW` | Requires exception handling/reconciliation | Staff or reconciliation job |
 
-Đây là **trạng thái tổng hợp của Order**. Payment có trạng thái riêng như INITIATED, SUCCEEDED, FAILED, REFUND_PENDING, REFUNDED. Shipping có CREATED, PICKED_UP, IN_TRANSIT, DELIVERED, DELIVERY_FAILED. Không ép các trạng thái này thành một enum giống hệt nhau.
+This is **Order's composite state**. Payment has its own states such as `INITIATED`, `SUCCEEDED`, `FAILED`, `REFUND_PENDING`, `REFUNDED`. Shipping has `CREATED`, `PICKED_UP`, `IN_TRANSIT`, `DELIVERED`, `DELIVERY_FAILED`. Do not force these states into one identical enum.
 
-Mỗi lệnh cập nhật trạng thái cần kiểm tra **chuyển trạng thái hợp lệ**. Ví dụ, sự kiện ShipmentCreated bị gửi trùng sau ShipmentDelivered không được khiến Order lùi từ DELIVERED về FULFILLING. Với nhiều event đến không đúng thứ tự, dùng version/sequence hoặc quy tắc so sánh dựa trên trạng thái nguồn.
+Every state update command must validate **legal state transitions**. For example, a duplicate `ShipmentCreated` arriving after `ShipmentDelivered` must not regress Order from `DELIVERED` back to `FULFILLING`. When events arrive out of order, use versions/sequences or transition rules based on the source state.
 
-## 7. Các nhánh lỗi và giao dịch bù (Saga)
+## 7. Failure Branches and Compensating Transactions (Saga)
 
-Trong một monolith có một database, một số thao tác có thể cùng nằm trong giao dịch ACID. Với Order, Inventory, Payment, Shipping sở hữu các database riêng, hệ thống **không nên giả định** có thể rollback mọi bước chỉ bằng một lệnh SQL.
+In a monolith with one database, multiple operations can sit inside a single ACID transaction. When Order, Inventory, Payment, and Shipping own separate databases, the system **must not assume** it can roll back all steps with a single SQL command.
 
-Saga chia quy trình thành **các giao dịch cục bộ**, và khi một bước sau thất bại, phát **compensating actions** để xử lý tác động của các bước đã hoàn thành. Hành động bù là nghiệp vụ mới, không phải tua ngược thời gian: hoàn tiền có thể mất thời gian và có thể cần đối soát.
+Saga splits the workflow into **local transactions**, and when a later step fails, issues **compensating actions** to handle the effects of completed steps. A compensating action is a new business operation, not turning back time: refunds can take time and may require reconciliation.
 
-### Tình huống A — Hết hàng trước khi thanh toán
+### Scenario A — Out of Stock Before Payment
 
-1. Order tạo đơn PENDING, gửi ReserveStock.
-2. Inventory phát StockReservationRejected vì không đủ số lượng.
-3. Saga chuyển Order sang REJECTED và thông báo hết hàng.
-4. Không phát ChargePayment nên không có khoản thu cần hoàn.
+1. Order creates the order in `PENDING`, sends `ReserveStock`.
+2. Inventory emits `StockReservationRejected` due to insufficient quantity.
+3. Saga transitions Order to `REJECTED` and notifies out-of-stock.
+4. `ChargePayment` is never issued, so no charge needs refunding.
 
-### Tình huống B — Giữ hàng thành công nhưng thanh toán bị từ chối
+### Scenario B — Reservation Succeeded, Payment Declined
 
-1. Inventory đã phát StockReserved.
-2. Payment xác nhận PaymentFailed (ví dụ nhà cung cấp từ chối).
-3. Saga phát **ReleaseStock** với reservationId đã giữ.
-4. Inventory xác nhận StockReleased.
-5. Order chuyển sang CANCELLED/REJECTED theo chính sách; thông báo cho khách.
+1. Inventory already emitted `StockReserved`.
+2. Payment confirms `PaymentFailed` (e.g., provider declined).
+3. Saga issues **`ReleaseStock`** with the held `reservationId`.
+4. Inventory confirms `StockReleased`.
+5. Order transitions to `CANCELLED`/`REJECTED` per policy; customer is notified.
 
-Nếu ReleaseStock bị timeout, Saga giữ trạng thái COMPENSATING và thử lại theo chính sách; không khẳng định đã trả hàng về kho khi chưa có bằng chứng.
+If `ReleaseStock` times out, Saga stays in `COMPENSATING` and retries according to policy; never claim stock was returned without confirmation.
 
-### Tình huống C — Đã thu tiền nhưng không thể tạo vận đơn
+### Scenario C — Payment Captured, Shipment Creation Fails
 
-1. PaymentSucceeded được xác nhận; Order ở PAID.
-2. Shipping trả ShipmentCreationFailed vì địa chỉ/đối tác không khả dụng.
-3. Chính sách có thể cho phép **đổi hãng vận chuyển** hoặc giữ đơn để con người xử lý. Nếu buộc phải hủy, Saga yêu cầu **RefundPayment** rồi **ReleaseStock**.
-4. Payment xác nhận RefundSucceeded; Inventory xác nhận StockReleased.
-5. Order chỉ chuyển sang trạng thái kết thúc phù hợp khi các bước bù bắt buộc đã hoàn thành. Nếu hoàn tiền đang chờ, giữ COMPENSATING/REFUND_PENDING thay vì hiển thị “đã hoàn tiền”.
+1. `PaymentSucceeded` is confirmed; Order is `PAID`.
+2. Shipping returns `ShipmentCreationFailed` because address/carrier is unavailable.
+3. Policy may allow **switching carriers** or holding the order for manual handling. If cancellation is forced, Saga requests **`RefundPayment`** and then **`ReleaseStock`**.
+4. Payment confirms `RefundSucceeded`; Inventory confirms `StockReleased`.
+5. Order transitions to the appropriate terminal state only after required compensations complete. If the refund is still pending, remain in `COMPENSATING`/`REFUND_PENDING` instead of displaying "refunded."
 
-Luồng bù của trường hợp phải hủy có thể biểu diễn:
+The compensation flow when cancellation is forced can be represented as:
 
 ~~~mermaid
 flowchart TD
     A[PaymentSucceeded] --> B[CreateShipment]
-    B --> C{Tạo vận đơn thành công?}
-    C -->|Có| D[FULFILLING]
-    C -->|Không| E{Có thể đổi phương án giao?}
-    E -->|Có| F[Thử phương án giao khác có giới hạn]
+    B --> C{Shipment created?}
+    C -->|Yes| D[FULFILLING]
+    C -->|No| E{Alternative delivery available?}
+    E -->|Yes| F[Try bounded alternative carrier]
     F --> C
-    E -->|Không| G[COMPENSATING]
+    E -->|No| G[COMPENSATING]
     G --> H[RefundPayment]
     H --> I{RefundSucceeded?}
-    I -->|Không hoặc chưa rõ| J[Retry an toàn / đối soát / xử lý thủ công]
+    I -->|No or uncertain| J[Safe retry / reconcile / manual handling]
     J --> H
-    I -->|Có| K[ReleaseStock]
+    I -->|Yes| K[ReleaseStock]
     K --> L{StockReleased?}
-    L -->|Chưa| M[Retry / xử lý thủ công]
+    L -->|Not yet| M[Retry / manual handling]
     M --> K
-    L -->|Có| N[CANCELLED]
+    L -->|Yes| N[CANCELLED]
 ~~~
 
-Thứ tự hoàn tiền và giải phóng kho trong sơ đồ chỉ là một chính sách ví dụ. Thực tế có thể cho chạy các bước độc lập, nhưng phải theo dõi riêng kết quả từng bước để không thất lạc nghĩa vụ hoàn tiền hoặc không giữ hàng vô thời hạn.
+The order of refunding and releasing stock in this diagram is just one example policy. In practice they can run independently, provided each step's result is tracked individually so neither refund obligations are lost nor stock remains held indefinitely.
 
-### Tình huống D — Khách bấm “Đặt hàng” hai lần
+### Scenario D — Customer Clicks "Place Order" Twice
 
-Hai request có cùng **Idempotency-Key** và cùng nội dung nghiệp vụ nên trả về **cùng một orderId/kết quả**, thay vì tạo hai đơn và thu tiền hai lần. Nếu cùng khóa nhưng payload khác, API cần phản hồi xung đột hoặc yêu cầu khóa mới. Key có phạm vi theo người dùng/nghiệp vụ và thời gian lưu hợp lý.
+Two requests sharing the same **`Idempotency-Key`** and identical business payload should return **the same `orderId`/result** rather than creating two orders and charging twice. If the same key is sent with a different payload, the API should return a conflict or require a new key. Keys should be scoped by user/operation with a sensible retention period.
 
-### Tình huống E — Consumer xử lý event hai lần
+### Scenario E — Consumer Processes an Event Twice
 
-Broker thường hướng đến giao nhận **at-least-once**; event có thể đến lặp lại. Consumer lưu **eventId** hoặc định danh thao tác đã xử lý trong cùng giao dịch cục bộ với thay đổi nghiệp vụ. Nhận lại PaymentSucceeded không được tạo thêm shipment hoặc tăng tổng đã trả tiền.
+Brokers typically aim for **at-least-once** delivery; events can arrive repeatedly. Consumers record processed **`eventId`** or operation IDs within the same local transaction as their business update. Receiving `PaymentSucceeded` twice must not create a second shipment or double-count paid totals.
 
-## 8. Nhất quán cuối cùng, Outbox và xử lý lại
+## 8. Eventual Consistency, Outbox, and Reprocessing
 
-Có một “khoảng trống nguy hiểm” khi service làm hai việc: (1) ghi database, (2) gửi event. Ví dụ Payment ghi SUCCEEDED rồi ứng dụng chết trước khi gửi PaymentSucceeded. Hệ thống bên ngoài có thể tưởng đơn chưa thanh toán.
+There is a "danger gap" when a service performs two actions: (1) write to its database, (2) send an event. For example, Payment writes `SUCCEEDED` and crashes before sending `PaymentSucceeded`. Downstream systems may think the order is unpaid.
 
-**Transactional Outbox** giải quyết khoảng trống này theo mô hình:
+**Transactional Outbox** closes this gap with the following pattern:
 
-1. Trong **một transaction cục bộ**, Payment ghi trạng thái giao dịch và một bản ghi outbox mô tả PaymentSucceeded.
-2. Một publisher đọc outbox và chuyển event lên broker.
-3. Publisher đánh dấu đã phát hoặc theo dõi checkpoint; nếu lỗi, gửi lại.
-4. Consumer chấp nhận có event trùng và áp dụng idempotency.
+1. Within **one local transaction**, Payment writes the transaction state and an outbox record describing `PaymentSucceeded`.
+2. A publisher reads the outbox and sends the event to the broker.
+3. The publisher marks it sent or tracks a checkpoint; on failure, it retries.
+4. Consumers tolerate duplicate events and apply idempotency.
 
-Outbox tạo khả năng **ít nhất một lần** đến broker, không tự bảo đảm xử lý đúng một lần ở mọi hệ thống. Vì vậy **Outbox + consumer idempotent** là cặp giải pháp thường đi cùng nhau. Tương tự, Inventory/Shipping/Order cũng cần cơ chế không làm mất sự kiện của mình.
+Outbox provides **at-least-once** delivery to the broker—it does not automatically guarantee exactly-once processing across every system. Thus **Outbox + idempotent consumers** usually go hand in hand. Likewise, Inventory, Shipping, and Order need mechanisms to avoid losing their own events.
 
-**Eventual consistency** nghĩa là Order có thể còn hiển thị PENDING trong thời gian ngắn sau khi Inventory đã giữ hàng. Đây là độ trễ đồng bộ trạng thái giữa nhiều nguồn, không phải lỗi mặc định. Hệ thống cần đặt giới hạn chờ, thông tin UX và cách phát hiện đơn kẹt. Không dùng việc “không thấy event trong vài giây” làm chứng cứ chắc chắn để thu tiền hoặc hoàn tiền lần nữa.
+**Eventual consistency** means Order might briefly still show `PENDING` after Inventory has reserved stock. That is cross-source state synchronization lag, not automatically a bug. Systems need bounded wait times, clear UX messaging, and stuck-order detection. Never treat "no event seen for a few seconds" as proof to charge or refund again.
 
-### Các nguyên tắc khi retry
+### Retry Principles
 
-- Retry với **exponential backoff + jitter** và số lần/hạn chờ rõ ràng; tránh retry vô hạn nóng.
-- Phân biệt lỗi tạm thời (timeout, 503, hạn mức) và lỗi nghiệp vụ cuối cùng (hết hàng, yêu cầu không hợp lệ).
-- Gọi API có tác động tài chính bằng **idempotency key ổn định cho cùng payment operation**.
-- Sau khi retry cạn, chuyển message sang luồng xử lý lỗi/dead-letter queue có cảnh báo và khả năng replay có kiểm soát.
-- Với tác vụ quá thời hạn, có **reconciliation job** đối soát trạng thái Order–Payment–Inventory–Shipping để sửa chênh lệch dựa trên nguồn có thẩm quyền.
+- Retry with **exponential backoff + jitter** and explicit attempt/time limits; avoid tight infinite retry loops.
+- Separate transient errors (timeouts, 503, rate limits) from terminal business errors (out of stock, invalid request).
+- Call financially impactful APIs with a **stable idempotency key for the same payment operation**.
+- Once retries are exhausted, route messages to error handling/dead-letter queues with alerts and controlled replay capability.
+- For overdue operations, run a **reconciliation job** comparing Order–Payment–Inventory–Shipping states to resolve discrepancies against authoritative sources.
 
-### Webhook đến muộn hoặc không đúng thứ tự
+### Late or Out-of-Order Webhooks
 
-Một cổng thanh toán có thể gửi webhook thành công trước phản hồi HTTP, gửi lặp nhiều lần hoặc đến sau khi UI đã hết thời gian chờ. Payment Service phải xác minh chữ ký webhook, tìm giao dịch bằng external reference và đối chiếu trạng thái. Không suy luận dựa trên thứ tự nhận callback; không nhận event chưa xác thực như bằng chứng tiền đã vào.
+A payment gateway can send a success webhook before its HTTP response finishes, send duplicates, or deliver it after the UI times out. Payment Service must verify webhook signatures, look up transactions via external reference, and reconcile state. Never infer state from callback arrival order alone; never treat unverified events as proof funds arrived.
 
-## 9. Ranh giới giao dịch, dữ liệu và API
+## 9. Transaction, Data, and API Boundaries
 
-Mỗi service nên thực hiện thay đổi thuộc quyền mình trong một transaction cục bộ:
+Each service should execute changes under its authority within a local transaction:
 
-- Order lưu đơn, dòng hàng, snapshot thông tin giá lúc đặt và tiến trình Saga.
-- Inventory lưu reservation gắn với mã đơn và dòng SKU; có thao tác giữ, xác nhận/tiêu thụ và giải phóng.
-- Payment lưu payment attempt, refund và đối soát với nhà cung cấp.
-- Shipping lưu shipment, tracking và lịch sử trạng thái giao nhận.
+- Order stores orders, line items, price snapshots at checkout time, and Saga progress.
+- Inventory stores reservations tied to order IDs and SKUs, supporting reserve, confirm/consume, and release operations.
+- Payment stores payment attempts, refunds, and provider reconciliations.
+- Shipping stores shipments, tracking codes, and delivery status history.
 
-Không dùng một database chung rồi để Order trực tiếp update bảng Payment để “tiện”. Điều đó làm mất tính độc lập của bounded context và khiến quy tắc nghiệp vụ khó kiểm soát.
+Do not use a shared database and let Order directly update Payment's tables for "convenience." That breaks bounded-context independence and makes business invariants hard to control.
 
-Một API tối giản cho minh họa:
+A minimal illustrative API:
 
 ~~~text
-POST   /orders                 Tạo đơn và nhận orderId
-GET    /orders/{orderId}       Xem trạng thái tổng hợp
-POST   /orders/{orderId}/cancel Yêu cầu hủy (có kiểm tra điều kiện)
-GET    /orders/{orderId}/events Xem lịch sử sự kiện hiển thị cho người dùng
+POST   /orders                  Create order and return orderId
+GET    /orders/{orderId}        Get composite status
+POST   /orders/{orderId}/cancel Request cancellation (with condition checks)
+GET    /orders/{orderId}/events View user-facing event timeline
 ~~~
 
-Đây là **API hướng khách hàng**. Các dịch vụ nội bộ có thể sử dụng command/event qua broker, gRPC hoặc HTTP. Không buộc frontend gọi trực tiếp Inventory, Payment và Shipping rồi tự ráp một giao dịch xuyên dịch vụ.
+This is the **customer-facing API**. Internal services can communicate via commands/events over a broker, gRPC, or HTTP. Never force the frontend to call Inventory, Payment, and Shipping directly and stitch together a cross-service transaction itself.
 
-**Lưu ý bảo mật:** authorization phải bảo đảm người dùng chỉ xem/hủy đơn của mình; dữ liệu sự kiện trả về cho khách cần loại bỏ internal IDs, token, thông tin nhạy cảm và lý do lỗi nội bộ không cần thiết.
+**Security note:** authorization must ensure users can only view/cancel their own orders; event data returned to customers must strip internal IDs, tokens, sensitive data, and unnecessary internal error details.
 
-## 10. Khả năng quan sát: biết đơn đang ở bước nào
+## 10. Observability: Knowing Which Step an Order Is In
 
-Với một đơn hàng chạy qua nhiều service, chỉ nhìn log của Order là chưa đủ. Thiết kế tối thiểu nên có:
+With an order flowing across multiple services, reading Order logs alone is insufficient. A baseline design should include:
 
-| Tín hiệu | Ví dụ cần ghi nhận | Câu hỏi trả lời |
+| Signal | Example Fields to Record | Question Answered |
 | --- | --- | --- |
-| Structured logs | orderId, sagaId, correlationId, eventId, service, outcome | Bước nào thất bại? |
-| Distributed tracing | Trace từ POST /orders qua Order, Inventory, Payment, Shipping | Chậm ở đâu, call nào gây timeout? |
-| Metrics | số đơn PENDING quá hạn, tỷ lệ PaymentFailed, thời gian tạo vận đơn | Có sự cố trên diện rộng không? |
-| Audit trail nghiệp vụ | thời điểm giữ hàng, thanh toán, hoàn tiền, giao hàng | Có bằng chứng nào cho trạng thái cuối? |
-| Alert/reconciliation | COMPENSATING quá hạn, payment SUCCEEDED nhưng Order chưa cập nhật | Đơn nào cần can thiệp? |
+| Structured logs | `orderId`, `sagaId`, `correlationId`, `eventId`, `service`, `outcome` | Which step failed? |
+| Distributed tracing | Trace from `POST /orders` through Order, Inventory, Payment, Shipping | Where is it slow, which call timed out? |
+| Metrics | overdue `PENDING` orders, `PaymentFailed` rate, shipment creation latency | Is there a widespread outage? |
+| Business audit trail | timestamps of reservation, payment, refund, delivery | What evidence supports the final state? |
+| Alerts/reconciliation | overdue `COMPENSATING`, payment `SUCCEEDED` yet Order not updated | Which orders need intervention? |
 
-Ví dụ chuỗi log đã lược bỏ thông tin nhạy cảm:
+Example redacted log sequence:
 
 ~~~text
 2026-11-11T10:00:01Z order  orderId=ORD-1001 sagaId=SG-1 event=OrderPlaced
@@ -353,55 +353,55 @@ Ví dụ chuỗi log đã lược bỏ thông tin nhạy cảm:
 2026-11-11T10:00:06Z shipping orderId=ORD-1001 sagaId=SG-1 event=ShipmentCreated trackingCode=TRK-12345
 ~~~
 
-Các dòng minh họa chứng minh tiến trình đã đi tới **tạo vận đơn**, chưa chứng minh hàng đã giao. Để khẳng định đã giao, cần thêm bằng chứng ShipmentDelivered từ nguồn thích hợp.
+These illustrative lines prove progress reached **shipment creation**, not that the package was delivered. Confirming delivery requires `ShipmentDelivered` evidence from the authoritative source.
 
-Một bảng theo dõi Saga giúp đội vận hành thấy **bước hiện tại, bước trước đó, số lần retry, hành động bù còn chờ và thời hạn xử lý**. Đó là điều thiết yếu khi một bước bất đồng bộ kéo dài nhiều phút hoặc nhiều ngày.
+A Saga tracking table helps operations see **current step, previous step, retry count, pending compensations, and processing deadlines**. That is essential when an asynchronous step spans minutes or days.
 
-## 11. Cách thử nghiệm luồng này
+## 11. How to Test This Flow
 
-Khi dựng mô hình học tập, có thể dùng các service giả lập và message broker để kiểm tra các tình huống có ý nghĩa:
+When building a learning prototype, you can use mock services and a message broker to verify meaningful scenarios:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Có hàng, payment thành công, shipping tạo được vận đơn | PENDING → STOCK_RESERVED → PAID → FULFILLING; sau ShipmentDelivered mới DELIVERED |
-| Không đủ hàng | REJECTED; không thu tiền |
-| Payment bị từ chối | Giải phóng reservation; đơn không ở PAID |
-| Payment thành công nhưng shipping lỗi bắt buộc hủy | Hoàn tiền + giải phóng kho; trạng thái bù được theo dõi tới khi có xác nhận |
-| Gửi lại POST /orders cùng idempotency key | Không tạo đơn hoặc khoản thu thứ hai |
-| Phát lại PaymentSucceeded hai lần | Chỉ áp dụng một lần tác động nghiệp vụ |
-| Publisher chết sau commit nhưng trước publish | Outbox phát lại được event, Saga tiến tiếp |
-| Mất phản hồi cổng thanh toán | Đối soát trạng thái thay vì mặc định thu lại |
-| Webhook/ShipmentDelivered đến trễ hoặc đảo thứ tự | Không làm trạng thái đơn lùi sai |
-| Notification lỗi | Ghi retry thông báo; không hoàn tác thanh toán/giao hàng |
+| In stock, payment succeeds, shipping creates waybill | `PENDING` → `STOCK_RESERVED` → `PAID` → `FULFILLING`; `DELIVERED` only after `ShipmentDelivered` |
+| Out of stock | `REJECTED`; no charge |
+| Payment declined | Reservation released; order is not `PAID` |
+| Payment succeeds but shipping fails forcing cancellation | Refund + release stock; compensation states tracked until confirmed |
+| Resending `POST /orders` with same idempotency key | Does not create a second order or second charge |
+| Replaying `PaymentSucceeded` twice | Business side effect applied only once |
+| Publisher crashes after commit before publish | Outbox still publishes event; Saga advances |
+| Payment gateway response lost | Reconcile status instead of blindly charging again |
+| Late or out-of-order webhook/`ShipmentDelivered` | Does not erroneously regress order status |
+| Notification failure | Logs/retries notification; does not undo payment or delivery |
 
-Đối với một demo, có thể bắt đầu bằng một cơ sở dữ liệu riêng cho mỗi bounded context (hoặc mô phỏng ranh giới độc lập), một nơi lưu tiến trình Saga và một publisher/consumer sự kiện. Chọn **một luồng thành công và hai luồng lỗi** trước khi mở rộng; giá trị nằm ở việc thấy rõ chuyển trạng thái và hành động bù.
+For a demo, start with one dedicated database per bounded context (or simulated independent boundaries), one Saga state store, and one event publisher/consumer. Pick **one happy path and two failure flows** before expanding; the real value lies in seeing state transitions and compensating actions clearly.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**“Microservices là gọi HTTP tuần tự từ Service A đến B đến C.”** HTTP chỉ là một cách giao tiếp. Với quy trình dài, các sự kiện bất đồng bộ và Saga giúp giảm thời gian giữ kết nối, nhưng mang thêm trách nhiệm retry, idempotency và giám sát.
+**"Microservices means calling HTTP sequentially from Service A to B to C."** HTTP is just one transport. For long-running workflows, asynchronous events and Sagas avoid holding connections open, though they add retry, idempotency, and monitoring responsibilities.
 
-**“Order đã được tạo nghĩa là mua hàng thành công.”** Đơn có thể mới PENDING. Hợp đồng API phải phân biệt “nhận yêu cầu” với “đã thu tiền” và “đã giao”.
+**"Order created means purchase succeeded."** The order may still be `PENDING`. API contracts must distinguish "request accepted" from "paid" and "delivered."
 
-**“Rollback sẽ tự trả tiền và trả hàng.”** Không có rollback chung giữa nhiều database và cổng thanh toán bên ngoài. Phải thiết kế nghiệp vụ bù, xác nhận kết quả và có phương án xử lý ngoại lệ.
+**"Rollback will automatically refund money and return stock."** There is no universal rollback across multiple databases and external payment gateways. Compensating workflows, confirmation checks, and exception handling must be designed explicitly.
 
-**“Broker bảo đảm mỗi event chỉ xuất hiện đúng một lần.”** Không nên dựa vào giả định đó ở toàn bộ hệ thống. Hệ thống cần chống lặp ở mức nghiệp vụ.
+**"The broker guarantees each event appears exactly once."** Do not rely on that assumption system-wide. Applications need business-level deduplication.
 
-**“Timeout nghĩa là bước đó thất bại.”** Timeout chỉ chứng minh không nhận được kết quả đúng hạn. Cần query trạng thái/đối soát trước khi hành động mang tính tài chính.
+**"Timeout means that step failed."** Timeout only proves no result arrived in time. Query status/reconcile before taking financial actions.
 
-**“ShipmentCreated nghĩa là Delivered.”** Tạo vận đơn là bắt đầu quá trình giao nhận; chỉ xác nhận thực tế từ Shipping mới cho phép kết luận đã giao.
+**"`ShipmentCreated` means Delivered."** Creating a waybill only starts shipping; only genuine delivery confirmation from Shipping allows concluding delivered.
 
-## 13. Tự kiểm tra hiểu bài
+## 13. Self-Check Questions
 
-1. Nếu đã tạo Order nhưng Inventory báo hết hàng, bước nào chắc chắn không nên xảy ra tiếp theo trong luồng minh họa?
-2. Tại sao Inventory phải *reserve* thay vì chỉ *check availability* trước khi thanh toán?
-3. PaymentSucceeded đã ghi vào database nhưng event chưa tới Order. Cơ chế nào giúp sự kiện được phát lại an toàn?
-4. Nếu Shipping không thể tạo vận đơn sau khi PaymentSucceeded, những hành động nghiệp vụ nào phải được theo dõi?
-5. Điều gì xảy ra nếu PaymentSucceeded bị nhận hai lần? Bạn dùng định danh nào để chống xử lý trùng?
-6. Khách thấy trạng thái PENDING trong khi Payment Service đã thu tiền. Bạn cần phân biệt độ trễ nhất quán với lỗi thật như thế nào?
-7. Vì sao thông báo email lỗi không nên làm đơn ở trạng thái DELIVERED quay về trạng thái trước đó?
+1. If Order is created but Inventory reports out-of-stock, which step must definitely not run next in the illustrative flow?
+2. Why must Inventory *reserve* rather than merely *check availability* before payment?
+3. `PaymentSucceeded` was written to the database, but the event never reached Order. Which pattern allows safely publishing the event afterward?
+4. If Shipping cannot create a shipment after `PaymentSucceeded`, which business actions must be tracked?
+5. What happens if `PaymentSucceeded` is delivered twice? Which identifier prevents duplicate processing?
+6. A customer sees `PENDING` while Payment Service has already collected money. How do you distinguish normal consistency lag from a genuine failure?
+7. Why should a failed email notification not revert a `DELIVERED` order back to an earlier status?
 
-Gợi ý tự diễn đạt lại luồng bằng một câu: **Nhận đơn → giữ hàng → xác nhận thanh toán → tạo vận đơn → giao hàng; khi bước sau thất bại, xử lý bù các bước trước và đối soát đến khi trạng thái nhất quán.**
+One-sentence summary prompt to test yourself: **Accept order → reserve stock → confirm payment → create shipment → deliver; when a later step fails, compensate earlier steps and reconcile until state converges.**
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Một checkout trong kiến trúc Microservices là **một tiến trình nghiệp vụ có nhiều trạng thái**, trải qua các dịch vụ sở hữu dữ liệu riêng. Mỗi thành phần phải công bố sự thật về công việc của chính mình; nơi điều phối ghép các sự thật đó thành hành trình đơn hàng. Để luồng này đáng tin cậy, hãy thiết kế từ đầu **idempotency, Saga/compensation, Outbox, retry có kiểm soát, xác minh callback, reconciliation và observability**. Mục tiêu không chỉ là minh họa các mũi tên giữa service, mà còn hiểu hệ thống sẽ giữ đúng dữ liệu và quyền lợi khách hàng khi một mũi tên thất bại.
+Checkout in a Microservices architecture is **a multi-state business workflow** spanning services that own separate data. Each component must publish truths about its own work; the coordinator stitches those truths into the order journey. To make this flow reliable, design upfront for **idempotency, Saga/compensation, Outbox, controlled retries, callback verification, reconciliation, and observability**. The goal is not merely drawing arrows between services, but ensuring the system preserves accurate data and customer trust when any arrow fails.

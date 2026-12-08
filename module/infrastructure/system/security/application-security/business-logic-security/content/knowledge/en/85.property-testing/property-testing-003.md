@@ -1,122 +1,122 @@
 # Amount conservation property
 
-## 1. Bảo toàn số tiền là thuộc tính gì?
+## 1. What is an amount conservation property?
 
-Trong bảo mật logic nghiệp vụ, **amount conservation property** là thuộc tính kiểm tra rằng các thao tác chỉ dịch chuyển số tiền theo quy tắc được phép, không tự tạo thêm hoặc làm mất tiền do lỗi tính toán, thiếu bút toán, retry hoặc chuyển trạng thái sai.
+In business logic security, an **amount conservation property** verifies that operations only move money according to permitted rules, without creating or losing funds due to calculation bugs, missing ledger entries, retries, or invalid state transitions.
 
-Ví dụ, một ví bị trừ 10.000 đồng nhưng ví nhận chỉ được cộng 9.000 đồng. Nếu không có khoản phí, thuế hay đích nhận hợp lệ cho 1.000 đồng còn lại, thao tác đã vi phạm bảo toàn số tiền. Ngược lại, cộng tiền cho ví nhận mà không trừ nguồn có thể tạo ra giá trị ngoài ý muốn.
+For example, if one wallet is debited 10,000 VND while the recipient wallet is credited only 9,000 VND, and there is no valid fee, tax, or recipient for the remaining 1,000 VND, the operation violates amount conservation. Conversely, crediting a recipient wallet without debiting the source can create unintended value.
 
-Property-based testing diễn đạt quy tắc tổng quát rồi sinh nhiều dữ liệu và chuỗi thao tác để tìm phản ví dụ. Thay vì chỉ kiểm tra một lần chuyển 10.000 đồng, ta kiểm tra các số tiền nhỏ, số dư sát giới hạn, phí làm tròn, yêu cầu trùng và các lịch thực thi cạnh tranh.
+Property-based testing expresses the general rule and then generates diverse data and operation sequences to search for counterexamples. Instead of testing only a single 10,000 VND transfer, we test small amounts, near-limit balances, fee rounding, duplicate requests, and concurrent execution schedules.
 
-Trong chương **Property Testing** của module bảo mật logic nghiệp vụ, bài học tập trung vào:
+In the **Property Testing** chapter of the business logic security module, this lesson focuses on:
 
-- Xác định đúng phạm vi, đơn vị và phương trình bảo toàn.
-- Sinh dữ liệu để tìm lỗi số học và lỗi chuyển trạng thái.
-- Kiểm tra tác dụng đã commit, không chỉ giá trị trả về.
-- Kết hợp bảo toàn với quyền theo đối tượng, hạn mức, transaction và idempotency.
-- Thu nhỏ một phản ví dụ thành tình huống có thể tái hiện.
+- Defining the exact scope, units, and conservation equation.
+- Generating data to uncover arithmetic and state transition bugs.
+- Checking committed effects rather than just return values.
+- Combining conservation with object-level authorization, limits, transactions, and idempotency.
+- Shrinking a counterexample into a reproducible scenario.
 
-Bảo toàn là một điều kiện quan trọng, nhưng chưa chứng minh mọi dòng tiền đều hợp lệ. Một lệnh chuyển tiền trái quyền vẫn có thể trừ nguồn và cộng đích hoàn toàn cân bằng.
+Conservation is an important condition, but it does not prove that every money movement is valid. An unauthorized transfer can still debit a source and credit a destination in perfect balance.
 
-## 2. Xác định ranh giới trước khi viết phương trình
+## 2. Defining boundaries before writing the equation
 
-### 2.1. Phạm vi đóng
+### 2.1. Closed scope
 
-Giả sử một hệ thống ví nội bộ quản lý hai ví và một tài khoản phí. Cả ba cùng dùng một loại tiền, không có nạp hoặc rút tiền ra ngoài trong thao tác đang kiểm tra.
+Suppose an internal wallet system manages two wallets and a fee account. All three share the same currency, with no external deposits or withdrawals during the operation under test.
 
-Gọi:
+Let:
 
-- `A_i`: số tiền khả dụng của ví i.
-- `H_i`: số tiền đang giữ chỗ của ví i.
-- `F`: số tiền ở tài khoản phí trong phạm vi mô hình.
-- `T`: tổng giá trị trong phạm vi đó.
+- `A_i`: available balance of wallet i.
+- `H_i`: reserved balance of wallet i.
+- `F`: balance in the fee account within the model's scope.
+- `T`: total value within that scope.
 
-Nếu khả dụng và giữ chỗ là hai phần tách biệt, ta có:
+If available and reserved are separate buckets, we have:
 
 ```text
 T = sum(A_i + H_i) + F
 
-Với một chuyển dịch nội bộ hợp lệ:
+For a valid internal movement:
 T_after = T_before
 ```
 
-Phải cộng các ngăn tiền **không trùng nhau**. Nếu một trường `balance` đã bao gồm tiền giữ chỗ, không được tính `balance + reserved` vì sẽ đếm tiền hai lần.
+You must sum **non-overlapping** money buckets. If a `balance` field already includes reserved funds, do not compute `balance + reserved`, or funds will be counted twice.
 
-Mô hình này là mô hình ví đơn giản của bài học. Nó không yêu cầu cộng tùy tiện mọi tài khoản kế toán trong một hệ thống thực tế.
+This model is a simplified wallet model for the lesson. It does not require arbitrarily summing every accounting ledger in a real system.
 
-### 2.2. Phạm vi có tiền đi vào hoặc đi ra
+### 2.2. Scope with external inflows or outflows
 
-Nếu phạm vi chỉ bao gồm các ví khách hàng, một khoản phí chuyển sang tài khoản nền tảng nằm ngoài phạm vi sẽ làm tổng ví giảm hợp lệ. Khi đó cần ghi nhận dòng tiền qua ranh giới:
+If the scope includes only customer wallets, a fee transferred to an out-of-scope platform account will validly reduce the wallet total. In that case, flows across the boundary must be accounted for:
 
 ```text
 T_after - T_before
     = authorizedExternalIn - authorizedExternalOut
 ```
 
-Ví dụ:
+Examples:
 
-| Sự kiện | Ảnh hưởng lên tổng trong phạm vi |
+| Event | Impact on in-scope total |
 | --- | --- |
-| Chuyển giữa hai ví đều nằm trong phạm vi | Không đổi |
-| Nạp tiền đã được xác nhận từ bên ngoài | Tăng đúng số tiền nạp được công nhận |
-| Rút tiền thành công ra ngoài | Giảm đúng số tiền rút theo hợp đồng |
-| Thu phí vào tài khoản phí nằm ngoài phạm vi | Giảm đúng khoản phí đó |
-| Chuyển từ khả dụng sang giữ chỗ trong cùng ví | Không đổi nếu cả hai ngăn đều được tính |
+| Transfer between two in-scope wallets | Unchanged |
+| Confirmed external deposit | Increases by the recognized deposited amount |
+| Successful external withdrawal | Decreases by the contracted withdrawal amount |
+| Fee collected into an out-of-scope fee account | Decreases by that fee amount |
+| Move from available to reserved within the same wallet | Unchanged if both buckets are counted |
 
-Nguồn xác định dòng tiền ngoài phải độc lập với lỗi đang tìm. Nếu lấy chính các bút toán vừa được hệ thống ghi sai để suy ra “tiền đi vào hợp lệ”, phương trình có thể tự khớp dù hệ thống tạo tiền trái phép.
+The source determining external flows must be independent of the bug being sought. If you read the system's own erroneously written entries to infer "valid inflows", the equation may balance itself even when the system created unauthorized money.
 
-### 2.3. Phân tách theo loại tiền và phạm vi sở hữu
+### 2.3. Separating by currency and ownership scope
 
-Không cộng 100 đơn vị của loại tiền này với 100 đơn vị của loại tiền khác rồi coi tổng 200 là một bất biến có ý nghĩa.
+Do not add 100 units of one currency to 100 units of another and treat a total of 200 as a meaningful invariant.
 
-Kiểm tra theo từng `currency` và phạm vi sổ đã xác định. Nếu hệ thống yêu cầu cách ly tenant, còn phải kiểm tra không có chuyển dịch qua tenant trái quyền. Một giao dịch chuyển sai từ tenant A sang tenant B có thể giữ nguyên tổng toàn nền tảng nhưng vẫn là lỗi bảo mật nghiêm trọng.
+Check per `currency` and per defined ledger scope. If the system requires tenant isolation, you must also verify there is no unauthorized cross-tenant movement. An erroneous transfer from tenant A to tenant B might preserve the platform-wide total yet still be a severe security vulnerability.
 
-Nếu tài khoản phí dùng chung ngoài tenant, hoặc có thanh toán liên tenant được cho phép, biểu diễn rõ các dòng qua ranh giới thay vì ép mọi tổng của tenant phải luôn bằng nhau.
+If a fee account is shared across tenants, or authorized cross-tenant settlements exist, explicitly model cross-boundary flows rather than forcing every tenant total to always remain constant.
 
-## 3. Ví dụ xuyên suốt: chuyển tiền có phí và giữ chỗ
+## 3. Running example: transfer with fee and reservation
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-1. Alice và Bob thuộc cùng tenant; Alice có quyền chuyển từ ví của mình.
-2. Số tiền yêu cầu `gross` phải lớn hơn 0.
-3. Phí được khấu trừ từ `gross`, không thu thêm ngoài `gross`.
-4. Bob nhận `net = gross - fee`.
-5. Server quyết định chính sách phí; client không được tự đặt `fee` hoặc `net`.
-6. Một lệnh chỉ được quyết toán hoặc giải phóng giữ chỗ một lần.
-7. Không cho phép âm số dư khả dụng, giữ chỗ hoặc số dư ví nhận.
-8. Các dữ liệu ảnh hưởng phê duyệt, nếu quy trình có phê duyệt, phải khớp nội dung đã được phép thực hiện.
+1. Alice and Bob belong to the same tenant; Alice is authorized to transfer from her wallet.
+2. The requested amount `gross` must be greater than 0.
+3. The fee is deducted from `gross`, not charged on top of `gross`.
+4. Bob receives `net = gross - fee`.
+5. The server decides the fee policy; the client cannot supply `fee` or `net`.
+6. A command can be settled or released from reservation only once.
+7. Available, reserved, or recipient balances must never become negative.
+8. Approval-affecting data, if the workflow includes approval, must match the authorized content.
 
-Giả sử Alice có 100.000 đồng, Bob có 50.000 đồng, phí bằng 2% số tiền chuyển. Alice yêu cầu chuyển `gross = 10.000`.
+Suppose Alice has 100,000 VND, Bob has 50,000 VND, and the fee is 2% of the transfer amount. Alice requests a transfer of `gross = 10,000`.
 
-| Thời điểm | Alice khả dụng | Alice giữ chỗ | Bob khả dụng | Tài khoản phí | Tổng |
+| Moment | Alice available | Alice reserved | Bob available | Fee account | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ban đầu | 100.000 | 0 | 50.000 | 0 | 150.000 |
-| Đã giữ chỗ | 90.000 | 10.000 | 50.000 | 0 | 150.000 |
-| Đã quyết toán | 90.000 | 0 | 59.800 | 200 | 150.000 |
+| Initial | 100,000 | 0 | 50,000 | 0 | 150,000 |
+| Reserved | 90,000 | 10,000 | 50,000 | 0 | 150,000 |
+| Settled | 90,000 | 0 | 59,800 | 200 | 150,000 |
 
-Nếu hủy trước quyết toán, 10.000 đồng được chuyển từ ngăn giữ chỗ về khả dụng của Alice. Không cộng tiền vào Bob hoặc tài khoản phí.
+If cancelled before settlement, 10,000 VND moves from Alice's reserved bucket back to available. Nothing is credited to Bob or the fee account.
 
-Nếu yêu cầu quyết toán được gửi lại sau khi đã thành công, cả bốn ngăn phải giữ nguyên. Tuy nhiên, chỉ kiểm tra tổng chưa đủ: quyết toán trùng có thể đồng thời trừ Alice và cộng Bob, khiến tổng vẫn bằng 150.000 nhưng Alice bị mất tiền hai lần.
+If the settlement request is resent after already succeeding, all four buckets must remain unchanged. However, checking the total alone is insufficient: duplicate settlement could simultaneously debit Alice and credit Bob, keeping the total at 150,000 while charging Alice twice.
 
-## 4. Từ bảo toàn tổng đến bộ bất biến đủ mạnh
+## 4. From total conservation to a sufficiently strong invariant suite
 
-Một bộ property nên kết hợp các điều kiện sau:
+A property suite should combine the following conditions:
 
-| Mã | Thuộc tính | Lỗi có thể phát hiện |
+| Code | Property | Detectable bugs |
 | --- | --- | --- |
-| P1 | Tổng trong phạm vi thay đổi đúng dòng tiền qua ranh giới | Tạo hoặc mất tiền |
-| P2 | Mỗi thao tác ghi đúng biến động trên từng tài khoản | Trừ đúng tổng nhưng cộng sai người hoặc sai phí |
-| P3 | Các ngăn bị cấm âm luôn không âm | Chi tiêu vượt số dư dù tổng vẫn cân bằng |
-| P4 | Retry của cùng thao tác không tạo thêm tác dụng tiền tệ | Trừ và cộng lặp nhưng vẫn bảo toàn tổng |
-| P5 | Thao tác bị từ chối nghiệp vụ không đổi số dư hoặc bút toán tiền | Từ chối sau khi đã trừ nguồn |
-| P6 | Trạng thái và bút toán khớp nhau | Đã báo hoàn tất nhưng còn tiền giữ chỗ |
-| P7 | Mỗi quyết toán hoặc hoàn tiền hợp lệ có đúng định danh nghiệp vụ | Dùng key mới để xử lý lại cùng nghĩa vụ thanh toán |
-| P8 | Actor, đối tượng và nội dung đều được phép | Chuyển tiền trái quyền nhưng cân bằng số học |
-| P9 | Ledger và projection số dư đối chiếu được | Ledger đúng nhưng ví hiển thị hoặc cho phép chi sai |
+| P1 | In-scope total changes by exact boundary flows | Money creation or loss |
+| P2 | Each operation records exact deltas per account | Correct total debited, wrong recipient or wrong fee |
+| P3 | Non-negative buckets remain non-negative | Spending beyond balance while total still balances |
+| P4 | Retry of the same operation produces no extra monetary effect | Repeated debit and credit that still conserves total |
+| P5 | Business-rejected operation changes no balances or entries | Rejecting after already debiting source |
+| P6 | State and ledger entries match | Reported completed while reserved funds remain |
+| P7 | Each valid settlement or refund has a single business identity | Using a new key to reprocess the same payment obligation |
+| P8 | Actor, target object, and payload are all authorized | Unauthorized transfer that is arithmetically balanced |
+| P9 | Ledger and balance projection reconcile | Ledger is right, but wallet displays or allows overspending |
 
-Đối với sổ kép, một nguyên tắc là tổng nợ bằng tổng có trong mỗi nhóm bút toán đã ghi sổ, theo loại tiền. Nợ và có tăng hay giảm số dư tùy loại tài khoản; không nên suy ra rằng cộng mọi số dư hiển thị luôn phải bằng 0. Tham khảo [TigerBeetle — Financial Accounting](https://docs.tigerbeetle.com/coding/financial-accounting/).
+For double-entry accounting, a core principle is that total debits equal total credits within each posted entry group, per currency. Whether debits and credits increase or decrease a balance depends on the account type; one should not assume summing all displayed balances always equals 0. See [TigerBeetle — Financial Accounting](https://docs.tigerbeetle.com/coding/financial-accounting/).
 
-Trong mô hình ví ở bài này, có thể dùng các biến động có dấu:
+In this lesson's wallet model, signed deltas can be used:
 
 ```text
 deltaAlice = -gross
@@ -126,29 +126,29 @@ deltaFee   = fee
 deltaAlice + deltaBob + deltaFee = 0
 ```
 
-Ngoài kiểm tra từng thao tác, kiểm tra lại tổng và đối chiếu projection sau một chuỗi thao tác. Hai lớp quan sát giúp phân biệt sai bút toán với sai cập nhật số dư.
+Beyond checking individual operations, re-check totals and reconcile projections after a sequence of operations. Two observation layers help distinguish entry mistakes from balance-update mistakes.
 
-## 5. Chọn biểu diễn tiền để property không bị số học đánh lừa
+## 5. Choosing money representations so arithmetic does not fool properties
 
-### 5.1. Số nguyên theo đơn vị nhỏ nhất
+### 5.1. Integers in smallest currency units
 
-Một lựa chọn là lưu `Money(currency, minorUnits)`, trong đó `minorUnits` là số nguyên theo đơn vị nhỏ nhất mà hệ thống hỗ trợ cho loại tiền đó.
+One option is storing `Money(currency, minorUnits)`, where `minorUnits` is an integer in the smallest unit supported by the system for that currency.
 
-Trong các ví dụ chuyển tiền của bài, mọi số tiền là số nguyên đồng và cùng dùng VND. Khi áp dụng cho sản phẩm khác, số chữ số thập phân phải theo cấu hình tiền tệ do server quản lý.
+In the transfer examples of this lesson, all amounts are integer VND and use the same currency. When applied to other products, the number of decimal places must follow server-managed currency configuration.
 
-Không dùng `float` hoặc `double` làm oracle cho tiền cần chính xác theo đơn vị nhỏ nhất. Cũng không dùng phép cộng `long` không kiểm soát tràn số để kiểm tra chính một hệ thống dùng `long`: lỗi tràn tương tự có thể xuất hiện ở cả hai phía.
+Do not use `float` or `double` as an oracle for money requiring minor-unit precision. Nor should you use unchecked `long` addition to test a system that also uses `long`: the same overflow bug could appear on both sides.
 
-Có thể dùng:
+You can use:
 
-- `Math.addExact`, `subtractExact`, `multiplyExact` để phát hiện tràn trong những phép tính phù hợp.
-- `BigInteger` trong mô hình tham chiếu và phép tổng hợp của test.
-- Giới hạn nghiệp vụ rõ ràng để không vượt khả năng biểu diễn của storage.
+- `Math.addExact`, `subtractExact`, `multiplyExact` to catch overflow in appropriate calculations.
+- `BigInteger` in the reference model and test aggregations.
+- Explicit business caps so values stay within storage representation limits.
 
-Phát hiện tràn số chưa đủ. Nếu phép tính thất bại, không được để lại một phần cập nhật đã commit.
+Detecting overflow is not enough. If a calculation fails, no partial updates may remain committed.
 
-### 5.2. Khi đầu vào là số thập phân
+### 5.2. When inputs are decimal strings
 
-Nếu API nhận chuỗi số thập phân, hãy chuyển đổi theo chính sách cụ thể. Ví dụ sau chọn **từ chối phần lẻ không biểu diễn chính xác**, không tự làm tròn:
+If an API accepts decimal strings, convert them according to a specific policy. The example below chooses to **reject fractional parts that cannot be represented exactly**, rather than rounding automatically:
 
 ```java
 static long toMinorUnits(String text, int currencyScale) {
@@ -164,105 +164,105 @@ static long toMinorUnits(String text, int currencyScale) {
 }
 ```
 
-`currencyScale` trong ví dụ phải đến từ cấu hình tin cậy. Việc chấp nhận số 0, độ dài chuỗi, ký pháp số và giới hạn số tiền là các quy tắc đầu vào bổ sung của sản phẩm.
+`currencyScale` in the example must come from a trusted configuration. Accepting zero, string length, numeric notation, and amount limits are additional product input rules.
 
-`BigDecimal` cho phép điều khiển scale và cách làm tròn; `longValueExact()` phát hiện giá trị không chuyển chính xác được sang `long`. Khi so sánh giá trị số, cần hiểu rằng `equals` của `BigDecimal` còn xét scale, còn `compareTo` so sánh theo giá trị số. Xem [Java — BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html).
+`BigDecimal` allows controlling scale and rounding mode; `longValueExact()` catches values that cannot convert accurately to `long`. When comparing numeric values, understand that `BigDecimal.equals` also considers scale, whereas `compareTo` compares numeric value. See [Java — BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html).
 
-Không xây `BigDecimal` từ một giá trị `double` đã mất độ chính xác rồi kỳ vọng lấy lại giá trị thập phân ban đầu.
+Do not construct a `BigDecimal` from an imprecise `double` and expect to recover the original decimal value.
 
-### 5.3. Phí và số dư làm tròn phải có chính sách
+### 5.3. Fees and rounding remainders require a policy
 
-Giả sử chính sách phí minh họa là:
+Suppose the illustrative fee policy is:
 
 ```text
 fee = floor(gross * feeBps / 10_000)
 net = gross - fee
 ```
 
-Công thức này chỉ dùng cho các giá trị không âm trong hợp đồng ví dụ. Basis point là một phần mười nghìn; mức 200 tương ứng 2%.
+This formula applies only to non-negative values in the example contract. A basis point is one ten-thousandth; 200 corresponds to 2%.
 
-Oracle nên tính phép nhân bằng `BigInteger` rồi chia theo chính sách. Không dùng trực tiếp hàm tính phí production để tính kết quả mong đợi.
+The oracle should multiply using `BigInteger` and divide per policy. Do not call the production fee calculation function directly to compute expected results.
 
-Nếu chia 100 đơn vị nhỏ nhất cho ba người, làm tròn riêng thành 33, 33, 33 sẽ thiếu một đơn vị. Có thể phân bổ thành 34, 33, 33 theo thứ tự ưu tiên ổn định đã công bố. Property cần kiểm tra tổng phần chia bằng 100 và đúng quy tắc nhận phần dư.
+If splitting 100 minor units across three recipients, rounding individually to 33, 33, 33 leaves one unit short. You can allocate 34, 33, 33 according to a published deterministic priority order. Properties must verify that the sum of shares equals 100 and follows the remainder allocation rule.
 
-Một tài khoản hoặc trường “chênh lệch làm tròn” chỉ hợp lệ khi có chính sách xác định cách phát sinh và giới hạn của nó. Không dùng nó như chỗ tự động nhét mọi sai lệch để làm phương trình cân bằng.
+A "rounding discrepancy" account or field is valid only when there is an explicit policy governing how it arises and its bounds. Never use it as a dumping ground to absorb arbitrary mismatches and force an equation to balance.
 
-Đối với số tiền đã quy về đơn vị nguyên, kiểm tra bằng nhau chính xác. Điều kiện kiểu `abs(after - before) <= 1` trên mỗi giao dịch có thể bỏ qua một đơn vị thất thoát lặp lại hàng nghìn lần.
+For amounts normalized to integer minor units, assert exact equality. Tolerances like `abs(after - before) <= 1` per transaction can ignore a one-unit leak repeated thousands of times.
 
-## 6. Cấu trúc của một property có khả năng bắt lỗi
+## 6. Structure of a fault-catching property
 
-Một property tốt có bốn phần rõ ràng:
+A good property has four clear parts:
 
 ```text
-For all: trạng thái ban đầu và đầu vào được sinh
-Given: hợp đồng, quyền và chính sách đã xác định
-When: gọi hệ thống cần kiểm tra
-Then: so sánh trạng thái đã commit với mô hình độc lập
-      và kiểm tra toàn bộ bất biến liên quan
+For all: generated initial states and inputs
+Given: defined contract, permissions, and policies
+When: invoke the system under test
+Then: compare committed state against the independent model
+      and verify all relevant invariants
 ```
 
-Đối với thao tác hợp lệ, không chỉ yêu cầu “tổng không đổi”. Cần chứng minh thao tác được chấp nhận và tạo đúng biến động. Một implementation luôn từ chối mọi yêu cầu cũng giữ nguyên tổng, nhưng không đáp ứng nghiệp vụ.
+For valid operations, do not require only "total unchanged". You must prove the operation is accepted and produces the exact deltas. An implementation that always rejects every request also leaves the total unchanged, yet fails business requirements.
 
-Đối với thao tác bị cấm, yêu cầu kết quả từ chối cụ thể và không có biến động tiền tệ. Không coi timeout hoặc lỗi kết nối là một lời từ chối chắc chắn: thao tác có thể đã commit trước khi mất phản hồi.
+For forbidden operations, require a specific rejection outcome and no monetary changes. Do not treat a timeout or connection error as a guaranteed rejection: the operation might have committed before the response was lost.
 
-Oracle nên có ít nhất hai góc nhìn:
+The oracle should have at least two perspectives:
 
-- **Mô hình kỳ vọng:** tính biến động từ trạng thái ban đầu, dữ liệu được phép và chính sách tham chiếu.
-- **Quan sát hệ thống:** đọc số dư, bút toán, trạng thái và tác dụng bên ngoài thực tế.
+- **Expected model:** computes deltas from initial state, authorized data, and reference policy.
+- **System observation:** reads actual balances, ledger entries, status, and external effects.
 
-Không đọc số dư trước ở một thời điểm và từng tài khoản sau ở những thời điểm không nhất quán khi hệ thống đang có giao dịch khác. Trong test tích hợp, dùng snapshot nhất quán hoặc cô lập toàn bộ phạm vi dữ liệu của ca. Một tổng ghép từ nhiều ảnh chụp khác nhau có thể báo sai rằng tiền bị mất.
+Do not read initial balances at one point in time and individual accounts afterward at inconsistent points while other transactions are running. In integration tests, use a consistent snapshot or isolate the entire test case's data scope. A total assembled from snapshots at different instants can falsely report lost money.
 
-## 7. Thiết kế generator theo rủi ro nghiệp vụ
+## 7. Designing generators around business risks
 
-### 7.1. Sinh dữ liệu hợp lệ theo quan hệ
+### 7.1. Generating valid data relationally
 
-Với hợp đồng phí khấu trừ từ `gross`, ví nguồn chỉ cần đủ `gross`, không phải `gross + fee`. Generator phải phản ánh đúng hợp đồng này.
+Under a contract where fees are deducted from `gross`, the source wallet only needs `gross`, not `gross + fee`. Generators must accurately reflect this contract.
 
-Một chiến lược:
+One strategy:
 
-1. Sinh `gross > 0`.
-2. Sinh phần dư khả dụng `extra >= 0`.
-3. Đặt số dư Alice ban đầu bằng `gross + extra`.
-4. Sinh số dư Bob và mức phí trong giới hạn server cho phép.
-5. Tạo hai ví cùng tenant, cùng loại tiền, actor sở hữu ví nguồn.
+1. Generate `gross > 0`.
+2. Generate spare available balance `extra >= 0`.
+3. Set Alice's initial balance to `gross + extra`.
+4. Generate Bob's balance and fee rate within server-permitted bounds.
+5. Create two wallets in the same tenant, same currency, with the actor owning the source wallet.
 
-Quan hệ giữa các giá trị được tạo ngay từ đầu giúp giảm việc loại mẫu. Không sinh độc lập số dư và số tiền rồi loại hầu hết dữ liệu vì không đủ tiền.
+Building relationships between values upfront reduces sample discarding. Do not independently generate balances and amounts and then discard most samples due to insufficient funds.
 
-### 7.2. Sinh nhóm dữ liệu không hợp lệ riêng
+### 7.2. Generating invalid data groups separately
 
-| Nhóm | Mẫu cần có | Điều mong đợi |
+| Group | Samples to include | Expectation |
 | --- | --- | --- |
-| Số tiền không hợp lệ | Âm, bằng 0 nếu bị cấm, vượt giới hạn sản phẩm | Từ chối và không đổi dữ liệu tiền |
-| Không đủ tiền | `gross = available + 1` | Không trừ nguồn hoặc tạo giữ chỗ |
-| Nguy cơ tràn | Cộng tiền đích vượt miền storage | Từ chối an toàn, không cập nhật một phần |
-| Khác loại tiền | Nguồn và đích không tương thích | Không tự coi hai đơn vị là một |
-| Sai quyền | Đổi source wallet ID hoặc tenant | Không có bút toán trái quyền |
-| Sửa tham số do server quyết định | Chèn `fee`, `net`, `approvedAmount` | Không áp dụng giá trị giả mạo |
-| Sai trạng thái | Quyết toán sau khi đã giải phóng giữ chỗ | Không tạo tác dụng tiền lần hai |
-| Xung đột idempotency | Cùng key nhưng khác nội dung có ý nghĩa | Không thực hiện nhầm hoặc trả nhầm kết quả |
+| Invalid amount | Negative, 0 if forbidden, exceeding product limits | Reject and leave monetary data unchanged |
+| Insufficient funds | `gross = available + 1` | Do not debit source or create reservation |
+| Overflow risk | Crediting recipient exceeds storage domain | Reject safely, no partial update |
+| Currency mismatch | Incompatible source and destination | Never treat two currencies as one |
+| Unauthorized | Change source wallet ID or tenant | No unauthorized ledger entries |
+| Tamper server-owned parameters | Inject `fee`, `net`, `approvedAmount` | Forged values are not applied |
+| Invalid state | Settle after reservation was already released | Do not create a second monetary effect |
+| Idempotency conflict | Same key with semantically different payload | Do not misexecute or return wrong result |
 
-Giới hạn storage có thể hẹp hơn `long`, chẳng hạn một cột số với precision cố định. Property cần kiểm tra giới hạn thực tế của hợp đồng và database.
+Storage limits may be narrower than `long`, such as a fixed-precision numeric column. Properties must test the actual limits of both the contract and the database.
 
-### 7.3. Chủ động đưa giá trị biên vào miền sinh
+### 7.3. Proactively feeding boundary values into the generator
 
-Các giá trị hữu ích gồm:
+Useful values include:
 
-- Một đơn vị nhỏ nhất.
-- Số tiền bằng đúng số dư khả dụng.
-- Số tiền lớn hơn số dư một đơn vị.
-- Giá trị ngay trước, tại và sau ngưỡng phí hoặc hạn mức.
-- Trường hợp phép chia phí có phần dư và không có phần dư.
-- Số tiền rất nhỏ khiến phí bằng 0.
-- Giá trị sát mức tối đa của số tiền, số dư và phép tính trung gian.
-- Chuỗi giữ chỗ rồi giải phóng nhiều lần.
+- One minor unit.
+- Amount equal to exact available balance.
+- Amount one unit greater than available balance.
+- Values immediately before, at, and after fee tiers or limits.
+- Fee divisions with and without remainders.
+- Very small amounts causing fee to equal 0.
+- Values near the maximum of amounts, balances, and intermediate calculations.
+- Repeated reserve-then-release sequences.
 
-Theo dõi phân bố để biết thực sự có ca không đủ tiền, retry, có phần dư làm tròn và chạm giới hạn. Chạy nhiều mẫu trong một miền dễ không bù được việc thiếu một nhóm rủi ro.
+Monitor distribution to ensure insufficient-funds cases, retries, rounding remainders, and limit hits actually occur. Running many samples in an easy region cannot compensate for missing a risk category.
 
-## 8. Ví dụ Java với jqwik và oracle số nguyên lớn
+## 8. Java example with jqwik and a BigInteger oracle
 
-Đoạn dưới minh họa generator và property. Các API `WalletFixture`, snapshot và client là adapter kiểm thử của dự án, **không phải API có sẵn trong jqwik**. Cần triển khai chúng để gọi hệ thống thật và đọc trạng thái đã commit.
+The snippet below illustrates generators and a property. The `WalletFixture`, snapshot, and client APIs are project test adapters, **not built-in jqwik APIs**. You must implement them to call the real system and read committed state.
 
-Ví dụ giả định fixture tạo phạm vi riêng gồm hai ví và một tài khoản phí, cùng VND, với tiền giữ chỗ và tài khoản phí ban đầu bằng 0. Chính sách phí được fixture cấu hình ở phía server. Tài khoản ban đầu được tạo bằng cơ chế fixture hợp lệ, không đưa khoản nạp khởi tạo vào dòng tiền của thao tác đang kiểm tra.
+The example assumes the fixture creates an isolated scope with two wallets and a fee account, all in VND, with reserved funds and the fee account initially at 0. Fee policy is configured server-side by the fixture. Initial balances are created via a valid fixture mechanism, excluding setup funding from the flows of the operation under test.
 
 ```java
 import net.jqwik.api.*;
@@ -342,39 +342,39 @@ void settledTransferConservesAmount(
 }
 ```
 
-Trong ví dụ, các accessor số tiền của snapshot trả `BigInteger`; `totalMinor()` cộng mỗi ngăn đúng một lần. Helper đọc ledger phải kiểm tra dữ liệu thật, không chỉ trả lại một đối tượng kỳ vọng được dựng từ request.
+In the example, snapshot amount accessors return `BigInteger`; `totalMinor()` sums each bucket exactly once. Ledger reading helpers must inspect real persisted data, rather than returning an expected object built from the request.
 
-Generator giới hạn giá trị để tập trung vào chuyển tiền hợp lệ, không chạm tràn `long`. Bổ sung property riêng cho giá trị sát giới hạn và yêu cầu từ chối an toàn khi không thể biểu diễn kết quả.
+The generator bounds values to focus on valid transfers without hitting `long` overflow. Add separate properties for near-limit values and safe rejection when results cannot be represented.
 
-Với adapter tích hợp, mỗi lần thử phải cô lập dữ liệu, key, worker và trạng thái nhà cung cấp mô phỏng. Không nhất thiết khởi động lại database cho mỗi mẫu; có thể dùng cùng hạ tầng nhưng chia phạm vi dữ liệu riêng và dọn đúng sau mỗi lần thử.
+With integration adapters, each try must isolate data, keys, workers, and simulated provider state. You do not necessarily have to restart the database for every sample; you can share infrastructure while partitioning data scopes and cleaning up properly after each try.
 
-jqwik hỗ trợ sinh mẫu, báo seed và thu nhỏ phản ví dụ. Cú pháp generator và cơ chế thu nhỏ được mô tả trong [jqwik User Guide](https://jqwik.net/docs/current/user-guide).
+jqwik supports sample generation, seed reporting, and counterexample shrinking. Generator syntax and shrinking mechanics are described in the [jqwik User Guide](https://jqwik.net/docs/current/user-guide).
 
-## 9. Kiểm tra chuỗi trạng thái thay vì một phép chuyển độc lập
+## 9. Testing state sequences instead of isolated transfers
 
-Nhiều lỗi bảo toàn xảy ra ở chuỗi `reserve → settle` hoặc `reserve → release`. Có thể mô hình hóa mỗi transfer như sau:
+Many conservation bugs occur in `reserve → settle` or `reserve → release` sequences. Each transfer can be modeled as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
-    CREATED --> RESERVED: Giữ chỗ gross
-    RESERVED --> SETTLED: Chuyển net và fee
-    RESERVED --> RELEASED: Trả gross về khả dụng
+    CREATED --> RESERVED: Reserve gross
+    RESERVED --> SETTLED: Transfer net and fee
+    RESERVED --> RELEASED: Return gross to available
 ```
 
-Quy tắc biến động:
+Delta rules:
 
-| Lệnh được chấp nhận | Alice khả dụng | Alice giữ chỗ | Bob khả dụng | Phí |
+| Accepted command | Alice available | Alice reserved | Bob available | Fee |
 | --- | ---: | ---: | ---: | ---: |
 | Reserve | `-gross` | `+gross` | 0 | 0 |
 | Settle | 0 | `-gross` | `+(gross-fee)` | `+fee` |
 | Release | `+gross` | `-gross` | 0 | 0 |
-| Retry một bước đã hoàn tất | 0 | 0 | 0 | 0 |
-| Lệnh bị từ chối vì sai trạng thái | 0 | 0 | 0 | 0 |
+| Retry of an already completed step | 0 | 0 | 0 | 0 |
+| Command rejected due to invalid state | 0 | 0 | 0 | 0 |
 
-Từ `SETTLED` không được chạy `RELEASE` như thể tiền còn đang giữ chỗ. Nếu cần hoàn tiền sau quyết toán, đó là thao tác đảo hoặc hoàn riêng có định danh và ngân sách riêng.
+From `SETTLED`, `RELEASE` must not run as if funds were still reserved. If a refund is needed after settlement, that is a separate reversal or refund operation with its own identity and budget.
 
-Mô hình tham chiếu có thể giữ:
+A reference model can maintain:
 
 ```text
 wallets: available, reserved, currency, tenant, owner
@@ -382,198 +382,198 @@ transfers: gross, feePolicy, source, target, state
 acceptedOperations: transferId, step, result
 ```
 
-Bộ sinh chuỗi tạo cả lệnh có thể được chấp nhận lẫn lệnh cố tình sai: settle trước reserve, release hai lần, retry sau settle hoặc thay ví nhận giữa các bước.
+Sequence generators create both potentially valid commands and intentionally invalid ones: settle before reserve, release twice, retry after settle, or swap recipient wallet between steps.
 
-Sau từng bước có điểm quan sát hợp lệ:
+After each step at a valid observation point:
 
-1. Mô hình xác định được chấp nhận hay từ chối theo hợp đồng.
-2. Hệ thống thực thi lệnh qua ranh giới đang kiểm tra.
-3. Test so sánh kết quả nghiệp vụ, trạng thái và biến động từng tài khoản.
-4. Test kiểm tra tổng, tính không âm và sự khớp giữa ledger với projection.
+1. The model determines acceptance or rejection per contract.
+2. The system executes the command across the boundary under test.
+3. The test compares the business outcome, status, and per-account deltas.
+4. The test verifies totals, non-negativity, and consistency between ledger and projection.
 
-Không chỉ kiểm tra tổng ở cuối chuỗi. Một lần tạo tiền rồi một lần mất tiền có thể triệt tiêu về tổng, che giấu cả hai lỗi nếu bỏ qua các bước trung gian đã commit.
+Do not check totals only at the end of a sequence. A money-creation bug followed by a money-loss bug can cancel out in the total, hiding both defects if intermediate committed steps are skipped.
 
-## 10. Idempotency: cùng số tiền chưa chắc là cùng thao tác
+## 10. Idempotency: same amount does not necessarily mean same operation
 
-Trong mô hình ví này, `transferId` đại diện cho một ý định chuyển tiền được tạo rõ ràng. `Idempotency-Key` hỗ trợ retry một request trong phạm vi đã công bố. Đây là hai tầng định danh liên quan nhưng không đồng nhất.
+In this wallet model, `transferId` represents an explicitly created transfer intent. `Idempotency-Key` supports retrying a request within a published scope. These are two related but distinct identity layers.
 
-Hai lần Alice chủ ý chuyển 10.000 đồng cho Bob có thể là hai giao dịch hợp lệ nếu có hai transfer riêng. Không được gộp chúng chỉ vì cùng người nhận và số tiền.
+Two intentional transfers of 10,000 VND from Alice to Bob can be two valid transactions if they have two distinct transfers. They must not be deduplicated merely because the recipient and amount match.
 
-Ngược lại, một transfer đã quyết toán không được quyết toán lần nữa chỉ vì request mới dùng key khác.
+Conversely, an already settled transfer must not be settled again simply because a new request uses a different key.
 
-Các property cần có:
+Required properties:
 
-| Trường hợp | Thuộc tính mong đợi |
+| Scenario | Expected property |
 | --- | --- |
-| Cùng transfer, cùng key, cùng nội dung | Không thêm biến động tiền |
-| Cùng transfer, key khác, cố quyết toán lại | Không tạo quyết toán thứ hai |
-| Cùng key, khác transfer hoặc payload | Xử lý xung đột theo hợp đồng; không chạy nhầm lệnh |
-| Hai transfer hợp lệ có cùng số tiền và người nhận | Cả hai được xử lý nếu đủ tiền và đủ quyền |
-| Retry sau timeout khi thao tác đã commit | Trả hoặc tìm lại kết quả cũ, không cộng hoặc trừ thêm |
-| Actor khác dùng lại key đã biết | Không vượt kiểm tra quyền hoặc đọc kết quả nhạy cảm |
+| Same transfer, same key, same content | No additional monetary delta |
+| Same transfer, different key, attempt to settle again | Does not create a second settlement |
+| Same key, different transfer or payload | Handle conflict per contract; do not run wrong command |
+| Two valid transfers with same amount and recipient | Both are processed if funds and permissions suffice |
+| Retry after timeout when operation already committed | Return or retrieve old result; no extra debit or credit |
+| Different actor reuses a known key | Cannot bypass authorization or read sensitive results |
 
-Một property retry có thể lấy snapshot sau lần quyết toán đầu, gửi lại lệnh, chờ công việc liên quan hoàn tất rồi yêu cầu snapshot tiền tệ không đổi và số nhóm quyết toán của transfer vẫn bằng một.
+A retry property can capture a snapshot after the first settlement, resend the command, wait for related work to complete, and require that the monetary snapshot remains unchanged and the transfer's settlement group count stays equal to one.
 
-Không yêu cầu mọi dữ liệu kỹ thuật đều bất biến: hệ thống có thể ghi thêm audit, số lần thử hoặc lần truy cập cuối. So sánh đúng những trường phản ánh tác dụng tiền tệ.
+Do not require every technical field to be immutable: the system may record additional audit rows, attempt counts, or last-accessed timestamps. Compare accurately the fields reflecting monetary effects.
 
-Điều kiện cân bằng tổng không phát hiện được mọi lỗi replay. Nếu mỗi lần replay đều trừ 10.000 ở nguồn và cộng 10.000 ở đích, tổng vẫn đúng. Số lần tác động trên cùng transfer và biến động kỳ vọng theo từng tài khoản mới làm lỗi lộ ra.
+Total conservation alone does not catch all replay bugs. If every replay debits 10,000 from source and credits 10,000 to destination, the total still balances. Effect counts on the same transfer and expected per-account deltas expose the bug.
 
-## 11. Cạnh tranh: tổng đúng vẫn có thể chi vượt số dư
+## 11. Concurrency: conserved totals can still overspend balances
 
-Giả sử Alice có 100.000 đồng và hai transfer khác nhau cùng muốn chuyển 60.000 đồng. Nếu cả hai transaction cùng đọc số dư cũ rồi đều ghi một cặp trừ và cộng cân bằng, tổng toàn phạm vi có thể vẫn không đổi nhưng ví Alice bị âm.
+Suppose Alice has 100,000 VND and two different transfers both attempt to send 60,000 VND. If both transactions read the old balance and each writes a balanced debit-and-credit pair, the scope-wide total may remain unchanged while Alice's wallet goes negative.
 
-Một ca cạnh tranh cần phối hợp:
+A concurrency test case needs to coordinate:
 
-1. Tạo hai transfer có quyền hợp lệ trên cùng ví nguồn.
-2. Cho hai request chạy qua transaction và kết nối độc lập.
-3. Điều khiển hoặc quan sát cửa sổ cạnh tranh tại kiểm tra số dư và ghi giữ chỗ.
-4. Cho những tác vụ được tạo hoàn tất theo một kịch bản không hủy hoặc nạp thêm tiền.
-5. Kiểm tra số dư không âm, tổng bảo toàn và tối đa một transfer được quyết toán thành công.
+1. Create two authorized transfers on the same source wallet.
+2. Execute both requests over independent transactions and connections.
+3. Control or observe the race window between balance check and reservation write.
+4. Let the spawned tasks finish under a scenario without cancellations or top-ups.
+5. Verify non-negative balances, conserved total, and at most one transfer settled successfully.
 
-Hai HTTP response đều có thể là `202` nếu ứng dụng tiếp nhận trước rồi xử lý sau. Vì vậy, “một thành công, một bị từ chối” ở đây là kết quả nghiệp vụ cuối, không nhất thiết là cặp mã HTTP ngay lúc tiếp nhận.
+Both HTTP responses might be `202` if the application accepts asynchronously and processes later. Therefore, "one succeeds, one is rejected" here refers to the final business outcome, not necessarily the immediate HTTP status pair at intake.
 
-Một start gate ở client chưa bảo đảm hai transaction đã cùng chạm điều kiện gây lỗi. Nếu cần test hook phía server, đặt nó theo cơ chế concurrency thực tế. Đừng đặt barrier đòi cả hai luồng cùng đi qua một đoạn mà luồng đầu đang giữ khóa độc quyền.
+A client-side start gate does not guarantee that two transactions hit the buggy condition simultaneously. If server-side test hooks are needed, place them in accordance with actual concurrency mechanics. Do not place a barrier requiring both threads to pass a section while the first thread holds an exclusive lock.
 
-Với một transfer đã giữ chỗ, cho `SETTLE` và `RELEASE` cạnh tranh cũng rất hữu ích:
+For an already reserved transfer, racing `SETTLE` and `RELEASE` is also very useful:
 
 ```text
-Kết quả hợp lệ A:
+Valid outcome A:
     SETTLED
-    giữ chỗ về 0
-    Bob nhận net
-    tài khoản phí nhận fee
+    reserved becomes 0
+    Bob receives net
+    fee account receives fee
 
-Kết quả hợp lệ B:
+Valid outcome B:
     RELEASED
-    giữ chỗ về 0
-    Alice nhận lại gross
-    Bob và tài khoản phí không đổi
+    reserved becomes 0
+    Alice receives gross back
+    Bob and fee account remain unchanged
 ```
 
-Không chấp nhận trạng thái lai: Alice được trả lại gross nhưng Bob vẫn nhận net và tài khoản phí vẫn nhận fee. Đó là trường hợp tạo thêm tiền nếu không có nguồn bù hợp lệ.
+Never accept a hybrid state: Alice receives gross back while Bob still receives net and the fee account still receives fee. That creates money without a valid funding source.
 
-Oracle cho thao tác cạnh tranh nên kiểm tra kết quả tương ứng với một thứ tự hợp lệ của các lệnh, cùng các bất biến tại điểm commit. Đọc một tổng trong lúc các cập nhật chưa tạo thành snapshot nhất quán không thay thế được kiểm tra này.
+The oracle for concurrent operations should verify that the outcome corresponds to a valid serialization order of the commands, along with invariants at commit points. Reading a total while updates have not formed a consistent snapshot is no substitute for this check.
 
-## 12. Transaction, lỗi giữa chừng và dòng tiền bên ngoài
+## 12. Transactions, mid-flight failures, and external money flows
 
-### 12.1. Tính nguyên tử của cập nhật nội bộ
+### 12.1. Atomicity of internal updates
 
-Đặt lỗi có chủ đích tại các ranh giới:
+Inject intentional failures at boundaries:
 
-| Điểm lỗi | Thuộc tính cần kiểm tra |
+| Failure point | Property to check |
 | --- | --- |
-| Sau khi chuẩn bị trừ nguồn, trước khi ghi đích | Không có phần cập nhật tiền nào bị commit riêng lẻ |
-| Sau khi ghi bút toán nhưng trước khi cập nhật trạng thái | Ledger, projection và trạng thái cùng commit hoặc cùng rollback theo thiết kế |
-| Sau khi giữ chỗ nhưng trước khi lưu ý định xử lý tiếp | Không để tiền bị giữ mà thiếu thao tác có thể truy vết hoặc khôi phục |
-| Sau commit nhưng trước HTTP response | Retry không trừ hoặc cộng thêm |
-| Worker hoàn tất rồi chết trước khi ACK | Giao lại công việc không tạo quyết toán thứ hai |
+| After preparing source debit, before writing destination | No partial monetary update is committed on its own |
+| After writing ledger entries, before updating status | Ledger, projection, and status commit or roll back together per design |
+| After reserving funds, before persisting next-step intent | Funds are not left reserved without a traceable or recoverable operation |
+| After commit, before HTTP response | Retry performs no additional debit or credit |
+| Worker finishes and crashes before ACK | Redelivering work creates no second settlement |
 
-Nếu hệ thống dùng ledger làm nguồn sự thật và cập nhật projection bất đồng bộ, không ép projection phải luôn cập nhật trong cùng transaction với ledger. Thay vào đó, kiểm tra ledger nguyên tử và projection hội tụ đúng, đồng thời chứng minh quyết định chi tiêu không dùng projection cũ theo cách cho phép chi vượt.
+If the system uses the ledger as the source of truth and updates projections asynchronously, do not force projections to always update in the same transaction as the ledger. Instead, verify ledger atomicity and accurate projection convergence, while proving spending decisions never rely on stale projections in a way that permits overspending.
 
-Khi từ chối vì tràn số, sai quyền hoặc không đủ tiền, hãy đọc lại qua kết nối mới. Đối tượng đang giữ trong bộ nhớ hoặc ORM cache có thể không phản ánh dữ liệu đã commit.
+When rejecting due to overflow, unauthorized access, or insufficient funds, re-read via a fresh connection. In-memory objects or ORM caches may not reflect committed data.
 
-### 12.2. Khi có cổng thanh toán hoặc ngân hàng
+### 12.2. When payment gateways or banks are involved
 
-Một transaction database không thể tự rollback khoản tiền đã được nhà cung cấp xử lý. Nếu nhà cung cấp đã thực hiện nhưng phản hồi bị mất, hệ thống cần trạng thái chưa xác định, định danh thao tác ổn định và cơ chế tìm lại kết quả.
+A database transaction cannot automatically roll back funds already processed by an external provider. If the provider executed the operation but the response was lost, the system needs an indeterminate state, a stable operation identifier, and a lookup/recovery mechanism.
 
-Property cần quan sát cả hai phía:
+Properties must observe both sides:
 
-- Sổ thao tác và khoản tiền được nhà cung cấp mô phỏng thực sự chấp nhận.
-- Bút toán, số dư, trạng thái chờ và dữ liệu đối soát trong ứng dụng.
+- Operation log and amounts actually accepted by the simulated provider.
+- Ledger entries, balances, pending states, and reconciliation data inside the application.
 
-Không cộng đồng thời một khoản đang giữ chỗ và chính khoản đó như tiền đã ra ngoài nếu mô hình coi chúng là cùng giá trị đang chuyển tiếp. Hãy xác định các ngăn không chồng lặp và thời điểm giá trị chuyển từ ngăn này sang ngăn khác.
+Do not simultaneously count a reserved amount and that same amount as externalized funds if the model treats them as the same value in transit. Define non-overlapping buckets and the exact moment value transitions from one bucket to another.
 
-Với xử lý bất đồng bộ, chỉ khẳng định kết quả cuối sau khi thao tác và công việc liên quan đã hội tụ trong phạm vi test. “Ngay lúc này chưa có khoản thu thứ hai” chưa đủ nếu một retry đã được xếp hàng nhưng chưa thực thi.
+With asynchronous processing, assert final outcomes only after the operation and related jobs have converged within test bounds. "No second charge exists right this instant" is insufficient if a retry is already queued but not yet executed.
 
-Một bộ mô phỏng có trạng thái nên hỗ trợ trường hợp đã thực hiện nhưng mất phản hồi, gửi callback trùng và trả kết quả chậm. Đếm số lần gọi HTTP không tương đương với đếm số tác dụng tiền tệ thành công.
+A stateful simulator should support "executed but response lost", duplicate callbacks, and delayed responses. Counting HTTP calls is not equivalent to counting successful monetary effects.
 
-## 13. Hoàn tiền, phí và ngân sách hoàn
+## 13. Refunds, fees, and refund budgets
 
-Hoàn tiền cần cả bảo toàn lẫn giới hạn theo khoản thu gốc. Nếu một khoản thu là 100.000 đồng, hai yêu cầu hoàn 60.000 đồng có thể cùng vượt ngân sách dù mỗi yêu cầu nhìn riêng đều nhỏ hơn số đã thu.
+Refunds require both conservation and capping by the original capture. If an original capture is 100,000 VND, two refund requests of 60,000 VND can together exceed the budget even though each request individually is less than the captured amount.
 
-Một bất biến theo chính sách hoàn là:
+A refund-policy invariant is:
 
 ```text
 successfulRefundAmount + reservedPendingRefundAmount
     <= refundableBudget
 ```
 
-Khi hoàn từ trạng thái đang chờ sang thành công, chuyển số tiền giữa hai nhóm, không cộng cùng khoản vào cả hai. Khi timeout chưa rõ kết quả, không giải phóng ngân sách như thể hoàn tiền đã thất bại chắc chắn.
+When a refund transitions from pending to succeeded, move the amount between the two groups; do not count the same amount in both. On an indeterminate timeout, do not release budget as if the refund had definitely failed.
 
-Phí quyết định đường đi của tiền. Giả sử khoản thu ban đầu có `gross = 100.000`, bên nhận được 98.000 và tài khoản phí nhận 2.000. Các chính sách khác nhau có thể dẫn đến:
+Fees determine where funds flow. Suppose the original capture had `gross = 100,000`, the recipient received 98,000, and the fee account received 2,000. Different policies lead to:
 
-| Chính sách hoàn | Khách hàng được cộng | Bên nhận bị trừ | Tài khoản phí bị trừ |
+| Refund policy | Customer credited | Recipient debited | Fee account debited |
 | --- | ---: | ---: | ---: |
-| Hoàn cả tiền và phí | 100.000 | 98.000 | 2.000 |
-| Chỉ hoàn phần không gồm phí | 98.000 | 98.000 | 0 |
-| Hoàn đủ cho khách, bên nhận chịu phí | 100.000 | 100.000 | 0 |
+| Refund both principal and fee | 100,000 | 98,000 | 2,000 |
+| Refund principal excluding fee | 98,000 | 98,000 | 0 |
+| Full refund to customer, recipient absorbs fee | 100,000 | 100,000 | 0 |
 
-Cả ba dòng đều cân bằng về số học, nhưng chỉ chính sách được sản phẩm cho phép mới hợp lệ. Ở dòng cuối, bên nhận cần đủ nguồn tiền cho phần phí phải chịu, hoặc có cơ chế tài trợ được ghi nhận rõ; không được tự tạo thêm tiền để bù.
+All three rows are arithmetically balanced, yet only the policy permitted by the product is valid. In the last row, the recipient must have sufficient funds for the fee absorbed, or an explicitly recorded funding mechanism; money cannot be conjured to cover the gap.
 
-Đối với hoàn từng phần, xác định cách phân bổ phí hoàn và phần dư làm tròn. Property cần kiểm tra:
+For partial refunds, define how refunded fees and rounding remainders are allocated. Properties must verify:
 
-- Tổng tiền đã hoàn và đang giữ chỗ không vượt ngân sách.
-- Tổng phí hoàn không vượt phí có thể hoàn theo hợp đồng.
-- Mỗi phần hoàn có bút toán cân bằng và đúng người nhận.
-- Retry không tăng số tiền hoàn.
-- Hoàn thất bại cuối cùng giải phóng giữ chỗ đúng một lần.
-- Hoàn nhiều phần đến giới hạn không làm thừa hoặc thiếu một đơn vị nhỏ nhất.
+- Sum of refunded and pending-reserved amounts does not exceed budget.
+- Total refunded fees do not exceed refundable fees under the contract.
+- Each partial refund has balanced entries and the correct recipient.
+- Retries do not increase the refunded amount.
+- Final failed refunds release reserved budget exactly once.
+- Multiple partial refunds up to the limit neither overshoot nor undershoot by one minor unit.
 
-Không mặc định rằng “chuyển tiền rồi hoàn tiền” luôn đưa mọi số dư về ban đầu. Điều đó chỉ đúng khi hợp đồng hoàn đảo toàn bộ tác dụng tiền tệ, bao gồm cả phí liên quan.
+Do not assume "transfer then refund" always restores every balance to its initial state. That holds only when the refund contract reverses all monetary effects, including associated fees.
 
-## 14. Ngoại tệ và các quan hệ biến đổi có điều kiện
+## 14. Foreign exchange and conditional transformation relations
 
-### 14.1. Chuyển đổi loại tiền
+### 14.1. Currency conversion
 
-Trong một ca giả lập đổi 100 USD lấy 90 EUR, không có phương trình bảo toàn số nguyên kiểu `100 = 90`. Cần theo dõi từng loại tiền và nguồn đối ứng.
+In a simulated exchange of 100 USD for 90 EUR, there is no integer conservation equation of the form `100 = 90`. Each currency and its counterparty funding source must be tracked individually.
 
-Một mô hình có tài khoản tồn quỹ đổi tiền có thể ghi:
+A model with an FX liquidity/inventory account might record:
 
 ```text
 USD:
-    khách hàng -100
-    quỹ đổi tiền +100
+    customer -100
+    FX pool  +100
 
 EUR:
-    quỹ đổi tiền -90
-    khách hàng +90
+    FX pool  -90
+    customer +90
 ```
 
-Mỗi loại tiền cân bằng riêng trong phạm vi đã bao gồm quỹ đổi tiền. Các số trên chỉ là dữ liệu minh họa, không phải tỷ giá dùng cho sản phẩm.
+Each currency balances separately within the scope that includes the FX pool. The numbers above are illustrative data, not production exchange rates.
 
-Oracle còn phải xác minh báo giá được phép, thời hạn, chiều tỷ giá, scale, phí và cách phân bổ phần dư. Một lệnh dùng sai tỷ giá vẫn có thể tạo bút toán cân bằng theo từng loại tiền.
+The oracle must also verify authorized quotes, expiry, rate direction, scale, fees, and remainder allocation. A command using a wrong rate can still produce balanced entries per currency.
 
-Nếu không đưa tài khoản đối ứng vào phạm vi quan sát, biểu diễn các dòng tương ứng qua ranh giới. Không đổi tất cả số dư bằng một tỷ giá tùy ý rồi coi đó là bằng chứng bảo toàn.
+If counterparty accounts are excluded from the observation scope, represent the corresponding flows across the boundary. Do not convert all balances using an arbitrary rate and treat that as conservation proof.
 
 ### 14.2. Metamorphic properties
 
-Metamorphic testing kiểm tra quan hệ giữa các lần thực thi đã biến đổi đầu vào. Một số quan hệ hữu ích:
+Metamorphic testing checks relationships across runs with transformed inputs. Useful relationships include:
 
-| Quan hệ | Điều kiện phải được xác định |
+| Relationship | Conditions that must be defined |
 | --- | --- |
-| Reserve rồi release khôi phục phân bố tiền ban đầu | Chưa settle, không có phí giữ chỗ hoặc phí hủy |
-| Retry cùng thao tác không đổi kết quả tiền tệ | Cùng định danh nghiệp vụ và quyền retry hợp lệ |
-| Chuyển `x + y` có cùng phân bố tiền như hai lần chuyển `x`, `y` | Không phí, không làm tròn, không thay hạn mức hoặc điều kiện theo số lần |
-| Đổi thứ tự hai thao tác cho cùng kết quả | Thực sự độc lập, không tranh chấp số dư hoặc giới hạn chung |
+| Reserve then release restores initial money distribution | Not yet settled, no reservation fee or cancellation fee |
+| Retrying the same operation does not alter monetary outcome | Same business identity and valid retry permissions |
+| Transferring `x + y` yields the same distribution as transferring `x` then `y` | No fixed fees, no rounding differences, no count-based limits or tier changes |
+| Swapping the order of two operations produces the same result | Truly independent, no contention over shared balances or limits |
 
-Không áp dụng tính chất chia nhỏ thanh toán một cách vô điều kiện. Phí cố định, mức phí theo bậc hoặc làm tròn trên từng giao dịch có thể làm hai lần chuyển khác một lần chuyển tổng.
+Do not apply payment-splitting equivalence unconditionally. Fixed fees, tiered fee rates, or per-transaction rounding can make two transfers differ from one combined transfer.
 
-Ngay cả khi phí tỷ lệ thuần túy, phép làm tròn vẫn có thể khiến:
+Even with purely proportional fees, rounding can cause:
 
 ```text
 fee(x) + fee(y) != fee(x + y)
 ```
 
-Đây có thể là hành vi đúng theo hợp đồng, hoặc là cơ hội lạm dụng nếu chính sách cần ngăn chia nhỏ để né phí. Property phải bắt nguồn từ yêu cầu nghiệp vụ, không chỉ từ một đẳng thức có vẻ hợp lý.
+This may be contracted behavior, or an abuse vector if policy needs to prevent splitting to evade fees. Properties must derive from business requirements, not merely from an equation that looks plausible.
 
-## 15. Thu nhỏ và tái hiện phản ví dụ
+## 15. Shrinking and reproducing counterexamples
 
-Khi property thất bại, dữ liệu có thể ban đầu rất lớn hoặc gồm nhiều bước. Thu nhỏ nhằm tìm một trường hợp đơn giản hơn vẫn làm thuộc tính sai.
+When a property fails, initial data may be very large or span many steps. Shrinking aims to find a simpler case that still violates the property.
 
-Ví dụ một chuỗi dài có thể được rút về:
+For instance, a long sequence might reduce to:
 
 ```text
-Alice = 1 đơn vị
+Alice = 1 unit
 Bob = 0
 fee = 0
 
@@ -581,57 +581,57 @@ reserve(transferA, 1)
 settle(transferA)
 release(transferA)
 
-Kỳ vọng: release bị từ chối
-Thực tế lỗi: Alice được cộng lại 1, Bob vẫn giữ 1
-Tổng cuối: 2 thay vì 1
+Expected: release is rejected
+Actual bug: Alice is credited 1 back, Bob still keeps 1
+Final total: 2 instead of 1
 ```
 
-Phản ví dụ này chỉ ra việc cùng một giữ chỗ đã bị tiêu thụ và giải phóng.
+This counterexample pinpoints that the same reservation was both consumed and released.
 
-Thiết kế dữ liệu để việc thu nhỏ không phá quan hệ cần kiểm tra:
+Design data so shrinking does not break the relationship under test:
 
-- Sinh `gross` và phần dư rồi suy ra số dư nguồn, thay vì giữ các số không liên hệ.
-- Dùng nhãn transfer hoặc ví mang tính biểu tượng trong chuỗi; khi chạy mới ánh xạ sang ID thật.
-- Khi bỏ một lệnh khỏi chuỗi, tính lại kết quả mong đợi từ mô hình, không dùng trạng thái kỳ vọng đã tính cho chuỗi cũ.
-- Nếu lệnh còn lại trở thành sai trạng thái, xác minh nó bị từ chối theo hợp đồng thay vì tự bỏ qua mà không kiểm tra.
-- Giữ khả năng thu nhỏ cả dữ liệu lẫn chuỗi lệnh.
+- Generate `gross` and `extra` to derive source balance, rather than holding unrelated numbers.
+- Use symbolic transfer or wallet labels in sequences; map to real IDs only at execution time.
+- When dropping a command from a sequence, recompute expected outcomes from the model rather than reusing expected state from the old sequence.
+- If a remaining command becomes invalid in state, verify it is rejected per contract rather than silently skipping it without checks.
+- Preserve the ability to shrink both data values and command sequences.
 
-Lưu seed, mẫu đã thu nhỏ, chính sách phí, đơn vị tiền, phiên bản mã và cấu hình môi trường có ảnh hưởng. Với lỗi cạnh tranh hoặc bất đồng bộ, seed dữ liệu chưa đủ: còn cần lịch phối hợp, điểm gây lỗi và thông điệp đã giao.
+Save the seed, shrunk sample, fee policy, currency unit, code version, and relevant environment configuration. For concurrency or asynchronous bugs, data seeds are not enough: you also need the coordination schedule, fault-injection points, and delivered messages.
 
-Sau khi sửa lỗi, giữ ca tối giản thành kiểm thử hồi quy có thể hiểu được. Tiếp tục chạy property trên miền sinh phù hợp để tìm những biến thể khác.
+After fixing the bug, retain the minimal case as an understandable regression test. Continue running properties over an appropriate generation domain to uncover other variants.
 
-## 16. Tránh property xanh giả
+## 16. Avoiding false-green properties
 
-| Thiết kế dễ gây hiểu nhầm | Vì sao chưa đủ | Bổ sung cần thiết |
+| Misleading design | Why it is insufficient | Necessary addition |
 | --- | --- | --- |
-| Chỉ so tổng trước và sau | Chuyển sai người hoặc xử lý trùng vẫn có thể cân bằng | So biến động từng tài khoản, quyền và định danh thao tác |
-| Dùng hàm production để tính đáp án | Cùng một lỗi có thể nằm ở cả SUT và oracle | Mô hình nhỏ, độc lập và số học đủ rộng |
-| Luôn loại bỏ dữ liệu không hợp lệ | Không kiểm tra hành vi chống lạm dụng | Sinh nhóm bị cấm và kiểm tra không đổi tiền |
-| Property chỉ kiểm tra điều kiện sau thành công | Hệ thống từ chối mọi yêu cầu có thể vẫn xanh | Với dữ liệu hợp lệ, yêu cầu thao tác thực sự được chấp nhận |
-| Chỉ đọc response | Response không phản ánh mọi phần đã commit | Đọc ledger, số dư và tác dụng ngoài |
-| Cộng snapshot khác thời điểm | Có thể tạo sai lệch giả | Đọc nhất quán hoặc cô lập phạm vi |
-| Chỉ kiểm tra cuối chuỗi | Hai lỗi có thể triệt tiêu về tổng | Kiểm tra sau từng điểm commit hoặc hội tụ |
-| Chấp nhận sai số nhỏ tùy ý | Thất thoát lặp lại có thể tăng dần | Kiểm tra chính xác theo đơn vị và chính sách phần dư |
-| Lấy tổng toàn nền tảng | Có thể che chuyển trái quyền giữa tenant | Kiểm tra phạm vi, chủ sở hữu và đường đi được phép |
-| Chỉ dùng mô hình trong bộ nhớ | Không chứng minh transaction hoặc constraint của database | Chạy các property quan trọng qua tầng tích hợp thật |
+| Comparing only before and after totals | Wrong recipient or duplicate processing can still balance | Compare per-account deltas, permissions, and operation identities |
+| Using production functions to compute answers | The same bug can exist in both SUT and oracle | Small, independent model with sufficiently wide arithmetic |
+| Always filtering out invalid inputs | Fails to test anti-abuse defenses | Generate forbidden groups and verify money is unchanged |
+| Checking postconditions only on success | A system rejecting everything stays green | On valid data, require operations to actually succeed |
+| Reading only the response | Responses do not reflect all committed effects | Read ledger, balances, and external effects |
+| Summing snapshots from different times | Can produce false discrepancies | Use consistent reads or isolated scopes |
+| Checking only at sequence end | Two bugs can cancel out in the total | Check after each commit point or convergence |
+| Accepting arbitrary small tolerances | Repeated small leaks accumulate | Check exact minor-unit equality and remainder policies |
+| Taking platform-wide totals | Can hide unauthorized cross-tenant transfers | Verify scope, owners, and permitted paths |
+| Using only an in-memory model | Does not prove database transactions or constraints | Run critical properties through real integration layers |
 
-Có thể tổ chức bộ kiểm thử thành hai lớp. Lớp số học và mô hình thuần chạy trên nhiều mẫu với chi phí thấp. Lớp tích hợp dùng phạm vi mẫu vừa phải để kiểm tra transaction, database, phân quyền, worker và dịch vụ mô phỏng. Không cần lặp toàn bộ hạ tầng đắt tiền cho mọi phép tính thuần.
+The test suite can be organized into two layers. The arithmetic and pure domain model layer runs across many samples at low cost. The integration layer uses a moderate sample budget to verify transactions, databases, authorization, workers, and simulated services. There is no need to spin up expensive infrastructure for every pure calculation.
 
-Một lượng mẫu hữu hạn không chứng minh thuộc tính đúng với mọi đầu vào. Giá trị của property testing nằm ở miền sinh có chủ đích, oracle đúng, khả năng thu nhỏ và việc kiểm tra các ranh giới thật của hệ thống.
+A finite sample count does not prove a property holds for all inputs. The value of property testing lies in purposeful generation domains, accurate oracles, shrinking capability, and testing real system boundaries.
 
-## 17. Checklist cho amount conservation property
+## 17. Checklist for amount conservation properties
 
-Trước khi coi thiết kế property đã bao phủ yêu cầu, hãy xác định được:
+Before considering a property design to cover requirements, ensure you can answer:
 
-- Phạm vi gồm những tài khoản hoặc ngăn tiền nào, có bị đếm trùng không?
-- Công thức đang áp dụng cho phạm vi đóng hay có dòng tiền ngoài?
-- Mỗi loại tiền và mỗi ranh giới tenant được xử lý ra sao?
-- Phí, thuế nếu có, tiền giữ chỗ và phần dư làm tròn đi về đâu?
-- Biến động kỳ vọng của từng tài khoản được tính bằng oracle độc lập nào?
-- Generator có sinh giá trị biên, không đủ tiền, tràn số và đầu vào sai quyền không?
-- Có phân biệt một request retry với một ý định chuyển tiền mới không?
-- Có thử settle và release cạnh tranh, hai lần chi từ một số dư và hoàn tiền cạnh tranh không?
-- Có đọc trạng thái đã commit, đối chiếu ledger với projection và chờ công việc liên quan hội tụ không?
-- Có thể chạy lại phản ví dụ bằng mẫu đã thu nhỏ và lịch thực thi đã lưu không?
+- Which accounts or money buckets are in scope, and is double counting prevented?
+- Does the formula apply to a closed scope or include external flows?
+- How are each currency and each tenant boundary handled?
+- Where do fees, taxes if any, reserved funds, and rounding remainders go?
+- Which independent oracle computes expected per-account deltas?
+- Do generators produce boundary values, insufficient funds, overflows, and unauthorized inputs?
+- Is a request retry distinguished from a new transfer intent?
+- Are concurrent settle and release, double-spend from one balance, and concurrent refunds tested?
+- Is committed state read, ledger reconciled with projections, and related async work awaited to convergence?
+- Can counterexamples be replayed using the shrunk sample and saved execution schedule?
 
-Một thiết kế đạt mục tiêu khi vừa giải thích được mỗi đơn vị tiền đã đi đâu, vừa chứng minh rằng sự dịch chuyển đó được cho phép, ghi nhận đúng một lần cho mỗi thao tác và duy trì các ràng buộc của toàn bộ workflow.
+A design meets its goal when it both explains where every unit of money went and proves that the movement was authorized, recorded once per operation, and upheld across all workflow constraints.

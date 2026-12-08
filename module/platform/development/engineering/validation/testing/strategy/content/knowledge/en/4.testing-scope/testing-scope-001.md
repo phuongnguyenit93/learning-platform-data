@@ -1,310 +1,310 @@
-# Xác định đối tượng kiểm thử: mã, dịch vụ, dữ liệu, cấu hình và sản phẩm triển khai
+# Identifying Test Objects: Code, Services, Data, Configuration, and Deployment Artifacts
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), xác định đúng đối tượng kiểm thử là bước đầu để biến yêu cầu chất lượng thành hoạt động có thể thực hiện và đánh giá. Nếu phạm vi chỉ ghi chung chung như “kiểm thử chức năng thanh toán” hoặc “kiểm thử bản phát hành mới”, nhóm khó biết chính xác thành phần nào phải được kiểm tra, phiên bản nào đang được đánh giá và những phụ thuộc nào có thể làm thay đổi kết quả.
+In the validation testing strategy (**VALIDATION_TESTING_STRATEGY**), accurately identifying test objects is the first step in turning quality requirements into executable and evaluable activities. If the scope is only stated vaguely, such as "test the payment feature" or "test the new release," the team will struggle to know exactly which components must be verified, which version is being evaluated, and which dependencies could alter the outcome.
 
-Đối tượng kiểm thử là phần tử cụ thể mà nhóm muốn xác minh một hoặc nhiều thuộc tính. Nó có thể là một đoạn mã, một dịch vụ, cấu trúc dữ liệu, cấu hình, gói phần mềm hoặc toàn bộ sản phẩm đã triển khai. Một phạm vi tốt cần mô tả các đối tượng này, mối liên hệ giữa chúng, ranh giới bao gồm và loại bằng chứng cần thu thập.
+A test object is a specific element for which the team wants to verify one or more properties. It can be a piece of code, a service, a data structure, a configuration, a software package, or an entire deployed product. A good scope needs to describe these objects, the relationships between them, the inclusion boundaries, and the types of evidence to collect.
 
-## 1. Đối tượng kiểm thử là gì?
+## 1. What Is a Test Object?
 
-Đối tượng kiểm thử (*test object*) là sản phẩm, thành phần, hệ thống hoặc phần tử được chọn để kiểm tra. Đối tượng có thể được xem xét ở nhiều mức độ chi tiết:
+A *test object* is a product, component, system, or element selected for testing. An object can be examined at multiple levels of granularity:
 
-- Một hàm, lớp hoặc module trong mã nguồn.
-- Một API, dịch vụ nền, worker, tiến trình định kỳ hoặc luồng xử lý sự kiện.
-- Một bảng dữ liệu, schema, migration, tập dữ liệu hoặc trạng thái nghiệp vụ.
-- Một tệp cấu hình, feature flag, chính sách phân quyền hoặc tham số triển khai.
-- Một thư viện, package, container image hoặc gói cài đặt.
-- Một ứng dụng hoàn chỉnh, một phiên bản phát hành hoặc một luồng người dùng xuyên suốt nhiều dịch vụ.
+- A function, class, or module in source code.
+- An API, background service, worker, scheduled job, or event-processing flow.
+- A data table, schema, migration, dataset, or business state.
+- A configuration file, feature flag, authorization policy, or deployment parameter.
+- A library, package, container image, or installation bundle.
+- A complete application, a release version, or a user flow spanning multiple services.
 
-Đối tượng kiểm thử cần được định danh đủ rõ để người khác có thể xác định đúng thứ đã được kiểm tra. Ví dụ, “dịch vụ thanh toán” chưa đủ cụ thể nếu hệ thống có nhiều dịch vụ hoặc nhiều phiên bản. Có thể ghi “payment-api phiên bản 2.8.1, image digest sha256:…, triển khai trên môi trường staging với cấu hình cờ thanh toán mới”.
+A test object must be identified clearly enough for others to determine the exact item that was tested. For example, "payment service" is not specific enough if the system has multiple services or multiple versions. It can be written as "payment-api version 2.8.1, image digest sha256:…, deployed to the staging environment with the new payment flag configuration."
 
-### 1.1. Phân biệt đối tượng kiểm thử với các khái niệm liên quan
+### 1.1. Distinguishing Test Objects from Related Concepts
 
-Các khái niệm sau thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+The following concepts often appear together but are not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Đối tượng kiểm thử (test object) | Phần tử được kiểm tra. | API tạo đơn hàng, migration cơ sở dữ liệu, ứng dụng web. |
-| Cơ sở kiểm thử (test basis) | Tài liệu hoặc nguồn thông tin dùng để xác định điều gì là đúng. | Yêu cầu, tiêu chí chấp nhận, hợp đồng API, quy tắc nghiệp vụ. |
-| Điều kiện kiểm thử (test condition) | Khía cạnh hoặc hành vi cần được xác minh. | Người dùng không có quyền không thể xem đơn hàng của người khác. |
-| Trường hợp kiểm thử (test case) | Đầu vào, điều kiện thực hiện và kết quả mong đợi cụ thể. | Gửi GET /orders/123 bằng tài khoản không sở hữu đơn hàng và xác nhận nhận phản hồi từ chối. |
-| Môi trường kiểm thử (test environment) | Hạ tầng và cấu hình nơi việc kiểm thử được thực hiện. | Staging, phiên bản cơ sở dữ liệu, dịch vụ giả lập, mạng và tài khoản thử nghiệm. |
+| Test object | The element being tested. | Order creation API, database migration, web application. |
+| Test basis | Documentation or information source used to determine what is correct. | Requirements, acceptance criteria, API contracts, business rules. |
+| Test condition | An aspect or behavior that needs to be verified. | An unauthorized user cannot view another user's order. |
+| Test case | Specific inputs, execution conditions, and expected results. | Send GET /orders/123 with an account that does not own the order and confirm a rejection response is received. |
+| Test environment | Infrastructure and configuration where testing is performed. | Staging, database version, mock services, network, and test accounts. |
 
-Phân biệt các khái niệm này giúp tránh việc ghi một yêu cầu hoặc một kịch bản như thể đó là đối tượng thực tế. Ví dụ, “đảm bảo không truy cập trái phép” là điều kiện cần xác minh; API và chính sách phân quyền là các đối tượng có thể được kiểm tra để thu thập bằng chứng cho điều kiện đó.
+Distinguishing these concepts helps avoid writing a requirement or a scenario as if it were the actual object. For example, "ensure no unauthorized access" is a condition to verify; the API and authorization policy are the objects that can be tested to collect evidence for that condition.
 
-## 2. Các nhóm đối tượng cần xem xét
+## 2. Groups of Objects to Consider
 
-Không phải dự án nào cũng cần kiểm tra mọi nhóm. Hãy lựa chọn theo thay đổi, kiến trúc, rủi ro và mục tiêu phát hành. Tuy nhiên, nhóm nên rà soát đủ các nhóm dưới đây để tránh bỏ sót một thành phần có ảnh hưởng đến hành vi sản phẩm.
+Not every project needs to test every group. Choose based on changes, architecture, risk, and release goals. However, the team should review all of the groups below to avoid missing a component that affects product behavior.
 
-### 2.1. Mã nguồn và thành phần phần mềm
+### 2.1. Source Code and Software Components
 
-Mã nguồn có thể được kiểm tra ở mức hàm, lớp, module, thư viện hoặc package. Các thuộc tính thường được xác minh gồm:
+Source code can be tested at the function, class, module, library, or package level. Properties commonly verified include:
 
-- Logic nghiệp vụ và phép tính.
-- Xử lý dữ liệu đầu vào, giá trị biên và trường hợp lỗi.
-- Điều kiện, nhánh, vòng lặp và chuyển trạng thái.
-- Xử lý ngoại lệ, timeout, retry và tài nguyên.
-- Kiểm soát quyền truy cập và xử lý dữ liệu nhạy cảm.
-- Khả năng tương thích với giao diện hoặc phiên bản thư viện khác.
+- Business logic and calculations.
+- Input data handling, boundary values, and error cases.
+- Conditions, branches, loops, and state transitions.
+- Exception handling, timeouts, retries, and resources.
+- Access control and handling of sensitive data.
+- Compatibility with interfaces or other library versions.
 
-Khi lập phạm vi, hãy ghi rõ đường dẫn hoặc tên module, phiên bản mã hoặc commit, cùng các thành phần bị ảnh hưởng. Một nhánh mã đã được kiểm tra trong commit cũ không tự động đại diện cho mã đã thay đổi sau đó.
+When scoping, specify the module path or name, code version or commit, and affected components. A code branch tested in an older commit does not automatically represent code that changed afterward.
 
-Ví dụ:
+Example:
 
-| Đối tượng | Phần cần xác minh | Bằng chứng phù hợp |
+| Object | Part to verify | Appropriate evidence |
 |---|---|---|
-| PriceCalculator | Thuế, giảm giá, làm tròn và giá trị biên. | Unit test với các phân vùng đầu vào và giá trị biên. |
-| AccessPolicy | Quyền theo vai trò và quyền sở hữu tài nguyên. | Unit test và kiểm thử bảo mật ở mức API. |
-| OrderRepository | Truy vấn, giao dịch và xử lý dữ liệu không tồn tại. | Component/integration test với cơ sở dữ liệu thử nghiệm. |
+| PriceCalculator | Taxes, discounts, rounding, and boundary values. | Unit tests with input partitions and boundary values. |
+| AccessPolicy | Role-based permissions and resource ownership. | Unit tests and API-level security tests. |
+| OrderRepository | Queries, transactions, and handling of missing data. | Component/integration tests with a test database. |
 
-Không nên dùng danh sách file thay đổi làm toàn bộ phạm vi. Một thay đổi nhỏ có thể ảnh hưởng đến nhiều module dùng chung; ngược lại, một file thay đổi có thể không cần kiểm tra mọi hành vi của hệ thống. Hãy truy vết từ thay đổi đến hành vi và phụ thuộc liên quan.
+Do not use the list of changed files as the entire scope. A small change can affect many shared modules; conversely, a changed file may not require testing every behavior of the system. Trace from the change to the related behaviors and dependencies.
 
-### 2.2. Dịch vụ, API và luồng xử lý
+### 2.2. Services, APIs, and Processing Flows
 
-Một dịch vụ có thể gồm nhiều giao diện và cơ chế xử lý: HTTP API, RPC, message consumer, scheduler, background worker hoặc luồng sự kiện. Đối tượng kiểm thử cần chỉ rõ giao diện và hành vi nào được bao gồm.
+A service can include multiple interfaces and processing mechanisms: HTTP APIs, RPC, message consumers, schedulers, background workers, or event streams. The test object needs to specify which interfaces and behaviors are included.
 
-Với API, cần xác định endpoint, phương thức, schema yêu cầu/phản hồi, mã lỗi, xác thực, phân quyền, giới hạn tốc độ và tương thích phiên bản. Với dịch vụ xử lý sự kiện, cần xem xét định dạng thông điệp, thứ tự, xử lý trùng lặp, retry, dead-letter queue và tính idempotent khi phù hợp.
+For APIs, identify endpoints, methods, request/response schemas, error codes, authentication, authorization, rate limiting, and version compatibility. For event-processing services, consider message format, ordering, duplicate handling, retries, dead-letter queues, and idempotency where applicable.
 
-Ví dụ, phạm vi “dịch vụ đơn hàng” có thể được chia thành:
+For example, the "order service" scope can be broken down into:
 
-- API tạo đơn và truy vấn trạng thái.
-- Consumer nhận sự kiện thanh toán.
-- Worker cập nhật trạng thái đơn hàng hết hạn.
-- Cơ chế gửi thông báo sau khi đơn được xác nhận.
-- Giao tiếp với kho hàng và dịch vụ thanh toán.
+- Order creation and status query APIs.
+- Consumer receiving payment events.
+- Worker updating the status of expired orders.
+- Notification mechanism after an order is confirmed.
+- Communication with inventory and payment services.
 
-Một kiểm thử API thành công chưa chứng minh các worker hoặc luồng sự kiện liên quan hoạt động đúng. Nếu các thành phần này thuộc luồng nghiệp vụ đang đánh giá, hãy đưa chúng vào phạm vi hoặc nêu rõ lý do chưa kiểm tra.
+A successful API test does not prove that related workers or event flows work properly. If these components belong to the business flow under evaluation, include them in scope or state clearly why they are not yet tested.
 
-### 2.3. Dữ liệu, schema và trạng thái
+### 2.3. Data, Schemas, and State
 
-Dữ liệu vừa là đầu vào, vừa có thể là đối tượng cần xác minh. Phạm vi dữ liệu nên bao gồm những khía cạnh có ảnh hưởng đến tính đúng đắn và an toàn của sản phẩm:
+Data is both an input and potentially an object to verify. Data scope should cover aspects that affect product correctness and safety:
 
-- Schema, kiểu dữ liệu, ràng buộc, chỉ mục và quan hệ.
-- Migration, chuyển đổi, backfill và khả năng tương thích dữ liệu cũ.
-- Quy tắc hợp lệ, tính đầy đủ, duy nhất và nhất quán.
-- Trạng thái trước và sau thao tác; dữ liệu lịch sử và dữ liệu mới.
-- Dữ liệu biên, dữ liệu lớn, dữ liệu thiếu hoặc không hợp lệ.
-- Quyền truy cập, che giấu, lưu giữ và xóa dữ liệu.
-- Khôi phục và tính toàn vẹn sau lỗi hoặc gián đoạn.
+- Schemas, data types, constraints, indexes, and relationships.
+- Migrations, transformations, backfills, and compatibility with legacy data.
+- Validation rules, completeness, uniqueness, and consistency.
+- State before and after operations; historical data and new data.
+- Boundary data, large data, missing data, or invalid data.
+- Access permissions, masking, retention, and deletion of data.
+- Recovery and integrity after errors or interruptions.
 
-Cần ghi rõ loại dữ liệu và nguồn tạo dữ liệu kiểm thử. Dữ liệu tổng hợp, dữ liệu đã ẩn danh và bản sao dữ liệu thật có mức độ đại diện cũng như ràng buộc khác nhau. Nếu dùng dữ liệu đã ẩn danh, cần xác minh rằng quá trình biến đổi không làm mất các đặc điểm cần thiết cho kịch bản kiểm thử.
+Specify the data type and source used to generate test data. Synthetic data, anonymized data, and copies of production data have different levels of representativeness and constraints. If anonymized data is used, verify that the transformation process does not strip out characteristics needed for test scenarios.
 
-Không đưa thông tin bí mật hoặc dữ liệu cá nhân không cần thiết vào tài liệu phạm vi. Chỉ ghi mã định danh an toàn, loại dữ liệu, nguồn và cách chuẩn bị dữ liệu; thông tin xác thực nên được quản lý bằng cơ chế bí mật phù hợp.
+Do not include secrets or unnecessary personal data in scope documents. Record only safe identifiers, data types, sources, and preparation methods; credentials should be managed through an appropriate secrets mechanism.
 
-### 2.4. Cấu hình và cờ tính năng
+### 2.4. Configuration and Feature Flags
 
-Cùng một mã nguồn có thể tạo ra hành vi khác nhau tùy cấu hình. Vì vậy, cấu hình cũng là một phần của phạm vi kiểm thử, đặc biệt khi thay đổi liên quan đến:
+The same source code can produce different behaviors depending on configuration. Therefore, configuration is also part of the testing scope, especially when changes involve:
 
-- Biến môi trường và tham số khởi động.
-- Feature flag, toggle hoặc cấu hình bật/tắt tính năng.
-- Chính sách phân quyền, giới hạn và quy tắc nghiệp vụ.
-- Cấu hình kết nối, timeout, retry và pool tài nguyên.
-- Cấu hình mạng, routing, TLS và chứng thư.
-- Tham số triển khai, autoscaling, health check và resource limit.
-- Cấu hình logging, metrics, tracing và cảnh báo.
+- Environment variables and startup parameters.
+- Feature flags, toggles, or feature enable/disable settings.
+- Authorization policies, limits, and business rules.
+- Connection, timeout, retry, and resource pool settings.
+- Network, routing, TLS, and certificate configurations.
+- Deployment parameters, autoscaling, health checks, and resource limits.
+- Logging, metrics, tracing, and alerting configurations.
 
-Không cần liệt kê giá trị bí mật. Hãy định danh tên cấu hình, nguồn cấu hình, giá trị hoặc trạng thái không nhạy cảm cần kiểm tra, cùng môi trường áp dụng. Ví dụ: feature flag **new-checkout** bật trong nhóm người dùng thử nghiệm và tắt với nhóm còn lại.
+There is no need to list secret values. Identify configuration names, configuration sources, non-sensitive values or states to test, and target environments. For example: feature flag **new-checkout** enabled for the pilot user group and disabled for the rest.
 
-Nếu có nhiều tổ hợp cấu hình, không nên mặc định rằng một tổ hợp đại diện cho tất cả. Hãy chọn tổ hợp theo rủi ro: cấu hình mặc định, cấu hình được khuyến nghị, cấu hình biên và những kết hợp có thể làm thay đổi hành vi quan trọng.
+If there are multiple configuration combinations, do not assume one combination represents all of them. Select combinations based on risk: default configuration, recommended configuration, boundary configurations, and combinations that can alter critical behavior.
 
-### 2.5. Sản phẩm và gói triển khai
+### 2.5. Artifacts and Deployment Packages
 
-Mã nguồn không phải lúc nào cũng giống thứ được đưa đến người dùng. Quá trình build, đóng gói, ký, phân phối và triển khai có thể tạo ra lỗi riêng. Vì vậy, khi xác minh bản phát hành, đối tượng cần được định danh ở dạng sản phẩm thực tế:
+Source code is not always identical to what is delivered to users. Building, packaging, signing, distributing, and deploying can introduce their own defects. Therefore, when verifying a release, the object should be identified in its actual artifact form:
 
-- Package, binary, ứng dụng cài đặt hoặc thư viện đã đóng gói.
-- Container image và digest tương ứng.
-- Manifest, chart hoặc bundle triển khai.
-- Thành phần frontend đã build và tài nguyên tĩnh.
-- Phiên bản ứng dụng di động hoặc desktop được phân phối.
-- Bản phát hành đang chạy trên môi trường mục tiêu.
+- Packages, binaries, installers, or packaged libraries.
+- Container images and their corresponding digests.
+- Deployment manifests, charts, or bundles.
+- Built frontend components and static assets.
+- Distributed mobile or desktop application versions.
+- The release running in the target environment.
 
-Cần ghi phiên bản, build number, commit hoặc artifact digest để bảo đảm kết quả kiểm thử gắn với đúng sản phẩm. Nếu kiểm thử một artifact nhưng sau đó triển khai artifact khác, kết quả trước đó không đủ để chứng minh artifact mới đã được xác minh.
+Record the version, build number, commit, or artifact digest to ensure test results are tied to the exact product. If one artifact is tested and another is subsequently deployed, prior results are insufficient to prove the new artifact has been verified.
 
-Kiểm tra sản phẩm triển khai còn bao gồm việc xác nhận thành phần thực sự chạy đúng phiên bản, cấu hình được nạp đúng, health check hoạt động và các dịch vụ phụ thuộc được kết nối như dự kiến.
+Verifying deployment artifacts also includes confirming that the component actually runs the right version, loads the right configuration, has working health checks, and connects to dependent services as expected.
 
-### 2.6. Sản phẩm nhìn từ luồng người dùng
+### 2.6. The Product Seen from User Flows
 
-Ở mức hệ thống, đối tượng kiểm thử có thể là một luồng hoàn chỉnh mà người dùng trải nghiệm, dù luồng đó đi qua nhiều dịch vụ và loại dữ liệu.
+At the system level, a test object can be an end-to-end flow experienced by users, even if that flow traverses multiple services and data types.
 
-Ví dụ, luồng “đăng ký và kích hoạt tài khoản” có thể gồm giao diện đăng ký, API tạo tài khoản, cơ sở dữ liệu, dịch vụ gửi email, liên kết kích hoạt và cơ chế cập nhật trạng thái. Khi chọn luồng làm đối tượng kiểm thử, hãy ghi các thành phần cấu thành và điểm bắt đầu/kết thúc để nhóm hiểu phạm vi bao phủ.
+For example, an "account registration and activation" flow may involve the registration UI, account creation API, database, email delivery service, activation link, and status update mechanism. When choosing a flow as a test object, record its constituent components and start/end points so the team understands coverage boundaries.
 
-Một luồng người dùng có thể được kiểm tra đầu cuối trong khi từng thành phần vẫn cần kiểm thử riêng để xác định lỗi nhanh và kiểm soát ranh giới. Hai cách nhìn bổ sung cho nhau.
+A user flow can be tested end to end while individual components still require separate testing to pinpoint defects quickly and control boundaries. The two perspectives complement each other.
 
-## 3. Xác định ranh giới: bao gồm, loại trừ và phụ thuộc
+## 3. Defining Boundaries: Inclusions, Exclusions, and Dependencies
 
-Sau khi lập danh sách đối tượng, cần xác định rõ ranh giới của phạm vi. Ranh giới tốt giúp nhóm tránh hai tình huống: bỏ sót một phụ thuộc quan trọng hoặc mở rộng kiểm thử đến những phần không liên quan mà không có lý do.
+After listing the objects, define the scope boundaries clearly. Good boundaries help the team avoid two pitfalls: missing a critical dependency or expanding testing into unrelated areas without justification.
 
-### 3.1. Ghi rõ những gì được bao gồm
+### 3.1. Explicitly State What Is Included
 
-Với mỗi đối tượng, ghi ít nhất:
+For each object, record at least:
 
-- Tên và loại đối tượng.
-- Phiên bản, commit, build hoặc định danh artifact.
-- Hành vi hoặc thuộc tính sẽ được xác minh.
-- Mức kiểm thử dự kiến và bằng chứng cần thu thập.
-- Môi trường, dữ liệu và cấu hình liên quan.
-- Phụ thuộc có ảnh hưởng trực tiếp.
+- Object name and type.
+- Version, commit, build, or artifact identifier.
+- Behavior or property to be verified.
+- Planned test level and evidence to collect.
+- Relevant environment, data, and configuration.
+- Directly affecting dependencies.
 
-Ví dụ: “API POST /orders của order-service build 2026.11.16-rc2; xác minh tạo đơn, kiểm tra quyền, tính tổng tiền và xử lý yêu cầu lặp; chạy integration test trên staging với cơ sở dữ liệu phiên bản X và feature flag Y”.
+Example: "POST /orders API of order-service build 2026.11.16-rc2; verify order creation, permission checks, total calculation, and duplicate request handling; run integration tests on staging with database version X and feature flag Y."
 
-### 3.2. Nêu rõ những gì bị loại trừ
+### 3.2. Explicitly State What Is Excluded
 
-Một phạm vi kiểm thử có thể có các phần loại trừ do giới hạn thời gian, quyền truy cập, môi trường hoặc mức rủi ro. Loại trừ cần được nêu rõ cùng lý do và ảnh hưởng dự kiến.
+A testing scope may have exclusions due to time, access, environment, or risk constraints. Exclusions must be stated clearly along with their rationale and expected impact.
 
-Ví dụ:
+Example:
 
-| Phần loại trừ | Lý do | Ảnh hưởng và xử lý |
+| Excluded item | Rationale | Impact and handling |
 |---|---|---|
-| Kiểm thử với cổng thanh toán production | Không được phép tạo giao dịch thật trong giai đoạn xác minh. | Dùng sandbox và ghi rõ chưa có bằng chứng từ giao dịch production. |
-| Kiểm thử tải ở quy mô cực đại | Môi trường staging không đủ tài nguyên. | Đánh giá riêng bằng môi trường tải chuyên dụng trước mốc phát hành. |
-| Một trình duyệt cũ đã hết hỗ trợ | Nằm ngoài ma trận nền tảng được cam kết. | Ghi trong tiêu chí hỗ trợ và thông báo nếu có người dùng bị ảnh hưởng. |
+| Testing against the production payment gateway | Real transactions are not permitted during the verification phase. | Use sandbox and explicitly state there is no evidence from production transactions. |
+| Peak-scale load testing | The staging environment lacks sufficient resources. | Evaluate separately in a dedicated load environment before the release milestone. |
+| An unsupported legacy browser | Outside the committed platform matrix. | Document in support criteria and notify if any users are affected. |
 
-Không nên ghi “ngoài phạm vi” mà không nêu tác động. Một phần bị loại trừ có thể vẫn chứa rủi ro đáng kể; người ra quyết định cần biết rủi ro đó được chấp nhận, giảm thiểu hay cần kiểm tra ở bước khác.
+Do not write "out of scope" without stating the impact. An excluded item may still carry significant risk; decision-makers need to know whether that risk is accepted, mitigated, or needs verification in another step.
 
-### 3.3. Lập bản đồ phụ thuộc
+### 3.3. Map Dependencies
 
-Một đối tượng hiếm khi hoạt động độc lập. Hãy lập bản đồ các phụ thuộc trực tiếp và gián tiếp có khả năng thay đổi kết quả, chẳng hạn:
+An object rarely operates in isolation. Map direct and indirect dependencies that could affect outcomes, such as:
 
-- Dịch vụ nội bộ gọi qua API hoặc message broker.
-- Cơ sở dữ liệu, cache, object storage và hệ thống tìm kiếm.
-- Nhà cung cấp định danh, thanh toán, email hoặc bản đồ.
-- Hạ tầng mạng, DNS, chứng thư và cân bằng tải.
-- Thư viện, runtime, hệ điều hành và nền tảng triển khai.
+- Internal services called via APIs or message brokers.
+- Databases, caches, object storage, and search systems.
+- Identity, payment, email, or mapping providers.
+- Network infrastructure, DNS, certificates, and load balancers.
+- Libraries, runtimes, operating systems, and deployment platforms.
 
-Với mỗi phụ thuộc, xác định cách kiểm tra: dùng hệ thống thật, môi trường sandbox, contract test, mock hay stub. Ghi rõ ranh giới mô phỏng và điều gì chưa được chứng minh bởi cách mô phỏng đó.
+For each dependency, determine how it will be verified: real system, sandbox environment, contract test, mock, or stub. State simulation boundaries clearly and what has not been proven by that simulation approach.
 
-## 4. Quy trình xác định đối tượng kiểm thử
+## 4. Process for Identifying Test Objects
 
-Có thể thực hiện theo quy trình sau cho mỗi thay đổi hoặc bản phát hành.
+You can follow this process for each change or release.
 
-### Bước 1: Xác định mục tiêu và cơ sở kiểm thử
+### Step 1: Identify Objectives and Test Basis
 
-Đọc yêu cầu, tiêu chí chấp nhận, thiết kế, hợp đồng giao tiếp và quy tắc nghiệp vụ liên quan. Xác định điều gì phải đúng, ai bị ảnh hưởng và hậu quả nếu sai.
+Read the relevant requirements, acceptance criteria, designs, interface contracts, and business rules. Determine what must be true, who is affected, and the consequences if it is wrong.
 
-### Bước 2: Lần theo thay đổi đến thành phần bị ảnh hưởng
+### Step 2: Trace the Change to Affected Components
 
-Bắt đầu từ commit, yêu cầu hoặc luồng người dùng. Xác định mã nguồn, dịch vụ, API, dữ liệu, cấu hình và artifact có liên quan. Xem xét cả thành phần dùng chung và các luồng phụ thuộc.
+Start from the commit, requirement, or user flow. Identify related source code, services, APIs, data, configuration, and artifacts. Consider both shared components and dependent flows.
 
-### Bước 3: Chọn mức độ chi tiết phù hợp
+### Step 3: Choose an Appropriate Level of Granularity
 
-Chia nhỏ thành đối tượng đủ cụ thể để giao người thực hiện và thu thập bằng chứng. Không cần tách mọi file thành một đối tượng riêng; nên nhóm theo ranh giới kỹ thuật hoặc hành vi có ý nghĩa.
+Break items down into objects specific enough to assign owners and collect evidence. There is no need to split every file into a separate object; group by meaningful technical or behavioral boundaries.
 
-### Bước 4: Đánh giá rủi ro và chọn cách kiểm tra
+### Step 4: Assess Risk and Choose Verification Methods
 
-Ưu tiên đối tượng có tác động lớn, xác suất lỗi cao, thay đổi phức tạp hoặc khó phát hiện lỗi. Chọn unit, component, integration, contract, end-to-end hay kiểm thử phi chức năng tùy thuộc tính cần xác minh.
+Prioritize objects with high impact, high defect likelihood, complex changes, or low defect detectability. Choose unit, component, integration, contract, end-to-end, or non-functional testing depending on the property to verify.
 
-### Bước 5: Xác định môi trường, dữ liệu và cấu hình
+### Step 5: Define Environment, Data, and Configuration
 
-Ghi phiên bản phụ thuộc, nguồn dữ liệu, trạng thái ban đầu, feature flag và cấu hình cần thiết để tái lập kết quả. Nêu rõ dịch vụ nào được thay thế bằng mô phỏng.
+Record dependency versions, data sources, initial state, feature flags, and configurations needed to reproduce results. Specify which services are replaced by simulations.
 
-### Bước 6: Ghi ranh giới và khoảng trống
+### Step 6: Record Boundaries and Gaps
 
-Liệt kê phần bao gồm, loại trừ, giả định, phụ thuộc chưa sẵn sàng và các rủi ro còn lại. Nếu một khoảng trống có thể ảnh hưởng đến quyết định phát hành, cần nêu hành động tiếp theo và người phụ trách.
+List inclusions, exclusions, assumptions, unavailable dependencies, and remaining risks. If a gap can affect a release decision, specify follow-up actions and an owner.
 
-### Bước 7: Liên kết đối tượng với bằng chứng
+### Step 7: Link Objects to Evidence
 
-Mỗi đối tượng quan trọng cần được liên kết với điều kiện kiểm thử, ca kiểm thử, kết quả và lỗi tương ứng. Việc này giúp biết đối tượng nào chưa được kiểm tra và thay đổi nào có thể làm mất hiệu lực của bằng chứng trước đó.
+Each key object should be linked to its corresponding test conditions, test cases, results, and defects. This helps show which objects have not been tested and which changes may invalidate previous evidence.
 
-## 5. Ví dụ: xác định phạm vi cho chức năng thanh toán
+## 5. Example: Scoping a Payment Feature
 
-Giả sử một phiên bản mới thay đổi cách tính tổng tiền và tích hợp với nhà cung cấp thanh toán. Câu “kiểm thử chức năng thanh toán” chưa cho biết nhóm cần kiểm tra gì. Một phạm vi cụ thể có thể được mô tả như sau:
+Suppose a new version changes how order totals are calculated and integrates with a payment provider. The phrase "test the payment feature" does not tell the team what needs to be verified. A concrete scope can be described as follows:
 
-| Nhóm | Đối tượng kiểm thử | Nội dung xác minh |
+| Group | Test object | Verification scope |
 |---|---|---|
-| Mã nguồn | PriceCalculator | Giá sản phẩm, thuế, giảm giá, làm tròn và giá trị biên. |
-| Mã nguồn | PaymentStateMachine | Chuyển trạng thái hợp lệ, từ chối chuyển trạng thái sai và xử lý lặp. |
-| Dịch vụ | payment-api | Xác thực, phân quyền, schema, mã lỗi và idempotency key. |
-| Dịch vụ | Payment callback handler | Chữ ký, thông điệp trùng lặp, callback đến trễ và retry. |
-| Dữ liệu | Bảng payment và order | Ràng buộc, liên kết, trạng thái và tính nhất quán sau giao dịch. |
-| Dữ liệu | Migration mới | Nâng cấp dữ liệu hiện có và khả năng tương thích với phiên bản trước. |
-| Cấu hình | payment.provider, timeout và retry | Nạp đúng cấu hình, xử lý timeout và hành vi khi dịch vụ chậm. |
-| Cấu hình | Feature flag new-payment-flow | Bật/tắt đúng nhóm người dùng và không ảnh hưởng luồng cũ. |
-| Sản phẩm triển khai | Payment service image của release candidate | Đúng digest, cấu hình runtime, health check và khả năng khởi động. |
-| Luồng người dùng | Thanh toán đơn hàng từ giao diện đến kết quả cuối | Tạo giao dịch, nhận callback và hiển thị trạng thái nhất quán. |
+| Source code | PriceCalculator | Item prices, taxes, discounts, rounding, and boundary values. |
+| Source code | PaymentStateMachine | Valid state transitions, rejecting invalid transitions, and duplicate handling. |
+| Service | payment-api | Authentication, authorization, schemas, error codes, and idempotency keys. |
+| Service | Payment callback handler | Signatures, duplicate messages, delayed callbacks, and retries. |
+| Data | payment and order tables | Constraints, relationships, states, and post-transaction consistency. |
+| Data | New migration | Upgrading existing data and compatibility with the previous version. |
+| Configuration | payment.provider, timeout, and retry | Correct configuration loading, timeout handling, and behavior when the service is slow. |
+| Configuration | Feature flag new-payment-flow | Enabling/disabling for the right user group without affecting the legacy flow. |
+| Deployment artifact | Payment service image of the release candidate | Correct digest, runtime configuration, health checks, and startup behavior. |
+| User flow | Order payment from UI to final result | Creating the transaction, receiving the callback, and displaying a consistent status. |
 
-Phạm vi có thể ghi thêm:
+The scope can also note:
 
-- **Bao gồm:** unit test cho tính tiền và chuyển trạng thái; integration test với cơ sở dữ liệu; contract test với nhà cung cấp; end-to-end test trên sandbox; kiểm tra cấu hình bật/tắt feature flag.
-- **Loại trừ:** giao dịch tiền thật trên production và tải cực đại trên hạ tầng production.
-- **Giới hạn:** sandbox không tái hiện đầy đủ độ trễ và lỗi mạng của nhà cung cấp thật.
-- **Bằng chứng cần có:** kết quả kiểm thử theo từng đối tượng, log/trace cho luồng lỗi, xác nhận digest của artifact và kết quả kiểm tra migration.
-- **Rủi ro còn lại:** hành vi trong điều kiện tải production và sự cố riêng của nhà cung cấp cần được theo dõi khi triển khai có kiểm soát.
+- **Included:** unit tests for pricing and state transitions; integration tests with the database; contract tests with the provider; end-to-end tests in sandbox; feature flag toggle configuration checks.
+- **Excluded:** real-money transactions in production and peak load on production infrastructure.
+- **Limitations:** the sandbox does not fully reproduce real provider latency and network errors.
+- **Required evidence:** test results per object, logs/traces for error flows, artifact digest verification, and migration check results.
+- **Residual risks:** behavior under production load and provider-specific incidents must be monitored during a controlled rollout.
 
-Ví dụ cho thấy một tính năng có thể liên quan đồng thời đến mã, dịch vụ, dữ liệu, cấu hình và sản phẩm triển khai. Nếu chỉ kiểm tra mã tính tiền, nhóm chưa có đủ bằng chứng về toàn bộ luồng thanh toán.
+This example shows that a feature can simultaneously involve code, services, data, configuration, and deployment artifacts. Testing only the pricing code does not give the team enough evidence for the entire payment flow.
 
-## 6. Mẫu ghi phạm vi kiểm thử
+## 6. Test Scope Template
 
-Có thể dùng mẫu sau để thống nhất cách mô tả phạm vi giữa người phát triển, người kiểm thử và người phê duyệt:
+You can use the following template to standardize how scope is described across developers, testers, and approvers:
 
 ~~~text
-Tên thay đổi / bản phát hành:
-Mục tiêu kiểm thử:
-Cơ sở kiểm thử (yêu cầu, tiêu chí chấp nhận, hợp đồng):
+Change / release name:
+Testing objective:
+Test basis (requirements, acceptance criteria, contracts):
 
-Đối tượng kiểm thử:
-- Mã nguồn / module:
-- Dịch vụ / API / worker:
-- Dữ liệu / schema / migration:
-- Cấu hình / feature flag:
-- Artifact / sản phẩm triển khai:
-- Luồng người dùng:
+Test objects:
+- Source code / module:
+- Service / API / worker:
+- Data / schema / migration:
+- Configuration / feature flag:
+- Artifact / deployment package:
+- User flow:
 
-Định danh phiên bản:
-Môi trường và cấu hình:
-Dữ liệu kiểm thử và trạng thái ban đầu:
-Phụ thuộc và cách mô phỏng:
+Version identifier:
+Environment and configuration:
+Test data and initial state:
+Dependencies and simulation approach:
 
-Phạm vi bao gồm:
-Phạm vi loại trừ:
-Giả định và giới hạn:
-Rủi ro còn lại:
+In scope:
+Out of scope:
+Assumptions and limitations:
+Residual risks:
 
-Điều kiện cần xác minh:
-Lớp kiểm thử và bằng chứng dự kiến:
-Người phụ trách:
-Tiêu chí hoàn tất:
+Conditions to verify:
+Test layers and expected evidence:
+Owner:
+Completion criteria:
 ~~~
 
-Với dự án nhỏ, có thể gộp các mục không liên quan hoặc ghi “không áp dụng”, nhưng không nên bỏ trống một mục quan trọng mà không giải thích.
+For small projects, unrelated items can be merged or marked "not applicable," but an important item should not be left blank without explanation.
 
-## 7. Duy trì phạm vi khi hệ thống thay đổi
+## 7. Maintaining Scope as the System Changes
 
-Phạm vi kiểm thử không phải tài liệu cố định. Nó cần được xem xét lại khi có thay đổi về mã, schema, API, cấu hình, phụ thuộc, nền tảng hoặc artifact triển khai.
+Testing scope is not a static document. It needs to be reviewed whenever changes occur to code, schemas, APIs, configuration, dependencies, platforms, or deployment artifacts.
 
-Khi có thay đổi, hãy xác định:
+When a change occurs, identify:
 
-1. Đối tượng nào đã thay đổi trực tiếp?
-2. Đối tượng nào phụ thuộc vào phần thay đổi?
-3. Điều kiện kiểm thử hoặc ca kiểm thử nào bị ảnh hưởng?
-4. Bằng chứng trước đó còn áp dụng cho phiên bản hiện tại không?
-5. Có cần bổ sung kiểm thử hồi quy hoặc kiểm thử trên môi trường khác không?
+1. Which objects changed directly?
+2. Which objects depend on what changed?
+3. Which test conditions or test cases are affected?
+4. Does previous evidence still apply to the current version?
+5. Is additional regression testing or testing in another environment needed?
 
-Ví dụ, thay đổi schema có thể ảnh hưởng đến dịch vụ đọc dữ liệu, báo cáo, worker và khả năng rollback. Thay đổi một feature flag có thể tạo thêm nhánh hành vi cần xác minh. Cập nhật thư viện nền tảng có thể ảnh hưởng đến nhiều dịch vụ dù mã nghiệp vụ không đổi.
+For example, a schema change can affect read services, reports, workers, and rollback capability. Changing a feature flag can create additional behavioral branches to verify. Updating a platform library can affect multiple services even if business code does not change.
 
-Nên lưu dấu phiên bản của đối tượng cùng kết quả kiểm thử. Khi phiên bản thay đổi, nhóm có thể xác định bằng chứng nào cần chạy lại thay vì mặc định rằng kết quả cũ vẫn còn hiệu lực.
+Record the object's version alongside test results. When the version changes, the team can identify which evidence needs to be re-run instead of assuming old results remain valid.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-- **Chỉ ghi tên tính năng:** tên tính năng không xác định được thành phần, phiên bản và ranh giới cần kiểm tra. Hãy phân rã thành mã, dịch vụ, dữ liệu, cấu hình và artifact liên quan.
-- **Chỉ kiểm thử mã nguồn:** hành vi sản phẩm còn phụ thuộc vào build, cấu hình, dữ liệu, tích hợp và môi trường triển khai.
-- **Quên dữ liệu và migration:** mã mới có thể chạy đúng với dữ liệu sạch nhưng lỗi khi xử lý dữ liệu cũ hoặc dữ liệu không nhất quán.
-- **Coi mock là hệ thống thật:** mock giúp cô lập thành phần nhưng không chứng minh tích hợp thực tế hoạt động đúng.
-- **Không định danh phiên bản:** nếu không biết commit hoặc artifact nào đã được kiểm tra, kết quả khó tái lập và khó áp dụng cho quyết định phát hành.
-- **Không ghi phần loại trừ:** người đọc có thể hiểu nhầm rằng mọi rủi ro đã được bao phủ.
-- **Không cập nhật phạm vi sau thay đổi:** bằng chứng cũ có thể không còn phù hợp với mã hoặc cấu hình mới.
+- **Listing only feature names:** a feature name does not identify the components, versions, and boundaries to test. Decompose it into related code, services, data, configuration, and artifacts.
+- **Testing only source code:** product behavior also depends on builds, configuration, data, integrations, and deployment environments.
+- **Forgetting data and migrations:** new code may work with clean data but fail when processing legacy or inconsistent data.
+- **Treating mocks as real systems:** mocks help isolate components but do not prove that real integrations work properly.
+- **Not identifying versions:** without knowing which commit or artifact was tested, results are hard to reproduce and hard to apply to release decisions.
+- **Not documenting exclusions:** readers may mistakenly assume all risks have been covered.
+- **Not updating scope after changes:** old evidence may no longer match new code or configuration.
 
-## 9. Danh sách rà soát trước khi chốt phạm vi
+## 9. Checklist Before Finalizing Scope
 
-- [ ] Mục tiêu và cơ sở kiểm thử được xác định.
-- [ ] Đối tượng được phân rã đủ rõ theo mã, dịch vụ, dữ liệu, cấu hình và sản phẩm triển khai khi có liên quan.
-- [ ] Mỗi đối tượng quan trọng có định danh phiên bản hoặc artifact.
-- [ ] Hành vi và thuộc tính cần xác minh được mô tả.
-- [ ] Môi trường, dữ liệu và cấu hình có thể tái lập được ghi rõ.
-- [ ] Phụ thuộc nội bộ và bên ngoài được lập bản đồ.
-- [ ] Ranh giới bao gồm và loại trừ có lý do.
-- [ ] Mock, stub, sandbox và giới hạn mô phỏng được nêu rõ.
-- [ ] Đối tượng được liên kết với ca kiểm thử và bằng chứng dự kiến.
-- [ ] Có cách đánh giá lại phạm vi khi mã, dữ liệu, cấu hình hoặc artifact thay đổi.
+- [ ] Objectives and test basis are defined.
+- [ ] Objects are decomposed clearly enough across code, services, data, configuration, and deployment artifacts where relevant.
+- [ ] Each key object has a version or artifact identifier.
+- [ ] Behaviors and properties to verify are described.
+- [ ] Reproducible environment, data, and configuration are specified.
+- [ ] Internal and external dependencies are mapped.
+- [ ] Inclusion and exclusion boundaries have rationale.
+- [ ] Mocks, stubs, sandboxes, and simulation limitations are stated clearly.
+- [ ] Objects are linked to test cases and expected evidence.
+- [ ] There is a way to re-evaluate scope when code, data, configuration, or artifacts change.
 
-## Kết luận
+## Conclusion
 
-Xác định đối tượng kiểm thử giúp nhóm biết chính xác phần nào của hệ thống đang được đánh giá và bằng chứng nào cần thu thập. Một phạm vi đáng tin cậy cần nhìn xuyên suốt từ mã nguồn đến dịch vụ, dữ liệu, cấu hình và sản phẩm thực tế được triển khai; đồng thời nêu rõ phiên bản, phụ thuộc, ranh giới và phần chưa được xác minh. Khi phạm vi được mô tả cụ thể, hoạt động kiểm thử dễ phân công, tái lập và gắn kết quả với quyết định phát hành hơn.
+Identifying test objects helps the team know exactly which parts of the system are being evaluated and what evidence needs to be collected. A reliable scope looks end to end from source code to services, data, configuration, and actual deployed artifacts; at the same time, it clearly states versions, dependencies, boundaries, and unverified areas. When scope is described concretely, testing becomes easier to assign, reproduce, and connect directly to release decisions.

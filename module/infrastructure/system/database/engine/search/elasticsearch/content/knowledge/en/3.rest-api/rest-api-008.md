@@ -1,58 +1,58 @@
-# Tổ chức tập lệnh gọi API có thể chạy lại và dọn dữ liệu thử nghiệm
+# Organizing Repeatable API Scripts and Cleaning Up Test Data
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, REST API là giao diện để lập chỉ mục document, thao tác mapping/analyzer, chạy Query DSL, kiểm tra relevance scoring, aggregation, vector search và quản trị index hoặc shard. Khi thực hành hoặc kiểm thử tích hợp Java/Spring Data Elasticsearch, việc gửi từng request thủ công dễ dẫn đến quên bước, dùng sai index, kiểm tra thiếu kết quả hay để lại dữ liệu làm ảnh hưởng bài sau.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, the REST API serves as the interface for indexing documents, manipulating mappings/analyzers, running Query DSL, verifying relevance scoring, aggregations, vector search, and administering indices or shards. When practicing or running Java/Spring Data Elasticsearch integration tests, sending requests manually one by one easily leads to skipped steps, wrong indices, incomplete assertions, or leftover data polluting subsequent exercises.
 
-Chủ đề **REST API — Tổ chức tập lệnh gọi API có thể chạy lại và dọn dữ liệu thử nghiệm** hướng dẫn biến các request đó thành một bài thực hành lặp lại được. Sau bài học, người học có thể:
+The topic **REST API — Organizing Repeatable API Scripts and Cleaning Up Test Data** shows how to turn those requests into a reproducible exercise workflow. After this lesson, learners will be able to:
 
-1. Chia tập request thành các giai đoạn `setup → run → verify → cleanup`.
-2. Giữ cấu hình kết nối và dữ liệu request tách khỏi tập lệnh điều phối.
-3. Gửi request bằng `curl`, xử lý lỗi HTTP và kiểm tra cả lỗi theo từng item của Bulk API.
-4. Chạy lại việc nạp dữ liệu mà không vô tình tạo document trùng.
-5. Dọn đúng index thử nghiệm, có bước xác minh quyền sở hữu và xác nhận xóa.
-6. Áp dụng quy trình tương tự vào kiểm thử tự động hoặc môi trường CI.
+1. Split a request suite into `setup → run → verify → cleanup` stages.
+2. Keep connection configuration and request payloads separated from the orchestration script.
+3. Send requests using `curl`, handle HTTP errors, and inspect item-level errors in the Bulk API.
+4. Re-run data ingestion without accidentally creating duplicate documents.
+5. Safely clean up test indices with ownership verification and explicit delete confirmation.
+6. Apply the same workflow to automated tests or CI environments.
 
-Ví dụ dùng **Bash, curl và jq** trên Linux, macOS hoặc Windows qua WSL2. Elasticsearch có thể chạy trực tiếp hoặc bằng Docker; để nối tiếp môi trường học tập local, giả định REST API ở `http://127.0.0.1:9200` và bật xác thực cơ bản. Các ví dụ cần được điều chỉnh nếu node dùng HTTPS/TLS hoặc cơ chế xác thực khác.
+Examples use **Bash, curl, and jq** on Linux, macOS, or Windows via WSL2. Elasticsearch may run natively or in Docker; to stay consistent with the local learning setup, examples assume the REST API is at `http://127.0.0.1:9200` with basic authentication enabled. Adjust the examples if your node uses HTTPS/TLS or another authentication mechanism.
 
-## 2. Một tập lệnh có thể chạy lại cần đáp ứng điều gì?
+## 2. What Makes a Script Repeatable?
 
-Một tập lệnh có tính lặp lại (**repeatable/reproducible**) phải nêu rõ đầu vào, tạo trạng thái dữ liệu có thể dự đoán, kiểm tra đầu ra bằng điều kiện máy đọc được và có đường dọn dữ liệu rõ ràng.
+A **repeatable/reproducible** script must explicitly declare inputs, produce a predictable data state, assert outputs using machine-readable checks, and provide a safe cleanup path.
 
-| Giai đoạn | API tiêu biểu | Mục đích | Yêu cầu khi chạy lại |
+| Stage | Representative APIs | Purpose | Re-run requirement |
 | --- | --- | --- | --- |
-| `setup` | `HEAD /{index}`, `PUT /{index}`, `GET /{index}/_mapping` | Chuẩn bị index/mapping | Nếu index đúng bài đã tồn tại thì giữ lại; từ chối index không thuộc bài. |
-| `run` | `POST /{index}/_bulk` | Ghi document mẫu | Cùng ID và nội dung thì kết quả dữ liệu cuối cùng như nhau. |
-| `verify` | `GET /{index}/_count`, `POST /{index}/_search` | Xác nhận dữ liệu và truy vấn | Đánh giá qua số lượng và nội dung cụ thể, lỗi thì trả exit code khác 0. |
-| `cleanup` | `DELETE /{index}` | Xóa dữ liệu bài tập | Chỉ xóa index có prefix, marker và xác nhận phù hợp; không tồn tại thì xử lý như đã dọn. |
+| `setup` | `HEAD /{index}`, `PUT /{index}`, `GET /{index}/_mapping` | Prepare index/mapping | If the exact lesson index already exists, keep it; reject indices not belonging to the lesson. |
+| `run` | `POST /{index}/_bulk` | Write sample documents | Identical IDs and content yield the same final data state. |
+| `verify` | `GET /{index}/_count`, `POST /{index}/_search` | Validate data and queries | Assert specific counts and contents; return a non-zero exit code on failure. |
+| `cleanup` | `DELETE /{index}` | Delete lab data | Delete only indices matching prefix, marker, and confirmation; treat missing index as already clean. |
 
 ```mermaid
 flowchart TD
-    A["setup: tạo index hoặc kiểm tra marker"] --> B["run: bulk index với ID cố định"]
-    B --> C["verify: count và search có assertion"]
-    C --> D{"Đã xác nhận cleanup?"}
-    D -- "Có" --> E["Kiểm tra marker rồi DELETE index lab"]
-    D -- "Chưa" --> F["Giữ lại dữ liệu để debug"]
-    E --> G["Có thể bắt đầu lượt chạy mới"]
+    A["setup: create index or verify marker"] --> B["run: bulk index with fixed IDs"]
+    B --> C["verify: count and search with assertions"]
+    C --> D{"Cleanup confirmed?"}
+    D -- "Yes" --> E["Verify marker then DELETE lab index"]
+    D -- "No" --> F["Retain data for debugging"]
+    E --> G["Ready for a fresh run"]
     F --> G
 ```
 
-**Phân biệt hai loại lặp lại:**
+**Distinguish two kinds of repeatability:**
 
-- *Request lặp lại được:* dùng cùng URL, method, payload và thông số; tránh phụ thuộc thao tác thủ công bị quên.
-- *Trạng thái dữ liệu lặp lại được:* dùng document ID cố định, mapping xác định và kiểm tra dữ liệu đầu ra. Gửi lại request `index` có thể làm thay đổi `_version`/`_seq_no` nội bộ dù nội dung document và số lượng không đổi; trong bài này ta xác minh trạng thái dữ liệu nghiệp vụ.
+- *Repeatable requests:* use identical URLs, methods, payloads, and parameters; avoid relying on manual steps that can be forgotten.
+- *Repeatable data state:* use fixed document IDs, deterministic mappings, and output verification. Re-sending an `index` request can increment internal `_version`/`_seq_no` even though document content and count stay unchanged; in this lesson we verify business data state.
 
-Với script dùng chung, không hard-code index là `products`, `logs-*` hoặc các tên đang được ứng dụng sử dụng. Ví dụ dưới đây chỉ thao tác index riêng `lab_rest_api_replay_008`.
+For shared scripts, never hardcode `products`, `logs-*`, or application-owned names. The examples below operate solely on an isolated index `lab_rest_api_replay_008`.
 
-## 3. Điều kiện và cấu trúc thư mục thực hành
+## 3. Prerequisites and Lab Directory Structure
 
-Chuẩn bị:
+Prepare:
 
-- Một node Elasticsearch có thể truy cập từ máy học qua REST API và tài khoản có quyền tạo, ghi, đọc, xem mapping và xóa **index lab**. Tài khoản `elastic` có thể dùng cho bài lab cục bộ, nhưng khi ứng dụng thực tế cần dùng vai trò với quyền tối thiểu.
-- Bash, `curl` phiên bản **7.76+** (để sử dụng `--fail-with-body`) và `jq`. Kiểm tra bằng `bash --version`, `curl --version`, `jq --version`.
-- Mật khẩu của tài khoản REST API. Không ghi mật khẩu thật vào các file có theo dõi Git.
+- An Elasticsearch node reachable over the REST API from your learning machine and an account authorized to create, write, read, inspect mappings, and delete the **lab index**. The `elastic` account works for local labs, whereas real applications should use least-privilege roles.
+- Bash, `curl` version **7.76+** (for `--fail-with-body`), and `jq`. Verify with `bash --version`, `curl --version`, and `jq --version`.
+- Password for the REST API account. Never write real passwords into Git-tracked files.
 
-Tạo một thư mục **ngoài dữ liệu của Elasticsearch**:
+Create a directory **outside Elasticsearch's data directory**:
 
 ```text
 rest-api-lab/
@@ -62,40 +62,40 @@ rest-api-lab/
 │   ├── documents.ndjson
 │   └── search.json
 └── .secrets/
-    └── elastic.netrc       # không commit vào Git
+    └── elastic.netrc       # do not commit to Git
 ```
 
-Trong thư mục đó, chạy:
+Inside that directory, run:
 
 ```bash
 mkdir -p requests .secrets
 ```
 
-Nên tạo file `.gitignore` của dự án học tập và thêm dòng `.secrets/` để tránh đẩy thông tin đăng nhập lên repository. Mọi đường dẫn file request trong script bên dưới được tính từ vị trí `lab.sh`, nên không phụ thuộc nơi người học đang đứng khi gọi script.
+Create a `.gitignore` file for your study project and add `.secrets/` to prevent pushing credentials to a repository. All request file paths in the script below are resolved relative to `lab.sh`, so execution does not depend on your current working directory.
 
-### Cấu hình thông tin đăng nhập
+### Configuring Credentials
 
-Tạo `.secrets/elastic.netrc` bằng editor:
+Create `.secrets/elastic.netrc` in an editor:
 
 ```text
 machine 127.0.0.1
   login elastic
-  password THAY_BANG_MAT_KHAU_CUA_BAN
+  password REPLACE_WITH_YOUR_PASSWORD
 ```
 
-Trên Linux/macOS/WSL2:
+On Linux/macOS/WSL2:
 
 ```bash
 chmod 600 .secrets/elastic.netrc
 ```
 
-`curl --netrc-file` sẽ tìm thông tin đăng nhập theo **hostname** của URL. Nếu dùng `localhost` thay vì `127.0.0.1`, phải đổi trường `machine` tương ứng. File netrc chứa mật khẩu dạng văn bản thuần: chỉ dùng để thực hành trong môi trường bảo vệ phù hợp, không commit, không in nội dung trong log và không chia sẻ. Khi triển khai thực tế, dùng secret manager hoặc phương án cung cấp thông tin xác thực tương ứng với hạ tầng.
+`curl --netrc-file` looks up credentials by the URL's **hostname**. If you use `localhost` instead of `127.0.0.1`, update the `machine` entry accordingly. A netrc file stores a plaintext password: use it only for practice in an appropriately protected environment, never commit it, never print it to logs, and never share it. In real deployments, use a secret manager or infrastructure-provided credential mechanism.
 
-> Bài này giới hạn URL ở loopback HTTP để tránh vô tình gửi thông tin đăng nhập qua HTTP tới máy khác. Với server từ xa, phải dùng HTTPS, cấu hình CA và điều chỉnh ràng buộc URL trong script một cách có chủ đích.
+> This lesson restricts URLs to loopback HTTP to prevent accidentally transmitting credentials over plain HTTP to remote hosts. For remote servers, use HTTPS, configure CA trust, and adjust the script's URL guard deliberately.
 
-## 4. Khai báo request thành dữ liệu độc lập
+## 4. Declaring Requests as Independent Data Files
 
-### 4.1. Định nghĩa mapping của index
+### 4.1. Defining Index Mapping
 
 File `requests/create-index.json`:
 
@@ -120,11 +120,11 @@ File `requests/create-index.json`:
 }
 ```
 
-Ta dùng `keyword` cho mã/tags để lọc chính xác, `text` cho tiêu đề để có thể thử full-text search, và `integer` cho thời lượng. Với cluster một node, cấu hình `number_of_replicas: 0` giúp không cần chờ replica phân bổ để thấy index `green`. Trong ứng dụng thực tế phải thiết kế replica theo yêu cầu chịu lỗi.
+We use `keyword` for IDs/tags to enable exact filtering, `text` for titles to test full-text search, and `integer` for duration. On a single-node cluster, `number_of_replicas: 0` avoids waiting on unassigned replicas so the index becomes `green`. Production applications must configure replicas for fault tolerance.
 
-Trường `mappings._meta.lesson` là **marker nhận diện dữ liệu của bài tập**, được script kiểm tra trước khi dùng lại hoặc xóa index. `_meta` là metadata dành cho ứng dụng, không được lập chỉ mục như document thông thường và không thay thế phân quyền Elasticsearch.
+`mappings._meta.lesson` acts as an **ownership marker identifying this exercise's data**, checked by the script before reusing or deleting the index. `_meta` is application-level metadata, not indexed like regular documents and not a replacement for Elasticsearch authorization.
 
-### 4.2. Tạo tệp Bulk API đúng định dạng NDJSON
+### 4.2. Creating a Valid NDJSON File for the Bulk API
 
 File `requests/documents.ndjson`:
 
@@ -135,11 +135,11 @@ File `requests/documents.ndjson`:
 {"lesson_id":"lesson-2","title":"Truy vấn bằng Query DSL","tags":["rest","query"],"duration_minutes":30}
 ```
 
-**NDJSON** gồm từng dòng JSON độc lập, mỗi thao tác `index` đi cùng một dòng document; file phải có ký tự xuống dòng sau **dòng cuối cùng**. Script gọi endpoint `POST /{index}/_bulk`, nên metadata từng thao tác chỉ cần `_id` mà không phải lặp `_index`.
+**NDJSON** consists of independent JSON lines, each `index` action paired with one document line; the file must end with a newline after the **final line**. Because the script posts to `POST /{index}/_bulk`, per-action metadata only needs `_id` without repeating `_index`.
 
-Hai document dùng ID cố định `lesson-1` và `lesson-2`. Nếu gọi lại cùng payload, `index` ghi đè document theo ID thay vì sinh ID ngẫu nhiên; tổng số document vẫn là hai. Nếu muốn demo hành vi chỉ được tạo mới, có thể dùng thao tác `create` nhưng lần chạy tiếp theo sẽ gặp xung đột `409`, do đó không chọn cho bài tập chạy lại này.
+Both documents use fixed IDs `lesson-1` and `lesson-2`. Re-running the same payload lets `index` overwrite documents by ID instead of generating random IDs, keeping total document count at two. If you want to demonstrate create-only behavior, you can use `create`, though subsequent runs would hit `409` conflicts—so `index` is chosen for this repeatable lab.
 
-### 4.3. Tách truy vấn kiểm tra khỏi script
+### 4.3. Separating the Verification Query from the Script
 
 File `requests/search.json`:
 
@@ -157,11 +157,11 @@ File `requests/search.json`:
 }
 ```
 
-Hai document đều có tag `rest`. Trường `lesson_id` thuộc kiểu `keyword` nên sắp xếp theo mã ổn định; thứ tự mong đợi là `lesson-1`, `lesson-2`. Kiểu kiểm thử này phù hợp để kiểm tra việc gọi REST API; những bài học chuyên sâu sau có thể thay file search bằng Query DSL và aggregation phức tạp hơn.
+Both documents carry the `rest` tag. Because `lesson_id` is mapped as `keyword`, sorting by code is deterministic; expected order is `lesson-1`, `lesson-2`. This style of assertion fits REST API verification; later advanced lessons can swap the search file for more complex Query DSL and aggregations.
 
-## 5. Script điều phối hoàn chỉnh
+## 5. Complete Orchestration Script
 
-Tạo file `lab.sh` sau. Script có bốn lệnh con `setup`, `run`, `verify` và `cleanup`. Dòng `set -euo pipefail` giúp dừng khi lệnh lỗi, truy cập biến chưa khởi tạo hoặc pipeline thất bại.
+Create the following `lab.sh` file. The script has four subcommands: `setup`, `run`, `verify`, and `cleanup`. `set -euo pipefail` stops execution on command errors, unset variables, or failed pipelines.
 
 ```bash
 #!/usr/bin/env bash
@@ -177,50 +177,50 @@ die() {
   exit 1
 }
 
-# Bài lab này chỉ được phép gọi Elasticsearch trên loopback HTTP.
+# This lab allows calling Elasticsearch only on loopback HTTP.
 [[ "$ES_URL" =~ ^http://(127[.]0[.]0[.]1|localhost):[0-9]+$ ]] ||
-  die "ES_URL phải là địa chỉ HTTP loopback và cổng cụ thể"
+  die "ES_URL must be an HTTP loopback address with an explicit port"
 
-# Không thao tác chỉ mục chung hoặc tên chỉ mục tùy ý.
+# Do not operate on shared or arbitrary index names.
 [[ "$ES_INDEX" =~ ^lab_rest_api_[a-z0-9_-]+$ ]] ||
-  die "ES_INDEX phải bắt đầu bằng lab_rest_api_ và có suffix hợp lệ"
+  die "ES_INDEX must start with lab_rest_api_ and have a valid suffix"
 [[ -f "$NETRC_FILE" ]] ||
-  die "Không tìm thấy NETRC_FILE: $NETRC_FILE"
+  die "NETRC_FILE not found: $NETRC_FILE"
 
 es() {
   curl --silent --show-error --fail-with-body \
     --netrc-file "$NETRC_FILE" "$@"
 }
 
-# HEAD /{index}: 200 là tồn tại, 404 là chưa có.
+# HEAD /{index}: 200 means exists, 404 means absent.
 index_exists() {
   local http_status
   http_status="$(curl --silent --show-error \
     --output /dev/null --write-out '%{http_code}' \
     --netrc-file "$NETRC_FILE" --head "$ES_URL/$ES_INDEX")" ||
-    die "Không kết nối được Elasticsearch"
+    die "Unable to connect to Elasticsearch"
 
   case "$http_status" in
     200) return 0 ;;
     404) return 1 ;;
-    *) die "HEAD /$ES_INDEX trả HTTP $http_status" ;;
+    *) die "HEAD /$ES_INDEX returned HTTP $http_status" ;;
   esac
 }
 
-# Bắt buộc xác minh marker ở mapping trước khi dùng lại/xóa index.
+# Require verifying the mapping marker before reusing/deleting the index.
 assert_ours() {
   local mapping
   mapping="$(es "$ES_URL/$ES_INDEX/_mapping")"
   jq -e --arg name "$ES_INDEX" \
     '.[$name].mappings._meta.lesson == "rest-api-008"' \
     <<< "$mapping" >/dev/null ||
-    die "Index đã tồn tại nhưng không có marker rest-api-008"
+    die "Index exists but lacks the rest-api-008 marker"
 }
 
 setup() {
   if index_exists; then
     assert_ours
-    printf 'Index %s đã tồn tại và đúng marker; bỏ qua tạo mới.\n' "$ES_INDEX"
+    printf 'Index %s already exists with valid marker; skipping creation.\n' "$ES_INDEX"
     return
   fi
 
@@ -228,39 +228,39 @@ setup() {
     -H "Content-Type: application/json" \
     --data-binary "@$BASE_DIR/requests/create-index.json" |
     jq -e '.acknowledged == true' >/dev/null
-  printf 'Đã tạo index %s.\n' "$ES_INDEX"
+  printf 'Created index %s.\n' "$ES_INDEX"
 }
 
 run() {
-  index_exists || die "Chưa có index, hãy chạy setup trước"
+  index_exists || die "Index does not exist; run setup first"
   assert_ours
 
   local response
   response="$(es -X POST "$ES_URL/$ES_INDEX/_bulk?refresh=wait_for" \
     -H "Content-Type: application/x-ndjson" \
     --data-binary "@$BASE_DIR/requests/documents.ndjson")" || {
-    printf 'Bulk request thất bại; phản hồi server:\n%s\n' "$response" >&2
+    printf 'Bulk request failed; server response:\n%s\n' "$response" >&2
     return 1
   }
 
-  # _bulk có thể HTTP 200 nhưng từng item bị lỗi.
+  # _bulk can return HTTP 200 even when individual items fail.
   if ! jq -e '.errors == false and (.items | length) == 2' \
       <<< "$response" >/dev/null; then
-    printf 'Bulk API có item lỗi hoặc số thao tác không khớp:\n' >&2
+    printf 'Bulk API reported item errors or mismatched item count:\n' >&2
     jq '.' <<< "$response" >&2
     exit 1
   fi
-  printf 'Nạp thành công hai document cố định vào %s.\n' "$ES_INDEX"
+  printf 'Loaded two fixed documents into %s.\n' "$ES_INDEX"
 }
 
 verify() {
-  index_exists || die "Chưa có index để kiểm tra"
+  index_exists || die "No index to verify"
   assert_ours
 
   local count result
   count="$(es "$ES_URL/$ES_INDEX/_count" | jq -er '.count')"
   [[ "$count" == "2" ]] ||
-    die "Mong đợi 2 document, thực tế có $count"
+    die "Expected 2 documents, found $count"
 
   result="$(es -X POST "$ES_URL/$ES_INDEX/_search" \
     -H "Content-Type: application/json" \
@@ -271,25 +271,25 @@ verify() {
     .hits.hits[0]._id == "lesson-1" and
     .hits.hits[1]._id == "lesson-2"
   ' <<< "$result" >/dev/null ||
-    die "Kết quả tìm kiếm không khớp dữ liệu kỳ vọng"
+    die "Search results did not match expected data"
 
-  printf 'PASS — count=2 và truy vấn trả đúng thứ tự ID.\n'
+  printf 'PASS — count=2 and query returned expected ID order.\n'
   jq '{total: .hits.total.value, ids: [.hits.hits[]._id]}' <<< "$result"
 }
 
 cleanup() {
   [[ "${CONFIRM_DELETE:-}" == "$ES_INDEX" ]] ||
-    die "Cần đặt CONFIRM_DELETE đúng bằng tên ES_INDEX để xóa"
+    die "CONFIRM_DELETE must be set equal to ES_INDEX to delete"
 
   if ! index_exists; then
-    printf 'Index %s không tồn tại; không cần dọn.\n' "$ES_INDEX"
+    printf 'Index %s does not exist; nothing to clean up.\n' "$ES_INDEX"
     return
   fi
 
   assert_ours
   es -X DELETE "$ES_URL/$ES_INDEX" |
     jq -e '.acknowledged == true' >/dev/null
-  printf 'Đã xóa index thử nghiệm %s.\n' "$ES_INDEX"
+  printf 'Deleted test index %s.\n' "$ES_INDEX"
 }
 
 case "${1:-}" in
@@ -298,51 +298,51 @@ case "${1:-}" in
   verify) verify ;;
   cleanup) cleanup ;;
   *)
-    printf 'Cách dùng: bash lab.sh {setup|run|verify|cleanup}\n' >&2
+    printf 'Usage: bash lab.sh {setup|run|verify|cleanup}\n' >&2
     exit 2
     ;;
 esac
 ```
 
-Sau khi lưu file, có thể chạy `chmod +x lab.sh` rồi gọi `./lab.sh`, hoặc đơn giản gọi `bash lab.sh` trên cả Linux/macOS/WSL2.
+After saving, you can run `chmod +x lab.sh` and execute `./lab.sh`, or simply run `bash lab.sh` on Linux/macOS/WSL2.
 
-**Cơ chế xử lý lỗi đáng chú ý:**
+**Notable error-handling mechanisms:**
 
-- `--fail-with-body` làm `curl` trả mã lỗi khi HTTP là 4xx/5xx, đồng thời giữ nội dung body lỗi của Elasticsearch để chẩn đoán. `--silent --show-error` làm output phù hợp chạy script.
-- `index_exists` đọc **HTTP status**; phân biệt `200`, `404` và lỗi xác thực như `401/403`. Script không coi mọi trường hợp truy cập thất bại là index chưa tồn tại.
-- `assert_ours` xác nhận index thuộc bài bằng `mappings._meta.lesson` trước khi dùng lại hoặc xóa. Prefix trong tên và marker kết hợp tạo hai hàng rào tránh chọn nhầm tài nguyên.
-- `run` kiểm tra cả `errors == false` và đúng hai item. **HTTP 200 của `_bulk` không có nghĩa tất cả thao tác con đều thành công.**
-- `verify` dùng `_count` và điều kiện trên `_search`, khiến bài thực hành trả exit code khác 0 khi trạng thái dữ liệu sai.
-- `cleanup` yêu cầu `CONFIRM_DELETE` khớp **chính xác** tên index và trả thành công nếu index đã được dọn trước đó.
+- `--fail-with-body` makes `curl` exit non-zero on HTTP 4xx/5xx while retaining Elasticsearch's error body for diagnostics. `--silent --show-error` keeps output clean for scripting.
+- `index_exists` checks **HTTP status**, separating `200`, `404`, and auth errors like `401/403`. The script does not treat every access failure as “index does not exist.”
+- `assert_ours` verifies index ownership via `mappings._meta.lesson` before reusing or deleting. Name prefix and marker combine as two safeguards against touching the wrong resource.
+- `run` checks both `errors == false` and an item count of two. **HTTP 200 from `_bulk` does not mean every sub-operation succeeded.**
+- `verify` uses `_count` and assertions on `_search`, ensuring the script exits non-zero when data state is wrong.
+- `cleanup` requires `CONFIRM_DELETE` to match the **exact** index name and succeeds idempotently if the index was already removed.
 
-Đây là ví dụ học tập có guard để giảm rủi ro thao tác sai. Marker và tên index không phải cơ chế bảo mật: tài khoản Elasticsearch vẫn phải được cấp quyền phù hợp.
+This is a learning example with safety guards to reduce accidental damage. Markers and index names are not security controls: the Elasticsearch account must still be granted least-privilege permissions.
 
-## 6. Chạy trọn quy trình và quan sát đầu ra
+## 6. Running the Full Workflow and Observing Output
 
-Từ thư mục `rest-api-lab`:
+From the `rest-api-lab` directory:
 
 ```bash
-# 1. Tạo index có mapping xác định
+# 1. Create the index with an explicit mapping
 bash lab.sh setup
 
-# 2. Nạp 2 document bằng Bulk API
+# 2. Load 2 documents via the Bulk API
 bash lab.sh run
 
-# 3. Xác minh số lượng và kết quả tìm kiếm
+# 3. Verify document count and search results
 bash lab.sh verify
 
-# 4. Chạy lại run và verify để chứng minh không nhân đôi số document
+# 4. Re-run run and verify to prove documents are not duplicated
 bash lab.sh run
 bash lab.sh verify
 
-# 5. Chỉ xóa index của bài khi đã hoàn thành
+# 5. Delete only the lesson index when finished
 CONFIRM_DELETE=lab_rest_api_replay_008 bash lab.sh cleanup
 
-# 6. Dọn lần hai không gây lỗi và không xóa thêm dữ liệu
+# 6. A second cleanup succeeds without errors or deleting extra data
 CONFIRM_DELETE=lab_rest_api_replay_008 bash lab.sh cleanup
 ```
 
-Kết quả kiểm tra kỳ vọng:
+Expected verification output:
 
 ```json
 {
@@ -351,9 +351,9 @@ Kết quả kiểm tra kỳ vọng:
 }
 ```
 
-Để bắt đầu một vòng mới sau cleanup, chạy lại `setup`, `run`, `verify`. Nếu người học tự thêm document vào cùng index, `verify` sẽ phát hiện số lượng khác hai; dùng quy trình cleanup có xác nhận để trở về trạng thái ban đầu, hoặc tạo tên index lab khác. Không sửa assertion để bỏ qua dữ liệu ngoài dự kiến.
+To start a fresh cycle after cleanup, re-run `setup`, `run`, `verify`. If you manually insert extra documents into the same index, `verify` detects the count mismatch; use confirmed cleanup to reset, or choose a separate lab index name. Never weaken assertions to ignore unexpected data.
 
-Có thể thay đổi index thực hành qua biến môi trường, ví dụ để các bài lab khác không đè lên nhau:
+You can override the lab index via an environment variable so different exercises do not collide:
 
 ```bash
 ES_INDEX=lab_rest_api_team_a bash lab.sh setup
@@ -362,33 +362,33 @@ ES_INDEX=lab_rest_api_team_a bash lab.sh verify
 ES_INDEX=lab_rest_api_team_a CONFIRM_DELETE=lab_rest_api_team_a bash lab.sh cleanup
 ```
 
-Khi thay URL sang `http://localhost:9200`, phải thay dòng `machine` trong netrc thành `localhost` hoặc chỉ rõ một file netrc khác qua `NETRC_FILE`. Không đặt credentials vào URL, ví dụ `http://user:password@host:9200`, vì chúng có thể bị lộ trong lịch sử lệnh và log.
+When switching the URL to `http://localhost:9200`, update the `machine` entry in netrc to `localhost` or point `NETRC_FILE` to another netrc file. Never embed credentials inside URLs like `http://user:password@host:9200`, as they can leak into command history and logs.
 
-## 7. Khi nào cần reset dữ liệu, khi nào chỉ nạp lại?
+## 7. When to Reset Data vs. Simply Re-Ingest?
 
-| Tình huống | Cách xử lý | Lý do |
+| Scenario | Action | Reason |
 | --- | --- | --- |
-| Chạy lại cùng hai document | `run`, `verify` | Các `_id` cố định nên không tạo document thứ ba. |
-| Đổi tiêu đề/thời lượng của document mẫu | Sửa `documents.ndjson`, chạy `run` và `verify` | Bulk `index` ghi lại `_source` cho ID đã có. |
-| Đổi mapping không tương thích với index đang có | `cleanup` có xác nhận, rồi `setup` | Nhiều thay đổi kiểu field không thể áp dụng trực tiếp vào field đã tồn tại. |
-| Một lần chạy có thêm document thủ công | Dùng index lab mới hoặc `cleanup` → `setup` → `run` | Tránh để dữ liệu dư làm sai assertion. |
-| Chỉ muốn đọc kết quả, không thay đổi dữ liệu | `verify` | Không cần nạp lại document. |
-| Kết thúc buổi học hoặc job CI | `cleanup` | Giải phóng index, shard và tài nguyên thử nghiệm. |
+| Re-running with the same two documents | `run`, `verify` | Fixed `_id`s prevent creating a third document. |
+| Updating title/duration of sample documents | Edit `documents.ndjson`, run `run` and `verify` | Bulk `index` rewrites `_source` for existing IDs. |
+| Incompatible mapping change on existing index | Confirmed `cleanup`, then `setup` | Many field type changes cannot be applied in place to existing fields. |
+| Extra documents added manually during a run | Use a new lab index or `cleanup` → `setup` → `run` | Prevents leftover data from breaking assertions. |
+| Only reading results without altering data | `verify` | No need to re-ingest documents. |
+| End of lab session or CI job | `cleanup` | Frees indices, shards, and test resources. |
 
-Lệnh `DELETE /{index}` xóa **toàn bộ index** gồm mappings và documents; không phải chỉ xóa hai document mẫu. Vì vậy, mỗi bài hoặc mỗi job CI nên dùng index riêng, prefix rõ ràng. Nếu cần giữ mapping và chỉ xóa một số document, có thể dùng `DELETE /{index}/_doc/{id}` cho từng ID hoặc `_delete_by_query` với bộ lọc được kiểm soát; các thao tác này có ngữ nghĩa và chi phí khác với xóa index.
+`DELETE /{index}` removes the **entire index** including mappings and documents; it does not just delete the two sample documents. Therefore, every lesson or CI job should use its own clearly prefixed index. To keep mappings and delete only certain documents, use `DELETE /{index}/_doc/{id}` per ID or `_delete_by_query` with controlled filters; these operations have different semantics and costs from deleting an index.
 
-## 8. Đưa vào kiểm thử tự động hoặc CI
+## 8. Integrating into Automated Tests or CI
 
-Đối với bài kiểm thử có Elasticsearch riêng và URL localhost, nên dùng tên index mang dấu ấn lượt chạy để tránh hai job ghi/xóa cùng một index:
+For tests running against a dedicated local Elasticsearch instance on localhost, embed a run-unique identifier in the index name so concurrent jobs never write to or delete the same index:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CI_JOB_ID nếu có; nếu không, dùng PID hiện tại để minh họa.
+# Use CI_JOB_ID if set; otherwise fall back to current PID for illustration.
 export ES_INDEX="lab_rest_api_ci_${CI_JOB_ID:-$$}"
 
-# Đảm bảo cleanup chạy khi job thành công hoặc thất bại.
+# Ensure cleanup runs whether the job succeeds or fails.
 trap 'CONFIRM_DELETE="$ES_INDEX" bash lab.sh cleanup' EXIT
 
 bash lab.sh setup
@@ -396,42 +396,42 @@ bash lab.sh run
 bash lab.sh verify
 ```
 
-Mỗi job cần có hostname và thông tin xác thực hợp lệ trong `NETRC_FILE`, đồng thời secret chỉ được cấp cho job được phép sử dụng. Một môi trường CI dùng Docker network có thể cần URL theo tên container thay vì loopback; muốn dùng cấu hình đó phải sửa whitelist URL có chủ đích, dùng TLS khi truyền qua mạng và cấp quyền index có giới hạn. Tên index chỉ cần duy nhất trong phạm vi cluster chung; PID đơn lẻ không bảo đảm duy nhất giữa các máy, nên CI thực tế cần định danh job/run đủ phân biệt.
+Each job needs a valid hostname and credentials in `NETRC_FILE`, and secrets should only be exposed to authorized jobs. A CI environment using Docker networking may require a container-name URL instead of loopback; to support that, deliberately update the URL allowlist, enforce TLS over the network, and grant scoped index privileges. Index names only need to be unique within a shared cluster; a bare PID is not unique across machines, so real CI should use a sufficiently distinct job/run identifier.
 
-Đừng dùng `curl --insecure` để bỏ qua kiểm tra certificate trên môi trường từ xa. Một bài test đáng tin cần phát hiện lỗi chứng chỉ và xác thực thay vì che giấu chúng.
+Never use `curl --insecure` to bypass certificate verification in remote environments. A trustworthy test suite catches certificate and authentication errors instead of hiding them.
 
-### Chạy mà vẫn giữ dữ liệu khi cần debug
+### Keeping Data Around When Debugging
 
-Trong lần debug, có thể chạy thủ công `setup`, `run`, `verify` và **chưa** gọi `cleanup`. Sau khi điều tra, gọi `cleanup` với xác nhận. Trong CI, `trap ... EXIT` giúp dọn sau cả trường hợp assertion thất bại. Nếu cần thu thập log hay kết quả test, hãy lưu artifacts **trước** khi cleanup; tránh ghi mật khẩu hoặc token vào artifacts.
+During manual debugging, you can run `setup`, `run`, `verify` and **skip** `cleanup`. Once investigation finishes, invoke `cleanup` with confirmation. In CI, `trap ... EXIT` guarantees cleanup even when assertions fail. If you need logs or test outputs, collect artifacts **before** cleanup runs, taking care not to write passwords or tokens into artifacts.
 
-## 9. Sự cố thường gặp
+## 9. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `curl: (7) Failed to connect` | Elasticsearch chưa khởi động hoặc sai URL/cổng | Kiểm tra Docker/container, `ES_URL` và cổng `9200`. |
-| HTTP `401` | Thông tin đăng nhập sai, netrc chưa khớp hostname | Kiểm tra `machine 127.0.0.1` với URL, quyền đọc file netrc và mật khẩu. |
-| HTTP `403` | Tài khoản thiếu quyền trên index | Cấp quyền đúng phạm vi index lab; không tự ý mở rộng sang `*`. |
-| HTTP `400` ở `PUT /{index}` | JSON mapping sai hoặc index setting không hợp lệ | Kiểm tra `create-index.json`, response body và phiên bản Elasticsearch. |
-| HTTP `200` ở `_bulk` nhưng script báo lỗi | Một hoặc nhiều item trong `items` có `error` | Đọc body in ra ở nhánh lỗi, kiểm tra mapping, kiểu dữ liệu và quyền ghi. |
-| Lỗi parse Bulk API | Thiếu dòng newline cuối, tệp chứa JSON array hoặc dùng `-d` làm biến đổi dữ liệu | Đảm bảo NDJSON mỗi dòng một JSON và dùng `--data-binary @file`. |
-| `verify` báo không đủ hai document | Không nạp được cả hai item, index bị thay đổi, hoặc tìm kiếm chưa thấy dữ liệu | Xem `_bulk.items`, `_count`; `refresh=wait_for` trong bài giúp chờ refresh trước khi tìm kiếm. |
-| `verify` thấy hơn hai document | Có document cũ hoặc tác vụ khác dùng chung index | Dùng tên index riêng và dọn/khởi tạo lại có xác nhận. |
-| `cleanup` từ chối xóa | Sai `CONFIRM_DELETE`, marker không khớp hoặc tên index không hợp lệ | Đối chiếu biến môi trường và mapping; không bỏ qua guard để xóa tài nguyên không rõ nguồn gốc. |
-| `jq: command not found` | Chưa cài jq | Cài jq và kiểm tra `jq --version`; tránh thay assertion bằng grep trên JSON. |
+| `curl: (7) Failed to connect` | Elasticsearch not running or wrong URL/port | Check Docker/container, `ES_URL`, and port `9200`. |
+| HTTP `401` | Wrong credentials or netrc hostname mismatch | Match `machine 127.0.0.1` with URL, check netrc permissions and password. |
+| HTTP `403` | Account lacks index privileges | Grant privileges scoped to lab indices; avoid expanding blindly to `*`. |
+| HTTP `400` on `PUT /{index}` | Invalid JSON mapping or index settings | Inspect `create-index.json`, response body, and Elasticsearch version. |
+| HTTP `200` on `_bulk` yet script fails | One or more items in `items` reported an `error` | Inspect the error output printed by the script; check mappings, types, and write permissions. |
+| Bulk API parse error | Missing trailing newline, JSON array payload, or `-d` mangled newlines | Ensure valid NDJSON one JSON per line and use `--data-binary @file`. |
+| `verify` reports fewer than two docs | Not all items loaded, index modified, or not yet searchable | Check `_bulk.items` and `_count`; `refresh=wait_for` waits for refresh before searching. |
+| `verify` finds more than two docs | Old documents or another process sharing the index | Use an isolated index name and reset via confirmed cleanup. |
+| `cleanup` refuses to delete | Wrong `CONFIRM_DELETE`, marker mismatch, or invalid index name | Check environment variables and mapping; never bypass guards on unknown resources. |
+| `jq: command not found` | jq is not installed | Install jq and verify `jq --version`; avoid replacing JSON assertions with grep. |
 
-**Khi cần tìm lỗi nhanh**, có thể gọi thử request read-only bằng `curl --netrc-file .secrets/elastic.netrc http://127.0.0.1:9200`. Với các câu lệnh gọi API từ script, ưu tiên xem body lỗi do `--fail-with-body` và exit code, sau đó kiểm tra index mapping và dữ liệu thực tế.
+**For quick troubleshooting**, try a read-only request with `curl --netrc-file .secrets/elastic.netrc http://127.0.0.1:9200`. When debugging scripted API calls, inspect the error body printed via `--fail-with-body` and the exit code first, then examine the index mapping and actual documents.
 
-## 10. Bài tập thực hành và tiêu chí đánh giá
+## 10. Practice Exercises and Evaluation Criteria
 
-1. **Lặp lại dữ liệu:** chạy `run` năm lần, xác nhận `_count` vẫn bằng 2. Giải thích vì sao document `_version` có thể tăng dù số document không đổi.
-2. **Phát hiện lỗi Bulk:** sửa `duration_minutes` của một document thành một chuỗi không hợp lệ; chạy `run`, đọc `items[].error`, sau đó phục hồi file và chạy lại.
-3. **Tách dữ liệu theo lượt:** tạo hai index `lab_rest_api_team_a` và `lab_rest_api_team_b`. Dọn index thứ nhất rồi xác nhận index thứ hai vẫn còn.
-4. **Bảo vệ cleanup:** thử chạy `cleanup` thiếu `CONFIRM_DELETE`, và thử đổi `ES_INDEX` thành một tên không có prefix; giải thích vì sao script từ chối.
-5. **Thêm assertion:** bổ sung truy vấn `term` trên `tags: "query"` và kiểm tra chỉ có document `lesson-2` trong kết quả.
+1. **Data repeatability:** run `run` five times and verify `_count` remains 2. Explain why document `_version` can increase even though document count stays unchanged.
+2. **Detecting Bulk errors:** change `duration_minutes` of one document to an invalid string; execute `run`, inspect `items[].error`, then restore the file and re-run.
+3. **Isolating runs:** create two indices `lab_rest_api_team_a` and `lab_rest_api_team_b`. Clean up the first index and verify the second remains intact.
+4. **Cleanup safeguards:** try running `cleanup` without `CONFIRM_DELETE`, and try setting `ES_INDEX` to a name without the prefix; explain why the script refuses.
+5. **Adding assertions:** add a `term` query on `tags: "query"` and verify that only document `lesson-2` appears in the result.
 
-**Tiêu chí hoàn thành:** tập request được tách khỏi script, có thể chạy từ đầu đến cuối bằng vài lệnh, xác minh đầu ra tự động, không nhân đôi dữ liệu khi nạp lại và xóa đúng index được tạo cho bài. Người học cũng biết rằng index thử nghiệm, data volume và bản snapshot là ba khái niệm khác nhau: `cleanup` xóa index qua API; nó không đồng nghĩa xóa Docker volume hoặc tạo bản sao lưu dữ liệu.
+**Completion criteria:** request payloads are separated from the orchestration script, the workflow runs end-to-end with a few commands, outputs are verified automatically, re-ingestion does not duplicate documents, and cleanup deletes only the index created for the lesson. Learners also understand that a test index, a data volume, and a snapshot are three distinct concepts: `cleanup` deletes an index via the API; it does not delete Docker volumes or create data backups.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [Elasticsearch REST APIs](https://www.elastic.co/docs/api/doc/elasticsearch/)
 - [Create an index](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-create)

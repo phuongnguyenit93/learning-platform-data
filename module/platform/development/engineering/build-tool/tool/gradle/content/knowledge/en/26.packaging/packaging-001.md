@@ -1,35 +1,35 @@
-# JAR, ZIP, TAR và phân biệt classes với artifact phân phối trong Gradle
+# JAR, ZIP, TAR, and Distinguishing `classes` from Distributable Artifacts in Gradle
 
-## 1. Mục tiêu: biên dịch xong chưa có nghĩa đã có sản phẩm để giao
+## 1. Objective: Compiling Does Not Mean You Have a Deliverable Product
 
-Khi chạy `./gradlew classes`, Java project có thể đã tạo thành công các file `.class`. Nhưng một thư mục chứa bytecode **không đồng nghĩa** một JAR đã được đóng gói, càng không đồng nghĩa người dùng khác có thể giải nén và chạy ứng dụng đầy đủ trên một máy sạch.
+When running `./gradlew classes`, a Java project may have successfully produced `.class` files. However, a directory containing bytecode **does not mean** a JAR has been packaged, and it certainly does not mean another user can extract and run the complete application on a clean machine.
 
-Gradle phân biệt các tầng:
+Gradle distinguishes these layers:
 
-1. **Source**: các file `.java` và resources mà bạn viết.
-2. **Compiled outputs**: các file `.class` và resources đã xử lý, thường ở `build/classes/java/main` và `build/resources/main`.
-3. **JAR artifact**: một Java archive chứa outputs của source set, thường ở `build/libs/<project>-<version>.jar`.
-4. **ZIP/TAR archive**: một container file có thể mang JAR, scripts, tài liệu, cấu hình và runtime dependencies tùy `CopySpec`.
-5. **Application distribution**: một **bố cục phân phối có quy tắc** (ví dụ `bin/`, `lib/`, `config/`), có scripts khởi chạy, runtime dependencies và các thành phần cần thiết để chạy ứng dụng.
-6. **Publication**: một artifact/module được công bố vào Maven/Ivy repository với tọa độ và metadata để dự án khác resolve. Publication có thể tham chiếu JAR nhưng **không phải** cùng thao tác với tạo ZIP/TAR.
+1. **Source**: the `.java` files and resources you write.
+2. **Compiled outputs**: the compiled `.class` files and processed resources, typically under `build/classes/java/main` and `build/resources/main`.
+3. **JAR artifact**: a Java archive containing the outputs of a source set, typically at `build/libs/<project>-<version>.jar`.
+4. **ZIP/TAR archive**: a container file that can carry JARs, scripts, documentation, configuration, and runtime dependencies depending on the `CopySpec`.
+5. **Application distribution**: a **convention-based distribution layout** (for example `bin/`, `lib/`, `config/`), containing launch scripts, runtime dependencies, and the components required to run the application.
+6. **Publication**: an artifact/module published to a Maven/Ivy repository with coordinates and metadata for other projects to resolve. A publication may reference a JAR, but it **is not** the same operation as creating a ZIP/TAR.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt chính xác `classes`, `jar`, `assemble`, `build` và `check`.
-- Hiểu `Jar`, `Zip`, `Tar` là ba Gradle task types, điểm giống và khác về file format.
-- Biết JAR thường chỉ chứa main outputs, **không tự nhúng tất cả runtime dependency JARs**.
-- Tạo ví dụ Java 17 + Gradle Kotlin DSL có JAR, custom ZIP, custom TAR.GZ và application distribution.
-- Kiểm tra nội dung archive bằng `jar tf`, `unzip -l`, `tar -tf`, không chỉ nhìn tên file.
-- Hiểu `application` tự áp dụng `java` và `distribution`, tạo `run`, `startScripts`, `installDist`, `distZip`, `distTar`.
-- Chẩn đoán vì sao `java -jar` không chạy được mặc dù `./gradlew run` và generated start scripts chạy đúng.
-- Tùy chỉnh archive naming, source sets, copy specifications, duplicate policies, file permissions và reproducibility.
-- Chọn đúng artifact để publish library, phân phối ứng dụng, cung cấp sources hoặc triển khai lên máy mới.
+- Accurately distinguish `classes`, `jar`, `assemble`, `build`, and `check`.
+- Understand `Jar`, `Zip`, and `Tar` as three Gradle task types, along with their similarities and differences in file format.
+- Know that a JAR usually contains only main outputs and **does not automatically embed all runtime dependency JARs**.
+- Create a Java 17 + Gradle Kotlin DSL example with a JAR, a custom ZIP, a custom TAR.GZ, and an application distribution.
+- Inspect archive contents using `jar tf`, `unzip -l`, and `tar -tf`, instead of relying solely on the filename.
+- Understand that `application` automatically applies `java` and `distribution`, creating `run`, `startScripts`, `installDist`, `distZip`, and `distTar`.
+- Diagnose why `java -jar` fails to run even though `./gradlew run` and the generated start scripts succeed.
+- Customize archive naming, source sets, copy specifications, duplicate policies, file permissions, and reproducibility.
+- Choose the right artifact for publishing a library, distributing an application, providing sources, or deploying to a new machine.
 
-**Nguyên tắc:** `classes` tạo **nội dung biên dịch**; `jar` tạo **Java binary artifact**; `distZip`/`distTar` tạo **gói phân phối theo bố cục cụ thể**. Tên đuôi file một mình không nói gói đó đã đủ để chạy.
+**Rule of thumb:** `classes` produces **compiled contents**; `jar` produces a **Java binary artifact**; `distZip`/`distTar` produce a **distribution package following a specific layout**. A filename extension alone does not indicate that the package is self-sufficient to run.
 
-## 2. Từ source tới classes, JAR và distribution
+## 2. From Source to `classes`, JAR, and Distribution
 
-Một Java application điển hình:
+A typical Java application:
 
 ```text
 src/main/java/demo/Main.java
@@ -53,7 +53,7 @@ java/main/...       main/banner.txt
                |                        |
                v                        v
              jar                     run
-               |                  (JavaExec với
+               |                  (JavaExec with
                |                 runtimeClasspath)
                v
   build/libs/archive-lab-1.0.0.jar
@@ -62,7 +62,7 @@ java/main/...       main/banner.txt
                |                            |
                v                            v
        Custom Zip / Tar               Application plugin
-    (nội dung tùy CopySpec)        startScripts + runtime deps
+    (contents per CopySpec)        startScripts + runtime deps
                                             |
                                 +-----------+-----------+
                                 |           |           |
@@ -73,11 +73,11 @@ java/main/...       main/banner.txt
                           .zip archive  .tar archive  directory tree
 ```
 
-**Đọc chính xác sơ đồ:** `run` sử dụng outputs/classes và runtime dependencies để khởi chạy, nên **không bắt buộc đợi JAR**. Trong khi đó distribution của Application plugin thông thường chứa **JAR đã xây dựng + runtime library JARs + scripts**. Nếu project dùng plugins/variants tùy chỉnh, hãy kiểm tra task graph thực tế.
+**Reading the diagram accurately:** `run` uses outputs/classes and runtime dependencies to launch, so it **does not necessarily wait for the JAR**. Meanwhile, an Application plugin distribution typically contains **the built JAR + runtime library JARs + scripts**. If a project uses custom plugins or variants, inspect the actual task graph.
 
-### 2.1. `classes` là lifecycle task, không phải một format file
+### 2.1. `classes` Is a Lifecycle Task, Not a File Format
 
-Java plugin tạo `compileJava`, `processResources` và `classes`. Task `classes` thường phụ thuộc compile và resources processing:
+The Java plugin creates `compileJava`, `processResources`, and `classes`. The `classes` task typically depends on compilation and resource processing:
 
 ```text
 classes
@@ -85,7 +85,7 @@ classes
   └── processResources
 ```
 
-Các outputs thường có dạng:
+The outputs usually look like:
 
 ```text
 build/
@@ -93,43 +93,43 @@ build/
 └── resources/main/banner.txt
 ```
 
-Đây là **thư mục/đầu ra biên dịch**, không phải một `classes.jar` tên cố định. Đặc biệt:
+These are **compiled directories/outputs**, not a fixed-name `classes.jar`. Specifically:
 
-- `./gradlew clean classes` không cần tạo file `build/libs/*.jar`.
-- `classes` không resolve hay copy tất cả runtime JARs vào thư mục output.
-- `processResources` có thể thực hiện filtering/copy resources; kết quả không nhất thiết giống nguyên bytes trong `src/main/resources` nếu có rules.
-- Thư mục classes có thể được IDE, task `run`, tests hoặc Gradle variant-aware classpath sử dụng trực tiếp.
-- Nếu một JAR cũ vẫn nằm ở `build/libs` sau khi chạy `classes`, đừng suy rằng task `classes` tạo nó; hãy chạy `clean classes` trong sandbox để quan sát.
+- `./gradlew clean classes` does not need to produce a `build/libs/*.jar` file.
+- `classes` does not resolve or copy all runtime JARs into the output directory.
+- `processResources` may perform resource filtering/copying; the result does not necessarily match the raw bytes in `src/main/resources` if rules are configured.
+- The classes directory can be used directly by an IDE, the `run` task, tests, or Gradle's variant-aware classpath.
+- If an old JAR remains in `build/libs` after running `classes`, do not assume the `classes` task created it; run `clean classes` in a sandbox to observe.
 
-### 2.2. `sourceSets.main.output` là gì?
+### 2.2. What Is `sourceSets.main.output`?
 
-Với Java plugin, `sourceSets.main.output` là một tập hợp các compiled classes directories và processed resources của source set `main`. Nó được `Jar` mặc định đóng gói; nó **không** phải output archive file. Kotlin DSL có thể truy cập:
+With the Java plugin, `sourceSets.main.output` is a collection of compiled classes directories and processed resources for the `main` source set. It is packaged by `Jar` by default; it **is not** an output archive file. In Kotlin DSL, you can access it with:
 
 ```kotlin
 val mainOutput = sourceSets.main.get().output
 ```
 
-Đây là **đoạn lấy một đối tượng SourceSetOutput**, không tự viết ra file khi đặt vào build script. Các task nhận nó làm input sẽ được Gradle nối dependency tới những tasks tạo outputs khi thông tin producer được mô hình hóa đúng.
+This **retrieves a `SourceSetOutput` object**; placing it in a build script does not write a file by itself. Tasks that accept it as an input will have Gradle wire task dependencies to the producer tasks when producer information is properly modeled.
 
-Khi project dùng generated Java sources, annotations processing hoặc custom resource directories, output có thể gồm nhiều directories. Đừng hardcode chỉ `build/classes/java/main` rồi làm mất processed resources hoặc generated classes.
+When a project uses generated Java sources, annotation processing, or custom resource directories, the output may consist of multiple directories. Do not hardcode only `build/classes/java/main` and accidentally drop processed resources or generated classes.
 
-## 3. Bảng phân biệt JAR, ZIP và TAR
+## 3. Comparison Table of JAR, ZIP, and TAR
 
-| Định dạng | Gradle task type | Format dữ liệu | Điển hình dùng cho | Có tự bao gồm dependencies? |
+| Format | Gradle task type | Data format | Typical use | Automatically includes dependencies? |
 | --- | --- | --- | --- | --- |
-| **JAR** (`.jar`) | `Jar` | ZIP-compatible archive có conventions Java (`META-INF/MANIFEST.MF`) | Java library/module artifact, classpath | **Không**, trừ khi cấu hình packaging khác |
-| **ZIP** (`.zip`) | `Zip` | ZIP archive, thường có nén từng entry | Gói ứng dụng, tài liệu, scripts, assets | **Không tự động** với custom Zip; Application distribution có |
-| **TAR** (`.tar`) | `Tar` | TAR container, mặc định không nén | Phân phối dạng Unix, giữ structure/permissions | **Không tự động** với custom Tar; Application distribution có |
-| **TAR.GZ** (`.tar.gz`/`.tgz`) | `Tar` + `Compression.GZIP` | TAR container được gzip cả stream | Release bundle nén dạng Unix | Tùy `CopySpec` hoặc distribution |
-| **Application distribution** | `distZip`/`distTar`/`installDist` | ZIP/TAR hoặc directory tree | App chạy từ scripts, JARs trong `lib/` | **Có runtime deps** theo Application plugin |
+| **JAR** (`.jar`) | `Jar` | ZIP-compatible archive with Java conventions (`META-INF/MANIFEST.MF`) | Java library/module artifact, classpath | **No**, unless another packaging strategy is configured |
+| **ZIP** (`.zip`) | `Zip` | ZIP archive, typically with per-entry compression | Application bundles, docs, scripts, assets | **Not automatically** for custom Zip; yes for Application distribution |
+| **TAR** (`.tar`) | `Tar` | TAR container, uncompressed by default | Unix-style distribution, preserves structure/permissions | **Not automatically** for custom Tar; yes for Application distribution |
+| **TAR.GZ** (`.tar.gz`/`.tgz`) | `Tar` + `Compression.GZIP` | TAR container with whole-stream gzip compression | Compressed Unix-style release bundle | Depends on `CopySpec` or distribution |
+| **Application distribution** | `distZip`/`distTar`/`installDist` | ZIP/TAR or directory tree | App launched via scripts, JARs in `lib/` | **Includes runtime deps** via the Application plugin |
 
-**JAR thực chất dùng cấu trúc ZIP**, nhưng JAR có quy ước Java class loading, manifest và ký JAR. Đổi đuôi `.zip` thành `.jar` **không** tự tạo đúng Java artifact; ngược lại, ZIP chứa JAR chưa chắc có manifest để JVM chạy trực tiếp.
+**A JAR actually uses the ZIP structure**, but a JAR follows Java class-loading, manifest, and JAR-signing conventions. Renaming `.zip` to `.jar` **does not** automatically create a valid Java artifact; conversely, a ZIP containing a JAR does not necessarily have a manifest for the JVM to run directly.
 
-**TAR khác ZIP:** TAR mô tả file tree/metadata, bản thân TAR thường **không nén**; nén gzip là bước riêng. Cả ZIP và TAR có thể dùng trên nhiều hệ điều hành; không có quy tắc “ZIP chỉ dành cho Windows, TAR chỉ dành cho Linux”. Hai gói application mặc định thường mang **cả script Unix và script Windows**.
+**TAR differs from ZIP:** TAR describes a file tree and metadata, and TAR itself is usually **uncompressed**; gzip compression is a separate step. Both ZIP and TAR can be used across multiple operating systems; there is no rule that "ZIP is only for Windows, TAR is only for Linux." Both default application packages typically carry **both the Unix script and the Windows script**.
 
-## 4. `jar` mặc định chứa gì, không chứa gì?
+## 4. What Does `jar` Include and Exclude by Default?
 
-Áp dụng Java plugin:
+Applying the Java plugin:
 
 ```kotlin
 plugins {
@@ -137,13 +137,13 @@ plugins {
 }
 ```
 
-Gradle tạo task `jar` (type `Jar`), lấy `main` source set outputs và thường tạo `build/libs/<name>-<version>.jar`. Nếu project có `version = "1.0.0"` và tên `archive-lab`, archive mặc định là:
+Gradle creates the `jar` task (of type `Jar`), takes the `main` source set outputs, and usually produces `build/libs/<name>-<version>.jar`. If the project has `version = "1.0.0"` and name `archive-lab`, the default archive is:
 
 ```text
 build/libs/archive-lab-1.0.0.jar
 ```
 
-Nội dung thường là:
+The typical contents are:
 
 ```text
 META-INF/
@@ -152,75 +152,75 @@ demo/Main.class
 banner.txt
 ```
 
-Không có mặc định:
+Excluded by default:
 
-- `src/main/java/demo/Main.java` (source chưa compiled, trừ khi bật sources JAR hoặc custom packaging).
-- `src/test/java/...` và test class outputs.
-- `build/reports/tests/test`, PMD/SpotBugs/Jacoco reports.
-- Tất cả Maven dependencies trong `runtimeClasspath`.
-- Bash/Windows start scripts, README, license, config files ngoài source set nếu chưa thêm.
-- Các distribution directories `bin/`, `lib/`, `docs/`.
+- `src/main/java/demo/Main.java` (uncompiled source, unless a sources JAR or custom packaging is enabled).
+- `src/test/java/...` and test class outputs.
+- `build/reports/tests/test`, PMD/SpotBugs/JaCoCo reports.
+- All Maven dependencies in `runtimeClasspath`.
+- Bash/Windows start scripts, README, license, and config files outside the source set unless explicitly added.
+- Distribution directories `bin/`, `lib/`, `docs/`.
 
-**Dùng `jar tf <file.jar>` kiểm tra, không suy từ tên file.** Nếu có `ClassNotFoundException` hoặc `NoClassDefFoundError` khi `java -jar`, nguyên nhân có thể là runtime dependency thiếu, không phải JAR không có main class.
+**Use `jar tf <file.jar>` to inspect rather than guessing from the filename.** If `ClassNotFoundException` or `NoClassDefFoundError` occurs with `java -jar`, the cause may be a missing runtime dependency, not a missing main class in the JAR.
 
-### 4.1. `Main-Class` của manifest có nghĩa gì?
+### 4.1. What Does `Main-Class` in the Manifest Mean?
 
-File `META-INF/MANIFEST.MF` có thể khai báo:
+The `META-INF/MANIFEST.MF` file can declare:
 
 ```text
 Manifest-Version: 1.0
 Main-Class: demo.Main
 ```
 
-Nó cho JVM biết entry point khi dùng `java -jar`. Nhưng **`Main-Class` không thêm dependency JARs vào cùng archive**. Theo semantics của `java -jar`, JVM dựa vào executable JAR/manifest classpath; tùy ý đặt `-cp` cùng `-jar` không có tác dụng như người học thường nghĩ. Generated application start scripts hoặc custom launcher quản lý classpath rõ ràng hơn.
+This tells the JVM the entry point when using `java -jar`. However, **`Main-Class` does not add dependency JARs into the same archive**. According to `java -jar` semantics, the JVM relies on the executable JAR / manifest classpath; passing `-cp` alongside `-jar` does not work the way learners often expect. Generated application start scripts or custom launchers manage the classpath more explicitly.
 
-Nếu không có `Main-Class`, có thể gặp:
+Without `Main-Class`, you may encounter:
 
 ```text
 no main manifest attribute, in archive-lab-1.0.0.jar
 ```
 
-Nếu có `Main-Class` nhưng thiếu `commons-lang3`, có thể gặp:
+With `Main-Class` present but `commons-lang3` missing, you may encounter:
 
 ```text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ```
 
-Đây là **các dạng lỗi minh họa**. Vị trí/stack trace sẽ khác theo Java version và code path. Hãy xem dependency graph và nội dung JAR trước khi sửa manifest hoặc cố tạo fat JAR.
+These are **illustrative error forms**. Exact locations and stack traces vary by Java version and code path. Inspect the dependency graph and JAR contents before editing the manifest or trying to build a fat JAR.
 
-## 5. Task lifecycle: `classes`, `jar`, `assemble`, `check`, `build`
+## 5. Task Lifecycle: `classes`, `jar`, `assemble`, `check`, `build`
 
-| Task | Vai trò | Nội dung tối thiểu điển hình |
+| Task | Role | Typical minimal output |
 | --- | --- | --- |
-| `compileJava` | Compile main Java sources | `.class` output |
-| `processResources` | Copy/transform main resources | Resources output |
-| `classes` | Lifecycle cho compile + resources main | Không tự tạo archive |
-| `jar` | Tạo Java archive của main outputs | `build/libs/<name>-<version>.jar` |
-| `assemble` | Tập hợp các outputs cần assemble | Với Java: thường jar; với Application: **cả dist archives** |
-| `test` | Chạy unit tests trong test worker JVM | Test reports, không tạo JAR phân phối |
-| `check` | Chạy verification tasks theo plugin | Test, static analysis, v.v. |
-| `build` | Lifecycle tổng hợp | `assemble` + `check` |
-| `run` | Khởi động application bằng JavaExec | Runtime classpath trực tiếp, không cần archive |
-| `distZip`/`distTar` | Đóng gói distribution chính | ZIP/TAR với scripts và runtime JARs |
-| `installDist` | Tạo directory distribution | `build/install/<project>/...` |
+| `compileJava` | Compiles main Java sources | `.class` outputs |
+| `processResources` | Copies/transforms main resources | Resources outputs |
+| `classes` | Lifecycle task for main compile + resources | Does not create an archive itself |
+| `jar` | Creates Java archive of main outputs | `build/libs/<name>-<version>.jar` |
+| `assemble` | Aggregates outputs to be assembled | For Java: usually jar; for Application: **also dist archives** |
+| `test` | Runs unit tests in a test worker JVM | Test reports, does not create a distribution JAR |
+| `check` | Runs verification tasks per plugins | Tests, static analysis, etc. |
+| `build` | Aggregate lifecycle task | `assemble` + `check` |
+| `run` | Launches the application via `JavaExec` | Direct runtime classpath, no archive needed |
+| `distZip`/`distTar` | Packages the main distribution | ZIP/TAR with scripts and runtime JARs |
+| `installDist` | Creates a directory distribution | `build/install/<project>/...` |
 
-**Điểm quan trọng của Application/Distribution plugin:** các task phân phối `distZip`/`distTar` được nối vào `assemble`. Vì vậy `./gradlew assemble` hoặc `./gradlew build` của ứng dụng có thể tạo **JAR lẫn ZIP/TAR**; không phải “assemble chỉ tạo JAR”. Nếu chỉ cần một ZIP, gọi `distZip` trực tiếp để tránh tạo TAR ngoài ý muốn. Nếu chỉ muốn verification mà không xây các distribution archives, có thể chạy `check`.
+**Key point about the Application/Distribution plugin:** the distribution tasks `distZip`/`distTar` are wired into `assemble`. Therefore, `./gradlew assemble` or `./gradlew build` for an application can produce **both the JAR and the ZIP/TAR**; it is not true that "`assemble` only creates the JAR." If you only need a ZIP, invoke `distZip` directly to avoid creating an unwanted TAR. If you only want verification without building distribution archives, you can run `check`.
 
-Trong Java library project **không** áp dụng Distribution/Application plugin, `assemble` thường chỉ kéo task `jar` cùng các archives khác mà build đã cấu hình; không tự phát sinh `distZip`/`distTar`.
+In a Java library project that **does not** apply the Distribution/Application plugin, `assemble` usually only pulls in the `jar` task along with any other archives configured by the build; it does not automatically generate `distZip`/`distTar`.
 
-## 6. Demo độc lập: một app Java 17 có runtime dependency
+## 6. Standalone Demo: A Java 17 App with a Runtime Dependency
 
-Ví dụ sử dụng **Gradle Kotlin DSL**, Application plugin (tự áp dụng Java và Distribution), Java 17, một dependency ngoài là Apache Commons Lang 3. Các bước sẽ cho thấy:
+This example uses **Gradle Kotlin DSL**, the Application plugin (which automatically applies Java and Distribution), Java 17, and one external dependency: Apache Commons Lang 3. The steps will demonstrate:
 
-- `classes` chỉ tạo compiled outputs/resources.
-- `jar` tạo Java artifact có manifest, nhưng vẫn cần Commons Lang.
-- `run` và generated distribution scripts hoạt động vì runtime classpath đầy đủ.
-- `distZip`/`distTar` cung cấp runtime dependencies và scripts.
-- Custom `artifactZip`/`artifactTarGz` chỉ chứa nội dung do ta khai báo, **không tự thành complete distribution**.
+- `classes` only produces compiled outputs/resources.
+- `jar` creates a Java artifact with a manifest, but still requires Commons Lang.
+- `run` and the generated distribution scripts work because the runtime classpath is complete.
+- `distZip`/`distTar` provide the runtime dependencies and scripts.
+- Custom `artifactZip`/`artifactTarGz` only contain what we explicitly declare and **do not automatically become a complete distribution**.
 
-Điều kiện để chạy: **JDK 17**, Gradle Wrapper tương thích JDK 17, và truy cập Maven Central khi chưa có dependency trong cache.
+Prerequisites to run: **JDK 17**, a JDK 17-compatible Gradle Wrapper, and access to Maven Central when the dependency is not yet cached.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 archive-lab/
@@ -240,7 +240,7 @@ archive-lab/
     └── gradle-wrapper.properties
 ```
 
-Đây là **một Gradle project**, không phải multi-project. File `src/dist/config/app.properties` được Application/Distribution plugin đưa vào distribution root theo convention, **không phải resource của main classpath**.
+This is a **single Gradle project**, not a multi-project build. The file `src/dist/config/app.properties` is placed into the distribution root by the Application/Distribution plugin convention, and **is not a resource on the main classpath**.
 
 `settings.gradle.kts`:
 
@@ -257,7 +257,7 @@ Run the generated script in bin/ after installing or extracting the distribution
 The application's JAR and runtime dependency JARs are under lib/.
 ```
 
-`src/main/resources/banner.txt` (một dòng, kết thúc newline):
+`src/main/resources/banner.txt` (single line, ending with a newline):
 
 ```text
 RESOURCE_OK
@@ -269,9 +269,9 @@ RESOURCE_OK
 mode=demo
 ```
 
-App trong ví dụ **không tự đọc** file `app.properties`; nó chỉ minh họa một cấu hình ngoài JAR được đóng gói vào phân phối. Dự án production cần định nghĩa đường load config, secrets và precedence cụ thể.
+The app in this example **does not read** `app.properties` itself; it only illustrates an external configuration file outside the JAR packaged into the distribution. Production projects need to define explicit config loading paths, secrets handling, and precedence.
 
-### 6.2. Java source `src/main/java/demo/Main.java`
+### 6.2. Java Source `src/main/java/demo/Main.java`
 
 ```java
 package demo;
@@ -301,24 +301,24 @@ public final class Main {
 }
 ```
 
-Code dựa vào:
+The code relies on:
 
-- `banner.txt` là **processed resource** từ source set `main`, có trong JAR/classpath.
-- `StringUtils` thuộc **Apache Commons Lang 3**, không thuộc JDK 17. Gradle phải cấp dependency trên `compileClasspath` và `runtimeClasspath`.
-- `getResourceAsStream("/banner.txt")` đọc resource từ classpath, không từ filesystem path cố định của máy.
-- `readAllBytes()` có từ Java 9; với toolchain 17 hợp lệ.
-- `StringUtils.capitalize("hello from gradle")` trả chuỗi `Hello from gradle`.
+- `banner.txt` as a **processed resource** from the `main` source set, present in the JAR/classpath.
+- `StringUtils` from **Apache Commons Lang 3**, which is not part of JDK 17. Gradle must provide the dependency on `compileClasspath` and `runtimeClasspath`.
+- `getResourceAsStream("/banner.txt")` reading the resource from the classpath, not from a hardcoded machine filesystem path.
+- `readAllBytes()`, available since Java 9; valid with toolchain 17.
+- `StringUtils.capitalize("hello from gradle")`, returning the string `Hello from gradle`.
 
-Khi classpath đầy đủ và resource đúng, stdout ứng dụng **chính xác hai dòng**:
+When the classpath is complete and the resource is present, the application's stdout is **exactly two lines**:
 
 ```text
 RESOURCE_OK
 Hello from gradle
 ```
 
-Đây chỉ là **stdout từ chương trình Java**; Gradle còn có thể in task statuses, warnings hay download progress nếu không dùng chế độ quiet.
+This is only the **stdout from the Java program**; Gradle may also print task statuses, warnings, or download progress unless quiet mode is used.
 
-### 6.3. Toàn bộ `build.gradle.kts`
+### 6.3. Complete `build.gradle.kts`
 
 ```kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -352,16 +352,16 @@ application {
     mainClass.set("demo.Main")
 }
 
-// jar là Java artifact: Main-Class chỉ định entry point,
-// KHÔNG tự nhúng Commons Lang vào jar này.
+// jar is a Java artifact: Main-Class specifies the entry point,
+// and does NOT automatically embed Commons Lang into this jar.
 tasks.named<Jar>("jar") {
     manifest {
         attributes["Main-Class"] = "demo.Main"
     }
 }
 
-// Thêm tài liệu vào main application distribution.
-// src/dist/ được thêm theo convention của distribution plugin.
+// Add documentation to the main application distribution.
+// src/dist/ is added by the distribution plugin convention.
 distributions {
     main {
         contents {
@@ -372,15 +372,15 @@ distributions {
     }
 }
 
-// Nêu rõ reproducibility policy khi dự án còn hỗ trợ
-// Gradle cũ hơn 9.0. Gradle 9+ mặc định đã dùng hai giá trị này.
+// Explicitly specify the reproducibility policy when the project still supports
+// Gradle older than 9.0. Gradle 9+ uses these two values by default.
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
 
-// Hai archive tùy chỉnh: chỉ có jar + README, không có
-// start scripts hoặc Commons Lang runtime JAR.
+// Two custom archives: only contain jar + README, without
+// start scripts or the Commons Lang runtime JAR.
 tasks.register<Zip>("artifactZip") {
     archiveBaseName.set("archive-lab")
     archiveVersion.set("1.0.0")
@@ -412,24 +412,24 @@ tasks.register<Tar>("artifactTarGz") {
 }
 ```
 
-**Các điểm cần kiểm tra kỹ:**
+**Points to verify carefully:**
 
-1. `application` là **Gradle core plugin**; nó tự áp dụng Java và Distribution plugins. Không cần khai báo `java` và `distribution` lần thứ hai.
-2. `group` là tọa độ dùng cho module publication; nó **không làm thay đổi đường archive mặc định** khi base name/version đã được cấu hình.
-3. `version="1.0.0"` làm JAR có suffix version và default distribution archives cũng dùng version này.
-4. `java.toolchain` chọn compiler Java 17; không buộc JVM đang chạy Gradle Daemon cũng phải bằng 17.
-5. `application.mainClass` chỉ main entry point cho `run`/generated scripts. `jar.manifest` được cấu hình riêng để cho phép thử `java -jar`.
-6. `distributions.main.contents` bổ sung `README.md` vào `docs/` trong **distribution**, không tự đưa README vào JAR.
-7. `src/dist/` được thêm theo convention Application/Distribution plugin vào root distribution, nên `config/app.properties` xuất hiện trong ZIP/TAR/installDist.
-8. `AbstractArchiveTask` config ảnh hưởng `Jar`/`Zip`/`Tar`. Gradle 9.0+ đã reproducible by default về thứ tự file/timestamps/permissions; đặt rõ hai flags có ích nếu còn dùng Gradle 8.x.
-9. `from(tasks.named<Jar>("jar"))` nhận **task provider** làm source, nên Gradle biết `artifactZip`/`artifactTarGz` cần output của `jar`. Đừng trỏ bằng string path tới một file chưa tồn tại rồi cho rằng task producer sẽ tự chạy.
-10. Custom ZIP/TAR.GZ chỉ chứa **JAR + README**, không có classpath libs và launch scripts; nó là **gói archive tùy chỉnh**, không phải application distribution hoàn chỉnh.
-11. `archiveExtension.set("tar.gz")` chỉ định đúng đuôi file, `compression = Compression.GZIP` thực sự bật nén gzip. Đổi tên `.tar` thành `.tar.gz` mà không bật compression là sai.
-12. Custom archives đi vào `build/packages/`; Application distribution mặc định đi vào `build/distributions/`. Tránh ghi hai task cùng output path/name.
+1. `application` is a **Gradle core plugin**; it automatically applies the Java and Distribution plugins. You do not need to declare `java` and `distribution` a second time.
+2. `group` is a coordinate used for module publication; it **does not change the default archive path** when base name/version are already configured.
+3. `version="1.0.0"` gives the JAR a version suffix, and the default distribution archives use this version as well.
+4. `java.toolchain` selects the Java 17 compiler; it does not force the JVM running the Gradle Daemon to also be 17.
+5. `application.mainClass` specifies the main entry point for `run`/generated scripts. `jar.manifest` is configured separately to allow testing `java -jar`.
+6. `distributions.main.contents` adds `README.md` into `docs/` inside the **distribution**, without automatically putting README into the JAR.
+7. `src/dist/` is added by the Application/Distribution plugin convention to the distribution root, so `config/app.properties` appears in the ZIP/TAR/`installDist`.
+8. `AbstractArchiveTask` configuration affects `Jar`/`Zip`/`Tar`. Gradle 9.0+ is reproducible by default for file order/timestamps/permissions; explicitly setting these two flags helps if Gradle 8.x is still used.
+9. `from(tasks.named<Jar>("jar"))` takes a **task provider** as its source, so Gradle knows `artifactZip`/`artifactTarGz` need the output of `jar`. Do not point with a string path to a non-existent file and assume the producer task will run automatically.
+10. The custom ZIP/TAR.GZ only contain **JAR + README**, without classpath libs and launch scripts; they are **custom archive bundles**, not a complete application distribution.
+11. `archiveExtension.set("tar.gz")` sets the proper extension, while `compression = Compression.GZIP` actually enables gzip compression. Renaming `.tar` to `.tar.gz` without enabling compression is wrong.
+12. Custom archives go into `build/packages/`; the default Application distribution goes into `build/distributions/`. Avoid having two tasks write to the same output path/name.
 
-### 6.4. Chạy từng pha đúng thứ tự
+### 6.4. Running Each Phase in Order
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -440,7 +440,7 @@ Trên Linux/macOS:
 ./gradlew artifactZip artifactTarGz
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --version
@@ -451,11 +451,11 @@ Trên Windows PowerShell:
 .\gradlew.bat artifactZip artifactTarGz
 ```
 
-**Sau `clean classes`:** có main classes/resources, chưa cần JAR. **Sau `jar`:** có `build/libs/archive-lab-1.0.0.jar`. **Sau `run`:** app chạy qua classpath có Commons Lang, in đúng `RESOURCE_OK` và `Hello from gradle`. **Sau distribution tasks:** có file ZIP/TAR và install directory. **Sau custom tasks:** có ZIP/TAR.GZ chỉ chứa JAR và README.
+**After `clean classes`:** main classes/resources exist, no JAR needed yet. **After `jar`:** `build/libs/archive-lab-1.0.0.jar` exists. **After `run`:** the app runs via a classpath including Commons Lang, printing `RESOURCE_OK` and `Hello from gradle`. **After distribution tasks:** ZIP/TAR files and the install directory exist. **After custom tasks:** ZIP/TAR.GZ files containing only the JAR and README exist.
 
-Nếu Gradle Wrapper chưa tồn tại trong một thư mục mới hoàn toàn, cần dùng Gradle cài tạm để tạo Wrapper rồi dùng các lệnh trên. Nếu CI chưa có JDK 17 và không cấu hình toolchain download resolver, build có thể fail trước bước package — không suy rằng source/JAR sai.
+If the Gradle Wrapper does not yet exist in a brand-new directory, use a temporarily installed Gradle to generate the Wrapper, then run the commands above. If CI does not have JDK 17 and no toolchain download resolver is configured, the build may fail before the packaging step—do not conclude the source/JAR is wrong.
 
-### 6.5. Đường output mong đợi
+### 6.5. Expected Output Paths
 
 ```text
 build/
@@ -479,15 +479,15 @@ build/
     └── archive-lab-1.0.0-artifact-only.tar.gz
 ```
 
-Đây là **cấu trúc đầu ra dự kiến theo các task/conventions của demo**, không phải một log đã chạy trên mọi Gradle version. Các file trong `build/distributions` có **thư mục root bên trong archive** tên tương ứng `archive-lab-1.0.0/`. Tên file runtime dependency/version phụ thuộc đúng dependency Gradle chọn. Nếu bạn đổi `archiveBaseName`, `applicationName`, `version` hoặc distributions name, các paths sẽ thay đổi.
+This is the **expected output structure according to the demo's tasks and conventions**, not a literal log captured across every Gradle version. The files in `build/distributions` have an **inner root directory** named `archive-lab-1.0.0/` accordingly. The exact runtime dependency filenames and versions depend on the dependency Gradle resolves. If you change `archiveBaseName`, `applicationName`, `version`, or the distribution name, the paths will change.
 
-### 6.6. Kiểm tra JAR bằng JDK
+### 6.6. Inspecting the JAR with the JDK
 
 ```bash
 jar tf build/libs/archive-lab-1.0.0.jar
 ```
 
-Các entry quan trọng mong đợi:
+Expected key entries:
 
 ```text
 META-INF/
@@ -496,29 +496,29 @@ demo/Main.class
 banner.txt
 ```
 
-Lệnh `jar tf` có thể in thêm thứ tự directories/entries khác. Quan trọng là **class và resource hiện diện**, chứ không phải thứ tự trình bày. Bạn cũng có thể đọc manifest sau khi unzip, ví dụ `unzip -p build/libs/archive-lab-1.0.0.jar META-INF/MANIFEST.MF` nếu có công cụ `unzip`.
+`jar tf` may print directories/entries in a different order. What matters is that the **class and resource are present**, not the display order. You can also read the manifest after unzipping, for example `unzip -p build/libs/archive-lab-1.0.0.jar META-INF/MANIFEST.MF` if the `unzip` tool is available.
 
-Không nên dùng `jar tf build/classes/java/main`: `jar tf` đọc archive file, không đọc một directory theo kiểu liệt kê nội dung classes. Đối với compiled output directory, dùng `find` hoặc `Get-ChildItem`.
+Do not run `jar tf build/classes/java/main`: `jar tf` reads an archive file, not a directory for listing class contents. For a compiled output directory, use `find` or `Get-ChildItem`.
 
-### 6.7. Thử `java -jar` để hiểu dependency thiếu
+### 6.7. Trying `java -jar` to Understand Missing Dependencies
 
-Vì build script đã cấu hình `Main-Class`, bạn có thể thử:
+Because the build script configured `Main-Class`, you can try:
 
 ```bash
 java -jar build/libs/archive-lab-1.0.0.jar
 ```
 
-**Dự kiến FAIL** do `org.apache.commons.lang3.StringUtils` không nằm trong plain JAR và manifest không khai báo external classpath. Nguyên nhân gốc điển hình:
+**Expected to FAIL** because `org.apache.commons.lang3.StringUtils` is not inside the plain JAR and the manifest does not declare an external classpath. Typical root cause:
 
 ```text
 java.lang.NoClassDefFoundError: org/apache/commons/lang3/StringUtils
 ```
 
-Điều này **không có nghĩa `jar` đóng gói sai**. Nó đóng gói đúng loại Java artifact mặc định; bạn đang dùng **sai mô hình khởi chạy** cho ứng dụng có runtime dependencies.
+This **does not mean `jar` packaged incorrectly**. It packaged the exact default Java artifact; you are using the **wrong launch model** for an application with runtime dependencies.
 
-Không khắc phục bằng cách đổi tên ZIP thành JAR hay nhét bừa toàn bộ `runtimeClasspath` vào JAR. Khi cần app chạy độc lập, hãy dùng application distribution/start scripts hoặc một packaging strategy cụ thể như Shadow fat JAR với dependency/resource merge, license và duplicate policies rõ ràng.
+Do not fix this by renaming a ZIP to a JAR or blindly stuffing the entire `runtimeClasspath` into the JAR. When a standalone runnable app is needed, use an application distribution / start scripts or a deliberate packaging strategy such as a Shadow fat JAR with clear dependency/resource merging, licensing, and duplicate policies.
 
-### 6.8. Chạy application distribution đã install
+### 6.8. Running the Installed Application Distribution
 
 Linux/macOS:
 
@@ -532,16 +532,16 @@ Windows PowerShell:
 .\build\install\archive-lab\bin\archive-lab.bat
 ```
 
-Khi Java runtime tương thích có sẵn, scripts được Application plugin tạo sẽ đặt classpath gồm `lib/archive-lab-1.0.0.jar` **và** `lib/commons-lang3-3.14.0.jar`; output ứng dụng:
+When a compatible Java runtime is available, the scripts generated by the Application plugin set up a classpath containing `lib/archive-lab-1.0.0.jar` **and** `lib/commons-lang3-3.14.0.jar`; application output:
 
 ```text
 RESOURCE_OK
 Hello from gradle
 ```
 
-Điều kiện **máy đích vẫn cần Java runtime** phù hợp, trừ khi bạn còn đóng gói runtime image bằng `jlink`/`jpackage` hoặc công cụ khác. Application distribution mặc định **không mang một JRE riêng**. Đừng quảng cáo ZIP/TAR này là native executable không cần Java.
+Note that **the target machine still needs a suitable Java runtime**, unless you also package a runtime image using `jlink`/`jpackage` or another tool. The default Application distribution **does not bundle its own JRE**. Do not advertise this ZIP/TAR as a native executable that requires no Java.
 
-### 6.9. Kiểm tra ZIP và TAR bằng công cụ hệ điều hành
+### 6.9. Inspecting ZIP and TAR with OS Tools
 
 Linux/macOS:
 
@@ -553,20 +553,20 @@ unzip -l build/packages/archive-lab-1.0.0-artifact-only.zip
 tar -tzf build/packages/archive-lab-1.0.0-artifact-only.tar.gz
 ```
 
-PowerShell có thể xem ZIP bằng `tar -tf` trên môi trường có bsdtar hỗ trợ ZIP, hoặc dùng `Expand-Archive` vào một **sandbox directory**. Để xem JAR mà không dùng `unzip`, dùng `jar tf` từ JDK. Windows `tar.exe` có mặt trên nhiều môi trường nhưng không phải mọi bản Windows cũ; nếu thiếu thì cài công cụ TAR tương thích.
+PowerShell can inspect a ZIP using `tar -tf` in environments with ZIP-capable bsdtar, or use `Expand-Archive` into a **sandbox directory**. To inspect a JAR without `unzip`, use `jar tf` from the JDK. Windows `tar.exe` is present on many environments though not all older Windows versions; if missing, install a compatible TAR tool.
 
-**Kỳ vọng so sánh:**
+**Expected comparison:**
 
-- `distZip`/`distTar`: có `bin/` launcher scripts và `lib/` chứa app + Commons Lang JAR, `config/`, `docs/`.
-- `artifactZip`/`artifactTarGz`: chỉ có `lib/archive-lab-1.0.0.jar` và `docs/README.md`; **không có Commons Lang và scripts**.
-- `jar`: có `demo/Main.class` và `banner.txt` trong archive, không có toàn bộ hierarchy distribution.
-- `classes`: directory outputs, không có ZIP/TAR.
+- `distZip`/`distTar`: has `bin/` launcher scripts and `lib/` containing app + Commons Lang JAR, `config/`, `docs/`.
+- `artifactZip`/`artifactTarGz`: only has `lib/archive-lab-1.0.0.jar` and `docs/README.md`; **no Commons Lang and no scripts**.
+- `jar`: has `demo/Main.class` and `banner.txt` inside the archive, without the full distribution hierarchy.
+- `classes`: directory outputs, no ZIP/TAR.
 
-Chính **nội dung** mới xác định liệu archive dùng cho người chạy, cho lập trình viên tiêu thụ thư viện, hay chỉ là bản đóng gói thủ công.
+It is the **contents** that determine whether an archive is meant for end-user execution, for developers consuming a library, or is just a manual bundle.
 
-## 7. Vì sao `distZip`/`distTar` giải quyết được vấn đề runtime classpath?
+## 7. Why Do `distZip`/`distTar` Solve the Runtime Classpath Problem?
 
-Application plugin tự tạo **main distribution** với layout thường thấy:
+The Application plugin automatically creates a **main distribution** with a typical layout:
 
 ```text
 archive-lab-1.0.0/
@@ -580,23 +580,23 @@ archive-lab-1.0.0/
 └── docs/README.md
 ```
 
-- `bin/` gồm OS-specific start scripts được task `startScripts` tạo.
-- `lib/` gồm app JAR và **all runtime dependencies** theo `runtimeClasspath` của application.
-- `src/dist` thêm files tùy chọn vào distribution root.
-- `distributions.main.contents` thêm custom documents hoặc configs theo `CopySpec`.
-- `distZip` tạo ZIP của layout, `distTar` tạo TAR của layout, `installDist` tạo filesystem tree cùng mục đích.
-- `assembleDist` là lifecycle task gọi cả `distZip` và `distTar`.
-- `assemble`/`build` cũng có thể tạo distribution archives do plugin wiring.
+- `bin/` contains OS-specific start scripts generated by the `startScripts` task.
+- `lib/` contains the app JAR and **all runtime dependencies** from the application's `runtimeClasspath`.
+- `src/dist` adds optional files to the distribution root.
+- `distributions.main.contents` adds custom documents or configs via `CopySpec`.
+- `distZip` creates a ZIP of the layout, `distTar` creates a TAR of the layout, and `installDist` creates a filesystem tree for the same purpose.
+- `assembleDist` is a lifecycle task that invokes both `distZip` and `distTar`.
+- `assemble`/`build` may also produce distribution archives due to plugin wiring.
 
-**Không nhầm:** default `distTar` của Distribution plugin là **TAR thường** với đuôi `.tar`, không phải TAR.GZ mặc định. Muốn tarball gzip, phải điều chỉnh `compression`/`archiveExtension` cho task phù hợp hoặc tạo custom Tar như demo.
+**Do not confuse this:** the Distribution plugin's default `distTar` is a **plain TAR** with extension `.tar`, not a TAR.GZ by default. To get a gzipped tarball, you must configure `compression`/`archiveExtension` on the appropriate task or create a custom `Tar` task as in the demo.
 
-**Khi không muốn ship mọi runtime dependency:** bạn phải thiết kế distribution layout/launch strategy khác và chứng minh classpath vẫn đúng. Xóa bớt JAR khỏi `lib` để giảm dung lượng có thể gây `ClassNotFoundException` khi chạy trên máy sạch.
+**If you do not want to ship every runtime dependency:** you must design a different distribution layout/launch strategy and prove the classpath remains valid. Deleting JARs from `lib` just to shrink size can cause `ClassNotFoundException` on a clean machine.
 
-## 8. JAR cho thư viện và distribution cho ứng dụng là hai hợp đồng khác nhau
+## 8. A Library JAR and an Application Distribution Are Two Different Contracts
 
-### 8.1. Java library cho developer khác dùng qua Maven/Ivy
+### 8.1. A Java Library for Other Developers via Maven/Ivy
 
-Với module thư viện:
+For a library module:
 
 ```kotlin
 plugins {
@@ -605,9 +605,9 @@ plugins {
 }
 ```
 
-`jar` tạo binary library JAR; `maven-publish` có thể công bố cùng POM/Gradle Module Metadata, group/name/version, API/runtime dependencies và variants. **Một JAR file trần không mô tả đầy đủ dependencies bắc cầu** khi consumer chỉ chép file thủ công.
+`jar` creates the binary library JAR; `maven-publish` can publish it alongside a POM/Gradle Module Metadata, group/name/version, API/runtime dependencies, and variants. **A bare JAR file does not fully describe transitive dependencies** when a consumer simply copies the file manually.
 
-Để thêm source JAR/Javadoc JAR:
+To add a sources JAR / Javadoc JAR:
 
 ```kotlin
 java {
@@ -616,13 +616,13 @@ java {
 }
 ```
 
-Những calls này tạo các task `sourcesJar` và `javadocJar` cùng outgoing variants/publication khi plugin hỗ trợ. **Sources JAR** chứa source files cho IDE/developer, **không phải** compiled classes dùng để chạy app. **Javadoc JAR** chứa documentation, không phải runtime JAR.
+These calls create the `sourcesJar` and `javadocJar` tasks along with outgoing variants/publications when supported by the plugins. A **Sources JAR** contains source files for IDEs/developers, **not** compiled classes for running the app. A **Javadoc JAR** contains documentation, not a runtime JAR.
 
-Đây là **một phương án cho library project**, không thay thế nguyên build script Application demo nếu bạn muốn code vẫn chạy bằng `run`/`distZip`. Library artifact distribution có thể dùng plugin `java-library-distribution` khi cần gói ZIP gồm library và runtime deps cho offline consumption, nhưng nó khác application distribution có start scripts.
+This is **an approach for a library project**, not a drop-in replacement for the Application demo build script if you still want the code to run via `run`/`distZip`. A library artifact distribution can use the `java-library-distribution` plugin when a ZIP containing the library and runtime deps is needed for offline consumption, but that differs from an application distribution with start scripts.
 
-### 8.2. Ứng dụng để người dùng chạy trên máy sạch
+### 8.2. An Application for Users to Run on a Clean Machine
 
-Với application cần launch scripts và classpath:
+For an application needing launch scripts and a classpath:
 
 ```kotlin
 plugins {
@@ -634,13 +634,13 @@ application {
 }
 ```
 
-Đây là **mẫu tối thiểu về launcher**; cần source/dependencies/repositories như demo để chạy thật. Nếu app còn database config, template, SQL migrations, native libs hoặc user docs, thêm chúng vào distribution có đường dẫn và quyền truy cập rõ ràng.
+This is a **minimal launcher template**; it requires sources, dependencies, and repositories like the demo to actually run. If the app also needs database configs, templates, SQL migrations, native libs, or user docs, add them to the distribution with clear paths and permissions.
 
-Một ứng dụng server có thể dùng Docker/OCI image, `jlink` runtime image hoặc `jpackage` installer thay ZIP/TAR truyền thống. Không có lựa chọn đúng tuyệt đối; chọn format theo **consumer của artifact**: developer resolve Maven module, server deploy OCI image, ops tải TAR.GZ, end user dùng installer, CI lưu debug ZIP.
+A server application may use a Docker/OCI image, a `jlink` runtime image, or a `jpackage` installer instead of traditional ZIP/TAR bundles. There is no single universally right choice; select the format based on the **consumer of the artifact**: developers resolve a Maven module, servers deploy an OCI image, ops downloads a TAR.GZ, end users run an installer, and CI archives a debug ZIP.
 
-## 9. Tùy chỉnh `Jar` mà không phá output mặc định
+## 9. Customizing `Jar` Without Breaking the Default Output
 
-Ví dụ thay **tên classifier** cho một JAR bổ sung, không sửa `jar` mặc định:
+Example of changing the **classifier** for an additional JAR without modifying the default `jar`:
 
 ```kotlin
 tasks.register<Jar>("diagnosticsJar") {
@@ -651,15 +651,15 @@ tasks.register<Jar>("diagnosticsJar") {
 }
 ```
 
-Khi có `project.name=archive-lab` và `version=1.0.0`, task này tạo:
+With `project.name=archive-lab` and `version=1.0.0`, this task produces:
 
 ```text
 build/libs/archive-lab-1.0.0-diagnostics.jar
 ```
 
-**Lưu ý:** đây chỉ là **thêm một JAR chứa main output**, chưa hề có special diagnostics files nếu không thêm chúng. Có thể cần task producer relationships cho files được sinh riêng. Khi dùng source set output đúng Gradle model, Gradle có thể nối producer tasks; khi chỉ dùng path string đến file do task khác tạo ra, hãy đưa `TaskProvider`/Provider output vào `from(...)` hoặc `builtBy`.
+**Note:** this only creates **an additional JAR containing the main output**; it does not contain any special diagnostics files unless you add them. Task producer relationships may be needed for separately generated files. When using a source set output per the Gradle model, Gradle can wire producer tasks; when using only a string path to a file produced by another task, pass a `TaskProvider`/Provider output into `from(...)` or `builtBy`.
 
-### 9.1. Thay tên archive bằng thuộc tính nào?
+### 9.1. Which Properties Change the Archive Name?
 
 ```kotlin
 tasks.named<Jar>("jar") {
@@ -670,53 +670,53 @@ tasks.named<Jar>("jar") {
 }
 ```
 
-Ví dụ task JAR sẽ có tên theo convention:
+For example, the JAR task will be named according to the convention:
 
 ```text
 my-library-2.0.0-plain.jar
 ```
 
-Đây là **đoạn thay thế riêng** để học archive naming. Đừng dán vào Application demo rồi vẫn mong tên `archive-lab-1.0.0.jar` trong distribution/output/commands không đổi. Plugin publication và generated start scripts có thể cần đồng bộ nếu tùy chỉnh classifier/name.
+This is a **separate replacement snippet** for learning archive naming. Do not paste it into the Application demo and expect `archive-lab-1.0.0.jar` in the distribution/outputs/commands to stay unchanged. Publication plugins and generated start scripts may need alignment if you customize the classifier or name.
 
-Các thuộc tính của `AbstractArchiveTask`:
+Properties of `AbstractArchiveTask`:
 
-| Property | Vai trò | Ví dụ |
+| Property | Role | Example |
 | --- | --- | --- |
-| `archiveBaseName` | Phần base của tên | `archive-lab` |
-| `archiveAppendix` | Phần mô tả thêm trước version | `cli` |
-| `archiveVersion` | Version trong filename | `1.0.0` |
-| `archiveClassifier` | Phân biệt artifact variant | `sources`, `plain`, `all` |
-| `archiveExtension` | Đuôi file, phải phù hợp bytes thực | `jar`, `zip`, `tar`, `tar.gz` |
-| `archiveFileName` | Override toàn bộ tên | `release.zip` |
-| `destinationDirectory` | Thư mục output | `build/libs`, `build/distributions` |
-| `archiveFile` | Provider đường dẫn output đầy đủ | Task/CopySpec khác có thể dùng |
+| `archiveBaseName` | Base part of the name | `archive-lab` |
+| `archiveAppendix` | Additional descriptor before version | `cli` |
+| `archiveVersion` | Version in the filename | `1.0.0` |
+| `archiveClassifier` | Distinguishes artifact variants | `sources`, `plain`, `all` |
+| `archiveExtension` | File extension, must match actual bytes | `jar`, `zip`, `tar`, `tar.gz` |
+| `archiveFileName` | Overrides the entire name | `release.zip` |
+| `destinationDirectory` | Output directory | `build/libs`, `build/distributions` |
+| `archiveFile` | Provider of the full output path | Usable by other tasks/`CopySpec` |
 
-Không hardcode `build/libs/lib.jar` trong task tiêu thụ nếu task producer đã có `archiveFile` provider. Sử dụng provider giúp Gradle biết producer task dependencies, chống mismatch khi version/classifier đổi.
+Do not hardcode `build/libs/lib.jar` in a consuming task when the producer task already exposes an `archiveFile` provider. Using the provider informs Gradle of producer task dependencies and prevents mismatches when the version or classifier changes.
 
-### 9.2. `META-INF/MANIFEST.MF` và multi-release JAR
+### 9.2. `META-INF/MANIFEST.MF` and Multi-Release JARs
 
-JAR manifest có thể chứa `Implementation-Title`, `Implementation-Version`, `Automatic-Module-Name`, `Main-Class` hoặc `Multi-Release: true` theo nhu cầu.
+A JAR manifest may include `Implementation-Title`, `Implementation-Version`, `Automatic-Module-Name`, `Main-Class`, or `Multi-Release: true` as needed.
 
-- `Main-Class` chỉ executable entry point.
-- `Automatic-Module-Name` hỗ trợ JPMS naming cho automatic module; không tạo module descriptor Java tự động.
-- Multi-release JAR dùng `META-INF/versions/<N>/...` theo quy tắc JVM và cần build/test bytecode variants phù hợp; chỉ thêm manifest `Multi-Release: true` mà không có layout đúng là cấu hình vô ích.
-- Manifest attributes không tự thay thế Maven POM/Gradle Module Metadata.
-- Nếu dùng signing JAR, checksum/signature quy trình khác với việc gắn vài key/value vào manifest.
+- `Main-Class` specifies the executable entry point.
+- `Automatic-Module-Name` supports JPMS naming for an automatic module; it does not generate a Java module descriptor automatically.
+- Multi-release JARs use `META-INF/versions/<N>/...` according to JVM rules and require building/testing the appropriate bytecode variants; merely adding `Multi-Release: true` to the manifest without the proper layout is pointless.
+- Manifest attributes do not replace Maven POM or Gradle Module Metadata.
+- If JAR signing is used, the checksum/signature process is distinct from adding a few key/value entries to the manifest.
 
-Chỉ đưa các manifest entries phục vụ hợp đồng thật của artifact; không “nhét nhiều metadata hơn cho chắc”.
+Include only manifest entries that serve the artifact's actual contract; do not "stuff extra metadata in just in case."
 
-## 10. Tùy chỉnh ZIP/TAR bằng `CopySpec`
+## 10. Customizing ZIP/TAR with `CopySpec`
 
-`Jar`, `Zip`, `Tar` cùng chia sẻ phần lớn cơ chế **CopySpec**:
+`Jar`, `Zip`, and `Tar` share most of the **CopySpec** mechanism:
 
-- `from(...)`: file tree/TaskProvider nguồn.
-- `into(...)`: đường tương đối bên trong archive.
-- `include(...)`, `exclude(...)`: lọc files.
-- `rename(...)`, `eachFile(...)`: đổi đường/tên theo policy.
-- `duplicatesStrategy`: cách xử lý nhiều source cùng internal archive path.
-- `filePermissions`/`dirPermissions`: quyền của entries nếu format/tool hỗ trợ.
+- `from(...)`: source file tree or `TaskProvider`.
+- `into(...)`: relative path inside the archive.
+- `include(...)`, `exclude(...)`: filter files.
+- `rename(...)`, `eachFile(...)`: transform paths/names by policy.
+- `duplicatesStrategy`: how to handle multiple sources sharing the same internal archive path.
+- `filePermissions`/`dirPermissions`: permissions of entries when supported by the format/tool.
 
-Ví dụ ZIP chỉ nhận docs và một script:
+Example of a ZIP containing only docs and a script:
 
 ```kotlin
 tasks.register<Zip>("docsZip") {
@@ -733,28 +733,28 @@ tasks.register<Zip>("docsZip") {
 }
 ```
 
-**Mẫu này chưa độc lập nếu không có thư mục `scripts`**; khi thư mục không tồn tại hoặc không match, phần scripts có thể rỗng. Nó không tự sinh launchers như Application plugin. Cần phân biệt nguồn copy được khai báo và sản phẩm thực sự đã tạo.
+**This snippet is not standalone if no `scripts` directory exists**; when the directory is missing or nothing matches, the scripts part may be empty. It does not auto-generate launchers like the Application plugin. Distinguish between declared copy sources and what was actually produced.
 
-### 10.1. Hai source có cùng đường bên trong archive
+### 10.1. Two Sources Mapping to the Same Path Inside the Archive
 
-Ví dụ:
+For example:
 
 ```text
 folderA/config.yml
 folderB/config.yml
 ```
 
-Nếu cả hai được `from(...)` vào archive root, sẽ trùng `config.yml`. Các chiến lược phổ biến:
+If both are added with `from(...)` into the archive root, they will collide at `config.yml`. Common strategies:
 
-| `DuplicatesStrategy` | Hiệu ứng |
+| `DuplicatesStrategy` | Effect |
 | --- | --- |
-| `FAIL` | Fail task, buộc sửa xung đột |
-| `EXCLUDE` | Bỏ qua bản trùng sau, cần biết thứ tự |
-| `INCLUDE` | Có thể tạo nhiều entries cùng path, behavior đọc archive có thể khó dự đoán |
-| `WARN` | Cho phép nhưng cảnh báo |
-| `INHERIT` | Theo parent CopySpec hoặc task policy |
+| `FAIL` | Fails the task, forcing you to resolve the conflict |
+| `EXCLUDE` | Skips subsequent duplicates; depends on ordering |
+| `INCLUDE` | May create multiple entries at the same path; archive reading behavior can be unpredictable |
+| `WARN` | Allows duplicates but logs a warning |
+| `INHERIT` | Inherits from the parent `CopySpec` or task policy |
 
-Đối với distribution có thể được giải nén/triển khai, `FAIL` thường là lựa chọn tốt nếu chưa có lý do giữ duplicates:
+For distributions that will be extracted and deployed, `FAIL` is usually a good choice unless there is a deliberate reason to keep duplicates:
 
 ```kotlin
 import org.gradle.api.file.DuplicatesStrategy
@@ -764,9 +764,9 @@ tasks.named<Zip>("artifactZip") {
 }
 ```
 
-Đây là **đoạn bổ sung vào demo**. Không đặt `EXCLUDE` vô điều kiện vì có thể vô tình xóa một config/service descriptor quan trọng. Với fat JAR, các entry như `META-INF/services/*` có thể cần **merge đúng semantics** thay vì chọn một bản tùy ý.
+This is an **addition to the demo**. Do not blindly set `EXCLUDE`, as it can silently drop an important config or service descriptor. For fat JARs, entries such as `META-INF/services/*` may need **proper semantic merging** rather than picking one arbitrarily.
 
-### 10.2. Lọc file và đường nội bộ
+### 10.2. Filtering Files and Internal Paths
 
 ```kotlin
 tasks.named<Zip>("artifactZip") {
@@ -778,11 +778,11 @@ tasks.named<Zip>("artifactZip") {
 }
 ```
 
-Đây là **mẫu thêm nếu dự án có `docs/`**; không phải phần của demo nếu `docs` chưa có. CopySpec paths là paths **bên trong archive**, không tự tạo thư mục tương ứng bên ngoài. Khi đặt `into("lib")` cho JAR, file sẽ nằm dưới `lib/` trong ZIP, nhưng không đổi bản gốc ở `build/libs`.
+This is an **additional snippet if the project has `docs/`**; it is not part of the demo if `docs` does not exist. `CopySpec` paths are paths **inside the archive** and do not create corresponding directories outside. Placing a JAR under `into("lib")` puts the file under `lib/` inside the ZIP without moving the original in `build/libs`.
 
-## 11. TAR thường, TAR.GZ và quyền thực thi scripts
+## 11. Plain TAR, TAR.GZ, and Script Execute Permissions
 
-`Tar` của Gradle có thuộc tính `compression`, ví dụ:
+Gradle's `Tar` task has a `compression` property, for example:
 
 ```kotlin
 import org.gradle.api.tasks.bundling.Compression
@@ -796,37 +796,37 @@ tasks.register<Tar>("myCompressedTar") {
 }
 ```
 
-Đoạn này giả định `src/dist` tồn tại, như demo phần 6. Nếu dự án không có file, archive có thể rỗng. Cần đặt **cả compression thực và extension đúng** để công cụ giải nén xác định đúng format.
+This snippet assumes `src/dist` exists, as in the section 6 demo. If the project has no files there, the archive may be empty. Set **both the actual compression and the right extension** so extraction tools identify the format properly.
 
-Lệnh xem:
+Inspection commands:
 
 ```bash
 tar -tf build/distributions/archive-lab-1.0.0.tar
 tar -tzf build/packages/archive-lab-1.0.0-artifact-only.tar.gz
 ```
 
-- `tar -tf` cho TAR thường.
-- `tar -tzf` cho TAR.GZ.
-- Một số `tar` tự đoán gzip theo signature/extension, nhưng khi viết tài liệu triển khai nên ghi lệnh rõ.
-- ZIP nén theo entry; TAR + gzip nén toàn stream; chiến lược đọc/tải ngẫu nhiên khác nhau.
-- TAR lưu permissions/ownership theo format; khi deploy trên Unix, cần giữ hoặc thiết lập executable bits đúng cho scripts.
-- ZIP cũng có thể mang permission metadata tùy tool, nhưng không phải công cụ giải nén nào cũng giữ đúng trên mọi hệ điều hành.
+- `tar -tf` for plain TAR.
+- `tar -tzf` for TAR.GZ.
+- Some `tar` implementations auto-detect gzip by signature or extension, but deployment documentation should state explicit commands.
+- ZIP compresses per entry; TAR + gzip compresses the entire stream; random-access and streaming extraction behaviors differ.
+- TAR stores permissions and ownership in its format; when deploying on Unix, preserve or set execute bits properly for scripts.
+- ZIP can also carry permission metadata depending on the tool, though not every extraction tool preserves them across all operating systems.
 
-**Gradle 9+ reproducible archive defaults và file permissions** cần được hiểu cẩn thận: fixed permissions mặc định (`0644` files, `0755` directories) có thể ảnh hưởng script files trong custom archives. Application plugin có logic distributions/start scripts phù hợp, nhưng với custom `Tar`/`Zip` chứa `.sh` do bạn copy, phải **thiết lập executable bits riêng khi cần**; không giả định chỉ vì tên file kết thúc `.sh` thì nó được chạy bằng `./script.sh` sau giải nén.
+**Gradle 9+ reproducible archive defaults and file permissions** must be understood carefully: fixed default permissions (`0644` for files, `0755` for directories) can affect script files in custom archives. The Application plugin handles distribution and start script permissions appropriately, but for a custom `Tar`/`Zip` containing `.sh` files you copy yourself, you must **set execute bits explicitly when needed**; do not assume a file ending in `.sh` can be run via `./script.sh` after extraction.
 
-## 12. Tính tái lập (reproducibility) của archives
+## 12. Archive Reproducibility
 
-Một archive có cùng nội dung logic nhưng SHA-256 khác giữa hai lần build có thể do:
+An archive with the same logical content can still produce different SHA-256 digests across two builds due to:
 
-- File entries được duyệt theo thứ tự filesystem khác nhau.
-- Mỗi entry ghi timestamp hiện tại.
-- Permissions, owner hoặc metadata hệ điều hành khác nhau.
-- File được generate có timestamp, path máy, hostname, build number hoặc random ID.
-- Các dependencies từ dynamic/changing versions được resolve ra bytes khác.
-- JDK compiler/toolchain, Gradle version, plugin version hoặc line endings khác nhau.
-- Compression tool/level hoặc manifest metadata khác nhau.
+- File entries traversed in different filesystem order.
+- Each entry recording the current timestamp.
+- Different permissions, owner, or OS metadata.
+- Generated files containing timestamps, machine paths, hostnames, build numbers, or random IDs.
+- Dependencies from dynamic/changing versions resolving to different bytes.
+- Different JDK compiler/toolchain, Gradle version, plugin version, or line endings.
+- Different compression tool/level or manifest metadata.
 
-Từ **Gradle 9.0**, các `AbstractArchiveTask` (`Jar`/`Zip`/`Tar`/...) mặc định dùng thứ tự file ổn định, timestamp cố định và permissions mặc định ổn định. Với dự án hỗ trợ Gradle cũ hơn, có thể ghi rõ:
+Starting with **Gradle 9.0**, `AbstractArchiveTask` tasks (`Jar`/`Zip`/`Tar`/...) default to stable file ordering, fixed timestamps, and stable default permissions. For projects supporting older Gradle versions, you can state explicitly:
 
 ```kotlin
 tasks.withType<AbstractArchiveTask>().configureEach {
@@ -835,9 +835,9 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ```
 
-**Điều này giúp nhưng không bảo đảm byte-for-byte reproducibility của toàn build.** Nếu Java bytecode khác, dependency JAR khác hoặc script chứa path/timestamp, archive bytes vẫn khác. Dùng Gradle Wrapper và Java toolchains nhất quán, pin versions/dependency locking, dependency verification và kiểm soát generated files.
+**This helps, but does not guarantee byte-for-byte reproducibility of the entire build.** If Java bytecode differs, a dependency JAR differs, or a script embeds paths/timestamps, archive bytes will still differ. Use a consistent Gradle Wrapper and Java toolchains, pin versions/dependency locking, enable dependency verification, and control generated files.
 
-### 12.1. Đo SHA-256, không so bằng kích thước file
+### 12.1. Measure SHA-256, Do Not Compare by File Size
 
 Linux/macOS:
 
@@ -853,17 +853,17 @@ Get-FileHash build\libs\archive-lab-1.0.0.jar -Algorithm SHA256
 Get-FileHash build\distributions\archive-lab-1.0.0.zip -Algorithm SHA256
 ```
 
-Chạy trên hai clean runners có cùng Gradle/JDK/dependencies và so digest của từng **đúng file**. File size giống nhau không đảm bảo bytes giống nhau. Nếu hashes khác, kiểm tra `jar tf`/`unzip -l` cùng archive entry metadata, rồi so từng output để tìm nguyên nhân trước khi bỏ reproducibility flags.
+Run on two clean runners with the same Gradle/JDK/dependencies and compare the digest of **the exact same file**. Identical file sizes do not guarantee identical bytes. If hashes differ, inspect `jar tf`/`unzip -l` along with archive entry metadata, then compare each output to find the cause before disabling reproducibility flags.
 
-### 12.2. Không bật mọi flag để “sửa checksum”
+### 12.2. Do Not Toggle Flags Just to "Fix Checksums"
 
-Nếu `isPreserveFileTimestamps=true` hoặc `isReproducibleFileOrder=false`, reproducibility giảm; đừng bật lại chỉ để giữ timestamp/permissions giống source. Cần chứng minh chức năng yêu cầu metadata đó và ghi ngoại lệ.
+Setting `isPreserveFileTimestamps=true` or `isReproducibleFileOrder=false` reduces reproducibility; do not re-enable them just to preserve source timestamps/permissions. Prove that functionality genuinely requires that metadata and document the exception.
 
-Khi phải bảo tồn quyền thực thi, có thể đặt permissions có chủ đích cho specific entries thay vì dùng mọi permission từ host filesystem. Với custom archive cho release, nên test **giải nén và chạy thật trên target OS**.
+When execute permissions must be preserved, set permissions deliberately for specific entries instead of inheriting arbitrary permissions from the host filesystem. For custom release archives, test **extracting and running them on the target OS**.
 
-## 13. Artifact đã tạo khác artifact đã được publish
+## 13. A Built Artifact Is Not a Published Artifact
 
-`./gradlew jar` tạo file ở local build directory, **không** tự đẩy lên Maven Central, Artifactory hay Nexus. Để một Gradle/Maven project khác tiêu thụ theo GAV, cần publishing:
+`./gradlew jar` creates a file in the local build directory; it **does not** automatically push it to Maven Central, Artifactory, or Nexus. For another Gradle/Maven project to consume it by GAV coordinates, publishing is required:
 
 ```kotlin
 plugins {
@@ -883,101 +883,101 @@ publishing {
 }
 ```
 
-Đây là **mẫu library publication**, không thể copy riêng vào Application demo mà không hiểu scope/Gradle components và repository credentials. Trong build thật còn cần `repositories` trong `publishing`, policies, POM/Gradle Module Metadata và release versioning.
+This is a **library publication example**, and cannot be copied directly into the Application demo without understanding Gradle scopes/components and repository credentials. In a real build, you also need `repositories` inside `publishing`, policies, POM/Gradle Module Metadata, and release versioning.
 
-**Sự phân biệt:**
+**The distinction:**
 
-- `jar`: tạo **artifact bytes**.
-- `maven-publish`: tạo/đẩy **publication metadata và artifacts** theo GAV, tùy target task (ví dụ `publishToMavenLocal` hoặc `publish`).
-- `distZip`/`distTar`: tạo **archive để phân phối** cho người chạy/ops, không mặc định là Maven publication.
-- `withSourcesJar()`/`withJavadocJar()`: thêm **documentation/source variants**, không làm plain jar thành full application distribution.
+- `jar`: produces **artifact bytes**.
+- `maven-publish`: generates/pushes **publication metadata and artifacts** by GAV, depending on the target task (for example `publishToMavenLocal` or `publish`).
+- `distZip`/`distTar`: creates **archives for distribution** to end users/ops, not a Maven publication by default.
+- `withSourcesJar()`/`withJavadocJar()`: adds **documentation/source variants**; they do not turn a plain jar into a full application distribution.
 
-Nếu công ty publish một ZIP/TAR như artifact Maven đặc biệt, cần chỉ rõ type/classifier và cách downstream consumer sử dụng; đừng tự giả định `implementation("group:name:version")` sẽ tải ZIP thay vì library variant JAR.
+If your organization publishes a ZIP/TAR as a special Maven artifact, specify the type/classifier and how downstream consumers use it; do not assume `implementation("group:name:version")` will download a ZIP instead of the library JAR variant.
 
-## 14. Fat JAR, shaded JAR và Spring Boot executable JAR: đừng nhầm với plain JAR
+## 14. Fat JAR, Shaded JAR, and Spring Boot Executable JAR: Do Not Confuse with Plain JAR
 
-Khi muốn một file chạy bằng:
+When you want a single file runnable via:
 
 ```bash
 java -jar app-all.jar
 ```
 
-một cách phổ biến là tạo **fat/uber JAR** gồm app classes và dependencies. Tuy nhiên đây **không phải default `jar`**:
+a common approach is building a **fat/uber JAR** containing app classes and dependencies. However, this **is not the default `jar`**:
 
-- **Shadow plugin** hoặc công cụ tương đương có thể merge dependency JAR contents vào một JAR.
-- **Spring Boot `bootJar`** có layout/classloader riêng, không giống plain JAR `jar`.
-- Một số Java modules cần native libraries, agents, security configuration hoặc external files, nên ngay cả fat JAR cũng chưa chắc đủ triển khai.
-- Shading/relocation có thể làm đổi package names, reflection, service loader và license notices.
-- Duplicate resources như `META-INF/services/*`, signatures của dependency JARs và multi-release entries cần xử lý đúng.
-- Các thư viện có licensing restrictions không nên bị bundle tùy tiện.
+- **Shadow plugin** or an equivalent tool can merge dependency JAR contents into a single JAR.
+- **Spring Boot `bootJar`** has its own layout and classloader, unlike a plain `jar`.
+- Some Java modules require native libraries, agents, security configuration, or external files, so even a fat JAR may not suffice for deployment.
+- Shading/relocation can alter package names, reflection, service loaders, and license notices.
+- Duplicate resources like `META-INF/services/*`, signatures from dependency JARs, and multi-release entries require proper handling.
+- Libraries with licensing restrictions must not be bundled indiscriminately.
 
-**Không “tự làm fat JAR” bằng cách**:
+**Do not "roll your own fat JAR" like this:**
 
 ```kotlin
-// Anti-pattern minh họa; không dùng mù trong production.
+// Illustrative anti-pattern; do not use blindly in production.
 tasks.named<Jar>("jar") {
     from(configurations.runtimeClasspath.get().map { zipTree(it) })
 }
 ```
 
-Đoạn này không đảm bảo runtimeClasspath chỉ có JAR, có thể resolve eager trong configuration, xử lý duplicate resources/signatures sai, và phá metadata/relocation. Nó cũng không tự quản lý module descriptors hay transitive licensing. Nếu cần một executable JAR, chọn plugin chuyên dụng có release/compatibility rõ và test output được tạo.
+This snippet does not ensure `runtimeClasspath` contains only JARs, can resolve eagerly during configuration, handles duplicate resources/signatures poorly, and breaks metadata/relocation. It also does not manage module descriptors or transitive licensing. When an executable JAR is needed, choose a dedicated plugin with clear release/compatibility support and test the produced output.
 
-**Quy tắc chọn:** nếu chỉ cần ship app JVM trên máy đã có Java, Application distribution với `bin/` + `lib/` rất dễ kiểm tra. Nếu cần single-file command và packaging đặc thù, fat JAR có thể phù hợp nhưng đòi quy trình kiểm chứng riêng.
+**Selection rule:** if you only need to ship a JVM app to machines that already have Java, an Application distribution with `bin/` + `lib/` is very easy to inspect. If a single-file command or specialized packaging is required, a fat JAR can fit, provided it has a dedicated verification workflow.
 
-## 15. Kiểm tra artifact trước khi giao cho người khác
+## 15. Inspecting an Artifact Before Handing It Over
 
-Một checklist kỹ thuật cho release package:
+A technical checklist for a release package:
 
-1. **Đúng version/name?** `archive-lab-1.0.0.zip` có đúng `project.version`? Không dùng `unspecified` tình cờ.
-2. **Đúng nội dung?** Dùng `jar tf`, `unzip -l`, `tar -tf` để xem có class/resource/libs/scripts/docs không.
-3. **Đúng launcher?** Generated `bin/archive-lab` và `bin/archive-lab.bat` chạy từ install/extracted distribution?
-4. **Đúng runtime deps?** `commons-lang3-3.14.0.jar` được copy vào `lib/`, không chỉ tồn tại trong Gradle cache?
-5. **Đúng Java version?** Bytecode/JDK toolchain và target runtime có tương thích không?
-6. **Đúng permissions?** POSIX start script có executable bit ở môi trường triển khai hoặc có cách chạy bằng `sh`/`bash`?
-7. **Không lộ secrets?** Archive không chứa `.env`, `gradle.properties` user-home, access tokens, private keys hoặc debug dumps.
-8. **Không trùng entries?** Duplicate paths/resources được xử lý có chủ đích.
-9. **Không đường dẫn tuyệt đối của developer?** Tránh archive chứa `/Users/alice/...`, `C:\Users\...` hoặc generated scripts hardcode máy phát triển.
-10. **Kết quả có tái lập?** Kiểm reproducible build flags, stable dependencies, checksum.
-11. **Có license/notices?** Nếu bundle third-party runtime JARs, tuân thủ license/notices theo chính sách.
-12. **Có provenance/signature?** Ghi SHA-256, ký/attest release artifacts khi pipeline yêu cầu.
-13. **Có clean-machine smoke test?** Giải nén release archive vào directory mới và chạy launcher, không dựa vào project build outputs/Gradle cache.
-14. **Đúng contract consumer?** Nếu artifact là library, kiểm downstream Maven/Gradle consumer; nếu là application, kiểm start scripts.
+1. **Correct version/name?** Does `archive-lab-1.0.0.zip` match `project.version`? Make sure `unspecified` did not slip in accidentally.
+2. **Correct contents?** Use `jar tf`, `unzip -l`, `tar -tf` to verify classes, resources, libs, scripts, and docs are present.
+3. **Correct launcher?** Do generated `bin/archive-lab` and `bin/archive-lab.bat` run from the installed/extracted distribution?
+4. **Correct runtime deps?** Is `commons-lang3-3.14.0.jar` copied into `lib/`, not just sitting in the Gradle cache?
+5. **Correct Java version?** Are the bytecode/JDK toolchain and target runtime compatible?
+6. **Correct permissions?** Does the POSIX start script have the execute bit in the deployment environment, or is it invoked via `sh`/`bash`?
+7. **No leaked secrets?** Does the archive avoid `.env`, user-home `gradle.properties`, access tokens, private keys, or debug dumps?
+8. **No duplicate entries?** Are duplicate paths/resources handled deliberately?
+9. **No developer absolute paths?** Avoid archives containing `/Users/alice/...`, `C:\Users\...`, or generated scripts hardcoding a developer machine.
+10. **Reproducible output?** Check reproducible build flags, stable dependencies, and checksums.
+11. **Licenses/notices included?** If bundling third-party runtime JARs, comply with license/notice policies.
+12. **Provenance/signatures?** Record SHA-256 and sign/attest release artifacts when required by the pipeline.
+13. **Clean-machine smoke test?** Extract the release archive into a new directory and run the launcher without relying on project build outputs or the Gradle cache.
+14. **Correct consumer contract?** If the artifact is a library, test a downstream Maven/Gradle consumer; if an application, test the start scripts.
 
-**Quan trọng:** ZIP/TAR là một format vận chuyển, **không phải bằng chứng bảo mật**. Khi giải nén archives không tin cậy, tránh Zip Slip/path traversal, symlink và ghi đè file ngoài sandbox. Chỉ giải nén artifacts từ nguồn tin cậy bằng công cụ phù hợp.
+**Important:** ZIP/TAR is a transport format, **not a security guarantee**. When extracting untrusted archives, guard against Zip Slip / path traversal, symlinks, and writing files outside a sandbox. Only extract artifacts from trusted sources with appropriate tools.
 
-## 16. Gỡ lỗi theo triệu chứng
+## 16. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách chẩn đoán/sửa |
+| Symptom | Possible cause | Diagnosis/fix |
 | --- | --- | --- |
-| `./gradlew classes` pass nhưng `build/libs` chưa có JAR | `classes` không đóng gói archive | Chạy `jar` hoặc `assemble` |
-| `jar` tạo JAR nhưng `java -jar` báo no main manifest | Chưa có `Main-Class` | Cấu hình manifest hoặc dùng launcher đúng |
-| Có `Main-Class` nhưng `NoClassDefFoundError` | Runtime dependencies không nằm trong plain JAR | Dùng `run`/Application distribution hoặc packaging classpath đúng |
-| `./gradlew run` pass, `java -jar` fail | `run` dùng runtimeClasspath, plain JAR không tự bundle | Đây là khác biệt bình thường, không phải bug `run` |
-| `distZip` task không tồn tại | Chưa áp dụng `distribution`/`application` | Apply plugin đúng và xem tasks |
-| `installDist` không tạo JAR mới ngoài `lib` | Nó tạo directory tree, không output archive ZIP | Kiểm `build/install/<project>` |
-| `distTar` ra `.tar` không phải `.tar.gz` | Default TAR không nén gzip | Cấu hình `compression=GZIP` và extension hoặc dùng custom task |
-| ZIP có JAR nhưng không chạy trên máy sạch | Thiếu runtime deps/start scripts/Java | Dùng Application distribution và smoke test |
-| `archiveFileName` đúng nhưng `tar -tzf` fail | Bytes thực không gzip, chỉ đổi tên | Bật `Compression.GZIP` |
-| Custom `artifactZip` không xuất hiện sau `assemble` | Custom task chưa nối vào lifecycle | Gọi task trực tiếp hoặc `assemble.dependsOn(artifactZip)` |
-| `distZip` bị tạo khi chạy `assemble` dù không muốn | Distribution plugin wire dist archives vào `assemble` | Gọi `jar` nếu chỉ cần JAR; `check` nếu chỉ cần verification |
-| Compile task UP-TO-DATE nhưng JAR không đổi | `jar` có inputs/outputs và cache riêng | Xem task outcomes, `--rerun-tasks` khi kiểm chứng |
-| JAR không có `banner.txt` | Resource path sai hoặc processResources không chạy/filtered | Xem `src/main/resources`, `build/resources/main` và `jar tf` |
-| JAR bị nhét cả test classes | Custom `from(sourceSets.test.output)` hoặc packaging sai | Chỉ bundle `sourceSets.main.output` nếu muốn main artifact |
-| Nhiều entry trùng path | Nhiều sources cùng relative path | Đặt `DuplicatesStrategy.FAIL`, sửa CopySpec |
-| Script Unix báo permission denied | Executable bit bị mất khi archive/copy/extract | Thiết lập archive permissions, smoke test trên OS |
-| TAR extract sai permissions | Tool/format/copy rules khác | Kiểm tar headers, filePermissions và target OS |
-| ZIP/TAR thay SHA-256 giữa hai builds | Timestamp/order/permissions/inputs khác | Pin toolchain/deps; reproducibility flags và so entry metadata |
-| Archive có file secret ngoài ý muốn | CopySpec dùng `from(".")` quá rộng | Chỉ liệt kê nội dung cần ship, exclude secrets, scan archive |
-| `Could not find commons-lang3` | Repo/network/dependency coordinates không đúng | Kiểm `mavenCentral()`, dependency graph, credentials |
-| `build` fail vì unit test dù JAR đã tạo | `build` gồm `check`/`test` | Sửa test, dùng `jar` khi chỉ cần debug artifact |
-| `sourcesJar` được tạo nhưng không chạy | Nó chứa source, không có compiled class | Sử dụng binary JAR trong runtime |
-| Downstream consumer thiếu dependency khi copy JAR | File JAR không mang module graph đầy đủ | Publish Maven/Ivy metadata, không chỉ đưa file |
-| `java -jar` với `-cp` vẫn thiếu dependency | `-jar` không kết hợp classpath như dự đoán | Dùng generated start scripts hoặc `java -cp ... demo.Main` |
-| Application installer không chạy nếu máy chưa có Java | Default distribution không bundle JVM | Cài runtime, hoặc dùng jlink/jpackage/image chuyên dụng |
+| `./gradlew classes` passes but `build/libs` has no JAR | `classes` does not package an archive | Run `jar` or `assemble` |
+| `jar` creates a JAR, but `java -jar` reports no main manifest | Missing `Main-Class` | Configure manifest or use the proper launcher |
+| `Main-Class` exists, but `NoClassDefFoundError` occurs | Runtime dependencies are not inside a plain JAR | Use `run`/Application distribution or proper classpath packaging |
+| `./gradlew run` passes, `java -jar` fails | `run` uses `runtimeClasspath`; plain JAR does not auto-bundle | Expected difference, not a `run` bug |
+| `distZip` task does not exist | `distribution`/`application` plugin not applied | Apply the right plugin and check tasks |
+| `installDist` creates no new JAR outside `lib` | It creates a directory tree, not a ZIP archive output | Inspect `build/install/<project>` |
+| `distTar` produces `.tar` instead of `.tar.gz` | Default TAR does not gzip-compress | Configure `compression=GZIP` and extension or use a custom task |
+| ZIP contains the JAR, but does not run on a clean machine | Missing runtime deps, start scripts, or Java | Use Application distribution and smoke test |
+| `archiveFileName` looks right, but `tar -tzf` fails | Actual bytes are not gzipped; only renamed | Enable `Compression.GZIP` |
+| Custom `artifactZip` is missing after `assemble` | Custom task not wired to lifecycle | Invoke the task directly or `assemble.dependsOn(artifactZip)` |
+| `distZip` runs during `assemble` unexpectedly | Distribution plugin wires dist archives into `assemble` | Run `jar` if you only need the JAR; `check` for verification |
+| Compile task is UP-TO-DATE, yet JAR did not update | `jar` has its own inputs/outputs and cache | Check task outcomes; use `--rerun-tasks` when verifying |
+| JAR is missing `banner.txt` | Wrong resource path or `processResources` skipped/filtered | Inspect `src/main/resources`, `build/resources/main`, and `jar tf` |
+| JAR includes test classes | Custom `from(sourceSets.test.output)` or wrong packaging | Bundle only `sourceSets.main.output` for main artifact |
+| Multiple entries share the same path | Multiple sources map to the same relative path | Set `DuplicatesStrategy.FAIL`, fix `CopySpec` |
+| Unix script fails with permission denied | Execute bit lost during archiving/copying/extraction | Set archive permissions and smoke test on target OS |
+| TAR extracts wrong permissions | Differing tools/format/copy rules | Check tar headers, `filePermissions`, and target OS |
+| ZIP/TAR SHA-256 changes between builds | Different timestamps/order/permissions/inputs | Pin toolchain/deps; enable reproducibility flags and inspect entry metadata |
+| Archive contains unintended secret files | `CopySpec` used overly broad `from(".")` | Whitelist only required contents, exclude secrets, scan archive |
+| `Could not find commons-lang3` | Wrong repo, network, or dependency coordinates | Check `mavenCentral()`, dependency graph, credentials |
+| `build` fails due to unit test even though JAR was built | `build` includes `check`/`test` | Fix the test, or run `jar` when only a debug artifact is needed |
+| `sourcesJar` is created but cannot run | It holds sources, not compiled classes | Use the binary JAR at runtime |
+| Downstream consumer misses dependencies when copying JAR | A single JAR does not carry the full module graph | Publish Maven/Ivy metadata rather than just handing over a file |
+| `java -jar` with `-cp` still misses dependencies | `-jar` does not combine `-cp` as assumed | Use generated start scripts or `java -cp ... demo.Main` |
+| Application bundle fails if machine lacks Java | Default distribution does not bundle a JVM | Install a runtime, or use `jlink`/`jpackage`/container image |
 
-## 17. Một quy trình kiểm chứng task graph có ích
+## 17. A Useful Task Graph Verification Workflow
 
-Các lệnh thực hành:
+Practice commands:
 
 ```bash
 ./gradlew tasks --all
@@ -988,15 +988,15 @@ Các lệnh thực hành:
 ./gradlew check --dry-run
 ```
 
-**`--dry-run` chỉ lập kế hoạch, không thực thi tasks.** Dùng nó để biết:
+**`--dry-run` only plans execution without running tasks.** Use it to observe:
 
-- `classes` thường yêu cầu `compileJava` và `processResources`.
-- `jar` cần main outputs, nên compile/resource tasks được Gradle nối.
-- `distZip` cần `jar`, `startScripts` và runtime artifacts.
-- `assemble` có thể yêu cầu `distZip`/`distTar` do Distribution plugin.
-- `check` chủ yếu là verification tasks, không tự phải tạo mọi distribution outputs.
+- `classes` typically requires `compileJava` and `processResources`.
+- `jar` requires main outputs, so Gradle wires compile/resource tasks.
+- `distZip` requires `jar`, `startScripts`, and runtime artifacts.
+- `assemble` may require `distZip`/`distTar` via the Distribution plugin.
+- `check` consists mainly of verification tasks and does not inherently build all distribution outputs.
 
-Sau khi đọc graph, chạy task thật mới kiểm tra file content:
+After reading the graph, run the actual tasks before inspecting file contents:
 
 ```bash
 ./gradlew clean classes
@@ -1005,23 +1005,23 @@ Sau khi đọc graph, chạy task thật mới kiểm tra file content:
 ./gradlew installDist
 ```
 
-Không lấy việc một file cũ tồn tại làm bằng chứng task vừa chạy; xem console outcome hoặc dùng `clean` trong sandbox có kiểm soát.
+Do not treat the existence of a stale file as proof that a task just ran; check console outcomes or use `clean` in a controlled sandbox.
 
-## 18. Windows, Linux và macOS: lệnh tương đương
+## 18. Windows, Linux, and macOS: Equivalent Commands
 
-| Công việc | Linux/macOS | Windows PowerShell |
+| Task | Linux/macOS | Windows PowerShell |
 | --- | --- | --- |
-| Gọi Gradle Wrapper | `./gradlew jar` | `.\gradlew.bat jar` |
-| Chạy installed app | `./build/install/archive-lab/bin/archive-lab` | `.\build\install\archive-lab\bin\archive-lab.bat` |
-| Xem JAR | `jar tf build/libs/archive-lab-1.0.0.jar` | `jar tf build\libs\archive-lab-1.0.0.jar` |
-| Xem ZIP | `unzip -l path.zip` | `Expand-Archive` vào directory tạm rồi `Get-ChildItem` |
-| Xem TAR | `tar -tf path.tar` | `tar -tf path.tar` (nếu có tar) |
-| Xem TAR.GZ | `tar -tzf path.tar.gz` | `tar -tzf path.tar.gz` (nếu có tar) |
+| Invoke Gradle Wrapper | `./gradlew jar` | `.\gradlew.bat jar` |
+| Run installed app | `./build/install/archive-lab/bin/archive-lab` | `.\build\install\archive-lab\bin\archive-lab.bat` |
+| Inspect JAR | `jar tf build/libs/archive-lab-1.0.0.jar` | `jar tf build\libs\archive-lab-1.0.0.jar` |
+| Inspect ZIP | `unzip -l path.zip` | `Expand-Archive` to a temp directory, then `Get-ChildItem` |
+| Inspect TAR | `tar -tf path.tar` | `tar -tf path.tar` (if `tar` is available) |
+| Inspect TAR.GZ | `tar -tzf path.tar.gz` | `tar -tzf path.tar.gz` (if `tar` is available) |
 | SHA-256 | `sha256sum path.zip` | `Get-FileHash path.zip -Algorithm SHA256` |
 
-**Lưu ý:** macOS thường có `shasum -a 256` thay vì `sha256sum`. Các lệnh trên phụ thuộc công cụ thực có trong shell; `jar` có sẵn khi JDK được cài, `tar`/`unzip` có thể cần bổ sung trong môi trường tối giản.
+**Note:** macOS typically has `shasum -a 256` instead of `sha256sum`. These commands depend on the tools actually present in the shell; `jar` comes with an installed JDK, while `tar`/`unzip` may need to be installed in minimal environments.
 
-### 18.1. Giải nén ZIP để chạy trên một directory mới
+### 18.1. Extracting a ZIP to Run in a New Directory
 
 Linux/macOS:
 
@@ -1031,7 +1031,7 @@ unzip build/distributions/archive-lab-1.0.0.zip -d build/unpacked
 ./build/unpacked/archive-lab-1.0.0/bin/archive-lab
 ```
 
-Nếu ZIP extraction tool không giữ executable bit, script có thể báo permission denied; khắc phục permissions theo policy hoặc dùng `sh ./build/unpacked/archive-lab-1.0.0/bin/archive-lab` cho smoke test. **Không thay permission bừa trên files lạ**.
+If the ZIP extraction tool does not preserve the execute bit, the script may fail with permission denied; fix permissions per policy or run `sh ./build/unpacked/archive-lab-1.0.0/bin/archive-lab` for a smoke test. **Do not blindly alter permissions on untrusted files.**
 
 Windows PowerShell:
 
@@ -1040,9 +1040,9 @@ Expand-Archive build\distributions\archive-lab-1.0.0.zip -DestinationPath build\
 .\build\unpacked\archive-lab-1.0.0\bin\archive-lab.bat
 ```
 
-Các lệnh này chỉ chạy đúng khi ZIP đã được tạo trước đó bằng `distZip`. Với `artifactZip` custom, không có script `bin/archive-lab` nên không dùng chung lệnh.
+These commands only work after the ZIP has been created by `distZip`. With the custom `artifactZip`, there is no `bin/archive-lab` script, so the same launch command does not apply.
 
-### 18.2. Chạy TAR distribution
+### 18.2. Running a TAR Distribution
 
 Linux/macOS:
 
@@ -1052,11 +1052,11 @@ tar -xf build/distributions/archive-lab-1.0.0.tar -C build/unpacked-tar
 ./build/unpacked-tar/archive-lab-1.0.0/bin/archive-lab
 ```
 
-TAR format bảo lưu nhiều POSIX metadata hơn ZIP, nhưng vẫn cần kiểm tra executability, owner/group và symlinks theo OS/file system đích. Dùng sandbox directory để giải nén trong CI, không giải nén trực tiếp vào system directories.
+The TAR format preserves more POSIX metadata than ZIP, though you should still verify executability, owner/group, and symlinks on the target OS/filesystem. Use a sandbox directory when extracting in CI, never extract directly into system directories.
 
-## 19. Khi build nhiều module: chọn artifact đúng scope
+## 19. Multi-Module Builds: Selecting the Right Scoped Artifact
 
-Giả sử:
+Suppose:
 
 ```text
 root/
@@ -1066,16 +1066,16 @@ root/
 └── cli/build.gradle.kts
 ```
 
-Nếu `:core` dùng `java-library`, còn `:server`/`:cli` dùng `application`:
+If `:core` uses `java-library`, while `:server` and `:cli` use `application`:
 
-- `:core:jar` tạo library JAR; nó không tự tạo server ZIP.
-- `:server:distZip` tạo phân phối cho server, gồm runtime dependencies (có thể gồm `core` artifact).
-- `:cli:distTar` tạo phân phối cho CLI khác, có entry point và start scripts riêng.
-- `:server:assemble` có thể tạo cả jar/distributions của `server`.
-- Root `assemble` không nên được dùng để suy đoán output từng module nếu task wiring khác; dùng fully-qualified task path.
-- `project(":core")` dependency giúp Gradle nối tasks/variants thay vì yêu cầu người ta copy `core/build/libs/core.jar` bằng tay.
+- `:core:jar` creates a library JAR; it does not create a server ZIP.
+- `:server:distZip` creates a distribution for the server, including runtime dependencies (possibly including the `:core` artifact).
+- `:cli:distTar` creates a distribution for the separate CLI, with its own entry point and start scripts.
+- `:server:assemble` can build both the JAR and distributions for `server`.
+- Root `assemble` should not be used to guess per-module outputs if task wiring differs; use fully-qualified task paths.
+- A `project(":core")` dependency lets Gradle wire tasks and variants instead of requiring manual copying of `core/build/libs/core.jar`.
 
-Ví dụ consumer:
+Consumer example:
 
 ```kotlin
 // server/build.gradle.kts
@@ -1084,74 +1084,74 @@ dependencies {
 }
 ```
 
-Đây là **đoạn minh họa**, chưa phải build script độc lập nếu thiếu plugins/settings. Với Application plugin trong `:server`, runtime classpath sẽ bao gồm artifact/dependencies phù hợp của `:core` theo Java variants.
+This is an **illustrative snippet**, not a standalone build script without plugins and settings. With the Application plugin in `:server`, the runtime classpath will include the appropriate artifact and dependencies of `:core` via Java variants.
 
-Khi cần một release bao gồm **nhiều ứng dụng**, tạo một distribution có layout rõ thay vì zip toàn bộ root `build/`. Không làm release package bằng `from(".")` không lọc, vì có thể mang cả keys, logs, caches, build reports hoặc local config chứa secrets.
+When a release must bundle **multiple applications**, create a distribution with an explicit layout rather than zipping the entire root `build/`. Never build a release package using an unfiltered `from(".")`, as it can drag in keys, logs, caches, build reports, or local configs containing secrets.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. **`classes` và `jar` khác nhau điều gì?** `classes` tạo outputs của compile/resources, `jar` đóng gói main outputs thành Java archive.
-2. **JAR có phải ZIP không?** JAR có cấu trúc ZIP-compatible, nhưng còn quy tắc Java/manifest; không phải mọi ZIP đều là Java module hợp lệ.
-3. **`java -jar` có tự resolve Maven dependencies không?** Không. JVM không hỏi Maven Central/Gradle để tải `implementation(...)`.
-4. **Có `Main-Class` là đủ để JAR có dependency Commons Lang chạy chưa?** Chưa. Cần dependency trên runtime classpath hoặc packaging đầy đủ.
-5. **`run` dùng lớp nào của Gradle Application plugin?** JavaExec task sử dụng main output và runtime classpath.
-6. **`distZip`/`distTar` khác custom `Zip`/`Tar` ở đâu?** Application distribution có layout/launch scripts/runtime libs theo plugin, còn custom archive chỉ gồm nội dung CopySpec khai báo.
-7. **Tại sao `distTar` mặc định không phải `tar.gz`?** TAR không tự nén; phải cấu hình GZIP và extension hoặc custom Tar.
-8. **`installDist` có tạo ZIP không?** Không. Nó tạo directory tree đã assemble; `distZip` tạo file ZIP.
-9. **`assemble` của Application project có tạo TAR/ZIP không?** Thông thường có, vì Distribution plugin wire các archive tasks vào `assemble`.
-10. **`check` và `build` khác nhau?** `check` chạy verification; `build` tổng hợp assemble và check.
-11. **Custom `artifactZip` có tự chạy khi `assemble` chạy không?** Không, trừ khi được nối vào lifecycle dependency.
-12. **Vì sao dùng `from(tasks.named("jar"))` tốt hơn `from("build/libs/foo.jar")`?** TaskProvider mô tả producer output và dependency, không hardcode tên/đường file dễ đổi.
-13. **Bật reproducible file order đã đủ để ZIP/JAR cùng SHA-256 giữa hai máy?** Chưa, phải kiểm dependency/toolchain/inputs/generated contents.
-14. **TAR có luôn giữ quyền execute trên máy đích không?** Metadata có thể được lưu nhưng extraction/OS có thể thay đổi; cần smoke test.
-15. **Source JAR có thể dùng chạy ứng dụng không?** Không, nó chứa source chứ không phải compiled classes.
-16. **`maven-publish` và `distZip` có cùng trách nhiệm không?** Không; publishing tạo module artifact/metadata cho repository, distZip tạo archive giao cho người dùng/ops.
-17. **Fat JAR có phải output mặc định của `jar` không?** Không. Cần packaging logic/tool chuyên dụng và xử lý duplicate/licensing.
-18. **Ứng dụng đóng ZIP có cần JDK/JRE trên máy đích không?** Default Application distribution cần Java runtime tương thích; nó không tự mang JRE.
+1. **How do `classes` and `jar` differ?** `classes` produces compiled/resource outputs, while `jar` packages main outputs into a Java archive.
+2. **Is a JAR a ZIP?** A JAR uses a ZIP-compatible structure, plus Java/manifest rules; not every ZIP is a valid Java module/artifact.
+3. **Does `java -jar` automatically resolve Maven dependencies?** No. The JVM does not query Maven Central or Gradle to download `implementation(...)`.
+4. **Is having `Main-Class` enough for a JAR with a Commons Lang dependency to run?** No. The dependency must be on the runtime classpath or properly packaged.
+5. **What does `run` from the Gradle Application plugin use?** A `JavaExec` task using main outputs and the runtime classpath.
+6. **How do `distZip`/`distTar` differ from custom `Zip`/`Tar`?** An Application distribution has the plugin's layout, launch scripts, and runtime libs, whereas a custom archive contains only what its `CopySpec` declares.
+7. **Why is `distTar` not `.tar.gz` by default?** TAR does not compress automatically; you must configure GZIP and the extension or use a custom `Tar` task.
+8. **Does `installDist` create a ZIP?** No. It creates an assembled directory tree; `distZip` creates the ZIP file.
+9. **Does `assemble` in an Application project create TAR/ZIP?** Usually yes, because the Distribution plugin wires its archive tasks into `assemble`.
+10. **How do `check` and `build` differ?** `check` runs verification; `build` aggregates `assemble` and `check`.
+11. **Does a custom `artifactZip` run automatically when `assemble` runs?** No, unless it is wired into the lifecycle dependency.
+12. **Why is `from(tasks.named("jar"))` better than `from("build/libs/foo.jar")`?** A `TaskProvider` expresses producer output and dependency without hardcoding filenames/paths that can change.
+13. **Is enabling reproducible file order enough for two machines to produce identical ZIP/JAR SHA-256 digests?** No; dependencies, toolchains, inputs, and generated contents must also be controlled.
+14. **Does TAR always preserve execute permissions on the target machine?** Metadata can be stored, but extraction or the OS can alter it; smoke test on target.
+15. **Can a sources JAR be used to run an application?** No, it contains sources rather than compiled classes.
+16. **Do `maven-publish` and `distZip` have the same responsibility?** No; publishing creates repository module artifacts/metadata, while `distZip` creates an archive for users/ops.
+17. **Is a fat JAR the default output of `jar`?** No. It requires dedicated packaging logic/tooling and duplicate/licensing handling.
+18. **Does a zipped application need a JDK/JRE on the target machine?** The default Application distribution requires a compatible Java runtime; it does not bundle a JRE.
 
-## 21. Checklist trước khi giao bản build
+## 21. Pre-Delivery Build Checklist
 
-- [ ] Xác định consumer: JVM developer, end user, CI, server ops hay Maven repository.
-- [ ] Dùng `classes` cho compiled outputs, `jar` cho Java artifact, `distZip`/`distTar` cho application distribution.
-- [ ] Java source/resource paths và `sourceSets.main.output` được Gradle quản lý đúng.
-- [ ] JAR chứa class/resources cần thiết; test classes chỉ được thêm khi có chủ đích.
-- [ ] Nếu sử dụng `java -jar`, manifest Main-Class và runtime classpath/bundling thực sự phù hợp.
-- [ ] Nếu dùng Application distribution, scripts `bin/` và JARs `lib/` chạy trên máy mới.
-- [ ] ZIP/TAR có file config/docs/license đúng vị trí, không lộ secrets/keys/logs.
-- [ ] Custom archive `from(...)` dùng TaskProvider/Provider cho generated outputs.
-- [ ] Không tạo duplicate entries hoặc dùng policy duplicate mập mờ.
-- [ ] TAR.GZ có cả `Compression.GZIP` và extension đúng.
-- [ ] Archive filenames/version/classifier rõ, destination paths không đè lẫn nhau.
-- [ ] Kiểm quyền thực thi Unix scripts và behavior trên Windows khi cần.
-- [ ] Có reproducible archive settings phù hợp Gradle version, pin toolchain/deps.
-- [ ] Đã chạy `jar tf`/`unzip -l`/`tar -tf` để kiểm layout thay vì nhìn filename.
-- [ ] Đã test runtime **từ distribution giải nén/installed**, không chỉ `./gradlew run`.
-- [ ] Nếu publish library, metadata POM/Gradle Module Metadata đầy đủ, không chỉ file JAR.
-- [ ] Có SHA-256/provenance/license policy cho release binaries.
-- [ ] CI chạy đúng task và archive reports/checksums trước khi deploy.
+- [ ] Identify the consumer: JVM developer, end user, CI, server ops, or Maven repository.
+- [ ] Use `classes` for compiled outputs, `jar` for a Java artifact, and `distZip`/`distTar` for an application distribution.
+- [ ] Ensure Java source/resource paths and `sourceSets.main.output` are properly managed by Gradle.
+- [ ] Ensure the JAR contains required classes and resources; test classes are only added intentionally.
+- [ ] If using `java -jar`, ensure the manifest `Main-Class` and runtime classpath/bundling are truly appropriate.
+- [ ] If using an Application distribution, test `bin/` scripts and `lib/` JARs on a fresh machine.
+- [ ] Ensure ZIP/TAR places config/docs/license files correctly without leaking secrets, keys, or logs.
+- [ ] Ensure custom archive `from(...)` uses `TaskProvider`/`Provider` for generated outputs.
+- [ ] Avoid creating duplicate entries or using ambiguous duplicate policies.
+- [ ] Ensure TAR.GZ has both `Compression.GZIP` and the proper extension.
+- [ ] Ensure archive filenames, versions, and classifiers are clear and destination paths do not overwrite each other.
+- [ ] Verify execute permissions for Unix scripts and behavior on Windows when needed.
+- [ ] Configure reproducible archive settings suitable for the Gradle version and pin toolchains/deps.
+- [ ] Run `jar tf`/`unzip -l`/`tar -tf` to inspect the layout rather than relying on the filename.
+- [ ] Test runtime **from the extracted/installed distribution**, not just `./gradlew run`.
+- [ ] If publishing a library, ensure POM/Gradle Module Metadata are complete, not just the JAR file.
+- [ ] Enforce SHA-256, provenance, and license policies for release binaries.
+- [ ] Ensure CI runs the right tasks and archives reports/checksums before deploying.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **`classes` = compile + resources**, không phải archive.
-- **`jar` = Java archive** chứa main source-set outputs, không mặc định bao gồm tất cả runtime dependency JARs.
-- **`Zip` và `Tar` là task types xây archives bằng CopySpec**; bản thân format không chứng minh nội dung có thể chạy.
-- **`application` tự áp dụng Java + Distribution**, cung cấp `run`, `startScripts`, `installDist`, `distZip`, `distTar`.
-- **Application distribution** chứa launch scripts và runtime libraries, khác một custom ZIP/TAR chỉ chứa app JAR.
-- **`distTar` thường ra TAR không nén**; muốn TAR.GZ cần bật GZIP.
-- **`assemble` có thể kéo các dist archives**, `build` kéo assemble + check, `check` không cần đóng gói.
-- **Archive naming là các properties riêng**: baseName/version/classifier/extension/destinationDirectory.
-- **Gradle 9+ mặc định reproducible archive order/timestamps/permissions**, nhưng build reproducibility vẫn cần inputs và toolchains ổn định.
-- **Publishing** một library/module là việc khác với tạo file ZIP/TAR để giao cho người chạy.
+- **`classes` = compile + resources**, not an archive.
+- **`jar` = Java archive** containing main source-set outputs, not automatically including all runtime dependency JARs.
+- **`Zip` and `Tar` are task types that build archives via `CopySpec`**; the format itself does not prove the contents are runnable.
+- **`application` automatically applies Java + Distribution**, providing `run`, `startScripts`, `installDist`, `distZip`, and `distTar`.
+- **An Application distribution** includes launch scripts and runtime libraries, unlike a custom ZIP/TAR holding only the app JAR.
+- **`distTar` normally produces an uncompressed TAR**; for TAR.GZ, enable GZIP compression.
+- **`assemble` can pull in dist archives**, `build` pulls `assemble` + `check`, and `check` does not need to package distributions.
+- **Archive naming uses dedicated properties**: baseName/version/classifier/extension/destinationDirectory.
+- **Gradle 9+ defaults to reproducible archive order, timestamps, and permissions**, though build reproducibility still requires stable inputs and toolchains.
+- **Publishing** a library/module is a different task from creating a ZIP/TAR file to hand to an end user.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `processResources`, `classes`, `jar`, source sets và task lifecycle.
-- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `startScripts`, `installDist`, `distZip`/`distTar`, application distribution layout và runtime dependencies.
+- [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `compileJava`, `processResources`, `classes`, `jar`, source sets, and task lifecycle.
+- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `startScripts`, `installDist`, `distZip`/`distTar`, application distribution layout, and runtime dependencies.
 - [Gradle — The Distribution Plugin](https://docs.gradle.org/current/userguide/distribution_plugin.html): `distZip`, `distTar`, `assembleDist`, `installDist`, `src/dist`, `assemble` wiring.
-- [Gradle — Working with Files / Creating Archives](https://docs.gradle.org/current/userguide/working_with_files.html): `Jar`, `Zip`, `Tar`, `CopySpec`, archive names, duplicate files, reproducibility, compression.
-- [Gradle — AbstractArchiveTask API](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.AbstractArchiveTask.html): archive properties, `reproducibleFileOrder` và `preserveFileTimestamps`.
-- [Gradle — Tar Task API](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.Tar.html): `Compression.GZIP` và TAR archive settings.
-- [Gradle — Jar Task API](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): `Jar` task/manifest behavior và ZIP format.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java library components, API/runtime variants và source/Javadoc outputs.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): xuất bản Maven module artifact, POM/Gradle Module Metadata.
-- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): Gradle Wrapper, reproducible archives và security policies.
+- [Gradle — Working with Files / Creating Archives](https://docs.gradle.org/current/userguide/working_with_files.html): `Jar`, `Zip`, `Tar`, `CopySpec`, archive names, duplicate files, reproducibility, and compression.
+- [Gradle — AbstractArchiveTask API](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.AbstractArchiveTask.html): archive properties, `reproducibleFileOrder`, and `preserveFileTimestamps`.
+- [Gradle — Tar Task API](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.bundling.Tar.html): `Compression.GZIP` and TAR archive settings.
+- [Gradle — Jar Task API](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html): `Jar` task/manifest behavior and ZIP format.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java library components, API/runtime variants, and source/Javadoc outputs.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): publishing Maven module artifacts, POM/Gradle Module Metadata.
+- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): Gradle Wrapper, reproducible archives, and security policies.

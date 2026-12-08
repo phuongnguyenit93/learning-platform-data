@@ -1,10 +1,10 @@
-# Dạng biểu diễn chuẩn
+# Canonical Representation
 
-Một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL) thường được viết bằng cú pháp dễ đọc cho người làm nghiệp vụ, chẳng hạn câu lệnh mô tả quy tắc, workflow, mô hình dữ liệu hoặc cấu hình. Nhưng để lưu trữ lâu dài, trao đổi giữa công cụ, so sánh phiên bản, ký số hoặc xử lý bằng nhiều nền tảng, hệ thống cần một cách biểu diễn có cấu trúc và quy tắc thống nhất. Cách biểu diễn đó được gọi là **dạng biểu diễn chuẩn** (*canonical representation*).
+A Domain-Specific Language (DSL) is often written in a readable syntax for business users, such as statements describing rules, workflows, data models, or configurations. However, for long-term persistence, exchange between tools, version comparison, digital signing, or cross-platform processing, a system needs a structured representation with uniform rules. That representation is called a **canonical representation**.
 
-Dạng biểu diễn chuẩn là một biểu diễn đã được xác định quy tắc về cấu trúc, kiểu dữ liệu, định danh, tham chiếu, thứ tự và cách mã hóa để các hệ thống có thể hiểu cùng một nội dung theo cùng một cách. Nó có thể là một định dạng văn bản như JSON, XML hoặc YAML; một định dạng nhị phân như CBOR hoặc Protocol Buffers; một AST/semantic model có schema; hoặc một cú pháp DSL đã được chuẩn hóa. Điểm cốt lõi không nằm ở phần mở rộng tệp, mà ở hợp đồng biểu diễn được công bố và có thể kiểm tra.
+A canonical representation is a representation with defined rules for structure, data types, identifiers, references, ordering, and encoding so that systems can interpret the same content in the exact same way. It may be a text format such as JSON, XML, or YAML; a binary format such as CBOR or Protocol Buffers; a schema-backed AST/semantic model; or a normalized DSL syntax. The core lies not in the file extension, but in a published and verifiable representation contract.
 
-Ví dụ, hai cách viết DSL sau có thể mang cùng ý nghĩa:
+For example, the following two DSL snippets can carry the same meaning:
 
 ~~~text
 policy OrderApproval{when order.total>=1000 then approveOrder;}
@@ -16,84 +16,84 @@ policy OrderApproval {
 }
 ~~~
 
-Nếu khoảng trắng và xuống dòng không ảnh hưởng ngữ nghĩa, hai đoạn có thể được chuyển thành cùng một biểu diễn chuẩn. Khi đó, công cụ có thể so sánh, hash, ký hoặc lưu trữ nội dung mà không bị ảnh hưởng bởi cách trình bày bề mặt.
+If whitespace and newlines do not affect semantics, both snippets can be converted into the same canonical representation. Tools can then compare, hash, sign, or persist the content without being affected by surface formatting.
 
-Một dạng biểu diễn chuẩn tốt giúp nhiều công cụ cùng trao đổi một mô hình, giảm sự phụ thuộc vào parser riêng, hỗ trợ kiểm tra schema, giữ được định danh và tham chiếu, đồng thời tạo cơ sở cho versioning và tương thích ngược. Tuy nhiên, chuẩn hóa phải bảo toàn ngữ nghĩa DSL. Không được sắp xếp lại biểu thức, loại bỏ thông tin hoặc chuyển đổi kiểu chỉ vì cách viết mới trông gọn hơn.
+A good canonical representation enables multiple tools to exchange a single model, reduces reliance on custom parsers, supports schema validation, preserves identifiers and references, and provides a basis for versioning and backward compatibility. However, canonicalization must preserve DSL semantics. Expressions must not be reordered, information stripped, or types converted merely because a new form looks shorter.
 
-## 1. Dạng biểu diễn chuẩn là gì?
+## 1. What is a canonical representation?
 
-**Canonical representation** là biểu diễn có quy tắc xác định để một nội dung logic có một cách biểu diễn chuẩn trong phạm vi các lựa chọn được đặc tả. Tùy hệ thống, chuẩn có thể áp dụng cho cú pháp nguồn, mô hình ngữ nghĩa, cấu trúc dữ liệu trao đổi hoặc artifact đã biên dịch.
+A **canonical representation** is a representation with deterministic rules so that a logical piece of content has one standard representation within the scope of specified choices. Depending on the system, canonicalization may apply to source syntax, semantic models, exchange data structures, or compiled artifacts.
 
-Một dạng biểu diễn chuẩn thường xác định:
+A canonical representation typically defines:
 
-- Cấu trúc tài liệu và schema.
-- Tên trường, kiểu dữ liệu và trường bắt buộc.
-- Cách biểu diễn giá trị số, chuỗi, ngày giờ, enum và giá trị rỗng.
-- Quy tắc định danh phần tử và tham chiếu giữa phần tử.
-- Thứ tự của collection và quy tắc sắp xếp các trường không có thứ tự ngữ nghĩa.
-- Cách biểu diễn giá trị mặc định và trường bị lược bỏ.
-- Encoding, newline và quy tắc Unicode.
-- Phiên bản ngôn ngữ, schema và extension.
-- Cách xử lý dữ liệu không biết, dữ liệu mở rộng và cấu trúc tương lai.
-- Cách xác thực, chuẩn hóa và chuyển đổi sang mô hình nội bộ.
+- Document structure and schema.
+- Field names, data types, and required fields.
+- How numeric values, strings, dates/times, enums, and empty values are represented.
+- Rules for identifying elements and referencing between elements.
+- Ordering of collections and sorting rules for fields without semantic order.
+- How default values and omitted fields are represented.
+- Encoding, newlines, and Unicode rules.
+- Language, schema, and extension versions.
+- How unknown data, extension data, and future structures are handled.
+- How to validate, normalize, and convert into internal models.
 
-### Chuẩn hóa khác với định dạng hóa
+### Canonicalization differs from formatting
 
-Định dạng hóa (*formatting*) chủ yếu thay đổi cách hiển thị: thụt lề, khoảng trắng, xuống dòng, dấu nháy hoặc cách xuống dòng bảng. Chuẩn hóa (*canonicalization*) xác định một biểu diễn duy nhất hoặc một quy tắc biểu diễn ổn định cho cùng nội dung logic.
+*Formatting* primarily alters presentation: indentation, whitespace, line breaks, quotes, or table wrapping. *Canonicalization* defines a single representation or a stable representation rule for the same logical content.
 
-Ví dụ, formatter có thể chọn hai hay bốn dấu cách cho mỗi cấp thụt lề. Canonical serializer phải có một quy tắc xác định, chẳng hạn luôn dùng UTF-8, newline LF và thứ tự field được định nghĩa. Formatter có thể giữ comment và style cá nhân; canonical model có thể không chứa trivia nếu mục tiêu chỉ là trao đổi ngữ nghĩa.
+For instance, a formatter may choose two or four spaces per indentation level. A canonical serializer must have a deterministic rule, such as always using UTF-8, LF newlines, and a defined field order. A formatter may retain comments and personal style; a canonical model may omit trivia if the goal is solely semantic exchange.
 
-### Chuẩn hóa khác với serialization
+### Canonicalization differs from serialization
 
-Serialization chuyển một cấu trúc trong bộ nhớ thành chuỗi byte hoặc văn bản để lưu trữ/truyền đi. Canonicalization xác định cách biểu diễn ổn định. Một serializer thông thường có thể ghi cùng object thành JSON với thứ tự key khác nhau ở mỗi lần chạy; canonical serializer phải áp dụng quy tắc để kết quả ổn định theo đặc tả.
+Serialization converts an in-memory structure into a sequence of bytes or text for storage/transmission. Canonicalization defines a stable representation. An ordinary serializer might write the same object to JSON with different key orders on each run; a canonical serializer must apply rules so that the output is deterministic per the specification.
 
-### Chuẩn hóa khác với compilation
+### Canonicalization differs from compilation
 
-Compilation chuyển chương trình sang biểu diễn phục vụ thực thi như IR hoặc bytecode. Canonical representation phục vụ lưu trữ, trao đổi, so sánh hoặc liên tác. Hai mục tiêu có thể dùng chung một semantic model, nhưng artifact thực thi thường phụ thuộc phiên bản compiler, target và môi trường hơn dạng trao đổi.
+Compilation transforms a program into a representation suited for execution such as IR or bytecode. Canonical representation serves persistence, interchange, comparison, or interoperability. Both goals can share a semantic model, yet executable artifacts usually depend more heavily on compiler version, target, and environment than interchange representations do.
 
-## 2. Vì sao DSL cần dạng biểu diễn chuẩn?
+## 2. Why does a DSL need a canonical representation?
 
-### Trao đổi giữa công cụ
+### Interchange between tools
 
-Một DSL có thể có editor, compiler, validator, runtime, hệ thống quản trị và công cụ sinh tài liệu do các nhóm khác nhau phát triển. Nếu mỗi công cụ tự diễn giải một định dạng riêng, việc trao đổi dễ sai khác. Một schema chuẩn giúp các thành phần hiểu cùng một cấu trúc.
+A DSL may have an editor, compiler, validator, runtime, management system, and documentation generator developed by different teams. If each tool interprets its own format, exchange easily diverges. A canonical schema helps components understand the same structure.
 
-### Lưu trữ lâu dài
+### Long-term persistence
 
-Tài liệu DSL có thể tồn tại lâu hơn phiên bản editor hoặc compiler đã tạo ra nó. Một định dạng ổn định cùng quy tắc versioning giúp hệ thống đọc lại dữ liệu sau khi nâng cấp.
+A DSL document may outlive the editor or compiler version that created it. A stable format with versioning rules helps the system read back data after upgrades.
 
-### So sánh và quản lý phiên bản
+### Comparison and version management
 
-Hai tài liệu có thể khác khoảng trắng hoặc thứ tự field nhưng cùng ngữ nghĩa. Canonical representation giúp giảm nhiễu khi diff, review hoặc tạo fingerprint.
+Two documents may differ in whitespace or field order yet share the same semantics. Canonical representation reduces noise during diffs, reviews, or fingerprinting.
 
-### Hash và chữ ký số
+### Hashing and digital signatures
 
-Nếu cùng nội dung logic luôn được mã hóa thành cùng byte sequence theo một quy tắc chuẩn, hệ thống có thể tính hash ổn định, xác minh integrity và ký số. Nếu serialization không xác định, cùng một mô hình có thể tạo hash khác nhau chỉ vì thứ tự key hoặc cách viết số.
+If the same logical content always encodes into the same byte sequence under a canonical rule, the system can compute stable hashes, verify integrity, and apply digital signatures. If serialization is non-deterministic, the same model could yield different hashes simply due to key order or numeric formatting.
 
-### Tích hợp đa nền tảng
+### Cross-platform integration
 
-Tool viết bằng Java có thể trao đổi mô hình với tool viết bằng Python, Go hoặc JavaScript. Schema và encoding chuẩn giúp tránh phụ thuộc vào class serialization riêng của một runtime.
+A tool written in Java can exchange models with tools written in Python, Go, or JavaScript. Canonical schemas and encodings avoid dependence on a single runtime's proprietary class serialization.
 
-### Kiểm thử và tái lập
+### Testing and reproducibility
 
-Canonical output có thể được dùng làm fixture, golden file hoặc đầu vào so sánh. Nó giúp phát hiện thay đổi ngữ nghĩa ngoài ý muốn khi parser, compiler hoặc serializer được nâng cấp.
+Canonical output can serve as fixtures, golden files, or comparison inputs. It helps detect unintended semantic changes when parsers, compilers, or serializers are upgraded.
 
-## 3. Các tầng biểu diễn của một DSL
+## 3. Representation layers of a DSL
 
-Một hệ thống DSL có thể có nhiều biểu diễn khác nhau, mỗi biểu diễn phục vụ một mục tiêu.
+A DSL system can have multiple representations, each serving a distinct goal.
 
-| Tầng | Biểu diễn | Mục tiêu |
+| Layer | Representation | Goal |
 |---|---|---|
-| Source text | Văn bản DSL người dùng viết | Dễ đọc, chỉnh sửa và review. |
-| Concrete syntax tree (CST) | Cây giữ cả token và trivia | Round-trip gần nguyên văn, formatter và editor. |
-| Abstract syntax tree (AST) | Cây cú pháp đã loại bỏ chi tiết không cần thiết | Phân tích và biến đổi cú pháp. |
-| Semantic model | Mô hình đã resolve tên, kiểu và quan hệ | Kiểm tra ngữ nghĩa, trao đổi mô hình logic. |
-| Canonical interchange document | JSON/XML/binary theo schema chuẩn | Lưu trữ và trao đổi giữa hệ thống. |
-| Intermediate representation (IR) | Biểu diễn trung gian đã hạ cấp | Tối ưu và thực thi. |
-| Executable artifact | Bytecode hoặc mã đích | Chạy trên runtime cụ thể. |
+| Source text | DSL text written by users | Readable, editable, and reviewable. |
+| Concrete syntax tree (CST) | Tree preserving both tokens and trivia | Near-verbatim round-trip, formatters, and editors. |
+| Abstract syntax tree (AST) | Syntax tree with unnecessary details stripped | Syntactic analysis and transformation. |
+| Semantic model | Model with resolved names, types, and relationships | Semantic checking, exchanging logical models. |
+| Canonical interchange document | JSON/XML/binary per canonical schema | Persistence and cross-system exchange. |
+| Intermediate representation (IR) | Lowered intermediate representation | Optimization and execution. |
+| Executable artifact | Bytecode or target code | Running on a specific runtime. |
 
-Không nên mặc định AST là dạng trao đổi chuẩn. AST thường phụ thuộc parser và có thể chứa node nội bộ, source span hoặc chi tiết triển khai không ổn định. Nếu nhiều công cụ cần trao đổi mô hình, nên định nghĩa semantic/interchange model độc lập với cấu trúc class của compiler.
+Do not assume an AST is the canonical interchange form by default. An AST is typically parser-dependent and may contain internal nodes, source spans, or unstable implementation details. If multiple tools must exchange models, define a semantic/interchange model independent of a specific compiler's class layout.
 
-### Luồng chuyển đổi
+### Conversion flow
 
 ~~~mermaid
 flowchart TD
@@ -108,13 +108,13 @@ flowchart TD
     I --> J[Target tool / compiler / runtime]
 ~~~
 
-Canonical model nên biểu diễn các khái niệm công khai của DSL, không để consumer phụ thuộc vào internal node class hoặc cấu trúc bộ nhớ của một compiler cụ thể.
+The canonical model should represent public DSL concepts rather than exposing consumers to internal node classes or in-memory structures of a specific compiler.
 
-## 4. Dạng biểu diễn chuẩn và semantic model
+## 4. Canonical representation and semantic models
 
-Một semantic model biểu diễn ý nghĩa của chương trình sau khi tên và quan hệ đã được xác định. Đây thường là nền tảng phù hợp để trao đổi giữa các công cụ vì nó tránh việc mỗi consumer phải tự phân tích lại cú pháp nguồn.
+A semantic model represents the meaning of a program after names and relationships have been resolved. This is often an ideal foundation for cross-tool exchange because it spares each consumer from re-parsing source syntax.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 workflow OrderReview(order: Order) {
@@ -124,7 +124,7 @@ workflow OrderReview(order: Order) {
 }
 ~~~
 
-Semantic model có thể biểu diễn:
+The semantic model can represent:
 
 ~~~text
 Workflow
@@ -144,53 +144,53 @@ Workflow
           - ActionCall(actionRef: action-manager-approval)
 ~~~
 
-Các tham chiếu được lưu bằng ID hoặc reference object thay vì chỉ giữ tên văn bản. Nhờ đó, hai khai báo cùng tên trong các namespace khác nhau vẫn có thể được phân biệt.
+References are stored by ID or reference objects rather than keeping only text names. Thus, two declarations sharing a name in different namespaces can still be distinguished.
 
-### Semantic model có cần source location không?
+### Does a semantic model need source locations?
 
-Tùy mục tiêu. Một mô hình dùng cho editor và diagnostic cần source span hoặc source map. Một mô hình dùng làm interchange lâu dài có thể tách provenance ra metadata riêng để thay đổi format hoặc di chuyển tài liệu không làm thay đổi nội dung ngữ nghĩa.
+It depends on the goal. A model used for editors and diagnostics needs source spans or source maps. A model used for long-term interchange can separate provenance into dedicated metadata so that reformatting or moving documents does not change semantic content.
 
-### Semantic model có cần giữ comment không?
+### Does a semantic model need to retain comments?
 
-Comment thường không ảnh hưởng ngữ nghĩa, nhưng có thể chứa tài liệu, directive hoặc metadata do người dùng viết. Nếu cần round-trip hoặc trao đổi tài liệu có chú thích, hãy lưu comment trong một lớp annotation/documentation riêng. Không nên âm thầm loại bỏ thông tin mà consumer được kỳ vọng bảo toàn.
+Comments generally do not affect semantics, yet may contain documentation, directives, or user-written metadata. If round-tripping or exchanging annotated documentation is needed, store comments in a separate annotation/documentation layer. Do not silently strip information that consumers are expected to preserve.
 
-## 5. Chọn định dạng trao đổi
+## 5. Choosing an interchange format
 
-Một dạng biểu diễn chuẩn có thể được mã hóa bằng nhiều định dạng. Chọn định dạng dựa trên người dùng, kích thước dữ liệu, khả năng kiểm tra, yêu cầu streaming, versioning và hệ sinh thái công cụ.
+A canonical representation can be encoded in various formats. Choose a format based on users, data size, inspectability, streaming requirements, versioning, and tooling ecosystem.
 
-| Định dạng | Ưu điểm | Hạn chế | Trường hợp phù hợp |
+| Format | Advantages | Limitations | Suitable use cases |
 |---|---|---|---|
-| JSON | Phổ biến, dễ hỗ trợ đa ngôn ngữ, cấu trúc rõ. | Không có comment chuẩn; kiểu số và thứ tự cần quy định thêm. | API, document interchange, semantic model. |
-| YAML | Dễ đọc và viết tay, hỗ trợ comment và cấu trúc lồng. | Có nhiều quy tắc scalar/typing dễ gây khác biệt giữa parser. | Cấu hình và tài liệu cần chỉnh sửa thủ công. |
-| XML | Schema, namespace, attribute và hệ công cụ trưởng thành. | Verbose, xử lý namespace và canonicalization cần hiểu kỹ. | Tích hợp hệ thống doanh nghiệp, schema-rich documents. |
-| CBOR | Binary gọn, hỗ trợ kiểu dữ liệu phong phú, phù hợp truyền tải. | Khó đọc trực tiếp; cần profile canonical rõ. | API binary, thiết bị hoặc payload cần gọn. |
-| Protocol Buffers | Schema rõ, code generation và evolution có quy tắc. | Phụ thuộc schema/compiler; field number và presence cần quản lý. | Service-to-service và message có contract. |
-| MessagePack | Binary gọn, map/array thuận tiện. | Schema và canonical profile cần được quy định riêng. | Payload binary linh hoạt. |
-| DSL canonical text | Người dùng đọc được, gần cú pháp gốc. | Parser/formatter phải có quy tắc ổn định; dễ trộn style và semantics. | Review, lưu source chuẩn và trao đổi với người viết DSL. |
+| JSON | Popular, easy cross-language support, clear structure. | No standard comments; numeric types and ordering need additional rules. | APIs, document interchange, semantic models. |
+| YAML | Easy to read and hand-write, supports comments and nesting. | Many scalar/typing rules prone to parser discrepancies. | Configuration and hand-edited documents. |
+| XML | Schemas, namespaces, attributes, and mature tooling. | Verbose; namespace and canonicalization require deep understanding. | Enterprise integration, schema-rich documents. |
+| CBOR | Compact binary, rich data type support, good for transport. | Hard to inspect directly; needs explicit canonical profile. | Binary APIs, devices, or compact payloads. |
+| Protocol Buffers | Clear schema, code generation, governed evolution. | Coupled to schema/compiler; field numbers and presence must be managed. | Service-to-service and contracted messages. |
+| MessagePack | Compact binary, convenient maps/arrays. | Schema and canonical profile must be defined separately. | Flexible binary payloads. |
+| DSL canonical text | Human-readable, close to source syntax. | Parser/formatter must have stable rules; easy to mix style and semantics. | Reviews, saving canonical source, exchanging with DSL authors. |
 
-Không có định dạng nào tự động trở thành canonical chỉ vì phổ biến. Ví dụ, JSON cho phép nhiều cách biểu diễn số và không buộc thứ tự key; YAML có thể diễn giải một số scalar khác nhau tùy schema; XML có namespace và các dạng biểu diễn tương đương. Canonical profile phải thu hẹp các lựa chọn này.
+No format automatically becomes canonical simply by being popular. For instance, JSON allows multiple ways to write numbers and does not enforce key order; YAML can interpret certain scalars differently depending on schema; XML has namespaces and equivalent syntactic forms. A canonical profile must narrow down these choices.
 
 ### JSON
 
-JSON phù hợp với mô hình cây, API và document interchange. Một schema có thể định nghĩa object, array, string, number, boolean và null. Cần quy định trường bắt buộc, field không biết, cách biểu diễn decimal chính xác, reference và version.
+JSON suits tree models, APIs, and document interchange. A schema can define objects, arrays, strings, numbers, Booleans, and null. Specify required fields, unknown fields, exact decimal representation, references, and versions.
 
 ### YAML
 
-YAML thường tiện cho cấu hình viết tay. Tuy nhiên, nếu cần hash hoặc chữ ký, cần một bước parse sang data model chuẩn rồi serialize theo một encoding canonical. Không nên ký trực tiếp văn bản YAML tùy ý nếu không có canonicalization profile được xác định.
+YAML is often convenient for hand-written configuration. However, if hashes or signatures are needed, parse into a canonical data model first and then serialize under a canonical encoding. Do not directly sign arbitrary YAML text without a defined canonicalization profile.
 
 ### XML
 
-XML hỗ trợ namespace và schema validation. Khi cần chữ ký hoặc hash, có thể dùng một chuẩn XML canonicalization phù hợp với profile XML đang sử dụng. Cần xác định namespace, attribute, whitespace có ý nghĩa và cách xử lý entity.
+XML supports namespaces and schema validation. When signatures or hashes are needed, use an XML canonicalization standard suited to the XML profile in use. Specify namespaces, attributes, significant whitespace, and entity handling.
 
-### Định dạng nhị phân
+### Binary formats
 
-CBOR, Protocol Buffers hoặc định dạng tương tự có thể giảm kích thước và chi phí parse. Nhưng người tích hợp cần schema, công cụ debug và quy tắc tương thích rõ. Định dạng nhị phân không tự động bảo đảm thứ tự byte ổn định nếu chưa chọn chế độ deterministic/canonical phù hợp.
+CBOR, Protocol Buffers, or similar formats can reduce size and parsing overhead. However, integrators need schemas, debugging tools, and clear compatibility rules. Binary formats do not automatically guarantee stable byte order unless an appropriate deterministic/canonical mode is selected.
 
-## 6. Định nghĩa schema của dạng biểu diễn chuẩn
+## 6. Defining the schema of a canonical representation
 
-Schema mô tả cấu trúc dữ liệu được phép và các quy tắc kiểm tra. Một schema tốt không chỉ định nghĩa field mà còn mô tả kiểu, cardinality, default, reference, version và extension point.
+A schema describes permitted data structures and validation rules. A good schema not only defines fields, it also describes types, cardinality, defaults, references, versions, and extension points.
 
-Ví dụ một document workflow dạng JSON:
+Example JSON workflow document:
 
 ~~~json
 {
@@ -217,19 +217,19 @@ Ví dụ một document workflow dạng JSON:
 }
 ~~~
 
-Đây là ví dụ minh họa schema, không phải một chuẩn JSON phổ quát. Một hệ thống thực tế cần công bố chính xác field nào bắt buộc, kiểu ID, cách biểu diễn biểu thức, source map và các giá trị được phép.
+This is an illustrative schema example, not a universal JSON standard. A real system must publish exact required fields, ID types, expression representations, source maps, and allowed values.
 
-### Schema và semantic validation
+### Schema and semantic validation
 
-Schema có thể xác nhận cấu trúc: `formatVersion` là chuỗi, `parameters` là array, `id` không rỗng. Semantic validation cần xác nhận `typeRef` trỏ đến một type tồn tại và `actionRef` trỏ đến action tương thích. Hai bước bổ sung cho nhau.
+A schema can verify structure: `formatVersion` is a string, `parameters` is an array, `id` is non-empty. Semantic validation must verify that `typeRef` points to an existing type and `actionRef` points to a compatible action. Both steps complement each other.
 
-### Closed schema và open schema
+### Closed schemas and open schemas
 
-**Closed schema** từ chối field không được định nghĩa. Nó giúp phát hiện typo và giảm nguy cơ consumer hiểu sai dữ liệu.
+A **closed schema** rejects undefined fields. It helps catch typos and reduces the risk of consumers misinterpreting data.
 
-**Open schema** cho phép field mở rộng hoặc extension namespace. Nó hỗ trợ tiến hóa và metadata của công cụ khác, nhưng cần quy định cách bảo toàn field không biết.
+An **open schema** permits extension fields or extension namespaces. It supports evolution and third-party tool metadata, yet requires rules on preserving unknown fields.
 
-Một chiến lược thường dùng là schema lõi nghiêm ngặt cộng vùng `extensions` được namespace hóa:
+A common strategy is a strict core schema plus a namespaced `extensions` region:
 
 ~~~json
 {
@@ -244,82 +244,82 @@ Một chiến lược thường dùng là schema lõi nghiêm ngặt cộng vùn
 }
 ~~~
 
-Consumer không hiểu extension có thể giữ nguyên nó khi đọc rồi ghi lại, thay vì xóa mất.
+Consumers that do not understand an extension can preserve it across read-write cycles instead of deleting it.
 
-## 7. Quy tắc canonicalization
+## 7. Canonicalization rules
 
-Canonicalization chuyển các cách biểu diễn tương đương theo hợp đồng DSL về một biểu diễn ổn định. Quy tắc phải được đặc tả cụ thể và áp dụng nhất quán ở mọi implementation.
+Canonicalization converts equivalent representations under the DSL contract into a single stable representation. Rules must be concretely specified and applied consistently across all implementations.
 
-Các khía cạnh thường cần chuẩn hóa:
+Aspects commonly requiring canonicalization:
 
-1. Encoding và newline.
-2. Tên field và thứ tự field.
-3. Thứ tự collection.
-4. Kiểu số và cách viết literal.
-5. Chuỗi và Unicode.
-6. Giá trị mặc định, null và field vắng mặt.
-7. Enum và identifier.
-8. Reference và ID.
-9. Thứ tự annotation hoặc metadata.
-10. Cách biểu diễn extension và unknown field.
+1. Encoding and newlines.
+2. Field names and field order.
+3. Collection ordering.
+4. Numeric types and literal formatting.
+5. Strings and Unicode.
+6. Default values, nulls, and absent fields.
+7. Enums and identifiers.
+8. References and IDs.
+9. Annotation or metadata ordering.
+10. Representation of extensions and unknown fields.
 
-Canonicalization chỉ nên chuẩn hóa những khác biệt không ảnh hưởng semantics. Nếu thứ tự có ý nghĩa, phải giữ nguyên.
+Canonicalization should only normalize differences that do not affect semantics. If order is meaningful, it must be preserved.
 
-## 8. Encoding, newline và Unicode
+## 8. Encoding, newlines, and Unicode
 
-Một canonical text format nên quy định encoding. UTF-8 là lựa chọn phổ biến cho tài liệu trao đổi văn bản. Nếu cho phép BOM, cần nói rõ có được giữ hay loại bỏ trong canonical output.
+A canonical text format should specify encoding. UTF-8 is a common choice for text interchange documents. If a BOM is permitted, state clearly whether it is retained or stripped in canonical output.
 
-### Newline
+### Newlines
 
-Có thể quy định canonical text dùng LF (`\n`) dù source ban đầu dùng CRLF. Nếu vị trí nguồn được lưu theo offset, việc đổi newline làm thay đổi offset; vì vậy provenance cần ánh xạ hoặc được tách khỏi nội dung canonical.
+Canonical text can specify LF (`\n`) even if the original source used CRLF. If source positions are stored by offset, changing newlines alters offsets; therefore, provenance must be mapped or separated from canonical content.
 
 ### Unicode normalization
 
-Một chuỗi hiển thị giống nhau có thể có nhiều cách mã hóa Unicode, ví dụ ký tự dựng sẵn hoặc ký tự cơ sở cộng combining mark. Nếu schema quy định Unicode normalization như NFC, serializer và validator cần áp dụng cùng quy tắc. Không nên tự chuẩn hóa identifier hoặc string literal nếu semantics DSL yêu cầu giữ nguyên code point.
+Visually identical strings can have multiple Unicode encodings, such as precomposed characters or base characters plus combining marks. If a schema specifies Unicode normalization such as NFC, serializers and validators must apply the same rule. Do not automatically normalize identifiers or string literals if DSL semantics require preserving exact code points.
 
-### Identifier và string literal
+### Identifiers and string literals
 
-Có thể có quy tắc normalization riêng cho identifier nhưng không áp dụng cho string literal. Ví dụ, tên biến có thể được so sánh sau NFC, trong khi chuỗi dữ liệu phải giữ chính xác nội dung người dùng nhập. Cần phân biệt hai loại này.
+Separate normalization rules can apply to identifiers without applying to string literals. For example, variable names can be compared after NFC, whereas data strings must retain exact user-entered content. Distinguish these two kinds.
 
-### Encoding lỗi
+### Encoding errors
 
-Nếu byte sequence không phải UTF-8 hợp lệ trong format yêu cầu UTF-8, parser nên từ chối với diagnostic cụ thể. Thay ký tự lỗi bằng replacement character rồi tiếp tục có thể làm thay đổi ID hoặc nội dung dữ liệu mà không được người dùng nhận biết.
+If a byte sequence is not valid UTF-8 in a format requiring UTF-8, the parser should reject it with specific diagnostics. Substituting bad characters with a replacement character and continuing can silently alter IDs or data content without the user noticing.
 
-## 9. Chuẩn hóa số và giá trị số học
+## 9. Normalizing numbers and numeric values
 
-Số là nguồn gây khác biệt giữa các serializer. Một giá trị có thể được viết `1`, `1.0`, `1e0` hoặc `1.000`. Nếu DSL coi chúng là cùng một decimal value, canonical form có thể chọn một cách biểu diễn duy nhất.
+Numbers are a source of discrepancy across serializers. A value may be written as `1`, `1.0`, `1e0`, or `1.000`. If the DSL treats them as the same decimal value, the canonical form can pick a single representation.
 
-### Decimal chính xác
+### Exact decimals
 
-Với dữ liệu tài chính, có thể dùng decimal representation thay vì binary floating point. Schema cần quy định precision, scale, rounding mode và cách biểu diễn exponent.
+For financial data, decimal representations can be used instead of binary floating point. The schema must specify precision, scale, rounding mode, and exponent representation.
 
-Ví dụ, nếu `1.00` và `1` có cùng giá trị nhưng scale có ý nghĩa nghiệp vụ, canonicalization không được tự loại bỏ scale. Nếu scale không có ý nghĩa, có thể chuẩn hóa thành một dạng xác định.
+For example, if `1.00` and `1` share the same value yet scale carries business meaning, canonicalization must not strip scale automatically. If scale carries no meaning, it can be normalized into a deterministic form.
 
-### Integer và decimal
+### Integers and decimals
 
-Không nên tự chuyển `1.0` thành integer `1` nếu schema phân biệt kiểu. `Integer(1)` và `Decimal(1)` có thể có cùng giá trị toán học nhưng khác kiểu, overload hoặc serialization contract.
+Do not automatically convert `1.0` to integer `1` if the schema distinguishes types. `Integer(1)` and `Decimal(1)` can have the same mathematical value yet differ in type, overload resolution, or serialization contract.
 
-### Giá trị đặc biệt
+### Special values
 
-JSON tiêu chuẩn không biểu diễn `NaN`, `Infinity` hoặc `-Infinity` như number hợp lệ. Nếu DSL hỗ trợ chúng, cần quy định một representation rõ ràng, chẳng hạn tagged value hoặc từ chối khi serialize sang profile JSON.
+Standard JSON does not represent `NaN`, `Infinity`, or `-Infinity` as valid numbers. If a DSL supports them, specify an explicit representation, such as a tagged value, or reject them when serializing to a JSON profile.
 
 ### Negative zero
 
-Một số kiểu số phân biệt `-0.0` và `0.0` ở một số phép toán hoặc bit representation. Canonical form phải giữ hoặc chuẩn hóa theo semantics đã công bố.
+Some numeric types distinguish `-0.0` and `0.0` in certain operations or bit representations. Canonical form must preserve or normalize per published semantics.
 
-## 10. Chuỗi, escape và giá trị rỗng
+## 10. Strings, escaping, and empty values
 
-Chuỗi có thể được serialize bằng nhiều cách escape tương đương. Canonical JSON chẳng hạn có thể chọn cách escape thống nhất cho dấu nháy, dấu gạch chéo ngược và control character. Cần bảo đảm sau parse, giá trị chuỗi không đổi.
+Strings can be serialized with multiple equivalent escape forms. Canonical JSON, for instance, can choose uniform escaping for quotes, backslashes, and control characters. Ensure that after parsing, the string value remains unchanged.
 
-### Null, missing và empty
+### Null, missing, and empty
 
-Ba trạng thái này thường khác nhau:
+These three states typically differ:
 
-- **Missing:** field không xuất hiện.
-- **Null:** field xuất hiện nhưng có giá trị null.
-- **Empty:** field có giá trị rỗng, ví dụ `""`, `[]` hoặc `{}`.
+- **Missing:** field does not appear.
+- **Null:** field appears with value `null`.
+- **Empty:** field has an empty value, e.g., `""`, `[]`, or `{}`.
 
-Ví dụ:
+Examples:
 
 ~~~json
 {}
@@ -333,25 +333,25 @@ Ví dụ:
 {"description": ""}
 ~~~
 
-Schema cần định nghĩa ba trường hợp có cùng ý nghĩa hay khác nhau. Với patch/update format, missing thường có nghĩa “không thay đổi”, còn null có thể có nghĩa “xóa giá trị”. Nếu canonicalizer tự chuyển chúng thành một dạng, có thể làm thay đổi semantics cập nhật.
+The schema must define whether these three cases carry the same or different meanings. For patch/update formats, missing usually means "no change", whereas `null` may mean "clear value". If a canonicalizer converts them into a single form, it can alter update semantics.
 
-### Default value
+### Default values
 
-Nếu field có default, cần quyết định canonical serializer luôn ghi default hay lược bỏ khi bằng default. Cả hai có thể hợp lệ nhưng phải nhất quán. Khi default thay đổi giữa schema version, lược bỏ field có thể làm tài liệu cũ được diễn giải khác.
+If a field has a default, decide whether the canonical serializer always writes the default or omits it when equal to the default. Both can be valid, yet must be consistent. When defaults change across schema versions, omitting fields can cause older documents to be interpreted differently.
 
-Một lựa chọn an toàn cho dữ liệu lưu trữ lâu dài là ghi rõ những giá trị ảnh hưởng semantics hoặc gắn schema version để default được xác định theo đúng phiên bản.
+A safe option for long-term persisted data is to explicitly write values that affect semantics or attach the schema version so defaults are determined for the exact version.
 
-## 11. Thứ tự field và collection
+## 11. Field and collection ordering
 
-JSON object và một số map không có thứ tự ngữ nghĩa. Serializer có thể cần sắp xếp key theo quy tắc xác định để tạo output ổn định. Nhưng array hoặc sequence thường có thứ tự và không được tự sắp xếp.
+JSON objects and some maps have no semantic order. Serializers may need to sort keys deterministically to produce stable output. However, arrays or sequences are usually ordered and must not be sorted automatically.
 
 ### Field order
 
-Canonical profile có thể quy định thứ tự field theo schema hoặc thứ tự từ điển trên tên field. Tất cả implementation phải dùng cùng quy tắc, bao gồm cách so sánh Unicode và byte encoding nếu dùng lexical ordering.
+A canonical profile can specify field order per schema or lexicographical order on field names. All implementations must use the same rule, including how Unicode and byte encodings are compared if using lexical ordering.
 
-### Array có thứ tự
+### Ordered arrays
 
-Ví dụ danh sách bước workflow:
+Example list of workflow steps:
 
 ~~~json
 {
@@ -363,49 +363,49 @@ Ví dụ danh sách bước workflow:
 }
 ~~~
 
-Thứ tự này là semantics thực thi. Không được sắp xếp theo ID hoặc tên.
+This order represents execution semantics. Do not sort by ID or name.
 
-### Collection không có thứ tự
+### Unordered collections
 
-Một tập capability hoặc nhãn có thể không có thứ tự. Nếu schema xác định collection là set, canonicalizer có thể sắp xếp theo một khóa ổn định và loại bỏ duplicate theo identity. Nếu schema chỉ gọi nó là array, không thể tự giả định thứ tự không quan trọng.
+A set of capabilities or labels may be unordered. If the schema defines a collection as a set, the canonicalizer can sort by a stable key and deduplicate by identity. If the schema merely calls it an array, one cannot assume order is unimportant.
 
-### Map key
+### Map keys
 
-Nếu map key là chuỗi, có thể sắp xếp theo quy tắc canonical. Nếu key là kiểu phức tạp, cần một canonical encoding cho key trước khi sắp xếp. Không nên dựa vào thứ tự iteration mặc định của hash map.
+If map keys are strings, they can be sorted per canonical rules. If keys are complex types, a canonical encoding for keys is needed before sorting. Do not rely on the default iteration order of hash maps.
 
-## 12. Chuẩn hóa biểu thức và thứ tự đánh giá
+## 12. Normalizing expressions and evaluation order
 
-Chuẩn hóa biểu thức cần thận trọng vì các biểu thức trông tương đương về đại số có thể không tương đương trong ngữ nghĩa DSL.
+Normalizing expressions requires caution because algebraically equivalent expressions may not be equivalent in DSL semantics.
 
-Ví dụ, `a + b` và `b + a` chỉ tương đương nếu phép cộng có tính giao hoán trong miền kiểu đang xét và việc đánh giá hai toán hạng không có tác dụng phụ ảnh hưởng thứ tự.
+For example, `a + b` and `b + a` are only equivalent if addition is commutative in the type domain under consideration and evaluating both operands produces no order-dependent side effects.
 
-### Có thể chuẩn hóa
+### Safe to normalize
 
-Nếu DSL quy định khoảng trắng không có ý nghĩa ngoài string/comment, formatter có thể chuẩn hóa khoảng trắng. Nếu số literal có nhiều cách viết nhưng cùng kiểu và cùng giá trị, canonical serializer có thể chọn một dạng. Nếu tên field trong object không có thứ tự ngữ nghĩa, có thể sắp xếp.
+If the DSL specifies whitespace is insignificant outside strings/comments, a formatter can normalize whitespace. If numeric literals have multiple spellings with the same type and value, a canonical serializer can pick one form. If object fields have no semantic order, they can be sorted.
 
-### Không được chuẩn hóa tùy tiện
+### Do not normalize arbitrarily
 
-- Không đổi thứ tự các statement trong sequence.
-- Không hoán đổi toán hạng nếu semantics không chứng minh tương đương.
-- Không rút gọn biểu thức có side effect.
-- Không thay `and` bằng `or` hoặc thay đổi precedence.
-- Không gộp literal nếu có thể thay đổi kiểu hoặc overflow.
-- Không bỏ qua dấu ngoặc nếu chúng ảnh hưởng parse.
-- Không thay alias hoặc tên hiển thị nếu chúng là một phần contract công khai.
+- Do not reorder statements in a sequence.
+- Do not swap operands unless semantics prove equivalence.
+- Do not simplify expressions with side effects.
+- Do not replace `and` with `or` or alter precedence.
+- Do not fold literals if doing so can change type or overflow behavior.
+- Do not omit parentheses if they affect parsing.
+- Do not change aliases or display names if they are part of a public contract.
 
 ### AST canonicalization
 
-Có thể chuẩn hóa AST bằng cách loại bỏ node cú pháp không cần thiết, chuyển alias về node chuẩn hoặc chuẩn hóa representation literal. Nhưng mỗi phép biến đổi phải bảo toàn observable behavior và source mapping nếu consumer cần điều hướng về văn bản gốc.
+An AST can be canonicalized by removing redundant syntactic nodes, converting aliases to canonical nodes, or normalizing literal representations. Yet every transformation must preserve observable behavior and source mappings if consumers need to navigate back to original text.
 
-### Canonical form không phải optimizer
+### Canonical form is not an optimizer
 
-Canonicalization hướng đến biểu diễn ổn định, còn optimization hướng đến thực thi nhanh hơn. Một optimizer có thể inline, reorder hoặc eliminate computation dựa trên giả định ngữ nghĩa. Không nên trộn hai bước nếu consumer cần một dạng trao đổi dễ hiểu và ổn định.
+Canonicalization aims for a stable representation, whereas optimization aims for faster execution. An optimizer may inline, reorder, or eliminate computations based on semantic assumptions. Do not mix these two steps if consumers need an understandable and stable interchange form.
 
-## 13. Định danh ổn định cho phần tử
+## 13. Stable identifiers for elements
 
-Trong tài liệu có nhiều phần tử cùng tên hoặc được tham chiếu từ nhiều nơi, cần ID ổn định.
+In documents where multiple elements share names or are referenced from many places, stable IDs are needed.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -424,30 +424,30 @@ Ví dụ:
 }
 ~~~
 
-ID cho phép tham chiếu đến phần tử mà không phụ thuộc tên hiển thị. Rename có thể thay `name` nhưng giữ `id`, giúp tham chiếu tiếp tục trỏ đúng đích.
+IDs allow referencing an element without depending on display names. Renaming can change `name` while preserving `id`, keeping references pointed at the right target.
 
-### ID có thể được tạo thế nào?
+### How can IDs be generated?
 
-- UUID hoặc ULID.
-- ID do repository cấp.
-- ID ổn định theo namespace và tên nếu quy tắc cho phép.
-- Content-derived ID nếu identity được định nghĩa theo nội dung bất biến.
+- UUID or ULID.
+- Repository-issued IDs.
+- Deterministic IDs from namespace and name if rules allow.
+- Content-derived IDs if identity is defined by immutable content.
 
-Không có lựa chọn phù hợp cho mọi trường hợp. ID ngẫu nhiên dễ tạo nhưng không ổn định khi export/import nếu không giữ nguyên. ID theo tên dễ đọc nhưng rename có thể làm thay đổi identity. Content-derived ID phù hợp với artifact bất biến nhưng không phù hợp với đối tượng có identity lâu dài dù nội dung thay đổi.
+No single option suits all cases. Random IDs are easy to generate yet unstable across export/import if not preserved. Name-based IDs are readable yet renaming can alter identity. Content-derived IDs suit immutable artifacts, yet do not suit objects that keep long-term identity across content changes.
 
-### Identity và equality
+### Identity and equality
 
-Hai phần tử có cùng nội dung không nhất thiết là cùng identity. Ví dụ hai workflow có nội dung giống nhau nhưng thuộc hai dự án hoặc hai tenant khác nhau. Schema cần phân biệt identity, structural equality và version identity.
+Two elements with the same content do not necessarily share the same identity. For instance, two workflows with identical content belonging to two different projects or tenants. Schemas must distinguish identity, structural equality, and version identity.
 
-### Scope của ID
+### Scope of IDs
 
-ID có thể duy nhất trong một document, workspace, tenant hoặc toàn hệ thống. Reference phải mang đủ context để xác định đúng đích, chẳng hạn document ID cộng element ID hoặc URI đầy đủ.
+An ID may be unique within a document, workspace, tenant, or system-wide. References must carry sufficient context to identify the right target, such as document ID plus element ID or a full URI.
 
-## 14. Tham chiếu giữa phần tử
+## 14. References between elements
 
-Canonical representation cần mô tả reference rõ ràng để tránh phụ thuộc vào cách tra cứu tên riêng của từng consumer.
+A canonical representation needs explicit references to avoid depending on each consumer's own name-lookup logic.
 
-Ví dụ reference bằng ID:
+Example reference by ID:
 
 ~~~json
 {
@@ -457,7 +457,7 @@ Ví dụ reference bằng ID:
 }
 ~~~
 
-Ví dụ reference bằng URI:
+Example reference by URI:
 
 ~~~json
 {
@@ -465,33 +465,33 @@ Ví dụ reference bằng URI:
 }
 ~~~
 
-### Local reference và external reference
+### Local references and external references
 
-Local reference trỏ đến phần tử trong cùng document hoặc resource set. External reference trỏ đến resource khác qua URI, registry key hoặc repository identity.
+Local references point to elements in the same document or resource set. External references point to other resources via URI, registry key, or repository identity.
 
-Schema cần quy định:
+The schema must specify:
 
-- Cú pháp reference.
-- Phạm vi phân giải.
-- Quy tắc URI resolution và base URI.
-- Phiên bản đích hoặc version range.
-- Hành vi khi target không tồn tại hoặc chưa tải.
-- Chính sách truy cập và trust.
-- Cách giữ reference khi export/import.
+- Reference syntax.
+- Resolution scope.
+- URI resolution rules and base URI.
+- Target version or version range.
+- Behavior when target does not exist or is not yet loaded.
+- Access and trust policies.
+- How references are preserved during export/import.
 
-### Dangling reference
+### Dangling references
 
-Một reference có thể tồn tại trong document nhưng không tìm được target. Canonical parser có thể kiểm tra cú pháp reference; semantic validator cần resolve target và báo lỗi nếu đích không tồn tại theo chính sách.
+A reference can exist in a document yet fail to locate its target. A canonical parser can check reference syntax; a semantic validator must resolve targets and report errors if a target is missing per policy.
 
-### Reference cycle
+### Reference cycles
 
-Mô hình có thể chứa tham chiếu tạo chu kỳ. Serialization phải có cách biểu diễn graph mà không đệ quy vô hạn. Thường dùng ID/reference thay vì lồng toàn bộ object đích vào mỗi vị trí. Validator sau đó quyết định loại quan hệ nào được phép có cycle.
+Models can contain references forming cycles. Serialization must represent graphs without infinite recursion. Usually IDs/references are used instead of nesting the entire target object at every site. Validators then decide which relationship kinds permit cycles.
 
-## 15. Biểu diễn đồ thị thay vì cây
+## 15. Representing graphs instead of trees
 
-JSON hoặc YAML thường được dùng như cấu trúc cây, nhưng semantic model của DSL có thể là graph: nhiều phần tử cùng tham chiếu một đích, hoặc có quan hệ hai chiều và chu kỳ.
+JSON or YAML are commonly used as tree structures, yet a DSL's semantic model may be a graph: multiple elements referencing one target, or bidirectional and cyclic relationships.
 
-Một cách biểu diễn graph là tách danh sách node và danh sách edge:
+One way to represent a graph is separating a list of nodes and a list of edges:
 
 ~~~json
 {
@@ -507,26 +507,26 @@ Một cách biểu diễn graph là tách danh sách node và danh sách edge:
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Node có identity độc lập.
-- Nhiều edge có thể trỏ cùng node.
-- Có thể biểu diễn cycle mà không lồng vô hạn.
-- Dễ kiểm tra cardinality, reachability và graph constraints.
-- Có thể cập nhật một node mà không sao chép toàn bộ nhánh lồng nhau.
+- Nodes have independent identity.
+- Multiple edges can point to the same node.
+- Can represent cycles without infinite nesting.
+- Easy to check cardinality, reachability, and graph constraints.
+- Can update a node without duplicating entire nested branches.
 
-Hạn chế là consumer phải resolve ID và có thể cần nhiều lần tra cứu. Với mô hình nhỏ dạng cây, nested representation có thể dễ đọc hơn. Lựa chọn phụ thuộc cấu trúc quan hệ của DSL.
+The limitation is that consumers must resolve IDs and may need multiple lookups. For small tree-shaped models, a nested representation may be easier to read. The choice depends on the DSL's relational structure.
 
-## 16. Versioning của format và language
+## 16. Versioning of format and language
 
-Một tài liệu trao đổi cần cho biết nó tuân theo phiên bản schema nào và phiên bản ngôn ngữ nào. Hai khái niệm này nên được tách biệt.
+An interchange document must indicate which schema version and which language version it follows. These two concepts should be kept separate.
 
-- **Format version:** cấu trúc serialization, field, encoding và reference representation.
-- **Language version:** cú pháp và semantics DSL.
-- **Compiler version:** implementation đã tạo hoặc tiêu thụ artifact.
-- **Model version:** version nghiệp vụ hoặc revision của một tài liệu cụ thể.
+- **Format version:** serialization layout, fields, encoding, and reference representation.
+- **Language version:** DSL syntax and semantics.
+- **Compiler version:** implementation that produced or consumes the artifact.
+- **Model version:** business version or revision of a specific document.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -537,79 +537,79 @@ Ví dụ:
 }
 ~~~
 
-Một thay đổi JSON field không nhất thiết là thay đổi semantics ngôn ngữ; ngược lại, semantics có thể thay đổi dù format giữ nguyên.
+A JSON field change is not necessarily a language semantics change; conversely, semantics can change even if the format remains identical.
 
 ### Backward compatibility
 
-Consumer mới đọc được tài liệu cũ. Có thể hỗ trợ bằng default, migration hoặc adapter. Nhưng default cần gắn với version để tránh thay đổi ý nghĩa của dữ liệu cũ.
+New consumers can read old documents. Can be supported via defaults, migrations, or adapters. However, defaults should be tied to the version to avoid changing the meaning of old data.
 
 ### Forward compatibility
 
-Consumer cũ gặp field hoặc enum value mới. Có thể từ chối, bỏ qua hoặc giữ nguyên unknown data. Lựa chọn phụ thuộc yêu cầu an toàn và khả năng round-trip.
+Old consumers encounter new fields or enum values. They can reject, ignore, or preserve unknown data. The choice depends on safety requirements and round-trip capabilities.
 
-### Breaking change
+### Breaking changes
 
-Đổi kiểu field, đổi meaning, xóa enum hoặc thay reference semantics có thể là breaking change. Nên tăng major format version hoặc tạo migration bắt buộc.
+Changing a field type, changing meaning, removing an enum, or changing reference semantics can be breaking changes. Increment the major format version or provide mandatory migrations.
 
 ### Deprecation
 
-Field cũ có thể được đánh dấu deprecated trong một khoảng thời gian, hỗ trợ đọc nhưng serializer mới không còn ghi. Cần tài liệu về thời điểm loại bỏ và công cụ migration.
+Old fields can be marked deprecated for a period, supported for reading while new serializers no longer emit them. Document the removal timeline and migration tools.
 
-## 17. Migration giữa phiên bản
+## 17. Migration between versions
 
-Khi schema hoặc language version thay đổi, tài liệu cũ có thể cần được chuyển sang representation mới.
+When the schema or language version changes, old documents may need conversion into the new representation.
 
-Migration có thể gồm:
+Migrations can include:
 
-- Đổi tên field.
-- Chuyển scalar thành object có cấu trúc.
-- Thay name reference bằng stable ID.
-- Tách một loại node thành nhiều loại.
-- Thêm default cho field mới.
-- Chuyển enum cũ sang enum mới.
-- Thay đổi cách biểu diễn decimal hoặc timestamp.
-- Cập nhật reference URI hoặc dependency version.
+- Renaming fields.
+- Converting a scalar into a structured object.
+- Replacing name references with stable IDs.
+- Splitting one node kind into multiple kinds.
+- Adding defaults for new fields.
+- Converting old enums to new enums.
+- Changing decimal or timestamp representations.
+- Updating reference URIs or dependency versions.
 
-### Migration phải có version nguồn và đích
+### Migrations must specify source and target versions
 
-Không nên chạy một chuỗi phép biến đổi không biết tài liệu đang ở version nào. Migration cần kiểm tra `fromVersion`, `toVersion` và có thể cần nhiều bước nhỏ theo thứ tự.
+Do not run a chain of transformations without knowing which version the document is at. Migrations must check `fromVersion`, `toVersion`, and may require multiple small ordered steps.
 
-### Migration không luôn đảo ngược được
+### Migrations are not always reversible
 
-Nếu version cũ không có field mới hoặc đã gộp nhiều trạng thái thành một, không thể khôi phục chính xác mọi thông tin khi downgrade. Công cụ nên cảnh báo mất dữ liệu hoặc giữ extension/legacy metadata nếu cần.
+If an old version lacked a new field or merged multiple states into one, it is impossible to accurately restore all information on downgrade. Tools should warn of data loss or preserve extension/legacy metadata if needed.
 
-### Lưu bản gốc
+### Preserving the original
 
-Với tài liệu quan trọng, có thể giữ bản gốc bất biến và tạo bản đã migrate như một revision mới. Điều này hỗ trợ audit, rollback và tái lập.
+For critical documents, retain the immutable original and create the migrated version as a new revision. This supports auditing, rollback, and reproducibility.
 
-## 18. Unknown field và khả năng mở rộng
+## 18. Unknown fields and extensibility
 
-Khi consumer gặp field chưa biết, hành vi phải được quy định.
+When a consumer encounters an unknown field, behavior must be specified.
 
-Các chiến lược:
+Strategies:
 
-- Từ chối tài liệu vì schema không tương thích.
-- Bỏ qua field không biết khi đọc.
-- Giữ field không biết trong extension bag để ghi lại sau.
-- Từ chối field không biết trong namespace lõi nhưng chấp nhận extension namespace.
+- Reject the document due to schema incompatibility.
+- Ignore unknown fields when reading.
+- Preserve unknown fields in an extension bag to write back later.
+- Reject unknown fields in core namespaces while accepting extension namespaces.
 
-### Vì sao giữ unknown field quan trọng?
+### Why is preserving unknown fields important?
 
-Giả sử Tool A phiên bản mới thêm metadata `layout`, còn Tool B cũ chỉ hiểu workflow semantics. Nếu B đọc rồi ghi lại mà xóa `layout`, thông tin của A bị mất dù B không có ý định chỉnh sửa nó.
+Suppose Tool A in a new version adds `layout` metadata, while older Tool B only understands workflow semantics. If B reads and writes back while dropping `layout`, A's information is lost even though B had no intention of editing it.
 
-Một consumer trung gian có thể bảo toàn unknown field bằng cách giữ raw node hoặc extension object. Tuy nhiên, nếu unknown field có thể ảnh hưởng semantics mà consumer không hiểu, không nên cho phép consumer đó thực thi tài liệu như thể đã xác thực đầy đủ.
+An intermediate consumer can preserve unknown fields by keeping raw nodes or extension objects. However, if an unknown field could affect semantics that the consumer does not understand, that consumer should not be permitted to execute the document as if fully validated.
 
-### Namespace cho extension
+### Namespaces for extensions
 
-Extension nên có namespace hoặc vendor identifier để tránh va chạm tên. Ví dụ `com.example.editor` hoặc URI namespace. Tránh thêm field tùy tiện vào root mà không có quy tắc ownership.
+Extensions should have namespaces or vendor identifiers to avoid name collisions, e.g., `com.example.editor` or a URI namespace. Avoid arbitrarily adding fields to the root without ownership rules.
 
-## 19. Round-trip và bảo toàn thông tin
+## 19. Round-trip and information preservation
 
-Round-trip là quá trình đọc một biểu diễn vào mô hình nội bộ rồi ghi lại. Một hệ thống có thể cần hai mức bảo toàn.
+Round-trip is the process of reading a representation into an internal model and writing it back out. A system may require two levels of preservation.
 
 ### Semantic round-trip
 
-Sau parse rồi serialize, ngữ nghĩa được bảo toàn dù văn bản hoặc thứ tự field thay đổi.
+After parsing and serializing, semantics are preserved even if text or field ordering changes.
 
 ~~~text
 source -> parse -> model -> serialize -> parse -> model2
@@ -619,90 +619,90 @@ semanticEqual(model, model2) == true
 
 ### Lossless/source round-trip
 
-Sau parse rồi ghi lại, comment, khoảng trắng, dấu nháy, thứ tự field và chi tiết trình bày được giữ nguyên hoặc chỉ thay đổi theo formatter đã chọn.
+After parsing and re-writing, comments, whitespace, quotes, field ordering, and presentation details remain intact or change only per a chosen formatter.
 
 ~~~text
 source -> lossless parse -> edit model -> print
 ~~~
 
-Để đạt lossless round-trip, cần giữ CST, token trivia, raw scalar representation hoặc thông tin nguồn tương đương. AST thuần thường không đủ vì đã bỏ các chi tiết không ảnh hưởng semantics.
+To achieve lossless round-trip, retain the CST, token trivia, raw scalar representations, or equivalent source info. Pure ASTs are usually insufficient because they drop non-semantic details.
 
-### Chọn mức round-trip
+### Choosing the round-trip level
 
-| Nhu cầu | Mô hình phù hợp |
+| Need | Suitable model |
 |---|---|
-| Chỉ trao đổi ngữ nghĩa | Semantic model + canonical serializer. |
-| Cho phép tool đọc/ghi nhưng giữ metadata lạ | Semantic model + unknown field preservation. |
-| Editor giữ comment và style | CST hoặc lossless syntax tree. |
-| Hash/signature ổn định | Canonical byte representation theo profile. |
-| Debug và provenance | Model + source map/provenance. |
+| Semantic interchange only | Semantic model + canonical serializer. |
+| Allow tools to read/write while preserving unknown metadata | Semantic model + unknown-field preservation. |
+| Editor preserving comments and style | CST or lossless syntax tree. |
+| Stable hashes/signatures | Canonical byte representation per profile. |
+| Debugging and provenance | Model + source map/provenance. |
 
-Không nên tuyên bố lossless round-trip nếu parser loại bỏ comment, quote style hoặc unknown field.
+Do not claim lossless round-trip if the parser drops comments, quote styles, or unknown fields.
 
-## 20. Canonical serialization và byte stability
+## 20. Canonical serialization and byte stability
 
-Nếu cần hash, signature hoặc content-addressable storage, điều quan trọng là cùng một mô hình canonical phải tạo cùng byte sequence.
+If hashes, signatures, or content-addressable storage are needed, it is crucial that the same canonical model produces the exact same byte sequence.
 
-Các yếu tố cần cố định:
+Factors to fix:
 
-- Encoding UTF-8 hoặc encoding được chọn.
-- BOM có hay không.
-- Newline.
-- Thứ tự field và map key.
-- Cách viết số và exponent.
-- Escape chuỗi.
+- UTF-8 or selected encoding.
+- Presence or absence of BOM.
+- Newlines.
+- Field and map key ordering.
+- Numeric and exponent formatting.
+- String escaping.
 - Unicode normalization.
-- Khoảng trắng giữa token.
-- Quy tắc biểu diễn null/default/missing.
-- Cách serialize timestamp và timezone.
-- Cách biểu diễn binary data.
+- Whitespace between tokens.
+- Rules for representing null/default/missing.
+- Timestamp and timezone serialization.
+- Binary data representation.
 
 ### Canonical JSON
 
-JSON bản thân không bắt buộc mọi serializer phải tạo cùng byte sequence. Nếu dùng JSON để hash hoặc ký, cần chọn một canonicalization scheme như JSON Canonicalization Scheme (JCS) hoặc định nghĩa profile tương đương, rồi tuân thủ chính xác. Không nên tự viết một bộ sắp xếp key đơn giản và gọi đó là chuẩn nếu còn các trường hợp số, Unicode hoặc escape chưa được giải quyết.
+JSON itself does not force serializers to emit identical byte sequences. If using JSON for hashing or signing, select a canonicalization scheme such as JSON Canonicalization Scheme (JCS) or define an equivalent profile, and adhere to it strictly. Do not write a naive key sorter and call it canonical if numbers, Unicode, or escapes remain unaddressed.
 
 ### Canonical XML
 
-XML có namespace, attribute và nhiều cách viết tương đương. Nếu cần chữ ký XML, phải dùng canonicalization method phù hợp với profile và xử lý namespace đúng. Chỉ format XML cho đẹp không tương đương XML canonicalization.
+XML has namespaces, attributes, and multiple equivalent forms. If XML signatures are needed, use a canonicalization method suited to the profile and handle namespaces properly. Pretty-printing XML is not equivalent to XML canonicalization.
 
 ### Deterministic binary encoding
 
-Với CBOR hoặc định dạng nhị phân, cần chọn deterministic encoding profile. Với Protocol Buffers, serialization byte order không nên được xem là canonical theo mặc định trong mọi trường hợp; nếu cần hash/signature, cần canonical layer được định nghĩa và kiểm thử.
+For CBOR or binary formats, select a deterministic encoding profile. For Protocol Buffers, serialized byte order should not be assumed canonical by default in all cases; if hashes/signatures are needed, a defined and tested canonical layer is required.
 
-### Hash semantic model hay hash serialized bytes?
+### Hash semantic model or hash serialized bytes?
 
-Hash bytes trả lời câu hỏi “các byte có giống nhau không?”. Hash semantic model trả lời “các thành phần logic có giống nhau theo quy tắc so sánh đã chọn không?”. Có thể canonicalize model trước rồi hash canonical bytes. Cần nói rõ hash dùng cho integrity, cache, identity hay so sánh vì các mục đích có thể cần phạm vi dữ liệu khác nhau.
+Hashing bytes answers "are the bytes identical?". Hashing a semantic model answers "are the logical components identical under the chosen comparison rules?". One can canonicalize the model first and then hash the canonical bytes. State clearly whether the hash is used for integrity, caching, identity, or comparison, as different purposes may require different data scopes.
 
-## 21. Chữ ký số và tính toàn vẹn
+## 21. Digital signatures and integrity
 
-Canonical representation thường là đầu vào của hash và chữ ký số.
+Canonical representation is commonly the input for hashes and digital signatures.
 
-Quy trình khái quát:
+General workflow:
 
-1. Parse tài liệu và xác thực schema.
-2. Chuẩn hóa theo canonicalization profile đã công bố.
-3. Serialize thành byte sequence xác định.
-4. Tính hash.
-5. Ký hash bằng khóa ký.
-6. Khi xác minh, canonicalize lại bằng cùng profile và kiểm tra chữ ký.
+1. Parse the document and validate the schema.
+2. Normalize per the published canonicalization profile.
+3. Serialize into a deterministic byte sequence.
+4. Compute the hash.
+5. Sign the hash with a signing key.
+6. Upon verification, re-canonicalize with the same profile and verify the signature.
 
-### Ký nội dung hay ký envelope?
+### Sign content or sign envelope?
 
-Envelope có thể chứa metadata vận chuyển như thời điểm upload, người gửi hoặc thông tin routing. Nếu metadata này không thuộc nội dung cần bảo vệ, có thể ký phần payload canonical riêng. Nếu metadata có ý nghĩa bảo mật, nó cũng cần được ký hoặc ràng buộc bằng một chữ ký bao ngoài.
+An envelope may contain transport metadata such as upload time, sender, or routing info. If this metadata is not part of the content to protect, the canonical payload can be signed separately. If the metadata has security significance, it must also be signed or bound by an outer signature.
 
-### Signature không thay thế validation
+### Signatures do not replace validation
 
-Chữ ký hợp lệ chứng minh dữ liệu được ký bởi khóa tương ứng và không bị thay đổi theo phạm vi ký. Nó không chứng minh DSL hợp lệ, logic an toàn hoặc người ký có quyền phê duyệt nội dung. Cần xác thực schema, semantics, danh tính và authorization riêng.
+A valid signature proves the data was signed by the corresponding key and has not been altered within the signed scope. It does not prove the DSL is valid, logic is safe, or the signer has authority to approve the content. Validate schema, semantics, identity, and authorization separately.
 
-### Key rotation và algorithm agility
+### Key rotation and algorithm agility
 
-Envelope có thể chứa key ID và thuật toán chữ ký. Hệ thống cần chính sách xoay khóa, thu hồi khóa, kiểm tra thời điểm hiệu lực và nâng cấp thuật toán. Không nên hard-code một thuật toán vĩnh viễn vào format mà không có cơ chế tiến hóa.
+Envelopes can contain a key ID and signature algorithm. The system needs policies for key rotation, revocation, validity windows, and algorithm upgrades. Do not hard-code a single algorithm permanently into the format without an evolution mechanism.
 
-## 22. Envelope cho tài liệu trao đổi
+## 22. Envelopes for interchange documents
 
-Một document trao đổi thường cần metadata bao quanh payload để consumer biết cách xử lý.
+An interchange document often needs metadata wrapping the payload so consumers know how to process it.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -722,31 +722,31 @@ Ví dụ:
 }
 ~~~
 
-Envelope có thể chứa:
+An envelope can contain:
 
-- Media type hoặc format identifier.
-- Format version và language version.
-- Document ID và revision.
-- Producer/tool identity và version.
-- Creation metadata nếu cần.
+- Media type or format identifier.
+- Format version and language version.
+- Document ID and revision.
+- Producer/tool identity and version.
+- Creation metadata if needed.
 - Dependency manifest.
-- Payload hoặc payload reference.
-- Hash, signature hoặc encryption metadata.
-- Provenance và import context.
+- Payload or payload reference.
+- Hash, signature, or encryption metadata.
+- Provenance and import context.
 
-Không phải mọi metadata đều nên nằm trong canonical payload. Thời điểm tạo hoặc đường dẫn máy cục bộ có thể thay đổi dù nội dung logic không đổi. Tách envelope khỏi payload giúp hash nội dung ổn định hơn.
+Not all metadata belongs inside the canonical payload. Creation timestamps or local machine paths may change even when logical content has not. Separating the envelope from the payload keeps content hashes stable.
 
-## 23. Lưu trữ nhiều tài liệu và dependency package
+## 23. Storing multiple documents and dependency packages
 
-Một dự án DSL có thể gồm nhiều document liên kết. Dạng biểu diễn chuẩn cần xác định package boundary và cách đóng gói dependency.
+A DSL project may consist of multiple linked documents. The canonical representation must define package boundaries and how dependencies are packaged.
 
 ### Single document
 
-Phù hợp khi mô hình nhỏ, không có nhiều reference ngoài hoặc có thể tự chứa toàn bộ dependency.
+Suitable when models are small, have few external references, or can self-contain all dependencies.
 
 ### Resource set
 
-Một package có thể chứa nhiều document và manifest:
+A package can contain multiple documents and a manifest:
 
 ~~~text
 package/
@@ -757,107 +757,107 @@ package/
   policies/approval.json
 ~~~
 
-Manifest có thể liệt kê document ID, path tương đối, version, hash và dependency. Reference giữa document dùng ID hoặc URI ổn định, không nên phụ thuộc đường dẫn file tuyệt đối trên máy người tạo.
+The manifest can list document IDs, relative paths, versions, hashes, and dependencies. References between documents should use stable IDs or URIs rather than relying on absolute file paths on the author's machine.
 
-### Bundle và external dependency
+### Bundles and external dependencies
 
-Một bundle có thể nhúng toàn bộ dependency để dễ trao đổi ngoại tuyến. Một bundle khác chỉ chứa manifest và reference đến registry bên ngoài. Cần nói rõ dependency có được pin version và hash hay không.
+A bundle can embed all dependencies for easy offline exchange. Another bundle may contain only a manifest and references to an external registry. State clearly whether dependencies pin versions and hashes.
 
 ### Import/export
 
-Import cần kiểm tra ID xung đột, namespace, version, reference và quyền. Export cần xác định có bao gồm dependency, metadata riêng, comment và source map hay không.
+Imports must check ID collisions, namespaces, versions, references, and permissions. Exports must specify whether dependencies, private metadata, comments, and source maps are included.
 
-## 24. Streaming và tài liệu lớn
+## 24. Streaming and large documents
 
-Với DSL chứa hàng triệu node hoặc nhiều bản ghi, đọc toàn bộ document vào memory có thể không phù hợp. Định dạng trao đổi cần cân nhắc streaming.
+For DSLs containing millions of nodes or many records, loading the entire document into memory may be unsuitable. The interchange format should consider streaming.
 
 ### Streaming JSON
 
-Một parser streaming đọc token tuần tự và có thể xử lý từng phần tử array mà không tạo toàn bộ object graph. Điều này phù hợp với export/import dữ liệu lớn, nhưng reference đến phần tử xuất hiện sau có thể cần một pass hoặc index riêng.
+A streaming parser reads tokens sequentially and can process each array element without building the full object graph. This suits large data exports/imports, though references to elements appearing later may require an extra pass or separate index.
 
-### NDJSON hoặc record stream
+### NDJSON or record streams
 
-Một số hệ thống có thể trao đổi từng record JSON trên một dòng. Cần một envelope hoặc manifest để xác định schema, thứ tự, tính hoàn chỉnh và cách xử lý record lỗi.
+Some systems exchange one JSON record per line. An envelope or manifest is needed to determine the schema, ordering, completeness, and how faulty records are handled.
 
-### Binary stream
+### Binary streams
 
-Định dạng binary có thể hỗ trợ length prefix hoặc framed message. Cần giới hạn kích thước frame, xác định cách phục hồi khi frame hỏng và cách xử lý phiên bản khác nhau.
+Binary formats can support length-prefixed or framed messages. Frame sizes must be capped, recovery from corrupted frames defined, and differing versions handled.
 
-### Forward reference trong streaming
+### Forward references in streaming
 
-Nếu một node tham chiếu đến node chưa được đọc, consumer có thể giữ unresolved reference tạm thời rồi resolve sau khi đọc xong, hoặc yêu cầu writer sắp xếp dependency trước. Quy tắc này phải được công bố để các implementation tương thích.
+If a node references a node not yet read, the consumer can hold a temporary unresolved reference and resolve it after reading finishes, or require writers to topologically order dependencies first. This rule must be published so implementations remain compatible.
 
 ### Backpressure
 
-Khi consumer xử lý chậm hơn producer, stream cần backpressure hoặc buffer giới hạn. Nếu không, memory có thể tăng không giới hạn.
+When a consumer processes slower than a producer, streams need backpressure or bounded buffers. Otherwise, memory can grow without bound.
 
-## 25. Tương thích và liên tác giữa nhiều implementation
+## 25. Compatibility and interoperability across implementations
 
-Hai implementation chỉ thực sự liên tác nếu chúng hiểu cùng schema và semantics, không chỉ parse được cùng cú pháp.
+Two implementations only truly interoperate if they understand the same schema and semantics, not merely parse the same syntax.
 
-Các yếu tố cần chuẩn hóa:
+Elements requiring standardization:
 
-- Cách so sánh identifier và tên.
-- Kiểu số và phép chuyển đổi.
-- Null, missing và default.
-- Thứ tự statement, map và collection.
-- Reference resolution và namespace.
-- Enum value và unknown enum handling.
-- Timezone, timestamp và duration.
-- Error representation và diagnostic code.
-- Extension namespace và unknown field preservation.
-- Version negotiation và capability.
+- How identifiers and names are compared.
+- Numeric types and conversions.
+- Null, missing, and defaults.
+- Ordering of statements, maps, and collections.
+- Reference resolution and namespaces.
+- Enum values and unknown enum handling.
+- Timezones, timestamps, and durations.
+- Error representation and diagnostic codes.
+- Extension namespaces and unknown-field preservation.
+- Version negotiation and capabilities.
 
 ### Capability negotiation
 
-Consumer có thể công bố các tính năng hỗ trợ như `workflow-v2`, `graph-reference`, `decimal-128` hoặc extension cụ thể. Producer chọn representation tương thích hoặc từ chối nếu tính năng bắt buộc không được hỗ trợ.
+Consumers can advertise supported features such as `workflow-v2`, `graph-reference`, `decimal-128`, or specific extensions. Producers select a compatible representation or reject if a mandatory feature is unsupported.
 
-### Strict và permissive mode
+### Strict and permissive modes
 
-Strict mode từ chối cấu trúc hoặc feature không được schema hỗ trợ. Permissive mode có thể giữ unknown metadata hoặc bỏ qua phần không ảnh hưởng. Với dữ liệu có tác động thực thi, strict mode thường phù hợp hơn; permissive mode có thể hữu ích cho editor trung gian hoặc công cụ hiển thị.
+Strict mode rejects structures or features not supported by the schema. Permissive mode can preserve unknown metadata or ignore non-impacting parts. For data with execution impact, strict mode is generally more appropriate; permissive mode can help intermediate editors or display tools.
 
 ### Conformance suite
 
-Một chuẩn cần bộ test chung để kiểm tra parser, serializer, canonicalization, version compatibility và edge cases. Nếu không có conformance suite, mỗi implementation có thể diễn giải một chi tiết khác nhau dù cùng tuyên bố hỗ trợ format.
+A standard needs a shared test suite to verify parsers, serializers, canonicalization, version compatibility, and edge cases. Without a conformance suite, implementations may interpret subtle details differently despite claiming format support.
 
-## 26. Bảo mật khi đọc dạng biểu diễn chuẩn
+## 26. Security when reading canonical representations
 
-Một file có schema hợp lệ vẫn có thể chứa payload rất lớn, reference độc hại hoặc cấu trúc khiến parser tiêu tốn tài nguyên quá mức. Canonical format cần có giới hạn và quy tắc xử lý an toàn.
+A schema-valid file can still contain huge payloads, malicious references, or structures causing parsers to consume excessive resources. Canonical formats need limits and safe handling rules.
 
-### Giới hạn parser
+### Parser limits
 
-- Giới hạn kích thước document và string.
-- Giới hạn nesting depth.
-- Giới hạn số node, field và collection item.
-- Giới hạn số reference cần resolve.
-- Giới hạn thời gian parse và validation.
-- Từ chối số hoặc exponent vượt giới hạn được hỗ trợ.
+- Limit document and string sizes.
+- Limit nesting depth.
+- Limit node, field, and collection item counts.
+- Limit number of references to resolve.
+- Limit parsing and validation time.
+- Reject numbers or exponents exceeding supported bounds.
 
 ### XML entity expansion
 
-Nếu dùng XML, cần cấu hình parser an toàn, kiểm soát external entity và DTD theo threat model. Không nên cho tài liệu không tin cậy tự động đọc file cục bộ hoặc gọi URL thông qua entity resolution.
+If using XML, configure parsers securely, controlling external entities and DTDs per the threat model. Untrusted documents should not automatically read local files or call URLs via entity resolution.
 
 ### YAML features
 
-YAML có thể hỗ trợ tag, anchor và alias. Parser cần quy định tập tag được phép, giới hạn alias expansion và tránh cơ chế deserialize thành object tùy ý từ class name do tài liệu cung cấp.
+YAML can support tags, anchors, and aliases. Parsers must define allowed tag sets, limit alias expansion, and avoid deserializing into arbitrary objects from document-supplied class names.
 
-### JSON parser
+### JSON parsers
 
-JSON đơn giản hơn về tính năng, nhưng vẫn cần giới hạn depth, size, duplicate key và xử lý number chính xác. Duplicate key có thể được các parser xử lý khác nhau; canonical profile nên từ chối hoặc quy định cách xử lý rõ ràng.
+JSON is simpler in features, yet still requires limits on depth, size, duplicate keys, and exact number handling. Duplicate keys can be handled differently across parsers; canonical profiles should reject them or specify explicit handling rules.
 
-### Reference ngoài
+### External references
 
-Không tự động tải mọi URI xuất hiện trong tài liệu. External reference có thể dẫn đến SSRF, truy cập tài nguyên nội bộ hoặc dependency không tin cậy. Nên có resolver được cấu hình, allowlist, timeout và quyền truy cập.
+Do not automatically fetch every URI appearing in a document. External references can lead to SSRF, internal resource access, or untrusted dependencies. Use a configured resolver, allowlists, timeouts, and access checks.
 
-### Deserialization an toàn
+### Safe deserialization
 
-Không deserialize payload thành class tùy ý dựa trên type name do người gửi cung cấp. Dùng schema registry hoặc type discriminator nằm trong allowlist và kiểm tra kiểu trước khi tạo object.
+Do not deserialize payloads into arbitrary classes based on sender-supplied type names. Use a schema registry or allowlisted type discriminators and verify types before instantiating objects.
 
-## 27. Dạng biểu diễn chuẩn và provenance
+## 27. Canonical representations and provenance
 
-Provenance là thông tin về nguồn gốc và lịch sử hình thành một phần tử hoặc tài liệu. Nó có thể gồm người tạo, tool tạo, source file, revision, import origin và transformation history.
+Provenance is information about the origin and history of an element or document. It can include author, generating tool, source file, revision, import origin, and transformation history.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -871,19 +871,19 @@ Ví dụ:
 }
 ~~~
 
-Provenance giúp audit và điều hướng về nguồn. Tuy nhiên, metadata này có thể chứa path nội bộ hoặc thông tin người dùng. Cần phân loại phần nào thuộc canonical semantics, phần nào là metadata tùy chọn và phần nào không được export ra ngoài.
+Provenance aids auditing and navigating back to sources. However, this metadata can contain internal paths or user info. Classify what belongs to canonical semantics, what is optional metadata, and what must not be exported externally.
 
-### Source map
+### Source maps
 
-Nếu semantic model được tạo từ DSL source, source map có thể liên kết node ID với file URI và range. Khi tool khác phát diagnostic trên model, nó có thể ánh xạ về đoạn DSL tương ứng.
+If a semantic model is generated from DSL source, a source map can link node IDs to file URIs and ranges. When another tool emits diagnostics on the model, it can map back to the corresponding DSL snippet.
 
-### Provenance qua transformation
+### Provenance across transformations
 
-Khi một model được transform hoặc merge, provenance có thể lưu nhiều nguồn đầu vào. Không nên giả định một node sau transform luôn có một source span duy nhất.
+When a model is transformed or merged, provenance can record multiple input sources. Do not assume a post-transformation node always has a single source span.
 
-## 28. Ví dụ chuẩn hóa một document DSL
+## 28. Example of canonicalizing a DSL document
 
-Giả sử hai document JSON có thứ tự field khác nhau và một số khoảng trắng khác nhau:
+Suppose two JSON documents have different field orders and whitespace:
 
 ~~~json
 {
@@ -898,26 +898,26 @@ Giả sử hai document JSON có thứ tự field khác nhau và một số kho�
 {"steps":["validate","approve"],"id":"wf-17","kind":"workflow","name":"OrderReview"}
 ~~~
 
-Nếu schema xác định object field order không có ý nghĩa và `steps` là sequence có thứ tự, canonicalizer có thể tạo cùng một byte representation bằng cách:
+If the schema defines object field order as insignificant and `steps` as an ordered sequence, a canonicalizer can produce the same byte representation by:
 
-1. Parse cả hai document thành data model.
-2. Xác thực field và kiểu.
-3. Giữ nguyên thứ tự `steps`.
-4. Sắp xếp field object theo canonical profile.
-5. Chuẩn hóa string escaping và number representation.
-6. Serialize theo encoding và whitespace đã định nghĩa.
+1. Parsing both documents into a data model.
+2. Validating fields and types.
+3. Preserving the order of `steps`.
+4. Sorting object fields per the canonical profile.
+5. Normalizing string escaping and numeric representation.
+6. Serializing per the defined encoding and whitespace.
 
-Kết quả canonical có thể là:
+The canonical result can be:
 
 ~~~json
 {"id":"wf-17","kind":"workflow","name":"OrderReview","steps":["validate","approve"]}
 ~~~
 
-Ví dụ chỉ minh họa. Muốn dùng cho hash hoặc chữ ký, phải chọn một canonical JSON specification/profile chính xác và tuân thủ đầy đủ, thay vì dựa vào ví dụ rút gọn này.
+This example is illustrative only. For hashing or signing, select an exact canonical JSON specification/profile and comply with it completely rather than relying on this simplified example.
 
-## 29. Ví dụ Java: tách model khỏi serializer
+## 29. Java example: separating the model from the serializer
 
-Một thiết kế dễ bảo trì là dùng model trung gian độc lập với thư viện JSON/XML cụ thể.
+A maintainable design uses an intermediate model independent of any specific JSON/XML library.
 
 ~~~java
 record WorkflowModel(
@@ -943,9 +943,9 @@ record ConditionStep(
 ) implements WorkflowStep {}
 ~~~
 
-Serializer có thể chuyển `WorkflowModel` sang JSON hoặc một định dạng khác. Parser của định dạng trao đổi tạo lại cùng model. Compiler không cần phụ thuộc vào class của JSON library.
+A serializer can convert `WorkflowModel` to JSON or another format. An interchange parser reconstructs the same model. The compiler does not need to depend on JSON library classes.
 
-### Canonical serializer dạng pseudocode
+### Pseudocode canonical serializer
 
 ~~~text
 serializeCanonical(model):
@@ -956,19 +956,19 @@ serializeCanonical(model):
     return encoded
 ~~~
 
-`canonicalize` phải áp dụng các quy tắc đã công bố. `orderFieldsAndUnorderedCollections` chỉ sắp xếp cấu trúc được xác định là không có thứ tự. `encodeWithCanonicalProfile` quyết định encoding, escape, number formatting và whitespace.
+`canonicalize` must apply published rules. `orderFieldsAndUnorderedCollections` only sorts structures defined as unordered. `encodeWithCanonicalProfile` determines encoding, escaping, number formatting, and whitespace.
 
-### Không serialize trực tiếp object runtime tùy ý
+### Do not serialize arbitrary runtime objects directly
 
-Class runtime có thể chứa cache, proxy, service handle, thread, callback hoặc trạng thái nội bộ không thuộc mô hình DSL. Nên chuyển về DTO hoặc canonical model trước khi serialize. Điều này giảm phụ thuộc implementation và tránh vô tình ghi dữ liệu không nên trao đổi.
+Runtime classes may hold caches, proxies, service handles, threads, callbacks, or internal state that do not belong to the DSL model. Convert to a DTO or canonical model before serializing. This reduces implementation coupling and avoids inadvertently writing data that should not be exchanged.
 
-## 30. Kiểm thử dạng biểu diễn chuẩn
+## 30. Testing canonical representations
 
-Một format chỉ đáng tin khi parser, serializer và canonicalizer có thể được kiểm thử độc lập và liên implementation.
+A format is only trustworthy when its parser, serializer, and canonicalizer can be tested independently and across implementations.
 
-### Round-trip test
+### Round-trip tests
 
-Kiểm tra:
+Verify:
 
 ~~~text
 model1 = parseCanonical(bytes)
@@ -979,175 +979,175 @@ assert semanticEqual(model1, model2)
 assert bytes2 == serializeCanonical(model2)
 ~~~
 
-Điều kiện cuối kiểm tra tính ổn định của canonical serialization sau lần chuẩn hóa đầu tiên.
+The final condition verifies the stability of canonical serialization after the initial normalization.
 
-### Golden file test
+### Golden file tests
 
-Lưu các document canonical làm fixture. Khi serializer thay đổi, so sánh byte output để phát hiện thay đổi không dự kiến. Nếu thay đổi là chủ ý, cần cập nhật format version hoặc fixture kèm lý do.
+Store canonical documents as fixtures. When the serializer changes, compare byte outputs to detect unintended changes. If a change is intentional, update the format version or fixture along with the rationale.
 
-### Cross-implementation test
+### Cross-implementation tests
 
-Serialize bằng implementation A, parse bằng B, serialize lại bằng B và so sánh semantic model hoặc canonical bytes theo hợp đồng. Đây là cách phát hiện khác biệt giữa ngôn ngữ lập trình và thư viện parser.
+Serialize with implementation A, parse with B, re-serialize with B, and compare the semantic model or canonical bytes per the contract. This catches discrepancies across programming languages and parser libraries.
 
-### Property-based test
+### Property-based tests
 
-Sinh model hợp lệ ngẫu nhiên, serialize, parse và so sánh. Có thể tạo các cấu trúc lồng sâu, graph có reference, collection rỗng, decimal biên, Unicode và extension field.
+Generate random valid models, serialize, parse, and compare. Cover deeply nested structures, graphs with references, empty collections, boundary decimals, Unicode, and extension fields.
 
 ### Fuzzing
 
-Fuzz parser với byte sequence hoặc document sai định dạng. Parser phải từ chối an toàn, không treo, không tiêu thụ tài nguyên vô hạn và không thực thi nội dung ngoài ý muốn.
+Fuzz the parser with malformed byte sequences or documents. The parser must reject safely without hanging, consuming unbounded resources, or executing unintended content.
 
-### Compatibility test
+### Compatibility tests
 
-Kiểm tra đọc tài liệu từ version cũ, xử lý field mới, enum value mới, unknown extension và migration. Cần test cả trường hợp downgrade nếu hệ thống có hỗ trợ.
+Verify reading documents from older versions, handling new fields, new enum values, unknown extensions, and migrations. Test downgrades as well if supported by the system.
 
-## 31. Diff và merge trên canonical representation
+## 31. Diff and merge on canonical representations
 
-Canonical representation có thể giảm nhiễu khi so sánh tài liệu, nhưng diff văn bản vẫn chưa chắc phản ánh đúng quan hệ ngữ nghĩa.
+Canonical representation can reduce noise when comparing documents, yet text diffs still do not necessarily reflect semantic relationships accurately.
 
 ### Text diff
 
-Text diff so sánh từng dòng hoặc từng byte. Canonical output ổn định giúp diff dễ đọc hơn vì serializer không thay đổi format tùy ý.
+Text diff compares line by line or byte by byte. Stable canonical output makes diffs easier to read because serializers do not vary formatting arbitrarily.
 
 ### Structural diff
 
-Structural diff so sánh node theo ID, loại và thuộc tính. Nó có thể nhận diện một node được rename, một edge được thêm hoặc một field được cập nhật thay vì xem toàn bộ object là một khối văn bản.
+Structural diff compares nodes by ID, kind, and attributes. It can recognize a renamed node, an added edge, or an updated field rather than treating an entire object as a block of text.
 
 ### Semantic diff
 
-Semantic diff xác định thay đổi có ảnh hưởng đến hành vi không. Ví dụ, đổi thứ tự bước workflow có thể là thay đổi semantics; đổi màu node trong editor có thể chỉ là metadata hiển thị.
+Semantic diff identifies whether a change affects behavior. For example, reordering workflow steps can be a semantic change; changing a node color in the editor may just be display metadata.
 
-### Merge conflict
+### Merge conflicts
 
-Hai người dùng có thể cùng sửa một node hoặc hai phần tử tham chiếu lẫn nhau. Merge engine cần ID ổn định, quy tắc conflict resolution và bước semantic validation sau merge. Không nên chỉ nối hai file JSON rồi coi kết quả là hợp lệ.
+Two users may edit the same node or two mutually referencing elements concurrently. A merge engine needs stable IDs, conflict resolution rules, and a post-merge semantic validation step. Do not simply concatenate two JSON files and treat the result as valid.
 
-## 32. Dạng biểu diễn chuẩn và lưu trữ bền vững
+## 32. Canonical representations and durable persistence
 
-Lưu trữ lâu dài cần chú ý khả năng đọc lại, durability và migration.
+Long-term storage requires attention to readability, durability, and migration.
 
-### Atomic write
+### Atomic writes
 
-Khi ghi document, nên tránh để reader thấy file mới chỉ được ghi một phần. Có thể ghi vào file tạm, flush theo yêu cầu durability rồi rename nguyên tử nếu storage hỗ trợ.
+When writing a document, prevent readers from seeing a partially written file. Write to a temporary file, flush per durability requirements, and then atomically rename if the storage supports it.
 
-### Revision và immutable snapshot
+### Revisions and immutable snapshots
 
-Một tài liệu có thể được lưu thành các revision bất biến. Mỗi revision có ID, parent revision, content hash và metadata. Cách này hỗ trợ audit, rollback và so sánh.
+A document can be stored as immutable revisions. Each revision has an ID, parent revision, content hash, and metadata. This supports auditing, rollbacks, and comparisons.
 
-### Index
+### Indexing
 
-Repository có thể lập chỉ mục document ID, element ID, reference, type và version để tra cứu nhanh. Index cần được cập nhật cùng transaction hoặc có cơ chế rebuild từ canonical source.
+A repository can index document IDs, element IDs, references, types, and versions for fast lookup. Indexes must be updated in the same transaction or have a mechanism to rebuild from canonical sources.
 
-### Backup và restore
+### Backup and restore
 
-Backup cần bao gồm payload, schema/format version, dependency manifest và các khóa hoặc metadata cần thiết để giải mã/xác minh. Khôi phục cần kiểm tra integrity và compatibility trước khi đưa dữ liệu vào runtime.
+Backups must include payloads, schema/format versions, dependency manifests, and any keys or metadata needed to decrypt/verify. Restores must check integrity and compatibility before putting data into runtime.
 
 ### Retention
 
-Không phải mọi cache, source map và provenance đều cần lưu cùng thời hạn với canonical document. Cần chính sách retention theo mục đích và độ nhạy dữ liệu.
+Not all caches, source maps, and provenance need to be retained for the same duration as canonical documents. Retention policies should match purpose and data sensitivity.
 
-## 33. Lựa chọn canonical source of truth
+## 33. Choosing the canonical source of truth
 
-Một hệ thống có thể giữ source DSL và canonical model song song. Cần xác định cái nào là nguồn sự thật.
+A system may keep DSL source and canonical models side by side. Determine which is the source of truth.
 
-### Source là source of truth
+### Source as source of truth
 
-Canonical model được tạo lại từ source. Cách này phù hợp khi người dùng chỉnh sửa DSL text và semantic model chỉ là kết quả phân tích.
+The canonical model is regenerated from source. This suits workflows where users edit DSL text and the semantic model is merely an analysis result.
 
-### Model là source of truth
+### Model as source of truth
 
-Canonical model được chỉnh sửa bằng editor hoặc API; DSL text có thể được sinh để hiển thị hoặc export. Cách này phù hợp với graph editor, form-based DSL hoặc hệ thống model-driven.
+The canonical model is edited via an editor or API; DSL text can be generated for display or export. This suits graph editors, form-based DSLs, or model-driven systems.
 
-### Hai chiều
+### Bidirectional
 
-Nếu cả source và model đều có thể được chỉnh sửa, cần quy tắc đồng bộ, conflict detection và round-trip fidelity. Không nên để hai bản trở thành hai nguồn sự thật độc lập mà không có revision hoặc merge protocol.
+If both source and model can be edited, synchronization rules, conflict detection, and round-trip fidelity are required. Do not let both become independent sources of truth without a revision or merge protocol.
 
-### Derived artifact
+### Derived artifacts
 
-AST, IR, bytecode, index và cache thường là derived data có thể tái tạo từ source/model cộng với toolchain version. Chúng không nên được coi là canonical source nếu không có lý do rõ ràng.
+ASTs, IRs, bytecode, indexes, and caches are typically derived data reproducible from the source/model plus toolchain version. They should not be treated as canonical sources without a clear reason.
 
-## 34. Những sai lầm thường gặp
+## 34. Common pitfalls
 
-**Coi JSON/YAML là canonical theo mặc định.** Định dạng chỉ là container; schema và canonicalization profile mới xác định cách hiểu ổn định.
+**Treating JSON/YAML as canonical by default.** Formats are only containers; schemas and canonicalization profiles determine stable interpretation.
 
-**Dùng AST nội bộ làm interchange contract.** Internal node class có thể thay đổi theo compiler release và chứa chi tiết không phù hợp cho consumer bên ngoài.
+**Using internal ASTs as interchange contracts.** Internal node classes may change with compiler releases and expose details unsuitable for external consumers.
 
-**Không phân biệt format version với language version.** Thay đổi cấu trúc serialization và thay đổi semantics ngôn ngữ là hai việc khác nhau.
+**Failing to distinguish format version from language version.** Changing serialization structure and changing language semantics are two different things.
 
-**Sắp xếp mọi collection.** Thứ tự workflow, statement hoặc argument có thể mang ý nghĩa. Chỉ sắp xếp collection được đặc tả là unordered.
+**Sorting all collections.** Ordering of workflows, statements, or arguments can carry meaning. Only sort collections specified as unordered.
 
-**Bỏ qua missing/null/default.** Ba trạng thái có thể khác nhau, đặc biệt trong patch và migration.
+**Ignoring missing/null/default.** These three states can differ, especially in patches and migrations.
 
-**Chuẩn hóa số làm mất kiểu hoặc precision.** `Integer`, `Decimal`, scale và negative zero có thể có semantics riêng.
+**Normalizing numbers in ways that lose types or precision.** `Integer`, `Decimal`, scale, and negative zero can carry distinct semantics.
 
-**Không dùng stable ID.** Rename hoặc di chuyển phần tử có thể làm hỏng mọi reference dựa trên tên hoặc path.
+**Not using stable IDs.** Renaming or moving elements can break all name- or path-based references.
 
-**Serialize graph như cây đệ quy.** Reference cycle có thể gây vòng lặp vô hạn hoặc nhân bản đối tượng. Dùng ID và edge khi cần biểu diễn graph.
+**Serializing graphs as recursive trees.** Reference cycles can cause infinite loops or object duplication. Use IDs and edges when representing graphs.
 
-**Loại bỏ unknown field khi round-trip.** Tool trung gian có thể làm mất extension mà nó không hiểu.
+**Dropping unknown fields during round-trip.** Intermediate tools may strip extensions they do not understand.
 
-**Ký văn bản chưa canonicalize.** Khác biệt whitespace, key order hoặc escape có thể làm signature không ổn định.
+**Signing non-canonicalized text.** Differences in whitespace, key order, or escaping can make signatures unstable.
 
-**Nhầm chữ ký hợp lệ với nội dung an toàn.** Signature không thay thế schema validation, semantic validation hoặc authorization.
+**Confusing a valid signature with safe content.** Signatures do not replace schema validation, semantic validation, or authorization.
 
-**Không giới hạn parser.** Document độc hại có thể gây nesting sâu, alias expansion hoặc tải external reference ngoài ý muốn.
+**Not limiting the parser.** Malicious documents can trigger deep nesting, alias expansion, or unintended external reference loading.
 
-**Không kiểm thử liên tác.** Một serializer chạy tốt với parser cùng thư viện chưa chứng minh implementation khác có thể đọc cùng nội dung.
+**Skipping interoperability testing.** A serializer working with a parser from the same library does not prove another implementation can read the same content.
 
-## 35. Quy trình thiết kế dạng biểu diễn chuẩn
+## 35. Process for designing a canonical representation
 
-Một quy trình thực tế có thể gồm:
+A practical process can include:
 
-1. **Xác định mục tiêu:** source round-trip, semantic interchange, hashing/signature, runtime artifact hay nhiều mục tiêu.
-2. **Chọn tầng model:** CST, AST, semantic model hoặc graph model độc lập với compiler.
-3. **Định nghĩa schema:** document, node, field, type, cardinality, reference và extension.
-4. **Chọn encoding:** JSON, XML, YAML, binary hoặc canonical DSL text dựa trên consumer và workload.
-5. **Định nghĩa canonicalization:** encoding, newline, field order, collection order, number, string, Unicode, null và default.
-6. **Thiết kế identity/reference:** ID ổn định, URI, namespace, local/external target và cycle handling.
-7. **Định nghĩa versioning:** format, language, model, compiler và dependency version.
-8. **Thiết kế migration:** chuyển version, xử lý downgrade và bảo toàn legacy data.
-9. **Quy định round-trip:** semantic, lossless hoặc unknown-field preservation.
-10. **Thiết kế integrity:** hash, signature, encryption và trust boundary nếu cần.
-11. **Thiết kế storage/package:** manifest, revision, dependency bundle, atomic write và index.
-12. **Thiết kế parser an toàn:** giới hạn size/depth, entity/alias, external reference và deserialization.
-13. **Xây dựng conformance suite:** round-trip, golden files, fuzzing, cross-implementation và compatibility.
-14. **Công bố contract:** schema, canonicalization profile, version policy và ví dụ chuẩn.
+1. **Define goals:** source round-trip, semantic interchange, hashing/signing, runtime artifacts, or multiple goals.
+2. **Choose model layer:** CST, AST, semantic model, or graph model independent of the compiler.
+3. **Define schema:** documents, nodes, fields, types, cardinality, references, and extensions.
+4. **Choose encoding:** JSON, XML, YAML, binary, or canonical DSL text based on consumers and workload.
+5. **Define canonicalization:** encoding, newlines, field order, collection order, numbers, strings, Unicode, null, and defaults.
+6. **Design identity/references:** stable IDs, URIs, namespaces, local/external targets, and cycle handling.
+7. **Define versioning:** format, language, model, compiler, and dependency versions.
+8. **Design migrations:** version transitions, handling downgrades, and preserving legacy data.
+9. **Specify round-trip:** semantic, lossless, or unknown-field preservation.
+10. **Design integrity:** hashes, signatures, encryption, and trust boundaries if needed.
+11. **Design storage/packaging:** manifests, revisions, dependency bundles, atomic writes, and indexes.
+12. **Design safe parsers:** size/depth limits, entity/alias limits, external reference control, and safe deserialization.
+13. **Build conformance suite:** round-trips, golden files, fuzzing, cross-implementation, and compatibility.
+14. **Publish contracts:** schemas, canonicalization profiles, version policies, and canonical examples.
 
-## 36. Checklist cho một format DSL mới
+## 36. Checklist for a new DSL format
 
-Trước khi công bố dạng biểu diễn chuẩn, cần trả lời:
+Before publishing a canonical representation, answer:
 
-- Mục tiêu chính là lưu trữ, trao đổi, edit, hash/signature hay thực thi?
-- Consumer cần semantic model hay source text lossless?
-- Schema có định nghĩa field, type, default và cardinality đầy đủ không?
-- Format version có tách khỏi language version không?
-- Encoding, newline và Unicode normalization được quy định thế nào?
-- Number, timestamp, duration, null và missing được biểu diễn ra sao?
-- Field order và collection order có semantics không?
-- Identifier có stable ID không? ID duy nhất trong phạm vi nào?
-- Reference nội bộ và bên ngoài được biểu diễn và resolve thế nào?
-- Graph cycle có thể xuất hiện không?
-- Unknown field và extension được giữ hay từ chối?
-- Round-trip cần semantic hay lossless fidelity?
-- Canonical bytes được tạo theo profile nào nếu cần hash hoặc signature?
-- Migration và compatibility được hỗ trợ qua những version nào?
-- Parser có giới hạn và bảo vệ trước payload độc hại không?
-- Có conformance test giữa nhiều implementation không?
-- Có source map/provenance nếu consumer cần diagnostic hoặc audit không?
-- Ai sở hữu schema, extension namespace và quy trình thay đổi chuẩn?
+- Is the primary goal storage, exchange, editing, hashing/signing, or execution?
+- Do consumers need a semantic model or lossless source text?
+- Does the schema fully define fields, types, defaults, and cardinality?
+- Is format version separated from language version?
+- How are encoding, newlines, and Unicode normalization specified?
+- How are numbers, timestamps, durations, nulls, and missing fields represented?
+- Do field order and collection order carry semantics?
+- Do identifiers have stable IDs? Within what scope are IDs unique?
+- How are internal and external references represented and resolved?
+- Can graph cycles occur?
+- Are unknown fields and extensions preserved or rejected?
+- Does round-trip require semantic or lossless fidelity?
+- Under which profile are canonical bytes produced if hashing or signing is needed?
+- Across which versions are migration and compatibility supported?
+- Does the parser have limits and protections against malicious payloads?
+- Are there conformance tests across multiple implementations?
+- Are source maps/provenance included if consumers need diagnostics or auditing?
+- Who owns the schema, extension namespaces, and standard change process?
 
-## 37. Kết quả cần có sau khi đặc tả dạng biểu diễn chuẩn
+## 37. Deliverables after specifying a canonical representation
 
-Một đặc tả hoàn chỉnh thường cung cấp:
+A complete specification typically provides:
 
-- **Canonical model:** các khái niệm, node, thuộc tính và quan hệ công khai của DSL.
-- **Serialization schema:** field, type, cardinality, default, null và extension.
-- **Canonicalization profile:** encoding, Unicode, number, string, ordering và byte stability.
-- **Identity/reference model:** stable ID, URI, namespace, graph edge và resolution rules.
-- **Version policy:** format version, language version, compatibility và migration.
-- **Round-trip contract:** semantic fidelity, lossless source fidelity và unknown-field preservation.
-- **Integrity/security model:** hash, signature, encryption, trust, parser limits và safe deserialization.
-- **Storage/interchange package:** envelope, manifest, dependency, revision và provenance.
-- **Conformance suite:** golden files, round-trip, cross-implementation, fuzzing và compatibility tests.
-- **Governance:** chủ sở hữu schema, extension namespace, deprecation và quy trình phát hành version.
+- **Canonical model:** public concepts, nodes, attributes, and relationships of the DSL.
+- **Serialization schema:** fields, types, cardinality, defaults, nulls, and extensions.
+- **Canonicalization profile:** encoding, Unicode, numbers, strings, ordering, and byte stability.
+- **Identity/reference model:** stable IDs, URIs, namespaces, graph edges, and resolution rules.
+- **Version policy:** format version, language version, compatibility, and migrations.
+- **Round-trip contract:** semantic fidelity, lossless source fidelity, and unknown-field preservation.
+- **Integrity/security model:** hashes, signatures, encryption, trust, parser limits, and safe deserialization.
+- **Storage/interchange package:** envelopes, manifests, dependencies, revisions, and provenance.
+- **Conformance suite:** golden files, round-trips, cross-implementation, fuzzing, and compatibility tests.
+- **Governance:** schema owners, extension namespaces, deprecation, and version release procedures.
 
-Dạng biểu diễn chuẩn tạo ra hợp đồng chung để các công cụ DSL lưu trữ, trao đổi và hiểu cùng một mô hình. Muốn hợp đồng đó bền vững, cần tách semantic model khỏi chi tiết triển khai, định nghĩa schema và version rõ ràng, giữ identity/reference ổn định, đồng thời quy định chính xác canonicalization cho các giá trị và thứ tự. Nếu cần hash hoặc chữ ký, canonical bytes phải được tạo theo một profile xác định; nếu cần editor round-trip, phải giữ thêm trivia và metadata nguồn. Khi parser an toàn, migration có kiểm soát và conformance tests được dùng giữa nhiều implementation, dạng biểu diễn chuẩn trở thành nền tảng đáng tin cậy cho lưu trữ lâu dài và liên tác giữa các hệ thống.
+A canonical representation establishes a shared contract so DSL tools can store, exchange, and understand the same model. To make that contract durable, separate the semantic model from implementation details, define schemas and versions explicitly, maintain stable identity/references, and specify canonicalization accurately for values and ordering. If hashes or signatures are required, canonical bytes must be generated according to a deterministic profile; if editor round-trip is needed, retain trivia and source metadata as well. When safe parsers, controlled migrations, and conformance tests are applied across implementations, canonical representation becomes a reliable foundation for long-term persistence and cross-system interoperability.

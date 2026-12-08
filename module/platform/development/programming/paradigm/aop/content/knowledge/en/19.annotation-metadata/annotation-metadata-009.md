@@ -1,13 +1,13 @@
-# Đánh đổi giữa cấu hình bên ngoài và đánh dấu trong mã
+# Trade-offs Between External Configuration and In-Code Annotations
 
-## 1. Hai cách bày tỏ ý định AOP, không phải hai loại phép màu
+## 1. Two Ways to Express AOP Intent, Not Two Kinds of Magic
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, ta muốn tách những mối quan tâm cắt ngang như tracing, audit, phân quyền, metrics, retry, validation hay caching khỏi phần lớn code nghiệp vụ. Một câu hỏi quan trọng của thiết kế là **đặt thông tin lựa chọn join point và chính sách can thiệp ở đâu**:
+In **Aspect-Oriented Programming (AOP)**, we want to separate cross-cutting concerns such as tracing, auditing, authorization, metrics, retries, validation, or caching from the bulk of business code. An important design question is **where to place join-point selection information and interception policies**:
 
-- **Đánh dấu trong mã (in-code annotation / declaration):** người viết source gắn dấu lên type, method hoặc một phần tử được hỗ trợ, chẳng hạn `@Observed` hoặc `@Sensitive`. Một bộ đọc metadata sẽ dùng dấu này khi áp dụng pointcut hoặc tạo cấu hình.
-- **Cấu hình bên ngoài (external configuration):** rule về class, method, signature, annotation, loại join point, precedence hoặc policy nằm trong file cấu hình, metadata registry, bộ chọn tập trung, build configuration hoặc một lớp policy được triển khai riêng.
+- **In-code annotations / declarations:** the source author attaches markers to types, methods, or supported elements, such as `@Observed` or `@Sensitive`. A metadata reader uses these markers when applying pointcuts or building configurations.
+- **External configuration:** rules about classes, methods, signatures, annotations, join-point kinds, precedence, or policies reside in configuration files, metadata registries, centralized selectors, build configurations, or separately deployed policy layers.
 
-Ví dụ về ý định:
+Example of intent:
 
 ~~~text
 CODE-CENTRIC:
@@ -20,54 +20,54 @@ EXTERNAL:
    "Exclude status/health methods"
 ~~~
 
-Đây là **mô tả minh họa**, không phải cú pháp AOP được mọi engine hiểu. Hai cách mô tả có thể hướng đến **cùng một advice**, nhưng chúng tạo các tradeoff khác nhau về độ tường minh, tính gắn kết với source, phạm vi chính sách, việc refactor, khả năng sửa rules và nguy cơ match sai.
+This is an **illustrative description**, not AOP syntax understood by every engine. Both representations can target the **exact same advice**, yet they create different trade-offs regarding explicitness, coupling to source, policy scope, refactoring, rule mutability, and mismatch risks.
 
-**Luận điểm cốt lõi:** annotation cũng như file cấu hình chỉ là **thông tin đầu vào**. Để advice thực sự chạy cần có **pointcut/matching rule** và **interception mechanism** như proxy, dispatcher, compile-time/binary weaving hoặc load-time transformation mà công cụ cụ thể hỗ trợ.
+**Core thesis:** annotations as well as configuration files are only **input data**. For advice to actually run, there must be **pointcut/matching rules** and an **interception mechanism** such as proxies, dispatchers, compile-time/binary weaving, or load-time transformations supported by the specific tool.
 
-Không có annotation thì **vẫn có thể có AOP**. Có annotation nhưng không có mechanism thì **không tự có AOP**. Có file cấu hình bên ngoài nhưng không cài cơ chế can thiệp thì **cũng không tự có AOP**.
+Without annotations, **you can still have AOP**. With annotations yet without a mechanism, **AOP does not happen automatically**. With an external config file yet without an installed interception mechanism, **AOP does not happen automatically either**.
 
-### Mục tiêu của bài
+### Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rõ **rule location**, **metadata**, **join point matching** và **runtime interception**.
-2. So sánh annotation trong code và cấu hình ngoài theo các tiêu chí thực tế.
-3. Hiểu kiểu coupling, phạm vi policy và ảnh hưởng của refactor/versioning.
-4. Thiết kế ranh giới trách nhiệm: tác giả code, chủ sở hữu security/audit, vận hành và build pipeline.
-5. Mô tả khi nào sử dụng annotation, external config hoặc mô hình kết hợp.
-6. Kiểm thử bằng Java 17 rằng cùng một target có thể bị chọn khác nhau mà không sửa code nghiệp vụ.
-7. Tránh các ngộ nhận về hot reload, proxy coverage, self-invocation và các giới hạn runtime.
-8. Xây bộ test chứng minh **có match đúng** và **có thực thi advice thật**, gồm cả negative coverage.
+1. Clearly distinguish **rule location**, **metadata**, **join-point matching**, and **runtime interception**.
+2. Compare in-code annotations and external configuration across practical criteria.
+3. Understand coupling types, policy scope, and refactoring/versioning impacts.
+4. Design responsibility boundaries: code authors, security/audit owners, operations, and build pipelines.
+5. Explain when to use annotations, external config, or a hybrid model.
+6. Verify with Java 17 that the same target can be selected differently without modifying business code.
+7. Avoid misconceptions about hot reload, proxy coverage, self-invocation, and runtime limits.
+8. Build test suites proving **accurate matching** and **actual advice execution**, including negative coverage.
 
-Bài tập trung vào **Aspect/AOP ở cấp cơ bản và nâng cao**, không gắn vào một framework ứng dụng cụ thể.
+This lesson focuses on **basic and advanced Aspect/AOP**, without tying to any specific application framework.
 
-## 2. Bốn khâu cần tách ra
+## 2. Four Stages That Must Be Separated
 
-Một hệ thống AOP có thể được xem theo chuỗi:
+An AOP system can be viewed as a chain:
 
 ~~~text
 1. DECLARE
-   annotation trong source, rule file, programmatic registry
+   in-source annotations, rule files, programmatic registries
            |
 2. RESOLVE / MATCH
-   type, method, metadata, signature, join point kind
+   types, methods, metadata, signatures, join-point kinds
            |
 3. INSTALL INTERCEPTION
-   tạo proxy, weave bytecode, register dispatcher
+   create proxies, weave bytecode, register dispatchers
            |
 4. EXECUTE
-   khi join point xảy ra: before/after/around/proceed
+   when join point occurs: before/after/around/proceed
 ~~~
 
-**Dời khâu 1 từ source sang file cấu hình không tự làm thay đổi khả năng của khâu 3.** Ví dụ:
+**Moving stage 1 from source to a configuration file does not alter the capabilities of stage 3.** For example:
 
-- Một JDK interface proxy chỉ quan sát các lời gọi đi qua proxy. Đổi rule từ annotation sang external method name **không làm nó tự can thiệp vào private method hoặc direct field access**.
-- Một bytecode weaver có thể instrument join point mà proxy không thấy, nhưng nó vẫn có thể sử dụng annotation **hoặc** rule ngoài làm tín hiệu.
-- Một compile-time weaver có thể cần rebuild khi rule thay đổi; một runtime dispatcher có thể hỗ trợ reload, nhưng chỉ khi đã thiết kế lifecycle và atomic snapshot phù hợp.
+- A JDK interface proxy only observes calls passing through the proxy. Switching rules from annotations to external method names **does not make it intercept private methods or direct field access**.
+- A bytecode weaver can instrument join points proxies cannot see, yet it can still use annotations **or** external rules as signals.
+- A compile-time weaver may require rebuilding when rules change; a runtime dispatcher may support reloading, though only when designed with appropriate lifecycles and atomic snapshots.
 
-Đánh đổi chính là **cách biểu đạt và quản lý ý định**, không phải một sự phân chia tuyệt đối về sức mạnh kỹ thuật của interception engine.
+The trade-off is mainly **how intent is expressed and governed**, not an absolute split in the technical power of interception engines.
 
-### 2.1. Một cùng advice, hai nguồn rule
+### 2.1. One Advice, Two Rule Sources
 
 ~~~text
                  RULE SOURCES
@@ -84,11 +84,11 @@ Một hệ thống AOP có thể được xem theo chuỗi:
                 target executions
 ~~~
 
-Nếu kết quả match cuối giống nhau và runtime mechanism giống nhau, về nguyên tắc before/after behavior có thể giống. Khác biệt sẽ nằm ở **cách thay đổi, kiểm soát và kiểm chứng rules**.
+If the final matched set and runtime mechanism are identical, before/after behavior can in principle be identical. Differences lie in **how rules are changed, governed, and verified**.
 
-### 2.2. Đừng đồng nhất cấu hình ngoài với pointcut chuỗi đơn giản
+### 2.2. Do Not Equate External Configuration with Simple String Pointcuts
 
-External rules có thể là một dữ liệu cấu trúc có type-safe schema, ví dụ:
+External rules can be structured data with a type-safe schema, for example:
 
 ~~~yaml
 policyVersion: 4
@@ -105,11 +105,11 @@ rules:
     effect: exclude
 ~~~
 
-Đây là **ví dụ schema minh họa**, không phải cấu hình có thể dùng nguyên xi với mọi AOP engine. Nó cho thấy rule ngoài có thể mang version, owner và explicit exclusions, thay vì chỉ một chuỗi regex mong manh.
+This is an **illustrative schema example**, not configuration usable verbatim across all AOP engines. It shows external rules can carry versions, owners, and explicit exclusions rather than just fragile regex strings.
 
-## 3. Annotation trong mã: ưu điểm về tính gần gũi với đối tượng được đánh dấu
+## 3. In-Code Annotations: Strength of Proximity to the Marked Element
 
-Khi method có:
+When a method has:
 
 ~~~java
 @Observed
@@ -118,57 +118,57 @@ public String submit(String id) {
 }
 ~~~
 
-đây là fragment Java, cần annotation `Observed` được định nghĩa phù hợp. Ý định “method này có metadata Observed” nằm **ngay cạnh chữ ký và logic** của method.
+this is a Java fragment requiring an appropriately defined `Observed` annotation. The intent "this method has `Observed` metadata" sits **right beside the signature and logic** of the method.
 
-Lợi thế:
+Advantages:
 
-- **Discoverability:** developer mở file sẽ thấy dấu; code review dễ phát hiện thay đổi metadata khi sửa method.
-- **Refactor support:** IDE/compiler có thể xử lý declaration gần code, giảm sai lệch do rename đối với một số workflows.
-- **Intention ownership:** tác giả API có thể tuyên bố method này mang ý nghĩa cần quan sát.
-- **Type-level documentation:** annotations có thể đi cùng elements, mặc định, retention, target, và rules khai báo.
-- **Nhắm mục tiêu chính xác:** đánh dấu một method cụ thể thay vì pattern bao cả nhóm có quá nhiều false positives.
-- **Bản build tái lập:** annotation ở source đi qua quy trình code review và version control như code.
+- **Discoverability:** developers opening the file see the marker; code reviews easily spot metadata changes when editing methods.
+- **Refactor support:** IDEs/compilers handle declarations near code, reducing rename drift in some workflows.
+- **Intention ownership:** API authors can declare that a method is meant to be observed.
+- **Type-level documentation:** annotations carry elements, defaults, retention, targets, and declarative rules.
+- **Precise targeting:** marking a specific method rather than a pattern catching a broad group with many false positives.
+- **Reproducible builds:** annotations in source go through code review and version control just like code.
 
-Tuy nhiên, lợi ích không tự động biến thành **runtime guarantee**. Annotation chỉ có hiệu lực nếu component khác thực sự hiểu nó và cài mechanism. Reviewer vẫn phải xem interceptor/pointcut, đặc biệt với security và transaction concerns.
+However, these advantages do not automatically become **runtime guarantees**. Annotations take effect only if another component understands them and installs the mechanism. Reviewers must still inspect interceptors/pointcuts, especially for security and transaction concerns.
 
-### 3.1. Coupling vào code nghiệp vụ
+### 3.1. Coupling to Business Code
 
-Đánh dấu `@Observed` làm một type nghiệp vụ **biết tới annotation type** ở cấp source/import/dependency. Điều này có thể chấp nhận được khi `Observed` thuộc hợp đồng miền, nhưng cũng có thể làm code nghiệp vụ phụ thuộc infrastructure metadata mà đội ngũ muốn tách rời.
+Adding `@Observed` makes a business type **aware of the annotation type** at source/import/dependency level. That may be acceptable when `Observed` belongs to the domain contract, or it may couple business code to infrastructure metadata teams prefer to isolate.
 
-Cần hỏi:
+Questions to ask:
 
-- Annotation nằm trong một module API ổn định hay library infrastructure tùy phiên bản?
-- Domain object cần mang dependency đó để làm gì?
-- Có muốn sử dụng target trong chương trình khác không có AOP không?
-- Đổi concern có bắt buộc sửa rất nhiều source files không?
-- Nếu annotation tên `RequiresAudit`, ai có quyền được xóa dấu này?
+- Does the annotation live in a stable API module or a version-coupled infrastructure library?
+- Why should a domain object carry that dependency?
+- Do we want to use the target in another program without AOP?
+- Does changing a concern force editing large numbers of source files?
+- If an annotation is named `RequiresAudit`, who has authority to remove it?
 
-**Đánh dấu phân tán ở hàng trăm methods có thể tăng chi phí di trú policy**, dù mỗi dấu rất dễ nhìn thấy.
+**Scattering markers across hundreds of methods can raise policy migration costs**, even though each individual marker is easy to spot.
 
-### 3.2. Ai chịu trách nhiệm đặt annotation?
+### 3.2. Who Is Responsible for Placing Annotations?
 
-Nếu compliance yêu cầu mọi thao tác cập nhật dữ liệu phải có audit, mà việc áp audit phụ thuộc developer tự nhớ thêm `@Audited` ở từng method, có thể xảy ra **coverage omission**: method mới không được đánh dấu, nên không được audit.
+If compliance requires every data-updating operation to be audited, yet auditing depends on developers remembering to add `@Audited` to every method, **coverage omissions** can happen: new methods go unmarked and therefore unaudited.
 
-Một chính sách theo cấu trúc rộng hoặc kiểm tra build-time bắt buộc có thể giảm nguy cơ bỏ sót. Ngược lại, một external rule quá rộng lại có thể audit cả thao tác không phù hợp, ghi dư dữ liệu hoặc ảnh hưởng performance.
+A broad structural policy or mandatory build-time checks can reduce omission risk. Conversely, an overly broad external rule can audit unsuitable operations, log excessive data, or hurt performance.
 
-### 3.3. Chữ ký thay đổi và metadata có thể mất ngữ nghĩa
+### 3.3. Signatures Change and Metadata Can Lose Meaning
 
-Khi method tách thành hai helper, `@Observed` nên ở public boundary, từng helper hay cả hai? Nếu developer chuyển annotation từ interface method sang implementation, scanner hiện tại có còn nhìn thấy không? Nếu rename method, annotation thường vẫn nằm cạnh declaration nhưng **join point coverage** có thể thay đổi do proxy/weaving limitations.
+When a method splits into two helpers, should `@Observed` stay on the public boundary, on each helper, or both? If a developer moves an annotation from an interface method to the implementation, does the current scanner still see it? On renames, annotations usually stay near the declaration, yet **join-point coverage** can still shift due to proxy/weaving limitations.
 
-Annotation giúp giữ ý định sát code, không thay thế thiết kế lifecycle/semantics của advice.
+Annotations keep intent close to code, without replacing advice lifecycle/semantics design.
 
-## 4. Cấu hình bên ngoài: ưu điểm về quản lý chính sách tập trung
+## 4. External Configuration: Strength of Centralized Policy Management
 
-Rule được đặt bên ngoài class nghiệp vụ có thể phù hợp khi:
+Rules placed outside business classes can fit when:
 
-- **Một concern áp lên nhiều types** dựa trên pattern ổn định, ví dụ mọi API boundary trong một module.
-- **Chủ sở hữu policy khác tác giả source**, như đội vận hành tracing hoặc bộ phận audit.
-- **Không thể hoặc không muốn sửa source** của các thư viện/third-party code.
-- **Muốn thay phạm vi quan sát** mà không thêm/sửa annotations trên hàng trăm methods.
-- **Cần bật/tắt policy theo environment**, có audit trail và rollout.
-- **Muốn giữ domain code độc lập** với annotation type của engine.
+- **One concern applies across many types** based on a stable pattern, e.g. all API boundaries in a module.
+- **The policy owner differs from source authors**, such as a tracing operations team or an audit group.
+- **You cannot or do not want to edit source** of third-party libraries/code.
+- **You want to adjust observation scope** without adding/editing annotations across hundreds of methods.
+- **Policies must toggle per environment**, with audit trails and rollouts.
+- **You want to keep domain code independent** of engine annotation types.
 
-Ví dụ ý niệm:
+Conceptual example:
 
 ~~~text
 EXTERNAL RULE:
@@ -179,61 +179,61 @@ EXTERNAL RULE:
   Config version: 9
 ~~~
 
-Cách này giúp quản lý tập trung, nhưng cũng làm một behavior **không hiển thị trực tiếp trong file source của target**. Developer có thể mở `PaymentService.java` và không biết method sẽ chịu logging, retry hoặc authorization nếu không đọc external rules.
+This enables centralized management, yet also makes behavior **not directly visible inside the target's source file**. A developer may open `PaymentService.java` and not realize the method undergoes logging, retries, or authorization without reading external rules.
 
-### 4.1. Cấu hình ngoài cũng tạo coupling
+### 4.1. External Config Also Creates Coupling
 
-Không dùng annotation không có nghĩa “không coupling”. External config thường gắn vào **binary/class names, packages, signatures, annotation names, parameter types hoặc deployment artifact identifiers**.
+Not using annotations does not mean "zero coupling." External config usually binds to **binary/class names, packages, signatures, annotation names, parameter types, or deployment artifact identifiers**.
 
-Đổi `example.PaymentService.pay` thành `example.Payments.pay` có thể làm một rule cũ **không match gì**. Một regex dùng `*Service` có thể vô tình match class mới. Coupling chỉ **chuyển từ dependency source/import sang dependency cấu hình với cấu trúc chương trình**.
+Renaming `example.PaymentService.pay` to `example.Payments.pay` can leave an old rule **matching nothing**. A regex using `*Service` can accidentally match a new class. Coupling simply **shifts from source/import dependencies to configuration dependencies on program structure**.
 
-### 4.2. External không mặc nhiên hot-reload
+### 4.2. External Config Does Not Hot-Reload Automatically
 
-Một external selector có thể được đọc:
-- Khi **compile**: cần rebuild/reweave để rule đổi.
-- Khi **class load**: cần classloader/restart hoặc retransform trong giới hạn công nghệ.
-- Khi **proxy creation**: cần tạo lại proxy để có rule mới, nếu handler giữ immutable snapshot.
-- Trên **mỗi invocation**: có thể đọc cập nhật mới nhưng cần concurrency, validity và cost control.
+An external selector may be read:
+- At **compile time**: requires rebuild/reweave to change rules.
+- At **class load time**: requires classloader/restart or retransformation within technology limits.
+- At **proxy creation**: requires recreating proxies for new rules if handlers hold immutable snapshots.
+- On **every invocation**: can read updates yet requires concurrency, validity, and cost controls.
 
-Vì vậy “đổi file config không cần deploy” chỉ đúng **nếu kiến trúc cài rule hỗ trợ và có phạm vi rõ**. Nếu không, chỉ đổi nội dung file trên disk có thể không thay behavior runtime.
+Therefore "changing config files without deploying" holds only **if the rule-installation architecture supports it with clear scope**. Otherwise, editing files on disk may change nothing at runtime.
 
-### 4.3. Quy tắc ngoài quá rộng gây blast radius
+### 4.3. Overly Broad External Rules Cause Blast Radius
 
-Một selector `all methods named save` có thể vô tình chọn:
-- Method nội bộ và helper có cùng tên.
-- Methods xử lý dữ liệu nhạy cảm không nên log payload.
-- Methods được gọi tần suất cao gây overhead lớn.
-- Đường cache/retry mà semantics khác mong muốn.
-- Method mới được thêm ở version sau.
+A selector `all methods named save` can accidentally match:
+- Internal methods and helpers with the same name.
+- Methods handling sensitive data whose payloads should not be logged.
+- High-frequency methods creating heavy overhead.
+- Cache/retry paths with unintended semantics.
+- New methods added in future versions.
 
-Rule rộng thuận tiện khi cần **default coverage**, nhưng bắt buộc có exclusions, tests và policy về thay đổi API.
+Broad rules are convenient for **default coverage**, yet require exclusions, tests, and API-change policies.
 
-## 5. Bảng đánh đổi toàn diện
+## 5. Comprehensive Trade-Off Table
 
-| Tiêu chí | Annotation trong code | Cấu hình bên ngoài |
+| Criterion | In-Code Annotations | External Configuration |
 | --- | --- | --- |
-| **Nhìn thấy ý định** | Dễ nhìn ngay trên declaration | Phải truy vết rule registry/file |
-| **Phạm vi cập nhật** | Sửa một hoặc nhiều source files | Có thể sửa một policy trung tâm |
-| **Phụ thuộc source** | Target phải biết annotation type | Target có thể không cần import annotation |
-| **Coupling** | Với annotation API/metadata | Với names, signatures, package patterns |
-| **Độ chính xác ở method** | Dễ đánh dấu trực tiếp | Cần selector đủ chặt và resolver đúng |
-| **Tự phủ class mới** | Class mới cần được đánh dấu hoặc meta-rule | Pattern có thể tự match class mới |
-| **Nguy cơ bỏ sót** | Developer quên annotation | Config không cập nhật khi rename/move |
-| **Nguy cơ áp quá rộng** | Ít nếu đánh dấu hẹp | Cao nếu selector rộng và không kiểm soát |
-| **Bên sở hữu policy** | Thường là code owner | Có thể tách cho policy/ops owner |
-| **Thay theo môi trường** | Cần một cơ chế điều kiện riêng | Có thể dễ hơn nếu runtime hỗ trợ |
-| **Refactoring** | IDE thường nhìn annotation trực tiếp | String selector/regex dễ lỗi khi rename |
-| **Review / audit** | Theo source diff | Theo config diff/policy approvals |
-| **Runtime overhead** | Phụ thuộc reader/interceptor | Cũng phụ thuộc reader/interceptor |
-| **Khả năng dùng third-party types** | Không luôn sửa source được | Selector/weaver có thể bao code ngoài nếu hỗ trợ |
-| **Rollback** | Gắn với source/rebuild/deploy | Tùy snapshot/reload/deployment contract |
-| **Test cốt lõi** | Annotation discovery + interception | Rule validation + matching + interception |
+| **Visibility of intent** | Easy to see right on declaration | Must trace rule registry/files |
+| **Scope of updates** | Edit one or multiple source files | Can edit a central policy |
+| **Source dependency** | Target must know annotation type | Target may avoid importing annotations |
+| **Coupling** | To annotation API/metadata | To names, signatures, package patterns |
+| **Method-level precision** | Easy to mark directly | Needs tight selectors and accurate resolvers |
+| **Auto-covering new classes** | New classes need marking or meta-rules | Patterns can auto-match new classes |
+| **Risk of omission** | Developers forget annotations | Config goes stale on renames/moves |
+| **Risk of overmatching** | Low if narrowly marked | High if selectors are broad and unchecked |
+| **Policy owner** | Usually code owner | Can be separated to policy/ops owners |
+| **Varying by environment** | Needs a separate conditional mechanism | Can be easier if runtime supports it |
+| **Refactoring** | IDEs generally track annotations directly | String selectors/regexes break easily on renames |
+| **Review / audit** | Via source diffs | Via config diffs/policy approvals |
+| **Runtime overhead** | Depends on reader/interceptor | Also depends on reader/interceptor |
+| **Usability on third-party types** | Cannot always edit source | Selectors/weavers can cover external code if supported |
+| **Rollback** | Tied to source/rebuild/deploy | Depends on snapshot/reload/deployment contract |
+| **Core tests** | Annotation discovery + interception | Rule validation + matching + interception |
 
-Không thể quyết định chỉ bằng “annotation hiện đại hơn” hoặc “config linh hoạt hơn”. Phải cân nhắc **chủ sở hữu concern, độ rộng coverage, kỳ vọng deployment và hậu quả khi match sai**.
+You cannot decide simply by saying "annotations are more modern" or "config is more flexible." Weigh **concern ownership, coverage breadth, deployment expectations, and consequences of mismatches**.
 
-## 6. Rule trong mã cũng có thể tồn tại mà không dùng annotation
+## 6. Rules in Code Can Also Exist Without Annotations
 
-Một API Java có thể tự khai báo rule bằng code:
+A Java API can declare rules in code itself:
 
 ~~~java
 boolean shouldObserve(Method method) {
@@ -241,9 +241,9 @@ boolean shouldObserve(Method method) {
 }
 ~~~
 
-Đây là fragment minh họa, `Method` cần import. Rule đó nằm trong mã nhưng **không phải metadata annotation**. Vì thế so sánh đúng không chỉ là “annotation vs XML/YAML”: có thể có **programmatic configuration**, aspect language declarations, policy registry, generated metadata và nhiều cách kết hợp.
+This is an illustrative fragment; `Method` requires an import. That rule lives in code yet **is not annotation metadata**. Thus the real comparison is not merely "annotations vs XML/YAML": there can be **programmatic configuration**, aspect language declarations, policy registries, generated metadata, and combinations thereof.
 
-Hai chiều độc lập:
+Two independent axes:
 
 ~~~text
 WHERE RULE IS STORED:
@@ -253,23 +253,23 @@ HOW INTERCEPTION HAPPENS:
   proxy / dispatcher / compile-time weaving / binary weaving / load-time weaving
 ~~~
 
-Một external file có thể chỉ chọn target cho compile-time weaver; một `@Observed` có thể được JDK proxy handler đọc. Không gộp hai trục này làm một.
+An external file can select targets for a compile-time weaver; an `@Observed` annotation can be read by a JDK proxy handler. Do not collapse these two axes into one.
 
-## 7. Java 17 hoàn chỉnh: cùng target, hai nguồn lựa chọn advice
+## 7. Complete Java 17 Example: Same Target, Two Advice Selection Sources
 
-Ví dụ này dùng **JDK dynamic proxy**, không phải một engine AOP với ngôn ngữ pointcut riêng. Mục đích là minh họa **quy tắc chọn lời gọi** từ hai nguồn có thể khác nhau trong khi **cơ chế can thiệp và target giữ nguyên**.
+This example uses a **JDK dynamic proxy**, not an AOP engine with its own pointcut language. The goal is illustrating how **call selection rules** from two sources can differ while **the interception mechanism and target stay identical**.
 
-Định nghĩa:
+Definitions:
 
-- `@Observed` có retention `RUNTIME` được gắn trực tiếp lên `Core.submit(String)`.
-- `fromAnnotations()` chọn implementation methods có `@Observed`.
-- `fromExternalNames(Set<String>)` dùng một tập tên method, đại diện cho **nội dung đã được load từ cấu hình ngoài**. Trong demo tập tên được truyền bằng `Set.of` để chương trình chạy không phụ thuộc file; trong ứng dụng thật bạn có thể parse file có schema/validation.
-- `wrap()` dùng **cùng một JDK proxy handler**, chỉ khác `Rule` mà nó nhận.
-- Hai proxy ngoài `externalV1` và `externalV2` thể hiện **hai snapshot cấu hình khác nhau**: V1 chỉ chọn `inspect`, V2 chỉ chọn `submit`. **Không có hot-reload tự động:** V2 được tạo thành proxy mới.
-- Raw `core.submit("A")` không qua proxy, nên không chạy advice dù method có annotation.
-- `byAnnotation.internal("E")` đi qua proxy cho method `internal` không đánh dấu; core gọi `this.submit("E")` nên nested call bỏ qua wrapper.
+- `@Observed` with `RUNTIME` retention is placed directly on `Core.submit(String)`.
+- `fromAnnotations()` selects implementation methods carrying `@Observed`.
+- `fromExternalNames(Set<String>)` uses a set of method names representing **content loaded from external configuration**. In the demo, names are passed via `Set.of` so the program runs without file dependencies; in real applications, you can parse files with schema/validation.
+- `wrap()` uses **the exact same JDK proxy handler**, differing only in the `Rule` it receives.
+- Two external proxies `externalV1` and `externalV2` demonstrate **two different configuration snapshots**: V1 selects only `inspect`, while V2 selects only `submit`. **No automatic hot reload:** V2 is constructed as a new proxy.
+- Raw `core.submit("A")` bypasses proxies, so it runs no advice despite the method's annotation.
+- `byAnnotation.internal("E")` goes through the proxy for the unmarked `internal` method; `core` calls `this.submit("E")`, so the nested call bypasses the wrapper.
 
-Tạo file `AspectSelectionDemo.java`:
+Create the file `AspectSelectionDemo.java`:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -371,14 +371,14 @@ public final class AspectSelectionDemo {
 }
 ~~~
 
-Biên dịch bằng Java 17 trở lên:
+Compile with Java 17 or higher:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AspectSelectionDemo.java
 java AspectSelectionDemo
 ~~~
 
-Đầu ra thực tế **đã được kiểm chứng bằng `javac --release 17` và JVM**:
+Actual output **verified with `javac --release 17` and the JVM**:
 
 ~~~text
 CORE submit A
@@ -405,136 +405,136 @@ INTERNAL saved:E
 ASSERT submissions=5
 ~~~
 
-### 7.1. Vì sao cùng `Core.submit` lúc có advice, lúc không?
+### 7.1. Why Does the Same `Core.submit` Sometimes Have Advice and Sometimes Not?
 
-`core.submit("A")` gọi target trực tiếp, không có interceptor. `byAnnotation.submit("B")` đi qua proxy có rule kiểm `@Observed`, nên in before/after. `externalV1.submit("C")` vẫn đi qua proxy nhưng rule V1 không chọn `submit`, nên không in advice. `externalV2.submit("D")` cũng đi qua proxy nhưng rule V2 chọn `submit`, nên có advice.
+`core.submit("A")` calls the target directly, with no interceptor. `byAnnotation.submit("B")` passes through a proxy with a rule checking `@Observed`, so it prints before/after. `externalV1.submit("C")` passes through a proxy yet rule V1 does not select `submit`, so it prints no advice. `externalV2.submit("D")` also passes through a proxy and rule V2 selects `submit`, so advice runs.
 
-**Cơ chế proxy giống nhau. Chính nguồn rule thay đổi tập lời gọi được chọn.** Và dù annotation hiện diện trên `submit` ở cả bốn cases, annotation không tự ép advice xuất hiện.
+**The proxy mechanism is identical. The rule source changes the selected call set.** And although the annotation sits on `submit` in all four cases, the annotation does not force advice to appear by itself.
 
-### 7.2. Vì sao `inspect()` được quan sát theo V1 nhưng không theo annotation?
+### 7.2. Why Is `inspect()` Observed Under V1 Yet Not Under Annotation?
 
-`inspect()` không có `@Observed`. Rule annotation không chọn, nên `byAnnotation.inspect()` chỉ chạy core. Rule external V1 lại chứa tên `inspect` nên chọn nó, dù source `Core.inspect` không có annotation.
+`inspect()` lacks `@Observed`. The annotation rule does not select it, so `byAnnotation.inspect()` runs only core. External rule V1 contains the name `inspect` and selects it, even though `Core.inspect` has no annotation in source.
 
-Đây là lợi thế của external selection khi không muốn sửa source. Đồng thời, nếu V1 bị cấu hình quá rộng hoặc sai, nó cũng có thể chọn một method không mong muốn.
+This is the advantage of external selection when avoiding source edits. Simultaneously, if V1 is misconfigured or overly broad, it can select an unintended method.
 
-### 7.3. Vì sao thay V1 sang V2 không sửa `Core`?
+### 7.3. Why Does Switching V1 to V2 Not Modify `Core`?
 
-Dữ liệu rule được truyền vào `fromExternalNames` bằng immutable snapshot `Set.copyOf`. Khi tạo `externalV2`, chương trình cấp rule khác cho một **proxy instance mới**. Core method declarations và `@Observed` giữ nguyên.
+Rule data is passed into `fromExternalNames` as an immutable snapshot `Set.copyOf`. When creating `externalV2`, the program supplies a different rule to a **new proxy instance**. `Core` method declarations and `@Observed` stay untouched.
 
-**Không suy từ demo rằng file cấu hình production tự reload.** Thực tế muốn cập nhật policy đang chạy cần loader, validation, publication và lifecycle.
+**Do not infer from the demo that production config files auto-reload.** In reality, updating a live policy requires loaders, validation, publication, and lifecycles.
 
-### 7.4. Vì sao `INTERNAL saved:E` không có advice?
+### 7.4. Why Does `INTERNAL saved:E` Have No Advice?
 
-`byAnnotation.internal("E")` đi qua proxy, nhưng method `internal` không có `@Observed` nên handler delegate cho core. Bên trong `Core.internal` là lời gọi `this.submit("E")` trên core, **không đi qua proxy**. Annotation vẫn nằm trên `submit`, nhưng interception không quan sát internal execution ấy.
+`byAnnotation.internal("E")` enters the proxy, yet `internal` lacks `@Observed`, so the handler delegates to `core`. Inside `Core.internal`, the call `this.submit("E")` executes on `core` itself, **without passing through the proxy**. The annotation still sits on `submit`, yet interception does not observe that internal execution.
 
-Một bytecode weaver instrument execution join point thực có thể bao phủ self-call tùy capability; **đổi rule ngoài hay trong mã không tự chữa giới hạn của proxy**.
+A bytecode weaver instrumenting real execution join points may cover self-calls depending on capability; **changing rules externally or in code does not fix proxy limitations**.
 
-### 7.5. Vì sao chỉ tính `submissions=5`?
+### 7.5. Why Does It Only Count `submissions=5`?
 
-Các lượt submit là `A`, `B`, `C`, `D` và `E`. Advice có thể xuất hiện hoặc không, nhưng trong ví dụ mỗi đường đã gọi target đúng một lần, nên counter bằng 5. Điều này giúp tách **số lần business execution** và **số lần advice được áp dụng**.
+The submit calls are `A`, `B`, `C`, `D`, and `E`. Advice may appear or not, yet in the example each path invoked the target once, so the counter equals `5`. This separates **business execution count** from **advice application count**.
 
-### 7.6. Những giới hạn có chủ đích của demo
+### 7.6. Intentional Limitations of the Demo
 
-- External config được **mô phỏng bằng Set**, không parser file, không remote registry và không hot reload. Nó đủ để so *nguồn rule* nhưng không minh họa I/O config thật.
-- Rule external so mỗi `method.getName()`, không phân biệt overloaded signatures. Một hệ thống thật cần selector chặt hơn.
-- Handler không nhằm xử lý đầy đủ `equals/hashCode/toString`, access policy hoặc classloader/plugin corner cases.
-- Demo minh họa interface proxy, không phải structural introduction hay field/constructor weaving.
-- Rule V1/V2 được tạo cho cùng core, nên đọc/ghi core state chia sẻ; các proxy khác nhau không tự tạo transaction/isolation.
-- `Set.copyOf` làm snapshot của names, không bảo đảm schema compatibility hoặc rule đã được xác minh.
-- `println` dùng để nhìn rõ thứ tự events; trong ứng dụng thật, logging/metrics có lỗi, độ trễ và chính sách privacy riêng.
+- External config is **simulated with a `Set`**, without file parsers, remote registries, or hot reload. It suffices to compare *rule sources* without illustrating real config I/O.
+- The external rule checks only `method.getName()`, without distinguishing overloaded signatures. A production system needs tighter selectors.
+- The handler does not aim to handle `equals/hashCode/toString`, access policies, or classloader/plugin corner cases completely.
+- The demo illustrates interface proxies, not structural introductions or field/constructor weaving.
+- Rules V1/V2 wrap the same `core`, reading/writing shared core state; separate proxies do not create transactions/isolation automatically.
+- `Set.copyOf` snapshots names; it does not verify schema compatibility or validate rules.
+- `println` is used to show event order clearly; in real applications, logging/metrics have their own failure modes, latency, and privacy policies.
 
-## 8. External rule cần schema và bộ kiểm tra nghiêm túc
+## 8. External Rules Need Schemas and Rigorous Validation
 
-Ví dụ chỉ chọn theo `method.getName()` là cố tình đơn giản. Trong production, hai overloads:
+Selecting solely by `method.getName()` in the example is intentionally simplified. In production, two overloads:
 
 ~~~java
 String submit(String id);
 String submit(String id, boolean urgent);
 ~~~
 
-đều có cùng `getName() == "submit"`. Nếu rule chỉ nhắm một overload, cần biết:
+both share `getName() == "submit"`. If a rule targets only one overload, it needs:
 
 - Declaring type / inherited method.
 - Method name.
-- Parameter types và return type khi thích hợp.
-- Join point kind: call hay execution.
-- Public/private/static/final và giới hạn engine.
-- Method annotations, type annotations nếu rule cần.
+- Parameter types and return type when appropriate.
+- Join-point kind: call or execution.
+- Public/private/static/final and engine limits.
+- Method annotations, type annotations if required by rule.
 - Classloader/module scope.
 - Include/exclude precedence.
 
-Một selector sai có thể gây **false positive** (chọn method không nên chọn) hoặc **false negative** (bỏ sót method cần được chọn).
+A flawed selector can cause **false positives** (selecting unintended methods) or **false negatives** (missing methods that must be selected).
 
-### 8.1. Tránh dùng tên package như hợp đồng không đổi
+### 8.1. Avoid Treating Package Names as Immutable Contracts
 
-Các tên package/type là phần cấu trúc mã, có thể đổi khi refactor. Nếu external rules ghép trực tiếp vào tên, cần kiểm rằng rename/move làm cập nhật policy. Có thể dùng marker interface, annotation ổn định hoặc một contract rõ hơn làm anchor, dù chúng cũng có tradeoff.
+Package/type names are part of code structure and can change during refactors. If external rules bind directly to names, verify that renames/moves update policies too. You can use marker interfaces, stable annotations, or clearer contracts as anchors, though they also carry trade-offs.
 
-### 8.2. Cấu hình không hợp lệ phải có chính sách
+### 8.2. Invalid Configuration Must Have a Policy
 
-Những lỗi cần phát hiện:
-- Method/type không tồn tại trong version mới.
-- Selector hợp lệ cú pháp nhưng match 0 join points ngoài mong muốn.
-- Rule match quá nhiều join points.
-- Điều kiện `include` và `exclude` mâu thuẫn.
-- Hai policies có precedence không xác định.
-- Value vượt mức cho phép hoặc thiếu parameter.
-- Rule đòi join point kind mà current interceptor không hỗ trợ.
-- External config tham chiếu classloader không tồn tại.
+Errors to detect:
+- Method/type missing in the new version.
+- Syntactically valid selector matching 0 join points unexpectedly.
+- Rule matching too many join points.
+- Conflicting `include` and `exclude` conditions.
+- Two policies with undefined precedence.
+- Out-of-range values or missing parameters.
+- Rule requiring a join-point kind unsupported by the current interceptor.
+- External config referencing a nonexistent classloader.
 
-Có thể **fail-fast**, chặn rollout, cảnh báo hoặc dùng fallback tùy concern. Với authorization, lỗi rule mà âm thầm bỏ can thiệp có thể tạo lỗ hổng; với metrics, fail-open theo hợp đồng có thể được chấp nhận hơn.
+You can **fail-fast**, block rollout, warn, or fall back depending on the concern. For authorization, a rule error silently skipping interception creates a vulnerability; for metrics, contractual fail-open may be acceptable.
 
-## 9. Khi policy là bắt buộc: tính bao phủ quan trọng hơn chỗ đặt rule
+## 9. When Policies Are Mandatory: Coverage Matters More Than Rule Location
 
-Hãy phân biệt ba loại concern:
+Distinguish three concern types:
 
-| Concern | Nếu bỏ sót một method | Chính sách thường cần cân nhắc |
+| Concern | If One Method Is Missed | Policy to Consider |
 | --- | --- | --- |
-| Metrics best-effort | Mất một số quan sát | Alert/coverage report, đôi khi fail-open |
-| Audit tuân thủ | Có thể mất bằng chứng quan trọng | Enforce tại boundary đáng tin, fail-closed hoặc durable audit design |
-| Authorization | Có thể cho hành động trái quyền | Default-deny / policy-as-code, test bypass toàn diện |
-| Retry | Có thể bỏ retry hoặc áp retry nguy hiểm | Chỉ chọn idempotent/transient paths |
-| Cache | Có thể gọi business dư hoặc trả dữ liệu sai | Key/TTL/auth isolation và tests |
+| Best-effort metrics | Loses some observability | Alerts/coverage reports, sometimes fail-open |
+| Compliance audit | May lose critical evidence | Enforce at trusted boundary, fail-closed or durable audit design |
+| Authorization | May permit unauthorized action | Default-deny / policy-as-code, comprehensive bypass tests |
+| Retry | May skip retry or apply unsafe retry | Select only idempotent/transient paths |
+| Cache | May call business logic unnecessarily or return wrong data | Key/TTL/auth isolation and tests |
 
-**Không có vị trí lưu rule nào tự đảm bảo coverage.**
+**No rule storage location guarantees coverage by itself.**
 
-- In-code annotation: có thể **quên đặt dấu**.
-- External config: có thể **pattern sai hoặc stale sau refactor**.
-- Cả hai: có thể **đúng selector nhưng runtime call bypass proxy**, class không woven hoặc advice bị short-circuit bởi layer khác.
+- In-code annotations: someone can **forget to add the marker**.
+- External config: patterns can be **wrong or stale after refactoring**.
+- Both: selectors may be **accurate yet runtime calls bypass the proxy**, classes go unwoven, or advice is short-circuited by another layer.
 
-Với những chính sách bảo mật quan trọng, cần thiết kế enforcement ở trust boundary, không chỉ “thấy annotation” hoặc “file config đã có dòng”.
+For critical security policies, design enforcement at trust boundaries rather than merely "seeing an annotation" or "having a line in a config file."
 
-### 9.1. Explicit opt-in vs default-on
+### 9.1. Explicit Opt-In vs Default-On
 
-- **Opt-in bằng annotation:** chỉ những methods được đánh dấu mới nhận concern. Kiểm soát hẹp, ít bất ngờ, nhưng dễ bỏ sót.
-- **Default-on bằng external rule:** toàn bộ methods trong scope nhận concern trừ khi được exclude. Bao phủ rộng, nhưng tăng nguy cơ tác động tới internal helpers, methods sensitive hoặc performance-critical.
-- **Hybrid:** rule rộng chỉ áp cho contract marker rõ; exceptions được quản lý có review; quan trọng nhất là có test phát hiện thiếu coverage.
+- **Opt-in via annotation:** only marked methods receive the concern. Narrow control, fewer surprises, yet easy to miss one.
+- **Default-on via external rule:** all methods in scope receive the concern unless excluded. Broad coverage, yet raises risk of hitting internal helpers, sensitive methods, or performance-critical paths.
+- **Hybrid:** broad rules apply only to clear contract markers; exceptions are managed via review; most importantly, tests detect missing coverage.
 
-Không có một câu trả lời chung. Hãy chọn theo **hậu quả của false negative so với false positive**.
+There is no one-size-fits-all answer. Choose based on the **consequence of false negatives versus false positives**.
 
-## 10. Refactoring: ai sẽ phát hiện rule bị lệch?
+## 10. Refactoring: Who Will Catch Drifted Rules?
 
-### 10.1. Rename method khi annotation nằm trên method
+### 10.1. Renaming a Method When the Annotation Is on the Method
 
-Nếu developer đổi tên `submit` thành `placeOrder` nhưng giữ `@Observed` trên declaration mới, metadata vẫn nằm cạnh method. Tuy nhiên, runtime interception có thể khác nếu pointcut khác còn phụ thuộc tên cũ, proxy interface thay đổi hoặc class đã woven không được rebuild.
+If a developer renames `submit` to `placeOrder` while keeping `@Observed` on the new declaration, metadata stays next to the method. However, runtime interception can still change if another pointcut depends on the old name, the proxy interface changed, or woven classes were not rebuilt.
 
-### 10.2. Rename method khi external rule theo tên
+### 10.2. Renaming a Method When External Rules Match by Name
 
-Config `"submit"` có thể **không match** method `placeOrder` mới. Source build vẫn thành công nếu không có kiểm rule; lỗi chỉ xuất hiện dưới dạng thiếu metrics/audit/authorization trong production.
+Config `"submit"` can **fail to match** the new `placeOrder` method. Source builds still succeed if no rule check exists; the bug surfaces only as missing metrics/audits/authorization in production.
 
-Do đó cần **configuration-to-code validation** ở build/integration:
-- Resolve selector trên artifact đã build.
-- Assert expected matched-method set.
-- Fail nếu mandatory rule có 0 matches.
-- Assert không match ngoài type/module cho phép.
-- So difference giữa matched sets của hai versions.
+Therefore, **configuration-to-code validation** is needed at build/integration time:
+- Resolve selectors against the built artifact.
+- Assert the expected matched-method set.
+- Fail if mandatory rules have 0 matches.
+- Assert no matches outside permitted types/modules.
+- Diff matched sets across two versions.
 
-### 10.3. Signature changes và overloads
+### 10.3. Signature Changes and Overloads
 
-Một rule đặt bằng method name có thể không biết parameter types thay đổi. Annotation gắn cùng declaration có thể theo refactor tốt hơn, nhưng nếu method được chia tách, annotation không tự chọn đúng boundary. Dù lựa chọn nguồn rule nào, **chủ sở hữu business contract phải quyết định lại ý nghĩa can thiệp** sau refactor lớn.
+A rule matching by method name may not notice parameter type changes. Annotations attached directly to declarations survive refactors better, yet if a method is split apart, annotations do not automatically pick the right boundary. Regardless of rule source, **the business contract owner must re-verify interception intent** after major refactors.
 
-## 11. Versioning: rule cũng là một phần của bản phát hành
+## 11. Versioning: Rules Are Also Part of the Release
 
-Một application version không chỉ bao `.java`/`class` mà còn gồm:
+An application version includes not only `.java`/`.class` files, but also:
 
 ~~~text
 Runtime behavior =
@@ -545,46 +545,46 @@ Runtime behavior =
 + classloader and deployment topology
 ~~~
 
-Nếu code mới chạy với config cũ, external rule có thể bỏ lỡ methods đã đổi tên hoặc match nhầm methods mới. Nếu code cũ chạy với config mới, rule có thể tham chiếu API chưa tồn tại.
+If new code runs with old config, external rules may miss renamed methods or match unintended new methods. If old code runs with new config, rules may reference APIs that do not yet exist.
 
-Với annotations, code và metadata thường đi cùng commit/build, nhưng advice implementation có thể nằm ở module khác với version riêng. Cả hai mô hình vẫn cần compatibility policy.
+With annotations, code and metadata typically travel in the same commit/build, yet the advice implementation may live in another module with its own version. Both models still require compatibility policies.
 
-### 11.1. Configuration drift giữa môi trường
+### 11.1. Configuration Drift Across Environments
 
-Dev có thể bật tracing, staging tắt và production bật audit bắt buộc. Nếu không có **environment matrix**, team có thể test một đường khác đường sẽ release. Metadata annotation có thể giống nhau nhưng **cách diễn giải** bị external settings điều chỉnh.
+Dev may enable tracing, staging disable it, and production require mandatory auditing. Without an **environment matrix**, teams can test one execution path and release another. Annotation metadata may stay identical while **interpretation** is altered by external settings.
 
-Một bảng kiểm:
-- Rules đang active ở từng môi trường.
-- Danh sách join points được match.
-- Thứ tự aspects/advice.
-- Runtime mechanism và classloader.
-- Policy về missing rule/unknown field.
-- Tín hiệu giám sát sau rollout.
+Checklist:
+- Active rules per environment.
+- Matched join-point lists.
+- Aspect/advice ordering.
+- Runtime mechanisms and classloaders.
+- Policies for missing rules/unknown fields.
+- Post-rollout monitoring signals.
 
-### 11.2. Version rules cùng artifact hay độc lập?
+### 11.2. Version Rules with the Artifact or Independently?
 
-Cấu hình ngoài độc lập có thể cho phép vận hành linh hoạt; nhưng càng tách lifecycle, càng cần:
-- Schema version.
-- Minimum/maximum compatible application version.
+Independent external configuration offers operational flexibility; however, the more decoupled lifecycles become, the more you need:
+- Schema versioning.
+- Minimum/maximum compatible application versions.
 - Signature validation.
-- Owner approval và change log.
+- Owner approvals and change logs.
 - Rollback semantics.
-- Canary/shadow matching để phát hiện coverage trước khi apply.
+- Canary/shadow matching to detect coverage shifts prior to applying.
 
-## 12. Khi cần hot reload cấu hình động
+## 12. When Hot Reload of Dynamic Config Is Needed
 
-Nếu ứng dụng muốn đổi selectors khi đang chạy, cần hiểu **hai việc độc lập**:
+If an application wants to change selectors while running, understand **two independent requirements**:
 
-1. Thay đổi **rule data**.
-2. Đảm bảo **cơ chế interception có thể quan sát tập join points mới**.
+1. Changing the **rule data**.
+2. Ensuring the **interception mechanism can observe the new set of join points**.
 
-Một proxy đã tạo có handler đọc rule qua một `AtomicReference<ImmutableRuleSet>` có thể cho phép đổi policy matching trên **những methods đã đi qua proxy**. Nhưng nó **không làm raw target calls bỗng đi qua proxy**, cũng không tự instrument constructor/field/private execution.
+An existing proxy whose handler reads rules via `AtomicReference<ImmutableRuleSet>` can allow changing matching policies across **methods already passing through the proxy**. Yet it **does not make raw target calls suddenly route through the proxy**, nor does it automatically instrument constructors/fields/private executions.
 
-Một compile-time weaver đã chỉ weave một số methods có thể không có hook ở một method ngoài tập đó. Thay rule ngoài để chọn method mới **không giúp method ấy có advice hook nếu chưa được instrument**.
+A compile-time weaver that wove only selected methods may have no hooks on methods outside that set. Updating external config to select a new method **will not give that method an advice hook if it was never instrumented**.
 
-### 12.1. Snapshot rule không được half-applied
+### 12.1. Rule Snapshots Must Never Be Half-Applied
 
-Với dynamic config nên:
+For dynamic config:
 
 ~~~text
 read and parse candidate config
@@ -595,29 +595,29 @@ compute immutable RuleSet version N+1
          |
 publish atomically to dispatcher
          |
-old in-flight invocations -> policy snapshot N, nếu hợp đồng chọn vậy
+old in-flight invocations -> policy snapshot N, if contract chooses so
 new invocations -> policy snapshot N+1
 ~~~
 
-Đây là **mô hình thiết kế**, không phải API sẵn có. Nếu dispatcher kiểm các mutable fields bị thay từng phần, hai requests có thể thấy rule hỗn hợp nửa cũ nửa mới.
+This is a **design pattern**, not a built-in API. If a dispatcher reads mutable fields updated piecemeal, two requests can observe a mixed half-old, half-new rule set.
 
-Ngoài ra phải xác định **thời điểm chụp snapshot**: lúc proxy call bắt đầu, mỗi join point, hay mỗi attempt trong retry? Nếu một operation gồm nhiều calls và policy đổi giữa chừng, có thể cần version pinning theo logical request.
+You must also specify **when the snapshot is captured**: at the start of the proxy call, at each join point, or on each retry attempt? If an operation spans multiple calls and policy changes mid-flight, logical-request version pinning may be needed.
 
-### 12.2. Rollback và quyền thay đổi rules
+### 12.2. Rollback and Authority to Change Rules
 
-Nếu đổi external rule có thể làm bật/tắt authorization, quyền sửa config tương đương **quyền thay policy bảo mật**. Cần authentication/authorization cho control plane, code review hoặc approvals, event audit, immutable histories và rollback an toàn.
+If changing an external rule can enable/disable authorization, permission to edit config equals **permission to change security policy**. You need authentication/authorization on the control plane, code reviews or approvals, audit events, immutable histories, and safe rollbacks.
 
-Không biến “cấu hình không cần code deploy” thành “bất kỳ người có quyền ghi file đều có thể tắt security concern”.
+Do not turn "config without code deploys" into "anyone with file-write access can disable security concerns."
 
-### 12.3. Cấu hình theo tenant/request
+### 12.3. Per-Tenant/Request Configuration
 
-Một policy theo tenant cần làm rõ nguồn tenant identity đáng tin và isolation. Không đặt global mutable `currentTenant` để matcher dùng cho nhiều threads. Có thể truyền request context hoặc resolved policy theo invocation, nhưng lại phải xử lý ThreadLocal cleanup/async context propagation.
+A per-tenant policy must clarify trusted tenant identity sources and isolation. Never put a global mutable `currentTenant` for matchers to share across threads. You can pass request context or resolved policy per invocation, while still handling `ThreadLocal` cleanup/async context propagation properly.
 
-**Rule location không giải quyết thread safety hoặc security context**; đó là trách nhiệm riêng.
+**Rule location does not solve thread safety or security context**; those are separate responsibilities.
 
-## 13. Mô hình kết hợp: annotation làm tín hiệu ổn định, config làm chính sách
+## 13. Hybrid Model: Annotations as Stable Signals, Config as Policy
 
-Một phương án thường dễ bảo trì:
+An often maintainable approach:
 
 ~~~text
 SOURCE:
@@ -631,92 +631,92 @@ EXTERNAL:
     configure sampling rates and excludes
 ~~~
 
-Ví dụ là **mô tả kiến trúc**. Annotation định nghĩa **semantic contract ổn định**: đây là một business operation; config quyết định **concern nào có hiệu lực và mức nào**. Hai bên chia trách nhiệm.
+This example is an **architectural description**. The annotation defines a **stable semantic contract**: this is a business operation; configuration decides **which concerns apply and at what level**. The two sides divide responsibilities.
 
-Ưu điểm:
-- Giảm coupling rule với method names.
-- Đỡ phải sửa code khi đổi sampling/observability policy.
-- Dễ giới hạn class set bằng metadata đã review.
-- Cho phép công cụ tập trung phát hiện annotations trên artifact.
+Pros:
+- Reduces rule coupling to method names.
+- Avoids source edits when changing sampling/observability policies.
+- Easy to bound class sets using reviewed metadata.
+- Allows centralized tooling to discover annotations across artifacts.
 
-Rủi ro:
-- Cần hai chỗ để hiểu behavior: source và policy.
-- Annotation phải được tạo với retention/target phù hợp consumer.
-- Người viết method vẫn có thể quên annotation.
-- Rule ngoài vẫn có thể bị vô hiệu hóa hoặc thiếu ở môi trường.
-- Meta-annotation/interface inheritance behavior phải được định nghĩa rõ.
-- Nếu sử dụng security rules, default-deny và coverage tests vẫn phải có.
+Risks:
+- Must inspect two places to understand behavior: source and policy.
+- Annotations must be created with retention/targets compatible with consumers.
+- Method authors can still forget annotations.
+- External rules can still be disabled or missing in an environment.
+- Meta-annotation/interface inheritance behavior must be defined clearly.
+- If used for security rules, default-deny and coverage tests remain mandatory.
 
-**Hybrid không tự an toàn hơn**; nó chỉ chia rõ loại ý định và nhóm người quản lý.
+**Hybrid is not automatically safer**; it simply separates types of intent and owning teams.
 
-### 13.1. Phân biệt marker annotation và behavior configuration
+### 13.1. Distinguishing Marker Annotations from Behavior Configuration
 
-Một marker `@BusinessOperation` không nên được mô tả như “tự tạo metrics”; nó chỉ nói **method thuộc một tập có ý nghĩa miền**. Rule ngoài có thể ánh xạ marker sang advice và parameterize mức thu thập dữ liệu.
+A `@BusinessOperation` marker should not be described as "creates metrics automatically"; it only says **the method belongs to a domain-meaningful set**. External rules can map that marker to advice and parameterize collection levels.
 
-Điều này cũng giúp tránh đổi public code contract chỉ để thay một tỷ lệ sampling.
+This also avoids changing public code contracts merely to tweak a sampling rate.
 
-## 14. Tại sao annotation không nên chứa mọi tham số policy?
+## 14. Why Annotations Should Not Contain Every Policy Parameter
 
-Một annotation có thể có elements:
+An annotation can carry elements:
 
 ~~~java
 @Observed(level = "verbose", captureArguments = true)
 public Receipt pay(Request request) { ... }
 ~~~
 
-Đây là fragment minh họa, `Observed` phải khai báo các elements tương ứng. Nếu những tham số này liên quan secrets, external endpoints, sampling operational knobs hoặc tenant-specific settings, hardcode vào source dễ dẫn đến:
-- Bắt buộc rebuild/deploy chỉ để thay runtime knob.
-- Mỗi environment cần behavior khác nhưng bytecode annotation cố định.
-- Có nguy cơ lộ thông tin qua classfile/reflection.
-- Bùng nổ annotation attributes làm API khó ổn định.
+This is an illustrative fragment; `Observed` must declare the corresponding elements. If such parameters involve secrets, external endpoints, operational sampling knobs, or tenant-specific settings, hardcoding them in source easily leads to:
+- Forced rebuild/deploy just to tweak a runtime knob.
+- Each environment needing different behavior while bytecode annotations remain fixed.
+- Risk of exposing info via classfiles/reflection.
+- Annotation attribute bloat making APIs unstable.
 
-Một hướng: annotation thể hiện **ý nghĩa ổn định**, external policy quyết định **tần suất, destination, filters hoặc quyền bật/tắt** trong giới hạn security contract.
+One direction: annotations express **stable meaning**, while external policies decide **frequency, destinations, filters, or toggle permissions** within security contracts.
 
-Ngược lại, nếu policy cần được review như source vì ảnh hưởng bảo mật, đưa toàn bộ thông số ra một dynamic registry không có kiểm soát cũng là lựa chọn nguy hiểm.
+Conversely, if a policy requires source-level review due to security impact, moving all parameters into an ungoverned dynamic registry is equally dangerous.
 
-## 15. Đánh đổi về kiểm thử và debugging
+## 15. Trade-Offs in Testing and Debugging
 
-### 15.1. Với in-code annotation
+### 15.1. For In-Code Annotations
 
-Các test quan trọng:
-- `@Target`/`@Retention` đúng.
-- Annotation có mặt trên **đúng element**.
-- Reader kiểm interface hay implementation, method hay class?
-- Có support `@Inherited` hoặc meta-annotations không?
-- Overloaded methods không bị chọn nhầm.
-- Annotation có mặt nhưng **interceptor không chạy** trên raw/bypass paths.
-- Thay annotation value có đổi behavioral contract như dự định không?
+Key tests:
+- Correct `@Target`/`@Retention`.
+- Annotation present on **the right element**.
+- Does the reader inspect interface or implementation, method or class?
+- Are `@Inherited` or meta-annotations supported?
+- Overloaded methods are not mismatched.
+- Annotation present yet **interceptor does not run** on raw/bypass paths.
+- Changing annotation values changes the behavioral contract as intended.
 
-### 15.2. Với external configuration
+### 15.2. For External Configuration
 
-Các test quan trọng:
+Key tests:
 - Parser/schema validation.
-- Tất cả named types/methods resolve được trên artifact.
-- Rule match **đúng tập** join points, không chỉ match nonempty.
-- Renames làm tests fail rõ.
-- Include/exclude precedence hợp lý.
-- Rule version tương thích runtime artifact.
-- Hot reload hoặc snapshot publication đúng nếu hỗ trợ.
-- Failure policy khi config không đọc được/không hợp lệ.
-- Different environments không lệch ngoài chủ đích.
-- Unauthorized config changes bị chặn và audit.
+- All named types/methods resolve against the artifact.
+- Rules match the **exact set** of join points, not merely a nonempty set.
+- Renames fail tests loudly.
+- Include/exclude precedence makes sense.
+- Rule version is compatible with runtime artifact.
+- Hot reload or snapshot publication works properly if supported.
+- Failure policy when config is unreadable/invalid.
+- Different environments do not drift unintentionally.
+- Unauthorized config changes are blocked and audited.
 
-### 15.3. Với cả hai
+### 15.3. For Both
 
-- Test proxy/weaving đã **được cài thực**, không chỉ gọi matcher thuần.
-- Test đường có advice và đường **không nên có advice**.
-- Test exception và finally cleanup.
-- Test short-circuit/retry không đổi kết quả nghiệp vụ ngoài hợp đồng.
-- Test async completion và ThreadLocal/request context nếu dùng.
-- Test raw vs proxy target, self-invocation, loaders.
-- Test chạy đúng artifact phát hành thay vì bản raw.
-- Đo overhead/p95-p99 và số join points instrument.
+- Test that proxies/weaving are **actually installed**, not just calling pure matchers.
+- Test paths that should run advice and paths that **should not run advice**.
+- Test exceptions and `finally` cleanup.
+- Test short-circuits/retries do not violate business result contracts.
+- Test async completion and `ThreadLocal`/request context if used.
+- Test raw vs proxy targets, self-invocation, and classloaders.
+- Test running the real release artifact rather than raw builds.
+- Measure overhead/p95-p99 and count of instrumented join points.
 
-**Đọc được annotation hoặc validate được file config chưa phải integration test của AOP.**
+**Being able to read an annotation or validate a config file is not yet an AOP integration test.**
 
-## 16. Advice ordering không phải một vấn đề cú pháp đơn thuần
+## 16. Advice Ordering Is Not Purely a Syntax Issue
 
-Một application có thể dùng các concerns:
+An application may compose concerns:
 
 ~~~text
 Authorize
@@ -726,250 +726,250 @@ Authorize
               -> Target
 ~~~
 
-Thứ tự outer/inner có thể ảnh hưởng:
-- Kiểm quyền xảy ra trước hay sau cache hit.
-- Audit ghi attempted, returned hay committed.
-- Retry ở trong hay ngoài transaction.
-- Lock scope có giữ qua network I/O không.
-- Exception nào được advice phía ngoài quan sát.
+Outer/inner ordering affects:
+- Whether permission checks run before or after cache hits.
+- Whether audit records attempted, returned, or committed events.
+- Whether retries sit inside or outside transactions.
+- Whether lock scopes are held across network I/O.
+- Which exceptions outer advice observes.
 
-Annotation ngay trên method có thể ghi `@Authorized` và `@Cached` nhưng **thứ tự runtime không tự suy được** nếu không có precedence rule. External config có thể diễn đạt thứ tự tường minh, nhưng rule không được validate vẫn dễ thay đổi behavior ngoài ý muốn.
+Annotations right on a method may list `@Authorized` and `@Cached`, yet **runtime order cannot be inferred automatically** without a precedence rule. External config can express order explicitly, though unvalidated rules can still alter behavior unexpectedly.
 
-**Chỗ đặt rule không thay thế việc kiểm order và boundaries.**
+**Where rules live does not replace verifying order and boundaries.**
 
-## 17. Những sai lầm khi nghĩ “annotation dễ refactor hơn mọi external rule”
+## 17. Mistakes When Thinking "Annotations Refactor Easier Than All External Rules"
 
-Annotation thường theo declaration, nhưng vẫn có các tình huống:
-- Annotation nằm trên **interface method**, implementation ở class khác.
-- Overriding method không tự inherit method annotation theo mọi kiểu reflection lookup.
-- Method được refactor sang helper khiến annotation không còn trên public boundary cần bảo vệ.
-- Code generation tạo phương thức mới không copy metadata mong đợi.
-- Classloader nạp artifact cũ chưa chứa annotation.
-- Annotation `SOURCE` bị mất nếu reader chạy runtime.
-- Một type-level marker được scanner hiểu khác giữa hai module.
+Annotations usually follow declarations, yet pitfalls still arise:
+- The annotation sits on an **interface method**, while the implementation lives in another class.
+- Overriding methods do not automatically inherit method annotations under all reflection lookups.
+- Refactoring a method into helpers leaves the annotation off the public boundary needing protection.
+- Code generation creates new methods without copying expected metadata.
+- Classloaders load an old artifact missing the annotation.
+- `SOURCE`-retained annotations vanish if the reader runs at runtime.
+- A type-level marker is interpreted differently by scanners across two modules.
 
-Vì vậy annotation giảm một số **name-string drift** nhưng không miễn trừ integration tests.
+Thus annotations reduce some **name-string drift**, without exempting you from integration tests.
 
-## 18. Những sai lầm khi nghĩ “config ngoài dễ bật tắt tuyệt đối”
+## 18. Mistakes When Thinking "External Config Always Toggles Everything Cleanly"
 
-Nếu một external rule được cập nhật ở runtime, có thể gặp:
-- Proxy handler vẫn giữ snapshot cũ.
-- Weaver không instrument methods mới được chọn.
-- Cache pointcut match chưa invalidated.
-- Nhiều nodes nhận config mới vào các thời điểm khác nhau.
-- Một request đang chạy thấy hai phiên bản policy.
-- Rule update giữa hai retry attempts.
-- Config mới yêu cầu join point kind công cụ không hỗ trợ.
-- Security policy bị tắt ở một node khi node khác vẫn enforce.
+If an external rule updates at runtime, you may encounter:
+- Proxy handlers still holding old snapshots.
+- Weavers never having instrumented newly selected methods.
+- Pointcut match caches not invalidated.
+- Different nodes receiving new config at different times.
+- An in-flight request seeing two policy versions.
+- Rules updating between two retry attempts.
+- New config requiring a join-point kind unsupported by the tool.
+- Security policy disabled on one node while another node still enforces it.
 
-**Dynamic policy changes là một vấn đề distributed rollout/version consistency**, không chỉ một lệnh sửa file.
+**Dynamic policy changes are a distributed rollout/version consistency problem**, not merely editing a file.
 
-Khi behavior bắt buộc phải thống nhất trên nhiều instances, cân nhắc coordinated rollout, version telemetry, canary tests và chế độ an toàn khi policy mismatch.
+When behavior must stay consistent across instances, consider coordinated rollouts, version telemetry, canary tests, and safe modes on policy mismatches.
 
-## 19. Giảm chi phí runtime và rủi ro performance
+## 19. Reducing Runtime Overhead and Performance Risks
 
-Không có quy tắc annotation matching luôn nhanh hơn external matching hoặc ngược lại. Chi phí thường đến từ:
-- Số join points đã instrument.
-- Thời gian resolve `Method` và đọc metadata.
-- Chi phí parse/compile external selectors.
-- Cache matching table đúng classloader/version.
-- Thời gian thực thi advice (logging, metrics, network, lock).
-- Số lần `proceed` do retry hoặc nested interception.
-- Allocation per invocation / context propagation.
+There is no rule that annotation matching is always faster than external matching or vice versa. Costs usually stem from:
+- Number of instrumented join points.
+- Time resolving `Method` and reading metadata.
+- Cost of parsing/compiling external selectors.
+- Caching matching tables properly across classloaders/versions.
+- Advice execution time (logging, metrics, network, locks).
+- Number of `proceed` calls from retries or nested interception.
+- Per-invocation allocations / context propagation.
 
-Một chiến lược:
-1. Parse, validate và resolve selector lúc startup/build nếu phù hợp.
-2. Cache immutable match decisions theo method/signature/classloader.
-3. Không scan annotation graph hoặc regex từ đầu trong mọi hot invocation nếu không cần.
-4. Không nắm một global lock xuyên `proceed` chỉ để đọc config.
-5. Với live policy, dùng snapshot immutable có version và publication an toàn.
-6. Theo dõi size/eviction của cache khi loaders động có thể unload.
-7. Benchmark baseline không aspect, annotation selection và external selection trên **cùng target/workload**.
+A strategy:
+1. Parse, validate, and resolve selectors at startup/build when appropriate.
+2. Cache immutable match decisions per method/signature/classloader.
+3. Do not scan annotation graphs or regexes from scratch on every hot invocation unnecessarily.
+4. Do not hold a global lock across `proceed` just to read config.
+5. For live policies, use versioned immutable snapshots with safe publication.
+6. Monitor cache size/eviction when dynamic loaders can unload.
+7. Benchmark baseline without aspects, annotation selection, and external selection on the **same target/workload**.
 
-**Điểm quan trọng hơn một microbenchmark matcher là tính đúng của behavior**. Một rule sai chọn 10.000 methods thay vì 100 methods có thể gây overhead lớn dù mỗi lần kiểm chỉ vài nanoseconds.
+**More important than microbenchmarking the matcher is behavioral correctness.** A buggy rule selecting 10,000 methods instead of 100 can cause huge overhead even if each check takes only a few nanoseconds.
 
-## 20. Quy trình lựa chọn cho dự án
+## 20. Project Selection Process
 
-### Trường hợp A: người viết method muốn khai báo intent rõ
+### Case A: Method Authors Want to Declare Intent Clearly
 
-Chọn annotation khi:
-- Ý nghĩa ổn định thuộc API/domain contract.
-- Có quyền sửa source.
-- Team muốn các dấu được review cùng code.
-- Phạm vi nhỏ, từng method có vai trò rõ.
-- Việc quên dấu được kiểm bằng tests hoặc static analysis.
+Choose annotations when:
+- Stable meaning belongs to the API/domain contract.
+- You have permission to modify source.
+- The team wants markers reviewed alongside code.
+- Scope is small and individual methods have clear roles.
+- Missing markers are caught by tests or static analysis.
 
-Ví dụ: `@DomainCommand` làm metadata cho các method được xem là thao tác miền; policy bên ngoài có thể xác định logging/metrics theo group đó.
+Example: `@DomainCommand` marks methods considered domain operations; external policy can configure logging/metrics for that group.
 
-### Trường hợp B: policy chung do nhiều bên quản lý
+### Case B: Shared Policies Governed by Multiple Teams
 
-Cân nhắc external config khi:
-- Mọi method trong một phạm vi cần concern đồng nhất.
-- Không có quyền sửa source thư viện.
-- Team observability muốn đổi sampling hoặc exclusions.
-- Cần approvals/rollout/audit ở policy control plane.
-- Có kiểm thử selector drift và deployment compatibility.
+Consider external config when:
+- Every method in a scope needs a uniform concern.
+- You lack permission to edit library source.
+- The observability team wants to adjust sampling or exclusions.
+- Approvals/rollouts/audits are needed in a policy control plane.
+- Selector drift tests and deployment compatibility checks exist.
 
-### Trường hợp C: security hoặc audit bắt buộc
+### Case C: Mandatory Security or Auditing
 
-Đừng quyết chỉ theo tiện lợi.
-- Xác định **trust boundary thật sự**.
-- Định nghĩa default-deny/fail-closed khi appropriate.
-- Test tất cả entry paths, kể cả raw and self-invocation.
-- Ghi rõ coverage trên artifact runtime.
-- Cân nhắc đặt bắt buộc ở tầng không thể bypass dễ dàng.
-- Tách metadata khai báo, enforcement mechanism và resource transaction.
+Never decide based on convenience alone.
+- Identify the **real trust boundary**.
+- Define default-deny/fail-closed where appropriate.
+- Test all entry paths, including raw and self-invocation.
+- Document coverage on the runtime artifact.
+- Consider enforcing mandatory rules at a layer that cannot easily be bypassed.
+- Separate declarative metadata, enforcement mechanisms, and resource transactions.
 
-### Trường hợp D: cần chia code-domain intent với runtime operations
+### Case D: Need to Separate Code-Domain Intent from Runtime Operations
 
-Cân nhắc hybrid:
-- Annotation cho semantic grouping ổn định.
-- External policy cho metrics sampling, destinations, allow/exclude lists.
-- Immutable versioned snapshots với validation.
+Consider hybrid:
+- Annotations for stable semantic grouping.
+- External policies for metric sampling, destinations, allow/exclude lists.
+- Immutable versioned snapshots with validation.
 - Negative coverage tests.
-- Một công cụ báo tập joinpoints được match ở mỗi release.
+- Tooling reporting the matched join-point set on each release.
 
-## 21. Decision matrix thực tế
+## 21. Practical Decision Matrix
 
-| Câu hỏi | Nếu trả lời “có” | Hướng cần xem xét |
+| Question | If "Yes" | Direction to Consider |
 | --- | --- | --- |
-| Source là của mình và intent cần hiển thị cạnh method? | Có | Annotation trong code |
-| Cần instrument library mà mình không thể sửa source? | Có | External selector, nếu weaver/proxy coverage hỗ trợ |
-| Concern áp dụng mặc định lên cả module? | Có | External scope + exclusions hoặc marker contract |
-| Policy thay đổi thường xuyên theo vận hành? | Có | External config có reload/rollout được thiết kế |
-| Đây là điều kiện an ninh bắt buộc? | Có | Enforce tại trust boundary, test bypass; không tin vào dấu tự nó |
-| Rule theo method names dễ bị refactor? | Có | Annotation/marker, typed rules hoặc generated validation |
-| Muốn mọi developer thấy behavior dự kiến khi đọc source? | Có | Annotation/documented contract |
-| Muốn tránh phụ thuộc domain source với infrastructure annotation? | Có | External rules hoặc domain-stable marker |
-| Có nhiều môi trường khác nhau? | Có | Tách semantic intent khỏi operational knobs |
-| Không thể chấp nhận silent no-match? | Có | Fail-fast với assertion matched set |
-| Có toolchain weaving ổn định và ABI tests? | Có | Có thể tận dụng rule mạnh, nhưng vẫn test |
-| Chỉ cần theo dõi một hoặc hai operations? | Có | Cách đơn giản, tường minh, dễ test nhất |
+| Do we own the source and should intent appear next to the method? | Yes | In-code annotations |
+| Do we need to instrument a library whose source we cannot edit? | Yes | External selectors, if weaver/proxy coverage supports it |
+| Does the concern apply by default across a whole module? | Yes | External scope + exclusions or marker contracts |
+| Do policies change frequently for operations? | Yes | External config with designed reload/rollout |
+| Is this a mandatory security condition? | Yes | Enforce at trust boundary, test bypasses; never trust markers alone |
+| Are method-name rules fragile under refactoring? | Yes | Annotations/markers, typed rules, or generated validation |
+| Should every developer see expected behavior when reading source? | Yes | Annotations/documented contracts |
+| Want to avoid coupling domain source to infrastructure annotations? | Yes | External rules or domain-stable markers |
+| Are there multiple environments? | Yes | Separate semantic intent from operational knobs |
+| Is silent no-match unacceptable? | Yes | Fail-fast assertions on the matched set |
+| Is there a stable weaving toolchain and ABI tests? | Yes | Can leverage rich rules, still test thoroughly |
+| Only need to observe one or two operations? | Yes | Simplest, most explicit, easiest-to-test option |
 
-Không cần cố chọn một phương án cho toàn bộ application. Từng concern có risk/cost khác nhau và có thể dùng chiến lược khác nhau.
+You do not need to force one approach across the entire application. Each concern carries different risks/costs and can use a different strategy.
 
-## 22. Checklist triển khai
+## 22. Implementation Checklist
 
-### Xác định contract
+### Defining the Contract
 
-- [ ] Viết rõ concern nào, business boundary nào cần AOP.
-- [ ] Phân biệt annotation metadata, selector rule và interception mechanism.
-- [ ] Chọn source annotation, config ngoài hoặc hybrid với lý do cụ thể.
-- [ ] Ghi owner quyền sửa policy và người chịu trách nhiệm review.
-- [ ] Ghi expected joinpoints, positive coverage và negative coverage.
+- [ ] Clearly state which concerns and business boundaries need AOP.
+- [ ] Distinguish annotation metadata, selector rules, and interception mechanisms.
+- [ ] Choose source annotations, external config, or hybrid with concrete reasons.
+- [ ] Record owners authorized to edit policies and reviewers.
+- [ ] Record expected join points, positive coverage, and negative coverage.
 
-### Với annotation
+### For Annotations
 
-- [ ] `@Target`, `@Retention` đúng consumer.
-- [ ] Annotation trên đúng interface/implementation/type/method.
-- [ ] Metadata inheritance/meta-annotation/repeatable policy rõ.
-- [ ] Đổi declaration/refactor làm tests fail nếu coverage mất.
-- [ ] Không nhầm annotation với security hoặc transaction guarantee.
-- [ ] Không nhồi secrets/runtime knobs vào annotation values.
+- [ ] `@Target` and `@Retention` match the consumer.
+- [ ] Annotations sit on the right interface/implementation/type/method.
+- [ ] Metadata inheritance/meta-annotation/repeatable policies are clear.
+- [ ] Declaration/refactor changes fail tests if coverage drops.
+- [ ] Do not confuse annotations with security or transaction guarantees.
+- [ ] Never stuff secrets/runtime knobs into annotation values.
 
-### Với external config
+### For External Config
 
-- [ ] Có schema, version và validation.
-- [ ] Selector phân biệt overloads/signatures phù hợp.
-- [ ] File không match hoặc match quá rộng bị phát hiện.
-- [ ] Include/exclude và advice precedence được định nghĩa.
-- [ ] Config-to-code compatibility check chạy trong CI.
-- [ ] Reload/snapshot semantics được mô tả chính xác.
-- [ ] Quyền cập nhật config có kiểm soát và audit trail.
-- [ ] Có rollback plan cho rules.
-- [ ] Môi trường phát hành dùng policy artifact đúng version.
+- [ ] Schema, versioning, and validation exist.
+- [ ] Selectors distinguish overloads/signatures properly.
+- [ ] Unmatched files or overly broad matches are detected.
+- [ ] Include/exclude and advice precedence are defined.
+- [ ] Config-to-code compatibility checks run in CI.
+- [ ] Reload/snapshot semantics are accurately documented.
+- [ ] Permission to update config is controlled with an audit trail.
+- [ ] A rollback plan exists for rules.
+- [ ] Release environments use the matching versioned policy artifact.
 
-### Với cơ chế can thiệp
+### For the Interception Mechanism
 
-- [ ] Biết rõ join point kind và coverage của proxy/weaver.
-- [ ] Test gọi qua proxy vs raw target.
-- [ ] Test self-invocation, nested calls, exception/finally.
-- [ ] Test request đồng thời và async context nếu cần.
-- [ ] Tránh duplicate advice/retry/side effects không mong muốn.
-- [ ] Kiểm target classloader và build/deploy provenance.
-- [ ] Theo dõi matched set, errors, p95/p99, overhead và cache.
+- [ ] Join-point kinds and proxy/weaver coverage are clearly known.
+- [ ] Proxy vs raw target calls are tested.
+- [ ] Self-invocation, nested calls, and exception/`finally` paths are tested.
+- [ ] Concurrent requests and async contexts are tested if needed.
+- [ ] Unintended duplicate advice/retries/side effects are avoided.
+- [ ] Target classloaders and build/deploy provenance are verified.
+- [ ] Matched sets, errors, p95/p99, overhead, and caches are monitored.
 
-## 23. Các nhầm lẫn phổ biến
+## 23. Common Misconceptions
 
-1. **“Có annotation tức AOP tự chạy.”** Sai: annotation chỉ là metadata.
-2. **“Có file config là proxy tự xuất hiện.”** Sai: interception mechanism phải được cài.
-3. **“Không dùng annotation thì không thể viết AOP.”** Sai: structural, signature hoặc flow pointcuts có thể dùng nguồn khác.
-4. **“Rule ngoài luôn cần ít maintenance.”** Nó có thể stale khi refactor và yêu cầu validation.
-5. **“Annotation luôn tốt hơn config về bảo mật.”** Developer có thể bỏ sót hoặc code bypass interceptor.
-6. **“External config luôn hot-reload.”** Tùy build/load/proxy lifecycle và publication.
-7. **“Đổi V1 sang V2 trong demo nghĩa đổi file runtime.”** Demo tạo **proxy mới** với snapshot khác.
-8. **“Source metadata gần code nghĩa runtime coverage đầy đủ.”** Có thể thiếu weaver/proxy và self-call.
-9. **“Cấu hình theo method name phân biệt overloads.”** Không nếu không xét parameters.
-10. **“Rule match đúng là đủ.”** Còn phải intercept đúng actual invocation.
-11. **“Không có annotation nghĩa method không thể được instrument.”** Có thể chọn qua external rule.
-12. **“External rule chọn class final thì subclass proxy luôn dùng được.”** Cơ chế proxy có giới hạn riêng.
-13. **“Annotation ở interface tự là annotation ở implementation.”** Lookup semantics cần xác định.
-14. **“Tất cả loại join point được hỗ trợ chỉ vì config mô tả được.”** Tool có giới hạn capability.
-15. **“Một wildcard mới chỉ ảnh hưởng method hiện tại.”** Nó có thể match classes/methods được thêm về sau.
-16. **“Config owner không cần code review vì chỉ thay text.”** Config có thể thay bảo mật/hành vi quan trọng.
-17. **“Annotation review là đủ, không cần test.”** Chưa chứng minh advice thực sự chạy.
-18. **“Thay policy giữa hai requests luôn atomic.”** Cần immutable snapshot/publication.
-19. **“ThreadLocal current config tự lan qua executor.”** Không.
-20. **“Trình đọc metadata runtime tự thấy CLASS/SOURCE annotations.”** Retention quyết định khả năng reflection.
-21. **“Một record cache matcher có thể dùng bất kể classloader.”** Có thể sai type identity và leak loaders.
-22. **“Tăng thread count sửa overhead của mọi advice.”** Global lock/I/O có thể vẫn nghẽn.
-23. **“Trong code là static, bên ngoài là dynamic.”** Đây là hai trục độc lập.
-24. **“Một proxy có thể can thiệp mọi private/self-call.”** JDK interface proxy chỉ thấy đường caller qua proxy.
-25. **“Rule source đã đúng thì cả hệ thống không bị bypass.”** Need test mọi entry path.
-26. **“Fail-open luôn ổn khi annotation/config bị thiếu.”** Không với authorization bắt buộc.
-27. **“Sampling rates nên hardcode vào annotation ở mọi phương thức.”** Có thể làm migration vận hành khó.
-28. **“Muốn thêm advice cho methods chưa woven chỉ cần reload config.”** Hook có thể chưa tồn tại.
-29. **“Bản config mới chạy với binary cũ chắc phù hợp.”** Signature/version drift có thể phá matching.
-30. **“`Set.copyOf` tự động kiểm business validity của rules.”** Nó chỉ sao chép collection theo contract Java.
+1. **"Having an annotation makes AOP run automatically."** False: annotations are only metadata.
+2. **"Having a config file makes proxies appear automatically."** False: interception mechanisms must be installed.
+3. **"Without annotations you cannot write AOP."** False: structural, signature, or flow pointcuts can use other sources.
+4. **"External rules always need less maintenance."** They can go stale on refactors and require validation.
+5. **"Annotations are always better than config for security."** Developers can omit them or code can bypass interceptors.
+6. **"External config always hot-reloads."** Depends on build/load/proxy lifecycles and publication.
+7. **"Switching V1 to V2 in the demo meant reloading a runtime file."** The demo created a **new proxy** with a different snapshot.
+8. **"Source metadata near code means full runtime coverage."** Weavers/proxies and self-calls can still miss paths.
+9. **"Config by method name distinguishes overloads."** Not unless parameters are checked.
+10. **"Matching the right rule is enough."** Actual invocations must still be intercepted.
+11. **"No annotation means a method cannot be instrumented."** It can be selected via external rules.
+12. **"If an external rule selects a final class, subclass proxies always work."** Proxy mechanisms have their own constraints.
+13. **"Annotations on interfaces automatically exist on implementations."** Lookup semantics must be defined.
+14. **"All join-point kinds are supported just because config can describe them."** Tools have capability limits.
+15. **"A new wildcard affects only current methods."** It can match classes/methods added later.
+16. **"Config owners do not need code reviews because they only edit text."** Config can alter critical security/behavior.
+17. **"Annotation review is enough; no tests needed."** Does not prove advice actually runs.
+18. **"Updating policy between two requests is always atomic."** Immutable snapshots/publication are required.
+19. **"`ThreadLocal` current config auto-propagates across executors."** No.
+20. **"Runtime metadata readers automatically see `CLASS`/`SOURCE` annotations."** Retention governs reflection visibility.
+21. **"A matcher cache record works regardless of classloader."** It can confuse type identities and leak loaders.
+22. **"Adding threads fixes all advice overhead."** Global locks/I/O can still bottleneck.
+23. **"In-code is static; external is dynamic."** Those are two independent axes.
+24. **"A proxy intercepts all private/self-calls."** JDK interface proxies only see calls routed through the proxy.
+25. **"Once rule sources are right, the system cannot be bypassed."** Every entry path needs testing.
+26. **"Fail-open is always fine when annotations/config are missing."** Not for mandatory authorization.
+27. **"Sampling rates should be hardcoded into annotations on every method."** Makes operational migrations harder.
+28. **"To add advice to unwoven methods, just reload config."** Hooks may not exist there.
+29. **"New config running against old binaries will definitely match."** Signature/version drift can break matching.
+30. **"`Set.copyOf` automatically validates business rules."** It only copies collections per Java contracts.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Annotation và external config giống nhau ở điểm nào?  
-**Đáp án:** Cả hai có thể làm nguồn dữ liệu để chọn join points; không tự chạy advice.
+**Question 1.** What do annotations and external config have in common?  
+**Answer:** Both can act as data sources for selecting join points; neither runs advice on its own.
 
-**Câu 2.** Vì sao `core.submit("A")` không có advice dù `Core.submit` có `@Observed`?  
-**Đáp án:** Vì caller đi thẳng tới raw target, không qua proxy.
+**Question 2.** Why does `core.submit("A")` have no advice even though `Core.submit` has `@Observed`?  
+**Answer:** Because the caller goes straight to the raw target without passing through the proxy.
 
-**Câu 3.** `externalV1.inspect()` có advice mà `byAnnotation.inspect()` không, vì sao?  
-**Đáp án:** V1 chọn tên `inspect` qua rule ngoài, trong khi implementation method không có annotation `@Observed`.
+**Question 3.** Why does `externalV1.inspect()` have advice while `byAnnotation.inspect()` does not?  
+**Answer:** V1 selects the name `inspect` via the external rule, whereas the implementation method lacks `@Observed`.
 
-**Câu 4.** Đổi method name có rủi ro nào với external selector?  
-**Đáp án:** Selector cũ có thể match 0 methods hoặc chọn nhầm; cần validation và matched-set tests.
+**Question 4.** What risk does renaming a method carry for external selectors?  
+**Answer:** Old selectors can match 0 methods or match the wrong ones; validation and matched-set tests are needed.
 
-**Câu 5.** Annotation làm security tự an toàn không?  
-**Đáp án:** Không. Cần enforcement tại trust boundary và test bypass.
+**Question 5.** Do annotations make security safe automatically?  
+**Answer:** No. Enforcement at trust boundaries and bypass tests are required.
 
-**Câu 6.** Có thể thay config runtime để JDK interface proxy intercept private methods không?  
-**Đáp án:** Không chỉ bằng config; proxy capability không hỗ trợ interception private execution.
+**Question 6.** Can changing runtime config make a JDK interface proxy intercept private methods?  
+**Answer:** Not by config alone; proxy capability does not support intercepting private execution.
 
-**Câu 7.** Vì sao demo tạo `externalV2` thay vì sửa `externalV1`?  
-**Đáp án:** Vì `Rule` dùng immutable snapshot; demo không thiết kế hot reload, nên tạo wrapper với policy khác để so sánh.
+**Question 7.** Why did the demo create `externalV2` instead of mutating `externalV1`?  
+**Answer:** Because `Rule` uses an immutable snapshot; the demo is not designed for hot reload, so it creates a wrapper with another policy for comparison.
 
-**Câu 8.** Có nên đọc YAML và compile regex ở mỗi invocation không?  
-**Đáp án:** Thường không; parse/validate sớm, cache decisions phù hợp và đo overhead.
+**Question 8.** Should YAML be parsed and regexes compiled on every invocation?  
+**Answer:** Usually no; parse/validate early, cache decisions appropriately, and measure overhead.
 
-**Câu 9.** Hybrid model có giá trị gì?  
-**Đáp án:** Marker annotation có thể ghi ý nghĩa ổn định ở source, external policy điều khiển knobs/concerns thay đổi theo vận hành.
+**Question 9.** What value does the hybrid model bring?  
+**Answer:** Marker annotations can record stable meaning in source, while external policies control operationally changing knobs/concerns.
 
-**Câu 10.** Nếu rule ngoài match 0 methods nhưng syntax vẫn hợp lệ, có nên coi là thành công?  
-**Đáp án:** Không mặc định; với policy bắt buộc cần fail-fast hoặc cảnh báo nghiêm trọng theo contract.
+**Question 10.** If an external rule matches 0 methods yet is syntactically valid, should that be treated as success?  
+**Answer:** Not by default; for mandatory policies, fail fast or emit a severe warning per contract.
 
-**Câu 11.** Khi có hai proxy cùng bao một core, việc chọn rule khác có làm hai cores xuất hiện?  
-**Đáp án:** Không trong demo; cả hai delegate cùng core, `submissions=5` bao tổng lần thực thi.
+**Question 11.** When two proxies wrap the same `core`, does choosing different rules create two `core`s?  
+**Answer:** No, not in the demo; both delegate to the same `core`, and `submissions=5` totals all executions.
 
-**Câu 12.** Tại sao `this.submit("E")` không in advice?  
-**Đáp án:** Internal call trên target không qua proxy, dù method được đánh dấu.
+**Question 12.** Why does `this.submit("E")` not print advice?  
+**Answer:** Internal calls on the target do not pass through the proxy, even though the method is annotated.
 
-**Câu 13.** External config có thể tạo nguy cơ ngoài performance?  
-**Đáp án:** Có, policy/bảo mật, dữ liệu nhạy cảm, version mismatch và thay đổi semantic.
+**Question 13.** Can external config introduce risks beyond performance?  
+**Answer:** Yes: policy/security risks, sensitive data exposure, version mismatches, and semantic shifts.
 
-**Câu 14.** Điều kiện nào cần trước khi tuyên bố “config không cần deploy”?  
-**Đáp án:** Cần mechanism hỗ trợ runtime reload, atomic policy publication và coverage của join points được lựa chọn mới.
+**Question 14.** What conditions are required before claiming "config needs no deployment"?  
+**Answer:** A mechanism supporting runtime reload, atomic policy publication, and coverage of newly selected join points.
 
-## 25. Tổng kết
+## 25. Summary
 
-**Đánh dấu trong mã** nhấn mạnh **ý định nằm sát declaration**, có lợi cho discoverability, code review và chọn method chính xác; đổi lại tăng phụ thuộc metadata vào source, cần sửa nhiều nơi khi chính sách thay đổi và có nguy cơ quên đánh dấu. **Cấu hình bên ngoài** nhấn mạnh **quản lý tập trung và tính điều chỉnh**, hỗ trợ crosscutting theo module/third-party code hoặc operational policy; đổi lại dễ lệch khi đổi signature/package, cần schema validation, chủ sở hữu policy và kiểm soát rollout/rollback.
+**In-code annotations** emphasize **intent sitting right next to declarations**, aiding discoverability, code review, and precise method selection; in return, they add metadata dependencies into source, require multi-file edits when policies change, and carry omission risks. **External configuration** emphasizes **centralized governance and tunability**, supporting cross-cutting rules across modules/third-party code or operational policies; in return, it drifts easily on signature/package changes and demands schema validation, policy ownership, and rollout/rollback controls.
 
-Cả hai chỉ là **nguồn lựa chọn**. **Pointcut resolution** và **interception runtime** mới quyết định advice có thực sự chạy hay không. Ví dụ Java 17 đã xác minh cùng `Core` có thể được quan sát khác nhau khi chọn rule annotation hoặc rule ngoài, và việc có annotation trên `submit` không làm raw/self calls tự được can thiệp.
+Both are merely **selection sources**. **Pointcut resolution** and the **interception runtime** decide whether advice actually runs. The Java 17 example verified that the exact same `Core` can be observed differently when selecting annotation rules vs external rules, and that having an annotation on `submit` does not automatically intercept raw/self calls.
 
-Lựa chọn tốt xuất phát từ **contract, mức độ quan trọng của concern, quyền quản lý policy và khả năng kiểm thử**, không phải sở thích cú pháp. Đối với hệ thống lâu dài, thường nên tách **semantic intent ổn định** khỏi **operational knobs dễ thay đổi**, gắn version cho rules và **kiểm cả positive lẫn negative join point coverage trên artifact thật**.
+Good choices stem from **contracts, concern criticality, policy governance, and testability**, not syntactic preference. For long-lived systems, it is usually best to separate **stable semantic intent** from **changeable operational knobs**, version rules, and **test both positive and negative join-point coverage on real artifacts**.

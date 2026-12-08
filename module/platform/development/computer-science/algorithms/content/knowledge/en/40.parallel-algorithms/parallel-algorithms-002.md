@@ -1,38 +1,38 @@
-# Phân chia tác vụ độc lập và phân chia dữ liệu
+# Independent Task Partitioning and Data Partitioning
 
-> **Module:** Computer Science Algorithms — **Thuật toán song song**.  
-> **Bài học:** Thiết kế hai kiểu phân rã công việc để tính song song đúng và hiệu quả: **task parallelism** (các tác vụ độc lập) và **data parallelism** (cùng phép tính trên các phân vùng dữ liệu). Trình bày điều kiện độc lập, DAG, phân hoạch chỉ số nửa mở, reduction, cân bằng tải, Java 17 `ExecutorService`/`Future`/`ForkJoinPool`, bộ nhớ Java, kiểm thử oracle, giới hạn work-span và các phản ví dụ.
+> **Module:** Computer Science Algorithms — **Parallel Algorithms**.  
+> **Lesson:** Designing two forms of work decomposition for correct and efficient parallel computation: **task parallelism** (independent tasks) and **data parallelism** (the same computation across data partitions). Covers independence conditions, DAGs, half-open index partitioning, reduction, load balancing, Java 17 `ExecutorService`/`Future`/`ForkJoinPool`, Java memory semantics, oracle testing, work–span limits, and counterexamples.
 
-## 1. Mục tiêu và tư duy thiết kế
+## 1. Objectives and Design Mindset
 
-Tăng số thread **không** tự biến một thuật toán tuần tự thành thuật toán song song đúng. Cần chứng minh những phần việc nào có thể chạy đồng thời và những phần nào phải chờ.
+Adding threads does **not** automatically turn a sequential algorithm into a correct parallel algorithm. You must prove which parts of the work can run concurrently and which parts must wait.
 
-Một giải pháp phải làm rõ:
+A solution must make explicit:
 
-1. **Decomposition:** Chia theo công việc độc lập hay theo dữ liệu?
-2. **Dependency:** Một tác vụ có đọc kết quả/ghi trạng thái của tác vụ khác không?
-3. **Ownership:** Mỗi worker sở hữu phần đầu ra nào? Có nhiều worker ghi cùng địa chỉ không?
-4. **Synchronization:** Điểm nào cần `join` hoặc `Future.get`?
-5. **Combination:** Kết quả cục bộ được reduce/merge theo phép toán nào?
-6. **Performance:** Công việc có đủ lớn để overhead thread/task không chiếm ưu thế?
+1. **Decomposition:** Are we splitting by independent tasks or by data?
+2. **Dependency:** Does any task read results or write state touched by another task?
+3. **Ownership:** Which portion of the output does each worker own? Do multiple workers write to the same address?
+4. **Synchronization:** Where are `join` or `Future.get` barriers needed?
+5. **Combination:** By what operation are local results reduced or merged?
+6. **Performance:** Is the work large enough that thread/task overhead does not dominate?
 
-Ví dụ ba bộ dữ liệu cần ba báo cáo độc lập phù hợp với **task parallelism**. Một mảng lớn cần tính tổng hoặc histogram phù hợp với **data parallelism**. Một dãy `dp[i]=dp[i-1]+cost[i]` có dependency nên không được song song hóa trực tiếp từng i bằng cách tăng số worker.
+For example, three datasets requiring three independent reports fit **task parallelism**. A large array needing a sum or histogram fits **data parallelism**. A sequence `dp[i]=dp[i-1]+cost[i]` has dependencies and cannot be directly parallelized element-by-element simply by adding workers.
 
-## 2. Task parallelism và data parallelism
+## 2. Task Parallelism vs. Data Parallelism
 
-| Tiêu chí | Task parallelism | Data parallelism |
+| Criterion | Task parallelism | Data parallelism |
 |---|---|---|
-| Đơn vị chia | Tác vụ, chức năng, request, batch độc lập | Chunk, block, tile, partition của cùng dữ liệu |
-| Ví dụ | Analyze batch A, B, C | Sum, map, filter, histogram trên mảng |
-| Điều kiện đúng | Không có dependency chưa được thỏa | Không thiếu/trùng dữ liệu; cập nhật riêng; reduce đúng |
-| Ghép kết quả | Theo task ID hoặc DAG dependency | Theo phép toán reduce, đôi khi theo thứ tự block |
-| Cân bằng tải | Dynamic queue cho task dài/ngắn | Block, cyclic, guided hoặc Fork/Join |
-| Lỗi phổ biến | Chạy sớm task phụ thuộc, thiếu wait | Bỏ remainder, overlap, race, reduce sai |
-| Java 17 | `ExecutorService`, `Callable`, `Future` | Executor với slice, `ForkJoinPool` |
+| Unit of division | Independent tasks, functions, requests, batches | Chunks, blocks, tiles, partitions of the same data |
+| Example | Analyze batches A, B, C | Sum, map, filter, histogram over an array |
+| Correctness condition | No unsatisfied dependencies | No gaps/overlaps; disjoint writes; valid reduction |
+| Combining results | By task ID or DAG dependency | By reduction operator, sometimes ordered by block ID |
+| Load balancing | Dynamic queue for short/long tasks | Block, cyclic, guided, or Fork/Join |
+| Common bugs | Running dependent tasks early, missing wait | Dropping remainder, overlap, races, wrong reduction |
+| Java 17 | `ExecutorService`, `Callable`, `Future` | Executor with slices, `ForkJoinPool` |
 
-Hai mô hình có thể **lồng nhau**: mỗi tác vụ đọc một batch độc lập, sau đó xử lý batch ấy bằng nhiều chunk song song.
+The two models can **nest**: each task reads an independent batch, then processes that batch across multiple parallel chunks.
 
-### 2.1. Ví dụ DAG
+### 2.1. DAG Example
 
 ```text
 Analyze A ----\
@@ -40,69 +40,69 @@ Analyze A ----\
 Analyze B ----/
 ```
 
-A và B chạy đồng thời được vì chỉ đọc dữ liệu riêng và trả kết quả. Merge phải chờ A và B. Publish phải chờ Merge. Đó là *directed acyclic graph* (DAG) của phụ thuộc, không phải ba tác vụ hoàn toàn độc lập.
+A and B can run concurrently because they only read separate inputs and return results. Merge must wait for A and B. Publish must wait for Merge. That forms a *directed acyclic graph* (DAG) of dependencies, not three completely independent tasks.
 
-### 2.2. Không nên suy luận từ tên hàm
+### 2.2. Do Not Infer Independence from Function Names
 
-Hai `Callable` khác nhau vẫn có thể không độc lập nếu cùng cập nhật một counter, cùng ghi file hoặc cùng thay đổi một tài khoản ở hệ thống ngoài. Tính độc lập dựa trên **read/write dependencies và side effects**, không dựa trên tên class.
+Two different `Callable` instances can still be dependent if they both increment the same counter, write to the same file, or mutate the same external account. Independence depends on **read/write dependencies and side effects**, not on class names.
 
-## 3. Tính độc lập và trạng thái dùng chung
+## 3. Independence and Shared State
 
-Hai tác vụ X và Y có thể chạy đồng thời một cách đơn giản khi:
+Two tasks X and Y can run concurrently in a straightforward way when:
 
-- Chúng chỉ đọc input đã được chuẩn bị đầy đủ và không bị sửa.
-- Mỗi task tạo kết quả cục bộ của riêng nó.
-- Không task nào cần dùng kết quả task kia trước khi task đó hoàn tất.
-- Mọi side effect được loại bỏ hoặc có chính sách thứ tự/đồng bộ rõ ràng.
+- They only read fully prepared inputs that are not mutated.
+- Each task produces its own local result.
+- Neither task needs the other's result before the other completes.
+- All side effects are eliminated or governed by explicit ordering/synchronization policies.
 
-### 3.1. Read-read so với write-write
+### 3.1. Read-Read vs. Write-Write
 
-Hai worker đọc cùng `int[]` không đổi thường an toàn. Hai worker cùng thực hiện `counter++` **không** an toàn mặc định: cả hai có thể cùng đọc0 rồi ghi1, dù số lần tăng đúng là2 (*lost update*).
+Two workers reading the same immutable `int[]` are generally safe. Two workers executing `counter++` are **not** safe by default: both may read 0 and write 1, even though the true increment count is 2 (*lost update*).
 
-`volatile` hỗ trợ visibility nhưng không biến `counter++` thành một phép cộng nguyên tử. Cách đơn giản cho aggregation là **local counter rồi merge**. Atomic counters và lock là lựa chọn khác nhưng có thể gây contention.
+`volatile` helps visibility but does not make `counter++` an atomic addition. A simple approach for aggregation is **local counters followed by merge**. Atomic counters and locks are alternatives, though they can introduce contention.
 
-### 3.2. Thread-safe không đồng nghĩa nhanh
+### 3.2. Thread-Safe Does Not Mean Fast
 
-Mọi worker có thể dùng `AtomicLong` chung để cộng an toàn, nhưng việc mọi lõi tranh chấp một biến hot có thể chậm hơn local reduction. Khi công việc là thống kê cuối cùng, local sum hoặc local histogram thường vừa dễ chứng minh đúng vừa có performance tốt.
+All workers could share an `AtomicLong` to add safely, yet having every core contend on one hot variable can be slower than local reduction. When computing a final statistic, a local sum or local histogram is often both easier to prove correct and faster.
 
-### 3.3. Đừng đọc nửa kết quả
+### 3.3. Never Read Half-Finished Results
 
-Khi một task đang ghi vùng output riêng, thread chính phải chờ nó hoàn tất trước khi dùng kết quả tổng hợp. `Future.get()`/`join()` không chỉ lấy giá trị: nó tạo điểm chờ và quan hệ quan sát kết quả đã hoàn thành. Tuy nhiên vẫn phải xử lý `ExecutionException`/`InterruptedException` theo contract.
+While a task writes to its own output region, the main thread must wait for it to finish before consuming aggregated results. `Future.get()`/`join()` does more than retrieve a value: it establishes a wait point and visibility of the completed work. You must still handle `ExecutionException`/`InterruptedException` per contract.
 
-## 4. Công việc W, span D và speedup
+## 4. Work W, Span D, and Speedup
 
-Đối với một DAG công việc:
+For a work DAG:
 
-- **Work W:** tổng khối lượng tất cả phép tính.
-- **Span D:** chiều dài đường phụ thuộc lớn nhất (critical path).
+- **Work W:** total amount of computation across all operations.
+- **Span D:** length of the longest dependency path (critical path).
 
-Với p bộ xử lý lý tưởng:
+With p ideal processors:
 
 `T_p ≥ max(W/p,D)`.
 
-Hệ quả speedup lý tưởng:
+Ideal speedup consequence:
 
-`S_p ≤ min(p,W/D)` nếu T1 tương ứng W.
+`S_p ≤ min(p,W/D)` when T1 corresponds to W.
 
-**Ví dụ:** W=100, D=40, p=4 ⇒ `T4≥max(25,40)=40`, nên speedup tối đa là100/40=**2.5**, không phải4.
+**Example:** W=100, D=40, p=4 ⇒ `T4≥max(25,40)=40`, so maximum speedup is 100/40=**2.5**, not 4.
 
 ### 4.1. Amdahl
 
-Nếu f là tỷ lệ phần không thể song song hóa:
+If f is the non-parallelizable fraction:
 
 `S(p) ≤ 1/(f+(1−f)/p)`.
 
-f=0.1, p=4 ⇒ giới hạn `1/(0.1+0.9/4)≈3.077`.
+f=0.1, p=4 ⇒ bound `1/(0.1+0.9/4)≈3.077`.
 
-Khi p→∞, cận là `1/f=10`. Overhead, I/O, contention, memory bandwidth có thể làm speedup thực tế thấp hơn đáng kể.
+As p→∞, the limit is `1/f=10`. Overhead, I/O, contention, and memory bandwidth can make actual speedup significantly lower.
 
 ### 4.2. Efficiency
 
-Đặt `speedup=T1/Tp`, `efficiency=speedup/p`. T1=100ms,T4=40ms ⇒ speedup2.5, efficiency0.625. Phải **đo** Tp bằng benchmark, không giả định rằng có bốn worker thì T4=T1/4.
+Define `speedup=T1/Tp`, `efficiency=speedup/p`. T1=100 ms, T4=40 ms ⇒ speedup 2.5, efficiency 0.625. You must **measure** Tp via benchmarks rather than assuming four workers yield T4=T1/4.
 
-## 5. Tác vụ độc lập: thống kê ba batch
+## 5. Independent Tasks: Three-Batch Statistics
 
-Ba batch:
+Three batches:
 
 ```text
 B0 = [3,1,4,1,5]
@@ -110,28 +110,28 @@ B1 = [2,7,1,8]
 B2 = [6,5,3]
 ```
 
-Mỗi tác vụ tính count, sum, squareSum.
+Each task computes count, sum, and squareSum.
 
 | Batch | Count | Sum | SquareSum |
 |---|---:|---:|---:|
 | B0 | 5 | 14 | 52 |
 | B1 | 4 | 18 | 118 |
 | B2 | 3 | 14 | 70 |
-| Tổng | **12** | **46** | **240** |
+| Total | **12** | **46** | **240** |
 
-Từng batch độc lập. Thread chính gửi ba Callable, sau đó đọc Future theo thứ tự submit, nên stdout vẫn ổn định bất kể scheduler.
+Each batch is independent. The main thread submits three `Callable` tasks, then reads each `Future` in submission order, keeping stdout deterministic regardless of the scheduler.
 
-### 5.1. Đừng để worker tự in
+### 5.1. Do Not Let Workers Print Directly
 
-Nếu worker in log trực tiếp, thứ tự có thể khác nhau qua các lần chạy. Chỉ in kết quả sau khi thread chính đã nhận Future, với `id` lưu từ lúc submit. *Completion order* khác *submission order*.
+If workers print logs directly, the output order can vary across runs. Print results only after the main thread retrieves the `Future`, using the `id` saved at submission time. *Completion order* differs from *submission order*.
 
-### 5.2. Task có lỗi
+### 5.2. Task Failures
 
-Nếu `future.get()` ném `ExecutionException`, task tương ứng đã thất bại. Không nên âm thầm bỏ kết quả task lỗi rồi vẫn báo tổng thành công. Cần chính sách fail-fast, retry có kiểm soát hoặc kết quả partial được ghi rõ.
+If `future.get()` throws `ExecutionException`, that task failed. Do not silently discard a failed task's result and report the total as successful. Define an explicit policy: fail-fast, controlled retry, or clearly flagged partial results.
 
 ## 6. Java 17 — IndependentTasksDemo
 
-Lưu **IndependentTasksDemo.java**:
+Save as **IndependentTasksDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -202,7 +202,7 @@ public class IndependentTasksDemo {
 }
 ```
 
-Lệnh chạy:
+Run command:
 
 ```bash
 javac -encoding UTF-8 IndependentTasksDemo.java
@@ -219,67 +219,67 @@ total count=12 sum=46 squareSum=240
 sequential oracle=true
 ```
 
-**Chứng minh:** Mỗi `analyze` trả giá trị chỉ phụ thuộc batch của nó. Thread chính chỉ gộp sau `future.get()`. Các batch không bị bỏ hay nhân đôi; oracle tuần tự duyệt từng phần tử input độc lập với kết quả worker.
+**Proof:** Each `analyze` returns a value depending solely on its own batch. The main thread reduces only after `future.get()`. No batch is skipped or duplicated; the sequential oracle scans every input element independently of worker outputs.
 
-**Giới hạn:** Demo dùng input nhỏ và số học long không vượt miền. Trong production, cần chính sách timeout, cancellation, exception và snapshot input; `shutdown()` được gọi trong finally.
+**Limitations:** The demo uses small inputs and `long` arithmetic without overflow. Production code needs policies for timeouts, cancellation, exceptions, and input snapshots; `shutdown()` is called in `finally`.
 
-## 7. Chia dữ liệu: phân hoạch chỉ số không thiếu, không trùng
+## 7. Data Partitioning: Gap-Free, Overlap-Free Index Splits
 
-Với mảng n phần tử, p worker (p≥1), đặt:
+Given an array of n elements and p workers (p≥1), define:
 
-`boundary(i)=floor(i*n/p)` cho `i=0..p`.
+`boundary(i)=floor(i*n/p)` for `i=0..p`.
 
-Worker i xử lý đoạn nửa mở:
+Worker i processes the half-open range:
 
 `[boundary(i),boundary(i+1))`.
 
-Đây là dạng chuẩn dễ chứng minh:
+This standard form is easy to prove:
 
 - `boundary(0)=0`, `boundary(p)=n`.
-- `boundary(i+1)=boundary(i+1)` chính là biên chung giữa hai worker liên tiếp.
-- Các đoạn không chồng lặp vì `[L,R)` không chứa R.
-- Hợp các đoạn bằng `[0,n)`.
-- Độ dài các đoạn lệch nhau tối đa1 khi chi phí mỗi phần tử đồng đều.
+- `boundary(i+1)=boundary(i+1)` is the shared boundary between consecutive workers.
+- Ranges do not overlap because `[L,R)` excludes R.
+- The union of all ranges equals `[0,n)`.
+- Range lengths differ by at most 1 when per-element cost is uniform.
 
-Trong Java tính:
+In Java, compute:
 
 ```java
 int lo = (int) ((long) i * n / p);
 int hi = (int) ((long) (i + 1) * n / p);
 ```
 
-**Cast long trước phép nhân:** Viết `(i*n)/p` kiểu int có thể overflow dù kết quả cuối không lớn.
+**Cast to `long` before multiplying:** Writing `(i*n)/p` in `int` arithmetic can overflow even when the final result fits in `int`.
 
 ### 7.1. n=11, p=4
 
 `a=[2,-1,4,7,0,3,-2,6,8,1,5]`.
 
-| Worker | Đoạn | Local sum |
+| Worker | Range | Local sum |
 |---:|---|---:|
 | 0 | `[0,2)` | 1 |
 | 1 | `[2,5)` | 11 |
 | 2 | `[5,8)` | 7 |
 | 3 | `[8,11)` | 14 |
 
-Global sum=**33**. Nếu chỉ chia mỗi worker `n/p=2` phần tử rồi dừng, sẽ mới xử lý8 phần tử và **bỏ sót3 phần tử**.
+Global sum=**33**. Giving each worker only `n/p=2` elements and stopping would process only 8 elements and **drop 3 elements**.
 
 ### 7.2. p>n
 
-n=3,p=5 tạo:
+n=3, p=5 produces:
 
 `[0,0), [0,1), [1,1), [1,2), [2,3)`.
 
-Một vài đoạn rỗng là bình thường. Nếu dữ liệu rỗng n=0, mọi đoạn đều `[0,0)` và sum=0. Production có thể bỏ task rỗng cho nhanh nhưng không được tạo overlap hay mất index.
+Some empty ranges are normal. If the input is empty (n=0), all ranges are `[0,0)` and sum=0. Production code can skip empty tasks for efficiency, but must never introduce overlaps or drop indices.
 
-### 7.3. Kiểm phủ bằng mảng visited
+### 7.3. Checking Coverage with a `visited` Array
 
-Tạo `visited[0..n−1]`. Với từng block, duyệt index trong `[lo,hi)`, nếu `visited[index]` đã true thì lỗi **trùng**, nếu chưa thì đặt true. Sau tất cả, mọi index phải true để chứng minh **không thiếu**.
+Create `visited[0..n−1]`. For each block, iterate indices in `[lo,hi)`; if `visited[index]` is already true, report an **overlap** bug, otherwise set it to true. Afterward, every index must be true to prove **no gaps**.
 
-Chỉ kiểm sum đúng chưa đủ: có thể bỏ một giá trị và đếm trùng một giá trị bằng nó mà tổng vẫn đúng.
+Checking only the final sum is insufficient: one value could be skipped and an equal value double-counted while leaving the sum unchanged.
 
 ## 8. Java 17 — BlockPartitionSumDemo
 
-Lưu **BlockPartitionSumDemo.java**:
+Save as **BlockPartitionSumDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -369,7 +369,7 @@ public class BlockPartitionSumDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac -encoding UTF-8 BlockPartitionSumDemo.java
@@ -391,65 +391,65 @@ workers>n sum=5
 invalid workers rejected=true
 ```
 
-**Bất biến:** Worker i chỉ đọc `[lo,hi)` và trả sum riêng. Các đoạn nối nhau ở biên, không overlap, phủ `[0,n)`, nên reduction các `Block.sum` bằng tổng tuần tự.
+**Invariant:** Worker i reads only `[lo,hi)` and returns its own sum. Segments abut at boundaries without overlap and cover `[0,n)`, so reducing `Block.sum` matches the sequential sum.
 
-**Giới hạn hiệu năng:** Bản demo submit cả block rỗng để minh họa; trường hợp p≫n thực tế nên không tạo quá nhiều task. Bộ nhớ metadata/Future O(p) ngoài input.
+**Performance limits:** The demo submits empty blocks as well for illustration; when p≫n in practice, avoid creating excessive tasks. Metadata/`Future` memory is O(p) beyond the input.
 
-## 9. Block, cyclic và dynamic scheduling
+## 9. Block, Cyclic, and Dynamic Scheduling
 
-### 9.1. Contiguous block
+### 9.1. Contiguous Block
 
-Các phần tử liên tiếp trong một chunk, tốt cho locality/cache khi mỗi item tốn công gần giống nhau. Nhược điểm khi một vùng chứa nhiều item nặng.
+Consecutive elements in one chunk give good cache locality when per-item cost is uniform. A drawback arises when one region contains many heavy items.
 
-### 9.2. Cyclic partition
+### 9.2. Cyclic Partition
 
-Worker i xử lý `i,i+p,i+2p,...`. Có thể phân tán item nặng theo vị trí, nhưng truy cập không liên tục, locality kém và dễ có false sharing trên output.
+Worker i handles `i,i+p,i+2p,...`. This can spread out positionally clustered heavy items, but non-contiguous access hurts locality and can induce false sharing on outputs.
 
-### 9.3. Chunked cyclic và dynamic queue
+### 9.3. Chunked Cyclic and Dynamic Queue
 
-Cấp phát nhiều chunk có kích thước B; worker rảnh nhận chunk tiếp theo. Dynamic scheduling hữu ích khi task cost không dự đoán được. Nếu chunk quá nhỏ, chi phí scheduling áp đảo; nếu chunk quá lớn, load imbalance.
+Create many chunks of size B; idle workers pull the next chunk. Dynamic scheduling helps when task costs are unpredictable. If chunks are too small, scheduling overhead dominates; if too large, load imbalance results.
 
-### 9.4. Hot key/skew
+### 9.4. Hot Key / Skew
 
-Với phân chia theo key `owner(key)=floorMod(hash(key),p)`, state mỗi key có một owner, nhưng một hot key chiếm80% sự kiện vẫn khiến owner đó quá tải. Cần kỹ thuật split hot keys rồi merge hoặc tái thiết kế nếu chi phí lớn.
+With key-based partitioning `owner(key)=floorMod(hash(key),p)`, each key's state has a single owner, yet one hot key accounting for 80% of events will overload that owner. Techniques such as splitting hot keys followed by merging, or redesigning the pipeline, are needed when skew is costly.
 
-## 10. Local reduction với histogram
+## 10. Local Reduction with Histograms
 
-Đếm bucket trực tiếp vào một array dùng chung bằng `counts[value]++` là race khi hai thread cập nhật cùng bucket.
+Incrementing buckets directly in a shared array via `counts[value]++` races when two threads update the same bucket.
 
-Giải pháp:
+Solution:
 
-1. Mỗi task xử lý block `[lo,hi)`.
-2. Task tạo `long[bins]` riêng và tăng local counts.
-3. Chờ Future.
-4. Thread chính cộng các local array theo bucket.
+1. Each task processes block `[lo,hi)`.
+2. The task allocates its own `long[bins]` and increments local counts.
+3. Wait for `Future`s.
+4. The main thread sums the local arrays bucket by bucket.
 
-Với `bins=B`, `workers=p`, bộ nhớ local là **O(pB)**, công việc đếm N phần tử là O(N), công việc merge O(pB).
+With `bins=B` and `workers=p`, local memory is **O(pB)**, counting work across N elements is O(N), and merge work is O(pB).
 
-### 10.1. Ví dụ 15 phần tử
+### 10.1. 15-Element Example
 
 `data=[0,3,1,2,3,0,2,2,1,3,0,2,1,3,3]`.
 
-| Worker | Đoạn | Local histogram |
+| Worker | Range | Local histogram |
 |---:|---|---|
 | 0 | `[0,3)` | `[1,1,0,1]` |
 | 1 | `[3,7)` | `[1,0,2,1]` |
 | 2 | `[7,11)` | `[1,1,1,1]` |
 | 3 | `[11,15)` | `[0,1,1,2]` |
 
-Reduction theo từng bucket:
+Bucket-by-bucket reduction:
 
 `[3,3,4,5]`.
 
-Tổng `3+3+4+5=15` đúng N. Nhưng cần test **từng bucket**, không chỉ tổng N.
+The sum `3+3+4+5=15` equals N. Still, test **each bucket individually**, not just the total count N.
 
-### 10.2. Khi B rất lớn
+### 10.2. When B Is Very Large
 
-Cấp B counters cho mọi worker có thể tốn nhiều RAM. Nếu dữ liệu thưa, local `HashMap<key,count>` rồi merge có thể phù hợp hơn.
+Allocating B counters per worker can consume substantial RAM. If data is sparse, per-worker local `HashMap<key,count>` followed by a merge may be more suitable.
 
 ## 11. Java 17 — LocalHistogramDemo
 
-Lưu **LocalHistogramDemo.java**:
+Save as **LocalHistogramDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -544,7 +544,7 @@ public class LocalHistogramDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac -encoding UTF-8 LocalHistogramDemo.java
@@ -565,31 +565,31 @@ total counted=15
 invalid bins rejected=true
 ```
 
-**Tính đúng:** Các block không overlap. Mỗi worker tạo local array mới và chỉ mình nó ghi; thread chính merge sau các Future.get. Vì vậy mỗi input xuất hiện đúng một lần ở bucket tương ứng.
+**Correctness:** Blocks do not overlap. Each worker allocates a fresh local array that only it writes to; the main thread merges after `Future.get()`. Therefore every input element contributes once to its corresponding bucket.
 
-## 12. ForkJoin: phân chia dữ liệu theo cây đệ quy
+## 12. ForkJoin: Recursive Tree-Based Data Partitioning
 
-`ForkJoinPool` phù hợp thuật toán chia để trị:
+`ForkJoinPool` fits divide-and-conquer algorithms:
 
-1. Nếu đoạn `[lo,hi)` đủ nhỏ, tính tuần tự.
-2. Nếu lớn, chọn `mid=lo+(hi-lo)/2`.
-3. Chia thành `[lo,mid)` và `[mid,hi)`.
-4. Fork nhánh phải, tính nhánh trái, join nhánh phải.
-5. Reduce hai kết quả.
+1. If `[lo,hi)` is small enough, compute sequentially.
+2. Otherwise, choose `mid=lo+(hi-lo)/2`.
+3. Split into `[lo,mid)` and `[mid,hi)`.
+4. Fork the right branch, compute the left branch, and join the right branch.
+5. Reduce the two results.
 
-Điểm quan trọng là `mid` nằm trong đoạn và **hai nửa không trùng, không thiếu**. Threshold phải dương để đệ quy kết thúc.
+Crucially, `mid` lies inside the interval and **the two halves neither overlap nor omit elements**. The threshold must be positive so recursion terminates.
 
-### 12.1. Work stealing
+### 12.1. Work Stealing
 
-Nhiều task nhỏ hơn số worker có thể được phân phối lại khi worker rảnh. Điều này giúp với cây task bất cân bằng nhưng không tự rút ngắn đường găng của một tác vụ không thể tách.
+Having more small tasks than workers allows idle workers to redistribute work. This helps unbalanced task trees, though it cannot shorten the critical path of an indivisible task.
 
-### 12.2. Phân tích
+### 12.2. Analysis
 
-Tổng số phần tử được cộng là N: O(N) work cộng overhead task. Cây chia cân bằng có chiều sâu O(log N) khi threshold cố định. Tốc độ thực vẫn phụ thuộc overhead, băng thông RAM, số core và scheduler.
+Total elements summed is N: O(N) work plus task overhead. A balanced split tree has depth O(log N) for a fixed threshold. Actual speed still depends on overhead, RAM bandwidth, core count, and the scheduler.
 
 ## 13. Java 17 — ForkJoinSumDemo
 
-Lưu **ForkJoinSumDemo.java**:
+Save as **ForkJoinSumDemo.java**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -658,7 +658,7 @@ public class ForkJoinSumDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac -encoding UTF-8 ForkJoinSumDemo.java
@@ -674,318 +674,285 @@ empty sum=0
 invalid threshold rejected=true
 ```
 
-**Quy nạp:** Lá tính đúng tổng đoạn. Node trong chia đoạn cha thành hai nửa không giao, hai tổng con cộng ra đúng tổng cha. Join đợi nhánh fork trước khi dùng kết quả.
+**Induction:** Leaves compute exact segment sums. Internal nodes split the parent range into two disjoint halves whose child sums add up to the parent's sum. `join` waits for the forked branch before consuming its result.
 
-## 14. Khi các block chưa độc lập: prefix scan
+## 14. When Blocks Are Not Yet Independent: Prefix Scan
 
-Không phải cứ có mảng là chỉ cần chia rồi nối output.
+Having an array does not mean you can simply split it and concatenate outputs.
 
 `a=[2,1,3,4,2,5]`.
 
-Chia thành:
+Split into:
 
-- Block0 `[0,3)`: prefix local `[2,3,6]`, sum6.
-- Block1 `[3,6)`: prefix local `[4,6,11]`, sum11.
+- Block 0 `[0,3)`: local prefix `[2,3,6]`, sum 6.
+- Block 1 `[3,6)`: local prefix `[4,6,11]`, sum 11.
 
-Nối hai local prefix ra `[2,3,6,4,6,11]` là **sai** vì block1 chưa tính tổng block trước.
+Concatenating the two local prefixes into `[2,3,6,4,6,11]` is **wrong** because block 1 ignores the sum of the preceding block.
 
-Cách đúng:
+Correct approach:
 
-1. Mỗi block tính prefix local và block sum song song.
-2. Tính exclusive prefix của các block sums: offsets `[0,6]`.
-3. Cộng offset vào mọi local prefix thuộc block tương ứng.
-4. Thu prefix đúng `[2,3,6,10,12,17]`.
+1. Each block computes its local prefix and block sum in parallel.
+2. Compute the exclusive prefix of the block sums: offsets `[0,6]`.
+3. Add each block's offset to every element of its local prefix.
+4. Obtain the exact prefix `[2,3,6,10,12,17]`.
 
-Vậy dữ liệu có dependency qua aggregate cần **một DAG nhiều pha**, không phải chạy mọi phase độc lập.
+Thus data with cross-block aggregate dependencies requires **a multi-phase DAG**, rather than running all phases independently.
 
-## 15. Reduction, tính kết hợp và floating-point
+## 15. Reduction, Associativity, and Floating-Point
 
-Phép toán gộp cần phù hợp với việc đổi thứ tự.
+The combining operator must permit regrouping.
 
-- Cộng số nguyên toán học có tính kết hợp.
-- Nối chuỗi/list phụ thuộc thứ tự nên cần merge theo block ID.
-- Java `long` có thể overflow nếu tổng thật ngoài miền biểu diễn.
-- Floating-point addition không kết hợp bitwise.
+- Mathematical integer addition is associative.
+- String/list concatenation depends on order and must be merged by block ID.
+- Java `long` can overflow if the true sum exceeds the representable range.
+- Floating-point addition is not bitwise associative.
 
-Ví dụ với `double`:
+For example, with `double`:
 
-`(1e16+1)+(-1e16)` thường cho0, còn `(1e16+(-1e16))+1` cho1.
+`(1e16+1)+(-1e16)` typically gives 0, whereas `(1e16+(-1e16))+1` gives 1.
 
-Nếu cần kết quả bitwise reproducible, cố định reduction tree/order hoặc dùng chiến lược tích lũy số phù hợp. Không mặc định một `parallelStream().sum()` luôn trả cùng bits khi đổi kiểu reduction.
+If bitwise-reproducible results are required, fix the reduction tree/order or use an appropriate numerical accumulation strategy. Never assume `parallelStream().sum()` always returns identical bits when reduction structure varies.
 
-## 16. Memory model, false sharing và visibility
+## 16. Memory Model, False Sharing, and Visibility
 
-**Race:** Hai worker ghi một biến mà không đồng bộ, có thể sai kết quả. **False sharing:** Hai worker ghi **biến khác nhau** nhưng cùng cache line, kết quả có thể vẫn đúng nhưng chạy chậm do cache coherence.
+**Race:** Two workers write to the same variable without synchronization, potentially producing wrong results. **False sharing:** Two workers write to **different variables** on the same cache line; results remain correct, but execution slows down due to cache coherence traffic.
 
-Việc `Future.get()` chờ một Callable hoàn tất hỗ trợ thread chính quan sát kết quả đã công bố. Tuy nhiên nếu một thread khác sửa input trong lúc Callable đang đọc mà không đồng bộ thì vẫn có vấn đề.
+`Future.get()` waiting for a `Callable` to finish lets the main thread observe published results. However, if another thread mutates the input while the `Callable` reads it without synchronization, errors can still arise.
 
-Các mô hình sở hữu dễ kiểm:
+Easy-to-verify ownership patterns:
 
-- Input immutable, nhiều reader.
-- Mỗi worker ghi một vùng `[L,R)` của output.
-- Mỗi worker tạo local aggregation.
-- Chỉ thread reducer merge sau khi mọi task xong.
+- Immutable input, multiple readers.
+- Each worker writes to a distinct `[L,R)` slice of the output.
+- Each worker builds a local aggregation.
+- Only the reducer thread merges after all tasks finish.
 
-## 17. Cân bằng tải và chọn độ hạt công việc
+## 17. Load Balancing and Choosing Task Granularity
 
-Có bốn task có cost `[100,1,1,1]` và hai worker. Cho dù ba task nhỏ hoàn thành nhanh, một task100 không thể hoàn tất trước100 đơn vị nếu nó không chia được. Dynamic scheduling không chữa được span của task nguyên khối.
+Suppose four tasks have costs `[100,1,1,1]` on two workers. Even though the three tiny tasks finish immediately, the 100-unit task cannot finish in under 100 units if it cannot be split. Dynamic scheduling cannot cure the span of an indivisible task.
 
-**Chunk lớn:** overhead nhỏ, load imbalance có thể cao.  
-**Chunk nhỏ:** cân bằng tải tốt hơn, nhưng tốn enqueue, Future, cache và GC.  
-**Contiguous block:** locality tốt khi cost đều.  
-**Cyclic/dynamic:** có ích khi cost phân bố lệch.
+**Large chunks:** low overhead, potentially high load imbalance.  
+**Small chunks:** better load balance, higher enqueue, `Future`, cache, and GC costs.  
+**Contiguous blocks:** good locality when costs are uniform.  
+**Cyclic/dynamic:** helpful when costs are skewed.
 
-Tăng số CPU-bound thread lên vượt xa số core không bảo đảm speedup; memory bandwidth và context switching có thể chi phối.
+Increasing CPU-bound threads far beyond core count does not guarantee speedup; memory bandwidth and context switching can dominate.
 
-## 18. Kiểm thử độc lập
+## 18. Independent Testing
 
-| Kỹ thuật | Oracle tuần tự | Điều kiện cần kiểm |
+| Technique | Sequential oracle | Conditions to verify |
 |---|---|---|
-| Independent tasks | Quét batch bằng vòng for | Mỗi batch đúng một Stat |
-| Block sum | Sum toàn mảng trực tiếp | Coverage: mỗi index đúng một lần |
-| Histogram | Histogram tuần tự theo bucket | Từng bucket khớp, tổng bằng N |
-| ForkJoin sum | Sum tuần tự | Đoạn chia không overlap, kết quả khớp |
-| Prefix scan | Prefix từ đầu đến mỗi i | Block offsets chính xác |
+| Independent tasks | Loop over batches | Exactly one `Stat` per batch |
+| Block sum | Direct array sum | Coverage: each index visited once |
+| Histogram | Sequential bucket counts | Every bucket matches; total equals N |
+| ForkJoin sum | Sequential sum | Disjoint splits; matching result |
+| Prefix scan | Prefix from start to each i | Exact block offsets |
+
+Key test inputs: n=0, p=1, p>n, n not divisible by p, negative/0 values, hot buckets, skewed task runtimes, varied thresholds, exceptions inside tasks, and repeated runs of the same input with varying worker counts.
+
+**Do not check only a single sum:** An implementation can drop one element and double-count another of equal value, leaving the sum unchanged. Always check coverage. A histogram can sum to N while having wrong bucket counts, so compare the entire vector.
+
+### 18.1. Metamorphic Tests
+
+- Change p=1, 2, 4, >n: integer sum must stay equal without overflow.
+- Split one block into two and merge properly: total remains unchanged.
+- Permute histogram inputs: global histogram stays unchanged.
+- Vary ForkJoin threshold: sum remains unchanged.
+- Perturb worker schedules: results indexed by ID stay unchanged.
+- Add empty blocks: total stays unchanged.
+
+### 18.2. Benchmarks Are Not Correctness Oracles
+
+An oracle verifies correctness on test inputs; it does not measure speed. Benchmarks must warm up the JIT, use sufficiently large inputs, run multiple trials, compare against a sequential baseline, and avoid drawing conclusions from small-input runs. Conversely, a fast benchmark does not prove code is race-free.
+
+## 19. Common Mistakes
+
+1. Spawning multiple threads without proving independence.
+2. Letting task B run before task A produces the data B needs.
+3. Using a shared `total += value`.
+4. Thinking `volatile` makes increments atomic.
+5. Forgetting to wait for `Future`/`join`.
+6. Ignoring `ExecutionException`/`InterruptedException`.
+7. Failing to shut down an executor.
+8. Having workers print to stdout directly and assuming fixed order.
+9. Confusing task ID with worker/thread ID.
+10. Mutating shared input while workers read it.
+11. Giving each worker `n/p` elements and dropping the remainder.
+12. Writing `(i*n)/p` in `int` arithmetic and overflowing.
+13. Mixing `[L,R]` in one place with `[L,R)` in another.
+14. Failing to handle empty blocks when p>n.
+15. Failing to handle n=0.
+16. Two workers counting the same index due to overlapping splits.
+17. Checking only the sum without checking coverage.
+18. Shared `histogram[bucket]++` causing lost updates.
+19. Atomic hot buckets creating contention bottlenecks.
+20. Overlooking O(pB) memory for local histograms.
+21. Partitioning by `hash(key)` while ignoring hot keys/skew.
+22. Assuming equal element counts imply equal execution times.
+23. Leaving one huge indivisible task.
+24. Creating many tasks far smaller than the computation itself.
+25. Increasing workers indefinitely and predicting unbounded speedup.
+26. Using `double` reduction while expecting bitwise determinism without an ordering policy.
+27. Concatenating outputs in completion order when input order is required.
+28. Failing to check for `long` overflow.
+29. Splitting `mid` wrongly in ForkJoin, losing or duplicating elements.
+30. Forking without joining.
+31. Setting threshold=0, breaking recursion termination.
+32. Running long blocking I/O on a CPU `ForkJoinPool`.
+33. Concatenating local prefixes while forgetting preceding block offsets.
+34. Confusing data races with false sharing.
+35. Testing only one value of p or threshold.
+36. Comparing output multisets while ignoring IDs.
+37. Timing a single run and calling it speedup.
+38. Treating Amdahl's law as an empirical benchmark.
+39. Forgetting to distinguish work W and span D.
+40. Substituting random tests for invariant proofs.
 
-Các input quan trọng: n=0, p=1, p>n, n không chia hết p, giá trị âm/0, hot bucket, task runtime lệch, threshold khác nhau, exception trong task, cùng input chạy nhiều lần với worker count khác nhau.
+## 20. Exercises with Answers
 
-**Không chỉ kiểm một tổng:** Có thể bỏ một phần tử và đếm trùng một phần tử cùng giá trị, khiến sum vẫn trùng. Phải kiểm coverage. Histogram có thể có tổng N nhưng phân bố bucket sai, cần so toàn vector.
+### Exercise 1 — Task or data?
+Three separate batches need three reports. **Answer:** Task parallelism.
 
-### 18.1. Test biến hình
+### Exercise 2 — Histogram
+One large array with the same counting operation. **Answer:** Data parallelism with local histograms.
 
-- Thay p=1,2,4,>n nhưng integer sum vẫn bằng nhau nếu không overflow.
-- Tách một block thành hai block rồi giảm/ghép đúng: tổng không đổi.
-- Hoán vị input histogram: histogram toàn cục không đổi.
-- Thay ForkJoin threshold: sum không đổi.
-- Đổi lịch worker: result theo ID không đổi.
-- Thêm empty block: tổng không đổi.
+### Exercise 3 — Read-only
+Two workers read the same immutable input. **Answer:** Can run in parallel if the data is safely published.
 
-### 18.2. Benchmark khác correctness oracle
-
-Oracle chứng minh một số input thử đúng, không đo tốc độ. Benchmark phải warm up JIT, dùng input đủ lớn, đo nhiều lần, so baseline tuần tự, tránh ép kết luận từ một phép đo input nhỏ. Ngược lại benchmark nhanh không chứng minh code không có race.
-
-## 19. Sai lầm phổ biến
-
-1. Chỉ tạo nhiều thread mà không chứng minh độc lập.
-2. Cho task B chạy trước khi A tạo xong dữ liệu mà B cần.
-3. Dùng shared `total += value`.
-4. Tưởng volatile làm increment atomic.
-5. Quên chờ Future/join.
-6. Không xử lý ExecutionException/InterruptedException.
-7. Không shutdown executor.
-8. Worker in stdout trực tiếp rồi giả định thứ tự cố định.
-9. Trộn task ID với worker/thread ID.
-10. Input dùng chung bị sửa trong khi worker đọc.
-11. Chia `n/p` phần tử rồi bỏ remainder.
-12. Dùng `(i*n)/p` kiểu int và overflow.
-13. Dùng `[L,R]` ở một nơi và `[L,R)` ở nơi khác.
-14. Không xử lý block rỗng khi p>n.
-15. Không xử lý n=0.
-16. Hai worker đếm cùng index do chia overlap.
-17. Chỉ kiểm tổng nhưng không kiểm coverage.
-18. Shared histogram bucket++ gây lost update.
-19. Atomic hot bucket làm nghẽn contention.
-20. Không tính bộ nhớ O(pB) local histogram.
-21. Dùng hash(key) partition nhưng bỏ qua hot key/skew.
-22. Tưởng số phần tử bằng nhau thì thời gian bằng nhau.
-23. Để một task rất lớn không chia được.
-24. Tạo nhiều task cực nhỏ hơn phép tính.
-25. Tăng worker vô hạn rồi dự đoán speedup vô hạn.
-26. Dùng double reduce mà yêu cầu bitwise deterministic không có chính sách.
-27. Nối output theo completion order dù cần input order.
-28. Không kiểm overflow của long.
-29. ForkJoin chia nhầm mid, mất/trùng phần tử.
-30. Fork mà quên join.
-31. Cho threshold=0 khiến đệ quy không đúng.
-32. Dùng CPU ForkJoinPool cho blocking I/O dài.
-33. Nối local prefix mà quên offset các block trước.
-34. Nhầm data race với false sharing.
-35. Chỉ thử một p hoặc một threshold.
-36. So multiset output nhưng quên ID.
-37. Chỉ đo thời gian một lần và coi là speedup.
-38. Dùng Amdahl như benchmark thực nghiệm.
-39. Quên phân biệt work W và span D.
-40. Dùng random tests thay cho chứng minh bất biến.
-
-## 20. Bài tập có đáp án
-
-### Bài 1 — Task hay data?
-
-Ba batch riêng cần ba báo cáo. **Đáp án:** Task parallelism.
-
-### Bài 2 — Histogram
-
-Một mảng lớn cùng phép đếm. **Đáp án:** Data parallelism với local histogram.
-
-### Bài 3 — Read-only
-
-Hai worker đọc cùng input không đổi. **Đáp án:** Có thể chạy song song nếu dữ liệu được publish an toàn.
-
-### Bài 4 — Race
-
-Hai worker `counter++`. **Đáp án:** Không an toàn mặc định.
-
-### Bài 5 — DAG
-
-B cần kết quả A. **Đáp án:** B phải chờ hoặc nối stage sau A.
-
-### Bài 6 — Future
-
-`Future.get()` làm gì? **Đáp án:** Chờ, nhận kết quả và exception của task.
-
-### Bài 7 — Batch0
-
-`[3,1,4,1,5]` có sum? **Đáp án:** 14.
-
-### Bài 8 — Batch0 squareSum
-
-**Đáp án:** 52.
-
-### Bài 9 — Ba batch tổng
-
-**Đáp án:** Count12, sum46, squareSum240.
-
-### Bài 10 — Work/span
-
-W100,D40,p4; thời gian lý tưởng tối thiểu? **Đáp án:** 40.
-
-### Bài 11 — Speedup bound
-
-Bài trên speedup tối đa? **Đáp án:** 2.5.
-
-### Bài 12 — Amdahl
-
-f=0.1,p=4. **Đáp án:** Speedup cận xấp xỉ3.077.
-
-### Bài 13 — n11,p4
-
-Các đoạn? **Đáp án:** `[0,2)`, `[2,5)`, `[5,8)`, `[8,11)`.
-
-### Bài 14 — Remainder
-
-Chia n11 mỗi worker2 item sẽ bỏ bao nhiêu? **Đáp án:** 3.
-
-### Bài 15 — Sum blocks
-
-Local sums? **Đáp án:** 1,11,7,14; tổng33.
-
-### Bài 16 — p>n
-
-n3,p5 có block rỗng? **Đáp án:** Có.
-
-### Bài 17 — Empty
-
-n0 sum? **Đáp án:** 0.
-
-### Bài 18 — Cast long
-
-Vì sao cast trước `i*n`? **Đáp án:** Tránh overflow int.
-
-### Bài 19 — Histogram0
-
-Bucket0 có bao nhiêu? **Đáp án:** 3.
-
-### Bài 20 — Histogram3
-
-Bucket3? **Đáp án:** 5.
-
-### Bài 21 — Histogram total
-
-`[3,3,4,5]` cộng? **Đáp án:** 15.
-
-### Bài 22 — Bộ nhớ
-
-p local histogram, B bins? **Đáp án:** O(pB).
-
-### Bài 23 — ForkJoin
-
-Threshold nhỏ gây gì? **Đáp án:** Task overhead lớn.
-
-### Bài 24 — Split
-
-`[lo,hi)` chia mid thành gì? **Đáp án:** `[lo,mid)` và `[mid,hi)`.
-
-### Bài 25 — Join
-
-Vì sao join? **Đáp án:** Chờ kết quả nhánh fork trước khi cộng.
-
-### Bài 26 — Prefix scan
-
-Block1 local `[4,6,11]`, offset6: kết quả? **Đáp án:** `[10,12,17]`.
-
-### Bài 27 — Hot key
-
-80% dữ liệu cùng key, hash partition cân bằng không? **Đáp án:** Không chắc.
-
-### Bài 28 — False sharing
-
-Hai biến khác nhau cùng cache line? **Đáp án:** Có thể chậm dù không race.
-
-### Bài 29 — Coverage
-
-Bên cạnh sum phải kiểm gì? **Đáp án:** Mỗi index xử lý đúng một lần.
-
-### Bài 30 — Worker count
-
-Đổi p nhưng không đổi input, integer sum phải ra sao? **Đáp án:** Giống nhau khi không overflow và đúng partition.
-
-### Bài 31 — Side effects
-
-Hai task cùng ghi một tài khoản có độc lập? **Đáp án:** Không nếu thiếu chính sách đồng bộ/giao dịch.
-
-### Bài 32 — Benchmark
-
-Một input rất nhỏ đo một lần có đáng tin? **Đáp án:** Không.
-
-### Bài 33 — Amdahl max
-
-f=0.1,p→∞; speedup cận? **Đáp án:** 10.
-
-## 21. Checklist trước khi kết luận thuật toán đúng
-
-1. Đã chọn task/data decomposition rõ ràng?
-2. Đã lập dependency DAG?
-3. Shared input có bất biến?
-4. Side effects chung đã được xử lý?
-5. Không có shared mutable sum không đồng bộ?
-6. Có ownership cho output?
-7. Có giữ ID gốc của task?
-8. Có chờ Future/join?
-9. Có xử lý exceptions?
-10. Có shutdown pool?
-11. Có validate p≥1?
-12. Có validate threshold≥1?
-13. Có dùng `[start,end)`?
-14. Có cast long trước phép nhân biên?
-15. Có kiểm n không chia hết p?
-16. Có kiểm p>n?
-17. Có kiểm n=0?
-18. Có kiểm p=1?
-19. Có assert coverage từng index?
-20. Có kiểm không overlap?
-21. Có tránh bỏ remainder?
-22. Có chọn block/cyclic/dynamic theo workload?
-23. Có tránh task quá nhỏ?
-24. Có test dữ liệu lệch tải?
-25. Có so với oracle tuần tự độc lập?
-26. Có so từng histogram bucket?
-27. Có tính memory O(pB)?
-28. Có giảm shared bucket contention?
-29. Reduction có kết hợp đúng?
-30. Nếu order-sensitive, có ghép theo ID?
-31. Nếu double, có quy tắc tính tái lập?
-32. Có kiểm overflow của tổng?
-33. ForkJoin có chia đúng hai nửa?
-34. Fork có join tương ứng?
-35. Có tránh I/O blocking trong CPU pool?
-36. Prefix scan có offset đúng?
-37. Có xử lý hot keys?
-38. Có phân biệt race và false sharing?
-39. Có thử nhiều p/threshold?
-40. Có benchmark warmup và input đủ lớn?
-41. Có phân tích W/span và overhead?
-42. Có đo memory bandwidth khi cần?
-43. Có so kết quả logic thay vì lịch thread?
-44. Có nêu rõ giả thiết input/side effect?
-
-**Kết luận:** Task parallelism cần **độc lập và đúng phụ thuộc**; data parallelism cần **phân hoạch đủ, không chồng lặp, rồi reduction chính xác**. `ExecutorService`/`Future` cho tác vụ độc lập, công thức floor chia block có chứng minh coverage, local histogram tránh write race, `ForkJoinPool` hỗ trợ chia để trị. Correctness phải dựa trên bất biến và đối chiếu oracle; speedup phải đo, vì đường găng, điều phối và bộ nhớ hạn chế lợi ích của nhiều worker.
+### Exercise 4 — Race
+Two workers execute `counter++`. **Answer:** Unsafe by default.
+
+### Exercise 5 — DAG
+B needs A's result. **Answer:** B must wait or be staged after A.
+
+### Exercise 6 — Future
+What does `Future.get()` do? **Answer:** Waits and retrieves the task's result or exception.
+
+### Exercise 7 — Batch 0
+What is the sum of `[3,1,4,1,5]`? **Answer:** 14.
+
+### Exercise 8 — Batch 0 squareSum
+**Answer:** 52.
+
+### Exercise 9 — Three-batch totals
+**Answer:** Count 12, sum 46, squareSum 240.
+
+### Exercise 10 — Work/span
+W=100, D=40, p=4; minimum ideal time? **Answer:** 40.
+
+### Exercise 11 — Speedup bound
+Maximum speedup for the previous problem? **Answer:** 2.5.
+
+### Exercise 12 — Amdahl
+f=0.1, p=4. **Answer:** Speedup bound approximately 3.077.
+
+### Exercise 13 — n=11, p=4
+What are the ranges? **Answer:** `[0,2)`, `[2,5)`, `[5,8)`, `[8,11)`.
+
+### Exercise 14 — Remainder
+Splitting n=11 with 2 items per worker leaves how many skipped? **Answer:** 3.
+
+### Exercise 15 — Sum blocks
+Local sums? **Answer:** 1, 11, 7, 14; total 33.
+
+### Exercise 16 — p>n
+With n=3, p=5, are there empty blocks? **Answer:** Yes.
+
+### Exercise 17 — Empty
+Sum for n=0? **Answer:** 0.
+
+### Exercise 18 — Cast long
+Why cast before `i*n`? **Answer:** To avoid `int` overflow.
+
+### Exercise 19 — Histogram 0
+How many in bucket 0? **Answer:** 3.
+
+### Exercise 20 — Histogram 3
+Bucket 3? **Answer:** 5.
+
+### Exercise 21 — Histogram total
+Sum of `[3,3,4,5]`? **Answer:** 15.
+
+### Exercise 22 — Memory
+p local histograms with B bins? **Answer:** O(pB).
+
+### Exercise 23 — ForkJoin
+What does a tiny threshold cause? **Answer:** High task overhead.
+
+### Exercise 24 — Split
+Splitting `[lo,hi)` at `mid` gives what? **Answer:** `[lo,mid)` and `[mid,hi)`.
+
+### Exercise 25 — Join
+Why join? **Answer:** Wait for the forked branch's result before adding.
+
+### Exercise 26 — Prefix scan
+Block 1 local `[4,6,11]`, offset 6: result? **Answer:** `[10,12,17]`.
+
+### Exercise 27 — Hot key
+80% of data shares one key; is hash partitioning balanced? **Answer:** Unlikely.
+
+### Exercise 28 — False sharing
+Two distinct variables on the same cache line? **Answer:** Can slow down execution even without a race.
+
+### Exercise 29 — Coverage
+Besides checking the sum, what must be verified? **Answer:** Every index is processed exactly once.
+
+### Exercise 30 — Worker count
+Varying p on the same input should yield what integer sum? **Answer:** Identical, assuming no overflow and valid partitioning.
+
+### Exercise 31 — Side effects
+Are two tasks writing to the same account independent? **Answer:** No, unless governed by synchronization/transaction policies.
+
+### Exercise 32 — Benchmark
+Is a single timing run on a tiny input trustworthy? **Answer:** No.
+
+### Exercise 33 — Amdahl max
+f=0.1, p→∞; speedup bound? **Answer:** 10.
+
+## 21. Checklist Before Declaring an Algorithm Correct
+
+1. Is task vs. data decomposition clearly chosen?
+2. Is the dependency DAG established?
+3. Is shared input immutable?
+4. Are shared side effects properly handled?
+5. Are unsynchronized shared mutable sums avoided?
+6. Is output ownership clearly assigned?
+7. Are original task IDs preserved?
+8. Are all `Future`/`join` points awaited?
+9. Are exceptions handled?
+10. Is the pool shut down?
+11. Is p≥1 validated?
+12. Is threshold≥1 validated?
+13. Are `[start,end)` half-open ranges used consistently?
+14. Is `long` casting used before boundary multiplication?
+15. Is n not divisible by p tested?
+16. Is p>n tested?
+17. Is n=0 tested?
+18. Is p=1 tested?
+19. Is per-index coverage asserted?
+20. Is absence of overlap verified?
+21. Are remainders never dropped?
+22. Is block/cyclic/dynamic scheduling matched to the workload?
+23. Are overly tiny tasks avoided?
+24. Is skewed workload data tested?
+25. Are results compared against an independent sequential oracle?
+26. Is every histogram bucket compared individually?
+27. Is O(pB) memory accounted for?
+28. Is shared bucket contention minimized?
+29. Is the reduction operator associative?
+30. If order-sensitive, are results merged by ID?
+31. If using `double`, is there a reproducibility policy?
+32. Is sum overflow checked?
+33. Does ForkJoin split accurately into two halves?
+34. Does every `fork` have a matching `join`?
+35. Is blocking I/O kept out of CPU pools?
+36. Does prefix scan apply block offsets properly?
+37. Are hot keys handled?
+38. Are races distinguished from false sharing?
+39. Are multiple p and threshold values tested?
+40. Do benchmarks include warm-up and sufficiently large inputs?
+41. Are work/span and overhead analyzed?
+42. Is memory bandwidth measured when relevant?
+43. Are logical results compared rather than thread schedules?
+44. Are input and side-effect assumptions stated explicitly?
+
+**Conclusion:** Task parallelism requires **independence and accurate dependencies**; data parallelism requires **complete, non-overlapping partitions followed by valid reduction**. `ExecutorService`/`Future` handles independent tasks, the floor boundary formula proves coverage, local histograms prevent write races, and `ForkJoinPool` supports divide-and-conquer. Correctness must rest on invariants and oracle comparison; speedup must be measured, because critical paths, coordination, and memory limit the gains from adding workers.

@@ -1,172 +1,172 @@
-# Alibaba Cloud DNS và quản lý bản ghi tên miền
+# Alibaba Cloud DNS and Domain Record Management
 
-> **Chương:** DNS và cân bằng tải  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng Java/Spring Boot trên Alibaba Cloud, từ tài khoản và RAM, VPC, ECS, RDS, OSS đến container, serverless, giám sát, bảo mật và chi phí. Bài này tập trung vào **DNS và quản lý bản ghi tên miền**, đồng thời giải thích cách đưa tên miền vào luồng HTTPS qua bộ cân bằng tải.
+> **Chapter:** DNS and Load Balancing  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building and operating Java/Spring Boot applications on Alibaba Cloud, from accounts and RAM, VPC, ECS, RDS, and OSS to containers, serverless, monitoring, security, and cost. This lesson focuses on **DNS and domain record management**, and explains how to route a domain into an HTTPS flow through a load balancer.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một API Java chạy tại địa chỉ nội bộ của ECS hoặc tại endpoint của Application Load Balancer (ALB) chưa thể hiện đầy đủ trải nghiệm người dùng. Client cần một tên miền ổn định như `api.example.com`, có thể phân giải được và tiếp tục hoạt động khi backend được thay thế, nâng cấp hoặc mở rộng.
+A Java API running on an internal ECS address or at an Application Load Balancer (ALB) endpoint does not yet provide a complete user experience. Clients need a stable domain name such as `api.example.com` that can be resolved and continues to work when backends are replaced, upgraded, or scaled.
 
-DNS (**Domain Name System**) giúp chuyển tên thành thông tin định tuyến ở cấp ứng dụng, ví dụ hostname sang địa chỉ IPv4/IPv6 hoặc một hostname khác. Alibaba Cloud DNS cung cấp khả năng quản lý zone và các bản ghi DNS cho tên miền theo tính năng dịch vụ. Đây là lớp quan trọng nối giữa **tên miền**, **ALB/SLB**, **ứng dụng Spring Boot** và **các biện pháp vận hành**.
+DNS (**Domain Name System**) translates names into application-level routing information, such as hostnames to IPv4/IPv6 addresses or another hostname. Alibaba Cloud DNS provides the capability to manage zones and DNS records for domains according to service features. This is the critical layer connecting **domains**, **ALB/SLB**, **Spring Boot applications**, and **operational controls**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **nhà đăng ký tên miền (registrar)**, **DNS hosting/authoritative nameserver**, **recursive resolver**, **zone** và **record**.
-2. Giải thích chuỗi phân giải DNS từ client đến authoritative nameserver, cùng vai trò của **delegation**, **TTL** và cache.
-3. Chọn và cấu hình những bản ghi quan trọng như **A, AAAA, CNAME, MX, TXT, CAA, NS** trong các tình huống đúng mục đích.
-4. Gắn hostname công cộng với ALB hoặc endpoint ứng dụng mà không nhầm DNS với cân bằng tải HTTP, HTTPS và chứng chỉ TLS.
-5. Kiểm tra thay đổi tên miền bằng `dig`, `nslookup`, `curl`; nhận biết `NXDOMAIN`, `SERVFAIL`, sai nameserver hoặc cache còn lưu bản ghi cũ.
-6. Lập kế hoạch thay đổi, rollback, phân quyền, theo dõi hết hạn và kiểm soát rủi ro vận hành của DNS trong môi trường có nhiều dịch vụ Java.
+1. Distinguish between a **domain registrar**, **DNS hosting / authoritative nameserver**, **recursive resolver**, **zone**, and **record**.
+2. Explain the DNS resolution chain from client to authoritative nameserver, along with the role of **delegation**, **TTL**, and caching.
+3. Choose and configure key records such as **A, AAAA, CNAME, MX, TXT, CAA, and NS** in the appropriate scenarios.
+4. Associate a public hostname with an ALB or application endpoint without confusing DNS with HTTP load balancing, HTTPS, and TLS certificates.
+5. Verify domain changes using `dig`, `nslookup`, and `curl`; recognize `NXDOMAIN`, `SERVFAIL`, wrong nameservers, or caches still holding old records.
+6. Plan changes, rollbacks, permissions, expiration monitoring, and operational risk controls for DNS in environments with multiple Java services.
 
-**Điều kiện học trước:** hiểu HTTP/HTTPS, IP, TCP, domain và các thành phần VPC, ECS, ALB ở mức khái niệm. Các địa chỉ thuộc `example.com`, `example.net` trong bài là dữ liệu minh họa dành cho tài liệu; khi thực hành, sử dụng tên miền mà bạn sở hữu hoặc được ủy quyền quản lý.
+**Prerequisites:** understand HTTP/HTTPS, IP, TCP, domains, and VPC, ECS, and ALB components at a conceptual level. Addresses under `example.com` and `example.net` in this lesson are illustrative data for documentation; when practicing, use a domain that you own or are authorized to manage.
 
-## 2. DNS làm gì trong kiến trúc Alibaba Cloud?
+## 2. What Does DNS Do in Alibaba Cloud Architecture?
 
-Giả sử người dùng truy cập `https://api.example.com/api/orders`. Trình duyệt không thể dùng riêng chuỗi tên miền để thiết lập kết nối IP. Nó nhờ DNS tìm địa chỉ hoặc tên đích, sau đó thiết lập kết nối mạng và HTTPS.
+Suppose a user accesses `https://api.example.com/api/orders`. A browser cannot use the domain name string alone to establish an IP connection. It relies on DNS to look up the target address or name, then establishes the network and HTTPS connection.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Client as Browser / Java Client
     participant Resolver as Recursive DNS Resolver
-    participant Auth as Authoritative DNS của zone
+    participant Auth as Authoritative DNS of the zone
     participant ALB as Alibaba Cloud ALB
     participant App as Spring Boot
-    User->>Client: Mở https://api.example.com
-    Client->>Resolver: Hỏi A/AAAA cho api.example.com
-    alt Không có cache phù hợp
-        Resolver->>Auth: Truy vấn bản ghi theo delegation
-        Auth-->>Resolver: CNAME hoặc A/AAAA, TTL
+    User->>Client: Open https://api.example.com
+    Client->>Resolver: Query A/AAAA for api.example.com
+    alt No suitable cache entry
+        Resolver->>Auth: Query records via delegation
+        Auth-->>Resolver: CNAME or A/AAAA, TTL
     end
-    Resolver-->>Client: Kết quả DNS sau khi truy vấn cần thiết
-    Client->>ALB: HTTPS tới đích được phân giải
-    ALB->>App: Forward theo listener/rule/server group
+    Resolver-->>Client: DNS result after required queries
+    Client->>ALB: HTTPS to the resolved target
+    ALB->>App: Forward per listener/rule/server group
     App-->>ALB: HTTP response
     ALB-->>Client: HTTPS response
 ```
 
-Đây là sơ đồ logic rút gọn: recursive resolver có thể cần lần lượt truy vấn root, TLD, authoritative nameserver và đi theo chuỗi CNAME đến khi nhận được địa chỉ IP. Resolver cũng có thể đã cache kết quả nên không hỏi lại authoritative nameserver cho mỗi request.
+This is a simplified logical diagram: a recursive resolver may need to sequentially query root, TLD, and authoritative nameservers and follow a CNAME chain until it receives an IP address. A resolver may also already have the result cached and therefore not query the authoritative nameserver on every request.
 
-**Các lớp không thay thế nhau:**
+**Layers do not replace one another:**
 
-| Lớp | Giải quyết vấn đề | Không tự giải quyết |
+| Layer | Problem solved | Does not solve on its own |
 | --- | --- | --- |
-| **DNS authoritative** | Hostname trỏ tới địa chỉ/hostname đích nào, thông tin mail/validation ra sao | Chạy ứng dụng, chọn backend theo HTTP path |
-| **Recursive resolver và cache** | Tìm câu trả lời DNS và tái sử dụng theo TTL | Cam kết mọi client nhận bản ghi mới cùng thời điểm |
-| **VPC route/Security Group** | Có đường IP và cho phép lưu lượng tới đích không | Cấp chứng chỉ TLS hoặc sửa lỗi bản ghi DNS |
-| **ALB/SLB** | Chấp nhận kết nối, cân bằng tải đến backend, health check theo tính năng | Đăng ký tên miền, quản lý delegation tại registrar |
-| **TLS certificate** | Chứng minh danh tính hostname và mã hóa HTTPS | Phân giải hostname sang IP |
-| **Spring Boot** | Xử lý API và phân quyền nghiệp vụ | Tự tạo bản ghi DNS công cộng |
+| **Authoritative DNS** | Which target address/hostname a hostname points to, and mail/validation info | Running the application, selecting backends by HTTP path |
+| **Recursive resolver and cache** | Finding the DNS answer and reusing it according to TTL | Guaranteeing all clients receive a new record at the exact same moment |
+| **VPC route / Security Group** | Whether an IP path exists and traffic is allowed to the destination | Issuing TLS certificates or fixing DNS record errors |
+| **ALB/SLB** | Accepting connections, load balancing to backends, and health checks per features | Registering domain names, managing delegation at the registrar |
+| **TLS certificate** | Proving hostname identity and encrypting HTTPS | Resolving a hostname to an IP |
+| **Spring Boot** | Processing APIs and business authorization | Automatically creating public DNS records |
 
-**Định hướng thực hành:** DNS phục vụ client truy cập `api.example.com`; ALB đưa request tới nhiều phiên bản backend Spring Boot; RDS lưu dữ liệu và OSS lưu object. Không dùng bản ghi DNS như một giải pháp thay thế cho health check, tự động mở rộng hoặc kiểm soát quyền của các dịch vụ này.
+**Practical guidance:** DNS serves clients accessing `api.example.com`; ALB routes requests to multiple Spring Boot backend instances; RDS stores data and OSS stores objects. Do not use DNS records as a substitute for health checks, auto scaling, or access control of these services.
 
-## 3. Registrar, authoritative DNS, resolver và zone
+## 3. Registrar, Authoritative DNS, Resolver, and Zone
 
-### 3.1. Registrar khác DNS hosting
+### 3.1. Registrar vs. DNS Hosting
 
-**Registrar** là đơn vị nơi bạn đăng ký hoặc gia hạn quyền sử dụng tên miền `example.com`. **DNS hosting** là hệ thống lưu các bản ghi authoritative của zone. Hai chức năng này có thể thuộc cùng một nhà cung cấp hoặc hai nhà cung cấp khác nhau.
+A **registrar** is the entity where you register or renew the right to use the domain name `example.com`. **DNS hosting** is the system that stores the authoritative records of a zone. These two functions may belong to the same provider or two different providers.
 
-Nếu bạn mua tên miền từ nhà đăng ký khác, vẫn có thể sử dụng Alibaba Cloud DNS làm DNS hosting khi tên miền và tính năng được hỗ trợ. Bạn cần khai báo zone trong dịch vụ DNS, lấy **nameserver (NS)** mà dịch vụ cung cấp và cập nhật delegation tại registrar/registry theo quy trình tương ứng.
+If you purchase a domain from another registrar, you can still use Alibaba Cloud DNS as your DNS hosting when the domain and features are supported. You need to declare the zone in the DNS service, obtain the **nameservers (NS)** provided by the service, and update delegation at the registrar/registry following the corresponding procedure.
 
-Chỉ tạo bản ghi trong Alibaba Cloud DNS **chưa đủ** nếu ngoài Internet vẫn ủy quyền tên miền cho nameserver cũ. Resolver sẽ hỏi hệ thống authoritative theo delegation thực tế, không tự biết bạn vừa tạo một zone trên Alibaba Cloud.
+Merely creating records in Alibaba Cloud DNS is **not enough** if the public Internet still delegates the domain to the old nameservers. Resolvers will query the authoritative system according to the actual delegation; they do not automatically know that you just created a zone on Alibaba Cloud.
 
-### 3.2. Authoritative và recursive là hai vai trò khác nhau
+### 3.2. Authoritative and Recursive Are Two Different Roles
 
-- **Authoritative DNS:** giữ dữ liệu gốc có thẩm quyền cho một zone, ví dụ `api.example.com CNAME → hostname của ALB`.
-- **Recursive resolver:** được client hỏi, thực hiện truy vấn tới authoritative servers (hoặc trả lời từ cache).
-- **Stub resolver:** thành phần trên thiết bị/OS hoặc trong runtime gửi yêu cầu phân giải đến recursive resolver.
-- **DNS cache:** dữ liệu đã phân giải được lưu tạm theo TTL và chính sách triển khai của resolver, hệ điều hành, browser hoặc JVM.
+- **Authoritative DNS:** holds the source-of-truth data for a zone, for example `api.example.com CNAME → ALB hostname`.
+- **Recursive resolver:** queried by clients, performs queries to authoritative servers (or responds from cache).
+- **Stub resolver:** a component on the device/OS or in the runtime that sends resolution requests to a recursive resolver.
+- **DNS cache:** resolved data temporarily stored according to TTL and the implementation policy of the resolver, operating system, browser, or JVM.
 
-Truy vấn từ browser tới recursive resolver có thể được xử lý bởi nhà mạng, hệ điều hành, mạng doanh nghiệp hay dịch vụ DNS resolver khác. Vì vậy, sửa một bản ghi có thể được người dùng ở các mạng khác nhau nhìn thấy ở những thời điểm khác nhau.
+Queries from a browser to a recursive resolver may be handled by an ISP, operating system, corporate network, or another DNS resolver service. Therefore, modifying a record may be seen by users on different networks at different times.
 
-Một dịch vụ có tên **Public DNS resolver** (nếu được sử dụng) là vai trò phân giải truy vấn cho client; cần phân biệt với việc **quản lý authoritative zone** của domain trong Alibaba Cloud DNS. Tương tự, **Private DNS** phục vụ độ phân giải tên nội bộ theo phạm vi VPC được cấu hình, không mặc nhiên xuất bản bản ghi ra Internet.
+A service called **Public DNS resolver** (if used) plays the role of resolving queries for clients; it must be distinguished from **managing the authoritative zone** of a domain in Alibaba Cloud DNS. Similarly, **Private DNS** serves internal name resolution within configured VPC scopes and does not automatically publish records to the Internet.
 
-### 3.3. Zone và tên bản ghi
+### 3.3. Zone and Record Names
 
-Với zone `example.com`:
+For the zone `example.com`:
 
-| Tên bản ghi ở giao diện | FQDN tương ứng | Ý nghĩa |
+| Record name in the console | Corresponding FQDN | Meaning |
 | --- | --- | --- |
-| `@` (theo cách ký hiệu của nhiều DNS console) | `example.com` | Domain gốc (*zone apex*) |
+| `@` (notation used by many DNS consoles) | `example.com` | Root domain (*zone apex*) |
 | `www` | `www.example.com` | Web frontend |
 | `api` | `api.example.com` | API backend |
-| `admin.staging` | `admin.staging.example.com` | Admin của môi trường staging |
-| `_acme-challenge.api` | `_acme-challenge.api.example.com` | Ví dụ bản ghi xác minh tên miền |
+| `admin.staging` | `admin.staging.example.com` | Staging environment admin |
+| `_acme-challenge.api` | `_acme-challenge.api.example.com` | Example domain validation record |
 
-**FQDN** là *Fully Qualified Domain Name*, tên miền đầy đủ. Một số giao diện nhập phần **host/record name** tương đối với zone, trong khi các công cụ khác yêu cầu tên đầy đủ. Đọc nhãn trong Console để tránh vô tình tạo `api.example.com.example.com`.
+**FQDN** stands for *Fully Qualified Domain Name*. Some interfaces take the **host/record name** relative to the zone, while other tools require the full name. Read the field labels in the Console to avoid accidentally creating `api.example.com.example.com`.
 
-## 4. Delegation: làm thế nào để Internet biết nameserver nào có thẩm quyền?
+## 4. Delegation: How Does the Internet Know Which Nameserver Is Authoritative?
 
-Luồng đơn giản khi chuyển DNS hosting:
+Simplified flow when migrating DNS hosting:
 
-1. Tài khoản có quyền sở hữu/quản trị `example.com` tại registrar.
-2. Tạo hoặc thêm zone `example.com` vào Alibaba Cloud DNS theo cách dịch vụ hỗ trợ.
-3. Dịch vụ cung cấp bộ authoritative nameserver áp dụng cho zone. Ghi nhận **chính xác các NS đó**, không tự đoán tên hay sao chép bộ NS của domain khác.
-4. Chuẩn bị đầy đủ các bản ghi cần giữ lại từ DNS hosting cũ, gồm web, email, verification, API và các subdomain được delegate.
-5. Tại registrar, cập nhật nameserver của domain để delegation từ zone cha trỏ đến NS mới theo quy trình chính thức.
-6. Kiểm tra từ **parent delegation** và truy vấn trực tiếp authoritative nameserver mới.
-7. Theo dõi truy vấn từ nhiều resolver, dịch vụ web/email và giữ thông tin rollback cho tới khi ổn định.
+1. An account holds ownership/administration rights for `example.com` at the registrar.
+2. Create or add the `example.com` zone in Alibaba Cloud DNS as supported by the service.
+3. The service provides the set of authoritative nameservers applicable to the zone. Record **those exact NS**, do not guess names or copy NS from another domain.
+4. Prepare all records that must be retained from the old DNS hosting, including web, email, verification, API, and delegated subdomains.
+5. At the registrar, update the domain's nameservers so delegation from the parent zone points to the new NS through the official process.
+6. Verify from **parent delegation** and query the new authoritative nameservers directly.
+7. Monitor queries from multiple resolvers and web/email services, and keep rollback details until stable.
 
 ```mermaid
 flowchart TD
-    Domain["Tên miền example.com"] --> Registrar["Registrar / cấu hình delegation"]
+    Domain["Domain example.com"] --> Registrar["Registrar / delegation configuration"]
     Registrar --> Parent["Registry/TLD: .com"]
-    Parent --> NS["Authoritative NS của Alibaba Cloud DNS"]
+    Parent --> NS["Alibaba Cloud DNS Authoritative NS"]
     NS --> Zone["Zone example.com"]
     Zone --> Rec["api, www, MX, TXT, CAA..."]
 ```
 
-**Lưu ý khi chuyển nameserver:** giá trị NS trong parent zone có thể tồn tại trong cache của recursive resolver. Nếu domain bật DNSSEC, thay đổi nameserver/DNS operator còn có thể liên quan đến **DS** ở parent và chuỗi tin cậy ký số. Không chuyển NS mà bỏ qua kế hoạch DNSSEC. Các zone con được delegate riêng cũng cần rà soát NS tương ứng.
+**Notes when switching nameservers:** NS values in the parent zone may remain cached in recursive resolvers. If the domain has DNSSEC enabled, changing nameservers/DNS operator may also involve **DS** records at the parent and the cryptographic chain of trust. Do not switch NS without a DNSSEC plan. Separately delegated subzones also require reviewing their corresponding NS records.
 
-**Nếu domain đã có email hoạt động:** ưu tiên sao chép và kiểm tra `MX`, `TXT` liên quan SPF/DKIM/DMARC trước khi thay NS. Một lần đổi DNS hosting thiếu mail records có thể làm email thất bại trong khi website vẫn hoạt động.
+**If the domain already has active email:** prioritize copying and verifying `MX` and `TXT` records related to SPF/DKIM/DMARC before changing NS. A DNS hosting switch missing mail records can break email while the website keeps working.
 
-## 5. Những loại bản ghi quan trọng
+## 5. Important Record Types
 
-### 5.1. Bảng loại record và mục đích
+### 5.1. Record Types and Purposes Table
 
-| Loại | Chức năng | Ví dụ minh họa | Tình huống |
+| Type | Function | Illustrative example | Use case |
 | --- | --- | --- | --- |
-| **A** | Hostname → IPv4 | `dev.example.com → 192.0.2.10` | Test với IP tĩnh/EIP của ứng dụng |
-| **AAAA** | Hostname → IPv6 | `ipv6.example.com → 2001:db8::10` | Dịch vụ và đường mạng hỗ trợ IPv6 |
-| **CNAME** | Alias từ hostname sang hostname khác | `api.example.com → ALB-DNS-NAME` | Gắn subdomain với DNS name do ALB cung cấp |
-| **MX** | Xác định máy chủ nhận email và độ ưu tiên | `example.com → mail.example.net`, priority `10` | Mail service |
-| **TXT** | Chuỗi văn bản cho xác minh/chính sách | `_acme-challenge.api` hoặc SPF | Chứng minh sở hữu domain, email authentication |
-| **CAA** | Chính sách CA được phép phát hành certificate | `0 issue "letsencrypt.org"` | Giới hạn certificate issuance theo cấu hình |
-| **NS** | Ủy quyền/khai báo nameserver cho zone hoặc zone con | `dev.example.com → nameserver của dev` | Delegation |
-| **SRV** | Quảng bá dịch vụ theo port/protocol và priority/weight | `_sip._tcp.example.com` | Một số dịch vụ discovery |
-| **SOA** | Metadata có thẩm quyền về zone | Server chính, thông số zone | Do hệ thống quản lý trong nhiều dịch vụ |
+| **A** | Hostname → IPv4 | `dev.example.com → 192.0.2.10` | Testing with a static IP/EIP of an application |
+| **AAAA** | Hostname → IPv6 | `ipv6.example.com → 2001:db8::10` | Services and network paths supporting IPv6 |
+| **CNAME** | Alias from one hostname to another hostname | `api.example.com → ALB-DNS-NAME` | Mapping a subdomain to the DNS name provided by ALB |
+| **MX** | Specifies email receiving servers and priority | `example.com → mail.example.net`, priority `10` | Mail service |
+| **TXT** | Text string for verification/policy | `_acme-challenge.api` or SPF | Proving domain ownership, email authentication |
+| **CAA** | Policy of CAs allowed to issue certificates | `0 issue "letsencrypt.org"` | Restricting certificate issuance per configuration |
+| **NS** | Delegates/declares nameservers for a zone or subzone | `dev.example.com → dev nameserver` | Delegation |
+| **SRV** | Advertises services by port/protocol and priority/weight | `_sip._tcp.example.com` | Certain service discovery use cases |
+| **SOA** | Authoritative metadata about the zone | Primary server, zone parameters | Managed by the system in many services |
 
-Những IP `192.0.2.10` và `2001:db8::10` dành cho tài liệu; không dùng như địa chỉ Internet thật. `ALB-DNS-NAME` là ký hiệu để thay bằng **DNS name thực tế do ALB Console cung cấp**. Cú pháp nhập giá trị, các loại record hỗ trợ và hạn mức TTL phải kiểm tra theo phiên bản Alibaba Cloud DNS/zone đang dùng.
+The IPs `192.0.2.10` and `2001:db8::10` are for documentation; do not use them as real Internet addresses. `ALB-DNS-NAME` is a placeholder to be replaced with the **actual DNS name provided by the ALB Console**. Value syntax, supported record types, and TTL limits must be checked according to the Alibaba Cloud DNS/zone edition in use.
 
-### 5.2. A và AAAA: trỏ tới địa chỉ IP
+### 5.2. A and AAAA: Pointing to IP Addresses
 
-**A record** đặt địa chỉ IPv4; **AAAA record** đặt địa chỉ IPv6. Đối với một ECS có **EIP tĩnh** được duy trì, A record có thể phù hợp cho lab hoặc hệ thống đơn giản. Nếu ECS thường xuyên được thay thế và IP đổi, cấu hình trỏ trực tiếp tới IP instance dễ gây gián đoạn.
+An **A record** specifies an IPv4 address; an **AAAA record** specifies an IPv6 address. For an ECS with a maintained **static EIP**, an A record may be suitable for labs or simple systems. If ECS instances are frequently replaced and IPs change, pointing directly to instance IPs easily causes outages.
 
-Một hostname có thể có nhiều địa chỉ A/AAAA theo cấu hình DNS. Tuy nhiên, trả về nhiều IP không đồng nghĩa mọi backend được health check hoặc phân phối request cân bằng. Client và resolver lựa chọn địa chỉ theo cách riêng; cần cơ chế health/routing phù hợp nếu muốn dùng nhiều endpoint.
+A hostname can have multiple A/AAAA addresses per DNS configuration. However, returning multiple IPs does not mean every backend is health-checked or requests are distributed evenly. Clients and resolvers choose addresses in their own ways; proper health/routing mechanisms are needed if using multiple endpoints.
 
-### 5.3. CNAME: alias cho một hostname
+### 5.3. CNAME: Alias for a Hostname
 
-CNAME cho phép `api.example.com` chỉ tới DNS name của ALB; resolver sau đó tiếp tục phân giải target để lấy địa chỉ IP. Điều này giúp hostname public ổn định trong khi endpoint load balancer được Alibaba Cloud quản lý.
+CNAME allows `api.example.com` to point to the ALB's DNS name; the resolver then continues resolving the target to obtain IP addresses. This keeps the public hostname stable while load balancer endpoints are managed by Alibaba Cloud.
 
-**Hai giới hạn quan trọng của CNAME:**
+**Two important limitations of CNAME:**
 
-1. Tên có CNAME thông thường **không được có thêm các record loại khác cùng tên**, theo nguyên tắc DNS. Vì vậy, không thêm cả CNAME lẫn TXT/MX/A ở cùng owner name.
-2. **Zone apex** `example.com` cần có các bản ghi bắt buộc như SOA/NS, nên không thể dùng CNAME chuẩn tại apex. Một số DNS provider có cơ chế alias/flattening riêng; chỉ dùng nếu dịch vụ/loại zone hiện tại có hỗ trợ chính thức, không mặc định nó tồn tại trên Alibaba Cloud DNS.
+1. A name with a regular CNAME **cannot coexist with other record types at the same owner name**, according to DNS rules. Therefore, do not add both CNAME and TXT/MX/A on the same owner name.
+2. The **zone apex** `example.com` requires mandatory records such as SOA/NS, so a standard CNAME cannot be used at the apex. Some DNS providers offer proprietary alias/flattening mechanisms; only use them if the current service/zone type officially supports them, and do not assume they exist on Alibaba Cloud DNS.
 
-Đối với ứng dụng web, phương án dễ quản lý là `www.example.com` hoặc `api.example.com` trỏ CNAME tới ALB; domain apex có thể dùng cấu hình chuyển hướng web hoặc cơ chế bản ghi tương ứng nếu nhà cung cấp hỗ trợ. HTTP redirect và DNS record là hai lớp khác nhau.
+For web applications, an easy-to-manage approach is to point `www.example.com` or `api.example.com` via CNAME to the ALB; the apex domain can use web redirect configuration or an equivalent record mechanism if supported by the provider. HTTP redirects and DNS records are two different layers.
 
-### 5.4. MX và TXT: không được quên email
+### 5.4. MX and TXT: Do Not Forget Email
 
-Nếu domain cũng dùng email, việc thay DNS cần giữ các record:
+If the domain also uses email, DNS changes must preserve these records:
 
-- **MX:** tên mail exchanger và số priority, không phải IP của máy chủ trực tiếp trong giá trị record theo kiểu A.
-- **SPF** trong TXT: khai báo nguồn gửi mail được ủy quyền theo cơ chế email.
-- **DKIM** trong TXT: public key hoặc thông tin xác minh chữ ký tùy mail provider.
-- **DMARC** trong TXT ở `_dmarc.example.com`: chính sách đánh giá và báo cáo email authentication.
-- **TXT verification:** record do dịch vụ thứ ba yêu cầu để chứng minh quyền sở hữu domain.
+- **MX:** mail exchanger hostname and priority number, not the server's direct IP as in an A record value.
+- **SPF** in TXT: declares authorized mail senders per email specifications.
+- **DKIM** in TXT: public key or signature verification information depending on the mail provider.
+- **DMARC** in TXT at `_dmarc.example.com`: email authentication evaluation and reporting policy.
+- **TXT verification:** records required by third-party services to prove domain ownership.
 
-Ví dụ **chỉ dành cho domain không gửi mail**:
+Example **only for a domain that does not send email**:
 
 ```text
 Host: @
@@ -174,86 +174,86 @@ Type: TXT
 Value: "v=spf1 -all"
 ```
 
-Không sao chép ví dụ trên cho domain đang gửi email hợp lệ, vì nó thể hiện chính sách SPF từ chối tất cả nguồn gửi. Với mail provider cụ thể, lấy giá trị MX/SPF/DKIM/DMARC từ hướng dẫn của nhà cung cấp đó.
+Do not copy the example above for a domain actively sending legitimate email, because it expresses an SPF policy that rejects all sending sources. For a specific mail provider, obtain the MX/SPF/DKIM/DMARC values from that provider's guide.
 
-### 5.5. CAA và xác minh chứng chỉ
+### 5.5. CAA and Certificate Validation
 
-CAA giúp công bố CA nào có thể phát hành chứng chỉ cho domain, tùy cơ chế của certificate authority và quy tắc thừa kế CAA. Việc quản lý CAA sai có thể khiến quy trình phát hành hoặc gia hạn certificate thất bại. Bản ghi TXT xác minh tên miền (ví dụ DNS challenge của ACME) cũng có thể cần khi tạo certificate cho subdomain/wildcard.
+CAA publishes which CAs are allowed to issue certificates for a domain, subject to certificate authority mechanisms and CAA inheritance rules. Mismanaging CAA can cause certificate issuance or renewal to fail. Domain validation TXT records (such as ACME DNS challenges) may also be required when issuing certificates for subdomains/wildcards.
 
-Không nhầm hai quy trình:
+Do not confuse two workflows:
 
-- **DNS xác minh chủ sở hữu:** cung cấp TXT/CNAME theo yêu cầu của hệ thống xác minh.
-- **TLS certificate:** chứng chỉ phải bao phủ hostname và được cấu hình đúng tại ALB/endpoint HTTPS.
+- **DNS ownership validation:** providing TXT/CNAME records as requested by the validation system.
+- **TLS certificate:** the certificate must cover the hostname and be properly configured on the ALB/HTTPS endpoint.
 
-Một hostname phân giải đúng không chứng minh certificate hợp lệ; kiểm tra cả SAN/CN, chuỗi tin cậy, thời gian hiệu lực và listener TLS.
+A hostname resolving properly does not prove the certificate is valid; verify SAN/CN, trust chain, validity period, and TLS listener as well.
 
-### 5.6. NS và SOA: cần thao tác thận trọng
+### 5.6. NS and SOA: Handle with Care
 
-NS ở parent xác định tên nameserver có thẩm quyền cho zone. NS bên trong zone còn có thể dùng cho delegation tới subzone, theo khả năng của hệ thống. SOA chứa metadata của zone và thường được hệ thống DNS hosting tạo/quản lý.
+NS at the parent identifies the authoritative nameservers for the zone. NS inside the zone can also be used for delegation to subzones, depending on system capabilities. SOA contains zone metadata and is typically created/managed by the DNS hosting system.
 
-Trong lab quản lý record thông thường, không chỉnh NS/SOA khi chưa hiểu rõ mục tiêu. Đặc biệt, thay đổi NS tại registrar không giống việc thêm một bản ghi NS vào zone hiện tại.
+In routine record management labs, do not edit NS/SOA without clearly understanding the goal. In particular, changing NS at the registrar is not the same as adding an NS record inside the current zone.
 
-## 6. TTL, cache và độ trễ khi thay DNS
+## 6. TTL, Caching, and Latency When Changing DNS
 
-**TTL (Time To Live)** là giá trị thời gian, thường tính bằng giây, cho biết dữ liệu DNS có thể được giữ trong cache theo cơ chế resolver. Ví dụ một record có `TTL = 300` thường có nghĩa câu trả lời có thể được cache khoảng **5 phút** kể từ thời điểm resolver nhận nó. TTL không phải cam kết mọi client đều truy vấn lại đúng sau 300 giây kể từ khi người quản trị nhấn Save.
+**TTL (Time To Live)** is a time value, usually in seconds, indicating how long DNS data may be retained in cache under resolver mechanisms. For example, a record with `TTL = 300` generally means the answer can be cached for about **5 minutes** from the moment a resolver receives it. TTL is not a guarantee that every client will re-query exactly 300 seconds after the administrator clicks Save.
 
 ```mermaid
 sequenceDiagram
-    participant Admin as Người quản trị
+    participant Admin as Administrator
     participant Auth as Authoritative DNS
     participant Resolver as Recursive resolver
     participant Client as Client
-    Client->>Resolver: Hỏi api.example.com
-    Resolver->>Auth: Query khi chưa có cache
+    Client->>Resolver: Query api.example.com
+    Resolver->>Auth: Query on cache miss
     Auth-->>Resolver: Target A, TTL 3600
     Resolver-->>Client: Target A
-    Admin->>Auth: Đổi target sang B
-    Client->>Resolver: Hỏi lại trước khi cache hết hạn
-    Resolver-->>Client: Target A còn cache
-    Note over Resolver: Khi TTL cũ hết, truy vấn lại
+    Admin->>Auth: Change target to B
+    Client->>Resolver: Re-query before cache expires
+    Resolver-->>Client: Cached Target A
+    Note over Resolver: Once old TTL expires, re-query
     Resolver->>Auth: Query
     Auth-->>Resolver: Target B
     Resolver-->>Client: Target B
 ```
 
-### 6.1. Vì sao nói “DNS propagation” không phải là một lần đồng bộ toàn cầu?
+### 6.1. Why Is "DNS Propagation" Not a Global Simultaneous Sync?
 
-Authoritative DNS có thể đã phản hồi record mới, nhưng recursive resolver vẫn giữ **record cũ** tới khi cache hết hiệu lực. Ngoài ra:
+Authoritative DNS may already return the new record, while recursive resolvers still hold the **old record** until their cache expires. In addition:
 
-- Hệ điều hành, browser, proxy và **JVM** có thể cache DNS theo chính sách riêng.
-- Một kết nối TCP/HTTP keep-alive đã mở có thể tiếp tục dùng IP cũ dù DNS đã thay đổi.
-- Một số resolver có chính sách làm mới/stale answer khác nhau trong tình huống lỗi.
-- `NXDOMAIN` và câu trả lời không có record cũng có thể bị **negative caching** theo thông số DNS.
+- Operating systems, browsers, proxies, and the **JVM** may cache DNS according to their own policies.
+- An already-open TCP/HTTP keep-alive connection may continue using the old IP even after DNS changes.
+- Some resolvers have varying refresh/stale-answer policies during error conditions.
+- `NXDOMAIN` and nodata responses may also undergo **negative caching** per DNS parameters.
 
-Vì vậy, đừng mô tả “bản ghi thay đổi đồng thời trên toàn thế giới” hoặc coi TTL là thời gian downtime/cutover chính xác.
+Therefore, do not describe records as "changing simultaneously worldwide" or treat TTL as an exact downtime/cutover window.
 
-### 6.2. Lựa chọn TTL theo mục tiêu
+### 6.2. Choosing TTL by Goal
 
-| Tình huống | TTL gợi ý để cân nhắc | Đánh đổi |
+| Scenario | Suggested TTL to consider | Trade-off |
 | --- | --- | --- |
-| Record ổn định, ít thay đổi | Tương đối dài khi dịch vụ cho phép | Ít truy vấn, cache lâu hơn |
-| Chuẩn bị chuyển endpoint/cutover | Giảm TTL trước ngày thay đổi, ví dụ 300 giây | Dễ cập nhật nhanh hơn sau khi cache cũ hết; truy vấn tăng |
-| Record thử nghiệm liên tục | Ngắn trong giới hạn dịch vụ | Thuận lợi kiểm thử nhưng không ép mọi client cập nhật tức thì |
-| Cắt chuyển đã hoàn tất | Tăng TTL lại khi ổn định | Giảm số lần truy vấn và tính biến động |
+| Stable record, rarely changed | Relatively long when allowed by service | Fewer queries, longer caching |
+| Preparing for endpoint cutover | Lower TTL before change day, e.g. 300 seconds | Faster updates after old cache expires; increased queries |
+| Continuously tested record | Short within service limits | Convenient for testing, though does not force all clients to update immediately |
+| Cutover completed | Increase TTL again once stable | Reduces query count and volatility |
 
-**Kế hoạch chuyển endpoint:** nếu trước đó TTL cũ là 3600 giây, nên giảm TTL đủ sớm để những resolver đang lưu câu trả lời TTL cũ có cơ hội hết cache. Giảm TTL ngay lúc đổi target không xóa các entry đã được cache với TTL cũ.
+**Endpoint migration plan:** if the previous old TTL was 3600 seconds, lower the TTL early enough so resolvers holding old TTL answers have a chance to expire their cache. Lowering TTL at the exact moment of changing the target does not clear entries already cached with the old TTL.
 
-## 7. Gắn tên miền API Spring Boot với Alibaba Cloud ALB
+## 7. Connecting a Spring Boot API Domain to Alibaba Cloud ALB
 
-Giả sử có ba thành phần:
+Assume there are three components:
 
-- `api.example.com` là tên public của REST API.
-- **ALB** có DNS name được cung cấp sau khi tạo và cấu hình load balancer.
-- Hai bản sao Spring Boot chạy trên ECS hoặc workload được ALB hỗ trợ, cổng backend `8080`, có endpoint `/api/ping`.
+- `api.example.com` is the public name of the REST API.
+- **ALB** has a DNS name provided after creating and configuring the load balancer.
+- Two Spring Boot instances run on ECS or ALB-supported workloads, backend port `8080`, with endpoint `/api/ping`.
 
-Kiến trúc:
+Architecture:
 
 ```mermaid
 flowchart TB
-    Browser["Client HTTPS\napi.example.com"] --> DNS["Alibaba Cloud DNS\napi CNAME → ALB hostname"]
-    DNS -. "Kết quả DNS" .-> Browser
+    Browser["HTTPS Client\napi.example.com"] --> DNS["Alibaba Cloud DNS\napi CNAME → ALB hostname"]
+    DNS -. "DNS result" .-> Browser
     Browser -->|HTTPS 443| ALB["ALB listener + TLS certificate"]
-    subgraph VPC["VPC / vùng chạy ứng dụng"]
+    subgraph VPC["VPC / application execution zone"]
       ALB -->|"Forward /api/*"| AppA["Spring Boot A:8080"]
       ALB -->|"Forward /api/*"| AppB["Spring Boot B:8080"]
       AppA --> RDS[("RDS private")]
@@ -261,70 +261,70 @@ flowchart TB
     end
 ```
 
-Đường nét đứt thể hiện DNS cung cấp thông tin phân giải tên; luồng HTTPS từ client đi **trực tiếp tới endpoint được phân giải của ALB**, không chuyển request HTTP qua server DNS.
+The dashed line indicates that DNS provides name resolution info; the HTTPS flow from the client goes **directly to the resolved ALB endpoint**, not forwarding HTTP requests through DNS servers.
 
-### 7.1. Những bước cấu hình cốt lõi
+### 7.1. Core Configuration Steps
 
-1. Tạo backend Java và cấu hình health endpoint an toàn để ALB kiểm tra. Xác nhận ứng dụng lắng nghe đúng port.
-2. Tạo ALB phù hợp với yêu cầu public/private, Region, vSwitch và zone; cấu hình server group/backend targets và health check.
-3. Cấu hình HTTPS listener cho hostname `api.example.com`, chứng chỉ có hiệu lực và quy tắc forward về server group.
-4. Lấy **DNS name chính xác của ALB** trong Console.
-5. Tại zone `example.com` trong Alibaba Cloud DNS, tạo **CNAME record** với host `api` và target là DNS name của ALB nếu cách ánh xạ này được sản phẩm ALB hỗ trợ.
-6. Đặt TTL phù hợp, lưu record; kiểm tra **authoritative response** và từ recursive resolver.
-7. Truy cập `https://api.example.com/api/ping`, xác nhận TLS, HTTP status, backend log và ALB health.
-8. Tích hợp metric, log, cảnh báo cho ALB và ứng dụng; ghi lại owner của domain và lịch gia hạn certificate.
+1. Create the Java backend and configure a safe health endpoint for ALB checks. Confirm the application listens on the right port.
+2. Create an ALB matching public/private requirements, Region, vSwitches, and zones; configure server group/backend targets and health checks.
+3. Configure an HTTPS listener for hostname `api.example.com`, a valid certificate, and a forwarding rule to the server group.
+4. Obtain the **exact DNS name of the ALB** in the Console.
+5. In the `example.com` zone in Alibaba Cloud DNS, create a **CNAME record** with host `api` and target set to the ALB's DNS name if this mapping is supported by the ALB product.
+6. Set an appropriate TTL and save the record; verify the **authoritative response** and queries from recursive resolvers.
+7. Access `https://api.example.com/api/ping`, verify TLS, HTTP status, backend logs, and ALB health.
+8. Integrate metrics, logs, and alerts for ALB and the application; document the domain owner and certificate renewal schedule.
 
-**Không đặt CNAME tới địa chỉ IP**: CNAME target là hostname. Không cố sao chép IP hiện tại trả về khi phân giải ALB thành A record nếu Alibaba Cloud quản lý IP của ALB và có thể thay đổi chúng.
+**Do not point a CNAME to an IP address:** a CNAME target is a hostname. Do not try to copy the current IP returned when resolving the ALB into an A record if Alibaba Cloud manages the ALB's IPs and can change them.
 
-### 7.2. Địa chỉ public và private khác nhau
+### 7.2. Public and Private Addresses Are Different
 
-Public ALB phục vụ client Internet khi cấu hình đầy đủ. Internal ALB hoặc endpoint nội bộ không thể được client Internet truy cập chỉ nhờ tạo A/CNAME công cộng. Phải có đường mạng hợp lệ, IP/endpoint và chính sách truy cập phù hợp.
+A Public ALB serves Internet clients when fully configured. An Internal ALB or internal endpoint cannot be reached by Internet clients merely by creating a public A/CNAME record. There must be a valid network path, IP/endpoint, and appropriate access policies.
 
-Ngược lại, nếu API chỉ phục vụ mạng nội bộ doanh nghiệp, cân nhắc **Private DNS** hoặc zone/record nội bộ gắn với VPC và thiết kế VPN/CEN tương ứng, tránh xuất bản địa chỉ private trong public DNS mà không hiểu phạm vi sử dụng.
+Conversely, if the API only serves a corporate internal network, consider **Private DNS** or internal zones/records associated with VPCs and the corresponding VPN/CEN design, avoiding publishing private addresses in public DNS without understanding the scope of use.
 
-### 7.3. Cấu hình HTTPS cần xác minh điều gì?
+### 7.3. What Needs to Be Verified for HTTPS Configuration?
 
-| Hạng mục | Kiểm tra |
+| Item | Check |
 | --- | --- |
-| Tên miền | Client gọi đúng `api.example.com` |
-| DNS | CNAME trả đúng hostname ALB; không có CNAME loop |
-| Listener | ALB lắng nghe HTTPS 443 và forward theo rule |
-| TLS | Certificate hợp lệ cho `api.example.com`, được gia hạn đúng hạn |
-| Backend | ALB health check pass, Security Group/NACL và port đúng |
-| Ứng dụng | Spring Boot phản hồi HTTP đúng, hiểu `Host` và forwarded headers khi cần |
-| Bảo mật | Không mở thẳng cổng backend ra Internet nếu kiến trúc chỉ cho vào qua ALB |
+| Domain | Client calls the exact `api.example.com` |
+| DNS | CNAME returns the correct ALB hostname; no CNAME loop |
+| Listener | ALB listens on HTTPS 443 and forwards per rules |
+| TLS | Certificate valid for `api.example.com`, renewed on time |
+| Backend | ALB health checks pass, Security Group/NACL and port are correct |
+| Application | Spring Boot returns proper HTTP responses, understands `Host` and forwarded headers when needed |
+| Security | Backend port is not exposed directly to the Internet if architecture requires entry only through ALB |
 
-**TLS có hai đoạn có thể khác nhau:** client ↔ ALB dùng HTTPS, còn ALB ↔ backend có thể dùng HTTP hoặc HTTPS tùy listener/server group, yêu cầu mã hóa nội bộ và tính năng sản phẩm. Kết thúc TLS ở ALB không thay cho kiểm tra phân quyền tại Spring Boot.
+**TLS has two segments that may differ:** client ↔ ALB uses HTTPS, while ALB ↔ backend may use HTTP or HTTPS depending on the listener/server group, internal encryption requirements, and product features. Terminating TLS at ALB does not replace authorization checks in Spring Boot.
 
-## 8. Quản lý record trên Alibaba Cloud DNS có kiểm soát
+## 8. Controlled Record Management on Alibaba Cloud DNS
 
-Tên mục trong Console có thể thay đổi, nhưng thao tác nghiệp vụ thường theo luồng: chọn domain/zone → xem record hiện có → thêm/chỉnh sửa/xóa record → lưu → xác minh authoritative DNS → xác minh ứng dụng.
+Console menu names may change, but operational workflows typically follow: select domain/zone → inspect existing records → add/edit/delete record → save → verify authoritative DNS → verify application.
 
-Trước khi tạo record, ghi lại:
+Before creating a record, record:
 
-- **Zone**: ví dụ `example.com`.
-- **Record name**: `api` hay `www`; hiểu ký hiệu `@` cho apex.
-- **Type**: A/AAAA/CNAME/TXT/MX... theo chức năng.
-- **Value/target**: IP, FQDN, TXT token, hoặc mail exchanger đúng định dạng.
-- **TTL** và tùy chọn routing line/weight nếu dịch vụ có.
-- **Environment**, owner, lý do, hạn sử dụng, cách rollback.
+- **Zone**: e.g., `example.com`.
+- **Record name**: `api` or `www`; understand `@` notation for the apex.
+- **Type**: A/AAAA/CNAME/TXT/MX... according to function.
+- **Value/target**: properly formatted IP, FQDN, TXT token, or mail exchanger.
+- **TTL** and routing line/weight options if offered by the service.
+- **Environment**, owner, reason, expiration, and rollback plan.
 
-### 8.1. Mẫu sơ đồ bản ghi của một sản phẩm
+### 8.1. Sample Record Layout of a Product
 
-| Host trong zone `example.com` | Type | Target minh họa | Chức năng |
+| Host in zone `example.com` | Type | Illustrative target | Function |
 | --- | --- | --- | --- |
-| `www` | CNAME | DNS hostname frontend được provider cung cấp | Web frontend |
-| `api` | CNAME | DNS hostname của ALB | Spring Boot API |
-| `docs` | CNAME | DNS hostname của hệ thống tài liệu | Tài liệu |
-| `verify` | TXT | Token xác minh từ dịch vụ | Domain verification |
-| `@` | MX | Mail exchanger theo mail provider | Email |
-| `_dmarc` | TXT | DMARC policy đã được phê duyệt | Email security |
+| `www` | CNAME | Provider-supplied frontend DNS hostname | Web frontend |
+| `api` | CNAME | ALB DNS hostname | Spring Boot API |
+| `docs` | CNAME | Documentation system DNS hostname | Documentation |
+| `verify` | TXT | Verification token from service | Domain verification |
+| `@` | MX | Mail exchanger per mail provider | Email |
+| `_dmarc` | TXT | Approved DMARC policy | Email security |
 
-Không thể sao chép nguyên bảng vì `target` cần lấy từ sản phẩm thật. Record `MX` phải có priority theo cú pháp giao diện. Các mục `@` ở đây cùng owner name có thể mang nhiều loại hợp lệ như MX/TXT, nhưng **không đặt CNAME chuẩn tại apex**.
+You cannot copy this table verbatim because `target` must be obtained from real products. `MX` records require a priority following UI syntax. The `@` entries here sharing the same owner name can hold multiple valid types like MX/TXT, but **do not place a standard CNAME at the apex**.
 
-### 8.2. Tách staging và production
+### 8.2. Separating Staging and Production
 
-Ví dụ:
+Example:
 
 ```text
 api.example.com              -> Production ALB DNS name
@@ -333,85 +333,85 @@ admin.staging.example.com    -> Admin staging endpoint
 www.example.com              -> Production frontend
 ```
 
-Đây là cách tổ chức hostname, không phải quy định bắt buộc. Staging có thể nằm trên VPC, account hoặc Region riêng; bản ghi DNS chỉ là điểm đặt tên. Cần kiểm soát truy cập staging bằng authentication/VPN/IP restrictions phù hợp thay vì tin rằng subdomain có chữ `staging` là riêng tư.
+This is a hostname organization convention, not a mandatory rule. Staging may reside in a separate VPC, account, or Region; DNS records are merely naming points. Staging access must be controlled with appropriate authentication/VPN/IP restrictions instead of assuming a subdomain containing `staging` is private.
 
-Đối với mỗi record production, có thể lưu mô tả trên hệ thống quản lý hạ tầng gồm mục đích, người chịu trách nhiệm, dịch vụ đích, loại chứng chỉ và kế hoạch rollback. Có thể dùng Infrastructure as Code khi tài nguyên DNS được provider hỗ trợ để giảm chỉnh sửa tay.
+For each production record, metadata can be stored in the infrastructure management system including purpose, responsible owner, target service, certificate type, and rollback plan. Infrastructure as Code can be used when DNS resources are supported by the provider to reduce manual edits.
 
-### 8.3. Quy tắc thao tác an toàn
+### 8.3. Safe Operation Rules
 
-1. **Đọc bản ghi hiện tại** và lưu lại cấu hình trước khi sửa.
-2. Xác nhận đúng **Alibaba Cloud account**, domain/zone và môi trường.
-3. Kiểm tra xung đột record, đặc biệt A với CNAME cùng hostname.
-4. Tạo thay đổi tối thiểu, không xóa bản ghi email/verification khi không thuộc phạm vi.
-5. Kiểm tra câu trả lời authoritative và truy vấn qua recursive resolver.
-6. Thử chức năng thật ở application layer qua HTTPS; kiểm tra log/metric.
-7. Theo dõi TTL cũ, giữ endpoint cũ đủ lâu để phục vụ client còn cache.
-8. Ghi nhận thay đổi và phản hồi khi có sự cố.
+1. **Read current records** and save configuration snapshots before editing.
+2. Confirm the exact **Alibaba Cloud account**, domain/zone, and environment.
+3. Check record conflicts, especially A vs. CNAME on the same hostname.
+4. Make minimal changes; do not delete email/verification records outside scope.
+5. Verify authoritative answers and queries via recursive resolvers.
+6. Test actual functionality at the application layer over HTTPS; check logs/metrics.
+7. Monitor old TTLs and keep old endpoints running long enough to serve clients with cached entries.
+8. Log the change and respond if incidents occur.
 
-**Phân quyền:** tài khoản vận hành DNS nên dùng RAM user/role và policy phù hợp thay vì chia sẻ credential đặc quyền. Pipeline tự động quản lý DNS cũng cần phạm vi tối thiểu theo tài nguyên/hành động được RAM hỗ trợ. Thao tác xóa zone, đổi NS, đổi MX hoặc giảm TTL diện rộng cần được review theo mức độ tác động.
+**Access control:** DNS operator accounts should use RAM users/roles and appropriate policies instead of sharing privileged credentials. Automated pipelines managing DNS also need least-privilege scope over resources/actions supported by RAM. Operations like deleting zones, changing NS, changing MX, or lowering TTL broadly require review commensurate with impact.
 
-## 9. Routing theo đường phân giải và cân bằng tải thực sự khác nhau
+## 9. Resolution-Path Routing vs. Actual Load Balancing
 
-Một số DNS hosting cung cấp chính sách phân giải theo nhà mạng/khu vực, trọng số hoặc khả năng health monitoring tùy gói và loại record. Các tính năng này có thể hỗ trợ traffic steering ở cấp **DNS answer**, nhưng hoạt động khác với load balancer xử lý mỗi HTTP request.
+Some DNS hosting services offer resolution policies by ISP/region, weights, or health monitoring depending on plan and record type. These features can assist traffic steering at the **DNS answer** level, but operate differently from a load balancer processing each HTTP request.
 
-| Cơ chế | Ra quyết định khi nào? | Có kiểm tra backend từng request? | Điểm cần chú ý |
+| Mechanism | When is the decision made? | Checks backend per request? | Key considerations |
 | --- | --- | --- | --- |
-| **DNS record A/CNAME thông thường** | Khi resolver truy vấn | Không | Cache và TTL |
-| **DNS weighted/line-based routing** nếu hỗ trợ | Khi authoritative DNS trả lời theo policy | Thường không | Trọng số ở câu trả lời, caching và phân bố resolver |
-| **DNS health-based failover** nếu được bật/hỗ trợ | Khi hệ thống giám sát DNS điều chỉnh câu trả lời | Không bảo đảm cho từng request | Thời gian phát hiện + TTL + cache |
-| **ALB** | Khi kết nối/request đi vào ALB | Health check target theo cấu hình, routing theo tính năng | Backend readiness, listener, network, session |
-| **Global Accelerator hoặc cơ chế phân phối toàn cầu** | Theo dịch vụ edge/traffic routing | Tùy tính năng | Cần kiểm tra riêng mô hình định tuyến và chi phí |
+| **Standard A/CNAME DNS record** | When resolver queries | No | Cache and TTL |
+| **DNS weighted/line-based routing** (if supported) | When authoritative DNS answers per policy | Usually no | Answer-level weights, caching, and resolver distribution |
+| **DNS health-based failover** (if enabled/supported) | When DNS monitoring adjusts answers | Not guaranteed per request | Detection time + TTL + cache |
+| **ALB** | When connection/request enters ALB | Target health checks per config, routing per features | Backend readiness, listener, network, session |
+| **Global Accelerator or global distribution** | Per edge/traffic routing service | Feature-dependent | Must inspect routing model and cost separately |
 
-Nếu hai ALB cùng xuất hiện trong DNS round robin hoặc weighted records, số request thực tế **không nhất thiết đúng tỷ lệ weight** vì recursive resolver có thể cache, nhiều client dùng chung một resolver, client giữ kết nối hoặc nhận danh sách IP khác nhau.
+If two ALBs both appear in DNS round robin or weighted records, actual request counts **will not necessarily match weight ratios** because recursive resolvers cache, many clients share a single resolver, and clients hold connections or receive different IP lists.
 
-### 9.1. Khi nào dùng DNS routing?
+### 9.1. When to Use DNS Routing?
 
-DNS routing phù hợp để phân giải vào nhóm endpoint khác nhau theo chính sách được dịch vụ hỗ trợ hoặc làm thành phần của kế hoạch chuyển vùng, nhưng cần:
+DNS routing is suitable for resolving to different endpoint groups per service-supported policy or as part of a region switchover plan, provided:
 
-- Endpoint đích đang chạy và có health check giám sát riêng.
-- TTL và hành vi cache phù hợp mức thời gian chuyển đổi mong đợi.
-- Luồng HTTPS/certificate hoạt động với **cùng hostname** trên các endpoint.
-- Session, dữ liệu RDS, object OSS, queue và cache có chiến lược nhất quán khi chuyển vùng.
-- Kế hoạch rollback và đo lường từ nhiều mạng/recursive resolvers.
+- Target endpoints are running and independently monitored by health checks.
+- TTL and caching behavior align with expected switchover times.
+- HTTPS/certificate flows work with the **same hostname** across endpoints.
+- Sessions, RDS data, OSS objects, queues, and caches have a consistent cross-region strategy.
+- A rollback plan and measurements from multiple networks/recursive resolvers are in place.
 
-Không thiết kế “HA đa Region” chỉ bằng cách thêm hai A record. Nếu RDS và OSS chưa có phương án dữ liệu liên vùng, client chuyển sang vùng khác có thể vẫn gặp lỗi hoặc dữ liệu không đồng bộ.
+Do not design "multi-Region HA" merely by adding two A records. If RDS and OSS lack a cross-region data plan, clients routed to another region may still encounter errors or out-of-sync data.
 
-### 9.2. Khi nào ALB phù hợp hơn?
+### 9.2. When Is ALB Better Suited?
 
-Đối với nhiều bản sao Spring Boot trong cùng kiến trúc backend, ALB thường là nơi quản lý server group, health check và forwarding HTTP(S). DNS chỉ cần trỏ hostname tới ALB. Khi thêm/bớt instance, rollout hoặc auto scaling, bạn thường không cần sửa record DNS cho từng backend.
+For multiple Spring Boot replicas within the same backend architecture, ALB is usually where server groups, health checks, and HTTP(S) forwarding are managed. DNS only needs to point the hostname to ALB. When adding/removing instances, rolling out, or auto scaling, you generally do not need to edit DNS records for individual backends.
 
-## 10. DNS công cộng và DNS riêng trong VPC
+## 10. Public DNS and Private DNS in VPC
 
-Ứng dụng Java có nhiều kiểu tên cần phân giải:
+Java applications have multiple types of names to resolve:
 
-1. **Public hostname** như `api.example.com` cho client Internet.
-2. **Private endpoint của RDS/managed service**, được sử dụng trong môi trường mạng và Region phù hợp.
-3. **Tên nội bộ do tổ chức tự quản lý** như `payment.internal.example.com`, cần khả năng phân giải riêng trong VPC hoặc mạng hybrid.
-4. **Tên trong container/Kubernetes** như service discovery của cluster, sử dụng cơ chế DNS riêng của nền tảng.
+1. **Public hostnames** like `api.example.com` for Internet clients.
+2. **Private endpoints of RDS/managed services**, used within the appropriate network environment and Region.
+3. **Internal organization-managed names** like `payment.internal.example.com`, requiring private resolution inside a VPC or hybrid network.
+4. **Container/Kubernetes names** such as cluster service discovery, using the platform's own DNS mechanism.
 
-**Private DNS** hay dịch vụ private zone/resolution phù hợp cho các tên nội bộ khi được Alibaba Cloud hỗ trợ và liên kết đúng VPC. Nó không tự mở đường TCP giữa các VPC: nếu service ở mạng khác, vẫn cần route qua VPC peering, CEN, VPN hoặc kết nối thích hợp; Security Group và quyền dịch vụ phải cho phép.
+**Private DNS** or private zone/resolution services are suitable for internal names when supported by Alibaba Cloud and associated with the right VPCs. It does not automatically open TCP paths between VPCs: if a service is in another network, routing via VPC peering, CEN, VPN, or appropriate connectivity is still required; Security Groups and service permissions must allow it.
 
-### 10.1. Split-horizon DNS và trùng tên
+### 10.1. Split-Horizon DNS and Name Collisions
 
-Một tổ chức có thể có câu trả lời khác nhau cho cùng hostname tùy client nằm ở mạng nội bộ hay Internet. Đây là mô hình *split-horizon DNS*. Ví dụ, `api.example.com` có thể được public resolver trả về endpoint public, còn private resolver trong VPC trả về endpoint private theo thiết kế.
+An organization can return different answers for the same hostname depending on whether the client is on the internal network or the Internet. This is the *split-horizon DNS* model. For instance, `api.example.com` can resolve to a public endpoint via public resolvers, while a private resolver in the VPC returns a private endpoint by design.
 
-Lợi ích là giữ hostname nhất quán ở tầng ứng dụng. Rủi ro là:
+The benefit is keeping hostnames consistent at the application layer. The risks are:
 
-- Client ở mạng khác nhau nhìn thấy địa chỉ khác nhau và khó debug nếu không biết resolver được sử dụng.
-- Một zone private trùng tên zone public có thể làm các subdomain khác không phân giải như mong đợi nếu thiếu bản ghi hoặc cơ chế forwarding.
-- Nếu một JVM/container dùng resolver không đúng, API có thể gọi nhầm endpoint public hoặc không có câu trả lời.
+- Clients on different networks see different addresses and are hard to debug if you do not know which resolver is used.
+- A private zone sharing the same name as a public zone may cause other subdomains not to resolve as expected if records or forwarding mechanisms are missing.
+- If a JVM/container uses the wrong resolver, the API may mistakenly call the public endpoint or receive no answer.
 
-Khi điều tra, luôn ghi **client ở đâu, hỏi resolver nào và nhận câu trả lời nào**. Đối chiếu tên miền private với luồng route, không chỉ đối chiếu DNS record.
+When investigating, always record **where the client is, which resolver it queried, and which answer it received**. Correlate private domain names with routing flows, not just DNS records.
 
-### 10.2. DNS không phải cơ chế phân quyền
+### 10.2. DNS Is Not an Access Control Mechanism
 
-Dù `db.internal.example.com` chỉ phân giải trong VPC, vẫn cần bảo vệ database bằng private connectivity, allowlist/Security Group, TLS và tài khoản database. Tương tự, đừng đặt bí mật vào TXT record; thông tin DNS công cộng có thể được bất kỳ người dùng Internet nào truy vấn.
+Even if `db.internal.example.com` only resolves inside the VPC, you still need to protect the database with private connectivity, allowlists/Security Groups, TLS, and database accounts. Likewise, never put secrets into TXT records; public DNS data can be queried by any Internet user.
 
-## 11. DNS và ứng dụng Java/Spring Boot
+## 11. DNS and Java/Spring Boot Applications
 
-Trong Java, DNS thường được gọi gián tiếp khi HTTP client, JDBC driver, SDK hoặc gRPC client cần kết nối tới hostname. Runtime có thể sử dụng resolver và cache của JVM/OS/thư viện, vì vậy thay DNS không nhất thiết làm toàn bộ request mới chuyển sang IP mới ngay.
+In Java, DNS is typically invoked indirectly when an HTTP client, JDBC driver, SDK, or gRPC client needs to connect to a hostname. The runtime may use JVM/OS/library resolvers and caches, so changing DNS does not necessarily shift all new requests to the new IP immediately.
 
-### 11.1. Ví dụ quan sát kết quả phân giải
+### 11.1. Observing Resolution Results
 
 ```java
 import java.net.InetAddress;
@@ -431,11 +431,11 @@ public class DnsLookupDemo {
 }
 ```
 
-Chương trình trên cho thấy **kết quả do môi trường Java hiện tại nhận được**. Nó không trực tiếp hỏi authoritative nameserver, không trả toàn bộ record CNAME/MX/TXT và không chứng minh endpoint HTTP hoạt động. Nếu hostname `api.example.com` chưa được cấu hình thực, ví dụ sẽ báo `UnknownHostException`.
+The program above shows **the result received by the current Java environment**. It does not directly query authoritative nameservers, does not return CNAME/MX/TXT records, and does not prove the HTTP endpoint works. If the hostname `api.example.com` is not actually configured, the example throws `UnknownHostException`.
 
-### 11.2. HTTP client, DNS và connection pooling
+### 11.2. HTTP Client, DNS, and Connection Pooling
 
-Ví dụ gọi API theo **hostname**, giữ giới hạn kết nối/thời gian rõ ràng:
+Example calling an API by **hostname**, with explicit connection/request timeouts:
 
 ```java
 import java.net.URI;
@@ -465,61 +465,61 @@ public class ApiCaller {
 }
 ```
 
-Đoạn mã giả định hostname và HTTPS endpoint đã có. **Khi DNS đổi target**, HTTP client có thể tiếp tục dùng connection đã mở. Chính sách caching/connection pooling khác nhau giữa `java.net.http.HttpClient`, Apache HttpClient, Reactor Netty, OkHttp, gRPC và JDBC driver.
+The snippet assumes the hostname and HTTPS endpoint already exist. **When DNS changes targets**, an HTTP client may continue using already-open connections. Caching/connection pooling policies differ across `java.net.http.HttpClient`, Apache HttpClient, Reactor Netty, OkHttp, gRPC, and JDBC drivers.
 
-Không tự thêm một JVM flag DNS TTL tùy tiện dựa trên công thức từ bài blog cũ: việc cache tên do security property/JDK/runtime và thư viện điều khiển, phải kiểm chứng theo phiên bản đang dùng. Đối với ứng dụng quan trọng, thử nghiệm thay endpoint thật trong staging và quan sát khi client mở kết nối mới.
+Do not arbitrarily add a JVM DNS TTL flag based on an old blog post recipe: name caching is governed by security properties/JDK/runtime and libraries, and must be verified for the exact version in use. For critical applications, test real endpoint changes in staging and observe when clients open new connections.
 
-### 11.3. Spring Boot khi đứng sau ALB
+### 11.3. Spring Boot Behind ALB
 
-Spring Boot cần hiểu URL và scheme phía client khi request đi qua reverse proxy. Ví dụ client dùng `https://api.example.com` nhưng ALB forward HTTP nội bộ; nếu ứng dụng tự sinh redirect URL hoặc link tuyệt đối theo request, phải cấu hình forwarded headers một cách phù hợp và tin cậy đúng proxy.
+Spring Boot needs to know the client-facing URL and scheme when requests pass through a reverse proxy. For example, a client uses `https://api.example.com` while ALB forwards internal HTTP; if the application generates redirect URLs or absolute links from the request, forwarded headers must be properly configured and only trusted from the right proxy.
 
-Có thể xem xét cấu hình do Spring Boot hỗ trợ, ví dụ:
+Consider configurations supported by Spring Boot, for example:
 
 ```properties
 server.forward-headers-strategy=framework
 management.endpoints.web.exposure.include=health,info
 ```
 
-Đây là **gợi ý cấu hình** cho một kiến trúc dùng proxy đáng tin cậy, không phải yêu cầu bắt buộc trong mọi môi trường. Kiểm tra việc ALB gửi các header phù hợp, và không tin header do client tự giả mạo nếu đường mạng cho phép đi thẳng vào backend. Đừng công khai chi tiết actuator nhạy cảm chỉ để kiểm tra DNS.
+This is a **configuration suggestion** for an architecture using a trusted proxy, not a mandatory requirement in all environments. Verify that ALB sends the appropriate headers, and do not trust client-spoofed headers if the network path allows direct access to backends. Do not expose sensitive actuator details just to test DNS.
 
-## 12. Thực hành truy vấn và kiểm chứng DNS
+## 12. Hands-on DNS Querying and Verification
 
-### 12.1. Linux/macOS với dig
+### 12.1. Linux/macOS with dig
 
-Các lệnh sau chỉ minh họa, thay `example.com` bằng tên miền lab thật:
+The following commands are illustrative; replace `example.com` with a real lab domain:
 
 ```bash
-# NS của zone theo resolver đang sử dụng
+# Zone NS according to the resolver in use
 dig NS example.com +short
 
-# A/AAAA của hostname
+# Hostname A/AAAA
 dig A api.example.com +noall +answer
 dig AAAA api.example.com +noall +answer
 
-# Theo dõi CNAME và câu trả lời liên quan
+# Follow CNAME and related answers
 dig CNAME api.example.com +noall +answer
 
-# TTL còn lại theo resolver
+# Remaining TTL per resolver
 dig A api.example.com +noall +answer
 
-# Truy vấn resolver cụ thể để so sánh cache
+# Query a specific resolver to compare cache
 dig @1.1.1.1 api.example.com A +noall +answer
 
-# Xem chuỗi delegation (khi mạng cho phép)
+# View delegation chain (when network allows)
 dig +trace api.example.com
 ```
 
-Chú ý lệnh `dig CNAME` trả lời CNAME nếu tồn tại, còn lệnh `dig A` có thể hiển thị chuỗi CNAME kèm địa chỉ cuối theo resolver. Nếu name thuộc domain chưa cấu hình, nhận NXDOMAIN/NODATA là điều bình thường.
+Note that `dig CNAME` returns the CNAME if one exists, whereas `dig A` can display the CNAME chain along with the final addresses from the resolver. If the name belongs to an unconfigured domain, receiving NXDOMAIN/NODATA is normal.
 
-Để kiểm tra trực tiếp authoritative nameserver, lấy **NS thực tế** từ delegation và truy vấn:
+To check the authoritative nameserver directly, obtain the **actual NS** from delegation and query it:
 
 ```bash
 dig @ns-from-zone-delegation.example.net api.example.com A +noall +answer
 ```
 
-Tên `ns-from-zone-delegation.example.net` là placeholder; phải thay bằng server thực. So sánh câu trả lời authoritative với resolver công cộng giúp phát hiện DNS đã cập nhật tại nguồn nhưng vẫn còn cache bên ngoài.
+The name `ns-from-zone-delegation.example.net` is a placeholder; replace it with the real server. Comparing the authoritative answer against a public resolver helps detect when DNS is updated at the source while caches remain elsewhere.
 
-### 12.2. Windows với nslookup
+### 12.2. Windows with nslookup
 
 ```powershell
 nslookup -type=NS example.com
@@ -528,178 +528,178 @@ nslookup -type=CNAME api.example.com
 nslookup -type=TXT example.com
 ```
 
-`nslookup` là công cụ tiện dụng nhưng output và khả năng quan sát TTL/delegation khác `dig`. Khi cần điều tra sâu, dùng các công cụ có thể chỉ định resolver/record type và lưu lại output từ nhiều mạng.
+`nslookup` is convenient, though its output and ability to inspect TTL/delegation differ from `dig`. For deep investigation, use tools that can specify resolver/record type and save outputs from multiple networks.
 
-### 12.3. Kiểm tra HTTPS sau khi phân giải
+### 12.3. Verifying HTTPS After Resolution
 
 ```bash
-# Kiểm tra DNS rồi tới HTTP/TLS
+# Check DNS then HTTP/TLS
 curl -v --connect-timeout 5 --max-time 15 \
   https://api.example.com/api/ping
 
-# Chỉ xem header/redirect khi endpoint hỗ trợ HEAD
+# View headers/redirects only when the endpoint supports HEAD
 curl -I https://api.example.com/
 ```
 
-Nếu DNS đúng nhưng HTTPS thất bại, đọc lỗi cụ thể: timeout kết nối, TLS certificate mismatch, HTTP 502/503, HTTP 404 hoặc HTTP 403. Không gộp tất cả vào “DNS chưa propagate”.
+If DNS is right but HTTPS fails, read the exact error: connection timeout, TLS certificate mismatch, HTTP 502/503, HTTP 404, or HTTP 403. Do not lump everything into "DNS hasn't propagated."
 
-Để kiểm thử ALB mới **trước khi cutover DNS**, có thể dùng chế độ ép phân giải của `curl` với địa chỉ IP kiểm thử hợp lệ và hostname giữ nguyên cho TLS/SNI. Tuy nhiên với ALB được quản lý có thể có nhiều IP/đường mạng động, nên ưu tiên cơ chế staging/preview được dịch vụ hỗ trợ và không đưa IP tạm vào DNS production.
+To test a new ALB **before DNS cutover**, you can use `curl`'s resolve-override mode with a valid test IP while keeping the hostname intact for TLS/SNI. However, since managed ALBs may have multiple dynamic IPs/network paths, prefer service-supported staging/preview mechanisms and do not put temporary IPs into production DNS.
 
-## 13. Bảng chẩn đoán lỗi thường gặp
+## 13. Common Troubleshooting Table
 
-| Triệu chứng | Điều cần kiểm tra | Cách xác minh |
+| Symptom | What to check | How to verify |
 | --- | --- | --- |
-| `NXDOMAIN` cho `api.example.com` | Record không tồn tại trong zone đang có thẩm quyền; sai host/name | `dig +trace`, kiểm tra zone và NS |
-| `SERVFAIL` | Resolver không hoàn tất truy vấn, có thể do DNSSEC/delegation/authoritative outage | So sánh resolver, xem DS/DNSSEC, hỏi NS trực tiếp |
-| Authoritative trả target mới nhưng client vẫn thấy cũ | Cache TTL cũ hoặc lớp cache khác | `dig @authoritative` và `dig @recursive` |
-| Bản ghi có trong Console nhưng Internet không thấy | Registrar vẫn delegate NS cũ hoặc đang sửa sai zone/account | Kiểm tra NS tại parent và authoritative thực |
-| CNAME trỏ nhầm hostname/loop | Target sai hoặc alias vòng | Truy vấn CNAME, theo chuỗi resolution |
-| DNS trả IP nhưng `curl` timeout | Route, SG/NACL, ALB listener, endpoint, server | Kiểm tra TCP/HTTPS, ALB health và log |
-| HTTPS báo certificate mismatch | Certificate không chứa hostname hoặc listener sai | Kiểm tra SNI, certificate SAN, HTTPS listener |
-| ALB trả 502/503 | Backend target unhealthy hoặc routing/backend gặp lỗi | ALB target health, SG, Spring Boot logs |
-| Email hỏng sau đổi NS | Thiếu MX/TXT, bản ghi sai priority, DKIM/SPF/DMARC thiếu | `dig MX/TXT` và dashboard mail provider |
-| DNS nội bộ phân giải khác ngoài Internet | Private zone/split-horizon/resolver khác nhau | Ghi vị trí client và resolver, tra private zone |
-| Cập nhật record nhưng Java vẫn gọi IP cũ | JVM/HTTP client DNS cache, connection pooling | Log IP đích, thử kết nối mới, xem cấu hình client |
-| Bản ghi validation không được nhận | TXT/CNAME sai host, token có khoảng trắng hoặc cache | Truy vấn record type từ authoritative NS |
-| Domain hoạt động lúc được lúc không | NS khác nhau trả dữ liệu không đồng nhất, backend/ALB một phần lỗi | Hỏi từng authoritative NS, kiểm tra health |
-| DNS trả nhiều IP nhưng chỉ một IP hoạt động | Dịch vụ đích không đồng nhất; thiếu health failover | Kiểm tra từng endpoint theo cơ chế an toàn |
+| `NXDOMAIN` for `api.example.com` | Record does not exist in authoritative zone; wrong host/name | `dig +trace`, inspect zone and NS |
+| `SERVFAIL` | Resolver could not complete query, possibly due to DNSSEC/delegation/authoritative outage | Compare resolvers, check DS/DNSSEC, query NS directly |
+| Authoritative returns new target but client still sees old | Old TTL cache or another cache layer | `dig @authoritative` and `dig @recursive` |
+| Record exists in Console but Internet does not see it | Registrar still delegates old NS or editing wrong zone/account | Check NS at parent and actual authoritative |
+| CNAME points to wrong hostname/loop | Incorrect target or circular alias | Query CNAME, trace resolution chain |
+| DNS returns IP but `curl` times out | Route, SG/NACL, ALB listener, endpoint, server | Check TCP/HTTPS, ALB health, and logs |
+| HTTPS reports certificate mismatch | Certificate lacks hostname or wrong listener | Check SNI, certificate SAN, HTTPS listener |
+| ALB returns 502/503 | Backend target unhealthy or routing/backend error | ALB target health, SG, Spring Boot logs |
+| Email broken after changing NS | Missing MX/TXT, wrong priority, missing DKIM/SPF/DMARC | `dig MX/TXT` and mail provider dashboard |
+| Internal DNS resolves differently from Internet | Private zone/split-horizon/different resolvers | Record client location and resolver, check private zone |
+| Record updated but Java still calls old IP | JVM/HTTP client DNS cache, connection pooling | Log target IP, test new connection, inspect client config |
+| Validation record not recognized | Wrong TXT/CNAME host, whitespace in token, or cache | Query record type from authoritative NS |
+| Domain works intermittently | Different NS returning inconsistent data, partial backend/ALB failure | Query each authoritative NS, check health |
+| DNS returns multiple IPs but only one works | Target services inconsistent; missing health failover | Check each endpoint safely |
 
-**Quy trình điều tra tuần tự:**
+**Sequential investigation workflow:**
 
-1. Ghi rõ FQDN, loại record, thời điểm, client network và resolver.
-2. Kiểm tra registrar delegation/parent NS, sau đó hỏi authoritative nameserver.
-3. So sánh kết quả resolver đang dùng với authoritative, xem TTL.
-4. Nếu IP/hostname đích đúng, chuyển sang kiểm tra VPC route, ALB listener, TLS, Security Group và backend.
-5. Kiểm tra log ứng dụng Java, metric ALB và request ID để xác định tầng hỏng.
-6. Sửa đúng root cause; chạy lại kiểm tra DNS **và** HTTP/ứng dụng, ghi kết quả sau thay đổi.
+1. Record the FQDN, record type, timestamp, client network, and resolver.
+2. Check registrar delegation/parent NS, then query authoritative nameservers.
+3. Compare the current resolver's output against authoritative, checking TTL.
+4. If the target IP/hostname is correct, move on to checking VPC routes, ALB listener, TLS, Security Groups, and backends.
+5. Inspect Java application logs, ALB metrics, and request IDs to pinpoint the failing layer.
+6. Fix the actual root cause; re-run both DNS **and** HTTP/application checks, and record post-change results.
 
-## 14. An toàn, quản trị và vận hành DNS
+## 14. DNS Security, Governance, and Operations
 
-DNS là một thành phần hạ tầng nhạy cảm: thay đổi một CNAME có thể chuyển người dùng tới endpoint khác; thay một NS có thể ảnh hưởng toàn bộ domain; sai MX/TXT có thể ảnh hưởng email.
+DNS is sensitive infrastructure: changing a single CNAME can send users to a different endpoint; changing an NS can affect the entire domain; wrong MX/TXT can break email.
 
-**Kiểm soát tối thiểu nên có:**
+**Minimum controls to have:**
 
-- **Bảo vệ registrar:** MFA, tài khoản riêng cho quản trị domain, hạn chế người được đổi nameserver/transfer domain, theo dõi thời hạn gia hạn và bật cơ chế khóa domain nếu nhà đăng ký hỗ trợ.
-- **Bảo vệ Alibaba Cloud DNS:** RAM least privilege, tránh API AccessKey dài hạn không cần thiết, giám sát thay đổi record/zone, kiểm tra lịch sử thay đổi hoặc audit log theo khả năng dịch vụ.
-- **Quản trị thay đổi:** lưu bản ghi cũ, owner, lý do, rollout, TTL, cách rollback; review những thay đổi tới NS/MX/TXT/CNAME production.
-- **DNSSEC:** đánh giá khả năng ký zone, DS ở parent và quy trình rollover khi dịch vụ/đăng ký hỗ trợ; cấu hình sai DNSSEC có thể gây `SERVFAIL` diện rộng.
-- **CAA/TLS:** quản lý CA được phép cấp certificate, kiểm tra hạn chứng chỉ và tự động gia hạn phù hợp.
-- **Không công bố bí mật:** TXT dùng cho token xác minh theo yêu cầu, không dùng để lưu mật khẩu/API key. Dữ liệu DNS công cộng có thể bị truy vấn rộng rãi.
-- **Theo dõi hoạt động:** health endpoint được bảo vệ, ALB/CloudMonitor metrics, log ứng dụng SLS, cảnh báo domain/certificate và lỗi phân giải.
-- **Đánh giá chi phí:** registrar renewal, gói DNS, số lượng query hoặc tính năng nâng cao, ALB, EIP, traffic, logging và các dịch vụ liên quan có thể phát sinh phí riêng.
+- **Registrar protection:** MFA, separate account for domain administration, restricting who can change nameservers/transfer domains, tracking renewal dates, and enabling domain lock if supported by the registrar.
+- **Alibaba Cloud DNS protection:** RAM least privilege, avoiding unnecessary long-lived API AccessKeys, monitoring record/zone changes, reviewing change history or audit logs per service capabilities.
+- **Change management:** store previous record, owner, reason, rollout, TTL, and rollback plan; review changes to production NS/MX/TXT/CNAME records.
+- **DNSSEC:** evaluate zone signing, parent DS records, and rollover procedures when supported by the service/registrar; misconfigured DNSSEC can cause widespread `SERVFAIL`.
+- **CAA/TLS:** manage CAs allowed to issue certificates, monitor certificate expiry, and set up appropriate auto-renewal.
+- **Do not publish secrets:** TXT is for required verification tokens, not storing passwords/API keys. Public DNS data can be queried widely.
+- **Operational monitoring:** protected health endpoints, ALB/CloudMonitor metrics, SLS application logs, domain/certificate alerts, and resolution errors.
+- **Cost evaluation:** registrar renewals, DNS plans, query volume or advanced features, ALB, EIP, traffic, logging, and related services may incur separate fees.
 
-**Chủ sở hữu và phạm vi:** mỗi domain và subdomain quan trọng nên có người chịu trách nhiệm, mục đích, dịch vụ đang sử dụng và thời gian rà soát. Xóa record vì “không biết ai dùng” có thể làm hỏng một webhook, đường callback, xác thực certificate hoặc quy trình nhận email.
+**Owners and scope:** every important domain and subdomain should have an assigned owner, purpose, consuming service, and review schedule. Deleting a record because "nobody knows who uses it" can break a webhook, callback path, certificate validation, or email delivery pipeline.
 
-## 15. Kịch bản chuyển API sang ALB mới mà giảm gián đoạn
+## 15. Scenario: Migrating an API to a New ALB with Minimal Disruption
 
-**Bối cảnh:** `api.example.com` đang trỏ tới ALB cũ, nhóm cần chuyển sang ALB mới để nâng cấp hạ tầng Java. Mục tiêu là thay endpoint với khả năng rollback và giữ dữ liệu.
+**Context:** `api.example.com` currently points to an old ALB, and the team needs to switch to a new ALB to upgrade Java infrastructure. The goal is to swap the endpoint with rollback capability and data integrity.
 
-### 15.1. Chuẩn bị trước ngày cutover
+### 15.1. Pre-Cutover Preparation
 
-1. Xác minh ALB mới chạy đúng listener, HTTPS certificate, health check và rule.
-2. Chạy smoke test Spring Boot qua endpoint staging/preview, bao gồm tạo/đọc đơn hàng và truy cập RDS/OSS.
-3. Kiểm tra khả năng tương thích dữ liệu: hai phiên bản ứng dụng có thể cùng tồn tại nếu rollout chồng lấn hay không?
-4. Ghi lại CNAME/A hiện hành, TTL cũ, quyền sửa DNS, người chịu trách nhiệm và cách rollback.
-5. Giảm TTL **đủ sớm** trước cutover nếu dịch vụ hỗ trợ, để phần lớn cache cũ có thời gian hết hiệu lực.
-6. Đặt giám sát lỗi HTTP, độ trễ, trạng thái ALB target, JVM và business metric trước khi thay DNS.
+1. Verify the new ALB runs the right listener, HTTPS certificate, health checks, and rules.
+2. Run Spring Boot smoke tests through staging/preview endpoints, including creating/reading orders and accessing RDS/OSS.
+3. Check data compatibility: can both application versions coexist if rollout overlaps?
+4. Record the current CNAME/A, old TTL, DNS edit permissions, responsible owner, and rollback steps.
+5. Lower TTL **early enough** before cutover if supported by the service, giving most old caches time to expire.
+6. Set up monitoring for HTTP errors, latency, ALB target status, JVM, and business metrics before changing DNS.
 
-### 15.2. Thực hiện và theo dõi
+### 15.2. Execution and Monitoring
 
 ```mermaid
 flowchart LR
-  Prep["ALB mới được test"] --> TTL["Giảm TTL từ trước"]
-  TTL --> Update["Đổi CNAME api"]
-  Update --> Auth["Hỏi authoritative NS"]
-  Auth --> Resolver["Hỏi các resolver tiêu biểu"]
-  Resolver --> HTTPS["Kiểm tra HTTPS + nghiệp vụ"]
-  HTTPS --> Decision{"Có lỗi vượt ngưỡng?"}
-  Decision -->|Có| Rollback["Khôi phục CNAME cũ và xử lý cache"]
-  Decision -->|Không| Stable["Giám sát đến khi traffic ổn định"]
+  Prep["New ALB tested"] --> TTL["Lower TTL beforehand"]
+  TTL --> Update["Update api CNAME"]
+  Update --> Auth["Query authoritative NS"]
+  Auth --> Resolver["Query representative resolvers"]
+  Resolver --> HTTPS["Verify HTTPS + business flow"]
+  HTTPS --> Decision{"Errors exceed threshold?"}
+  Decision -->|Yes| Rollback["Restore old CNAME and handle cache"]
+  Decision -->|No| Stable["Monitor until traffic stabilizes"]
 ```
 
-DNS cutover **không chuyển mọi kết nối ngay lập tức**. Các kết nối TCP có thể tiếp tục tới ALB cũ, resolver còn cache câu trả lời cũ và client có thể thử lại theo cơ chế riêng. Vì vậy, giữ ALB cũ hoạt động đủ thời gian theo rủi ro đã phân tích; chỉ tháo tài nguyên khi metric cho thấy traffic cũ đã giảm và bạn có thể chấp nhận phần còn lại.
+A DNS cutover **does not switch all connections immediately**. Existing TCP connections may continue hitting the old ALB, resolvers still cache old answers, and clients may retry according to their own logic. Therefore, keep the old ALB running long enough per analyzed risk; only decommission resources when metrics show old traffic has dropped and the remainder is acceptable.
 
-Nếu gặp sự cố, đổi CNAME về ALB cũ là thao tác rollback cấu hình, nhưng **cache đã nhận target mới không bị xóa tức thì**. Cần dự trù cả hai endpoint cùng phục vụ trong giai đoạn chuyển tiếp, đặc biệt với webhook, client mobile giữ connection và các hệ thống cần dữ liệu nhất quán.
+If an incident occurs, reverting the CNAME back to the old ALB is the configuration rollback step, but **caches that already received the new target are not cleared instantly**. Plan for both endpoints to serve concurrently during the transition period, especially for webhooks, mobile clients holding connections, and systems requiring data consistency.
 
-### 15.3. DNS không thay cho thiết kế dữ liệu
+### 15.3. DNS Does Not Replace Data Architecture
 
-Dù hai ALB cùng dùng hostname và certificate hợp lệ, chuyển giữa hai Region vẫn cần chiến lược DB replication/restore, object storage, message queue và session state. Không kết luận đã đạt disaster recovery chỉ nhờ chuyển được CNAME sang một IP khác.
+Even if two ALBs share the same hostname and valid certificates, switching between two Regions still requires a strategy for DB replication/restore, object storage, message queues, and session state. Do not conclude you have achieved disaster recovery merely because a CNAME can be pointed to another IP.
 
-## 16. Lab tổng hợp: xuất bản API Java với tên miền riêng
+## 16. Comprehensive Lab: Publishing a Java API with a Custom Domain
 
-**Yêu cầu lab:** Có tài khoản Alibaba Cloud thử nghiệm được phép sử dụng, tên miền lab do bạn quản lý hoặc được ủy quyền, VPC và backend Spring Boot hoạt động, ngân sách phù hợp. Có thể triển khai phần kiểm tra DNS độc lập nếu chưa tạo ALB để tránh chi phí không cần thiết.
+**Lab requirements:** An authorized test Alibaba Cloud account, a lab domain you manage or are authorized to use, a working VPC and Spring Boot backend, and an appropriate budget. You can perform the DNS verification part independently without creating an ALB if you want to avoid unnecessary costs.
 
-### 16.1. Bản thiết kế mẫu
+### 16.1. Sample Blueprint
 
 ```text
-Domain / zone:       example.com (thay bằng domain lab thật)
+Domain / zone:       example.com (replace with real lab domain)
 API hostname:        api.example.com
 Frontend hostname:   www.example.com
 Backend:             order-service Spring Boot
 Entry point:         ALB HTTPS listener 443
-Target:              DNS hostname thực do ALB cung cấp
+Target:              Real DNS hostname provided by ALB
 Record:              api  CNAME  <real-alb-dns-name>
-TTL:                 ví dụ 300 giây, nếu gói dịch vụ hỗ trợ
-Backend service:     ECS/SAE/ACK theo mô hình đã chọn
+TTL:                 e.g. 300 seconds, if supported by plan
+Backend service:     ECS/SAE/ACK per chosen model
 Database:            RDS private endpoint
-Object storage:      OSS, phân quyền RAM theo nhu cầu
+Object storage:      OSS, RAM permissions as needed
 ```
 
-### 16.2. Các bước kiểm chứng
+### 16.2. Verification Steps
 
-1. Xác minh domain thuộc quyền quản lý hợp lệ và zone dùng authoritative NS nào.
-2. Tạo/kiểm tra zone trong Alibaba Cloud DNS, không thay NS production khi chưa chuẩn bị đầy đủ record hiện hữu.
-3. Tạo `api` CNAME tới **hostname ALB thực**, chọn TTL phù hợp.
-4. Kiểm tra `dig CNAME api.DOMAIN` trên authoritative DNS.
-5. Kiểm tra `dig A api.DOMAIN` qua một hoặc nhiều recursive resolver.
-6. Dùng `curl` truy cập HTTPS endpoint và xác nhận certificate/HTTP status.
-7. Trong Spring Boot, ghi request log có correlation ID nhưng không log credential.
-8. Tạo thử một record riêng cho môi trường staging, thay target trong lab, so sánh câu trả lời từ authoritative và resolver khi TTL còn/chưa còn hiệu lực.
-9. Thử một lỗi có kiểm soát, ví dụ record trỏ tới hostname sai trong **lab**, ghi lại `NXDOMAIN`/HTTP failure và khôi phục.
-10. Lưu báo cáo sơ đồ, bảng record, TTL, kết quả truy vấn, phương án rollback, cảnh báo chi phí và dọn tài nguyên thử nghiệm không còn dùng.
+1. Verify valid domain ownership and which authoritative NS the zone uses.
+2. Create/inspect the zone in Alibaba Cloud DNS; do not change production NS without preparing all existing records.
+3. Create `api` CNAME pointing to the **real ALB hostname**, choosing an appropriate TTL.
+4. Check `dig CNAME api.DOMAIN` against authoritative DNS.
+5. Check `dig A api.DOMAIN` through one or more recursive resolvers.
+6. Use `curl` to hit the HTTPS endpoint and verify certificate/HTTP status.
+7. In Spring Boot, write request logs with correlation IDs without logging credentials.
+8. Create a separate test record for a staging environment, change the target in the lab, and compare answers from authoritative and resolvers while TTL is valid/expired.
+9. Perform a controlled failure test, such as pointing a record to a wrong hostname in the **lab**, record `NXDOMAIN`/HTTP failure, and restore it.
+10. Save a report with diagrams, record tables, TTLs, query outputs, rollback plan, cost alerts, and clean up unused test resources.
 
-**Không dùng domain production để chủ động làm sai nameserver hoặc tạo vòng CNAME**. Nếu tài khoản không được phép quản lý một domain public, có thể thực hành phân tích DNS bằng một zone lab riêng hoặc mẫu câu trả lời theo thiết kế, ghi rõ phần chưa được chạy thực tế.
+**Do not use a production domain to intentionally break nameservers or create CNAME loops**. If the account is not permitted to manage a public domain, practice DNS analysis using a separate lab zone or design-based sample answers, clearly noting parts not executed live.
 
-### 16.3. Ma trận nghiệm thu
+### 16.3. Acceptance Matrix
 
-| Kiểm thử | Bằng chứng | Kết quả mong đợi |
+| Test | Evidence | Expected result |
 | --- | --- | --- |
-| Delegation đúng | NS theo parent và authoritative phù hợp | Resolver tìm được zone do DNS hosting quản lý |
-| CNAME đúng | `dig CNAME` đến NS authoritative | Target là hostname ALB đã cấu hình |
-| Phân giải dùng được | `dig A/AAAA` hoặc truy vấn qua resolver | Có kết quả phù hợp endpoint thực tế |
-| HTTPS hoạt động | `curl -v` + response API | Certificate hợp lệ, response HTTP đúng |
-| Backend healthy | ALB health và Spring Boot logs | Request được forward tới app |
-| Record thay đổi | Snapshot trước/sau và câu trả lời DNS | Thấy hành vi cache theo TTL |
-| Lỗi có thể chẩn đoán | Output `dig`/`curl`, cấu hình liên quan | Biết lỗi ở DNS, TLS, ALB hay app |
-| Rollback | Khôi phục target cũ trong lab | Có bằng chứng target cũ được phục hồi sau cache |
-| Phân quyền và chi phí | Danh sách RAM role, ngân sách và tài nguyên | Quyền tối thiểu; không để lại tài nguyên thừa |
+| Proper delegation | NS at parent and authoritative match | Resolvers locate the zone managed by DNS hosting |
+| Proper CNAME | `dig CNAME` to authoritative NS | Target is the configured ALB hostname |
+| Usable resolution | `dig A/AAAA` or query via resolver | Returns results matching the actual endpoint |
+| HTTPS works | `curl -v` + API response | Valid certificate, correct HTTP response |
+| Backend healthy | ALB health and Spring Boot logs | Requests are forwarded to the app |
+| Record change | Before/after snapshots and DNS answers | Cache behavior observed according to TTL |
+| Diagnosable errors | `dig`/`curl` output, related configs | Identifies whether fault is DNS, TLS, ALB, or app |
+| Rollback | Restoring old target in lab | Evidence old target is restored after cache expires |
+| Permissions & cost | List of RAM roles, budget, and resources | Least privilege; no leftover unused resources |
 
-### 16.4. Câu hỏi kiểm tra
+### 16.4. Check Questions
 
-1. Vì sao tạo record trên Alibaba Cloud DNS chưa đủ nếu registrar chưa delegate NS về đó?
-2. Khác biệt giữa authoritative DNS, recursive resolver và một Private DNS zone trong VPC là gì?
-3. Vì sao nên dùng CNAME cho `api.example.com` khi ALB cung cấp DNS name?
-4. Vì sao không thể đặt CNAME chuẩn tại zone apex `example.com`?
-5. TTL 300 giây có bảo đảm mọi client chuyển target trong đúng 5 phút sau khi Save không?
-6. Tại sao một HTTP client Java vẫn gửi request tới IP cũ sau khi DNS đã thay đổi?
-7. Những record nào cần kiểm tra trước khi đổi DNS hosting cho domain đang dùng email?
-8. Có thể phân biệt `NXDOMAIN`, `SERVFAIL` và HTTPS certificate mismatch bằng lệnh nào?
-9. Khi nào DNS routing có thể hỗ trợ traffic steering và khi nào cần ALB health check?
-10. Nếu phải chuyển ALB sang Region khác, bạn sẽ xử lý RDS, OSS, session state và rollback thế nào?
+1. Why is creating a record in Alibaba Cloud DNS not enough if the registrar has not delegated NS there?
+2. What is the difference between authoritative DNS, a recursive resolver, and a Private DNS zone inside a VPC?
+3. Why should you use a CNAME for `api.example.com` when ALB provides a DNS name?
+4. Why can't a standard CNAME be placed at the zone apex `example.com`?
+5. Does a 300-second TTL guarantee every client switches targets in exactly 5 minutes after clicking Save?
+6. Why might a Java HTTP client keep sending requests to an old IP after DNS has changed?
+7. Which records must be checked before changing DNS hosting for a domain using email?
+8. Which commands can distinguish `NXDOMAIN`, `SERVFAIL`, and an HTTPS certificate mismatch?
+9. When can DNS routing assist traffic steering, and when is ALB health checking required?
+10. If an ALB must move to another Region, how will you handle RDS, OSS, session state, and rollback?
 
-**Tiêu chí hoàn thành:** người học giải thích được delegation; thiết kế record cho ứng dụng; kiểm chứng trả lời authoritative và recursive; triển khai được hostname HTTPS tới ALB/Spring Boot; nhận diện TTL/cache; chẩn đoán lỗi theo tầng; và có kế hoạch thay đổi DNS bảo mật, có rollback, giám sát và dự toán chi phí.
+**Completion criteria:** learners can explain delegation; design records for applications; verify authoritative and recursive answers; deploy an HTTPS hostname to ALB/Spring Boot; recognize TTL/cache effects; diagnose errors by layer; and build a secure DNS change plan with rollback, monitoring, and cost estimation.
 
-## 17. Nguồn tài liệu cần đối chiếu khi triển khai thật
+## 17. Reference Sources for Real Deployments
 
-Ưu tiên tài liệu chính thức theo từng sản phẩm và Region:
+Prioritize official documentation per product and Region:
 
-- **Alibaba Cloud DNS — Domain/zone management:** thêm domain, quản lý zone, authoritative nameserver và delegation.
-- **Alibaba Cloud DNS — DNS record types và record management:** các loại A, AAAA, CNAME, MX, TXT, CAA, NS, hỗ trợ record name, TTL và routing policies.
-- **Alibaba Cloud DNS — DNS resolution policies và troubleshooting:** phân giải theo line/weight/health khi tính năng được cung cấp, hành vi authoritative và cache.
-- **Alibaba Cloud DNS Private DNS/PrivateZone:** phạm vi VPC, private records, resolver rules và split-horizon nếu có.
-- **Alibaba Cloud ALB / SLB — Domain mapping, server groups, listeners, certificates:** DNS name của load balancer, health checks và HTTPS.
-- **Alibaba Cloud RAM và audit:** quyền quản trị zone/record, bảo vệ tài khoản và lịch sử thay đổi.
-- **Alibaba Cloud Certificate Management / DNSSEC (nếu hỗ trợ):** xác minh tên miền, CAA, phát hành/gia hạn TLS và chuỗi tin cậy.
-- **Java/Spring Boot networking:** DNS cache theo JDK/client, HTTP connection pooling, TLS và forwarded headers ở proxy.
+- **Alibaba Cloud DNS — Domain/zone management:** adding domains, managing zones, authoritative nameservers, and delegation.
+- **Alibaba Cloud DNS — DNS record types and record management:** A, AAAA, CNAME, MX, TXT, CAA, NS types, record name support, TTL, and routing policies.
+- **Alibaba Cloud DNS — DNS resolution policies and troubleshooting:** line/weight/health-based resolution when available, authoritative and cache behavior.
+- **Alibaba Cloud DNS Private DNS/PrivateZone:** VPC scope, private records, resolver rules, and split-horizon if applicable.
+- **Alibaba Cloud ALB / SLB — Domain mapping, server groups, listeners, certificates:** load balancer DNS name, health checks, and HTTPS.
+- **Alibaba Cloud RAM and audit:** zone/record administration permissions, account protection, and change history.
+- **Alibaba Cloud Certificate Management / DNSSEC (if supported):** domain validation, CAA, TLS issuance/renewal, and trust chains.
+- **Java/Spring Boot networking:** JDK/client DNS caching, HTTP connection pooling, TLS, and proxy forwarded headers.
 
-**Nguyên tắc thực hành:** mỗi lần một tên miền không phục vụ ứng dụng đúng cách, hãy hỏi lần lượt: **registrar delegate tới nameserver nào → authoritative NS trả record gì → recursive resolver còn cache gì → client kết nối tới IP/hostname nào → TLS/ALB/backend trả kết quả gì?** Chuỗi kiểm tra này giúp tách rõ vấn đề DNS khỏi vấn đề cân bằng tải, mạng và mã ứng dụng.
+**Rule of thumb:** whenever a domain fails to serve an application properly, ask in order: **which nameservers does the registrar delegate to → what record does authoritative NS return → what does the recursive resolver still cache → which IP/hostname does the client connect to → what do TLS/ALB/backend return?** This inspection sequence cleanly separates DNS issues from load balancing, networking, and application code issues.

@@ -1,52 +1,52 @@
-# Upload tệp lớn lên OSS bằng streaming và multipart
+# Uploading Large Files to OSS with Streaming and Multipart
 
-## 1. Bối cảnh: một dịch vụ Java nhận và lưu tệp dung lượng lớn
+## 1. Context: a Java service receiving and storing large files
 
-Một hệ thống đào tạo trực tuyến và thương mại điện tử cần nhận **video bài giảng, bản sao dữ liệu, ảnh chất lượng cao, tệp ZIP/CSV và báo cáo** có thể lên tới hàng gigabyte. Java service chạy trên **ECS** hoặc **ACK**, cần ghi dữ liệu vào **Alibaba Cloud Object Storage Service (OSS)**, đồng thời giữ ứng dụng ổn định khi nhiều người upload qua mạng không ổn định.
+An online training and e-commerce system needs to accept **lecture videos, data backups, high-resolution images, ZIP/CSV files, and reports** that can reach several gigabytes. The Java service runs on **ECS** or **ACK**, needs to write data to **Alibaba Cloud Object Storage Service (OSS)**, and must remain stable when many users upload over unreliable networks.
 
-Ví dụ tình huống thất bại:
+Example failure scenario:
 
 ```text
 Client -> HTTPS -> Spring Boot endpoint
                    -> file.getBytes()
-                   -> byte[] 2 GiB trên JVM
+                   -> 2 GiB byte[] on JVM
                    -> OSS PutObject
                    -> OutOfMemoryError / 5 GB limit / proxy timeout
 ```
 
-Đường xử lý này vừa có nguy cơ **đọc toàn bộ file vào heap**, vừa phụ thuộc **một yêu cầu HTTP kéo dài**, không có checkpoint từng phần, và sai hoàn toàn với giới hạn `PutObject` nếu file trên 5 GB.
+This path both risks **loading the entire file onto the heap** and relies on **a single long-lived HTTP request**, with no per-part checkpoints, and completely violates the `PutObject` limit if the file exceeds 5 GB.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng ứng dụng trên Alibaba Cloud từ RAM/VPC/ECS/OSS/RDS tới ACK, serverless và tích hợp sự kiện, chú trọng bảo mật, khả năng mở rộng, giám sát và kiểm soát chi phí. Bài thuộc chương **Tích hợp dịch vụ trong Java**, chủ đề trực tiếp là **Upload tệp lớn lên OSS bằng streaming và multipart**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build applications on Alibaba Cloud from RAM/VPC/ECS/OSS/RDS to ACK, serverless, and event integration, emphasizing security, scalability, monitoring, and cost control. This lesson belongs to the **Service Integration in Java** chapter, focusing directly on **Uploading large files to OSS with streaming and multipart**.
 
-### Sau bài học, người học có thể
+### After this lesson, learners can
 
-1. Phân biệt **simple upload bằng stream**, **multipart protocol**, **resumable upload có checkpoint** và **direct-to-OSS upload**.
-2. Nhớ các giới hạn OSS: **5 GB** cho simple upload, **48,8 TB** cho multipart, part **100 KB–5 GB**, tối đa **10.000 parts**; part cuối được phép dưới 100 KB.
-3. Thiết kế luồng **InitiateMultipartUpload → UploadPart → CompleteMultipartUpload** và **Abort/ListParts** khi phục hồi.
-4. Viết Java uploader đọc **InputStream từng khối**, không tạo `byte[]` chứa toàn bộ tệp; nhận biết rủi ro stream không thể rewind.
-5. Dùng đúng APIs của **OSS Java SDK V1** và **OSS Java SDK V2**, không nhầm với Alibaba Cloud OpenAPI generated client.
-6. Dùng **RAM role/STS dynamic credential provider**, VPC internal endpoint/TLS và bucket policy/ACL hẹp.
-7. Thiết kế Spring Boot ingress streaming, backpressure, bounded memory, cancellation và direct-upload bằng STS/presigned part URLs.
-8. Tính **part size/concurrency/heap/network/OSS requests**, xử lý retry/idempotency/unknown Complete outcome.
-9. Kiểm integrity bằng **Content-MD5 hoặc CRC64**, hiểu vì sao final multipart ETag **không là MD5 toàn file**.
-10. Vận hành **checkpoint, incomplete multipart lifecycle cleanup, CloudMonitor/SLS, cost/quota** và làm lab kiểm thử lỗi.
+1. Distinguish **streamed simple upload**, **multipart protocol**, **checkpointed resumable upload**, and **direct-to-OSS upload**.
+2. Recall OSS limits: **5 GB** for simple upload, **48.8 TB** for multipart, **100 KB–5 GB** per part, up to **10,000 parts**; the last part may be under 100 KB.
+3. Design the **InitiateMultipartUpload → UploadPart → CompleteMultipartUpload** flow and **Abort/ListParts** for recovery.
+4. Write a Java uploader reading an **`InputStream` in chunks** without allocating a `byte[]` for the whole file; recognize the risks of non-rewindable streams.
+5. Use the correct APIs of **OSS Java SDK V1** and **OSS Java SDK V2**, without confusing them with Alibaba Cloud OpenAPI generated clients.
+6. Use **RAM role/STS dynamic credential providers**, VPC internal endpoints/TLS, and narrow bucket policies/ACLs.
+7. Design Spring Boot ingress streaming, backpressure, bounded memory, cancellation, and direct uploads using STS/presigned part URLs.
+8. Calculate **part size/concurrency/heap/network/OSS requests** and handle retries/idempotency/unknown Complete outcomes.
+9. Verify integrity using **Content-MD5 or CRC64**, understanding why the final multipart ETag is **not the whole-file MD5**.
+10. Operate **checkpoints, incomplete multipart lifecycle cleanup, CloudMonitor/SLS, cost/quotas**, and run fault-testing labs.
 
-> **Phạm vi kỹ thuật:** Nội dung bám tài liệu Alibaba Cloud OSS được cập nhật đến **tháng 11/2026**, ưu tiên API `oss:PutObject`, các thao tác multipart, Java SDK V1/V2 và OSS storage/lifecycle. Mọi bucket/key/region trong code là ví dụ; lệnh thực hành chỉ dành cho tài khoản **sandbox được ủy quyền**. Chưa thực hiện vòng kiểm định học thuật STEP 6.
+> **Technical scope:** Content follows Alibaba Cloud OSS documentation updated through **November 2026**, prioritizing `oss:PutObject`, multipart operations, Java SDK V1/V2, and OSS storage/lifecycle. All buckets/keys/regions in code are examples; lab commands are strictly for **authorized sandbox accounts**. Academic QA review (STEP 6) has not yet been performed.
 
-## 2. “Streaming” và “multipart” không đồng nghĩa
+## 2. "Streaming" and "multipart" are not synonymous
 
-| Khái niệm | Định nghĩa | Dùng khi nào | Giới hạn/cảnh báo |
+| Concept | Definition | When to use | Limits/warnings |
 |---|---|---|---|
-**Java InputStream streaming** | Đọc tuần tự theo buffer thay vì toàn bộ file | Dữ liệu từ HTTP, file, pipe, network | Stream một chiều, retry có thể cần nguồn có thể đọc lại |
-**Simple upload/PutObject** | Gửi toàn bộ object trong một request | File nhỏ/vừa, mạng ổn định | OSS tối đa **5 GB** một object |
-**Multipart upload** | Chia dữ liệu thành nhiều `UploadPart`, có `UploadId` và `Complete` | File lớn, parallel, retry từng part | Tối đa **10.000 parts**, **48,8 TB** object |
-**Resumable upload** | Ghi checkpoint để tiếp tục những parts còn thiếu sau sự cố | Local file có thể seek, mạng không ổn định | Cần checkpoint và nguồn đầu vào không đổi |
-**Append upload** | Ghi thêm vào appendable object | Log/stream liên tục có chiến lược append | Không thay thế multipart cho file lớn thông thường |
-**Direct browser-to-OSS** | Client trực tiếp gửi dữ liệu đến OSS | Browser/mobile file lớn, tránh proxy Java | STS/presigned auth và CORS; mỗi part phải được ủy quyền |
+| **Java InputStream streaming** | Reads sequentially via a buffer instead of the whole file | Data from HTTP, files, pipes, network | One-way stream; retries may require a replayable source |
+| **Simple upload/PutObject** | Sends the entire object in one request | Small/medium files, stable network | OSS maximum **5 GB** per object |
+| **Multipart upload** | Splits data into multiple `UploadPart` calls with `UploadId` and `Complete` | Large files, parallel uploads, per-part retries | Max **10,000 parts**, **48.8 TB** object |
+| **Resumable upload** | Persists checkpoints to resume missing parts after failure | Seekable local files, unstable network | Requires checkpoints and unchanged input source |
+| **Append upload** | Appends to an appendable object | Continuous logs/streams with append strategy | Does not replace multipart for normal large files |
+| **Direct browser-to-OSS** | Client sends bytes directly to OSS | Large browser/mobile files, avoids Java proxy | STS/presigned auth and CORS; every part must be authorized |
 
-**Lưu ý:** Streaming tiết kiệm heap **không tự tạo resume**. Multipart cho phép retry và lắp ghép parts **không tự tạo checkpoint bền vững**. Resumable upload là cách quản lý **upload ID + part state + nguồn có thể đọc lại** để tiếp tục sau khi process/network chết.
+**Note:** Streaming saves heap memory **without automatically enabling resume**. Multipart allows per-part retries and assembly **without automatically creating durable checkpoints**. Resumable upload is the practice of managing **upload ID + part state + a re-readable source** to continue after a process or network crash.
 
-### 2.1. Đường dữ liệu khi Java chỉ là backend điều khiển
+### 2.1. Data path when Java is only the control backend
 
 ```mermaid
 flowchart LR
@@ -64,9 +64,9 @@ flowchart LR
     JAVA --> DB
 ```
 
-Với nguồn dữ liệu từ browser/mobile, đây thường là mô hình hiệu quả nhất: **file không đi qua heap/HTTP proxy của Java**. Backend kiểm identity và tạo credential/URLs hẹp, còn OSS nhận bytes trực tiếp.
+When files originate from browsers/mobile apps, this is usually the most efficient model: **the file never passes through Java's heap or HTTP proxy**. The backend verifies identity and issues scoped credentials/URLs, while OSS receives bytes directly.
 
-### 2.2. Khi Java cần nhận stream thực sự
+### 2.2. When Java actually needs to receive the stream
 
 ```mermaid
 flowchart LR
@@ -79,29 +79,29 @@ flowchart LR
     BUF -->|"UploadPart, reuse buffer"| OSS
 ```
 
-Mô hình này phù hợp dữ liệu từ webhook, stream giải mã/biến đổi tại server, hoặc người gửi không hỗ trợ direct OSS. Nhưng nó có thêm hop, nhiều kết nối, timeout/băng thông và rủi ro proxy buffering; cần giới hạn số uploads đồng thời.
+This model fits webhook payloads, server-side decryption/transformation streams, or senders that cannot upload directly to OSS. However, it adds a hop, extra connections, timeout/bandwidth constraints, and proxy buffering risks; concurrent uploads must be capped.
 
-## 3. Giới hạn và quy tắc multipart OSS (tài liệu 2026)
+## 3. OSS multipart limits and rules (2026 docs)
 
-| Thông số | Giá trị/ràng buộc | Hệ quả với thiết kế |
+| Parameter | Value/constraint | Design consequence |
 |---|---|---|
-Simple `PutObject` | Tối đa **5 GB** | File lớn hơn phải dùng multipart/resumable |
-Multipart max object | Khoảng **48,8 TB** | Kiểm kích thước trước khi nhận |
-PartNumber | **1–10.000** | Không thể upload vô hạn số parts |
-Part size | **100 KB–5 GB**, ngoại lệ part cuối có thể nhỏ | Tránh buffer quá nhỏ cho stream dài |
-Thứ tự upload | Không bắt buộc tuần tự | Parallel parts có thể hoàn thành khác thứ tự |
-Thứ tự khi Complete | **PartNumber tăng dần** | Sắp ETags trước khi Complete |
-Gaps in PartNumber | Có thể tồn tại nếu list parts tăng dần hợp lệ | Không tự yêu cầu liên tục, nhưng bài lab dùng 1..N |
-Trùng PartNumber trong cùng UploadId | **Ghi đè** part cũ | Retry cùng partNumber phải gửi **đúng bytes** |
-UploadId | Định danh duy nhất của task | Phải lưu cùng bucket/key/owner/expected size |
-ETag từng UploadPart | OSS trả về trong response | Lưu theo `partNumber` để Complete |
-Complete | Tạo object sau khi xác minh parts | Không publish file trước Complete thành công |
-Abort | Hủy task và loại bỏ parts | Cần cleanup khi hủy upload |
-Incomplete parts | Có thể chiếm storage và phát sinh phí | Lifecycle abort incomplete multipart |
+| Simple `PutObject` | Max **5 GB** | Larger files must use multipart/resumable |
+| Multipart max object | Around **48.8 TB** | Validate size before accepting |
+| `PartNumber` | **1–10,000** | Cannot upload unlimited parts |
+| Part size | **100 KB–5 GB**, last part may be smaller | Avoid overly small buffers on long streams |
+| Upload order | Not required to be sequential | Parallel parts can finish out of order |
+| Order at Complete | **Ascending `PartNumber`** | Sort ETags before calling Complete |
+| Gaps in `PartNumber` | Allowed if listed parts are strictly ascending | Contiguous numbers aren't strictly forced, though labs use 1..N |
+| Duplicate `PartNumber` in same `UploadId` | **Overwrites** previous part | Retrying a `partNumber` must send the **exact same bytes** |
+| `UploadId` | Unique task identifier | Store alongside bucket/key/owner/expected size |
+| Per-`UploadPart` ETag | Returned by OSS in response | Store by `partNumber` for Complete |
+| Complete | Finalizes object after verifying parts | Never publish file before Complete succeeds |
+| Abort | Cancels task and removes parts | Needed for cleanup on upload cancellation |
+| Incomplete parts | Occupy storage and can incur charges | Lifecycle abort incomplete multipart |
 
-OSS docs [Limits](https://www.alibabacloud.com/help/en/oss/user-guide/limits), [Multipart upload](https://www.alibabacloud.com/help/en/oss/user-guide/multipart-upload), [CompleteMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload).
+OSS docs: [Limits](https://www.alibabacloud.com/help/en/oss/user-guide/limits), [Multipart upload](https://www.alibabacloud.com/help/en/oss/user-guide/multipart-upload), [CompleteMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload).
 
-### 3.1. Một object 6 GB và một object 60 GB cần chiến lược khác
+### 3.1. A 6 GB object and a 60 GB object need different strategies
 
 ```text
 Example 1: file 6 GiB
@@ -117,34 +117,34 @@ Example 3: file 1 TiB
   number of parts = 8,192
 ```
 
-Đây là tính toán với **GiB/MiB/TiB theo lũy thừa 1024**, không nhầm GB/GiB. Ví dụ 1 TiB với 8 MiB cho mỗi part tạo **131.072 parts**, vượt giới hạn 10.000, nên phải tăng part size.
+These calculations use **GiB/MiB/TiB in powers of 1024**; do not confuse GB with GiB. For example, 1 TiB at 8 MiB per part produces **131,072 parts**, exceeding the 10,000 limit, so part size must be increased.
 
-### 3.2. Công thức chọn part size khi biết file length
+### 3.2. Formula for choosing part size when file length is known
 
 \[
 \text{partCount} = \left\lceil \frac{\text{fileBytes}}{\text{partBytes}} \right\rceil
 \]
 
-Quy tắc:
+Rules:
 
-1. `partBytes` tối thiểu 100 KB trừ part cuối, tối đa 5 GB.
-2. `partCount` không vượt 10.000.
-3. Chọn part size đủ lớn để giảm requests nhưng không lớn đến mức retry một part làm tốn quá nhiều thời gian.
-4. Cân nhắc memory/concurrency: `bufferPerWorker × activeWorkers`.
-5. Khóa `partSize` vào upload session; đổi part boundaries giữa resume có thể khiến cùng PartNumber mang dữ liệu khác.
+1. `partBytes` must be at least 100 KB (except the last part) and at most 5 GB.
+2. `partCount` must not exceed 10,000.
+3. Choose a part size large enough to reduce requests, yet not so large that retrying a part wastes excessive time.
+4. Account for memory/concurrency: `bufferPerWorker × activeWorkers`.
+5. Lock `partSize` to the upload session; changing part boundaries across a resume causes the same `PartNumber` to carry different byte ranges.
 
-Ví dụ chọn **16–64 MiB** cho file hàng GiB rồi đo throughput trong sandbox; đó là **điểm khởi đầu vận hành**, không phải default bắt buộc của OSS Java SDK.
+For example, choosing **16–64 MiB** for multi-GiB files and benchmarking throughput in a sandbox is an **operational starting point**, not a mandatory OSS Java SDK default.
 
-### 3.3. Khi input stream không biết trước kích thước
+### 3.3. When the input stream size is unknown beforehand
 
-Không thể ước lượng chắc chắn `partCount` ở đầu request. Có hai chiến lược:
+`partCount` cannot be estimated accurately at the start of the request. Two strategies:
 
-- Yêu cầu producer cung cấp **trusted maximum size/Content-Length** và kiểm lại trong khi đọc.
-- Giới hạn tổng bytes server đọc, lựa chọn part size đủ lớn để file tối đa theo policy không vượt **10.000 parts**, và fail nếu tới ngưỡng.
+- Require producers to supply a **trusted maximum size/`Content-Length`** and verify it while reading.
+- Cap total bytes read by the server, picking a part size large enough that the maximum policy-allowed file stays within **10,000 parts**, and fail if the cap is reached.
 
-Không cho một HTTP body `Transfer-Encoding: chunked` phát vô hạn vào uploader. `Content-Length` do client gửi có thể thiếu hoặc không đáng tin; phải đo **actual bytes read**.
+Never allow an unbounded `Transfer-Encoding: chunked` HTTP body into the uploader. Client-sent `Content-Length` headers can be missing or untrusted; always measure **actual bytes read**.
 
-## 4. Multipart là một giao thức có trạng thái
+## 4. Multipart is a stateful protocol
 
 ```mermaid
 stateDiagram-v2
@@ -163,42 +163,42 @@ stateDiagram-v2
     ABORTED --> [*]
 ```
 
-### 4.1. Initiate không tạo object hoàn chỉnh
+### 4.1. Initiate does not create a complete object
 
-`InitiateMultipartUpload` trả `UploadId`, object hiện có cùng key **không bị ảnh hưởng ngay tại Initiate**. Sau khi các parts được upload nhưng chưa Complete, khách hàng **chưa có object hoàn chỉnh** để tải theo key. Các parts chưa hoàn tất cần cleanup nếu bỏ dở.
+`InitiateMultipartUpload` returns an `UploadId`; any existing object at the same key is **not affected immediately at Initiate**. While parts are being uploaded before Complete, clients **cannot download a complete object** at that key. Incomplete parts require cleanup if abandoned.
 
-### 4.2. Mỗi UploadPart có PartNumber và ETag
+### 4.2. Every `UploadPart` has a `PartNumber` and `ETag`
 
-`UploadPart` dùng `bucket + key + uploadId + partNumber + body`. Response có part ETag/CRC và request ID. OSS có thể nhận parts không theo thứ tự; khi `Complete`, phía client truyền **list parts đúng ETag và partNumber tăng dần**. **Ghi ETag server trả về, không tự bịa hoặc tái sử dụng ETag của upload khác.**
+`UploadPart` takes `bucket + key + uploadId + partNumber + body`. The response includes the part ETag/CRC and request ID. OSS can receive parts out of order; at `Complete`, the client passes the **list of parts with exact ETags in ascending `partNumber` order**. **Store the server-returned ETag; never fabricate or reuse an ETag from another upload.**
 
-### 4.3. Complete có thể đang xử lý dù client mất kết nối
+### 4.3. Complete may keep processing even if the client disconnects
 
-Docs `CompleteMultipartUpload` nêu OSS có thể tiếp tục xử lý khi client đã disconnected. Nếu timeout giữa Complete, không mặc định upload thất bại rồi **Abort ngay**; có thể object đã hoàn tất. Cần bước **reconcile HeadObject/size/checksum/version ID và ListParts** theo session. Retry Complete chỉ theo kết quả xác minh/SDK semantics và quota.
+The `CompleteMultipartUpload` docs note that OSS can continue processing after the client disconnects. If a timeout occurs during Complete, do not assume failure and **Abort immediately**; the object may already be finalized. Run a **reconciliation step with `HeadObject`/size/checksum/version ID and `ListParts`** against the session. Retry Complete only based on verification results, SDK semantics, and quotas.
 
-### 4.4. Abort là thao tác giải phóng tài nguyên
+### 4.4. Abort is a resource-release operation
 
-`AbortMultipartUpload` dùng đúng UploadId; sau khi abort, không thể tiếp tục upload parts của task đó. Abort có thể thất bại tạm thời hoặc task đã Complete, nên cleanup worker cần xử lý kết quả idempotent hợp lý, không xóa nhầm object hoàn chỉnh.
+`AbortMultipartUpload` targets a specific `UploadId`; once aborted, no further parts can be uploaded for that task. Abort can fail transiently or race with an already-completed task, so cleanup workers must handle outcomes idempotently without accidentally deleting a finalized object.
 
-### 4.5. Một key có thể có nhiều UploadIds
+### 4.5. One key can have multiple active UploadIds
 
-Hai người có thể initiate hai multipart uploads cùng key; hoàn thành task nào sau có thể thay đổi object hiện tại theo overwrite/versioning semantics. Thiết kế an toàn dùng **object key do backend phát**, tránh user-supplied key tự do, giữ **owner + uploadId** và policy về overwrite/versioning.
+Two clients can initiate two multipart uploads for the same key; whichever finishes later can replace the current object per overwrite/versioning semantics. Safe designs use **backend-generated object keys**, avoid arbitrary user-supplied keys, track **owner + uploadId**, and enforce overwrite/versioning policies.
 
-## 5. Chọn kiến trúc truyền tải phù hợp
+## 5. Choosing the right transfer architecture
 
-| Nguồn file | Phương án ưu tiên | Vì sao |
+| File source | Preferred approach | Why |
 |---|---|---|
-File nằm trên ổ đĩa ECS/ACK | OSS Java **resumable upload** có checkpoint | File có thể seek, resume sau crash |
-Java nhận raw InputStream từ upstream | Bounded-buffer multipart stream | Không giữ toàn file trên heap |
-Browser/mobile upload vài GiB | Direct-to-OSS multipart qua scoped STS | Không làm Java proxy bottleneck |
-Browser tải file nhỏ | PutObject/form/presigned URL | Ít round-trip hơn multipart |
-ETL stream rất lớn với size unknown | Part buffer + upload state/quota, hoặc spool có kiểm soát | Không tràn heap; cân nhắc resume |
-Object data được generate từ Java | Pipeline InputStream/Publisher → multipart | Không cần materialize toàn bộ object |
-File > 5 GB, mạng chập chờn | Multipart/resumable | Không retry toàn file |
-Yêu cầu AV scan trước publish | Upload private/quarantine rồi scan/commit | Không expose object chưa duyệt |
+| File on ECS/ACK local disk | OSS Java **resumable upload** with checkpoint | File is seekable and can resume after crashes |
+| Java receives raw `InputStream` from upstream | Bounded-buffer multipart stream | Avoids holding the whole file on heap |
+| Browser/mobile uploading multiple GiB | Direct-to-OSS multipart via scoped STS | Avoids turning Java into a proxy bottleneck |
+| Browser uploading small file | `PutObject`/form/presigned URL | Fewer round-trips than multipart |
+| Huge ETL stream with unknown size | Part buffer + upload state/quota, or controlled spooling | Prevents heap OOM; consider resume needs |
+| Object data generated inside Java | `InputStream`/Publisher pipeline → multipart | Avoids materializing the entire object |
+| File > 5 GB on flaky network | Multipart/resumable | Avoids retrying the whole file |
+| AV scan required before publish | Upload to private/quarantine, then scan/commit | Avoids exposing unverified objects |
 
-**Quy tắc ưu tiên:** nếu file bắt nguồn từ browser/mobile và không có yêu cầu kiểm tra raw bytes ở JVM, nên để **Java chỉ quản lý identity/upload session** thay vì relay hàng gigabyte qua API Gateway/Function Compute. Nếu buộc proxy, phải đánh giá timeout, buffering, connection limits và costs của từng hop.
+**Rule of thumb:** if a file originates in a browser/mobile app and the JVM does not need to inspect raw bytes, let **Java manage only identity/upload sessions** rather than relaying gigabytes through API Gateway or Function Compute. If proxying is unavoidable, evaluate timeouts, buffering, connection limits, and costs at every hop.
 
-### 5.1. Tách control plane và data plane
+### 5.1. Separating control plane and data plane
 
 ```mermaid
 flowchart TB
@@ -219,35 +219,35 @@ flowchart TB
     OSS -. "ObjectCreated event / job" .-> JOB
 ```
 
-Java quản lý: `owner, bucket, key, uploadId, expectedSize, checksum, status`. OSS quản lý dữ liệu part thực. Worker hậu xử lý có thể làm **virus scan/transcode/metadata extraction** rồi mới công bố object; cần đảm bảo các events có thể lặp và worker idempotent.
+Java manages `owner, bucket, key, uploadId, expectedSize, checksum, status`. OSS manages actual part data. Post-processing workers can run **virus scanning/transcoding/metadata extraction** before publishing the object; handle duplicate events and ensure workers are idempotent.
 
-## 6. API lifecycle: Initiate, UploadPart, ListParts, Complete, Abort
+## 6. Lifecycle APIs: Initiate, UploadPart, ListParts, Complete, Abort
 
-### 6.1. Bộ API cơ bản
+### 6.1. Core API set
 
-| Operation | Đầu vào quan trọng | Đầu ra | Khi dùng |
+| Operation | Key inputs | Outputs | When used |
 |---|---|---|---|
-`InitiateMultipartUpload` | Bucket, Key, metadata, encryption/storage class | `UploadId` | Bắt đầu session |
-`UploadPart` | Bucket, Key, UploadId, PartNumber, bytes | `ETag`, request ID, CRC nếu có | Gửi hoặc retry một part |
-`ListParts` | Bucket, Key, UploadId, pagination | Danh sách part numbers, ETags, sizes | Phục hồi/reconcile |
-`CompleteMultipartUpload` | Bucket, Key, UploadId, sorted PartNumber/ETag list | Object metadata/ETag/version | Publish object |
-`AbortMultipartUpload` | Bucket, Key, UploadId | Xác nhận hủy | Người dùng hủy hoặc TTL cleanup |
-`ListMultipartUploads` | Bucket, prefix, markers | Danh sách incomplete sessions | Inventory/lifecycle audit |
-`HeadObject` | Bucket, Key | Size, metadata, CRC/version | Kiểm kết quả sau Complete |
+| `InitiateMultipartUpload` | Bucket, Key, metadata, encryption/storage class | `UploadId` | Starting a session |
+| `UploadPart` | Bucket, Key, UploadId, PartNumber, bytes | `ETag`, request ID, CRC if available | Sending or retrying a part |
+| `ListParts` | Bucket, Key, UploadId, pagination | List of part numbers, ETags, sizes | Recovery/reconciliation |
+| `CompleteMultipartUpload` | Bucket, Key, UploadId, sorted PartNumber/ETag list | Object metadata/ETag/version | Publishing object |
+| `AbortMultipartUpload` | Bucket, Key, UploadId | Cancellation ack | User cancel or TTL cleanup |
+| `ListMultipartUploads` | Bucket, prefix, markers | List of incomplete sessions | Inventory/lifecycle audit |
+| `HeadObject` | Bucket, Key | Size, metadata, CRC/version | Verifying result after Complete |
 
-**Lưu ý permission:** Initiate/UploadPart/Complete thường yêu cầu **`oss:PutObject`**. `ListParts`, `ListMultipartUploads`, `AbortMultipartUpload` có thể yêu cầu thêm các permissions liên quan đến multipart/list/abort theo RAM action mapping; cần tra **bảng action–API cụ thể** cho phiên bản OSS/role, không tùy tiện cấp `oss:*`. Nếu thêm tagging, KMS, ACL, cần quyền tương ứng.
+**Permission note:** Initiate/UploadPart/Complete generally require **`oss:PutObject`**. `ListParts`, `ListMultipartUploads`, and `AbortMultipartUpload` may require additional multipart/list/abort permissions per the RAM action mapping; check the **exact action–API table** for your OSS/role version rather than granting `oss:*`. Adding tags, KMS, or ACLs requires their corresponding permissions.
 
-### 6.2. Multipart request idempotency không giống toàn bộ job idempotency
+### 6.2. Multipart request idempotency is not whole-job idempotency
 
-Gửi lại **đúng cùng PartNumber, cùng bytes** ghi đè part cũ trong UploadId; vậy retry một part **có thể an toàn** nếu bytes giống hệt. Nhưng nếu nguồn InputStream đã đi qua, retry có thể gửi **bytes khác**, và phần ghi đè sẽ làm hỏng object cuối. Phải giữ dữ liệu có thể replay/seek hoặc cache chính part đang upload cho tới khi success.
+Resending the **exact same `PartNumber` with the exact same bytes** overwrites the old part under that `UploadId`; thus retrying a part **can be safe** if the bytes are identical. However, if the `InputStream` has already moved forward, a retry might send **different bytes**, corrupting the final object. Keep the data replayable/seekable or cache the active part in memory until it succeeds.
 
-### 6.3. Không dùng uploadId làm access-control credential
+### 6.3. Never treat `uploadId` as an access-control credential
 
-`UploadId` là ID task, **không** tự chứng minh người gọi có quyền. Backend cần xác minh `authenticated user → upload session owner → permitted bucket/key/uploadId` cho mọi thao tác list/complete/abort. Không cho client tùy ý nhập bucket/key vào API nội bộ, vì có thể hủy hoặc hoàn thiện upload của người khác.
+`UploadId` is a task ID, **not** proof of caller authorization. The backend must verify `authenticated user → upload session owner → permitted bucket/key/uploadId` on every list/complete/abort request. Never let clients pass arbitrary `bucket`/`key` to internal APIs, as they could abort or complete someone else's upload.
 
-### 6.4. Complete list cần nhất quán với server
+### 6.4. Complete list must match the server
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -262,20 +262,20 @@ Ví dụ:
 }
 ```
 
-Đây là **JSON dữ liệu minh họa của service**, không phải body OpenAPI hoàn chỉnh. Đừng tự bỏ dấu quote ETag khi SDK/API yêu cầu nguyên bản, đừng tính ETag từ local MD5 rồi thay response.
+This is **illustrative service JSON**, not a complete OpenAPI request body. Do not strip ETag quotes when the SDK/API expects them verbatim, and never compute an ETag from local MD5 to substitute for the server response.
 
-## 7. Phân biệt OSS Java SDK V1, V2 và OpenAPI-generated Java client
+## 7. Distinguishing OSS Java SDK V1, V2, and OpenAPI-generated Java clients
 
-| Hướng thư viện | Maven/artifact | API phong cách | Ghi chú |
+| Library option | Maven/artifact | API style | Notes |
 |---|---|---|---|
-**OSS Java SDK V1** | `com.aliyun.oss:aliyun-sdk-oss` | `OSSClientBuilder`, `OSS.uploadPart(UploadPartRequest)` | Dùng phổ biến, mẫu stream dùng `InputStream + setPartSize` |
-**OSS Java SDK V2** | `com.aliyun:alibabacloud-oss-v2` | `OSSClient.newBuilder()`, immutable request builders | `BinaryData.fromStream`, `BoundedInputStream`, `Part` |
-**Alibaba Cloud OpenAPI Java V2** | `com.aliyun:<service-date>` + `tea-openapi` | `com.aliyun.<service-date>.Client` | SDK sản phẩm OpenAPI khác, **không đồng nghĩa** OSS SDK V2 |
-**ossutil 2.0** | CLI | `ossutil cp`, `ossutil api ...` | Kiểm chứng/operations, không phải Java library |
+| **OSS Java SDK V1** | `com.aliyun.oss:aliyun-sdk-oss` | `OSSClientBuilder`, `OSS.uploadPart(UploadPartRequest)` | Widely used; stream pattern uses `InputStream + setPartSize` |
+| **OSS Java SDK V2** | `com.aliyun:alibabacloud-oss-v2` | `OSSClient.newBuilder()`, immutable request builders | `BinaryData.fromStream`, `BoundedInputStream`, `Part` |
+| **Alibaba Cloud OpenAPI Java V2** | `com.aliyun:<service-date>` + `tea-openapi` | `com.aliyun.<service-date>.Client` | Other product OpenAPI SDKs, **not synonymous** with OSS SDK V2 |
+| **ossutil 2.0** | CLI | `ossutil cp`, `ossutil api ...` | Verification/operations, not a Java library |
 
-**Đừng copy `com.aliyun.oss.model.UploadPartRequest` V1 vào `com.aliyun.sdk.service.oss2.OSSClient` V2.** Hai generation có names, credentials providers, signing options và return types khác nhau.
+**Do not copy V1 `com.aliyun.oss.model.UploadPartRequest` into V2 `com.aliyun.sdk.service.oss2.OSSClient`.** The two generations differ in package names, credential providers, signing options, and return types.
 
-### 7.1. Dependency Maven cho V2
+### 7.1. Maven dependency for V2
 
 ```xml
 <dependency>
@@ -285,23 +285,23 @@ Ví dụ:
 </dependency>
 ```
 
-Tài liệu OSS SDK quick start năm 2026 dùng **0.5.1 làm ví dụ**, không có nghĩa đó là bản security patch mới nhất. Trong sản phẩm thật, chọn **release được xác nhận tồn tại**, kiểm changelog/compatibility và pin version trong dependency management. Với V1, artifact là `com.aliyun.oss:aliyun-sdk-oss` theo tài liệu cài đặt V1; không nhầm groupId.
+The 2026 OSS SDK quick start docs use **0.5.1 as an example**, which does not mean it is the latest security patch. In real products, pick a **verified release**, review changelogs/compatibility, and pin the version in dependency management. For V1, the artifact is `com.aliyun.oss:aliyun-sdk-oss` per V1 setup docs; do not mix up the `groupId`.
 
-### 7.2. Java runtime, heap và SDK client lifecycle
+### 7.2. Java runtime, heap, and SDK client lifecycle
 
-- Dùng Java 17/21 nếu stack Spring Boot yêu cầu, chạy đúng OS/architecture trên ECS/ACK.
-- `OSSClient` V2 triển khai `AutoCloseable`, nên có thể dùng `try-with-resources` cho CLI; trong Spring Boot nên giữ **singleton client** và đóng ở shutdown.
-- Cấu hình **connect timeout, read/write timeout, retry policy, HTTP pools, TLS** theo nhu cầu.
-- Kiểm endpoint đúng region, bucket, signature v4/host/CNAME và internal endpoint, không tự ghép host tùy tiện.
-- Không tạo mới client mỗi `UploadPart` hoặc mỗi controller request.
+- Use Java 17/21 as required by your Spring Boot stack, matching the ECS/ACK OS/architecture.
+- V2 `OSSClient` implements `AutoCloseable`, allowing `try-with-resources` in CLIs; in Spring Boot, keep a **singleton client** and close it on shutdown.
+- Tune **connect timeout, read/write timeout, retry policy, HTTP pools, and TLS** as needed.
+- Verify the endpoint matches the region, bucket, signature v4/host/CNAME, and internal endpoint rules; never construct hosts arbitrarily.
+- Never allocate a new client per `UploadPart` or per controller request.
 
-## 8. RAM role và STS: credential sống lâu hơn một lần upload
+## 8. RAM roles and STS: credentials outliving a single upload
 
-### 8.1. Không dùng root AccessKey cho Java upload service
+### 8.1. Never use root AccessKeys for Java upload services
 
-Trên ECS nên gắn **instance RAM role** lấy STS qua **IMDSv2**; trên ACK nên dùng **RRSA/OIDC ServiceAccount role**. OSS SDK Java V2 hỗ trợ adapter **`CredentialsProviderSupplier`** đến `credentials-java`, giúp truy vấn bộ STS hiện hành khi SDK cần ký request.
+On ECS, attach an **instance RAM role** retrieving STS via **IMDSv2**; on ACK, use an **RRSA/OIDC ServiceAccount role**. OSS SDK Java V2 provides a **`CredentialsProviderSupplier`** adapter to `credentials-java`, querying the current STS credentials whenever the SDK signs a request.
 
-### 8.2. Dynamic credentials adapter cho OSS SDK V2
+### 8.2. Dynamic credentials adapter for OSS SDK V2
 
 ```java
 import com.aliyun.credentials.Client;
@@ -309,8 +309,8 @@ import com.aliyun.sdk.service.oss2.credentials.Credentials;
 import com.aliyun.sdk.service.oss2.credentials.CredentialsProvider;
 import com.aliyun.sdk.service.oss2.credentials.CredentialsProviderSupplier;
 
-// credentialsClient phải lấy từ ECS role/RRSA/OIDC/default chain đã kiểm.
-// Không dùng source root AccessKey.
+// credentialsClient must use a verified ECS role/RRSA/OIDC/default chain.
+// Never use a root AccessKey source.
 Client credentialsClient = new Client();
 
 CredentialsProvider provider = new CredentialsProviderSupplier(() -> {
@@ -326,15 +326,15 @@ CredentialsProvider provider = new CredentialsProviderSupplier(() -> {
 });
 ```
 
-Đây là **Java fragment**; đặt trong factory/`@Configuration`, kiểm version `credentials-java` và OSS SDK V2 thực tế. Trên production ưu tiên **explicit ECS/RRSA provider** để tránh default chain nhặt static AK từ env. **Không** log `current`, AccessKeySecret hay SecurityToken.
+This is a **Java fragment**; place it in a factory/`@Configuration` and verify actual `credentials-java` and OSS SDK V2 versions. In production, prefer an **explicit ECS/RRSA provider** so the default chain does not pick up stray static AKs from env vars. **Never** log `current`, `AccessKeySecret`, or `SecurityToken`.
 
-### 8.3. Khác biệt khi dùng temporary credential trong browser
+### 8.3. Differences when using temporary credentials in the browser
 
-Java backend có thể phát **STS credentials với role/policy chỉ cho prefix upload** hoặc ký **presigned URL theo từng part**. Browser không nên nhận RAM user AK hoặc role của ECS có quyền toàn bucket. Khi STS browser hết hạn, browser cần được cấp lại bởi backend đã xác thực; không tự có quyền assume bất kỳ role ARN.
+The Java backend can issue **STS credentials with a role/policy restricted to the upload prefix** or sign **per-part presigned URLs**. Browsers must never receive a RAM user AK or an ECS role with bucket-wide permissions. When browser STS expires, the browser must request a renewal from the authenticated backend; it must never be allowed to assume arbitrary role ARNs on its own.
 
-### 8.4. RAM permissions của multipart và KMS
+### 8.4. RAM permissions for multipart and KMS
 
-Một ví dụ tối thiểu để role **ghi** trong một prefix:
+Minimal example allowing a role to **write** within a prefix:
 
 ```json
 {
@@ -351,13 +351,13 @@ Một ví dụ tối thiểu để role **ghi** trong một prefix:
 }
 ```
 
-Role vận hành cần `ListParts`/`AbortMultipartUpload`/`ListMultipartUploads` thì **thêm đúng actions** theo OSS RAM policy reference, không chỉ dựa vào ví dụ `PutObject`. Khi dùng **SSE-KMS**, còn phải xét quyền **KMS key use** và policy/CMK region tương ứng.
+Operational roles needing `ListParts`/`AbortMultipartUpload`/`ListMultipartUploads` must **add the exact actions** from the OSS RAM policy reference rather than relying solely on the `PutObject` example. When using **SSE-KMS**, also check **KMS key usage** permissions and matching CMK region/policy.
 
-## 9. Chọn OSS endpoint, region và domain đúng
+## 9. Choosing the right OSS endpoint, region, and domain
 
-### 9.1. Cùng region nên cân nhắc VPC/internal endpoint
+### 9.1. Same-region services should consider VPC/internal endpoints
 
-Nếu Java service trên ECS/ACK trong cùng region với OSS bucket, dùng endpoint **internal** khi được hỗ trợ để tránh Internet egress không cần thiết. Nhưng cần kiểm **network/VPC reachability**, chính sách nội bộ, DNS, SDK region và bucket endpoint. Mô tả “internal” trong hostname không tự làm routing hoạt động với một VPC khác.
+If the Java service on ECS/ACK is in the same region as the OSS bucket, use the **internal** endpoint when supported to avoid unnecessary Internet egress. Still verify **network/VPC reachability**, internal policies, DNS, SDK region, and bucket endpoint. Having "internal" in the hostname does not magically route traffic across another VPC.
 
 ```text
 Region example: cn-hangzhou
@@ -368,31 +368,31 @@ TLS: enabled; certificate hostname must match
 Object key: private/uploads/<server-generated-UUID>/video.mp4
 ```
 
-Không dùng HTTP plaintext cho file nhạy cảm chỉ vì đi trong VPC. Cần kiểm cả **OSS bucket encryption** và **transit TLS**.
+Never drop down to plaintext HTTP for sensitive files just because traffic stays inside a VPC. Verify both **OSS bucket encryption** and **in-transit TLS**.
 
-### 9.2. Quy định custom domain cho OSS bucket tại Trung Quốc đại lục
+### 9.2. Custom domain rule for OSS buckets in Chinese mainland
 
-Tài liệu OSS **12/10/2026** nhắc một chính sách từ **20/03/2025**: **người dùng OSS mới** truy cập data APIs vào bucket ở **Chinese mainland regions** phải dùng **custom domain (CNAME)** cho các thao tác bị ảnh hưởng; default public endpoints có thể bị hạn chế. Điều này **không áp dụng máy móc cho mọi region/bucket/internal endpoint**. Kiểm thông báo chính thức theo loại account/region/API, TLS certificate binding và OSS domain trước khi dùng code ví dụ `cn-hangzhou`.
+OSS documentation dated **2026-10-12** notes a policy effective **2025-03-20**: **new OSS users** accessing data APIs for buckets in **Chinese mainland regions** must use a **custom domain (CNAME)** for affected operations; default public endpoints may be restricted. This **does not apply mechanically to every region/bucket/internal endpoint**. Check official announcements for your account type, region, API, TLS certificate binding, and OSS domain before using `cn-hangzhou` sample configs.
 
-### 9.3. Kiểm browser CORS và DNS
+### 9.3. Checking browser CORS and DNS
 
-Direct browser upload cần **OSS CORS rule** cho origin được phép, HTTP methods `PUT/POST` theo flow, và expose response headers như `ETag`. CORS không thay STS authorization; người dùng ngoài browser vẫn có thể gửi HTTP request nếu policy không đủ hẹp. Với presigned URLs, Host/headers/query được ký phải khớp request thực; proxy rewrite có thể phá signature.
+Direct browser uploads require an **OSS CORS rule** for allowed origins, HTTP methods `PUT/POST` per your flow, and exposed response headers such as `ETag`. CORS does not replace STS authorization; non-browser clients can still send HTTP requests if policies are too broad. With presigned URLs, the signed Host/headers/query must match the actual request; proxy rewrites can break signatures.
 
-## 10. OSS Java SDK V2: mẫu multipart cho **file có kích thước biết trước**
+## 10. OSS Java SDK V2: multipart pattern for **files of known size**
 
-### 10.1. Cách đọc file mà không tải toàn bộ vào heap
+### 10.1. Reading a file without loading it all into heap
 
-Mẫu SDK V2 từ OSS docs dùng:
+The SDK V2 pattern from OSS docs uses:
 
-- `OSSClient.newBuilder()` kết hợp dynamic credentials provider.
-- `InitiateMultipartUploadRequest.newBuilder()` nhận UploadId.
-- Với mỗi phần, mở `FileInputStream`, đến offset, bọc `BoundedInputStream` có giới hạn part length.
-- `UploadPartRequest.newBuilder().body(BinaryData.fromStream(...))`, lưu server ETag vào `Part`.
-- Sắp PartNumber tăng dần, gọi `CompleteMultipartUploadRequest`.
+- `OSSClient.newBuilder()` with a dynamic credentials provider.
+- `InitiateMultipartUploadRequest.newBuilder()` to obtain an `UploadId`.
+- For each part, open a `FileInputStream`, seek to the offset, and wrap in `BoundedInputStream` capped at the part length.
+- `UploadPartRequest.newBuilder().body(BinaryData.fromStream(...))`, saving each server ETag into a `Part`.
+- Sort by ascending `PartNumber` and call `CompleteMultipartUploadRequest`.
 
-Với Java 17, dùng `skipNBytes(offset)` để tránh lỗi khi `InputStream.skip(offset)` chỉ bỏ một phần bytes. Vì mỗi part mở một file descriptor mới, ví dụ này rõ ràng và đúng chức năng nhưng **không tối ưu I/O nhất**; nếu cần hiệu năng cao, dùng seekable channel/UploadManager và benchmark.
+With Java 17, use `skipNBytes(offset)` to avoid partial skips from `InputStream.skip(offset)`. Because opening a new file descriptor per part is clear and functional yet **not optimal for I/O**, use seekable channels/`UploadManager` and benchmark if high throughput is needed.
 
-### 10.2. Mẫu Java V2 (dữ liệu từ file có thể seek)
+### 10.2. Java V2 sample (seekable file source)
 
 ```java
 import com.aliyun.sdk.service.oss2.OSSClient;
@@ -411,7 +411,7 @@ public final class FileMultipartUploaderV2 {
     private static final long PART_SIZE = 16L * 1024 * 1024;
     private static final int MAX_PARTS = 10_000;
 
-    // client đã được inject, có CredentialsProvider dynamic.
+    // client is injected and configured with a dynamic CredentialsProvider.
     public static String upload(OSSClient client, String bucket, String key,
                                 Path file) throws Exception {
         long fileSize = Files.size(file);
@@ -429,7 +429,7 @@ public final class FileMultipartUploaderV2 {
         String uploadId = started.initiateMultipartUpload().uploadId();
         List<Part> parts = new ArrayList<>();
 
-        // Không tự động abort nếu Complete timeout: phải reconcile trạng thái.
+        // Do not auto-abort if Complete times out: state must be reconciled.
         for (int n = 1; n <= partCount; n++) {
             long offset = (n - 1L) * PART_SIZE;
             long length = Math.min(PART_SIZE, fileSize - offset);
@@ -467,14 +467,14 @@ public final class FileMultipartUploaderV2 {
 }
 ```
 
-**Giới hạn của ví dụ:** đây là mã trình bày API V2 đã được tài liệu hỗ trợ; **chưa** có checkpoint bền, retry/backoff, timeouts, checksum/object verification, concurrency, structured logs, metadata, max object size validation hoặc abort cleanup. `PART_SIZE=16 MiB` là lựa chọn lab, giới hạn file tối đa `16 MiB × 10.000 ≈ 156,25 GiB`; với file lớn hơn phải tăng part size. Với multipart thật ở production, dùng uploader cấp cao hoặc state machine đầy đủ.
+**Sample limitations:** this code demonstrates documented V2 APIs; it **lacks** durable checkpoints, retry/backoff, timeouts, checksum/object verification, concurrency, structured logs, metadata, max object size validation, and abort cleanup. `PART_SIZE=16 MiB` is a lab choice capping files at `16 MiB × 10,000 ≈ 156.25 GiB`; larger files require larger parts. For real production multipart uploads, use a high-level uploader or a complete state machine.
 
-### 10.3. Tạo client một lần với provider đã xác thực
+### 10.3. Instantiate the client once with a verified provider
 
 ```java
 import com.aliyun.sdk.service.oss2.OSSClient;
 
-// provider được tạo từ Credentials Java ECS role / RRSA (mục 8).
+// provider is built from Credentials Java ECS role / RRSA (section 8).
 try (OSSClient oss = OSSClient.newBuilder()
         .credentialsProvider(provider)
         .region("cn-hangzhou")
@@ -486,29 +486,29 @@ try (OSSClient oss = OSSClient.newBuilder()
 }
 ```
 
-Trong Spring Boot, thay `try-with-resources` per request bằng **singleton bean và lifecycle shutdown**. Chỉ dùng endpoint được vận hành/điều kiện region cho phép; `<APPROVED_OSS_ENDPOINT>` phải được thay bằng host thực theo OSS docs.
+In Spring Boot, replace per-request `try-with-resources` with a **singleton bean and shutdown lifecycle**. Only use endpoints permitted by operations/region; `<APPROVED_OSS_ENDPOINT>` must be replaced with a real host from OSS docs.
 
-### 10.4. Vì sao không lặp lại code Java V1 cho SDK V2?
+### 10.4. Why not reuse Java V1 code for SDK V2?
 
-OSS Java SDK V1 `UploadPartRequest` có `setPartSize` và `setInputStream`; V2 dùng `BinaryData.fromStream`/`BoundedInputStream`. Code chỉ dựa vào **InputStream semantics** có thể áp cho cả hai nhưng constructor/method/builder **không hoán đổi**. Kiểm artifact version 2026 trước khi copy snippet.
+OSS Java SDK V1 `UploadPartRequest` uses `setPartSize` and `setInputStream`; V2 uses `BinaryData.fromStream`/`BoundedInputStream`. Code structured around **`InputStream` semantics** can adapt to both, but constructors, methods, and builders are **not interchangeable**. Verify the 2026 artifact version before copying snippets.
 
-## 11. Upload một InputStream không biết trước độ dài
+## 11. Uploading an `InputStream` of unknown length
 
-### 11.1. Bài toán của network stream
+### 11.1. The network stream problem
 
-Spring Boot nhận HTTP `application/octet-stream` theo dạng chunked, không có `Content-Length`. Với file trên 5 GB, không thể dùng `PutObject` một lần. Cách an toàn:
+Spring Boot receives chunked HTTP `application/octet-stream` without a `Content-Length`. For files over 5 GB, a single `PutObject` cannot be used. Safe approach:
 
-1. Đọc **đủ một part** (ví dụ 8 MiB) vào buffer giới hạn.
-2. Gọi `UploadPart` với `partSize=actualBytesRead`.
-3. Chỉ sau khi part thành công mới tái sử dụng buffer cho part kế.
-4. Lưu ETag và part number, giới hạn **tổng bytes**.
-5. Khi EOF, `Complete`; nếu stream rỗng, xử lý riêng bằng `PutObject` hoặc báo input invalid.
+1. Read **one full part** (e.g., 8 MiB) into a bounded buffer.
+2. Call `UploadPart` with `partSize=actualBytesRead`.
+3. Reuse the buffer for the next part only after the current part succeeds.
+4. Save the ETag and part number while enforcing a **total byte limit**.
+5. At EOF, call `Complete`; if the stream is empty, handle separately with `PutObject` or reject as invalid input.
 
-**Điểm mấu chốt:** Với stream không seek được, nếu phần đã đọc bị gửi lỗi, ta phải **giữ chính bytes của phần đó để retry**. Nếu buffer bị tái sử dụng/trống, không thể đọc lại các bytes đó từ mạng.
+**Key insight:** For non-seekable streams, if uploading the read chunk fails, you must **retain that exact chunk's bytes to retry**. Once the buffer is overwritten or discarded, those bytes cannot be re-read from the network.
 
-### 11.2. Bộ nhớ được chặn bằng part size
+### 11.2. Bounding memory by part size
 
-Giả sử part buffer = 8 MiB, 40 requests upload đồng thời:
+Assume part buffer = 8 MiB and 40 concurrent upload requests:
 
 ```text
 Application part buffers:
@@ -522,21 +522,21 @@ Additional memory:
   DB/queue caches.
 ```
 
-Không chọn Kubernetes memory limit bằng đúng 320 MiB; cần đo **heap + RSS + direct memory**. Nếu có 100 concurrent streams với part buffer 64 MiB, riêng byte arrays đã cần ~6,25 GiB, rất dễ OOM. Nên có **semaphore/queue** giới hạn số proxy uploads đang hoạt động.
+Never set Kubernetes memory limits to exactly 320 MiB; measure **heap + RSS + direct memory**. With 100 concurrent streams at 64 MiB part buffers, byte arrays alone require ~6.25 GiB, risking OOM. Always use a **semaphore/queue** to cap active proxy uploads.
 
-### 11.3. InputStream.read không bảo đảm đầy buffer
+### 11.3. `InputStream.read` does not guarantee filling the buffer
 
-Một lời gọi `InputStream.read(buffer)` có thể trả ít bytes hơn số cần, kể cả chưa EOF. Với Java 17, `input.readNBytes(buffer, 0, buffer.length)` cố đọc tới số byte yêu cầu hoặc EOF, nên thích hợp để tạo phần đầy đủ (trừ part cuối). **Không** dùng `available()` làm file size hoặc dự đoán EOF: nó chỉ là số bytes có thể đọc mà không block theo implementation.
+A single `InputStream.read(buffer)` call can return fewer bytes than requested even before EOF. In Java 17, `input.readNBytes(buffer, 0, buffer.length)` reads until the requested count or EOF, making it suitable for filling full parts (except the final one). **Never** use `available()` as file size or EOF prediction; it only estimates bytes readable without blocking per the implementation.
 
-### 11.4. Chunked transfer encoding và part boundaries
+### 11.4. Chunked transfer encoding vs part boundaries
 
-HTTP chunk sizes **không** cần trùng OSS part sizes. Java reader ghép dữ liệu thành các part 8 MiB, trong khi TCP/HTTP có thể chia thành các chunks nhỏ hơn nhiều. Không dùng số byte trong một TCP packet làm `UploadPartRequest.partSize`.
+HTTP chunk sizes do **not** need to match OSS part sizes. The Java reader aggregates data into 8 MiB parts while TCP/HTTP carries much smaller packets/chunks. Never use the byte count of a single TCP read as `UploadPartRequest.partSize`.
 
-## 12. OSS Java SDK V1: ví dụ multipart upload từ InputStream
+## 12. OSS Java SDK V1: multipart upload from an `InputStream`
 
-Đây là minh họa **sequential streaming** dựa trên Java SDK V1, đặc biệt với `OSS.uploadPart`, `UploadPartRequest.setPartSize`, `ByteArrayInputStream`. Với nguồn một chiều, ví dụ **không** tự làm retry xuyên process restart; để resume sau crash cần durable source hoặc upload trực tiếp theo part từ client.
+This illustrates **sequential streaming** with Java SDK V1, specifically `OSS.uploadPart`, `UploadPartRequest.setPartSize`, and `ByteArrayInputStream`. With a one-way source, this example does **not** survive process restarts; resuming after a crash requires a durable source or direct part-by-part upload from the client.
 
-### 12.1. Uploader class đầy đủ
+### 12.1. Complete uploader class
 
 ```java
 package example.commerce.oss;
@@ -564,7 +564,7 @@ public final class StreamMultipartUploaderV1 {
         this.oss = oss;
     }
 
-    // maxBytes do backend định theo quota của user/file type.
+    // maxBytes is determined by backend based on user/file-type quota.
     public void upload(InputStream source, String bucket, String key,
                        long maxBytes) throws Exception {
         if (maxBytes <= 0) throw new IllegalArgumentException("maxBytes");
@@ -596,7 +596,7 @@ public final class StreamMultipartUploaderV1 {
                 part.setInputStream(
                     new ByteArrayInputStream(buffer, 0, len));
 
-                // Synchronous call; buffer chưa bị tái sử dụng.
+                // Synchronous call; buffer is not reused yet.
                 UploadPartResult result = oss.uploadPart(part);
                 tags.add(result.getPartETag());
                 total += len;
@@ -616,8 +616,8 @@ public final class StreamMultipartUploaderV1 {
 
         } catch (Exception cause) {
             if (!completionStarted) {
-                // Chỉ tự abort khi chưa vào trạng thái Complete.
-                // Hệ thống có resumable checkpoint phải dùng policy khác.
+                // Only auto-abort before entering Complete state.
+                // Systems with resumable checkpoints must use another policy.
                 try {
                     oss.abortMultipartUpload(
                         new AbortMultipartUploadRequest(
@@ -626,35 +626,35 @@ public final class StreamMultipartUploaderV1 {
                     cause.addSuppressed(abortFailure);
                 }
             }
-            // Khi completionStarted, trạng thái có thể UNKNOWN;
-            // production cần reconcile bằng HeadObject/ListParts.
+            // Once completionStarted, state may be UNKNOWN;
+            // production must reconcile via HeadObject/ListParts.
             throw cause;
         }
     }
 }
 ```
 
-### 12.2. Những điểm cần đọc kỹ trong ví dụ
+### 12.2. Key details in this example
 
-- **`byte[8 MiB]`** là bộ nhớ cố định theo **một upload**, không tỷ lệ với tổng file size.
-- `readNBytes` dùng Java 11+, ví dụ định hướng Java 17/Spring Boot 3.
-- `ByteArrayInputStream` dùng đúng `len`; part cuối có thể nhỏ hơn 100 KB, các part trước thường đầy 8 MiB.
-- `setPartSize(len)` bằng **số bytes thực đọc**, không luôn bằng 8 MiB.
-- `UploadPart` gọi đồng bộ rồi mới đọc phần tiếp, nên buffer không bị overwrite trong lúc SDK còn upload.
-- **Không tự có retry đáng tin**: nếu `UploadPart` thất bại giữa stream, code abort; muốn retry cần giữ buffer và thử lại cùng PartNumber/bytes với bounded retries.
-- Nếu `Complete` có thể đã xử lý dù kết nối bị mất, ví dụ **không abort** trong nhánh unknown. Một hệ thống hoàn chỉnh phải persist uploadId+tags, sau đó chạy reconciliation worker.
-- Java service cần **cancel/timeout handling, socket/read deadlines, monitoring và concurrency limits** riêng; lớp trên không tự đáp ứng production SLA.
-- Nếu muốn hỗ trợ **empty object**, xử lý trước bằng `PutObject` khi có thể biết stream rỗng, không tạo 0-part multipart task.
+- **`byte[8 MiB]`** is fixed memory per **single upload**, independent of total file size.
+- `readNBytes` requires Java 11+; the example targets Java 17/Spring Boot 3.
+- `ByteArrayInputStream` wraps exactly `len` bytes; the last part may be under 100 KB, while earlier parts are typically a full 8 MiB.
+- `setPartSize(len)` uses **actual bytes read**, not always 8 MiB.
+- `UploadPart` runs synchronously before reading the next chunk, so the buffer is never overwritten while the SDK uploads.
+- **No built-in reliable part retry**: if `UploadPart` fails mid-stream, the code aborts; to retry, keep the buffer and re-send the same `PartNumber`/bytes with bounded attempts.
+- Because `Complete` may still be processed after a connection drop, the example **does not abort** in the unknown branch. A complete system must persist `uploadId+tags` and run a reconciliation worker.
+- Production Java services still need **cancel/timeout handling, socket/read deadlines, monitoring, and concurrency limits**; this class alone does not satisfy production SLAs.
+- To support **empty objects**, detect empty input upfront and use `PutObject` rather than initiating a 0-part multipart task.
 
-### 12.3. Retry part phải tái tạo InputStream từ cùng bytes
+### 12.3. Retrying a part must recreate the `InputStream` from the same bytes
 
-Một cách đúng về mặt ý tưởng:
+Conceptually correct approach:
 
 ```java
-// Pseudocode: retry tối đa 3 lần với backoff + jitter, không dùng while(true).
+// Pseudocode: retry up to 3 times with backoff + jitter, never while(true).
 for (int attempt = 1; attempt <= 3; attempt++) {
     try {
-        // Tạo NEW stream từ buffer gốc cho mỗi attempt.
+        // Create a NEW stream from the original buffer on every attempt.
         part.setInputStream(new ByteArrayInputStream(buffer, 0, len));
         UploadPartResult r = oss.uploadPart(part);
         return r.getPartETag();
@@ -665,11 +665,11 @@ for (int attempt = 1; attempt <= 3; attempt++) {
 }
 ```
 
-Đây **chỉ là pseudocode** (các tên `TransientNetworkException`/`sleepWithExponentialBackoffAndJitter` không phải APIs OSS SDK). Cần phân loại errors thực tế: **network timeout/throttling** có thể retry, còn **AccessDenied, InvalidArgument, entity too large, invalid signature** phải xử lý nguyên nhân thay vì gửi lặp.
+This is **pseudocode only** (`TransientNetworkException` and `sleepWithExponentialBackoffAndJitter` are not OSS SDK APIs). Classify real errors: **network timeouts/throttling** may be retried, whereas **`AccessDenied`, `InvalidArgument`, entity too large, or invalid signature** must fix the root cause instead of repeating.
 
-## 13. Spring Boot: nhận raw request body và forward sang OSS
+## 13. Spring Boot: receiving a raw request body and forwarding to OSS
 
-### 13.1. Controller với `HttpServletRequest.getInputStream()`
+### 13.1. Controller with `HttpServletRequest.getInputStream()`
 
 ```java
 package example.commerce.oss;
@@ -712,38 +712,38 @@ public class UploadStreamController {
 }
 ```
 
-Các kiểu `UploadSessionService` và session record ở đây là **application placeholders**, không phải classes của Spring Boot/OSS SDK. Trong ứng dụng thực, phải tự triển khai **authorization, anti-duplicate sessions, quota checks, HeadObject validation, async errors và database transaction/state updates**. Không cho client truyền trực tiếp `bucket/key` vào Java API khi thiếu xác minh sở hữu.
+`UploadSessionService` and the session record are **application placeholders**, not Spring Boot/OSS SDK classes. In a real application, implement **authorization, anti-duplicate sessions, quota checks, `HeadObject` validation, async errors, and database transaction/state updates**. Never allow clients to supply `bucket`/`key` directly without ownership verification.
 
-### 13.2. Tại sao không dùng `MultipartFile.getBytes()`?
+### 13.2. Why not use `MultipartFile.getBytes()`?
 
-`MultipartFile.getBytes()` có thể tạo một byte array chứa **toàn bộ file**, làm heap phình theo size. Spring Servlet multipart resolver có thể **spool lên disk**, không mặc định mọi `MultipartFile` đều nằm trong RAM; nhưng gọi `getBytes()` trong code lại có thể cấp phát mảng lớn.
+`MultipartFile.getBytes()` allocates a byte array for the **entire file**, ballooning heap usage with file size. The Spring Servlet multipart resolver may **spool to disk**, so not every `MultipartFile` sits in RAM by default; however, calling `getBytes()` in code still allocates a massive array.
 
-Nếu dùng `MultipartFile.getInputStream()`, hãy nhớ **multipart parser đã có thể đọc/spool request trước khi controller chạy**. Với yêu cầu relay raw stream và zero staging, `HttpServletRequest.getInputStream()` + `application/octet-stream` có thể rõ ràng hơn, nhưng vẫn phụ thuộc ingress proxy/framework buffering.
+If using `MultipartFile.getInputStream()`, remember that **the multipart parser may already have read/spooled the request before the controller executes**. When raw streaming and zero staging are required, `HttpServletRequest.getInputStream()` + `application/octet-stream` is cleaner, though still subject to ingress proxy/framework buffering.
 
-### 13.3. Những giới hạn upload cần đặt ở nhiều lớp
+### 13.3. Upload limits must be enforced at multiple layers
 
-| Lớp | Ràng buộc |
+| Layer | Constraint |
 |---|---|
-Edge/API Gateway/WAF | Max request body/timeouts; có thể không phù hợp file nhiều GiB |
-Nginx/Ingress/ALB | `client_max_body_size`, request buffering, idle timeouts |
-Spring Servlet | Thread concurrency, `max-request-size` cho multipart forms |
-Java application | **Max actual bytes**, type/signature validation, quota/account |
-OSS SDK | Part size, 10k parts, retries/timeouts |
-OSS bucket | Max object size, policy, encryption, lifecycle |
+| Edge/API Gateway/WAF | Max request body/timeouts; may be unsuitable for multi-GiB files |
+| Nginx/Ingress/ALB | `client_max_body_size`, request buffering, idle timeouts |
+| Spring Servlet | Thread concurrency, `max-request-size` for multipart forms |
+| Java application | **Max actual bytes**, type/signature validation, quota/account |
+| OSS SDK | Part size, 10k parts, retries/timeouts |
+| OSS bucket | Max object size, policy, encryption, lifecycle |
 
-`spring.servlet.multipart.max-file-size` và `max-request-size` chủ yếu áp cho **multipart/form-data**, **không nên coi là toàn bộ giới hạn của raw `application/octet-stream`**. Với raw request stream, phải tự áp max bytes trong uploader và kiểm gateway limits.
+`spring.servlet.multipart.max-file-size` and `max-request-size` apply mainly to **`multipart/form-data`** and **do not limit raw `application/octet-stream`**. For raw request streams, enforce max bytes inside the uploader and inspect gateway limits.
 
-### 13.4. Không block vô hạn request threads
+### 13.4. Do not block request threads indefinitely
 
-Một request kéo dài 20 phút giữ Servlet thread, socket và ingress connection. Với 200 concurrent uploads, backend dễ cạn request threads/connection pools. Dùng **semaphore, bounded queue, per-user quota, cancellation**, hoặc tốt hơn là **direct browser-to-OSS** có upload session API.
+A 20-minute request pins a Servlet thread, socket, and ingress connection. With 200 concurrent uploads, the backend quickly exhausts request threads/connection pools. Use **semaphores, bounded queues, per-user quotas, cancellation**, or better yet, **direct browser-to-OSS** via an upload session API.
 
-### 13.5. Xử lý client disconnect
+### 13.5. Handling client disconnects
 
-Nếu client đóng kết nối giữa stream, `readNBytes` có thể throw `IOException`; uploader nên abort nếu chưa Complete hoặc để trạng thái **RETRYABLE** khi có durable checkpoint. Không kết luận “upload đã xong” chỉ vì OSS đã nhận 90% parts.
+If the client closes the connection mid-stream, `readNBytes` can throw `IOException`; the uploader should abort if not yet Complete, or keep state as **RETRYABLE** when a durable checkpoint exists. Never conclude "upload finished" just because OSS received 90% of the parts.
 
-## 14. Browser/mobile direct multipart với Java control API
+## 14. Direct browser/mobile multipart with a Java control API
 
-### 14.1. Quy trình chuẩn
+### 14.1. Standard workflow
 
 ```mermaid
 sequenceDiagram
@@ -771,30 +771,30 @@ sequenceDiagram
     A-->>B: Accepted/Processing or Completed
 ```
 
-**Không tin hoàn toàn client-reported part list.** Backend nên xác minh ownership/uploadId, trạng thái session, part count/ETags (có thể `ListParts`), expected size, checksum và business policy trước Complete. Nếu CORS không expose `ETag`, browser có thể không đọc được ETag để gửi lại.
+**Never blindly trust the client-reported part list.** The backend should verify ownership/`uploadId`, session state, part count/ETags (possibly via `ListParts`), expected size, checksum, and business policy before calling Complete. If CORS fails to expose `ETag`, the browser cannot read ETags to send back.
 
-### 14.2. STS ngắn hạn so với presigned part URLs
+### 14.2. Short-lived STS vs presigned part URLs
 
-| Tiêu chí | Scoped STS | Presigned UploadPart URL |
+| Criterion | Scoped STS | Presigned UploadPart URL |
 |---|---|---|
-Client integration | Dùng Browser.js OSS SDK/multipart | Tự điều phối signed `UploadPart` URLs |
-Permission | RAM role/prefix + session policy | Chỉ request đã ký/part cụ thể |
-Credential trên client | Temporary AK ID/secret/token | URL có signature, cũng là bearer capability |
-Expiry | STS role session expiry | Signature TTL |
-Resume sau expiry | Xin STS mới | Xin signed URL mới cho missing parts |
-Leak scope | Scope theo role/session | Scope theo signed method/key/uploadId/partNumber/headers |
-Complexity | CORS, SDK config, auth | Ký mỗi part, request matching, Complete server-side |
+| Client integration | Uses Browser.js OSS SDK/multipart | Orchestrates signed `UploadPart` URLs directly |
+| Permission | RAM role/prefix + session policy | Only the specific signed request/part |
+| Credential on client | Temporary AK ID/secret/token | Signed URL, also a bearer capability |
+| Expiry | STS role session expiry | Signature TTL |
+| Resume after expiry | Request fresh STS | Request fresh signed URLs for missing parts |
+| Leak scope | Scoped to role/session | Scoped to signed method/key/uploadId/partNumber/headers |
+| Complexity | CORS, SDK config, auth | Sign every part, request matching, server-side Complete |
 
-**Không dùng một presigned `PutObject` URL cho một file trên 5 GB** và kỳ vọng OSS tự chia part. Nếu dùng presigned URLs cho file lớn, phải ký **các `UploadPart` operations** gắn đúng upload ID/part number; Java backend vẫn quản lý finalize/abort.
+**Do not issue a single presigned `PutObject` URL for a file over 5 GB** expecting OSS to split parts automatically. When using presigned URLs for large files, sign **individual `UploadPart` operations** bound to the exact `uploadId` and `partNumber`; the Java backend still handles finalize/abort.
 
-### 14.3. CORS không phải authorization
+### 14.3. CORS is not authorization
 
-CORS quyết định trình duyệt nào được đọc response. Quyền OSS do **STS session policy, bucket policy, signed URL** và RAM quyết định. Cấm `Allow-Origin: *` + credentials không có lý do bảo mật; whitelist origins, methods, headers và **ExposeHeaders: ETag, x-oss-request-id** theo nhu cầu.
+CORS controls which browsers can read responses. OSS permissions are enforced by **STS session policies, bucket policies, signed URLs**, and RAM. Never set `Allow-Origin: *` with credentials without a security justification; whitelist origins, methods, headers, and **`ExposeHeaders: ETag, x-oss-request-id`** as needed.
 
-### 14.4. Session state trong RDS
+### 14.4. Session state in RDS
 
 ```sql
--- PSEUDOSCHEMA, điều chỉnh kiểu dữ liệu/index theo RDS MySQL.
+-- PSEUDOSCHEMA; adjust data types/indexes for RDS MySQL.
 CREATE TABLE upload_session (
   id VARCHAR(64) PRIMARY KEY,
   user_id VARCHAR(64) NOT NULL,
@@ -810,26 +810,26 @@ CREATE TABLE upload_session (
 );
 ```
 
-Không lưu **STS secret/token** trong bảng upload session. Thêm indexes theo status/expiry/owner và version/optimistic locking để tránh race giữa `complete` và `abort`. Multipart sessions có thể kết thúc ở trạng thái **COMPLETING/UNKNOWN**, nên backend cần reconciliation worker và idempotent state transitions.
+Never store **STS secrets/tokens** in the upload session table. Add indexes on status/expiry/owner and version/optimistic locking to prevent races between `complete` and `abort`. Multipart sessions can end up in **COMPLETING/UNKNOWN**, requiring a backend reconciliation worker and idempotent state transitions.
 
 ### 14.5. Client progress ≠ server completion
 
-100% bytes sent chỉ nghĩa client đã gửi toàn bộ parts. Chưa chắc `Complete` thành công, object được scan, metadata đã ghi DB, hoặc object công khai. UI nên tách:
+100% bytes sent only means the client transmitted all parts. It does not prove `Complete` succeeded, the object was scanned, DB metadata was saved, or the object is published. The UI should distinguish:
 
 ```text
 PREPARING -> UPLOADING -> VERIFYING -> PROCESSING -> READY
                                 \-> FAILED / CANCELED
 ```
 
-Người dùng chỉ thấy file trong danh sách tải xuống sau trạng thái `READY` nếu business yêu cầu scan/phân loại.
+Users should only see files in download lists once they reach `READY` if business rules require scanning/classification.
 
-## 15. Resumable upload: khi file đã nằm trên disk
+## 15. Resumable upload: when the file is already on disk
 
-### 15.1. Vì sao local file dễ resume hơn network stream?
+### 15.1. Why local files resume more easily than network streams
 
-File trên ổ đĩa có **size, offset, modification time** và có thể mở lại qua `FileInputStream`/`FileChannel`. Khi một part bị lỗi, SDK chỉ cần đọc lại range đó. Với HTTP InputStream không thể quay lại vị trí cũ sau reconnect nếu phía client không hỗ trợ range/session, nên process crash có thể khiến toàn bộ stream bị mất.
+A file on disk has **size, offsets, and modification time**, and can be reopened via `FileInputStream`/`FileChannel`. When a part fails, the SDK simply re-reads that byte range. An HTTP `InputStream` cannot rewind after a reconnect unless the client supports range/session protocols, so a process crash can lose the whole stream.
 
-Resumable upload cần duy trì ít nhất:
+Resumable upload must maintain at least:
 
 ```text
 bucket + key + uploadId
@@ -840,9 +840,9 @@ credential source (not embedded token)
 upload status and cleanup TTL
 ```
 
-Checkpoint có thể nằm ở **file local** (SDK hỗ trợ) hoặc **RDS upload session** (thiết kế multi-node), nhưng phải giữ quyền đọc/ghi hẹp và kiểm consistency.
+Checkpoints can reside in a **local file** (SDK-supported) or **RDS upload session** (multi-node designs), with restricted read/write permissions and consistency checks.
 
-### 15.2. OSS Java SDK V1 `UploadFileRequest` có checkpoint
+### 15.2. OSS Java SDK V1 `UploadFileRequest` with checkpointing
 
 ```java
 import com.aliyun.oss.OSS;
@@ -863,40 +863,40 @@ public final class ResumableFileUploadV1 {
 }
 ```
 
-**Đây là API đúng nhánh Java SDK V1**, tham khảo tài liệu [Resumable upload Java V1](https://www.alibabacloud.com/help/en/oss/developer-reference/resumable-upload-10). Cần tạo `OSS` client đã có RAM role/STS credential provider, region/signature V4. Ví dụ `checkpointPath` phải nằm trong thư mục persistent có quyền ghi; nếu container bị thay và checkpoint nằm trên ephemeral layer, resume qua Pod restart có thể thất bại.
+**This is the exact API for Java SDK V1**, per [Resumable upload Java V1](https://www.alibabacloud.com/help/en/oss/developer-reference/resumable-upload-10). The `OSS` client must use a RAM role/STS credential provider, region, and Signature V4. `checkpointPath` must live in a writable persistent directory; if a container is replaced while the checkpoint sits on an ephemeral layer, resume across Pod restarts will fail.
 
-### 15.3. Checkpoint không phải source of truth tuyệt đối
+### 15.3. Checkpoints are not an absolute source of truth
 
-Tài liệu OSS lưu ý checkpoint chứa checksum của checkpoint data, không được sửa tay; nếu checkpoint hỏng hoặc local file bị sửa, có thể phải upload lại. Trong hệ thống multi-node, cần đối chiếu với `ListParts` của OSS; không coi file checkpoint của một Pod là “toàn bộ lịch sử server”.
+OSS docs note that the checkpoint file stores a checksum of checkpoint data and must not be hand-edited; if the checkpoint corrupts or the local file changes, re-upload may be required. In multi-node setups, reconcile against OSS `ListParts`; never treat a single Pod's checkpoint file as the entire server history.
 
-### 15.4. Chọn checkpoint storage
+### 15.4. Choosing checkpoint storage
 
-| Kiến trúc | Nơi lưu checkpoint | Cảnh báo |
+| Architecture | Where to store checkpoints | Warning |
 |---|---|---|
-Ứng dụng batch trên ECS | Local persistent disk/data volume | Disk có thể bị thay/không mount lại |
-ACK StatefulSet/job trên PV | Persistent volume được cấp quyền | Scheduler/availability của PV |
-ACK stateless Deployments | RDS metadata + OSS ListParts | Cần application-level resume logic |
-Browser direct multipart | Browser IndexedDB/local state + RDS upload session | Browser storage có thể bị clear; server cần ownership |
-Đường stream từ upstream | Nguồn upstream hỗ trợ offset/range **hoặc** staging durable | Không thể resume nếu input bytes không tái tạo |
+| Batch app on ECS | Local persistent disk/data volume | Disk could be replaced/unmounted |
+| ACK StatefulSet/job on PV | Provisioned PersistentVolume | PV scheduling/availability |
+| ACK stateless Deployments | RDS metadata + OSS `ListParts` | Requires application-level resume logic |
+| Browser direct multipart | Browser IndexedDB/local state + RDS upload session | Browser storage can be cleared; server needs ownership |
+| Upstream stream | Offset/range-capable upstream **or** durable staging | Cannot resume if input bytes cannot be replayed |
 
-### 15.5. Multi-part upload và “resume” khác nhau về cam kết
+### 15.5. Multipart upload and "resume" have different commitments
 
-Một upload multipart dở có thể còn `UploadId` trên OSS, nhưng Java process không còn nguồn dữ liệu hoặc ETags đã ghi. Muốn phục hồi:
+An interrupted multipart upload leaves an `UploadId` in OSS, yet the Java process may have lost the source data or recorded ETags. To recover:
 
-1. Tìm session theo owner và upload ID.
-2. Đọc ETags/parts đang có bằng `ListParts`.
-3. Xác định nguồn file có **size/checksum/mtime** khớp phiên cũ.
-4. Upload missing/failed parts bằng **đúng bytes cho part numbers**.
-5. Sắp ETags, `Complete` và verify object.
+1. Look up the session by owner and `UploadId`.
+2. Fetch existing parts/ETags via `ListParts`.
+3. Verify the source file matches the old **size/checksum/mtime**.
+4. Upload missing/failed parts using the **exact bytes for each `partNumber`**.
+5. Sort ETags, `Complete`, and verify the object.
 
-Nếu nguồn đã thay đổi, **Abort task cũ + Initiate task mới** thường an toàn hơn ghép dữ liệu từ hai phiên bản file.
+If the source changed, **Abort the old task + Initiate a new task** rather than stitching bytes from two file versions.
 
-## 16. Thiết kế checkpoint và resume trong RDS
+## 16. Designing checkpoints and resume in RDS
 
-### 16.1. Dữ liệu tối thiểu để resume
+### 16.1. Minimal data for resuming
 
 ```sql
--- PSEUDOSCHEMA cho Java UploadSession Coordinator.
+-- PSEUDOSCHEMA for a Java UploadSession Coordinator.
 CREATE TABLE upload_part_receipt (
   session_id VARCHAR(64) NOT NULL,
   part_number INT NOT NULL,
@@ -907,9 +907,9 @@ CREATE TABLE upload_part_receipt (
 );
 ```
 
-Đừng lưu **file bytes** vào bảng này; part data ở OSS. Khi retry part number, upsert receipt **chỉ sau khi server trả success** hoặc sau `ListParts` verified. Có unique key theo session/part number để tránh hai workers ghi ETag trái nhau.
+Never store **file bytes** in this table; part bytes reside in OSS. When retrying a part number, upsert the receipt **only after the server returns success** or after `ListParts` verification. A primary/unique key on `(session_id, part_number)` stops two workers from recording conflicting ETags.
 
-### 16.2. State machine tránh hai Complete đồng thời
+### 16.2. State machine to prevent concurrent Complete calls
 
 ```text
 INITIATED
@@ -925,36 +925,36 @@ Error states:
    COMPLETING -> UNKNOWN -> COMPLETED or RETRYABLE
 ```
 
-Áp **optimistic concurrency/row version** hoặc transaction CAS:
+Enforce **optimistic concurrency/row version** or CAS transactions:
 
 ```sql
--- Ví dụ chỉ worker nắm quyền mới được chuyển sang COMPLETING.
+-- Example ensuring only the winning worker transitions to COMPLETING.
 UPDATE upload_session
 SET status = 'COMPLETING'
 WHERE id = :id
   AND user_id = :owner
   AND status = 'READY_TO_COMPLETE';
--- Chỉ tiến hành Complete nếu affected_rows = 1.
+-- Proceed to Complete ONLY if affected_rows = 1.
 ```
 
-Không cho user A hoàn thiện upload session của user B; đừng tin session ID đoán được thay cho authorization.
+Never let user A finalize user B's upload session; never treat a guessable session ID as authorization.
 
-### 16.3. Reconcile sau crash/Complete timeout
+### 16.3. Reconciling after a crash/Complete timeout
 
-Worker thực hiện:
+The reconciliation worker:
 
-1. Đọc các sessions `COMPLETING/UNKNOWN` quá thời gian xử lý bình thường.
-2. `HeadObject` theo **bucket/key**; kiểm size, checksum/metadata/version ID nếu có.
-3. Nếu object khớp session → đánh dấu `COMPLETED`, phát event exactly-once ở application layer bằng outbox/idempotency.
-4. Nếu object chưa có, `ListParts` theo UploadId để xem task còn tồn tại, đồng thời tránh re-complete mù.
-5. Nếu đã abort/mất uploadId → `FAILED` và thông báo retry/new session.
-6. Nếu kết quả không rõ → giữ `UNKNOWN` với bounded retries/alert, **không xóa object khác cùng key**.
+1. Queries `COMPLETING/UNKNOWN` sessions past normal processing duration.
+2. Calls `HeadObject` for **bucket/key**; verifies size, checksum/metadata/version ID if present.
+3. If the object matches the session → marks `COMPLETED` and emits the event once at the app layer via outbox/idempotency.
+4. If the object is absent, calls `ListParts` for `UploadId` to check if the task is still open and avoid blind re-completion.
+5. If aborted/expired (`NoSuchUpload`) → marks `FAILED` and prompts retry/new session.
+6. If still ambiguous → keeps `UNKNOWN` with bounded retries/alerts, **never deleting another object at that key**.
 
-Đừng chỉ dựa vào object key không duy nhất; khi versioning bật, cần kiểm **version ID**, upload metadata và session identity.
+Do not rely on non-unique object keys alone; with versioning enabled, inspect **version ID**, upload metadata, and session identity.
 
-## 17. Parallel upload: tăng throughput nhưng phải cân bằng
+## 17. Parallel upload: boosting throughput without losing balance
 
-### 17.1. Parallel chỉ thích hợp khi có nguồn có thể đọc các parts độc lập
+### 17.1. Parallelism only fits sources whose parts can be read independently
 
 ```mermaid
 flowchart LR
@@ -970,9 +970,9 @@ flowchart LR
     FILE --> P4 --> OSS
 ```
 
-File có thể seek cho phép mỗi worker mở độc lập một byte range. Với network InputStream một chiều, muốn gửi song song thường phải **prefetch nhiều parts** rồi cấp buffers cho workers, tăng memory. Nếu CPU/GiB RAM có hạn, **sequential streaming** hoặc direct client-to-OSS có thể ổn định hơn.
+Seekable files let each worker independently read a byte range. For a one-way network `InputStream`, sending in parallel requires **prefetching multiple parts** into worker buffers, increasing memory footprint. If CPU/RAM is tight, **sequential streaming** or direct client-to-OSS is more stable.
 
-### 17.2. Bộ nhớ tăng theo concurrency
+### 17.2. Memory scales with concurrency
 
 ```text
 Workers per upload:        4
@@ -985,20 +985,20 @@ Worst-case buffered parts:
 Plus JVM heap/HTTP/TLS/native/other workload.
 ```
 
-Con số trên là **upper-bound đơn giản** cho buffers, không bao gồm allocations từ SDK/HTTP stack. Có thể memory spike nếu scheduler cho upload requests vượt giới hạn; thực tế cần semaphores, bounded executor, queue/part budgets.
+That figure is a **simple upper bound** for buffers, excluding SDK/HTTP stack allocations. Memory spikes happen if the scheduler admits unbounded uploads; production requires semaphores, bounded executors, and queue/part budgets.
 
-### 17.3. Lựa chọn part size và taskNum
+### 17.3. Choosing part size and `taskNum`
 
-| Workload | Part size thử nghiệm | Số workers thử nghiệm | Lưu ý |
+| Workload | Experimental part size | Experimental workers | Notes |
 |---|---:|---:|---|
-100 MiB – 1 GiB | 8–16 MiB | 1–4 | Multipart overhead có thể đáng kể khi file gần ngưỡng nhỏ |
-1–50 GiB | 16–64 MiB | 4–8 | Đo băng thông và OSS 5xx/throttling |
-50 GiB – 1 TiB | 64–256 MiB | 4–16 | Kiểm part count ≤10k |
-Input stream unknown size | 8–32 MiB | 1 nếu không staging | Memory ổn định, không thể seek |
+| 100 MiB – 1 GiB | 8–16 MiB | 1–4 | Multipart overhead can matter near the lower bound |
+| 1–50 GiB | 16–64 MiB | 4–8 | Measure bandwidth and OSS 5xx/throttling |
+| 50 GiB – 1 TiB | 64–256 MiB | 4–16 | Ensure part count ≤10k |
+| Unknown-size `InputStream` | 8–32 MiB | 1 if un-staged | Predictable memory, non-seekable |
 
-Đây là **giá trị khởi điểm cho benchmark**, không phải limits/defaults chính thức. Không tăng `taskNum=100` chỉ vì muốn nhanh: có thể làm cạn ephemeral ports/HTTP connections, network bandwidth, OSS request quotas và upstream source.
+These are **benchmark starting points**, not official limits or defaults. Do not set `taskNum=100` just for speed: it can exhaust ephemeral ports, HTTP connections, bandwidth, OSS request quotas, and the upstream source.
 
-### 17.4. Throughput và backpressure
+### 17.4. Throughput and backpressure
 
 ```text
 Upload throughput ≈ min(
@@ -1010,53 +1010,53 @@ Upload throughput ≈ min(
 )
 ```
 
-Nếu upstream client gửi nhanh hơn OSS, phải **đợi/buffer có giới hạn**, không để unbounded queue giữ toàn bộ upload trong heap. Reactive pipeline với WebFlux có thể giúp quản lý backpressure tốt hơn, nhưng cần chuyển DataBuffer thành **bounded replayable chunks** và release buffers đúng cách; không mặc định WebFlux làm OSS SDK blocking call thành non-blocking.
+If an upstream client sends faster than OSS accepts, you must **wait/buffer within bounds** instead of letting an unbounded queue hold the whole upload in heap. Reactive pipelines like WebFlux help with backpressure, provided `DataBuffer`s are assembled into **bounded replayable chunks** and released properly; do not assume WebFlux makes blocking OSS SDK calls non-blocking.
 
-### 17.5. Java ExecutorService không phải giải pháp toàn bộ
+### 17.5. Java `ExecutorService` is not the whole solution
 
-Nếu tự parallelize:
+When parallelizing manually:
 
-- Dùng một pool **bounded**, không `newCachedThreadPool` vô hạn.
-- Mỗi worker giữ stream/file offset độc lập, không chia một `FileInputStream` rồi `skip` cạnh tranh.
-- Sau success ghi đúng `partNumber + server ETag`, Complete sort.
-- Khi một part fail, cancel/await tasks trước Abort; không Complete thiếu parts.
-- Phải propagate cancellation, deadline, retry budgets.
+- Use a **bounded** pool, never an unbounded `newCachedThreadPool`.
+- Give each worker its own independent stream/file offset; never share one `FileInputStream` with racing `skip` calls.
+- Record `partNumber + server ETag` on success, then sort at Complete.
+- When one part fails, cancel/await tasks before Abort; never Complete with missing parts.
+- Propagate cancellations, deadlines, and retry budgets.
 
-**Với local file, ưu tiên `UploadFileRequest` resumable SDK** nếu không cần custom per-part orchestration; SDK xử lý checkpoint/parallelism để giảm lỗi tự viết.
+**For local files, prefer the SDK's resumable `UploadFileRequest`** unless custom per-part orchestration is required; the SDK handles checkpoints and parallelism with fewer custom-code bugs.
 
-## 18. Kiểm tính toàn vẹn: ETag, Content-MD5 và CRC64
+## 18. Integrity verification: ETag, Content-MD5, and CRC64
 
-### 18.1. Không dùng final multipart ETag làm SHA/MD5 toàn file
+### 18.1. Never use the final multipart ETag as whole-file SHA/MD5
 
-OSS Data Verification docs nêu:
+OSS Data Verification docs state:
 
-| Giá trị | Ý nghĩa | Có nên dùng làm whole-file digest? |
+| Value | Meaning | Use as whole-file digest? |
 |---|---|---|
-`UploadPart` response ETag | ETag của một part OSS nhận | Dùng để Complete phần đó |
-`CompleteMultipartUpload` final ETag | Object identifier theo thuật toán của multipart | **Không coi là MD5 toàn object** |
-`Content-MD5` trên `UploadPart` | Client gửi Base64 MD5 để OSS xác minh bytes part | Dùng kiểm data trong từng part |
-`x-oss-hash-crc64ecma` | CRC64-ECMA object/part theo OSS | Có thể so với local CRC64 đúng thuật toán |
-Application SHA-256 | Hash nội dung do application tính | Tốt cho integrity/business verification nếu lưu/đối chiếu |
+| `UploadPart` response ETag | ETag of a single part received by OSS | Used to Complete that part |
+| `CompleteMultipartUpload` final ETag | Multipart-algorithm object identifier | **Never treat as whole-object MD5** |
+| `Content-MD5` on `UploadPart` | Client-sent Base64 MD5 verified by OSS per part | Verifies bytes of each part |
+| `x-oss-hash-crc64ecma` | OSS CRC64-ECMA of object/part | Can compare against local CRC64 using the exact algorithm |
+| Application SHA-256 | Content hash computed by the app | Good for integrity/business verification when stored/compared |
 
-Ngay cả khi ETag giống chuỗi hex 32 ký tự, **không mặc định** nó là MD5 của toàn file multipart. Trong API `CompleteMultipartUpload`, `Content-MD5` (nếu dùng) kiểm body request danh sách parts, **không** kiểm hash toàn file sau khi ghép.
+Even if an ETag looks like a 32-character hex string, **do not assume** it is the whole-file MD5 of a multipart upload. In `CompleteMultipartUpload`, `Content-MD5` (if sent) checks the parts-list request body, **not** the assembled file hash.
 
-### 18.2. MD5 cho từng part
+### 18.2. Per-part MD5
 
-Với Java SDK V1, tài liệu [MD5 verification Java multipart](https://www.alibabacloud.com/help/en/oss/how-to-implement-md5-verification-during-multipart-upload-in-oss) chỉ ra method `UploadPartRequest.setMd5Digest(...)`. Quy trình:
+In Java SDK V1, [MD5 verification Java multipart](https://www.alibabacloud.com/help/en/oss/how-to-implement-md5-verification-during-multipart-upload-in-oss) uses `UploadPartRequest.setMd5Digest(...)`. Steps:
 
-1. Giữ đúng bytes của part.
-2. Tính MD5 rồi Base64 encode theo API.
-3. Đặt `setMd5Digest` trên request (hoặc header `Content-MD5` tương ứng).
-4. OSS so tính hash và có thể trả `InvalidDigest` nếu lệch.
-5. Đừng ghi plaintext/chunk binary vào log khi checksum fail.
+1. Hold the exact bytes of the part.
+2. Compute MD5 and Base64-encode per API spec.
+3. Set `setMd5Digest` on the request (or the `Content-MD5` header).
+4. OSS verifies the hash and returns `InvalidDigest` on mismatch.
+5. Never log plaintext or binary chunk contents on checksum failure.
 
-MD5 ở đây là **integrity checksum**, không phải mật mã hiện đại chống adversarial collisions. Nếu cần chống chỉnh sửa có chủ đích, dùng **SHA-256/signed manifests** hoặc signature mechanism phù hợp.
+MD5 here serves as an **integrity checksum**, not modern cryptographic defense against adversarial collisions. To protect against intentional tampering, use **SHA-256/signed manifests** or an appropriate signature mechanism.
 
-### 18.3. CRC64 trên multipart
+### 18.3. CRC64 on multipart uploads
 
-OSS dùng **CRC-64 ECMA-182** và có thể trả `x-oss-hash-crc64ecma`. Nếu tất cả parts có CRC64, Complete có thể trả CRC64 của object toàn phần. Khi dùng SDK, kiểm option CRC64 enabled và cách SDK báo lỗi; so cùng algorithm với local CRC64. Không tự ghép CRC của parts bằng phép cộng/xor thông thường.
+OSS uses **CRC-64 ECMA-182** and can return `x-oss-hash-crc64ecma`. If every part carries CRC64, Complete can return the whole-object CRC64. With the SDK, verify CRC64 options and error handling, and match against local CRC64 using the exact same algorithm. Never combine part CRCs with naive addition or XOR.
 
-### 18.4. Kiểm kích thước và hash sau Complete
+### 18.4. Verifying size and hash after Complete
 
 ```text
 Expected:
@@ -1069,30 +1069,30 @@ After Complete:
   Recorded SHA-256 = matched by application-controlled check
 ```
 
-Với file stream unknown size, có thể tính SHA-256 **incrementally** khi đọc lần đầu. Tuy nhiên muốn xác minh **server-side object bytes** với SHA-256, cần xem OSS object metadata/app checksum contract hoặc đọc lại data từ OSS để tính; **chỉ lưu local SHA-256** chưa tự chứng minh object remote giống hệt nếu không có integrity check hoặc fetch verification.
+For streams of unknown size, compute SHA-256 **incrementally** on the first read. However, to verify **server-side object bytes** against SHA-256, check OSS object metadata/app checksum contracts or read back from OSS; **storing only a local SHA-256** does not prove the remote object matches without server integrity verification or readback.
 
-### 18.5. Ví dụ tính SHA-256 incremental (Java)
+### 18.5. Incremental SHA-256 example (Java)
 
 ```java
 import java.security.MessageDigest;
 
 MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
 
-// Trong vòng đọc mỗi part, ngay sau khi đọc thành công len bytes:
+// Inside the read loop per part, right after reading len bytes:
 sha256.update(buffer, 0, len);
 
-// Sau khi upload/verify hoàn tất (đừng in dữ liệu nhạy cảm):
+// After upload/verification completes (never print sensitive data):
 byte[] digest = sha256.digest();
 String digestHex = java.util.HexFormat.of().formatHex(digest);
 ```
 
-Đây là **fragment** để thêm vào uploader, không phải dự án runnable độc lập. Phải đảm bảo bytes update chỉ một lần **mỗi part nguồn**, không hash lại khi retry cùng part, và không publish digest trước khi Complete xác nhận.
+This is a **fragment** to integrate into an uploader, not a standalone project. Ensure each source chunk updates the digest **exactly once** (not on part retries), and never publish the digest until Complete is confirmed.
 
-## 19. Metadata, Content-Type, SSE-KMS và phân loại dữ liệu
+## 19. Metadata, `Content-Type`, SSE-KMS, and data classification
 
-### 19.1. Metadata nên được khai báo lúc Initiate
+### 19.1. Metadata should be declared at Initiate
 
-Ví dụ Java V1:
+Java V1 example:
 
 ```java
 import com.aliyun.oss.model.*;
@@ -1108,64 +1108,64 @@ request.setObjectMetadata(metadata);
 var start = oss.initiateMultipartUpload(request);
 ```
 
-**Không tin hoàn toàn Content-Type từ client**, phải kiểm file magic bytes/type, extension whitelist và mục đích sử dụng. Metadata của object nên phù hợp cách client sẽ tải/hiển thị; nếu file có thể chứa HTML/script không tin cậy, đặt `Content-Disposition: attachment` và domain download phù hợp để hạn chế XSS.
+**Never trust client-supplied `Content-Type` blindly**; verify magic bytes/file type, extension allowlists, and intended use. Set object metadata to match how clients should download/display it; for untrusted HTML/scripts, set `Content-Disposition: attachment` and serve from an isolated download domain to mitigate XSS.
 
 ### 19.2. Server-side encryption
 
-| Phương án | Ý nghĩa | Cần kiểm |
+| Method | Meaning | What to verify |
 |---|---|---|
-SSE-OSS / SSE-AES256 | OSS mã hóa server-side | Bucket policy/encryption defaults, headers |
-SSE-KMS | Dùng KMS-managed key | RAM KMS permission, key availability, charges |
-Client-side encryption | Java mã hóa trước khi gửi | Key custody, chunking, upload/download format |
-TLS | Mã hóa trên đường client ↔ OSS | Cert verification, host/SNI |
+| SSE-OSS / SSE-AES256 | OSS encrypts server-side | Bucket policy/encryption defaults, headers |
+| SSE-KMS | Uses a KMS-managed key | RAM KMS permissions, key availability, charges |
+| Client-side encryption | Java encrypts before sending | Key custody, chunking, upload/download format |
+| TLS | In-transit encryption client ↔ OSS | Cert verification, host/SNI |
 
-Khi khai báo encryption headers tại `InitiateMultipartUpload`, OSS dùng chính cấu hình đó cho uploaded parts/object. Không đặt KMS key chỉ trong một `UploadPart` ngẫu nhiên rồi kỳ vọng toàn object được mã hóa đúng. Check documentation/region/edition và phí KMS theo phiên bản.
+Declaring encryption headers at `InitiateMultipartUpload` applies that configuration across uploaded parts and the assembled object. Do not pass a KMS key on one random `UploadPart` expecting the whole object to be encrypted properly. Check documentation/region/edition and KMS pricing per version.
 
-### 19.3. ACL và bucket policy
+### 19.3. ACLs and bucket policies
 
-Ưu tiên OSS bucket/object **Private** và RAM role hẹp. Với nội dung người dùng, backend upload vào **private/quarantine prefix** trước; sau scanning chuyển quyền truy cập bằng policy/app-level authorization. Không bật `public-read` cho toàn bucket chỉ để kiểm video từ trình duyệt. Các policy bucket-level explicit deny có thể thắng identity allow.
+Prefer **Private** OSS buckets/objects and narrow RAM roles. For user-uploaded content, upload into a **private/quarantine prefix** first, then grant access after scanning via policy/app-level authorization. Never enable `public-read` on an entire bucket just to preview video in a browser. Explicit bucket-level `Deny` policies override identity `Allow` rules.
 
-### 19.4. User-defined metadata không phải database schema
+### 19.4. User-defined metadata is not a database schema
 
-OSS metadata có giới hạn kích thước/tên và trả theo HEAD/GET. Không nhét PII, signed tokens, antivirus scan secrets hoặc toàn bộ business record vào `x-oss-meta-*`. Lưu ownership/quota/status trong RDS; chỉ đưa metadata cần thiết để xác minh content/version.
+OSS metadata has key/size limits and is returned on HEAD/GET. Never put PII, signed tokens, antivirus scan secrets, or full business records in `x-oss-meta-*`. Keep ownership/quotas/status in RDS, storing only the metadata needed to verify content/version.
 
-## 20. Overwrite, versioning và key design
+## 20. Overwrites, versioning, and key design
 
-### 20.1. Mặc định same-key upload có thể ghi đè
+### 20.1. Default same-key uploads overwrite
 
-OSS docs nhấn mạnh tạo object với cùng key có thể **overwrite** object hiện có nếu không bật versioning hay guardrail. Với multipart, hai sessions cùng key có thể finish theo thứ tự khác nhau.
+OSS docs note that creating an object with an existing key can **overwrite** the object unless versioning or guardrails are enabled. With multipart, two concurrent sessions on the same key can finish in arbitrary order.
 
-### 20.2. Tránh tên do người dùng nhập trực tiếp
+### 20.2. Avoid user-supplied keys directly
 
-Không viết:
+Never write:
 
 ```text
 bucket = form.bucket
 key = "../../other-user/private/data.zip"
 ```
 
-OSS object key không phải filesystem path của Java, nhưng nếu backend cho người dùng tùy ý chọn key có thể **ghi đè object của tenant khác** hoặc bypass policy. Nên phát key từ server:
+OSS object keys are not Java filesystem paths, yet letting users pick keys freely can **overwrite another tenant's object** or bypass policies. Generate keys server-side:
 
 ```text
 private/uploads/{tenant-id}/{server-generated-uuid}/{safe-filename}
 ```
 
-Giữ owner/key mapping trong RDS; không dựa hoàn toàn vào việc sanitize `../` rồi tin toàn bộ path.
+Keep the owner/key mapping in RDS; never rely solely on sanitizing `../` and trusting the rest of the path.
 
-### 20.3. `x-oss-forbid-overwrite` và versioning
+### 20.3. `x-oss-forbid-overwrite` and versioning
 
-- Nếu bucket **không bật versioning**, có thể dùng `x-oss-forbid-overwrite: true` theo API hỗ trợ để từ chối ghi đè; kiểm header trong `Initiate` và đặc biệt `CompleteMultipartUpload`.
-- Nếu bucket **versioning enabled/suspended**, tài liệu `CompleteMultipartUpload` nêu header forbid-overwrite **không còn hiệu lực** cho trường hợp đó; một key có thể có version mới.
-- Với nhiều writers/tenants, **unique server-generated keys** và kiểm ứng dụng vẫn là cách tránh collisions cơ bản.
-- Một số safety headers làm giảm QPS, nhất là khi >1.000 QPS, phải xem OSS docs và tải thử.
+- On buckets **without versioning**, `x-oss-forbid-overwrite: true` can reject overwrites per API support; include the header on `Initiate` and especially `CompleteMultipartUpload`.
+- On buckets with **versioning enabled/suspended**, `CompleteMultipartUpload` docs note that forbid-overwrite **does not take effect** there; a new version may be created instead.
+- Across concurrent writers/tenants, **unique server-generated keys** and application checks remain the primary collision defense.
+- Safety headers can reduce QPS, especially above 1,000 QPS; consult OSS docs and load-test.
 
 ### 20.4. Atomic visibility
 
-Trong một upload multipart, object chưa lộ như **một object hoàn chỉnh** cho tới Complete. Tuy nhiên **atomic visibility ở OSS không đồng nghĩa atomic database transaction** với RDS status/event. Cần outbox/consistency state, và phát “file ready” sau khi verification/scanning thành công.
+During multipart upload, the object is not exposed as a **complete object** until Complete. However, **atomic visibility in OSS does not equal an atomic database transaction** with RDS status/events. Maintain outbox/consistency state and emit "file ready" only after verification/scanning succeeds.
 
-## 21. Kết nối Spring Boot ↔ OSS: network và timeout budgets
+## 21. Spring Boot ↔ OSS connectivity: network and timeout budgets
 
-### 21.1. Hai trường hợp đặt timeout
+### 21.1. Two timeout configurations
 
 ```text
 Mode A: Java proxy
@@ -1175,54 +1175,54 @@ Browser -> API Gateway/Ingress -> Spring Boot -> OSS
 Mode B: Direct OSS
 Browser -> OSS (parts)
 Browser -> Spring Boot (short control calls)
-  API endpoints không giữ kết nối file vài giờ.
+  API endpoints do not hold multi-hour file connections.
 ```
 
-Nếu proxy Java bị timeout 60 giây nhưng UploadPart 128 MiB cần 90 giây trong mạng chậm, request upstream có thể chết giữa part. Cần **part size phù hợp deadline**, HTTP read/write timeouts, client retry và end-to-end upload lifetime policies.
+If the Java proxy has a 60-second timeout while a 128 MiB `UploadPart` takes 90 seconds on a slow link, the upstream request dies mid-part. Match **part size to deadlines**, HTTP read/write timeouts, client retries, and overall upload lifetime policies.
 
-### 21.2. Timeouts trong SDK V2
+### 21.2. Timeouts in SDK V2
 
-OSS Java SDK V2 hỗ trợ cấu hình builder như `connectTimeout(Duration)` và `readWriteTimeout(Duration)` theo Java SDK V2 docs. Không copy default 5/20 giây áp chung cho mọi SDK/version. Mỗi part upload có timeout riêng; tổng upload có thể kéo dài lâu hơn nhiều, nên **overall deadline** phải do upload session/application policy quản lý.
+OSS Java SDK V2 supports builder settings like `connectTimeout(Duration)` and `readWriteTimeout(Duration)` per the Java SDK V2 docs. Do not copy generic 5s/20s defaults blindly across SDKs/versions. Each part upload has its own per-request timeout; the whole upload can run much longer, so the **overall deadline** must be enforced by the upload session/application policy.
 
-### 21.3. SDK HTTP retries và non-replayable InputStream
+### 21.3. SDK HTTP retries and non-replayable `InputStream`
 
-Không giả định SDK có thể tự retry body của `UploadPart` nếu InputStream đã bị đọc hết. Với file path/seekable source, SDK có cơ chế tạo lại stream; với raw network stream, giữ buffer part và tạo lại `ByteArrayInputStream` khi retry. Kiểm SDK release specifics và chỉ retry errors đủ an toàn.
+Do not assume the SDK can automatically retry an `UploadPart` body once an `InputStream` has been consumed. For file paths/seekable sources, the SDK can reopen streams; for raw network streams, retain the part buffer and construct a fresh `ByteArrayInputStream` per retry. Check SDK release behavior and retry only safe errors.
 
-### 21.4. Client disconnect và cancellation
+### 21.4. Client disconnects and cancellation
 
-Nếu client hủy lúc 70%:
+If a client cancels at 70%:
 
-- Đường proxy không nên upload vô hạn phần tiếp.
-- Cần cơ chế cancel và đóng request InputStream.
-- Nếu không cần resume, AbortMultipartUpload để thu hồi storage.
-- Nếu giữ session để resume, persist trạng thái/quota/TTL và có cleanup worker.
-- Không đổi user session thành READY khi thiếu ETags hoặc chưa Complete.
+- The proxy path must stop uploading further parts.
+- Cancel and close the request `InputStream`.
+- If resume is unnecessary, call `AbortMultipartUpload` to reclaim storage.
+- If keeping the session for resume, persist state/quota/TTL and run a cleanup worker.
+- Never transition the user session to `READY` when ETags are missing or Complete never finished.
 
-### 21.5. Proxy/Function Compute không phải nơi lý tưởng cho file rất lớn
+### 21.5. Proxies/Function Compute are not ideal for huge files
 
-API Gateway/Function Compute/Ingress có **body size, runtime timeout, connection lifetime** cụ thể, thay đổi theo product/edition. File lớn phải **được tách thành parts** hoặc đi trực tiếp OSS. Không tăng timeout vô hạn và heap không giới hạn rồi coi đó là giải pháp production.
+API Gateway, Function Compute, and Ingress impose specific **body size, execution timeout, and connection lifetime** limits depending on product/edition. Large files must be **split into parts** or uploaded directly to OSS. Never treat infinite timeouts and unbounded heap as a production solution.
 
-## 22. Retry, idempotency và xác minh kết quả sau timeout
+## 22. Retries, idempotency, and post-timeout outcome verification
 
-### 22.1. Phân loại lỗi trước khi retry
+### 22.1. Classify errors before retrying
 
-| Lỗi | Có thể retry part? | Hành động phù hợp |
+| Error | Safe to retry part? | Right action |
 |---|---|---|
-`ConnectTimeout`/`ReadTimeout` tạm thời | **Có thể** | Tạo lại exact byte range, bounded retry |
-OSS `5xx` tạm thời | **Có thể** | Exponential backoff + jitter, max attempts |
-`SlowDown`/throttling | **Có thể** | Giảm concurrency, rate limit, backoff |
-`InvalidDigest` | **Không lặp mù** | Đối chiếu bytes/MD5; sửa stream/corruption |
-`InvalidPart`/`InvalidPartOrder` ở Complete | **Không lặp mù** | ListParts, sort, kiểm ETag/PartNumber |
-`NoSuchUpload` | **Không** trên UploadId cũ | Reconcile Completed/Aborted/Expired rồi start mới |
-`AccessDenied`/`SignatureDoesNotMatch` | **Không** cho tới khi sửa | Credential, role, bucket, endpoint, V4 |
-`EntityTooLarge`/`InvalidArgument` | **Không** cho tới khi sửa | Part size/part count/file size |
-`FileAlreadyExists` | **Không** ghi đè | Kiểm key/versioning/business conflict |
-Client disconnect | Tùy flow | Abort hoặc giữ resumable checkpoint |
-Timeout khi `Complete` | **Không vội Abort** | HeadObject/ListParts/metadata/version reconciliation |
+| Transient `ConnectTimeout`/`ReadTimeout` | **Yes** | Recreate exact byte range, bounded retry |
+| Transient OSS `5xx` | **Yes** | Exponential backoff + jitter, max attempts |
+| `SlowDown`/throttling | **Yes** | Reduce concurrency, rate-limit, backoff |
+| `InvalidDigest` | **No blind retry** | Check bytes/MD5; fix stream/corruption |
+| `InvalidPart`/`InvalidPartOrder` on Complete | **No blind retry** | `ListParts`, sort, check ETags/`PartNumber` |
+| `NoSuchUpload` | **No** on old `UploadId` | Reconcile Completed/Aborted/Expired, then start fresh |
+| `AccessDenied`/`SignatureDoesNotMatch` | **No** until fixed | Fix credentials, role, bucket, endpoint, V4 |
+| `EntityTooLarge`/`InvalidArgument` | **No** until fixed | Adjust part size/count/file size |
+| `FileAlreadyExists` | **No** overwrite | Check key/versioning/business conflict |
+| Client disconnect | Flow-dependent | Abort or retain resumable checkpoint |
+| Timeout on `Complete` | **Do not Abort rashly** | `HeadObject`/`ListParts`/metadata/version reconciliation |
 
 ### 22.2. Retry budget
 
-Ví dụ chính sách:
+Example policy:
 
 ```text
 Per-part tries: <= 3
@@ -1233,9 +1233,9 @@ Overall upload session TTL: 24 hours (business policy example)
 Max active uploads per user: 2 (business policy example)
 ```
 
-Đây là **policy minh họa**, không phải defaults OSS. Quan trọng là có **giới hạn**, người dùng nhận thông tin hữu ích thay vì Java controller retry vô hạn. Trường hợp quá tải phải **giảm số concurrent parts**, không chỉ tăng thời gian chờ.
+These are **illustrative policies**, not OSS defaults. What matters is having **bounds** and giving users clear feedback instead of infinite Java controller retries. Under overload, **reduce concurrent parts** rather than just extending timeouts.
 
-### 22.3. Complete timeout là trạng thái UNKNOWN
+### 22.3. Complete timeout is an UNKNOWN state
 
 ```mermaid
 flowchart TD
@@ -1257,30 +1257,30 @@ flowchart TD
     LP -- "No / ambiguous" --> ALERT
 ```
 
-Với **same key reused**, HeadObject match size đơn độc chưa đủ nếu file A và file B cùng size. Nên lưu **session marker/custom metadata, version ID và checksum** để xác minh đúng phiên.
+When **keys are reused**, matching `HeadObject` size alone is insufficient if file A and file B happen to be the same byte length. Store **session markers/custom metadata, version IDs, and checksums** to identify the exact session.
 
-### 22.4. Re-upload một PartNumber với bytes khác là nguy hiểm
+### 22.4. Re-uploading a `PartNumber` with different bytes is dangerous
 
-Nếu uploader đọc chunk 1 rồi đọc tiếp chunk 2, mạng làm request 1 timeout, và code retry part number 1 nhưng lấy bytes hiện đang trong buffer chunk 2, OSS **ghi đè part 1 bằng chunk 2**. Complete có thể thành công kỹ thuật nhưng object bị hỏng. Dùng **immutable part data** trong thời gian retry; một số SDK tự làm nếu nguồn file có thể seek, còn raw InputStream cần tự bảo vệ.
+If an uploader reads chunk 1, moves on to chunk 2, hits a network timeout on part 1, and retries `partNumber=1` using the buffer now holding chunk 2, OSS **overwrites part 1 with chunk 2**. Complete can technically succeed while producing a corrupted file. Keep **immutable part data** during retries; SDKs do this automatically for seekable files, while raw `InputStream` uploaders must guard against it explicitly.
 
-## 23. Incomplete multipart upload: cleanup và storage cost
+## 23. Incomplete multipart uploads: cleanup and storage costs
 
-### 23.1. Vì sao incomplete uploads nguy hiểm?
+### 23.1. Why incomplete uploads are dangerous
 
-OSS giữ uploaded parts của những tasks chưa `Complete` hoặc `Abort`; parts này **tiêu thụ dung lượng và có thể bị tính phí**. Người dùng upload 80% rồi thoát, ứng dụng crash và không cleanup có thể tạo lượng incomplete storage rất lớn.
+OSS retains uploaded parts for tasks that are neither `Complete` nor `Abort`; those parts **consume storage and can incur charges**. Users abandoning uploads at 80% or crashing apps without cleanup can accumulate massive orphaned part storage.
 
-### 23.2. Ba cơ chế quản trị
+### 23.2. Three governance mechanisms
 
-1. **Abort ngay** nếu người dùng hủy và session không cần resume.
-2. **Cleanup worker** quét RDS sessions hết hạn, đánh dấu ownership/cancel và gọi Abort theo UploadId.
-3. **OSS Lifecycle rule** với **AbortIncompleteMultipartUpload** sau một số ngày, làm safety net cho tasks bị mất trong DB/worker.
+1. **Abort immediately** when the user cancels and the session does not need resume.
+2. **Cleanup worker** scans expired RDS sessions, locks ownership/cancellation, and calls `Abort` for the `UploadId`.
+3. **OSS Lifecycle rule** with **`AbortIncompleteMultipartUpload`** after N days as a safety net for tasks orphaned from the DB/worker.
 
-Đặt lifecycle **không ngắn hơn** thời gian hợp lệ mà business hứa với người dùng. Ví dụ cho resume trong 48 giờ, lifecycle abort sau **3–7 ngày** tùy vận hành; đây là đề xuất, không phải mặc định của OSS.
+Set the lifecycle period **no shorter than** the resume window promised to users. For example, if resume is allowed for 48 hours, configure lifecycle abort after **3–7 days** depending on operations; this is a recommendation, not an OSS default.
 
-### 23.3. Lifecycle rule cho incomplete uploads (mô tả cấu hình)
+### 23.3. Lifecycle rule for incomplete uploads (configuration description)
 
 ```yaml
-# Desired state PSEUDO-YAML, không phải API JSON được import trực tiếp.
+# Desired-state PSEUDO-YAML, not a directly importable API JSON.
 bucket: commerce-lab
 lifecycle:
   ruleId: cleanup-abandoned-parts
@@ -1291,42 +1291,42 @@ lifecycle:
   enabled: true
 ```
 
-Trong OSS Console hoặc SDK, chọn action **AbortIncompleteMultipartUpload** theo cú pháp chính thức, verify prefix/retention và test bằng upload session sandbox. Đừng đặt lifecycle expiration **DeleteObject** rồi giả định nó cũng xóa incomplete parts; hai actions khác nhau.
+In the OSS Console or SDK, select the **`AbortIncompleteMultipartUpload`** action using official syntax, verify the prefix/retention, and test with a sandbox upload session. Never configure a **`DeleteObject`** expiration rule expecting it to purge incomplete parts; they are separate actions.
 
-### 23.4. Quản lý uploadId không rõ owner
+### 23.4. Managing `uploadId`s of unknown owners
 
-`ListMultipartUploads` có thể trả nhiều items và cần pagination theo **keyMarker/uploadIdMarker**. Cleanup phải **lọc prefix, xác minh tuổi task và owner** trước Abort. Không quét rồi abort mọi UploadId trong bucket production, vì có thể có các uploads hợp lệ đang chạy.
+`ListMultipartUploads` can return many items paginated by `keyMarker`/`uploadIdMarker`. Cleanup must **filter by prefix and verify task age and owner** before calling Abort. Never blindly scan and abort every `UploadId` in a production bucket, as active legitimate uploads may be running.
 
-### 23.5. Khi lifecycle abort trong lúc client đang upload
+### 23.5. When lifecycle aborts while a client is still uploading
 
-Một client giữ UploadId quá lâu có thể thấy `NoSuchUpload` khi lifecycle xóa task. App phải nhận biết **session expired** và hướng dẫn tạo upload mới, không đưa lỗi thành 500 chung rồi retry vĩnh viễn. Policy user-facing về maximum resume window phải nhất quán với lifecycle.
+A client holding an `UploadId` past the lifecycle window will receive `NoSuchUpload`. The app must recognize **session expired** and prompt for a new upload rather than returning generic 500s or retrying forever. Keep user-facing maximum resume windows consistent with lifecycle rules.
 
-## 24. Observability: phải đo cả client, Java và OSS
+## 24. Observability: measuring client, Java, and OSS
 
-### 24.1. Các tín hiệu quan trọng
+### 24.1. Key signals
 
-| Metric/SLI | Tầng | Vì sao |
+| Metric/SLI | Layer | Why |
 |---|---|---|
-`upload_sessions_started_total` | Java/RDS | Lưu lượng upload requests |
-`upload_sessions_completed_total` | Java/OSS | Tỷ lệ hoàn thành |
-`upload_sessions_failed_total` | Java | Theo error codes |
-`upload_active_count` | Java/OSS | Load/quota |
-`upload_bytes_received_total` | Java proxy | Ingress bandwidth |
-`upload_bytes_sent_to_oss_total` | SDK | Egress bandwidth |
-`upload_part_latency_ms` p50/p95/p99 | OSS SDK | Network/OSS performance |
-`upload_part_retry_total` | SDK/app | Unstable network/rate-limit |
-`upload_complete_latency_ms` | OSS | Time Complete/unknown result |
-`upload_aborted_total` | OSS/worker | Abandoned tasks |
-`upload_incomplete_bytes` | OSS inventory | Storage waste |
-`upload_memory_rss_bytes` | ECS/ACK | OOM risk from buffers |
-`upload_active_stream_count` | Spring app | Saturation |
-`upload_checksum_mismatch_total` | App | Data integrity |
-`oss_request_403_5xx_count` | SDK | Permission vs transient failures |
-`credential_refresh_failure_total` | RAM/STS | Role/STS source problems |
+| `upload_sessions_started_total` | Java/RDS | Upload request volume |
+| `upload_sessions_completed_total` | Java/OSS | Completion rate |
+| `upload_sessions_failed_total` | Java | Breakdown by error code |
+| `upload_active_count` | Java/OSS | Load/quotas |
+| `upload_bytes_received_total` | Java proxy | Ingress bandwidth |
+| `upload_bytes_sent_to_oss_total` | SDK | Egress bandwidth |
+| `upload_part_latency_ms` p50/p95/p99 | OSS SDK | Network/OSS performance |
+| `upload_part_retry_total` | SDK/app | Unstable network/rate-limiting |
+| `upload_complete_latency_ms` | OSS | Complete latency/unknown results |
+| `upload_aborted_total` | OSS/worker | Abandoned tasks |
+| `upload_incomplete_bytes` | OSS inventory | Storage waste |
+| `upload_memory_rss_bytes` | ECS/ACK | OOM risk from buffers |
+| `upload_active_stream_count` | Spring app | Saturation |
+| `upload_checksum_mismatch_total` | App | Data integrity |
+| `oss_request_403_5xx_count` | SDK | Permission vs transient failures |
+| `credential_refresh_failure_total` | RAM/STS | Role/STS source issues |
 
-Các metric names trên là **thiết kế custom**, không phải tất cả đã có sẵn trong OSS/CloudMonitor. Dùng CloudMonitor/SLS/ARMS và application instrumentation, metrics có **low-cardinality labels**; không dùng `uploadId`/object key làm metric label vô hạn.
+These metric names are **custom designs**, not all built-in OSS/CloudMonitor metrics. Combine CloudMonitor/SLS/ARMS with application instrumentation using **low-cardinality labels**; never put `uploadId` or object keys into unbounded metric labels.
 
-### 24.2. Correlation bằng request ID và upload session ID
+### 24.2. Correlation via request ID and upload session ID
 
 ```json
 {
@@ -1343,41 +1343,41 @@ Các metric names trên là **thiết kế custom**, không phải tất cả đ
 }
 ```
 
-Log minh họa; **không log raw HTTP Authorization, STS secret, presigned URL query string, complete raw parts of a private file hoặc PII**. Object key có thể tiết lộ username/tenant info, nên mask/hash trong logs công khai.
+Illustrative log; **never log raw HTTP `Authorization` headers, STS secrets, presigned URL query strings, raw bytes of private files, or PII**. Object keys can reveal usernames/tenant info, so mask/hash them in general logs.
 
-### 24.3. Alerts gợi ý
+### 24.3. Suggested alerts
 
-| Alert | Điều kiện ví dụ | Hành động |
+| Alert | Example condition | Action |
 |---|---|---|
-Complete failure spike | > 2% trong 15 phút | Kiểm ETags, network, key conflicts |
-Incomplete storage tăng | Chênh lệch tăng mạnh trong 1 ngày | Cleanup/lifecycle inventory |
-Part retries tăng | > 10% parts cần retry | Bandwidth/timeout/OSS throttling |
-OSS `403` tăng | Vừa đổi RAM/bucket policy | Credential/role/region |
-OOMKill liên tục trên ACK | Active upload memory vượt limit | Giảm concurrency/part size |
-Tỷ lệ user cancel cao | User-facing bottleneck | Thử direct OSS/UX resume |
-Direct upload 5xx | Network/STS/CORS/TLS | Browser logs + OSS RequestIds |
+| Complete failure spike | > 2% over 15 minutes | Check ETags, network, key conflicts |
+| Incomplete storage surge | Sharp 1-day jump | Check cleanup/lifecycle inventory |
+| Part retries rising | > 10% of parts retrying | Check bandwidth/timeouts/OSS throttling |
+| OSS `403` spike | Right after RAM/bucket policy change | Check credentials/role/region |
+| Repeated OOMKill on ACK | Active upload memory exceeds limit | Reduce concurrency/part size |
+| High user cancel rate | User-facing bottleneck | Consider direct OSS/UX resume |
+| Direct upload 5xx | Network/STS/CORS/TLS | Inspect browser logs + OSS RequestIds |
 
-Các thresholds là **ví dụ đề xuất**, phải calibrate SLO/traffic thực tế. Nếu chỉ log % progress từ client, không phát hiện part upload đang giữ bytes hoặc Complete đang kẹt.
+Thresholds are **suggested examples** to calibrate against real SLOs/traffic. Logging only client-side % progress misses stalled part uploads and stuck Complete calls.
 
-## 25. Chi phí multipart và tác động của việc đi qua Java
+## 25. Multipart costs and the impact of proxying through Java
 
-### 25.1. Các khoản cần dự toán
+### 25.1. Cost components to budget
 
-| Khoản | Tác động |
+| Item | Impact |
 |---|---|
-OSS storage | Object hoàn chỉnh + incomplete parts chưa cleanup |
-OSS API requests | `Initiate`, `UploadPart`, `Complete`, `ListParts`, `Abort` theo pricing model |
-Network Internet egress | Đặc biệt khi downloads/cross-region/public endpoint |
-Cross-region transfer | Nếu client/Java/bucket khác regions |
-ECS/ACK compute | Threads, memory buffers, CPU/TLS khi proxy |
-Gateway/ALB/NAT/CDT | Có thể phát sinh phí nếu relay qua public/managed components |
-KMS | Encryption/key operations nếu SSE-KMS |
-SLS/ARMS | Access logs, tracing, retention/indexing |
-Lifecycle/versioning | Existing object versions và retention |
+| OSS storage | Complete objects + uncleaned incomplete parts |
+| OSS API requests | `Initiate`, `UploadPart`, `Complete`, `ListParts`, `Abort` per pricing model |
+| Internet egress | Especially downloads/cross-region/public endpoints |
+| Cross-region transfer | When client/Java/bucket span different regions |
+| ECS/ACK compute | Threads, memory buffers, CPU/TLS when proxying |
+| Gateway/ALB/NAT/CDT | Potential charges when relaying via public/managed components |
+| KMS | Encryption/key operations when using SSE-KMS |
+| SLS/ARMS | Access logs, tracing, retention/indexing |
+| Lifecycle/versioning | Existing object versions and retention |
 
-### 25.2. Một phép tính số lượng OSS part requests
+### 25.2. Sample OSS part request calculation
 
-Giả sử mỗi ngày có **400 files**, trung bình **4 GiB/file**, part size **16 MiB**:
+Assume **400 files/day**, averaging **4 GiB/file**, with **16 MiB** part size:
 
 ```text
 Parts per file = 4 GiB / 16 MiB = 256
@@ -1389,9 +1389,9 @@ At least 103,200 relevant operations/day
 before retries, ListParts, HeadObject, Abort.
 ```
 
-**Không tự tính giá tiền** từ phép đếm này; request billing còn phụ thuộc storage class, region, API operation categories, discounts và giá hiện hành. Nhưng part size quá nhỏ sẽ nhân request counts, trong khi part size quá lớn làm retry đắt thời gian/băng thông.
+**Do not compute exact prices** from request counts alone; billing also depends on storage class, region, API operation categories, discounts, and current pricing. Still, overly small parts multiply request counts, while overly large parts make retries expensive in time and bandwidth.
 
-### 25.3. Proxy traffic có thể gấp đôi qua Java
+### 25.3. Proxy traffic doubles through Java
 
 ```text
 Browser -> Java   4 GiB ingress
@@ -1401,73 +1401,73 @@ Java must handle two long-lived network directions.
 Direct browser -> OSS removes Java data-plane hop.
 ```
 
-“Gấp đôi traffic qua Java” là **lượng bytes chảy qua network stack của Java**, không đồng nghĩa một giá tiền Internet egress gấp đôi; Alibaba Cloud billing phụ thuộc topology/region/bandwidth/CDT và direction. Cần xem thực tế **VPC internal endpoint**, CDN/Internet path, NAT, load balancer, request processing và logs.
+"Doubling traffic through Java" refers to **bytes traversing Java's network stack**, not necessarily double Internet egress billing; Alibaba Cloud billing depends on topology/region/bandwidth/CDT and direction. Inspect actual **VPC internal endpoints**, CDN/Internet paths, NAT, load balancers, request processing, and logs.
 
-### 25.4. Chi phí retry
+### 25.4. Retry costs
 
-Nếu 10% trong 100.000 UploadPart requests/ngày cần retry một lần, số part requests tăng thêm ~10.000. Ngoài chi phí API requests, mất CPU, connection, bandwidth và kéo dài session lifetime. Đo error causes trước khi đơn giản tăng `maxRetries` lên 20.
+If 10% of 100,000 daily `UploadPart` requests retry once, part requests increase by ~10,000. Beyond API request fees, this consumes CPU, connections, bandwidth, and extends session lifetimes. Diagnose error causes instead of simply raising `maxRetries` to 20.
 
-### 25.5. Incomplete parts có thể gây hóa đơn bất ngờ
+### 25.5. Incomplete parts can cause surprise bills
 
-Ví dụ **1.000 abandoned uploads × 3 GiB đã nhận** là khoảng **3 TiB parts chưa complete**; dữ liệu này vẫn chiếm storage tới khi Abort/lifecycle. Đặt alerts về incomplete multipart storage và cleanup ownership.
+For example, **1,000 abandoned uploads × 3 GiB received** equals roughly **3 TiB of incomplete parts** occupying billable storage until Abort or lifecycle expiration. Set alerts on incomplete multipart storage and enforce cleanup ownership.
 
-## 26. Bảo mật upload từ client, Java đến OSS
+## 26. Upload security across client, Java, and OSS
 
-### 26.1. Một luồng upload có ít nhất bốn biên tin cậy
+### 26.1. At least four trust boundaries in an upload flow
 
-| Biên | Rủi ro | Phòng vệ |
+| Boundary | Risk | Defense |
 |---|---|---|
-Client → UploadSession API | Fake identity, quota bypass | AuthN/AuthZ, per-user quotas, idempotency |
-Client → OSS direct parts | Credential leakage, cross-tenant key | Scoped STS/presigned part URL, TTL, CORS |
-Java → OSS | Long-lived AK, SSRF endpoint override | RAM role/STS dynamic provider, fixed endpoint, TLS |
-OSS → Business readiness | Malware, invalid type, inconsistent metadata | Private quarantine, scan/verify before READY |
+| Client → `UploadSession` API | Spoofed identity, quota bypass | AuthN/AuthZ, per-user quotas, idempotency |
+| Client → OSS direct parts | Credential leak, cross-tenant key | Scoped STS/presigned part URL, TTL, CORS |
+| Java → OSS | Long-lived AK, SSRF endpoint override | RAM role/STS dynamic provider, fixed endpoint, TLS |
+| OSS → Business readiness | Malware, invalid type, inconsistent metadata | Private quarantine, scan/verify before `READY` |
 
-### 26.2. Không cho client tự quyết bucket, key, metadata nhạy cảm
+### 26.2. Never let clients dictate bucket, key, or sensitive metadata
 
-Client chỉ gửi **filename, size, MIME hint**, backend quyết **bucket/key/prefix, max size, encryption, tags, ACL, retention** theo tenant quyền. Kiểm JSON schema, MIME sniffing/magic bytes và extension allowlist; không để những tên như `../../tenant-b/file.zip` tác động resource khác.
+Clients send only **filename, size, and MIME hint**; the backend decides **bucket/key/prefix, max size, encryption, tags, ACL, and retention** per tenant permissions. Validate JSON schemas, MIME sniffing/magic bytes, and extension allowlists; prevent paths like `../../tenant-b/file.zip` from touching other resources.
 
-### 26.3. Presigned URL là bearer capability
+### 26.3. Presigned URLs are bearer capabilities
 
-Ai có URL đã ký có thể dùng trong TTL theo method/headers/part number được ký; đừng log hoặc gửi URL qua bên thứ ba. Signature V4 gắn method/path/query/headers, có thể fail nếu frontend thay `Content-Type` hoặc proxy đổi hostname. Không tự nối/biến đổi URL đã ký trong JavaScript khi OSS signature tính trên đường dẫn cụ thể.
+Anyone holding a signed URL can use it within its TTL for the signed method/headers/part number; never log it or leak it to third parties. Signature V4 binds method, path, query, and headers, so it breaks if the frontend alters `Content-Type` or a proxy rewrites the hostname. Never alter or append parameters to a signed URL in JavaScript after OSS signing.
 
 ### 26.4. Multipart + malware scanning
 
-Sau khi hoàn tất object:
+After finalizing the object:
 
-1. Object nằm trong private/quarantine key.
-2. Worker được thông báo qua OSS EventBridge/MNS hoặc queue/event pipeline (tùy integration) để scan/validate.
-3. Chạy antivirus/media analysis/type/size/hash checks.
-4. Nếu pass → mark READY; nếu fail → quarantine/restrict/delete theo policy.
-5. Idempotent worker tránh scan/commit hai lần làm sai RDS state.
+1. Object sits under a private/quarantine key.
+2. A worker is notified via OSS EventBridge/MNS or a queue/event pipeline (per integration) to scan/validate.
+3. Run antivirus/media analysis/type/size/hash checks.
+4. If clean → mark `READY`; if failed → quarantine/restrict/delete per policy.
+5. Idempotent workers prevent duplicate scans/commits from corrupting RDS state.
 
-Không set public-read **trước khi scan** file không tin cậy. Có thể dùng signed download URL sau khi đã authorize owner.
+Never grant `public-read` **before scanning** untrusted files. Issue signed download URLs only after authorizing the owner.
 
-### 26.5. Không expose OSS diagnostic APIs cho tất cả users
+### 26.5. Never expose OSS diagnostic APIs to arbitrary users
 
-Endpoint `listParts`, `abort`, `complete` phải có upload session ownership và state checks. Nếu để user tự gửi upload ID của người khác, họ có thể phá upload đang chạy, hoàn thành trước thời điểm scanner sẵn sàng, hoặc thao tác object key khác tenant.
+Endpoints for `listParts`, `abort`, and `complete` must enforce upload session ownership and state checks. Allowing users to submit someone else's upload ID lets them disrupt in-progress uploads, finalize unverified objects prematurely, or manipulate another tenant's keys.
 
-## 27. Triển khai trên ECS, ACK và môi trường serverless
+## 27. Deploying on ECS, ACK, and serverless environments
 
-### 27.1. ECS service
+### 27.1. ECS services
 
-Spring Boot uploader nên dùng **ECS instance RAM role**, OSS internal endpoint cùng region, JVM memory monitoring, disk đủ cho checkpoint nếu dùng local resumable. Nếu một ECS chạy nhiều workloads, tránh chia role quá quyền.
+Spring Boot uploaders should use an **ECS instance RAM role**, same-region OSS internal endpoint, JVM memory monitoring, and sufficient disk if using local resumable checkpoints. When an ECS host runs multiple workloads, avoid sharing overly broad roles.
 
-### 27.2. ACK Deployment
+### 27.2. ACK Deployments
 
-- **RRSA ServiceAccount** giới hạn OSS prefix/actions.
-- `requests/limits` đủ memory cho `partSize × concurrency` và transport overhead.
-- Bounded executor/semaphore; đo `OOMKilled`/GC pause.
-- Graceful termination, readiness false trước khi drain in-flight uploads.
-- Nếu checkpoint cần tồn tại sau Pod reschedule, dùng PV/RDS state chứ không phụ thuộc writable ephemeral layer.
-- Pod service không được public open debug endpoints chứa upload IDs/tokens.
+- **RRSA ServiceAccount** scoped to OSS prefix/actions.
+- `requests/limits` sized for `partSize × concurrency` plus transport overhead.
+- Bounded executor/semaphore; monitor `OOMKilled` and GC pauses.
+- Graceful termination: mark readiness false before draining in-flight uploads.
+- If checkpoints must survive Pod rescheduling, store them in a PV or RDS rather than an ephemeral container layer.
+- Never expose Pod debug endpoints carrying upload IDs/tokens publicly.
 
-### 27.3. Function Compute hoặc API Gateway
+### 27.3. Function Compute or API Gateway
 
-Các managed gateway/serverless functions có **maximum request body/execution timeout** và concurrency constraints tùy edition; dùng chúng để **phát STS/signed URLs và xử lý events**, không mặc định bắt chúng relay hàng chục GiB file trong một invocation. Với nguồn backend bắt buộc stream, tách thành parts nhỏ, hoặc chuyển job sang ECS/ACK có lifecycle rõ.
+Managed gateways and serverless functions impose **maximum request body, execution timeout**, and concurrency limits depending on product/edition; use them to **issue STS/signed URLs and handle events**, not to relay tens of GiB in a single invocation. If a backend must stream, split into small parts or offload jobs to ECS/ACK with clear lifecycles.
 
-### 27.4. Tranh chấp tài nguyên khi nhiều uploads
+### 27.4. Resource contention under concurrent uploads
 
-Ví dụ một ACK Pod có heap 2 GiB không nên cho 100 concurrent proxy requests với 32 MiB buffer mỗi request. Có thể thiết kế:
+For instance, an ACK Pod with 2 GiB heap must not accept 100 concurrent proxy uploads with 32 MiB buffers each. Design a budget:
 
 ```text
 maxConcurrentProxyUploadsPerPod = 8
@@ -1476,45 +1476,45 @@ bufferBudget ≈ 8 × 16 MiB = 128 MiB
 remaining memory for JVM/HTTP/SDK/other work
 ```
 
-Đây là **budget thử nghiệm**, phải đo peak RSS/GC/direct memory và ingress timeouts. Khi overload, trả **429/503 với retry-after policy** phù hợp thay vì accept mọi kết nối rồi OOMKill.
+This is an **experimental budget**; measure peak RSS/GC/direct memory and ingress timeouts. Under overload, return **429/503 with an appropriate `Retry-After` policy** instead of accepting everything and OOMKilling.
 
-## 28. Bài thực hành A – Java stream từ Spring Boot lên OSS bằng multipart
+## 28. Lab A – Java streaming from Spring Boot to OSS via multipart
 
-### 28.1. Mục tiêu
+### 28.1. Goals
 
-Trong **môi trường sandbox**:
+In a **sandbox environment**:
 
-- Một Java service nhận stream nhị phân và upload bằng **OSS Java SDK V1**.
-- Không dùng `MultipartFile.getBytes()` hoặc tạo byte array bằng tổng file size.
-- Tổng bytes đầu vào bị giới hạn theo quota.
-- Có bằng chứng `UploadPart` và `CompleteMultipartUpload`.
-- Upload thành công được xác minh `HeadObject` size và checksum phù hợp.
-- Khi upload bị hủy, session không bị bỏ rơi vô thời hạn.
+- A Java service receives a binary stream and uploads using **OSS Java SDK V1**.
+- Never call `MultipartFile.getBytes()` or allocate a byte array sized to the whole file.
+- Enforce total input byte limits per quota.
+- Observe evidence of `UploadPart` and `CompleteMultipartUpload`.
+- Verify completed uploads with `HeadObject` size and checksums.
+- Ensure cancelled uploads do not leave sessions abandoned indefinitely.
 
-### 28.2. Tài nguyên chuẩn bị
+### 28.2. Resource preparation
 
-| Tài nguyên | Điều kiện | Guardrail |
+| Resource | Condition | Guardrail |
 |---|---|---|
-Alibaba Cloud account sandbox | OSS và RAM được phép | Không dùng root AK |
-OSS bucket `commerce-lab` | Private, storage class Standard, region được hỗ trợ | Không gắn public-read |
-ECS/ACK test hoặc laptop | Java 17+, Maven/Gradle phù hợp | Không có production credentials |
-RAM role | `oss:PutObject` hẹp vào `private/uploads/*` | Các actions list/abort chỉ cho ops cần thiết |
-Java uploader | SDK V1 + provider dynamic, `partSize=8 MiB` | Không hardcode AccessKey |
-RDS session metadata (tuỳ chọn) | User/UploadId/ETags/state | Không lưu secrets |
-Quan sát | Request IDs, part sizes/latencies, JVM RSS | Không log raw file/token |
-Cleanup | Abort + lifecycle | Không xóa bucket dùng chung |
+| Alibaba Cloud sandbox account | OSS and RAM enabled | Never use root AK |
+| OSS bucket `commerce-lab` | Private, Standard storage class, supported region | Never set `public-read` |
+| Test ECS/ACK or laptop | Java 17+, compatible Maven/Gradle | No production credentials |
+| RAM role | `oss:PutObject` scoped to `private/uploads/*` | List/abort actions only for required ops |
+| Java uploader | SDK V1 + dynamic provider, `partSize=8 MiB` | Never hardcode AccessKeys |
+| RDS session metadata (optional) | User/UploadId/ETags/state | Never store secrets |
+| Observability | Request IDs, part sizes/latencies, JVM RSS | Never log raw files/tokens |
+| Cleanup | Abort + lifecycle | Never delete shared buckets |
 
-### 28.3. Bước 1 – chuẩn bị bucket và role
+### 28.3. Step 1 – Prepare bucket and role
 
-1. Tạo OSS bucket **Private** tại region test.
-2. Tạo RAM role có policy cho `private/uploads/*` và gắn vào ECS hoặc ServiceAccount RRSA.
-3. Bật TLS, cấu hình endpoint phù hợp account/region/internal network.
-4. Cấu hình lifecycle **AbortIncompleteMultipartUpload** sau khoảng retention phục hồi mà lab chấp nhận.
-5. Xác minh không còn `OSS_ACCESS_KEY_SECRET` cố định trong Java source/image.
+1. Create a **Private** OSS bucket in a test region.
+2. Create a RAM role with policy for `private/uploads/*` and attach to ECS or ACK RRSA ServiceAccount.
+3. Enable TLS and configure the endpoint matching account/region/internal network.
+4. Configure an **`AbortIncompleteMultipartUpload`** lifecycle rule matching the lab's allowed recovery retention.
+5. Verify no static `OSS_ACCESS_KEY_SECRET` remains in Java source or images.
 
-### 28.4. Bước 2 – thử tệp lớn hơn buffer
+### 28.4. Step 2 – Test a file larger than the buffer
 
-Tạo một **file synthetic** trong lab, ví dụ **70 MiB** chứa dữ liệu ngẫu nhiên, không phải PII. Mục tiêu là nhiều hơn 8 MiB để tạo từ 9 parts:
+Generate a **synthetic file** in the lab, e.g. **70 MiB** of random bytes containing no PII. The goal is exceeding 8 MiB to produce 9 parts:
 
 ```text
 File size = 70 MiB
@@ -1524,29 +1524,29 @@ parts 1..8 = 8 MiB each
 part 9 = 6 MiB
 ```
 
-Kiểm:
+Verify:
 
-- Mỗi part có unique part number 1–9.
-- Server ETags được lưu đúng.
-- Last part là 6 MiB, không bị ghi 8 MiB với byte rác.
-- `Complete` được gọi với 9 ETags đã sort.
-- `HeadObject` trả đúng size ~70 MiB (73.400.320 bytes).
+- Each part has a unique part number 1–9.
+- Server ETags are captured accurately.
+- The last part is 6 MiB, not padded to 8 MiB with garbage bytes.
+- `Complete` is invoked with 9 sorted ETags.
+- `HeadObject` reports exact size ~70 MiB (73,400,320 bytes).
 
-### 28.5. Bước 3 – kiểm stream bị ngắt
+### 28.5. Step 3 – Test an interrupted stream
 
-Trong môi trường lab, tạo một InputStream giả lập chỉ trả **3 MiB rồi throw IOException**. Kiểm uploader:
+In the lab, simulate an `InputStream` that yields **3 MiB and throws `IOException`**. Check the uploader:
 
-1. Đã init UploadId hay chưa?
-2. Có gửi part nhỏ sớm hay `readNBytes` chờ đủ 8 MiB/EOF?
-3. Khi IOException, task có được Abort trước Complete không?
-4. Nếu Abort thất bại, có cleanup lifecycle/alert không?
-5. App có trả lỗi rõ và **không mark READY** không?
+1. Was an `UploadId` initiated?
+2. Did it send an early small part or did `readNBytes` wait for 8 MiB/EOF?
+3. On `IOException`, was the task Aborted before Complete?
+4. If Abort failed, did lifecycle cleanup/alerts cover it?
+5. Did the app return a clear error and **avoid marking `READY`**?
 
-Vì nguồn bị lỗi giữa chừng, **không ghép part đầu với dữ liệu lần request sau** nếu chưa có cơ chế xác minh nguồn giống hệt.
+Because the source failed mid-stream, **never stitch the initial part with a subsequent request's data** without proving the source is identical.
 
-### 28.6. Bước 4 – thử vượt size quota
+### 28.6. Step 4 – Test exceeding the size quota
 
-Giả sử business chỉ cho phép upload tối đa **64 MiB**. Thử tệp 70 MiB:
+Suppose business rules allow at most **64 MiB**. Upload a 70 MiB file:
 
 ```text
 Expected:
@@ -1556,69 +1556,69 @@ Expected:
   No raw request body logged
 ```
 
-Đừng chỉ tin `Content-Length=64 MiB` nếu client thật đã gửi 70 MiB; giới hạn **số bytes thực đọc** trong uploader.
+Never trust `Content-Length=64 MiB` alone when a client actually sends 70 MiB; enforce **actual bytes read** in the uploader.
 
-## 29. Bài thực hành B – Resumable file và direct multipart
+## 29. Lab B – Resumable file and direct multipart
 
-### 29.1. Track B1: file đã nằm trên disk
+### 29.1. Track B1: file already on disk
 
-1. Chọn file synthetic 256 MiB, băm SHA-256 trước upload.
-2. Sử dụng `UploadFileRequest` SDK V1 với partSize 16 MiB, taskNum 4 và checkpoint file trên persistent path.
-3. Tạm ngắt kết nối **ở môi trường lab** sau vài parts (không cố phá production network).
-4. Khởi động lại job với **cùng file và checkpoint**.
-5. Đo phần dữ liệu được gửi lại: chỉ missing parts, không toàn bộ file khi checkpoint còn hợp lệ.
-6. Xác minh object final size/CRC hoặc SHA-256 từ downloaded verification.
-7. Kiểm checkpoint được cleanup sau success, và lifecycle không abort một session hợp lệ đang resume.
+1. Pick a synthetic 256 MiB file and compute its SHA-256 before upload.
+2. Use SDK V1 `UploadFileRequest` with 16 MiB part size, `taskNum=4`, and a checkpoint file on a persistent path.
+3. Briefly drop the connection **in the lab environment** after a few parts (never disrupt production networks).
+4. Restart the job with the **same file and checkpoint**.
+5. Measure re-transmitted bytes: only missing parts, not the entire file when the checkpoint is valid.
+6. Verify the final object's size/CRC or SHA-256 via download verification.
+7. Confirm the checkpoint is cleaned up on success and lifecycle does not abort an active resumable session prematurely.
 
-### 29.2. Track B2: Browser → OSS trực tiếp
+### 29.2. Track B2: Browser → OSS direct
 
-1. Spring Boot phát `POST /uploads/initiate` có auth và tạo UploadId.
-2. Backend cấp **scoped STS** hoặc presigned `UploadPart` URLs với TTL ngắn.
-3. Browser cắt file test thành parts 16 MiB, upload 3–4 parts concurrent.
-4. Browser lưu `partNumber + ETag`; khi reload trang, gọi backend `GET /uploads/{id}/status` và server `ListParts` để reconcile.
-5. Browser `POST /uploads/{id}/complete`; backend xác minh owner/policy/size, gọi Complete.
-6. Verify object rồi chuyển trạng thái `READY`.
-7. Kiểm client không bao giờ nhận root AccessKey, còn backend không giữ toàn file.
+1. Spring Boot exposes authenticated `POST /uploads/initiate` and creates an `UploadId`.
+2. Backend issues **scoped STS** or short-lived presigned `UploadPart` URLs.
+3. Browser slices the test file into 16 MiB parts and uploads 3–4 parts concurrently.
+4. Browser saves `partNumber + ETag`; on page reload, it calls `GET /uploads/{id}/status` and the server reconciles via `ListParts`.
+5. Browser calls `POST /uploads/{id}/complete`; backend verifies owner/policy/size and invokes Complete.
+6. Verify the object, then transition to `READY`.
+7. Confirm the client never receives a root AccessKey and the backend never holds the full file.
 
-### 29.3. Trường hợp STS hết hạn giữa chừng
+### 29.3. When STS expires mid-upload
 
-Nếu browser nhận STS với TTL 1 giờ nhưng upload 3 giờ:
+If a browser gets 1-hour STS credentials for a 3-hour upload:
 
-- Những parts đã xác nhận vẫn thuộc UploadId và không tự biến mất chỉ vì STS hết hạn.
-- Client phải **renew STS từ backend** hoặc xin lại signed URLs cho missing parts.
-- Không phải InitMultipartUpload mới nếu task cũ vẫn hợp lệ và auth/session cho phép tiếp tục.
-- Backend phải kiểm cùng owner/session, cập nhật audit nhưng không tái sử dụng STS đã expired.
+- Already-uploaded parts remain under the `UploadId` and do not vanish when STS expires.
+- The client must **renew STS from the backend** or request fresh signed URLs for missing parts.
+- Do not call `InitiateMultipartUpload` again if the existing task is still valid and the auth/session permits continuing.
+- The backend must re-verify owner/session and log an audit event without reusing expired STS tokens.
 
 ### 29.4. Negative test matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 |---|---|---|
-N01 | File bằng 0 bytes qua multipart stream | Xử lý riêng PutObject/validation, không Complete danh sách rỗng |
-N02 | File 70 MiB với buffer 8 MiB | 9 parts, last 6 MiB |
-N03 | File > 5 GB qua PutObject | Trả lỗi đúng, chuyển multipart |
-N04 | PartNumber 0 hoặc 10.001 | Bị từ chối |
-N05 | Cùng PartNumber nhưng bytes khác | Phát hiện mismatch/checksum, không Complete sai |
-N06 | Part không cuối <100 KB | Complete thất bại theo OSS |
-N07 | Trộn ETag của UploadId khác | `InvalidPart` |
-N08 | Part list không sort | `InvalidPartOrder` hoặc lỗi tương ứng |
-N09 | STS hết hạn giữa upload | Cấp lại auth, giữ đúng UploadId |
-N10 | Role thiếu PutObject | `AccessDenied`, không retry vô hạn |
-N11 | Browser sai CORS origin | Browser bị chặn, policy vẫn hẹp |
-N12 | Source file đổi giữa resume | Checkpoint invalid, không ghép dữ liệu hai phiên |
-N13 | Abort trước Complete | Multipart task không còn upload parts |
-N14 | Complete response mất nhưng object có | Reconcile, không abort/xóa object đã hoàn tất |
-N15 | Người dùng A dùng session ID của B | API deny, không leak/upload/delete |
-N16 | Client ngắt giữa HTTP stream | Java đóng tài nguyên/abort hoặc giữ resumable hợp lệ |
-N17 | 100 uploads đồng thời nhưng quota 8/pod | Backpressure/429 hoặc bounded queue; không OOM |
-N18 | Server-side SSE-KMS thiếu KMS permission | Error có phân loại, không bỏ encryption |
-N19 | Trùng object key và forbid overwrite | Từ chối hoặc versioning xử lý đúng |
-N20 | Nhiều incomplete tasks cũ | Lifecycle/cleanup worker giải phóng storage |
-N21 | HTTP timeout qua API Gateway | Không tự coi OSS upload/Complete đã fail |
-N22 | File scan phát hiện nội dung độc hại | Không chuyển READY/public |
-N23 | 403 từ OSS do endpoint/role sai | Ghi RequestId, sửa đúng network/IAM |
-N24 | Multi-part final ETag khác MD5 toàn file | Dùng CRC64/SHA-256 check thay vì coi là corruption |
+| N01 | 0-byte file through multipart stream | Handled separately via `PutObject`/validation; never Complete an empty list |
+| N02 | 70 MiB file with 8 MiB buffer | 9 parts, last part 6 MiB |
+| N03 | File > 5 GB via `PutObject` | Properly rejected, routed to multipart |
+| N04 | `PartNumber` 0 or 10,001 | Rejected |
+| N05 | Same `PartNumber` with different bytes | Mismatch/checksum detected, no corrupted Complete |
+| N06 | Non-final part <100 KB | Complete fails per OSS rules |
+| N07 | Mixing ETag from another `UploadId` | `InvalidPart` |
+| N08 | Unsorted part list | `InvalidPartOrder` or equivalent error |
+| N09 | STS expires mid-upload | Re-issue auth, keep existing `UploadId` |
+| N10 | Role missing `PutObject` | `AccessDenied`, no infinite retry |
+| N11 | Browser wrong CORS origin | Browser blocked, policy remains tight |
+| N12 | Source file modified before resume | Checkpoint invalidated, never mixes two versions |
+| N13 | Abort before Complete | Multipart task stops accepting parts |
+| N14 | Complete response lost but object exists | Reconcile; do not abort/delete finalized object |
+| N15 | User A submits User B's session ID | API denies, no leak/upload/delete |
+| N16 | Client drops HTTP stream mid-way | Java closes resources/aborts or keeps valid resumable state |
+| N17 | 100 concurrent uploads vs quota 8/pod | Backpressure/429 or bounded queue; no OOM |
+| N18 | Server-side SSE-KMS missing KMS permission | Classified error, never strips encryption |
+| N19 | Duplicate key with forbid-overwrite | Rejected or handled by versioning per policy |
+| N20 | Many stale incomplete tasks | Lifecycle/cleanup worker reclaims storage |
+| N21 | HTTP timeout at API Gateway | Do not assume OSS upload/Complete failed |
+| N22 | Malware scan flags file | Never transitions to `READY`/public |
+| N23 | OSS 403 from wrong endpoint/role | Logs `RequestId`, fixes network/IAM properly |
+| N24 | Multipart final ETag differs from whole-file MD5 | Use CRC64/SHA-256 instead of treating as corruption |
 
-### 29.5. Mẫu báo cáo lab
+### 29.5. Lab report template
 
 ```text
 LAB: OSS Java Large File Upload
@@ -1646,40 +1646,40 @@ Cleanup confirmation:
 GO / NO-GO:
 ```
 
-### 29.6. Tiêu chí đánh giá
+### 29.6. Evaluation criteria
 
-Bài thực hành được coi là đạt khi học viên chứng minh **không load toàn file vào heap**, dùng đúng multipart limits, không lẫn SDK V1/V2, kiểm **PartNumber + ETag + Complete/HeadObject**, có policy STS/role hẹp, **resume hoặc cleanup** sau lỗi và không để file nguy hiểm được public. Nếu chỉ hiển thị progress 100% từ browser mà chưa Complete/verify, **chưa đạt**.
+The lab passes when the learner demonstrates **no whole-file heap loading**, proper multipart limits, no mixing of SDK V1/V2, accurate **`PartNumber + ETag + Complete/HeadObject`**, narrow STS/role policies, **resume or cleanup** after failures, and no unverified files exposed publicly. Showing 100% browser upload progress without Complete and verification is **insufficient**.
 
-## 30. Runbook chẩn đoán lỗi OSS multipart trên Java
+## 30. Troubleshooting runbook for OSS multipart in Java
 
-### 30.1. Bảng lỗi → tầng nguyên nhân
+### 30.1. Error → suspected layer table
 
-| Triệu chứng | Nguồn nghi ngờ | Cách kiểm |
+| Symptom | Suspected source | How to check |
 |---|---|---|
-`OutOfMemoryError` | `MultipartFile.getBytes()` hoặc part × concurrency | Heap dump có kiểm soát, RSS, allocations |
-`EntityTooLarge` | PutObject > 5 GB, part quá lớn | File size/API type, part config |
-`InvalidArgument` | PartNumber, partSize, signature header | Request validation |
-`InvalidPart` | ETag không khớp/part không có | `ListParts`, uploadId, exact ETags |
-`InvalidPartOrder` | Complete list không theo số tăng | Sort ascending |
-`NoSuchUpload` | UploadId đã abort/complete/lifecycle cleanup | HeadObject + ListParts reconciliation |
-`InvalidDigest` | Content-MD5 khác bytes thực | Compute hash đúng bytes, replay part |
-`AccessDenied` | Role/bucket policy/session/KMS | Effective permissions, request ID |
-`SignatureDoesNotMatch` | Region/V4/Host/CNAME/headers/clock | Region, time sync, SDK signing |
-`ConnectionTimeout` | OSS network/private endpoint/DNS | VPC routes/SG/TLS |
-`ReadTimeout` | Network congestion/part too large/slow upstream | PartSize, p99, timeouts |
-`SlowDown`/429 | QPS/rate/parallel overload | Reduce concurrency/backoff |
-403 browser only | CORS hoặc STS/presigned expiry | Browser devtools + OSS error |
-Complete timeout | OSS có thể tiếp tục | HeadObject, ListParts, session state |
-File sai thứ tự sau Complete | Reused mutable buffer/wrong partNumber | Check per-part offsets/checksums |
-ETag final không bằng local MD5 | **Bình thường với multipart** | CRC64/SHA-256 thay thế |
-Tệp hoàn chỉnh nhưng UI không thấy | RDS state/scan event failed | Reconcile outbox/worker |
-Chi phí storage tăng bất thường | Incomplete parts không cleanup | OSS inventory, lifecycle rules |
-Pod OOMKilled khi burst | Proxy uploads memory multiplication | Part buffer × concurrent count |
-Only files >5 GB fail | Simple upload đang được dùng | Choose multipart |
-403 sau KMS enable | KMS key/policy không đúng | SSE-KMS configuration |
-Timeout proxy nhưng OSS có object | Gateway request deadline/Complete unknown | Reconcile, không upload lại mù |
+| `OutOfMemoryError` | `MultipartFile.getBytes()` or `part × concurrency` | Controlled heap dump, RSS, allocations |
+| `EntityTooLarge` | `PutObject` > 5 GB, part too big | File size/API type, part config |
+| `InvalidArgument` | `PartNumber`, `partSize`, signature headers | Request validation |
+| `InvalidPart` | ETag mismatch/missing part | `ListParts`, `uploadId`, exact ETags |
+| `InvalidPartOrder` | Complete list not ascending | Sort ascending |
+| `NoSuchUpload` | `UploadId` aborted/completed/lifecycle cleaned | `HeadObject` + `ListParts` reconciliation |
+| `InvalidDigest` | `Content-MD5` differs from actual bytes | Compute hash on exact bytes, replay part |
+| `AccessDenied` | Role/bucket policy/session/KMS | Effective permissions, request ID |
+| `SignatureDoesNotMatch` | Region/V4/Host/CNAME/headers/clock | Region, time sync, SDK signing |
+| `ConnectionTimeout` | OSS network/private endpoint/DNS | VPC routes/SG/TLS |
+| `ReadTimeout` | Network congestion/oversized part/slow upstream | `partSize`, p99, timeouts |
+| `SlowDown`/429 | QPS/rate/parallelism overload | Reduce concurrency/backoff |
+| 403 browser-only | CORS or STS/presigned expiry | Browser devtools + OSS error |
+| Complete timeout | OSS may continue processing | `HeadObject`, `ListParts`, session state |
+| Corrupted order after Complete | Reused mutable buffer/wrong `partNumber` | Check per-part offsets/checksums |
+| Final ETag differs from local MD5 | **Normal for multipart** | Use CRC64/SHA-256 instead |
+| File complete but missing in UI | RDS state/scan event failed | Reconcile outbox/worker |
+| Unusual storage cost spike | Uncleaned incomplete parts | OSS inventory, lifecycle rules |
+| Pod OOMKilled during burst | Proxy upload memory multiplication | Part buffer × concurrent count |
+| Only files >5 GB fail | Simple upload is being used | Switch to multipart |
+| 403 after enabling KMS | Incorrect KMS key/policy | SSE-KMS configuration |
+| Proxy times out while OSS has object | Gateway deadline/Complete unknown | Reconcile, do not blindly re-upload |
 
-### 30.2. Cây điều tra nhanh
+### 30.2. Quick investigation decision tree
 
 ```mermaid
 flowchart TD
@@ -1706,172 +1706,172 @@ flowchart TD
     HEAD -- "No/Unknown" --> E["ListParts/reconcile; bounded retry"]
 ```
 
-### 30.3. Khi file 50 GiB fail tại 10.001 part
+### 30.3. When a 50 GiB file fails at part 10,001
 
-Nguyên nhân: `partSize` quá nhỏ. Tính `ceil(50 GiB / 10.000)` ≈ **5,12 MiB**, nên phải chọn một part size lớn hơn (ví dụ 16 MiB) để an toàn. Nếu đã Initiate và gửi dữ liệu với boundaries cũ, không tùy tiện thay part size giữa phiên resume; tạo session mới hoặc có migration plan.
+Cause: `partSize` is too small. `ceil(50 GiB / 10,000)` ≈ **5.12 MiB**, so choose a larger part size (e.g., 16 MiB) for safety. Once initiated and parts uploaded with old boundaries, never change part size mid-resume; start a new session or use a migration plan.
 
-### 30.4. Khi UploadPart 200 nhưng Complete báo InvalidPart
+### 30.4. When `UploadPart` returns 200 yet Complete reports `InvalidPart`
 
-1. Kiểm bucket/key/uploadId đúng cùng task.
-2. `ListParts` và so sánh ETag/PartNumber server.
-3. Kiểm JSON/XML/SDK builder có ETag nguyên gốc, không strip quotes sai.
-4. Sort PartNumber tăng dần, không dùng thứ tự Futures hoàn thành.
-5. Kiểm partNumber trùng có bị retry bằng bytes khác không.
-6. Không làm tròn/ép int phần size lớn gây sai offset.
+1. Verify bucket, key, and `uploadId` belong to the same task.
+2. Call `ListParts` and compare server `ETag`/`PartNumber` values.
+3. Verify the JSON/XML/SDK builder keeps ETags verbatim without stripping quotes incorrectly.
+4. Sort by ascending `PartNumber`, not by `Future` completion order.
+5. Check whether a retried `partNumber` accidentally sent different bytes.
+6. Avoid integer overflow/truncation when calculating offsets for large files.
 
-### 30.5. Khi Java app chạy trên ACK nhưng lỗi OSS qua internal endpoint
+### 30.5. When a Java app on ACK fails against the OSS internal endpoint
 
-Kiểm bucket region, Pod/ECS VPC routes, DNS, network policy, NAT/OSS endpoint support, TLS CNAME/Signature V4 và OSS RAM/STS. Một Pod không kết nối DNS internal khác với 403 permission; không tăng `oss:*` để chữa network timeout.
+Verify bucket region, Pod/ECS VPC routes, DNS, network policies, NAT/OSS endpoint support, TLS CNAME/Signature V4, and OSS RAM/STS. A Pod failing internal DNS resolution is not a 403 permission error; never add `oss:*` to cure network timeouts.
 
-### 30.6. Khi một HTTP upload mất kết nối sau 70%
+### 30.6. When an HTTP upload disconnects at 70%
 
-Xác định **source type**:
+Identify the **source type**:
 
-- Nếu browser direct: hỏi session status, ListParts, re-authorize missing parts.
-- Nếu local file resumable: dùng checkpoint + same file identity.
-- Nếu proxy raw stream one-shot: không thể resume giữa byte stream trừ khi client có protocol offset; Abort cũ nếu không cần giữ.
-- Nếu Complete đang tiến hành: reconcile trước khi reupload.
+- Browser direct: query session status, `ListParts`, re-authorize missing parts.
+- Local resumable file: use checkpoint + matching file identity.
+- One-shot raw proxy stream: cannot resume mid-stream unless the client supports an offset protocol; Abort the old task if not retained.
+- Complete already in flight: reconcile before re-uploading.
 
-### 30.7. Khi nhiều người gửi ảnh/video giống key
+### 30.7. When multiple users upload images/videos with the same filename
 
-Không ghép tệp của hai users bằng một UploadId. Backend cấp UUID/key riêng cho mỗi upload; kiểm principal và quota. Nếu business cần “cùng tên file” trong UI, lưu display name trong RDS, không dùng tên đó làm globally unique OSS key.
+Never share an `UploadId` across two users. The backend assigns a unique UUID/key per upload, checking principal and quota. If the UI needs to show "the same filename", store display names in RDS rather than using them as globally unique OSS keys.
 
-## 31. Những nhầm lẫn phổ biến
+## 31. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-“Streaming nghĩa là file tự chia thành parts.” | Streaming là cách đọc bytes; multipart là giao thức khác. |
-“Multipart tự có resume ngay cả khi Java không lưu UploadId.” | Phải giữ task state/chunk source/ETags. |
-“Resumable chỉ là gọi UploadPart nhiều lần.” | Cần durable checkpoint và kiểm source identity. |
-“PutObject qua InputStream upload được tệp 50 GB.” | Simple upload tối đa 5 GB. |
-“Multipart tối đa 5 GB vì mỗi part <=5 GB.” | Mỗi part ≤5 GB, cả object khoảng 48,8 TB. |
-“PartNumber có thể tăng vô hạn nếu file lớn.” | Chỉ 1–10.000. |
-“Mỗi part có thể 1 KB nếu dùng nhiều parts.” | Part không cuối tối thiểu 100 KB. |
-“Parts phải được upload theo thứ tự.” | Có thể parallel/out of order; Complete list phải sort. |
-“Part numbers phải luôn liên tiếp.” | Complete chấp nhận gap có quy tắc; app lab nên dùng 1..N. |
-“Re-upload cùng PartNumber sẽ tạo bản sao.” | Nó ghi đè part cũ trong UploadId. |
-“Mất ETag có thể tự tính từ filename.” | Phải lấy server response/ListParts; không bịa. |
-“Final ETag của multipart chính là MD5 toàn file.” | Không. |
-“Content-MD5 của Complete xác minh whole object.” | Nó kiểm request body của Complete, không whole object. |
-“CRC64 có thể ghép bằng cộng CRC của parts.” | Cần thuật toán combine/SDK chính xác. |
-“Java InputStream.available() là độ dài tệp.” | Không đáng tin làm file length. |
-“InputStream.read(buffer) luôn fill buffer.” | Có thể trả ít hơn dù chưa EOF. |
-“Để buffer 8 MiB luôn dùng đúng 8 MiB ở part cuối.” | Phải `setPartSize(actualBytesRead)`. |
-“Đọc lại network stream sau lỗi dễ như FileInputStream.” | Stream không seek; cần giữ part buffer hoặc protocol resume. |
-“Dùng byte[] size bằng Content-Length là tiết kiệm.” | Dễ OOM với file lớn/đồng thời. |
-“MultipartFile luôn chỉ nằm trong RAM.” | Resolver có thể spool disk; `getBytes()` vẫn nguy hiểm. |
-“Đặt spring.servlet.multipart.max-file-size sẽ chặn mọi raw octet-stream.” | Chỉ multipart/form-data; raw stream cần quota riêng. |
-“WebFlux auto làm OSS SDK blocking thành non-blocking.” | Cần xử lý blocking/buffers/backpressure đúng. |
-“Gọi Java OpenAPI generated SDK tương đương OSS Java SDK V2.” | Artifacts/interfaces khác nhau. |
-“OSS Java V1 UploadPartRequest tương thích V2 builder.” | Không hoán đổi. |
-“STS token tĩnh trong service tự refresh vì OSS SDK hỗ trợ credential provider.” | Cần dynamic provider/role source thực. |
-“Có presigned PutObject URL thì upload file >5 GB tự chia parts.” | Cần UploadPart presigned operations riêng. |
-“CORS đủ để bảo vệ OSS khi upload trực tiếp.” | Cần IAM/presigned authorization. |
-“API Gateway proxy luôn rẻ và ổn định hơn direct upload.” | Có thêm hops/body/timeout/memory/cost. |
-“Upload bytes 100% nghĩa object đã sẵn sàng.” | Còn Complete/verify/scan/DB state. |
-“Hoàn thành một UploadId sẽ hủy các UploadIds khác cùng key.” | Sessions độc lập; overwrite/version behavior riêng. |
-“Complete timeout nghĩa OSS chưa tạo object.” | OSS có thể tiếp tục xử lý. |
-“Timeout Complete thì Abort ngay để cleanup.” | Có thể sai nếu object đã hoàn tất; reconcile trước. |
-“Xóa RDS upload session xóa luôn uploaded parts.” | Cần OSS Abort/lifecycle. |
-“Lifecycle DeleteObject sẽ dọn incomplete parts.” | Cần AbortIncompleteMultipartUpload action. |
-“Storage chỉ tính phí sau Complete.” | Incomplete parts cũng chiếm storage và có thể tính phí. |
-“Dùng key do browser nhập là cách tránh trùng file.” | Rủi ro overwrite/cross-tenant; backend phát key. |
-“Bật versioning rồi forbid overwrite vẫn chặn tất cả.” | Header không có hiệu lực trong một số trạng thái versioning. |
-“Private OSS endpoint mặc định không cần TLS.” | Network isolation không thay mã hóa vận chuyển. |
-“SSE-KMS chỉ là một UploadPart header tùy chọn.” | Cấu hình encryption tại Initiate/metadata theo contract. |
-“Tăng workers luôn tăng throughput.” | Có thể nghẽn băng thông, QPS và memory. |
-“8 MiB buffer cho 1000 uploads dùng 8 MiB heap.” | ~8 GiB riêng buffers nếu concurrent. |
-“Có checksum local SHA-256 nghĩa server đã được xác minh.” | Cần đối chiếu remote CRC/content/verified readback. |
-“Object nhận về chưa scan có thể public ngay vì OSS lưu an toàn.” | OSS lưu bytes, không tự đảm bảo nội dung vô hại. |
-“Retry 403 mãi sẽ hết lỗi.” | IAM/Signature errors cần sửa config/policy. |
-“Một UploadId là bằng chứng người dùng có quyền.” | Backend vẫn phải xác minh owner và session state. |
-“Bỏ checkpoint làm upload khỏi resume nhưng không ảnh hưởng chi phí.” | Có thể tạo abandoned parts và upload lại toàn file. |
+| "Streaming means the file is automatically split into parts." | Streaming is how bytes are read; multipart is a separate protocol. |
+| "Multipart automatically resumes even if Java discards `UploadId`." | You must persist task state, chunk source, and ETags. |
+| "Resumable just means calling `UploadPart` multiple times." | Requires durable checkpoints and source identity verification. |
+| "`PutObject` via `InputStream` can upload a 50 GB file." | Simple upload is capped at 5 GB. |
+| "Multipart max size is 5 GB because each part is ≤5 GB." | Each part is ≤5 GB, total object up to ~48.8 TB. |
+| "`PartNumber` can grow indefinitely for huge files." | Limited to 1–10,000. |
+| "Every part can be 1 KB if you use more parts." | Non-final parts must be at least 100 KB. |
+| "Parts must be uploaded in order." | Can be parallel/out of order; Complete list must be sorted. |
+| "Part numbers must always be contiguous." | Complete allows valid gaps; lab code uses 1..N. |
+| "Re-uploading the same `PartNumber` creates a duplicate." | It overwrites the previous part within that `UploadId`. |
+| "If an ETag is lost, compute it from the filename." | Must come from server response/`ListParts`; never fabricate. |
+| "The final multipart ETag is the whole-file MD5." | False. |
+| "`Content-MD5` on Complete verifies the whole object." | It checks the Complete request body, not the assembled object. |
+| "CRC64 of parts can be added together." | Requires the proper combine algorithm/SDK handling. |
+| "Java `InputStream.available()` gives file length." | Unreliable as a file length indicator. |
+| "`InputStream.read(buffer)` always fills the buffer." | Can return fewer bytes even before EOF. |
+| "With an 8 MiB buffer, always set `partSize` to 8 MiB on the last part." | Must call `setPartSize(actualBytesRead)`. |
+| "Re-reading a failed network stream is as easy as `FileInputStream`." | Network streams cannot seek; buffer the part or use a resume protocol. |
+| "Allocating `byte[]` sized to `Content-Length` is memory-efficient." | Risks OOM on large or concurrent files. |
+| "`MultipartFile` always lives solely in RAM." | The resolver can spool to disk; `getBytes()` is still dangerous. |
+| "Setting `spring.servlet.multipart.max-file-size` caps raw octet-streams." | Applies to `multipart/form-data` only; raw streams need separate quotas. |
+| "WebFlux automatically makes blocking OSS SDK calls non-blocking." | Must manage blocking work, buffers, and backpressure explicitly. |
+| "Generated OpenAPI Java SDK is equivalent to OSS Java SDK V2." | Different artifacts and interfaces. |
+| "OSS Java V1 `UploadPartRequest` works with V2 builders." | Not interchangeable. |
+| "A static STS token auto-refreshes because OSS SDK supports providers." | Requires a real dynamic provider/role source. |
+| "A presigned `PutObject` URL handles >5 GB multipart automatically." | Requires separate presigned `UploadPart` operations. |
+| "CORS alone secures direct OSS uploads." | Requires IAM/presigned authorization. |
+| "API Gateway proxy is always cheaper and more stable than direct upload." | Adds hops, body/timeout limits, memory, and cost. |
+| "100% bytes uploaded means the object is ready." | Still requires Complete, verification, scanning, and DB state. |
+| "Completing one `UploadId` cancels other `UploadId`s on the same key." | Sessions are independent; overwrite/versioning rules apply. |
+| "Complete timeout means OSS didn't create the object." | OSS may continue processing. |
+| "On Complete timeout, Abort immediately to clean up." | Dangerous if the object finalized; reconcile first. |
+| "Deleting the RDS upload session deletes uploaded OSS parts." | Requires OSS Abort/lifecycle cleanup. |
+| "Lifecycle `DeleteObject` cleans up incomplete parts." | Requires the `AbortIncompleteMultipartUpload` action. |
+| "Storage is only billed after Complete." | Incomplete parts consume storage and can incur fees. |
+| "Letting browsers choose keys prevents collisions." | Risks overwrites and cross-tenant exposure; backend assigns keys. |
+| "Enabling versioning keeps forbid-overwrite blocking everything." | Forbid-overwrite does not apply in certain versioning states. |
+| "Private OSS endpoints never need TLS." | Network isolation does not replace transport encryption. |
+| "SSE-KMS is just an optional `UploadPart` header." | Configure encryption at Initiate/metadata per contract. |
+| "Adding workers always increases throughput." | Can saturate bandwidth, QPS, and memory. |
+| "An 8 MiB buffer for 1,000 uploads uses 8 MiB heap." | ~8 GiB in buffers alone if concurrent. |
+| "Having a local SHA-256 proves the server object matches." | Must verify remote CRC/content/readback. |
+| "Unscanned uploaded objects can be public immediately because OSS is safe." | OSS stores raw bytes; it does not sanitize malicious content. |
+| "Retrying 403s forever eventually succeeds." | IAM/signature errors require fixing config/policies. |
+| "Possessing an `UploadId` proves user authorization." | Backend must still check owner and session state. |
+| "Skipping checkpoints only loses resume, with no cost impact." | Leaves abandoned parts and forces re-uploading whole files. |
 
-## 32. Câu hỏi ôn tập
+## 32. Review questions
 
-1. Vì sao `MultipartFile.getBytes()` nguy hiểm khi nhận file lớn?
-2. Phân biệt InputStream streaming, simple upload và multipart upload.
-3. Multipart khác resumable upload ở đâu?
-4. Những trường hợp nào nên ưu tiên browser upload trực tiếp OSS?
-5. PutObject/simple upload tối đa bao nhiêu GB theo tài liệu OSS 2026?
-6. Multipart object tối đa khoảng bao nhiêu TB?
-7. Một multipart upload có tối đa bao nhiêu part numbers?
-8. Part tối thiểu bao nhiêu KB? Part cuối có ngoại lệ nào?
-9. Vì sao parts có thể được upload out of order mà Complete vẫn đúng?
-10. Tại sao Complete list cần PartNumber tăng dần?
-11. Điều gì xảy ra khi upload lại cùng PartNumber trong một UploadId?
-12. UploadId là gì, do ai cấp và khi nào không còn hợp lệ?
-13. ETag của UploadPart có vai trò gì trong Complete?
-14. Có thể dùng final ETag của multipart làm MD5 toàn file không? Vì sao?
-15. Content-MD5 trên UploadPart khác Content-MD5 trên Complete ở đâu?
-16. CRC64-ECMA giúp xác minh điều gì và khi nào server trả checksum toàn object?
-17. Tại sao không nên dùng `InputStream.available()` làm Content-Length?
-18. `readNBytes` khác `read` trong việc tạo part đầy đủ thế nào?
-19. Vì sao cần dùng `actualBytesRead` cho part cuối?
-20. Nếu buffer 8 MiB và file 70 MiB, có bao nhiêu parts? Part cuối bao nhiêu?
-21. Nếu file 1 TiB, chọn part size 8 MiB có phù hợp giới hạn 10.000 không?
-22. Cho công thức tính part count từ file bytes và part bytes.
-23. Vì sao part size quá nhỏ làm tăng requests/chi phí?
-24. Vì sao part size quá lớn khiến retries tốn nhiều thời gian?
-25. Giải thích quan hệ `concurrent uploads × workers × part buffers` đối với memory.
-26. Trong Java V1, những methods nào dùng để Initiate/UploadPart/Complete?
-27. Java V2 dùng `BinaryData.fromStream`/`BoundedInputStream` để làm gì?
-28. Vì sao không copy `UploadPartRequest` V1 vào `OSSClient` V2?
-29. `OSSClient` nên được lifecycle quản lý thế nào trong Spring Boot?
-30. Vì sao OpenAPI Java SDK V2 không phải OSS Java SDK V2?
-31. Dynamic credential provider từ ECS/RRSA khác một STS token cố định ở điểm nào?
-32. RAM policy cho PutObject trong prefix nên giới hạn gì?
-33. Tại sao nên cấp RAM role cho ECS/ACK thay vì root AccessKey?
-34. Browser nhận presigned URLs cần bảo vệ những tham số và thời hạn nào?
-35. Vì sao một presigned PutObject URL không giải quyết multipart >5 GB?
-36. Vì sao CORS không thay được bucket policy/STS?
-37. Upload session RDS cần lưu những trường nào, và không nên lưu trường bí mật nào?
-38. Vì sao callback hoàn tất upload của client chưa đủ để mark READY?
-39. Khi nào phải dùng AV scanning/quarantine trước khi cho user tải file?
-40. Khi client disconnect giữa stream, khi nào Abort và khi nào giữ checkpoint?
-41. Khi CompleteMultipartUpload timeout, vì sao không Abort ngay?
-42. HeadObject cần kiểm những thuộc tính nào để xác nhận đúng object?
-43. Nếu object key bị reuse, vì sao chỉ so Content-Length có thể sai?
-44. Nếu ListParts có ETag khác app database, hướng xử lý là gì?
-45. Nếu file source đổi sau khi checkpoint được tạo, có nên resume không?
-46. Trong SDK V1, `UploadFileRequest` dùng những setters nào cho checkpoint?
-47. Tại sao checkpoint nằm trên Pod ephemeral storage không phù hợp để resume qua reschedule?
-48. Làm sao xử lý hai workers cùng gọi Complete trên một UploadId?
-49. Những nguyên nhân nào gây `InvalidPart`/`InvalidPartOrder`?
-50. Khi OSS trả `NoSuchUpload`, cần phân biệt các trạng thái nào?
-51. Nếu một part bị timeout, làm sao retry đúng bytes trên InputStream một chiều?
-52. Kể ba trường hợp nên retry và ba trường hợp phải sửa lỗi trước, không retry.
-53. Vì sao lifecycle `AbortIncompleteMultipartUpload` cần retention phù hợp với SLA resume?
-54. Incomplete parts ảnh hưởng storage billing thế nào?
-55. Tại sao dùng OSS internal endpoint không đồng nghĩa không cần HTTPS?
-56. Chính sách custom domain OSS với user mới ở Chinese mainland ảnh hưởng endpoint nào?
-57. Kể các chỉ số cần monitor để phát hiện OSS throttling, Java OOM và upload abandoned.
-58. Vì sao kiến trúc Java proxy có thể tiêu tốn tài nguyên nhiều hơn direct-to-OSS?
-59. Hãy thiết kế negative tests kiểm ownership, STS expiry, CORS, checksum và Complete timeout.
-60. Viết checklist Go/No-Go cho một hệ thống upload video 20 GiB: chọn kiến trúc, part size, auth, encryption, checksum, resume, cleanup, quota, observability và rollback.
+1. Why is `MultipartFile.getBytes()` dangerous for large files?
+2. Distinguish `InputStream` streaming, simple upload, and multipart upload.
+3. How does multipart upload differ from resumable upload?
+4. When should direct browser-to-OSS upload be preferred?
+5. What is the maximum GB size for `PutObject`/simple upload per 2026 OSS docs?
+6. Roughly how many TB is the maximum multipart object?
+7. What is the maximum number of part numbers in one multipart upload?
+8. What is the minimum KB size per part, and what exception applies to the final part?
+9. Why can parts be uploaded out of order and still assemble correctly at Complete?
+10. Why must the Complete list be sorted by ascending `PartNumber`?
+11. What happens when re-uploading the same `PartNumber` within an `UploadId`?
+12. What is an `UploadId`, who issues it, and when does it become invalid?
+13. What role does `UploadPart`'s ETag play in Complete?
+14. Can the final multipart ETag be used as the whole-file MD5? Why or why not?
+15. How does `Content-MD5` on `UploadPart` differ from `Content-MD5` on Complete?
+16. What does CRC64-ECMA verify, and when does the server return the whole-object checksum?
+17. Why should `InputStream.available()` never be used as `Content-Length`?
+18. How does `readNBytes` differ from `read` when filling complete parts?
+19. Why must `actualBytesRead` be used for the last part?
+20. With an 8 MiB buffer and a 70 MiB file, how many parts are uploaded and how large is the last part?
+21. For a 1 TiB file, does an 8 MiB part size fit within the 10,000-part limit?
+22. Give the formula for part count from file bytes and part bytes.
+23. Why do overly small part sizes inflate request counts and costs?
+24. Why do overly large part sizes make retries expensive?
+25. Explain the relationship `concurrent uploads × workers × part buffers` for memory.
+26. In Java V1, which methods Initiate, UploadPart, and Complete?
+27. What do `BinaryData.fromStream` and `BoundedInputStream` do in Java V2?
+28. Why can't V1 `UploadPartRequest` be copied into V2 `OSSClient`?
+29. How should `OSSClient`'s lifecycle be managed in Spring Boot?
+30. Why is OpenAPI Java SDK V2 not the same as OSS Java SDK V2?
+31. How does a dynamic credential provider from ECS/RRSA differ from a fixed STS token?
+32. What should a RAM policy for `PutObject` within a prefix restrict?
+33. Why grant RAM roles to ECS/ACK instead of root AccessKeys?
+34. What parameters and expiry must be guarded when browsers receive presigned URLs?
+35. Why doesn't a single presigned `PutObject` URL solve >5 GB multipart uploads?
+36. Why can't CORS replace bucket policies or STS?
+37. Which fields should an RDS upload session store, and which secrets must it exclude?
+38. Why is a client upload-complete callback insufficient to mark `READY`?
+39. When must AV scanning/quarantine precede user downloads?
+40. When a client disconnects mid-stream, when should you Abort vs keep the checkpoint?
+41. When `CompleteMultipartUpload` times out, why should you not Abort immediately?
+42. Which `HeadObject` attributes verify the target object?
+43. If object keys are reused, why is checking `Content-Length` alone risky?
+44. If `ListParts` ETags differ from the app database, how should you handle it?
+45. If the source file changed after checkpoint creation, should you resume?
+46. In SDK V1, which `UploadFileRequest` setters configure checkpointing?
+47. Why is Pod ephemeral storage unsuitable for checkpoints across rescheduling?
+48. How do you prevent two workers from calling Complete concurrently on one `UploadId`?
+49. What causes `InvalidPart`/`InvalidPartOrder`?
+50. When OSS returns `NoSuchUpload`, what states must be distinguished?
+51. If a part times out on a one-way `InputStream`, how do you retry with the exact same bytes?
+52. Name three cases safe to retry and three cases requiring a fix before retrying.
+53. Why must `AbortIncompleteMultipartUpload` lifecycle retention align with resume SLAs?
+54. How do incomplete parts affect storage billing?
+55. Why does using an internal OSS endpoint not eliminate the need for HTTPS?
+56. Which endpoints are affected by the OSS custom domain policy for new users in Chinese mainland?
+57. Which metrics detect OSS throttling, Java OOM, and abandoned uploads?
+58. Why can Java proxying consume more resources than direct-to-OSS?
+59. Design negative tests for ownership, STS expiry, CORS, checksums, and Complete timeouts.
+60. Write a Go/No-Go checklist for a 20 GiB video upload system covering architecture, part size, auth, encryption, checksums, resume, cleanup, quotas, observability, and rollback.
 
-## 33. Tài liệu tham khảo chính thức
+## 33. Official documentation references
 
-Nguồn chủ yếu là **Alibaba Cloud OSS Documentation Center**, đối chiếu **29/11/2026**. Các trang Java V1 và V2 có class names khác nhau; khi nâng version, cần xem artifact release và API docs đúng nhánh.
+Primary sources are from the **Alibaba Cloud OSS Documentation Center**, cross-referenced **2026-11-29**. Java V1 and V2 pages use different class names; when upgrading, inspect the exact artifact release and API docs for your branch.
 
-### OSS multipart/upload limits và REST API
+### OSS multipart/upload limits and REST API
 
-- [Object Storage Service — Multipart upload (12/10/2026)](https://www.alibabacloud.com/help/en/oss/user-guide/multipart-upload)
-- [Object Storage Service — Methods for uploading objects (10/10/2026)](https://www.alibabacloud.com/help/en/oss/user-guide/upload-objects-to-oss/)
+- [Object Storage Service — Multipart upload (2026-10-12)](https://www.alibabacloud.com/help/en/oss/user-guide/multipart-upload)
+- [Object Storage Service — Methods for uploading objects (2026-10-10)](https://www.alibabacloud.com/help/en/oss/user-guide/upload-objects-to-oss/)
 - [Object Storage Service — Limits and performance metrics (2026)](https://www.alibabacloud.com/help/en/oss/user-guide/limits)
 - [OSS REST API — InitiateMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/initiatemultipartupload)
 - [OSS REST API — UploadPart](https://www.alibabacloud.com/help/en/oss/developer-reference/uploadpart)
-- [OSS REST API — CompleteMultipartUpload (10/10/2026)](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload)
+- [OSS REST API — CompleteMultipartUpload (2026-10-10)](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload)
 - [OSS REST API — AbortMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/abortmultipartupload)
 - [OSS REST API — ListParts](https://www.alibabacloud.com/help/en/oss/developer-reference/listparts)
 - [OSS — Troubleshoot InvalidPart](https://www.alibabacloud.com/help/en/oss/oss-reports-an-invalidpart-error-when-using-the-multipart-upload-method-to-upload-files)
 
-### OSS Java SDK V1/V2 và stream
+### OSS Java SDK V1/V2 and streaming
 
-- [OSS Java SDK V1 — Multipart upload (21/09/2026)](https://www.alibabacloud.com/help/en/oss/developer-reference/java-multipart-upload)
-- [OSS Java SDK V1 — Stream multipart sample (09/10/2026)](https://www.alibabacloud.com/help/en/oss/sample-code-for-implementing-multipart-upload-for-dataflow-sdk)
-- [OSS Java SDK V1 — Resumable upload/checkpoint (21/09/2026)](https://www.alibabacloud.com/help/en/oss/developer-reference/resumable-upload-10)
-- [OSS — Resumable upload overview (24/09/2026)](https://www.alibabacloud.com/help/en/oss/user-guide/resumable-upload)
+- [OSS Java SDK V1 — Multipart upload (2026-09-21)](https://www.alibabacloud.com/help/en/oss/developer-reference/java-multipart-upload)
+- [OSS Java SDK V1 — Stream multipart sample (2026-10-09)](https://www.alibabacloud.com/help/en/oss/sample-code-for-implementing-multipart-upload-for-dataflow-sdk)
+- [OSS Java SDK V1 — Resumable upload/checkpoint (2026-09-21)](https://www.alibabacloud.com/help/en/oss/developer-reference/resumable-upload-10)
+- [OSS — Resumable upload overview (2026-09-24)](https://www.alibabacloud.com/help/en/oss/user-guide/resumable-upload)
 - [OSS Java SDK V1 — Upload method overview](https://www.alibabacloud.com/help/en/oss/developer-reference/overview-13/)
 - [OSS Java SDK V1 — Installation and client setup](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-java-sdk/)
 - [OSS Java SDK V2 — Installation, authentication, client configuration](https://www.alibabacloud.com/help/en/oss/developer-reference/oss-sdk-for-java-2-0/)
@@ -1879,10 +1879,10 @@ Nguồn chủ yếu là **Alibaba Cloud OSS Documentation Center**, đối chi�
 - [OSS Java SDK V1 — MD5 verification for multipart parts](https://www.alibabacloud.com/help/en/oss/how-to-implement-md5-verification-during-multipart-upload-in-oss)
 - [OSS Java SDK V1 — Preventing same-key overwrite](https://www.alibabacloud.com/help/en/oss/developer-reference/prevent-objects-from-being-overwritten-by-objects-that-have-the-same-names-3)
 
-### Security, integrity và operation
+### Security, integrity, and operations
 
-- [OSS — Data consistency verification: ETag, MD5, CRC64 (02/06/2026)](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/)
-- [OSS — Verify transmission by CRC-64 (08/06/2026)](https://www.alibabacloud.com/help/en/oss/user-guide/check-data-transmission-integrity-by-using-crc-64)
+- [OSS — Data consistency verification: ETag, MD5, CRC64 (2026-06-02)](https://www.alibabacloud.com/help/en/oss/user-guide/data-verification/)
+- [OSS — Verify transmission by CRC-64 (2026-06-08)](https://www.alibabacloud.com/help/en/oss/user-guide/check-data-transmission-integrity-by-using-crc-64)
 - [OSS — Storage fees and incomplete multipart parts](https://www.alibabacloud.com/help/en/oss/storage-fees)
 - [OSS — Lifecycle rules](https://www.alibabacloud.com/help/en/oss/user-guide/lifecycle)
 - [OSS — Access OSS by using endpoints and bucket domains](https://www.alibabacloud.com/help/en/oss/user-guide/access-oss-via-bucket-domain-name)
@@ -1891,7 +1891,7 @@ Nguồn chủ yếu là **Alibaba Cloud OSS Documentation Center**, đối chi�
 - [Alibaba Cloud — RAM Policy and least privilege for OSS](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/)
 - [Alibaba Cloud — OSS ossutil CLI](https://www.alibabacloud.com/help/en/oss/developer-reference/ossutil-overview)
 
-### Spring Boot, Java streams và ứng dụng bảo mật
+### Spring Boot, Java streams, and application security
 
 - [Spring Boot — Servlet multipart file upload](https://docs.spring.io/spring-boot/reference/web/servlet.html)
 - [Spring Framework — Multipart requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/multipart-forms.html)
@@ -1900,13 +1900,13 @@ Nguồn chủ yếu là **Alibaba Cloud OSS Documentation Center**, đối chi�
 - [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 - [OWASP — Unrestricted File Upload](https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload)
 
-### Ghi chú khi đọc các ví dụ chính thức
+### Notes when reading official samples
 
-1. Một số ví dụ OSS Java V1/V2 sử dụng **AccessKey lấy từ environment** hoặc **StaticCredentialsProvider** để đơn giản hóa sample. Production ECS/ACK nên dùng **workload RAM role + STS dynamic provider**, không copy permanent AK.
-2. Tài liệu SDK V2 có ví dụ part size **100 KB** để minh họa giới hạn; với file nhiều GiB, nên chọn part size phù hợp giới hạn 10k và benchmark thực tế.
-3. Một số ví dụ mở FileInputStream cho từng part và gọi `skip(offset)` một lần; Java `skip` có thể skip ít hơn yêu cầu. Với Java 17, `skipNBytes(offset)` hoặc FileChannel seek an toàn hơn.
-4. OSS Java SDK V1 `UploadFileRequest.setEnableCheckpoint(true)` thích hợp với **local file**; không tự biến raw network InputStream thành resumable upload.
-5. Presigned PutObject và form upload có giới hạn riêng; **không** dùng một URL `PutObject` cho object 20 GiB rồi tin SDK tự động multipart.
-6. Trang OSS hướng dẫn custom CNAME cho **người dùng mới ở China mainland** từ 20/03/2025; cần xem tác động theo region/account/data API thay vì áp vào mọi endpoint quốc tế.
+1. Several OSS Java V1/V2 samples use **AccessKeys from environment variables** or **`StaticCredentialsProvider`** to simplify snippets. Production ECS/ACK should use **workload RAM roles + STS dynamic providers**, never copying permanent AKs.
+2. SDK V2 docs show a **100 KB** part size to demonstrate the minimum limit; for multi-GiB files, choose part sizes that respect the 10k-part cap and benchmark properly.
+3. Some samples open a `FileInputStream` per part and call `skip(offset)` once; Java `skip` may skip fewer bytes than requested. With Java 17, `skipNBytes(offset)` or `FileChannel` seeks are safer.
+4. OSS Java SDK V1 `UploadFileRequest.setEnableCheckpoint(true)` is designed for **local files**; it does not magically turn a raw network `InputStream` into a resumable upload.
+5. Presigned `PutObject` and form uploads have separate limits; **never** issue one `PutObject` URL for a 20 GiB object expecting the SDK to multipart it automatically.
+6. OSS documentation describes custom CNAME requirements for **new users in Chinese mainland** effective 2025-03-20; evaluate impact per region/account/data API rather than applying it blindly to international endpoints.
 
-**Kết luận:** Upload tệp lớn lên Alibaba Cloud OSS trong Java là bài toán **dòng dữ liệu, giao thức có trạng thái, bộ nhớ, quyền truy cập và khôi phục lỗi**, chứ không chỉ gọi một SDK method. **Streaming** giúp giới hạn lượng dữ liệu trong JVM; **multipart** giúp chia tệp thành parts có thể retry; **resumable upload** đòi checkpoint và nguồn có thể đọc lại. Với ứng dụng Spring Boot trên ECS/ACK, hãy ưu tiên **RAM role/STS**, TLS, bucket Private, `PartNumber/ETag` chính xác, checksum CRC64/SHA-256, kiểm `Complete` và dọn incomplete parts bằng Abort/lifecycle. Với nguồn từ browser/mobile, thường nên để **client upload trực tiếp tới OSS** bằng scoped STS hoặc presigned part URLs, còn Java quản lý session/authorization/finalization. Một file chỉ được công nhận hoàn tất khi **OSS object đúng bytes, business metadata nhất quán, quyền truy cập đúng và toàn bộ failure paths có runbook**.
+**Conclusion:** Uploading large files to Alibaba Cloud OSS in Java is an engineering problem of **data streams, stateful protocols, memory bounds, access control, and failure recovery**, not a single SDK call. **Streaming** bounds JVM memory; **multipart** splits files into retryable parts; **resumable upload** requires checkpoints and a replayable source. For Spring Boot apps on ECS/ACK, prioritize **RAM roles/STS**, TLS, Private buckets, accurate `PartNumber/ETag` handling, CRC64/SHA-256 checksums, `Complete` reconciliation, and Abort/lifecycle cleanup for incomplete parts. For browser/mobile sources, usually let **clients upload directly to OSS** with scoped STS or presigned part URLs while Java manages sessions, authorization, and finalization. A file is only truly complete when **OSS holds the exact bytes, business metadata is consistent, access controls are enforced, and every failure path has a runbook**.

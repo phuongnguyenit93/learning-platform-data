@@ -1,38 +1,38 @@
-# Kết nối mạng, HTTP request và tác vụ xử lý khác nhau như thế nào
+# How Network Connections, HTTP Requests, and Processing Tasks Differ
 
-Trong một ứng dụng Java chạy trên Apache Tomcat, ba khái niệm **kết nối mạng**, **HTTP request** và **tác vụ xử lý** thường xuất hiện cùng lúc nhưng đại diện cho ba lớp khác nhau:
+In a Java application running on Apache Tomcat, three concepts—**network connections**, **HTTP requests**, and **processing tasks**—frequently appear together yet represent three distinct layers:
 
-- Kết nối mạng tạo ra đường truyền để hai đầu trao đổi dữ liệu.
-- HTTP request là một thông điệp ở tầng ứng dụng được gửi qua đường truyền đó.
-- Tác vụ xử lý là phần công việc mà máy chủ thực hiện để tạo ra phản hồi hoặc hoàn thành một hoạt động khác.
+- A network connection creates the transport channel for two endpoints to exchange data.
+- An HTTP request is an application-layer message sent over that transport channel.
+- A processing task is the unit of work the server executes to produce a response or complete another operation.
 
-Nếu xem ba khái niệm này là một, ta dễ cấu hình Tomcat sai, đọc nhầm số liệu giám sát và khó tìm nguyên nhân khi hệ thống chậm.
+Treating these three concepts as the same leads to misconfigured Tomcat settings, misread monitoring metrics, and difficulty finding the root cause when the system slows down.
 
-## 1. Kết nối mạng: đường truyền giữa client và Tomcat
+## 1. Network connection: the channel between client and Tomcat
 
-Một kết nối mạng là trạng thái giao tiếp giữa hai đầu. Với ứng dụng web thông thường, trình duyệt hoặc client mở một kết nối TCP tới địa chỉ và cổng mà Tomcat đang lắng nghe, chẳng hạn cổng `8080`. Nếu dùng HTTPS, quá trình TLS được thiết lập trên kết nối TCP đó để mã hóa dữ liệu.
+A network connection is the communication state between two endpoints. For a typical web application, a browser or client opens a TCP connection to the address and port Tomcat is listening on, such as port `8080`. If HTTPS is used, TLS is established over that TCP connection to encrypt the data.
 
-Kết nối TCP cung cấp một luồng byte có thứ tự. Nó không hiểu các khái niệm như URL, phương thức `GET`, servlet hay nội dung JSON. Những ý nghĩa đó thuộc các giao thức ở tầng cao hơn.
+A TCP connection provides an ordered byte stream. It has no understanding of concepts such as URLs, the `GET` method, servlets, or JSON payloads. Those meanings belong to higher-layer protocols.
 
-Trong Tomcat, **Connector** chịu trách nhiệm tiếp nhận kết nối và trao đổi dữ liệu qua socket. Connector có thể dùng các cơ chế I/O khác nhau. Với cấu hình NIO phổ biến, Tomcat dùng một Acceptor để nhận socket mới và một Poller để theo dõi trạng thái sẵn sàng đọc/ghi của các socket. Cách tổ chức chi tiết có thể khác giữa các loại connector và phiên bản Tomcat.
+In Tomcat, the **Connector** is responsible for accepting connections and exchanging data over sockets. Connectors can use different I/O mechanisms. In the common NIO configuration, Tomcat uses an Acceptor to accept new sockets and a Poller to monitor socket read/write readiness. Detailed internal organization can vary across connector types and Tomcat versions.
 
-Một kết nối có thể tồn tại lâu hơn thời gian xử lý một request. Ví dụ, HTTP/1.1 hỗ trợ kết nối duy trì (*persistent connection* hoặc *keep-alive*). Sau khi Tomcat gửi xong phản hồi, socket có thể tiếp tục mở để client gửi request tiếp theo. Trong khoảng chờ đó, kết nối vẫn tồn tại dù không có servlet nào đang xử lý request trên nó.
+A connection can outlive the processing time of a single request. For example, HTTP/1.1 supports persistent connections (*keep-alive*). After Tomcat finishes sending a response, the socket can remain open so the client can send the next request. During that idle wait, the connection still exists even though no servlet is processing a request on it.
 
-Vì vậy:
+Therefore:
 
-- Một kết nối không đồng nghĩa với một request.
-- Một kết nối đang mở không có nghĩa là một thread đang bận xử lý nó.
-- Một kết nối có thể bị đóng do client đóng, timeout, lỗi mạng hoặc chính sách keep-alive của máy chủ.
+- One connection is not synonymous with one request.
+- An open connection does not mean a thread is busy processing it.
+- A connection can be closed by the client, a timeout, a network error, or the server's keep-alive policy.
 
-## 2. HTTP request: một thông điệp ở tầng ứng dụng
+## 2. HTTP request: an application-layer message
 
-HTTP request là thông điệp mà client gửi để yêu cầu máy chủ thực hiện một thao tác. Một request HTTP/1.1 thường có:
+An HTTP request is the message a client sends to ask the server to perform an operation. An HTTP/1.1 request typically has:
 
-1. Dòng yêu cầu gồm phương thức, đường dẫn và phiên bản HTTP.
-2. Các header mô tả nội dung và ngữ cảnh của request.
-3. Body tùy chọn, chẳng hạn dữ liệu JSON trong một request `POST`.
+1. A request line containing the method, path, and HTTP version.
+2. Headers describing the request's content and context.
+3. An optional body, such as JSON data in a `POST` request.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -43,49 +43,49 @@ Accept: application/json
 {"productId": 42, "quantity": 2}
 ```
 
-Tomcat nhận các byte từ socket, phân tích chúng theo giao thức HTTP và tạo cấu trúc request/response để chuyển vào servlet container. Catalina định tuyến request qua các thành phần của ứng dụng web như Engine, Host, Context, Wrapper, Filter và Servlet. Servlet xử lý dữ liệu, có thể gọi database hoặc dịch vụ khác, rồi tạo HTTP response.
+Tomcat reads the bytes from the socket, parses them according to the HTTP protocol, and builds request/response structures to pass into the servlet container. Catalina routes the request through web application components such as Engine, Host, Context, Wrapper, Filter, and Servlet. The Servlet processes the data, potentially calling a database or other service, and creates an HTTP response.
 
-Một response là kết quả của một lần trao đổi HTTP. Nó có status code, header và có thể có body. Ví dụ, request tạo đơn hàng có thể nhận response `201 Created`.
+A response is the outcome of one HTTP exchange. It has a status code, headers, and optionally a body. For example, an order creation request might receive a `201 Created` response.
 
-### Một kết nối có thể mang nhiều request
+### One connection can carry multiple requests
 
-Với HTTP/1.1, client thường gửi request tiếp theo trên kết nối keep-alive sau khi nhận response trước đó. Nhờ vậy, client không phải thiết lập lại TCP và TLS cho mọi request. HTTP/1.1 có cơ chế pipelining trong đặc tả, nhưng mô hình request-response tuần tự vẫn là cách hoạt động phổ biến trong nhiều client.
+With HTTP/1.1, clients typically send subsequent requests over a keep-alive connection after receiving the previous response. This spares the client from re-establishing TCP and TLS for every request. HTTP/1.1 includes pipelining in its specification, but sequential request-response remains the common behavior in most clients.
 
-HTTP/2 có cách ghép luồng khác: nhiều stream có thể cùng tồn tại trên một kết nối TCP. Mỗi stream mang một trao đổi request/response riêng, và các frame của những stream khác nhau có thể được xen kẽ. Do đó, một kết nối HTTP/2 có thể phục vụ nhiều request đồng thời ở tầng giao thức.
+HTTP/2 multiplexes streams differently: multiple streams can coexist over a single TCP connection. Each stream carries its own request/response exchange, and frames from different streams can be interleaved. Consequently, a single HTTP/2 connection can serve multiple concurrent requests at the protocol layer.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Trường hợp | Kết nối | HTTP request |
+| Scenario | Connections | HTTP requests |
 |---|---:|---:|
-| HTTP/1.1 keep-alive gửi lần lượt ba request | 1 | 3 |
-| HTTP/2 dùng ba stream trên một kết nối | 1 | 3 |
-| Ba kết nối độc lập, mỗi kết nối gửi một request | 3 | 3 |
+| HTTP/1.1 keep-alive sending three requests sequentially | 1 | 3 |
+| HTTP/2 using three streams on one connection | 1 | 3 |
+| Three independent connections, each sending one request | 3 | 3 |
 
-Số lượng kết nối vì thế không cho biết chính xác số request mà ứng dụng đã xử lý.
+Connection count therefore does not tell you the exact number of requests the application has processed.
 
-## 3. Tác vụ xử lý: phần công việc được thực thi
+## 3. Processing task: the unit of work executed
 
-Tác vụ xử lý (*task* hoặc *work item*) là một đơn vị công việc mà chương trình cần thực hiện. Tác vụ có thể là xử lý một HTTP request, gửi email, tạo báo cáo, đọc dữ liệu từ database hoặc xử lý một thông điệp từ hàng đợi.
+A processing task (*task* or *work item*) is a unit of work the program needs to execute. A task may be handling an HTTP request, sending an email, generating a report, reading data from a database, or processing a message from a queue.
 
-Cần phân biệt **tác vụ** với **thread**:
+It is important to distinguish a **task** from a **thread**:
 
-- Tác vụ mô tả việc cần làm.
-- Thread là luồng thực thi dùng để chạy tác vụ.
-- Executor quản lý một nhóm thread và phân phối tác vụ cho các thread đó.
+- A task describes the work to be done.
+- A thread is the execution thread used to run the task.
+- An Executor manages a pool of threads and dispatches tasks to those threads.
 
-Trong xử lý HTTP đồng bộ thông thường, Tomcat giao việc xử lý socket/request cho một thread trong nhóm thread của connector hoặc Executor được cấu hình. Thread đó có thể chạy qua các Filter và gọi phương thức `service`/`doGet`/`doPost` của servlet. Sau khi hoàn tất, thread được trả về pool để xử lý công việc khác.
+In typical synchronous HTTP processing, Tomcat assigns socket/request processing to a thread from the connector's thread pool or a configured Executor. That thread may run through Filters and invoke the servlet's `service`/`doGet`/`doPost` method. Once complete, the thread is returned to the pool to handle other work.
 
-Thread không thuộc sở hữu vĩnh viễn của một kết nối hay một người dùng. Một thread có thể xử lý nhiều request ở những thời điểm khác nhau; một kết nối keep-alive có thể chờ request tiếp theo trong khi thread trước đó đã được trả về pool.
+A thread is not permanently owned by a connection or a user. One thread can process many requests at different times; a keep-alive connection can wait for the next request while the previous thread has already returned to the pool.
 
-Một request cũng không nhất thiết chỉ tạo ra đúng một tác vụ. Servlet có thể gọi nhiều dịch vụ, gửi công việc sang một Executor khác hoặc khởi chạy xử lý bất đồng bộ. Ngược lại, một tác vụ nền có thể chạy mà không bắt nguồn từ HTTP request nào, chẳng hạn tác vụ định kỳ dọn dữ liệu cũ.
+Nor does one request necessarily produce exactly one task. A Servlet may call multiple services, submit work to another Executor, or trigger asynchronous processing. Conversely, a background task can run without originating from any HTTP request, such as a scheduled job cleaning up old data.
 
-### Xử lý đồng bộ và bất đồng bộ trong Servlet
+### Synchronous and asynchronous processing in a Servlet
 
-Trong xử lý đồng bộ, thread phục vụ request thường tiếp tục bị chiếm dụng trong lúc servlet chờ thao tác I/O như truy vấn database hoặc gọi dịch vụ bên ngoài. Nếu thao tác đó kéo dài, số thread sẵn sàng nhận request mới sẽ giảm.
+In synchronous processing, the request-serving thread typically remains occupied while the servlet waits for I/O operations such as database queries or external service calls. If those operations take a long time, fewer threads remain available to accept new requests.
 
-Servlet API hỗ trợ xử lý bất đồng bộ thông qua `AsyncContext`. Servlet có thể gọi `request.startAsync()`, hoàn tất phần xử lý ban đầu và trả thread phục vụ request về container trong khi công việc I/O vẫn đang chờ. Khi có kết quả, ứng dụng có thể hoàn tất hoặc dispatch lại request để container tiếp tục xử lý và gửi response.
+The Servlet API supports asynchronous processing via `AsyncContext`. A Servlet can call `request.startAsync()`, finish initial processing, and return the request-serving thread to the container while the I/O work is still pending. Once a result arrives, the application can complete or dispatch the request again so the container continues processing and sends the response.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @WebServlet(urlPatterns = "/reports", asyncSupported = true)
@@ -102,7 +102,7 @@ public class ReportServlet extends HttpServlet {
                 asyncResponse.setContentType("application/json");
                 asyncResponse.getWriter().write(result.toJson());
             } catch (IOException ex) {
-                // Ghi log và xử lý lỗi phù hợp với ứng dụng.
+                // Log and handle the error appropriately for the application.
             } finally {
                 async.complete();
             }
@@ -111,11 +111,11 @@ public class ReportServlet extends HttpServlet {
 }
 ```
 
-Đây là ví dụ minh họa luồng bất đồng bộ; trong ứng dụng thực tế, cần quản lý timeout, lỗi, quyền truy cập và cách ghi response an toàn. Việc dùng `AsyncContext` không tự động biến mọi đoạn code thành non-blocking. Nếu callback vẫn chờ một thao tác blocking, thread chạy callback vẫn có thể bị chiếm dụng.
+This example illustrates an asynchronous flow; in real applications, you must manage timeouts, errors, access permissions, and safe response writing. Using `AsyncContext` does not automatically make all code non-blocking. If the callback still waits on a blocking operation, the thread running the callback can still be tied up.
 
-## 4. Ba khái niệm liên hệ với nhau trong Tomcat
+## 4. How the three concepts relate in Tomcat
 
-Với NIO connector, có thể hình dung một lượt xử lý đi qua các bước sau:
+With an NIO connector, a single processing cycle can be visualized as passing through these steps:
 
 ```mermaid
 sequenceDiagram
@@ -124,43 +124,43 @@ sequenceDiagram
     participant Connector as Tomcat Connector
     participant Pool as Executor / worker threads
     participant Container as Catalina
-    participant App as Filter và Servlet
+    participant App as Filter and Servlet
 
-    Client->>Socket: Thiết lập kết nối
-    Socket->>Connector: Socket mới được chấp nhận
-    Connector->>Connector: Theo dõi socket và dữ liệu đến
-    Client->>Socket: Gửi HTTP request
-    Connector->>Pool: Giao tác vụ xử lý socket/request
-    Pool->>Container: Phân tích và định tuyến request
-    Container->>App: Gọi Filter và Servlet
-    App-->>Container: Kết quả xử lý
-    Container-->>Pool: Tạo HTTP response
-    Pool-->>Socket: Ghi response
-    Socket-->>Client: Trả response
-    Note over Client,Socket: Kết nối có thể tiếp tục mở để nhận request tiếp theo
+    Client->>Socket: Establish connection
+    Socket->>Connector: New socket accepted
+    Connector->>Connector: Monitor socket and incoming data
+    Client->>Socket: Send HTTP request
+    Connector->>Pool: Dispatch socket/request processing task
+    Pool->>Container: Parse and route request
+    Container->>App: Invoke Filter and Servlet
+    App-->>Container: Processing result
+    Container-->>Pool: Build HTTP response
+    Pool-->>Socket: Write response
+    Socket-->>Client: Return response
+    Note over Client,Socket: Connection may remain open for subsequent requests
 ```
 
-Sơ đồ mô tả luồng khái quát của connector NIO. Các bước nội bộ và thời điểm phân phối tác vụ có thể khác khi dùng connector hoặc giao thức khác, nhưng ba lớp vẫn cần được phân biệt:
+The diagram shows the high-level flow of an NIO connector. Internal steps and task dispatch timing can differ with other connectors or protocols, yet three layers must still be distinguished:
 
-1. **Connection layer:** quản lý socket và trạng thái kết nối.
-2. **HTTP layer:** đọc, phân tích và tạo request/response.
-3. **Execution layer:** phân phối và chạy công việc của container hoặc ứng dụng.
+1. **Connection layer:** manages sockets and connection state.
+2. **HTTP layer:** reads, parses, and builds requests/responses.
+3. **Execution layer:** dispatches and runs container or application work.
 
-Một kết nối có thể tồn tại xuyên qua nhiều lượt HTTP. Mỗi request tạo ra một chu kỳ xử lý HTTP riêng. Các tác vụ có thể chạy trên thread của Tomcat, thread của Executor ứng dụng hoặc một cơ chế thực thi khác.
+One connection can span multiple HTTP exchanges. Each request creates its own HTTP processing cycle. Tasks may run on Tomcat threads, application Executor threads, or another execution mechanism.
 
-## 5. Cấu hình Tomcat: mỗi tham số tác động đến đâu?
+## 5. Tomcat configuration: what does each parameter affect?
 
-Các thuộc tính connector thường gặp có mục đích khác nhau:
+Common connector attributes serve different purposes:
 
-| Thuộc tính | Tác động chính | Không nên hiểu là |
+| Attribute | Primary effect | Should not be misunderstood as |
 |---|---|---|
-| `maxConnections` | Giới hạn số kết nối đồng thời mà endpoint quản lý | Số request tối đa mỗi giây |
-| `maxThreads` | Giới hạn số thread xử lý request của connector khi connector dùng pool nội bộ | Số kết nối được phép mở |
-| `acceptCount` | Giới hạn hàng đợi kết nối đến khi máy chủ không thể nhận thêm ngay | Số request đang chạy |
-| `keepAliveTimeout` | Thời gian chờ request tiếp theo trên kết nối keep-alive | Thời gian tối đa xử lý servlet |
-| `maxKeepAliveRequests` | Giới hạn số request được phục vụ trên một kết nối keep-alive | Giới hạn tổng request của máy chủ |
+| `maxConnections` | Limits the number of concurrent connections managed by the endpoint | Maximum requests per second |
+| `maxThreads` | Limits the connector's request-processing threads when using its internal pool | Maximum open connections allowed |
+| `acceptCount` | Limits the incoming connection queue when the server cannot accept more immediately | Number of currently running requests |
+| `keepAliveTimeout` | Time to wait for the next request on a keep-alive connection | Maximum servlet processing time |
+| `maxKeepAliveRequests` | Limits how many requests are served over a single keep-alive connection | Server-wide total request limit |
 
-Ví dụ cấu hình HTTP/1.1 NIO:
+Illustrative HTTP/1.1 NIO configuration:
 
 ```xml
 <Connector
@@ -173,52 +173,51 @@ Ví dụ cấu hình HTTP/1.1 NIO:
     maxKeepAliveRequests="100" />
 ```
 
-Các con số trên chỉ minh họa cách khai báo, không phải khuyến nghị cho mọi hệ thống. Cần chọn giá trị theo tải thực tế, giới hạn tài nguyên và phiên bản Tomcat đang chạy.
+The numbers above only illustrate the declaration syntax, not a universal recommendation for every system. Choose values based on actual load, resource limits, and the running Tomcat version.
 
-Nếu connector được gắn với một Executor dùng chung, cấu hình số thread cần được xem xét ở Executor đó; các thuộc tính thread pool nội bộ như `maxThreads` của connector có thể không còn là nơi quyết định giới hạn thực tế. Khi dùng HTTP/2, cần xem thêm giới hạn stream đồng thời và cấu hình HTTP/2 tương ứng.
+If the connector is attached to a shared Executor, thread counts must be examined on that Executor; internal thread pool attributes such as `maxThreads` on the connector may no longer determine the actual limit. When using HTTP/2, also inspect concurrent stream limits and the corresponding HTTP/2 configuration.
 
-Không nên tăng `maxThreads` một cách độc lập khi database pool hoặc dịch vụ phụ thuộc đã chạm giới hạn. Nhiều thread hơn có thể chỉ làm tăng số thao tác chờ database, bộ nhớ tiêu thụ và mức tranh chấp tài nguyên.
+Do not raise `maxThreads` in isolation when the database pool or a dependent service has already hit its limit. More threads may only increase database wait queues, memory usage, and resource contention.
 
-## 6. Đọc số liệu giám sát đúng lớp
+## 6. Reading monitoring metrics at the right layer
 
-Khi điều tra sự cố, hãy quan sát số liệu ở cả ba lớp:
+When investigating incidents, inspect metrics across all three layers:
 
-| Lớp | Số liệu nên theo dõi | Câu hỏi cần trả lời |
+| Layer | Metrics to monitor | Questions to answer |
 |---|---|---|
-| Kết nối | Số connection đang mở, số connection mới, timeout, lỗi TLS | Có quá nhiều kết nối hoặc kết nối tồn tại quá lâu không? |
-| HTTP request | Request/giây, thời gian phản hồi, status code, kích thước dữ liệu | Request nào chậm hoặc lỗi? |
-| Tác vụ và thread | Thread đang bận, tổng thread, độ dài hàng đợi, tác vụ bị từ chối, thời gian chạy tác vụ | Máy chủ thiếu thread hay tác vụ bị nghẽn ở đâu? |
+| Connections | Open connections, new connections, timeouts, TLS errors | Are there too many connections or connections living too long? |
+| HTTP requests | Requests/second, response time, status codes, payload sizes | Which requests are slow or failing? |
+| Tasks and threads | Busy threads, total threads, queue depth, rejected tasks, task duration | Is the server short on threads, or where are tasks stalling? |
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-- **Số kết nối cao nhưng số thread bận thấp:** có thể nhiều client đang giữ keep-alive hoặc có kết nối chờ dữ liệu. Cần kiểm tra thời gian sống của kết nối và lưu lượng thực tế trước khi kết luận thread pool thiếu.
-- **Thread bận gần mức tối đa và request chậm:** kiểm tra servlet có chờ database, gọi HTTP service bên ngoài, khóa đồng bộ hoặc thao tác I/O blocking quá lâu không.
-- **Hàng đợi Executor tăng liên tục:** tác vụ đến nhanh hơn tốc độ pool xử lý. Cần tìm tác vụ chậm, giới hạn tài nguyên downstream và chính sách backpressure.
-- **HTTP response đã hoàn tất nhưng hàng đợi tác vụ nền vẫn tăng:** vấn đề có thể nằm ở Executor riêng của ứng dụng hoặc hệ thống xử lý nền, không nhất thiết ở connector HTTP.
+- **High connection count but low busy threads:** many clients may be holding keep-alive connections or connections waiting for data. Check connection lifetimes and actual traffic before concluding the thread pool is undersized.
+- **Busy threads near maximum and slow requests:** check whether servlets are waiting on databases, external HTTP calls, synchronization locks, or long blocking I/O.
+- **Continuously growing Executor queue:** tasks are arriving faster than the pool can process them. Look for slow tasks, downstream resource limits, and backpressure policies.
+- **HTTP responses complete quickly, yet background task queue keeps growing:** the bottleneck may lie in an application-specific Executor or background processing system rather than the HTTP connector.
 
-Access log thường ghi từng HTTP request. Vì một kết nối có thể mang nhiều request, số dòng access log không phải số kết nối. Tương tự, số thread bận không phải số request đã nhận trong một khoảng thời gian. Khi dùng JMX, có thể đối chiếu số liệu của `GlobalRequestProcessor` (ví dụ số request, lỗi và thời gian xử lý) với số liệu `ThreadPool` (ví dụ số thread hiện tại và số thread bận), đồng thời quan sát pool database và các dịch vụ phụ thuộc.
+Access logs usually record individual HTTP requests. Because one connection can carry many requests, the number of access log lines is not the connection count. Likewise, the number of busy threads is not the number of requests received over a time window. Using JMX, you can correlate `GlobalRequestProcessor` metrics (such as request counts, errors, and processing time) with `ThreadPool` metrics (such as current and busy thread counts), while also observing database pools and dependent services.
 
-## 7. Ví dụ tổng hợp: một kết nối, nhiều request và một tác vụ nền
+## 7. Combined example: one connection, multiple requests, and a background task
 
-Giả sử người dùng mở trang danh sách sản phẩm rồi đặt hàng:
+Suppose a user opens a product listing page and places an order:
 
-1. Trình duyệt mở một kết nối HTTPS tới Tomcat.
-2. Trên kết nối HTTP/1.1 keep-alive đó, trình duyệt lần lượt gửi `GET /products`, `GET /cart` và `POST /orders`.
-3. Tomcat xử lý từng request và gửi response tương ứng. Các lượt xử lý có thể dùng những thread khác nhau trong pool; không có cam kết một thread gắn với kết nối đó.
-4. Khi `POST /orders` hoàn tất việc tạo đơn, ứng dụng có thể đưa việc gửi email xác nhận vào một Executor hoặc hàng đợi công việc.
-5. Response tạo đơn có thể được gửi về trình duyệt trước khi tác vụ gửi email hoàn tất, nếu nghiệp vụ cho phép thiết kế như vậy.
+1. The browser opens an HTTPS connection to Tomcat.
+2. Over that HTTP/1.1 keep-alive connection, the browser sequentially sends `GET /products`, `GET /cart`, and `POST /orders`.
+3. Tomcat processes each request and sends the corresponding response. Each processing cycle may use different threads from the pool; there is no guarantee that one thread is pinned to that connection.
+4. Once `POST /orders` finishes creating the order, the application can offload sending the confirmation email to an Executor or work queue.
+5. The order creation response can be returned to the browser before the email-sending task finishes, if the business design allows it.
 
-Trong ví dụ này có một kết nối TCP, ba HTTP request và ít nhất một tác vụ nền. Nếu trang web dùng HTTP/2, ba request có thể được truyền trên các stream của cùng một kết nối và có thể được xử lý chồng lấn.
+In this example, there is one TCP connection, three HTTP requests, and at least one background task. If the site uses HTTP/2, the three requests can be transmitted on streams of the same connection and may be processed with overlap.
 
-Tác vụ gửi email có thể tiếp tục sau khi response HTTP đã được gửi. Nếu đây là tác vụ quan trọng về nghiệp vụ, ứng dụng nên cân nhắc hàng đợi bền vững và cơ chế retry; chỉ đưa một `Runnable` vào thread pool trong bộ nhớ không bảo đảm tác vụ sẽ sống sót khi tiến trình Tomcat dừng đột ngột.
+The email-sending task can continue after the HTTP response has been sent. If this task is business-critical, the application should consider a durable queue and retry mechanism; simply submitting a `Runnable` to an in-memory thread pool does not guarantee the task will survive if the Tomcat process stops abruptly.
 
-## 8. Cách ghi nhớ khi thiết kế và vận hành
+## 8. How to keep this clear during design and operations
 
-Hãy đặt câu hỏi theo đúng lớp:
+Ask questions at the right layer:
 
-- Khi cần biết có bao nhiêu client đang giữ socket, hãy xem **kết nối**.
-- Khi cần biết endpoint nào được gọi, trả status gì và mất bao lâu, hãy xem **HTTP request**.
-- Khi cần biết thread nào đang bận, hàng đợi nào bị nghẽn và công việc nào chạy lâu, hãy xem **tác vụ xử lý**.
+- When you need to know how many clients are holding sockets, look at **connections**.
+- When you need to know which endpoints are called, what statuses are returned, and how long they take, look at **HTTP requests**.
+- When you need to know which threads are busy, which queues are backed up, and which work runs long, look at **processing tasks**.
 
-Trong Apache Tomcat, Connector quản lý giao tiếp mạng và giao thức HTTP, Catalina quản lý vòng đời và định tuyến request tới thành phần web, còn thread pool/Executor cung cấp luồng thực thi cho công việc. Hiểu ranh giới này giúp chọn đúng chỉ số, điều chỉnh đúng giới hạn và khoanh vùng sự cố nhanh hơn.
-
+In Apache Tomcat, the Connector manages network communication and the HTTP protocol, Catalina manages component lifecycles and routes requests to web components, and the thread pool/Executor provides execution threads for work. Understanding these boundaries helps you choose the right metrics, tune the right limits, and isolate incidents faster.

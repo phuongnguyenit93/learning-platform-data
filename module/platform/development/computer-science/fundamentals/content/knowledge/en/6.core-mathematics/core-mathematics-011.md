@@ -1,39 +1,39 @@
-# Số học modulo và ứng dụng trong chỉ mục vòng, băm, kiểm tra chia hết
+# Modular Arithmetic and Applications in Circular Indexing, Hashing, and Divisibility Checks
 
-Một bộ đệm gồm tám ô cần quay lại ô 0 sau khi ghi vào ô 7. Một bảng băm có 11 ngăn cần ánh xạ mã khóa thành chỉ số ngăn. Một chương trình nhận chuỗi số dài hàng nghìn chữ số cần kiểm tra chia hết cho 7 mà không giữ được cả số trong kiểu nguyên 64 bit. Ba vấn đề này đều có thể dùng **phép modulo**, tức phép lấy phần dư.
+An eight-slot buffer needs to wrap back to slot 0 after writing to slot 7. An 11-bucket hash table needs to map key hashes to bucket indices. A program receiving a number string thousands of digits long needs to check divisibility by 7 without fitting the whole number into a 64-bit integer. All three problems can use **modulo**, the remainder operation.
 
-Trong chương *Toán học cốt lõi* của nền tảng khoa học máy tính, số học modulo là cầu nối giữa phép chia có dư, suy luận logic và cách xây dựng thuật toán, cấu trúc dữ liệu, hệ thống lưu trữ hoặc truyền dữ liệu. Để dùng đúng, ta phải hiểu không chỉ công thức mà cả **quy ước phần dư đối với số âm**, **những thông tin bị mất khi nhiều số cho cùng phần dư**, và **các điều kiện để phép biến đổi đồng dư hợp lệ**.
+Within the *Core Mathematics* chapter of computer science foundations, modular arithmetic bridges Euclidean division, logical reasoning, and the design of algorithms, data structures, storage systems, and data transmission. To use it properly, we must understand not only formulas, but also **remainder conventions for negative numbers**, **what information is discarded when many integers share a remainder**, and **conditions under which congruence transformations stay valid**.
 
-## 1. Định nghĩa modulo bằng phép chia Euclid
+## 1. Defining Modulo via Euclidean Division
 
-Với một số nguyên `a` và một số nguyên dương `m`, tồn tại duy nhất hai số nguyên `q` và `r` sao cho:
+For any integer `a` and positive integer `m`, there exist unique integers `q` and `r` such that:
 
 \[
 a=qm+r,\qquad 0\le r<m.
 \]
 
-Số `r` là **phần dư Euclid** của `a` khi chia cho `m`, ký hiệu `a\bmod m`. Số `m` được gọi là **môđun (modulus)**.
+The number `r` is the **Euclidean remainder** of `a` divided by `m`, written `a\bmod m`. The number `m` is called the **modulus**.
 
-Ví dụ:
+Example:
 
 \[
 23=4\cdot5+3\quad\Longrightarrow\quad23\bmod5=3.
 \]
 
-Số 23 nằm trong cùng lớp phần dư modulo 5 với 3, 8, 13 hoặc 18.
+The integer 23 lies in the same remainder class modulo 5 as 3, 8, 13, or 18.
 
-### Tính phần dư khi số bị chia âm
+### Remainder When the Dividend Is Negative
 
-Vì phần dư Euclid phải nằm trong `[0,m)` khi `m>0`:
+Because the Euclidean remainder must lie in `[0,m)` when `m>0`:
 
 \[
 -7=(-2)\cdot5+3
 \quad\Longrightarrow\quad(-7)\bmod5=3.
 \]
 
-Nếu dùng thương `-1` do cắt `-7/5=-1{,}4` về 0, ta nhận phần dư `-2`. Đó là **quy ước phần dư khác**, không phải phần dư Euclid của định nghĩa đang dùng.
+If we instead used quotient `-1` by truncating `-7/5=-1.4` toward 0, we would get remainder `-2`. That is a **different remainder convention**, not the Euclidean remainder used here.
 
-| `a` | `m` | Cách phân tích thành `qm+r` | `a\bmod m` |
+| `a` | `m` | Decomposition `qm+r` | `a\bmod m` |
 | ---: | ---: | --- | ---: |
 | 23 | 5 | `23=4\cdot5+3` | 3 |
 | 25 | 5 | `25=5\cdot5+0` | 0 |
@@ -42,11 +42,11 @@ Nếu dùng thương `-1` do cắt `-7/5=-1{,}4` về 0, ta nhận phần dư `-
 | −1 | 8 | `-1=(-1)\cdot8+7` | 7 |
 | 202 | 1 | `202=202\cdot1+0` | 0 |
 
-**Giới hạn:** Phép modulo trong bài được định nghĩa với `m>0`. Phép chia cho 0 không xác định; các ngôn ngữ có thể có quy ước riêng với môđun âm, nên không dùng môđun âm trong các ví dụ.
+**Scope limit:** modulo in this lesson is defined for `m>0`. Division by 0 is undefined; languages may have varying conventions for negative moduli, so negative moduli are not used in these examples.
 
-### Toán tử `%` có giống modulo toán học không?
+### Does the `%` Operator Match Mathematical Modulo?
 
-Trong Python, với `m` dương, `a % m` cho phần dư Euclid:
+In Python, for positive `m`, `a % m` returns the Euclidean remainder:
 
 ```python
 print(23 % 5)    # 3
@@ -54,31 +54,31 @@ print(-7 % 5)    # 3
 print(-1 % 8)    # 7
 ```
 
-Trong Java, JavaScript, C và C++ hiện đại, phép `%` đối với số nguyên thường dùng thương **cắt về 0**, nên `-7 % 5` cho `-2`. Điều này đặc biệt quan trọng khi mã băm hoặc bước di chuyển có thể âm.
+In Java, JavaScript, C, and modern C++, integer `%` uses division **truncated toward 0**, so `-7 % 5` gives `-2`. This matters especially when hash codes or index steps can be negative.
 
-Để chuẩn hóa phần dư trên một ngôn ngữ có kiểu phần dư âm, với `m>0` ta có thể làm:
+To normalize a remainder in a language with negative remainders, for `m>0` do:
 
 ```text
 r = a % m
 if r < 0:
     r = r + m
-// Bây giờ 0 <= r < m
+// Now 0 <= r < m
 ```
 
-Biểu thức `((a % m) + m) % m` cũng thường được sử dụng, nhưng trong kiểu nguyên có giới hạn, phép cộng trung gian có thể **tràn số** khi `m` gần giá trị tối đa. Java có phương thức `Math.floorMod(a, m)` cho các kiểu nguyên hỗ trợ. Cần xem ngữ nghĩa thực tế của ngôn ngữ và kiểu dữ liệu trước khi triển khai.
+The expression `((a % m) + m) % m` is also common, though in fixed-width integer types the intermediate addition can **overflow** if `m` is near the type's maximum. Java provides `Math.floorMod(a, m)` for supported integer types. Check the actual semantics of your language and integer type before implementing.
 
-## 2. Đồng dư: nhiều số nguyên thuộc cùng một lớp
+## 2. Congruence: Many Integers Belonging to the Same Class
 
-Ta nói `a` và `b` **đồng dư modulo `m`** nếu hiệu của chúng chia hết cho `m`:
+We say `a` and `b` are **congruent modulo `m`** if their difference is divisible by `m`:
 
 \[
 \boxed{a\equiv b\pmod m
 \iff m\mid(a-b)}.
 \]
 
-Tương đương, chúng có cùng phần dư khi chia cho `m`.
+Equivalently, they leave the same remainder upon division by `m`.
 
-Ví dụ:
+Examples:
 
 \[
 17\equiv2\pmod5,\qquad
@@ -86,13 +86,13 @@ Ví dụ:
 102\equiv2\pmod5.
 \]
 
-Với môđun 5, chỉ có năm lớp phần dư, đại diện bởi `0,1,2,3,4`. Mỗi lớp chứa **vô số số nguyên**. Quan hệ đồng dư có tính phản xạ, đối xứng và bắc cầu nên là một **quan hệ tương đương**.
+Modulo 5, there are only five residue classes, represented by `0,1,2,3,4`. Each class holds **infinitely many integers**. Congruence is reflexive, symmetric, and transitive, making it an **equivalence relation**.
 
-Điều này giải thích lý do modulo hữu ích để đưa vô số giá trị đầu vào vào một tập vị trí hữu hạn. Nó cũng cho thấy **phần dư không đủ để khôi phục giá trị ban đầu**: biết `a\bmod5=2` không phân biệt được 2, 7, 12, 17 hay −3.
+This explains why modulo is useful for mapping infinitely many inputs into finitely many slots. It also shows that **the remainder alone cannot recover the original value**: knowing `a\bmod5=2` cannot distinguish 2, 7, 12, 17, or −3.
 
-### Các phép tính bảo toàn đồng dư
+### Operations That Preserve Congruence
 
-Nếu `a\equiv b\pmod m` và `c\equiv d\pmod m` thì:
+If `a\equiv b\pmod m` and `c\equiv d\pmod m`, then:
 
 \[
 \begin{aligned}
@@ -102,7 +102,7 @@ ac&\equiv bd\pmod m.
 \end{aligned}
 \]
 
-Với số nguyên `k\ge0`, còn có `a^k\equiv b^k\pmod m`. Do đó:
+For integers `k\ge0`, we also have `a^k\equiv b^k\pmod m`. Therefore:
 
 \[
 (a+b)\bmod m
@@ -114,27 +114,27 @@ Với số nguyên `k\ge0`, còn có `a^k\equiv b^k\pmod m`. Do đó:
 =((a\bmod m)(b\bmod m))\bmod m.
 \]
 
-Ví dụ, `12345\bmod7=4` và `98765\bmod7=2`, nên:
+For example, `12345\bmod7=4` and `98765\bmod7=2`, so:
 
 \[
 (12345+98765)\bmod7=(4+2)\bmod7=6.
 \]
 
-Khi xử lý số rất lớn, ta có thể **giữ phần dư của kết quả trung gian** thay vì phải lưu toàn bộ số.
+When processing huge numbers, we can **keep intermediate remainders** instead of storing the entire number.
 
-### Không thể chia hai vế tùy ý
+### You Cannot Divide Both Sides Arbitrarily
 
-Xét:
+Consider:
 
 \[
 2x\equiv2\pmod6.
 \]
 
-Cả `x=1` và `x=4` đều là nghiệm vì `2\cdot1=2` và `2\cdot4=8\equiv2\pmod6`. Nếu chia hai vế cho 2 rồi kết luận `x\equiv1\pmod6` thì sẽ bỏ mất nghiệm `x=4`.
+Both `x=1` and `x=4` are solutions because `2\cdot1=2` and `2\cdot4=8\equiv2\pmod6`. Dividing both sides by 2 and concluding `x\equiv1\pmod6` loses the solution `x=4`.
 
-Phép khử nhân tử `c` trong `ca\equiv cb\pmod m` chỉ giữ nguyên môđun `m` khi `\gcd(c,m)=1`. Khi đó `c` có **nghịch đảo nhân modulo `m`**.
+Canceling a factor `c` in `ca\equiv cb\pmod m` preserves the modulus `m` only when `\gcd(c,m)=1`. Then `c` has a **multiplicative inverse modulo `m`**.
 
-Ví dụ, `3\cdot5=15\equiv1\pmod7`, nên nghịch đảo của 3 modulo 7 là 5. Ta giải:
+For example, `3\cdot5=15\equiv1\pmod7`, so the inverse of 3 modulo 7 is 5. We solve:
 
 \[
 3x\equiv6\pmod7
@@ -142,27 +142,27 @@ Ví dụ, `3\cdot5=15\equiv1\pmod7`, nên nghịch đảo của 3 modulo 7 là 5
 x\equiv5\cdot6\equiv2\pmod7.
 \]
 
-## 3. Đồng hồ và chu kỳ: trực giác về phép quay vòng
+## 3. Clocks and Cycles: Intuition for Wrap-Around
 
-Với một vòng `N>0` vị trí đánh số từ `0` đến `N-1`, sau bước di chuyển `k` từ vị trí `i`:
+With a ring of `N>0` positions numbered `0` through `N-1`, after stepping `k` units from position `i`:
 
 \[
 \boxed{j=(i+k)\bmod N}.
 \]
 
-Với đồng hồ 12 vị trí theo quy ước `0,\ldots,11`, bắt đầu ở 10 và đi thêm 5 giờ sẽ tới `(10+5)\bmod12=3`.
+On a 12-position clock numbered `0,\ldots,11`, starting at 10 and advancing 5 hours reaches `(10+5)\bmod12=3`.
 
-Nếu mặt đồng hồ hiển thị **1 đến 12**, công thức phải điều chỉnh:
+If a clock face displays **1 through 12**, the formula adjusts to:
 
 \[
-h_{\text{mới}}=1+((h-1+k)\bmod12).
+h_{\text{new}}=1+((h-1+k)\bmod12).
 \]
 
-Ví dụ đi từ 12 thêm 1 giờ cho `1+((12-1+1)\bmod12)=1`.
+For example, advancing 1 hour from 12 gives `1+((12-1+1)\bmod12)=1`.
 
-Với ngày trong tuần, nếu chọn `0` là thứ Hai và `6` là Chủ nhật, sau `k` ngày sẽ có chỉ số `(day+k)\bmod7`. Đây là mô hình **đếm các bước theo chu kỳ**; phép tính thời gian thực tế còn phải xét múi giờ, lịch và việc một ngày địa phương có thể không kéo dài đúng 24 giờ.
+For days of the week, taking `0` as Monday and `6` as Sunday, `k` days later gives index `(day+k)\bmod7`. This models **cyclic step counting**; real calendar calculations must also account for time zones, calendars, and days that do not last exactly 24 local hours.
 
-| Vị trí `i` trên vòng 5 ô | Bước `k` | Kết quả `(i+k)\bmod5` |
+| Position `i` on a 5-slot ring | Step `k` | Result `(i+k)\bmod5` |
 | ---: | ---: | ---: |
 | 0 | 1 | 1 |
 | 3 | 1 | 4 |
@@ -170,55 +170,55 @@ Với ngày trong tuần, nếu chọn `0` là thứ Hai và `6` là Chủ nhậ
 | 0 | −1 | 4 |
 | 2 | 12 | 4 |
 
-Một số thứ tự tuyệt đối như 7, 15 và 23 đều trỏ đến ô 7 khi `N=8`. Vì vậy, modulo **giữ lại vị trí trên vòng nhưng làm mất số vòng đã đi qua**. Điều này sẽ quan trọng khi thiết kế bộ đệm vòng và xử lý gói tin có số thứ tự quay vòng.
+Absolute sequence numbers 7, 15, and 23 all map to slot 7 when `N=8`. Thus modulo **keeps the position on the ring while discarding the lap count**. This matters when designing ring buffers and handling wrapping packet sequence numbers.
 
-## 4. Chỉ mục vòng trong mảng và bộ đệm
+## 4. Circular Indexing in Arrays and Buffers
 
-Với mảng `A` có `N>0` phần tử, chỉ số hợp lệ là `0,\ldots,N-1`. Nếu muốn đi sang phần tử kế tiếp rồi quay về đầu:
+For an array `A` of `N>0` elements, valid indices are `0,\ldots,N-1`. To advance to the next slot and wrap back to the start:
 
 \[
-i_{\text{kế tiếp}}=(i+1)\bmod N.
+i_{\text{next}}=(i+1)\bmod N.
 \]
 
-Khi đi lùi một ô: `(i-1)\bmod N`. Với chỉ số 0 và mảng 5 phần tử, kết quả là 4 theo **phần dư Euclid**; một ngôn ngữ trả `-1 % 5 = -1` sẽ cần chuẩn hóa trước khi truy cập.
+Stepping backward one slot: `(i-1)\bmod N`. From index 0 on a 5-element array, the **Euclidean remainder** is 4; in a language returning `-1 % 5 = -1`, normalization is required before indexing.
 
-### Hàng đợi vòng (ring queue)
+### Ring Queue
 
-Một hàng đợi FIFO (vào trước, ra trước) có thể được triển khai trên mảng `data` với dung lượng cố định `N`, giữ:
+A FIFO (first-in, first-out) queue can be implemented over a fixed-capacity array `data` of size `N`, tracking:
 
-- `head`: chỉ số của phần tử đầu tiên;
-- `size`: số phần tử hiện đang lưu, từ 0 đến `N`;
-- `tail=(head+size)\bmod N`: vị trí sẽ ghi phần tử mới nếu còn chỗ.
+- `head`: index of the front element;
+- `size`: count of currently stored elements, from 0 to `N`;
+- `tail=(head+size)\bmod N`: slot where the next element will be written if space remains.
 
-Các bất biến:
+Invariants:
 
 \[
 N>0,\quad 0\le head<N,\quad0\le size\le N.
 \]
 
-Khi thêm phần tử, chương trình ghi tại `tail` và tăng `size`. Khi lấy phần tử, chương trình đọc tại `head`, tăng `head` theo modulo và giảm `size`. Không cần dịch toàn bộ các phần tử về đầu mảng.
+On push, write at `tail` and increment `size`. On pop, read at `head`, advance `head` modulo `N`, and decrement `size`. No shifting of remaining elements toward the front is needed.
 
-### Cài đặt Python
+### Python Implementation
 
 ```python
 class RingQueue:
     def __init__(self, capacity: int):
         if capacity <= 0:
-            raise ValueError("capacity phải dương")
+            raise ValueError("capacity must be positive")
         self.data = [None] * capacity
         self.head = 0
         self.size = 0
 
     def push(self, value):
         if self.size == len(self.data):
-            raise OverflowError("Hàng đợi đầy")
+            raise OverflowError("Queue is full")
         tail = (self.head + self.size) % len(self.data)
         self.data[tail] = value
         self.size += 1
 
     def pop(self):
         if self.size == 0:
-            raise IndexError("Hàng đợi rỗng")
+            raise IndexError("Queue is empty")
         value = self.data[self.head]
         self.data[self.head] = None
         self.head = (self.head + 1) % len(self.data)
@@ -231,53 +231,53 @@ q.push("A")
 q.push("B")
 q.push("C")
 print(q.pop())                    # A
-q.push("D")                       # D dùng lại ô vừa trống
+q.push("D")                       # D reuses the freed slot
 print(q.pop(), q.pop(), q.pop())  # B C D
 ```
 
-Mảng `data` có `N` ô, nên dùng `O(N)` bộ nhớ. Các thao tác `push` và `pop` tốn `O(1)` thời gian trong mô hình truy cập mảng theo chỉ số và phép tính trên số nguyên kích thước cố định.
+The `data` array has `N` slots, using `O(N)` memory. `push` and `pop` take `O(1)` time under random-access array indexing and fixed-width integer arithmetic.
 
-### Vì sao cần `size` hoặc cờ đầy?
+### Why Do We Need `size` or a Full Flag?
 
-Nếu chỉ lưu hai chỉ số `head` và `tail` với quy tắc vòng đơn giản, trường hợp **rỗng** và **đầy** có thể có cùng `head=tail`. Ví dụ, lúc hàng đợi rỗng `head=tail=0`; sau đúng `N` lần thêm, vị trí ghi cũng trở về 0. Không thể suy ra trạng thái đầy/rỗng chỉ từ hai vị trí mà thiếu quy ước bổ sung.
+If only `head` and `tail` are stored with simple wrap-around, **empty** and **full** can both have `head=tail`. Initially `head=tail=0` when empty; after `N` pushes, the next write index wraps back to 0. One cannot distinguish empty from full using only those two indices without an extra convention.
 
-Có các cách thiết kế phổ biến: lưu `size` như ví dụ, lưu cờ đầy, dùng bộ đếm tăng tuyệt đối hoặc dành một ô không bao giờ chứa dữ liệu để phân biệt hai trạng thái. Mỗi cách có đánh đổi về dung lượng sử dụng và đồng bộ.
+Common designs include tracking `size` as above, storing a `full` flag, keeping monotonic absolute counters, or sacrificing one empty slot to separate the two states. Each trades off usable capacity and synchronization complexity.
 
-**Chính sách khi đầy** phải được công bố: hàng đợi ở trên **báo lỗi**, còn bộ đệm log “chỉ giữ `N` bản ghi gần nhất” có thể **ghi đè bản ghi cũ nhất**. Modulo tính ra cùng một chỉ số cho cả hai trường hợp, nhưng không quyết định được hành vi nghiệp vụ.
+**Full-buffer policy** must be stated explicitly: the queue above **raises an error**, whereas a log buffer keeping "only the latest `N` entries" may **overwrite the oldest entry**. Modulo computes the exact same slot index in both cases; it does not dictate the business policy.
 
 ```mermaid
 flowchart TD
-    A["Đã có head, size, capacity"] --> B{"size < capacity?"}
-    B -- "Có" --> C["tail = (head + size) mod capacity"]
-    C --> D["Ghi data[tail], tăng size"]
-    B -- "Không" --> E["Báo đầy hoặc dùng chính sách ghi đè"]
-    D --> F["Dữ liệu theo thứ tự FIFO"]
+    A["Given head, size, capacity"] --> B{"size < capacity?"}
+    B -- "Yes" --> C["tail = (head + size) mod capacity"]
+    C --> D["Write data[tail], increment size"]
+    B -- "No" --> E["Report full or apply overwrite policy"]
+    D --> F["Data stays in FIFO order"]
 ```
 
-### Bộ đệm vòng trong hệ thống thực tế
+### Ring Buffers in Real Systems
 
-- **Âm thanh/video:** dữ liệu mẫu được nhận liên tục, lưu tạm để tiến trình phát hoặc xử lý tiêu thụ.
-- **Log sự kiện:** chỉ giữ một số lượng bản ghi gần nhất để điều tra sự cố.
-- **Mạng:** đệm gói đến và gói chờ xử lý trong phạm vi dung lượng hữu hạn.
-- **Bộ lập lịch:** dùng vòng chỉ mục để luân phiên qua danh sách tác vụ.
+- **Audio/video:** sample streams arrive continuously and buffer temporarily for playback or processing consumers.
+- **Event logs:** keep a bounded tail of recent records for incident debugging.
+- **Networking:** buffer incoming and outbound packets within finite capacity.
+- **Schedulers:** cycle through task slots via modular indexing.
 
-Modulo chỉ giúp quản lý vị trí lưu trữ; nó **không tự xử lý truy cập đồng thời**. Trong nhiều luồng, tăng `size` và cập nhật `head` có thể cần khóa, thao tác nguyên tử hoặc giao thức đồng bộ. Hệ điều hành còn có thể làm một tiến trình chạy chậm khiến bộ đệm đầy: khi đó cần chính sách chờ, bỏ dữ liệu hoặc điều chỉnh tốc độ.
+Modulo only manages storage indices; it **does not handle concurrent access by itself**. Across multiple threads, updating `size` and `head` may require locks, atomic operations, or synchronization protocols. OS scheduling delays on one thread can also fill the buffer, requiring blocking, dropping, or backpressure policies.
 
-## 5. Băm: ánh xạ khóa vào ngăn hữu hạn
+## 5. Hashing: Mapping Keys into Finite Buckets
 
-**Hàm băm (hash function)** ánh xạ một khóa `k` thành một mã băm `h(k)`. Với bảng có `m>0` ngăn, một công thức xác định ngăn thường dùng là:
+A **hash function** maps a key `k` to a hash code `h(k)`. For a table with `m>0` buckets, a common bucket-index formula is:
 
 \[
 \boxed{\operatorname{bucket}(k)=h(k)\bmod m}.
 \]
 
-Nếu `h(k)` là mã số nguyên có thể âm, ta phải chuẩn hóa phần dư theo hợp đồng chỉ số từ `0` đến `m-1`.
+If `h(k)` can be a negative integer, normalize the remainder to fit the `0` through `m-1` index contract.
 
-### Ví dụ: khóa nguyên và năm ngăn
+### Example: Integer Keys and Five Buckets
 
-Để minh họa, giả sử `h(k)=k` và `m=5`:
+For illustration, take `h(k)=k` and `m=5`:
 
-| Khóa | `h(k)\bmod5` | Ngăn |
+| Key | `h(k)\bmod5` | Bucket |
 | ---: | ---: | ---: |
 | 12 | 2 | 2 |
 | 17 | 2 | 2 |
@@ -285,78 +285,78 @@ Nếu `h(k)` là mã số nguyên có thể âm, ta phải chuẩn hóa phần d
 | 31 | 1 | 1 |
 | 42 | 2 | 2 |
 
-Ba khóa `12`, `17` và `42` có cùng phần dư 2. Đây là **va chạm băm (collision)**. Các khóa không trở thành bằng nhau chỉ vì ánh xạ đến cùng một ngăn.
+Keys `12`, `17`, and `42` all map to remainder 2. This is a **hash collision**. Keys do not become equal merely because they hash to the same bucket.
 
-Theo **nguyên lý Dirichlet (pigeonhole principle)**, nếu có nhiều hơn `m` khóa phân biệt thì ít nhất hai khóa phải được ánh xạ vào cùng một trong `m` ngăn. Nhưng ngay khi số khóa chưa vượt `m`, va chạm vẫn **có thể** xảy ra nếu hàm băm hoặc phân bố khóa không đều.
+By the **pigeonhole principle**, more than `m` distinct keys guarantee at least two keys share one of the `m` buckets. Even before exceeding `m` keys, collisions can **still** occur due to the hash function or skewed key distributions.
 
-### Hai cách xử lý va chạm
+### Two Collision-Resolution Approaches
 
-**Liên kết theo ngăn (separate chaining).** Mỗi ngăn lưu nhiều phần tử bằng danh sách hoặc cấu trúc khác. Khi tra cứu, chương trình chọn ngăn theo modulo rồi so sánh **khóa gốc** với các phần tử trong ngăn.
+**Separate chaining.** Each bucket holds multiple entries via a list or another structure. On lookup, pick the bucket by modulo and compare the **actual key** against entries in that bucket.
 
-**Địa chỉ mở (open addressing).** Mỗi ngăn chỉ giữ một phần tử. Khi ngăn đã bị chiếm, chương trình thử vị trí khác theo quy tắc. Ví dụ, **thăm dò tuyến tính (linear probing)**:
+**Open addressing.** Each bucket holds at most one entry. When a bucket is occupied, probe alternative slots by rule. For example, **linear probing**:
 
 \[
 \operatorname{probe}(k,j)=(h(k)+j)\bmod m,\qquad j=0,1,\ldots,m-1.
 \]
 
-Với `h(k)=12,m=5`, chuỗi thử là `2,3,4,0,1`. Khi không còn ngăn trống, chiến lược địa chỉ mở phải xử lý trường hợp bảng đầy, thường bằng mở rộng bảng và băm lại các khóa.
+With `h(k)=12,m=5`, the probe sequence is `2,3,4,0,1`. When no free slot remains, open addressing must handle a full table, typically by resizing and rehashing keys.
 
-Thời gian thêm/tra cứu trong bảng băm có thể là `O(1)` **trung bình hoặc kỳ vọng** khi hàm băm phân bố tốt và hệ số tải được kiểm soát. Trường hợp xấu có thể tốn `O(n)` nếu xảy ra quá nhiều va chạm hoặc chuỗi thăm dò rất dài.
+Hash-table insertion/lookup can run in `O(1)` **average or expected** time when the hash distributes well and load factor is controlled. Worst-case operations can cost `O(n)` under severe collisions or long probe chains.
 
-### Hệ số tải và việc chọn số ngăn
+### Load Factor and Choosing Bucket Count
 
-Hệ số tải thường ký hiệu:
+The load factor is usually written:
 
 \[
 \alpha=\frac{n}{m},
 \]
 
-trong đó `n` là số phần tử và `m` là số ngăn. Khi `n` tăng trong khi `m` giữ nguyên, chi phí xử lý va chạm thường tăng. Thư viện bảng băm có thể mở rộng mảng ngăn và **phân phối lại khóa**.
+where `n` is entry count and `m` is bucket count. As `n` rises with fixed `m`, collision-handling cost increases. Hash-table libraries resize the bucket array and **rehash** keys.
 
-Không có quy tắc “số ngăn luôn phải là số nguyên tố” cho mọi thiết kế. Môđun nguyên tố có ích cho một số dạng hàm băm và thăm dò; kích thước lũy thừa 2 cũng có thể hiệu quả nếu mã băm được trộn bit phù hợp. Độ đều thực tế phụ thuộc khóa, hàm băm, quy tắc chọn ngăn và tải hệ thống.
+There is no universal rule that "bucket count must always be prime". Prime moduli help certain hash functions and probing schemes; power-of-two sizes can also work well when hash bits are properly mixed. Practical uniformity depends on keys, hash function, bucket-selection rule, and workload.
 
-**Phân biệt:** Bảng băm phục vụ tra cứu không phải cơ chế mã hóa bảo mật. Phép `h(k)\bmod m` không bảo đảm tính duy nhất, không che giấu khóa, không tạo chữ ký số và không thay thế hàm băm mật mã.
+**Distinction:** lookup hash tables are not cryptographic security mechanisms. `h(k)\bmod m` does not guarantee uniqueness, hide keys, provide digital signatures, or replace cryptographic hash functions.
 
-## 6. Chia dữ liệu thành các phân vùng
+## 6. Partitioning Data into Shards
 
-Trong hệ thống lưu trữ hoặc truyền sự kiện, có thể chia dữ liệu vào `p` phân vùng và sử dụng:
+In storage or event-streaming systems, data can be routed into `p` partitions via:
 
 \[
 \operatorname{partition}(k)=h(k)\bmod p.
 \]
 
-Ví dụ `h(k)=25`:
+Example `h(k)=25`:
 
 \[
 25\bmod4=1,\qquad25\bmod5=0.
 \]
 
-Khi số phân vùng thay đổi từ 4 sang 5, khóa này chuyển từ phân vùng 1 sang 0. **Nhiều khóa khác cũng có thể đổi phân vùng**, khiến hệ thống phải điều phối hoặc di chuyển dữ liệu.
+When partition count changes from 4 to 5, this key moves from partition 1 to partition 0. **Many other keys will move partitions too**, forcing data rebalancing or migration.
 
-Các hệ thống cần thêm/bớt nút linh hoạt có thể chọn ánh xạ qua phân vùng logic, bảng điều phối hoặc **consistent hashing** thay vì dùng trực tiếp modulo theo số nút vật lý. Modulo là một thành phần toán học hữu ích, nhưng riêng nó không giải quyết độ cân bằng dữ liệu, tính nhất quán, thứ tự gói tin hay tránh xử lý trùng.
+Systems that add or remove nodes dynamically often route via logical partitions, lookup tables, or **consistent hashing** instead of taking modulo directly over physical node counts. Modulo is a handy mathematical primitive, yet by itself it does not solve load balance, consistency, packet ordering, or duplicate processing.
 
-Trong một luồng sự kiện, các yêu cầu có cùng khóa thường đi cùng phân vùng nếu hàm băm và số phân vùng giữ nguyên. Điều này có thể hỗ trợ xử lý theo khóa, nhưng cam kết về thứ tự còn phụ thuộc giao thức và nền tảng xử lý sự kiện.
+In an event stream, requests sharing the same key generally land in the same partition if hash function and partition count stay fixed. This aids per-key processing, though ordering guarantees still depend on the protocol and streaming platform.
 
-## 7. Kiểm tra chia hết bằng phần dư bằng 0
+## 7. Divisibility Checks via Zero Remainder
 
-Một số nguyên `a` **chia hết cho** số nguyên dương `d` khi tồn tại số nguyên `q` sao cho `a=qd`. Theo định nghĩa phép chia có dư:
+An integer `a` is **divisible by** a positive integer `d` if there exists an integer `q` such that `a=qd`. By the definition of Euclidean division:
 
 \[
 \boxed{d\mid a\iff a\bmod d=0}.
 \]
 
-Ví dụ:
+Examples:
 
-- `42\bmod7=0`: 42 chia hết cho 7;
-- `43\bmod7=1`: 43 không chia hết cho 7;
-- `(-42)\bmod7=0`: −42 vẫn chia hết cho 7.
+- `42\bmod7=0`: 42 is divisible by 7;
+- `43\bmod7=1`: 43 is not divisible by 7;
+- `(-42)\bmod7=0`: −42 is still divisible by 7.
 
-Ta thường dùng `a % d == 0` để kiểm tra số chẵn, quyết định thực hiện một việc sau mỗi `d` lượt, hoặc loại bỏ các ước trong thuật toán tìm số nguyên tố.
+We commonly write `a % d == 0` to test parity, trigger an action every `d` iterations, or filter factors when testing primality.
 
 ```python
 def divisible(a: int, d: int) -> bool:
     if d <= 0:
-        raise ValueError("d phải là số nguyên dương")
+        raise ValueError("d must be a positive integer")
     return a % d == 0
 
 
@@ -365,103 +365,103 @@ print(divisible(-42, 7))  # True
 print(divisible(43, 7))   # False
 ```
 
-Lưu ý `a\bmod d=0` là tính chất của **quan hệ chia hết**. Nó đúng khi `a` âm dù quy ước phần dư với số âm có thể khác nhau giữa các ngôn ngữ; điều kiện là phép chia được xác định và `d\ne0`.
+Note that `a\bmod d=0` expresses **divisibility**. It holds for negative `a` regardless of how a language defines negative remainders, provided division is defined and `d\ne0`.
 
-## 8. Giải thích các dấu hiệu chia hết từ cơ số 10
+## 8. Explaining Base-10 Divisibility Rules
 
-Với số tự nhiên có các chữ số `d_t\cdots d_1d_0`, tính từ phải sang trái:
+For a non-negative integer with decimal digits `d_t\cdots d_1d_0` from right to left:
 
 \[
 N=d_0+10d_1+10^2d_2+\cdots+10^td_t.
 \]
 
-Khi lấy modulo `m`, ta có thể thay `10,10^2,\ldots` bằng các phần dư tương ứng. Đây chính là lý do toán học của nhiều **dấu hiệu chia hết** đã học ở trường.
+Modulo `m`, we can replace `10,10^2,\ldots` by their respective remainders. This is the mathematical reason behind classic **divisibility tests**.
 
-### Chia hết cho 2 và 5
+### Divisibility by 2 and 5
 
-Vì `10\equiv0\pmod2` và `10\equiv0\pmod5`, mọi hạng tử có `10^i` với `i\ge1` đều chia hết cho 2 hoặc 5. Chỉ **chữ số cuối** có ảnh hưởng đến phần dư:
+Because `10\equiv0\pmod2` and `10\equiv0\pmod5`, every term with `10^i` for `i\ge1` is divisible by 2 or 5. Only the **last digit** affects the remainder:
 
-- Chia hết cho 2 khi chữ số cuối thuộc `0,2,4,6,8`.
-- Chia hết cho 5 khi chữ số cuối là `0` hoặc `5`.
+- Divisible by 2 when the last digit is in `0,2,4,6,8`.
+- Divisible by 5 when the last digit is `0` or `5`.
 
-### Chia hết cho 3 và 9
+### Divisibility by 3 and 9
 
-Vì `10\equiv1\pmod3` và `10\equiv1\pmod9` nên `10^i\equiv1` đối với cả hai môđun:
+Because `10\equiv1\pmod3` and `10\equiv1\pmod9`, `10^i\equiv1` for both moduli:
 
 \[
 N\equiv d_0+d_1+\cdots+d_t\pmod3
 \]
 
-và tương tự modulo 9. Vì vậy, **số chia hết cho 3 hoặc 9 khi tổng chữ số chia hết cho 3 hoặc 9**.
+and similarly modulo 9. Therefore, **a number is divisible by 3 or 9 iff the sum of its digits is divisible by 3 or 9**.
 
-Ví dụ `5724` có tổng chữ số `5+7+2+4=18`. Vì 18 chia hết cho 3 và 9 nên 5724 cũng chia hết cho cả 3 và 9.
+For example, `5724` has digit sum `5+7+2+4=18`. Since 18 is divisible by 3 and 9, 5724 is divisible by both 3 and 9.
 
-### Chia hết cho 4 và 8
+### Divisibility by 4 and 8
 
-Vì `100\equiv0\pmod4`, chỉ cần kiểm tra **hai chữ số cuối** để xác định một số thập phân có chia hết cho 4.
+Because `100\equiv0\pmod4`, only the **last two digits** determine divisibility by 4.
 
-Tương tự, `1000\equiv0\pmod8` nên chỉ cần kiểm tra **ba chữ số cuối** khi xét chia hết cho 8.
+Similarly, `1000\equiv0\pmod8`, so only the **last three digits** matter for divisibility by 8.
 
-Ví dụ `5724` có hai chữ số cuối là 24, chia hết cho 4. Ba chữ số cuối là 724; vì `724=8\cdot90+4` nên không chia hết cho 8.
+For example, `5724` ends in `24`, divisible by 4. Its last three digits are `724`; since `724=8\cdot90+4`, it is not divisible by 8.
 
-### Chia hết cho 11
+### Divisibility by 11
 
-Vì `10\equiv-1\pmod{11}`, các lũy thừa của 10 luân phiên đồng dư `1,-1,1,-1,\ldots`. Suy ra:
+Because `10\equiv-1\pmod{11}`, powers of 10 alternate `1,-1,1,-1,\ldots`. Hence:
 
 \[
 N\equiv d_0-d_1+d_2-d_3+\cdots\pmod{11}.
 \]
 
-Ví dụ số 121 có tổng xen kẽ `1-2+1=0` nên chia hết cho 11.
+For example, `121` has alternating sum `1-2+1=0`, so it is divisible by 11.
 
-| Ước số | Cách kiểm tra trong hệ thập phân | Cơ sở đồng dư |
+| Divisor | Decimal digit test | Modular basis |
 | ---: | --- | --- |
-| 2 | Chữ số cuối chẵn | `10\equiv0\pmod2` |
-| 3 | Tổng chữ số chia hết cho 3 | `10\equiv1\pmod3` |
-| 4 | Hai chữ số cuối chia hết cho 4 | `100\equiv0\pmod4` |
-| 5 | Chữ số cuối là 0 hoặc 5 | `10\equiv0\pmod5` |
-| 8 | Ba chữ số cuối chia hết cho 8 | `1000\equiv0\pmod8` |
-| 9 | Tổng chữ số chia hết cho 9 | `10\equiv1\pmod9` |
-| 11 | Tổng chữ số có dấu cộng/trừ xen kẽ chia hết cho 11 | `10\equiv-1\pmod{11}` |
+| 2 | Last digit is even | `10\equiv0\pmod2` |
+| 3 | Sum of digits divisible by 3 | `10\equiv1\pmod3` |
+| 4 | Last two digits divisible by 4 | `100\equiv0\pmod4` |
+| 5 | Last digit is 0 or 5 | `10\equiv0\pmod5` |
+| 8 | Last three digits divisible by 8 | `1000\equiv0\pmod8` |
+| 9 | Sum of digits divisible by 9 | `10\equiv1\pmod9` |
+| 11 | Alternating sum of digits divisible by 11 | `10\equiv-1\pmod{11}` |
 
-Những quy tắc này phụ thuộc vào **cơ số 10**. Nếu chuyển sang biểu diễn nhị phân hoặc hệ cơ số khác, phải xét lũy thừa của **cơ số mới** theo môđun đang quan tâm.
+These rules depend on **base 10**. In binary or another base, inspect powers of the **new base** under the target modulus.
 
-## 9. Kiểm tra số rất dài bằng cách cập nhật phần dư
+## 9. Checking Very Long Numbers by Updating the Remainder
 
-Giả sử một số nguyên không âm có 100.000 chữ số thập phân. Ta không cần chuyển cả chuỗi thành số nguyên 64 bit (vốn không chứa được) chỉ để hỏi nó có chia hết cho `d` hay không.
+Suppose a non-negative integer has 100,000 decimal digits. You do not need to convert the entire string into a 64-bit integer (which wouldn't fit) just to test divisibility by `d`.
 
-Nếu tiền tố đã đọc có phần dư `r` khi chia cho `d`, việc thêm chữ số mới `c` vào bên phải biến giá trị tiền tố `P` thành `10P+c`. Vì `P\equiv r\pmod d`:
+If the prefix read so far has remainder `r` modulo `d`, appending digit `c` on the right turns prefix value `P` into `10P+c`. Since `P\equiv r\pmod d`:
 
 \[
 10P+c\equiv10r+c\pmod d.
 \]
 
-Do đó, chỉ cần cập nhật:
+Thus we simply update:
 
 \[
-\boxed{r_{\text{mới}}=(10r+c)\bmod d}.
+\boxed{r_{\text{new}}=(10r+c)\bmod d}.
 \]
 
-### Ví dụ đọc lần lượt các chữ số của 5724 modulo 9
+### Example: Reading Digits of 5724 Modulo 9
 
-| Chữ số mới | Tiền tố đã đọc | Cập nhật phần dư | Phần dư |
+| New digit | Prefix read | Remainder update | Remainder |
 | ---: | --- | --- | ---: |
 | 5 | 5 | `(10\cdot0+5)\bmod9` | 5 |
 | 7 | 57 | `(10\cdot5+7)\bmod9` | 3 |
 | 2 | 572 | `(10\cdot3+2)\bmod9` | 5 |
 | 4 | 5724 | `(10\cdot5+4)\bmod9` | 0 |
 
-Kết quả 0 khẳng định 5724 chia hết cho 9, không cần giữ giá trị nguyên 5724 nếu đầu vào vốn đang đến dưới dạng chuỗi.
+Ending at 0 confirms 5724 is divisible by 9, without storing the full integer 5724 if the input arrives as a string.
 
-### Cài đặt bằng Python
+### Python Implementation
 
 ```python
 def divisible_decimal(number: str, divisor: int) -> bool:
-    """number gồm các chữ số 0-9, không dấu; divisor phải dương."""
+    """number contains digits 0-9, unsigned; divisor must be positive."""
     if divisor <= 0:
-        raise ValueError("divisor phải dương")
+        raise ValueError("divisor must be positive")
     if not number or any(ch not in "0123456789" for ch in number):
-        raise ValueError("number phải là chuỗi chữ số không rỗng")
+        raise ValueError("number must be a non-empty string of digits")
 
     r = 0
     for ch in number:
@@ -475,43 +475,43 @@ print(divisible_decimal("5724", 8))       # False
 print(divisible_decimal("000121", 11))    # True
 ```
 
-Hàm chấp nhận chữ số 0 ở đầu nhưng không nhận dấu âm, khoảng trắng, dấu cộng hoặc dấu phân cách; việc mở rộng định dạng thuộc về **hợp đồng xử lý đầu vào**.
+The function accepts leading zeros and rejects minus signs, whitespace, plus signs, or separators; extending supported formats belongs to the **input-handling contract**.
 
-### Chứng minh bằng bất biến
+### Invariant Proof
 
-Gọi `P_k` là giá trị của `k` chữ số đầu tiên, với `P_0=0`. Bất biến sau `k` chữ số là:
+Let `P_k` be the value of the first `k` digits, with `P_0=0`. The invariant after `k` digits is:
 
 \[
 0\le r_k<d,\qquad r_k\equiv P_k\pmod d.
 \]
 
-Ban đầu `r_0=0` nên bất biến đúng. Khi thêm chữ số `c`, ta có `P_{k+1}=10P_k+c`; việc cập nhật `r_{k+1}=(10r_k+c)\bmod d` giữ đồng dư và phần dư trong `[0,d)`. Khi xử lý hết chuỗi, `r=0` **khi và chỉ khi** toàn bộ số chia hết cho `d`.
+Initially `r_0=0`, so the invariant holds. Appending digit `c` gives `P_{k+1}=10P_k+c`; updating `r_{k+1}=(10r_k+c)\bmod d` preserves congruence and keeps the remainder in `[0,d)`. After all digits, `r=0` **if and only if** the whole number is divisible by `d`.
 
-Với `L` chữ số và `d` cố định vừa một kiểu số, chương trình thực hiện `O(L)` phép cập nhật và dùng `O(1)` biến trạng thái phụ. Nếu kiểu số có giới hạn, `10r+c` có thể tràn khi `d` quá lớn; cần chọn kiểu đủ rộng hoặc phép nhân modulo an toàn. Python dùng số nguyên có độ chính xác tùy ý, nhưng khi `d` rất lớn thì thời gian phép toán còn phụ thuộc số bit của `d`.
+For `L` digits and fixed `d` fitting in a machine word, this takes `O(L)` updates and `O(1)` auxiliary state variables. In fixed-width integer types, `10r+c` can overflow if `d` is huge; choose a wider type or overflow-safe modular arithmetic. Python uses arbitrary-precision integers, though for huge `d` operation time also scales with the bit length of `d`.
 
-## 10. Chữ số kiểm tra và giới hạn phát hiện lỗi
+## 10. Check Digits and Error-Detection Limits
 
-Modulo còn được dùng trong các **chữ số kiểm tra (check digits)**. Một ví dụ đơn giản: gửi dãy chữ số `d_1,\ldots,d_k` kèm một chữ số `c\in\{0,\ldots,9\}` sao cho:
+Modulo is also used in **check digits**. A simple example: transmit digits `d_1,\ldots,d_k` along with a digit `c\in\{0,\ldots,9\}` such that:
 
 \[
 (d_1+\cdots+d_k+c)\bmod10=0.
 \]
 
-Với dãy `5724`, tổng chữ số là 18, nên chọn `c=2` để tổng trở thành 20. Bên nhận có thể cộng toàn bộ chữ số `57242`, kiểm tra phần dư 0 rồi chấp nhận theo quy tắc.
+For `5724`, the digit sum is 18, so `c=2` brings the sum to 20. The receiver adds all digits of `57242`, checks remainder 0, and accepts per the rule.
 
-Nhưng nếu hoán đổi hai chữ số, tổng không thay đổi. Ví dụ dãy `75242` vẫn có tổng các chữ số là 20, nên quy tắc **không phát hiện** phép hoán đổi đó. Nó cũng có thể bỏ sót nhiều lỗi bù trừ nhau.
+Yet swapping two adjacent digits leaves the sum unchanged. For example, `75242` still sums to 20, so this rule **fails to detect** that transposition. It can also miss multiple errors that cancel out.
 
-Các chuẩn thực tế có thể dùng **trọng số theo vị trí**, phép tính đa thức modulo hoặc CRC để phát hiện những dạng lỗi được nhắm tới. Một checksum đơn giản không bảo đảm phát hiện mọi sai lệch và **không phải phương pháp xác thực chống giả mạo**. Cần phân biệt mục tiêu phát hiện lỗi ngẫu nhiên với yêu cầu bảo mật.
+Real standards use **positional weights**, polynomial arithmetic modulo, or CRC to detect targeted error classes. A simple checksum does not catch every corruption and **is not tamper-proof authentication**. Distinguish accidental error detection from security integrity.
 
-## 11. Liên hệ với thuật toán Euclid và ước chung lớn nhất
+## 11. Connection to Euclid's Algorithm and Greatest Common Divisor
 
-Phép chia có dư là nền tảng của thuật toán Euclid tìm **ước chung lớn nhất (GCD)**:
+Division with remainder underlies Euclid's algorithm for the **greatest common divisor (GCD)**:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b)
 \]
 
-với các giá trị `a,b>0` khi dùng dạng viết trên. Ví dụ:
+for `a,b>0` in this form. Example:
 
 \[
 \begin{aligned}
@@ -521,7 +521,7 @@ với các giá trị `a,b>0` khi dùng dạng viết trên. Ví dụ:
 \end{aligned}
 \]
 
-Phần dư cuối cùng khác 0 là 6, do đó `\gcd(48,18)=6`.
+The last non-zero remainder is 6, so `\gcd(48,18)=6`.
 
 ```python
 def gcd_euclid(a: int, b: int) -> int:
@@ -535,26 +535,26 @@ print(gcd_euclid(48, 18))   # 6
 print(gcd_euclid(-48, 18))  # 6
 ```
 
-GCD lý giải điều kiện tồn tại **nghịch đảo modulo**: một số nguyên `c` có nghịch đảo nhân modulo `m>1` nếu và chỉ nếu `\gcd(c,m)=1`. Đây là cơ sở quan trọng của phương trình đồng dư và một số thuật toán mã hóa, ngoài ba ứng dụng chính của bài.
+GCD explains when **modular inverses** exist: an integer `c` has a multiplicative inverse modulo `m>1` if and only if `\gcd(c,m)=1`. This underpins modular congruences and cryptographic algorithms beyond the three core applications in this lesson.
 
-## 12. Những lỗi dễ mắc khi dùng modulo
+## 12. Common Mistakes When Using Modulo
 
-| Lỗi thường gặp | Vì sao sai? | Cách kiểm tra |
+| Common mistake | Why is it wrong? | How to check |
 | --- | --- | --- |
-| Lấy `a % m` với `m=0` | Phép chia cho 0 không xác định | Kiểm tra `m>0` trước khi tính |
-| Dùng `-1 % 8` trực tiếp làm chỉ số trong ngôn ngữ trả phần dư âm | Có thể nhận −1 thay vì 7 | Chuẩn hóa theo phần dư Euclid |
-| Nhầm chỉ số vòng với số thứ tự sự kiện | Nhiều vòng khác nhau dùng cùng một ô | Lưu thêm thế hệ, bộ đếm tuyệt đối hoặc thời điểm |
-| Chỉ dùng `head=tail` để xác định rỗng | Đầy và rỗng có thể cùng chỉ số | Dùng `size`, cờ hoặc quy ước bỏ trống một ô |
-| Tưởng `hash % m` là duy nhất | Va chạm băm không tránh khỏi | Lưu khóa thật và xử lý va chạm |
-| Thay số ngăn mà không phân bố lại khóa | Kết quả modulo có thể thay đổi | Rehash/migrate khi đổi số ngăn |
-| Chia hai vế của đồng dư bất kỳ | Hệ số có thể không khả nghịch | Kiểm tra `\gcd(c,m)=1` trước khi khử |
-| Dùng kiểm tra tổng chữ số như chữ ký an toàn | Nhiều thay đổi cho cùng phần dư | Chọn mã kiểm tra hoặc cơ chế xác thực thích hợp |
-| Không xét tràn số ở `10r+c` | Kết quả trung gian có thể vượt kiểu nguyên | Kiểu đủ rộng hoặc nhân modulo an toàn |
-| Đồng nhất phép chia hết với ngữ nghĩa dữ liệu | Mã khách hàng cùng phần dư không phải cùng khách hàng | Phân biệt ánh xạ và định danh thật |
+| Taking `a % m` with `m=0` | Division by 0 is undefined | Validate `m>0` before computing |
+| Using `-1 % 8` directly as an index in negative-remainder languages | Can yield −1 instead of 7 | Normalize to Euclidean remainder |
+| Confusing ring index with absolute event sequence number | Multiple laps reuse the same slot | Store generation, absolute counter, or timestamp |
+| Using only `head=tail` to detect empty | Full and empty can share the same index | Track `size`, a flag, or leave one sentinel slot |
+| Assuming `hash % m` is unique | Hash collisions are unavoidable | Store true keys and resolve collisions |
+| Changing bucket count without redistributing keys | Modulo outcomes shift | Rehash/migrate when bucket count changes |
+| Dividing both sides of an arbitrary congruence | Coefficient may lack an inverse | Check `\gcd(c,m)=1` before canceling |
+| Treating digit-sum checks as secure signatures | Many edits produce the same remainder | Use proper checksums or cryptographic authentication |
+| Ignoring overflow in `10r+c` | Intermediate value can exceed integer width | Use wider types or safe modular arithmetic |
+| Equating remainder equivalence with data identity | Customer IDs sharing a remainder are not the same customer | Distinguish bucket mapping from true identity |
 
-### Một vài thuộc tính để tự kiểm
+### Self-Check Identities
 
-Với `a,k\in\mathbb{Z}` và `m>0`:
+For `a,k\in\mathbb{Z}` and `m>0`:
 
 \[
 0\le a\bmod m<m,
@@ -568,64 +568,64 @@ Với `a,k\in\mathbb{Z}` và `m>0`:
 ((a\bmod m)+b)\bmod m=(a+b)\bmod m.
 \]
 
-Các thuộc tính này có thể được dùng để tạo **kiểm thử dựa trên thuộc tính**. Tuy nhiên, việc mọi chỉ số nằm trong `[0,m)` chưa chứng minh hàng đợi giữ đúng thứ tự FIFO hoặc bảng băm truy xuất đúng khóa: những tính chất cấu trúc và nghiệp vụ phải được kiểm tra riêng.
+These properties can drive **property-based tests**. Still, keeping every index in `[0,m)` does not prove a ring queue preserves FIFO order or a hash table retrieves the right key: structural and business invariants must be tested separately.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-Hãy thử tự giải, ghi rõ môđun dương và quy ước đánh số trước khi xem gợi ý.
+Try solving each yourself, stating positive moduli and numbering conventions before checking hints.
 
-**Bài 1 — Phần dư âm.** Tính `(-14)\bmod5` bằng cách viết `a=qm+r` với `0\le r<5`.
+**Exercise 1 — Negative Remainder.** Compute `(-14)\bmod5` by writing `a=qm+r` with `0\le r<5`.
 
-**Bài 2 — Đồng dư.** Kiểm tra `134\equiv8\pmod7` bằng định nghĩa chia hết của hiệu.
+**Exercise 2 — Congruence.** Verify `134\equiv8\pmod7` using divisibility of the difference.
 
-**Bài 3 — Vòng chỉ mục.** Một bộ đệm có 8 ô đánh số 0–7. Bắt đầu từ ô 6, tiến 19 vị trí rồi lùi 5 vị trí. Chỉ số cuối cùng là bao nhiêu?
+**Exercise 3 — Circular Indexing.** A buffer has 8 slots numbered 0–7. Starting at slot 6, advance 19 positions then step back 5 positions. What is the final index?
 
-**Bài 4 — Hàng đợi vòng.** Hàng đợi có `capacity=4`, ban đầu `head=0,size=0`. Thực hiện `push(A),push(B),push(C),pop(),push(D),push(E)`. Tính `head,size` và chỉ số ghi E; nêu thứ tự phần tử theo FIFO.
+**Exercise 4 — Ring Queue.** A queue has `capacity=4`, initially `head=0,size=0`. Execute `push(A),push(B),push(C),pop(),push(D),push(E)`. Find `head,size`, the index where `E` is written, and the FIFO element order.
 
-**Bài 5 — Va chạm băm.** Với `h(k)=k` và `m=7`, tính ngăn của 15, 22, 29, 30. Những khóa nào va chạm?
+**Exercise 5 — Hash Collisions.** With `h(k)=k` and `m=7`, find buckets for 15, 22, 29, 30. Which keys collide?
 
-**Bài 6 — Chia hết.** Kiểm tra 5724 có chia hết cho 2, 3, 4, 5, 8, 9 và 11 không. Giải thích qua các quy tắc chữ số.
+**Exercise 6 — Divisibility.** Check whether 5724 is divisible by 2, 3, 4, 5, 8, 9, and 11. Explain via digit rules.
 
-**Bài 7 — Khử hệ số.** Giải `2x\equiv2\pmod6` với đại diện `x\in\{0,1,2,3,4,5\}`; giải thích vì sao không được chia hai vế cho 2 theo cách thông thường.
+**Exercise 7 — Factor Cancellation.** Solve `2x\equiv2\pmod6` over `x\in\{0,1,2,3,4,5\}`; explain why you cannot divide both sides by 2 naively.
 
-**Bài 8 — Chuỗi số dài.** Chuỗi `"123456789123456789"` có chia hết cho 9 không? Khi nối thêm chữ số `c`, viết công thức cập nhật phần dư mà không tạo toàn bộ số nguyên.
+**Exercise 8 — Long Number String.** Is `"123456789123456789"` divisible by 9? When appending digit `c`, write the remainder update formula without constructing the full integer.
 
-**Bài 9 — Check digit.** Dùng quy tắc `(\sum d_i+c)\bmod10=0` để tìm `c` cho dãy `8642`. Việc đổi chỗ 8 và 6 có bị phát hiện không?
+**Exercise 9 — Check Digit.** Using `(\sum d_i+c)\bmod10=0`, find `c` for `8642`. Does swapping 8 and 6 get detected?
 
-**Bài 10 — Đổi số phân vùng.** Tính `25\bmod4` và `25\bmod5`. Hệ quả đối với vị trí khóa trong hệ phân vùng là gì?
+**Exercise 10 — Changing Partition Count.** Compute `25\bmod4` and `25\bmod5`. What is the consequence for key placement in a partitioned system?
 
-### Đáp án và cách suy luận
+### Answers and Reasoning
 
-**Bài 1.** `-14=(-3)\cdot5+1`, nên phần dư Euclid là **1**.
+**Exercise 1.** `-14=(-3)\cdot5+1`, so the Euclidean remainder is **1**.
 
-**Bài 2.** `134-8=126=18\cdot7`, nên khẳng định **đúng**.
+**Exercise 2.** `134-8=126=18\cdot7`, so the statement is **true**.
 
-**Bài 3.** `(6+19)\bmod8=1`, rồi `(1-5)\bmod8=(-4)\bmod8=4`. Chỉ số cuối là **4**.
+**Exercise 3.** `(6+19)\bmod8=1`, then `(1-5)\bmod8=(-4)\bmod8=4`. Final index is **4**.
 
-**Bài 4.** Sau A, B, C: các ô 0, 1, 2 có dữ liệu. `pop()` lấy A nên `head=1,size=2`. D ghi ô 3; E ghi `(1+3)\bmod4=0`. Kết quả `head=1,size=4`, FIFO gồm **B,C,D,E**.
+**Exercise 4.** After A, B, C: slots 0, 1, 2 hold data. `pop()` removes A so `head=1,size=2`. D writes to slot 3; E writes to `(1+3)\bmod4=0`. Result `head=1,size=4`, FIFO order **B,C,D,E**.
 
-**Bài 5.** Các ngăn lần lượt là **1,1,1,2**; các khóa 15, 22, 29 va chạm ở ngăn 1.
+**Exercise 5.** Buckets are **1,1,1,2** respectively; keys 15, 22, 29 collide in bucket 1.
 
-**Bài 6.** 5724 chia hết cho **2, 3, 4, 9**. Nó không chia hết cho 5 (chữ số cuối 4), 8 (724 chia 8 dư 4) hay 11 (tổng xen kẽ `4-2+7-5=4`).
+**Exercise 6.** 5724 is divisible by **2, 3, 4, 9**. It is not divisible by 5 (last digit 4), 8 (724 mod 8 = 4), or 11 (alternating sum `4-2+7-5=4`).
 
-**Bài 7.** `x=1` và `x=4` là hai nghiệm theo modulo 6. Vì `\gcd(2,6)=2`, 2 không có nghịch đảo modulo 6; phép khử 2 mà giữ nguyên môđun là không hợp lệ.
+**Exercise 7.** `x=1` and `x=4` are both solutions modulo 6. Because `\gcd(2,6)=2`, 2 has no inverse modulo 6; canceling 2 while keeping modulus 6 is invalid.
 
-**Bài 8.** Mỗi cụm `123456789` có tổng chữ số 45, nên toàn chuỗi có tổng 90 và **chia hết cho 9**. Sau chữ số `c`, cập nhật `r\leftarrow(10r+c)\bmod9`.
+**Exercise 8.** Each `123456789` block sums to 45, so the whole string sums to 90 and **is divisible by 9**. After digit `c`, update `r\leftarrow(10r+c)\bmod9`.
 
-**Bài 9.** Tổng chữ số `8+6+4+2=20`, nên `c=0`. Hoán đổi 8 và 6 không đổi tổng chữ số, vì vậy cơ chế này **không phát hiện** thay đổi đó.
+**Exercise 9.** Digit sum `8+6+4+2=20`, so `c=0`. Swapping 8 and 6 leaves the sum unchanged, so this scheme **fails to detect** the swap.
 
-**Bài 10.** `25\bmod4=1` còn `25\bmod5=0`. Khi đổi môđun, một khóa có thể chuyển phân vùng, nên hệ thống phải có phương án phân phối lại hoặc định tuyến phù hợp.
+**Exercise 10.** `25\bmod4=1` while `25\bmod5=0`. Changing the modulus can relocate keys across partitions, so systems need migration or routing strategies.
 
-## 14. Tự kiểm trước khi đưa modulo vào phần mềm
+## 14. Self-Check Before Putting Modulo into Software
 
-1. **Chu kỳ hoặc số ngăn cần chia là bao nhiêu?** Giá trị môđun có luôn dương không?
-2. **Có số âm không?** Toán tử `%` của ngôn ngữ trả phần dư theo quy ước nào?
-3. **Chỉ số bắt đầu từ 0 hay 1?** Có cần dịch chỉ số trước/sau phép modulo không?
-4. **Đang giữ lại thông tin nào?** Chỉ vị trí trên vòng hay cả số vòng, thời điểm và thứ tự tuyệt đối?
-5. **Nhiều giá trị cùng phần dư có được phép không?** Nếu là băm, cơ chế xử lý va chạm ở đâu?
-6. **Có đổi kích thước vòng hoặc số phân vùng không?** Dữ liệu và khóa cũ sẽ được định tuyến lại thế nào?
-7. **Cần kiểm tra chia hết hay cần biết cả giá trị gốc?** Nếu chỉ cần phần dư, có thể xử lý theo từng chữ số/khối không?
-8. **Có thao tác đồng thời hoặc kiểu số giới hạn không?** Modulo không tự giải quyết đồng bộ và tràn số.
-9. **Đã thử các ca biên chưa?** Môđun 1, môđun 0, số âm, vòng đầy/rỗng, khóa va chạm, số rất lớn.
+1. **What is the cycle length or bucket count?** Is the modulus guaranteed positive?
+2. **Can negative numbers occur?** Which remainder convention does the language's `%` operator use?
+3. **Is indexing 0-based or 1-based?** Do indices need shifting before/after modulo?
+4. **Which information is kept?** Only ring position, or also lap count, timestamp, and absolute order?
+5. **Can multiple values share a remainder?** For hashing, where is collision resolution implemented?
+6. **Can ring size or partition count change?** How will existing data and keys be re-routed?
+7. **Is divisibility sufficient, or is the full value needed?** If only remainders matter, can it stream digit by digit or chunk by chunk?
+8. **Are there concurrent accesses or fixed-width integer bounds?** Modulo does not solve concurrency or integer overflow on its own.
+9. **Have edge cases been tested?** Modulus 1, modulus 0, negatives, full/empty buffers, colliding keys, very large numbers.
 
-**Số học modulo** gom những số nguyên khác nhau vào các lớp có cùng phần dư. Từ ý tưởng ấy, một chỉ số có thể quay về đầu mảng, một hàm băm ánh xạ khóa vào ngăn, một bộ phân vùng định tuyến bản ghi và một thuật toán kiểm tra chia hết xử lý cả chuỗi số rất dài. Muốn ứng dụng đúng, cần biết **phần dư biểu diễn điều gì**, **thông tin nào đã bị lược bỏ**, và **những bảo đảm bổ sung** mà cấu trúc dữ liệu hay hệ thống phải tự thực hiện.
+**Modular arithmetic** groups integers into residue classes sharing the same remainder. From that idea, an array index wraps to the start, a hash function maps keys to buckets, a partitioner routes records, and a divisibility checker streams arbitrarily long number strings. Using it safely means knowing **what the remainder represents**, **what information has been discarded**, and **what extra guarantees** the data structure or system must enforce on its own.

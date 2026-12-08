@@ -1,32 +1,32 @@
-# Tự động hóa build và quản lý phụ thuộc: hai trách nhiệm cốt lõi
+# Build Automation and Dependency Management: Two Core Responsibilities
 
-Một dự án Java có thể chỉ gồm vài lớp, nhưng để biến mã nguồn thành một ứng dụng có thể chạy được, ta vẫn phải thực hiện nhiều bước: lấy thư viện cần thiết, biên dịch, xử lý tài nguyên, biên dịch và chạy kiểm thử, đóng gói, rồi chuẩn bị sản phẩm cho môi trường triển khai. Khi dự án lớn hơn, những bước này cần được thực hiện nhất quán trên máy của nhiều lập trình viên và trên máy chủ CI.
+A Java project may consist of only a few classes, yet turning source code into a runnable application still requires multiple steps: fetching needed libraries, compiling, processing resources, compiling and running tests, packaging, and preparing the product for a deployment environment. As the project grows, these steps must be executed consistently across multiple developers' machines and CI servers.
 
-Build tool giải quyết công việc đó bằng hai nhóm trách nhiệm liên quan chặt chẽ:
+A build tool solves that work through two closely related groups of responsibilities:
 
-- **Tự động hóa build (build automation):** mô tả và điều phối các công việc cần thực hiện để kiểm tra, biên dịch và tạo sản phẩm từ mã nguồn.
-- **Quản lý phụ thuộc (dependency management):** xác định thư viện mà dự án cần, tìm chúng trong các kho lưu trữ, giải quyết phiên bản và cung cấp đúng classpath cho từng công việc.
+- **Build automation:** describing and orchestrating the tasks needed to verify, compile, and produce outputs from source code.
+- **Dependency management:** identifying the libraries a project needs, locating them in repositories, resolving versions, and supplying the right classpath for each task.
 
-Hai trách nhiệm này thường xuất hiện trong cùng một file cấu hình, nhưng chúng trả lời hai câu hỏi khác nhau. Tự động hóa build trả lời *cần làm những việc gì và theo thứ tự nào?* Quản lý phụ thuộc trả lời *cần những thành phần nào để thực hiện các việc đó?*
+These two responsibilities often appear in the same configuration file, yet they answer two different questions. Build automation answers *what work needs to be done and in what order?* Dependency management answers *which components are needed to perform that work?*
 
-## 1. Vì sao dự án cần build tool?
+## 1. Why Does a Project Need a Build Tool?
 
-Về lý thuyết, ta có thể dùng `javac` để biên dịch từng file, tự tìm các file JAR, ghép chúng vào classpath, gọi công cụ kiểm thử và dùng `jar` để đóng gói. Cách làm thủ công này nhanh chóng trở nên khó kiểm soát:
+In theory, one could use `javac` to compile each file, manually find JAR files, assemble them into a classpath, invoke a testing tool, and use `jar` to package. This manual approach quickly becomes unmanageable:
 
-- Một bước bị quên có thể khiến sản phẩm thiếu tài nguyên hoặc thiếu lớp cần thiết.
-- Mỗi máy có thể dùng một phiên bản thư viện hoặc một cách gọi lệnh khác nhau.
-- Khi một file thay đổi, ta khó biết chính xác những bước nào cần chạy lại.
-- Một dự án nhiều module có thể có hàng trăm quan hệ giữa các bước build và các thư viện.
-- Máy CI cần một quy trình có thể chạy tự động mà không phụ thuộc vào thao tác thủ công của lập trình viên.
+- A forgotten step can leave the artifact missing resources or required classes.
+- Different machines might use different library versions or command invocations.
+- When a file changes, it is hard to know exactly which steps need to be re-run.
+- A multi-module project can have hundreds of relationships between build steps and libraries.
+- CI machines need an automated workflow that does not rely on manual developer actions.
 
-Build tool đưa quy trình vào cấu hình có thể đọc, chia công việc thành các task hoặc phase, quản lý quan hệ phụ thuộc giữa chúng và thực thi theo một quy tắc thống nhất. Nó cũng có thể tải thư viện từ repository và xây dựng classpath cho từng nhóm công việc.
+A build tool puts the workflow into readable configuration, divides work into tasks or phases, manages dependency relationships between them, and executes them under unified rules. It can also download libraries from repositories and construct classpaths for each group of tasks.
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn và tài nguyên"] --> B["Build automation"]
-    C["Khai báo dependencies"] --> D["Dependency resolution"]
+    A["Source code and resources"] --> B["Build automation"]
+    C["Dependency declarations"] --> D["Dependency resolution"]
     E["Repositories"] --> D
-    D --> F["Dependency graph và classpath"]
+    D --> F["Dependency graph and classpath"]
     F --> B
     B --> G["Compile"]
     G --> H["Test"]
@@ -34,29 +34,29 @@ flowchart TD
     I --> J["JAR / WAR / artifact"]
 ```
 
-Sơ đồ cho thấy hai trách nhiệm gặp nhau tại lúc thực thi: các task của build cần thư viện đã được phân giải để biên dịch hoặc chạy kiểm thử.
+The diagram shows where the two responsibilities meet at execution time: build tasks require resolved libraries to compile or run tests.
 
-## 2. Trách nhiệm thứ nhất: tự động hóa build
+## 2. First Responsibility: Build Automation
 
-### 2.1. Build là một quy trình gồm nhiều công việc
+### 2.1. A Build Is a Multi-Task Workflow
 
-Build là quá trình chuyển đầu vào của dự án thành đầu ra có thể kiểm tra hoặc phân phối. Với một ứng dụng Java thông thường, các công việc thường gồm:
+A build is the process of turning project inputs into testable or distributable outputs. For a typical Java application, tasks generally include:
 
-1. Kiểm tra cấu hình và chuẩn bị môi trường build.
-2. Biên dịch mã nguồn chính.
-3. Sao chép hoặc xử lý tài nguyên như file cấu hình, template và file tĩnh.
-4. Biên dịch mã nguồn kiểm thử.
-5. Chạy kiểm thử tự động.
-6. Đóng gói các lớp và tài nguyên thành JAR hoặc WAR.
-7. Thực hiện các bước bổ sung như kiểm tra chất lượng mã, tạo tài liệu hoặc tạo artifact phân phối.
+1. Validating configuration and preparing the build environment.
+2. Compiling main source code.
+3. Copying or processing resources such as configuration files, templates, and static files.
+4. Compiling test source code.
+5. Running automated tests.
+6. Packaging classes and resources into a JAR or WAR.
+7. Performing additional steps such as code quality checks, documentation generation, or creating distribution artifacts.
 
-Không phải dự án nào cũng cần tất cả các bước. Build tool cho phép dự án mô tả những công việc phù hợp với cấu trúc và mục tiêu của nó.
+Not every project needs all steps. A build tool enables a project to describe the tasks appropriate for its structure and goals.
 
-### 2.2. Task và quan hệ giữa các task
+### 2.2. Tasks and Relationships Between Tasks
 
-Trong Gradle, một **task** là một đơn vị công việc có tên, chẳng hạn `compileJava`, `test` hoặc `jar`. Task có thể khai báo đầu vào, đầu ra và các task cần hoàn thành trước nó. Build tool dùng những quan hệ đó để tạo thành task graph.
+In Gradle, a **task** is a named unit of work, such as `compileJava`, `test`, or `jar`. A task can declare inputs, outputs, and tasks that must finish before it. The build tool uses those relationships to construct a task graph.
 
-Ví dụ, task `test` cần có các lớp kiểm thử đã biên dịch và các lớp chính của ứng dụng. Vì vậy, khi yêu cầu chạy `test`, Gradle có thể thực hiện các task tiền đề cần thiết trước khi chạy bộ kiểm thử. Người dùng không phải tự gọi từng lệnh theo thứ tự.
+For example, the `test` task requires compiled test classes and the application's main classes. Thus, when asked to run `test`, Gradle can execute the necessary prerequisite tasks before running the test suite. The user does not have to manually invoke individual commands in order.
 
 ```mermaid
 flowchart TD
@@ -69,175 +69,175 @@ flowchart TD
     C --> H["jar"]
 ```
 
-Đây là hình minh họa các quan hệ tiêu biểu của Java plugin. Task graph thực tế được Gradle tạo từ plugin và cấu hình của dự án; không nên mặc định mọi dự án đều có chính xác cùng một đồ thị.
+This illustrates typical relationships of the Java plugin. The actual task graph is constructed by Gradle from the project's plugins and configuration; do not assume every project has the exact same graph.
 
-Task graph cũng giúp build tool tránh thực hiện công việc không cần thiết. Nếu đầu vào và đầu ra của một task vẫn hợp lệ, task có thể được đánh dấu `UP-TO-DATE`. Một số task còn có thể dùng build cache để tái sử dụng đầu ra đã được tạo từ cùng một tập đầu vào. Cơ chế này giúp build nhanh hơn, nhưng chỉ đáng tin cậy khi task khai báo đầu vào và đầu ra chính xác.
+The task graph also helps the build tool avoid unnecessary work. If a task's inputs and outputs remain valid, the task can be marked `UP-TO-DATE`. Some tasks can also use the build cache to reuse outputs previously generated from the same set of inputs. This mechanism speeds up builds, though it is only reliable when tasks declare inputs and outputs accurately.
 
-### 2.3. Plugin cung cấp quy trình build có sẵn
+### 2.3. Plugins Provide Ready-Made Build Workflows
 
-Build tool không yêu cầu lập trình viên tự định nghĩa mọi task từ đầu. Plugin đóng gói các quy ước và công việc phổ biến để dự án có thể sử dụng lại.
+Build tools do not require developers to define every task from scratch. Plugins package common conventions and tasks so projects can reuse them.
 
-Ví dụ, Gradle Java plugin cung cấp các task và cấu hình quen thuộc như:
+For example, the Gradle Java plugin provides familiar tasks and configurations such as:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn Java chính |
-| `processResources` | Xử lý và sao chép tài nguyên chính |
-| `classes` | Gom các đầu ra cần thiết của phần mã nguồn chính |
-| `compileTestJava` | Biên dịch mã nguồn kiểm thử |
-| `test` | Chạy kiểm thử tự động |
-| `jar` | Đóng gói lớp và tài nguyên thành JAR |
-| `build` | Gom các bước kiểm tra và tạo sản phẩm chính của Java plugin |
+| `compileJava` | Compiles main Java source code |
+| `processResources` | Processes and copies main resources |
+| `classes` | Aggregates necessary outputs of the main source code |
+| `compileTestJava` | Compiles test source code |
+| `test` | Runs automated tests |
+| `jar` | Packages classes and resources into a JAR |
+| `build` | Combines verification and main artifact creation steps of the Java plugin |
 
-Plugin giúp dự án tuân theo một quy trình quen thuộc. Dự án vẫn có thể bổ sung task riêng hoặc cấu hình lại hành vi khi có nhu cầu cụ thể.
+Plugins help projects follow a familiar workflow. Projects can still add custom tasks or reconfigure behavior when specific needs arise.
 
-### 2.4. Gradle thực thi build như thế nào?
+### 2.4. How Does Gradle Execute a Build?
 
-Gradle thường xử lý một lần chạy build qua ba giai đoạn:
+Gradle generally processes a build run across three phases:
 
-- **Initialization:** xác định build và các project tham gia.
-- **Configuration:** đọc build script, áp dụng plugin, cấu hình project và xác định các task liên quan.
-- **Execution:** thực thi các task trong task graph đã được xác định.
+- **Initialization:** determines the build and participating projects.
+- **Configuration:** reads build scripts, applies plugins, configures projects, and determines relevant tasks.
+- **Execution:** executes the tasks in the determined task graph.
 
-Sự phân chia này có ý nghĩa khi viết build script. Những thao tác cấu hình nên mô tả công việc cần làm; không nên tùy tiện đọc nhiều file, gọi dịch vụ bên ngoài hoặc thực hiện công việc nặng ngay trong giai đoạn configuration. Nếu mọi lần chạy đều làm các thao tác đó, ngay cả khi chỉ muốn chạy một task nhỏ, thời gian khởi động build cũng có thể tăng đáng kể.
+This division matters when writing build scripts. Configuration actions should describe the work to be done; they should not arbitrarily read many files, call external services, or perform heavy work directly during the configuration phase. If every run performs those operations, even when running only a small task, build startup time can increase significantly.
 
-### 2.5. Chạy quy trình build
+### 2.5. Running the Build Workflow
 
-Với Gradle Wrapper, các lệnh thường dùng là:
+With the Gradle Wrapper, common commands are:
 
 ```bash
-# Liệt kê các task có thể chạy
+# List runnable tasks
 ./gradlew tasks --all
 
-# Chạy kiểm thử; Gradle tự chạy các task tiền đề cần thiết
+# Run tests; Gradle automatically runs necessary prerequisite tasks
 ./gradlew test
 
-# Chạy các bước build chính do plugin cung cấp
+# Run main build steps provided by plugins
 ./gradlew build
 
-# Xóa đầu ra build cũ rồi chạy build lại
+# Delete old build outputs and then build again
 ./gradlew clean build
 ```
 
-Trên Windows, có thể dùng `gradlew.bat` thay cho `./gradlew`. Wrapper giúp dự án chỉ định phiên bản Gradle cần dùng, nhờ đó lập trình viên và CI không phải dựa vào một bản Gradle cài đặt toàn cục có thể khác nhau.
+On Windows, `gradlew.bat` can be used instead of `./gradlew`. The wrapper allows the project to specify the Gradle version to use, so developers and CI do not have to rely on a globally installed Gradle version that may differ.
 
-Lệnh `build` không phải tên gọi chung cho mọi thao tác có thể tưởng tượng ra. Nó là task được plugin hoặc build script định nghĩa. Với Java plugin, task này kết hợp các bước kiểm tra và tạo artifact theo quy ước của plugin.
+The `build` command is not a generic name for every imaginable operation. It is a task defined by a plugin or build script. With the Java plugin, this task combines verification and artifact creation steps according to plugin conventions.
 
-## 3. Trách nhiệm thứ hai: quản lý phụ thuộc
+## 3. Second Responsibility: Dependency Management
 
-### 3.1. Dependency là gì?
+### 3.1. What Is a Dependency?
 
-Dependency là một thành phần mà dự án cần để biên dịch, chạy, kiểm thử hoặc thực hiện một công việc khác. Thành phần đó có thể là:
+A dependency is a component a project needs to compile, run, test, or perform another task. That component can be:
 
-- Thư viện bên ngoài được phát hành dưới dạng JAR.
-- Một module khác trong cùng hệ thống build.
-- Plugin hoặc công cụ phục vụ quá trình build.
-- Một thư viện chỉ cần khi chạy kiểm thử hoặc chỉ cần ở runtime.
+- An external library distributed as a JAR.
+- Another module within the same build system.
+- A plugin or tool serving the build process.
+- A library needed only when running tests or only at runtime.
 
-Nếu quản lý thủ công, lập trình viên phải tự tìm file JAR, tải đúng phiên bản, lưu trữ chúng và ghép chúng vào classpath phù hợp. Cách làm đó khó mở rộng và dễ dẫn đến tình trạng các máy dùng các tập thư viện khác nhau.
+If managed manually, developers must find JAR files themselves, download the right versions, store them, and assemble them into the appropriate classpath. That approach scales poorly and easily leads to machines using different sets of libraries.
 
-Dependency management cho phép khai báo nhu cầu ở mức tọa độ và quy tắc. Build tool chịu trách nhiệm tìm artifact, đọc metadata, giải quyết cây phụ thuộc và cung cấp các file cần thiết cho build.
+Dependency management allows declaring needs at the level of coordinates and rules. The build tool is responsible for locating artifacts, reading metadata, resolving the dependency tree, and supplying the necessary files to the build.
 
-### 3.2. Tọa độ của một thư viện
+### 3.2. Coordinates of a Library
 
-Trong hệ sinh thái Maven, một artifact thường được nhận diện bằng ba thành phần chính:
+In the Maven ecosystem, an artifact is usually identified by three main components:
 
 ```text
 group : artifact : version
 ```
 
-Ví dụ:
+For example:
 
 ```text
 org.slf4j : slf4j-api : 2.0.13
 ```
 
-- `group` xác định nhóm hoặc tổ chức phát hành.
-- `artifact` là tên thành phần.
-- `version` xác định phiên bản cụ thể.
+- `group` identifies the publishing group or organization.
+- `artifact` is the component name.
+- `version` specifies the exact version.
 
-Tọa độ giúp build tool biết chính xác artifact nào cần tìm trong repository. Metadata đi kèm artifact còn có thể mô tả các dependency khác, thông tin phiên bản và cách sử dụng thành phần đó.
+Coordinates tell the build tool exactly which artifact to look for in a repository. Metadata accompanying an artifact can also describe other dependencies, version info, and how that component should be consumed.
 
-### 3.3. Repository là nơi lưu artifact
+### 3.3. A Repository Is Where Artifacts Are Stored
 
-Repository là kho lưu trữ artifact và metadata. Một dự án Java có thể sử dụng repository công khai như Maven Central, repository riêng của tổ chức hoặc repository nội bộ của nhóm phát triển.
+A repository is a storage location for artifacts and metadata. A Java project can use a public repository like Maven Central, an organization's private repository, or a development team's internal repository.
 
-Khi phân giải dependency, build tool tìm artifact theo tọa độ trong các repository đã được cấu hình. Nếu artifact không tồn tại ở nơi được phép truy cập, hoặc mạng hay thông tin xác thực có vấn đề, bước resolution sẽ thất bại.
+When resolving dependencies, the build tool searches for artifacts by coordinates in the configured repositories. If an artifact does not exist in an accessible location, or if there are network or credential issues, the resolution step fails.
 
-Repository khai báo cho dependency của ứng dụng cũng cần được phân biệt với nơi phân phối plugin build. Trong Gradle, `repositories` trong `build.gradle` thường khai báo nơi tìm thư viện cho project; `pluginManagement.repositories` trong `settings.gradle` điều khiển nơi tìm plugin được khai báo trong khối `plugins`.
+Repositories declared for application dependencies must also be distinguished from locations distributing build plugins. In Gradle, `repositories` in `build.gradle` typically declares where to find libraries for the project; `pluginManagement.repositories` in `settings.gradle` controls where to find plugins declared in the `plugins` block.
 
-### 3.4. Dependency configuration xác định phạm vi sử dụng
+### 3.4. Dependency Configurations Define Usage Scope
 
-Không phải thư viện nào cũng cần xuất hiện trong mọi classpath. Một thư viện có thể chỉ cần lúc biên dịch, chỉ cần khi chạy, hoặc chỉ cần cho kiểm thử. Gradle dùng các **configuration** để biểu diễn phạm vi đó.
+Not every library needs to appear on every classpath. A library may only be needed at compile time, only at runtime, or only for testing. Gradle uses **configurations** to represent those scopes.
 
-Với Java plugin, một số configuration thường gặp là:
+With the Java plugin, some common configurations are:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `implementation` | Thư viện phục vụ mã nguồn chính và cần cho runtime của ứng dụng |
-| `compileOnly` | Thư viện cần để biên dịch nhưng không được đưa vào runtime classpath theo cấu hình này |
-| `runtimeOnly` | Thư viện cần khi chạy nhưng không cần để biên dịch mã nguồn chính |
-| `testImplementation` | Thư viện phục vụ biên dịch và chạy kiểm thử |
-| `testRuntimeOnly` | Thư viện chỉ cần khi chạy kiểm thử |
-| `annotationProcessor` | Bộ xử lý annotation dùng trong quá trình biên dịch |
+| `implementation` | Libraries serving main source code and needed for application runtime |
+| `compileOnly` | Libraries needed for compilation but not placed on the runtime classpath by this configuration |
+| `runtimeOnly` | Libraries needed at runtime but not needed to compile main source code |
+| `testImplementation` | Libraries serving test compilation and execution |
+| `testRuntimeOnly` | Libraries needed only when running tests |
+| `annotationProcessor` | Annotation processors used during compilation |
 
-Ví dụ, mã nguồn có thể tham chiếu một API ở thời điểm biên dịch, trong khi implementation của API đó được cung cấp khi ứng dụng chạy. Nếu khai báo nhầm phạm vi, build có thể biên dịch thành công nhưng ứng dụng lỗi khi khởi động vì thiếu lớp ở runtime; hoặc ngược lại, một thư viện không cần thiết bị đưa vào classpath biên dịch.
+For example, source code may reference an API at compile time, while the implementation of that API is supplied when the application runs. If declared in the wrong scope, a build may compile successfully yet fail at startup due to a missing class at runtime; or conversely, an unnecessary library may end up on the compile classpath.
 
-Với plugin `java-library`, còn có configuration `api` để biểu diễn dependency thuộc API công khai mà module cần để lộ cho module tiêu thụ. Chỉ dùng `api` khi dependency thực sự là một phần của API mà người dùng module cần nhìn thấy; các dependency nội bộ thông thường nên được khai báo bằng `implementation`.
+With the `java-library` plugin, there is also the `api` configuration to represent dependencies belonging to the public API that the module must expose to consuming modules. Only use `api` when the dependency is genuinely part of the API that module consumers must see; ordinary internal dependencies should be declared with `implementation`.
 
-### 3.5. Dependency bắc cầu tạo thành đồ thị
+### 3.5. Transitive Dependencies Form a Graph
 
-Một thư viện có thể phụ thuộc vào các thư viện khác. Khi dự án khai báo thư viện A, build tool có thể cần tải thêm B và C vì metadata của A khai báo chúng. Đây là **transitive dependency** hay dependency bắc cầu.
+A library can depend on other libraries. When a project declares library A, the build tool may need to also download B and C because A's metadata declares them. These are **transitive dependencies**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Ứng dụng
+Application
 └── Library A
     ├── Library B
     │   └── Library D
     └── Library C
 ```
 
-Ứng dụng khai báo trực tiếp A, nhưng classpath sau khi resolution có thể gồm cả A, B, C và D. Nhờ dependency bắc cầu, người dùng thư viện không cần khai báo lại mọi thành phần nền tảng mà thư viện đã công bố.
+The application directly declares A, yet the post-resolution classpath may include A, B, C, and D. Thanks to transitive dependencies, library consumers do not need to re-declare every foundational component that a library already publishes.
 
-Tuy nhiên, dependency bắc cầu cũng có thể đưa vào dự án một thư viện không được dự đoán trước. Vì vậy cần biết cách xem dependency graph và truy tìm lý do một thư viện xuất hiện.
+However, transitive dependencies can also pull an unexpected library into the project. Therefore, it is important to know how to inspect the dependency graph and trace why a library appears.
 
-### 3.6. Xử lý nhiều yêu cầu phiên bản
+### 3.6. Handling Multiple Version Requests
 
-Một dependency graph có thể yêu cầu nhiều phiên bản của cùng một module. Chẳng hạn, ứng dụng khai báo thư viện X phiên bản 2, trong khi thư viện A lại yêu cầu X phiên bản 1.
+A dependency graph may request multiple versions of the same module. For instance, the application declares library X version 2, while library A requests X version 1.
 
-Build tool cần áp dụng quy tắc giải quyết xung đột để quyết định phiên bản nào được dùng. Quy tắc cụ thể phụ thuộc vào build tool, metadata và cấu hình của dự án. Không nên giả định rằng chỉ cần thêm một dòng dependency là phiên bản mong muốn chắc chắn được chọn.
+The build tool needs to apply conflict resolution rules to decide which version is used. Specific rules depend on the build tool, metadata, and project configuration. Do not assume that merely adding a dependency line guarantees the desired version will be chosen.
 
-Các cách quản lý phiên bản thường dùng gồm:
+Common ways to manage versions include:
 
-- Khai báo phiên bản rõ ràng cho dependency trực tiếp.
-- Dùng **platform/BOM** để quản lý một nhóm phiên bản tương thích tập trung.
-- Dùng version constraint để mô tả phiên bản được phép hoặc phiên bản ưu tiên.
-- Dùng dependency locking để ghi nhận phiên bản đã được phân giải cho các configuration được khóa.
-- Kiểm tra dependency graph khi một thư viện có phiên bản bất ngờ.
+- Declaring explicit versions for direct dependencies.
+- Using a **platform/BOM** to centrally manage a set of compatible versions.
+- Using version constraints to describe allowed or preferred versions.
+- Using dependency locking to record resolved versions for locked configurations.
+- Inspecting the dependency graph when a library has an unexpected version.
 
-Với Gradle, không nên tùy tiện dùng phiên bản động như `1.+` hoặc `latest.release` cho build cần tái lập. Kết quả resolution có thể thay đổi theo thời điểm chạy khi repository xuất hiện phiên bản mới. Nếu dự án cần chủ động cập nhật, hãy thực hiện cập nhật có kiểm soát và ghi nhận phiên bản đã chọn.
+With Gradle, do not casually use dynamic versions like `1.+` or `latest.release` for builds that need to be reproducible. Resolution results can change depending on when the build runs as new versions appear in the repository. If a project needs to update proactively, perform controlled updates and record the chosen versions.
 
-### 3.7. Dependency trực tiếp và dependency bắc cầu cần được phân biệt
+### 3.7. Direct and Transitive Dependencies Should Be Distinguished
 
-Dependency trực tiếp là dependency được khai báo bởi chính project. Dependency bắc cầu xuất hiện do metadata của một dependency khác yêu cầu.
+A direct dependency is one declared by the project itself. A transitive dependency appears because another dependency's metadata requests it.
 
-Khi ứng dụng trực tiếp sử dụng một API, nên khai báo thư viện cung cấp API đó trực tiếp trong project. Không nên dựa vào việc một thư viện khác tình cờ kéo nó vào qua dependency bắc cầu. Nếu dependency trung gian thay đổi metadata hoặc bị loại bỏ, mã nguồn ứng dụng có thể không còn biên dịch được.
+When an application directly uses an API, the library providing that API should be declared directly in the project. Do not rely on another library accidentally pulling it in via a transitive dependency. If the intermediate dependency changes its metadata or is removed, the application's source code may no longer compile.
 
-Ngược lại, không cần khai báo lặp lại mọi dependency bắc cầu mà ứng dụng không trực tiếp sử dụng. Hãy để metadata của thư viện mô tả các thành phần mà nó cần, và kiểm tra graph khi cần điều tra.
+Conversely, there is no need to redundantly declare every transitive dependency that the application does not directly use. Let library metadata describe the components it needs, and inspect the graph when investigation is necessary.
 
-## 4. Hai trách nhiệm phối hợp trong một build
+## 4. Two Responsibilities Collaborating in a Build
 
-Build automation và dependency management có thể hình dung như hai phần nối tiếp nhau:
+Build automation and dependency management can be visualized as two sequential parts:
 
-1. Build script mô tả các task cần chạy và quan hệ giữa chúng.
-2. Các dependency được khai báo trong configuration phù hợp.
-3. Build tool phân giải dependency từ repository và tạo classpath cho từng configuration.
-4. Khi task cần classpath đó được thực thi, build tool cung cấp các artifact đã phân giải.
-5. Các task biên dịch, kiểm thử và đóng gói tạo ra đầu ra của dự án.
+1. The build script describes tasks to run and relationships between them.
+2. Dependencies are declared in appropriate configurations.
+3. The build tool resolves dependencies from repositories and builds classpaths for each configuration.
+4. When a task needing that classpath executes, the build tool supplies the resolved artifacts.
+5. Compilation, testing, and packaging tasks produce the project's outputs.
 
-Ví dụ với Gradle Groovy DSL:
+Example with Gradle Groovy DSL:
 
 ```groovy
 plugins {
@@ -252,10 +252,10 @@ repositories {
 }
 
 dependencies {
-    // Dùng trong mã nguồn chính và khi ứng dụng chạy
+    // Used in main source code and when the application runs
     implementation 'org.slf4j:slf4j-api:2.0.13'
 
-    // Dùng để biên dịch và chạy kiểm thử
+    // Used to compile and run tests
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.3'
 }
 
@@ -264,35 +264,35 @@ tasks.named('test') {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `plugins` áp dụng Java plugin, cung cấp task và configuration chuẩn cho dự án Java.
-- `repositories` khai báo nơi Gradle tìm các artifact.
-- `dependencies` khai báo thư viện và configuration mà mỗi thư viện thuộc về.
-- `tasks.named('test')` cấu hình cách task kiểm thử chạy.
-- Khi gọi `./gradlew test`, Gradle tạo task graph cần thiết, phân giải các dependency cho compile/test, rồi thực thi các task.
+- `plugins` applies the Java plugin, providing standard tasks and configurations for a Java project.
+- `repositories` declares where Gradle looks for artifacts.
+- `dependencies` declares libraries and the configuration each library belongs to.
+- `tasks.named('test')` configures how the test task runs.
+- When calling `./gradlew test`, Gradle constructs the needed task graph, resolves dependencies for compile/test, and then executes the tasks.
 
-Một lệnh có thể làm lộ rõ cả hai trách nhiệm:
+A single command can clearly reveal both responsibilities:
 
 ```bash
 ./gradlew clean test
 ```
 
-`clean` và `test` thuộc quy trình task của build automation. Việc tải JUnit, giải quyết phiên bản và đặt JUnit vào classpath kiểm thử thuộc dependency management. Task `test` sử dụng dependency đã phân giải để thực thi kiểm thử.
+`clean` and `test` belong to the task workflow of build automation. Downloading JUnit, resolving its version, and placing JUnit on the test classpath belong to dependency management. The `test` task uses the resolved dependency to execute tests.
 
-## 5. Cùng ý tưởng trong Gradle và Maven
+## 5. Same Idea in Gradle and Maven
 
-Gradle và Maven đều hỗ trợ tự động hóa build và quản lý dependency, nhưng cách mô tả quy trình khác nhau.
+Both Gradle and Maven support build automation and dependency management, though they describe the workflow differently.
 
-| Khía cạnh | Gradle | Maven |
+| Aspect | Gradle | Maven |
 |---|---|---|
-| Cấu hình thường gặp | `build.gradle` hoặc `build.gradle.kts` | `pom.xml` |
-| Mô tả build | Task và task graph | Lifecycle phase và plugin goal |
-| Khai báo dependency | Khối `dependencies` với configuration | Khối `dependencies` với scope |
-| Khai báo repository | Khối `repositories` | Khối `repositories` |
-| Chạy build | Gradle Wrapper, ví dụ `./gradlew build` | Maven Wrapper, ví dụ `./mvnw package` |
+| Common configuration | `build.gradle` or `build.gradle.kts` | `pom.xml` |
+| Build description | Tasks and task graph | Lifecycle phases and plugin goals |
+| Dependency declaration | `dependencies` block with configuration | `dependencies` block with scope |
+| Repository declaration | `repositories` block | `repositories` block |
+| Running builds | Gradle Wrapper, e.g., `./gradlew build` | Maven Wrapper, e.g., `./mvnw package` |
 
-Trong Maven, dependency có thể được khai báo như sau:
+In Maven, a dependency can be declared as follows:
 
 ```xml
 <dependencies>
@@ -304,71 +304,71 @@ Trong Maven, dependency có thể được khai báo như sau:
 </dependencies>
 ```
 
-Khi chạy `./mvnw package`, Maven đi qua các phase cần thiết của lifecycle `default`, đồng thời phân giải dependency để cung cấp classpath cho các plugin goal như biên dịch và kiểm thử. Với Gradle, người dùng yêu cầu task; với Maven, người dùng thường yêu cầu phase của lifecycle. Cả hai đều phối hợp việc điều phối công việc với việc cung cấp thư viện cần thiết.
+When running `./mvnw package`, Maven walks through the required phases of the `default` lifecycle while resolving dependencies to supply classpaths for plugin goals such as compile and test. With Gradle, users request tasks; with Maven, users typically request lifecycle phases. Both coordinate work orchestration with supplying required libraries.
 
-## 6. Nhận biết lỗi thuộc trách nhiệm nào
+## 6. Identifying Which Responsibility an Error Belongs To
 
-Hiểu hai trách nhiệm giúp khoanh vùng lỗi nhanh hơn. Một số dấu hiệu thường gặp:
+Understanding the two responsibilities helps isolate errors faster. Some common symptoms:
 
-| Hiện tượng | Nơi cần kiểm tra trước |
+| Symptom | Where to Check First |
 |---|---|
-| `Could not resolve ...` hoặc không tải được artifact | Repository, tọa độ, phiên bản, mạng và thông tin xác thực của dependency management |
-| `package ... does not exist` hoặc `cannot find symbol` | Dependency có được khai báo không, có nằm trong compile classpath không, và mã nguồn có import đúng không |
-| Biên dịch thành công nhưng chạy lỗi `ClassNotFoundException` hoặc `NoClassDefFoundError` | Thư viện có nằm trong runtime classpath hoặc artifact triển khai không |
-| Không tìm thấy task được yêu cầu | Plugin đã được áp dụng chưa, tên task có đúng không, và task có thuộc project đang chạy không |
-| Task không chạy dù đầu ra đã tồn tại | Kiểm tra trạng thái `UP-TO-DATE`, đầu vào/đầu ra và quan hệ task |
-| Build chạy được trên máy cá nhân nhưng thất bại trên CI | Phiên bản JDK/Gradle, cấu hình môi trường, repository, credentials và tính tái lập của dependency |
+| `Could not resolve ...` or unable to download artifact | Repository, coordinates, version, network, and credentials of dependency management |
+| `package ... does not exist` or `cannot find symbol` | Whether the dependency is declared, whether it is on the compile classpath, and whether source code imports it properly |
+| Compiles successfully but fails at runtime with `ClassNotFoundException` or `NoClassDefFoundError` | Whether the library is on the runtime classpath or in the deployment artifact |
+| Requested task not found | Whether the plugin has been applied, whether the task name is right, and whether the task belongs to the running project |
+| Task does not run although output already exists | Check `UP-TO-DATE` status, inputs/outputs, and task relationships |
+| Build works on local machine but fails on CI | JDK/Gradle versions, environment configuration, repositories, credentials, and dependency reproducibility |
 
-Không nên kết luận ngay rằng mọi lỗi compile đều do thiếu dependency. Lỗi `cannot find symbol` cũng có thể do sai tên lớp, sai package, thiếu import hoặc mã nguồn chưa được tạo. Hãy đọc thông báo lỗi và xác định task thất bại trước khi thay đổi build script.
+Do not immediately conclude that every compile error is caused by a missing dependency. A `cannot find symbol` error can also stem from a misspelled class name, wrong package, missing import, or ungenerated source code. Read the error message and identify the failing task before changing the build script.
 
-### 6.1. Xem task và dependency graph
+### 6.1. Inspecting Tasks and the Dependency Graph
 
-Một số lệnh Gradle hữu ích khi điều tra:
+Some helpful Gradle commands when investigating:
 
 ```bash
-# Xem task của project
+# View project tasks
 ./gradlew tasks --all
 
-# Xem cây dependency của các configuration
+# View dependency trees of configurations
 ./gradlew dependencies
 
-# Xem vì sao một module được chọn trong configuration cụ thể
+# View why a module was selected in a specific configuration
 ./gradlew dependencyInsight --dependency slf4j-api --configuration runtimeClasspath
 
-# Chạy task với log chi tiết hơn
+# Run a task with more detailed logs
 ./gradlew test --info
 ```
 
-`dependencies` cho biết những dependency nào nằm trong graph của các configuration. `dependencyInsight` giúp truy ra dependency nào đưa một module vào graph và vì sao một phiên bản được chọn. Tên configuration cần kiểm tra phải phù hợp với plugin và project thực tế.
+`dependencies` shows which dependencies reside in each configuration's graph. `dependencyInsight` helps trace which dependency brought a module into the graph and why a version was chosen. The configuration name to inspect must match the actual plugins and project.
 
-## 7. Giữ build ổn định và có thể tái lập
+## 7. Keeping Builds Stable and Reproducible
 
-Một build hữu ích cần cho kết quả nhất quán khi chạy trên máy lập trình viên và CI. Các thực hành sau hỗ trợ mục tiêu đó:
+A useful build needs to give consistent results when run on developer machines and CI. The following practices support that goal:
 
-**Dùng Wrapper và thống nhất JDK.** Commit các file Gradle Wrapper hoặc Maven Wrapper cần thiết. Cấu hình Java toolchain hoặc môi trường CI để các lần build dùng phiên bản JDK đã thống nhất.
+**Use the Wrapper and standardize the JDK.** Commit the required Gradle Wrapper or Maven Wrapper files. Configure Java toolchains or the CI environment so builds use an agreed-upon JDK version.
 
-**Quản lý phiên bản dependency có chủ đích.** Ưu tiên phiên bản rõ ràng, BOM/platform hoặc version catalog khi phù hợp. Tránh phụ thuộc vào phiên bản động trong quy trình cần kết quả ổn định.
+**Manage dependency versions intentionally.** Prefer explicit versions, BOMs/platforms, or version catalogs when appropriate. Avoid relying on dynamic versions in workflows requiring stable results.
 
-**Khóa và xác minh dependency khi dự án cần tính tái lập cao.** Dependency locking ghi nhận phiên bản đã phân giải; dependency verification có thể xác minh checksum hoặc chữ ký của artifact. Hai cơ chế này phục vụ các mục tiêu khác nhau: một cơ chế cố định lựa chọn phiên bản, cơ chế kia kiểm tra tính toàn vẹn của artifact.
+**Lock and verify dependencies when a project needs high reproducibility.** Dependency locking records resolved versions; dependency verification can check artifact checksums or signatures. These two mechanisms serve different goals: one fixes version selection, while the other verifies artifact integrity.
 
-**Giữ cấu hình theo đúng phạm vi.** Dùng `implementation`, `compileOnly`, `runtimeOnly` và các configuration kiểm thử đúng mục đích. Phạm vi chính xác giúp classpath gọn hơn và hạn chế việc vô tình làm lộ dependency nội bộ.
+**Keep configurations within their proper scope.** Use `implementation`, `compileOnly`, `runtimeOnly`, and test configurations for their intended purposes. Proper scoping keeps classpaths clean and prevents accidentally leaking internal dependencies.
 
-**Khai báo đầu vào và đầu ra của task chính xác.** Điều này giúp Gradle xác định khi nào task cần chạy lại và khi nào có thể tái sử dụng đầu ra. Task có tác dụng phụ nhưng không khai báo đầy đủ có thể khiến build cho kết quả cũ hoặc khó tái lập.
+**Declare task inputs and outputs accurately.** This helps Gradle determine when a task must re-run and when outputs can be reused. Tasks with side effects that do not declare inputs/outputs completely can cause builds to produce stale results or become hard to reproduce.
 
-**Chạy cùng một quy trình trong CI.** CI nên gọi Wrapper và các task/phase đã được nhóm thống nhất, chẳng hạn `./gradlew clean build`. Không dựa vào JAR đã tải thủ công hoặc thư viện chỉ tồn tại trong thư mục cá nhân của một lập trình viên.
+**Run the same workflow in CI.** CI should invoke the Wrapper and the tasks/phases agreed upon by the team, such as `./gradlew clean build`. Do not rely on manually downloaded JARs or libraries that exist only in one developer's personal directory.
 
-**Phân biệt cache với khai báo dependency.** Cache giúp tránh tải lại artifact hoặc tính toán lại đầu ra. Cache không thay thế dependency declaration và cũng không phải nguồn chân lý về phiên bản mà dự án muốn sử dụng.
+**Distinguish caching from dependency declarations.** Caching helps avoid re-downloading artifacts or recomputing outputs. Caching does not replace dependency declarations and is not the source of truth for the versions a project intends to use.
 
-## 8. Thực hành đọc một build script
+## 8. Practice Reading a Build Script
 
-Hãy xem lại ví dụ Gradle ở phần 4 và thử trả lời các câu hỏi sau khi đọc:
+Revisit the Gradle example in section 4 and try answering the following questions after reading it:
 
-1. Plugin nào cung cấp các task Java như `compileJava`, `test` và `jar`?
-2. Gradle sẽ tìm `slf4j-api` và JUnit ở đâu?
-3. Vì sao JUnit được khai báo bằng `testImplementation` thay vì `implementation`?
-4. Khi chạy `./gradlew test`, những task nào cần hoàn thành trước task `test`?
-5. Nếu biên dịch thành công nhưng chạy ứng dụng bị thiếu một lớp của SLF4J, cần kiểm tra configuration nào và classpath nào?
+1. Which plugin provides Java tasks like `compileJava`, `test`, and `jar`?
+2. Where will Gradle look for `slf4j-api` and JUnit?
+3. Why is JUnit declared using `testImplementation` instead of `implementation`?
+4. When running `./gradlew test`, which tasks must finish before the `test` task?
+5. If compilation succeeds but running the application misses an SLF4J class, which configuration and which classpath need to be checked?
 
-Có thể tự kiểm chứng bằng các lệnh `./gradlew tasks --all`, `./gradlew dependencies` và `./gradlew dependencyInsight`. Mục tiêu là tập phân biệt phần cấu hình mô tả công việc với phần cấu hình mô tả thư viện cần thiết.
+You can verify for yourself using `./gradlew tasks --all`, `./gradlew dependencies`, and `./gradlew dependencyInsight`. The goal is to practice separating configuration that describes work from configuration that describes required libraries.
 
-Khi đọc bất kỳ build script nào, hãy lần lượt xác định plugin tạo ra những task nào, task graph được nối ra sao, dependency được khai báo trong configuration nào, và repository nào chịu trách nhiệm cung cấp artifact. Nắm được bốn điểm này giúp ta hiểu phần lớn quy trình build của một dự án Java mà không cần bắt đầu bằng việc đọc toàn bộ mã nguồn ứng dụng.
+When reading any build script, sequentially identify which plugins create which tasks, how the task graph is wired, which configurations declare dependencies, and which repositories are responsible for supplying artifacts. Grasping these four points helps you understand most of a Java project's build workflow without having to start by reading all of the application's source code.

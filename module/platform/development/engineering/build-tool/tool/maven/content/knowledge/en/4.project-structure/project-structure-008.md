@@ -1,22 +1,22 @@
-# Thư mục báo cáo và các artifact được đính kèm trong dự án Maven
+# Report Directories and Attached Artifacts in a Maven Project
 
-## 1. Mục tiêu và các khái niệm cần phân biệt
+## 1. Objectives and Concepts to Distinguish
 
-Sau khi chạy Maven, dự án Java thường sinh ra nhiều tệp nằm ngoài thư mục mã nguồn: lớp `.class`, JAR/WAR, báo cáo kiểm thử, dữ liệu coverage, tài liệu Javadoc, và một số archive bổ sung. Hiểu vị trí và vai trò của các tệp này giúp người học đọc kết quả build, cấu hình CI và phân phối thư viện đúng cách.
+After running Maven, a Java project often produces many files outside the source directories: `.class` files, JARs/WARs, test reports, coverage data, Javadoc documentation, and additional archives. Understanding the locations and roles of these files helps learners interpret build outputs, configure CI, and distribute libraries properly.
 
-Có **ba loại đầu ra khác nhau**:
+There are **three distinct categories of outputs**:
 
-1. **Build artifact chính**: sản phẩm được xác định bởi `<packaging>` trong `pom.xml`, chẳng hạn `my-lib-1.0.0.jar` với `packaging=jar` hoặc WAR với `packaging=war`. Đây là tệp Maven dùng làm artifact chính của dự án.
-2. **Báo cáo (reports)**: kết quả kiểm tra/chẩn đoán như XML của Surefire, XML của Failsafe, HTML/XML của JaCoCo, website báo cáo trong `target/site/`. Chúng phục vụ con người hoặc công cụ đọc, **không tự động trở thành Maven artifact được publish**.
-3. **Attached artifacts (artifact đính kèm của Maven)**: các tệp **bổ sung được plugin gắn vào cùng dự án trong quá trình build**, ví dụ `my-lib-1.0.0-sources.jar`, `my-lib-1.0.0-javadoc.jar` và `my-lib-1.0.0-tests.jar`. Các file này có thể được cài đặt hoặc triển khai cùng artifact chính khi chạy lifecycle phù hợp.
+1. **Main build artifact**: the deliverable defined by `<packaging>` in `pom.xml`, such as `my-lib-1.0.0.jar` for `packaging=jar` or a WAR for `packaging=war`. This is the file Maven treats as the project's primary artifact.
+2. **Reports**: inspection/diagnostic outputs such as Surefire XML, Failsafe XML, JaCoCo HTML/XML, and reporting sites in `target/site/`. They are meant for humans or tools to read and **do not automatically become Maven artifacts that get published**.
+3. **Attached artifacts (Maven secondary artifacts)**: **additional files attached to the same project by plugins during the build**, such as `my-lib-1.0.0-sources.jar`, `my-lib-1.0.0-javadoc.jar`, and `my-lib-1.0.0-tests.jar`. These files can be installed or deployed alongside the main artifact when running the appropriate lifecycle.
 
-Một khái niệm khác là **CI artifacts**: tệp hoặc thư mục mà GitHub Actions, GitLab CI, Jenkins... giữ lại sau job (ví dụ zip test reports). CI artifact là cơ chế lưu/trao đổi tệp của hệ thống CI. Nó **khác** attached artifact trong Maven, dù một tệp có thể đồng thời được Maven tạo ra và CI upload.
+Another concept is **CI artifacts**: files or directories retained after a job by GitHub Actions, GitLab CI, Jenkins, etc. (for example, zipped test reports). A CI artifact is a storage/exchange mechanism of the CI system. It is **different** from a Maven attached artifact, even though the same file can be both produced by Maven and uploaded by CI.
 
-Đường dẫn ở các mục sau là **mặc định thường gặp** của dự án Maven thông thường; kết quả thực tế phụ thuộc `pom.xml`, loại packaging, plugin, cấu hình riêng và phase đã chạy.
+The paths in the sections below are **common defaults** for standard Maven projects; actual results depend on `pom.xml`, packaging type, plugins, custom configuration, and which phases ran.
 
-## 2. Cây thư mục target/ sau quá trình build
+## 2. The `target/` Directory Tree After a Build
 
-Theo mặc định, thuộc tính `${project.build.directory}` trỏ đến `<thư-mục-dự-án>/target`. Những thư mục sinh từ quá trình build được đặt dưới đây. Ví dụ minh họa cho dự án JAR có chạy unit test và cấu hình thêm các plugin phù hợp:
+By default, the `${project.build.directory}` property points to `<project-dir>/target`. Build outputs are placed beneath it. Here is an illustration for a JAR project that runs unit tests and configures additional plugins appropriately:
 
 ~~~text
 my-lib/
@@ -24,56 +24,56 @@ my-lib/
 ├── src/
 │   ├── main/java/
 │   └── test/java/
-└── target/                         # Thư mục build mặc định (được sinh ra)
-    ├── classes/                    # .class và resource sau compile
-    ├── test-classes/               # .class và resource sau testCompile
-    ├── generated-sources/          # Có thể có nếu plugin sinh mã
-    ├── generated-test-sources/     # Có thể có nếu plugin sinh mã test
-    ├── maven-status/               # Metadata một số plugin dùng
-    ├── surefire-reports/           # Kết quả unit test (nếu Surefire chạy test)
+└── target/                         # Default build directory (generated)
+    ├── classes/                    # .class files and resources after compile
+    ├── test-classes/               # .class files and resources after testCompile
+    ├── generated-sources/          # Present if a plugin generates code
+    ├── generated-test-sources/     # Present if a plugin generates test code
+    ├── maven-status/               # Metadata used by some plugins
+    ├── surefire-reports/           # Unit test results (if Surefire runs tests)
     │   ├── TEST-org.example.CalculatorTest.xml
     │   └── org.example.CalculatorTest.txt
-    ├── failsafe-reports/           # Chỉ khi Failsafe được cấu hình và thực thi
+    ├── failsafe-reports/           # Only when Failsafe is configured and executed
     │   ├── TEST-org.example.CalculatorIT.xml
     │   └── failsafe-summary.xml
-    ├── jacoco.exec                 # Dữ liệu coverage, nếu JaCoCo agent hoạt động
-    ├── site/                       # Chỉ có khi chạy report/site tương ứng
-    │   ├── index.html              # Chẳng hạn sau site generation
+    ├── jacoco.exec                 # Coverage data, if JaCoCo agent runs
+    ├── site/                       # Present only when running corresponding report/site goals
+    │   ├── index.html              # For example, after site generation
     │   └── jacoco/
     │       ├── index.html
     │       └── jacoco.xml
-    ├── my-lib-1.0.0.jar            # Main artifact (packaging jar)
-    ├── my-lib-1.0.0-sources.jar    # Attached artifact nếu Source Plugin tạo/attach
-    ├── my-lib-1.0.0-javadoc.jar    # Attached artifact nếu Javadoc Plugin tạo/attach
-    └── my-lib-1.0.0-tests.jar      # Attached artifact nếu JAR Plugin tạo test-jar
+    ├── my-lib-1.0.0.jar            # Main artifact (jar packaging)
+    ├── my-lib-1.0.0-sources.jar    # Attached artifact if Source Plugin creates/attaches it
+    ├── my-lib-1.0.0-javadoc.jar    # Attached artifact if Javadoc Plugin creates/attaches it
+    └── my-lib-1.0.0-tests.jar      # Attached artifact if JAR Plugin creates test-jar
 ~~~
 
-**Không phải lần chạy nào cũng tạo mọi mục trong cây.** Ví dụ, `mvn package` với dự án JAR cơ bản thường sinh JAR chính và các thư mục compile/test; `target/site/`, `failsafe-reports/`, `jacoco.exec` hoặc các JAR `-sources`/`-javadoc` sẽ không xuất hiện nếu plugin/goal tương ứng chưa được kích hoạt.
+**Not every run produces every item in this tree.** For instance, `mvn package` on a basic JAR project normally generates the main JAR and compile/test directories; `target/site/`, `failsafe-reports/`, `jacoco.exec`, or `-sources`/`-javadoc` JARs will not appear unless the corresponding plugin/goal is triggered.
 
-| Đường dẫn | Chứa gì? | Sinh ra khi nào? |
+| Path | What does it contain? | When is it generated? |
 | --- | --- | --- |
-| `target/classes/` | Bytecode và resource ứng dụng. | Sau `compile`, khi có nguồn/resource để xử lý. |
-| `target/test-classes/` | Bytecode và resource cho test. | Sau `test-compile` với mã nguồn test. |
-| `target/surefire-reports/` | Báo cáo unit test Surefire ở định dạng text/XML; tên file phụ thuộc test. | Surefire chạy trong phase `test` và có kết quả báo cáo. |
-| `target/failsafe-reports/` | Báo cáo integration test và `failsafe-summary.xml`. | Failsafe được cấu hình và chạy các goal liên quan. |
-| `target/site/` | Site HTML và một số báo cáo của plugin. | Chạy `site` hoặc goal/report được cấu hình tạo dữ liệu tại đây. |
-| `target/site/jacoco/` | Báo cáo coverage HTML/XML/CSV. | JaCoCo report goal được chạy với dữ liệu execution phù hợp. |
-| `target/*.jar` hoặc `*.war` | Main artifact và đôi khi attached artifacts. | Phase `package` và plugin đóng gói tương ứng. |
+| `target/classes/` | Application bytecode and resources. | After `compile`, when sources/resources exist to process. |
+| `target/test-classes/` | Test bytecode and resources. | After `test-compile` with test source code. |
+| `target/surefire-reports/` | Surefire unit test reports in text/XML formats; filenames depend on tests. | Surefire runs in the `test` phase and produces reports. |
+| `target/failsafe-reports/` | Integration test reports and `failsafe-summary.xml`. | Failsafe is configured and executes its related goals. |
+| `target/site/` | HTML site and various plugin reports. | Running `site` or goals/reports configured to output here. |
+| `target/site/jacoco/` | HTML/XML/CSV coverage reports. | JaCoCo report goal runs with appropriate execution data. |
+| `target/*.jar` or `*.war` | Main artifact and sometimes attached artifacts. | `package` phase and corresponding packaging plugins. |
 
-Maven đa module có một `target/` **riêng cho từng module con**. Đừng giả định toàn bộ báo cáo luôn ở `target/` của parent POM. Nếu tạo báo cáo tổng hợp (aggregate), vị trí do plugin/module chạy tác vụ aggregate quy định.
+Multi-module Maven builds have a **separate `target/` for each submodule**. Do not assume all reports always sit in the parent POM's `target/`. When generating aggregate reports, the location is dictated by the plugin/module executing the aggregation task.
 
-## 3. Cách xác định thư mục output trong POM
+## 3. Determining Output Directories in the POM
 
-Maven POM có các thuộc tính và biểu thức thường dùng:
+Maven POMs expose commonly used properties and expressions:
 
-- `${project.basedir}`: thư mục gốc của module có POM đang xét.
-- `${project.build.directory}`: nơi đặt đầu ra build, mặc định là `target` dưới module.
-- `${project.build.outputDirectory}`: nơi đặt class/resource chính, mặc định `target/classes`.
-- `${project.build.testOutputDirectory}`: nơi đặt class/resource test, mặc định `target/test-classes`.
-- `${project.build.finalName}`: tên cơ sở của sản phẩm package (thông thường `artifactId-version`, chưa kèm extension).
-- `${project.reporting.outputDirectory}`: thư mục báo cáo/website mặc định `target/site`.
+- `${project.basedir}`: root directory of the module whose POM is being evaluated.
+- `${project.build.directory}`: build output location, defaulting to `target` under the module.
+- `${project.build.outputDirectory}`: location for main classes/resources, defaulting to `target/classes`.
+- `${project.build.testOutputDirectory}`: location for test classes/resources, defaulting to `target/test-classes`.
+- `${project.build.finalName}`: base filename of the packaged deliverable (typically `artifactId-version`, without extension).
+- `${project.reporting.outputDirectory}`: reports/website directory, defaulting to `target/site`.
 
-Trong `pom.xml` có thể cấu hình các điểm này, ví dụ:
+These can be configured in `pom.xml`, for example:
 
 ~~~xml
 <build>
@@ -85,9 +85,9 @@ Trong `pom.xml` có thể cấu hình các điểm này, ví dụ:
 </reporting>
 ~~~
 
-Đoạn XML là **mảnh cấu hình đặt trong `<project>`**, không phải POM độc lập. Khi đổi `finalName`, file JAR trên đĩa có thể đổi tên; **tọa độ artifact trong repository vẫn dựa trên** `groupId`, `artifactId`, `version`, `packaging/type` và `classifier`. Không suy ra Maven coordinates chỉ từ tên file trong `target/`.
+This XML is a **configuration snippet placed inside `<project>`**, not a standalone POM. Changing `finalName` can rename the JAR file on disk; **artifact coordinates in a repository still rely on** `groupId`, `artifactId`, `version`, `packaging/type`, and `classifier`. Do not infer Maven coordinates solely from a filename inside `target/`.
 
-Có thể xem giá trị thực tế mà Maven đã tính:
+You can inspect the actual values resolved by Maven:
 
 ~~~bash
 mvn help:evaluate -Dexpression=project.build.directory -q -DforceStdout
@@ -95,11 +95,11 @@ mvn help:evaluate -Dexpression=project.reporting.outputDirectory -q -DforceStdou
 mvn help:effective-pom
 ~~~
 
-`help:evaluate` yêu cầu Maven Help Plugin; lần đầu có thể cần tải plugin. `help:effective-pom` tổng hợp cấu hình từ POM hiện tại, parent, profile và default; phù hợp để tìm plugin đã đổi đường dẫn báo cáo. Trên dự án nhiều module, kiểm tra đúng module và profile đang chạy.
+`help:evaluate` requires the Maven Help Plugin; on the first run it may need to download the plugin. `help:effective-pom` merges configuration from the current POM, parent, profiles, and defaults; it is useful for discovering whether a plugin altered a report path. In multi-module projects, check the right module and active profiles.
 
-## 4. Báo cáo kiểm thử đơn vị: Surefire
+## 4. Unit Test Reports: Surefire
 
-Maven Surefire Plugin thường được gắn vào phase `test` của dự án JAR với lifecycle mặc định. Sau khi có unit test và chạy lệnh, Surefire sinh các tệp ở:
+The Maven Surefire Plugin is normally bound to the `test` phase of a JAR project in the default lifecycle. When unit tests exist and execute, Surefire writes files in:
 
 ~~~text
 target/surefire-reports/
@@ -107,30 +107,30 @@ target/surefire-reports/
 └── org.example.CalculatorTest.txt
 ~~~
 
-- `TEST-*.xml`: nội dung test suite, số test/failed/skipped, thời gian và thông tin lỗi; CI thường phân tích theo chuẩn báo cáo JUnit XML tương thích.
-- `*.txt`: bản tóm tắt dễ xem trong môi trường terminal/IDE.
-- File báo cáo cụ thể có thể khác tùy engine test, cấu hình redirect output và cách chạy.
+- `TEST-*.xml`: test suite details, test/failed/skipped counts, duration, and failure info; CI systems commonly parse this standard JUnit-compatible XML report format.
+- `*.txt`: a human-friendly summary for terminal/IDE inspection.
+- Exact report files may vary depending on test engine, output redirection settings, and execution mode.
 
-Lệnh phổ biến:
+Common commands:
 
 ~~~bash
 mvn -B -ntp test
 mvn -B -ntp clean test
 ~~~
 
-`test` chạy lifecycle đến phase `test`; `clean test` trước tiên xóa sản phẩm build của lần trước rồi chạy lại test. Nếu không có test, test bị skip hoặc Surefire không chạy, có thể **không có** file báo cáo mong đợi. Chỉ việc thấy thư mục `target/surefire-reports/` tồn tại không chứng minh mọi test của dự án đã được chạy thành công; cần đọc nội dung và exit code của build.
+`test` runs the lifecycle up to the `test` phase; `clean test` first removes prior build outputs and then re-runs tests. If there are no tests, tests are skipped, or Surefire does not run, the expected report files may **not exist**. Merely seeing `target/surefire-reports/` exist does not prove all project tests passed; inspect its contents and the build exit code.
 
-**Báo cáo HTML không mặc định là kết quả bắt buộc của lệnh `mvn test`.** Maven Surefire Report Plugin có thể chuyển dữ liệu XML thành báo cáo HTML/website, thường được đặt trong `target/site/` khi chạy goal/report phù hợp. Phân biệt plugin **Surefire chạy test** với **Surefire Report trình bày kết quả**.
+**HTML reports are not a mandatory default output of `mvn test`.** The Maven Surefire Report Plugin can convert XML data into HTML/website reports, typically placed in `target/site/` when running the appropriate goal/report. Distinguish **Surefire running tests** from **Surefire Report formatting results**.
 
-## 5. Báo cáo integration test: Failsafe
+## 5. Integration Test Reports: Failsafe
 
-Maven Failsafe Plugin dùng cho integration test, khác với Surefire ở mục đích và cách xử lý phase. Thông thường:
+The Maven Failsafe Plugin is used for integration tests, differing from Surefire in purpose and phase handling. Typically:
 
-- `failsafe:integration-test` thực thi integration test tại phase `integration-test`.
-- `failsafe:verify` đánh giá kết quả tại phase `verify`.
-- Các phase `pre-integration-test` và `post-integration-test` có thể được dùng để khởi tạo/dọn dẹp môi trường kiểm thử tích hợp.
+- `failsafe:integration-test` executes integration tests in the `integration-test` phase.
+- `failsafe:verify` evaluates results in the `verify` phase.
+- The `pre-integration-test` and `post-integration-test` phases can be used to set up and tear down the integration test environment.
 
-Khi được cấu hình, Failsafe sinh báo cáo XML/text trong:
+When configured, Failsafe outputs XML/text reports in:
 
 ~~~text
 target/failsafe-reports/
@@ -139,15 +139,15 @@ target/failsafe-reports/
 └── failsafe-summary.xml
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp verify
 ~~~
 
-Dùng `verify` thay vì dừng ở `integration-test` khi cần thực thi đầy đủ chu trình setup → test → teardown → verify. **Failsafe không mặc nhiên chạy** chỉ vì dự án gọi `mvn verify`: bạn phải cấu hình plugin và binding phù hợp.
+Use `verify` rather than stopping at `integration-test` when the full setup → test → teardown → verify cycle must run. **Failsafe does not run by default** simply because a project runs `mvn verify`: you must configure the plugin and appropriate goal bindings.
 
-Ví dụ đoạn plugin tích hợp test (đặt trong `<build><plugins>...` của POM):
+Example integration-test plugin snippet (placed inside `<build><plugins>...` of the POM):
 
 ~~~xml
 <plugin>
@@ -165,42 +165,42 @@ Ví dụ đoạn plugin tích hợp test (đặt trong `<build><plugins>...` c�
 </plugin>
 ~~~
 
-Khi thêm đoạn này, Failsafe sẽ tham gia build theo lifecycle với bộ test phù hợp (quy ước thường gặp: `*IT.java`, `IT*.java`, `*ITCase.java`). Đoạn plugin **không thay thế việc viết integration test** và cũng không tự tạo cơ sở dữ liệu hay dịch vụ bên ngoài.
+Adding this snippet brings Failsafe into the build lifecycle for matching tests (common conventions: `*IT.java`, `IT*.java`, `*ITCase.java`). The plugin snippet **does not replace writing integration tests** and does not automatically provision databases or external services.
 
-## 6. Báo cáo site, Javadoc và code coverage
+## 6. Site Reports, Javadoc, and Code Coverage
 
-### 6.1. Site/reporting: target/site/
+### 6.1. Site/Reporting: `target/site/`
 
-Maven có cơ chế **site lifecycle** và mục `<reporting>` trong POM. Khi chạy `mvn site` và cấu hình plugin thích hợp, `target/site/` có thể chứa `index.html` cùng các báo cáo dự án. Các báo cáo như dependencies, plugins, test và coverage phụ thuộc vào bộ reporting plugins được bật.
+Maven provides a **site lifecycle** and a `<reporting>` section in the POM. When running `mvn site` with properly configured plugins, `target/site/` can contain `index.html` alongside project reports. Which reports appear—dependencies, plugins, tests, coverage—depends on which reporting plugins are enabled.
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `mvn site` tạo website báo cáo (theo cấu hình plugin và khả năng truy xuất dependencies).
-- `mvn package` đóng gói ứng dụng/thư viện.
-- `mvn deploy` đưa artifact của dự án lên **artifact repository** nếu cấu hình truy cập hợp lệ.
-- `mvn site-deploy` là hoạt động khác, dùng để xuất bản site nếu đã cấu hình; nó không tương đương deploy Maven artifact.
+- `mvn site` generates the reporting website (depending on plugin configuration and dependency availability).
+- `mvn package` packages the application/library.
+- `mvn deploy` uploads the project's artifacts to an **artifact repository** when access is configured.
+- `mvn site-deploy` is a separate operation used to publish the generated site if configured; it is not equivalent to deploying Maven artifacts.
 
-**Không mặc định coi `target/site/` là nơi có mọi loại báo cáo**: test XML của Surefire/Failsafe mặc định nằm ở các thư mục riêng.
+**Do not assume `target/site/` holds every kind of report**: Surefire/Failsafe test XMLs reside in their own directories by default.
 
-### 6.2. JaCoCo: target/site/jacoco/
+### 6.2. JaCoCo: `target/site/jacoco/`
 
-JaCoCo là plugin đo mức độ thực thi mã trong quá trình test. Khi có agent thu thập dữ liệu và goal `jacoco:report` được thực hiện, các vị trí thường gặp:
+JaCoCo is a plugin that measures code execution during tests. When an agent collects execution data and the `jacoco:report` goal executes, common locations are:
 
 ~~~text
 target/
-├── jacoco.exec             # Dữ liệu execution (binary)
+├── jacoco.exec             # Execution data (binary)
 └── site/
     └── jacoco/
-        ├── index.html      # Báo cáo HTML
-        ├── jacoco.xml      # Dành cho công cụ phân tích/CI
-        └── jacoco.csv      # Dữ liệu dạng CSV
+        ├── index.html      # HTML report
+        ├── jacoco.xml      # For analysis tools/CI
+        └── jacoco.csv      # CSV format data
 ~~~
 
-`jacoco:prepare-agent` chuẩn bị Java agent; cần chạy test thực sự để có dữ liệu coverage. `jacoco:report` đọc dữ liệu đã thu thập và tạo báo cáo. Một ví dụ cấu hình plugin là:
+`jacoco:prepare-agent` prepares the Java agent; tests must actually run to collect coverage data. `jacoco:report` reads collected data and generates the reports. An example plugin configuration:
 
 ~~~xml
 <plugin>
@@ -224,19 +224,19 @@ target/
 </plugin>
 ~~~
 
-Phiên bản trong ví dụ là một phiên bản phát hành cụ thể để học; khi dùng thực tế cần chọn bản được nhóm hỗ trợ. Các plugin chạy test có thể dùng tham số JVM (`argLine`); nếu tùy chỉnh nó, cần phối hợp đúng để tránh vô hiệu hóa JaCoCo agent. Báo cáo coverage chỉ phản ánh các test thực sự chạy, không tự chứng minh mã không có lỗi.
+The version in the example is a specific released version for learning; in real projects, select a team-supported version. Test runner plugins may set JVM arguments (`argLine`); if customized, coordinate properly so the JaCoCo agent is not overwritten. Coverage reports reflect only tests that actually ran and do not by themselves prove code is bug-free.
 
 ### 6.3. Javadoc
 
-`maven-javadoc-plugin` có thể tạo tài liệu API HTML (thường dưới `target/reports/apidocs` hoặc thư mục do plugin/reporting quyết định), và goal `javadoc:jar` đóng gói Javadoc thành **artifact phụ có classifier `javadoc`**. HTML trong `target/site/` và `-javadoc.jar` phục vụ hai mục đích: đọc tài liệu tại site và phân phối tài liệu kèm thư viện.
+`maven-javadoc-plugin` can generate HTML API documentation (typically under `target/reports/apidocs` or a directory decided by plugin/reporting configuration), and the `javadoc:jar` goal packages Javadoc into a **secondary artifact with classifier `javadoc`**. HTML under `target/site/` and `-javadoc.jar` serve two purposes: browsing docs on a site and distributing docs alongside a library.
 
-Vị trí đầu ra Javadoc thay đổi theo goal và cách gọi; kiểm tra cấu hình `outputDirectory`/`reportOutputDirectory` thay vì mặc định đoán một vị trí cho mọi plugin.
+Javadoc output locations vary by goal and invocation; check `outputDirectory`/`reportOutputDirectory` settings rather than guessing one path for every plugin.
 
-## 7. Attached artifacts là gì? Tọa độ và classifier
+## 7. What Are Attached Artifacts? Coordinates and Classifiers
 
-Maven quản lý artifact theo các phần chính: `groupId`, `artifactId`, `version`, `extension/type` và tùy chọn `classifier`. **Classifier** giúp phân biệt nhiều sản phẩm cùng một dự án, cùng phiên bản.
+Maven manages artifacts by core parts: `groupId`, `artifactId`, `version`, `extension/type`, and optional `classifier`. A **classifier** distinguishes multiple deliverables produced from the same project and version.
 
-Giả sử POM của thư viện khai báo:
+Suppose a library POM declares:
 
 ~~~xml
 <groupId>org.example</groupId>
@@ -245,30 +245,30 @@ Giả sử POM của thư viện khai báo:
 <packaging>jar</packaging>
 ~~~
 
-Các file có thể xuất hiện tại `target/`:
+Files that may appear under `target/`:
 
-| File | Vai trò | Classifier |
+| File | Role | Classifier |
 | --- | --- | --- |
-| `my-lib-1.0.0.jar` | Main artifact chứa class/resource chính. | Không có |
-| `my-lib-1.0.0-sources.jar` | Attached artifact chứa source. | `sources` |
-| `my-lib-1.0.0-javadoc.jar` | Attached artifact chứa Javadoc API. | `javadoc` |
-| `my-lib-1.0.0-tests.jar` | Attached artifact chứa class/resource test. | `tests` |
-| `my-lib-1.0.0-dist.zip` | Một assembly phụ nếu plugin tạo với classifier `dist`. | `dist` |
+| `my-lib-1.0.0.jar` | Main artifact containing main classes/resources. | None |
+| `my-lib-1.0.0-sources.jar` | Attached artifact containing source code. | `sources` |
+| `my-lib-1.0.0-javadoc.jar` | Attached artifact containing Javadoc API docs. | `javadoc` |
+| `my-lib-1.0.0-tests.jar` | Attached artifact containing test classes/resources. | `tests` |
+| `my-lib-1.0.0-dist.zip` | A secondary assembly if produced with classifier `dist`. | `dist` |
 
-**Tên có hậu tố không đủ để chứng minh đã attach.** Maven cần plugin goal thực sự gọi cơ chế attach vào project, thường qua cấu hình `attach=true`. Một file `.jar` hay `.zip` do script đặt ở `target/` nhưng không được attach sẽ **không tự động được Maven Install/Deploy Plugin coi là artifact phụ**.
+**Having a filename suffix is not enough to prove an artifact is attached.** Maven requires a plugin goal to actively invoke project attachment, commonly controlled via `attach=true`. A `.jar` or `.zip` dropped into `target/` by a script without being attached **will not automatically be treated by Maven Install/Deploy Plugin as a secondary artifact**.
 
-Các plugin thường thực hiện việc này:
+Plugins commonly doing this:
 
-- **Maven Source Plugin**: goal `source:jar-no-fork`, mặc định tạo `-sources.jar` và attach với classifier `sources`.
-- **Maven Javadoc Plugin**: goal `javadoc:jar` tạo `-javadoc.jar` và có thể attach với classifier `javadoc`.
-- **Maven JAR Plugin**: goal `jar:test-jar` tạo `-tests.jar`, mặc định classifier `tests`.
-- **Maven Assembly Plugin** (khi được cấu hình): có thể tạo archive hoặc package riêng kèm classifier, tùy assembly descriptor và thiết lập `attach`.
+- **Maven Source Plugin**: goal `source:jar-no-fork`, creates `-sources.jar` and attaches it with classifier `sources` by default.
+- **Maven Javadoc Plugin**: goal `javadoc:jar` creates `-javadoc.jar` and can attach it with classifier `javadoc`.
+- **Maven JAR Plugin**: goal `jar:test-jar` creates `-tests.jar`, defaulting to classifier `tests`.
+- **Maven Assembly Plugin** (when configured): can produce custom archives or packages with classifiers, depending on the assembly descriptor and `attach` setting.
 
-Giới hạn quan trọng: nhiều artifact **cùng tọa độ đầy đủ** (cùng groupId/artifactId/version/type/classifier) sẽ xung đột khi install/deploy; mỗi artifact phụ nên có classifier và/hoặc extension phân biệt rõ.
+Important constraint: multiple artifacts sharing **identical full coordinates** (same groupId/artifactId/version/type/classifier) conflict during install/deploy; each secondary artifact should have a distinct classifier and/or extension.
 
-## 8. Ví dụ Java 17 có thể chạy: test report + JAR chính + sources JAR
+## 8. Runnable Java 17 Example: Test Reports + Main JAR + Sources JAR
 
-Ví dụ sau tạo được đầu ra để quan sát, thay vì chỉ giả định thư mục có sẵn. Cấu trúc dự án:
+The following example produces observable outputs rather than assuming directories already exist. Project layout:
 
 ~~~text
 reports-and-artifacts/
@@ -280,7 +280,7 @@ reports-and-artifacts/
         └── java/org/example/GreetingTest.java
 ~~~
 
-Tệp `pom.xml` hoàn chỉnh:
+Complete `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -338,7 +338,7 @@ Tệp `pom.xml` hoàn chỉnh:
 </project>
 ~~~
 
-Tệp `src/main/java/org/example/Greeting.java`:
+File `src/main/java/org/example/Greeting.java`:
 
 ~~~java
 package org.example;
@@ -359,7 +359,7 @@ public final class Greeting {
 }
 ~~~
 
-Tệp `src/test/java/org/example/GreetingTest.java`:
+File `src/test/java/org/example/GreetingTest.java`:
 
 ~~~java
 package org.example;
@@ -375,20 +375,20 @@ class GreetingTest {
 }
 ~~~
 
-Dùng JDK 17+ và Maven tương thích, chạy ở thư mục gốc:
+Using JDK 17+ and a compatible Maven installation, run from the root directory:
 
 ~~~bash
 mvn -B -ntp clean verify
 java -cp target/reports-and-artifacts-1.0.0.jar org.example.Greeting
 ~~~
 
-**stdout chính xác của lệnh `java`** (lệnh Maven trước đó có log riêng, không đưa vào đoạn output):
+**Exact stdout of the `java` command** (the preceding Maven command produces its own logs, omitted from this output block):
 
 ~~~text
 Xin chào, Maven!
 ~~~
 
-Sau khi build thành công:
+After a successful build:
 
 ~~~text
 target/
@@ -401,27 +401,27 @@ target/
 └── reports-and-artifacts-1.0.0-sources.jar
 ~~~
 
-Các tệp khác do compiler/resource/plugin tạo ra có thể cũng xuất hiện; cây trên chỉ liệt kê **những đầu ra trọng tâm**. `maven-source-plugin` với goal `jar-no-fork` chạy ở phase `package` và mặc định attach source JAR. `mvn verify` đi qua `package` nên tạo JAR chính và source JAR, nhưng **không tự cài chúng vào local repository**.
+Other files produced by the compiler/resources/plugins may also appear; the tree lists **only the core outputs**. `maven-source-plugin` with the `jar-no-fork` goal runs in the `package` phase and attaches the source JAR by default. `mvn verify` passes through `package`, creating both the main JAR and source JAR, but **does not automatically install them into the local repository**.
 
-Bạn có thể kiểm tra JAR trực tiếp bằng công cụ của JDK:
+You can inspect the JARs directly using the JDK tool:
 
 ~~~bash
 jar tf target/reports-and-artifacts-1.0.0.jar
 jar tf target/reports-and-artifacts-1.0.0-sources.jar
 ~~~
 
-Kiểm tra kết quả:
+Inspecting the results:
 
-- JAR chính có `org/example/Greeting.class`; không mặc định chứa `GreetingTest.class`.
-- Source JAR có `org/example/Greeting.java`; đó là mã nguồn, không phải bytecode đã biên dịch.
-- XML trong `surefire-reports/` cho biết test `GreetingTest` được thực hiện; cần đọc nội dung nếu muốn kiểm tra số test/failures.
-- Lệnh chạy `java -cp ... org.example.Greeting` hoạt động vì class có phương thức `main`; JAR trong ví dụ không khai báo `Main-Class` nên không giả định `java -jar` hoạt động.
+- The main JAR contains `org/example/Greeting.class`; it does not include `GreetingTest.class` by default.
+- The source JAR contains `org/example/Greeting.java`; that is source code, not compiled bytecode.
+- The XML in `surefire-reports/` confirms `GreetingTest` ran; read its contents if you need to check test/failure counts.
+- Running `java -cp ... org.example.Greeting` works because the class has a `main` method; the example JAR declares no `Main-Class`, so do not assume `java -jar` works.
 
-## 9. Gắn thêm Javadoc JAR và test JAR khi thật sự cần
+## 9. Attaching Javadoc JARs and Test JARs When Truly Needed
 
 ### 9.1. Javadoc JAR
 
-Nếu phát hành thư viện cho lập trình viên khác dùng, source/Javadoc JAR giúp IDE hiển thị nguồn và tài liệu API. Có thể bổ sung plugin sau vào `<build><plugins>` của POM ở mục 8:
+When publishing a library for other developers to consume, source and Javadoc JARs allow IDEs to display source code and API documentation. You can add the following plugin to `<build><plugins>` in the POM from section 8:
 
 ~~~xml
 <plugin>
@@ -440,17 +440,17 @@ Nếu phát hành thư viện cho lập trình viên khác dùng, source/Javadoc
 </plugin>
 ~~~
 
-Sau khi chạy `mvn clean package`, nếu Javadoc tạo thành công thì thường có:
+After running `mvn clean package`, if Javadoc generation succeeds, you will normally see:
 
 ~~~text
 target/reports-and-artifacts-1.0.0-javadoc.jar
 ~~~
 
-Kết quả Javadoc còn phụ thuộc mã nguồn, JDK, doclint và tham số plugin. Việc có `-javadoc.jar` **không đồng nghĩa** site đã được xuất bản lên website.
+Javadoc success also depends on source code, JDK, doclint rules, and plugin parameters. Having `-javadoc.jar` **does not mean** a site has been published to a web server.
 
 ### 9.2. Test JAR
 
-Một số nhóm cần chia sẻ test utilities hoặc test fixtures giữa các module. Bổ sung Maven JAR Plugin:
+Some teams need to share test utilities or test fixtures across modules. Add the Maven JAR Plugin configuration:
 
 ~~~xml
 <plugin>
@@ -469,13 +469,13 @@ Một số nhóm cần chia sẻ test utilities hoặc test fixtures giữa các
 </plugin>
 ~~~
 
-Khi có compiled tests và goal chạy thành công, kết quả thường là:
+When compiled tests exist and the goal succeeds, the result is normally:
 
 ~~~text
 target/reports-and-artifacts-1.0.0-tests.jar
 ~~~
 
-Dự án khác có thể khai báo dependency vào test JAR này như sau:
+Another project can declare a dependency on this test JAR as follows:
 
 ~~~xml
 <dependency>
@@ -488,46 +488,46 @@ Dự án khác có thể khai báo dependency vào test JAR này như sau:
 </dependency>
 ~~~
 
-Để dependency này resolve được ở máy/dự án khác, test JAR cần được install/deploy vào repository mà dự án dùng có thể truy cập. **Test JAR không tự động kéo các dependency `test` của dự án phát hành sang dự án tiêu thụ**; bên dùng phải khai báo framework và dependencies cần thiết theo trường hợp thực tế. Cân nhắc tạo module test-fixtures riêng nếu chia sẻ nhiều logic/nguồn test.
+For this dependency to resolve on another machine or project, the test JAR must be installed/deployed to a repository accessible to the consuming project. **A test JAR does not automatically pull the publishing project's `test`-scoped dependencies into the consuming project**; the consumer must declare any required test frameworks and dependencies as needed. Consider creating a separate `test-fixtures` module if sharing substantial test logic or resources.
 
-## 10. Từ target/ đến local/remote repository: package, install, deploy
+## 10. From `target/` to Local/Remote Repositories: `package`, `install`, `deploy`
 
-Có ba mốc khác nhau:
+There are three distinct milestones:
 
 ~~~text
 mvn package
   └─ target/my-lib-1.0.0.jar
-     target/my-lib-1.0.0-sources.jar (nếu đã tạo + attach)
+     target/my-lib-1.0.0-sources.jar (if created + attached)
           |
           v
 mvn install
   └─ ~/.m2/repository/org/example/my-lib/1.0.0/
         my-lib-1.0.0.pom
         my-lib-1.0.0.jar
-        my-lib-1.0.0-sources.jar (nếu attached)
+        my-lib-1.0.0-sources.jar (if attached)
           |
           v
 mvn deploy
-  └─ Remote artifact repository được cấu hình và cấp quyền
-     (Maven phối hợp deploy plugin để chuyển các artifact)
+  └─ Configured and authorized remote artifact repository
+     (Maven coordinates with deploy plugin to upload artifacts)
 ~~~
 
-- **`package`**: tạo ra sản phẩm và attached artifacts từ plugin trong build hiện tại.
-- **`install`**: cài main artifact, POM và các attached artifacts mà plugin đã gắn vào dự án vào repository Maven cục bộ.
-- **`deploy`**: phân phối chúng lên repository từ xa khi cấu hình `distributionManagement`/quyền truy cập phù hợp.
-- **`target/` là build output**; **`~/.m2/repository/` là local artifact repository**. Không nhầm hai nơi và không commit nội dung của cả hai vào Git.
-- **Report XML/HTML thông thường không được install/deploy kèm**. Nếu muốn phân phối báo cáo theo cơ chế Maven, phải có bước đóng gói/attach tương ứng; nếu chỉ cần kiểm tra CI thì upload report với CI là lựa chọn riêng.
+- **`package`**: builds the deliverable and attached artifacts from plugins in the current build.
+- **`install`**: installs the main artifact, POM, and plugin-attached artifacts into the local Maven repository.
+- **`deploy`**: distributes them to a remote repository when `distributionManagement` and credentials are properly configured.
+- **`target/` is build output**; **`~/.m2/repository/` is the local artifact repository**. Do not confuse the two, and do not commit the contents of either to Git.
+- **XML/HTML reports are not normally installed or deployed alongside artifacts.** If reports must be distributed via Maven's mechanism, an explicit packaging/attach step is needed; if only CI inspection is needed, CI artifact upload is a separate option.
 
-Một file `-sources.jar` đã được tạo nhưng người dùng chỉ chạy `mvn package` thì **chưa chứng minh** artifact đó đã có trên repository remote. Ngược lại, chạy `mvn install` không tự tạo `sources.jar` nếu trước đó chưa có plugin/goal tạo và attach.
+If `-sources.jar` was generated but the user only ran `mvn package`, that **does not prove** the artifact exists in the remote repository. Conversely, running `mvn install` will not create `sources.jar` unless a plugin/goal created and attached it beforehand.
 
-## 11. CI: lưu báo cáo và sản phẩm build sau mỗi lần chạy
+## 11. CI: Saving Reports and Build Deliverables After Each Run
 
-Trong CI thường có hai thao tác riêng:
+CI typically involves two separate actions:
 
-1. **Chạy Maven** để compile/test/package và trả mã thoát; job có thể thất bại khi test fail.
-2. **Lưu kết quả build** trên hệ thống CI để mọi người tải về hoặc xem báo cáo, kể cả khi test thất bại (nếu pipeline được cấu hình).
+1. **Running Maven** to compile/test/package and return an exit code; the job may fail when tests fail.
+2. **Storing build outputs** on the CI system so team members can download them or inspect reports, even when tests fail (if the pipeline is configured accordingly).
 
-Ví dụ đoạn workflow GitHub Actions (cần đặt trong job đã có bước checkout, thiết lập JDK và một dự án Maven phù hợp):
+Illustrative GitHub Actions workflow snippet (placed inside a job that already checks out code, sets up a JDK, and has a valid Maven project):
 
 ~~~yaml
 - name: Verify
@@ -550,65 +550,65 @@ Ví dụ đoạn workflow GitHub Actions (cần đặt trong job đã có bướ
     if-no-files-found: warn
 ~~~
 
-Đây là **đoạn steps minh họa**, yêu cầu `./mvnw` đã commit và chạy được trên runner Linux; nếu dự án dùng `mvn` thay Wrapper, thay đúng theo quy ước nhóm. `if: always()` giúp bước upload report có thể thực thi sau một test failure; bước upload vẫn cần các điều kiện thực tế của runner và có file phù hợp. `path` phải đổi cho module trong dự án đa module, ví dụ `module-a/target/surefire-reports/*.xml`.
+This is an **illustrative steps snippet**, assuming `./mvnw` is committed and executable on a Linux runner; if the project uses `mvn` instead of the Wrapper, adjust per team convention. `if: always()` lets the report upload step run even after a test failure; the upload step still requires valid runner conditions and matching files. `path` must be adjusted for modules in multi-module projects, e.g., `module-a/target/surefire-reports/*.xml`.
 
-**Quan trọng:** `actions/upload-artifact` lưu file vào hệ thống artifact của GitHub Actions; nó không thay `mvn deploy`, không tự đăng ký coordinates vào Maven Central hoặc repository nội bộ, và không biến XML test thành Maven attached artifact.
+**Important:** `actions/upload-artifact` stores files in GitHub Actions' artifact storage; it does not replace `mvn deploy`, does not register coordinates in Maven Central or an internal repository, and does not turn test XMLs into Maven attached artifacts.
 
-Ví dụ này lưu XML riêng, vì đó là dạng nhiều hệ thống CI phân tích trực tiếp. Nếu CI có chức năng “Publish JUnit test results”, cấu hình nó đọc đúng `TEST-*.xml`; đừng nhầm với việc chỉ upload ZIP chứa log.
+This example uploads raw XMLs because many CI systems parse them directly. If your CI provides a "Publish JUnit test results" feature, configure it to read `TEST-*.xml` directly; do not confuse that with uploading a ZIP full of logs.
 
-## 12. Vệ sinh build, Git và khả năng tái lập
+## 12. Build Hygiene, Git, and Reproducibility
 
-Nội dung trong `target/` thường là đầu ra có thể tái tạo. Mẫu `.gitignore` cơ bản:
+Contents of `target/` are normally reproducible outputs. A basic `.gitignore` pattern:
 
 ~~~gitignore
 target/
 **/target/
 ~~~
 
-Với dự án Maven đa module, `**/target/` giúp bỏ qua output trong module con. Chỉ đưa file report/artifact vào Git nếu có lý do đặc biệt được nhóm quy định; trong đa số dự án, **commit `pom.xml`, `src/`, cấu hình plugin/CI và Maven Wrapper** rồi tái tạo `target/` trên môi trường khác.
+In multi-module Maven projects, `**/target/` ignores outputs inside submodules. Only track reports or artifacts in Git if there is an explicit team policy; in most projects, **commit `pom.xml`, `src/`, plugin/CI configs, and Maven Wrapper**, and regenerate `target/` in other environments.
 
-Các lệnh dọn và rebuild:
+Clean and rebuild commands:
 
 ~~~bash
 mvn clean
 mvn -B -ntp clean verify
 ~~~
 
-`mvn clean` xóa đầu ra mặc định trong thư mục build (thường là `target/`). Điều này có thể xóa cả logs/reports/JAR của lần chạy trước. Nếu cần giữ báo cáo để so sánh, **lưu hoặc xuất bản chúng trước bước clean**.
+`mvn clean` deletes default outputs in the build directory (usually `target/`). This can wipe logs, reports, and JARs from the previous run. If you need to keep reports for comparison, **save or publish them before running clean**.
 
-Để kiểm soát khả năng lặp lại, nên pin phiên bản Maven/Wrapper, JDK, plugin và dependencies quan trọng; tránh phụ thuộc vào trạng thái cache hoặc file build cũ. Khi chạy song song hoặc nhiều module, các plugin có thể ghi báo cáo ở các thư mục khác nhau; đừng trộn report của những lần build khác nhau rồi kết luận sai kết quả.
+To control repeatability, pin versions of Maven/Wrapper, JDK, key plugins, and dependencies; avoid relying on local cache state or leftover build files. When running in parallel or across many modules, plugins may write reports in separate directories; never mix reports from different build runs and draw false conclusions.
 
-## 13. Chẩn đoán nhanh các tình huống thường gặp
+## 13. Quick Diagnosis of Common Scenarios
 
-| Hiện tượng | Kiểm tra trước tiên | Lý do thường gặp |
+| Symptom | Check first | Common reason |
 | --- | --- | --- |
-| Không thấy `target/surefire-reports/` | `mvn test` có chạy Surefire? Có test phù hợp? | Không có test, skip test, khác plugin hoặc reportsDirectory đã đổi. |
-| Không thấy `target/failsafe-reports/` | Failsafe có khai báo execution `integration-test`/`verify`? | `mvn verify` không tự kích hoạt Failsafe nếu không cấu hình. |
-| Không thấy `target/site/` | Đã chạy `mvn site` hay report goal phù hợp? | `mvn package` không mặc định sinh toàn bộ website. |
-| Không thấy `target/site/jacoco/index.html` | Có JaCoCo agent, test chạy và goal report? | Mới có `jacoco.exec` hoặc chưa chạy report; có thể test chưa thu coverage. |
-| Có `-sources.jar` nhưng bên dùng không tải được | Đã `install`/`deploy` và repository cho phép truy cập? | File chỉ có trong `target/`, hoặc không được attach. |
-| `-javadoc.jar` không tạo | Plugin goal chạy chưa, JDK/doclint có lỗi không? | Chưa cấu hình Javadoc Plugin, chạy sai phase hoặc JavaDoc thất bại. |
-| CI “không có artifact” dù `mvn package` thành công | Đường dẫn `path` trong bước upload và working directory. | CI upload chỉ những file khớp mẫu; Maven không tự upload. |
-| Build báo hai plugin cùng tạo JAR chính | Các goal có classifier riêng chưa? | Nhiều plugin tranh cùng main artifact, thiếu phân biệt classifier. |
+| Missing `target/surefire-reports/` | Did `mvn test` run Surefire? Are there matching tests? | No tests, tests skipped, different plugin, or `reportsDirectory` changed. |
+| Missing `target/failsafe-reports/` | Does Failsafe declare `integration-test`/`verify` executions? | `mvn verify` does not automatically activate Failsafe unless configured. |
+| Missing `target/site/` | Did you run `mvn site` or the appropriate report goal? | `mvn package` does not generate the full website by default. |
+| Missing `target/site/jacoco/index.html` | Is JaCoCo agent active, did tests run, and did `report` goal run? | Only `jacoco.exec` exists or `report` hasn't run; tests may not have collected coverage. |
+| `-sources.jar` exists, but consumers cannot download it | Was `install`/`deploy` executed and is the repository accessible? | File only exists in `target/`, or was never attached. |
+| `-javadoc.jar` not created | Did the plugin goal run, and are there JDK/doclint errors? | Javadoc Plugin not configured, bound to wrong phase, or Javadoc failed. |
+| CI reports "no artifact" despite `mvn package` succeeding | Check `path` in upload step and working directory. | CI uploads only files matching the pattern; Maven does not upload automatically. |
+| Build fails because two plugins both produce the main JAR | Do the goals have distinct classifiers? | Multiple plugins competing for the main artifact without distinct classifiers. |
 
-**Quy trình debug đề xuất:** kiểm tra `pom.xml` và effective POM → đọc log cho biết goal nào đã chạy → tìm đúng `target/` của module → xem report XML hoặc JAR bằng công cụ phù hợp → kiểm tra phase `package/install/deploy` và cấu hình lưu trên CI. Tránh kết luận “plugin lỗi” chỉ vì file mong đợi không có ở một đường dẫn mặc định.
+**Recommended debug workflow:** inspect `pom.xml` and the effective POM → read logs to see which goals ran → locate the right module's `target/` → inspect XML reports or JARs with appropriate tools → verify `package/install/deploy` phases and CI upload settings. Avoid concluding a "plugin is broken" simply because an expected file is absent from a default path.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **`mvn test` thành công có bắt buộc tạo `target/site/index.html` không?** Không. Site/report HTML là tác vụ khác; Surefire thông thường tạo báo cáo XML/text dưới `target/surefire-reports/` nếu thực sự chạy test.
-2. **`target/my-lib-1.0.0-sources.jar` xuất hiện thì đã được publish lên remote repository chưa?** Chưa chắc. Cần kiểm tra việc attach và quá trình `install`/`deploy`, không suy luận chỉ từ tên tệp trên đĩa.
-3. **Có thể upload `target/surefire-reports/*.xml` như CI artifact mà không gắn chúng vào Maven artifact không?** Có. Đó là tính năng lưu file của CI.
-4. **Tại sao chạy `mvn clean` rồi không thấy báo cáo cũ?** Clean lifecycle đã xóa sản phẩm build mặc định; báo cáo cần được giữ ở nơi khác trước khi clean nếu muốn tra cứu.
-5. **Trong dự án đa module, tìm Surefire XML ở đâu?** Thường tại `<module>/target/surefire-reports/` của từng module có chạy test, trừ khi báo cáo được tùy chỉnh/gom riêng.
+1. **Does a successful `mvn test` necessarily create `target/site/index.html`?** No. Site/HTML reports are a separate task; Surefire normally generates XML/text reports under `target/surefire-reports/` when tests actually execute.
+2. **If `target/my-lib-1.0.0-sources.jar` exists, has it been published to a remote repository?** Not necessarily. Verify attachment and `install`/`deploy` execution rather than inferring from a filename on disk.
+3. **Can you upload `target/surefire-reports/*.xml` as a CI artifact without attaching them as Maven artifacts?** Yes. That is a CI file-retention feature.
+4. **Why do old reports disappear after running `mvn clean`?** The clean lifecycle wipes default build outputs; reports must be saved elsewhere before cleaning if you need them later.
+5. **In a multi-module project, where do you find Surefire XMLs?** Typically under `<module>/target/surefire-reports/` for each module that ran tests, unless report paths were customized or aggregated.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Apache Maven: POM Reference — build directory, finalName, reporting](https://maven.apache.org/pom.html)
 - [Apache Maven Surefire Plugin — XML/text reports](https://maven.apache.org/surefire/maven-surefire-plugin/)
-- [Apache Maven Failsafe Plugin — integration test và verify](https://maven.apache.org/surefire/maven-failsafe-plugin/)
+- [Apache Maven Failsafe Plugin — integration test and verify](https://maven.apache.org/surefire/maven-failsafe-plugin/)
 - [Apache Maven Source Plugin — source:jar-no-fork](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html)
 - [Apache Maven JAR Plugin — jar:test-jar](https://maven.apache.org/plugins/maven-jar-plugin/test-jar-mojo.html)
-- [Apache Maven Install Plugin — main và attached artifacts](https://maven.apache.org/plugins/maven-install-plugin/)
+- [Apache Maven Install Plugin — main and attached artifacts](https://maven.apache.org/plugins/maven-install-plugin/)
 - [JaCoCo Maven Plugin — jacoco:report](https://www.jacoco.org/jacoco/trunk/doc/report-mojo.html)
 
-**Điểm cần nhớ:** `target/` lưu đầu ra build; `surefire-reports/`, `failsafe-reports/` và `site/` giữ các loại báo cáo khác nhau; attached artifacts như `-sources.jar`/`-javadoc.jar`/`-tests.jar` là sản phẩm bổ sung được plugin **gắn với dự án Maven**; CI artifacts là cơ chế lưu file của pipeline. Đọc đúng đường dẫn, plugin, lifecycle phase và classifier giúp kiểm tra, phân phối và gỡ lỗi chính xác.
+**Key takeaway:** `target/` stores build outputs; `surefire-reports/`, `failsafe-reports/`, and `site/` hold different categories of reports; attached artifacts like `-sources.jar`/`-javadoc.jar`/`-tests.jar` are secondary deliverables **attached to the Maven project** by plugins; CI artifacts are pipeline file storage. Reading paths, plugins, lifecycle phases, and classifiers accurately enables reliable verification, distribution, and debugging.

@@ -1,545 +1,545 @@
-# Ưu tiên các tình huống lạm dụng — Abuse case prioritization
+# Abuse case prioritization
 
-## 1. Ưu tiên là quyết định xử lý rủi ro, không chỉ là gắn nhãn mức độ
+## 1. Prioritization is a risk-treatment decision, not just severity labeling
 
-Một nhóm phát triển có thể tìm thấy hàng chục cách lạm dụng nghiệp vụ: sửa giá khi checkout, đọc hồ sơ của tenant khác, nhận lại ưu đãi, hoàn tiền trùng hoặc thay cấu hình để bỏ một bước phê duyệt. Nguồn lực xử lý luôn có giới hạn, nên cần biết trường hợp nào phải chặn trước, trường hợp nào cần điều tra ngay và trường hợp nào có thể đưa vào một kế hoạch có thời hạn.
+A development team may uncover dozens of ways to abuse business logic: tampering with prices at checkout, reading another tenant's records, re-claiming promotions, issuing duplicate refunds, or altering configuration to skip an approval step. Remediation capacity is always finite, so you need to know which cases must be blocked first, which require immediate investigation, and which can enter a time-bound plan.
 
-**Abuse case prioritization** là việc sắp xếp các tình huống lạm dụng theo rủi ro và nhu cầu hành động trong bối cảnh cụ thể. Kết quả không chỉ là một điểm số. Nó cần chỉ ra:
+**Abuse case prioritization** is the practice of ordering abuse situations by risk and urgency of action within a specific context. The output is not merely a score. It must identify:
 
-- Tình huống nào cần hành động trước và vì sao.
-- Bằng chứng nào hỗ trợ đánh giá, điều gì vẫn chưa biết.
-- Biện pháp trước mắt và cách sửa nguyên nhân.
-- Ai chịu trách nhiệm, khi nào đánh giá lại và điều kiện nào cho phép đóng việc.
+- Which situations require action first and why.
+- What evidence supports the assessment and what remains unknown.
+- Immediate mitigations and root-cause fixes.
+- Who owns it, when it will be reassessed, and which criteria allow closure.
 
-Trong chương **Abuse Cases** của học phần **Business Logic Security**, ưu tiên cần bám vào tài sản và business invariant. Những vấn đề về state machine, quyền theo đối tượng, transaction hoặc idempotency chỉ có ý nghĩa ưu tiên khi được nối với một kết quả nghiệp vụ có thể bị phá.
+In the **Abuse Cases** chapter of the **Business Logic Security** module, prioritization must anchor on assets and business invariants. Issues involving state machines, object-level authorization, transactions, or idempotency matter for prioritization only when linked to a business outcome that can be broken.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Viết abuse case đủ cụ thể để so sánh rủi ro.
-- Đánh giá tác động, khả năng thực hiện và quy mô lạm dụng mà không trộn các yếu tố.
-- Xử lý bằng chứng thiếu hoặc chính sách chưa rõ.
-- Dùng thang điểm như công cụ hỗ trợ, cùng các quy tắc nâng mức khẩn cấp.
-- Chọn biện pháp giảm rủi ro và xác định bằng chứng hoàn tất.
+- Write abuse cases concretely enough to compare risk.
+- Assess impact, exploitability, and abuse scale without conflating factors.
+- Handle missing evidence or unclear policy.
+- Use a scoring scale as a supporting tool alongside escalation rules.
+- Select risk-reduction measures and define completion evidence.
 
-## 2. Đơn vị cần ưu tiên là một kết quả bị cấm có thể xảy ra
+## 2. The unit of prioritization is a plausible prohibited outcome
 
-Một tiêu đề như “API thiếu validation” quá rộng để đánh giá. Cần mô tả actor, điều kiện và tác động cụ thể.
+A title like "API lacks validation" is too broad to evaluate. Describe the specific actor, conditions, and impact.
 
-Ví dụ:
+For example:
 
 ~~~text
 Actor:
-  Khách hàng đã xác thực, sở hữu một giỏ hàng.
+  Authenticated customer owning a shopping cart.
 
-Luồng hợp lệ:
-  Chọn hàng, xem giá, xác nhận và thanh toán.
+Valid flow:
+  Select items, view price, confirm, and pay.
 
-Sai lệch:
-  Máy chủ lấy tổng tiền do client gửi làm tổng cần thu.
+Deviation:
+  Server takes the client-sent total as the amount to collect.
 
-Kết quả bị cấm:
-  Khách trả ít hơn giá đã được chính sách chấp nhận nhưng vẫn nhận đủ hàng.
+Prohibited outcome:
+  Customer pays less than the policy-accepted price yet receives full goods.
 
 Invariant:
-  Giá trị được cấp phải khớp nghĩa vụ thanh toán do máy chủ xác định.
+  Granted value must match the payment obligation determined by the server.
 
-Bằng chứng:
-  Ca kiểm thử được phép tạo đơn với giá trị hàng khác số tiền cần thanh toán.
+Evidence:
+  Test case succeeds in creating an order whose item value differs from the payable amount.
 ~~~
 
-Mô tả này giúp phân biệt một lỗi hiển thị giá với một đường làm mất tài sản thật. Nó cũng cho biết cần kiểm tra việc thu tiền và giao hàng, không chỉ response của endpoint tạo đơn.
+This description distinguishes a price-display bug from a path that causes real asset loss. It also tells you to check payment collection and fulfillment, not just the order-creation endpoint's response.
 
-### 2.1. Tách vấn đề đã xác nhận, giả thuyết và khoảng trống chính sách
+### 2.1. Separate confirmed issues, hypotheses, and policy gaps
 
-| Trạng thái | Ý nghĩa | Việc cần làm |
+| Status | Meaning | Required action |
 | --- | --- | --- |
-| Đã xác nhận | Có bằng chứng về đường đi đến kết quả vi phạm quy tắc đã xác định | Ưu tiên giảm rủi ro và sửa |
-| Giả thuyết có cơ sở | Có đường nghi ngờ nhưng thiếu một mắt xích | Ưu tiên kiểm chứng theo tác động có thể xảy ra |
-| Chưa rõ chính sách | Chưa thống nhất điều gì bị cấm hoặc được phép | Làm rõ với người sở hữu nghiệp vụ |
-| Đã bị ngăn trong phạm vi kiểm tra | Kiểm soát thực sự chặn kết quả đã mô tả | Ghi bằng chứng, xác định phạm vi và kiểm tra các đường liên quan |
+| Confirmed | Evidence exists of a path reaching an outcome violating a defined rule | Prioritize risk reduction and remediation |
+| Plausible hypothesis | Suspected path exists but one link lacks confirmation | Prioritize verification based on potential impact |
+| Unclear policy | No agreement yet on what is prohibited or permitted | Clarify with the business owner |
+| Prevented within test scope | Control genuinely blocks the described outcome | Record evidence, define scope, and check related paths |
 
-Không gọi một hành vi là gian lận chỉ vì nhóm phát triển không thích kết quả của nó. Nếu chiến dịch chưa định nghĩa một người được nhận bao nhiêu lần, cần làm rõ quy tắc trước khi kết luận hệ thống đang vi phạm quy tắc đó.
+Do not call behavior fraud merely because the engineering team dislikes its outcome. If a campaign has not defined how many times one person may claim it, clarify the rule before concluding the system violates that rule.
 
-Ngược lại, việc còn thiếu một chi tiết không nên khiến một giả thuyết có hậu quả nghiêm trọng bị chôn dưới danh sách. Có thể ưu tiên điều tra hoặc giới hạn phơi lộ trước khi hoàn tất chẩn đoán.
+Conversely, a single missing detail should not bury a high-consequence hypothesis at the bottom of the backlog. You can prioritize investigation or limit exposure before completing diagnosis.
 
-### 2.2. Tránh đếm trùng cùng một rủi ro
+### 2.2. Avoid double-counting the same risk
 
-Ba endpoint cùng bỏ kiểm tra ngân sách hoàn có thể là ba đường vào của một nguyên nhân chung. Cần giữ từng đường để kiểm thử nhưng không mặc nhiên cộng ba lần cùng một khoản thiệt hại.
+Three endpoints that all omit refund-budget checks may be three entry points to one shared root cause. Keep each path for testing, yet do not automatically triple-count the exact same loss.
 
-Ngược lại, hai lỗi nhìn giống nhau có thể ảnh hưởng tài sản khác nhau. Đọc địa chỉ khách hàng khác và chuyển tiền từ ví khách hàng khác đều có thể liên quan kiểm tra đối tượng, nhưng tác động và khả năng phục hồi khác nhau.
+Conversely, two bugs that look similar may affect different assets. Reading another customer's address and transferring funds from another customer's wallet may both involve object checks, yet their impact and recoverability differ.
 
-Một cấu trúc hữu ích là:
+A useful structure is:
 
 ~~~text
-Rủi ro hoặc invariant chung
-  -> các đường lạm dụng
-  -> actor và điều kiện riêng
-  -> kiểm soát chung và kiểm soát riêng
-  -> bằng chứng kiểm thử từng đường
+Shared risk or invariant
+  -> abuse paths
+  -> specific actors and conditions
+  -> shared controls and path-specific controls
+  -> test evidence per path
 ~~~
 
-Cách nhóm này giúp chọn một điểm sửa có hiệu quả rộng mà vẫn tránh bỏ sót endpoint cũ, batch, worker hoặc công cụ quản trị.
+This grouping helps choose a fix point with broad impact while avoiding missing legacy endpoints, batch jobs, workers, or admin tools.
 
-## 3. Bắt đầu bằng tài sản và tác động nghiệp vụ
+## 3. Start with assets and business impact
 
-Tác động cần được mô tả bằng kết quả, không chỉ tên kỹ thuật của lỗi.
+Impact must be described in terms of outcomes, not only technical bug names.
 
-| Tài sản hoặc nghĩa vụ | Tác động cần đánh giá | Câu hỏi gợi ý |
+| Asset or obligation | Impact to evaluate | Guiding questions |
 | --- | --- | --- |
-| Tiền và số dư | Mất tiền, tạo quyền chi sai, hoàn vượt quyền lợi | Có giới hạn mỗi giao dịch và giới hạn tổng không? |
-| Tồn kho hoặc năng lực phục vụ | Chiếm giữ, bán vượt, khóa quyền dùng của người khác | Một actor có thể giữ tài nguyên bao lâu và bao nhiêu? |
-| Dữ liệu cá nhân hoặc dữ liệu tenant | Truy cập, xuất hoặc sử dụng ngoài quyền | Dữ liệu nào, của bao nhiêu chủ thể, có thu hồi được không? |
-| Phê duyệt và quyền quản trị | Tự duyệt, mở rộng quyền, sửa điều kiện cấp phép | Có thể biến một thay đổi thành nhiều quyết định sai tiếp theo không? |
-| Khuyến mãi và thưởng | Cấp lặp, vượt ngân sách, đổi ưu đãi thành tiền ngoài chính sách | Quyền lợi có thể chuyển hoặc rút không? |
-| Quy trình và chất lượng dịch vụ | Bỏ bước, tạo backlog, làm chậm tác vụ quan trọng | Phạm vi chỉ một người dùng hay tài nguyên dùng chung? |
-| Bằng chứng và đối soát | Che dấu, làm sai lịch sử, không giải thích được số dư | Có nguồn độc lập để phát hiện và phục hồi không? |
+| Money and balances | Monetary loss, unauthorized spending power, over-refunding entitlements | Are there per-transaction limits and aggregate limits? |
+| Inventory or service capacity | Hoarding, overselling, locking out other users | How long and how much can one actor hold resources? |
+| Personal data or tenant data | Unauthorized access, export, or usage | Which data, how many subjects, can it be recalled? |
+| Approvals and admin privileges | Self-approval, privilege expansion, modifying grant conditions | Can one change turn into many subsequent wrong decisions? |
+| Promotions and rewards | Duplicate issuance, budget overrun, converting perks to cash out of policy | Can benefits be transferred or withdrawn? |
+| Workflows and service quality | Step skipping, backlog buildup, slowing critical jobs | Is scope a single user or shared resources? |
+| Evidence and reconciliation | Masking activity, falsifying history, unexplainable balances | Is there an independent source for detection and recovery? |
 
-Không ép mọi tác động thành một con số tiền khi chưa có cơ sở. Một lần tiết lộ dữ liệu không thể được coi là nhỏ chỉ vì chưa gắn giá tiền. Tương tự, khả năng sửa sổ và bằng chứng có thể làm nhiều kiểm soát khác mất giá trị.
+Do not force every impact into a monetary figure without basis. A data disclosure cannot be treated as minor merely because no dollar figure is attached. Similarly, ability to alter ledgers and evidence can undermine many other controls.
 
-### 3.1. Dùng kịch bản có căn cứ, không chọn hậu quả tưởng tượng lớn nhất
+### 3.1. Use grounded scenarios, not the largest imaginary consequence
 
-Mỗi mô tả tác động nên chỉ ra chuỗi nhân quả:
+Every impact description should show the causal chain:
 
 ~~~text
-điểm yếu
-  -> hành động actor có thể thực hiện
-  -> quyết định hoặc invariant bị phá
-  -> tài sản và phạm vi bị ảnh hưởng
+weakness
+  -> action the actor can take
+  -> broken decision or invariant
+  -> affected asset and scope
 ~~~
 
-Ví dụ, “có thể sửa giá trị một field” chưa chứng minh chiếm được toàn hệ thống. Cần biết field được dùng ở đâu, có bước kiểm tra sau không và có thể tạo tác động cuối cùng không.
+For example, "can modify a field value" does not prove full system takeover. You need to know where the field is used, whether downstream checks exist, and whether a final effect can be produced.
 
-Tương tự, một request tạo bản ghi chờ không tự chứng minh tiền đã được chuyển. Nhưng nếu bản ghi đó là đầu vào có thẩm quyền cho worker chuyển tiền mà worker không kiểm tra lại, cần đánh giá cả chuỗi.
+Similarly, a request creating a pending record does not prove money moved. Yet if that record is authoritative input to a payout worker that performs no re-validation, evaluate the entire chain.
 
-### 3.2. Tác động tại một lần và tác động tích lũy
+### 3.2. Single-occurrence impact and cumulative impact
 
-Một sai lệch 100.000 đồng có thể đáng kể nếu lặp được trên nhiều tài khoản hoặc nhiều giao dịch. Một lần chiếm giữ tồn kho nhỏ có thể trở thành vấn đề khi được tự động hóa và kéo dài.
+A 100,000 VND discrepancy can become significant if repeatable across many accounts or transactions. A small inventory hold can become serious when automated and sustained.
 
-Cần ghi riêng:
+Record separately:
 
-- Mức ảnh hưởng của một lần thành công.
-- Giới hạn tổng theo đối tượng, tài khoản, tenant hoặc chiến dịch.
-- Khả năng lặp và phối hợp nhiều actor.
-- Cửa sổ thời gian trước khi kiểm soát thực sự dừng tác động.
-- Khả năng phát hiện, dừng và phục hồi.
+- Impact of a single successful occurrence.
+- Aggregate limits per object, account, tenant, or campaign.
+- Repeatability and multi-actor coordination.
+- Time window before controls actually halt effects.
+- Ability to detect, halt, and recover.
 
-Một giới hạn chỉ tồn tại trên giao diện hoặc trong tài liệu chưa được tính như giới hạn đã thực thi.
+A limit existing only in the UI or documentation does not count as an enforced limit.
 
-## 4. Phân biệt khả năng thực hiện, quy mô và độ khẩn cấp
+## 4. Distinguish exploitability, scale, and urgency
 
-Ba yếu tố này dễ bị trộn lẫn.
+These three factors are easily conflated.
 
-### 4.1. Khả năng thực hiện
+### 4.1. Exploitability
 
-Cần xác định actor bắt đầu từ đâu và cần điều kiện gì:
+Identify where the actor starts and what preconditions are needed:
 
-- Khách chưa xác thực, khách đã đăng nhập, nhân viên hay quản trị viên?
-- Cần một giao dịch thật, số dư, hồ sơ đã duyệt hoặc một quyền được giao?
-- Có cần thông tin khó lấy, một cửa sổ cạnh tranh hẹp hoặc nhiều bên phối hợp?
-- Kết quả đã được tái hiện ổn định hay mới dựa trên suy đoán?
-- Kiểm soát hiện tại có chặn một bước bắt buộc không?
+- Unauthenticated guest, authenticated customer, employee, or administrator?
+- Requires a real transaction, balance, approved record, or an assigned permission?
+- Requires hard-to-obtain information, a narrow concurrency window, or multi-party coordination?
+- Has the outcome been reproduced reliably, or is it still inferred?
+- Does an existing control block a mandatory step?
 
-Khả năng thực hiện phải được đánh giá **đối với actor đã nêu**. Nếu actor là người sửa cấu hình có thể trực tiếp phát hành, không tự hạ mức chỉ vì số người có vai trò đó ít. Sự hiếm của vai trò và rủi ro chiếm tài khoản là các dữ kiện phơi lộ bổ sung; chúng không làm hành vi cố ý của chính người giữ quyền trở nên khó thực hiện.
+Exploitability must be assessed **for the stated actor**. If the actor is a configuration editor who can publish directly, do not downgrade severity merely because few people hold that role. Role scarcity and account-takeover risk are supplementary exposure facts; they do not make intentional actions by the privilege holder themselves hard to perform.
 
-Tương tự, xác thực mạnh có thể làm việc chiếm tài khoản khó hơn. Nó không chặn người có tài khoản hợp lệ tự lạm dụng quyền.
+Likewise, strong authentication makes account takeover harder. It does not stop a legitimate account holder from abusing their own permissions.
 
-### 4.2. Quy mô hoặc khả năng khuếch đại
+### 4.2. Scale or amplification potential
 
-Sau lần thành công đầu tiên, actor có thể lặp đến đâu?
+After the first success, how far can the actor repeat it?
 
-- Bị giới hạn ở một đối tượng hay truy cập được nhiều đối tượng?
-- Chỉ trong một tenant hay vượt nhiều tenant?
-- Có tự động hóa được không?
-- Khóa request mới hoặc tài khoản mới có mở thêm quyền lợi không?
-- Có một ngân sách cứng, khoản giữ hoặc ràng buộc duy nhất thực sự không?
-- Thay đổi chính sách có tiếp tục tác động lên các giao dịch tương lai không?
+- Restricted to one object or accessible across many objects?
+- Within a single tenant or across multiple tenants?
+- Automatable?
+- Do new request keys or new accounts unlock additional benefits?
+- Is there an actual hard budget, hold, or uniqueness constraint?
+- Do policy changes continue affecting future transactions?
 
-Rate limiting có thể giảm tốc độ nhưng không nhất thiết giảm tổng quyền lợi bị lấy. Khi cửa sổ kéo dài hoặc có nhiều actor, phải kiểm tra lại hiệu quả thực tế của giới hạn đó.
+Rate limiting can slow velocity without necessarily reducing total extracted benefits. Over long windows or across multiple actors, re-examine the real effectiveness of that limit.
 
-### 4.3. Độ khẩn cấp
+### 4.3. Urgency
 
-Độ khẩn cấp liên quan đến việc cần hành động khi nào:
+Urgency concerns when action is needed:
 
-- Tác động đang xảy ra hay mới là khả năng?
-- Luồng đã mở cho actor liên quan chưa?
-- Có chiến dịch hoặc lần phát hành sắp mở rộng phơi lộ không?
-- Kiểm soát tạm thời còn hiệu lực bao lâu?
-- Nếu chậm, tổn thất có tích lũy hoặc không thể thu hồi không?
+- Is impact actively occurring or only potential?
+- Is the flow already exposed to the relevant actors?
+- Is an upcoming campaign or release about to widen exposure?
+- How long do temporary controls remain effective?
+- If delayed, will losses accumulate or become unrecoverable?
 
-Một lỗi nghiêm trọng trong tính năng chưa mở vẫn có thể chặn phát hành. Một lỗi điểm số thấp hơn nhưng đang gây tác động liên tục có thể cần hành động vận hành trước.
+A critical flaw in an unlaunched feature can still block release. A lower-scoring flaw causing ongoing continuous impact may require immediate operational action first.
 
-Không gộp độ khẩn cấp vào một cảm giác chung như “nghe có vẻ nguy hiểm”. Ghi rõ sự kiện hoặc thời điểm làm thay đổi nhu cầu hành động.
+Do not reduce urgency to a vague impression like "sounds dangerous." State the event or timing that alters the need for action.
 
-## 5. Đánh giá kiểm soát hiện có trước khi kết luận rủi ro còn lại
+## 5. Evaluate existing controls before concluding residual risk
 
-Một abuse case cần ghi rõ kiểm soát nào thật sự cắt đứt chuỗi lạm dụng và kiểm soát nào chỉ giúp quan sát.
+An abuse case should specify which controls genuinely break the abuse chain and which only aid visibility.
 
-| Kiểm soát | Có thể làm giảm điều gì? | Điều không được mặc nhiên suy ra |
+| Control | What it can reduce | What must not be assumed automatically |
 | --- | --- | --- |
-| Quyền theo đối tượng | Chặn actor không có quan hệ phù hợp | Chủ sở hữu hợp lệ không thể lạm dụng |
-| State machine có điều kiện | Chặn bước hoặc thứ tự không hợp lệ | Tổng tiền hoặc tổng số lượng luôn đúng |
-| Ràng buộc ngân sách nguyên tử | Ngăn nhiều yêu cầu cùng vượt hạn mức | Mọi nguồn ghi có hoặc quyết định giá đều đúng |
-| Idempotency key | Chống gửi lại cùng ý định trong phạm vi khóa | Khóa mới không thể dùng lại quyền lợi |
-| Tính duy nhất nghiệp vụ | Ngăn nhân bản một quyết định hoặc tác động | Tổng của các quyết định khác nhau nằm trong ngân sách |
-| Rate limiting | Giảm tốc độ trong phạm vi áp dụng | Tổng tác động luôn nhỏ hoặc không có nhiều tài khoản |
-| Log và cảnh báo | Tăng khả năng phát hiện, điều tra | Chặn được tác động trước khi xảy ra |
-| Đối soát và điều chỉnh | Giúp tìm và phục hồi sai lệch trong một số trường hợp | Mọi thiệt hại đều có thể thu hồi |
+| Object-level authorization | Blocks actors lacking an appropriate relationship | Legitimate owners cannot abuse |
+| Guarded state machine | Blocks invalid steps or ordering | Totals or quantities are always accurate |
+| Atomic budget constraints | Prevents multiple requests from exceeding limits together | All credit sources or pricing decisions are accurate |
+| Idempotency key | Prevents resending the same intent within key scope | A new key cannot reuse the entitlement |
+| Business uniqueness | Prevents duplicating a single decision or effect | Sum of distinct decisions stays within budget |
+| Rate limiting | Reduces velocity within applied scope | Total impact is small or multiple accounts do not exist |
+| Logs and alerts | Improves detection and investigation | Effects are blocked before occurring |
+| Reconciliation and adjustments | Helps detect and recover discrepancies in some cases | Every loss is recoverable |
 
-Một kiểm soát chỉ được tính trong phạm vi đã kiểm chứng. Nếu controller chính có kiểm tra nhưng batch và worker không có, không đánh dấu cả abuse case là đã bị ngăn.
+A control counts only within its verified scope. If the main controller checks permissions while batch jobs and workers do not, do not mark the whole abuse case as prevented.
 
-### 5.1. Làm rõ cách dùng từ rủi ro ban đầu và rủi ro còn lại
+### 5.1. Clarify usage of initial risk and residual risk
 
-Các nhóm có thể dùng thuật ngữ khác nhau. Trong bài này:
+Teams may use different terms. In this lesson:
 
-- **Rủi ro ban đầu:** đánh giá theo đường lạm dụng và phạm vi được mô tả trước khi tính các biện pháp giảm thiểu đang xem xét.
-- **Rủi ro còn lại:** đánh giá sau khi tính những kiểm soát hiện hữu hoặc biện pháp đã triển khai, với bằng chứng về hiệu lực.
+- **Initial risk:** assessment along the described abuse path and scope prior to factoring in the mitigations under consideration.
+- **Residual risk:** assessment after factoring in existing controls or deployed mitigations, backed by effectiveness evidence.
 
-Cần ghi rõ đường cơ sở. Không so một lỗi theo tình huống không có kiểm soát với lỗi khác sau khi đã tính đầy đủ kiểm soát, rồi coi hai điểm số là tương đương.
+State the baseline explicitly. Do not compare one flaw evaluated without controls against another evaluated after full controls and treat the two scores as equivalent.
 
-Biện pháp mới chỉ nằm trên kế hoạch chưa làm giảm rủi ro thực tế. Sau triển khai, phải xác minh cả đường chính và những đường có thể bỏ qua trước khi cập nhật đánh giá.
+Planned mitigations do not reduce actual risk yet. After deployment, verify both primary paths and potential bypass paths before updating the assessment.
 
-### 5.2. Tránh tính một lợi ích hai lần
+### 5.2. Avoid double-counting one benefit
 
-Nếu rate limit chủ yếu giảm tốc độ mở rộng, tính ảnh hưởng đó ở quy mô hoặc cửa sổ tác động. Không tiếp tục trừ thêm một lần vào khả năng thực hiện nếu actor vẫn dễ tạo lần thành công đầu tiên.
+If rate limits primarily reduce expansion velocity, reflect that effect in scale or impact window. Do not also deduct from exploitability if the actor can still easily achieve the first success.
 
-Nếu kiểm tra tenant giới hạn phạm vi dữ liệu, cập nhật phạm vi tác động phù hợp. Không vừa coi như đã chặn hoàn toàn, vừa tiếp tục dùng cùng dữ kiện để làm nhỏ mọi thành phần khác.
+If tenant checks bound data scope, update the impact scope accordingly. Do not both treat it as fully blocked and keep using the same fact to shrink every other component.
 
-Nếu một kiểm soát thật sự chặn mọi mắt xích bắt buộc của tình huống đã mô tả, ghi trạng thái được ngăn trong phạm vi đó. Không cố giữ nó như một lỗ hổng còn mở chỉ để điền điểm thấp.
+If a control genuinely blocks every mandatory link in the described situation, record its status as prevented within that scope. Do not keep it open just to assign a low score.
 
-## 6. Một thang điểm minh họa có thể dùng trong workshop
+## 6. An illustrative scoring rubric for workshops
 
-Thang dưới đây do bài học đặt ra để minh họa cách so sánh. Nó không phải chuẩn bắt buộc và không biểu diễn xác suất thiệt hại.
+The scale below is defined by this lesson to illustrate comparison. It is not a mandatory standard and does not represent loss probability.
 
-Dùng ba thành phần:
+Use three components:
 
-- `I`: mức nghiêm trọng của tác động trong phạm vi cơ sở đã mô tả.
-- `E`: mức dễ thực hiện đối với actor và điều kiện đã nêu.
-- `A`: khả năng khuếch đại sau một lần thành công.
+- `I`: severity of impact within the described baseline scope.
+- `E`: ease of execution for the stated actor and conditions.
+- `A`: amplification potential beyond a single success.
 
-Mỗi thành phần từ 1 đến 4:
+Each component ranges from 1 to 4:
 
-| Mức | I — tác động | E — khả năng thực hiện | A — khuếch đại |
+| Level | I — impact | E — exploitability | A — amplification |
 | --- | --- | --- | --- |
-| 1 | Ảnh hưởng hẹp, hậu quả nhỏ theo bối cảnh, có cách phục hồi đã kiểm chứng | Cần nhiều điều kiện khó đạt đã được xác định | Bị chặn ở một đối tượng hoặc tác động đơn lẻ bằng giới hạn cứng |
-| 2 | Tổn thất hoặc gián đoạn có giới hạn đáng chú ý | Cần một số điều kiện không thường sẵn có | Có thể lặp nhưng bị một giới hạn tổng nhỏ đã thực thi |
-| 3 | Thiệt hại đáng kể hoặc phá một quy tắc quan trọng | Điều kiện thực tế, có thể đạt bằng một chuỗi thao tác hoặc cạnh tranh khả thi | Có thể lặp trên nhiều đối tượng trong một phạm vi hoặc cửa sổ đáng kể |
-| 4 | Hậu quả rất nghiêm trọng theo tiêu chí tài sản đã thống nhất | Thao tác trực tiếp, ổn định, ít trở ngại đối với actor đã nêu | Mở rộng lớn, nhiều phạm vi hoặc thay đổi còn ảnh hưởng các giao dịch tương lai |
+| 1 | Narrow effect, minor consequence in context, verified recovery path | Requires multiple identified hard-to-meet conditions | Blocked at a single object or single effect by hard limits |
+| 2 | Noticeable bounded loss or disruption | Requires some uncommon conditions | Repeatable yet capped by a small enforced aggregate limit |
+| 3 | Significant loss or breaks a critical rule | Practical conditions, achievable via a feasible sequence or race | Repeatable across multiple objects within a sizable scope or window |
+| 4 | Very severe consequences under agreed asset criteria | Direct, reliable action with few obstacles for the stated actor | Broad expansion, multi-scope, or changes impacting future transactions |
 
-Cần bổ sung tiêu chí cụ thể theo sản phẩm. “Nhỏ” và “đáng kể” phải có ví dụ được người sở hữu tài sản hiểu giống nhau; không thể áp dụng cùng một ngưỡng tiền cho mọi tổ chức.
+Product-specific criteria must be added. "Minor" and "significant" need concrete examples understood identically by asset owners; the same monetary threshold cannot apply to every organization.
 
-Để tránh đếm trùng, `I` đánh giá tính chất và mức nghiêm trọng trong phạm vi cơ sở; `A` đánh giá khả năng mở rộng ra ngoài lần thành công đó. Nếu nhóm đã gộp toàn bộ quy mô vào `I`, cần điều chỉnh rubric thay vì cộng thêm cùng tác động vào `A`.
+To avoid double counting, `I` evaluates the nature and severity within baseline scope; `A` evaluates scaling beyond that success. If a team already folded full scale into `I`, adjust the rubric rather than adding the same impact again into `A`.
 
-Một công thức hỗ trợ sắp xếp:
+A ranking helper formula:
 
 ~~~text
 S = 3 × I + 2 × E + A
 ~~~
 
-Điểm nằm từ 6 đến 24. Trọng số phản ánh lựa chọn minh họa rằng tác động có vai trò lớn hơn hai yếu tố còn lại. Một tổ chức có thể chọn cách khác, nhưng cần ghi và sử dụng nhất quán.
+Scores range from 6 to 24. The weights reflect an illustrative choice that impact carries greater weight than the other two factors. An organization may choose differently, provided it documents and applies the choice consistently.
 
-### 6.1. Điểm số không có ý nghĩa định lượng ngoài thiết kế
+### 6.1. Scores have no quantitative meaning outside their design
 
-Điểm 24 không có nghĩa nguy hiểm gấp đôi điểm 12. Chênh một điểm cũng không chứng minh hai việc phải nằm ở hai đợt xử lý khác nhau.
+A score of 24 does not mean twice as dangerous as 12. Nor does a one-point difference prove two items belong in different remediation batches.
 
-Không chuyển trực tiếp điểm ordinal thành số tiền tổn thất kỳ vọng. Nếu muốn tính tổn thất kỳ vọng, cần dữ liệu có cơ sở về tần suất, phạm vi và giá trị; một bảng 1–4 không tự cung cấp những dữ kiện đó.
+Do not convert ordinal scores directly into expected monetary loss. Estimating expected loss requires grounded data on frequency, scope, and value; a 1–4 table does not supply those inputs.
 
-Không dùng số chữ số thập phân để tạo cảm giác chính xác. Khi hai trường hợp gần nhau, quay về chuỗi nhân quả, tài sản, phơi lộ và bằng chứng.
+Do not use decimal digits to create an illusion of precision. When two cases sit close together, return to the causal chain, assets, exposure, and evidence.
 
-### 6.2. Quy tắc nâng mức được áp dụng ngoài điểm số
+### 6.2. Escalation rules applied outside the score
 
-Có thể có các điều kiện cần hành động trước bất kể thứ hạng tính toán:
+Conditions may require immediate action regardless of calculated rank:
 
-- Có tác động nghiêm trọng đang diễn ra hoặc dấu hiệu đủ tin cậy cần ngăn ngay.
-- Đường dễ thực hiện đang mở tới tài sản quan trọng và chưa có rào cản hiệu lực.
-- Thay đổi sắp phát hành sẽ mở rộng đáng kể phơi lộ.
-- Bằng chứng hoặc khả năng kiểm soát đang bị mất.
-- Biện pháp tạm thời sắp hết hạn trong khi rủi ro chưa được xử lý.
+- Severe impact is actively occurring or credible indicators require immediate containment.
+- An easy path is open to critical assets with no effective barrier.
+- An upcoming release will substantially widen exposure.
+- Evidence or control capability is being lost.
+- A temporary mitigation is about to expire while the underlying risk remains unaddressed.
 
-Các điều kiện này cần được kiểm tra, ghi nhận và giao trách nhiệm. Không tự nâng mọi lỗi lên mức khẩn cấp chỉ vì chứa từ “tiền” hoặc “quản trị”.
+These conditions must be checked, recorded, and assigned owners. Do not automatically escalate every issue merely because it contains the words "money" or "admin."
 
-## 7. Ví dụ xếp hạng một nhóm abuse case
+## 7. Example ranking of a set of abuse cases
 
-Toàn bộ tình huống dưới đây là **ví dụ giả định cho một ứng dụng Java thương mại**, không phải kết quả kiểm tra một hệ thống thực tế. Giả sử các luồng liên quan được đánh giá trước một lần phát hành; chưa có bằng chứng về tác động đang xảy ra ngoài môi trường kiểm thử.
+All situations below are **hypothetical examples for a commercial Java application**, not inspection results of a real system. Assume the relevant flows are evaluated ahead of a release; there is no evidence of active exploitation outside the test environment.
 
-Nhóm đã thống nhất rubric tài sản và thu được các bằng chứng sau:
+The team agreed on an asset rubric and gathered the following evidence:
 
-| ID | Tình huống và bằng chứng chính | I | E | A | S |
+| ID | Situation and key evidence | I | E | A | S |
 | --- | --- | ---: | ---: | ---: | ---: |
-| AC-01 | Checkout chấp nhận tổng tiền client; kiểm thử xác nhận đường phía sau dùng số đó để quyết định nghĩa vụ thanh toán cho hàng có giá trị lớn | 4 | 4 | 4 | 24 |
-| AC-02 | Endpoint file cho phép đọc tài liệu ngoài tenant; điều kiện lấy tham chiếu ngoài quyền đã được kiểm chứng qua một luồng liên quan | 4 | 3 | 4 | 22 |
-| AC-03 | Hai lệnh chi từ cùng ví cùng vượt khả dụng; kiểm thử cạnh tranh xác nhận; phạm vi và giá trị ví bị giới hạn nhưng có thể lặp trên nhiều đối tượng | 3 | 3 | 3 | 18 |
-| AC-04 | Người sửa cấu hình có thể trực tiếp tăng ngưỡng duyệt dù chính sách yêu cầu phê duyệt độc lập; thay đổi ảnh hưởng các quyết định tương lai | 4 | 4 | 4 | 24 |
-| AC-05 | Có thể hưởng lại ưu đãi bằng nhiều tài khoản, nhưng khái niệm chủ thể đủ tư cách và một số rào cản chưa rõ | Chưa chốt | Chưa chốt | Chưa chốt | 12–21, tạm tính |
-| AC-06 | Tài khoản có quyền xuất báo cáo tạo được nhiều job làm chậm hàng đợi dùng chung; thử tải xác nhận gián đoạn ở mức có giới hạn | 2 | 4 | 3 | 17 |
+| AC-01 | Checkout accepts client total; testing confirms downstream path uses that number to set payment obligations for high-value goods | 4 | 4 | 4 | 24 |
+| AC-02 | File endpoint allows reading documents across tenants; conditions for obtaining out-of-scope references verified via a related flow | 4 | 3 | 4 | 22 |
+| AC-03 | Two spend commands on the same wallet both exceed available balance; concurrency test confirms; wallet scope and value are bounded yet repeatable across many objects | 3 | 3 | 3 | 18 |
+| AC-04 | Config editor can directly raise approval thresholds despite policy requiring independent approval; change affects future decisions | 4 | 4 | 4 | 24 |
+| AC-05 | Promotions can be claimed repeatedly via multiple accounts, but eligible-subject definition and some barriers remain unclear | Pending | Pending | Pending | 12–21, provisional |
+| AC-06 | Account with export permission can create multiple jobs slowing the shared queue; load test confirms bounded disruption | 2 | 4 | 3 | 17 |
 
-Đối với AC-05, khoảng 12–21 chỉ là hai kịch bản giả định:
-
-~~~text
-Kịch bản thấp: I=2, E=2, A=2 -> S=12
-Kịch bản cao:  I=3, E=4, A=4 -> S=21
-~~~
-
-Khoảng này không xác nhận đó đã là vi phạm chính sách. Nó giúp thấy câu hỏi nào có thể thay đổi quyết định ưu tiên. Không lấy trung bình rồi coi như đã hiểu rủi ro.
-
-### 7.1. Vì sao AC-04 không được hạ mức chỉ vì cần quyền quản trị?
-
-Actor của tình huống là người đã có quyền sửa cấu hình. Đối với actor đó, thao tác trực tiếp và dễ thực hiện. Nếu chỉ nghĩ đến một kẻ bên ngoài phải chiếm tài khoản, đánh giá sẽ bỏ qua lạm dụng từ người có quyền hợp lệ.
-
-Xác thực mạnh hoặc log đăng nhập có thể hữu ích, nhưng không thay thế phê duyệt độc lập cho thay đổi chính sách nếu đó là quy tắc bắt buộc.
-
-### 7.2. Vì sao AC-03 cần xem sổ thay vì chỉ xem hai response?
-
-Ví có 1.000.000 đồng khả dụng, hai lệnh cùng xin chi 700.000 đồng. Nếu cả hai được chấp nhận, tổng quyền chi được cấp là 1.400.000 đồng, vượt khả dụng ban đầu 400.000 đồng.
-
-Con số 400.000 đồng là phần vượt quyền chi trong ví dụ, chưa tự mô tả đầy đủ thiệt hại tài chính. Nếu xảy ra mất cập nhật ở nguồn nhưng cả hai bên nhận đều được ghi có, sai lệch sổ có thể có dạng khác.
-
-Cần kiểm tra số dư, các mục sổ, khoản giữ và tác động nhận tiền. Chỉ hai mã HTTP thành công chưa đủ để kết luận cơ chế hoặc mức tổn thất chính xác.
-
-### 7.3. Chọn đợt xử lý
-
-Một quyết định minh họa có thể là:
-
-- AC-01, AC-02 và AC-04 phải được chặn hoặc sửa có bằng chứng trước khi mở các luồng liên quan.
-- AC-03 cũng là điều kiện chặn phát hành phần chi tiền, dù điểm thấp hơn một số trường hợp khác.
-- AC-06 có kế hoạch xử lý cụ thể; chỉ được hoãn nếu người sở hữu chấp nhận phần rủi ro còn lại và phơi lộ thực tế nằm trong giới hạn đã xác minh.
-- AC-05 có một đầu việc làm rõ chính sách và kiểm chứng các điều kiện ảnh hưởng lớn, không bị bỏ quên vì chưa có điểm chính xác.
-
-Thứ tự trong cùng đợt có thể phụ thuộc việc nào chặn được nhiều đường lạm dụng, phụ thuộc kỹ thuật và khả năng triển khai an toàn. Chi phí sửa giúp tổ chức công việc; nó không tự làm mức rủi ro thấp đi.
-
-## 8. Tách mức ưu tiên khỏi trạng thái công việc
-
-Có thể dùng các nhãn minh họa sau:
-
-| Nhãn | Ý nghĩa hành động |
-| --- | --- |
-| P0 | Cần hành động khẩn cấp theo điều kiện đã xác nhận, ưu tiên ngăn tác động và kiểm soát tình hình |
-| P1 | Rủi ro cao cần xử lý trước mốc quyết định như mở hoặc phát hành luồng liên quan |
-| P2 | Có kế hoạch, người sở hữu, thời hạn và điều kiện đánh giá lại cụ thể |
-| P3 | Rủi ro còn lại thấp trong phạm vi có bằng chứng, hoặc được theo dõi với tiêu chí mở lại rõ ràng |
-
-Đây là quy ước của bài học, không phải cam kết thời gian áp dụng cho mọi nhóm. Tổ chức cần định nghĩa cách phản hồi và thời hạn tương ứng.
-
-Các trạng thái như mới phát hiện, đang điều tra, đang sửa, đang chờ triển khai hoặc đã xác minh là một trục khác. Một việc đang chờ phụ thuộc vẫn có thể là P1; không được hạ ưu tiên chỉ vì khó làm.
-
-Một việc đã merge nhưng chưa triển khai cũng chưa chắc giảm rủi ro. Một việc đã triển khai nhưng chưa xác minh đường bỏ qua cũng chưa đủ để đóng.
-
-## 9. Độ chắc chắn của bằng chứng cần được quản lý riêng
-
-Có thể ghi độ tin cậy bằng các mô tả như:
-
-- Đã tái hiện tới tác động cuối trong môi trường đại diện.
-- Đã chứng minh một phần chuỗi, còn một điều kiện cần xác minh.
-- Suy luận từ thiết kế hoặc mã, chưa có kiểm thử thực thi.
-- Chưa rõ chính sách hoặc phạm vi dữ liệu.
-
-Không nhân điểm rủi ro với một hệ số nhỏ chỉ vì chưa có bằng chứng đầy đủ. Cách đó dễ đẩy một giả thuyết hậu quả lớn xuống thấp đúng lúc nó cần được điều tra.
-
-Thay vào đó, giữ các giả định và đặt một nhiệm vụ kiểm chứng có giới hạn:
+For AC-05, the 12–21 range reflects only two hypothetical scenarios:
 
 ~~~text
-Câu hỏi quyết định:
-  Worker có kiểm tra lại tổng tiền trước khi thu không?
-
-Vì sao quan trọng:
-  Nếu có, tác động có thể dừng ở bản ghi sai.
-  Nếu không, đường cấp hàng với nghĩa vụ thanh toán sai vẫn mở.
-
-Cách kiểm chứng:
-  Kiểm thử được phép theo chuỗi với dữ liệu và hệ thống thanh toán mô phỏng.
-
-Kết quả cần lưu:
-  Dữ kiện, phạm vi đã kiểm tra và ảnh hưởng lên đánh giá.
+Low scenario:  I=2, E=2, A=2 -> S=12
+High scenario: I=3, E=4, A=4 -> S=21
 ~~~
 
-Ưu tiên điều tra những câu hỏi có thể đổi đáng kể quyết định xử lý. Không cần chạy một cuộc nghiên cứu dài cho mọi chi tiết khi đã có đủ bằng chứng để chặn một đường tác động nghiêm trọng.
+This range does not confirm a policy violation exists. It highlights which questions could change prioritization decisions. Do not take an average and treat the risk as understood.
 
-## 10. Chọn biện pháp theo chuỗi lạm dụng và nguyên nhân
+### 7.1. Why is AC-04 not downgraded just because admin privileges are needed?
 
-Ưu tiên đúng nhưng chỉ sửa bề mặt sẽ không làm giảm rủi ro như dự kiến. Với mỗi trường hợp, cần tách ba loại công việc.
+The actor in the situation is someone who already holds config-editing permission. For that actor, the action is direct and easy. Thinking only of an external attacker needing account takeover overlooks abuse by legitimately authorized insiders.
 
-### 10.1. Ngăn hoặc giới hạn tác động trước mắt
+Strong authentication or login logs may help, yet they do not replace independent approval for policy changes when that rule is mandatory.
 
-Tùy bối cảnh, có thể:
+### 7.2. Why must AC-03 inspect the ledger rather than just two responses?
 
-- Chưa mở hoặc tạm ngừng luồng tạo tác động bị ảnh hưởng.
-- Giới hạn actor hoặc phạm vi đối tượng được phép sử dụng.
-- Chuyển một số quyết định sang quy trình kiểm tra có thẩm quyền.
-- Đặt ngân sách hoặc giới hạn cứng tại nơi ghi.
-- Vô hiệu hóa một cấu hình nguy hiểm hoặc quyền không cần thiết.
+A wallet has 1,000,000 VND available, and two commands simultaneously request spending 700,000 VND. If both succeed, total granted spend is 1,400,000 VND, exceeding initial availability by 400,000 VND.
 
-Biện pháp phải nằm trên đường có thẩm quyền. Ẩn nút, thêm cảnh báo trên frontend hoặc yêu cầu người dùng không gửi đồng thời không phải rào cản đủ cho một invariant quan trọng.
+The 400,000 VND figure is the over-disbursed spend entitlement in the example, not yet a complete description of financial harm. If a lost update happens at the source while both recipients are credited, ledger discrepancy may take a different shape.
 
-Cần kiểm tra tác động lên người dùng hợp lệ và luồng đang xử lý. Ví dụ, ngừng tạo lệnh hoàn mới không nên làm mất khả năng xác minh kết quả của các lệnh đã gửi.
+Check balances, ledger entries, holds, and payout effects. Two HTTP success codes alone are insufficient to conclude the exact mechanism or loss amount.
 
-Biện pháp tạm thời cần người sở hữu, phạm vi, thời hạn và điều kiện hết hiệu lực. Nếu một feature flag bảo vệ bị bật lại, rủi ro có thể quay về mức cũ.
+### 7.3. Choosing remediation batches
 
-### 10.2. Sửa cơ chế làm invariant bị phá
+An illustrative decision might be:
 
-| Nhóm nguyên nhân | Hướng sửa cần xem xét |
+- AC-01, AC-02, and AC-04 must be blocked or remediated with evidence before opening the related flows.
+- AC-03 is also a release blocker for the payout feature, despite scoring lower than some other cases.
+- AC-06 gets a concrete remediation plan; deferral is allowed only if the owner accepts the residual risk and real exposure lies within verified bounds.
+- AC-05 gets a task to clarify policy and verify high-impact conditions, rather than being forgotten because it lacks an exact score.
+
+Ordering within the same batch may depend on which fix blocks multiple abuse paths, technical dependencies, and safe deployability. Fix cost helps organize execution; it does not make risk lower.
+
+## 8. Separate priority levels from work status
+
+Illustrative labels can be used:
+
+| Label | Action meaning |
 | --- | --- |
-| Giá hoặc quyền lợi do client quyết định | Tính hoặc chốt ở máy chủ, ràng buộc nội dung và phạm vi |
-| Sai quyền theo đối tượng | Kiểm tra tenant, quan hệ, hành động và dữ liệu trả về |
-| Bỏ qua bước phê duyệt | State machine và quyết định gắn với đúng phiên bản nội dung |
-| Cạnh tranh ngân sách | Giữ hoặc trừ quyền lợi nguyên tử ở dữ liệu dùng chung |
-| Gửi lại tạo thêm tác động | Idempotency cùng tính duy nhất nghiệp vụ và ngân sách tổng |
-| Lạm dụng quyền quản trị | Phạm vi quyền, tách biệt nhiệm vụ và kiểm soát thay chính sách |
-| Chiếm tài nguyên | Ngân sách theo chi phí, số tác vụ đồng thời và thời gian sử dụng |
-| Kết quả ngoài chưa rõ | Mã lệnh ổn định, trạng thái chờ, đối soát và xử lý trùng |
+| P0 | Requires urgent action per confirmed conditions, prioritizing stopping impact and containing the situation |
+| P1 | High risk requiring resolution before a decision milestone such as enabling or releasing related flows |
+| P2 | Has a concrete plan, owner, deadline, and reassessment conditions |
+| P3 | Low residual risk within evidenced scope, or monitored with clear reopening criteria |
 
-Không chọn giải pháp chỉ từ tên lỗi. “Duplicate request” có thể là retry cùng ý định hoặc nhiều ý định khác nhau cùng tiêu thụ một ngân sách. Hai tình huống cần các ràng buộc bổ sung khác nhau.
+These are lesson conventions, not SLA commitments applicable to every team. Organizations must define their own response practices and timelines.
 
-### 10.3. Xác minh rủi ro còn lại và phục hồi cần thiết
+Statuses such as newly discovered, investigating, fixing, pending deployment, or verified form a separate axis. An item blocked on dependencies can still be P1; never downgrade priority merely because it is hard to fix.
 
-Sau khi sửa, có thể vẫn còn:
+A merged PR not yet deployed does not necessarily reduce risk. A deployed fix without verifying bypass paths is likewise insufficient for closure.
 
-- Đường API hoặc worker khác chưa dùng chung kiểm soát.
-- Dữ liệu sai đã được tạo trước đó.
-- Lệnh bên ngoài chưa rõ kết quả.
-- Một khoảng trễ lan truyền quyền hoặc chính sách.
-- Phạm vi chủ thể mà hạn mức hiện tại chưa bao phủ.
-- Biện pháp gây chặn nhầm cần điều chỉnh.
+## 9. Manage evidence confidence separately
 
-Phải phân biệt ngăn lỗi mới với sửa hậu quả cũ. Đổi mã không tự cân bằng lại sổ, thu hồi dữ liệu đã xuất hoặc xử lý một lệnh đã thành công bên ngoài.
+Confidence can be recorded with descriptions such as:
 
-## 11. Bằng chứng hoàn tất phải chứng minh điều gì?
+- Reproduced through to final effect in a representative environment.
+- Partially proved chain, with one condition remaining to verify.
+- Inferred from design or code, without execution tests yet.
+- Policy or data scope unclear.
 
-Một đầu việc nên có điều kiện hoàn tất được viết trước khi bắt đầu sửa.
+Do not multiply risk scores by a small factor merely because full evidence is missing. That easily pushes a high-consequence hypothesis to the bottom precisely when it needs investigation.
 
-| Abuse case | Bằng chứng ngăn đường lạm dụng | Phần cần kiểm tra thêm |
-| --- | --- | --- |
-| AC-01: giá client | Tổng và snapshot đơn được máy chủ xác định; dữ liệu client không mở rộng quyền lợi | Giảm giá, đổi địa chỉ, báo giá cũ và đường tạo đơn khác |
-| AC-02: ngoài tenant | Actor không có quan hệ không đọc được file hoặc dữ liệu qua đường liên quan | Danh sách, cache, link tải, batch và thông báo |
-| AC-03: chi đồng thời | Kiểm thử cạnh tranh không cho tổng quyền chi mới vượt ngân sách | Nhiều instance, retry, khoản giữ và đường ghi khác |
-| AC-04: đổi ngưỡng | Không phát hành nội dung chưa được duyệt độc lập theo chính sách | Sửa sau duyệt, phiên bản nền cũ, rollback và quyền khẩn cấp |
-| AC-06: xuất báo cáo | Ngân sách tài nguyên được thực thi với nhiều job và actor trong phạm vi | Tác vụ đang chạy, hủy, timeout và chi phí từng loại báo cáo |
+Instead, retain the assumptions and create a bounded verification task:
 
-Một bộ bằng chứng có ích thường ghi:
+~~~text
+Decision question:
+  Does the worker re-check the total amount before charging?
 
-- Phiên bản ứng dụng và cấu hình liên quan.
-- Actor, quan hệ và điều kiện kiểm thử.
-- Phạm vi API, job hoặc dịch vụ đã kiểm tra.
-- Invariant và trạng thái cuối đã quan sát.
-- Những giả định hoặc giới hạn vẫn còn.
-- Đánh giá rủi ro sau biện pháp.
+Why it matters:
+  If yes, impact may stop at an invalid record.
+  If no, the path issuing goods under wrong payment obligations stays open.
 
-Đối với ứng dụng Java, mock repository có thể giúp kiểm tra một nhánh logic nhưng không chứng minh khóa cơ sở dữ liệu, uniqueness hoặc rollback. Các rủi ro phụ thuộc transaction cần kiểm thử tích hợp với ngữ nghĩa lưu trữ phù hợp.
+How to verify:
+  End-to-end test using test data and a simulated payment system.
 
-Một ca kiểm thử có giá trị phải chạm đúng kết quả bị cấm. Ví dụ, với chi hai lần, cần xem số dư, khoản giữ và mục sổ sau các transaction, không chỉ xác nhận một exception đã được ném.
+Results to record:
+  Facts observed, scope checked, and effect on the assessment.
+~~~
 
-Không mở rộng kiểm thử vô hạn khi bằng chứng đã đủ cho phạm vi quyết định. Nếu phát hiện một đường mới hoặc giả định sai, cập nhật phạm vi và kiểm chứng phần bị ảnh hưởng.
+Prioritize investigating questions that could substantially alter treatment decisions. Do not run a lengthy study of every detail when sufficient evidence already justifies blocking a serious impact path.
 
-### 11.1. Ví dụ cập nhật rủi ro sau biện pháp
+## 10. Select mitigations by abuse chain and root cause
 
-- AC-01 chỉ ẩn trường giá trên UI: đường API còn nguyên, chưa có cơ sở hạ rủi ro.
-- AC-03 thêm khóa trong một JVM nhưng môi trường có nhiều instance: chưa chứng minh cơ chế cạnh tranh đã được xử lý.
-- AC-04 chỉ thêm log thay đổi cấu hình: tăng khả năng điều tra nhưng không chặn tự mở rộng thẩm quyền.
-- AC-06 có ngân sách chi phí và số tác vụ đồng thời được thực thi ở worker dùng chung: có thể cập nhật quy mô hoặc tác động còn lại theo kết quả đo.
+Proper prioritization followed by surface-level patches will not reduce risk as expected. For each case, separate three categories of work.
 
-Nếu đường mô tả đã bị chặn đầy đủ, ghi điều đó cùng bằng chứng thay vì tùy ý đặt mọi thành phần về 1. Rủi ro khác chưa kiểm chứng vẫn cần được giữ riêng.
+### 10.1. Prevent or bound immediate impact
 
-## 12. Tổ chức thứ tự thực hiện trong cùng một nhóm ưu tiên
+Depending on context, you can:
 
-Trong một nhóm đều phải xử lý trước phát hành, có thể cân nhắc:
+- Keep affected effect-creating flows closed or temporarily paused.
+- Restrict which actors or object scopes may use the feature.
+- Route certain decisions through an authoritative review workflow.
+- Enforce hard budgets or limits at write points.
+- Disable a dangerous configuration or unnecessary permission.
 
-1. Biện pháp nào ngăn ngay đường tác động lớn nhất?
-2. Điểm sửa nào bảo vệ được nhiều đường có cùng nguyên nhân?
-3. Có phụ thuộc nào phải làm trước để kiểm soát có hiệu lực?
-4. Thay đổi nào dễ triển khai, quan sát và phục hồi an toàn?
-5. Phần nào cần làm rõ sớm để tránh sửa theo chính sách sai?
+Measures must sit on the authoritative path. Hiding buttons, adding frontend warnings, or asking users not to send concurrent requests are not sufficient barriers for a critical invariant.
 
-Ví dụ, sửa cơ chế quyền theo đối tượng dùng chung có thể bảo vệ nhiều endpoint. Tuy nhiên, vẫn phải kiểm tra các đường không đi qua cơ chế chung. Không coi việc tạo một hàm kiểm tra là bằng chứng mọi caller đã sử dụng nó.
+Check impact on legitimate users and in-flight flows. For instance, halting new refund commands should not break verifying outcomes of already-submitted commands.
 
-Với lỗi cạnh tranh, thêm một primitive giữ ngân sách có thẩm quyền có thể có giá trị hơn việc thêm nhiều kiểm tra trước ghi ở từng controller.
+Temporary measures require an owner, scope, expiration, and retirement criteria. If a protective feature flag gets turned back on, risk can revert to its previous level.
 
-Một bản sửa nhanh không nên được ưu tiên chỉ vì có thể đóng nhiều ticket. Cần xem số đường lạm dụng và mức rủi ro thực sự được giảm.
+### 10.2. Fix the mechanism breaking the invariant
 
-### 12.1. Chi phí triển khai và rủi ro là hai trục
-
-Một việc mất nhiều thời gian vẫn có thể là ưu tiên cao. Khi chưa sửa xong, cần một quyết định cụ thể: giới hạn phơi lộ, trì hoãn mở luồng hoặc chấp nhận rủi ro còn lại theo thẩm quyền.
-
-Không tự hạ mức để làm kế hoạch vừa với sprint. Ngược lại, cũng không bỏ qua ảnh hưởng của biện pháp lên hoạt động hợp lệ. Quyết định nên trình bày các phương án cùng tác động và bằng chứng, để người sở hữu tài sản lựa chọn có căn cứ.
-
-Nếu nhiều rủi ro chỉ giảm khi một thay đổi chung được triển khai, phải theo dõi phụ thuộc đó. Merge từng phần chưa đủ để tuyên bố tất cả đã an toàn.
-
-## 13. Hồ sơ ưu tiên và điều kiện đánh giá lại
-
-Một bản ghi tự chứa có thể gồm:
-
-| Trường | Nội dung cần ghi |
+| Root-cause group | Fix direction to consider |
 | --- | --- |
-| ID và tiêu đề | Kết quả bị cấm, không chỉ tên lỗi kỹ thuật |
-| Tài sản và chủ sở hữu | Ai có trách nhiệm quyết định về hậu quả |
-| Actor và điều kiện | Quyền ban đầu, quan hệ, tài nguyên hoặc dữ kiện cần có |
-| Luồng và sai lệch | Chuỗi hợp lệ, đường lạm dụng và invariant bị phá |
-| Phạm vi phơi lộ | Tính năng đã mở chưa, tenant, đối tượng và cửa sổ thời gian |
-| Bằng chứng | Đã xác nhận gì, còn giả định gì |
-| Kiểm soát hiện hữu | Kiểm soát nào chặn, giới hạn hoặc chỉ phát hiện |
-| Đánh giá | Thành phần, lý do, khoảng bất định và quy tắc nâng mức |
-| Kế hoạch | Biện pháp tạm thời, sửa nguyên nhân, phụ thuộc và người thực hiện |
-| Hoàn tất | Điều kiện kiểm thử, triển khai, phục hồi và rủi ro còn lại |
-| Chấp nhận nếu có | Người có thẩm quyền, phạm vi, lý do và thời hạn |
-| Mở lại | Sự kiện hoặc thay đổi nào buộc đánh giá lại |
+| Client-decided price or entitlement | Compute or lock server-side, bind content and scope |
+| Broken object-level authorization | Enforce tenant, relationship, action, and returned-data checks |
+| Skipping approval steps | State machine and decisions bound to exact content version |
+| Budget contention | Atomically reserve or deduct entitlements on shared state |
+| Retries causing extra effects | Idempotency combined with business uniqueness and aggregate budgets |
+| Admin privilege abuse | Permission scoping, separation of duties, and policy-change controls |
+| Resource exhaustion | Cost-based budgets, concurrency caps, and duration limits |
+| Unknown external outcomes | Stable command IDs, pending states, reconciliation, and duplicate handling |
 
-Chấp nhận rủi ro không phải một cách xóa vấn đề khỏi lịch sử. Cần có người chịu trách nhiệm, phạm vi và mốc xem xét. Việc người triển khai không còn thời gian không tự tạo thẩm quyền chấp nhận hậu quả thay người sở hữu tài sản.
+Do not pick solutions solely from a bug name. "Duplicate request" may mean retrying one intent or submitting distinct intents consuming the same budget. The two situations require different additional constraints.
 
-Các sự kiện có thể làm ưu tiên thay đổi:
+### 10.3. Verify residual risk and needed recovery
 
-- Tính năng mở cho nhiều actor hoặc tenant hơn.
-- Giá trị giao dịch hoặc ngân sách chiến dịch tăng.
-- Có bằng chứng đường lạm dụng dễ thực hiện hơn dự kiến.
-- Một kiểm soát bị gỡ, hết hạn hoặc không bao phủ đường mới.
-- Có tự động hóa, tác động thực tế hoặc nhiều lần thử liên quan.
-- Chính sách nghiệp vụ thay đổi.
-- Dữ liệu mới chứng minh tác động thấp hơn hoặc đường đã bị ngăn.
-- Kiến trúc đổi từ một instance sang nhiều instance, hoặc chuyển xử lý sang queue.
+After fixing, gaps may still remain:
 
-Đánh giá lại khi có dữ kiện thay đổi quyết định, không chỉ đổi điểm để bảng trông mới hơn.
+- Other API paths or workers not yet sharing the control.
+- Bad data created beforehand.
+- External commands with unresolved outcomes.
+- Propagation delay for permission or policy changes.
+- Subject scopes not covered by current limits.
+- Controls causing false positives requiring tuning.
 
-## 14. Những sai lầm thường làm lệch thứ tự ưu tiên
+Distinguish preventing new bugs from repairing past consequences. Code changes do not automatically rebalance ledgers, recall exported data, or handle externally succeeded commands.
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+## 11. What must completion evidence prove?
+
+A remediation task should have completion criteria written before coding begins.
+
+| Abuse case | Evidence blocking the abuse path | Additional areas to check |
 | --- | --- | --- |
-| Chỉ nhìn độ khó kỹ thuật | Bỏ qua đường đơn giản gây hậu quả lớn | Nối tới tài sản và kết quả cuối |
-| Cần đăng nhập nên mặc định mức thấp | Bỏ qua khách hàng có chủ đích và actor có quyền hợp lệ | Đánh giá từ vị trí actor đã xác định |
-| Ít quản trị viên nên không đáng lo | Không xem khả năng thay điều kiện ra quyết định | Đánh giá tác động lan truyền và tách biệt nhiệm vụ |
-| Điểm cao nhất luôn làm trước | Bỏ qua tác động đang xảy ra hoặc mốc phát hành | Áp dụng quy tắc khẩn cấp và ngữ cảnh ngoài điểm |
-| Chưa tái hiện nên coi như thấp | Đẩy giả thuyết hậu quả lớn xuống cuối | Ưu tiên điều tra theo giá trị thông tin |
-| Có log nên coi như đã chặn | Tổn thất vẫn xảy ra trước cảnh báo | Phân biệt phòng ngừa, phát hiện và phục hồi |
-| Có rate limit nên không thể lạm dụng | Nhầm tốc độ với tổng quyền lợi | Kiểm tra phạm vi, cửa sổ và ngân sách cứng |
-| Có idempotency nên không có tác động trùng | Khóa mới vẫn có thể dùng cùng quyền lợi | Kiểm tra tính duy nhất nghiệp vụ và invariant tổng |
-| Sửa nhiều ticket nhỏ nên hiệu quả hơn | Đếm đầu việc thay vì rủi ro được giảm | Nhóm theo nguyên nhân và phạm vi bảo vệ |
-| Đã merge nên đóng | Mã chưa chạy hoặc đường bỏ qua còn tồn tại | Xác minh triển khai và kết quả nghiệp vụ |
+| AC-01: client price | Order total and snapshot are server-determined; client data cannot expand benefits | Discounts, address changes, stale quotes, and other order-creation paths |
+| AC-02: cross-tenant | Unrelated actor cannot read files or data via affected path | Listings, caches, download links, batches, and notifications |
+| AC-03: concurrent spend | Concurrency tests prevent new spend entitlements from exceeding budget | Multi-instance, retries, holds, and other write paths |
+| AC-04: threshold change | Content cannot go live without independent policy approval | Post-approval edits, legacy background versions, rollbacks, and emergency permissions |
+| AC-06: report export | Resource budgets enforced across multiple jobs and actors within scope | Running jobs, cancellations, timeouts, and per-report-type costs |
 
-## 15. Bài tập tự kiểm tra
+A useful evidence package typically records:
 
-### Bài 1: cùng điểm, hành động khác nhau
+- Application version and relevant configuration.
+- Actors, relationships, and test conditions.
+- Scope of APIs, jobs, or services tested.
+- Observed invariants and final states.
+- Remaining assumptions or limitations.
+- Post-mitigation risk assessment.
 
-Hai abuse case cùng điểm 21. Một trường hợp nằm trong tính năng chưa mở, trường hợp kia đang tạo giao dịch sai trong môi trường đang phục vụ.
+For Java applications, mocked repositories can verify a logic branch yet do not prove database locks, uniqueness, or rollbacks. Transaction-dependent risks require integration tests with proper storage semantics.
 
-**Gợi ý trả lời:** điểm không quyết định toàn bộ độ khẩn cấp. Trường hợp đang tạo tác động cần xử lý khẩn cấp theo bằng chứng và quy trình; trường hợp chưa mở có thể là điều kiện chặn phát hành. Cả hai đều cần người sở hữu và biện pháp cụ thể.
+A valuable test case must reach the exact prohibited outcome. For double-spend, inspect balances, holds, and ledger entries after transactions, rather than merely asserting an exception was thrown.
 
-### Bài 2: actor là người có quyền cấu hình
+Do not expand testing endlessly once evidence suffices for the decision scope. If a new path or flawed assumption emerges, update scope and verify the affected part.
 
-Nhóm hạ mức một lỗi tự đổi hạn mức vì “muốn làm phải có tài khoản quản trị và xác thực mạnh”. Chính sách lại yêu cầu người sửa không được tự phát hành thay đổi.
+### 11.1. Examples of updating risk after mitigation
 
-**Gợi ý trả lời:** cần đánh giá từ actor đã được mô tả. Người có quyền cấu hình có thể là nguồn lạm dụng; xác thực mạnh không ngăn chính người đó. Thiếu phê duyệt độc lập có thể mở quyền cho các quyết định tương lai, nên phải đánh giá tác động và quy mô đó.
+- AC-01 hides only the price field in the UI: the API path remains intact, giving no basis to lower risk.
+- AC-03 adds an in-JVM lock while production runs multiple instances: contention handling is not yet proved.
+- AC-04 adds only configuration-change logging: improves investigation without blocking self-expansion of authority.
+- AC-06 enforces cost budgets and concurrency caps on shared workers: scale or residual impact can be updated per measured results.
 
-### Bài 3: coupon chưa có quy tắc rõ
+If the described path is fully blocked, record that with evidence instead of arbitrarily setting every component to 1. Other unverified risks must still be tracked separately.
 
-Một người dùng tạo hai tài khoản và nhận hai lần ưu đãi. Nhóm chưa thống nhất chiến dịch giới hạn theo tài khoản hay theo chủ thể.
+## 12. Ordering execution within the same priority group
 
-**Gợi ý trả lời:** chưa đủ cơ sở kết luận vi phạm chính sách. Cần ưu tiên làm rõ điều kiện đủ tư cách, bằng chứng hiện có và ngân sách có thể bị ảnh hưởng. Có thể giới hạn phơi lộ theo một quyết định có thẩm quyền trong lúc làm rõ, nhưng không tự gán ý định gian lận cho người dùng.
+Among items that must all be resolved before release, consider:
 
-### Bài 4: sửa bằng khóa trong JVM
+1. Which mitigation immediately stops the largest impact path?
+2. Which fix point protects multiple paths sharing the same root cause?
+3. Are there dependencies that must land first for controls to take effect?
+4. Which change is safest to deploy, observe, and roll back?
+5. Which part needs early clarification to avoid building against the wrong policy?
 
-Lỗi chi đồng thời được sửa bằng một khóa trong bộ nhớ. Kiểm thử đơn vị qua hết, nhưng môi trường có nhiều instance và một job khác cũng ghi số dư.
+For example, fixing a shared object-authorization mechanism can protect many endpoints. Still, check paths that bypass the shared mechanism. Creating a helper check function does not prove every caller invokes it.
 
-**Gợi ý trả lời:** chưa có bằng chứng invariant được giữ ở nơi dữ liệu dùng chung. Cần cơ chế cạnh tranh phù hợp tại ranh giới có thẩm quyền và kiểm thử các đường ghi liên quan. Không hạ rủi ro chỉ vì một kiểm thử cùng tiến trình đã qua.
+For race conditions, introducing an authoritative budget-reservation primitive can be more valuable than scattering pre-write checks across individual controllers.
 
-## 16. Các điểm cần ghi nhớ
+A quick fix should not be prioritized merely because it closes many tickets. Evaluate the number of abuse paths closed and actual risk reduced.
 
-Ưu tiên abuse case bắt đầu từ actor, tài sản, invariant và chuỗi tạo tác động. Tác động, khả năng thực hiện, quy mô và độ khẩn cấp cần được mô tả riêng, với bằng chứng và giả định rõ ràng.
+### 12.1. Implementation cost and risk are two separate axes
 
-Điểm số giúp tổ chức thảo luận nhưng không thay thế chính sách, bằng chứng hoặc trách nhiệm quyết định. Trường hợp chưa chắc cần một nhiệm vụ kiểm chứng phù hợp; trường hợp chưa rõ chính sách cần người sở hữu nghiệp vụ làm rõ; trường hợp đã có tác động nghiêm trọng cần biện pháp theo độ khẩn cấp thực tế.
+A time-consuming task can still be high priority. Until fixed, an explicit decision is needed: restrict exposure, delay opening the flow, or accept residual risk under proper authority.
 
-Câu hỏi cốt lõi là: **Nếu chỉ xử lý được một số việc trước, lựa chọn nào giảm rủi ro nghiệp vụ lớn nhất trong bối cảnh hiện tại, và bằng chứng nào chứng minh rủi ro đã thực sự giảm?**
+Do not downgrade severity just to fit a sprint plan. Conversely, do not ignore a mitigation's impact on legitimate operations. Decisions should present options with impacts and evidence so asset owners choose on solid grounds.
+
+If multiple risks decrease only when a shared change ships, track that dependency. Partial merges are insufficient to declare everything safe.
+
+## 13. Prioritization records and reassessment triggers
+
+A self-contained record may include:
+
+| Field | Content to record |
+| --- | --- |
+| ID and title | Prohibited outcome, not just technical bug name |
+| Asset and owner | Who holds responsibility for deciding on consequences |
+| Actor and conditions | Initial permissions, relationships, resources, or required facts |
+| Flow and deviation | Valid chain, abuse path, and broken invariant |
+| Exposure scope | Whether feature is live, tenants, objects, and time window |
+| Evidence | What is confirmed, what assumptions remain |
+| Existing controls | Which controls block, limit, or only detect |
+| Assessment | Components, rationale, uncertainty range, and escalation rules |
+| Plan | Temporary mitigation, root-cause fix, dependencies, and owner |
+| Completion | Testing, deployment, recovery, and residual risk criteria |
+| Acceptance if any | Authoritative approver, scope, rationale, and expiration |
+| Reopen triggers | Events or changes forcing reassessment |
+
+Risk acceptance is not a way to erase an issue from history. It requires an accountable person, scope, and review date. An engineer running out of time does not confer authority to accept consequences on behalf of the asset owner.
+
+Events that can change priority:
+
+- Feature opens to more actors or tenants.
+- Transaction values or campaign budgets increase.
+- Evidence shows the abuse path is easier than expected.
+- A control is removed, expires, or fails to cover a new path.
+- Automation, real-world impact, or repeated related attempts appear.
+- Business policy changes.
+- New data proves lower impact or that the path is already blocked.
+- Architecture shifts from single-instance to multi-instance, or moves processing to queues.
+
+Reassess when facts change decisions, not merely to adjust scores so a dashboard looks fresh.
+
+## 14. Common mistakes that distort prioritization
+
+| Mistake | Consequence | Correction |
+| --- | --- | --- |
+| Looking only at technical difficulty | Misses simple paths causing major harm | Tie to assets and final outcomes |
+| Requires login so defaults to low | Overlooks malicious customers and authorized actors | Evaluate from the defined actor's position |
+| Few admins so not worth worrying | Ignores ability to alter decision conditions | Evaluate cascading impact and separation of duties |
+| Always fix highest score first | Ignores active impact or release milestones | Apply escalation rules and context beyond scores |
+| Not reproduced yet so treated as low | Pushes high-consequence hypotheses to the back | Prioritize investigation by information value |
+| Has logs so treated as blocked | Loss still happens before alerts fire | Distinguish prevention, detection, and recovery |
+| Has rate limit so abuse is impossible | Confuses velocity with total benefits | Check scope, windows, and hard budgets |
+| Has idempotency so no duplicate effects | New keys may still consume the same entitlement | Verify business uniqueness and aggregate invariants |
+| Fixing many small tickets is better | Counts tasks rather than reduced risk | Group by root cause and protection scope |
+| Merged so close | Code not live yet or bypass paths remain | Verify deployment and business outcomes |
+
+## 15. Self-check exercises
+
+### Exercise 1: same score, different action
+
+Two abuse cases both score 21. One sits in an unreleased feature; the other is currently creating erroneous transactions in a live environment.
+
+**Suggested answer:** scores do not dictate full urgency. The case causing active impact needs urgent handling per evidence and incident workflow; the unreleased one can serve as a release blocker. Both need explicit owners and concrete mitigations.
+
+### Exercise 2: actor holds configuration privileges
+
+A team downgrades a self-changing-limits bug because "doing it requires an admin account and strong authentication." Meanwhile, policy requires editors not to self-publish changes.
+
+**Suggested answer:** evaluate from the described actor's vantage point. A configuration editor can be the source of abuse; strong authentication does not stop that person themselves. Lacking independent approval can affect future decisions, so evaluate that impact and scale.
+
+### Exercise 3: coupon lacks clear rules
+
+A user creates two accounts and claims a promotion twice. The team has not agreed whether the campaign limits per account or per person.
+
+**Suggested answer:** insufficient basis to conclude a policy violation. Prioritize clarifying eligibility criteria, available evidence, and potentially affected budget. Exposure can be bounded via an authoritative decision while clarifying, without arbitrarily attributing fraudulent intent to the user.
+
+### Exercise 4: fixing with an in-JVM lock
+
+A concurrent-spend bug is fixed with an in-memory lock. Unit tests all pass, yet production runs multiple instances and another job also updates balances.
+
+**Suggested answer:** no evidence yet that the invariant holds on shared data. Use an appropriate concurrency mechanism at the authoritative boundary and test related write paths. Do not downgrade risk merely because single-process tests passed.
+
+## 16. Key takeaways
+
+Abuse case prioritization starts from actors, assets, invariants, and effect-producing chains. Impact, exploitability, scale, and urgency should be described separately, with explicit evidence and assumptions.
+
+Scores help organize discussion yet never replace policy, evidence, or decision accountability. Uncertain cases need targeted verification tasks; unclear policies need business-owner clarification; cases with severe active impact need action matched to real urgency.
+
+The core question is: **If you can fix only a few things first, which choice reduces the greatest business risk in the current context, and what evidence proves the risk has genuinely decreased?**

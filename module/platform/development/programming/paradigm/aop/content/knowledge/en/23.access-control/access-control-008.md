@@ -1,34 +1,34 @@
-# Ngăn aspect bảo mật bị vô hiệu hóa ngoài ý muốn trong AOP
+# Preventing Unintentional Disabling of Security Aspects in AOP
 
-## 1. Vì sao đây là một yêu cầu bảo mật cốt lõi?
+## 1. Why Is This a Core Security Requirement?
 
-Lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP) cho phép đặt chính sách bảo mật tại những điểm cắt (*join point*) mà không cần lặp toàn bộ logic kiểm tra quyền trong từng phương thức nghiệp vụ. Một advice có thể chặn lời gọi, kiểm tra danh tính, quyền hạn, đối tượng dữ liệu hoặc trạng thái phiên, rồi chỉ cho phương thức đích thực thi khi được phép.
+Aspect-Oriented Programming (AOP) allows placing security policies at join points without repeating full permission-checking logic in every business method. An advice can intercept a call, verify identity, permissions, data objects, or session state, and allow the target method to execute only when permitted.
 
-Nhưng một chính sách bảo mật chỉ có ý nghĩa nếu **mọi đường thực thi cần bảo vệ đều bắt buộc đi qua điểm kiểm tra có hiệu lực**. Nếu phương thức có thể bị gọi bằng một đường khác không qua advice, cấu hình pointcut vô tình bỏ sót, thứ tự aspect khiến cache trả sớm, hoặc lỗi trong cơ chế áp advice làm phép kiểm tra bị bỏ qua, hệ thống có thể hoạt động như thể không có bảo vệ.
+Yet a security policy is meaningful only if **every execution path needing protection is forced through an effective checkpoint**. If a method can be invoked via another route skipping advice, a pointcut configuration accidentally misses it, aspect ordering lets a cache return early, or interception misconfiguration skips the check, the system may operate as if no protection exists.
 
-Có hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-- **Aspect được viết đúng:** đoạn mã kiểm tra quyền có thể từ chối các lời gọi không hợp lệ khi chính nó được chạy.
-- **Chính sách được thực thi đầy đủ:** tất cả các cách đi tới thao tác nhạy cảm đều buộc phải qua một điểm kiểm tra đủ thẩm quyền, đồng thời không có đường vòng cho caller thiếu quyền.
+- **Correctly written aspect:** the permission-checking code denies invalid calls whenever it actually runs.
+- **Comprehensively enforced policy:** all paths reaching sensitive operations are compelled to cross an authoritative checkpoint, leaving no bypass routes for unauthorized callers.
 
-Chỉ chứng minh điều thứ nhất là chưa đủ. Mục tiêu của bài là thiết kế ranh giới bảo mật theo nguyên tắc **không cho phép đường đi không được bảo vệ** (*fail closed*), phân tích các trường hợp AOP bị vô hiệu hóa ngoài ý muốn và kiểm chứng rằng lời gọi nhạy cảm không thể chạy khi thiếu authorization.
+Proving the first alone is insufficient. This lesson's goal is designing security boundaries under the **no unprotected paths allowed** (*fail closed*) principle, analyzing cases where AOP is unintentionally disabled, and verifying that sensitive calls cannot execute without authorization.
 
-## 2. Bản chất của một security aspect
+## 2. Nature of a Security Aspect
 
-Trong AOP tổng quát:
+In general AOP:
 
-| Thành phần | Vai trò trong bảo mật | Rủi ro nếu dùng sai |
+| Component | Role in Security | Risk If Misused |
 | --- | --- | --- |
-| **Join point** | Nơi lời gọi/thực thi có thể được kiểm soát | Có đường truy cập không phát sinh join point được instrument |
-| **Pointcut** | Chọn những vị trí cần áp advice | Điểm cắt quá hẹp, sai tên hoặc không khớp overload |
-| **Before advice** | Kiểm tra điều kiện trước thực thi | Không nhất thiết kiểm soát kết quả/đường tiếp tục |
-| **Around advice** | Có thể chặn `proceed()`, từ chối hoặc cho chạy target | Nhánh sớm gọi `proceed()` trước khi kiểm tra |
-| **Proxy/decorator** | Bắt những lời gọi đi qua wrapper | Caller giữ tham chiếu target gốc rồi gọi trực tiếp |
-| **Weaving/instrumentation** | Chèn advice tại join point do công cụ hỗ trợ | Mất cấu hình weaving, class không được instrument |
-| **Security policy** | Quyết định ai được làm gì trên tài nguyên nào | Kiểm tra quyền không đầy đủ hoặc phụ thuộc metadata sai |
-| **Trusted context** | Mang principal, tenant, scope và thuộc tính request | Caller giả mạo hoặc context bị lẫn giữa các luồng |
+| **Join point** | Where calls/executions can be governed | Access paths exist that do not trigger instrumented join points |
+| **Pointcut** | Selects positions where advice applies | Pointcut too narrow, misnamed, or misses overloads |
+| **Before advice** | Checks preconditions before execution | Does not necessarily control outcomes/continuation paths |
+| **Around advice** | Can block `proceed()`, deny, or run target | Early branch invokes `proceed()` before checking |
+| **Proxy/decorator** | Intercepts calls traversing the wrapper | Callers hold raw target references and call directly |
+| **Weaving/instrumentation** | Inserts advice at tool-supported join points | Weaving config lost; classes remain uninstrumented |
+| **Security policy** | Decides who may do what on which resource | Incomplete checks or reliance on untrusted metadata |
+| **Trusted context** | Carries principal, tenant, scope, request attributes | Caller spoofs it or contexts bleed across threads |
 
-Security advice có thể được diễn tả bằng luồng:
+Security advice can be expressed as a flow:
 
 ~~~text
 Caller
@@ -39,85 +39,85 @@ Caller
    v
 [Security advice / policy enforcement point]
    |
-   +--> Không xác thực / thiếu quyền / lỗi chính sách
+   +--> Unauthenticated / insufficient permission / policy error
    |       |
-   |       +----> DENY; target không được chạy
+   |       +----> DENY; target does not run
    |
-   +--> Được phép theo policy hiện hành
+   +--> Permitted by current policy
            |
            +----> proceed() ---> Target / resource
 ~~~
 
-**Không cho qua vì thiếu thông tin** khác với “cứ thử chạy target để xem sao”. Với một thao tác nhạy cảm, nếu không thể xác định principal, không đọc được policy bắt buộc hoặc không chứng minh được quyền, phương án mặc định phải từ chối hoặc dùng cơ chế dự phòng đã được thiết kế rõ, không bỏ qua kiểm tra.
+**Not allowing through when information is missing** differs from "just try running the target and see." For a sensitive operation, if principal cannot be identified, required policy cannot be read, or permission cannot be proven, the default must deny or follow an explicitly designed fallback—never skip the check.
 
-Một security aspect chỉ là một **điểm thực thi chính sách**. Nó không tự bảo vệ những entry point, ngôn ngữ gọi native, direct database access hoặc đường thực thi khác mà công cụ AOP không chặn được.
+A security aspect is solely a **policy enforcement point**. It does not automatically protect entry points, native calls, direct database access, or other execution paths that the AOP tool cannot intercept.
 
-## 3. Các kiểu “vô hiệu hóa” không chủ ý
+## 3. Forms of Unintentional "Disabling"
 
-Một aspect bảo mật có thể tồn tại trong source code nhưng không chạy ở một số đường đi.
+A security aspect may exist in source code yet fail to run on certain paths.
 
-### 3.1. Gọi thẳng đối tượng đích, bỏ qua proxy
+### 3.1. Calling the Target Object Directly, Bypassing the Proxy
 
-Nếu caller được trao cả `secureProxy` lẫn `rawTarget`, họ có thể gọi `rawTarget.delete(...)` mà không qua invocation handler. Proxy chỉ bảo vệ những lời gọi đi qua nó.
+If callers are handed both `secureProxy` and `rawTarget`, they can call `rawTarget.delete(...)` without entering the invocation handler. Proxies protect only calls routed through them.
 
 ~~~text
 Caller ---> SecureProxy ---> Authorization ---> Target
    |
-   +-------------------- trực tiếp ------------> Target
-                           (BYPASS)
+   +-------------------- directly ------------> Target
+                          (BYPASS)
 ~~~
 
-Cách phòng tránh: ràng buộc kiến trúc để target nhạy cảm chỉ được tạo và giữ trong phạm vi tin cậy; xuất ra interface đã bảo vệ. Không coi wrapper là ranh giới bảo mật nếu code thiếu tin cậy vẫn có tham chiếu trực tiếp hoặc có quyền gọi resource dưới nó.
+Prevention: constrain architecture so sensitive targets are created and kept within trusted scope; expose only protected interfaces. Never treat a wrapper as a security boundary if untrusted code holds direct references or permission to call underlying resources.
 
-### 3.2. *Self-invocation* trong lớp đích
+### 3.2. *Self-Invocation* Inside the Target Class
 
-Một phương thức đã được gọi qua proxy có thể gọi phương thức khác của chính đối tượng bằng `this.otherMethod()`. Nếu cơ chế AOP chỉ intercept qua proxy, lời gọi nội bộ không qua proxy đó.
+A method already entered via a proxy can call another method on itself using `this.otherMethod()`. If AOP intercepts only via the proxy, the internal call skips that proxy.
 
 ~~~java
 class DocumentService {
     void listDocuments() {
-        deleteDocument("doc-7"); // gọi trực tiếp trên this
+        deleteDocument("doc-7"); // direct call on this
     }
 
     void deleteDocument(String id) {
-        // Thao tác cần quyền xóa
+        // Operation requiring delete permission
     }
 }
 ~~~
 
-Đây là đoạn minh họa, chưa phải chương trình độc lập. Nếu chỉ phương thức `deleteDocument` được áp advice qua proxy, gọi nó từ `listDocuments` theo đường nội bộ có thể bỏ kiểm tra quyền xóa. Nếu weaving tại execution join point được áp đúng, kết quả có thể khác; phải dựa trên hành vi thật của nền tảng.
+This is an illustrative snippet, not a standalone program. If advice applies only to `deleteDocument` via proxy, calling it internally from `listDocuments` can skip the delete permission check. If execution-join-point weaving is properly applied, outcomes can differ; base conclusions on the actual platform's behavior.
 
-Giải pháp thiết kế không nên dựa vào việc “tự gọi lại proxy bằng mẹo”. Với thao tác nhạy cảm, có thể tách ra một dịch vụ chỉ có entry point đã bảo vệ, hoặc đặt kiểm tra tại lớp nghiệp vụ/resource không thể bị đường gọi nội bộ bỏ qua.
+Design solutions should not rely on "tricking a proxy into calling itself." For sensitive operations, extract them to a separate service with only protected entry points, or place checks inside business/resource layers that internal calls cannot skip.
 
-### 3.3. Pointcut không bao trùm đầy đủ
+### 3.3. Incomplete Pointcut Coverage
 
-Ví dụ pointcut chỉ chọn các phương thức mang metadata `@RequiresRole`. Một method nhạy cảm mới được thêm nhưng người viết quên gắn marker; method đó không được advice chọn. Tương tự, đổi tên package, thêm overload, thay visibility hoặc refactor interface có thể thay tập join point mà không làm code advice bị lỗi biên dịch.
+Suppose a pointcut selects only methods carrying `@RequiresRole`. A new sensitive method is added, yet the author forgets the marker; that method escapes advice selection. Similarly, renaming packages, adding overloads, changing visibility, or refactoring interfaces can alter the join point set without causing compile errors in advice code.
 
-Biện pháp:
+Countermeasures:
 
-- Định nghĩa rõ **tập thao tác nhạy cảm cần bảo vệ** từ mô hình quyền nghiệp vụ.
-- Dùng **allowlist**: method nhạy cảm không có policy phải bị từ chối hoặc làm ứng dụng không khởi động, thay vì tự do chạy.
-- Có kiểm tra cấu hình/coverage lúc bootstrap hoặc kiểm thử; không chỉ test method đã được gắn annotation.
-- Kiểm tra overload, inherited method, bridge method, generic type erasure, thay đổi package/signature và pointcut precedence.
-- Không xem “advice được phát hiện trong metadata” là bằng chứng đủ; phải chứng minh advice chạy trên **lời gọi thật**.
+- Define the **set of sensitive operations needing protection** explicitly from the business permission model.
+- Use an **allowlist**: sensitive methods lacking a policy must be denied or prevent startup, rather than running freely.
+- Run configuration/coverage checks at bootstrap or in tests; do not test only annotated methods.
+- Check overloads, inherited methods, bridge methods, generic type erasure, package/signature changes, and pointcut precedence.
+- Never treat "advice found in metadata" as sufficient proof; prove advice executes on **real calls**.
 
-### 3.4. Nền tảng không thể intercept join point đó
+### 3.4. Platform Unable to Intercept That Join Point
 
-Các kỹ thuật AOP khác nhau có giới hạn:
+Different AOP techniques carry distinct constraints:
 
-| Kỹ thuật | Phạm vi thông dụng | Nguy cơ |
+| Technique | Common Scope | Risk |
 | --- | --- | --- |
-| Decorator thủ công | Lời gọi qua wrapper | Có thể gọi thẳng object gốc |
-| Dynamic proxy theo interface | Method gọi qua interface proxy | Method ngoài interface hoặc gọi thẳng target không được chặn |
-| Subclass proxy | Method có thể override và đi qua proxy | `final`, `private`, constructor, static hoặc visibility có thể cản intercept |
-| Compile/load-time weaving | Các join point được weaver hỗ trợ và đã cấu hình | Build/load thiếu weaving, thứ tự class loading hoặc classloader khác |
-| Runtime instrumentation | Các điểm có hook/bytecode transformation hợp lệ | Module access, agent không nạp, lớp không được biến đổi, lỗi retransform |
+| Manual decorator | Calls passing through wrapper | Raw object can be called directly |
+| Interface dynamic proxy | Methods called via interface proxy | Non-interface methods or direct target calls go unintercepted |
+| Subclass proxy | Overridable methods called via proxy | `final`, `private`, constructors, `static`, or visibility block interception |
+| Compile/load-time weaving | Supported and configured weaver join points | Build/load missing weaving, class-loading order, or other classloaders |
+| Runtime instrumentation | Points with valid hooks/bytecode transforms | Module access, unloaded agent, untransformed classes, retransform errors |
 
-Các giới hạn thực tế phụ thuộc bộ máy AOP và ngôn ngữ, không có luật “cứ có aspect là chặn mọi method”. Reflection gọi vào **đối tượng gốc** vẫn có thể đi vòng qua proxy. Việc reflection được kiểm soát ở runtime cũng không khiến proxy tự xuất hiện trên đường gọi đó.
+Actual limits depend on the AOP engine and language; there is no rule saying "having an aspect intercepts every method." Reflection invoked on the **raw object** can still bypass a proxy. Runtime-controlled reflection does not conjure a proxy onto that call path either.
 
-## 4. Bảo mật là một bất biến trên đồ thị lời gọi
+## 4. Security Is an Invariant Over the Call Graph
 
-Thay vì hỏi “advice có được viết chưa?”, hãy xét đường đi từ các *entry point* tới hành động nhạy cảm:
+Instead of asking "was the advice written?", trace paths from *entry points* to sensitive actions:
 
 ~~~text
 HTTP/CLI/Message/Job/Plugin entry
@@ -135,25 +135,25 @@ HTTP/CLI/Message/Job/Plugin entry
        Data/resource write
 ~~~
 
-Một yêu cầu đúng có dạng: **với mọi đường đi có thể tới protected operation, policy check hợp lệ phải đã được thực hiện cho đúng principal, action và resource trước khi side effect xảy ra**, trừ đường phục vụ nội bộ được ủy quyền tường minh và ràng buộc bằng quyền hạn riêng.
+A sound requirement takes the form: **for every path that can reach a protected operation, a valid policy check must have run for the right principal, action, and resource before any side effect occurs**, except explicitly authorized internal maintenance paths constrained by dedicated privileges.
 
-Có thể coi điều này như *complete mediation*: mỗi lần truy cập tài nguyên cần được kiểm soát tại một điểm có hiệu lực. Chỉ chèn một aspect ở một số service method chưa chứng minh được bất biến nếu còn API khác, job nền, callback, công cụ bảo trì hoặc direct resource access.
+Think of this as *complete mediation*: every resource access must be controlled at an effective choke point. Inserting an aspect on a few service methods does not prove the invariant if other APIs, background jobs, callbacks, maintenance tools, or direct resource accesses remain open.
 
-Ví dụ những đường thường bị bỏ sót:
+Commonly missed paths:
 
-- Endpoint mới hoặc command-line command đi thẳng tới repository/resource.
-- Scheduled job chạy bằng identity hệ thống nhưng không có phân quyền thích hợp.
-- Message consumer gọi implementation trực tiếp.
-- Unit test/bootstrap tạo object bằng `new` và không dùng proxy như production.
-- Callback sau khi lời gọi ban đầu đã kết thúc nhưng vẫn truy cập resource.
-- Batch processor thực hiện thao tác tương tự qua API khác.
-- Plugin/module được nạp động giữ tham chiếu tới raw service.
+- New endpoints or CLI commands going straight to repositories/resources.
+- Scheduled jobs running under system identities without proper authorization scoping.
+- Message consumers invoking implementations directly.
+- Unit tests/bootstrap code creating objects via `new` without production proxies.
+- Callbacks running after the initial call ended while still touching resources.
+- Batch processors performing identical operations through a separate API.
+- Dynamically loaded plugins/modules holding raw service references.
 
-Đối với thao tác nhạy cảm, kiểm tra tại **nơi dữ liệu/tài nguyên được chạm thật** hoặc một boundary đáng tin cậy mà mọi đường đều đi qua sẽ chắc chắn hơn so với chỉ dựa vào hình dạng phương thức.
+For sensitive operations, checking **where data/resources are actually touched** or at a trusted boundary traversed by all paths is far more reliable than relying solely on method shapes.
 
-## 5. Thiết kế *fail closed* và policy allowlist
+## 5. *Fail-Closed* Design and Policy Allowlists
 
-Một thiết kế nguy hiểm:
+A dangerous design:
 
 ~~~text
 if policyExistsFor(method):
@@ -161,7 +161,7 @@ if policyExistsFor(method):
 return proceed()
 ~~~
 
-Khi ai đó thêm method mới và quên policy, lời gọi được cho phép mặc định. Với API nhạy cảm, hãy thay bằng mô hình:
+When someone adds a new method and forgets a policy, calls succeed by default. For sensitive APIs, replace it with:
 
 ~~~text
 policy = resolvePolicy(method, resource, action)
@@ -180,21 +180,21 @@ if decision != ALLOW:
 return proceed()
 ~~~
 
-Đây là pseudocode, không phải API Java độc lập. Ba nguyên tắc:
+This is pseudocode, not a standalone Java API. Three rules:
 
-1. **Default deny:** method mới hoặc metadata không khớp không mặc nhiên có quyền.
-2. **Không thực thi rồi mới kiểm tra:** authorization phải hoàn tất **trước side effect**. Advice dạng after returning không phù hợp để ngăn hành động trái phép.
-3. **Không biến lỗi kiểm tra thành allow:** thiếu principal, exception khi resolve policy, timeout policy source hoặc không thể chứng minh quyền không nên rơi vào nhánh `proceed()`.
+1. **Default deny:** new methods or unmatched metadata never implicitly gain access.
+2. **Never execute then check:** authorization must complete **before side effects**. After-returning advice is unsuitable for preventing unauthorized actions.
+3. **Never turn check failures into allow:** missing principals, policy resolution exceptions, policy source timeouts, or inability to prove permission must never reach `proceed()`.
 
-Nếu tài nguyên là dữ liệu của một tenant hoặc object cụ thể, role chung có thể chưa đủ. Policy phải nhận diện **action** (read/update/delete), **resource ID**, **owner/tenant**, phạm vi dữ liệu và thuộc tính request theo contract.
+If resources belong to a specific tenant or object, generic roles may not suffice. Policies must recognize **action** (read/update/delete), **resource ID**, **owner/tenant**, data scope, and request attributes per contract.
 
-Với authorization dựa trên thuộc tính (*attribute-based access control*), nên đánh giá trên ngữ cảnh đáng tin từ cơ chế xác thực; đừng nhận `isAdmin=true` từ một tham số mà caller không tin cậy tự gửi rồi coi nó là quyết định quyền cuối cùng.
+With *attribute-based access control* (ABAC), evaluate against trusted context from authentication; never accept `isAdmin=true` from an untrusted caller parameter as the final permission verdict.
 
-## 6. Ví dụ Java 17 chạy độc lập: proxy mặc định từ chối
+## 6. Standalone Java 17 Example: Default-Deny Proxy
 
-Ví dụ dùng `java.lang.reflect.Proxy` để thực hiện security advice trên một interface. Với phương thức không có policy trong bảng lựa chọn, handler ném `SecurityException`. Method `erase` đòi role ADMIN; `view` đòi READER. Đây là mô hình giáo dục: principal được cung cấp bằng `AtomicReference` để mô phỏng thay đổi người gọi trong chương trình một luồng, **không phải** cơ chế xác thực an toàn cho ứng dụng production.
+This example uses `java.lang.reflect.Proxy` to implement security advice on an interface. For methods lacking a policy in the lookup switch, the handler throws `SecurityException`. `erase` requires `ADMIN`; `view` requires `READER`. This is an educational model: principals come from an `AtomicReference` to simulate caller switches in a single-threaded program—**not** a secure authentication mechanism for production.
 
-Tạo tệp **`SecureAspectBoundaryDemo.java`**:
+Create **`SecureAspectBoundaryDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -281,14 +281,14 @@ public class SecureAspectBoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac SecureAspectBoundaryDemo.java
 java SecureAspectBoundaryDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 [guard] allow view
@@ -301,38 +301,38 @@ blocked=Access denied
 erase=erased:doc-7
 ~~~
 
-**Điều ví dụ chứng minh:**
+**What the example proves:**
 
-- Khi principal chỉ có READER, `view` được proceed tới `DocumentStore`, còn `erase` bị từ chối **trước khi target chạy**. Không xuất hiện dòng `[target] erase` sau lượt bị từ chối.
-- Khi principal có ADMIN, `erase` được phép chạy và target mới in `[target] erase`.
-- Nếu method được thêm vào interface nhưng quên thêm quy tắc trong switch, handler ném lỗi “Unmapped protected operation”, tức chính sách **default deny** tại proxy.
-- `DocumentStore` là lớp `private` và được tạo bên trong `secure(...)`; caller của ví dụ chỉ nhận proxy `DocumentApi`. Mẫu kiến trúc này hạn chế lộ raw target cho code bên ngoài.
-- Handler unwrap `InvocationTargetException` để exception nghiệp vụ không bị che bởi lớp reflection wrapper; đây không phải lý do để bắt rồi cho phép truy cập khi xảy ra lỗi kiểm tra quyền.
+- When the principal holds only `READER`, `view` proceeds to `DocumentStore`, while `erase` is denied **before the target runs**. No `[target] erase` line appears after the denied attempt.
+- Once the principal holds `ADMIN`, `erase` is permitted and the target prints `[target] erase`.
+- If a method is added to the interface while forgetting to add a rule to the switch, the handler throws "Unmapped protected operation"—implementing **default deny** at the proxy.
+- `DocumentStore` is `private` and instantiated inside `secure(...)`; callers in the example receive only the `DocumentApi` proxy. This architectural pattern curbs exposing raw targets externally.
+- The handler unwraps `InvocationTargetException` so business exceptions are not hidden by reflection wrappers; this is never an excuse to catch permission errors and permit access.
 
-**Giới hạn bảo đảm:** ví dụ chứng minh việc kiểm tra ở những lời gọi **đi qua proxy**. Nó không biến dynamic proxy thành sandbox an toàn chống mã không đáng tin trong cùng JVM, không chứng minh dữ liệu lưu trữ được bảo vệ trước mọi đường trực tiếp, không thực thi per-document ownership/tenant policy và không có bước xác thực danh tính thật. Production cần policy đầy đủ (principal + action + resource), boundary tin cậy và kiểm thử tất cả entry path.
+**Guarantee limits:** the example proves checks on calls **going through the proxy**. It does not turn dynamic proxies into a security sandbox against untrusted code in the same JVM, does not prove storage is protected from direct paths, does not enforce per-document ownership/tenant policies, and lacks real identity authentication. Production requires complete policies (principal + action + resource), trusted boundaries, and testing across all entry paths.
 
-## 7. Vì sao không được chỉ dựa vào annotation?
+## 7. Why Relying Only on Annotations Is Unsafe
 
-Marker, annotation hay metadata là cách khai báo chính sách, không phải cơ chế enforcement. Một annotation như `@Restricted` chỉ có hiệu lực khi:
+Markers, annotations, or metadata are ways to declare policies, not enforcement mechanisms. An annotation like `@Restricted` takes effect only when:
 
-1. Metadata tồn tại ở nơi interceptor có thể đọc.
-2. Pointcut xác định đúng method/join point mang metadata.
-3. Nền tảng AOP đã cài aspect vào đúng đường gọi.
-4. Advice thật sự chạy trước thao tác nguy hiểm.
-5. Advice có dữ liệu danh tính và policy đúng để quyết định.
-6. Nhánh deny không gọi `proceed()`.
-7. Không tồn tại đường thực thi nhạy cảm đi vòng qua toàn bộ cơ chế đó.
+1. Metadata is present where the interceptor can read it.
+2. The pointcut selects the exact method/join point carrying metadata.
+3. The AOP platform actually installed the aspect on the right call path.
+4. Advice genuinely executes before dangerous operations.
+5. Advice holds accurate identity and policy data to decide.
+6. The deny branch does not call `proceed()`.
+7. No sensitive execution path bypasses that entire mechanism.
 
-Cần xác định rõ metadata đặt trên interface hay implementation, cách inheritance/override hoạt động, visibility runtime của annotation, bridge methods và overload. Không nên mặc định runtime proxy sẽ đọc annotation từ implementation nếu handler nhận một `Method` của interface.
+Clearly determine whether metadata belongs on interfaces or implementations, how inheritance/overrides behave, runtime annotation visibility, bridge methods, and overloads. Do not assume a runtime proxy reads implementation annotations if the handler receives an interface `Method`.
 
-**Quy tắc kiểm chứng tốt:** một method nhạy cảm không được bảo vệ phải là lỗi rõ ràng lúc khởi động/kiểm thử, thay vì mặc nhiên “không thấy annotation tức là public”. Với phương thức công khai thật sự, hãy khai báo policy `PUBLIC` tường minh ở cấu hình tin cậy, tránh nhầm “chưa gắn nhãn” với “ai cũng được gọi”.
+**Good verification rule:** an unprotected sensitive method should be an explicit startup/test failure, rather than implicitly treating "annotation not found as public." For genuinely public methods, declare an explicit `PUBLIC` policy in trusted config to avoid confusing "unlabeled" with "anyone may call."
 
-## 8. Thứ tự các aspect có thể làm mất lớp bảo vệ
+## 8. Aspect Ordering Can Disable Protection
 
-Giả sử một lời gọi đồng thời có security aspect và caching aspect.
+Suppose a call has both a security aspect and a caching aspect.
 
 ~~~text
-A. Security ở ngoài cache:
+A. Security outside cache:
 
 security {
     cache {
@@ -340,7 +340,7 @@ security {
     }
 }
 
-B. Cache ở ngoài security:
+B. Cache outside security:
 
 cache {
     security {
@@ -349,57 +349,57 @@ cache {
 }
 ~~~
 
-Trong cách A, bất kể hit hay miss, mọi lượt gọi phải đi qua `security`. Trong cách B, một cache hit ở lớp ngoài có thể trả dữ liệu ngay mà không gọi tiếp advice phía trong, nghĩa là **security không chạy**. Khi nội dung cache phụ thuộc quyền người gọi hoặc quyền thay đổi, đây có thể là lỗ hổng nghiêm trọng.
+In approach A, whether hit or miss, every call passes through `security`. In approach B, an outer cache hit can return data immediately without invoking inner advice—meaning **security does not run**. When cached content depends on caller permissions or permissions change, this can be a critical vulnerability.
 
-Tương tự, cần xét thứ tự với:
+Similarly, evaluate ordering relative to:
 
-- **Retry:** mỗi attempt có cần đánh giá lại quyền hoặc có thể dùng quyết định quyền đã được xác lập tại boundary? Quy tắc phải rõ.
-- **Fallback/circuit breaker:** một fallback trả dữ liệu từ nguồn khác vẫn phải chịu đúng policy nếu dữ liệu nhạy cảm.
-- **Transaction:** authorization nên hoàn tất trước side effect. Nếu data authorization phụ thuộc trạng thái DB có thể biến đổi, cần thiết kế nhất quán và chống race.
-- **Rate limit/quota:** nếu đặt chỉ ở trong cache thì hit có thể không tiêu thụ quota dù chính sách yêu cầu mọi request đều bị giới hạn.
-- **Audit:** logging một lần mỗi caller truy cập phải được bảo đảm cả khi cache hit hoặc fallback.
-- **Exception handler:** không biến `SecurityException` thành giá trị “thành công” hoặc lỗi chung khiến caller được tiếp tục qua một nhánh khác.
+- **Retry:** must each attempt re-evaluate permissions, or can an authorization decision established at the boundary be reused? The rule must be explicit.
+- **Fallback/circuit breaker:** a fallback returning data from another source must still obey the same policy if data is sensitive.
+- **Transaction:** authorization should complete before side effects. If data authorization depends on mutable DB state, design consistency and anti-race protections.
+- **Rate limit/quota:** if placed inside cache, cache hits may skip quota consumption even if policy demands limiting every request.
+- **Audit:** logging once per caller access must hold on both cache hits and fallbacks.
+- **Exception handler:** never convert `SecurityException` into a "success" value or generic error that lets the caller continue via another branch.
 
-Tối ưu hiệu năng không được thay đổi vị trí của security boundary khi chưa phân tích an toàn. Chỉ chọn thứ tự bằng tiêu chí “nhanh hơn” là thiếu.
+Performance optimization must never relocate security boundaries without security analysis. Choosing an order solely because it is "faster" is flawed.
 
-## 9. Danh tính, tenant và bối cảnh lời gọi
+## 9. Identity, Tenants, and Invocation Context
 
-Một security aspect thường phụ thuộc **ai đang gọi**, **được phép làm gì**, **trên tài nguyên nào** và **trong bối cảnh nào**:
+A security aspect typically depends on **who is calling**, **what they are permitted to do**, **on which resource**, and **in what context**:
 
 ~~~text
 AuthorizationDecision =
     policy(principal, action, resource, tenant, context)
 ~~~
 
-Principal cần đến từ nguồn đã được xác thực, không lấy trực tiếp từ một tham số tự khai báo của caller thiếu tin cậy. Nếu dùng role-based access control (RBAC), role ADMIN không luôn đồng nghĩa có quyền trên mọi tenant hay mọi đối tượng; cần thêm ownership/tenant rules phù hợp.
+Principals must come from authenticated sources, not directly from untrusted caller-declared parameters. Under role-based access control (RBAC), an `ADMIN` role does not automatically grant access across all tenants or all objects; add appropriate ownership/tenant rules.
 
-Khi dùng context gắn theo luồng như `ThreadLocal`:
+When using thread-bound contexts like `ThreadLocal`:
 
-- Executor/callback có thể chạy trên luồng khác và **không tự có** context của caller.
-- Pool có thể tái sử dụng luồng; context không cleanup đúng sẽ làm request sau nhận identity cũ.
-- Một callback tiếp tục sau request có thể dùng identity đã hết hạn hoặc quyền đã thay đổi.
-- Khi security context thiếu, không tự gán role đặc quyền để “cho công việc chạy”.
-- Việc truyền ngữ cảnh phải do thành phần tin cậy thực hiện, với lifetime và phạm vi ủy quyền rõ ràng.
+- Executors/callbacks can run on different threads and **do not automatically inherit** the caller's context.
+- Thread pools reuse threads; contexts not properly cleaned up expose old identities to subsequent requests.
+- A callback continuing after a request may run with an expired identity or revoked permissions.
+- When security context is missing, never assign a privileged role just to "let the job run."
+- Context propagation must be performed by trusted components with explicit lifetimes and delegation scopes.
 
-Đối với tác vụ chạy nền hợp lệ, nên dùng identity hệ thống có quyền **tối thiểu** cho công việc đó và được cấp có chủ đích. Không bê nguyên quyền của caller sang worker vô thời hạn mà không xét expiry, scope hoặc khả năng thu hồi.
+For legitimate background tasks, use a system identity with **least privilege** tailored to that job and purposefully granted. Never copy the caller's privileges onto workers indefinitely without considering expiration, scope, or revocation.
 
-## 10. Kiểm tra quyền theo dữ liệu: chống *time-of-check to time-of-use*
+## 10. Data-Aware Authorization: Preventing *Time-of-Check to Time-of-Use*
 
-Giả sử advice xác minh caller có quyền sửa tài liệu rồi target tiếp tục công việc dài trước khi sửa dữ liệu. Trong lúc đó, ownership/permission có thể đổi. Đây là vấn đề *time-of-check to time-of-use* (TOCTOU).
+Suppose advice verifies the caller can edit a document, and then the target performs lengthy work before writing data. Meanwhile, ownership/permissions may change. This is *time-of-check to time-of-use* (TOCTOU).
 
 ~~~text
-T0: advice kiểm tra caller có quyền trên document X
-T1: quyền/owner của X thay đổi
-T2: target ghi X dựa trên quyết định cũ
+T0: advice checks caller has permission on document X
+T1: permission/owner of X changes
+T2: target writes X based on stale decision
 ~~~
 
-Không có một cách sửa chung cho mọi hệ thống. Với dữ liệu có yêu cầu nhất quán cao, cần đánh giá quyền trong cùng boundary dữ liệu có khả năng bảo vệ, dùng version check, transaction hoặc cơ chế cập nhật có điều kiện phù hợp. Cần xác định policy có cho dùng **quyền tại lúc bắt đầu request** hay bắt buộc **quyền tại lúc commit**.
+There is no single universal fix across all systems. For data requiring strong consistency, evaluate permissions within the same protecting data boundary using version checks, transactions, or conditional updates. Specify whether policies allow **permissions at request start** or require **permissions at commit time**.
 
-Vì vậy một advice chỉ kiểm tra role ở đầu method thường **không đủ** nếu authorization phụ thuộc trạng thái resource có thể bị thay đổi đồng thời. AOP giúp tập trung policy, nhưng nơi ra quyết định phải ăn khớp với semantics dữ liệu.
+Thus, an advice checking roles only at method entry is often **insufficient** when authorization depends on concurrently mutable resource state. AOP helps centralize policies, yet decision placement must align with data semantics.
 
-## 11. Lỗi xử lý bảo mật và quy tắc fail closed
+## 11. Security Error Handling and Fail-Closed Rules
 
-Một lỗi triển khai nguy hiểm:
+A dangerous implementation bug:
 
 ~~~java
 try {
@@ -407,12 +407,12 @@ try {
 } catch (Exception error) {
     log(error);
 }
-return proceed(); // Vẫn chạy target khi phép kiểm tra lỗi.
+return proceed(); // Still executes target when check errors.
 ~~~
 
-Đây là mã minh họa, không phải chương trình độc lập. Nếu `verifyPermission()` lỗi do không lấy được policy hoặc identity, nhánh `proceed()` vẫn được chạy, dẫn tới *fail open* ngoài ý muốn.
+This is illustrative code, not a standalone program. If `verifyPermission()` fails due to unreachable policies or identity, execution falls through to `proceed()`, causing unintentional *fail open*.
 
-Một thiết kế an toàn hơn:
+A safer design:
 
 ~~~text
 try:
@@ -427,73 +427,73 @@ if decision != ALLOW:
 return proceed()
 ~~~
 
-Đây cũng là pseudocode. Trong những hệ thống có mô hình quyết định phong phú (`PERMIT`, `DENY`, `INDETERMINATE`, `NOT_APPLICABLE`), chỉ `PERMIT` hợp lệ mới được proceed theo policy. Không đồng nhất `NOT_APPLICABLE` hay `INDETERMINATE` với quyền truy cập công khai.
+This too is pseudocode. In systems with rich decision models (`PERMIT`, `DENY`, `INDETERMINATE`, `NOT_APPLICABLE`), only valid `PERMIT` proceeds per policy. Never equate `NOT_APPLICABLE` or `INDETERMINATE` with public access.
 
-Nếu không đọc được policy bắt buộc, cần có hành vi từ chối rõ ràng, ghi nhận sự cố và xử lý theo mức độ nghiêm trọng. Với lỗi hệ thống, có thể báo lỗi phù hợp mà không tiết lộ chi tiết policy, danh tính khác hoặc cấu trúc nội bộ cho caller.
+If required policies cannot be read, define clear denial behavior, record the incident, and handle per severity. On system errors, return suitable responses without leaking policy details, other identities, or internal structure to callers.
 
-### Lỗi ném trong target khác lỗi authorization
+### Errors Thrown Inside Targets Differ from Authorization Errors
 
-Nếu authorization đã cho phép rồi target ném lỗi nghiệp vụ, advice không nên nuốt lỗi đó rồi trả dữ liệu tùy ý. Bảo toàn cause và đường lỗi giúp người gọi không hiểu nhầm hoạt động đã thành công. Ngược lại, nếu caller thiếu quyền thì **không gọi target để tạo lỗi rồi dùng lỗi đó làm authorization**.
+If authorization succeeded and the target then throws a business error, advice should not swallow it and return arbitrary data. Preserving causes and error paths prevents callers from mistakenly thinking an operation succeeded. Conversely, if a caller lacks permission, **never invoke the target to trigger an error and use that error as authorization**.
 
-Cần phân biệt audit của “yêu cầu bị từ chối” với “phương thức chạy rồi thất bại”; chúng là sự kiện khác nhau về bảo mật.
+Distinguish audits for "unauthorized request denied" from "method executed and failed"; they are distinct security events.
 
-## 12. Bất đồng bộ, callback và những lối đi sau return
+## 12. Asynchronous Paths, Callbacks, and Post-Return Execution
 
-Một method trả `CompletionStage<T>` có thể chỉ lên lịch công việc rồi trả ngay. Nếu advice kiểm tra quyền trước return, công việc thực tế có thể chạy sau trên executor khác.
+A method returning `CompletionStage<T>` may simply schedule work and return immediately. Even if advice checks permissions before returning, actual work runs later on another executor.
 
-Các câu hỏi bắt buộc:
+Mandatory questions:
 
-1. Authorization ở T0 có đủ theo hợp đồng, hay worker phải kiểm tra lại quyền lúc truy cập resource?
-2. Worker có nhận identity/tenant scope bằng cơ chế được tin cậy không?
-3. Quyền có thể bị thu hồi trước lúc worker chạy không?
-4. Kết quả/callback có gửi dữ liệu nhạy cảm cho subscriber khác không?
-5. Nếu future bị cancel, side effect đã phát ra có được xử lý đúng không?
-6. Nếu stage hoàn tất bất thường, nhánh fallback có phát dữ liệu ngoài quyền không?
+1. Is authorization at `T0` sufficient per contract, or must the worker recheck permissions when touching the resource?
+2. Does the worker receive identity/tenant scope through a trusted mechanism?
+3. Can permissions be revoked before the worker runs?
+4. Could results/callbacks send sensitive data to another subscriber?
+5. If the future is canceled, are already-emitted side effects handled properly?
+6. If a stage completes exceptionally, could fallback branches emit unauthorized data?
 
-Một advice đặt ở ranh giới method return **không tự trở thành interceptor của mọi continuation**. Với `Flow.Publisher<T>` hoặc luồng lazy, thao tác thực tế có thể chỉ bắt đầu khi subscriber đăng ký, và cùng publisher có thể có nhiều subscription. Cần chọn authorization boundary phù hợp tại subscription/resource access và quản lý quyền/tenant trên mỗi thực thi theo contract.
+An advice at method return **does not automatically intercept every continuation**. With `Flow.Publisher<T>` or lazy streams, actual operations may start only upon subscription, and one publisher can serve multiple subscriptions. Choose proper authorization boundaries at subscription/resource access and govern permissions/tenants per execution per contract.
 
-Tránh cache một `CompletionStage` hoặc publisher chứa dữ liệu theo tenant rồi chia sẻ với tenant khác chỉ vì tham số nghiệp vụ giống nhau. Không coi việc future được trả về bình thường là tín hiệu tác vụ đã an toàn hoặc thành công.
+Avoid caching a `CompletionStage` or publisher holding tenant-specific data and sharing it across tenants just because business parameters match. Never treat a normally returned future as proof the task was safe or succeeded.
 
-## 13. Đường vòng ngoài AOP: resource boundary và nguyên tắc đặc quyền tối thiểu
+## 13. Bypasses Outside AOP: Resource Boundaries and Least Privilege
 
-Ngay cả khi mọi method trong một interface đều có security advice, một thành phần có quyền trực tiếp với database, filesystem, network client hoặc bộ nhớ tiến trình vẫn có thể tác động resource mà không qua interface đó. Vì thế:
+Even if every method on an interface carries security advice, any component with direct access to databases, filesystems, network clients, or process memory can affect resources without crossing that interface. Therefore:
 
-- Hạn chế việc lộ reference target và resource handle.
-- Cấp quyền cho component/resource theo **least privilege**; code đọc dữ liệu không mặc định có quyền xóa.
-- Đặt chính sách ở boundary có thể bao phủ mọi entry path, không chỉ ở UI/transport.
-- Dùng kiểm soát quyền của chính resource khi có thể, nhất là đối với dữ liệu nhiều tenant hoặc hành động nguy hiểm.
-- Tách public API và internal API; explicit authorization cho những lối đi nội bộ có quyền đặc biệt.
-- Không dựa vào việc đổi tên method/package hay che annotation như một hàng rào an ninh.
+- Limit leaking target references and resource handles.
+- Grant component/resource permissions by **least privilege**; read-only code must not automatically hold delete rights.
+- Place policies at boundaries covering all entry paths, not solely UI/transport layers.
+- Use resource-native access controls where possible, especially for multi-tenant data or dangerous actions.
+- Separate public APIs from internal APIs; require explicit authorization for internal paths with special privileges.
+- Never rely on renaming methods/packages or hiding annotations as security barriers.
 
-Mã Java chạy trong cùng process và được cấp quyền đầy đủ có thể có nhiều đường truy cập khác; một dynamic proxy không phải ranh giới cô lập dành cho mã độc tùy ý. AOP bảo mật có giá trị lớn trong thực thi chính sách ứng dụng và hạn chế lỗi lập trình, nhưng cần kết hợp kiến trúc và quyền ở tài nguyên để có độ bảo đảm tương ứng.
+Java code running inside the same process with full privileges has many alternate access paths; dynamic proxies are not isolation sandboxes against arbitrary malicious code. Security AOP excels at enforcing application policies and curbing programming errors, when paired with sound architecture and resource-level permissions.
 
-## 14. Kiểm chứng rằng security aspect không thể bị bỏ qua
+## 14. Verifying That Security Aspects Cannot Be Skipped
 
-Kiểm thử security không chỉ là “advice đã được gọi” hoặc “một request thiếu quyền bị chặn”. Phải kiểm chứng **đường đi không có coverage**, **phương thức mới**, **cache hit**, **self-invocation** và **failure của policy engine**.
+Security testing is more than "advice was called" or "one unauthorized request was blocked." Verify **uncovered paths**, **new methods**, **cache hits**, **self-invocation**, and **policy engine failures**.
 
-| Trường hợp kiểm thử | Kết quả cần chứng minh |
+| Test Case | Outcome to Prove |
 | --- | --- |
-| Caller có quyền, gọi qua proxy | Advice cho phép và target thực thi đúng |
-| Caller thiếu quyền, gọi qua proxy | Deny **trước** side effect; target execution count không tăng |
-| Không có identity | Deny, không tự chọn principal đặc quyền |
-| Role không đủ trên resource/tenant | Deny, kể cả khi cùng method/input đã cache |
-| Method nhạy cảm mới nhưng thiếu policy | Startup fail hoặc default deny, không chạy trống policy |
-| Self-invocation từ method ít quyền sang method nhạy cảm | Không có đường bypass; dùng boundary hoặc weaving thật được kiểm chứng |
-| Gọi trực tiếp implementation/raw target | Không thể tiếp cận từ code không tin cậy hoặc resource vẫn kiểm tra quyền |
-| Cache hit / fallback | Vẫn kiểm tra những policy bắt buộc |
-| Có nhiều advice | Thứ tự bảo đảm kiểm tra quyền trước mọi đường short-circuit |
-| Policy source lỗi/timeout | Fail closed, không proceed |
-| Proxy/weaving không được kích hoạt | Health/startup check thất bại hoặc kiểm thử phát hiện ngay |
-| Callback / executor / scheduled job | Identity và quyền đúng tại nơi thao tác thật |
-| Quyền bị thu hồi trong lúc xử lý | Hành vi phù hợp consistency policy |
-| Exception từ target | Không biến lỗi nghiệp vụ thành authorization success giả |
-| Gọi overload/inherited/bridge method | Coverage đúng theo danh sách protected operations |
+| Authorized caller via proxy | Advice allows and target executes accurately |
+| Unauthorized caller via proxy | Denied **before** side effects; target execution count stays 0 |
+| Missing identity | Denied; never auto-selects a privileged principal |
+| Insufficient role on resource/tenant | Denied, even when same method/input is cached |
+| New sensitive method lacking policy | Startup fails or default-denies; never runs unguarded |
+| Self-invocation from low-privilege method to sensitive method | No bypass path; boundary or verified real weaving blocks it |
+| Direct call to implementation/raw target | Unreachable from untrusted code or resource still enforces permissions |
+| Cache hit / fallback | Mandatory policies still evaluated |
+| Multiple aspects present | Ordering guarantees permission checks run before any short-circuit |
+| Policy source error/timeout | Fail closed; never proceeds |
+| Proxy/weaving not activated | Health/startup check fails or tests catch it immediately |
+| Callback / executor / scheduled job | Accurate identity and permissions where real operation runs |
+| Permission revoked mid-processing | Behavior matches consistency policy |
+| Exception from target | Business error never masked as fake authorization success |
+| Overloaded/inherited/bridge method calls | Coverage matches protected operations list |
 
-Tốt nhất nên có một **ma trận quyền** trên từng action/resource và những testcase negative tương ứng; sử dụng counter hoặc kiểm chứng dữ liệu thật để đảm bảo target không chạy khi bị deny. Với resource có side effect, chỉ log deny không đủ nếu side effect đã xảy ra trước khi ghi log.
+Ideally maintain a **permission matrix** across every action/resource with corresponding negative tests; use counters or real data assertions to confirm targets do not execute on denial. For operations with side effects, logging denial is insufficient if the side effect already occurred before logging.
 
-### Kiểm tra lúc build/khởi động
+### Build/Startup Checks
 
-Nếu một hệ thống có registry các protected operations, có thể dùng bài kiểm tra fail-fast:
+If a system maintains a registry of protected operations, fail-fast checks can be used:
 
 ~~~text
 for each exposed operation:
@@ -507,53 +507,53 @@ assert aspectOrderSatisfiesPolicy()
 assert policyRepositoryReachableOrFailClosed()
 ~~~
 
-Đây là pseudocode diễn tả điều kiện kiểm tra. Việc xác định “đường unchecked” toàn cục có thể cần kiểm thử tích hợp, phân tích kiến trúc và rà soát mã; một vòng lặp reflection đơn giản không tự chứng minh được toàn bộ call graph. Dù vậy, kiểm tra fail-fast vẫn hữu ích để ngăn lỗi cấu hình phổ biến trước khi production nhận request.
+This is pseudocode expressing verification invariants. Determining global "unchecked paths" may require integration tests, architectural analysis, and code reviews; a simple reflection loop cannot prove the entire call graph by itself. Even so, fail-fast checks effectively catch common misconfigurations before production handles traffic.
 
-### Quan sát khi chạy
+### Runtime Observability
 
-Nên ghi nhận số lượt permit/deny và nhóm lỗi policy bằng dữ liệu audit phù hợp, nhưng tránh log token, secret hoặc chi tiết nhạy cảm. Có thể giám sát bất thường: thao tác nhạy cảm thành công mà không có dấu vết authorization tương ứng. Tuy nhiên, telemetry là tín hiệu phát hiện; **không thay thế enforcement**. Nếu audit thất bại, policy phải quy định rõ đó là lỗi chặn thực thi hay chỉ lỗi quan sát, dựa trên yêu cầu nghiệp vụ và tuân thủ.
+Track allow/deny counts and policy error categories via proper audit records while avoiding logging tokens, secrets, or sensitive details. Monitor anomalies: sensitive operations succeeding without corresponding authorization traces. However, telemetry is a detection signal; **it never replaces enforcement**. If auditing fails, policy must dictate whether that blocks execution or only logs an observability error, based on business and compliance needs.
 
-## 15. Những sai lầm phổ biến và cách khắc phục
+## 15. Common Mistakes and Remedies
 
-| Sai lầm | Vì sao nguy hiểm | Cách thiết kế đúng |
+| Mistake | Why Dangerous | Proper Design |
 | --- | --- | --- |
-| Coi annotation là bằng chứng đã được bảo vệ | Annotation không tự intercept | Kiểm tra proxy/weaving và protected call path |
-| Tạo target rồi phát cả raw target và proxy | Caller có đường trực tiếp | Chỉ cấp protected interface, kiểm soát resource |
-| Quên self-invocation | Lời gọi `this.method()` có thể bỏ proxy | Chuyển enforcement tới boundary chắc chắn hoặc dùng weaving hỗ trợ |
-| Pointcut chỉ chọn vài tên method | Method mới/đổi tên không được kiểm tra | Allowlist/fail-fast coverage |
-| Lỗi policy thì ghi log rồi `proceed()` | Fail open | Deny khi không chứng minh được quyền |
-| Cache nằm ngoài security | Hit bỏ security advice phía trong | Bảo đảm authorization ở đường luôn chạy |
-| Chỉ kiểm tra role, bỏ tenant/resource | Có thể đọc/sửa tài nguyên của người khác | Policy theo principal/action/resource/context |
-| Truyền identity qua biến toàn cục | Context lẫn giữa requests | Scoped trusted context và cleanup |
-| Tin `ThreadLocal` tự theo callback | Worker có thể không nhận hoặc nhận context cũ | Truyền context có kiểm soát, xác thực tại resource khi cần |
-| Kiểm tra sau khi gọi target | Side effect đã xảy ra | Authorization trước thực thi |
-| Test chỉ thấy “deny log” | Target có thể vẫn chạy | Kiểm chứng side effect và execution count |
-| Cho default “public” khi policy thiếu | Thiếu metadata thành bypass | Default deny hoặc khai báo PUBLIC tường minh |
-| Dùng proxy như sandbox an ninh tuyệt đối | Cùng JVM có thể còn đường truy cập khác | Least privilege và resource-level enforcement |
-| Không xét TOCTOU | Quyền đổi giữa check và write | Policy nhất quán tại boundary tài nguyên |
-| Chỉ thử đường HTTP | Job/consumer/CLI có thể bypass | Kiểm thử toàn bộ entry path |
+| Treating annotations as proof of protection | Annotations do not self-intercept | Verify proxy/weaving and protected call paths |
+| Creating target and handing out both raw target and proxy | Callers gain direct paths | Expose only protected interfaces, govern resources |
+| Forgetting self-invocation | `this.method()` calls can skip proxies | Move enforcement to firm boundaries or use supporting weaving |
+| Pointcuts matching only a few method names | New/renamed methods go unchecked | Allowlist/fail-fast coverage |
+| On policy error, logging then calling `proceed()` | Fail open | Deny whenever permission cannot be proven |
+| Cache placed outside security | Hits skip inner security advice | Ensure authorization sits on always-executed paths |
+| Checking roles only, ignoring tenant/resource | Allows reading/modifying others' resources | Policies using principal/action/resource/context |
+| Passing identity via global variables | Context bleeds across requests | Scoped trusted context and cleanup |
+| Assuming `ThreadLocal` follows callbacks | Workers may miss or see stale context | Propagate context safely, re-verify at resource if needed |
+| Checking after calling target | Side effects already happened | Authorize before execution |
+| Testing only for "deny log" | Target may still have run | Verify side effects and execution counts |
+| Defaulting to "public" when policy missing | Missing metadata becomes a bypass | Default deny or explicit `PUBLIC` declarations |
+| Treating proxies as absolute security sandboxes | Same JVM has other access paths | Least privilege and resource-level enforcement |
+| Ignoring TOCTOU | Permissions change between check and write | Consistent policy at resource boundaries |
+| Testing only HTTP paths | Jobs/consumers/CLIs can bypass | Test every entry path |
 
-## 16. Checklist áp dụng
+## 16. Implementation Checklist
 
-Trước khi tin rằng một security aspect bảo vệ thao tác nhạy cảm, hãy trả lời:
+Before trusting a security aspect to guard sensitive operations, answer:
 
-1. Những **action/resource nào cần bảo vệ**, kể cả tác vụ nền và entry point nội bộ?
-2. Tất cả đường thực thi đến action có đi qua policy enforcement point không? Nếu không, còn chốt kiểm tra nào ở resource?
-3. Pointcut có khớp đúng method/interface/overload và kỹ thuật proxy/weaving đang dùng không?
-4. Có method bị `final`/`private` hoặc đường self-invocation khiến advice không chạy không?
-5. Target/raw resource có bị lộ cho code không được ủy quyền không?
-6. Khi policy/identity vắng mặt, lỗi hoặc unknown, hệ thống có **deny mặc định** không?
-7. Chỉ `ALLOW` có thẩm quyền mới đi tới `proceed()`, trước side effect?
-8. Quyền có gắn đúng principal, tenant, action, resource và dữ liệu phiên bản không?
-9. Cache/fallback/retry và thứ tự aspect có làm skip security không?
-10. Với callback/async/publisher, policy có được kiểm tra ở thời điểm và luồng truy cập thật không?
-11. Có kiểm tra fail-fast khi thêm method nhạy cảm hoặc thay đổi cấu hình interception không?
-12. Kiểm thử negative đã chứng minh **target không chạy** và dữ liệu không thay đổi khi bị deny chưa?
-13. Audit/metrics có giúp phát hiện lối đi không qua authorization mà không lộ dữ liệu nhạy cảm không?
-14. Quyền tại resource có được giới hạn để giảm hậu quả nếu AOP coverage mắc lỗi không?
+1. Which **actions/resources require protection**, including background tasks and internal entry points?
+2. Do all execution paths reaching the action pass a policy enforcement point? If not, what checkpoint remains at the resource?
+3. Do pointcuts match the exact methods/interfaces/overloads and proxy/weaving technique in use?
+4. Are there `final`/`private` methods or self-invocation paths preventing advice from running?
+5. Are raw targets/resources exposed to unauthorized code?
+6. When policy/identity is absent, errored, or unknown, does the system **deny by default**?
+7. Does only authoritative `ALLOW` reach `proceed()`, prior to side effects?
+8. Are permissions bound to exact principal, tenant, action, resource, and versioned data?
+9. Do caches/fallbacks/retries and aspect ordering ever skip security?
+10. For callbacks/async/publishers, are policies checked at actual access times and threads?
+11. Are fail-fast checks run when adding sensitive methods or changing interception config?
+12. Have negative tests proven **targets do not execute** and data remains unaltered on denial?
+13. Do audits/metrics help detect un-authorized paths without leaking sensitive data?
+14. Are resource permissions constrained to limit blast radius if AOP coverage ever errs?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Aspect bảo mật có thể tập trung hóa chính sách kiểm soát truy cập, nhưng hiệu lực của nó phụ thuộc **đường gọi thật sự được intercept**, **pointcut đầy đủ**, **thứ tự advice**, **ngữ cảnh danh tính tin cậy** và **khả năng từ chối mặc định khi thiếu chính sách hoặc dữ liệu**. Một lời gọi không đi qua proxy, một method mới thiếu metadata hoặc một cache hit xảy ra trước security check đều có thể khiến aspect bị vô hiệu hóa ngoài ý muốn.
+Security aspects can centralize access-control policies, yet their effectiveness depends on **call paths truly being intercepted**, **complete pointcuts**, **advice ordering**, **trusted identity context**, and **default denial when policies or data are missing**. A call bypassing a proxy, a new method lacking metadata, or a cache hit occurring before security checks can all unintentionally disable an aspect.
 
-Cách thiết kế bền vững là đặt authorization tại một boundary mà mọi thao tác nhạy cảm phải đi qua, không lộ đường trực tiếp tới target/resource, kiểm tra fail-fast và kiểm thử negative trên mọi entry path, đồng thời giữ kiểm soát quyền tại tầng tài nguyên phù hợp. **Một security aspect chỉ bảo vệ được những lời gọi mà nó thực sự kiểm soát**, nên bảo đảm coverage và nguyên tắc fail closed quan trọng ngang với việc viết đúng logic kiểm tra quyền.
+A resilient design places authorization at a boundary every sensitive operation must cross, avoids exposing direct paths to targets/resources, runs fail-fast checks and negative tests across all entry paths, and maintains permission controls at appropriate resource layers. **A security aspect protects only the calls it genuinely controls**, making coverage guarantees and fail-closed principles just as important as writing accurate permission-checking logic.

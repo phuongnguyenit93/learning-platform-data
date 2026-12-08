@@ -1,44 +1,44 @@
-# Sai lầm: Không xác định thứ tự cho các aspect có phụ thuộc trong AOP
+# Pitfall: Not Specifying Ordering for Dependent Aspects in AOP
 
-## 1. Vì sao thứ tự aspect là một phần của tính đúng?
+## 1. Why is aspect ordering part of correctness?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), một **aspect** đóng gói hành vi xuyên suốt như kiểm tra đầu vào, kiểm toán, bảo vệ truy cập, đo lường hoặc quản lý vòng đời thao tác. **Pointcut** chọn các **join point**, còn **advice** thực thi trước, sau hoặc bao quanh phép tính tại join point được chọn. Khi **nhiều advice từ nhiều aspect cùng khớp một join point**, chúng không chỉ là những “hàm chạy cùng lúc”: lời gọi thường có một thứ tự điều khiển cụ thể.
+In Aspect-Oriented Programming (**AOP**), an **aspect** encapsulates cross-cutting behavior such as input validation, auditing, access control, metrics, or operation lifecycle management. **Pointcuts** select **join points**, while **advice** executes before, after, or around the computation at selected join points. When **multiple advice from multiple aspects match the same join point**, they are not merely "functions running simultaneously": calls usually follow a specific control order.
 
-Sai lầm **“không xác định thứ tự cho các aspect có phụ thuộc”** xuất hiện khi thiết kế ngầm giả định aspect A phải chạy trước hoặc bao ngoài aspect B, nhưng mã/cấu hình không biểu đạt quan hệ này. Trình dệt (weaver), classpath, cách sắp xếp mã hoặc phiên bản công cụ có thể dẫn đến một thứ tự khác kỳ vọng. Kể cả khi quan sát thấy thứ tự ổn định trong nhiều lần thử, đó chưa phải là **hợp đồng ngữ nghĩa** mà hệ thống được phép dựa vào.
+The pitfall of **"not specifying ordering for dependent aspects"** arises when a design implicitly assumes aspect A must run before or wrap outside aspect B, yet code/configuration fails to express that relationship. The weaver, classpath, code organization, or tool version can produce a different order than expected. Even if a consistent order is observed across multiple test runs, that is not yet a **semantic contract** the system is allowed to rely on.
 
-Ví dụ điển hình:
+Typical examples:
 
-- **Kiểm toán và xác thực:** nhật ký cần ghi cả yêu cầu bị từ chối. Nếu xác thực từ chối trước khi advice kiểm toán được vào, yêu cầu thất bại không được ghi.
-- **Chuẩn hóa và kiểm tra:** kiểm tra yêu cầu nhận dữ liệu đã chuẩn hóa; đảo thứ tự có thể dẫn đến lỗi giả hoặc bỏ sót lỗi.
-- **Đo lường và cache:** cần phân biệt đo toàn bộ đường request kể cả cache hit hay chỉ đo thân phương thức thật sự chạy.
-- **Transaction và kiểm toán kết quả:** kiểm toán “đã commit” khi nghiệp vụ mới return nhưng commit thực sự có thể thất bại sau đó là sai ngữ nghĩa; vị trí advice và ranh giới hoàn tất cần đúng.
-- **Retry và tính idempotent:** retry bao quanh kiểm toán có thể ghi nhiều bản ghi cho một yêu cầu; kiểm toán bao quanh retry có thể ghi một bản ghi tổng thể. Không có thứ tự nào luôn đúng cho mọi nghiệp vụ.
+- **Auditing and validation:** logs must record rejected requests too. If validation rejects before audit advice is entered, failed requests go unlogged.
+- **Normalization and validation:** validation expects already-normalized data; reversing the order can cause false failures or missed errors.
+- **Metrics and caching:** you must distinguish measuring the entire request path including cache hits from measuring only actual executions of the method body.
+- **Transactions and outcome auditing:** auditing "committed" right when business code returns while the real commit can still fail afterward is semantically wrong; advice placement and completion boundaries must match.
+- **Retries and idempotency:** retry wrapping audit may write multiple records per request; audit wrapping retry may write one overall record. Neither order is universally right for every business domain.
 
-Đây là bài về **AOP nói chung**, có ví dụ ngôn ngữ **AspectJ code-style** để minh họa một cơ chế xác định precedence rõ ràng. Các công cụ AOP khác có thể đặt tên/khai báo thứ tự khác; hãy dựa trên hợp đồng của công cụ đang sử dụng.
+This article covers **AOP in general**, using **AspectJ code-style** examples to illustrate one explicit mechanism for specifying precedence. Other AOP tools may name or declare ordering differently; rely on the contract of the tool in use.
 
-## 2. Phân biệt thứ tự áp dụng, thứ tự chạy và quan hệ phụ thuộc
+## 2. Distinguishing application order, execution order, and dependencies
 
-Ba khái niệm dễ bị lẫn:
+Three easily confused concepts:
 
-1. **Thứ tự precedence (độ ưu tiên):** quan hệ quyết định advice nào bao ngoài hoặc được xét trước advice khác khi cùng khớp một join point.
-2. **Thứ tự thực thi thực tế:** thứ tự các lệnh trong advice/body/exception path xuất hiện khi chạy, phụ thuộc loại advice, nhánh, `proceed` và việc có exception.
-3. **Quan hệ phụ thuộc nghiệp vụ:** một bước chỉ hợp lệ sau bước khác, hoặc cần bao trọn bước khác. Đây là thứ ta phải đặc tả trước khi chọn cơ chế precedence.
+1. **Precedence order:** the relation determining which advice wraps outside or is considered ahead of another advice when both match the same join point.
+2. **Actual execution order:** the order in which statements across advice/body/exception paths execute at runtime, depending on advice kind, branches, `proceed`, and whether exceptions occur.
+3. **Business dependency:** one step is valid only after another step, or must completely enclose another step. This is what must be specified before choosing a precedence mechanism.
 
-Một precedence xác định không tự chứng minh hành vi đúng: **nếu cấu hình ưu tiên được khai báo theo thứ tự sai**, ứng dụng vẫn sai nhưng sai một cách nhất quán. Để tránh điều đó, cần viết hợp đồng bằng ngôn ngữ nghiệp vụ:
+Deterministic precedence does not by itself prove correct behavior: **if precedence is declared in the wrong order**, the application is still wrong—only consistently wrong. To avoid this, write the contract in business language:
 
-- “Audit phải thấy cả thất bại từ Validation.”
-- “Validation phải chạy trước Metrics bên trong.”
-- “Metrics chỉ đo đường nghiệp vụ được phép thực thi.”
-- “Nếu Validation từ chối, thân nghiệp vụ không được chạy.”
-- “Khi nội bộ ném exception, bước bao ngoài phải dọn dẹp và ghi lại kết quả lỗi.”
+- "Audit must observe failures from Validation too."
+- "Validation must run ahead of inner Metrics."
+- "Metrics only measure business paths permitted to execute."
+- "If Validation rejects, the business body must not run."
+- "When the inner part throws an exception, the outer step must clean up and record the failure outcome."
 
-Sau đó mới thiết kế dạng advice và precedence đáp ứng từng yêu cầu.
+Only then design advice kinds and precedence to satisfy each requirement.
 
-### 2.1. Khi nào các aspect thực sự có phụ thuộc?
+### 2.1. When do aspects genuinely have dependencies?
 
-Không phải mọi cặp aspect đều cần ép thứ tự. Hai aspect có thể độc lập nếu chúng không cùng chọn một join point, hoặc nếu hoán đổi vị trí không làm thay đổi dữ liệu, side effect, kết quả, exception, thời điểm xử lý hay dữ liệu giám sát cần quan sát.
+Not every pair of aspects needs forced ordering. Two aspects can be independent if they never select the same join point, or if swapping their positions does not alter data, side effects, results, exceptions, timing, or observable monitoring data.
 
-Tuy vậy, nhiều tác vụ tưởng độc lập lại không giao hoán:
+Yet many seemingly independent tasks do not commute:
 
 ```text
 normalize -> validate  !=  validate -> normalize
@@ -47,21 +47,21 @@ retry -> audit         !=  audit -> retry
 decrypt -> inspect     !=  inspect -> decrypt
 ```
 
-Ký hiệu `!=` ở đây nói rằng **không thể mặc định tương đương**; với một số đầu vào đặc biệt kết quả có thể trùng. Hãy kiểm thử ngữ nghĩa thay vì dựa vào trực giác “cả hai advice đều chỉ là before”.
+The `!=` symbol here states that **equivalence cannot be assumed**; for some special inputs outcomes might coincide. Test semantics rather than relying on the intuition "both advices are just `before`."
 
-## 3. Các loại advice và tác động của precedence
+## 3. Advice kinds and the impact of precedence
 
-Trong mô hình AspectJ, độ ưu tiên cao hơn được đặt ở **phía ngoài** khi dựng chuỗi áp dụng advice tại join point. Tác động quan sát tùy loại advice:
+In the AspectJ model, higher precedence sits on the **outside** when building the advice chain at a join point. Observable effects depend on the advice kind:
 
-| Advice | Khi có ưu tiên cao hơn | Ý nghĩa cần nhớ |
+| Advice | When having higher precedence | Key takeaway |
 | --- | --- | --- |
-| `before` | Thực thi trước advice có ưu tiên thấp hơn nếu đường đi tiếp diễn | Nếu ném exception có thể chặn advice phía trong và thân gốc |
-| `around` | Đi vào trước, có thể gọi `proceed(...)` để vào advice thấp hơn/thân gốc | Có thể bỏ qua, thay tham số/kết quả hoặc gọi tiếp nhiều lần |
-| `after returning` | Bao ngoài phép tính phía trong, body chạy khi phần phía trong hoàn thành bình thường | Trên đường trở ra, tầng ngoài chạy sau tầng trong |
-| `after throwing` | Body chạy khi phần phía trong ném lỗi phù hợp | Một tầng trong có thể chuyển exception thành kết quả tùy thiết kế |
-| `after` (finally) | Body chạy khi phần phía trong kết thúc theo hai đường | Tầng ngoài chạy khi unwind trở ra, kể cả lỗi |
+| `before` | Executes ahead of lower-precedence advice if execution continues | Throwing an exception can prevent inner advice and original body from running |
+| `around` | Entered first, may call `proceed(...)` to reach lower-precedence advice/body | May skip, alter arguments/results, or call inner chain multiple times |
+| `after returning` | Wraps outside inner computation; body runs when inner part completes normally | On the way back out, outer layer runs after inner layer |
+| `after throwing` | Body runs when inner part throws a matching error | An inner layer may convert an exception into a result depending on design |
+| `after` (finally) | Body runs when inner part ends along either path | Outer layer runs while unwinding out, including on errors |
 
-Một hình dung hữu ích cho hai `around` có thứ tự `Outer` cao hơn `Inner`:
+A helpful mental model for two `around` advices where `Outer` has higher precedence than `Inner`:
 
 ```text
 Caller
@@ -83,26 +83,26 @@ Outer: exit
 Caller
 ```
 
-Vì vậy, **ưu tiên cao nhất không có nghĩa advice đó luôn in log đầu tiên và cũng luôn in log kết thúc đầu tiên**. Tầng có độ ưu tiên cao đi vào trước nhưng khi hoàn tất bình thường sẽ rời ra sau. Điều này rất quan trọng với `around` và `after`.
+Therefore, **highest precedence does not mean that advice always logs first on entry and also logs first on exit**. The higher-precedence layer enters first, yet on normal completion exits last. This is crucial for `around` and `after`.
 
-Nếu một `around` không gọi `proceed`, advice ưu tiên thấp hơn và thân gốc ở phía trong có thể **không được chạy**. Một `before` ném exception cũng có thể ngăn các tầng sau chạy. Khi xem log chỉ từ thành công, bạn có thể bỏ sót hành vi này trên đường lỗi.
+If an `around` skips calling `proceed`, lower-precedence advice and the original body inside may **not run**. A `before` throwing an exception can also prevent subsequent layers from running. Reading logs only from successful runs can miss this behavior on error paths.
 
-## 4. Quy tắc precedence trong AspectJ code-style
+## 4. Precedence rules in AspectJ code-style
 
-Để có ví dụ cụ thể, AspectJ định nghĩa các quy tắc cho advice tại **cùng một join point**:
+As a concrete example, AspectJ defines rules for advice at **the same join point**:
 
-1. Nếu có `declare precedence` và aspect A được liệt kê trước B, **advice của A có precedence cao hơn** advice của B.
-2. Nếu không có khai báo có hiệu lực mà A là **subaspect** của B, advice định nghĩa trong A có precedence cao hơn advice định nghĩa trong B.
-3. Nếu các advice ở **hai aspect khác nhau**, không có quan hệ precedence được xác định từ các quy tắc trên, thì **thứ tự giữa chúng không được định nghĩa**. Không nên dựa vào thứ tự tên file, compiler input, đường classpath hay lần chạy quan sát được.
-4. Nếu advice cùng nằm trong **một aspect**, AspectJ có quy tắc dựa trên thứ tự khai báo: nếu một trong hai là `after` thì advice xuất hiện **sau** có precedence cao hơn; trong các trường hợp còn lại, advice xuất hiện **trước** có precedence cao hơn. Những tình huống tạo vòng thứ tự không hợp lệ có thể làm compiler báo lỗi.
+1. If `declare precedence` exists and aspect A is listed before B, **A's advice has higher precedence** than B's advice.
+2. If no governing declaration applies and A is a **subaspect** of B, advice defined in A has higher precedence than advice defined in B.
+3. If advices live in **two different aspects** with no precedence relation determined by the rules above, **the order between them is undefined**. Do not rely on filename order, compiler input order, classpath order, or previously observed runs.
+4. If advices lie within **the same aspect**, AspectJ uses declaration order: if either is an `after` advice, the advice appearing **later** has higher precedence; otherwise, the advice appearing **earlier** has higher precedence. Invalid circular ordering situations can trigger compiler errors.
 
-Cú pháp khai báo:
+Declaration syntax:
 
 ```aspectj
 declare precedence: FirstAspect, SecondAspect, ThirdAspect;
 ```
 
-Một aspect riêng có thể quản lý quy tắc:
+A dedicated aspect can manage the rules:
 
 ```aspectj
 public aspect AspectOrder {
@@ -110,54 +110,54 @@ public aspect AspectOrder {
 }
 ```
 
-Ý nghĩa: khi cùng match join point, `AuditAspect` ở ngoài `ValidationAspect`, và `ValidationAspect` có precedence cao hơn `MetricsAspect`. Khai báo precedence là ràng buộc **về advice**, không phải lời bảo đảm tất cả advice luôn được gọi trong mỗi đường chạy: pointcut và nhánh `proceed` vẫn quyết định mức độ thực thi.
+Meaning: when matching the same join point, `AuditAspect` wraps outside `ValidationAspect`, and `ValidationAspect` has higher precedence than `MetricsAspect`. Precedence declarations constrain **advice ordering**, not a guarantee that every advice runs on every path: pointcuts and `proceed` branches still govern actual execution.
 
-### 4.1. Type pattern, wildcard và kế thừa
+### 4.1. Type patterns, wildcards, and inheritance
 
-AspectJ hỗ trợ `TypePatternList` trong `declare precedence`, chẳng hạn:
+AspectJ supports a `TypePatternList` in `declare precedence`, such as:
 
 ```aspectj
 declare precedence: *..*Security*, TracingAspect, *;
 ```
 
-Ý nghĩa khái quát: các aspect khớp nhóm tên Security có precedence cao, tiếp theo `TracingAspect`, sau đó nhóm aspect còn lại. Trong một danh sách precedence, wildcard `*` dùng cho “các kiểu không khớp pattern nào khác” chỉ được xuất hiện **tối đa một lần** theo cú pháp được hỗ trợ.
+General meaning: aspects matching the `Security` name pattern take highest precedence, followed by `TracingAspect`, then all remaining aspects. Within a precedence list, the `*` wildcard meaning "types not matched by any other pattern" may appear **at most once** per supported syntax.
 
-Phải kiểm tra **tên kiểu cụ thể**, package và aspect kế thừa mà pattern thực sự match. Với aspect trừu tượng làm lớp cha, đôi khi cần `+` để chọn cả các subaspect cụ thể: một khai báo chỉ nhắm tới abstract aspect mà không match concrete aspect có thể không cho hiệu lực mong đợi.
+Verify the **concrete type names**, packages, and inherited aspects actually matched by the pattern. With an abstract parent aspect, `+` may be needed to include concrete subaspects: a declaration targeting only the abstract aspect without matching concrete subaspects may not take the expected effect.
 
-Không nên đưa mọi aspect vào một thứ tự toàn cục quá rộng nếu chỉ vài nhóm có phụ thuộc. Một thứ tự ép buộc không cần thiết làm tăng coupling và dễ tạo va chạm khi thêm aspect mới.
+Avoid forcing every aspect into one overly broad global order if only a few groups have dependencies. Unnecessary total ordering increases coupling and creates conflicts when adding new aspects.
 
-### 4.2. Khai báo mâu thuẫn và vòng precedence
+### 4.2. Conflicting declarations and precedence cycles
 
-Nếu hai khai báo đặt hai thứ tự trái nhau:
+If two declarations state opposite orders:
 
 ```aspectj
 declare precedence: FirstAspect, SecondAspect;
 declare precedence: SecondAspect, FirstAspect;
 ```
 
-Khi advice của hai aspect đó cùng gặp tại một join point, mâu thuẫn phải được xử lý; AspectJ có thể báo lỗi vòng precedence. Theo mô tả chính thức, các khai báo riêng lẻ có thể cùng tồn tại hợp lệ khi hai aspect **không cùng chia sẻ join point**. Không đơn giản kết luận “hai khai báo đảo nhau luôn là lỗi biên dịch” mà bỏ qua điều kiện có/không có join point chồng lấn.
+When advice from those two aspects meet at the same join point, the conflict must be resolved; AspectJ can report a precedence-cycle error. Under the official specification, separate declarations can validly coexist when the two aspects **share no join points**. Do not jump to "two reversed declarations are always a compile error" while ignoring whether join points overlap.
 
-Trong một danh sách, lặp một aspect ở nhiều vị trí là lỗi:
+Within a single list, repeating an aspect in multiple positions is an error:
 
 ```aspectj
 declare precedence: FirstAspect, SecondAspect, FirstAspect;
 ```
 
-Thay vì phân tán các ràng buộc quan trọng qua nhiều module khó kiểm tra, hãy dùng một nguồn khai báo kiến trúc đủ dễ tìm và có kiểm thử hợp đồng.
+Instead of scattering critical constraints across hard-to-audit modules, keep one easy-to-find architectural declaration covered by contract tests.
 
-## 5. Ví dụ hoàn chỉnh: Audit phải bao ngoài Validation và Metrics
+## 5. Complete example: Audit must wrap outside Validation and Metrics
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Audit ghi bắt đầu/kết thúc **kể cả khi Validation từ chối**.
-- Validation chạy trước việc ghi metric của thao tác hợp lệ.
-- Metrics bao quanh thân `TransferService.transfer` để ghi bắt đầu/kết thúc khi xử lý tiếp tục.
-- Nếu số tiền không hợp lệ thì Validation ném lỗi, Metrics và thân chuyển tiền không chạy.
-- Caller xử lý lỗi và in kết quả rõ ràng.
+- Audit records start/end **even when Validation rejects**.
+- Validation runs before recording metrics for valid operations.
+- Metrics wrap around `TransferService.transfer`'s body to record start/end when processing continues.
+- If the amount is invalid, Validation throws an error, and Metrics plus the transfer body do not run.
+- The caller handles the error and prints a clear outcome.
 
-Vì vậy, quan hệ cần có: **`AuditAspect > ValidationAspect > MetricsAspect`** khi cả ba match cùng join point.
+Hence the required relationship: **`AuditAspect > ValidationAspect > MetricsAspect`** whenever all three match the same join point.
 
-### 5.1. Tệp `src/demo/Main.java`
+### 5.1. File `src/demo/Main.java`
 
 ```java
 package demo;
@@ -183,7 +183,7 @@ class TransferService {
 }
 ```
 
-### 5.2. Tệp `src/demo/AuditAspect.aj`
+### 5.2. File `src/demo/AuditAspect.aj`
 
 ```aspectj
 package demo;
@@ -201,9 +201,9 @@ public aspect AuditAspect {
 }
 ```
 
-`AuditAspect` dùng `around` để bọc toàn bộ đường thực thi phía trong. `finally` bảo đảm ghi `audit exit` trên cả đường thành công và đường ném exception. Việc ghi này ở ví dụ là `System.out.println` để quan sát thứ tự; hệ thực tế cần chính sách ghi log phù hợp, nhất là khi log cũng có thể ném exception hoặc bị chặn.
+`AuditAspect` uses `around` to wrap the entire inner execution path. `finally` ensures `audit exit` is recorded on both the success path and exception path. Logging here uses `System.out.println` to observe ordering; real systems need an appropriate logging policy, especially since logging itself can throw or block.
 
-### 5.3. Tệp `src/demo/ValidationAspect.aj`
+### 5.3. File `src/demo/ValidationAspect.aj`
 
 ```aspectj
 package demo;
@@ -221,9 +221,9 @@ public aspect ValidationAspect {
 }
 ```
 
-`ValidationAspect` kiểm tra input. Nếu không hợp lệ, `before` ném lỗi; advice và thân gốc có precedence thấp hơn không được tiếp tục như đường thành công. `args(amount)` bind số tiền từ join point.
+`ValidationAspect` checks inputs. If invalid, `before` throws an error; lower-precedence advice and the original body do not continue along the success path. `args(amount)` binds the amount from the join point.
 
-### 5.4. Tệp `src/demo/MetricsAspect.aj`
+### 5.4. File `src/demo/MetricsAspect.aj`
 
 ```aspectj
 package demo;
@@ -241,9 +241,9 @@ public aspect MetricsAspect {
 }
 ```
 
-`MetricsAspect` được chạy phía trong Validation. Trong ví dụ, metrics chỉ đếm công việc đã qua kiểm tra. Nếu yêu cầu là đo **mọi** request, gồm request bị từ chối, cần thiết kế metrics ở phía ngoài Validation hoặc thêm metric từ chối; đó là quyết định về semantics.
+`MetricsAspect` runs inside Validation. In this example, metrics count only work that passed validation. If the requirement is to measure **every** request, including rejected ones, design metrics outside Validation or add a rejection metric; that is a semantic decision.
 
-### 5.5. Tệp `src/demo/AspectOrder.aj`
+### 5.5. File `src/demo/AspectOrder.aj`
 
 ```aspectj
 package demo;
@@ -256,25 +256,25 @@ public aspect AspectOrder {
 }
 ```
 
-Đây là **một khai báo tường minh** bảo vệ thứ tự phụ thuộc. `AspectOrder` không cần advice riêng; nó chứa ràng buộc precedence giữa ba aspect cụ thể. Khi compiler/weaver hỗ trợ kiểu khai báo này, source order và số thứ tự file không cần được dùng để suy diễn.
+This is **an explicit declaration** protecting the dependency order. `AspectOrder` needs no advice of its own; it holds the precedence constraint across the three concrete aspects. When the compiler/weaver supports this declaration style, source order and file numbering need not be relied upon.
 
-### 5.6. Biên dịch và chạy
+### 5.6. Compile and run
 
-Dùng **JDK 17+**, phiên bản **AspectJ compiler** hỗ trợ Java 17 và thư viện runtime `aspectjrt.jar` tương thích. Java thông thường không biên dịch được `.aj`; dùng `ajc`. Giả sử đang đứng ở thư mục gốc project, có `aspectjrt.jar` cạnh thư mục `src`:
+Use **JDK 17+**, an **AspectJ compiler** version supporting Java 17, and the compatible `aspectjrt.jar` runtime library. Plain Java cannot compile `.aj` files; use `ajc`. Assuming you are in the project root with `aspectjrt.jar` alongside `src`:
 
 ```powershell
 ajc -17 -showWeaveInfo -d out -classpath "aspectjrt.jar" src/demo/Main.java src/demo/AuditAspect.aj src/demo/ValidationAspect.aj src/demo/MetricsAspect.aj src/demo/AspectOrder.aj
 java -cp "out;aspectjrt.jar" demo.Main
 ```
 
-Trên Linux/macOS, dùng classpath separator `:`:
+On Linux/macOS, use the `:` classpath separator:
 
 ```bash
 ajc -17 -showWeaveInfo -d out -classpath aspectjrt.jar src/demo/Main.java src/demo/AuditAspect.aj src/demo/ValidationAspect.aj src/demo/MetricsAspect.aj src/demo/AspectOrder.aj
 java -cp "out:aspectjrt.jar" demo.Main
 ```
 
-**Stdout của chương trình Java (không tính thông tin weaving compiler):**
+**Stdout of the Java program (excluding compiler weaving info):**
 
 ```text
 audit enter
@@ -289,173 +289,173 @@ audit exit
 caught=amount must be positive
 ```
 
-Phân tích:
+Analysis:
 
-- Lượt `transfer(5)`: Audit vào trước, Validation kiểm tra, Metrics vào, thân `TransferService` chạy. Khi return, Metrics thoát trước rồi Audit thoát.
-- Lượt `transfer(0)`: Audit vào trước, Validation ném `IllegalArgumentException`. Metrics và thân gốc không chạy; Audit `finally` vẫn chạy trước khi lỗi thoát tới caller.
-- `AspectOrder` bảo vệ đúng ý định “Audit thấy cả lỗi từ Validation”, không phụ thuộc việc công cụ hôm nay tình cờ chọn thứ tự nào.
-- Nếu bỏ `AspectOrder`, **không khẳng định một stdout thay thế cụ thể**: thứ tự không được xác định theo hợp đồng khi các advice ở những aspect độc lập không có quan hệ precedence; cần dùng kiểm thử để bắt vi phạm.
+- On `transfer(5)`: Audit enters first, Validation checks, Metrics enters, `TransferService` body runs. On return, Metrics exits first, then Audit exits.
+- On `transfer(0)`: Audit enters first, Validation throws `IllegalArgumentException`. Metrics and the original body do not run; Audit's `finally` still runs before the error escapes to the caller.
+- `AspectOrder` enforces the exact intent "Audit sees Validation errors too," independent of whichever order a tool might happen to pick today.
+- If `AspectOrder` is removed, **do not assert one specific alternative stdout**: ordering is contractually undefined when advices across independent aspects have no precedence relation; use tests to catch violations.
 
-**Điều kiện của ví dụ:** đây là ba aspect cùng chọn `execution(void demo.TransferService.transfer(int))`; một thay đổi pointcut khiến chúng không còn chia sẻ join point sẽ thay đổi phạm vi áp dụng mà không nhất thiết thay đổi thứ tự khai báo.
+**Condition of the example:** these three aspects all select `execution(void demo.TransferService.transfer(int))`; a pointcut change causing them to stop sharing join points changes application scope without necessarily changing the order declaration.
 
-## 6. Vì sao thay thứ tự có thể tạo lỗi rất khó tìm?
+## 6. Why can changing order produce very elusive bugs?
 
-### 6.1. Audit đặt phía trong Validation
+### 6.1. Audit placed inside Validation
 
-Nếu đảo `ValidationAspect` trước `AuditAspect`, với input `0` thì Validation có thể ném lỗi **trước** khi Audit được gọi. Kết quả: mất log bắt đầu/kết thúc cho request bị từ chối. Đường happy path có thể vẫn hợp lý nên chỉ test input thành công sẽ không phát hiện lỗi.
+If `ValidationAspect` comes before `AuditAspect`, on input `0` Validation can throw **before** Audit is entered. Result: start/end logs are lost for rejected requests. The happy path can still look reasonable, so testing only valid inputs misses the bug.
 
-### 6.2. Metrics đặt phía ngoài Validation
+### 6.2. Metrics placed outside Validation
 
-Nếu Metrics có precedence cao hơn Validation, lời gọi bị từ chối vẫn đi qua `metrics enter/exit`. Đây không nhất thiết là bug; nó là bug **nếu** metric được định nghĩa là “số thao tác đã qua xác thực và vào thân xử lý”. Phải ghi rõ metric đo điều gì rồi mới xác định thứ tự.
+If Metrics has higher precedence than Validation, rejected calls still pass through `metrics enter/exit`. That is not necessarily a bug; it is a bug **if** the metric is defined as "operations that passed validation and entered processing." Define what a metric measures before choosing order.
 
-### 6.3. Retry đặt trong hay ngoài Audit
+### 6.3. Retry placed inside vs. outside Audit
 
-Giả sử có RetryAspect dùng `around` và `proceed` nhiều lần khi lỗi tạm thời. Nếu Audit nằm **bên trong** Retry, mỗi lần thử có thể sinh một cặp log. Nếu Audit **bên ngoài**, một request có thể có một bản ghi tổng thể cho toàn bộ quá trình retry. Cả hai đều hữu ích cho những mục đích khác nhau.
+Suppose a `RetryAspect` uses `around` and calls `proceed` multiple times on transient failures. If Audit sits **inside** Retry, each attempt can emit a log pair. If Audit sits **outside**, one request can produce one overall record for the whole retry sequence. Both are useful for different goals.
 
-Nhưng cần đặc biệt cẩn trọng: **gọi lại `proceed` không mặc nhiên bảo đảm idempotence**. Với cập nhật dữ liệu, thanh toán hay gửi thông điệp, advice retry sai có thể nhân đôi side effect. Precedence phải được xem cùng chính sách retry, transaction boundary và cơ chế chống thực thi trùng.
+Yet be especially careful: **calling `proceed` again does not automatically guarantee idempotence**. For data updates, payments, or message sends, wrong retry advice can duplicate side effects. Precedence must be evaluated alongside retry policy, transaction boundaries, and deduplication mechanisms.
 
-### 6.4. Transaction và lưu dấu vết kết quả
+### 6.4. Transactions and outcome auditing
 
-Nếu một around advice ghi “success” ngay sau khi phần bên trong return nhưng **việc commit thực tế xảy ra ở tầng bên ngoài sau đó**, dấu vết có thể báo thành công sớm. Ngược lại, nếu phần ghi log nằm ngoài toàn bộ ranh giới transaction, nó có thể quan sát cả lỗi commit. Vấn đề không giải quyết chỉ bằng đặt tên `TransactionAspect` trước/ sau `AuditAspect`: phải biết **đúng điểm commit**, xử lý exception và yêu cầu bền vững của audit.
+If an around advice logs "success" right after the inner call returns while **the actual commit happens in an outer layer afterward**, the trace can report success prematurely. Conversely, if logging sits outside the entire transaction boundary, it can observe commit failures too. The issue is not solved merely by putting `TransactionAspect` before/after `AuditAspect`: you must know **the exact commit point**, exception handling, and audit durability requirements.
 
-### 6.5. Mã chuẩn hóa dữ liệu và kiểm tra
+### 6.5. Data normalization and validation
 
-Nếu NormalizationAspect sửa dữ liệu trước ValidationAspect, kết quả kiểm tra phụ thuộc phiên bản **đã chuẩn hóa**. Nếu đảo thứ tự, Validation kiểm tra dữ liệu thô. Khi request chứa whitespace, Unicode form, kiểu chữ hoặc format chưa chuẩn, hai kết quả có thể khác. Đặc tả cần nói rõ validation thực hiện trên dữ liệu nào và kiểm thử các ca gây khác biệt.
+If `NormalizationAspect` transforms data before `ValidationAspect`, check results depend on the **normalized** version. Reversing the order makes Validation check raw data. When requests contain whitespace, Unicode forms, casing, or unnormalized formats, the two results can diverge. Specs must state which data validation operates on and test inputs that expose differences.
 
-## 7. Tính toán thứ tự bằng đồ thị phụ thuộc
+## 7. Computing order with a dependency graph
 
-Khi nhiều aspect liên quan, xem mỗi aspect là một node; quan hệ “A phải bao ngoài hoặc chạy trước B” là một cạnh `A -> B` với **ngữ nghĩa được ghi rõ** (không chỉ là nhãn “A trước B”). Ví dụ:
+When multiple aspects interact, treat each aspect as a node; the relation "A must wrap outside or run before B" is a directed edge `A -> B` with **explicitly documented semantics** (not just a label "A before B"). For example:
 
 ```text
 Audit -> Validation -> Metrics -> Original
 ```
 
-Nếu quan hệ chỉ áp dụng tại một nhóm join point, hãy giới hạn phạm vi trong bản thiết kế. Một aspect có thể cần đi ngoài aspect khác ở luồng xử lý A nhưng đi trong ở luồng B; áp một precedence toàn cục lên hai aspect đó có thể **không mô tả được cả hai yêu cầu**. Khi xuất hiện mâu thuẫn, hãy tách aspect theo trách nhiệm, đổi vị trí join point hoặc thiết kế lại contract, thay vì đoán thứ tự.
+If a relation applies only to a subset of join points, scope it in the design. One aspect may need to wrap outside another in flow A yet sit inside in flow B; imposing one global precedence on those two aspects may **fail to express both requirements**. When conflicts appear, split aspects by responsibility, move join point locations, or redesign contracts instead of guessing order.
 
-### 7.1. Quy trình phân tích đồ thị
+### 7.1. Graph analysis procedure
 
-1. Liệt kê các aspect và join point mà chúng có thể cùng match.
-2. Với từng cặp có tác động qua lại, ghi rõ **quan hệ bắt buộc** và lý do: dữ liệu, kết quả, side effect, exception hay phạm vi đo lường.
-3. Chuyển quan hệ nhất quán thành các cạnh có hướng. Nếu phát hiện chu trình A -> B -> C -> A tại cùng nhóm join point, các yêu cầu có thể mâu thuẫn.
-4. Xác định cách biểu đạt tương ứng bằng precedence, nhóm aspect hoặc cơ chế áp dụng của AOP engine.
-5. Thêm **test hành vi** để kiểm tra thứ tự và đường lỗi; sơ đồ không thay thế test.
+1. List aspects and the join points they can match together.
+2. For each interacting pair, document the **required relation** and reason: data, outcome, side effects, exceptions, or measurement scope.
+3. Convert consistent relations into directed edges. If a cycle `A -> B -> C -> A` appears on the same join point group, requirements may conflict.
+4. Choose the corresponding expression via precedence, aspect grouping, or the AOP engine's application mechanism.
+5. Add **behavioral tests** checking order and error paths; diagrams never replace tests.
 
-Topological sort hữu ích trong thiết kế để nhận biết thứ tự hợp lệ, nhưng không được nhầm nó với một thuật toán tự động của mọi AOP engine. Chính compiler/weaver mới có hợp đồng cụ thể về giải quyết precedence.
+Topological sort helps during design to spot valid orders, yet must not be confused with an automatic algorithm of every AOP engine. The compiler/weaver itself defines the concrete precedence-resolution contract.
 
-### 7.2. Phụ thuộc không đồng nghĩa mọi advice phải chạy
+### 7.2. Dependency does not mean every advice must run
 
-Một `before` có thể throw. Một `around` có thể return sớm hoặc gọi `proceed` nhiều lần. Điều kiện động như `if(...)` hoặc `cflow(...)` có thể khiến một advice chỉ chạy ở một số lời gọi. Vì vậy, precedence là quan hệ **điều phối khi advice cùng áp dụng**, còn số lần thực thi vẫn phụ thuộc đường đi thực tế.
+A `before` can throw. An `around` can return early or call `proceed` multiple times. Dynamic conditions like `if(...)` or `cflow(...)` can cause an advice to execute only on some calls. Thus precedence governs **coordination when advices apply together**, whereas actual execution count still depends on runtime paths.
 
-## 8. Kiểm chứng thứ tự bằng test thay vì suy từ file build
+## 8. Verifying order with tests instead of inferring from build files
 
-Một test tốt nên có **cả đường thành công và đường lỗi**:
+A good test suite should cover **both success and failure paths**:
 
-| Tình huống | Điều cần khẳng định |
+| Scenario | What to assert |
 | --- | --- |
-| Input hợp lệ | Audit vào trước Validation; Metrics bắt đầu trước core; Metrics thoát trước Audit |
-| Input không hợp lệ | Audit vẫn chạy; Validation ném lỗi; Metrics và core không chạy |
-| Body ném exception | Hai finally thực thi đúng đường unwind nếu đã đi vào; caller nhận loại lỗi mong muốn |
-| Around không gọi `proceed` | Advice/thân ở phía trong bị chặn theo contract |
-| Around gọi `proceed` nhiều lần | Số lượt advice/thân bên trong được tính đúng, side effect an toàn |
-| Nhiều threads | Không dùng một StringBuilder/log chung không đồng bộ để suy thứ tự tất cả thread |
-| Một aspect mới cùng pointcut | Precedence vẫn rõ và test phản ánh contract mới |
-| Compiler/weaver được nâng phiên bản | Thứ tự quan sát và handling của exception không đổi ngoài phạm vi được duyệt |
+| Valid input | Audit enters before Validation; Metrics starts before core; Metrics exits before Audit |
+| Invalid input | Audit still runs; Validation throws; Metrics and core do not run |
+| Body throws exception | Both `finally` blocks unwind properly if entered; caller receives expected error type |
+| `around` skips `proceed` | Inner advice/body are skipped per contract |
+| `around` calls `proceed` multiple times | Inner advice/body counts match expectations, side effects are safe |
+| Multiple threads | Do not use one unsynchronized `StringBuilder`/log to infer cross-thread global order |
+| A new aspect shares pointcut | Precedence remains explicit and tests reflect the new contract |
+| Compiler/weaver upgraded | Observed order and exception handling stay within approved bounds |
 
-Với ví dụ ở mục 5, CI có thể chụp stdout rồi so với golden output ở trên. Khi kiểm thử thực tế, tốt hơn là thu **các sự kiện có cấu trúc** (ví dụ `AUDIT_ENTER`, `VALIDATE`, `METRICS_ENTER`, `CORE`, `METRICS_EXIT`, `AUDIT_EXIT`) vào một collector dùng riêng cho mỗi test hoặc mỗi luồng; từ đó khẳng định quan hệ có thứ tự và số lần. Đừng so chuỗi log toàn cục của nhiều thread như thể tất cả sự kiện phải theo một thứ tự tuần tự duy nhất.
+For Section 5's example, CI can capture stdout and compare against the golden output above. In real testing, it is better to collect **structured events** (e.g., `AUDIT_ENTER`, `VALIDATE`, `METRICS_ENTER`, `CORE`, `METRICS_EXIT`, `AUDIT_EXIT`) into a per-test or per-thread collector, then assert ordering and counts. Do not compare a single global multi-thread log string as if all events followed one sequential timeline.
 
-**Không chỉ chạy cùng compiler một lần và kết luận precedence đúng.** Bản build tiếp theo có thể thêm aspect, nới wildcard pointcut hoặc đổi tập class được dệt. Cần giữ test khi refactor, đổi công cụ build, thay JDK và thay cấu hình dệt mã.
+**Never run the same compiler once and assume precedence is permanently right.** Future builds may add aspects, widen wildcard pointcuts, or change woven class sets. Keep tests running across refactors, build-tool changes, JDK upgrades, and weaving-config updates.
 
-### 8.1. Phân biệt phát hiện thứ tự với phát hiện điểm dệt
+### 8.1. Distinguishing order detection from weave-point detection
 
-`ajc -showWeaveInfo` hữu ích để biết advice được dệt tại join point nào. Tuy nhiên, thông tin đó **không thay thế** test xác nhận thứ tự thực thi và nhánh throw/return. Nên kết hợp:
+`ajc -showWeaveInfo` helps reveal which advice was woven at which join point. However, that output **does not replace** tests verifying execution order and `throw`/`return` branches. Combine:
 
-- **Weaving inventory:** aspect và advice nào áp dụng tại method/join point nào.
-- **Precedence declaration:** hợp đồng xếp lớp giữa các aspect phụ thuộc.
-- **Behavior tests:** sự kiện thực tế, exception, số lần `proceed`, kết quả và side effect.
-- **Bytecode/source inspection:** khi nghi build dùng class chưa dệt, class loader khác hoặc helper do weaver sinh.
+- **Weaving inventory:** which aspects and advice apply at which methods/join points.
+- **Precedence declaration:** the layering contract among dependent aspects.
+- **Behavior tests:** actual events, exceptions, `proceed` counts, results, and side effects.
+- **Bytecode/source inspection:** when suspecting unwoven classes, different class loaders, or weaver-generated helpers.
 
-Một bộ test chỉ xác nhận các aspect **đều chạy** vẫn có thể bỏ qua lỗi **chạy sai thứ tự**.
+A test suite verifying only that all aspects **ran** can still miss bugs where they **ran in the wrong order**.
 
-## 9. Những cách khắc phục sai lầm
+## 9. Remedies for the pitfall
 
-### 9.1. Khai báo precedence tường minh, có chỗ sở hữu rõ ràng
+### 9.1. Declare precedence explicitly with clear ownership
 
-Với AspectJ code-style, dùng `declare precedence` cho các cặp/nhóm có phụ thuộc. Đặt quy tắc tại module kiến trúc phù hợp, có bình luận mô tả **vì sao** cần thứ tự; kiểm tra rằng bản build thực sự bao gồm aspect chứa khai báo này.
+In AspectJ code-style, use `declare precedence` for dependent pairs/groups. Place rules in an appropriate architectural module with comments explaining **why** the order is required; verify the build actually includes the aspect containing this declaration.
 
-Không phân tán những ràng buộc chồng chéo vào nhiều thư viện mà không có cơ chế rà soát. Khi version dependency thêm một aspect mới, xác minh pattern trong precedence vẫn chọn đúng tập aspect.
+Do not scatter overlapping constraints across multiple libraries without review. When a dependency update adds a new aspect, verify precedence patterns still capture the right aspect set.
 
-### 9.2. Ưu tiên contract theo hành vi thay vì thứ tự “tên nghe có vẻ đúng”
+### 9.2. Prefer behavioral contracts over "names that sound right"
 
-“Security trước Logging” quá mơ hồ: có thể cần logging **bao ngoài** security để ghi cả yêu cầu bị từ chối, hoặc logging **bên trong** security để tránh ghi dữ liệu chưa được xác thực. Phải ghi rõ ngữ nghĩa mong muốn và điều kiện fail. Tương tự, transaction ngoài/ trong retry ảnh hưởng rollback, phạm vi lock và thời điểm side effect.
+"Security before Logging" is too vague: you might need logging **outside** security to record denied requests, or logging **inside** security to avoid logging unauthenticated data. Specify exact intended semantics and failure conditions. Likewise, transaction outside vs. inside retry affects rollback, lock scope, and side-effect timing.
 
-### 9.3. Tránh coupling vòng và vòng phụ thuộc ngầm
+### 9.3. Avoid circular coupling and hidden cyclic dependencies
 
-Nếu Validation đọc dữ liệu do Normalization tạo, đồng thời Normalization lại cần kết quả Validation, đó là vòng logic. Không có một danh sách precedence tuyến tính nào đồng thời đáp ứng hai quan hệ ngược nhau tại cùng một phép tính. Tách bước, xác định dữ liệu trung gian hoặc chuyển một phần logic về nơi thích hợp.
+If Validation reads data produced by Normalization while Normalization also needs Validation's outcome, that is a logical cycle. No linear precedence list can simultaneously satisfy two opposite orderings at the same computation. Split steps, define intermediate data, or relocate part of the logic where it belongs.
 
-### 9.4. Giảm số aspect cùng chặn một join point nếu cần
+### 9.4. Reduce the number of aspects intercepting one join point when needed
 
-Nếu sáu aspect cùng viết lại cùng đối số, biến đổi kết quả và bắt exception, độ khó kiểm soát tăng mạnh. Có thể gộp logic thuộc **cùng một trách nhiệm** vào một aspect có thứ tự nội bộ rõ ràng hoặc tách join point theo giai đoạn xử lý. Chỉ gộp khi kiến trúc và khả năng bảo trì cho phép, tránh tạo aspect khổng lồ.
+If six aspects all rewrite the same arguments, transform results, and catch exceptions, complexity skyrockets. Consider merging logic belonging to **the same responsibility** into one aspect with clear internal ordering, or separating join points by processing stage. Merge only when architecture and maintainability benefit, avoiding monolithic god aspects.
 
-### 9.5. Đặt test âm tính, exception và kiểm thử tải
+### 9.5. Add negative, exception, and load tests
 
-Các vấn đề precedence thường lộ rõ khi validation thất bại, `proceed` bị bỏ qua hoặc aspect bắt rồi đổi exception. Chọn ca test khiến các thứ tự **cho kết quả khác nhau**; chỉ chạy happy path thường không đủ. Với side effect và concurrency, kiểm tra thread context, tương tác lock, dữ liệu chia sẻ, retry và tính idempotent.
+Precedence bugs commonly surface when validation fails, `proceed` is skipped, or an aspect catches and translates exceptions. Pick test cases where different orders **produce different outcomes**; happy-path tests alone rarely suffice. For side effects and concurrency, test thread context, lock interactions, shared data, retries, and idempotency.
 
-## 10. Gỡ lỗi khi thứ tự quan sát khác kỳ vọng
+## 10. Debugging when observed order differs from expectations
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Đúng bản runtime chưa?** Kiểm tra classpath và lớp đã dệt. Nếu dùng load-time weaving, xem cấu hình agent/class loader và thời điểm nạp lớp.
-2. **Pointcut có cùng match join point?** So chữ ký, `call` so với `execution`, phạm vi `within`, dynamic conditions.
-3. **Các aspect có concrete không?** Kiểm tra aspect được dệt thực sự; abstract aspect và pattern inheritance có thể tác động đến precedence.
-4. **`declare precedence` có được biên dịch/nạp không?** Một file khai báo chỉ nằm trong source tree nhưng không được đưa vào build sẽ không có hiệu lực.
-5. **Quan hệ có bị che bởi khai báo khác?** Tìm các ràng buộc tạo vòng hoặc mâu thuẫn tại cùng join point; không dựa vào thứ tự compiler input.
-6. **Tầng quanh `proceed` có short-circuit không?** Đặt breakpoint trước/sau `proceed` và ở advice phía trong.
-7. **Có exception không?** `before` throw hoặc `around` bắt/throw có thể cắt ngắn trình tự log.
-8. **Logger có bất đồng bộ không?** Thứ tự dòng xuất log giữa threads không hẳn phản ánh thứ tự sự kiện trong một call stack.
-9. **Có thay đổi tại weaving không?** So weave info, artifact, cấu hình và bản weaver.
+1. **Is the right runtime artifact running?** Check classpath and woven classes. With load-time weaving, check agent/class-loader configuration and class-load timing.
+2. **Do pointcuts match the exact same join point?** Compare signatures, `call` vs. `execution`, `within` scopes, and dynamic conditions.
+3. **Are the aspects concrete?** Inspect which aspects are actually woven; abstract aspects and pattern inheritance can affect precedence.
+4. **Is `declare precedence` compiled/loaded?** A declaration file sitting in the source tree yet omitted from the build has no effect.
+5. **Is the relation overridden by another declaration?** Look for conflicting or cyclic constraints at the same join point; never rely on compiler input order.
+6. **Is a layer around `proceed` short-circuiting?** Set breakpoints before/after `proceed` and inside inner advice.
+7. **Did an exception occur?** A throwing `before` or catching/throwing `around` can truncate the log sequence.
+8. **Is the logger asynchronous?** Line order across threads does not necessarily reflect event order inside one call stack.
+9. **Did weaving change?** Compare weave info, artifacts, configuration, and weaver version.
 
-Trong ví dụ, breakpoint ở `AuditAspect` trước `proceed`, `ValidationAspect` trước kiểm tra, `MetricsAspect` trước `proceed` và thân `TransferService` sẽ cho biết cụ thể tầng nào đã chạy. Với input `0`, nếu debugger không vào `MetricsAspect` thì đó là hành vi đúng theo ràng buộc đã khai báo.
+In our example, breakpoints in `AuditAspect` before `proceed`, `ValidationAspect` before checking, `MetricsAspect` before `proceed`, and `TransferService`'s body show exactly which layers executed. On input `0`, if the debugger never enters `MetricsAspect`, that is exact intended behavior under the declared constraint.
 
-## 11. Các ngộ nhận và lỗi phổ biến
+## 11. Common misconceptions and pitfalls
 
-**“File aspect nào được compile trước thì advice của nó chạy trước.”** Không có hợp đồng như vậy cho các aspect độc lập không có quan hệ precedence.
+**"Whichever aspect file compiles first runs its advice first."** No such contract exists for independent aspects without a precedence relation.
 
-**“Tên aspect bắt đầu bằng A sẽ ưu tiên hơn B.”** Thứ tự chữ cái không phải quy tắc ngữ nghĩa của AOP.
+**"An aspect name starting with A takes precedence over B."** Alphabetical order is not an AOP semantic rule.
 
-**“Advice ưu tiên cao chạy đầu cả khi vào lẫn khi ra.”** Tầng ưu tiên cao thường nằm ngoài: đi vào trước, nhưng `after`/phần sau `proceed` của tầng ngoài chạy sau khi phần phía trong hoàn tất.
+**"Higher-precedence advice runs first on both entry and exit."** Higher-precedence layers usually sit outside: they enter first, yet their `after`/post-`proceed` parts run after inner processing finishes.
 
-**“Khai báo thứ tự là xong, khỏi cần test.”** Nếu thứ tự khai báo sai hoặc dynamic pointcut/exception làm cắt luồng, hệ thống vẫn có thể sai.
+**"Once order is declared, tests aren't needed."** If the declared order is wrong or dynamic pointcuts/exceptions cut off the flow, the system can still fail.
 
-**“Chỉ cần mọi advice được gọi là đủ.”** Thứ tự thực hiện có thể thay đổi kết quả, exception, side effect và metric.
+**"As long as every advice gets called, that's enough."** Execution order can change return values, exceptions, side effects, and metrics.
 
-**“`around` luôn phải gọi `proceed` đúng một lần.”** Nó có thể gọi không lần nào hoặc nhiều lần tùy cú pháp và ngữ nghĩa. Thiết kế nghiệp vụ có thể yêu cầu đúng một lần nhưng cần kiểm thử điều đó.
+**"`around` must always call `proceed` once."** It can call zero or multiple times depending on syntax and semantics. Business design may require once-only, which must be tested.
 
-**“`after returning` và `after` luôn giống nhau.”** `after` kiểu finally bao cả đường throw; `after returning` chỉ trên return bình thường.
+**"`after returning` and `after` are always the same."** `after` acts like `finally` covering throws; `after returning` runs only on normal return.
 
-**“Thêm một aspect mới không ảnh hưởng aspect cũ.”** Aspect mới có thể chia sẻ join point, chặn tiếp tục, biến đổi kết quả hoặc làm precedence thiếu xác định.
+**"Adding a new aspect won't affect existing aspects."** A new aspect can share join points, block continuation, alter results, or make precedence underspecified.
 
-**“Khai báo toàn cục một thứ tự cho mọi aspect là an toàn.”** Có thể tạo coupling khó bảo trì và mâu thuẫn nếu các cặp cần thứ tự khác nhau ở các nhóm join point.
+**"Declaring one global order for all aspects is always safe."** It can create hard-to-maintain coupling and conflicts if pairs need different orders at different join point groups.
 
-**“Quan sát được thứ tự đúng qua hai lần chạy là đủ chứng minh.”** Cần ràng buộc tường minh và test hồi quy, nhất là khi nâng công cụ hoặc đổi phạm vi weaving.
+**"Observing the right order across two runs proves it."** Explicit constraints and regression tests are needed, especially when upgrading tools or changing weaving scope.
 
-## 12. Checklist thiết kế trước khi phát hành
+## 12. Pre-release design checklist
 
-1. Liệt kê **tập aspect có thể cùng match** từng nhóm join point quan trọng.
-2. Viết **thứ tự phụ thuộc theo ngữ nghĩa**: dữ liệu cần có, vị trí xử lý exception, ranh giới side effect, đo lường và kiểm toán.
-3. Xác định aspect nào **bao ngoài** và aspect nào **nằm trong**; hiểu thứ tự khi đi vào và khi unwind.
-4. Phát hiện mâu thuẫn hoặc vòng phụ thuộc, điều chỉnh thiết kế trước khi cấu hình.
-5. Khai báo precedence bằng cơ chế chính thức của AOP engine; với AspectJ code-style là `declare precedence` khi thích hợp.
-6. Kiểm tra các type pattern, abstract/concrete aspects và những khai báo precedence chồng lấn.
-7. Kiểm thử happy path, validation thất bại, body throw, `around` short-circuit, retry và dữ liệu bị biến đổi.
-8. Dùng weave info hoặc artifact inspection để chắc chắn các aspect đã được dệt vào đúng join point.
-9. Giữ test hồi quy chạy khi thay đổi dependency, aspect, JDK, weaver và cấu hình.
-10. Chỉ kết luận hệ thống đúng khi **precedence được xác định và quan sát hành vi phù hợp contract**.
+1. List the **set of aspects that can co-match** each critical join point group.
+2. Write out the **semantic dependency order**: required data, exception handling points, side-effect boundaries, measurement, and auditing.
+3. Determine which aspect **wraps outside** and which **sits inside**; understand order on both entry and unwind.
+4. Detect conflicts or dependency cycles and adjust design before configuring.
+5. Declare precedence using the AOP engine's official mechanism; in AspectJ code-style, use `declare precedence` where appropriate.
+6. Check type patterns, abstract/concrete aspects, and overlapping precedence declarations.
+7. Test happy paths, validation failures, body throws, `around` short-circuits, retries, and mutated data.
+8. Use weave info or artifact inspection to confirm aspects are woven into the right join points.
+9. Keep regression tests running across dependency, aspect, JDK, weaver, and configuration changes.
+10. Declare the system correct only when **precedence is specified and observed behavior matches the contract**.
 
-**Kết luận:** khi hai hoặc nhiều aspect có quan hệ phụ thuộc, để thứ tự mặc định là một lỗi thiết kế tiềm ẩn. Hãy xác định rõ **ai phải bao ngoài ai, điều gì xảy ra trên đường thành công và đường lỗi**, biểu đạt quan hệ bằng cơ chế precedence phù hợp và bảo vệ nó bằng kiểm thử hành vi. Đừng dựa vào thứ tự tình cờ từ tên file, build hay một lần debug.
+**Conclusion:** when two or more aspects have dependencies, leaving order to default behavior is a latent design flaw. Explicitly specify **who wraps whom and what happens on success and failure paths**, express the relation via the right precedence mechanism, and guard it with behavioral tests. Never rely on accidental ordering from filenames, builds, or a single debug run.
 
-## Tài liệu tham khảo
+## References
 
-- Eclipse AspectJ Programming Guide — Advice Precedence, quy tắc giữa/cùng aspect và ảnh hưởng của `proceed`: https://eclipse.dev/aspectj/doc/latest/progguide/semantics-advice.html
-- Eclipse AspectJ Programming Guide — `declare precedence`, TypePatternList và các khai báo mâu thuẫn: https://eclipse.dev/aspectj/doc/latest/progguide/semantics-declare.html
-- Eclipse AspectJ Quick Reference — cú pháp advice và `declare precedence`: https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html
-- Eclipse AspectJ Language Semantics — precedence ở concrete/sub-aspects: https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html
+- Eclipse AspectJ Programming Guide — Advice Precedence, inter-/intra-aspect rules and `proceed` effects: https://eclipse.dev/aspectj/doc/latest/progguide/semantics-advice.html
+- Eclipse AspectJ Programming Guide — `declare precedence`, `TypePatternList` and conflicting declarations: https://eclipse.dev/aspectj/doc/latest/progguide/semantics-declare.html
+- Eclipse AspectJ Quick Reference — advice syntax and `declare precedence`: https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html
+- Eclipse AspectJ Language Semantics — precedence in concrete/sub-aspects: https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html

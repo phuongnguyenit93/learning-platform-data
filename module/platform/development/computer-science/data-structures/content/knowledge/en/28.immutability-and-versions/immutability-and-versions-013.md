@@ -1,32 +1,32 @@
-# Lựa chọn giữa bất biến, sao chép khi ghi và sửa trực tiếp
+# Choosing Among Immutability, Copy-on-Write, and Direct Mutation
 
-## 1. Bài toán chọn cách cập nhật dữ liệu
+## 1. The Problem of Choosing How to Update Data
 
-Một cấu trúc dữ liệu có thể được cập nhật theo nhiều cách. Ví dụ, một dịch vụ lưu cấu hình có thể sửa dictionary hiện tại, tạo một cấu hình mới không thay đổi cấu hình cũ, hoặc chia sẻ cấu hình cho tới khi có bên đầu tiên ghi dữ liệu.
+A data structure can be updated in several ways. For example, a service storing configuration can mutate the existing dictionary, create a new configuration without changing the old one, or share a configuration until the first party writes data.
 
-Ba chiến lược phổ biến là:
+Three common strategies are:
 
-- **Sửa trực tiếp (direct mutation):** thay đổi object hiện có.
-- **Bất biến (immutability):** không sửa object đã tạo; thao tác cập nhật trả về giá trị hoặc phiên bản mới.
-- **Sao chép khi ghi (copy-on-write, COW):** nhiều bản cùng chia sẻ dữ liệu lúc đầu; khi một bản cần ghi, nó tách phần dữ liệu bị sửa thành bản riêng.
+- **Direct mutation:** modify an existing object.
+- **Immutability:** never modify a created object; update operations return a new value or version.
+- **Copy-on-write (COW):** multiple copies share data initially; when one copy needs to write, it detaches the modified data region into its own copy.
 
-Không có chiến lược nào luôn tốt nhất. Quyết định phụ thuộc vào số lần đọc/ghi, kích thước dữ liệu, số snapshot cần giữ, mức độ chia sẻ, yêu cầu đồng thời và khả năng chấp nhận chi phí cấp phát.
+No strategy is always best. The decision depends on read/write counts, data size, how many snapshots must be retained, degree of sharing, concurrency needs, and tolerance for allocation costs.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Bất biến và phiên bản** này tập trung vào lựa chọn giữa bất biến, copy-on-write và sửa trực tiếp.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/memory complexity to choose the right structure. This lesson in the **Immutability and Versions** chapter focuses on choosing among immutability, copy-on-write, and direct mutation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ngữ nghĩa và chi phí của ba chiến lược cập nhật.
-2. Chọn cách cập nhật theo tỷ lệ đọc/ghi và số phiên bản cần giữ.
-3. Giải thích copy granularity và write amplification.
-4. Nhận diện aliasing và payload mutable trong cấu trúc được chia sẻ.
-5. Cài đặt ví dụ sửa trực tiếp, cập nhật bất biến và COW.
-6. Phân tích tác động tới concurrency, garbage collection và latency.
-7. Thiết kế kiểm thử xác minh snapshot cũ không bị thay đổi.
+1. Distinguish the semantics and costs of all three update strategies.
+2. Choose an update approach based on read/write ratios and retained version counts.
+3. Explain copy granularity and write amplification.
+4. Identify aliasing and mutable payloads in shared structures.
+5. Implement examples of direct mutation, immutable updates, and COW.
+6. Analyze impacts on concurrency, garbage collection, and latency.
+7. Design tests verifying old snapshots are not altered.
 
-## 2. Sửa trực tiếp: cập nhật cùng một object
+## 2. Direct Mutation: Updating the Same Object
 
-Với direct mutation, nhiều phần của chương trình có thể giữ tham chiếu tới cùng object. Khi một phần sửa object, mọi nơi đang nhìn object đó đều thấy trạng thái mới.
+With direct mutation, multiple parts of a program can hold references to the same object. When one part mutates the object, everywhere viewing that object sees the new state.
 
 ~~~python
 settings = {"theme": "light", "font_size": 14}
@@ -38,29 +38,29 @@ assert reader["theme"] == "dark"
 assert reader is settings
 ~~~
 
-Đây là hành vi mong đợi nếu settings là trạng thái dùng chung và mọi caller đều cần nhìn giá trị hiện hành. Nhưng nó gây vấn đề nếu reader được kỳ vọng là snapshot cũ.
+This is expected behavior if `settings` is shared state and every caller needs to see the current value. Yet it causes issues if `reader` was expected to hold an old snapshot.
 
-### 2.1. Ưu điểm
+### 2.1. Advantages
 
-- Thường ít cấp phát object mới.
-- Thao tác cập nhật một vị trí có thể O(1).
-- Tận dụng vùng nhớ liên tục và cache locality tốt.
-- Phù hợp với cấu trúc lớn, cập nhật thường xuyên và chỉ cần một trạng thái hiện hành.
-- Dễ biểu diễn các thuật toán vốn được thiết kế theo kiểu tại chỗ.
+- Typically allocates fewer new objects.
+- Single-slot updates can be O(1).
+- Leverages contiguous memory and good cache locality.
+- Fits large structures updated frequently when only one current state is needed.
+- Naturally expresses algorithms designed in place.
 
-### 2.2. Chi phí và rủi ro
+### 2.2. Costs and Risks
 
-- Caller khác có thể nhìn thấy thay đổi ngoài dự kiến.
-- Khó giữ snapshot nhất quán nếu nhiều reader đang truy cập.
-- Cần đồng bộ khi nhiều thread cùng đọc/ghi.
-- Lỗi aliasing có thể khiến một thành phần sửa dữ liệu của thành phần khác.
-- Khó Undo/Redo nếu không có log hoặc bản sao trước đó.
+- Other callers can observe unexpected changes.
+- Hard to preserve consistent snapshots if multiple readers are accessing concurrently.
+- Requires synchronization when multiple threads read and write concurrently.
+- Aliasing bugs can cause one component to mutate another component's data.
+- Difficult to implement Undo/Redo without prior logs or copies.
 
-Direct mutation là lựa chọn hợp lý khi ownership rõ ràng, trạng thái cũ không cần giữ và chi phí đồng bộ được kiểm soát.
+Direct mutation is a reasonable choice when ownership is clear, old states need not be kept, and synchronization costs are under control.
 
-## 3. Bất biến: tạo trạng thái mới
+## 3. Immutability: Creating a New State
 
-Một object immutable không thay đổi sau khi tạo. Thao tác cập nhật trả về object mới:
+An immutable object does not change after creation. Update operations return a new object:
 
 ~~~python
 from dataclasses import dataclass
@@ -79,116 +79,116 @@ assert version_0.theme == "light"
 assert version_1.theme == "dark"
 ~~~
 
-Phiên bản cũ vẫn giữ nguyên. Nếu object gồm nhiều node immutable, phiên bản mới có thể chia sẻ các node không đổi bằng structural sharing.
+The old version remains intact. If an object comprises multiple immutable nodes, the new version can share unchanged nodes via structural sharing.
 
-### 3.1. Ưu điểm
+### 3.1. Advantages
 
-- Snapshot cũ vẫn hợp lệ sau update.
-- Nhiều reader có thể đọc cùng dữ liệu immutable mà không cần khóa để bảo vệ việc sửa node.
-- Dễ Undo/Redo và tạo nhánh thử nghiệm.
-- Equality và cache có thể đơn giản hơn khi giá trị không thay đổi.
-- Giảm lỗi do aliasing trên chính các object immutable.
+- Old snapshots stay valid after updates.
+- Multiple readers can read the same immutable data without locks protecting against node mutation.
+- Easy Undo/Redo and creating experimental branches.
+- Equality and caching can be simpler when values never change.
+- Reduces aliasing bugs on the immutable objects themselves.
 
-### 3.2. Chi phí và rủi ro
+### 3.2. Costs and Risks
 
-- Tạo object mới có thể gây allocation.
-- Nếu không có structural sharing, update có thể sao chép O(n) dữ liệu.
-- Cấu trúc persistent cần thiết kế path copying, trie hoặc cây phù hợp.
-- Giữ nhiều phiên bản làm các node cũ tiếp tục sống.
-- Immutable ở lớp ngoài không đảm bảo payload lồng bên trong cũng immutable.
+- Creating new objects can incur allocation overhead.
+- Without structural sharing, updates may copy O(n) data.
+- Persistent structures require designing suitable path copying, tries, or trees.
+- Retaining many versions keeps old nodes alive.
+- Outer immutability does not guarantee nested payloads are also immutable.
 
-Bất biến phù hợp khi cần snapshot, lịch sử phiên bản, chia sẻ nhiều reader hoặc suy luận trạng thái rõ ràng.
+Immutability fits when snapshots, version history, multi-reader sharing, or clear state reasoning are needed.
 
-## 4. Copy-on-write: chia sẻ cho tới lần ghi
+## 4. Copy-on-Write: Sharing Until First Write
 
-Copy-on-write trì hoãn việc sao chép. Hai bản ban đầu có thể tham chiếu cùng buffer. Khi một bản chuẩn bị ghi, nó tạo bản riêng cho vùng dữ liệu cần thay đổi rồi mới thực hiện phép ghi.
+Copy-on-write defers copying. Two copies can initially reference the same buffer. When one copy prepares to write, it creates a private copy for the region needing modification and then performs the write.
 
 ~~~text
-Trước khi ghi:
+Before write:
 
-  Bản A ----\
-             +---- Buffer chung
-  Bản B ----/
+  Copy A ----\
+              +---- Shared buffer
+  Copy B ----/
 
-Sau khi B ghi:
+After B writes:
 
-  Bản A -------- Buffer gốc
+  Copy A -------- Original buffer
 
-  Bản B -------- Buffer đã sao chép và sửa
+  Copy B -------- Copied and modified buffer
 ~~~
 
-Ngữ nghĩa nhìn từ caller thường giống mutable object: caller gọi thao tác ghi trên bản của mình. COW bảo đảm bản khác không bị thay đổi ngoài ý muốn.
+Semantics from the caller's perspective usually resemble a mutable object: the caller invokes write operations on its own copy. COW ensures other copies are not unexpectedly altered.
 
-### 4.1. Các bước của một lần ghi
+### 4.1. Steps of a Write
 
-1. Kiểm tra vùng dữ liệu đang được chia sẻ hay không.
-2. Nếu chưa chia sẻ, ghi trực tiếp vào vùng riêng.
-3. Nếu đang chia sẻ, sao chép đơn vị dữ liệu bị ghi.
-4. Chuyển bản hiện tại sang vùng mới.
-5. Thực hiện phép ghi trên vùng riêng.
+1. Check whether the data region is currently shared.
+2. If unshared, write directly to the private region.
+3. If shared, copy the data unit being written.
+4. Switch the current handle to the new region.
+5. Perform the write on the private region.
 
-Nếu bản sao không bao giờ bị ghi, chi phí copy có thể được tránh hoàn toàn.
+If a copy is never written to, copying costs are avoided completely.
 
-### 4.2. COW không đồng nghĩa với persistent data structure
+### 4.2. COW Is Not Synonymous with Persistent Data Structures
 
-COW thường giữ giao diện mutable và sao chép khi có write. Persistent structure thường giữ node immutable và mỗi update trả về một root mới. Cả hai có thể chia sẻ dữ liệu, nhưng thời điểm copy, đơn vị copy và ngữ nghĩa API khác nhau.
+COW typically keeps a mutable interface and copies on write. Persistent structures typically keep immutable nodes and return a new root per update. Both can share data, yet copy timing, copy units, and API semantics differ.
 
-### 4.3. COW không tự động rẻ
+### 4.3. COW Is Not Automatically Cheap
 
-Nếu một lần ghi buộc phải sao chép toàn bộ buffer kích thước n, lần ghi đầu vẫn tốn O(n). COW có lợi nhất khi nhiều bản được tạo nhưng ít bản thực sự ghi, hoặc khi đơn vị copy nhỏ hơn toàn bộ cấu trúc.
+If a single write forces copying an entire buffer of size n, the first write still costs O(n). COW benefits most when many copies are made yet few actually write, or when the copy unit is smaller than the entire structure.
 
-## 5. Đơn vị sao chép (copy granularity)
+## 5. Copy Granularity
 
-Hiệu quả COW phụ thuộc vào phần dữ liệu phải sao chép khi ghi:
+COW efficiency depends on how much data must be copied on a write:
 
-| Đơn vị sao chép | Ví dụ | Hệ quả |
+| Copy unit | Example | Consequence |
 | --- | --- | --- |
-| Toàn bộ object | Copy một list hoặc byte buffer | Dễ hiểu nhưng lần ghi đầu có thể O(n) |
-| Chunk/page | Copy một page trong memory-mapped file hoặc storage engine | Chỉ copy vùng bị ghi |
-| Node/path | Tạo node mới trên đường đi của cây | Gần với path copying và persistent structures |
-| Block trong trie | Copy một nhánh của persistent vector | Chi phí theo chiều cao trie |
+| Entire object | Copying a list or byte buffer | Easy to understand yet first write can cost O(n) |
+| Chunk/page | Copying one page in a memory-mapped file or storage engine | Copies only the written region |
+| Node/path | Creating new nodes on a tree path | Close to path copying and persistent structures |
+| Block in trie | Copying one branch of a persistent vector | Cost scales with trie height |
 
-Copy granularity nhỏ giảm lượng dữ liệu copy, nhưng tăng metadata, indirection và độ phức tạp quản lý ownership.
+Small copy granularity reduces copied data volume, yet increases metadata, indirection, and ownership-management complexity.
 
-### 5.1. Write amplification
+### 5.1. Write Amplification
 
-Write amplification là lượng dữ liệu thực sự phải ghi/copy lớn hơn lượng dữ liệu logic mà ứng dụng thay đổi.
+Write amplification is when the amount of data actually written/copied is larger than the logical data the application changed.
 
-Ví dụ: sửa một byte trong buffer 1 MB nhưng COW phải copy toàn bộ 1 MB. Ứng dụng chỉ đổi 1 byte, nhưng hệ thống di chuyển 1 MB dữ liệu trước khi ghi.
+Example: modifying 1 byte in a 1 MB buffer yet COW must copy the entire 1 MB. The application changed 1 byte, while the system moved 1 MB of data before writing.
 
-### 5.2. Read amplification
+### 5.2. Read Amplification
 
-Một cấu trúc chia sẻ nhiều lớp có thể cần đi qua nhiều con trỏ hoặc lớp indirection khi đọc. COW/persistent structure tiết kiệm copy nhưng có thể làm truy cập chậm hơn do cache miss hoặc phân mảnh bộ nhớ.
+A multi-layered shared structure may require traversing multiple pointers or indirection layers on reads. COW/persistent structures save copies yet can slow down access due to cache misses or memory fragmentation.
 
-## 6. Bảng so sánh ba chiến lược
+## 6. Comparison Table of the Three Strategies
 
-| Tiêu chí | Sửa trực tiếp | Bất biến/persistent | Copy-on-write |
+| Criterion | Direct mutation | Immutable/persistent | Copy-on-write |
 | --- | --- | --- | --- |
-| Cách cập nhật | Sửa object hiện tại | Trả về phiên bản mới | Copy vùng chia sẻ khi ghi |
-| Phiên bản cũ | Bị thay đổi nếu cùng object | Được giữ nguyên | Được giữ nguyên sau khi fork |
-| Chi phí đọc | Thường thấp | Thường thấp, có thể thêm indirection | Thường thấp trước/sau khi tách |
-| Chi phí ghi | Thường thấp | Tạo node mới hoặc copy path | Có thể copy buffer/page trước khi ghi |
-| Bộ nhớ khi chỉ đọc | Một bản dữ liệu | Chia sẻ node không đổi | Các bản dùng chung buffer |
-| Nhiều snapshot | Cần tự copy/log | Hỗ trợ tự nhiên | Hỗ trợ theo cơ chế detach |
-| Đồng thời | Cần đồng bộ read/write | Reader dễ chia sẻ immutable node | Cần đồng bộ detach và ghi |
-| Phù hợp | Một trạng thái hiện hành, ghi nhiều | Nhiều snapshot, nhiều reader | Fork nhiều, ít bản ghi |
+| How update works | Mutates current object | Returns new version | Copies shared region on write |
+| Old version | Altered if same object | Preserved | Preserved after fork |
+| Read cost | Usually low | Usually low, may add indirection | Usually low before/after split |
+| Write cost | Usually low | Creates new nodes or copies path | May copy buffer/page before write |
+| Memory when read-only | One data copy | Shares unchanged nodes | Copies share buffer |
+| Multiple snapshots | Needs manual copy/log | Supported naturally | Supported via detach mechanism |
+| Concurrency | Needs read/write sync | Readers share immutable nodes easily | Needs sync on detach and write |
+| Best suited for | Single current state, write-heavy | Many snapshots, many readers | Many forks, few writers |
 
-### 6.1. Một ví dụ ngắn
+### 6.1. Short Example
 
 ~~~python
-# Sửa trực tiếp: cùng list bị thay đổi.
+# Direct mutation: the same list is changed.
 current = [1, 2, 3]
 alias = current
 current[0] = 9
 assert alias == [9, 2, 3]
 
-# Bất biến theo kiểu copy-on-update: tạo giá trị mới.
+# Copy-on-update immutability: creates a new value.
 old_value = (1, 2, 3)
 new_value = (9,) + old_value[1:]
 assert old_value == (1, 2, 3)
 assert new_value == (9, 2, 3)
 
-# COW: fork tạo handle riêng, bản ghi mới tách buffer khi cần.
+# COW: fork creates a separate handle; write detaches buffer when needed.
 base = CowArray([1, 2, 3])
 branch = base.fork()
 branch.set(0, 9)
@@ -196,61 +196,61 @@ assert base.to_tuple() == (1, 2, 3)
 assert branch.to_tuple() == (9, 2, 3)
 ~~~
 
-## 7. Cách chọn theo workload
+## 7. Choosing Based on Workload
 
-Không nên bắt đầu bằng câu hỏi “cách nào hiện đại hơn?”. Hãy mô tả workload:
+Do not start by asking "which approach is more modern?". Characterize the workload:
 
-- Bao nhiêu thao tác đọc cho mỗi lần ghi?
-- Có bao nhiêu snapshot cùng sống?
-- Bao nhiêu bản thực sự bị sửa sau khi fork?
-- Mỗi lần ghi thay đổi một phần nhỏ hay gần như toàn bộ?
-- Có cần Undo/Redo hoặc đọc snapshot nhất quán?
-- Payload có thể immutable không?
-- Có nhiều thread/process cùng truy cập không?
+- How many reads per write?
+- How many snapshots live simultaneously?
+- How many copies actually get modified after forking?
+- Does each write change a small portion or nearly everything?
+- Are Undo/Redo or consistent snapshot reads needed?
+- Can payloads be immutable?
+- Do multiple threads/processes access concurrently?
 
-### 7.1. Chọn sửa trực tiếp
+### 7.1. Choose Direct Mutation
 
-Ưu tiên direct mutation khi:
+Prefer direct mutation when:
 
-- Chỉ cần một trạng thái hiện hành.
-- Ghi thường xuyên và cần latency thấp.
-- Ownership rõ, không có caller cần snapshot cũ.
-- Có thể bảo vệ vùng ghi bằng lock hoặc single-writer design.
-- Cấu trúc có locality tốt và cập nhật tại chỗ đơn giản.
+- Only one current state is needed.
+- Writes are frequent and low latency is required.
+- Ownership is clear, with no callers needing old snapshots.
+- Write regions can be protected by locks or a single-writer design.
+- The structure has good locality and in-place updates are simple.
 
-Ví dụ: bộ đếm trong một worker đơn luồng, buffer tái sử dụng trong vòng lặp xử lý, hoặc mảng tạm của thuật toán.
+Examples: counters in a single-threaded worker, reused buffers in a processing loop, or scratch arrays in an algorithm.
 
-### 7.2. Chọn bất biến
+### 7.2. Choose Immutability
 
-Ưu tiên immutable/persistent khi:
+Prefer immutable/persistent when:
 
-- Cần giữ nhiều phiên bản hoặc nhánh lịch sử.
-- Có nhiều reader cần snapshot ổn định.
-- Update thường thay đổi một đường hoặc một phần nhỏ của cấu trúc.
-- Muốn chia sẻ dữ liệu an toàn giữa các thành phần.
-- Có thể dùng persistent tree, trie, vector hoặc map.
+- Multiple versions or history branches must be kept.
+- Multiple readers need stable snapshots.
+- Updates usually change a single path or small portion of the structure.
+- Safe data sharing across components is desired.
+- Persistent trees, tries, vectors, or maps can be used.
 
-Ví dụ: state của UI, lịch sử chỉnh sửa, cấu hình theo version, AST hoặc trạng thái compiler.
+Examples: UI state, edit history, versioned configurations, ASTs, or compiler state.
 
-### 7.3. Chọn copy-on-write
+### 7.3. Choose Copy-on-Write
 
-Ưu tiên COW khi:
+Prefer COW when:
 
-- Tạo nhiều bản sao nhưng phần lớn chỉ đọc.
-- Chỉ một số bản sao được ghi.
-- Có cơ chế xác định và tách vùng ghi rõ ràng.
-- Copy granularity đủ nhỏ so với dữ liệu tổng.
-- Cần giao diện mutable hoặc tương thích với API hiện có.
+- Creating many copies that are mostly read-only.
+- Only a few copies end up being written.
+- There is a clear mechanism to identify and split written regions.
+- Copy granularity is small enough relative to total data.
+- A mutable interface or compatibility with existing APIs is needed.
 
-Ví dụ: snapshot memory page, buffer lớn được fork cho nhiều worker, hoặc page tree trong storage engine.
+Examples: memory page snapshots, large buffers forked for multiple workers, or page trees in storage engines.
 
-### 7.4. Khi không chắc
+### 7.4. When Unsure
 
-Bắt đầu bằng cách đơn giản nhất đáp ứng đúng semantics, đo tỷ lệ đọc/ghi và bộ nhớ, sau đó tối ưu phần nóng. Đừng dùng COW nếu hầu hết bản sao đều bị ghi ngay; đừng dùng persistent structure nếu không cần giữ phiên bản; đừng sửa trực tiếp nếu reader phải nhìn snapshot nhất quán.
+Start with the simplest approach meeting exact semantics, measure read/write ratios and memory, then optimize hot paths. Do not use COW if almost every copy is written immediately; do not use persistent structures if keeping versions is unnecessary; do not mutate directly if readers must see consistent snapshots.
 
-## 8. Ví dụ COW trên buffer Python
+## 8. Python Buffer COW Example
 
-Ví dụ dưới đây minh họa COW ở mức toàn bộ buffer. Các bản fork ban đầu cùng tham chiếu một tuple immutable. Khi một bản ghi lần đầu, nó chuyển tuple thành list riêng. Các lần ghi tiếp theo trên bản đó sửa list riêng mà không phải copy lại.
+The example below illustrates COW at the whole-buffer level. Forked copies initially reference the same immutable tuple. On its first write, a copy converts the tuple into a private list. Subsequent writes on that copy mutate its private list without copying again.
 
 ~~~python
 class CowArray:
@@ -264,7 +264,7 @@ class CowArray:
         return instance
 
     def fork(self):
-        # Nếu buffer đang mutable, đóng băng trước khi chia sẻ.
+        # If buffer is currently mutable, freeze before sharing.
         if isinstance(self._buffer, list):
             self._buffer = tuple(self._buffer)
         return CowArray._from_buffer(self._buffer)
@@ -284,7 +284,7 @@ class CowArray:
         return tuple(self._buffer)
 ~~~
 
-### 8.1. Kiểm tra chia sẻ trước khi ghi
+### 8.1. Checking Sharing Before Writing
 
 ~~~python
 original = CowArray([10, 20, 30])
@@ -295,9 +295,9 @@ assert original._buffer is copy_a._buffer
 assert original._buffer is copy_b._buffer
 ~~~
 
-Ba wrapper đang tham chiếu cùng tuple immutable. Chưa có buffer nào phải sao chép.
+All three wrappers reference the same immutable tuple. No buffer has needed copying yet.
 
-### 8.2. Ghi tách một bản
+### 8.2. Writing Detaches One Copy
 
 ~~~python
 copy_a.set(1, 99)
@@ -308,9 +308,9 @@ assert copy_b.to_tuple() == (10, 20, 30)
 assert copy_a._buffer is not original._buffer
 ~~~
 
-Chỉ copy_a chuyển sang list riêng. original và copy_b tiếp tục dùng tuple gốc.
+Only `copy_a` switches to a private list. `original` and `copy_b` continue using the original tuple.
 
-### 8.3. Fork sau khi một bản đã ghi
+### 8.3. Forking After a Copy Has Written
 
 ~~~python
 copy_a.set(0, 7)
@@ -323,22 +323,22 @@ assert copy_a.to_tuple() == (7, 99, 30)
 assert copy_c.to_tuple() == (7, 99, 88)
 ~~~
 
-Khi fork copy_a, lớp đóng băng list hiện tại thành tuple rồi chia sẻ tuple đó. Lần ghi tiếp theo trên copy_c tạo list riêng.
+When forking `copy_a`, the class freezes the current list into a tuple and shares that tuple. The next write on `copy_c` creates a private list.
 
-### 8.4. Giới hạn của ví dụ
+### 8.4. Limitations of the Example
 
-- Đây là COW ở mức toàn buffer, nên lần ghi đầu có chi phí O(n).
-- Ví dụ dùng tuple để bảo đảm buffer đang chia sẻ không bị sửa.
-- Tuple chỉ bất biến nông: nếu phần tử bên trong là list hoặc dictionary, payload vẫn có thể bị sửa qua alias.
-- Đây là minh họa một luồng; không có lock hoặc atomic reference management cho nhiều thread.
-- API không theo dõi số owner. Python garbage collector quản lý vòng đời tuple; mỗi wrapper chỉ thay tham chiếu của chính nó khi detach.
-- fork() tạo wrapper mới. Nếu chỉ gán alias = original, hai tên vẫn trỏ cùng wrapper và sẽ nhìn thấy cùng thay đổi; đó là aliasing bình thường của Python.
+- This is whole-buffer COW, so the first write costs O(n).
+- The example uses a tuple to ensure shared buffers are never modified.
+- Tuples are only shallowly immutable: if inner elements are lists or dictionaries, payloads can still be mutated via aliases.
+- This is a single-threaded illustration; there are no locks or atomic reference management for multiple threads.
+- The API does not track owner counts. Python's garbage collector manages tuple lifetimes; each wrapper simply swaps its own reference upon detaching.
+- `fork()` creates a new wrapper. Simply assigning `alias = original` still points both names to the same wrapper and sees the same changes; that is normal Python aliasing.
 
-Trong hệ thống thực tế, COW thường cần quản lý reference count/ownership, granularity theo page/chunk và đồng bộ thao tác detach.
+In real systems, COW usually requires reference count/ownership management, page/chunk granularity, and synchronized detach operations.
 
-## 9. Cập nhật bất biến và persistent path copying
+## 9. Immutable Updates and Persistent Path Copying
 
-Đối với một cấu trúc dạng cây, bất biến không nhất thiết sao chép toàn bộ dữ liệu. Path copying tạo node mới trên đường từ root tới vị trí thay đổi và giữ nguyên các nhánh khác.
+For a tree structure, immutability does not have to copy all data. Path copying creates new nodes along the path from the root to the modified location and leaves other branches intact.
 
 ~~~python
 from dataclasses import dataclass
@@ -368,23 +368,23 @@ def insert(node, key):
     return TreeNode(node.key, node.left, new_right)
 ~~~
 
-### 9.1. Độ phức tạp
+### 9.1. Complexity
 
-Với cây có chiều cao h:
+For a tree of height h:
 
-- Tìm vị trí chèn: O(h).
-- Số node mới: O(h).
-- Các subtree ngoài đường cập nhật: O(1) tham chiếu được tái sử dụng.
-- Nếu cây cân bằng: h = O(log n).
-- Nếu cây lệch: h = O(n).
+- Finding the insertion point: O(h).
+- New nodes: O(h).
+- Subtrees off the update path: O(1) reused references.
+- If tree is balanced: `h = O(log n)`.
+- If tree is skewed: `h = O(n)`.
 
-Đây là structural sharing có ngữ nghĩa bất biến. COW buffer ở mục trước sao chép toàn bộ buffer trong lần ghi đầu; path copying chỉ tạo lại đường đi.
+This is structural sharing with immutable semantics. The COW buffer in the previous section copies the whole buffer on first write; path copying recreates only the path.
 
-Các ví dụ type union bằng dấu | và dataclass slots cần Python 3.10 trở lên.
+The examples using union types with `|` and dataclass `slots` require Python 3.10 or higher.
 
-## 10. Aliasing và bất biến sâu
+## 10. Aliasing and Deep Immutability
 
-Một wrapper immutable hoặc buffer tuple không làm payload lồng bên trong tự động immutable.
+An immutable wrapper or tuple buffer does not automatically make nested payloads immutable.
 
 ~~~python
 base = CowArray([{"tags": ["red"]}])
@@ -396,99 +396,99 @@ assert base[0]["tags"] == ["red", "large"]
 assert branch[0]["tags"] == ["red", "large"]
 ~~~
 
-Hai buffer tuple khác nhau vẫn có thể chứa tham chiếu tới cùng dictionary. Thay đổi dictionary tác động tới cả hai phiên bản.
+Two distinct tuple buffers can still contain references to the same dictionary. Modifying the dictionary affects both versions.
 
-### 10.1. Cách tránh
+### 10.1. How to Avoid This
 
-- Lưu payload immutable như int, str, tuple và frozenset khi phù hợp.
-- Chuyển object mutable thành immutable snapshot trước khi đưa vào cấu trúc chia sẻ.
-- Dùng deep copy nếu cần bản sao độc lập của object graph và chi phí cho phép.
-- Quy định ownership: chỉ một thành phần được ghi payload, các thành phần khác chỉ đọc.
-- Không trả tham chiếu mutable nội bộ nếu caller không được phép sửa.
+- Store immutable payloads like `int`, `str`, `tuple`, and `frozenset` when appropriate.
+- Convert mutable objects to immutable snapshots before placing them in shared structures.
+- Use deep copy if independent object-graph copies are needed and costs permit.
+- Define ownership: only one component may write payloads, others only read.
+- Do not return internal mutable references if callers are not allowed to mutate them.
 
-### 10.2. Chọn độ sâu copy
+### 10.2. Choosing Copy Depth
 
-Shallow copy chỉ sao chép lớp container ngoài. Deep copy đi theo các tham chiếu và cố gắng sao chép object graph. Structural sharing chỉ an toàn nếu mọi object được chia sẻ đều bất biến hoặc tuân theo ownership rõ ràng.
+Shallow copy only copies the outer container layer. Deep copy follows references and attempts to copy the object graph. Structural sharing is safe only if all shared objects are immutable or adhere to clear ownership rules.
 
-Không nên deep copy mù quáng: file handle, socket, lock, generator và resource bên ngoài có thể không thể hoặc không nên sao chép.
+Do not deep copy blindly: file handles, sockets, locks, generators, and external resources may be uncopyable or should not be copied.
 
-## 11. Concurrency và tính nhất quán
+## 11. Concurrency and Consistency
 
-Chiến lược cập nhật ảnh hưởng tới cách nhiều thread/process phối hợp:
+Update strategies affect how multiple threads/processes coordinate:
 
-### 11.1. Direct mutation
+### 11.1. Direct Mutation
 
-Nếu nhiều reader và writer cùng truy cập mutable object, cần bảo vệ invariant bằng lock, actor/single-writer hoặc cơ chế đồng bộ tương đương. Chỉ khóa riêng từng phép gán có thể chưa đủ; một thao tác nhiều bước cần được nhìn như một transaction nếu reader không được thấy trạng thái trung gian.
+If multiple readers and writers access a mutable object concurrently, invariants must be protected by locks, actors/single-writer designs, or equivalent synchronization. Locking individual assignments separately may not suffice; multi-step operations must look atomic if readers must not see intermediate states.
 
-### 11.2. Immutable/persistent
+### 11.2. Immutable/Persistent
 
-Reader có thể cùng đọc một phiên bản immutable mà không cần khóa để bảo vệ việc sửa node. Writer tạo root mới rồi publish root mới bằng cơ chế đồng bộ phù hợp. Việc publish root, thứ tự bộ nhớ và thu hồi node cũ vẫn cần được xử lý đúng trong môi trường native/concurrent.
+Readers can read an immutable version concurrently without locks protecting against node mutation. Writers build a new root and publish it using an appropriate synchronization mechanism. Root publication, memory ordering, and reclaiming old nodes still require proper handling in native/concurrent environments.
 
-### 11.3. Copy-on-write
+### 11.3. Copy-on-Write
 
-COW không tự động làm thao tác ghi an toàn thread. Hai thread có thể cùng thấy buffer đang chia sẻ và đồng thời detach, hoặc cùng ghi lên một bản mutable. Cần bảo vệ refcount, detach và publication bằng lock/atomic protocol phù hợp với runtime.
+COW does not automatically make writes thread-safe. Two threads could both see a shared buffer and detach simultaneously, or concurrently write to a mutable copy. Refcounts, detaching, and publication must be protected with runtime-appropriate locks or atomic protocols.
 
-### 11.4. Snapshot không đồng nghĩa transaction
+### 11.4. Snapshots Are Not Transactions
 
-Một snapshot bất biến bảo đảm reader thấy một trạng thái ổn định. Nó không tự bảo đảm nhiều thao tác ghi được commit nguyên tử, không giải quyết conflict giữa writer và không thay thế transaction isolation.
+An immutable snapshot ensures a reader sees a stable state. It does not automatically make multiple writes commit atomically, resolve writer conflicts, or replace transaction isolation.
 
-## 12. Bộ nhớ, latency và số phiên bản
+## 12. Memory, Latency, and Version Count
 
-Gọi n là kích thước dữ liệu, k là số bản sao/snapshot đang sống, h là chiều cao đường cập nhật:
+Let n be data size, k be the number of live copies/snapshots, and h be update path height:
 
-| Chiến lược | Chi phí ghi điển hình | Bộ nhớ khi giữ nhiều bản |
+| Strategy | Typical write cost | Memory when keeping many copies |
 | --- | --- | --- |
-| Direct mutation | O(1) cho cập nhật một vị trí | O(n) cho trạng thái hiện hành |
-| Full immutable copy | O(n) cho container/cấu trúc đầy đủ | O(kn) |
-| Persistent path copying | O(h) node mới | O(n + kh) với k update và cây ban đầu dùng chung |
-| COW toàn buffer | O(n) ở lần ghi đầu của mỗi fork | Gần O(n) khi chỉ đọc; tăng theo số bản bị detach |
-| COW theo page/chunk | O(page size/chunk size) ở lần ghi đầu vào vùng đó | Phụ thuộc số page/chunk bị detach |
+| Direct mutation | O(1) for single-slot update | O(n) for current state |
+| Full immutable copy | O(n) for full container/structure | O(kn) |
+| Persistent path copying | O(h) new nodes | O(n + kh) with k updates and shared initial tree |
+| Whole-buffer COW | O(n) on first write of each fork | Near O(n) when read-only; grows with detached copies |
+| Page/chunk COW | O(page size/chunk size) on first write to region | Depends on number of detached pages/chunks |
 
-Các công thức là mô hình đơn giản. Payload, metadata, allocator, alignment, fragmentation và số phiên bản còn sống làm thay đổi memory footprint thực tế.
+These formulas are simplified models. Payloads, metadata, allocators, alignment, fragmentation, and live version counts change actual memory footprints.
 
-### 12.1. Read-heavy workload
+### 12.1. Read-Heavy Workload
 
-Nếu tạo nhiều snapshot nhưng hầu hết chỉ đọc, COW có thể tiết kiệm copy. Persistent immutable cũng phù hợp vì các reader chia sẻ node. Direct mutation chỉ phù hợp nếu mọi reader chấp nhận nhìn cùng trạng thái đang thay đổi hoặc có snapshot riêng.
+If creating many snapshots that are mostly read, COW can save copies. Persistent immutable structures also fit because readers share nodes. Direct mutation only fits if all readers accept seeing the same changing state or maintain separate snapshots.
 
-### 12.2. Write-heavy workload
+### 12.2. Write-Heavy Workload
 
-Nếu mọi bản fork đều bị ghi ngay, COW có thể trả chi phí copy ở gần như mọi bản cộng thêm metadata. Direct mutation có thể nhanh hơn nếu không cần snapshot. Persistent structure vẫn hữu ích khi cần giữ lịch sử nhưng nên đo allocation và GC.
+If every forked copy is written immediately, COW ends up paying copy costs on almost every copy plus metadata. Direct mutation can be faster if snapshots are unnecessary. Persistent structures remain useful when history must be kept, though allocation and GC should be measured.
 
-### 12.3. Update nhỏ trên cấu trúc lớn
+### 12.3. Small Updates on Large Structures
 
-Nếu mỗi update chỉ thay một nhánh, path copying hoặc COW theo page/chunk có thể tránh copy toàn bộ. Chọn theo cấu trúc truy cập: cây phù hợp path copying; vùng nhớ hoặc file phù hợp page/chunk COW.
+If each update changes only one branch, path copying or page/chunk COW can avoid full copying. Match the access structure: trees suit path copying; memory regions or files suit page/chunk COW.
 
-### 12.4. Latency đuôi
+### 12.4. Tail Latency
 
-COW có thể tạo độ trễ đột biến ở lần ghi đầu do copy buffer/page. Full copy có thể tạo spike tương tự mỗi lần snapshot. Persistent structures phân tán allocation theo đường đi nhưng vẫn có thể tạo áp lực GC. Đo p95/p99 latency, không chỉ throughput trung bình.
+COW can cause sudden latency spikes on first writes due to buffer/page copying. Full copies can cause similar spikes on every snapshot. Persistent structures distribute allocations along paths yet can still create GC pressure. Measure p95/p99 latency, not just average throughput.
 
-## 13. COW trong hệ điều hành và storage
+## 13. COW in Operating Systems and Storage
 
-COW thường xuất hiện ở những hệ thống quản lý vùng dữ liệu lớn:
+COW frequently appears in systems managing large data regions:
 
-### 13.1. Process fork
+### 13.1. Process Fork
 
-Một số hệ điều hành cho phép process con ban đầu dùng chung các memory page với process cha. Page được đánh dấu để theo dõi ghi. Khi một bên ghi, kernel tạo page riêng cho bên đó rồi tiếp tục thao tác.
+Some operating systems allow a child process to initially share memory pages with its parent process. Pages are marked to track writes. When one side writes, the kernel allocates a private page for that side and continues the operation.
 
-Lợi ích là fork process không cần copy toàn bộ RAM ngay lập tức. Nếu process con chỉ đọc hoặc kết thúc sớm, nhiều page có thể chưa bao giờ bị copy.
+The benefit is that forking a process does not require copying all of RAM immediately. If the child process only reads or exits quickly, many pages may never be copied at all.
 
-### 13.2. Snapshot filesystem hoặc volume
+### 13.2. Filesystem or Volume Snapshots
 
-Một storage engine có thể tạo snapshot bằng cách giữ lại các block cũ. Khi block được sửa, hệ thống ghi block mới ở vị trí khác và cập nhật metadata để snapshot cũ vẫn tham chiếu block cũ.
+A storage engine can create snapshots by preserving old blocks. When a block is modified, the system writes the new block to a different location and updates metadata so old snapshots still reference old blocks.
 
-Đây là COW theo block/page. Metadata và transaction log phải bảo đảm crash consistency; chỉ chia sẻ block không đủ để tạo snapshot bền vững an toàn.
+This is block/page-level COW. Metadata and transaction logs must guarantee crash consistency; sharing blocks alone is insufficient for safe durable snapshots.
 
-### 13.3. Persistent tree trong storage engine
+### 13.3. Persistent Trees in Storage Engines
 
-Một B-tree có thể dùng path copying: cập nhật một key tạo node mới trên đường từ root tới leaf. Root cũ giữ snapshot trước; root mới trỏ tới các node mới và subtree không đổi. Đây là structural sharing theo node.
+A B-tree can use path copying: updating a key creates new nodes along the path from root to leaf. The old root preserves the prior snapshot; the new root points to new nodes and unchanged subtrees. This is node-level structural sharing.
 
-Các hệ thống có thể kết hợp page COW, persistent tree và log để cân bằng hiệu năng, snapshot và khả năng phục hồi.
+Systems can combine page COW, persistent trees, and logs to balance performance, snapshots, and recoverability.
 
-## 14. Bất biến trong UI và state management
+## 14. Immutability in UI and State Management
 
-UI thường có nhiều component cùng đọc một state. Nếu một component sửa trực tiếp object dùng chung, component khác có thể nhận thay đổi mà không qua cơ chế thông báo hoặc kiểm soát.
+UIs often have multiple components reading one state. If one component directly mutates a shared object, other components may receive changes without notification or control mechanisms.
 
-Một mô hình immutable:
+An immutable model:
 
 ~~~python
 state_0 = {
@@ -506,27 +506,27 @@ assert state_1["user"]["role"] == "editor"
 assert state_1["filters"] is state_0["filters"]
 ~~~
 
-Ví dụ tạo dictionary mới ở root và ở nhánh user, đồng thời chia sẻ tuple filters bất biến. Đây là structural sharing thủ công ở hai cấp.
+The example creates new dictionaries at the root and `user` branch while sharing the immutable `filters` tuple. This is manual two-level structural sharing.
 
-Trong UI framework, identity của object thường được dùng để phát hiện nhánh nào thay đổi. Nếu sửa object tại chỗ mà vẫn giữ identity, cơ chế so sánh tham chiếu có thể không nhận ra update.
+In UI frameworks, object identity is often used to detect which branch changed. If an object is mutated in place while keeping its identity, reference comparison mechanisms may fail to notice the update.
 
-## 15. Caching và memoization
+## 15. Caching and Memoization
 
-Immutable value phù hợp với cache vì key/value không đổi sau khi được đưa vào cache:
+Immutable values fit caching well because keys/values never change once placed in the cache:
 
-- Hash của key ổn định.
-- Kết quả đã tính có thể được tái sử dụng.
-- Nhiều reader không cần khóa để bảo vệ payload immutable.
+- Key hashes are stable.
+- Computed results can be reused.
+- Multiple readers do not need locks to guard immutable payloads.
 
-Với mutable object, cache có thể trở nên stale nếu object bị sửa mà cache không biết. Cần version number, invalidation hoặc copy để cách ly dữ liệu.
+With mutable objects, caches can become stale if objects are modified without the cache knowing. Version numbers, invalidation, or copies are needed to isolate data.
 
-COW có thể hữu ích khi nhiều consumer đọc cùng một payload lớn nhưng chỉ một số consumer cần sửa. Tuy nhiên, nếu consumer sửa thường xuyên, chi phí detach có thể lớn hơn việc tạo bản sao rõ ràng ngay từ đầu.
+COW can help when many consumers read the same large payload yet only some consumers need to modify it. However, if consumers modify frequently, detach costs may exceed creating explicit copies upfront.
 
-## 16. Kiểm thử semantics của từng chiến lược
+## 16. Testing the Semantics of Each Strategy
 
-Kiểm thử không chỉ xác minh giá trị cuối. Cần xác minh ai được phép nhìn thấy thay đổi và snapshot nào phải giữ nguyên.
+Tests must verify more than just final values. They must verify who is allowed to observe changes and which snapshots must stay intact.
 
-### 16.1. Direct mutation
+### 16.1. Direct Mutation
 
 ~~~python
 data = [1, 2]
@@ -537,9 +537,9 @@ assert alias == [1, 2, 3]
 assert alias is data
 ~~~
 
-Test này xác nhận alias nhìn thấy thay đổi theo đúng semantics mutable.
+This test confirms aliases see changes per mutable semantics.
 
-### 16.2. Immutable update
+### 16.2. Immutable Update
 
 ~~~python
 old_state = (1, 2, 3)
@@ -550,7 +550,7 @@ assert new_state == (1, 9, 3)
 assert old_state is not new_state
 ~~~
 
-Trong cấu trúc persistent thực tế, nên kiểm tra cả giá trị snapshot lẫn identity của subtree được chia sẻ.
+In real persistent structures, check both snapshot values and the identity of shared subtrees.
 
 ### 16.3. COW
 
@@ -567,255 +567,255 @@ assert forked.to_tuple() == (4, 50, 6)
 assert source._buffer is not forked._buffer
 ~~~
 
-Test xác nhận dữ liệu được chia sẻ trước write và tách sau write.
+This test confirms data is shared before write and split after write.
 
-### 16.4. Test payload lồng
+### 16.4. Testing Nested Payloads
 
-Tạo payload mutable trong buffer và xác minh rằng tuple ngoài không bảo vệ được object con. Nếu semantics yêu cầu snapshot sâu, hãy chuyển payload thành immutable hoặc copy sâu trước khi chia sẻ.
+Put mutable payloads in buffers and verify that an outer tuple does not protect child objects. If semantics require deep snapshots, convert payloads to immutable or deep-copy before sharing.
 
-### 16.5. Test tải
+### 16.5. Load Testing
 
-Đo riêng:
+Measure separately:
 
-- Thời gian fork/clone.
-- Thời gian lần ghi đầu.
-- Thời gian các lần ghi tiếp theo.
-- Số byte copy.
-- Peak memory khi giữ k snapshot.
-- Thời gian thu hồi snapshot.
-- p95/p99 latency khi nhiều reader cùng chạy.
+- Fork/clone time.
+- First-write time.
+- Subsequent write times.
+- Bytes copied.
+- Peak memory when retaining k snapshots.
+- Snapshot reclamation time.
+- p95/p99 latency with multiple concurrent readers.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Dùng direct mutation nhưng nhiều caller tưởng có snapshot | Caller thấy dữ liệu đổi ngoài ý muốn | Quy định ownership hoặc tạo snapshot |
-| Chọn immutable rồi copy toàn bộ ở mọi update | Allocation O(n) không cần thiết | Dùng structural sharing/path copying |
-| Chọn COW khi mọi bản đều ghi ngay | Copy xảy ra gần như trên mọi fork | Cân nhắc direct mutation hoặc copy rõ ràng |
-| Không xác định copy granularity | Lần ghi nhỏ vẫn copy buffer lớn | Chọn page/chunk/node phù hợp |
-| Cho rằng COW tự làm thread-safe | Race ở detach/refcount/write | Dùng lock hoặc atomic protocol |
-| Buffer ngoài immutable nhưng payload mutable | Snapshot bị thay đổi qua alias | Dùng deep immutability/ownership |
-| Giữ mọi snapshot vô thời hạn | Memory tăng liên tục | Retention policy và reclamation |
-| Đo throughput mà bỏ latency đuôi | Không thấy spike ở lần detach | Đo p95/p99 và first-write latency |
-| Chỉ test giá trị cuối | Không phát hiện snapshot cũ bị sửa | Giữ và kiểm tra mọi phiên bản |
-| Coi persistence là durability | Dữ liệu mất khi process crash | Serialize/log xuống storage bền vững |
-| Dùng COW cho object có external resource | Handle bị chia sẻ sai semantics | Thiết kế ownership riêng cho resource |
-| So sánh hai object chỉ bằng identity | Bỏ qua trường hợp giá trị bằng nhau nhưng object khác | Chọn equality hoặc identity theo mục tiêu |
+| Using direct mutation while callers assume snapshots | Callers see unintended data changes | Define ownership or create snapshots |
+| Choosing immutable and copying everything on every update | Unnecessary O(n) allocations | Use structural sharing/path copying |
+| Choosing COW when every copy writes immediately | Copies occur on nearly every fork | Consider direct mutation or explicit copy |
+| Failing to specify copy granularity | Small writes copy huge buffers | Choose suitable pages/chunks/nodes |
+| Assuming COW is automatically thread-safe | Races on detach/refcount/write | Use locks or atomic protocols |
+| Outer buffer immutable while payload is mutable | Snapshots altered via aliases | Use deep immutability/ownership |
+| Keeping all snapshots indefinitely | Memory grows continuously | Retention policies and reclamation |
+| Measuring throughput while ignoring tail latency | Misses spikes on detach | Measure p95/p99 and first-write latency |
+| Testing only the final value | Misses corrupted old snapshots | Retain and verify all versions |
+| Treating persistence as durability | Data lost on process crash | Serialize/log to durable storage |
+| Using COW for objects with external resources | Handles shared with wrong semantics | Design dedicated resource ownership |
+| Comparing two objects solely by identity | Misses equal values across distinct objects | Choose equality or identity based on goal |
 
-## 18. Quy trình ra quyết định
+## 18. Decision Process
 
-Có thể dùng chuỗi câu hỏi sau:
+You can use the following sequence of questions:
 
 ~~~text
-Có cần giữ trạng thái cũ?
+Need to keep old states?
        |
    +---+---+
    |       |
-  Không    Có
+  No      Yes
    |       |
 Direct mutation
            |
-     Cấu trúc có thể immutable?
+     Can structure be immutable?
            |
        +---+---+
        |       |
-      Có      Không / cần API mutable
+      Yes     No / need mutable API
        |       |
-Persistent    Nhiều bản fork chủ yếu đọc?
+Persistent    Are most forks read-only?
 sharing             |
                 +---+---+
                 |       |
-               Có      Không
+               Yes     No
                 |       |
-               COW   Full copy hoặc
-                     thiết kế lại ownership
+               COW   Full copy or
+                     redesign ownership
 ~~~
 
-Đây là bộ lọc ban đầu, không thay thế benchmark. Một cấu trúc có thể kết hợp chiến lược: immutable metadata, mutable buffer riêng cho mỗi worker, COW page ở storage và persistent root cho snapshot.
+This is an initial filter, not a substitute for benchmarking. A system can combine strategies: immutable metadata, worker-private mutable buffers, page COW in storage, and persistent roots for snapshots.
 
-## 19. Mini project: chọn chiến lược cho bộ cấu hình nhiều phiên bản
+## 19. Mini Project: Choosing a Strategy for a Multi-Version Configuration Store
 
-**Bối cảnh:** Một dịch vụ có bộ cấu hình kích thước lớn. Hàng trăm worker đọc cấu hình; mỗi lần phát hành chỉ một số worker cần thử thay đổi nhỏ trước khi chính thức áp dụng.
+**Context:** A service has a large configuration set. Hundreds of workers read configurations; on each release, only a few workers need to test small changes before rolling them out officially.
 
-### 19.1. Yêu cầu
+### 19.1. Requirements
 
-- Worker đang chạy phải tiếp tục đọc snapshot ổn định.
-- Có thể tạo nhánh thử nghiệm từ cùng một cấu hình.
-- Thay đổi nhỏ không nên copy toàn bộ cấu hình nếu có thể chia sẻ an toàn.
-- Worker chỉ đọc không phát sinh copy dữ liệu lớn.
-- Payload được chia sẻ phải có semantics rõ ràng.
-- Có thể thu hồi snapshot cũ khi không còn worker sử dụng.
+- Running workers must keep reading stable snapshots.
+- Experimental branches can be created from the same configuration.
+- Small changes should avoid copying the whole configuration if safe sharing is possible.
+- Read-only workers incur no large data copies.
+- Shared payloads must have clear semantics.
+- Old snapshots can be reclaimed once no workers use them.
 
-### 19.2. Phương án
+### 19.2. Approach
 
-Thiết kế metadata/config tree bất biến bằng path copying. Các worker giữ root snapshot của phiên bản đang dùng. Với payload lớn ở dạng byte buffer cần API mutable, có thể dùng COW theo chunk. Các counter runtime riêng của từng worker có thể sửa trực tiếp vì không chia sẻ.
+Design an immutable metadata/config tree using path copying. Workers hold the snapshot root of their active version. For large byte-buffer payloads needing a mutable API, chunk-level COW can be used. Per-worker runtime counters can be mutated directly since they are not shared.
 
-### 19.3. Bất biến
+### 19.3. Invariants
 
-- Root đã publish không bị sửa.
-- Worker giữ root nào thì đọc snapshot của root đó.
-- Update cấu hình trả về root mới.
-- Chunk COW chỉ detach trước khi ghi.
-- Runtime counter thuộc riêng worker và không được nhầm là dữ liệu cấu hình dùng chung.
-- Snapshot chỉ được thu hồi khi không còn worker giữ tham chiếu.
+- Published roots are never mutated.
+- Each worker reads the snapshot of the root it holds.
+- Configuration updates return a new root.
+- COW chunks detach only before writing.
+- Runtime counters belong privately to workers and are never confused with shared config data.
+- Snapshots are reclaimed only when no workers hold references.
 
-### 19.4. Tiêu chí hoàn thành
+### 19.4. Completion Criteria
 
-Project đạt yêu cầu khi mô tả được lý do chọn từng chiến lược, xác định granularity, kiểm thử snapshot cũ, đo first-write latency và nêu chính sách thu hồi phiên bản.
+The project meets requirements when it explains the rationale for each strategy, defines granularity, tests old snapshots, measures first-write latency, and states the version reclamation policy.
 
-## 20. Bài tập tự luyện và gợi ý
+## 20. Practice Exercises and Hints
 
-### Bài 1 — Direct mutation
+### Exercise 1 — Direct Mutation
 
-Hai biến cùng trỏ tới một list. Một biến append phần tử. Biến còn lại nhìn thấy thay đổi không?
+Two variables point to the same list. One variable appends an element. Does the other variable see the change?
 
-**Gợi ý:** Có.
+**Hint:** Yes.
 
-### Bài 2 — Immutability
+### Exercise 2 — Immutability
 
-Muốn giữ nguyên tuple cũ sau update, nên làm gì?
+To keep an old tuple intact after an update, what should you do?
 
-**Gợi ý:** Tạo tuple mới thay vì sửa tuple cũ.
+**Hint:** Create a new tuple instead of mutating the old tuple.
 
-### Bài 3 — Persistence
+### Exercise 3 — Persistence
 
-Persistent structure cho phép điều gì sau một update?
+What does a persistent structure allow after an update?
 
-**Gợi ý:** Truy cập lại phiên bản cũ.
+**Hint:** Re-accessing old versions.
 
-### Bài 4 — COW
+### Exercise 4 — COW
 
-Khi nào COW thực hiện copy?
+When does COW perform a copy?
 
-**Gợi ý:** Khi một bản đang chia sẻ chuẩn bị ghi.
+**Hint:** When a shared copy prepares to write.
 
-### Bài 5 — Copy granularity
+### Exercise 5 — Copy Granularity
 
-Một buffer 1 MB bị sửa một byte nhưng toàn bộ buffer được copy. Đây là ví dụ gì?
+A 1 MB buffer has one byte modified, yet the entire buffer is copied. What is this an example of?
 
-**Gợi ý:** Write amplification.
+**Hint:** Write amplification.
 
-### Bài 6 — Full copy
+### Exercise 6 — Full Copy
 
-Tạo snapshot độc lập của mảng n phần tử thường tốn bao nhiêu?
+Creating an independent snapshot of an n-element array typically costs how much?
 
-**Gợi ý:** O(n).
+**Hint:** O(n).
 
-### Bài 7 — Path copying
+### Exercise 7 — Path Copying
 
-Update một key trong cây có chiều cao h tạo bao nhiêu node mới?
+Updating one key in a tree of height h creates how many new nodes?
 
-**Gợi ý:** O(h).
+**Hint:** O(h).
 
-### Bài 8 — COW và persistent
+### Exercise 8 — COW and Persistent
 
-Điểm khác nhau về semantics phổ biến giữa COW và persistent structure là gì?
+What is a common semantic difference between COW and persistent structures?
 
-**Gợi ý:** COW thường giữ API mutable và detach khi ghi; persistent update trả về phiên bản mới.
+**Hint:** COW usually retains a mutable API and detaches on write; persistent updates return a new version.
 
-### Bài 9 — Read-heavy
+### Exercise 9 — Read-Heavy
 
-Nhiều snapshot được tạo nhưng ít snapshot bị ghi. Chiến lược nào đáng cân nhắc?
+Many snapshots are created yet few snapshots are written. Which strategy is worth considering?
 
-**Gợi ý:** COW hoặc immutable sharing.
+**Hint:** COW or immutable sharing.
 
-### Bài 10 — Write-heavy
+### Exercise 10 — Write-Heavy
 
-Mọi bản fork đều bị ghi ngay. COW toàn buffer có thể có nhược điểm gì?
+Every forked copy is written immediately. What disadvantage can whole-buffer COW have?
 
-**Gợi ý:** Hầu hết bản đều phải trả chi phí copy.
+**Hint:** Almost every copy ends up paying the copy cost.
 
-### Bài 11 — Shallow copy
+### Exercise 11 — Shallow Copy
 
-Vì sao tuple chứa dictionary không tạo snapshot sâu?
+Why does a tuple containing a dictionary not create a deep snapshot?
 
-**Gợi ý:** Dictionary bên trong vẫn mutable và được chia sẻ.
+**Hint:** The inner dictionary remains mutable and shared.
 
-### Bài 12 — Concurrency
+### Exercise 12 — Concurrency
 
-COW có tự động thread-safe không?
+Is COW automatically thread-safe?
 
-**Gợi ý:** Không; detach, refcount và write cần đồng bộ.
+**Hint:** No; detaching, refcounting, and writing require synchronization.
 
-### Bài 13 — Latency
+### Exercise 13 — Latency
 
-Vì sao phải đo first-write latency riêng?
+Why should first-write latency be measured separately?
 
-**Gợi ý:** Lần ghi đầu có thể kích hoạt copy lớn.
+**Hint:** The first write can trigger a large copy.
 
-### Bài 14 — Ownership
+### Exercise 14 — Ownership
 
-Khi nào có thể sửa trực tiếp an toàn?
+When is direct mutation safe?
 
-**Gợi ý:** Khi ownership rõ và không có reader/snapshot cần trạng thái cũ.
+**Hint:** When ownership is clear and no reader/snapshot needs the old state.
 
-### Bài 15 — Snapshot
+### Exercise 15 — Snapshots
 
-Một reader cần thấy dữ liệu ổn định trong suốt thao tác. Chiến lược nào phù hợp?
+A reader needs to see stable data throughout an operation. Which strategy fits?
 
-**Gợi ý:** Immutable snapshot hoặc COW snapshot với publication đúng.
+**Hint:** Immutable snapshots or COW snapshots with proper publication.
 
-### Bài 16 — GC
+### Exercise 16 — GC
 
-Khi nào node của phiên bản cũ có thể được thu hồi?
+When can an old version's nodes be reclaimed?
 
-**Gợi ý:** Khi không còn root hoặc reader nào tham chiếu tới nó.
+**Hint:** When no root or reader references them anymore.
 
-### Bài 17 — COW theo page
+### Exercise 17 — Page-Level COW
 
-Vì sao page-level COW có thể rẻ hơn whole-buffer COW khi chỉ sửa một vùng nhỏ?
+Why can page-level COW be cheaper than whole-buffer COW when modifying only a small region?
 
-**Gợi ý:** Chỉ copy page bị ghi.
+**Hint:** Only the written page is copied.
 
-### Bài 18 — Direct mutation và Undo
+### Exercise 18 — Direct Mutation and Undo
 
-Muốn Undo khi dùng direct mutation, cần bổ sung gì?
+To support Undo when using direct mutation, what must be added?
 
-**Gợi ý:** Command log, inverse operation hoặc snapshot trước đó.
+**Hint:** Command logs, inverse operations, or prior snapshots.
 
-### Bài 19 — Kiểm thử
+### Exercise 19 — Testing
 
-Ngoài kiểm tra giá trị mới, cần kiểm tra gì với persistent version?
+Beyond checking new values, what should be tested for persistent versions?
 
-**Gợi ý:** Phiên bản cũ vẫn giữ nguyên và subtree không đổi được chia sẻ.
+**Hint:** Old versions remain intact and unchanged subtrees are shared.
 
-### Bài 20 — Chọn chiến lược
+### Exercise 20 — Choosing a Strategy
 
-Một worker sở hữu riêng buffer tạm, ghi liên tục và không cần snapshot. Chọn cách nào?
+A worker privately owns a scratch buffer, writes continuously, and needs no snapshots. Which approach should be chosen?
 
-**Gợi ý:** Direct mutation thường phù hợp.
+**Hint:** Direct mutation usually fits.
 
-## 21. Checklist và tổng kết
+## 21. Checklist and Summary
 
-Trước khi chọn chiến lược cập nhật, hãy kiểm:
+Before choosing an update strategy, check:
 
-1. **Semantics:** có cần giữ phiên bản cũ?
-2. **Ownership:** ai được phép sửa dữ liệu?
-3. **Read/write ratio:** workload thiên về đọc hay ghi?
-4. **Snapshots:** có bao nhiêu bản cùng sống?
-5. **Copy granularity:** copy object, page, chunk hay path?
-6. **Payload:** dữ liệu lồng có immutable không?
-7. **Aliasing:** có tham chiếu mutable dùng chung ngoài ý muốn?
-8. **Concurrency:** detach, publish và write có đồng bộ?
-9. **Allocation:** số node/buffer mới mỗi update?
-10. **Write amplification:** lượng copy so với lượng dữ liệu logic đổi?
-11. **Read amplification:** indirection có ảnh hưởng cache locality?
-12. **Latency:** đã đo first-write và p95/p99?
-13. **History:** có Undo/Redo hoặc retention policy?
-14. **Reclamation:** snapshot cũ được thu hồi khi nào?
-15. **Durability:** có cần serialize/log bền vững?
-16. **Testing:** đã xác minh snapshot cũ và semantics alias?
+1. **Semantics:** do old versions need to be retained?
+2. **Ownership:** who is allowed to modify data?
+3. **Read/write ratio:** is the workload read-heavy or write-heavy?
+4. **Snapshots:** how many copies stay alive simultaneously?
+5. **Copy granularity:** copy object, page, chunk, or path?
+6. **Payload:** is nested data immutable?
+7. **Aliasing:** are there unintended shared mutable references?
+8. **Concurrency:** are detaching, publication, and writing synchronized?
+9. **Allocation:** how many new nodes/buffers per update?
+10. **Write amplification:** how much copying occurs relative to logical data changed?
+11. **Read amplification:** does indirection hurt cache locality?
+12. **Latency:** have first-write and p95/p99 been measured?
+13. **History:** is there Undo/Redo or a retention policy?
+14. **Reclamation:** when are old snapshots reclaimed?
+15. **Durability:** is durable serialization/logging needed?
+16. **Testing:** have old snapshots and alias semantics been verified?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- Direct mutation sửa object hiện tại, thường rẻ nhưng mọi alias đều thấy thay đổi.
-- Immutability giữ object cũ và tạo giá trị mới; persistent structures có thể chia sẻ node không đổi.
-- Copy-on-write chia sẻ dữ liệu cho tới lần ghi, rồi detach vùng bị ghi.
-- COW toàn buffer vẫn có thể copy O(n); copy granularity quyết định write amplification.
-- Path copying trên cây có chiều cao h thường tạo O(h) node mới.
-- COW không tự động thread-safe và không tự bảo đảm payload lồng immutable.
-- Nhiều snapshot giúp đọc ổn định nhưng giữ node/page cũ sống lâu hơn.
-- Full copy, persistent sharing và COW có thể được kết hợp trong cùng hệ thống.
-- Chọn theo semantics, workload, memory, latency và ownership; đo trước khi tối ưu.
+- Direct mutation modifies the current object, usually cheaply, yet all aliases see changes.
+- Immutability preserves old objects and creates new values; persistent structures can share unchanged nodes.
+- Copy-on-write shares data until write, then detaches the written region.
+- Whole-buffer COW can still copy O(n); copy granularity determines write amplification.
+- Path copying on a tree of height h typically creates O(h) new nodes.
+- COW is not automatically thread-safe and does not automatically ensure nested payloads are immutable.
+- Many snapshots provide stable reads yet keep old nodes/pages alive longer.
+- Full copy, persistent sharing, and COW can be combined within the same system.
+- Choose based on semantics, workload, memory, latency, and ownership; measure before optimizing.
 
-**Kết luận:** Sửa trực tiếp phù hợp khi chỉ có một trạng thái hiện hành và ownership rõ. Bất biến phù hợp khi cần giữ snapshot, tạo nhánh lịch sử hoặc chia sẻ dữ liệu an toàn; structural sharing giúp tránh sao chép những phần không đổi. Copy-on-write phù hợp khi nhiều bản sao chủ yếu được đọc và chỉ một số bản thực sự ghi, nhưng chi phí lần ghi đầu phụ thuộc vào đơn vị copy. Lựa chọn tốt cần dựa trên tỷ lệ đọc/ghi, số phiên bản, copy granularity, tính bất biến của payload, concurrency và latency đo được.
+**Conclusion:** Direct mutation fits when there is only one current state and clear ownership. Immutability fits when retaining snapshots, creating history branches, or sharing data safely is needed; structural sharing avoids copying unchanged parts. Copy-on-write fits when many copies are primarily read and only some copies actually write, though first-write cost depends on the copy unit. A good choice relies on read/write ratios, version counts, copy granularity, payload immutability, concurrency, and measured latency.

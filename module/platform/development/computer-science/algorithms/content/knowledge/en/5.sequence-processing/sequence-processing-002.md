@@ -1,24 +1,24 @@
-# Theo dõi cực trị, tần suất và các thống kê đơn giản khi xử lý dãy
+# Tracking Extrema, Frequencies, and Simple Statistics in Sequence Processing
 
-## 1. Mục tiêu và cách nghĩ khi duyệt dãy
+## 1. Goals and How to Think When Scanning a Sequence
 
-Cho dãy a gồm n phần tử, ta thường cần xác định: giá trị nhỏ nhất/lớn nhất, vị trí xuất hiện của chúng, tổng, trung bình, số lần xuất hiện của từng giá trị, số giá trị phân biệt hoặc giá trị xuất hiện nhiều nhất. Các yêu cầu này liên quan chặt chẽ đến **trạng thái tích lũy**: mỗi khi đọc thêm một phần tử, cập nhật kết quả tạm thời bằng thông tin vừa biết.
+Given a sequence `a` of `n` elements, we often need to determine: minimum/maximum values, their positions of occurrence, sum, mean, count of each value, number of distinct values, or the most frequent value. These requirements are closely tied to **accumulated state**: each time one more element is read, update the running result using the newly known information.
 
-Với ví dụ a = [4, -2, 4, 7, -2, 4] và chỉ số bắt đầu từ 0, ta có:
+For example, with `a = [4, -2, 4, 7, -2, 4]` and 0-based indexing:
 
-- Min = -2, vị trí xuất hiện đầu tiên 1; max = 7, vị trí xuất hiện đầu tiên 3.
-- Sum = 15; mean = 15/6 = 2,5.
-- Tần suất: -2 xuất hiện 2 lần, 4 xuất hiện 3 lần, 7 xuất hiện 1 lần; có 3 giá trị phân biệt.
-- Mốt (mode) = 4 do có tần suất cao nhất.
-- Phương sai tổng thể bằng 11,25; trung vị bằng 4.
+- `Min = -2`, first occurrence at index `1`; `max = 7`, first occurrence at index `3`.
+- `Sum = 15`; `mean = 15/6 = 2.5`.
+- Frequencies: `-2` appears `2` times, `4` appears `3` times, `7` appears `1` time; there are `3` distinct values.
+- `Mode = 4` as it has the highest frequency.
+- Population variance equals `11.25`; median equals `4`.
 
-Mỗi thống kê có trạng thái, công thức cập nhật, chi phí và điều kiện hợp lệ riêng. Nếu chỉ cần kết quả sau khi đọc hết dãy, ta thường có thể tính nhiều thống kê trong cùng **một lượt duyệt O(n)**. Nếu cần xử lý truy vấn đoạn, cập nhật phần tử hoặc cửa sổ trượt, có thể cần cấu trúc dữ liệu bổ sung.
+Each statistic has its own state, update formula, cost, and validity conditions. If results are only needed after reading the entire sequence, we can often compute multiple statistics in **a single O(n) pass**. If range queries, element updates, or sliding windows must be handled, additional data structures may be needed.
 
-## 2. Theo dõi giá trị nhỏ nhất, lớn nhất và vị trí
+## 2. Tracking Minimum, Maximum, and Position
 
-### Cực trị trong một lượt duyệt
+### Extrema in a Single Pass
 
-Với dãy không rỗng, khởi tạo bằng phần tử đầu tiên:
+For a non-empty sequence, initialize with the first element:
 
 ~~~text
 min = max = a[0]
@@ -27,24 +27,24 @@ for i = 1..n-1:
     if a[i] > max: max = a[i]
 ~~~
 
-**Bất biến vòng lặp:** sau khi đã xét a[0..i], min là giá trị nhỏ nhất và max là giá trị lớn nhất của tiền tố đó. Bước cập nhật đúng vì cực trị mới chỉ có thể là cực trị trước đó hoặc phần tử mới đọc. Vì mỗi phần tử được xét một lần, thời gian O(n), bộ nhớ phụ O(1).
+**Loop invariant:** after examining `a[0..i]`, `min` is the smallest value and `max` is the largest value of that prefix. The update step is correct because the new extremum can only be the previous extremum or the newly read element. Since each element is examined once, time is O(n) and auxiliary space is O(1).
 
-Khởi tạo max = 0 là sai trên dãy toàn số âm; khởi tạo min = 0 là sai trên dãy toàn số dương. Đọc a[0] cũng đòi dãy không rỗng, nên phải có tiền điều kiện hoặc cơ chế xử lý trường hợp rỗng.
+Initializing `max = 0` is wrong on all-negative sequences; initializing `min = 0` is wrong on all-positive sequences. Reading `a[0]` also requires a non-empty sequence, so there must be a precondition or a mechanism to handle empty inputs.
 
-### Theo dõi chỉ số và quy tắc hòa
+### Tracking Indices and Tie-Breaking Rules
 
-Muốn trả chỉ số xuất hiện **đầu tiên**, khởi tạo minIndex = maxIndex = 0, chỉ đổi chỉ số khi giá trị **nhỏ hơn hẳn** hoặc **lớn hơn hẳn**:
+To return the **first** occurrence index, initialize `minIndex = maxIndex = 0`, and change the index only when a value is **strictly smaller** or **strictly larger**:
 
 ~~~text
 if a[i] < min: min = a[i]; minIndex = i
 if a[i] > max: max = a[i]; maxIndex = i
 ~~~
 
-Nếu dùng <= và >= thì chỉ số cuối cùng của giá trị cực trị sẽ thắng. Muốn thu thập **mọi vị trí cực trị**, phải lưu thêm danh sách chỉ số hoặc quét lần hai; kết quả có thể dài O(n). Quy tắc hòa là một phần của đặc tả, không thể bỏ qua khi có phần tử trùng.
+Using `<=` and `>=` causes the last index of the extremum to win. To collect **all extremum positions**, you must store an additional list of indices or perform a second scan; the output can take O(n) length. The tie-breaking rule is part of the specification and cannot be ignored when duplicate elements exist.
 
-### Mô phỏng trên ví dụ
+### Walkthrough on the Example
 
-| Phần tử vừa đọc | Min của tiền tố | Max của tiền tố | Tổng tiền tố |
+| Element just read | Prefix Min | Prefix Max | Prefix Sum |
 | ---: | ---: | ---: | ---: |
 | 4 | 4 | 4 | 4 |
 | -2 | -2 | 4 | 2 |
@@ -53,23 +53,23 @@ Nếu dùng <= và >= thì chỉ số cuối cùng của giá trị cực trị 
 | -2 | -2 | 7 | 11 |
 | 4 | -2 | 7 | 15 |
 
-Nếu cần xuất cực trị **sau mỗi tiền tố**, có thể cập nhật và in ngay, dùng O(1) bộ nhớ phụ; nếu phải lưu toàn bộ n kết quả thì mảng đầu ra chiếm O(n).
+If extrema need to be output **after each prefix**, you can update and print immediately using O(1) auxiliary space; if all `n` results must be stored, the output array takes O(n) space.
 
-**Giới hạn quan trọng:** trạng thái chỉ có min/max giúp thêm phần tử nhanh nhưng không đủ để xóa phần tử bất kỳ. Khi giá trị min vừa bị xóa, ta không biết min kế tiếp nếu không giữ thêm thông tin hoặc quét lại dãy.
+**Important limitation:** a state containing only `min`/`max` supports fast element insertion, but is insufficient for arbitrary element deletion. When the `min` value is removed, we do not know the next `min` without keeping extra information or rescanning the sequence.
 
-## 3. Đếm tần suất, phần tử phân biệt và mốt
+## 3. Counting Frequencies, Distinct Elements, and Mode
 
-Tần suất của giá trị x là số chỉ số i thỏa a[i] = x. Cách biểu diễn bảng đếm phụ thuộc miền giá trị.
+The frequency of a value `x` is the number of indices `i` such that `a[i] = x`. How the frequency table is represented depends on the value domain.
 
-### Dùng mảng đếm nếu miền giá trị nhỏ
+### Use a Counting Array When the Value Domain Is Small
 
-Nếu mọi a[i] thuộc [0,100], dùng int[] count = new int[101]; khi gặp x thì count[x]++. Truy cập theo chỉ số có thời gian O(1), dựng bảng tần suất tốn O(n + R) với R = 101 tính cả khởi tạo, bộ nhớ O(R).
+If every `a[i]` belongs to `[0, 100]`, use `int[] count = new int[101]`; upon encountering `x`, execute `count[x]++`. Indexed access takes O(1) time, building the frequency table takes O(n + R) where `R = 101` including initialization, and space is O(R).
 
-Nếu miền giá trị là [L,U] có thể dùng count[x-L], nhưng phải kiểm tra 0 ≤ x-L < R và tránh tràn số khi tính khoảng U-L+1. Không cấp phát một mảng cực lớn chỉ vì có vài giá trị xa nhau, ví dụ -1.000.000.000 và 1.000.000.000.
+If the value domain is `[L, U]`, you can use `count[x - L]`, provided you check `0 ≤ x - L < R` and avoid overflow when computing the span `U - L + 1`. Do not allocate a huge array just because a few values are far apart, such as `-1,000,000,000` and `1,000,000,000`.
 
-### Dùng HashMap khi miền giá trị lớn hoặc thưa
+### Use a HashMap When the Value Domain Is Large or Sparse
 
-Trong Java, HashMap<Integer,Integer> cho phép dùng giá trị làm khóa:
+In Java, `HashMap<Integer, Integer>` lets you use values directly as keys:
 
 ~~~java
 Map<Integer, Integer> count = new HashMap<>();
@@ -78,27 +78,27 @@ for (int x : values) {
 }
 ~~~
 
-Với hàm băm phân bố phù hợp, mỗi lần cập nhật có thời gian kỳ vọng O(1), toàn bộ dãy O(n) kỳ vọng, bộ nhớ O(u) với u là số giá trị phân biệt. Không hiểu O(1) này thành bảo đảm tuyệt đối về thời gian xấu nhất.
+With an appropriately distributed hash function, each update takes O(1) expected time, the entire sequence takes O(n) expected time, and space is O(u) where `u` is the number of distinct values. Do not treat this expected O(1) as an absolute worst-case guarantee.
 
-Sau khi tạo bảng đếm:
+After building the frequency map:
 
-- count.getOrDefault(x, 0) cho tần suất của x.
-- count.size() cho số giá trị phân biệt, **không phải** độ dài dãy.
-- Tổng tất cả tần suất bằng n: đây là bất biến hữu ích để kiểm thử.
-- Một giá trị có tần suất lớn hơn 1 là giá trị xuất hiện trùng.
-- **Mốt (mode)** là giá trị có tần suất lớn nhất.
+- `count.getOrDefault(x, 0)` gives the frequency of `x`.
+- `count.size()` gives the number of distinct values, **not** the length of the sequence.
+- The sum of all frequencies equals `n`: this is a useful invariant for testing.
+- Any value with frequency greater than `1` is a duplicate value.
+- **Mode** is the value with the highest frequency.
 
-**Mốt có thể không duy nhất.** Ví dụ [2,2,1,1] có hai mốt 1 và 2. Nếu đề yêu cầu một mốt duy nhất, hãy công bố quy tắc: lấy giá trị nhỏ nhất khi hòa, lấy giá trị gặp đầu tiên, hoặc chính sách khác. HashMap không bảo đảm thứ tự duyệt nên không được dựa vào thứ tự các khóa để chọn ngẫu nhiên một kết quả.
+**The mode might not be unique.** For example, `[2, 2, 1, 1]` has two modes, `1` and `2`. If a problem requires a single unique mode, state the rule explicitly: pick the smallest value on a tie, pick the first encountered value, or another policy. `HashMap` does not guarantee iteration order, so do not rely on key order to arbitrarily pick a result.
 
-Ta có thể vừa tăng bảng đếm, vừa giữ biến mode/modeCount: khi tần suất của x vượt modeCount thì cập nhật; nếu bằng modeCount thì so theo quy tắc hòa. Với cách hòa “lấy giá trị nhỏ nhất”, cập nhật khi count[x] > modeCount **hoặc** bằng modeCount và x < mode.
+We can maintain `mode`/`modeCount` while incrementing the count map: when the frequency of `x` exceeds `modeCount`, update; if it equals `modeCount`, compare using the tie-breaking rule. With the "pick smallest value" tie-breaker, update when `count[x] > modeCount` **or** `count[x] == modeCount` and `x < mode`.
 
-Nếu chỉ cần kiểm tra “đã xuất hiện chưa?”, HashSet thường đủ; nếu muốn truy vấn khóa có thứ tự và tần suất, TreeMap phù hợp nhưng thao tác tra/thêm là O(log u).
+If you only need to check "has it appeared yet?", `HashSet` is usually enough; if you want ordered key queries alongside frequencies, `TreeMap` is suitable, though lookup/insertion takes O(log u).
 
-## 4. Tổng, trung bình và các thống kê số học
+## 4. Sum, Mean, and Arithmetic Statistics
 
-### Tổng và trung bình
+### Sum and Mean
 
-Công thức là sum = Σ a[i] và mean = sum/n với n > 0. Dùng long cho biến cộng dồn int trong Java để tránh tràn int, đồng thời tránh chia nguyên:
+The formulas are `sum = Σ a[i]` and `mean = sum / n` for `n > 0`. Use `long` for the accumulator of `int` values in Java to avoid `int` overflow, and also avoid integer division:
 
 ~~~java
 long sum = 0;
@@ -108,13 +108,13 @@ for (int x : values) {
 double mean = (double) sum / values.length;
 ~~~
 
-Trong một int[] Java, độ dài mảng và miền giá trị int được giới hạn, nên tổng toán học tối đa của toàn mảng nằm trong miền long. Với dữ liệu đến từ luồng không giới hạn, hoặc khi cộng các long, phải xét tràn số riêng. Ép kiểu **sau** khi tổng int đã tràn không cứu được kết quả. Với dãy rỗng, mean không được xác định.
+In a Java `int[]`, the array length and `int` value range are bounded, so the maximum mathematical sum of the entire array fits within `long`. For data arriving from an unbounded stream, or when summing `long` values, overflow must be handled separately. Casting **after** an `int` sum has overflowed will not rescue the result. For an empty sequence, the mean is undefined.
 
-Mean rất nhạy với ngoại lệ: [1,2,3,100] có mean 26,5, không gần với phần lớn giá trị. Khi muốn đo “trung tâm”, đôi khi cần cả trung vị và thông tin về độ phân tán.
+The mean is very sensitive to outliers: `[1, 2, 3, 100]` has a mean of `26.5`, which is not close to most of the values. When measuring "center", you sometimes also need the median and dispersion metrics.
 
-### Phương sai và độ lệch chuẩn
+### Variance and Standard Deviation
 
-Với mean μ, phương sai tổng thể:
+With mean `μ`, population variance is:
 
 ~~~text
 variance_population = (Σ (a[i] - μ)^2) / n       (n > 0)
@@ -122,13 +122,13 @@ variance_sample     = (Σ (a[i] - μ)^2) / (n - 1) (n > 1)
 standard_deviation  = sqrt(variance)
 ~~~
 
-Phương sai mẫu dùng mẫu số n-1 theo định nghĩa ước lượng phương sai tổng thể phổ biến; phương sai tổng thể dùng n. Phải đặt tên rõ ràng, không trộn hai khái niệm. Với [4,-2,4,7,-2,4], mean = 2,5; tổng bình phương độ lệch = 67,5; phương sai tổng thể = 67,5/6 = **11,25**, phương sai mẫu = 67,5/5 = **13,5**.
+Sample variance uses denominator `n - 1` according to the standard unbiased estimator definition for population variance; population variance uses `n`. Name them clearly and do not mix the two concepts. With `[4, -2, 4, 7, -2, 4]`, `mean = 2.5`; sum of squared deviations is `67.5`; population variance is `67.5 / 6 = 11.25`, and sample variance is `67.5 / 5 = 13.5`.
 
-Một cách tính dễ hiểu gồm hai lượt: lượt một lấy mean, lượt hai cộng bình phương độ lệch. Khi dữ liệu là luồng hoặc muốn giảm sai số do trừ hai số lớn gần bằng nhau trong công thức E[x²]-E[x]², có thể dùng **thuật toán Welford**:
+A straightforward two-pass approach computes `mean` in pass one and sums squared deviations in pass two. When data is streaming or to reduce catastrophic cancellation from subtracting two large nearly-equal numbers in `E[x²] - E[x]²`, **Welford's algorithm** can be used:
 
 ~~~text
 count = 0, mean = 0, M2 = 0
-với mỗi x:
+for each x:
     count += 1
     delta = x - mean
     mean += delta / count
@@ -139,34 +139,34 @@ variance_population = M2 / count         (count > 0)
 variance_sample     = M2 / (count - 1)   (count > 1)
 ~~~
 
-M2 là tổng bình phương độ lệch được tích lũy có hiệu chỉnh khi mean thay đổi. Chỉ cần count, mean, M2: O(n) thời gian, O(1) bộ nhớ phụ. double vẫn có sai số làm tròn; nếu thống kê cần độ chính xác decimal hoặc phục vụ nghiệp vụ tài chính, phải quy định kiểu dữ liệu và cách làm tròn thích hợp.
+`M2` is the accumulated sum of squared deviations adjusted as `mean` changes. Only `count`, `mean`, and `M2` are needed: O(n) time, O(1) auxiliary space. `double` still has rounding error; if statistics require exact decimal precision or serve financial operations, an appropriate data type and rounding mode must be specified.
 
-### Trung vị và số phân biệt
+### Median and Distinct Elements
 
-Trung vị (median) của dãy đã sắp xếp là giá trị giữa nếu n lẻ; nếu n chẵn thì lấy trung bình hai giá trị giữa. Ví dụ sắp [4,-2,4,7,-2,4] thành [-2,-2,4,4,4,7], nên trung vị bằng 4.
+The median of a sorted sequence is the middle value if `n` is odd; if `n` is even, it is the average of the two middle values. For example, sorting `[4, -2, 4, 7, -2, 4]` gives `[-2, -2, 4, 4, 4, 7]`, so the median is `4`.
 
-Nếu chỉ cần trung vị một lần, sao chép rồi sắp xếp trong O(n log n) là cách đơn giản và không làm thay đổi dãy gốc. Khi lấy trung bình hai int lớn, đừng cộng bằng int trước khi chia vì dễ tràn; hãy dùng long hoặc double trung gian. Không thể suy ra trung vị chính xác chỉ từ min, max, sum và mean. Với luồng cần trung vị liên tục, hai heap là một phương án thường gặp nhưng có trạng thái và quy tắc cân bằng phức tạp hơn.
+If the median is only needed once, copying and sorting in O(n log n) is simple and leaves the original sequence unchanged. When averaging two large `int` values, do not add them as `int` before dividing, as that can overflow; use `long` or `double` as an intermediate. The exact median cannot be deduced from `min`, `max`, `sum`, and `mean` alone. For a stream needing a continuous median, two heaps are a common approach, though with more complex state and balancing rules.
 
-## 5. Bảng so sánh theo yêu cầu
+## 5. Comparison Table by Requirement
 
-| Yêu cầu | Trạng thái cần lưu | Thời gian với n phần tử | Bộ nhớ phụ |
+| Requirement | State to store | Time for `n` elements | Auxiliary space |
 | --- | --- | --- | --- |
-| Min, max, vị trí đầu tiên | Giá trị và chỉ số | O(n) | O(1) |
-| Tổng, mean | Tổng và đếm | O(n) | O(1) |
-| Mean, phương sai streaming | count, mean, M2 | O(n) | O(1) |
-| Tần suất mọi giá trị | Mảng đếm hoặc HashMap | O(n+R) hoặc O(n) kỳ vọng | O(R) hoặc O(u) |
-| Mốt | Tần suất + mode/modeCount | O(n) kỳ vọng với HashMap | O(u) |
-| Cực đại của từng tiền tố | Cực đại hiện tại và mảng kết quả | O(n) | O(n) nếu giữ các kết quả |
-| Trung vị một lần | Dãy sao chép đã sắp xếp | O(n log n) | O(n) với bản sao |
-| Tổng của q đoạn trên dãy tĩnh | Mảng prefix sums | Dựng O(n), hỏi O(1)/đoạn | O(n) |
+| Min, max, first index | Values and indices | O(n) | O(1) |
+| Sum, mean | Sum and count | O(n) | O(1) |
+| Streaming mean, variance | `count`, `mean`, `M2` | O(n) | O(1) |
+| Frequency of all values | Counting array or `HashMap` | O(n + R) or O(n) expected | O(R) or O(u) |
+| Mode | Frequencies + `mode`/`modeCount` | O(n) expected with `HashMap` | O(u) |
+| Prefix maxima | Current max and result array | O(n) | O(n) if storing results |
+| One-time median | Sorted copy of sequence | O(n log n) | O(n) for the copy |
+| Sums of `q` ranges on static sequence | Prefix sum array | Build O(n), query O(1)/range | O(n) |
 
-R là kích thước miền đếm, u là số giá trị phân biệt. Chi phí bộ nhớ của kết quả đầu ra được nêu riêng khi cần lưu nhiều kết quả.
+`R` is the counting domain size and `u` is the number of distinct values. Output memory cost is noted separately when multiple results must be stored.
 
-## 6. Ví dụ Java 17+: kết hợp nhiều thống kê trong một lượt
+## 6. Java 17+ Example: Combining Multiple Statistics in One Pass
 
-Chương trình tự chạy sau tính min/max và vị trí **đầu tiên**, sum, mean, phương sai tổng thể theo Welford, tần suất, số phần tử phân biệt, mốt có quy tắc hòa “chọn giá trị nhỏ nhất” và mảng cực đại của từng tiền tố. Đầu vào null/rỗng của hàm summarize bị từ chối rõ ràng.
+The following self-contained program computes `min`/`max` and their **first** indices, `sum`, `mean`, Welford population variance, frequencies, distinct element count, mode with the "pick smallest value" tie-breaker, and the prefix maxima array. `null`/empty inputs to `summarize` are explicitly rejected.
 
-Lưu thành **SequenceStatsDemo.java**:
+Save as **SequenceStatsDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -272,14 +272,14 @@ public class SequenceStatsDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa tệp, với JDK 17 trở lên:
+Compile and run in the directory containing the file, using JDK 17 or later:
 
 ~~~bash
 javac SequenceStatsDemo.java
 java SequenceStatsDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 min=-2 at 1; max=7 at 3
@@ -291,22 +291,22 @@ prefix max=[4, 4, 4, 7, 7, 7]
 empty: values must not be empty
 ~~~
 
-**Giải thích và chi phí:**
+**Explanation and costs:**
 
-- Với mỗi x, hai phép so sánh cập nhật cực trị, còn sum cộng dồn bằng long. Dấu so sánh nghiêm ngặt giữ vị trí đầu tiên dù có cực trị lặp.
-- counts.merge tăng tần suất. Cập nhật mode khi số lần xuất hiện tăng kỷ lục hoặc hòa nhưng giá trị nhỏ hơn mode hiện tại. Vì vậy kết quả không dựa vào thứ tự duyệt HashMap.
-- Biến mean và m2 được cập nhật bởi Welford. Hàm trả phương sai tổng thể m2/n, là 11,25 với ví dụ trên. Với n=1, phương sai tổng thể là 0.
-- Map.copyOf trả bản sao bảng tần suất không cho người gọi sửa trực tiếp. Mảng values ban đầu không bị thay đổi.
-- summarize có thời gian O(n) **kỳ vọng** và bộ nhớ O(u) với u khóa phân biệt. Nếu bỏ thống kê tần suất/mốt, các thống kê cực trị, sum và Welford chỉ cần O(1) bộ nhớ phụ.
-- prefixMax sinh một mảng độ dài n; mỗi vị trí i lưu max(a[0],...,a[i]), tổng thời gian O(n), bộ nhớ đầu ra O(n). Với dãy rỗng, hàm này trả mảng rỗng; còn summarize từ chối dãy rỗng vì min/mean không xác định theo hợp đồng đó.
+- For each `x`, two comparisons update the extrema, while `sum` accumulates in `long`. Strict comparisons keep the first position even when extrema repeat.
+- `counts.merge` increments frequency. `mode` is updated when the count hits a new record or ties with a smaller value than the current `mode`. Thus the result does not depend on `HashMap` iteration order.
+- `mean` and `m2` are updated via Welford's algorithm. The method returns population variance `m2 / n`, which is `11.25` for the example above. When `n = 1`, population variance is `0`.
+- `Map.copyOf` returns an unmodifiable copy of the frequency table so callers cannot mutate it directly. The original `values` array is not modified.
+- `summarize` takes O(n) **expected** time and O(u) space for `u` distinct keys. Without frequency/mode tracking, extrema, `sum`, and Welford statistics need only O(1) auxiliary space.
+- `prefixMax` produces an array of length `n`; each position `i` stores `max(a[0], ..., a[i])`, with O(n) total time and O(n) output space. For an empty sequence, it returns an empty array; whereas `summarize` rejects empty sequences because `min`/`mean` are undefined under its contract.
 
-Đây là ví dụ xử lý mảng int[] một luồng. Dữ liệu decimal, đa luồng hoặc nguồn đọc vô hạn có thể cần chính sách về kiểu số, đồng bộ và dung lượng khác.
+This example handles a single-threaded `int[]` array. Decimal data, multithreading, or infinite input streams may require different policies for numeric types, synchronization, and capacity.
 
-## 7. Dãy tĩnh, truy vấn đoạn và cửa sổ trượt
+## 7. Static Sequences, Range Queries, and Sliding Windows
 
-### Tổng đoạn khi dãy không thay đổi
+### Range Sums When the Sequence Does Not Change
 
-Nếu có q truy vấn “tổng từ l đến r”, dựng prefix sums:
+If there are `q` queries asking for "the sum from `l` to `r`", build prefix sums:
 
 ~~~text
 prefix[0] = 0
@@ -314,88 +314,88 @@ prefix[i+1] = prefix[i] + a[i]
 sum(l,r) = prefix[r+1] - prefix[l]    (0 <= l <= r < n)
 ~~~
 
-Dùng long[] nếu a[i] là int. Dựng trong O(n), trả một tổng đoạn O(1), bộ nhớ O(n). Trung bình đoạn có độ dài r-l+1 bằng sum(l,r)/(double)(r-l+1). Nếu dãy được cập nhật nhiều lần, prefix sums thường không thuận lợi vì một thay đổi ảnh hưởng nhiều tổng phía sau; có thể cân nhắc Fenwick tree hoặc segment tree nếu yêu cầu lớn hơn phạm vi thống kê cơ bản.
+Use `long[]` if `a[i]` is `int`. Building takes O(n), answering one range sum takes O(1), and space is O(n). The average of a segment of length `r - l + 1` is `sum(l, r) / (double) (r - l + 1)`. If the sequence is updated frequently, prefix sums are usually unfavorable because a single change affects many subsequent sums; consider a Fenwick tree or segment tree if requirements go beyond basic static statistics.
 
-### Cửa sổ độ dài k
+### Fixed-Length Windows of Size `k`
 
-Cửa sổ trượt gồm đúng k phần tử liên tiếp. Sau khi dịch sang phải một vị trí, một phần tử rời đi và một phần tử mới vào:
+A sliding window consists of exactly `k` contiguous elements. After shifting one position to the right, one element leaves and one new element enters:
 
-- **Tổng cửa sổ:** cộng phần tử vào và trừ phần tử ra, O(1) mỗi bước.
-- **Mean cửa sổ:** tổng cửa sổ chia k, O(1) mỗi bước sau khi cập nhật tổng.
-- **Tần suất cửa sổ:** tăng đếm của phần tử vào, giảm đếm phần tử ra, xóa khóa nếu tần suất về 0; O(1) kỳ vọng mỗi bước với HashMap.
-- **Min/max cửa sổ:** biến min/max đơn lẻ không đủ khi cực trị rời cửa sổ. Có thể dùng **monotonic deque** lưu chỉ số ứng viên, cho tổng O(n) thời gian qua mọi cửa sổ.
-- **Median cửa sổ:** phức tạp hơn, do cả chèn và xóa phần tử; cần cấu trúc duy trì thứ tự hoặc hai heap với xóa trễ phù hợp.
+- **Window sum:** add the entering element and subtract the leaving element, O(1) per step.
+- **Window mean:** window sum divided by `k`, O(1) per step after updating the sum.
+- **Window frequencies:** increment the entering element's count, decrement the leaving element's count, and remove the key if its count drops to `0`; O(1) expected per step with `HashMap`.
+- **Window min/max:** a single `min`/`max` variable is insufficient when the extremum leaves the window. A **monotonic deque** storing candidate indices can be used, achieving O(n) total time across all windows.
+- **Window median:** more complex, due to both insertions and deletions; requires an order-maintaining structure or two heaps with appropriate lazy deletion.
 
-Ví dụ a=[2,1,4,3,5], k=3: tổng từng cửa sổ là [7,8,12]; cực đại từng cửa sổ là [4,4,5]. Cần quy định k hợp lệ, chẳng hạn 1 ≤ k ≤ n; k=0 hoặc k>n là trường hợp phải xác định hành vi trước khi cài đặt.
+Example `a = [2, 1, 4, 3, 5]`, `k = 3`: window sums are `[7, 8, 12]`; window maxima are `[4, 4, 5]`. Valid values of `k` must be specified, e.g., `1 ≤ k ≤ n`; behavior for `k = 0` or `k > n` must be defined before implementing.
 
-### Trả lời nhiều truy vấn tần suất
+### Answering Multiple Frequency Queries
 
-Một truy vấn đơn lẻ có thể quét O(n). Nếu có q truy vấn tần suất trên cùng dãy và q rất lớn, dựng HashMap với chi phí O(n) kỳ vọng, sau đó mỗi truy vấn trung bình O(1). Nếu dãy đã sắp và không cập nhật, có thể dùng hai lần tìm kiếm nhị phân (lower bound và upper bound) để tìm số phần tử bằng x trong O(log n) mỗi truy vấn mà không cần bảng đếm.
+A single query can scan in O(n). If there are `q` frequency queries on the same sequence and `q` is very large, build a `HashMap` in O(n) expected time, after which each query takes O(1) average time. If the sequence is sorted and static, two binary searches (lower bound and upper bound) can find the number of elements equal to `x` in O(log n) per query without needing a frequency map.
 
-## 8. Những trường hợp biên cần nêu rõ
+## 8. Edge Cases to Specify Clearly
 
-| Tình huống | Hành vi và chú ý |
+| Situation | Behavior and considerations |
 | --- | --- |
-| Dãy rỗng | Min/max/mean/mode/median thường không được định nghĩa; phải từ chối hoặc dùng kiểu biểu diễn vắng mặt |
-| Một phần tử | Min=max=mode=giá trị đó, variance population=0; variance sample chưa được định nghĩa |
-| Toàn số âm | Max vẫn âm; tuyệt đối không mặc định max=0 |
-| Nhiều cực trị bằng nhau | Quy định lấy vị trí đầu, cuối hay tất cả |
-| Nhiều mode cùng tần suất | Quy định cách chọn, tránh phụ thuộc thứ tự Map |
-| Phần tử int rất lớn | Sum dùng long; tính trung vị hai số giữa nên tránh cộng int gây tràn |
-| Miền khóa lớn, thưa hoặc có số âm | Dùng HashMap hoặc nén miền; không truy cập trực tiếp mảng đếm bằng chỉ số âm |
-| Dữ liệu double có NaN/Infinity | Phải đặt chính sách trước; so sánh số thường với NaN không hành xử như với số hữu hạn |
-| Dữ liệu bị xóa/cập nhật | Min/max hoặc mode hiện tại đơn lẻ không đủ để suy ra trạng thái mới |
-| Nhiều luồng cập nhật chung | HashMap và biến thống kê thông thường không tự an toàn khi ghi đồng thời |
+| Empty sequence | Min/max/mean/mode/median are typically undefined; reject or use a type representing absence |
+| Single element | `Min = max = mode =` that value, population variance `= 0`; sample variance is undefined |
+| All negative numbers | Max is still negative; never default `max = 0` |
+| Multiple equal extrema | Specify whether to take the first, last, or all positions |
+| Multiple modes with same frequency | Specify selection rule; avoid depending on `Map` order |
+| Very large `int` elements | Use `long` for `sum`; when averaging two middle integers for median, avoid `int` addition overflow |
+| Large, sparse, or negative key domain | Use `HashMap` or coordinate compression; never index a counting array directly with negative numbers |
+| `double` data with `NaN`/`Infinity` | Set a policy upfront; standard numeric comparisons with `NaN` do not behave like finite numbers |
+| Elements deleted or updated | A single current `min`/`max` or `mode` cannot derive the new state |
+| Concurrent updates from multiple threads | Standard `HashMap` and statistic variables are not thread-safe under concurrent writes |
 
-Với double, sai số làm tròn là bình thường; trong kiểm thử, so sánh với một dung sai thích hợp thay vì đòi bằng tuyệt đối ở mọi trường hợp. Với tổng số nguyên có miền phù hợp, nên so sánh chính xác.
+With `double`, rounding error is normal; in tests, compare within an appropriate tolerance instead of demanding exact equality in all cases. For integer sums within an appropriate domain, use exact equality.
 
-Nếu chỉ cần min, max, mean và phương sai từ một luồng dữ liệu, có thể dùng O(1) trạng thái bằng các biến tích lũy; tần suất **chính xác cho mọi khóa** nói chung cần bộ nhớ theo số khóa phân biệt. Trung vị chính xác của luồng cũng không thể suy ra từ vài biến tổng hợp đơn giản.
+If only `min`, `max`, `mean`, and variance are needed from a data stream, O(1) state via accumulation variables suffices; **exact frequencies for all keys** generally require space proportional to the number of distinct keys. The exact median of a stream also cannot be derived from a few simple aggregate variables.
 
-## 9. Chứng minh tính đúng và sinh kiểm thử
+## 9. Proving Correctness and Generating Tests
 
-Viết hậu điều kiện trước khi chọn mã:
+Write postconditions before writing code:
 
-- Min là một phần tử của dãy và không lớn hơn phần tử nào; max cũng là phần tử của dãy và không nhỏ hơn phần tử nào.
-- Nếu trả firstMinIndex thì a[firstMinIndex] = min và mọi chỉ số nhỏ hơn không chứa min.
-- Sum đúng bằng tổng toán học của các phần tử; mean = sum/n khi n>0.
-- Với mọi giá trị x, frequency(x) đúng bằng số vị trí có a[i]=x; tổng các tần suất bằng n.
-- Mode có tần suất lớn nhất và thỏa quy tắc hòa.
-- PrefixMax[i] = max(a[0],...,a[i]) và không giảm khi i tăng.
-- Nếu trả phương sai phải ghi rõ đó là phương sai tổng thể hay mẫu.
+- `Min` is an element of the sequence and is no greater than any element; `max` is also an element of the sequence and is no smaller than any element.
+- If `firstMinIndex` is returned, `a[firstMinIndex] = min` and no smaller index holds `min`.
+- `Sum` equals the exact mathematical sum of the elements; `mean = sum / n` when `n > 0`.
+- For every value `x`, `frequency(x)` equals the exact number of positions where `a[i] = x`; the sum of all frequencies equals `n`.
+- `Mode` has the highest frequency and satisfies the tie-breaking rule.
+- `PrefixMax[i] = max(a[0], ..., a[i])` and is non-decreasing as `i` increases.
+- If variance is returned, state clearly whether it is population or sample variance.
 
-Bảng kiểm thử trọng yếu:
+Essential test table:
 
-| Đầu vào | Đáp án hoặc tính chất |
+| Input | Expected answer or property |
 | --- | --- |
-| [5] | Min=max=mode=5; sum=5; mean=5; phương sai tổng thể=0 |
-| [-9,-4,-7] | Max=-4, không phải 0 |
-| [2,2,1,1] | Mode=1 nếu quy tắc hòa lấy số nhỏ nhất |
-| [0,0,0] | Distinct=1; mode=0; phương sai=0 |
-| [Integer.MAX_VALUE,Integer.MAX_VALUE] | Sum=4294967294 (long) |
-| [4,-2,4,7,-2,4] | Min=-2 ở 1; max=7 ở 3; sum=15; mode=4; mean=2,5 |
-| [] và null | Thất bại theo hợp đồng, không trả một “min=0” giả |
+| `[5]` | `Min=max=mode=5`; `sum=5`; `mean=5`; population variance`=0` |
+| `[-9, -4, -7]` | `Max=-4`, not `0` |
+| `[2, 2, 1, 1]` | `Mode=1` if tie-breaker picks smallest value |
+| `[0, 0, 0]` | `Distinct=1`; `mode=0`; variance`=0` |
+| `[Integer.MAX_VALUE, Integer.MAX_VALUE]` | `Sum=4294967294` (`long`) |
+| `[4, -2, 4, 7, -2, 4]` | `Min=-2` at `1`; `max=7` at `3`; `sum=15`; `mode=4`; `mean=2.5` |
+| `[]` and `null` | Fails per contract, does not return a fake `"min=0"` |
 
-Có thể kiểm thử tính chất ngẫu nhiên: sau mỗi lần tăng tần suất, tổng các giá trị trong bảng đếm bằng số phần tử đã đọc; sau mỗi bước, min ≤ mọi phần tử đã xét ≤ max; prefixMax không giảm; và thống kê không sửa dãy nguồn. Với dữ liệu hữu hạn, mean lý tưởng nằm giữa min và max (chấp nhận sai số số thực phù hợp).
+You can run property-based tests on random inputs: after every frequency increment, the sum of counts in the map equals the number of elements read so far; after every step, `min ≤ every examined element ≤ max`; `prefixMax` is non-decreasing; and statistics do not mutate the source sequence. For finite data, the ideal mean lies between `min` and `max` (allowing appropriate floating-point tolerance).
 
-## 10. Sai lầm phổ biến
+## 10. Common Pitfalls
 
-1. **Khởi tạo cực trị sai:** max=0 hoặc min=0 làm sai dãy toàn âm/toàn dương.
-2. **Không xác định chính sách khi bằng nhau:** vị trí cực trị đầu tiên hay cuối cùng khác nhau do dấu < so với <=.
-3. **Nhầm số khóa với số phần tử:** HashMap.size() trả u, không trả n.
-4. **Dùng thứ tự duyệt HashMap để quyết định mode:** không có bảo đảm thứ tự và kết quả có thể không tái lập đúng chính sách hòa.
-5. **Dùng sum/n bằng số nguyên:** mất phần thập phân; ép kiểu trước khi chia.
-6. **Cộng bằng int rồi ép sang long:** phép cộng đã tràn trước khi ép; nên dùng biến sum kiểu long ngay từ đầu.
-7. **Quên dãy rỗng:** không thể đọc a[0] hoặc chia cho n=0 một cách đúng đắn.
-8. **Trộn phương sai mẫu và tổng thể:** mẫu số n-1 chỉ hợp lệ khi n>1 và có ý nghĩa thống kê riêng.
-9. **Dùng biến min/max đơn lẻ cho thao tác xóa:** không biết ứng viên kế tiếp khi giá trị cực trị biến mất.
-10. **Quá tối ưu hóa:** một bài chỉ cần min/max cuối cùng không cần heap, balanced tree hay bảng đếm.
+1. **Wrong extremum initialization:** `max = 0` or `min = 0` breaks all-negative or all-positive sequences.
+2. **Undefined tie-breaking policy:** first vs. last extremum position differs based on `<` versus `<=`.
+3. **Confusing key count with element count:** `HashMap.size()` returns `u`, not `n`.
+4. **Using `HashMap` iteration order to decide mode:** there is no order guarantee, and results may not reproducibly obey the tie-breaking policy.
+5. **Integer division in `sum / n`:** drops the fractional part; cast before dividing.
+6. **Adding with `int` then casting to `long`:** addition already overflowed before casting; use a `long sum` variable from the start.
+7. **Forgetting empty sequences:** `a[0]` cannot be read and division by `n = 0` is invalid.
+8. **Mixing sample and population variance:** denominator `n - 1` is only valid when `n > 1` and has a distinct statistical meaning.
+9. **Using single `min`/`max` variables under deletions:** unable to determine the next candidate when the extremum disappears.
+10. **Over-engineering:** a problem needing only the final `min`/`max` does not need a heap, balanced tree, or frequency map.
 
-## 11. Tự luyện
+## 11. Practice Exercises
 
-1. Viết hàm trả **vị trí đầu và cuối của giá trị lớn nhất**; tự xác định hành vi dãy rỗng, một phần tử, nhiều giá trị cực đại trùng nhau.
-2. Với [-3,2,-3,5,2,5], lập bảng tần suất và tìm mọi mode; sau đó áp dụng quy tắc hòa “chọn số nhỏ nhất”.
-3. Viết bộ thống kê streaming chỉ giữ min, max, long sum, count, mean và M2. Giải thích vì sao không cần lưu mọi phần tử.
-4. Cho [2,1,4,3,5] và k=3, tự tính sum, mean và max của từng cửa sổ; giải thích vì sao cập nhật tổng đơn giản hơn cập nhật max khi có phần tử rời cửa sổ.
-5. Có 100.000 giá trị và 100.000 truy vấn “x xuất hiện bao nhiêu lần?”. So sánh quét trực tiếp, HashMap và mảng đếm khi miền mọi giá trị đều thuộc [0,100].
+1. Write a function returning the **first and last positions of the maximum value**; define behavior for empty sequences, single elements, and multiple duplicate maxima.
+2. For `[-3, 2, -3, 5, 2, 5]`, build the frequency table and find all modes; then apply the "pick smallest value" tie-breaker.
+3. Write a streaming statistics tracker keeping only `min`, `max`, `long sum`, `count`, `mean`, and `M2`. Explain why all elements do not need to be stored.
+4. Given `[2, 1, 4, 3, 5]` and `k = 3`, compute `sum`, `mean`, and `max` for each window by hand; explain why updating `sum` is simpler than updating `max` when an element leaves the window.
+5. Given `100,000` values and `100,000` queries asking "how many times does `x` appear?", compare direct scanning, `HashMap`, and a counting array when all values fall within `[0, 100]`.
 
-**Ghi nhớ:** min/max, tổng, mean và phương sai có thể tính bằng trạng thái nhỏ khi duyệt tuần tự; tần suất và mode cần bộ đếm theo giá trị; trung vị hay thống kê cửa sổ động có thể cần sắp xếp hoặc cấu trúc hỗ trợ khác. Điều quyết định là **thao tác cần thực hiện, dữ liệu hợp lệ và bảo đảm đầu ra**.
+**Key takeaway:** `min`/`max`, sum, mean, and variance can be computed with small state in a sequential scan; frequencies and mode require value-based counters; medians or dynamic window statistics may require sorting or other supporting structures. The deciding factors are **the required operations, valid input domain, and output guarantees**.

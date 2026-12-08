@@ -1,79 +1,79 @@
-# Tự đọc một dự án Maven chưa quen bằng POM và các lệnh trợ giúp
+# Reading an Unfamiliar Maven Project Using Its POM and Helper Commands
 
-## 1. Mục tiêu của bài thực hành tổng hợp
+## 1. Objectives of This Comprehensive Practice
 
-Bạn vừa nhận một repository Java/Maven không có người bàn giao. Trước khi sửa lỗi, nâng thư viện hoặc chạy CI, hãy trả lời: **project tạo artifact gì, bao nhiêu module, quan hệ phụ thuộc ra sao, parent và BOM quản lý điều gì, plugins nào thực sự chạy, profile nào active, Java/Maven nào cần thiết, và lệnh nào kiểm chứng được điều gì?**
+You just inherited a Java/Maven repository with no handover. Before fixing bugs, upgrading libraries, or running CI, answer: **what artifacts does the project build, how many modules exist, what are the dependency relationships, what do parent and BOM manage, which plugins actually run, which profiles are active, which Java/Maven versions are required, and which command verifies what?**
 
-Một repository có thể `BUILD SUCCESS` ở module A trong khi unit tests của module B chưa được chạy. Tương tự, không thấy version trong child `<dependency>` chưa chắc POM lỗi vì parent `dependencyManagement` có thể cung cấp version.
+A repository can print `BUILD SUCCESS` on module A while module B's unit tests never ran. Likewise, omitting `<version>` in a child `<dependency>` is not necessarily a POM error because a parent's `dependencyManagement` may supply it.
 
-Bài học đi theo thứ tự **đọc cấu hình tĩnh → hiểu effective model → kiểm tra graph → chạy lifecycle trong môi trường an toàn → đối chiếu reports → viết báo cáo hiểu dự án**.
+This lesson follows the order **static config reading → understanding the effective model → checking the graph → running lifecycle in a safe environment → cross-checking reports → writing a project understanding report**.
 
-Sau khi hoàn thành, bạn có thể:
-- Đọc root/child POM, phân biệt aggregator với parent, GAV và `packaging`.
-- Đọc đúng `properties`, `dependencies`, `dependencyManagement`, `plugins`, `pluginManagement`, `profiles`, `repositories`, `pluginRepositories`, `distributionManagement`.
-- Sử dụng Maven Help Plugin: `active-profiles`, `all-profiles`, `effective-pom`, `effective-settings`, `evaluate`, `describe`.
-- Sử dụng Maven Dependency Plugin: `dependency:tree`, trực tiếp/bắc cầu, scopes và quản lý versions.
-- Hiểu `-pl`, `-am`, `-amd`, `-f`, `-N` và build một phần.
-- Xây project **Java 17** gồm **3 child modules/6 unit tests**, một application có stdout chính xác.
-- Tạo hồ sơ dự án: **known from files / observed from Maven / not verified**.
+Upon completion, you can:
+- Read root/child POMs, distinguishing aggregator from parent, GAV, and `packaging`.
+- Read `properties`, `dependencies`, `dependencyManagement`, `plugins`, `pluginManagement`, `profiles`, `repositories`, `pluginRepositories`, and `distributionManagement` accurately.
+- Use Maven Help Plugin: `active-profiles`, `all-profiles`, `effective-pom`, `effective-settings`, `evaluate`, `describe`.
+- Use Maven Dependency Plugin: `dependency:tree`, direct/transitive dependencies, scopes, and version management.
+- Understand `-pl`, `-am`, `-amd`, `-f`, `-N`, and partial builds.
+- Build a **Java 17** project with **3 child modules / 6 unit tests**, and an application with exact stdout.
+- Produce a project profile separating **known from files / observed from Maven / not verified**.
 
-### 1.1. Quy tắc an toàn khi nghiên cứu một repository chưa tin cậy
+### 1.1. Safety Rules When Inspecting an Untrusted Repository
 
-Không tự chạy `mvn install`, `mvn deploy`, `mvn verify` hoặc thậm chí `mvn validate` trước khi xem `pom.xml`, `.mvn/extensions.xml`, profiles và plugin executions. Một Maven goal có thể chạy mã plugin/extension, tải artifacts, ghi file, chạy shell, truy cập network hoặc service.
+Never run `mvn install`, `mvn deploy`, `mvn verify`, or even `mvn validate` before reviewing `pom.xml`, `.mvn/extensions.xml`, profiles, and plugin executions. A Maven goal can execute plugin/extension code, download artifacts, write files, spawn shell commands, or access networks/services.
 
-**Help Plugin cũng là code được thực thi**, có thể cần tải từ repository. Nếu chưa xác định trust:
-1. Mở file bằng viewer, không chạy script.
-2. Xem build plugins, extensions và CI shell commands.
-3. Không cấp production tokens/SSH credentials.
-4. Dùng sandbox/VM/container giới hạn quyền và network khi được phép.
-5. Chỉ chạy Maven goals sau khi review đúng mức.
-6. Không dùng `mvn deploy` để tìm remote repository; đọc `distributionManagement`.
-7. Không public raw `settings.xml`, effective settings hoặc `mvn -X` logs có thể chứa secrets.
+**Help Plugin is also executable code** and may download from a repository. Until trust is established:
+1. Open files in a viewer without executing scripts.
+2. Inspect build plugins, extensions, and CI shell commands.
+3. Never supply production tokens or SSH credentials.
+4. Use a restricted-privilege, network-limited sandbox/VM/container when authorized.
+5. Run Maven goals only after adequate review.
+6. Never run `mvn deploy` to discover remote repositories; read `distributionManagement`.
+7. Never publish raw `settings.xml`, effective settings, or `mvn -X` logs that may leak secrets.
 
-## 2. Quy trình khám phá một Maven project
+## 2. Process for Exploring a Maven Project
 
 ```text
-Repo mới
+New repo
   |
-  +--> [A] Đọc pom.xml, child POMs, .mvn/, CI YAML
-  |         Xác định roles / plugins / extensions / trust
+  +--> [A] Read pom.xml, child POMs, .mvn/, CI YAML
+  |         Identify roles / plugins / extensions / trust
   |
-  +--> [B] Đọc GAV, modules, properties, dependency management
-  |         Vẽ reactor graph, build goals, profiles
+  +--> [B] Read GAV, modules, properties, dependency management
+  |         Sketch reactor graph, build goals, profiles
   |
-  +--> [C] Kiểm tra Maven/JDK/Wrapper
-  |         Chỉ dùng binaries đã review
+  +--> [C] Check Maven/JDK/Wrapper
+  |         Use only reviewed binaries
   |
-  +--> [D] Help Plugin trong môi trường an toàn
+  +--> [D] Help Plugin in a safe environment
   |         active-profiles, effective-pom, evaluate, describe
   |
   +--> [E] Dependency Plugin
   |         dependency:tree, scopes, mediation
   |
-  +--> [F] Test/verify với đúng modules đã chọn
-  |         Đọc test reports + Reactor Summary
+  +--> [F] Test/verify on selected modules
+  |         Inspect test reports + Reactor Summary
   |
-  +--> [G] Ghi findings, những phần không được chạy và risk
+  +--> [G] Record findings, unverified parts, and risks
 ```
 
-| Câu hỏi | Xem từ tĩnh | Đối chiếu bằng Maven |
+| Question | Read statically | Cross-check with Maven |
 | --- | --- | --- |
-| Project chính là gì? | Root GAV, packaging | `help:evaluate` |
-| Bao nhiêu modules? | `<modules>` | Reactor Build Order |
-| Java version nào? | Compiler/Toolchains/Enforcer | `mvn -version` |
-| Profile nào chạy? | Profiles trong POM/settings | `help:active-profiles` |
-| Plugin nào chạy? | Executions và lifecycle bindings | Build log/plugin goal |
-| Dependency version nào? | Parent/BOM/management | Effective POM, tree |
-| Test nào chạy? | Surefire/Failsafe config | XML reports và test count |
-| CI có chạy full không? | Workflow command, `-pl` | Reactor Summary |
-| Repository ở đâu? | POM repositories, settings mirrors | Resolve logs |
-| Chưa biết gì? | Kết quả đọc + assumptions | Ghi NOT VERIFIED |
+| What is the main project? | Root GAV, packaging | `help:evaluate` |
+| How many modules? | `<modules>` | Reactor Build Order |
+| Which Java version? | Compiler/Toolchains/Enforcer | `mvn -version` |
+| Which profile runs? | Profiles in POM/settings | `help:active-profiles` |
+| Which plugins run? | Executions and lifecycle bindings | Build log / plugin goal |
+| Which dependency versions? | Parent/BOM/management | Effective POM, tree |
+| Which tests run? | Surefire/Failsafe config | XML reports and test count |
+| Does CI run the full build? | Workflow command, `-pl` | Reactor Summary |
+| Where are repositories? | POM repositories, settings mirrors | Resolution logs |
+| What remains unknown? | Reading findings + assumptions | Mark `NOT VERIFIED` |
 
-**Không biến dữ liệu chỉ dự đoán từ POM thành “đã kiểm chứng”.** Một test chỉ PASS nếu nó thực sự được chạy, không phải vì thư mục test tồn tại.
+**Never turn numbers merely predicted from the POM into "verified."** A test only PASSES if it actually executed, not merely because a test folder exists.
 
-## 3. Nhận diện root POM và cách tổ chức project
+## 3. Identifying the Root POM and Project Layout
 
-Dấu hiệu Maven thường gặp:
+Common Maven markers:
 
 ```text
 repository/
@@ -84,14 +84,14 @@ repository/
 │   └── extensions.xml
 ├── mvnw
 ├── mvnw.cmd
-├── src/                 (single-module, có thể có)
-├── module-a/            (multi-module, có thể có)
-└── .github/workflows/   (hoặc Jenkinsfile, .gitlab-ci.yml)
+├── src/                 (single-module, optional)
+├── module-a/            (multi-module, optional)
+└── .github/workflows/   (or Jenkinsfile, .gitlab-ci.yml)
 ```
 
-Các file không bắt buộc đều có. `pom.xml` là Maven project model. `.mvn/maven.config` có thể chứa args ảnh hưởng Maven command. `.mvn/extensions.xml` có thể nạp build extensions khi Maven khởi động. Maven Wrapper pin distribution nhưng không tự pin JDK/settings/plugins.
+Not every file is always present. `pom.xml` is the Maven project model. `.mvn/maven.config` may hold default CLI arguments affecting Maven invocations. `.mvn/extensions.xml` loads build extensions when Maven starts. Maven Wrapper pins the Maven distribution without pinning JDK/settings/plugins.
 
-### 3.1. GAV và packaging
+### 3.1. GAV and Packaging
 
 ```xml
 <groupId>dev.study</groupId>
@@ -100,35 +100,35 @@ Các file không bắt buộc đều có. `pom.xml` là Maven project model. `.m
 <packaging>pom</packaging>
 ```
 
-GAV = `dev.study:unknown-project-lab:1.0.0-SNAPSHOT`. Packaging `pom` thường cho parent/aggregator; packaging `jar` của child ràng buộc compiler, surefire và jar goals vào lifecycle. Nếu child không khai báo groupId/version, kiểm tra parent inheritance trước khi coi là lỗi.
+GAV = `dev.study:unknown-project-lab:1.0.0-SNAPSHOT`. `pom` packaging typically indicates a parent/aggregator; `jar` packaging in children binds compiler, surefire, and jar goals to the lifecycle. If a child omits `groupId` or `version`, check parent inheritance before calling it an error.
 
-### 3.2. Aggregator khác parent
+### 3.2. Aggregator vs. Parent
 
-- **Aggregator:** khai báo `<modules>` với relative paths để reactor thu thập projects.
-- **Parent:** được child tham chiếu qua `<parent>`, cung cấp properties, management, plugins và các cấu hình kế thừa.
-- Một root POM có thể làm cả hai vai trò, nhưng aggregation và inheritance **không đồng nghĩa**.
-- Một child có thể kế thừa parent từ remote repository mà parent đó không nằm trong reactor; một module được aggregator liệt kê cũng có thể dùng parent khác.
+- **Aggregator:** declares `<modules>` with relative paths so the reactor collects projects.
+- **Parent:** referenced by children via `<parent>`, supplying inherited properties, management, plugins, and configuration.
+- One root POM can play both roles, yet aggregation and inheritance are **not synonymous**.
+- A child can inherit a parent from a remote repository outside the reactor; conversely, a module listed by an aggregator can inherit a different parent.
 
-### 3.3. Maven reactor sort
+### 3.3. Maven Reactor Sort
 
-Maven reactor **collect → sort → build**. Sorting dùng dependency/parent/plugin/extension relationships thực tế, không mặc định theo thứ tự `<modules>`. Một entry chỉ nằm trong dependencyManagement **không tạo dependency edge**.
+The Maven reactor **collects → sorts → builds**. Sorting uses real dependency, parent, plugin, and extension relationships, not blindly the order in `<modules>`. An entry present only in `dependencyManagement` **creates no dependency edge**.
 
-Ví dụ checkout-cli phụ thuộc catalog-core; catalog-core phải được build trước checkout-cli, kể cả khi root `<modules>` liệt kê checkout-cli trước.
+For example, `checkout-cli` depends on `catalog-core`; `catalog-core` must build before `checkout-cli`, even if root `<modules>` lists `checkout-cli` first.
 
-## 4. Đọc 10 phần quan trọng trong POM
+## 4. Reading 10 Key Sections of a POM
 
-1. **Coordinates:** groupId, artifactId, version và packaging; xác định artifact identity.
-2. **Parent:** GAV parent và `relativePath`; xác định inherited settings và location.
-3. **Modules:** relative module paths trong aggregator, build scope của reactor.
-4. **Properties:** Java target, encoding, plugin/dependency version aliases; properties có thể bị override.
+1. **Coordinates:** `groupId`, `artifactId`, `version`, and `packaging`; defines artifact identity.
+2. **Parent:** parent GAV and `relativePath`; identifies inherited settings and location.
+3. **Modules:** relative module paths in the aggregator; reactor build scope.
+4. **Properties:** Java target, encoding, plugin/dependency version aliases; properties can be overridden.
 5. **Dependencies:** direct dependencies, `scope`, `type`, `classifier`, `optional`, `exclusions`.
-6. **DependencyManagement:** version/scope/config cho dependencies thực sự được khai báo; BOM import nằm ở đây.
-7. **Build Plugins:** plugin goals/executions, phase bindings và side effects.
-8. **PluginManagement:** pin versions/config **khi plugin được dùng**, không tự chạy mọi goal.
-9. **Profiles:** activeByDefault, `-P`, JDK/OS/property/file activation và hiệu ứng lên model.
-10. **Repositories/Distribution:** `<repositories>`, `<pluginRepositories>` nguồn tải artifacts; `<distributionManagement>` là đích publish, không phải lệnh để thử.
+6. **DependencyManagement:** version/scope/config defaults for dependencies actually declared; BOM imports go here.
+7. **Build Plugins:** plugin goals/executions, phase bindings, and side effects.
+8. **PluginManagement:** pins versions/config **when a plugin is used**; does not execute every goal automatically.
+9. **Profiles:** `activeByDefault`, `-P`, JDK/OS/property/file activation, and effects on the model.
+10. **Repositories/Distribution:** `<repositories>`, `<pluginRepositories>` are download sources; `<distributionManagement>` is the publish target, not a command to test lightly.
 
-### 4.1. dependencyManagement không giống dependencies
+### 4.1. `dependencyManagement` Is Not `dependencies`
 
 ```xml
 <dependencyManagement>
@@ -142,7 +142,7 @@ Ví dụ checkout-cli phụ thuộc catalog-core; catalog-core phải được b
 </dependencyManagement>
 ```
 
-Đây chỉ là **quản lý version**. Nếu child muốn dùng catalog-core phải có:
+This is only **version management**. If a child needs `catalog-core`, it must declare:
 
 ```xml
 <dependencies>
@@ -153,63 +153,63 @@ Ví dụ checkout-cli phụ thuộc catalog-core; catalog-core phải được b
 </dependencies>
 ```
 
-Version bỏ trống ở child sẽ được quản lý. Nếu child **không có** dependency declaration thì catalog-core không được tự thêm vào classpath.
+The omitted version in the child is supplied by management. If the child **has no** dependency declaration, `catalog-core` is never added to its classpath.
 
-BOM `type=pom`/`scope=import` trong dependencyManagement cũng chỉ cung cấp version management, không tự thêm runtime JAR.
+A BOM (`type=pom`/`scope=import`) inside `dependencyManagement` likewise provides version management only, never adding runtime JARs automatically.
 
-### 4.2. pluginManagement khác plugins
+### 4.2. `pluginManagement` vs. `plugins`
 
-Trong `<build><pluginManagement>`, version/compiler config dùng khi plugin được invoked qua default lifecycle hoặc explicit declaration. Với jar packaging, Surefire test goal mặc định bind vào `test` nên version quản lý có thể áp dụng dù không thấy child khai báo plugin trực tiếp.
+Inside `<build><pluginManagement>`, version/compiler settings apply when a plugin is invoked by the default lifecycle or explicit declaration. With `jar` packaging, Surefire's `test` goal binds to `test` by default, so managed configuration/versions apply even if the child does not list Surefire directly.
 
-Khi đọc `<build><plugins>`, xem `<executions><execution><phase>` để biết Maven chạy goal ở phase nào. Một Exec/Antrun/custom goal bind `validate` là lý do `mvn validate` **không mặc nhiên read-only**.
+When reading `<build><plugins>`, inspect `<executions><execution><phase>` to see when Maven runs a goal. An Exec/Antrun/custom goal bound to `validate` is why `mvn validate` **is not guaranteed read-only**.
 
-### 4.3. Profiles và settings
+### 4.3. Profiles and Settings
 
-Profiles trong POM hoặc settings có thể active qua `-Pci`, `<activeByDefault>`, JDK/OS, property hoặc file existence. User settings thường ở `~/.m2/settings.xml`; global settings đi kèm Maven installation.
+Profiles in POMs or settings can activate via `-Pci`, `<activeByDefault>`, JDK/OS, property, or file existence. User settings normally sit in `~/.m2/settings.xml`; global settings come with the Maven installation.
 
-`help:active-profiles` cho thấy profiles thật, còn `help:effective-pom` cho thấy tác động của chúng tới model. Đừng đoán từ tên “dev”/“ci”. Settings cũng có thể cung cấp mirrors, servers/proxy và local repository khác nhau giữa máy cá nhân, IDE và CI.
+`help:active-profiles` reveals actual active profiles, while `help:effective-pom` reveals their effects on the model. Never guess from names like `"dev"` or `"ci"`. Settings can also define mirrors, servers/proxies, and local repository locations that differ across laptops, IDEs, and CI.
 
-## 5. Bảng lệnh khám phá và rủi ro
+## 5. Discovery Commands and Risks Table
 
-| Lệnh | Trả lời câu hỏi | Rủi ro cần lưu ý |
+| Command | Question answered | Risk to note |
 | --- | --- | --- |
-| `mvn -version` | Maven/JDK đang dùng | Dùng executable tin cậy |
-| `java -version` | Java trong shell | Có thể khác Maven runtime |
-| `help:active-profiles` | Profiles nào đang active | Maven plugin invocation |
-| `help:all-profiles` | Profiles nào được khai báo | Có thể resolve plugin |
-| `help:effective-pom` | Effective build model | Output lớn, có nội bộ |
-| `help:effective-settings` | User/global settings merge | Có dữ liệu nhạy cảm |
-| `help:evaluate` | Giá trị một expression | Không in secret properties |
-| `help:describe` | Goal/params của plugin | Plugin resolution |
+| `mvn -version` | Maven/JDK in use | Use a trusted executable |
+| `java -version` | Java in shell | May differ from Maven runtime |
+| `help:active-profiles` | Which profiles are active | Invokes Maven plugin |
+| `help:all-profiles` | Which profiles are declared | May resolve plugin |
+| `help:effective-pom` | Effective build model | Verbose output, contains internal details |
+| `help:effective-settings` | Merged user/global settings | Contains sensitive info |
+| `help:evaluate` | Value of an expression | Never print secret properties |
+| `help:describe` | Plugin goal/parameters | Resolves plugin |
 | `dependency:tree` | Resolved dependency graph | Resolution/network/cache |
-| `mvn validate` | Model và bound validate goals | Có thể chạy custom plugins |
-| `mvn test` | Unit tests | Chạy test code |
-| `mvn verify` | Các phase/goals tới verify | Có thể chạy IT/quality gates |
-| `mvn install` | Ghi artifacts vào local repo | Có side effects |
-| `mvn deploy` | Publish remote | Cần authorization riêng |
+| `mvn validate` | Model and `validate`-bound goals | Can run custom plugins |
+| `mvn test` | Unit tests | Executes test code |
+| `mvn verify` | Phases/goals up to `verify` | Can run ITs/quality gates |
+| `mvn install` | Writes artifacts to local repo | Has side effects |
+| `mvn deploy` | Publishes remotely | Needs explicit authorization |
 
-CLI options hay gặp: `-B` batch mode, `-ntp` bỏ transfer progress, `-N` non-recursive, `-f` starting POM, `-Pci` profile, `-Dkey=value` property, `-s` user settings, `-pl` selected modules, `-am` upstream, `-amd` downstream, `-rf` resume theo reactor order.
+Common CLI flags: `-B` batch mode, `-ntp` suppress transfer progress, `-N` non-recursive, `-f` starting POM, `-Pci` profile, `-Dkey=value` property, `-s` user settings, `-pl` selected modules, `-am` upstream, `-amd` downstream, `-rf` resume in reactor order.
 
-## 6. Maven Help Plugin — câu hỏi nào dùng goal nào?
+## 6. Maven Help Plugin — Which Goal Answers Which Question?
 
-Các ví dụ dùng **maven-help-plugin 3.5.2** để ghim version. Chỉ thực thi khi repository/plugin source đã được review.
+Examples pin **maven-help-plugin 3.5.2**. Run only once the repository/plugin source is reviewed.
 
-### 6.1. Active profiles
+### 6.1. Active Profiles
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 mvn -B -ntp -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 ```
 
-Hai lệnh giúp so profiles mặc định và khi chọn `ci`. Đây là profiles thực sự áp dụng, khác với việc chỉ thấy profile block trong source POM.
+Comparing both shows default active profiles vs. with `ci` selected. These are the actually active profiles, unlike merely spotting a `<profile>` block in the source POM.
 
-### 6.2. All profiles
+### 6.2. All Profiles
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:all-profiles
 ```
 
-Liệt kê các profiles có sẵn và active/inactive. Không dùng output này để khẳng định mọi profile đều active.
+Lists available profiles and active/inactive state. Do not cite this output to claim all profiles are active.
 
 ### 6.3. Effective POM
 
@@ -218,25 +218,25 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true
 ```
 
-Effective POM bao gồm inheritance, interpolation, profiles và plugin/dependency management. `-Dverbose=true` thêm comments mô tả nguồn của từng phần XML.
+Effective POM resolves inheritance, interpolation, profiles, and plugin/dependency management. `-Dverbose=true` adds comments showing the source of each XML block.
 
-Để xem riêng root:
+To inspect only root:
 
 ```bash
 mvn -B -ntp -N org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom
 ```
 
-**-N giới hạn root POM, không thay thế effective POM của child**. Ở multi-module project, output của goal có thể dài; phải xác định đúng project đang đọc.
+**`-N` limits to the root POM and does not replace a child's effective POM.** In multi-module projects, full output can be large; identify which project section you are reading.
 
-### 6.4. Effective settings
+### 6.4. Effective Settings
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings
 ```
 
-Dùng để xem user/global settings sau merge: mirror, proxies, server IDs, repositories và local repo. **Không bật `showPasswords=true`, không chia sẻ raw effective settings hoặc `mvn -X` logs**; có thể chứa endpoint và secret/property nội bộ dù một số fields được che.
+Inspects merged user/global settings: mirrors, proxies, server IDs, repositories, and local repo. **Never pass `showPasswords=true`, and never share raw effective settings or `mvn -X` logs**; they may expose internal endpoints or secrets even when some fields are masked.
 
-### 6.5. Evaluate một expression
+### 6.5. Evaluate an Expression
 
 ```bash
 mvn -q -N org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.groupId -DforceStdout
@@ -244,44 +244,44 @@ mvn -q -N org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression
 mvn -q -N org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Đối với property mẫu của lab:
+For the lab's sample property:
 
 ```bash
 mvn -q -N org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=inspection.environment -DforceStdout
 mvn -q -N -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=inspection.environment -DforceStdout
 ```
 
-Dự kiến `dev` và `ci` nếu không bị settings/CLI khác can thiệp.
+Expect `dev` and `ci` respectively when no settings/CLI overrides intervene.
 
-### 6.6. Describe plugin goal
+### 6.6. Describe a Plugin Goal
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:describe -Dplugin=org.apache.maven.plugins:maven-surefire-plugin:3.5.2 -Dgoal=test -Ddetail=true
 ```
 
-Goal này hiển thị tên, mô tả, default phase và các parameters của Surefire `test`. **Nó không tự chạy unit tests**. Nếu POM/CI dùng một tham số plugin lạ, tra help:describe hoặc docs version-specific trước khi sửa.
+Displays the name, description, default phase, and parameters of Surefire `test`. **It does not run unit tests.** When a POM/CI passes an unfamiliar plugin parameter, consult `help:describe` or version-specific docs before changing it.
 
-## 7. Maven Dependency Plugin: đọc cây phụ thuộc đã resolve
+## 7. Maven Dependency Plugin: Reading the Resolved Dependency Tree
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Có thể lọc theo nhóm:
+Filter by group:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=dev.study
 ```
 
-Hoặc xuất JSON:
+Or export JSON:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -DoutputType=json -DoutputFile=dependency-tree.json
 ```
 
-Plugin 3.11.0 hỗ trợ output JSON. Không phải mọi version cũ hỗ trợ cùng flags.
+Plugin 3.11.0 supports JSON output. Older versions may not support identical flags.
 
-Ví dụ **rút gọn mang tính khái niệm**, không phải raw tree hoàn chỉnh:
+**Conceptual condensed excerpt**, not raw full tree output:
 
 ```text
 dev.study:checkout-cli:jar:1.0.0-SNAPSHOT
@@ -290,15 +290,15 @@ dev.study:checkout-cli:jar:1.0.0-SNAPSHOT
    ... JUnit transitive dependencies ...
 ```
 
-- `compile` khác `test` trong classpath/scope.
-- Tree thể hiện direct/transitive dependencies sau mediation.
-- Version trong tree có thể đến từ parent/BOM.
-- Tree không mô tả plugin execution hoặc cross-service HTTP/event contracts.
-- Tree có thể cần tải artifacts. **Một invocation `verify` không tự `install` internal artifacts** xuống local repository; tree trong invocation mới có thể fail resolution nếu thiếu snapshots.
+- `compile` differs from `test` in classpath/scope.
+- The tree shows direct/transitive dependencies post-mediation.
+- Versions in the tree may originate from parent/BOM.
+- The tree does not describe plugin executions or cross-service HTTP/event contracts.
+- The tree can trigger artifact downloads. **A `verify` run does not automatically `install` internal artifacts** into the local repository; a standalone `dependency:tree` invocation may fail resolution if snapshots are absent.
 
-## 8. Dự án hoàn chỉnh Java 17 để học cách đọc
+## 8. Complete Java 17 Project to Practice Reading
 
-Tạo một thư mục mới. Ba child modules: catalog-core là provider, checkout-cli là consumer, report-tools độc lập.
+Create a new directory. Three child modules: `catalog-core` is the provider, `checkout-cli` is the consumer, and `report-tools` is independent.
 
 ```text
 unknown-project-lab/
@@ -320,9 +320,9 @@ unknown-project-lab/
         └── test/java/dev/study/report/ReportLabelTest.java
 ```
 
-Graph: **checkout-cli → catalog-core**; report-tools độc lập. Root là aggregator + parent.
+Graph: **`checkout-cli` → `catalog-core`**; `report-tools` is independent. Root is aggregator + parent.
 
-### 8.1. Root pom.xml
+### 8.1. Root `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -335,7 +335,7 @@ Graph: **checkout-cli → catalog-core**; report-tools độc lập. Root là ag
     <version>1.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <!-- Consumer đứng trước provider để minh họa reactor sort -->
+    <!-- Consumer listed before provider to illustrate reactor sort -->
     <modules>
         <module>checkout-cli</module>
         <module>report-tools</module>
@@ -411,16 +411,16 @@ Graph: **checkout-cli → catalog-core**; report-tools độc lập. Root là ag
 </project>
 ```
 
-Đọc POM:
-- `packaging=pom` và `<modules>`: aggregator.
-- Child `<parent>` tới root: parent.
-- dependencyManagement chỉ quản lý catalog-core/JUnit versions.
-- pluginManagement quản lý Compiler/Surefire/JAR versions/config.
-- `inspection.environment` dùng **chỉ để exercise Help Plugin**, không làm stdout ứng dụng đổi.
-- dev activeByDefault; -Pci chọn ci.
-- Không có Failsafe/JaCoCo/Checkstyle executions trong lab; không giả vờ verify chạy những gates đó.
+Reading the POM:
+- `packaging=pom` and `<modules>`: aggregator.
+- Child `<parent>` pointing to root: parent.
+- `dependencyManagement` manages only `catalog-core`/JUnit versions.
+- `pluginManagement` manages Compiler/Surefire/JAR versions/config.
+- `inspection.environment` is used **only to exercise Help Plugin** and does not alter application stdout.
+- `dev` is `activeByDefault`; `-Pci` selects `ci`.
+- No Failsafe/JaCoCo/Checkstyle executions exist in the lab; never pretend `verify` ran those gates.
 
-### 8.2. catalog-core/pom.xml
+### 8.2. `catalog-core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -446,7 +446,7 @@ Graph: **checkout-cli → catalog-core**; report-tools độc lập. Root là ag
 </project>
 ```
 
-### 8.3. checkout-cli/pom.xml
+### 8.3. `checkout-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -476,9 +476,9 @@ Graph: **checkout-cli → catalog-core**; report-tools độc lập. Root là ag
 </project>
 ```
 
-checkout-cli khai báo catalog-core **without version** vì parent đã quản lý. Scope không ghi nên mặc định **compile**.
+`checkout-cli` declares `catalog-core` **without version** because the parent manages it. Scope is omitted, defaulting to **compile**.
 
-### 8.4. report-tools/pom.xml
+### 8.4. `report-tools/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -504,13 +504,13 @@ checkout-cli khai báo catalog-core **without version** vì parent đã quản l
 </project>
 ```
 
-report-tools cùng parent nhưng **không có internal dependency** vào hai modules còn lại.
+`report-tools` shares the same parent yet **has no internal dependency** on either sibling module.
 
-## 9. Java 17 sources và sáu unit tests
+## 9. Java 17 Sources and Six Unit Tests
 
-### 9.1. PriceMath.java
+### 9.1. `PriceMath.java`
 
-Tệp `catalog-core/src/main/java/dev/study/catalog/PriceMath.java`:
+File `catalog-core/src/main/java/dev/study/catalog/PriceMath.java`:
 
 ```java
 package dev.study.catalog;
@@ -529,11 +529,11 @@ public final class PriceMath {
 }
 ```
 
-`Math.multiplyExact` ném ArithmeticException khi overflow, tránh tràn số nguyên âm thầm.
+`Math.multiplyExact` throws `ArithmeticException` on overflow, preventing silent integer wraparound.
 
-### 9.2. PriceMathTest.java
+### 9.2. `PriceMathTest.java`
 
-Tệp `catalog-core/src/test/java/dev/study/catalog/PriceMathTest.java`:
+File `catalog-core/src/test/java/dev/study/catalog/PriceMathTest.java`:
 
 ```java
 package dev.study.catalog;
@@ -557,11 +557,11 @@ class PriceMathTest {
 }
 ```
 
-**2 unit tests** cho provider module.
+**2 unit tests** for the provider module.
 
-### 9.3. CheckoutApp.java
+### 9.3. `CheckoutApp.java`
 
-Tệp `checkout-cli/src/main/java/dev/study/checkout/CheckoutApp.java`:
+File `checkout-cli/src/main/java/dev/study/checkout/CheckoutApp.java`:
 
 ```java
 package dev.study.checkout;
@@ -582,15 +582,15 @@ public final class CheckoutApp {
 }
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 CHECKOUT_TOTAL=45
 ```
 
-### 9.4. CheckoutAppTest.java
+### 9.4. `CheckoutAppTest.java`
 
-Tệp `checkout-cli/src/test/java/dev/study/checkout/CheckoutAppTest.java`:
+File `checkout-cli/src/test/java/dev/study/checkout/CheckoutAppTest.java`:
 
 ```java
 package dev.study.checkout;
@@ -613,11 +613,11 @@ class CheckoutAppTest {
 }
 ```
 
-**2 unit tests** trong consumer module.
+**2 unit tests** in the consumer module.
 
-### 9.5. ReportLabel.java
+### 9.5. `ReportLabel.java`
 
-Tệp `report-tools/src/main/java/dev/study/report/ReportLabel.java`:
+File `report-tools/src/main/java/dev/study/report/ReportLabel.java`:
 
 ```java
 package dev.study.report;
@@ -637,11 +637,11 @@ public final class ReportLabel {
 }
 ```
 
-report-tools độc lập với catalog-core.
+`report-tools` is independent of `catalog-core`.
 
-### 9.6. ReportLabelTest.java
+### 9.6. `ReportLabelTest.java`
 
-Tệp `report-tools/src/test/java/dev/study/report/ReportLabelTest.java`:
+File `report-tools/src/test/java/dev/study/report/ReportLabelTest.java`:
 
 ```java
 package dev.study.report;
@@ -666,34 +666,34 @@ class ReportLabelTest {
 }
 ```
 
-**2 unit tests**. Tổng: **6 JUnit tests** trên cả 3 Java modules.
+**2 unit tests**. Total: **6 JUnit tests** across all 3 Java modules.
 
-## 10. Tự đọc lab trước khi build: suy ra được gì?
+## 10. Reading the Lab Before Building: What Can Be Inferred?
 
-| Thuộc tính | Kết luận từ POM/source |
+| Attribute | Conclusion from POM/source |
 | --- | --- |
 | Root GAV | `dev.study:unknown-project-lab:1.0.0-SNAPSHOT` |
-| Root packaging | pom |
-| Root vai trò | aggregator + parent |
-| Java modules | catalog-core, checkout-cli, report-tools |
-| Internal dependency | checkout-cli → catalog-core |
+| Root packaging | `pom` |
+| Root roles | aggregator + parent |
+| Java modules | `catalog-core`, `checkout-cli`, `report-tools` |
+| Internal dependency | `checkout-cli` → `catalog-core` |
 | Java target | 17 |
-| JUnit | Jupiter 5.11.4 từ dependencyManagement |
+| JUnit | Jupiter 5.11.4 from `dependencyManagement` |
 | Compiler Plugin | 3.14.1 |
 | Surefire Plugin | 3.5.2 |
 | JAR Plugin | 3.4.2 |
-| Default profile | dev |
-| Optional profile | ci |
-| Số tests dự kiến | 6 |
-| Stdout dự kiến | CHECKOUT_TOTAL=45 |
-| Failsafe/JaCoCo | Chưa cấu hình |
-| Publish target | Không khai báo distributionManagement |
+| Default profile | `dev` |
+| Optional profile | `ci` |
+| Expected test count | 6 |
+| Expected stdout | `CHECKOUT_TOTAL=45` |
+| Failsafe/JaCoCo | Not configured |
+| Publish target | No `distributionManagement` declared |
 
-Đây là **các kết luận đọc tĩnh**, không phải những phép đo đã chạy.
+These are **static-reading conclusions**, not executed measurements.
 
-### 10.1. Hỏi Maven Help Plugin
+### 10.1. Querying Maven Help Plugin
 
-Từ root trong môi trường được duyệt:
+From root in an approved environment:
 
 ```bash
 mvn -version
@@ -701,30 +701,30 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true
 ```
 
-Tìm version catalog-core của checkout-cli và JUnit 5.11.4, plugin versions và release 17. Lệnh effective-pom trên reactor có thể in nhiều projects; đừng lấy root effective POM thay cho child model.
+Look for `checkout-cli`'s `catalog-core` version and JUnit 5.11.4, plugin versions, and release 17. `effective-pom` on a reactor prints multiple projects; do not confuse the root effective POM with a child's model.
 
-### 10.2. Đọc property có profile
+### 10.2. Reading Profile-Dependent Properties
 
 ```bash
 mvn -q -N org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=inspection.environment -DforceStdout
 mvn -q -N -Pci org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=inspection.environment -DforceStdout
 ```
 
-Khi không có settings/CLI override, giá trị dự kiến lần lượt là **dev** và **ci**. Java code không dùng property này, nên stdout ứng dụng không đổi giữa hai profile.
+With no settings/CLI overrides, expected values are **`dev`** and **`ci`** respectively. Java code does not read this property, so application stdout stays identical across both profiles.
 
-## 11. Build đầy đủ trong lab và xác minh
+## 11. Full Build in the Lab and Verification
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Dự kiến:
-- catalog-core: **2 tests**.
-- checkout-cli: **2 tests**.
-- report-tools: **2 tests**.
-- Tổng **6 tests**, 0 failures, Maven BUILD SUCCESS.
+Expected:
+- `catalog-core`: **2 tests**.
+- `checkout-cli`: **2 tests**.
+- `report-tools`: **2 tests**.
+- Total **6 tests**, 0 failures, Maven `BUILD SUCCESS`.
 
-Log rút gọn minh họa (không phải toàn bộ output):
+Condensed illustrative log (not full output):
 
 ```text
 catalog-core ... Tests run: 2, Failures: 0
@@ -733,14 +733,14 @@ report-tools  ... Tests run: 2, Failures: 0
 BUILD SUCCESS
 ```
 
-Reports ở:
+Reports at:
 - `catalog-core/target/surefire-reports/`
 - `checkout-cli/target/surefire-reports/`
 - `report-tools/target/surefire-reports/`
 
-Chỉ ghi “đã chạy” nếu file XML/log xác nhận tests thực sự chạy.
+Only report "executed" once XML files/logs confirm the tests actually ran.
 
-### 11.1. Chạy Java main
+### 11.1. Running Java Main
 
 Linux/macOS:
 
@@ -754,119 +754,119 @@ Windows PowerShell/cmd:
 java -cp "checkout-cli/target/classes;catalog-core/target/classes" dev.study.checkout.CheckoutApp
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 CHECKOUT_TOTAL=45
 ```
 
-Không mặc định dùng `java -jar checkout-cli/target/checkout-cli-1.0.0-SNAPSHOT.jar`, vì POM chưa cấu hình Main-Class và fat JAR. Chạy classpath giúp thấy rõ hai modules cần thiết.
+Do not assume `java -jar checkout-cli/target/checkout-cli-1.0.0-SNAPSHOT.jar` works, as the POM configures neither `Main-Class` nor a fat JAR. Running via classpath clearly exposes the two required modules.
 
-## 12. Build một phần và lỗi ẩn
+## 12. Partial Builds and Hidden Failures
 
 ```bash
 mvn -B -ntp -pl :checkout-cli -am clean verify
 ```
 
-Maven chọn checkout-cli và upstream catalog-core; report-tools **NOT SELECTED**. Chỉ **4 tests** của hai modules được chạy.
+Maven selects `checkout-cli` and upstream `catalog-core`; `report-tools` is **NOT SELECTED**. Only **4 tests** from those two modules run.
 
-### 12.1. Mutation test chứng minh partial green
+### 12.1. Mutation Test Proving a Partial Green Build
 
-Trong **lab**, sửa tạm một test ở `ReportLabelTest.java`:
+In the **lab**, temporarily break one test in `ReportLabelTest.java`:
 
-Từ:
+From:
 
 ```java
 assertEquals("REPORT:PAYMENT",
         ReportLabel.normalize(" payment "));
 ```
 
-sang:
+to:
 
 ```java
 assertEquals("REPORT:OTHER",
         ReportLabel.normalize(" payment "));
 ```
 
-Giá trị thực vẫn REPORT:PAYMENT nên test của report-tools FAIL khi chạy. Nhưng `mvn -pl :checkout-cli -am clean verify` **có thể PASS** vì report-tools bị loại. Khi chạy full `mvn clean verify`, failure sẽ được phát hiện.
+The actual value remains `REPORT:PAYMENT`, so `report-tools`'s test FAILS when run. Yet `mvn -pl :checkout-cli -am clean verify` **can still PASS** because `report-tools` was excluded. Running full `mvn clean verify` catches the failure.
 
-**Khôi phục expected REPORT:PAYMENT và full verify lại trước commit.** Bài này minh họa rằng một build partial SUCCESS không nói gì về modules chưa chạy.
+**Restore expected `REPORT:PAYMENT` and run full verify again before committing.** This demonstrates that a partial `BUILD SUCCESS` says nothing about unselected modules.
 
-### 12.2. Không có -am thì sao?
+### 12.2. What Happens Without `-am`?
 
 ```bash
 mvn -B -ntp -pl :checkout-cli clean verify
 ```
 
-Nếu catalog-core chưa được install vào local repo, dependency resolution có thể FAIL. Nếu có bản SNAPSHOT cũ, Maven có thể dùng binary stale, không phản ánh source checkout hiện tại.
+If `catalog-core` is not yet installed in the local repo, dependency resolution can FAIL. If an old `SNAPSHOT` exists there, Maven can silently pick up the stale binary instead of the current source checkout.
 
-Với project nhiều modules, `-am` kéo upstream source projects trong reactor; không kéo các modules độc lập hoặc mọi downstream consumers.
+In multi-module projects, `-am` pulls upstream source projects inside the reactor; it does not pull external independent modules or downstream consumers.
 
-## 13. Đọc dependency tree của lab
+## 13. Reading the Lab's Dependency Tree
 
 ```bash
 mvn -B -ntp -pl :checkout-cli -am org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Trong tree của checkout-cli, cần nhận diện:
-- catalog-core 1.0.0-SNAPSHOT compile.
-- JUnit Jupiter 5.11.4 test.
+In `checkout-cli`'s tree, recognize:
+- `catalog-core` `1.0.0-SNAPSHOT` `compile`.
+- JUnit Jupiter `5.11.4` `test`.
 - JUnit transitive dependencies.
-- Không có report-tools vì checkout-cli không phụ thuộc module đó.
+- `report-tools` is absent because `checkout-cli` does not depend on it.
 
-**Chú ý resolution:** một lệnh `mvn verify` không tự install internal artifacts; invocation dependency:tree tách biệt có thể không resolve được catalog-core nếu local repo chưa có. Trong lab được tin cậy, có thể chạy `mvn install` sau khi xem goals để điền local repository; không tự thực hiện bước này trong repo chưa được review.
+**Resolution note:** `mvn verify` does not automatically `install` internal artifacts; a standalone `dependency:tree` invocation may fail to resolve `catalog-core` if absent from the local repo. In a trusted lab, you can run `mvn install` after reviewing goals to populate the local repository; never run that unreviewed in an untrusted repo.
 
-## 14. Chẩn đoán lỗi theo đúng layer
+## 14. Diagnosing Errors by the Right Layer
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First check |
 | --- | --- |
-| Missing POM | Working dir và `-f` |
-| Parent POM không resolve | Parent GAV, `relativePath`, settings |
-| Dependency version missing | Parent/BOM dependencyManagement |
+| Missing POM | Working dir and `-f` |
+| Parent POM fails to resolve | Parent GAV, `relativePath`, settings |
+| Missing dependency version | Parent/BOM `dependencyManagement` |
 | Java 17 unsupported | Maven runtime JDK, Compiler/Toolchains |
-| Plugin goal không chạy | Effective POM, packaging, executions |
-| Surefire không tìm test | Naming, JUnit engine, skip flags |
-| CI 401/403 | Mirror/server IDs và token scope, không in token |
-| Plugin không tải | pluginRepositories, proxy, offline |
-| Local PASS nhưng CI FAIL | Settings, profile, JDK, cache, CLI args |
-| Report khác giữa modules | Reactor selection và phase dừng |
-| Tree internal artifact unresolved | Local repo chưa có SNAPSHOT hoặc sai GAV |
-| BUILD SUCCESS nhưng module khác FAIL | Partial build không chọn module |
-| Test fail nhưng không có JUnit XML | Compile/lifecycle chưa tới tests hoặc fork crash |
+| Plugin goal does not run | Effective POM, packaging, executions |
+| Surefire finds no tests | Naming, JUnit engine, skip flags |
+| CI 401/403 | Mirror/server IDs and token scope; never print tokens |
+| Plugin fails to download | `pluginRepositories`, proxy, offline |
+| Local PASSES yet CI FAILS | Settings, profile, JDK, cache, CLI args |
+| Reports differ across modules | Reactor selection and stopping phase |
+| Tree internal artifact unresolved | Local repo lacks SNAPSHOT or wrong GAV |
+| `BUILD SUCCESS` yet another module broken | Partial build omitted that module |
+| Test fails yet no JUnit XML | Failed in compile/lifecycle before tests or fork crash |
 
-Quy trình:
-1. Ghi Maven/JDK version, command, starting POM.
-2. Xem error gốc và module trong Reactor Summary.
-3. Xác định plugin goal/phase lỗi.
-4. So active profiles/effective POM.
-5. Kiểm tra tree, settings/mirrors nếu lỗi dependency.
-6. Xem reports của test thực sự được chạy.
-7. Sửa nguyên nhân, rerun cùng scope, ghi bằng chứng.
+Process:
+1. Record Maven/JDK versions, command, starting POM.
+2. Read the root error and failing module in the Reactor Summary.
+3. Identify the failing plugin goal/phase.
+4. Compare active profiles and effective POM.
+5. Check tree and settings/mirrors for dependency errors.
+6. Inspect reports of tests that actually ran.
+7. Fix root cause, re-run same scope, capture evidence.
 
-**Đừng bật `mvn -X` và upload raw debug log làm bước đầu.** Nó có thể chứa private URLs/system properties/credentials.
+**Never enable `mvn -X` and upload raw debug logs as a first step.** It can leak private URLs, system properties, and credentials.
 
-## 15. IDE, CI và Maven CLI có thể khác nhau
+## 15. IDE, CI, and Maven CLI Can Differ
 
-IDE có thể dùng bundled Maven, importer JDK, runner JDK, user settings, active profiles hoặc native JUnit runner riêng. CI có thể dùng Maven Wrapper/runner image khác, `-s` settings, `-Pci`, `-DskipTests`, `-pl` hoặc credentials tạm.
+An IDE may use bundled Maven, importer JDK, runner JDK, custom user settings, active profiles, or its own native JUnit runner. CI may use a different Maven Wrapper/runner image, `-s` settings, `-Pci`, `-DskipTests`, `-pl`, or temporary credentials.
 
-Khi so:
-- `mvn -version` và Maven Wrapper version.
-- Java chạy Maven, compiler/toolchain target.
-- Active profiles và effective POM.
-- User/global settings và mirror/repository IDs.
-- Exact Maven invocation/selected modules.
-- Test reports, count, failures, skipped.
-- Plugin versions và artifact outputs.
+When comparing:
+- `mvn -version` and Maven Wrapper version.
+- Java running Maven, compiler/toolchain target.
+- Active profiles and effective POM.
+- User/global settings and mirror/repository IDs.
+- Exact Maven invocation / selected modules.
+- Test reports, counts, failures, skipped.
+- Plugin versions and artifact outputs.
 
-**Một IDE test run không tự chứng minh Failsafe/Checkstyle/JaCoCo goals đã chạy trong CI.** Đọc cấu hình từng môi trường.
+**An IDE test run does not prove Failsafe/Checkstyle/JaCoCo goals ran in CI.** Inspect each environment's actual configuration.
 
-## 16. Mẫu báo cáo bàn giao dự án
+## 16. Project Handover Report Template
 
-Dưới đây là **báo cáo kỳ vọng của lab**, không phải Maven auto-report. Khi dùng cho repo thật, chỉ đổi sang “observed” sau khi có logs/reports.
+Below is the **expected lab report**, not an auto-generated Maven report. For a real repository, mark items as "observed" only after collecting logs and reports.
 
 ```text
 Repo: unknown-project-lab
-Git commit: ghi SHA thực tế nếu có
+Git commit: record actual SHA if available
 Root GAV: dev.study:unknown-project-lab:1.0.0-SNAPSHOT
 Packaging: pom
 Roles: aggregator + parent
@@ -906,83 +906,83 @@ Not verified:
   actual CI-specific plugins, cross-service contracts
 ```
 
-Trong báo cáo sản xuất, có ba cột:
-- **Known from source**: đã đọc POM/file, chưa chạy.
-- **Observed from tools**: Maven/JDK versions, effective model, test reports, exit code.
-- **Unknown / follow-up**: cần owner giải thích hoặc kiểm tra thêm.
+In a production report, keep three columns:
+- **Known from source**: read from POM/files, not yet executed.
+- **Observed from tools**: Maven/JDK versions, effective model, test reports, exit codes.
+- **Unknown / follow-up**: needs owner clarification or further checks.
 
-Không để mật khẩu/token vào tài liệu. Nếu dùng links tới CI, chỉ chia sẻ trong phạm vi quyền.
+Never place passwords/tokens in documentation. If linking to CI runs, share within authorized boundaries only.
 
-## 17. Bài tập tự luyện
+## 17. Self-Study Exercises
 
-1. Phân biệt aggregator và parent Maven.
-2. GAV là gì? Packaging ảnh hưởng default goals thế nào?
-3. Vì sao một dependency thiếu version vẫn có thể đúng?
-4. Vì sao dependencyManagement không tự thêm thư viện?
-5. pluginManagement có tự chạy mọi plugin goal không?
-6. `mvn validate` có luôn an toàn trong repo lạ không?
-7. Cách biết profile nào active?
-8. `help:all-profiles` khác `help:active-profiles` ra sao?
-9. Khi nào cần `help:effective-pom -Dverbose=true`?
-10. Tại sao không gửi raw effective-settings?
-11. `help:evaluate` giải quyết vấn đề gì?
-12. Dùng `help:describe` đọc Surefire parameters.
-13. Tạo root POM và ba child POMs trong lab.
-14. Xác nhận checkout-cli phụ thuộc catalog-core.
-15. Dựng đầy đủ 6 Java files trong lab.
-16. Chạy full reactor và xác nhận **6 tests**.
-17. Chạy CheckoutApp và xác nhận `CHECKOUT_TOTAL=45`.
-18. Chạy `-pl :checkout-cli -am verify`, lý giải vì sao có **4 tests**.
-19. Vì sao report-tools bị bỏ qua?
-20. Cố ý làm ReportLabelTest FAIL và so full/partial.
-21. Khôi phục mutation và verify lại.
-22. Nếu -pl không -am dùng SNAPSHOT cũ, rủi ro là gì?
-23. `dependency:tree` khác POM declarations thế nào?
-24. Tại sao tree có thể fail do thiếu internal artifacts?
-25. Phân biệt test, verify, install, deploy.
-26. Vì sao CLI và IDE có thể cho kết quả khác?
-27. Khi CI lỗi 401/403, cách chẩn đoán không lộ token?
-28. Khi Maven reports không tồn tại, có thể kết luận tests PASS không?
-29. Viết bản đồ reactor và tài liệu known/observed/unknown cho repo thực.
-30. Nêu các hành động cần phê duyệt trước khi chạy trong repo lạ.
+1. Distinguish Maven aggregator vs. parent.
+2. What is a GAV? How does `packaging` affect default goals?
+3. Why can a dependency omitting `<version>` still be valid?
+4. Why does `dependencyManagement` not add a library automatically?
+5. Does `pluginManagement` run every plugin goal automatically?
+6. Is `mvn validate` always safe on an unfamiliar repo?
+7. How do you check which profiles are active?
+8. How does `help:all-profiles` differ from `help:active-profiles`?
+9. When is `help:effective-pom -Dverbose=true` useful?
+10. Why should raw `effective-settings` never be shared publicly?
+11. What problem does `help:evaluate` solve?
+12. Use `help:describe` to read Surefire's parameters.
+13. Create the root POM and three child POMs in the lab.
+14. Confirm `checkout-cli` depends on `catalog-core`.
+15. Write all 6 Java files in the lab.
+16. Run the full reactor and verify **6 tests**.
+17. Run `CheckoutApp` and verify `CHECKOUT_TOTAL=45`.
+18. Run `-pl :checkout-cli -am verify` and explain why there are **4 tests**.
+19. Why was `report-tools` skipped?
+20. Intentionally break `ReportLabelTest` and compare full vs. partial runs.
+21. Revert the mutation and re-verify.
+22. If running `-pl` without `-am` picks up a stale `SNAPSHOT`, what is the risk?
+23. How does `dependency:tree` differ from raw POM declarations?
+24. Why can `tree` fail due to missing internal artifacts?
+25. Distinguish `test`, `verify`, `install`, and `deploy`.
+26. Why can CLI and IDE yield different results?
+27. On CI 401/403 errors, how do you diagnose without leaking tokens?
+28. When Maven test reports are absent, can you conclude tests PASSED?
+29. Write a reactor map and a known/observed/unknown report for a real repo.
+30. List approvals required before executing commands in an unfamiliar repo.
 
-## 18. Checklist kết thúc khám phá
+## 18. Discovery Completion Checklist
 
-- [ ] Root POM, GAV, packaging đã rõ.
-- [ ] Aggregator/parent/module boundaries đã được xác nhận.
-- [ ] Dependencies và management/BOM được phân biệt.
-- [ ] Plugin bindings và build side effects đã được review.
-- [ ] Maven/JDK/Wrapper versions đã được ghi rõ.
-- [ ] Profiles đang active đã được kiểm tra.
-- [ ] Effective POM/settings được xem trong môi trường an toàn.
-- [ ] Dependency tree và cache limitations đã được hiểu.
-- [ ] CI command/selected modules/skip flags đã được ghi nhận.
-- [ ] Surefire/Failsafe/quality gates đã được phân biệt.
-- [ ] Tests thật sự chạy có reports và số lượng đáng tin.
-- [ ] Partial build không bị báo nhầm là full verification.
-- [ ] Không chạy deploy/release trong giai đoạn khám phá.
-- [ ] Không public credentials/settings/raw debug logs.
-- [ ] Báo cáo có known/observed/unknown và next steps.
+- [ ] Root POM, GAV, and packaging understood.
+- [ ] Aggregator/parent/module boundaries confirmed.
+- [ ] Dependencies distinguished from management/BOM.
+- [ ] Plugin bindings and build side effects reviewed.
+- [ ] Maven/JDK/Wrapper versions recorded clearly.
+- [ ] Active profiles inspected.
+- [ ] Effective POM/settings inspected in a safe environment.
+- [ ] Dependency tree and cache limitations understood.
+- [ ] CI command, selected modules, and skip flags noted.
+- [ ] Surefire, Failsafe, and quality gates distinguished.
+- [ ] Actual tests ran with trustworthy reports and counts.
+- [ ] Partial builds not misreported as full verification.
+- [ ] No deploy/release executed during discovery.
+- [ ] No credentials, settings, or raw debug logs made public.
+- [ ] Report documents known/observed/unknown and next steps.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**Tự đọc một dự án Maven** là quá trình nối dữ liệu từ POM, effective model, dependency graph và evidence từ lifecycle execution.
+**Reading an unfamiliar Maven project** means connecting data across the POM, effective model, dependency graph, and lifecycle execution evidence.
 
-- POM trả lời **khai báo gì**.
-- Help Plugin trả lời **cấu hình nào có hiệu lực**.
-- Dependency Plugin trả lời **dependency graph sau resolution**.
-- Maven logs/test reports cho thấy **mô-đun nào và goal nào thực sự chạy**.
-- Security/trust review quyết định **được phép thực thi gì**, không phải Maven tự bảo đảm an toàn.
+- The POM answers **what is declared**.
+- Help Plugin answers **what configuration takes effect**.
+- Dependency Plugin answers **what the resolved dependency graph looks like**.
+- Maven logs and test reports show **which modules and goals actually ran**.
+- Security/trust review decides **what is safe to execute**, rather than assuming Maven guarantees safety.
 
-Lab Java 17 minh họa **3 modules, 6 JUnit tests**, còn build checkout + upstream chỉ có **4 tests**. Java app in:
+The Java 17 lab demonstrates **3 modules, 6 JUnit tests**, while building `checkout` + upstream runs **4 tests**. The Java app prints:
 
 ```text
 CHECKOUT_TOTAL=45
 ```
 
-Khi bạn tách rõ **cấu hình tĩnh, kết quả đã chạy và những điều chưa được kiểm chứng**, bạn đã đủ cơ sở để tiếp tục làm việc trên một Maven project chưa quen.
+Once you cleanly separate **static configuration, observed execution results, and unverified areas**, you have a solid foundation to work safely on an unfamiliar Maven project.
 
-## 20. Nguồn Apache Maven chính thức
+## 20. Official Apache Maven Sources
 
 - [Maven POM Reference](https://maven.apache.org/pom.html)
 - [Maven Multi-Module Reactor Guide](https://maven.apache.org/guides/mini/guide-multiple-modules.html)

@@ -1,61 +1,61 @@
-# Kiểm thử logic đơn vị và build chức năng bằng Gradle TestKit
+# Unit Testing Logic and Functional Build Testing with Gradle TestKit
 
-## 1. Vì sao Gradle plugin cần nhiều tầng kiểm thử?
+## 1. Why does a Gradle plugin need multiple testing layers?
 
-Một Gradle plugin có thể chứa cả logic Java thuần, cấu hình Gradle Project, custom task type và các thao tác thực thi task. Chỉ kiểm tra một hàm Java bằng JUnit chưa đủ bảo đảm plugin thực sự hoạt động khi người dùng viết `plugins { id '...' }` trong `build.gradle`. Ngược lại, chỉ chạy một build chức năng (functional build) cho mọi trường hợp sẽ chậm, khó khoanh vùng lỗi và không thuận tiện để kiểm tra tất cả nhánh logic.
+A Gradle plugin can contain pure Java logic, Gradle `Project` configuration, custom task types, and task execution actions. Testing a Java function with JUnit alone does not guarantee the plugin actually works when users write `plugins { id '...' }` in `build.gradle`. Conversely, running a full functional build for every edge case is slow, makes pinpointing failures harder, and is inconvenient for testing every logic branch.
 
-Bài thuộc **Build Tool Gradle → Phát triển plugin**, tập trung vào hai trụ cột:
+This lesson belongs to **Build Tool Gradle → Plugin Development**, focusing on two pillars:
 
-- **Unit tests:** kiểm tra logic nhỏ bằng JUnit 5, không cần khởi động một Gradle build mới. Khi cần kiểm tra plugin configuration, có thể dùng `ProjectBuilder` để tạo Project nhẹ và xác minh tasks/extensions được đăng ký.
-- **Functional tests:** dùng **Gradle TestKit** (API `GradleRunner`) tạo một project fixture, áp dụng plugin như người dùng thật, thực thi một hoặc nhiều Gradle tasks, rồi khẳng định output, task outcomes và kết quả thất bại/thành công.
+- **Unit tests:** test small units of logic with JUnit 5 without starting a new Gradle build. When verifying plugin configuration, `ProjectBuilder` can construct a lightweight `Project` and check registered tasks/extensions.
+- **Functional tests:** use **Gradle TestKit** (the `GradleRunner` API) to create a project fixture, apply the plugin like a real user, execute one or more Gradle tasks, and assert outputs, task outcomes, and expected failures/successes.
 
-Các tầng này bổ sung cho nhau, không thay thế nhau. Một task có thể được đăng ký chính xác trong ProjectBuilder nhưng lỗi tại `@TaskAction`, hoặc một task chạy tốt ở local nhưng thiếu annotation input/output làm hỏng caching. Vì vậy phải chọn loại test theo **điều cần chứng minh**.
+These layers complement rather than replace each other. A task might be registered properly in `ProjectBuilder` yet fail in `@TaskAction`, or run locally yet lack input/output annotations and break caching. Choose the test type based on **what needs to be proved**.
 
-**Sau bài này bạn sẽ làm được:**
+**After this lesson you will be able to:**
 
-1. Phân biệt unit, ProjectBuilder configuration, integration và functional tests.
-2. Tạo một **binary Gradle plugin Java 17+** bằng `java-gradle-plugin`, với logic thuần, managed extension và custom task.
-3. Viết unit tests JUnit Jupiter cho output, Unicode, invalid input.
-4. Dùng ProjectBuilder kiểm tra plugin apply, extension default và task wiring mà không gọi task actions.
-5. Dùng TestKit `GradleRunner` để chạy fixture thực, dùng `build()` cho thành công và `buildAndFail()` cho lỗi có chủ đích.
-6. Hiểu `withPluginClasspath()`, `pluginUnderTestMetadata`, `TaskOutcome`, TestKit directories và version compatibility.
-7. Tách functional tests thành task/source set riêng khi cần tốc độ CI và báo cáo độc lập.
-8. Tránh các lỗi phổ biến với `Project` trong task actions, test cache, version matrix, stdout và plugin resolution.
+1. Distinguish unit, `ProjectBuilder` configuration, integration, and functional tests.
+2. Create a **Java 17+ binary Gradle plugin** via `java-gradle-plugin`, with pure logic, a managed extension, and a custom task.
+3. Write JUnit Jupiter unit tests for output, Unicode, and invalid input.
+4. Use `ProjectBuilder` to verify plugin application, extension defaults, and task wiring without invoking task actions.
+5. Use TestKit `GradleRunner` to run real fixtures, calling `build()` for success and `buildAndFail()` for intentional failures.
+6. Understand `withPluginClasspath()`, `pluginUnderTestMetadata`, `TaskOutcome`, TestKit directories, and version compatibility.
+7. Separate functional tests into their own task/source set when CI speed and independent reports are needed.
+8. Avoid common pitfalls involving `Project` inside task actions, test caches, version matrices, stdout, and plugin resolution.
 
-Bài sử dụng **Groovy DSL** (`build.gradle`), **Java 17+**, **JUnit Jupiter 5.11.4**, và Gradle Wrapper tương thích. Những ví dụ gắn nhãn “mở rộng” hoặc “phương án thay thế” không được dán vào baseline nếu chưa làm đúng các bước chuyển đổi.
+This lesson uses **Groovy DSL** (`build.gradle`), **Java 17+**, **JUnit Jupiter 5.11.4**, and a compatible Gradle Wrapper. Examples labeled "extension" or "alternative" must not be pasted into the baseline without following the corresponding conversion steps.
 
-## 2. Chọn đúng tầng kiểm thử cho Gradle plugin
+## 2. Choosing the right testing layer for a Gradle plugin
 
-| Tầng | Đối tượng | Công cụ | Có chạy một Gradle build độc lập? | Có thực thi task actions? |
+| Layer | Subject | Tools | Runs an independent Gradle build? | Executes task actions? |
 | --- | --- | --- | --- | --- |
-| Unit logic thuần | Hàm format, parse, validate, mapping. | JUnit Jupiter/AssertJ/Mockito tùy nhu cầu. | **Không**. | Không. |
-| Unit cấu hình Project | Plugin có apply được, extension/task convention có đúng? | `ProjectBuilder` + JUnit. | **Không**; tạo model Project trong quá trình test. | Thông thường **không**. |
-| Integration logic | Nhiều classes, filesystem/service adapters, collaborators. | JUnit + test fixtures, fake services. | Không bắt buộc. | Có thể, nhưng không tự chứng minh plugin DSL hoạt động. |
-| Functional build | Consumer áp plugin bằng `plugins { }`, task chạy, file/report/output. | **Gradle TestKit + GradleRunner**. | **Có**, qua Tooling API. | **Có** khi task được chọn. |
-| Manual smoke | Dùng plugin trong một dự án mẫu thật. | Gradle Wrapper/Composite Build. | Có. | Có. |
+| Pure logic unit | Format, parse, validate, mapping functions. | JUnit Jupiter/AssertJ/Mockito as needed. | **No**. | No. |
+| Project configuration unit | Can plugin apply, are extension/task conventions right? | `ProjectBuilder` + JUnit. | **No**; builds Project model in the test process. | Normally **no**. |
+| Logic integration | Multiple classes, filesystem/service adapters, collaborators. | JUnit + test fixtures, fake services. | Not required. | Possible, yet does not prove plugin DSL works. |
+| Functional build | Consumer applies plugin via `plugins { }`, task runs, file/report/output. | **Gradle TestKit + GradleRunner**. | **Yes**, via Tooling API. | **Yes** when task is selected. |
+| Manual smoke | Using the plugin in a real sample project. | Gradle Wrapper/Composite Build. | Yes. | Yes. |
 
-**Quy tắc:** logic Java thuần nên được kiểm tra **nhanh và đầy đủ** bằng unit tests. Hành vi mà chỉ Gradle biết (plugin ID, managed extensions, task configuration, task outcomes, lifecycle, classpath, actual execution) cần **functional tests** hoặc kiểm tra bằng Gradle API phù hợp.
+**Rule:** pure Java logic should be tested **quickly and thoroughly** with unit tests. Behavior known only to Gradle (plugin IDs, managed extensions, task configuration, task outcomes, lifecycle, classpath, actual execution) needs **functional tests** or verification through the appropriate Gradle API.
 
-### 2.1. Vì sao ProjectBuilder không đủ?
+### 2.1. Why is ProjectBuilder not enough?
 
-`ProjectBuilder.builder().build()` tạo Project trong test JVM, giúp bạn apply plugin và inspect `Task`/`Extension` objects. Nhưng nó **không mô phỏng đầy đủ build lifecycle**, dependency resolution, project settings, execution order hay user-facing task outcomes như một build thực. Tài liệu Gradle nhấn mạnh `ProjectBuilder` phù hợp cấu hình; **GradleRunner** phù hợp functional behavior.
+`ProjectBuilder.builder().build()` constructs a `Project` inside the test JVM, letting you apply a plugin and inspect `Task`/`Extension` objects. However, it **does not simulate the full build lifecycle**, dependency resolution, project settings, execution ordering, or user-facing task outcomes of a real build. Gradle docs emphasize that `ProjectBuilder` fits configuration checks; **GradleRunner** fits functional behavior.
 
-### 2.2. Vì sao TestKit không thay hết unit tests?
+### 2.2. Why doesn't TestKit replace all unit tests?
 
-Một lần gọi `GradleRunner.build()` có thể cần startup Gradle, evaluate fixture, tạo classloaders và execute task graph. Một validator có 30 edge cases có thể được kiểm tra trong vài millisecond bằng JUnit mà không tạo 30 Gradle builds. Nếu lỗi phát sinh ở format/parse, unit tests cho thông báo trực tiếp hơn functional build logs.
+Each `GradleRunner.build()` call may start Gradle, evaluate the fixture, set up classloaders, and execute the task graph. A validator with 30 edge cases can be tested in a few milliseconds with JUnit without spawning 30 Gradle builds. When bugs occur in formatting/parsing, unit tests give more direct diagnostics than functional build logs.
 
-**Thiết kế tốt:** rút nghiệp vụ dễ kiểm tra ra các **pure Java classes** rồi cho task gọi chúng. Functional tests xác nhận toàn bộ đường từ plugin ID → extension → task property → task action → stdout/file output.
+**Good design:** extract testable business rules into **pure Java classes** invoked by the task. Functional tests verify the end-to-end path from plugin ID → extension → task property → task action → stdout/file output.
 
-## 3. Kiến trúc lab: một plugin, ba đối tượng kiểm thử
+## 3. Lab architecture: one plugin, three test targets
 
-Plugin mẫu có ID **`example.greeting`**, cung cấp:
+The sample plugin has ID **`example.greeting`**, providing:
 
-- `GreetingFormatter.format(String)`: logic Java thuần; trả về `Hello, Team!` và từ chối null/blank.
-- `GreetingExtension`: Gradle managed extension với `Property<String> recipient`, giá trị mặc định `Gradle`.
-- `GreetingTask`: custom task type có `@Input Property<String>` và `@TaskAction` in lời chào.
-- `GreetingPlugin`: đăng ký extension `greeting` và task `greet`; nối convention của task với extension bằng Provider/Property API.
+- `GreetingFormatter.format(String)`: pure Java logic; returns `Hello, Team!` and rejects null/blank.
+- `GreetingExtension`: Gradle managed extension with `Property<String> recipient`, default value `Gradle`.
+- `GreetingTask`: custom task type with `@Input Property<String>` and `@TaskAction` printing the greeting.
+- `GreetingPlugin`: registers extension `greeting` and task `greet`; wires the task's convention to the extension via the Provider/Property API.
 
-Luồng:
+Flow:
 
 ```text
 Consumer build.gradle
@@ -80,16 +80,16 @@ Gradle executes :greet
     +-- stdout "Hello, Team!"
 ```
 
-**Hai đường kiểm tra khác nhau:**
+**Two distinct verification paths:**
 
-1. Unit test gọi trực tiếp `GreetingFormatter.format`; ProjectBuilder inspect extension và task property.
-2. TestKit tạo một `build.gradle` trong thư mục tạm, request `example.greeting`, gọi `greet` thật và assert output + `TaskOutcome`.
+1. Unit tests call `GreetingFormatter.format` directly; `ProjectBuilder` inspects the extension and task property.
+2. TestKit creates a `build.gradle` in a temporary directory, requests `example.greeting`, actually invokes `greet`, and asserts output + `TaskOutcome`.
 
-## 4. Chuẩn bị môi trường và cấu trúc project
+## 4. Environment setup and project structure
 
-Cần JDK **17+**; Gradle Wrapper được pin ở một bản Gradle hỗ trợ JVM đang dùng (Gradle 9.x cần Gradle Daemon chạy Java 17+). Ví dụ dùng Groovy DSL; JUnit Jupiter và JUnit Platform Launcher tải từ Maven Central lần đầu, nên cần network hoặc dependency cache hợp lệ.
+Requires JDK **17+**; the Gradle Wrapper is pinned to a Gradle version supporting the JVM in use (Gradle 9.x requires the Gradle Daemon to run on Java 17+). Examples use Groovy DSL; JUnit Jupiter and JUnit Platform Launcher are fetched from Maven Central on first run, so network access or a valid dependency cache is required.
 
-Tạo cây thư mục:
+Create the directory tree:
 
 ```text
 greeting-gradle-plugin/
@@ -113,7 +113,7 @@ greeting-gradle-plugin/
         └── GreetingPluginFunctionalTest.java
 ```
 
-Gradle Wrapper files phải tồn tại từ `gradle init` hoặc được tạo bằng `gradle wrapper` từ một Gradle đã cài phù hợp. File `build.gradle` một mình **không tự sinh ra** các script `gradlew`/`gradlew.bat`.
+Gradle Wrapper files must come from `gradle init` or be generated with `gradle wrapper` using a suitable installed Gradle. `build.gradle` alone **does not automatically generate** `gradlew`/`gradlew.bat`.
 
 ### 4.1. File settings.gradle
 
@@ -121,7 +121,7 @@ Gradle Wrapper files phải tồn tại từ `gradle init` hoặc được tạo
 rootProject.name = 'greeting-gradle-plugin'
 ```
 
-### 4.2. File build.gradle hoàn chỉnh
+### 4.2. Complete build.gradle
 
 ```groovy
 plugins {
@@ -163,19 +163,19 @@ tasks.named('test', Test) {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `java-gradle-plugin` là plugin chính thức hỗ trợ phát triển Gradle binary plugins, áp dụng Java library behavior, thêm Gradle API cho compile và tích hợp TestKit.
-2. `gradlePlugin.plugins.greeting` đăng ký plugin ID `example.greeting` với Java implementation `example.plugin.GreetingPlugin`. Tên block `greeting` không phải plugin ID.
-3. `options.release=17` yêu cầu compiler tạo bytecode và giới hạn Java APIs ở Java 17. Nó không tự cài JDK; cần JDK compiler thích hợp.
-4. JUnit BOM `5.11.4` đồng bộ Jupiter và Platform versions, còn `junit-jupiter` cung cấp API/engine. Launcher dùng để Gradle chạy trên JUnit Platform ổn định.
-5. `useJUnitPlatform()` cho task `test` nhận `@Test` của JUnit Jupiter.
-6. `java-gradle-plugin` **tự thêm** `gradleTestKit()` vào test dependencies theo convention và tạo plugin-under-test metadata; lab không phải khai báo thêm `testImplementation gradleTestKit()` thủ công.
-7. Khi build plugin, Gradle còn có `pluginDescriptors`, `pluginUnderTestMetadata`, `validatePlugins`. Chúng phục vụ plugin registration, TestKit classpath và validation, không phải tất cả đều là những JUnit test cases.
+1. `java-gradle-plugin` is the official plugin supporting binary Gradle plugin development, applying Java library behavior, adding the Gradle API for compilation, and integrating TestKit.
+2. `gradlePlugin.plugins.greeting` registers plugin ID `example.greeting` with Java implementation `example.plugin.GreetingPlugin`. The block name `greeting` is not the plugin ID.
+3. `options.release=17` tells the compiler to target Java 17 bytecode and restrict Java APIs to Java 17. It does not install a JDK; an appropriate JDK compiler is still needed.
+4. JUnit BOM `5.11.4` aligns Jupiter and Platform versions, while `junit-jupiter` supplies the API/engine. Launcher ensures Gradle runs cleanly on JUnit Platform.
+5. `useJUnitPlatform()` tells the `test` task to discover JUnit Jupiter `@Test` methods.
+6. `java-gradle-plugin` **automatically adds** `gradleTestKit()` to test dependencies by convention and generates plugin-under-test metadata; the lab does not have to add `testImplementation gradleTestKit()` manually.
+7. When building the plugin, Gradle also provides `pluginDescriptors`, `pluginUnderTestMetadata`, and `validatePlugins`. They handle plugin registration, TestKit classpath, and validation—not all of them are JUnit test cases.
 
-**Không dùng `id 'java'` thay `java-gradle-plugin` trong lab này:** Java plugin thông thường không tự đăng ký plugin descriptors hoặc tích hợp TestKit metadata cho plugin-under-test.
+**Do not use `id 'java'` instead of `java-gradle-plugin` in this lab:** the plain Java plugin does not generate plugin descriptors or integrate TestKit metadata for the plugin-under-test.
 
-## 5. Mã production: logic thuần có thể unit test
+## 5. Production code: pure logic ready for unit testing
 
 ### 5.1. File src/main/java/example/plugin/GreetingFormatter.java
 
@@ -196,18 +196,18 @@ public final class GreetingFormatter {
 }
 ```
 
-**Vì sao tách class này?** Nó không import `Project`, `Task` hoặc TestKit. Hàm có input/output cụ thể, không đọc filesystem hay network, không phụ thuộc Gradle Daemon. Kiểm thử các nhánh null, blank, Unicode và happy path cực nhanh.
+**Why extract this class?** It imports no `Project`, `Task`, or TestKit types. The method has concrete inputs/outputs, reads no filesystem or network, and does not depend on the Gradle Daemon. Testing null, blank, Unicode, and happy-path branches is instantaneous.
 
-**Hành vi xác định:**
+**Deterministic behavior:**
 
-| Input | Hành vi |
+| Input | Behavior |
 | --- | --- |
-| `"Gradle"` | Trả `"Hello, Gradle!"`. |
-| `"Team"` | Trả `"Hello, Team!"`. |
-| `"Việt Nam"` | Trả `"Hello, Việt Nam!"`. |
-| `""`, `"   "`, `null` | Ném `IllegalArgumentException` với message `recipient must not be blank`. |
+| `"Gradle"` | Returns `"Hello, Gradle!"`. |
+| `"Team"` | Returns `"Hello, Team!"`. |
+| `"Việt Nam"` | Returns `"Hello, Việt Nam!"`. |
+| `""`, `"   "`, `null` | Throws `IllegalArgumentException` with message `recipient must not be blank`. |
 
-`String.isBlank()` là API Java 11+, hợp lệ với Java 17. Hàm cố ý **không trim** chuỗi nonblank: `format(" Team ")` giữ dấu cách; nếu yêu cầu nghiệp vụ cần trim, phải đổi đặc tả và unit tests tương ứng.
+`String.isBlank()` is a Java 11+ API, valid on Java 17. The method intentionally **does not trim** non-blank strings: `format(" Team ")` preserves whitespace; if business requirements demand trimming, update both the spec and corresponding unit tests.
 
 ### 5.2. File src/main/java/example/plugin/GreetingExtension.java
 
@@ -221,7 +221,7 @@ public abstract class GreetingExtension {
 }
 ```
 
-Đây là **Gradle managed abstract type**; Gradle tạo implementation khi plugin gọi `extensions.create(...)`. Không cần tự `new GreetingExtension()` hoặc viết constructor thủ công. `Property<String>` biểu diễn cấu hình có thể lấy provider/convention lazily.
+This is a **Gradle-managed abstract type**; Gradle creates the implementation when the plugin calls `extensions.create(...)`. Never call `new GreetingExtension()` or write a manual constructor. `Property<String>` models configuration whose provider/convention resolves lazily.
 
 ### 5.3. File src/main/java/example/plugin/GreetingTask.java
 
@@ -250,15 +250,15 @@ public abstract class GreetingTask extends DefaultTask {
 }
 ```
 
-**Tại sao cấu hình như thế?**
+**Why configure it this way?**
 
-- `@Input` đánh dấu `recipient` là input của task, giúp Gradle biết property nào ảnh hưởng đến behavior.
-- `Property<String>` là managed task property, không phải mutable field tự định nghĩa mà Gradle không nhìn thấy.
-- `@TaskAction` đánh dấu method được Gradle gọi khi task thực thi. Unit test một class thuần không chứng minh method này đã chạy.
-- `GreetingFormatter.format` được gọi từ TaskAction; nếu blank, task thất bại như yêu cầu.
-- `System.out.println` được dùng **chỉ trong ví dụ** để dễ kiểm tra exact stdout; trong plugin thật thường dùng `getLogger().lifecycle(...)` và thiết kế output artifacts/report đúng mục đích.
-- Task **không tạo output file** nên không thể được tuyên bố là `@CacheableTask`. Annotation `@DisableCachingByDefault` diễn đạt rõ lý do không cache; không được viết test mong thấy `TaskOutcome.FROM_CACHE` cho task này.
-- `printGreeting()` chỉ truy cập managed property và class thuần; không bắt/deref một live `Project` object trong task action. Đây là cách viết thân thiện hơn với Configuration Cache.
+- `@Input` marks `recipient` as a task input, telling Gradle which property affects behavior.
+- `Property<String>` is a managed task property rather than an opaque mutable field invisible to Gradle.
+- `@TaskAction` marks the method invoked by Gradle when the task executes. Unit testing a pure class does not prove this method ran.
+- `GreetingFormatter.format` is invoked from `TaskAction`; if blank, the task fails as required.
+- `System.out.println` is used **only in this example** to assert exact stdout easily; real plugins normally use `getLogger().lifecycle(...)` and design proper output artifacts/reports.
+- The task **creates no output files** and therefore cannot be marked `@CacheableTask`. `@DisableCachingByDefault` explicitly documents why caching is disabled; never write a test expecting `TaskOutcome.FROM_CACHE` for this task.
+- `printGreeting()` accesses only the managed property and pure class; it does not capture or dereference a live `Project` object inside the task action. That makes it friendlier to the Configuration Cache.
 
 ### 5.4. File src/main/java/example/plugin/GreetingPlugin.java
 
@@ -290,19 +290,19 @@ public final class GreetingPlugin implements Plugin<Project> {
 }
 ```
 
-**Đọc luồng cấu hình:**
+**Reading the configuration flow:**
 
-1. `GreetingPlugin implements Plugin<Project>`: dùng trong `build.gradle` của project.
-2. `extensions.create("greeting",...)`: đăng ký extension để consumer viết `greeting { recipient.set('Team') }`.
-3. `extension.getRecipient().convention("Gradle")`: đặt default, **không cưỡng chế override** mọi cấu hình của user.
-4. `tasks.register("greet", GreetingTask.class,...)`: tạo task lazily, Gradle có thể không realize task nếu invocation không yêu cầu.
-5. `task.getRecipient().convention(extension.getRecipient())`: nối task input với Provider/Property của extension. Khi consumer đổi `greeting.recipient`, task nhận giá trị mới mà không cần đọc extension trực tiếp trong TaskAction.
-6. Không cần call `afterEvaluate` để đợi consumer đặt property; provider convention được resolve theo Gradle model.
-7. Không áp Java plugin vào consumer, vì task chào không cần source set Java. Plugin development build cần `java-gradle-plugin`, nhưng plugin đang viết không nhất thiết phải tạo JavaCompile task cho mọi project áp dụng nó.
+1. `GreetingPlugin implements Plugin<Project>`: used in a project's `build.gradle`.
+2. `extensions.create("greeting", ...)`: registers the extension so consumers can write `greeting { recipient.set('Team') }`.
+3. `extension.getRecipient().convention("Gradle")`: sets the default without **forcing an override** over user configuration.
+4. `tasks.register("greet", GreetingTask.class, ...)`: creates the task lazily; Gradle may skip realizing it if an invocation does not need it.
+5. `task.getRecipient().convention(extension.getRecipient())`: wires the task input to the extension's Provider/Property. When consumers change `greeting.recipient`, the task receives the new value without reading the extension directly inside `TaskAction`.
+6. No `afterEvaluate` needed to wait for the consumer to set properties; provider conventions resolve through the Gradle model.
+7. Does not apply the Java plugin to the consumer, because a greeting task needs no Java source sets. The plugin development build needs `java-gradle-plugin`, yet the authored plugin does not have to create `JavaCompile` tasks in every project applying it.
 
-**Kết quả cấu hình:** một project apply `example.greeting` sẽ có task `:greet` và extension `greeting`. Đây chính là điều ProjectBuilder sẽ kiểm tra trước, rồi TestKit xác nhận thực thi thật.
+**Configuration result:** a project applying `example.greeting` has a `:greet` task and a `greeting` extension. That is precisely what `ProjectBuilder` verifies first, followed by TestKit verifying real execution.
 
-## 6. Unit tests cho logic thuần bằng JUnit Jupiter
+## 6. Unit tests for pure logic using JUnit Jupiter
 
 **File** `src/test/java/example/plugin/GreetingFormatterTest.java`:
 
@@ -353,7 +353,7 @@ class GreetingFormatterTest {
 }
 ```
 
-**Có 4 JUnit test methods**. Test thứ tư kiểm tra hai invalid inputs trong một method. Khi chạy, không có Java stdout vì test code không gọi `System.out.println` và không chạy task greet.
+**There are 4 JUnit test methods.** The fourth tests two invalid inputs inside one method. When run, there is no Java stdout because the test code does not call `System.out.println` or execute task `greet`.
 
 Linux/macOS:
 
@@ -367,24 +367,24 @@ Windows PowerShell:
 .\gradlew.bat test --tests example.plugin.GreetingFormatterTest
 ```
 
-Với source và build script đúng, cả **4 tests PASS**. Không đoán output Gradle chính xác đến từng dòng: testLogging có thể liệt kê tên tests/trạng thái và Gradle có thể in task execution warnings.
+With proper sources and build script, all **4 tests PASS**. Do not guess exact line-by-line Gradle output: `testLogging` lists test names/statuses and Gradle may emit task execution warnings.
 
-**Bài học:** pure unit test phát hiện lỗi nghiệp vụ như chữ Unicode, error message, null handling. Nó **chưa kiểm tra** plugin ID `example.greeting`, extension wiring hay execution của `greet`.
+**Takeaway:** pure unit tests catch business-logic bugs such as Unicode handling, error messages, and null handling. They **do not yet verify** the `example.greeting` plugin ID, extension wiring, or `greet` execution.
 
-### 6.1. Test discovery và JUnit Platform
+### 6.1. Test discovery and JUnit Platform
 
-Với JUnit Jupiter, dùng `@Test` của package `org.junit.jupiter.api`. Build script phải có API/engine ở test classpath và `useJUnitPlatform()` trong `Test` task. Nếu quên engine/launcher, có thể gặp lỗi “cannot create test task” hoặc không tìm test engine, tùy Gradle/JUnit version. Đừng sửa bằng cách chuyển `@Test` sang JUnit 4 một cách tùy tiện.
+For JUnit Jupiter, use `@Test` from `org.junit.jupiter.api`. The build script must put the API/engine on the test classpath and call `useJUnitPlatform()` on the `Test` task. Forgetting the engine/launcher can fail with "cannot create test task" or discover no tests depending on Gradle/JUnit version. Do not arbitrarily switch `@Test` to JUnit 4 as a workaround.
 
-Trong CI, test XML reports mặc định thường ở `build/test-results/test/`, HTML ở `build/reports/tests/test/index.html`. Khi lọc bằng `--tests`, reports chỉ phản ánh **tập tests được chọn**, không đại diện toàn bộ 8 tests của lab.
+In CI, default XML test reports live under `build/test-results/test/`, HTML under `build/reports/tests/test/index.html`. When filtering with `--tests`, reports reflect only **the selected subset of tests**, not all 8 tests of the lab.
 
-## 7. Unit cấu hình plugin bằng ProjectBuilder
+## 7. Plugin configuration unit test with ProjectBuilder
 
-`ProjectBuilder` đến từ Gradle test fixtures API (`org.gradle.testfixtures.ProjectBuilder`) và có thể được dùng trong test JVM của plugin build. Nó tạo một Project để bạn:
+`ProjectBuilder` comes from the Gradle test fixtures API (`org.gradle.testfixtures.ProjectBuilder`) and runs inside the plugin build's test JVM. It builds a `Project` so you can:
 
-- Apply plugin implementation trực tiếp.
-- Kiểm tra extension có tồn tại, có default value.
-- Kiểm tra task được đăng ký và thuộc đúng type.
-- Đọc task properties/configuration thông qua API.
+- Apply the plugin implementation directly.
+- Verify the extension exists and has its default value.
+- Verify the task is registered with the right type.
+- Read task properties/configuration via API.
 
 **File** `src/test/java/example/plugin/GreetingPluginConfigurationTest.java`:
 
@@ -427,39 +427,39 @@ class GreetingPluginConfigurationTest {
 }
 ```
 
-**Có 1 unit test** ở lớp này. Nó dùng ProjectBuilder, không dùng GradleRunner.
+**There is 1 unit test** at this layer. It uses `ProjectBuilder`, not `GradleRunner`.
 
-**Giới hạn của assert này:**
+**Limitations of this assertion:**
 
-- `ProjectBuilder` apply class `GreetingPlugin.class` **trực tiếp**; test không kiểm tra plugin descriptor hay request qua `plugins { id 'example.greeting' }`.
-- `getTasks().getByName("greet")` có thể realize task để inspect; không phải execution của `@TaskAction`.
-- Giá trị `recipient` được assert trước khi chạy Gradle task thật.
-- Nó không bảo đảm plugin chạy đúng ở mọi Gradle version, không chứng minh input/output annotations đủ cho validation, không thử Gradle CLI arguments và task graph.
+- `ProjectBuilder` applies `GreetingPlugin.class` **directly**; the test does not check the plugin descriptor or requesting it via `plugins { id 'example.greeting' }`.
+- `getTasks().getByName("greet")` realizes the task for inspection; it does not execute `@TaskAction`.
+- The `recipient` value is asserted before running a real Gradle task.
+- It does not guarantee the plugin works across Gradle versions, prove input/output annotations satisfy validation, or test Gradle CLI arguments and task graphs.
 
-**Không cố gọi `task.getActions().get(0).execute(task)` như một cách giả lập Gradle execution.** Task action có lifecycle, state, file system services và task graph assumptions; cần TestKit để kiểm tra end-to-end.
+**Do not try calling `task.getActions().get(0).execute(task)` to simulate Gradle execution.** Task actions rely on lifecycle, state, filesystem services, and task graph assumptions; TestKit is required for end-to-end execution.
 
-### 7.1. Mockito/MockK có thay ProjectBuilder không?
+### 7.1. Can Mockito/MockK replace ProjectBuilder?
 
-Mocks hữu ích khi test một service/hàm phức tạp có collaborators rõ ràng. Nhưng mock toàn bộ `Project`, `TaskContainer`, `ExtensionContainer`, Providers và plugin manager dễ tạo một “Gradle giả” hành xử khác Gradle thật. Với cấu hình plugin, ProjectBuilder là lựa chọn tương đối nhẹ. Với behavior thực thi, TestKit là lựa chọn đáng tin cậy hơn.
+Mocks help when testing a complex service/function with clear collaborators. However, mocking all of `Project`, `TaskContainer`, `ExtensionContainer`, Providers, and `PluginManager` builds a "fake Gradle" that behaves differently from real Gradle. For plugin configuration, `ProjectBuilder` is relatively lightweight. For execution behavior, TestKit is far more reliable.
 
-**Mẹo tách code:** logic phức tạp đặt trong pure Java services với inputs/outputs rõ, unit test chúng mà không cần mock Project. Plugin chỉ nối Gradle model vào services qua managed properties.
+**Code extraction tip:** keep complex logic in pure Java services with explicit inputs/outputs so they can be unit tested without mocking `Project`. The plugin simply wires the Gradle model to those services via managed properties.
 
-## 8. Functional testing bằng Gradle TestKit
+## 8. Functional testing with Gradle TestKit
 
-TestKit cung cấp `org.gradle.testkit.runner.GradleRunner`, API chạy một Gradle build **riêng** thông qua Tooling API. Nó không chỉ gọi task action trong cùng JVM như một unit test.
+TestKit provides `org.gradle.testkit.runner.GradleRunner`, an API that runs a **separate** Gradle build via the Tooling API. It does not merely call the task action in the same JVM like a unit test.
 
-Các bước của một functional test:
+Steps of a functional test:
 
-1. Tạo thư mục fixture tạm.
-2. Ghi `settings.gradle` và `build.gradle` của fixture.
-3. Đặt plugin-under-test lên fixture plugin classpath.
-4. Tạo runner với `withProjectDir(...)`, `withArguments(...)` và `withPluginClasspath()`.
-5. Dùng `build()` nếu kỳ vọng thành công, hoặc `buildAndFail()` nếu kỳ vọng thất bại.
-6. Assert `BuildResult.getOutput()`, `result.task(":greet").getOutcome()` và files tạo bởi task nếu có.
+1. Create a temporary fixture directory.
+2. Write the fixture's `settings.gradle` and `build.gradle`.
+3. Put the plugin-under-test onto the fixture plugin classpath.
+4. Configure the runner with `withProjectDir(...)`, `withArguments(...)`, and `withPluginClasspath()`.
+5. Call `build()` when expecting success, or `buildAndFail()` when expecting failure.
+6. Assert `BuildResult.getOutput()`, `result.task(":greet").getOutcome()`, and any files generated by the task.
 
-### 8.1. withPluginClasspath() hoạt động ra sao?
+### 8.1. How does withPluginClasspath() work?
 
-Plugin test project và GradleRunner fixture **không dùng chung classloader mặc định**. Nếu không setup classpath, fixture:
+The plugin test project and the `GradleRunner` fixture **do not share a classloader by default**. Without classpath setup, a fixture containing:
 
 ```groovy
 plugins {
@@ -467,17 +467,17 @@ plugins {
 }
 ```
 
-có thể báo `Plugin [id: 'example.greeting'] was not found` vì plugin chưa publish.
+fails with `Plugin [id: 'example.greeting'] was not found` because the plugin is not published.
 
-`java-gradle-plugin` tích hợp TestKit qua:
+`java-gradle-plugin` integrates TestKit via:
 
-- `gradleTestKit()` dependency trong test source set.
-- `pluginUnderTestMetadata` task, tạo metadata liệt kê implementation classpath của plugin đang phát triển.
-- `GradleRunner.withPluginClasspath()` đọc metadata đó và inject plugin classes/dependencies vào **build fixture** để `plugins { }` resolve được.
+- `gradleTestKit()` dependency in the test source set.
+- The `pluginUnderTestMetadata` task, generating metadata listing the implementation classpath of the plugin under development.
+- `GradleRunner.withPluginClasspath()` reading that metadata and injecting plugin classes/dependencies into the **fixture build** so `plugins { }` resolves it.
 
-Tài liệu Gradle nhấn mạnh automatic injection này áp dụng khi fixture **request plugin bằng plugins DSL**. Nó không cần `publishToMavenLocal` hay sửa `~/.gradle/caches` bằng tay.
+Gradle docs emphasize that this automatic injection applies when the fixture **requests the plugin using the plugins DSL**. It requires no `publishToMavenLocal` or manual edits to `~/.gradle/caches`.
 
-**Giới hạn:** nếu plugin implementation chỉ có `compileOnly` dependency tới API của một plugin bên ngoài, fixture có thể gặp `ClassNotFoundException` do thiếu classes ở runtime. Khi đó cần dependency/runtime strategy phù hợp, hoặc test fixture resolve plugin từ local Maven repository theo hướng dẫn Gradle; đừng nghĩ `withPluginClasspath()` tự đóng gói mọi loại compileOnly dependency.
+**Limitation:** if the plugin implementation has only a `compileOnly` dependency on an external plugin's API, the fixture may hit `ClassNotFoundException` due to missing runtime classes. In that case use an appropriate dependency/runtime strategy, or have the test fixture resolve the plugin from a local Maven repository per Gradle docs; do not expect `withPluginClasspath()` to bundle every `compileOnly` dependency automatically.
 
 ### 8.2. File src/test/java/example/plugin/GreetingPluginFunctionalTest.java
 
@@ -572,25 +572,25 @@ class GreetingPluginFunctionalTest {
 }
 ```
 
-**Có 3 TestKit functional test methods.** Trong baseline tổng cộng:
+**There are 3 TestKit functional test methods.** In the baseline total:
 
 - `GreetingFormatterTest`: 4 tests.
 - `GreetingPluginConfigurationTest`: 1 ProjectBuilder test.
 - `GreetingPluginFunctionalTest`: 3 TestKit functional tests.
-- **Tổng: 8 JUnit tests**, trong đó **3 lần chạy Gradle fixture**.
+- **Total: 8 JUnit tests**, including **3 Gradle fixture executions**.
 
-**Tính độc lập:**
+**Independence:**
 
-- Mỗi method của JUnit Jupiter dùng instance test class riêng theo lifecycle mặc định, và `@TempDir` tạo directory riêng cho fixture. Không dùng chung `build.gradle` mutable giữa các tests.
-- `Files.writeString` (Java 11+) tạo file fixture thực. `\n` trong Java string là ký tự xuống dòng, **không phải hai ký tự backslash+n trong file cuối**.
-- `withPluginClasspath()` là điều kiện để plugin local được request bằng `plugins { id 'example.greeting' }`.
-- `withArguments("greet", ... )` chạy **task greet** của fixture, không chạy task `test` trong plugin project.
-- `result.task(":greet")` tìm task theo **Gradle task path**; assertNotNull giúp phát hiện trường hợp plugin ID/apply hoặc task creation sai.
-- `TaskOutcome.SUCCESS`/`FAILED` kiểm chứng Gradle đã thực thi task và có outcome tương ứng, mạnh hơn chỉ tìm một chuỗi log.
-- Test invalid input dùng **`buildAndFail()`** để nói “build thất bại đúng như thiết kế”. Dùng `build()` ở đây sẽ ném exception test runner ngay cả khi behavior plugin là đúng.
-- `--stacktrace` giúp stderr/log của failure có root cause, phù hợp khi assert message `recipient must not be blank`. Không nên dùng full stacktrace text làm golden snapshot vì phiên bản Gradle/JDK khác nhau sẽ khiến chi tiết thay đổi.
+- Each JUnit Jupiter method gets a fresh test class instance by default lifecycle, and `@TempDir` creates a separate directory per fixture. No shared mutable `build.gradle` across tests.
+- `Files.writeString` (Java 11+) creates real fixture files. `\n` in the Java string is a newline character, **not literal backslash+n characters in the resulting file**.
+- `withPluginClasspath()` enables the local plugin to be requested with `plugins { id 'example.greeting' }`.
+- `withArguments("greet", ...)` runs the fixture's **`greet` task**, not the plugin project's `test` task.
+- `result.task(":greet")` looks up the task by **Gradle task path**; `assertNotNull` catches bugs where plugin ID/application or task creation failed.
+- `TaskOutcome.SUCCESS`/`FAILED` proves Gradle executed the task with the expected outcome, stronger than merely checking a log substring.
+- The invalid-input test calls **`buildAndFail()`** to specify "the build must fail as designed." Calling `build()` there would throw a test-runner exception even when the plugin behaves properly.
+- `--stacktrace` includes the root cause in failure stderr/output, helpful when asserting `recipient must not be blank`. Never snapshot full stacktrace text as a golden file since Gradle/JDK versions alter details.
 
-### 8.3. Chạy tất cả tests
+### 8.3. Running all tests
 
 Linux/macOS:
 
@@ -604,49 +604,49 @@ Windows PowerShell:
 .\gradlew.bat clean test --console=plain
 ```
 
-Với Gradle/JDK/Maven Central tương thích, **8 tests PASS**. TestKit có thể tốn thời gian hơn unit tests do chạy các builds riêng; log Gradle có thể khác giữa lần chạy, nên không bịa một transcript console chính xác cho tất cả Gradle tasks.
+With compatible Gradle/JDK/Maven Central, **8 tests PASS**. TestKit takes longer than unit tests because it runs separate builds; Gradle logs can differ across runs, so never fabricate an exact console transcript for all Gradle tasks.
 
-Để chỉ chạy pure unit tests:
+To run only the pure unit tests:
 
 ```bash
 ./gradlew test \
   --tests example.plugin.GreetingFormatterTest
 ```
 
-Chỉ chạy ProjectBuilder test:
+Run only the ProjectBuilder test:
 
 ```bash
 ./gradlew test \
   --tests example.plugin.GreetingPluginConfigurationTest
 ```
 
-Chỉ chạy TestKit functional tests:
+Run only the TestKit functional tests:
 
 ```bash
 ./gradlew test \
   --tests example.plugin.GreetingPluginFunctionalTest
 ```
 
-Đây là **name filters của Gradle Test task**, không tạo một task `functionalTest` riêng. Ở baseline cả ba classes nằm trong `src/test/java`, nên cùng thuộc task `test`.
+These are **name filters on Gradle's `Test` task**, not a separate `functionalTest` task. In the baseline all three classes reside in `src/test/java` and share the `test` task.
 
-### 8.4. Dùng TestKit để kiểm tra lỗi thay vì che giấu chúng
+### 8.4. Using TestKit to test errors rather than masking them
 
-Nếu muốn chứng minh một plugin xử lý **build failure**, test nên:
+To prove a plugin handles a **build failure**, a test should:
 
-1. Tạo fixture có input sai.
-2. Gọi `buildAndFail()`.
-3. Assert task `FAILED` và error message có thông tin hữu ích.
-4. Không assert chính xác toàn bộ stacktrace hoặc path tạm.
+1. Create a fixture with invalid input.
+2. Call `buildAndFail()`.
+3. Assert the task is `FAILED` and the error message gives useful diagnostics.
+4. Avoid asserting exact full stacktraces or temporary paths.
 
-Ngược lại, nếu test dự kiến thành công mà dùng `buildAndFail()`, nó sẽ fail vì runner nhận success không phù hợp kỳ vọng. Chọn đúng method là một phần của test specification.
+Conversely, calling `buildAndFail()` when expecting success causes the test to fail because the runner received an unexpected success. Choosing the right runner method is part of the test specification.
 
-**Lưu ý:** `buildAndFail()` báo “build thất bại đúng kỳ vọng”, **chưa chắc** thất bại **đúng nguyên nhân**. Vì vậy luôn assert message, task path hoặc file state liên quan, không chỉ gọi runner.
+**Note:** `buildAndFail()` confirms "the build failed as expected," **not yet** that it failed **for the right reason**. Always assert the message, task path, or relevant file state rather than just invoking the runner.
 
-## 9. Kiểm tra plugin thật từ một consumer build tối giản
+## 9. Verifying the real plugin from a minimal consumer build
 
-Để thử thủ công ngoài TestKit, trước tiên publish plugin tới Maven Local hoặc ghép plugin development build bằng **Composite Build**. Không cần làm bước này cho TestKit vì `withPluginClasspath()` đã cung cấp plugin vào fixture.
+To test manually outside TestKit, first publish the plugin to Maven Local or connect the plugin development build via a **Composite Build**. This step is unnecessary for TestKit because `withPluginClasspath()` already supplies the plugin to fixtures.
 
-Ví dụ khi plugin project ở directory `greeting-gradle-plugin/` và consumer là directory sibling `demo-consumer/`, file `demo-consumer/settings.gradle`:
+For example, when the plugin project is in `greeting-gradle-plugin/` and the consumer is a sibling directory `demo-consumer/`, file `demo-consumer/settings.gradle`:
 
 ```groovy
 pluginManagement {
@@ -668,72 +668,72 @@ greeting {
 }
 ```
 
-Dùng Wrapper của consumer đã có:
+Use the consumer's existing Wrapper:
 
 ```bash
 ./gradlew greet --console=plain
 ```
 
-Output của task:
+Task output:
 
 ```text
 Hello, Team!
 ```
 
-**Khác nhau:** consumer dùng `pluginManagement.includeBuild` để resolve plugin source thật; TestKit test chỉ cần `withPluginClasspath()` từ plugin-under-test metadata. Đừng đòi fixture TestKit copy entire plugin project vào thư mục `@TempDir` nếu test dựa trên automatic injection.
+**Difference:** the consumer uses `pluginManagement.includeBuild` to resolve real plugin source; TestKit tests only need `withPluginClasspath()` from plugin-under-test metadata. Do not try to copy the entire plugin project into the `@TempDir` TestKit fixture when relying on automatic injection.
 
-Đây là một **consumer smoke test thủ công**, khác 3 TestKit test methods. Nó có ích để phát hiện vấn đề bố cục/publishing/composite resolution mà TestKit injected classpath không nhất thiết tái hiện.
+This is a **manual consumer smoke test**, distinct from the 3 TestKit test methods. It helps catch layout/publishing/composite-resolution issues that TestKit's injected classpath does not necessarily reproduce.
 
-## 10. GradleRunner API cần nắm chắc
+## 10. Mastering the GradleRunner API
 
-### 10.1. Các hàm quan trọng
+### 10.1. Essential methods
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `GradleRunner.create()` | Tạo test runner. |
-| `withProjectDir(File)` | Chỉ định fixture project directory; cần chứa build script hợp lệ. |
-| `withArguments(String...)` | Chỉ định task names và Gradle CLI flags cho fixture. |
-| `withPluginClasspath()` | Dùng plugin-under-test classpath metadata từ `java-gradle-plugin`. |
-| `build()` | Kỳ vọng build thành công; ném exception nếu build fail. |
-| `buildAndFail()` | Kỳ vọng build thất bại; ném exception nếu build success. |
-| `withGradleVersion("9.0")` | Chọn một Gradle distribution cụ thể khi test cross-version. |
-| `withTestKitDir(File)` | Chỉ định TestKit directory dành cho runner. |
-| `withDebug(true)` | Cho phép debug build logic khi cần; có tác động đến execution environment. |
-| `forwardOutput()` | Chuyển build output tới test process console, hữu ích khi debug. |
+| `GradleRunner.create()` | Creates a test runner. |
+| `withProjectDir(File)` | Sets the fixture project directory; must contain valid build scripts. |
+| `withArguments(String...)` | Sets tasks and Gradle CLI flags for the fixture. |
+| `withPluginClasspath()` | Uses plugin-under-test classpath metadata from `java-gradle-plugin`. |
+| `build()` | Expects build success; throws an exception if the build fails. |
+| `buildAndFail()` | Expects build failure; throws an exception if the build succeeds. |
+| `withGradleVersion("9.0")` | Selects a specific Gradle distribution for cross-version testing. |
+| `withTestKitDir(File)` | Specifies the TestKit working directory for the runner. |
+| `withDebug(true)` | Enables debugging build logic when needed; affects execution mode. |
+| `forwardOutput()` | Forwards build output to the test process console, helpful during debugging. |
 
-Không nhầm `withArguments` của runner với args của Java application: chúng là **Gradle command-line arguments**, ví dụ `greet`, `--stacktrace`, `--offline`, `--configuration-cache`.
+Do not confuse `withArguments` on the runner with Java application arguments: these are **Gradle command-line arguments**, such as `greet`, `--stacktrace`, `--offline`, or `--configuration-cache`.
 
-### 10.2. BuildResult và TaskOutcome
+### 10.2. BuildResult and TaskOutcome
 
-`BuildResult` cho phép:
+`BuildResult` provides:
 
-- `getOutput()`: lấy log/output mà runner bắt được.
-- `task(":greet")`: lấy `BuildTask` theo task path, có thể trả `null` nếu task không nằm trong kết quả.
-- `task(":greet").getOutcome()`: lấy `TaskOutcome`.
+- `getOutput()`: retrieves captured log/output from the runner.
+- `task(":greet")`: retrieves the `BuildTask` by task path; returns `null` if the task was not part of the result.
+- `task(":greet").getOutcome()`: retrieves the `TaskOutcome`.
 
-Các outcomes thường cần biết:
+Common outcomes to know:
 
-| Outcome | Diễn giải |
+| Outcome | Explanation |
 | --- | --- |
-| `SUCCESS` | Task đã chạy thành công. |
-| `FAILED` | Task đã chạy và thất bại. |
-| `UP_TO_DATE` | Task có inputs/outputs không đổi nên được bỏ qua execution theo up-to-date checks. |
-| `FROM_CACHE` | Outputs được khôi phục từ Gradle build cache. |
-| `SKIPPED` | Task bị skip vì điều kiện/disabled/skip reason. |
-| `NO_SOURCE` | Task kiểu source processing/compilation không có nguồn cần xử lý. |
+| `SUCCESS` | Task ran and succeeded. |
+| `FAILED` | Task ran and failed. |
+| `UP_TO_DATE` | Task inputs/outputs were unchanged, so execution was skipped per up-to-date checks. |
+| `FROM_CACHE` | Outputs were restored from the Gradle build cache. |
+| `SKIPPED` | Task was skipped due to a condition/disabled state/skip reason. |
+| `NO_SOURCE` | Source-processing/compilation task had no sources to process. |
 
-**Không assert mọi task bắt buộc SUCCESS nếu mô hình có cache/up-to-date behavior.** Với một `@CacheableTask` có file output thật, lần chạy thứ hai có thể là `UP_TO_DATE` hoặc `FROM_CACHE`. Bài lab dùng task in console **không có output file**, nên mỗi TestKit fixture được tạo mới và task thực thi với SUCCESS/FAILED như code đã kiểm tra.
+**Do not assert every task must be `SUCCESS` when caching/up-to-date behavior applies.** For a `@CacheableTask` with real output files, a second run may be `UP_TO_DATE` or `FROM_CACHE`. The lab's console-printing task **has no output file**, so each fresh TestKit fixture executes with `SUCCESS`/`FAILED` as tested.
 
-### 10.3. Những gì không nên assert bằng chuỗi output
+### 10.3. What not to assert with output strings
 
-Ví dụ brittle:
+Brittle example:
 
 ```java
-// PHẢN VÍ DỤ: không nên chụp chính xác mọi dòng Gradle log.
+// ANTI-PATTERN: do not snapshot exact full Gradle log lines.
 assertEquals("BUILD SUCCESSFUL in 1s\n", result.getOutput());
 ```
 
-Vì stdout bao gồm Gradle task information, warnings, daemon noise, durations và plugin logs tùy Gradle/JDK. Thay vào đó:
+Stdout includes Gradle task banners, warnings, daemon messages, timings, and plugin logs that vary by Gradle/JDK. Instead:
 
 ```java
 assertTrue(result.getOutput().contains("Hello, Team!"));
@@ -742,62 +742,62 @@ assertEquals(
         result.task(":greet").getOutcome());
 ```
 
-Đây là **fragment trong test có `result` đã được tạo**, không phải Java class độc lập. Với file output, assert file contents/hash còn mạnh hơn console output.
+This is a **fragment inside a test where `result` already exists**, not a standalone Java class. For file outputs, asserting file contents/hashes is even stronger than checking console output.
 
-### 10.4. stdout và logger trong Gradle task
+### 10.4. stdout vs. logger in Gradle tasks
 
-Lab dùng `System.out.println` để TestKit capture nhất quán một marker. Trong plugin production, nên dùng Gradle logger:
+The lab uses `System.out.println` so TestKit captures a consistent marker. In production plugins, prefer the Gradle logger:
 
 ```java
 getLogger().lifecycle(
         GreetingFormatter.format(getRecipient().get()));
 ```
 
-Đây là **phần thay thế body in** trong `GreetingTask`, không phải một hàm độc lập. Với `lifecycle` log, Gradle `--quiet` có thể suppress message; test lúc đó cần chọn log level phù hợp và không mặc định thấy text. Khi test outcome/output, hãy hiểu chính xác loại log mà plugin sinh ra.
+This **replaces the print body** in `GreetingTask`, not a standalone function. With `lifecycle` logging, Gradle `--quiet` suppresses the message; tests must then pick an appropriate log level rather than assuming the text always appears. Know exactly which log level your plugin emits when asserting output.
 
-## 11. Unit test, ProjectBuilder hay TestKit: chọn theo câu hỏi
+## 11. Unit test, ProjectBuilder, or TestKit: choosing by question
 
-### 11.1. “Hàm chuẩn hóa tên input có đúng không?”
+### 11.1. "Does the input normalization function behave correctly?"
 
-Dùng unit test thuần, kiểm tra null, empty, blank, Unicode, maximum size, normalization và exception message. Không cần GradleRunner.
+Use a pure unit test covering null, empty, blank, Unicode, max length, normalization, and exception messages. No `GradleRunner` needed.
 
-### 11.2. “Plugin apply xong có task greet và default Gradle không?”
+### 11.2. "After applying the plugin, do task `greet` and default `Gradle` exist?"
 
-Dùng ProjectBuilder, inspect extensions/tasks theo API. Nhưng không giả định task action đã chạy.
+Use `ProjectBuilder` to inspect extensions/tasks via API. Never assume the task action has executed.
 
-### 11.3. “Plugin ID request trong plugins {} có hoạt động không?”
+### 11.3. "Does requesting the plugin ID in `plugins {}` work?"
 
-Dùng TestKit với fixture `plugins { id 'example.greeting' }` và `withPluginClasspath()`. ProjectBuilder apply class trực tiếp nên không kiểm tra plugin descriptor mapping.
+Use TestKit with a `plugins { id 'example.greeting' }` fixture and `withPluginClasspath()`. `ProjectBuilder` applies the class directly and therefore never checks plugin descriptor mapping.
 
-### 11.4. “Task dùng extension input thật và in đúng output?”
+### 11.4. "Does the task consume the extension input and print the right output?"
 
-Dùng TestKit `build()` với `greeting { recipient.set('Team') }`, assert message và `TaskOutcome.SUCCESS`.
+Use TestKit `build()` with `greeting { recipient.set('Team') }`, asserting both the message and `TaskOutcome.SUCCESS`.
 
-### 11.5. “Nhập blank phải làm build thất bại với lỗi rõ?”
+### 11.5. "Does blank input fail the build with a clear error?"
 
-Dùng TestKit `buildAndFail()`; assert task FAILED và error message.
+Use TestKit `buildAndFail()`; assert task `FAILED` and the error message.
 
-### 11.6. “Build cache và incremental build có đúng không?”
+### 11.6. "Do build cache and incremental builds work properly?"
 
-Phải dùng một custom task **thật sự có output files**, annotations `@Input`/`@OutputFile` hoặc `@OutputDirectory`, và `@CacheableTask` khi contract phù hợp. Chạy fixture nhiều lần với `--build-cache`, thay đổi inputs, kiểm tra file contents và TaskOutcome; task chỉ in stdout của lab **không** đại diện cho cacheable task.
+Must use a custom task **that actually produces output files**, `@Input`/`@OutputFile` or `@OutputDirectory` annotations, and `@CacheableTask` when the contract fits. Run the fixture repeatedly with `--build-cache`, vary inputs, and inspect file contents and `TaskOutcome`; the lab's stdout-only task does **not** represent a cacheable task.
 
-### 11.7. “Plugin chạy trên Gradle version khác được không?”
+### 11.7. "Does the plugin run on other Gradle versions?"
 
-Dùng `withGradleVersion` trong TestKit, matrix supported Gradle/JDK combinations; lưu ý một số behavior/API có thể khác version. Không chỉ giả định CI dùng Java 17 là mọi Gradle version cũ đều chạy được.
+Use `withGradleVersion` in TestKit across a matrix of supported Gradle/JDK combinations; note some behaviors/APIs differ between versions. Never assume just because CI has Java 17 that every older Gradle version can run on it.
 
-## 12. Tách functional tests thành source set/task riêng
+## 12. Separating functional tests into a dedicated source set and task
 
-Trong baseline, cả 8 tests nằm trong `src/test/java` và chạy chung `test`. Đối với plugin lớn, có thể muốn:
+In the baseline, all 8 tests live in `src/test/java` and run under `test`. For larger plugins, you may want:
 
-- `test` chỉ chạy unit/ProjectBuilder tests, nhanh trên mọi commit.
-- `functionalTest` chạy TestKit builds, tốn thời gian hơn và có reports riêng.
-- `check` phụ thuộc cả hai để CI quality gate vẫn đầy đủ.
+- `test` running fast unit/`ProjectBuilder` tests on every commit.
+- `functionalTest` running slower TestKit builds with separate reports.
+- `check` depending on both so CI quality gates stay complete.
 
-Đây là **phương án mở rộng**. Nếu áp dụng, phải **di chuyển** `GreetingPluginFunctionalTest.java` từ `src/test/java/example/plugin` sang `src/functionalTest/java/example/plugin`, tránh tồn tại cả hai copies.
+This is an **extension option**. If adopted, you must **move** `GreetingPluginFunctionalTest.java` from `src/test/java/example/plugin` to `src/functionalTest/java/example/plugin` so duplicate copies do not exist.
 
-### 12.1. Cấu hình thêm trong plugin build
+### 12.1. Additional configuration in the plugin build
 
-Sau các blocks baseline `plugins`, `repositories`, `dependencies`, **bổ sung** vào cuối `build.gradle`:
+After the baseline `plugins`, `repositories`, and `dependencies` blocks, **append** to the end of `build.gradle`:
 
 ```groovy
 def functionalTest = sourceSets.create('functionalTest')
@@ -827,19 +827,19 @@ tasks.named('check') {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `sourceSets.create('functionalTest')` tạo source roots `src/functionalTest/java`, `src/functionalTest/resources` và configurations liên quan.
-2. `functionalTestImplementation.extendsFrom(testImplementation)` cho source set mới dùng JUnit/TestKit dependencies đã khai báo; `functionalTestRuntimeOnly` kế thừa launcher runtime.
-3. `gradlePlugin.testSourceSets functionalTest` yêu cầu plugin development plugin chuẩn bị **plugin-under-test metadata** cho source set này, giúp `withPluginClasspath()` hoạt động khi functional tests không nằm ở `test` source set.
-4. `testClassesDirs` và `classpath` được gán **đúng functionalTest source set**. Không dùng test source set classesDirs cũ.
-5. `shouldRunAfter test` chỉ ràng buộc thứ tự **nếu cả hai tasks cùng trong graph**; không tự thêm unit test vào dependency của functionalTest.
-6. `check.dependsOn functionalTest` làm CI lifecycle chạy functional tests, ngoài unit `test` vốn đã được Java plugin nối vào check.
-7. `gradlePlugin.testSourceSets` không tự tạo task `functionalTest` từ source set. Bạn phải đăng ký Test task hoặc dùng JVM Test Suite DSL tương thích.
+1. `sourceSets.create('functionalTest')` creates source roots `src/functionalTest/java`, `src/functionalTest/resources`, and associated configurations.
+2. `functionalTestImplementation.extendsFrom(testImplementation)` lets the new source set share declared JUnit/TestKit dependencies; `functionalTestRuntimeOnly` inherits the launcher runtime.
+3. `gradlePlugin.testSourceSets functionalTest` tells the plugin development plugin to prepare **plugin-under-test metadata** for this source set, keeping `withPluginClasspath()` working outside the `test` source set.
+4. `testClassesDirs` and `classpath` point to the **actual `functionalTest` source set**, not the old `test` source set `classesDirs`.
+5. `shouldRunAfter test` orders them **if both tasks are in the graph**, without adding unit tests as a hard dependency of `functionalTest`.
+6. `check.dependsOn functionalTest` makes the CI lifecycle run functional tests in addition to `test`, which the Java plugin already wires into `check`.
+7. `gradlePlugin.testSourceSets` does not automatically create a `functionalTest` task from the source set. You must register the `Test` task or use a compatible JVM Test Suite DSL.
 
-**Chú ý về configuration inheritance:** đoạn dùng `extendsFrom` để tái sử dụng JUnit/TestKit dependencies cho lab; trong production cần quản lý dependency buckets rõ để tránh vô tình chuyển những test-only libraries không cần thiết vào functionalTest runtime. Alternative là khai báo `functionalTestImplementation`/`functionalTestRuntimeOnly` trực tiếp và giữ graph tối thiểu.
+**Note on configuration inheritance:** `extendsFrom` reuses JUnit/TestKit dependencies cleanly for the lab; in production, manage dependency buckets explicitly so unnecessary test-only libraries do not leak onto `functionalTest` runtime. An alternative is declaring `functionalTestImplementation`/`functionalTestRuntimeOnly` directly to keep the graph minimal.
 
-### 12.2. Lệnh chạy sau khi tách
+### 12.2. Commands to run after splitting
 
 ```bash
 ./gradlew clean test functionalTest --console=plain
@@ -848,15 +848,15 @@ Giải thích:
   --tests example.plugin.GreetingPluginFunctionalTest
 ```
 
-**Kết quả kỳ vọng:**
+**Expected results:**
 
-| Task | Tests của lab |
+| Task | Lab tests |
 | --- | --- |
 | `test` | 4 Formatter + 1 ProjectBuilder = **5** |
 | `functionalTest` | 3 TestKit tests = **3** |
-| `check` | Bao gồm cả hai tasks theo cấu hình. |
+| `check` | Includes both tasks per configuration. |
 
-Reports khi có task riêng:
+Reports with a separate task:
 
 ```text
 build/reports/tests/test/index.html
@@ -865,50 +865,50 @@ build/reports/tests/functionalTest/index.html
 build/test-results/functionalTest/
 ```
 
-Khi chạy một lần các tasks rồi chạy lại không thay inputs, Gradle có thể báo `UP-TO-DATE`. Không dùng sự vắng mặt của log `passed` ở lần hai để khẳng định tests đã biến mất.
+Running the tasks once and then re-running with unchanged inputs can yield `UP-TO-DATE`. Do not interpret the absence of `passed` logs on the second run as tests disappearing.
 
-### 12.3. JVM Test Suite plugin như lựa chọn tổ chức khác
+### 12.3. JVM Test Suite plugin as another organizational choice
 
-Các Gradle versions hiện đại hỗ trợ JVM Test Suite DSL `testing { suites { ... } }`, giúp định nghĩa source sets/test targets và dependencies ở mức suite. Với plugin development project, cần đảm bảo `gradlePlugin.testSourceSets` hoặc metadata setup tương ứng cho **functional** suite.
+Modern Gradle versions support the JVM Test Suite DSL `testing { suites { ... } }` to define source sets, test targets, and dependencies at the suite level. For a plugin development project, ensure `gradlePlugin.testSourceSets` or corresponding metadata setup points to the **functional** suite.
 
-Đừng mặc định việc chỉ thêm một suite tên `functionalTest` sẽ tự làm `withPluginClasspath()` nhận plugin classes. Quan trọng nhất vẫn là **plugin-under-test classpath metadata** và đúng source set nơi tests chạy.
+Do not assume adding a suite named `functionalTest` automatically feeds `withPluginClasspath()` the plugin classes. The **plugin-under-test classpath metadata** and matching source set remain essential.
 
-## 13. GradleRunner chạy trong môi trường nào?
+## 13. What environment does GradleRunner execute in?
 
-### 13.1. Fixture được cách ly, nhưng không phải một máy ảo mới
+### 13.1. Fixtures are isolated, but not a brand-new virtual machine
 
-GradleRunner tạo/build trong một **fixture project directory** và có TestKit Gradle user-home/test directories tách biệt. Nó chạy qua Tooling API, thường khởi tạo Gradle Daemon dành cho tests. Không mặc định kế thừa toàn bộ `~/.gradle/gradle.properties`, local init scripts hay credentials của developer.
+`GradleRunner` creates/builds inside a **fixture project directory** with separate TestKit Gradle user-home/test directories. It runs via the Tooling API, normally launching a dedicated Gradle Daemon for tests. By default it does not inherit `~/.gradle/gradle.properties`, local init scripts, or developer credentials.
 
-Tuy nhiên fixture vẫn có thể chịu ảnh hưởng từ **JDK, OS, filesystem, environment variables và toolchain installation**. Đừng kết luận “isolation” là 100% sandbox bảo mật hoặc network isolation.
+However, fixtures can still be influenced by **JDK, OS, filesystem, environment variables, and toolchain installations**. Do not equate "isolation" with a 100% security sandbox or full network isolation.
 
-### 13.2. Quản lý filesystem và thư mục tạm
+### 13.2. Managing the filesystem and temporary directories
 
-JUnit `@TempDir` giúp mỗi test có fixture riêng. Nếu test tạo file output, assert path **tương đối từ `projectDir`** và dùng Java NIO:
+JUnit `@TempDir` gives each test its own fixture. If a test creates output files, assert paths **relative to `projectDir`** using Java NIO:
 
 ```java
 Path output = projectDir.resolve("build/generated/message.txt");
 assertTrue(Files.exists(output));
 ```
 
-Đây là **fragment** cho một task có file output; task `greet` của lab chỉ in stdout nên không có `build/generated/message.txt`. Không thêm assertion này vào baseline mà không tạo output thật.
+This is a **fragment** for a task producing file outputs; the lab's `greet` task only prints to stdout, so `build/generated/message.txt` does not exist. Do not add this assertion to the baseline without producing real output files.
 
-TestKit có `withTestKitDir(File)` khi cần kiểm soát nơi giữ runner data, hữu ích trong CI. Không xóa Gradle User Home toàn cục giữa các tests; dùng temp directories và resource cleanup phù hợp.
+TestKit offers `withTestKitDir(File)` when controlling runner storage is useful in CI. Never wipe the global Gradle User Home between tests; use temporary directories and clean up appropriately.
 
-### 13.3. Chạy song song và sử dụng Gradle Daemons
+### 13.3. Parallel execution and Gradle Daemons
 
-Nhiều functional tests có thể sinh nhiều Gradle invocations/daemons; chúng đắt hơn pure unit tests. Nếu CI bị quá tải RAM/CPU hoặc lẫn logs:
+Many functional tests can spawn multiple Gradle invocations/daemons, costing more than pure unit tests. If CI runs low on RAM/CPU or interleaves logs:
 
-- Tách TestKit suite/worker count phù hợp.
-- Giảm số fixtures không cần thiết, gộp assertions trong một build khi hợp lý.
-- Đảm bảo tests không dùng chung mutable directory.
-- Không thiết kế test phụ thuộc thứ tự execution của các test methods.
-- Có thể chạy functional tests ở CI stage khác nhưng vẫn được `check` hoặc release gate yêu cầu.
+- Tune TestKit suite/worker counts.
+- Reduce redundant fixtures by grouping assertions in one build when sensible.
+- Ensure tests never share a mutable directory.
+- Never design tests that rely on execution order across test methods.
+- Run functional tests in a separate CI stage while still requiring them for `check` or release gates.
 
-### 13.4. Khi debug breakpoint không chạy như mong đợi
+### 13.4. When debugger breakpoints do not hit as expected
 
-Code plugin trong fixture có thể chạy ở **Gradle process khác** với JUnit test JVM. Vì vậy breakpoint đặt trong `GreetingTask.printGreeting()` không nhất thiết dừng khi bạn chỉ debug JUnit process.
+Plugin code in a fixture may execute in a **different Gradle process** from the JUnit test JVM. Thus a breakpoint inside `GreetingTask.printGreeting()` will not necessarily pause when debugging only the JUnit process.
 
-TestKit hỗ trợ:
+TestKit supports:
 
 ```java
 GradleRunner.create()
@@ -918,11 +918,11 @@ GradleRunner.create()
         .withDebug(true);
 ```
 
-Đây là **fragment cấu hình runner** cho debug, không phải một test hoàn chỉnh. Sử dụng `withDebug(true)` khi cần và hiểu tác động đến execution mode; không mặc định bật trong mọi CI build. Với lỗi chức năng đơn giản, `--stacktrace`, `--info` và fixture output thường đủ.
+This is a **runner configuration fragment** for debugging, not a complete test. Use `withDebug(true)` when needed while understanding its effect on execution mode; do not enable it by default in CI builds. For straightforward functional bugs, `--stacktrace`, `--info`, and fixture output usually suffice.
 
-## 14. Kiểm thử plugin với nhiều Gradle/JDK versions
+## 14. Testing the plugin across multiple Gradle/JDK versions
 
-Plugin có thể hoạt động với Gradle version xây nó nhưng lỗi khi consumer dùng phiên bản cũ/mới hơn. TestKit cho phép chọn version cụ thể:
+A plugin may pass on the Gradle version that built it yet break when consumers run an older or newer release. TestKit lets you pick a specific version:
 
 ```java
 GradleRunner.create()
@@ -933,27 +933,27 @@ GradleRunner.create()
         .build();
 ```
 
-Đây là **fragment** giả định fixture đã tạo như mục 8.2. `9.0` là một Gradle release thực; trong CI nên test versions nằm trong **support matrix** mà bạn công bố, không tự giả định “cứ số lớn nhất là tốt”.
+This is a **fragment** assuming the fixture from section 8.2 exists. `9.0` is a real Gradle release; in CI, test the versions in your published **support matrix** rather than assuming "highest number is enough."
 
-Các lưu ý:
+Notes:
 
-1. TestKit có thể cần tải Gradle distribution được chỉ định nếu chưa có trong cache.
-2. JVM chạy fixture phải tương thích Gradle distribution đó.
-3. Plugin Java classes cần bytecode target tương thích JVM Gradle chạy, không chỉ JVM ứng dụng mà plugin cấu hình.
-4. API Gradle thay đổi qua versions; plugin dựa vào internal Gradle API có rủi ro cao.
-5. Một thay đổi làm build thành công trên Gradle mới nhưng không tương thích Gradle cũ cần test trực tiếp thay vì chỉ unit test Java.
-6. Nếu consumer dùng Kotlin DSL, ngoài fixture Groovy DSL nên có ít nhất một Kotlin DSL fixture `build.gradle.kts` khi plugin public API/extension DSL hướng tới cả hai.
-7. Khi cần test khác OS/JDK vendor, TestKit alone không giả lập Windows/Linux hay đổi Java installation tùy ý; CI matrix phải thật sự chạy trên môi trường đó.
+1. TestKit may need to download the specified Gradle distribution if uncached.
+2. The JVM running the fixture must be compatible with that Gradle distribution.
+3. Plugin Java classes need a bytecode target compatible with the JVM running Gradle, not just the target JVM of the application configured by the plugin.
+4. Gradle APIs evolve across versions; plugins relying on internal Gradle APIs carry high risk.
+5. A change that builds on new Gradle yet breaks older Gradle requires direct testing rather than Java unit tests alone.
+6. If consumers use Kotlin DSL, maintain at least one Kotlin DSL fixture `build.gradle.kts` alongside Groovy DSL fixtures whenever public plugin/extension DSLs target both.
+7. When testing across OSes or JDK vendors, TestKit alone cannot emulate Windows/Linux or swap Java installations arbitrarily; the CI matrix must actually run on those environments.
 
-**Không dùng literal `"9.x"` làm tham số `withGradleVersion`**: đó không phải version hợp lệ. Chọn exact release, ví dụ `"9.0"`, và kiểm tra support matrix.
+**Do not pass literal `"9.x"` to `withGradleVersion`**: that is not a valid version. Pick an exact release, e.g., `"9.0"`, matching your support matrix.
 
-## 15. Testing configuration cache, build cache và incremental tasks
+## 15. Testing configuration cache, build cache, and incremental tasks
 
 ### 15.1. Configuration Cache
 
-Task code có thể compile/run được nhưng vẫn vi phạm Configuration Cache nếu giữ tham chiếu trực tiếp `Project` hoặc các live Gradle model objects vào execution phase.
+Task code can compile and run yet still violate the Configuration Cache if it captures live `Project` references or mutable Gradle model objects into the execution phase.
 
-Lab cố tình viết:
+The lab intentionally writes:
 
 ```java
 @TaskAction
@@ -964,9 +964,9 @@ public void printGreeting() {
 }
 ```
 
-Đây là fragment của `GreetingTask`: task action đọc `Property<String>` do Gradle quản lý, không gọi `getProject()` hay truy vấn extensions at execution.
+This is a fragment of `GreetingTask`: the task action reads a Gradle-managed `Property<String>`, never calling `getProject()` or querying extensions at execution time.
 
-Một functional test có thể mở rộng runner arguments:
+A functional test can pass extra runner arguments:
 
 ```java
 BuildResult result = GradleRunner.create()
@@ -979,58 +979,58 @@ BuildResult result = GradleRunner.create()
         .build();
 ```
 
-Đây là **fragment**; `projectDir`/fixture đã có. Nó xác minh một lần chạy không lỗi, nhưng muốn test cache reuse cần **chạy lại** trên cùng fixture và kiểm tra output/report phù hợp. Đừng coi chỉ thấy `BUILD SUCCESSFUL` là bằng chứng toàn plugin tương thích configuration cache trong mọi tasks.
+This is a **fragment** assuming `projectDir`/fixture already exists. It confirms a single run succeeds; to verify cache reuse, **run again** on the same fixture and inspect outputs/reports accordingly. Do not treat a single `BUILD SUCCESSFUL` as proof the entire plugin is configuration-cache safe across all tasks.
 
 ### 15.2. Build Cache
 
-Build cache phù hợp khi task có outputs xác định, input/output annotations rõ và không có side effects ngoài khai báo. TestKit có thể truyền `--build-cache`, kiểm tra file đã tạo và `TaskOutcome.FROM_CACHE`.
+The Build Cache fits tasks with deterministic outputs, explicit input/output annotations, and no undeclared side effects. TestKit can pass `--build-cache`, verify generated files, and assert `TaskOutcome.FROM_CACHE`.
 
-**Không viết test mong FROM_CACHE với `GreetingTask`**: nó chỉ in console, không có output files, còn được chú thích `@DisableCachingByDefault`. Muốn minh họa FROM_CACHE một cách đúng, trước tiên phải thiết kế một task thực sự cacheable, khai báo `@Input`, `@OutputFile` và `@CacheableTask`, rồi chạy các builds với cache còn giữ, outputs được xóa hợp lệ và inputs không đổi.
+**Do not write a test expecting `FROM_CACHE` on `GreetingTask`**: it only logs to console, creates no output files, and is annotated `@DisableCachingByDefault`. To demonstrate `FROM_CACHE` properly, design a genuinely cacheable task with `@Input`, `@OutputFile`, and `@CacheableTask`, then run builds where cache entries are preserved, outputs are deleted cleanly, and inputs stay unchanged.
 
 ### 15.3. Incremental tests
 
-`TaskOutcome.UP_TO_DATE` nghĩa là Gradle có bằng chứng task inputs/outputs không đổi; nó **không** nghĩa plugin code chưa được test, và cũng không tự chứng minh caching đúng. Functional test muốn kiểm tra task re-execution khi input đổi phải tạo fixture outputs và kiểm tra task rerun khi sửa input.
+`TaskOutcome.UP_TO_DATE` means Gradle determined task inputs/outputs did not change; it does **not** mean plugin code went untested, nor does it automatically prove build caching works. Functional tests checking re-execution on input changes must create fixture outputs and verify the task reruns when an input changes.
 
-**Nhớ:** `Configuration Cache` lưu mô hình cấu hình task graph, còn `Build Cache` lưu outputs của tasks. Hai cơ chế khác nhau, cần test riêng.
+**Remember:** the `Configuration Cache` stores the configured task graph model, while the `Build Cache` stores task outputs. They are distinct mechanisms and must be tested separately.
 
-## 16. Negative tests, edge cases và test matrix
+## 16. Negative tests, edge cases, and test matrix
 
-Một plugin production nên có ma trận ít nhất:
+A production plugin should have a matrix covering at least:
 
 | Case | Unit test | Functional TestKit |
 | --- | --- | --- |
-| Default value hợp lệ. | Format “Gradle”. | Apply plugin, `greet` thành công. |
-| User override extension. | Format “Team”. | `greeting { recipient.set('Team') }` và stdout. |
-| Unicode. | Format “Việt Nam”. | Thêm fixture Unicode khi parsing/logging là yêu cầu thật. |
-| Empty/blank/null. | Kiểm tra exception/message. | Blank property làm task fail đúng nguyên nhân. |
-| Plugin ID sai. | Không có ý nghĩa trong pure unit. | Fixture resolution báo plugin not found. |
-| Plugin applied twice. | Có thể kiểm tra ProjectBuilder. | Fixture yêu cầu plugin bằng hai paths, xác minh idempotence. |
-| Java/Gradle compatibility. | Java-only test không đủ. | Cross-version runner/CI matrix. |
-| Task input/output annotations. | Inspect metadata/API. | `validatePlugins` + TaskKit/GradleRunner. |
-| Caching behavior. | Logic determinism. | Task có outputs, `--build-cache` và outcome. |
-| Missing external plugin API. | Mocks có thể che thiếu classpath. | Fixture có dependency resolution thực hoặc local repo. |
-| Plugin publication. | Không. | Một consumer fixture resolve từ Maven local/testing repo như published artifact. |
+| Valid default value. | Format "Gradle". | Apply plugin, `greet` succeeds. |
+| User extension override. | Format "Team". | `greeting { recipient.set('Team') }` and stdout. |
+| Unicode. | Format "Việt Nam". | Add Unicode fixture if parsing/logging is a real requirement. |
+| Empty/blank/null. | Assert exception/message. | Blank property fails task for the right reason. |
+| Wrong plugin ID. | Meaningless in pure unit tests. | Fixture resolution reports plugin not found. |
+| Plugin applied twice. | Can check in `ProjectBuilder`. | Fixture requests plugin via two paths, asserting idempotence. |
+| Java/Gradle compatibility. | Java-only tests insufficient. | Cross-version runner/CI matrix. |
+| Task input/output annotations. | Inspect metadata/API. | `validatePlugins` + TestKit/`GradleRunner`. |
+| Caching behavior. | Logic determinism. | Output-producing task, `--build-cache`, and outcome. |
+| Missing external plugin API. | Mocks can hide classpath gaps. | Fixture with real dependency resolution or local repo. |
+| Plugin publication. | No. | Consumer fixture resolving from Maven local/staging repo as a published artifact. |
 
-**Test levels theo mục tiêu:** không bắt mọi branch của validator tạo GradleRunner; cũng không để một smoke build PASS thay thế tất cả unit tests.
+**Align test levels to goals:** do not spawn `GradleRunner` for every validator branch; equally, do not let one smoke build PASS replace thorough unit tests.
 
-### 16.1. Kiểm thử lỗi thiếu plugin ID
+### 16.1. Testing missing plugin ID errors
 
-Nếu `gradlePlugin.plugins.greeting.id` bị đổi thành `example.hello` nhưng fixture vẫn viết `example.greeting`, TestKit sẽ không resolve plugin ID cũ.
+If `gradlePlugin.plugins.greeting.id` changes to `example.hello` while the fixture still specifies `example.greeting`, TestKit will fail to resolve the old plugin ID.
 
-Sự cố cần kiểm tra ở:
+Check:
 
 - `gradlePlugin { plugins { ... id ... implementationClass ... } }`.
 - `pluginDescriptors` output.
-- `withPluginClasspath()` và fixture `plugins { }`.
-- Không sửa Java `GreetingFormatter` chỉ vì lỗi plugin discovery.
+- `withPluginClasspath()` and fixture `plugins { }`.
+- Do not modify Java `GreetingFormatter` for a plugin discovery failure.
 
-### 16.2. Kiểm thử lỗi task configuration
+### 16.2. Testing task configuration errors
 
-Nếu bạn xóa `GreetingPlugin.getTasks().register("greet",...)`, ProjectBuilder test fail khi `getByName("greet")` không tìm thấy task; TestKit fixture fail vì task `greet` không tồn tại. Hai tests bắt được lỗi ở mức khác nhau; một cái nhanh hơn, cái kia sát người dùng hơn.
+If you delete `GreetingPlugin.getTasks().register("greet", ...)`, the `ProjectBuilder` test fails when `getByName("greet")` cannot find the task; the TestKit fixture fails because task `greet` does not exist. Both tests catch the bug at different levels; one is faster, the other closer to user experience.
 
-### 16.3. Kiểm thử nhầm build fail nguyên nhân khác
+### 16.3. Testing failure for the wrong reason
 
-Với negative test, `buildAndFail()` **chỉ** kiểm tra build thực sự fail. Nếu fixture thiếu JDK, plugin không resolve, hoặc repository bị chặn thì build cũng fail. Do đó phải kết hợp:
+For negative tests, `buildAndFail()` **only** asserts that the build failed. If the fixture lacks a JDK, fails plugin resolution, or hits a blocked repository, the build fails too. Therefore always pair it with:
 
 ```java
 assertTrue(result.getOutput()
@@ -1039,48 +1039,48 @@ assertEquals(TaskOutcome.FAILED,
         result.task(":greet").getOutcome());
 ```
 
-Đây là **fragment sau khi có `BuildResult result`**. Trong code đầy đủ mục 8.2 có `assertNotNull(result.task(":greet"))` trước khi dereference.
+This is a **fragment after obtaining `BuildResult result`**. The full code in section 8.2 calls `assertNotNull(result.task(":greet"))` before dereferencing.
 
-## 17. Troubleshooting: tại sao unit tests PASS nhưng TestKit FAIL?
+## 17. Troubleshooting: why do unit tests PASS while TestKit FAILS?
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| `Plugin [id: 'example.greeting'] was not found` | Plugin ID mismatch, quên `withPluginClasspath()` hoặc thiếu metadata. | Kiểm tra Gradle plugin declaration, `pluginUnderTestMetadata`, fixture plugins block. |
-| `InvalidPluginMetadataException` | Không tìm thấy/đọc được `plugin-under-test-metadata.properties` cho TestKit. | Dùng `java-gradle-plugin`, test source set đúng, `gradlePlugin.testSourceSets` nếu đã tách. |
-| `NoClassDefFoundError` / `ClassNotFoundException` | Missing plugin runtime dependency, `compileOnly` API hoặc classpath injection thiếu. | Phân biệt compile vs runtime graph, cân nhắc fixture publish local repo cho external plugins. |
-| `ProjectBuilder` PASS nhưng `greet` fail | ProjectBuilder chỉ inspect configuration, không execute task action. | TestKit `build()`, đọc stacktrace/task outcome. |
-| `@TaskAction` không được gọi | Task không được chọn, bị skip hoặc plugin đăng ký task khác. | `withArguments("greet")`, `result.task(":greet")`, `--info`. |
-| `No tests found` | Sai JUnit API/engine, source set path, filter hoặc thiếu `useJUnitPlatform()`. | Xem `src/test/java`, JUnit deps, testCompileClasspath/testRuntimeClasspath. |
-| `TaskOutcome.UP_TO_DATE` thay vì SUCCESS | Fixture/task outputs được tái sử dụng, không execute action. | Xem Gradle up-to-date model, tạo fixture riêng hoặc chọn đúng outcome expectation. |
-| `TaskOutcome.FROM_CACHE` không xuất hiện | Task không cacheable, thiếu outputs hoặc cache disabled. | Xem `@CacheableTask`, `@OutputFile`, `--build-cache`. |
-| Lệnh `build()` ném exception khi test failure dự kiến | Test gọi runner method sai kỳ vọng. | Dùng `buildAndFail()` và assert nguyên nhân. |
-| Negative test PASS vì sai nguyên nhân | Build failure từ syntax/dependency resolution chứ không từ validator. | Assert message và `TaskOutcome.FAILED` của task đích. |
-| TestKit output có warning/time khác | Gradle/JDK/daemon/config khác, log không ổn định. | Assert marker/file content và outcomes, không snapshot nguyên stdout. |
-| TestKit fixture không dùng Maven Central của plugin project | Build fixture là project riêng. | Tự thêm repositories vào fixture khi fixture cần resolve dependencies. |
-| ProjectBuilder unit test dùng `getByName` fail | Task chưa được đăng ký, plugin chưa apply hoặc sai tên task. | Apply plugin class đúng, kiểm tra `tasks.named` và plugin implementation. |
-| `validatePlugins` báo task property lỗi | Thiếu @Input/@Output, sai task property type, nội bộ task không khai báo đúng. | Sửa typed task annotations/properties, không tắt validation hàng loạt. |
-| Build fail `UnsupportedClassVersionError` | JDK Gradle Daemon quá cũ cho plugin bytecode. | Xem `./gradlew --version`, Java release/toolchain, supported Gradle JVM. |
-| Java 17 `isBlank()` không compile | Compiler/API target thấp hơn Java 11 hoặc source code sai. | Dùng JDK 17+ compiler, `options.release=17`. |
-| GradleRunner fixture script parse fail | Java string tạo ra Groovy DSL sai quote/newline. | Đọc file trong `@TempDir` hoặc log fixture, kiểm tra `\n`. |
-| TestKit tests chậm/hang | Network resolution, nhiều daemons, fixture có task dài hoặc deadlock. | Isolate project, giảm parallelism, dùng --info, pin deps, timeouts hợp lý. |
-| TestKit debug không dừng ở TaskAction | Build chạy process khác với test JVM. | Dùng `withDebug(true)` khi phù hợp hoặc runner logs. |
-| `functionalTest` không tồn tại | Chỉ tạo source set mà chưa register Test task. | Cấu hình `tasks.register('functionalTest', Test)` và classpath đúng. |
-| `withPluginClasspath()` fail sau khi tách source set | Metadata vẫn trỏ `test` hoặc không được tạo cho functionalTest. | `gradlePlugin { testSourceSets functionalTest }`, kiểm tra dependencies. |
-| JUnit test ở `src/functionalTest/java` không xuất hiện dưới `test` | Đã tách source sets theo thiết kế. | Chạy `functionalTest`, kiểm tra reports riêng. |
-| CI offline fail | Gradle Wrapper/JUnit/plugin dependencies chưa cache. | Preseed dependencies, cho build fetch qua repository được duyệt; `--offline` không tự tạo JAR. |
-| IDE chạy tests khác CLI | Gradle distribution, TestKit metadata, Java runner khác. | Chạy `./gradlew assemble test` từ Wrapper; kiểm tra IDE Gradle settings. |
+| `Plugin [id: 'example.greeting'] was not found` | Plugin ID mismatch, missing `withPluginClasspath()`, or missing metadata. | Check Gradle plugin declaration, `pluginUnderTestMetadata`, fixture `plugins` block. |
+| `InvalidPluginMetadataException` | Cannot find/read `plugin-under-test-metadata.properties` for TestKit. | Use `java-gradle-plugin`, correct test source set, `gradlePlugin.testSourceSets` if split. |
+| `NoClassDefFoundError` / `ClassNotFoundException` | Missing plugin runtime dependency, `compileOnly` API, or missing classpath injection. | Separate compile vs. runtime graph; consider publishing to a local repo fixture for external plugins. |
+| `ProjectBuilder` PASSES yet `greet` fails | `ProjectBuilder` only inspects configuration and does not run task actions. | Run TestKit `build()`, inspect stacktrace/task outcome. |
+| `@TaskAction` is not called | Task not selected, skipped, or plugin registered a different task. | Check `withArguments("greet")`, `result.task(":greet")`, `--info`. |
+| `No tests found` | Wrong JUnit API/engine, source set path, filter, or missing `useJUnitPlatform()`. | Inspect `src/test/java`, JUnit deps, `testCompileClasspath`/`testRuntimeClasspath`. |
+| `TaskOutcome.UP_TO_DATE` instead of `SUCCESS` | Fixture/task outputs reused without executing action. | Review Gradle up-to-date model; use an isolated fixture or match expectation. |
+| `TaskOutcome.FROM_CACHE` does not appear | Task not cacheable, missing outputs, or cache disabled. | Check `@CacheableTask`, `@OutputFile`, `--build-cache`. |
+| `build()` throws when failure was expected | Test called the wrong runner method for negative case. | Use `buildAndFail()` and assert the cause. |
+| Negative test PASSES for the wrong reason | Failure came from syntax or dependency resolution rather than validator. | Assert exact message and `TaskOutcome.FAILED` on the target task. |
+| TestKit output differs in warnings/timing | Different Gradle/JDK/daemon/config; logs vary. | Assert markers/file contents and outcomes, not verbatim stdout. |
+| TestKit fixture lacks plugin project's Maven Central | Fixture build is a separate project. | Add repositories to the fixture when it needs dependencies. |
+| `ProjectBuilder` unit test using `getByName` fails | Task unregistered, plugin not applied, or wrong task name. | Apply the right plugin class; inspect `tasks.named` and plugin implementation. |
+| `validatePlugins` reports task property errors | Missing `@Input`/`@Output`, invalid property type, undeclared task internals. | Fix typed task annotations/properties; do not disable validation wholesale. |
+| Build fails with `UnsupportedClassVersionError` | Gradle Daemon JDK is too old for plugin bytecode. | Check `./gradlew --version`, Java release/toolchain, supported Gradle JVMs. |
+| Java 17 `isBlank()` fails to compile | Compiler/API target below Java 11 or syntax error. | Use JDK 17+ compiler, `options.release=17`. |
+| `GradleRunner` fixture script fails to parse | Java string generated invalid Groovy quotes/newlines. | Read the file inside `@TempDir` or log the fixture; check `\n`. |
+| TestKit tests slow/hang | Network resolution, too many daemons, long tasks, or deadlock. | Isolate projects, limit parallelism, use `--info`, pin deps, set sensible timeouts. |
+| TestKit debugger misses `TaskAction` | Build runs in a separate process from test JVM. | Use `withDebug(true)` when needed or inspect runner logs. |
+| `functionalTest` does not exist | Created source set without registering `Test` task. | Configure `tasks.register('functionalTest', Test)` with proper classpath. |
+| `withPluginClasspath()` fails after splitting source sets | Metadata still targets `test` or is missing for `functionalTest`. | Set `gradlePlugin { testSourceSets functionalTest }`, verify dependencies. |
+| JUnit tests in `src/functionalTest/java` missing from `test` | Source sets were intentionally separated by design. | Run `functionalTest` and inspect its separate reports. |
+| Offline CI fails | Gradle Wrapper/JUnit/plugin dependencies not cached. | Pre-seed dependencies, allow approved repository access; `--offline` does not conjure JARs. |
+| IDE runs tests differently from CLI | Different Gradle distribution, TestKit metadata, or Java runner. | Run `./gradlew assemble test` from Wrapper; inspect IDE Gradle settings. |
 
-### 17.1. Quy trình chẩn đoán bảy bước
+### 17.1. Seven-step diagnostic workflow
 
-1. **Kiểm tra JDK/Gradle:** `./gradlew --version`, Java compiler và wrapper distribution đã pin chưa?
-2. **Kiểm tra plugin registration:** `gradlePlugin.plugins.greeting.id` và `implementationClass` đúng Java package/class chưa?
-3. **Kiểm tra source/test frameworks:** JUnit Jupiter API, engine, Launcher và `useJUnitPlatform()`.
-4. **Chạy pure unit tests trước:** nếu formatter sai, sửa pure Java logic; đừng debug GradleRunner khi chưa cần.
-5. **Chạy ProjectBuilder test:** xác nhận task/extension được đăng ký và wired đúng.
-6. **Chạy TestKit với `--stacktrace`:** xem fixture được ghi ra, plugin ID, BuildResult output và task outcome.
-7. **Chạy `validatePlugins` / test cache/version matrix** khi vấn đề liên quan task metadata/Gradle compatibility.
+1. **Check JDK/Gradle:** `./gradlew --version`, Java compiler, and pinned wrapper distribution?
+2. **Check plugin registration:** `gradlePlugin.plugins.greeting.id` and `implementationClass` match the Java package/class?
+3. **Check source/test frameworks:** JUnit Jupiter API, engine, Launcher, and `useJUnitPlatform()`.
+4. **Run pure unit tests first:** if the formatter is wrong, fix pure Java logic before debugging `GradleRunner`.
+5. **Run the `ProjectBuilder` test:** confirm task/extension registration and wiring.
+6. **Run TestKit with `--stacktrace`:** inspect generated fixture files, plugin ID, `BuildResult` output, and task outcomes.
+7. **Run `validatePlugins` / cache/version matrix tests** when issues involve task metadata or Gradle compatibility.
 
-Các lệnh kiểm tra:
+Diagnostic commands:
 
 ```bash
 ./gradlew --version
@@ -1092,117 +1092,117 @@ Các lệnh kiểm tra:
 ./gradlew -q dependencies --configuration testRuntimeClasspath
 ```
 
-Nếu build bị fail từ dependency resolution, đọc chính xác lỗi repository/version; không sửa `GreetingTask` một cách ngẫu nhiên.
+If the build fails on dependency resolution, read the exact repository/version error rather than editing `GreetingTask` blindly.
 
-## 18. Chất lượng test và CI cho plugin project
+## 18. Test quality and CI for plugin projects
 
-Một plugin là **build logic được thực thi trong môi trường build**, thường trước khi application code của consumer chạy. Vì vậy quality gates nên mạnh hơn chỉ “jar compile được”.
+A plugin is **build logic executed inside the build environment**, often before the consumer's own application code runs. Quality gates should therefore go beyond "does the JAR compile."
 
-**Đề xuất pipeline:**
+**Recommended pipeline:**
 
-1. Pin Gradle Wrapper và Java toolchain/Gradle JVM requirements.
-2. Chạy `compileJava` cho plugin, plugin descriptors/metadata generation.
-3. Chạy **unit tests** của pure Java logic và ProjectBuilder.
-4. Chạy **TestKit functional tests** cho success, configuration override, validation failure.
-5. Chạy **validatePlugins** để bắt task input/output/annotation issues.
-6. Khi relevant, chạy Configuration Cache functional tests và cacheable-task tests.
-7. Test support matrix cho Gradle/JDK versions đã cam kết.
-8. Có ít nhất một consumer smoke project/composite test; nếu publish plugin, thử **published marker resolution** ở fixture.
-9. Lưu JUnit XML/HTML reports, Gradle logs và fixture diagnostics khi fail.
-10. Chỉ release/publish artifact sau khi tất cả gates cần thiết PASS.
+1. Pin the Gradle Wrapper and Java toolchain/Gradle JVM requirements.
+2. Run `compileJava` for the plugin and generate plugin descriptors/metadata.
+3. Run **unit tests** for pure Java logic and `ProjectBuilder`.
+4. Run **TestKit functional tests** for success, configuration overrides, and validation failures.
+5. Run **`validatePlugins`** to catch task input/output/annotation problems.
+6. Where relevant, run Configuration Cache functional tests and cacheable-task tests.
+7. Test the support matrix for committed Gradle/JDK versions.
+8. Include at least one consumer smoke project/composite test; if publishing the plugin, verify **published marker resolution** in a fixture.
+9. Archive JUnit XML/HTML reports, Gradle logs, and fixture diagnostics on failures.
+10. Release/publish artifacts only after all required gates PASS.
 
-Với baseline lab, có thể chạy một lệnh:
+With the baseline lab, one command runs the suite:
 
 ```bash
 ./gradlew clean check --console=plain
 ```
 
-Vì Java plugin mặc định gắn `test` vào `check`, nó sẽ chạy **8 JUnit tests** (trừ khi bạn đã dùng phương án tách source set). Plugin development plugin còn có plugin validation tasks phù hợp; để chắc chắn chạy validation trước release, gọi explicit:
+Because the Java plugin attaches `test` to `check` by default, this runs **8 JUnit tests** (unless you applied the split source-set option). The plugin development plugin also provides plugin validation tasks; to ensure validation runs before release, invoke explicitly:
 
 ```bash
 ./gradlew check validatePlugins --console=plain
 ```
 
-Đừng giả định `check` mặc định bao gồm **mọi custom functionalTest suite** khi bạn chỉ tạo source set. Mục 12 đã thêm `check.dependsOn(functionalTest)` rõ ràng cho phương án tách.
+Do not assume `check` automatically includes **every custom `functionalTest` suite** if you only created a source set. Section 12 explicitly adds `check.dependsOn(functionalTest)` for the split setup.
 
-### 18.1. Test naming và phân tách reports
+### 18.1. Test naming and report separation
 
-Nên đặt tên rõ:
+Choose clear names:
 
 - `GreetingFormatterTest` — pure unit logic.
-- `GreetingPluginConfigurationTest` — ProjectBuilder configuration test.
+- `GreetingPluginConfigurationTest` — `ProjectBuilder` configuration test.
 - `GreetingPluginFunctionalTest` — TestKit build behavior.
-- Một test suite độc lập `functionalTest` nếu CI muốn reports và cadence riêng.
+- An independent `functionalTest` suite if CI wants separate reports and cadence.
 
-Tách tests theo **loại behavior và chi phí**, không chỉ vì tên class chứa chữ `Functional`. Functional tests cần fixture setup và cleanup; nếu để toàn bộ tests trong `test` thì `./gradlew test` chạy tất cả đúng như baseline.
+Split tests by **behavior type and cost**, not merely because a class name contains `Functional`. Functional tests incur fixture setup and teardown; keeping all tests in `test` lets `./gradlew test` run everything cleanly as in the baseline.
 
-### 18.2. Security và isolation
+### 18.2. Security and isolation
 
-TestKit không phải security sandbox tuyệt đối. Plugin code chạy trong Gradle process của fixture, có thể đọc filesystem/network trong phạm vi tài khoản CI. Không chạy plugin source chưa được review ở CI runner chứa secrets nhạy cảm. Fixture nên dùng fake credentials, temp directories, stub services và repository policies được duyệt. Tránh để tests ghi thư mục dùng chung hoặc `~/.gradle` trừ khi đã có lý do cụ thể.
+TestKit is not an absolute security sandbox. Plugin code runs inside the fixture's Gradle process and can read the filesystem/network under the CI account's permissions. Never execute unreviewed plugin sources on CI runners holding sensitive secrets. Fixtures should use fake credentials, temporary directories, stub services, and approved repository policies. Avoid writing into shared directories or `~/.gradle` unless explicitly required.
 
-### 18.3. Không bịa “đã chạy” khi mới đọc source
+### 18.3. Never claim "tests ran" from reading source alone
 
-Một bài học minh họa có thể nêu **kết quả dự kiến** dựa trên mã nguồn. Khi áp dụng vào project thực, chỉ gọi tests “PASS” sau khi Gradle thật đã chạy và reports được kiểm tra. `TaskOutcome.SUCCESS` trong code là **assertion dự kiến**; không tự là chứng cứ rằng CI đã chạy lệnh.
+A tutorial article states **expected results** based on the source code. In real projects, report tests as "PASS" only after actually running Gradle and inspecting the reports. `TaskOutcome.SUCCESS` in test code is an **expected assertion**, not proof CI ran the command.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-**Bài 1 — Pure logic:** Thêm test `GreetingFormatter.format("Alice")` trả về `Hello, Alice!`. Vì sao không cần GradleRunner? Vì format không phụ thuộc Gradle API.
+**Exercise 1 — Pure logic:** Add a test asserting `GreetingFormatter.format("Alice")` returns `Hello, Alice!`. Why is `GradleRunner` unnecessary? Because `format` does not depend on the Gradle API.
 
-**Bài 2 — Error handling:** Thêm unit test `format("  ")` ném `IllegalArgumentException` và message đúng. Có cần tạo fixture build.gradle để test một hàm thuần không? Không.
+**Exercise 2 — Error handling:** Add a unit test asserting `format("  ")` throws `IllegalArgumentException` with the right message. Do you need a `build.gradle` fixture to test a pure function? No.
 
-**Bài 3 — ProjectBuilder:** Thêm assertion `task.getGroup()` bằng `demo`. Điều gì chưa được chứng minh? Task action chưa chạy thật.
+**Exercise 3 — ProjectBuilder:** Add an assertion that `task.getGroup()` equals `demo`. What remains unproved? The task action has not actually executed.
 
-**Bài 4 — Plugin ID:** Đổi ID trong `gradlePlugin.plugins.greeting` thành `example.salutation` nhưng fixture vẫn dùng `example.greeting`. TestKit lỗi pha nào? Plugin resolution; sửa ID trong fixture.
+**Exercise 4 — Plugin ID:** Change the ID in `gradlePlugin.plugins.greeting` to `example.salutation` while leaving the fixture on `example.greeting`. Which phase fails in TestKit? Plugin resolution; update the ID in the fixture.
 
-**Bài 5 — Default functional:** Dùng GradleRunner apply plugin và chạy `greet`, assert `Hello, Gradle!` cùng `TaskOutcome.SUCCESS`.
+**Exercise 5 — Default functional test:** Use `GradleRunner` to apply the plugin and run `greet`, asserting `Hello, Gradle!` and `TaskOutcome.SUCCESS`.
 
-**Bài 6 — Override extension:** Trong fixture thêm `greeting { recipient.set('Team') }`. Vì sao task nhận Team dù đã đăng ký trước? Vì task input convention lấy từ managed extension property.
+**Exercise 6 — Extension override:** In the fixture add `greeting { recipient.set('Team') }`. Why does the task receive `Team` even though it was registered earlier? Because the task input's convention reads from the managed extension property.
 
-**Bài 7 — Negative test:** Đặt `recipient.set('   ')`, dùng `buildAndFail()`, assert task FAILED và message `recipient must not be blank`. Vì sao chỉ gọi `buildAndFail()` là chưa đủ? Build có thể fail vì nguyên nhân không liên quan.
+**Exercise 7 — Negative test:** Set `recipient.set('   ')`, use `buildAndFail()`, and assert task `FAILED` with message `recipient must not be blank`. Why is calling `buildAndFail()` alone insufficient? The build could have failed for an unrelated reason.
 
-**Bài 8 — TestKit metadata:** Xóa `withPluginClasspath()` khỏi runner. Vì sao fixture plugin ID có thể không resolve? Plugin chưa publish, fixture không tự nhìn thấy plugin classes của test process.
+**Exercise 8 — TestKit metadata:** Remove `withPluginClasspath()` from the runner. Why does the fixture's plugin ID fail to resolve? The plugin is unpublished, so the fixture cannot see the test process's plugin classes automatically.
 
-**Bài 9 — GradleRunner vs ProjectBuilder:** Nêu ba việc ProjectBuilder làm được và ba việc cần GradleRunner. Gợi ý: inspect extension/task registration vs execute real task, inspect TaskOutcome, report build failure.
+**Exercise 9 — GradleRunner vs. ProjectBuilder:** Name three things `ProjectBuilder` can do and three things requiring `GradleRunner`. Hint: inspect extension/task registration vs. executing real tasks, inspecting `TaskOutcome`, and verifying build failures.
 
-**Bài 10 — Reports:** Chạy chỉ `GreetingFormatterTest` qua `--tests`; vì sao HTML report không chứa 3 TestKit cases? Vì name filter đã chọn subset.
+**Exercise 10 — Reports:** Run only `GreetingFormatterTest` via `--tests`; why does the HTML report omit the 3 TestKit cases? Because the name filter selected a subset.
 
-**Bài 11 — Separate suite:** Chuyển `GreetingPluginFunctionalTest.java` vào `src/functionalTest/java`, thêm cấu hình mục 12. Chạy `test` và `functionalTest`. Kỳ vọng lần lượt **5** và **3** tests, nếu source chuyển không trùng.
+**Exercise 11 — Separate suite:** Move `GreetingPluginFunctionalTest.java` into `src/functionalTest/java` and add the config from section 12. Run `test` and `functionalTest`. Expect **5** and **3** tests respectively, provided sources were moved without duplication.
 
-**Bài 12 — Caching:** Thử thêm `--build-cache` cho task `greet`. Tại sao không mong FROM_CACHE? Task chỉ in console và được disable caching; chưa có output file.
+**Exercise 12 — Caching:** Try adding `--build-cache` for task `greet`. Why shouldn't you expect `FROM_CACHE`? The task only logs to console, disables caching, and produces no output file.
 
-**Bài 13 — Version matrix:** Dùng `withGradleVersion("9.0")`, chạy fixture. Những thành phần nào có thể cần network và JDK phù hợp? Gradle distribution, plugin dependencies và Java runtime.
+**Exercise 13 — Version matrix:** Use `withGradleVersion("9.0")` and run the fixture. Which pieces may need network access and a matching JDK? The Gradle distribution, plugin dependencies, and Java runtime.
 
-**Bài 14 — Configuration Cache:** Thử `--configuration-cache` với fixture. Vì sao không được lưu live `Project` vào task action? Configuration Cache cần task execution state được Gradle quản lý/serialize an toàn.
+**Exercise 14 — Configuration Cache:** Test `--configuration-cache` with the fixture. Why must a live `Project` never be stored inside a task action? The Configuration Cache requires task execution state to be Gradle-managed and safely serializable.
 
-**Bài 15 — CI:** Tạo pipeline có unit, TestKit functional, validatePlugins, sample consumer và reports. Tại sao không chỉ dùng `./gradlew jar` để quyết định publish?
+**Exercise 15 — CI:** Build a pipeline covering unit tests, TestKit functional tests, `validatePlugins`, sample consumer, and reports. Why isn't `./gradlew jar` alone enough to authorize publishing?
 
-### Tự kiểm tra nhanh
+### Quick self-check
 
-1. **Unit test Java logic có cần TestKit không?** Không.
-2. **ProjectBuilder có chạy full Gradle build không?** Không.
-3. **GradleRunner có chạy build thật không?** Có, qua Tooling API.
-4. **`java-gradle-plugin` có tích hợp TestKit không?** Có.
-5. **`withPluginClasspath()` giúp gì?** Đưa plugin-under-test vào fixture plugin classpath.
-6. **Fixture dùng plugin DSL nào?** `plugins { id 'example.greeting' }`.
-7. **`build()` dùng khi nào?** Kỳ vọng build thành công.
-8. **`buildAndFail()` dùng khi nào?** Kỳ vọng build thất bại.
-9. **`TaskOutcome.SUCCESS` nghĩa gì?** Task thực thi thành công.
-10. **`TaskOutcome.FAILED` nghĩa gì?** Task đã thất bại.
-11. **`TaskOutcome.FROM_CACHE` có tự xảy ra cho task chỉ in console không?** Không theo lab.
-12. **`@Input` đánh dấu gì?** Task input property.
-13. **Managed `Property<String>` có lợi ích gì?** Gradle quản lý value/providers/lazy wiring.
-14. **`@TempDir` dùng gì?** Fixture directory riêng cho test.
-15. **TestKit fixture có dùng chung build.gradle của plugin project không?** Không.
-16. **Một baseline có mấy JUnit tests?** 8: 4 + 1 + 3.
-17. **Có cần publish plugin trước TestKit không?** Không khi dùng automatic classpath injection.
-18. **`validatePlugins` có thay functional tests không?** Không.
-19. **Configuration Cache có giống Build Cache không?** Không.
-20. **`gradlePlugin.testSourceSets` cần chú ý khi nào?** Khi functional tests chạy ở source set tùy chỉnh.
+1. **Do unit tests of Java logic require TestKit?** No.
+2. **Does ProjectBuilder run a full Gradle build?** No.
+3. **Does GradleRunner run a real build?** Yes, via the Tooling API.
+4. **Does `java-gradle-plugin` integrate TestKit?** Yes.
+5. **What does `withPluginClasspath()` do?** Puts the plugin-under-test onto the fixture's plugin classpath.
+6. **Which plugin DSL does the fixture use?** `plugins { id 'example.greeting' }`.
+7. **When is `build()` used?** When the build is expected to succeed.
+8. **When is `buildAndFail()` used?** When the build is expected to fail.
+9. **What does `TaskOutcome.SUCCESS` mean?** The task executed successfully.
+10. **What does `TaskOutcome.FAILED` mean?** The task failed.
+11. **Does `TaskOutcome.FROM_CACHE` happen automatically for a console-only task?** No, per the lab.
+12. **What does `@Input` mark?** A task input property.
+13. **What benefit does managed `Property<String>` give?** Gradle manages values/providers/lazy wiring.
+14. **What is `@TempDir` for?** Giving each test an isolated fixture directory.
+15. **Does a TestKit fixture share the plugin project's `build.gradle`?** No.
+16. **How many JUnit tests are in the baseline?** 8: 4 + 1 + 3.
+17. **Do you need to publish the plugin before running TestKit?** No, when using automatic classpath injection.
+18. **Does `validatePlugins` replace functional tests?** No.
+19. **Is Configuration Cache the same as Build Cache?** No.
+20. **When must you pay attention to `gradlePlugin.testSourceSets`?** When functional tests reside in a custom source set.
 
-## 20. Tài liệu chính thức
+## 20. Official documentation
 
 - **Gradle — Testing Build Logic with TestKit:** `GradleRunner`, `withPluginClasspath()`, `build()`/`buildAndFail()`, test fixture isolation, cross-version testing, caching/debug: https://docs.gradle.org/current/userguide/test_kit.html
-- **Gradle — Testing Gradle Plugins:** unit/ProjectBuilder vs functional testing, cách chọn tầng và cấu hình test suites: https://docs.gradle.org/current/userguide/testing_gradle_plugins.html
+- **Gradle — Testing Gradle Plugins:** unit/`ProjectBuilder` vs. functional testing, selecting layers, and configuring test suites: https://docs.gradle.org/current/userguide/testing_gradle_plugins.html
 - **Gradle — Gradle Plugin Development Plugin:** `java-gradle-plugin`, `gradleTestKit()`, `pluginDescriptors`, `pluginUnderTestMetadata`, `validatePlugins`: https://docs.gradle.org/current/userguide/java_gradle_plugin.html
 - **Gradle — ProjectBuilder API:** https://docs.gradle.org/current/javadoc/org/gradle/testfixtures/ProjectBuilder.html
 - **Gradle — GradleRunner API:** https://docs.gradle.org/current/javadoc/org/gradle/testkit/runner/GradleRunner.html
@@ -1210,7 +1210,7 @@ Một bài học minh họa có thể nêu **kết quả dự kiến** dựa tr�
 - **Gradle — Implementing Custom Tasks:** managed task properties, `@Input`, `@TaskAction`, validation: https://docs.gradle.org/current/userguide/implementing_custom_tasks.html
 - **Gradle — Task Configuration Avoidance:** `tasks.register`, `configureEach`: https://docs.gradle.org/current/userguide/task_configuration_avoidance.html
 - **Gradle — Configuration Cache:** build logic execution state restrictions: https://docs.gradle.org/current/userguide/configuration_cache.html
-- **Gradle — Build Cache / Cacheable Tasks:** `@CacheableTask`, task outputs và cache behavior: https://docs.gradle.org/current/userguide/build_cache.html
+- **Gradle — Build Cache / Cacheable Tasks:** `@CacheableTask`, task outputs, and cache behavior: https://docs.gradle.org/current/userguide/build_cache.html
 - **JUnit 5.11.4 User Guide:** JUnit Jupiter `@Test`, assertions, `@TempDir`: https://docs.junit.org/5.11.4/user-guide/
 
-**Kết luận:** Một Gradle plugin tốt cần **unit tests** cho logic thuần, **ProjectBuilder tests** cho registration/configuration và **Gradle TestKit functional tests** để chứng minh plugin thực sự áp dụng và chạy trong Gradle consumer build. `java-gradle-plugin` tạo plugin descriptors cùng TestKit metadata; `GradleRunner.withPluginClasspath()` giúp fixture resolve plugin local qua `plugins { }` mà không publish. Dùng `build()` với thành công, `buildAndFail()` với lỗi dự kiến, kiểm tra cả output và TaskOutcome, phân biệt caching modes và giữ fixtures độc lập. Khi plugin lớn lên, tách functionalTest source set/task, gắn vào `check` và thêm matrix Gradle/JDK cùng `validatePlugins` trước khi phát hành.
+**Conclusion:** A solid Gradle plugin needs **unit tests** for pure logic, **ProjectBuilder tests** for registration/configuration, and **Gradle TestKit functional tests** to prove the plugin applies and runs inside a real Gradle consumer build. `java-gradle-plugin` generates plugin descriptors and TestKit metadata; `GradleRunner.withPluginClasspath()` lets fixtures resolve the local plugin via `plugins { }` without publishing. Use `build()` for success, `buildAndFail()` for expected failures, assert both outputs and `TaskOutcome`, distinguish caching modes, and keep fixtures independent. As plugins grow, split out a `functionalTest` source set/task, wire it into `check`, and test across a Gradle/JDK matrix alongside `validatePlugins` before releasing.

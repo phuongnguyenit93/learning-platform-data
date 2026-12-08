@@ -1,101 +1,101 @@
-# Đặc tả một bài toán quản lý danh sách từ yêu cầu còn mơ hồ
+# Specifying a List Management Problem from Ambiguous Requirements
 
-> **Chương:** Thực hành nền tảng  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS  
-> **Bối cảnh:** Luyện cách chuyển lời mô tả đời thường thành yêu cầu có thể thiết kế thuật toán, lựa chọn cấu trúc dữ liệu, lập trình và kiểm thử. Bài thực hành kết nối tư duy tính toán, biểu diễn thông tin, logic, độ phức tạp và lưu trữ dữ liệu.
+> **Chapter:** Fundamentals Practice  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS  
+> **Context:** Practice turning everyday descriptions into requirements suitable for algorithm design, data structure selection, programming, and testing. This practice exercise connects computational thinking, information representation, logic, complexity, and data storage.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phát hiện phần mơ hồ, thiếu hoặc mâu thuẫn trong một yêu cầu phần mềm.
-2. Đặt câu hỏi để làm rõ đối tượng dữ liệu, hành vi, điều kiện biên và phạm vi.
-3. Viết đặc tả đầu vào, đầu ra, quy tắc nghiệp vụ, trường hợp lỗi và tiêu chí chấp nhận.
-4. Mô hình hóa dữ liệu và bất biến để các thao tác thêm, xem, sửa, xóa không tạo trạng thái sai.
-5. Liên hệ đặc tả với thuật toán, cấu trúc dữ liệu, chi phí tính toán và cách lưu trữ.
+1. Identify ambiguous, missing, or contradictory parts in a software requirement.
+2. Ask clarifying questions about data entities, behaviors, boundary conditions, and scope.
+3. Write specifications for inputs, outputs, business rules, error cases, and acceptance criteria.
+4. Model data and invariants so that create, read, update, and delete operations do not produce invalid states.
+5. Connect specifications to algorithms, data structures, computational cost, and storage choices.
 
-**Sản phẩm cần hoàn thành:** một bản đặc tả ngắn nhưng đủ rõ để hai lập trình viên độc lập có thể xây dựng hệ thống cho kết quả tương đương trên cùng bộ kiểm thử.
+**Deliverable:** a concise specification that is clear enough for two independent programmers to build systems producing equivalent results on the same test suite.
 
-## 1. Từ một câu nói đến một bài toán
+## 1. From a Statement to a Problem
 
-Giả sử người dùng đưa ra yêu cầu:
+Suppose a user gives the following requirement:
 
-> “Tôi muốn có một danh sách việc cần làm. Phải thêm, sửa, xóa, tìm được việc, xem việc nào đã xong. Dùng nhanh và đừng mất dữ liệu.”
+> "I want a to-do list. I must be able to add, edit, delete, search tasks, and see which tasks are done. It should be fast and not lose data."
 
-Đây là **mô tả nhu cầu**, chưa phải đặc tả có thể lập trình trực tiếp. Cùng một câu nói, nhiều người có thể hiểu khác nhau:
+This is a **statement of need**, not a specification that can be programmed directly. Different people can interpret the same statement differently:
 
-- “Danh sách” là việc cá nhân hay việc dùng chung cho nhóm? Có nhiều danh sách hay chỉ một?
-- “Sửa” cho đổi tên, trạng thái, thứ tự, hay mọi thuộc tính?
-- “Tìm” theo từ chính xác, một phần tiêu đề, không phân biệt hoa thường hay dấu tiếng Việt?
-- “Đã xong” là trạng thái hai giá trị hay có thêm “đang làm”, “tạm hoãn”?
-- “Nhanh” nghĩa là bao nhiêu thời gian, với bao nhiêu mục và trên thiết bị nào?
-- “Không mất dữ liệu” là còn dữ liệu sau khi mở lại ứng dụng, sau khi máy mất điện, hay được đồng bộ trên nhiều thiết bị?
+- Is the "list" personal or shared by a team? Are there multiple lists or just one?
+- Does "edit" allow changing the title, status, order, or all attributes?
+- Does "search" match exact words, partial titles, case-insensitively, or ignore Vietnamese diacritics?
+- Is "done" a two-value status, or are there additional states like "in progress" or "on hold"?
+- What does "fast" mean in terms of response time, how many items, and on what device?
+- Does "not lose data" mean keeping data after reopening the application, surviving a power outage, or syncing across multiple devices?
 
-**Bước tư duy quan trọng:** tách những điều người dùng thực sự nói khỏi các giả định mà người xây dựng hệ thống tự thêm vào.
+**Key thinking step:** separate what the user actually said from the assumptions that the system builder adds on their own.
 
-| Câu nói | Phần chưa rõ | Hậu quả nếu tự đoán |
+| Statement | Unclear Part | Consequence of Guessing |
 |---|---|---|
-| “Thêm việc” | Trường bắt buộc, giới hạn độ dài, việc trùng tên | Dữ liệu rỗng hoặc bị từ chối tùy người lập trình |
-| “Sửa việc” | Xác định việc bằng tên hay mã; sửa những trường nào | Sửa nhầm khi có hai việc cùng tên |
-| “Xóa việc” | Xóa hẳn hay lưu trong thùng rác | Khác biệt về khả năng khôi phục |
-| “Tìm việc” | Chuẩn hóa chữ, phạm vi tìm kiếm | Trả về kết quả khác nhau với cùng truy vấn |
-| “Đừng mất dữ liệu” | Điều kiện khôi phục cần bảo đảm | Một bản chạy trong RAM có thể không đáp ứng mong đợi |
-| “Dùng nhanh” | Khối lượng dữ liệu và ngưỡng phản hồi | Không có tiêu chí để nghiệm thu |
+| "Add task" | Required fields, length limits, duplicate titles | Empty data or rejection depending on the programmer |
+| "Edit task" | Identify task by title or ID; which fields can be edited | Editing the wrong item when two tasks share the same title |
+| "Delete task" | Hard delete or move to a trash bin | Differences in recoverability |
+| "Search task" | Text normalization, search scope | Returning different results for the same query |
+| "Don't lose data" | Recovery guarantees required | An in-memory implementation may fail expectations |
+| "Fast" | Data volume and latency threshold | No criteria for acceptance testing |
 
-## 2. Khai thác yêu cầu bằng câu hỏi có mục đích
+## 2. Eliciting Requirements with Purposeful Questions
 
-Khi trao đổi với người đặt hàng, ưu tiên câu hỏi ảnh hưởng đến **mô hình dữ liệu, hành vi và cách kiểm thử**.
+When talking with the stakeholder, prioritize questions that affect the **data model, behavior, and testing**.
 
-| Nhóm | Câu hỏi cần hỏi | Lý do |
+| Category | Question to Ask | Reason |
 |---|---|---|
-| Người dùng | Một người dùng hay nhiều người cùng sửa? | Quyết định quyền truy cập và xử lý đồng thời |
-| Đối tượng | Mỗi việc cần những thông tin nào? | Xác định cấu trúc bản ghi |
-| Định danh | Hai việc cùng tên có hợp lệ không? | Quyết định dùng mã định danh riêng |
-| Trạng thái | Có thể chuyển từ “đã xong” về “chưa xong” không? | Định nghĩa chuyển trạng thái |
-| Tìm kiếm | Tìm theo một phần tiêu đề? Có phân biệt hoa thường, dấu không? | Định nghĩa phép so khớp |
-| Thứ tự | Danh sách hiển thị theo thứ tự nào? | Kết quả phải có tính xác định |
-| Lưu trữ | Cần giữ dữ liệu qua những tình huống nào? | Chọn cách lưu và kiểm thử |
-| Giới hạn | Dự kiến tối đa bao nhiêu việc, trên thiết bị nào? | Đánh giá hiệu năng và cấu trúc dữ liệu |
+| Users | Single user or multiple users editing together? | Determines access control and concurrency handling |
+| Entity | What information does each task need? | Defines record structure |
+| Identity | Are two tasks with the same title valid? | Determines whether a separate unique ID is needed |
+| Status | Can a task move from "done" back to "not done"? | Defines state transitions |
+| Search | Search by partial title? Case-sensitive or diacritic-sensitive? | Defines matching rules |
+| Ordering | In what order is the list displayed? | Results must be deterministic |
+| Storage | Across which scenarios must data be preserved? | Determines storage mechanism and tests |
+| Limits | Expected maximum number of tasks, and on what device? | Evaluates performance and data structures |
 
-Nếu chưa gặp được người đặt hàng, ghi lại câu hỏi chưa trả lời và **đánh dấu các quyết định tạm thời là giả định**, không viết chúng như sự thật đã được xác nhận.
+If you cannot meet the stakeholder yet, record unanswered questions and **mark temporary decisions as assumptions**, rather than writing them as confirmed facts.
 
-### Bộ giả định minh họa cho phiên bản 1
+### Illustrative Set of Assumptions for Version 1
 
-Để thực hiện một bài mẫu có thể kiểm thử, ta tạm giả định đã thống nhất:
+To carry out a testable sample exercise, let us temporarily assume the following have been agreed upon:
 
-- **A1:** Một người dùng trên một máy, quản lý một danh sách việc cá nhân; không có tài khoản hoặc chia sẻ nhóm.
-- **A2:** Mỗi việc có tiêu đề; có hai trạng thái “chưa hoàn thành” và “hoàn thành”. Hai việc được phép trùng tiêu đề.
-- **A3:** Người dùng thêm, xem, đổi tiêu đề, đặt trạng thái, xóa và tìm theo một phần tiêu đề.
-- **A4:** Dữ liệu được giữ sau khi đóng và mở lại ứng dụng bình thường. Khả năng phục hồi sau mất điện hoặc hỏng thiết bị cần xác nhận riêng.
-- **A5:** Hiển thị theo thứ tự tạo từ cũ đến mới. Bản đầu có giao diện đơn giản trên máy cục bộ.
+- **A1:** A single user on one machine managing a single personal to-do list; no user accounts or team sharing.
+- **A2:** Each task has a title; there are two statuses: "incomplete" and "completed". Two tasks are allowed to have the same title.
+- **A3:** The user can add, view, rename, set status, delete, and search by partial title.
+- **A4:** Data is preserved after closing and reopening the application normally. Recovery after power loss or device failure requires separate confirmation.
+- **A5:** Displayed in creation order from oldest to newest. The initial version has a simple interface on a local machine.
 
-Đây là **một cách chốt phạm vi minh họa**, không phải cách hiểu duy nhất của yêu cầu gốc. Trong dự án thật, mọi giả định ảnh hưởng đến nghiệm thu phải được người có thẩm quyền xác nhận.
+This is **one illustrative scoping choice**, not the only valid interpretation of the original request. In a real project, every assumption that affects acceptance must be confirmed by an authorized stakeholder.
 
-## 3. Đóng khung bài toán và phạm vi
+## 3. Framing the Problem and Scope
 
-**Đầu vào:** thao tác của người dùng và dữ liệu hiện có của danh sách.  
-**Đầu ra:** danh sách hoặc mục được cập nhật, kết quả tìm kiếm, hay thông báo lỗi xác định.  
-**Trạng thái:** tập các việc, mã tiếp theo sẽ cấp, và dữ liệu lưu trên thiết bị.  
-**Ràng buộc:** mỗi thao tác phải duy trì tính hợp lệ của tất cả mục.
+**Input:** user operations and existing list data.  
+**Output:** updated list or item, search results, or deterministic error messages.  
+**State:** set of tasks, the next ID to be issued, and data stored on the device.  
+**Constraint:** every operation must maintain the validity of all items.
 
-**Trong phạm vi phiên bản 1:** một danh sách, thêm/xem/đổi tên/đánh dấu hoàn thành/xóa/tìm, lưu và mở lại dữ liệu.
+**In scope for version 1:** one list, add/view/rename/mark completed/delete/search, save and reload data.
 
-**Ngoài phạm vi phiên bản 1:** người dùng nhiều thiết bị, đồng bộ qua mạng, chia sẻ nhóm, phân quyền, mức ưu tiên, hạn chót, nhắc việc, thùng rác, khôi phục sau sự cố phần cứng. Những mục này có thể trở thành yêu cầu mới sau khi được xác nhận.
+**Out of scope for version 1:** multi-device users, network synchronization, team sharing, permissions, priorities, due dates, reminders, trash bin, recovery from hardware failure. These items may become new requirements after confirmation.
 
-Cách đóng khung giúp áp dụng **phân rã bài toán**: từ yêu cầu “quản lý danh sách”, tách thành những thao tác nhỏ có hợp đồng và phép kiểm thử rõ ràng.
+Framing helps apply **problem decomposition**: breaking the "list management" requirement into small operations with clear contracts and tests.
 
-## 4. Đặc tả dữ liệu
+## 4. Data Specification
 
-### 4.1. Mỗi việc là một bản ghi
+### 4.1. Each Task Is a Record
 
-| Trường | Kiểu logic | Quy tắc |
+| Field | Logical Type | Rules |
 |---|---|---|
-| `id` | Số nguyên dương | Tạo tự động, duy nhất, không thay đổi và không tái sử dụng sau khi xóa |
-| `title` | Chuỗi Unicode | Bỏ khoảng trắng ở hai đầu, chuẩn hóa NFC, dài từ 1 đến 100 điểm mã Unicode sau chuẩn hóa |
-| `completed` | Boolean | `false` khi tạo mới; `true` nghĩa là hoàn thành |
-| `createdAt` | Thời điểm UTC | Gán khi tạo; không thay đổi khi sửa tiêu đề hoặc trạng thái |
+| `id` | Positive integer | Auto-generated, unique, immutable, and never reused after deletion |
+| `title` | Unicode string | Trim leading and trailing whitespace, NFC-normalized, length 1 to 100 Unicode code points after normalization |
+| `completed` | Boolean | `false` when newly created; `true` means completed |
+| `createdAt` | UTC timestamp | Assigned at creation; unchanged when renaming or updating status |
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ```json
 {
@@ -106,97 +106,97 @@ Một bản ghi minh họa:
 }
 ```
 
-**Vì sao cần `id`?** Nếu có hai việc cùng tên “Mua sữa”, thao tác “xóa việc Mua sữa” không chỉ ra chính xác mục nào. Mã định danh giải quyết vấn đề này.
+**Why is `id` needed?** If there are two tasks both titled "Mua sữa", the operation "delete task Mua sữa" does not specify which item. A unique identifier solves this problem.
 
-**Vì sao ghi rõ Unicode?** “100 ký tự” có thể được tính theo byte, điểm mã Unicode hoặc ký tự người dùng nhìn thấy. Ở bài mẫu này ta dùng **điểm mã Unicode sau NFC**; chẳng hạn một emoji ghép có thể chiếm nhiều điểm mã. Giao diện hướng người dùng có thể cần quy tắc đếm khác trong tương lai.
+**Why specify Unicode explicitly?** "100 characters" could be counted in bytes, Unicode code points, or user-perceived characters. In this sample exercise we use **Unicode code points after NFC**; for example, a combined emoji may occupy multiple code points. User-facing interfaces may require different counting rules in the future.
 
-### 4.2. Trạng thái toàn bộ danh sách
+### 4.2. Overall List State
 
-Biểu diễn logic:
+Logical representation:
 
 ```text
 State = {
-    nextId: số nguyên dương,
-    items: tập các Task, mỗi Task được tra cứu bằng id
+    nextId: positive integer,
+    items: collection of Task, each Task looked up by id
 }
 ```
 
-**Bất biến** là điều luôn phải đúng trước và sau mỗi thao tác thành công:
+An **invariant** is a condition that must always hold before and after every successful operation:
 
-1. Mọi `id` là số nguyên dương và không trùng nhau.
-2. `nextId` lớn hơn mọi `id` từng được cấp; xóa một việc không làm giảm `nextId`.
-3. Mọi `title` tuân thủ quy tắc chuẩn hóa và độ dài.
-4. `completed` chỉ nhận `true` hoặc `false`.
-5. `createdAt` không bị thay đổi sau khi tạo.
-6. Thao tác thất bại không được làm thay đổi trạng thái đã lưu.
+1. Every `id` is a positive integer and unique.
+2. `nextId` is greater than every `id` ever issued; deleting a task does not decrease `nextId`.
+3. Every `title` conforms to the normalization and length rules.
+4. `completed` takes only `true` or `false`.
+5. `createdAt` is never modified after creation.
+6. A failed operation must not alter the persisted state.
 
-Hai trạng thái của một việc được mô hình hóa như sau:
+The two states of a task are modeled as follows:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ChuaHoanThanh: Tạo việc mới
-    ChuaHoanThanh --> HoanThanh: Đặt completed = true
-    HoanThanh --> ChuaHoanThanh: Đặt completed = false
-    ChuaHoanThanh --> [*]: Xóa
-    HoanThanh --> [*]: Xóa
+    [*] --> Incomplete: Create new task
+    Incomplete --> Completed: Set completed = true
+    Completed --> Incomplete: Set completed = false
+    Incomplete --> [*]: Delete
+    Completed --> [*]: Delete
 ```
 
-Thao tác đặt lại cùng trạng thái được coi là **hợp lệ và không làm thay đổi giá trị**. Quy tắc này tránh việc “đánh dấu hoàn thành” hai lần lại vô tình đưa việc về trạng thái chưa hoàn thành.
+Setting the same status again is considered **valid and leaves the value unchanged**. This rule prevents "mark completed" twice from accidentally toggling a task back to incomplete.
 
-## 5. Đặc tả hành vi bằng hợp đồng thao tác
+## 5. Behavioral Specification via Operation Contracts
 
-Với mọi thao tác có ghi dữ liệu, hệ thống chỉ báo thành công sau khi đã lưu được trạng thái mới. Nếu không thể lưu, trả `STORAGE_ERROR` và giữ nguyên trạng thái trước thao tác.
+For every write operation, the system reports success only after the new state has been persisted. If persistence fails, return `STORAGE_ERROR` and keep the pre-operation state intact.
 
-| Mã | Thao tác | Đầu vào, điều kiện | Đầu ra và tác động khi thành công |
+| Code | Operation | Input & Preconditions | Output & Effects on Success |
 |---|---|---|---|
-| R1 | `add(title)` | `title` là chuỗi hợp lệ sau chuẩn hóa | Tạo việc với `id = nextId`, `completed = false`, tăng `nextId`; trả bản ghi mới |
-| R2 | `list()` | Không cần đầu vào | Trả mọi việc, `id` tăng dần; danh sách trống trả `[]` |
-| R3 | `rename(id, title)` | `id` tồn tại, tiêu đề mới hợp lệ | Chỉ đổi `title`; trả bản ghi cập nhật |
-| R4 | `setCompleted(id, value)` | `id` tồn tại, `value` là Boolean | Gán `completed = value`; trả bản ghi cập nhật |
-| R5 | `remove(id)` | `id` tồn tại | Xóa đúng một việc; trả xác nhận đã xóa |
-| R6 | `search(query)` | `query` là chuỗi | Trả các việc có tiêu đề chứa truy vấn, theo `id` tăng dần |
-| R7 | `reopen()` | Có dữ liệu lưu hợp lệ từ lần chạy trước | Khôi phục các việc và `nextId`; không cấp lại mã đã dùng |
+| R1 | `add(title)` | `title` is a valid string after normalization | Create task with `id = nextId`, `completed = false`, increment `nextId`; return the new record |
+| R2 | `list()` | No input required | Return all tasks, ordered by ascending `id`; return `[]` if empty |
+| R3 | `rename(id, title)` | `id` exists, new title is valid | Update only `title`; return the updated record |
+| R4 | `setCompleted(id, value)` | `id` exists, `value` is Boolean | Set `completed = value`; return the updated record |
+| R5 | `remove(id)` | `id` exists | Delete exactly one task; return deletion confirmation |
+| R6 | `search(query)` | `query` is a string | Return tasks whose title contains query, ordered by ascending `id` |
+| R7 | `reopen()` | Valid persisted data exists from previous run | Restore tasks and `nextId`; do not reissue previously used IDs |
 
-### Quy tắc xử lý lỗi
+### Error Handling Rules
 
-- `INVALID_TITLE`: tiêu đề không phải chuỗi, rỗng sau khi bỏ khoảng trắng, hoặc dài trên 100 điểm mã Unicode sau NFC.
-- `INVALID_ID`: mã truyền vào không phải số nguyên dương; trong Python, giá trị Boolean cũng không được xem là mã hợp lệ dù `bool` là một kiểu con của `int`.
-- `NOT_FOUND`: mã hợp lệ nhưng không có việc tương ứng.
-- `INVALID_STATUS`: giá trị trạng thái không phải Boolean.
-- `INVALID_QUERY`: truy vấn tìm kiếm không phải chuỗi.
-- `STORAGE_ERROR`: không thể đọc/ghi dữ liệu theo hợp đồng lưu trữ; tuyệt đối không báo thao tác thành công khi việc ghi thất bại.
-- `INTERNAL_ERROR`: trạng thái dự kiến vi phạm bất biến; đây là lỗi triển khai cần được ghi nhận và sửa, không phải lỗi người dùng.
+- `INVALID_TITLE`: title is not a string, is empty after trimming whitespace, or exceeds 100 Unicode code points after NFC.
+- `INVALID_ID`: provided ID is not a positive integer; in Python, Boolean values are also not considered valid IDs even though `bool` is a subclass of `int`.
+- `NOT_FOUND`: valid ID, but no matching task exists.
+- `INVALID_STATUS`: status value is not a Boolean.
+- `INVALID_QUERY`: search query is not a string.
+- `STORAGE_ERROR`: unable to read/write data per the storage contract; never report success when persistence fails.
+- `INTERNAL_ERROR`: candidate state violates an invariant; this is an implementation bug that must be logged and fixed, not a user error.
 
-**Thứ tự kiểm tra:** kiểm tra kiểu và giá trị đầu vào trước; sau đó kiểm tra sự tồn tại của `id`; cuối cùng mới thực hiện thay đổi và lưu. Với lỗi, trả mã lỗi rõ ràng thay vì tự sửa dữ liệu ngoài những quy tắc chuẩn hóa đã nêu.
+**Validation order:** validate input types and values first; then check whether `id` exists; finally apply the change and persist. On error, return a clear error code instead of silently fixing data beyond the stated normalization rules.
 
-### Quy tắc tìm kiếm chính xác
+### Exact Search Rules
 
-1. Bỏ khoảng trắng hai đầu truy vấn; chuẩn hóa cả truy vấn và tiêu đề về NFC.
-2. So khớp chuỗi con sau khi chuyển về dạng không phân biệt chữ hoa/chữ thường bằng Unicode `casefold`.
-3. **Vẫn phân biệt dấu tiếng Việt:** `"ca"` không tự động khớp `"cá"`.
-4. Truy vấn rỗng sau khi bỏ khoảng trắng được hiểu là “không lọc”, trả toàn bộ danh sách.
-5. Các kết quả giữ thứ tự `id` tăng dần.
+1. Trim leading and trailing whitespace from the query; normalize both query and title to NFC.
+2. Perform substring matching after converting to case-insensitive form via Unicode `casefold`.
+3. **Preserve Vietnamese diacritics:** `"ca"` does not automatically match `"cá"`.
+4. A query that is empty after trimming whitespace is treated as "no filter", returning the entire list.
+5. Results preserve ascending `id` order.
 
-Chẳng hạn, truy vấn `"ÔN"` tìm thấy `"Ôn tập cấu trúc dữ liệu"`; truy vấn `"on"` có thể không tìm thấy mục đó vì dấu được giữ nguyên. Đây là một quyết định đặc tả có thể kiểm thử, không phải hành vi mặc định của mọi hệ thống tìm kiếm.
+For example, the query `"ÔN"` matches `"Ôn tập cấu trúc dữ liệu"`; the query `"on"` may not match that item because diacritics are preserved. This is a testable specification decision, not the default behavior of every search system.
 
-### Ví dụ diễn tiến
+### Walkthrough Example
 
-Bắt đầu với `items = []` và `nextId = 1`:
+Starting with `items = []` and `nextId = 1`:
 
-1. `add("  Mua sữa  ")` tạo `{id: 1, title: "Mua sữa", completed: false}`.
-2. `add("Ôn giải thuật")` tạo việc có `id = 2`.
-3. `setCompleted(1, true)` đánh dấu việc 1 hoàn thành.
-4. `search("MUA")` trả về việc 1; việc 2 không khớp.
-5. `remove(2)` xóa việc 2, nhưng `nextId` vẫn là 3.
-6. Đóng rồi mở lại ứng dụng: việc 1 còn đó và lần thêm tiếp theo nhận `id = 3`.
+1. `add("  Mua sữa  ")` creates `{id: 1, title: "Mua sữa", completed: false}`.
+2. `add("Ôn giải thuật")` creates a task with `id = 2`.
+3. `setCompleted(1, true)` marks task 1 as completed.
+4. `search("MUA")` returns task 1; task 2 does not match.
+5. `remove(2)` deletes task 2, but `nextId` remains 3.
+6. Close and reopen the application: task 1 is still there, and the next added task receives `id = 3`.
 
-Nếu hệ thống cấp lại `id = 2` sau bước 6, nó đã vi phạm quyết định “không tái sử dụng mã”, ngay cả khi danh sách hiện tại không có mã 2.
+If the system reissued `id = 2` after step 6, it would violate the "do not reuse IDs" decision, even though ID 2 is not currently in the list.
 
-## 6. Phác thảo thuật toán và lưu trữ
+## 6. Algorithm and Storage Sketch
 
-Đặc tả không buộc phải chọn một ngôn ngữ lập trình, nhưng nên chỉ ra cách hiện thực khả thi. Với phiên bản 1, có thể dùng ánh xạ `id → Task` trong bộ nhớ và lưu toàn bộ trạng thái vào tệp JSON trên máy.
+A specification does not force a specific programming language, but it should indicate a feasible implementation. For version 1, we can use an in-memory `id → Task` map and persist the entire state to a local JSON file.
 
-Một bản lưu tối giản:
+A minimal persisted file:
 
 ```json
 {
@@ -213,11 +213,11 @@ Một bản lưu tối giản:
 }
 ```
 
-**Quy trình ghi an toàn ở mức ứng dụng:** tạo bản sao trạng thái mới, kiểm tra bất biến, ghi JSON vào tệp tạm, thay thế tệp dữ liệu bằng thao tác đổi tên phù hợp với hệ điều hành, rồi mới công bố thành công và cập nhật trạng thái đang dùng. Khi đọc, phải kiểm tra `schemaVersion`, kiểu dữ liệu và tính duy nhất của các mã. Nếu tệp hỏng, báo lỗi và giữ tệp để chẩn đoán; không tự khởi tạo danh sách rỗng rồi ghi đè.
+**Application-level safe write workflow:** create a copy of the new state, validate invariants, write JSON to a temporary file, replace the data file using an OS-appropriate rename operation, and only then report success and update the active in-memory state. On read, validate `schemaVersion`, data types, and ID uniqueness. If the file is corrupted, report an error and preserve the file for diagnosis; do not silently initialize an empty list and overwrite it.
 
-Cách dùng tệp tạm giúp giảm nguy cơ tệp bị ghi dở trong một số tình huống, nhưng **không tự tạo bảo đảm chống mất dữ liệu khi mất điện hoặc hỏng ổ đĩa**. Yêu cầu về mức bảo đảm đó phải được làm rõ và có thể dẫn đến cơ sở dữ liệu, giao dịch, sao lưu và chiến lược phục hồi.
+Using a temporary file reduces the risk of a partially written file in some scenarios, but **does not by itself guarantee protection against data loss during power outages or disk failures**. Requirements for that level of guarantee must be clarified and may lead to databases, transactions, backups, and recovery strategies.
 
-Mã giả cho thao tác thêm:
+Pseudocode for the add operation:
 
 ```text
 function add(rawTitle):
@@ -247,7 +247,7 @@ function add(rawTitle):
     return task
 ```
 
-Mã giả cho tìm kiếm:
+Pseudocode for search:
 
 ```text
 function search(rawQuery):
@@ -266,104 +266,104 @@ function search(rawQuery):
     return result
 ```
 
-**Lưu ý:** so khớp chuỗi con theo biểu diễn Unicode đã chuẩn hóa là quy tắc của bài mẫu; một ứng dụng tìm kiếm đa ngôn ngữ thực tế có thể cần chính sách so khớp phức tạp hơn.
+**Note:** substring matching on normalized Unicode representations is the rule for this sample exercise; a real multilingual search application may need more sophisticated matching policies.
 
-### Lựa chọn cấu trúc dữ liệu và độ phức tạp
+### Data Structure Choices and Complexity
 
-Gọi `n` là số việc và bỏ qua chi phí xử lý chiều dài chuỗi khi so sánh ở mức tổng quát.
+Let `n` be the number of tasks and ignore string-length processing cost when comparing at a high level.
 
-| Công việc | Cấu trúc/thuật toán minh họa | Chi phí dự kiến |
+| Work | Illustrative Structure / Algorithm | Expected Cost |
 |---|---|---|
-| Tra cứu theo `id` | Hash map / dictionary | Trung bình `O(1)` trong bộ nhớ |
-| Thêm, sửa, xóa trong hash map | Thao tác theo khóa | Trung bình `O(1)` trong bộ nhớ, chưa tính ghi tệp |
-| Liệt kê theo `id` tăng dần | Sắp xếp `n` mục | `O(n log n)` |
-| Tìm chuỗi con trong mọi tiêu đề | Duyệt `n` mục, sắp xếp `k` kết quả | `O(n + k log k)` ở mức bản ghi, cộng chi phí so khớp chuỗi |
-| Ghi lại toàn bộ JSON | Tuần tự hóa mọi mục | `O(n)` theo số mục nếu độ dài bản ghi bị chặn |
-| Dung lượng bộ nhớ | Lưu `n` bản ghi | `O(n)` |
+| Lookup by `id` | Hash map / dictionary | Average `O(1)` in memory |
+| Insert, update, delete in hash map | Keyed operation | Average `O(1)` in memory, excluding file write |
+| List by ascending `id` | Sort `n` items | `O(n log n)` |
+| Substring search across all titles | Scan `n` items, sort `k` results | `O(n + k log k)` at record level, plus string matching cost |
+| Rewrite entire JSON | Serialize all items | `O(n)` in item count if record length is bounded |
+| Memory footprint | Store `n` records | `O(n)` |
 
-Vì mẫu lưu lại **toàn bộ tệp JSON sau mỗi thao tác ghi**, tổng chi phí của một lần thêm/sửa/xóa không còn là `O(1)` dù thao tác trên hash map trung bình là `O(1)`. Đây là lý do phải phân biệt **độ phức tạp của cấu trúc dữ liệu** với **chi phí của toàn hệ thống**. Khi số mục và tần suất ghi lớn, có thể cân nhắc SQLite và chỉ mục cho trường truy vấn phù hợp.
+Because this sample rewrites **the entire JSON file on every write operation**, the total cost of an add/update/delete is no longer `O(1)` even though the hash map operation is `O(1)` on average. This is why we must distinguish **data structure complexity** from **end-to-end system cost**. When the item count and write frequency grow large, SQLite with appropriate query indexes can be considered.
 
-Trong thiết kế cục bộ này, chưa có lời gọi mạng. Nếu sau này nhiều người cùng truy cập qua máy chủ, đặc tả phải bổ sung xác thực, phân quyền, xử lý xung đột và điều kiện giao dịch khi cập nhật đồng thời.
+In this local design, there are no network calls. If multiple users later access the system via a server, the specification must add authentication, authorization, conflict handling, and transactional guarantees for concurrent updates.
 
-## 7. Chuyển đặc tả thành kiểm thử chấp nhận
+## 7. Turning Specifications into Acceptance Tests
 
-Một yêu cầu tốt cần kiểm chứng được từ hành vi quan sát. Bảng dưới đây được thiết kế từ R1–R7:
+A good requirement must be verifiable from observable behavior. The table below is derived from R1–R7:
 
-| Mã kiểm thử | Dữ liệu/ thao tác | Kết quả cần có |
+| Test ID | Data / Operation | Expected Result |
 |---|---|---|
-| T01 | Thêm `"  Mua sữa  "` vào danh sách rỗng | Tạo mục `id = 1`, tiêu đề `"Mua sữa"`, trạng thái `false` |
-| T02 | Thêm `"   "` | `INVALID_TITLE`; số mục và `nextId` không đổi |
-| T03 | Thêm tiêu đề 101 điểm mã sau NFC | `INVALID_TITLE`; không thêm |
-| T04 | Thêm hai mục cùng tiêu đề | Cả hai tồn tại với `id` khác nhau |
-| T05 | Đổi tên việc 1 thành tiêu đề hợp lệ | Chỉ trường `title` của việc 1 thay đổi |
-| T06 | Đổi tên việc không tồn tại | `NOT_FOUND`; dữ liệu không đổi |
-| T07 | `setCompleted(1, true)` hai lần | Mục 1 vẫn hoàn thành; không bị đảo trạng thái |
-| T08 | `setCompleted(1, "true")` | `INVALID_STATUS` vì đầu vào là chuỗi |
-| T09 | Tìm `"MUA"` khi có `"Mua sữa"` | Có kết quả; không phân biệt hoa thường |
-| T10 | Tìm `"ca"` khi chỉ có `"cá"` | Không có kết quả vì vẫn phân biệt dấu |
-| T11 | Tìm `"   "` | Trả toàn bộ danh sách theo `id` tăng dần |
-| T12 | Xóa `id = 2`, mở lại, thêm mục mới | Mục đã xóa không trở lại; mã mới lớn hơn mọi mã đã cấp |
-| T13 | Giả lập lỗi ghi tệp khi đổi tên | `STORAGE_ERROR`; sau mở lại vẫn là tiêu đề cũ |
-| T14 | Mở tệp lưu có hai mục trùng `id` | Báo lỗi dữ liệu; không tự bỏ qua mục hoặc ghi đè tệp |
-| T15 | `list()` với danh sách rỗng | Trả `[]`, không báo lỗi |
+| T01 | Add `"  Mua sữa  "` to an empty list | Creates item `id = 1`, title `"Mua sữa"`, status `false` |
+| T02 | Add `"   "` | `INVALID_TITLE`; item count and `nextId` unchanged |
+| T03 | Add a title of 101 code points after NFC | `INVALID_TITLE`; not added |
+| T04 | Add two items with the same title | Both exist with different `id`s |
+| T05 | Rename task 1 to a valid title | Only the `title` field of task 1 changes |
+| T06 | Rename a non-existent task | `NOT_FOUND`; data unchanged |
+| T07 | `setCompleted(1, true)` twice | Item 1 stays completed; status is not toggled |
+| T08 | `setCompleted(1, "true")` | `INVALID_STATUS` because input is a string |
+| T09 | Search `"MUA"` when `"Mua sữa"` exists | Match returned; case-insensitive |
+| T10 | Search `"ca"` when only `"cá"` exists | No match because diacritics are preserved |
+| T11 | Search `"   "` | Returns full list ordered by ascending `id` |
+| T12 | Delete `id = 2`, reopen, add a new item | Deleted item does not return; new ID is greater than all previously issued IDs |
+| T13 | Simulate file write error during rename | `STORAGE_ERROR`; after reopening, old title remains |
+| T14 | Open a save file containing two items with duplicate `id` | Report data error; do not silently skip items or overwrite the file |
+| T15 | `list()` on an empty list | Returns `[]`, no error |
 
-Ví dụ tiêu chí chấp nhận theo dạng **Given–When–Then**:
+Example acceptance criterion in **Given–When–Then** format:
 
-> **Given** danh sách có hai mục cùng tiêu đề “Mua sữa” với mã 4 và 9.  
-> **When** người dùng gọi `remove(4)`.  
-> **Then** chỉ mục mã 4 bị xóa, mục mã 9 còn nguyên, và sau khi mở lại chương trình kết quả vẫn như vậy.
+> **Given** the list contains two items with the same title "Mua sữa" with IDs 4 and 9.  
+> **When** the user calls `remove(4)`.  
+> **Then** only item ID 4 is deleted, item ID 9 remains intact, and after reopening the program the result stays the same.
 
-Trong kiểm thử thật, trạng thái ban đầu phải được thiết lập rõ cho từng trường hợp; không ngầm phụ thuộc kết quả của kiểm thử trước đó.
+In actual testing, the initial state must be explicitly set up for each test case; never implicitly depend on the outcome of a previous test.
 
-### Ma trận truy vết đơn giản
+### Simple Traceability Matrix
 
-| Yêu cầu | Kiểm thử minh họa |
+| Requirement | Illustrative Tests |
 |---|---|
-| R1 – Thêm | T01, T02, T03, T04 |
-| R2 – Liệt kê | T11, T15 |
-| R3 – Đổi tên | T05, T06, T13 |
-| R4 – Đặt trạng thái | T07, T08 |
-| R5 – Xóa | T12 và kịch bản Given–When–Then |
-| R6 – Tìm kiếm | T09, T10, T11 |
-| R7 – Khôi phục | T12, T13, T14 |
+| R1 – Add | T01, T02, T03, T04 |
+| R2 – List | T11, T15 |
+| R3 – Rename | T05, T06, T13 |
+| R4 – Set status | T07, T08 |
+| R5 – Delete | T12 and Given–When–Then scenario |
+| R6 – Search | T09, T10, T11 |
+| R7 – Restore | T12, T13, T14 |
 
-Ma trận giúp nhận ra **yêu cầu chưa có kiểm thử** hoặc **kiểm thử không gắn với yêu cầu nào**. Trong dự án lớn, đây cũng là một cách kiểm soát thay đổi khi đặc tả được sửa.
+The matrix helps identify **requirements without tests** or **tests not linked to any requirement**. In larger projects, it is also a way to manage change when specifications are revised.
 
-## 8. Bài thực hành tự làm
+## 8. Hands-On Exercise
 
-**Đề bài:** Bạn nhận được phản hồi mới: “Tôi muốn sắp xếp danh sách cho dễ nhìn, và đôi khi cần lấy lại việc đã xóa.” Không triển khai code ngay. Hãy sửa bản đặc tả theo quy trình:
+**Prompt:** You receive new feedback: "I want to sort the list to make it easier to scan, and sometimes I need to recover deleted tasks." Do not write code immediately. Revise the specification following this process:
 
-1. Viết ít nhất **sáu câu hỏi làm rõ**. Ví dụ: sắp xếp theo tiêu đề hay thời gian; tăng hay giảm; áp dụng tạm thời hay lưu lại; khôi phục trong bao lâu; khôi phục có giữ nguyên mã không; xóa vĩnh viễn bằng cách nào?
-2. Đặt tên các quyết định đã xác nhận và các giả định chưa xác nhận; nêu tác động đến cấu trúc dữ liệu.
-3. Viết thêm hợp đồng cho `sort(mode)` và `restore(id)`, gồm đầu vào, đầu ra, lỗi và bất biến.
-4. Bổ sung tối thiểu **tám trường hợp kiểm thử** cho việc sắp xếp, xóa mềm và khôi phục.
-5. Phân tích sự khác nhau giữa lưu việc đã xóa trong cùng bảng với cờ `deleted` và chuyển sang vùng `trash` riêng; nhận xét tác động đến `list()`, `search()`, độ phức tạp và khả năng phục hồi.
+1. Write at least **six clarifying questions**. For example: sort by title or time; ascending or descending; applied temporarily or persisted; how long can tasks be recovered; does restoration preserve the original ID; how is permanent deletion performed?
+2. Label confirmed decisions and unconfirmed assumptions; state their impact on the data structure.
+3. Add contracts for `sort(mode)` and `restore(id)`, including inputs, outputs, errors, and invariants.
+4. Add at least **eight test cases** for sorting, soft deletion, and restoration.
+5. Analyze the difference between storing deleted tasks in the same table with a `deleted` flag versus moving them to a separate `trash` area; comment on the impact on `list()`, `search()`, complexity, and recoverability.
 
-**Gợi ý kiểm tra hướng đi:** nếu có thùng rác, cần quyết định xem mục đã xóa có xuất hiện trong kết quả tìm kiếm thông thường hay không. Nếu sắp xếp theo tên, cần quy tắc so sánh chuỗi tiếng Việt và cách xử lý các tiêu đề trùng nhau. Mỗi lựa chọn đều phải được ghi thành quy tắc quan sát được, rồi bổ sung kiểm thử tương ứng.
+**Check your direction:** if there is a trash bin, you must decide whether deleted items appear in normal search results. If sorting by name, you need Vietnamese string comparison rules and tie-breaking for duplicate titles. Every choice must be written as an observable rule, with corresponding tests added.
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Met When |
 |---|---|
-| Làm rõ yêu cầu | Mọi thuật ngữ đa nghĩa quan trọng có câu hỏi hoặc quyết định tường minh |
-| Mô hình dữ liệu | Mỗi trường có kiểu, ý nghĩa và ràng buộc rõ |
-| Hành vi | Mỗi thao tác có đầu vào, kết quả, lỗi và tác động lên trạng thái |
-| Tính nhất quán | Bất biến đúng qua thêm/sửa/xóa/khôi phục và khi lỗi lưu trữ |
-| Kiểm thử | Có ca bình thường, điều kiện biên, dữ liệu sai và khôi phục sau mở lại |
-| Tính khả thi | Chọn cấu trúc dữ liệu và lưu trữ phù hợp quy mô, nêu rõ chi phí hoặc giới hạn |
+| Requirement clarification | Every important ambiguous term has a question or explicit decision |
+| Data model | Each field has a clear type, meaning, and constraints |
+| Behavior | Each operation has inputs, outputs, errors, and state effects |
+| Consistency | Invariants hold across add/edit/delete/restore and on storage errors |
+| Testing | Includes normal cases, boundary conditions, invalid data, and reload recovery |
+| Feasibility | Data structures and storage fit the scale, with costs and limits clearly stated |
 
-## 9. Những lỗi đặc tả thường gặp
+## 9. Common Specification Mistakes
 
-- **Nhầm mong muốn với quy tắc:** “Dễ dùng” chưa cho biết thao tác nào, số bước nào, hoặc cần đo điều gì.
-- **Không xác định danh tính bản ghi:** dùng tiêu đề làm khóa trong khi chấp nhận hai việc cùng tên.
-- **Chỉ mô tả đường đi thành công:** bỏ qua tiêu đề rỗng, mã không tồn tại, lỗi ghi tệp và dữ liệu lưu hỏng.
-- **Không thống nhất thứ tự hiển thị:** cùng tập dữ liệu nhưng mỗi lần chạy ra thứ tự khác.
-- **Không phân biệt trạng thái trong RAM và trên đĩa:** trả thành công trước khi ghi, rồi mất dữ liệu khi khởi động lại.
-- **Chọn cấu trúc dữ liệu mà không xét thao tác chủ đạo:** tối ưu tra cứu theo mã nhưng bỏ qua chi phí tìm chuỗi, sắp xếp, ghi tệp.
-- **Chốt giả định như yêu cầu chính thức:** làm ra sản phẩm “đúng code” nhưng sai nhu cầu thực.
+- **Confusing wishes with rules:** "Easy to use" does not specify which actions, how many steps, or what is measured.
+- **Failing to define record identity:** using title as the key while allowing two tasks with the same name.
+- **Describing only the happy path:** omitting empty titles, non-existent IDs, file write errors, and corrupted storage data.
+- **Failing to define display order:** same dataset produces different ordering across runs.
+- **Not distinguishing in-RAM state from on-disk state:** returning success before writing, then losing data on restart.
+- **Choosing a data structure without considering dominant operations:** optimizing ID lookup while ignoring string search, sorting, and file rewrite costs.
+- **Locking in assumptions as official requirements:** building "correct code" that misses the actual need.
 
-## Kết luận thực hành
+## Practice Conclusion
 
-Từ một yêu cầu mơ hồ, ta đã tạo ra **bản đặc tả có phạm vi, mô hình dữ liệu, bất biến, hợp đồng thao tác, quy tắc lỗi, chiến lược lưu trữ và kiểm thử chấp nhận**. Tư duy tính toán nằm ngay trong quá trình này: phân rã vấn đề, trừu tượng hóa dữ liệu, dùng logic để ràng buộc trạng thái, chọn thuật toán theo loại thao tác và đánh giá chi phí thực thi.
+From an ambiguous request, we produced **a specification with scope, a data model, invariants, operation contracts, error rules, a storage strategy, and acceptance tests**. Computational thinking lives inside this process: decomposing the problem, abstracting data, using logic to constrain state, choosing algorithms according to operation types, and evaluating execution cost.
 
-Một bản đặc tả đạt yêu cầu khi người khác có thể đọc nó để **xây dựng và kiểm thử** mà không phải tự quyết định lại những vấn đề cốt lõi.
+A specification is satisfactory when someone else can read it to **implement and test** without having to re-decide the core questions on their own.

@@ -1,12 +1,12 @@
-# Tác vụ con người trong DSL quy trình
+# Human Tasks in Process DSLs
 
-Một quy trình nghiệp vụ thường kết hợp các bước tự động với những bước cần con người xem xét, nhập thông tin hoặc đưa ra quyết định. Ví dụ, hệ thống xử lý yêu cầu mua hàng có thể tự kiểm tra ngân sách, nhưng vẫn cần quản lý phê duyệt khoản chi lớn. Một quy trình tuyển dụng có thể tự gửi email, nhưng người phỏng vấn cần đánh giá ứng viên và ghi nhận kết quả.
+A business process often combines automated steps with steps requiring a person to review, enter information, or make a decision. For example, a purchase-request system can check budgets automatically, yet still require a manager to approve large expenses. A recruiting workflow can send emails automatically, while interviewers must evaluate candidates and record results.
 
-**Tác vụ con người** (*human task*) là một đơn vị công việc trong workflow được giao cho một người hoặc một nhóm người thực hiện. Tác vụ thường có người chịu trách nhiệm, dữ liệu đầu vào, biểu mẫu hoặc giao diện thao tác, trạng thái, thời hạn và kết quả cần trả về cho quy trình.
+A **human task** is a unit of work in a workflow assigned to a person or a group of people. The task typically has a responsible owner, input data, a form or interactive interface, status, a deadline, and an outcome to return to the process.
 
-Trong DSL (*Domain-Specific Language*) dành cho quy trình, human task cho phép mô tả phần việc của con người như một thành phần có cấu trúc. Workflow engine có thể tạo task, đưa nó vào danh sách công việc, kiểm tra quyền, theo dõi tiến độ và tiếp tục luồng khi người được giao hoàn thành.
+In a process DSL (*Domain-Specific Language*), human tasks allow describing human work as a structured component. The workflow engine can create the task, place it on a worklist, verify permissions, track progress, and resume the flow when the assignee finishes.
 
-Ví dụ, một quy trình hoàn tiền có thể khai báo:
+For example, a refund workflow can declare:
 
 ```text
 workflow "refund-request" {
@@ -29,82 +29,82 @@ workflow "refund-request" {
 }
 ```
 
-Đoạn DSL trên minh họa một human task được giao cho vai trò quản lý hỗ trợ. Người thực hiện điền form và chọn một kết quả. Workflow sử dụng kết quả đó để đi tiếp theo nhánh tương ứng.
+The DSL snippet above illustrates a human task assigned to a support supervisor role. The performer fills out the form and picks an outcome. The workflow uses that outcome to follow the matching branch.
 
-Human task không chỉ là một màn hình nhập liệu. Nó là một phần của mô hình điều phối, có vòng đời, quyền truy cập, dữ liệu, thời hạn và lịch sử xử lý riêng.
+A human task is not merely an input screen. It is part of the orchestration model, with its own lifecycle, access permissions, data, deadlines, and processing history.
 
-## 1. Vì sao workflow cần tác vụ con người?
+## 1. Why do workflows need human tasks?
 
-Tự động hóa phù hợp với các bước có quy tắc rõ và dữ liệu đầy đủ. Tuy nhiên, nhiều quy trình vẫn cần đánh giá của con người vì dữ liệu có thể chưa đầy đủ, ngoại lệ cần được xem xét hoặc quyết định liên quan đến trách nhiệm và chính sách.
+Automation suits steps with clear rules and complete data. However, many processes still require human judgment because data may be incomplete, exceptions must be reviewed, or decisions carry accountability and policy implications.
 
-Một số tình huống thường gặp:
+Common scenarios include:
 
-- Quản lý phê duyệt đơn hàng vượt hạn mức.
-- Nhân viên kiểm tra hồ sơ hoặc chứng từ.
-- Chuyên gia đánh giá rủi ro.
-- Người dùng bổ sung dữ liệu còn thiếu.
-- Nhân viên hỗ trợ xử lý khiếu nại.
-- Người kiểm duyệt duyệt nội dung.
-- Thành viên nhóm xác nhận kết quả trước khi phát hành.
-- Một người có chuyên môn xử lý ngoại lệ mà hệ thống không thể tự quyết định.
+- Managers approving orders over a limit.
+- Staff verifying records or supporting documents.
+- Specialists assessing risk.
+- Users providing missing information.
+- Support agents resolving complaints.
+- Moderators reviewing content.
+- Team members confirming results before release.
+- A domain expert handling exceptions the system cannot decide automatically.
 
-Human task giúp workflow dừng ở đúng điểm cần con người, chờ kết quả rồi tiếp tục. Engine có thể tiếp tục quản lý các bước khác mà không cần giữ một thread hoặc process chạy liên tục trong lúc chờ người dùng.
+Human tasks enable workflows to pause at the exact point requiring human input, wait for the outcome, and then continue. The engine can continue managing other steps without holding a thread or process running continuously while waiting for the user.
 
-### Kết hợp công việc tự động và thủ công
+### Combining automated and manual work
 
-Một quy trình thường có dạng:
+A process often looks like this:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu"] --> B["Kiểm tra tự động"]
-    B --> C{"Có cần con người?"}
-    C -->|Không| D["Xử lý tự động"]
-    C -->|Có| E["Tạo human task"]
-    E --> F["Người được giao xử lý"]
-    F --> G["Ghi nhận kết quả"]
-    G --> H["Workflow tiếp tục"]
+    A["Receive request"] --> B["Automated check"]
+    B --> C{"Human needed?"}
+    C -->|No| D["Automated processing"]
+    C -->|Yes| E["Create human task"]
+    E --> F["Assignee handles task"]
+    F --> G["Record outcome"]
+    G --> H["Workflow resumes"]
     D --> H
-    H --> I["Hoàn tất"]
+    H --> I["Complete"]
 ```
 
-Cách thiết kế này giữ các bước lặp lại ở dạng tự động và đưa ngoại lệ hoặc quyết định cần trách nhiệm con người vào task có thể theo dõi.
+This design keeps repetitive steps automated while routing exceptions or decisions requiring human accountability into trackable tasks.
 
-## 2. Human task trong mô hình workflow
+## 2. Human tasks in the workflow model
 
-Một human task thường được biểu diễn như một node trong workflow graph. Khi execution đến node này, engine tạo một task instance và chuyển trạng thái workflow sang chờ xử lý hoặc trạng thái tương đương.
+A human task is usually represented as a node in the workflow graph. When execution reaches this node, the engine creates a task instance and moves the workflow state to waiting or an equivalent state.
 
-Một task definition mô tả cấu hình dùng chung:
+A task definition describes shared configuration:
 
-- ID hoặc tên tác vụ.
-- Tiêu đề và mô tả.
-- Người hoặc nhóm có thể nhận việc.
-- Form và dữ liệu cần thiết.
-- Kết quả hợp lệ.
-- Thời hạn và chính sách quá hạn.
-- Quy tắc hoàn tất hoặc từ chối.
-- Quyền xem, nhận và cập nhật task.
+- Task ID or name.
+- Title and description.
+- People or groups eligible to take the task.
+- Form and required data.
+- Valid outcomes.
+- Deadlines and overdue policies.
+- Rules for completion or rejection.
+- Permissions to view, claim, and update the task.
 
-Một task instance là lần xuất hiện cụ thể của definition trong một workflow execution. Nó có thể chứa:
+A task instance is a concrete occurrence of the definition within a workflow execution. It can contain:
 
-- Task ID duy nhất.
+- Unique task ID.
 - Workflow instance ID.
-- Assignee hoặc candidate group.
-- Dữ liệu form tại thời điểm tạo.
-- Trạng thái hiện tại.
-- Thời điểm tạo, nhận việc và hoàn tất.
-- Deadline và escalation state.
-- Kết quả và audit history.
+- Assignee or candidate group.
+- Form data at creation time.
+- Current status.
+- Creation, claim, and completion timestamps.
+- Deadline and escalation state.
+- Outcome and audit history.
 
-Phân biệt definition với instance giúp cùng một loại task được tái sử dụng trong nhiều workflow mà vẫn theo dõi từng lần xử lý riêng.
+Separating definition from instance allows the same task type to be reused across many workflows while tracking each execution individually.
 
-## 3. Khai báo human task trong DSL
+## 3. Declaring human tasks in a DSL
 
-Một DSL có thể cung cấp cú pháp dạng block:
+A DSL can provide block-style syntax:
 
 ```text
 humanTask "approve-expense" {
-    title = "Phê duyệt chi phí"
-    description = "Kiểm tra chứng từ và hạn mức"
+    title = "Approve expense"
+    description = "Verify receipts and limits"
 
     assignee = role("finance-manager")
     form = "expense-approval"
@@ -114,9 +114,9 @@ humanTask "approve-expense" {
 }
 ```
 
-Tên task cần ổn định để có thể tham chiếu từ workflow, dashboard, log và công cụ quản trị. Title và description phục vụ người thực hiện, có thể hỗ trợ bản địa hóa.
+Task names must be stable so they can be referenced from workflows, dashboards, logs, and admin tools. Title and description serve the human performer and may support localization.
 
-Một DSL khác có thể tách định nghĩa task khỏi vị trí sử dụng:
+Another DSL may separate task definitions from usage sites:
 
 ```text
 taskDefinition "expense-approval" {
@@ -132,20 +132,20 @@ workflow "purchase" {
 }
 ```
 
-Cách tách này hữu ích khi nhiều workflow dùng cùng một loại tác vụ. Thay đổi task definition có thể ảnh hưởng nhiều quy trình, vì vậy cần version và kiểm soát tương thích.
+This separation is useful when multiple workflows use the same task type. Changing a task definition can impact multiple processes, so versioning and compatibility control are needed.
 
-## 4. Assignment – giao tác vụ cho người phù hợp
+## 4. Assignment — routing tasks to the right person
 
-Assignment xác định ai có trách nhiệm xử lý task. Một số mô hình phổ biến:
+Assignment determines who is responsible for handling a task. Common models include:
 
-- **Assignee:** một người cụ thể được giao task.
-- **Candidate user:** người có thể nhận task.
-- **Candidate group:** nhóm có thể nhận task.
-- **Role-based assignment:** giao theo vai trò nghiệp vụ.
-- **Expression-based assignment:** tính người nhận từ dữ liệu workflow.
-- **Queue assignment:** đưa task vào hàng đợi để người đủ quyền nhận.
+- **Assignee:** a specific person assigned the task.
+- **Candidate user:** a person eligible to pick up the task.
+- **Candidate group:** a group eligible to pick up the task.
+- **Role-based assignment:** assigned by business role.
+- **Expression-based assignment:** computes the recipient from workflow data.
+- **Queue assignment:** places the task in a queue for authorized users to claim.
 
-Ví dụ:
+Examples:
 
 ```text
 humanTask "verify-identity" {
@@ -161,39 +161,39 @@ humanTask "review-region" {
 }
 ```
 
-Assignment động có thể dùng dữ liệu như khu vực, phòng ban, loại yêu cầu hoặc mức độ rủi ro. Kết quả phải được kiểm tra để bảo đảm người được giao còn hoạt động và có quyền thực hiện task.
+Dynamic assignment can use data such as region, department, request type, or risk level. The resolved user must be validated to ensure they are active and authorized to perform the task.
 
-### Assignee và candidate khác nhau
+### Assignee vs. candidate
 
-Assignee là người đang chịu trách nhiệm trực tiếp. Candidate là người hoặc nhóm đủ điều kiện nhận việc.
+The assignee is the person currently directly responsible. A candidate is a person or group eligible to take the work.
 
-Nếu task được giao cho nhóm candidate, một thành viên có thể claim task để trở thành assignee. Khi đó, engine cần bảo đảm hai người không đồng thời nhận cùng một task theo cách gây xung đột.
+If a task is assigned to a candidate group, a member can claim the task to become the assignee. When that happens, the engine must ensure two people cannot simultaneously claim the same task in a conflicting way.
 
 ### Assignment fallback
 
-Nếu không tìm được người phù hợp, workflow cần có chính sách rõ:
+If no suitable person is found, the workflow needs a clear policy:
 
-- Đưa task vào queue quản trị.
-- Giao cho vai trò dự phòng.
-- Chuyển tới supervisor.
-- Tạm dừng và phát sinh lỗi cấu hình.
-- Retry assignment khi directory hoặc service tạm thời không khả dụng.
+- Place the task in an administrative queue.
+- Assign to a backup role.
+- Route to a supervisor.
+- Pause and raise a configuration error.
+- Retry assignment if the directory or service is temporarily unavailable.
 
-Không nên tự động giao cho một tài khoản quản trị có quyền rộng chỉ vì không tìm thấy assignee.
+Never automatically assign tasks to a broad administrator account merely because an assignee could not be resolved.
 
-## 5. Claim, release và reassign
+## 5. Claim, release, and reassign
 
-Trong mô hình queue, task có thể được tạo với một tập candidate. Người đủ điều kiện chọn **claim** để nhận trách nhiệm xử lý.
+In a queue model, a task can be created with a set of candidates. An eligible user chooses **claim** to accept responsibility.
 
-Các thao tác thường gặp:
+Common operations:
 
-- **Claim:** nhận task đang mở.
-- **Release/unclaim:** trả task về queue khi chưa xử lý xong.
-- **Reassign:** chuyển task cho người khác.
-- **Delegate:** ủy quyền xử lý cho người khác theo chính sách.
-- **Complete:** gửi kết quả và hoàn tất task.
+- **Claim:** take an open task.
+- **Release/unclaim:** return the task to the queue before completion.
+- **Reassign:** transfer the task to someone else.
+- **Delegate:** delegate handling to someone else under policy.
+- **Complete:** submit the outcome and finish the task.
 
-Ví dụ trạng thái:
+Example states:
 
 ```text
 CREATED -> READY -> CLAIMED -> COMPLETED
@@ -203,64 +203,64 @@ CREATED -> READY -> CLAIMED -> COMPLETED
                     +-> REASSIGNED -> READY
 ```
 
-Engine cần kiểm tra quyền và trạng thái trước mỗi thao tác. Ví dụ, người dùng không thể claim task đã completed hoặc reassign task mà họ không có quyền quản lý.
+The engine needs to check permissions and state before every operation. For example, a user cannot claim a completed task or reassign a task they are not authorized to manage.
 
-### Tránh nhận việc đồng thời
+### Preventing concurrent claims
 
-Hai người có thể cùng mở task và bấm Claim gần như cùng lúc. Engine cần thực hiện thao tác claim theo cách nguyên tử, chẳng hạn dùng optimistic locking hoặc transaction để chỉ một yêu cầu thành công.
+Two users might open the same task and click Claim at nearly the same time. The engine needs to execute the claim atomically—such as using optimistic locking or a transaction—so only one request succeeds.
 
-Người còn lại nhận phản hồi rằng task đã được nhận bởi người khác và giao diện cần làm mới trạng thái.
+The other user receives feedback that the task was already claimed and the UI refreshes its state.
 
-## 6. Vai trò, nhóm và quyền truy cập
+## 6. Roles, groups, and access permissions
 
-Vai trò mô tả trách nhiệm nghiệp vụ, nhóm tập hợp người dùng, còn permission xác định thao tác được phép.
+Roles describe business responsibilities, groups aggregate users, and permissions specify allowed actions.
 
-Ví dụ:
+Examples:
 
-- Role finance-manager có thể phê duyệt khoản chi.
-- Group compliance-reviewers có thể nhận task kiểm tra tuân thủ.
-- Người tạo yêu cầu có thể xem trạng thái nhưng không được tự phê duyệt.
-- Supervisor có thể reassign task khi người xử lý vắng mặt.
+- Role `finance-manager` can approve expenses.
+- Group `compliance-reviewers` can claim compliance-check tasks.
+- The requester can view status but cannot self-approve.
+- A supervisor can reassign tasks when the handler is absent.
 
-Không nên đồng nhất role với user cụ thể. Một role có thể được gán cho nhiều người và thay đổi theo tổ chức.
+Never equate a role with a specific user. A role can be assigned to multiple people and changes with the organization.
 
-### Quyền ở cấp task
+### Task-level permissions
 
-Các quyền có thể bao gồm:
+Permissions can include:
 
-- Xem task.
-- Xem dữ liệu đầu vào.
-- Claim hoặc release.
-- Sửa form.
-- Gửi kết quả.
-- Reassign hoặc delegate.
-- Thêm comment hoặc attachment.
-- Hủy task.
-- Xem lịch sử và audit.
+- View task.
+- View input data.
+- Claim or release.
+- Edit form.
+- Submit outcome.
+- Reassign or delegate.
+- Add comments or attachments.
+- Cancel task.
+- View history and audit logs.
 
-Quyền nên được kiểm tra ở server khi thực hiện hành động. Việc ẩn nút trên giao diện không phải là cơ chế bảo vệ.
+Permissions must be enforced on the server when performing actions. Hiding buttons in the UI is not a security mechanism.
 
 ### Least privilege
 
-Người xử lý chỉ nên nhìn thấy dữ liệu cần thiết cho task. Ví dụ, người duyệt chi phí có thể cần số tiền và chứng từ nhưng không nhất thiết cần xem toàn bộ thông tin tài khoản cá nhân.
+Handlers should only see the data necessary for the task. For example, an expense approver may need the amount and receipt, without needing to view full personal account details.
 
-## 7. Form và dữ liệu của human task
+## 7. Forms and human task data
 
-Form là giao diện để người dùng xem thông tin và nhập dữ liệu cần thiết để hoàn thành task.
+A form is the interface where users view information and enter data needed to complete the task.
 
-Một form có thể chứa:
+A form can contain:
 
-- Text field.
-- Numeric field và currency.
-- Date/time.
-- Dropdown hoặc enum.
-- Checkbox.
-- File attachment.
-- Comment.
-- Signature hoặc xác nhận.
-- Field chỉ đọc hiển thị dữ liệu từ workflow.
+- Text fields.
+- Numeric and currency fields.
+- Date/time fields.
+- Dropdowns or enums.
+- Checkboxes.
+- File attachments.
+- Comments.
+- Signatures or confirmations.
+- Read-only fields displaying workflow data.
 
-Ví dụ:
+Example:
 
 ```text
 form "expense-approval" {
@@ -272,11 +272,11 @@ form "expense-approval" {
 }
 ```
 
-Form definition cần được liên kết với schema để server có thể validate dữ liệu. Client có thể kiểm tra trước để cải thiện trải nghiệm, nhưng server vẫn phải xác thực mọi dữ liệu gửi lên.
+Form definitions need to bind to schemas so the server can validate data. The client can pre-validate for better UX, but the server must still validate all submitted data.
 
-### Input và output mapping
+### Input and output mapping
 
-Task có thể nhận dữ liệu từ workflow variables và trả dữ liệu đã nhập về workflow.
+Tasks can read data from workflow variables and return entered data back to the workflow.
 
 ```text
 humanTask "review-expense" {
@@ -292,19 +292,19 @@ humanTask "review-expense" {
 }
 ```
 
-Mapping rõ ràng giúp tránh việc form ghi đè nhầm biến workflow hoặc làm rò rỉ dữ liệu ngoài phạm vi task.
+Explicit mapping prevents forms from accidentally overwriting workflow variables or leaking data outside task scope.
 
-## 8. Validation dữ liệu và kết quả
+## 8. Data and outcome validation
 
-Validation có thể diễn ra ở nhiều cấp:
+Validation can occur at multiple levels:
 
-1. **Field validation:** kiểm tra kiểu, độ dài, định dạng và required.
-2. **Form validation:** kiểm tra quan hệ giữa nhiều field.
-3. **Business validation:** kiểm tra chính sách nghiệp vụ.
-4. **Authorization validation:** xác nhận người gửi có quyền đưa ra kết quả.
-5. **Workflow validation:** xác nhận task vẫn ở trạng thái cho phép hoàn tất.
+1. **Field validation:** check type, length, format, and requiredness.
+2. **Form validation:** check relationships across multiple fields.
+3. **Business validation:** check business policies.
+4. **Authorization validation:** verify the submitter has permission to submit the outcome.
+5. **Workflow validation:** verify the task is still in a state permitting completion.
 
-Ví dụ, nếu người duyệt chọn reject, comment có thể bắt buộc:
+For example, if the approver selects `reject`, a comment may be required:
 
 ```text
 validate form "expense-approval" {
@@ -313,26 +313,26 @@ validate form "expense-approval" {
 }
 ```
 
-Nếu validation thất bại, task vẫn ở trạng thái đang xử lý và giao diện nhận danh sách lỗi để người dùng sửa. Không nên chuyển task sang completed rồi mới phát hiện output không hợp lệ.
+If validation fails, the task remains in progress and the UI receives a list of errors for the user to fix. Never mark the task completed first and only afterward discover invalid output.
 
 ### Server-side validation
 
-Dữ liệu form là input không đáng tin cậy. Server cần kiểm tra lại schema, giới hạn file, nội dung, quyền và trạng thái workflow. Không tin giá trị hidden field hoặc user ID do client gửi.
+Form data is untrusted input. The server must re-validate schemas, file limits, contents, permissions, and workflow state. Never trust hidden fields or client-supplied user IDs.
 
-## 9. Task lifecycle và trạng thái
+## 9. Task lifecycle and states
 
-Một human task thường đi qua vòng đời:
+A human task typically goes through a lifecycle:
 
-- **Created:** task instance vừa được tạo.
-- **Ready/Open:** đã sẵn sàng để nhận hoặc xử lý.
-- **Claimed:** một người đã nhận task.
-- **In progress:** đang được xử lý.
-- **Completed:** đã gửi kết quả hợp lệ.
-- **Cancelled:** task bị hủy theo workflow hoặc quản trị.
-- **Failed:** task không thể tiếp tục do lỗi hệ thống hoặc policy.
-- **Suspended:** task tạm dừng theo chính sách.
+- **Created:** task instance was just created.
+- **Ready/Open:** ready to be claimed or worked on.
+- **Claimed:** a person has claimed the task.
+- **In progress:** currently being worked on.
+- **Completed:** valid outcome submitted.
+- **Cancelled:** task canceled by workflow or administration.
+- **Failed:** task cannot continue due to system error or policy.
+- **Suspended:** task paused by policy.
 
-Không phải hệ thống nào cũng cần mọi trạng thái. DSL cần định nghĩa chuyển trạng thái hợp lệ và điều kiện cho mỗi transition.
+Not every system needs every state. The DSL needs to define valid state transitions and conditions for each transition.
 
 ```mermaid
 stateDiagram-v2
@@ -350,11 +350,11 @@ stateDiagram-v2
     Cancelled --> [*]
 ```
 
-Một task đã completed thường không được chỉnh sửa trực tiếp. Nếu cần sửa kết quả, có thể tạo correction task hoặc một quy trình bổ sung để giữ audit history.
+A completed task is normally not edited directly. If an outcome needs correction, create a correction task or a supplemental process to preserve audit history.
 
-## 10. Deadline, due date và SLA
+## 10. Deadlines, due dates, and SLAs
 
-Human task thường chờ người xử lý nên cần thời hạn. DSL có thể khai báo deadline tương đối hoặc tuyệt đối:
+Human tasks wait on people, so they need deadlines. A DSL can declare relative or absolute deadlines:
 
 ```text
 humanTask "review-case" {
@@ -364,33 +364,33 @@ humanTask "review-case" {
 }
 ```
 
-Cần phân biệt:
+Distinguish between:
 
-- **Due date:** thời điểm task cần hoàn thành.
-- **SLA:** mục tiêu thời gian xử lý theo chính sách.
-- **Reminder:** thông báo nhắc trước hoặc khi gần tới hạn.
-- **Escalation:** chuyển cấp hoặc thay đổi xử lý khi quá hạn.
+- **Due date:** when the task should be completed.
+- **SLA:** processing time target per policy.
+- **Reminder:** notification sent before or near the deadline.
+- **Escalation:** raising level or altering handling when overdue.
 
-Thời gian có thể tính theo giờ lịch hoặc giờ làm việc. Nếu dùng business calendar, cần xác định timezone, ngày nghỉ và lịch làm việc áp dụng.
+Time can be measured in calendar hours or business hours. If using a business calendar, specify the timezone, holidays, and applicable working schedule.
 
 ### Timer semantics
 
-Timer cần được lưu bền vững để workflow engine có thể khôi phục sau restart. Không nên chỉ dùng timer trong bộ nhớ của một process vì task có thể mất deadline khi worker hoặc server khởi động lại.
+Timers need to be persisted durably so the workflow engine can recover after restarts. Do not rely solely on in-memory timers within a single process, as tasks can lose deadlines when workers or servers restart.
 
-## 11. Reminder và escalation
+## 11. Reminders and escalations
 
-Reminder thông báo cho assignee hoặc candidate rằng task sắp đến hạn hoặc đã quá hạn.
+Reminders notify the assignee or candidates that a task is approaching or past its deadline.
 
-Escalation có thể:
+Escalation can:
 
-- Gửi thông báo tới supervisor.
-- Nâng priority.
-- Chuyển task sang nhóm khác.
-- Giao cho người dự phòng.
-- Tạo task follow-up.
-- Kích hoạt nhánh timeout trong workflow.
+- Send a notification to a supervisor.
+- Raise priority.
+- Reassign the task to another group.
+- Assign to a backup person.
+- Create a follow-up task.
+- Trigger a timeout branch in the workflow.
 
-Ví dụ:
+Example:
 
 ```text
 humanTask "approve-purchase" {
@@ -403,15 +403,15 @@ humanTask "approve-purchase" {
 }
 ```
 
-Cần tránh gửi reminder lặp vô hạn hoặc escalation tạo nhiều task trùng. Engine nên lưu lần gửi gần nhất, số lần retry và trạng thái escalation.
+Avoid sending infinite reminders or having escalations spawn duplicate tasks. The engine should persist the last sent time, retry counts, and escalation state.
 
-Nếu task hoàn tất ngay trước khi timer được xử lý, engine cần kiểm tra lại trạng thái để không gửi escalation không cần thiết.
+If a task completes right before the timer is processed, the engine must re-check state so it does not trigger unnecessary escalations.
 
-## 12. Approval và nhiều cấp phê duyệt
+## 12. Approvals and multi-level approvals
 
-Một số quy trình yêu cầu một hoặc nhiều người phê duyệt trước khi tiếp tục.
+Some processes require one or more approvers before proceeding.
 
-Ví dụ, mức chi nhỏ có thể cần một cấp quản lý, mức chi lớn cần thêm finance:
+For example, small expenses need one management level while large expenses also require finance:
 
 ```text
 humanTask "manager-approval" {
@@ -426,30 +426,30 @@ when request.amount > 50000000:
     }
 ```
 
-Cần xác định rõ:
+Clarify:
 
-- Ai có quyền phê duyệt.
-- Có cho phép người tạo yêu cầu tự phê duyệt không.
-- Người phê duyệt có cần khác người yêu cầu không.
-- Khi bị từ chối, workflow đi nhánh nào.
-- Phê duyệt có cần ghi nhận lý do hoặc chứng từ không.
-- Có cần nhiều cấp tuần tự hoặc song song không.
+- Who has approval authority.
+- Whether the requester may self-approve.
+- Whether approvers must differ from the requester.
+- Which branch the workflow takes on rejection.
+- Whether approval requires recording a reason or supporting documents.
+- Whether multiple sequential or parallel levels are required.
 
 ### Separation of duties
 
-Separation of duties yêu cầu các vai trò hoặc người khác nhau thực hiện những bước nhạy cảm. Ví dụ, người tạo khoản chi không được là người duyệt khoản chi đó.
+Separation of duties requires different roles or people to perform sensitive steps. For example, the person who creates an expense cannot be the person who approves it.
 
-Engine cần kiểm tra quy tắc này ở server, dựa trên danh tính đã xác thực và lịch sử task, không chỉ dựa vào giá trị do client gửi.
+The engine must enforce this rule on the server, based on authenticated identities and task history, not just client-submitted values.
 
-## 13. Nhiều người xử lý: parallel và multi-instance tasks
+## 13. Multiple handlers: parallel and multi-instance tasks
 
-Một workflow có thể tạo nhiều task cho nhiều người hoặc nhiều nhóm.
+A workflow can create multiple tasks for multiple people or groups.
 
 ### Parallel tasks
 
-Các task được tạo và chạy đồng thời. Workflow chờ tất cả hoặc một điều kiện hoàn tất.
+Tasks are created and active concurrently. The workflow waits for all or a completion condition.
 
-Ví dụ, một yêu cầu triển khai cần Security, Operations và Product review.
+For example, a deployment request requires Security, Operations, and Product reviews.
 
 ```text
 parallel {
@@ -460,11 +460,11 @@ parallel {
 join all
 ```
 
-### Multi-instance task
+### Multi-instance tasks
 
-Một task definition được tạo thành nhiều instance, thường theo danh sách người hoặc phần tử dữ liệu.
+One task definition is instantiated multiple times, typically over a list of people or data items.
 
-Ví dụ, mỗi thành viên hội đồng đánh giá một hồ sơ:
+For example, each committee member evaluates a candidate profile:
 
 ```text
 multiInstance reviewers as reviewer in committee.members {
@@ -477,23 +477,23 @@ multiInstance reviewers as reviewer in committee.members {
 
 ### Completion policy
 
-Workflow cần xác định điều kiện hoàn tất:
+The workflow needs to specify completion criteria:
 
-- **All:** tất cả task phải hoàn thành.
-- **Any:** chỉ cần một task hoàn thành.
-- **Quorum:** cần đủ số lượng hoặc tỷ lệ phiếu.
-- **Threshold:** cần điểm hoặc số phiếu đạt ngưỡng.
-- **First response:** kết quả đầu tiên được chấp nhận.
+- **All:** all tasks must complete.
+- **Any:** only one task needs to complete.
+- **Quorum:** a required count or percentage of votes.
+- **Threshold:** score or votes reaching a threshold.
+- **First response:** the first outcome is accepted.
 
-Nếu policy là Any, các task còn lại cần được hủy hoặc đóng theo quy tắc rõ ràng sau khi có kết quả đủ điều kiện.
+If the policy is Any, remaining tasks must be canceled or closed under explicit rules once a qualifying outcome is received.
 
-## 14. Delegation và reassignment
+## 14. Delegation and reassignment
 
-Người được giao có thể vắng mặt, nghỉ phép hoặc không có chuyên môn phù hợp. Workflow cần hỗ trợ chuyển giao có kiểm soát.
+An assignee may be absent, on leave, or lack the right expertise. Workflows need controlled handoffs.
 
-**Delegation** là ủy quyền xử lý trong một phạm vi và thời gian nhất định. **Reassignment** thay đổi assignee chính thức.
+**Delegation** grants handling authority within a defined scope and duration. **Reassignment** changes the official assignee.
 
-Một quy trình có thể khai báo:
+A process can declare:
 
 ```text
 humanTask "review-contract" {
@@ -503,63 +503,63 @@ humanTask "review-contract" {
 }
 ```
 
-Khi chuyển giao, hệ thống nên ghi nhận người giao, người nhận, lý do và thời điểm. Nếu task đã được claim hoặc đang có form chưa lưu, cần quy định dữ liệu nháp được giữ hay phải xác nhận trước khi chuyển.
+During handoff, the system should record the delegator/reassigner, recipient, reason, and timestamp. If a task was claimed or has unsaved draft form data, define whether drafts are preserved or must be confirmed before transfer.
 
-Không nên cho phép delegate tùy ý ra ngoài tổ chức hoặc ra ngoài phạm vi quyền của task.
+Do not allow arbitrary delegation outside the organization or beyond task permission boundaries.
 
-## 15. Comment, attachment và trao đổi trong task
+## 15. Comments, attachments, and collaboration in tasks
 
-Nhiều human task cần trao đổi để làm rõ thông tin. Task có thể hỗ trợ:
+Many human tasks require back-and-forth clarification. Tasks can support:
 
-- Comment theo thời gian.
-- Mention người liên quan.
-- Attachment hoặc liên kết tài liệu.
-- Yêu cầu bổ sung thông tin.
-- Lịch sử thay đổi form.
-- Ghi chú nội bộ và ghi chú hiển thị cho người yêu cầu.
+- Chronological comments.
+- Mentioning involved users.
+- Attachments or document links.
+- Requests for additional information.
+- Form change history.
+- Internal notes vs. notes visible to the requester.
 
-Cần phân biệt comment nội bộ với thông tin gửi cho khách hàng. Quyền xem phải được kiểm tra theo từng loại nội dung.
+Internal comments must be separated from information sent to customers. View permissions must be enforced per content category.
 
-Attachment cần giới hạn kích thước, loại file, quyền truy cập và thời gian lưu. Không nên dùng đường dẫn file do client cung cấp mà không xác thực quyền đọc.
+Attachments need limits on size, file type, access permissions, and retention duration. Never use client-provided file paths without validating read permissions.
 
-## 16. Task inbox và giao diện người dùng
+## 16. Task inbox and user interface
 
-Task inbox là nơi người dùng xem các công việc đang chờ, đang xử lý hoặc đã hoàn thành.
+A task inbox is where users view pending, in-progress, or completed work.
 
-Các thông tin thường hiển thị:
+Typically displayed information:
 
-- Tiêu đề và mô tả task.
-- Workflow hoặc yêu cầu liên quan.
+- Task title and description.
+- Related workflow or request.
 - Assignee/candidate group.
 - Priority.
-- Due date và trạng thái SLA.
-- Thời điểm tạo.
-- Trạng thái hiện tại.
-- Hành động có thể thực hiện.
+- Due date and SLA status.
+- Creation timestamp.
+- Current state.
+- Available actions.
 
-Một inbox có thể hỗ trợ lọc theo trạng thái, nhóm, loại task, mức ưu tiên, deadline và người yêu cầu.
+An inbox can support filtering by state, group, task type, priority, deadline, and requester.
 
-### Giao diện không phải nguồn chân lý
+### UI is not the source of truth
 
-Client có thể hiển thị nút Claim, Complete hoặc Reassign dựa trên trạng thái đã tải. Nhưng khi người dùng nhấn, server vẫn cần xác nhận task chưa thay đổi và người dùng còn quyền.
+The client may display Claim, Complete, or Reassign buttons based on loaded state. But when clicked, the server still needs to verify the task has not changed and the user still has permission.
 
-Nếu task đã được người khác nhận hoặc hoàn tất, server trả conflict và client cập nhật lại dữ liệu.
+If the task was claimed or completed by someone else, the server returns a conflict and the client refreshes its data.
 
-## 17. Tích hợp form và workflow variables
+## 17. Integrating forms and workflow variables
 
-Human task thường đọc dữ liệu từ workflow context và trả kết quả về context đó.
+Human tasks typically read data from the workflow context and write outcomes back to that context.
 
-Cần định nghĩa rõ:
+Clearly define:
 
 - Input mapping.
 - Output mapping.
-- Biến nào chỉ đọc.
-- Biến nào được phép cập nhật.
-- Field nào có thể bị bỏ trống.
-- Cách xử lý dữ liệu nhạy cảm.
-- Kiểu dữ liệu và schema version.
+- Which variables are read-only.
+- Which variables may be updated.
+- Which fields may be left blank.
+- How sensitive data is handled.
+- Data types and schema versions.
 
-Ví dụ:
+Example:
 
 ```text
 humanTask "confirm-address" {
@@ -575,34 +575,34 @@ humanTask "confirm-address" {
 }
 ```
 
-Không nên để form gửi toàn bộ workflow variables trở lại server rồi ghi đè. Chỉ các output field đã khai báo mới được cập nhật.
+Never let a form send all workflow variables back to the server and overwrite them. Only declared output fields may be updated.
 
-## 18. Tác vụ con người và transaction boundary
+## 18. Human tasks and transaction boundaries
 
-Một task có thể chờ hàng giờ hoặc nhiều ngày. Không thể giữ một database transaction mở trong suốt thời gian chờ người dùng.
+A task may wait for hours or days. You cannot keep a database transaction open while waiting for a user.
 
-Thay vào đó, workflow engine thường:
+Instead, the workflow engine typically:
 
-1. Lưu trạng thái workflow.
-2. Tạo task instance và lưu dữ liệu cần thiết.
-3. Commit transaction.
-4. Chờ người dùng thao tác.
-5. Nhận completion command.
-6. Mở transaction mới để xác thực, ghi kết quả và tiếp tục workflow.
+1. Saves workflow state.
+2. Creates the task instance and saves needed data.
+3. Commits the transaction.
+4. Waits for user interaction.
+5. Receives the completion command.
+6. Opens a new transaction to validate, save outcomes, and resume the workflow.
 
-Task completion cần xử lý trường hợp request gửi lặp do mạng hoặc người dùng nhấn nút nhiều lần. Có thể dùng task version, idempotency key hoặc optimistic locking.
+Task completion must handle duplicate requests caused by network retries or double-clicks. Task versions, idempotency keys, or optimistic locking can be used.
 
-### Snapshot và dữ liệu thay đổi
+### Snapshots and changing data
 
-Trong lúc task chờ, dữ liệu liên quan có thể thay đổi. DSL cần xác định form dùng snapshot lúc tạo task hay đọc dữ liệu mới nhất khi mở form.
+While a task waits, underlying data may change. The DSL needs to specify whether the form uses a creation-time snapshot or reads live data when opened.
 
-Với field nhạy cảm, nên hiển thị revision hoặc cảnh báo nếu dữ liệu gốc đã thay đổi. Khi submit, server có thể kiểm tra version để tránh ghi kết quả dựa trên dữ liệu cũ.
+For sensitive fields, show a revision or warning if source data changed. On submit, the server can check the version to prevent submitting decisions based on stale data.
 
-## 19. Event và thông báo
+## 19. Events and notifications
 
-Human task có thể phát event khi được tạo, nhận, cập nhật, hoàn tất, quá hạn hoặc bị hủy.
+Human tasks can emit events when created, claimed, updated, completed, overdue, or canceled.
 
-Ví dụ event:
+Example events:
 
 ```text
 TaskCreated
@@ -613,60 +613,60 @@ TaskOverdue
 TaskCancelled
 ```
 
-Event có thể được dùng để:
+Events can be used to:
 
-- Gửi email hoặc notification.
-- Cập nhật task inbox.
-- Đồng bộ dashboard.
-- Ghi audit log.
-- Kích hoạt workflow khác.
-- Theo dõi SLA và hiệu suất.
+- Send emails or notifications.
+- Update the task inbox.
+- Sync dashboards.
+- Write audit logs.
+- Trigger other workflows.
+- Track SLAs and performance.
 
-Event nên có task ID, workflow ID, event type, timestamp và version. Consumer cần xử lý duplicate event vì message broker có thể giao lại message.
+Events should include task ID, workflow ID, event type, timestamp, and version. Consumers must handle duplicate events because message brokers may redeliver messages.
 
-Thông báo không nên chứa dữ liệu nhạy cảm đầy đủ. Thường chỉ cần thông tin đủ để người nhận mở task trong ứng dụng đã xác thực.
+Notifications should not contain full sensitive data. Usually only enough context is needed for the recipient to open the task inside the authenticated application.
 
-## 20. Bảo mật và quyền riêng tư
+## 20. Security and privacy
 
-Human task thường chứa dữ liệu cá nhân, tài chính hoặc thông tin nội bộ. Cần bảo vệ cả nội dung task và các hành động xử lý.
+Human tasks often contain personal, financial, or internal information. Both task contents and task actions must be protected.
 
-Một số nguyên tắc:
+Key principles:
 
-- Xác thực người dùng trước khi truy cập task.
-- Kiểm tra quyền theo task, workflow, tenant và resource.
-- Áp dụng least privilege cho field và attachment.
-- Kiểm tra quyền ở server cho mọi command.
-- Không tin assignee hoặc role do client gửi.
-- Bảo vệ dữ liệu khi truyền và khi lưu.
-- Mask dữ liệu nhạy cảm khi không cần hiển thị đầy đủ.
-- Giới hạn quyền export và download.
-- Ghi audit cho thao tác quan trọng.
-- Áp dụng retention policy cho task và attachment.
+- Authenticate users before allowing task access.
+- Enforce authorization by task, workflow, tenant, and resource.
+- Apply least privilege to fields and attachments.
+- Enforce permissions on the server for every command.
+- Never trust client-supplied assignees or roles.
+- Protect data in transit and at rest.
+- Mask sensitive data when full display is unnecessary.
+- Restrict export and download permissions.
+- Audit critical operations.
+- Apply retention policies to tasks and attachments.
 
 ### Tenant isolation
 
-Nếu workflow phục vụ nhiều khách hàng, task của tenant này không được truy cập bởi người dùng tenant khác chỉ vì họ biết task ID. Mọi truy vấn cần kiểm tra tenant context và quyền trên resource.
+In multi-tenant workflows, tasks of one tenant must never be accessible to users of another tenant merely by knowing a task ID. Every query must check tenant context and resource permissions.
 
-### Audit access
+### Access auditing
 
-Ngoài việc ghi ai hoàn tất task, một số hệ thống cần ghi ai đã xem dữ liệu nhạy cảm hoặc tải attachment. Audit access cần cân bằng giữa khả năng điều tra và việc không thu thập dữ liệu quá mức.
+Beyond recording who completed a task, some systems need to log who viewed sensitive data or downloaded attachments. Access auditing must balance investigability against excessive data collection.
 
-## 21. Audit trail và lịch sử xử lý
+## 21. Audit trail and processing history
 
-Audit trail là lịch sử bất biến hoặc có kiểm soát về các sự kiện quan trọng trong vòng đời task.
+An audit trail is an immutable or controlled history of key lifecycle events in a task.
 
-Một bản ghi audit có thể gồm:
+An audit record may include:
 
-- Task ID và workflow instance ID.
-- Actor ID và vai trò tại thời điểm hành động.
-- Hành động được thực hiện.
-- Trạng thái trước và sau.
+- Task ID and workflow instance ID.
+- Actor ID and role at the time of the action.
+- Action performed.
+- Before and after states.
 - Timestamp.
-- Lý do hoặc comment.
+- Reason or comment.
 - Correlation ID.
-- Version của task definition và form.
+- Task definition and form versions.
 
-Ví dụ:
+Example:
 
 ```text
 10:02 TaskCreated      by workflow-engine
@@ -675,70 +675,70 @@ Ví dụ:
 10:17 TaskCompleted   outcome=approved
 ```
 
-Không nên cho người dùng sửa hoặc xóa audit record theo cách làm mất lịch sử. Nếu cần correction, ghi thêm event mới tham chiếu bản ghi trước.
+Users should not be allowed to edit or delete audit records in ways that lose history. If a correction is needed, record a new event referencing the previous record.
 
-## 22. Lỗi, retry và phục hồi
+## 22. Errors, retries, and recovery
 
-Human task có thể gặp lỗi do directory service, notification service, form validation, database hoặc workflow engine.
+Human tasks can encounter errors from directory services, notification services, form validation, databases, or the workflow engine.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Validation error:** dữ liệu gửi lên không hợp lệ; người dùng có thể sửa.
-- **Authorization error:** người dùng không có quyền; từ chối thao tác.
-- **Concurrency conflict:** task đã thay đổi; client cần tải lại.
-- **Transient infrastructure error:** có thể retry an toàn.
-- **Permanent configuration error:** không tìm được assignee hoặc form; cần xử lý vận hành.
-- **Workflow cancellation:** task không còn cần thiết vì nhánh khác đã kết thúc.
+- **Validation error:** submitted data is invalid; the user can fix it.
+- **Authorization error:** user lacks permission; reject the operation.
+- **Concurrency conflict:** task already changed; client needs to reload.
+- **Transient infrastructure error:** can be retried safely.
+- **Permanent configuration error:** assignee or form cannot be resolved; requires operational intervention.
+- **Workflow cancellation:** task is no longer needed because another branch ended.
 
-Retry cần idempotent. Nếu task completion đã được lưu nhưng response bị mất, request gửi lại không được tạo kết quả hoặc action downstream lần thứ hai.
+Retries must be idempotent. If task completion was persisted but the response was lost, resending the request must not produce a second outcome or downstream action.
 
-Workflow engine nên lưu trạng thái bền vững để khôi phục sau restart. Timer, assignment, task form reference và pending event không nên chỉ tồn tại trong bộ nhớ.
+The workflow engine should persist state durably to recover after restarts. Timers, assignments, task form references, and pending events must not exist solely in memory.
 
-## 23. Human task và compensation
+## 23. Human tasks and compensation
 
-Một human task đôi khi nằm giữa các bước đã tạo tác dụng phụ. Ví dụ, workflow giữ chỗ tài nguyên trước khi chờ quản lý phê duyệt.
+A human task sometimes sits between steps that already created side effects. For example, a workflow reserves resources before waiting for manager approval.
 
-Nếu task bị từ chối hoặc hết hạn, workflow có thể cần compensation để giải phóng chỗ giữ hoặc hoàn tác một hành động trước đó.
+If the task is rejected or expires, the workflow may need compensation to release reservations or undo an earlier action.
 
-Compensation là một hành động nghiệp vụ bù trừ, không nhất thiết là rollback database transaction ban đầu. DSL nên khai báo rõ hành động bù và điều kiện thực hiện.
+Compensation is a compensating business action, not necessarily rolling back the original database transaction. The DSL should clearly declare compensating actions and execution conditions.
 
-Không nên để việc chờ human task giữ transaction hoặc lock tài nguyên trong thời gian dài. Dùng reservation có thời hạn hoặc saga-style orchestration khi phù hợp.
+Never hold long-lived database transactions or resource locks while waiting for human tasks. Use time-bounded reservations or saga-style orchestration where appropriate.
 
-## 24. Thời gian làm việc và lịch nghiệp vụ
+## 24. Business hours and business calendars
 
-Deadline của human task thường phụ thuộc giờ làm việc, ngày nghỉ và timezone.
+Human task deadlines often depend on working hours, holidays, and timezones.
 
-Ví dụ, “hoàn thành trong 8 giờ làm việc” khác “hoàn thành trong 8 giờ lịch”. Nếu task được tạo lúc 16:00 thứ Sáu, deadline theo giờ làm việc có thể rơi vào ngày làm việc tiếp theo.
+For example, "complete within 8 business hours" differs from "complete within 8 calendar hours." If a task is created at 16:00 on Friday, a business-hours deadline may fall on the next working day.
 
-DSL hoặc runtime cần xác định:
+The DSL or runtime needs to define:
 
-- Calendar áp dụng.
+- Applicable calendar.
 - Timezone.
-- Giờ bắt đầu/kết thúc ngày làm việc.
-- Ngày nghỉ và ngày lễ.
-- Xử lý daylight saving time nếu có.
-- Hành vi khi calendar thay đổi sau lúc task được tạo.
+- Workday start/end hours.
+- Weekends and public holidays.
+- Daylight saving time handling, if applicable.
+- Behavior when a calendar changes after a task was created.
 
-Có thể snapshot calendar version tại thời điểm tạo task để deadline không tự thay đổi bất ngờ.
+The calendar version can be snapshotted at task creation so deadlines do not shift unexpectedly.
 
-## 25. Human task trong mô hình BPMN và workflow engine
+## 25. Human tasks in BPMN and workflow engines
 
-Trong BPMN, User Task biểu diễn công việc cần người dùng thực hiện. Workflow engine có thể tạo task cho một participant hoặc lane, sau đó chờ completion.
+In BPMN, a User Task represents work performed by a human user. The workflow engine can create a task for a participant or lane and then wait for completion.
 
-DSL riêng có thể dùng khái niệm tương tự nhưng cú pháp và semantics khác nhau. Điều quan trọng là mô hình task cần thể hiện:
+Custom DSLs may use similar concepts with different syntax and semantics. What matters is that the task model captures:
 
-- Điểm workflow dừng để chờ.
-- Người hoặc nhóm chịu trách nhiệm.
-- Dữ liệu cần cung cấp.
-- Kết quả được trả về.
-- Timeout và event có thể xảy ra.
-- Quyền và audit.
+- Where the workflow pauses to wait.
+- Who or which group is responsible.
+- What data must be supplied.
+- What outcome is returned.
+- Timeouts and events that may occur.
+- Permissions and audits.
 
-Một DSL có thể biên dịch human task thành service task nội bộ, task record trong database hoặc message gửi tới task management service. Backend implementation có thể khác nhau nhưng contract của workflow cần nhất quán.
+A DSL can compile human tasks into internal service tasks, database task records, or messages sent to a task management service. Backend implementations may vary, but the workflow contract must remain consistent.
 
-## 26. Ví dụ end-to-end: xử lý yêu cầu mua hàng
+## 26. End-to-end example: purchase request handling
 
-Giả sử nhân viên tạo yêu cầu mua hàng. Hệ thống kiểm tra dữ liệu và hạn mức. Nếu số tiền nhỏ, workflow tự động xử lý; nếu vượt hạn mức, cần quản lý phê duyệt.
+Suppose an employee submits a purchase request. The system validates data and limits. If the amount is small, the workflow auto-approves; if over the limit, manager approval is required.
 
 ```text
 workflow "purchase-request" {
@@ -750,7 +750,7 @@ workflow "purchase-request" {
         execute autoApprove
     otherwise:
         humanTask "manager-review" {
-            title = "Phê duyệt yêu cầu mua hàng"
+            title = "Approve purchase request"
             candidates = role("department-manager")
             form = "purchase-approval"
             dueIn = 2 businessDays
@@ -770,114 +770,113 @@ workflow "purchase-request" {
 }
 ```
 
-Luồng này có một nhánh tự động và một nhánh chờ người quản lý. Khi task hoàn tất, engine dùng outcome để quyết định bước tiếp theo. Nếu cần bổ sung thông tin, workflow tạo task cho người yêu cầu.
+This flow has an automated branch and a branch waiting for a manager. When the task finishes, the engine uses `outcome` to determine the next step. If additional information is needed, the workflow creates a task for the requester.
 
-Trong triển khai thực tế, cần xác định rõ output mapping, quyền phê duyệt, cách xử lý timeout, lịch làm việc, dữ liệu snapshot và việc task cũ được đóng hay giữ lịch sử khi tạo task bổ sung.
+In production, output mapping, approval permissions, timeout handling, business calendars, data snapshots, and whether the old task is closed or kept in history when creating a follow-up task must all be clearly defined.
 
-## 27. Kiểm thử human task
+## 27. Testing human tasks
 
-Human task cần được kiểm thử cả ở cấp DSL và runtime.
+Human tasks must be tested at both the DSL and runtime levels.
 
-Các trường hợp nên có:
+Recommended test cases:
 
-- Assignment tới user, role và group.
-- Không tìm thấy assignee.
-- Candidate claim đồng thời.
-- Người không có quyền cố xem hoặc complete task.
-- Form thiếu field bắt buộc.
-- Output mapping sai kiểu.
-- Complete task hai lần.
-- Reassign hoặc delegate.
-- Deadline và reminder.
-- Escalation khi quá hạn.
-- Parallel task với all/any/quorum.
-- Workflow bị cancel khi task đang mở.
-- Dữ liệu nguồn thay đổi trong lúc task chờ.
-- Attachment không hợp lệ hoặc vượt kích thước.
-- Retry sau khi response bị mất.
-- Khôi phục timer và task sau engine restart.
+- Assignment to users, roles, and groups.
+- Unresolved assignee.
+- Concurrent candidate claims.
+- Unauthorized user attempting to view or complete a task.
+- Form missing required fields.
+- Type mismatch in output mapping.
+- Completing a task twice.
+- Reassign or delegate.
+- Deadlines and reminders.
+- Escalation when overdue.
+- Parallel tasks with all/any/quorum.
+- Workflow canceled while task is open.
+- Source data changing while task is waiting.
+- Invalid or oversized attachments.
+- Retry after a lost response.
+- Recovering timers and tasks after an engine restart.
 
-### Test lifecycle
+### Lifecycle testing
 
-Có thể kiểm tra state transition bằng bảng:
+State transitions can be tested with a table:
 
-| Trạng thái hiện tại | Command | Trạng thái mong đợi |
+| Current state | Command | Expected state |
 |---|---|---|
 | Ready | Claim | Claimed |
 | Claimed | Release | Ready |
-| Claimed | Complete hợp lệ | Completed |
-| Completed | Complete lần nữa | Conflict hoặc idempotent result |
+| Claimed | Valid Complete | Completed |
+| Completed | Complete again | Conflict or idempotent result |
 | Ready | Cancel | Cancelled |
-| Cancelled | Claim | Từ chối |
+| Cancelled | Claim | Rejected |
 
-Test cần xác nhận cả trạng thái, quyền, event và dữ liệu output.
+Tests should verify states, permissions, events, and output data.
 
-## 28. Những lỗi thiết kế thường gặp
+## 28. Common design mistakes
 
-**Xem human task như một form đơn giản.** Task còn có assignment, lifecycle, deadline, quyền và audit. Cần mô hình hóa đầy đủ.
+**Treating a human task as a simple form.** Tasks also have assignment, lifecycle, deadlines, permissions, and audits. Model them completely.
 
-**Giao task cho một role không có fallback.** Nếu không có người phù hợp, workflow có thể bị kẹt. Cần queue hoặc escalation xử lý assignment failure.
+**Assigning to a role without fallback.** If no matching user exists, the workflow can stall. Provide queues or escalations to handle assignment failures.
 
-**Chỉ kiểm tra quyền trên giao diện.** Người dùng có thể gọi API trực tiếp. Server phải xác thực mọi command.
+**Checking permissions only in the UI.** Users can call APIs directly. The server must validate every command.
 
-**Giữ transaction trong lúc chờ người dùng.** Task có thể tồn tại nhiều ngày. Lưu trạng thái bền vững và dùng transaction ngắn cho từng thao tác.
+**Holding transactions while waiting for users.** Tasks can last days. Persist state durably and use short transactions for each operation.
 
-**Cho hai người claim cùng một task.** Có thể gây ghi đè hoặc xử lý trùng. Dùng atomic claim hoặc optimistic locking.
+**Allowing two users to claim the same task.** Can cause overwrites or duplicate processing. Use atomic claims or optimistic locking.
 
-**Không phân biệt candidate và assignee.** Không rõ ai có thể nhận và ai đang chịu trách nhiệm. Định nghĩa semantics riêng.
+**Not distinguishing candidates from assignees.** Unclear who may take the task versus who is currently accountable. Define distinct semantics.
 
-**Không kiểm tra dữ liệu form ở server.** Client có thể gửi kiểu sai hoặc field không được phép. Validate schema, business rule và authorization ở server.
+**Not validating form data on the server.** Clients can send wrong types or disallowed fields. Validate schemas, business rules, and authorization server-side.
 
-**Không định nghĩa null hoặc dữ liệu thiếu.** Workflow có thể đi sai nhánh khi form bỏ trống. Quy định rõ required, optional và default.
+**Not defining null or missing data.** Workflows can branch wrongly when forms omit fields. Specify required, optional, and defaults explicitly.
 
-**Escalation gửi lặp.** Timer và retry có thể tạo nhiều thông báo hoặc task. Lưu trạng thái và làm handler idempotent.
+**Repeated escalation notifications.** Timers and retries can generate duplicate notifications or tasks. Persist state and make handlers idempotent.
 
-**Không xử lý task khi workflow bị hủy.** Task mở có thể tiếp tục xuất hiện trong inbox. Cần cancellation policy và đồng bộ trạng thái.
+**Ignoring tasks when workflows are canceled.** Open tasks may remain visible in inboxes. Define cancellation policies and sync states.
 
-**Lộ dữ liệu qua notification hoặc attachment.** Chỉ gửi thông tin tối thiểu và kiểm tra quyền khi mở tài liệu.
+**Leaking data via notifications or attachments.** Send minimal info and check permissions when opening documents.
 
-**Không lưu audit.** Khó xác định ai đã phê duyệt hoặc thay đổi dữ liệu. Ghi event có actor, timestamp và task version.
+**Not storing audit trails.** Hard to determine who approved or changed data. Record events with actor, timestamp, and task version.
 
-## 29. Quy trình thiết kế human task trong DSL
+## 29. Process for designing human tasks in a DSL
 
-Khi thiết kế một tác vụ con người, có thể thực hiện theo trình tự:
+When designing a human task, follow this sequence:
 
-1. Xác định lý do workflow cần con người tham gia.
-2. Định nghĩa task ID, title và mô tả.
-3. Xác định assignee, candidate users/groups hoặc assignment expression.
-4. Thiết kế role và permission cho xem, nhận, cập nhật, hoàn tất và quản trị.
-5. Khai báo form schema và input/output mapping.
-6. Xác định outcome hợp lệ và kiểu kết quả.
-7. Định nghĩa lifecycle và state transition.
-8. Thiết lập due date, SLA, calendar, reminder và escalation.
-9. Xác định claim, release, reassign và delegation policy.
-10. Thiết kế parallel/multi-instance và completion policy nếu cần.
-11. Quy định transaction boundary, concurrency và idempotency.
-12. Thiết kế event, notification và audit trail.
-13. Xác định cancellation, compensation và recovery.
-14. Kiểm thử quyền, validation, timeout, duplicate command và restart.
-15. Version hóa task definition và form để quản lý thay đổi.
+1. Identify why the workflow requires human participation.
+2. Define task ID, title, and description.
+3. Determine assignee, candidate users/groups, or assignment expression.
+4. Design roles and permissions for viewing, claiming, updating, completing, and administering.
+5. Declare the form schema and input/output mapping.
+6. Define valid outcomes and result types.
+7. Define lifecycle and state transitions.
+8. Set due dates, SLAs, calendars, reminders, and escalations.
+9. Define claim, release, reassign, and delegation policies.
+10. Design parallel/multi-instance behavior and completion policies if needed.
+11. Specify transaction boundaries, concurrency, and idempotency.
+12. Design events, notifications, and audit trails.
+13. Define cancellation, compensation, and recovery.
+14. Test permissions, validation, timeouts, duplicate commands, and restarts.
+15. Version task definitions and forms to manage changes.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. Human task là gì và vì sao workflow cần kết hợp tác vụ con người với tác vụ tự động?
-2. Phân biệt task definition và task instance.
-3. Assignee, candidate user, candidate group và role-based assignment khác nhau như thế nào?
-4. Claim, release, reassign và delegate có ý nghĩa gì?
-5. Vì sao assignment động cần có fallback?
-6. Form schema và input/output mapping giúp bảo vệ workflow variables ra sao?
-7. Task lifecycle thường gồm những trạng thái nào?
-8. Due date, SLA, reminder và escalation khác nhau như thế nào?
-9. Approval workflow cần kiểm tra separation of duties ra sao?
-10. Parallel task và multi-instance task khác nhau ở điểm nào?
-11. All, any và quorum completion policy được dùng trong tình huống nào?
-12. Vì sao không nên giữ database transaction mở trong lúc chờ người dùng?
-13. Optimistic locking hoặc atomic claim giúp tránh race condition như thế nào?
-14. Task event và audit trail nên lưu những thông tin nào?
-15. Làm thế nào để xử lý timeout, cancellation và compensation?
-16. Vì sao quyền truy cập cần được kiểm tra ở server cho mọi thao tác?
-17. Human task cần được kiểm thử những trường hợp concurrency và retry nào?
-18. Hãy thiết kế human task phê duyệt mua hàng, gồm assignment, form, outcome, deadline, escalation và audit.
+1. What is a human task, and why do workflows need to combine human tasks with automated tasks?
+2. Distinguish task definition from task instance.
+3. How do assignee, candidate user, candidate group, and role-based assignment differ?
+4. What do claim, release, reassign, and delegate mean?
+5. Why does dynamic assignment need a fallback?
+6. How do form schemas and input/output mappings protect workflow variables?
+7. What states does a task lifecycle typically contain?
+8. How do due date, SLA, reminder, and escalation differ?
+9. How should approval workflows enforce separation of duties?
+10. How do parallel tasks and multi-instance tasks differ?
+11. When are all, any, and quorum completion policies used?
+12. Why should database transactions not remain open while waiting for a user?
+13. How do optimistic locking or atomic claims prevent race conditions?
+14. What information should task events and audit trails store?
+15. How should timeouts, cancellations, and compensation be handled?
+16. Why must access permissions be checked on the server for every operation?
+17. What concurrency and retry cases must be tested for human tasks?
+18. Design a purchase-approval human task including assignment, form, outcomes, deadline, escalation, and audit.
 
-Tác vụ con người đưa trách nhiệm và đánh giá của người dùng vào trong luồng tự động một cách có kiểm soát. Khi DSL mô tả rõ assignment, form, quyền, trạng thái, deadline, kết quả và audit, workflow engine có thể điều phối công việc, chờ quyết định và tiếp tục xử lý mà vẫn giữ được khả năng truy vết và phục hồi.
-
+Human tasks bring user accountability and judgment into automated flows in a controlled manner. When a DSL clearly describes assignment, forms, permissions, states, deadlines, outcomes, and audits, the workflow engine can coordinate work, wait for decisions, and resume execution while maintaining traceability and recoverability.

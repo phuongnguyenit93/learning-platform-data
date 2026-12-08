@@ -1,672 +1,672 @@
-# Kiến trúc đặc thù: Thiết kế chiến lược cho thư viện Java có nhiều bên sử dụng
+# Specialized Architecture: Designing a Strategy for a Multi-Consumer Java Library
 
-## 1. Vì sao thư viện Java cần chiến lược kiểm thử riêng?
+## 1. Why does a Java library need a dedicated testing strategy?
 
-Một thư viện Java được nhiều ứng dụng sử dụng có ranh giới chất lượng rộng hơn một ứng dụng đơn lẻ. Khi thư viện thay đổi, lỗi có thể xuất hiện trong chính thư viện, trong cách consumer biên dịch hoặc liên kết với thư viện, trong hành vi lúc chạy, hoặc trong tương tác với dependency và môi trường của consumer.
+A Java library used by multiple applications has a wider quality boundary than a single application. When the library changes, defects can appear in the library itself, in how consumers compile or link against the library, in runtime behavior, or in interactions with the consumer's dependencies and environment.
 
-Nhóm phát triển thư viện thường kiểm soát được mã nguồn và pipeline của mình, nhưng không kiểm soát hoàn toàn:
+The library development team usually controls its own source code and pipeline, but does not have full control over:
 
-- Phiên bản JDK mà từng consumer đang dùng.
-- Maven, Gradle hoặc hệ thống build riêng của consumer.
-- Classpath, module path và cách đóng gói ứng dụng.
-- Phiên bản các dependency đã có trong ứng dụng.
-- Cách consumer gọi API, xử lý exception và quản lý tài nguyên.
-- Dữ liệu, tải, cấu hình và yêu cầu tương thích của từng hệ thống.
+- The JDK version that each consumer is using.
+- Maven, Gradle, or the consumer's custom build system.
+- The classpath, module path, and how the application is packaged.
+- The versions of dependencies already present in the application.
+- How consumers invoke APIs, handle exceptions, and manage resources.
+- The data, load, configuration, and compatibility requirements of each system.
 
-Một bộ unit test nội bộ pass không chứng minh rằng JAR mới có thể thay thế JAR cũ trong mọi ứng dụng. Thư viện có thể biên dịch thành công nhưng làm hỏng binary đã biên dịch trước đó, thay đổi hành vi của một API, kéo theo phiên bản dependency xung đột hoặc làm tăng đáng kể thời gian xử lý.
+Passing an internal unit test suite does not prove that the new JAR can replace the old JAR in every application. A library may compile successfully yet break previously compiled binaries, change the behavior of an API, pull in conflicting dependency versions, or significantly increase processing time.
 
-Trong **VALIDATION_TESTING_STRATEGY**, chiến lược cho thư viện Java đa consumer cần bảo vệ hợp đồng công khai, kiểm tra tương thích theo phạm vi hỗ trợ, xác minh cách dùng thực tế và tạo bằng chứng đủ rõ để consumer quyết định nâng cấp.
+Within **VALIDATION_TESTING_STRATEGY**, the strategy for a multi-consumer Java library needs to protect the public contract, verify compatibility across the supported scope, validate real-world usage, and produce clear enough evidence for consumers to make upgrade decisions.
 
-## 2. Xác định ai đang sử dụng thư viện và họ phụ thuộc vào điều gì
+## 2. Identifying who uses the library and what they depend on
 
-### 2.1. Lập hồ sơ nhóm consumer
+### 2.1. Profiling consumer groups
 
-Không nên xem mọi consumer là một nhóm đồng nhất. Hãy phân loại theo đặc điểm có thể ảnh hưởng đến cách kiểm thử:
+Do not treat all consumers as a homogeneous group. Categorize them by characteristics that can affect how testing is performed:
 
-| Nhóm consumer | Đặc điểm cần biết | Rủi ro thường gặp |
+| Consumer group | Characteristics to know | Common risks |
 | --- | --- | --- |
-| Ứng dụng nội bộ | Có thể phối hợp nâng cấp và chia sẻ pipeline | Thay đổi thư viện làm hỏng nhiều dịch vụ cùng lúc |
-| Ứng dụng bên ngoài | Không kiểm soát lịch nâng cấp hoặc cấu hình | Consumer giữ phiên bản cũ lâu, gặp lỗi khi chuyển đổi |
-| Consumer dùng JDK cũ | Bị giới hạn bởi API nền tảng | Thư viện vô tình yêu cầu JDK mới hơn |
-| Consumer dùng JPMS | Dùng module path và module descriptor | Thay đổi exports, requires hoặc opens gây lỗi |
-| Consumer dùng classpath | Dùng cơ chế class loading truyền thống | Xung đột class, service loader hoặc dependency |
-| Framework/plugin host | Thư viện chạy trong container hoặc classloader riêng | Rò rỉ classloader, lifecycle và xung đột phiên bản |
-| Consumer có tải lớn | Gọi API với concurrency hoặc dữ liệu lớn | Lock contention, allocation hoặc latency tăng |
+| Internal applications | Can coordinate upgrades and share pipelines | Library changes break multiple services at once |
+| External applications | No control over upgrade schedule or configuration | Consumers stay on old versions for a long time, hit errors when migrating |
+| Consumers on older JDKs | Constrained by platform APIs | Library accidentally requires a newer JDK |
+| Consumers using JPMS | Use module path and module descriptor | Changes to exports, requires, or opens cause errors |
+| Consumers using classpath | Use traditional class loading mechanism | Class, service loader, or dependency conflicts |
+| Framework/plugin host | Library runs inside a container or separate classloader | Classloader leaks, lifecycle issues, and version conflicts |
+| High-load consumers | Call APIs with high concurrency or large data | Lock contention, increased allocation, or latency |
 
-Thông tin consumer nên được lấy từ dependency inventory, build metadata, khảo sát có cấu trúc, issue hỗ trợ và dữ liệu sử dụng đã được phép thu thập. Không suy luận rằng một consumer đại diện cho tất cả.
+Consumer information should be gathered from dependency inventories, build metadata, structured surveys, support issues, and authorized usage telemetry. Do not infer that one consumer represents all of them.
 
-### 2.2. Xác định mức độ quan trọng của từng consumer
+### 2.2. Determining the criticality of each consumer
 
-Đánh giá:
+Evaluate:
 
-- Mức độ quan trọng của nghiệp vụ consumer.
-- Số lượng ứng dụng hoặc người dùng bị ảnh hưởng.
-- Khả năng nâng cấp và rollback.
-- Tần suất sử dụng các API công khai.
-- Mức độ tùy biến hoặc phụ thuộc vào hành vi chưa được tài liệu hóa.
-- Yêu cầu về JDK, framework, module system và dependency.
-- Thời gian consumer cần để xác minh bản phát hành mới.
+- Business criticality of the consumer.
+- Number of affected applications or users.
+- Ability to upgrade and roll back.
+- Frequency of public API usage.
+- Degree of customization or reliance on undocumented behavior.
+- Requirements for JDK, framework, module system, and dependencies.
+- Time needed by the consumer to verify a new release.
 
-Một consumer có số lượng nhỏ nhưng phục vụ nghiệp vụ quan trọng có thể cần được ưu tiên kiểm tra hơn một consumer có lưu lượng lớn nhưng dễ thay thế.
+A consumer with small usage volume that serves a critical business function may need higher testing priority than a high-traffic consumer that is easy to replace.
 
-### 2.3. Lập ma trận consumer
+### 2.3. Building a consumer matrix
 
-Ma trận là đầu vào cho lựa chọn tổ hợp kiểm thử, không phải danh sách để chạy mọi khả năng một cách máy móc.
+The matrix is an input for selecting test combinations, not a list to execute every possibility mechanically.
 
-| Consumer đại diện | JDK | Build/đóng gói | Kiểu sử dụng | Rủi ro cần chú ý |
+| Representative consumer | JDK | Build/packaging | Usage pattern | Risks to watch |
 | --- | --- | --- | --- | --- |
-| Service nội bộ A | Phiên bản tối thiểu được hỗ trợ | Maven, classpath | API đồng bộ | Source và binary compatibility |
-| Service nội bộ B | JDK LTS hiện hành | Gradle, JPMS | API và ServiceLoader | Module descriptor và provider discovery |
-| Ứng dụng plugin C | JDK được host hỗ trợ | Plugin classloader | Lifecycle và reflection | Classloader, resource cleanup |
-| Ứng dụng xử lý dữ liệu D | JDK mới trong phạm vi hỗ trợ | Gradle, container | Batch và concurrency | Memory, throughput, thread safety |
-| Consumer bên ngoài E | Phiên bản JDK được hỗ trợ | Maven, shaded dependencies | API công khai | Dependency conflict và migration |
+| Internal Service A | Minimum supported version | Maven, classpath | Synchronous API | Source and binary compatibility |
+| Internal Service B | Current LTS JDK | Gradle, JPMS | API and ServiceLoader | Module descriptor and provider discovery |
+| Plugin Application C | Host-supported JDK | Plugin classloader | Lifecycle and reflection | Classloader, resource cleanup |
+| Data Processing App D | Newer JDK within supported range | Gradle, container | Batch and concurrency | Memory, throughput, thread safety |
+| External Consumer E | Supported JDK version | Maven, shaded dependencies | Public API | Dependency conflicts and migration |
 
-Tên consumer trong bảng có thể được ẩn danh. Chỉ lưu chi tiết cần thiết để xây dựng coverage và tái hiện lỗi.
+Consumer names in the table can be anonymized. Only store details needed to build coverage and reproduce defects.
 
-## 3. Xác định hợp đồng công khai cần bảo vệ
+## 3. Defining the public contract to protect
 
-### 3.1. Bề mặt API công khai
+### 3.1. Public API surface
 
-Lập danh mục các thành phần mà consumer được kỳ vọng sử dụng:
+Catalog the elements that consumers are expected to use:
 
-- Public class, interface, enum, record và annotation.
-- Constructor, method, field và generic signature.
-- Package được export hoặc công khai trong tài liệu.
-- Exception có thể được ném ra.
-- Callback, listener, SPI và Service Provider.
-- Cấu hình, system property, environment variable và file format.
-- Kiểu dữ liệu, schema hoặc protocol được trao đổi.
-- Quy tắc quản lý tài nguyên và lifecycle.
+- Public classes, interfaces, enums, records, and annotations.
+- Constructors, methods, fields, and generic signatures.
+- Exported packages or packages publicized in documentation.
+- Exceptions that may be thrown.
+- Callbacks, listeners, SPIs, and Service Providers.
+- Configuration, system properties, environment variables, and file formats.
+- Exchanged data types, schemas, or protocols.
+- Resource management and lifecycle rules.
 
-Phân biệt API được hỗ trợ chính thức với chi tiết triển khai nội bộ. Tuy nhiên, nếu consumer đã phụ thuộc vào một hành vi chưa được tài liệu hóa, thay đổi đó vẫn có thể tạo ra tác động thực tế. Cần đánh giá dữ liệu sử dụng và phản hồi trước khi kết luận một thay đổi là vô hại.
+Distinguish officially supported APIs from internal implementation details. However, if consumers already depend on an undocumented behavior, changing it can still create real-world impact. Evaluate usage data and feedback before concluding a change is harmless.
 
-### 3.2. Các chiều tương thích
+### 3.2. Dimensions of compatibility
 
-| Chiều tương thích | Câu hỏi cần trả lời | Ví dụ thay đổi có thể gây lỗi |
+| Compatibility dimension | Question to answer | Examples of potentially breaking changes |
 | --- | --- | --- |
-| Source compatibility | Mã nguồn consumer cũ có biên dịch với thư viện mới không? | Xóa method, đổi generic signature, thêm checked exception |
-| Binary compatibility | Binary consumer đã biên dịch có chạy với thư viện mới không? | Xóa/đổi method descriptor, đổi class/interface hoặc constructor |
-| Behavioral compatibility | Cùng lời gọi có còn tạo hành vi và kết quả được cam kết không? | Đổi thứ tự xử lý, giá trị mặc định, exception hoặc semantics |
-| Serialization/protocol compatibility | Dữ liệu cũ và mới có thể đọc/trao đổi đúng không? | Đổi tên field, enum value hoặc schema |
-| Configuration compatibility | Cấu hình cũ còn được nhận diện và diễn giải đúng không? | Đổi property, default hoặc precedence |
-| Dependency compatibility | Consumer có giải quyết được dependency và tránh xung đột không? | Nâng major dependency hoặc đổi phạm vi transitive dependency |
-| Performance compatibility | Tải và tài nguyên có nằm trong giới hạn chấp nhận không? | Allocation, lock contention hoặc latency tăng |
-| Operational compatibility | Lifecycle, logging và resource usage có phù hợp môi trường host không? | Không đóng executor, giữ thread hoặc classloader |
+| Source compatibility | Does old consumer source code compile with the new library? | Removing a method, changing a generic signature, adding a checked exception |
+| Binary compatibility | Do pre-compiled consumer binaries run with the new library? | Removing/changing a method descriptor, changing class/interface or constructor |
+| Behavioral compatibility | Do the same calls still produce the promised behavior and results? | Changing processing order, default values, exceptions, or semantics |
+| Serialization/protocol compatibility | Can old and new data be read/exchanged properly? | Renaming fields, enum values, or schema changes |
+| Configuration compatibility | Is old configuration still recognized and interpreted correctly? | Changing properties, defaults, or precedence |
+| Dependency compatibility | Can consumers resolve dependencies and avoid conflicts? | Upgrading a major dependency or changing transitive dependency scope |
+| Performance compatibility | Are load and resource usage within acceptable bounds? | Increased allocation, lock contention, or latency |
+| Operational compatibility | Do lifecycle, logging, and resource usage fit the host environment? | Failing to shut down executors, retaining threads or classloaders |
 
-Một thay đổi có thể tương thích ở một chiều nhưng không tương thích ở chiều khác. Ví dụ, mã nguồn consumer có thể biên dịch lại thành công nhưng binary đã biên dịch trước đó có thể không liên kết được.
+A change can be compatible in one dimension yet incompatible in another. For example, consumer source code may recompile successfully while previously compiled binaries fail to link.
 
-### 3.3. Viết compatibility policy
+### 3.3. Writing a compatibility policy
 
-Chính sách tương thích nên quy định:
+A compatibility policy should specify:
 
-- Các package và API được cam kết hỗ trợ.
-- JDK tối thiểu và các phiên bản được kiểm thử.
-- Quy tắc source và binary compatibility.
-- Cách xử lý thay đổi hành vi.
-- Chính sách deprecation và thời gian chuyển đổi.
-- Hỗ trợ dữ liệu, cấu hình và serialization cũ.
-- Phạm vi dependency được quản lý hoặc để consumer tự chọn.
-- Quy trình thông báo breaking change và security fix.
+- Packages and APIs committed as supported.
+- Minimum JDK and tested versions.
+- Source and binary compatibility rules.
+- How behavioral changes are handled.
+- Deprecation policy and transition periods.
+- Support for legacy data, configuration, and serialization.
+- Scope of managed dependencies versus consumer-selected dependencies.
+- Notification process for breaking changes and security fixes.
 
-Nếu một chiều tương thích không được cam kết, phải ghi rõ giới hạn. Không để consumer phải suy đoán từ số phiên bản hoặc việc build thành công.
+If a compatibility dimension is not guaranteed, state the limitation explicitly. Do not leave consumers to guess from version numbers or build success.
 
-## 4. Chọn chiến lược kiểm thử theo lớp
+## 4. Selecting a layered testing strategy
 
-### 4.1. Unit test cho logic bên trong
+### 4.1. Unit tests for internal logic
 
-Unit test kiểm tra quy tắc và nhánh logic có thể cô lập:
+Unit tests verify rules and logic branches that can be isolated:
 
-- Validation và chuyển đổi dữ liệu.
-- Quy tắc tính toán.
-- Xử lý null, giá trị biên và lỗi.
-- Logic retry, timeout hoặc state transition.
-- Các nhánh xử lý trong adapter.
+- Data validation and transformation.
+- Calculation rules.
+- Null handling, boundary values, and error cases.
+- Retry, timeout, or state transition logic.
+- Processing branches within adapters.
 
-Unit test nên kiểm tra hành vi có ý nghĩa, nhưng không thể thay thế kiểm thử qua public API hoặc môi trường consumer.
+Unit tests should verify meaningful behavior, but they cannot replace testing through the public API or consumer environments.
 
-### 4.2. Public API test
+### 4.2. Public API tests
 
-Public API test sử dụng thư viện như một consumer độc lập:
+Public API tests use the library like an independent consumer:
 
-- Chỉ import package và type được công khai.
-- Tạo đối tượng qua constructor hoặc factory được hỗ trợ.
-- Gọi API theo cách được tài liệu hướng dẫn.
-- Xác minh kết quả, exception và lifecycle.
-- Biên dịch trong một project riêng với dependency đã đóng gói.
+- Import only public packages and types.
+- Instantiate objects via supported constructors or factories.
+- Call APIs in the manner described in documentation.
+- Verify results, exceptions, and lifecycle.
+- Compile in a separate project against the packaged dependency.
 
-Project kiểm thử nên tham chiếu artifact JAR được tạo ra từ pipeline, không chỉ tham chiếu source set nội bộ. Điều này giúp phát hiện vấn đề đóng gói, thiếu class hoặc resource.
+The test project should reference the JAR artifact produced by the pipeline, not just internal source sets. This helps detect packaging issues, missing classes, or missing resources.
 
-### 4.3. Integration test với dependency
+### 4.3. Integration tests with dependencies
 
-Kiểm tra cách thư viện tương tác với:
+Verify how the library interacts with:
 
-- Database driver và connection pool.
-- HTTP client hoặc messaging client.
-- Logging framework.
-- JSON/XML serializer.
-- Service provider và plugin API.
-- File system, network hoặc clock.
+- Database drivers and connection pools.
+- HTTP clients or messaging clients.
+- Logging frameworks.
+- JSON/XML serializers.
+- Service providers and plugin APIs.
+- File system, network, or clock.
 
-Ưu tiên kiểm tra các phiên bản dependency được công bố hỗ trợ và các ranh giới có rủi ro cao. Với dependency ngoài, dùng container hoặc sandbox có thể tái lập; tránh phụ thuộc vào dịch vụ production thật trong pipeline thường xuyên.
+Prioritize testing officially supported dependency versions and high-risk boundaries. For external dependencies, use reproducible containers or sandboxes; avoid relying on live production services in regular pipelines.
 
-### 4.4. Consumer contract test
+### 4.4. Consumer contract tests
 
-Consumer contract test kiểm tra những giả định cụ thể mà consumer dựa vào:
+Consumer contract tests verify the specific assumptions consumers rely on:
 
-- Tên và chữ ký API được sử dụng.
-- Kiểu dữ liệu đầu vào/đầu ra.
-- Hành vi khi lỗi hoặc dữ liệu không hợp lệ.
-- Callback, event và thứ tự tương tác.
-- Quy tắc cấu hình.
-- Thread-safety hoặc lifecycle nếu được cam kết.
+- Names and signatures of used APIs.
+- Input/output data types.
+- Behavior on errors or invalid data.
+- Callbacks, events, and interaction ordering.
+- Configuration rules.
+- Thread-safety or lifecycle if guaranteed.
 
-Contract test cần có owner và phiên bản. Không nên để một consumer duy nhất áp đặt hành vi riêng thành hợp đồng chung nếu đó không phải API được hỗ trợ.
+Contract tests need an owner and versioning. Do not let a single consumer impose custom behavior as a universal contract if it is not a supported API.
 
-### 4.5. Compatibility test với phiên bản trước
+### 4.5. Compatibility tests against previous versions
 
-Có thể duy trì:
+Consider maintaining:
 
-- Consumer source mẫu được biên dịch với thư viện mới.
-- Consumer binary được biên dịch trước với phiên bản cũ rồi chạy cùng thư viện mới.
-- Kiểm tra API diff giữa artifact cũ và mới.
-- Kiểm tra cấu hình và dữ liệu đã lưu từ phiên bản trước.
-- Kiểm tra deprecation và migration path.
+- Sample consumer source compiled against the new library.
+- Consumer binaries pre-compiled against an older version and executed with the new library.
+- API diff checks between old and new artifacts.
+- Verification of saved configuration and data from previous versions.
+- Verification of deprecations and migration paths.
 
-API diff tool có thể hỗ trợ phát hiện thay đổi chữ ký và visibility, nhưng cần kết hợp với test hành vi và chính sách tương thích. Công cụ không tự xác định mọi thay đổi có phá vỡ hợp đồng nghiệp vụ hay không.
+API diff tools can help detect signature and visibility changes, but they must be combined with behavioral tests and the compatibility policy. Tools cannot automatically determine whether every change breaks the business contract.
 
-### 4.6. End-to-end test bằng ứng dụng mẫu
+### 4.6. End-to-end tests using sample applications
 
-Ứng dụng mẫu mô phỏng cách consumer thực tế tích hợp thư viện:
+Sample applications simulate how real consumers integrate the library:
 
-- Khai báo dependency như một project bên ngoài.
-- Dùng cấu hình và entry point công khai.
-- Khởi tạo, sử dụng và đóng thư viện theo lifecycle.
-- Chạy một luồng nghiệp vụ tiêu biểu.
-- Kiểm tra kết quả và tài nguyên sau khi hoàn tất.
+- Declare the dependency like an external project.
+- Use public configuration and entry points.
+- Initialize, use, and close the library according to its lifecycle.
+- Execute a representative business flow.
+- Verify results and resources after completion.
 
-Không cần tạo một ứng dụng mẫu cho mọi consumer. Chọn một số đại diện theo mức độ sử dụng, kiến trúc và rủi ro.
+It is unnecessary to create a sample application for every consumer. Choose a representative subset based on usage level, architecture, and risk.
 
-## 5. Kiểm thử source và binary compatibility
+## 5. Testing source and binary compatibility
 
 ### 5.1. Source compatibility
 
-Source compatibility trả lời liệu mã nguồn consumer có thể biên dịch lại với phiên bản thư viện mới không.
+Source compatibility answers whether consumer source code can recompile against the new library version.
 
-Các thay đổi cần xem xét:
+Changes to inspect:
 
-- Xóa hoặc đổi tên public class, method, field hoặc constructor.
-- Giảm visibility.
-- Đổi kiểu tham số hoặc kiểu trả về.
-- Thay đổi generic bound hoặc type parameter.
-- Thêm checked exception vào method.
-- Thêm overload gây mơ hồ cho lời gọi cũ.
-- Thay đổi interface mà consumer đang implement.
-- Đổi annotation có ảnh hưởng tới code generation hoặc framework.
+- Removing or renaming public classes, methods, fields, or constructors.
+- Reducing visibility.
+- Changing parameter types or return types.
+- Modifying generic bounds or type parameters.
+- Adding checked exceptions to a method.
+- Adding overloads that create ambiguity for existing calls.
+- Changing interfaces that consumers implement.
+- Changing annotations that affect code generation or frameworks.
 
-Một số thay đổi có thể vẫn biên dịch trong trường hợp đơn giản nhưng tạo lỗi với consumer dùng overload, lambda, method reference hoặc generic type cụ thể. Vì vậy, compile test nên dùng mã consumer đại diện thay vì chỉ kiểm tra một lời gọi tối giản.
+Some changes may still compile in simple cases yet fail for consumers using overloads, lambdas, method references, or specific generic types. Therefore, compile tests should use representative consumer code rather than only testing a minimal call.
 
 ### 5.2. Binary compatibility
 
-Binary compatibility kiểm tra binary consumer đã biên dịch với thư viện cũ có tiếp tục liên kết và chạy với thư viện mới không.
+Binary compatibility checks whether consumer binaries compiled against an older library continue to link and run with the new library.
 
-Các rủi ro gồm:
+Risks include:
 
-- Method hoặc constructor bị xóa.
-- Thay đổi descriptor của method.
-- Class đổi thành interface hoặc ngược lại.
-- Field hoặc method không còn truy cập được.
-- Thay đổi hierarchy làm phát sinh lỗi liên kết.
-- Thay đổi SPI khiến provider cũ không còn được phát hiện.
+- Removed methods or constructors.
+- Changed method descriptors.
+- Changing a class to an interface or vice versa.
+- Fields or methods no longer accessible.
+- Hierarchy changes causing linkage errors.
+- SPI changes preventing older providers from being discovered.
 
-Một kiểm tra hữu ích là biên dịch consumer fixture một lần với phiên bản thư viện cũ, sau đó chạy binary đó trên classpath/module path có phiên bản thư viện mới. Không biên dịch lại fixture trong bước này, vì biên dịch lại chỉ kiểm tra source compatibility.
+A useful check is to compile a consumer fixture once against the old library version, then run that binary on a classpath/module path containing the new library version. Do not recompile the fixture in this step, because recompiling only tests source compatibility.
 
-### 5.3. Ví dụ quy trình kiểm tra hai chiều
+### 5.3. Example two-way verification workflow
 
 ~~~text
 Source compatibility:
-1. Lấy consumer-source fixture đã dùng API công khai.
-2. Đưa artifact thư viện mới vào dependency.
-3. Biên dịch fixture bằng từng JDK/build mode được hỗ trợ.
-4. Ghi compile error và xác định thay đổi API liên quan.
+1. Take a consumer-source fixture that uses the public API.
+2. Point the dependency to the new library artifact.
+3. Compile the fixture with each supported JDK/build mode.
+4. Record compile errors and identify the related API changes.
 
 Binary compatibility:
-1. Biên dịch consumer fixture với artifact thư viện cũ.
-2. Lưu bytecode và dependency của fixture.
-3. Thay đúng artifact thư viện bằng bản mới.
-4. Chạy fixture mà không biên dịch lại.
-5. Ghi linkage error, runtime error và hành vi quan sát được.
+1. Compile the consumer fixture against the old library artifact.
+2. Save the bytecode and dependencies of the fixture.
+3. Swap only the library artifact to the new version.
+4. Run the fixture without recompiling.
+5. Record linkage errors, runtime errors, and observed behavior.
 ~~~
 
-### 5.4. Không đánh đồng API diff với compatibility hoàn chỉnh
+### 5.4. Do not equate API diff with complete compatibility
 
-API diff có thể cảnh báo xóa method hoặc đổi visibility. Tuy nhiên, nó không đủ để xác nhận:
+API diff can warn about removed methods or visibility changes. However, it is insufficient to confirm whether:
 
-- Hành vi có giữ đúng semantics không.
-- Default configuration có thay đổi không.
-- Dependency có xung đột khi consumer giải quyết không.
-- Serialization hoặc protocol có tương thích không.
-- Performance và resource lifecycle có bị suy giảm không.
+- Behavior preserves the exact semantics.
+- Default configuration has changed.
+- Dependencies conflict when consumers resolve them.
+- Serialization or protocols remain compatible.
+- Performance and resource lifecycle have degraded.
 
-Kết quả diff là một nguồn bằng chứng trong compatibility review, không phải kết luận cuối cùng.
+Diff results are one source of evidence in a compatibility review, not the final conclusion.
 
-## 6. Ma trận JDK, build tool và module system
+## 6. JDK, build tool, and module system matrix
 
 ### 6.1. JDK support matrix
 
-Chính sách hỗ trợ nên xác định:
+The support policy should define:
 
-- JDK tối thiểu để biên dịch thư viện.
-- JDK tối thiểu để chạy thư viện.
-- Các JDK được kiểm thử trong CI.
-- Các JDK chỉ được hỗ trợ theo best effort nếu có.
-- Thời điểm ngừng hỗ trợ một phiên bản.
+- Minimum JDK to compile the library.
+- Minimum JDK to run the library.
+- JDKs tested in CI.
+- JDKs supported on a best-effort basis, if any.
+- End-of-support dates for a version.
 
-Kiểm tra trên JDK tối thiểu giúp phát hiện việc vô tình sử dụng API mới hơn hoặc bytecode target không phù hợp. Kiểm tra trên JDK mới giúp phát hiện thay đổi runtime, reflection, security và cảnh báo deprecated.
+Testing on the minimum JDK catches accidental use of newer APIs or inappropriate bytecode targets. Testing on newer JDKs catches runtime, reflection, security, and deprecation warning changes.
 
-Không chỉ thay JAVA_HOME rồi cho rằng ma trận đã được kiểm tra. Cần xác nhận compiler toolchain, runtime thực thi, target bytecode và dependency tương thích.
+Do not just change `JAVA_HOME` and assume the matrix has been tested. Verify the compiler toolchain, execution runtime, target bytecode, and compatible dependencies.
 
-### 6.2. Ma trận build tool
+### 6.2. Build tool matrix
 
-Nếu consumer được hỗ trợ với Maven và Gradle, nên có fixture tối thiểu cho từng cách dùng:
+If consumers are supported on Maven and Gradle, maintain minimal fixtures for each usage mode:
 
 - Dependency declaration.
 - Repository resolution.
-- Transitive dependency.
+- Transitive dependencies.
 - Test/runtime classpath.
-- Annotation processor hoặc generated source nếu có.
-- Packaging và shading nếu thuộc phạm vi hỗ trợ.
+- Annotation processors or generated sources, if applicable.
+- Packaging and shading, if within the supported scope.
 
-Không nhất thiết kiểm thử mọi phiên bản build tool. Chọn các phiên bản trong chính sách hỗ trợ và một tổ hợp đại diện có rủi ro cao.
+You do not need to test every build tool version. Pick versions within the support policy and a high-risk representative combination.
 
-### 6.3. Classpath và JPMS
+### 6.3. Classpath and JPMS
 
-Nếu thư viện hỗ trợ cả classpath và Java Platform Module System (JPMS), cần kiểm tra hai cách chạy:
+If the library supports both classpath and the Java Platform Module System (JPMS), test both execution modes:
 
-- Module descriptor có tên module đúng.
-- exports chỉ công khai package dự kiến.
-- requires phản ánh dependency thực tế.
-- opens chỉ được dùng khi cần reflection có chủ đích.
-- Service provider được khai báo và phát hiện đúng.
-- Module path không tạo split package hoặc xung đột module name.
-- Consumer có thể truy cập API được tài liệu cam kết.
+- The module descriptor has the correct module name.
+- `exports` exposes only the intended packages.
+- `requires` reflects actual dependencies.
+- `opens` is used only when intentional reflection is required.
+- Service providers are declared and discovered properly.
+- The module path does not create split packages or module name conflicts.
+- Consumers can access the APIs promised in documentation.
 
-Một thư viện chạy được trên classpath chưa chắc hoạt động đúng trên module path. Kiểm thử cần có consumer fixture modular và một fixture classpath nếu cả hai được hỗ trợ.
+A library that runs on the classpath is not guaranteed to work on the module path. Testing needs a modular consumer fixture and a classpath fixture if both are supported.
 
-### 6.4. Tương thích framework và runtime host
+### 6.4. Framework and runtime host compatibility
 
-Với thư viện được dùng trong framework hoặc plugin host, xem xét:
+For libraries used inside frameworks or plugin hosts, consider:
 
-- Phiên bản framework được hỗ trợ.
-- Lifecycle khởi tạo và hủy.
-- Dependency injection và reflection.
+- Supported framework versions.
+- Startup and teardown lifecycle.
+- Dependency injection and reflection.
 - Context classloader.
-- Thread pool và scheduler.
-- Logging bridge.
-- Cơ chế reload hoặc unload plugin.
+- Thread pools and schedulers.
+- Logging bridges.
+- Plugin reload or unload mechanisms.
 
-Đặc biệt, kiểm tra thư viện có giữ thread, classloader hoặc resource sau khi consumer đóng context hay không.
+In particular, verify whether the library retains threads, classloaders, or resources after the consumer closes its context.
 
-## 7. Kiểm thử dependency và đóng gói
+## 7. Testing dependencies and packaging
 
 ### 7.1. Dependency graph
 
-Thư viện có thể kéo theo dependency transitive mà consumer đã dùng phiên bản khác. Kiểm tra:
+A library can pull in transitive dependencies for which consumers already use a different version. Check:
 
-- Dependency trực tiếp và transitive.
-- Phạm vi compile/runtime/optional.
-- Version conflict và dependency mediation.
-- Dependency bị loại trừ hoặc được consumer override.
-- CVE và chính sách cập nhật bảo mật.
-- License và yêu cầu phân phối nếu thuộc quy trình.
+- Direct and transitive dependencies.
+- Compile/runtime/optional scopes.
+- Version conflicts and dependency mediation.
+- Dependencies excluded or overridden by consumers.
+- CVEs and security update policies.
+- Licenses and distribution requirements if part of the process.
 
-Kiểm thử trên một consumer fixture có thêm dependency phổ biến giúp phát hiện xung đột không xuất hiện trong project thư viện đơn lẻ.
+Testing on a consumer fixture that includes common dependencies helps uncover conflicts that do not appear in the isolated library project.
 
-### 7.2. Kiểm tra artifact được phát hành
+### 7.2. Inspecting the published artifact
 
-Xác minh nội dung JAR:
+Verify JAR contents:
 
-- Class và resource cần thiết có mặt.
-- Không đóng gói nhầm test class hoặc file nội bộ.
-- Metadata, manifest và module descriptor đúng.
-- Service provider metadata được giữ lại khi đóng gói.
-- License, notice và thông tin phiên bản có mặt theo chính sách.
-- Shading/relocation không làm đổi API hoặc tên được consumer sử dụng.
+- Required classes and resources are present.
+- Test classes or internal files are not packaged by mistake.
+- Metadata, manifest, and module descriptor are accurate.
+- Service provider metadata is preserved during packaging.
+- License, notice, and version information are present per policy.
+- Shading/relocation does not alter APIs or names used by consumers.
 
-Nếu phát hành nhiều artifact như main JAR, sources JAR, Javadoc JAR hoặc multi-release JAR, kiểm tra tính nhất quán giữa chúng.
+If publishing multiple artifacts such as main JAR, sources JAR, Javadoc JAR, or multi-release JAR, check consistency across them.
 
-### 7.3. Dependency convergence và xung đột
+### 7.3. Dependency convergence and conflicts
 
-Consumer có thể dùng một phiên bản dependency khác với phiên bản mà thư viện đã kiểm thử. Tạo fixture có dependency graph đại diện và xác minh:
+Consumers may use a dependency version different from the one the library was tested against. Create a fixture with a representative dependency graph and verify:
 
-- Không có lỗi linkage hoặc class loading do xung đột class.
-- Phiên bản được resolve đáp ứng yêu cầu tối thiểu.
-- Optional dependency thực sự optional nếu đã công bố như vậy.
-- Logging và service provider không bị đăng ký trùng hoặc mất.
+- No linkage or class loading errors caused by class conflicts.
+- Resolved versions meet minimum requirements.
+- Optional dependencies are truly optional if declared as such.
+- Logging and service providers are not duplicated or lost.
 
-Không nên ép consumer dùng dependency cụ thể nếu thư viện không cần kiểm soát nó. Nếu có giới hạn phiên bản, công bố rõ và kiểm thử ranh giới đó.
+Do not force consumers onto a specific dependency version unless the library genuinely needs to control it. If there are version constraints, state them clearly and test those boundaries.
 
-## 8. Kiểm thử hành vi, exception và lifecycle
+## 8. Testing behavior, exceptions, and lifecycle
 
-### 8.1. Hợp đồng hành vi
+### 8.1. Behavioral contract
 
-Hợp đồng công khai cần xác định:
+The public contract needs to define:
 
-- Đầu vào hợp lệ và không hợp lệ.
-- Giá trị mặc định.
-- Kết quả và side effect.
-- Thứ tự callback hoặc event nếu được cam kết.
-- Quy tắc idempotency.
-- Điều kiện retry và timeout.
-- Exception có thể phát sinh và cách consumer xử lý.
+- Valid and invalid inputs.
+- Default values.
+- Outcomes and side effects.
+- Callback or event ordering, if promised.
+- Idempotency rules.
+- Retry and timeout conditions.
+- Exceptions that may occur and how consumers should handle them.
 
-Không để test phụ thuộc vào chi tiết nội bộ như tên private method nếu hợp đồng công khai không yêu cầu.
+Do not let tests depend on internal details like private method names unless required by the public contract.
 
 ### 8.2. Exception compatibility
 
-Kiểm tra:
+Verify:
 
-- Loại exception trong các điều kiện được tài liệu hóa.
-- Checked exception và unchecked exception.
-- Cause chain và error code nếu là hợp đồng.
-- Không làm lộ secret hoặc dữ liệu nhạy cảm trong message.
-- Exception có được ném đồng bộ hay truyền qua callback/future.
+- Exception types under documented conditions.
+- Checked exceptions versus unchecked exceptions.
+- Cause chain and error codes, if part of the contract.
+- No secrets or sensitive data leaked in messages.
+- Whether exceptions are thrown synchronously or propagated via callbacks/futures.
 
-Thay đổi từ một exception cụ thể sang một exception tổng quát có thể làm consumer mất khả năng xử lý theo nhánh. Ngược lại, thêm checked exception có thể làm source consumer cũ không biên dịch được.
+Changing from a specific exception to a general exception can break consumer branch-based handling. Conversely, adding a checked exception can prevent existing consumer source code from compiling.
 
 ### 8.3. Resource lifecycle
 
-Với API mở file, socket, connection, executor hoặc stream, kiểm tra:
+For APIs that open files, sockets, connections, executors, or streams, check:
 
-- Tài nguyên được tạo và giải phóng đúng lúc.
-- close có thể gọi nhiều lần nếu hợp đồng cho phép.
-- Exception trong lúc đóng được xử lý phù hợp.
-- Không giữ thread hoặc connection sau khi consumer kết thúc.
-- Không đóng tài nguyên do consumer sở hữu nếu thư viện không có quyền sở hữu.
-- Hành vi shutdown được xác định khi tác vụ đang chạy.
+- Resources are created and released at the proper time.
+- `close` can be called multiple times if the contract permits.
+- Exceptions during close are handled appropriately.
+- No threads or connections are retained after the consumer finishes.
+- Consumer-owned resources are not closed if the library does not own them.
+- Shutdown behavior is defined when tasks are in flight.
 
-Ví dụ, nếu thư viện tạo executor nội bộ, tài liệu cần quy định ai đóng executor và phương thức nào thực hiện shutdown. Integration test nên xác nhận thread không còn hoạt động sau lifecycle kết thúc.
+For example, if the library creates an internal executor, documentation should specify who closes the executor and which method triggers shutdown. Integration tests should confirm threads are no longer active after lifecycle completion.
 
-### 8.4. Thread safety và concurrency
+### 8.4. Thread safety and concurrency
 
-Nếu thư viện tuyên bố thread-safe hoặc được dùng trong môi trường nhiều luồng, kiểm tra:
+If the library claims to be thread-safe or is used in multi-threaded environments, test:
 
-- Nhiều thread gọi cùng instance.
-- Nhiều instance chia sẻ dependency.
-- Cập nhật state đồng thời.
-- Callback đến theo thứ tự khác nhau.
-- Cancellation, timeout và shutdown.
-- Visibility và tính nhất quán của dữ liệu.
+- Multiple threads calling the same instance.
+- Multiple instances sharing dependencies.
+- Concurrent state updates.
+- Callbacks arriving in varying orders.
+- Cancellation, timeout, and shutdown.
+- Data visibility and consistency.
 
-Chỉ ghi thread-safe khi phạm vi được xác định. Một class có thể thread-safe cho method đọc nhưng không hỗ trợ cấu hình đồng thời với method ghi.
+Document thread safety only within its verified scope. A class may be thread-safe for read methods while not supporting concurrent configuration alongside write methods.
 
-## 9. Serialization, cấu hình và dữ liệu lưu trữ
+## 9. Serialization, configuration, and persisted data
 
 ### 9.1. Serialization compatibility
 
-Nếu thư viện đọc/ghi dữ liệu, kiểm tra:
+If the library reads/writes data, check:
 
-- JSON/XML field name và type.
-- Giá trị enum.
-- Null, missing field và default.
-- Date/time, timezone và precision.
-- Encoding và Unicode.
-- Version schema.
-- Unknown field và forward/backward compatibility.
+- JSON/XML field names and types.
+- Enum values.
+- Nulls, missing fields, and defaults.
+- Date/time, timezone, and precision.
+- Encoding and Unicode.
+- Schema versions.
+- Unknown fields and forward/backward compatibility.
 
-Giữ fixture dữ liệu từ phiên bản cũ để xác minh phiên bản mới vẫn đọc được khi hợp đồng yêu cầu. Nếu format thay đổi, kiểm tra cả dữ liệu cũ và mới.
+Keep data fixtures from older versions to verify the new version can still read them when required by the contract. If formats change, test both old and new data.
 
 ### 9.2. Java native serialization
 
-Nếu public API hỗ trợ Java serialization, cần xem xét:
+If the public API supports Java serialization, consider:
 
-- serialVersionUID.
-- Thay đổi field và class hierarchy.
-- Custom readObject/writeObject.
-- Invariant sau khi deserialize.
-- Tương thích giữa object stream tạo bởi phiên bản cũ và mới.
+- `serialVersionUID`.
+- Field and class hierarchy changes.
+- Custom `readObject`/`writeObject`.
+- Invariants after deserialization.
+- Compatibility between object streams created by old and new versions.
 
-Java native serialization có rủi ro bảo mật và vòng đời riêng. Không nên thêm nó vào API mới nếu không có lý do rõ ràng; nếu đã hỗ trợ, phải kiểm thử và áp dụng chính sách deserialization an toàn.
+Java native serialization carries specific security and lifecycle risks. Do not add it to new APIs without a clear reason; if already supported, test it and enforce safe deserialization policies.
 
-### 9.3. Cấu hình
+### 9.3. Configuration
 
-Kiểm tra:
+Verify:
 
-- Tên property và biến môi trường.
-- Default value.
-- Thứ tự ưu tiên giữa constructor, file, system property và environment.
-- Cách xử lý property không biết hoặc sai kiểu.
-- Hành vi khi thiếu cấu hình.
-- Cảnh báo deprecation và migration.
+- Property names and environment variables.
+- Default values.
+- Precedence among constructor, file, system properties, and environment variables.
+- Handling of unknown properties or wrong types.
+- Behavior when configuration is missing.
+- Deprecation warnings and migration.
 
-Một thay đổi default có thể giữ binary compatibility nhưng thay đổi đáng kể hành vi consumer. Đây là lý do cần test cấu hình và behavioral compatibility.
+A change in defaults can preserve binary compatibility while drastically altering consumer behavior. This is why configuration and behavioral compatibility tests are needed.
 
-## 10. Kiểm thử hiệu năng và tài nguyên trong bối cảnh đa consumer
+## 10. Performance and resource testing in a multi-consumer context
 
-### 10.1. Chọn workload đại diện
+### 10.1. Choosing representative workloads
 
-Benchmark nên đại diện cho cách consumer sử dụng:
+Benchmarks should represent how consumers use the library:
 
-- Kích thước và phân phối input.
-- Tần suất gọi API.
-- Concurrency và số instance.
-- Tỷ lệ thao tác đọc/ghi.
-- Warm-up và thời gian đo.
-- Tài nguyên cấp phát.
-- Các dependency và network call.
+- Input sizes and distributions.
+- API call frequency.
+- Concurrency and instance count.
+- Read/write operation ratios.
+- Warm-up and measurement duration.
+- Allocated resources.
+- Dependencies and network calls.
 
-Không suy rộng từ microbenchmark một method sang hiệu năng toàn ứng dụng. Dùng benchmark nhỏ để tìm thay đổi cục bộ và integration/performance test để kiểm tra chi phí trong luồng sử dụng thực tế.
+Do not extrapolate from a single-method microbenchmark to full-application performance. Use small benchmarks to spot local changes and integration/performance tests to measure costs in realistic usage flows.
 
-### 10.2. Metric cần theo dõi
+### 10.2. Metrics to track
 
-- Latency p50, p95 và p99.
+- Latency p50, p95, and p99.
 - Throughput.
-- Allocation rate và garbage collection.
-- Heap usage và retained object.
-- Thread count, lock contention và context switching.
-- Connection usage và queue depth.
-- CPU và I/O.
+- Allocation rate and garbage collection.
+- Heap usage and retained objects.
+- Thread count, lock contention, and context switching.
+- Connection usage and queue depth.
+- CPU and I/O.
 
-So sánh trên cùng JDK, máy, workload và cấu hình hoặc ghi rõ các khác biệt. Chạy lặp và dùng baseline để tránh kết luận từ một lần đo nhiễu.
+Compare on the same JDK, hardware, workload, and configuration, or document differences explicitly. Run repeated iterations and use baselines to avoid conclusions from a noisy single measurement.
 
-### 10.3. Tránh regression do hành vi chia sẻ
+### 10.3. Avoiding regressions from shared behavior
 
-Một thư viện được nhiều ứng dụng dùng có thể tạo tác động tổng thể qua:
+A library used by multiple applications can create aggregate impacts through:
 
-- Thread pool chung.
-- Static cache hoặc singleton.
-- Global system property.
-- Logging handler.
-- Shutdown hook.
+- Shared thread pools.
+- Static caches or singletons.
+- Global system properties.
+- Logging handlers.
+- Shutdown hooks.
 - Shared mutable state.
 
-Kiểm tra việc khởi tạo nhiều instance, chạy nhiều consumer trong cùng JVM và đóng một consumer mà không ảnh hưởng consumer khác nếu thư viện cam kết hỗ trợ mô hình đó.
+Test initializing multiple instances, running multiple consumers within the same JVM, and closing one consumer without affecting others if the library promises to support that model.
 
-## 11. Quản lý thay đổi, deprecation và migration
+## 11. Managing changes, deprecation, and migration
 
-### 11.1. Phân loại thay đổi
+### 11.1. Classifying changes
 
-Mỗi thay đổi nên được đánh giá theo:
+Each change should be evaluated on:
 
-- API public có thay đổi không?
-- Source/binary compatibility có bị ảnh hưởng không?
-- Semantics hoặc default có đổi không?
-- Dependency và JDK requirement có đổi không?
-- Dữ liệu/cấu hình cũ có còn đọc được không?
-- Performance hoặc resource usage có thay đổi không?
-- Consumer nào cần hành động?
+- Does the public API change?
+- Is source/binary compatibility affected?
+- Do semantics or defaults change?
+- Do dependency and JDK requirements change?
+- Can legacy data/configuration still be read?
+- Do performance or resource usage change?
+- Which consumers need to take action?
 
-Kết quả review nên được gắn với release note và kế hoạch kiểm thử tương ứng.
+Review outcomes should be tied to release notes and the corresponding test plan.
 
-### 11.2. Deprecation có lộ trình
+### 11.2. Phased deprecation
 
-Khi cần thay API:
+When an API must be replaced:
 
-1. Giới thiệu API thay thế.
-2. Đánh dấu API cũ deprecated với thông tin chuyển đổi.
-3. Giữ API cũ trong thời gian đã công bố nếu chính sách yêu cầu.
-4. Cung cấp ví dụ migration.
-5. Theo dõi việc sử dụng API cũ nếu có telemetry phù hợp.
-6. Chỉ xóa theo chính sách major release hoặc thời điểm đã thông báo.
+1. Introduce the replacement API.
+2. Mark the old API deprecated with migration details.
+3. Retain the old API for the announced period if required by policy.
+4. Provide migration examples.
+5. Monitor usage of the old API if appropriate telemetry exists.
+6. Remove it only per major release policy or announced timeline.
 
-Không dùng deprecation annotation như một thông báo duy nhất nếu consumer cần biết cách thay thế. Release note cần mô tả ảnh hưởng và bước migration.
+Do not rely on deprecation annotations as the sole notice if consumers need to know how to migrate. Release notes should describe impact and migration steps.
 
-### 11.3. Migration test
+### 11.3. Migration tests
 
-Giữ một hoặc nhiều consumer fixture ở phiên bản cũ để kiểm tra:
+Maintain one or more consumer fixtures at older versions to verify:
 
-- Nâng dependency có hoàn tất không.
-- Cấu hình cũ có được nhận diện không.
-- Dữ liệu cũ có đọc được không.
-- API thay thế tạo kết quả tương đương theo yêu cầu không.
-- Cảnh báo deprecation xuất hiện đúng.
-- Không còn dependency hoặc class cũ sau migration nếu cần.
+- Upgrading the dependency completes cleanly.
+- Legacy configuration is recognized.
+- Legacy data is readable.
+- The replacement API produces equivalent results as required.
+- Deprecation warnings appear appropriately.
+- No obsolete dependencies or classes remain after migration if required.
 
-Migration test nên mô phỏng cách consumer nâng cấp thực tế, bao gồm cả việc cập nhật build file và cấu hình.
+Migration tests should simulate how consumers actually upgrade, including updating build files and configuration.
 
-## 12. Kiểm soát độ rộng của ma trận kiểm thử
+## 12. Controlling the breadth of the test matrix
 
-### 12.1. Không chạy mọi tổ hợp một cách máy móc
+### 12.1. Avoid running every combination mechanically
 
-Số tổ hợp có thể tăng nhanh:
+The number of combinations can grow rapidly:
 
-- Nhiều JDK.
-- Nhiều build tool.
-- Classpath và module path.
-- Nhiều dependency version.
-- Nhiều framework.
-- Nhiều hệ điều hành.
-- Nhiều kiểu consumer.
+- Multiple JDKs.
+- Multiple build tools.
+- Classpath and module path.
+- Multiple dependency versions.
+- Multiple frameworks.
+- Multiple operating systems.
+- Multiple consumer patterns.
 
-Không phải mọi tổ hợp đều có rủi ro hoặc nằm trong chính sách hỗ trợ. Chọn ma trận dựa trên mức hỗ trợ chính thức, dữ liệu consumer và tác động của thay đổi.
+Not every combination carries risk or falls under the support policy. Select the matrix based on official support levels, consumer data, and change impact.
 
-### 12.2. Chiến lược chọn tổ hợp
+### 12.2. Combination selection strategies
 
-Có thể kết hợp:
+You can combine:
 
-- **Bắt buộc:** JDK tối thiểu, JDK hiện hành, build mode và module mode được công bố hỗ trợ.
-- **Đại diện:** consumer có kiến trúc hoặc dependency khác biệt.
-- **Theo thay đổi:** thêm tổ hợp liên quan tới package, SPI, serializer hoặc dependency bị sửa.
-- **Theo rủi ro:** ưu tiên consumer quan trọng và vùng từng xảy ra incident.
-- **Theo lịch:** chạy ma trận rộng hơn theo đêm hoặc trước release lớn.
+- **Mandatory:** minimum JDK, current JDK, build modes, and module modes declared as supported.
+- **Representative:** consumers with distinct architectures or dependencies.
+- **Change-driven:** add combinations related to modified packages, SPIs, serializers, or dependencies.
+- **Risk-based:** prioritize critical consumers and areas with past incidents.
+- **Scheduled:** run a broader matrix nightly or before major releases.
 
-Pairwise testing có thể giảm số tổ hợp khi các yếu tố độc lập tương đối, nhưng không thay thế kiểm thử các tổ hợp rủi ro đã biết hoặc dependency có tương tác phức tạp.
+Pairwise testing can reduce combinations when factors are relatively independent, but it does not replace testing known high-risk combinations or dependencies with complex interactions.
 
-### 12.3. Ma trận kiểm thử mẫu
+### 12.3. Sample test matrix
 
-| Kiểm tra | JDK tối thiểu | JDK LTS hiện hành | Classpath | JPMS | Tần suất |
+| Check | Minimum JDK | Current LTS JDK | Classpath | JPMS | Frequency |
 | --- | --- | --- | --- | --- | --- |
-| Unit test | Có | Có | Không áp dụng | Không áp dụng | Mỗi thay đổi |
-| Public API compile fixture | Có | Có | Có | Có nếu hỗ trợ | Mỗi pull request |
-| Consumer binary fixture | Tổ hợp được hỗ trợ trọng yếu | Có | Có | Có nếu hỗ trợ | Mỗi release candidate |
-| Integration dependency | Tổ hợp đại diện | Có | Theo consumer | Theo consumer | Pull request liên quan/định kỳ |
-| Application sample | Tổ hợp đại diện | Có | Theo mẫu | Theo mẫu | Release candidate |
-| Performance benchmark | Môi trường chuẩn | Môi trường chuẩn | Theo cách đóng gói | Theo cách đóng gói | Khi thay đổi ảnh hưởng hiệu năng |
+| Unit tests | Yes | Yes | N/A | N/A | Every change |
+| Public API compile fixture | Yes | Yes | Yes | Yes if supported | Every pull request |
+| Consumer binary fixture | Key supported combinations | Yes | Yes | Yes if supported | Every release candidate |
+| Integration dependencies | Representative combinations | Yes | Per consumer | Per consumer | Related PRs / periodic |
+| Application samples | Representative combinations | Yes | Per sample | Per sample | Release candidate |
+| Performance benchmarks | Standard environment | Standard environment | Per packaging | Per packaging | When changes affect performance |
 
-Các ô “Có” cần được cụ thể hóa thành JDK, build tool và cấu hình thật trong pipeline của dự án.
+Cells marked “Yes” should be concretely mapped to actual JDKs, build tools, and configurations in the project pipeline.
 
-## 13. Tổ chức pipeline cho thư viện
+## 13. Organizing the pipeline for a library
 
 ### 13.1. Pull request pipeline
 
-Có thể bao gồm:
+May include:
 
-- Compile với JDK tối thiểu.
-- Unit test và static checks.
+- Compiling with the minimum JDK.
+- Unit tests and static checks.
 - Public API compile fixture.
-- API diff hoặc compatibility check.
-- Kiểm tra dependency và đóng gói.
-- Integration test nhanh cho các ranh giới thay đổi.
+- API diff or compatibility check.
+- Dependency and packaging checks.
+- Fast integration tests for changed boundaries.
 
-Mục tiêu là phản hồi sớm với chi phí phù hợp.
+The goal is early feedback at a reasonable cost.
 
-### 13.2. Nightly hoặc scheduled pipeline
+### 13.2. Nightly or scheduled pipeline
 
-Có thể chạy:
+May run:
 
-- Ma trận JDK/build tool rộng hơn.
-- JPMS và classpath fixtures.
-- Dependency combinations đại diện.
+- A broader JDK/build tool matrix.
+- JPMS and classpath fixtures.
+- Representative dependency combinations.
 - Consumer contract suite.
-- Test concurrency và resource lifecycle.
-- Benchmark theo baseline.
+- Concurrency and resource lifecycle tests.
+- Baseline-compared benchmarks.
 
 ### 13.3. Release candidate pipeline
 
-Trước khi phát hành:
+Before publishing:
 
-- Kiểm tra artifact đúng như sẽ publish.
-- Source và binary compatibility.
-- Consumer sample end-to-end.
-- Migration và serialization fixtures.
-- Release note, deprecation và dependency metadata.
-- Security scan và license review theo quy trình.
-- Xác nhận mọi tiêu chí bắt buộc và ngoại lệ.
+- Test the exact artifact as it will be published.
+- Source and binary compatibility.
+- End-to-end consumer samples.
+- Migration and serialization fixtures.
+- Release notes, deprecations, and dependency metadata.
+- Security scans and license reviews per policy.
+- Confirm all mandatory criteria and exceptions.
 
-Không chỉ kiểm tra source tree rồi phát hành một artifact chưa được xác minh. Candidate cần được kiểm tra đúng file JAR hoặc package mà consumer sẽ tải.
+Do not merely test the source tree and publish an unverified artifact. Candidates must be verified using the exact JAR or package that consumers will download.
 
-### 13.4. Lưu bằng chứng
+### 13.4. Preserving evidence
 
-Mỗi lần chạy nên lưu:
+Each run should record:
 
-- Version, commit và artifact digest.
-- JDK, build tool, OS và module mode.
-- Dependency graph đã resolve.
-- Test suite/version và kết quả.
+- Version, commit, and artifact digest.
+- JDK, build tool, OS, and module mode.
+- Resolved dependency graph.
+- Test suite/version and results.
 - API diff report.
-- Log, trace và benchmark result.
-- Các tổ hợp chưa chạy và lý do.
-- Quyết định quality gate.
+- Logs, traces, and benchmark results.
+- Combinations not executed and why.
+- Quality gate decisions.
 
-Nhờ vậy, khi consumer báo lỗi, nhóm có thể đối chiếu với tổ hợp đã kiểm tra.
+That way, when a consumer reports an issue, the team can cross-reference it against the tested combinations.
 
-## 14. Phản hồi từ consumer và xử lý sự cố tương thích
+## 14. Consumer feedback and handling compatibility incidents
 
-### 14.1. Thu thập báo cáo có đủ ngữ cảnh
+### 14.1. Gathering reports with sufficient context
 
-Khi consumer báo lỗi sau nâng cấp, cần hỏi hoặc thu thập:
+When a consumer reports an issue after upgrading, ask for or collect:
 
-- Phiên bản thư viện cũ và mới.
-- JDK và build tool.
-- Dependency tree hoặc các dependency liên quan.
-- Classpath/module path và cách đóng gói.
-- Bước tái hiện tối thiểu.
+- Old and new library versions.
+- JDK and build tool.
+- Dependency tree or relevant dependencies.
+- Classpath/module path and packaging method.
+- Minimal reproduction steps.
 - Expected/actual behavior.
-- Exception, stack trace đã làm sạch.
-- Cấu hình và dữ liệu cần thiết.
-- Thời điểm nâng cấp và thay đổi khác đi kèm.
+- Sanitized exceptions and stack traces.
+- Necessary configuration and data.
+- Upgrade timing and other accompanying changes.
 
-Không yêu cầu consumer gửi source hoặc dữ liệu nhạy cảm vượt quá phạm vi cần thiết. Có thể dùng một reproducer nhỏ đã làm sạch.
+Do not require consumers to send source code or sensitive data beyond what is necessary. A small sanitized reproducer can be used.
 
-### 14.2. Phân loại lỗi
+### 14.2. Categorizing failures
 
-| Loại lỗi | Dấu hiệu | Hướng điều tra |
+| Failure type | Symptoms | Investigation direction |
 | --- | --- | --- |
-| Compile/source break | Consumer không biên dịch | API signature, generic, overload, checked exception |
-| Linkage/binary break | Lỗi liên kết hoặc không tìm thấy class/method | Descriptor, hierarchy, class loading và dependency |
-| Behavioral regression | Chạy được nhưng kết quả khác | Semantics, default, ordering, exception và state |
-| Dependency conflict | Lỗi class/version khi resolve hoặc runtime | Dependency graph, mediation, shading |
-| Environment incompatibility | Chỉ lỗi trên một JDK/OS/framework | Runtime API, reflection, module access |
-| Resource/performance issue | Thread, memory, latency hoặc connection tăng | Lifecycle, allocation, lock và workload |
+| Compile/source break | Consumer fails to compile | API signatures, generics, overloads, checked exceptions |
+| Linkage/binary break | Linkage error or missing class/method | Descriptors, hierarchy, class loading, and dependencies |
+| Behavioral regression | Runs but produces different results | Semantics, defaults, ordering, exceptions, and state |
+| Dependency conflict | Class/version error at resolution or runtime | Dependency graph, mediation, shading |
+| Environment incompatibility | Fails only on one JDK/OS/framework | Runtime APIs, reflection, module access |
+| Resource/performance issue | Increased threads, memory, latency, or connections | Lifecycle, allocation, locks, and workload |
 
-### 14.3. Chuyển incident thành lớp kiểm thử
+### 14.3. Turning incidents into test coverage
 
-Sau khi xác định nguyên nhân:
+After identifying the root cause:
 
-1. Tạo reproducer tối thiểu.
-2. Xác định chiều tương thích bị vi phạm.
-3. Chọn tầng kiểm thử phù hợp.
-4. Xác nhận test thất bại trên artifact có lỗi nếu có thể.
-5. Áp dụng bản sửa và xác nhận test pass.
-6. Thêm tổ hợp consumer/JDK/dependency nếu nó đại diện cho một rủi ro riêng.
-7. Cập nhật compatibility policy hoặc tài liệu nếu hợp đồng chưa rõ.
+1. Create a minimal reproducer.
+2. Identify the violated compatibility dimension.
+3. Choose the appropriate testing layer.
+4. Confirm the test fails on the defective artifact if possible.
+5. Apply the fix and confirm the test passes.
+6. Add the consumer/JDK/dependency combination if it represents a distinct risk.
+7. Update the compatibility policy or documentation if the contract was unclear.
 
-Không chỉ thêm một test cho consumer đầu tiên nếu nguyên nhân có thể ảnh hưởng mọi consumer cùng dùng API hoặc dependency đó.
+Do not just add a test for the first consumer if the root cause could affect all consumers using that API or dependency.
 
-## 15. Ví dụ tổng hợp: thay đổi một API được nhiều ứng dụng dùng
+## 15. Comprehensive example: changing an API used by multiple applications
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Thư viện cung cấp interface:
+The library provides the interface:
 
 ~~~java
 public interface TokenProvider {
@@ -674,50 +674,50 @@ public interface TokenProvider {
 }
 ~~~
 
-Nhiều ứng dụng triển khai TokenProvider để tạo token theo chính sách riêng. Nhóm thư viện muốn bổ sung thông tin audience.
+Multiple applications implement `TokenProvider` to issue tokens under custom policies. The library team wants to add audience information.
 
-### 15.2. Đánh giá thay đổi
+### 15.2. Assessing the change
 
-Nếu thêm một abstract method mới vào interface, các consumer đang implement interface có thể không biên dịch hoặc có thể gặp lỗi tương thích khi chạy binary cũ. Nếu thêm một default method, khả năng tương thích có thể tốt hơn, nhưng cần kiểm tra xung đột method, semantics mặc định và cách consumer override.
+Adding a new abstract method to the interface may cause consumers implementing the interface to fail compilation or encounter compatibility errors when running old binaries. Adding a default method may offer better compatibility, but requires checking method conflicts, default semantics, and how consumers override it.
 
-Nhóm cần xác định:
+The team needs to determine:
 
-- Có thể thêm overload hoặc API mới mà giữ nguyên interface không?
-- Giá trị audience mặc định là gì?
-- Consumer cũ có cần hành vi cũ không?
-- Có cần deprecation cho API cũ không?
-- Binary consumer đã biên dịch có tiếp tục chạy không?
-- Javadoc và migration guide đã đủ rõ chưa?
+- Can an overload or new API be added while preserving the existing interface?
+- What is the default audience value?
+- Do legacy consumers need the old behavior?
+- Does the old API need deprecation?
+- Will pre-compiled consumer binaries continue to run?
+- Are Javadoc and migration guides clear enough?
 
-### 15.3. Bộ kiểm thử cần có
+### 15.3. Required test suite
 
-- Unit test cho quy tắc tạo audience.
-- Public API compile fixture gọi API mới.
-- Consumer fixture implement interface cũ.
-- Binary compatibility fixture đã biên dịch với artifact trước.
-- Behavioral test cho default audience.
-- Test khi consumer override method.
-- Test trên JDK tối thiểu và JDK hiện hành.
-- Application sample chạy theo classpath và JPMS nếu hỗ trợ.
+- Unit tests for audience generation rules.
+- Public API compile fixture calling the new API.
+- Consumer fixture implementing the legacy interface.
+- Binary compatibility fixture compiled against the previous artifact.
+- Behavioral tests for default audience.
+- Tests when consumers override the method.
+- Tests on minimum and current JDKs.
+- Sample applications running on classpath and JPMS if supported.
 
-### 15.4. Điều kiện phát hành
+### 15.4. Release conditions
 
-Chỉ phát hành khi:
+Release only when:
 
-- API change được review theo compatibility policy.
-- Các fixture bắt buộc pass.
-- Không có binary/source break chưa được chấp nhận.
-- Default behavior được tài liệu hóa.
-- Migration/deprecation được công bố.
-- Release note mô tả consumer nào cần hành động.
+- The API change is reviewed against the compatibility policy.
+- Mandatory fixtures pass.
+- No unaccepted binary/source breaks exist.
+- Default behavior is documented.
+- Migration/deprecation is announced.
+- Release notes describe which consumers must take action.
 
-Nếu một breaking change là cần thiết, phải phân loại version và cung cấp lộ trình migration theo chính sách của thư viện.
+If a breaking change is necessary, classify the version appropriately and provide a migration path per the library's policy.
 
-## 16. Mẫu kế hoạch kiểm thử cho một thư viện đa consumer
+## 16. Test plan template for a multi-consumer library
 
 ~~~text
-Tên thư viện:
-Phiên bản hiện tại / candidate:
+Library name:
+Current version / candidate:
 Artifact coordinates:
 Owner:
 Compatibility policy version:
@@ -729,13 +729,13 @@ Compatibility policy version:
 - Build tool:
 - Classpath / JPMS:
 - Framework / runtime:
-- Dependency đặc biệt:
-- API/SPI đang dùng:
+- Special dependencies:
+- APIs/SPIs in use:
 
 2. Public contract
 - Public packages/types:
-- API và semantics được cam kết:
-- Exception:
+- Committed APIs and semantics:
+- Exceptions:
 - Configuration:
 - Serialization/protocol:
 - Lifecycle/thread-safety:
@@ -753,7 +753,7 @@ Compatibility policy version:
 - Consumer compile fixture:
 - Consumer binary fixture:
 - Contract/integration:
-- Application sample:
+- Application samples:
 - Migration/serialization:
 - Performance/concurrency:
 - JDK/build/module combinations:
@@ -763,50 +763,50 @@ Compatibility policy version:
 - Test reports:
 - API diff:
 - Dependency report:
-- Benchmark:
+- Benchmarks:
 - Known limitations:
 - Breaking changes/deprecations:
 - Consumer action required:
 - Approval / exception:
 ~~~
 
-## 17. Chỉ số theo dõi chất lượng tương thích
+## 17. Compatibility quality tracking metrics
 
-Có thể theo dõi:
+You can track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Compatibility test pass rate | Mức độ đạt của các tổ hợp bắt buộc |
-| Consumer upgrade success | Tỷ lệ consumer nâng cấp thành công trong phạm vi quan sát |
-| Consumer-reported regression | Lỗi tương thích được báo sau phát hành |
-| Binary/source break count | Số thay đổi phá vỡ được phát hiện trước release |
-| Time to reproduce | Thời gian tạo được reproducer đáng tin cậy |
-| Dependency conflict rate | Tần suất xung đột dependency trong consumer fixture |
-| Migration completion | Mức độ hoàn tất chuyển đổi khỏi API deprecated |
-| Performance delta | Thay đổi latency, throughput và resource usage trên workload chuẩn |
+| Compatibility test pass rate | Pass level across mandatory combinations |
+| Consumer upgrade success | Rate of consumers upgrading successfully within observed scope |
+| Consumer-reported regression | Compatibility bugs reported post-release |
+| Binary/source break count | Number of breaking changes caught before release |
+| Time to reproduce | Time needed to build a reliable reproducer |
+| Dependency conflict rate | Frequency of dependency conflicts in consumer fixtures |
+| Migration completion | Progress completing transition off deprecated APIs |
+| Performance delta | Changes in latency, throughput, and resource usage on standard workloads |
 
-Không dùng một tỷ lệ tổng làm đại diện cho mọi consumer. Báo theo nhóm JDK, build mode, framework hoặc mức độ quan trọng khi dữ liệu cho phép. Consumer không phản hồi không đồng nghĩa nâng cấp thành công.
+Do not use a single overall percentage as a proxy for all consumers. Report by JDK group, build mode, framework, or criticality when data permits. Silence from consumers does not automatically mean an upgrade succeeded.
 
-## 18. Checklist thiết kế chiến lược cho thư viện Java có nhiều bên sử dụng
+## 18. Checklist for designing a multi-consumer Java library strategy
 
-- [ ] Đã xác định nhóm consumer và đặc điểm môi trường chính.
-- [ ] Có inventory về JDK, build tool, module mode và dependency.
-- [ ] Public API, SPI, configuration và protocol được nhận diện.
-- [ ] Compatibility policy nêu rõ source, binary và behavioral compatibility.
-- [ ] JDK tối thiểu và các phiên bản hỗ trợ được kiểm tra.
-- [ ] Có public API compile fixture chạy như consumer độc lập.
-- [ ] Có binary fixture được biên dịch từ phiên bản trước.
-- [ ] Có contract/integration test cho các ranh giới quan trọng.
-- [ ] Có consumer sample đại diện và test artifact thực tế.
-- [ ] Classpath và JPMS được kiểm tra nếu cả hai được hỗ trợ.
-- [ ] Dependency graph, transitive dependency và packaging được xác minh.
-- [ ] Serialization, cấu hình cũ và migration được kiểm tra khi có áp dụng.
-- [ ] Exception, lifecycle, resource cleanup và thread-safety được kiểm tra theo hợp đồng.
-- [ ] Performance benchmark dùng workload và baseline có thể so sánh.
-- [ ] Ma trận được chọn theo hỗ trợ và rủi ro, không chạy mọi tổ hợp vô điều kiện.
-- [ ] Pipeline lưu artifact, phiên bản môi trường và bằng chứng.
-- [ ] Breaking change và deprecation có migration guide và release note.
-- [ ] Có quy trình tiếp nhận, tái hiện và chuyển consumer incident thành regression test.
-- [ ] Quality gate nêu rõ tổ hợp bắt buộc, ngoại lệ và người phê duyệt.
+- [ ] Identified consumer groups and key environment characteristics.
+- [ ] Maintained an inventory of JDKs, build tools, module modes, and dependencies.
+- [ ] Identified public APIs, SPIs, configuration, and protocols.
+- [ ] Compatibility policy explicitly states source, binary, and behavioral compatibility.
+- [ ] Minimum JDK and supported versions are tested.
+- [ ] Public API compile fixture runs as an independent consumer.
+- [ ] Binary fixture compiled against previous versions exists.
+- [ ] Contract/integration tests cover critical boundaries.
+- [ ] Representative consumer samples exist and test the actual published artifact.
+- [ ] Classpath and JPMS are tested if both are supported.
+- [ ] Dependency graph, transitive dependencies, and packaging are verified.
+- [ ] Serialization, legacy configuration, and migration are tested where applicable.
+- [ ] Exceptions, lifecycle, resource cleanup, and thread-safety are tested per contract.
+- [ ] Performance benchmarks use comparable workloads and baselines.
+- [ ] Matrix is selected by support policy and risk, not run across all combinations unconditionally.
+- [ ] Pipeline preserves artifacts, environment versions, and evidence.
+- [ ] Breaking changes and deprecations include migration guides and release notes.
+- [ ] Process exists to intake, reproduce, and convert consumer incidents into regression tests.
+- [ ] Quality gate specifies mandatory combinations, exceptions, and approvers.
 
-Chiến lược kiểm thử cho thư viện Java đa consumer phải chứng minh nhiều hơn việc mã nguồn của thư viện biên dịch và unit test pass. Khi hợp đồng công khai, môi trường consumer, source/binary/behavioral compatibility, dependency, lifecycle và hiệu năng được kiểm tra theo ma trận có chủ đích, nhóm phát hành có bằng chứng đáng tin cậy hơn và consumer có thể nâng cấp với rủi ro được hiểu rõ.
+The testing strategy for a multi-consumer Java library must prove more than that library source code compiles and unit tests pass. When the public contract, consumer environments, source/binary/behavioral compatibility, dependencies, lifecycle, and performance are tested against an intentional matrix, the release team gains more trustworthy evidence and consumers can upgrade with well-understood risks.

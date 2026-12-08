@@ -1,31 +1,31 @@
-# Tập trạng thái hợp lệ — Valid state set
+# Valid State Set
 
-## 1. Một giá trị status đúng chưa làm cả đối tượng hợp lệ
+## 1. One Valid Status Value Does Not Make the Whole Object Valid
 
-Một đề nghị mua hàng có `status = APPROVED` nhưng không có quyết định duyệt là một trạng thái đáng ngờ. Tên `APPROVED` có thể thuộc enum được hỗ trợ, JSON có thể đúng kiểu và bản ghi có thể đã lưu thành công, nhưng đối tượng vẫn thiếu căn cứ nghiệp vụ.
+A purchase request with `status = APPROVED` but no approval decision is a suspect state. The name `APPROVED` may belong to a supported enum, the JSON may be well-typed, and the row may have saved cleanly, yet the object still lacks business substantiation.
 
-Tương tự:
+Similarly:
 
-- Đơn đã hủy nhưng vẫn có tác vụ đặt hàng đang hoạt động.
-- Quyết định duyệt gắn với phiên bản 4 trong khi nội dung hiện tại là phiên bản 5.
-- Một đề nghị của tenant A tham chiếu quyết định thuộc tenant B.
-- Trạng thái bị từ chối lại chứa quyết định có kết quả phê duyệt.
-- Một bản nháp chưa hoàn thiện bị bắt buộc tuân theo mọi điều kiện dành cho hồ sơ đã gửi.
+- A cancelled order still has an active fulfillment job.
+- An approval decision is bound to version 4 while current content is version 5.
+- A request in tenant A references a decision belonging to tenant B.
+- A rejected state holds a decision whose outcome is approve.
+- An incomplete draft is forced to satisfy every rule intended for submitted requests.
 
-**Tập trạng thái hợp lệ** là tập những cấu hình dữ liệu được mô hình nghiệp vụ chấp nhận trong phạm vi và điều kiện đã xác định.
+The **valid state set** is the set of data configurations accepted by the business model within a defined scope and set of conditions.
 
-Trong chương **Domain State**, chủ đề này giúp trả lời: “Một đối tượng được phép trông như thế nào ở thời điểm hệ thống quan sát hoặc commit nó?”
+Within the **Domain State** chapter, this topic helps answer: "What is an object allowed to look like at the moment the system observes or commits it?"
 
-Mục tiêu là làm rõ các cấu hình được phép, biểu diễn chúng chính xác và ngăn những tổ hợp không có ý nghĩa lọt vào đường xử lý.
+The goal is to clarify permitted configurations, represent them accurately, and prevent meaningless combinations from entering processing paths.
 
-## 2. State là cả cấu hình dữ liệu
+## 2. State Is the Entire Data Configuration
 
-Trong nhiều hệ thống, từ state được dùng với hai nghĩa:
+In many systems, the word "state" is used in two senses:
 
-1. **Nhãn vòng đời:** `DRAFT`, `SUBMITTED`, `APPROVED`.
-2. **Trạng thái đầy đủ:** nhãn vòng đời cùng dữ liệu, quan hệ và bằng chứng cần thiết.
+1. **Lifecycle label:** `DRAFT`, `SUBMITTED`, `APPROVED`.
+2. **Full state:** lifecycle label together with required data, relationships, and evidence.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 RequestState = (
@@ -41,70 +41,70 @@ RequestState = (
 )
 ```
 
-Tập các nhãn có thể hữu hạn. Tập trạng thái đầy đủ thường rất lớn, vì số tiền, dòng hàng, định danh và phiên bản có nhiều giá trị khác nhau.
+The set of labels may be finite. The set of full states is usually huge, because amounts, line items, identifiers, and versions take many distinct values.
 
-Do đó, “xác định tập hợp lệ” thường không phải liệt kê từng đối tượng. Ta định nghĩa các điều kiện mà mọi phần tử của tập phải thỏa.
+Therefore, "defining the valid set" rarely means enumerating every individual object. We define predicates that every member of the set must satisfy.
 
-### 2.1. Biểu diễn bằng vị từ
+### 2.1. Predicate Representation
 
-Gọi `S_struct` là tập cấu hình có thể biểu diễn theo schema hoặc kiểu dữ liệu. Một mô hình có thể viết:
+Let `S_struct` be the set of configurations representable by the schema or data types. A model can write:
 
 ```text
 S_valid = {
-    s thuộc S_struct
+    s in S_struct
     | commonRules(s)
       AND rulesForStatus(s)
       AND evidenceRelationsHold(s)
 }
 ```
 
-Trong đó:
+Where:
 
-- `commonRules`: điều kiện chung, như định danh/phạm vi và miền số hợp lệ.
-- `rulesForStatus`: yêu cầu riêng của từng trạng thái.
-- `evidenceRelationsHold`: quan hệ đúng giữa đối tượng, lần gửi, phiên bản và quyết định.
+- `commonRules`: shared conditions, such as valid identifiers/scopes and numeric ranges.
+- `rulesForStatus`: requirements specific to each status.
+- `evidenceRelationsHold`: valid relationships across object, submission, version, and decision.
 
-Những điều kiện phụ thuộc nguồn có thẩm quyền hoặc lịch sử phải có cơ chế kiểm chứng tương ứng. Một hàm kiểm tra field cục bộ không tự chứng minh mọi phần của định nghĩa.
+Conditions depending on authoritative sources or history must have corresponding verification mechanisms. A local field-validation helper does not by itself prove every part of the definition.
 
-## 3. Bốn khái niệm cần tách biệt
+## 3. Four Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Tập nhãn được hỗ trợ | Status này có thuộc ngôn ngữ của hệ thống không? | `APPROVED` được hỗ trợ, `AUTO_SUPER_APPROVED` không được hỗ trợ. |
-| Trạng thái hợp lệ | Cấu hình hiện tại có đủ và nhất quán không? | Đã duyệt phải có quyết định đúng lần gửi và phiên bản. |
-| Trạng thái có thể đạt tới | Có đường đi được phép từ một trạng thái khởi tạo để tạo ra nó không? | Phải gửi duyệt trước khi quyết định duyệt. |
-| Hành động được phép hiện tại | Actor này có được làm hành động này lúc này không? | Chỉ người đủ quyền mới duyệt một hồ sơ đang chờ. |
+| Concept | Question | Example |
+|---|---|---|
+| Supported label set | Does this status belong to the system's vocabulary? | `APPROVED` is supported; `AUTO_SUPER_APPROVED` is not. |
+| Valid state | Is the current configuration complete and consistent? | Approved must have a decision matching submission and version. |
+| Reachable state | Is there a permitted path from an initial state that produces it? | Must submit for review before an approval decision can exist. |
+| Currently permitted action | May this actor perform this action right now? | Only an authorized reviewer may approve a pending submission. |
 
-Một snapshot có thể đáp ứng các kiểm tra hình dạng nhưng được tạo bằng một đường ghi bỏ qua phê duyệt. Khi đó kiểm tra hình dạng chưa chứng minh tính hợp lệ toàn diện của nguồn tạo hoặc lịch sử.
+A snapshot may pass structural shape checks yet have been created by a write path bypassing approval. In that case, shape checks do not prove holistic validity of origin or history.
 
-Nếu mọi chuyển đổi được kiểm soát đúng, ta mong muốn:
+If all transitions are properly controlled, we want:
 
 ```text
-S_initial nằm trong S_valid.
+S_initial is in S_valid.
 
-Với mọi chuyển đổi được phép:
-  s thuộc S_valid
-  và guard(s, actor, command, context) đạt
-  ⇒ apply(s, command) thuộc S_valid.
+For every permitted transition:
+  s is in S_valid
+  and guard(s, actor, command, context) passes
+  ⇒ apply(s, command) is in S_valid.
 ```
 
-Đây là yêu cầu thiết kế và kiểm thử. Nó không tự đúng chỉ vì có một enum hoặc một sơ đồ trạng thái.
+This is a design and testing requirement. It does not become true automatically just because an enum or state diagram exists.
 
-### 3.1. Trạng thái hợp lệ không đồng nghĩa được sửa
+### 3.1. Valid State Does Not Imply Permission to Mutate
 
-Một đề nghị `APPROVED` có thể hoàn toàn hợp lệ, nhưng nhân viên không có quyền trên đơn vị đó vẫn không được thay đổi nó.
+An `APPROVED` request may be completely valid, yet an employee lacking authority over that unit still cannot modify it.
 
-Ngược lại, một request bị từ chối vì actor không có quyền không chứng minh đối tượng đang có dữ liệu hỏng.
+Conversely, a request rejected because the actor lacked permission does not prove the stored object's data is corrupted.
 
-### 3.2. Trạng thái kết thúc vẫn có điều kiện dữ liệu
+### 3.2. Terminal States Still Have Data Conditions
 
-`CANCELLED` không có nghĩa “bỏ qua mọi kiểm tra”. Nó vẫn cần tenant, định danh, căn cứ hủy và các quan hệ lịch sử phù hợp.
+`CANCELLED` does not mean "skip all checks." It still requires tenant, identifier, cancellation basis, and proper historical relationships.
 
-## 4. Phạm vi mô hình minh họa
+## 4. Scope of the Illustrative Model
 
-Xét quy trình xem xét đề nghị mua hàng. Phạm vi bài này dừng ở quyết định duyệt; đặt hàng, thanh toán và giao nhận có mô hình riêng.
+Consider a purchase request review workflow. This lesson's scope stops at the approval decision; ordering, payment, and delivery have their own models.
 
-Các nhãn:
+Labels:
 
 ```text
 DRAFT
@@ -114,92 +114,92 @@ REJECTED
 CANCELLED
 ```
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Bản nháp có thể chưa có đủ nội dung để gửi.
-- Hồ sơ gửi duyệt phải đầy đủ và có một lần gửi hiện hành.
-- Quyết định phải thuộc đúng tenant, đề nghị, lần gửi và phiên bản nội dung.
-- Người quyết định trong mô hình này phải khác người lập và có quyền tương ứng tại thời điểm ra quyết định.
-- Sửa nội dung trọng yếu sau khi duyệt đưa hồ sơ về bản nháp và vô hiệu liên kết quyết định hiện hành.
-- Chỉ bản nháp hoặc hồ sơ đang chờ được hủy trực tiếp.
-- Lịch sử gửi, duyệt, từ chối và hủy được giữ riêng theo mô hình.
-- Hủy là kết thúc của quy trình này; không có lệnh mở lại trực tiếp.
+- A draft may not yet have enough content to submit.
+- A submitted request must be complete and have a current submission.
+- A decision must belong to the right tenant, request, submission, and content version.
+- The decision-maker in this model must differ from the creator and hold corresponding authority at decision time.
+- Material content edits after approval return the request to draft and invalidate the current decision link.
+- Only drafts or pending submissions may be cancelled directly.
+- History of submissions, approvals, rejections, and cancellations is preserved separately per model.
+- Cancellation ends this workflow; there is no direct reopen command.
 
-Một sơ đồ tham chiếu:
+A reference diagram:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> SUBMITTED: Gửi hồ sơ
-    SUBMITTED --> APPROVED: Duyệt đúng quyền và nội dung
-    SUBMITTED --> REJECTED: Từ chối hợp lệ
-    SUBMITTED --> DRAFT: Rút về
-    APPROVED --> DRAFT: Sửa trọng yếu, vô hiệu duyệt cũ
-    REJECTED --> DRAFT: Chuẩn bị lại
-    DRAFT --> CANCELLED: Hủy
-    SUBMITTED --> CANCELLED: Hủy
+    DRAFT --> SUBMITTED: Submit request
+    SUBMITTED --> APPROVED: Approve with valid authority and content
+    SUBMITTED --> REJECTED: Valid rejection
+    SUBMITTED --> DRAFT: Withdraw
+    APPROVED --> DRAFT: Material edit, invalidate old approval
+    REJECTED --> DRAFT: Prepare again
+    DRAFT --> CANCELLED: Cancel
+    SUBMITTED --> CANCELLED: Cancel
 ```
 
-Các cạnh chỉ cho biết đường đi dự kiến. Phải kết hợp điều kiện dữ liệu và quyền cho từng cạnh.
+Edges show only intended paths. Data conditions and permissions must be enforced for every edge.
 
-Nếu nghiệp vụ thực sự cần hủy sau duyệt hoặc xử lý đơn đã đặt, cần bổ sung thao tác/trạng thái tương ứng. Không dùng `CANCELLED` hiện tại để ngầm bỏ các nghĩa vụ nằm ngoài phạm vi mô hình.
+If the business truly needs post-approval cancellation or handling of already-placed orders, add corresponding operations/states. Never use the current `CANCELLED` state to silently discard obligations outside the model's scope.
 
-## 5. Điều kiện chung và điều kiện theo trạng thái
+## 5. Common Conditions and Per-State Conditions
 
-### 5.1. Điều kiện chung
+### 5.1. Common Conditions
 
-Ví dụ các điều kiện áp dụng cho mọi trạng thái:
+Examples of conditions applying to all states:
 
-- Đề nghị thuộc một tenant được xác lập hợp lệ.
-- Định danh và người lập có giá trị theo schema.
-- `businessVersion` là số dương.
-- Dòng hàng đang tồn tại có số lượng dương và giá trị tiền trong miền cho phép.
-- Tham chiếu hiện hành không trỏ chéo tenant/đối tượng.
-- Field chỉ server được xác lập không bị client tự ghi.
-- Bằng chứng có nguồn tạo được kiểm soát.
+- The request belongs to a validly established tenant.
+- Identifiers and creator are valid per schema.
+- `businessVersion` is positive.
+- Existing line items have positive quantities and monetary amounts within allowed ranges.
+- Current references do not point across tenants/objects.
+- Server-only fields cannot be overwritten by clients.
+- Evidence has a controlled creation source.
 
-Bản nháp có thể thiếu nhà cung cấp hoặc chưa chọn loại tiền. Điều đó không cho phép số lượng âm hoặc một quyết định duyệt thuộc đề nghị khác.
+A draft may lack a supplier or selected currency. That does not permit negative quantities or an approval decision belonging to a different request.
 
-### 5.2. Bảng tập con theo nhãn
+### 5.2. Subset Table by Label
 
-| Nhãn | Lần gửi hiện hành | Quyết định hiện hành | Căn cứ hủy | Nội dung |
-| --- | --- | --- | --- | --- |
-| `DRAFT` | Không có | Không có | Không có | Có thể chưa đủ điều kiện gửi, vẫn giữ các điều kiện chung. |
-| `SUBMITTED` | Bắt buộc | Không có | Không có | Đầy đủ theo chính sách gửi; khớp phiên bản đã gửi. |
-| `APPROVED` | Bắt buộc | Kết quả APPROVE | Không có | Khớp nội dung và lần gửi được duyệt. |
-| `REJECTED` | Bắt buộc | Kết quả REJECT | Không có | Khớp nội dung và lần gửi bị từ chối. |
-| `CANCELLED` | Có thể có nếu hủy từ SUBMITTED | Không có | Bắt buộc | Giữ nội dung tại thời điểm hủy; có thể chưa đầy đủ nếu hủy từ DRAFT. |
+| Label | Current Submission | Current Decision | Cancellation Basis | Content |
+|---|---|---|---|---|
+| `DRAFT` | None | None | None | May be incomplete for submission; still satisfies common conditions. |
+| `SUBMITTED` | Required | None | None | Complete per submission policy; matches submitted version. |
+| `APPROVED` | Required | `APPROVE` outcome | None | Matches approved content and submission. |
+| `REJECTED` | Required | `REJECT` outcome | None | Matches rejected content and submission. |
+| `CANCELLED` | May exist if cancelled from `SUBMITTED` | None | Required | Retains content at cancellation time; may be incomplete if cancelled from `DRAFT`. |
 
-Mỗi hàng là một tập con của `S_valid`. Trong mô hình này, nhãn xác định các tập con riêng biệt.
+Each row defines a subset of `S_valid`. In this model, the label partitions the subsets distinctly.
 
-### 5.3. Lịch sử khác liên kết hiện hành
+### 5.3. History Differs from Current Links
 
-Một đề nghị về `DRAFT` có thể có các bản duyệt cũ trong lịch sử. Điều kiện “không có quyết định hiện hành” không bắt buộc xóa lịch sử đó.
+A request returned to `DRAFT` may still have old approvals in history. The rule "no current decision" does not require deleting that history.
 
-Nên phân biệt:
+Distinguish:
 
 ```text
 currentDecision
 decisionHistory
 ```
 
-Khi sửa trọng yếu:
+On a material edit:
 
 ```text
-businessVersion tăng.
-currentSubmission được bỏ/vô hiệu theo quy trình.
-currentDecision được bỏ/vô hiệu theo quy trình.
-status trở thành DRAFT.
-Lịch sử vẫn được lưu.
+businessVersion increments.
+currentSubmission is cleared/invalidated per workflow.
+currentDecision is cleared/invalidated per workflow.
+status becomes DRAFT.
+History remains preserved.
 ```
 
-Những thay đổi xác định trạng thái mới phải được áp dụng nhất quán, không để một request quan sát hoặc commit nội dung mới nhưng vẫn gắn bản duyệt cũ.
+Changes defining the new state must apply consistently so no request can observe or commit new content while still bound to an old approval.
 
-## 6. Các quan hệ bắt buộc của bằng chứng
+## 6. Required Evidence Relationships
 
-Một quyết định APPROVE không chỉ là mã của người duyệt.
+An `APPROVE` decision is not just the approver's ID.
 
-Ví dụ:
+Example:
 
 ```text
 Decision
@@ -214,7 +214,7 @@ Decision
   decidedAt
 ```
 
-Với trạng thái `APPROVED`, cần các quan hệ tương ứng:
+For `APPROVED`, the corresponding relationships are needed:
 
 ```text
 decision.outcome == APPROVE
@@ -230,47 +230,47 @@ decision.businessVersion == request.businessVersion
 decision.reviewerId != request.createdBy
 ```
 
-Ngoài quan hệ dữ liệu, đường tạo quyết định phải bảo đảm reviewer có quyền theo chính sách và phạm vi đối tượng tại thời điểm quyết định.
+Beyond data relationships, the decision creation path must ensure the reviewer held authority per policy and object scope at decision time.
 
-### 6.1. Vì sao cần cả submission ID và business version?
+### 6.1. Why Both Submission ID and Business Version Are Needed
 
-Một hồ sơ có thể được rút về rồi gửi lại mà nội dung không đổi. Hai lần gửi có thể cùng business version nhưng là hai vòng xử lý khác nhau.
+A request may be withdrawn and resubmitted without changing its content. Two submissions can share the same business version yet be two separate review rounds.
 
-Nếu chỉ đối chiếu phiên bản, quyết định của một lần gửi trước có thể bị gắn nhầm vào lần gửi hiện hành.
+If only the version is checked, a decision from an earlier submission might accidentally attach to the current submission.
 
-Định danh lần gửi, vòng xem xét hoặc cơ chế tương đương giúp phân biệt ý nghĩa này. Chọn tên field theo mô hình, nhưng đừng giả định một số version giải quyết mọi loại vòng đời.
+A submission identifier, review round, or equivalent mechanism distinguishes this semantic. Pick field names fitting your model, but never assume one version number solves every lifecycle nuance.
 
-### 6.2. Quan hệ đúng chưa chứng minh nguồn tạo đúng
+### 6.2. Valid Relationships Alone Do Not Prove Valid Provenance
 
-Một payload có thể điền đầy đủ các ID khớp nhau. Nếu client được tự tạo decision hoặc tự chọn reviewer, những quan hệ đó vẫn chưa đủ.
+A payload could populate matching IDs across every field. If clients are allowed to create decisions or pick reviewers themselves, those relationships still are not enough.
 
-Tính hợp lệ cần dựa vào cả:
+Validity must rest on all of:
 
 ```text
-cấu trúc đúng
-+ quan hệ đúng
-+ nguồn tạo có thẩm quyền
-+ quy trình tạo được bảo vệ
+valid structure
++ valid relationships
++ authoritative creation source
++ protected creation workflow
 ```
 
-Đây là lý do việc kiểm tra trạng thái phải phối hợp với phân quyền và các điểm ghi dữ liệu.
+This is why state validation must coordinate with authorization and data write paths.
 
-## 7. Biểu diễn sao cho tổ hợp sai khó được tạo ra
+## 7. Representing State So Invalid Combinations Are Hard to Construct
 
-### 7.1. Tránh nhiều cờ biểu diễn cùng một trục
+### 7.1. Avoid Multiple Flags Representing the Same Axis
 
-Nếu năm trạng thái loại trừ nhau được biểu diễn bằng năm cờ boolean, schema cho phép 32 tổ hợp cờ. Chỉ năm tổ hợp có đúng một cờ bật là phù hợp với ý nghĩa “đang ở một trong năm trạng thái”.
+If five mutually exclusive states are represented by five boolean flags, the schema permits 32 flag combinations. Only the five combinations with exactly one flag set match the intended meaning "in one of the five states."
 
-Các tổ hợp như “vừa đang duyệt vừa đã hủy” xuất hiện vì biểu diễn cho phép chúng tồn tại.
+Combinations like "both under review and cancelled" appear because the representation allows them to exist.
 
-Một enum giải quyết được trục nhãn loại trừ nhau. Nó vẫn cần dữ liệu đi kèm đúng cho từng trường hợp.
+An enum solves the mutually exclusive label axis. It still needs the right accompanying data for each case.
 
-### 7.2. Dùng các biến thể có dữ liệu riêng
+### 7.2. Use Variants Carrying Their Own Data
 
-Một hướng trong Java là biểu diễn các biến thể bằng sealed interface và record:
+One approach in Java is representing variants with a sealed interface and records:
 
 ```java
-// Cấu trúc minh họa; các kiểu Ref/Decision bên dưới là abstraction của miền.
+// Illustrative structure; Ref/Decision types below are domain abstractions.
 sealed interface ReviewState {
     record Draft() implements ReviewState {}
 
@@ -314,30 +314,30 @@ sealed interface ReviewState {
 }
 ```
 
-Ý tưởng:
+Key idea:
 
-- Không tạo được biến thể `Approved` mà không truyền một quyết định.
-- Kiểu `ApprovalDecision` phân biệt quyết định duyệt với quyết định từ chối.
-- `appliesTo` phải đối chiếu tenant, đề nghị, submission và business version.
-- Căn cứ hủy có thể ghi việc hủy từ bản nháp hay từ một lần gửi cụ thể.
+- You cannot construct `Approved` without supplying a decision.
+- The `ApprovalDecision` type distinguishes an approval decision from a rejection decision.
+- `appliesTo` must match tenant, request, submission, and business version.
+- Cancellation evidence can record whether cancellation happened from draft or a specific submission.
 
-Những kiểu tham chiếu cũng cần miền giá trị và nguồn tạo được kiểm soát. Một wrapper chứa UUID không tự chứng minh UUID thuộc đúng đối tượng.
+Reference types also need controlled value domains and creation sources. A wrapper holding a UUID does not prove the UUID belongs to the right object.
 
-### 7.3. Kiểu dữ liệu không thay mọi bảo đảm
+### 7.3. Types Do Not Replace All Guarantees
 
-Ví dụ trên chưa tự kiểm tra:
+The example above does not by itself verify:
 
-- Decision có tồn tại trong nguồn có thẩm quyền không.
-- Reviewer có quyền khi tạo quyết định không.
-- State có khớp aggregate cha và nội dung hiện tại không.
-- Request đang bị cập nhật đồng thời không.
-- Mọi đường ORM/deserialization có tuân theo quy trình tạo đối tượng không.
+- Whether the decision exists in an authoritative store.
+- Whether the reviewer held authority when creating the decision.
+- Whether the state matches the parent aggregate and current content.
+- Whether the request is being concurrently modified.
+- Whether every ORM/deserialization path follows the object construction workflow.
 
-Aggregate hoặc application service vẫn cần kiểm tra các quan hệ với context thật. Kiểu dữ liệu giúp giảm tổ hợp sai có thể biểu diễn; nó không tự cấp thẩm quyền nghiệp vụ.
+The aggregate or application service must still verify relationships against real context. Types reduce representable invalid combinations; they do not grant business authority on their own.
 
-### 7.4. Không mở setter cho các mảnh trạng thái nhạy cảm
+### 7.4. Do Not Expose Setters for Sensitive State Pieces
 
-Một chuỗi lệnh như:
+A call sequence such as:
 
 ```text
 setStatus(APPROVED)
@@ -345,17 +345,17 @@ setCurrentDecision(...)
 setCurrentSubmission(...)
 ```
 
-cho phép caller bỏ sót hoặc sắp xếp sai các phần liên quan.
+lets callers omit or misorder related pieces.
 
-Thao tác có ý nghĩa như `approve(submission, decision)` có thể tạo một cấu hình mới đã được kiểm tra, thay vì yêu cầu bên ngoài tự lắp từng field.
+Meaningful operations like `approve(submission, decision)` can build a validated new configuration instead of requiring external callers to assemble individual fields.
 
-DTO cập nhật chung cũng không nên cho client tự ghi status, reviewer hoặc tham chiếu quyết định. Client gửi ý định; server tạo trạng thái qua hành động được phép.
+Generic update DTOs should likewise never let clients directly write status, reviewer, or decision references. Clients send intent; the server creates state via permitted actions.
 
-## 8. Thực thi một phần tập hợp lệ ở database
+## 8. Enforcing Part of the Valid Set in the Database
 
-Constraint giúp nhiều đường ghi cùng chịu điều kiện dữ liệu.
+Constraints subject multiple write paths to shared data conditions.
 
-SQL dưới đây dùng cú pháp PostgreSQL để minh họa phần cấu trúc, không phải schema đầy đủ của quy trình:
+The SQL below uses PostgreSQL syntax to illustrate structural enforcement, not a complete workflow schema:
 
 ```sql
 CREATE TABLE purchase_request (
@@ -403,55 +403,55 @@ CREATE TABLE purchase_request (
 );
 ```
 
-Constraint này chặn được các tổ hợp thiếu/thừa tham chiếu trong bảng. Nó chưa phân biệt decision APPROVE với REJECT và chưa xác nhận tham chiếu thuộc đúng đề nghị.
+This constraint blocks missing or extra reference combinations within the table. It does not distinguish `APPROVE` from `REJECT` decisions, nor verify that references belong to the right request.
 
-### 8.1. Quan hệ nhiều bảng cần bảo đảm riêng
+### 8.1. Cross-Table Relationships Need Separate Guarantees
 
-Có thể cần:
+You may need:
 
-- Khóa ngoại có tenant và định danh đối tượng phù hợp.
-- Bảng phiên bản nội dung bất biến.
-- Decision liên kết đúng submission.
-- Constraint duy nhất cho vai trò hiện hành theo mô hình.
-- Kiểm tra trong transaction hoặc cơ chế dữ liệu thích hợp cho quan hệ phức tạp.
+- Foreign keys carrying tenant and matching object identifiers.
+- An immutable content-version table.
+- Decisions properly linked to submissions.
+- Unique constraints for current roles per model.
+- Transaction checks or appropriate database mechanisms for complex invariants.
 
-Không mặc định một `CHECK` trên vài cột xử lý được mọi quan hệ ở bảng khác.
+Never assume one `CHECK` over a few columns enforces every cross-table relationship.
 
-Nếu evidence lịch sử gắn với phiên bản 3, không nên thiết kế khóa ngoại của nó theo cách buộc root luôn giữ phiên bản hiện tại là 3. Mô hình có thể cần một bản revision bất biến mà evidence tham chiếu, còn root trỏ tới revision đang dùng.
+If historical evidence binds to version 3, do not design its foreign key in a way that forces the root to keep its current version at 3. The model may need immutable revision records referenced by evidence, while the root points to the active revision.
 
-Như vậy, tăng phiên bản hiện tại không làm mất tính hợp lệ của bằng chứng lịch sử, đồng thời bằng chứng cũ không tự trở thành bằng chứng hiện hành.
+That way, incrementing the current version never invalidates historical evidence, while old evidence never silently becomes current evidence.
 
-### 8.2. NULL cần mang ý nghĩa có chủ đích
+### 8.2. NULL Must Have Intentional Semantics
 
-`current_decision_id = NULL` trong `SUBMITTED` nghĩa là chưa có quyết định hiện hành. Trong `APPROVED`, cùng giá trị đó là thiếu dữ kiện bắt buộc.
+`current_decision_id = NULL` in `SUBMITTED` means there is no current decision yet. In `APPROVED`, the exact same value represents a missing mandatory fact.
 
-SQL có logic ba giá trị. Một phép so sánh liên quan NULL có thể ra `UNKNOWN` thay vì false. Vì vậy, điều kiện bắt buộc có giá trị cần được biểu diễn bằng `NOT NULL` hoặc `IS NOT NULL` đúng chỗ, không chỉ bằng phép bằng giữa hai field có thể NULL.
+SQL uses three-valued logic. A comparison involving `NULL` can evaluate to `UNKNOWN` rather than false. Therefore, required-value conditions must be expressed using `NOT NULL` or `IS NOT NULL` where appropriate, not merely equality between two nullable fields.
 
-Không dùng một giá trị giả như UUID toàn số 0 hoặc chuỗi “unknown” để né ràng buộc nếu mô hình chưa định nghĩa ý nghĩa đó.
+Never use dummy values like an all-zero UUID or the string `"unknown"` to bypass constraints unless the model explicitly defines that meaning.
 
-## 9. Điều kiện hiện tại và sự thật lịch sử
+## 9. Current Conditions vs. Historical Facts
 
-### 9.1. Đã duyệt không luôn đồng nghĩa được thực thi ngay
+### 9.1. Approved Does Not Always Mean Executable Right Now
 
-Trong mô hình minh họa, `APPROVED` ghi nhận rằng đã có quyết định cho đúng nội dung/lần gửi. Khả năng dùng quyết định để đặt hàng tại thời điểm hiện tại còn cần các guard của hành động đặt hàng.
+In the illustrative model, `APPROVED` records that a decision was made for a specific content/submission. Whether that decision may be used to place an order right now also depends on the placement action's guards.
 
-Ví dụ:
+For example:
 
-- Báo giá có thể đã hết hạn.
-- Grant thực thi có thể bị thu hồi.
-- Actor hiện tại có thể không còn quyền.
-- Ngân sách hiện tại có thể không đủ.
-- Chính sách có thể yêu cầu duyệt lại trong một số thay đổi.
+- The quote may have expired.
+- Execution grant may have been revoked.
+- The current actor may no longer have permission.
+- Current budget may be insufficient.
+- Policy may require re-approval after certain changes.
 
-Không tự kết luận hồ sơ lưu trữ bị hỏng chỉ vì một hành động hiện tại không được phép.
+Never conclude a stored record is corrupted merely because a current action is disallowed.
 
-Nếu sản phẩm định nghĩa `APPROVED` phải luôn bao hàm hiệu lực hiện tại, cần thiết kế cơ chế chuyển/derived state phù hợp khi thời gian hoặc chính sách thay đổi. Không vừa dùng nghĩa lịch sử vừa dùng nghĩa “được thực thi ngay” ở những nơi khác nhau.
+If the product defines `APPROVED` to always imply current validity, design appropriate transitions or derived state when time or policy changes. Do not use historical meaning in one place and "immediately executable" meaning in another.
 
-### 9.2. Dữ liệu hợp lệ khi lưu nhưng điều kiện hành động thay đổi
+### 9.2. Data Valid at Persistence Time While Action Conditions Change
 
-Một bản nháp có thể hợp lệ nhưng không đủ điều kiện gửi. Một bản duyệt lịch sử có thể hợp lệ nhưng không đủ cho một thao tác mới.
+A draft may be valid yet ineligible for submission. A historical approval may be valid yet insufficient for a new action.
 
-Có thể biểu diễn:
+This can be expressed as:
 
 ```text
 isValidStoredState(snapshot)
@@ -461,39 +461,39 @@ canSubmit(snapshot, actor, currentPolicy)
 canUseApproval(snapshot, actor, currentPolicy, trustedNow)
 ```
 
-Các câu hỏi khác nhau giúp tránh đặt mọi điều kiện biến động vào một cờ.
+Separating these questions avoids cramming every volatile condition into a single flag.
 
-### 9.3. Thời gian và thứ tự cần nguồn thích hợp
+### 9.3. Time and Ordering Need Authoritative Sources
 
-Mốc tạo quyết định phải do hệ thống có thẩm quyền xác lập. Thời điểm client tự khai không chứng minh đã được duyệt trước khi hết hạn.
+Decision timestamps must be set by an authoritative system. Client-asserted timestamps do not prove an approval occurred before expiration.
 
-Nếu dựa vào thứ tự thời gian giữa nhiều service, cần xét độ lệch đồng hồ và hợp đồng nguồn. Phiên bản, submission ID hoặc sequence có phạm vi xác định có thể giúp biểu diễn thứ tự nhân quả rõ hơn việc so timestamp một cách máy móc.
+When relying on chronological order across multiple services, account for clock skew and source contracts. Scoped versions, submission IDs, or sequences often express causal order more reliably than naive timestamp comparisons.
 
-Một trạng thái `PENDING` có thể hoàn toàn hợp lệ nếu hệ thống thực sự chưa biết kết quả. Không ép nó thành thành công/thất bại chỉ để tập nhãn trông đơn giản.
+A `PENDING` state may be entirely valid when the system genuinely does not know the outcome yet. Do not force it into success/failure just to keep the label set looking simple.
 
-## 10. Giữ trạng thái hợp lệ qua transaction và cạnh tranh
+## 10. Preserving Valid State Across Transactions and Concurrency
 
-### 10.1. Đổi các thành phần liên quan cùng quyết định
+### 10.1. Mutate Related Parts Together with the Decision
 
-Khi chuyển từ `SUBMITTED` sang `APPROVED`:
+When transitioning from `SUBMITTED` to `APPROVED`:
 
 ```text
-Kiểm tra actor và phạm vi.
-Kiểm tra submission hiện hành.
-Kiểm tra nội dung/phiên bản cần duyệt.
-Tạo decision có nguồn và liên kết đúng.
-Cập nhật status và currentDecision.
-Ghi audit/outbox nếu cần.
-Commit theo cùng ranh giới dữ liệu đã thiết kế.
+Verify actor and scope.
+Verify current submission.
+Verify content/version under review.
+Create decision with valid source and links.
+Update status and currentDecision.
+Record audit/outbox if needed.
+Commit within the designed data boundary.
 ```
 
-Không commit `APPROVED` rồi mới tạo decision ở một bước rời rạc.
+Never commit `APPROVED` first and create the decision in a separate, uncoordinated step.
 
-Trong quá trình xây dựng đối tượng hoặc transaction, có thể có trạng thái trung gian nội bộ. Cần bảo đảm các trạng thái đó không bị công bố hoặc commit ngoài ý định. Side effect đã gọi ra ngoài không tự được che bởi transaction database.
+During object construction or inside a transaction, internal intermediate states may exist. Ensure those intermediate states are never published or committed prematurely. External side effects already invoked are not automatically hidden by a database transaction rollback.
 
-### 10.2. Cập nhật có điều kiện
+### 10.2. Conditional Updates
 
-Một đoạn SQL minh họa sau khi đã kiểm tra quyền và tạo decision phù hợp trong cùng transaction:
+An illustrative SQL statement after checking permissions and creating the matching decision in the same transaction:
 
 ```sql
 UPDATE purchase_request
@@ -508,67 +508,67 @@ WHERE tenant_id = :tenant_id
   AND row_version = :expected_row_version;
 ```
 
-Ứng dụng phải kiểm tra đúng một hàng được cập nhật. Nếu không, rollback quyết định chưa được chấp nhận và xử lý xung đột theo hợp đồng.
+The application must verify exactly one row was updated. Otherwise, roll back the unaccepted decision and handle the conflict per contract.
 
-Điều kiện này ngăn dùng lần gửi hoặc phiên bản đã cũ. Nó chưa thay thế kiểm tra người duyệt, hạn mức hay tính hợp lệ của decision.
+This condition blocks stale submissions or versions. It does not replace verifying the reviewer, spending limits, or decision validity.
 
-### 10.3. Sửa nội dung khi đã duyệt
+### 10.3. Editing Content After Approval
 
-Thay đổi trọng yếu cần phối hợp:
+Material edits need coordinated updates:
 
 ```text
-sửa nội dung/revision
-tăng businessVersion
-đưa status về DRAFT
-bỏ liên kết submission/decision hiện hành
-giữ lịch sử
+edit content/revision
+increment businessVersion
+return status to DRAFT
+clear current submission/decision links
+preserve history
 ```
 
-Nếu dòng hàng ở bảng khác, các đường sửa phải phối hợp với root/version theo giao thức đã chọn. Chỉ tăng version trong một phương thức edit không bảo vệ được một bulk update bỏ qua phương thức đó.
+If line items live in another table, edit paths must coordinate with the root/version per chosen protocol. Incrementing version inside an `edit` method alone will not protect against a bulk update bypassing that method.
 
-### 10.4. Retry không phải tạo vòng quyết định mới
+### 10.4. Retries Must Not Create a New Decision Round
 
-Khi response duyệt bị mất sau commit, retry nên được nhận diện theo hợp đồng idempotency. Không tạo thêm decision cho một vòng đã kết thúc chỉ vì lệnh được gửi lại.
+When an approval response is lost after commit, retries should be recognized via the idempotency contract. Never create an extra decision for an already-ended round just because the command arrived again.
 
-Phân biệt xung đột với một kết quả đã thành công trước đó. Kiểm tra operation/command ổn định và quyền đọc kết quả trước khi quyết định phản hồi.
+Distinguish conflicts from a previously succeeded outcome. Verify stable operation/command identity and read authorization before choosing the response.
 
-## 11. Tái tạo trạng thái từ lưu trữ và dữ liệu chưa hỗ trợ
+## 11. Rehydrating State from Storage and Unsupported Data
 
-Các đường đọc có thể gặp:
+Read paths may encounter:
 
-- Bản ghi cũ chưa đủ field theo mô hình mới.
-- Status mới từ một phiên bản service khác.
-- Evidence thiếu hoặc tham chiếu sai.
-- Projection cập nhật chậm.
-- Dữ liệu từng được tạo bởi đường ghi lỗi.
+- Legacy records missing fields required by the new model.
+- New statuses written by a different service version.
+- Missing evidence or broken references.
+- Lagging projections.
+- Data left behind by a buggy write path.
 
-Không tự map status chưa biết thành `DRAFT`, `APPROVED` hoặc một giá trị mặc định dễ xử lý. Làm vậy có thể mở lại hồ sơ đã kết thúc hoặc cấp quyền không có căn cứ.
+Never silently map an unknown status to `DRAFT`, `APPROVED`, or an easy default. Doing so can reopen closed requests or grant unsubstantiated authority.
 
-Một đường rehydration nên:
+A rehydration path should:
 
-1. Đọc theo schema/version đã xác định.
-2. Phân biệt thiếu dữ kiện với trường hợp không áp dụng.
-3. Kiểm tra các quan hệ cần thiết cho hành động sắp thực hiện.
-4. Từ chối tạo domain object có thể thao tác nếu chưa đủ bảo đảm.
-5. Giữ được tham chiếu và dữ kiện gốc để điều tra/migration.
+1. Read according to the identified schema/version.
+2. Distinguish missing facts from inapplicable cases.
+3. Verify required relationships for the upcoming action.
+4. Refuse to construct an actionable domain object if guarantees are insufficient.
+5. Preserve original references and facts for investigation/migration.
 
-Có thể có một biểu diễn đọc “chưa hỗ trợ/không nhất quán” để hiển thị trạng thái có kiểm soát. Biểu diễn đó không tự nằm trong tập đối tượng được phép thực hiện mọi command nghiệp vụ.
+There may be an "unsupported/inconsistent" read representation for controlled display. That representation does not belong to the set of objects eligible for normal business commands.
 
-### 11.1. Schema rollout là một phần của hợp đồng
+### 11.1. Schema Rollout Is Part of the Contract
 
-Khi thêm trạng thái, cần xét service cũ, consumer, truy vấn, constraint, giao diện và job. Một enum mới ở một nơi chưa có nghĩa toàn hệ thống đã hiểu ý nghĩa và guard của nó.
+When adding a state, consider legacy services, consumers, queries, constraints, UIs, and jobs. Adding an enum value in one place does not mean the rest of the system understands its meaning and guards.
 
-Dữ liệu lịch sử cần được chuyển đổi theo nguồn bằng chứng, không chỉ thay NULL bằng một ID hoặc outcome giả.
+Historical data must be migrated using real evidence sources, not by replacing `NULL` with dummy IDs or fabricated outcomes.
 
-### 11.2. Projection khác nguồn ra quyết định
+### 11.2. Projections Differ from Decision Sources
 
-Một màn hình có thể tạm hiển thị trạng thái cũ theo hợp đồng nhất quán cuối cùng. Điểm tạo tác động không nên mặc định dùng projection đó như nguồn đủ mới để duyệt hoặc đặt hàng.
+A UI screen may temporarily show stale state under an eventual consistency contract. Action endpoints should not blindly treat that projection as fresh enough to approve or place orders.
 
-Cần chỉ rõ loại dữ liệu nào được dùng để hiển thị, loại nào đủ thẩm quyền để quyết định và độ trễ nào được chấp nhận.
+Specify which data is for display, which is authoritative for decisions, and what lag is acceptable.
 
-## 12. Ghép nhiều trục trạng thái mà vẫn giữ ý nghĩa
+## 12. Composing Multiple State Axes While Preserving Meaning
 
-Khi thêm đặt hàng hoặc thanh toán, một nhãn duy nhất có thể trở nên quá tải. Cũng có thể xuất hiện nhiều trục riêng:
+When adding ordering or payment, a single label can become overloaded. Multiple independent axes may emerge:
 
 ```text
 ReviewState
@@ -576,173 +576,173 @@ DispatchState
 PaymentState
 ```
 
-Tách trục không có nghĩa mọi tổ hợp đều hợp lệ.
+Splitting axes does not mean every combination is valid.
 
-Nếu:
+If:
 
 ```text
 S_product = S_review × S_dispatch × S_payment
 ```
 
-thì tập hợp lệ của hệ thống chỉ gồm những phần tử của tích đó thỏa các quan hệ liên trục.
+then the system's valid set contains only elements of that product satisfying cross-axis relationships.
 
-### 12.1. Ví dụ mở rộng với đặt hàng
+### 12.1. Extension Example with Ordering
 
-Giả sử quy tắc mới yêu cầu chỉ được bắt đầu đặt hàng từ một nội dung đã duyệt:
+Suppose a new rule requires ordering to begin only from approved content:
 
-| Trạng thái xem xét | Trạng thái đặt hàng | Nhận định theo chính sách này |
-| --- | --- | --- |
-| SUBMITTED | Chưa bắt đầu | Có thể hợp lệ. |
-| APPROVED | Chưa bắt đầu | Có thể hợp lệ, còn guard để bắt đầu. |
-| SUBMITTED | Đã bắt đầu | Không hợp lệ nếu chưa có căn cứ ngoại lệ được mô hình hóa. |
-| APPROVED | Đang chờ kết quả ngoài | Có thể hợp lệ nếu operation và căn cứ được ràng buộc đúng. |
-| CANCELLED | Chưa bắt đầu | Có thể hợp lệ. |
-| CANCELLED | Vẫn đang tạo đơn ngoài | Không phù hợp với ý nghĩa hủy trước thực thi; cần xử lý nghĩa vụ và mô hình khác nếu hỗ trợ hủy sau khi gửi. |
+| Review State | Ordering State | Assessment Under This Policy |
+|---|---|---|
+| `SUBMITTED` | Not started | Potentially valid. |
+| `APPROVED` | Not started | Potentially valid; guards still apply to start. |
+| `SUBMITTED` | Started | Invalid unless a modeled exception basis exists. |
+| `APPROVED` | Awaiting external result | Potentially valid if operation and basis are properly bound. |
+| `CANCELLED` | Not started | Potentially valid. |
+| `CANCELLED` | Still creating external order | Conflicts with pre-execution cancellation semantics; requires obligation handling and a different model if post-submission cancellation is supported. |
 
-Khi ghép trục, cạnh `APPROVED → DRAFT` không còn được áp dụng vô điều kiện. Nếu đã có operation sử dụng revision đó, cần cấm sửa trong phạm vi hiện tại hoặc tạo revision/quy trình thay đổi riêng.
+When axes are composed, the `APPROVED → DRAFT` edge can no longer apply unconditionally. If an operation already uses that revision, edits within the current scope must be blocked, or a new revision/change-order flow is required.
 
-Một state machine hợp lý khi đứng riêng có thể không còn đủ khi kết hợp với một miền khác.
+A state machine that is sound in isolation can become insufficient once combined with another domain.
 
-### 12.2. Trạng thái chưa rõ là một sự thật cần biểu diễn
+### 12.2. Unknown States Are Facts That Must Be Represented
 
-Nếu đã gửi lệnh ra ngoài nhưng chưa biết kết quả, trạng thái chờ đối soát có thể là trạng thái hợp lệ.
+If an external command was sent and its outcome is unknown, a state awaiting reconciliation can be completely valid.
 
-Không đổi thành “thất bại” chỉ vì không muốn có thêm một nhãn. Làm vậy có thể giải phóng ngân sách hoặc tạo operation mới trong khi tác động cũ đã xảy ra.
+Do not force it to "failed" just to avoid adding another label. Doing so might release budget or spawn a new operation while the previous effect actually occurred.
 
-Tập trạng thái hợp lệ cần bao gồm các tình huống hệ thống thực sự có thể biết và phải xử lý, gồm cả chưa đủ thông tin.
+The valid state set must include situations the system can genuinely observe and must handle, including incomplete information.
 
-### 12.3. Bất biến nhiều đối tượng không tự nằm trong từng enum
+### 12.3. Multi-Object Invariants Do Not Live Inside One Enum
 
-Ví dụ:
-
-```text
-ghế đang dùng + ghế đang giữ <= hạn mức có hiệu lực
-
-tiền đã hoàn + tiền đang giữ để hoàn <= phần được phép hoàn
-```
-
-Mọi ghế hoặc operation riêng lẻ có thể có status đúng mà tổng vẫn sai. Khi phạm vi bất biến bao phủ nhiều đối tượng, định nghĩa trạng thái hợp lệ phải xét cả quan hệ/tổng tương ứng.
-
-Các phương thức tạo state cục bộ cần phối hợp với transaction, ngân sách hoặc bên có thẩm quyền giữ bất biến chung.
-
-## 13. Khi gặp cấu hình ngoài tập hợp lệ
-
-Phản ứng phụ thuộc thời điểm và loại bằng chứng:
-
-| Tình huống | Hướng xử lý |
-| --- | --- |
-| Command muốn tạo tổ hợp sai | Từ chối trước khi tạo tác động, giữ trạng thái cũ. |
-| Ghi dữ liệu bị constraint chặn | Rollback phù hợp và phân loại theo ngữ nghĩa. |
-| Xung đột phiên bản | Không tiếp tục dựa trên snapshot cũ; xử lý theo hợp đồng. |
-| Dữ liệu đã commit thiếu/chéo evidence | Ngăn hành động có thể làm nặng thêm, ghi bằng chứng và đối soát. |
-| Không hiểu status mới | Không tự cấp hành động; xử lý tương thích/migration có kiểm soát. |
-| Projection tạm chậm | Dùng nguồn/mốc phù hợp để xác minh, tránh kết luận vội. |
-| Kết quả bên ngoài chưa rõ | Biểu diễn trạng thái chờ hợp lệ, giữ nghĩa vụ cần thiết. |
-
-Không tự sửa một đề nghị `APPROVED` thiếu decision bằng cách tạo một decision giả. Không tự gán tất cả trạng thái lỗi về `DRAFT`, vì có thể làm mất quyết định hoặc mở lại đối tượng đã kết thúc.
-
-Phục hồi cần dựa trên nguồn có thẩm quyền và lịch sử, có phiên bản, quyền sửa và kiểm tra lại. Mục tiêu là giữ đúng sự thật nghiệp vụ, không chỉ làm hàm validation trả về true.
-
-## 14. Kiểm thử tập trạng thái hợp lệ
-
-### 14.1. Kiểm thử từng tập con
-
-Với mỗi status, xác nhận:
-
-- Một cấu hình điển hình hợp lệ.
-- Field bắt buộc bị thiếu.
-- Field không được phép lại có giá trị.
-- Miền số hoặc định danh không hợp lệ.
-- Evidence sai loại, tenant, đề nghị, submission hoặc version.
-- Đường ghi không có thẩm quyền.
-
-Không chỉ có một test “status nằm trong enum”.
-
-### 14.2. Ma trận ví dụ
-
-| Snapshot hoặc thao tác | Kết quả mong đợi |
-| --- | --- |
-| DRAFT chưa chọn nhà cung cấp, không có liên kết hiện hành | Có thể hợp lệ theo chính sách bản nháp. |
-| DRAFT có dòng hàng số lượng âm | Không hợp lệ dù chưa gửi. |
-| DRAFT không có quyết định hiện hành nhưng có lịch sử duyệt cũ | Có thể hợp lệ; không xóa lịch sử. |
-| DRAFT vẫn trỏ decision hiện hành | Bị chặn theo mô hình. |
-| SUBMITTED thiếu submission | Bị chặn. |
-| SUBMITTED có submission đúng nhưng nội dung chưa đủ điều kiện gửi | Bị chặn ở đường tạo trạng thái. |
-| APPROVED thiếu decision | Bị chặn. |
-| APPROVED trỏ quyết định REJECT | Bị chặn dù các ID khác khớp. |
-| APPROVED trỏ tenant/đề nghị khác | Bị chặn. |
-| Version khớp nhưng submission khác vòng | Bị chặn. |
-| Decision do chính người lập tạo trong chính sách cấm tự duyệt | Không được chấp nhận. |
-| Client tự khai reviewer hợp lệ | Không trở thành quyết định có nguồn đúng. |
-| REJECTED có quyết định đúng vòng và lý do theo policy | Hợp lệ nếu các điều kiện còn lại đạt. |
-| CANCELLED từ bản nháp chưa đủ nội dung, có căn cứ hủy đúng | Có thể hợp lệ. |
-| Sửa nội dung đã duyệt nhưng giữ decision cũ | Không được commit như trạng thái hợp lệ. |
-| Rút về rồi gửi lại cùng nội dung | Submission mới không dùng nhầm quyết định vòng cũ. |
-| Status không được phiên bản đọc hỗ trợ | Không fallback thành một trạng thái cho phép thao tác. |
-| Báo giá hết hạn sau khi duyệt | Guard hành động thay đổi theo chính sách; không tự coi mọi bằng chứng lịch sử bị hỏng. |
-| Tăng phiên bản hiện tại | Evidence lịch sử vẫn gắn revision cũ; không bị gán sang revision mới. |
-| Cạnh tranh giữa duyệt và rút/sửa | Chỉ trạng thái có các liên kết nhất quán được commit. |
-
-### 14.3. Kiểm thử tính đóng của chuyển đổi
-
-Với trạng thái đầu hợp lệ và command được phép:
+Examples:
 
 ```text
-Nếu chuyển đổi thành công:
-  trạng thái sau vẫn thuộc S_valid.
+active seats + reserved seats <= effective limit
 
-Nếu chuyển đổi bị từ chối:
-  không commit một trạng thái trung gian sai;
-  không tạo tác động ngoài trái hợp đồng.
+refunded amount + pending refund holds <= refundable remainder
 ```
 
-Dùng kiểm thử dựa trên mô hình để sinh chuỗi gửi, rút, sửa, duyệt, từ chối và hủy. Có thể kết hợp sinh dữ liệu theo thuộc tính để thay đổi số lượng, tenant, phiên bản và tham chiếu.
+Every individual seat or operation may have a valid status while the aggregate sum is wrong. When an invariant spans multiple objects, the valid state definition must incorporate the corresponding relationships/totals.
 
-Không chỉ dùng chính hàm `isValid` của implementation làm bằng chứng duy nhất. Nên kiểm tra các quan hệ quan trọng độc lập theo bảng chính sách và nguồn evidence, tránh việc hàm kiểm tra và hàm cập nhật cùng sai theo một cách.
+Local state-creation methods must coordinate with transactions, budgets, or whichever authority preserves the shared invariant.
 
-### 14.4. Kiểm thử ở đúng tầng
+## 13. Handling Configurations Outside the Valid Set
 
-- Kiểu/constructor: tổ hợp field và miền giá trị.
-- Domain/application: quyền, policy, vòng gửi và nguồn quyết định.
-- Database tích hợp: NULL, khóa ngoại, unique constraint, rollback và cạnh tranh.
-- Luồng nhiều thành phần: thông điệp cũ, sai thứ tự, projection chậm và hành động dùng revision.
-- Migration/compatibility: dữ liệu cũ, status mới và consumer chưa được nâng cấp.
+The response depends on timing and evidence type:
 
-Mock repository không chứng minh được transaction hoặc constraint thật giữ đúng tập trạng thái khi nhiều lệnh chạy đồng thời.
+| Situation | Handling Approach |
+|---|---|
+| Command attempts to create an invalid combination | Reject before producing side effects; keep old state. |
+| Write blocked by constraint | Roll back cleanly and classify semantically. |
+| Version conflict | Do not proceed on stale snapshot; handle per contract. |
+| Committed data has missing/mismatched evidence | Block actions that worsen impact; record evidence and reconcile. |
+| Unrecognized new status | Do not auto-grant actions; handle via controlled compatibility/migration. |
+| Temporary projection lag | Verify against authoritative source/checkpoints; avoid premature conclusions. |
+| External outcome unknown | Represent valid pending state; preserve required obligations. |
 
-## 15. Một cách xây dựng tập hợp lệ từ yêu cầu
+Never "fix" an `APPROVED` request lacking a decision by fabricating a dummy decision. Never reset all error states back to `DRAFT`, as that can erase decisions or reopen terminal objects.
 
-Có thể làm theo trình tự:
+Recovery must rely on authoritative sources and history, with versioning, repair authorization, and re-verification. The goal is preserving business truth, not merely getting a validation function to return true.
 
-1. **Xác định phạm vi:** đang mô hình hóa xem xét, thực thi hay cả hai?
-2. **Chọn các nhãn có ý nghĩa:** mỗi nhãn phải giải thích được điều gì đã xảy ra hoặc hệ thống đang biết gì.
-3. **Liệt kê dữ liệu theo nhãn:** bắt buộc, không áp dụng hay tùy chọn có điều kiện.
-4. **Viết điều kiện chung:** định danh, miền giá trị, tenant và nội dung.
-5. **Viết quan hệ evidence:** đối tượng, lần gửi, phiên bản, loại quyết định và nguồn.
-6. **Tách lịch sử với liên kết hiện hành.**
-7. **Tách validity với guard của hành động và điều kiện theo thời gian.**
-8. **Chọn biểu diễn và điểm thực thi:** kiểu, aggregate, application, constraint và transaction.
-9. **Kiểm tra các đường vào thay thế:** import, bulk, worker, công cụ nội bộ.
-10. **Thiết kế xử lý dữ liệu không hiểu/không nhất quán và kiểm thử.**
+## 14. Testing the Valid State Set
 
-Một tài liệu ngắn gồm bảng trạng thái, điều kiện và quan hệ thường giúp phát hiện khoảng trống sớm hơn một enum đứng riêng.
+### 14.1. Testing Each Subset
 
-### 15.1. Những câu hỏi đánh giá mô hình
+For every status, verify:
 
-- Nếu bỏ một field, có vô tình tạo được trạng thái “đã xong” không?
-- Có thể dùng decision của đối tượng khác mà vẫn qua kiểm tra không?
-- Có thể dùng decision cũ của cùng đối tượng nhưng khác vòng không?
-- Bản nháp có bị buộc có dữ liệu chưa hợp lý ở giai đoạn đó không?
-- Có một giá trị mặc định nào vô tình mở quyền không?
-- Có status nào mang hai nghĩa khác nhau ở hai service không?
-- Có giữ được sự thật khi kết quả bên ngoài chưa rõ không?
-- Có đường ghi nào làm thay đổi nội dung mà không đổi version/liên kết không?
+- A typical valid configuration.
+- Missing required fields.
+- Disallowed fields populated.
+- Invalid numeric ranges or identifiers.
+- Evidence with wrong type, tenant, request, submission, or version.
+- Unauthorized write paths.
 
-Câu trả lời cần chỉ ra cơ chế bảo vệ và kiểm thử tương ứng.
+Never settle for a single "status is in enum" test.
 
-## 16. Bài tập áp dụng
+### 14.2. Example Test Matrix
 
-Một hệ thống lưu:
+| Snapshot or Operation | Expected Result |
+|---|---|
+| `DRAFT` without supplier, no current links | Potentially valid under draft policy. |
+| `DRAFT` with negative line-item quantity | Invalid even before submission. |
+| `DRAFT` with no current decision but old approval history | Potentially valid; do not delete history. |
+| `DRAFT` still pointing to current decision | Blocked by model. |
+| `SUBMITTED` missing submission | Blocked. |
+| `SUBMITTED` with valid submission but incomplete content | Blocked at state creation path. |
+| `APPROVED` missing decision | Blocked. |
+| `APPROVED` pointing to `REJECT` decision | Blocked even if other IDs match. |
+| `APPROVED` pointing to different tenant/request | Blocked. |
+| Version matches but submission is from another round | Blocked. |
+| Decision created by creator under no-self-approval policy | Rejected. |
+| Client self-asserts a valid reviewer | Does not become a valid-provenance decision. |
+| `REJECTED` with round-matched decision and policy reason | Valid if remaining conditions hold. |
+| `CANCELLED` from incomplete draft with valid cancellation basis | Potentially valid. |
+| Editing approved content while keeping old decision | Not committed as valid state. |
+| Withdrawing and resubmitting same content | New submission does not reuse prior round's decision. |
+| Status unsupported by reading version | Never falls back to an actionable state. |
+| Quote expires after approval | Action guard changes per policy; historical evidence is not treated as corrupted. |
+| Incrementing current version | Historical evidence remains bound to old revision; not reassigned to new revision. |
+| Race between approval and withdrawal/edit | Only a state with consistent links commits. |
+
+### 14.3. Testing Transition Closure
+
+Given a valid initial state and a permitted command:
+
+```text
+If transition succeeds:
+  resulting state remains in S_valid.
+
+If transition is rejected:
+  no invalid intermediate state commits;
+  no out-of-contract external side effects occur.
+```
+
+Use model-based testing to generate sequences of submit, withdraw, edit, approve, reject, and cancel. Property-based data generation can vary quantities, tenants, versions, and references.
+
+Do not rely solely on the implementation's own `isValid` function as the only oracle. Verify critical relationships independently against policy tables and evidence stores so validation and mutation code cannot share the same blind spot.
+
+### 14.4. Test at the Right Layers
+
+- Types/constructors: field combinations and value domains.
+- Domain/application: permissions, policies, submission rounds, and decision provenance.
+- Database integration: `NULL` handling, foreign keys, unique constraints, rollbacks, and concurrency.
+- Multi-component flows: stale messages, out-of-order delivery, lagging projections, and revision-bound actions.
+- Migration/compatibility: legacy records, new statuses, and un-upgraded consumers.
+
+Mock repositories cannot prove that real transactions or constraints preserve the valid state set under concurrent commands.
+
+## 15. Constructing a Valid State Set from Requirements
+
+You can follow this sequence:
+
+1. **Define scope:** are we modeling review, execution, or both?
+2. **Choose meaningful labels:** each label must explain what happened or what the system currently knows.
+3. **List fields per label:** required, disallowed, or conditionally optional.
+4. **Write common invariants:** identifiers, value ranges, tenant, and content.
+5. **Write evidence relationships:** object, submission, version, decision type, and provenance.
+6. **Separate history from current links.**
+7. **Separate validity from action guards and time-dependent conditions.**
+8. **Choose representation and enforcement points:** types, aggregates, application layer, constraints, and transactions.
+9. **Audit alternative entry paths:** imports, bulk updates, workers, internal tools.
+10. **Design handling for unreadable/inconsistent data and test thoroughly.**
+
+A short table documenting states, conditions, and relationships typically uncovers gaps much earlier than an isolated enum.
+
+### 15.1. Model Review Questions
+
+- If a field is omitted, can a "completed" state accidentally be formed?
+- Can another object's decision pass validation checks?
+- Can an earlier round's decision for the same object pass validation?
+- Are drafts forced to provide data that makes no sense at that stage?
+- Does any default value accidentally grant authority?
+- Does any status carry two different meanings across two services?
+- Is truth preserved when external outcomes are unknown?
+- Can any write path mutate content without updating version/links?
+
+Answers should point to concrete protections and corresponding tests.
+
+## 16. Applied Exercise
+
+A system stores:
 
 ```text
 status
@@ -753,33 +753,33 @@ rejectedBy
 currentDecisionId
 ```
 
-Endpoint PATCH cho phép gửi mọi field. Người dùng có thể rút về rồi gửi lại mà không thay đổi business version. Trạng thái không hiểu được sẽ mặc định thành DRAFT.
+A `PATCH` endpoint allows sending any field. Users can withdraw and resubmit without changing `businessVersion`. Unrecognized statuses default to `DRAFT`.
 
-Hãy thiết kế lại:
+Redesign it:
 
-1. Xác định những nhãn phù hợp cho phạm vi quy trình.
-2. Viết bảng field bắt buộc/không áp dụng theo từng nhãn.
-3. Bổ sung định danh lần gửi và quan hệ decision cần có.
-4. Tách dữ liệu lịch sử khỏi các liên kết hiện hành.
-5. Chọn phần dùng kiểu dữ liệu, phần dùng constraint và phần cần policy/transaction.
-6. Thay cập nhật chung bằng command có ý nghĩa.
-7. Xử lý status chưa hỗ trợ mà không tự mở lại đối tượng.
-8. Viết ba snapshot không hợp lệ và hai snapshot hợp lệ dễ bị hiểu nhầm.
+1. Identify appropriate labels for the workflow scope.
+2. Write a required/disallowed field matrix per label.
+3. Add submission identification and required decision relationships.
+4. Separate historical data from current links.
+5. Decide what belongs in types, constraints, and policies/transactions.
+6. Replace generic updates with meaningful commands.
+7. Handle unsupported statuses without automatically reopening the object.
+8. Write three invalid snapshots and two valid snapshots that are easily misunderstood.
 
-Tự xét các trường hợp:
+Examine these cases yourself:
 
-- Bản nháp có lịch sử duyệt nhưng không còn liên kết duyệt hiện hành.
-- Bản đã duyệt phiên bản 8 nhưng quyết định thuộc phiên bản 7.
-- Bản đã duyệt đúng nội dung, nhưng actor hiện tại không được đặt hàng.
-- Bản hủy từ một bản nháp chưa chọn nhà cung cấp.
-- Hai lần gửi cùng nội dung nhưng decision thuộc lần gửi trước.
+- A draft with approval history but no current approval link.
+- An order approved at version 8 whose decision belongs to version 7.
+- An order validly approved for its content, yet the current actor is not allowed to place orders.
+- An order cancelled from a draft that has not selected a supplier yet.
+- Two submissions with identical content where the decision belongs to the earlier submission.
 
-Mục tiêu là phân biệt dữ liệu hiện tại hợp lệ, lịch sử có căn cứ và hành động được phép, thay vì dùng một kiểm tra status cho tất cả.
+The goal is separating currently valid data, substantiated history, and permitted actions rather than using one status check for everything.
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Tập trạng thái hợp lệ mô tả **toàn bộ cấu hình được nghiệp vụ chấp nhận**, gồm dữ liệu và quan hệ evidence. Enum chỉ giới hạn một trục nhãn.
+The valid state set describes **the entire configuration accepted by the business**, including data and evidence relationships. An enum constrains only one label axis.
 
-Mỗi trạng thái cần điều kiện riêng, đồng thời giữ các bất biến chung. Lịch sử, liên kết hiện hành, phiên bản nội dung và lần gửi phải có ý nghĩa rõ ràng. Quyền và hiệu lực hiện tại của hành động tiếp tục được kiểm tra theo context.
+Each state needs its own conditions while maintaining shared invariants. History, current links, content versions, and submissions must have crisp semantics. Permissions and current action validity continue to be evaluated against context.
 
-Một mô hình vững kết hợp **biểu diễn khó tạo tổ hợp sai, đường tạo có thẩm quyền, constraint, transaction và kiểm thử chuyển đổi**, để mọi trạng thái được công bố/commit đều có thể giải thích bằng quy tắc và bằng chứng.
+A solid model combines **representations that make invalid combinations hard to construct, authoritative creation paths, constraints, transactions, and transition testing**, so every published or committed state can be justified by rules and evidence.

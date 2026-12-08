@@ -1,33 +1,33 @@
-# Đọc mô tả lệnh bằng `COMMAND` và đối chiếu khả năng máy chủ
+# Reading Command Specifications with `COMMAND` and Verifying Server Capabilities
 
-## 1. Vấn đề: tài liệu nói có lệnh, nhưng máy chủ đang chạy có hỗ trợ không?
+## 1. The problem: documentation lists a command, but does the running server support it?
 
-Redis là cơ sở dữ liệu khóa–giá trị có nhiều nhóm lệnh: thao tác String, Hash, Set, Sorted Set, Streams, TTL, giao dịch, quản trị và các lệnh do module bổ sung. Khi viết ứng dụng Java hoặc triển khai trên những môi trường Redis khác nhau, không nên suy ra khả năng của **máy chủ đang kết nối** chỉ từ phiên bản thư viện client hoặc từ tài liệu của một bản Redis khác.
+Redis is a key-value database with many command groups: String, Hash, Set, Sorted Set, Streams, TTL, transactions, administration, and module-added commands. When writing a Java application or deploying across different Redis environments, do not infer the capabilities of **the connected server** solely from the client library version or documentation for another Redis release.
 
-Ví dụ, ứng dụng có thể dùng `GET` và `SET` trên Redis thông thường, nhưng `JSON.GET` chỉ khả dụng khi máy chủ cung cấp lệnh RedisJSON tương ứng. Một máy chủ khác có thể chưa hỗ trợ một biến thể cú pháp mới, hoặc người dùng hiện tại không có quyền gọi lệnh dù máy chủ nhận biết lệnh đó.
+For example, an application can run `GET` and `SET` on standard Redis, whereas `JSON.GET` is only available when the server provides the corresponding RedisJSON command. Another server might not yet support a newer syntax option, or the current user might lack permission to invoke a command even though the server recognizes it.
 
-Nhóm lệnh **`COMMAND`** là cơ chế *tự mô tả lệnh* (command introspection) được Redis cung cấp qua chính kết nối Redis. Nó cho phép hỏi máy chủ về danh sách lệnh, số lượng lệnh, chữ ký, cờ, vị trí khóa và tài liệu lệnh (tùy phiên bản).
+The **`COMMAND`** family is the *command introspection* mechanism provided by Redis directly over the Redis connection. It lets you query the server for the command list, command count, signatures, flags, key positions, and command documentation (depending on version).
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Dùng `COMMAND INFO`, `COMMAND COUNT`, `COMMAND LIST` và `COMMAND DOCS` để tìm hiểu tập lệnh của một máy chủ.
-- Đọc `arity`, `flags`, thông tin khóa và các trường mở rộng mà không nhầm lẫn giữa các phiên bản Redis.
-- Dùng `COMMAND GETKEYS` hoặc `COMMAND GETKEYSANDFLAGS` để nhận diện khóa từ một lời gọi cụ thể.
-- Đối chiếu sự hiện diện của lệnh với quyền ACL, cấu hình triển khai, module, Redis Cluster và yêu cầu của ứng dụng.
+- Use `COMMAND INFO`, `COMMAND COUNT`, `COMMAND LIST`, and `COMMAND DOCS` to inspect a server's command set.
+- Read `arity`, `flags`, key metadata, and extended fields without mixing up Redis versions.
+- Use `COMMAND GETKEYS` or `COMMAND GETKEYSANDFLAGS` to extract keys from a specific command invocation.
+- Cross-check command availability against ACL permissions, deployment settings, modules, Redis Cluster, and application requirements.
 
-## 2. Các nhánh quan trọng của `COMMAND`
+## 2. Key `COMMAND` subcommands
 
-| Cú pháp | Câu hỏi cần trả lời | Lưu ý |
+| Syntax | Question answered | Notes |
 | --- | --- | --- |
-| `COMMAND` | Máy chủ mô tả toàn bộ lệnh như thế nào? | Trả về tập metadata lớn; ít phù hợp để gọi lặp lại trong ứng dụng. |
-| `COMMAND COUNT` | Máy chủ biết bao nhiêu lệnh? | Hữu ích để quan sát sơ bộ; **số lượng không chứng minh** lệnh cụ thể có sẵn. |
-| `COMMAND INFO GET SET` | Máy chủ nhận biết `GET` và `SET` không, thuộc tính ra sao? | Dùng để kiểm tra một danh sách lệnh đã biết; tên không nhận diện được thường có phần tử `nil`/`null` tương ứng. |
-| `COMMAND LIST` | Có những tên lệnh nào, có thể lọc theo tiêu chí nào? | Có từ Redis 7.0; hỗ trợ lọc theo mẫu, nhóm ACL hoặc module tùy cú pháp được hỗ trợ. |
-| `COMMAND DOCS GET` | Máy chủ mô tả cách sử dụng `GET` ra sao? | Có từ Redis 7.0; cung cấp thông tin tài liệu, đối số và các thuộc tính bổ sung. |
-| `COMMAND GETKEYS <lệnh> <đối số...>` | Trong lời gọi cụ thể, đối số nào là tên khóa Redis? | Cần truyền **lời gọi đầy đủ** của lệnh cần phân tích; không thực thi lời gọi đó. |
-| `COMMAND GETKEYSANDFLAGS <lệnh> <đối số...>` | Những khóa nào được truy cập, với các cờ thao tác nào? | Có từ Redis 7.0; chi tiết hơn `GETKEYS`. |
+| `COMMAND` | How does the server describe all commands? | Returns a large metadata set; rarely suitable for repeated application calls. |
+| `COMMAND COUNT` | How many commands does the server know? | Handy for a quick check; **count does not prove** a specific command is present. |
+| `COMMAND INFO GET SET` | Does the server recognize `GET` and `SET`, and what are their properties? | Checks a known list of commands; unrecognized names typically return `nil`/`null` entries. |
+| `COMMAND LIST` | Which command names exist, and how can they be filtered? | Available since Redis 7.0; supports filtering by pattern, ACL category, or module per supported syntax. |
+| `COMMAND DOCS GET` | How does the server document using `GET`? | Available since Redis 7.0; provides documentation, arguments, and additional attributes. |
+| `COMMAND GETKEYS <cmd> <args...>` | In a specific call, which arguments are Redis key names? | Must pass the **full invocation** of the command to inspect; does not execute it. |
+| `COMMAND GETKEYSANDFLAGS <cmd> <args...>` | Which keys are accessed, and with what operation flags? | Available since Redis 7.0; more detailed than `GETKEYS`. |
 
-Thử trên kết nối tới một Redis kiểm thử bằng `redis-cli`:
+Try on a connection to a test Redis using `redis-cli`:
 
 ```redis
 PING
@@ -37,9 +37,9 @@ COMMAND INFO GET SET MGET
 COMMAND INFO JSON.GET
 ```
 
-Trong ví dụ, `INFO server` giúp nhận diện máy chủ/phiên bản triển khai (nếu được cấp quyền); các lệnh `COMMAND INFO` lấy metadata trực tiếp từ chính máy chủ ấy. `JSON.GET` chỉ là ví dụ để kiểm tra một lệnh bổ sung: nếu không được đăng ký, kết quả tra cứu sẽ không có metadata hợp lệ cho tên đó.
+In the example, `INFO server` identifies the server/deployment version (if permitted); `COMMAND INFO` fetches metadata directly from that server. `JSON.GET` is just an example for checking an extension command: if unregistered, the lookup yields no valid metadata for that name.
 
-Có thể xem danh sách hoặc tài liệu trên máy chủ hỗ trợ Redis 7.0 trở lên:
+You can inspect the command list or docs on servers supporting Redis 7.0 or newer:
 
 ```redis
 COMMAND LIST
@@ -47,51 +47,51 @@ COMMAND LIST FILTERBY PATTERN "*get*"
 COMMAND DOCS GET SET
 ```
 
-Lệnh lọc theo mẫu cho biết các tên lệnh phù hợp với mẫu đang có trên máy chủ; nó không cho biết kết nối của ứng dụng đã có quyền thực thi các lệnh ấy hay chưa. Trên máy chủ cũ, hãy kiểm tra hỗ trợ trước khi dùng `COMMAND LIST`/`COMMAND DOCS`, và ưu tiên `COMMAND INFO` làm phương án tương thích.
+Filtering by pattern shows which command names matching the pattern exist on the server; it does not tell you whether the application's connection has permission to execute them. On older servers, check support before calling `COMMAND LIST`/`COMMAND DOCS`, and rely on `COMMAND INFO` for compatibility.
 
-## 3. Cách đọc phản hồi `COMMAND INFO`
+## 3. How to read `COMMAND INFO` replies
 
-Lấy metadata của ba lệnh phổ biến:
+Fetch metadata for three common commands:
 
 ```redis
 COMMAND INFO GET MGET SET
 ```
 
-Redis trả về một phần tử metadata cho từng tên được hỏi, theo thứ tự tương ứng. Tùy phiên bản Redis và giao thức phản hồi RESP2/RESP3, cách client trình bày mảng, map và giá trị rỗng có thể khác nhau. Các trường nền tảng cần hiểu gồm:
+Redis returns one metadata entry per requested name, in order. Depending on Redis version and RESP2/RESP3 reply protocol, how clients render arrays, maps, and nulls can differ. Core fields to understand include:
 
-| Trường | Ý nghĩa | Cách sử dụng |
+| Field | Meaning | How to use |
 | --- | --- | --- |
-| Tên lệnh | Tên mà máy chủ đăng ký, ví dụ `get`. | Xác định lệnh có được nhận diện. |
-| `arity` | Số đối số tính **cả tên lệnh**. Số dương là đúng bằng số đó; số âm biểu thị số phần tử tối thiểu bằng trị tuyệt đối. | Phát hiện sơ bộ lệnh nhận số lượng tham số cố định hay biến đổi. |
-| Command flags | Tập cờ như `readonly`, `write`, `admin`, `fast`, `blocking`, `movablekeys`... | Phân loại cách dùng và một số đặc tính cần chú ý; không thay cho tài liệu hành vi. |
-| `firstkey`, `lastkey`, `keystep` | Cách xác định các đối số là khóa theo quy tắc vị trí đơn giản. | Hỗ trợ định tuyến và phân tích khóa đối với lệnh có cấu trúc đơn giản. |
-| ACL categories | Các nhóm quyền như `@read`, `@write` hoặc nhóm khác tùy lệnh. | Đối chiếu chính sách ACL, nhưng không chứng minh người dùng đã có quyền. |
-| Tips, key specifications | Mô tả bổ sung và cách phát hiện khóa linh hoạt hơn ở các phiên bản mới. | Ưu tiên key specifications nếu hệ thống cần xử lý lệnh phức tạp. |
-| Subcommands | Metadata của các lệnh con, khi máy chủ cung cấp. | Cần kiểm tra đúng lệnh con thay vì chỉ thấy lệnh gốc. |
+| Command name | Name registered by the server, e.g., `get`. | Confirms whether the command is recognized. |
+| `arity` | Argument count **including the command name**. Positive means exact count; negative means minimum element count equals absolute value. | Quickly spot fixed vs. variadic argument counts. |
+| Command flags | Flag set like `readonly`, `write`, `admin`, `fast`, `blocking`, `movablekeys`... | Categorizes usage and notable traits; not a substitute for behavior docs. |
+| `firstkey`, `lastkey`, `keystep` | Simple positional rule for identifying key arguments. | Assists routing and key parsing for structurally simple commands. |
+| ACL categories | Permission groups like `@read`, `@write`, or command-specific categories. | Cross-checks ACL policies, though does not prove the user has permission. |
+| Tips, key specifications | Extra descriptions and more flexible key-discovery rules in newer versions. | Prefer key specifications when systems must handle complex commands. |
+| Subcommands | Metadata for subcommands, when provided by the server. | Inspect exact subcommands rather than just the root command. |
 
-**Ví dụ về `arity`:**
+**`arity` examples:**
 
-- `GET key` có `arity = 2`: một tên lệnh và một tên khóa.
-- `MGET key [key ...]` có `arity = -2`: tối thiểu hai phần tử, gồm tên lệnh và ít nhất một khóa.
-- `SET key value [tùy chọn...]` có `arity = -3`: tối thiểu tên lệnh, khóa và giá trị.
+- `GET key` has `arity = 2`: one command name and one key name.
+- `MGET key [key ...]` has `arity = -2`: at least two elements, consisting of the command name and at least one key.
+- `SET key value [options...]` has `arity = -3`: at least command name, key, and value.
 
-Như vậy, `arity = -3` **không** có nghĩa là lệnh được nhận đúng ba tham số; nó chỉ nêu số lượng phần tử tối thiểu. Những tổ hợp hợp lệ giữa các tùy chọn như `NX`, `XX`, `EX`, `PX` phải được đối chiếu với tài liệu lệnh và phiên bản máy chủ.
+Thus `arity = -3` **does not** mean the command accepts exactly three arguments; it only specifies the minimum element count. Valid combinations of options such as `NX`, `XX`, `EX`, and `PX` must be verified against command documentation and server version.
 
-Với quy tắc khóa đơn giản, `firstkey = 1`, `lastkey = 1`, `keystep = 1` có thể hiểu là đối số thứ nhất sau tên lệnh là khóa. Đối với `MGET`, danh sách khóa trải từ đối số khóa đầu tiên đến cuối lời gọi. Chỉ số trong metadata bắt đầu từ **đối số sau tên lệnh**, còn `arity` lại **tính cả tên lệnh**; đây là khác biệt dễ gây lỗi khi tự viết bộ phân tích.
+With simple key rules, `firstkey = 1`, `lastkey = 1`, `keystep = 1` means the first argument after the command name is a key. For `MGET`, the key list spans from the first key argument through the end of the call. Position indexes in metadata start from **the arguments after the command name**, whereas `arity` **includes the command name**; this discrepancy is a common source of bugs when writing custom parsers.
 
-Ở một số lệnh như `EVAL`, vị trí và số khóa phụ thuộc vào các giá trị đối số của lời gọi. Các trường vị trí đơn giản có thể bằng 0 hoặc không đủ để suy ra khóa; đừng coi điều đó là bằng chứng lệnh không truy cập khóa.
+For certain commands like `EVAL`, key positions and counts depend on argument values in the call. Simple positional fields may be 0 or insufficient to infer keys; do not treat that as proof the command touches no keys.
 
-Khi một tên không tồn tại, `COMMAND INFO <tên>` thường trả về phần tử rỗng ở vị trí tên đó. Phân biệt kết quả này với lỗi **`NOPERM`** (người dùng không được phép gọi lệnh kiểm tra) và lỗi **`ERR unknown command`** khi gọi trực tiếp một lệnh không được đăng ký.
+When a name does not exist, `COMMAND INFO <name>` typically returns an empty/null element at that name's position. Distinguish this result from **`NOPERM`** (the user is not allowed to run the inspection command) and **`ERR unknown command`** when directly invoking an unregistered command.
 
-## 4. Xác định khóa thực tế bằng `COMMAND GETKEYS`
+## 4. Identifying actual keys with `COMMAND GETKEYS`
 
-Đối với lời gọi có nhiều đối số, việc biết khóa nào được truy cập rất quan trọng trong Redis Cluster, proxy, công cụ quan sát truy vấn và kiểm soát truy cập.
+For calls with multiple arguments, knowing which keys are accessed is vital in Redis Cluster, proxies, query observability tools, and access control.
 
 ```redis
 COMMAND GETKEYS MGET profile:1 profile:2 profile:3
 ```
 
-Danh sách khóa dự kiến:
+Expected key list:
 
 ```text
 profile:1
@@ -99,158 +99,158 @@ profile:2
 profile:3
 ```
 
-Với lệnh có số khóa động:
+For commands with dynamic key counts:
 
 ```redis
 COMMAND GETKEYS EVAL "return 1" 1 session:{42}:data
 ```
 
-Số `1` sau đoạn Lua là `numkeys` của `EVAL`; vì vậy `session:{42}:data` được nhận diện là khóa. Redis chỉ phân tích vị trí khóa từ cấu trúc lời gọi, **không chạy đoạn Lua và không phân tích các khóa có thể được tạo động bên trong Lua**. Để phần định tuyến và kiểm soát khóa hoạt động đúng, mã Lua cần sử dụng các khóa được truyền tường minh qua `KEYS`, đúng theo hợp đồng của `EVAL`.
+The `1` after the Lua snippet is `EVAL`'s `numkeys`; therefore `session:{42}:data` is identified as a key. Redis only parses key positions from the call's structure—**it does not execute the Lua snippet or analyze keys constructed dynamically inside Lua**. For routing and key inspection to work properly, Lua code must pass keys explicitly via `KEYS`, honoring the `EVAL` contract.
 
-Trên Redis 7.0 trở lên có thể xem thêm cờ của từng khóa:
+On Redis 7.0 and newer, you can also inspect per-key flags:
 
 ```redis
 COMMAND GETKEYSANDFLAGS MGET profile:1 profile:2
 COMMAND GETKEYSANDFLAGS SET profile:1 "Lan"
 ```
 
-Phản hồi chứa từng khóa đi kèm các cờ mô tả hình thức truy cập, chẳng hạn liên quan tới đọc hay cập nhật. Bộ cờ có thể khác nhau theo loại lệnh và phiên bản. Đừng suy ra rằng mọi khóa xuất hiện trong lệnh đều được ghi hoặc mọi khóa đều chỉ được đọc.
+The reply includes each key paired with flags describing access mode, such as read or update involvement. Exact flags can vary by command type and version. Do not assume every key appearing in a command is written or every key is only read.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-1. Truyền đúng cấu trúc và đủ tham số của **lệnh muốn kiểm tra**; lời gọi thiếu/sai cú pháp có thể trả lỗi.
-2. `GETKEYS`/`GETKEYSANDFLAGS` phục vụ phát hiện khóa, không kiểm tra giá trị khóa đang tồn tại và không thực thi lệnh đích.
-3. Lệnh không truy cập khóa hoặc lệnh có đặc điểm không thể phân tích theo cách này có thể cho kết quả rỗng/lỗi; cần đọc metadata và tài liệu thay vì cố suy diễn.
-4. Cơ chế nhận diện khóa không thay thế kiểm tra quyền ACL hay kiểm thử hành vi của lệnh.
+1. Pass the exact structure and full arguments of the **command you want to inspect**; malformed or incomplete calls may return errors.
+2. `GETKEYS`/`GETKEYSANDFLAGS` inspect keys without checking whether keys exist or executing the target command.
+3. Keyless commands or commands unsuitable for this analysis may return empty results or errors; consult metadata and docs instead of guessing.
+4. Key discovery does not replace ACL permission checks or testing command behavior.
 
-## 5. Đối chiếu với phiên bản và khả năng thực tế của máy chủ
+## 5. Verifying against actual server version and capabilities
 
-Nên phân biệt **ba câu hỏi độc lập**:
+Separate **three independent questions**:
 
-| Câu hỏi | Cách kiểm tra | Kết luận hợp lệ |
+| Question | How to check | Valid conclusion |
 | --- | --- | --- |
-| Máy chủ **biết lệnh** này không? | `COMMAND INFO <tên>` hoặc danh sách `COMMAND LIST`. | Có thể xác nhận sự hiện diện của tên lệnh trên đúng kết nối. |
-| Máy chủ **hỗ trợ cú pháp/tính năng** ứng dụng định dùng không? | `COMMAND DOCS` nếu có, phiên bản từ `INFO server`, tài liệu phiên bản và thử nghiệm an toàn trên môi trường phù hợp. | Xác nhận được tính tương thích của tùy chọn, không chỉ của tên lệnh. |
-| Tài khoản ứng dụng **được quyền dùng** không? | Đối chiếu ACL và kiểm thử với danh tính ứng dụng trong môi trường thích hợp. | Quyền có thể bị giới hạn theo lệnh, nhóm lệnh, mẫu khóa và kênh Pub/Sub. |
+| Does the server **know this command**? | `COMMAND INFO <name>` or `COMMAND LIST`. | Confirms presence of the command name on that exact connection. |
+| Does the server **support the syntax/feature** the app intends to use? | `COMMAND DOCS` if available, version from `INFO server`, release docs, and safe testing in an appropriate environment. | Confirms option compatibility, not merely the base command name. |
+| Is the application account **authorized to run it**? | Review ACLs and test with the application identity in an appropriate environment. | Access may be restricted by command, command category, key pattern, and Pub/Sub channel. |
 
-Khác biệt nổi bật giữa các đời Redis:
+Notable differences across Redis generations:
 
-| Nhóm chức năng | Redis trước 7.0 | Redis 7.0 trở lên |
+| Feature group | Redis prior to 7.0 | Redis 7.0 and newer |
 | --- | --- | --- |
-| `COMMAND INFO`, `COMMAND COUNT`, `COMMAND GETKEYS` | Đã có trên các bản cũ, nhưng số trường metadata có thể ít hơn. | Vẫn có; metadata phong phú hơn. |
-| `COMMAND LIST` | Không nên giả định có. | Có thể liệt kê/lọc tên lệnh. |
-| `COMMAND DOCS` | Không nên giả định có. | Có thể truy vấn tài liệu lệnh từ máy chủ. |
-| `COMMAND GETKEYSANDFLAGS` | Không nên giả định có. | Có thể phân tích khóa kèm cờ truy cập. |
-| Key specifications và metadata mở rộng | Không nên phụ thuộc vào định dạng mới. | Có thêm khả năng mô tả cách tìm khóa. |
+| `COMMAND INFO`, `COMMAND COUNT`, `COMMAND GETKEYS` | Present on older versions, though metadata may have fewer fields. | Still present; richer metadata. |
+| `COMMAND LIST` | Do not assume availability. | Can list/filter command names. |
+| `COMMAND DOCS` | Do not assume availability. | Can query command docs from the server. |
+| `COMMAND GETKEYSANDFLAGS` | Do not assume availability. | Can parse keys along with access flags. |
+| Key specifications and extended metadata | Do not depend on newer formats. | Adds improved key-discovery descriptions. |
 
-Phiên bản chỉ là **đầu mối**: phiên bản Redis tương thích của nhà cung cấp, module đã tải, cấu hình máy chủ và chính sách dịch vụ quản lý có thể làm tập lệnh thực tế khác nhau. Không lấy số phiên bản của `redis-cli` hoặc thư viện Java làm phiên bản của máy chủ.
+Version is only a **clue**: vendor-compatible Redis engines, loaded modules, server configuration, and managed-service policies can all alter the effective command set. Never mistake the version number of `redis-cli` or a Java library for the server version.
 
-Quy trình đề xuất khi kết nối tới một hệ thống mới:
+Recommended workflow when connecting to a new system:
 
-1. **Xác định máy chủ và bối cảnh kết nối:** `PING`, `INFO server` (nếu được phép), thông tin triển khai độc lập với client; nếu dùng Redis Cluster, kiểm tra trạng thái cluster phù hợp.
-2. **Kiểm tra chính xác lệnh cần dùng:** hỏi `COMMAND INFO` bằng danh sách lệnh bắt buộc, kể cả lệnh có tiền tố module như `JSON.GET`.
-3. **Kiểm tra cú pháp định sử dụng:** đọc `COMMAND DOCS` trên máy chủ có hỗ trợ, hoặc đối chiếu tài liệu cho đúng phiên bản; không suy ra tùy chọn mới chỉ từ sự có mặt của lệnh gốc.
-4. **Xác minh khả năng thực thi:** đối chiếu quyền ACL của tài khoản ứng dụng, hạn chế của dịch vụ và giới hạn khi chạy theo Cluster.
-5. **Chọn hành vi của ứng dụng:** dùng tính năng khi đáp ứng đủ điều kiện, cấu hình phương án thay thế có kiểm soát hoặc báo lỗi khởi động rõ ràng nếu đó là tính năng bắt buộc.
+1. **Identify server and connection context:** `PING`, `INFO server` (if allowed), deployment details independent of the client; if using Redis Cluster, inspect cluster state appropriately.
+2. **Verify exact required commands:** query `COMMAND INFO` with the required command list, including module-prefixed commands like `JSON.GET`.
+3. **Verify intended syntax:** read `COMMAND DOCS` where supported, or cross-check docs for that exact version; do not infer newer options solely from the root command's presence.
+4. **Verify execution capability:** check ACL permissions of the application account, service restrictions, and Cluster-mode constraints.
+5. **Choose application behavior:** enable features when criteria are met, configure a controlled fallback, or fail startup clearly if the capability is mandatory.
 
-Ví dụ với lệnh module:
+Example with module commands:
 
 ```redis
 COMMAND INFO GET SET MGET JSON.GET
 ```
 
-Nếu `GET`, `SET`, `MGET` có metadata nhưng `JSON.GET` không có, ứng dụng vẫn có thể dùng các thao tác String thông thường; chức năng phụ thuộc vào RedisJSON cần được vô hiệu hóa có chủ đích hoặc từ chối khởi động nếu là yêu cầu bắt buộc. **Không** tự đổi `JSON.GET` thành `GET`: chúng làm việc với những cách biểu diễn dữ liệu khác nhau.
+If `GET`, `SET`, and `MGET` return metadata while `JSON.GET` does not, the application can still perform standard String operations; features relying on RedisJSON should be cleanly disabled or fail startup if required. **Do not** silently swap `JSON.GET` for `GET`: they operate on different data representations.
 
-Khi có quyền phù hợp, `MODULE LIST` cũng giúp tìm hiểu module đã tải. Tuy nhiên, danh sách module không thay thế kết quả `COMMAND INFO`: tên lệnh mới chính là điều ứng dụng cần kiểm tra.
+When permitted, `MODULE LIST` also reveals loaded modules. Still, the module list does not replace `COMMAND INFO`: the command names themselves are what the application actually invokes.
 
-## 6. Phân biệt hỗ trợ lệnh, ACL và giới hạn Redis Cluster
+## 6. Separating command support, ACLs, and Redis Cluster constraints
 
-### ACL: có metadata chưa chắc có quyền thực thi
+### ACL: metadata present does not guarantee execution permission
 
-`COMMAND INFO GET` có thể trả metadata `GET`, nhưng tài khoản ứng dụng vẫn có thể bị chặn khi gọi `GET private:key` vì thiếu quyền lệnh hoặc không được truy cập mẫu khóa đó.
+`COMMAND INFO GET` may return `GET` metadata, yet the application account can still be blocked when calling `GET private:key` due to missing command permission or restricted key patterns.
 
 ```redis
 ACL WHOAMI
 ```
 
-Khi được quản trị viên cho phép và máy chủ hỗ trợ, có thể xem xét `ACL DRYRUN` để kiểm tra chính sách cho một người dùng và lời gọi cụ thể mà không thực thi lệnh đích:
+When permitted by administrators and supported by the server, consider `ACL DRYRUN` to test policies for a specific user and invocation without running the target command:
 
 ```redis
 ACL DRYRUN app_reader GET profile:1
 ```
 
-`ACL DRYRUN` xuất hiện ở Redis 7.0; việc gọi nó cũng cần được tài khoản hiện tại cho phép. Trong ứng dụng, cần kiểm tra với **đúng danh tính, đúng tên khóa và đúng môi trường**. Lỗi `NOPERM` khi tra cứu metadata không đủ để kết luận lệnh Redis không tồn tại.
+`ACL DRYRUN` arrived in Redis 7.0; invoking it also requires permission on the current account. In applications, verify with the **exact identity, key names, and environment**. Receiving `NOPERM` during metadata lookup is not sufficient to conclude a Redis command does not exist.
 
-### Cluster: tên lệnh có sẵn chưa chắc lời gọi nhiều khóa hợp lệ
+### Cluster: command available does not make multi-key calls valid
 
-Redis Cluster phân phối khóa theo hash slot. `MGET` có thể được hỗ trợ, nhưng một lời gọi `MGET` với các khóa thuộc slot khác nhau có thể bị từ chối bằng lỗi `CROSSSLOT`.
+Redis Cluster distributes keys across hash slots. `MGET` may be supported, yet an `MGET` targeting keys in different slots can be rejected with `CROSSSLOT`.
 
 ```redis
 MGET customer:{42}:name customer:{42}:email
 ```
 
-Hai khóa dùng cùng hash tag `{42}`, vì vậy cùng hash slot và phù hợp hơn cho thao tác nhiều khóa trong Redis Cluster. Ngược lại, hai khóa bất kỳ không có cùng slot có thể không dùng chung một lời gọi nhiều khóa. Đó là giới hạn triển khai, **không phải** bằng chứng `MGET` vắng mặt.
+Both keys share the `{42}` hash tag, placing them in the same hash slot and making them suited to multi-key Cluster operations. Conversely, two arbitrary keys without matching slots cannot share a single multi-key call. That is a deployment constraint, **not** proof that `MGET` is missing.
 
-Khi cần kiểm tra đặc tính cluster, có thể tham khảo `CLUSTER INFO` hoặc thông tin kết nối do nhà cung cấp trả về, nếu tài khoản có quyền. Cần xét cả định tuyến khóa, trạng thái cluster và những lệnh bị giới hạn trong chế độ phân cụm.
+To inspect cluster characteristics, consult `CLUSTER INFO` or provider-exposed connection details if your account has permission. Consider key routing, cluster health, and commands restricted in cluster mode.
 
-### Tương thích giao thức và thư viện client
+### Protocol and client-library compatibility
 
-Redis có thể trả metadata bằng những cấu trúc phản hồi khác nhau tùy đời máy chủ và lựa chọn RESP2/RESP3. Nếu tự lập trình bộ đọc phản hồi `COMMAND INFO`, hãy kiểm tra `nil`, mảng/map và trường tùy chọn; tránh giả định luôn có một số trường cố định của Redis 7.x. Với Java client, ưu tiên API và bộ giải mã metadata tương thích với server mục tiêu, rồi kiểm tra trên từng cấu hình triển khai.
+Redis can return metadata in different response structures depending on server generation and RESP2/RESP3 selection. If writing your own parser for `COMMAND INFO` replies, handle `nil`, arrays/maps, and optional fields; avoid assuming fixed Redis 7.x field counts. With Java clients, prefer APIs and metadata decoders compatible with your target server, and verify across every deployment configuration.
 
-## 7. Bài thực hành: kiểm tra khả năng trước khi bật tính năng
+## 7. Practice: checking capabilities before enabling a feature
 
-**Bối cảnh:** một dịch vụ Java dùng `GET`, `SET`, `MGET` để đọc/ghi cache và có tính năng mở rộng truy vấn tài liệu JSON qua `JSON.GET`. Dịch vụ chạy tại nhiều môi trường; một số môi trường không cài module JSON.
+**Scenario:** a Java service uses `GET`, `SET`, and `MGET` for cache reads/writes and has an optional feature querying JSON documents via `JSON.GET`. The service runs in multiple environments, some lacking the JSON module.
 
-**Bước 1 — Hỏi chính máy chủ đang dùng**
+**Step 1 — Query the actual server in use**
 
 ```redis
 INFO server
 COMMAND INFO GET SET MGET JSON.GET
 ```
 
-Ghi lại cho từng lệnh: **có metadata / không có metadata / không kiểm tra được do lỗi quyền hoặc kết nối**. Không gộp ba trạng thái này thành một giá trị `false`.
+Record for each command: **metadata present / metadata absent / unable to verify due to permission or connection error**. Do not collapse all three states into a single `false`.
 
-**Bước 2 — Đọc kỹ hành vi cần sử dụng**
+**Step 2 — Carefully verify intended behavior**
 
 ```redis
 COMMAND DOCS GET SET MGET
 COMMAND GETKEYS MGET cache:{customer42}:name cache:{customer42}:tier
 ```
 
-Chỉ chạy dòng `COMMAND DOCS` khi máy chủ hỗ trợ. Đối chiếu các tùy chọn `SET` thực sự dùng trong dự án, ví dụ thao tác có TTL bằng `EX`/`PX`, với phiên bản máy chủ. Việc một lệnh tên `SET` tồn tại chưa bảo đảm mọi tùy chọn mới đều có mặt.
+Run `COMMAND DOCS` only when the server supports it. Cross-check the `SET` options actually used by the project, such as TTL options `EX`/`PX`, against the server version. A command named `SET` existing does not guarantee all newer options are present.
 
-**Bước 3 — Ra quyết định ứng dụng**
+**Step 3 — Make an application decision**
 
-| Kết quả kiểm tra | Hành động phù hợp |
+| Check result | Appropriate action |
 | --- | --- |
-| Thiếu một trong các lệnh cache bắt buộc | Dừng khởi động phần phụ thuộc đó hoặc báo lỗi cấu hình kèm tên lệnh thiếu. |
-| Có đủ lệnh cache, không có `JSON.GET` | Tiếp tục chức năng cache; tắt tính năng JSON hoặc dùng phương án lưu trữ đã được thiết kế và thử nghiệm riêng. |
-| Có `JSON.GET` nhưng tài khoản bị chặn | Sửa cấu hình ACL đúng phạm vi cần thiết; không nâng quyền tùy tiện. |
-| Có lệnh nhưng lời gọi nhiều khóa gặp `CROSSSLOT` | Thiết kế lại cách nhóm khóa/hash tag hoặc chia thao tác theo slot. |
-| Lệnh/metadata khác giữa staging và production | Ghi nhận môi trường thực tế, chốt ma trận tương thích và bổ sung kiểm thử trước khi phát hành. |
+| Missing a mandatory cache command | Fail startup of that dependency or report a configuration error naming the missing command. |
+| All cache commands present, no `JSON.GET` | Keep caching enabled; disable the JSON feature or use a separately designed and tested storage fallback. |
+| `JSON.GET` present yet account is blocked | Fix ACL configuration to the exact required scope; do not grant broad permissions arbitrarily. |
+| Command exists yet multi-key calls hit `CROSSSLOT` | Redesign key grouping/hash tags or split operations by slot. |
+| Commands/metadata differ between staging and production | Document actual environments, lock down a compatibility matrix, and add tests before release. |
 
-**Bước 4 — Theo dõi khả năng bằng dữ liệu có thể tái lập**
+**Step 4 — Track capabilities with reproducible records**
 
-Ghi vào báo cáo kỹ thuật: địa chỉ/tên môi trường (không ghi bí mật xác thực), phiên bản Redis khi truy xuất được, danh sách lệnh được hỏi, trạng thái metadata, cách kiểm tra ACL và kết luận về những tính năng được bật. Khi nâng cấp Redis hoặc đổi nhà cung cấp, chạy lại bước đối chiếu vì tập lệnh và quyền có thể thay đổi.
+Record in a technical report: target address/environment name (omit auth secrets), retrieved Redis version, queried command list, metadata status, ACL verification method, and conclusions on enabled features. When upgrading Redis or switching providers, rerun the verification because command sets and permissions can change.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common errors and how to handle them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Remediation |
 | --- | --- | --- |
-| Lỗi không nhận diện subcommand `DOCS` khi chạy `COMMAND DOCS` | Máy chủ cũ hơn bản hỗ trợ nhánh `DOCS`, hoặc dịch vụ giới hạn nhánh đó. | Thử `COMMAND INFO`, đối chiếu phiên bản thực tế. |
-| Phần tử `nil` trong `COMMAND INFO JSON.GET` | Lệnh chưa được máy chủ đăng ký, thường do không có khả năng/module tương ứng. | Kiểm tra đúng máy chủ, cấu hình module và yêu cầu ứng dụng. |
-| `NOPERM` khi gọi `COMMAND` hoặc lệnh ứng dụng | Chính sách ACL chặn thao tác hiện tại. | Xem tài khoản, danh mục lệnh và mẫu khóa qua quy trình quản trị phù hợp. |
-| `arity` âm bị hiểu là số đối số chính xác | Nhầm dấu âm với số lượng cố định. | Hiểu trị tuyệt đối là số phần tử tối thiểu, gồm cả tên lệnh. |
-| `GETKEYS` báo lỗi | Thiếu đối số, sai cấu trúc, hoặc lệnh không thể phân tích theo yêu cầu. | Kiểm tra cú pháp của lời gọi đầy đủ và metadata lệnh. |
-| Có `MGET` nhưng thực thi trả `CROSSSLOT` | Các khóa không cùng hash slot khi chạy Redis Cluster. | Kiểm tra cách đặt tên khóa, hash tag và chiến lược truy cập nhiều khóa. |
-| Bộ phân tích client lỗi trên server khác phiên bản | Cố định số trường hoặc kiểu dữ liệu phản hồi `COMMAND INFO`. | Hỗ trợ các phiên bản metadata, RESP2/RESP3 và trường tùy chọn. |
+| Unrecognized subcommand `DOCS` error when running `COMMAND DOCS` | Server is older than the release adding `DOCS`, or service restricts that subcommand. | Try `COMMAND INFO` and check the actual server version. |
+| `nil` element inside `COMMAND INFO JSON.GET` | Command is unregistered on the server, usually due to missing module/capability. | Verify target server, module configuration, and application requirements. |
+| `NOPERM` when calling `COMMAND` or app commands | ACL policy blocks the current operation. | Review account, command categories, and key patterns via proper admin procedures. |
+| Negative `arity` misread as exact argument count | Confusing negative sign with fixed count. | Treat absolute value as minimum element count, including command name. |
+| `GETKEYS` returns an error | Missing arguments, invalid structure, or command cannot be parsed as invoked. | Check syntax of the full invocation and command metadata. |
+| `MGET` exists yet execution returns `CROSSSLOT` | Keys are in different hash slots in Redis Cluster. | Review key naming, hash tags, and multi-key access strategy. |
+| Client parser fails on a different server version | Hardcoding field counts or types in `COMMAND INFO` replies. | Support varying metadata versions, RESP2/RESP3, and optional fields. |
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge self-check
 
-1. Vì sao `COMMAND COUNT` không đủ để kết luận máy chủ có `JSON.GET`?
-2. Với `arity = -3`, lệnh cần tối thiểu bao nhiêu phần tử và có tính tên lệnh không?
-3. Khi nào nên dùng `COMMAND GETKEYS` thay vì suy ra khóa từ `firstkey`/`lastkey`/`keystep`?
-4. Nếu `COMMAND INFO GET` thành công nhưng `GET secret:key` trả `NOPERM`, cần kiểm tra lớp nào?
-5. Vì sao một lệnh được đăng ký vẫn có thể không chạy được trong Redis Cluster?
+1. Why is `COMMAND COUNT` insufficient to conclude a server has `JSON.GET`?
+2. With `arity = -3`, what is the minimum number of elements a command needs, and does it include the command name?
+3. When should you use `COMMAND GETKEYS` instead of inferring keys from `firstkey`/`lastkey`/`keystep`?
+4. If `COMMAND INFO GET` succeeds yet `GET secret:key` returns `NOPERM`, which layer must you inspect?
+5. Why can a registered command still fail to execute in Redis Cluster?
 
-**Kết luận học tập:** `COMMAND` giúp nhìn thấy *hợp đồng lệnh mà một máy chủ Redis công bố*. Để khẳng định ứng dụng có thể dùng một tính năng, phải ghép metadata đó với cú pháp của phiên bản đang chạy, ACL của tài khoản ứng dụng, module/cấu hình và các ràng buộc triển khai như Redis Cluster. Cách kiểm tra này đặc biệt hữu ích khi phát triển dịch vụ Java cần hoạt động trên nhiều môi trường Redis.
+**Lesson conclusion:** `COMMAND` reveals the *command contract advertised by a Redis server*. To confirm an application can use a feature, combine that metadata with the running version's syntax, the application account's ACLs, modules/configuration, and deployment constraints such as Redis Cluster. This verification workflow is especially valuable when developing Java services meant to run across multiple Redis environments.

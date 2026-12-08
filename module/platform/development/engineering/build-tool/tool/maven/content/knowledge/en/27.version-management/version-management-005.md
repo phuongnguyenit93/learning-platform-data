@@ -1,69 +1,69 @@
-# Rà soát tệp POM sau khi công cụ thay đổi phiên bản trong Maven
+# Reviewing POM Files After Automated Version Changes in Maven
 
-## 1. Vì sao phải rà soát POM dù công cụ báo thành công?
+## 1. Why Review POMs Even When the Tool Reports Success?
 
-Một lần chạy Maven Versions Plugin, Maven Release Plugin, công cụ nâng cấp dependency (Dependabot, Renovate), IDE refactoring hoặc một script CI có thể sửa một hay nhiều tệp `pom.xml`. Công cụ có thể **thành công về mặt ghi file** nhưng vẫn để lại cấu hình không phù hợp với ý định phát hành:
+Running Maven Versions Plugin, Maven Release Plugin, dependency upgrade bots (Dependabot, Renovate), IDE refactorings, or CI scripts can modify one or more `pom.xml` files. A tool may **succeed at writing files** yet leave behind a configuration misaligned with release intent:
 
-- Parent POM đã nâng lên `1.3.0-SNAPSHOT` nhưng POM con vẫn trỏ `1.2.0-SNAPSHOT`.
-- Một dependency nội bộ dùng phiên bản khác với module hiện có trong Reactor.
-- Plugin compiler/test/build bị nâng version mà CI JDK hoặc Maven runtime chưa hỗ trợ.
-- Version property dùng chung thay đổi khiến nhiều dependency cùng được nâng ngoài dự kiến.
-- BOM được nâng, làm các phiên bản dependency **được quản lý gián tiếp** thay đổi dù không thấy version trong từng `<dependency>`.
-- Một lệnh release chỉnh thêm `<scm><tag>`, commit/tag Git hoặc chuyển sang phiên bản phát triển tiếp theo.
-- Công cụ format lại XML quá nhiều, che mất những thay đổi quan trọng.
-- Các bản backup `pom.xml.versionsBackup` tồn tại sau khi đổi version.
-- Dự án compile thành công trên máy local nhờ cache cũ, nhưng build mới từ source thất bại trong CI.
+- Parent POM was bumped to `1.3.0-SNAPSHOT`, while a child POM still points to `1.2.0-SNAPSHOT`.
+- An internal dependency uses a different version from the module currently in the Reactor.
+- Compiler/test/build plugin was bumped to a version unsupported by the CI JDK or Maven runtime.
+- A shared version property changed, unintentionally upgrading multiple dependencies at once.
+- A BOM was upgraded, shifting **indirectly managed** dependency versions without any visible version diff inside individual `<dependency>` blocks.
+- A release command also modified `<scm><tag>`, committed/tagged Git, or moved to the next development version.
+- The tool reformatted too much XML, obscuring meaningful changes.
+- Backup files `pom.xml.versionsBackup` remain after a version bump.
+- The project compiles locally thanks to a stale cache, yet a fresh build from source fails in CI.
 
-Bài Knowledge thuộc chủ đề **Quản lý phiên bản**. Trọng tâm không phải “làm thế nào tìm bản mới nhất bằng mọi giá”, mà là **xác minh thay đổi POM do công cụ thực hiện đúng phạm vi, đúng tọa độ và không làm hỏng hợp đồng build**.
+This Knowledge lesson belongs to the **Version Management** topic. Its focus is not “how to get the latest version at all costs”, but **verifying that tool-applied POM edits match the intended scope, target the right coordinates, and do not break the build contract**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện các phần của POM chịu tác động bởi phiên bản project, parent, dependency, plugin, property, BOM và SCM.
-2. Rà soát thay đổi bằng `git status`, `git diff`, `git diff --check` và phân biệt tracked/untracked files.
-3. Hiểu cơ chế backup, `versions:revert` và `versions:commit` của Versions Maven Plugin.
-4. Đối chiếu parent, modules và dependency nội bộ trong Reactor sau khi tăng phiên bản.
-5. Kiểm tra `dependencyManagement`, `pluginManagement`, imported BOM, profiles và build extensions.
-6. Xác nhận Maven model hợp lệ bằng `validate`, `help:effective-pom`, `help:evaluate`, `dependency:tree` và build/test.
-7. Thực hành Java 17 với root aggregator và hai modules `core`/`app`; thay version từ `1.2.0-SNAPSHOT` sang `1.3.0-SNAPSHOT` rồi rà soát.
-8. Nhận biết thay đổi đặc biệt từ Maven Release Plugin để không nhầm một lượt version bump thông thường với hoạt động tag/commit release.
-9. Viết checklist QA cho pull request hoặc CI có cập nhật phiên bản tự động.
+1. Identify POM sections affected by project, parent, dependency, plugin, property, BOM, and SCM versions.
+2. Review edits using `git status`, `git diff`, `git diff --check`, distinguishing tracked vs. untracked files.
+3. Understand the backup, `versions:revert`, and `versions:commit` mechanics of Versions Maven Plugin.
+4. Cross-check parent, modules, and internal dependencies in the Reactor after a version bump.
+5. Inspect `dependencyManagement`, `pluginManagement`, imported BOMs, profiles, and build extensions.
+6. Confirm a valid Maven model via `validate`, `help:effective-pom`, `help:evaluate`, `dependency:tree`, and build/test.
+7. Practice on Java 17 with a root aggregator and two modules `core`/`app`, bumping `1.2.0-SNAPSHOT` to `1.3.0-SNAPSHOT` and reviewing the result.
+8. Recognize special changes from Maven Release Plugin so a routine version bump is not confused with release tagging/committing.
+9. Write a QA checklist for pull requests or CI jobs with automated version updates.
 
-Ví dụ dùng Maven 3.x, Java 17 và Maven Versions Plugin `2.21.0`. Plugin version được ghi tường minh để tái hiện, không phải yêu cầu dự án thật phải dùng phiên bản đó; hãy kiểm tra release notes và tương thích với môi trường sử dụng.
+Examples use Maven 3.x, Java 17, and Maven Versions Plugin `2.21.0`. The plugin version is stated explicitly for reproducibility, not as a requirement that real projects must use that exact version; check release notes and compatibility with your environment.
 
-## 2. Bắt đầu bằng việc xác định công cụ nào đã sửa POM
+## 2. Start by Identifying Which Tool Modified the POM
 
-Không phải mọi công cụ versioning có cùng phạm vi hay tác dụng phụ:
+Not all versioning tools share the same scope or side effects:
 
-| Công cụ / thao tác | Thay đổi có thể gặp | Lưu ý khi rà soát |
+| Tool / Action | Possible Edits | Review Notes |
 | --- | --- | --- |
-| `versions:set` | `<project><version>` và references phù hợp trong các modules liên quan. | Kiểm tra parent/child/dependency versions, backups và lựa chọn module. |
-| `versions:update-parent` | `<parent><version>`. | Kiểm tra parent mới tồn tại, child model và các thay đổi kế thừa. |
-| `versions:update-properties` | Các property phiên bản được liên kết với artifacts. | Một property có thể dùng ở nhiều chỗ, gây thay đổi rộng. |
-| `versions:use-next-releases` / `use-latest-releases` | Dependency versions cụ thể. | “Next” và “latest” có thể khác, phải kiểm tra tương thích. |
-| `versions:update-child-modules` | Cố sửa parent reference sai trong child POMs. | Không phải giải pháp cho mọi lỗi dependency/parent. |
-| Maven Release Plugin `release:prepare` | Release/development version, SCM metadata, Git commits/tags. | Có tác dụng lên SCM, không chỉ sửa XML. |
-| Dependabot/Renovate | Dependency/plugin/BOM/property version bumps trong PR. | Xem release notes, policies, lock/integration impacts. |
-| IDE refactoring hoặc script CI | Các thẻ version, property và đôi khi formatting/XML khác. | Đối chiếu mọi dòng thay đổi thay vì tin vào tên công cụ. |
+| `versions:set` | `<project><version>` and matching references in related modules. | Check parent/child/dependency versions, backups, and module selection. |
+| `versions:update-parent` | `<parent><version>`. | Verify the new parent exists, check child model and inherited changes. |
+| `versions:update-properties` | Version properties linked to artifacts. | One property may be shared widely, causing broad impact. |
+| `versions:use-next-releases` / `use-latest-releases` | Specific dependency versions. | “Next” and “latest” can differ; compatibility must be verified. |
+| `versions:update-child-modules` | Attempts to fix mismatched parent references in child POMs. | Not a cure-all for every dependency/parent error. |
+| Maven Release Plugin `release:prepare` | Release/development version, SCM metadata, Git commits/tags. | Mutates SCM, not just XML. |
+| Dependabot/Renovate | Dependency/plugin/BOM/property version bumps in PRs. | Check release notes, policies, lock/integration impacts. |
+| IDE refactoring or CI script | Version tags, properties, and sometimes other XML formatting. | Verify every changed line instead of trusting the tool's name. |
 
-**Quy tắc làm việc:** trước khi chấp nhận, biết **command thật**, **plugin/tool version**, **working directory**, **root aggregator**, **những tệp đã sửa** và **phiên bản đích mong muốn**.
+**Working rule:** before accepting, know the **actual command**, **plugin/tool version**, **working directory**, **root aggregator**, **modified files**, and **intended target version**.
 
-Ví dụ lệnh:
+Example command:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:set -DnewVersion=1.3.0-SNAPSHOT
 ~~~
 
-Đây là một **goal có thể sửa POM**. Khác với lệnh kiểm tra chỉ đọc:
+This is a **POM-modifying goal**. Unlike read-only inspection commands:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Lệnh thứ hai không có mục tiêu sửa tệp POM nguồn nhưng có thể tạo file output; cần đặt các báo cáo sinh ra ở nơi phù hợp và không đưa nhầm vào commit.
+The second command does not aim to edit source POM files, though it writes an output file; place generated reports in an appropriate location and do not accidentally commit them.
 
-## 3. Những nơi chứa version trong POM
+## 3. Where Versions Live in a POM
 
-Một POM không có duy nhất một `<version>`. Với ví dụ rút gọn:
+A POM does not have just a single `<version>`. In an abbreviated example:
 
 ~~~xml
 <project>
@@ -118,23 +118,23 @@ Một POM không có duy nhất một `<version>`. Với ví dụ rút gọn:
 </project>
 ~~~
 
-**Đây là POM fragment để giải thích, không phải toàn bộ POM runnable**: chưa có namespace/XSD đầy đủ và không khai báo các source files. Những vị trí cần phân biệt:
+**This is a POM fragment for explanation, not a complete runnable POM**: it lacks full namespaces/XSD and declares no source files. Locations to distinguish:
 
-- `/project/version`: phiên bản của project hiện tại, nếu không kế thừa từ parent.
-- `/project/parent/version`: phiên bản **parent project**, không tự trùng project version.
-- `/project/dependencies/dependency/version`: version dependency khai báo trực tiếp.
-- `/project/dependencyManagement/dependencies/dependency/version`: version được quản lý; có thể thay đổi hiệu lực dù chỗ sử dụng bỏ trống `<version>`.
-- `/project/build/plugins/plugin/version`: version plugin build được thực thi.
-- `/project/build/pluginManagement/plugins/plugin/version`: version quản lý cho plugins.
-- `/project/properties/*`: property có thể được tham chiếu ở nhiều chỗ, kể cả plugins/BOMs.
-- `/project/profiles/profile/...`: cấu hình chỉ kích hoạt trong một số môi trường; bỏ sót profile là lỗi review thường gặp.
-- `/project/reporting/plugins/...`: reporting plugin versions, nếu dự án có cấu hình reporting.
+- `/project/version`: current project version, when not inherited from parent.
+- `/project/parent/version`: **parent project** version, not automatically equal to project version.
+- `/project/dependencies/dependency/version`: directly declared dependency version.
+- `/project/dependencyManagement/dependencies/dependency/version`: managed version; can alter effective resolution even when `<version>` is omitted at usage sites.
+- `/project/build/plugins/plugin/version`: version of an executed build plugin.
+- `/project/build/pluginManagement/plugins/plugin/version`: managed plugin version.
+- `/project/properties/*`: property potentially referenced in many places, including plugins/BOMs.
+- `/project/profiles/profile/...`: configuration activated only in certain environments; overlooking profiles is a common review bug.
+- `/project/reporting/plugins/...`: reporting plugin versions, if reporting is configured.
 
-Một công cụ sửa `<version>` ở vị trí A không nhất thiết sửa `<version>` ở B. Điều gì được xử lý phụ thuộc goal, arguments và cách các thẻ đã được khai báo.
+A tool editing `<version>` at location A does not necessarily update `<version>` at B. What gets touched depends on the goal, arguments, and how tags were declared.
 
-### Đọc XML theo quan hệ cha–con, không theo chuỗi text
+### Read XML by Parent–Child Hierarchy, Not Raw Text Strings
 
-Nếu có:
+Given:
 
 ~~~xml
 <parent>
@@ -143,15 +143,15 @@ Nếu có:
 <version>1.2.0-SNAPSHOT</version>
 ~~~
 
-thì đổi `parent.version` thành `2.2.0` không tự có nghĩa project đổi version. Tương tự thay `junit.version` không đổi `project.version`.
+changing `parent.version` to `2.2.0` does not mean the project itself changed version. Likewise, changing `junit.version` does not change `project.version`.
 
-**Đừng dùng find-and-replace toàn bộ chuỗi `1.2.0` không có ngữ cảnh XML**; có thể vô tình đổi phần mô tả, plugin version, BOM hoặc đường dẫn không liên quan.
+**Never run blind find-and-replace on string `1.2.0` without XML context**; you may inadvertently alter descriptions, plugin versions, BOMs, or unrelated paths.
 
-## 4. Quy trình rà soát trước–sau bằng Git
+## 4. Before–After Review Workflow Using Git
 
-Nếu project được quản lý bằng Git, trước khi chạy công cụ sửa version nên có baseline rõ ràng.
+If the project uses Git, establish a clear baseline before running version-modifying tools.
 
-### 4.1. Kiểm tra trạng thái trước khi chỉnh
+### 4.1. Check State Before Editing
 
 ~~~bash
 git status --short
@@ -159,25 +159,25 @@ git diff --check
 git diff -- pom.xml
 ~~~
 
-Lý tưởng là không có thay đổi không liên quan. Nếu working tree đã bẩn, **không bỏ qua các thay đổi hiện có**: cần tách commit/branch hoặc ghi lại baseline để không gán nhầm mọi khác biệt cho công cụ.
+Ideally there are no unrelated modifications. If the working tree is already dirty, **do not ignore existing edits**: separate them into a commit/branch or record the baseline so you do not attribute every diff to the tool.
 
-Một cách làm an toàn trên nhánh riêng:
+A safe approach on a dedicated branch:
 
 ~~~bash
 git switch -c chore/review-maven-version
 ~~~
 
-Lệnh trên chỉ dùng khi tên nhánh chưa tồn tại và bạn có quyền tạo nhánh. **Không bắt buộc** dùng đúng tên; cũng không chạy nó trên nhánh phát hành nếu chính sách team không cho phép.
+Use this command only if the branch name does not already exist and you have permission to create branches. **You are not required** to use that exact name, nor should you run it on a release branch if team policy forbids it.
 
-### 4.2. Chạy công cụ sửa version một lần
+### 4.2. Run the Version-Modifying Tool Once
 
-Ví dụ (chỉ trên project demo hoặc branch đã chuẩn bị):
+Example (only on a demo project or prepared branch):
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:set -DnewVersion=1.3.0-SNAPSHOT
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 git status --short
@@ -186,18 +186,18 @@ git diff --check
 git diff -- pom.xml core/pom.xml app/pom.xml
 ~~~
 
-Nếu công cụ sửa nhiều files, `git diff --stat` cho biết quy mô trước khi đọc chi tiết. `git diff --check` phát hiện một số lỗi whitespace như trailing whitespace, nhưng **không kiểm tra XML/POM hợp lệ**.
+If the tool edited multiple files, `git diff --stat` shows the scale before reading details. `git diff --check` catches certain whitespace issues such as trailing whitespace, though **it does not validate XML/POM correctness**.
 
-### 4.3. Đọc diff theo ý định
+### 4.3. Read the Diff Against Intent
 
-Khi mục tiêu chỉ đổi project version từ `1.2.0-SNAPSHOT` sang `1.3.0-SNAPSHOT`, các thay đổi có thể hợp lý gồm:
+When the goal is solely to bump the project version from `1.2.0-SNAPSHOT` to `1.3.0-SNAPSHOT`, expected edits include:
 
 ~~~diff
 -    <version>1.2.0-SNAPSHOT</version>
 +    <version>1.3.0-SNAPSHOT</version>
 ~~~
 
-trong root POM; các child POM thường cần cập nhật parent reference:
+in the root POM; child POMs normally need their parent reference updated:
 
 ~~~diff
      <parent>
@@ -208,68 +208,68 @@ trong root POM; các child POM thường cần cập nhật parent reference:
      </parent>
 ~~~
 
-Nếu thấy cả `junit.version` tăng, plugin version đổi, SCM URL thay hoặc hàng trăm dòng formatting thay đổi, cần hỏi **công cụ có thật sự được phép đụng các phần đó không?** Đừng coi mọi diff do automation là hợp lệ.
+If you also see `junit.version` bumped, plugin versions changed, SCM URLs modified, or hundreds of formatting lines altered, ask **was the tool actually authorized to touch those sections?** Never treat every automated diff as valid by default.
 
-### 4.4. Phân biệt tracked và untracked files
+### 4.4. Distinguish Tracked and Untracked Files
 
-Lệnh `git diff` mặc định so những thay đổi **chưa stage của tracked files**. Nó không cho bạn thấy nội dung của mọi **untracked backup** hoặc file do plugin mới tạo.
+By default, `git diff` compares **unstaged changes in tracked files**. It will not show the contents of **untracked backup** files or new files generated by a plugin.
 
-Hãy dùng:
+Use:
 
 ~~~bash
 git status --short
 git ls-files --modified
 ~~~
 
-Nếu đã stage changes, so thêm:
+If changes have already been staged, also inspect:
 
 ~~~bash
 git diff --cached -- pom.xml core/pom.xml app/pom.xml
 ~~~
 
-Không chỉ đọc `git diff` trong khi mọi thay đổi đã được stage: kết quả có thể rỗng dù POM đã khác `HEAD`.
+Do not read only `git diff` when all edits are staged: the output will look empty even though the POM differs from `HEAD`.
 
-### 4.5. Nhìn tổng mọi thay đổi so với commit nền
+### 4.5. View All Changes Relative to the Baseline Commit
 
-Khi cần rà soát phần đã stage lẫn chưa stage:
+When needing to review both staged and unstaged changes:
 
 ~~~bash
 git diff HEAD -- pom.xml core/pom.xml app/pom.xml
 ~~~
 
-Lệnh này giả định repo có commit `HEAD` hợp lệ. Nếu repo mới `git init` mà chưa commit, cần tạo baseline phù hợp trước; đừng dùng một lệnh tự động xóa file để “dọn” workspace.
+This assumes the repo has a valid `HEAD` commit. On a brand-new `git init` repo with no commits yet, create an appropriate baseline first; never run a command that wipes files to “clean” the workspace.
 
-**Nguyên tắc reviewer:** cần biết chính xác tệp nào đổi, đoạn nào đổi, vì sao đổi, và sự khác biệt đó được xác minh bằng cách nào.
+**Reviewer rule:** know the exact files changed, lines changed, why they changed, and how those differences were verified.
 
-## 5. Dùng Maven Versions Plugin có kiểm soát
+## 5. Using Maven Versions Plugin in a Controlled Manner
 
-Versions Maven Plugin thuộc group `org.codehaus.mojo`. Trong ví dụ, ta gọi goal bằng tọa độ plugin đầy đủ:
+Versions Maven Plugin belongs to group `org.codehaus.mojo`. In our examples, we invoke the goal using full plugin coordinates:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:set -DnewVersion=1.3.0-SNAPSHOT
 ~~~
 
-Cú pháp này làm rõ chính xác plugin version, tránh phụ thuộc việc Maven plugin prefix `versions` đang resolve ra phiên bản nào.
+This syntax pins the exact plugin version instead of depending on whichever version Maven's `versions` prefix resolves to.
 
-### `versions:set` tác động đến gì?
+### What Does `versions:set` Affect?
 
-Goal `set` được thiết kế để đổi version của project hiện tại và truyền thay đổi đến những child modules liên quan theo cấu hình. Những tham số cần biết:
+The `set` goal is designed to change the current project's version and propagate the change to matching child modules per configuration. Key parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `newVersion` | Version mới muốn đặt, ví dụ `1.3.0-SNAPSHOT`. |
-| `generateBackupPoms` | Có tạo backup POM trước thay đổi hay không; mặc định `true` của goal trong plugin 2.21.0. |
-| `processAllModules` | Xử lý mọi module trong phạm vi thay vì chỉ các module khớp tọa độ chọn ban đầu; dùng thận trọng trong reactor có version độc lập. |
-| `updateMatchingVersions` | Có cập nhật các version khai báo tường minh trùng điều kiện trong child modules; mặc định `true` theo goal docs. |
-| `processParent` | Có xét parent references khi cập nhật hay không. |
-| `processDependencies` | Có xét các dependency references liên quan không. |
-| `processFromLocalAggregationRoot` | Có bắt đầu từ local aggregator root phù hợp hay không. |
+| `newVersion` | Target version to set, e.g., `1.3.0-SNAPSHOT`. |
+| `generateBackupPoms` | Whether to create backup POMs before modifying; defaults to `true` in plugin 2.21.0. |
+| `processAllModules` | Processes all modules in scope instead of only those matching the initial coordinate selection; use cautiously in reactors with independent versions. |
+| `updateMatchingVersions` | Whether to update matching explicit version declarations in child modules; defaults to `true` per goal docs. |
+| `processParent` | Whether to consider parent references when updating. |
+| `processDependencies` | Whether to consider related dependency references. |
+| `processFromLocalAggregationRoot` | Whether to start from an appropriate local aggregator root. |
 
-Không hiểu `processAllModules=true` là “luôn an toàn và luôn cần”: trong repository có các modules phiên bản riêng, thay hàng loạt có thể đi ngược release policy. Nếu chỉ một module được version riêng, hãy xác minh selection, aggregation và commit diff thay vì áp một cờ rộng.
+Do not assume `processAllModules=true` is “always safe and always needed”: in repositories with independently versioned modules, blanket edits can violate release policy. If only one module is versioned separately, verify selection, aggregation, and commit diff instead of applying a broad flag.
 
-### `versions:update-properties` không giống `versions:set`
+### `versions:update-properties` Is Not `versions:set`
 
-Goal `update-properties` tìm version cập nhật cho những property được liên kết với artifacts và có thể sửa nhiều thuộc tính cùng lúc. Ví dụ:
+`update-properties` checks for updated versions on properties linked to artifacts and can edit multiple properties at once. Example:
 
 ~~~xml
 <properties>
@@ -277,13 +277,13 @@ Goal `update-properties` tìm version cập nhật cho những property được
 </properties>
 ~~~
 
-nếu property này được tham chiếu trong test dependency, tool có thể đề xuất/ghi phiên bản mới theo metadata và rules. Nhưng **không khẳng định đầu ra là một version cụ thể**: nó phụ thuộc repository metadata, excludes, version rules, snapshots và thời điểm chạy.
+if this property is referenced in a test dependency, the tool can propose/write a newer version based on metadata and rules. However, **you cannot assert a single fixed output version**: it depends on repository metadata, excludes, version rules, snapshots, and execution time.
 
-Sau lệnh nâng properties, phải đọc lại **mọi chỗ sử dụng `${junit.version}`**, không chỉ một dòng trong root POM. Một property dùng bởi nhiều dependency/plugin có thể làm thay đổi nhiều đường đi của build.
+After running property-updating commands, inspect **every usage of `${junit.version}`**, not just one line in the root POM. A property shared by multiple dependencies/plugins can change several build paths.
 
-### `versions:update-parent` không tự đảm bảo parent mới tương thích
+### `versions:update-parent` Does Not Guarantee the New Parent Is Compatible
 
-Nếu tool đổi parent:
+If the tool edits parent:
 
 ~~~diff
  <parent>
@@ -294,94 +294,94 @@ Nếu tool đổi parent:
  </parent>
 ~~~
 
-bạn cần so:
+you must check:
 
-- Parent POM 2.2.0 có resolve được qua `relativePath`/repositories không?
-- Có thay `dependencyManagement`, pluginManagement, enforcer rules hoặc active profiles không?
-- Có đổi Java release, Surefire/JUnit provider, packaging plugins không?
-- Parent mới có điều kiện Maven/JDK cao hơn không?
-- Có thay repositories, distributionManagement hoặc nguồn credentials không?
+- Does parent POM 2.2.0 resolve via `relativePath`/repositories?
+- Did `dependencyManagement`, `pluginManagement`, enforcer rules, or active profiles change?
+- Did Java release, Surefire/JUnit provider, or packaging plugins change?
+- Does the new parent require a higher Maven/JDK version?
+- Did repositories, `distributionManagement`, or credential sources change?
 
-Rà soát **effective POM sau update** mới cho biết nhiều cấu hình được kế thừa mà child POM không hiển thị trực tiếp.
+Reviewing the **effective POM after the update** exposes inherited configurations that the child POM does not show directly.
 
-### `versions:use-next-releases` và `use-latest-releases`
+### `versions:use-next-releases` and `use-latest-releases`
 
-“Next” là phiên bản release tăng tiếp theo theo chính sách so sánh; “latest” là phiên bản release cao nhất được chọn theo metadata/rules. Những tên này **không bảo đảm compatibility theo semantic versioning**, đặc biệt với thư viện không tuân thủ SemVer hoặc có major breaking change.
+“Next” is the next release version per the comparison policy; “latest” is the highest release version selected per metadata/rules. These terms **do not guarantee semantic versioning compatibility**, especially for libraries that do not follow SemVer or introduce major breaking changes.
 
-Không chạy tự động goal nâng latest releases trên toàn bộ build production mà không có review: compiler API, plugin parameters, test provider, JDK hoặc runtime classpath có thể thay đổi.
+Never run latest-release upgrade goals automatically across production builds without review: compiler APIs, plugin parameters, test providers, JDKs, or runtime classpaths may change.
 
-### Khi nào dùng `versions:update-child-modules`?
+### When to Use `versions:update-child-modules`?
 
-Một trường hợp đặc biệt: root aggregator đồng thời là parent ở version mới, nhưng child POM `<parent><version>` vẫn trỏ bản cũ khiến Maven không thể tạo model. Versions Plugin cung cấp `update-child-modules` để hỗ trợ sửa loại inconsistency này.
+A special case: the root aggregator/parent is already at a new version, while a child POM's `<parent><version>` still points to the old version, preventing Maven from assembling the model. Versions Plugin provides `update-child-modules` to help fix this kind of inconsistency.
 
-Tuy nhiên nó **không thay thế review**: công cụ không thể biết một child module được cố ý giữ parent version khác, hoặc child là một project release độc lập. Trước khi chạy, so POM root với mọi child và xác nhận quan hệ parent chính xác.
+Yet it **does not replace review**: the tool cannot tell whether a child intentionally pins an older parent version or is an independently released project. Before running it, compare the root POM with every child and confirm the intended parent relationship.
 
-## 6. Backup POM, `versions:revert` và `versions:commit`
+## 6. Backup POMs, `versions:revert`, and `versions:commit`
 
-Theo tài liệu Versions Maven Plugin 2.21.0:
+Per Versions Maven Plugin 2.21.0 documentation:
 
-- `generateBackupPoms=true` (mặc định của `versions:set`) có thể tạo các file dạng `pom.xml.versionsBackup` ở những POM đã được sửa.
-- `versions:revert` khôi phục POM từ **bản backup ban đầu** còn tồn tại.
-- `versions:commit` **loại bỏ backup POM**, về bản chất chấp nhận thay đổi ở tầng plugin.
-- **`versions:commit` KHÔNG phải `git commit`**. POM mới vẫn có thể là thay đổi chưa commit trong Git.
+- `generateBackupPoms=true` (default for `versions:set`) creates files named `pom.xml.versionsBackup` alongside modified POMs.
+- `versions:revert` restores POMs from remaining **original backups**.
+- `versions:commit` **removes backup POMs**, essentially accepting edits at the plugin layer.
+- **`versions:commit` is NOT `git commit`**. New POMs remain uncommitted changes in Git.
 
-### Luồng an toàn khi dùng backup
+### Safe Workflow When Using Backups
 
 ~~~text
-POM phiên bản 1.2.0-SNAPSHOT
+POM version 1.2.0-SNAPSHOT
               │
               ▼
        versions:set
               │
-              ├── pom.xml mới: 1.3.0-SNAPSHOT
-              └── pom.xml.versionsBackup giữ bản ban đầu
+              ├── new pom.xml: 1.3.0-SNAPSHOT
+              └── pom.xml.versionsBackup keeps original
                        │
-           Rà soát diff + build/test
+           Review diff + build/test
                        │
              ┌─────────┴────────┐
              ▼                  ▼
-      Chấp nhận              Hoàn tác
+          Accept              Undo
       versions:commit        versions:revert
-      xóa backup             khôi phục backup
+      deletes backup         restores backup
              │                  │
       Git review/commit      Git status/diff
 ~~~
 
-Cú pháp goal tường minh:
+Explicit goal syntax:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:commit
 ~~~
 
-và:
+and:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:revert
 ~~~
 
-**Hai lệnh trên là lựa chọn thay thế tùy kết quả QA, không chạy liên tiếp “cho chắc”.** Nếu đã commit backups rồi, `revert` không còn bản backup ban đầu để phục hồi. Nếu `generateBackupPoms=false`, bạn cũng không nên chờ `versions:revert` khôi phục một backup không tồn tại.
+**These two commands are mutually exclusive choices based on QA results—do not run them back-to-back “just to be sure”.** Once backups are committed/deleted, `revert` no longer has original backups to restore. If `generateBackupPoms=false`, do not expect `versions:revert` to restore non-existent backups.
 
-### Backup không phải hệ thống version control
+### Backups Are Not a Version Control System
 
-Backup POM hữu ích cho một lượt Versions Plugin, nhưng không thay thế:
+Backup POMs are convenient for a single Versions Plugin run, yet do not replace:
 
-- Git commit/branch và lịch sử thay đổi.
+- Git commits/branches and change history.
 - Pull request reviews.
 - CI build/test results.
-- Changelog/release notes.
-- Trạng thái release tag nếu đã dùng Maven Release Plugin.
+- Changelogs/release notes.
+- Release tag state if Maven Release Plugin was used.
 
-Đừng thêm tất cả `*.versionsBackup` vào Git commit. Trước khi xóa chúng, xác nhận chúng thuộc **lần thao tác hiện tại** và không phải backup quan trọng từ lượt thay đổi trước; nên dùng `versions:commit`/`revert` đúng ngữ cảnh.
+Do not add `*.versionsBackup` files to a Git commit. Before deleting them, confirm they belong to **the current operation** and are not important backups from an earlier edit; use `versions:commit`/`revert` in their proper context.
 
-### Nếu POM đã bị sửa tay sau khi Versions Plugin tạo backup
+### What If a POM Was Manually Edited After Versions Plugin Created Backups?
 
-`versions:revert` khôi phục bản backup, nên có nguy cơ **ghi đè những chỉnh sửa tiếp theo** trong các POM liên quan. Đừng chạy revert mù nếu đã có thay đổi tay quan trọng. Dùng `git diff` trước, lưu/tách những thay đổi cần giữ và quyết định phương án khôi phục có kiểm soát.
+`versions:revert` restores the backup, risking **overwriting subsequent edits** in the affected POMs. Never run revert blindly if important manual edits were made afterward. Inspect `git diff` first, save/separate edits you need to keep, and perform a controlled restoration.
 
-Tương tự, tránh dùng `git reset --hard` hoặc lệnh xóa toàn bộ untracked files chỉ để hoàn tác một version bump: chúng có thể hủy công việc không liên quan trong workspace.
+Likewise, avoid `git reset --hard` or commands wiping all untracked files just to undo a version bump: they can destroy unrelated work in the workspace.
 
-## 7. Dự án Java 17 thực hành với parent và hai modules
+## 7. Hands-On Java 17 Project with Parent and Two Modules
 
-Ta tạo một dự án Maven ba POM:
+Let's create a three-POM Maven project:
 
 ~~~text
 pom-review-demo/
@@ -396,15 +396,15 @@ pom-review-demo/
     └── src/main/java/demo/app/Main.java
 ~~~
 
-Vai trò:
+Roles:
 
-- Root `pom.xml`: vừa **aggregator** (có `<modules>`), vừa **parent** để thống nhất groupId/version và pluginManagement.
-- `core`: Java library trả về lời chào, có JUnit Jupiter tests.
-- `app`: Java application phụ thuộc `core` đang được build trong Reactor.
-- Cả hai child POM có parent version bắt đầu là `1.2.0-SNAPSHOT`.
-- `app` dùng version `${project.version}` cho dependency `core`; sau bump, expression này tự resolve theo project version mới nếu quan hệ POM đúng.
+- Root `pom.xml`: both **aggregator** (with `<modules>`) and **parent** to unify groupId/version and pluginManagement.
+- `core`: Java library returning a greeting, with JUnit Jupiter tests.
+- `app`: Java application depending on `core` built inside the Reactor.
+- Both child POMs start with parent version `1.2.0-SNAPSHOT`.
+- `app` uses `${project.version}` for the `core` dependency; after bumping, this expression automatically resolves to the new project version if POM relationships are intact.
 
-### 7.1. Root `pom.xml` hoàn chỉnh
+### 7.1. Complete Root `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -453,15 +453,15 @@ Vai trò:
 </project>
 ~~~
 
-Lưu ý:
+Notes:
 
-- Root packaging `pom`, không tạo application JAR từ chính root.
-- `<modules>` trỏ thư mục `core` và `app`.
-- Plugin versions có ở `pluginManagement`. Các goals từ lifecycle của `jar` modules có thể sử dụng phiên bản quản lý này.
-- Parent cung cấp `junit.version` nhưng chỉ child nào khai báo JUnit dependency thì mới có nó trên test classpath.
-- XML namespace/XSD dùng Maven POM model 4.0.0; dữ liệu của các POM sau phải giữ quan hệ parent hợp lệ.
+- Root packaging is `pom`; no application JAR is produced by root itself.
+- `<modules>` points to `core` and `app` directories.
+- Plugin versions reside in `pluginManagement`. Lifecycle goals of `jar` modules pick up these managed versions.
+- Parent provides `junit.version`, yet only children declaring the JUnit dependency get it on their test classpath.
+- XML namespace/XSD uses Maven POM model 4.0.0; subsequent POMs must maintain valid parent relationships.
 
-### 7.2. `core/pom.xml` hoàn chỉnh
+### 7.2. Complete `core/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -492,9 +492,9 @@ Lưu ý:
 </project>
 ~~~
 
-Child không có `/project/version` riêng, nên nó **kế thừa version từ parent**. Tuy nhiên child vẫn khai báo `/project/parent/version` tường minh: sau bump parent, phải rà soát version này có được cập nhật theo hay không.
+The child has no `/project/version` of its own, so it **inherits version from the parent**. Still, the child declares `/project/parent/version` explicitly: after bumping the parent, you must check whether this version was updated accordingly.
 
-### 7.3. `app/pom.xml` hoàn chỉnh
+### 7.3. Complete `app/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -524,7 +524,7 @@ Child không có `/project/version` riêng, nên nó **kế thừa version từ 
 </project>
 ~~~
 
-`app` phụ thuộc vào `core` cùng project version. Dùng `${project.version}` có ích khi các modules được phát hành theo **cùng một version**. Trong repository có nhiều module được phát hành độc lập, không được ép chúng dùng expression này nếu dependency thực cần version khác.
+`app` depends on `core` at the same project version. Using `${project.version}` helps when modules release under **a single shared version**. In repositories where modules release independently, do not force them onto this expression if the dependency actually needs another version.
 
 ### 7.4. `core/src/main/java/demo/core/Greeting.java`
 
@@ -544,7 +544,7 @@ public final class Greeting {
 }
 ~~~
 
-Java 17 cung cấp `String.isBlank()`. Với `name="Maven"`, hàm trả lời chào cố định.
+Java 17 provides `String.isBlank()`. With `name="Maven"`, the method returns a fixed greeting.
 
 ### 7.5. `core/src/test/java/demo/core/GreetingTest.java`
 
@@ -573,7 +573,7 @@ class GreetingTest {
 }
 ~~~
 
-Đây là **hai** JUnit Jupiter test methods. Surefire 3.5.4 xử lý tên `*Test` theo naming convention và dùng JUnit Platform provider khi classpath phù hợp.
+These are **two** JUnit Jupiter test methods. Surefire 3.5.4 discovers `*Test` names per convention and uses the JUnit Platform provider when the classpath matches.
 
 ### 7.6. `app/src/main/java/demo/app/Main.java`
 
@@ -592,11 +592,11 @@ public final class Main {
 }
 ~~~
 
-Module `app` cần dependency `core` trên compile/runtime classpath. Vì root aggregator chứa hai modules, Maven Reactor có thể build `core` trước `app`.
+Module `app` requires `core` on its compile/runtime classpath. Because the root aggregator lists both modules, Maven Reactor builds `core` before `app`.
 
-### 7.7. Chạy baseline TRƯỚC khi đổi version
+### 7.7. Run Baseline BEFORE Changing Versions
 
-Từ root `pom-review-demo`:
+From root `pom-review-demo`:
 
 ~~~bash
 mvn --version
@@ -604,18 +604,18 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Maven build root POM, `core` và `app` theo Reactor dependency order.
-- `core` có **2 tests PASS**, `0 failures/errors/skipped`.
-- `app` compile được `Main.java` nhờ dependency `core`.
-- Build kết thúc `BUILD SUCCESS` nếu môi trường Maven/JDK/repository hợp lệ.
-- `core/target/core-1.2.0-SNAPSHOT.jar` và `app/target/app-1.2.0-SNAPSHOT.jar` được tạo từ lifecycle.
-- Root `pom.xml` không tạo JAR vì packaging là `pom`.
+- Maven builds root POM, `core`, and `app` in Reactor dependency order.
+- `core` has **2 tests PASS**, `0 failures/errors/skipped`.
+- `app` compiles `Main.java` via the `core` dependency.
+- Build ends with `BUILD SUCCESS` if the Maven/JDK/repository environment is valid.
+- `core/target/core-1.2.0-SNAPSHOT.jar` and `app/target/app-1.2.0-SNAPSHOT.jar` are produced by the lifecycle.
+- Root `pom.xml` produces no JAR since packaging is `pom`.
 
-**Không coi toàn bộ Maven console là stdout cố định**: log còn có version, thời gian, download và đường dẫn.
+**Do not treat the entire Maven console output as fixed stdout**: logs also include versions, timestamps, downloads, and paths.
 
-Chạy ứng dụng với output directories của cả hai modules.
+Run the application using the output directories of both modules.
 
 Linux/macOS:
 
@@ -629,41 +629,41 @@ Windows PowerShell:
 java -cp "app\target\classes;core\target\classes" demo.app.Main
 ~~~
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ~~~text
 Hello Maven from core
 ~~~
 
-Vì hai module JAR là thin JAR và không có manifest `Main-Class`, ví dụ chủ ý dùng `java -cp`. Đừng giả định `java -jar app/target/app-...jar` tự chạy thành công.
+Because both module JARs are thin JARs with no `Main-Class` manifest, the example deliberately uses `java -cp`. Do not assume `java -jar app/target/app-...jar` runs on its own.
 
-## 8. Thực hành thay version: `1.2.0-SNAPSHOT` → `1.3.0-SNAPSHOT`
+## 8. Hands-On Version Change: `1.2.0-SNAPSHOT` → `1.3.0-SNAPSHOT`
 
-Trước khi chạy, bảo đảm chỉ đang thử trên repository demo/branch phù hợp. Nếu có Git:
+Before running, ensure you are testing on an appropriate demo repo/branch. If using Git:
 
 ~~~bash
 git status --short
 git diff --check
 ~~~
 
-Sau đó chạy từ root:
+Then run from root:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:set -DnewVersion=1.3.0-SNAPSHOT -DgenerateBackupPoms=true
 ~~~
 
-**Goal này có tác dụng sửa tệp POM.** Không thực thi trên repository production nếu team chưa quyết định version mới.
+**This goal edits POM files.** Do not run on a production repository unless the team has decided on the new version.
 
-### 8.1. Những thay đổi hợp lý cần tìm
+### 8.1. Expected Valid Changes to Look For
 
-Trong root `pom.xml`:
+In root `pom.xml`:
 
 ~~~diff
 -    <version>1.2.0-SNAPSHOT</version>
 +    <version>1.3.0-SNAPSHOT</version>
 ~~~
 
-Trong `core/pom.xml` và `app/pom.xml`, phần `<parent><version>` phải trỏ root version mới, nếu các modules được cập nhật đồng bộ:
+In `core/pom.xml` and `app/pom.xml`, `<parent><version>` must point to the new root version when modules update together:
 
 ~~~diff
      <parent>
@@ -675,7 +675,7 @@ Trong `core/pom.xml` và `app/pom.xml`, phần `<parent><version>` phải trỏ 
      </parent>
 ~~~
 
-Còn dependency `core` trong app POM có:
+Meanwhile, the `core` dependency in app POM has:
 
 ~~~xml
 <dependency>
@@ -685,13 +685,13 @@ Còn dependency `core` trong app POM có:
 </dependency>
 ~~~
 
-**Biểu thức này nên giữ nguyên**; giá trị effective version sẽ là `1.3.0-SNAPSHOT` sau khi app kế thừa parent mới. Công cụ không cần thay dòng XML thành literal mới chỉ để effective dependency version thay đổi.
+**This expression should stay unchanged**; its effective version becomes `1.3.0-SNAPSHOT` once `app` inherits the new parent. The tool does not need to rewrite the XML line to a new literal for the effective dependency version to update.
 
-### 8.2. Vì sao cần đọc đủ ba POM?
+### 8.2. Why Inspect All Three POMs?
 
-Chỉ xem root POM sẽ bỏ sót lỗi child vẫn trỏ parent cũ. Chỉ xem child POM sẽ bỏ sót việc root bị đổi thành version ngoài dự kiến hoặc bị sửa pluginManagement.
+Reading only the root POM misses a child still pointing to the old parent. Reading only a child POM misses root being set to an unintended version or altered `pluginManagement`.
 
-Chạy:
+Run:
 
 ~~~bash
 git status --short
@@ -700,154 +700,154 @@ git diff --check
 git diff HEAD -- pom.xml core/pom.xml app/pom.xml
 ~~~
 
-Trên repo có baseline commit, bạn sẽ thấy các thay đổi có thể đánh giá. Đặc biệt tìm:
+In a repo with a baseline commit, you will see reviewable changes. Specifically look for:
 
-- Root project version đúng `1.3.0-SNAPSHOT`.
-- Cả hai child `<parent><version>` cũng đúng `1.3.0-SNAPSHOT`.
-- App dependency `core` dùng `${project.version}` và resolve đúng bản mới.
-- `junit.version` vẫn `5.11.4`, vì thao tác đang thực hiện chỉ đổi **project version**.
-- Plugin versions `3.13.0`, `3.5.4` và `3.4.2` vẫn theo ý định.
-- `<modules>core/app</modules>` không bị thêm/xóa vô cớ.
-- Không có thay đổi bất thường về groupId, artifactId, packaging hoặc source code.
-- Không có SCM changes không được yêu cầu; `versions:set` không phải lệnh prepare release.
-- Có thể có `*.versionsBackup` theo cấu hình backup; không xem chúng là source files phát hành.
+- Root project version is `1.3.0-SNAPSHOT`.
+- Both child `<parent><version>` elements are also `1.3.0-SNAPSHOT`.
+- App dependency `core` uses `${project.version}` and resolves to the new version.
+- `junit.version` remains `5.11.4`, since this operation only changes the **project version**.
+- Plugin versions `3.13.0`, `3.5.4`, and `3.4.2` remain as intended.
+- `<modules>core/app</modules>` had nothing added or removed unexpectedly.
+- No unexpected changes to `groupId`, `artifactId`, `packaging`, or source code.
+- No unrequested SCM changes; `versions:set` is not a release-prepare command.
+- `*.versionsBackup` files may exist per backup config; do not treat them as release source files.
 
-**Nếu không thấy child version được cập nhật**, không bỏ qua lỗi chỉ vì command exit code 0. Kiểm tra goal parameters, phạm vi aggregator/module, cách inheritance thực tế và cân nhắc mục đích của `update-child-modules`; không gõ lệnh thay thế mù trong repo có cấu hình đặc biệt.
+**If child versions were not updated**, do not ignore the issue just because the command exited 0. Check goal parameters, aggregator/module scope, actual inheritance, and consider the purpose of `update-child-modules`; do not blindly run replacement commands in repos with custom setups.
 
-### 8.3. Chạy Maven validation và build sau thay đổi
+### 8.3. Run Maven Validation and Build After Edits
 
 ~~~bash
 mvn -B -ntp validate
 mvn -B -ntp clean verify
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-- `validate` xác nhận Maven có thể đọc các POM và tạo mô hình Reactor cho version mới.
-- Build/tests compile thành công, `GreetingTest` có 2 test methods PASS.
-- Maven tạo `core/target/core-1.3.0-SNAPSHOT.jar` và `app/target/app-1.3.0-SNAPSHOT.jar`.
-- Reactor summary của build thể hiện các modules thuộc cùng version mới.
-- Java stdout vẫn là `Hello Maven from core` khi chạy bằng classpath ở mục 7.
+- `validate` confirms Maven can parse the POMs and assemble the Reactor model for the new version.
+- Build/tests compile cleanly; `GreetingTest` passes 2 test methods.
+- Maven produces `core/target/core-1.3.0-SNAPSHOT.jar` and `app/target/app-1.3.0-SNAPSHOT.jar`.
+- The build's Reactor summary shows modules at the same new version.
+- Java stdout remains `Hello Maven from core` when run with the classpath from Section 7.
 
-**Lưu ý:** `validate` không đảm bảo dependency binary compatibility, test coverage hoặc không có vulnerability. Nó là bước đầu của xác nhận POM, không thay cho `verify` và kiểm thử hành vi.
+**Note:** `validate` does not guarantee dependency binary compatibility, test coverage, or absence of vulnerabilities. It is an initial POM validation step, not a substitute for `verify` and behavioral testing.
 
-### 8.4. Chỉ chấp nhận sau khi QA xong
+### 8.4. Accept Only After QA Completes
 
-Nếu diff đúng, effective POM đúng và build/test pass, có thể loại backup:
+If the diff is right, effective POM is right, and build/tests pass, remove backups:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:commit
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 git status --short
 git diff HEAD -- pom.xml core/pom.xml app/pom.xml
 ~~~
 
-Khi Git diff đã được reviewer chấp nhận, **Git commit là bước riêng** theo quy trình team. Goal `versions:commit` không tự tạo Git commit.
+Once the Git diff is approved by reviewers, **Git commit is a separate step** per team workflow. `versions:commit` does not create a Git commit.
 
-Nếu thay đổi **không đạt QA**, khi backups của chính lượt thao tác vẫn tồn tại và không có thay đổi cần giữ sau đó, có thể dùng:
+If the change **fails QA**, provided backups from that exact operation still exist and no later edits need preserving, you can run:
 
 ~~~bash
 mvn org.codehaus.mojo:versions-maven-plugin:2.21.0:revert
 ~~~
 
-Rồi đọc lại `git diff`/`git status` để bảo đảm trạng thái đúng. **Không chạy cả commit lẫn revert như hai bước bắt buộc**: đó là hai nhánh chấp nhận/hoàn tác.
+Then inspect `git diff`/`git status` again to verify state. **Do not run both commit and revert as mandatory consecutive steps**: they are the two mutually exclusive accept/undo branches.
 
-## 9. Kiểm tra `effective-pom`: những thay đổi ẩn
+## 9. Inspecting `effective-pom`: Hidden Changes
 
-Một thay đổi version được khai báo trong POM có thể làm nhiều **giá trị hiệu lực** thay đổi do inheritance, profiles, BOM imports hoặc plugin management. Đọc POM nguồn là bước đầu; **effective POM** cho bạn thấy mô hình Maven sau nội suy/kế thừa/merge theo ngữ cảnh hiện tại.
+A version edit declared in one POM can alter many **effective values** via inheritance, profiles, BOM imports, or plugin management. Reading the source POM is step one; the **effective POM** shows the Maven model after interpolation/inheritance/merging in the current context.
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Trong reactor nhiều module, hãy xác nhận file output thuộc **module nào** hoặc dùng goal với project selection thích hợp để lấy đúng effective POM cần so. Không suy luận một file effective POM ở root đại diện đầy đủ mọi module.
+In a multi-module reactor, verify **which module** the output file belongs to, or use appropriate project selection to inspect the right effective POM. Do not assume an effective POM generated at root fully represents every module.
 
-Ví dụ kiểm tra app module:
+Example inspecting the `app` module:
 
 ~~~bash
 mvn -pl :app help:effective-pom -Doutput=app-effective-pom.xml
 ~~~
 
-Maven Help Plugin có thể ghi output theo project base directory và cấu hình plugin; xác định vị trí file thực tế qua log. File này **là tài liệu sinh ra**, không phải POM nguồn được phép sửa thủ công để đổi phiên bản.
+Maven Help Plugin writes the output relative to the selected project's base directory and plugin config; check the log for the exact file path. This file is **generated output**, not a source POM to hand-edit for version changes.
 
-### Những điều cần xác minh
+### What to Verify
 
-Trong effective POM của `app`:
+In `app`'s effective POM:
 
 - Effective project version = `1.3.0-SNAPSHOT`.
-- Parent/version đúng và resolve được.
-- Dependency `dev.example:core` dùng version `1.3.0-SNAPSHOT`, dù source có `${project.version}`.
-- Compiler Plugin nhận Java release `17` và version được quản lý.
-- Plugin Surefire/JAR versions nhận từ parent/pluginManagement.
-- Không có repositories, active profiles hoặc exclusions ngoài dự kiến.
+- Parent/version is accurate and resolvable.
+- Dependency `dev.example:core` resolves to `1.3.0-SNAPSHOT`, even though source says `${project.version}`.
+- Compiler Plugin receives Java release `17` and its managed version.
+- Surefire/JAR plugin versions come from parent/pluginManagement.
+- No unexpected repositories, active profiles, or exclusions.
 
-Có thể dùng Help Plugin để xem một biểu thức:
+Help Plugin can also evaluate a single expression:
 
 ~~~bash
 mvn -q -pl :app help:evaluate -Dexpression=project.version -DforceStdout
 ~~~
 
-Với demo và môi trường thực thi phù hợp, giá trị hiệu lực mong đợi là:
+With the demo and a proper runtime environment, the expected effective value is:
 
 ~~~text
 1.3.0-SNAPSHOT
 ~~~
 
-**Đây là giá trị của biểu thức, không phải cam kết stdout toàn bộ lệnh không có bất kỳ log nào trong mọi Maven/plugin version.** `-q`/`-DforceStdout` giúp giảm output, nhưng một số môi trường còn in warning hoặc thông báo khác.
+**This is the expression's value, not a promise that full command stdout will have zero log lines across every Maven/plugin version.** `-q`/`-DforceStdout` reduces noise, though some environments still print warnings or notices.
 
-### Đừng nhầm effective POM với diff nguồn
+### Do Not Confuse Effective POM with Source Diff
 
-- `git diff` cho thấy **dòng XML do tool sửa thực sự**.
-- `help:effective-pom` cho thấy **cấu hình cuối Maven dùng**, kể cả inherited/managed values.
-- `dependency:tree` cho thấy **dependency resolution** theo graph khi Maven thực thi.
+- `git diff` shows **the exact XML lines modified by the tool**.
+- `help:effective-pom` shows **the final configuration Maven uses**, including inherited/managed values.
+- `dependency:tree` shows **dependency resolution** across the graph during Maven execution.
 
-Cần cả ba khi version bump có ảnh hưởng đến dependency graph hoặc plugin behavior.
+All three are needed when a version bump affects the dependency graph or plugin behavior.
 
-## 10. Kiểm tra dependency graph và plugins
+## 10. Inspecting the Dependency Graph and Plugins
 
-Sau khi đổi phiên bản, chạy ví dụ:
+After changing versions, run for example:
 
 ~~~bash
 mvn -pl :app -am dependency:tree
 ~~~
 
-Trong demo, app phụ thuộc core `1.3.0-SNAPSHOT`. Tree có thể còn các dependency của test ở `core` khi in tree cho từng module, tùy goal options và scope.
+In the demo, `app` depends on `core` `1.3.0-SNAPSHOT`. The tree may also include `core`'s test dependencies depending on goal options and scopes when printing per-module trees.
 
-Một đoạn ý nghĩa:
+A meaningful excerpt:
 
 ~~~text
 dev.example:app:jar:1.3.0-SNAPSHOT
 \- dev.example:core:jar:1.3.0-SNAPSHOT:compile
 ~~~
 
-Đây là **trích đoạn minh họa** của dependency tree, không phải toàn bộ output cố định. Nếu actual tree cho thấy `core:1.2.0-SNAPSHOT`, có thể parent/dependency/reference vẫn chưa đồng bộ.
+This is an **illustrative excerpt** of the dependency tree, not fixed full output. If the actual tree shows `core:1.2.0-SNAPSHOT`, parent/dependency/references may still be out of sync.
 
-### Plugin version cũng cần kiểm tra
+### Plugin Versions Must Also Be Checked
 
-Maven plugins không giống library dependencies: thay Compiler/Surefire/JAR/Resources/Assembly/Shade Plugin version có thể đổi goal parameters, defaults, compatibility, generated archive và test provider.
+Maven plugins are unlike library dependencies: changing Compiler/Surefire/JAR/Resources/Assembly/Shade Plugin versions can alter goal parameters, defaults, compatibility, generated archives, and test providers.
 
-Khi công cụ nâng plugin versions, hãy rà soát:
+When a tool bumps plugin versions, review:
 
-- `build/plugins` và `build/pluginManagement`.
-- `reporting/plugins` nếu có.
-- Các executions và phase bindings có còn hợp lệ?
-- Có goal/parameter nào bị deprecated hoặc đổi hành vi?
-- JDK/Maven tối thiểu của plugin mới có phù hợp môi trường CI?
-- Có plugin-generated source/resources/artifacts nào cần kiểm chứng?
-- Có khai báo plugin version ở parent nhưng bị override trong child?
-- Có differences giữa profile local và profile CI không?
+- `build/plugins` and `build/pluginManagement`.
+- `reporting/plugins` if present.
+- Are executions and phase bindings still valid?
+- Were any goals/parameters deprecated or changed in behavior?
+- Do minimum JDK/Maven requirements of the new plugin match CI?
+- Are there plugin-generated sources/resources/artifacts to verify?
+- Is a plugin version declared in the parent yet overridden in a child?
+- Are there differences between local profiles and CI profiles?
 
-Đừng dùng mỗi kết quả unit test của một module để phán quyết plugin upgrade ảnh hưởng cả reactor. Một plugin packaging có thể chỉ chạy ở `package`/`verify`, còn lệnh `mvn test` chưa chạm đến.
+Do not judge a reactor-wide plugin upgrade solely from unit tests of one module. A packaging plugin may only execute at `package`/`verify`, which `mvn test` never reaches.
 
-## 11. Rà soát versions quản lý bằng properties và BOM
+## 11. Reviewing Versions Managed via Properties and BOMs
 
-Một project thường đặt version tại parent:
+A project often places a version in the parent:
 
 ~~~xml
 <properties>
@@ -855,7 +855,7 @@ Một project thường đặt version tại parent:
 </properties>
 ~~~
 
-và dùng ở dependency:
+and uses it in a dependency:
 
 ~~~xml
 <dependency>
@@ -866,17 +866,17 @@ và dùng ở dependency:
 </dependency>
 ~~~
 
-Nếu công cụ sửa `junit.version`, **mọi chỗ tham chiếu property** có thể được thay hiệu lực cùng lúc. Review phải trả lời:
+If a tool edits `junit.version`, **every reference to that property** can change effectively at once. Review must answer:
 
-1. Property này được dùng ở những POM/module nào?
-2. Có dùng cho cả dependency và plugin không?
-3. Value mới có tương thích Java, Surefire/JUnit engine và classpath?
-4. Parent hoặc active profile có override property khác không?
-5. Có mối tương quan giữa version của API và runtime/engine cần giữ không?
+1. Which POMs/modules use this property?
+2. Is it used by both dependencies and plugins?
+3. Is the new value compatible with Java, Surefire/JUnit engine, and the classpath?
+4. Does a parent or active profile override the property differently?
+5. Are there version coupling constraints between API and runtime/engine?
 
-### BOM import
+### BOM Import
 
-Trong `dependencyManagement`, có thể nhập một BOM:
+In `dependencyManagement`, a BOM may be imported:
 
 ~~~xml
 <dependencyManagement>
@@ -892,214 +892,214 @@ Trong `dependencyManagement`, có thể nhập một BOM:
 </dependencyManagement>
 ~~~
 
-Đây là **mảnh minh họa về cú pháp BOM**, không phải dependency có thật trong project runnable ở mục 7. Khi cập nhật BOM từ version A sang B, nhiều dependency versions được quản lý có thể thay đổi **mà không có dòng diff trực tiếp trong từng `<dependency>`**.
+This is a **BOM syntax snippet**, not a real dependency in Section 7's runnable project. When updating a BOM from version A to B, many managed dependency versions can change **without a direct diff line inside each `<dependency>`**.
 
-Do đó sau nâng BOM:
+Therefore, after upgrading a BOM:
 
-- Đọc changelog/compatibility policy của BOM.
-- So `effective-pom` và dependency tree.
-- Kiểm tra dependency convergence/duplicate versions nếu hệ thống có yêu cầu.
-- Chạy compile/tests/integration tests của các modules chịu ảnh hưởng.
-- Tránh dùng “Git diff chỉ thay một dòng” làm bằng chứng rủi ro bằng không.
+- Read the BOM's changelog/compatibility policy.
+- Compare `effective-pom` and `dependency:tree`.
+- Check dependency convergence/duplicate versions if required by the system.
+- Run compile/tests/integration tests for affected modules.
+- Avoid using “Git diff changed only one line” as proof of zero risk.
 
-### Imported BOM không biến mọi dependency thành dependency thực
+### An Imported BOM Does Not Turn Every Entry into an Active Dependency
 
-`dependencyManagement` quản lý version và thuộc tính khi dependency được dùng; nó **không tự bổ sung** từng managed dependency vào classpath. Vì vậy một thay đổi BOM có thể **không ảnh hưởng** module không khai báo bất kỳ dependency nào chịu quản lý, nhưng có thể ảnh hưởng mạnh module khác.
+`dependencyManagement` governs versions and attributes when a dependency is used; it **does not automatically add** each managed dependency to the classpath. Thus, a BOM change may **have zero effect** on a module declaring none of its managed dependencies, yet heavily impact another module.
 
-## 12. Rà soát parent, child và dependency nội bộ trong Reactor
+## 12. Reviewing Parent, Child, and Internal Dependencies in the Reactor
 
-Trong multi-module Maven, lỗi version management phổ biến nhất là **tọa độ nội bộ không còn thống nhất** sau khi tool rewrite POM.
+In multi-module Maven, the most common version-management failure is **internal coordinates falling out of sync** after a tool rewrites POMs.
 
-Bảng kiểm tra:
+Verification table:
 
-| Quan hệ | Trước | Sau mong đợi | Nếu sai |
+| Relationship | Before | Expected After | If Wrong |
 | --- | --- | --- | --- |
-| Root project version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` | Lệnh set không đạt mục tiêu. |
-| `core` parent version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` | Parent không resolve hoặc dùng model cũ. |
-| `app` parent version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` | Mismatch với aggregator parent. |
-| `core` project version | Kế thừa parent | `1.3.0-SNAPSHOT` | Child không kế thừa đúng parent. |
-| `app` project version | Kế thừa parent | `1.3.0-SNAPSHOT` | Child có explicit version khác ngoài ý định. |
-| `app` dependency `core` | `${project.version}` | Resolve `1.3.0-SNAPSHOT` | Intra-reactor dependency không khớp GAV. |
+| Root project version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` | `set` goal missed its target. |
+| `core` parent version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` | Parent fails to resolve or uses old model. |
+| `app` parent version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` | Mismatch with aggregator parent. |
+| `core` project version | Inherited from parent | `1.3.0-SNAPSHOT` | Child failed to inherit proper parent. |
+| `app` project version | Inherited from parent | `1.3.0-SNAPSHOT` | Child has unintended explicit version. |
+| `app` dependency `core` | `${project.version}` | Resolves `1.3.0-SNAPSHOT` | Intra-reactor dependency GAV mismatch. |
 
-**Không áp dụng bảng cho dự án cố ý dùng versions độc lập ở từng module.** Nếu mỗi module có lifecycle release riêng, việc tự động ép tất cả lên một version có thể là sai về thiết kế, mặc dù Maven có thể build.
+**Do not apply this table to projects intentionally using independent per-module versions.** When each module has its own release lifecycle, forcing all of them to one version can violate design even if Maven builds.
 
-### Khi parent có `relativePath`
+### When Parent Uses `relativePath`
 
-Child POM trong demo:
+Child POM in the demo:
 
 ~~~xml
 <relativePath>../pom.xml</relativePath>
 ~~~
 
-là đường dẫn đến parent trong checkout. Nếu công cụ đổi `parent.version` thành version không khớp parent file, Maven có thể báo non-resolvable parent hoặc mismatch.
+is the path to the parent in the checkout. If a tool edits `parent.version` to a version mismatched with the parent file, Maven can report a non-resolvable parent or mismatch.
 
-Nếu parent thực sự ở một repository khác và không phải file local, có thể cần `<relativePath/>` để Maven không tìm local parent mặc định; **không chèn tùy tiện `<relativePath/>` vào demo** vì parent nằm tại `../pom.xml`.
+If the parent truly lives in an external repository and not locally, `<relativePath/>` may be needed so Maven skips looking for a local parent by default; **do not arbitrarily insert `<relativePath/>` into the demo** because the parent sits at `../pom.xml`.
 
-### Profile có thể che lỗi
+### Profiles Can Hide Bugs
 
-Ví dụ project có profile `ci` override một property version; chạy `mvn validate` không bật `ci` chưa đủ. Khi build production chạy `-Pci` hoặc một property activation, cần kiểm tra model và build **đúng profile đang phát hành**.
+For instance, a project has a `ci` profile overriding a version property; running `mvn validate` without activating `ci` is not enough. When production builds run `-Pci` or property activation, inspect the model and build **with the exact release profile**.
 
-Trong demo không định nghĩa profile; đây là hướng dẫn cho dự án thực.
+The demo defines no profiles; this guidance applies to real projects.
 
-## 13. Maven Release Plugin: trường hợp tool không chỉ sửa POM
+## 13. Maven Release Plugin: When the Tool Does More Than Edit POMs
 
-Maven Release Plugin `release:prepare` thường làm những việc lớn hơn một version bump thông thường:
+Maven Release Plugin `release:prepare` normally performs far more than a simple version bump:
 
-1. Kiểm tra trạng thái SCM và điều kiện chuẩn bị release.
-2. Kiểm tra các SNAPSHOT dependencies theo quy tắc release.
-3. Đổi POM sang release version, ví dụ `1.2.0-SNAPSHOT` → `1.2.0`.
-4. Điều chỉnh `<scm>` information/tag theo cấu hình.
-5. Chạy preparation goals/tests.
-6. Commit trạng thái release POM.
-7. Tạo SCM tag.
-8. Đổi working copy sang phiên bản phát triển tiếp, ví dụ `1.3.0-SNAPSHOT`.
-9. Commit trạng thái phát triển mới.
+1. Checks SCM status and release readiness.
+2. Checks SNAPSHOT dependencies per release rules.
+3. Changes POMs to the release version, e.g., `1.2.0-SNAPSHOT` → `1.2.0`.
+4. Adjusts `<scm>` information/tag per configuration.
+5. Runs preparation goals/tests.
+6. Commits the release POM state.
+7. Creates an SCM tag.
+8. Updates the working copy to the next development version, e.g., `1.3.0-SNAPSHOT`.
+9. Commits the new development state.
 
-Đây là luồng khái niệm của một release chuẩn; các phases/configuration và SCM implementation có thể thay đổi. Vì release goal **có khả năng commit/tag**, đừng chạy trực tiếp `mvn release:prepare` trong repository thật chỉ để xem POM sẽ đổi thế nào.
+This is the conceptual flow of a standard release; phases, configurations, and SCM implementations vary. Because release goals **can commit and tag**, never run `mvn release:prepare` directly in a real repo just to preview how POMs will change.
 
-### Dry run trước khi làm release
+### Dry Run Before Releasing
 
-Theo tài liệu chính thức, có thể dùng:
+Per official docs, you can run:
 
 ~~~bash
 mvn release:prepare -DdryRun=true
 ~~~
 
-trong môi trường được phép và với release plugin đã cấu hình đúng. Dry run có thể sinh các POM mô phỏng như `pom.xml.tag` / `pom.xml.next` để review thay đổi mà không commit/tag như release thật.
+in an authorized environment with the release plugin properly configured. A dry run generates simulated POMs like `pom.xml.tag` / `pom.xml.next` so you can review edits without committing/tagging like a real release.
 
-**Không dùng “dry run” như lời bảo đảm tuyệt đối rằng mọi side effect đều bằng không** nếu project có plugin hooks/custom scripts: hãy đọc log, cấu hình và thực hiện trên branch/checkout phù hợp.
+**Do not treat “dry run” as an absolute guarantee of zero side effects** if the project has custom plugin hooks/scripts: inspect logs and config, and execute on an appropriate branch/checkout.
 
-### Những điểm cần đối chiếu sau release tool
+### What to Cross-Check After Release Tools
 
-- Release version và next development version có đúng policy không?
-- Mọi module versions, parent references và internal dependencies đã đổi đồng bộ chưa?
-- `<scm><tag>` có trỏ đúng release tag dự kiến?
-- Có SNAPSHOT dependencies còn sót trong POM của bản release không?
-- Git commits/tags nào được tạo; có thay đổi ngoài POM không?
-- Artifact được build từ tag nào; POM release và POM development khác nhau ra sao?
-- Có file backup/state như `release.properties` hoặc `pom.xml.releaseBackup` cần xử lý theo plugin lifecycle không?
-- Nếu rollback, có cần `release:rollback` và chính sách SCM hay không?
+- Do the release version and next development version match policy?
+- Did all module versions, parent references, and internal dependencies update together?
+- Does `<scm><tag>` point to the expected release tag?
+- Are any SNAPSHOT dependencies left in the release POM?
+- Which Git commits/tags were created; were non-POM files altered?
+- From which tag were artifacts built; how do release and development POMs differ?
+- Are there backup/state files like `release.properties` or `pom.xml.releaseBackup` to handle per plugin lifecycle?
+- If rolling back, are `release:rollback` and SCM policies required?
 
-**Không nhầm `versions:revert` với `release:rollback`.** Hai goal thuộc plugin khác nhau, lưu trạng thái và áp dụng side effects khác nhau. Với release đã đẩy tag/commit lên remote, rollback local không nhất thiết đảo ngược mọi tác động trên remote; cần quy trình SCM/release của tổ chức.
+**Do not confuse `versions:revert` with `release:rollback`.** The two goals belong to different plugins, store different state, and have different side effects. Once a release pushes tags/commits to remote, local rollback does not necessarily undo remote changes; follow your organization's SCM/release process.
 
-## 14. Các loại thay đổi bất ngờ cần báo khi review
+## 14. Unexpected Changes to Flag During Review
 
-### 14.1. XML bị format lại quá nhiều
+### 14.1. Overly Aggressive XML Reformatting
 
-Công cụ có thể đổi whitespace, namespace formatting, indentation hoặc line endings. Một diff dài không chắc là sai, nhưng khiến review khó hơn.
+Tools can change whitespace, namespace formatting, indentation, or line endings. A large diff is not necessarily broken, yet it makes review harder.
 
-Nên:
+Recommendations:
 
-- Đọc `git diff --stat` và các phần đổi ngoài version.
-- Phân biệt formatting-only với thay đổi giá trị.
-- Không tự format tất cả POM cùng lúc nếu ticket chỉ yêu cầu version bump.
-- Xem thay đổi ở comment, profiles, repositories, license và distributionManagement.
-- Dùng XML parser/Maven model validation thay vì so bằng regex.
+- Check `git diff --stat` and edits outside version tags.
+- Separate formatting-only diffs from value changes.
+- Avoid reformatting every POM at once if the ticket only asks for a version bump.
+- Inspect changes to comments, profiles, repositories, licenses, and `distributionManagement`.
+- Use an XML parser or Maven model validation instead of regex comparisons.
 
-### 14.2. Build output timestamp
+### 14.2. Build Output Timestamp
 
-Một số versions goal có tham số xử lý `project.build.outputTimestamp` phục vụ reproducible builds. Nếu công cụ thay đổi property này ngoài project version, hãy xác nhận theo policy của dự án, đặc biệt khi pipeline yêu cầu reproducible artifacts.
+Some versions goals have parameters updating `project.build.outputTimestamp` for reproducible builds. If a tool modifies this property alongside the project version, confirm it matches project policy, especially when pipelines require reproducible artifacts.
 
-Không tự động coi một khác biệt về outputTimestamp là lỗi, nhưng cũng không bỏ qua nó khi release policy đòi cố định timestamp.
+Do not automatically flag an `outputTimestamp` diff as a bug, nor ignore it when release policy requires a fixed timestamp.
 
-### 14.3. SNAPSHOT ↔ release
+### 14.3. SNAPSHOT ↔ Release
 
-Thay `1.2.0-SNAPSHOT` thành `1.2.0` có thể chuyển project từ development sang release coordinate; đây không phải đổi tên file đơn giản. Phải kiểm tra:
+Changing `1.2.0-SNAPSHOT` to `1.2.0` switches the project from development to release coordinates; this is not a simple file rename. Verify:
 
-- Repository lưu artifacts có cho overwrite release không?
-- SCM tag và release notes tương ứng chưa?
-- Các module dependency versions có hết SNAPSHOT đúng phạm vi không?
-- CI có đang chạy test trên artifact release hay artifact SNAPSHOT mới?
+- Does the artifact repository forbid overwriting releases?
+- Are the SCM tag and release notes aligned?
+- Have module dependency versions dropped SNAPSHOTs per scope?
+- Is CI testing the release artifact or a stale SNAPSHOT?
 
-Không tự xóa chuỗi `-SNAPSHOT` trên toàn bộ các POM chỉ vì Maven có goal làm điều đó.
+Do not blindly strip `-SNAPSHOT` across all POMs just because a Maven goal can do it.
 
-### 14.4. Version ranges hoặc dynamic expressions
+### 14.4. Version Ranges or Dynamic Expressions
 
-Dependency version dạng range, dùng `LATEST`/`RELEASE` ở cấu hình cũ hoặc dynamic CI property có thể dẫn đến resolution khác khi metadata thay đổi. Một tool rewrite các giá trị này cần được kiểm tra bằng effective model, dependency tree và reproducible build expectations.
+Dependency versions using ranges, legacy `LATEST`/`RELEASE`, or dynamic CI properties can resolve differently as metadata changes. Any tool rewriting these values must be checked via effective model, dependency tree, and reproducible build expectations.
 
-Ưu tiên version tường minh/được quản lý rõ theo policies thay vì phụ thuộc một tọa độ quá động khiến hai build cùng commit lấy binary khác nhau.
+Prefer explicit/governed versions per policy rather than overly dynamic coordinates where two builds from the same commit fetch different binaries.
 
-### 14.5. Plugin upgrade kéo theo build behavior change
+### 14.5. Plugin Upgrade Changing Build Behavior
 
-Nâng Compiler/Surefire/JAR/Resources/Shade Plugin có thể ảnh hưởng classfile target, test discovery, manifest, resource filtering, dependency shading và archive contents. Sau plugin upgrade, cần chạy phase phù hợp để kiểm tra: `mvn test` không thể thay `mvn package` nếu plugin mục tiêu chỉ chạy ở packaging.
+Bumping Compiler/Surefire/JAR/Resources/Shade Plugin can affect classfile target, test discovery, manifest, resource filtering, dependency shading, and archive contents. After a plugin upgrade, run the relevant phases: `mvn test` cannot substitute for `mvn package` when the affected plugin runs only at packaging.
 
-### 14.6. Khác biệt local và CI
+### 14.6. Local vs. CI Discrepancies
 
-Một build local có thể PASS nhờ local repository chứa SNAPSHOT từ commit trước. Để phát hiện, hãy chạy CI trên checkout phù hợp và chú ý `-pl ... -am` cho các upstream reactor modules khi build chọn lọc.
+A local build can PASS thanks to a local repository holding a SNAPSHOT from a previous commit. To catch this, run CI on a clean checkout and watch `-pl ... -am` for upstream reactor modules during selective builds.
 
-Đừng kết luận một dependency được build từ source hiện tại chỉ vì `mvn -pl :app package` thành công; nếu không có `-am`, Maven có thể lấy artifact đã cài cũ.
+Do not assume a dependency built from current source just because `mvn -pl :app package` passed; without `-am`, Maven may fetch an older locally installed artifact.
 
-## 15. Chẩn đoán lỗi thực tế
+## 15. Practical Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| `Non-resolvable parent POM` sau version bump. | Child `<parent><version>` không khớp root hoặc parent ngoài không có ở repo. | So parent coordinates, `relativePath` và repositories. |
-| App không resolve được `core` version mới. | App dependency vẫn version cũ, module không có trong Reactor hoặc chạy `-pl` thiếu `-am`. | Đọc app POM, root modules và dùng reactor `-am`. |
-| Tool báo success nhưng Git diff không có. | Version đã đúng, file không tracked, command nhắm sai root hoặc changes đã stage. | `git status`, `git diff --cached`, command/working directory. |
-| Có file `pom.xml.versionsBackup`. | Versions Plugin tạo backup mặc định. | Review POM trước khi `versions:commit`/`revert`. |
-| `versions:revert` không khôi phục. | Backup không tồn tại/đã xóa hoặc lần chỉnh sửa thuộc plugin khác. | Kiểm tra backup và Git history, không revert mù. |
-| `versions:commit` chạy xong nhưng Git vẫn có changes. | Goal chỉ xóa backup, không commit Git. | `git status` và quy trình Git commit riêng. |
-| JUnit test fail sau update properties. | JUnit API/engine/Surefire mismatch hoặc thay đổi test behavior. | Xem dependency tree, plugin versions, reports. |
-| Compiler fail dù chỉ đổi parent. | Parent mới thay compiler configuration hoặc JDK requirement. | Xem effective POM và Maven/JDK runtime. |
-| `validate` PASS nhưng `verify` FAIL. | Model parse được nhưng compile/tests/packaging có vấn đề. | Đọc goal/phase thất bại và reports. |
-| Plugin report một version không mong đợi. | Parent/pluginManagement/profile override. | Xem effective POM của đúng module/profile. |
-| BOM đổi một dòng nhưng nhiều dependency versions khác. | Imported BOM quản lý transitive/managed versions. | So dependency tree và release notes của BOM. |
-| CI build PASS với module library cũ. | Chỉ build consumer, resolver dùng SNAPSHOT cache. | Dùng `-pl :app -am clean verify`. |
-| POM đổi cả SCM tags. | Release Plugin hoặc script đã can thiệp release metadata. | So `<scm>`, Git tags/commits và release plan. |
-| Tệp format bị sửa hàng trăm dòng. | XML rewriter thay indentation/line endings. | Kiểm tra semantic diff, giảm nhiễu formatting. |
-| Module project version khác parent ngoài ý định. | Child có explicit `<version>` hoặc tool chọn sai scope. | So parent/project version trong từng POM. |
-| DependencyManagement mới nhưng runtime vẫn thiếu class. | Managed dependency không tự trở thành dependency thực. | Kiểm tra `<dependencies>` và tree. |
-| Backup của nhiều lượt thay đổi bị lẫn. | Chạy nhiều goals khi chưa chấp nhận/hoàn tác lượt trước. | Tách thay đổi, kiểm tra backup và Git state. |
-| CI không tìm thấy profile properties. | Profile khác nhau local/CI. | Re-run với đúng `-P`/property activation. |
-| Nâng version lên release dù mong SNAPSHOT. | Chọn sai `newVersion` hoặc release workflow. | So policy/version, revert đúng công cụ. |
+| `Non-resolvable parent POM` after bump. | Child `<parent><version>` mismatches root, or external parent missing from repo. | Compare parent coordinates, `relativePath`, and repositories. |
+| App cannot resolve new `core` version. | App dependency still old, module missing from Reactor, or `-pl` ran without `-am`. | Check app POM, root modules, and use reactor `-am`. |
+| Tool reports success yet Git diff is empty. | Version was already matching, file untracked, wrong root targeted, or changes staged. | Check `git status`, `git diff --cached`, command/working directory. |
+| `pom.xml.versionsBackup` file present. | Versions Plugin creates backups by default. | Review POM before `versions:commit`/`revert`. |
+| `versions:revert` fails to restore. | Backup missing/deleted or edits came from another plugin. | Check backups and Git history; never revert blindly. |
+| `versions:commit` ran yet Git still shows edits. | Goal only deletes backups; does not commit to Git. | Run `git status` and separate Git commit workflow. |
+| JUnit tests fail after updating properties. | JUnit API/engine/Surefire mismatch or behavioral change. | Inspect dependency tree, plugin versions, reports. |
+| Compiler fails after changing only parent. | New parent altered compiler config or JDK requirement. | Inspect effective POM and Maven/JDK runtime. |
+| `validate` PASSES yet `verify` FAILS. | Model parses cleanly, but compile/tests/packaging has issues. | Check failed goal/phase and reports. |
+| Plugin reports an unexpected version. | Parent/pluginManagement/profile override. | Inspect effective POM for that module/profile. |
+| One-line BOM edit changes many dependency versions. | Imported BOM governs transitive/managed versions. | Compare dependency tree and BOM release notes. |
+| CI build PASSES using old library module. | Only consumer built; resolver used cached SNAPSHOT. | Run `-pl :app -am clean verify`. |
+| POM also changed SCM tags. | Release Plugin or script altered release metadata. | Inspect `<scm>`, Git tags/commits, and release plan. |
+| Hundreds of formatting lines changed. | XML rewriter altered indentation/line endings. | Check semantic diff; minimize formatting noise. |
+| Module project version differs from parent unintentionally. | Child has explicit `<version>` or tool selected wrong scope. | Compare parent/project versions in each POM. |
+| New `dependencyManagement` yet runtime misses class. | Managed dependency does not become an actual dependency. | Check `<dependencies>` and dependency tree. |
+| Backups from multiple edits mixed together. | Ran multiple goals without committing/reverting previous run. | Isolate edits, inspect backups and Git state. |
+| CI misses profile properties. | Local/CI profiles differ. | Re-run with matching `-P`/property activation. |
+| Bumped to release version when SNAPSHOT intended. | Wrong `newVersion` or release workflow chosen. | Check policy/version; revert with the appropriate tool. |
 
-## 16. Checklist PR sau khi công cụ sửa POM
+## 16. PR Checklist After a Tool Modifies POMs
 
-### Nhóm A — Phạm vi và provenance
+### Group A — Scope and Provenance
 
-- [ ] Biết công cụ/goal chính xác, version, arguments và working directory.
-- [ ] Đã có baseline Git commit/branch rõ trước khi thay đổi.
-- [ ] `git status --short` chỉ ra mọi tracked/untracked files có liên quan.
-- [ ] `git diff --stat` và `git diff HEAD` thể hiện đúng phạm vi.
-- [ ] Không có thay đổi source, CI, SCM, repositories hoặc plugin ngoài yêu cầu.
-- [ ] Đã kiểm tra backup files; không đưa `*.versionsBackup` vào PR vô ý.
+- [ ] Exact tool/goal, version, arguments, and working directory are known.
+- [ ] Clear baseline Git commit/branch existed before changes.
+- [ ] `git status --short` accounts for all relevant tracked/untracked files.
+- [ ] `git diff --stat` and `git diff HEAD` match intended scope.
+- [ ] No unrequested edits to source, CI, SCM, repositories, or plugins.
+- [ ] Backup files checked; no accidental `*.versionsBackup` in the PR.
 
-### Nhóm B — POM model
+### Group B — POM Model
 
-- [ ] Root project version đúng dự kiến; hiểu SNAPSHOT/release semantics.
-- [ ] Child `<parent><version>` khớp parent tương ứng.
-- [ ] Các module phụ thuộc nhau dùng GAV/version đúng theo chính sách.
-- [ ] Child có explicit `<version>` được rà soát, không bị ép cùng version nếu release độc lập.
-- [ ] Property version và mọi nơi sử dụng được kiểm tra.
-- [ ] `dependencyManagement`, imported BOM và `pluginManagement` không đổi ngoài ý định.
-- [ ] Profiles, repositories, build extensions và reporting plugins được xét khi liên quan.
-- [ ] XML/POM hợp lệ, namespace và encoding không bị phá.
-- [ ] `git diff --check` không báo lỗi whitespace cần sửa.
+- [ ] Root project version matches plan; SNAPSHOT/release semantics understood.
+- [ ] Child `<parent><version>` matches the corresponding parent.
+- [ ] Inter-module dependencies use policy-compliant GAV/versions.
+- [ ] Children with explicit `<version>` audited, not forced onto shared version if independently released.
+- [ ] Version properties and all usages inspected.
+- [ ] `dependencyManagement`, imported BOMs, and `pluginManagement` free of unintended changes.
+- [ ] Profiles, repositories, build extensions, and reporting plugins reviewed where applicable.
+- [ ] XML/POM valid; namespaces and encoding intact.
+- [ ] `git diff --check` reports no whitespace errors needing fixes.
 
-### Nhóm C — Xác minh build
+### Group C — Build Verification
 
-- [ ] `mvn validate` PASS với đúng Maven/JDK.
-- [ ] `help:effective-pom` của modules chịu ảnh hưởng có values mong đợi.
-- [ ] `dependency:tree` không lộ dependency version mismatch/duplicate ngoài dự định.
-- [ ] `mvn clean verify` PASS trên Reactor hiện hành.
-- [ ] Test reports không có failures/errors và số tests thực chạy phù hợp.
-- [ ] Nếu packaging/plugin upgrade, đã kiểm tra artifact JAR/WAR, manifest/resources.
-- [ ] Nếu có profiles CI/release, đã test đúng profile và môi trường.
-- [ ] CI chạy trên checkout sạch/đại diện, không chỉ dựa cache cũ.
+- [ ] `mvn validate` PASSES with the right Maven/JDK.
+- [ ] `help:effective-pom` of affected modules shows expected values.
+- [ ] `dependency:tree` reveals no unintended version mismatches/duplicates.
+- [ ] `mvn clean verify` PASSES on the current Reactor.
+- [ ] Test reports have zero failures/errors and expected test count actually ran.
+- [ ] For packaging/plugin upgrades, JAR/WAR artifacts and manifests/resources verified.
+- [ ] If CI/release profiles exist, tested under matching profiles and environment.
+- [ ] CI ran on a clean/representative checkout, not solely stale caches.
 
-### Nhóm D — Chấp nhận hoặc hoàn tác
+### Group D — Accept or Undo
 
-- [ ] Chỉ sau QA mới dùng `versions:commit` để loại backup, nếu luồng Versions Plugin có backup.
-- [ ] Nếu QA không đạt, biết cách `versions:revert`/Git restore có kiểm soát, không xóa công việc khác.
-- [ ] Git commit/PR review là bước riêng, không nhầm với `versions:commit`.
-- [ ] Nếu dùng Release Plugin, đã kiểm tra Git tags/commits/SCM và chính sách rollback.
-- [ ] Không deploy/release tự động chỉ vì version bump tool báo success.
+- [ ] `versions:commit` used to delete backups only after QA, if Versions Plugin backup flow is used.
+- [ ] If QA fails, controlled `versions:revert`/Git restore procedure known without deleting other work.
+- [ ] Git commit/PR review handled as a separate step, not confused with `versions:commit`.
+- [ ] If using Release Plugin, Git tags/commits/SCM and rollback policy verified.
+- [ ] No automated deploy/release triggered merely because the version-bump tool succeeded.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài A — Phân loại các version
+### Exercise A — Classify Versions
 
-Với:
+Given:
 
 ~~~xml
 <parent>
@@ -1114,32 +1114,32 @@ Với:
 </properties>
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Version của project và parent có bắt buộc bằng nhau không?
-2. Nếu tool chỉ sửa `junit.version`, project coordinate có đổi không?
-3. Nếu tool đổi parent từ `3.0.0` sang `4.0.0`, có cần đọc effective POM không?
-4. Nếu `invoice-app` nằm trong multi-module Reactor, tại sao cần kiểm tra dependency versions của các module nội bộ?
-5. Vì sao nhìn `git diff` rỗng không đủ chứng minh không có thay đổi khi đã stage POM?
+1. Must project version and parent version be equal?
+2. If a tool only updates `junit.version`, does the project coordinate change?
+3. If a tool changes parent from `3.0.0` to `4.0.0`, is reading the effective POM necessary?
+4. If `invoice-app` sits in a multi-module Reactor, why check internal module dependency versions?
+5. Why is an empty `git diff` insufficient proof of no edits once the POM is staged?
 
-**Đáp án:** project version và parent version không bắt buộc trùng; nâng JUnit property không đổi project coordinate; parent mới có thể thay inherited management nên cần effective POM; internal version mismatch có thể phá Reactor resolution; khi staged changes cần xem `git diff --cached` hoặc `git diff HEAD`.
+**Answers:** project version and parent version need not match; bumping the JUnit property does not alter project coordinates; a new parent can alter inherited management so effective POM inspection is required; internal version mismatches can break Reactor resolution; for staged edits, inspect `git diff --cached` or `git diff HEAD`.
 
-### Bài B — Chạy Java 17 multi-module
+### Exercise B — Run Java 17 Multi-Module Demo
 
-1. Tạo root POM, `core/pom.xml` và `app/pom.xml` như mục 7.
-2. Tạo `Greeting.java`, `GreetingTest.java` và `Main.java` đúng package/path.
-3. Chạy `mvn -B -ntp clean verify` và xác nhận 2 unit tests PASS.
-4. Chạy Java từ `target/classes`, đối chiếu stdout `Hello Maven from core`.
-5. Đảm bảo baseline Git rõ, rồi chạy `versions:set` với version `1.3.0-SNAPSHOT` như mục 8.
-6. Mở `git diff HEAD -- pom.xml core/pom.xml app/pom.xml` và xác định mọi thay đổi version.
-7. Kiểm tra effective app project version và dependency core.
-8. Chạy lại `mvn -B -ntp clean verify`; xem tên các JAR `*-1.3.0-SNAPSHOT.jar`.
-9. Thử luồng `versions:revert` khi còn backup, rồi xác nhận POM trở về phiên bản ban đầu; **hoặc** dùng `versions:commit` để chấp nhận, không chạy hai nhánh trên cùng một lượt.
-10. Giải thích tại sao `versions:commit` không tương đương một Git commit/PR.
+1. Create the root POM, `core/pom.xml`, and `app/pom.xml` as in Section 7.
+2. Create `Greeting.java`, `GreetingTest.java`, and `Main.java` in the right packages/paths.
+3. Run `mvn -B -ntp clean verify` and confirm 2 unit tests PASS.
+4. Run Java from `target/classes`, verifying stdout `Hello Maven from core`.
+5. Ensure a clear Git baseline, then run `versions:set` with `1.3.0-SNAPSHOT` as in Section 8.
+6. Run `git diff HEAD -- pom.xml core/pom.xml app/pom.xml` and identify every version edit.
+7. Inspect effective `app` project version and `core` dependency.
+8. Re-run `mvn -B -ntp clean verify`; inspect the `*-1.3.0-SNAPSHOT.jar` filenames.
+9. Practice `versions:revert` while backups still exist to confirm POMs revert to initial versions; **or** run `versions:commit` to accept—do not run both branches on the same run.
+10. Explain why `versions:commit` is not equivalent to a Git commit/PR.
 
-### Bài C — Nâng version property có tác động ngoài ý muốn
+### Exercise C — Bumping a Property with Unintended Blast Radius
 
-Parent POM có:
+Parent POM has:
 
 ~~~xml
 <properties>
@@ -1147,97 +1147,97 @@ Parent POM có:
 </properties>
 ~~~
 
-Hai dependencies dùng `${shared.version}` dù chúng không thuộc cùng release train. Một tool cập nhật property lên `2.0.0`. Hãy:
+Two dependencies use `${shared.version}` even though they do not belong to the same release train. A tool bumps the property to `2.0.0`. Do the following:
 
-- Liệt kê các module/dependency đang dùng property.
-- Xác minh phiên bản `2.0.0` có tồn tại và tương thích cho **cả hai** hay không.
-- Nếu không phù hợp, tách thành hai properties có tên rõ ràng thay vì ép chúng share version.
-- Chạy effective POM, dependency tree và test modules chịu ảnh hưởng.
-- Giải thích tại sao không thể chỉ nhìn một dòng diff trong parent để ước lượng phạm vi.
+- List all modules/dependencies referencing the property.
+- Verify whether version `2.0.0` exists and is compatible for **both**.
+- If inappropriate, split into two clearly named properties instead of forcing them to share a version.
+- Run effective POM, dependency tree, and tests on affected modules.
+- Explain why inspecting a single diff line in the parent is insufficient to estimate scope.
 
-### Bài D — Phân tích release prepare
+### Exercise D — Analyzing Release Prepare
 
-Một build script chạy `release:prepare` khiến root `pom.xml` và `<scm><tag>` thay đổi, đồng thời xuất hiện Git tag. Hãy nêu:
+A build script runs `release:prepare`, changing root `pom.xml` and `<scm><tag>`, while creating a Git tag. State:
 
-1. Những giai đoạn release chuẩn có thể đã chạy?
-2. Có thể dùng `versions:revert` để đảo mọi Git commits/tags không?
-3. Những file/state và Git references nào phải kiểm tra?
-4. Vì sao nên dry run trên branch/checkout an toàn trước?
-5. Làm thế nào để phân biệt release version với next development SNAPSHOT?
+1. Which standard release steps may have executed?
+2. Can `versions:revert` undo all Git commits/tags?
+3. Which files/state and Git references must be inspected?
+4. Why dry-run on a safe branch/checkout first?
+5. How do you distinguish the release version from the next development SNAPSHOT?
 
-## 18. Mẫu quy trình review dùng trong nhóm
+## 18. Sample Team Review Template
 
-Khi nhận một pull request “bump Maven versions”, một reviewer có thể ghi kết luận:
+When reviewing a “bump Maven versions” pull request, a reviewer might summarize:
 
 ~~~text
-Mục tiêu:
+Goal:
   root + core + app: 1.2.0-SNAPSHOT -> 1.3.0-SNAPSHOT
-  không đổi JUnit/plugin versions
+  no changes to JUnit/plugin versions
 
-Phạm vi:
+Scope:
   pom.xml
   core/pom.xml
   app/pom.xml
 
-Đã kiểm:
-  Git diff: root version và child parent references phù hợp
+Verified:
+  Git diff: root version and child parent references aligned
   Effective POM app: project.version = 1.3.0-SNAPSHOT
   Effective dependency core = 1.3.0-SNAPSHOT
-  Reactor build: core trước app
+  Reactor build: core before app
   clean verify: PASS, core 2 tests PASS
   Java stdout: Hello Maven from core
 
-Quyết định:
-  CHẤP NHẬN nếu không có thay đổi ngoài phạm vi và CI tương đương PASS
-  HOÀN TÁC/CHỈNH SỬA nếu thiếu child parent update,
-  dependency/plugin đổi ngoài dự kiến hoặc CI fail
+Decision:
+  APPROVE if no out-of-scope edits and matching CI PASSES
+  REVERT/REVISE if missing child parent updates,
+  unexpected dependency/plugin edits, or CI fails
 ~~~
 
-Đây là **mẫu kết luận dự kiến của demo**, không phải log được lấy từ một workspace cụ thể. Trong dự án thật, cần ghi commit, PR, Maven/JDK versions, profiles và link CI run để truy vết.
+This is an **expected conclusion template for the demo**, not logs captured from a specific workspace. In real projects, record the commit, PR, Maven/JDK versions, profiles, and CI run link for traceability.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Công cụ đổi version giúp tự động hóa chỉnh POM, nhưng không thay thế trách nhiệm review về build và publication contract.**
+**Version-changing tools automate POM edits, yet do not replace review responsibility over build and publication contracts.**
 
-Quy trình đáng tin cậy:
+Reliable workflow:
 
 ~~~text
-Biết công cụ/command và version mục tiêu
+Know the tool/command and target version
                 │
                 ▼
-Tạo baseline Git / kiểm tra working tree
+Establish Git baseline / check working tree
                 │
                 ▼
-Chạy công cụ sửa version trên đúng project
+Run version tool on the right project
                 │
                 ▼
-Xem git status + diff + backups
+Inspect git status + diff + backups
                 │
                 ▼
-Kiểm tra project/parent/dependency/plugin/property/BOM/SCM
+Check project/parent/dependency/plugin/property/BOM/SCM
                 │
                 ▼
 Maven validate + effective POM + dependency tree
                 │
                 ▼
-Maven clean verify + kiểm tra artifact/runtime
+Maven clean verify + inspect artifact/runtime
                 │
             ┌───┴────┐
             ▼        ▼
-        Chấp nhận   Hoàn tác
-       backup commit  backup revert
-       + Git review   hoặc khôi phục có kiểm soát
+         Accept     Undo
+    backup commit  backup revert
+     + Git review  or controlled restore
 ~~~
 
-Nhớ ba điểm cốt lõi:
+Remember three core points:
 
-1. **Version trong XML có nhiều vai trò**; phải xác định nơi đổi và các giá trị hiệu lực bị ảnh hưởng.
-2. **`versions:commit` không phải Git commit**, `versions:revert` không phải rollback SCM release.
-3. **Build PASS là cần nhưng chưa đủ**: vẫn phải xác minh đúng module, đúng version, dependency graph, profiles và artifact phát hành.
+1. **Versions in XML play multiple roles**; identify where edits happen and which effective values are impacted.
+2. **`versions:commit` is not a Git commit**, and `versions:revert` does not roll back an SCM release.
+3. **A PASSING build is necessary but insufficient**: you must still verify exact modules, exact versions, dependency graph, profiles, and published artifacts.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- MojoHaus Versions Maven Plugin — `versions:set`, parameters và backups: https://www.mojohaus.org/versions/versions-maven-plugin/set-mojo.html
+- MojoHaus Versions Maven Plugin — `versions:set`, parameters, and backups: https://www.mojohaus.org/versions/versions-maven-plugin/set-mojo.html
 - MojoHaus Versions Maven Plugin — `versions:revert`: https://www.mojohaus.org/versions/versions-maven-plugin/revert-mojo.html
 - MojoHaus Versions Maven Plugin — `versions:commit`: https://www.mojohaus.org/versions/versions-maven-plugin/commit-mojo.html
 - MojoHaus Versions Maven Plugin — `versions:update-properties`: https://www.mojohaus.org/versions/versions-maven-plugin/update-properties-mojo.html

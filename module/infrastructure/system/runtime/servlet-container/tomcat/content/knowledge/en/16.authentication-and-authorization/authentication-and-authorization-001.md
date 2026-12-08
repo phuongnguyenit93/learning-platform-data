@@ -1,19 +1,19 @@
-# Container-managed security và bảo mật do ứng dụng quản lý
+# Container-Managed Security and Application-Managed Security
 
-Khi một client truy cập web application Java chạy trên **Apache Tomcat**, hệ thống phải trả lời hai câu hỏi khác nhau: **người gửi yêu cầu là ai?** và **người đó có được thực hiện hành động cụ thể không?** Câu thứ nhất là *authentication* (xác thực); câu thứ hai là *authorization* (phân quyền/kiểm soát quyền truy cập). Nếu không tách bạch hai bước này, một hệ thống có thể đăng nhập đúng nhưng vẫn để người dùng xem đơn hàng của người khác, hoặc chặn nhầm toàn bộ API sau khi tích hợp proxy.
+When a client accesses a Java web application running on **Apache Tomcat**, the system must answer two distinct questions: **who is sending the request?** and **is that requester permitted to perform a specific action?** The first question is *authentication*; the second is *authorization* (access control/permissions). Without separating these two steps, a system might authenticate a user properly yet still allow them to view another user's orders, or accidentally block an entire API after integrating a proxy.
 
-Tomcat hỗ trợ **container-managed security**: Servlet container quản lý một phần cơ chế đăng nhập, xác định `Principal`, ánh xạ role và thực thi những ràng buộc được khai báo trong deployment descriptor hoặc annotation. Một lựa chọn khác là **application-managed security**: ứng dụng hoặc framework (ví dụ Spring Security) kiểm soát authentication, session/token, quyền ở endpoint và quyền trên từng tài nguyên nghiệp vụ.
+Tomcat supports **container-managed security**: the Servlet container manages part of the login mechanism, establishes the `Principal`, maps roles, and enforces constraints declared in the deployment descriptor or annotations. Another option is **application-managed security**: the application or framework (for example, Spring Security) controls authentication, sessions/tokens, endpoint permissions, and permissions on individual business resources.
 
-Trong module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, thuộc chương **Xác thực và phân quyền**, bài này tập trung vào ranh giới trách nhiệm giữa Tomcat, ứng dụng Java, reverse proxy và hệ thống định danh; các cơ chế cấu hình tiêu biểu; những lỗi thường gặp; và cách chọn chiến lược có thể vận hành an toàn trong production.
+In the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module, under the **Authentication and Authorization** chapter, this lesson focuses on the boundary of responsibilities between Tomcat, the Java application, the reverse proxy, and the identity system; typical configuration mechanisms; common pitfalls; and how to choose a strategy that can be operated safely in production.
 
-## 1. Bốn lớp trong yêu cầu có bảo mật
+## 1. Four layers in a secured request
 
-Với một request tới `GET /orders/42`, một thiết kế đầy đủ thường kiểm tra:
+For a request to `GET /orders/42`, a complete design typically checks:
 
-1. **Transport security:** dữ liệu và thông tin xác thực có đi qua HTTPS đúng cách không?
-2. **Authentication:** ai là người dùng hoặc service đang gửi request? Chứng cứ là mật khẩu, session, chứng chỉ hay token nào?
-3. **Authorization:** principal đã xác thực có quyền truy cập endpoint và **đơn hàng số 42** không?
-4. **Audit/observability:** hệ thống có ghi lại quyết định, lỗi và request ID mà không làm lộ credential không?
+1. **Transport security:** do data and credentials travel properly over HTTPS?
+2. **Authentication:** who is the user or service sending the request? What evidence is used—password, session, certificate, or token?
+3. **Authorization:** does the authenticated principal have permission to access the endpoint and **order number 42**?
+4. **Audit/observability:** does the system record decisions, errors, and the request ID without leaking credentials?
 
 ~~~mermaid
 flowchart TD
@@ -29,75 +29,75 @@ flowchart TD
     S --> R[Response with safe audit fields]
 ~~~
 
-Mô hình trên chỉ là luồng logic. Nếu dùng Spring Security, phần xác thực và policy thường nằm trong filter chain của ứng dụng; nếu dùng container-managed, Tomcat Authenticator/Realm và security constraints tham gia sớm hơn. Cả hai đều cần kiểm tra quyền tại tầng nghiệp vụ khi endpoint truy cập dữ liệu cụ thể.
+The model above is only a logical flow. When using Spring Security, authentication and policy checks usually reside in the application's filter chain; when using container-managed security, Tomcat's Authenticator/Realm and security constraints participate earlier. Both require permission checks at the business layer when an endpoint accesses specific data.
 
-### 1.1. Authentication khác authorization
+### 1.1. Authentication differs from authorization
 
-| Khái niệm | Câu hỏi | Dữ liệu đầu vào | Ví dụ |
+| Concept | Question | Input data | Example |
 |---|---|---|---|
-| Authentication | Ai đang yêu cầu? | Credential, session, token, certificate | Người dùng được xác thực là `alice` |
-| Authorization | Được phép làm gì? | Principal, roles/scopes, resource, chính sách | `alice` được đọc đơn hàng thuộc tenant của mình |
-| Accounting/audit | Đã có hành động nào? | Principal, endpoint, kết quả, correlation ID | Ghi nhận hành động xem đơn hàng, không ghi mật khẩu |
-| Transport protection | Kênh truyền có được bảo vệ? | TLS, certificate, cấu hình proxy | Cookie/session không truyền trên kết nối không mã hóa |
+| Authentication | Who is making the request? | Credential, session, token, certificate | The user is authenticated as `alice` |
+| Authorization | What is allowed? | Principal, roles/scopes, resource, policy | `alice` is allowed to read orders belonging to her tenant |
+| Accounting/audit | What action occurred? | Principal, endpoint, outcome, correlation ID | Record the order view action without logging the password |
+| Transport protection | Is the channel protected? | TLS, certificate, proxy configuration | Cookies/sessions are not transmitted over an unencrypted connection |
 
-Một user có role `ADMIN` chưa chắc được xem tài nguyên của tenant khác. Ngược lại, một hệ thống có API key hợp lệ chưa chắc API key ấy được phép ghi dữ liệu. **Đã xác thực không đồng nghĩa được quyền truy cập mọi tài nguyên.**
+A user with the `ADMIN` role is not automatically allowed to view another tenant's resources. Conversely, a system with a valid API key does not necessarily mean that API key is permitted to write data. **Being authenticated does not mean being authorized to access every resource.**
 
-## 2. Hai mô hình quản lý security
+## 2. Two security management models
 
 ### 2.1. Container-managed security
 
-Ứng dụng khai báo URL cần bảo vệ, role nào có quyền và cơ chế đăng nhập; Tomcat thực thi chính sách qua Servlet container.
+The application declares the URLs to protect, which roles have access, and the login mechanism; Tomcat enforces the policy through the Servlet container.
 
-Các thành phần chính:
+Key components:
 
-- `WEB-INF/web.xml`: `security-constraint`, `login-config`, `security-role`, tùy chọn `security-role-ref`.
-- `@ServletSecurity`, `@HttpConstraint`, `@HttpMethodConstraint`: annotation security cho servlet theo phiên bản Servlet/Jakarta Servlet phù hợp.
-- Tomcat `Realm`: xác thực identity và lấy role từ user database, LDAP, JDBC hoặc nguồn khác.
-- Authenticator: cơ chế HTTP BASIC, FORM, CLIENT-CERT hoặc các cơ chế được hỗ trợ.
+- `WEB-INF/web.xml`: `security-constraint`, `login-config`, `security-role`, optional `security-role-ref`.
+- `@ServletSecurity`, `@HttpConstraint`, `@HttpMethodConstraint`: security annotations for servlets according to the appropriate Servlet/Jakarta Servlet version.
+- Tomcat `Realm`: authenticates identity and retrieves roles from a user database, LDAP, JDBC, or another source.
+- Authenticator: HTTP BASIC, FORM, CLIENT-CERT, or other supported mechanisms.
 - Servlet API: `HttpServletRequest.getUserPrincipal()`, `getRemoteUser()`, `isUserInRole()`, `authenticate()`, `login()`, `logout()`.
 
-Ưu điểm: chính sách URL/role đơn giản, tích hợp trực tiếp với Servlet API, thuận tiện cho WAR truyền thống được vận hành trong Tomcat tập trung.
+Advantages: simple URL/role policies, direct integration with the Servlet API, and convenient for traditional WARs operated in a centralized Tomcat environment.
 
-Giới hạn: các quyền theo object, tenant, owner, workflow hoặc policy động thường vượt phạm vi security constraint khai báo. Việc tích hợp OIDC/OAuth2, MFA, SSO hiện đại và token-based APIs thường dễ tổ chức hơn ở framework chuyên dụng hoặc identity gateway.
+Limitations: permissions by object, tenant, owner, workflow, or dynamic policies often exceed the scope of declarative security constraints. Integrating OIDC/OAuth2, MFA, modern SSO, and token-based APIs is usually easier to organize in a dedicated framework or identity gateway.
 
 ### 2.2. Application-managed security
 
-Ứng dụng hoặc framework xác thực request và áp dụng policy:
+The application or framework authenticates requests and applies policies:
 
-- Filter/interceptor xử lý session cookie, Bearer token hoặc API key.
-- Login/logout flows do ứng dụng và identity provider phối hợp.
-- User store hoặc token validation được cấu hình trong ứng dụng.
-- Endpoint-level permissions và business-level checks.
-- Policy theo tenant, resource ownership, scope, action, context.
+- Filters/interceptors handling session cookies, Bearer tokens, or API keys.
+- Login/logout flows coordinated between the application and an identity provider.
+- User store or token validation configured inside the application.
+- Endpoint-level permissions and business-level checks.
+- Policies based on tenant, resource ownership, scope, action, and context.
 
-Ví dụ: Spring Security có `SecurityFilterChain`, authentication providers, session policy, CSRF protections, method authorization và khả năng tích hợp OAuth2/OIDC resource server. Những khả năng này là của **framework và cấu hình ứng dụng**, không phải do Tomcat tự thực hiện.
+For example, Spring Security provides `SecurityFilterChain`, authentication providers, session policies, CSRF protections, method authorization, and OAuth2/OIDC resource server integration. These capabilities belong to the **framework and application configuration**, not to Tomcat itself.
 
-Ưu điểm: phù hợp chính sách phức tạp và tích hợp IAM hiện đại. Đổi lại, đội phát triển phải cấu hình, kiểm thử và cập nhật security stack đúng cách.
+Advantages: suitable for complex policies and modern IAM integration. In return, the development team must configure, test, and keep the security stack properly updated.
 
-### 2.3. Bảng so sánh
+### 2.3. Comparison table
 
-| Tiêu chí | Container-managed | Application-managed |
+| Criterion | Container-managed | Application-managed |
 |---|---|---|
-| Thành phần ra quyết định truy cập URL | Tomcat/Servlet security constraints | Filter chain, middleware hoặc framework |
-| Nguồn identity/role | Tomcat Realm | Authentication provider, IdP, user service |
-| Đăng nhập | BASIC, FORM, CLIENT-CERT và cơ chế container hỗ trợ | Form, session, OAuth2/OIDC, JWT, API key... tùy thiết kế |
-| Cấu hình chính | `web.xml`/annotation, Realm, Context/Host/Engine | Code và cấu hình framework |
-| Kiểm soát từng object/tenant | Vẫn cần nghiệp vụ | Thường tích hợp trực tiếp với business layer |
-| Tính portable | Declarative Servlet API khá portable; Realm riêng Tomcat thì không | Phụ thuộc framework và thư viện |
-| Cách vận hành | Realm, TLS, Container logs + application | Security filter, IdP, token/JWK, ứng dụng và container |
+| Component deciding URL access | Tomcat/Servlet security constraints | Filter chain, middleware, or framework |
+| Identity/role source | Tomcat Realm | Authentication provider, IdP, user service |
+| Login | BASIC, FORM, CLIENT-CERT, and container-supported mechanisms | Form, session, OAuth2/OIDC, JWT, API key, etc., depending on design |
+| Primary configuration | `web.xml`/annotations, Realm, Context/Host/Engine | Application code and framework configuration |
+| Per-object/tenant control | Still requires business logic | Typically integrated directly with the business layer |
+| Portability | Declarative Servlet API is fairly portable; Tomcat-specific Realms are not | Depends on framework and libraries |
+| Operations | Realm, TLS, Container logs + application | Security filter, IdP, tokens/JWK, application, and container |
 
-**Không mặc định phải kết hợp cả hai để “an toàn hơn”.** Hai lớp xác thực độc lập có thể tạo hai principal không đồng bộ, challenge lặp và logout không nhất quán. Nên xác định **một cơ chế authentication có thẩm quyền** cho từng loại request, rồi phân chia trách nhiệm authorization có chủ đích.
+**Do not assume combining both is automatically "more secure."** Two independent authentication layers can create two out-of-sync principals, repeated challenges, and inconsistent logout behavior. Establish **one authoritative authentication mechanism** per request type, then divide authorization responsibilities intentionally.
 
-## 3. Container-managed security hoạt động ra sao?
+## 3. How does container-managed security work?
 
-Với URL được bảo vệ bởi security constraint, quá trình thường gồm:
+For a URL protected by a security constraint, the process typically includes:
 
-1. Request đến Tomcat Connector và được ánh xạ tới web application.
-2. Container xác định security constraints nào áp dụng cho URL và HTTP method.
-3. Nếu cần identity mà request chưa được xác thực, Authenticator khởi động phương thức đăng nhập/challenge đã cấu hình.
-4. Realm xác minh credential và cung cấp thông tin principal/role theo implementation.
-5. Tomcat đối chiếu role trong `auth-constraint` với role của principal.
-6. Khi được phép, request vào Filter/Servlet; ứng dụng vẫn kiểm tra quyền cụ thể theo dữ liệu.
+1. The request arrives at the Tomcat Connector and is mapped to the web application.
+2. The container determines which security constraints apply to the URL and HTTP method.
+3. If an identity is required and the request is not yet authenticated, the Authenticator initiates the configured login/challenge mechanism.
+4. The Realm verifies credentials and provides principal/role information according to its implementation.
+5. Tomcat matches the roles in `auth-constraint` against the principal's roles.
+6. When permitted, the request enters the Filter/Servlet; the application still checks data-specific permissions.
 
 ~~~mermaid
 sequenceDiagram
@@ -123,11 +123,11 @@ sequenceDiagram
     end
 ~~~
 
-Lưu ý: phản hồi với user chưa đăng nhập không phải luôn là HTTP 401. BASIC có thể trả `401 WWW-Authenticate`; FORM thường dùng redirect/forward tới login page. Với CLIENT-CERT, thất bại có thể xảy ra ngay ở tầng TLS. Cần theo dõi flow của cơ chế thực tế thay vì ép mọi lỗi đăng nhập về một HTTP status.
+Note: the response for an unauthenticated user is not always HTTP 401. BASIC may return `401 WWW-Authenticate`; FORM usually redirects/forwards to a login page. With CLIENT-CERT, failures can occur at the TLS layer. Follow the flow of the actual mechanism instead of forcing every login failure into a single HTTP status.
 
-## 4. Cấu hình security-constraint, security-role và BASIC
+## 4. Configuring security-constraint, security-role, and BASIC
 
-Ví dụ một WAR dùng Jakarta Servlet 6.0, bảo vệ các URL quản trị bằng role `ADMIN`:
+Example of a WAR using Jakarta Servlet 6.0, protecting administrative URLs with the `ADMIN` role:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -160,38 +160,38 @@ Ví dụ một WAR dùng Jakarta Servlet 6.0, bảo vệ các URL quản trị b
 </web-app>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `url-pattern` chọn tài nguyên web cần bảo vệ, tương đối với Context path (không thêm `/orders` nếu WAR đã deploy ở `/orders`).
-- `auth-constraint` quy định role được phép, ở đây là `ADMIN`.
-- `security-role` khai báo role được ứng dụng sử dụng; user/role thực tế do Realm cung cấp.
-- `user-data-constraint` yêu cầu transport phù hợp. `CONFIDENTIAL` đòi kênh bảo mật theo cơ chế Servlet/container.
-- `login-config` chọn HTTP authentication mechanism; BASIC gửi challenge qua `WWW-Authenticate` khi cần.
+- `url-pattern` selects the web resources to protect, relative to the Context path (do not prepend `/orders` if the WAR is deployed at `/orders`).
+- `auth-constraint` specifies the permitted role, here `ADMIN`.
+- `security-role` declares the role used by the application; actual users/roles are supplied by the Realm.
+- `user-data-constraint` requires an appropriate transport. `CONFIDENTIAL` demands a secure channel according to Servlet/container rules.
+- `login-config` selects the HTTP authentication mechanism; BASIC sends a challenge via `WWW-Authenticate` when needed.
 
-Lệnh kiểm tra bằng curl trong môi trường test có TLS:
+Verification command using curl in a TLS-enabled test environment:
 
 ~~~bash
 curl -i https://app.example.test/orders/admin/status
 ~~~
 
-Với BASIC, client chưa cung cấp credential có thể nhận:
+With BASIC, a client that has not provided credentials may receive:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="Orders Administration"
 ~~~
 
-Sau đó client thử lại với credential hợp lệ:
+The client then retries with valid credentials:
 
 ~~~bash
 curl --user admin https://app.example.test/orders/admin/status
 ~~~
 
-`curl --user admin` có thể yêu cầu nhập password tương tác; không nên đặt mật khẩu thẳng trong command line vì có thể lộ qua history/process listings. HTTP Basic chỉ mã hóa Base64, **không mã hóa bí mật**; bắt buộc bảo vệ bằng HTTPS. Với các API mới, BASIC thường không phải lựa chọn ưu tiên khi đã có OIDC/token hoặc mTLS phù hợp.
+`curl --user admin` can prompt for the password interactively; do not put passwords directly on the command line because they can leak via history/process listings. HTTP Basic only Base64-encodes credentials—it **does not encrypt secrets**; HTTPS is mandatory. For newer APIs, BASIC is usually not the preferred choice when OIDC/tokens or mTLS are appropriate.
 
-### 4.1. Ràng buộc theo HTTP method
+### 4.1. Constraining by HTTP method
 
-Một `web-resource-collection` không chỉ giới hạn theo URL mà còn có thể quy định HTTP method hoặc method omission. Ví dụ một endpoint cho phép đọc công khai nhưng yêu cầu role để ghi cần chính sách phân biệt rõ.
+A `web-resource-collection` can restrict not only by URL but also by HTTP method or method omission. For example, an endpoint allowing public reads while requiring a role for writes needs a clearly differentiated policy.
 
 ~~~xml
 <security-constraint>
@@ -208,33 +208,33 @@ Một `web-resource-collection` không chỉ giới hạn theo URL mà còn có 
 </security-constraint>
 ~~~
 
-Điều này **chỉ** bảo vệ những method liệt kê. GET/HEAD/OPTIONS/PATCH và method khác có thể không chịu cùng constraint nếu không có ràng buộc bổ sung. Chỉ dùng giới hạn method khi đã định nghĩa đầy đủ chính sách cho mọi method được hỗ trợ; nếu cần mặc định từ chối, bảo vệ toàn bộ pattern và chỉ mở quyền theo thiết kế.
+This **only** protects the listed methods. GET/HEAD/OPTIONS/PATCH and other methods may not be subject to the same constraint unless additional constraints exist. Use method restrictions only when you have defined a complete policy for every supported method; if default-deny is needed, protect the entire pattern and open permissions only as designed.
 
-Các rule có thể được tổng hợp theo Servlet specification khi nhiều constraint cùng áp dụng. Không dựa vào “rule khai báo trước sẽ thắng” như kiểu firewall đơn giản; phải kiểm thử URL-method matrix thực tế trên Tomcat đích.
+Rules can be combined according to the Servlet specification when multiple constraints apply. Do not rely on "first declared rule wins" like a simple firewall; test the actual URL-method matrix on the target Tomcat instance.
 
-### 4.2. auth-constraint rỗng và không có auth-constraint
+### 4.2. Empty auth-constraint vs. omitted auth-constraint
 
-Phân biệt:
+Distinguish between:
 
 ~~~xml
-<!-- Có auth-constraint nhưng không khai role:
-     từ chối truy cập theo quy tắc Servlet. -->
+<!-- Has auth-constraint with no roles declared:
+     denies access according to Servlet rules. -->
 <auth-constraint />
 ~~~
 
-với một `security-constraint` **không có** `auth-constraint`: cấu hình đó không tự yêu cầu user thuộc role. Trường hợp thứ hai vẫn có thể yêu cầu transport (HTTPS) nhưng không đồng nghĩa endpoint đã được bảo vệ bằng authentication.
+and a `security-constraint` **without** an `auth-constraint`: that configuration does not itself require the user to belong to a role. The latter may still require transport protection (HTTPS) but does not mean the endpoint is protected by authentication.
 
-Không dùng cấu hình thiếu `auth-constraint` rồi cho rằng mọi route đã cần đăng nhập. Với chính sách “mọi user đã xác thực”, cần dùng cách biểu diễn được Servlet specification/phiên bản container hỗ trợ (ví dụ role đặc biệt nếu phù hợp), và kiểm tra trường hợp role được khai báo trùng tên đặc biệt.
+Do not use a configuration missing `auth-constraint` and assume every route now requires login. For an "any authenticated user" policy, use the representation supported by the Servlet specification/container version (such as the special role where appropriate), and check the case where a role is explicitly declared with that special name.
 
-### 4.3. Role naming và Principal
+### 4.3. Role naming and Principal
 
-Role names như `ADMIN`, `EDITOR`, `SUPPORT` chỉ là tên do ứng dụng và Realm thống nhất. Tomcat không tự hiểu role `ADMIN` đồng nghĩa mọi quyền nghiệp vụ. Một tài khoản cần được xác thực và được Realm trả về đúng role string.
+Role names such as `ADMIN`, `EDITOR`, and `SUPPORT` are simply names agreed upon by the application and the Realm. Tomcat does not automatically treat the `ADMIN` role as granting all business permissions. An account must be authenticated and have the exact role string returned by the Realm.
 
-Role nên có phạm vi và nghĩa rõ: `REPORT_READER` khác `BILLING_APPROVER`. Đừng tạo một role “superuser” rồi dùng nó cho mọi tích hợp nếu có thể phân tách quyền.
+Roles should have clear scope and meaning: `REPORT_READER` differs from `BILLING_APPROVER`. Avoid creating a single "superuser" role and reusing it across every integration when permissions can be separated.
 
-## 5. Tomcat Realm: nguồn identity và role
+## 5. Tomcat Realm: source of identities and roles
 
-**Realm** là thành phần của Tomcat dùng để hỗ trợ authentication và role lookup. Realm có thể được gắn ở cấp Engine, Host hoặc Context tùy cấu hình và nhu cầu chia sẻ identity giữa ứng dụng.
+A **Realm** is the Tomcat component used to support authentication and role lookup. A Realm can be attached at the Engine, Host, or Context level depending on configuration and whether identities are shared across applications.
 
 ~~~mermaid
 flowchart LR
@@ -247,23 +247,23 @@ flowchart LR
     SC --> SV[Servlet request]
 ~~~
 
-Một số implementation điển hình:
+Some typical implementations:
 
-| Realm | Dữ liệu và mục đích | Cân nhắc |
+| Realm | Data and purpose | Considerations |
 |---|---|---|
-| `UserDatabaseRealm` / `MemoryRealm` | Danh sách user/role trong Tomcat user database | Thuận tiện demo, quản trị nhỏ; không phải IAM hiện đại cho quy mô lớn |
-| `DataSourceRealm` | Đọc user/role từ database qua DataSource | Cần SQL schema đúng, pool, quyền DB tối thiểu và credential hashing |
-| `JDBCRealm` | Cơ chế JDBC truyền thống | Cân nhắc DataSource/pool và khuyến cáo của nhánh Tomcat |
-| `JNDIRealm` | Identity/role qua directory service như LDAP | Bảo vệ LDAP bằng TLS, mapping group, timeout và khả năng sẵn sàng |
-| `JAASRealm` | Tích hợp JAAS | Cần hiểu JAAS LoginModule, lifecycle và security context |
-| `CombinedRealm` | Kết hợp nhiều Realms | Cần thiết kế precedence, failure semantics và vận hành nhiều backend |
-| `LockOutRealm` | Bao bọc Realm để hạn chế brute-force theo cơ chế container | Không thay thế rate limiting và chống credential stuffing ở gateway/IdP |
+| `UserDatabaseRealm` / `MemoryRealm` | User/role list in Tomcat's user database | Convenient for demos and small admin setups; not a modern large-scale IAM |
+| `DataSourceRealm` | Reads users/roles from a database via DataSource | Requires proper SQL schema, pooling, least-privilege DB permissions, and credential hashing |
+| `JDBCRealm` | Legacy JDBC mechanism | Consider DataSource/pooling and Tomcat branch recommendations |
+| `JNDIRealm` | Identity/roles via a directory service such as LDAP | Protect LDAP with TLS, verify group mapping, timeouts, and availability |
+| `JAASRealm` | JAAS integration | Requires understanding JAAS LoginModule, lifecycle, and security context |
+| `CombinedRealm` | Combines multiple Realms | Requires designing precedence, failure semantics, and operating multiple backends |
+| `LockOutRealm` | Wraps a Realm to limit brute-force attempts at the container level | Does not replace rate limiting and credential-stuffing protection at the gateway/IdP |
 
-Tên implementation và thuộc tính cụ thể phụ thuộc phiên bản Tomcat. Hãy kiểm tra tài liệu Realm tương ứng trước khi triển khai.
+Exact implementation names and attributes depend on the Tomcat version. Check the corresponding Realm documentation before deploying.
 
-### 5.1. Ví dụ dùng user database cho phòng lab
+### 5.1. Example using a user database for a lab
 
-Tomcat có thể quản lý user và role trong `conf/tomcat-users.xml`. Ví dụ **chỉ dành cho môi trường test cô lập**:
+Tomcat can manage users and roles in `conf/tomcat-users.xml`. Example **for an isolated test environment only**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -275,29 +275,29 @@ Tomcat có thể quản lý user và role trong `conf/tomcat-users.xml`. Ví d�
 </tomcat-users>
 ~~~
 
-File này chỉ thể hiện relationship giữa user và role, không phải hướng dẫn lưu mật khẩu plaintext trong production. Với UserDatabaseRealm thường phải bảo đảm Realm và UserDatabase resource được cấu hình phù hợp trong Tomcat. Nên sử dụng identity store quản trị tập trung, password hashing tương thích Realm/credential handler, TLS, phân quyền file và cơ chế khóa tài khoản theo chính sách tổ chức.
+This file only illustrates the relationship between user and role, not a guide to storing plaintext passwords in production. With `UserDatabaseRealm`, ensure the Realm and UserDatabase resource are configured appropriately in Tomcat. Use a centrally managed identity store, password hashing compatible with the Realm/credential handler, TLS, file permissions, and account lockout aligned with organizational policy.
 
-Tài khoản bảo vệ **Tomcat Manager/Host Manager** có các role quản trị riêng (ví dụ `manager-gui`, `manager-script`); không trộn quyền vận hành container với role nghiệp vụ `ADMIN` của ứng dụng. Không cho phép tài khoản demo tiếp cận production.
+Accounts protecting **Tomcat Manager/Host Manager** have separate administrative roles (for example, `manager-gui`, `manager-script`); do not mix container operational permissions with the application's business `ADMIN` role. Never allow demo accounts to reach production.
 
-### 5.2. Realm không tự cung cấp kiểm tra quyền theo object
+### 5.2. A Realm does not automatically provide per-object permission checks
 
-Realm có thể xác định Alice sở hữu role `REPORT_READER`. Nhưng nó thường không biết đơn hàng số 42 thuộc tenant nào, hay báo cáo này có bị khóa bởi workflow hay không. Ngay cả khi URL được container cho phép, service phải kiểm tra quan hệ chủ sở hữu/tenant hoặc policy tương ứng trên dữ liệu.
+A Realm can determine that Alice holds the `REPORT_READER` role. However, it usually does not know which tenant order number 42 belongs to, or whether that report is locked by a workflow. Even when a URL is permitted by the container, the service must check ownership/tenant relationships or the corresponding policy on the data.
 
-### 5.3. Đặt Realm ở cấp nào?
+### 5.3. At which level should a Realm be placed?
 
-- **Context-level:** mỗi WAR có thể có chính sách hoặc kho user riêng; giảm phạm vi ảnh hưởng khi có nhiều ứng dụng khác nhau.
-- **Host-level:** nhiều Context dưới một Host có thể dùng cấu hình identity chung nếu phù hợp.
-- **Engine-level:** ảnh hưởng phạm vi rộng hơn; cần quản lý thay đổi nghiêm ngặt.
+- **Context-level:** each WAR can have its own policy or user store; reduces blast radius when multiple distinct applications exist.
+- **Host-level:** multiple Contexts under one Host can share a common identity configuration when appropriate.
+- **Engine-level:** wider scope of impact; requires strict change management.
 
-Đặt Realm lên cấp cao không đồng nghĩa các webapp tự động dùng chung session/login. Session thường gắn với từng Context, và SSO giữa ứng dụng cần cơ chế chủ động, ví dụ IdP hoặc hỗ trợ SSO cụ thể đã cấu hình.
+Placing a Realm at a higher level does not mean webapps automatically share sessions/logins. Sessions are typically bound per Context, and SSO across applications requires an explicit mechanism, such as an IdP or specifically configured SSO support.
 
-## 6. FORM authentication của Servlet container
+## 6. Servlet container FORM authentication
 
-Với ứng dụng có giao diện trình duyệt, container-managed `FORM` cho phép Tomcat xử lý một luồng đăng nhập dùng form, Realm và session.
+For browser-based applications, container-managed `FORM` authentication lets Tomcat handle a login flow using an HTML form, a Realm, and a session.
 
-### 6.1. Khai báo login-config
+### 6.1. Declaring login-config
 
-Trong `WEB-INF/web.xml`:
+In `WEB-INF/web.xml`:
 
 ~~~xml
 <security-role>
@@ -326,63 +326,63 @@ Trong `WEB-INF/web.xml`:
 </login-config>
 ~~~
 
-Trang login và trang lỗi phải có thể được container phục vụ cho người dùng chưa xác thực và không nằm trong nhánh bảo vệ dẫn tới lặp redirect/challenge. Với thiết kế thực tế, bố trí chúng ở nơi riêng và kiểm tra luồng từ request chưa có session, session hết hạn và login thất bại.
+The login page and error page must be servable by the container to unauthenticated users and must not sit inside a protected path that causes a redirect/challenge loop. In real designs, place them in a separate location and test flows starting without a session, with an expired session, and with failed logins.
 
-### 6.2. Form có tên tham số đặc biệt
+### 6.2. Form with special parameter names
 
-Ví dụ `login.jsp`:
+Example `login.jsp`:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <!DOCTYPE html>
-<html lang="vi">
-<head><meta charset="UTF-8"><title>Đăng nhập</title></head>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Sign In</title></head>
 <body>
     <form method="post"
           action="${pageContext.request.contextPath}/j_security_check">
-        <label for="username">Tài khoản</label>
+        <label for="username">Username</label>
         <input id="username" name="j_username"
                type="text" autocomplete="username" required>
-        <label for="password">Mật khẩu</label>
+        <label for="password">Password</label>
         <input id="password" name="j_password"
                type="password" autocomplete="current-password" required>
-        <button type="submit">Đăng nhập</button>
+        <button type="submit">Sign In</button>
     </form>
 </body>
 </html>
 ~~~
 
-Trong container-managed FORM, `j_security_check` và tên tham số `j_username`/`j_password` là hợp đồng với Authenticator. **Không phải tự viết một Servlet xử lý `j_security_check`** khi đã chọn cơ chế FORM tiêu chuẩn. Phần xác minh mật khẩu thuộc Realm.
+In container-managed FORM authentication, `j_security_check` and the parameter names `j_username`/`j_password` form the contract with the Authenticator. **You do not write your own Servlet to handle `j_security_check`** when using the standard FORM mechanism. Password verification belongs to the Realm.
 
-Mã trên chỉ minh họa phần FORM tối thiểu; trang production cần CSP, chống clickjacking, thông báo lỗi không tiết lộ sự tồn tại của tài khoản, rate limiting và chính sách bảo vệ login flow. Với HTML/JSP, luôn escape dữ liệu động theo ngữ cảnh và tránh đưa password vào log.
+The code above illustrates only the minimal FORM part; a production page needs CSP, clickjacking protection, error messages that do not reveal account existence, rate limiting, and policies protecting the login flow. With HTML/JSP, always contextually escape dynamic data and avoid writing passwords to logs.
 
-### 6.3. Saved request và session
+### 6.3. Saved requests and sessions
 
-Container FORM authentication có thể lưu thông tin request ban đầu, đưa người dùng tới trang login, rồi tiếp tục tới tài nguyên được bảo vệ sau khi xác thực thành công. Vì quá trình này có thể phụ thuộc session và request body, cần kiểm tra:
+Container FORM authentication can save the original request details, send the user to the login page, and then resume access to the protected resource after successful authentication. Because this process can depend on the session and request body, test:
 
-- Người dùng mở trang được bảo vệ trong nhiều tab.
-- Session hết hạn khi form login đang mở.
-- Request ban đầu là POST có body lớn hoặc streaming.
-- Load balancer chuyển request sang node khác.
-- Redirect quay lại đúng HTTPS URL sau reverse proxy.
+- Users opening protected pages in multiple tabs.
+- Session expiration while the login form is open.
+- Original requests that are POSTs with large bodies or streaming payloads.
+- A load balancer routing requests to a different node.
+- Redirecting back to the correct HTTPS URL behind a reverse proxy.
 
-Đừng mặc định FORM authentication phù hợp mọi REST API. Với API client kỳ vọng JSON, một login page HTML hoặc redirect `302` thường không phải hợp đồng phù hợp; cần chọn mechanism cho API riêng.
+Do not assume FORM authentication suits every REST API. For an API client expecting JSON, an HTML login page or `302` redirect is usually not an appropriate contract; choose a dedicated API mechanism instead.
 
-## 7. BASIC, DIGEST và CLIENT-CERT
+## 7. BASIC, DIGEST, and CLIENT-CERT
 
 ### 7.1. HTTP BASIC
 
-Với BASIC, client gửi credential trong `Authorization: Basic ...` và container kiểm tra qua Realm. Header dùng Base64 nên dễ khôi phục username/password nếu không có TLS.
+With BASIC, the client sends credentials in `Authorization: Basic ...` and the container validates them through the Realm. The header uses Base64, so username/password can easily be recovered without TLS.
 
-Sử dụng BASIC cho endpoint quản trị nội bộ hoặc tooling chỉ khi có lý do rõ ràng, TLS bắt buộc, credential được bảo vệ và có rate limiting. Không lưu password trong URL, log, tracing hoặc command line.
+Use BASIC for internal administrative endpoints or tooling only when there is a clear reason, TLS is mandatory, credentials are protected, and rate limiting is in place. Do not store passwords in URLs, logs, traces, or command lines.
 
 ### 7.2. HTTP DIGEST
 
-DIGEST là cơ chế authentication HTTP lịch sử có mô hình challenge/response, tránh gửi trực tiếp password như BASIC. Tuy nhiên, các thuật toán/cấu hình DIGEST truyền thống có hạn chế về khả năng tương thích và bảo mật; không nên xem DIGEST là phương án thay thế HTTPS. Kiểm tra Tomcat/JDK và cơ chế hash được hỗ trợ trước khi sử dụng. Với ứng dụng mới, thường ưu tiên TLS cùng cơ chế IAM hiện đại thay vì xây dựng login dựa vào DIGEST.
+DIGEST is a historical HTTP authentication mechanism using a challenge/response model to avoid sending the password directly like BASIC. However, traditional DIGEST algorithms and configurations have compatibility and security limitations; DIGEST should not be treated as a substitute for HTTPS. Check Tomcat/JDK and supported hash mechanisms before using it. For new applications, prefer TLS combined with modern IAM mechanisms instead of building login around DIGEST.
 
 ### 7.3. CLIENT-CERT
 
-CLIENT-CERT dựa trên chứng chỉ của client trong TLS để xác định identity. Tomcat phải có TLS Connector cấu hình xác minh client certificate, CA/truststore phù hợp và Realm có khả năng ánh xạ certificate thành principal/role.
+CLIENT-CERT relies on a client certificate in TLS to establish identity. Tomcat must have a TLS Connector configured to verify client certificates, an appropriate CA/truststore, and a Realm capable of mapping the certificate to a principal/role.
 
 ~~~mermaid
 flowchart LR
@@ -393,31 +393,31 @@ flowchart LR
     R --> S[Protected Servlet]
 ~~~
 
-Những yếu tố cần thiết:
+Necessary elements:
 
-- Xác minh chain và trust anchor; có kế hoạch revoke/rotation.
-- Phân biệt chứng chỉ client với chứng chỉ máy chủ.
-- Quy tắc mapping certificate subject/SAN sang user hoặc service identity.
-- Kiểm tra expiration, revocation policy và cấp quyền đúng phạm vi.
-- Nếu TLS kết thúc ở reverse proxy, không coi một header chứa tên certificate do client tự gửi là bằng chứng mTLS.
+- Verify the chain and trust anchor; maintain a revocation/rotation plan.
+- Distinguish client certificates from server certificates.
+- Rules for mapping certificate subject/SAN to a user or service identity.
+- Check expiration, revocation policy, and grant appropriately scoped permissions.
+- If TLS terminates at a reverse proxy, do not treat a client-supplied header containing a certificate name as proof of mTLS.
 
-Khi proxy xác minh mTLS và chuyển identity cho backend, phải thiết lập trust boundary: backend chỉ nhận traffic từ proxy đáng tin cậy, proxy loại bỏ header định danh do client tự cung cấp, và ứng dụng xác thực nguồn dữ liệu thay vì tin mọi `X-Client-Cert` hoặc `X-User`.
+When a proxy verifies mTLS and forwards the identity to the backend, a trust boundary must be established: the backend accepts traffic only from the trusted proxy, the proxy strips client-supplied identity headers, and the application validates the data source rather than trusting any arbitrary `X-Client-Cert` or `X-User`.
 
-## 8. Servlet API giúp ứng dụng biết user và role
+## 8. Servlet APIs that inform the application of user and role
 
-Khi container xác thực request, `HttpServletRequest` có các phương thức tiêu biểu:
+Once the container authenticates a request, `HttpServletRequest` provides typical methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getUserPrincipal()` | Principal của user hiện được container xác thực hoặc null nếu chưa xác thực |
-| `getRemoteUser()` | Tên user đã xác thực theo container hoặc null |
-| `getAuthType()` | Authentication mechanism được container ghi nhận |
-| `isUserInRole(String role)` | Kiểm tra user thuộc role logic được ứng dụng tham chiếu |
-| `authenticate(HttpServletResponse)` | Đề nghị container xác thực request theo mechanism hiện tại |
-| `login(username, password)` | Chương trình yêu cầu container đăng nhập theo cơ chế được hỗ trợ |
-| `logout()` | Thông báo container xóa ngữ cảnh xác thực của request theo contract Servlet |
+| `getUserPrincipal()` | Principal of the user currently authenticated by the container, or null if unauthenticated |
+| `getRemoteUser()` | Name of the user authenticated by the container, or null |
+| `getAuthType()` | Authentication mechanism recorded by the container |
+| `isUserInRole(String role)` | Checks whether the user belongs to a logical role referenced by the application |
+| `authenticate(HttpServletResponse)` | Requests the container to authenticate the request using the current mechanism |
+| `login(username, password)` | Programmatically asks the container to log in using a supported mechanism |
+| `logout()` | Notifies the container to clear the request's authentication context per the Servlet contract |
 
-### 8.1. Ví dụ đọc identity sau container authentication
+### 8.1. Example of reading identity after container authentication
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -449,11 +449,11 @@ public class MeServlet extends HttpServlet {
 }
 ~~~
 
-Đây là ví dụ đọc role cho mục đích học tập. Ứng dụng thực tế **không nên** trả toàn bộ identity/role, stack trace hoặc metadata bảo mật nhạy cảm cho người dùng chỉ để debug. Để chặn endpoint khi không có role, dùng declarative constraints hoặc một authorization check tường minh.
+This is an example of reading a role for learning purposes. Production applications **should not** return full identity/role details, stack traces, or sensitive security metadata to users just for debugging. To block an endpoint when a role is missing, use declarative constraints or an explicit authorization check.
 
-### 8.2. security-role-ref và role logic
+### 8.2. security-role-ref and logical roles
 
-Servlet có thể dùng `security-role-ref` để ánh xạ role được code gọi tới role thực của ứng dụng:
+A Servlet can use `security-role-ref` to map a role referenced in code to an actual application role:
 
 ~~~xml
 <servlet>
@@ -466,19 +466,19 @@ Servlet có thể dùng `security-role-ref` để ánh xạ role được code g
 </servlet>
 ~~~
 
-Trong Servlet này, `request.isUserInRole("reader")` được ánh xạ tới role `REPORT_READER` theo descriptor. Điều này hỗ trợ tái sử dụng Servlet với tên role logic khác nhau, nhưng phải kiểm tra mapping và khai báo role thực tế.
+Inside this Servlet, `request.isUserInRole("reader")` is mapped to the `REPORT_READER` role per the descriptor. This supports reusing a Servlet with different logical role names, though the mapping and actual role declarations must be verified.
 
-### 8.3. authenticate(), login() và logout()
+### 8.3. authenticate(), login(), and logout()
 
-`request.authenticate(response)` yêu cầu container thực hiện authentication nếu cần; có thể kích hoạt challenge hoặc login flow. Không gọi nó từ một response đã commit rồi kỳ vọng browser được chuyển tới login form một cách bình thường.
+`request.authenticate(response)` asks the container to perform authentication if needed; it may trigger a challenge or login flow. Do not call it on an already committed response and expect the browser to be redirected normally to a login form.
 
-`request.login(username, password)` không phải API đăng nhập vạn năng cho JWT/OIDC. Nó tương tác với container authentication/Realm theo Servlet contract và có thể thất bại khi cơ chế hiện tại không hỗ trợ hoặc request đã ở trạng thái không hợp lệ.
+`request.login(username, password)` is not a universal login API for JWT/OIDC. It interacts with container authentication/Realm according to the Servlet contract and can fail when the current mechanism does not support it or the request is in an invalid state.
 
-`request.logout()` xử lý authentication theo container; **không nhất thiết xóa mọi application session, token hoặc cookie**. Khi thiết kế logout với session, cần quyết định hủy session, xóa các cookie do ứng dụng quản lý, thu hồi refresh token nếu có và đồng bộ hành vi với identity provider. Đừng chỉ gọi `logout()` rồi mặc định mọi token bên ngoài cũng đã bị revoke.
+`request.logout()` handles container authentication; **it does not necessarily clear every application session, token, or cookie**. When designing session-based logout, decide how to invalidate the session, delete application-managed cookies, revoke refresh tokens if any, and synchronize behavior with the identity provider. Do not simply call `logout()` and assume all external tokens are revoked.
 
-## 9. Dùng annotation thay cho XML
+## 9. Using annotations instead of XML
 
-Servlet specification có các annotation mô tả constraint đối với Servlet:
+The Servlet specification provides annotations describing constraints on a Servlet:
 
 ~~~java
 import jakarta.servlet.annotation.HttpConstraint;
@@ -502,19 +502,19 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-Ý nghĩa: constraint mặc định áp dụng role `REPORT_READER`; POST có chính sách role `REPORT_EDITOR` theo annotation. Phải đọc cách constraint mặc định và method-specific được tổng hợp trong Servlet specification. Nếu cần yêu cầu HTTPS, có thể sử dụng `transportGuarantee` trong annotation hoặc khai báo `user-data-constraint` tương ứng.
+Meaning: the default constraint applies the `REPORT_READER` role; POST has the `REPORT_EDITOR` role policy per the annotation. Read how default and method-specific constraints are combined in the Servlet specification. If HTTPS is required, use `transportGuarantee` in the annotation or declare the corresponding `user-data-constraint`.
 
-**Chú ý:** Annotation `@ServletSecurity` này khác `@RolesAllowed` của các hệ thống method authorization khác. Tomcat thuần không tự thực thi mọi annotation security của Spring, CDI, EJB hoặc JAX-RS cho arbitrary service method chỉ vì thư viện annotation nằm trong classpath.
+**Note:** This `@ServletSecurity` annotation differs from `@RolesAllowed` in other method-authorization systems. Plain Tomcat does not automatically enforce arbitrary Spring, CDI, EJB, or JAX-RS security annotations on arbitrary service methods just because the annotation library is on the classpath.
 
-### 9.1. Annotation không bảo vệ mọi Filter và resource nghiệp vụ
+### 9.1. Annotations do not protect every Filter and business resource
 
-Annotation gắn với Servlet registration và URL mapping có quy tắc tương ứng. Nếu một Filter xử lý request trước Servlet, hoặc ứng dụng dispatch/forward tới một resource khác, phải kiểm tra chính sách được áp dụng ở đúng đường vào.
+Annotations attach to a Servlet registration and URL mapping according to their rules. If a Filter handles the request before the Servlet, or the application dispatches/forwards to another resource, verify that policy is applied at the proper entry point.
 
-Descriptor có thể override hoặc phối hợp với annotation theo quy tắc Servlet. Hãy tránh khai báo hai bộ chính sách mâu thuẫn ở XML và annotation rồi đoán kết quả; nên có bộ test security matrix bằng HTTP thực tế.
+The deployment descriptor can override or interact with annotations according to Servlet rules. Avoid declaring two conflicting sets of policies in XML and annotations and guessing the outcome; maintain a security matrix test suite using real HTTP requests.
 
-## 10. Application-managed security: phân chia các tầng
+## 10. Application-managed security: separating the layers
 
-Một kiến trúc phổ biến dùng framework security:
+A common architecture using a security framework:
 
 ~~~mermaid
 flowchart TD
@@ -527,9 +527,9 @@ flowchart TD
     SVC --> AUD[Audit decision]
 ~~~
 
-Chính sách ở filter chain thường trả lời "request này đã xác thực chưa?" và "role/scope nào được phép gọi route?". Service layer xác nhận "principal này được sửa đúng bản ghi này không?".
+Filter-chain policies typically answer "is this request authenticated?" and "which role/scope is allowed to call this route?". The service layer confirms "is this principal allowed to modify this specific record?".
 
-Ví dụ nghiệp vụ:
+Business logic example:
 
 ~~~java
 public final class OrderService {
@@ -548,25 +548,25 @@ public final class OrderService {
 }
 ~~~
 
-Đây là đoạn minh họa logic, không phải class đầy đủ có thể biên dịch nếu thiếu `OrderRepository`/`Order`/exception. Phần quan trọng là truy vấn/kiểm tra ràng buộc tenant tại tầng dữ liệu; không chỉ dùng role `USER` để cấp quyền đọc tất cả order.
+This snippet illustrates the logic; it is not a complete compilable class without `OrderRepository`/`Order`/the exception. The key part is querying/enforcing the tenant constraint at the data layer rather than relying solely on the `USER` role to grant access to all orders.
 
-Nếu tenant ID có thể đến từ header do client tự đặt, phải xác định tenant có thực sự thuộc principal đã được xác thực. Không dùng `X-Tenant-Id` như nguồn tin cậy nếu không có ràng buộc hoặc cơ chế xác thực/authorization đi kèm.
+If a tenant ID can arrive from a client-supplied header, verify that the tenant genuinely belongs to the authenticated principal. Never treat `X-Tenant-Id` as a trusted source without accompanying binding or authentication/authorization checks.
 
-### 10.1. Principal của framework có thể khác Principal của container
+### 10.1. Framework Principal may differ from container Principal
 
-Khi ứng dụng dùng Spring Security hoặc một filter tùy biến, identity có thể được lưu trong framework security context. `request.getUserPrincipal()` có thể được framework wrap/integrate hoặc không, tùy cấu hình. Không suy luận Tomcat Realm đã xác thực token chỉ vì Controller thấy framework Authentication.
+When an application uses Spring Security or a custom filter, identity may be stored in the framework's security context. `request.getUserPrincipal()` may or may not be wrapped/integrated by the framework depending on configuration. Do not infer that Tomcat's Realm verified a token simply because a Controller sees a framework Authentication object.
 
-Ngược lại, container-managed BASIC/FORM không tự tạo `SecurityContextHolder` của Spring Security theo mọi cấu hình. Nếu phải tích hợp cả hai, cần xác định một nguồn principal chính, cách chuyển context và thử nghiệm cả login, logout, error, async, forward.
+Conversely, container-managed BASIC/FORM does not automatically populate Spring Security's `SecurityContextHolder` under every configuration. If both must be integrated, designate one primary principal source, define how context is bridged, and test login, logout, error, async, and forward flows.
 
-### 10.2. Đừng tự viết crypto/security framework khi không cần
+### 10.2. Do not write a crypto/security framework from scratch unnecessarily
 
-Ứng dụng có thể dùng Filter để bảo vệ route, nhưng xây từ đầu cơ chế hash password, token signing, session fixation protection, CSRF, cookie policy và key rotation là công việc rủi ro. Nên dùng thư viện/framework được duy trì và IdP thích hợp, cùng cấu hình bảo mật được kiểm thử.
+An application can use a Filter to protect routes, but building password hashing, token signing, session fixation protection, CSRF, cookie policies, and key rotation from scratch is risky. Use well-maintained libraries/frameworks and an appropriate IdP with tested security configurations.
 
-Một Filter tự đọc `Authorization` rồi so sánh chuỗi token với giá trị trong file cấu hình không phải thiết kế đủ để vận hành production. Cần quản lý secret, thời hạn, rotation, revocation hoặc scope policy, logging an toàn và kiểm soát brute force/replay.
+A custom Filter that reads `Authorization` and compares a token string against a value in a configuration file is not a production-ready design. You need secret management, expiration, rotation, revocation or scope policies, safe logging, and brute-force/replay controls.
 
-## 11. Ví dụ Spring Security bảo vệ URL và role
+## 11. Spring Security example protecting URLs and roles
 
-Ví dụ cho ứng dụng Spring Boot tương thích Spring Security hiện đại:
+Example for a Spring Boot application compatible with modern Spring Security:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -593,100 +593,100 @@ public class WebSecurityConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa **quy tắc URL**, chưa có user store, password encoder, session management và trang login sản phẩm. Cần dependency Spring Security và authentication provider phù hợp. Cách viết API lambda và method signature phải đối chiếu phiên bản Spring Security thực tế.
+This configuration only illustrates **URL rules**; it does not include a user store, password encoder, session management, or production login page. Appropriate Spring Security dependencies and authentication providers are required. Lambda syntax and method signatures must be checked against the actual Spring Security version.
 
-`hasRole("ADMIN")` trong Spring Security theo convention phổ biến yêu cầu authority `ROLE_ADMIN`; điều này **không đương nhiên tương đương** tên role `ADMIN` của Tomcat Realm. `hasAuthority("ADMIN")` là cách kiểm tra chuỗi authority chính xác, khi chính sách cố tình dùng tên đó. Phải chuẩn hóa mapping giữa nhóm IdP, role của container và authority trong framework.
+`hasRole("ADMIN")` in Spring Security, by common convention, requires the `ROLE_ADMIN` authority; this is **not automatically equivalent** to the Tomcat Realm role name `ADMIN`. `hasAuthority("ADMIN")` checks the exact authority string when the policy intentionally uses that name. Standardize the mapping across IdP groups, container roles, and framework authorities.
 
-Điểm cần học từ ví dụ:
+Key takeaways from the example:
 
-- Route public được mở có chủ đích; các route khác `denyAll()` khi chưa có rule.
-- `/admin/**` yêu cầu role tương ứng.
-- `/reports/**` yêu cầu authenticated user, nhưng service vẫn phải kiểm tra quyền report cụ thể.
-- Login/logout do framework xử lý; không đồng thời khai báo FORM container riêng cho cùng flow nếu không có thiết kế tích hợp.
+- Public routes are opened intentionally; all other routes default to `denyAll()` unless explicitly permitted.
+- `/admin/**` requires the corresponding role.
+- `/reports/**` requires an authenticated user, yet the service must still verify permissions on the specific report.
+- Login/logout are handled by the framework; do not simultaneously declare a separate container FORM login for the same flow without an integration design.
 
-### 11.1. Spring Security filter không thay thế container TLS
+### 11.1. A Spring Security filter does not replace container TLS
 
-Framework có thể buộc request HTTPS theo cấu hình của nó, nhưng TLS handshake, certificate chain, reverse proxy và trust boundary vẫn do Tomcat/hạ tầng vận hành. Cần hiểu cả phần ứng dụng và Connector/proxy.
+The framework can require HTTPS requests via its configuration, but the TLS handshake, certificate chain, reverse proxy, and trust boundary remain operated by Tomcat/infrastructure. Understand both the application side and the Connector/proxy side.
 
-### 11.2. Không tắt CSRF chỉ vì ví dụ dùng REST
+### 11.2. Do not disable CSRF just because an example uses REST
 
-Ứng dụng dùng session cookie trong browser thường cần CSRF protection cho thao tác thay đổi trạng thái. Chỉ cân nhắc vô hiệu hóa CSRF ở API stateless khi xác thực thực sự không dựa trên credential được browser tự động gắn và đã phân tích rủi ro CSRF của toàn bộ endpoint. Với ứng dụng vừa phục vụ browser vừa phục vụ machine-to-machine, tách security filter chains/policies theo luồng nếu framework hỗ trợ.
+Applications using browser session cookies typically need CSRF protection for state-changing operations. Consider disabling CSRF on stateless APIs only when authentication genuinely does not rely on credentials automatically attached by the browser and after analyzing CSRF risks across all endpoints. For applications serving both browsers and machine-to-machine clients, separate security filter chains/policies per flow if supported by the framework.
 
-## 12. Session-based authentication và các rủi ro
+## 12. Session-based authentication and its risks
 
-Với FORM login hoặc framework dựa trên session, server liên hệ request hiện tại với một session. Trình duyệt thường mang session identifier qua cookie `JSESSIONID` hoặc cookie khác do framework cung cấp.
+With FORM login or a session-based framework, the server associates the current request with a session. Browsers typically carry the session identifier via the `JSESSIONID` cookie or another framework-provided cookie.
 
-### 12.1. Cookie không phải bản thân identity
+### 12.1. A cookie is not the identity itself
 
-Session cookie thường chỉ là một khóa tham chiếu tới trạng thái session trên server. Nó vẫn là **bearer secret**: ai sở hữu khóa hợp lệ có thể chiếm quyền phiên nếu không có biện pháp bổ sung. Vì vậy:
+A session cookie is usually just a key referencing server-side session state. It remains a **bearer secret**: anyone holding a valid key can hijack the session if no additional controls exist. Therefore:
 
-- Bật `Secure` khi chỉ phục vụ HTTPS.
-- Bật `HttpOnly` để giảm khả năng JavaScript truy cập cookie (không thay thế phòng chống XSS).
-- Cân nhắc `SameSite` phù hợp với flow login, CSRF và cross-site use cases.
-- Giới hạn `Path`/`Domain` đúng phạm vi, tránh chia sẻ rộng ngoài nhu cầu.
-- Rotate/change session ID sau khi xác thực hoặc thay đổi mức đặc quyền.
-- Timeout session và vô hiệu session phù hợp với mức rủi ro.
-- Không log cookie hoặc session identifier.
+- Enable `Secure` when serving strictly over HTTPS.
+- Enable `HttpOnly` to reduce JavaScript access to the cookie (does not replace XSS prevention).
+- Choose `SameSite` appropriately for login flows, CSRF, and cross-site use cases.
+- Scope `Path`/`Domain` tightly, avoiding overly broad sharing.
+- Rotate/change the session ID after authentication or privilege changes.
+- Configure session timeout and invalidation aligned with risk level.
+- Never log cookies or session identifiers.
 
-Tomcat và framework hỗ trợ nhiều thuộc tính cookie và cơ chế đổi session ID, nhưng cách cấu hình chi tiết khác theo phiên bản. Kiểm tra `CookieProcessor`, session configuration và security framework trước khi copy một snippet bất kỳ.
+Tomcat and frameworks support various cookie attributes and session ID rotation mechanisms, though configuration details vary by version. Check `CookieProcessor`, session configuration, and your security framework before copying any snippet.
 
 ### 12.2. Session fixation
 
-Session fixation xảy ra khi attacker khiến nạn nhân dùng session ID attacker đã biết, rồi ứng dụng giữ nguyên ID đó sau đăng nhập. Biện pháp điển hình là **đổi session ID sau authentication thành công**, ví dụ bằng `HttpServletRequest.changeSessionId()` trong flow do ứng dụng quản lý và khi đang có session hợp lệ.
+Session fixation occurs when an attacker tricks a victim into using a session ID known to the attacker, and the application retains that same ID after login. A standard mitigation is **changing the session ID after successful authentication**, for example via `HttpServletRequest.changeSessionId()` in an application-managed flow when a valid session exists.
 
-Không gọi `changeSessionId()` liên tục trên mọi request: làm thế gây overhead và ảnh hưởng concurrent request. Container-managed authenticator và framework thường có biện pháp session fixation riêng; hãy xác minh cấu hình thực tế thay vì tự áp dụng chồng chéo.
+Do not call `changeSessionId()` repeatedly on every request: doing so adds overhead and disrupts concurrent requests. Container-managed authenticators and frameworks often include their own session fixation protections; verify the actual configuration instead of layering redundant calls.
 
-### 12.3. Logout và session invalidation
+### 12.3. Logout and session invalidation
 
-Một flow logout dựa trên session có thể bao gồm:
+A session-based logout flow may include:
 
-1. Gọi cơ chế logout của đúng authentication layer.
-2. Hủy `HttpSession` nếu phù hợp và xóa security context.
-3. Xóa cookie ứng dụng với cùng Path/Domain/SameSite khi cần.
-4. Thu hồi hoặc đánh dấu refresh token hết hiệu lực nếu có.
-5. Điều hướng tới trang phù hợp mà không tiết lộ dữ liệu nội bộ.
+1. Invoking the logout mechanism of the appropriate authentication layer.
+2. Invalidating the `HttpSession` if appropriate and clearing the security context.
+3. Deleting application cookies using matching Path/Domain/SameSite when needed.
+4. Revoking or marking refresh tokens expired if applicable.
+5. Redirecting to an appropriate page without exposing internal data.
 
-`session.invalidate()` chỉ tác động session ở Context; không tự đăng xuất khỏi IdP trung tâm hoặc vô hiệu hóa access token đã phát hành ngoài ứng dụng.
+`session.invalidate()` only affects the session in that Context; it does not automatically log the user out of a central IdP or revoke access tokens issued outside the application.
 
 ### 12.4. Multi-node Tomcat
 
-Với nhiều node sau load balancer, session-based authentication cần kế hoạch cho sticky session, replication hoặc external session store. Nếu request đăng nhập trên node A rồi request tiếp theo đến node B không có state tương ứng, người dùng có thể bị yêu cầu đăng nhập lại.
+With multiple nodes behind a load balancer, session-based authentication requires a plan for sticky sessions, replication, or an external session store. If a login request lands on node A and the next request hits node B without the corresponding state, the user may be prompted to log in again.
 
-Không nhầm đồng bộ session với đồng bộ Realm user/role: hai vấn đề khác nhau. Tập trung hóa danh tính không tự động đồng bộ session của mọi WAR.
+Do not confuse session synchronization with Realm user/role synchronization: they are two distinct concerns. Centralizing identity does not automatically synchronize sessions across WARs.
 
-## 13. Token-based authentication: JWT, opaque token và OAuth2/OIDC
+## 13. Token-based authentication: JWTs, opaque tokens, and OAuth2/OIDC
 
-Ứng dụng API thường sử dụng `Authorization: Bearer <token>`. Token có thể là JWT tự chứa claims hoặc opaque token cần introspection. Những token này **không tự được xác minh bởi Tomcat Realm mặc định chỉ vì có header Authorization**. Việc xác minh thuộc ứng dụng/framework, gateway hoặc thành phần tích hợp chuyên dụng.
+API applications commonly use `Authorization: Bearer <token>`. A token may be a self-contained JWT with claims or an opaque token requiring introspection. These tokens **are not automatically verified by the default Tomcat Realm merely because an Authorization header is present**. Verification belongs to the application/framework, gateway, or a dedicated integration component.
 
-### 13.1. Kiểm tra JWT đúng cách
+### 13.1. Validating JWTs properly
 
-Nếu framework làm resource server, cần cấu hình các kiểm tra thích hợp:
+If the framework acts as a resource server, configure appropriate checks:
 
-- Chữ ký bằng thuật toán được cho phép; không tin thuật toán từ token một cách vô điều kiện.
-- Key/JWK lấy từ issuer tin cậy và kế hoạch rotation.
-- `iss` (issuer) và `aud` (audience) đúng service đích.
-- `exp`, `nbf`, thời gian và clock skew phù hợp.
-- Scope/role từ claim đã được xác minh và có mapping policy rõ ràng.
-- Giới hạn token type, token lifetime, yêu cầu `jti`/replay policy khi nghiệp vụ cần.
-- Không hiển thị token trong log, URL hoặc thông báo lỗi.
+- Signature using an allowed algorithm; do not unconditionally trust the algorithm header from the token.
+- Keys/JWKs fetched from a trusted issuer with a rotation plan.
+- `iss` (issuer) and `aud` (audience) matching the target service.
+- `exp`, `nbf`, time, and appropriate clock skew.
+- Verified scopes/roles from claims with a clear mapping policy.
+- Token type limits, token lifetime limits, and `jti`/replay policies where required by business logic.
+- Never expose tokens in logs, URLs, or error messages.
 
-Đừng đọc Base64 payload JWT rồi coi mọi claim là thật. **Decode không phải verify**. Cũng không nên dùng JWT do một IdP phát hành cho service khác chỉ vì signature hợp lệ; phải kiểm tra audience và issuer.
+Do not decode a JWT Base64 payload and treat its claims as true. **Decoding is not verifying.** Also do not accept a JWT issued by an IdP for a different service solely because the signature is valid; verify audience and issuer.
 
-### 13.2. Opaque token
+### 13.2. Opaque tokens
 
-Với opaque token, ứng dụng thường cần gọi introspection endpoint hoặc cơ chế xác minh từ authorization server. Phải thiết kế timeout, cache ngắn có kiểm soát, khả năng revoke và phản ứng khi IdP không sẵn sàng. Nếu không thể xác minh token, cần **fail closed** cho endpoint bảo vệ, không tự động biến thành anonymous success.
+With opaque tokens, the application typically calls an introspection endpoint or verification mechanism at the authorization server. Design timeouts, controlled short-lived caching, revocation handling, and fallback behavior when the IdP is unavailable. If a token cannot be verified, **fail closed** for protected endpoints rather than degrading into anonymous success.
 
-### 13.3. OAuth2 và OIDC không đồng nghĩa
+### 13.3. OAuth2 and OIDC are not synonymous
 
-OAuth2 chủ yếu là framework ủy quyền truy cập; OpenID Connect bổ sung identity layer và ID token. Một ID token dùng để xác định login của client **không mặc định** là access token hợp lệ để gọi mọi API. Resource server phải nhận đúng token dành cho nó và xác minh theo hợp đồng với IdP.
+OAuth2 is primarily an authorization delegation framework; OpenID Connect adds an identity layer and the ID token. An ID token used to confirm client login **is not by default** a valid access token for calling every API. A resource server must receive the token intended for it and validate it according to its IdP contract.
 
-Tránh tự viết flow OAuth2/OIDC; dùng thư viện đã hỗ trợ PKCE, state/nonce, redirect URI validation, discovery, JWK rotation và logout/session policy phù hợp. Với web application, cookie/session ở BFF có thể thích hợp hơn việc giữ long-lived tokens trong trình duyệt.
+Avoid writing OAuth2/OIDC flows by hand; use libraries supporting PKCE, state/nonce, redirect URI validation, discovery, JWK rotation, and proper logout/session policies. For web applications, cookies/sessions in a BFF may be preferable to holding long-lived tokens in the browser.
 
-## 14. Authorization theo URL không thay thế authorization theo đối tượng
+## 14. URL-level authorization does not replace object-level authorization
 
-Giả sử `GET /orders/42` yêu cầu role `ORDER_READER`. Container hoặc framework có thể xác định user thuộc role đó, nhưng vẫn chưa trả lời **đơn hàng 42 thuộc người dùng hoặc tenant nào**.
+Suppose `GET /orders/42` requires the `ORDER_READER` role. The container or framework can establish that the user holds that role, but it still has not answered **which user or tenant owns order 42**.
 
-Đây là trường hợp thường dẫn tới lỗi *Broken Object Level Authorization* (BOLA/IDOR). Người dùng A đổi ID từ 42 sang 43 và vô tình xem được đơn hàng của B nếu ứng dụng chỉ kiểm tra role ở URL.
+This gap commonly leads to *Broken Object Level Authorization* (BOLA/IDOR). User A changes the ID from 42 to 43 and inadvertently reads user B's order if the application only checks roles at the URL level.
 
 ~~~mermaid
 flowchart TD
@@ -697,14 +697,14 @@ flowchart TD
     C -->|Yes| E[Read order and return permitted fields]
 ~~~
 
-Chính sách thường phải tính cả:
+Policies typically must account for:
 
-- **Subject:** principal, tenant, nhóm, trạng thái tài khoản, delegation.
+- **Subject:** principal, tenant, groups, account status, delegation.
 - **Action:** read, create, update, delete, approve, export.
-- **Resource:** loại đối tượng, owner, tenant, classification, trạng thái.
-- **Environment:** thời gian, kênh truy cập, network trust, MFA assurance nếu hệ thống yêu cầu.
+- **Resource:** object type, owner, tenant, classification, status.
+- **Environment:** time, access channel, network trust, MFA assurance if required.
 
-Không chỉ dựa vào role để xác định quyền ở cấp hàng dữ liệu. Khi thao tác viết, đưa điều kiện owner/tenant vào query hoặc transaction nếu cần chống race:
+Do not rely solely on roles to determine row-level data permissions. For write operations, embed owner/tenant conditions into the query or transaction when race protection is needed:
 
 ~~~sql
 UPDATE orders
@@ -714,36 +714,36 @@ WHERE id = ?
   AND status = 'DRAFT';
 ~~~
 
-Kiểm tra số dòng cập nhật. Nếu bằng 0, có thể resource không tồn tại, không thuộc tenant hoặc không còn trạng thái hợp lệ; quyết định response phải theo chính sách bảo mật và UX. Với nghiệp vụ quan trọng, dùng transaction, locking hoặc optimistic versioning để bảo vệ quyền và dữ liệu trước các cập nhật đồng thời.
+Check the updated row count. If it is 0, the resource may not exist, may not belong to the tenant, or may no longer be in a valid state; choose the response according to your security policy and UX. For critical operations, use transactions, locking, or optimistic versioning to protect permissions and data against concurrent updates.
 
-### 14.1. 404 hay 403 khi object không thuộc user?
+### 14.1. 404 or 403 when an object does not belong to the user?
 
-`403 Forbidden` diễn tả principal không được phép; `404 Not Found` có thể được dùng để tránh lộ sự tồn tại của object trong API đa tenant. Cách chọn phụ thuộc hợp đồng API và mô hình threat. Dù trả status nào, backend vẫn phải **không trả dữ liệu của người khác** và không để response time/error body tiết lộ quá nhiều thông tin.
+`403 Forbidden` indicates the principal is not permitted; `404 Not Found` may be used to avoid leaking object existence in multi-tenant APIs. The choice depends on the API contract and threat model. Regardless of the status returned, the backend must **never return another party's data** and must not allow response times or error bodies to leak excessive information.
 
-### 14.2. Authorization trong service layer
+### 14.2. Authorization in the service layer
 
-Nên đưa policy quan trọng vào service/use case, không chỉ Controller. Nếu cùng nghiệp vụ được gọi qua HTTP, scheduled job, messaging hoặc internal API, một rule chỉ nằm ở web filter có thể bị bỏ qua. Thiết kế một policy service hoặc use case boundary có input principal đã được xác thực rõ ràng.
+Place critical policies in the service/use-case layer, not only in the Controller. If the same business operation is invoked via HTTP, scheduled jobs, messaging, or internal APIs, a rule living only in a web filter can be bypassed. Design a policy service or use-case boundary that explicitly takes an authenticated principal as input.
 
-## 15. HTTPS, reverse proxy và security transport boundary
+## 15. HTTPS, reverse proxies, and the security transport boundary
 
-Trong production, request có thể đi qua:
+In production, requests may traverse:
 
 ~~~text
 Browser --HTTPS--> Load balancer / reverse proxy --HTTP or HTTPS--> Tomcat
 ~~~
 
-Ở mô hình TLS termination tại proxy, Tomcat có thể nhận HTTP từ proxy dù browser dùng HTTPS. Nếu cấu hình `CONFIDENTIAL` nhưng Tomcat không nhận biết request bên ngoài vốn là HTTPS, nó có thể redirect không cần thiết, tạo vòng lặp hoặc tạo URL sai scheme.
+In a TLS termination model at the proxy, Tomcat may receive HTTP from the proxy even though the browser used HTTPS. If `CONFIDENTIAL` is configured but Tomcat does not recognize that the external request was HTTPS, it may redirect unnecessarily, enter a loop, or generate URLs with the wrong scheme.
 
-### 15.1. Quyền tin các forwarded headers
+### 15.1. Trusting forwarded headers
 
-Các header như `X-Forwarded-For`, `X-Forwarded-Proto` hoặc chuẩn `Forwarded` là **dữ liệu do một hop khác gửi**. Chúng chỉ đáng tin khi:
+Headers like `X-Forwarded-For`, `X-Forwarded-Proto`, or the standard `Forwarded` header are **data sent by another hop**. They are trustworthy only when:
 
-1. Tomcat backend không cho client công khai kết nối trực tiếp bỏ qua proxy.
-2. Proxy loại bỏ hoặc ghi đè các forwarded headers từ client chưa tin cậy.
-3. Tomcat chỉ tin những proxy/IP được quản trị cho việc áp dụng header.
-4. Lớp network giữa proxy và backend được bảo vệ phù hợp với threat model.
+1. The Tomcat backend does not allow public clients to connect directly bypassing the proxy.
+2. The proxy strips or overwrites forwarded headers sent by untrusted clients.
+3. Tomcat trusts only managed proxy/IP addresses for applying those headers.
+4. The network layer between proxy and backend is protected appropriately for the threat model.
 
-Tomcat có `RemoteIpValve` hỗ trợ diễn giải một số header từ trusted proxy. Ví dụ minh họa:
+Tomcat provides `RemoteIpValve` to interpret certain headers from trusted proxies. Illustrative example:
 
 ~~~xml
 <Valve className="org.apache.catalina.valves.RemoteIpValve"
@@ -753,51 +753,51 @@ Tomcat có `RemoteIpValve` hỗ trợ diễn giải một số header từ trust
        internalProxies="10\.0\.0\.15" />
 ~~~
 
-Địa chỉ proxy là ví dụ, cần thay bằng tập IP thực tế và bảo đảm regex đúng. Đừng copy một regex quá rộng rồi tin mọi `X-Forwarded-Proto: https` do người dùng tự gửi. Các cấu hình Connector như `proxyName`, `proxyPort`, `scheme`, `secure` cũng có mục đích khác; chọn đúng cơ chế theo topology thay vì bật tất cả.
+The proxy address is an example; replace it with the actual IP set and verify the regex is accurate. Do not copy an overly broad regex and end up trusting any user-forged `X-Forwarded-Proto: https`. Connector settings like `proxyName`, `proxyPort`, `scheme`, and `secure` serve other purposes; choose the right mechanism for your topology rather than enabling everything.
 
-### 15.2. HSTS, certificate và truststore
+### 15.2. HSTS, certificates, and truststores
 
-- Với public HTTPS, quản lý certificate và private key an toàn; tự động renew và kiểm tra ngày hết hạn.
-- Cân nhắc HTTP Strict Transport Security (HSTS) sau khi **toàn bộ domain/subdomain liên quan** thực sự hỗ trợ HTTPS; áp dụng sai có thể khóa người dùng vào endpoint lỗi.
-- Với mTLS, truststore và certificate mapping phải được quản lý, kiểm tra revocation/rotation.
-- Kiểm tra các link và redirect sau login luôn dùng scheme/host hợp lệ.
-- Không log Authorization header, cookie, session ID hoặc client certificate đầy đủ.
+- For public HTTPS, manage certificates and private keys securely; automate renewal and monitor expiration dates.
+- Consider HTTP Strict Transport Security (HSTS) only after **every related domain/subdomain** genuinely supports HTTPS; misconfiguration can lock users into broken endpoints.
+- For mTLS, manage truststores and certificate mappings, checking revocation/rotation.
+- Verify post-login links and redirects always use valid schemes and hosts.
+- Do not log full Authorization headers, cookies, session IDs, or client certificates.
 
-`transport-guarantee=CONFIDENTIAL` có thể hỗ trợ yêu cầu kết nối bảo mật theo Servlet container, nhưng nó không tự cấu hình một TLS Connector, certificate hợp lệ và trust boundary giữa các hop. Container security phải đi cùng vận hành TLS.
+`transport-guarantee=CONFIDENTIAL` can help enforce secure connections at the Servlet container level, but it does not automatically configure a TLS Connector, valid certificates, and trust boundaries across hops. Container security must go hand in hand with TLS operations.
 
-## 16. CSRF, XSS, CORS và các biện pháp liên quan
+## 16. CSRF, XSS, CORS, and related protections
 
-### 16.1. CSRF với cookie-based authentication
+### 16.1. CSRF with cookie-based authentication
 
-Nếu browser tự gửi session cookie trong request, một site khác có thể cố khiến browser thực hiện request thay đổi trạng thái. Các biện pháp thường là:
+If the browser automatically sends a session cookie with requests, another site might trick the browser into issuing state-changing requests. Typical mitigations include:
 
-- CSRF token gắn với session/request và được server xác minh.
-- SameSite cookie phù hợp, không dùng làm biện pháp duy nhất trong mọi flow.
-- Kiểm tra Origin/Referer ở những điểm thích hợp.
-- Không sử dụng GET cho thao tác thay đổi dữ liệu.
-- Giới hạn content type và CORS theo use case.
+- CSRF tokens bound to the session/request and verified by the server.
+- Appropriate `SameSite` cookie attributes, not used as the sole defense in all flows.
+- Checking `Origin`/`Referer` where appropriate.
+- Never using GET for state-changing operations.
+- Restricting content types and CORS according to the use case.
 
-Không giả định container-managed FORM tự mang đến CSRF protection hoàn chỉnh cho **toàn bộ thao tác nghiệp vụ**. Nếu ứng dụng có form cập nhật dữ liệu, phải kiểm tra cơ chế CSRF của framework hoặc thiết kế phòng vệ thích hợp.
+Do not assume container-managed FORM authentication provides complete CSRF protection for **all business operations**. If the application has forms updating data, verify the framework's CSRF mechanism or design appropriate defenses.
 
-### 16.2. XSS có thể phá bảo mật session
+### 16.2. XSS can break session security
 
-HttpOnly làm JavaScript không đọc được cookie trong nhiều trình duyệt, nhưng một lỗ hổng XSS vẫn có thể thực hiện các hành động với session hiện tại hoặc đọc dữ liệu hiển thị trên cùng origin. Cần output encoding theo ngữ cảnh, tránh HTML/JS injection, áp dụng CSP phù hợp và giới hạn dữ liệu nhạy cảm trong DOM.
+`HttpOnly` prevents JavaScript from reading cookies in many browsers, yet an XSS vulnerability can still perform actions using the active session or read data rendered on the same origin. Apply contextual output encoding, prevent HTML/JS injection, enforce an appropriate CSP, and limit sensitive data in the DOM.
 
-### 16.3. CORS không phải cơ chế authentication
+### 16.3. CORS is not an authentication mechanism
 
-CORS là chính sách trình duyệt cho các request cross-origin. Cấu hình `Access-Control-Allow-Origin` không chứng minh người dùng đã đăng nhập hoặc có quyền truy cập object. Một HTTP client không phải browser có thể gọi API mà không bị ràng buộc bởi CORS.
+CORS is a browser policy for cross-origin requests. Configuring `Access-Control-Allow-Origin` does not prove a user is logged in or authorized to access an object. Non-browser HTTP clients can call APIs without being constrained by CORS.
 
-Không trả `Access-Control-Allow-Origin: *` kèm credential cho API có cookie, và không coi CORS allowlist là thay thế kiểm tra session/token. Khi dùng proxy hoặc Filter xử lý OPTIONS preflight, đảm bảo route policies không vô tình để OPTIONS quyết định quyền của các method khác.
+Never return `Access-Control-Allow-Origin: *` alongside credentials for cookie-authenticated APIs, and do not treat a CORS allowlist as a substitute for session/token validation. When a proxy or Filter handles OPTIONS preflight requests, ensure route policies do not inadvertently let OPTIONS determine permissions for other methods.
 
-### 16.4. Security headers và thông tin lỗi
+### 16.4. Security headers and error details
 
-Các header như `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Strict-Transport-Security` và `Cache-Control` cho response nhạy cảm có vai trò bổ trợ. Giá trị cụ thể phải phù hợp ứng dụng và proxy; không áp dụng chính sách CSP quá rộng hoặc chặn tài nguyên hợp lệ mà không kiểm thử.
+Headers such as `Content-Security-Policy`, `X-Content-Type-Options`, `Referrer-Policy`, `Strict-Transport-Security`, and `Cache-Control` for sensitive responses play a supporting role. Specific values must fit the application and proxy; do not apply overly broad CSP policies or block legitimate resources without testing.
 
-Tránh trả stack trace, tên bảng database, đường dẫn `CATALINA_BASE`, cấu hình Realm và danh sách role nội bộ trong response lỗi. Lỗi cho client nên ngắn gọn; log nội bộ mang request ID để đội vận hành điều tra.
+Avoid returning stack traces, database table names, `CATALINA_BASE` paths, Realm configurations, or internal role lists in error responses. Client-facing errors should be concise; internal logs should carry a request ID for operational investigation.
 
-## 17. Filter mapping, async dispatch và đường đi không mong đợi
+## 17. Filter mapping, async dispatch, and unexpected paths
 
-Với application-managed security bằng `Filter`, chính sách phải bao phủ đúng loại dispatch: `REQUEST`, `FORWARD`, `INCLUDE`, `ASYNC` và `ERROR` khi phù hợp. Ví dụ:
+For application-managed security via `Filter`, policies must cover the appropriate dispatch types: `REQUEST`, `FORWARD`, `INCLUDE`, `ASYNC`, and `ERROR` where relevant. Example:
 
 ~~~xml
 <filter-mapping>
@@ -809,139 +809,139 @@ Với application-managed security bằng `Filter`, chính sách phải bao ph�
 </filter-mapping>
 ~~~
 
-Đây là excerpt minh họa, giả sử Filter đã được khai báo ở nơi khác và có `async-supported` phù hợp. Không chọn dispatcher types bằng cách sao chép cứng: một Filter có thể cần áp dụng ở REQUEST, trong khi chạy lại ở ASYNC/ERROR có thể tạo double-authentication hoặc lỗi state. Ngược lại, nếu ứng dụng chỉ bảo vệ request ban đầu rồi dispatch sang endpoint nội bộ không kiểm tra quyền, có thể xuất hiện đường vào ngoài dự kiến.
+This is an illustrative excerpt assuming the Filter is declared elsewhere with appropriate `async-supported`. Do not copy dispatcher types blindly: a Filter may need to run on REQUEST while re-running on ASYNC/ERROR could cause double-authentication or state errors. Conversely, if an application only protects the initial request and dispatches internally to an unprotected endpoint, unexpected entry paths can appear.
 
-Quy tắc an toàn:
+Safety rules:
 
-- Lập bản đồ mọi route, dispatch và Filter registration (kể cả annotation/registration động).
-- Test cách xử lý FORWARD/INCLUDE của các trang JSP trong `WEB-INF`.
-- Với async, không giả định ThreadLocal security context tự được truyền sang thread mới.
-- Dùng helper/context propagation được framework hỗ trợ và cleanup trong `finally`.
-- Đặt business authorization ở service để không lệ thuộc hoàn toàn vào đường đi HTTP.
+- Map out every route, dispatch, and Filter registration (including annotations/dynamic registrations).
+- Test how `FORWARD`/`INCLUDE` are handled for JSPs under `WEB-INF`.
+- With async processing, do not assume `ThreadLocal` security contexts propagate automatically to new threads.
+- Use framework-supported context propagation helpers and clean up in `finally`.
+- Place business authorization in services so it does not rely solely on HTTP entry paths.
 
-Servlet security constraints áp dụng theo quy tắc của container cho URL/method, nhưng code phụ trợ và tác vụ nền không tự được bảo vệ chỉ vì Servlet của endpoint đã có annotation.
+Servlet security constraints apply according to container rules for URLs/methods, but supporting code and background tasks are not automatically protected just because an endpoint Servlet has an annotation.
 
-## 18. Response khi chưa xác thực và khi bị từ chối
+## 18. Responses when unauthenticated vs. denied
 
-| Tình huống | HTTP response thường phù hợp | Ghi chú |
+| Scenario | Typically appropriate HTTP response | Notes |
 |---|---|---|
-| API không có access token hoặc token không hợp lệ | `401 Unauthorized` | Có thể kèm `WWW-Authenticate` theo chuẩn của auth scheme |
-| User đã xác thực nhưng thiếu quyền | `403 Forbidden` | Không tiết lộ chính sách nội bộ quá chi tiết |
-| Resource không thuộc tenant, cần che sự tồn tại | `404 Not Found` có thể phù hợp | Vẫn cần kiểm tra quyền thực sự ở DB/service |
-| Container FORM cần login | Redirect/forward tới login page | Không buộc luồng HTML này thành JSON 401 |
-| HTTP BASIC chưa có credential | `401` và challenge | Bảo vệ transport bằng HTTPS |
-| mTLS certificate không hợp lệ | Lỗi handshake hoặc phản hồi ở TLS/proxy layer | Có thể không có HTTP response ứng dụng |
-| User bị khóa hoặc IdP tạm lỗi | Tùy kiến trúc, có thể lỗi auth/service unavailable | Không fail-open cho endpoint bảo vệ |
+| API missing access token or invalid token | `401 Unauthorized` | May include `WWW-Authenticate` per the auth scheme standard |
+| Authenticated user lacks permission | `403 Forbidden` | Do not disclose overly detailed internal policies |
+| Resource does not belong to tenant, hiding existence | `404 Not Found` may be appropriate | Still requires genuine permission checks in DB/service |
+| Container FORM requires login | Redirect/forward to login page | Do not force this HTML flow into JSON 401 |
+| HTTP BASIC missing credentials | `401` and challenge | Protect transport with HTTPS |
+| Invalid mTLS certificate | Handshake failure or response at TLS/proxy layer | May have no application HTTP response |
+| Locked user or temporary IdP outage | Depends on architecture; auth/service unavailable error | Never fail-open for protected endpoints |
 
-Đừng nhầm lỗi xác thực với lỗi CORS (browser có thể báo network/CORS error dù backend trả 401 hoặc 403). Quan sát cả response headers, log proxy và backend. Không retry tự động login bằng mật khẩu liên tục khi tài khoản bị khóa.
+Do not confuse authentication errors with CORS errors (browsers may report network/CORS errors even when the backend returns 401 or 403). Inspect response headers, proxy logs, and backend logs together. Do not automatically retry password logins in a loop when an account is locked.
 
-## 19. Chọn chiến lược phù hợp
+## 19. Choosing an appropriate strategy
 
-| Use case | Lựa chọn thường hợp lý | Lý do |
+| Use case | Usually reasonable choice | Reason |
 |---|---|---|
-| WAR nội bộ trên Tomcat tập trung, role đơn giản | Container-managed Realm + constraints | Dễ tích hợp Servlet API và vận hành tập trung |
-| Giao diện web có IdP/OIDC và MFA | Application-managed framework hoặc identity gateway | Hỗ trợ luồng đăng nhập hiện đại và session policy |
-| REST API cho mobile/microservice dùng access token | Resource-server framework/token validation | Không cần HTML FORM và có scope/audience |
-| Service-to-service yêu cầu mTLS | TLS mTLS ở hạ tầng + identity/policy ứng dụng | Xác thực workload và kiểm soát quyền từng API |
-| Nhiều tenant với quyền theo object | Business authorization layer bất kể auth mechanism | URL role không đủ xác định ownership |
-| Legacy ứng dụng đang dùng FORM/BASIC Tomcat | Có thể giữ tạm và nâng cấp có lộ trình | Tránh viết lại IAM trong một lần deploy chưa kiểm soát |
+| Internal WAR on centralized Tomcat, simple roles | Container-managed Realm + constraints | Easy Servlet API integration and centralized operations |
+| Web UI with IdP/OIDC and MFA | Application-managed framework or identity gateway | Supports modern login flows and session policies |
+| REST API for mobile/microservices using access tokens | Resource-server framework/token validation | Avoids HTML FORM and supports scopes/audiences |
+| Service-to-service requiring mTLS | Infrastructure mTLS + application identity/policy | Authenticates workloads and controls per-API permissions |
+| Multi-tenant with per-object permissions | Business authorization layer regardless of auth mechanism | URL roles cannot establish ownership |
+| Legacy app using Tomcat FORM/BASIC | May keep temporarily with an upgrade roadmap | Avoids rewriting IAM in a single uncontrolled deploy |
 
-Tiêu chí chọn:
+Selection criteria:
 
-1. Ai sở hữu danh tính và quyền: Tomcat admin, IAM team hay development team?
-2. Có cần OAuth2/OIDC, SSO, MFA, certificate-based identity không?
-3. Có API client và browser sử dụng chung origin không?
-4. Có quyền theo resource/tenant hoặc quyền thay đổi thường xuyên không?
-5. Có nhiều Tomcat node, nhiều WAR hay nhiều service không?
-6. Audit, logout, khóa tài khoản, key rotation và incident response do ai quản lý?
+1. Who owns identities and permissions: Tomcat admins, the IAM team, or the development team?
+2. Are OAuth2/OIDC, SSO, MFA, or certificate-based identities required?
+3. Do API clients and browsers share the same origin?
+4. Are per-resource/tenant permissions or frequent permission changes required?
+5. Are there multiple Tomcat nodes, multiple WARs, or multiple services?
+6. Who manages auditing, logout, account lockout, key rotation, and incident response?
 
-Không chuyển sang application-managed chỉ vì “mới hơn” nếu một mô hình Tomcat Realm đơn giản đã đáp ứng đầy đủ policy. Ngược lại, không ép JWT/OIDC vào một Realm tùy biến chỉ để giữ mọi cấu hình trong `server.xml` khi framework bảo mật chuyên dụng sẽ rõ ràng hơn.
+Do not switch to application-managed security just because it is "newer" if a simple Tomcat Realm model fully satisfies policy. Conversely, do not force JWT/OIDC into a custom Realm merely to keep all configuration in `server.xml` when a dedicated security framework is clearer.
 
-## 20. Kiểm thử security policy theo ma trận
+## 20. Matrix testing of security policies
 
-Tài liệu cấu hình không đủ để chứng minh một endpoint đã an toàn. Cần kiểm thử **principal × URL × method × resource owner × session/token state**.
+Configuration files alone do not prove an endpoint is secure. Test **principal × URL × method × resource owner × session/token state**.
 
-Ví dụ chính sách:
+Example policy:
 
 | Request | Anonymous | REPORT_READER | REPORT_EDITOR | ADMIN |
 |---|---|---|---|---|
 | GET `/public/info` | Allow | Allow | Allow | Allow |
-| GET `/reports/summary` | Deny | Allow | Allow nếu được cấp quyền đọc | Theo chính sách |
-| POST `/reports/summary` | Deny | Deny | Allow | Theo chính sách |
+| GET `/reports/summary` | Deny | Allow | Allow if granted read permission | Per policy |
+| POST `/reports/summary` | Deny | Deny | Allow | Per policy |
 | GET `/admin/audit` | Deny | Deny | Deny | Allow |
-| GET `/orders/42` cùng tenant | Deny | Theo quyền order | Theo quyền order | Theo quyền object |
-| GET `/orders/42` khác tenant | Deny | Deny | Deny mặc định | Chỉ allow nếu policy đa tenant cho phép |
+| GET `/orders/42` same tenant | Deny | Per order permission | Per order permission | Per object permission |
+| GET `/orders/42` different tenant | Deny | Deny | Deny by default | Allow only if multi-tenant policy permits |
 
-Giá trị trong bảng chỉ minh họa. Đừng suy luận rằng `ADMIN` đương nhiên được phép mọi request; role inheritance và superuser policy phải được định nghĩa rõ. Với mỗi dòng, cần kiểm tra status, response body không rò thông tin và log quyết định phù hợp.
+Values in the table are illustrative only. Do not assume `ADMIN` is automatically allowed on every request; role inheritance and superuser policies must be defined explicitly. For each row, verify status codes, non-leaking response bodies, and proper decision logs.
 
-### 20.1. Những trường hợp ít được thử nhưng dễ sai
+### 20.1. Less-tested cases that frequently break
 
-- Không gửi cookie/token.
-- Gửi token hết hạn, sai issuer, sai audience hoặc signature sai.
-- Tài khoản đã bị khóa nhưng session cũ còn hiệu lực.
-- User bị thu hồi role giữa hai request.
-- Request dùng HEAD, OPTIONS, PATCH hoặc method lạ bên cạnh GET/POST.
-- URL có encoding khác thường, dấu chấm, dấu gạch chéo dư hoặc rewrite ở proxy.
-- Endpoint không được mapping đúng với Servlet nhưng vẫn phục vụ static resource.
-- Forward tới JSP trong `WEB-INF` hoặc dispatch qua ERROR/ASYNC.
-- Login rồi rotate session; logout rồi thử dùng cookie/token cũ.
-- Hai tenant có object ID dễ đoán gần nhau.
-- Proxy mất kết nối hoặc IdP không khả dụng giữa request.
+- Sending no cookie/token.
+- Sending expired tokens, wrong issuer, wrong audience, or invalid signature.
+- Locked accounts with an active old session.
+- User having a role revoked between two requests.
+- Requests using HEAD, OPTIONS, PATCH, or unusual methods alongside GET/POST.
+- URLs with unusual encoding, dots, extra slashes, or proxy rewrites.
+- Endpoints not mapped to a Servlet yet still serving static resources.
+- Forwarding to JSPs inside `WEB-INF` or dispatching via ERROR/ASYNC.
+- Logging in and rotating sessions; logging out and retrying old cookies/tokens.
+- Two tenants with adjacent predictable object IDs.
+- Proxy disconnect or IdP unavailability mid-request.
 
 ### 20.2. deny-uncovered-http-methods
 
-Với Servlet specification hỗ trợ, một deployment descriptor có thể khai báo:
+Where supported by the Servlet specification, a deployment descriptor can declare:
 
 ~~~xml
 <deny-uncovered-http-methods />
 ~~~
 
-Mục đích là từ chối những HTTP method chưa được constraint phù hợp bao phủ trên URL liên quan, tránh để method khác trở thành đường vào không được bảo vệ khi chỉ liệt kê GET/POST. Nó **không thay thế** việc thiết kế chính sách rõ cho toàn bộ URL hoặc kiểm thử method matrix.
+Its purpose is to reject HTTP methods not covered by matching constraints on the relevant URL, preventing other methods from becoming unprotected entry points when only GET/POST are listed. It **does not replace** explicit policy design for all URLs or method-matrix testing.
 
-Trước khi bật, kiểm thử OPTIONS/preflight, HEAD và các method thực sự cần cho API, tránh gây lỗi tích hợp không mong muốn. Không chỉ trông cậy vào filter trong ứng dụng khi container/proxy còn có thể diễn giải URL/method khác nhau.
+Before enabling it, test OPTIONS/preflight, HEAD, and all methods genuinely needed by the API to avoid unintended integration failures. Do not rely solely on an application filter when the container/proxy might interpret URLs/methods differently.
 
-### 20.3. Thử BASIC qua HTTPS
+### 20.3. Testing BASIC over HTTPS
 
-Với ứng dụng ở `/orders` và endpoint `/admin/status`:
+With an app at `/orders` and endpoint `/admin/status`:
 
 ~~~bash
-# Chưa đăng nhập: kiểm tra challenge/status.
+# Unauthenticated: inspect challenge/status.
 curl -i https://app.example.test/orders/admin/status
 
-# Đăng nhập bằng BASIC: curl sẽ hỏi password tương tác.
+# Sign in with BASIC: curl prompts for password interactively.
 curl -i --user demo-admin https://app.example.test/orders/admin/status
 ~~~
 
-Không đưa password/token vào câu lệnh được ghi trong shell history hoặc CI log. Kết quả phụ thuộc Realm và role đã cấu hình, nên phải có ít nhất hai user test: một có role và một không có role. Không dùng tài khoản vận hành Tomcat Manager để kiểm thử quyền nghiệp vụ.
+Do not place passwords/tokens in commands recorded in shell history or CI logs. Outcomes depend on the configured Realm and roles, so maintain at least two test users: one with the role and one without. Never use Tomcat Manager operational accounts to test business permissions.
 
-### 20.4. Thử trực tiếp backend và qua proxy
+### 20.4. Testing directly against the backend and through the proxy
 
-Nếu một URL được bảo vệ qua reverse proxy, kiểm tra cả:
+If a URL is protected behind a reverse proxy, check all of the following:
 
-1. URL public qua HTTPS có status/redirect đúng không.
-2. Backend có bị public truy cập trực tiếp bỏ qua proxy không.
-3. Proxy có xóa identity header do client gửi không.
-4. Backend có nhận đúng scheme/host không sau khi bật `RemoteIpValve` hoặc cơ chế tương đương.
-5. Trang login, callback OIDC và cookie domain/path có hoạt động trên domain public không.
+1. Does the public HTTPS URL return the expected status/redirects?
+2. Is the backend reachable publicly bypassing the proxy?
+3. Does the proxy strip client-supplied identity headers?
+4. Does the backend see the correct scheme/host after enabling `RemoteIpValve` or equivalent?
+5. Do the login page, OIDC callbacks, and cookie domain/path work on the public domain?
 
-Nếu backend nhận HTTP từ proxy nhưng ứng dụng tin mọi `X-Forwarded-Proto` và `X-User`, một client có đường vào backend trực tiếp có thể bypass trust boundary. Cần bảo vệ network và xử lý header nhất quán.
+If the backend receives HTTP from the proxy while the application trusts any `X-Forwarded-Proto` and `X-User`, a client with direct backend access can bypass the trust boundary. Secure the network and handle headers consistently.
 
-## 21. Logging, monitoring và kiểm toán security
+## 21. Logging, monitoring, and security auditing
 
-Một hệ thống production cần quan sát authentication failure, authorization denial và lỗi của identity backend mà không ghi lộ credential.
+A production system needs visibility into authentication failures, authorization denials, and identity backend errors without leaking credentials.
 
-### 21.1. Những trường nên ghi
+### 21.1. Fields to log
 
-- Timestamp và request/correlation ID.
-- Context path, endpoint pattern đã chuẩn hóa, HTTP method.
-- Kết quả `AUTH_SUCCESS`, `AUTH_FAILURE`, `ACCESS_DENIED`, `TOKEN_INVALID`, `SESSION_EXPIRED`.
-- Identity key đã được chuẩn hóa hoặc pseudonymized khi phù hợp chính sách bảo vệ dữ liệu.
-- Nguồn xác thực (Tomcat Realm, IdP, framework), nhưng không ghi secret.
-- Chính sách/role/scope liên quan ở mức cần thiết để audit.
-- Lý do ở dạng **mã lỗi nội bộ**, không lộ dữ liệu chứng thực cho client.
-- Latency của Realm, LDAP/DB, JWK retrieval hoặc introspection.
+- Timestamp and request/correlation ID.
+- Context path, normalized endpoint pattern, HTTP method.
+- Outcome: `AUTH_SUCCESS`, `AUTH_FAILURE`, `ACCESS_DENIED`, `TOKEN_INVALID`, `SESSION_EXPIRED`.
+- Normalized or pseudonymized identity key in accordance with data protection policies.
+- Authentication source (Tomcat Realm, IdP, framework), without secrets.
+- Relevant policy/role/scope at the level needed for auditing.
+- Reason as an **internal error code**, without exposing verification data to the client.
+- Latency of Realm, LDAP/DB, JWK retrieval, or introspection.
 
-Ví dụ log cấu trúc **minh họa**:
+Illustrative structured log example:
 
 ~~~text
 timestamp=2026-11-28T10:00:00Z
@@ -955,133 +955,133 @@ reason=ROLE_MISSING
 auth_source=tomcat-realm
 ~~~
 
-Không ghi: password, Authorization header, Bearer token, `JSESSIONID`, refresh token, private key, nguyên client certificate hoặc toàn bộ request body đăng nhập.
+Never log: passwords, Authorization headers, Bearer tokens, `JSESSIONID`, refresh tokens, private keys, full client certificates, or complete login request bodies.
 
-### 21.2. Các metric nên theo dõi
+### 21.2. Metrics to monitor
 
-| Metric | Ý nghĩa vận hành |
+| Metric | Operational meaning |
 |---|---|
-| Login success/failure rate | Phát hiện lỗi cấu hình và brute-force/credential stuffing |
-| 401/403 theo endpoint, không chỉ tổng số | Phân biệt route bị chặn đúng với regression |
-| Realm/IdP latency và availability | Phát hiện nghẽn khi xác thực phụ thuộc LDAP/DB/network |
-| Session count/expiry và logout rate | Phát hiện bất thường session |
-| Token validation failures theo reason | Sai audience, key rotation, hết hạn, signature |
-| 302 redirect loop và 400/500 ở callback | Lỗi scheme, cookie, login flow |
-| Tomcat connector active threads/requests | Liên hệ sự cố security với khả năng xử lý của container |
-| Rate-limit denials | Phát hiện abuse, cấu hình giới hạn quá khắt khe |
+| Login success/failure rate | Detects configuration errors and brute-force/credential stuffing |
+| 401/403 per endpoint, not just totals | Distinguishes expected blocks from regressions |
+| Realm/IdP latency and availability | Detects bottlenecks when auth depends on LDAP/DB/network |
+| Session count/expiry and logout rate | Detects session anomalies |
+| Token validation failures by reason | Wrong audience, key rotation, expiration, signature |
+| 302 redirect loops and 400/500 on callbacks | Scheme, cookie, or login flow errors |
+| Tomcat connector active threads/requests | Correlates security incidents with container capacity |
+| Rate-limit denials | Detects abuse or overly strict thresholds |
 
-Alert chỉ dựa trên tỷ lệ 401 có thể báo sai vì client hợp lệ có thể đang thử truy cập trước login. Dùng baseline, endpoint quan trọng và thay đổi đột ngột để phân loại.
+Alerts based solely on 401 rates can false-alarm because legitimate clients may probe endpoints before logging in. Use baselines, critical endpoints, and sudden spikes to triage.
 
-### 21.3. Auditing sau thay đổi role
+### 21.3. Auditing after role changes
 
-Khi thu hồi quyền admin hoặc khóa tài khoản, cần xác định hiệu lực ở:
+When revoking admin privileges or locking an account, verify enforcement across:
 
-- Realm cache hoặc user database của Tomcat.
-- Security context và session đã xác thực.
-- JWT còn hiệu lực (có thể sống tới expiration).
-- Cache quyền ở application service.
-- Quyền ngoài ứng dụng như database grants hoặc object storage.
+- Tomcat's Realm cache or user database.
+- Security contexts and active authenticated sessions.
+- Valid JWTs (which may remain valid until expiration).
+- Permission caches in application services.
+- External permissions such as database grants or object storage.
 
-Một thay đổi trong database role không đảm bảo mọi session/token hiện có bị hủy ngay. Với hệ thống nhạy cảm cần thiết kế cơ chế revocation, session invalidation, token TTL ngắn hoặc policy lookup động.
+A change in a role database does not guarantee all active sessions/tokens are immediately terminated. For sensitive systems, design revocation mechanisms, session invalidation, short token TTLs, or dynamic policy lookups.
 
-## 22. Troubleshooting theo triệu chứng
+## 22. Troubleshooting by symptom
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra trọng tâm |
+| Symptom | Common possibilities | Key checks |
 |---|---|---|
-| BASIC luôn trả 401 | User không tồn tại, password/credential handler sai, Realm không được dùng | Realm scope, identity store, user status, header challenge |
-| Đã login nhưng vẫn 403 | Role name trong constraint không khớp Realm hoặc role mapping sai | `security-role`, `isUserInRole()`, Realm role lookup |
-| FORM login lặp vô tận | Login page bị bảo vệ, cookie session mất, proxy scheme sai | URL mapping, Cookie Path/Secure, redirects, `RemoteIpValve` |
-| Một node login được, node khác mất session | Không sticky/replicate session, config khác nhau | Load balancer, session store, node version |
-| Browser login được nhưng API client nhận HTML | API đang dùng FORM redirect thay vì token/401 contract | Login-config, filter chain, Accept/response |
-| Token signature hợp lệ nhưng API vẫn 401 | Sai issuer, audience, expiration, key/clock skew | Token validation config, JWK cache và IdP |
-| User thấy object của tenant khác | Chỉ check role ở URL, thiếu object-level authorization | Tenant ownership trong query/service |
-| Mọi request sau proxy bị redirect sang HTTPS | Backend không biết TLS terminated upstream | Trusted proxy headers, Connector scheme/secure |
-| CLIENT-CERT không đăng nhập được | TLS client auth chưa cấu hình, certificate không trust hoặc mapping thất bại | Handshake, truststore, Realm certificate mapping |
-| CORS error trong browser nhưng curl nhận 401/403 | Preflight/header policy và auth flow khác nhau | OPTIONS, Origin, response headers, proxy |
-| Logout rồi vẫn gọi API thành công | Token còn hạn hoặc session chưa hủy toàn bộ | Cookie, session store, IdP logout, refresh token |
-| CSRF 403 chỉ trên POST | Thiếu CSRF token hoặc cookie/Origin không phù hợp | CSRF filter, SameSite, session state |
-| Tăng latency sau khi bật Realm | Realm/LDAP/DB lookup chậm hoặc pool cạn | Thread dump, Realm timeout, connection pool |
-| Spring `hasRole("ADMIN")` luôn từ chối | Authority là `ADMIN` thay vì `ROLE_ADMIN` | Mapping authority, principal claims |
+| BASIC always returns 401 | User missing, wrong password/credential handler, Realm unused | Realm scope, identity store, user status, challenge header |
+| Logged in successfully but still 403 | Role name in constraint mismatches Realm or bad role mapping | `security-role`, `isUserInRole()`, Realm role lookup |
+| FORM login loops endlessly | Login page protected, session cookie lost, wrong proxy scheme | URL mapping, Cookie Path/Secure, redirects, `RemoteIpValve` |
+| One node logs in, another loses session | Missing sticky/replicated sessions, mismatched config | Load balancer, session store, node version |
+| Browser logs in but API client gets HTML | API uses FORM redirect instead of token/401 contract | Login-config, filter chain, Accept/response |
+| Token signature valid yet API returns 401 | Wrong issuer, audience, expiration, key/clock skew | Token validation config, JWK cache, and IdP |
+| User sees another tenant's objects | URL role checked only, missing object-level authorization | Tenant ownership in query/service |
+| All requests behind proxy redirect to HTTPS | Backend unaware TLS was terminated upstream | Trusted proxy headers, Connector scheme/secure |
+| CLIENT-CERT cannot log in | TLS client auth unconfigured, untrusted cert, or mapping failure | Handshake, truststore, Realm certificate mapping |
+| CORS error in browser while curl gets 401/403 | Preflight/header policy differs from auth flow | OPTIONS, Origin, response headers, proxy |
+| Still able to call API after logout | Token still valid or session not fully destroyed | Cookies, session store, IdP logout, refresh token |
+| CSRF 403 only on POST | Missing CSRF token or incompatible cookie/Origin | CSRF filter, SameSite, session state |
+| Latency spike after enabling Realm | Slow Realm/LDAP/DB lookup or exhausted pool | Thread dump, Realm timeout, connection pool |
+| Spring `hasRole("ADMIN")` always denies | Authority is `ADMIN` instead of `ROLE_ADMIN` | Authority mapping, principal claims |
 
-### 22.1. Runbook điều tra
+### 22.1. Investigation runbook
 
-1. **Phân loại tầng lỗi:** TLS handshake, authentication, endpoint authorization, business authorization hay application exception.
-2. **Ghi request tối thiểu:** timestamp, request ID, method, path, status, request origin, node; redact credential.
-3. **Đối chiếu auth layer:** ứng dụng đang dùng Tomcat Realm, Spring Security, gateway identity hay tổ hợp có chủ đích?
-4. **Xem policy hiệu lực:** web.xml, Servlet annotation, filter chain, URL mapping, security-role và dispatcher types.
-5. **Xem identity/role mapping:** principal được xác thực chưa, role strings/authorities có đúng không, session/token còn hiệu lực không?
-6. **Kiểm tra proxy/TLS:** trusted forwarded headers, callback URL, Secure/SameSite cookie, TLS client cert.
-7. **Kiểm tra quyền object:** tenant, owner, row-level rules, workflow status và quyền ở service.
-8. **Đối chiếu các node:** Tomcat version, Realm config, WAR checksum, secret/session store, identity provider availability.
-9. **Sửa ở môi trường test:** thêm regression test cho case lỗi, triển khai đúng quy trình.
-10. **Theo dõi sau thay đổi:** 401/403, login success, latency, rate-limit và audit events.
+1. **Classify the failure layer:** TLS handshake, authentication, endpoint authorization, business authorization, or application exception.
+2. **Capture minimal request details:** timestamp, request ID, method, path, status, request origin, node; redact credentials.
+3. **Verify auth layer:** is the app using Tomcat Realm, Spring Security, gateway identity, or an intentional combination?
+4. **Inspect effective policy:** `web.xml`, Servlet annotations, filter chain, URL mappings, `security-role`, and dispatcher types.
+5. **Inspect identity/role mapping:** is the principal authenticated, are role strings/authorities exact, is the session/token still valid?
+6. **Check proxy/TLS:** trusted forwarded headers, callback URLs, Secure/SameSite cookies, TLS client certs.
+7. **Check object permissions:** tenant, owner, row-level rules, workflow status, and service permissions.
+8. **Compare across nodes:** Tomcat version, Realm config, WAR checksum, secret/session stores, identity provider availability.
+9. **Fix in test environment:** add a regression test for the failure case, deploy via proper process.
+10. **Monitor after change:** 401/403 rates, login success, latency, rate limits, and audit events.
 
-Không mở truy cập production bằng cách comment toàn bộ filter hoặc đổi `anyRequest().permitAll()` chỉ để xác định nguyên nhân. Nếu cần debug, dùng telemetry có giới hạn hoặc một môi trường staging với dữ liệu giả, giữ nguyên denial policy.
+Do not open production access by commenting out all filters or setting `anyRequest().permitAll()` just to diagnose a cause. If debugging is needed, use bounded telemetry or a staging environment with synthetic data while keeping denial policies intact.
 
-## 23. Bài thực hành
+## 23. Hands-on exercises
 
-### Bài 1: Container-managed BASIC
+### Exercise 1: Container-managed BASIC
 
-Tạo một WAR đơn giản có `/admin/status` và `/public/info`. Cấu hình `web.xml` bảo vệ `/admin/*` bằng role `ADMIN`, khai báo BASIC và test Realm với user giả.
+Create a simple WAR with `/admin/status` and `/public/info`. Configure `web.xml` to protect `/admin/*` with the `ADMIN` role, declare BASIC, and test the Realm with synthetic users.
 
-Kiểm tra bốn trường hợp: anonymous, user đúng password nhưng thiếu role, user có role, và tài khoản sai password. Xác định sự khác nhau giữa HTTP 401 và 403; không để test credential lọt vào source code production.
+Verify four cases: anonymous, user with right password but missing role, user with role, and account with wrong password. Distinguish between HTTP 401 and 403; ensure no test credentials leak into production source code.
 
-### Bài 2: FORM login
+### Exercise 2: FORM login
 
-Tạo trang login/form-error và route `/reports/*`. Quan sát saved request, session cookie và redirect sau khi đăng nhập. Thử session hết hạn hoặc dùng một browser tab khác. Giải thích vì sao FORM không phải lựa chọn mặc định tốt cho REST API trả JSON.
+Create login/form-error pages and a `/reports/*` route. Observe the saved request, session cookie, and post-login redirect. Try an expired session or a different browser tab. Explain why FORM is not a good default choice for JSON-returning REST APIs.
 
-### Bài 3: So sánh principal giữa container và framework
+### Exercise 3: Comparing principals between container and framework
 
-Trong staging, cấu hình một ứng dụng dùng Realm/Servlet constraint và một ứng dụng khác dùng Spring Security. Đọc Principal/role ở đúng API tương ứng, so sánh `isUserInRole` với Spring authority mapping và ghi nhận trường hợp chúng không đồng nhất.
+In staging, configure one application using Realm/Servlet constraints and another using Spring Security. Read Principal/roles through each respective API, compare `isUserInRole` with Spring authority mapping, and record where they diverge.
 
-### Bài 4: Ngăn object-level authorization bypass
+### Exercise 4: Preventing object-level authorization bypass
 
-Tạo hai tenant A/B, mỗi tenant có đơn hàng riêng. Cho cả hai user role `ORDER_READER`; sau đó thử truy cập order của tenant còn lại. Yêu cầu: API không trả dữ liệu trái quyền, kể cả khi người gọi đổi ID; logic được kiểm tra trong repository/service.
+Create two tenants A and B, each with its own orders. Grant both users the `ORDER_READER` role; then attempt to access the other tenant's order. Requirement: the API must not return unauthorized data even if the caller alters the ID; enforce the logic in the repository/service.
 
-### Bài 5: TLS termination qua proxy
+### Exercise 5: TLS termination via proxy
 
-Mô phỏng client HTTPS tới proxy và proxy HTTP tới Tomcat trong môi trường lab. Kiểm tra `request.isSecure()`, login redirect, cookie Secure, và `CONFIDENTIAL` constraint. Thêm cấu hình trusted proxy phù hợp rồi xác minh redirect không lặp. Đảm bảo client trực tiếp không thể giả mạo forwarded headers ở backend.
+Simulate HTTPS from client to proxy and HTTP from proxy to Tomcat in a lab environment. Inspect `request.isSecure()`, login redirects, Secure cookies, and `CONFIDENTIAL` constraints. Add trusted proxy configuration and verify redirects do not loop. Ensure direct clients cannot spoof forwarded headers at the backend.
 
-### Bài 6: Multi-node login và logout
+### Exercise 6: Multi-node login and logout
 
-Triển khai hai Tomcat node hoặc hai application instances phía sau test load balancer. Quan sát login khi request qua A/B, đổi session ID, thu hồi role và logout. Ghi rõ cơ chế sticky/replication/session store và thời gian mà thay đổi quyền có hiệu lực trên từng node.
+Deploy two Tomcat nodes or two application instances behind a test load balancer. Observe login across A/B, session ID rotation, role revocation, and logout. Document the sticky/replication/session-store mechanism and how long permission changes take to apply on each node.
 
-## 24. Checklist triển khai production
+## 24. Production deployment checklist
 
-- Xác định **ai sở hữu authentication** cho từng nhóm request: Tomcat Realm, framework hay gateway.
-- Không khai báo hai login mechanisms chồng chéo trên cùng URL nếu chưa có thiết kế tích hợp.
-- Kiểm thử đầy đủ security constraints, role, HTTP method và URL patterns.
-- Với Realm, lưu credential hash an toàn và bảo vệ identity backend.
-- Không dùng user/role của Tomcat Manager làm role nghiệp vụ.
-- Bắt buộc HTTPS, quản lý certificate/trust và proxy boundary.
-- Không tin forwarded identity/protocol headers từ client không được xác thực.
-- Dùng `Secure`, `HttpOnly`, `SameSite` và session lifecycle phù hợp với login flow.
-- Đổi session ID sau login/nâng quyền, quản lý timeout và logout đúng lớp.
-- Bảo vệ CSRF khi browser dùng cookie; phòng XSS và kiểm soát CORS riêng.
-- Kiểm tra scope/audience/issuer/signature/lifetime của mọi token.
-- Đặt policy theo owner/tenant và action ở service/database, không chỉ URL role.
-- Từ chối truy cập khi IdP/token validation không thể xác minh theo chính sách.
-- Hạn chế thông tin trong HTTP error, không log password/token/session ID.
-- Có rate limiting, chống brute force, giám sát 401/403 và audit.
-- Kiểm tra method ít dùng, dispatch, async context và trạng thái sau redeploy.
-- Có regression tests cho quyền ở endpoint và từng object nghiệp vụ.
-- Kiểm tra đồng nhất WAR, Realm, secret, session/token configuration trên các node.
-- Có kế hoạch incident response cho lộ cookie, token, mật khẩu hoặc private key.
+- Identify **who owns authentication** for each request group: Tomcat Realm, framework, or gateway.
+- Do not declare overlapping login mechanisms on the same URL without an integration design.
+- Thoroughly test security constraints, roles, HTTP methods, and URL patterns.
+- For Realms, store hashed credentials securely and protect the identity backend.
+- Do not use Tomcat Manager users/roles as business roles.
+- Enforce HTTPS, manage certificates/trust, and secure the proxy boundary.
+- Do not trust forwarded identity/protocol headers from unauthenticated clients.
+- Use `Secure`, `HttpOnly`, `SameSite`, and session lifecycles fitting the login flow.
+- Rotate session IDs after login/privilege elevation, manage timeouts, and log out at the proper layers.
+- Protect against CSRF when browsers use cookies; prevent XSS and configure CORS separately.
+- Validate scope/audience/issuer/signature/lifetime on every token.
+- Enforce owner/tenant and action policies in the service/database, not just URL roles.
+- Deny access when the IdP/token validator cannot verify according to policy.
+- Limit detail in HTTP errors; never log passwords/tokens/session IDs.
+- Implement rate limiting, brute-force protection, 401/403 monitoring, and auditing.
+- Test uncommon methods, dispatches, async contexts, and state after redeploys.
+- Maintain regression tests for endpoint and per-object business permissions.
+- Verify consistent WARs, Realms, secrets, and session/token configurations across nodes.
+- Maintain an incident response plan for leaked cookies, tokens, passwords, or private keys.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-**Container-managed security** dựa vào Servlet security constraints, login-config, Tomcat Authenticator và Realm để xác thực user và kiểm tra role đối với URL/method. Ứng dụng có thể truy vấn kết quả qua `getUserPrincipal()` và `isUserInRole()`, nhưng không nên coi role check là đủ để bảo vệ dữ liệu nghiệp vụ.
+**Container-managed security** relies on Servlet security constraints, `login-config`, Tomcat's Authenticator, and a Realm to authenticate users and check roles against URLs/methods. Applications can query results via `getUserPrincipal()` and `isUserInRole()`, though role checks alone are insufficient to protect business data.
 
-**Application-managed security** dùng Filter/framework và identity provider để xử lý session, token, OIDC/OAuth2 và các policy phức tạp. Cần phân biệt principal của framework với principal container, tránh tạo hai flow login/logout cạnh tranh nhau và bảo đảm mỗi endpoint có chủ sở hữu chính sách rõ ràng.
+**Application-managed security** uses Filters/frameworks and identity providers to handle sessions, tokens, OIDC/OAuth2, and complex policies. Distinguish framework principals from container principals, avoid competing login/logout flows, and ensure every endpoint has a clear policy owner.
 
-Dù chọn mô hình nào, các quy tắc không đổi: **TLS và trusted proxy**, **credential/session/token protection**, **deny by default**, **authorization theo object/tenant ở tầng nghiệp vụ**, **logging không lộ bí mật**, và **kiểm thử cả trường hợp bị từ chối**. Một hệ thống an toàn không chỉ đăng nhập được, mà còn luôn chặn được người đã đăng nhập khi họ cố truy cập ngoài quyền.
+Whichever model you choose, the core rules remain unchanged: **TLS and trusted proxies**, **credential/session/token protection**, **deny by default**, **object/tenant authorization at the business layer**, **secret-free logging**, and **testing denied cases too**. A secure system not only lets valid users log in, but consistently blocks authenticated users whenever they attempt unauthorized access.
 
-## Tài liệu nên đối chiếu theo phiên bản
+## References to check by version
 
-- Apache Tomcat – **Realm Configuration HOW-TO**: nguồn user/role, Realm implementations và credential handlers.
-- Apache Tomcat – **Security Considerations**: bảo vệ Tomcat, Manager, cấu hình mặc định và vận hành.
-- Apache Tomcat – **Authenticator Valve** và **Remote IP Valve**: thông số liên quan đến login và reverse proxy.
-- Jakarta Servlet Specification – **Security**, deployment descriptor, `@ServletSecurity`, `HttpServletRequest` và session management.
-- Spring Security Reference – **Servlet Authentication**, Authorization, CSRF, OAuth2 Resource Server và Session Management, nếu chọn framework.
+- Apache Tomcat – **Realm Configuration HOW-TO**: user/role sources, Realm implementations, and credential handlers.
+- Apache Tomcat – **Security Considerations**: securing Tomcat, Manager, default configurations, and operations.
+- Apache Tomcat – **Authenticator Valve** and **Remote IP Valve**: parameters related to login and reverse proxies.
+- Jakarta Servlet Specification – **Security**, deployment descriptor, `@ServletSecurity`, `HttpServletRequest`, and session management.
+- Spring Security Reference – **Servlet Authentication**, Authorization, CSRF, OAuth2 Resource Server, and Session Management, if choosing the framework.
 
-Các class/import và XML trong bài dùng thế hệ Jakarta Servlet cho mục đích minh họa. Với Tomcat 9/Servlet 4 và ứng dụng dùng `javax.servlet.*`, phải đổi đúng API/descriptor theo runtime. Khi triển khai thật, kiểm tra compatibility giữa JDK, Tomcat, framework, Authenticator/Realm và các phiên bản dependency; không áp dụng một default hoặc cấu hình chi tiết của nhánh Tomcat khác mà chưa đối chiếu.
+The classes/imports and XML in this lesson use the Jakarta Servlet generation for illustration. For Tomcat 9/Servlet 4 and applications using `javax.servlet.*`, adjust APIs/descriptors to match the runtime. In real deployments, verify compatibility across JDK, Tomcat, framework, Authenticator/Realm, and dependency versions; never apply a default or detailed configuration from another Tomcat branch without checking.

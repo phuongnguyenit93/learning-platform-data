@@ -1,26 +1,26 @@
-# Tương quan phản hồi và xử lý phản hồi không còn người chờ
+# Response Correlation and Handling Orphaned Responses
 
-> **Chương: TCP client**  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec và TCP/UDP; quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`.  
-> **Trọng tâm:** Một TCP client gửi nhiều yêu cầu trên cùng kết nối phải ghép từng phản hồi với đúng người chờ, kể cả khi phản hồi **không đến theo thứ tự gửi**, đến sau timeout/cancellation, bị trùng hoặc xuất hiện sau reconnect. Không được để một phản hồi muộn hoàn tất nhầm request mới, giữ Future vô hạn, hay làm nghẽn EventLoop.
+> **Chapter: TCP client**  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty; understand `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP; manage `ByteBuf`, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`.  
+> **Focus:** A TCP client sending multiple requests on the same connection must match every response to the exact waiting caller—even when responses **arrive out of send order**, arrive after timeout/cancellation, are duplicated, or appear across reconnects. Never let a late response mistakenly complete a new request, retain Futures indefinitely, or stall the EventLoop.
 
-## 1. Bài toán: nhiều request, một kết nối TCP
+## 1. The Problem: Multiple Requests, One TCP Connection
 
-TCP bảo đảm thứ tự **bytes** trên một kết nối, nhưng điều đó không có nghĩa server luôn xử lý xong các yêu cầu theo thứ tự nhận. Một server có thể gửi response theo thứ tự khác nếu nó xử lý yêu cầu song song.
+TCP guarantees **byte** ordering on a connection, yet that does not mean a server always finishes processing requests in arrival order. A server can emit responses in a different order if it processes requests concurrently.
 
-Ví dụ client gửi:
+Example client sends:
 
 ~~~text
-T0: gửi request #101 (truy vấn chậm)
-T1: gửi request #102 (truy vấn nhanh)
-T2: nhận response #102
+T0: send request #101 (slow query)
+T1: send request #102 (fast query)
+T2: receive response #102
 T3: timeout request #101
-T4: nhận response #101 (đã quá muộn)
+T4: receive response #101 (too late)
 ~~~
 
-Nếu client ghép response với “request đầu tiên trong queue”, nó có thể trả kết quả #102 cho caller đang đợi #101. Nếu vẫn giữ #101 trong map sau timeout, bộ nhớ có thể tăng vô hạn. Nếu dùng lại ID #101 cho một request khác, response muộn có thể được giao **nhầm người**.
+If the client matches responses to "the first request in a queue", it may hand #102's result to the caller waiting on #101. If it keeps #101 in the map after timeout, memory can grow without bound. If it reuses ID #101 for another request, the late response can be delivered **to the wrong caller**.
 
-Mô hình đúng sử dụng một **correlation ID** gắn với request và được server trả lại trong response:
+The proper model attaches a **correlation ID** to each request, which the server echoes back in the response:
 
 ~~~mermaid
 sequenceDiagram
@@ -28,111 +28,111 @@ sequenceDiagram
     participant C as Netty TCP Client
     participant S as TCP Server
     participant B as Caller B
-    A->>C: send() tạo ID 101, Future A
+    A->>C: send() creates ID 101, Future A
     C->>S: 101|ECHO|slow
-    B->>C: send() tạo ID 102, Future B
+    B->>C: send() creates ID 102, Future B
     C->>S: 102|ECHO|fast
     S-->>C: 102|OK|fast
     C-->>B: Complete Future B
-    Note over C: Timeout ID 101; xóa pending
-    C-->>A: Future A thất bại vì timeout
+    Note over C: Timeout ID 101; remove pending
+    C-->>A: Future A fails due to timeout
     S-->>C: 101|OK|slow
-    Note over C: Không còn người chờ ID 101
-    Note over C: Bỏ qua hoặc xử lý theo policy, KHÔNG giao lại
+    Note over C: No waiter left for ID 101
+    Note over C: Ignore or handle per policy, DO NOT reassign
 ~~~
 
-**Quy tắc quan trọng:** Response được ghép dựa trên ID, **không** dựa trên thứ tự `channelRead`, số lần đọc TCP hoặc thứ tự các `ChannelFuture`.
+**Key rule:** Responses are matched by ID, **not** by `channelRead` order, TCP read counts, or `ChannelFuture` ordering.
 
-## 2. Tại sao TCP ordering chưa đủ?
+## 2. Why Isn't TCP Ordering Enough?
 
-TCP chỉ bảo đảm bytes gửi trên cùng một kết nối được nhận theo đúng thứ tự. Cần phân biệt ba thứ tự:
+TCP only guarantees bytes sent on the same connection arrive in the exact order sent. Distinguish three orders:
 
-| Thứ tự | Ai quyết định | Có nhất thiết giống nhau? |
+| Order | Determined By | Always Identical? |
 |---|---|---|
-| Thứ tự request được client ghi vào stream | Client và thứ tự write thực tế | Không tự xác định thứ tự hoàn thành |
-| Thứ tự server xử lý xong request | Executor/business service | Có thể khác thứ tự request |
-| Thứ tự response được server ghi ra stream | Server application | Có thể khác thứ tự request nếu protocol cho phép |
+| Order requests are written to stream by client | Client and actual write sequence | Does not determine completion order |
+| Order server finishes processing requests | Executors/business services | Can differ from request order |
+| Order responses are written to stream by server | Server application | Can differ from request order if protocol allows |
 
-Nếu protocol **bắt buộc response FIFO**, server phải giữ đúng thứ tự hoặc chỉ cho phép một outstanding request. Nhưng nếu protocol cho phép multiplexing, client cần correlation ID.
+If a protocol **mandates FIFO responses**, the server must preserve that order or allow only one outstanding request. When a protocol allows multiplexing, the client needs correlation IDs.
 
-### 2.1. TCP framing khác correlation
+### 2.1. TCP Framing Differs from Correlation
 
-Framing giải quyết:
+Framing answers:
 
-> “Đâu là ranh giới của một message?”
+> "Where are the boundaries of a message?"
 
-Correlation giải quyết:
+Correlation answers:
 
-> “Message phản hồi này thuộc request nào, và còn ai đang chờ hay không?”
+> "Which request does this response belong to, and is anyone still waiting for it?"
 
-Ví dụ một response có bytes trên wire:
+Example response bytes on the wire:
 
 ~~~text
 [4-byte length][101|OK|done]
 ~~~
 
-`LengthFieldBasedFrameDecoder` tách payload `101|OK|done`, `StringDecoder` chuyển bytes thành String, rồi **correlator** parse ID 101 và tìm request đang chờ.
+`LengthFieldBasedFrameDecoder` extracts payload `101|OK|done`, `StringDecoder` turns bytes into a String, and then the **correlator** parses ID 101 and looks up the waiting request.
 
-Nếu không có framing, một `channelRead` có thể chứa nửa response hoặc nhiều response. Nếu có framing nhưng thiếu correlation, client vẫn có thể gán response sai Future khi server trả kết quả không theo thứ tự.
+Without framing, one `channelRead` may contain half a response or multiple responses. With framing but without correlation, a client can still assign a response to the wrong Future when the server replies out of order.
 
-## 3. Hợp đồng giao thức mẫu
+## 3. Sample Protocol Contract
 
-Bài dùng protocol text để làm rõ ID và ownership. Trên TCP:
+This lesson uses a text protocol to highlight IDs and ownership. Over TCP:
 
 ~~~text
 Frame = [4-byte payload length, big-endian][UTF-8 payload]
 Max payload: 8192 bytes
 ~~~
 
-Payload request:
+Request payload:
 
 ~~~text
 requestId|COMMAND|body
 ~~~
 
-Payload response:
+Response payload:
 
 ~~~text
 requestId|STATUS|body
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Request:  42|ECHO|xin chào
 Response: 42|OK|xin chào
 ~~~
 
-Quy định:
+Rules:
 
-- `requestId` là số nguyên dương dạng ASCII decimal, tối đa 19 chữ số, nằm trong miền `long` có dấu của Java.
-- `COMMAND` là token chữ hoa, ví dụ `ECHO`, `LOOKUP`.
-- `STATUS` là token chữ hoa, ví dụ `OK`, `FAILED`, `NOT_FOUND`.
-- Phần `body` có thể chứa ký tự `|`; chỉ hai dấu phân cách đầu là cấu trúc header text.
-- Length header đếm **bytes UTF-8**, không đếm `String.length()`.
-- Mỗi response cho một request phải mang lại **đúng ID** do client gửi.
-- Nếu giao thức có server push, phải có namespace/message type riêng; không xử lý nhầm push như response.
+- `requestId` is a positive ASCII decimal integer, at most 19 digits, fitting within Java's signed `long`.
+- `COMMAND` is an uppercase token such as `ECHO`, `LOOKUP`.
+- `STATUS` is an uppercase token such as `OK`, `FAILED`, `NOT_FOUND`.
+- `body` may contain `|`; only the first two delimiters define the text header.
+- The length header counts **UTF-8 bytes**, not `String.length()`.
+- Each response to a request must carry back the **exact ID** sent by the client.
+- If the protocol supports server push, it must define a separate namespace/message type; never treat push messages as responses.
 
-Đây là giao thức minh họa, **không** có authentication, version negotiation hoặc checksum. Trong hệ thống thật, định nghĩa thêm TLS, giới hạn và chính sách protocol rõ ràng.
+This is an illustrative protocol with **no** authentication, version negotiation, or checksums. In real systems, also define TLS, limits, and explicit protocol policies.
 
-### 3.1. Correlation ID không phải authentication
+### 3.1. Correlation IDs Are Not Authentication
 
-ID giúp ghép response và đo thời gian, nhưng không chứng minh quyền truy cập. Không dùng request ID hoặc địa chỉ IP làm danh tính người dùng; authorization thuộc tầng đã xác thực.
+IDs match responses and measure durations, but do not prove access rights. Never use request IDs or IP addresses as user identities; authorization belongs to an authenticated layer.
 
-### 3.2. ID phải duy nhất trong khoảng thời gian nào?
+### 3.2. Over What Timespan Must IDs Be Unique?
 
-Tối thiểu, ID phải duy nhất giữa các request **đang chờ** trên cùng kết nối. Để loại bỏ nguy cơ gán response muộn cho request mới, chính sách mạnh hơn là:
+At minimum, IDs must be unique among **currently pending** requests on the same connection. To eliminate any risk of assigning a late response to a new request, a stronger policy is:
 
-- ID **tăng đơn điệu, không tái sử dụng** trong toàn bộ vòng đời của một kết nối;
-- Khi ID sắp tràn miền, **ngừng gửi/reconnect** thay vì quay về 1;
-- Mỗi lần reconnect có một correlator mới và một bảng pending mới;
-- Nếu protocol/gateway có thể chuyển response qua session mới, thêm `sessionId/epoch` vào wire contract để phân biệt các thế hệ kết nối.
+- IDs **increase monotonically without reuse** across a connection's entire lifetime;
+- When IDs approach overflow, **stop sending/reconnect** instead of wrapping back to 1;
+- Each reconnect creates a new correlator and a new pending map;
+- If protocols/gateways can route responses across sessions, include `sessionId/epoch` in the wire contract to separate connection generations.
 
-Dùng `System.currentTimeMillis()` làm ID hoặc xoay vòng modulo một số nhỏ không bảo đảm uniqueness.
+Using `System.currentTimeMillis()` as an ID or wrapping modulo a small number does not guarantee uniqueness.
 
-## 4. Bảng pending: ai đang chờ phản hồi?
+## 4. The Pending Table: Who Is Waiting for a Response?
 
-Client thường giữ:
+A client typically keeps:
 
 ~~~text
 Map<requestId, PendingRequest>
@@ -140,30 +140,30 @@ Map<requestId, PendingRequest>
 PendingRequest:
     CompletableFuture<Reply> result
     scheduled timeout task
-    (có thể thêm deadline, trace, admission lease)
+    (optionally deadline, trace, admission lease)
 ~~~
 
-Luồng gửi:
+Send flow:
 
-1. Caller gọi `send(command, body, timeout)`.
-2. Client kiểm tra Channel active, payload length, quota in-flight.
-3. Tạo ID mới không trùng.
-4. Đặt một entry vào bảng pending **trước khi write ra socket**.
-5. Đăng ký timeout.
-6. Encode và write request với ID.
-7. Khi response đến, parse ID → tìm đúng entry → remove → cancel timer → complete đúng Future.
+1. Caller invokes `send(command, body, timeout)`.
+2. Client verifies Channel is active, payload length, and in-flight quota.
+3. Allocate a fresh non-colliding ID.
+4. Put an entry into the pending table **before writing to the socket**.
+5. Schedule timeout.
+6. Encode and write request with ID.
+7. When response arrives, parse ID → look up entry → remove → cancel timer → complete the right Future.
 
-**Tại sao phải đăng ký pending trước write?** Với server loopback nhanh, phản hồi có thể về rất sớm. Nếu gửi trước, thêm pending sau, inbound handler có thể thấy một response hợp lệ nhưng không tìm thấy ai đang chờ.
+**Why register pending before writing?** With a fast loopback server, the reply can arrive almost immediately. Writing first and adding pending afterward lets the inbound handler see a valid response with no waiter found.
 
-### 4.1. State machine của request
+### 4.1. Request State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> PENDING: Được admit, có ID và timer
-    QUEUED --> TERMINAL: Cancel / deadline trước lúc gửi
+    QUEUED --> PENDING: Admitted, given ID and timer
+    QUEUED --> TERMINAL: Cancel / deadline before send
     PENDING --> SUCCEEDED: Response matching ID
-    PENDING --> TIMED_OUT: Deadline hết
+    PENDING --> TIMED_OUT: Deadline expired
     PENDING --> CANCELLED: Caller cancel
     PENDING --> FAILED: Write error / channel inactive
     SUCCEEDED --> [*]
@@ -173,28 +173,28 @@ stateDiagram-v2
     TERMINAL --> [*]
 ~~~
 
-Bất biến: mỗi request chỉ được chuyển sang **một trạng thái kết thúc**. Nếu timeout và response đến gần như đồng thời, sự kiện nào remove entry khỏi map trước sẽ quyết định kết quả cuối cùng.
+Invariant: each request transitions to **one terminal state**. If a timeout and response arrive nearly simultaneously, whichever removes the entry from the map first determines the final outcome.
 
-### 4.2. Bảng xử lý các tình huống
+### 4.2. Scenario Handling Table
 
-| Sự kiện | Entry còn trong pending? | Hành động |
+| Event | Still in Pending? | Action |
 |---|---|---|
-| Response matching ID, chưa timeout | Có | Remove, cancel timer, complete Future |
-| Response sai ID | Không | Unmatched metric, drop hoặc đóng theo policy |
-| Response đến sau timeout | Không | Không complete Future mới; xử lý như orphan |
-| Response đến sau caller cancel | Không | Không phục hồi request đã cancel |
-| Response trùng ID đã hoàn tất | Không | Duplicate/unmatched; không complete lần hai |
-| Write thất bại | Có thể | Remove, cancel timer, fail đúng Future |
-| Channel đóng | Nhiều entry | Fail toàn bộ pending, cancel timers |
-| ID bị tái sử dụng | Có thể match nhầm | **Thiết kế tránh tái sử dụng**, không dựa vào may mắn |
+| Response matching ID, before timeout | Yes | Remove, cancel timer, complete Future |
+| Response with unknown ID | No | Unmatched metric, drop or close per policy |
+| Response after timeout | No | Never complete a new Future; treat as orphan |
+| Response after caller cancel | No | Never resurrect cancelled request |
+| Duplicate response for completed ID | No | Duplicate/unmatched; never complete twice |
+| Write failure | Possibly | Remove, cancel timer, fail matching Future |
+| Channel closes | Many entries | Fail all pending, cancel timers |
+| Reused ID | May mismatch | **Design to avoid reuse**, never rely on luck |
 
-## 5. Tại sao dùng EventLoop confinement?
+## 5. Why Use EventLoop Confinement?
 
-`channelRead0`, `channelInactive`, write listener và các scheduled timeout task của Channel đều có thể được tổ chức trên EventLoop của Channel. Ta chọn mô hình:
+`channelRead0`, `channelInactive`, write listeners, and scheduled timeout tasks on a Channel can all run on the Channel's EventLoop. We adopt the model:
 
-> **Tất cả thao tác đọc/ghi `pending`, tăng ID và cập nhật bộ đếm correlation chạy trên cùng EventLoop của Channel.**
+> **All reads/writes to `pending`, ID increments, and correlation counter updates run on the Channel's own EventLoop.**
 
-Nhờ vậy có thể dùng `HashMap` thông thường thay vì tự ghép nhiều lock:
+This lets us use a plain `HashMap` instead of juggling locks:
 
 ~~~text
 Caller thread A ─┐
@@ -203,32 +203,32 @@ Caller thread C ─┘                                 │
                                     HashMap pending, nextId
                                     │       │       │
                             write callback timeout inbound
-                                    └── cùng EventLoop ──┘
+                                    └── same EventLoop ──┘
 ~~~
 
-Điều này **không** làm `CompletableFuture` tự động chỉ chạy callback trên EventLoop. User có thể gọi `cancel()` từ thread khác; callback completion cũng có thể chạy trong thread hoàn tất Future. Vì vậy mọi thao tác vào map từ ngoài phải được gửi qua EventLoop.
+This does **not** force `CompletableFuture` to run user callbacks only on the EventLoop. Users can call `cancel()` from any thread, and completion callbacks run on whichever thread completes the Future. Hence all external map operations must be submitted onto the EventLoop.
 
-### 5.1. Nguy cơ khi complete CompletableFuture trên EventLoop
+### 5.1. Danger of Completing CompletableFuture on the EventLoop
 
-`CompletableFuture.complete(...)` có thể chạy các `thenApply`/`whenComplete` **không async** của caller ngay trên thread complete, tức EventLoop. Nếu callback user làm JDBC blocking hoặc xử lý CPU nặng, chính correlator có thể làm nghẽn toàn bộ I/O.
+`CompletableFuture.complete(...)` can execute callers' **non-async** `thenApply`/`whenComplete` callbacks directly on the completing thread—the EventLoop. If user callbacks perform blocking JDBC or heavy CPU work, the correlator itself stalls all I/O.
 
-Caller nên viết:
+Callers should write:
 
 ~~~java
 client.send("ECHO", "hello", Duration.ofSeconds(2))
     .whenCompleteAsync((reply, error) -> {
-        // Xử lý ứng dụng, không chạy trên Netty EventLoop.
+        // Application work, never running on Netty EventLoop.
         consumeOnApplicationExecutor(reply, error);
     }, applicationCallbackExecutor);
 ~~~
 
-`applicationCallbackExecutor` phải được quản lý, có giới hạn queue và xử lý rejection theo contract. Một thiết kế production chặt chẽ hơn có thể cung cấp API callback do adapter tự dispatch trên executor riêng, thay vì để người dùng tùy ý gắn callback đồng bộ nặng.
+`applicationCallbackExecutor` must be managed, have a bounded queue, and handle rejections per contract. A stricter production design exposes callback APIs that the adapter dispatches onto a private executor rather than letting callers attach arbitrary synchronous callbacks.
 
-**Không gọi** `future.get()`, `join()` hoặc `sync()` trong `channelRead0` hay callback EventLoop để đợi business response.
+**Never call** `future.get()`, `join()`, or `sync()` inside `channelRead0` or EventLoop callbacks to await business responses.
 
-## 6. Wire codec thuần Java cho response
+## 6. Pure-Java Wire Codec for Responses
 
-Trước khi thiết kế handler, tách phần parse wire ra khỏi quản lý Channel.
+Before designing the handler, separate wire parsing from Channel management.
 
 ~~~java
 // Reply.java
@@ -307,30 +307,30 @@ public final class ReplyWire {
 }
 ~~~
 
-### 6.1. Bảo vệ trường ID và status
+### 6.1. Validating ID and Status Fields
 
-Parser giới hạn độ dài ID và chỉ chấp nhận ASCII decimal, không parse tự do một chuỗi hàng triệu ký tự. Framing decoder sẽ giới hạn payload tổng, nhưng từng trường quan trọng vẫn cần validation riêng.
+The parser bounds ID length and accepts only ASCII decimals rather than arbitrarily parsing multi-million-character strings. The framing decoder caps total payload size, yet key fields still need explicit validation.
 
-Phần body được giữ nguyên kể cả dấu `|` sau dấu phân cách thứ hai, ví dụ `77|OK|a|b|c` trả `body() == "a|b|c"`.
+The `body` preserves everything after the second delimiter, including extra `|` characters—e.g., `77|OK|a|b|c` yields `body() == "a|b|c"`.
 
-### 6.2. Correlator không hiểu nghiệp vụ trong body
+### 6.2. The Correlator Does Not Interpret Business Logic in the Body
 
-Correlator chỉ nên kiểm tra `requestId` và phân biệt response hợp lệ về mặt protocol. Việc `status == NOT_FOUND` có ý nghĩa gì thuộc contract ứng dụng; caller hoặc service adapter quyết định có coi là kết quả thành công hay lỗi nghiệp vụ. Không lấy `status` làm khóa tra pending.
+The correlator only checks `requestId` and protocol-valid response syntax. What `status == NOT_FOUND` means belongs to the application contract; the caller or service adapter decides whether to treat it as success or a business error. Never use `status` as a lookup key in the pending map.
 
-## 7. ResponseCorrelationHandler: triển khai mẫu đầy đủ
+## 7. ResponseCorrelationHandler: Complete Sample Implementation
 
-Đây là handler cho **một** TCP Channel dùng Netty 4.1.x, Java 11+. Nó có:
+This handler manages **one** TCP Channel using Netty 4.1.x, Java 11+. It includes:
 
-- Bảng pending theo request ID;
-- ID tăng không tái sử dụng trong connection;
+- Pending table keyed by request ID;
+- Monotonically increasing IDs never reused within the connection;
 - In-flight quota;
-- Timeout dựa trên `System.nanoTime()`, tính từ lúc gọi API;
-- Xử lý `ChannelFuture` write failure;
-- Cancellation từ thread caller bằng cách dispatch về EventLoop;
-- Phản hồi out-of-order, duplicate và orphan;
-- Cleanup khi Channel inactive hoặc handler removed.
+- Timeouts measured with `System.nanoTime()` from API call time;
+- `ChannelFuture` write failure handling;
+- Caller-thread cancellation dispatched onto the EventLoop;
+- Out-of-order, duplicate, and orphan responses;
+- Cleanup on Channel inactive or handler removed.
 
-Đặt handler ở cuối child/client pipeline để inbound đã là String và outbound bắt đầu ở business context.
+Place this handler at the tail of the child/client pipeline so inbound messages are Strings and outbound writes start from the business context.
 
 ~~~java
 // ResponseCorrelationHandler.java
@@ -370,7 +370,7 @@ public final class ResponseCorrelationHandler
     private final Map<Long, Pending> pending = new HashMap<>();
     private final int maxInFlight;
 
-    // Chỉ truy cập nextId và pending trên owner EventLoop.
+    // Access nextId and pending only on owner EventLoop.
     private long nextId = 1;
     private long unmatchedResponses;
 
@@ -389,8 +389,8 @@ public final class ResponseCorrelationHandler
     }
 
     /**
-     * Thread-safe API để gọi từ ngoài EventLoop.
-     * Future hoàn thành bất đồng bộ hoặc thất bại theo nguyên nhân.
+     * Thread-safe API callable from outside the EventLoop.
+     * Future completes asynchronously or fails with cause.
      */
     public CompletableFuture<Reply> send(
             String command, String body, Duration timeout) {
@@ -416,7 +416,7 @@ public final class ResponseCorrelationHandler
             return result;
         }
 
-        // Bắt đầu deadline trước khi enqueue vào EventLoop.
+        // Start deadline before enqueueing onto the EventLoop.
         final long started = System.nanoTime();
         ChannelHandlerContext ctx = context;
 
@@ -445,7 +445,7 @@ public final class ResponseCorrelationHandler
             long started,
             CompletableFuture<Reply> result) {
 
-        // Caller có thể cancel trước khi task được chạy.
+        // Caller may have cancelled before the task executed.
         if (result.isDone()) {
             return;
         }
@@ -469,7 +469,7 @@ public final class ResponseCorrelationHandler
             return;
         }
 
-        // Không reuse ID trong vòng đời Channel.
+        // Never reuse IDs within Channel lifetime.
         if (nextId <= 0) {
             result.completeExceptionally(
                 new IllegalStateException(
@@ -479,7 +479,7 @@ public final class ResponseCorrelationHandler
         long id = nextId++;
         String wire = id + "|" + command + "|" + body;
 
-        // Validate bytes (UTF-8), không dùng String.length().
+        // Validate UTF-8 bytes, not String.length().
         if (ByteBufUtil.utf8Bytes(wire) > MAX_PAYLOAD_BYTES) {
             result.completeExceptionally(
                 new IllegalArgumentException("request frame too large"));
@@ -488,7 +488,7 @@ public final class ResponseCorrelationHandler
 
         Pending entry = new Pending(result);
 
-        // Đăng ký pending TRƯỚC write.
+        // Register pending BEFORE write.
         pending.put(id, entry);
 
         try {
@@ -499,16 +499,16 @@ public final class ResponseCorrelationHandler
                 TimeUnit.NANOSECONDS
             );
 
-            // cancel() có thể được gọi từ bất kỳ caller thread nào.
-            // Không chạm HashMap trong callback đó.
+            // cancel() can be invoked from any caller thread.
+            // Never touch HashMap directly inside that callback.
             result.whenComplete((ignored, error) -> {
                 if (result.isCancelled()) {
                     try {
                         ctx.executor().execute(
                             () -> removeIfSame(id, entry));
                     } catch (RejectedExecutionException shuttingDown) {
-                        // Channel đang shutdown; channelInactive/
-                        // handlerRemoved dọn pending theo lifecycle.
+                        // Channel is shutting down; channelInactive/
+                        // handlerRemoved cleans up pending entries per lifecycle.
                     }
                 }
             });
@@ -539,13 +539,13 @@ public final class ResponseCorrelationHandler
         }
         pending.remove(id);
         cancelTimer(expected);
-        // Caller đã cancel CompletableFuture, không complete lại.
+        // Caller already cancelled CompletableFuture; do not re-complete.
     }
 
     private void failPending(long id, Throwable failure) {
         Pending entry = pending.remove(id);
         if (entry == null) {
-            // Có thể response đã thắng, hoặc đã timeout/cancel.
+            // Response may have won, or already timed out/cancelled.
             return;
         }
         cancelTimer(entry);
@@ -566,18 +566,18 @@ public final class ResponseCorrelationHandler
         try {
             reply = ReplyWire.parse(wire);
         } catch (IllegalArgumentException malformed) {
-            // Protocol vi phạm: không đoán ID và không gán
-            // một response malformed cho caller bất kỳ.
+            // Protocol violation: never guess IDs or assign
+            // a malformed response to an arbitrary caller.
             ctx.close();
             return;
         }
 
         Pending entry = pending.remove(reply.id());
         if (entry == null) {
-            // Không có người chờ: timeout/cancel/duplicate/unknown ID.
+            // No waiter: timed out/cancelled/duplicate/unknown ID.
             unmatchedResponses++;
-            // Policy demo: drop có metric. Có thể đóng sau ngưỡng
-            // lỗi nếu giao thức nghiêm ngặt hoặc nghi bị tấn công.
+            // Demo policy: drop and count. May close past a threshold
+            // if protocol is strict or attack is suspected.
             return;
         }
 
@@ -619,7 +619,7 @@ public final class ResponseCorrelationHandler
     }
 
     /**
-     * Chỉ gọi từ owner EventLoop; dành cho diagnostics/unit tests.
+     * Call only from owner EventLoop; for diagnostics/unit tests.
      */
     public int pendingCountOnEventLoop() {
         return pending.size();
@@ -631,39 +631,39 @@ public final class ResponseCorrelationHandler
 }
 ~~~
 
-### 7.1. Vì sao pending được thêm trước ctx.writeAndFlush?
+### 7.1. Why Is Pending Added Before ctx.writeAndFlush?
 
-Nếu server trả lời rất nhanh, response có thể tới ngay sau khi outbound request được ghi. Map phải chứa ID trước khi `writeAndFlush`; nếu không, response trở thành unmatched dù không có lỗi trên server.
+If the server responds very fast, the response may arrive immediately after the outbound request is written. The map must hold the ID before `writeAndFlush`; otherwise the response becomes unmatched even though the server had no error.
 
-### 7.2. Vì sao deadline tính từ send() chứ không chỉ từ write?
+### 7.2. Why Compute the Deadline From send() Rather Than Only From Write?
 
-Nếu EventLoop bị bận, task gửi request có thể nằm trong queue một lúc. Nếu timeout chỉ bắt đầu sau khi task được chạy, client có thể vượt thời hạn mà caller dự kiến.
+If the EventLoop is busy, the send task can sit in the queue briefly. Starting the timeout only after the task starts running lets the client exceed the caller's expected deadline.
 
-Ví dụ mẫu đo `System.nanoTime()` khi API được gọi, sau đó tính `remaining` trên EventLoop. Nếu deadline đã hết trước khi được admit, Future thất bại **không ghi ra socket**. `System.nanoTime` là clock dùng cho **khoảng thời gian**, không dùng làm request ID.
+The sample captures `System.nanoTime()` when the API is called, then computes `remaining` on the EventLoop. If the deadline already expired before admission, the Future fails **without writing to the socket**. `System.nanoTime` is a clock for **elapsed intervals**, never for generating request IDs.
 
-### 7.3. Vì sao dùng một HashMap trên EventLoop?
+### 7.3. Why Use One HashMap on the EventLoop?
 
-Các đường remove:
+All removal paths:
 
 - Response matching ID;
-- Timer timeout;
+- Timeout timer;
 - Cancellation;
 - Write failure;
 - Channel inactive;
 - Handler removed;
 
-đều được điều phối về EventLoop. Chúng không cần tranh lock của `HashMap`. Vì vậy, nếu timeout chạy trước response, response chỉ thấy missing ID. Nếu response thắng, timer bị cancel và timeout về sau không còn entry để fail.
+are routed onto the EventLoop. They do not contend for `HashMap` locks. Thus, if a timeout runs before the response, the response simply sees a missing ID. If the response wins, the timer is cancelled and any late timer callback finds no entry to fail.
 
-### 7.4. Cancellation không thu hồi request đã gửi
+### 7.4. Cancellation Does Not Recall an Already-Sent Request
 
-`CompletableFuture.cancel(...)` chỉ cho caller biết không cần chờ nữa và khiến correlator bỏ entry. Nếu bytes đã lên socket, server **vẫn có thể xử lý và có side effect**. Muốn hủy phía server phải có một bản tin `CANCEL|requestId` và hợp đồng server hỗ trợ; kể cả vậy cancellation là best effort, không bảo đảm rollback một nghiệp vụ đã commit.
+`CompletableFuture.cancel(...)` tells the caller not to wait anymore and makes the correlator drop the entry. If bytes already hit the socket, the server **can still process them and produce side effects**. Stopping server execution requires a dedicated `CANCEL|requestId` message and server contract; even then, cancellation is best-effort and cannot guarantee rolling back committed business work.
 
-### 7.5. Vì sao không dùng ConcurrentHashMap vô điều kiện?
+### 7.5. Why Not Unconditionally Use ConcurrentHashMap?
 
-`ConcurrentHashMap` an toàn cho các thao tác map đơn lẻ, nhưng không tự giải quyết tính nhất quán của:
+`ConcurrentHashMap` makes single map operations thread-safe, but does not enforce atomicity across:
 
 ~~~text
-Đăng ký pending
+Register pending
   + schedule timer
   + write Future
   + cancel
@@ -671,15 +671,15 @@ Các đường remove:
   + cleanup
 ~~~
 
-Cần một **owner** quyết định atomic lifecycle. EventLoop confinement là lựa chọn tự nhiên cho một Channel. Nếu thiết kế dùng concurrent map, vẫn phải định nghĩa chính xác primitive `remove(id,expected)` và ai thắng khi timeout/cancel/response tranh chấp.
+You need an **owner** to decide atomic lifecycle transitions. EventLoop confinement is the natural choice for a single Channel. If a design uses a concurrent map instead, you must still specify exact `remove(id, expected)` semantics and define who wins when timeout/cancel/response contend.
 
-### 7.6. Giới hạn của ví dụ
+### 7.6. Limitations of the Example
 
-Code minh họa quyền sở hữu và correlation. Một triển khai production còn cần retry policy, metrics không tăng cardinality, điều khiển callback executor, traffic quotas theo bytes, tracing, kiểm thử executor shutdown và chính sách orphan nghiêm ngặt. Mỗi Channel cần **một instance correlator mới**; handler có `pending` không được đánh dấu `@Sharable` hoặc tái sử dụng cho Channel khác.
+This code demonstrates ownership and correlation. A production implementation also needs retry policies, low-cardinality metrics, callback executor controls, byte-based traffic quotas, tracing, executor shutdown tests, and strict orphan policies. Each Channel needs **a fresh correlator instance**; a handler holding `pending` must never be marked `@Sharable` or reused across Channels.
 
-## 8. Bootstrap TCP client hoàn chỉnh
+## 8. Complete TCP Client Bootstrap
 
-Client kết nối tới server hỗ trợ cùng wire protocol. Trong Netty, `Bootstrap` dành cho client, `ServerBootstrap` dành cho server.
+The client connects to a server supporting the same wire protocol. In Netty, `Bootstrap` is for clients and `ServerBootstrap` is for servers.
 
 ~~~java
 // CorrelatedTcpClientDemo.java
@@ -733,7 +733,7 @@ public final class CorrelatedTcpClientDemo {
                     }
                 });
 
-            // Chờ kết nối tại main thread, không phải EventLoop.
+            // Wait for connection on main thread, not EventLoop.
             channel = bootstrap.connect("127.0.0.1", 9000)
                 .sync().channel();
 
@@ -742,7 +742,7 @@ public final class CorrelatedTcpClientDemo {
             CompletableFuture<Reply> second = correlator.send(
                 "ECHO", "fast", Duration.ofSeconds(2));
 
-            // Đợi trong MAIN, không được gọi join/get ở channelRead0.
+            // Wait on MAIN; never call join/get in channelRead0.
             CompletableFuture.allOf(first, second)
                 .get(5, TimeUnit.SECONDS);
 
@@ -759,69 +759,69 @@ public final class CorrelatedTcpClientDemo {
 }
 ~~~
 
-### 8.1. Inbound pipeline
+### 8.1. Inbound Pipeline
 
 ~~~text
-Socket TCP bytes
+TCP socket bytes
   → LengthFieldBasedFrameDecoder:
-      đủ frame -> payload ByteBuf, thiếu -> giữ cumulation
+      complete frame -> payload ByteBuf, incomplete -> keep cumulation
   → StringDecoder(UTF-8):
       payload ByteBuf -> String
   → ResponseCorrelationHandler:
-      parse id -> pending.get/remove -> Future của caller
+      parse id -> pending.get/remove -> caller's Future
 ~~~
 
-### 8.2. Outbound pipeline
+### 8.2. Outbound Pipeline
 
 ~~~text
 Correlator.ctx.writeAndFlush("id|COMMAND|body")
   → StringEncoder(UTF-8): String -> ByteBuf
-  → LengthFieldPrepender(4): thêm byte length
+  → LengthFieldPrepender(4): prepend length bytes
   → NioSocketChannel transport
 ~~~
 
-Trong danh sách `addLast`, `frameOut` đứng **trước** `stringOut` vì outbound đi từ context về phía head; `StringEncoder` phải chạy trước `LengthFieldPrepender`.
+In `addLast`, `frameOut` sits **before** `stringOut` because outbound travels from context toward head; `StringEncoder` must run before `LengthFieldPrepender`.
 
-### 8.3. Không phụ thuộc số lần TCP read
+### 8.3. Do Not Depend on TCP Read Counts
 
-Server có thể gửi ba response trong một lần write hoặc chia một response qua nhiều lần write. `LengthFieldBasedFrameDecoder` xử lý byte stream và phát từng String hoàn chỉnh. Correlator xử lý **theo ID của mỗi String**, không theo số lần `channelRead`.
+The server may send three responses in one write or split one response across many writes. `LengthFieldBasedFrameDecoder` handles the byte stream and emits each complete String. The correlator matches **each String by its ID**, never by `channelRead` counts.
 
-### 8.4. Demo cần server hiểu protocol
+### 8.4. Demo Requires a Protocol-Compatible Server
 
-Mã client trên giả định server tại `127.0.0.1:9000` nhận `id|COMMAND|body` và phản hồi `id|STATUS|body` trong frame length-prefix 4 byte. Không kết nối một server protocol khác rồi kỳ vọng payload được giải mã đúng.
+The client code assumes a server at `127.0.0.1:9000` accepting `id|COMMAND|body` and returning `id|STATUS|body` inside 4-byte length-prefixed frames. Do not connect to a different protocol server expecting payloads to decode properly.
 
-## 9. Một response không còn người chờ là gì?
+## 9. What Is an Orphaned Response?
 
-Một response được coi là **unmatched/orphan** khi nó hợp lệ về mặt framing/wire syntax nhưng không có `pending` entry ứng với ID.
+A response is considered **unmatched/orphan** when it has valid framing/wire syntax yet has no `pending` entry for its ID.
 
-Có nhiều nguyên nhân:
+Several causes exist:
 
-1. Request đã timeout rồi phản hồi mới đến.
-2. Caller đã cancel Future.
-3. Response đã được nhận một lần, server gửi trùng.
-4. Server gửi ID chưa từng có trên kết nối.
-5. Client đã cleanup entry vì write failure.
-6. Bug ở server khiến response trả nhầm ID.
-7. Có một server push nhưng giao thức không phân biệt push và response.
-8. Kết nối/proxy/gateway ghép nhầm session hoặc reuse ID.
+1. The request already timed out before the reply arrived.
+2. The caller already cancelled the Future.
+3. The response was already received once and the server sent a duplicate.
+4. The server sent an ID that never existed on the connection.
+5. The client already cleaned up the entry due to write failure.
+6. A server bug returned the wrong ID in the response.
+7. It is a server push, yet the protocol fails to distinguish pushes from responses.
+8. A connection/proxy/gateway mixed up sessions or reused IDs.
 
-**Điểm tinh tế:** Chỉ nhìn thấy `pending.get(id)==null` thì **chưa đủ bằng chứng** để kết luận đó chắc chắn là “late response”. Đó cũng có thể là ID không hợp lệ hoặc duplicate. Muốn phân loại sâu cần thêm metadata về các ID vừa kết thúc.
+**Subtlety:** Observing `pending.get(id) == null` is **not enough evidence** to conclude it is definitely a "late response". It could also be an invalid ID or duplicate. Finer classification requires retaining metadata about recently finished IDs.
 
-### 9.1. Policy khi nhận unmatched response
+### 9.1. Policy on Receiving Unmatched Responses
 
-| Chính sách | Khi phù hợp | Trade-off |
+| Policy | When Appropriate | Trade-off |
 |---|---|---|
-| Drop + metric | Late response được chấp nhận theo contract | Không phát hiện ngay một số protocol bugs |
-| Bounded tombstones + metric | Cần phân biệt timeout/cancel/duplicate trong thời gian ngắn | Thêm memory/TTL management |
-| Đóng Channel nếu ID chưa từng phát sinh | Protocol yêu cầu nghiêm ngặt, nguy cơ injection/misalignment | Có thể đóng kết nối vì response muộn nếu phân loại sai |
-| Đóng sau ngưỡng unmatched trong khoảng thời gian | Muốn giới hạn peer có hành vi bất thường | Cần rate/window policy và false-positive control |
-| Server push dispatch riêng | Protocol hỗ trợ unsolicited events | Phải có message type/namespace độc lập |
+| Drop + metric | Late responses are permitted by contract | Does not immediately catch some protocol bugs |
+| Bounded tombstones + metric | Need to distinguish timeout/cancel/duplicate briefly | Adds memory/TTL management |
+| Close Channel if ID was never issued | Strict protocol, risk of injection/misalignment | May close valid connections over late responses if misclassified |
+| Close past unmatched rate threshold | Want to limit misbehaving peers | Requires rate/window policy and false-positive control |
+| Separate server push dispatch | Protocol supports unsolicited events | Needs independent message type/namespace |
 
-Ví dụ dùng **drop + unmatched counter**. Trong môi trường bảo mật cao, cần quyết định rõ liệu unmatched response có được phép hay phải xem là protocol violation.
+The example uses **drop + unmatched counter**. In high-security contexts, decide explicitly whether unmatched responses are tolerated or treated as protocol violations.
 
-### 9.2. Bounded tombstones để phân loại late/duplicate
+### 9.2. Bounded Tombstones to Classify Late vs. Duplicate
 
-Một hệ thống có thể giữ:
+A system may keep:
 
 ~~~text
 recentTerminalIds:
@@ -830,69 +830,69 @@ recentTerminalIds:
     ID 103 -> CANCELLED, expiresAt=t+30s
 ~~~
 
-Nếu response 101 đến: biết nó muộn. Nếu response 102 đến lần nữa: biết trùng. Nếu response 999 không hề được phát hành: nghi protocol violation.
+If response 101 arrives: we know it's late. If response 102 arrives again: we know it's a duplicate. If response 999 was never issued: suspect protocol violation.
 
-Nhưng cache này cần **max entries, TTL và eviction**; không giữ tất cả ID lịch sử vô hạn, không để thuật toán diagnostic trở thành memory leak.
+However, this cache needs **max entries, TTL, and eviction**; never retain all historical IDs endlessly, or diagnostic tracking becomes a memory leak.
 
-### 9.3. Không trả orphan vào queue “response tiếp theo”
+### 9.3. Never Route Orphans to the "Next Waiting" Queue
 
-Một cách sai:
+A wrong approach:
 
 ~~~java
-// SAI cho protocol cho phép out-of-order.
+// WRONG for protocols allowing out-of-order replies.
 CompletableFuture<Reply> first = waitingQueue.poll();
 first.complete(incomingReply);
 ~~~
 
-Nếu request đầu đã timeout mà entry chưa loại bỏ, hoặc server xử lý out-of-order, ghép FIFO sẽ sai. Dù reply có ID hợp lệ, nó chỉ có thể hoàn tất Future **cùng ID**.
+If the first request timed out without removing its entry, or the server processed out of order, FIFO matching breaks. Even if a reply has a valid ID, it may complete only the Future **with the same ID**.
 
-## 10. Race condition: response, timeout và cancel cùng lúc
+## 10. Race Condition: Response, Timeout, and Cancel Simultaneously
 
-Ba sự kiện có thể cạnh tranh:
+Three events can compete:
 
 ~~~text
-              ┌─ Response arrive: 101|OK|done
+              ┌─ Response arrives: 101|OK|done
 pending[101] ─┼─ Timeout at deadline
               └─ Caller.cancel()
 ~~~
 
-### 10.1. Một EventLoop làm nơi phân xử
+### 10.1. One EventLoop as Arbitrator
 
-Mỗi sự kiện được đưa về EventLoop. EventLoop xử lý tuần tự các thao tác remove:
+Every event is dispatched to the EventLoop. The EventLoop executes removal operations sequentially:
 
 ~~~java
 Pending p = pending.remove(id);
 if (p == null) {
-    // Sự kiện khác đã thắng; không complete lần hai.
+    // Another event already won; do not complete twice.
     return;
 }
 ~~~
 
-Nếu response thắng: Future success, timer cancel. Nếu timeout thắng: Future exception, response sau được đếm orphan. Nếu cancel thắng: Future đã cancelled, entry và timer bị dọn. Khi write failure đến muộn, handler thấy ID không còn trong map và không ghi đè kết quả.
+If response wins: Future succeeds, timer cancelled. If timeout wins: Future fails with timeout, later response counted as orphan. If cancel wins: Future is already cancelled, entry and timer cleaned up. When a late write failure arrives, the handler sees the ID absent from the map and does not overwrite the outcome.
 
-### 10.2. Hủy không bảo đảm ngăn write đã bắt đầu
+### 10.2. Cancellation Does Not Guarantee Stopping an In-Progress Write
 
-Caller có thể cancel ngay khi `sendOnEventLoop` đang chuẩn bị `writeAndFlush`. Việc check `result.isCancelled()` giảm khả năng gửi request không còn cần thiết, nhưng vẫn có một khoảng rất ngắn giữa kiểm tra và bàn giao cho Netty. Sau khi bytes đã gửi, cancel phía caller không thể thu hồi tác vụ ở server.
+A caller can cancel just as `sendOnEventLoop` prepares `writeAndFlush`. Checking `result.isCancelled()` reduces unnecessary sends, yet a tiny window remains between the check and handing off to Netty. Once bytes are sent, caller cancellation cannot recall server work.
 
-Cách đúng là coi cancellation như **điều kiện kết thúc chờ**, còn remote cancellation cần một protocol riêng và chỉ best effort.
+The right mindset is treating cancellation as **stopping local waiting**, while remote cancellation requires a separate protocol message and remains best-effort.
 
-### 10.3. Timeout không chứng minh server thất bại
+### 10.3. Timeout Does Not Prove Server Failure
 
-Một timeout có thể xảy ra vì:
+A timeout can occur because:
 
-- Server chưa xử lý;
-- Server xử lý lâu;
-- Server đã commit nhưng chưa ghi response;
-- Response bị chậm trên mạng;
-- EventLoop client quá tải;
-- Client đã nhận được bytes nhưng chưa decode xong;
-- Deadline local quá chặt.
+- Server has not processed yet;
+- Server is taking a long time;
+- Server already committed but hasn't written the response;
+- Response is delayed on the network;
+- Client EventLoop is overloaded;
+- Client received bytes but hasn't decoded them yet;
+- Local deadline was too tight.
 
-Vì thế, **không retry vô điều kiện các thao tác có side effect**. Client cần idempotency key và retry policy ở tầng ứng dụng.
+Hence, **never unconditionally retry operations with side effects**. Clients need idempotency keys and application-level retry policies.
 
-### 10.4. Đếm response lỗi theo nguyên nhân
+### 10.4. Counting Error Outcomes by Cause
 
-Các metric nên tách:
+Metrics should be separated:
 
 - `request_timeout_total`;
 - `request_cancel_total`;
@@ -902,63 +902,63 @@ Các metric nên tách:
 - `response_malformed_total`;
 - `pending_requests_current`.
 
-Không tạo label `requestId` cho mỗi metric, vì cardinality sẽ tăng không giới hạn.
+Never attach `requestId` as a metric label, as cardinality grows unbounded.
 
-## 11. Write Future khác response Future
+## 11. Write Future Differs from Response Future
 
-Khi gửi yêu cầu, có hai Future với ý nghĩa khác nhau:
+When sending a request, there are two Futures with different meanings:
 
-| Future | Nguồn | Thành công có nghĩa |
+| Future | Source | What Success Means |
 |---|---|---|
-| `ChannelFuture` từ `writeAndFlush` | Netty outbound | Write hoàn tất theo contract I/O của Netty |
-| `CompletableFuture<Reply>` của request | Client correlator | Nhận được response ứng với request ID trước hạn |
+| `ChannelFuture` from `writeAndFlush` | Netty outbound | Write finished per Netty's I/O contract |
+| `CompletableFuture<Reply>` of request | Client correlator | Matching response for request ID received before deadline |
 
-`writeAndFlush` thành công **không chứng minh** server đã xử lý, chưa nói đến business transaction đã commit. Ngược lại, một write Future báo lỗi có thể vẫn không cho biết chính xác peer đã nhận bao nhiêu bytes trước khi kết nối hỏng.
+`writeAndFlush` success **does not prove** the server processed the request, let alone committed a business transaction. Conversely, a failed write Future still may not tell you precisely how many bytes the peer received before the connection broke.
 
-### 11.1. Xử lý write failure
+### 11.1. Handling Write Failures
 
-Nếu Future write fail:
+If the write Future fails:
 
-1. Tìm pending entry bằng ID;
-2. Remove entry nếu vẫn còn;
+1. Look up the pending entry by ID;
+2. Remove the entry if still present;
 3. Cancel timeout;
-4. CompleteExceptionally đúng request Future;
-5. Không complete các request khác nếu chúng vẫn hợp lệ — trừ khi Channel cũng đóng.
+4. Call `completeExceptionally` on that specific request Future;
+5. Do not fail other requests if they remain valid—unless the Channel also closes.
 
-Nếu Channel inactive, cleanup **tất cả** pending vì không thể đợi response hợp lệ trên kết nối đó nữa.
+If the Channel becomes inactive, clean up **all** pending entries because no valid responses can arrive on that connection anymore.
 
-### 11.2. Response có thể đến trước callback write completion
+### 11.2. A Response Can Arrive Before the Write Completion Callback
 
-Trong một số đường xử lý rất nhanh, response callback có thể được xử lý sát thời điểm write completion. Vì pending đã được đăng ký từ trước, response vẫn tìm được đúng Future. Write failure listener về sau thấy entry không còn thì không ghi đè kết quả đã kết thúc.
+On very fast paths, the response callback can run right around write completion. Because the pending entry was registered beforehand, the response still locates the right Future. Any later write failure listener sees the entry gone and will not overwrite the completed result.
 
-Nguyên tắc là **first terminal event wins** theo chính sách của correlator, không phải mọi callback đều cố `complete(...)`.
+The principle is **first terminal event wins** per correlator policy, rather than every callback trying to force `complete(...)`.
 
-## 12. Disconnect, reconnect và thế hệ kết nối
+## 12. Disconnect, Reconnect, and Connection Generations
 
-Khi một Channel chuyển sang inactive:
+When a Channel becomes inactive:
 
 ~~~text
 ChannelInactive
   → failAll(new ClosedChannelException())
-  → cancel tất cả scheduled timers
+  → cancel all scheduled timers
   → clear pending map
-  → release app-owned resources nếu có
-  → close/reconnect theo policy bên ngoài
+  → release app-owned resources if any
+  → close/reconnect per external policy
 ~~~
 
-### 12.1. Không chuyển pending sang kết nối mới một cách mù quáng
+### 12.1. Never Blindly Migrate Pending Entries to a New Connection
 
-Một request đã ghi một phần hoặc toàn bộ bytes lên kết nối cũ có trạng thái **không xác định** từ góc nhìn client. Nếu tự chuyển cùng Future sang Channel mới và gửi lại, server có thể thực thi side effect hai lần.
+A request that wrote part or all of its bytes onto an old connection has an **unknown** status from the client's perspective. Blindly moving the same Future onto a new Channel and resending can cause the server to execute side effects twice.
 
-Policy đúng phụ thuộc loại lệnh:
+Proper policy depends on command type:
 
-- **Read-only/idempotent:** có thể retry theo deadline chung và retry budget.
-- **Có side effect:** chỉ retry an toàn khi server hỗ trợ idempotency key/deduplication theo contract.
-- **Không thể xác định trạng thái:** trả lỗi ambiguous outcome cho caller hoặc cho phép caller điều tra trạng thái qua API khác.
+- **Read-only/idempotent:** can retry within overall deadline and retry budget.
+- **Side-effecting:** safe to retry only if the server supports idempotency keys/deduplication per contract.
+- **Indeterminate state:** return an ambiguous outcome error to the caller or let the caller query status via another API.
 
-### 12.2. Epoch/session token
+### 12.2. Epoch/Session Tokens
 
-Trên mỗi kết nối, có thể đặt:
+Per connection, you can assign:
 
 ~~~text
 connectionEpoch = random/session-unique identifier
@@ -966,25 +966,25 @@ requestId = monotonically increasing within epoch
 correlation key = (connectionEpoch, requestId)
 ~~~
 
-Trong server/client point-to-point TCP thông thường, response cũ trên Channel đã đóng không tự chui vào Channel mới. Nhưng khi có proxy, multiplexing, retry gateway, rebind hoặc protocol routing qua session, epoch giúp chống gán nhầm kết quả từ phiên cũ.
+In standard point-to-point TCP client/server setups, stale responses on a closed Channel cannot enter a new Channel. However, with proxies, multiplexing, retry gateways, rebinds, or session-routed protocols, epochs prevent misrouting results from an older generation.
 
-Nếu wire contract hỗ trợ epoch, server phải echo cả epoch và ID. Không chỉ gắn epoch vào object client nhưng bỏ qua trên wire rồi cho rằng đã ngăn được mọi misrouting.
+If the wire contract supports epochs, the server must echo both epoch and ID. Do not attach an epoch solely in client memory while omitting it on the wire and assuming all misrouting is prevented.
 
-### 12.3. Đừng tạo mới ID trên mỗi send bằng timestamp ngắn
+### 12.3. Never Generate IDs Using Short Timestamps
 
-ID kiểu `System.currentTimeMillis() % 10000` sẽ lặp thường xuyên. Dưới tải cao, hai request có thể cùng timestamp; sau timeout, response muộn dễ trùng ID mới. Giữ counter per-session và dừng trước overflow đơn giản hơn.
+IDs like `System.currentTimeMillis() % 10000` repeat frequently. Under high load, two requests can share a timestamp; after timeouts, late responses easily collide with new IDs. Keeping a per-session counter and stopping before overflow is simpler.
 
-## 13. Server push, streaming và nhiều response cho một request
+## 13. Server Push, Streaming, and Multiple Responses per Request
 
-Thiết kế `one request → one terminal response` là lựa chọn của **giao thức bài học**. Nếu server push hoặc streaming:
+The `one request → one terminal response` design is a choice for **this lesson's protocol**. For server push or streaming:
 
-- Cần thêm message type: `RESPONSE`, `EVENT`, `CHUNK`, `END`;
-- Correlator cần biết response nào là terminal;
-- Một request có thể có nhiều chunk trước khi hoàn tất;
-- Flow control, cancellation và quota phức tạp hơn;
-- Không complete Future ngay khi nhận chunk đầu nếu contract yêu cầu toàn bộ stream.
+- Add message types: `RESPONSE`, `EVENT`, `CHUNK`, `END`;
+- The correlator must know which response is terminal;
+- One request can yield multiple chunks before finishing;
+- Flow control, cancellation, and quotas become more complex;
+- Never complete the Future upon the first chunk if the contract requires the full stream.
 
-Ví dụ:
+Example:
 
 ~~~text
 101|CHUNK|part-1
@@ -992,48 +992,48 @@ Ví dụ:
 101|END|
 ~~~
 
-Một `CompletableFuture<Reply>` không thể mô tả đúng streaming kết quả vô hạn. Khi đó cần `Publisher/Subscriber` hoặc API stream có backpressure và state machine riêng.
+A single `CompletableFuture<Reply>` cannot represent unbounded streaming results. Use a `Publisher/Subscriber` or streaming API with backpressure and a dedicated state machine.
 
-**Không** coi mọi message không có pending ID là response “rác” nếu protocol thực sự định nghĩa server push; phải phân loại loại message **trước** khi tra map.
+**Never** treat every message lacking a pending ID as "junk" if the protocol defines server push; classify message type **before** querying the pending map.
 
-## 14. Bounded in-flight, timeout và backpressure
+## 14. Bounded In-Flight, Timeouts, and Backpressure
 
-Correlation map là một hàng đợi logic của các request đang chờ. Không đặt max sẽ tạo áp lực heap, timeout tasks và buffer khi server chậm.
+The correlation map is a logical queue of waiting requests. Leaving it unbounded builds pressure on the heap, timeout tasks, and buffers whenever the server slows down.
 
-### 14.1. Những giới hạn nên có
+### 14.1. Bounds to Enforce
 
-| Giới hạn | Nguy cơ nếu thiếu | Owner |
+| Bound | Risk If Missing | Owner |
 |---|---|---|
-| Maximum frame payload | Dữ liệu đầu vào khổng lồ | Frame decoder |
-| Maximum in-flight per Channel | `pending` tăng vô hạn | Correlator |
-| Total requests across client pool | N Channel cộng dồn quá nhiều | Client pool/admission controller |
-| Request timeout/deadline | Future chờ mãi | Correlator/application |
-| Outbound write buffer watermarks | Remote peer đọc chậm | Netty Channel |
-| Callback executor queue | User callbacks làm nghẽn EventLoop | Client API/application |
-| Retry budget | Retry storm khi mạng lỗi | Application retry layer |
-| Tombstone cache limit | Diagnostic history thành memory leak | Metrics/correlator |
+| Maximum frame payload | Huge inbound payloads | Frame decoder |
+| Maximum in-flight per Channel | `pending` grows forever | Correlator |
+| Total requests across client pool | N Channels accumulate too much | Client pool/admission controller |
+| Request timeout/deadline | Futures wait forever | Correlator/application |
+| Outbound write buffer watermarks | Slow remote reader | Netty Channel |
+| Callback executor queue | User callbacks stall EventLoop | Client API/application |
+| Retry budget | Retry storm during outages | Application retry layer |
+| Tombstone cache limit | Diagnostic history leaks memory | Metrics/correlator |
 
-### 14.2. In-flight quota không thay outbound quota
+### 14.2. In-Flight Quota Does Not Replace Outbound Quota
 
-Một request có payload 8 KiB và limit 128 in-flight vẫn có thể tạo >1 MiB queued data trên một kết nối nếu gửi liên tục. `Channel.isWritable()` phản ánh outbound pending bytes theo watermarks, nhưng application queues còn phải được giới hạn riêng.
+An 8 KiB payload limit with 128 in-flight still allows >1 MiB of queued data on a single connection when sending continuously. `Channel.isWritable()` reflects outbound pending bytes against watermarks, while application queues must also be bounded separately.
 
-Ví dụ:
+Example:
 
 ~~~java
 if (!channel.isWritable()) {
-    // Reject hoặc hoãn gửi theo bounded queue/admission policy.
+    // Reject or defer sending per bounded queue/admission policy.
 }
 ~~~
 
-Không dùng `Thread.sleep` hoặc chờ synchronous Future để đợi Channel writable; đó là cách chặn EventLoop.
+Never use `Thread.sleep` or synchronous Future waits to wait for the Channel to become writable; that blocks the EventLoop.
 
-### 14.3. Không dồn retry vào một EventLoop đang quá tải
+### 14.3. Do Not Flood an Overloaded EventLoop with Retries
 
-Nếu client có nhiều pending timeouts cùng lúc, retry tự động có thể tạo một đợt gửi mới còn lớn hơn. Nên có jitter, exponential backoff, retry cap, global rate limit và circuit-breaker khi phù hợp. Retry policy thuộc application/client orchestration, không phải logic ghép ID thuần túy.
+When many pending requests time out together, automatic retries can create an even larger burst of writes. Use jitter, exponential backoff, retry caps, global rate limits, and circuit breakers where appropriate. Retry policy belongs in application/client orchestration, not pure ID matching logic.
 
-## 15. ByteBuf ownership: correlator nên nhận DTO/String
+## 15. ByteBuf Ownership: The Correlator Should Receive DTOs/Strings
 
-Pipeline khuyến nghị:
+Recommended pipeline:
 
 ~~~text
 TCP ByteBuf
@@ -1043,27 +1043,27 @@ TCP ByteBuf
   → CompletableFuture<Reply>
 ~~~
 
-`StringDecoder` giải mã ByteBuf và xử lý input theo contract codec. Correlator nhận `String`, parse thành immutable `Reply` nên không giữ `ByteBuf` qua timeout/retry. Đường outbound đi từ String qua `StringEncoder` và `LengthFieldPrepender`; sau `ctx.writeAndFlush`, Netty quản lý buffer thuộc outbound pipeline.
+`StringDecoder` decodes the ByteBuf and handles input release per codec contract. The correlator receives `String` and parses it into an immutable `Reply`, avoiding holding `ByteBuf`s across timeouts/retries. Outbound goes from String through `StringEncoder` and `LengthFieldPrepender`; after `ctx.writeAndFlush`, Netty manages the outbound buffer.
 
-### 15.1. Nếu protocol binary cần giữ ByteBuf
+### 15.1. If a Binary Protocol Must Retain ByteBufs
 
-Nếu response phải được xử lý async nhưng decoder trả `ByteBuf`:
+If responses must be processed asynchronously while the decoder emits `ByteBuf`:
 
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release sau callback;
-- Không giữ `msg` trong Future nếu không retain/copy;
-- Tốt nhất parse metadata/body thành object bất biến khi payload đủ nhỏ;
-- Nếu phải giữ retained buffer, gắn nó với Pending lease và release cả khi success, timeout, cancel, write failure và Channel close;
-- `retainedSlice/retainedDuplicate` giữ lifetime nhưng không tạo bản sao bytes, không tự thread-safe;
-- Không release lại message đã bàn giao qua `writeAndFlush`.
+- `SimpleChannelInboundHandler<ByteBuf>` auto-releases after the callback by default;
+- Do not store `msg` in the Future without `retain`/copy;
+- Preferably parse metadata/body into an immutable object when payloads are small enough;
+- If keeping a retained buffer, tie it to a Pending lease and release it across success, timeout, cancel, write failure, and Channel close;
+- `retainedSlice/retainedDuplicate` extends lifetime without copying bytes and is not automatically thread-safe;
+- Never re-release messages already handed off via `writeAndFlush`.
 
-Mỗi lifecycle có hai tài nguyên cần theo dõi: **request Future** và **buffer/queue lease**. Xóa Future khỏi map không đồng nghĩa mọi pooled memory đã được giải phóng nếu application còn giữ buffer khác.
+Each lifecycle tracks two resources: the **request Future** and the **buffer/queue lease**. Removing a Future from the map does not free pooled memory if the application still holds separate buffers.
 
-## 16. Mô phỏng server phản hồi khác thứ tự
+## 16. Simulating an Out-of-Order Server
 
-Để quan sát out-of-order bằng một server Netty thử nghiệm, business handler có thể trì hoãn từng request khác nhau:
+To observe out-of-order behavior with a test Netty server, the business handler can delay each request differently:
 
 ~~~java
-// Minh họa một handler cho mock server dùng cùng frame/text codecs.
+// Illustrates a handler for a mock server using matching frame/text codecs.
 public final class ReorderingEchoHandler
         extends SimpleChannelInboundHandler<String> {
 
@@ -1093,17 +1093,17 @@ public final class ReorderingEchoHandler
 }
 ~~~
 
-Đây là mock handler học tập: import `SimpleChannelInboundHandler`, `ChannelHandlerContext` và `TimeUnit` từ Netty/Java tương ứng, đặt sau frame decoder và StringDecoder; đặt LengthFieldPrepender/StringEncoder trước nó trong outbound path.
+This is an educational mock handler: import `SimpleChannelInboundHandler`, `ChannelHandlerContext`, and `TimeUnit` from Netty/Java, place it after the frame decoder and `StringDecoder`, and place `LengthFieldPrepender`/`StringEncoder` before it on the outbound path.
 
-Nếu nhận `1|ECHO|slow` trước `2|ECHO|fast`, server có thể trả `2|OK|fast` trước. Client vẫn hoàn tất đúng Future nhờ response ID.
+Receiving `1|ECHO|slow` before `2|ECHO|fast`, the server can reply `2|OK|fast` first. The client still completes the right Futures by response ID.
 
-### 16.1. Scheduler không phải nơi chạy blocking work
+### 16.1. Scheduler Is Not for Blocking Work
 
-Ví dụ dùng `EventLoop.schedule` chỉ để trì hoãn một callback nhẹ. Không đặt database query blocking trong callback đã schedule. Dùng async service hoặc worker executor có giới hạn nếu nghiệp vụ thực sự tốn thời gian.
+The example uses `EventLoop.schedule` solely to delay a lightweight callback. Never put blocking database queries inside scheduled callbacks. Use an async service or bounded worker executor when business logic is genuinely slow.
 
-## 17. Unit test ReplyWire trước khi mở Channel
+## 17. Unit Testing ReplyWire Before Opening a Channel
 
-Tách parser giúp kiểm tra những lỗi nội dung không cần Netty:
+Separating the parser allows checking content errors without Netty:
 
 ~~~java
 // ReplyWireTest.java
@@ -1145,13 +1145,13 @@ final class ReplyWireTest {
 }
 ~~~
 
-**Lưu ý:** Tests này chỉ kiểm tra String wire format, không kiểm tra framing TCP. Phân mảnh/gộp bytes được kiểm thử ở `EmbeddedChannel` với decoder.
+**Note:** These tests check only String wire formatting, not TCP framing. Byte fragmentation/coalescing is tested in `EmbeddedChannel` with the decoder.
 
-## 18. EmbeddedChannel kiểm thử correlation và orphan
+## 18. EmbeddedChannel Testing for Correlation and Orphans
 
-`EmbeddedChannel` chạy pipeline không cần socket thật. Chúng ta cần kiểm tra **response out-of-order**, timeout, cancel, disconnect, malformed response, duplicate và multi-frame read.
+`EmbeddedChannel` runs the pipeline without real sockets. We must test **out-of-order responses**, timeouts, cancellations, disconnects, malformed responses, duplicates, and multi-frame reads.
 
-### 18.1. Helper dựng pipeline giống client thật
+### 18.1. Helper to Build a Realistic Client Pipeline
 
 ~~~java
 // CorrelatorEmbeddedTest.java
@@ -1197,8 +1197,8 @@ final class CorrelatorEmbeddedTest {
     }
 
     private static List<Long> takeWrittenIds(EmbeddedChannel channel) {
-        // LengthFieldPrepender có thể sinh hai ByteBuf
-        // (header và payload) cho mỗi request.
+        // LengthFieldPrepender may emit two ByteBufs
+        // (header and payload) for each request.
         ByteBuf joined = Unpooled.buffer();
         try {
             ByteBuf part;
@@ -1248,7 +1248,7 @@ final class CorrelatorEmbeddedTest {
             assertEquals(2, ids.size());
             assertNotEquals(ids.get(0), ids.get(1));
 
-            // Response thứ hai đến trước.
+            // Second response arrives first.
             ch.writeInbound(wire(ids.get(1) + "|OK|fast"));
             ch.writeInbound(wire(ids.get(0) + "|OK|slow"));
 
@@ -1274,7 +1274,7 @@ final class CorrelatorEmbeddedTest {
 
             long id = takeWrittenIds(ch).get(0);
 
-            // EmbeddedChannel hỗ trợ clock test cho scheduled tasks.
+            // EmbeddedChannel supports test clock for scheduled tasks.
             ch.advanceTimeBy(6, TimeUnit.SECONDS);
             ch.runScheduledPendingTasks();
             ch.runPendingTasks();
@@ -1282,7 +1282,7 @@ final class CorrelatorEmbeddedTest {
             assertTrue(waiting.isCompletedExceptionally());
             assertEquals(0, handler.pendingCountOnEventLoop());
 
-            // Đây là orphan, không được phục hồi Future cũ.
+            // Orphan reply must never revive the old Future.
             ch.writeInbound(wire(id + "|OK|late"));
             assertEquals(1, handler.unmatchedCountOnEventLoop());
             assertTrue(waiting.isCompletedExceptionally());
@@ -1330,7 +1330,7 @@ final class CorrelatorEmbeddedTest {
                 "ECHO", "b", Duration.ofSeconds(5));
             ch.runPendingTasks();
 
-            takeWrittenIds(ch); // Giải phóng outbound test buffers.
+            takeWrittenIds(ch); // Release outbound test buffers.
             assertEquals(2, handler.pendingCountOnEventLoop());
 
             ch.close();
@@ -1393,17 +1393,17 @@ final class CorrelatorEmbeddedTest {
 }
 ~~~
 
-### 18.2. Vì sao drain outbound bytes trong test?
+### 18.2. Why Drain Outbound Bytes in Tests?
 
-`LengthFieldPrepender` có thể phát header và payload thành **nhiều ByteBuf**. TCP cũng không bảo đảm một frame bằng một packet. Helper `takeWrittenIds` ghép bytes theo thứ tự, đọc length-prefix rồi parse ID. Mỗi `readOutbound()` bàn giao quyền sở hữu buffer cho test; helper release từng part và buffer `joined`.
+`LengthFieldPrepender` can emit header and payload as **separate ByteBufs**. Nor does TCP guarantee one frame equals one packet. Helper `takeWrittenIds` concatenates bytes in order, reads the length-prefix, and parses IDs. Each `readOutbound()` transfers buffer ownership to the test; the helper releases each part and the `joined` buffer.
 
-### 18.3. Test virtual time thay vì sleep
+### 18.3. Virtual Time Testing Instead of Sleep
 
-`EmbeddedChannel.advanceTimeBy(...)` (trên các phiên bản 4.1.x hỗ trợ API này) cho phép thúc clock của scheduled tasks để test timeout, không cần `Thread.sleep`. Với môi trường dùng phiên bản khác, phải dùng cơ chế điều khiển scheduler phù hợp với chính phiên bản đó; không biến unit test thành bài test dựa trên timing thực thiếu ổn định.
+`EmbeddedChannel.advanceTimeBy(...)` (on 4.1.x versions supporting this API) advances the scheduled-task clock to test timeouts without `Thread.sleep`. On environments using other versions, use the scheduler control mechanism appropriate for that version; never turn unit tests into flaky real-time sleep tests.
 
-### 18.4. Test một chunk chứa nhiều response
+### 18.4. Testing Multiple Responses in One Chunk
 
-Để kiểm tra TCP coalescing, tạo hai frame response và nối bytes vào cùng một `ByteBuf`:
+To test TCP coalescing, create two response frames and write them into the same `ByteBuf`:
 
 ~~~java
 ByteBuf combined = Unpooled.buffer();
@@ -1418,128 +1418,128 @@ try {
     second.release();
 }
 
-// Bàn giao combined cho pipeline, không release lại.
+// Hand ownership of combined to pipeline; do not release again.
 ch.writeInbound(combined);
 ~~~
 
-Framing decoder phát hai String; correlator hoàn tất đúng hai Future. Đừng chỉ test từng response một `writeInbound`, vì thực tế TCP có thể gộp hoặc phân mảnh tùy ý.
+The framing decoder emits two Strings; the correlator completes the two exact Futures. Never test only one response per `writeInbound`, because real TCP coalesces and fragments arbitrarily.
 
-### 18.5. Những test cần thêm ở production
+### 18.5. Additional Production Tests Needed
 
-- Timeout gần sát response: bảo đảm chỉ một terminal outcome;
-- Cancel giữa bước đăng ký pending và write;
-- Write Future thất bại trong lúc timeout đồng thời;
-- `handlerRemoved` khi Channel chưa inactive;
-- Reconnect: correlator cũ không complete Future ở Channel mới;
-- Request ID gần `Long.MAX_VALUE`: không wrap/reuse;
-- Quá `maxInFlight`: request mới fail nhanh, không giữ pending;
-- Payload outbound > 8192 UTF-8 bytes: fail trước write;
-- Duplicated response: orphan counter, không complete lần hai;
+- Timeout racing closely with response: guarantee only one terminal outcome;
+- Cancellation between pending registration and write;
+- Write Future failing simultaneously with timeout;
+- `handlerRemoved` while Channel is still active;
+- Reconnect: old correlator never completes Futures on a new Channel;
+- Request ID near `Long.MAX_VALUE`: no wrapping/reuse;
+- Exceeding `maxInFlight`: new requests fail fast without lingering in pending;
+- Outbound payload > 8192 UTF-8 bytes: fails before write;
+- Duplicated response: orphan counter increments, never completes twice;
 - EmbeddedChannel inbound fragmented header/payload;
-- Callback user chạy trên executor riêng và không block EventLoop;
-- Socket/TLS integration, slow reader, drop connection và circuit breaker.
+- User callbacks running on separate executor without blocking EventLoop;
+- Real socket/TLS integration, slow readers, dropped connections, and circuit breakers.
 
-## 19. Quan sát, troubleshooting và postmortem
+## 19. Observability, Troubleshooting, and Postmortems
 
-| Triệu chứng | Gợi ý nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely Cause | Where to Check |
 |---|---|---|
-| Future A nhận body của request B | Ghép FIFO, không dùng request ID | Correlation ID echo và pending map |
-| Pending map tăng dần | Quên remove trên timeout/cancel/disconnect | Terminal cleanup cho mọi nhánh |
-| Response tới sau timeout bị coi là reply request mới | Reuse ID quá sớm | Không tái sử dụng ID trong session |
-| Future mãi không hoàn thành dù write success | Nhầm write success với business response | Timeout + response parsing + ID |
-| Client mất response khi server trả khác thứ tự | Giả định FIFO | Test out-of-order |
-| Số orphan tăng đột biến | Server chậm, timeout ngắn, duplicate hoặc protocol bug | Phân loại tombstones/rate, latency |
-| EventLoop lag khi nhận response | Callback `thenApply` làm nặng ngay trên thread complete | `thenApplyAsync` với bounded executor |
-| Reconnect làm request bị xử lý hai lần | Retry sau lỗi trạng thái không chắc chắn | Idempotency keys, dedupe, retry budget |
-| Unknown ID dẫn đến đóng socket liên tục | Policy quá nghiêm với late response | Tách late/unknown, bounded history |
-| Request timeout quá sớm | Deadline không tính queueing hoặc quá ngắn | Monotonic deadline, metrics queue lag |
-| `IllegalReferenceCountException` | Retained ByteBuf sử dụng sai lifetime | Parse DTO/copy, audit auto-release |
-| `TooLongFrameException` | Length vượt cấu hình hoặc parser sai layout | MaxFrameLength, byte order và header |
-| In-flight quota đầy liên tục | Downstream chậm hoặc leak pending | p95 latency, cleanup, backpressure |
-| Client chậm đọc reply stream | Pending response queue tăng | Channel writeability, watermarks |
+| Future A receives B's body | FIFO matching instead of request IDs | Correlation ID echo and pending map |
+| Pending map grows monotonically | Forgot removal on timeout/cancel/disconnect | Terminal cleanup on every branch |
+| Late response after timeout resolves new request | Reused IDs too early | Never reuse IDs within a session |
+| Future never finishes despite write success | Confused write success with business reply | Timeouts + response parsing + IDs |
+| Client loses replies when server responds out of order | Assumed FIFO | Out-of-order tests |
+| Orphan count spikes | Slow server, tight timeouts, duplicates, or protocol bugs | Tombstone breakdown/rates, latency |
+| EventLoop lags when responses arrive | Heavy `thenApply` ran inline on completing thread | `thenApplyAsync` with bounded executor |
+| Reconnect causes double execution | Retried uncertain outcomes | Idempotency keys, dedup, retry budget |
+| Unknown ID constantly closes sockets | Overly strict policy on late responses | Separate late vs. unknown, bounded history |
+| Requests time out prematurely | Deadline ignores queueing or is too short | Monotonic deadline, queue-lag metrics |
+| `IllegalReferenceCountException` | Retained ByteBuf used past lifetime | Parse DTOs/copy, audit auto-release |
+| `TooLongFrameException` | Length exceeds limit or parser layout mismatch | MaxFrameLength, byte order, and header |
+| In-flight quota constantly full | Slow downstream or pending leak | p95 latency, cleanup, backpressure |
+| Client reads reply stream slowly | Pending response queue grows | Channel writability, watermarks |
 
-### 19.1. Metrics có giá trị
+### 19.1. Valuable Metrics
 
-Nên quan sát số request đang chờ, timeout rate, thời gian từ send đến response, số response unmatched, write errors, disconnect count và độ trễ của EventLoop. Cần phân biệt `matchedResponseLatency` với `writeCompletionLatency`.
+Track pending request count, timeout rate, send-to-response latency, unmatched response count, write errors, disconnect counts, and EventLoop lag. Separate `matchedResponseLatency` from `writeCompletionLatency`.
 
-Không dùng request ID, toàn bộ payload hoặc remote address với cardinality cao làm label metrics. Log chi tiết chỉ khi cần, có sampling/rate limit và không ghi credential/PII thô.
+Never use request IDs, full payloads, or high-cardinality remote addresses as metric labels. Log details selectively with sampling/rate limits and omit raw credentials/PII.
 
-### 19.2. Dùng tracing mà không làm sai correlation
+### 19.2. Tracing Without Breaking Correlation
 
-Trace/span ID có thể được chuyển theo application context, nhưng không tự thay request ID của wire protocol. Correlation ID phục vụ ghép Future; trace ID phục vụ observability, và idempotency key phục vụ an toàn nghiệp vụ khi retry. Ba loại ID có mục đích riêng và có thể cùng tồn tại.
+Trace/span IDs can travel in application context, but cannot replace wire-protocol request IDs. Correlation IDs match Futures, trace IDs serve observability, and idempotency keys ensure retry safety. All three serve distinct roles and can coexist.
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercises
 
-### Bài tập 1 — Trace hai request đảo thứ tự
+### Exercise 1 — Trace Two Out-of-Order Requests
 
-Client gửi ID 21 rồi ID 22. Server trả 22 trước 21. Vẽ map pending trước/sau từng response và xác định Future nào được complete.
+The client sends ID 21 then ID 22. The server returns 22 before 21. Sketch the pending map before/after each response and determine which Future completes.
 
-### Bài tập 2 — Timeout rồi phản hồi muộn
+### Exercise 2 — Timeout Then Late Response
 
-ID 42 hết hạn ở T=100 ms, server trả response ở T=150 ms. Hãy mô tả remove entry, timer, Future, metric và lý do không được cấp lại ID 42 cho một request mới.
+ID 42 expires at T=100 ms, and the server replies at T=150 ms. Describe entry removal, timer cancellation, Future outcome, metrics, and why ID 42 must not be reissued to a new request.
 
-### Bài tập 3 — Cancellation race
+### Exercise 3 — Cancellation Race
 
-Caller cancel ngay khi Netty chuẩn bị write. Vẽ ba khả năng: chưa gửi, đã bàn giao cho outbound, server đã xử lý. Giải thích vì sao `cancel()` không hoàn tác side effect.
+The caller cancels right as Netty prepares to write. Diagram three cases: not yet sent, handed to outbound, and already processed by the server. Explain why `cancel()` does not undo side effects.
 
-### Bài tập 4 — Viết ResponseWire parser
+### Exercise 4 — Write a ResponseWire Parser
 
-Thử `0|OK|x`, `abc|OK|x`, số vượt `Long.MAX_VALUE`, `99|bad-status|x`, `88|OK|body|with|pipes`. Xác định input hợp lệ và lý do reject.
+Test `0|OK|x`, `abc|OK|x`, numbers exceeding `Long.MAX_VALUE`, `99|bad-status|x`, and `88|OK|body|with|pipes`. Determine valid inputs and rejection reasons.
 
-### Bài tập 5 — Thiết kế terminal state
+### Exercise 5 — Designing Terminal States
 
-Liệt kê mọi nhánh phải remove pending entry: success, timeout, cancel, write failure, disconnect và handler removal. Giải thích vì sao mỗi nhánh cần cancel timer hoặc dọn quota.
+List every branch that must remove a pending entry: success, timeout, cancel, write failure, disconnect, and handler removal. Explain why each branch must cancel timers or release quotas.
 
-### Bài tập 6 — Thêm tombstones có giới hạn
+### Exercise 6 — Adding Bounded Tombstones
 
-Thiết kế cache 10.000 ID vừa kết thúc và TTL 30 giây để phân loại late vs duplicate vs truly unknown. Trình bày chính sách eviction, memory cap và metric; không làm chậm EventLoop.
+Design a cache of 10,000 recently completed IDs with a 30-second TTL to distinguish late vs. duplicate vs. truly unknown responses. Specify eviction, memory cap, and metrics without slowing down the EventLoop.
 
-### Bài tập 7 — Request ID gần overflow
+### Exercise 7 — Request ID Near Overflow
 
-Giả sử `nextId=Long.MAX_VALUE-1`. Hãy tính hai ID được cấp tiếp theo và thời điểm client phải từ chối request/reconnect. Giải thích vì sao dùng lại 1 là không an toàn trên kết nối cũ.
+Suppose `nextId = Long.MAX_VALUE - 1`. Compute the next two issued IDs and when the client must reject requests/reconnect. Explain why wrapping back to 1 on the old connection is unsafe.
 
-### Bài tập 8 — Reconnect và side effect
+### Exercise 8 — Reconnect and Side Effects
 
-Một request `TRANSFER` đã gửi nhưng Channel mất trước response. Client không biết server đã commit hay chưa. Đề xuất idempotency key, retry budget và API tra cứu trạng thái để tránh thực thi hai lần.
+A `TRANSFER` request was sent, then the Channel dropped before the response. The client doesn't know whether the server committed. Propose an idempotency key, retry budget, and status query API to prevent double execution.
 
-### Bài tập 9 — CompletionStage và EventLoop
+### Exercise 9 — CompletionStage and EventLoop
 
-Một caller gắn `future.thenApply(reply -> blockingJdbc(reply))`. Giải thích thread có thể chạy callback đó và sửa bằng `thenApplyAsync(..., boundedExecutor)`. Nếu callback executor đầy, cần làm gì để không chặn EventLoop?
+A caller attaches `future.thenApply(reply -> blockingJdbc(reply))`. Explain which thread can run that callback and fix it with `thenApplyAsync(..., boundedExecutor)`. If the callback executor is full, what should happen so the EventLoop isn't blocked?
 
-### Bài tập 10 — Bounded client pool
+### Exercise 10 — Bounded Client Pool
 
-Mỗi Channel cho phép 128 in-flight, pool có 50 Channels. Tính giới hạn lý thuyết tổng pending; vì sao vẫn phải có global quota, timeout và control pending outbound bytes?
+Each Channel permits 128 in-flight requests across a 50-Channel pool. Calculate the theoretical maximum total pending; explain why global quotas, timeouts, and pending outbound byte controls are still needed.
 
-### Bài tập 11 — EmbeddedChannel tests
+### Exercise 11 — EmbeddedChannel Tests
 
-Viết unit tests cho: response đảo thứ tự, response trùng, ID không tồn tại, timeout, cancellation, disconnect, malformed reply, hai response gộp trong một TCP chunk và header chia qua nhiều chunks.
+Write unit tests for: out-of-order replies, duplicate reply, unknown ID, timeout, cancellation, disconnect, malformed reply, two responses coalesced in one TCP chunk, and a header split across chunks.
 
-### Bài tập 12 — Streaming protocol
+### Exercise 12 — Streaming Protocol
 
-Mở rộng frame có `TYPE` là `CHUNK` hoặc `END`. Xác định vì sao `CompletableFuture<Reply>` chỉ đủ cho một terminal response và cần Publisher/stream API khi một request có nhiều response.
+Extend the frame format with `TYPE` values `CHUNK` or `END`. Explain why `CompletableFuture<Reply>` suffices only for a single terminal response and why a Publisher/stream API is required when one request yields multiple responses.
 
-## 21. Checklist và kết luận
+## 21. Checklist and Conclusion
 
-- [ ] Protocol có request/response ID rõ ràng, server echo đúng ID.
-- [ ] Phân biệt framing TCP với correlation của message.
-- [ ] Không ghép response theo FIFO nếu server có thể trả out-of-order.
-- [ ] `pending` được đăng ký **trước** outbound write.
-- [ ] ID duy nhất và không tái sử dụng trong vòng đời kết nối.
-- [ ] Không wrap ID khi overflow; reconnect/đổi epoch theo protocol.
-- [ ] Map, timer và state per-Channel được quản lý trên EventLoop.
-- [ ] Mọi request có deadline/timeout và quota in-flight.
-- [ ] Response matching remove entry, cancel timer rồi complete Future.
-- [ ] Timeout/cancel/write failure/disconnect đều dọn pending entry.
-- [ ] Orphan/late/duplicate/unknown response được xử lý theo policy đã định.
-- [ ] Không complete request mới bằng response của ID đã kết thúc.
-- [ ] Caller cancellation không được coi là remote transaction rollback.
-- [ ] Write Future success khác business response success.
-- [ ] Không retry side effect khi outcome không chắc chắn nếu thiếu idempotency.
-- [ ] Callback Future nặng không chạy trực tiếp trên EventLoop.
-- [ ] `LengthFieldBasedFrameDecoder`, charset và max payload được cấu hình đúng.
-- [ ] Không giữ `ByteBuf` trong pending nếu không có retain/copy/cleanup rõ.
-- [ ] Có giới hạn callback queue, pending map, retries và outbound bytes.
-- [ ] Unit test parser và `EmbeddedChannel` cho out-of-order, timeout, cancel, disconnect.
-- [ ] Integration test TCP/TLS thật cho reconnect và phản hồi trễ.
+- [ ] Protocol defines clear request/response IDs, echoed accurately by the server.
+- [ ] TCP framing is distinguished from message correlation.
+- [ ] Responses are not matched FIFO when the server can reply out of order.
+- [ ] `pending` is registered **before** outbound writes.
+- [ ] IDs are unique and never reused within a connection's lifetime.
+- [ ] IDs never wrap on overflow; reconnect/change epoch per protocol.
+- [ ] Per-Channel maps, timers, and state are confined to the EventLoop.
+- [ ] Every request has a deadline/timeout and in-flight quota.
+- [ ] Matching responses remove the entry, cancel the timer, then complete the Future.
+- [ ] Timeout/cancel/write failure/disconnect all clean up pending entries.
+- [ ] Orphan/late/duplicate/unknown responses are handled per defined policy.
+- [ ] Never complete a new request with a response for an already-terminated ID.
+- [ ] Caller cancellation is never treated as remote transaction rollback.
+- [ ] Write Future success is distinguished from business response success.
+- [ ] Never retry side effects under uncertain outcomes without idempotency.
+- [ ] Heavy Future callbacks never run directly on the EventLoop.
+- [ ] `LengthFieldBasedFrameDecoder`, charset, and max payload are configured properly.
+- [ ] Never retain `ByteBuf`s in pending without explicit retain/copy/cleanup.
+- [ ] Callback queues, pending maps, retries, and outbound bytes are all bounded.
+- [ ] Unit tests for parser and `EmbeddedChannel` cover out-of-order, timeout, cancel, and disconnect.
+- [ ] Real TCP/TLS integration tests cover reconnects and delayed responses.
 
-**Kết luận:** Một TCP client bất đồng bộ cần quản lý **hai vòng đời riêng**: lifecycle của Channel/socket và lifecycle của từng request đang đợi response. Correlation ID cùng bảng pending giúp ghép đúng response, kể cả khi server trả kết quả khác thứ tự. Khi request timeout, bị cancel hoặc Channel đóng, client phải xóa entry và giải phóng tài nguyên; response đến muộn trở thành **unmatched** và không được tái sử dụng để complete một Future mới. EventLoop confinement, timeout deadline, ID không tái sử dụng, bounded in-flight, callback executor phù hợp và kiểm thử `EmbeddedChannel` là nền tảng để xử lý chính xác phản hồi không còn người chờ.
+**Conclusion:** An asynchronous TCP client must manage **two separate lifecycles**: the Channel/socket lifecycle and the lifecycle of each request awaiting a response. Correlation IDs plus a pending table accurately pair responses even when the server returns results out of order. When a request times out, is cancelled, or the Channel closes, the client must delete the entry and release resources; any response arriving late becomes **unmatched** and must never be reused to complete a new Future. EventLoop confinement, timeout deadlines, non-reused IDs, bounded in-flight counts, proper callback executors, and `EmbeddedChannel` testing form the foundation for accurately handling orphaned responses.

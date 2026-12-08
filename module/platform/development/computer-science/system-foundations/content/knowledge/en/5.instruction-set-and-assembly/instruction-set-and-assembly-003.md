@@ -1,353 +1,353 @@
-# Lệnh nạp, lưu và kiến trúc load-store
+# Load, Store Instructions, and the Load-Store Architecture
 
-CPU thực hiện phép toán trên các giá trị nhị phân, nhưng dữ liệu của chương trình thường được lưu trong bộ nhớ chính hoặc các tầng cache. Vì vậy, tập lệnh của CPU cần có cách đưa dữ liệu từ bộ nhớ vào thanh ghi, giữ kết quả trong thanh ghi rồi ghi dữ liệu trở lại bộ nhớ. Hai nhóm lệnh thực hiện công việc này là **lệnh nạp** (*load*) và **lệnh lưu** (*store*).
+The CPU performs operations on binary values, yet a program's data typically resides in main memory or cache levels. Therefore, a CPU's instruction set needs a way to bring data from memory into registers, keep results in registers, and write data back to memory. The two groups of instructions that do this work are **load instructions** (*load*) and **store instructions** (*store*).
 
-Trong kiến trúc **load-store**, lệnh số học và logic chủ yếu thao tác trên các toán hạng nằm trong thanh ghi. Chỉ những lệnh load và store mới truy cập bộ nhớ dữ liệu thông thường. Cách tổ chức này làm rõ luồng dữ liệu giữa bộ nhớ, thanh ghi và đơn vị tính toán, đồng thời giúp thiết kế datapath và pipeline có cấu trúc tương đối đều đặn.
+In a **load-store** architecture, arithmetic and logic instructions primarily operate on operands located in registers. Only load and store instructions access ordinary data memory. This organization clarifies data flow between memory, registers, and the computation unit, while helping keep the datapath and pipeline design relatively regular.
 
-Bài học tập trung vào cách CPU xác định địa chỉ, đọc và ghi dữ liệu theo kích thước, cách dùng lệnh load/store trong hợp ngữ RISC-V, và sự khác nhau giữa kiến trúc load-store với kiến trúc cho phép lệnh số học thao tác trực tiếp trên toán hạng bộ nhớ.
+This lesson focuses on how the CPU computes addresses, reads and writes data by size, how load/store instructions are used in RISC-V assembly, and the differences between a load-store architecture and an architecture that allows arithmetic instructions to operate directly on memory operands.
 
-## 1. Vì sao CPU cần lệnh load và store?
+## 1. Why does the CPU need load and store instructions?
 
-Chương trình thường có dữ liệu ở nhiều nơi:
+Programs typically have data in multiple places:
 
-- **Thanh ghi CPU:** rất nhanh và nằm gần các đơn vị thực thi, nhưng số lượng hạn chế.
-- **Cache:** giữ bản sao của những vùng bộ nhớ được truy cập gần đây hoặc có khả năng được dùng lại.
-- **RAM:** lưu mã lệnh và dữ liệu đang được chương trình sử dụng.
-- **Bộ nhớ lưu trữ:** giữ dữ liệu lâu dài như tệp trên SSD hoặc HDD; dữ liệu thường phải được hệ điều hành và hệ thống vào/ra đưa vào RAM trước khi CPU dùng theo cách thông thường.
+- **CPU registers:** very fast and located close to execution units, but limited in count.
+- **Cache:** holds copies of memory regions accessed recently or likely to be reused.
+- **RAM:** stores machine instructions and data currently used by the program.
+- **Storage memory:** retains long-term data such as files on an SSD or HDD; data generally must be brought into RAM by the operating system and I/O subsystem before the CPU uses it in the usual way.
 
-CPU thường thực hiện phép cộng, so sánh hoặc phép logic trên các giá trị trong thanh ghi. Nếu toán hạng nằm trong RAM, CPU cần nạp giá trị đó vào thanh ghi trước khi tính toán. Sau khi có kết quả, CPU có thể giữ kết quả trong thanh ghi để tiếp tục dùng hoặc lưu nó trở lại bộ nhớ.
+The CPU normally performs addition, comparison, or logical operations on values in registers. If an operand resides in RAM, the CPU must load that value into a register before computing. Once a result is produced, the CPU can keep the result in a register for further use or store it back to memory.
 
-Luồng dữ liệu khái quát:
+High-level data flow:
 
-    Bộ nhớ
+    Memory
        |
        | load
        v
-    Thanh ghi nguồn
+    Source register
        |
-       | phép toán trong ALU
+       | ALU operation
        v
-    Thanh ghi kết quả
+    Result register
        |
        | store
        v
-    Bộ nhớ
+    Memory
 
-Ví dụ, để cộng hai số nguyên được lưu ở hai địa chỉ khác nhau, CPU có thể:
+For example, to add two integers stored at two different addresses, the CPU can:
 
-1. Nạp số thứ nhất vào thanh ghi.
-2. Nạp số thứ hai vào một thanh ghi khác.
-3. Dùng lệnh cộng để tính tổng.
-4. Lưu tổng vào một vị trí bộ nhớ nếu chương trình cần giữ kết quả ở đó.
+1. Load the first number into a register.
+2. Load the second number into another register.
+3. Use an add instruction to compute the sum.
+4. Store the sum to a memory location if the program needs to keep the result there.
 
-Đó là lý do load và store là những thao tác cơ bản trong tập lệnh.
+That is why load and store are fundamental operations in an instruction set.
 
-## 2. Lệnh load: đọc dữ liệu từ bộ nhớ vào thanh ghi
+## 2. Load instructions: reading data from memory into a register
 
-**Lệnh load** đọc một số byte từ địa chỉ bộ nhớ được chỉ định rồi đưa giá trị đọc được vào thanh ghi đích. Địa chỉ này thường được tính từ một thanh ghi cơ sở cộng với một độ dời (*offset*).
+A **load instruction** reads a number of bytes from a specified memory address and places the read value into a destination register. This address is usually computed from a base register plus an *offset*.
 
-Mô hình tổng quát:
+General model:
 
     effective_address = base_register + offset
     destination_register = Memory[effective_address]
 
-Trong đó:
+Where:
 
-- **Thanh ghi cơ sở** (*base register*) chứa địa chỉ bắt đầu hoặc địa chỉ tham chiếu.
-- **Offset** là độ dời cộng vào địa chỉ cơ sở, thường được mã hóa trực tiếp trong lệnh.
-- **Địa chỉ hiệu dụng** (*effective address*) là địa chỉ bộ nhớ mà lệnh thực sự truy cập.
-- **Thanh ghi đích** nhận dữ liệu sau khi đọc và mở rộng dấu hoặc thêm bit 0 theo loại lệnh.
+- **Base register** holds the starting or reference address.
+- **Offset** is the displacement added to the base address, typically encoded directly in the instruction.
+- **Effective address** is the memory address the instruction actually accesses.
+- **Destination register** receives the data after reading and sign-extending or zero-extending according to the instruction type.
 
-Ví dụ trong RISC-V:
+Example in RISC-V:
 
     lw t0, 8(a0)
 
-Lệnh này đọc 4 byte từ địa chỉ bằng giá trị trong a0 cộng 8, rồi đưa giá trị 32 bit vào t0. Với cú pháp hợp ngữ RISC-V, toán hạng bộ nhớ được viết theo dạng offset(base).
+This instruction reads 4 bytes from the address equal to the value in a0 plus 8, and puts the 32-bit value into t0. In RISC-V assembly syntax, memory operands are written in the form offset(base).
 
-### Các kích thước dữ liệu thường gặp
+### Common data sizes
 
-Tập lệnh thường cung cấp các biến thể để nạp byte, nửa từ hoặc từ dữ liệu. Trong RV32I, các lệnh load cơ bản gồm:
+Instruction sets usually provide variants to load a byte, halfword, or word of data. In RV32I, the basic load instructions include:
 
-| Lệnh | Số byte đọc | Cách đưa vào thanh ghi 32 bit |
+| Instruction | Bytes Read | How Placed in a 32-bit Register |
 |---|---:|---|
-| lb | 1 | Mở rộng dấu từ 8 lên 32 bit |
-| lbu | 1 | Mở rộng bằng 0 từ 8 lên 32 bit |
-| lh | 2 | Mở rộng dấu từ 16 lên 32 bit |
-| lhu | 2 | Mở rộng bằng 0 từ 16 lên 32 bit |
-| lw | 4 | Đọc đủ 32 bit |
+| lb | 1 | Sign-extended from 8 to 32 bits |
+| lbu | 1 | Zero-extended from 8 to 32 bits |
+| lh | 2 | Sign-extended from 16 to 32 bits |
+| lhu | 2 | Zero-extended from 16 to 32 bits |
+| lw | 4 | Reads all 32 bits |
 
-**Mở rộng dấu** (*sign extension*) sao chép bit dấu của giá trị nhỏ hơn vào các bit cao. **Mở rộng bằng 0** (*zero extension*) đặt các bit cao thành 0.
+**Sign extension** copies the sign bit of the smaller value into the upper bits. **Zero extension** sets the upper bits to 0.
 
-Ví dụ, xét một byte có dạng nhị phân 1111 1110:
+For example, consider a byte with the binary pattern 1111 1110:
 
-- Nếu dùng lb, byte được hiểu như số nguyên có dấu 8 bit là -2. Khi mở rộng lên 32 bit, kết quả là 1111...1110, tương ứng -2 trong biểu diễn bù hai.
-- Nếu dùng lbu, byte được hiểu là số không dấu 254. Khi mở rộng lên 32 bit, kết quả là 0000...11111110.
+- If `lb` is used, the byte is interpreted as the 8-bit signed integer -2. When extended to 32 bits, the result is 1111...1110, corresponding to -2 in two's complement representation.
+- If `lbu` is used, the byte is interpreted as the unsigned number 254. When extended to 32 bits, the result is 0000...11111110.
 
-Các bit được đọc từ bộ nhớ giống nhau; khác biệt nằm ở cách diễn giải và mở rộng giá trị vào thanh ghi.
+The bits read from memory are the same; the difference lies in how the value is interpreted and extended into the register.
 
-Trong RV64I, ngoài các biến thể trên còn có lệnh ld để nạp 64 bit. Lệnh lw trong RV64I nạp 32 bit rồi mở rộng dấu lên 64 bit; lệnh lwu nạp 32 bit và mở rộng bằng 0. Vì vậy, cần xác định đang dùng RV32 hay RV64 khi đọc ví dụ hợp ngữ.
+In RV64I, in addition to the variants above, there is `ld` to load 64 bits. The `lw` instruction in RV64I loads 32 bits and sign-extends to 64 bits; `lwu` loads 32 bits and zero-extends. Therefore, you must identify whether RV32 or RV64 is being used when reading assembly examples.
 
-## 3. Lệnh store: ghi dữ liệu từ thanh ghi ra bộ nhớ
+## 3. Store instructions: writing data from a register to memory
 
-**Lệnh store** ghi các bit thấp của một thanh ghi vào địa chỉ bộ nhớ được chỉ định. Địa chỉ thường được tính theo dạng thanh ghi cơ sở cộng offset, tương tự lệnh load.
+A **store instruction** writes the low bits of a register to a specified memory address. The address is typically computed as base register plus offset, similar to load instructions.
 
-Mô hình tổng quát:
+General model:
 
     effective_address = base_register + offset
     Memory[effective_address] = source_register
 
-Ví dụ:
+Example:
 
     sw t0, 8(a0)
 
-Lệnh này ghi 4 byte thấp của t0 vào bộ nhớ bắt đầu tại địa chỉ a0 + 8.
+This instruction writes the low 4 bytes of t0 into memory starting at address a0 + 8.
 
-Trong RV32I, các lệnh store cơ bản:
+In RV32I, the basic store instructions:
 
-| Lệnh | Số byte ghi | Dữ liệu được ghi |
+| Instruction | Bytes Written | Data Written |
 |---|---:|---|
-| sb | 1 | 8 bit thấp của thanh ghi nguồn |
-| sh | 2 | 16 bit thấp của thanh ghi nguồn |
-| sw | 4 | 32 bit thấp của thanh ghi nguồn |
+| sb | 1 | Low 8 bits of source register |
+| sh | 2 | Low 16 bits of source register |
+| sw | 4 | Low 32 bits of source register |
 
-Trong RV64I có thêm sd để ghi 64 bit. Store không thực hiện mở rộng dấu hay mở rộng bằng 0 vì nó ghi một số bit thấp đã xác định vào bộ nhớ. Nếu ghi ít byte hơn độ rộng thanh ghi, các bit cao của thanh ghi không được ghi.
+RV64I adds `sd` to store 64 bits. Store does not perform sign extension or zero extension because it writes a specified number of low bits out to memory. If fewer bytes than the register width are written, the upper bits of the register are not written.
 
-Ví dụ, nếu t0 chứa giá trị 0x12345678:
+For example, if t0 holds the value 0x12345678:
 
-- sb t0, 0(a0) ghi byte 0x78.
-- sh t0, 0(a0) ghi hai byte thấp 0x5678 theo thứ tự byte của hệ thống.
-- sw t0, 0(a0) ghi toàn bộ 4 byte 0x12345678.
+- `sb t0, 0(a0)` writes the byte 0x78.
+- `sh t0, 0(a0)` writes the low two bytes 0x5678 according to the system's byte order.
+- `sw t0, 0(a0)` writes all 4 bytes 0x12345678.
 
-Thứ tự byte trong bộ nhớ phụ thuộc endianness của hệ thống; phần sau sẽ phân tích rõ hơn.
+Byte order in memory depends on the system's endianness; a later section analyzes this in detail.
 
-## 4. Cách dùng load và store trong RISC-V
+## 4. Using load and store in RISC-V
 
-RISC-V là một ví dụ rõ ràng về kiến trúc load-store. Các lệnh số học như add lấy toán hạng từ thanh ghi, còn dữ liệu trong bộ nhớ phải được đưa vào thanh ghi bằng load trước khi tính toán.
+RISC-V is a clear example of a load-store architecture. Arithmetic instructions like `add` take operands from registers, while data in memory must be brought into registers using loads before computing.
 
-Ví dụ, giả sử a0 chứa địa chỉ của một số nguyên 32 bit, a1 chứa địa chỉ của số nguyên thứ hai, và a2 chứa địa chỉ dành cho kết quả:
+For example, suppose a0 holds the address of one 32-bit integer, a1 holds the address of a second integer, and a2 holds the address for the result:
 
-    lw   t0, 0(a0)      # Nạp số thứ nhất
-    lw   t1, 0(a1)      # Nạp số thứ hai
-    add  t2, t0, t1     # Cộng hai giá trị trong thanh ghi
-    sw   t2, 0(a2)      # Lưu kết quả về bộ nhớ
+    lw   t0, 0(a0)      # Load first number
+    lw   t1, 0(a1)      # Load second number
+    add  t2, t0, t1     # Add the two values in registers
+    sw   t2, 0(a2)      # Store result back to memory
 
-Các lệnh trên minh họa ba giai đoạn:
+These instructions illustrate three phases:
 
-1. **Load:** đọc dữ liệu từ hai địa chỉ bộ nhớ.
-2. **Execute:** ALU cộng hai giá trị đã có trong thanh ghi.
-3. **Store:** ghi kết quả ra vùng nhớ đích.
+1. **Load:** read data from two memory addresses.
+2. **Execute:** ALU adds the two values already in registers.
+3. **Store:** write the result out to the destination memory region.
 
-Lệnh add không đọc trực tiếp toán hạng từ a0 hoặc a1. Nó chỉ sử dụng các thanh ghi t0 và t1.
+The `add` instruction does not read operands directly from a0 or a1. It only uses registers t0 and t1.
 
-### Tính địa chỉ cơ sở cộng offset
+### Computing base address plus offset
 
-Giả sử a0 chứa địa chỉ đầu của một mảng số nguyên 32 bit. Mỗi phần tử chiếm 4 byte. Muốn đọc phần tử ở chỉ số i, địa chỉ phần tử là:
+Suppose a0 holds the starting address of an array of 32-bit integers. Each element occupies 4 bytes. To read the element at index i, the element address is:
 
     address = base + i * 4
 
-Một đoạn RISC-V có thể viết:
+A RISC-V snippet can be written as:
 
     slli t0, a1, 2      # t0 = i * 4
     add  t0, a0, t0     # t0 = base + i * 4
-    lw   t1, 0(t0)      # Nạp array[i]
+    lw   t1, 0(t0)      # Load array[i]
 
-Ở đây:
+Here:
 
-- a0 chứa địa chỉ đầu mảng.
-- a1 chứa chỉ số phần tử.
-- slli dịch trái 2 bit, tương đương nhân với 4 đối với giá trị nguyên không tràn theo ngữ cảnh phép tính.
-- add tính địa chỉ hiệu dụng.
-- lw đọc phần tử 32 bit tại địa chỉ vừa tính.
+- a0 holds the array's starting address.
+- a1 holds the element index.
+- `slli` shifts left by 2 bits, equivalent to multiplying by 4 for integer values without overflow in the computation context.
+- `add` computes the effective address.
+- `lw` reads the 32-bit element at the computed address.
 
-Trong nhiều trường hợp, trình biên dịch có thể tạo chuỗi lệnh khác hoặc tận dụng phép tính địa chỉ trong các lệnh có sẵn. Ví dụ trên cho thấy rõ nguyên tắc tính địa chỉ trước khi nạp dữ liệu.
+In many cases, the compiler may emit a different instruction sequence or leverage address computation within available instructions. The example above clearly shows the principle of computing an address before loading data.
 
-### Load/store với biến cục bộ trên stack
+### Load/store with local variables on the stack
 
-Stack là vùng nhớ được dùng để lưu dữ liệu tạm, biến cục bộ, địa chỉ trả về và thông tin phục vụ lời gọi hàm. Thanh ghi sp thường giữ địa chỉ stack pointer theo quy ước gọi hàm của kiến trúc và ABI.
+The stack is a memory region used to store temporary data, local variables, return addresses, and information supporting function calls. Register `sp` usually holds the stack pointer address according to the architecture and ABI calling convention.
 
-Ví dụ minh họa:
+Illustrative example:
 
-    sw   t0, 0(sp)      # Lưu giá trị t0 vào stack
-    lw   t1, 0(sp)      # Nạp lại giá trị từ stack
+    sw   t0, 0(sp)      # Save t0 value onto stack
+    lw   t1, 0(sp)      # Reload value from stack
 
-Đây chỉ là minh họa thao tác bộ nhớ. Trong chương trình thực, vị trí biến trên stack phải tuân theo cách cấp phát khung stack, căn chỉnh và quy ước gọi hàm của ABI. Không thể tùy ý ghi vào 0(sp) nếu vùng đó đang được dùng cho dữ liệu khác.
+This only illustrates memory operations. In a real program, variable locations on the stack must follow stack-frame allocation, alignment, and ABI calling conventions. You cannot arbitrarily write to 0(sp) if that area is being used for other data.
 
-## 5. Kiến trúc load-store
+## 5. The load-store architecture
 
-Trong **kiến trúc load-store**, các phép toán số học và logic thông thường nhận toán hạng từ thanh ghi. Việc truy cập bộ nhớ dữ liệu được tách thành những lệnh load và store chuyên biệt.
+In a **load-store architecture**, ordinary arithmetic and logic operations receive operands from registers. Accessing data memory is separated into dedicated load and store instructions.
 
-Một phép cộng giữa hai giá trị trong RAM thường cần:
+Adding two values in RAM typically requires:
 
     lw   t0, 0(a0)
     lw   t1, 0(a1)
     add  t2, t0, t1
     sw   t2, 0(a2)
 
-Đặc điểm của mô hình:
+Characteristics of the model:
 
-- Lệnh tính toán thường có cấu trúc đơn giản và kiểu toán hạng nhất quán.
-- Đường đi dữ liệu giữa thanh ghi, ALU và bộ nhớ được thể hiện rõ.
-- Bộ điều khiển và pipeline có thể phân loại thao tác tính toán với thao tác truy cập bộ nhớ.
-- Trình biên dịch cần phân bổ thanh ghi và chèn lệnh load/store khi dữ liệu không nằm sẵn trong thanh ghi.
+- Computation instructions usually have a simple structure and consistent operand types.
+- The data path between registers, ALU, and memory is clearly separated.
+- Control logic and the pipeline can cleanly categorize computation operations versus memory-access operations.
+- The compiler must allocate registers and insert load/store instructions when data is not already in registers.
 
-RISC-V và ARM AArch64 là những ví dụ phổ biến của kiến trúc load-store. Một số kiến trúc khác cũng có các nhóm lệnh tính toán trên thanh ghi và lệnh truy cập bộ nhớ tách biệt.
+RISC-V and ARM AArch64 are common examples of load-store architectures. Some other architectures also have separate register computation groups and memory access groups.
 
-## 6. So sánh với kiến trúc register-memory
+## 6. Comparison with register-memory architectures
 
-Một số kiến trúc tập lệnh cho phép lệnh số học sử dụng trực tiếp một toán hạng trong bộ nhớ. Kiểu tổ chức này thường được gọi là **register-memory**. Ví dụ trong x86, một lệnh có thể cộng giá trị trong thanh ghi với giá trị đọc từ bộ nhớ:
+Some instruction set architectures allow arithmetic instructions to directly use an operand in memory. This organization is commonly called **register-memory**. For example, in x86, a single instruction can add a value in a register with a value read from memory:
 
     add eax, DWORD PTR [rbx]
 
-Về ý nghĩa khái quát, CPU đọc một giá trị 32 bit từ địa chỉ trong rbx, cộng với eax rồi ghi kết quả vào eax. Cú pháp và các dạng toán hạng hợp lệ phụ thuộc chế độ và tập lệnh x86 đang dùng.
+At a high level, the CPU reads a 32-bit value from the address in rbx, adds it to eax, and writes the result into eax. The syntax and valid operand forms depend on the active x86 mode and instruction set.
 
-So sánh khái quát:
+General comparison:
 
-| Tiêu chí | Load-store | Register-memory |
+| Criterion | Load-store | Register-memory |
 |---|---|---|
-| Toán hạng của phép toán số học | Thường nằm trong thanh ghi | Có thể có toán hạng trong bộ nhớ |
-| Truy cập dữ liệu | Qua lệnh load/store riêng | Một số lệnh tính toán có thể đọc hoặc ghi toán hạng bộ nhớ |
-| Cấu trúc lệnh | Thường đều đặn hơn | Có thể đa dạng hơn về kiểu và vị trí toán hạng |
-| Trách nhiệm trình biên dịch | Đưa dữ liệu vào thanh ghi trước khi tính | Có thêm lựa chọn dùng toán hạng bộ nhớ trực tiếp |
-| Ví dụ | RISC-V, ARM AArch64 | Một số dạng lệnh x86 |
+| Operands of arithmetic operations | Usually reside in registers | Can include an operand in memory |
+| Data access | Through separate load/store instructions | Some compute instructions can read or write a memory operand |
+| Instruction structure | Usually more regular | Can be more varied in operand types and locations |
+| Compiler responsibility | Bring data into registers before computing | Has the additional option to use memory operands directly |
+| Examples | RISC-V, ARM AArch64 | Certain x86 instruction forms |
 
-Không nên kết luận kiến trúc register-memory luôn cần ít lệnh hơn hoặc luôn chậm hơn. Số lệnh, độ trễ và hiệu năng phụ thuộc vi kiến trúc, bộ giải mã, pipeline, cache, cách trình biên dịch sinh mã và đặc điểm chương trình. Các CPU x86 hiện đại còn giải mã lệnh phức tạp thành các vi thao tác nội bộ, nên cách nhìn ở mức ISA không phản ánh toàn bộ datapath bên trong.
+One should not conclude that a register-memory architecture always needs fewer instructions or is always slower. Instruction count, latency, and performance depend on microarchitecture, decoder, pipeline, cache, how the compiler emits code, and program characteristics. Modern x86 CPUs also decode complex instructions into internal micro-operations, so an ISA-level view does not reflect the entire internal datapath.
 
-## 7. Load/store và pipeline CPU
+## 7. Load/store and the CPU pipeline
 
-Lệnh load/store có thể tạo phụ thuộc dữ liệu giữa các lệnh. Ví dụ:
+Load/store instructions can create data dependencies between instructions. For example:
 
     lw   t0, 0(a0)
     add  t1, t0, t2
 
-Lệnh add cần giá trị t0 mà lệnh lw đang nạp. Nếu dữ liệu chưa sẵn sàng, pipeline có thể phải chờ hoặc dùng cơ chế forwarding nếu phần cứng hỗ trợ và thời điểm cho phép.
+The `add` instruction needs the value of t0 that `lw` is loading. If the data is not yet ready, the pipeline may have to stall or use forwarding if the hardware supports it and the timing allows.
 
-Một số tình huống:
+Some situations:
 
-- **Load-use dependency:** lệnh ngay sau load cần kết quả vừa nạp, có thể tạo khoảng trễ trong pipeline.
-- **Cache hit:** dữ liệu có trong cache gần CPU, thường giảm đáng kể thời gian so với truy cập RAM.
-- **Cache miss:** dữ liệu chưa có trong cache cần được lấy từ tầng bộ nhớ thấp hơn, làm lệnh load chậm hơn.
-- **Store buffer:** một số CPU dùng bộ đệm ghi để giảm việc chờ khi lưu dữ liệu; thứ tự quan sát bộ nhớ vẫn phải tuân theo mô hình bộ nhớ của kiến trúc.
+- **Load-use dependency:** an instruction immediately following a load needs the newly loaded result, which can create a delay in the pipeline.
+- **Cache hit:** data is present in a cache near the CPU, usually reducing time significantly compared to accessing RAM.
+- **Cache miss:** data not yet in cache must be fetched from a lower memory level, making the load instruction slower.
+- **Store buffer:** some CPUs use a write buffer to reduce waiting when storing data; memory observation order must still obey the architecture's memory model.
 
-Vì vậy, dù lệnh load/store có cấu trúc rõ ràng, thời gian thực thi không nhất thiết cố định. Địa chỉ, trạng thái cache, phụ thuộc dữ liệu, tranh chấp bộ nhớ và chính sách pipeline đều ảnh hưởng đến độ trễ.
+Therefore, even though load/store instructions have a clear structure, execution time is not necessarily fixed. Address, cache state, data dependencies, memory contention, and pipeline policies all affect latency.
 
-### Thanh ghi và spill
+### Registers and spilling
 
-Số lượng thanh ghi kiến trúc có giới hạn. Khi chương trình cần nhiều giá trị đang sống hơn số thanh ghi mà trình biên dịch có thể sử dụng, một số giá trị phải được tạm lưu vào stack hoặc vùng nhớ khác. Việc đưa giá trị từ thanh ghi ra bộ nhớ và nạp lại sau đó thường được gọi là **spill** và **reload**.
+Architectural registers are limited in number. When a program needs more live values than the registers the compiler can use, some values must be temporarily saved to the stack or another memory area. Moving a value from a register out to memory and loading it back later is typically called **spill** and **reload**.
 
-Ví dụ, trình biên dịch có thể tạo:
+For example, a compiler may emit:
 
-    sw   t0, 12(sp)     # Spill giá trị t0 ra stack
+    sw   t0, 12(sp)     # Spill t0 value to stack
     ...
-    lw   t0, 12(sp)     # Reload giá trị khi cần dùng lại
+    lw   t0, 12(sp)     # Reload value when needed again
 
-Spill làm tăng số thao tác bộ nhớ và có thể giảm hiệu năng. Vì vậy, phân bổ thanh ghi là một bước quan trọng trong tối ưu hóa mã máy.
+Spilling increases the number of memory operations and can reduce performance. Therefore, register allocation is an important step in machine-code optimization.
 
-## 8. Căn chỉnh dữ liệu (alignment)
+## 8. Data alignment
 
-**Alignment** là yêu cầu hoặc khuyến nghị đặt dữ liệu tại địa chỉ phù hợp với kích thước hoặc đặc tính truy cập của nó. Ví dụ, một từ 32 bit thường được căn chỉnh tại địa chỉ chia hết cho 4; một giá trị 64 bit thường được căn chỉnh tại địa chỉ chia hết cho 8.
+**Alignment** is a requirement or recommendation to place data at an address matching its size or access characteristics. For example, a 32-bit word is typically aligned at an address divisible by 4; a 64-bit value is typically aligned at an address divisible by 8.
 
-Địa chỉ được căn chỉnh có thể giúp phần cứng truy cập hiệu quả hơn, đơn giản hóa mạch bộ nhớ và tránh một số trường hợp truy cập phải chia thành nhiều lần.
+Aligned addresses can allow hardware to access memory more efficiently, simplify memory circuitry, and avoid cases where an access must be split into multiple transactions.
 
-Ví dụ:
+Example:
 
-| Địa chỉ | Truy cập 32 bit | Nhận xét |
+| Address | 32-bit Access | Remarks |
 |---:|---|---|
-| 0x1000 | Căn chỉnh | Chia hết cho 4 |
-| 0x1004 | Căn chỉnh | Chia hết cho 4 |
-| 0x1002 | Không căn chỉnh theo 4 byte | Có thể cần xử lý đặc biệt |
+| 0x1000 | Aligned | Divisible by 4 |
+| 0x1004 | Aligned | Divisible by 4 |
+| 0x1002 | Unaligned for 4 bytes | May require special handling |
 
-Hành vi của truy cập không căn chỉnh phụ thuộc kiến trúc và môi trường thực thi. Một số CPU hỗ trợ trực tiếp, một số có thể xử lý chậm hơn, và một số trường hợp có thể gây exception. Với RISC-V, hành vi truy cập không căn chỉnh phụ thuộc Execution Environment Interface và khả năng triển khai; phần mềm portable nên tuân theo yêu cầu alignment của nền tảng thay vì giả định mọi load/store đều hỗ trợ mọi địa chỉ.
+The behavior of unaligned accesses depends on the architecture and execution environment. Some CPUs support them directly, some may handle them more slowly, and some cases can raise an exception. In RISC-V, unaligned access behavior depends on the Execution Environment Interface and implementation capabilities; portable software should follow the platform's alignment requirements rather than assuming every load/store supports every address.
 
-## 9. Endianness: thứ tự byte trong bộ nhớ
+## 9. Endianness: byte order in memory
 
-Một giá trị nhiều byte có thể được sắp xếp vào các địa chỉ liên tiếp theo hai quy ước phổ biến:
+A multi-byte value can be arranged into consecutive addresses according to two common conventions:
 
-- **Little-endian:** byte có trọng số thấp nhất nằm ở địa chỉ thấp nhất.
-- **Big-endian:** byte có trọng số cao nhất nằm ở địa chỉ thấp nhất.
+- **Little-endian:** the least significant byte resides at the lowest address.
+- **Big-endian:** the most significant byte resides at the lowest address.
 
-Giả sử giá trị 32 bit là 0x12345678 được lưu bắt đầu tại địa chỉ 0x1000:
+Suppose the 32-bit value 0x12345678 is stored starting at address 0x1000:
 
-| Địa chỉ | Little-endian | Big-endian |
+| Address | Little-endian | Big-endian |
 |---|---|---|
 | 0x1000 | 0x78 | 0x12 |
 | 0x1001 | 0x56 | 0x34 |
 | 0x1002 | 0x34 | 0x56 |
 | 0x1003 | 0x12 | 0x78 |
 
-Endianness không làm thay đổi giá trị logic của số nguyên khi được đọc đúng theo cùng quy ước, nhưng ảnh hưởng cách diễn giải các byte khi trao đổi dữ liệu, đọc tệp nhị phân hoặc làm việc với giao thức mạng.
+Endianness does not change the logical value of an integer when read back under the same convention, but it affects how bytes are interpreted when exchanging data, reading binary files, or working with network protocols.
 
-Không nên suy ra thứ tự byte chỉ từ tên lệnh load/store. ISA và môi trường thực thi xác định quy ước; nhiều hệ thống phổ biến hiện nay dùng little-endian, trong khi một số định dạng hoặc giao thức quy định thứ tự byte riêng. Khi đọc dữ liệu nhị phân, cần biết rõ quy tắc của nguồn dữ liệu.
+One should not infer byte order solely from the names of load/store instructions. The ISA and execution environment define the convention; many popular systems today use little-endian, while some formats or protocols mandate a specific byte order. When reading binary data, you must know the rules of the data source.
 
-## 10. Bảo vệ bộ nhớ và địa chỉ không hợp lệ
+## 10. Memory protection and invalid addresses
 
-Lệnh load/store truy cập một địa chỉ bộ nhớ, nhưng bản thân lệnh không tự kiểm tra rằng địa chỉ đó thuộc một mảng hợp lệ hay biến của chương trình. Việc bảo vệ vùng nhớ được thực hiện bởi các cơ chế như MMU, bảng trang và quyền truy cập.
+Load/store instructions access a memory address, but the instruction itself does not check whether that address belongs to a valid array or program variable. Memory protection is enforced by mechanisms such as the MMU, page tables, and access permissions.
 
-Một thao tác load/store có thể thất bại nếu:
+A load/store operation can fail if:
 
-- Địa chỉ không được ánh xạ vào không gian địa chỉ của tiến trình.
-- Trang không có quyền đọc hoặc ghi phù hợp.
-- Địa chỉ vi phạm yêu cầu alignment của kiến trúc hoặc môi trường thực thi.
-- Địa chỉ trỏ đến vùng thiết bị hoặc vùng nhớ đặc biệt nhưng thao tác không phù hợp.
+- The address is not mapped into the process's address space.
+- The page lacks appropriate read or write permissions.
+- The address violates alignment requirements of the architecture or execution environment.
+- The address points to a device region or special memory region where the operation is invalid.
 
-Hệ điều hành và phần cứng có thể báo exception hoặc fault, chẳng hạn page fault hoặc access fault, để kernel xử lý. Không phải mọi page fault đều là lỗi chương trình: có trường hợp trang hợp lệ chưa được nạp vào RAM và kernel có thể nạp trang rồi cho lệnh tiếp tục. Nếu địa chỉ hoặc quyền thực sự không hợp lệ, tiến trình có thể bị báo lỗi hoặc kết thúc theo chính sách hệ điều hành.
+The operating system and hardware may raise an exception or fault, such as a page fault or access fault, for the kernel to handle. Not every page fault is a program bug: there are cases where a valid page has not yet been loaded into RAM and the kernel can load the page and let the instruction resume. If the address or permissions are truly invalid, the process may receive an error or be terminated according to operating system policy.
 
-Ví dụ, nếu chương trình dùng chỉ số vượt ngoài phạm vi mảng để tính địa chỉ, lệnh load có thể đọc dữ liệu ngoài vùng dự kiến hoặc gây lỗi truy cập. ISA thông thường không tự biết ranh giới của mảng; kiểm tra chỉ số cần được thực hiện bởi chương trình, trình biên dịch, runtime hoặc cơ chế bảo vệ bổ sung.
+For example, if a program uses an out-of-bounds array index to compute an address, a load instruction may read data outside the intended region or trigger an access fault. ISAs generally do not inherently know array bounds; bounds checking must be performed by the program, compiler, runtime, or additional protection mechanisms.
 
-## 11. Load/store và memory-mapped I/O
+## 11. Load/store and memory-mapped I/O
 
-Một số thiết bị phần cứng được điều khiển thông qua các vùng địa chỉ được ánh xạ vào không gian địa chỉ. Cách tổ chức này gọi là **memory-mapped I/O (MMIO)**. CPU có thể dùng thao tác load/store để đọc trạng thái hoặc ghi lệnh điều khiển vào thanh ghi thiết bị.
+Some hardware devices are controlled through address regions mapped into the address space. This organization is called **memory-mapped I/O (MMIO)**. The CPU can use load/store operations to read status or write control commands to device registers.
 
-Tuy nhiên, vùng MMIO không giống RAM thông thường:
+However, MMIO regions are not like ordinary RAM:
 
-- Một lần đọc có thể làm thiết bị thay đổi trạng thái hoặc xóa cờ.
-- Một lần ghi có thể kích hoạt hành động phần cứng.
-- Kích thước và alignment truy cập có thể bị giới hạn.
-- Thứ tự truy cập có thể cần memory barrier hoặc lệnh đồng bộ phù hợp.
-- Cacheability và thuộc tính vùng nhớ phải được cấu hình theo yêu cầu của nền tảng.
+- A read can cause the device to change state or clear flags.
+- A write can trigger a hardware action.
+- Access size and alignment may be restricted.
+- Access ordering may require memory barriers or appropriate synchronization instructions.
+- Cacheability and memory-region attributes must be configured according to platform requirements.
 
-Do đó, phần mềm điều khiển thiết bị phải tuân thủ tài liệu phần cứng và API của hệ điều hành. Không nên dùng con trỏ thông thường để truy cập địa chỉ thiết bị nếu nền tảng yêu cầu hàm hoặc primitive MMIO chuyên biệt.
+Consequently, device driver software must adhere to hardware documentation and operating system APIs. One should not use ordinary pointers to access device addresses if the platform requires specialized MMIO functions or primitives.
 
-## 12. Ví dụ tổng hợp: cộng hai phần tử mảng và lưu kết quả
+## 12. Combined Example: Adding Two Array Elements and Storing the Result
 
-Giả sử mảng A chứa các số nguyên 32 bit, a0 giữ địa chỉ đầu mảng, a1 là chỉ số i, và a2 là địa chỉ biến kết quả. Muốn tính A[i] + A[i+1], một chuỗi lệnh minh họa:
+Suppose array A contains 32-bit integers, a0 holds the array's starting address, a1 is index i, and a2 is the address of the result variable. To compute A[i] + A[i+1], an illustrative instruction sequence:
 
     slli t0, a1, 2      # offset = i * 4
-    add  t0, a0, t0     # địa chỉ A[i]
+    add  t0, a0, t0     # address of A[i]
     lw   t1, 0(t0)      # t1 = A[i]
     lw   t2, 4(t0)      # t2 = A[i+1]
     add  t3, t1, t2     # t3 = A[i] + A[i+1]
-    sw   t3, 0(a2)      # ghi kết quả vào địa chỉ a2
+    sw   t3, 0(a2)      # write result to address a2
 
-Phân tích:
+Analysis:
 
-1. Mỗi phần tử chiếm 4 byte nên chỉ số được nhân 4 để đổi thành độ dời byte.
-2. Địa chỉ A[i] được tính bằng địa chỉ cơ sở cộng độ dời.
-3. Hai lệnh lw đọc hai phần tử vào thanh ghi.
-4. Lệnh add chỉ thao tác trên thanh ghi.
-5. Lệnh sw ghi kết quả ra bộ nhớ.
+1. Each element occupies 4 bytes, so the index is multiplied by 4 to convert it into a byte offset.
+2. The address of A[i] is computed as base address plus offset.
+3. Two `lw` instructions read the two elements into registers.
+4. The `add` instruction operates solely on registers.
+5. The `sw` instruction writes the result to memory.
 
-Đoạn mã giả định chỉ số i và i+1 nằm trong phạm vi mảng, địa chỉ được căn chỉnh phù hợp, và a0/a2 chứa các địa chỉ hợp lệ. Trong chương trình thực tế, trình biên dịch có thể chọn thanh ghi và cách tính địa chỉ khác.
+The snippet assumes indices i and i+1 are within array bounds, addresses are properly aligned, and a0/a2 hold valid addresses. In real programs, the compiler may choose different registers and address calculation methods.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **Load không phải là đọc dữ liệu từ SSD trực tiếp vào thanh ghi trong mọi trường hợp.** Lệnh load truy cập không gian địa chỉ mà CPU nhìn thấy; dữ liệu thường được phục vụ từ cache hoặc RAM, còn việc đọc tệp qua lưu trữ do hệ điều hành và hệ thống vào/ra quản lý.
-- **Store không đồng nghĩa dữ liệu đã được ghi bền vững xuống SSD.** Store cập nhật trạng thái bộ nhớ theo mô hình bộ nhớ và cache của hệ thống; ghi bền vững cần cơ chế hệ điều hành, filesystem và thiết bị lưu trữ phù hợp.
-- **Load và store không nhất thiết chỉ khác hướng dữ liệu.** Chúng còn xác định kích thước truy cập, cách mở rộng giá trị, alignment và loại vùng nhớ.
-- **Trong kiến trúc load-store, lệnh cộng không đọc trực tiếp toán hạng RAM.** Dữ liệu cần được load vào thanh ghi trước.
-- **Địa chỉ trong lệnh load/store thường là địa chỉ hiệu dụng.** Cần tính đúng base + offset và hiểu offset tính theo byte hay đơn vị khác theo ISA.
-- **Endianness khác với thứ tự bit trong phép toán.** Nó quy định thứ tự byte của một giá trị nhiều byte trong bộ nhớ.
-- **Lệnh load/store không tự kiểm tra ranh giới mảng.** Phần mềm và cơ chế bảo vệ bộ nhớ đảm nhiệm các kiểm tra liên quan.
+- **Load does not mean reading data directly from an SSD into a register in all cases.** A load instruction accesses the address space visible to the CPU; data is usually served from cache or RAM, while reading files from storage is managed by the operating system and I/O subsystem.
+- **Store does not mean data has been durably written to an SSD.** Store updates memory state according to the system's memory and cache model; durable persistence requires appropriate operating system, filesystem, and storage-device mechanisms.
+- **Load and store do not necessarily differ only in data direction.** They also determine access size, value extension behavior, alignment, and memory region type.
+- **In a load-store architecture, an add instruction does not directly read RAM operands.** Data must be loaded into registers first.
+- **The address in a load/store instruction is usually an effective address.** You must compute base + offset correctly and know whether the offset is in bytes or another unit per the ISA.
+- **Endianness differs from bit ordering within arithmetic operations.** It defines the byte order of a multi-byte value in memory.
+- **Load/store instructions do not automatically check array bounds.** Software and memory protection mechanisms handle related checks.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao CPU thường cần nạp dữ liệu từ bộ nhớ vào thanh ghi trước khi thực hiện phép toán?
-2. Lệnh lw t0, 8(a0) đọc dữ liệu từ địa chỉ nào và đưa bao nhiêu bit vào thanh ghi trong RV32I?
-3. lb và lbu khác nhau ở cách mở rộng giá trị như thế nào?
-4. Vì sao kiến trúc load-store yêu cầu lệnh load trước lệnh add khi toán hạng đang nằm trong RAM?
-5. Với mảng số nguyên 32 bit, vì sao phần tử A[i] thường được truy cập bằng địa chỉ base + i * 4?
-6. Alignment và endianness giải quyết hai vấn đề khác nhau nào?
-7. Vì sao một lệnh store thành công không đồng nghĩa dữ liệu đã được ghi bền vững xuống thiết bị lưu trữ?
-8. Điều gì có thể xảy ra nếu lệnh load truy cập địa chỉ không hợp lệ hoặc không có quyền đọc?
-9. Trình biên dịch phải làm gì khi số giá trị đang sống vượt quá số thanh ghi có thể sử dụng?
+1. Why does a CPU usually need to load data from memory into registers before performing operations?
+2. From which address does `lw t0, 8(a0)` read data, and how many bits does it put into the register in RV32I?
+3. How do `lb` and `lbu` differ in how they extend the value?
+4. Why does a load-store architecture require a load instruction before an add instruction when operands reside in RAM?
+5. For an array of 32-bit integers, why is element A[i] typically accessed at address base + i * 4?
+6. What two different problems do alignment and endianness address?
+7. Why does a successful store instruction not guarantee that data has been durably written to a storage device?
+8. What can happen if a load instruction accesses an invalid address or lacks read permission?
+9. What must a compiler do when the number of live values exceeds the number of available registers?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích vai trò của load/store, tính địa chỉ hiệu dụng, phân biệt cách nạp có dấu và không dấu, đọc được các đoạn hợp ngữ cơ bản và hiểu cách kiến trúc load-store tổ chức luồng dữ liệu giữa bộ nhớ, thanh ghi và ALU.
+When learners can answer these questions, they can explain the role of load/store, compute effective addresses, distinguish signed and unsigned loads, read basic assembly snippets, and understand how the load-store architecture organizes data flow between memory, registers, and the ALU.

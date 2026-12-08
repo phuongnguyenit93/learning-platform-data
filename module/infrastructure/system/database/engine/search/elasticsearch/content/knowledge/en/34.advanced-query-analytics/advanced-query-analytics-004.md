@@ -1,63 +1,63 @@
-# Đối chiếu Query DSL, SQL và ES|QL theo bài toán
+# Comparing Query DSL, SQL, and ES|QL by Use Case
 
-Elasticsearch cung cấp nhiều cách diễn đạt một yêu cầu tìm kiếm hoặc phân tích. Query DSL biểu diễn truy vấn bằng JSON và cho phép điều khiển sâu các tính năng tìm kiếm. Elasticsearch SQL dùng cú pháp gần với SQL để đọc dữ liệu theo hàng và cột. ES|QL dùng chuỗi lệnh dạng pipeline, trong đó kết quả của bước trước được chuyển sang bước tiếp theo để lọc, tính toán, nhóm và sắp xếp.
+Elasticsearch offers multiple ways to express a search or analytics requirement. Query DSL expresses queries in JSON and provides deep control over search capabilities. Elasticsearch SQL uses syntax close to SQL to read data in rows and columns. ES|QL uses a pipeline-style chain of commands where the output of one step flows into the next to filter, compute, group, and sort.
 
-Ba cách này có thể giải quyết một số bài toán giống nhau, nhưng khác về mô hình tư duy, khả năng biểu đạt và dạng kết quả. Chọn đúng ngôn ngữ giúp truy vấn dễ đọc, dễ bảo trì và tận dụng được tính năng phù hợp của Elasticsearch.
+These three approaches can solve several of the same problems, yet they differ in mental model, expressiveness, and result structure. Choosing the right language keeps queries readable, maintainable, and able to leverage the right Elasticsearch features.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Truy vấn và phân tích mở rộng**, bài này đối chiếu Query DSL, SQL và ES|QL trên cùng các bài toán, đồng thời chỉ ra khi nào nên chọn từng cách.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Within the **Advanced Queries and Analytics** chapter, this lesson compares Query DSL, SQL, and ES|QL on the exact same problems and shows when to choose each.
 
-## 1. Ba cách truy vấn và mục tiêu thiết kế
+## 1. Three Query Approaches and Their Design Goals
 
-### Query DSL: biểu diễn trực tiếp khả năng tìm kiếm của Elasticsearch
+### Query DSL: Directly Expressing Elasticsearch Search Capabilities
 
-Query DSL là ngôn ngữ truy vấn dạng JSON được gửi qua Search API. Một request có thể kết hợp:
+Query DSL is a JSON-based query language sent via the Search API. A single request can combine:
 
-- **Query context:** xác định document phù hợp và có thể tính relevance score.
-- **Filter context:** lọc document theo điều kiện đúng/sai mà không cần tính score cho điều kiện đó.
-- **Sort và pagination:** sắp xếp, phân trang bằng from/size hoặc search_after.
-- **Aggregations:** nhóm và tính toán trên tập document phù hợp.
-- **Highlight, suggest, inner_hits:** bổ sung trải nghiệm tìm kiếm.
-- **Nested, geo, vector và các query chuyên biệt:** điều khiển các tính năng tìm kiếm nâng cao.
+- **Query context:** determines matching documents and can compute relevance scores.
+- **Filter context:** filters documents by true/false conditions without computing scores for those conditions.
+- **Sort and pagination:** ordering and paginating via `from`/`size` or `search_after`.
+- **Aggregations:** grouping and computing metrics over matching documents.
+- **Highlight, suggest, inner_hits:** enhancing search user experiences.
+- **Nested, geo, vector, and specialized queries:** controlling advanced search features.
 
-Query DSL phù hợp khi ứng dụng cần điều khiển chi tiết cách tìm kiếm, ranking và response. Đổi lại, request JSON có thể dài và lồng nhiều cấp, nhất là khi có nhiều nhánh bool hoặc aggregation.
+Query DSL is suited when applications need fine-grained control over search behavior, ranking, and response structure. In exchange, JSON requests can grow verbose and deeply nested, especially with multiple `bool` branches or aggregations.
 
-### Elasticsearch SQL: diễn đạt truy vấn theo hàng và cột
+### Elasticsearch SQL: Expressing Queries in Rows and Columns
 
-Elasticsearch SQL cung cấp cú pháp gần với SQL quen thuộc: SELECT, FROM, WHERE, GROUP BY, ORDER BY và LIMIT. Người dùng có thể đọc dữ liệu Elasticsearch như một tập bảng logic và nhận kết quả dạng cột/hàng.
+Elasticsearch SQL provides familiar SQL-like syntax: `SELECT`, `FROM`, `WHERE`, `GROUP BY`, `ORDER BY`, and `LIMIT`. Users can read Elasticsearch data as a set of logical tables and receive column/row results.
 
-SQL hữu ích cho truy vấn ad hoc, báo cáo, phân tích bảng đơn giản và tích hợp qua JDBC hoặc ODBC. Elasticsearch SQL chỉ hỗ trợ một tập con của SQL phù hợp với mô hình dữ liệu và khả năng của Elasticsearch. Không nên giả định mọi cú pháp của một hệ quản trị quan hệ đều có thể chạy nguyên trạng.
+SQL is useful for ad hoc queries, reports, simple tabular analytics, and integration via JDBC or ODBC. Elasticsearch SQL supports only a subset of SQL compatible with Elasticsearch's data model and capabilities. You should not assume every syntax construct from a relational database management system will run as-is.
 
-### ES|QL: xử lý dữ liệu theo pipeline
+### ES|QL: Processing Data as a Pipeline
 
-ES|QL là ngôn ngữ truy vấn dạng pipeline. Truy vấn thường bắt đầu bằng FROM, sau đó nối các lệnh bằng dấu |. Mỗi lệnh nhận bảng kết quả từ bước trước và tạo ra bảng mới.
+ES|QL is a pipeline query language. Queries typically start with `FROM`, then chain commands with `|`. Each command takes the table from the previous step and produces a new table.
 
-Các lệnh thường gặp:
+Common commands:
 
-- FROM: chọn index hoặc nguồn dữ liệu.
-- WHERE: lọc hàng theo điều kiện.
-- KEEP, DROP, RENAME: chọn, bỏ hoặc đổi tên cột.
-- EVAL: tạo hoặc tính toán cột.
-- STATS: nhóm và tính toán tổng hợp.
-- SORT, LIMIT: sắp xếp và giới hạn kết quả.
-- ENRICH: bổ sung thông tin từ enrich policy.
-- LOOKUP JOIN: kết hợp dữ liệu tra cứu khi phiên bản và cấu hình hỗ trợ.
+- `FROM`: selects an index or data source.
+- `WHERE`: filters rows by condition.
+- `KEEP`, `DROP`, `RENAME`: selects, removes, or renames columns.
+- `EVAL`: creates or computes columns.
+- `STATS`: groups and calculates aggregates.
+- `SORT`, `LIMIT`: orders and limits results.
+- `ENRICH`: adds information from an enrich policy.
+- `LOOKUP JOIN`: joins lookup data where version and configuration support it.
 
-ES|QL hữu ích khi một bài toán cần nhiều bước biến đổi dữ liệu liên tiếp, cần thể hiện rõ luồng xử lý hoặc cần kết hợp lọc, tính cột và tổng hợp trong một câu truy vấn. Khả năng của ES|QL thay đổi theo phiên bản; cần kiểm tra lệnh, hàm và kiểu dữ liệu được hỗ trợ trong cluster đang sử dụng.
+ES|QL is useful when a problem requires sequential data-transformation steps, needs the processing flow clearly expressed, or combines filtering, column calculation, and aggregation in a single query. ES|QL capabilities evolve by version; verify supported commands, functions, and data types in your cluster's version.
 
-## 2. Chuẩn bị cùng một bộ dữ liệu để so sánh
+## 2. Preparing a Shared Dataset for Comparison
 
-Để so sánh công bằng, cả ba cách truy vấn phải dùng cùng index, mapping, dữ liệu và điều kiện nghiệp vụ. Ví dụ sử dụng index **orders** với các trường:
+To compare fairly, all three query methods must use the same index, mapping, data, and business conditions. The example uses an **orders** index with the following fields:
 
-| Field | Mapping | Ý nghĩa |
+| Field | Mapping | Meaning |
 |---|---|---|
-| order_id | keyword | Mã đơn hàng |
-| customer_id | keyword | Mã khách hàng |
-| status | keyword | Trạng thái đơn |
-| region | keyword | Khu vực |
-| created_at | date | Thời điểm tạo |
-| total | double | Tổng giá trị đơn |
+| order_id | keyword | Order ID |
+| customer_id | keyword | Customer ID |
+| status | keyword | Order status |
+| region | keyword | Region |
+| created_at | date | Creation timestamp |
+| total | double | Total order value |
 
-Tạo index với mapping tường minh:
+Create the index with an explicit mapping:
 
 ~~~json
 PUT orders
@@ -87,7 +87,7 @@ PUT orders
 }
 ~~~
 
-Dữ liệu mẫu:
+Sample data:
 
 ~~~http
 POST _bulk
@@ -103,21 +103,21 @@ POST _bulk
 {"order_id":"o-1005","customer_id":"c-04","status":"CANCELLED","region":"west","created_at":"2026-11-15T16:10:00Z","total":55.0}
 ~~~
 
-Bài toán xuyên suốt: **tính số đơn hàng đã thanh toán và tổng doanh thu theo khu vực trong tháng 11/2026, sắp xếp doanh thu giảm dần và lấy tối đa 10 khu vực**.
+Running example problem: **compute the number of paid orders and total revenue by region in November 2026, sorted by revenue descending, returning at most 10 regions**.
 
-Điều kiện nghiệp vụ giống nhau ở cả ba truy vấn:
+Identical business conditions across all three queries:
 
-- status bằng PAID.
-- created_at từ đầu tháng 11 đến trước đầu tháng 12/2026.
-- Nhóm theo region.
-- Tính số đơn và tổng total.
-- Sắp xếp theo doanh thu giảm dần, lấy 10 nhóm.
+- `status` equals `PAID`.
+- `created_at` from the start of November to before the start of December 2026.
+- Group by `region`.
+- Compute order count and sum of `total`.
+- Sort by revenue descending, taking 10 groups.
 
-Khoảng thời gian dùng cận đầu bao gồm và cận cuối không bao gồm giúp tránh phải đoán thời điểm cuối cùng của ngày hoặc tháng.
+Using an inclusive lower bound and exclusive upper bound for time intervals avoids guessing the final instant of a day or month.
 
-## 3. Cùng bài toán bằng Query DSL
+## 3. The Same Problem in Query DSL
 
-Query DSL dùng bool.filter để áp dụng điều kiện trạng thái và khoảng thời gian. Vì bài toán chỉ cần thống kê, đặt size: 0 để không trả danh sách hit. Aggregation terms nhóm theo region; các metric con tính tổng doanh thu và số đơn.
+Query DSL uses `bool.filter` to apply status and date-range conditions. Because the problem only needs statistics, set `size: 0` to omit the hits list. A `terms` aggregation groups by `region`; sub-metrics compute total revenue and order count.
 
 ~~~json
 POST orders/_search
@@ -168,24 +168,24 @@ POST orders/_search
 }
 ~~~
 
-Một số điểm đáng chú ý:
+Notable points:
 
-- term phù hợp với status có mapping keyword, vì điều kiện cần khớp chính xác giá trị.
-- range diễn đạt khoảng thời gian trên field date.
-- filter không tính relevance score cho các điều kiện lọc.
-- size: 0 bỏ phần hit, giảm response khi chỉ cần aggregation.
-- terms tạo bucket theo từng region.
-- order trong terms aggregation sắp xếp bucket theo metric revenue.
+- `term` suits `status` with a `keyword` mapping, because the condition requires an exact value match.
+- `range` expresses the time window on a `date` field.
+- `filter` does not compute relevance scores for the filter conditions.
+- `size: 0` omits hits, shrinking the response when only aggregations are needed.
+- `terms` creates buckets per `region`.
+- `order` inside the `terms` aggregation orders buckets by the `revenue` metric.
 
-Kết quả nằm trong aggregations.revenue_by_region.buckets. Mỗi bucket có key, doc_count, revenue.value và order_count.value. Đây là response JSON có cấu trúc phù hợp để ứng dụng xử lý trực tiếp.
+Results sit in `aggregations.revenue_by_region.buckets`. Each bucket has `key`, `doc_count`, `revenue.value`, and `order_count.value`. This is a structured JSON response suited for direct application consumption.
 
-Lưu ý khi chạy trên nhiều shard: terms aggregation thu thập các bucket ứng viên từ từng shard rồi reduce ở coordinating node. Sắp xếp bucket theo một metric như sum giảm dần có thể bỏ sót bucket có tổng lớn nếu bucket đó không nằm trong tập ứng viên được gửi lên. Ví dụ trên phù hợp để minh họa cú pháp và dữ liệu nhỏ; với báo cáo cần đầy đủ hoặc top bucket chính xác, hãy kiểm tra độ chính xác phân tán, điều chỉnh shard_size khi phù hợp hoặc dùng composite aggregation để duyệt hết bucket rồi sắp xếp kết quả sau khi thu thập.
+Note when running across multiple shards: `terms` aggregation gathers candidate buckets from each shard and reduces them on the coordinating node. Ordering buckets by a metric like descending sum can miss a bucket with a large total if that bucket was not among the top candidates sent up from shards. The example above illustrates syntax on small data; for reports requiring completeness or exact top buckets, check distributed accuracy, adjust `shard_size` where appropriate, or use a `composite` aggregation to paginate through all buckets and sort after collection.
 
-Query DSL cũng cho phép kết hợp aggregation nhiều tầng, filter aggregation, pipeline aggregation và các tính năng nâng cao khác. Khi bài toán cần kiểm soát chính xác cấu trúc response hoặc tận dụng đầy đủ tính năng search, Query DSL thường là lựa chọn trực tiếp nhất.
+Query DSL also allows multi-level aggregations, filter aggregations, pipeline aggregations, and other advanced features. When a problem requires exact control over response structure or full access to search features, Query DSL is usually the most direct choice.
 
-## 4. Cùng bài toán bằng Elasticsearch SQL
+## 4. The Same Problem in Elasticsearch SQL
 
-SQL diễn đạt cùng điều kiện theo cách quen thuộc với người làm báo cáo:
+SQL expresses the same conditions in a style familiar to report authors:
 
 ~~~json
 POST /_sql?format=txt
@@ -194,22 +194,22 @@ POST /_sql?format=txt
 }
 ~~~
 
-Đọc câu truy vấn theo thứ tự:
+Reading the query clauses in order:
 
-- SELECT chọn các cột cần trả về và biểu thức tổng hợp.
-- FROM orders chọn index nguồn.
-- WHERE lọc trạng thái và thời gian.
-- GROUP BY region nhóm theo khu vực.
-- ORDER BY revenue DESC sắp xếp doanh thu giảm dần.
-- LIMIT 10 giới hạn số dòng.
+- `SELECT` picks columns to return and aggregate expressions.
+- `FROM orders` selects the source index.
+- `WHERE` filters status and time.
+- `GROUP BY region` groups by region.
+- `ORDER BY revenue DESC` sorts by revenue descending.
+- `LIMIT 10` caps the row count.
 
-Với format=txt, kết quả được trình bày thành bảng văn bản. Có thể dùng format=json để nhận cấu trúc JSON có columns và rows, thuận tiện cho ứng dụng hoặc công cụ phân tích.
+With `format=txt`, results are formatted as a text table. You can use `format=json` to receive JSON with `columns` and `rows`, convenient for applications or analytics tools.
 
-SQL giúp câu truy vấn báo cáo ngắn và dễ đọc hơn khi người viết quen tư duy quan hệ. Tuy nhiên, cần kiểm tra khả năng hỗ trợ của Elasticsearch SQL đối với hàm, kiểu field và cú pháp được sử dụng. Một truy vấn SQL hợp lệ ở PostgreSQL hoặc MySQL không nhất thiết được Elasticsearch SQL chấp nhận.
+SQL makes reporting queries shorter and easier to read for authors used to relational thinking. However, verify Elasticsearch SQL's support for the functions, field types, and syntax used. An SQL query valid in PostgreSQL or MySQL is not guaranteed to be accepted by Elasticsearch SQL.
 
-### Dùng SQL cursor cho kết quả lớn
+### Using SQL Cursors for Large Results
 
-Khi kết quả có nhiều dòng, SQL có thể trả cursor để client lấy dữ liệu theo từng batch. Ví dụ:
+When results span many rows, SQL can return a cursor so the client retrieves data in batches. Example:
 
 ~~~json
 POST /_sql?format=json
@@ -219,7 +219,7 @@ POST /_sql?format=json
 }
 ~~~
 
-Nếu response có trường cursor, gửi cursor đó trong request tiếp theo để lấy batch kế tiếp:
+If the response includes a `cursor` field, send that cursor in the next request to fetch the next batch:
 
 ~~~json
 POST /_sql?format=json
@@ -228,7 +228,7 @@ POST /_sql?format=json
 }
 ~~~
 
-Khi hoàn tất, đóng cursor:
+When finished, close the cursor:
 
 ~~~json
 POST /_sql/close
@@ -237,11 +237,11 @@ POST /_sql/close
 }
 ~~~
 
-CURSOR_VALUE là giá trị thực nhận từ response trước, không phải chuỗi cố định. Client cần đóng cursor khi đã đọc xong để giải phóng tài nguyên liên quan.
+`CURSOR_VALUE` is the actual value received from the previous response, not a fixed string. The client should close the cursor once finished reading to free related resources.
 
-## 5. Cùng bài toán bằng ES|QL
+## 5. The Same Problem in ES|QL
 
-ES|QL biểu diễn bài toán thành một chuỗi bước:
+ES|QL expresses the problem as a sequence of steps:
 
 ~~~json
 POST /_query?format=txt
@@ -250,17 +250,17 @@ POST /_query?format=txt
 }
 ~~~
 
-Đọc pipeline từ trên xuống:
+Reading the pipeline from top to bottom:
 
-1. FROM orders đọc dữ liệu từ index orders.
-2. WHERE giữ lại các đơn đã thanh toán trong khoảng thời gian.
-3. STATS nhóm theo region và tính số đơn, doanh thu.
-4. SORT sắp xếp theo doanh thu giảm dần.
-5. LIMIT giữ tối đa 10 dòng.
+1. `FROM orders` reads data from the `orders` index.
+2. `WHERE` keeps paid orders within the time window.
+3. `STATS` groups by `region` and computes order count and revenue.
+4. `SORT` sorts by revenue descending.
+5. `LIMIT` keeps at most 10 rows.
 
-Dấu | thể hiện kết quả của lệnh trước được chuyển sang lệnh tiếp theo. Cách viết này hữu ích khi cần thêm các bước biến đổi mà không phải lồng nhiều object JSON.
+The `|` symbol shows that the output of the preceding command flows into the next command. This style is helpful when adding transformation steps without nesting multiple JSON objects.
 
-Ví dụ thêm cột phân loại quy mô đơn hàng trước khi tổng hợp:
+Example adding a column classifying order size before aggregation:
 
 ~~~json
 POST /_query?format=txt
@@ -269,37 +269,37 @@ POST /_query?format=txt
 }
 ~~~
 
-Ở đây EVAL tạo cột order_size; STATS nhóm theo cả region và order_size. Khi thêm nhiều bước như chuẩn hóa, phân loại, lọc và tổng hợp, pipeline thường thể hiện thứ tự xử lý rõ ràng.
+Here `EVAL` creates the `order_size` column; `STATS` groups by both `region` and `order_size`. When chaining multiple steps like normalization, classification, filtering, and aggregation, pipelines generally express processing order clearly.
 
-Tên hàm, cú pháp biểu thức và kiểu dữ liệu được hỗ trợ phụ thuộc phiên bản Elasticsearch. Hãy kiểm tra ES|QL reference của phiên bản cluster trước khi dùng các hàm như CASE, TO_DATETIME hoặc các lệnh nâng cao trong production.
+Supported function names, expression syntax, and data types depend on the Elasticsearch version. Check the ES|QL reference for your cluster version before using functions like `CASE`, `TO_DATETIME`, or advanced commands in production.
 
-## 6. So sánh kết quả và cách diễn đạt
+## 6. Comparing Results and Expressiveness
 
-Cùng một bài toán nhưng ba API trả về kết quả theo ba hình thức:
+For the same problem, the three APIs return results in three shapes:
 
-| Tiêu chí | Query DSL | Elasticsearch SQL | ES|QL |
+| Criterion | Query DSL | Elasticsearch SQL | ES|QL |
 |---|---|---|---|
-| Cách diễn đạt | JSON query và aggregation | Câu lệnh SQL | Pipeline các lệnh |
-| Lọc dữ liệu | query, bool.filter | WHERE | WHERE |
-| Tổng hợp | aggs | GROUP BY và hàm aggregate | STATS |
-| Sắp xếp | sort, terms.order | ORDER BY | SORT |
-| Giới hạn kết quả | size, bucket size | LIMIT, fetch_size | LIMIT và cơ chế truy vấn theo phiên bản |
-| Kết quả | Hits và aggregation JSON | Cột và hàng | Bảng kết quả từ pipeline |
-| Tính điểm relevance | Điều khiển trực tiếp qua query context | Hạn chế hơn so với Query DSL | Tùy khả năng full-text và score của ES|QL |
-| Điều khiển tính năng search | Rất chi tiết | Theo tập con SQL được hỗ trợ | Theo lệnh và hàm ES|QL |
-| Tích hợp quen thuộc | REST API và Elasticsearch client | JDBC, ODBC, REST SQL API | REST ES|QL và công cụ hỗ trợ ES|QL |
+| Expressiveness | JSON queries and aggregations | SQL statements | Command pipelines |
+| Filtering data | `query`, `bool.filter` | `WHERE` | `WHERE` |
+| Aggregation | `aggs` | `GROUP BY` and aggregate functions | `STATS` |
+| Sorting | `sort`, `terms.order` | `ORDER BY` | `SORT` |
+| Limiting results | `size`, bucket size | `LIMIT`, `fetch_size` | `LIMIT` and version-specific query mechanisms |
+| Results | Hits and aggregation JSON | Columns and rows | Result table from pipeline |
+| Relevance scoring | Direct control via query context | More limited than Query DSL | Depends on ES|QL full-text and score capabilities |
+| Search feature control | Very granular | Follows supported SQL subset | Follows ES|QL commands and functions |
+| Common integrations | REST API and Elasticsearch clients | JDBC, ODBC, REST SQL API | REST ES|QL and ES|QL-capable tools |
 
-Nếu dùng format=json, SQL và ES|QL đều có thể trả dữ liệu dạng JSON, nhưng cấu trúc kết quả vẫn khác nhau. Query DSL trả về đối tượng search response với hits, aggregations và metadata. SQL/ES|QL thiên về kết quả dạng bảng, phù hợp để hiển thị hoặc chuyển sang bước phân tích tiếp theo.
+When using `format=json`, both SQL and ES|QL can return JSON data, but the result structures still differ. Query DSL returns a search response object with `hits`, `aggregations`, and metadata. SQL/ES|QL lean toward tabular output, suited for display or passing to downstream analysis steps.
 
-Không nên so sánh hiệu năng chỉ bằng số ký tự của câu truy vấn. Một truy vấn SQL có thể được chuyển thành công việc tìm kiếm tương tự Query DSL; một pipeline ES|QL cũng có thể thực hiện nhiều bước xử lý. Kết quả phụ thuộc số shard, số document, mapping, filter selectivity, aggregation, sort, cache và tài nguyên cluster.
+Do not compare performance simply by character count of the query. An SQL query may translate into search work similar to Query DSL; an ES|QL pipeline can likewise perform multiple processing stages. Actual performance depends on shard count, document count, mappings, filter selectivity, aggregations, sorting, caching, and cluster resources.
 
-## 7. Chọn theo loại bài toán tìm kiếm
+## 7. Choosing by Search Problem Type
 
-### Tìm kiếm toàn văn và relevance ranking
+### Full-Text Search and Relevance Ranking
 
-Khi cần tìm sản phẩm theo tên/mô tả, tăng trọng số một field, kết hợp nhiều query và điều khiển điểm relevance, Query DSL thường phù hợp nhất.
+When searching products by name/description, boosting one field, combining multiple queries, and tuning relevance scores, Query DSL is usually the best fit.
 
-Ví dụ:
+Example:
 
 ~~~json
 POST products/_search
@@ -324,45 +324,45 @@ POST products/_search
 }
 ~~~
 
-name^3 tăng trọng số field name so với description. highlight trả các đoạn văn bản có match để giao diện làm nổi bật. Những điều khiển như bool query, minimum_should_match, function_score, rescore hoặc các query chuyên biệt có cấu trúc tự nhiên trong Query DSL.
+`name^3` boosts the `name` field relative to `description`. `highlight` returns matching text snippets for UI highlighting. Controls such as `bool` queries, `minimum_should_match`, `function_score`, `rescore`, or specialized queries fit naturally in Query DSL.
 
-SQL và ES|QL có khả năng full-text theo các hàm và tính năng mà phiên bản hỗ trợ, nhưng khi cần cấu hình sâu về scoring, highlight, nested query hoặc response search chuyên biệt, hãy kiểm tra kỹ khả năng biểu đạt trước khi chọn chúng.
+SQL and ES|QL support full-text capabilities through the functions and features available in their respective versions, but when deep control over scoring, highlighting, nested queries, or specialized search responses is needed, carefully verify expressiveness before choosing them.
 
-### Báo cáo và truy vấn bảng
+### Reporting and Tabular Queries
 
-Với yêu cầu như doanh thu theo tháng, số lượng đơn theo trạng thái, top khách hàng hoặc thống kê theo vùng, SQL có thể là lựa chọn dễ đọc cho nhóm quen SQL.
+For requirements like monthly revenue, order counts by status, top customers, or regional breakdowns, SQL can be an intuitive choice for teams comfortable with SQL.
 
-ES|QL phù hợp khi báo cáo cần nhiều bước biến đổi, ví dụ lọc dữ liệu, tính cột dẫn xuất, phân nhóm nhiều chiều, sắp xếp và giới hạn kết quả. Query DSL vẫn làm được các phép tổng hợp này nhưng cấu trúc aggregation lồng nhau có thể dài hơn.
+ES|QL excels when reports need multiple transformation steps, such as filtering data, computing derived columns, multi-dimensional grouping, sorting, and limiting results. Query DSL can still perform these aggregations, though nested aggregation structures can become longer.
 
-### Truy vấn vector và tìm kiếm kết hợp
+### Vector Queries and Hybrid Search
 
-Khi cần kNN, semantic search, hybrid search hoặc kết hợp lexical query với vector query, Query DSL cung cấp cách điều khiển search request chi tiết theo tính năng và phiên bản. Các khả năng liên quan đến vector và semantic search có thể tiếp tục được mở rộng trong ES|QL theo từng phiên bản; không nên giả định hai giao diện hỗ trợ cùng một tập tính năng.
+When kNN, semantic search, hybrid search, or combining lexical queries with vector queries is required, Query DSL provides detailed control over search requests per feature and version. Capabilities related to vector and semantic search continue expanding in ES|QL across versions; do not assume two interfaces support the exact same feature set.
 
-Trước khi chọn SQL hoặc ES|QL cho một truy vấn vector, kiểm tra tài liệu phiên bản, loại field vector, cách tính score, filter và giới hạn số candidate. Nếu một tính năng search chưa được ngôn ngữ đó hỗ trợ, dùng Query DSL hoặc API chuyên biệt.
+Before choosing SQL or ES|QL for a vector query, check version documentation, vector field types, scoring mechanics, filtering, and candidate limits. If a search feature is not yet supported by that language, use Query DSL or the dedicated API.
 
-## 8. So sánh cùng một bài toán theo các tiêu chí vận hành
+## 8. Comparing the Same Problem Across Operational Criteria
 
-| Tiêu chí quyết định | Query DSL phù hợp khi | SQL phù hợp khi | ES|QL phù hợp khi |
+| Decision Criterion | Query DSL fits when | SQL fits when | ES|QL fits when |
 |---|---|---|---|
-| Độ phức tạp search | Có nested, scoring, highlight, suggest, geo hoặc vector | Điều kiện lọc và phép tính tương đối chuẩn | Có chuỗi biến đổi và phân tích nhiều bước |
-| Người viết | Developer tích hợp Elasticsearch | Analyst hoặc developer quen SQL | Analyst/engineer thích pipeline |
-| Kết quả | Ứng dụng cần hits, score, highlight và aggregation JSON | Bảng hàng/cột hoặc connector BI | Bảng sau chuỗi xử lý |
-| Tích hợp | REST API và Elasticsearch client | JDBC/ODBC và SQL REST API | REST ES|QL và công cụ hỗ trợ |
-| Tính linh hoạt | Cao với tính năng search | Giới hạn theo SQL subset được hỗ trợ | Theo lệnh/hàm được hỗ trợ |
-| Bảo trì | Cần quy ước cấu trúc JSON và builder | Câu SQL dễ đọc với truy vấn bảng | Pipeline thể hiện rõ từng bước |
+| Search complexity | Needs nested, scoring, highlight, suggest, geo, or vector | Filters and calculations are relatively standard | Has a multi-step transformation and analytics chain |
+| Author | Developer integrating Elasticsearch | Analyst or developer familiar with SQL | Analyst/engineer who prefers pipelines |
+| Output | Application needs hits, scores, highlights, and aggregation JSON | Row/column table or BI connector | Table after a processing pipeline |
+| Integration | REST API and Elasticsearch clients | JDBC/ODBC and SQL REST API | REST ES|QL and supporting tools |
+| Flexibility | High for search features | Bounded by supported SQL subset | Bounded by supported commands/functions |
+| Maintainability | Needs JSON structure and builder conventions | Readable SQL for tabular queries | Pipeline clearly shows each step |
 
-Có thể dùng nhiều ngôn ngữ trong cùng một hệ thống. Ví dụ:
+Multiple languages can be used within the same system. For example:
 
-- Trang tìm kiếm sản phẩm dùng Query DSL để ranking và highlight.
-- Dashboard doanh thu dùng SQL để nhóm và tính toán.
-- Điều tra log hoặc phân tích dữ liệu nhiều bước dùng ES|QL.
-- Một ứng dụng backend có thể gọi các API khác nhau theo từng endpoint, miễn là cùng thống nhất mapping, quyền và semantics dữ liệu.
+- Product search pages use Query DSL for ranking and highlighting.
+- Revenue dashboards use SQL for grouping and calculations.
+- Log investigations or multi-step data analytics use ES|QL.
+- A backend application can call different APIs per endpoint, provided mappings, permissions, and data semantics remain consistent.
 
-## 9. Chuyển đổi và kiểm tra truy vấn
+## 9. Translating and Inspecting Queries
 
-### Dịch SQL sang Query DSL
+### Translating SQL to Query DSL
 
-Elasticsearch SQL có Translate API để xem một câu SQL được chuyển thành Query DSL như thế nào:
+Elasticsearch SQL provides the Translate API to see how an SQL statement translates into Query DSL:
 
 ~~~json
 POST /_sql/translate
@@ -371,11 +371,11 @@ POST /_sql/translate
 }
 ~~~
 
-API trả về biểu diễn truy vấn tương ứng nếu câu SQL được hỗ trợ. Đây là công cụ hữu ích để học cách Elasticsearch thực thi một câu SQL hoặc điều tra sự khác biệt về hành vi. Bản dịch không có nghĩa mọi tính năng SQL đều tương đương hoàn toàn với một request Search API do ứng dụng tự thiết kế.
+The API returns the corresponding query representation if the SQL statement is supported. This is useful for learning how Elasticsearch executes an SQL query or investigating behavioral differences. Translation does not mean every SQL feature is strictly equivalent to a Search API request crafted by an application.
 
-### Kiểm tra Query DSL
+### Validating Query DSL
 
-Có thể dùng Validate Query API để kiểm tra cú pháp và yêu cầu giải thích:
+You can use the Validate Query API to check syntax and request explanations:
 
 ~~~json
 POST orders/_validate/query?explain=true
@@ -394,13 +394,13 @@ POST orders/_validate/query?explain=true
 }
 ~~~
 
-Khi cần điều tra chi phí query, Profile API có thể cung cấp chi tiết thời gian ở các phần thực thi. Profiling tạo overhead, vì vậy chỉ nên bật trong lúc chẩn đoán và đo lại bằng request bình thường.
+When investigating query cost, the Profile API can provide timing details across execution phases. Profiling introduces overhead, so enable it only during diagnostics and re-measure with normal requests.
 
-### Kiểm tra ES|QL
+### Inspecting ES|QL
 
-ES|QL có cú pháp và kiểu dữ liệu riêng. Khi truy vấn lỗi, kiểm tra lần lượt nguồn dữ liệu, tên field, kiểu field, biểu thức, hàm và thứ tự các lệnh. Một cột được tạo bằng EVAL chỉ tồn tại trong pipeline từ vị trí tạo trở đi; không thể tham chiếu nó ở bước trước đó.
+ES|QL has its own syntax and data types. When a query fails, check in sequence: data source, field names, field types, expressions, functions, and command order. A column created with `EVAL` exists in the pipeline only from the point of creation onward; it cannot be referenced in an earlier step.
 
-Có thể bắt đầu bằng pipeline nhỏ:
+You can start with a minimal pipeline:
 
 ~~~json
 POST /_query?format=txt
@@ -409,100 +409,99 @@ POST /_query?format=txt
 }
 ~~~
 
-Sau đó thêm từng lệnh WHERE, EVAL, STATS hoặc SORT để khoanh vùng lỗi. Cách này đặc biệt hữu ích khi pipeline có nhiều biểu thức và hàm.
+Then add `WHERE`, `EVAL`, `STATS`, or `SORT` one command at a time to isolate errors. This technique is particularly helpful when a pipeline contains many expressions and functions.
 
-## 10. Hiệu năng và những khác biệt cần lưu ý
+## 10. Performance and Key Differences to Note
 
-### Filter và scoring
+### Filtering and Scoring
 
-Trong Query DSL, bool.filter diễn đạt điều kiện lọc không cần score, còn must và should có thể tham gia tính relevance. Khi tìm kiếm chính xác theo trạng thái, ID hoặc khoảng ngày, filter context thường phù hợp. Khi tìm văn bản cần xếp hạng, query context là thành phần quan trọng.
+In Query DSL, `bool.filter` expresses non-scoring filter conditions, while `must` and `should` can contribute to relevance. When matching exact status, IDs, or date ranges, filter context is usually appropriate. When searching text that needs ranking, query context is essential.
 
-SQL WHERE và ES|QL WHERE chủ yếu diễn đạt điều kiện giữ hoặc loại hàng. Chúng không cung cấp cùng mức điều khiển scoring như cấu trúc Query DSL. Nếu score là một phần của logic sản phẩm, hãy xác định rõ cách API được chọn hỗ trợ nó.
+SQL `WHERE` and ES|QL `WHERE` primarily express conditions to keep or discard rows. They do not offer the same level of scoring control as Query DSL constructs. If scoring is part of product logic, verify exactly how the chosen API supports it.
 
-### Aggregation và STATS
+### Aggregations and STATS
 
-Query DSL có nhiều loại aggregation: bucket, metric, pipeline và các cấu trúc lồng nhau. SQL cung cấp các hàm tổng hợp quen thuộc và GROUP BY. ES|QL dùng STATS để nhóm và tính metric.
+Query DSL has many aggregation types: bucket, metric, pipeline, and nested structures. SQL provides familiar aggregate functions and `GROUP BY`. ES|QL uses `STATS` to group and compute metrics.
 
-Một phép terms aggregation trong Query DSL có các tùy chọn riêng như size, shard_size, order và xử lý bucket. GROUP BY hay STATS BY không nhất thiết có semantics hoặc tùy chọn điều khiển hoàn toàn giống nhau. Khi kết quả cần chính xác về cardinality, thứ tự bucket hoặc phân trang bucket, hãy kiểm tra giới hạn và cách tính của từng API.
+A `terms` aggregation in Query DSL has dedicated options such as `size`, `shard_size`, `order`, and bucket handling. `GROUP BY` or `STATS BY` do not necessarily share identical semantics or control knobs. When results require exactness in cardinality, bucket ordering, or bucket pagination, check the limits and calculation behavior of each API.
 
-### Phân trang và kết quả lớn
+### Pagination and Large Results
 
-- Query DSL có from/size cho phân trang nông. Với phân trang sâu, xem xét search_after và Point in Time (PIT) khi cần một góc nhìn ổn định.
-- SQL hỗ trợ fetch_size và cursor để lấy kết quả theo batch.
-- ES|QL có LIMIT và các cơ chế truy vấn/phân trang theo phiên bản. Kiểm tra API và giới hạn response của cluster khi kết quả lớn.
+- Query DSL has `from`/`size` for shallow pagination. For deep pagination, consider `search_after` and Point in Time (PIT) when a consistent view is needed.
+- SQL supports `fetch_size` and cursors to retrieve results in batches.
+- ES|QL has `LIMIT` and version-specific query/pagination mechanisms. Check API and cluster response limits for large results.
 
-Không tải toàn bộ dữ liệu lớn vào bộ nhớ ứng dụng chỉ để xử lý tiếp nếu có thể lọc và tổng hợp gần nơi lưu trữ. Chọn fetch size, limit và cách phân trang theo kích thước dữ liệu, giới hạn API và tài nguyên client.
+Do not load large datasets into application memory just to process them further if filtering and aggregation can happen close to storage. Choose fetch sizes, limits, and pagination strategies according to data volume, API limits, and client resources.
 
-### Đo lường thay vì suy đoán
+### Measure Instead of Guessing
 
-Khi so sánh ba cách truy vấn:
+When comparing the three query approaches:
 
-1. Dùng cùng index, mapping, dữ liệu và khoảng thời gian.
-2. Dùng cùng điều kiện lọc và cùng logic tính toán.
-3. Chạy nhiều lần để nhận biết ảnh hưởng cache và tải nền.
-4. Ghi nhận latency p50/p95, response size và số dòng/bucket trả về.
-5. Quan sát CPU, heap, disk I/O, search thread pool và tải shard.
-6. Đo ở cả phía Elasticsearch và phía client.
-7. Thử dưới concurrency gần với production.
+1. Use the same index, mapping, data, and time window.
+2. Use the same filter conditions and calculation logic.
+3. Run multiple iterations to account for caching and background load.
+4. Record p50/p95 latency, response size, and returned row/bucket counts.
+5. Observe CPU, heap, disk I/O, search thread pools, and shard load.
+6. Measure on both the Elasticsearch side and the client side.
+7. Test under concurrency close to production.
 
-Không bật profiling trong toàn bộ benchmark vì overhead có thể làm sai lệch kết quả. Trước tiên đo request bình thường, sau đó dùng công cụ chẩn đoán để tìm nguyên nhân khi có khác biệt đáng kể.
+Do not leave profiling enabled throughout benchmarks because its overhead can skew results. Measure normal requests first, then use diagnostic tools to pinpoint causes when significant differences appear.
 
-## 11. Quyền truy cập và an toàn dữ liệu
+## 11. Access Permissions and Data Safety
 
-Query DSL, SQL và ES|QL đều truy cập dữ liệu trong cluster, vì vậy quyền cần được cấp theo index và tác vụ thực tế. Không nên cho người dùng báo cáo quyền quản trị cluster chỉ vì họ cần chạy truy vấn.
+Query DSL, SQL, and ES|QL all access data inside the cluster, so permissions should be granted according to the actual indices and tasks. Do not grant reporting users cluster admin privileges merely because they need to run queries.
 
-Một số nguyên tắc:
+Principles:
 
-- Cấp quyền đọc trên đúng index hoặc data stream.
-- Tách quyền quản trị template, ingest pipeline và cluster settings khỏi quyền truy vấn.
-- Giới hạn quyền truy cập field hoặc document nếu dữ liệu nhạy cảm và phiên bản hỗ trợ.
-- Không đưa dữ liệu cá nhân, token hoặc thông tin bí mật vào câu truy vấn, log hay dashboard không được bảo vệ.
-- Giới hạn kích thước truy vấn, thời gian chạy và số lượng kết quả ở ứng dụng.
-- Kiểm tra query do người dùng tạo để tránh truy vấn quá rộng hoặc gây tải bất thường.
+- Grant `read` privileges on the specific indices or data streams.
+- Separate permissions for managing templates, ingest pipelines, and cluster settings from query permissions.
+- Restrict field-level or document-level access if data is sensitive and your version supports it.
+- Do not include personal data, tokens, or secrets inside queries, logs, or unprotected dashboards.
+- Bound query size, execution duration, and result counts at the application layer.
+- Validate user-generated queries to prevent overly broad queries or abnormal load.
 
-Cú pháp khác nhau không làm thay đổi trách nhiệm bảo vệ dữ liệu. SQL hoặc ES|QL dễ đọc hơn không có nghĩa truy vấn tự động an toàn hơn Query DSL.
+Different syntax does not alter data-protection responsibilities. More readable SQL or ES|QL does not mean a query is automatically safer than Query DSL.
 
-## 12. Quy trình chọn cách truy vấn
+## 12. Workflow for Selecting a Query Method
 
-Khi bắt đầu một yêu cầu mới, có thể đi theo trình tự:
+When starting a new requirement, follow this sequence:
 
-1. **Xác định đầu ra:** cần danh sách document, điểm relevance, highlight, bucket aggregation hay bảng kết quả?
-2. **Xác định kiểu bài toán:** tìm kiếm tương tác, báo cáo, phân tích nhiều bước hay truy vấn vector?
-3. **Kiểm tra mapping:** field có kiểu phù hợp cho exact match, full text, range, sort và aggregation không?
-4. **Chọn giao diện:** Query DSL cho điều khiển search sâu; SQL cho truy vấn bảng quen thuộc; ES|QL cho pipeline biến đổi và phân tích.
-5. **Viết truy vấn nhỏ:** bắt đầu từ filter hoặc source, sau đó thêm scoring, grouping hay transformation.
-6. **So sánh semantics:** xác nhận ba cách đang lọc cùng tập dữ liệu và tính cùng một đại lượng.
-7. **Đo hiệu năng:** dùng dữ liệu đại diện và tải gần production.
-8. **Đóng gói vào ứng dụng:** chuẩn hóa query builder, tham số, timeout, quyền và xử lý lỗi.
-9. **Theo dõi vận hành:** lưu latency, lỗi, response size và số kết quả mà không ghi lộ payload nhạy cảm.
+1. **Define the output:** do you need a list of documents, relevance scores, highlights, bucket aggregations, or a tabular result?
+2. **Identify the problem type:** interactive search, reporting, multi-step analysis, or vector queries?
+3. **Check mappings:** do fields have appropriate types for exact match, full-text, range, sort, and aggregation?
+4. **Choose the interface:** Query DSL for deep search control; SQL for familiar tabular queries; ES|QL for transformation and analytics pipelines.
+5. **Write a minimal query:** start from the filter or source, then add scoring, grouping, or transformations.
+6. **Compare semantics:** confirm all approaches filter the same dataset and compute the same metric.
+7. **Benchmark performance:** use representative data and production-like load.
+8. **Package into the application:** standardize query builders, parameters, timeouts, permissions, and error handling.
+9. **Monitor operations:** track latency, errors, response size, and result counts without logging sensitive payloads.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-- **Coi SQL là SQL quan hệ đầy đủ:** Elasticsearch SQL có tập cú pháp và khả năng riêng, cần kiểm tra giới hạn.
-- **Coi ES|QL chỉ là cú pháp khác của Query DSL:** ES|QL là pipeline xử lý dữ liệu với lệnh và semantics riêng.
-- **So sánh query bằng số dòng hoặc độ dài JSON:** phải so sánh cùng semantics và cùng dữ liệu.
-- **Dùng term trên field text để tìm cụm từ:** exact match cần field keyword hoặc subfield phù hợp; full-text thường dùng match query.
-- **Dùng scoring query cho điều kiện lọc thuần túy:** filter context phù hợp hơn khi không cần relevance score.
-- **Giả định GROUP BY, terms và STATS hoàn toàn tương đương:** mỗi API có semantics và giới hạn riêng.
-- **Dùng LIMIT thay cho chiến lược phân trang lớn:** cần xét cursor, search_after, PIT và giới hạn theo phiên bản.
-- **Cho rằng cùng một câu truy vấn chạy được trên mọi phiên bản:** cú pháp, hàm và tính năng thay đổi theo phiên bản.
-- **Không kiểm tra quyền truy cập:** một truy vấn đúng cú pháp vẫn có thể bị từ chối vì thiếu privilege.
-- **Chọn ngôn ngữ theo sở thích mà bỏ qua yêu cầu sản phẩm:** ranking, highlight, nested và vector search có thể yêu cầu giao diện cụ thể.
+- **Treating SQL as full relational SQL:** Elasticsearch SQL has a specific syntax subset and capabilities; check its limits.
+- **Treating ES|QL as merely alternative syntax for Query DSL:** ES|QL is a data-processing pipeline with its own commands and semantics.
+- **Comparing queries by line count or JSON length:** you must compare identical semantics over identical data.
+- **Using `term` on a `text` field to find phrases:** exact match needs a `keyword` field or appropriate sub-field; full-text typically uses a `match` query.
+- **Using scoring queries for pure filter conditions:** filter context is more suitable when relevance scores are not needed.
+- **Assuming `GROUP BY`, `terms`, and `STATS` are completely equivalent:** each API has distinct semantics and limits.
+- **Using `LIMIT` instead of a large-pagination strategy:** consider cursors, `search_after`, PIT, and version-specific limits.
+- **Assuming the same query runs on every version:** syntax, functions, and features change across versions.
+- **Skipping permission checks:** a syntactically valid query can still be rejected for lacking privileges.
+- **Choosing a language by preference while ignoring product requirements:** ranking, highlighting, nested, and vector search may dictate a specific interface.
 
-## 14. Checklist trước khi đưa truy vấn vào production
+## 14. Pre-Production Checklist
 
-- [ ] Đã xác định đầu ra và semantics nghiệp vụ.
-- [ ] Mapping hỗ trợ đúng kiểu lọc, tìm kiếm, sort và aggregation.
-- [ ] Đã chọn Query DSL, SQL hoặc ES|QL theo khả năng thực tế.
-- [ ] Các ví dụ và cú pháp đã được kiểm tra trên phiên bản cluster.
-- [ ] Đã đối chiếu kết quả bằng cùng dữ liệu và điều kiện.
-- [ ] Đã giới hạn số hit, bucket hoặc dòng trả về.
-- [ ] Đã chọn chiến lược phân trang cho kết quả lớn.
-- [ ] Đã kiểm tra timeout, concurrency và giới hạn tài nguyên.
-- [ ] Đã đo latency và response size trong tải đại diện.
-- [ ] Đã cấp quyền đọc tối thiểu cần thiết.
-- [ ] Log và metric không làm lộ dữ liệu nhạy cảm.
-- [ ] Có kiểm thử hồi quy khi mapping, template hoặc phiên bản Elasticsearch thay đổi.
+- [ ] Defined outputs and business semantics.
+- [ ] Mappings support the required filtering, search, sorting, and aggregations.
+- [ ] Selected Query DSL, SQL, or ES|QL based on actual capabilities.
+- [ ] Verified examples and syntax on the target cluster version.
+- [ ] Cross-checked results using identical data and conditions.
+- [ ] Bounded returned hits, buckets, or rows.
+- [ ] Selected a pagination strategy for large results.
+- [ ] Checked timeouts, concurrency, and resource limits.
+- [ ] Measured latency and response size under representative load.
+- [ ] Granted least-privilege read permissions.
+- [ ] Logs and metrics do not expose sensitive data.
+- [ ] Regression tests in place when mappings, templates, or Elasticsearch versions change.
 
-Query DSL, Elasticsearch SQL và ES|QL là ba giao diện phục vụ những cách làm việc khác nhau trên cùng nền tảng dữ liệu. Hãy chọn Query DSL khi cần điều khiển sâu hành vi tìm kiếm, chọn SQL khi cần diễn đạt truy vấn bảng quen thuộc và chọn ES|QL khi cần một pipeline biến đổi dữ liệu rõ ràng. Điều quan trọng là giữ semantics nhất quán, kiểm tra khả năng của phiên bản và đo hiệu năng bằng cùng một bài toán thực tế.
-
+Query DSL, Elasticsearch SQL, and ES|QL are three interfaces serving different workflows on the same data platform. Choose Query DSL when you need deep control over search behavior, choose SQL when you need familiar tabular queries, and choose ES|QL when you need an explicit data-transformation pipeline. What matters most is keeping semantics consistent, verifying version capabilities, and benchmarking performance against the same real-world problem.

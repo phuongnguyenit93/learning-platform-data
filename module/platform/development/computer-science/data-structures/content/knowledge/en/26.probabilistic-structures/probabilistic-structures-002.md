@@ -1,56 +1,56 @@
-# Bloom filter và kiểm tra một phần tử có thể đã tồn tại
+# Bloom Filters and Checking Whether an Element Might Already Exist
 
-Khi hệ thống có hàng triệu hoặc hàng tỷ khóa, việc lưu một tập hợp chính xác chỉ để trả lời câu hỏi “phần tử này có tồn tại không?” có thể tốn nhiều bộ nhớ. **Bloom filter** là cấu trúc dữ liệu xác suất giúp trả lời câu hỏi thành viên với bộ nhớ nhỏ: nó có thể khẳng định một phần tử chắc chắn chưa được thêm, hoặc cho biết phần tử có thể đã được thêm. Kết quả “có thể” đôi khi là dương tính giả, vì vậy Bloom filter phù hợp làm lớp kiểm tra nhanh trước khi truy vấn cấu trúc lưu trữ chính xác.
+When a system has millions or billions of keys, storing an exact set just to answer “does this element exist?” can consume a large amount of memory. A **Bloom filter** is a probabilistic data structure that answers membership queries using small memory: it can assert that an element has definitely not been added, or indicate that it might have been added. A “maybe” result is occasionally a false positive, making Bloom filters ideal as a fast screening layer before querying an exact storage structure.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để chọn cấu trúc phù hợp. Bloom filter kết hợp một mảng bit với các hàm băm để đổi một phần độ chính xác lấy mức sử dụng bộ nhớ thấp và thao tác nhanh.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to reason about invariants and evaluate time and space complexity to select the right structure. A Bloom filter combines a bit array with hash functions to trade a degree of accuracy for low memory footprint and fast operations.
 
-## 1. Bài toán kiểm tra thành viên
+## 1. The Membership Testing Problem
 
-Giả sử một dịch vụ cần kiểm tra một mã người dùng, URL hoặc khóa bản ghi có nằm trong tập dữ liệu đã biết hay chưa. Với một tập hợp chính xác như bảng băm, kết quả có hai trạng thái:
+Suppose a service needs to check whether a user ID, URL, or record key is in a known dataset. With an exact set such as a hash table, the result has two states:
 
-- Có: phần tử đã tồn tại.
-- Không: phần tử chưa tồn tại.
+- Yes: the element exists.
+- No: the element does not exist.
 
-Bloom filter đưa ra hai trạng thái có ý nghĩa khác:
+A Bloom filter provides two states with different meanings:
 
-- **Chắc chắn không tồn tại:** có thể bỏ qua bước tra cứu dữ liệu chính.
-- **Có thể tồn tại:** cần kiểm tra lại trong nguồn dữ liệu chính xác nếu hệ thống cần kết luận chắc chắn.
+- **Definitely not present:** the primary data lookup can be skipped.
+- **Possibly present:** must check the exact data source if the system requires a certain conclusion.
 
-Bloom filter có thể trả lời sai theo hướng dương tính giả: nó báo “có thể tồn tại” dù phần tử chưa từng được thêm. Với Bloom filter chuẩn, không hỗ trợ xóa và được cập nhật đúng cách, nó không tạo âm tính giả: phần tử đã thêm sẽ không bị báo “chắc chắn không tồn tại”.
+A Bloom filter can err in the false-positive direction: reporting “possibly present” even though the element was never added. In a standard Bloom filter without deletion and updated properly, it never produces false negatives: an element that was added will never be reported as “definitely not present”.
 
-Sự khác biệt này quyết định cách sử dụng. Nếu kết quả âm tính giúp tránh một lần đọc đĩa hoặc truy vấn mạng, Bloom filter có thể tiết kiệm đáng kể chi phí. Nếu kết quả dương tính được dùng làm bằng chứng duy nhất rằng một người dùng, giao dịch hoặc bản ghi tồn tại, cấu trúc này không đủ chính xác.
+This asymmetry determines how it is used. If a negative result avoids a disk read or network query, a Bloom filter can yield significant cost savings. If a positive result is used as sole proof that a user, transaction, or record exists, this structure is not accurate enough.
 
-## 2. Cấu tạo của Bloom filter
+## 2. Anatomy of a Bloom Filter
 
-Bloom filter chuẩn gồm:
+A standard Bloom filter consists of:
 
-1. Một mảng bit có **m** vị trí, ban đầu tất cả bằng 0.
-2. **k** hàm băm, mỗi hàm ánh xạ một phần tử vào một vị trí trong khoảng từ 0 đến **m - 1**.
-3. Một quy tắc dùng cùng các hàm băm khi thêm và kiểm tra phần tử.
+1. A bit array of **m** positions, initially all 0.
+2. **k** hash functions, each mapping an element to a position from 0 to **m - 1**.
+3. A rule applying the same hash functions during both insertion and lookup.
 
-Mỗi phần tử được ánh xạ tới k vị trí bit. Các hàm băm nên phân bố vị trí tương đối đều và đủ độc lập theo mô hình phân tích. Trong triển khai thực tế, có thể tạo nhiều vị trí từ hai giá trị băm cơ sở bằng kỹ thuật băm kép, miễn là kết quả được phân bố tốt và không thay đổi giữa lúc thêm với lúc truy vấn.
+Each element maps to k bit positions. Under the analytical model, hash functions should distribute positions relatively uniformly and be sufficiently independent. In practical implementations, multiple positions can be derived from two base hash values using double hashing, provided the distribution is good and remains identical between insertion and querying.
 
-### 2.1. Thêm một phần tử
+### 2.1. Adding an Element
 
-Để thêm phần tử **x**:
+To add element **x**:
 
-1. Tính k vị trí băm của x.
-2. Đặt tất cả các bit tại những vị trí đó thành 1.
-3. Giữ nguyên các bit khác.
+1. Compute the k hash positions of x.
+2. Set all bits at those positions to 1.
+3. Leave other bits unchanged.
 
-Nhiều phần tử có thể cùng ánh xạ vào một bit. Việc đặt bit đã bằng 1 thành 1 không làm thay đổi trạng thái mảng. Vì vậy, Bloom filter không lưu được số lần một bit được dùng hoặc danh sách phần tử tạo ra bit đó.
+Multiple elements can map to the same bit. Setting a bit that is already 1 to 1 does not alter the array state. Consequently, a Bloom filter cannot store how many times a bit has been used or the list of elements that set it.
 
-### 2.2. Kiểm tra một phần tử
+### 2.2. Checking an Element
 
-Để kiểm tra x:
+To check x:
 
-1. Tính lại đúng k vị trí băm đã dùng khi thêm.
-2. Nếu có ít nhất một bit tại các vị trí đó bằng 0, x chắc chắn chưa được thêm vào filter.
-3. Nếu tất cả k bit đều bằng 1, x có thể đã được thêm; cần tra cứu nguồn chính xác nếu yêu cầu nghiệp vụ cần xác nhận.
+1. Recompute the exact k hash positions used during insertion.
+2. If at least one bit at those positions is 0, x was definitely not added to the filter.
+3. If all k bits are 1, x might have been added; query the exact source if business requirements demand confirmation.
 
-Lý do kết luận âm tính là chắc chắn: nếu x từng được thêm, thao tác thêm đã đặt tất cả các bit tương ứng thành 1. Những lần thêm sau chỉ đặt bit thành 1, không đặt chúng trở lại 0. Do đó, khi một bit cần thiết vẫn bằng 0, ít nhất một thao tác thêm x đã không diễn ra trên filter hiện tại hoặc filter đã bị thay đổi ngoài quy tắc.
+Why negative conclusions are certain: if x had ever been added, the insert operation would have set all corresponding bits to 1. Subsequent insertions only set bits to 1 and never reset them to 0. Thus, if a required bit remains 0, either x was never inserted into the current filter or the filter was modified outside the rules.
 
-### 2.3. Giả mã
+### 2.3. Pseudocode
 
 ~~~text
 add(x):
@@ -67,191 +67,191 @@ might_contain(x):
     return POSSIBLY_PRESENT
 ~~~
 
-Mỗi thao tác cần tính k vị trí băm, nên chi phí tăng theo số hàm băm đã chọn. Việc đọc hoặc đặt một bit là thao tác hằng số trong mô hình thông thường.
+Each operation needs to compute k hash positions, so cost scales with the chosen number of hash functions. Reading or setting a bit is a constant-time operation in the standard model.
 
-## 3. Vì sao xuất hiện dương tính giả?
+## 3. Why Do False Positives Occur?
 
-Giả sử phần tử A được thêm và đặt các bit ở vị trí 2, 5 và 8 thành 1. Sau đó, phần tử B được thêm, có thể đặt các bit ở vị trí 1, 5 và 9. Một phần tử C chưa từng được thêm có thể băm tới các vị trí 1, 5 và 8. Cả ba bit đều đã bằng 1 do các phần tử khác đặt lên, nên Bloom filter báo C có thể tồn tại.
+Suppose element A is added and sets bits at positions 2, 5, and 8 to 1. Later, element B is added, setting bits at positions 1, 5, and 9. An element C that was never added happens to hash to positions 1, 5, and 8. All three bits are already 1 due to other elements, so the Bloom filter reports that C might exist.
 
-Không có thông tin nào trong mảng bit cho biết bit 1 do B đặt, bit 5 do cả A và B đặt, hay bit 8 do A đặt. Đây là nguyên nhân Bloom filter không thể phân biệt mọi phần tử chưa được thêm với các phần tử đã thêm.
+Nothing in the bit array indicates that bit 1 was set by B, bit 5 by both A and B, or bit 8 by A. That is why a Bloom filter cannot distinguish every absent element from added elements.
 
-**Minh họa ý tưởng:** các phần tử khác nhau có thể dùng chung vị trí bit. Khi tất cả vị trí mà một phần tử chưa thêm cần kiểm tra đã được bật, filter tạo ra dương tính giả.
+**Core intuition:** different elements can share bit positions. Whenever every position checked for an uninserted element is already set, the filter produces a false positive.
 
-Dương tính giả không phải lỗi ngẫu nhiên trong thao tác; đó là đặc tính được chấp nhận của cấu trúc. Ta có thể làm xác suất này nhỏ bằng cách tăng số bit cho mỗi phần tử, chọn số hàm băm phù hợp và kiểm soát số lượng phần tử được thêm.
+False positives are not random operational bugs; they are an accepted property of the structure. We can keep this probability small by increasing the number of bits per element, picking an appropriate number of hash functions, and controlling how many elements are inserted.
 
-## 4. Xác suất dương tính giả và cách chọn tham số
+## 4. False-Positive Probability and Parameter Selection
 
-Ký hiệu:
+Notation:
 
-- **m:** số bit trong mảng.
-- **n:** số phần tử dự kiến được thêm.
-- **k:** số hàm băm cho mỗi phần tử.
-- **p:** xác suất dương tính giả mục tiêu.
+- **m:** number of bits in the array.
+- **n:** expected number of elements to be added.
+- **k:** number of hash functions per element.
+- **p:** target false-positive probability.
 
-### 4.1. Xác suất một bit vẫn bằng 0
+### 4.1. Probability That a Bit Remains 0
 
-Một lần băm chọn một vị trí trong m vị trí. Với giả định phân bố đều, xác suất một lần băm không chọn một bit cụ thể là **1 - 1/m**. Sau **kn** lần băm, xác suất bit đó chưa từng được chọn xấp xỉ:
+One hash picks one position out of m positions. Under uniform distribution, the probability that a single hash does not pick a specific bit is **1 - 1/m**. After **kn** hashes, the probability that the bit was never picked is approximately:
 
 ~~~text
 P(bit = 0) = (1 - 1/m)^(kn)
            ≈ e^(-kn/m)
 ~~~
 
-Vì thế, tỷ lệ bit bằng 1 xấp xỉ:
+Thus, the fraction of bits equal to 1 is approximately:
 
 ~~~text
 q = 1 - e^(-kn/m)
 ~~~
 
-### 4.2. Xác suất dương tính giả
+### 4.2. False-Positive Probability
 
-Một phần tử chưa được thêm sẽ bị báo “có thể tồn tại” nếu cả k vị trí băm của nó đều đang bằng 1. Với giả định các vị trí được phân bố đủ độc lập, xác suất gần đúng là:
+An uninserted element is reported as “possibly present” if all k of its hash positions are 1. Assuming positions are sufficiently independent, the approximate probability is:
 
 ~~~text
 p ≈ q^k
   ≈ (1 - e^(-kn/m))^k
 ~~~
 
-Đây là công thức xấp xỉ để thiết kế filter, không phải bảo đảm chính xác cho mọi tập dữ liệu hay mọi hàm băm. Phân bố băm kém, dữ liệu đầu vào có cấu trúc đặc biệt hoặc số phần tử thực tế vượt dự kiến đều có thể làm xác suất quan sát khác đi.
+This is an approximation formula for designing a filter, not an exact guarantee for every dataset or every hash function. Poor hash distribution, structured input data, or exceeding the expected element count can cause the observed rate to differ.
 
-### 4.3. Chọn số hàm băm tối ưu
+### 4.3. Choosing the Optimal Number of Hash Functions
 
-Với m và n đã cố định, xác suất dương tính giả thường nhỏ nhất khi số hàm băm xấp xỉ:
+For fixed m and n, the false-positive probability is typically minimized when the number of hash functions is approximately:
 
 ~~~text
 k_opt = (m / n) × ln(2)
 ~~~
 
-Tại điểm tối ưu, khoảng một nửa số bit được bật. Dùng quá ít hàm băm làm nhiều vị trí chưa được kiểm tra, còn dùng quá nhiều hàm băm khiến phần lớn bit nhanh chóng bị bật và làm tăng dương tính giả.
+At the optimal point, roughly half of the bits are set. Using too few hash functions leaves too many unchecked positions, while using too many rapidly fills up the bit array and increases false positives.
 
-### 4.4. Tính số bit theo xác suất mục tiêu
+### 4.4. Computing Bit Count from a Target Probability
 
-Nếu biết số phần tử dự kiến n và xác suất dương tính giả mong muốn p, số bit cần dùng có thể ước tính bằng:
+Given expected items n and desired false-positive probability p, the required number of bits can be estimated by:
 
 ~~~text
 m = -(n × ln(p)) / (ln(2)^2)
 k = (m / n) × ln(2)
 ~~~
 
-Kết quả m phải được làm tròn lên thành số bit có thể cấp phát; k được làm tròn về số nguyên phù hợp. Sau khi làm tròn, nên tính lại xác suất ước lượng với đúng tham số thực tế.
+The resulting m must be rounded up to an allocatable number of bits; k is rounded to an appropriate integer. After rounding, recalculate the estimated probability using the actual chosen parameters.
 
-### 4.5. Ví dụ thiết kế
+### 4.5. Design Example
 
-Một dịch vụ dự kiến lưu 10.000 khóa và chấp nhận xác suất dương tính giả khoảng 1%:
+A service expects to store 10,000 keys and accepts a false-positive probability around 1%:
 
-- **n = 10.000**
-- **p = 0,01**
-- Công thức cho m xấp xỉ 95.851 bit.
-- Số hàm băm tối ưu xấp xỉ 6,64, có thể chọn **k = 7**.
-- Dung lượng mảng bit vào khoảng 11,7 KiB, chưa tính phần quản lý cấu trúc và bộ nhớ phụ của triển khai.
+- **n = 10,000**
+- **p = 0.01**
+- The formula gives m approximately 95,851 bits.
+- Optimal number of hash functions is approximately 6.64, so **k = 7** can be chosen.
+- The bit array size is around 11.7 KiB, excluding structural management and implementation memory overhead.
 
-Với cùng 10.000 phần tử, một tập hợp chính xác thường cần lưu khóa và cấu trúc quản lý chúng, nên chi phí bộ nhớ phụ thuộc kích thước khóa, cách cấp phát và hệ thống lưu trữ. Bloom filter chỉ lưu các bit, nhưng đổi lại không thể trả về khóa gốc hoặc xác nhận chính xác một kết quả dương tính.
+For the same 10,000 elements, an exact set typically needs to store the keys and their management structures, so memory cost depends on key size, allocation method, and storage system. A Bloom filter stores only bits, at the cost of not being able to return the original key or definitively confirm a positive result.
 
-## 5. Theo dõi sức chứa và xác suất sai
+## 5. Monitoring Capacity and Error Probability
 
-Bloom filter được thiết kế theo sức chứa dự kiến. Khi số phần tử thêm vào tăng, nhiều bit chuyển sang 1 và xác suất dương tính giả tăng. Nếu tiếp tục thêm dữ liệu mà không điều chỉnh kích thước, filter có thể trở nên kém hữu ích vì hầu hết truy vấn đều trả về “có thể tồn tại”.
+A Bloom filter is designed for an expected capacity. As the number of inserted elements increases, more bits turn to 1 and the false-positive probability rises. If data keeps being added without resizing, the filter can become ineffective because nearly all queries return “possibly present”.
 
-Hệ thống nên theo dõi ít nhất:
+The system should monitor at least:
 
-- Số phần tử ước tính đã thêm.
-- Tỷ lệ bit đang bật.
-- Số hàm băm và kích thước mảng hiện tại.
-- Tỷ lệ dương tính giả quan sát được nếu có nguồn dữ liệu để xác minh.
+- Estimated number of elements added.
+- Fraction of bits set to 1.
+- Current number of hash functions and array size.
+- Observed false-positive rate if an exact source is available for verification.
 
-Tỷ lệ bit bật có thể dùng để ước lượng số phần tử và mức bão hòa, nhưng đó vẫn là ước lượng dựa trên giả định phân bố băm. Khi dự kiến vượt sức chứa, có thể tạo filter lớn hơn và nạp lại dữ liệu, hoặc dùng scalable Bloom filter gồm nhiều filter với sức chứa và ngân sách sai được phân bổ theo thiết kế. Việc chuyển đổi cần bảo đảm mọi phần tử hiện có đều được phản ánh trong filter mới trước khi dùng kết quả âm tính để bỏ qua truy vấn.
+The fill ratio of bits can be used to estimate item count and saturation level, though it remains an estimate relying on hash distribution assumptions. When capacity is expected to be exceeded, you can allocate a larger filter and reload the data, or use a scalable Bloom filter composed of multiple filters with capacity and error budgets allocated by design. During migration, ensure all existing elements are reflected in the new filter before relying on negative results to skip lookups.
 
-## 6. Độ phức tạp thời gian và bộ nhớ
+## 6. Time and Space Complexity
 
-Với m bit và k hàm băm:
+With m bits and k hash functions:
 
-| Thao tác | Chi phí điển hình | Giải thích |
+| Operation | Typical Cost | Explanation |
 |---|---:|---|
-| Khởi tạo | **O(m)** | Đặt toàn bộ m bit về 0; có thể phụ thuộc cách cấp phát và khởi tạo bộ nhớ |
-| Thêm một phần tử | **O(k)** | Tính k vị trí và bật k bit |
-| Kiểm tra một phần tử | **O(k)** | Tính vị trí và đọc bit; có thể dừng sớm khi gặp bit 0 |
-| Bộ nhớ | **O(m) bit** | Không tăng theo kích thước khóa đã lưu vì filter không giữ khóa gốc |
+| Initialization | **O(m)** | Sets all m bits to 0; may depend on memory allocation and initialization |
+| Add an element | **O(k)** | Computes k positions and sets k bits |
+| Check an element | **O(k)** | Computes positions and reads bits; can exit early on encountering a 0 bit |
+| Memory | **O(m) bits** | Does not grow with stored key size since original keys are not kept |
 
-Trong thiết kế thực tế, k thường được chọn nhỏ theo công thức tối ưu, vì vậy thao tác thêm và kiểm tra có chi phí gần hằng số khi tham số cấu hình cố định. Tuy nhiên, tính toán hàm băm vẫn có chi phí và cần được tính vào thời gian thực thi.
+In practical designs, k is typically chosen small via the optimal formula, so insertions and lookups cost nearly constant time when configuration parameters are fixed. Still, computing hash functions has a cost that must be factored into execution time.
 
-So sánh với bảng băm:
+Comparison with a hash table:
 
-| Tiêu chí | Bloom filter | Hash set / bảng băm chính xác |
+| Criterion | Bloom Filter | Hash Set / Exact Hash Table |
 |---|---|---|
-| Kết quả âm tính | Chắc chắn không tồn tại nếu filter đồng bộ và không bị xóa bit sai | Không tồn tại |
-| Kết quả dương tính | Có thể tồn tại; có thể là dương tính giả | Tồn tại chính xác |
-| Bộ nhớ | Theo số bit đã cấu hình | Theo số phần tử và dữ liệu khóa |
-| Lưu khóa gốc | Không | Có |
-| Liệt kê phần tử | Không thể | Có thể nếu cấu trúc hỗ trợ duyệt |
-| Xóa phần tử | Không hỗ trợ trực tiếp ở dạng chuẩn | Thường hỗ trợ |
-| Mục đích phù hợp | Bộ lọc trước khi tra cứu chính xác | Lưu trữ và kiểm tra thành viên chính xác |
+| Negative result | Definitely absent if filter is synchronized and no bits were wrongly cleared | Absent |
+| Positive result | Possibly present; could be a false positive | Definitely present |
+| Memory | Based on configured bit count | Based on item count and key data |
+| Stores original keys | No | Yes |
+| Enumerates elements | Impossible | Possible if structure supports iteration |
+| Deletes elements | Not directly supported in standard form | Usually supported |
+| Suitable role | Pre-filter before an exact lookup | Exact storage and membership testing |
 
-Bloom filter thường đứng trước một cấu trúc chính xác. Khi filter trả lời âm tính, hệ thống bỏ qua lần tra cứu tốn kém. Khi filter trả lời dương tính, hệ thống tiếp tục kiểm tra bảng băm, cơ sở dữ liệu hoặc nguồn có thẩm quyền.
+A Bloom filter typically sits in front of an exact structure. When the filter answers negative, the system skips the expensive lookup. When the filter answers positive, the system proceeds to check the hash table, database, or authoritative source.
 
-## 7. Ví dụ sử dụng trong hệ thống
+## 7. System Usage Examples
 
-### 7.1. Giảm truy vấn cơ sở dữ liệu
+### 7.1. Reducing Database Queries
 
-Một dịch vụ lưu hàng triệu URL trong cơ sở dữ liệu. Khi nhận URL mới, dịch vụ kiểm tra Bloom filter trước:
+A service stores millions of URLs in a database. Upon receiving a new URL, the service checks the Bloom filter first:
 
-1. Nếu filter trả lời chắc chắn không tồn tại, dịch vụ có thể bỏ qua bước kiểm tra trùng trong cơ sở dữ liệu khi quy trình nghiệp vụ cho phép.
-2. Nếu filter trả lời có thể tồn tại, dịch vụ truy vấn cơ sở dữ liệu để xác nhận.
-3. Khi URL được ghi thành công, dịch vụ thêm URL vào filter.
+1. If the filter reports definitely not present, the service can skip the duplicate check in the database when business workflows permit.
+2. If the filter reports possibly present, the service queries the database to confirm.
+3. Once the URL is written successfully, the service adds the URL to the filter.
 
-Lợi ích xuất hiện khi phần lớn truy vấn là âm tính và một lần đọc cơ sở dữ liệu có chi phí đáng kể. Nếu phần lớn truy vấn đều dương tính, Bloom filter có thể không tiết kiệm nhiều vì hệ thống vẫn phải xác nhận các kết quả đó.
+Benefits appear when most queries are negative and a database read carries substantial cost. If most queries are positive, a Bloom filter may not save much because the system still has to confirm those results.
 
-### 7.2. Kiểm tra cache
+### 7.2. Cache Lookups
 
-Một cache có thể dùng Bloom filter để tránh truy cập tầng lưu trữ sâu cho những khóa chắc chắn chưa từng được nạp. Nếu filter báo có thể tồn tại, ứng dụng tiếp tục kiểm tra cache hoặc nguồn dữ liệu. Bloom filter không thay thế cache và cũng không lưu giá trị gắn với khóa.
+A cache can use a Bloom filter to avoid hitting deep storage tiers for keys that have definitely never been loaded. If the filter reports possibly present, the application checks the cache or data source. A Bloom filter neither replaces the cache nor stores values associated with keys.
 
-### 7.3. Crawler và hệ thống phân tán
+### 7.3. Crawlers and Distributed Systems
 
-Crawler có thể dùng Bloom filter để giảm số lần kiểm tra URL đã gặp. Trong hệ thống phân tán, một filter có thể được chia sẻ hoặc truyền giữa các nút để sàng lọc yêu cầu. Tuy nhiên, phải xác định rõ thời điểm cập nhật, phiên bản filter và cách đồng bộ. Nếu một nút bỏ lỡ thao tác thêm, nó có thể trả âm tính cho phần tử đã tồn tại ở hệ thống khác.
+Crawlers can use a Bloom filter to reduce duplicate checks for already-seen URLs. In distributed systems, a filter can be shared or transferred across nodes to screen requests. However, update timing, filter versioning, and synchronization must be clearly defined. If a node misses an insertion, it may return a negative result for an element that already exists elsewhere in the system.
 
-## 8. Xóa phần tử và các biến thể
+## 8. Deleting Elements and Variants
 
-### 8.1. Vì sao Bloom filter chuẩn không xóa trực tiếp được?
+### 8.1. Why Standard Bloom Filters Cannot Delete Directly
 
-Trong filter chuẩn, bit bằng 1 có thể do nhiều phần tử cùng đặt. Nếu xóa một phần tử bằng cách đặt các bit của nó về 0, ta có thể vô tình làm mất dấu một phần tử khác đang dùng chung các bit đó. Phần tử còn tồn tại khi ấy có thể bị báo chắc chắn không tồn tại, tạo ra âm tính giả.
+In a standard filter, a bit equal to 1 may have been set by multiple elements. If you delete an element by resetting its bits to 0, you could accidentally erase the trace of another element sharing those bits. The remaining element could then be reported as definitely absent, producing a false negative.
 
-### 8.2. Counting Bloom filter
+### 8.2. Counting Bloom Filter
 
-Counting Bloom filter thay mỗi bit bằng một bộ đếm nhỏ. Khi thêm phần tử, tăng các bộ đếm tại k vị trí; khi xóa một phần tử đã thêm, giảm các bộ đếm tương ứng. Một vị trí được xem là chưa bật khi bộ đếm bằng 0.
+A Counting Bloom filter replaces each bit with a small counter. When adding an element, increment counters at the k positions; when deleting an added element, decrement the corresponding counters. A position is considered unset when its counter reaches 0.
 
-Biến thể này hỗ trợ xóa, nhưng cần nhiều bộ nhớ hơn vì mỗi vị trí dùng nhiều bit. Cần tránh giảm bộ đếm cho phần tử chưa từng được thêm, xử lý bộ đếm tràn và bảo đảm các thao tác thêm/xóa được đồng bộ. Xóa sai có thể làm xuất hiện âm tính giả.
+This variant supports deletion, though it requires more memory because each position uses multiple bits. You must avoid decrementing counters for elements never added, handle counter overflow, and ensure add/delete operations stay synchronized. Incorrect deletions can introduce false negatives.
 
-### 8.3. Scalable Bloom filter
+### 8.3. Scalable Bloom Filter
 
-Khi không biết trước số phần tử cuối cùng hoặc dữ liệu tăng theo thời gian, scalable Bloom filter có thể thêm các filter mới thay vì mở rộng mảng bit hiện có. Mỗi filter mới được cấu hình với sức chứa và xác suất sai riêng. Khi truy vấn, hệ thống kiểm tra các filter đã tạo; chỉ khi tất cả đều trả lời chắc chắn không tồn tại thì mới kết luận vắng mặt. Tổng xác suất dương tính giả cần được kiểm soát theo ngân sách chung của toàn bộ chuỗi filter.
+When the final number of elements is unknown or data grows over time, a scalable Bloom filter can append new filters rather than resizing the existing bit array. Each new filter is configured with its own capacity and error probability. On query, the system checks all created filters; absence is concluded only if every filter returns definitely absent. The total false-positive probability must be controlled within the overall budget of the entire filter chain.
 
-## 9. Các điều kiện để kết quả âm tính đáng tin cậy
+## 9. Conditions for Reliable Negative Results
 
-Tính chất không có âm tính giả phụ thuộc vào cách vận hành:
+The no-false-negative property depends on operational discipline:
 
-- Mọi phần tử cần nhận diện phải được thêm vào đúng filter trước khi dùng filter để loại bỏ truy vấn.
-- Thao tác thêm và kiểm tra phải dùng cùng kích thước mảng, số hàm băm, thuật toán, khóa hoặc seed băm và quy ước chuẩn hóa dữ liệu.
-- Không được đặt bit về 0 trong Bloom filter chuẩn.
-- Filter phải được lưu và truyền nguyên vẹn; lỗi bộ nhớ hoặc đọc sai phiên bản có thể làm thay đổi bit.
-- Với hệ thống phân tán, phải xác định mức nhất quán và thời điểm một bản cập nhật trở nên nhìn thấy ở filter được truy vấn.
+- Every element that must be recognized must be inserted into the proper filter before using the filter to skip lookups.
+- Insertions and lookups must use the same array size, hash count, algorithm, hash keys or seeds, and data normalization rules.
+- Bits must never be reset to 0 in a standard Bloom filter.
+- The filter must be persisted and transferred intact; memory errors or reading a mismatched version can alter bits.
+- In distributed systems, consistency levels and visibility timing of updates at the queried filter must be well defined.
 
-Nếu dữ liệu có phân biệt chữ hoa chữ thường, chuẩn hóa Unicode, khoảng trắng hoặc định dạng URL, quy tắc chuẩn hóa phải thống nhất trước khi băm. Nếu cùng một giá trị được chuẩn hóa khác nhau ở bước thêm và bước truy vấn, filter có thể trả về âm tính dù hệ thống xem chúng là cùng một khóa.
+If data involves case sensitivity, Unicode normalization, whitespace, or URL formatting, normalization rules must be consistent prior to hashing. If the same value is normalized differently during insertion and querying, the filter can return a negative even when the system considers them the same key.
 
-Ngoài ra, đầu vào do người dùng kiểm soát có thể được tạo nhằm làm tăng va chạm hoặc làm filter nhanh bão hòa. Với môi trường có đối thủ chủ động, cần chọn hàm băm và seed phù hợp, giới hạn tốc độ thêm dữ liệu, giám sát mức bão hòa và không xem xác suất sai lý thuyết là bảo đảm chống tấn công.
+Additionally, user-controlled inputs can be crafted to increase collisions or saturate the filter prematurely. In adversarial environments, select appropriate hash functions and seeds, rate-limit insertions, monitor saturation levels, and do not treat theoretical error probabilities as anti-attack guarantees.
 
-## 10. Khi nào nên dùng Bloom filter?
+## 10. When Should You Use a Bloom Filter?
 
-Bloom filter phù hợp khi:
+A Bloom filter is appropriate when:
 
-- Số lượng phần tử lớn và bộ nhớ dành cho kiểm tra thành viên bị giới hạn.
-- Truy vấn âm tính có giá trị cao vì giúp tránh một thao tác đọc hoặc gọi dịch vụ tốn kém.
-- Hệ thống chấp nhận dương tính giả và có nguồn dữ liệu chính xác để xác nhận.
-- Số lượng phần tử dự kiến và ngân sách xác suất sai có thể ước lượng.
+- The number of elements is large and memory for membership checks is constrained.
+- Negative queries are high-value because they avoid an expensive read or service call.
+- The system tolerates false positives and has an exact data source to confirm them.
+- Expected element counts and error budgets can be estimated.
 
-Không nên dùng Bloom filter làm nguồn kết luận duy nhất khi cần độ chính xác tuyệt đối, cần liệt kê hoặc lấy dữ liệu gốc, cần xóa tùy ý bằng cấu trúc chuẩn, hoặc không thể chấp nhận dương tính giả. Khi cần hỗ trợ xóa, hãy cân nhắc counting Bloom filter và đánh giá chi phí bộ nhớ cũng như quy tắc cập nhật.
+Do not use a Bloom filter as the sole source of truth when absolute accuracy is required, when elements must be enumerated or retrieved, when arbitrary deletions are needed with a standard structure, or when false positives cannot be tolerated. When deletion is required, consider a counting Bloom filter and evaluate memory costs and update rules.
 
-Trước khi triển khai, hãy xác định số phần tử dự kiến, xác suất dương tính giả chấp nhận được, chi phí của một lần xác nhận chính xác và cách đồng bộ filter với nguồn dữ liệu. Các thông số đó quyết định kích thước mảng, số hàm băm và việc Bloom filter có thực sự giúp hệ thống tiết kiệm tài nguyên hay không.
+Before deployment, determine the expected number of elements, acceptable false-positive probability, cost of an exact verification, and how the filter stays synchronized with the data source. Those parameters govern array size, hash count, and whether a Bloom filter genuinely saves system resources.
 
-## 11. Ghi nhớ
+## 11. Summary
 
-Bloom filter là cấu trúc xác suất cho bài toán kiểm tra thành viên. Nó dùng mảng bit và nhiều hàm băm để trả lời nhanh với bộ nhớ nhỏ. Một bit cần thiết bằng 0 cho biết phần tử chắc chắn chưa được thêm; tất cả bit cần thiết bằng 1 chỉ cho biết phần tử có thể đã được thêm. Dương tính giả là sự đánh đổi có chủ đích, có thể kiểm soát bằng kích thước mảng, số hàm băm và sức chứa dự kiến.
+A Bloom filter is a probabilistic structure for membership testing. It uses a bit array and multiple hash functions to answer queries quickly with a small memory footprint. A required bit equal to 0 indicates the element was definitely never added; all required bits equal to 1 indicate only that the element might have been added. False positives are an intentional trade-off, controllable via array size, number of hash functions, and expected capacity.
 
-Khi đặt Bloom filter trước bảng băm hoặc cơ sở dữ liệu, hãy dùng nó để sàng lọc truy vấn và giữ nguồn chính xác làm nơi xác nhận. Luôn duy trì cùng quy tắc băm và cập nhật để kết quả âm tính tiếp tục đáng tin cậy.
+When placing a Bloom filter in front of a hash table or database, use it to screen queries and keep the exact source for confirmation. Always maintain identical hashing and update rules so negative results remain trustworthy.

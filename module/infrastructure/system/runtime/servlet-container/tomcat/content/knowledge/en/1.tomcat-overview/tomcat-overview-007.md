@@ -1,36 +1,36 @@
-# Một Tomcat phục vụ nhiều ứng dụng và một ứng dụng chạy nhiều instance
+# One Tomcat serving multiple applications vs. one application running across multiple instances
 
-Apache Tomcat có thể triển khai nhiều ứng dụng web trong cùng một tiến trình, đồng thời một ứng dụng cũng có thể được triển khai thành nhiều instance Tomcat độc lập. Hai cách tổ chức này giải quyết những nhu cầu khác nhau: cách thứ nhất gom nhiều ứng dụng vào một runtime; cách thứ hai nhân bản runtime của cùng một ứng dụng để tăng khả năng phục vụ, cô lập lỗi và triển khai theo từng nút.
+Apache Tomcat can host multiple web applications within the same process, and conversely a single application can be deployed across multiple independent Tomcat instances. These two layouts address different needs: the first consolidates multiple applications into one runtime; the second replicates the runtime of a single application to increase serving capacity, isolate faults, and deploy node by node.
 
-Muốn chọn đúng mô hình, cần phân biệt ba khái niệm: **Tomcat installation** là bộ cài Tomcat, **Tomcat instance** là một runtime đang chạy với cấu hình và tài nguyên riêng, còn **web application** là một ứng dụng được Tomcat quản lý dưới dạng một `Context`. Một instance Tomcat có thể chứa nhiều `Context`; ngược lại, cùng một ứng dụng có thể xuất hiện trong nhiều instance Tomcat.
+To choose the right model, distinguish three concepts: a **Tomcat installation** is the Tomcat binary distribution, a **Tomcat instance** is a running runtime with its own configuration and resources, and a **web application** is an application managed by Tomcat as a `Context`. One Tomcat instance can contain multiple `Context`s; conversely, the same application can appear across multiple Tomcat instances.
 
-## 1. Cấu trúc triển khai trong Tomcat
+## 1. Deployment structure in Tomcat
 
-Tomcat nhận kết nối qua `Connector`, chuyển yêu cầu qua `Engine` và `Host`, rồi định tuyến đến `Context` tương ứng. Có thể hình dung cấu trúc thường gặp như sau:
+Tomcat receives connections through a `Connector`, passes requests through `Engine` and `Host`, and routes them to the matching `Context`. A typical hierarchy looks like this:
 
 ```text
 Server
 └── Service
     ├── Connector (HTTP/HTTPS)
     └── Engine
-        └── Host (ví dụ: localhost hoặc app.example.com)
+        └── Host (e.g. localhost or app.example.com)
             ├── Context /catalog
             ├── Context /orders
             └── Context /admin
 ```
 
-- `Server` là đối tượng gốc quản lý toàn bộ runtime Tomcat.
-- `Service` kết nối một nhóm `Connector` với một `Engine`.
-- `Connector` lắng nghe cổng mạng và tiếp nhận giao thức như HTTP hoặc HTTPS.
-- `Engine` xử lý yêu cầu; bên trong Engine có thể có một hoặc nhiều `Host`.
-- `Host` đại diện cho một virtual host, thường được chọn theo tên máy chủ trong HTTP request.
-- `Context` đại diện cho một ứng dụng web. Context có đường dẫn riêng, vòng đời riêng và môi trường web riêng.
+- `Server` is the root object managing the entire Tomcat runtime.
+- `Service` connects a group of `Connector`s to one `Engine`.
+- `Connector` listens on a network port and accepts protocols such as HTTP or HTTPS.
+- `Engine` processes requests; inside an Engine there may be one or more `Host`s.
+- `Host` represents a virtual host, typically selected by the hostname in the HTTP request.
+- `Context` represents a web application. A Context has its own path, lifecycle, and web environment.
 
-Trong một `Host`, mỗi Context cần có một context path duy nhất. Ví dụ `/catalog` và `/orders` có thể cùng tồn tại, nhưng hai ứng dụng không thể đồng thời chiếm cùng đường dẫn `/orders` trong cùng Host. Ứng dụng ROOT sử dụng context path rỗng và thường được truy cập tại `/`.
+Within a single `Host`, each Context must have a unique context path. For instance, `/catalog` and `/orders` can coexist, whereas two applications cannot simultaneously occupy `/orders` in the same Host. The `ROOT` application uses an empty context path and is typically accessed at `/`.
 
-## 2. Một Tomcat phục vụ nhiều ứng dụng
+## 2. One Tomcat serving multiple applications
 
-Đây là mô hình triển khai nhiều WAR trong cùng một Tomcat instance. Ví dụ, một máy chủ có thể chạy `catalog.war`, `orders.war` và `admin.war` trong cùng thư mục `webapps`:
+This is the model of deploying multiple WARs inside one Tomcat instance. For example, one server might run `catalog.war`, `orders.war`, and `admin.war` in the same `webapps` directory:
 
 ```text
 $CATALINA_BASE/
@@ -45,29 +45,29 @@ $CATALINA_BASE/
 └── work/
 ```
 
-Khi cơ chế triển khai tự động được bật, Tomcat có thể phát hiện WAR trong `appBase` (mặc định thường là `webapps`) và tạo Context dựa trên tên ứng dụng. Chẳng hạn, `orders.war` thường được triển khai tại `/orders`. Có thể cấu hình Context bằng descriptor riêng trong `conf/<Engine>/<Host>/`, nhưng nên thống nhất một cách quản lý deployment để tránh cấu hình trùng lặp hoặc khó truy vết.
+When auto-deployment is enabled, Tomcat detects WARs in `appBase` (commonly `webapps` by default) and creates Contexts based on application names. For instance, `orders.war` is typically deployed at `/orders`. Contexts can also be configured via individual descriptors in `conf/<Engine>/<Host>/`, though you should standardize on one deployment management approach to avoid duplicate or hard-to-trace configurations.
 
-Khi request `GET /orders/123` đến cổng HTTP, Connector tiếp nhận request, Engine chọn Host, sau đó Tomcat tìm Context `/orders` và chuyển request đến pipeline của ứng dụng đó. Servlet mapping bên trong ứng dụng tiếp tục chọn servlet phù hợp. Ứng dụng `/catalog` và `/admin` được định tuyến theo cùng cơ chế.
+When the request `GET /orders/123` arrives at the HTTP port, the Connector accepts the request, the Engine selects the Host, and then Tomcat finds Context `/orders` and passes the request to that application's pipeline. Servlet mappings inside the application then pick the matching servlet. The `/catalog` and `/admin` applications are routed by the same mechanism.
 
-Mỗi Context có `ServletContext`, cấu hình, listener, servlet, session manager và web application classloader riêng. Vì vậy, các ứng dụng có thể có thư viện trong `WEB-INF/lib` và cấu hình riêng mà không phải gom tất cả vào một WAR. JNDI cũng có thể được dùng để cấp DataSource hoặc tài nguyên cho từng ứng dụng theo cấu hình Context.
+Each Context has its own `ServletContext`, configuration, listeners, servlets, session manager, and web application classloader. Consequently, applications can keep libraries in `WEB-INF/lib` and maintain separate configurations without bundling everything into a single WAR. JNDI can also supply DataSources or resources per application according to Context configuration.
 
-Tuy nhiên, các ứng dụng vẫn dùng chung tiến trình JVM của Tomcat. Chúng chia sẻ heap, garbage collector, CPU, hệ điều hành, Connector, thread pool và nhiều tài nguyên ở cấp server. Nếu một ứng dụng tạo quá nhiều thread, tiêu thụ bộ nhớ lớn hoặc gây áp lực lên database, các ứng dụng còn lại có thể bị ảnh hưởng. Lỗi làm sập JVM cũng khiến tất cả ứng dụng trong instance dừng cùng lúc.
+However, the applications still share the Tomcat JVM process. They share the heap, garbage collector, CPU, OS resources, Connectors, thread pools, and many server-level resources. If one application spawns too many threads, consumes excessive memory, or puts heavy load on the database, the remaining applications can be impacted. A fatal JVM crash also brings down all applications in that instance simultaneously.
 
-Classloader riêng giúp giảm xung đột thư viện giữa các web application, nhưng không tạo ra ranh giới bảo mật mạnh. Các ứng dụng vẫn ở trong cùng một JVM và cùng quyền của tiến trình hệ điều hành. Không nên coi việc đặt hai tenant hoặc hai ứng dụng không tin cậy vào hai Context là biện pháp cô lập an toàn.
+Separate classloaders help reduce library conflicts across web applications, but they do not create a strong security boundary. Applications remain in the same JVM under the same OS process privileges. Putting two untrusted tenants or untrusted applications into two Contexts should not be treated as a secure isolation mechanism.
 
-**Khi nào nên dùng:** các ứng dụng có cùng mức độ tin cậy, có nhu cầu vận hành gần nhau, tải vừa phải và chấp nhận dùng chung vòng đời của Tomcat. Mô hình này đơn giản khi quản lý một runtime, một bộ Connector và một điểm giám sát.
+**When to use:** applications with the same trust level, similar operational needs, moderate traffic, and willingness to share the Tomcat lifecycle. This model is simple when managing a single runtime, one set of Connectors, and one monitoring target.
 
-## 3. Một ứng dụng chạy nhiều Tomcat instance
+## 3. One application running on multiple Tomcat instances
 
-Khi cần phục vụ nhiều request hơn, tăng tính sẵn sàng hoặc giới hạn ảnh hưởng khi một nút gặp sự cố, có thể triển khai cùng một phiên bản ứng dụng trên nhiều Tomcat instance. Mỗi instance chạy trong tiến trình JVM riêng, có cấu hình và tài nguyên runtime riêng. Một load balancer hoặc reverse proxy phân phối request đến các nút:
+When you need to serve more requests, increase availability, or limit blast radius when a node fails, the same application version can be deployed across multiple Tomcat instances. Each instance runs in its own JVM process with its own configuration and runtime resources. A load balancer or reverse proxy distributes requests across nodes:
 
 ```mermaid
 flowchart TB
     U[Client] --> LB[Load balancer / Reverse proxy]
-    LB --> T1[Tomcat instance A<br/>Ứng dụng /orders]
-    LB --> T2[Tomcat instance B<br/>Ứng dụng /orders]
-    LB --> T3[Tomcat instance C<br/>Ứng dụng /orders]
-    T1 --> DB[(Database dùng chung)]
+    LB --> T1[Tomcat instance A<br/>App /orders]
+    LB --> T2[Tomcat instance B<br/>App /orders]
+    LB --> T3[Tomcat instance C<br/>App /orders]
+    T1 --> DB[(Shared database)]
     T2 --> DB
     T3 --> DB
     T1 --> S[(Session store / shared storage)]
@@ -75,52 +75,52 @@ flowchart TB
     T3 --> S
 ```
 
-Các instance thường chạy cùng artifact và cùng phiên bản cấu hình ứng dụng. Ví dụ, ba nút đều triển khai `orders.war` với context path `/orders`. Từ phía client, ứng dụng vẫn có một địa chỉ dịch vụ; load balancer chọn một backend phù hợp cho từng request.
+Instances typically run the same artifact and the same application configuration version. For instance, three nodes all deploy `orders.war` at context path `/orders`. From the client's perspective, the application still has one service address; the load balancer chooses an appropriate backend for each request.
 
-Mỗi instance có JVM, heap, garbage collector, classloader, thread pool, Connector và vòng đời ứng dụng riêng. Nếu JVM của instance A dừng, instance B và C vẫn có thể tiếp tục phục vụ nếu load balancer loại A khỏi nhóm backend. Cách triển khai này cũng hỗ trợ rolling deployment: lần lượt rút từng nút khỏi lưu lượng, cập nhật ứng dụng, kiểm tra health rồi đưa nút trở lại.
+Each instance has its own JVM, heap, garbage collector, classloader, thread pool, Connectors, and application lifecycle. If instance A's JVM stops, instances B and C can keep serving if the load balancer removes A from the backend pool. This model also supports rolling deployments: drain one node from traffic, update the application, verify health, and bring the node back into rotation.
 
-### 3.1. Nhiều instance không tự động chia sẻ trạng thái
+### 3.1. Multiple instances do not automatically share state
 
-Các instance độc lập không tự động dùng chung HTTP session, bộ nhớ cache, file tải lên hoặc dữ liệu lưu trên ổ đĩa cục bộ. Một request có thể đến instance A, request kế tiếp đến instance B. Nếu ứng dụng chỉ lưu trạng thái đăng nhập hoặc giỏ hàng trong bộ nhớ của A, B có thể không biết trạng thái đó.
+Independent instances do not automatically share HTTP sessions, in-memory caches, uploaded files, or data stored on local disks. One request may land on instance A while the next lands on instance B. If the application stores login state or shopping carts only in A's memory, B may not know that state.
 
-Có một số cách xử lý:
+Several approaches address this:
 
-- **Thiết kế stateless:** mỗi request mang đủ thông tin cần thiết; trạng thái nghiệp vụ được lưu ở database hoặc dịch vụ dùng chung. Đây thường là hướng dễ mở rộng nhất.
-- **Dùng session store chung:** lưu session ở một hệ thống bên ngoài mà mọi instance đều truy cập được. Cần kiểm tra tính nhất quán, thời hạn session và khả năng chịu lỗi của kho lưu trữ.
-- **Session replication của Tomcat:** cấu hình cluster để truyền session giữa các nút. Cách này cần thiết kế mạng, cấu hình cluster và kiểm tra khả năng serialize các thuộc tính session; không tự xuất hiện chỉ vì chạy nhiều Tomcat.
-- **Sticky session:** load balancer cố gắng gửi một client về cùng backend. Cách này có thể giảm nhu cầu đồng bộ session, nhưng không thay thế lưu trữ bền vững. Khi nút lỗi hoặc client chuyển backend, session cục bộ có thể mất.
+- **Stateless design:** every request carries all needed context; business state is stored in a shared database or service. This is usually the easiest path to scale.
+- **Shared session store:** store sessions in an external system accessible by all instances. Verify consistency, session expiration, and fault tolerance of the store.
+- **Tomcat session replication:** configure a cluster to replicate sessions across nodes. This requires network design, cluster configuration, and verification that session attributes are serializable; it does not happen automatically just by running multiple Tomcats.
+- **Sticky sessions:** the load balancer tries to route a given client to the same backend. This can reduce session-synchronization needs, but does not replace durable storage. When a node fails or a client switches backends, local sessions can be lost.
 
-File upload cũng cần được lưu ở vị trí dùng chung như object storage hoặc shared filesystem nếu request sau đó có thể đến nút khác. Cache cục bộ vẫn hữu ích cho hiệu năng, nhưng phải chấp nhận mỗi instance có bản cache riêng và có chiến lược hết hạn hoặc làm mới dữ liệu.
+Uploaded files also need shared storage such as object storage or a shared filesystem if subsequent requests can hit another node. Local caches remain useful for performance, provided you accept per-instance cache copies and have an expiration or refresh strategy.
 
-### 3.2. Tính toán tài nguyên theo số instance
+### 3.2. Calculating resources by instance count
 
-Nhân số instance cũng nhân một số giới hạn cấu hình. Nếu mỗi instance có connection pool database tối đa 40 kết nối và triển khai 4 instance, tổng số kết nối tối đa có thể lên đến khoảng 160, chưa tính các ứng dụng hoặc tiến trình khác. Cần tính tổng pool theo toàn bộ backend để không làm database quá tải.
+Multiplying instances also multiplies certain configuration limits. If each instance has a database connection pool max of 40 connections and you deploy 4 instances, total maximum connections can reach roughly 160, excluding other applications or processes. Calculate total pool capacity across all backends so you do not overload the database.
 
-Tương tự, mỗi JVM cần heap và bộ nhớ native riêng; mỗi instance có thread pool và log riêng. Tăng số instance có thể cải thiện khả năng xử lý song song khi máy còn tài nguyên, nhưng cũng có thể làm tăng context switching, áp lực bộ nhớ, số kết nối và chi phí vận hành. Hãy đo tải thực tế và kiểm tra giới hạn CPU, RAM, file descriptor, thread và database trước khi tăng số nút.
+Similarly, each JVM needs its own heap and native memory; each instance has its own thread pool and logs. Increasing instances can improve parallelism while host resources remain available, yet it can also increase context switching, memory pressure, connection counts, and operational overhead. Measure real traffic and check CPU, RAM, file descriptors, threads, and database limits before adding nodes.
 
-## 4. Chạy nhiều Tomcat instance trên cùng một máy
+## 4. Running multiple Tomcat instances on the same machine
 
-Nhiều instance không nhất thiết phải nằm trên nhiều máy vật lý. Có thể dùng chung bộ cài Tomcat nhưng tạo nhiều `CATALINA_BASE`. Đây là cách tách cấu hình và dữ liệu runtime của từng instance.
+Multiple instances do not have to reside on separate physical hosts. You can share one Tomcat installation while creating multiple `CATALINA_BASE` directories. This separates each instance's configuration and runtime data.
 
-- `CATALINA_HOME` trỏ đến thư mục cài đặt chứa binary và thư viện Tomcat dùng chung.
-- `CATALINA_BASE` trỏ đến thư mục cấu hình và dữ liệu của một instance cụ thể, thường gồm `conf`, `logs`, `temp`, `webapps`, `work` và có thể có `bin/setenv.sh` hoặc `lib` riêng.
+- `CATALINA_HOME` points to the installation directory containing shared Tomcat binaries and libraries.
+- `CATALINA_BASE` points to the configuration and data directory of a specific instance, typically containing `conf`, `logs`, `temp`, `webapps`, `work`, and optionally its own `bin/setenv.sh` or `lib`.
 
-Ví dụ bố trí hai instance cho cùng ứng dụng:
+Example layout of two instances for the same application:
 
 ```text
-/opt/apache-tomcat/          # CATALINA_HOME dùng chung
+/opt/apache-tomcat/          # Shared CATALINA_HOME
 ├── bin/
 ├── lib/
 └── ...
 
-/srv/tomcat/orders-a/        # CATALINA_BASE của instance A
+/srv/tomcat/orders-a/        # Instance A CATALINA_BASE
 ├── conf/server.xml
 ├── webapps/orders.war
 ├── logs/
 ├── temp/
 └── work/
 
-/srv/tomcat/orders-b/        # CATALINA_BASE của instance B
+/srv/tomcat/orders-b/        # Instance B CATALINA_BASE
 ├── conf/server.xml
 ├── webapps/orders.war
 ├── logs/
@@ -128,7 +128,7 @@ Ví dụ bố trí hai instance cho cùng ứng dụng:
 └── work/
 ```
 
-Có thể khởi động lần lượt như sau trên Linux:
+They can be started sequentially on Linux as follows:
 
 ```bash
 export CATALINA_HOME=/opt/apache-tomcat
@@ -140,63 +140,63 @@ export CATALINA_BASE=/srv/tomcat/orders-b
 "$CATALINA_HOME/bin/startup.sh"
 ```
 
-Mỗi `CATALINA_BASE` cần có cấu hình riêng. Nếu hai instance chạy trên cùng máy, các cổng đang lắng nghe phải khác nhau. Ví dụ:
+Each `CATALINA_BASE` requires its own configuration. If two instances run on the same host, listening ports must differ. Example:
 
-| Cấu hình | Instance A | Instance B |
+| Setting | Instance A | Instance B |
 |---|---:|---:|
 | Shutdown port (`Server port`) | 8005 | 8006 |
 | HTTP Connector | 8080 | 8081 |
-| HTTPS Connector (nếu bật) | 8443 | 8444 |
-| AJP Connector (nếu bật) | 8009 | 8010 |
+| HTTPS Connector (if enabled) | 8443 | 8444 |
+| AJP Connector (if enabled) | 8009 | 8010 |
 
-`redirectPort` của HTTP Connector cần trỏ đến cổng HTTPS tương ứng của chính instance đó. Cổng AJP chỉ cần cấu hình nếu kiến trúc thực sự sử dụng AJP; không nên mở thêm giao thức hoặc cổng không cần thiết. Ngoài cổng, cần tách log, thư mục tạm, thư mục work, file PID hoặc cơ chế quản lý tiến trình để các instance không ghi đè lên nhau.
+The HTTP Connector's `redirectPort` must point to that same instance's HTTPS port. The AJP port should be configured only if the architecture actually uses AJP; do not open unnecessary protocols or ports. Beyond ports, separate logs, temp directories, work directories, PID files, or process management so instances do not overwrite one another.
 
-Ví dụ trên tạo hai tiến trình Tomcat trên cùng một máy. Chúng có cấu hình và JVM riêng nhưng vẫn chia sẻ CPU, RAM, đĩa và mạng của máy chủ. Vì vậy, cách này hữu ích để tách vòng đời hoặc cấu hình, nhưng không tạo khả năng chịu lỗi khi cả máy chủ gặp sự cố. Muốn có dự phòng ở cấp máy, cần đặt instance trên các host hoặc vùng lỗi khác nhau.
+The example above creates two Tomcat processes on the same host. They have separate configurations and JVMs, yet still share the host's CPU, RAM, disk, and network. Therefore, this approach helps separate lifecycles or configurations, but does not provide host-level fault tolerance. For machine-level redundancy, place instances across separate hosts or failure domains.
 
-## 5. Cùng một ứng dụng ở nhiều Context trong một Tomcat
+## 5. The same application across multiple Contexts in one Tomcat
 
-Có một trường hợp dễ nhầm với scale-out: triển khai cùng mã nguồn ứng dụng thành nhiều Context trong cùng một Tomcat, chẳng hạn `orders-a.war` tại `/orders-a` và `orders-b.war` tại `/orders-b`.
+One setup easily confused with scale-out is deploying the same application codebase into multiple Contexts inside one Tomcat instance, such as `orders-a.war` at `/orders-a` and `orders-b.war` at `/orders-b`.
 
-Mỗi Context có session, cấu hình web và classloader riêng, nên có thể dùng để kiểm thử hai cấu hình hoặc phục vụ các nhóm người dùng có đường dẫn riêng. Tuy nhiên, cả hai Context vẫn chạy trong cùng JVM, dùng chung Connector và thread pool. Nếu tiến trình Tomcat dừng hoặc JVM cạn bộ nhớ, cả hai đều bị ảnh hưởng. Mô hình này không mang lại mức cô lập tiến trình và khả năng scale-out như hai Tomcat instance độc lập.
+Each Context has its own sessions, web configuration, and classloader, so it can be used to test two configurations or serve user groups on distinct paths. However, both Contexts still run in the same JVM and share Connectors and thread pools. If the Tomcat process stops or the JVM runs out of memory, both are affected. This model does not provide the process isolation or scale-out capacity of two independent Tomcat instances.
 
-Khi triển khai kiểu này, phải bảo đảm context path khác nhau và cấu hình tài nguyên phù hợp cho từng Context. Nếu hai Context cùng kết nối đến một database, cần tính tổng số connection pool của cả hai. Nếu chúng cùng dùng một tài nguyên bên ngoài, cần xem xét xung đột dữ liệu và quyền truy cập.
+When deploying this way, ensure context paths differ and configure resources appropriately per Context. If both Contexts connect to the same database, account for the combined connection pool total. If they share an external resource, review data conflicts and access permissions.
 
-## 6. So sánh hai mô hình
+## 6. Comparing the two models
 
-| Tiêu chí | Nhiều ứng dụng trong một Tomcat | Một ứng dụng trên nhiều Tomcat instance |
+| Criterion | Multiple applications in one Tomcat | One application across multiple Tomcat instances |
 |---|---|---|
-| Đơn vị triển khai | Nhiều Context/WAR | Nhiều runtime, mỗi runtime triển khai ứng dụng |
-| Tiến trình JVM | Thường dùng chung một JVM | Mỗi instance có JVM riêng |
-| Connector và thread pool | Dùng chung ở cấp Tomcat | Mỗi instance có cấu hình riêng |
-| Session | Riêng theo Context | Không tự chia sẻ giữa các instance |
-| Mở rộng tải | Bị giới hạn bởi một runtime | Có thể thêm backend và phân phối request |
-| Ảnh hưởng khi JVM dừng | Các ứng dụng trong instance cùng dừng | Có thể tiếp tục trên các instance còn khỏe |
-| Vận hành | Ít runtime cần quản lý | Cần load balancer, health check và đồng bộ cấu hình |
-| Phù hợp | Ứng dụng tin cậy lẫn nhau, tải vừa phải | Cần scale-out, rolling deployment hoặc cô lập tiến trình |
+| Deployment unit | Multiple Contexts/WARs | Multiple runtimes, each deploying the application |
+| JVM process | Typically shares one JVM | Each instance has its own JVM |
+| Connectors and thread pools | Shared at the Tomcat level | Each instance has its own configuration |
+| Sessions | Separate per Context | Not automatically shared between instances |
+| Load scaling | Bounded by a single runtime | Can add backends and distribute requests |
+| Impact when JVM stops | All applications in the instance stop together | Traffic can continue on remaining healthy instances |
+| Operations | Fewer runtimes to manage | Requires load balancer, health checks, and configuration sync |
+| Best suited for | Mutually trusted applications, moderate load | Scale-out, rolling deployments, or process isolation |
 
-## 7. Quy trình chọn và vận hành mô hình
+## 7. Workflow for selecting and operating a model
 
-Trước khi triển khai, hãy trả lời các câu hỏi sau:
+Before deploying, answer the following questions:
 
-1. Các ứng dụng có cùng mức độ tin cậy và có thể chia sẻ một JVM hay không? Nếu không, hãy tách tiến trình hoặc container.
-2. Chúng có cần được nâng cấp, khởi động lại và mở rộng độc lập không? Nếu có, nên tách instance hoặc ít nhất tách đơn vị triển khai.
-3. Ứng dụng có lưu session, cache hoặc file trên bộ nhớ và ổ đĩa cục bộ không? Nếu chạy nhiều instance, hãy xác định cách chia sẻ hoặc chấp nhận mất trạng thái khi đổi backend.
-4. Tổng connection pool, heap, thread và giới hạn file descriptor có phù hợp với số instance dự kiến không?
-5. Load balancer có health check, timeout, giới hạn kết nối và cơ chế loại backend lỗi không? Quy trình triển khai có rút nút khỏi lưu lượng trước khi restart không?
+1. Do the applications share the same trust level and can they share one JVM? If not, separate processes or containers.
+2. Do they need to be upgraded, restarted, and scaled independently? If so, separate instances or at least separate deployment units.
+3. Does the application store sessions, caches, or files in memory or on local disk? If running multiple instances, decide how state is shared or accept state loss when switching backends.
+4. Do total connection pools, heap, threads, and file descriptor limits fit the planned instance count?
+5. Does the load balancer have health checks, timeouts, connection limits, and unhealthy-backend eviction? Does the deployment workflow drain a node from traffic before restarting?
 
-Trong production, nên giám sát cả từng instance và toàn dịch vụ: số request, độ trễ, tỷ lệ lỗi, số thread bận, queue, CPU, heap, garbage collection, kết nối database, session và dung lượng log. Log của mỗi instance cần nhận diện được host, instance và phiên bản ứng dụng để có thể đối chiếu khi request đi qua load balancer.
+In production, monitor both individual instances and the overall service: request rate, latency, error rate, busy threads, queues, CPU, heap, garbage collection, database connections, sessions, and log disk usage. Logs from each instance must identify the host, instance, and application version so they can be correlated when requests traverse a load balancer.
 
-Khi triển khai nhiều ứng dụng trên một Tomcat, theo dõi tài nguyên ở cấp JVM và từng Context nếu có công cụ hỗ trợ; đặt giới hạn tài nguyên cho ứng dụng và tránh để một ứng dụng chiếm hết thread hoặc heap. Khi chạy nhiều instance, kiểm tra health check sau khi khởi động, thử tình huống một backend dừng, xác nhận request vẫn được phục vụ và kiểm tra session trong lúc chuyển backend.
+When deploying multiple applications on one Tomcat, monitor resources at the JVM level and per Context where supported by tooling; set resource limits per application and prevent one application from exhausting threads or heap. When running multiple instances, verify health checks after startup, test stopping one backend, confirm requests continue to be served, and verify session behavior while switching backends.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-- **Nhiều WAR đồng nghĩa nhiều Tomcat:** không đúng. Nhiều WAR trong cùng `webapps` thường là nhiều Context trong một Tomcat instance và cùng JVM.
-- **Mỗi Context là một ranh giới bảo mật:** không đúng. Classloader và cấu hình web riêng không thay thế cô lập ở cấp tiến trình hoặc hệ điều hành.
-- **Chạy cùng WAR trên nhiều instance thì session tự đồng bộ:** không đúng. Cần stateless design, session store, cluster replication hoặc sticky session tùy yêu cầu.
-- **Dùng nhiều `CATALINA_BASE` là đã có dự phòng máy chủ:** chưa đủ. Các instance trên cùng host vẫn phụ thuộc cùng phần cứng và hệ điều hành.
-- **Tăng instance luôn làm hệ thống nhanh hơn:** không đúng nếu nút nghẽn nằm ở database, bộ nhớ, I/O hoặc dịch vụ dùng chung. Cần đo và tính tổng tài nguyên trước khi mở rộng.
-- **Có thể dùng chung thư mục runtime cho nhiều instance:** không nên. Mỗi instance cần vùng cấu hình, log, temp, work và appBase riêng; nếu không, các tiến trình có thể xung đột hoặc ghi đè dữ liệu.
+- **Multiple WARs mean multiple Tomcats:** incorrect. Multiple WARs in the same `webapps` directory are typically multiple Contexts in one Tomcat instance and one JVM.
+- **Each Context is a security boundary:** incorrect. Separate classloaders and web configs do not replace process-level or OS-level isolation.
+- **Running the same WAR on multiple instances automatically syncs sessions:** incorrect. You need stateless design, a session store, cluster replication, or sticky sessions depending on requirements.
+- **Using multiple `CATALINA_BASE` directories gives host redundancy:** insufficient. Instances on the same host still depend on the same hardware and OS.
+- **Adding instances always makes the system faster:** incorrect if the bottleneck sits at the database, memory, I/O, or a shared service. Measure and sum resources before scaling out.
+- **Multiple instances can share runtime directories:** do not do this. Each instance needs its own config, logs, temp, work, and appBase directories; otherwise processes can conflict or overwrite data.
 
-## Kết luận
+## Conclusion
 
-Một Tomcat instance phù hợp để phục vụ nhiều ứng dụng khi chúng có thể chia sẻ JVM, Connector và vòng đời vận hành. Nhiều Tomcat instance phù hợp khi cần nhân bản cùng một ứng dụng để phân phối tải, triển khai cuốn chiếu và giảm ảnh hưởng khi một tiến trình gặp lỗi. Quyết định quan trọng nằm ở ranh giới cô lập, trạng thái ứng dụng, giới hạn tài nguyên và cách vận hành; số lượng WAR hoặc số lượng thư mục triển khai tự nó không cho biết hệ thống đang có bao nhiêu runtime độc lập.
+A single Tomcat instance fits serving multiple applications when they can share a JVM, Connectors, and operational lifecycle. Multiple Tomcat instances fit replicating the same application to distribute load, perform rolling deployments, and limit the blast radius of a process failure. The key decision hinges on isolation boundaries, application state, resource limits, and operational practices; the count of WAR files or deployment directories alone does not tell you how many independent runtimes a system has.

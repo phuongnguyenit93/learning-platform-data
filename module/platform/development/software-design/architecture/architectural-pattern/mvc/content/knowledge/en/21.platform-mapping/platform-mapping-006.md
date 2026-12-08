@@ -1,16 +1,16 @@
-# Kết xuất khuôn mẫu trong ứng dụng Spring MVC
+# Template Rendering in Spring MVC Applications
 
-Trong một ứng dụng web server-rendered, người dùng gửi request, Controller xử lý dữ liệu đầu vào rồi trả về một trang HTML. Controller thường không tự ghép từng thẻ HTML thành chuỗi. Thay vào đó, nó chuẩn bị dữ liệu cho View và trả tên khuôn mẫu (template). Spring MVC chọn `View` phù hợp thông qua `ViewResolver`, sau đó template engine kết xuất HTML để gửi về trình duyệt.
+In a server-rendered web application, the user sends a request, the Controller processes the input, and then returns an HTML page. The Controller does not normally assemble HTML tags into strings by hand. Instead, it prepares data for the View and returns a template name. Spring MVC selects the appropriate `View` through `ViewResolver`, and the template engine renders HTML to send back to the browser.
 
-Hiểu đúng luồng này giúp phân biệt trách nhiệm giữa Controller, Model, View và template engine. Controller quyết định trang nào cần hiển thị và cung cấp dữ liệu; template tập trung trình bày dữ liệu; `ViewResolver` tìm cách kết xuất tương ứng. Với Spring Boot, Thymeleaf là một lựa chọn phổ biến, nhưng Spring MVC cũng hỗ trợ JSP và nhiều loại View khác.
+Understanding this flow clarifies the responsibilities of Controller, Model, View, and template engine. The Controller decides which page to display and supplies data; the template focuses on presenting data; `ViewResolver` finds the corresponding rendering mechanism. With Spring Boot, Thymeleaf is a popular choice, though Spring MVC also supports JSP and many other View types.
 
-## 1. Kết xuất khuôn mẫu nằm ở đâu trong MVC?
+## 1. Where Does Template Rendering Fit in MVC?
 
-Hãy xét trang danh sách công việc. Người dùng gửi `GET /tasks`. Spring MVC tìm Controller xử lý URL, Controller gọi Service để lấy dữ liệu và trả về tên View `tasks/list`. ViewResolver tìm template tương ứng; template engine chèn dữ liệu vào HTML rồi gửi response.
+Consider a task list page. The user sends `GET /tasks`. Spring MVC locates the Controller handling that URL, the Controller calls a Service to retrieve data, and returns the View name `tasks/list`. ViewResolver locates the corresponding template; the template engine inserts the data into HTML and sends the response.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant D as DispatcherServlet
     participant C as TaskController
@@ -18,36 +18,36 @@ sequenceDiagram
     participant VR as ViewResolver
     participant T as Thymeleaf template
 
-    U->>B: Mở /tasks
+    U->>B: Open /tasks
     B->>D: GET /tasks
-    D->>C: Gọi handler phù hợp
+    D->>C: Invoke matching handler
     C->>S: getTaskList()
-    S-->>C: Danh sách TaskListItem
+    S-->>C: List of TaskListItem
     C-->>D: Model + view name tasks/list
     D->>VR: resolveViewName("tasks/list")
     VR-->>D: ThymeleafView
-    D->>T: Render với Model
+    D->>T: Render with Model
     T-->>D: HTML
     D-->>B: HTTP 200 + HTML
-    B-->>U: Hiển thị danh sách
+    B-->>U: Display list
 ```
 
-Các thành phần có trách nhiệm riêng:
+Components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `DispatcherServlet` | Front Controller nhận request và điều phối xử lý MVC |
-| Controller | Tiếp nhận request, gọi use case, chuẩn bị model và chọn kết quả |
-| `Model` | Chứa các thuộc tính cần chuyển sang View trong request hiện tại |
-| `ViewResolver` | Ánh xạ tên View thành đối tượng View có thể kết xuất |
-| `View` / template engine | Kết xuất dữ liệu thành nội dung response, thường là HTML |
-| Browser | Nhận HTML và hiển thị giao diện |
+| `DispatcherServlet` | Front Controller receiving requests and coordinating MVC processing |
+| Controller | Receives requests, calls use cases, prepares model, and chooses result |
+| `Model` | Holds attributes to pass to the View for the current request |
+| `ViewResolver` | Maps a View name to a renderable View object |
+| `View` / template engine | Renders data into response content, typically HTML |
+| Browser | Receives HTML and renders the UI |
 
-`Model` trong Spring MVC thường là `org.springframework.ui.Model`. Nó là vùng chứa dữ liệu trình bày, không phải domain model hay entity ORM. Dữ liệu nghiệp vụ được lấy từ Service rồi chuyển thành ViewModel hoặc DTO phù hợp trước khi đưa vào Model.
+`Model` in Spring MVC is typically `org.springframework.ui.Model`. It is a presentation data container, not a domain model or ORM entity. Business data is retrieved from a Service and converted into a suitable ViewModel or DTO before being placed into the Model.
 
-## 2. Controller trả tên View thay vì tự tạo HTML
+## 2. Controller Returns a View Name Instead of Building HTML Manually
 
-Với `@Controller`, một phương thức có thể trả về `String` để chỉ định tên View:
+With `@Controller`, a method can return a `String` to specify a View name:
 
 ```java
 @Controller
@@ -67,25 +67,25 @@ public class TaskPageController {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `taskQueryService.getTaskList()` lấy dữ liệu cho màn hình.
-- `model.addAttribute("tasks", ...)` đặt dữ liệu vào Model với tên `tasks`.
-- `return "tasks/list"` chỉ định logical view name.
+- `taskQueryService.getTaskList()` retrieves data for the screen.
+- `model.addAttribute("tasks", ...)` places data into the Model under the name `tasks`.
+- `return "tasks/list"` specifies the logical view name.
 
-Controller không cần biết file template nằm ở thư mục nào hoặc được render bằng Thymeleaf hay JSP. Cấu hình ViewResolver đảm nhận ánh xạ tên View.
+The Controller does not need to know which directory holds the template file or whether it is rendered with Thymeleaf or JSP. ViewResolver configuration handles mapping the View name.
 
-### Những kiểu return value thường gặp
+### Common Return Value Types
 
-| Giá trị trả về | Ý nghĩa trong `@Controller` |
+| Return Value | Meaning in `@Controller` |
 |---|---|
-| `String` | Logical view name, ví dụ `tasks/list` |
-| `ModelAndView` | Kết hợp Model và tên View trong một đối tượng |
-| `View` | Trả trực tiếp đối tượng View |
-| `RedirectView` | Chỉ định redirect một cách tường minh |
-| `void` | Có thể dùng response đã được ghi trực tiếp hoặc suy ra default view tùy chữ ký và cấu hình; cần tránh mơ hồ |
+| `String` | Logical view name, e.g., `tasks/list` |
+| `ModelAndView` | Combines Model and View name in one object |
+| `View` | Directly returns a View object |
+| `RedirectView` | Explicitly specifies a redirect |
+| `void` | May indicate the response was written directly or a default view is inferred depending on signature and configuration; avoid ambiguity |
 
-Có thể dùng `ModelAndView` khi muốn gộp model và view:
+`ModelAndView` can be used when you want to combine model and view:
 
 ```java
 @GetMapping("/{id}")
@@ -98,11 +98,11 @@ public ModelAndView detail(@PathVariable long id) {
 }
 ```
 
-Với handler đơn giản, `String` kết hợp tham số `Model` thường dễ đọc hơn. Hãy chọn một cách nhất quán trong cùng codebase.
+For simple handlers, `String` combined with a `Model` parameter is often easier to read. Pick one approach consistently within the same codebase.
 
-### Phân biệt tên View với response body
+### Distinguishing View Names from Response Bodies
 
-Trong `@Controller`, chuỗi trả về thường được hiểu là tên View. Khi dùng `@ResponseBody`, giá trị trả về được ghi vào HTTP response body thông qua `HttpMessageConverter`.
+In `@Controller`, a returned string is usually interpreted as a View name. When `@ResponseBody` is used, the returned value is written to the HTTP response body via `HttpMessageConverter`.
 
 ```java
 @Controller
@@ -125,19 +125,19 @@ class TaskApiController {
 }
 ```
 
-`@RestController` tương đương `@Controller` kết hợp `@ResponseBody` ở cấp lớp. Phương thức API không đi qua ViewResolver để tìm template; đối tượng trả về được chuyển thành JSON hoặc định dạng phù hợp với content negotiation.
+`@RestController` is equivalent to `@Controller` combined with `@ResponseBody` at the class level. API methods do not go through ViewResolver to locate templates; returned objects are converted into JSON or an appropriate format according to content negotiation.
 
-## 3. ViewResolver ánh xạ logical view name như thế nào?
+## 3. How Does ViewResolver Map Logical View Names?
 
-Controller trả về tên logic, chẳng hạn `tasks/list`. ViewResolver tìm cách chuyển tên đó thành một View cụ thể.
+The Controller returns a logical name, such as `tasks/list`. ViewResolver figures out how to turn that name into a concrete View.
 
-Với Thymeleaf trong Spring Boot, starter thường tự cấu hình `ThymeleafViewResolver` và template engine. Theo cấu hình mặc định phổ biến:
+With Thymeleaf in Spring Boot, the starter usually auto-configures `ThymeleafViewResolver` and the template engine. Under common default settings:
 
-- Thư mục template: `classpath:/templates/`
-- Phần mở rộng: `.html`
-- Tên View `tasks/list` được tìm trong `templates/tasks/list.html`.
+- Template directory: `classpath:/templates/`
+- File extension: `.html`
+- View name `tasks/list` is looked up at `templates/tasks/list.html`.
 
-Cấu hình có thể điều chỉnh trong `application.yml`:
+Configuration can be adjusted in `application.yml`:
 
 ```yaml
 spring:
@@ -149,7 +149,7 @@ spring:
     cache: true
 ```
 
-Trong môi trường phát triển, có thể tắt cache template để thay đổi HTML được phản ánh nhanh hơn:
+In development environments, template caching can be disabled so HTML edits take effect faster:
 
 ```yaml
 spring:
@@ -157,24 +157,24 @@ spring:
     cache: false
 ```
 
-Ở production, bật cache thường phù hợp hơn để tránh đọc và phân tích template lại cho mỗi request. Spring Boot có thể cung cấp các giá trị mặc định tương ứng, vì vậy chỉ khai báo những thuộc tính cần tùy chỉnh.
+In production, enabling caching is usually preferable to avoid re-reading and re-parsing templates on every request. Spring Boot provides sensible defaults for these values, so only declare properties you need to customize.
 
-### Khi có nhiều ViewResolver
+### When Multiple ViewResolvers Exist
 
-Một ứng dụng có thể dùng nhiều loại View, ví dụ Thymeleaf cho HTML và một ViewResolver khác cho PDF hoặc JSP. Spring xét các ViewResolver theo thứ tự cấu hình. Nếu một resolver bắt mọi tên View quá rộng, nó có thể chiếm mất tên mà resolver sau cần xử lý.
+An application may use multiple View types, such as Thymeleaf for HTML and another ViewResolver for PDF or JSP. Spring evaluates ViewResolvers in configured order. If one resolver matches View names too broadly, it can intercept names meant for a subsequent resolver.
 
-Khi cấu hình nhiều resolver:
+When configuring multiple resolvers:
 
-- Đặt thứ tự có chủ đích.
-- Giới hạn mẫu tên hoặc phạm vi View mà resolver xử lý nếu có thể.
-- Kiểm tra tên View thực tế được chọn trong integration test.
-- Tránh khai báo thủ công bean làm trùng hoặc ghi đè cấu hình auto-configuration của Spring Boot.
+- Set explicit ordering deliberately.
+- Restrict the name patterns or View scope each resolver handles where possible.
+- Verify the actual selected View in integration tests.
+- Avoid manually declaring beans that duplicate or override Spring Boot auto-configuration unintentionally.
 
-Với ứng dụng chỉ dùng Thymeleaf, cấu hình mặc định từ starter thường đủ; không cần tự tạo ViewResolver nếu không có yêu cầu đặc biệt.
+For applications using only Thymeleaf, the starter's default configuration is usually sufficient; there is no need to create a custom ViewResolver without special requirements.
 
-## 4. Tạo template Thymeleaf đầu tiên
+## 4. Creating Your First Thymeleaf Template
 
-Giả sử Controller đưa danh sách `TaskListItem` vào Model. Tạo file:
+Suppose the Controller places a list of `TaskListItem` into the Model. Create the file:
 
 ```text
 src/main/resources/
@@ -183,84 +183,84 @@ src/main/resources/
       list.html
 ```
 
-Nội dung template:
+Template content:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Danh sách công việc</title>
+    <title>Task List</title>
     <link rel="stylesheet" th:href="@{/css/app.css}">
 </head>
 <body>
     <main>
-        <h1>Danh sách công việc</h1>
+        <h1>Task List</h1>
 
         <p th:if="${#lists.isEmpty(tasks)}">
-            Chưa có công việc nào.
+            No tasks yet.
         </p>
 
         <table th:unless="${#lists.isEmpty(tasks)}">
             <thead>
                 <tr>
-                    <th>Tiêu đề</th>
-                    <th>Người phụ trách</th>
-                    <th>Trạng thái</th>
+                    <th>Title</th>
+                    <th>Assignee</th>
+                    <th>Status</th>
                 </tr>
             </thead>
             <tbody>
                 <tr th:each="task : ${tasks}">
                     <td>
                         <a th:href="@{/tasks/{id}(id=${task.id})}"
-                           th:text="${task.title}">Tiêu đề mẫu</a>
+                           th:text="${task.title}">Sample title</a>
                     </td>
-                    <td th:text="${task.assigneeName}">Người phụ trách</td>
+                    <td th:text="${task.assigneeName}">Assignee</td>
                     <td th:text="${task.status}">OPEN</td>
                 </tr>
             </tbody>
         </table>
 
-        <a th:href="@{/tasks/new}">Tạo công việc</a>
+        <a th:href="@{/tasks/new}">Create task</a>
     </main>
 </body>
 </html>
 ```
 
-Các thuộc tính `th:*` là chỉ thị Thymeleaf:
+The `th:*` attributes are Thymeleaf directives:
 
-- `th:each` lặp qua collection.
-- `th:if` và `th:unless` điều khiển phần tử theo điều kiện.
-- `th:text` thay nội dung văn bản của phần tử.
-- `th:href` tạo URL có xét context path của ứng dụng.
-- Biểu thức `${...}` đọc thuộc tính trong context template.
+- `th:each` iterates over a collection.
+- `th:if` and `th:unless` conditionally control elements.
+- `th:text` replaces the element's text content.
+- `th:href` builds a URL accounting for the application's context path.
+- `${...}` expressions read attributes from the template context.
 
-Template vẫn là HTML hợp lệ. Giá trị mặc định như `Tiêu đề mẫu` có thể xuất hiện khi mở file trực tiếp, còn khi được Thymeleaf render thì nội dung được thay bằng dữ liệu Model.
+The template remains valid HTML. Placeholder values such as `Sample title` appear when opening the file directly, whereas when rendered by Thymeleaf, the content is replaced by Model data.
 
-## 5. Truyền dữ liệu từ Controller sang template
+## 5. Passing Data from Controller to Template
 
-Controller đưa thuộc tính vào Model bằng tên và giá trị:
+The Controller places attributes into the Model by name and value:
 
 ```java
 model.addAttribute("tasks", taskQueryService.getTaskList());
-model.addAttribute("pageTitle", "Công việc của tôi");
+model.addAttribute("pageTitle", "My Tasks");
 ```
 
-Template truy cập bằng `${tasks}` và `${pageTitle}`:
+The template accesses them via `${tasks}` and `${pageTitle}`:
 
 ```html
-<h1 th:text="${pageTitle}">Trang công việc</h1>
+<h1 th:text="${pageTitle}">Tasks Page</h1>
 <tr th:each="task : ${tasks}">
-    <td th:text="${task.title}">Tiêu đề</td>
+    <td th:text="${task.title}">Title</td>
 </tr>
 ```
 
-Tên thuộc tính là một phần hợp đồng giữa Controller và View. Nên dùng tên có ý nghĩa và nhất quán; tránh tạo quá nhiều biến rời rạc hoặc đưa cả object graph lớn vào Model.
+Attribute names are part of the contract between Controller and View. Use meaningful, consistent names; avoid creating too many fragmented variables or dumping an entire large object graph into the Model.
 
-### Dùng ViewModel thay vì đưa entity ORM vào View
+### Using a ViewModel Instead of Passing ORM Entities into the View
 
-Một trang danh sách thường chỉ cần một số trường. Hãy định nghĩa DTO cho màn hình:
+A list page typically needs only a few fields. Define a DTO for the screen:
 
 ```java
 public record TaskListItem(
@@ -271,7 +271,7 @@ public record TaskListItem(
 }
 ```
 
-Service trả dữ liệu đã chuẩn bị:
+The service returns prepared data:
 
 ```java
 @Transactional(readOnly = true)
@@ -280,25 +280,25 @@ public List<TaskListItem> getTaskList() {
 }
 ```
 
-Đưa entity trực tiếp vào template có thể khiến template vô tình truy cập quan hệ lazy, gây N+1 query hoặc `LazyInitializationException`. DTO/ViewModel làm rõ dữ liệu mà màn hình được phép hiển thị và giúp tránh phụ thuộc vào cấu trúc lưu trữ.
+Passing entities directly into templates can cause templates to accidentally access lazy relationships, triggering N+1 queries or `LazyInitializationException`. A DTO/ViewModel clarifies what data the screen is permitted to display and avoids coupling to storage structure.
 
-### Model có phạm vi theo request
+### Model Is Request-Scoped
 
-Các thuộc tính thêm vào Model thường được dùng để render response hiện tại. Không nên dùng Model làm kho lưu trạng thái qua nhiều request. Nếu cần dữ liệu tồn tại qua redirect, dùng `RedirectAttributes` và flash attribute; nếu cần trạng thái lâu dài, lưu ở nơi phù hợp như database hoặc session theo đúng mục đích.
+Attributes added to Model are normally used to render the current response. Do not use Model as a state store across multiple requests. If data must survive a redirect, use `RedirectAttributes` and flash attributes; if persistent state is needed, store it appropriately in a database or session as intended.
 
-## 6. Binding dữ liệu biểu mẫu với `th:object` và `th:field`
+## 6. Binding Form Data with `th:object` and `th:field`
 
-Với biểu mẫu, Spring MVC có thể bind request parameter vào một form object. Thymeleaf hỗ trợ gắn các trường HTML với object đó.
+For forms, Spring MVC can bind request parameters into a form object. Thymeleaf supports linking HTML fields to that object.
 
 Form object:
 
 ```java
 public class CreateTaskForm {
-    @NotBlank(message = "Tiêu đề không được để trống.")
-    @Size(max = 200, message = "Tiêu đề tối đa 200 ký tự.")
+    @NotBlank(message = "Title must not be blank.")
+    @Size(max = 200, message = "Title must be at most 200 characters.")
     private String title;
 
-    @Size(max = 1000, message = "Mô tả tối đa 1000 ký tự.")
+    @Size(max = 1000, message = "Description must be at most 1000 characters.")
     private String description;
 
     public String getTitle() { return title; }
@@ -329,49 +329,49 @@ public String create(
 
     long id = taskCommandService.create(new CreateTaskCommand(
             form.getTitle(), form.getDescription()));
-    redirectAttributes.addFlashAttribute("notice", "Đã tạo công việc.");
+    redirectAttributes.addFlashAttribute("notice", "Task created.");
     return "redirect:/tasks/" + id;
 }
 ```
 
-`CreateTaskCommand` là kiểu dữ liệu của ca sử dụng, ví dụ:
+`CreateTaskCommand` is the use case's data type, for example:
 
 ```java
 public record CreateTaskCommand(String title, String description) {
 }
 ```
 
-Controller chuyển form object thành command để tầng nghiệp vụ không phụ thuộc vào cấu trúc binding của Spring MVC. Ứng dụng thực tế có thể bổ sung actor lấy từ ngữ cảnh xác thực và các trường đã được kiểm tra theo hợp đồng.
+The Controller converts the form object into a command so the business layer does not depend on Spring MVC's binding structure. Real applications can add the actor from the authentication context and fields validated per the contract.
 
-`BindingResult` phải đặt ngay sau tham số được bind và validate để nhận lỗi tương ứng. Khi có lỗi, Controller trả lại cùng template và Spring giữ thông tin binding để Thymeleaf hiển thị giá trị đã nhập cùng lỗi trường.
+`BindingResult` must be placed immediately after the bound and validated parameter to receive the corresponding errors. When errors occur, the Controller returns the same template and Spring retains binding information so Thymeleaf displays entered values along with field errors.
 
 Template `tasks/form.html`:
 
 ```html
 <form th:action="@{/tasks}" th:object="${form}" method="post">
     <div>
-        <label for="title">Tiêu đề</label>
+        <label for="title">Title</label>
         <input id="title" type="text" th:field="*{title}">
         <p th:if="${#fields.hasErrors('title')}"
-           th:errors="*{title}">Lỗi tiêu đề</p>
+           th:errors="*{title}">Title error</p>
     </div>
 
     <div>
-        <label for="description">Mô tả</label>
+        <label for="description">Description</label>
         <textarea id="description" th:field="*{description}"></textarea>
         <p th:if="${#fields.hasErrors('description')}"
-           th:errors="*{description}">Lỗi mô tả</p>
+           th:errors="*{description}">Description error</p>
     </div>
 
-    <button type="submit">Lưu</button>
+    <button type="submit">Save</button>
 </form>
 ```
 
-`th:object` chọn form object làm đối tượng gốc. `th:field` liên kết input với thuộc tính của object và tạo các thuộc tính `name`, `id`, `value` phù hợp. `*{...}` là biểu thức selection dựa trên object hiện tại.
+`th:object` selects the form object as the root object. `th:field` binds the input to the object's property and generates the appropriate `name`, `id`, and `value` attributes. `*{...}` is a selection expression relative to the current object.
 
-### CSRF token cho form
+### CSRF Token for Forms
 
-Nếu ứng dụng bật Spring Security CSRF và không dùng cơ chế tích hợp tự động tương ứng, form POST cần gửi token. Có thể thêm trường ẩn:
+If the application enables Spring Security CSRF and does not use automatic integration for it, POST forms need to submit the token. A hidden field can be added:
 
 ```html
 <input type="hidden"
@@ -379,47 +379,47 @@ Nếu ứng dụng bật Spring Security CSRF và không dùng cơ chế tích h
        th:value="${_csrf.token}">
 ```
 
-Kiểm tra cấu hình Spring Security và Thymeleaf đang dùng để tránh thiếu token hoặc thêm trùng. Không tắt CSRF chỉ để làm cho test/form chạy được.
+Check your Spring Security and Thymeleaf configuration to avoid missing tokens or duplicate hidden fields. Never disable CSRF merely to make tests or forms pass.
 
-## 7. Hiển thị dữ liệu an toàn: `th:text` và `th:utext`
+## 7. Displaying Data Safely: `th:text` vs. `th:utext`
 
-Template có thể hiển thị dữ liệu do người dùng nhập. Nếu đưa nội dung đó vào HTML mà không escape, kẻ tấn công có thể chèn markup hoặc script (cross-site scripting, XSS).
+Templates may display user-entered data. Inserting that content into HTML without escaping lets attackers inject markup or scripts (cross-site scripting, XSS).
 
-Thymeleaf `th:text` ghi nội dung dưới dạng văn bản và escape các ký tự HTML đặc biệt:
+Thymeleaf `th:text` writes content as text and escapes special HTML characters:
 
 ```html
-<p th:text="${task.description}">Mô tả công việc</p>
+<p th:text="${task.description}">Task description</p>
 ```
 
-Nếu người dùng gửi chuỗi:
+If a user submits the string:
 
 ```text
 <script>alert('xss')</script>
 ```
 
-thì `th:text` hiển thị nó như văn bản, không thực thi thành script.
+then `th:text` displays it as plain text rather than executing it as a script.
 
-`th:utext` kết xuất nội dung không escape:
+`th:utext` renders unescaped content:
 
 ```html
 <div th:utext="${task.description}"></div>
 ```
 
-Chỉ dùng `th:utext` khi nội dung HTML đã được làm sạch bằng sanitizer đáng tin cậy và có yêu cầu nghiệp vụ rõ ràng. Không dùng nó cho nội dung tự do do người dùng gửi. Việc đổi `th:text` thành `th:utext` để giữ định dạng có thể tạo lỗ hổng XSS.
+Only use `th:utext` when HTML content has been cleaned by a trusted sanitizer and there is a clear business requirement. Never use it for arbitrary user-submitted content. Switching `th:text` to `th:utext` just to preserve formatting can introduce an XSS vulnerability.
 
-Quy tắc tương tự áp dụng cho URL, JavaScript inline, CSS và thuộc tính HTML. Không ghép dữ liệu không tin cậy vào ngữ cảnh thực thi script hoặc URL điều hướng mà không xác thực theo đúng ngữ cảnh.
+The same rule applies to URLs, inline JavaScript, CSS, and HTML attributes. Never interpolate untrusted data into script execution contexts or navigation URLs without context-appropriate validation.
 
-## 8. Tái sử dụng template bằng fragment
+## 8. Reusing Templates with Fragments
 
-Một ứng dụng có thể có header, navigation, footer hoặc một hàng bảng dùng chung. Thymeleaf fragment giúp tách phần HTML tái sử dụng.
+An application often shares headers, navigation, footers, or table rows. Thymeleaf fragments help extract reusable HTML pieces.
 
 File `templates/fragments/layout.html`:
 
 ```html
 <header th:fragment="siteHeader">
-    <a th:href="@{/}">Trang chủ</a>
+    <a th:href="@{/}">Home</a>
     <nav>
-        <a th:href="@{/tasks}">Công việc</a>
+        <a th:href="@{/tasks}">Tasks</a>
     </nav>
 </header>
 ```
@@ -428,13 +428,13 @@ File `templates/fragments/task-row.html`:
 
 ```html
 <tr th:fragment="taskRow(task)">
-    <td th:text="${task.title}">Tiêu đề</td>
-    <td th:text="${task.assigneeName}">Người phụ trách</td>
+    <td th:text="${task.title}">Title</td>
+    <td th:text="${task.assigneeName}">Assignee</td>
     <td th:text="${task.status}">OPEN</td>
 </tr>
 ```
 
-Sử dụng fragment trong `tasks/list.html`:
+Using fragments in `tasks/list.html`:
 
 ```html
 <body>
@@ -449,49 +449,49 @@ Sử dụng fragment trong `tasks/list.html`:
 </body>
 ```
 
-`th:replace` thay phần tử hiện tại bằng fragment; `th:insert` giữ phần tử bao ngoài và chèn fragment vào bên trong. Chọn theo cấu trúc HTML mong muốn, đặc biệt khi fragment là phần tử như `tr`, `li` hoặc `section` cần nằm đúng vị trí trong DOM.
+`th:replace` replaces the current element with the fragment; `th:insert` keeps the outer element and inserts the fragment inside it. Choose based on the desired HTML structure, especially when fragments are elements like `tr`, `li`, or `section` that must sit in the right DOM position.
 
-Fragment nên nhận dữ liệu tường minh và chỉ đảm nhiệm trình bày. Không đặt truy vấn database hoặc quy tắc nghiệp vụ vào fragment.
+Fragments should accept explicit data and only handle presentation. Do not put database queries or business rules into fragments.
 
-## 9. Điều hướng và Post/Redirect/Get
+## 9. Navigation and Post/Redirect/Get
 
-Sau khi xử lý POST thành công, ứng dụng server-rendered thường dùng mẫu Post/Redirect/Get (PRG):
+After handling a POST successfully, server-rendered applications typically use the Post/Redirect/Get (PRG) pattern:
 
-1. Browser gửi `POST /tasks`.
-2. Controller gọi Service tạo công việc.
-3. Controller trả redirect đến `GET /tasks/{id}`.
-4. Browser gửi GET và nhận trang kết quả.
+1. The browser sends `POST /tasks`.
+2. The Controller calls the Service to create the task.
+3. The Controller returns a redirect to `GET /tasks/{id}`.
+4. The browser sends GET and receives the result page.
 
-Trong Spring MVC, có thể trả chuỗi bắt đầu bằng `redirect:`:
+In Spring MVC, you can return a string starting with `redirect:`:
 
 ```java
 return "redirect:/tasks/" + id;
 ```
 
-Hoặc dùng `RedirectAttributes` để truyền thông báo tạm thời:
+Or use `RedirectAttributes` to pass a temporary notice:
 
 ```java
-redirectAttributes.addFlashAttribute("notice", "Đã lưu công việc.");
+redirectAttributes.addFlashAttribute("notice", "Task saved.");
 return "redirect:/tasks/" + id;
 ```
 
-Flash attribute tồn tại qua lần chuyển hướng tiếp theo rồi được tiêu thụ. Nó phù hợp cho thông báo thành công hoặc lỗi ngắn hạn, không phải nơi lưu dữ liệu nghiệp vụ.
+Flash attributes survive across the next redirect and are then consumed. They fit short-lived success or error notices, not business data storage.
 
-`redirect:` yêu cầu Spring tạo redirect response. Trong nhiều cấu hình Spring MVC, redirect sau POST dùng status 302 theo mặc định; nếu hợp đồng cần 303 rõ ràng, có thể trả `RedirectView` và cấu hình status hoặc tạo `ResponseEntity` phù hợp. Không nên giả định mọi redirect đều có cùng status nếu test phụ thuộc chính xác vào mã HTTP.
+`redirect:` tells Spring to issue a redirect response. In many Spring MVC configurations, redirects after POST use status 302 by default; if the contract explicitly requires 303, you can return `RedirectView` with a configured status or build an appropriate `ResponseEntity`. Do not assume every redirect shares the same status if tests depend on the exact HTTP code.
 
-`forward:` chuyển tiếp nội bộ đến tài nguyên phía server trong cùng request; nó khác redirect vì browser không gửi request mới và URL trên thanh địa chỉ không thay đổi. Chỉ dùng khi có lý do rõ ràng; với form POST thành công, PRG thường dễ dự đoán hơn.
+`forward:` internally forwards to a server-side resource within the same request; it differs from redirect because the browser does not send a new request and the address bar URL does not change. Only use it when there is a clear reason; for successful form POSTs, PRG is usually more predictable.
 
-## 10. Tạo URL và phục vụ tài nguyên tĩnh
+## 10. Generating URLs and Serving Static Resources
 
-Template nên dùng URL expression của Thymeleaf để tạo đường dẫn có xét context path:
+Templates should use Thymeleaf URL expressions to generate paths accounting for context path:
 
 ```html
 <link rel="stylesheet" th:href="@{/css/app.css}">
 <script th:src="@{/js/tasks.js}" defer></script>
-<a th:href="@{/tasks/{id}(id=${task.id})}">Chi tiết</a>
+<a th:href="@{/tasks/{id}(id=${task.id})}">Details</a>
 ```
 
-Tài nguyên tĩnh thường đặt trong:
+Static resources are typically placed in:
 
 ```text
 src/main/resources/static/
@@ -500,15 +500,15 @@ src/main/resources/static/
   images/logo.svg
 ```
 
-Spring Boot mặc định phục vụ nội dung trong các thư mục static resource phổ biến dưới classpath. Khi cần tùy chỉnh, có thể dùng `WebMvcConfigurer#addResourceHandlers`. Không nên tạo Controller riêng cho từng file CSS hoặc ảnh.
+Spring Boot by default serves content from standard static resource directories on the classpath. When customization is needed, use `WebMvcConfigurer#addResourceHandlers`. Do not create separate Controllers for individual CSS or image files.
 
-Trong production, có thể đặt cache header cho tài nguyên tĩnh và dùng tên file có fingerprint để trình duyệt cache lâu mà vẫn nhận bản mới khi nội dung thay đổi. Không cache tùy tiện HTML chứa dữ liệu riêng tư hoặc phụ thuộc session.
+In production, you can set cache headers for static assets and use fingerprinted filenames so browsers cache them long-term while still receiving updates when content changes. Do not arbitrarily cache HTML containing private or session-dependent data.
 
-Nếu ứng dụng dùng Spring Boot, tránh thêm `@EnableWebMvc` chỉ để tùy chỉnh một vài resource handler. Annotation này chuyển quyền cấu hình MVC sang ứng dụng và có thể làm mất một phần auto-configuration mà Boot cung cấp. Thông thường chỉ cần implement `WebMvcConfigurer` nếu muốn bổ sung cấu hình.
+If using Spring Boot, avoid adding `@EnableWebMvc` just to customize a few resource handlers. That annotation hands MVC configuration control back to the application and can disable part of Boot's auto-configuration. Usually you only need to implement `WebMvcConfigurer` to add configuration.
 
-## 11. Bản địa hóa nội dung template
+## 11. Localizing Template Content
 
-Không nên viết cố định mọi nhãn giao diện trong template nếu ứng dụng cần nhiều ngôn ngữ. Spring `MessageSource` và Thymeleaf cho phép lấy thông điệp theo locale.
+Do not hardcode all UI labels in templates if the application needs multiple languages. Spring `MessageSource` and Thymeleaf allow resolving messages by locale.
 
 File `messages_vi.properties`:
 
@@ -534,13 +534,13 @@ Template:
 <a th:href="@{/tasks/new}" th:text="#{tasks.create}">Create task</a>
 ```
 
-`#{...}` là message expression. Locale có thể được xác định từ cấu hình locale resolver, cookie, session hoặc header tùy chính sách ứng dụng. Mã lỗi nghiệp vụ nên ổn định, còn thông điệp hiển thị có thể được dịch tại tầng trình bày.
+`#{...}` is a message expression. The locale can be determined from locale resolver configuration, cookies, sessions, or headers depending on application policy. Business error codes should remain stable, while display messages can be translated at the presentation layer.
 
-## 12. Xử lý lỗi và trang lỗi trong template
+## 12. Error Handling and Error Pages in Templates
 
-Validation của form thường được trả về chính template với `BindingResult`. Lỗi ở mức request hoặc nghiệp vụ có thể được ánh xạ sang trang lỗi bằng `@ControllerAdvice`.
+Form validation errors are typically returned to the template itself with `BindingResult`. Request-level or business errors can be mapped to error pages using `@ControllerAdvice`.
 
-Ví dụ:
+Example:
 
 ```java
 @ControllerAdvice(basePackages = "com.example.web.page")
@@ -550,7 +550,7 @@ public class PageErrorHandler {
     public ModelAndView handleNotFound() {
         ModelAndView view = new ModelAndView("errors/not-found");
         view.setStatus(HttpStatus.NOT_FOUND);
-        view.addObject("message", "Không tìm thấy công việc.");
+        view.addObject("message", "Task not found.");
         return view;
     }
 }
@@ -560,44 +560,44 @@ Template `templates/errors/not-found.html`:
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Không tìm thấy</title>
+    <title>Not Found</title>
 </head>
 <body>
     <main>
-        <h1>Không tìm thấy tài nguyên</h1>
-        <p th:text="${message}">Không tìm thấy nội dung.</p>
-        <a th:href="@{/tasks}">Quay lại danh sách</a>
+        <h1>Resource Not Found</h1>
+        <p th:text="${message}">Content not found.</p>
+        <a th:href="@{/tasks}">Back to list</a>
     </main>
 </body>
 </html>
 ```
 
-Trang lỗi vẫn cần HTTP status đúng. Không trả `200 OK` cho tài nguyên không tồn tại chỉ vì template lỗi đã render thành công. Với API JSON, dùng advice riêng hoặc phạm vi riêng để tránh trả HTML cho client API.
+Error pages still need the proper HTTP status. Do not return `200 OK` for a missing resource just because the error template rendered successfully. For JSON APIs, use separate advice or scoped advice to avoid returning HTML to API clients.
 
-## 13. Giữ template tập trung vào trình bày
+## 13. Keeping Templates Focused on Presentation
 
-Template có thể chứa điều kiện đơn giản, lặp danh sách và định dạng hiển thị. Tuy nhiên, không nên biến template thành nơi điều phối nghiệp vụ.
+Templates can contain simple conditionals, list iteration, and display formatting. However, do not turn templates into a place for business orchestration.
 
-Không nên:
+Avoid:
 
-- Gọi repository hoặc Service từ template.
-- Tự quyết định người dùng có quyền thực hiện hành động hay không chỉ dựa trên việc ẩn/hiện nút.
-- Tính toán quy tắc giá, trạng thái hoặc chính sách phức tạp bằng biểu thức template.
-- Truy cập entity graph sâu khiến ORM phát sinh truy vấn ngoài dự kiến.
-- Đưa token, dữ liệu xác thực hoặc trường nội bộ vào HTML không cần thiết.
+- Calling repositories or Services from templates.
+- Deciding whether a user has permission to perform an action solely by hiding/showing buttons.
+- Computing pricing rules, state transitions, or complex policies in template expressions.
+- Traversing deep entity graphs that cause the ORM to emit unexpected queries.
+- Exposing tokens, authentication data, or internal fields unnecessarily in HTML.
 
-Nên:
+Prefer:
 
-- Chuẩn bị ViewModel rõ ràng ở Service/query layer.
-- Đưa trạng thái hiển thị cần thiết vào Model, ví dụ `canEdit` sau khi đã được server tính toán.
-- Dùng fragment cho phần HTML lặp lại.
-- Escape dữ liệu không tin cậy.
-- Kiểm tra quyền ở server cho mọi request, kể cả khi View đã ẩn nút.
+- Preparing clear ViewModels in the Service/query layer.
+- Putting needed display flags into the Model, such as `canEdit` after being computed on the server.
+- Using fragments for repeated HTML sections.
+- Escaping untrusted data.
+- Enforcing permissions on the server for every request, even when the View has hidden the button.
 
-Ví dụ ViewModel:
+ViewModel example:
 
 ```java
 public record TaskDetailView(
@@ -610,20 +610,20 @@ public record TaskDetailView(
 }
 ```
 
-Template chỉ dùng các thuộc tính để quyết định cách trình bày:
+The template only uses attributes to decide presentation:
 
 ```html
-<h1 th:text="${task.title}">Công việc</h1>
-<p th:text="${task.statusLabel}">Đang mở</p>
+<h1 th:text="${task.title}">Task</h1>
+<p th:text="${task.statusLabel}">Open</p>
 <a th:if="${task.canEdit}"
-   th:href="@{/tasks/{id}/edit(id=${task.id})}">Sửa</a>
+   th:href="@{/tasks/{id}/edit(id=${task.id})}">Edit</a>
 ```
 
-`canEdit` hỗ trợ trải nghiệm giao diện; Controller/Service vẫn phải xác minh quyền khi nhận request sửa.
+`canEdit` supports the UI experience; the Controller/Service must still verify permissions when receiving an edit request.
 
-## 14. Kiểm thử quá trình render template
+## 14. Testing Template Rendering
 
-Có thể dùng MockMvc để xác nhận Controller chọn đúng View và đưa đúng dữ liệu vào Model:
+MockMvc can verify that the Controller chooses the right View and places the right data into the Model:
 
 ```java
 @WebMvcTest(TaskPageController.class)
@@ -637,62 +637,62 @@ class TaskPageControllerTest {
     @Test
     void rendersTaskListView() throws Exception {
         given(taskQueryService.getTaskList()).willReturn(List.of(
-                new TaskListItem(42L, "Chuẩn bị báo cáo", "An", "OPEN")
+                new TaskListItem(42L, "Prepare report", "An", "OPEN")
         ));
 
         mockMvc.perform(get("/tasks"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("tasks/list"))
                 .andExpect(model().attributeExists("tasks"))
-                .andExpect(content().string(containsString("Chuẩn bị báo cáo")));
+                .andExpect(content().string(containsString("Prepare report")));
     }
 }
 ```
 
-Test slice cần có cấu hình ViewResolver/template engine tương ứng nếu muốn xác nhận HTML đã render. Nếu chỉ kiểm tra `view().name(...)` và Model, test đang xác nhận kết quả điều phối MVC; nó chưa chứng minh template thực tế không có lỗi cú pháp. Có thể bổ sung integration test với Thymeleaf được cấu hình trong Spring context để kiểm tra response HTML.
+The test slice needs the corresponding ViewResolver/template engine configuration if you want to verify rendered HTML. If you only assert `view().name(...)` and Model, the test verifies MVC orchestration outcome; it does not prove the actual template has no syntax errors. You can add integration tests with Thymeleaf configured in the Spring context to check the HTML response.
 
-### Những gì nên kiểm tra
+### What Should Be Tested
 
-- Controller trả đúng logical view name.
-- Model có các thuộc tính template cần dùng.
-- Template render dữ liệu và trạng thái rỗng đúng.
-- Form có `name`, `id`, value và lỗi validation đúng.
-- URL được tạo đúng khi ứng dụng chạy dưới context path.
-- Dữ liệu người dùng được escape; nội dung không tin cậy không trở thành HTML thực thi.
-- Trang lỗi trả status phù hợp.
-- Tài nguyên CSS/JavaScript được phục vụ đúng.
+- Controller returns the expected logical view name.
+- Model contains the attributes the template needs.
+- Template renders data and empty states properly.
+- Forms have the right `name`, `id`, values, and validation errors.
+- URLs are generated properly when running under a context path.
+- User data is escaped; untrusted content does not become executable HTML.
+- Error pages return appropriate statuses.
+- Static CSS/JavaScript assets are served properly.
 
-Với luồng JavaScript hoặc tương tác thực tế của browser, bổ sung browser E2E test. MockMvc không chạy JavaScript hoặc layout trình duyệt.
+For JavaScript flows or real browser interactions, add browser E2E tests. MockMvc does not execute JavaScript or browser layout.
 
-## 15. Các lỗi thường gặp khi kết xuất template
+## 15. Common Template Rendering Errors
 
-| Lỗi | Nguyên nhân thường gặp | Cách xử lý |
+| Error | Common Cause | Resolution |
 |---|---|---|
-| Browser hiện lỗi không tìm thấy template | Tên View không khớp vị trí template hoặc prefix/suffix | Kiểm tra logical view name, thư mục và cấu hình resolver |
-| Trang hiển thị `${task.title}` nguyên văn | Template chưa được render hoặc biểu thức viết sai | Kiểm tra ViewResolver và cú pháp Thymeleaf |
-| Controller trả tên View nhưng response lại là chuỗi | Phương thức có `@ResponseBody` hoặc lớp dùng `@RestController` | Dùng `@Controller` nếu cần render template |
-| Model không có dữ liệu | Sai tên attribute hoặc Controller không thêm dữ liệu | Đối chiếu `addAttribute` với `${...}` |
-| Form không bind giá trị | `th:object`, `th:field` hoặc tên form object không khớp | Kiểm tra tên Model attribute và property của form |
-| Validation lỗi nhưng không hiện | `BindingResult` đặt sai vị trí hoặc template không đọc field errors | Đặt ngay sau form object và dùng `th:errors` |
-| Lỗi lazy loading khi render | View truy cập quan hệ sau transaction | Dùng DTO/ViewModel và chuẩn bị dữ liệu trong Service |
-| N+1 query khi lặp template | Template truy cập quan hệ lazy cho từng dòng | Projection hoặc fetch plan phù hợp |
-| XSS qua nội dung người dùng | Dùng `th:utext` cho dữ liệu không tin cậy | Dùng `th:text` hoặc sanitizer được kiểm chứng |
-| CSS/JS không tải khi có context path | Hard-code đường dẫn tuyệt đối | Dùng `@{/...}` và cấu hình static resources |
-| Trang lỗi trả sai status | Chỉ render template mà không đặt status | Dùng `ResponseEntity`, `ModelAndView#setStatus` hoặc handler phù hợp |
+| Browser shows template not found error | View name does not match template location or prefix/suffix | Check logical view name, directory, and resolver config |
+| Page displays literal `${task.title}` | Template was not rendered or expression syntax is wrong | Check ViewResolver and Thymeleaf syntax |
+| Controller returns View name but response is a plain string | Method has `@ResponseBody` or class uses `@RestController` | Use `@Controller` when rendering templates |
+| Model has no data | Wrong attribute name or Controller forgot to add attribute | Match `addAttribute` with `${...}` |
+| Form does not bind values | Mismatched `th:object`, `th:field`, or form object name | Check Model attribute name and form properties |
+| Validation fails but errors do not appear | Misplaced `BindingResult` or template does not read field errors | Place immediately after form object and use `th:errors` |
+| Lazy loading error during render | View accesses relationships after transaction closes | Use DTO/ViewModel and prepare data in Service |
+| N+1 queries during template loop | Template accesses lazy relationship per row | Use projection or proper fetch plan |
+| XSS via user content | Using `th:utext` on untrusted data | Use `th:text` or a verified sanitizer |
+| CSS/JS fails to load under context path | Hardcoded absolute paths | Use `@{/...}` and configure static resources |
+| Error page returns wrong status | Rendering template without setting status | Use `ResponseEntity`, `ModelAndView#setStatus`, or proper handler |
 
-## 16. Quy trình xây dựng một trang Spring MVC
+## 16. Process for Building a Spring MVC Page
 
-Khi thêm một trang mới, có thể thực hiện theo thứ tự:
+When adding a new page, proceed in this order:
 
-1. Xác định request và hành động người dùng: GET danh sách, GET form, POST tạo hoặc GET chi tiết.
-2. Thiết kế ViewModel/Form object chỉ chứa dữ liệu cần cho màn hình.
-3. Tạo Controller để nhận request, gọi Service và chọn logical view name.
-4. Tạo template đúng vị trí theo prefix/suffix của ViewResolver.
-5. Dùng Thymeleaf expression để hiển thị, lặp, tạo URL và bind form.
-6. Bổ sung validation, thông báo lỗi và CSRF theo cấu hình bảo mật.
-7. Tách fragment cho phần giao diện lặp lại và dùng message bundle cho nội dung đa ngôn ngữ nếu cần.
-8. Kiểm tra escaping, quyền truy cập, truy vấn lazy và tài nguyên tĩnh.
-9. Viết MockMvc test cho view name, Model, binding và response; thêm integration/browser test khi cần.
-10. Kiểm tra cấu hình cache template và static resource trước khi triển khai production.
+1. Identify the request and user action: GET list, GET form, POST create, or GET detail.
+2. Design the ViewModel/Form object containing only data needed for the screen.
+3. Create the Controller to receive requests, call the Service, and choose the logical view name.
+4. Create the template in the right location per ViewResolver's prefix/suffix.
+5. Use Thymeleaf expressions to display, iterate, build URLs, and bind forms.
+6. Add validation, error messages, and CSRF per security configuration.
+7. Extract fragments for repeated UI sections and use message bundles for multi-language content if needed.
+8. Check escaping, access permissions, lazy queries, and static assets.
+9. Write MockMvc tests for view name, Model, binding, and responses; add integration/browser tests as needed.
+10. Verify template caching and static resource configuration before production deployment.
 
-Kết xuất template trong Spring MVC là bước chuyển logical view name và dữ liệu Model thành response HTML. Controller chuẩn bị dữ liệu và chọn View; ViewResolver tìm template; Thymeleaf hoặc View engine khác thực hiện render. Khi ViewModel rõ ràng, form binding có validation, dữ liệu được escape và template chỉ tập trung trình bày, ứng dụng MVC dễ kiểm thử, an toàn hơn và ít phụ thuộc vào chi tiết persistence.
+Template rendering in Spring MVC is the step that converts a logical view name and Model data into an HTML response. The Controller prepares data and selects the View; ViewResolver locates the template; Thymeleaf or another View engine performs rendering. When ViewModels are clear, form binding includes validation, data is escaped, and templates focus strictly on presentation, an MVC application becomes easier to test, safer, and less coupled to persistence details.

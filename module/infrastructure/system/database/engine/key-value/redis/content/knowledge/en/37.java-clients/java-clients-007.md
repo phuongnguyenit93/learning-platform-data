@@ -1,41 +1,41 @@
-# Pipeline, giao dịch và thực thi Lua từ Java
+# Pipelines, Transactions, and Lua Execution from Java
 
-Pipeline, transaction và Lua đều có thể làm một thao tác Redis gồm nhiều lệnh gọn hơn ở phía Java, nhưng chúng giải quyết các vấn đề khác nhau. Pipeline giảm số lần ứng dụng phải đợi mạng. Transaction nhóm một tập lệnh để thực thi không bị lệnh của client khác xen vào giữa. Lua đưa logic đọc, kiểm tra và cập nhật tới Redis để thực hiện trong một lần gọi có tính nguyên tử đối với các client khác.
+Pipelines, transactions, and Lua can all make a multi-command Redis operation cleaner on the Java side, but they solve different problems. Pipelines reduce how many times the application must wait on the network. Transactions group a set of commands to execute without commands from other clients interleaving in between. Lua brings read, check, and update logic to Redis to execute in one call atomically with respect to other clients.
 
-Chọn đúng công cụ đòi hỏi phân biệt hiệu năng, tính nguyên tử, điều kiện cạnh tranh và khả năng xử lý kết quả chưa rõ sau timeout. Bài học sử dụng Jedis và Lettuce để minh họa, đồng thời chỉ rõ giới hạn trên Redis Cluster và ranh giới giữa Redis với hệ thống bên ngoài.
+Choosing the right tool requires distinguishing performance, atomicity, race conditions, and how to handle unknown outcomes after timeouts. This lesson uses Jedis and Lettuce for illustration, while specifying Redis Cluster limits and the boundary between Redis and external systems.
 
-## 1. So sánh trước khi viết code
+## 1. Comparing Before Writing Code
 
-| Thuộc tính | Pipeline | MULTI/EXEC | Lua |
+| Property | Pipeline | MULTI/EXEC | Lua |
 |---|---|---|---|
-| Mục tiêu chính | Giảm thời gian chờ giữa nhiều lệnh | Thực thi một nhóm lệnh không bị xen giữa | Chạy logic phía Redis theo dữ liệu đọc được |
-| Client khác có thể xen lệnh giữa các bước không? | Có thể | Không trong phần thực thi EXEC | Không trong lúc script thực thi |
-| Dùng kết quả bước trước để quyết định bước sau | Không trong cùng batch đã gửi sẵn | Không bằng logic Java bên trong phần đang queue | Có, bằng logic trong script |
-| Kiểm tra cạnh tranh trước khi ghi | Phải thiết kế riêng | Có thể dùng WATCH | Đọc và kiểm tra trong script |
-| Rollback các ghi đã chạy khi có lỗi runtime | Không | Không | Không có rollback tổng quát |
-| Giảm số lần trao đổi mạng | Có | Tùy cách client gửi và workflow | Thường chỉ một lần gọi cho logic trong script |
-| Chạm hệ thống ngoài Redis trong cùng transaction | Không | Không | Không |
+| Primary goal | Reduce wait time across multiple commands | Execute a group of commands without interleaving | Run Redis-side logic based on read data |
+| Can other clients interleave commands between steps? | Yes | Not during EXEC execution | Not while the script executes |
+| Use prior step's result to decide the next step | Not within the same pre-sent batch | Not with Java logic inside the queued section | Yes, via logic inside the script |
+| Check contention before writing | Must design separately | Can use WATCH | Read and check inside the script |
+| Roll back already-executed writes on runtime error | No | No | No general rollback |
+| Reduce network round trips | Yes | Depends on how the client sends and workflow | Usually a single call for logic in the script |
+| Touch systems outside Redis in the same transaction | No | No | No |
 
-Một thao tác có thể kết hợp các kỹ thuật. Chẳng hạn client có thể gom việc gửi các lệnh transaction để giảm chi phí mạng. Nhưng việc tối ưu gửi lệnh không làm thay đổi ngữ nghĩa transaction.
+An operation can combine techniques. For instance, a client can pipeline sending transaction commands to cut network overhead. However, optimizing command dispatch does not change transaction semantics.
 
-Trước khi chọn ba kỹ thuật này, hãy kiểm tra Redis đã có một lệnh phù hợp chưa. `INCR`, `HINCRBY`, `SET` kèm thời hạn hoặc một lệnh cấu trúc dữ liệu thích hợp thường rõ ràng hơn tự ghép một workflow nhiều bước.
+Before picking among these three techniques, check whether Redis already has a fitting single command. `INCR`, `HINCRBY`, `SET` with expiration, or an appropriate data-structure command is often clearer than assembling a multi-step workflow yourself.
 
-## 2. Pipeline giảm chi phí chờ mạng
+## 2. Pipelines Reduce Network Wait Overhead
 
-Nếu Java gửi một lệnh, đợi phản hồi rồi mới gửi lệnh tiếp theo, thời gian của nhiều lệnh bao gồm nhiều lượt chờ khứ hồi.
+If Java sends one command, waits for the response, and only then sends the next command, total time for many commands includes multiple round-trip waits.
 
-Ước lượng lý tưởng cho `n` lệnh:
+Idealized estimate for `n` commands:
 
 ```text
-Tuần tự: n × RTT + tổng thời gian thực thi
-Pipeline: khoảng một lượt chờ cho batch + tổng thời gian thực thi
+Sequential: n × RTT + total execution time
+Pipeline:   roughly one wait for the batch + total execution time
 ```
 
-Thực tế còn có chi phí truyền payload, bộ đệm, giải mã, lập lịch và tải server. Pipeline không làm các lệnh tự chạy song song trên một Redis node theo số lượng lệnh trong batch.
+In practice there is also payload transmission, buffering, decoding, scheduling, and server load. Pipelining does not make commands run in parallel on a single Redis node according to batch count.
 
-Ví dụ, một batch 100 lệnh với RTT 2 ms và mỗi lệnh thực thi khoảng 20 micro giây có thể chịu khoảng 200 ms chờ mạng nếu gửi tuần tự. Gom batch có thể giảm đáng kể phần chờ đó. Đây là mô hình giải thích, không phải benchmark cho mọi môi trường.
+For example, a batch of 100 commands with a 2 ms RTT and roughly 20 microseconds per command execution can incur around 200 ms of network waiting if sent sequentially. Batching can significantly reduce that waiting portion. This is an explanatory model, not a benchmark for every environment.
 
-### 2.1. Pipeline bằng Jedis
+### 2.1. Pipelining with Jedis
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -61,15 +61,15 @@ public void loadProductSummary(JedisPool pool) {
 }
 ```
 
-`useSummary` đại diện cho logic ứng dụng. Các `Response` giữ kết quả sẽ được đọc sau khi đồng bộ batch. Không dùng giá trị của chúng để xây dựng lệnh kế tiếp trước khi batch đã thực sự được gửi và đọc kết quả.
+`useSummary` represents application logic. The `Response` holders are read after syncing the batch. Do not use their values to construct a subsequent command before the batch has actually been sent and read back.
 
-Connection được mượn trong toàn bộ phạm vi pipeline. Không trả nó về pool rồi mới gọi `sync()` hoặc đọc kết quả ở một tác vụ khác.
+The connection is borrowed for the entire pipeline scope. Do not return it to the pool and then call `sync()` or read results in another task.
 
-Mỗi lệnh vẫn có kết quả riêng. Một lệnh gặp `WRONGTYPE` không có nghĩa các lệnh khác đều chưa chạy. Cần xử lý lỗi theo hợp đồng của client: lỗi dữ liệu của một phản hồi khác với lỗi I/O làm kết quả nhiều lệnh không còn rõ.
+Each command still has its own result. One command hitting `WRONGTYPE` does not mean other commands did not run. Handle errors per the client's contract: a data error in one response differs from an I/O error that leaves multiple commands' outcomes unclear.
 
-### 2.2. Gửi nhiều lệnh bất đồng bộ bằng Lettuce
+### 2.2. Sending Multiple Async Commands with Lettuce
 
-Với Lettuce, có thể gửi các lệnh trước khi đợi tất cả kết quả:
+With Lettuce, commands can be sent before waiting for all results:
 
 ```java
 var async = connection.async();
@@ -85,53 +85,53 @@ String productName = name.toCompletableFuture().join();
 Long currentViews = views.toCompletableFuture().join();
 ```
 
-Ví dụ cần `java.util.concurrent.CompletableFuture` và connection Lettuce đã được tạo. Các lệnh được gửi mà không chờ từng kết quả, còn cơ chế flush và gộp I/O phụ thuộc cấu hình client. Không suy luận mỗi future là một packet hoặc một connection riêng.
+This example requires `java.util.concurrent.CompletableFuture` and an already-created Lettuce connection. Commands are dispatched without waiting for each individual result, while flushing and I/O batching depend on client configuration. Do not infer each future is a separate packet or a separate connection.
 
-Lettuce có cơ chế điều khiển flush thủ công để gom gửi. Nếu dùng, cần connection riêng cho batch và quy trình flush rõ ràng. Không tắt auto-flush trên connection đang được request khác chia sẻ; lệnh của chúng cũng có thể bị giữ trong bộ đệm. Với API đồng bộ, đợi kết quả trước khi flush có thể khiến ứng dụng tự chờ một lệnh chưa được gửi.
+Lettuce offers manual flush control for batching sends. If used, allocate a dedicated connection for the batch and an explicit flush flow. Do not disable auto-flush on a connection shared by other requests; their commands could sit stuck in the buffer too. With the synchronous API, waiting for a result before flushing can make the application wait on an unsent command.
 
-## 3. Pipeline không thay thế tính nguyên tử
+## 3. Pipelines Do Not Replace Atomicity
 
-Giả sử thao tác mua hàng làm:
+Suppose a purchase operation does:
 
 ```text
 GET stock:{sku:815}
-Nếu còn hàng thì DECR stock:{sku:815}
+If in stock then DECR stock:{sku:815}
 ```
 
-Pipeline không cho Java đọc kết quả `GET` rồi điều kiện hóa một lệnh đã gửi sẵn trong cùng batch. Ngay cả khi chia thành hai batch, client khác có thể thay đổi stock giữa đọc và ghi.
+A pipeline does not let Java read the `GET` result and conditionally alter a command already pre-sent in the same batch. Even if split into two batches, another client can modify stock between the read and the write.
 
-Tương tự, pipeline hai lệnh:
+Similarly, pipelining two commands:
 
 ```redis
 SET session:abc value
 EXPIRE session:abc 900
 ```
 
-không phải cam kết rằng không có trạng thái trung gian hoặc không có lỗi giữa hai thay đổi. Khi phù hợp, dùng một lệnh `SET` kèm thời hạn sẽ diễn đạt ý định tốt hơn.
+is not a guarantee against intermediate state or a failure between the two changes. When suitable, using a single `SET` with expiration expresses intent better.
 
-Pipeline thích hợp với nhiều thao tác độc lập hoặc những chuỗi không cần đọc kết quả trung gian để quyết định. Những yêu cầu đọc–kiểm tra–ghi cần WATCH hoặc Lua, hay một lệnh Redis đã bao hàm điều kiện đó.
+Pipelining suits many independent operations or sequences that do not need intermediate results to branch. Read–check–write requirements need WATCH, Lua, or a Redis command that already encapsulates that condition.
 
-### 3.1. Giới hạn kích thước batch
+### 3.1. Bounding Batch Size
 
-Batch lớn giữ nhiều lệnh và kết quả trong bộ nhớ cả phía Java lẫn Redis. Một pipeline rất lớn có thể tăng độ trễ đuôi và làm các workload khác phải cạnh tranh mạng hoặc thời gian xử lý.
+Large batches hold many commands and results in memory on both the Java and Redis sides. A huge pipeline can raise tail latency and force other workloads to contend for network or processing time.
 
-Nên giới hạn theo cả số lệnh và tổng số byte. Đo thời gian batch, bộ nhớ, kích thước phản hồi và ảnh hưởng tới request nhỏ. Không chọn kích thước chỉ dựa trên một bài đo có payload rất ngắn.
+Bound by both command count and total bytes. Measure batch duration, memory, response size, and impact on small requests. Do not choose batch sizes based solely on a test with tiny payloads.
 
-Nếu kết nối mất giữa batch, một số lệnh có thể đã chạy. Không retry toàn bộ batch có `INCR`, `LPUSH` hoặc tác dụng phụ khác nếu chưa có chính sách chống lặp phù hợp.
+If the connection drops mid-batch, some commands may have already executed. Do not retry an entire batch containing `INCR`, `LPUSH`, or other side effects without an appropriate deduplication policy.
 
-## 4. MULTI/EXEC thực thi một tập lệnh đã biết trước
+## 4. `MULTI`/`EXEC` Executes a Pre-Known Set of Commands
 
-Transaction Redis dùng:
+Redis transactions use:
 
 ```text
 MULTI
-các lệnh được queue
+queued commands
 EXEC
 ```
 
-Các lệnh được thực thi trong phần `EXEC` mà không bị lệnh từ client khác xen vào giữa. Tuy nhiên, Redis transaction không phải transaction cơ sở dữ liệu có rollback tổng quát và không cho Java rẽ nhánh dựa trên kết quả từng lệnh đang được queue.
+Commands execute during `EXEC` without commands from other clients interleaving between them. However, a Redis transaction is not a database transaction with general rollback, nor does it let Java branch based on the result of each command while queuing.
 
-Ví dụ cập nhật metadata của một giỏ hàng cùng thời hạn:
+Example updating cart metadata along with expiration:
 
 ```java
 import java.util.List;
@@ -161,21 +161,21 @@ public void openCart(JedisPool pool) {
 }
 ```
 
-`checkCartResults` là phần ứng dụng xác minh kết quả. Một Hash đúng kiểu là tiền điều kiện của ví dụ. Nếu khóa đã có kiểu dữ liệu khác, `HSET` có thể lỗi nhưng `EXPIRE` vẫn có thể thực thi. Vì thế việc có phản hồi `EXEC` không tự chứng minh mọi lệnh đều thành công.
+`checkCartResults` is application logic verifying results. A Hash of the right type is a precondition of the example. If the key already holds a different data type, `HSET` may fail while `EXPIRE` can still execute. Thus receiving an `EXEC` response does not itself prove every command succeeded.
 
-Không đọc `fieldsAdded.get()` để quyết định có queue `EXPIRE` hay không trước `EXEC`. Lúc đó transaction chưa thực thi các lệnh.
+Do not read `fieldsAdded.get()` before `EXEC` to decide whether to queue `EXPIRE`. At that point the transaction has not executed the commands yet.
 
-## 5. Hai nhóm lỗi transaction cần phân biệt
+## 5. Two Transaction Error Groups to Distinguish
 
-### 5.1. Lỗi khi queue
+### 5.1. Errors While Queuing
 
-Một lệnh không hợp lệ trong lúc queue, chẳng hạn sai số đối số, có thể làm transaction không được thực thi khi `EXEC`. Client cần báo lỗi và cleanup trạng thái đúng cách.
+An invalid command during queuing, such as wrong argument count, can cause the transaction not to execute at `EXEC`. The client must report the error and clean up state properly.
 
-### 5.2. Lỗi khi thực thi
+### 5.2. Errors During Execution
 
-Một lệnh hợp lệ về cú pháp nhưng sai kiểu dữ liệu có thể lỗi lúc `EXEC` thực thi. Các lệnh khác trong transaction vẫn có thể chạy. Redis không tự khôi phục trạng thái về trước transaction.
+A syntactically valid command with the wrong data type can error when `EXEC` runs. Other commands in the transaction can still run. Redis does not automatically restore state to before the transaction.
 
-Ví dụ về mặt ngữ nghĩa:
+Semantic example:
 
 ```redis
 SET demo:wrongtype text
@@ -185,28 +185,28 @@ SET demo:other completed
 EXEC
 ```
 
-`HSET` gặp sai kiểu; `SET demo:other` vẫn có thể thành công. Đây là lý do cần kiểm tra kiểu dữ liệu, quyền, điều kiện đầu vào và từng kết quả thay vì dùng một khối catch chung rồi giả định mọi thứ đã rollback.
+`HSET` hits a type error; `SET demo:other` can still succeed. This is why you must check data types, permissions, input conditions, and each individual result instead of using one generic catch block and assuming everything rolled back.
 
-Với Jedis, cần phân biệt `null` do transaction bị WATCH làm hủy với lỗi ở kết quả một lệnh và lỗi kết nối. Chi tiết cách thư viện bộc lộ ngoại lệ phụ thuộc API, nên đường xử lý phải được kiểm chứng trên phiên bản đã chọn.
+With Jedis, distinguish `null` caused by a WATCH-aborted transaction from an error in a command's result and connection errors. How the library surfaces exceptions depends on the API, so error-handling paths must be verified on your chosen version.
 
-## 6. WATCH cho cập nhật có kiểm tra cạnh tranh
+## 6. `WATCH` for Contention-Checked Updates
 
-`WATCH` dùng để phát hiện khóa đã bị thay đổi sau bước đọc nhưng trước `EXEC`. Nếu điều kiện bị vi phạm, `EXEC` không thực thi tập lệnh đã queue và trả về kết quả hủy tương ứng.
+`WATCH` detects whether a key changed after the read step but before `EXEC`. If the condition is violated, `EXEC` does not execute the queued commands and returns the corresponding abort result.
 
 Workflow:
 
 ```text
 WATCH stockKey
 GET stockKey
-kiểm tra số lượng trong Java
+check quantity in Java
 MULTI
-SET stockKey số lượng mới
+SET stockKey new quantity
 EXEC
 ```
 
-Nếu có cạnh tranh, đọc lại và thử lại trong giới hạn. Không dùng lại kết quả cũ để thử ghi lần nữa.
+If there is contention, re-read and retry within bounds. Do not reuse the old read result to attempt writing again.
 
-Giả mã Java dưới đây minh họa một lượt thử. Giả định khóa tồn kho dùng String số nguyên, không có TTL và lượng nhập vào đã được kiểm tra:
+The Java pseudocode below illustrates one attempt. It assumes the inventory key stores an integer String with no TTL and the input quantity has already been validated:
 
 ```java
 jedis.watch(stockKey);
@@ -230,33 +230,33 @@ written.get();
 return RESERVED;
 ```
 
-Các giá trị kết quả viết hoa là ký hiệu của tầng ứng dụng. `quantity` phải dương và nằm trong miền dữ liệu được phép. Ví dụ dùng `SET` và giả định khóa không có TTL; nếu TTL là một phần nghiệp vụ, cần giữ hoặc cập nhật nó có chủ đích.
+Uppercase result values are application-layer symbols. `quantity` must be positive and within the allowed data range. The example uses `SET` and assumes the key has no TTL; if TTL is part of business logic, preserve or update it intentionally.
 
-Toàn bộ workflow phải dùng cùng một connection được sở hữu riêng. Không `WATCH` trên connection A, đọc trên B rồi `EXEC` trên C. Cũng không cho request không liên quan chèn lệnh vào trạng thái transaction của connection đó.
+The entire workflow must use the same exclusively owned connection. Do not `WATCH` on connection A, read on B, and `EXEC` on C. Nor allow unrelated requests to inject commands into that connection's transaction state.
 
-### 6.1. Retry và cleanup
+### 6.1. Retries and Cleanup
 
-Retry cần có số lần hoặc deadline tối đa, có thể thêm backoff với jitter khi cạnh tranh lớn. Nếu liên tục xung đột trên một khóa nóng, Lua hoặc mô hình dữ liệu khác có thể phù hợp hơn.
+Retries need a maximum attempt count or deadline, optionally adding backoff with jitter under heavy contention. If conflicts keep happening on a hot key, Lua or a different data model may fit better.
 
-Khi từ bỏ trước `MULTI`, cần bỏ WATCH. Khi đã vào transaction nhưng chưa thực thi, cần hủy theo giao thức và API của client. Nếu kết nối bị lỗi hoặc trạng thái không rõ, dùng cơ chế loại tài nguyên phù hợp thay vì trả một connection bẩn về pool.
+When aborting before `MULTI`, call unwatch. When already inside a transaction that has not executed, discard according to the client's protocol and API. If the connection errors or enters an unknown state, use the appropriate resource eviction mechanism rather than returning a dirty connection to the pool.
 
-`EXEC` thành công hoặc hủy bởi WATCH giải phóng trạng thái theo dõi tương ứng. Tuy nhiên, đường ngoại lệ ở giữa workflow vẫn cần cleanup được thiết kế rõ; không giả định mọi catch đã làm connection sẵn sàng cho request kế tiếp.
+A successful `EXEC` or a WATCH abort clears the corresponding watch state. Still, mid-workflow exception paths need explicit cleanup; never assume every catch block leaves the connection ready for the next request.
 
-## 7. Lua đưa quyết định tới nơi giữ dữ liệu
+## 7. Lua Moves Decisions to Where the Data Lives
 
-Lua hữu ích khi cần đọc một giá trị, kiểm tra điều kiện và cập nhật mà không có lượt trao đổi mạng giữa các bước. Script được thực thi nguyên tử đối với các client khác: lệnh của chúng không xen vào giữa các bước của script.
+Lua is useful when you need to read a value, check a condition, and update without network round trips between steps. The script executes atomically with respect to other clients: their commands do not interleave between the script's steps.
 
-Một ứng dụng phổ biến là tăng bộ đếm và đặt thời hạn ngay khi tạo cửa sổ đầu tiên:
+A common use case is incrementing a counter and setting expiration right when creating the first window:
 
 ```text
 INCR counter
-nếu kết quả là 1 thì đặt TTL
-trả count và TTL còn lại
+if result is 1 then set TTL
+return count and remaining TTL
 ```
 
-Nếu gửi hai lệnh riêng, tiến trình có thể chết sau `INCR` và trước đặt TTL. Lua gom logic này vào phía Redis, đồng thời cho phép kiểm tra đối số trước khi ghi.
+If sent as two separate commands, the process could crash after `INCR` and before setting TTL. Lua consolidates this logic on the Redis side while also validating arguments before writing.
 
-Ví dụ script cho một cửa sổ bắt đầu từ lần tăng đầu tiên:
+Example script for a window starting from the first increment:
 
 ```lua
 local ttlMillis = tonumber(ARGV[1])
@@ -276,15 +276,15 @@ local remainingMillis = redis.call('PTTL', KEYS[1])
 return { count, remainingMillis }
 ```
 
-TTL tối đa một ngày ở đây là giới hạn minh họa của hợp đồng script. Các lần tăng sau không gia hạn TTL, nên đây không phải sliding window và cũng không tự căn cửa sổ theo phút trên đồng hồ.
+The one-day max TTL here is an illustrative limit of the script contract. Subsequent increments do not extend the TTL, so this is not a sliding window nor does it align windows to wall-clock minutes automatically.
 
-Script giả định khóa là bộ đếm có miền giá trị phù hợp. Nếu khóa sai kiểu hoặc không chứa số nguyên hợp lệ cho `INCR`, lệnh sẽ báo lỗi. Nếu khóa tồn tại từ trước mà không có TTL, điều kiện `count == 1` không tự sửa lịch sử đó; ứng dụng phải có chính sách phát hiện và sửa trạng thái sai.
+The script assumes the key is a counter within a valid value range. If the key has the wrong type or does not contain a valid integer for `INCR`, the command errors. If the key pre-existed without a TTL, `count == 1` will not automatically fix that history; the application needs a policy to detect and repair invalid state.
 
-Kiểm tra đầu vào trước khi ghi giảm lỗi do dữ liệu, nhưng không tạo rollback tổng quát. Nếu một lệnh lỗi sau một ghi đã thực hiện, script không tự hoàn tác mọi thay đổi trước đó.
+Validating inputs before writing reduces data errors, but does not provide general rollback. If a command errors after a previous write succeeded, the script does not automatically undo prior changes.
 
-## 8. Gọi Lua từ Java và giải mã kết quả
+## 8. Calling Lua from Java and Decoding Results
 
-Jedis có thể gọi `EVAL` với danh sách key và argument tách riêng:
+Jedis can call `EVAL` with separate key and argument lists:
 
 ```java
 List<String> keys = List.of("rate:{user:42}:invoice");
@@ -300,30 +300,30 @@ try (Jedis jedis = pool.getResource()) {
 }
 ```
 
-`script` là nội dung Lua ở trên, `applyRatePolicy` là logic ứng dụng. Trong sản phẩm, cần kiểm tra hình dạng kết quả và ánh xạ lỗi rõ ràng, thay vì để một thay đổi hợp đồng Lua gây `ClassCastException` khó hiểu ở bất kỳ nơi nào.
+`script` is the Lua source above, and `applyRatePolicy` is application logic. In production, validate the result shape and map errors explicitly, rather than letting a Lua contract change cause confusing `ClassCastException` errors anywhere.
 
-Lettuce cung cấp API `eval` với kiểu output được chỉ định, chẳng hạn `ScriptOutputType.MULTI` cho kết quả dạng danh sách. Chọn kiểu output theo hợp đồng script, không theo kiểu dữ liệu mà người gọi mong muốn một cách tùy ý.
+Lettuce provides an `eval` API with a specified output type, such as `ScriptOutputType.MULTI` for list results. Choose the output type to match the script contract, not arbitrarily based on whatever type the caller wishes for.
 
-Một hợp đồng kết quả tốt định nghĩa:
+A good result contract defines:
 
-- Mỗi vị trí hoặc trường có ý nghĩa gì.
-- Giá trị nào là số nguyên, chuỗi hoặc danh sách.
-- Lỗi nghiệp vụ trả mã kết quả hay trả error reply.
-- Đơn vị thời gian, miền giá trị và phiên bản hợp đồng.
+- What each position or field means.
+- Which values are integers, strings, or lists.
+- Whether business errors return a result code or an error reply.
+- Time units, value ranges, and contract version.
 
-Không chuyển tùy tiện mọi số nguyên 64 bit sang số Lua để tính toán mà bỏ qua độ chính xác. Các ID lớn nên được giữ như chuỗi khi không cần phép toán. Cũng cần kiểm tra ánh xạ RESP, codec và kiểu Java của client đang dùng.
+Do not arbitrarily convert all 64-bit integers into Lua numbers for arithmetic while ignoring precision. Large IDs should be kept as strings when arithmetic is unnecessary. Also verify RESP mappings, codecs, and Java types of your client.
 
-### 8.1. KEYS và ARGV là hai loại đầu vào khác nhau
+### 8.1. `KEYS` and `ARGV` Are Two Different Input Types
 
-Các khóa Redis mà script truy cập phải được khai báo rõ trong phần keys. `ARGV` dành cho dữ liệu như thời hạn, số lượng và mã thao tác, không phải cách che tên khóa khỏi cơ chế định tuyến.
+Redis keys accessed by the script must be declared explicitly in the keys list. `ARGV` is for data such as durations, quantities, and operation codes, not a way to hide key names from routing mechanics.
 
-Không ghép một tên khóa ẩn từ payload hoặc đọc một giá trị rồi tùy tiện coi đó là một key mới mà không thiết kế phù hợp với quy tắc script và Cluster. Khai báo khóa rõ ràng giúp điều hướng, kiểm tra slot và hiểu phạm vi tác động.
+Do not assemble a hidden key name from payload data or read a value and arbitrarily treat it as a new key without designing for script and Cluster rules. Explicit key declarations enable routing, slot checking, and understanding impact scope.
 
-## 9. EVALSHA và bộ nhớ đệm script
+## 9. `EVALSHA` and the Script Cache
 
-`SCRIPT LOAD` nạp script và trả SHA. Sau đó `EVALSHA` gửi SHA thay vì gửi lại toàn bộ nội dung. Đây là tối ưu truyền và tái sử dụng script, không phải một dạng transaction mạnh hơn `EVAL`.
+`SCRIPT LOAD` loads a script and returns its SHA. Afterward `EVALSHA` sends the SHA instead of resending the entire body. This is a transmission optimization and script reuse mechanism, not a stronger form of transaction than `EVAL`.
 
-Với Jedis, một mô hình fallback cho lỗi thiếu script:
+With Jedis, a fallback pattern for missing-script errors:
 
 ```java
 try {
@@ -333,108 +333,108 @@ try {
 }
 ```
 
-Ví dụ cần import ngoại lệ tương ứng từ Jedis. Chỉ fallback theo lỗi `NOSCRIPT` cụ thể. Không bắt mọi timeout rồi gọi `EVAL` lại, vì script trước có thể đã chạy và một thao tác như `INCR` sẽ bị áp dụng hai lần.
+The example requires importing the corresponding Jedis exception. Fall back only on the specific `NOSCRIPT` error. Do not catch every timeout and re-run `EVAL`, because the previous script may have already executed and an operation like `INCR` would be applied twice.
 
-Script cache không phải dữ liệu nghiệp vụ được bảo đảm tồn tại mãi. Restart, failover, thao tác quản trị hoặc cơ chế quản lý cache theo phiên bản có thể làm script không còn trên node cần thực thi.
+The script cache is not business data guaranteed to persist forever. Restarts, failovers, administrative operations, or versioned cache management can remove a script from the node that needs to execute it.
 
-Trong Cluster, cache gắn với node. Nạp script ở một node không đồng nghĩa mọi node có nó, và sau chuyển slot đích thực thi có thể thay đổi. Dùng cơ chế script của client hỗ trợ topology hoặc thực hiện fallback đúng node.
+In Cluster, the cache is per node. Loading a script on one node does not mean every node has it, and after slot migration the execution target can change. Use topology-aware script mechanisms in your client or perform per-node fallback properly.
 
-Nếu `EVALSHA` nằm trong pipeline, lỗi `NOSCRIPT` của một lệnh không cho phép gửi lại toàn bộ pipeline một cách mù quáng: những lệnh khác có thể đã thành công. Cần chọn chiến lược nạp trước, dùng `EVAL` phù hợp hoặc fallback riêng từng thao tác có theo dõi kết quả.
+If `EVALSHA` is inside a pipeline, a `NOSCRIPT` error on one command does not permit blindly resending the whole pipeline: other commands may have already succeeded. Choose a preloading strategy, use `EVAL` where appropriate, or fall back individually per operation with result tracking.
 
-## 10. Giới hạn trên Redis Cluster
+## 10. Limits on Redis Cluster
 
-Transaction nhiều khóa và script nhiều khóa phải tuân theo điều kiện cùng hash slot của Redis Cluster. Có thể dùng hash tag cho các khóa cùng một đơn vị nghiệp vụ:
+Multi-key transactions and multi-key scripts must obey Redis Cluster's same-hash-slot constraint. Hash tags can be used for keys belonging to the same business unit:
 
 ```text
 stock:{sku:815}
 reservation:{sku:815}:order-9001
 ```
 
-Phần `{sku:815}` làm hai khóa cùng slot. Một script có thể phối hợp chúng trong phạm vi được phép.
+The `{sku:815}` part places both keys in the same slot. A script can coordinate them within permitted bounds.
 
-Không gom toàn bộ dữ liệu bằng tag `{all}` chỉ để transaction nào cũng chạy được. Khi đó tải tập trung vào một slot và không tận dụng được khả năng phân tán của Cluster.
+Do not group all data under an `{all}` tag just so any transaction can run. Doing so concentrates all load onto one slot and loses Cluster's horizontal distribution.
 
-Pipeline khác với transaction ở điểm này. Một client Cluster có thể hỗ trợ pipeline định tuyến tới nhiều node, nhưng hành vi, thứ tự kết quả và API phụ thuộc thư viện. Không lấy một pipeline standalone trên một `Jedis` rồi suy ra nó tự xử lý mọi key ở nhiều slot.
+Pipelines differ from transactions here. A Cluster client may support pipelining routed across multiple nodes, though behavior, result ordering, and APIs depend on the library. Do not take a standalone pipeline on one `Jedis` and assume it automatically handles keys across multiple slots.
 
-Pipeline nhiều node cũng không tạo thứ tự toàn cục hay tính nguyên tử xuyên node. Nếu nghiệp vụ thật sự cần cập nhật các thực thể ở nhiều slot, cần đổi mô hình key hoặc thiết kế một quy trình phân tán có khả năng phục hồi và đối soát.
+A multi-node pipeline also does not create global ordering or cross-node atomicity. If business logic genuinely requires updating entities across multiple slots, change the key model or design a distributed workflow with recovery and reconciliation.
 
-## 11. Timeout và kết quả chưa rõ
+## 11. Timeouts and Unknown Outcomes
 
-Có ba kết quả cần phân biệt:
+Three outcomes must be distinguished:
 
 ```text
-Đã biết thành công
-Đã biết không thực thi hoặc thất bại theo hợp đồng
-Chưa rõ kết quả do mất kết nối hoặc timeout
+Known succeeded
+Known not executed or failed per contract
+Unknown outcome due to disconnect or timeout
 ```
 
-Một client timeout sau khi gửi `EXEC` không chứng minh transaction chưa chạy. Một lời gọi Lua timeout cũng không có nghĩa script đã bị hủy. Pipeline mất phản hồi có thể đã áp dụng một phần hoặc toàn bộ các lệnh.
+A client timeout after sending `EXEC` does not prove the transaction did not run. A Lua call timing out also does not mean the script was aborted. A pipeline whose response was lost may have applied part or all of its commands.
 
-Với thao tác không idempotent như tăng số dư hoặc thêm một công việc, retry cần có ID thao tác và cách nhận ra yêu cầu đã được áp dụng. Có thể thiết kế một script kiểm tra operation ID, cập nhật nghiệp vụ và ghi dấu trong cùng phạm vi Redis, nếu các khóa và miền lỗi được xử lý đúng.
+For non-idempotent operations like incrementing a balance or adding a job, retries need an operation ID and a way to recognize that the request was already applied. You can design a script that checks the operation ID, updates business state, and records a marker within the same Redis scope, provided keys and error paths are handled properly.
 
-Thời gian giữ dấu chống lặp phải bao phủ cửa sổ retry và replay. Hết TTL của dấu không có nghĩa một yêu cầu cũ sẽ không bao giờ xuất hiện lại.
+Deduplication marker retention must cover the retry and replay window. Marker TTL expiration does not mean an old request can never reappear.
 
-Bảng sau giúp chọn phản ứng:
+The table below helps choose a reaction:
 
-| Tình huống | Có thể retry ngay không? |
+| Scenario | Can You Retry Immediately? |
 |---|---|
-| WATCH làm EXEC hủy | Có thể thử lại với dữ liệu đọc mới và giới hạn retry |
-| NOSCRIPT trả về rõ ràng | Có thể nạp hoặc EVAL cùng script theo chiến lược |
-| Lỗi đối số trước khi thực thi | Sửa yêu cầu; retry nguyên trạng thường vô ích |
-| WRONGTYPE lúc EXEC hoặc script chạy | Điều tra trạng thái và phần đã có thể thay đổi |
-| Timeout sau khi gửi lệnh ghi | Cần idempotency hoặc đối soát trước khi quyết định |
-| Pipeline mất kết nối | Theo dõi từng thao tác, không giả định mọi lệnh đều chưa chạy |
+| `WATCH` aborts `EXEC` | May retry with fresh read data and a retry limit |
+| Explicit `NOSCRIPT` returned | May load or `EVAL` the same script per strategy |
+| Argument error before execution | Fix the request; retrying as-is is usually futile |
+| `WRONGTYPE` during `EXEC` or script execution | Investigate state and what may already have changed |
+| Timeout after sending write command | Need idempotency or reconciliation before deciding |
+| Pipeline loses connection | Track each operation; do not assume all commands did not run |
 
-## 12. Lua phải ngắn và có giới hạn
+## 12. Lua Scripts Must Be Short and Bounded
 
-Trong lúc script thực thi, các client khác không được xen lệnh vào giữa các bước của nó. Tính chất này hữu ích cho cập nhật nguyên tử nhưng có thể làm tăng độ trễ của toàn node nếu script chạy lâu.
+While a script executes, other clients cannot interleave commands between its steps. This property is useful for atomic updates, yet it can increase latency across the entire node if the script runs long.
 
-Không đưa vòng lặp không giới hạn, quét toàn bộ dữ liệu hoặc xử lý payload lớn tùy ý vào script phục vụ request. Hạn chế số khóa, số phần tử và số byte đầu vào theo hợp đồng.
+Do not put unbounded loops, full-dataset scans, or arbitrary large-payload processing into request-serving scripts. Bound key counts, element counts, and input byte sizes by contract.
 
-Đo thời gian script trong điều kiện dữ liệu xấu nhất có thể xuất hiện hợp lệ, không chỉ trên một khóa nhỏ. Việc có timeout phía Java không tạo cơ chế rollback hay dừng script theo ý caller.
+Measure script runtime under worst-case valid data conditions, not just on one small key. Having a Java-side timeout does not create a rollback mechanism or stop the script at the caller's command.
 
-Lua không gọi trực tiếp API HTTP hoặc tham gia transaction của một cơ sở dữ liệu bên ngoài như một phần nguyên tử của Redis. Nếu nghiệp vụ cần Redis và cơ sở dữ liệu cùng thay đổi, phải thiết kế ranh giới bằng outbox, idempotency, workflow bù hoặc một cơ chế thích hợp khác.
+Lua cannot directly call HTTP APIs or join an external database transaction as an atomic part of Redis. If business logic requires both Redis and a database to change together, design the boundary using outbox, idempotency, compensating workflows, or another suitable mechanism.
 
-## 13. Connection và thread safety của workflow
+## 13. Connections and Workflow Thread Safety
 
-Pipeline hoặc transaction có trạng thái phải thuộc một phạm vi sử dụng rõ ràng. Với JedisPool, mượn connection cho toàn bộ workflow rồi trả sau khi đã hoàn tất gửi, đọc kết quả và cleanup.
+Stateful pipelines or transactions must belong to an explicit usage scope. With `JedisPool`, borrow a connection for the entire workflow and return it after finishing sending, reading results, and cleanup.
 
-Với Lettuce, việc connection hỗ trợ concurrent use cho lệnh thường không có nghĩa có thể tự do chia sẻ transaction, WATCH hoặc chế độ flush thủ công giữa các request. Dùng connection riêng hoặc cơ chế quản lý của framework bảo đảm cô lập.
+With Lettuce, the fact that a connection supports concurrent use for regular commands does not mean transactions, `WATCH`, or manual flush mode can be freely shared across requests. Use a dedicated connection or framework-managed mechanism that guarantees isolation.
 
-Không trả lease trước khi một future dùng connection hoàn tất. Không đưa cùng một đối tượng transaction hoặc pipeline cho nhiều thread queue lệnh tùy ý rồi mong thứ tự nghiệp vụ giữ nguyên.
+Do not return a lease before a future using that connection completes. Do not pass the same transaction or pipeline object to multiple threads to queue commands arbitrarily and expect business ordering to hold.
 
-Nếu framework như Spring Data Redis quản lý connection, dùng API transaction, pipeline hoặc script theo phạm vi mà framework cung cấp. Không trộn một connection tự tạo với một callback được framework cấp rồi giả định chúng cùng một phiên Redis.
+If a framework such as Spring Data Redis manages connections, use the transaction, pipeline, or script APIs within the scope the framework provides. Do not mix a manually created connection with a framework-provided callback and assume they share the same Redis session.
 
-## 14. Chọn kỹ thuật theo bài toán
+## 14. Choosing a Technique by Problem
 
-| Bài toán | Lựa chọn thường phù hợp |
+| Problem | Commonly Suitable Choice |
 |---|---|
-| Đọc nhiều key độc lập | Pipeline hoặc API async có giới hạn |
-| Ghi nhiều bản cache không cần nguyên tử chung | Pipeline theo batch có giới hạn |
-| Tăng một trường số | Lệnh nguyên tử như INCR hoặc HINCRBY |
-| Thiết lập giá trị và TTL | Một lệnh hỗ trợ TTL khi đáp ứng yêu cầu |
-| Thực thi một tập lệnh đã biết và không bị xen | MULTI/EXEC, kiểm tra lỗi từng kết quả |
-| Đọc trong Java rồi ghi nếu không bị đổi | WATCH với retry có giới hạn |
-| Đọc–kiểm tra–ghi trên Redis trong một lần gọi | Lua ngắn, đầu vào và phạm vi rõ |
-| Cập nhật xuyên nhiều slot hoặc hệ thống ngoài Redis | Thiết kế dữ liệu hoặc workflow phân tán phù hợp |
+| Read many independent keys | Pipeline or bounded async API |
+| Write many cache entries without joint atomicity | Bounded-batch pipeline |
+| Increment a numeric field | Atomic command such as `INCR` or `HINCRBY` |
+| Set a value and TTL | Single command supporting TTL when requirements fit |
+| Execute a known set of commands without interleaving | `MULTI`/`EXEC`, inspecting every result for errors |
+| Read in Java then write if unchanged | `WATCH` with bounded retries |
+| Read–check–write on Redis in one call | Short Lua script with clear inputs and scope |
+| Updates across multiple slots or systems outside Redis | Appropriate data modeling or distributed workflow |
 
-Đừng chọn Lua chỉ vì nó có thể làm nhiều việc. Một script dài có thể khó kiểm thử, khó nâng cấp và tạo điểm nóng. Đừng chọn transaction chỉ vì tên gọi giống giao dịch cơ sở dữ liệu; cần hiểu rõ điều nó bảo đảm và điều nó không tự làm.
+Do not choose Lua just because it can do many things. A long script can be hard to test, hard to upgrade, and create hot spots. Do not choose transactions just because the name sounds like database transactions; understand what they guarantee and what they do not do automatically.
 
-## 15. Quan sát và kiểm chứng
+## 15. Observability and Verification
 
-Những số liệu có ích gồm kích thước batch, số byte gửi/nhận, độ trễ pipeline, số xung đột WATCH, số lần retry, thời gian script, lỗi `NOSCRIPT`, lỗi kiểu dữ liệu và số thao tác chưa rõ kết quả.
+Useful metrics include batch size, bytes sent/received, pipeline latency, `WATCH` conflict count, retry count, script duration, `NOSCRIPT` errors, data type errors, and unknown-outcome operation counts.
 
-Cần kiểm chứng các tình huống:
+Verify these scenarios:
 
-1. Một lệnh trong pipeline sai kiểu: các kết quả khác được xử lý đúng, không bị coi là rollback.
-2. Một lệnh transaction lỗi runtime: hệ thống phát hiện các thay đổi khác vẫn có thể đã xảy ra.
-3. Hai client cùng cập nhật khóa được WATCH: một lượt bị hủy và retry đọc lại dữ liệu mới.
-4. Ngắt kết nối sau khi gửi EXEC: ứng dụng không áp dụng lại một tác dụng phụ không idempotent một cách mù quáng.
-5. Lua nhận TTL không hợp lệ: bị từ chối trước bước tăng bộ đếm.
-6. Script không có trong cache: fallback theo NOSCRIPT chạy đúng node.
-7. Một pipeline có EVALSHA thiếu script cùng các lệnh đã thành công: không retry toàn bộ batch gây lặp.
-8. Khóa script ở hai slot khác nhau: lỗi được phát hiện và thiết kế lại phạm vi dữ liệu.
-9. Batch hoặc script gần giới hạn hợp lệ: độ trễ của workload khác vẫn trong mức chấp nhận.
-10. Connection lỗi giữa workflow: không trả trạng thái transaction hoặc flush không rõ về đường dùng chung.
+1. One command in a pipeline has the wrong type: other results are handled properly, not treated as rolled back.
+2. One transaction command hits a runtime error: the system detects that other changes may still have occurred.
+3. Two clients simultaneously update a `WATCH`ed key: one attempt aborts and retries with a fresh read.
+4. Disconnect after sending `EXEC`: the application does not blindly reapply a non-idempotent side effect.
+5. Lua receives an invalid TTL: rejected before incrementing the counter.
+6. Script missing from cache: fallback on `NOSCRIPT` runs against the right node.
+7. A pipeline contains an `EVALSHA` missing the script alongside already-succeeded commands: does not retry the whole batch causing duplicates.
+8. Script keys reside in two different slots: error is caught and data scope is redesigned.
+9. Batch or script near valid limits: other workloads' latency stays within acceptable bounds.
+10. Connection fails mid-workflow: unknown transaction or flush state is never returned to the shared path.
 
-Pipeline tối ưu cách trao đổi lệnh; transaction bảo vệ một tập lệnh khỏi sự xen giữa; Lua đưa logic có điều kiện vào Redis. Khi giữ rõ ba vai trò này, kiểm tra từng kết quả và thiết kế cho timeout chưa rõ, mã Java có thể vừa nhanh vừa phản ánh đúng cam kết dữ liệu của hệ thống.
+Pipelining optimizes command exchange; transactions protect a set of commands from interleaving; Lua moves conditional logic into Redis. Keeping these three roles clear, checking every individual result, and designing for unknown timeouts lets Java code be both fast and faithful to the system's data guarantees.

@@ -1,12 +1,12 @@
-# Cross-cluster search và cấu hình remote cluster
+# Cross-Cluster Search and Remote Cluster Configuration
 
-Cross-cluster search (CCS) cho phép một cluster Elasticsearch truy vấn dữ liệu đang nằm trên cluster khác mà không phải sao chép toàn bộ index về local. Cluster gửi truy vấn được gọi là **local cluster**; cluster chứa dữ liệu được truy vấn là **remote cluster**. Local cluster mở kết nối đến remote cluster, định danh nó bằng một alias, gửi truy vấn đến các shard phù hợp rồi tổng hợp kết quả để trả về client.
+Cross-cluster search (CCS) enables one Elasticsearch cluster to query data stored on other clusters without copying entire indices locally. The cluster sending the query is called the **local cluster**; the cluster holding the queried data is the **remote cluster**. The local cluster opens a connection to the remote cluster, identifies it with an alias, sends the query to eligible shards, and aggregates results to return to the client.
 
-CCS hữu ích khi tổ chức chia dữ liệu theo khu vực, môi trường hoặc nhóm nghiệp vụ nhưng vẫn cần một điểm truy vấn thống nhất. Ví dụ, một cluster analytics có thể tìm log từ cluster production ở nhiều vùng, trong khi dữ liệu vẫn được quản lý tại từng cluster nguồn. Để triển khai an toàn, cần cấu hình remote cluster connection, network transport, TLS, quyền cross-cluster API key, cách xử lý remote cluster không khả dụng và giám sát kết quả tìm kiếm một phần.
+CCS is useful when an organization separates data by region, environment, or business unit while still needing a unified query point. For example, an analytics cluster can search logs from production clusters across multiple regions while data remains managed at each source cluster. For safe deployment, you must configure remote cluster connections, network transport, TLS, cross-cluster API key permissions, unavailable remote cluster handling, and partial search result monitoring.
 
-## 1. Kiến trúc Cross-cluster search
+## 1. Cross-cluster search architecture
 
-Trong CCS, client gửi request đến local cluster. Local cluster phân tích tên index có chứa alias remote, gửi phần truy vấn tương ứng đến remote cluster, nhận kết quả và kết hợp với dữ liệu local hoặc các remote cluster khác.
+In CCS, the client sends a request to the local cluster. The local cluster parses index names containing a remote alias, dispatches the corresponding query portion to the remote cluster, receives results, and merges them with local data or other remote clusters.
 
 ```mermaid
 flowchart TD
@@ -22,88 +22,88 @@ flowchart TD
     M --> C
 ```
 
-Local cluster giữ vai trò điều phối và trả response. Document vẫn nằm trên remote cluster; CCS không tạo bản sao index và không thay thế backup hoặc replication. Vì vậy, khi remote cluster mất kết nối, local cluster không thể tự truy vấn dữ liệu đang nằm ở đó.
+The local cluster acts as coordinator and returns the response. Documents stay on the remote cluster; CCS does not create index copies and does not replace backup or replication. Consequently, when a remote cluster loses connectivity, the local cluster cannot query the data stored there on its own.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Local cluster | Nhận request, xác định remote alias, điều phối truy vấn và tổng hợp kết quả |
-| Remote cluster | Lưu index/data stream và thực thi phần truy vấn trên shard của mình |
-| Remote cluster alias | Tên logic được dùng trong biểu thức `alias:index-pattern` |
-| Remote cluster client node | Node có role `remote_cluster_client`, tham gia duy trì kết nối remote |
-| Transport connection | Kênh node-to-node dùng cho remote cluster communication; thường dùng transport port, mặc định `9300` |
+| Local cluster | Receives requests, resolves remote aliases, coordinates queries, and aggregates results |
+| Remote cluster | Stores indices/data streams and executes its portion of the query on its shards |
+| Remote cluster alias | Logical name used in the `alias:index-pattern` expression |
+| Remote cluster client node | Node with the `remote_cluster_client` role that participates in maintaining remote connections |
+| Transport connection | Node-to-node channel used for remote cluster communication; typically uses the transport port, default `9300` |
 
-Không nhầm transport connection với HTTP endpoint mà ứng dụng dùng để gọi Search API. Client thường gửi HTTP đến local cluster (mặc định port `9200`); local cluster dùng transport protocol để giao tiếp với remote cluster.
+Do not confuse the transport connection with the HTTP endpoint applications use to call the Search API. Clients normally send HTTP to the local cluster (default port `9200`); the local cluster uses the transport protocol to communicate with the remote cluster.
 
-## 2. Điều kiện và role cần có
+## 2. Prerequisites and required roles
 
-Trước khi cấu hình CCS, xác nhận các điều kiện sau:
+Before configuring CCS, verify the following prerequisites:
 
-- Hai cluster có thể giao tiếp qua transport network và firewall cho phép kết nối cần thiết.
-- Cluster name và node identity được cấu hình đúng; remote alias là tên logic duy nhất trong local cluster.
-- Local cluster có node mang role `remote_cluster_client` để thiết lập remote connection.
-- Transport TLS và cơ chế xác thực giữa hai cluster được cấu hình theo security model của phiên bản Elasticsearch.
-- Phiên bản local và remote nằm trong ma trận tương thích Cross-cluster search. Thông thường local cluster phải bằng hoặc mới hơn remote cluster; cần đối chiếu ma trận phiên bản cụ thể trước khi nâng cấp hoặc kết nối cluster khác major.
-- User hoặc API key dùng cho CCS chỉ có quyền đọc đúng index/data stream cần truy vấn.
+- Both clusters can communicate over the transport network and firewalls allow the necessary connections.
+- Cluster names and node identities are configured properly; the remote alias is a unique logical name within the local cluster.
+- The local cluster has nodes carrying the `remote_cluster_client` role to establish remote connections.
+- Transport TLS and authentication between the two clusters are configured per the Elasticsearch version's security model.
+- Local and remote versions fall within the Cross-cluster search compatibility matrix. Typically, the local cluster must be at the same version or newer than the remote cluster; check the specific version matrix before upgrading or connecting across major versions.
+- Users or API keys used for CCS only have read permissions on the exact indices/data streams being queried.
 
-Kiểm tra node roles:
+Check node roles:
 
 ```http
 GET _cat/nodes?v&h=name,ip,node.role,master
 GET _nodes?filter_path=nodes.*.name,nodes.*.roles
 ```
 
-Nếu dùng coordinating-only node làm cổng search riêng, node đó cũng cần role `remote_cluster_client` để khởi tạo kết nối remote. Ví dụ cấu hình một coordinating node có remote cluster client role:
+If using a coordinating-only node as a dedicated search gateway, that node also needs the `remote_cluster_client` role to initiate remote connections. Example configuration for a coordinating node with the remote cluster client role:
 
 ```yaml
 node.name: es-search-coord-01
 node.roles: [ remote_cluster_client ]
 ```
 
-Node này vẫn thực hiện coordinating role mặc định, nhưng không lưu data shard hoặc giữ master role. Nếu node cần thêm role khác, khai báo các role cần thiết trong cùng danh sách. Trong cluster nhỏ, có thể gán `remote_cluster_client` cho node hiện có thay vì tạo một pool riêng.
+This node still performs the default coordinating role, without storing data shards or holding the master role. If the node needs additional roles, list all required roles in the same list. In smaller clusters, you can assign `remote_cluster_client` to existing nodes rather than creating a dedicated pool.
 
-Nếu load balancer có thể gửi CCS request đến nhiều coordinating node, hãy bảo đảm mọi node có thể nhận loại request này đều có `remote_cluster_client`, hoặc định tuyến CCS traffic riêng đến một pool đã được cấu hình role đó. Nếu chỉ một số node có role, request đi vào node không có role phù hợp có thể không sử dụng được remote connection như mong đợi.
+If a load balancer can route CCS requests across multiple coordinating nodes, ensure every node capable of receiving these requests has `remote_cluster_client`, or route CCS traffic separately to a pool configured with that role. If only some nodes hold the role, requests landing on nodes without the proper role may fail to use remote connections as expected.
 
-## 3. Chọn chế độ kết nối: sniff hoặc proxy
+## 3. Choosing connection mode: sniff or proxy
 
-Elasticsearch hỗ trợ hai chế độ kết nối remote cluster phổ biến:
+Elasticsearch supports two common remote cluster connection modes:
 
-| Chế độ | Cách hoạt động | Yêu cầu mạng | Trường hợp phù hợp |
+| Mode | How it works | Network requirements | Suitable use cases |
 |---|---|---|---|
-| `sniff` | Dùng seed node để khám phá các node của remote cluster, sau đó kết nối trực tiếp đến các node phù hợp | Local remote-cluster client node phải truy cập được transport endpoint của các node remote được khám phá | Mạng nội bộ thông suốt giữa các node, ít NAT hoặc firewall phức tạp |
-| `proxy` | Gửi kết nối qua một proxy transport chuyên dụng đến remote cluster | Local cluster chỉ cần truy cập proxy endpoint; proxy phải hỗ trợ giao thức remote cluster của Elasticsearch | Mạng phân vùng, NAT, Kubernetes hoặc môi trường không thể mở kết nối trực tiếp đến mọi remote node |
+| `sniff` | Uses seed nodes to discover remote cluster nodes, then connects directly to eligible nodes | Local remote-cluster client nodes must be able to reach transport endpoints of discovered remote nodes | Flat internal networks between nodes without complex NAT or firewalls |
+| `proxy` | Routes connections through a dedicated transport proxy to the remote cluster | Local cluster only needs access to the proxy endpoint; the proxy must support Elasticsearch's remote cluster protocol | Partitioned networks, NAT, Kubernetes, or environments unable to connect directly to every remote node |
 
-`sniff` là chế độ mặc định trong cấu hình thông thường. `proxy` không phải HTTP reverse proxy thông thường; proxy phải được thiết kế để chuyển tiếp giao thức transport remote cluster của Elasticsearch.
+`sniff` is the default mode in standard configurations. `proxy` is not an ordinary HTTP reverse proxy; the proxy must be designed to forward Elasticsearch's remote cluster transport protocol.
 
 ### Sniff mode
 
-Với sniff mode, `seeds` là danh sách địa chỉ transport của một số node remote dùng để bắt đầu khám phá cluster. Sau khi kết nối, local cluster có thể nhận danh sách node phù hợp và mở các kết nối cần thiết. Vì vậy, chỉ mở firewall đến một seed node là chưa đủ nếu các node được khám phá không thể truy cập từ local cluster.
+In sniff mode, `seeds` is a list of transport addresses for a few remote nodes used to initiate cluster discovery. After connecting, the local cluster can obtain the list of eligible nodes and open required connections. Therefore, opening firewall rules only to one seed node is insufficient if discovered nodes are unreachable from the local cluster.
 
-Ví dụ các seed endpoint:
+Example seed endpoints:
 
 ```text
 remote-es-01.example.internal:9300
 remote-es-02.example.internal:9300
 ```
 
-Không dùng địa chỉ HTTP `https://...:9200` làm seed. Đây là địa chỉ transport, không phải REST API endpoint.
+Do not use HTTP addresses like `https://...:9200` as seeds. These are transport addresses, not REST API endpoints.
 
 ### Proxy mode
 
-Proxy mode dùng một địa chỉ proxy transport:
+Proxy mode uses a transport proxy address:
 
 ```text
 ccs-proxy.example.internal:9400
 ```
 
-Proxy cần chuyển tiếp kết nối đến remote cluster theo giao thức và yêu cầu của Elasticsearch. Hãy kiểm tra phiên bản proxy, khả năng route đến remote nodes, TLS và timeout. Một load balancer HTTP chỉ chuyển tiếp request REST sẽ không đáp ứng yêu cầu này.
+The proxy must forward connections to the remote cluster according to Elasticsearch's protocol and requirements. Verify proxy version, routing capability to remote nodes, TLS, and timeouts. An HTTP load balancer that only forwards REST requests will not meet this requirement.
 
-## 4. Cấu hình remote cluster bằng Cluster Settings API
+## 4. Configuring a remote cluster via Cluster Settings API
 
-Remote cluster có thể được cấu hình động bằng Cluster Settings API. Cách này thuận tiện khi muốn thêm, sửa hoặc gỡ kết nối mà không chỉnh file cấu hình rồi restart node.
+Remote clusters can be configured dynamically using the Cluster Settings API. This is convenient when adding, modifying, or removing connections without editing configuration files and restarting nodes.
 
-Ví dụ thêm remote cluster `logs_eu` bằng sniff mode:
+Example adding remote cluster `logs_eu` in sniff mode:
 
 ```http
 PUT _cluster/settings
@@ -118,9 +118,9 @@ PUT _cluster/settings
 }
 ```
 
-`logs_eu` là alias do local cluster đặt. Alias này sẽ xuất hiện trong tên index khi tìm kiếm, ví dụ `logs_eu:logs-*`. Dùng tên dễ hiểu, ổn định và không trùng alias của remote cluster khác.
+`logs_eu` is the alias defined by the local cluster. This alias appears in index names when searching, such as `logs_eu:logs-*`. Use clear, stable names that do not collide with other remote cluster aliases.
 
-Nếu cần khai báo rõ chế độ sniff:
+If you need to explicitly declare sniff mode:
 
 ```http
 PUT _cluster/settings
@@ -134,7 +134,7 @@ PUT _cluster/settings
 }
 ```
 
-Với proxy mode:
+For proxy mode:
 
 ```http
 PUT _cluster/settings
@@ -147,19 +147,19 @@ PUT _cluster/settings
 }
 ```
 
-Không cấu hình `seeds` và `proxy_address` như hai nguồn kết nối đồng thời cho cùng alias. Chọn một mode phù hợp với topology mạng và giữ các setting nhất quán.
+Do not configure `seeds` and `proxy_address` as two concurrent connection sources for the same alias. Choose one mode suited to your network topology and keep settings consistent.
 
-### Persistent và transient settings
+### Persistent and transient settings
 
-`persistent` settings được lưu trong cluster state và còn hiệu lực sau khi cluster restart. `transient` settings chỉ tồn tại tạm thời và có thể bị mất khi cluster restart hoặc khi bị thay thế bởi thay đổi cấu hình khác. Với cấu hình remote cluster production, thường nên dùng `persistent` để tránh mất kết nối sau restart.
+`persistent` settings are stored in the cluster state and survive cluster restarts. `transient` settings are temporary and can be lost on cluster restart or overwritten by other configuration changes. For production remote cluster configurations, generally use `persistent` to avoid losing connections after restarts.
 
-Xem setting hiện tại:
+View current settings:
 
 ```http
 GET _cluster/settings?include_defaults=true&flat_settings=true
 ```
 
-Gỡ một remote cluster khỏi cấu hình bằng cách đặt các setting tương ứng về `null`:
+Remove a remote cluster from configuration by setting the corresponding settings to `null`:
 
 ```http
 PUT _cluster/settings
@@ -172,15 +172,15 @@ PUT _cluster/settings
 }
 ```
 
-Nếu alias đang dùng proxy mode, gỡ `cluster.remote.<alias>.proxy_address` thay cho `seeds`. Trước khi xóa cấu hình, xác nhận không còn dashboard, query template hoặc ứng dụng phụ thuộc alias đó.
+If the alias uses proxy mode, unset `cluster.remote.<alias>.proxy_address` instead of `seeds`. Before removing a configuration, confirm that no dashboards, query templates, or applications still depend on that alias.
 
-## 5. Bảo mật remote connection bằng cross-cluster API key
+## 5. Securing remote connections with cross-cluster API keys
 
-Khi security được bật, remote cluster phải xác thực local cluster trước khi cho phép truy vấn. Với mô hình cross-cluster API key được hỗ trợ ở các phiên bản Elasticsearch hiện đại, API key được tạo trên **remote cluster** và lưu dưới dạng secure setting ở local cluster.
+When security is enabled, the remote cluster must authenticate the local cluster before allowing queries. With the cross-cluster API key model supported in modern Elasticsearch versions, the API key is created on the **remote cluster** and stored as a secure setting on the local cluster.
 
-### Bước 1: Tạo API key trên remote cluster
+### Step 1: Create the API key on the remote cluster
 
-Trên remote cluster, tạo cross-cluster API key với quyền search giới hạn vào index cần chia sẻ:
+On the remote cluster, create a cross-cluster API key with search privileges scoped to the indices to share:
 
 ```http
 POST _security/cross_cluster/api_key
@@ -196,71 +196,71 @@ POST _security/cross_cluster/api_key
 }
 ```
 
-Response trả về thông tin API key, bao gồm giá trị `encoded`. Đây là credential mà local cluster dùng cho remote connection. Hãy lưu giá trị đó ngay vào secret manager hoặc quy trình triển khai bảo mật; không ghi vào Git, ticket hay log.
+The response returns API key details, including the `encoded` value. This is the credential the local cluster uses for the remote connection. Store that value immediately in a secret manager or secure deployment process; never write it to Git, tickets, or logs.
 
-Quyền trong API key phải giới hạn theo index pattern và hành động cần thiết. Không dùng credential của superuser hoặc API key có quyền rộng cho CCS chỉ đọc.
+Permissions in the API key must be restricted to the necessary index patterns and actions. Never use superuser credentials or overly broad API keys for read-only CCS.
 
-### Bước 2: Lưu credential trong local Elasticsearch keystore
+### Step 2: Store the credential in the local Elasticsearch keystore
 
-Trên các node local có role `remote_cluster_client`, thêm secure setting theo alias:
+On local nodes with the `remote_cluster_client` role, add the secure setting keyed by alias:
 
 ```bash
 bin/elasticsearch-keystore add cluster.remote.logs_eu.credentials
 ```
 
-Khi CLI yêu cầu, nhập giá trị `encoded` nhận từ remote cluster. Secure setting này là dữ liệu riêng của từng node; không giả định Elasticsearch tự đồng bộ file keystore sang các node khác. Hãy dùng automation để phân phối credential tới tất cả node có thể thiết lập remote connection.
+When prompted by the CLI, enter the `encoded` value received from the remote cluster. This secure setting is node-local data; do not assume Elasticsearch automatically syncs keystore files to other nodes. Use automation to distribute credentials to every node capable of establishing remote connections.
 
-Sau khi cập nhật keystore, reload secure settings nếu phiên bản và setting hỗ trợ:
+After updating the keystore, reload secure settings if the version and setting support it:
 
 ```http
 POST _nodes/reload_secure_settings
 ```
 
-Nếu keystore được bảo vệ bằng password, cung cấp password theo cơ chế an toàn của môi trường. Kiểm tra response của từng node để xác nhận reload thành công.
+If the keystore is password-protected, supply the password via your environment's secure mechanism. Inspect each node's response to confirm a successful reload.
 
-### Bước 3: Xác minh TLS và quyền truy cập
+### Step 3: Verify TLS and access permissions
 
-Transport connection cần được bảo vệ bằng TLS và xác thực theo security configuration của hai cluster. Cấu hình trust CA đúng, certificate SAN khớp với hostname/IP được dùng trong kết nối và đồng bộ thời hạn certificate. Không tắt certificate verification để xử lý lỗi handshake.
+Transport connections must be protected by TLS and authenticated according to both clusters' security configurations. Configure proper CA trust, ensure certificate SANs match the hostnames/IPs used in connections, and align certificate lifetimes. Never disable certificate verification to work around handshake errors.
 
-Cross-cluster API key giới hạn quyền truy cập dữ liệu; TLS bảo vệ kênh truyền và xác thực endpoint. Hai lớp này bổ sung cho nhau, không thay thế nhau.
+Cross-cluster API keys restrict data access privileges; TLS protects the transport channel and authenticates endpoints. These two layers complement each other rather than replacing one another.
 
-Nếu đang dùng mô hình certificate-based remote cluster security của phiên bản cũ, hãy theo đúng tài liệu phiên bản đó và kế hoạch nâng cấp sang mô hình cross-cluster API key khi phù hợp. Không trộn cấu hình của hai mô hình nếu chưa xác định rõ security mode đang được cluster sử dụng.
+If you are using the older certificate-based remote cluster security model, follow that version's documentation and plan an upgrade to the cross-cluster API key model when appropriate. Do not mix configurations from both models without clearly verifying which security mode the cluster uses.
 
-## 6. Kiểm tra remote cluster connection
+## 6. Verifying remote cluster connections
 
-Sau khi cấu hình, dùng API remote info để xem trạng thái kết nối:
+After configuration, use the remote info API to inspect connection status:
 
 ```http
 GET _remote/info
 ```
 
-Response cung cấp thông tin theo từng alias, thường gồm:
+The response provides per-alias details, typically including:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `connected` | Local cluster đã thiết lập được kết nối remote hay chưa |
-| `mode` | Chế độ `sniff` hoặc `proxy` |
-| `seeds` | Danh sách seed node nếu dùng sniff mode |
-| `proxy_address` | Địa chỉ proxy nếu dùng proxy mode |
-| `num_nodes_connected` | Số remote node đang kết nối |
-| `skip_unavailable` | Cách xử lý khi remote cluster không khả dụng |
+| `connected` | Whether the local cluster has established the remote connection |
+| `mode` | `sniff` or `proxy` mode |
+| `seeds` | List of seed nodes if using sniff mode |
+| `proxy_address` | Proxy address if using proxy mode |
+| `num_nodes_connected` | Number of connected remote nodes |
+| `skip_unavailable` | Behavior when the remote cluster is unavailable |
 
-Các trường cụ thể có thể khác theo phiên bản và mode. Nếu `connected` là `false`, kiểm tra network, transport TLS, remote cluster availability, API key và node role trước khi chạy truy vấn nghiệp vụ.
+Specific fields may vary by version and mode. If `connected` is `false`, check networking, transport TLS, remote cluster availability, the API key, and node roles before running business queries.
 
-Kiểm tra thêm cluster settings và node roles:
+Also inspect cluster settings and node roles:
 
 ```http
 GET _cluster/settings?include_defaults=true&flat_settings=true
 GET _cat/nodes?v&h=name,ip,node.role,master
 ```
 
-Kết nối `connected: true` chỉ chứng minh remote connection đang hoạt động tại thời điểm kiểm tra. Nó không chứng minh mọi index đã được cấp quyền, mapping tương thích hoặc truy vấn sẽ trả về đủ dữ liệu.
+A `connected: true` status only proves the remote connection was active at the time of inspection. It does not prove every index is authorized, mappings are compatible, or queries will return complete data.
 
-## 7. Truy vấn dữ liệu từ remote cluster
+## 7. Querying data from remote clusters
 
-Sau khi remote alias được cấu hình, dùng cú pháp `cluster_alias:index_pattern` trong Search API.
+Once the remote alias is configured, use the `cluster_alias:index_pattern` syntax in the Search API.
 
-Ví dụ tìm log trên remote cluster `logs_eu`:
+Example searching logs on remote cluster `logs_eu`:
 
 ```http
 GET logs_eu:logs-*/_search
@@ -279,7 +279,7 @@ GET logs_eu:logs-*/_search
 }
 ```
 
-Có thể truy vấn local index và remote index trong cùng request:
+You can query local and remote indices in the same request:
 
 ```http
 GET orders-local,logs_eu:logs-*,logs_us:logs-*/_search
@@ -295,7 +295,7 @@ GET orders-local,logs_eu:logs-*,logs_us:logs-*/_search
 }
 ```
 
-Có thể tìm trên tất cả remote cluster đã cấu hình bằng wildcard alias khi phù hợp:
+You can search across all configured remote clusters using a wildcard alias where appropriate:
 
 ```http
 GET *:logs-*/_search
@@ -308,11 +308,11 @@ GET *:logs-*/_search
 }
 ```
 
-Wildcard remote alias có thể mở rộng phạm vi truy vấn đến nhiều cluster. Hãy giới hạn index pattern và quyền API key để tránh truy vấn ngoài dự kiến hoặc tạo tải lớn trên nhiều cluster cùng lúc.
+Wildcard remote aliases can expand query scope to many clusters. Restrict index patterns and API key permissions to avoid unintended queries or generating heavy load across many clusters at once.
 
 ### Minimize round trips
 
-Search API có tham số `ccs_minimize_roundtrips` để điều chỉnh cách local cluster trao đổi với remote cluster:
+The Search API provides the `ccs_minimize_roundtrips` parameter to adjust how the local cluster communicates with remote clusters:
 
 ```http
 GET logs_eu:logs-*/_search?ccs_minimize_roundtrips=true
@@ -323,20 +323,20 @@ GET logs_eu:logs-*/_search?ccs_minimize_roundtrips=true
 }
 ```
 
-Khi bật, remote cluster có thể thực hiện thêm phần xử lý/fetch ở phía remote để giảm số lượt trao đổi mạng. Khi tắt, local cluster thực hiện quy trình nhiều giai đoạn hơn. Mặc định và trade-off cụ thể phụ thuộc phiên bản; hãy benchmark với query thực tế, số shard, kích thước kết quả và latency giữa các vùng.
+When enabled, the remote cluster can perform additional processing/fetching remotely to reduce network round trips. When disabled, the local cluster executes a more multi-phase process. Defaults and specific trade-offs depend on version; benchmark with realistic queries, shard counts, result sizes, and cross-region latency.
 
-## 8. Xử lý remote cluster không khả dụng
+## 8. Handling unavailable remote clusters
 
-Setting `cluster.remote.<alias>.skip_unavailable` xác định local cluster xử lý ra sao khi remote cluster không thể truy cập:
+The `cluster.remote.<alias>.skip_unavailable` setting determines how the local cluster behaves when a remote cluster is unreachable:
 
-| Giá trị | Hành vi | Khi phù hợp |
+| Value | Behavior | When appropriate |
 |---|---|---|
-| `false` | Search request thất bại nếu remote cluster cần thiết không khả dụng | Dữ liệu remote là bắt buộc, không chấp nhận kết quả thiếu |
-| `true` | Bỏ qua remote cluster không khả dụng và tiếp tục trả kết quả từ các nguồn còn truy cập được | Dashboard tổng hợp nhiều vùng, chấp nhận kết quả một phần |
+| `false` | Search request fails if the required remote cluster is unavailable | Remote data is mandatory; partial results are unacceptable |
+| `true` | Skips the unavailable remote cluster and continues returning results from reachable sources | Multi-region aggregate dashboards where partial results are acceptable |
 
-Giá trị mặc định thông thường là `false`. Cấu hình cần phản ánh yêu cầu nghiệp vụ, không chỉ mục tiêu giữ request thành công.
+The typical default value is `false`. Configuration should reflect business requirements rather than merely aiming to keep requests succeeding.
 
-Ví dụ bật skip cho remote cluster không bắt buộc:
+Example enabling skip for an optional remote cluster:
 
 ```http
 PUT _cluster/settings
@@ -347,9 +347,9 @@ PUT _cluster/settings
 }
 ```
 
-Khi dùng `skip_unavailable: true`, client phải nhận biết kết quả có thể thiếu dữ liệu. Search response có phần `_clusters` mô tả tổng số cluster, cluster thành công, bị bỏ qua, thất bại hoặc trả kết quả một phần. Ứng dụng nên kiểm tra các trường này cùng `timed_out` và `_shards.failed` trước khi hiển thị kết quả như dữ liệu đầy đủ.
+When using `skip_unavailable: true`, clients must recognize that results may be incomplete. The search response includes a `_clusters` section describing total clusters, and how many succeeded, were skipped, failed, or returned partial results. Applications should inspect these fields alongside `timed_out` and `_shards.failed` before presenting results as complete data.
 
-Ví dụ cấu trúc phần `_clusters` có thể có dạng:
+Example structure of the `_clusters` section:
 
 ```json
 {
@@ -362,58 +362,58 @@ Ví dụ cấu trúc phần `_clusters` có thể có dạng:
 }
 ```
 
-Đây là response minh họa. Tên trường và số liệu thực tế phụ thuộc tình huống truy vấn và phiên bản. Nếu nghiệp vụ cần dữ liệu đầy đủ từ tất cả vùng, không được bỏ qua cảnh báo `skipped`.
+This is an illustrative response. Exact field names and numbers depend on the query scenario and version. If the business requires complete data from all regions, do not ignore `skipped` warnings.
 
-## 9. Mapping, field capability và kết quả tổng hợp
+## 9. Mappings, field capabilities, and aggregated results
 
-CCS có thể truy vấn nhiều index từ nhiều cluster trong cùng một request. Nếu cùng một field có mapping khác nhau giữa các cluster, truy vấn hoặc aggregation có thể trả kết quả không đồng nhất hoặc thất bại.
+CCS can query multiple indices across multiple clusters in a single request. If the same field has different mappings across clusters, queries or aggregations can return inconsistent results or fail.
 
-Ví dụ `@timestamp` nên có cùng kiểu `date` hoặc `date_nanos` theo thiết kế; `status` nên có cùng kiểu `keyword`; field số dùng cho aggregation cần thống nhất kiểu dữ liệu. Nếu một cluster khai báo `customer_id` là `keyword`, cluster khác lại là `long`, truy vấn term hoặc aggregation trên field đó có thể gây lỗi hoặc cho kết quả khó diễn giải.
+For instance, `@timestamp` should consistently use `date` or `date_nanos` by design; `status` should consistently be `keyword`; numeric fields used for aggregations need consistent data types. If one cluster defines `customer_id` as `keyword` while another defines it as `long`, term queries or aggregations on that field can error out or yield hard-to-interpret results.
 
-Kiểm tra field capabilities trên các index local/remote:
+Check field capabilities across local/remote indices:
 
 ```http
 GET logs_eu:logs-*,logs_us:logs-*/_field_caps?fields=@timestamp,status,customer_id
 ```
 
-Field capabilities API cho biết kiểu field và khả năng search/aggregate trên các index được chọn. Hãy dùng kết quả này để phát hiện mapping conflict trước khi xây dashboard hoặc query template dùng chung.
+The Field Capabilities API shows field types and search/aggregation support across the selected indices. Use this output to detect mapping conflicts before building shared dashboards or query templates.
 
-Một số nguyên tắc:
+Guiding principles:
 
-- Chuẩn hóa mapping template và ingest pipeline giữa các cluster.
-- Giữ kiểu dữ liệu, analyzer, normalizer và tên field thống nhất.
-- Dùng field `keyword` cho filter/terms aggregation và field số cho phép tính số học.
-- Kiểm tra timezone, precision timestamp và cách chuẩn hóa dữ liệu trước khi so sánh kết quả liên vùng.
-- Tránh giả định cùng tên field luôn có cùng ngữ nghĩa trên mọi cluster.
+- Standardize mapping templates and ingest pipelines across clusters.
+- Keep data types, analyzers, normalizers, and field names consistent.
+- Use `keyword` fields for filters/terms aggregations and numeric fields for arithmetic operations.
+- Verify timezones, timestamp precision, and data normalization before comparing cross-region results.
+- Avoid assuming identical field names always carry identical semantics across every cluster.
 
-## 10. CCS khác gì Cross-cluster replication?
+## 10. How does CCS differ from Cross-cluster replication?
 
-CCS và Cross-cluster replication (CCR) đều liên quan đến nhiều cluster nhưng phục vụ mục tiêu khác nhau:
+CCS and Cross-cluster replication (CCR) both involve multiple clusters but serve different goals:
 
-| Tiêu chí | Cross-cluster search (CCS) | Cross-cluster replication (CCR) |
+| Criterion | Cross-cluster search (CCS) | Cross-cluster replication (CCR) |
 |---|---|---|
-| Mục đích | Truy vấn dữ liệu tại cluster nguồn | Sao chép dữ liệu từ leader index sang follower index |
-| Vị trí dữ liệu | Dữ liệu vẫn ở remote cluster | Có bản sao dữ liệu trên cluster follower |
-| Cách sử dụng | Search request với `alias:index` | Đọc từ follower index sau khi replication |
-| Phụ thuộc kết nối | Cần remote cluster connection khi truy vấn | Cần replication connection để đồng bộ dữ liệu |
-| Tình huống phù hợp | Search liên vùng, dashboard tổng hợp | Đọc gần local, disaster recovery hoặc phân phối dữ liệu |
+| Purpose | Query data at source clusters | Replicate data from a leader index to a follower index |
+| Data location | Data remains on the remote cluster | A copy of data exists on the follower cluster |
+| Usage | Search request with `alias:index` | Read from the follower index after replication |
+| Connectivity dependency | Requires remote cluster connection at query time | Requires replication connection to sync data |
+| Suitable scenarios | Cross-region search, aggregate dashboards | Local reads, disaster recovery, or data distribution |
 
-Nếu dashboard cần truy vấn trực tiếp dữ liệu mới nhất tại nhiều vùng và chấp nhận phụ thuộc network, CCS phù hợp. Nếu ứng dụng cần đọc dữ liệu tại local ngay cả khi remote cluster tạm thời mất kết nối, CCR có thể phù hợp hơn vì dữ liệu đã được sao chép trước đó. CCR có độ trễ replication và yêu cầu vận hành riêng; nó không phải cache tức thời.
+If dashboards need to query the latest data directly across multiple regions and can tolerate network dependency, CCS fits well. If applications must read data locally even when the remote cluster temporarily disconnects, CCR may be more suitable because data has already been replicated beforehand. CCR introduces replication lag and its own operational requirements; it is not an instant cache.
 
-## 11. Giám sát và xử lý sự cố CCS
+## 11. Monitoring and troubleshooting CCS
 
-Khi truy vấn remote thất bại hoặc chậm, điều tra theo các lớp:
+When remote queries fail or run slowly, investigate layer by layer:
 
-1. **Remote connection:** gọi `GET _remote/info`, xác nhận alias `connected`, mode và số node kết nối.
-2. **Node role:** kiểm tra local node có role `remote_cluster_client` và node đó có thể truy cập remote endpoint.
-3. **Network:** kiểm tra DNS, route, firewall, NAT, transport port và proxy nếu dùng proxy mode.
-4. **TLS:** xác nhận CA trust, certificate validity, SAN/hostname và transport TLS configuration ở cả hai cluster.
-5. **Authentication/authorization:** kiểm tra cross-cluster API key, thời hạn và quyền search trên index pattern; xác minh keystore trên mọi node liên quan.
-6. **Index và mapping:** xác nhận index/data stream tồn tại, đang mở và field capabilities tương thích.
-7. **Remote workload:** kiểm tra shard availability, search thread pool, CPU, heap và search latency trên remote cluster.
-8. **Partial response:** kiểm tra `_clusters`, `timed_out`, `_shards.failed` và `skip_unavailable` để xác định dữ liệu nào đã bị bỏ qua.
+1. **Remote connection:** call `GET _remote/info`, verify alias `connected` status, mode, and connected node count.
+2. **Node roles:** verify local nodes have the `remote_cluster_client` role and can reach remote endpoints.
+3. **Network:** check DNS, routing, firewalls, NAT, transport ports, and proxies if using proxy mode.
+4. **TLS:** verify CA trust, certificate validity, SAN/hostname matching, and transport TLS configurations on both clusters.
+5. **Authentication/authorization:** check the cross-cluster API key, expiration, and search permissions on index patterns; verify keystores on all relevant nodes.
+6. **Indices and mappings:** confirm indices/data streams exist, are open, and have compatible field capabilities.
+7. **Remote workload:** check shard availability, search thread pools, CPU, heap, and search latency on the remote cluster.
+8. **Partial responses:** inspect `_clusters`, `timed_out`, `_shards.failed`, and `skip_unavailable` to identify what data was omitted.
 
-Các API hỗ trợ chẩn đoán:
+Diagnostic APIs:
 
 ```http
 GET _remote/info
@@ -423,35 +423,35 @@ GET _cluster/health?pretty
 GET logs_eu:logs-*/_field_caps?fields=@timestamp,status
 ```
 
-Nếu `connected` là false, xử lý connection trước khi điều tra query DSL. Nếu connection hoạt động nhưng search báo lỗi authorization, kiểm tra API key và index privileges. Nếu request trả kết quả một phần, không chỉ nhìn số hit; cần xác định remote cluster hoặc shard nào không trả lời.
+If `connected` is false, resolve connectivity before investigating Query DSL. If the connection works but searches return authorization errors, inspect the API key and index privileges. If requests return partial results, do not look only at hit counts; identify which remote cluster or shard failed to respond.
 
-### Lỗi thường gặp
+### Common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Remote alias không xuất hiện trong `_remote/info` | Cấu hình cluster setting chưa được lưu hoặc sai alias | Kiểm tra persistent settings và tên alias |
-| `connected: false` | Transport network, TLS, API key hoặc node role có vấn đề | Kiểm tra từng lớp connection và reload secure settings |
-| Sniff mode kết nối seed được nhưng sau đó lỗi | Không truy cập được các remote node được khám phá | Mở network path đến các transport endpoint remote hoặc chuyển sang proxy mode phù hợp |
-| Proxy mode timeout | Proxy không hỗ trợ transport protocol hoặc route sai | Kiểm tra proxy transport, backend và timeout |
-| Search trả `security_exception` | API key thiếu quyền hoặc credential chưa được nạp | Kiểm tra cross-cluster API key và keystore trên các remote client node |
-| Search trả thiếu cluster | `skip_unavailable` bật và một remote cluster bị bỏ qua | Kiểm tra `_clusters`, remote info và quyết định nghiệp vụ về partial results |
-| Field/aggregation conflict | Mapping khác nhau giữa các cluster | Kiểm tra `_field_caps`, chuẩn hóa mapping và dữ liệu |
-| Query chậm dù kết nối ổn định | Remote shard chậm, query fan-out rộng hoặc network latency cao | Giới hạn index pattern, tối ưu query và đo latency từng cluster |
+| Remote alias missing from `_remote/info` | Cluster setting was not saved or alias is misspelled | Check persistent settings and alias name |
+| `connected: false` | Transport network, TLS, API key, or node role issue | Check each connection layer and reload secure settings |
+| Sniff mode connects to seed then fails | Discovered remote nodes are unreachable | Open network paths to remote transport endpoints or switch to proxy mode as appropriate |
+| Proxy mode times out | Proxy lacks transport protocol support or misroutes | Check transport proxy, backends, and timeouts |
+| Search returns `security_exception` | API key lacks privileges or credentials are not loaded | Check cross-cluster API key and keystores on remote client nodes |
+| Search returns missing clusters | `skip_unavailable` is enabled and a remote cluster was skipped | Inspect `_clusters`, remote info, and decide business policy on partial results |
+| Field/aggregation conflicts | Mappings differ across clusters | Check `_field_caps`, standardize mappings and data |
+| Slow queries despite stable connection | Slow remote shards, wide query fan-out, or high network latency | Narrow index patterns, optimize queries, and measure per-cluster latency |
 
-## 12. Checklist triển khai production
+## 12. Production deployment checklist
 
-- [ ] Xác định local cluster, remote cluster, alias và index pattern được chia sẻ.
-- [ ] Xác nhận phiên bản Elasticsearch nằm trong ma trận CCS compatibility.
-- [ ] Cấp role `remote_cluster_client` cho các node cần duy trì remote connection.
-- [ ] Chọn sniff hoặc proxy mode theo topology và firewall.
-- [ ] Mở transport network đúng phạm vi; không dùng HTTP port thay cho transport.
-- [ ] Cấu hình TLS, CA trust và certificate hostname validation.
-- [ ] Tạo cross-cluster API key trên remote cluster với quyền search tối thiểu.
-- [ ] Phân phối secure setting `cluster.remote.<alias>.credentials` đến các node liên quan.
-- [ ] Cấu hình `skip_unavailable` theo yêu cầu về dữ liệu đầy đủ hay partial results.
-- [ ] Xác minh `_remote/info` và thử search một index đại diện.
-- [ ] Kiểm tra `_clusters`, `_shards.failed`, `timed_out` và field capabilities.
-- [ ] Theo dõi connection, network latency, remote search load và API key rotation.
-- [ ] Có runbook xử lý remote outage và kế hoạch thay credential/certificate.
+- [ ] Identify local cluster, remote clusters, aliases, and shared index patterns.
+- [ ] Confirm Elasticsearch versions fall within the CCS compatibility matrix.
+- [ ] Assign the `remote_cluster_client` role to nodes maintaining remote connections.
+- [ ] Choose sniff or proxy mode based on topology and firewalls.
+- [ ] Open transport network access to the proper scope; do not substitute HTTP ports for transport.
+- [ ] Configure TLS, CA trust, and certificate hostname validation.
+- [ ] Create cross-cluster API keys on remote clusters with least-privilege search rights.
+- [ ] Distribute the `cluster.remote.<alias>.credentials` secure setting to all relevant nodes.
+- [ ] Configure `skip_unavailable` based on full-data vs. partial-result requirements.
+- [ ] Verify `_remote/info` and test searching a representative index.
+- [ ] Inspect `_clusters`, `_shards.failed`, `timed_out`, and field capabilities.
+- [ ] Monitor connections, network latency, remote search load, and API key rotation.
+- [ ] Maintain runbooks for remote outages and plans for credential/certificate rotation.
 
-Cross-cluster search tạo một lớp truy vấn thống nhất trên nhiều cluster, trong khi dữ liệu vẫn được quản lý tại nơi phát sinh. Kết nối remote ổn định, transport TLS, quyền API key tối thiểu, mapping nhất quán và cách xử lý partial result rõ ràng là các điều kiện để CCS hoạt động đáng tin cậy trong production.
+Cross-cluster search establishes a unified query layer across multiple clusters while data remains managed where it originates. Stable remote connections, transport TLS, least-privilege API keys, consistent mappings, and clear handling of partial results are the prerequisites for reliable CCS operation in production.

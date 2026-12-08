@@ -1,26 +1,26 @@
-# Build toàn bộ và build tăng dần
+# Full builds and incremental builds
 
-Gradle tránh lặp lại những công việc đã hoàn thành và còn kết quả hợp lệ. Khi chạy lệnh build, Gradle tạo task graph, kiểm tra input và output của từng task, rồi quyết định task nào cần thực thi, task nào đã up-to-date và task nào có thể khôi phục kết quả từ build cache.
+Gradle avoids repeating work that has already been completed and still has valid results. When running a build command, Gradle constructs a task graph, inspects the inputs and outputs of each task, and then decides which tasks need to execute, which are already up-to-date, and which can have their results restored from the build cache.
 
-Build toàn bộ thường là build từ trạng thái sạch, hay dùng lệnh:
+A full build is usually a build from a clean state, commonly invoked with:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Build tăng dần tận dụng lịch sử build và output trước đó:
+An incremental build leverages previous build history and outputs:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Hai cách chạy phục vụ mục đích khác nhau. Build sạch giúp xác minh quá trình tạo output từ đầu; build tăng dần giúp vòng lặp phát triển nhanh hơn khi chỉ một phần đầu vào thay đổi.
+The two ways of running serve different purposes. A clean build helps verify the process of producing outputs from scratch; an incremental build makes the development feedback loop faster when only a portion of the inputs changes.
 
-## 1. Build task và task graph
+## 1. The build task and the task graph
 
-Task build là lifecycle task gom các công việc cần thiết, thường gồm kiểm tra và đóng gói. Nó không có nghĩa mọi task trong dự án đều phải thực thi action ở mỗi lần chạy.
+The build task is a lifecycle task that aggregates the required work, typically including verification and packaging. It does not mean every task in the project must execute its action on every run.
 
-Ví dụ task graph rút gọn:
+Example of a simplified task graph:
 
 ~~~text
 build
@@ -35,49 +35,49 @@ build
             └── processResources
 ~~~
 
-Gradle chọn task từ lệnh gọi và các quan hệ dependency. Task không thuộc graph sẽ không chạy, dù được khai báo trong build script.
+Gradle selects tasks from the requested invocation and dependency relationships. A task not included in the graph will not run, even if it is declared in the build script.
 
-Xem kế hoạch mà không thực hiện task action:
+Inspect the execution plan without running task actions:
 
 ~~~bash
 ./gradlew build --dry-run --console=plain
 ~~~
 
-Trong dry run, task được liệt kê với trạng thái SKIPPED do action không được thực thi ở chế độ xem thử. Đây không phải bằng chứng task sẽ là UP-TO-DATE trong lần chạy thật.
+In a dry run, tasks are listed with the SKIPPED status because actions are not executed in preview mode. This is not proof that a task will be UP-TO-DATE in an actual run.
 
-## 2. Build toàn bộ
+## 2. Full builds
 
-Lệnh:
+The command:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-chạy task clean trước build. Task clean thường xóa thư mục build của project, bao gồm class đã biên dịch, resource đã xử lý, report và artifact được tạo ở lần trước.
+runs the clean task before build. The clean task typically deletes the project's build directory, including compiled classes, processed resources, reports, and artifacts generated in the previous run.
 
-Sau đó Gradle thực hiện các task cần thiết để tạo lại output. Cách này hữu ích khi:
+Gradle then executes the necessary tasks to recreate the outputs. This approach is useful when:
 
-- Xác nhận project build được từ trạng thái không có output cục bộ.
-- Nghi ngờ output cũ không phản ánh source hiện tại.
-- Thay đổi plugin hoặc cấu hình build.
-- Kiểm tra quy trình build trước khi phát hành.
-- Điều tra lỗi chỉ xuất hiện khi tạo lại artifact.
+- Verifying that the project builds from a state with no local outputs.
+- Suspecting that stale outputs do not reflect the current source.
+- Changing plugins or build configuration.
+- Verifying the build process before a release.
+- Investigating failures that only occur when regenerating artifacts.
 
-Clean build không xóa mọi cache Gradle. Dependency đã tải, Gradle User Home, daemon, configuration cache và build cache có thể vẫn tồn tại. Nếu build cache bật, Gradle có thể khôi phục output từ cache sau khi clean.
+A clean build does not delete every Gradle cache. Downloaded dependencies, Gradle User Home, the daemon, the configuration cache, and the build cache may still remain. If the build cache is enabled, Gradle can restore outputs from cache after clean.
 
-Vì vậy, clean build không nhất thiết có nghĩa mọi task action đều chạy lại.
+Therefore, a clean build does not necessarily mean every task action runs again.
 
-## 3. Build tăng dần
+## 3. Incremental builds
 
-Lệnh thường dùng:
+Common command:
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Gradle kiểm tra trạng thái của các task dựa trên input, output và lịch sử thực thi. Nếu một task không có thay đổi liên quan và output vẫn hợp lệ, task có thể được đánh dấu UP-TO-DATE.
+Gradle checks the status of tasks based on inputs, outputs, and execution history. If a task has no relevant changes and its outputs are still valid, the task can be marked UP-TO-DATE.
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -89,45 +89,45 @@ Ví dụ:
 BUILD SUCCESSFUL
 ~~~
 
-Các task vẫn thuộc graph. Gradle đã kiểm tra và kết luận không cần chạy action của chúng.
+The tasks are still part of the graph. Gradle inspected them and concluded their actions do not need to run.
 
-Nếu chỉ một file Java thay đổi, compileJava có thể chạy lại và các task downstream được xem xét dựa trên output mới. Task xử lý resource có thể vẫn UP-TO-DATE nếu resource không thay đổi.
+If only a single Java file changes, compileJava may rerun and downstream tasks are evaluated based on the new outputs. The resource-processing task may remain UP-TO-DATE if resources did not change.
 
 ## 4. Up-to-date checking
 
-Gradle theo dõi input và output của task. Khi input không đổi và output cục bộ còn hợp lệ, task có thể được bỏ qua.
+Gradle tracks task inputs and outputs. When inputs have not changed and local outputs remain valid, the task can be skipped.
 
-Một task biên dịch Java có thể phụ thuộc vào:
+A Java compilation task may depend on:
 
-- Tệp source trong source set.
-- Compile classpath.
+- Source files in the source set.
+- The compile classpath.
 - Compiler options.
-- Compiler hoặc task implementation.
-- Các property khác ảnh hưởng đến kết quả.
+- The compiler or task implementation.
+- Other properties that affect the result.
 
-Nếu các yếu tố liên quan không thay đổi, Gradle có thể dùng output hiện tại.
+If the relevant factors have not changed, Gradle can reuse the existing outputs.
 
-Để cơ chế này đáng tin cậy, task cần khai báo đầy đủ dữ liệu mà nó đọc và tạo. Nếu task đọc một file nhưng không khai báo file đó là input, Gradle có thể không phát hiện khi file thay đổi. Ngược lại, nếu khai báo input quá rộng hoặc không ổn định, task có thể chạy lại dù thay đổi không ảnh hưởng kết quả.
+For this mechanism to be reliable, a task must fully declare the data it reads and produces. If a task reads a file without declaring it as an input, Gradle may fail to detect when the file changes. Conversely, if inputs are declared too broadly or unstably, the task may rerun even when changes do not affect the result.
 
-Task không có output được khai báo thường không thể được xem là up-to-date theo cách thông thường. Không nên khai báo output giả chỉ để khiến task được bỏ qua.
+A task without declared outputs typically cannot be considered up-to-date in the usual way. You should not declare dummy outputs just to make a task get skipped.
 
-## 5. Khai báo input và output cho custom task
+## 5. Declaring inputs and outputs for custom tasks
 
-Gradle cung cấp annotation để mô tả dữ liệu task sử dụng và tạo ra.
+Gradle provides annotations to describe the data a task uses and produces.
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| @Input | Giá trị đơn như chuỗi, số hoặc boolean |
-| @InputFile | Một tệp đầu vào |
-| @InputFiles | Tập hợp tệp đầu vào |
-| @InputDirectory | Thư mục đầu vào |
-| @OutputFile | Tệp đầu ra |
-| @OutputDirectory | Thư mục đầu ra |
-| @Nested | Đối tượng lồng nhau có các property được theo dõi |
-| @Internal | Property không dùng làm input/output fingerprint |
-| @LocalState | Trạng thái cục bộ của task, không phải output chia sẻ như build cache |
+| @Input | A single value such as a string, number, or boolean |
+| @InputFile | A single input file |
+| @InputFiles | A collection of input files |
+| @InputDirectory | An input directory |
+| @OutputFile | An output file |
+| @OutputDirectory | An output directory |
+| @Nested | A nested object whose properties are tracked |
+| @Internal | A property not used for input/output fingerprinting |
+| @LocalState | Local task state, not a shared output like the build cache |
 
-Ví dụ task tạo file từ một giá trị:
+Example of a task that generates a file from a value:
 
 ~~~kotlin
 abstract class GenerateGreeting : DefaultTask() {
@@ -147,7 +147,7 @@ abstract class GenerateGreeting : DefaultTask() {
 }
 ~~~
 
-Đăng ký task:
+Registering the task:
 
 ~~~kotlin
 tasks.register<GenerateGreeting>("generateGreeting") {
@@ -156,15 +156,15 @@ tasks.register<GenerateGreeting>("generateGreeting") {
 }
 ~~~
 
-Gradle biết task đọc property greeting và tạo file đầu ra. Nếu giá trị và output không đổi, task có thể được đánh dấu up-to-date.
+Gradle knows the task reads the greeting property and produces the output file. If the value and output do not change, the task can be marked up-to-date.
 
-Custom task trong dự án thực tế nên được đặt trong build logic hoặc convention plugin phù hợp, thay vì đưa nhiều logic vào build script.
+Custom tasks in real-world projects should be placed in build logic or an appropriate convention plugin, rather than putting extensive logic directly in the build script.
 
-## 6. Incremental task và InputChanges
+## 6. Incremental tasks and InputChanges
 
-Up-to-date checking có thể bỏ qua toàn bộ task khi không có thay đổi. Nhưng nếu một vài input thay đổi, task vẫn cần chạy. Một **incremental task** có thể xử lý riêng các file được thêm, sửa hoặc xóa.
+Up-to-date checking can skip an entire task when nothing has changed. However, if a few inputs change, the task still needs to run. An **incremental task** can individually process only the added, modified, or removed files.
 
-Giả sử task chuyển các file văn bản thành file viết hoa:
+Suppose a task converts text files to uppercase files:
 
 ~~~text
 src/text/
@@ -173,7 +173,7 @@ src/text/
 └── c.txt
 ~~~
 
-Output:
+Outputs:
 
 ~~~text
 build/processed/
@@ -182,11 +182,11 @@ build/processed/
 └── c.txt.upper
 ~~~
 
-Nếu chỉ b.txt thay đổi, task có thể chỉ xử lý lại file đó. Nếu c.txt bị xóa, task cần xóa output c.txt.upper tương ứng.
+If only b.txt changes, the task can reprocess only that file. If c.txt is deleted, the task must delete the corresponding c.txt.upper output.
 
-Gradle cung cấp InputChanges. Input file hoặc directory phải được đánh dấu Incremental và có path sensitivity phù hợp.
+Gradle provides InputChanges. Input files or directories must be marked Incremental and given an appropriate path sensitivity.
 
-Ví dụ task Kotlin minh họa, đặt trong build logic hoặc convention plugin:
+Illustrative Kotlin task example, placed in build logic or a convention plugin:
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -236,7 +236,7 @@ abstract class ProcessTextFiles : DefaultTask() {
 }
 ~~~
 
-Đăng ký task:
+Registering the task:
 
 ~~~kotlin
 tasks.register<ProcessTextFiles>("processTextFiles") {
@@ -245,33 +245,33 @@ tasks.register<ProcessTextFiles>("processTextFiles") {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- @InputDirectory khai báo thư mục nguồn.
-- @Incremental cho biết task có thể nhận danh sách thay đổi.
-- @PathSensitive(PathSensitivity.RELATIVE) xét đường dẫn tương đối với input root.
-- @OutputDirectory khai báo thư mục kết quả.
-- InputChanges cung cấp các file đã thêm, sửa hoặc xóa.
-- File bị xóa phải kéo theo việc xóa output tương ứng.
-- Khi không có lịch sử incremental hợp lệ, task xóa output cũ và xử lý lại toàn bộ input hiện có.
+- @InputDirectory declares the source directory.
+- @Incremental indicates that the task can receive a list of changes.
+- @PathSensitive(PathSensitivity.RELATIVE) evaluates paths relative to the input root.
+- @OutputDirectory declares the output directory.
+- InputChanges provides the files that were added, modified, or removed.
+- A deleted file must trigger deletion of its corresponding output.
+- When there is no valid incremental history, the task deletes old outputs and reprocesses all current inputs.
 
-Đây là ví dụ minh họa API. Task thực tế cần xử lý lỗi I/O, encoding, tên output, file trùng đường dẫn và các loại input cụ thể.
+This is an API illustration example. Real-world tasks need to handle I/O errors, encoding, output naming, conflicting file paths, and specific input types.
 
-Các loại thay đổi:
+Change types:
 
-| ChangeType | Ý nghĩa | Hành động thường cần |
+| ChangeType | Meaning | Action typically required |
 |---|---|---|
-| ADDED | File mới | Tạo output tương ứng |
-| MODIFIED | File thay đổi | Cập nhật output tương ứng |
-| REMOVED | File bị xóa | Xóa output cũ tương ứng |
+| ADDED | New file | Create the corresponding output |
+| MODIFIED | Modified file | Update the corresponding output |
+| REMOVED | Deleted file | Delete the corresponding old output |
 
-Nếu task bỏ qua REMOVED, output cũ có thể còn sót lại và làm artifact chứa dữ liệu không còn trong source.
+If a task ignores REMOVED, stale outputs may remain and cause the artifact to contain data that no longer exists in source.
 
 ## 7. Incremental Java compilation
 
-Gradle Java plugin hỗ trợ incremental compilation. Khi source thay đổi, Gradle có thể phân tích quan hệ giữa các class để giới hạn phạm vi biên dịch lại.
+The Gradle Java plugin supports incremental compilation. When source changes, Gradle can analyze relationships between classes to limit the scope of recompilation.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/main/java/
@@ -280,29 +280,29 @@ src/main/java/
 └── com/example/app/Main.java
 ~~~
 
-Nếu chỉ thay đổi phần thân một method trong Customer mà không làm thay đổi API công khai, compiler có thể chỉ cần biên dịch lại class thay đổi.
+If only the body of a method in Customer changes without altering its public API, the compiler may only need to recompile the changed class.
 
-Nếu thay đổi public method hoặc kiểu dữ liệu mà class khác phụ thuộc, phạm vi biên dịch lại có thể mở rộng đến các source bị ảnh hưởng.
+If a public method or type that other classes depend on changes, the recompilation scope may expand to the affected sources.
 
-Không nên giả định mọi lần sửa một file chỉ biên dịch đúng một file. Gradle có thể phải biên dịch lại nhiều class khi thay đổi ảnh hưởng đến ABI hoặc dependency analysis.
+Do not assume every single-file edit compiles strictly one file. Gradle may need to recompile multiple classes when changes affect the ABI or dependency analysis.
 
-Một số nguyên nhân khiến compileJava chạy lại:
+Some reasons compileJava reruns:
 
-- Source Java thay đổi.
-- Compile classpath thay đổi.
-- Compiler options hoặc toolchain thay đổi.
-- Annotation processor hoặc processor path thay đổi.
-- Input khác được khai báo cho task thay đổi.
-- Output bị xóa hoặc không còn hợp lệ.
-- Không có lịch sử task phù hợp.
+- Java source changes.
+- Compile classpath changes.
+- Compiler options or toolchain changes.
+- Annotation processors or processor path changes.
+- Other declared task inputs change.
+- Outputs are deleted or become invalid.
+- No suitable task history exists.
 
-Nếu chỉ thay đổi resource, task xử lý resource có thể chạy lại trong khi compileJava vẫn up-to-date.
+If only resources change, the resource-processing task may rerun while compileJava remains up-to-date.
 
 ## 8. Build cache
 
-Build cache cho phép Gradle lưu output của task theo input và task implementation. Khi một lần build khác có cùng cache key và output phù hợp, Gradle có thể khôi phục output thay vì chạy action.
+The build cache lets Gradle store task outputs keyed by inputs and task implementation. When another build has the same cache key and valid outputs, Gradle can restore the outputs instead of executing the action.
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :compileJava FROM-CACHE
@@ -310,146 +310,146 @@ Ví dụ:
 > Task :jar
 ~~~
 
-**FROM-CACHE** nghĩa là Gradle khôi phục output từ build cache. **UP-TO-DATE** nghĩa output cục bộ đã hợp lệ. Cả hai đều tránh thực hiện action nhưng nguồn kết quả khác nhau.
+**FROM-CACHE** means Gradle restored the outputs from the build cache. **UP-TO-DATE** means local outputs are already valid. Both avoid running the task action, but the source of the result differs.
 
-Bật build cache bằng command line:
+Enable the build cache via the command line:
 
 ~~~bash
 ./gradlew build --build-cache
 ~~~
 
-Hoặc trong gradle.properties:
+Or in gradle.properties:
 
 ~~~properties
 org.gradle.caching=true
 ~~~
 
-Build cache có thể là local hoặc remote. Local cache hữu ích giữa các lần build trên cùng máy. Remote cache cho phép máy phát triển và CI dùng chung output được tạo bởi build tương thích.
+The build cache can be local or remote. A local cache is useful across builds on the same machine. A remote cache lets developer machines and CI share outputs produced by compatible builds.
 
-Task chỉ nên cache khi cùng input và implementation luôn tạo output tương đương. Không nên cache task phụ thuộc vào dữ liệu không khai báo như thời gian hiện tại, biến môi trường không được theo dõi, trạng thái dịch vụ từ xa, random value hoặc thông tin máy cục bộ.
+A task should only be cached when the same inputs and implementation always produce equivalent outputs. Do not cache tasks that depend on undeclared data such as the current time, untracked environment variables, remote service state, random values, or local machine information.
 
-Với custom task, @CacheableTask thể hiện task có thể dùng build cache. Nếu task có side effect hoặc output không xác định, không nên gắn annotation này chỉ để tăng tốc.
+For custom tasks, @CacheableTask indicates the task can use the build cache. If a task has side effects or non-deterministic outputs, do not attach this annotation just to speed up builds.
 
-## 9. Up-to-date checking và build cache khác nhau
+## 9. Differences between up-to-date checking and the build cache
 
-| Cơ chế | Điều kiện | Kết quả |
+| Mechanism | Condition | Result |
 |---|---|---|
-| Up-to-date checking | Output cục bộ còn hợp lệ và input không đổi | Bỏ qua action, dùng output hiện có |
-| Build cache | Cache có output cho key tương ứng | Khôi phục output từ cache |
-| Incremental task action | Task cần chạy và hỗ trợ InputChanges | Xử lý phần input thay đổi |
-| Task không incremental | Task cần chạy nhưng không hỗ trợ xử lý từng phần | Thực hiện lại action theo logic task |
+| Up-to-date checking | Local outputs remain valid and inputs have not changed | Skips action, reuses existing outputs |
+| Build cache | Cache has outputs for the corresponding key | Restores outputs from cache |
+| Incremental task action | Task needs to run and supports InputChanges | Processes only the changed inputs |
+| Non-incremental task | Task needs to run and does not support partial processing | Re-executes action per task logic |
 
-Ví dụ:
+Example:
 
-1. Lần đầu, Gradle chạy compileJava và có thể lưu output vào cache.
-2. Lần sau trên cùng workspace, nếu input/output không đổi, compileJava có thể là UP-TO-DATE.
-3. Nếu output cục bộ bị xóa nhưng cache có kết quả phù hợp, task có thể là FROM-CACHE.
-4. Nếu input thay đổi, cache key thay đổi; Gradle chạy task hoặc tìm output cache phù hợp với input mới.
-5. Nếu task incremental, action có thể chỉ xử lý các file thay đổi.
+1. On the first run, Gradle runs compileJava and may store outputs in the cache.
+2. On the next run in the same workspace, if inputs/outputs have not changed, compileJava can be UP-TO-DATE.
+3. If local outputs are deleted but the cache has matching results, the task can be FROM-CACHE.
+4. If inputs change, the cache key changes; Gradle runs the task or looks up cached outputs matching the new inputs.
+5. If the task is incremental, the action may process only the changed files.
 
 ## 10. Configuration cache
 
-Configuration cache lưu kết quả cấu hình build để những lần chạy sau có thể giảm công việc cấu hình.
+The configuration cache stores the build configuration result so subsequent runs can reduce configuration work.
 
-Bật bằng command line:
+Enable via the command line:
 
 ~~~bash
 ./gradlew build --configuration-cache
 ~~~
 
-Hoặc trong gradle.properties:
+Or in gradle.properties:
 
 ~~~properties
 org.gradle.configuration-cache=true
 ~~~
 
-Configuration cache khác build cache:
+The configuration cache differs from the build cache:
 
-| Cơ chế | Lưu gì? | Giai đoạn được tối ưu |
+| Mechanism | What does it store? | Optimized phase |
 |---|---|---|
-| Configuration cache | Kết quả cấu hình build và mô hình task phù hợp | Configuration phase |
-| Build cache | Output của task có thể cache | Execution phase |
-| Up-to-date checking | Trạng thái input/output và lịch sử task | Tránh chạy task action |
-| Dependency cache | Metadata và artifact đã phân giải/tải về | Dependency resolution |
+| Configuration cache | Build configuration result and compatible task model | Configuration phase |
+| Build cache | Outputs of cacheable tasks | Execution phase |
+| Up-to-date checking | Input/output state and task history | Avoids running task actions |
+| Dependency cache | Resolved/downloaded metadata and artifacts | Dependency resolution |
 
-Khi configuration cache được tái sử dụng, Gradle vẫn cần xác định task graph và kiểm tra trạng thái task. Configuration cache không có nghĩa mọi task được bỏ qua.
+When the configuration cache is reused, Gradle still needs to determine the task graph and check task statuses. The configuration cache does not mean every task is skipped.
 
-Một build có thể dùng configuration cache nhưng không bật build cache, hoặc bật build cache nhưng configuration cache chưa được tái sử dụng.
+A build can use the configuration cache without enabling the build cache, or enable the build cache while the configuration cache is not yet reused.
 
-## 11. Gradle daemon, file system watching và parallel execution
+## 11. Gradle daemon, file system watching, and parallel execution
 
-Các cơ chế này cũng giúp build nhanh hơn nhưng không phải bản thân incremental build.
+These mechanisms also speed up builds, though they are not incremental build itself.
 
-**Gradle daemon** là tiến trình JVM chạy nền, giúp giảm chi phí khởi động JVM và tái sử dụng môi trường giữa các lần gọi Gradle. Daemon không có nghĩa task action tự động bị bỏ qua.
+The **Gradle daemon** is a background JVM process that reduces JVM startup overhead and reuses the environment across Gradle invocations. The daemon does not mean task actions are automatically skipped.
 
-**File system watching** giúp Gradle theo dõi thay đổi filesystem và giảm chi phí quét file trong một số build. Nó không thay thế khai báo input/output và không tự làm task trở thành incremental.
+**File system watching** helps Gradle monitor filesystem changes and reduces file-scanning overhead in some builds. It does not replace input/output declarations and does not automatically make tasks incremental.
 
-Tùy chọn parallel:
+The parallel option:
 
 ~~~bash
 ./gradlew build --parallel
 ~~~
 
-cho phép Gradle thực thi các project độc lập song song khi graph và cấu hình cho phép. Task có quan hệ dependency vẫn tuân theo thứ tự hợp lệ. Task dùng chung tài nguyên hoặc ghi cùng output phải được thiết kế cẩn thận để tránh race condition.
+allows Gradle to execute independent projects in parallel when the graph and configuration allow it. Tasks with dependency relationships still follow a valid order. Tasks sharing resources or writing to the same outputs must be carefully designed to avoid race conditions.
 
-## 12. Vì sao task chạy lại dù source không thay đổi?
+## 12. Why does a task rerun even though sources did not change?
 
-Nếu task liên tục chạy lại, hãy tìm nguyên nhân input hoặc output thay đổi.
+If a task repeatedly reruns, look for why inputs or outputs are changing.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Task đọc file nhưng file chưa được khai báo là input.
-- Task ghi output ra ngoài output directory đã khai báo.
-- Output bị task khác hoặc người dùng xóa.
-- Input chứa timestamp hoặc giá trị thay đổi mỗi lần build.
-- Classpath hoặc compiler options thay đổi.
-- Plugin hoặc task implementation thay đổi.
-- Task không khai báo output.
-- Task có side effect không được mô tả trong input/output.
-- Task được cấu hình để luôn chạy lại theo điều kiện riêng.
+- The task reads a file that has not been declared as an input.
+- The task writes outputs outside its declared output directory.
+- Outputs were deleted by another task or by the user.
+- Inputs contain a timestamp or value that changes on every build.
+- The classpath or compiler options changed.
+- The plugin or task implementation changed.
+- The task does not declare outputs.
+- The task has side effects not described in its inputs/outputs.
+- The task is configured to always rerun under its own condition.
 
-Chạy log chi tiết:
+Run with detailed logging:
 
 ~~~bash
 ./gradlew build --info --console=plain
 ~~~
 
-Với task cụ thể:
+For a specific task:
 
 ~~~bash
 ./gradlew :app:compileJava --info --console=plain
 ~~~
 
-Log giúp xác định input property thay đổi, output không tồn tại hoặc task không có history.
+Logs help identify which input property changed, whether outputs are missing, or whether the task lacks history.
 
-## 13. Vì sao task không chạy dù file đã thay đổi?
+## 13. Why does a task not run even though a file changed?
 
-Trường hợp này thường cho thấy input không được khai báo đúng hoặc thay đổi không nằm trong phạm vi task theo dõi.
+This case usually indicates that inputs were not declared properly or the change lies outside the scope tracked by the task.
 
-Ví dụ custom task đọc file cấu hình qua đường dẫn hard-code nhưng không khai báo file đó là input. Gradle không biết nội dung file ảnh hưởng đến kết quả, nên có thể coi task vẫn up-to-date.
+For example, a custom task reads a configuration file via a hard-coded path without declaring that file as an input. Gradle does not know the file's contents affect the result, so it may consider the task still up-to-date.
 
-Cách xử lý:
+How to fix:
 
-1. Xác định mọi file, property và môi trường ảnh hưởng đến kết quả.
-2. Khai báo chúng thành input bằng annotation hoặc API task phù hợp.
-3. Đảm bảo output được khai báo chính xác.
-4. Tránh đọc file ngoài project mà không mô tả dependency.
-5. Chạy lại task và quan sát trạng thái.
+1. Identify every file, property, and environment value that affects the result.
+2. Declare them as inputs using appropriate annotations or task APIs.
+3. Ensure outputs are accurately declared.
+4. Avoid reading files outside the project without describing the dependency.
+5. Rerun the task and observe its status.
 
-Nếu task cần đọc biến môi trường, đưa giá trị đó thành input property thay vì truy cập trực tiếp giữa task action. Khi giá trị thay đổi, Gradle có dữ liệu để tính lại trạng thái task.
+If a task needs to read an environment variable, expose that value as an input property instead of accessing it directly inside the task action. When the value changes, Gradle has the data needed to recompute task status.
 
-## 14. Path sensitivity và khả năng tái sử dụng cache
+## 14. Path sensitivity and cache reusability
 
-Đối với file input, Gradle cần biết đường dẫn có phải là một phần của kết quả hay không.
+For file inputs, Gradle needs to know whether paths are part of the result.
 
-Một số lựa chọn:
+Some options:
 
-- **ABSOLUTE:** xét đường dẫn tuyệt đối; hai workspace khác nhau có thể tạo fingerprint khác.
-- **RELATIVE:** xét đường dẫn tương đối với input root; phù hợp khi cấu trúc giống nhau nhưng checkout path khác.
-- **NAME_ONLY:** chỉ xét tên file.
-- **NONE:** không xét đường dẫn, chỉ xét nội dung theo semantics phù hợp.
+- **ABSOLUTE:** considers the absolute path; two different workspaces can produce different fingerprints.
+- **RELATIVE:** considers the path relative to the input root; suitable when structure is identical but checkout paths differ.
+- **NAME_ONLY:** considers only the file name.
+- **NONE:** ignores the path and considers only content according to the appropriate semantics.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 @get:InputFiles
@@ -457,29 +457,29 @@ Ví dụ:
 abstract val sourceFiles: ConfigurableFileCollection
 ~~~
 
-Chọn path sensitivity dựa trên việc đường dẫn có ảnh hưởng đến kết quả hay không. Không nên chọn NONE chỉ để tăng cache hit nếu task thực sự cần phân biệt vị trí file.
+Choose path sensitivity based on whether paths affect the result. Do not choose NONE just to increase cache hits if the task actually needs to distinguish file locations.
 
-Path sensitivity phù hợp có thể giúp output cache được tái sử dụng giữa các máy có workspace path khác nhau, miễn là các input và môi trường còn lại tương thích.
+Appropriate path sensitivity can enable cached outputs to be reused across machines with different workspace paths, provided the remaining inputs and environment are compatible.
 
-## 15. Những thay đổi nào có thể làm task chạy lại?
+## 15. What changes can cause a task to rerun?
 
-| Thay đổi | Task có thể bị ảnh hưởng |
+| Change | Tasks that may be affected |
 |---|---|
-| Sửa file Java | compileJava và task phụ thuộc output compile |
-| Sửa file resource | processResources và task đóng gói |
-| Sửa file test | compileTestJava, test |
-| Thay dependency version | Task dùng compile/runtime classpath liên quan |
-| Thay compiler options | Task biên dịch tương ứng |
-| Thay file cấu hình được khai báo là input | Task đọc cấu hình đó |
-| Xóa output build | Task tạo output đó |
-| Thay task implementation hoặc plugin | Task liên quan và cache key |
-| Sửa file không thuộc input của task | Task đó có thể không cần chạy lại |
+| Editing a Java file | compileJava and tasks depending on compile outputs |
+| Editing a resource file | processResources and packaging tasks |
+| Editing a test file | compileTestJava, test |
+| Changing a dependency version | Tasks using the relevant compile/runtime classpath |
+| Changing compiler options | Corresponding compilation tasks |
+| Changing a config file declared as an input | Tasks reading that config |
+| Deleting build outputs | Tasks producing those outputs |
+| Changing task implementation or plugin | Related tasks and cache keys |
+| Editing a file not in a task's inputs | That task may not need to rerun |
 
-Gradle không nhất thiết chạy lại toàn bộ build khi một file thay đổi. Chỉ những task có dependency trực tiếp hoặc gián tiếp với input bị ảnh hưởng mới cần xem xét lại.
+Gradle does not necessarily rerun the entire build when one file changes. Only tasks with direct or indirect dependencies on the affected inputs need to be re-evaluated.
 
-## 16. clean, rerun-tasks và no-build-cache
+## 16. clean, rerun-tasks, and no-build-cache
 
-Các tùy chọn này có tác động khác nhau.
+These options have different effects.
 
 **clean**:
 
@@ -487,7 +487,7 @@ Các tùy chọn này có tác động khác nhau.
 ./gradlew clean build
 ~~~
 
-Xóa output build theo task clean rồi chạy build. Cache trong Gradle User Home không nhất thiết bị xóa. Nếu build cache bật, Gradle có thể khôi phục output phù hợp.
+Deletes build outputs via the clean task, then runs the build. Caches in Gradle User Home are not necessarily deleted. If the build cache is enabled, Gradle can restore matching outputs.
 
 **rerun-tasks**:
 
@@ -495,7 +495,7 @@ Xóa output build theo task clean rồi chạy build. Cache trong Gradle User Ho
 ./gradlew build --rerun-tasks
 ~~~
 
-Yêu cầu Gradle thực thi lại task thay vì dựa vào trạng thái up-to-date thông thường.
+Requests Gradle to re-execute tasks instead of relying on normal up-to-date status.
 
 **no-build-cache**:
 
@@ -503,75 +503,75 @@ Yêu cầu Gradle thực thi lại task thay vì dựa vào trạng thái up-to-
 ./gradlew build --no-build-cache
 ~~~
 
-Tắt sử dụng build cache cho lần chạy này.
+Disables using the build cache for this run.
 
-Nếu mục tiêu là xóa output project, yêu cầu task chạy lại và không lấy output từ build cache:
+If the goal is to delete project outputs, force tasks to rerun, and avoid pulling outputs from the build cache:
 
 ~~~bash
 ./gradlew clean build --rerun-tasks --no-build-cache
 ~~~
 
-Lệnh này vẫn không xóa dependency cache hoặc toàn bộ Gradle User Home. Nó cũng không đồng nghĩa xóa configuration cache. Nếu muốn kiểm tra cấu hình build từ đầu, có thể tắt riêng configuration cache:
+This command still does not delete the dependency cache or the entire Gradle User Home. Nor does it mean clearing the configuration cache. If you want to test build configuration from scratch, you can disable the configuration cache separately:
 
 ~~~bash
 ./gradlew clean build --rerun-tasks --no-build-cache --no-configuration-cache
 ~~~
 
-Không nên dùng các tùy chọn này cho mọi build hằng ngày. Chúng hữu ích khi chẩn đoán hoặc xác minh; build tăng dần thông thường nên tận dụng các cơ chế tối ưu.
+Do not use these options for every daily build. They are useful for diagnosis or verification; normal incremental builds should leverage optimization mechanisms.
 
-## 17. Dependency cache khác build cache
+## 17. Dependency cache vs. build cache
 
-Gradle có thể lưu metadata và artifact dependency đã tải về để không phải truy vấn repository hoặc tải lại JAR mỗi lần.
+Gradle can store downloaded dependency metadata and artifacts so it does not have to query repositories or re-download JARs every time.
 
-Đây là dependency cache, khác với build cache:
+This is the dependency cache, which differs from the build cache:
 
-- Dependency cache giữ metadata và artifact từ repository.
-- Build cache giữ output của task có thể tái sử dụng.
-- Configuration cache giữ kết quả cấu hình build.
-- Task history và snapshot hỗ trợ up-to-date checking.
+- The dependency cache holds metadata and artifacts from repositories.
+- The build cache holds reusable task outputs.
+- The configuration cache holds build configuration results.
+- Task history and snapshots support up-to-date checking.
 
-Nếu nghi ngờ dependency metadata cũ, có thể dùng:
+If you suspect dependency metadata is stale, you can use:
 
 ~~~bash
 ./gradlew build --refresh-dependencies
 ~~~
 
-Tùy chọn này yêu cầu Gradle kiểm tra lại thông tin dependency. Nó không có nghĩa mọi artifact chắc chắn được tải lại toàn bộ; Gradle có thể dùng metadata và checksum để xác định artifact còn hợp lệ.
+This option asks Gradle to recheck dependency information. It does not mean every artifact is guaranteed to be fully re-downloaded; Gradle can use metadata and checksums to determine whether artifacts are still valid.
 
-Xóa dependency cache không phải cách thông thường để buộc task chạy lại.
+Deleting the dependency cache is not the standard way to force tasks to rerun.
 
-## 18. Best practices để incremental build đáng tin cậy
+## 18. Best practices for reliable incremental builds
 
-- Khai báo đầy đủ input và output của custom task.
-- Giữ task có tính xác định: cùng input nên tạo output tương đương.
-- Không ghi file ngoài output đã khai báo.
-- Dùng lazy configuration và tasks.register khi phù hợp.
-- Chỉ đánh dấu cacheable khi task an toàn để chia sẻ output.
-- Xử lý đầy đủ file bị xóa trong incremental task.
-- Không phụ thuộc vào thứ tự task không được khai báo.
-- Kiểm tra cả incremental build và clean build trên CI.
-- Tránh đưa timestamp, random value hoặc đường dẫn máy cục bộ vào output nếu chúng không phải yêu cầu thực tế.
-- Cô lập tài nguyên dùng chung trước khi bật parallel execution.
+- Fully declare inputs and outputs of custom tasks.
+- Keep tasks deterministic: identical inputs should produce equivalent outputs.
+- Do not write files outside declared outputs.
+- Use lazy configuration and tasks.register where appropriate.
+- Mark tasks as cacheable only when it is safe to share outputs.
+- Properly handle deleted files in incremental tasks.
+- Do not rely on undeclared task ordering.
+- Test both incremental builds and clean builds in CI.
+- Avoid putting timestamps, random values, or local machine paths into outputs unless genuinely required.
+- Isolate shared resources before enabling parallel execution.
 
-Lazy task registration giúp Gradle tránh cấu hình task không cần thiết, nhưng không tự làm task action trở thành incremental.
+Lazy task registration helps Gradle avoid configuring unnecessary tasks, but it does not automatically make task actions incremental.
 
-Task có side effect như gửi email hoặc cập nhật hệ thống bên ngoài không nên được cache như task tạo file thuần túy. Nếu có thể, tách bước tạo artifact xác định khỏi bước phát hành có side effect.
+Tasks with side effects such as sending emails or updating external systems should not be cached like pure file-generating tasks. When possible, separate deterministic artifact generation steps from side-effecting release steps.
 
-## 19. Ví dụ một vòng đời build tăng dần
+## 19. Example of an incremental build lifecycle
 
-Giả sử project Java có ba task chính:
+Suppose a Java project has three main tasks:
 
-- compileJava: biên dịch source Java.
-- processResources: sao chép và xử lý resource.
-- jar: đóng gói output của main.
+- compileJava: compiles Java source.
+- processResources: copies and processes resources.
+- jar: packages main outputs.
 
-### Lần đầu
+### First run
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Gradle chưa có output hoặc history hợp lệ nên các task cần thiết được thực thi:
+Gradle has no valid outputs or history yet, so the required tasks are executed:
 
 ~~~text
 > Task :compileJava
@@ -585,13 +585,13 @@ Gradle chưa có output hoặc history hợp lệ nên các task cần thiết �
 BUILD SUCCESSFUL
 ~~~
 
-### Lần thứ hai, không có thay đổi
+### Second run, with no changes
 
 ~~~bash
 ./gradlew build
 ~~~
 
-Các task có thể là UP-TO-DATE:
+Tasks can be UP-TO-DATE:
 
 ~~~text
 > Task :compileJava UP-TO-DATE
@@ -605,11 +605,11 @@ Các task có thể là UP-TO-DATE:
 BUILD SUCCESSFUL
 ~~~
 
-Lifecycle task như build có thể không có action riêng nên output không nhất thiết hiển thị cùng trạng thái như task tạo file.
+A lifecycle task like build may not have its own action, so output does not necessarily show the same status as file-producing tasks.
 
-### Lần thứ ba, chỉ sửa một file Java
+### Third run, modifying only one Java file
 
-Gradle phát hiện source thay đổi. compileJava cần chạy; các task downstream như classes, jar hoặc test được xem xét dựa trên output mới.
+Gradle detects the source change. compileJava needs to run; downstream tasks such as classes, jar, or test are evaluated based on the new outputs.
 
 ~~~text
 > Task :compileJava
@@ -623,99 +623,99 @@ Gradle phát hiện source thay đổi. compileJava cần chạy; các task down
 BUILD SUCCESSFUL
 ~~~
 
-Đây là ví dụ minh họa. Trạng thái thực tế phụ thuộc loại thay đổi, dependency, task implementation, cache và các file đầu ra.
+This is an illustrative example. Actual statuses depend on the type of change, dependencies, task implementation, cache, and output files.
 
-### Lần thứ tư, chỉ sửa một resource
+### Fourth run, modifying only a resource
 
-Task compileJava có thể vẫn UP-TO-DATE, trong khi processResources và các task đóng gói liên quan chạy lại.
+The compileJava task can remain UP-TO-DATE, while processResources and related packaging tasks rerun.
 
-Điều này cho thấy Gradle không chỉ kiểm tra một dấu hiệu chung cho toàn build. Mỗi task có input/output và dependency riêng.
+This shows that Gradle does not merely check a single global flag for the entire build. Each task has its own inputs/outputs and dependencies.
 
-## 20. Đọc task outcome khi điều tra build
+## 20. Reading task outcomes when investigating builds
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Không có hậu tố đặc biệt | Task action đã được thực thi |
-| **UP-TO-DATE** | Input và output cục bộ còn hợp lệ, không cần chạy action |
-| **FROM-CACHE** | Output được khôi phục từ build cache |
-| **NO-SOURCE** | Task được chọn nhưng không có source file phù hợp để xử lý |
-| **SKIPPED** | Task được chọn nhưng action bị bỏ qua, ví dụ điều kiện onlyIf không thỏa mãn |
-| **FAILED** | Task thực thi thất bại |
+| No special suffix | Task action was executed |
+| **UP-TO-DATE** | Local inputs and outputs remain valid; no need to run action |
+| **FROM-CACHE** | Outputs were restored from the build cache |
+| **NO-SOURCE** | Task was selected but has no matching source files to process |
+| **SKIPPED** | Task was selected but its action was skipped, e.g., an onlyIf condition was not met |
+| **FAILED** | Task execution failed |
 
-Phân biệt task không được chọn với task được chọn nhưng không chạy action:
+Distinguish tasks not selected from tasks selected whose actions did not run:
 
-- Nếu task không có trong graph, Gradle không yêu cầu task đó cho lệnh hiện tại.
-- Nếu task là UP-TO-DATE, Gradle đã kiểm tra và giữ output hiện tại.
-- Nếu task là FROM-CACHE, Gradle đã lấy output phù hợp từ cache.
-- Nếu task là SKIPPED, task có trong graph nhưng action không được thực hiện theo điều kiện.
-- Nếu task là NO-SOURCE, task không có file nguồn phù hợp.
+- If a task is not in the graph, Gradle did not require it for the current command.
+- If a task is UP-TO-DATE, Gradle checked it and kept existing outputs.
+- If a task is FROM-CACHE, Gradle retrieved matching outputs from the cache.
+- If a task is SKIPPED, the task is in the graph but its action was not executed due to a condition.
+- If a task is NO-SOURCE, the task has no matching source files.
 
-Khi đọc log, hãy xác định đúng trạng thái thay vì kết luận mọi task không thực thi action đều bị bỏ qua cùng một lý do.
+When reading logs, identify the exact status rather than concluding that every task that did not execute an action was skipped for the same reason.
 
-## 21. Quy trình chẩn đoán build chậm hoặc incremental không hoạt động
+## 21. Workflow for diagnosing slow builds or broken incremental behavior
 
-Có thể điều tra theo trình tự:
+You can investigate in sequence:
 
-1. Chạy đúng task đang chậm, tránh gọi cả build nếu không cần.
-2. Dùng --info --console=plain để xem task nào chạy lại và lý do.
-3. Kiểm tra task graph bằng --dry-run nếu chưa rõ task nào được chọn.
-4. Xem input/output của task và xác định file hoặc property nào thay đổi.
-5. Kiểm tra task custom có khai báo đủ input/output không.
-6. Kiểm tra output có bị task khác hoặc script ngoài Gradle sửa/xóa không.
-7. Xác định task có hỗ trợ incremental action hay chỉ hỗ trợ up-to-date checking.
-8. Kiểm tra build cache có bật và task có cacheable không.
-9. Kiểm tra configuration cache riêng nếu thời gian cấu hình chiếm phần lớn build.
-10. So sánh build tăng dần với clean build để phát hiện output cũ hoặc metadata thiếu.
-11. Chạy kiểm thử trên CI từ workspace sạch khi cần xác minh tính tái lập.
+1. Run only the slow task; avoid invoking the full build if unnecessary.
+2. Use --info --console=plain to see which tasks rerun and why.
+3. Inspect the task graph with --dry-run if it is unclear which tasks are selected.
+4. Check task inputs/outputs and identify which files or properties changed.
+5. Check whether custom tasks declare all inputs/outputs.
+6. Check whether outputs are modified or deleted by another task or an external script outside Gradle.
+7. Determine whether the task supports incremental actions or only up-to-date checking.
+8. Check whether the build cache is enabled and whether the task is cacheable.
+9. Check the configuration cache separately if configuration time dominates the build.
+10. Compare incremental builds with clean builds to catch stale outputs or missing metadata.
+11. Run tests in CI from a clean workspace when verifying reproducibility.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
-# Xem task được chọn
+# View selected tasks
 ./gradlew build --dry-run --console=plain
 
-# Xem lý do task chạy lại
+# View reasons tasks rerun
 ./gradlew build --info --console=plain
 
-# Bật build cache
+# Enable build cache
 ./gradlew build --build-cache
 
-# Xem dependency runtime
+# View runtime dependencies
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Build sạch, buộc chạy lại và không dùng build cache
+# Clean build, force rerun, and disable build cache
 ./gradlew clean build --rerun-tasks --no-build-cache
 ~~~
 
-Nếu build chậm chủ yếu ở configuration phase, hãy xem configuration cache và cấu hình plugin. Nếu chậm ở execution phase, hãy xem task input/output, build cache, incremental task action và khả năng chạy song song.
+If a build is slow primarily in the configuration phase, examine the configuration cache and plugin setup. If it is slow in the execution phase, examine task inputs/outputs, the build cache, incremental task actions, and parallel execution potential.
 
-## 22. Những lỗi thường gặp
+## 22. Common pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Mỗi lần build đều chạy lại compileJava | Source, classpath hoặc compiler options thay đổi; output thiếu; không có history | Dùng --info và kiểm tra input/output |
-| Task custom chạy lại dù file không đổi | Thiếu khai báo input/output hoặc input không ổn định | Dùng annotation và property phù hợp |
-| File đã xóa nhưng output vẫn còn | Incremental task không xử lý ChangeType.REMOVED | Xóa output tương ứng khi nhận thay đổi REMOVED |
-| Clean build vẫn hiển thị FROM-CACHE | Build cache được bật và có output phù hợp | Dùng --no-build-cache nếu cần chạy action thật |
-| Build cache không có tác dụng | Task không cacheable, input/output không đầy đủ hoặc key khác | Kiểm tra cache configuration và task annotations |
-| Task bị bỏ qua dù cần chạy | Input không được khai báo hoặc output cũ bị coi là hợp lệ | Bổ sung input và kiểm tra task history |
-| Build tăng dần cục bộ thành công nhưng CI lỗi | Workspace cục bộ có output cũ hoặc CI thiếu cấu hình | Chạy clean build và kiểm tra môi trường CI |
-| Configuration cache không làm compile nhanh hơn | Configuration cache giảm thời gian cấu hình, không thay thế compile/task execution | Xem riêng execution và build cache |
-| Song song hóa gây lỗi không ổn định | Task ghi chung output hoặc dùng tài nguyên dùng chung | Khai báo dependency, cô lập tài nguyên và output |
+| Every build reruns compileJava | Source, classpath, or compiler options changed; missing output; no history | Use --info and inspect inputs/outputs |
+| Custom task reruns despite unchanged files | Missing input/output declarations or unstable inputs | Use appropriate annotations and properties |
+| Deleted file still leaves output behind | Incremental task does not handle ChangeType.REMOVED | Delete corresponding output when receiving REMOVED change |
+| Clean build still shows FROM-CACHE | Build cache is enabled and has matching outputs | Use --no-build-cache if real action execution is needed |
+| Build cache has no effect | Task is not cacheable, inputs/outputs incomplete, or keys differ | Check cache configuration and task annotations |
+| Task skipped even though it needed to run | Undeclared input or stale output treated as valid | Add missing inputs and check task history |
+| Local incremental build passes but CI fails | Local workspace has stale outputs or CI lacks configuration | Run a clean build and check the CI environment |
+| Configuration cache does not speed up compilation | Configuration cache reduces configuration time, not compilation/task execution | Inspect execution and build cache separately |
+| Parallelization causes flaky failures | Tasks write to shared outputs or use shared resources | Declare dependencies and isolate resources and outputs |
 
-## 23. Những nguyên tắc cần nhớ
+## 23. Key principles to remember
 
-- **build** là lifecycle task; nó không có nghĩa mọi task con phải thực thi action trong mỗi lần chạy.
-- **clean build** xóa output project rồi build lại, nhưng build cache vẫn có thể khôi phục output nếu được bật.
-- **Incremental build** tận dụng task history, input/output snapshot, up-to-date checking và cache để tránh công việc không cần thiết.
-- **UP-TO-DATE** nghĩa output cục bộ còn hợp lệ; **FROM-CACHE** nghĩa output được lấy từ build cache.
-- Incremental task dùng **InputChanges** để xử lý file được thêm, sửa hoặc xóa.
-- Custom task phải khai báo đầy đủ input/output và xử lý file bị xóa để kết quả đáng tin cậy.
-- Java compilation có thể biên dịch lại một phần source tùy quan hệ class và loại thay đổi.
-- Build cache lưu output task; configuration cache lưu kết quả cấu hình; dependency cache giữ metadata và artifact dependency.
-- Gradle daemon, file system watching và parallel execution giúp tăng tốc theo những cách khác nhau.
-- **--rerun-tasks**, **--no-build-cache**, **clean** và **--no-configuration-cache** có tác động riêng; chỉ dùng khi mục tiêu chẩn đoán yêu cầu.
-- Task cacheable phải có kết quả xác định từ các input được khai báo.
-- Nên kiểm tra cả incremental build lẫn clean build trên CI để phát hiện output cũ và dependency bị khai báo thiếu.
+- **build** is a lifecycle task; it does not mean every subtask must execute its action on every run.
+- A **clean build** deletes project outputs and rebuilds, though the build cache can still restore outputs if enabled.
+- **Incremental build** leverages task history, input/output snapshots, up-to-date checking, and caching to avoid unnecessary work.
+- **UP-TO-DATE** means local outputs remain valid; **FROM-CACHE** means outputs were retrieved from the build cache.
+- Incremental tasks use **InputChanges** to process added, modified, or removed files.
+- Custom tasks must fully declare inputs/outputs and handle removed files for reliable results.
+- Java compilation can recompile a subset of sources depending on class relationships and the kind of change.
+- The build cache stores task outputs; the configuration cache stores configuration results; the dependency cache holds dependency metadata and artifacts.
+- The Gradle daemon, file system watching, and parallel execution speed up builds in distinct ways.
+- **--rerun-tasks**, **--no-build-cache**, **clean**, and **--no-configuration-cache** each have specific effects; use them only when diagnostic goals require them.
+- Cacheable tasks must produce deterministic results from declared inputs.
+- Test both incremental builds and clean builds in CI to detect stale outputs and missing dependency declarations.
 
-Build tăng dần là một phần quan trọng giúp Gradle giữ vòng lặp phát triển nhanh. Khi task khai báo đúng input và output, Gradle có thể bỏ qua task còn hợp lệ, khôi phục output từ cache hoặc chỉ xử lý phần file thay đổi. Hiểu rõ những cơ chế này giúp nhóm vừa tăng tốc build thường ngày vừa biết cách tạo lại toàn bộ output khi cần xác minh một bản build sạch.
+Incremental builds are a key part of keeping the development loop fast in Gradle. When tasks accurately declare their inputs and outputs, Gradle can skip still-valid tasks, restore outputs from the cache, or process only changed files. Understanding these mechanisms helps teams both accelerate everyday builds and know how to regenerate all outputs when a clean build verification is required.

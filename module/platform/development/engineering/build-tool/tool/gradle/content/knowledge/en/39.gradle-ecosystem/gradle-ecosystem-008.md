@@ -1,15 +1,15 @@
-# Tích hợp công cụ frontend qua task hoặc plugin có khai báo đầu vào, đầu ra trong Gradle
+# Integrating Frontend Tools via Tasks or Plugins with Declared Inputs and Outputs in Gradle
 
-## 1. Vì sao không chỉ gọi npm từ Gradle?
+## 1. Why Not Just Run `npm` from Gradle?
 
-Một dự án Java 17 đóng gói cả frontend vào JAR/WAR. Frontend được xây bằng Node.js, npm, pnpm, Yarn, Vite hoặc Webpack. Developer muốn khi chạy `gradle jar`, Gradle tự tạo bundle JavaScript/CSS rồi đưa bundle vào resources; nhưng nếu source frontend không đổi, Gradle không nên build lại.
+A Java 17 project packages a frontend into its JAR/WAR. The frontend is built with Node.js, npm, pnpm, Yarn, Vite, or Webpack. Developers want `gradle jar` to automatically generate JavaScript/CSS bundles and copy them into resources—while skipping the rebuild if frontend sources have not changed.
 
-Một giải pháp ban đầu có thể là:
+A naive initial attempt might look like:
 
 ~~~kotlin
 tasks.register("buildWeb") {
     doLast {
-        // Anti-pattern: chưa có input/output contract.
+        // Anti-pattern: no input/output contract.
         project.exec {
             commandLine("npm", "run", "build")
         }
@@ -17,33 +17,33 @@ tasks.register("buildWeb") {
 }
 ~~~
 
-Đoạn code này không phải thiết kế tốt cho Gradle hiện đại. Nó không khai các inputs như source tree, package-lock, Vite config, Node version, environment và không khai output directory. Ngoài ra, gọi `project.exec` trong task action dễ xung đột Configuration Cache; nên dùng `Exec` task hoặc injected `ExecOperations`.
+This code is poor design for modern Gradle. It fails to declare inputs such as the source tree, `package-lock`, Vite config, Node version, and environment, and declares no output directory. Moreover, calling `project.exec` inside a task action conflicts with the Configuration Cache; use an `Exec` task or injected `ExecOperations` instead.
 
-**Điểm cốt lõi:** Gradle không cần tự hiểu JavaScript. Nó chỉ cần biết *đầu vào nào làm thay đổi kết quả*, *đầu ra thuộc về task nào*, *công cụ nào được gọi* và *task nào tiêu thụ đầu ra*. Khi contract đúng, Gradle sẽ thực hiện up-to-date checks và xây task graph an toàn.
+**Core principle:** Gradle does not need to understand JavaScript itself. It only needs to know *which inputs alter the result*, *which task owns the outputs*, *which tool is invoked*, and *which task consumes the outputs*. Once the contract is accurate, Gradle performs up-to-date checks and builds a safe task graph.
 
-Bài thuộc nhóm **Hệ sinh thái Gradle** của module **Build Tool Gradle**. Ta học hai con đường: tự viết typed task chạy Node, hoặc dùng Node Gradle plugin để tích hợp npm/pnpm/Yarn. Đồng thời thực hành đóng gói frontend vào Java resources và kiểm correctness của incremental build.
+This lesson belongs to the **Gradle Ecosystem** group of the **Build Tool Gradle** module. We cover two paths: writing a custom typed task invoking Node, or using the Node Gradle plugin to integrate npm/pnpm/Yarn. We also practice packaging frontend assets into Java resources and verifying incremental build correctness.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Exec`, custom task + `ExecOperations`, `NodeTask` và `NpmTask`.
-2. Khai `@InputDirectory`, `@InputFiles`, `@InputFile`, `@Input`, `@OutputDirectory`, `@OutputFile`.
-3. Dùng Gradle runtime API `inputs.files`, `inputs.property` và `outputs.dir` cho các task loại Exec/NpmTask.
-4. Chọn `PathSensitivity.RELATIVE` thay vì absolute paths khi frontend bundler phụ thuộc relative imports.
-5. Hiểu `UP-TO-DATE` khác `FROM-CACHE` và khi nào dùng `@CacheableTask`.
-6. Quản lý package.json và package-lock.json/pnpm-lock.yaml/yarn.lock trong dependency graph.
-7. Phân biệt npm install/npm ci và chọn deterministic installation cho CI.
-8. Dùng `tasks.register`, `TaskProvider`, `Provider.flatMap` để nối frontend producer vào `processResources`/`jar`.
-9. Tránh copy generated files vào `src/main/resources` hoặc cho hai tasks ghi cùng `dist`.
-10. Kiểm Node runtime, registry/proxy, lockfile integrity, CI matrix và reproducibility.
-11. Viết Kotlin DSL project đầy đủ dùng Java17, Node ES module, Gradle typed task và resource packaging.
-12. Chạy `javac/java` độc lập, `node` độc lập và Gradle tasks với expected stdout.
-13. Xác định vì sao một task không rebuild sau config/env changes hoặc rebuild quá nhiều.
-14. Phân biệt Configuration Cache, Build Cache, Gradle Daemon và package manager caches.
-15. Thiết kế convention plugin cho nhiều frontend modules mà không làm mất lazy configuration.
+1. Distinguish `Exec`, custom task + `ExecOperations`, `NodeTask`, and `NpmTask`.
+2. Declare `@InputDirectory`, `@InputFiles`, `@InputFile`, `@Input`, `@OutputDirectory`, and `@OutputFile`.
+3. Use the Gradle runtime API (`inputs.files`, `inputs.property`, `outputs.dir`) on `Exec`/`NpmTask` tasks.
+4. Choose `PathSensitivity.RELATIVE` instead of absolute paths when frontend bundlers rely on relative imports.
+5. Distinguish `UP-TO-DATE` from `FROM-CACHE` and know when to apply `@CacheableTask`.
+6. Manage `package.json` and `package-lock.json`/`pnpm-lock.yaml`/`yarn.lock` in the dependency graph.
+7. Distinguish `npm install`/`npm ci` and choose deterministic installation for CI.
+8. Use `tasks.register`, `TaskProvider`, and `Provider.flatMap` to wire the frontend producer into `processResources`/`jar`.
+9. Avoid copying generated files into `src/main/resources` or having two tasks write to the same `dist`.
+10. Verify Node runtime, registry/proxy, lockfile integrity, CI matrix, and reproducibility.
+11. Write a complete Kotlin DSL project using Java 17, Node ES modules, a typed Gradle task, and resource packaging.
+12. Run standalone `javac`/`java`, standalone `node`, and Gradle tasks with expected stdout.
+13. Diagnose why a task fails to rebuild after config/env changes or rebuilds too often.
+14. Distinguish Configuration Cache, Build Cache, Gradle Daemon, and package manager caches.
+15. Design a convention plugin for multiple frontend modules without breaking lazy configuration.
 
-## 2. Mô hình producer → consumer
+## 2. Producer → Consumer Model
 
 ~~~text
 frontend/src/index.html
@@ -73,11 +73,11 @@ build/resources/main/public/
         +--> :run (Java runtime classpath)
 ~~~
 
-Gradle xây dependency graph. Node chạy transform. Java plugin copy output thành resources. Đó là khác biệt quan trọng so với một script shell chỉ chạy command theo thứ tự, không khai ownership của file.
+Gradle builds the dependency graph. Node runs the transform. The Java plugin copies outputs into resources. That is a crucial difference from a shell script that merely runs commands sequentially without declaring file ownership.
 
-### 2.1. Một frontend build task có contract gì?
+### 2.1. What Contract Does a Frontend Build Task Have?
 
-Một task chuyển input set I thành output set O:
+A task transforms input set I into output set O:
 
 ~~~text
 O = bundle(
@@ -90,29 +90,29 @@ O = bundle(
 )
 ~~~
 
-Mọi thứ ảnh hưởng bytes của O cần được theo dõi bằng Gradle task input hoặc ràng buộc một môi trường hermetic. Output phải nằm trong directory do task quản lý, không phải state tuỳ ý dưới workspace.
+Everything affecting the bytes of O must be tracked as a Gradle task input or constrained by a hermetic environment. Outputs must reside in a directory owned by the task, not arbitrary workspace state.
 
-### 2.2. Những inputs thường bị bỏ quên
+### 2.2. Commonly Forgotten Inputs
 
-| Input | Ví dụ | Hậu quả nếu không khai |
+| Input | Example | Consequence if Undeclared |
 | --- | --- | --- |
-| Frontend source | `frontend/src/**/*` | Sửa code nhưng bundle không chạy lại |
-| Public resources | `frontend/public/**/*` | Logo/font không cập nhật |
-| Build script | `frontend/build.mjs` | Sửa transformer mà task UP-TO-DATE sai |
-| Bundler config | `vite.config.ts`, `webpack.config.cjs` | Đổi base URL/chunk config mà output cũ |
-| TypeScript config | `tsconfig*.json`, extends chain | Type/build emit khác nhưng không rebuild |
-| Package manifest | `package.json` | Scripts/dependencies thay đổi không được nhận |
+| Frontend source | `frontend/src/**/*` | Code changes, yet bundle does not rerun |
+| Public resources | `frontend/public/**/*` | Logos/fonts stay stale |
+| Build script | `frontend/build.mjs` | Transformer changes, yet task falsely reports `UP-TO-DATE` |
+| Bundler config | `vite.config.ts`, `webpack.config.cjs` | Base URL/chunk config changes, yet output stays old |
+| TypeScript config | `tsconfig*.json`, `extends` chain | Type/build emit changes without rebuilding |
+| Package manifest | `package.json` | Script/dependency changes go unnoticed |
 | Lockfile | `package-lock.json` / `pnpm-lock.yaml` / `yarn.lock` | Dependency graph drift |
-| Environment | `NODE_ENV`, `PUBLIC_BASE_URL` | Build mode/API base không đúng |
-| Tool versions | Node/npm/pnpm/Yarn/Vite/esbuild | Bytes có thể khác theo runtime |
-| Generated schema | OpenAPI/GraphQL/protobuf | Client code không sync với backend |
-| Assets ngoài source tree | Fonts/icons/static files | Đầu ra bị stale |
+| Environment | `NODE_ENV`, `PUBLIC_BASE_URL` | Wrong build mode/API base |
+| Tool versions | Node/npm/pnpm/Yarn/Vite/esbuild | Output bytes can vary by runtime |
+| Generated schemas | OpenAPI/GraphQL/protobuf | Client code falls out of sync with backend |
+| Assets outside source tree | Fonts/icons/static files | Outputs become stale |
 
-Đừng khai mọi file trong repo là input nếu chỉ một vài files thật sự ảnh hưởng output: quá rộng thì task rebuild quá thường xuyên. Nhưng khai thiếu còn nguy hiểm hơn, vì tạo **false UP-TO-DATE**.
+Do not mark every file in the repo as an input if only a few affect the output: overly broad inputs cause excessive rebuilds. Missing inputs are even more dangerous, causing **false `UP-TO-DATE`** results.
 
-### 2.3. Output phải được sở hữu độc lập
+### 2.3. Outputs Must Have Independent Ownership
 
-Thông thường:
+Typically:
 
 ~~~text
 build/generated/frontend/
@@ -121,11 +121,11 @@ build/generated/frontend/
 └── style.css
 ~~~
 
-Không để một task khác cùng ghi nơi này. Không khai `frontend/src` vừa là input vừa là output; nếu bundler viết ngược vào source directory, source snapshot đổi sau mỗi build, gây vòng lặp invalidation và dirty Git tree.
+Do not allow another task to write into the same location. Never declare `frontend/src` as both input and output; if a bundler writes back into the source directory, the source snapshot changes after every build, creating invalidation loops and a dirty Git tree.
 
-## 3. Gradle task input/output APIs
+## 3. Gradle Task Input/Output APIs
 
-### 3.1. Typed task annotations
+### 3.1. Typed Task Annotations
 
 ~~~kotlin
 @get:InputDirectory
@@ -143,11 +143,11 @@ abstract val mode: Property<String>
 abstract val destination: DirectoryProperty
 ~~~
 
-Đây là **snippet trong custom task**, cần Gradle imports và task class. Trong Kotlin DSL, annotations đặt trên getter qua `@get:...`. Gradle sẽ fingerprint inputs và outputs. Nếu không khai input làm thay đổi output, Gradle không thể tự phát hiện.
+This is a **snippet inside a custom task**, requiring Gradle imports and a task class. In Kotlin DSL, annotations go on property getters via `@get:...`. Gradle fingerprints declared inputs and outputs. If you omit an input that affects the output, Gradle cannot detect changes automatically.
 
-### 3.2. @InputFiles và @SkipWhenEmpty
+### 3.2. `@InputFiles` and `@SkipWhenEmpty`
 
-Với một task nhận nhiều file collections:
+For a task accepting multiple file collections:
 
 ~~~kotlin
 @get:InputFiles
@@ -156,101 +156,101 @@ Với một task nhận nhiều file collections:
 abstract val sourceFiles: ConfigurableFileCollection
 ~~~
 
-`@SkipWhenEmpty` có thể làm task trả `NO-SOURCE` khi không có files. Dùng khi task có semantics hợp lý nếu không có source; nếu source bắt buộc để bundler hoạt động, `@InputDirectory` required và báo lỗi sớm có thể thích hợp hơn.
+`@SkipWhenEmpty` makes the task return `NO-SOURCE` when no files match. Use it when skipping on empty sources makes sense; if sources are mandatory for the bundler, a required `@InputDirectory` that fails early may be more appropriate.
 
-### 3.3. @OutputFile vs @OutputDirectory
+### 3.3. `@OutputFile` vs `@OutputDirectory`
 
-- `@OutputFile`: task tạo một file có path biết trước, ví dụ `manifest.json`.
-- `@OutputDirectory`: task sở hữu cả directory tree, phù hợp JS chunks/static bundle.
-- `@OutputFiles`/`@OutputDirectories`: nhiều outputs, chỉ dùng khi task thật sự có contract đó.
-- `@LocalState`: state cục bộ không được cache giống portable artifacts.
-- `@Internal`: property chỉ dùng nội bộ, **không** tác động outputs — nếu tác động outputs mà đánh Internal, task model sẽ sai.
+- `@OutputFile`: task produces a single file at a known path, e.g. `manifest.json`.
+- `@OutputDirectory`: task owns an entire directory tree, suitable for JS chunks/static bundles.
+- `@OutputFiles`/`@OutputDirectories`: multiple outputs, used only when the task genuinely has that contract.
+- `@LocalState`: local state not cached as portable artifacts.
+- `@Internal`: internal-only property, **must not** affect outputs—marking an output-affecting property `@Internal` breaks the task model.
 
-### 3.4. PathSensitivity
+### 3.4. `PathSensitivity`
 
-| Mức | Path data được fingerprint | Lời khuyên |
+| Level | Path Data Fingerprinted | Advice |
 | --- | --- | --- |
-| `ABSOLUTE` | Đường tuyệt đối | Chỉ khi tool thực sự dùng absolute path cho output |
-| `RELATIVE` | Đường tương đối dưới input root | Phù hợp import relative paths của JS/TS |
-| `NAME_ONLY` | Chỉ filename | Nguy cơ trùng tên ở thư mục khác |
-| `NONE` | Không tính file path | Chỉ khi output hoàn toàn không phụ thuộc tên/vị trí |
+| `ABSOLUTE` | Full absolute path | Only when the tool genuinely embeds absolute paths in outputs |
+| `RELATIVE` | Relative path under input root | Best fit for relative imports in JS/TS |
+| `NAME_ONLY` | Filename only | Risk of collisions across directories |
+| `NONE` | Ignores file path | Only when output is completely independent of names/locations |
 
-Dùng `RELATIVE` cho frontend sources thông thường. Nếu di chuyển `src/components/Button.ts` sang `src/pages/Button.ts`, bundler module graph có thể khác dù bytes giữ nguyên. `NONE` có thể tạo kết luận không đổi sai.
+Use `RELATIVE` for standard frontend sources. Moving `src/components/Button.ts` to `src/pages/Button.ts` can change the bundler's module graph even when file bytes stay identical. `NONE` can produce false unchanged conclusions.
 
-### 3.5. Input normalization và output portability
+### 3.5. Input Normalization and Output Portability
 
-`@IgnoreEmptyDirectories` và `@NormalizeLineEndings` có thể giảm invalidation giữa platforms khi thật sự hợp semantics. Đừng normalize line endings cho raw binary assets hoặc các files mà CRLF/LF thay đổi output bytes. Một task copy bytes nguyên trạng **không** được tự tuyên bố tương đương nếu line ending đổi.
+`@IgnoreEmptyDirectories` and `@NormalizeLineEndings` can reduce cross-platform invalidation when semantically valid. Never normalize line endings on raw binary assets or files where CRLF/LF alters output bytes. A task copying bytes verbatim **must not** claim equivalence if line endings change.
 
-## 4. Up-to-date và Build Cache
+## 4. Up-to-Date Checks and Build Cache
 
-### 4.1. UP-TO-DATE
+### 4.1. `UP-TO-DATE`
 
-Nếu task có inputs/outputs đủ, Gradle ghi snapshot. Lần sau không đổi source/config/output, task có thể báo:
+When a task has sufficient inputs/outputs, Gradle records snapshots. On the next run with unchanged sources/configs/outputs, the task can report:
 
 ~~~text
 > Task :buildFrontend UP-TO-DATE
 ~~~
 
-Node/npm process **không được gọi lại**. Thay input, xóa output hoặc thay task implementation sẽ làm Gradle xét chạy lại.
+The Node/npm process **is not invoked again**. Changing an input, deleting an output, or altering the task implementation causes Gradle to re-execute.
 
-### 4.2. FROM-CACHE
+### 4.2. `FROM-CACHE`
 
-Nếu task được phép cache và Gradle có matching cached output:
+When a task is cacheable and Gradle finds a matching cached output:
 
 ~~~text
 > Task :buildFrontend FROM-CACHE
 ~~~
 
-thì Gradle restore artifact thay vì execute external tool. Cần **task thật sự cacheable**, chứ không phải chỉ có `outputs.dir` hoặc `org.gradle.caching=true`.
+Gradle restores the artifact instead of running the external tool. This requires a **genuinely cacheable task**, not merely `outputs.dir` or `org.gradle.caching=true`.
 
-### 4.3. Cacheability của frontend cần chứng minh
+### 4.3. Frontend Cacheability Must Be Proven
 
-Task Node có thể phụ thuộc những yếu tố chưa khai:
+A Node task can depend on undeclared factors:
 
-- Node executable bytes/version mà `executable="node"` không theo dõi.
-- npm package manager version/lockfile và resolved tarball integrity.
-- OS/CPU architecture cho packages có native binaries (esbuild/sharp/swc).
+- Node executable bytes/version not tracked by `executable="node"`.
+- npm package manager version/lockfile and resolved tarball integrity.
+- OS/CPU architecture for packages with native binaries (`esbuild`/`sharp`/`swc`).
 - Environment variables, locale, timezone, random IDs.
-- Remote font/icons/API schemas và network response.
-- Timestamps/Git SHA trong generated banners.
+- Remote fonts/icons/API schemas and network responses.
+- Timestamps/Git SHAs in generated banners.
 - Plugin/bundler implementation classpath.
-- Absolute workspace paths trong source maps.
+- Absolute workspace paths in source maps.
 - Non-deterministic file ordering.
 
-Vì thế trong lab ta dùng `@DisableCachingByDefault`: cho phép **up-to-date checks** nhưng không mặc định lưu/restore outputs qua remote Build Cache khi toolchain chưa hermetic.
+That is why the lab uses `@DisableCachingByDefault`: allowing **up-to-date checks** while avoiding saving/restoring outputs via a remote Build Cache when the toolchain is not yet hermetic.
 
-### 4.4. Khi nào dùng @CacheableTask?
+### 4.4. When to Use `@CacheableTask`?
 
-Chỉ sau khi:
+Only after:
 
-1. Pin Node/runtime/package manager/bundler versions.
-2. Khai tất cả source/lock/config/env/tool inputs.
-3. Chạy build từ hai clean workspaces và so outputs SHA-256.
-4. Kiểm relocation khác absolute path.
-5. Kiểm OS/architecture khi có native packages.
-6. Không build với hidden network requests.
-7. Giữ output deterministic, không chứa volatile timestamps/random.
-8. Dùng Gradle TestKit hoặc CI thực nghiệm cache hits và output correctness.
+1. Pinning Node/runtime/package manager/bundler versions.
+2. Declaring all source/lock/config/env/tool inputs.
+3. Building from two clean workspaces and comparing output SHA-256 hashes.
+4. Testing relocation across different absolute paths.
+5. Testing OS/architectures when native packages are present.
+6. Eliminating hidden network requests during builds.
+7. Ensuring deterministic outputs with no volatile timestamps or randomness.
+8. Using Gradle TestKit or CI to empirically verify cache hits and output correctness.
 
-Khi đó mới gắn `@CacheableTask` cho typed task hoặc enable caching theo documented APIs. Không dùng `outputs.cacheIf { true }` bừa bãi để "bật nhanh hơn".
+Only then attach `@CacheableTask` to a typed task or enable caching through documented APIs. Never slap `outputs.cacheIf { true }` blindly to "make it faster".
 
-### 4.5. Configuration Cache khác Build Cache
+### 4.5. Configuration Cache Differs from Build Cache
 
-| Công nghệ | Reuse cái gì? |
+| Technology | What Does It Reuse? |
 | --- | --- |
-| Configuration Cache | Kết quả configuration/task graph giữa invocations |
-| Build Cache | Task outputs theo cache keys |
-| Up-to-date checks | Bỏ execution khi local input/output snapshot không đổi |
+| Configuration Cache | Configuration/task graph results across invocations |
+| Build Cache | Task outputs keyed by cache keys |
+| Up-to-date checks | Skips execution when local input/output snapshots are unchanged |
 | Gradle Daemon | JVM/JIT/classes/in-memory state |
 | npm/pnpm/Yarn cache | Downloaded packages/tarballs/store |
 
-Một task có thể `UP-TO-DATE` dù Build Cache tắt. Một Configuration Cache hit không bảo đảm Node bundler được skip.
+A task can be `UP-TO-DATE` even with Build Cache disabled. A Configuration Cache hit does not guarantee the Node bundler is skipped.
 
-## 5. Lựa chọn công cụ
+## 5. Choosing Your Tools
 
-### 5.1. Gradle Exec task
+### 5.1. Gradle `Exec` Task
 
-`Exec` là core Gradle task type, phù hợp lệnh Node ngắn:
+`Exec` is a core Gradle task type suitable for short Node commands:
 
 ~~~kotlin
 import org.gradle.api.tasks.Exec
@@ -278,48 +278,48 @@ tasks.register<Exec>("buildFrontendExec") {
 }
 ~~~
 
-Đây là **fragment** cho frontend files như lab phần 7, không phải một dự án đầy đủ thứ hai. `Exec` đã có process action; không cần `doLast { project.exec(...) }`. Task được `register` lazily. `generatedDir.get()` được gọi khi task config, không ở top-level, nhưng typed managed properties còn rõ ràng hơn.
+This is a **fragment** for frontend files like Section 7's lab, not a second full project. `Exec` already provides the process action; do not wrap it in `doLast { project.exec(...) }`. The task is registered lazily. Calling `generatedDir.get()` happens during task configuration rather than top-level evaluation, though typed managed properties are even cleaner.
 
-### 5.2. Custom typed task + ExecOperations
+### 5.2. Custom Typed Task + `ExecOperations`
 
-Dùng typed task nếu muốn:
+Use a typed task when you want:
 
-- Khai input/output qua annotations.
-- Reuse trong nhiều modules qua convention plugin.
-- Test task logic dễ dàng.
-- Tránh truy Gradle `Project` từ `@TaskAction`.
-- Có typed `DirectoryProperty`, `RegularFileProperty`, `Property<String>`.
-- Thiết lập cacheability policy rõ.
+- Input/output declarations via annotations.
+- Reuse across modules via a convention plugin.
+- Easy unit/TestKit testing of task logic.
+- No `Project` access inside `@TaskAction`.
+- Typed `DirectoryProperty`, `RegularFileProperty`, `Property<String>`.
+- Explicit cacheability policies.
 
-Gradle `ExecOperations` là service được inject bằng `javax.inject.Inject`. Thực thi process từ task action qua service này phù hợp hơn với Configuration Cache so với `project.exec` trong action.
+Gradle `ExecOperations` is an injected service via `javax.inject.Inject`. Running external processes from a task action through this service is Configuration Cache friendly compared to `project.exec`.
 
-### 5.3. Community Node Gradle plugin
+### 5.3. Community Node Gradle Plugin
 
-Plugin `com.github.node-gradle.node` cung cấp Node/npm/pnpm/Yarn provisioning và task types như `NodeTask`, `NpmTask`. Theo Gradle Plugin Portal đã kiểm tra, bản **7.1.0** là release mới nhất được hiển thị. Cần pin/review version và xem docs của version áp dụng.
+Plugin `com.github.node-gradle.node` provides Node/npm/pnpm/Yarn provisioning and task types such as `NodeTask` and `NpmTask`. According to the Gradle Plugin Portal when checked, **7.1.0** is the latest displayed release. Pin/review the version and consult docs for the exact version applied.
 
-Plugin hỗ trợ setup Node runtime, nhưng **không tự đoán hết inputs/outputs của bundle Vite**; người viết build vẫn phải declare đúng.
+The plugin helps provision the Node runtime, yet **cannot automatically infer all inputs/outputs of a Vite bundle**; build authors must still declare them accurately.
 
-## 6. Lab runnable: Java 17 + Node frontend + Gradle
+## 6. Runnable Lab: Java 17 + Node Frontend + Gradle
 
-### 6.1. Mục tiêu lab
+### 6.1. Lab Objectives
 
-Lab không dùng npm dependency ngoài; chỉ Node built-in modules. Chạy được khi máy có:
+The lab uses no external npm dependencies—only built-in Node modules. It runs when the machine has:
 
-- JDK 17 (hoặc JDK mới được Gradle hỗ trợ, với Java17 toolchain).
-- Gradle distribution hỗ trợ Java17; khi có Wrapper nên dùng Wrapper.
-- Node.js hỗ trợ ES modules/`node:fs/promises` (ví dụ Node22).
-- Files đúng theo cây thư mục.
+- JDK 17 (or a newer JDK supported by Gradle, with a Java 17 toolchain).
+- A Gradle distribution supporting Java 17; use the Wrapper when present.
+- Node.js supporting ES modules/`node:fs/promises` (e.g., Node 22).
+- Files arranged according to the directory tree.
 
-Ta sẽ chứng minh:
+We will prove:
 
-- `buildFrontend` chỉ chạy khi inputs/outputs thay đổi.
-- `processResources` tiêu thụ frontend output mà không hard-code đường generated file.
-- `jar` chứa `public/index.html`, `public/app.js`, `public/style.css`.
-- `run` khởi Java application đọc packaged resources.
-- `javac/java` độc lập chạy được một Java17 class.
-- `node frontend/build.mjs ...` độc lập tạo assets.
+- `buildFrontend` runs only when inputs/outputs change.
+- `processResources` consumes frontend outputs without hardcoding generated file paths.
+- `jar` contains `public/index.html`, `public/app.js`, and `public/style.css`.
+- `run` launches the Java application reading packaged resources.
+- Standalone `javac`/`java` runs a Java 17 class.
+- Standalone `node frontend/build.mjs ...` produces the assets.
 
-### 6.2. Cây thư mục
+### 6.2. Directory Tree
 
 ~~~text
 frontend-gradle-lab/
@@ -336,15 +336,15 @@ frontend-gradle-lab/
     └── StandaloneCheck.java
 ~~~
 
-Thư mục `build/` được Gradle tạo, không commit. Lab mới chưa có `gradlew`; dùng `gradle` đã cài hoặc tạo Wrapper theo quy trình team.
+The `build/` directory is generated by Gradle and should not be committed. A fresh lab has no `gradlew`; use an installed `gradle` or generate the Wrapper per team workflow.
 
-### 6.3. settings.gradle.kts
+### 6.3. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "frontend-gradle-lab"
 ~~~
 
-### 6.4. build.gradle.kts — toàn bộ file
+### 6.4. `build.gradle.kts` — Complete File
 
 ~~~kotlin
 import javax.inject.Inject
@@ -454,27 +454,27 @@ tasks.named<ProcessResources>("processResources") {
 }
 ~~~
 
-#### Giải thích từng thành phần
+#### Explanation of Each Component
 
-1. `application` core plugin tạo `run` và Java source sets; không cần external Gradle plugin.
-2. `java.toolchain` chọn JDK17 cho compile/runtime tasks; `options.release` giới hạn bytecode/API target.
-3. `BundleFrontend` là typed task; `ExecOperations` được inject vào constructor.
-4. `@InputDirectory sources` theo dõi source tree.
-5. `@InputFile builderScript` theo dõi Node transform logic.
-6. `@Input mode` theo dõi `-PfrontendMode`.
-7. `@Input nodeExecutable` theo dõi literal executable option; **không** theo dõi actual binary bytes khi gọi `node` trên PATH.
-8. `@OutputDirectory destination` theo dõi tree do task tạo.
-9. `@PathSensitive(RELATIVE)` giảm phụ thuộc absolute workspace path.
-10. `@DisableCachingByDefault` nói rõ lý do không bật Build Cache; nó **không tắt local up-to-date checks**.
-11. `TaskProvider<BundleFrontend>` được giữ trong `buildFrontend`.
-12. `processResources.from(buildFrontend.flatMap...)` tạo source provider mang producer task identity.
-13. Gradle suy ra dependency trước khi copy assets; không cần `dependsOn(buildFrontend)` trùng lặp.
-14. Không dùng `project.exec` hoặc `project.file` trong task action.
-15. External Node command exit nonzero khiến task fail, build không được báo xanh giả.
-16. Paths được lấy từ managed `DirectoryProperty`/`RegularFileProperty` thay vì raw static `build/...` strings.
-17. Task action không chứa credentials hoặc network requests.
+1. The core `application` plugin creates `run` and Java source sets; no external Gradle plugin is required.
+2. `java.toolchain` selects JDK 17 for compile/runtime tasks; `options.release` constrains the bytecode/API target.
+3. `BundleFrontend` is a typed task; `ExecOperations` is constructor-injected.
+4. `@InputDirectory sources` tracks the source tree.
+5. `@InputFile builderScript` tracks the Node transformation logic.
+6. `@Input mode` tracks `-PfrontendMode`.
+7. `@Input nodeExecutable` tracks the literal executable option; it **does not** track the actual binary bytes of `node` on `PATH`.
+8. `@OutputDirectory destination` tracks the generated tree owned by the task.
+9. `@PathSensitive(RELATIVE)` avoids sensitivity to absolute workspace paths.
+10. `@DisableCachingByDefault` states why Build Cache is disabled; it **does not disable local up-to-date checks**.
+11. `TaskProvider<BundleFrontend>` is retained in `buildFrontend`.
+12. `processResources.from(buildFrontend.flatMap...)` creates a source provider carrying producer task identity.
+13. Gradle infers the dependency before copying assets; no redundant `dependsOn(buildFrontend)` is needed.
+14. Neither `project.exec` nor `project.file` is used inside the task action.
+15. A nonzero exit from the external Node command fails the task so the build never passes falsely.
+16. Paths come from managed `DirectoryProperty`/`RegularFileProperty` instead of raw static `build/...` strings.
+17. The task action embeds no credentials or network calls.
 
-### 6.5. frontend/build.mjs
+### 6.5. `frontend/build.mjs`
 
 ~~~javascript
 import {
@@ -527,9 +527,9 @@ for (const filename of files) {
 console.log("FRONTEND_BUNDLE=OK");
 ~~~
 
-Script dùng built-in Node APIs, nên không cần `npm install` để chạy lab. Output deterministic theo input files và mode. Script xóa `targetDirectory` để không giữ stale assets, nhưng với production hãy validate output path; không truyền đường dẫn tuỳ ý dẫn ra ngoài workspace hoặc directory chứa dữ liệu quan trọng.
+The script uses built-in Node APIs, so no `npm install` is needed for the lab. Outputs are deterministic from input files and mode. The script deletes `targetDirectory` to avoid stale assets; in production, validate the output path and never pass arbitrary paths pointing outside the workspace or to critical directories.
 
-### 6.6. frontend/src/index.html
+### 6.6. `frontend/src/index.html`
 
 ~~~html
 <!doctype html>
@@ -546,7 +546,7 @@ Script dùng built-in Node APIs, nên không cần `npm install` để chạy la
 </html>
 ~~~
 
-### 6.7. frontend/src/app.js
+### 6.7. `frontend/src/app.js`
 
 ~~~javascript
 const title = document.getElementById("headline");
@@ -556,7 +556,7 @@ if (title) {
 }
 ~~~
 
-### 6.8. frontend/src/style.css
+### 6.8. `frontend/src/style.css`
 
 ~~~css
 h1 {
@@ -565,7 +565,7 @@ h1 {
 }
 ~~~
 
-### 6.9. src/main/java/demo/frontend/AssetInspector.java
+### 6.9. `src/main/java/demo/frontend/AssetInspector.java`
 
 ~~~java
 package demo.frontend;
@@ -625,9 +625,9 @@ public final class AssetInspector {
 }
 ~~~
 
-Java method không chạy JavaScript; nó chỉ mở resources từ classpath và xác minh contents. Không cần HTTP server cho phép thử này.
+Java does not execute JavaScript; it opens the resources from the classpath and verifies their contents. No HTTP server is required for this test.
 
-### 6.10. src/main/java/demo/frontend/StandaloneCheck.java
+### 6.10. `src/main/java/demo/frontend/StandaloneCheck.java`
 
 ~~~java
 package demo.frontend;
@@ -642,9 +642,9 @@ public final class StandaloneCheck {
 }
 ~~~
 
-### 6.11. Chạy frontend task
+### 6.11. Running the Frontend Task
 
-Từ project root:
+From project root:
 
 ~~~bash
 java -version
@@ -653,7 +653,7 @@ gradle --version
 gradle clean buildFrontend --console=plain
 ~~~
 
-Khi task execute, Node script in marker:
+When the task executes, the Node script prints the marker:
 
 ~~~text
 FRONTEND_BUNDLE=OK
@@ -668,21 +668,21 @@ build/generated/frontend/
 └── style.css
 ~~~
 
-Chạy lại:
+Run again:
 
 ~~~bash
 gradle buildFrontend --console=plain
 ~~~
 
-Nếu không đổi source/script/mode/output, Gradle thường báo `UP-TO-DATE` và không in marker. Khi runtime Node trên PATH thay đổi nhưng literal `nodeBinary` không đổi, Gradle chưa tự phát hiện tool change — đây là giới hạn có chủ ý của lab, cần pin tool trong production.
+With unchanged sources/script/mode/outputs, Gradle normally reports `UP-TO-DATE` and omits the marker. If the Node runtime on `PATH` changes while the literal `nodeBinary` stays identical, Gradle does not detect the tool change automatically—an intentional limitation of the lab that production setups solve by pinning the tool.
 
-### 6.12. Chạy Java app qua Gradle
+### 6.12. Running the Java App via Gradle
 
 ~~~bash
 gradle clean run --quiet
 ~~~
 
-Với mode mặc định `production`, stdout ổn định từ hai chương trình:
+With the default `production` mode, deterministic stdout from the two programs is:
 
 ~~~text
 FRONTEND_BUNDLE=OK
@@ -690,18 +690,18 @@ HTML_FOUND=true
 BUNDLE_MODE=production
 ~~~
 
-Dòng đầu từ Node; hai dòng sau từ Java main. Nếu Gradle/plugins môi trường thêm logging ngoài `--quiet`, có thể có dòng phụ; ba markers này vẫn là kết quả cần kiểm.
+The first line comes from Node; the next two lines come from Java `main`. If the Gradle/plugin environment emits extra logging despite `--quiet`, extra lines may appear; these three markers remain the expected output to check.
 
-Tại sao `run` chạy frontend? Application plugin tạo task `run` dựa trên runtime classpath, trong đó có `processResources`; CopySpec của `processResources` lấy files từ Provider của `buildFrontend`, nên producer được scheduled khi cần.
+Why does `run` run the frontend? The `application` plugin creates `run` using the runtime classpath, which includes `processResources`; `processResources`'s `CopySpec` consumes files from `buildFrontend`'s `Provider`, scheduling the producer automatically when needed.
 
-### 6.13. Đóng gói JAR
+### 6.13. Packaging the JAR
 
 ~~~bash
 gradle clean jar --console=plain
 jar tf build/libs/frontend-gradle-lab-1.0.0.jar
 ~~~
 
-Những archive entries cần thấy:
+Archive entries you should see:
 
 ~~~text
 public/index.html
@@ -711,9 +711,9 @@ demo/frontend/AssetInspector.class
 demo/frontend/StandaloneCheck.class
 ~~~
 
-`jar` của core Java/Application plugin không tự tạo fat JAR hoặc Main-Class manifest. Muốn chạy `java -jar` cần packaging/manifest/runtime classpath phù hợp; dùng `gradle run` là cách đơn giản trong lab.
+`jar` from the core Java/Application plugins does not automatically produce a fat JAR or a `Main-Class` manifest entry. Running `java -jar` requires appropriate packaging/manifest/runtime classpath configuration; using `gradle run` is simplest in the lab.
 
-### 6.14. Mode là input thực sự
+### 6.14. Mode Is a Real Input
 
 ~~~bash
 gradle buildFrontend -PfrontendMode=development \
@@ -726,55 +726,55 @@ PowerShell:
 gradle buildFrontend -PfrontendMode=development --console=plain
 ~~~
 
-Mode changed → input fingerprint changed → frontend action chạy lại khi cần. Output `app.js` bắt đầu bằng:
+Mode changed → input fingerprint changed → frontend action reruns when needed. Output `app.js` starts with:
 
 ~~~javascript
 // mode=development
 ~~~
 
-Chạy Java app với property tương ứng:
+Run the Java app with the same property:
 
 ~~~bash
 gradle run -PfrontendMode=development --quiet
 ~~~
 
-Java in `BUNDLE_MODE=other` vì program chỉ phân biệt literal `production`. Đó là kiểm tra intentional rằng mode đã ảnh hưởng artifact bytes.
+Java prints `BUNDLE_MODE=other` because the program checks for the literal `production` prefix. That intentionally confirms `mode` changed the packaged artifact bytes.
 
-### 6.15. Source/script change
+### 6.15. Source/Script Changes
 
-Sửa `frontend/src/app.js` hoặc `frontend/build.mjs` rồi chạy:
+Edit `frontend/src/app.js` or `frontend/build.mjs` and run:
 
 ~~~bash
 gradle buildFrontend --info --console=plain
 ~~~
 
-Gradle nhìn thấy input được khai đổi. Nếu script tự đọc file cấu hình khác ngoài hai inputs, bạn phải khai thêm file đó, nếu không task model vẫn có blind spot.
+Gradle detects the declared input change. If the script reads another config file outside those two inputs, declare that file too, or the task model retains a blind spot.
 
-### 6.16. Dry run
+### 6.16. Dry Run
 
 ~~~bash
 gradle run --dry-run --console=plain
 ~~~
 
-Xem task graph nhưng không chạy Node/Java actions. Nếu thấy `:buildFrontend` trước `:processResources`, bạn đã xác nhận quan hệ graph; **không** chứng minh assets được sinh ra thực sự.
+Inspects the task graph without executing Node/Java actions. Seeing `:buildFrontend` before `:processResources` confirms the graph relationship; it **does not** prove assets were actually generated.
 
-### 6.17. Chạy Node độc lập
+### 6.17. Running Node Standalone
 
-Linux/macOS hoặc PowerShell:
+Linux/macOS or PowerShell:
 
 ~~~bash
 node frontend/build.mjs frontend/src manual-dist production
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 FRONTEND_BUNDLE=OK
 ~~~
 
-Output vào `manual-dist`, không tạo Gradle task history. Dùng để debug script; muốn kiểm task orchestration phải dùng Gradle commands.
+Writes to `manual-dist` with no Gradle task history. Useful for debugging the script; use Gradle commands to verify task orchestration.
 
-### 6.18. javac/java độc lập trên Java 17
+### 6.18. Standalone `javac`/`java` on Java 17
 
 Linux/macOS:
 
@@ -793,21 +793,21 @@ javac --release 17 -d manual-java src\main\java\demo\frontend\StandaloneCheck.ja
 java -cp manual-java demo.frontend.StandaloneCheck
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 JAVA17_STANDALONE=OK
 ~~~
 
-Chạy độc lập không yêu cầu Node hay Gradle, nên nó không xác nhận resource packaging; hai phép thử có mục tiêu khác nhau.
+Running standalone requires neither Node nor Gradle, so it does not verify resource packaging; the two checks serve different goals.
 
-## 7. Node Gradle plugin: phiên bản 7.1.0
+## 7. Node Gradle Plugin: Version 7.1.0
 
-Theo Gradle Plugin Portal tại thời điểm biên soạn, `com.github.node-gradle.node` bản **7.1.0** là release mới nhất hiển thị. Plugin hỗ trợ Node/npm/pnpm/Yarn tasks và có thể provision Node runtime.
+Per the Gradle Plugin Portal at the time of writing, `com.github.node-gradle.node` version **7.1.0** is the latest displayed release. The plugin supports Node/npm/pnpm/Yarn tasks and can provision the Node runtime.
 
-### 7.1. Thêm plugin
+### 7.1. Adding the Plugin
 
-Một cấu hình **thay thế** cho project tích hợp Node qua plugin:
+An **alternative** configuration for integrating Node via the plugin:
 
 ~~~kotlin
 import com.github.gradle.node.task.NodeTask
@@ -824,9 +824,9 @@ node {
 }
 ~~~
 
-Cần Plugin Portal/mirror được phép truy cập để tải plugin. `download=true` yêu cầu plugin provision Node distribution nếu chưa có. Nếu `download=false`, Node trên PATH/environment phải do team/CI quản lý. Không đặt cả plugin task và core custom task cùng ghi một output directory.
+Access to the Plugin Portal or an approved mirror is required to fetch the plugin. `download=true` tells the plugin to provision a Node distribution if absent. With `download=false`, Node on `PATH`/environment must be managed by the team/CI. Never let both the plugin task and a custom core task write to the same output directory.
 
-### 7.2. NodeTask runnable với script lab
+### 7.2. `NodeTask` Runnable with the Lab Script
 
 ~~~kotlin
 val pluginOutput = layout.buildDirectory.dir(
@@ -858,11 +858,11 @@ val frontendViaPlugin =
     }
 ~~~
 
-Đây là **snippet cho build đã áp Node plugin 7.1.0** và dùng files của lab; nó không thay thế mọi dòng trong Java Application setup. Gradle plugin cung cấp `NodeTask` và Node setup; bạn vẫn phải khai inputs/outputs theo source/config thực tế.
+This is a **snippet for a build with the Node plugin 7.1.0 applied** using the lab files; it does not replace the full Java Application setup. The Gradle plugin supplies `NodeTask` and Node provisioning; you still declare inputs/outputs for actual sources and configs.
 
-### 7.3. Dùng output plugin vào Java resource
+### 7.3. Consuming the Plugin Output in Java Resources
 
-Nếu **chọn NodeTask thay cho typed task lab**, cấu hình consumer tương ứng:
+If **choosing `NodeTask` instead of the lab's typed task**, configure the consumer accordingly:
 
 ~~~kotlin
 tasks.named<ProcessResources>("processResources") {
@@ -873,28 +873,28 @@ tasks.named<ProcessResources>("processResources") {
 }
 ~~~
 
-Snippet trên tường minh `dependsOn` nhưng dùng một Provider của directory chưa mang producer provenance tự động; tốt hơn khi plugin task outputs có Provider identity hoặc nối `from(frontendViaPlugin)` sau khi xác minh task outputs. Không bật đồng thời cả hai producers vào cùng `public/`; phải chọn **một** con đường.
+This snippet declares `dependsOn` explicitly because a bare directory `Provider` may not carry producer provenance automatically; wiring a task output property with `Provider` identity or `from(frontendViaPlugin)` after confirming task outputs is cleaner. Never wire both producers into `public/` at the same time; pick **one** path.
 
-### 7.4. Cấu hình repository khi Node download bị chặn
+### 7.4. Configuring Repositories When Node Downloads Are Blocked
 
-Node Gradle plugin có thể thêm Ivy repository để tải Node distributions. Với repository policy `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, plugin `download=true` có thể gặp lỗi vì không được thêm project repository. FAQ plugin có hướng dẫn khai Ivy repository ở `settings.gradle.kts` và chỉnh `distBaseUrl` thích hợp, hoặc CI có thể preinstall Node và tắt plugin download. Không tự bỏ strict repository policy chỉ để vượt lỗi provisioning.
+The Node Gradle plugin can add an Ivy repository to download Node distributions. Under `RepositoriesMode.FAIL_ON_PROJECT_REPOS`, `download=true` can fail because project repositories are forbidden. The plugin FAQ documents declaring the Ivy repository in `settings.gradle.kts` and setting an appropriate `distBaseUrl`, or preinstalling Node in CI with downloads disabled. Never disable strict repository policy just to work around provisioning errors.
 
-## 8. NpmTask và npmInstall
+## 8. `NpmTask` and `npmInstall`
 
-### 8.1. npm ci là gì?
+### 8.1. What Is `npm ci`?
 
-Khi project có `package.json` và committed `package-lock.json` tương thích:
+When a project has `package.json` and a matching committed `package-lock.json`:
 
 ~~~bash
 npm ci
 npm run build
 ~~~
 
-`npm ci` cài dependencies theo lockfile trong môi trường clean; không chủ ý sửa lockfile. Nếu lockfile lệch manifest, nên fail sớm. `npm install` có thể cập nhật dependency resolution/lockfile, nên không thay npm ci trong release CI một cách vô thức.
+`npm ci` installs dependencies from the lockfile in a clean environment without intentionally modifying the lockfile. If the lockfile drifts from the manifest, it fails fast. `npm install` can update dependency resolution and the lockfile, so never swap `npm ci` out carelessly in release CI.
 
-### 8.2. Node plugin cài dependency
+### 8.2. Dependency Installation via the Node Plugin
 
-Trong `build.gradle.kts` đã apply Node plugin:
+In a `build.gradle.kts` with the Node plugin applied:
 
 ~~~kotlin
 import com.github.gradle.node.npm.task.NpmTask
@@ -905,9 +905,9 @@ node {
 }
 ~~~
 
-`npmInstall` là task do plugin cung cấp; `npmInstallCommand` cho phép chọn command `ci`. Cần có lockfile hợp lệ. Không đặt property này trong project vanilla JS nếu không có package.json/package-lock.
+`npmInstall` is a task provided by the plugin; `npmInstallCommand` selects `ci`. A valid lockfile is required. Do not set this property in a vanilla JS project lacking `package.json`/`package-lock.json`.
 
-### 8.3. Một package.json Vite minh họa
+### 8.3. Illustrative Vite `package.json`
 
 ~~~json
 {
@@ -924,9 +924,9 @@ node {
 }
 ~~~
 
-Đây là **manifest minh họa**, không tự đủ để chạy `npm ci`. Tạo `package-lock.json` bằng npm phù hợp rồi commit; kiểm version package, security policy và availability trước khi dùng production.
+This is an **illustrative manifest**, insufficient on its own to run `npm ci`. Generate `package-lock.json` with a matching `npm` and commit it; verify package versions, security policy, and availability before production use.
 
-### 8.4. NpmTask khai inputs/outputs
+### 8.4. Declaring Inputs/Outputs on `NpmTask`
 
 ~~~kotlin
 import com.github.gradle.node.npm.task.NpmTask
@@ -965,17 +965,17 @@ val buildVite = tasks.register<NpmTask>("buildVite") {
 }
 ~~~
 
-Đây là fragment cho Vite option `--outDir ../build/generated/vite`, giả định root build directory mặc định. Trong production nên pass output path qua một Provider/env/CLI argument để `viteOutput` và Vite script không bị lệch khi `layout.buildDirectory` thay đổi. Nếu `frontend/public`, `tsconfig.base.json` hoặc shared workspace modules ảnh hưởng output, **bổ sung chúng vào inputs**.
+This fragment assumes Vite `--outDir ../build/generated/vite` and the default root build directory. In production, pass the output path via a `Provider`/env/CLI argument so `viteOutput` and the Vite script never fall out of sync if `layout.buildDirectory` changes. If `frontend/public`, `tsconfig.base.json`, or shared workspace modules affect outputs, **add them to inputs too**.
 
-### 8.5. dependsOn install không thay declared inputs
+### 8.5. `dependsOn` Install Does Not Replace Declared Inputs
 
-`dependsOn(tasks.named("npmInstall"))` bảo đảm installation task được xét trước bundler. Nó **không tự khai** mọi source/config/lockfile/env inputs của `buildVite`. Nếu khóa dependency đổi, manifest+lockfile fingerprint phải invalidate bundle dù source JS giống nhau.
+`dependsOn(tasks.named("npmInstall"))` ensures the install task runs before the bundler. It **does not automatically declare** all source/config/lockfile/env inputs for `buildVite`. If locked dependencies change, the manifest+lockfile fingerprint must invalidate the bundle even when JS sources are untouched.
 
-### 8.6. NodeTask/NpmTask không tự trở thành cacheable
+### 8.6. `NodeTask`/`NpmTask` Are Not Automatically Cacheable
 
-Plugin giúp process execution/version management; task vẫn cần output và input model. Không gắn `outputs.dir` với thư mục mà command thực tế không ghi. Không bật cache nếu build còn phụ thuộc environment hidden hoặc node_modules native binary khác platform.
+The plugin handles process execution/version management; tasks still require an accurate input and output model. Never point `outputs.dir` at a folder the command does not actually write. Never enable caching if the build depends on hidden environment state or platform-specific `node_modules` native binaries.
 
-## 9. Các package managers khác
+## 9. Other Package Managers
 
 ### 9.1. pnpm
 
@@ -984,7 +984,7 @@ pnpm install --frozen-lockfile
 pnpm run build
 ~~~
 
-Theo dõi `pnpm-lock.yaml`, `pnpm-workspace.yaml`, package.json và workspace packages. pnpm stores/symlinks có đặc tính khác npm; không đổi command đơn giản mà vẫn giữ npm lockfile/task semantics.
+Track `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json`, and workspace packages. pnpm stores/symlinks behave differently from npm; do not simply swap the command while keeping npm lockfile/task assumptions.
 
 ### 9.2. Yarn
 
@@ -995,21 +995,21 @@ yarn install --immutable
 yarn build
 ~~~
 
-Yarn Classic v1 dùng options khác như `--frozen-lockfile`. Với Yarn Berry/Plug'n'Play, có thể không có node_modules; thêm `.yarnrc.yml`, `.pnp.cjs`, `.yarn/` khi chúng ảnh hưởng build và tuân security policy.
+Yarn Classic v1 uses different flags such as `--frozen-lockfile`. With Yarn Berry/Plug'n'Play, there may be no `node_modules`; track `.yarnrc.yml`, `.pnp.cjs`, and `.yarn/` when they affect the build and adhere to security policy.
 
-### 9.3. Không giữ nhiều lockfiles tùy tiện
+### 9.3. Do Not Keep Multiple Arbitrary Lockfiles
 
-Khi `package-lock.json`, `pnpm-lock.yaml` và `yarn.lock` cùng có trong repo mà không có policy, local/CI có thể cài dependency graphs khác nhau. Chọn một package manager version, commit lockfile đúng loại và đưa vào input fingerprints.
+When `package-lock.json`, `pnpm-lock.yaml`, and `yarn.lock` coexist in a repo without policy, local and CI machines can install different dependency graphs. Pick one package manager and version, commit its matching lockfile, and track it in input fingerprints.
 
 ### 9.4. Workspaces
 
-Nếu frontend phụ thuộc package `shared-ui` trong npm/pnpm workspace, khai source/manifest của shared-ui và **root lockfile**. Chỉ khai `frontend/src` là thiếu input, sẽ dẫn đến bundle stale khi shared-ui đổi.
+If the frontend depends on a `shared-ui` package in an npm/pnpm workspace, declare `shared-ui` sources/manifests and the **root lockfile**. Tracking only `frontend/src` leaves missing inputs, causing stale bundles when `shared-ui` changes.
 
-## 10. Đóng gói vào Java resources
+## 10. Packaging into Java Resources
 
-### 10.1. Java Application plugin
+### 10.1. Java Application Plugin
 
-Trong lab:
+In the lab:
 
 ~~~kotlin
 tasks.named<ProcessResources>("processResources") {
@@ -1019,11 +1019,11 @@ tasks.named<ProcessResources>("processResources") {
 }
 ~~~
 
-Gradle nối output producer vào input consumer. `jar` sau đó lấy compiled classes và resources qua Java source set. Không cần copy output vào tracked `src/main/resources`.
+Gradle wires producer outputs into consumer inputs. `jar` then picks up compiled classes and resources from the Java source set. Never copy build outputs into tracked `src/main/resources`.
 
 ### 10.2. Spring Boot
 
-Với Spring Boot serving static resources, có thể thay `into("public")` bằng:
+For Spring Boot serving static resources, `into("public")` can be swapped for:
 
 ~~~kotlin
 tasks.named<ProcessResources>("processResources") {
@@ -1033,9 +1033,9 @@ tasks.named<ProcessResources>("processResources") {
 }
 ~~~
 
-Đây là **phương án thay thế**, không phải add-on nếu đã có CopySpec `public`. Kiểm `bootJar` archive entries và framework static path conventions. Không giả định WAR, executable JAR và static-site distribution có cùng layout.
+This is an **alternative**, not an add-on if a `public` `CopySpec` already exists. Inspect `bootJar` archive entries and framework static path conventions. Never assume WARs, executable JARs, and static-site distributions share the exact same layout.
 
-### 10.3. Direct Jar.from
+### 10.3. Direct `Jar.from`
 
 ~~~kotlin
 tasks.named<Jar>("jar") {
@@ -1045,22 +1045,22 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Đây là một phương án nếu muốn assets dưới `META-INF/web` thay vì Java resources root. Không đồng thời copy cùng files vào cùng path qua cả `processResources` và `jar` khiến duplicate entries.
+This is an option when placing assets under `META-INF/web` rather than the Java resources root. Do not copy the same files to the same path via both `processResources` and `jar`, which creates duplicate entries.
 
-### 10.4. War và distributions
+### 10.4. WAR and Distributions
 
-WAR plugin thường có webapp root layout khác Java classpath resources. Application distributions có `distributions.main.contents.from(...)`. Chọn đúng target contract của deployment, tránh hard-code rằng tất cả frontend phải nằm ở `build/resources/main/public`.
+The WAR plugin typically uses a webapp root layout distinct from Java classpath resources. Application distributions offer `distributions.main.contents.from(...)`. Match the deployment contract rather than hardcoding that all frontends belong in `build/resources/main/public`.
 
-### 10.5. Kiểm output chứ không chỉ kiểm task status
+### 10.5. Verify Outputs, Not Just Task Status
 
 ~~~bash
 gradle clean jar
 jar tf build/libs/frontend-gradle-lab-1.0.0.jar
 ~~~
 
-Kiểm archive thực tế có assets, mode phù hợp và không chứa node_modules. Task UP-TO-DATE chỉ là tối ưu, không thay validation artifact contents.
+Confirm the archive actually contains the assets in the expected mode and omits `node_modules`. `UP-TO-DATE` is only an optimization, not a substitute for artifact validation.
 
-## 11. CI: thống nhất orchestration
+## 11. CI: Unified Orchestration
 
 ### 11.1. Pipeline
 
@@ -1073,9 +1073,9 @@ checkout -> JDK 17 & Node 22 setup
          -> artifact archive/publish
 ~~~
 
-Nên để Gradle task graph quản lý order, tránh một CI step chạy npm build và Gradle chạy lại task khác xuất cùng directory.
+Let the Gradle task graph manage ordering rather than having one CI step run `npm build` and Gradle run another task targeting the same directory.
 
-### 11.2. GitHub Actions minh họa
+### 11.2. Illustrative GitHub Actions
 
 ~~~yaml
 name: Gradle frontend and Java
@@ -1120,54 +1120,54 @@ jobs:
             build/libs/
 ~~~
 
-Snippet **giả định repo đã commit Gradle Wrapper**, không phải project lab chưa tạo Wrapper. Team cần pin action commit SHAs nếu security policy yêu cầu, xác minh action major versions/trust và tách secrets khỏi untrusted fork PRs. `always()` không cứu upload nếu runner đã chết.
+This snippet **assumes the repo already committed the Gradle Wrapper**, unlike the starter lab without a Wrapper. Pin action commit SHAs if required by security policy, verify action major versions/trust, and isolate secrets from untrusted fork PRs. `always()` cannot rescue uploads if the runner crashes outright.
 
-### 11.3. Nếu plugin download Node
+### 11.3. When the Plugin Downloads Node
 
-Nếu dùng `node.download=true`, Gradle plugin quản lý Node version; không nhất thiết cần `actions/setup-node`. Nhưng nếu CI chạy npm commands **ngoài Gradle**, phải tránh hai Node versions. Khi CI/laptop khác nhau, so version, environment variables, executable path và lockfile.
+With `node.download=true`, the Gradle plugin manages the Node version; `actions/setup-node` is not strictly needed. However, if CI runs `npm` commands **outside Gradle**, avoid having two different Node versions. When CI and laptops differ, compare versions, environment variables, executable paths, and lockfiles.
 
-### 11.4. Build artifacts
+### 11.4. Build Artifacts
 
-Giữ khi cần:
+Retain when needed:
 
-- Java JAR/WAR đúng version.
-- Asset manifest/stats/source maps nếu policy cho phép.
-- Gradle build logs và Node/npm errors.
+- Versioned Java JAR/WAR.
+- Asset manifests/stats/source maps if allowed by policy.
+- Gradle build logs and Node/npm errors.
 - Test/coverage reports.
-- SHA-256 checksums và toolchain metadata.
+- SHA-256 checksums and toolchain metadata.
 - Lockfile / package-manager version evidence.
 
-Không upload cả `~/.gradle`, `node_modules` hoặc private npm tokens như diagnostic artifact thông thường.
+Never upload `~/.gradle`, `node_modules`, or private npm tokens as routine diagnostic artifacts.
 
-## 12. Reproducibility và security
+## 12. Reproducibility and Security
 
-### 12.1. Package scripts có quyền chạy code
+### 12.1. Package Scripts Can Execute Code
 
-`npm ci` có thể chạy install lifecycle scripts. Một dependency độc hại có thể đọc workspace/environment. Dùng trusted registries, lockfile/integrity checking, dependency scanning, least privilege CI tokens và isolate untrusted PR builds.
+`npm ci` can execute install lifecycle scripts. A malicious dependency can read the workspace or environment. Use trusted registries, lockfile/integrity checks, dependency scanning, least-privilege CI tokens, and isolated untrusted PR builds.
 
-### 12.2. Secrets không được embed vào frontend
+### 12.2. Never Embed Secrets into the Frontend
 
-Static JS/CSS/HTML được người dùng tải về. Biến `PUBLIC_API_BASE_URL` có thể là public config hợp lệ; `NPM_TOKEN`, database password, OAuth client secret không được đưa vào bundle. CI masking ở console không làm raw ZIP/JAR chứa secret trở nên an toàn.
+Static JS/CSS/HTML is downloaded by end users. A `PUBLIC_API_BASE_URL` variable can be valid public config; `NPM_TOKEN`, database passwords, and OAuth client secrets must never enter the bundle. Console masking in CI does not make a raw ZIP/JAR containing secrets safe.
 
-### 12.3. Node/toolchain version phải là input hoặc môi trường được pin
+### 12.3. Node/Toolchain Versions Must Be Tracked Inputs or Pinned Environments
 
-Literal `nodeBinary = "node"` không fingerprint executable bytes. Muốn remote cache an toàn, dùng Gradle Node plugin/toolchain provisioning hoặc explicit file/provider, pin version và kiểm cross-platform behavior. Nếu build tool động tải mới nhất từ remote, task không hermetic.
+Literal `nodeBinary = "node"` does not fingerprint executable bytes. For safe remote caching, use Gradle Node plugin/toolchain provisioning or an explicit file/provider, pin versions, and verify cross-platform behavior. If a build tool dynamically pulls the latest version remotely, the task is not hermetic.
 
-### 12.4. Build outputs phải deterministic
+### 12.4. Build Outputs Must Be Deterministic
 
-Không chèn current time, random hash không kiểm soát, absolute checkout path hoặc environment noise vào bundle nếu muốn stable outputs. Asset hash theo content thường tốt; timestamp-based filename có thể phá cache relocation.
+Avoid embedding current timestamps, uncontrolled random hashes, absolute checkout paths, or environment noise into bundles if stable outputs are desired. Content-based asset hashes work well; timestamped filenames break cache relocation.
 
-### 12.5. Source maps
+### 12.5. Source Maps
 
-Sourcemaps có thể chứa original source code và path metadata. Đừng upload/publish public khi chưa đánh giá security/compliance. Giữ retention policy và control access cho debug artifacts.
+Source maps can expose original source code and path metadata. Never upload or publish them publicly without security/compliance review. Keep retention policies and access controls on debug artifacts.
 
-### 12.6. Native packages và OS matrix
+### 12.6. Native Packages and OS Matrix
 
-esbuild/swc/sharp có thể sử dụng binary dành riêng cho CPU/OS. Task caching giữa macOS ARM64 và Linux x86_64 có thể sai nếu bạn không model platform-sensitive inputs; phải test và giới hạn cache scope phù hợp.
+`esbuild`/`swc`/`sharp` can pull CPU/OS-specific binaries. Sharing task caches between macOS ARM64 and Linux `x86_64` can break unless platform-sensitive inputs are modeled; test and scope caches appropriately.
 
-## 13. Multi-project frontend
+## 13. Multi-Project Frontends
 
-Một repository có:
+Suppose a repository has:
 
 ~~~text
 root/
@@ -1176,30 +1176,30 @@ root/
 └── customer-ui/
 ~~~
 
-Mỗi frontend module nên có output directory riêng:
+Each frontend module should have its own output directory:
 
 ~~~text
 admin-ui/build/generated/frontend/
 customer-ui/build/generated/frontend/
 ~~~
 
-Không để cả hai tasks đồng thời ghi root `build/generated/frontend`. Nếu backend cần cả hai, dùng artifact variants/project dependencies hoặc provider wiring có ownership rõ; task `processResources` có thể copy chúng vào prefix khác nhau.
+Never have both tasks write to root `build/generated/frontend`. If `backend` needs both, use artifact variants, project dependencies, or provider wiring with clear ownership; `processResources` can copy them under distinct prefixes.
 
-### 13.1. Convention plugin
+### 13.1. Convention Plugin
 
-Với nhiều modules, đóng gói custom task type và Node plugin setup trong convention plugin `build-logic`. Mỗi subproject chỉ khai sourceDir/outputDir/mode/tool version. Tránh root `subprojects { tasks.create(...) }` eager và cross-project mutation order-dependent.
+With multiple modules, package the custom task type and Node plugin setup in a `build-logic` convention plugin. Each subproject configures only `sourceDir`/`outputDir`/`mode`/tool version. Avoid eager root `subprojects { tasks.create(...) }` and order-dependent cross-project mutation.
 
-### 13.2. Included builds/composite builds
+### 13.2. Included Builds / Composite Builds
 
-Nếu frontend là included build, đừng giả định có thể lấy trực tiếp raw output path bằng string; thiết kế publication/consumption artifact hoặc task dependency bridge đúng model. Consumer phải biết producer identity, không chỉ biết tên directory.
+If the frontend lives in an included build, do not assume you can grab raw output paths as strings; design artifact publication/consumption or task dependency bridges properly. Consumers need producer identity, not just a directory name.
 
-### 13.3. Monorepo package workspaces
+### 13.3. Monorepo Package Workspaces
 
-Nguồn `shared-ui` đổi → `admin-ui`/`customer-ui` bundle có thể đổi. Khai workspace manifests, root lockfile và shared source inputs; nếu chỉ khai mỗi module's local src, Gradle sẽ skip sai.
+When `shared-ui` changes → `admin-ui`/`customer-ui` bundles can change. Declare workspace manifests, root lockfile, and shared source inputs; tracking only each module's local `src` causes Gradle to skip erroneously.
 
-## 14. Groovy DSL tương đương
+## 14. Groovy DSL Equivalents
 
-### 14.1. Exec variant
+### 14.1. `Exec` Variant
 
 ~~~groovy
 tasks.register('buildFrontendExec', Exec) {
@@ -1225,9 +1225,9 @@ tasks.register('buildFrontendExec', Exec) {
 }
 ~~~
 
-Đây là một **fragment thay thế**, không chứa full Java/Application config của lab.
+This is an **alternative fragment** without the lab's full Java/Application configuration.
 
-### 14.2. Node plugin Groovy DSL
+### 14.2. Node Plugin Groovy DSL
 
 ~~~groovy
 plugins {
@@ -1241,45 +1241,45 @@ node {
 }
 ~~~
 
-Cùng Gradle task modeling, syntax khác. Đối chiếu version-specific plugin docs vì API syntax/feature có thể đổi theo major release.
+Same Gradle task modeling, different syntax. Consult version-specific plugin docs since API syntax and features can change across major releases.
 
-## 15. Chẩn đoán incremental behavior
+## 15. Diagnosing Incremental Behavior
 
-### 15.1. Task luôn chạy lại
+### 15.1. Task Always Reruns
 
-Có thể do:
+Possible causes:
 
-- Output directory bị `clean`/CI cleanup xóa.
-- Task ghi ngoài declared output directory.
-- Source input chứa generated files tự thay đổi.
-- Inputs gồm timestamps/volatile env.
-- npm install thay node_modules/lockfile mỗi lần.
-- Bundler emit file ngẫu nhiên.
-- Task implementation/source inputs đổi.
+- Output directory wiped by `clean` or CI cleanup.
+- Task writes outside its declared output directory.
+- Source input includes self-modifying generated files.
+- Inputs include timestamps or volatile env values.
+- `npm install` mutates `node_modules`/lockfile on every run.
+- Bundler emits random filenames/contents.
+- Task implementation or source inputs changed.
 
-Dùng:
+Use:
 
 ~~~bash
 gradle buildFrontend --info --console=plain
 ~~~
 
-để đọc lý do out-of-date; không mặc định chữa bằng tăng Gradle daemon heap.
+to inspect the out-of-date reason; do not blindly increase Gradle daemon heap to fix it.
 
-### 15.2. Task không chạy dù source config đổi
+### 15.2. Task Skips Even Though Config Changed
 
-Có thể thiếu `inputs.file("vite.config.ts")`, lockfile, public env property hoặc shared workspace sources. Mở build script và enumerate **đúng mọi file tool thật sự đọc**. Dùng `--rerun-tasks` chỉ là chẩn đoán tạm, không sửa model.
+Likely missing `inputs.file("vite.config.ts")`, lockfile, public env property, or shared workspace sources. Open the build script and enumerate **every file the tool actually reads**. `--rerun-tasks` is only a temporary diagnostic, not a model fix.
 
-### 15.3. Build Cache restore sai output
+### 15.3. Build Cache Restores Wrong Output
 
-Có thể toolchain/OS/env không được fingerprint hoặc output nondeterministic. Tạm tắt cache cho task, thu artifact hashes, so Gradle task key inputs và đề xuất schema input còn thiếu.
+Toolchain/OS/env may be unfingerprinted or outputs non-deterministic. Temporarily disable caching on the task, collect artifact hashes, compare Gradle task key inputs, and add missing input declarations.
 
-### 15.4. CI "Cannot find module"
+### 15.4. CI `"Cannot find module"`
 
-Kiểm npm/pnpm install task có chạy, working directory của package manager, package.json lockfile, runtime classpath/registry credentials và project workspace layout. Đừng chỉ thêm `dependsOn("npmInstall")` nếu Node task đang chạy ở folder không có module đó.
+Check whether the npm/pnpm install task ran, package manager working directory, `package.json`/lockfile, registry credentials, and workspace layout. Do not just add `dependsOn("npmInstall")` if the Node task runs in a folder missing those modules.
 
-### 15.5. Missing resource trong Java
+### 15.5. Missing Resource in Java
 
-Kiểm:
+Check:
 
 ~~~bash
 gradle processResources --info
@@ -1287,201 +1287,201 @@ gradle jar
 jar tf build/libs/frontend-gradle-lab-1.0.0.jar
 ~~~
 
-Nếu `public/index.html` không có, kiểm producer output directory, CopySpec `into`, plugin resource configuration và task graph. Không tự sửa Java `getResourceAsStream` trước khi biết archive thiếu hay classpath sai.
+If `public/index.html` is absent, inspect the producer output directory, `CopySpec` `into`, plugin resource config, and task graph. Do not tweak Java `getResourceAsStream` before checking whether the archive or classpath is missing the file.
 
-### 15.6. Plugin không resolve được
+### 15.6. Plugin Fails to Resolve
 
-`com.github.node-gradle.node` được tìm qua Gradle Plugin Portal/mirror, không phải npm registry. Kiểm `pluginManagement.repositories` trong Gradle settings, Gradle Wrapper version, offline/proxy/TLS/corporate plugin allowlist.
+`com.github.node-gradle.node` is resolved from the Gradle Plugin Portal or mirror, not the npm registry. Check `pluginManagement.repositories` in Gradle settings, Gradle Wrapper version, offline/proxy/TLS settings, and corporate plugin allowlists.
 
-### 15.7. node.download bị repository mode chặn
+### 15.7. `node.download` Blocked by Repository Mode
 
-Plugin cần Node distribution repo. Với `FAIL_ON_PROJECT_REPOS`, có thể cần khai Node Ivy repo ở settings theo FAQ hoặc dùng preinstalled runtime. Không hạ repository security policy tùy tiện.
+The plugin needs a Node distribution repository. Under `FAIL_ON_PROJECT_REPOS`, declare the Node Ivy repo in `settings` per the FAQ or use a preinstalled runtime. Never weaken repository security policies arbitrarily.
 
-### 15.8. npm ci fail
+### 15.8. `npm ci` Fails
 
-Nếu package-lock v3 không khớp package.json, npm ci trả error; có thể cần tạo lại lockfile bằng matching npm major, commit đầy đủ, sau đó CI dùng clean install. Đừng xóa lockfile để CI "hết fail".
+If `package-lock` v3 does not match `package.json`, `npm ci` errors out; regenerate the lockfile with the matching `npm` major version, commit everything cleanly, and let CI run clean installs. Never delete the lockfile just to stop CI from failing.
 
-## 16. Những lỗi phổ biến khi tích hợp
+## 16. Common Integration Pitfalls
 
-### Lỗi 1. Chạy npm trong configuration phase
+### Error 1. Running `npm` in the Configuration Phase
 
-**Vấn đề:** `gradle help` hoặc IDE sync đã chạy npm/network I/O dù không cần build frontend.
+**Problem:** `gradle help` or IDE sync triggers `npm`/network I/O even when frontend build is not requested.
 
-**Sửa:** task actions/plugin tasks lazy, không gọi process từ build script top-level.
+**Fix:** keep task actions/plugin tasks lazy; never invoke processes at top-level script evaluation.
 
-### Lỗi 2. Quên output declaration
+### Error 2. Missing Output Declaration
 
-**Vấn đề:** Gradle không theo dõi `dist`, không up-to-date đúng.
+**Problem:** Gradle does not track `dist`, breaking up-to-date checks.
 
-**Sửa:** `@OutputDirectory` hoặc `outputs.dir` trỏ đúng directory tool tạo.
+**Fix:** `@OutputDirectory` or `outputs.dir` pointing to the directory the tool creates.
 
-### Lỗi 3. Quên bundler script input
+### Error 3. Forgetting Bundler Script Input
 
-**Vấn đề:** đổi `build.mjs` nhưng task skip.
+**Problem:** editing `build.mjs` still skips the task.
 
-**Sửa:** `@InputFile`/`inputs.file` cho script và configs.
+**Fix:** `@InputFile`/`inputs.file` for scripts and configs.
 
-### Lỗi 4. Quên package-lock
+### Error 4. Forgetting `package-lock`
 
-**Vấn đề:** thay dependencies mà output cũ.
+**Problem:** dependency versions change while outputs stay stale.
 
-**Sửa:** lockfile là declared input, toolchain được pin.
+**Fix:** declare the lockfile as an input and pin the toolchain.
 
-### Lỗi 5. Đầu ra nằm trong đầu vào
+### Error 5. Output Inside Input
 
-**Vấn đề:** self-trigger, dirty source tree.
+**Problem:** self-triggering builds and dirty source trees.
 
-**Sửa:** dùng `layout.buildDirectory`.
+**Fix:** output into `layout.buildDirectory`.
 
-### Lỗi 6. Hai tasks ghi chung output
+### Error 6. Two Tasks Writing the Same Output
 
-**Vấn đề:** output overlap/race, cache unsafe.
+**Problem:** overlapping outputs/races, unsafe caching.
 
-**Sửa:** một task sở hữu một output directory riêng.
+**Fix:** one task owns each output directory.
 
-### Lỗi 7. Runtime Node từ PATH không được fingerprint
+### Error 7. Node Runtime on `PATH` Unfingerprinted
 
-**Vấn đề:** máy khác Node version nhưng task vẫn UP-TO-DATE/cache key giống.
+**Problem:** machines with different Node versions produce identical `UP-TO-DATE`/cache keys.
 
-**Sửa:** pin/provision tool version và không cache khi runtime identity thiếu.
+**Fix:** pin/provision the tool version and disable caching when runtime identity is missing.
 
-### Lỗi 8. UP-TO-DATE bị hiểu là FROM-CACHE
+### Error 8. Confusing `UP-TO-DATE` with `FROM-CACHE`
 
-**Sửa:** phân biệt local snapshot và Build Cache output retrieval.
+**Fix:** distinguish local snapshot skipping from Build Cache output restoration.
 
-### Lỗi 9. --no-build-cache không ép task chạy
+### Error 9. `--no-build-cache` Does Not Force Task Execution
 
-**Sửa:** dùng `--rerun-tasks` cho diagnostics; không nhầm cache với up-to-date.
+**Fix:** use `--rerun-tasks` for diagnostics; do not confuse Build Cache with up-to-date checks.
 
-### Lỗi 10. Task luôn rerun vì include build output làm input
+### Error 10. Task Always Reruns Because Build Output Is Included in Inputs
 
-**Sửa:** exclude `dist`/`build`/`node_modules` khi theo dõi frontend source tree.
+**Fix:** exclude `dist`/`build`/`node_modules` when tracking the frontend source tree.
 
-### Lỗi 11. Copy trực tiếp vào src/main/resources
+### Error 11. Copying Directly into `src/main/resources`
 
-**Sửa:** processResources.from(output provider) với directory dưới build/.
+**Fix:** `processResources.from(output provider)` from a directory under `build/`.
 
-### Lỗi 12. Chỉ dependsOn mà hard-code file path
+### Error 12. Only Using `dependsOn` with a Hardcoded File Path
 
-**Sửa:** dùng Provider property/source để giữ output location + task dependency provenance.
+**Fix:** use a `Provider` property/source carrying both output location and task dependency provenance.
 
-### Lỗi 13. mustRunAfter thay dependsOn
+### Error 13. `mustRunAfter` Instead of `dependsOn`
 
-**Sửa:** ordering constraint không tự schedule producer; dùng dependsOn/provider wiring.
+**Fix:** ordering constraints do not schedule producers; use `dependsOn`/provider wiring.
 
-### Lỗi 14. Ignore exit code từ npm
+### Error 14. Ignoring Nonzero Exit Codes from `npm`
 
-**Sửa:** fail Gradle task và CI job khi bundler lỗi.
+**Fix:** fail the Gradle task and CI job whenever the bundler fails.
 
-### Lỗi 15. Coi npm ci là cache hit
+### Error 15. Treating `npm ci` as a Cache Hit
 
-**Sửa:** npm ci là dependency install, không phải Gradle Build Cache.
+**Fix:** `npm ci` is dependency installation, not the Gradle Build Cache.
 
-### Lỗi 16. npm ci không có lockfile
+### Error 16. `npm ci` Without a Lockfile
 
-**Sửa:** generate+commit lockfile đúng package manager version.
+**Fix:** generate and commit a lockfile matching the package manager version.
 
-### Lỗi 17. YARN v1 dùng --immutable
+### Error 17. Passing `--immutable` to Yarn v1
 
-**Sửa:** dùng flags đúng Yarn major version; Yarn Classic có `--frozen-lockfile`.
+**Fix:** use flags matching the Yarn major version; Yarn Classic uses `--frozen-lockfile`.
 
-### Lỗi 18. pnpm workspace đổi nhưng bundle không rerun
+### Error 18. pnpm Workspace Changes Without Rerunning Bundle
 
-**Sửa:** khai root lockfile/shared packages/`pnpm-workspace.yaml`.
+**Fix:** declare root lockfile, shared packages, and `pnpm-workspace.yaml`.
 
-### Lỗi 19. Vite config đổi không tác động cache
+### Error 19. Changing Vite Config Does Not Invalidate Cache
 
-**Sửa:** khai `vite.config.*`, TypeScript/PostCSS/Tailwind configs.
+**Fix:** declare `vite.config.*` and TypeScript/PostCSS/Tailwind configs.
 
-### Lỗi 20. Gradle Node plugin được coi là Gradle core plugin
+### Error 20. Treating the Gradle Node Plugin as a Gradle Core Plugin
 
-**Sửa:** `com.github.node-gradle.node` là community plugin; pin version và cấu hình plugin repositories.
+**Fix:** `com.github.node-gradle.node` is a community plugin; pin its version and configure plugin repositories.
 
-### Lỗi 21. npm node_modules được đưa vào JAR
+### Error 21. Bundling `node_modules` into the JAR
 
-**Sửa:** copy chỉ generated dist assets.
+**Fix:** copy only generated `dist` assets.
 
-### Lỗi 22. Cache frontend build phụ thuộc network
+### Error 22. Cacheable Frontend Build Depends on Network
 
-**Sửa:** provision inputs offline/pin remote content; cache chỉ khi deterministic.
+**Fix:** provision inputs offline or pin remote content; cache only when deterministic.
 
-### Lỗi 23. Timestamp trong bundle
+### Error 23. Timestamps in the Bundle
 
-**Sửa:** loại volatile values hoặc mô hình hóa input có chủ đích, tránh false caching.
+**Fix:** remove volatile values or model inputs deliberately to avoid false caching.
 
-### Lỗi 24. Source map chứa sensitive code
+### Error 24. Source Maps Exposing Sensitive Code
 
-**Sửa:** quyền truy cập và publishing rules rõ ràng.
+**Fix:** enforce strict access permissions and publishing rules.
 
-### Lỗi 25. Build CLI pass nhưng CI thiếu node
+### Error 25. CLI Passes Locally, CI Missing `node`
 
-**Sửa:** provision Node plugin hoặc CI setup-node, kiểm PATH/JDK/Gradle versions.
+**Fix:** provision via the Node plugin or CI `setup-node`, verifying `PATH`/JDK/Gradle versions.
 
-### Lỗi 26. Node plugin download=true và FAIL_ON_PROJECT_REPOS
+### Error 26. Node Plugin `download=true` with `FAIL_ON_PROJECT_REPOS`
 
-**Sửa:** khai Ivy Node repo ở settings hoặc provision externally, theo plugin FAQ.
+**Fix:** declare the Node Ivy repo in `settings` or provision externally, per the plugin FAQ.
 
-### Lỗi 27. Copy frontend vào JAR hai lần
+### Error 27. Copying Frontend into JAR Twice
 
-**Sửa:** chọn một điểm nối `processResources` hoặc `jar.from`; không duplicate paths.
+**Fix:** pick one integration point (`processResources` or `jar.from`); avoid duplicate paths.
 
-### Lỗi 28. Vite output path và Gradle outputs.dir khác nhau
+### Error 28. Vite Output Path Differs from Gradle `outputs.dir`
 
-**Sửa:** dùng một source of truth, test artifacts actually exist.
+**Fix:** use a single source of truth and test that artifacts actually exist.
 
-### Lỗi 29. Dùng @CacheableTask trước khi test relocation
+### Error 29. Adding `@CacheableTask` Before Testing Relocation
 
-**Sửa:** build trong hai clean workspaces, so hashes và task cache outcomes.
+**Fix:** build in two clean workspaces and compare hashes and cache outcomes.
 
-### Lỗi 30. Test only --dry-run
+### Error 30. Testing Only `--dry-run`
 
-**Sửa:** dry-run chỉ kiểm graph; phải chạy actual tasks để kiểm bytes và Java runtime.
+**Fix:** dry-run checks only the graph; run actual tasks to verify bytes and Java runtime.
 
-### Lỗi 31. Build chạy npm install hai lần
+### Error 31. Running `npm install` Twice in a Build
 
-**Sửa:** CI và Gradle dùng một orchestrator có task graph thống nhất.
+**Fix:** CI and Gradle should share one orchestrator with a unified task graph.
 
-### Lỗi 32. Secrets đặt trong frontend PUBLIC_ variables
+### Error 32. Secrets Placed in Frontend `PUBLIC_` Variables
 
-**Sửa:** chỉ đưa public configuration; never embed secrets vào static assets.
+**Fix:** pass only public config; never embed secrets into static assets.
 
-## 17. Bài tập có đáp án
+## 17. Exercises with Answers
 
-### Bài 1. Vì sao `doLast { npm run build }` chưa đủ?
+### Exercise 1. Why Is `doLast { npm run build }` Not Enough?
 
-**Đáp án:** Thiếu inputs/outputs/tool identity, Gradle không thể quyết định up-to-date/cache đúng.
+**Answer:** It lacks inputs/outputs/tool identity, so Gradle cannot perform accurate up-to-date checks or caching.
 
-### Bài 2. Source directory dùng annotation nào?
+### Exercise 2. Which Annotation Tracks the Source Directory?
 
-**Đáp án:** `@InputDirectory`, thường kết hợp `@PathSensitive(PathSensitivity.RELATIVE)`.
+**Answer:** `@InputDirectory`, typically paired with `@PathSensitive(PathSensitivity.RELATIVE)`.
 
-### Bài 3. Bundler script được khai gì?
+### Exercise 3. How Is the Bundler Script Declared?
 
-**Đáp án:** `@InputFile` để đổi script invalidates outputs.
+**Answer:** `@InputFile`, so editing the script invalidates outputs.
 
-### Bài 4. Destination dùng gì?
+### Exercise 4. What Tracks the Destination?
 
-**Đáp án:** `@OutputDirectory` cho bundle chứa nhiều files.
+**Answer:** `@OutputDirectory` for a bundle containing multiple files.
 
-### Bài 5. Build mode ảnh hưởng asset contents?
+### Exercise 5. Build Mode Affects Asset Contents?
 
-**Đáp án:** Là `@Input Property<String>` hoặc `inputs.property(...)`.
+**Answer:** Declare it as `@Input Property<String>` or `inputs.property(...)`.
 
-### Bài 6. Output mặc định lab?
+### Exercise 6. Lab's Default Output Directory?
 
-**Đáp án:** `build/generated/frontend`.
+**Answer:** `build/generated/frontend`.
 
-### Bài 7. Java resources directory?
+### Exercise 7. Java Resources Directory?
 
-**Đáp án:** `build/resources/main/public/` qua `processResources.from(...)`.
+**Answer:** `build/resources/main/public/` via `processResources.from(...)`.
 
-### Bài 8. Vì sao processResources biết chạy buildFrontend?
+### Exercise 8. Why Does `processResources` Know to Run `buildFrontend`?
 
-**Đáp án:** CopySpec lấy `buildFrontend.flatMap { it.destination }`; provider mang producer identity để Gradle suy ra dependency.
+**Answer:** `CopySpec` consumes `buildFrontend.flatMap { it.destination }`; the provider carries producer identity so Gradle infers the dependency.
 
-### Bài 9. Chạy Gradle clean run --quiet in gì?
+### Exercise 9. What Does `gradle clean run --quiet` Print?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 FRONTEND_BUNDLE=OK
@@ -1489,119 +1489,112 @@ HTML_FOUND=true
 BUNDLE_MODE=production
 ~~~
 
-### Bài 10. Node script chạy độc lập?
+### Exercise 10. Running the Node Script Standalone?
 
-**Đáp án:** `node frontend/build.mjs frontend/src manual-dist production` in `FRONTEND_BUNDLE=OK`.
+**Answer:** `node frontend/build.mjs frontend/src manual-dist production` prints `FRONTEND_BUNDLE=OK`.
 
-### Bài 11. Java17 độc lập in gì?
+### Exercise 11. What Does Standalone Java 17 Print?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 JAVA17_STANDALONE=OK
 ~~~
 
-khi dùng `javac --release 17` rồi `java -cp manual-java demo.frontend.StandaloneCheck`.
+when compiled with `javac --release 17` and run with `java -cp manual-java demo.frontend.StandaloneCheck`.
 
-### Bài 12. Chạy lại không đổi source?
+### Exercise 12. Rerunning with No Source Changes?
 
-**Đáp án:** Task có thể `UP-TO-DATE` nếu outputs vẫn nguyên vẹn.
+**Answer:** The task can report `UP-TO-DATE` if outputs remain intact.
 
-### Bài 13. Xóa output app.js?
+### Exercise 13. Deleting Output `app.js`?
 
-**Đáp án:** Task cần chạy lại hoặc được restore nếu cacheable; lab sẽ chạy lại vì không cacheable mặc định.
+**Answer:** The task must rerun (or restore from cache if cacheable); the lab reruns because caching is disabled by default.
 
-### Bài 14. Thay mode production→development?
+### Exercise 14. Switching Mode `production` → `development`?
 
-**Đáp án:** Task rerun do `@Input mode` đổi; `app.js` bắt đầu `// mode=development`.
+**Answer:** The task reruns because `@Input mode` changed; `app.js` starts with `// mode=development`.
 
-### Bài 15. Tại sao không gắn @CacheableTask cho lab?
+### Exercise 15. Why Omit `@CacheableTask` in the Lab?
 
-**Đáp án:** Node executable từ PATH và external environment chưa được pin/fingerprint đầy đủ.
+**Answer:** The Node executable on `PATH` and external environment are not fully pinned/fingerprinted.
 
-### Bài 16. NpmTask cần gì?
+### Exercise 16. What Does `NpmTask` Require?
 
-**Đáp án:** `npmCommand`, install dependency, source/lock/config/mode inputs và output declaration.
+**Answer:** `npmCommand`, install dependency, source/lock/config/mode inputs, and output declaration.
 
-### Bài 17. npm ci không có package-lock?
+### Exercise 17. `npm ci` Without `package-lock`?
 
-**Đáp án:** Fail; phải có matching committed lockfile.
+**Answer:** Fails; a matching committed lockfile is required.
 
-### Bài 18. Đổi Vite config nhưng no rerun?
+### Exercise 18. Changing Vite Config Without Triggering Rerun?
 
-**Đáp án:** Có thể thiếu input, bổ sung `vite.config.ts` và transitive configs.
+**Answer:** Missing input declaration; add `vite.config.ts` and transitive configs.
 
-### Bài 19. pnpm lockfile tên gì?
+### Exercise 19. Name of the pnpm Lockfile?
 
-**Đáp án:** Thường là `pnpm-lock.yaml`.
+**Answer:** Typically `pnpm-lock.yaml`.
 
-### Bài 20. Yarn Berry immutable option?
+### Exercise 20. Yarn Berry Immutable Option?
 
-**Đáp án:** `yarn install --immutable`; Yarn Classic dùng flags khác.
+**Answer:** `yarn install --immutable`; Yarn Classic uses different flags.
 
-### Bài 21. Build Cache khác npm cache?
+### Exercise 21. How Does Build Cache Differ from `npm` Cache?
 
-**Đáp án:** Build Cache lưu Gradle task outputs; npm cache lưu downloaded packages/tarballs.
+**Answer:** Build Cache stores Gradle task outputs; `npm` cache stores downloaded packages/tarballs.
 
-### Bài 22. Spring Boot static assets?
+### Exercise 22. Spring Boot Static Assets?
 
-**Đáp án:** Đưa đúng classpath directory `static` hoặc `public` theo Boot conventions, kiểm `bootJar`.
+**Answer:** Put them in the right classpath directory (`static` or `public` per Boot conventions) and inspect `bootJar`.
 
-### Bài 23. Multi-module output overlap?
+### Exercise 23. Multi-Module Output Overlap?
 
-**Đáp án:** Mỗi frontend task sở hữu output directory riêng, consumer merge có kiểm soát.
+**Answer:** Give each frontend task its own output directory, with controlled merging in the consumer.
 
-### Bài 24. --no-build-cache làm UP-TO-DATE tắt?
+### Exercise 24. Does `--no-build-cache` Turn Off `UP-TO-DATE`?
 
-**Đáp án:** Không. Muốn buộc task action, dùng `--rerun-tasks`.
+**Answer:** No. To force task actions to execute, use `--rerun-tasks`.
 
-### Bài 25. Khi nào bật remote cache?
+### Exercise 25. When Should Remote Caching Be Enabled?
 
-**Đáp án:** Sau khi pin toolchain/inputs, test deterministic outputs, relocation, OS/architecture và security, không có hidden network/env state.
+**Answer:** After pinning toolchains/inputs and testing deterministic outputs, relocation, OS/architecture, and security with no hidden network/env state.
 
-## 18. Checklist review production
+## 18. Production Review Checklist
 
-| Kiểm tra | Trạng thái mong muốn |
+| Check | Expected State |
 | --- | --- |
-| Gradle/Java/Node versions | Pin bằng Wrapper/toolchain/CI setup |
-| Input source | Toàn bộ relevant HTML/JS/TS/CSS/assets |
-| Config inputs | Vite/Webpack/Babel/PostCSS/TS config |
-| Package inputs | package.json + đúng lockfile/workspace metadata |
-| Runtime inputs | Node/npm/pnpm/Yarn/plugin versions/OS nếu cần |
-| Mode | Public env flags là `@Input`, không đưa secrets |
-| Output directory | Một task sở hữu, nằm dưới build/ |
-| Path sensitivity | RELATIVE nếu relative paths mang semantics |
-| Task action | Exec hoặc injected ExecOperations, không project.exec |
-| Task registration | tasks.register/TaskProvider |
-| Producer wiring | flatMap output→consumer |
-| Build Cache | Chỉ bật sau kiểm hermetic/deterministic |
-| CI | Failed frontend task làm job fail, logs được lưu |
-| Java packaging | processResources/JAR chứa đúng static assets |
-| Incremental tests | No-change UP-TO-DATE, change relevant input rerun |
-| Reproducibility | Clean workspaces và platforms đã được test |
-| Security | Lockfile/registry trust, không lưu secrets/source maps tuỳ tiện |
-| Multi-project | Không overlapping outputs, đúng ownership |
-| Documentation | Biết lệnh chạy, output paths, troubleshooting |
+| Gradle/Java/Node versions | Pinned via Wrapper/toolchain/CI setup |
+| Input sources | All relevant HTML/JS/TS/CSS/assets included |
+| Config inputs | Vite/Webpack/Babel/PostCSS/TS configs tracked |
+| Package inputs | `package.json` + matching lockfile/workspace metadata |
+| Runtime inputs | Node/npm/pnpm/Yarn/plugin versions/OS where needed |
+| Mode | Public env flags as `@Input`; zero secrets |
+| Output directory | Owned by one task, located under `build/` |
+| Path sensitivity | `RELATIVE` when relative paths carry semantics |
+| Task action | `Exec` or injected `ExecOperations`, never `project.exec` |
+| Task registration | `tasks.register`/`TaskProvider` |
+| Producer wiring | `flatMap` output → consumer |
+| Build Cache | Enabled only after hermetic/deterministic verification |
+| CI | Failed frontend task fails the job; logs preserved |
+| Java packaging | `processResources`/JAR contains the right static assets |
+| Incremental tests | No-change `UP-TO-DATE`, relevant input change reruns |
+| Reproducibility | Clean workspaces and target platforms tested |
+| Security | Lockfile/registry trust; no leaked secrets/source maps |
+| Multi-project | No overlapping outputs; clear ownership |
+| Documentation | Documented run commands, output paths, troubleshooting |
 
-**Kết luận:** Một frontend build được tích hợp tốt với Gradle phải có **input/output contract** rõ ràng, chứ không đơn thuần chạy npm command. Dùng `Exec` cho bài toán nhỏ, typed task + `ExecOperations` cho model mở rộng/test được, hoặc Node Gradle plugin để quản lý Node/npm/pnpm/Yarn. Khai source/config/lock/env/tool inputs, output directory do task sở hữu, dùng `TaskProvider.flatMap` nối vào `processResources`/`jar`, và chỉ bật Build Cache khi runtime/outputs thực sự deterministic. Khi đó Gradle có thể skip công việc thừa mà vẫn đóng gói frontend đúng trong Java application.
+**Conclusion:** A well-integrated frontend build in Gradle needs an explicit **input/output contract**, not just an `npm` invocation. Use `Exec` for small commands, a typed task + `ExecOperations` for extensible/testable models, or the Node Gradle plugin to manage Node/npm/pnpm/Yarn. Declare source/config/lock/env/tool inputs and a task-owned output directory, connect `TaskProvider.flatMap` into `processResources`/`jar`, and enable Build Cache only when runtime and outputs are genuinely deterministic. Gradle can then skip redundant work while reliably packaging the frontend inside your Java application.
 
-## 19. Nguồn tham khảo chính thức
+## 19. Official References
 
-- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html) — inputs/outputs, path sensitivity, up-to-date checks và validation.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html) — typed tasks/annotations/TaskAction.
-- [Gradle — Service Injection](https://docs.gradle.org/current/userguide/service_injection.html) — injected ExecOperations.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html) — register/named/TaskProvider.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html) — Provider.flatMap/implicit dependencies.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) — @CacheableTask và cache policy.
+- [Gradle — Incremental Build](https://docs.gradle.org/current/userguide/incremental_build.html) — inputs/outputs, path sensitivity, up-to-date checks, and validation.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html) — typed tasks/annotations/`TaskAction`.
+- [Gradle — Service Injection](https://docs.gradle.org/current/userguide/service_injection.html) — injected `ExecOperations`.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html) — `register`/`named`/`TaskProvider`.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html) — `Provider.flatMap`/implicit dependencies.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html) — `@CacheableTask` and cache policy.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — process/task action isolation.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — processResources/JAR.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — run/runtime classpath.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — `processResources`/JAR.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run`/runtime classpath.
 - [Gradle Plugin Portal — com.github.node-gradle.node](https://plugins.gradle.org/plugin/com.github.node-gradle.node) — verified plugin 7.1.0.
-- [Node Gradle plugin — Usage](https://github.com/node-gradle/gradle-node-plugin/blob/main/docs/usage.md) — NodeTask/NpmTask/Node setup.
-- [Node Gradle plugin — Kotlin example](https://github.com/node-gradle/gradle-node-plugin/blob/main/src/test/resources/fixtures/kotlin/build.gradle.kts) — property syntax.
-- [Node Gradle plugin — FAQ](https://github.com/node-gradle/gradle-node-plugin/blob/main/docs/faq.md) — npm ci, centralized repositories, up-to-date.
-- [npm CLI — npm ci](https://docs.npmjs.com/cli/v10/commands/npm-ci) — lockfile-based clean installs.
-- [pnpm — install](https://pnpm.io/cli/install) — frozen lockfile and workspaces.
-- [Yarn — install](https://yarnpkg.com/cli/install) — modern immutable install.
-- [Vite — Build Options](https://vite.dev/config/build-options) — outDir/sourcemap/bundle output.
-- [Oracle Java SE 17 — javac](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — `--release 17`.
+- [Node Gradle plugin — Usage](https://github.com/node-gradle/gradle-node-plugin/blob/main/docs/usage.md) — `NodeTask`/`NpmTask`/Node setup.

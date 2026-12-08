@@ -1,79 +1,79 @@
-# Sinh các đoạn có thứ tự ban đầu
+# Generating Initial Sorted Runs
 
-**Sinh các đoạn có thứ tự ban đầu (initial sorted run generation)** là giai đoạn đầu của **external merge sort — sắp xếp trộn ngoài bộ nhớ**. Khi tập dữ liệu lớn hơn RAM, ta không thể nạp toàn bộ dữ liệu rồi gọi hàm sort một lần. Thay vào đó, thuật toán đọc dữ liệu **tuần tự từ đĩa**, tạo ra nhiều **đoạn/run đã được sắp tăng dần**, ghi từng run xuống tệp tạm, rồi ở các lượt sau **trộn các run** thành một dãy có thứ tự toàn cục.
+**Initial sorted run generation** is the first stage of **external merge sort**. When a dataset is larger than RAM, we cannot load the entire dataset and call a single sort function. Instead, the algorithm reads data **sequentially from disk**, produces multiple **ascending sorted runs**, writes each run to a temporary file, and in subsequent passes **merges the runs** into a globally ordered sequence.
 
-Bài học thuộc nhóm **Ngoài bộ nhớ** của Computer Science Algorithms, tập trung đúng vào cách **tạo các sorted runs ban đầu**. Hai phương pháp chính là **chia lô cố định rồi sắp từng lô (fixed-size run generation/chunk sorting)** và **replacement selection (chọn thay thế bằng heap, tạm đóng băng phần tử không còn thuộc run hiện tại)**. Ta sẽ phân tích bộ nhớ, số lượt đọc/ghi đĩa (I/O), tính ổn định khi khóa trùng, mô hình active/frozen heap, sự khác nhau giữa run dài và số run ít, cách run được trộn qua nhiều lượt, chương trình Java 17+ ghi tệp thật, bộ kiểm thử với oracle độc lập, lỗi thường gặp và bài tập có lời giải.
+This lesson belongs to the **External Memory** group of Computer Science Algorithms, focusing specifically on how to **generate initial sorted runs**. The two primary methods are **fixed-size chunk sorting (fixed-size run generation)** and **replacement selection (heap-based selection that temporarily freezes elements no longer belonging to the current run)**. We will analyze memory, disk read/write counts (I/O), stability with duplicate keys, the active/frozen heap model, the distinction between longer runs and fewer runs, how runs merge across passes, a Java 17+ program writing real files, an independent oracle test suite, common pitfalls, and solved exercises.
 
-## 1. Vì sao phải tạo sorted runs?
+## 1. Why Must Sorted Runs Be Generated?
 
-Giả sử một hệ thống có N bản ghi trên SSD/HDD, nhưng RAM chỉ chứa tối đa M bản ghi cùng lúc, với `N≫M`. Nếu thuật toán cố gọi `Collections.sort` sau khi đọc toàn bộ N bản ghi vào một `ArrayList`, bộ nhớ có thể vượt giới hạn, phát sinh swap rất nặng hoặc `OutOfMemoryError`.
+Suppose a system has N records on SSD/HDD, while RAM holds at most M records simultaneously, with `N≫M`. If an algorithm tries to call `Collections.sort` after reading all N records into an `ArrayList`, memory may overflow limits, triggering severe swapping or `OutOfMemoryError`.
 
-Một quy trình external merge sort chuẩn gồm:
+A standard external merge sort pipeline consists of:
 
-1. **Run generation:** đọc đầu vào tuần tự, sắp các nhóm bản ghi vừa RAM, ghi ra một hoặc nhiều **sorted runs** trên đĩa.
-2. **Merge passes:** trộn nhiều runs đã có thứ tự bằng cách giữ một phần tử/đệm đầu của mỗi run trong RAM và ghi một run lớn hơn.
-3. **Final output:** khi chỉ còn một run, nó là dãy được sắp toàn cục.
+1. **Run generation:** read input sequentially, sort RAM-sized groups of records, and write one or more **sorted runs** to disk.
+2. **Merge passes:** merge multiple ordered runs by holding one head element/buffer per run in RAM and writing a larger run.
+3. **Final output:** when one run remains, it is the globally sorted sequence.
 
-Bài này nhấn mạnh **bước 1**, nhưng cũng cài một bước **k-way merge** nhỏ để kiểm chứng rằng các run ban đầu có thể tạo ra kết quả cuối cùng đúng.
+This lesson emphasizes **step 1**, while also implementing a small **k-way merge** to verify that the initial runs produce the exact final output.
 
-### Một run chính xác là gì?
+### What Exactly Is a Run?
 
-Một **run** là một **chuỗi bản ghi có thứ tự không giảm theo khóa sắp xếp**. Ví dụ:
+A **run** is a **sequence of records in nondecreasing order by sort key**. For example:
 
-`[1, 3, 3, 8]` là một run tăng dần; `[1, 8, 3]` **không** là run tăng dần.
+`[1, 3, 3, 8]` is an ascending run; `[1, 8, 3]` is **not** an ascending run.
 
-Hai run riêng lẻ không cần có ranh giới khóa toàn cục đúng. Ví dụ:
+Two separate runs do not need globally disjoint key boundaries. For example:
 
 - Run 1: `[2, 5, 9]`.
 - Run 2: `[1, 3, 7]`.
 
-Cả hai đều là sorted runs, dù 1 ở run 2 nhỏ hơn 9 ở run 1. **Không được chỉ nối các run** để tạo output: phải **trộn (merge)** chúng theo thứ tự khóa.
+Both are valid sorted runs, even though 1 in Run 2 is smaller than 9 in Run 1. **Never merely concatenate runs** to produce output: you must **merge** them by key order.
 
-### Run không giống một khối I/O
+### A Run Is Not an I/O Block
 
-**Run** là dãy bản ghi đã sắp, có thể dài hàng triệu phần tử và nằm trong nhiều khối vật lý.
+A **run** is a sorted sequence of records that can span millions of elements across many physical blocks.
 
-**I/O block/page** là đơn vị trao đổi dữ liệu giữa RAM và thiết bị lưu trữ (thường một vùng byte hoặc một số bản ghi).
+An **I/O block/page** is the unit of data exchange between RAM and storage (typically a byte region or fixed record count).
 
-Một run dài 1.000.000 bản ghi có thể chiếm hàng nghìn I/O blocks; “đã sắp thành một run” **không có nghĩa toàn run nằm trong RAM**.
+A 1,000,000-record run can span thousands of I/O blocks; "sorted into one run" **does not mean the entire run fits in RAM**.
 
-## 2. Ký hiệu và mô hình chi phí
+## 2. Notation and Cost Model
 
-Đặt:
+Let:
 
-- `N`: tổng số bản ghi đầu vào.
-- `M`: số bản ghi có thể giữ trong bộ nhớ làm việc của run generator; `M≥1`.
-- `b`: số bản ghi vừa trong một **I/O block** (để tránh nhầm với M); giả sử kích thước bản ghi cố định trong mô hình lý thuyết.
-- `R`: số sorted runs ban đầu được sinh ra.
-- `f`: số run đầu vào có thể được trộn cùng lúc trong một merge pass (fan-in).
-- `K`: khóa sắp xếp; bản ghi còn có thể có payload và vị trí xuất hiện ban đầu.
+- `N`: total number of input records.
+- `M`: number of records holdable in the run generator's working memory; `M≥1`.
+- `b`: number of records fitting in one **I/O block** (to avoid confusion with M); fixed record size is assumed in the theoretical model.
+- `R`: number of initial sorted runs produced.
+- `f`: number of input runs mergeable simultaneously in a merge pass (fan-in).
+- `K`: sort key; records may also carry payload and original arrival position.
 
-Trong I/O model, đọc một lần toàn bộ N bản ghi tốn xấp xỉ `N/b` lượt đọc block, và ghi N bản ghi ra các run tốn xấp xỉ `N/b` lượt ghi block:
+In the I/O model, reading all N records once costs roughly `N/b` block reads, and writing N records out to runs costs roughly `N/b` block writes:
 
 \[
 \text{I/O run generation}\approx 2N/b.
 \]
 
-Đây là **chi phí block lý tưởng**, chưa tính metadata, seek, hệ thống tệp, nén dữ liệu, write-ahead log, bộ đệm hệ điều hành hoặc chi phí đồng bộ. CPU sorting và I/O là **hai đại lượng cần phân biệt**.
+This is the **ideal block cost**, excluding metadata, seeks, filesystem effects, compression, write-ahead logs, OS buffers, or synchronization costs. CPU sorting and I/O are **two quantities that must be kept distinct**.
 
-### Vì sao ưu tiên truy cập tuần tự?
+### Why Prefer Sequential Access?
 
-Thiết bị lưu trữ thường phát huy tốt thông lượng khi đọc/ghi theo dải liên tiếp. Sinh các run bằng đọc một luồng đầu vào và ghi các tệp tuần tự tránh nhiều truy cập ngẫu nhiên tới các vị trí xa nhau trên đĩa. Trên HDD, seek là vấn đề lớn; SSD cũng có chi phí I/O và throughput riêng.
+Storage devices generally achieve high throughput when reading/writing contiguous ranges. Generating runs by reading one input stream and writing sequential files avoids many random seeks across distant disk locations. On HDDs, seeks are major bottlenecks; SSDs also have distinct I/O costs and throughput characteristics.
 
-Run generation không chỉ là bài toán so sánh khóa; nó còn là bài toán **dòng dữ liệu, giới hạn RAM và lượt I/O**.
+Run generation is not merely a key-comparison problem; it is also a problem of **data streaming, RAM bounds, and I/O passes**.
 
-## 3. Cách 1 — Chia lô cố định và sắp từng lô
+## 3. Method 1 — Fixed-Size Chunk Sorting
 
-**Fixed-size run generation** làm việc như sau:
+**Fixed-size run generation** works as follows:
 
-1. Cấp bộ đệm chứa tối đa M bản ghi.
-2. Đọc lần lượt tới M bản ghi từ file nguồn.
-3. Sắp các bản ghi trong RAM theo khóa.
-4. Ghi tuần tự nhóm đã sắp thành **một run file**.
-5. Giải phóng/ghi đè bộ đệm và xử lý nhóm tiếp theo.
-6. Nếu cuối file còn ít hơn M bản ghi, sắp và ghi nốt run cuối.
+1. Allocate a buffer holding at most M records.
+2. Read up to M records sequentially from the source file.
+3. Sort the records in RAM by key.
+4. Write the sorted group sequentially to **one run file**.
+5. Clear/overwrite the buffer and process the next group.
+6. If fewer than M records remain at EOF, sort and write the final run.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 FIXED_RUNS(input, M):
@@ -90,53 +90,53 @@ FIXED_RUNS(input, M):
     return runs
 ~~~
 
-### Bất biến
+### Invariants
 
-Mỗi run được tạo bằng cách sắp **toàn bộ các bản ghi của một lô** trước khi ghi, nên nó có thứ tự không giảm. Các lô liên tiếp **không giao nhau** và phủ toàn bộ input. Vì vậy:
+Each run is formed by sorting **all records of one batch** before writing, so it is in nondecreasing order. Successive batches are **disjoint** and cover the entire input. Hence:
 
-- Mỗi input record xuất hiện trong **đúng một run**.
-- Bên trong mỗi run, khóa không giảm.
-- Tổng số bản ghi trên mọi run bằng N.
+- Every input record appears in **exactly one run**.
+- Within each run, keys are nondecreasing.
+- Total records across all runs equal N.
 
-### Số run chắc chắn biết trước
+### Predictable Run Count
 
-Với N>0:
+For N>0:
 
 \[
 R_{\text{fixed}}=\left\lceil\frac{N}{M}\right\rceil.
 \]
 
-Với N=0, `R=0`. Run cuối có thể ít hơn M bản ghi, không được đọc thêm dữ liệu đã hết hoặc tạo một run rỗng không cần thiết.
+For N=0, `R=0`. The final run may hold fewer than M records; do not read past EOF or emit an unnecessary empty run.
 
-### Chi phí
+### Cost
 
-Một lô M bản ghi được sort bằng so sánh trong O(M log M). Với toàn bộ dữ liệu:
+A batch of M records is comparison-sorted in O(M log M). Across the entire dataset:
 
 \[
 T_{\text{CPU}}=O(N\log M)
 \]
 
-cho bước sort, ngoài chi phí phân tích và ghi tệp. Dung lượng dữ liệu giữ trong RAM khoảng O(M) bản ghi, chưa tính các buffers phụ và metadata của runtime. I/O lý tưởng là **đọc N, ghi N**: khoảng `2N/b` lượt block.
+for sorting, aside from parsing and file writing. Data retained in RAM is roughly O(M) records, excluding auxiliary buffers and runtime metadata. Ideal I/O is **read N, write N**: roughly `2N/b` block transfers.
 
-**Ưu điểm:** đơn giản, dễ kiểm thử, số run dự đoán chính xác, hoạt động tốt với mọi thứ tự input.
+**Pros:** simple, easy to test, exact predictable run count, works uniformly across any input order.
 
-**Hạn chế:** ngay cả input đã sắp tăng dần, nó vẫn tạo \(\lceil N/M\rceil\) runs dù toàn bộ input vốn đã là một run lớn.
+**Cons:** even on already-ascending input, it creates \(\lceil N/M\rceil\) runs even though the entire input already forms one large run.
 
-## 4. Ví dụ fixed-size với N=11, M=4
+## 4. Fixed-Size Example with N=11, M=4
 
-Dòng khóa nguồn theo thứ tự xuất hiện:
+Source key stream in arrival order:
 
 `[8,1,6,6,2,7,3,9,0,5,4]`.
 
-Ta đánh số mỗi bản ghi bằng **ordinal** bắt đầu từ 0. Dùng ký hiệu `key#ordinal` để phân biệt các bản ghi có cùng khóa, ví dụ `6#2` và `6#3`.
+We number each record with an **ordinal** starting at 0. Use `key#ordinal` notation to distinguish equal-key records, e.g., `6#2` and `6#3`.
 
-Ba lô đầu vào:
+Three input batches:
 
-- Lô 1: `8#0,1#1,6#2,6#3`.
-- Lô 2: `2#4,7#5,3#6,9#7`.
-- Lô 3: `0#8,5#9,4#10`.
+- Batch 1: `8#0,1#1,6#2,6#3`.
+- Batch 2: `2#4,7#5,3#6,9#7`.
+- Batch 3: `0#8,5#9,4#10`.
 
-Sau khi sort riêng từng lô, ba run ban đầu là:
+After sorting each batch separately, the three initial runs are:
 
 ~~~text
 run1=[1#1, 6#2, 6#3, 8#0]
@@ -144,45 +144,45 @@ run2=[2#4, 3#6, 7#5, 9#7]
 run3=[0#8, 4#10, 5#9]
 ~~~
 
-Số run là \(\lceil 11/4\rceil=3\). Dễ thấy **nối ba run lại không tạo dãy đã sắp**, vì khóa 2 ở run2 nhỏ hơn 8 ở cuối run1.
+The number of runs is \(\lceil 11/4\rceil=3\). Clearly, **concatenating these three runs does not produce a sorted sequence**, because key 2 in `run2` is smaller than 8 at the end of `run1`.
 
-### Tính ổn định với khóa trùng
+### Stability with Duplicate Keys
 
-Nếu có hai bản ghi cùng key, thuật toán sort ổn định phải duy trì **thứ tự đến trước** của chúng. Trong ví dụ, hai bản ghi khóa 6 xuất hiện lần lượt với ordinal 2 rồi 3, nên trong kết quả cuối phải có `6#2` trước `6#3`.
+Given two records with the same key, a stable sort must preserve their **arrival order**. In the example, the two key-6 records appear with ordinals 2 then 3, so the final output must place `6#2` before `6#3`.
 
-Một cách bảo đảm ổn định rõ ràng, kể cả sau nhiều lượt merge, là dùng khóa sắp xếp tổng hợp:
+A clean way to guarantee stability—even across multiple merge passes—is the composite sort key:
 
 \[
 (\text{key},\ \text{originalOrdinal})
 \]
 
-theo thứ tự từ điển. `ordinal` là thứ tự **toàn cục**, không phải vị trí cục bộ trong mỗi run. Cách này khiến mọi record có thứ tự rõ ràng, ngay cả khi key bằng nhau ở **những run khác nhau**.
+ordered lexicographically. `ordinal` is the **global** arrival order, not a local index inside each run. This establishes an unambiguous total order for every record, even when equal keys land in **different runs**.
 
-Nếu record có payload, ta chỉ dùng khóa+ordinal để quyết định thứ tự nhưng vẫn phải ghi/đọc **đủ payload**; không được làm mất trường dữ liệu trong lúc sort.
+If records carry payloads, use `key+ordinal` only to determine order while still reading and writing the **full payload**; never drop fields during sorting.
 
-## 5. Cách 2 — Replacement selection
+## 5. Method 2 — Replacement Selection
 
-**Replacement selection** tìm cách sinh một run **dài hơn M** mặc dù tại mọi thời điểm heap chỉ giữ tối đa M bản ghi.
+**Replacement selection** aims to produce runs **longer than M** even though the heap holds at most M records at any instant.
 
-Ý tưởng: thay vì đợi gom đủ một lô M rồi đóng run, ta:
+Idea: instead of collecting a batch of M and closing the run, we:
 
-1. Ban đầu đọc tối đa M record vào một **min-heap active** theo `(key,ordinal)`.
-2. Lấy record nhỏ nhất trong active ra, ghi ngay vào run hiện tại.
-3. Đọc **một record mới** từ đầu vào để thay chỗ vừa giải phóng.
-4. Nếu `new.key≥lastEmittedKey`, record mới vẫn có thể nằm trong run hiện tại: đưa vào **active heap**.
-5. Nếu `new.key<lastEmittedKey`, record mới **không thể** tiếp nối run không giảm: đưa vào **frozen heap** để dành cho run sau.
-6. Khi active trống, **đóng run hiện tại**. Chuyển frozen thành active, làm rỗng frozen và bắt đầu run mới.
-7. Lặp cho đến khi hết input và cả hai heap trống.
+1. Initially load up to M records into an **active min-heap** ordered by `(key,ordinal)`.
+2. Extract the smallest record from `active` and immediately write it to the current run.
+3. Read **one new record** from the input to replace the vacated slot.
+4. If `new.key≥lastEmittedKey`, the new record can still join the current run: insert it into the **active heap**.
+5. If `new.key<lastEmittedKey`, the new record **cannot** continue the nondecreasing run: insert it into the **frozen heap** reserved for the next run.
+6. When `active` becomes empty, **close the current run**. Promote `frozen` to `active`, clear `frozen`, and start a new run.
+7. Repeat until input is exhausted and both heaps are empty.
 
-Một số giáo trình triển khai bằng một heap và cờ “frozen”; dùng **hai heap active/frozen** giúp nhìn rõ bất biến hơn. Quan trọng là **tổng số record trong cả hai heap không vượt M**. Không phải hai heap đều được cấp tối đa M record mới, khiến hệ thống vượt gấp đôi ngân sách logic.
+Some textbooks implement this with one heap and a "frozen" flag; using **two heaps (`active` and `frozen`)** makes the invariants clearer. Crucially, **the combined count across both heaps never exceeds M**. You must not allocate M slots for each heap independently, which would double the logical budget.
 
-### Vì sao phải đóng băng?
+### Why Must Records Be Frozen?
 
-Giả sử đã ghi khóa 8 vào run hiện tại. Nếu record mới tới có khóa 5 và ghi ngay, run sẽ chứa `…8,5…`, **không còn tăng dần**. Không thể đưa 5 vào cùng run vì phần 8 đã ghi ra file và không được “rút lại” để đổi thứ tự. Record 5 phải đợi run kế tiếp.
+Suppose key 8 was already written to the current run. If a newly read record has key 5 and were written immediately, the run would contain `…8,5…`, **breaking nondecreasing order**. Key 5 cannot join this run because 8 is already written to the file and cannot be "taken back" to reorder. Record 5 must wait for the next run.
 
-**Không được bỏ bản ghi 5**, cũng không thể sửa đầu ra đã ghi để cứu một run mà không cần giải thuật phức tạp hơn.
+**Never discard record 5**, nor mutate already-written output to salvage a run without a far more complex algorithm.
 
-### Giả mã
+### Pseudocode
 
 ~~~text
 REPLACEMENT_SELECTION(input, M):
@@ -214,274 +214,274 @@ REPLACEMENT_SELECTION(input, M):
     return run files
 ~~~
 
-**Ràng buộc:** mỗi lần ghi một record, tối đa một record mới được nạp. Như vậy active.size + frozen.size ≤M luôn đúng. Khi active cạn, frozen có thể có những khóa nhỏ hơn các khóa run trước, nhưng đó là điều hợp lệ vì **chúng thuộc run mới**.
+**Constraint:** each record written reads at most one new record. Thus `active.size + frozen.size ≤ M` always holds. When `active` empties, `frozen` may hold keys smaller than the previous run's keys, which is valid because **they belong to a new run**.
 
-## 6. Chứng minh replacement selection tạo sorted runs đúng
+## 6. Proof That Replacement Selection Produces Valid Sorted Runs
 
-### Bất biến 1: run hiện tại luôn không giảm
+### Invariant 1: Current Run Is Always Nondecreasing
 
-Ban đầu active là min-heap của tối đa M bản ghi. Khi pop x, vì x là phần tử nhỏ nhất của active, mọi record active còn lại có khóa ≥x.key.
+Initially `active` is a min-heap of at most M records. When popping x, since x is the minimum of `active`, all remaining `active` records have keys ≥ `x.key`.
 
-Khi đọc record mới y:
+When reading a new record y:
 
-- Nếu y.key≥x.key, y được đưa vào active. Nó vẫn hợp lệ với ngưỡng đã ghi.
-- Nếu y.key<x.key, y được đưa vào frozen và không thể được xuất trong run hiện tại.
+- If `y.key≥x.key`, y enters `active`, remaining valid against the emitted threshold.
+- If `y.key<x.key`, y enters `frozen` and cannot be emitted in the current run.
 
-Vì vậy record active được xuất ở bước sau không có khóa nhỏ hơn record vừa ghi. Quy nạp theo số lần pop: **mỗi run tăng không giảm theo key**.
+Therefore the active record emitted on the next step cannot have a smaller key than the record just written. By induction on pops: **every run is nondecreasing in key**.
 
-### Bất biến 2: bảo toàn tất cả bản ghi
+### Invariant 2: All Records Are Preserved
 
-Mỗi record đầu vào được đọc **một lần**, đưa vào active hoặc frozen. Mỗi record được pop khỏi active **một lần**, ghi đúng một lần rồi không còn trong heap. Chuyển frozen sang active không tạo bản sao. Đến khi hết input và active/frozen trống, **mọi record đã được xuất đúng một lần**.
+Every input record is read **once** and placed into either `active` or `frozen`. Every record is popped from `active` **once**, written once, and removed from the heap. Swapping `frozen` to `active` creates no copies. When input ends and both heaps are empty, **every record has been emitted exactly once**.
 
-### Bất biến 3: không vượt bộ nhớ dữ liệu
+### Invariant 3: Data Memory Never Exceeds Budget
 
-Ban đầu có tối đa M record. Mỗi vòng lặp pop một record, giảm tổng heap đi 1; sau đó đọc và chèn tối đa một record, tăng lại tối đa 1. Đổi active/frozen giữa các run chỉ chuyển tham chiếu. Do đó:
+Initially at most M records are held. Each iteration pops one record, reducing total heap size by 1; then reads and inserts at most one record, increasing it by at most 1. Swapping `active`/`frozen` between runs only swaps references. Hence:
 
 \[
 |active|+|frozen|\le M.
 \]
 
-Ngoài M record trong heap còn cần bộ đệm đọc/ghi, đối tượng heap, parser, đường dẫn run, v.v. Khi triển khai ngoài thực tế, **RAM vật lý cần dự trù cả overhead**, không chỉ đếm M record lý tưởng.
+Beyond M records in the heaps, we still need read/write buffers, heap objects, parsers, run paths, etc. In real implementations, **physical RAM must budget for overhead**, not merely count ideal M records.
 
-### Tính ổn định khi key trùng
+### Stability with Duplicate Keys
 
-Ưu tiên `(key,ordinal)` trong mỗi heap. Record mới có key **bằng** lastKey được phép vào active. Do ordinal chỉ tăng khi đọc input, hai record cùng key sẽ được xuất theo thứ tự ordinal trong run, và merge cuối vẫn dùng bộ so sánh ấy. Nhờ đó **tính ổn định toàn cục** được giữ.
+Each heap orders by `(key,ordinal)`. A newly read record whose key **equals** `lastKey` is allowed into `active`. Because `ordinal` strictly increases as input is read, two equal-key records emit in ordinal order within a run, and the final merge uses the same comparator. Thus **global stability** is preserved.
 
-Nếu chỉ so sánh key và chọn tùy ý khi bằng nhau, output vẫn có thứ tự key đúng, nhưng có thể **không ổn định** đối với payload đi cùng khóa.
+Comparing only `key` with arbitrary tie-breaking yields valid key order, yet can be **unstable** with respect to payloads sharing a key.
 
-## 7. Ví dụ replacement selection với cùng dữ liệu
+## 7. Replacement Selection Example on the Same Data
 
 Input:
 
 `[8,1,6,6,2,7,3,9,0,5,4]`, `M=4`.
 
-Active ban đầu gồm: `8#0,1#1,6#2,6#3`.
+Initial `active` contains: `8#0,1#1,6#2,6#3`.
 
-Quá trình run đầu:
+Trace of the first run:
 
-| Lần xuất | Record xuất | Record mới đọc | Nơi chèn record mới |
+| Emission # | Emitted record | Newly read record | Insertion target |
 | ---: | --- | --- | --- |
-| 1 | 1#1 | 2#4 | active vì 2≥1 |
-| 2 | 2#4 | 7#5 | active vì 7≥2 |
-| 3 | 6#2 | 3#6 | frozen vì 3<6 |
-| 4 | 6#3 | 9#7 | active vì 9≥6 |
-| 5 | 7#5 | 0#8 | frozen vì 0<7 |
-| 6 | 8#0 | 5#9 | frozen vì 5<8 |
-| 7 | 9#7 | 4#10 | frozen vì 4<9 |
+| 1 | 1#1 | 2#4 | active since 2≥1 |
+| 2 | 2#4 | 7#5 | active since 7≥2 |
+| 3 | 6#2 | 3#6 | frozen since 3<6 |
+| 4 | 6#3 | 9#7 | active since 9≥6 |
+| 5 | 7#5 | 0#8 | frozen since 0<7 |
+| 6 | 8#0 | 5#9 | frozen since 5<8 |
+| 7 | 9#7 | 4#10 | frozen since 4<9 |
 
-Sau lần 7, active trống, nhưng frozen chứa `0#8,3#6,4#10,5#9`. Đóng run 1 và bắt đầu run 2 bằng frozen.
+After step 7, `active` is empty, while `frozen` holds `0#8,3#6,4#10,5#9`. Close run 1 and start run 2 from `frozen`.
 
-Hai run thu được:
+The two resulting runs:
 
 ~~~text
 run1=[1#1, 2#4, 6#2, 6#3, 7#5, 8#0, 9#7]
 run2=[0#8, 3#6, 4#10, 5#9]
 ~~~
 
-So sánh:
+Comparison:
 
-- **Fixed-size:** 3 runs với độ dài `[4,4,3]`.
-- **Replacement selection:** 2 runs với độ dài `[7,4]`.
+- **Fixed-size:** 3 runs of lengths `[4,4,3]`.
+- **Replacement selection:** 2 runs of lengths `[7,4]`.
 
-Run dài 7 record được tạo dù heap chỉ giữ **4 record cùng lúc**. Đây là điểm mạnh cốt lõi của replacement selection.
+A 7-record run was produced even though the heap held at most **4 records at a time**. This is the core strength of replacement selection.
 
-### Vì sao run 2 có thể bắt đầu bằng 0?
+### Why Can Run 2 Start with 0?
 
-Ở run 1 ta đã ghi 9, nhưng **run 2 là một tệp mới**, không yêu cầu khóa đầu của run 2 lớn hơn khóa cuối của run 1. Các run sẽ được merge sau. Nếu cố ràng buộc `min(run2)≥max(run1)`, ta sẽ không thể sắp nhiều đầu vào thực tế khi RAM hạn chế.
+In run 1 we wrote 9, yet **run 2 is a separate file**, which does not require run 2's starting key to exceed run 1's ending key. Runs will be merged later. Requiring `min(run2)≥max(run1)` would make sorting real inputs impossible with bounded RAM.
 
-## 8. Chiều dài run: lợi ích và giới hạn
+## 8. Run Length: Benefits and Limits
 
-### Input tăng dần
+### Ascending Input
 
-Với M=4 và:
+With M=4 and:
 
 `[0,1,2,3,4,5,6,7,8,9,10]`,
 
-fixed-size tạo 3 runs. Replacement selection liên tục nhận phần tử mới có key≥lastKey, nên **chỉ tạo 1 run dài 11**, dù M=4.
+fixed-size produces 3 runs. Replacement selection continually admits every new element with `key≥lastKey`, creating **only 1 run of length 11**, despite M=4.
 
-### Input giảm dần
+### Descending Input
 
-Với:
+With:
 
 `[10,9,8,7,6,5,4,3,2,1,0]`,
 
-mọi phần tử mới đều nhỏ hơn khóa vừa ghi. Replacement selection phải đóng băng chúng, nên trong ví dụ vẫn cần **3 runs**, độ dài `[4,4,3]`. Không thể kỳ vọng replacement selection luôn cải thiện nhiều.
+every newly read element is smaller than the last emitted key. Replacement selection freezes them all, still requiring **3 runs** of lengths `[4,4,3]` in this example. Do not expect replacement selection to always yield large improvements.
 
-### Tất cả khóa bằng nhau
+### All Equal Keys
 
-Với 7 record có key=2 và M=3, fixed-size tạo \(\lceil7/3\rceil=3\) runs. Replacement selection không phải đóng băng record mới vì key bằng lastKey vẫn hợp lệ, nên tạo **một run**.
+With 7 records of `key=2` and M=3, fixed-size creates \(\lceil7/3\rceil=3\) runs. Replacement selection never freezes new records because equality `key == lastKey` remains eligible, producing **a single run**.
 
-### Trường hợp ngẫu nhiên
+### Random Inputs
 
-Với giả định **khóa độc lập, có phân bố tương đối đồng đều và thứ tự ngẫu nhiên**, chiều dài run trung bình của replacement selection thường **xấp xỉ 2M** trong mô hình lý tưởng. Đây là **nhận xét thống kê phụ thuộc giả định**, không phải bảo đảm tệ nhất hay công thức chính xác cho mọi input.
+Assuming **independent keys, reasonably uniform distribution, and random order**, the average run length of replacement selection is typically **approximately 2M** in an ideal model. This is a **distribution-dependent statistical observation**, not a worst-case guarantee or an exact formula for every input.
 
-Đặc biệt:
+In particular:
 
-- Input đã tăng: một run có thể dài tới N.
-- Input giảm: độ dài thường gần M cho mỗi run trừ cuối.
-- Phân bố có nhiều khóa trùng, tương quan theo thời gian, dữ liệu gần sắp hoặc ngược thứ tự có thể khác giả định 2M.
+- Already-ascending input: a single run can reach length N.
+- Descending input: lengths are typically near M per run except the last.
+- Distributions with many duplicates, temporal correlations, near-sortedness, or reverse trends can diverge from 2M.
 
-**Không được viết “replacement selection luôn sinh run dài 2M”**.
+**Never state "replacement selection always produces runs of length 2M."**
 
-## 9. CPU và I/O của replacement selection
+## 9. CPU and I/O of Replacement Selection
 
-Mỗi bản ghi được đưa vào một heap và được lấy khỏi active một lần. Nếu tổng record trong active/frozen ≤M, thao tác heap tốn O(log M). Tổng chi phí CPU xấp xỉ:
+Each record enters a heap once and leaves `active` once. With total records in `active`/`frozen` ≤M, heap operations cost O(log M). Total CPU cost is roughly:
 
 \[
 O(N\log M).
 \]
 
-Bộ nhớ logic cho dữ liệu đang được giữ là O(M). Về I/O, thuật toán vẫn **đọc toàn bộ N record một lần và ghi toàn bộ N record một lần**:
+Logical memory for retained data is O(M). For I/O, the algorithm still **reads all N records once and writes all N records once**:
 
 \[
 \text{I/O run generation}\approx2N/b.
 \]
 
-Điểm cải thiện chính **không phải giảm số record ghi ở giai đoạn tạo run**, mà thường là **giảm số run R**, từ đó giảm số lượt trộn về sau.
+The primary improvement is **not reducing records written during run generation**, but usually **reducing the run count R**, thereby reducing subsequent merge passes.
 
-Trong mã Java minh họa, mỗi run được ghi vào một file UTF-8, không nạp cả input. Các heap giữ record object nhỏ. Bộ đệm `BufferedReader` và `BufferedWriter` cũng chiếm bộ nhớ thực tế; `M` chỉ là giới hạn số record logic trong heap.
+In the Java demonstration, each run is written to a UTF-8 file without loading the whole input. Heaps hold small record objects. `BufferedReader` and `BufferedWriter` buffers also occupy real memory; `M` is only the logical record cap in the heaps.
 
-## 10. Sinh run ổn định và định dạng tệp
+## 10. Stable Run Generation and File Format
 
-Một bản ghi có thể là:
+A record may have the form:
 
 `(key, ordinal, payload)`.
 
-Trong code mẫu, để tập trung vào thuật toán, ta dùng:
+In the sample code, to focus on the algorithm, we use:
 
 `(int key, long ordinal)`.
 
-Tệp nguồn là **mỗi dòng một khóa số nguyên**. Khi đọc dòng thứ i, run generator gắn ordinal=i. Run file chứa:
+The source file contains **one integer key per line**. Reading line i, the run generator attaches `ordinal=i`. Run files contain:
 
 ~~~text
 key<TAB>ordinal
 ~~~
 
-Trong file thật, `<TAB>` là một ký tự tab. Ví dụ hai dòng:
+In actual files, `<TAB>` is a literal tab character. For example, two lines:
 
 ~~~text
 6	2
 6	3
 ~~~
 
-Việc lưu ordinal giúp chứng minh và kiểm tra tính ổn định. Khi triển khai bản ghi có payload, phải ghi đủ payload cùng key và ordinal, bằng định dạng có **escape/length prefix** thích hợp. Nếu payload có tab hoặc newline, không được dùng phép `split("\t")` tùy tiện mà không có quy ước escape.
+Storing the ordinal lets us prove and verify stability. When implementing records with payloads, persist the full payload alongside key and ordinal using an appropriate **escaping or length-prefix** encoding. If payloads can contain tabs or newlines, never naively call `split("\t")` without an escaping convention.
 
-### Comparator ổn định
+### Stable Comparator
 
-So sánh `key` trước; nếu hai key bằng nhau, so `ordinal` tăng dần.
+Compare `key` first; on ties, compare `ordinal` ascending.
 
-Điều này là một **total order** cho từng bản ghi vì ordinal không trùng. Java dùng:
+This establishes a **total order** over all records because ordinals never collide. In Java:
 
 `Comparator.comparingInt(Row::key).thenComparingLong(Row::ordinal)`.
 
-Tránh viết `a.key-b.key` trong comparator vì hai int lớn có thể tràn và phá thứ tự. Dùng `Integer.compare`/`Comparator.comparingInt` an toàn hơn.
+Avoid writing `a.key-b.key` in a comparator because subtracting two large `int`s can overflow and corrupt ordering. `Integer.compare` / `Comparator.comparingInt` is safe.
 
-### Không tự tạo ordinal cục bộ cho từng run
+### Do Not Assign Local Ordinals Per Run
 
-Nếu mỗi run lại gán ordinal từ 0, hai record ở hai run khác nhau có thể có cùng (key,ordinal). Kết quả merge khi bằng nhau sẽ phụ thuộc cách xử lý tie giữa các file, không còn bảo đảm ổn định toàn cục theo thứ tự input.
+If each run resets ordinals from 0, two records in different runs could share the same `(key,ordinal)`. Merge tie-breaking would then depend on file tie-breaking rules, failing to preserve global input-order stability.
 
-## 11. Trộn các run để kiểm tra kết quả
+## 11. Merging Runs to Verify the Result
 
-Khi đã có R sorted runs, có thể dùng **k-way merge**:
+Once R sorted runs exist, we can use **k-way merge**:
 
-1. Mở tối đa f tệp run đầu vào.
-2. Đọc record đầu tiên của mỗi tệp, đưa vào min-heap theo `(key,ordinal)`.
-3. Pop record nhỏ nhất, ghi ra tệp run kết quả.
-4. Chỉ đọc và push record tiếp theo từ **cùng tệp** vừa pop.
-5. Lặp đến khi heap trống.
+1. Open up to f input run files.
+2. Read the first record of each file and insert into a min-heap ordered by `(key,ordinal)`.
+3. Pop the smallest record and write it to the output run file.
+4. Read and push the next record only from **the same file** just popped.
+5. Repeat until the heap is empty.
 
-Bất biến: phần tử nhỏ nhất chưa được xuất của mỗi run đều có mặt ở đầu tệp/heap. Vì từng run đã có thứ tự, min trên các đầu run là record nhỏ nhất **toàn bộ những record chưa xuất**. Nhờ vậy run đầu ra cũng đã sắp.
+Invariant: the smallest unemitted element of each run sits at its file head / in the heap. Because every run is ordered, the minimum across all run heads is the smallest **across all unemitted records**. Thus the output run is also sorted.
 
-### Không đưa toàn bộ các run vào RAM
+### Do Not Load Entire Runs into RAM
 
-Mỗi tệp đầu vào chỉ cần một **read buffer** (và một record ứng viên trong heap), đầu ra có một **write buffer**. Với f luồng vào, số record trong heap merge là O(f), không phải O(N).
+Each input file needs only a **read buffer** (plus one candidate record in the heap), and output needs one **write buffer**. With f input streams, heap occupancy during merge is O(f), not O(N).
 
-Trong mô hình buffer lý tưởng, nếu RAM cho M record và mỗi bộ đệm cần b record, ta thường chọn:
+In the ideal buffer model, if RAM holds M records and each buffer needs b records, we typically choose:
 
 \[
 f \le \left\lfloor\frac{M}{b}\right\rfloor-1
 \]
 
-để dành một buffer cho output, **chưa tính overhead và record heap**. Thực tế fan-in còn bị giới hạn bởi số file descriptor và dung lượng RAM. Mẫu Java dùng `f=2` để minh họa multi-pass; `M=4` ở ví dụ chỉ là dung lượng **record logic**.
+to reserve one buffer for output, **excluding overhead and heap records**. In practice, fan-in is also bounded by open file descriptors and available RAM. The Java sample uses `f=2` to demonstrate multi-pass merging; `M=4` in the example represents **logical record capacity**.
 
-### Nhiều lượt merge
+### Multiple Merge Passes
 
-Nếu R>f, chưa thể trộn tất cả run một lần. Chia danh sách run thành nhóm tối đa f, merge từng nhóm thành run mới, rồi lặp. Số lượt gần:
+If R>f, all runs cannot merge in one shot. Partition the run list into groups of up to f, merge each group into a new run, and repeat. Pass count is roughly:
 
 \[
 p=\left\lceil\log_f R\right\rceil
 \]
 
-khi f≥2, với R>1; trường hợp R=0 hoặc 1 không cần một lượt merge đầy đủ. Chi phí I/O ở các pass thường khoảng:
+for f≥2 and R>1; cases R=0 or 1 require no full merge pass. I/O across merge passes is typically around:
 
 \[
 O\left(\frac{N}{b}\log_f R\right)
 \]
 
-block transfers, vì mỗi pass lý tưởng đọc và ghi lượng dữ liệu tương ứng với những run được trộn.
+block transfers, since ideally each pass reads and writes data proportional to merged runs.
 
-**Phát biểu chi tiết:** cận trên xấp xỉ `2(N/b)·ceil(log_f R)` cho các pass trộn nếu mỗi pass đọc và ghi toàn bộ N record; nếu có nhóm chỉ một run được chuyển tiếp nguyên tệp thì thực tế có thể ít hơn. Run generation ban đầu cộng thêm khoảng `2N/b`.
+**Detailed statement:** an upper bound of roughly `2(N/b)·ceil(log_f R)` for merge passes if every pass reads and writes all N records; if singleton groups carry forward intact as whole files, actual I/O can be lower. Initial run generation adds roughly `2N/b`.
 
-### Ví dụ M=4, fan-in=2
+### Example: M=4, Fan-In=2
 
-- Fixed-size có R=3, cần **2 merge passes**: trước tiên merge run1 và run2, rồi merge kết quả với run3.
-- Replacement selection có R=2, cần **1 merge pass**.
+- Fixed-size yields R=3, needing **2 merge passes**: first merge `run1` and `run2`, then merge that result with `run3`.
+- Replacement selection yields R=2, needing **1 merge pass**.
 
-Hai cách sinh run đều phải đưa ra cùng dãy đã sắp:
+Both generation strategies must yield the exact same sorted sequence:
 
 ~~~text
 [0#8, 1#1, 2#4, 3#6, 4#10, 5#9, 6#2, 6#3, 7#5, 8#0, 9#7]
 ~~~
 
-**Lợi ích:** replacement selection bớt một pass trộn trên ví dụ. Với file lớn, một pass có thể là thêm một lượt đọc/ghi gần toàn bộ dataset, nên giảm R có giá trị thực tế.
+**Benefit:** replacement selection saves an entire merge pass on this example. On large files, one pass represents reading and writing nearly the entire dataset again, making reduced R practically valuable.
 
-## 12. Mối quan hệ với natural runs
+## 12. Relationship to Natural Runs
 
-Một **natural run** là đoạn đã có thứ tự liên tiếp trong chính input, ví dụ:
+A **natural run** is a contiguous already-ordered segment within the input itself, e.g.:
 
 `[1,2,5] [0,4,7] [3,9]`.
 
-**Natural merge sort** nhận diện các đoạn đơn điệu có sẵn và dùng chúng như những runs. Điều này khác fixed-size run generation, vốn chia theo **số bản ghi**, và cũng khác replacement selection, vốn có thể tạo run dài bằng **heap tuyển chọn** dù input không có một đoạn liên tiếp tăng dài như vậy.
+**Natural merge sort** identifies pre-existing monotonic segments and treats them as runs. This differs from fixed-size run generation, which splits by **record count**, and also differs from replacement selection, which can build long runs via **heap selection** even when the input contains no such contiguous ascending stretch.
 
-Nếu input gần sắp, natural run detection hoặc replacement selection có thể tận dụng cấu trúc tốt hơn fixed chunks. Tuy nhiên cần giữ rõ khái niệm:
+On nearly sorted inputs, natural run detection or replacement selection can exploit existing structure better than fixed chunks. Keep the concepts distinct:
 
-- **Natural run:** đoạn liên tiếp có thứ tự trong input.
-- **Fixed sorted run:** một lô M record được sort lại trong RAM.
-- **Replacement-selected run:** dãy bản ghi được phát ra theo heap, có thể gồm các record **không liền nhau trong thứ tự input**.
+- **Natural run:** contiguous ordered segment in the input.
+- **Fixed sorted run:** a batch of M records sorted in RAM.
+- **Replacement-selected run:** a sequence emitted by the heap, which may combine records that were **non-contiguous in the input**.
 
-Việc record chạy tới frozen không đồng nghĩa một “natural run” của input đã kết thúc.
+A record moving to `frozen` does not imply that an input "natural run" has ended.
 
-## 13. Vòng đời và quản lý tệp chạy ngoài bộ nhớ
+## 13. Run File Lifecycle and Management
 
-Một triển khai thực tế nên có quy tắc cụ thể:
+A real implementation should enforce concrete rules:
 
-- **Định danh tệp độc nhất:** tránh vô tình ghi đè run của một tác vụ khác. Tệp tạm được tạo trong thư mục riêng của job.
-- **Đóng writer trước khi merge:** nếu chưa flush/close, các record cuối có thể còn ở buffer.
-- **Lưu metadata:** đường dẫn, số record, key nhỏ nhất/lớn nhất, thứ tự run và có thể checksum/version.
-- **Kiểm soát số file mở:** f không vượt giới hạn file descriptors, mỗi run có read buffer.
-- **Xóa đúng lúc:** chỉ xóa input runs sau khi merge output đã được tạo và xác minh thích hợp; hệ thống production còn cần checkpoint/atomic rename.
-- **Khi gặp lỗi I/O:** không coi file output đang ghi dở là run hoàn chỉnh.
-- **Tách vùng đĩa tạm:** kiểm tra dung lượng vì external sort có thể phải giữ cả dữ liệu gốc và các runs/merged runs đồng thời.
-- **Quy tắc xử lý trùng khóa:** nếu yêu cầu stable sort, lưu/duy trì original ordinal.
-- **Định dạng record:** chuỗi biến độ dài cần byte budget, không đơn thuần giới hạn bằng “M objects”.
+- **Unique file identifiers:** avoid accidentally overwriting runs from another job. Temp files live in a job-specific directory.
+- **Close writers before merging:** without flushing/closing, trailing records can remain buffered.
+- **Store metadata:** path, record count, min/max key, run order, and optionally checksum/version.
+- **Cap open files:** f must not exceed file descriptor limits, with each run having a read buffer.
+- **Delete at the right time:** delete input runs only after merged output is created and appropriately verified; production systems also need checkpoints and atomic renames.
+- **On I/O errors:** never treat a partially written output file as a complete run.
+- **Separate temp storage:** verify disk capacity, because external sort may hold input data plus runs and merged runs simultaneously.
+- **Duplicate key rules:** if stable sort is required, persist/maintain original ordinals.
+- **Record formats:** variable-length strings need byte budgets rather than naive "M objects" caps.
 
-Mã minh họa dùng tệp thực trong một **temporary directory riêng**, chỉ phục vụ demo. Nó xác minh nội dung bằng cách đọc lại run trong các helper **kiểm thử**; bản thân thuật toán run generation và merge luôn **streaming**. Sau demo, chương trình xóa các tệp do chính nó tạo trong thư mục tạm.
+The demo code uses real files in a **dedicated temporary directory** for demonstration only. It verifies contents by re-reading runs in **test** helpers; the run-generation and merge algorithms themselves are always **streaming**. After running, the program deletes the files it created in its temporary directory.
 
-## 14. Java 17+: tạo fixed runs, replacement runs và merge hai ngả
+## 14. Java 17+: Fixed Runs, Replacement Runs, and Two-Way Merge
 
-File đầy đủ: **`ExternalRunGenerationDemo.java`**.
+Complete file: **`ExternalRunGenerationDemo.java`**.
 
-Thiết kế:
+Design:
 
-- `Row(key, ordinal)`: giữ nguyên thứ tự nguồn để ổn định khi khóa trùng.
-- `fixedRuns(input,M,dir)`: đọc một file đầu vào tuần tự, sort từng lô tối đa M record và ghi một run tạm cho mỗi lô.
-- `replacementRuns(input,M,dir)`: giữ hai min-heaps active/frozen, tổng record trong chúng không vượt M, đóng run khi active cạn.
-- `mergeGroup`: min-heap một record đầu từ mỗi tệp; ghi result tuần tự.
-- `mergeMultiPass`: merge nhóm tối đa fanIn, chuyển các run chưa cần merge sang pass tiếp theo, xóa input runs sau khi đã trộn thành công.
-- `verifyRuns` và `readRowsForTesting`: **chỉ dùng cho demo/test**, kiểm mỗi run có thứ tự, giữ đúng mọi ordinal đầu vào, không mất/trùng record.
-- `randomChecks`: 180 đầu vào gồm mảng rỗng, tăng, giảm, tất cả bằng nhau, khóa cực trị int và mảng ngẫu nhiên; mỗi input được xử lý bằng **cả hai chiến lược** với nhiều M và fanIn, rồi so với oracle sort theo `(key,ordinal)`.
+- `Row(key, ordinal)`: preserves source arrival order for stability across equal keys.
+- `fixedRuns(input,M,dir)`: sequentially reads an input file, sorts batches of up to M records, and writes one temporary run per batch.
+- `replacementRuns(input,M,dir)`: maintains `active`/`frozen` min-heaps whose combined size never exceeds M, closing the run whenever `active` empties.
+- `mergeGroup`: min-heap holding one head record per file; writes output sequentially.
+- `mergeMultiPass`: merges groups of up to `fanIn`, carries singleton runs forward to the next pass, and deletes input runs once successfully merged.
+- `verifyRuns` and `readRowsForTesting`: **for demo/testing only**, checking that every run is ordered, preserves all input ordinals, and neither drops nor duplicates records.
+- `randomChecks`: 180 inputs including empty, ascending, descending, all-equal, extreme `int` keys, and random arrays; each input runs through **both strategies** across various M and `fanIn`, checked against an `(key,ordinal)` sort oracle.
 
-### Mã nguồn chạy được với Java 17+
+### Runnable Java 17+ Source Code
 
 ~~~java
 import java.io.BufferedReader;
@@ -957,14 +957,14 @@ public class ExternalRunGenerationDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 ExternalRunGenerationDemo.java
 java ExternalRunGenerationDemo
 ~~~
 
-### Đầu ra dự kiến chính xác
+### Exact Expected Output
 
 ~~~text
 input=[8, 1, 6, 6, 2, 7, 3, 9, 0, 5, 4]
@@ -984,209 +984,209 @@ invalidCapacity=rejected
 randomCheck=PASS (180 inputs x 2)
 ~~~
 
-### Giải thích stdout
+### Explaining Stdout
 
-**fixed runs=3:** input 11 records, M=4, tạo ba lô 4,4,3; mỗi lô được sort riêng.
+**fixed runs=3:** 11 input records, M=4, producing three batches of 4, 4, 3; each batch is sorted separately.
 
-**replacement runs=2:** heap active/frozen giữ tối đa bốn record, nhưng run đầu kéo dài bảy record. Bốn record bị đóng băng sẽ tạo run thứ hai.
+**replacement runs=2:** `active`/`frozen` heaps hold at most four records, yet the first run spans seven records. The four frozen records form the second run.
 
-**mergePasses=2 và mergePasses=1:** với fan-in=2, ba runs ban đầu cần hai lượt trộn, còn hai runs chỉ cần một lượt. Số lượt trộn trong mã tính theo các vòng giảm danh sách runs cho tới khi chỉ còn một.
+**mergePasses=2 and mergePasses=1:** with `fan-in=2`, three initial runs need two merge passes, whereas two runs need only one pass. Pass counts in the code count rounds reducing the run list down to one.
 
-**mergedEqual=true:** hai chiến lược run generation khác nhau nhưng kết quả trộn là cùng một danh sách bản ghi.
+**mergedEqual=true:** two different run-generation strategies merge to the exact same sequence of records.
 
-**stable=true:** kết quả bằng oracle sort `(key,ordinal)`; hai record có key 6 vẫn theo thứ tự 6#2 trước 6#3.
+**stable=true:** the result matches the `(key,ordinal)` sort oracle; the two key-6 records stay ordered `6#2` before `6#3`.
 
-**ascending:** input đã tăng, replacement selection tạo được một run dài 11, trong khi fixed vẫn tạo ba.
+**ascending:** already-ascending input; replacement selection creates one run of length 11, while fixed still creates three.
 
-**descending:** dữ liệu giảm, replacement không giữ được nhiều record mới trong active, nên vẫn tạo ba runs.
+**descending:** descending data; replacement cannot keep many new records in `active`, so it still creates three runs.
 
-**equalKeys:** tất cả khóa bằng nhau; replacement coi khóa mới bằng lastKey là hợp lệ và chỉ tạo một run.
+**equalKeys:** all keys equal; replacement treats keys equal to `lastKey` as eligible and produces a single run.
 
-**empty:** file nguồn rỗng được biểu diễn bằng **0 runs ban đầu**, không phát ra tệp run chứa dữ liệu giả.
+**empty:** an empty source file is represented by **0 initial runs**, without emitting a dummy run file.
 
-**invalidCapacity:** M=0 không phải một kích thước RAM hợp lệ, hàm từ chối trước khi đọc file.
+**invalidCapacity:** M=0 is not a valid RAM size; the function rejects it before reading the file.
 
-**randomCheck:** đối với 180 trường hợp với M từ 1 tới 12 và fan-in từ 2 tới 4, cả hai chiến lược được ghép lại rồi so với oracle độc lập. Tổng cộng 360 kết quả merge được so sánh, gồm mảng rỗng, tăng, giảm, nhiều khóa trùng, cực trị int và input ngẫu nhiên. Bộ test xác minh nội dung của mọi run được sinh ra trước khi merge.
+**randomCheck:** across 180 cases with M from 1 to 12 and fan-in from 2 to 4, both strategies are merged and compared against an independent oracle. A total of 360 merge outputs are verified, covering empty, ascending, descending, duplicate-heavy, `int` extremes, and random inputs. The suite validates every generated run before merging.
 
-**Giới hạn kiểm thử:** các bài test khẳng định mã đúng trên tập input đã thử; chứng minh cho mọi input đến từ bất biến sorted run, bảo toàn bản ghi, budget heap và tính đúng của k-way merge.
+**Testing limits:** these tests confirm the code is right on tested inputs; proof for all inputs comes from the sorted-run invariant, record conservation, heap budget, and k-way merge correctness.
 
-## 15. Độ phức tạp chương trình Java
+## 15. Complexity of the Java Program
 
-| Thành phần | CPU | Bộ nhớ dữ liệu chính | I/O lý tưởng |
+| Component | CPU | Main data memory | Ideal I/O |
 | --- | --- | --- | --- |
-| fixedRuns | O(N log M) | O(M) records | Đọc N, ghi N |
-| replacementRuns | O(N log M) | O(M) records active+frozen | Đọc N, ghi N |
-| mergeGroup với f runs | O(N log f) | O(f) đầu run + buffers | Đọc N, ghi N |
-| mergeMultiPass với R runs | O(N log f·ceil(log_f R)) cận cơ bản | O(f) đầu run + buffers | O((N/b)log_f R) block transfers |
-| verifyRuns (test helper) | O(N) | O(N) do mảng seen | Đọc N |
-| expectedSort (oracle demo) | O(N log N) | O(N) | Không áp dụng cho thuật toán external production |
+| `fixedRuns` | O(N log M) | O(M) records | Read N, write N |
+| `replacementRuns` | O(N log M) | O(M) active+frozen records | Read N, write N |
+| `mergeGroup` with f runs | O(N log f) | O(f) run heads + buffers | Read N, write N |
+| `mergeMultiPass` with R runs | O(N log f·ceil(log_f R)) basic bound | O(f) run heads + buffers | O((N/b)log_f R) block transfers |
+| `verifyRuns` (test helper) | O(N) | O(N) for `seen` array | Read N |
+| `expectedSort` (demo oracle) | O(N log N) | O(N) | Not used in external production pipeline |
 
-Chỉ các helper **test/demo** mới tải cả run hoặc danh sách output vào bộ nhớ để so sánh; đường đi **fixedRuns → replacementRuns → mergeGroup** thực chất đọc/ghi file streaming. Khi triển khai thực tế trên dữ liệu hàng chục GB, không được gọi `readRowsForTesting` với toàn bộ output; nên dùng **streaming verification** hoặc checksum/record count.
+Only **test/demo** helpers materialize full runs or output lists in memory for comparison; the **fixedRuns → replacementRuns → mergeGroup** path genuinely streams file reads and writes. When deploying on tens of GB in practice, never call `readRowsForTesting` on the entire output; use **streaming verification** or checksums/record counts instead.
 
-## 16. Những lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-1. Gọi sort trên toàn bộ N records dù N lớn hơn RAM.
-2. Quên flush/close writer trước khi cho merge đọc run.
-3. Coi một I/O block là một sorted run.
-4. Chọn M=0 hoặc dùng M lớn hơn ngân sách RAM thực.
-5. Không sort phần lô cuối nếu ít hơn M record.
-6. Sinh một run rỗng khi file nguồn rỗng.
-7. Mỗi lô chỉ sort khóa nhưng vô tình tách payload khỏi record.
-8. Lưu ordinal cục bộ thay vì ordinal toàn cục, làm mất stable order qua các runs.
-9. Viết comparator `a.key-b.key` gây overflow int.
-10. Trộn run bằng phép nối file thay vì k-way merge.
-11. Tính số fixed runs thành floor(N/M) và bỏ run cuối.
-12. Quên rằng replacement selection cần **min-heap**, không phải max-heap.
-13. Đưa bản ghi mới có khóa **nhỏ hơn lastKey** vào active.
-14. Bỏ bản ghi bị frozen, làm mất dữ liệu.
-15. Ghi bản ghi frozen ngay vào run hiện tại, làm run giảm khóa.
-16. Dùng hai heap mỗi heap đầy M cùng lúc, vượt tổng ngân sách logic.
-17. Khi active cạn, không khởi động run mới từ frozen.
-18. Khi chuyển frozen sang active, quên xóa heap frozen cũ, ghi lặp record.
-19. Dừng khi input EOF nhưng active/frozen còn record chưa xuất.
-20. Giả định replacement selection luôn cho run dài đúng 2M.
-21. Thấy run ít hơn rồi nói luôn giảm thời gian CPU hoặc số I/O generation; chủ yếu giảm merge passes.
-22. Cho rằng các run phải có key ranges không giao nhau.
-23. Không giữ metadata về run file và số record.
-24. Mở cùng lúc mọi run khi R vượt số file descriptors/budget buffer.
-25. Chọn fan-in f lớn hơn lượng RAM cho input/output buffers.
-26. Trộn mà không theo `(key,ordinal)` khi yêu cầu tính ổn định.
-27. Cho một run input chưa sắp vào merge mà không kiểm tra.
-28. Chỉ test với dữ liệu đã tăng, không test giảm hoặc khóa trùng.
-29. Không test M=1 và N=0.
-30. Không test các cực trị int khi dùng comparator.
-31. Xóa input runs trước khi merge output thành công.
-32. Dùng tệp tạm có tên cố định gây ghi đè giữa hai jobs.
-33. Quên rằng file I/O có thể thất bại do thiếu dung lượng/quyền truy cập.
-34. Tưởng rằng Java BufferedReader/Writer không dùng bộ nhớ.
-35. Dùng `readAllLines` trên file N lớn trong production.
-36. In số run tốt hơn trên benchmark rồi tuyên bố có cận worst-case không được chứng minh.
-37. Chỉ so số lượng run mà không kiểm tra đủ N record và đúng khóa/ordinal.
-38. Merge cùng tệp vào chính nó, có thể phá nội dung nguồn.
-39. Coi mọi input đã sort có natural runs giống replacement-generated runs.
-40. Không phân biệt chi phí CPU O(N log M) và số block I/O thực tế.
+1. Calling sort on all N records even though N exceeds RAM.
+2. Forgetting to flush/close the writer before letting merge read the run.
+3. Confusing an I/O block with a sorted run.
+4. Picking M=0 or setting M larger than the real RAM budget.
+5. Failing to sort the final batch when it has fewer than M records.
+6. Emitting an empty run file when the source file is empty.
+7. Sorting only keys per batch while accidentally detaching payloads from records.
+8. Storing local ordinals instead of global ordinals, losing stable order across runs.
+9. Writing comparator `a.key-b.key`, causing integer overflow.
+10. Merging runs via file concatenation instead of k-way merge.
+11. Computing fixed run count as `floor(N/M)` and dropping the last run.
+12. Forgetting that replacement selection requires a **min-heap**, not a max-heap.
+13. Putting a newly read record with `key < lastKey` into `active`.
+14. Discarding frozen records, losing data.
+15. Writing frozen records immediately into the current run, breaking nondecreasing order.
+16. Allowing both heaps to hold M records simultaneously, doubling the logical budget.
+17. Failing to start a new run from `frozen` when `active` empties.
+18. Forgetting to clear the old `frozen` heap when promoting `frozen` to `active`, duplicating records.
+19. Stopping at input EOF while `active`/`frozen` still hold unemitted records.
+20. Assuming replacement selection always generates runs of exact length 2M.
+21. Concluding fewer runs automatically lowers CPU time or run-generation I/O; it mainly reduces merge passes.
+22. Assuming runs must have disjoint key ranges.
+23. Failing to track run file metadata and record counts.
+24. Opening all runs simultaneously when R exceeds file descriptors / buffer budgets.
+25. Choosing fan-in f exceeding RAM available for input/output buffers.
+26. Merging without `(key,ordinal)` when stability is required.
+27. Feeding an unsorted run into merge without validation.
+28. Testing only ascending inputs without testing descending or duplicate-key inputs.
+29. Skipping tests for M=1 and N=0.
+30. Skipping tests with extreme `int` values on comparators.
+31. Deleting input runs before merged output succeeds.
+32. Using fixed temp filenames that collide across concurrent jobs.
+33. Forgetting file I/O can fail due to disk full or permissions.
+34. Assuming Java `BufferedReader`/`BufferedWriter` consume zero memory.
+35. Calling `readAllLines` on huge N files in production.
+36. Reporting better run counts on one benchmark and claiming an unproven worst-case bound.
+37. Comparing only run counts without checking all N records and exact keys/ordinals.
+38. Merging a file onto itself, corrupting source contents.
+39. Treating natural runs of sorted inputs as identical to replacement-generated runs.
+40. Failing to distinguish O(N log M) CPU cost from actual block I/O counts.
 
-## 17. Bài tập có lời giải
+## 17. Practice Exercises with Answers
 
-**Bài 1.** Tại sao cần initial sorted runs? **Đáp án:** tập dữ liệu N lớn hơn RAM M; chia và sort bằng bộ nhớ hạn chế rồi merge trên đĩa.
+**Exercise 1.** Why are initial sorted runs needed? **Answer:** dataset N exceeds RAM M; partition and sort within bounded memory, then merge on disk.
 
-**Bài 2.** Một run hợp lệ là gì? **Đáp án:** dãy record không giảm theo khóa sắp xếp, có thể được lưu trên nhiều block.
+**Exercise 2.** What is a valid run? **Answer:** a sequence of records nondecreasing by sort key, potentially spanning many blocks.
 
-**Bài 3.** Run có phải I/O block không? **Đáp án:** không; run là đơn vị logic đã sắp, block là đơn vị đọc/ghi đĩa.
+**Exercise 3.** Is a run an I/O block? **Answer:** no; a run is a sorted logical unit, whereas a block is a disk read/write unit.
 
-**Bài 4.** Với N=11,M=4, fixed-size tạo bao nhiêu run? **Đáp án:** 3.
+**Exercise 4.** With N=11, M=4, how many fixed-size runs are created? **Answer:** 3.
 
-**Bài 5.** Độ dài các fixed runs ở bài 4? **Đáp án:** [4,4,3].
+**Exercise 5.** What are the lengths of the fixed runs in Exercise 4? **Answer:** [4,4,3].
 
-**Bài 6.** Với N=0,M=4, số fixed runs? **Đáp án:** 0.
+**Exercise 6.** With N=0, M=4, how many fixed runs? **Answer:** 0.
 
-**Bài 7.** Công thức số run fixed-size với N>0? **Đáp án:** `ceil(N/M)`.
+**Exercise 7.** Formula for fixed-size run count when N>0? **Answer:** `ceil(N/M)`.
 
-**Bài 8.** Thời gian sort CPU của fixed-size? **Đáp án:** O(N log M).
+**Exercise 8.** CPU sorting time for fixed-size? **Answer:** O(N log M).
 
-**Bài 9.** I/O lý tưởng của run generation trong cả hai cách? **Đáp án:** đọc N và ghi N records, gần 2N/b block transfers.
+**Exercise 9.** Ideal run-generation I/O for both methods? **Answer:** read N and write N records, roughly 2N/b block transfers.
 
-**Bài 10.** Vì sao không nối ba run để được sorted output? **Đáp án:** thứ tự khóa giữa những run khác nhau không được bảo đảm.
+**Exercise 10.** Why cannot three runs be concatenated for sorted output? **Answer:** key ordering across different runs is not guaranteed.
 
-**Bài 11.** Replacement selection dùng cấu trúc gì? **Đáp án:** min-heap active và min-heap frozen.
+**Exercise 11.** What structures does replacement selection use? **Answer:** an `active` min-heap and a `frozen` min-heap.
 
-**Bài 12.** Khi new.key≥lastKey, đưa record mới vào đâu? **Đáp án:** active.
+**Exercise 12.** When `new.key≥lastKey`, where does the new record go? **Answer:** `active`.
 
-**Bài 13.** Khi new.key<lastKey, đưa vào đâu? **Đáp án:** frozen để dùng ở run sau.
+**Exercise 13.** When `new.key<lastKey`, where does it go? **Answer:** `frozen`, saved for the next run.
 
-**Bài 14.** Khi active trống thì làm gì? **Đáp án:** đóng run hiện tại, chuyển frozen thành active, tạo run mới nếu còn record.
+**Exercise 14.** What happens when `active` empties? **Answer:** close the current run, promote `frozen` to `active`, and start a new run if records remain.
 
-**Bài 15.** Tổng số record active+frozen có thể vượt M không? **Đáp án:** không; mỗi pop chỉ đọc thêm tối đa một record.
+**Exercise 15.** Can `active+frozen` record count exceed M? **Answer:** no; each pop reads at most one new record.
 
-**Bài 16.** Một run replacement có thể dài hơn M không? **Đáp án:** có, ví dụ run đầu 7 record với M=4.
+**Exercise 16.** Can a replacement run be longer than M? **Answer:** yes, e.g., a 7-record first run with M=4.
 
-**Bài 17.** Replacement luôn tạo run dài 2M không? **Đáp án:** không; 2M chỉ là hiện tượng kỳ vọng trong một số mô hình input ngẫu nhiên.
+**Exercise 17.** Does replacement always produce runs of length 2M? **Answer:** no; 2M is only an expected behavior under certain random input models.
 
-**Bài 18.** Khi input tăng dần, replacement selection có thể tạo bao nhiêu run? **Đáp án:** một run.
+**Exercise 18.** On ascending input, how many runs can replacement selection produce? **Answer:** one run.
 
-**Bài 19.** Khi input giảm dần, replacement selection có luôn tốt hơn fixed-size không? **Đáp án:** không; có thể tạo các run gần M record.
+**Exercise 19.** On descending input, does replacement selection always beat fixed-size? **Answer:** no; it can produce runs of roughly M records.
 
-**Bài 20.** Với 7 khóa bằng 2 và M=3, replacement tạo bao nhiêu run? **Đáp án:** 1.
+**Exercise 20.** With 7 keys equal to 2 and M=3, how many runs does replacement create? **Answer:** 1.
 
-**Bài 21.** Với đầu vào mẫu của bài, run đầu replacement có những gì? **Đáp án:** `[1#1,2#4,6#2,6#3,7#5,8#0,9#7]`.
+**Exercise 21.** For the lesson's sample input, what is replacement's first run? **Answer:** `[1#1,2#4,6#2,6#3,7#5,8#0,9#7]`.
 
-**Bài 22.** Run thứ hai của replacement chứa gì? **Đáp án:** `[0#8,3#6,4#10,5#9]`.
+**Exercise 22.** What does replacement's second run contain? **Answer:** `[0#8,3#6,4#10,5#9]`.
 
-**Bài 23.** Tại sao key=0 được phép xuất sau key=9 nếu khác run? **Đáp án:** mỗi run chỉ cần được sort bên trong; merge sau mới sắp toàn cục.
+**Exercise 23.** Why is `key=0` allowed to appear after `key=9` across different runs? **Answer:** each run need only be internally sorted; merging establishes global order later.
 
-**Bài 24.** Mục đích của originalOrdinal? **Đáp án:** bảo toàn thứ tự ban đầu giữa các record có cùng key.
+**Exercise 24.** What is the purpose of `originalOrdinal`? **Answer:** preserving original arrival order among records sharing the same key.
 
-**Bài 25.** Khi merge hai record có cùng key, ưu tiên record nào để stable? **Đáp án:** ordinal nhỏ hơn.
+**Exercise 25.** When merging two records with equal keys, which takes priority for stability? **Answer:** the smaller ordinal.
 
-**Bài 26.** Vì sao comparator không nên trừ hai int? **Đáp án:** có thể tràn số và so sánh sai.
+**Exercise 26.** Why should a comparator not subtract two `int`s? **Answer:** subtraction can overflow and misorder values.
 
-**Bài 27.** Cấu trúc dữ liệu cho k-way merge? **Đáp án:** min-heap chứa phần tử đầu chưa xuất của mỗi run.
+**Exercise 27.** What data structure drives k-way merge? **Answer:** a min-heap holding the first unemitted element of each run.
 
-**Bài 28.** Sau khi pop từ run i ở merge, đọc phần tử tiếp theo từ đâu? **Đáp án:** chính run i.
+**Exercise 28.** After popping from run i in merge, where is the next element read from? **Answer:** that same run i.
 
-**Bài 29.** Với fan-in=2,R=3, có bao nhiêu pass merge? **Đáp án:** 2.
+**Exercise 29.** With fan-in=2 and R=3, how many merge passes are needed? **Answer:** 2.
 
-**Bài 30.** Với fan-in=2,R=2, số pass? **Đáp án:** 1.
+**Exercise 30.** With fan-in=2 and R=2, how many passes? **Answer:** 1.
 
-**Bài 31.** Giảm R từ 3 xuống 2 ở ví dụ tiết kiệm gì? **Đáp án:** một lượt merge, tránh đọc/ghi thêm các run liên quan.
+**Exercise 31.** What did reducing R from 3 to 2 save in the example? **Answer:** one merge pass, avoiding extra reads/writes of the involved runs.
 
-**Bài 32.** Số passes xấp xỉ với R runs và fan-in f≥2? **Đáp án:** `ceil(log_f R)` nếu R>1.
+**Exercise 32.** Approximate pass count with R runs and fan-in f≥2? **Answer:** `ceil(log_f R)` when R>1.
 
-**Bài 33.** Fan-in bị giới hạn bởi gì? **Đáp án:** RAM cho input/output buffers, file descriptor và overhead.
+**Exercise 33.** What bounds fan-in? **Answer:** RAM for input/output buffers, file descriptors, and overhead.
 
-**Bài 34.** Vì sao phải đóng writer trước khi merge? **Đáp án:** dữ liệu chưa flush có thể chưa hiện đủ trong file.
+**Exercise 34.** Why must writers be closed before merging? **Answer:** unflushed buffered data may not yet be complete in the file.
 
-**Bài 35.** Run generation có tự tạo output toàn cục sorted chưa? **Đáp án:** chưa; phải merge khi còn hơn một run.
+**Exercise 35.** Does run generation itself produce globally sorted output? **Answer:** no; merging is required whenever more than one run exists.
 
-**Bài 36.** Natural run khác fixed sorted run ra sao? **Đáp án:** natural run là đoạn liên tiếp đã monotonic sẵn; fixed run được sort lại từ một lô M records.
+**Exercise 36.** How does a natural run differ from a fixed sorted run? **Answer:** a natural run is a pre-existing monotonic contiguous slice; a fixed run is sorted from a batch of M records.
 
-**Bài 37.** Replacement run có bắt buộc là một đoạn liên tiếp trong input không? **Đáp án:** không; bản ghi bị frozen được dành sang run sau.
+**Exercise 37.** Must a replacement run be a contiguous segment of the input? **Answer:** no; frozen records are deferred to later runs.
 
-**Bài 38.** Tại sao dùng hai heaps active/frozen mà vẫn O(M) bộ nhớ? **Đáp án:** tổng record đang giữ không vượt M.
+**Exercise 38.** Why do two heaps (`active`/`frozen`) still use O(M) memory? **Answer:** combined retained records never exceed M.
 
-**Bài 39.** Có nên gọi `Files.readAllLines` trên file 100GB để làm run generation không? **Đáp án:** không; phải streaming.
+**Exercise 39.** Should `Files.readAllLines` be called on a 100GB file for run generation? **Answer:** no; streaming is required.
 
-**Bài 40.** Oracle chính xác khi test hai chiến lược là gì? **Đáp án:** trên input nhỏ, sắp toàn bộ record theo `(key,ordinal)` rồi so với output merged.
+**Exercise 40.** What is an exact oracle for testing both strategies? **Answer:** on small inputs, sort all records by `(key,ordinal)` and compare against the merged output.
 
-**Bài 41.** Làm sao phát hiện mất/trùng record? **Đáp án:** gắn ordinal duy nhất và xác nhận mỗi ordinal đầu vào xuất hiện đúng một lần trên các runs.
+**Exercise 41.** How can dropped or duplicated records be detected? **Answer:** attach unique ordinals and verify every input ordinal appears exactly once across the runs.
 
-**Bài 42.** Vì sao phải thử N=0, M=1 và input giảm dần? **Đáp án:** chúng phơi bày lỗi kết thúc input, ngưỡng dung lượng heap và hành vi frozen.
+**Exercise 42.** Why test N=0, M=1, and descending input? **Answer:** they expose EOF termination bugs, heap capacity edges, and freezing behavior.
 
-**Bài 43.** Nếu RAM cho M=8 block buffers, một buffer output và mỗi run input cần một buffer, fan-in tối đa lý tưởng là bao nhiêu? **Đáp án:** 7, chưa tính các overhead khác.
+**Exercise 43.** If RAM holds M=8 block buffers, one output buffer is needed, and each input run needs one buffer, what is the ideal max fan-in? **Answer:** 7, excluding other overhead.
 
-**Bài 44.** Nếu chỉ có một initial run, có nhất thiết cần merge pass không? **Đáp án:** không; run ấy đã là output được sort toàn cục.
+**Exercise 44.** If only one initial run is produced, is a merge pass necessary? **Answer:** no; that run is already globally sorted output.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-1. Đã xác định rõ N, memory budget M và kích thước I/O block b?
-2. Tệp input có được đọc tuần tự, không nạp toàn bộ vào RAM?
-3. M có ≥1 và đã tính cả overhead parser, heap, buffers?
-4. Định dạng record có giữ đủ key, originalOrdinal và payload?
-5. Comparator có so key rồi ordinal, tránh overflow int?
-6. Với fixed-size, có sort lô cuối dù chưa đủ M?
-7. Có tạo đúng ceil(N/M) runs khi N>0 và 0 runs khi N=0?
-8. Với replacement, dùng **min-heap** đúng thứ tự?
-9. Khi new.key<lastKey, có đưa record vào frozen, không ghi bừa?
-10. Khi active cạn, có chuyển frozen thành active và khởi tạo run mới?
-11. Tổng số record trong active+frozen có ≤M?
-12. Có xuất đủ mọi record, đúng một lần, không mất/trùng?
-13. Mỗi run có khóa không giảm?
-14. Khi key bằng nhau, có giữ ordinal tăng dần?
-15. Run được flush và đóng writer trước khi merge?
-16. Có lưu được danh sách/metadata của các run?
-17. Fan-in f có nằm trong giới hạn buffer và file handles?
-18. Merge có đọc một record đầu từ mỗi run rồi dùng min-heap?
-19. Có trả đúng thứ tự toàn cục khi các runs chồng lấn miền khóa?
-20. Có xóa input runs **sau** khi merge hoàn thành, không trước?
-21. Đã cân nhắc xử lý lỗi, partial files, checksum và checkpoint khi production?
-22. Có tách rõ I/O run generation với I/O merge?
-23. Có đánh giá giảm số run thực sự tiết kiệm bao nhiêu merge passes?
-24. Có test input tăng, giảm, trùng, ngẫu nhiên, rỗng và cực trị int?
-25. Có so kết quả với oracle sort độc lập trên input nhỏ?
-26. Có xác minh stability, record count và ordinal uniqueness?
-27. Có tránh dùng helper tải cả output vào RAM khi dữ liệu production rất lớn?
-28. Có biết 2M là nhận xét kỳ vọng, không phải chiều dài run bảo đảm?
-29. Có tránh so performance chỉ dựa trên số run mà quên CPU, RAM, I/O và filesystem?
-30. Có đóng/xóa đúng tệp tạm do tác vụ tạo ra mà không tác động tới nguồn ngoài phạm vi?
+1. Have N, memory budget M, and I/O block size b been defined?
+2. Is the input file read sequentially without loading everything into RAM?
+3. Is M≥1, with parser, heap, and buffer overhead accounted for?
+4. Does the record format retain key, `originalOrdinal`, and payload?
+5. Does the comparator compare key then ordinal, avoiding `int` overflow?
+6. For fixed-size, is the final batch sorted even when smaller than M?
+7. Are `ceil(N/M)` runs produced for N>0 and 0 runs for N=0?
+8. For replacement selection, is a properly ordered **min-heap** used?
+9. When `new.key<lastKey`, does the record go to `frozen` without corrupting the current run?
+10. When `active` empties, does `frozen` become `active` and start a new run?
+11. Does total record count in `active+frozen` stay ≤M?
+12. Are all records emitted once each, with none dropped or duplicated?
+13. Does every run have nondecreasing keys?
+14. When keys tie, are ordinals strictly increasing?
+15. Are runs flushed and writers closed prior to merging?
+16. Is the run list/metadata properly tracked?
+17. Does fan-in f stay within buffer and file-handle limits?
+18. Does merge read one initial record per run and use a min-heap?
+19. Is global order correct when runs have overlapping key ranges?
+20. Are input runs deleted **after** merge succeeds, never before?
+21. Are error handling, partial files, checksums, and checkpoints considered for production?
+22. Are run-generation I/O and merge I/O tracked separately?
+23. Have you evaluated how many merge passes reducing run count actually saves?
+24. Have ascending, descending, duplicate, random, empty, and extreme `int` inputs been tested?
+25. Is output verified against an independent sort oracle on small inputs?
+26. Are stability, record count, and ordinal uniqueness verified?
+27. Are helpers that load whole outputs into RAM excluded from large production data paths?
+28. Is 2M understood as an expected observation, not a guaranteed run length?
+29. Are CPU, RAM, I/O, and filesystem costs considered alongside run count?
+30. Are task-created temp files closed/deleted cleanly without touching out-of-scope sources?
 
-**Ghi nhớ:** mục tiêu của **initial sorted run generation** là biến một tệp rất lớn thành các **runs có thứ tự bên trong**, mỗi record được đọc/ghi có kiểm soát. **Fixed-size sorting** đơn giản, cho \(\lceil N/M\rceil\) runs khi N>0. **Replacement selection** dùng active/frozen min-heaps để tận dụng luồng khóa mới và có thể tạo run dài hơn M mà không vượt M record trong heap; **không có bảo đảm mọi run dài 2M**. Kết quả toàn cục chỉ có sau **merge**; khi R nhỏ hơn, thường cần ít merge passes hơn. Với các khóa trùng, comparator `(key, originalOrdinal)` là chìa khóa để giữ **stability** qua mọi giai đoạn.
+**Takeaway:** The goal of **initial sorted run generation** is to turn a very large file into **internally ordered runs** with controlled reads and writes. **Fixed-size sorting** is simple, producing \(\lceil N/M\rceil\) runs for N>0. **Replacement selection** uses `active`/`frozen` min-heaps to exploit incoming keys and can create runs longer than M without exceeding M records in the heaps; **there is no guarantee every run has length 2M**. Global order arrives only after **merging**; smaller R typically means fewer merge passes. With duplicate keys, the comparator `(key, originalOrdinal)` is the key to preserving **stability** across every stage.

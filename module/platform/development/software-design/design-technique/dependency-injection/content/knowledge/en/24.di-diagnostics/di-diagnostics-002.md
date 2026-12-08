@@ -1,21 +1,21 @@
-# Nhiều triển khai cùng khớp và cấu hình lựa chọn không rõ ràng
+# Multiple Matching Implementations and Ambiguous Selection Configuration
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện lỗi **nhiều implementation cùng đáp ứng một dependency** nhưng cơ chế lắp ghép chưa biết phải chọn instance nào.
-- Phân biệt trường hợp **thiếu implementation**, **trùng ứng viên**, **chọn được nhưng sai ý định** và **cố tình dùng nhiều implementation**.
-- Đọc đồ thị đối tượng và dấu vết cấu hình để xác định **điểm injection**, **tập ứng viên**, **tiêu chí phân giải** và **scope** của instance được cấp.
-- Chọn giải pháp tương ứng: **lựa chọn tường minh tại composition root**, qualifier/bean name, primary/default có chủ đích, đăng ký theo môi trường, hoặc catalog/factory có hợp đồng hẹp.
-- Tránh giải pháp nguy hiểm như lấy phần tử đầu tiên, dựa vào thứ tự quét class, thêm một default ngầm hoặc chuyển container vào lớp nghiệp vụ.
-- Viết ví dụ Java thuần và kiểm thử bằng fake để phát hiện **trùng mapping**, **thiếu mapping**, **cấu hình sai** và **gửi nhầm provider** trước khi sử dụng DI container.
+- Identify the error where **multiple implementations satisfy the same dependency** but the wiring mechanism does not know which instance to choose.
+- Distinguish between **missing implementation**, **duplicate candidates**, **resolved but unintended choice**, and **intentional use of multiple implementations**.
+- Read the object graph and configuration trace to identify the **injection point**, **candidate set**, **resolution criteria**, and **scope** of the provided instance.
+- Choose the matching solution: **explicit selection at the composition root**, qualifier/bean name, intentional primary/default, environment-based registration, or a narrowly scoped catalog/factory.
+- Avoid dangerous fixes such as picking the first element, relying on class-scan ordering, adding an implicit default, or passing the container into business layers.
+- Write plain Java examples and fake-based tests to detect **duplicate mappings**, **missing mappings**, **misconfiguration**, and **dispatching to the wrong provider** before using a DI container.
 
-Bài thuộc chương **Chẩn đoán DI** trong mô-đun **Dependency Injection (DI) và Inversion of Control (IoC)**. Khi dùng constructor injection, một consumer thường tuyên bố rằng nó cần một **hợp đồng** (interface), không tuyên bố lớp concrete. Điều đó giúp tách việc sử dụng dependency khỏi việc tạo/lắp ghép. Nhưng khi nhiều đối tượng đều triển khai hợp đồng ấy, **composition root hoặc DI container phải có một quy tắc lựa chọn đủ rõ**. Nếu thiếu quy tắc, lỗi có thể xuất hiện ngay lúc khởi động; nếu có quy tắc mơ hồ, ứng dụng đôi khi vẫn chạy nhưng sử dụng sai provider.
+This lesson belongs to the **DI Diagnostics** chapter in the **Dependency Injection (DI) and Inversion of Control (IoC)** module. When using constructor injection, a consumer typically declares that it needs a **contract** (interface), not a concrete class. That decouples using a dependency from creating/wiring it. However, when multiple objects implement that contract, **the composition root or DI container must have a sufficiently clear selection rule**. Without a rule, an error may appear immediately at startup; with an ambiguous rule, the application may still run while using the wrong provider.
 
-## 1. Một interface, nhiều implementation: điều gì bị mơ hồ?
+## 1. One Interface, Multiple Implementations: What Is Ambiguous?
 
-Giả sử ứng dụng gửi thông báo với hợp đồng:
+Suppose a notification application has the contract:
 
 ```java
 interface MessageSender {
@@ -23,25 +23,25 @@ interface MessageSender {
 }
 ```
 
-Có hai implementation:
+There are two implementations:
 
 ```java
 final class EmailSender implements MessageSender {
     @Override
     public void send(String recipient, String content) {
-        // Gửi email qua adapter phù hợp.
+        // Send email via an appropriate adapter.
     }
 }
 
 final class SmsSender implements MessageSender {
     @Override
     public void send(String recipient, String content) {
-        // Gửi SMS qua adapter phù hợp.
+        // Send SMS via an appropriate adapter.
     }
 }
 ```
 
-Consumer chỉ khai báo:
+The consumer only declares:
 
 ```java
 final class NotificationService {
@@ -53,9 +53,9 @@ final class NotificationService {
 }
 ```
 
-Các khối mã mở đầu ở mục này là **những đoạn minh họa độc lập**, không ghép chung với chương trình hoàn chỉnh ở mục 5. Chương trình đó định nghĩa lại hợp đồng `MessageSender` theo `send(DeliveryRequest)` và trả về trạng thái demo để quan sát kết quả kiểm thử.
+The introductory code blocks in this section are **standalone illustrative snippets**, not combined with the complete program in section 5. That program redefines the `MessageSender` contract as `send(DeliveryRequest)` and returns a demo status to observe test outcomes.
 
-Về **kiểu Java**, cả `EmailSender` và `SmsSender` đều truyền được vào constructor. Trong Java thuần, code gọi constructor phải đưa ra quyết định:
+In terms of **Java types**, both `EmailSender` and `SmsSender` can be passed into the constructor. In plain Java, the code calling the constructor must make the decision:
 
 ```java
 NotificationService emailService =
@@ -65,122 +65,122 @@ NotificationService smsService =
         new NotificationService(new SmsSender());
 ```
 
-Ở đây **không có lỗi mơ hồ**: hai lời gọi `new NotificationService(...)` đã chọn concrete instance rõ ràng. Sự mơ hồ thường xuất hiện khi chuyển việc chọn dependency cho **cơ chế tự động**, ví dụ container được yêu cầu phân giải một `MessageSender` duy nhất nhưng registry có **hai bean/registration đều phù hợp**.
+Here there is **no ambiguity error**: the two `new NotificationService(...)` calls explicitly choose concrete instances. Ambiguity usually arises when delegating dependency selection to an **automatic mechanism**, such as asking a container to resolve a single `MessageSender` when the registry contains **two matching beans/registrations**.
 
-### Đồ thị các ứng viên chưa phải đồ thị đã lắp ghép
+### A Candidate Graph Is Not Yet a Wired Graph
 
 ```mermaid
 flowchart LR
-    N["NotificationService<br/>cần một MessageSender"]
-    E["EmailSender<br/>ứng viên A"]
-    S["SmsSender<br/>ứng viên B"]
-    N -.->|có thể ghép| E
-    N -.->|có thể ghép| S
-    D{"Ai quyết định<br/>chọn một?"}
+    N["NotificationService<br/>needs one MessageSender"]
+    E["EmailSender<br/>candidate A"]
+    S["SmsSender<br/>candidate B"]
+    N -.->|can be wired with| E
+    N -.->|can be wired with| S
+    D{"Who decides<br/>to pick one?"}
     D -.-> N
 ```
 
-Các nét đứt biểu diễn **khả năng lựa chọn**, không phải service đang giữ đồng thời cả hai tham chiếu. Một container không nên đoán quy tắc nghiệp vụ “ưu tiên email” chỉ vì tên class đứng trước trong một danh sách.
+The dashed lines represent **selection possibilities**, not the service holding both references simultaneously. A container should not guess a business rule like "prefer email" simply because one class name appears earlier in a list.
 
-Sau khi lựa chọn tường minh, đồ thị instance mới thực sự rõ:
+After explicit selection, the instance graph becomes truly clear:
 
 ```mermaid
 flowchart LR
-    M["Main / composition root"] -->|chọn EMAIL| E["email : EmailSender"]
+    M["Main / composition root"] -->|selects EMAIL| E["email : EmailSender"]
     M -->|constructor injection| N["notification : NotificationService"]
     N -->|sender| E
-    S["sms : SmsSender"] -.->|có thể được đăng ký<br/>nhưng không được tiêm ở đây| N
+    S["sms : SmsSender"] -.->|may be registered<br/>but not injected here| N
 ```
 
-Trong sơ đồ này, `NotificationService` giữ **một** `sender`, chính là email instance đã được chọn. `SmsSender` có thể tồn tại cho consumer khác, hoặc không cần được tạo nếu cấu hình chỉ sử dụng email.
+In this diagram, `NotificationService` holds **one** `sender`, namely the selected email instance. `SmsSender` may exist for another consumer, or need not be created if configuration only uses email.
 
-## 2. Phân biệt bốn tình huống khi chẩn đoán
+## 2. Distinguishing Four Situations During Diagnosis
 
-Một thông báo lỗi “không tìm được bean” và một lỗi “có nhiều bean” cần cách xử lý khác nhau. Một ứng dụng không báo lỗi nhưng sử dụng nhầm provider lại cần cách kiểm tra khác nữa.
+A "bean not found" error and a "multiple beans found" error require different treatments. An application that raises no error yet uses the wrong provider requires yet another kind of check.
 
-| Tình huống | Dấu hiệu | Câu hỏi nên đặt | Hướng xử lý |
+| Situation | Sign | Questions to Ask | Direction to Handle |
 | --- | --- | --- | --- |
-| **Không có ứng viên** | Container không tìm được dependency theo kiểu/qualifier | Đã đăng ký chưa? Điều kiện/profile nào loại bỏ nó? | Đăng ký đúng, sửa điều kiện hoặc khai báo dependency thực sự tùy chọn nếu hợp đồng cho phép. |
-| **Một ứng viên** | Phân giải được thành một object | Có đúng implementation/scope theo ý định không? | Kiểm tra hành vi và cấu hình; không dừng ở việc khởi động thành công. |
-| **Nhiều ứng viên** | Container báo không xác định được bean duy nhất hoặc cần qualifier | Injection point này cần **một** hay **nhiều**? Chọn theo môi trường hay request? | Đặt quy tắc lựa chọn tường minh, phù hợp thời điểm quyết định. |
-| **Chọn sai nhưng không báo lỗi** | Thông báo gửi sai kênh, cấu hình test dùng nhầm adapter thật | Có default/primary/key/ordering nào đang che lựa chọn? | Xác minh provider thực được tiêm và thêm test theo cấu hình. |
+| **No candidates** | Container cannot find dependency by type/qualifier | Is it registered? Which condition/profile excluded it? | Register properly, fix condition, or declare truly optional if contract allows. |
+| **One candidate** | Resolves to a single object | Is it the intended implementation/scope? | Verify behavior and configuration; do not stop at startup success. |
+| **Multiple candidates** | Container reports unable to determine unique bean or needs qualifier | Does this injection point need **one** or **many**? Selected by environment or per request? | Set an explicit selection rule matching the decision timing. |
+| **Wrong choice without error** | Notifications go to wrong channel, test config uses real adapter | Is a default/primary/key/ordering masking the selection? | Verify the actual injected provider and add config-specific tests. |
 
-Một hệ thống cũng có thể có **trùng khóa nghiệp vụ**: hai implementation đều tuyên bố xử lý kênh `EMAIL`. Đây là mơ hồ **ở catalog lựa chọn**, dù DI container có thể hoàn toàn hợp lệ khi tạo cả hai bean.
+A system can also have **duplicate business keys**: two implementations both claim to handle the `EMAIL` channel. This is ambiguity **at the selection catalog**, even if the DI container can validly instantiate both beans.
 
-Ví dụ: `SmtpEmailSender` và `QueueEmailSender` đều triển khai `MessageSender`. Nếu muốn chọn **một provider email theo môi trường**, cần một quy tắc ở composition root; nếu muốn **cả hai cùng xử lý** (ví dụ một chính và một dự phòng), cần định nghĩa rõ policy fallback, lỗi và tránh gửi trùng. Không nên tự lấy sender xuất hiện đầu tiên.
+For example, `SmtpEmailSender` and `QueueEmailSender` both implement `MessageSender`. If you want to pick **one email provider per environment**, you need a rule in the composition root; if you want **both to handle it** (e.g., primary and fallback), you must define explicit fallback policy, error handling, and duplicate-send prevention. Do not simply pick the first sender that appears.
 
-## 3. Quy trình chẩn đoán: từ injection point đến cấu hình
+## 3. Diagnostic Workflow: From Injection Point to Configuration
 
-Khi thấy lỗi phân giải dependency, đừng bắt đầu bằng cách thêm annotation ngẫu nhiên. Hãy điều tra theo thứ tự sau:
+When encountering a dependency resolution error, do not start by adding annotations at random. Investigate in this order:
 
-1. **Xác định injection point:** constructor/method/field nào đòi `MessageSender`? Có qualifier, tên bean hoặc tham số generic đi kèm không?
-2. **Xác định điều mà consumer thật sự cần:** một sender cố định cho môi trường hay một bộ nhiều sender để chọn theo dữ liệu runtime?
-3. **Liệt kê các registration/bean có thể khớp:** tên, loại object, qualifier, điều kiện kích hoạt, profile và scope. Đừng suy từ tên class trong source mà bỏ qua cấu hình runtime.
-4. **Đối chiếu quy tắc phân giải của framework:** loại phù hợp, qualifier, primary/default, priority và tính khả dụng theo ngữ cảnh; từng framework có thứ tự ưu tiên riêng.
-5. **Kiểm tra cấu hình đang thực sự hoạt động:** những profile nào đang bật, file cấu hình nào được nạp, bean definition nào được kích hoạt? Tránh giả định môi trường test giống production.
-6. **Phân loại lỗi:** thiếu hoàn toàn, thừa nhiều ứng viên, trùng key, hoặc vẫn chọn được nhưng sai provider.
-7. **Sửa tại ranh giới lắp ghép khi thích hợp:** consumer chỉ cần hợp đồng; composition root quyết định instance theo tiêu chí có nghĩa.
-8. **Kiểm tra lại cả hai mặt:** context có dựng được **và** provider được chọn đúng không? Có thể kiểm tra bằng fake/spy hoặc kiểm thử tích hợp.
+1. **Identify the injection point:** which constructor/method/field requires `MessageSender`? Are there accompanying qualifiers, bean names, or generic parameters?
+2. **Determine what the consumer truly needs:** one fixed sender for the environment or a set of senders chosen by runtime data?
+3. **List matching registrations/beans:** names, object types, qualifiers, activation conditions, profiles, and scopes. Do not infer solely from source class names while ignoring runtime config.
+4. **Cross-check the framework's resolution rules:** type matching, qualifiers, primary/default, priority, and contextual availability; each framework has its own precedence order.
+5. **Inspect the actually active configuration:** which profiles are enabled, which config files are loaded, and which bean definitions are active? Avoid assuming the test environment matches production.
+6. **Classify the error:** completely missing, too many candidates, duplicate key, or resolved to the wrong provider.
+7. **Fix at the assembly boundary when appropriate:** the consumer only needs the contract; the composition root decides the instance by meaningful criteria.
+8. **Verify both sides:** can the context be built **and** is the right provider selected? This can be checked using fakes/spies or integration tests.
 
-### Bảng triệu chứng và nguyên nhân có thể
+### Symptom and Probable Cause Table
 
-| Triệu chứng | Giả thuyết đáng kiểm tra | Không nên kết luận vội |
+| Symptom | Hypothesis Worth Checking | Do Not Jump to Conclusions |
 | --- | --- | --- |
-| “Expected single bean but found 2” hoặc thông báo tương đương | Có hai bean cùng match một injection point đơn; thiếu discriminator | “Framework bị lỗi” hoặc “xóa bừa một implementation”. |
-| “No qualifying bean” hoặc thông báo tương đương | Bean chưa đăng ký, scope/profile/condition không active, qualifier không match | “Phải biến dependency thành nullable”. |
-| Chạy test đúng, production gửi sai kênh | Default/primary/profile/config runtime khác test; hai môi trường resolve khác nhau | “Constructor injection không hoạt động”. |
-| Một sender được chọn tùy lúc | Đang dựa vào thứ tự collection, thứ tự registration không được cam kết hoặc state runtime | “Thứ tự quét file luôn ổn định”. |
-| Mọi request đều dùng email dù request chọn SMS | Đã chọn sender tại startup nhưng yêu cầu cần quyết định **mỗi request** | “Thêm qualifier trên field sẽ tự đọc request”. |
-| Lỗi chỉ xuất hiện khi gọi nhánh hiếm | Phân giải lazy/provider hoặc mapping thiếu được kiểm tra quá muộn | “Khởi động thành công tức là đủ mọi dependency”. |
+| "Expected single bean but found 2" or equivalent | Two beans match one single injection point; missing discriminator | "The framework is buggy" or "randomly delete an implementation." |
+| "No qualifying bean" or equivalent | Bean unregistered, scope/profile/condition inactive, qualifier mismatch | "Must make the dependency nullable." |
+| Tests pass, production sends on wrong channel | Default/primary/profile/runtime config differs from tests; environments resolve differently | "Constructor injection isn't working." |
+| Different sender chosen inconsistently | Relying on collection order, unguaranteed registration order, or runtime state | "File scan order is always deterministic." |
+| All requests use email even when request picks SMS | Sender chosen at startup when decision needs to happen **per request** | "Adding a qualifier on the field will read the request." |
+| Error only surfaces on rare branches | Lazy/provider resolution or missing mapping checked too late | "Startup success means all dependencies are complete." |
 
-**Thông điệp:** lỗi nhiều ứng viên không chỉ là vấn đề annotation. Nó có thể bộc lộ việc thiết kế **chưa định nghĩa rõ tiêu chí lựa chọn** và **thời điểm lựa chọn**.
+**Takeaway:** multi-candidate errors are not merely an annotation problem. They often expose a design that **has not clearly defined selection criteria** and **selection timing**.
 
-## 4. Chọn một implementation cố định hay chọn theo từng request?
+## 4. Selecting One Fixed Implementation or Selecting Per Request?
 
-Hai bài toán có vẻ giống nhau nhưng cần hai cách tổ chức khác nhau.
+Two seemingly similar problems require two different organizational approaches.
 
-### Trường hợp A — Chọn một lần lúc lắp ghép
+### Case A — Choose Once at Wiring Time
 
-Ví dụ một bản triển khai thử nghiệm luôn dùng email console, còn một bản khác luôn dùng SMS console. Cấu hình `--channel=email` hoặc `--channel=sms` được biết **trước khi tạo service**.
+For example, a test deployment always uses console email, while another always uses console SMS. The `--channel=email` or `--channel=sms` setting is known **before creating the service**.
 
 ```text
 AppConfig (--channel=email)
-    -> composition root chọn EmailSender
+    -> composition root selects EmailSender
     -> new NotificationService(emailSender)
-    -> mọi lời gọi của service này dùng EmailSender
+    -> every call on this service uses EmailSender
 ```
 
-Consumer không cần tham chiếu tới `AppConfig` hoặc DI container. Đổi cấu hình và **lắp ghép một service khác** là hành vi có chủ đích. Thay biến cấu hình sau khi service đã tạo **không tự thay field đã inject**.
+The consumer needs no reference to `AppConfig` or the DI container. Changing configuration and **wiring a different service** is intentional behavior. Mutating a config variable after the service is constructed **does not automatically replace the injected field**.
 
-### Trường hợp B — Chọn theo dữ liệu runtime
+### Case B — Choose Based on Runtime Data
 
-Ví dụ mỗi yêu cầu có một `NotificationChannel`, hoặc một `ChannelPolicy` chọn kênh theo loại thông báo. Nếu cùng service cần xử lý cả email lẫn SMS **trong lúc chạy**, không nên cố chọn một `MessageSender` cố định ở startup rồi kỳ vọng nó tự đổi mỗi request.
+For example, each request carries a `NotificationChannel`, or a `ChannelPolicy` selects a channel by notification type. If the same service must handle both email and SMS **at runtime**, do not try to pick a single fixed `MessageSender` at startup and expect it to switch per request.
 
-Có thể tiêm một **catalog/factory có kiểu hẹp**, ví dụ:
+You can inject a **narrowly typed catalog/factory**, for example:
 
 ```java
 MessageSender selected = catalog.require(request.channel);
 selected.send(request.delivery);
 ```
 
-Đây là lookup theo **enum nghiệp vụ**, không phải một API tìm bean bất kỳ. Chính sách chọn `request.channel` (hoặc `ChannelPolicy.select(request)`) thuộc về nghiệp vụ; **mapping enum → implementation** thuộc về composition root/adapter. Nếu thiết kế một catalog chung, nó nên từ chối thiếu hoặc trùng kênh rõ ràng, không fallback ngầm.
+This is a lookup by **business enum**, not an arbitrary bean-lookup API. The policy choosing `request.channel` (or `ChannelPolicy.select(request)`) belongs to business logic; **mapping enum → implementation** belongs to the composition root/adapter layer. If designing a shared catalog, it should explicitly reject missing or duplicate channels rather than silently falling back.
 
-### Bảng quyết định
+### Decision Table
 
-| Đầu vào quyết định | Thời điểm | Cách thiết kế thường phù hợp |
+| Decision Input | Timing | Usually Appropriate Design |
 | --- | --- | --- |
-| Môi trường triển khai luôn dùng một sender | Lúc bootstrap | Chọn một bean/instance tại composition root, inject trực tiếp vào consumer. |
-| Một consumer phải dùng email, một consumer khác dùng SMS | Lúc lắp ghép từng consumer | Qualifier/registration cụ thể hoặc constructor injection tường minh cho từng consumer. |
-| Mỗi request chọn EMAIL/SMS | Khi request đến | Tiêm catalog/factory hẹp; truyền kênh runtime vào method. |
-| Quy tắc chọn dựa trên nghiệp vụ | Mỗi request hoặc mỗi quyết định | Tách `ChannelPolicy`; nó trả kênh có nghĩa, không trả bean name. |
-| Thử một sender khác nếu lỗi | Sau thất bại của sender chính | Định nghĩa fallback rõ về phí, consent, idempotency và cách báo kết quả; không tự lấy phần tử kế. |
-| Cần gửi qua **nhiều** sender | Một thao tác có chủ đích | Tiêm collection hoặc composite với hợp đồng về thứ tự, lỗi và kết quả; không coi đó là “chọn một”. |
+| Deployment environment always uses one sender | At bootstrap | Select one bean/instance at the composition root, inject directly into consumer. |
+| One consumer must use email, another must use SMS | When wiring each consumer | Specific qualifier/registration or explicit constructor injection per consumer. |
+| Each request picks EMAIL/SMS | When request arrives | Inject a narrow catalog/factory; pass runtime channel into method. |
+| Selection rule based on business logic | Per request or per decision | Extract `ChannelPolicy`; it returns a meaningful channel, not a bean name. |
+| Try another sender if one fails | After primary sender failure | Define explicit policy for cost, consent, idempotency, and result reporting; don't just grab the next item. |
+| Need to send via **multiple** senders | An intentional operation | Inject a collection or composite with contracts on ordering, errors, and results; don't treat it as "pick one". |
 
-## 5. Java thuần: catalog có kiểu và lựa chọn fail-fast
+## 5. Plain Java: Typed Catalog and Fail-Fast Selection
 
-Ví dụ này làm rõ điều mà một container phải quyết định, nhưng không cần DI framework. Ta có hai sender `EMAIL` và `SMS`, một cấu hình khởi động chọn kênh, và một catalog phát hiện **hai sender tuyên bố cùng kênh**.
+This example clarifies what a container must decide, without needing a DI framework. We have two senders `EMAIL` and `SMS`, a startup configuration choosing a channel, and a catalog that detects **two senders declaring the same channel**.
 
-Lưu toàn bộ đoạn sau vào **`Main.java`** (JDK 8 trở lên):
+Save the following in **`Main.java`** (JDK 8 or later):
 
 ```java
 import java.util.Arrays;
@@ -340,43 +340,43 @@ public class Main {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 Main.java
 ```
 
-Chạy thử kênh email:
+Test the email channel:
 
 ```bash
 java Main --channel=email
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [DEMO EMAIL] khach@example.com <- Xác nhận đơn DH-02
 Kết quả: EMAIL-SENT
 ```
 
-Chạy thử kênh SMS:
+Test the SMS channel:
 
 ```bash
 java Main --channel=sms
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [DEMO SMS] 0900000000 <- Xác nhận đơn DH-02
 Kết quả: SMS-SENT
 ```
 
-Ví dụ **không thực sự gửi email hoặc SMS**. Các adapter chỉ ghi console để tập trung vào việc chọn và lắp ghép.
+The example **does not actually send email or SMS**. The adapters only print to the console to focus on selection and wiring.
 
-### Vì sao catalog này chẩn đoán tốt hơn “lấy cái đầu tiên”?
+### Why Does This Catalog Diagnose Better Than "Taking the First One"?
 
-Giả sử đăng ký:
+Suppose we register:
 
 ```java
 new SenderCatalog(Arrays.asList(
@@ -384,23 +384,23 @@ new SenderCatalog(Arrays.asList(
         new ConsoleEmailSender()));
 ```
 
-Cả hai candidate đều công bố `channel() == EMAIL`. Constructor catalog **ném `IllegalStateException` ngay**, thay vì tùy ý dùng sender đầu tiên hoặc sender đăng ký sau cùng. Nếu chỉ có email nhưng `config.selectedChannel == SMS`, `require(SMS)` cũng **báo thiếu mapping**; không tự chuyển sang email.
+Both candidates declare `channel() == EMAIL`. The catalog constructor **immediately throws `IllegalStateException`**, instead of arbitrarily picking the first or last registered sender. If only email exists while `config.selectedChannel == SMS`, `require(SMS)` also **reports a missing mapping**; it does not automatically fall back to email.
 
-Điều quan trọng:
+Key points:
 
-- **Trùng một kênh:** lỗi về **tập ứng viên cho một lựa chọn**, không phải lỗi Java không biên dịch.
-- **Thiếu một kênh:** chỉ là lỗi với một kênh **thực sự cần dùng**. Ứng dụng cố định EMAIL có thể chủ động không tạo SMS; ứng dụng cho phép chọn cả hai theo request cần kiểm tra đủ các kênh được hỗ trợ.
-- **Catalog chỉ biết hai kênh:** không cho service tùy ý `resolve(OrderRepository.class)` hay lấy bean bằng tên. Nó là một **lookup có kiểu và phạm vi năng lực hẹp**.
-- **Lựa chọn tại startup:** `NotificationService` nhận instance đã chọn, không giữ `AppConfig` hay catalog để đọc lại mỗi lần `notify(...)`.
+- **Duplicate channel:** an error in **the candidate set for a selection**, not a Java compilation error.
+- **Missing channel:** only an error for a channel **actually needed**. A fixed-EMAIL app can intentionally omit creating SMS; an app supporting both per request must verify all supported channels are present.
+- **Catalog only knows two channels:** it does not let the service arbitrarily call `resolve(OrderRepository.class)` or fetch beans by name. It is a **typed lookup with a narrow capability scope**.
+- **Startup selection:** `NotificationService` receives the chosen instance and does not hold `AppConfig` or the catalog to re-read on every `notify(...)`.
 
-Trong hệ thống thực, một provider có thể hỗ trợ **nhiều kênh** hoặc một kênh có **nhiều nhà cung cấp** cho primary/fallback. Khi đó có thể đặt mapping ở composition root dưới dạng `Map<NotificationChannel, MessageSender>` hoặc một policy lựa chọn provider riêng, thay vì buộc mọi adapter chỉ có một phương thức `channel()`. Điều phải giữ là **hợp đồng và cách phát hiện mơ hồ rõ ràng**.
+In a real system, one provider may support **multiple channels** or one channel may have **multiple providers** for primary/fallback. In that case, you can place the mapping in the composition root as a `Map<NotificationChannel, MessageSender>` or a dedicated provider selection policy, rather than forcing every adapter to have a single `channel()` method. What must be preserved is a **clear contract and ambiguity detection**.
 
-## 6. Khi cùng consumer phải chọn theo từng request
+## 6. When the Same Consumer Must Select Per Request
 
-Đoạn `NotificationService` ở trên được dùng khi **cấu hình startup chọn một sender cố định**. Nếu mỗi request có kênh riêng, hãy làm tường minh dữ liệu runtime:
+The `NotificationService` above is used when **startup config selects a fixed sender**. If each request has its own channel, make the runtime data explicit:
 
 ```java
-// Đoạn mở rộng độc lập với Main.main, dùng các class của mục 5.
+// Snippet extending independently of Main.main, using classes from section 5.
 final class PerRequestNotifier {
     private final SenderCatalog senders;
 
@@ -415,34 +415,34 @@ final class PerRequestNotifier {
 }
 ```
 
-Ở đây `PerRequestNotifier` không biết `ConsoleEmailSender`, `ConsoleSmsSender`, bean name hay container. Nó chỉ biết `NotificationChannel` và một catalog **có giới hạn chức năng**. Nếu kênh phải được xác định bằng quy tắc (ví dụ khách đã đồng ý nhận SMS hay chưa), nên tách logic đó vào `ChannelPolicy` có hợp đồng:
+Here `PerRequestNotifier` knows nothing about `ConsoleEmailSender`, `ConsoleSmsSender`, bean names, or a container. It only knows `NotificationChannel` and a catalog with **limited capabilities**. If the channel must be determined by rules (e.g., whether the customer consented to SMS), extract that logic into a `ChannelPolicy` with a clear contract:
 
 ```java
-// Minh họa API policy; không kèm implementation nghiệp vụ cụ thể.
+// Policy API illustration; no concrete business implementation included.
 interface ChannelPolicy {
     NotificationChannel choose(NotificationIntent intent);
 }
 ```
 
-Trong đoạn phác thảo, `NotificationIntent` đại diện dữ liệu nghiệp vụ và chưa được định nghĩa. **Policy quyết định kênh**, còn catalog **trả implementation cho kênh**; không được biến tên bean thành quyết định nghiệp vụ. Nếu runtime không cho phép SMS ở một thị trường, đó có thể là điều kiện policy hoặc tính khả dụng đã công bố; không nên để việc thiếu bean trở thành cách âm thầm chọn lại phương thức.
+In this sketch, `NotificationIntent` represents business data and is not yet defined. **The policy decides the channel**, while the catalog **returns the implementation for that channel**; bean names must not be turned into business decisions. If runtime disallows SMS in a market, that may be a policy condition or declared availability; a missing bean should not become a silent way to re-select a delivery method.
 
-## 7. Các công cụ trong DI container: khi nào chọn loại nào?
+## 7. Tools in a DI Container: When to Choose Which?
 
-Các framework DI có những tên gọi khác nhau, nhưng các nhóm giải pháp phổ biến gồm:
+DI frameworks use different names, but common solution groups include:
 
-| Cơ chế | Khi hợp lý | Rủi ro nếu lạm dụng |
+| Mechanism | When Appropriate | Risk If Overused |
 | --- | --- | --- |
-| **Chọn bean tại composition root** | Một instance cố định cho consumer, cấu hình rõ ràng | Lắp ghép nhiều nhánh cần kiểm tra tổ hợp cấu hình. |
-| **Qualifier / named binding** | Cùng interface có nhiều implementation, injection point cần chỉ rõ một loại | Consumer hoặc cấu hình có thể phụ thuộc tên/key kỹ thuật; phải đồng bộ đăng ký. |
-| **Primary/default** | Có một implementation mặc định thực sự đúng cho hầu hết consumer | Che sự mơ hồ nếu thêm implementation mới mà không rà soát các điểm cần ngoại lệ. |
-| **Profile/conditional registration** | Chỉ đăng ký một adapter phù hợp môi trường | Hai condition cùng active hoặc không cái nào active vẫn có thể gây lỗi. |
-| **Danh sách nhiều bean** | Cần dùng **tất cả** implementation như pipeline/aggregator | Không có nghĩa “container sẽ tự biết cái nào tốt nhất”; thứ tự và lỗi phải định nghĩa. |
-| **Catalog/typed factory** | Chọn theo dữ liệu runtime, có domain key rõ | Cần phát hiện key trùng/thiếu; tránh phát triển thành locator tổng quát. |
-| **Provider/lazy access** | Resolve theo thời điểm hoặc scope khác | Không tự giải quyết mơ hồ về *lựa chọn implementation*. |
+| **Select bean at composition root** | One fixed instance per consumer, explicit config | Wiring many branches requires testing config combinations. |
+| **Qualifier / named binding** | Same interface has multiple implementations, injection point must specify one | Consumers or config may depend on technical names/keys; registrations must stay synchronized. |
+| **Primary/default** | One default implementation is genuinely right for most consumers | Masks ambiguity if a new implementation is added without reviewing exception points. |
+| **Profile/conditional registration** | Register only one adapter suited to the environment | Two conditions active together or neither active can still cause errors. |
+| **List of multiple beans** | Need **all** implementations as a pipeline/aggregator | Does not mean "container will automatically know which is best"; ordering and errors must be defined. |
+| **Catalog/typed factory** | Select by runtime data with an explicit domain key | Must detect duplicate/missing keys; avoid growing into a general locator. |
+| **Provider/lazy access** | Resolve at a different time or scope | Does not automatically resolve *implementation selection* ambiguity. |
 
-### Ví dụ ý tưởng Spring: qualifier tường minh
+### Spring Conceptual Example: Explicit Qualifier
 
-Trong Spring, một cách đăng ký có chủ đích là tạo hai bean có tên và chỉ rõ bean muốn tiêm. Đoạn dưới **minh họa việc đăng ký**, cần Spring Context trên classpath và được đặt trong một dự án Spring phù hợp; không chạy bằng `javac Main.java` đơn thuần.
+In Spring, one deliberate registration approach is creating two named beans and specifying which bean to inject. The snippet below **illustrates registration**, requires Spring Context on the classpath inside a suitable Spring project, and cannot run via `javac Main.java` alone.
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -469,37 +469,37 @@ class SenderConfiguration {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `@Bean` cho container hai `MessageSender`.
-- `@Qualifier("emailSender")` làm rõ **injection point này cần email bean**, thay vì bắt container đoán.
-- `NotificationService` vẫn chỉ biết interface; qualifier nằm ở lớp cấu hình.
-- Lệnh `new ConsoleEmailSender()` trong method `@Bean` **không trái DI**, vì chính method đăng ký object trả về với container.
+- `@Bean` gives the container two `MessageSender` beans.
+- `@Qualifier("emailSender")` clarifies that **this injection point needs the email bean**, rather than making the container guess.
+- `NotificationService` still knows only the interface; the qualifier resides in the configuration layer.
+- `new ConsoleEmailSender()` inside a `@Bean` method **does not violate DI**, because the method registers the returned object with the container.
 
-Nếu viết một injection point `MessageSender` **không có cơ chế phân biệt** trong bối cảnh hai bean đều phù hợp, Spring thường báo lỗi kiểu **`NoUniqueBeanDefinitionException`** hoặc một nguyên nhân tương đương trong lỗi tạo bean. Thông điệp và quy tắc phân giải cụ thể phụ thuộc phiên bản/cấu hình, vì vậy cần đọc **tên bean được liệt kê và injection point** trong stack trace, không chỉ xem dòng lỗi cuối.
+If you write a `MessageSender` injection point **without a distinguishing mechanism** when two beans both match, Spring typically reports an error like **`NoUniqueBeanDefinitionException`** or an equivalent cause in a bean creation failure. Exact messages and resolution rules depend on the version and configuration, so read **the listed bean names and the injection point** in the stack trace rather than just the final error line.
 
-### `@Primary` không phải là luật nghiệp vụ
+### `@Primary` Is Not a Business Rule
 
-Spring có cơ chế chọn một bean **ưu tiên mặc định** trong nhiều trường hợp phân giải theo kiểu. Nó tiện khi một implementation thật sự là default cho phần lớn consumer. Nhưng nếu một consumer cần SMS còn consumer khác cần email, đánh dấu email là primary **không giải thích được** vì sao consumer SMS cần ngoại lệ. Ở injection point đặc biệt, qualifier tường minh hoặc cấu hình root cụ thể thường dễ kiểm tra hơn.
+Spring provides a mechanism to mark one bean as **default priority** across many by-type resolutions. It is convenient when one implementation is truly the default for most consumers. However, if one consumer needs SMS while another needs email, marking email as primary **does not explain** why the SMS consumer needs an exception. At special injection points, an explicit qualifier or specific root configuration is usually easier to verify.
 
-Với **profile hoặc conditional bean**, hãy kiểm tra **cấu hình thực sự được kích hoạt**. Chỉ vì hai class được đánh dấu bằng điều kiện khác nhau không bảo đảm chúng loại trừ nhau: có thể cả hai điều kiện cùng đúng, hoặc cả hai cùng sai. Khi không chắc, một phép kiểm tra khởi động theo từng profile quan trọng có giá trị hơn việc đoán từ annotation.
+With **profiles or conditional beans**, verify the **configuration actually activated**. Just because two classes are annotated with different conditions does not guarantee they are mutually exclusive: both conditions might be true, or both false. When uncertain, a startup check for each important profile is more valuable than guessing from annotations.
 
-### `List<MessageSender>` không phải một lời giải tự động cho injection một bean
+### `List<MessageSender>` Is Not an Automatic Solution for Single-Bean Injection
 
-Container có thể cung cấp **collection của nhiều implementation** nếu đó là điều consumer muốn. Nhưng nếu service chỉ cần **một** sender, đổi field từ `MessageSender` sang `List<MessageSender>` rồi gọi `get(0)` chỉ di chuyển sự mơ hồ sang runtime. Nếu dùng collection để xây catalog, cần một **key có nghĩa**, quy tắc xử lý key trùng và kiểm tra các kênh cần hỗ trợ.
+A container can supply a **collection of multiple implementations** if that is what the consumer wants. But if the service only needs **one** sender, changing the field from `MessageSender` to `List<MessageSender>` and calling `get(0)` simply pushes the ambiguity to runtime. If using a collection to build a catalog, you need a **meaningful key**, duplicate-key handling rules, and checks for required channels.
 
-## 8. Kiểm thử lựa chọn và cấu hình bằng fake trong Java thuần
+## 8. Testing Selection and Configuration with Fakes in Plain Java
 
-Không cần DI container để kiểm tra những quy tắc cốt lõi của bài:
+You do not need a DI container to verify the core rules of this lesson:
 
-1. Cấu hình EMAIL phải inject **đúng fake sender EMAIL**, không gọi SMS.
-2. Cấu hình SMS phải inject đúng fake SMS.
-3. Hai sender cùng công bố EMAIL phải được phát hiện **trước lúc gửi**.
-4. Cấu hình yêu cầu SMS nhưng catalog thiếu SMS phải báo lỗi **không fallback ngầm**.
-5. Tên kênh sai hoặc thiếu tham số phải bị từ chối ngay khi đọc cấu hình.
-6. Chọn kênh ở startup không làm consumer tự tra cứu/chuyển sang implementation khác lúc gửi.
+1. EMAIL configuration must inject **the exact EMAIL fake sender**, without calling SMS.
+2. SMS configuration must inject the right SMS fake.
+3. Two senders both claiming EMAIL must be caught **before sending**.
+4. Config requesting SMS when the catalog lacks SMS must fail **without silent fallback**.
+5. Invalid channel names or missing arguments must be rejected immediately when parsing config.
+6. Selecting a channel at startup does not make the consumer dynamically look up/switch implementations during send.
 
-Lưu đoạn dưới vào **`SelectionDiagnosticsCheck.java`** cạnh `Main.java`:
+Save the following in **`SelectionDiagnosticsCheck.java`** next to `Main.java`:
 
 ```java
 import java.util.Arrays;
@@ -600,51 +600,51 @@ public class SelectionDiagnosticsCheck {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java SelectionDiagnosticsCheck.java
 java SelectionDiagnosticsCheck
 ```
 
-Kiểm thử này xác nhận **hành vi chọn provider và kiểm tra cấu hình** bằng Java thuần. Nó **không chứng minh** bean registration/qualifier thật trong Spring hay một framework khác đã chính xác. Khi dùng framework, cần thêm **integration test khởi động context theo profile/cấu hình liên quan** và xác nhận bean nào thực sự được inject.
+This test verifies **provider selection behavior and configuration validation** in plain Java. It **does not prove** that real bean registrations/qualifiers in Spring or another framework are accurate. When using a framework, add **integration tests that boot the context under relevant profiles/configurations** and verify which bean is actually injected.
 
-## 9. Scope và vòng đời khi có nhiều implementation
+## 9. Scope and Lifecycle When Multiple Implementations Exist
 
-Sửa lỗi “nhiều bean” bằng cách chọn đúng tên chỉ giải quyết **đúng loại dependency**, chưa đủ để bảo đảm **đúng vòng đời**.
+Fixing a "multiple beans" error by picking the right name only resolves **the right dependency type**, which is not enough to guarantee **the right lifecycle**.
 
-| Trường hợp | Cần kiểm tra |
+| Case | What to Verify |
 | --- | --- |
-| Email adapter có client SMTP dùng chung | Client có an toàn khi nhiều thread sử dụng không? Ai đóng khi ứng dụng dừng? |
-| SMS adapter tạo connection/session từng lần gửi | Có factory cấp session theo thao tác và đóng đúng mốc sử dụng cuối không? |
-| Singleton `NotificationService` giữ `MessageSender` được tiêm một lần | Dù implementation có scope prototype ở container, service có thể giữ **chính instance đã nhận**. |
-| Collection của nhiều bean | Từng bean có scope gì? List có được dựng tại startup hay resolve động? |
-| Provider/lazy reference | Được phân giải khi nào, trên request scope nào và có thực sự giúp chọn đúng implementation không? |
-| Adapter bất đồng bộ | `send(...)` trả về “accepted” hay “delivered”? Resource cần giữ đến mốc nào? |
+| Email adapter has a shared SMTP client | Is the client thread-safe for concurrent use? Who closes it on app shutdown? |
+| SMS adapter opens a connection/session per send | Is there a factory supplying per-operation sessions and closing at final use? |
+| Singleton `NotificationService` holds a once-injected `MessageSender` | Even if the implementation has prototype scope in the container, the service may keep **the same instance it received**. |
+| Collection of multiple beans | What scope does each bean have? Is the list built at startup or resolved dynamically? |
+| Provider/lazy reference | When is it resolved, under what request scope, and does it actually help choose the right implementation? |
+| Asynchronous adapter | Does `send(...)` mean "accepted" or "delivered"? Until what milestone must resources stay open? |
 
-Một lỗi phổ biến là thêm `@Primary` để context khởi động được rồi bỏ qua việc client được chia sẻ giữa nhiều thread. **Chọn đúng bean và quản lý đúng instance là hai bước khác nhau**. Constructor injection không tự đảm bảo thread safety, còn container không tự hiểu thời điểm resource cuối cùng được sử dụng trong công việc async.
+A common mistake is adding `@Primary` to make the context boot and then overlooking that a client is shared across threads. **Choosing the right bean and managing the right instance are two distinct steps.** Constructor injection does not automatically ensure thread safety, and the container does not automatically know when a resource is last used during async work.
 
-Nếu một request cần sender khác với request trước, hãy phân biệt **chọn lại implementation** và **tạo lại instance**: cùng một `EmailSender` có thể phục vụ nhiều request email; việc kênh thay đổi giữa EMAIL/SMS không mặc định đòi tạo mới toàn bộ client.
+If one request needs a different sender than the previous request, distinguish **re-selecting an implementation** from **re-creating an instance**: the same `EmailSender` can serve multiple email requests; switching channels between EMAIL/SMS does not automatically require recreating the entire client.
 
-## 10. Những cách sửa lỗi chỉ che mơ hồ
+## 10. Fixes That Merely Mask Ambiguity
 
-### 10.1. Lấy phần tử đầu tiên
+### 10.1. Taking the First Element
 
 ```java
-// Phản ví dụ nếu nhiều sender nhưng cần chọn đúng một theo nghiệp vụ:
+// Anti-pattern if multiple senders exist and one business choice is needed:
 MessageSender selected = senders.get(0);
 ```
 
-Nếu thứ tự collection không có hợp đồng nghiệp vụ rõ, việc lấy phần tử đầu tiên là **quy tắc ngầm**. Dù framework có hỗ trợ ordering, số thứ tự chỉ nên được dùng khi **ưu tiên đã được định nghĩa**, ví dụ pipeline xử lý theo thứ tự; không nên dùng để giả vờ giải quyết lựa chọn email hay SMS.
+If collection order has no explicit business contract, taking the first element is an **implicit rule**. Even if a framework supports ordering, sequence numbers should only be used when **precedence is explicitly defined**, such as an ordered processing pipeline; they should not be used to pretend to solve choosing between email and SMS.
 
-### 10.2. Đánh dấu primary tùy tiện
+### 10.2. Marking Primary Arbitrarily
 
-Một bean default có thể giúp giải quyết một injection point theo kiểu nhưng đồng thời khiến những consumer cần lựa chọn khác **nhận nhầm** mà không báo lỗi. Chỉ dùng primary khi có một **mặc định đúng được tài liệu hóa** và test cho các điểm ngoại lệ.
+A default bean may resolve one by-type injection point while causing other consumers needing another choice to **receive the wrong bean silently without error**. Only use primary when there is a **documented true default** and tests for exception points.
 
-### 10.3. Chuyển DI container vào consumer
+### 10.3. Passing the DI Container into the Consumer
 
 ```java
-// Anti-pattern Service Locator, Container là API giả định.
+// Service Locator anti-pattern; Container is a hypothetical API.
 class WrongNotificationService {
     private final Container container;
 
@@ -660,59 +660,59 @@ class WrongNotificationService {
 }
 ```
 
-Đoạn này không phải mã Java độc lập vì `Container` chưa được định nghĩa. Service không còn công khai dependency `MessageSender` hoặc catalog có kiểu theo domain; nó phụ thuộc vào cơ chế resolve và khóa cứng key `"email"` trong nghiệp vụ. Hãy giải quyết một lần ở composition root, hoặc tiêm một factory/catalog có hợp đồng hẹp khi cần chọn theo request.
+This is not standalone Java code because `Container` is undefined. The service no longer exposes a `MessageSender` dependency or a domain-typed catalog; it depends on the resolution mechanism and hardcodes the `"email"` key in business logic. Resolve once at the composition root, or inject a narrowly scoped factory/catalog when per-request selection is needed.
 
-### 10.4. Dùng `null` hoặc no-op để né lỗi bean thiếu
+### 10.4. Using `null` or No-Op to Dodge Missing Bean Errors
 
-Một tính năng **thực sự tùy chọn** có thể có no-op implementation hợp lệ, nhưng không nên tạo `NoOpPaymentGateway` chỉ để context không báo lỗi thiếu cổng thanh toán. Tính năng bắt buộc thiếu dependency phải **fail fast** hoặc được xử lý bằng một trạng thái từ chối theo hợp đồng, không âm thầm giả vờ thành công.
+A **truly optional** feature may have a valid no-op implementation, but you should not create `NoOpPaymentGateway` just to stop the context from complaining about a missing payment gateway. Mandatory features missing a dependency must **fail fast** or be handled by a contract-defined rejection state, never silently pretending to succeed.
 
-### 10.5. Bật nhiều profile mà không kiểm tra tổ hợp
+### 10.5. Enabling Multiple Profiles Without Testing Combinations
 
-Một cấu hình có thể chạy trong môi trường đơn lẻ nhưng lỗi khi nhiều profile được bật cùng lúc. Hãy liệt kê các cấu hình được phép, xác nhận registration nào active, và có test cho các tổ hợp quan trọng. Đừng cho rằng hai profile name khác nhau mặc nhiên **loại trừ nhau**.
+A configuration may work in isolation yet fail when multiple profiles are active together. List permitted configurations, verify which registrations are active, and test important combinations. Do not assume two different profile names are inherently **mutually exclusive**.
 
-### 10.6. Tạo catalog tổng quát để giải quyết mọi interface
+### 10.6. Creating a General Catalog to Resolve Every Interface
 
 ```java
-// Anti-pattern nếu business service dùng để tìm mọi loại bean:
+// Anti-pattern if business services use it to look up arbitrary beans:
 // <T> T resolve(Class<T> type, String name)
 ```
 
-Một catalog `NotificationChannel → MessageSender` có phạm vi chức năng rõ; một registry giải quyết **mọi** dependency có nguy cơ trở thành Service Locator với dependency ẩn, thông báo lỗi chậm và scope khó hiểu.
+A `NotificationChannel → MessageSender` catalog has a clear functional scope; a registry resolving **every** dependency risks becoming a Service Locator with hidden dependencies, delayed error messages, and opaque scopes.
 
-## 11. Checklist chẩn đoán và kiểm thử ở composition root
+## 11. Diagnostic and Testing Checklist at the Composition Root
 
-Khi sửa lỗi mơ hồ trong DI, kiểm tra lần lượt:
+When fixing DI ambiguity errors, check in order:
 
-1. **Điểm inject có cần một object hay một tập object?** Nếu cần một, không đổi thành list rồi lấy phần tử đầu chỉ để tránh lỗi.
-2. **Ứng viên nào cùng khớp?** Ghi tên bean/registration, interface, qualifier, điều kiện và scope của từng ứng viên.
-3. **Tiêu chí lựa chọn có ý nghĩa gì?** Môi trường, consumer cụ thể, kênh nghiệp vụ, policy runtime hay fallback?
-4. **Quyết định được thực hiện khi nào?** Lúc khởi động, lúc request tới hay khi xảy ra lỗi?
-5. **Thiếu mapping sẽ ra sao?** Fail-fast hay feature tùy chọn? Nếu fallback, có sự đồng ý/contract nghiệp vụ chưa?
-6. **Trùng mapping được phát hiện chưa?** Ví dụ hai sender đăng ký cùng kênh không được âm thầm ghi đè.
-7. **Đã kiểm tra đúng implementation chưa?** Đừng chỉ dừng ở việc context khởi động thành công.
-8. **Có tách policy khỏi cơ chế chọn bean không?** Policy trả giá trị nghiệp vụ, composition root/catalog ánh xạ sang implementation.
-9. **Scope và ownership đã rõ chưa?** Ai tạo, chia sẻ, đóng client/session, nhất là khi nhiều request chạy đồng thời?
-10. **Có kiểm thử Java thuần và kiểm thử framework riêng không?** Unit test quan sát logic/catalog, integration test xác nhận registration/qualifier/profile thực tế.
+1. **Does the injection point need one object or a set of objects?** If it needs one, do not switch to a list and grab the first element just to avoid the error.
+2. **Which candidates match together?** Record the bean/registration name, interface, qualifier, conditions, and scope of each candidate.
+3. **What does the selection criterion mean?** Environment, specific consumer, business channel, runtime policy, or fallback?
+4. **When is the decision made?** At startup, when a request arrives, or when an error occurs?
+5. **What happens on a missing mapping?** Fail-fast or optional feature? If fallback, is there business consent/contract?
+6. **Are duplicate mappings detected?** For instance, two senders registered for the same channel must not silently overwrite each other.
+7. **Was the actual chosen implementation verified?** Do not stop at seeing the context boot successfully.
+8. **Is policy separated from bean selection?** Policy returns a business value; the composition root/catalog maps it to an implementation.
+9. **Are scope and ownership clear?** Who creates, shares, and closes clients/sessions, especially under concurrent requests?
+10. **Are plain Java tests and framework tests separate?** Unit tests observe logic/catalog behavior; integration tests verify real registrations/qualifiers/profiles.
 
-### Bài tập vận dụng
+### Applied Exercise
 
-Ứng dụng thanh toán có interface `PaymentProcessor` với ba implementation:
+A payment application has a `PaymentProcessor` interface with three implementations:
 
-- `CardProcessor` xử lý thẻ.
-- `BankTransferProcessor` xử lý chuyển khoản.
-- `FakeCardProcessor` phục vụ môi trường thử nghiệm.
+- `CardProcessor` processes cards.
+- `BankTransferProcessor` processes bank transfers.
+- `FakeCardProcessor` serves test environments.
 
-Một `CheckoutService` cần xử lý giao dịch dựa trên **phương thức mà khách đã chọn**, còn môi trường production/test quyết định **implementation cụ thể cho CARD**.
+A `CheckoutService` needs to process transactions based on the **method selected by the customer**, while the production/test environment decides the **concrete implementation for CARD**.
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu container thấy ba bean `PaymentProcessor` và constructor chỉ nhận `PaymentProcessor`, câu hỏi nào đang thiếu trong thiết kế?
-2. Nếu khách có thể chọn CARD hoặc BANK_TRANSFER theo từng request, vì sao một qualifier cố định trên `CheckoutService` là chưa đủ?
-3. Nếu production chọn `CardProcessor` còn test chọn `FakeCardProcessor`, điểm nào nên quyết định mapping này?
-4. Nếu cả `CardProcessor` và `FakeCardProcessor` đều đăng ký cho key CARD trong cùng một cấu hình, điều gì nên xảy ra?
-5. Nếu CARD lỗi, hệ thống có được tự chuyển khoản thay khách không?
-6. Nên kiểm tra các tình huống nào để bảo đảm đúng cả **quy tắc chọn** và **bean thực được cấp**?
+1. If the container sees three `PaymentProcessor` beans and the constructor only accepts `PaymentProcessor`, what question is missing in the design?
+2. If the customer can choose CARD or BANK_TRANSFER per request, why is a fixed qualifier on `CheckoutService` not enough?
+3. If production chooses `CardProcessor` while test chooses `FakeCardProcessor`, where should this mapping be decided?
+4. If both `CardProcessor` and `FakeCardProcessor` are registered for the CARD key in the same configuration, what should happen?
+5. If CARD fails, may the system automatically switch to bank transfer on the customer's behalf?
+6. Which scenarios should be tested to ensure both the **selection rule** and the **actual provided bean** are right?
 
-**Gợi ý:** (1) Thiếu tiêu chí chọn processor cụ thể tại điểm injection, hoặc thiết kế đúng phải nhận catalog khi chọn theo request. (2) Quyết định thay đổi theo dữ liệu runtime; qualifier startup không tự đổi theo request. (3) Composition root/cấu hình DI theo môi trường, không phải code xử lý giao dịch. (4) Báo lỗi cấu hình trùng hoặc áp dụng một chính sách ưu tiên **được xác định trước và kiểm thử rõ ràng**, không lấy ngẫu nhiên. (5) Không mặc định; phương thức thanh toán là cam kết/đồng ý của khách, fallback cần chính sách và xử lý lỗi riêng. (6) Unit test policy/catalog bằng fake, integration test theo profile để xác nhận đúng processor, cùng kiểm tra scope và lỗi thiếu/trùng mapping.
+**Hints:** (1) Missing criteria to choose a specific processor at the injection point, or the right design should accept a catalog when selecting per request. (2) The decision varies with runtime data; a startup qualifier does not switch per request. (3) Composition root / environment-specific DI configuration, not transaction processing code. (4) Report a duplicate configuration error or apply a **predefined and explicitly tested** precedence policy, never pick randomly. (5) Not by default; payment method reflects customer consent/commitment, and fallback requires separate policy and error handling. (6) Unit tests for policy/catalog with fakes, profile-based integration tests to confirm the right processor, plus scope checks and missing/duplicate mapping error tests.
 
-**Kết luận:** Khi nhiều implementation cùng phù hợp, câu hỏi trọng tâm không phải “làm sao để container ngừng báo lỗi” mà là **“ứng viên nào phải được chọn, theo tiêu chí nào, ở thời điểm nào và ai chịu trách nhiệm?”**. Constructor injection giúp consumer thể hiện hợp đồng cần dùng; composition root và cấu hình DI chọn đúng instance, còn catalog/factory hẹp hỗ trợ lựa chọn theo ngữ cảnh runtime nếu cần. **Lựa chọn tường minh, phát hiện thiếu/trùng sớm và kiểm thử đúng provider** sẽ giúp đồ thị đối tượng dễ hiểu và an toàn hơn việc dựa vào mặc định ngầm.
+**Conclusion:** when multiple implementations match, the central question is not "how do I make the container stop complaining" but **"which candidate must be chosen, by what criteria, at what time, and who is responsible?"** Constructor injection lets the consumer express the needed contract; the composition root and DI configuration choose the right instance, while narrow catalogs/factories support runtime contextual selection when needed. **Explicit selection, early missing/duplicate detection, and testing the actual provider** make the object graph clearer and safer than relying on implicit defaults.

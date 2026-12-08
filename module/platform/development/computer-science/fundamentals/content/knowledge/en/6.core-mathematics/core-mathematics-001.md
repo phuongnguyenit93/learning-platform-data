@@ -1,195 +1,195 @@
-# Tập hợp, phần tử, tập con và các phép toán trên tập
+# Sets, Elements, Subsets, and Set Operations
 
-Một nền tảng học tập quản lý danh sách bài bắt buộc, bài đã hoàn thành và bài còn thiếu. Muốn trả lời “Học viên đã học đủ bài để thi chưa?”, ta có thể duyệt từng bài, nhưng một cách diễn đạt súc tích và chính xác hơn là: **tập các bài bắt buộc có phải tập con của tập các bài đã hoàn thành không?** Cùng ý tưởng đó xuất hiện khi tìm người dùng có quyền truy cập, phát hiện mã sự kiện trùng, kết hợp kết quả tìm kiếm hoặc so sánh hai bộ dữ liệu.
+A learning platform manages lists of required lessons, completed lessons, and remaining lessons. To answer "Has the learner completed enough lessons to take the exam?", we could iterate through each lesson, but a more concise and exact phrasing is: **is the set of required lessons a subset of the set of completed lessons?** The same idea appears when finding users with access permissions, detecting duplicate event IDs, combining search results, or comparing two datasets.
 
-**Tập hợp** (*set*) là một trong những khái niệm toán học nền tảng của khoa học máy tính. Nắm chắc phần tử, quan hệ tập con và các phép toán trên tập giúp chuyển yêu cầu bằng ngôn ngữ tự nhiên thành điều kiện logic rõ ràng, chọn cấu trúc dữ liệu phù hợp, phân tích thuật toán và hiểu truy vấn cơ sở dữ liệu.
+A **set** is one of the foundational mathematical concepts of computer science. Mastering elements, subset relations, and set operations helps turn natural-language requirements into clear logical conditions, choose appropriate data structures, analyze algorithms, and understand database queries.
 
-Bài thuộc chương **Toán học cốt lõi** của **COMPUTER_SCIENCE_FUNDAMENTALS**, chương trình xây dựng nền tảng qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời kết nối các khái niệm với chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Core Mathematics** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, a curriculum that builds foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; while connecting concepts to programs running on operating systems, networks, databases, and real-world problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả tập hợp, phần tử, tập rỗng, tập hữu hạn/vô hạn và hai cách viết tập hợp.
-2. Phân biệt rõ **thuộc tập** (`∈`), **không thuộc tập** (`∉`), **tập con** (`⊆`) và **tập con thực sự** (`⊊`).
-3. Tính **hợp, giao, hiệu, phần bù, hiệu đối xứng** và đọc các biểu thức tổ hợp phép toán trên tập.
-4. Sử dụng các đẳng thức tập hợp, đặc biệt **luật De Morgan**, để biến đổi và kiểm tra biểu thức.
-5. Tính số phần tử của hợp các tập bằng nguyên lý cộng trừ (*inclusion–exclusion*); nhận biết tập lũy thừa và tích Descartes.
-6. Diễn đạt các bài toán kiểm tra điều kiện, lọc dữ liệu và cấp quyền bằng tập hợp; triển khai minh họa bằng `set` trong Python và hiểu giới hạn của cấu trúc dữ liệu thực tế.
+1. Describe sets, elements, the empty set, finite/infinite sets, and the two ways of writing sets.
+2. Clearly distinguish **set membership** (`∈`), **non-membership** (`∉`), **subset** (`⊆`), and **proper subset** (`⊊`).
+3. Compute **union, intersection, difference, complement, and symmetric difference**, and read expressions combining set operations.
+4. Use set identities, especially **De Morgan's laws**, to transform and verify expressions.
+5. Compute the number of elements in a union of sets using the **inclusion–exclusion principle**; recognize power sets and Cartesian products.
+6. Express condition-checking, data-filtering, and permission-granting problems using sets; implement illustrations with Python's `set` and understand the limitations of practical data structures.
 
-## 2. Tập hợp là gì?
+## 2. What Is a Set?
 
-Một **tập hợp** là một bộ sưu tập các đối tượng được xác định rõ ràng. Những đối tượng thuộc tập gọi là **phần tử** (*element/member*). Ở mức nhập môn, ta chỉ xét những tập hợp và miền đối tượng được mô tả đủ rõ để quyết định một đối tượng có thuộc tập hay không.
+A **set** is a well-defined collection of distinct objects. The objects belonging to a set are called **elements** (or **members**). At an introductory level, we only consider sets and domains of objects described clearly enough to decide whether an object belongs to the set or not.
 
-Ví dụ:
+Examples:
 
-- `A = {1, 2, 3, 4}`: tập các số nguyên từ 1 đến 4.
-- `B = {2, 4, 6, 8, ...}`: tập số nguyên dương chẵn.
-- `C = {"cs-01", "db-01", "net-01"}`: tập mã bài học.
-- `D = {x ∈ ℤ | x² = 4} = {-2, 2}`: tập số nguyên thỏa một tính chất.
+- `A = {1, 2, 3, 4}`: the set of integers from 1 to 4.
+- `B = {2, 4, 6, 8, ...}`: the set of positive even integers.
+- `C = {"cs-01", "db-01", "net-01"}`: a set of lesson IDs.
+- `D = {x ∈ ℤ | x² = 4} = {-2, 2}`: the set of integers satisfying a property.
 
-Ký hiệu `ℤ` chỉ tập số nguyên; `ℕ` thường chỉ tập số tự nhiên, nhưng một số tài liệu tính cả 0 và một số không. Khi một bài toán phụ thuộc vào 0, phải **định nghĩa rõ** miền `ℕ` được dùng.
+The symbol `ℤ` denotes the set of integers; `ℕ` usually denotes the set of natural numbers, though some references include 0 and some do not. When a problem depends on 0, the domain `ℕ` being used must be **explicitly defined**.
 
-### 2.1. Hai cách mô tả tập hợp
+### 2.1. Two Ways to Describe a Set
 
-**Liệt kê phần tử** (*roster form*):
+**Listing elements** (*roster form*):
 
 ```text
 A = {1, 2, 3, 4}
 L = {"cs-01", "db-01", "net-01"}
 ```
 
-**Nêu điều kiện đặc trưng** (*set-builder notation*):
+**Specifying a characteristic condition** (*set-builder notation*):
 
 ```text
 A = {x ∈ ℤ | 1 ≤ x ≤ 4}
-B = {x ∈ ℤ | x > 0 và x chia hết cho 2}
+B = {x ∈ ℤ | x > 0 and x is divisible by 2}
 ```
 
-Dấu `|` trong ký hiệu tập hợp đọc là “sao cho”. Cách nêu điều kiện giúp mô tả những tập rất lớn hoặc vô hạn mà không thể liệt kê hết.
+The bar `|` in set notation is read "such that". Set-builder notation helps describe very large or infinite sets that cannot be listed in full.
 
-### 2.2. Ba tính chất quan trọng
+### 2.2. Three Important Properties
 
-1. **Không xét thứ tự.** `{1, 2, 3} = {3, 1, 2}`. Đổi thứ tự liệt kê không đổi tập.
-2. **Không có phần tử lặp.** `{1, 1, 2, 2, 3} = {1, 2, 3}`. Một phần tử hoặc thuộc tập, hoặc không thuộc tập.
-3. **Bằng nhau khi có cùng phần tử.** Hai tập `A` và `B` bằng nhau nếu mọi phần tử của A đều thuộc B và mọi phần tử của B đều thuộc A.
+1. **Order does not matter.** `{1, 2, 3} = {3, 1, 2}`. Changing the listing order does not change the set.
+2. **No duplicate elements.** `{1, 1, 2, 2, 3} = {1, 2, 3}`. An element either belongs to the set or does not belong to it.
+3. **Equal when they have the same elements.** Two sets `A` and `B` are equal if every element of `A` belongs to `B` and every element of `B` belongs to `A`.
 
-Với dữ liệu cần lưu **thứ tự** hoặc **số lần xuất hiện**, một tập hợp đơn thuần không đủ thông tin. Danh sách và đa tập (*multiset*) có ngữ nghĩa khác. Chẳng hạn, `[A, A, B]` chứa ba lần ghi nhận trong danh sách, còn tập `{A, B}` chỉ chứa hai giá trị phân biệt.
+For data that needs to store **order** or **occurrence counts**, a plain set does not carry enough information. Lists and **multisets** have different semantics. For example, `[A, A, B]` holds three recorded entries in a list, whereas the set `{A, B}` contains only two distinct values.
 
-### 2.3. Tập hữu hạn, tập vô hạn và lực lượng
+### 2.3. Finite Sets, Infinite Sets, and Cardinality
 
-Nếu có thể đếm được một số lượng hữu hạn phần tử, tập đó là **tập hữu hạn**. Ví dụ `A = {4, 5, 6}` có ba phần tử, ký hiệu `|A| = 3`. Ký hiệu `|A|` gọi là **lực lượng** (*cardinality*) của A.
+If a finite number of elements can be counted, the set is a **finite set**. For example, `A = {4, 5, 6}` has three elements, denoted `|A| = 3`. The notation `|A|` is called the **cardinality** of `A`.
 
-Tập số nguyên `ℤ` là một ví dụ về tập vô hạn. Đối với một hệ thống có số lượng học viên, bài học hoặc giao dịch hữu hạn, phép đếm `|A|` có nghĩa là số **phần tử phân biệt**, không phải số bản ghi có thể bị lặp.
+The set of integers `ℤ` is an example of an infinite set. For a system with a finite number of learners, lessons, or transactions, the count `|A|` means the number of **distinct elements**, not the number of records that may contain duplicates.
 
-## 3. Phần tử và quan hệ thuộc tập: `∈`, `∉`
+## 3. Elements and Membership: `∈`, `∉`
 
-Ký hiệu `x ∈ A` có nghĩa “x là một phần tử của tập A”; `x ∉ A` nghĩa “x không là phần tử của A”.
+The notation `x ∈ A` means "x is an element of set A"; `x ∉ A` means "x is not an element of A".
 
-Với `A = {2, 4, 6}`:
+With `A = {2, 4, 6}`:
 
 ```text
-2 ∈ A        đúng
-3 ∈ A        sai
-3 ∉ A        đúng
-{2} ∈ A      sai
+2 ∈ A        true
+3 ∈ A        false
+3 ∉ A        true
+{2} ∈ A      false
 ```
 
-Ở dòng cuối, `2` và `{2}` là hai đối tượng khác nhau: `2` là **một số**, còn `{2}` là **một tập chứa số 2**. Khi A chỉ chứa các số 2, 4 và 6, tập `{2}` không phải một phần tử của A.
+In the last line, `2` and `{2}` are two different objects: `2` is **a number**, whereas `{2}` is **a set containing the number 2**. Since `A` only contains the numbers 2, 4, and 6, the set `{2}` is not an element of `A`.
 
-### 3.1. Không nhầm “một phần tử” với “một tập con”
+### 3.1. Do Not Confuse "an Element" with "a Subset"
 
-Xét `A = {2, 4, 6}`:
+Consider `A = {2, 4, 6}`:
 
-- `2 ∈ A`: đúng vì số 2 là một phần tử của A.
-- `{2} ⊆ A`: đúng vì mọi phần tử của `{2}` đều nằm trong A.
-- `{2} ∈ A`: sai vì tập `{2}` không nằm trong danh sách phần tử của A.
+- `2 ∈ A`: true because the number 2 is an element of `A`.
+- `{2} ⊆ A`: true because every element of `{2}` lies in `A`.
+- `{2} ∈ A`: false because the set `{2}` is not in the element list of `A`.
 
-Có những tập **chứa các tập làm phần tử**. Ví dụ:
+There are sets that **contain sets as elements**. For example:
 
 ```text
 X = {1, 2}
 Y = {{1, 2}, {3}}
 
-X ∈ Y   đúng: X là một trong hai phần tử của Y.
-X ⊆ Y   sai: các số 1, 2 không phải phần tử của Y.
+X ∈ Y   true: X is one of the two elements of Y.
+X ⊆ Y   false: the numbers 1 and 2 are not elements of Y.
 ```
 
-Quan hệ `∈` hỏi “đối tượng này có nằm **trong** tập không?”. Quan hệ `⊆` hỏi “**mọi phần tử** của tập thứ nhất có nằm trong tập thứ hai không?”. Chúng không thể thay thế lẫn nhau.
+The relation `∈` asks "is this object **inside** the set?". The relation `⊆` asks "is **every element** of the first set inside the second set?". They are not interchangeable.
 
-## 4. Tập rỗng, tập vũ trụ và tập đơn
+## 4. The Empty Set, Universal Set, and Singleton Set
 
-**Tập rỗng** (*empty set*) không chứa phần tử nào, ký hiệu `∅` hoặc `{}`:
+The **empty set** contains no elements at all, denoted `∅` or `{}`:
 
 ```text
 ∅ = {}
 |∅| = 0
 ```
 
-Tập `{∅}` **không** rỗng: nó có đúng **một phần tử**, và phần tử đó là tập rỗng.
+The set `{∅}` is **not** empty: it has exactly **one element**, and that element is the empty set.
 
 ```text
 |∅| = 0
 |{∅}| = 1
-∅ ∈ {∅}     đúng
-∅ = {∅}     sai
+∅ ∈ {∅}     true
+∅ = {∅}     false
 ```
 
-Tập chứa đúng một phần tử được gọi là **tập đơn** (*singleton*), ví dụ `{42}`.
+A set containing exactly one element is called a **singleton** set, for example `{42}`.
 
-Khi bàn về **phần bù**, ta cần xác định **tập vũ trụ** `U` (*universe of discourse*), là miền đối tượng đang được xét. Nếu U là tập các bài học trong một khóa học thì “bài chưa hoàn thành” chỉ nên được hiểu trong U, không phải toàn bộ bài học trên thế giới.
+When discussing **complements**, we need to specify the **universal set** `U` (*universe of discourse*), which is the domain of objects under consideration. If `U` is the set of lessons in one course, then "incomplete lessons" should only be understood within `U`, not all lessons in the world.
 
-Ví dụ:
+Example:
 
 ```text
 U = {"cs-01", "cs-02", "db-01", "net-01"}
 D = {"cs-01", "db-01"}
 
-Những bài thuộc U nhưng không thuộc D:
+Lessons belonging to U but not to D:
 {"cs-02", "net-01"}
 ```
 
-Thiếu định nghĩa U có thể khiến phép “lấy tất cả phần tử không thuộc D” trở nên mơ hồ hoặc vô hạn.
+Omitting the definition of `U` can make "take all elements not in D" ambiguous or infinite.
 
-## 5. Tập con và tập con thực sự
+## 5. Subsets and Proper Subsets
 
-**A là tập con của B** nếu **mọi phần tử** của A đều nằm trong B. Ký hiệu:
+**A is a subset of B** if **every element** of `A` lies in `B`. Notation:
 
 ```text
-A ⊆ B  ⇔  với mọi x: (x ∈ A → x ∈ B)
+A ⊆ B  ⇔  for all x: (x ∈ A → x ∈ B)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 A = {1, 3}
 B = {1, 2, 3}
 C = {1, 4}
 
-A ⊆ B   đúng
-B ⊆ A   sai
-C ⊆ B   sai, vì 4 ∈ C nhưng 4 ∉ B
+A ⊆ B   true
+B ⊆ A   false
+C ⊆ B   false, because 4 ∈ C but 4 ∉ B
 ```
 
-Quan hệ tập con **cho phép bằng nhau**: `A ⊆ A` luôn đúng. Muốn nói A nhỏ hơn B về quan hệ bao hàm, dùng **tập con thực sự**:
+The subset relation **allows equality**: `A ⊆ A` is always true. To say `A` is strictly smaller than `B` under inclusion, use **proper subset**:
 
 ```text
-A ⊊ B  ⇔  (A ⊆ B) và (A ≠ B)
+A ⊊ B  ⇔  (A ⊆ B) and (A ≠ B)
 ```
 
-Một số tài liệu dùng ký hiệu `⊂` cho tập con thực sự, trong khi tài liệu khác dùng nó cho tập con nói chung. Để tránh mơ hồ, bài này dùng **`⊆` cho tập con có thể bằng**, **`⊊` cho tập con thực sự**.
+Some references use the symbol `⊂` for proper subset, while others use it for subset in general. To avoid ambiguity, this lesson uses **`⊆` for a subset that may be equal** and **`⊊` for a proper subset**.
 
-### 5.1. Tập rỗng là tập con của mọi tập
+### 5.1. The Empty Set Is a Subset of Every Set
 
-Với mọi tập B, `∅ ⊆ B` là **đúng**, kể cả khi B cũng rỗng. Theo định nghĩa, cần xét “mọi phần tử x của `∅` đều thuộc B”; không có phần tử nào trong `∅` làm phản ví dụ. Đây là tính đúng **một cách rỗng** (*vacuous truth*).
+For every set `B`, `∅ ⊆ B` is **true**, even when `B` is also empty. By definition, we consider "every element x of `∅` belongs to B"; there is no element in `∅` to serve as a counterexample. This is **vacuous truth**.
 
-Nhưng `∅ ∈ B` **không** luôn đúng. Điều đó chỉ đúng nếu B thực sự chứa tập rỗng như một phần tử.
+However, `∅ ∈ B` is **not** always true. That is only true if `B` actually contains the empty set as an element.
 
-### 5.2. Hai tập bằng nhau khi bao hàm hai chiều
+### 5.2. Two Sets Are Equal Under Mutual Inclusion
 
 ```text
-A = B  ⇔  (A ⊆ B) và (B ⊆ A)
+A = B  ⇔  (A ⊆ B) and (B ⊆ A)
 ```
 
-Đây là phương pháp chứng minh tính bằng nhau của tập hợp: thay vì phụ thuộc vào thứ tự liệt kê, ta chứng minh cả hai chiều bao hàm.
+This is the standard method for proving set equality: instead of relying on listing order, we prove inclusion in both directions.
 
-### 5.3. Tính bắc cầu
+### 5.3. Transitivity
 
-Nếu `A ⊆ B` và `B ⊆ C`, thì `A ⊆ C`. Ví dụ:
+If `A ⊆ B` and `B ⊆ C`, then `A ⊆ C`. Example:
 
 ```text
-A = tập bài "đã hoàn thành xuất sắc"
-B = tập bài "đã hoàn thành"
-C = tập bài "đã từng học"
+A = set of lessons "completed with distinction"
+B = set of lessons "completed"
+C = set of lessons "ever studied"
 
-A ⊆ B và B ⊆ C  ⇒  A ⊆ C
+A ⊆ B and B ⊆ C  ⇒  A ⊆ C
 ```
 
-Quan hệ này hữu ích cho suy luận về nhóm dữ liệu hoặc quyền truy cập, nhưng chỉ đúng nếu các định nghĩa tập và quy tắc bao hàm được bảo đảm trong hệ thống.
+This relation is useful for reasoning about data groups or access permissions, but it only holds if the set definitions and inclusion rules are enforced in the system.
 
-## 6. Năm phép toán cơ bản trên tập hợp
+## 6. Five Basic Operations on Sets
 
-Xét các tập trong cùng một vũ trụ `U`:
+Consider sets within the same universe `U`:
 
 ```text
 U = {1, 2, 3, 4, 5, 6, 7}
@@ -197,54 +197,54 @@ A = {1, 2, 3, 5}
 B = {3, 4, 5, 6}
 ```
 
-### 6.1. Hợp — union: `A ∪ B`
+### 6.1. Union: `A ∪ B`
 
-Tập hợp chứa các phần tử thuộc **A hoặc B hoặc cả hai**:
+The set containing elements belonging to **A or B or both**:
 
 ```text
-A ∪ B = {x | x ∈ A hoặc x ∈ B}
+A ∪ B = {x | x ∈ A or x ∈ B}
 A ∪ B = {1, 2, 3, 4, 5, 6}
 ```
 
-**Hợp không cộng dồn bản sao** của phần tử chung: 3 và 5 chỉ xuất hiện một lần. Trong ứng dụng, phép hợp có thể ghép hai danh sách ID và loại giá trị trùng theo quy tắc bằng nhau của ID.
+**Union does not duplicate** shared elements: 3 and 5 appear only once. In applications, union can merge two ID lists and deduplicate values according to ID equality rules.
 
-### 6.2. Giao — intersection: `A ∩ B`
+### 6.2. Intersection: `A ∩ B`
 
-Tập hợp chứa những phần tử thuộc **cả A và B**:
+The set containing elements belonging to **both A and B**:
 
 ```text
-A ∩ B = {x | x ∈ A và x ∈ B}
+A ∩ B = {x | x ∈ A and x ∈ B}
 A ∩ B = {3, 5}
 ```
 
-Ví dụ, giao của “học viên đã đăng ký” và “học viên đã thanh toán” cho biết những người thỏa **đồng thời** hai điều kiện.
+For example, the intersection of "registered learners" and "paid learners" gives those who satisfy **both** conditions simultaneously.
 
-### 6.3. Hiệu — difference: `A \ B`
+### 6.3. Difference: `A \ B`
 
-Tập chứa những phần tử thuộc A nhưng **không thuộc B**:
+The set containing elements belonging to `A` but **not belonging to B**:
 
 ```text
-A \ B = {x | x ∈ A và x ∉ B}
+A \ B = {x | x ∈ A and x ∉ B}
 A \ B = {1, 2}
 B \ A = {4, 6}
 ```
 
-Hiệu **không có tính giao hoán**: thông thường `A \ B ≠ B \ A`. Nếu A là tập bài bắt buộc và B là tập bài đã hoàn thành, `A \ B` chính là tập **bài bắt buộc còn thiếu**.
+Difference is **not commutative**: in general `A \ B ≠ B \ A`. If `A` is the set of required lessons and `B` is the set of completed lessons, `A \ B` is precisely the set of **missing required lessons**.
 
-### 6.4. Phần bù — complement: `Aᶜ`
+### 6.4. Complement: `Aᶜ`
 
-Khi đã xác định tập vũ trụ U:
+Once the universal set `U` is defined:
 
 ```text
 Aᶜ = U \ A = {x ∈ U | x ∉ A}
 Aᶜ = {4, 6, 7}
 ```
 
-Phần bù **phụ thuộc vào U**. Ví dụ, nếu U chỉ gồm các bài trong một khóa học, phần bù của “bài đã hoàn thành” là “bài chưa hoàn thành trong khóa học đó”; nếu U là mọi bài trong toàn nền tảng, kết quả khác.
+The complement **depends on U**. For example, if `U` consists only of lessons in one course, the complement of "completed lessons" is "incomplete lessons in that course"; if `U` is every lesson across the entire platform, the result is different.
 
-### 6.5. Hiệu đối xứng — symmetric difference: `A △ B`
+### 6.5. Symmetric Difference: `A △ B`
 
-Tập các phần tử nằm trong **đúng một** trong hai tập:
+The set of elements lying in **exactly one** of the two sets:
 
 ```text
 A △ B = (A \ B) ∪ (B \ A)
@@ -252,157 +252,157 @@ A △ B = (A \ B) ∪ (B \ A)
       = {1, 2, 4, 6}
 ```
 
-Phép này hữu ích khi tìm những ID khác nhau giữa hai bản chụp dữ liệu: phần tử chỉ có ở phiên bản trước hoặc chỉ có ở phiên bản sau. Nếu muốn biết **phần nào vừa thêm** và **phần nào vừa xóa** riêng biệt, phải giữ cả hai hiệu có hướng.
+This operation is useful when finding IDs that differ between two data snapshots: elements present only in the previous version or only in the next version. If you need to know **which items were added** and **which items were removed** separately, you must keep both directional differences.
 
-### 6.6. Bảng đối chiếu
+### 6.6. Comparison Table
 
-| Phép | Ký hiệu | Điều kiện để x thuộc kết quả | Kết quả với A, B phía trên |
+| Operation | Notation | Condition for x to be in the result | Result for A, B above |
 | --- | --- | --- | --- |
-| Hợp | `A ∪ B` | `x ∈ A ∨ x ∈ B` | `{1,2,3,4,5,6}` |
-| Giao | `A ∩ B` | `x ∈ A ∧ x ∈ B` | `{3,5}` |
-| Hiệu A trừ B | `A \ B` | `x ∈ A ∧ x ∉ B` | `{1,2}` |
-| Hiệu B trừ A | `B \ A` | `x ∈ B ∧ x ∉ A` | `{4,6}` |
-| Phần bù A theo U | `Aᶜ` | `x ∈ U ∧ x ∉ A` | `{4,6,7}` |
-| Hiệu đối xứng | `A △ B` | x thuộc đúng một trong hai tập | `{1,2,4,6}` |
+| Union | `A ∪ B` | `x ∈ A ∨ x ∈ B` | `{1,2,3,4,5,6}` |
+| Intersection | `A ∩ B` | `x ∈ A ∧ x ∈ B` | `{3,5}` |
+| Difference A minus B | `A \ B` | `x ∈ A ∧ x ∉ B` | `{1,2}` |
+| Difference B minus A | `B \ A` | `x ∈ B ∧ x ∉ A` | `{4,6}` |
+| Complement of A in U | `Aᶜ` | `x ∈ U ∧ x ∉ A` | `{4,6,7}` |
+| Symmetric difference | `A △ B` | x belongs to exactly one of the two sets | `{1,2,4,6}` |
 
-**Mẹo đọc phép toán:** “hoặc” gợi `∪`, “đồng thời” gợi `∩`, “có ở A nhưng không ở B” gợi `A \ B`. Tuy vậy, phải kiểm tra nghĩa của “hoặc”: **hoặc loại trừ** tương ứng với `△`, không phải `∪`.
+**Tip for reading operations:** "or" suggests `∪`, "simultaneously/both" suggests `∩`, "in A but not in B" suggests `A \ B`. However, always check the meaning of "or": **exclusive or** corresponds to `△`, not `∪`.
 
-## 7. Nhìn theo vùng tập hợp và sơ đồ dữ liệu
+## 7. Set Regions and Data Flow Diagrams
 
-Với hai tập A và B, có thể chia tập vũ trụ U thành bốn vùng **không chồng lấp**:
+For two sets `A` and `B`, the universal set `U` can be partitioned into four **non-overlapping** regions:
 
-| Vùng | Mô tả | Điều kiện |
+| Region | Description | Condition |
 | --- | --- | --- |
-| Chỉ A | Thuộc A, không thuộc B | `A \ B` |
-| Phần chung | Thuộc cả A và B | `A ∩ B` |
-| Chỉ B | Thuộc B, không thuộc A | `B \ A` |
-| Ngoài cả hai | Không thuộc A và B | `U \ (A ∪ B)` |
+| Only A | Belongs to A, not B | `A \ B` |
+| Shared part | Belongs to both A and B | `A ∩ B` |
+| Only B | Belongs to B, not A | `B \ A` |
+| Outside both | Belongs to neither A nor B | `U \ (A ∪ B)` |
 
-Hợp là ba vùng đầu tiên. Giao chỉ là vùng chung. Hiệu đối xứng gồm “chỉ A” và “chỉ B”. Phần bù của hợp chính là vùng ngoài cả hai.
+The union is the first three regions. The intersection is only the shared region. The symmetric difference consists of "only A" and "only B". The complement of the union is the region outside both.
 
-Một hình dung qua luồng dữ liệu:
+A visualization via data flow:
 
 ```mermaid
 flowchart LR
-    A["Tập A"] --> U["Hợp A ∪ B"]
-    B["Tập B"] --> U
-    A --> I["Giao A ∩ B"]
+    A["Set A"] --> U["Union A ∪ B"]
+    B["Set B"] --> U
+    A --> I["Intersection A ∩ B"]
     B --> I
-    A --> D["Hiệu A trừ B"]
+    A --> D["Difference A minus B"]
     B --> D
-    A --> X["Hiệu đối xứng A △ B"]
+    A --> X["Symmetric difference A △ B"]
     B --> X
 ```
 
-Sơ đồ thể hiện những tập đầu vào tạo ra kết quả nào; **nó không biểu diễn chính xác diện tích các vùng như một biểu đồ Venn**. Khi làm bài tập Venn, nên vẽ hai vòng tròn giao nhau trong khung U và tô vùng tương ứng.
+The diagram shows which input sets produce which results; **it does not accurately represent region areas like a Venn diagram**. When solving Venn exercises, draw two overlapping circles inside a frame `U` and shade the corresponding regions.
 
-## 8. Các luật đại số tập hợp
+## 8. Algebraic Laws of Sets
 
-Những luật này đúng cho các tập phù hợp và giúp biến đổi biểu thức mà **không đổi phần tử của kết quả**.
+These laws hold for suitable sets and help transform expressions **without changing the elements of the result**.
 
-| Luật | Công thức |
+| Law | Formula |
 | --- | --- |
-| Giao hoán | `A ∪ B = B ∪ A`; `A ∩ B = B ∩ A` |
-| Kết hợp | `(A ∪ B) ∪ C = A ∪ (B ∪ C)`; tương tự với `∩` |
-| Lũy đẳng | `A ∪ A = A`; `A ∩ A = A` |
-| Phân phối | `A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C)` |
-| Phân phối đối ngẫu | `A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C)` |
-| Phần tử trung hòa | `A ∪ ∅ = A`; `A ∩ U = A` |
-| Phần tử hấp thụ | `A ∪ U = U`; `A ∩ ∅ = ∅` |
-| Hấp thụ | `A ∪ (A ∩ B) = A`; `A ∩ (A ∪ B) = A` |
-| Bù | `A ∪ Aᶜ = U`; `A ∩ Aᶜ = ∅`; `(Aᶜ)ᶜ = A` |
-| Đổi hiệu thành giao | `A \ B = A ∩ Bᶜ` |
+| Commutative | `A ∪ B = B ∪ A`; `A ∩ B = B ∩ A` |
+| Associative | `(A ∪ B) ∪ C = A ∪ (B ∪ C)`; similarly for `∩` |
+| Idempotent | `A ∪ A = A`; `A ∩ A = A` |
+| Distributive | `A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C)` |
+| Dual distributive | `A ∪ (B ∩ C) = (A ∪ B) ∩ (A ∪ C)` |
+| Identity | `A ∪ ∅ = A`; `A ∩ U = A` |
+| Domination | `A ∪ U = U`; `A ∩ ∅ = ∅` |
+| Absorption | `A ∪ (A ∩ B) = A`; `A ∩ (A ∪ B) = A` |
+| Complement | `A ∪ Aᶜ = U`; `A ∩ Aᶜ = ∅`; `(Aᶜ)ᶜ = A` |
+| Difference as intersection | `A \ B = A ∩ Bᶜ` |
 
-Với phần bù, giả định A, B đều là tập con của **cùng một tập vũ trụ U**. Đẳng thức sử dụng `U` chỉ có nghĩa khi U được xác định.
+For complements, we assume `A` and `B` are subsets of the **same universal set U**. Identities using `U` are only meaningful when `U` is defined.
 
-### 8.1. Luật De Morgan
+### 8.1. De Morgan's Laws
 
-Hai đẳng thức rất quan trọng:
+Two very important identities:
 
 ```text
 (A ∪ B)ᶜ = Aᶜ ∩ Bᶜ
 (A ∩ B)ᶜ = Aᶜ ∪ Bᶜ
 ```
 
-Diễn giải:
+Interpretation:
 
-- “Không thuộc A **hoặc** B” nghĩa là “không thuộc A **và** không thuộc B”.
-- “Không thuộc cả A **và** B” nghĩa là “không thuộc A **hoặc** không thuộc B”.
+- "Not in A **or** B" means "not in A **and** not in B".
+- "Not in both A **and** B" means "not in A **or** not in B".
 
-Ví dụ, nếu A là tập học viên đã nộp bài và B là tập học viên đã làm bài kiểm tra, những người **chưa thực hiện hoạt động nào** thuộc `(A ∪ B)ᶜ`. Đây cũng là tập giao của “chưa nộp bài” và “chưa làm bài kiểm tra”.
+For example, if `A` is the set of learners who submitted the assignment and `B` is the set of learners who took the quiz, those who **have not performed either activity** belong to `(A ∪ B)ᶜ`. This is also the intersection of "did not submit the assignment" and "did not take the quiz".
 
-**Chứng minh bằng phần tử** cho luật thứ nhất:
+**Element-wise proof** for the first law:
 
 ```text
 x ∈ (A ∪ B)ᶜ
 ⇔ x ∉ (A ∪ B)
-⇔ (x ∉ A) và (x ∉ B)
-⇔ x ∈ Aᶜ và x ∈ Bᶜ
+⇔ (x ∉ A) and (x ∉ B)
+⇔ x ∈ Aᶜ and x ∈ Bᶜ
 ⇔ x ∈ (Aᶜ ∩ Bᶜ)
 ```
 
-Vì chuỗi tương đương đúng với mọi `x ∈ U`, hai tập bằng nhau. Cách chứng minh này kết nối trực tiếp **logic mệnh đề** với **đại số tập hợp**.
+Since the chain of equivalences holds for every `x ∈ U`, the two sets are equal. This proof directly connects **propositional logic** with **set algebra**.
 
-### 8.2. Rút gọn và kiểm tra tính bằng nhau
+### 8.2. Simplifying and Checking Equality
 
-Các đẳng thức sau đặc biệt hữu ích:
+The following identities are especially useful:
 
 ```text
 A ⊆ B  ⇔  A ∩ B = A
 A ⊆ B  ⇔  A ∪ B = B
-A ∩ B = ∅  ⇔  A và B không có phần tử chung
+A ∩ B = ∅  ⇔  A and B have no common elements
 ```
 
-Ví dụ, nếu mọi học viên có vai trò “quản trị viên” đều là “nhân viên” thì:
+For example, if every learner with the "administrator" role is an "employee", then:
 
 ```text
 Administrators ⊆ Employees
 Administrators ∩ Employees = Administrators
 ```
 
-Tuy nhiên, các đẳng thức tập hợp chỉ suy ra quyền hạn nếu các tập phản ánh **đúng chính sách**. Một tập ID bị đồng bộ chậm có thể khiến kết quả tính toán đúng về mặt tập hợp nhưng dựa trên trạng thái lỗi thời.
+However, set identities only imply permissions if the sets reflect **the true policy**. A stale ID set due to delayed synchronization can make a computation mathematically correct on sets while relying on outdated state.
 
-## 9. Đếm phần tử: nguyên lý cộng trừ
+## 9. Counting Elements: The Inclusion–Exclusion Principle
 
-Nếu A và B đều hữu hạn, số phần tử của hợp được tính bởi:
+If `A` and `B` are both finite, the number of elements in their union is given by:
 
 **`|A ∪ B| = |A| + |B| - |A ∩ B|`.**
 
-Lý do: khi cộng `|A| + |B|`, các phần tử trong giao bị đếm **hai lần**; trừ đi `|A ∩ B|` để mỗi phần tử chỉ được đếm một lần.
+Reason: when adding `|A| + |B|`, the elements in the intersection are counted **twice**; subtracting `|A ∩ B|` ensures each element is counted only once.
 
-### 9.1. Ví dụ khảo sát học viên
+### 9.1. Learner Survey Example
 
-Trong một nhóm 80 học viên:
+In a group of 80 learners:
 
-- 42 người học chủ đề thuật toán, tập A.
-- 36 người học chủ đề cơ sở dữ liệu, tập B.
-- 15 người học cả hai, tập `A ∩ B`.
+- 42 study algorithms, set `A`.
+- 36 study databases, set `B`.
+- 15 study both, set `A ∩ B`.
 
-Khi đó:
+Then:
 
 ```text
 |A ∪ B| = 42 + 36 - 15 = 63
-Chỉ A  = 42 - 15 = 27
-Chỉ B  = 36 - 15 = 21
-Cả hai = 15
-Không học chủ đề nào = 80 - 63 = 17
+Only A  = 42 - 15 = 27
+Only B  = 36 - 15 = 21
+Both    = 15
+Neither topic = 80 - 63 = 17
 ```
 
-Kiểm tra: `27 + 21 + 15 + 17 = 80`, tương ứng bốn vùng chia tập vũ trụ.
+Check: `27 + 21 + 15 + 17 = 80`, corresponding to the four regions partitioning the universal set.
 
-### 9.2. Hai tập rời nhau
+### 9.2. Two Disjoint Sets
 
-Hai tập gọi là **rời nhau** (*disjoint*) nếu `A ∩ B = ∅`. Khi đó:
+Two sets are called **disjoint** if `A ∩ B = ∅`. Then:
 
 ```text
 |A ∪ B| = |A| + |B|
 ```
 
-Ví dụ, các bản ghi được chia thành hai nhóm **thành công** và **thất bại** với quy tắc mỗi bản ghi thuộc đúng một nhóm. Khi nhóm này thực sự rời nhau, số bản ghi toàn bộ bằng tổng số ở hai nhóm. Nếu một bản ghi bị phân loại vào cả hai, phép cộng đơn giản sẽ đếm trùng.
+For example, records are split into two groups, **succeeded** and **failed**, with the rule that each record belongs to exactly one group. When these groups are truly disjoint, the total number of records equals the sum of the two groups. If a record is classified into both, simple addition will double-count it.
 
-### 9.3. Ba tập hữu hạn
+### 9.3. Three Finite Sets
 
-Với A, B, C:
+For `A`, `B`, `C`:
 
 ```text
 |A ∪ B ∪ C|
@@ -411,17 +411,17 @@ Với A, B, C:
   + |A ∩ B ∩ C|
 ```
 
-Vùng thuộc cả ba tập bị cộng ba lần ở tổng ban đầu, rồi bị trừ ba lần ở các giao đôi, nên phải **cộng lại một lần**.
+The region belonging to all three sets is added three times in the initial sum, then subtracted three times in the pairwise intersections, so it must be **added back once**.
 
-Không nên dùng công thức này trực tiếp cho tập vô hạn như thể tất cả lực lượng đều là số nguyên hữu hạn: phép toán và tính chất lực lượng vô hạn cần một lý thuyết riêng.
+Do not apply this formula directly to infinite sets as if all cardinalities were finite integers: operations and properties of infinite cardinalities require a separate theory.
 
-## 10. Tập lũy thừa và tích Descartes
+## 10. Power Sets and Cartesian Products
 
-Hai khái niệm này kết nối tập hợp với các cấu trúc khác trong khoa học máy tính.
+These two concepts connect sets to other structures in computer science.
 
-### 10.1. Tập lũy thừa — power set
+### 10.1. Power Set
 
-**Tập lũy thừa** `𝒫(A)` là **tập gồm mọi tập con** của A:
+The **power set** `𝒫(A)` is the **set of all subsets** of `A`:
 
 ```text
 A = {a, b}
@@ -429,44 +429,44 @@ A = {a, b}
 |𝒫(A)| = 4
 ```
 
-Nếu A có `n` phần tử phân biệt, thì có **`2^n` tập con**. Lý do: với mỗi phần tử ta có hai lựa chọn độc lập — lấy hoặc không lấy.
+If `A` has `n` distinct elements, then it has **`2^n` subsets**. Reason: for each element we have two independent choices — include it or exclude it.
 
-| Tập A | Số phần tử của A | Số tập con của A |
+| Set A | Number of elements in A | Number of subsets of A |
 | --- | --- | --- |
 | `∅` | 0 | 1 |
 | `{a}` | 1 | 2 |
 | `{a,b}` | 2 | 4 |
 | `{a,b,c}` | 3 | 8 |
 
-`𝒫(∅) = {∅}`, vì tập rỗng có **đúng một tập con**, là chính nó.
+`𝒫(∅) = {∅}`, because the empty set has **exactly one subset**, namely itself.
 
-Tập lũy thừa xuất hiện khi duyệt mọi cách chọn đặc trưng, thử tất cả các tập quyền hoặc giải bài toán liệt kê tập con. Số lượng `2^n` tăng rất nhanh; liệt kê tất cả tập con của một tập có 30 phần tử đã có `2³⁰ = 1.073.741.824` trường hợp, nên cần cân nhắc thuật toán trước khi thử mọi khả năng.
+Power sets appear when iterating over all feature selections, testing all permission sets, or solving subset-enumeration problems. The count `2^n` grows very fast; enumerating all subsets of a 30-element set already yields `2³⁰ = 1,073,741,824` cases, so algorithmic trade-offs must be considered before trying every possibility.
 
-### 10.2. Tích Descartes — Cartesian product
+### 10.2. Cartesian Product
 
-Tích Descartes của A và B là tập **các cặp có thứ tự**:
+The Cartesian product of `A` and `B` is the set of **ordered pairs**:
 
 ```text
-A × B = {(a, b) | a ∈ A và b ∈ B}
+A × B = {(a, b) | a ∈ A and b ∈ B}
 
 A = {1, 2}
 B = {x, y}
 A × B = {(1,x), (1,y), (2,x), (2,y)}
 ```
 
-**Cặp có thứ tự** `(1,x)` khác `(x,1)` khi các thành phần khác nhau. Tập hợp bản thân nó không có thứ tự, nhưng từng **phần tử là cặp** có thứ tự.
+An **ordered pair** `(1,x)` differs from `(x,1)` when its components differ. A set itself is unordered, but each **pair element** is ordered.
 
-Với tập hữu hạn:
+For finite sets:
 
 ```text
 |A × B| = |A| × |B|
 ```
 
-Tích Descartes giúp mô tả mọi cặp `(student_id, lesson_id)` có thể có. Một bảng “học viên đã hoàn thành bài nào” thực tế chỉ chứa **một tập con** của tích Descartes đó: các cặp có quan hệ hoàn thành. Đây là bước nối tự nhiên từ tập hợp tới **quan hệ** và **cơ sở dữ liệu quan hệ**.
+The Cartesian product helps describe all possible `(student_id, lesson_id)` pairs. A table of "which learner has completed which lesson" in practice contains only **a subset** of that Cartesian product: the pairs standing in the completion relation. This is a natural bridge from sets to **relations** and **relational databases**.
 
-## 11. Kết nối tập hợp với logic và đặc tả bài toán
+## 11. Connecting Sets to Logic and Problem Specification
 
-Một tập hợp có thể được biểu diễn bằng **vị từ** — điều kiện đúng/sai cho từng đối tượng trong miền xét:
+A set can be represented using a **predicate** — a true/false condition for each object in the domain:
 
 ```text
 A = {x ∈ U | P(x)}
@@ -478,81 +478,81 @@ x ∈ Aᶜ     ⇔  ¬P(x)
 A ⊆ B      ⇔  ∀x ∈ U: P(x) → Q(x)
 ```
 
-Điều này giải thích vì sao luật De Morgan cho tập hợp có cùng cấu trúc với luật De Morgan trong logic. Tập hợp là cách nhìn **các đối tượng thỏa điều kiện**; logic là cách nhìn **điều kiện nào đúng đối với từng đối tượng**.
+This explains why De Morgan's laws for sets have the same structure as De Morgan's laws in logic. Sets are the view of **objects satisfying conditions**; logic is the view of **which conditions hold for each object**.
 
-### 11.1. “Tất cả” và “tồn tại ít nhất một”
+### 11.1. "All" and "At Least One"
 
-Nếu R là tập mã bài bắt buộc, D là tập mã bài đã hoàn thành:
+If `R` is the set of required lesson IDs and `D` is the set of completed lesson IDs:
 
-- “Đã hoàn thành **tất cả** bài bắt buộc” tương đương `R ⊆ D`.
-- “Đã hoàn thành **ít nhất một** bài bắt buộc” tương đương `R ∩ D ≠ ∅`.
-- “Chưa hoàn thành **bài bắt buộc nào**” tương đương `R ∩ D = ∅`.
-- “Có bài bắt buộc **chưa hoàn thành**” tương đương `R \ D ≠ ∅`.
+- "Completed **all** required lessons" is equivalent to `R ⊆ D`.
+- "Completed **at least one** required lesson" is equivalent to `R ∩ D ≠ ∅`.
+- "Completed **no** required lessons" is equivalent to `R ∩ D = ∅`.
+- "There is an **incomplete** required lesson" is equivalent to `R \ D ≠ ∅`.
 
-**Trường hợp biên:** nếu `R = ∅`, mệnh đề `R ⊆ D` vẫn đúng theo định nghĩa. Nếu chính sách sản phẩm yêu cầu phải có ít nhất một bài bắt buộc để được chứng nhận, cần thêm ràng buộc `R ≠ ∅`. Đây là ví dụ tại sao đúng về mặt toán học **chưa đủ** để kết luận đúng theo nghiệp vụ.
+**Edge case:** if `R = ∅`, the statement `R ⊆ D` is still true by definition. If product policy requires at least one required lesson to earn certification, we must add the constraint `R ≠ ∅`. This is an example of why mathematical truth alone is **not enough** to conclude business correctness.
 
-### 11.2. Miền và phép phủ định
+### 11.2. Domain and Negation
 
-Xét điều kiện “học viên chưa hoàn thành bài nào trong khóa học”. Đặt U là tập bài hiện thuộc khóa học và D là tập bài đã hoàn thành **thuộc U**. Khi đó:
+Consider the condition "the learner has not completed any lesson in the course". Let `U` be the set of lessons currently in the course and `D` be the set of completed lessons **within U**. Then:
 
 ```text
-Chưa học bài nào trong U  ⇔  D = ∅
-Bài chưa học trong U      =  U \ D
+Completed no lesson in U    ⇔  D = ∅
+Unfinished lessons in U     =  U \ D
 ```
 
-Nếu D chứa cả bài thuộc những khóa học khác, cần giới hạn `D ∩ U` trước khi đánh giá. Phép toán tập hợp không tự biết ranh giới nghiệp vụ; **miền phải được xác định rõ** trong đặc tả.
+If `D` also contains lessons from other courses, we must restrict to `D ∩ U` before evaluating. Set operations do not automatically know business boundaries; **the domain must be explicitly specified** in the specification.
 
-## 12. Ví dụ xuyên suốt: theo dõi tiến độ học tập
+## 12. Running Example: Tracking Learning Progress
 
-Giả sử một khóa học có các tập:
+Suppose a course has the sets:
 
 ```text
 U = {"cs-01", "cs-02", "db-01", "net-01", "logic-01"}
-R = {"cs-01", "cs-02", "logic-01"}          (bắt buộc)
-D = {"cs-01", "db-01", "logic-01"}          (đã hoàn thành)
+R = {"cs-01", "cs-02", "logic-01"}          (required)
+D = {"cs-01", "db-01", "logic-01"}          (completed)
 ```
 
-Các câu hỏi:
+Questions:
 
-| Câu hỏi | Phép toán | Kết quả |
+| Question | Operation | Result |
 | --- | --- | --- |
-| Bài bắt buộc nào còn thiếu? | `R \ D` | `{"cs-02"}` |
-| Bài bắt buộc nào đã hoàn thành? | `R ∩ D` | `{"cs-01","logic-01"}` |
-| Bài đã hoàn thành nhưng không bắt buộc? | `D \ R` | `{"db-01"}` |
-| Bài nào trong khóa học chưa hoàn thành? | `U \ D` | `{"cs-02","net-01"}` |
-| Đã hoàn thành tất cả bài bắt buộc? | `R ⊆ D` | **Sai** |
-| Có hoàn thành ít nhất một bài bắt buộc? | `R ∩ D ≠ ∅` | **Đúng** |
+| Which required lessons are missing? | `R \ D` | `{"cs-02"}` |
+| Which required lessons are completed? | `R ∩ D` | `{"cs-01","logic-01"}` |
+| Which lessons are completed but not required? | `D \ R` | `{"db-01"}` |
+| Which lessons in the course are incomplete? | `U \ D` | `{"cs-02","net-01"}` |
+| Completed all required lessons? | `R ⊆ D` | **False** |
+| Completed at least one required lesson? | `R ∩ D ≠ ∅` | **True** |
 
-Nếu D được cập nhật thành `D' = D ∪ {"cs-02"}`, khi đó `R ⊆ D'` sẽ đúng. Sự thay đổi trạng thái có thể được kiểm tra bằng **một quan hệ tập con**, không cần tạo ba biến Boolean riêng cho từng bài bắt buộc.
+If `D` is updated to `D' = D ∪ {"cs-02"}`, then `R ⊆ D'` becomes true. The state transition can be checked with **a single subset relation**, without creating three separate Boolean variables for each required lesson.
 
-### 12.1. Tách dữ liệu, quy tắc và kết quả
+### 12.1. Separating Data, Rules, and Results
 
-Để đáp ứng đúng yêu cầu nghiệp vụ, cần làm rõ:
+To meet real business requirements, we must clarify:
 
-1. **U** có chứa những bài đã bị ẩn hoặc ngừng xuất bản không?
-2. **R** là tập bài bắt buộc tại thời điểm nào? Có phiên bản chương trình học không?
-3. **D** được ghi nhận theo tiêu chí nào: chỉ mở bài, đã xem hết, hay đã vượt bài kiểm tra?
-4. Nếu một bài được xóa khỏi U, trạng thái đã hoàn thành trong D có bị xóa theo không?
-5. Khi nhiều thiết bị cập nhật cùng lúc, phép hợp dữ liệu có thực sự giữ đúng các quy tắc hoàn thành không?
+1. Does **U** include hidden or unpublished lessons?
+2. At what point in time is **R** the set of required lessons? Are there curriculum versions?
+3. By what criterion is **D** recorded: merely opening the lesson, watching to the end, or passing a quiz?
+4. If a lesson is removed from `U`, is its completion status in `D` removed as well?
+5. When multiple devices update concurrently, does data union actually preserve the completion rules?
 
-**Toán học giải quyết phép tính một khi tập đã xác định; đặc tả giải quyết ý nghĩa và chất lượng của các tập đầu vào.**
+**Mathematics handles the computation once the sets are defined; the specification handles the meaning and quality of the input sets.**
 
-## 13. Triển khai bằng `set` và `frozenset` trong Python
+## 13. Implementation with `set` and `frozenset` in Python
 
-Python hỗ trợ kiểu `set` cho tập có thể thay đổi và `frozenset` cho tập bất biến. Đoạn dưới đây minh họa cách chuyển trực tiếp các ký hiệu toán học sang mã nguồn:
+Python provides the `set` type for mutable sets and `frozenset` for immutable sets. The snippet below illustrates how mathematical notation translates directly to code:
 
 ```python
 universe = {"cs-01", "cs-02", "db-01", "net-01", "logic-01"}
 required = {"cs-01", "cs-02", "logic-01"}
 completed = {"cs-01", "db-01", "logic-01"}
 
-assert required - completed == {"cs-02"}        # Hiệu
-assert required & completed == {"cs-01", "logic-01"}  # Giao
+assert required - completed == {"cs-02"}        # Difference
+assert required & completed == {"cs-01", "logic-01"}  # Intersection
 assert required | completed == {
     "cs-01", "cs-02", "logic-01", "db-01"
-}  # Hợp
-assert required ^ completed == {"cs-02", "db-01"}  # Hiệu đối xứng
-assert (required <= completed) is False           # Chưa đủ bài bắt buộc
+}  # Union
+assert required ^ completed == {"cs-02", "db-01"}  # Symmetric difference
+assert (required <= completed) is False           # Not all required lessons done
 assert required.issubset(completed) is False
 assert "cs-01" in completed
 
@@ -560,30 +560,30 @@ not_completed = universe - completed
 assert not_completed == {"cs-02", "net-01"}
 ```
 
-**Lưu ý cách viết `<=` trong Python:** `required <= completed` thực hiện kiểm tra tập con khi cả hai là tập. Khi kết hợp với `is False`, cần **đặt ngoặc** quanh biểu thức tập con để tránh cú pháp so sánh nối chuỗi của Python; có thể dùng `not (required <= completed)`. Các phép kiểm tra rõ ràng là:
+**Note on writing `<=` in Python:** `required <= completed` checks subset inclusion when both operands are sets. When combined with `is False`, you must **parenthesize** the subset expression to avoid Python's chained comparison syntax; alternatively, use `not (required <= completed)`. Explicit checks are:
 
 ```python
 assert (required <= completed) is False
-assert (required < universe) is True  # Tập con thực sự
+assert (required < universe) is True  # Proper subset
 assert required.isdisjoint({"optional-01"}) is True
 ```
 
-Các phép tương ứng:
+Corresponding operations:
 
-| Toán học | Python | Ý nghĩa |
+| Mathematics | Python | Meaning |
 | --- | --- | --- |
-| `x ∈ A` | `x in a` | Kiểm tra phần tử. |
-| `A ⊆ B` | `a <= b` hoặc `a.issubset(b)` | Tập con. |
-| `A ⊊ B` | `a < b` | Tập con thực sự. |
-| `A ∪ B` | `a.union(b)` | Hợp. |
-| `A ∩ B` | `a & b` | Giao. |
-| `A \ B` | `a - b` | Hiệu. |
-| `A △ B` | `a ^ b` | Hiệu đối xứng. |
-| `A ∩ B = ∅` | `a.isdisjoint(b)` | Không có phần tử chung. |
+| `x ∈ A` | `x in a` | Membership check. |
+| `A ⊆ B` | `a <= b` or `a.issubset(b)` | Subset. |
+| `A ⊊ B` | `a < b` | Proper subset. |
+| `A ∪ B` | `a.union(b)` | Union. |
+| `A ∩ B` | `a & b` | Intersection. |
+| `A \ B` | `a - b` | Difference. |
+| `A △ B` | `a ^ b` | Symmetric difference. |
+| `A ∩ B = ∅` | `a.isdisjoint(b)` | No common elements. |
 
-Trong Python, có thể dùng toán tử **`|`** thay cho phương thức `union` như ví dụ đầu mục. Toán tử này không liên quan đến dấu `|A|` chỉ số phần tử trong ký hiệu toán học.
+In Python, you can use the **`|`** operator instead of the `union` method as shown in the first example. This operator is unrelated to the `|A|` cardinality bars in mathematical notation.
 
-### 13.1. Một hàm tạo báo cáo tiến độ có hợp đồng rõ
+### 13.1. A Progress-Report Function with a Clear Contract
 
 ```python
 def progress_report(
@@ -591,26 +591,26 @@ def progress_report(
     required: frozenset[str],
     completed: frozenset[str],
 ) -> dict[str, object]:
-    """Tóm tắt tiến độ trong một khóa học."""
+    """Summarize progress within a course."""
     for name, values in (
         ("catalog", catalog),
         ("required", required),
         ("completed", completed),
     ):
         if not isinstance(values, frozenset):
-            raise TypeError(f"{name} phải là frozenset")
+            raise TypeError(f"{name} must be a frozenset")
         if any(
             not isinstance(item, str)
             or not item
             or item != item.strip()
             for item in values
         ):
-            raise ValueError(f"{name} chứa mã không hợp lệ")
+            raise ValueError(f"{name} contains an invalid ID")
 
     if not required <= catalog:
-        raise ValueError("required phải là tập con của catalog")
+        raise ValueError("required must be a subset of catalog")
     if not completed <= catalog:
-        raise ValueError("completed phải là tập con của catalog")
+        raise ValueError("completed must be a subset of catalog")
 
     missing = required - completed
     return {
@@ -618,7 +618,7 @@ def progress_report(
         "completed_required": required & completed,
         "optional_completed": completed - required,
         "unfinished": catalog - completed,
-        # Chính sách minh họa: bắt buộc có ít nhất một bài yêu cầu.
+        # Illustrative policy: at least one required lesson must exist.
         "finished_required": bool(required) and not missing,
     }
 
@@ -640,9 +640,9 @@ assert progress_report(catalog, required, frozenset(done))[
 ] is True
 ```
 
-Ở đây, `frozenset` giúp hàm không thay đổi trực tiếp các tập đầu vào. Dù bất biến, chúng vẫn hỗ trợ các phép toán tạo tập mới; ví dụ phép trừ hai `frozenset` trả về một `frozenset`. So sánh với tập `set` thường vẫn hoạt động theo **nội dung phần tử**, không theo thứ tự.
+Here, `frozenset` prevents the function from mutating the input sets directly. Despite being immutable, they still support operations that produce new sets; for example, subtracting two `frozenset` objects returns a `frozenset`. Equality comparisons with regular `set` objects still work by **element content**, regardless of order.
 
-**Trường hợp cần phân biệt:** `set()` là tập rỗng trong Python; biểu thức `{}` lại tạo một **từ điển rỗng** (`dict`). Viết:
+**Important distinction:** `set()` creates an empty set in Python; the literal `{}` creates an **empty dictionary** (`dict`). Write:
 
 ```python
 empty_set = set()
@@ -651,26 +651,26 @@ assert isinstance(empty_set, set)
 assert isinstance(empty_dict, dict)
 ```
 
-### 13.2. Điều kiện về phần tử và mã định danh
+### 13.2. Requirements on Elements and Identifiers
 
-Các phần tử của `set` trong Python phải **hashable** — có giá trị băm ổn định phù hợp với quy tắc bằng nhau khi nằm trong tập. Chuỗi, số nguyên, tuple gồm các phần tử hashable và `frozenset` có thể dùng làm phần tử. Một `list` hoặc `set` có thể thay đổi không thể đặt trực tiếp vào `set`:
+Elements of a Python `set` must be **hashable** — having a stable hash value consistent with equality while stored in the set. Strings, integers, tuples of hashable elements, and `frozenset` objects can be used as elements. A mutable `list` or `set` cannot be placed directly into a `set`:
 
 ```python
 ids = {"sv-01", "sv-02"}
-ids.add("sv-03")            # Thêm phần tử.
-ids.discard("sv-00")        # Không có cũng không phát sinh KeyError.
+ids.add("sv-03")            # Add an element.
+ids.discard("sv-00")        # Does not raise KeyError if absent.
 
 pairs = {("sv-01", "cs-01"), ("sv-02", "cs-01")}
 groups = {frozenset({"sv-01", "sv-02"})}
 ```
 
-Trong các hệ thống, ID `"SV-01"` và `"sv-01"` là hai chuỗi khác nhau nếu không có quy tắc chuẩn hóa. Khi dùng tập để khử trùng, **quy tắc bằng nhau của phần tử chính là quy tắc nhận diện “trùng”**; cần thống nhất chữ hoa/thường, khoảng trắng và định dạng ID trước khi đếm hay so sánh.
+In real systems, the IDs `"SV-01"` and `"sv-01"` are two different strings unless a normalization rule is applied. When using a set for deduplication, **element equality is the rule for recognizing "duplicates"**; casing, whitespace, and ID formatting must be standardized before counting or comparing.
 
-### 13.3. Tập không giữ thứ tự có ý nghĩa nghiệp vụ
+### 13.3. Sets Do Not Preserve Business-Meaningful Order
 
-Không nên dựa vào thứ tự duyệt `set` để quyết định ai “đến trước” hoặc bài nào “nên học trước”. Trong Python, thứ tự của `set` không được bảo đảm như một hợp đồng API; kết quả có thể khác theo dữ liệu hoặc phiên chạy.
+Do not rely on `set` iteration order to decide who "came first" or which lesson "should be taken first". In Python, `set` ordering is not guaranteed as an API contract; results can vary across data or runs.
 
-Nếu cần xuất kết quả ổn định:
+If stable output is needed:
 
 ```python
 missing = {"cs-02", "logic-01", "net-01"}
@@ -678,54 +678,54 @@ ordered = sorted(missing)
 assert ordered == ["cs-02", "logic-01", "net-01"]
 ```
 
-Nếu cần lưu cả **thứ tự lẫn tính duy nhất**, hãy chọn cấu trúc dữ liệu và thuật toán phù hợp; không suy luận rằng tập hợp toán học tự mang thông tin thứ tự.
+If you need to store both **order and uniqueness**, choose an appropriate data structure and algorithm; do not assume a mathematical set inherently carries ordering information.
 
-## 14. Độ phức tạp và lựa chọn cấu trúc dữ liệu
+## 14. Complexity and Data Structure Selection
 
-Toán học tập hợp mô tả **kết quả**, còn độ phức tạp thuật toán phụ thuộc **cách biểu diễn và hiện thực hóa**. Python `set` thường dùng bảng băm. Đặt `a = |A|`, `b = |B|`. Với giả định phép băm, so sánh khóa có chi phí trung bình hằng số và bảng băm hoạt động bình thường:
+Set mathematics describes **results**, whereas algorithmic complexity depends on **representation and implementation**. Python's `set` typically uses a hash table. Let `a = |A|` and `b = |B|`. Assuming hashing and key comparison have constant average cost and the hash table behaves normally:
 
-| Thao tác trên Python `set` | Thời gian trung bình ước lượng |
+| Operation on Python `set` | Estimated average time |
 | --- | --- |
 | `x in A` | `O(1)` |
 | `A.add(x)`, `A.discard(x)` | `O(1)` |
 | `A.union(B)` | `O(a + b)` |
-| `A & B` | `O(min(a, b))` trung bình, nếu tối ưu duyệt tập nhỏ |
-| `A - B` | Thường `O(a)` với tra cứu nhanh trong B; có thể phụ thuộc cách cài đặt và kích thước |
-| `A <= B` | `O(a)` trung bình, có thể dừng sớm |
-| `sorted(A)` | `O(a log a)` với phép so sánh có chi phí phù hợp |
+| `A & B` | `O(min(a, b))` average, when optimized to iterate over the smaller set |
+| `A - B` | Typically `O(a)` with fast lookup in `B`; may depend on implementation and sizes |
+| `A <= B` | `O(a)` average, can short-circuit early |
+| `sorted(A)` | `O(a log a)` with appropriately bounded comparison cost |
 
-Đây là **ước lượng thuật toán trung bình**, không phải cam kết thời gian chạy của mọi hệ thống. Trường hợp va chạm băm bất lợi, khóa có độ dài lớn, giới hạn bộ nhớ hoặc triển khai khác có thể làm thời gian thay đổi. Ngoài ra, các phép tạo tập mới thường cần **bộ nhớ để lưu kết quả**, chứ không chỉ thời gian tính.
+These are **average algorithmic estimates**, not runtime guarantees for every system. Unfavorable hash collisions, long keys, memory limits, or alternative implementations can change timings. Furthermore, operations creating new sets generally require **memory to store the result**, not just computation time.
 
-### 14.1. Tại sao tập thích hợp để kiểm tra thuộc?
+### 14.1. Why Are Sets Well Suited for Membership Testing?
 
-Giả sử cần kiểm tra một ID có nằm trong một triệu ID phân biệt hay không:
+Suppose you need to check whether an ID belongs to one million distinct IDs:
 
-- Một danh sách chưa sắp xếp có thể phải duyệt nhiều phần tử, tối đa `O(n)`.
-- Tập dựa trên bảng băm có thể kiểm tra trung bình gần `O(1)` sau khi tập được xây dựng.
+- An unsorted list may have to scan many elements, up to `O(n)`.
+- A hash-table-backed set can check membership in roughly `O(1)` average time once built.
 
-Đổi lại, tạo tập cần thời gian `O(n)` trung bình và tốn thêm bộ nhớ. Nếu chỉ kiểm tra **một lần** trên danh sách rất nhỏ, chuyển sang tập có thể không đem lại lợi ích. Nếu kiểm tra lặp đi lặp lại nhiều lần, chi phí xây dựng thường có thể được bù lại.
+In exchange, building the set takes `O(n)` average time and extra memory. If you only check **once** on a very small list, converting to a set may offer no benefit. If you check repeatedly many times, the build cost can usually be amortized.
 
-### 14.2. Không nhầm độ phức tạp với số phép toán viết trong mã
+### 14.2. Do Not Confuse Complexity with Operator Character Count
 
-Biểu thức `A & B` trông như một toán tử đơn, nhưng hệ thống phải duyệt và tra cứu các phần tử. Tương tự, viết `R <= D` chỉ là một dòng code nhưng không có nghĩa kiểm tra tập con được thực hiện bằng đúng một bước máy.
+The expression `A & B` looks like a single operator, yet the system must iterate through and look up elements. Likewise, writing `R <= D` is a single line of code, which does not mean the subset check executes in a single machine step.
 
-Khi đánh giá hiệu năng, cần xác định số phần tử, kích thước khóa, số lần truy vấn, bộ nhớ và nơi lưu dữ liệu. Một phép toán tập hợp trong RAM có hành vi rất khác phép truy vấn cùng ý tưởng trên dữ liệu phân tán.
+When evaluating performance, identify the element count, key size, query count, memory usage, and where data resides. A set operation in RAM behaves very differently from querying the same concept over distributed data.
 
-## 15. Tập hợp trong cơ sở dữ liệu và hệ thống thực
+## 15. Sets in Databases and Real Systems
 
-### 15.1. Phép toán tập và dữ liệu quan hệ
+### 15.1. Set Operations and Relational Data
 
-Một quan hệ có thể được nhìn như **tập các bộ giá trị**. Ví dụ bảng ghi các cặp `(student_id, lesson_id)` đã hoàn thành là một tập con của:
+A relation can be viewed as a **set of tuples**. For example, a table recording completed `(student_id, lesson_id)` pairs is a subset of:
 
 ```text
 Students × Lessons
 ```
 
-Ta có thể xem **tập học viên đã hoàn thành bài cs-01** bằng cách lọc những hàng có `lesson_id = "cs-01"`. Muốn tìm học viên đã hoàn thành **cả hai** bài cs-01 và db-01, về ý tưởng là lấy **giao** của hai tập ID.
+We can view the **set of learners who completed lesson cs-01** by filtering rows with `lesson_id = "cs-01"`. To find learners who completed **both** cs-01 and db-01, conceptually we take the **intersection** of two ID sets.
 
-Các hệ quản trị SQL có các phép gần với đại số tập hợp, nhưng cần cẩn trọng với **ngữ nghĩa đa tập**: câu lệnh SQL thông thường có thể trả về các hàng **trùng lặp**, trừ khi có ràng buộc duy nhất hoặc dùng `DISTINCT`/toán tử có quy tắc loại trùng rõ ràng.
+SQL engines provide operations close to set algebra, but care is required with **multiset (bag) semantics**: ordinary SQL queries can return **duplicate rows** unless there is a uniqueness constraint or `DISTINCT` / an operator with explicit deduplication rules is used.
 
-Ví dụ ý tưởng tìm ID học viên duy nhất hoàn thành một trong hai bài:
+Conceptual example finding distinct learner IDs who completed either lesson:
 
 ```sql
 SELECT DISTINCT student_id
@@ -733,164 +733,164 @@ FROM completions
 WHERE lesson_id IN ('cs-01', 'db-01');
 ```
 
-Kết quả biểu diễn tập hợp ID, nhưng hiệu quả và tính chính xác còn phụ thuộc vào dữ liệu nguồn, ràng buộc khóa, tính đồng bộ và cách so sánh chuỗi của hệ quản trị.
+The result represents a set of IDs, though efficiency and accuracy also depend on source data, key constraints, concurrency, and the engine's string comparison rules.
 
-### 15.2. SQL `NULL` và logic ba giá trị
+### 15.2. SQL `NULL` and Three-Valued Logic
 
-Đại số tập hợp cơ bản giả định một phần tử có thể được xác định là thuộc hoặc không thuộc tập. Trong SQL, giá trị `NULL` biểu diễn dữ liệu thiếu hoặc không xác định, và phép so sánh với `NULL` có thể cho kết quả **UNKNOWN**. Vì vậy, một số biểu thức SQL với `NOT IN` có thể cho kết quả khác mong đợi nếu tập con chứa `NULL`.
+Basic set algebra assumes an element can be definitively classified as in or not in a set. In SQL, `NULL` represents missing or unknown data, and comparing against `NULL` can yield **UNKNOWN**. Consequently, certain SQL expressions using `NOT IN` can produce unexpected results if a subquery returns `NULL`.
 
-Khi dịch `A \ B` thành truy vấn, cần đặc tả cách xử lý ID thiếu hoặc `NULL` và chọn cách truy vấn tương ứng (chẳng hạn `NOT EXISTS` với điều kiện nối được xác định rõ). Không nên coi các toán tử SQL là bản sao hoàn toàn của tập hợp toán học trong mọi tình huống.
+When translating `A \ B` into a query, specify how missing IDs or `NULL` values should be handled and choose the corresponding query form (such as `NOT EXISTS` with well-defined join conditions). Do not treat SQL operators as exact replicas of mathematical set operations in every situation.
 
-### 15.3. Mạng và dữ liệu đồng thời
+### 15.3. Networks and Concurrent Data
 
-Khi hai tiến trình cùng thêm một học viên vào danh sách, kết quả “mỗi ID xuất hiện một lần” cần được bảo đảm ở **nguồn dữ liệu chung**. Dùng một `set` trong một tiến trình không ngăn tiến trình khác ghi trùng vào cơ sở dữ liệu.
+When two processes concurrently add a learner to a list, guaranteeing "each ID appears once" must be enforced at the **shared data source**. Using a `set` inside a single process does not prevent another process from writing duplicates to the database.
 
-Tương tự, nếu tập `Required` được đọc từ phiên bản chương trình học cũ, còn tập `Completed` được đọc từ phiên bản mới, biểu thức `Required ⊆ Completed` có thể tính **đúng về mặt toán học** nhưng dẫn tới quyết định nghiệp vụ sai. Cần xác định phiên bản, thời điểm quan sát và quy tắc nhất quán khi dùng dữ liệu thực.
+Similarly, if the `Required` set is read from an old curriculum version while `Completed` is read from a new version, `Required ⊆ Completed` may evaluate **mathematically correctly** yet lead to the wrong business decision. Versioning, observation timestamps, and consistency rules must be defined when working with live data.
 
-**Phép tập hợp là công cụ mô tả quy tắc; lưu trữ, giao tiếp và đồng bộ là điều kiện để dữ liệu đầu vào phản ánh đúng thực tế.**
+**Set operations are tools for specifying rules; storage, communication, and synchronization are the conditions ensuring input data reflects reality.**
 
-## 16. Những nhầm lẫn cần tránh
+## 16. Pitfalls to Avoid
 
-| Nhầm lẫn | Vì sao sai | Sửa cách hiểu |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| `x ∈ A` giống `{x} ⊆ A` về đối tượng | Hai vế là hai quan hệ khác nhau, dù có thể cùng đúng. | `∈` xét một phần tử; `⊆` xét hai tập. |
-| `A ⊆ B` nghĩa là A nhỏ hơn B | Tập con cho phép bằng nhau. | Dùng `A ⊊ B` nếu muốn tập con thực sự. |
-| `∅` và `{∅}` là một | Tập thứ hai chứa một phần tử là tập rỗng. | Số phần tử: `card(∅)=0`; `card({∅})=1`. |
-| Phần bù có nghĩa khi không xác định vũ trụ | Phần tử “không thuộc A” còn phụ thuộc miền đang xét. | Chọn U rồi dùng `U \ A`. |
-| `A \ B = B \ A` | Hiệu là phép có hướng. | Tính rõ từng bên hoặc dùng hiệu đối xứng nếu muốn cả hai hướng. |
-| `card(A ∪ B) = card(A) + card(B)` luôn đúng | Phần chung bị đếm hai lần. | Trừ `card(A ∩ B)`. |
-| “Hoặc” luôn nghĩa là đúng một phía | Trong logic/tập hợp, hợp dùng hoặc bao hàm. | Muốn đúng một phía, dùng `A △ B`. |
-| Lấy tập sẽ giữ nguyên số lần lặp và thứ tự | Tập bỏ bản sao và không có thứ tự logic. | Dùng danh sách/đa tập nếu cần đếm lặp hoặc thứ tự. |
-| `R = ∅` thì `R ⊆ D` sai | Tập rỗng là tập con của mọi tập. | Thêm `R ≠ ∅` nếu nghiệp vụ yêu cầu. |
-| Toán tử tập hợp Python chạy `O(1)` vì chỉ viết một ký tự | Toán tử phải duyệt và tra cứu các phần tử. | Phân tích theo `card(A)` và `card(B)`. |
-| SQL luôn loại trùng như tập toán học | Kết quả SQL có thể là đa tập. | Dùng khóa duy nhất/`DISTINCT` khi cần và xét `NULL`. |
+| `x ∈ A` is the same object-level statement as `{x} ⊆ A` | They are two different relations, even when both are true. | `∈` tests an element; `⊆` relates two sets. |
+| `A ⊆ B` means A is strictly smaller than B | Subset allows equality. | Use `A ⊊ B` when a proper subset is meant. |
+| `∅` and `{∅}` are the same | The second contains one element, which is the empty set. | Cardinalities: `card(∅)=0`; `card({∅})=1`. |
+| Complement is meaningful without specifying a universe | "Not in A" depends on the domain under consideration. | Choose `U`, then use `U \ A`. |
+| `A \ B = B \ A` | Set difference is directional. | Compute each side explicitly or use symmetric difference if both directions are needed. |
+| `card(A ∪ B) = card(A) + card(B)` always holds | The shared part is counted twice. | Subtract `card(A ∩ B)`. |
+| "Or" always means exactly one side | In logic/sets, union uses inclusive or. | For exactly one side, use `A △ B`. |
+| Using a set preserves duplicate counts and order | Sets drop duplicates and have no logical order. | Use lists/multisets when counts or order matter. |
+| If `R = ∅`, then `R ⊆ D` is false | The empty set is a subset of every set. | Add `R ≠ ∅` if business rules require it. |
+| Python set operators run in `O(1)` because they are single characters | Operators must iterate and look up elements. | Analyze in terms of `card(A)` and `card(B)`. |
+| SQL always deduplicates like mathematical sets | SQL results can be multisets. | Use unique keys/`DISTINCT` when needed and account for `NULL`. |
 
-## 17. Bài tập có đáp án tham khảo
+## 17. Practice Exercises with Reference Answers
 
-### Bài 1 — Tập con và tập rỗng
+### Exercise 1 — Subsets and the Empty Set
 
-**Đề:** Cho `A = {1, 2}`, `B = {1, 2, 3}`. Xác định đúng/sai: `A ∈ B`, `A ⊆ B`, `A ⊊ B`, `∅ ⊆ A`, `∅ ∈ A`.
+**Problem:** Given `A = {1, 2}`, `B = {1, 2, 3}`. Determine true/false: `A ∈ B`, `A ⊆ B`, `A ⊊ B`, `∅ ⊆ A`, `∅ ∈ A`.
 
-**Đáp án:**
+**Answer:**
 
-| Phát biểu | Đúng/sai | Giải thích |
+| Statement | True/False | Explanation |
 | --- | --- | --- |
-| `A ∈ B` | Sai | Phần tử của B là các số 1, 2, 3; không chứa tập A. |
-| `A ⊆ B` | Đúng | Cả 1 và 2 đều thuộc B. |
-| `A ⊊ B` | Đúng | A là tập con và A khác B. |
-| `∅ ⊆ A` | Đúng | Tập rỗng là tập con của mọi tập. |
-| `∅ ∈ A` | Sai | A không chứa tập rỗng làm phần tử. |
+| `A ∈ B` | False | Elements of B are the numbers 1, 2, 3; B does not contain set A. |
+| `A ⊆ B` | True | Both 1 and 2 belong to B. |
+| `A ⊊ B` | True | A is a subset of B and A ≠ B. |
+| `∅ ⊆ A` | True | The empty set is a subset of every set. |
+| `∅ ∈ A` | False | A does not contain the empty set as an element. |
 
-### Bài 2 — Thực hiện các phép toán
+### Exercise 2 — Performing Set Operations
 
-**Đề:** Với `U = {1, 2, 3, 4, 5, 6}`, `A = {1, 3, 5}`, `B = {3, 4, 5}`, hãy tính `A ∪ B`, `A ∩ B`, `A \ B`, `B \ A`, `Aᶜ` và `A △ B`.
+**Problem:** With `U = {1, 2, 3, 4, 5, 6}`, `A = {1, 3, 5}`, `B = {3, 4, 5}`, compute `A ∪ B`, `A ∩ B`, `A \ B`, `B \ A`, `Aᶜ`, and `A △ B`.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 A ∪ B = {1, 3, 4, 5}
 A ∩ B = {3, 5}
 A \ B = {1}
 B \ A = {4}
-Aᶜ    = {2, 4, 6}   (theo U đã cho)
+Aᶜ    = {2, 4, 6}   (with respect to the given U)
 A △ B = {1, 4}
 ```
 
-### Bài 3 — Kiểm tra luật De Morgan
+### Exercise 3 — Verifying De Morgan's Law
 
-**Đề:** Với `U={a,b,c,d}`, `A={a,c}` và `B={b,c}`, xác minh `(A ∪ B)ᶜ = Aᶜ ∩ Bᶜ`.
+**Problem:** With `U={a,b,c,d}`, `A={a,c}`, and `B={b,c}`, verify `(A ∪ B)ᶜ = Aᶜ ∩ Bᶜ`.
 
-**Đáp án:** `A ∪ B = {a,b,c}` nên phần bù là `{d}`. Trong khi `Aᶜ = {b,d}`, `Bᶜ = {a,d}`, giao hai phần bù cũng là `{d}`.
+**Answer:** `A ∪ B = {a,b,c}`, so its complement is `{d}`. Meanwhile `Aᶜ = {b,d}` and `Bᶜ = {a,d}`, whose intersection is also `{d}`.
 
-### Bài 4 — Khảo sát hai nhóm
+### Exercise 4 — Two-Group Survey
 
-**Đề:** Có 120 học viên. 68 người tham gia nhóm Python, 55 người tham gia nhóm cơ sở dữ liệu, 27 người tham gia cả hai. Hỏi có bao nhiêu người tham gia ít nhất một nhóm, chỉ tham gia Python, chỉ tham gia cơ sở dữ liệu và không tham gia nhóm nào?
+**Problem:** There are 120 learners. 68 join the Python group, 55 join the databases group, and 27 join both. How many join at least one group, only Python, only databases, and neither group?
 
-**Đáp án:**
+**Answer:**
 
 ```text
-Ít nhất một nhóm: 68 + 55 - 27 = 96
-Chỉ Python:       68 - 27 = 41
-Chỉ cơ sở dữ liệu:55 - 27 = 28
-Không nhóm nào:   120 - 96 = 24
+At least one group: 68 + 55 - 27 = 96
+Only Python:        68 - 27 = 41
+Only databases:     55 - 27 = 28
+Neither group:      120 - 96 = 24
 ```
 
-Kiểm tra: `41 + 27 + 28 + 24 = 120`.
+Check: `41 + 27 + 28 + 24 = 120`.
 
-### Bài 5 — Tập lũy thừa và tích Descartes
+### Exercise 5 — Power Set and Cartesian Product
 
-**Đề:** Cho `A = {x, y, z}` và `B = {1, 2}`. Có bao nhiêu tập con của A? Có bao nhiêu cặp trong `A × B`? Liệt kê tất cả cặp của tích Descartes.
+**Problem:** Given `A = {x, y, z}` and `B = {1, 2}`. How many subsets does `A` have? How many pairs are in `A × B`? List all pairs of the Cartesian product.
 
-**Đáp án:** `|𝒫(A)| = 2³ = 8`; `|A × B| = 3 × 2 = 6`. Sáu cặp là `(x,1)`, `(x,2)`, `(y,1)`, `(y,2)`, `(z,1)` và `(z,2)`.
+**Answer:** `|𝒫(A)| = 2³ = 8`; `|A × B| = 3 × 2 = 6`. The six pairs are `(x,1)`, `(x,2)`, `(y,1)`, `(y,2)`, `(z,1)`, and `(z,2)`.
 
-### Bài 6 — Đặc tả điều kiện hoàn thành
+### Exercise 6 — Specifying a Completion Condition
 
-**Đề:** Chính sách của một khóa học: “Học viên chỉ đủ điều kiện thi khi có ít nhất một bài bắt buộc và đã hoàn thành **tất cả** bài bắt buộc”. Dùng tập R (bắt buộc) và D (đã hoàn thành) để viết công thức. Nêu kết quả nếu `R = ∅` hoặc `R = {a,b}`, `D = {a,c}`.
+**Problem:** A course policy states: "A learner is eligible for the exam only when there is at least one required lesson and they have completed **all** required lessons." Use sets `R` (required) and `D` (completed) to write the formula. Give the result if `R = ∅`, or if `R = {a,b}` and `D = {a,c}`.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 Eligible ⇔ (R ≠ ∅) ∧ (R ⊆ D)
 ```
 
-Với `R=∅`, vế `R≠∅` sai nên không đủ điều kiện. Với `R={a,b}` và `D={a,c}`, `b∉D` nên `R⊈D`, không đủ điều kiện; bài bắt buộc còn thiếu là `R\D={b}`.
+With `R=∅`, the `R≠∅` clause is false, so not eligible. With `R={a,b}` and `D={a,c}`, `b∉D` so `R⊈D`, not eligible; the missing required lesson is `R\D={b}`.
 
-### Bài 7 — So sánh hai bản dữ liệu
+### Exercise 7 — Comparing Two Data Snapshots
 
-**Đề:** Bản dữ liệu cũ có tập ID `Old={a,b,c,d}`; bản mới có `New={b,c,e}`. Hãy tìm ID mới, ID bị xóa, ID giữ nguyên và ID thay đổi trạng thái có mặt/vắng mặt giữa hai bản.
+**Problem:** The old dataset has ID set `Old={a,b,c,d}`; the new one has `New={b,c,e}`. Find the new IDs, deleted IDs, retained IDs, and IDs whose presence/absence status changed between the two snapshots.
 
-**Đáp án:**
+**Answer:**
 
 ```text
-Mới:      New \ Old = {e}
-Đã xóa:   Old \ New = {a,d}
-Giữ lại:  Old ∩ New = {b,c}
-Thay đổi: Old △ New = {a,d,e}
+New:      New \ Old = {e}
+Deleted:  Old \ New = {a,d}
+Retained: Old ∩ New = {b,c}
+Changed:  Old △ New = {a,d,e}
 ```
 
-Đây chỉ so sánh **sự có mặt của ID**, chưa phát hiện được một bản ghi giữ nguyên ID nhưng thay đổi trường dữ liệu bên trong. Khi cần so sánh nội dung, phải định nghĩa rõ đối tượng phần tử hoặc dùng cách so sánh bản ghi phù hợp.
+This only compares **ID presence**; it does not detect a record whose ID stayed the same while its internal fields changed. When content comparison is needed, the element type or record comparison method must be clearly defined.
 
-### Bài 8 — Suy luận tập con
+### Exercise 8 — Subset Reasoning
 
-**Đề:** Cho `A ⊆ B` và `B ∩ C = ∅`. Có thể suy ra `A ∩ C = ∅` không?
+**Problem:** Given `A ⊆ B` and `B ∩ C = ∅`. Can we deduce `A ∩ C = ∅`?
 
-**Đáp án:** **Có.** Nếu tồn tại `x ∈ A ∩ C` thì `x∈A`, suy ra `x∈B` vì `A⊆B`. Đồng thời `x∈C`, vậy `x∈B∩C`, trái với `B∩C=∅`. Do đó không tồn tại phần tử chung của A và C.
+**Answer:** **Yes.** If there existed `x ∈ A ∩ C`, then `x ∈ A`, which implies `x ∈ B` since `A ⊆ B`. At the same time `x ∈ C`, so `x ∈ B ∩ C`, contradicting `B ∩ C = ∅`. Therefore no common element exists between `A` and `C`.
 
-## 18. Cách tự kiểm khi gặp một bài toán về tập hợp
+## 18. Self-Check Checklist for Set Problems
 
-Khi cần phân tích bài toán dùng tập hợp, hãy tự hỏi:
+When analyzing a problem using sets, ask yourself:
 
-1. **Phần tử là đối tượng gì?** Mã bài, học viên, sự kiện hay cặp có thứ tự? Hai đối tượng được coi là bằng nhau khi nào?
-2. **Miền xét U là gì?** Phần bù, “tất cả” và “chưa có” đang giới hạn ở đâu?
-3. **Dữ liệu có lặp hay có thứ tự không?** Nếu có, việc chuyển sang tập có làm mất thông tin quan trọng?
-4. **Câu hỏi cần toán tử nào?** Hoặc → hợp; đồng thời → giao; chỉ trong A → hiệu; đúng một bên → hiệu đối xứng.
-5. **Bài toán hỏi về phần tử hay tập con?** `x ∈ A` khác `A ⊆ B`.
-6. **Có trường hợp biên rỗng không?** Đặc biệt với kiểm tra “mọi phần tử” và điều kiện hoàn thành.
-7. **Có đang đếm trùng không?** Dùng nguyên lý cộng trừ khi các nhóm chồng lấp.
-8. **Có cần thứ tự, hiệu năng, đồng bộ dữ liệu không?** Toán tử tập hợp nêu kết quả logic; cách triển khai phải đáp ứng giới hạn hệ thống.
+1. **What are the elements?** Lesson IDs, learners, events, or ordered pairs? When are two objects considered equal?
+2. **What is the universe U?** Within what domain are complements, "all", and "not yet" bounded?
+3. **Does the data have duplicates or order?** If so, does converting to a set lose important information?
+4. **Which operator does the question call for?** Or → union; both → intersection; only in A → difference; exactly one side → symmetric difference.
+5. **Is the question about an element or a subset?** `x ∈ A` differs from `A ⊆ B`.
+6. **Are there empty edge cases?** Especially for "all elements" checks and completion conditions.
+7. **Is there double-counting?** Use inclusion–exclusion when groups overlap.
+8. **Are ordering, performance, or data synchronization needed?** Set operators specify the logical result; the implementation must satisfy system constraints.
 
-### Bảng công thức nhanh
+### Quick Formula Table
 
-Trong bảng sau, `card(A)` là cách viết thay thế cho lực lượng `|A|` để công thức trong ô bảng dễ đọc.
+In the following table, `card(A)` is an alternative notation for cardinality `|A|` to make formulas inside table cells easier to read.
 
-| Khái niệm | Ký hiệu |
+| Concept | Notation |
 | --- | --- |
-| Phần tử | `x ∈ A` |
-| Tập con | `A ⊆ B` |
-| Tập con thực sự | `A ⊊ B` |
-| Bằng nhau | `A ⊆ B` và `B ⊆ A` |
-| Hợp | `A ∪ B` |
-| Giao | `A ∩ B` |
-| Hiệu | `A \ B` |
-| Phần bù trong U | `Aᶜ = U \ A` |
-| Hiệu đối xứng | `A △ B = (A \ B) ∪ (B \ A)` |
-| Hai tập rời nhau | `A ∩ B = ∅` |
-| Đếm hợp hai tập hữu hạn | `card(A ∪ B) = card(A) + card(B) - card(A ∩ B)` |
-| Số tập con của A hữu hạn | `card(𝒫(A)) = 2^card(A)` |
-| Số cặp của tích Descartes hữu hạn | `card(A × B) = card(A) × card(B)` |
+| Element | `x ∈ A` |
+| Subset | `A ⊆ B` |
+| Proper subset | `A ⊊ B` |
+| Equality | `A ⊆ B` and `B ⊆ A` |
+| Union | `A ∪ B` |
+| Intersection | `A ∩ B` |
+| Difference | `A \ B` |
+| Complement in U | `Aᶜ = U \ A` |
+| Symmetric difference | `A △ B = (A \ B) ∪ (B \ A)` |
+| Two disjoint sets | `A ∩ B = ∅` |
+| Size of union of two finite sets | `card(A ∪ B) = card(A) + card(B) - card(A ∩ B)` |
+| Number of subsets of finite A | `card(𝒫(A)) = 2^card(A)` |
+| Number of pairs in finite Cartesian product | `card(A × B) = card(A) × card(B)` |
 
-## 19. Kết luận
+## 19. Conclusion
 
-Tập hợp giúp suy nghĩ về dữ liệu theo **tính thuộc**, **quan hệ bao hàm** và **các phép biến đổi có định nghĩa chính xác**. Quan hệ `∈` trả lời một đối tượng có thuộc tập hay không; `⊆` trả lời tất cả phần tử của một tập có nằm trong tập khác hay không. Hợp, giao, hiệu, phần bù và hiệu đối xứng biến những yêu cầu như “kết hợp”, “chung”, “còn thiếu”, “chưa có” và “khác nhau” thành công thức dễ kiểm tra.
+Sets let us reason about data through **membership**, **inclusion relations**, and **precisely defined transformations**. The relation `∈` answers whether an object belongs to a set; `⊆` answers whether all elements of one set lie in another. Union, intersection, difference, complement, and symmetric difference turn requirements like "combine", "common", "missing", "absent", and "different" into easily verifiable formulas.
 
-Những luật như De Morgan, đẳng thức tập con và nguyên lý cộng trừ giúp chứng minh tính đúng và đếm kết quả mà không dựa vào suy đoán. Khi hiện thực trong chương trình, hãy phân biệt **tập hợp toán học** với **cấu trúc dữ liệu cụ thể**: quy tắc về trùng lặp, thứ tự, độ phức tạp, định danh và sự nhất quán khi truy cập mạng/cơ sở dữ liệu quyết định cách kết quả được sử dụng an toàn trong thực tế.
+Laws such as De Morgan's laws, subset identities, and the inclusion–exclusion principle help prove correctness and count results without guessing. When implementing in code, distinguish **mathematical sets** from **concrete data structures**: rules on duplicates, ordering, complexity, identity, and consistency across networks or databases determine how results are used safely in practice.

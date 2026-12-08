@@ -1,182 +1,182 @@
-# Pointcut quá rộng hoặc phụ thuộc chi tiết dễ thay đổi
+# Overly Broad Pointcuts or Dependence on Fragile Details
 
-## 1. Vấn đề cốt lõi
+## 1. Core problem
 
-Trong **Aspect-Oriented Programming (AOP)**, *pointcut* xác định **join point nào** được lựa chọn để áp dụng *advice*. Một pointcut có thể được viết rất ngắn nhưng ảnh hưởng tới hàng trăm phương thức. Khi lựa chọn sai phạm vi, AOP có thể trở thành nguồn lỗi kín đáo: hành vi bổ sung xuất hiện ngoài dự kiến, bỏ sót điểm cần xử lý, chi phí tăng lên hoặc kết quả thay đổi sau một lần đổi tên package tưởng như vô hại.
+In **Aspect-Oriented Programming (AOP)**, a *pointcut* determines **which join points** are selected to apply *advice*. A pointcut can be written very concisely yet affect hundreds of methods. When the scope is chosen incorrectly, AOP can become a subtle source of bugs: extra behavior appears unexpectedly, required points are missed, overhead increases, or outcomes change after a seemingly harmless package rename.
 
-Có hai dạng sai lầm cần phân biệt:
+Two failure modes must be distinguished:
 
-1. **Quá rộng (overmatching):** pointcut khớp nhiều join point hơn ý định. Ví dụ, chỉ cần audit thao tác đặt hàng nhưng lại áp dụng ghi log cho mọi phương thức trong package nghiệp vụ, kể cả getter, kiểm tra nội bộ và thao tác nhạy cảm.
-2. **Phụ thuộc chi tiết dễ thay đổi (brittle matching):** pointcut xác định “đúng” hành vi bằng tên lớp, tên phương thức, vị trí file/package, kiểu tham số hoặc cách tổ chức code vốn không phải một phần của hợp đồng nghiệp vụ. Khi refactor, advice âm thầm biến mất hoặc áp dụng sang phương thức khác.
+1. **Overmatching:** the pointcut matches more join points than intended. For example, wanting only to audit order-placement operations but ending up applying logging to every method in the business package, including getters, internal checks, and sensitive operations.
+2. **Brittle matching (dependence on fragile details):** the pointcut identifies the "right" behavior via class name, method name, file/package location, parameter types, or code layout that is not part of the business contract. During refactoring, advice silently disappears or shifts to a different method.
 
-Cũng có lỗi đối xứng là **khớp quá hẹp (undermatching)**: pointcut chỉ nhận một số join point đáng lẽ phải được bảo vệ hoặc quan sát. Một pointcut tốt cần đồng thời có **độ bao phủ đúng** và **độ chọn lọc đúng**, không chỉ “có chạy” ở ví dụ đầu tiên.
+There is also the symmetric error of **undermatching**: the pointcut captures only some of the join points that ought to be protected or observed. A good pointcut must have both **accurate coverage** and **accurate selectivity**, not merely "work on the first example."
 
-Bài này bàn về **AOP nói chung**, minh họa cú pháp pointcut theo phong cách AspectJ khi cần thiết. Phạm vi join point hỗ trợ phụ thuộc công cụ weaving/interception cụ thể; không được giả định mọi hệ AOP đều cung cấp cùng bộ designator hoặc cùng cách áp dụng lời gọi nội bộ.
+This article discusses **AOP in general**, illustrating pointcut syntax in AspectJ style where needed. The range of supported join points depends on the specific weaving/interception tool; never assume every AOP system provides the same set of designators or handles internal calls identically.
 
-## 2. Khái niệm cần giữ tách biệt
+## 2. Concepts to keep separate
 
-- **Join point:** điểm trong quá trình thực thi mà mô hình AOP cho phép can thiệp; một số hệ thống hỗ trợ method execution, method call, field access, constructor, handler... tùy cơ chế.
-- **Pointcut:** điều kiện chọn một tập join point. Có thể gồm phần xác định tĩnh (kiểu, chữ ký, annotation) và điều kiện phụ thuộc ngữ cảnh runtime.
-- **Advice:** logic bổ sung trước, sau hoặc bao quanh join point đã chọn.
-- **Weaving/interception:** cách kết nối advice tới join point, chẳng hạn biến đổi bytecode khi build/nạp lớp hoặc chuyển lời gọi qua đối tượng trung gian.
-- **Shadow:** trong một số mô hình weaving, vị trí mã có thể trở thành join point khi chạy; việc một shadow được chọn hay không có thể được quyết định một phần ở build time.
+- **Join point:** a point during execution where the AOP model allows intervention; some systems support method execution, method call, field access, constructor, handler, etc., depending on the mechanism.
+- **Pointcut:** a predicate selecting a set of join points. It may include static selection (type, signature, annotation) and conditions depending on runtime context.
+- **Advice:** additional logic running before, after, or around selected join points.
+- **Weaving/interception:** how advice is connected to join points, such as bytecode transformation at build/class-load time or routing calls through an intermediary object.
+- **Shadow:** in some weaving models, a code location that can become a join point at runtime; whether a shadow is selected may be partially decided at build time.
 
-**Pointcut là hợp đồng chọn hành vi.** Hợp đồng ấy cần nói được “vì sao một join point thuộc phạm vi”, có ví dụ phản chứng và được kiểm thử khi codebase thay đổi.
+**A pointcut is a behavior-selection contract.** That contract must be able to state "why a join point is in scope," have counterexamples, and be tested as the codebase evolves.
 
-## 3. Vì sao pointcut quá rộng thường nguy hiểm?
+## 3. Why are overly broad pointcuts usually dangerous?
 
-### 3.1. Ví dụ đối chiếu
+### 3.1. Contrasting examples
 
-Giả sử chỉ muốn đo thời gian các thao tác nghiệp vụ cập nhật đơn hàng. Một biểu thức minh họa theo cú pháp AspectJ:
+Suppose we only want to measure the duration of business operations that update orders. An illustrative expression in AspectJ syntax:
 
 ```java
-// Quá rộng: mọi method execution trong package demo và các package con.
+// Too broad: every method execution in package demo and subpackages.
 pointcut almostEverything():
     execution(* demo..*.*(..));
 ```
 
-Đây là **mảnh cú pháp bên trong một aspect**, không phải chương trình Java độc lập. `execution` chọn method execution join point; `*` đại diện mẫu kiểu/tên phù hợp; `(..)` khớp danh sách tham số tùy ý; `demo..*` là mẫu kiểu trong package `demo` và các mức package con phù hợp. Cách khớp cụ thể phải được xác minh bằng công cụ AOP đang sử dụng.
+This is a **syntax fragment inside an aspect**, not a standalone Java program. `execution` selects method execution join points; `*` stands for matching type/name patterns; `(..)` matches an arbitrary parameter list; `demo..*` matches types in package `demo` and subpackages. Exact matching behavior must be verified against the AOP tool in use.
 
-Nếu package chứa `OrderService.place`, `OrderService.status`, `Inventory.read` và cả các helper, advice có thể chạy rất nhiều lần ngoài dự tính. Nếu pointcut được dùng để audit dữ liệu, một getter từng là “vô hại” cũng có thể làm lộ thông tin trong log hoặc tạo chi phí không cần thiết.
+If the package contains `OrderService.place`, `OrderService.status`, `Inventory.read`, and helpers, the advice may run many more times than expected. If the pointcut is used for data auditing, an otherwise "harmless" getter could expose information in logs or create unnecessary overhead.
 
-Một lựa chọn chọn lọc hơn:
+A more selective option:
 
 ```java
-// Hẹp theo chữ ký và ý định hiện tại:
+// Narrow to current signature and intent:
 pointcut placeOrder():
     execution(public void demo.order.OrderService.place(java.lang.String));
 ```
 
-Biểu thức này nhắm một thao tác cụ thể, nhưng đánh đổi bằng **phụ thuộc mạnh vào tên lớp và chữ ký**. Thay đổi tên phương thức, kiểu tham số hay chuyển nơi cài đặt có thể khiến pointcut không còn khớp. Nên coi đây là giải pháp hợp lý khi chữ ký ổn định và có test bảo vệ, không phải lựa chọn mặc định cho mọi concern.
+This expression targets one specific operation, trading off for **strong coupling to class name and signature**. Changing the method name, parameter type, or moving the implementation can cause the pointcut to stop matching. Treat this as reasonable when the signature is stable and guarded by tests, not as a default choice for every concern.
 
-### 3.2. Hệ quả về tính đúng
+### 3.2. Correctness consequences
 
-Một pointcut quá rộng có thể:
+An overly broad pointcut can:
 
-- Ghi dữ liệu riêng tư hoặc nhạy cảm ngoài chính sách vì advice thu thập args/result trên các phương thức không định quan sát.
-- Thực thi kiểm tra quyền hay logic giao dịch ở những ngữ cảnh không thích hợp, khiến chương trình lỗi bất ngờ.
-- Chạy advice nhiều lần trong một chuỗi gọi lồng nhau; cùng request có thể bị đo/ghi nhiều event thay vì một event nghiệp vụ.
-- Kéo vào phương thức gọi đệ quy hoặc các thao tác kỹ thuật, gây tăng độ sâu call stack, logging storm hoặc tái nhập (*re-entrancy*).
-- Thay đổi thứ tự side effect, exception hoặc kết quả khi dùng around advice xử lý sai `proceed`.
-- Khi một developer thêm phương thức mới dưới package đã bị chặn, advice cũng áp dụng cho phương thức đó mà không qua quyết định thiết kế rõ ràng.
+- Log private or sensitive data outside policy because advice captures args/results on methods never meant to be observed.
+- Execute authorization checks or transaction logic in inappropriate contexts, causing unexpected failures.
+- Run advice multiple times in a nested call chain; a single request can be measured/logged as multiple events instead of one business event.
+- Pull in recursive methods or technical operations, increasing call-stack depth, causing logging storms, or causing *re-entrancy*.
+- Alter side-effect order, exceptions, or results when around advice mishandles `proceed`.
+- When a developer adds a new method under an intercepted package, advice applies to that method too without an explicit design decision.
 
-Tất cả vấn đề trên **có thể tồn tại dù unit test nghiệp vụ thuần vẫn pass**, vì sai lệch chỉ xuất hiện khi cơ chế weaving/interception được kích hoạt trên artifact thực sự chạy.
+All of these issues **can exist even while pure business unit tests pass**, because the discrepancy only appears when the weaving/interception mechanism is active on the actual runtime artifact.
 
-### 3.3. Hệ quả về hiệu năng
+### 3.3. Performance consequences
 
-Dù advice rất nhẹ, số lần thực thi mới là yếu tố quyết định:
+Even if the advice itself is very lightweight, execution count is the decisive factor:
 
 ```text
-Chi phí tương đối ≈ số join point được chặn ×
-                    chi phí dispatch/điều kiện/advice mỗi lần
-                    + tác động phụ lên allocation, I/O, JIT và GC
+Relative cost ≈ number of intercepted join points ×
+                dispatch/condition/advice cost per call
+                + secondary impact on allocation, I/O, JIT, and GC
 ```
 
-Đây là mô hình để suy nghĩ, không phải công thức benchmark chính xác. Một lời gọi ghi log trong đường nóng chạy hàng triệu lần có thể tốn nhiều hơn việc intercept một API biên chỉ chạy vài trăm lần. Pointcut mở rộng còn có thể tăng khối lượng tìm khớp/weaving, số class bị biến đổi, bộ nhớ metadata hoặc thời gian nạp lớp; mức độ tùy công cụ.
+This is a mental model, not an exact benchmark formula. A logging call on a hot path invoked millions of times can cost far more than intercepting a boundary API called a few hundred times. Broad pointcuts can also increase matching/weaving work, the number of transformed classes, metadata memory, or class-loading time; extent depends on the tool.
 
-**Nguyên tắc:** trước khi tối ưu một handler vài nanosecond, hãy kiểm tra có đang intercept quá nhiều join point hay không.
+**Rule of thumb:** before optimizing a handler by a few nanoseconds, check whether you are intercepting too many join points.
 
-## 4. Vì sao pointcut theo tên và cấu trúc dễ hỏng?
+## 4. Why are name- and structure-based pointcuts fragile?
 
-Xem một số kiểu phụ thuộc:
+Consider several coupling patterns:
 
-| Dạng ghép pointcut | Thay đổi khiến nó lệch | Triệu chứng |
+| Pointcut coupling form | Change that breaks it | Symptom |
 |---|---|---|
-| `execution(* *..*Service.*(..))` | Đổi hậu tố tên lớp, tách interface/implementation | Advice không còn chạy dù ý định nghiệp vụ không đổi |
-| `within(com.acme.oldpackage..*)` | Chuyển lớp sang package mới | Toàn bộ nhánh hành vi mất advice |
-| `execution(* *.save*(..))` | Đổi tên `save` thành `persist`, thêm `saveDraft` | Vừa có thể bỏ sót vừa có thể khớp nhầm |
-| `execution(* *(java.lang.String))` | Đổi DTO, overload, boxing/thay tham số | Hành vi áp dụng theo hình dạng chữ ký thay vì ý nghĩa |
-| `call(* SomeType.*(..))` | Chuyển logic gọi, thêm wrapper/adapter | Điểm gọi thay đổi dù method target không đổi |
-| Annotation mang ý nghĩa nghiệp vụ | Quên gắn/bỏ nhầm marker; annotation bị dùng sai | Pointcut cũng có thể sai dù không phụ thuộc tên |
+| `execution(* *..*Service.*(..))` | Rename class suffix, split interface/implementation | Advice stops running even though business intent is unchanged |
+| `within(com.acme.oldpackage..*)` | Move classes to a new package | Entire branch of behavior loses advice |
+| `execution(* *.save*(..))` | Rename `save` to `persist`, add `saveDraft` | Can both miss intended calls and accidentally match unintended ones |
+| `execution(* *(java.lang.String))` | Change DTO, overload, boxing/parameter change | Behavior applies by signature shape instead of meaning |
+| `call(* SomeType.*(..))` | Move calling logic, add wrapper/adapter | Call site changes even though target method is unchanged |
+| Business-meaning annotation | Forget to attach/accidentally remove marker; misapply annotation | Pointcut can still be wrong even without name coupling |
 
-Các ví dụ cú pháp trong bảng chỉ để thể hiện **kiểu coupling**; một số mẫu viết ngắn cần được đặt vào biểu thức pointcut đầy đủ và kiểm tra với cú pháp của weaver được chọn.
+The syntax examples in the table only illustrate **coupling styles**; some abbreviated patterns must be placed in a full pointcut expression and verified against the chosen weaver's syntax.
 
-Mức độ mong manh phụ thuộc **tính ổn định của dấu hiệu**. Tên package thường phản ánh bố cục kỹ thuật, trong khi một marker có chủ đích như `@AuditedOperation` có thể diễn đạt rõ hợp đồng. Nhưng marker cũng cần người sở hữu, quy trình review, chính sách kế thừa và test để tránh bị gắn nhầm.
+Fragility depends on **signal stability**. Package names often reflect technical layout, whereas a purposeful marker like `@AuditedOperation` can express the contract clearly. Yet markers also need an owner, review process, inheritance policy, and tests to avoid misapplication.
 
-### 4.1. Một lần refactor gây mất advice âm thầm
+### 4.1. A refactor silently drops advice
 
-Trước refactor:
+Before refactoring:
 
 ```text
 demo.order.OrderService.place(String)
-  └─ pointcut theo đúng tên/chữ ký → có audit
+  └─ pointcut matches exact name/signature → audited
 ```
 
-Sau refactor:
+After refactoring:
 
 ```text
 demo.order.CheckoutWorkflow.submit(OrderCommand)
-  └─ giữ nguyên ý nghĩa "xác nhận đặt hàng"
-  └─ pointcut cũ theo OrderService.place(String) → không còn khớp
+  └─ preserves the same meaning "confirm order placement"
+  └─ old pointcut on OrderService.place(String) → no longer matches
 ```
 
-Nếu compiler không được cấu hình cảnh báo cho pointcut bắt buộc không khớp, build có thể vẫn thành công. Chỉ một kiểm thử có cả **luồng nghiệp vụ** và **kỳ vọng advice** mới dễ phát hiện vấn đề.
+If the compiler is not configured to warn when a mandatory pointcut fails to match, the build can still succeed. Only a test combining both **the business flow** and **advice expectations** will easily catch the issue.
 
-### 4.2. Sai lầm khi dựa vào package name
+### 4.2. Pitfall of relying on package names
 
-Package được đổi để sắp xếp thư mục, chia module, hoặc cô lập thành phần dùng chung. Một pointcut tên package có thể:
+Packages are renamed to reorganize directories, split modules, or isolate shared components. A package-based pointcut can:
 
-- Mất hiệu lực khi package đổi tên.
-- Vô tình bao phủ class được chuyển vào package phù hợp.
-- Tạo phạm vi khác nhau theo phiên bản artifact, class loader hoặc cấu hình weaving.
-- Khi dùng thư viện bên ngoài, tên package thay đổi ngoài quyền kiểm soát của đội ứng dụng.
+- Lose effect when a package is renamed.
+- Accidentally cover classes moved into a matching package.
+- Produce different scopes across artifact versions, class loaders, or weaving configurations.
+- When using external libraries, package names change outside the application team's control.
 
-Package vẫn hữu ích làm **vòng giới hạn kỹ thuật bên ngoài** (scope), đặc biệt để tránh weave code của JDK, thư viện hoặc chính infrastructure aspect. Nhưng riêng package thường không đủ diễn đạt một quy tắc nghiệp vụ.
+Packages remain useful as an **outer technical boundary** (scope), especially to avoid weaving JDK code, libraries, or the aspect's own infrastructure. On their own, however, packages are rarely sufficient to express a business rule.
 
-## 5. Các nguyên tắc thiết kế pointcut bền vững
+## 5. Principles for designing durable pointcuts
 
-### 5.1. Bắt đầu từ hợp đồng nghiệp vụ
+### 5.1. Start from the business contract
 
-Hãy viết rõ bằng lời:
+Write it explicitly in words:
 
-> “Audit các **thao tác xác nhận đơn hàng được công bố như API nghiệp vụ**; không audit truy vấn trạng thái, helper hay chức năng quản trị.”
+> "Audit **order-confirmation operations exposed as business APIs**; do not audit status queries, helpers, or administrative functions."
 
-Sau đó mới chọn cách biểu đạt: marker annotation, interface/hợp đồng, type hierarchy, chữ ký ổn định hoặc tổ hợp điều kiện. Nếu không thể chỉ rõ tập join point mong đợi bằng lời và test, pointcut có nguy cơ được viết theo cấu trúc code tiện tay.
+Only then choose how to express it: marker annotation, interface/contract, type hierarchy, stable signature, or combined conditions. If the expected join point set cannot be clearly stated in words and tests, the pointcut risks being written against whatever code structure happens to be convenient.
 
-### 5.2. Dùng ranh giới có chủ đích
+### 5.2. Use purposeful boundaries
 
-Những cách định nghĩa phạm vi thường có ích:
+Commonly useful ways to define scope:
 
-1. **Marker mang ngữ nghĩa:** annotate đúng phương thức/type cần concern, ví dụ `@AuditedOperation`, để việc review dễ xác định ý định. Chính sách gắn marker và nơi marker được đọc cần rõ.
-2. **Interface hoặc type ổn định:** áp dụng cho các implementation của một capability có hợp đồng ổn định. Chú ý khác biệt giữa execution method và proxy interface interception.
-3. **Named pointcut:** gom biểu thức phức tạp vào pointcut có tên rõ nghĩa; nhiều advice dùng cùng một định nghĩa để tránh lệch logic.
-4. **Giới hạn package/type:** dùng thêm điều kiện tránh quét toàn bộ ứng dụng hay dependency; không lấy wildcard rộng làm toàn bộ hợp đồng.
-5. **Explicit exclusion:** loại trừ helper/diagnostics hoặc các lớp mà advice tự sử dụng, khi cần để tránh đệ quy hoặc tác động ngoài ý muốn.
+1. **Semantic marker:** annotate the exact methods/types that need the concern, e.g. `@AuditedOperation`, so reviews can easily verify intent. Policy on where markers are placed and read must be clear.
+2. **Stable interface or type:** apply to implementations of a capability with a stable contract. Mind the difference between method execution and proxy interface interception.
+3. **Named pointcut:** group complex expressions into a clearly named pointcut; multiple advices reuse one definition to avoid logic drift.
+4. **Package/type constraint:** add conditions to avoid scanning the entire application or dependencies; do not use broad wildcards as the whole contract.
+5. **Explicit exclusion:** exclude helpers/diagnostics or classes used by the advice itself, when needed to prevent recursion or unintended effects.
 
-Điểm cuối không có nghĩa cứ thêm `!within(...)` là chữa được gốc vấn đề. Exclusion liên tục phình to là tín hiệu pointcut gốc quá rộng hoặc boundary không được định nghĩa rõ.
+The last point does not mean piling on `!within(...)` fixes the root cause. A constantly growing exclusion list signals that the base pointcut is too broad or the boundary is poorly defined.
 
-### 5.3. Ưu tiên tính đọc được
+### 5.3. Prefer readability
 
-So sánh hai ý tưởng:
+Compare two ideas:
 
 ```java
-// Khó hiểu ý đồ, nhiều wildcard:
+// Hard to read intent, lots of wildcards:
 execution(* *(..)) && !within(demo.debug..*)
                   && !within(demo.generated..*)
                   && !within(demo.internal..*)
 ```
 
 ```java
-// Ví dụ mảnh biểu thức mang ý định rõ hơn:
+// Example expression fragment with clearer intent:
 execution(public * demo.orders.api..*(..))
     && @annotation(demo.audit.AuditedOperation)
 ```
 
-Đoạn thứ hai vẫn cần kiểm tra chính xác kiểu method được match và semantics của `@annotation` ở framework/weaver đang dùng. Điểm mấu chốt là **phạm vi API + dấu hiệu nghiệp vụ có chủ đích**, chứ không phải mọi tên phương thức trông giống nghiệp vụ.
+The second fragment still requires checking the exact method kinds matched and `@annotation` semantics in the framework/weaver in use. The key point is **API scope + purposeful business signal**, not every method name that looks business-related.
 
-### 5.4. Điều kiện tĩnh và động
+### 5.4. Static vs. dynamic conditions
 
-Một số bộ pointcut có thể lọc tại weave time theo signature/type/annotation, còn điều kiện theo argument hoặc control flow phải được xét tại runtime. Ví dụ `args(...)` có thể ràng buộc kiểu/giá trị ngữ cảnh, `if()` có thể đặt điều kiện động, `cflow(...)` chọn ngữ cảnh luồng gọi; cú pháp và chi phí phụ thuộc công cụ.
+Some pointcuts can filter at weave time by signature/type/annotation, while conditions on arguments or control flow must be evaluated at runtime. For example, `args(...)` can bind runtime context types/values, `if()` can set dynamic conditions, and `cflow(...)` selects call-flow context; exact syntax and cost depend on the tool.
 
-Không đưa mọi logic lọc vào điều kiện động của advice nếu có thể xác định tĩnh ranh giới đáng tin. Tuy nhiên, một điều kiện phụ thuộc **dữ liệu request** có thể bắt buộc được đánh giá runtime; tránh kết luận rằng mọi điều kiện động đều nên loại bỏ.
+Do not push all filtering logic into dynamic advice conditions when a reliable static boundary can be defined. However, a condition depending on **request data** may legitimately require runtime evaluation; avoid concluding that every dynamic condition should be eliminated.
 
-## 6. Ví dụ Java 17+ có thể chạy: pointcut chính xác và test phủ định
+## 6. Runnable Java 17+ example: precise pointcut and negative tests
 
-Đây là ví dụ **weaving bằng AspectJ độc lập**, sử dụng Java 17. Nó thể hiện rằng lời gọi nghiệp vụ được audit còn phương thức truy vấn trạng thái không bị ảnh hưởng. Cần công cụ `ajc` và runtime thư viện AspectJ cùng phiên bản. Cú pháp `.aj` được biên dịch bởi AspectJ compiler, **không phải bởi `javac` thuần**.
+This is a **standalone AspectJ weaving** example using Java 17. It demonstrates that the business operation is audited while the status query method is unaffected. It requires the `ajc` tool and matching-version AspectJ runtime library. `.aj` syntax is compiled by the AspectJ compiler, **not by plain `javac`**.
 
-### 6.1. Tạo mã nguồn
+### 6.1. Create the source files
 
-Cấu trúc:
+Structure:
 
 ```text
 pointcut-example/
@@ -233,18 +233,18 @@ public aspect OrderAudit {
 }
 ```
 
-`confirmedOrder` là named pointcut, tách định nghĩa phạm vi khỏi advice. `execution` nhắm vào việc **thực thi** `place(String)`, vì vậy lời gọi `status()` không thuộc phạm vi. Ví dụ không đòi hỏi thay đổi method Java để gọi aspect một cách thủ công.
+`confirmedOrder` is a named pointcut, separating scope definition from advice. `execution` targets the **execution** of `place(String)`, so the `status()` call is out of scope. The example does not require modifying Java methods to invoke the aspect manually.
 
-### 6.2. Biên dịch, weave và thực thi
+### 6.2. Compile, weave, and run
 
-Giả sử chạy từ thư mục `pointcut-example`, có JDK 17 và đã lấy hai JAR cùng phiên bản, ví dụ AspectJ 1.9.24:
+Assume running from `pointcut-example`, with JDK 17 and two matching-version JARs, e.g. AspectJ 1.9.24:
 
 ```text
 tools/aspectjtools-1.9.24.jar
 tools/aspectjrt-1.9.24.jar
 ```
 
-Chạy trên POSIX shell (Linux/macOS); dấu `:` trong classpath đổi thành `;` trên Windows:
+Run on a POSIX shell (Linux/macOS); replace `:` in the classpath with `;` on Windows:
 
 ```bash
 mkdir -p build/woven
@@ -263,7 +263,7 @@ java -cp "build/woven:tools/aspectjrt-1.9.24.jar" \
   demo.orders.Main
 ```
 
-Các dòng stdout của chương trình (không tính thông báo compiler/weaver in khi build):
+Program stdout lines (excluding compiler/weaver messages printed during build):
 
 ```text
 AUDIT: placing order
@@ -271,31 +271,31 @@ PLACED: A-17
 STATUS: READY
 ```
 
-Điều có thể quan sát:
+Observable behavior:
 
-- Advice xuất hiện **một lần** trước `place`.
-- Business method vẫn tạo kết quả `PLACED: A-17`.
-- `status()` trả `READY` và **không có thêm dòng audit**.
-- Biểu thức pointcut hẹp đã chọn đúng **một kiểu execution join point** được minh họa.
+- Advice appears **once** before `place`.
+- The business method still produces `PLACED: A-17`.
+- `status()` returns `READY` with **no extra audit line**.
+- The narrow pointcut expression selected the exact **one execution join point** illustrated.
 
-Việc test output không chứng minh mọi biến thể của chương trình đều đúng; nó là kiểm thử tối thiểu cho một cặp **positive/negative**. Cần kiểm tra trực tiếp weave report và chạy bài test với chính artifact đóng gói sẽ triển khai.
+Testing output does not prove every program variant is correct; it is a minimal check for one **positive/negative** pair. Inspect the weave report directly and run tests against the exact packaged artifact that will be deployed.
 
-### 6.3. Thay bằng pointcut quá rộng thì điều gì đổi?
+### 6.3. What changes if replaced with an overly broad pointcut?
 
-Chỉ để minh họa hậu quả, nếu đổi nội dung `confirmedOrder()` thành:
+Purely to illustrate the consequence, if `confirmedOrder()` is changed to:
 
 ```java
 pointcut confirmedOrder():
     execution(* demo.orders..*.*(..));
 ```
 
-Thì pointcut nhắm gần như toàn bộ method execution của các type trong package này, bao gồm `status` và `main`, tùy weaving scope/cơ chế. Thứ tự/số dòng audit sẽ không còn tương đương output của phiên bản hẹp. Nếu sau này thêm `OrderService.healthCheck`, pointcut rộng cũng có thể áp dụng cho nó mà không cần sửa aspect. **Đây là một thay đổi hợp đồng quan sát đáng kể**, không phải chỉ đổi cách viết regex.
+Then the pointcut targets nearly all method executions of types in this package, including `status` and `main`, depending on weaving scope/mechanism. The order/count of audit lines will no longer match the narrow version's output. If `OrderService.healthCheck` is added later, the broad pointcut may apply to it as well without editing the aspect. **This is a significant change to the observation contract**, not just a change in regex notation.
 
-Không nên dựa vào một output cố định cho biến thể quá rộng vì woven join point còn phụ thuộc các method/constructor/compiler-generated artifact và cấu hình; nên quan sát weave report thực tế của phiên bản đang chạy.
+Do not rely on a fixed output for the overly broad variant because woven join points also depend on methods/constructors/compiler-generated artifacts and configuration; inspect the actual weave report of the version being run.
 
-### 6.4. Kiểm thử positive và negative một cách cơ học
+### 6.4. Mechanical positive and negative testing
 
-Với phiên bản pointcut hẹp, có thể tạo một test shell tối giản:
+For the narrow pointcut version, you can create a minimal shell check:
 
 ```bash
 actual=$(java -cp "build/woven:tools/aspectjrt-1.9.24.jar" \
@@ -304,13 +304,13 @@ expected=$(printf 'AUDIT: placing order\nPLACED: A-17\nSTATUS: READY')
 test "$actual" = "$expected"
 ```
 
-Nếu advice mất hiệu lực sau refactor, dòng `AUDIT` biến mất và test fail. Nếu advice khớp thừa `status()` hoặc `Main.main`, dòng audit bổ sung cũng làm test fail. Tại CI, nên thực hiện clean output và dùng assertion rõ ràng trên side effect thay vì chỉ kiểm tra stdout nếu chương trình thực có concurrency/async logging.
+If advice stops applying after a refactor, the `AUDIT` line disappears and the test fails. If advice overmatches `status()` or `Main.main`, extra audit lines also fail the test. In CI, keep output clean and assert explicitly on side effects rather than relying only on stdout if the real program uses concurrency or async logging.
 
-## 7. Annotation như một hợp đồng ngữ nghĩa
+## 7. Annotations as a semantic contract
 
-Khi nhiều phương thức mang cùng một ý nghĩa xuyên suốt, dùng một marker nhất quán có thể giảm coupling vào tên lớp, package và phương thức. Ví dụ sau là **minh họa cách thiết kế**; cần đặt nó trong cấu hình AspectJ hoàn chỉnh và kiểm thử lại nếu tích hợp thực.
+When multiple methods carry the same cross-cutting meaning, using a consistent marker can reduce coupling to class, package, and method names. The example below is a **design illustration**; place it within a complete AspectJ configuration and re-test in real integration.
 
-Khai báo `demo.audit.AuditedOperation`:
+Declare `demo.audit.AuditedOperation`:
 
 ```java
 package demo.audit;
@@ -326,7 +326,7 @@ public @interface AuditedOperation {
 }
 ```
 
-Gắn marker có chủ đích vào phương thức cập nhật nghiệp vụ:
+Deliberately attach the marker to the business-update method:
 
 ```java
 @AuditedOperation
@@ -335,7 +335,7 @@ public void place(String id) {
 }
 ```
 
-Trong aspect kiểu AspectJ:
+In an AspectJ-style aspect:
 
 ```java
 pointcut auditedOperation():
@@ -343,182 +343,182 @@ pointcut auditedOperation():
     && @annotation(demo.audit.AuditedOperation);
 ```
 
-Ý nghĩa: giới hạn phạm vi tới public method execution trong khu vực nghiệp vụ đã xác định **và** có annotation audit. Khi đổi `place` thành `submit` hoặc đổi kiểu tham số, marker vẫn thể hiện ý định cần audit nếu được giữ đúng tại phương thức mới.
+Meaning: restrict scope to public method executions within the defined business area **that also** carry the audit annotation. When `place` is renamed to `submit` or parameter types change, the marker still expresses the intent to audit as long as it is preserved on the new method.
 
-**Không phải annotation là thuốc chữa mọi tình huống:**
+**Annotations are not a silver bullet:**
 
-- Nếu developer quên gắn marker cho phương thức mới, advice vẫn bị bỏ sót.
-- Nếu marker được copy sang helper hoặc getter khi refactor, advice có thể khớp thừa.
-- Nếu marker đặt trên interface method nhưng weaving kiểm tra method implementation, việc match có thể khác với kỳ vọng. Cần test cụ thể; không mặc định method annotation tự động được kế thừa.
-- `@Inherited` trong Java áp dụng cho annotation trên class, không khiến method annotation tự động “thừa kế” theo overriding.
-- Retention policy, module visibility và công cụ weaving có thể ảnh hưởng cách kiểm tra annotation. Không mặc định annotation có retention `SOURCE` luôn hiện diện cho mọi trường hợp binary/runtime weaving.
+- If a developer forgets to add the marker to a new method, advice is still missed.
+- If the marker is copied onto a helper or getter during refactoring, advice can overmatch.
+- If the marker is placed on an interface method while weaving inspects implementation methods, matching may differ from expectations. Test specifically; never assume method annotations are inherited automatically.
+- `@Inherited` in Java applies to class annotations; it does not make method annotations automatically "inherit" across overriding.
+- Retention policy, module visibility, and weaving tools can affect how annotations are inspected. Never assume annotations with `SOURCE` retention remain visible for all binary/runtime weaving cases.
 
-Phương án bền vững là **đặt marker ở ranh giới chính sách được review**, test các triển khai quan trọng, và dùng static analysis/conventions để phát hiện quên marker khi cần.
+A sustainable approach is to **place markers at reviewed policy boundaries**, test important implementations, and use static analysis/conventions to catch missing markers where needed.
 
-## 8. Các cặp lựa chọn pointcut dễ nhầm
+## 8. Commonly confused pointcut pairs
 
-### 8.1. `call` khác `execution`
+### 8.1. `call` vs. `execution`
 
 ```java
-// Hai loại join point khác nhau, chỉ dùng nếu weaver hỗ trợ:
+// Two different join point kinds, use only if the weaver supports them:
 call(* demo.orders.OrderService.place(..))
 execution(* demo.orders.OrderService.place(..))
 ```
 
-- `call` chọn điểm **gọi** method từ caller (nếu loại join point đó được hỗ trợ và caller nằm trong phạm vi weaving).
-- `execution` chọn **thực thi** thân method target (nếu target được weave).
-- Một call site mới, wrapper hoặc caller không được weave có thể ảnh hưởng `call` khác với `execution`.
-- Nếu AOP dựa trên proxy, tập join point thực tế có thể chỉ gồm lời gọi đi qua proxy. Không chuyển kết luận của bytecode weaving sang proxy một cách máy móc.
+- `call` selects the point of **calling** the method at the caller (if that join point kind is supported and the caller is within weaving scope).
+- `execution` selects the **execution** of the target method body (if the target is woven).
+- A new call site, wrapper, or unwoven caller can affect `call` differently from `execution`.
+- If AOP is proxy-based, the actual join point set may only include calls passing through the proxy. Do not mechanically carry bytecode-weaving conclusions over to proxies.
 
-Nếu mục tiêu là “mọi lần chạy thao tác đặt hàng”, execution-level thường bám sát ý định hơn; nếu cần “mọi lời gọi đi ra từ tầng X sang tầng Y”, call-level có thể phản ánh boundary khác. Phải chọn theo **sự kiện cần theo dõi**, không chỉ cú pháp dễ viết.
+If the goal is "every time the order-placement operation runs," execution-level usually tracks intent more closely; if you need "every outgoing call from layer X to layer Y," call-level may reflect a different boundary. Choose based on **the event to observe**, not just convenient syntax.
 
-### 8.2. `within` khác `withincode`
+### 8.2. `within` vs. `withincode`
 
-- `within(TypePattern)` giới hạn join point thuộc vùng kiểu/class phù hợp.
-- `withincode(SignaturePattern)` giới hạn join point theo lexical code nơi chúng xuất hiện, tùy loại join point.
-- Một điều kiện lexical có thể thay đổi khi chuyển câu lệnh sang helper, cho dù nghiệp vụ vẫn như cũ.
+- `within(TypePattern)` restricts join points to matching types/classes.
+- `withincode(SignaturePattern)` restricts join points by the lexical code location where they appear, depending on join point kind.
+- A lexical condition can change when statements are extracted into a helper, even though business logic is unchanged.
 
-Dùng điều kiện lexical khi chính **vị trí code** là một phần của hợp đồng, không thay cho marker nghiệp vụ có ngữ nghĩa ổn định.
+Use lexical conditions when **code location itself** is part of the contract, not as a substitute for a semantically stable business marker.
 
-### 8.3. `this` và `target`
+### 8.3. `this` and `target`
 
-Trong mô hình pointcut hỗ trợ hai designator này, `this` nói về đối tượng thực thi join point theo ngữ cảnh, còn `target` nói về đối tượng đích của join point; giá trị cụ thể và ý nghĩa đối với các loại join point phải đọc theo ngữ nghĩa của công cụ. Với proxy-based interception, proxy object và target có thể khác nhau. Dùng nhầm có thể khiến pointcut chỉ khớp một implementation hoặc sai kiểu runtime.
+In pointcut models supporting these two designators, `this` refers to the contextually executing object at the join point, while `target` refers to the target object of the join point; exact values and meaning per join point kind must be read from the tool's semantics. With proxy-based interception, the proxy object and target object can differ. Confusing them can make a pointcut match only one implementation or the wrong runtime type.
 
-Không thể khái quát “`this` luôn là caller” hay “`target` luôn là proxy” cho mọi kiểu join point.
+You cannot generalize "`this` is always the caller" or "`target` is always the proxy" across all join point kinds.
 
-### 8.4. `args` khác kiểm tra kiểu trong chữ ký
+### 8.4. `args` vs. parameter type checks in signatures
 
-Một signature pattern có thể chọn theo kiểu tham số được **khai báo**; `args(...)` thường liên quan đến đối tượng/tham số có mặt tại runtime và có thể binding giá trị. Overload, subtype hoặc đối tượng `null` có thể dẫn tới hành vi match khác với trực giác. Khi dùng các điều kiện đó để kiểm soát an toàn hoặc giao dịch, hãy đưa các kiểu cạnh biên vào test.
+A signature pattern can select by **declared** parameter types; `args(...)` typically relates to objects/arguments present at runtime and can bind values. Overloads, subtypes, or `null` arguments can lead to matching behavior different from intuition. When using these conditions for security or transaction control, include edge-case types in tests.
 
-## 9. Rủi ro cụ thể khi pointcut quá rộng trong advice quan trọng
+## 9. Specific risks of overly broad pointcuts in critical advice
 
-### 9.1. Logging, audit và observability
+### 9.1. Logging, auditing, and observability
 
-Một advice log mọi tham số trên `execution(* *(..))` có thể vô tình đọc password, token, dữ liệu cá nhân hoặc payload lớn. Vấn đề không chỉ là throughput mà còn là **phạm vi dữ liệu được phép quan sát**. Thực hiện allowlist join point và field, loại bỏ hoặc che dữ liệu nhạy cảm, kiểm tra output trên cả success và exception. Khi sửa tên hoặc di chuyển lớp, phải kiểm tra lại allowlist và exclusion.
+An advice logging all arguments on `execution(* *(..))` can accidentally read passwords, tokens, personal data, or large payloads. The issue is not only throughput but also **the scope of data permitted to be observed**. Enforce an allowlist of join points and fields, strip or mask sensitive data, and check output on both success and exceptions. Whenever renaming or moving classes, re-verify allowlists and exclusions.
 
 ### 9.2. Authorization
 
-Nếu quyền truy cập phụ thuộc một pointcut theo tên phương thức như `*Admin*`, việc refactor tên có thể làm biến mất việc kiểm tra dù endpoint/hành vi vẫn nhạy cảm. Chính sách an toàn không nên chỉ trông chờ vào một mẫu tên không được test. Cần kiểm thử trường hợp bị từ chối và được cho phép, đồng thời bảo đảm mọi entry point được bảo vệ. Đừng coi một advice chạy ở “ít nhất một test” là chứng cứ mọi đường vào đều an toàn.
+If access control relies on a method-name pointcut like `*Admin*`, renaming can silently drop checks even though the endpoint/behavior remains sensitive. Security policy should never rely solely on an untested name pattern. Test both denied and allowed cases, and ensure every entry point is protected. Never treat "advice ran in at least one test" as proof that every entry path is secure.
 
-### 9.3. Transaction và resource cleanup
+### 9.3. Transactions and resource cleanup
 
-Advice quản lý transaction hoặc resource có thể phá vỡ ranh giới vòng đời nếu match helper và method con, tạo transaction lồng nhau hay đóng resource không đúng thời điểm. Với around advice, việc gọi `proceed` sai số lần hoặc nuốt ngoại lệ có thể làm thay đổi ý nghĩa nghiệp vụ. Xác định rõ boundary mà advice phải sở hữu và kiểm tra nested calls, exception path và retry.
+Advice managing transactions or resources can break lifecycle boundaries if it matches helpers and sub-methods, creating nested transactions or closing resources at the wrong time. With around advice, calling `proceed` the wrong number of times or swallowing exceptions can alter business meaning. Define the exact boundary the advice owns and test nested calls, exception paths, and retries.
 
-### 9.4. Metric/tracing
+### 9.4. Metrics/tracing
 
-Một yêu cầu nghiệp vụ gọi nhiều method nhỏ. Nếu pointcut quá rộng, hệ thống tạo vô số span hoặc metric label, làm tăng chi phí, độ trễ và cardinality. Pointcut theo naming convention rộng còn mở rộng theo code mới mà không có kiểm soát. Ưu tiên điểm có ý nghĩa quan sát, tách trace cấp giao dịch khỏi metric chi tiết nếu cần.
+One business request calls many small methods. If a pointcut is too broad, the system creates countless spans or metric labels, increasing overhead, latency, and cardinality. Broad naming-convention pointcuts also expand automatically with new code without control. Prefer meaningful observation points, and separate transaction-level traces from granular metrics if needed.
 
-## 10. Quản lý pointcut khi refactor
+## 10. Managing pointcuts during refactoring
 
-Pointcut phải nằm trong phạm vi review như một **public behavioral contract** của hệ thống, dù không xuất hiện trong method signature thông thường.
+Pointcuts must be reviewed as a **public behavioral contract** of the system, even though they do not appear in ordinary method signatures.
 
-### 10.1. Trước refactor
+### 10.1. Before refactoring
 
-1. Liệt kê concern bị ảnh hưởng: audit, tracing, cache, kiểm tra quyền, transaction...
-2. Xác định named pointcut và danh sách join point hiện được weave/intercept.
-3. Chốt các **must match** (bắt buộc khớp) và **must not match** (bắt buộc không khớp).
-4. Kiểm tra điểm yếu: name pattern, package, overload, visibility, annotation placement, call/execution semantics, target loader.
-5. Nếu đổi method signature/di chuyển lớp, lập bảng mapping join point cũ sang join point mới theo **ý nghĩa nghiệp vụ**.
+1. List affected concerns: audit, tracing, caching, authorization checks, transactions, etc.
+2. Identify named pointcuts and the list of join points currently woven/intercepted.
+3. Lock down **must match** and **must not match** sets.
+4. Check weak spots: name patterns, packages, overloads, visibility, annotation placement, call/execution semantics, target loader.
+5. If changing method signatures or moving classes, build a mapping table from old join points to new join points by **business meaning**.
 
-### 10.2. Trong refactor
+### 10.2. During refactoring
 
-- Khi đổi tên package hoặc phương thức, tìm pointcut có thể tham chiếu đến cấu trúc cũ; IDE rename không nhất thiết cập nhật mọi chuỗi pattern.
-- Nếu aspect chứa wildcard, chạy lại báo cáo weaving: wildcard có thể match thêm code vừa được chuyển vào scope.
-- Khi tách method nghiệp vụ thành nhiều helper, quyết định advice thuộc boundary ngoài hay toàn bộ helper; đừng để cơ chế match tự quyết.
-- Nếu dùng marker, kiểm tra marker được giữ ở **method thực thi đúng ý định**, không chỉ copy trên interface.
-- Nếu thay đổi call path hoặc chuyển từ lời gọi trực tiếp sang proxy/adapter, kiểm tra lại loại join point mà cơ chế AOP hỗ trợ.
+- When renaming packages or methods, search for pointcuts that might reference the old structure; IDE rename does not necessarily update every pattern string.
+- If an aspect contains wildcards, re-run the weaving report: wildcards may match additional code just moved into scope.
+- When splitting a business method into multiple helpers, decide whether advice belongs on the outer boundary or all helpers; do not let matching mechanics decide by accident.
+- If using markers, check that the marker stays on the **intended implementing method**, not only copied onto an interface.
+- If changing call paths or switching from direct calls to proxies/adapters, re-check which join point kinds the AOP mechanism supports.
 
-### 10.3. Sau refactor
+### 10.3. After refactoring
 
-Chạy lại kiểm thử trên **artifact đã weave/đã cấu hình interception**. So sánh tập join point trước/sau và giải thích phần chênh lệch. Không chỉ so sánh số lượng tổng vì một join point mất và một join point thừa có thể làm tổng số không đổi.
+Re-run tests on the **woven / interception-configured artifact**. Compare the before/after join point sets and explain any differences. Do not compare only total counts, because one dropped join point and one extra join point can leave the total unchanged.
 
-Nếu dùng AspectJ, công cụ `ajc` có thể in thông tin weaving qua `-showWeaveInfo`. Log giúp rà soát nhưng định dạng có thể đổi giữa phiên bản; kết hợp với test hành vi. Các công cụ AOP khác có thể có cách báo join point riêng.
+If using AspectJ, `ajc` can print weaving information via `-showWeaveInfo`. Logs help review, though formats may change between versions; combine them with behavioral tests. Other AOP tools may have their own join point reporting.
 
-## 11. Kiểm thử pointcut: bảng quyết định rõ ràng
+## 11. Testing pointcuts: an explicit decision table
 
-Giả sử mục tiêu là audit các thao tác đặt hàng thật sự:
+Suppose the goal is to audit real order-placement operations:
 
-| Trường hợp | Mong đợi | Lý do |
-|---|---|---|
-| `OrderService.place("A-17")` | **MATCH** | Thao tác cần audit |
-| `OrderService.status()` | **NO MATCH** | Truy vấn chỉ đọc |
-| `OrderService.place(...)` sau đổi tham số | **MATCH** nếu cùng ngữ nghĩa | Không được mất audit vì thay DTO |
-| `CheckoutWorkflow.submit(...)` sau chuyển nghiệp vụ | **MATCH** khi đây là entry point mới | Boundary được thay thế |
-| Helper `OrderFormatter.format(...)` | **NO MATCH** | Không phải hành vi audit |
-| Method mới `OrderService.preview(...)` | **NO MATCH** nếu chỉ xem trước | Tránh wildcard khớp thêm |
-| Method audit tự gọi đến logger/helper | **NO MATCH** đối với chính hạ tầng advice | Tránh recursion và log storm |
-| Thao tác cập nhật qua nhiều thread/loader | **MATCH** theo hợp đồng ở môi trường đích | Không bỏ sót vì môi trường chạy |
+| Case | Expected | Reason |
+| --- | --- | --- |
+| `OrderService.place("A-17")` | **MATCH** | Operation requiring audit |
+| `OrderService.status()` | **NO MATCH** | Read-only query |
+| `OrderService.place(...)` after parameter change | **MATCH** if same semantics | Must not lose audit due to DTO change |
+| `CheckoutWorkflow.submit(...)` after business move | **MATCH** as the new entry point | Boundary was replaced |
+| Helper `OrderFormatter.format(...)` | **NO MATCH** | Not an audited behavior |
+| New method `OrderService.preview(...)` | **NO MATCH** if preview-only | Prevent wildcards from overmatching |
+| Audit method calling its own logger/helper | **NO MATCH** for advice's own infrastructure | Prevent recursion and log storms |
+| Update operations across threads/loaders | **MATCH** per contract in target environment | Do not miss due to runtime environment |
 
-### 11.1. Kiểm thử ba tầng
+### 11.1. Three-tier testing
 
-**(A) Kiểm tra khai báo:** pointcut thể hiện rõ tập join point dự kiến; tài liệu mô tả scope và exclusion. Có thể lint phát hiện mẫu đặc biệt rộng (ví dụ `execution(* *(..))`) mà không có giới hạn bổ sung.
+**(A) Declaration inspection:** the pointcut clearly expresses the intended join point set; documentation describes scope and exclusions. Linting can flag particularly broad patterns (e.g., `execution(* *(..))`) lacking additional constraints.
 
-**(B) Kiểm tra weaving/cấu hình:** xác nhận class/method được chọn đúng qua weave report hoặc introspection của hệ thống AOP. Tập join point thay đổi phải được reviewer nhìn thấy.
+**(B) Weaving/configuration inspection:** verify selected classes/methods via weave reports or AOP introspection. Changes to the join point set should be visible to reviewers.
 
-**(C) Kiểm tra hành vi runtime:** chạy các case dương/âm và xác minh side effect, giá trị trả về, exception, thứ tự, số lần advice, cùng phần code **không** bị chặn.
+**(C) Runtime behavior testing:** run positive and negative cases and verify side effects, return values, exceptions, order, advice count, and code that must **not** be intercepted.
 
-Không có tầng nào thay thế hoàn toàn hai tầng còn lại. Một biểu thức “trông đúng” vẫn có thể không được áp dụng lên lớp runtime vì class loader, weaving scope, phiên bản artifact hoặc cơ chế proxy.
+No single tier completely replaces the other two. A "looks right" expression can still fail to apply to runtime classes due to class loaders, weaving scope, artifact versions, or proxy mechanics.
 
-### 11.2. Kiểm thử biến đổi có chủ đích (mutation test)
+### 11.2. Purposeful mutation testing
 
-Để kiểm tra sức mạnh của test, thử một số sửa đổi có kiểm soát trong branch phát triển:
+To test the strength of your test suite, try controlled edits on a development branch:
 
-- Đổi tên class/method được audit nhưng giữ ý nghĩa nghiệp vụ.
-- Thêm method `preview` hoặc `healthCheck` cùng package.
-- Tạm bỏ marker annotation khỏi một thao tác cần audit.
-- Dời method qua helper, thêm overload hoặc thay kiểu DTO.
+- Rename an audited class/method while keeping business meaning.
+- Add a `preview` or `healthCheck` method in the same package.
+- Temporarily remove the marker annotation from a required audited operation.
+- Move a method to a helper, add an overload, or change a DTO type.
 
-Nếu test vẫn pass khi advice mất khỏi điểm bắt buộc, bộ test chưa đủ mạnh. Khi kiểm thử matcher, đừng tạo một “test” chỉ kiểm tra cùng một chuỗi pattern được copy từ implementation; cần kiểm tra **hành vi có ý nghĩa**.
+If tests still pass when advice disappears from a mandatory point, the test suite is not strong enough. When testing matchers, do not write a "test" that just checks the exact pattern string copied from the implementation; test **meaningful behavior**.
 
-## 12. Hiệu năng, khả năng bảo trì và lựa chọn chiến lược
+## 12. Performance, maintainability, and strategy selection
 
-| Chiến lược | Lợi thế | Đánh đổi |
-|---|---|---|
-| Chữ ký tường minh | Dễ dự đoán phạm vi hiện tại, ít match thừa | Giòn khi refactor method/class; nhiều khai báo |
-| Package/type boundary | Dễ tổ chức theo khu vực code | Package không nhất thiết mang nghĩa nghiệp vụ |
-| Annotation marker | Biểu đạt policy rõ, ổn định trước nhiều lần rename | Cần gắn marker đúng, kiểm tra retention/placement |
-| Interface/capability | Bám hợp đồng phân lớp/công bố | Có thể khác khi execution nằm ở implementation hay proxy |
-| Named pointcut tổ hợp | Tái sử dụng, dễ review và mở rộng có kiểm soát | Biểu thức phức tạp, cần test cả inclusion/exclusion |
-| Điều kiện runtime | Cho phép quyết định theo ngữ cảnh dữ liệu | Tăng chi phí và độ khó dự đoán; dễ có logic ẩn trong advice |
+| Strategy | Advantages | Trade-offs |
+| --- | --- | --- |
+| Explicit signature | Easy to predict current scope, few false matches | Brittle on method/class refactors; verbose declarations |
+| Package/type boundary | Easy to organize by code area | Packages do not necessarily carry business meaning |
+| Annotation marker | Expresses policy clearly, resilient to many renames | Requires proper marker placement, checking retention/placement |
+| Interface/capability | Tracks hierarchy/published contracts | Can differ depending on whether execution is on implementation or proxy |
+| Composed named pointcuts | Reusable, easier to review and extend under control | Complex expressions, requires testing both inclusion and exclusion |
+| Runtime conditions | Allows decisions based on data context | Adds overhead and reduces predictability; easy to hide logic in advice |
 
-Không có lựa chọn tốt nhất cho mọi hệ thống. Độ ổn định cần được đánh giá bằng câu hỏi: **“Nếu code được refactor nhưng ý nghĩa nghiệp vụ không đổi, pointcut có còn chọn đúng tập hành vi không?”**
+There is no single best choice for every system. Stability should be evaluated with the question: **"If code is refactored while business meaning stays unchanged, will the pointcut still select the exact right set of behaviors?"**
 
-## 13. Các lỗi phổ biến và cách khắc phục
+## 13. Common mistakes and fixes
 
-**Lỗi 1 — Chọn toàn bộ ứng dụng để “không bỏ sót”.** Kết quả là advice chạy ở getter/helper, tạo quá nhiều log/span và có thể chạm dữ liệu nhạy cảm. *Khắc phục:* định nghĩa positive scope và negative scope, thêm case không được khớp.
+**Mistake 1 — Selecting the entire application so "nothing is missed."** Result: advice runs on getters/helpers, creates excessive logs/spans, and may touch sensitive data. *Fix:* define positive and negative scope, and add must-not-match test cases.
 
-**Lỗi 2 — Tin wildcard tự diễn đạt nghiệp vụ.** `save*(..)` không có nghĩa “mọi thao tác ghi bền vững”; một method `savePreview` có thể chỉ tạo bản nháp. *Khắc phục:* xác định marker/capability hoặc chữ ký ổn định và có review.
+**Mistake 2 — Trusting wildcards to express business meaning.** `save*(..)` does not mean "every persistent write operation"; a `savePreview` method might only create a draft. *Fix:* define reviewed markers/capabilities or stable signatures.
 
-**Lỗi 3 — Gắn pointcut vào package dễ thay đổi.** Refactor thư mục làm biến mất advice mà build vẫn thành công. *Khắc phục:* thêm test bảo vệ semantics và kiểm tra weave report trước/sau đổi package.
+**Mistake 3 — Tying pointcuts to volatile packages.** Directory refactoring silently drops advice while builds still succeed. *Fix:* add semantic-protection tests and compare weave reports before/after package moves.
 
-**Lỗi 4 — Chỉ test case được khớp.** Pointcut match quá rộng mà test vẫn pass. *Khắc phục:* kiểm thử must-not-match, đặc biệt khi thêm method/package mới.
+**Mistake 4 — Testing only matched cases.** Pointcuts overmatch while tests still pass. *Fix:* test must-not-match cases, especially when adding new methods/packages.
 
-**Lỗi 5 — Giả định annotation luôn được kế thừa.** Method marker trên interface/base class không nhất thiết được nhìn thấy ở method implementation/override trong mọi cơ chế AOP. *Khắc phục:* định nghĩa chính sách placement và kiểm thử binary/runtime concrete class.
+**Mistake 5 — Assuming annotations are always inherited.** Method markers on an interface/base class are not necessarily visible on implementing/overriding methods in every AOP mechanism. *Fix:* define placement policy and test concrete classes at binary/runtime level.
 
-**Lỗi 6 — Nhầm loại join point.** `call` khác `execution`; proxy interception không tương đương weaving tất cả call site. *Khắc phục:* mô tả sự kiện cần bắt và kiểm tra class loader/weaving boundary.
+**Mistake 6 — Confusing join point kinds.** `call` differs from `execution`; proxy interception is not equivalent to weaving all call sites. *Fix:* describe the event to capture and check class loader/weaving boundaries.
 
-**Lỗi 7 — Advice tự kích hoạt lại.** Broad pointcut bao gồm helper của advice, gây recursion hay logging storm. *Khắc phục:* tách infrastructure scope, loại trừ rõ ràng, test đường gây tái nhập.
+**Mistake 7 — Advice re-triggering itself.** Broad pointcuts include advice helpers, causing recursion or logging storms. *Fix:* isolate infrastructure scope, exclude explicitly, and test re-entrancy paths.
 
-**Lỗi 8 — Giữ blacklist exclusion ngày càng dài.** Mỗi class mới sinh thêm `!within(...)` và khó hiểu. *Khắc phục:* thiết kế allowlist dựa trên ranh giới nghiệp vụ.
+**Mistake 8 — Maintaining an ever-growing exclusion blacklist.** Every new class adds another `!within(...)` and hurts readability. *Fix:* design an allowlist based on business boundaries.
 
-**Lỗi 9 — Lấy thành công compiler làm tiêu chí duy nhất.** Compiler hợp lệ không đồng nghĩa join point yêu cầu đã được weave. *Khắc phục:* kiểm tra match thực và chạy integration test trên artifact cuối.
+**Mistake 9 — Using compiler success as the sole criterion.** A valid compilation does not mean required join points were woven. *Fix:* check actual matches and run integration tests on the final artifact.
 
-**Lỗi 10 — Bỏ qua tải thật.** Advice được đặt lên method nóng mà chỉ test chức năng. *Khắc phục:* đo invocation count, allocation, CPU, tail latency ở đường có AOP bật; sửa scope trước khi micro-optimize.
+**Mistake 10 — Ignoring real load.** Advice is placed on a hot method with only functional tests. *Fix:* measure invocation count, allocations, CPU, and tail latency with AOP enabled; fix scope before micro-optimizing.
 
-## 14. Checklist review pointcut trước khi đưa vào production
+## 14. Pre-production pointcut review checklist
 
-- [ ] Pointcut có tên và mô tả **hành vi cần chọn**, không chỉ cấu trúc mã.
-- [ ] Đã liệt kê ít nhất một **must match** và một **must not match** đại diện.
-- [ ] Wildcard được giới hạn bằng package/type/marker khi có thể; không vô tình quét hạ tầng advice hoặc dependency.
-- [ ] Có lý do rõ nếu phụ thuộc class name, method name, signature hay package; refactor tương ứng đã được test.
-- [ ] Hiểu đúng loại join point (**call, execution, field, constructor...**) và giới hạn của cơ chế AOP đang dùng.
-- [ ] Không giả định annotation tự kế thừa hoặc proxy chặn mọi lời gọi nội bộ.
-- [ ] Đã kiểm tra trường hợp overload, visibility, exception, đường gọi lồng nhau và concurrency nếu liên quan.
-- [ ] Có test bắt được lời gọi bị bỏ sót **và** bị match thừa; không chỉ test rằng “có một advice đã chạy”.
-- [ ] Weave/interception thực sự được kích hoạt trên artifact và JVM sẽ triển khai.
-- [ ] Đã đánh giá chi phí với invocation count thực tế và rủi ro dữ liệu nhạy cảm trong advice.
-- [ ] Khi refactor, diff tập join point trước/sau được xem xét theo nghiệp vụ, kể cả nếu tổng số match không đổi.
+- [ ] The pointcut is named and describes **the behavior to select**, not merely code structure.
+- [ ] At least one representative **must match** and one **must not match** case are listed.
+- [ ] Wildcards are bounded by package/type/marker where possible; does not accidentally scan advice infrastructure or dependencies.
+- [ ] Clear justification exists for any coupling to class name, method name, signature, or package; corresponding refactors are tested.
+- [ ] Join point kind (**call, execution, field, constructor...**) and limitations of the AOP mechanism in use are properly understood.
+- [ ] Does not assume annotations inherit automatically or proxies intercept all internal calls.
+- [ ] Checked overloads, visibility, exceptions, nested call paths, and concurrency where relevant.
+- [ ] Tests catch both missed calls **and** overmatches; not just asserting "some advice ran."
+- [ ] Weaving/interception is actually enabled on the deployed artifact and target JVM.
+- [ ] Assessed overhead at realistic invocation counts and sensitive-data exposure risks in advice.
+- [ ] During refactors, the before/after diff of the join point set is reviewed semantically, even if total match count stays constant.
 
-## 15. Kết luận thực hành
+## 15. Practical conclusion
 
-Một pointcut tốt chọn **đúng hành vi theo một hợp đồng rõ ràng**. Pointcut quá rộng làm advice lan sang mã không thuộc policy; pointcut quá phụ thuộc tên và vị trí làm policy biến mất khi refactor. Cách sửa hiệu quả là xác định ranh giới nghiệp vụ trước, chọn điều kiện tĩnh/marker/capability phù hợp, kiểm thử cả **match và no-match**, và kiểm tra weaving trên artifact thực tế. Khi code được tái cấu trúc nhưng ý nghĩa không đổi, điều cần được giữ ổn định là **tập hành vi chịu advice**, không phải chuỗi ký tự của phương thức cũ.
+A good pointcut selects **the right behavior according to a clear contract**. Overly broad pointcuts leak advice into out-of-policy code; overly name- and location-coupled pointcuts make policies vanish during refactoring. The effective remedy is to define business boundaries first, pick appropriate static/marker/capability conditions, test both **match and no-match**, and verify weaving on the actual artifact. When code is restructured without changing meaning, what must remain stable is **the set of behaviors governed by the advice**, not the character string of an old method name.

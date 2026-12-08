@@ -1,61 +1,61 @@
-# Chuyển một luồng MVC tương tác sang luồng MVC trên web
+# Migrating an Interactive MVC Flow to a Web MVC Flow
 
-Trong bài thực hành này, bạn sẽ chuyển luồng **thêm một cuốn sách** từ giao diện desktop Java Swing sang ứng dụng web dùng Spring MVC và Thymeleaf. Mục tiêu là giữ nguyên quy tắc nghiệp vụ và use case hiện có, đồng thời thay cách nhận tương tác và trình bày dữ liệu cho phù hợp với HTTP và trình duyệt.
+In this hands-on exercise, you will migrate the **add a book** flow from a Java Swing desktop interface to a web application using Spring MVC and Thymeleaf. The goal is to preserve existing business rules and use cases while replacing how interactions are received and data is presented to suit HTTP and browsers.
 
-Đây là bài thực hành về kiến trúc MVC, không phải bài dựng lại toàn bộ hệ thống quản lý thư viện. Bạn sẽ làm việc với một luồng hoàn chỉnh: mở biểu mẫu, nhập dữ liệu, gửi request, kiểm tra đầu vào, áp dụng quy tắc nghiệp vụ, lưu sách, hiển thị lỗi hoặc chuyển đến trang chi tiết.
+This is an exercise in MVC architecture, not a complete rebuild of a library management system. You will work through one complete flow: opening the form, entering data, submitting a request, validating input, applying business rules, saving the book, and either displaying errors or navigating to the detail page.
 
-Sau bài này, bạn cần có khả năng:
+After this exercise, you should be able to:
 
-- nhận diện phần nào của ứng dụng desktop có thể giữ lại khi chuyển sang web;
-- thiết kế ranh giới giữa Web Controller, Form DTO, Application Service, Domain Model và Repository;
-- ánh xạ sự kiện giao diện thành HTTP GET/POST;
-- xử lý binding, Bean Validation và lỗi nghiệp vụ;
-- trả lại biểu mẫu mà vẫn giữ dữ liệu người dùng đã nhập;
-- dùng Post/Redirect/Get sau khi lưu thành công;
-- bảo vệ form bằng authentication, authorization và CSRF;
-- kiểm thử Controller và use case ở các ranh giới phù hợp.
+- identify which parts of a desktop application can be retained when moving to the web;
+- design boundaries between Web Controller, Form DTO, Application Service, Domain Model, and Repository;
+- map UI events to HTTP GET/POST;
+- handle binding, Bean Validation, and business errors;
+- re-render the form while preserving user-entered data;
+- use Post/Redirect/Get after saving successfully;
+- secure forms with authentication, authorization, and CSRF;
+- test the Controller and use cases at appropriate boundaries.
 
-## Bối cảnh và yêu cầu bài toán
+## Context and Problem Requirements
 
-Giả sử ứng dụng desktop quản lý thư viện đã có màn hình thêm sách. Người dùng nhập tiêu đề, tác giả, ISBN, ngày xuất bản và thể loại, sau đó nhấn nút **Lưu**. Controller desktop nhận sự kiện, gọi use case `CreateBook`, rồi hiển thị kết quả bằng thông báo hoặc cập nhật danh sách.
+Suppose the desktop library management application already has an add-book screen. Users enter title, author, ISBN, publication date, and category, then click the **Save** button. The desktop Controller handles the event, invokes the `CreateBook` use case, and shows the result via a dialog or by refreshing the list.
 
-Bạn được giao chuyển luồng này sang ứng dụng web. Người dùng sẽ mở `/books/new`, nhập dữ liệu trên trình duyệt và gửi `POST /books`. Ứng dụng phải kiểm tra dữ liệu, tạo sách và đưa người dùng đến trang chi tiết nếu thành công.
+You are tasked with migrating this flow to a web application. Users will open `/books/new`, fill in the data in the browser, and submit `POST /books`. The application must validate the data, create the book, and redirect the user to the detail page upon success.
 
-### Quy tắc nghiệp vụ của bài thực hành
+### Business Rules of the Exercise
 
-Áp dụng các quy tắc sau trong suốt bài:
+Apply the following rules throughout the exercise:
 
-1. Tiêu đề và tên tác giả không được để trống.
-2. Tiêu đề tối đa 200 ký tự; tên tác giả tối đa 120 ký tự.
-3. ISBN phải được chuẩn hóa và có checksum hợp lệ theo chuẩn ISBN-10 hoặc ISBN-13 mà ứng dụng hỗ trợ.
-4. ISBN không được trùng với một cuốn sách khác.
-5. Ngày xuất bản không được ở tương lai.
-6. Thể loại phải tồn tại và đang hoạt động.
-7. Người dùng phải đăng nhập và có quyền thêm sách trong phạm vi thư viện của mình.
-8. `createdBy`, `ownerId`, trạng thái kiểm duyệt và metadata tạo bản ghi do server xác định; trình duyệt không được tự quyết định các giá trị này.
+1. Title and author name must not be blank.
+2. Title is at most 200 characters; author name is at most 120 characters.
+3. The ISBN must be normalized and have a valid checksum per the ISBN-10 or ISBN-13 standards supported by the application.
+4. The ISBN must not duplicate another book.
+5. The publication date must not be in the future.
+6. The category must exist and be active.
+7. The user must be authenticated and authorized to add books within their library's scope.
+8. `createdBy`, `ownerId`, moderation status, and record creation metadata are determined by the server; the browser must not decide these values.
 
-Quy tắc 1, 2 và một phần quy tắc 5 có thể kiểm tra ở Form DTO để phản hồi sớm. Quy tắc ISBN, thể loại, quyền và tính duy nhất vẫn phải được xác minh ở use case/domain/persistence vì chúng phụ thuộc dữ liệu và trạng thái hiện tại.
+Rules 1, 2, and part of rule 5 can be checked on the Form DTO for early feedback. Rules for ISBN, category, permissions, and uniqueness must still be verified in the use case/domain/persistence because they depend on current data and state.
 
-## Phần nào được giữ lại, phần nào cần thay?
+## What Stays and What Changes?
 
-Khi chuyển giao diện desktop sang web, không nên chuyển nguyên `JFrame`, `JPanel` hoặc `ActionListener` vào Controller web. Hãy giữ lại phần nghiệp vụ độc lập với giao diện và thay adapter nhận/trả tương tác.
+When migrating a desktop UI to the web, do not carry `JFrame`, `JPanel`, or `ActionListener` directly into the web Controller. Retain UI-independent business logic and swap the adapter that receives and returns interactions.
 
-| Thành phần desktop hiện tại | Cách chuyển sang web | Lý do |
+| Current Desktop Component | Web Migration Approach | Reason |
 |---|---|---|
-| `Book` và `Isbn` | Giữ Domain Model nếu không phụ thuộc Swing | Quy tắc sách không phụ thuộc loại giao diện |
-| `CreateBookService` / `CreateBookUseCase` | Giữ hợp đồng use case | Cùng hành động tạo sách có thể được gọi từ desktop, web hoặc API |
-| `BookRepository` | Giữ port; tái sử dụng adapter nếu phù hợp | Persistence không nên phụ thuộc giao diện |
-| `JTextField` và `JComboBox` | Thay bằng HTML input/select và `BookForm` | Trình duyệt gửi dữ liệu qua HTTP |
-| `ActionListener` của nút Lưu | Thay bằng route `POST /books` và method Controller | HTTP request là điểm vào của tương tác web |
-| `JOptionPane` báo lỗi | Thay bằng field error, global error hoặc trang lỗi | Lỗi cần được gắn với hợp đồng form/HTTP |
-| `JTable` hoặc danh sách desktop | Thay bằng View Model và template HTML | View web chỉ render dữ liệu được chuẩn bị |
-| Trạng thái component trong cửa sổ | Dùng URL, request model, flash attribute hoặc state client phù hợp | Vòng đời request web khác vòng đời cửa sổ desktop |
+| `Book` and `Isbn` | Keep Domain Model if independent of Swing | Book rules do not depend on UI type |
+| `CreateBookService` / `CreateBookUseCase` | Keep use case contract | The same create-book action can be called from desktop, web, or API |
+| `BookRepository` | Keep port; reuse adapter if appropriate | Persistence should not depend on UI |
+| `JTextField` and `JComboBox` | Replace with HTML input/select and `BookForm` | Browsers submit data over HTTP |
+| `ActionListener` on Save button | Replace with `POST /books` route and Controller method | HTTP requests are the entry point of web interaction |
+| `JOptionPane` error dialogs | Replace with field errors, global errors, or error pages | Errors must align with form/HTTP contracts |
+| `JTable` or desktop list | Replace with View Model and HTML templates | Web Views only render prepared data |
+| Component state inside windows | Use URLs, request models, flash attributes, or suitable client state | Web request lifecycle differs from desktop window lifecycle |
 
-Quy tắc nghiệp vụ không được chuyển vào JavaScript hoặc Controller chỉ vì giao diện đã đổi. Web Controller là adapter mới của cùng use case.
+Business rules must not be moved into JavaScript or the Controller merely because the UI changed. The Web Controller is a new adapter for the same use case.
 
-## Kiến trúc đích
+## Target Architecture
 
-Luồng web sau khi chuyển đổi:
+Web flow after migration:
 
 ```mermaid
 flowchart TD
@@ -80,23 +80,23 @@ flowchart TD
     D -->|Redirect /books/{id}| A
 ```
 
-Trong sơ đồ, `BookForm` là hợp đồng đầu vào của giao diện web; nó không phải Domain Model. `CreateBookUseCase` vẫn chịu trách nhiệm điều phối nghiệp vụ. `BookRepository` thực hiện lưu trữ. Thymeleaf chỉ trình bày dữ liệu và lỗi.
+In this diagram, `BookForm` is the input contract of the web UI; it is not the Domain Model. `CreateBookUseCase` still coordinates business logic. `BookRepository` handles storage. Thymeleaf only renders data and errors.
 
-### Các route cần hoàn thành
+### Routes to Implement
 
-| HTTP method | URL | Mục đích | Kết quả |
+| HTTP Method | URL | Purpose | Result |
 |---|---|---|---|
-| GET | `/books/new` | Hiển thị form thêm sách | View `books/form` |
-| POST | `/books` | Kiểm tra và tạo sách | Render lại form nếu lỗi; redirect nếu thành công |
-| GET | `/books/{id}` | Hiển thị chi tiết sách | View `books/detail` |
+| GET | `/books/new` | Display add-book form | View `books/form` |
+| POST | `/books` | Validate and create book | Re-render form on error; redirect on success |
+| GET | `/books/{id}` | Display book details | View `books/detail` |
 
-Không dùng GET để tạo hoặc thay đổi dữ liệu. GET phải an toàn và có thể được trình duyệt, proxy hoặc crawler gọi lại mà không tạo tác dụng phụ.
+Never use GET to create or modify data. GET must be safe so browsers, proxies, or crawlers can re-request it without side effects.
 
-## Chuẩn bị hợp đồng ứng dụng
+## Preparing Application Contracts
 
-Trước khi viết Controller, xác định use case và các port mà nó cần. Bạn có thể đã có những kiểu tương đương trong ứng dụng desktop; hãy dùng lại hợp đồng phù hợp thay vì tạo một bản nghiệp vụ riêng cho web.
+Before writing the Controller, identify the use case and the ports it requires. You may already have equivalent types in the desktop application; reuse matching contracts rather than creating a web-specific copy of business logic.
 
-### Command và use case
+### Command and Use Case
 
 ```java
 public record CreateBookCommand(
@@ -115,9 +115,9 @@ public interface CreateBookUseCase {
 }
 ```
 
-`actorId` được lấy từ danh tính đã xác thực ở server, không lấy từ một input ẩn do browser gửi. Nếu use case hiện tại đã nhận `ActorContext` hoặc principal abstraction, hãy dùng đúng hợp đồng hiện có.
+`actorId` is obtained from the server-authenticated identity, never from a hidden input submitted by the browser. If the existing use case already accepts an `ActorContext` or principal abstraction, use the existing contract.
 
-### Repository và lỗi nghiệp vụ
+### Repositories and Business Exceptions
 
 ```java
 public interface BookRepository {
@@ -130,79 +130,79 @@ public interface CategoryRepository {
 }
 ```
 
-Use case cần phân biệt ít nhất các kết quả nghiệp vụ sau:
+The use case should distinguish at least these business outcomes:
 
-| Lỗi nghiệp vụ | Ý nghĩa | Cách giao diện có thể phản hồi |
+| Business Error | Meaning | How UI Can Respond |
 |---|---|---|
-| `DuplicateIsbnException` | ISBN đã được dùng | Gắn lỗi vào trường ISBN |
-| `InactiveCategoryException` | Thể loại không còn được phép chọn | Gắn lỗi vào trường thể loại hoặc toàn form |
-| `BookPermissionDeniedException` | Người dùng không có quyền tạo sách trong phạm vi này | Trả trang/response từ chối truy cập |
-| `InvalidIsbnException` | ISBN không đạt quy tắc miền | Gắn lỗi vào trường ISBN |
+| `DuplicateIsbnException` | ISBN is already used | Attach error to ISBN field |
+| `InactiveCategoryException` | Category is no longer selectable | Attach error to category field or whole form |
+| `BookPermissionDeniedException` | User lacks permission to create a book in this scope | Return access-denied page/response |
+| `InvalidIsbnException` | ISBN fails domain rules | Attach error to ISBN field |
 
-Lỗi database, timeout hoặc lỗi lập trình không phải lỗi nhập liệu. Chúng cần được ghi nhận và xử lý ở ranh giới lỗi kỹ thuật.
+Database errors, timeouts, or programming bugs are not input errors. They must be logged and handled at the technical error boundary.
 
-### Việc cần làm 1
+### Action Item 1
 
-Mở use case đang được Controller desktop gọi và trả lời:
+Open the use case currently called by the desktop Controller and answer:
 
-1. Use case nhận những dữ liệu nào?
-2. Dữ liệu nào phải lấy từ danh tính/ngữ cảnh server?
-3. Quy tắc nào đang nằm trong Domain Model?
-4. Repository đang cung cấp những thao tác nào?
-5. Use case đang phát sinh những lỗi nghiệp vụ nào?
+1. What inputs does the use case receive?
+2. Which data must come from server identity/context?
+3. Which rules reside in the Domain Model?
+4. What operations does the Repository provide?
+5. Which business errors does the use case raise?
 
-Ghi câu trả lời vào ghi chú thiết kế của bạn. Không bắt đầu bằng cách sao chép logic từ `ActionListener` sang method Controller.
+Record your answers in your design notes. Do not start by copying logic from `ActionListener` into a Controller method.
 
-## Bước 1: Tạo Form DTO cho giao diện web
+## Step 1: Create the Form DTO for the Web UI
 
-Tạo `BookForm` trong package web adapter, ví dụ `ui.web.book`. Chỉ đưa vào những trường mà người dùng được phép nhập.
+Create `BookForm` in a web adapter package, such as `ui.web.book`. Include only fields the user is allowed to enter.
 
 ```java
 public class BookForm {
-    @NotBlank(message = "Tiêu đề là bắt buộc")
-    @Size(max = 200, message = "Tiêu đề không được vượt quá 200 ký tự")
+    @NotBlank(message = "Title is required")
+    @Size(max = 200, message = "Title must not exceed 200 characters")
     private String title;
 
-    @NotBlank(message = "Tên tác giả là bắt buộc")
-    @Size(max = 120, message = "Tên tác giả không được vượt quá 120 ký tự")
+    @NotBlank(message = "Author name is required")
+    @Size(max = 120, message = "Author name must not exceed 120 characters")
     private String author;
 
-    @NotBlank(message = "ISBN là bắt buộc")
-    @Size(max = 17, message = "ISBN không được vượt quá 17 ký tự")
+    @NotBlank(message = "ISBN is required")
+    @Size(max = 17, message = "ISBN must not exceed 17 characters")
     private String isbn;
 
-    @NotNull(message = "Ngày xuất bản là bắt buộc")
-    @PastOrPresent(message = "Ngày xuất bản không được ở tương lai")
+    @NotNull(message = "Publication date is required")
+    @PastOrPresent(message = "Publication date must not be in the future")
     private LocalDate publishedOn;
 
-    @NotNull(message = "Vui lòng chọn thể loại")
+    @NotNull(message = "Please select a category")
     private Long categoryId;
 
-    // Bổ sung getter và setter theo JavaBean.
+    // Add JavaBean getters and setters.
 }
 ```
 
-Các annotation ở ví dụ dùng Jakarta Bean Validation trong Spring Boot 3. Với Spring Boot 2, package có thể là `javax.validation`. Thêm dependency validation tương ứng nếu dự án chưa có.
+The example annotations use Jakarta Bean Validation in Spring Boot 3. With Spring Boot 2, the package may be `javax.validation`. Add the corresponding validation dependency if the project does not have it yet.
 
-`BookForm` không có `id`, `ownerId`, `createdBy`, `status`, `version` hoặc `approved`. Các giá trị đó do server/use case quản lý. Nếu màn hình chỉnh sửa cần ID, lấy ID từ path và xác minh quyền trên tài nguyên; không bind ID từ form rồi tin nó.
+`BookForm` does not contain `id`, `ownerId`, `createdBy`, `status`, `version`, or `approved`. Those values are managed by the server/use case. If an edit screen needs an ID, read the ID from the path and verify permission on the resource; do not bind an ID from the form and trust it.
 
-### Kiểm tra ISBN
+### Validating ISBN
 
-`@Size` chỉ kiểm tra độ dài. Có thể thêm một custom constraint hoặc kiểm tra qua `Isbn.parse()` trong use case để xác minh checksum và chuẩn hóa ISBN. Đừng dùng một regex ký tự đơn giản rồi coi ISBN đã hợp lệ.
+`@Size` only checks length. You can add a custom constraint or validate via `Isbn.parse()` in the use case to verify the checksum and normalize the ISBN. Do not rely on a simple character regex and treat the ISBN as valid.
 
-Nếu Form DTO có `@Pattern` để từ chối ký tự không hợp lệ, hãy giữ cùng quy tắc ở Domain Model. Client validation có thể bổ sung phản hồi nhanh nhưng server vẫn là nơi quyết định cuối cùng.
+If the Form DTO uses `@Pattern` to reject invalid characters, keep the same rule in the Domain Model. Client validation can provide quick feedback, but the server remains the final authority.
 
-### Việc cần làm 2
+### Action Item 2
 
-- Tạo `BookForm` với các trường trên.
-- Bổ sung getter/setter hoặc constructor phù hợp với data binder của Spring MVC.
-- Thêm validation cho trường bắt buộc, độ dài và ngày xuất bản.
-- Viết test để chứng minh form không nhận các trường nội bộ như `ownerId` và `createdBy`.
-- Kiểm tra rằng lỗi binding ngày không hợp lệ được ghi nhận trong `BindingResult`.
+- Create `BookForm` with the fields above.
+- Add getters/setters or constructors compatible with Spring MVC's data binder.
+- Add validation for required fields, length, and publication date.
+- Write a test proving the form does not accept internal fields like `ownerId` and `createdBy`.
+- Verify that invalid date binding errors are recorded in `BindingResult`.
 
-## Bước 2: Tạo Web Controller
+## Step 2: Create the Web Controller
 
-Controller web không kế thừa Controller Swing và không truy cập repository trực tiếp. Nó nhận request, chuẩn bị dữ liệu cho View, chuyển Form DTO thành command, gọi use case và chọn response.
+The web Controller does not extend the Swing Controller and does not access repositories directly. It receives requests, prepares data for the View, converts the Form DTO into a command, invokes the use case, and selects the response.
 
 ```java
 @Controller
@@ -255,12 +255,12 @@ public class BookWebController {
                     principal.userId()));
 
             redirectAttributes.addFlashAttribute(
-                    "successMessage", "Đã thêm sách thành công.");
+                    "successMessage", "Book added successfully.");
             return "redirect:/books/" + id.value();
         } catch (DuplicateIsbnException ex) {
             bindingResult.rejectValue(
                     "isbn", "book.isbn.duplicate",
-                    "ISBN này đã được sử dụng.");
+                    "This ISBN is already in use.");
             addReferenceData(principal, model);
             return "books/form";
         }
@@ -268,45 +268,45 @@ public class BookWebController {
 }
 ```
 
-Đây là skeleton để bạn hoàn thiện; các kiểu `AppPrincipal`, `CategoryId`, command, query và exception phải khớp ứng dụng. Tham số `BindingResult` đặt ngay sau đối tượng có `@Valid`. Nếu đặt sai vị trí, Spring không gắn lỗi vào đúng form object.
+This is a skeleton for you to complete; types such as `AppPrincipal`, `CategoryId`, commands, queries, and exceptions must match your application. The `BindingResult` parameter must immediately follow the `@Valid` object. If misplaced, Spring will not attach errors to the right form object.
 
-Controller chỉ bắt lỗi nghiệp vụ đã biết và có thể sửa trên form. Không bắt mọi `RuntimeException` rồi hiển thị thành lỗi ISBN. Với lỗi kỹ thuật, để exception đi đến handler tập trung.
+The Controller only catches known business errors that can be corrected on the form. Do not catch every `RuntimeException` and display it as an ISBN error. Let technical errors propagate to a centralized handler.
 
-### Lưu ý về transaction và unique constraint
+### Note on Transactions and Unique Constraints
 
-Use case cần kiểm tra ISBN trùng để trả lỗi sớm, nhưng database vẫn phải có unique constraint trên ISBN đã chuẩn hóa để chống hai request đồng thời cùng tạo một ISBN. Persistence adapter phải ánh xạ đúng unique constraint thành lỗi nghiệp vụ.
+The use case should check for duplicate ISBNs to return early errors, yet the database must still enforce a unique constraint on the normalized ISBN to prevent two concurrent requests from creating the same ISBN. The persistence adapter must map that exact unique constraint to the business exception.
 
-Với JPA, constraint có thể chỉ bị phát hiện khi flush hoặc commit. Nếu exception chỉ xuất hiện lúc transaction commit sau khi method use case trả về, `catch` bên trong Controller có thể không bắt được tại vị trí dự kiến. Hãy đặt việc chuyển constraint cụ thể thành `DuplicateIsbnException` ở ranh giới transaction/persistence phù hợp; không chuyển mọi lỗi integrity thành lỗi ISBN.
+With JPA, constraints may only be detected at flush or commit time. If the exception occurs during transaction commit after the use case method returns, a `catch` block inside the Controller may not intercept it at the expected spot. Place the translation of the specific constraint into `DuplicateIsbnException` at the appropriate transaction/persistence boundary; do not translate every integrity error into an ISBN error.
 
-### Việc cần làm 3
+### Action Item 3
 
-- Tạo `BookWebController` với GET `/books/new` và POST `/books`.
-- Inject use case và query lấy thể loại qua constructor.
-- Lấy actor từ `AppPrincipal`.
-- Nếu binding/validation lỗi, nạp lại thể loại và render form.
-- Nếu ISBN trùng, thêm field error vào `isbn` và render lại form.
-- Nếu thành công, redirect đến `/books/{id}` và thêm flash message.
-- Không đưa repository hoặc entity JPA vào Controller.
+- Create `BookWebController` with GET `/books/new` and POST `/books`.
+- Inject the use case and active categories query via constructor.
+- Retrieve the actor from `AppPrincipal`.
+- On binding/validation error, reload categories and render the form.
+- On duplicate ISBN, add a field error to `isbn` and re-render the form.
+- On success, redirect to `/books/{id}` and add a flash message.
+- Do not put repositories or JPA entities in the Controller.
 
-## Bước 3: Tạo View Thymeleaf
+## Step 3: Create the Thymeleaf View
 
-Tạo template `templates/books/form.html`. Template nhận `bookForm` và `categories`; nó không truy vấn database hoặc gọi use case.
+Create template `templates/books/form.html`. The template receives `bookForm` and `categories`; it does not query the database or call use cases.
 
 ```html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Thêm sách</title>
+  <title>Add Book</title>
 </head>
 <body>
   <main>
-    <h1>Thêm sách</h1>
+    <h1>Add Book</h1>
 
     <form th:action="@{/books}" th:object="${bookForm}" method="post">
       <div>
-        <label for="title">Tiêu đề</label>
+        <label for="title">Title</label>
         <input id="title" type="text" th:field="*{title}"
                th:attr="aria-invalid=${#fields.hasErrors('title')}"
                aria-describedby="title-error">
@@ -315,7 +315,7 @@ Tạo template `templates/books/form.html`. Template nhận `bookForm` và `cate
       </div>
 
       <div>
-        <label for="author">Tác giả</label>
+        <label for="author">Author</label>
         <input id="author" type="text" th:field="*{author}"
                th:attr="aria-invalid=${#fields.hasErrors('author')}"
                aria-describedby="author-error">
@@ -333,7 +333,7 @@ Tạo template `templates/books/form.html`. Template nhận `bookForm` và `cate
       </div>
 
       <div>
-        <label for="publishedOn">Ngày xuất bản</label>
+        <label for="publishedOn">Publication Date</label>
         <input id="publishedOn" type="date" th:field="*{publishedOn}"
                th:attr="aria-invalid=${#fields.hasErrors('publishedOn')}"
                aria-describedby="publishedOn-error">
@@ -343,11 +343,11 @@ Tạo template `templates/books/form.html`. Template nhận `bookForm` và `cate
       </div>
 
       <div>
-        <label for="categoryId">Thể loại</label>
+        <label for="categoryId">Category</label>
         <select id="categoryId" th:field="*{categoryId}"
                 th:attr="aria-invalid=${#fields.hasErrors('categoryId')}"
                 aria-describedby="categoryId-error">
-          <option value="">-- Chọn thể loại --</option>
+          <option value="">-- Select category --</option>
           <option th:each="category : ${categories}"
                   th:value="${category.id}"
                   th:text="${category.name}"></option>
@@ -362,32 +362,32 @@ Tạo template `templates/books/form.html`. Template nhận `bookForm` và `cate
            th:text="${error}"></p>
       </div>
 
-      <button type="submit">Lưu sách</button>
-      <a th:href="@{/books}">Hủy</a>
+      <button type="submit">Save book</button>
+      <a th:href="@{/books}">Cancel</a>
     </form>
   </main>
 </body>
 </html>
 ```
 
-Khi Spring Security và Thymeleaf được tích hợp qua `RequestDataValueProcessor`, `th:action` cho form POST sẽ tự thêm CSRF hidden field. Nếu dự án không có cơ chế tích hợp này, thêm token theo request attribute `_csrf` phù hợp cấu hình. Không thêm cả hai cách cùng lúc.
+When Spring Security and Thymeleaf are integrated via `RequestDataValueProcessor`, `th:action` on a POST form automatically adds the CSRF hidden field. If the project lacks this integration, include the token using the `_csrf` request attribute per your configuration. Do not add both mechanisms at once.
 
-`th:field` liên kết input với Form DTO và giữ lại giá trị đã bind khi render lại form. `th:errors` hiển thị lỗi trường. `th:text` escape thông báo theo ngữ cảnh text; không dùng HTML thô cho nội dung do người dùng hoặc exception cung cấp.
+`th:field` binds inputs to the Form DTO and preserves bound values when re-rendering the form. `th:errors` renders field errors. `th:text` escapes messages in text context; never render unescaped raw HTML for user-supplied or exception-supplied content.
 
-### Việc cần làm 4
+### Action Item 4
 
-- Tạo `books/form.html` với đủ năm trường.
-- Hiển thị lỗi cạnh trường tương ứng.
-- Hiển thị lỗi toàn form nếu có.
-- Giữ label liên kết với input và thêm `aria-invalid`/`aria-describedby` khi phù hợp.
-- Xác minh HTML cuối cùng có CSRF token đúng một lần khi Spring Security bật.
-- Không dùng JavaScript làm nơi xác minh cuối cùng cho quy tắc nghiệp vụ.
+- Create `books/form.html` with all five fields.
+- Display errors next to their corresponding fields.
+- Display global form errors if any.
+- Keep labels linked to inputs and add `aria-invalid`/`aria-describedby` where appropriate.
+- Verify the final HTML contains the CSRF token exactly once when Spring Security is enabled.
+- Do not use JavaScript as the final enforcement for business rules.
 
-## Bước 4: Bảo vệ route và form
+## Step 4: Protect Routes and Forms
 
-Với form dùng session cookie, bật CSRF protection. Spring Security bật CSRF mặc định trong cấu hình thông thường; không tắt chỉ vì request là form HTML hoặc API JSON.
+For forms using session cookies, enable CSRF protection. Spring Security enables CSRF by default in standard configurations; do not disable it merely because requests are HTML forms or JSON APIs.
 
-Ví dụ cấu hình rút gọn Spring Security 6:
+Abbreviated Spring Security 6 configuration example:
 
 ```java
 @Bean
@@ -402,31 +402,31 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ giữ CSRF ở trạng thái bật mặc định. Trong ứng dụng thật, quyền tạo sách nên được kiểm tra theo policy cụ thể, ví dụ `BOOK_CREATE` trong tenant/thư viện của actor. `authenticated()` chỉ xác nhận người dùng đã đăng nhập; nó không tự chứng minh người đó có quyền tạo sách.
+This example keeps CSRF enabled by default. In a real application, book creation permissions should be checked against a specific policy, such as `BOOK_CREATE` within the actor's tenant/library. `authenticated()` only confirms the user is logged in; it does not prove they are authorized to create books.
 
-Use case phải xác minh quyền và category thuộc phạm vi người dùng được phép. Ẩn nút hoặc chỉ đưa category được phép vào dropdown là chưa đủ vì request có thể được tạo thủ công.
+The use case must verify permissions and confirm the category belongs to the user's permitted scope. Hiding buttons or populating the dropdown only with permitted categories is insufficient because requests can be crafted manually.
 
-### Việc cần làm 5
+### Action Item 5
 
-- Yêu cầu đăng nhập với `/books/**`.
-- Giữ CSRF protection cho POST.
-- Kiểm tra quyền tạo sách ở use case/policy.
-- Lấy actor từ principal đã xác thực.
-- Kiểm tra `categoryId` thuộc phạm vi người dùng được phép.
-- Thử gửi POST thiếu CSRF token và xác minh request bị từ chối.
+- Require authentication for `/books/**`.
+- Keep CSRF protection on POST.
+- Enforce book-creation permissions in the use case/policy.
+- Obtain the actor from the authenticated principal.
+- Verify `categoryId` belongs to the user's allowed scope.
+- Test submitting POST without a CSRF token and verify the request is rejected.
 
-## Bước 5: Xử lý lỗi kỹ thuật riêng với lỗi biểu mẫu
+## Step 5: Handle Technical Errors Separately from Form Errors
 
-Không phải mọi lỗi đều nên render lại `books/form`. Ví dụ:
+Not every error should re-render `books/form`. For example:
 
-- tiêu đề rỗng: validation error, trả form với lỗi `title`;
-- ISBN trùng: business rejection, trả form với lỗi `isbn`;
-- category đã ngừng hoạt động: business rejection, trả form với lỗi `categoryId`;
-- database timeout: technical error, trả trang lỗi dịch vụ;
-- chưa đăng nhập: security flow chuyển đến login hoặc trả 401;
-- không đủ quyền: trả 403 hoặc trang từ chối truy cập.
+- blank title: validation error, return form with `title` error;
+- duplicate ISBN: business rejection, return form with `isbn` error;
+- inactive category: business rejection, return form with `categoryId` error;
+- database timeout: technical error, return a service error page;
+- unauthenticated: security flow redirects to login or returns 401;
+- insufficient permissions: return 403 or access-denied page.
 
-Một `@ControllerAdvice` có thể ánh xạ lỗi kỹ thuật thành trang lỗi chung:
+A `@ControllerAdvice` can map technical errors to a generic error page:
 
 ```java
 @ControllerAdvice
@@ -436,30 +436,30 @@ public class WebExceptionHandler {
         ModelAndView view = new ModelAndView("errors/service-unavailable");
         view.setStatus(HttpStatus.SERVICE_UNAVAILABLE);
         view.addObject("message",
-                "Dịch vụ lưu trữ tạm thời không khả dụng. Vui lòng thử lại sau.");
+                "Storage service is temporarily unavailable. Please try again later.");
         return view;
     }
 }
 ```
 
-Handler thực tế cần ghi log exception phía server bằng logger/observability đã cấu hình. Không trả stack trace, câu SQL, tên bảng, hostname nội bộ hoặc credential cho browser.
+Real handlers must log the exception server-side via configured logging/observability. Never return stack traces, SQL statements, table names, internal hostnames, or credentials to the browser.
 
-### Việc cần làm 6
+### Action Item 6
 
-Tạo bảng ánh xạ lỗi cho luồng tạo sách. Với mỗi lỗi, xác định:
+Create an error mapping table for the create-book flow. For each error, specify:
 
-- lớp phát sinh lỗi;
-- mã lỗi ổn định;
-- lỗi gắn với field hay toàn form;
-- HTTP status hoặc View cần trả;
-- thông tin nào được phép hiển thị cho người dùng;
-- thông tin nào chỉ được ghi log phía server.
+- the layer raising the error;
+- a stable error code;
+- whether the error attaches to a field or the whole form;
+- the HTTP status or View to return;
+- what information may be shown to the user;
+- what information must only be logged server-side.
 
-Sau đó kiểm tra rằng Controller chỉ bắt lỗi nghiệp vụ có thể sửa trên form và lỗi kỹ thuật đi qua handler phù hợp.
+Then verify that the Controller catches only business errors fixable on the form and that technical errors go through the appropriate handler.
 
-## Bước 6: Hoàn thiện Post/Redirect/Get
+## Step 6: Complete Post/Redirect/Get
 
-Khi tạo sách thành công, Controller redirect đến trang chi tiết:
+When book creation succeeds, the Controller redirects to the detail page:
 
 ```text
 POST /books
@@ -472,41 +472,41 @@ GET /books/42
   -> render books/detail
 ```
 
-Redirect giúp refresh trang kết quả thực hiện GET thay vì gửi lại POST. Dùng flash attribute để hiển thị thông báo thành công ở request kế tiếp.
+Redirecting ensures refreshing the result page executes a GET rather than resubmitting POST. Use a flash attribute to show the success message on the next request.
 
-PRG không tự ngăn hai POST xảy ra đồng thời hoặc client retry khi không biết request trước đã commit hay chưa. Với thao tác tạo có nguy cơ trùng, cân nhắc idempotency key hoặc quy tắc unique constraint phù hợp.
+PRG does not by itself prevent two concurrent POSTs or client retries when the client is unsure whether the previous request committed. For creation operations prone to duplication, consider idempotency keys or appropriate unique constraints.
 
-### Việc cần làm 7
+### Action Item 7
 
-- Tạo route GET `/books/{id}` và query trả DTO chi tiết.
-- Sau khi lưu thành công, redirect đến route đó.
-- Hiển thị flash message ở trang chi tiết.
-- Refresh trang chi tiết và xác minh không tạo thêm bản ghi.
-- Thử gửi hai request tạo cùng ISBN và xác minh database không lưu trùng.
+- Create the GET `/books/{id}` route and query returning a detail DTO.
+- After saving successfully, redirect to that route.
+- Display the flash message on the detail page.
+- Refresh the detail page and verify no duplicate record is created.
+- Try submitting two requests creating the same ISBN and verify the database does not store duplicates.
 
-## Bước 7: Kiểm thử từng ranh giới
+## Step 7: Test Each Boundary
 
-Không cần kiểm thử mọi thứ qua browser. Mỗi lớp có một loại kiểm thử phù hợp.
+You do not need to test everything through a browser. Each layer has a suitable test type.
 
-| Lớp | Kiểm thử | Điều cần xác minh |
+| Layer | Test Type | What to Verify |
 |---|---|---|
-| Form DTO | Unit test validation | Tiêu đề rỗng, độ dài quá mức và ngày tương lai bị từ chối |
-| Domain Model | Unit test | ISBN checksum, trạng thái sách và invariant |
-| Application Service | Unit test với fake/mock repository | Quy tắc, quyền, kết quả và lỗi nghiệp vụ |
-| Web Controller | MockMvc / `@WebMvcTest` | Binding, View, field error, redirect và gọi use case |
-| Repository adapter | Integration test với database | Unique constraint, query, transaction và mapping |
-| Browser | E2E test | Người dùng đi qua form, sửa lỗi và hoàn thành luồng |
+| Form DTO | Validation unit test | Blank title, excessive length, and future dates are rejected |
+| Domain Model | Unit test | ISBN checksum, book state, and invariants |
+| Application Service | Unit test with fake/mock repository | Rules, permissions, results, and business errors |
+| Web Controller | MockMvc / `@WebMvcTest` | Binding, View, field errors, redirect, and use case invocation |
+| Repository adapter | Integration test with database | Unique constraint, queries, transactions, and mapping |
+| Browser | E2E test | User walks through form, fixes errors, and completes flow |
 
-### Kiểm thử form validation
+### Testing Form Validation
 
-Ví dụ kiểm thử POST có tiêu đề rỗng:
+Example test for POST with a blank title:
 
 ```java
 mockMvc.perform(post("/books")
         .with(authentication(testAuthentication))
         .with(csrf())
         .param("title", "")
-        .param("author", "Nguyễn An")
+        .param("author", "Nguyen An")
         .param("isbn", "9786041234567")
         .param("publishedOn", "2025-06-01")
         .param("categoryId", "3"))
@@ -517,82 +517,82 @@ mockMvc.perform(post("/books")
 verifyNoInteractions(createBook);
 ```
 
-`testAuthentication` là Authentication chứa `AppPrincipal` thử nghiệm phù hợp với tham số `@AuthenticationPrincipal`; cấu hình test cần Spring Security MockMvc support. Nếu dự án dùng principal khác, hãy tạo test principal khớp cấu hình. Mục tiêu của test là chứng minh lỗi validation không gọi use case.
+`testAuthentication` is an Authentication containing a test `AppPrincipal` matching the `@AuthenticationPrincipal` parameter; tests need Spring Security MockMvc support configured. If the project uses a different principal, create a test principal matching your configuration. The test's goal is to prove validation errors do not invoke the use case.
 
-### Các test tối thiểu cần có
+### Minimum Required Tests
 
-1. GET `/books/new` trả đúng View, có `bookForm` và danh sách thể loại.
-2. POST thiếu tiêu đề trả lại form và có lỗi `title`.
-3. POST có ngày sai định dạng trả lại form với lỗi binding.
-4. POST ISBN trùng trả lại form với lỗi `isbn`.
-5. POST category không hoạt động không tạo sách.
-6. POST hợp lệ gọi use case với actor lấy từ principal và redirect đến `/books/{id}`.
-7. POST thiếu CSRF token bị từ chối khi CSRF bật.
-8. Người dùng không có quyền không thể tạo sách trong thư viện ngoài phạm vi.
-9. Unique constraint ngăn hai request đồng thời tạo cùng ISBN.
-10. Lỗi database được ánh xạ thành trang/response kỹ thuật, không thành field error.
+1. GET `/books/new` returns the right View, with `bookForm` and the category list.
+2. POST missing title returns the form with a `title` error.
+3. POST with a malformed date returns the form with a binding error.
+4. POST with a duplicate ISBN returns the form with an `isbn` error.
+5. POST with an inactive category does not create a book.
+6. Valid POST calls the use case with the actor from the principal and redirects to `/books/{id}`.
+7. POST without a CSRF token is rejected when CSRF is enabled.
+8. Users without permission cannot create books in out-of-scope libraries.
+9. The unique constraint prevents two concurrent requests from creating the same ISBN.
+10. Database errors map to a technical error page/response, not a field error.
 
-## Bài tập thực hiện
+## Implementation Checklist
 
-Thực hiện các nhiệm vụ sau theo thứ tự. Đánh dấu từng mục sau khi hoàn thành trong repository hoặc ghi chú thực hành của bạn.
+Carry out the following tasks in order. Check off each item in your repository or practice notes as you finish it.
 
-### Phần A — Khảo sát luồng desktop hiện có
+### Part A — Inspect the Existing Desktop Flow
 
-- [ ] Tìm View desktop đang hiển thị form thêm sách.
-- [ ] Xác định listener/Action đang nhận nút Lưu.
-- [ ] Tìm use case/service mà listener gọi.
-- [ ] Xác định Domain Model và Repository liên quan.
-- [ ] Vẽ luồng hiện tại từ sự kiện người dùng đến kết quả.
-- [ ] Ghi rõ logic nào đang nằm sai trong View hoặc Controller desktop.
+- [ ] Locate the desktop View displaying the add-book form.
+- [ ] Identify the listener/Action handling the Save button.
+- [ ] Find the use case/service called by the listener.
+- [ ] Identify the related Domain Model and Repository.
+- [ ] Diagram the current flow from user event to outcome.
+- [ ] Document which logic is misplaced in the desktop View or Controller.
 
-### Phần B — Tạo adapter web
+### Part B — Build the Web Adapter
 
-- [ ] Tạo `BookForm` và validation.
-- [ ] Tạo `BookWebController` với GET `/books/new`.
-- [ ] Tạo template `books/form.html`.
-- [ ] Tạo POST `/books` và chuyển Form DTO thành command.
-- [ ] Gọi lại use case hiện có.
-- [ ] Không sao chép quy tắc nghiệp vụ vào Controller web.
+- [ ] Create `BookForm` and validation.
+- [ ] Create `BookWebController` with GET `/books/new`.
+- [ ] Create template `books/form.html`.
+- [ ] Create POST `/books` and map the Form DTO to a command.
+- [ ] Reuse the existing use case.
+- [ ] Do not duplicate business rules in the web Controller.
 
-### Phần C — Hoàn thiện lỗi và bảo mật
+### Part C — Finalize Errors and Security
 
-- [ ] Hiển thị lỗi binding/validation cạnh input.
-- [ ] Hiển thị business rejection như ISBN trùng.
-- [ ] Nạp lại dữ liệu thể loại trên mọi nhánh render form.
-- [ ] Thêm CSRF token theo tích hợp Spring Security.
-- [ ] Xác minh authentication và authorization phía server.
-- [ ] Phân biệt lỗi kỹ thuật với lỗi người dùng.
+- [ ] Display binding/validation errors next to inputs.
+- [ ] Display business rejections such as duplicate ISBN.
+- [ ] Reload category data on every form-rendering branch.
+- [ ] Include CSRF tokens per Spring Security integration.
+- [ ] Verify server-side authentication and authorization.
+- [ ] Separate technical errors from user errors.
 
-### Phần D — Hoàn thiện và kiểm thử
+### Part D — Complete and Test
 
-- [ ] Dùng PRG sau khi tạo sách thành công.
-- [ ] Tạo trang chi tiết sách.
-- [ ] Viết unit test cho Form DTO và Domain Model.
-- [ ] Viết MockMvc test cho các nhánh request.
-- [ ] Viết repository integration test cho unique constraint.
-- [ ] Chạy browser flow để xác minh trải nghiệm hoàn chỉnh.
+- [ ] Use PRG after creating a book successfully.
+- [ ] Create the book detail page.
+- [ ] Write unit tests for the Form DTO and Domain Model.
+- [ ] Write MockMvc tests for request branches.
+- [ ] Write repository integration tests for the unique constraint.
+- [ ] Run a browser flow to verify the end-to-end experience.
 
-## Tiêu chí nghiệm thu
+## Acceptance Criteria
 
-Bài thực hành được xem là hoàn thành khi đáp ứng tất cả điều kiện sau:
+The exercise is considered complete when all of the following conditions are met:
 
-| Nhóm | Điều kiện đạt |
+| Area | Pass Condition |
 |---|---|
-| Kiến trúc | Controller web không phụ thuộc component Swing và không truy cập database trực tiếp |
-| Tái sử dụng | Domain Model/use case/repository contract được dùng lại nếu không phụ thuộc UI; không sao chép quy tắc nghiệp vụ |
-| Form contract | `BookForm` chỉ nhận các trường người dùng được phép nhập |
-| Validation | Lỗi binding và validation được hiển thị đúng trường |
-| Business rule | ISBN trùng và category không hoạt động được từ chối ở server |
-| Persistence | Unique constraint bảo vệ ISBN trước request đồng thời |
-| View | Giá trị đã nhập được giữ khi form lỗi; dropdown thể loại được nạp lại |
-| HTTP | POST thành công redirect đến GET trang chi tiết |
-| Security | CSRF, authentication và authorization được kiểm tra ở server |
-| Error handling | Lỗi kỹ thuật không bị trình bày thành lỗi nhập liệu và không lộ chi tiết nội bộ |
-| Testing | Có unit, controller và repository integration test cho các nhánh quan trọng |
+| Architecture | Web Controller does not depend on Swing components and does not access the database directly |
+| Reuse | Domain Model/use case/repository contracts are reused if UI-independent; no duplicated business rules |
+| Form contract | `BookForm` accepts only fields users are permitted to enter |
+| Validation | Binding and validation errors appear on the right fields |
+| Business rules | Duplicate ISBN and inactive category are rejected on the server |
+| Persistence | Unique constraint protects ISBN against concurrent requests |
+| View | Entered values are preserved when the form has errors; category dropdown is reloaded |
+| HTTP | Successful POST redirects to GET on the detail page |
+| Security | CSRF, authentication, and authorization are enforced on the server |
+| Error handling | Technical errors are not presented as input errors and do not leak internal details |
+| Testing | Unit, controller, and repository integration tests cover key branches |
 
-## Gợi ý tổ chức package sau khi chuyển đổi
+## Suggested Package Organization After Migration
 
-Một cách tổ chức tham khảo:
+A reference layout:
 
 ```text
 com.example.library/
@@ -629,62 +629,62 @@ com.example.library/
         detail.html
 ```
 
-Đây là cấu trúc minh họa, không phải yêu cầu phải tạo đúng từng package. Hãy ưu tiên quy ước đang có của dự án và giữ dependency direction dễ hiểu.
+This is an illustrative layout, not a requirement to create the exact same packages. Prefer your project's existing conventions while keeping dependency directions clear.
 
-## Mở rộng sau khi hoàn thành luồng cơ bản
+## Extensions After Completing the Basic Flow
 
-Khi luồng tạo sách đã chạy, chọn một hoặc nhiều phần mở rộng:
+Once the create-book flow is working, pick one or more extensions:
 
-### Mở rộng 1 — Chỉnh sửa sách
+### Extension 1 — Edit Book
 
-Thêm GET `/books/{id}/edit` và POST `/books/{id}`. Dùng `EditBookForm`, xác minh quyền trên sách, xử lý ISBN trùng nhưng loại trừ chính bản ghi đang sửa, và dùng `@Version` hoặc cơ chế tương đương để phát hiện cập nhật đồng thời.
+Add GET `/books/{id}/edit` and POST `/books/{id}`. Use `EditBookForm`, verify permission on the book, handle duplicate ISBNs excluding the record currently being edited, and use `@Version` or an equivalent mechanism to detect concurrent updates.
 
-### Mở rộng 2 — Trả lỗi bằng REST API
+### Extension 2 — Return Errors via REST API
 
-Tạo `POST /api/books` nhận JSON DTO. Dùng cùng `CreateBookUseCase`, nhưng trả response DTO hoặc `ProblemDetail`. Validation error có thể trả 400/422 theo hợp đồng; ISBN trùng có thể trả 409. Không tạo một bản sao use case chỉ vì adapter trả JSON.
+Create `POST /api/books` accepting a JSON DTO. Reuse the same `CreateBookUseCase`, but return a response DTO or `ProblemDetail`. Validation errors can return 400/422 per contract; duplicate ISBN can return 409. Do not duplicate the use case just because the adapter returns JSON.
 
-### Mở rộng 3 — Tìm kiếm và phân trang
+### Extension 3 — Search and Pagination
 
-Thêm GET `/books?query=...&page=...`. Đưa tìm kiếm và phân trang vào Query Service/Repository; không tải toàn bộ sách rồi lọc trong template. Giới hạn page size và allowlist sort field.
+Add GET `/books?query=...&page=...`. Move search and pagination into a Query Service/Repository; do not load all books and filter inside the template. Cap page size and allowlist sort fields.
 
-### Mở rộng 4 — Kiểm thử cạnh tranh ISBN
+### Extension 4 — ISBN Concurrency Testing
 
-Tạo hai request đồng thời cùng ISBN và xác minh chỉ một request tạo thành công. Request còn lại nhận lỗi nghiệp vụ đã được ánh xạ. Test này cần database thật tương thích với constraint và transaction semantics của môi trường triển khai.
+Send two concurrent requests with the same ISBN and verify only one succeeds. The other receives the mapped business error. This test requires a real database matching the deployment environment's constraint and transaction semantics.
 
-## Những lỗi dễ mắc khi chuyển MVC desktop sang MVC web
+## Common Mistakes When Migrating Desktop MVC to Web MVC
 
-- **Chuyển nguyên Controller desktop sang web:** listener và trạng thái component không tương ứng với vòng đời request. Thiết kế Controller web theo HTTP.
-- **Đưa toàn bộ nghiệp vụ vào `@PostMapping`:** Controller phình to và không dùng lại được. Gọi use case hiện có.
-- **Bind trực tiếp vào Domain Entity/JPA Entity:** có nguy cơ mass assignment và lộ field nội bộ. Dùng Form DTO.
-- **Dùng session để lưu toàn bộ trạng thái form lâu dài:** tạo state khó đồng bộ và khó scale. Dùng request model/flash attribute cho mục đích ngắn hạn; dữ liệu bền vững nằm trong Model/persistence.
-- **Dùng `JOptionPane` tương đương bằng một alert chung:** mất ngữ cảnh lỗi. Dùng field/global error hoặc trang lỗi phù hợp.
-- **Quên nạp lại thể loại khi validation lỗi:** template thiếu dữ liệu tham chiếu. Nạp lại ở mọi nhánh trả form.
-- **Redirect ngay khi validation lỗi:** dễ mất `BindingResult` và dữ liệu người dùng. Render lại form trong cùng request hoặc thiết kế cơ chế lưu lỗi rõ ràng.
-- **Không dùng PRG sau thành công:** refresh có thể gửi lại POST. Redirect đến GET.
-- **Tin client validation:** request có thể bỏ qua JavaScript. Server phải kiểm tra lại.
-- **Tắt CSRF vì form đã có authentication:** session cookie vẫn có thể bị CSRF. Giữ cơ chế CSRF phù hợp.
-- **Ẩn nút thay cho authorization:** endpoint vẫn có thể được gọi trực tiếp. Use case phải xác minh quyền.
-- **Cho rằng kiểm tra ISBN trước khi lưu là đủ:** có race condition. Database cần unique constraint.
-- **Catch mọi exception trong Controller:** lỗi kỹ thuật bị hiểu thành lỗi nhập liệu. Dùng exception mapping theo loại lỗi.
-- **Kiểm thử chỉ bằng trình duyệt:** lỗi nghiệp vụ khó định vị. Bổ sung unit và integration test ở từng ranh giới.
+- **Porting the desktop Controller verbatim to the web:** listeners and component state do not match request lifecycles. Design the web Controller around HTTP.
+- **Putting all business logic into `@PostMapping`:** the Controller bloats and becomes non-reusable. Call the existing use case.
+- **Binding directly to Domain Entity/JPA Entity:** risks mass assignment and exposes internal fields. Use a Form DTO.
+- **Using sessions to store long-lived form state:** creates hard-to-sync state and hurts scalability. Use request models/flash attributes for short-term needs; durable data belongs in Model/persistence.
+- **Replacing `JOptionPane` with one generic alert:** loses error context. Use field/global errors or appropriate error pages.
+- **Forgetting to reload categories on validation error:** the template lacks reference data. Reload it on every form-rendering branch.
+- **Redirecting immediately on validation error:** easily loses `BindingResult` and user input. Re-render the form in the same request or design an explicit error persistence mechanism.
+- **Omitting PRG after success:** refreshing may resubmit POST. Redirect to GET.
+- **Trusting client validation:** requests can bypass JavaScript. The server must validate again.
+- **Disabling CSRF because the form has authentication:** session cookies remain vulnerable to CSRF. Keep proper CSRF protection.
+- **Hiding buttons instead of enforcing authorization:** endpoints can still be called directly. The use case must verify permissions.
+- **Assuming pre-save ISBN checking is enough:** race conditions exist. Databases need unique constraints.
+- **Catching every exception in the Controller:** technical errors get treated as input errors. Map exceptions by error type.
+- **Testing only through the browser:** business bugs become hard to isolate. Add unit and integration tests at each boundary.
 
-## Tự đánh giá sau thực hành
+## Post-Practice Self-Assessment
 
-Trả lời bằng lời của bạn, không chỉ chọn đúng thuật ngữ:
+Answer in your own words rather than merely picking buzzwords:
 
-1. Vì sao có thể giữ lại Domain Model và use case khi chuyển từ Swing sang Spring MVC?
-2. Vì sao `ActionListener` không được chuyển nguyên thành một object dùng chung trong Controller web?
-3. `BookForm` khác `Book` ở trách nhiệm và vòng đời nào?
-4. Dữ liệu actor nên lấy từ đâu và vì sao không nhận từ hidden input?
-5. Khi validation lỗi, vì sao phải trả lại form cùng `BindingResult` và danh sách thể loại?
-6. ISBN trùng là lỗi binding, validation đầu vào hay business rejection? Vì sao?
-7. Vì sao cần unique constraint dù use case đã gọi `existsByIsbn()`?
-8. PRG ngăn vấn đề nào và không ngăn được trường hợp nào?
-9. CSRF và authorization bảo vệ hai điều gì khác nhau?
-10. Những test nào chứng minh Controller wiring đúng, và test nào chứng minh database constraint đúng?
+1. Why can the Domain Model and use cases be retained when migrating from Swing to Spring MVC?
+2. Why shouldn't an `ActionListener` be turned into a shared object inside the web Controller?
+3. How does `BookForm` differ from `Book` in responsibility and lifecycle?
+4. Where should actor data come from, and why shouldn't it be accepted from a hidden input?
+5. When validation fails, why must you return the form along with `BindingResult` and the category list?
+6. Is a duplicate ISBN a binding error, input validation error, or business rejection? Why?
+7. Why is a unique constraint needed even though the use case already calls `existsByIsbn()`?
+8. What problem does PRG prevent, and which scenario can it not prevent?
+9. What two different things do CSRF and authorization protect?
+10. Which tests prove Controller wiring is correct, and which tests prove the database constraint is correct?
 
-## Kết quả mong đợi
+## Expected Outcome
 
-Sau khi hoàn thành, ứng dụng có một luồng web tạo sách hoạt động độc lập với giao diện desktop. Browser gửi request đến `BookWebController`; Controller bind và kiểm tra `BookForm`; use case hiện có thực thi quy tắc; repository lưu dữ liệu; View hiển thị lỗi hoặc trang chi tiết. Phần nghiệp vụ được giữ ở Model/application layer, trong khi HTTP và Thymeleaf trở thành một adapter giao diện mới.
+Upon completion, the application has a working web create-book flow independent of the desktop UI. The browser sends requests to `BookWebController`; the Controller binds and validates `BookForm`; the existing use case enforces rules; the repository persists data; and the View displays errors or the detail page. Business logic remains in the Model/application layer, while HTTP and Thymeleaf act as a new UI adapter.
 
-Việc chuyển đổi thành công không được đo bằng số class Spring đã tạo, mà bằng việc cùng một use case có thể được gọi từ nhiều adapter mà không phải sao chép quy tắc. Khi ranh giới này rõ, ứng dụng có thể tiếp tục hỗ trợ desktop, web hoặc REST API mà vẫn duy trì một nguồn quy tắc nghiệp vụ nhất quán.
+A successful migration is not measured by the number of Spring classes created, but by the fact that the same use case can be invoked from multiple adapters without duplicating rules. When these boundaries are clear, the application can continue supporting desktop, web, or REST APIs while maintaining a single consistent source of business rules.

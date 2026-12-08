@@ -1,101 +1,101 @@
-# Request ID, log an toàn và che thông tin xác thực
+# Request ID, Safe Logging, and Credential Redaction
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Khi ứng dụng Spring Boot gọi Alibaba Cloud qua Java SDK để truy vấn ECS, quản lý VPC, thao tác OSS hoặc kiểm tra tài nguyên, một lỗi `403`, timeout hay lỗi tham số thường chỉ xuất hiện tại tầng ứng dụng. Nếu chỉ ghi `API failed`, nhóm vận hành khó biết yêu cầu nào thất bại. Ngược lại, nếu bật log toàn bộ HTTP request/response để tìm lỗi, ứng dụng có thể làm lộ AccessKey, STS token, chữ ký, URL có chữ ký hoặc dữ liệu người dùng.
+When a Spring Boot application calls Alibaba Cloud through the Java SDK to query ECS, manage VPCs, perform OSS operations, or inspect resources, a `403`, timeout, or parameter error often surfaces only at the application layer. If you merely log `API failed`, operations teams struggle to tell which request failed. Conversely, if you enable full HTTP request/response logging to debug errors, the application may expose AccessKeys, STS tokens, signatures, signed URLs, or user data.
 
-Bài này thuộc chương **SDK và OpenAPI cho Java** trong mô-đun **CLOUD_PROVIDERS_ALIBABA**. Trọng tâm là thiết kế khả năng truy vết cuộc gọi OpenAPI trong Java mà vẫn giữ an toàn thông tin xác thực. Sau bài học, người học có thể:
+This lesson belongs to the **SDK and OpenAPI for Java** chapter in the **CLOUD_PROVIDERS_ALIBABA** module. The focus is designing OpenAPI call traceability in Java while protecting credential security. After completing this lesson, you will be able to:
 
-- Phân biệt `RequestId` do Alibaba Cloud trả về, mã tương quan nội bộ của ứng dụng và trace ID của hệ thống quan sát.
-- Lấy `RequestId` trong đường thành công, lỗi nghiệp vụ và hiểu vì sao timeout có thể không có `RequestId`.
-- Thiết kế log có cấu trúc, chỉ ghi những trường cần điều tra sự cố; không ghi nguyên request, response hay exception chứa dữ liệu chưa kiểm duyệt.
-- Nhận diện thông tin xác thực trong header, URL, body, cấu hình, exception và thực hiện che/xóa trước khi ghi log.
-- Dùng `RequestId` để tra cứu sự cố bằng OpenAPI Troubleshoot, đối chiếu nhật ký kiểm toán khi cần và kiểm thử khả năng chống rò rỉ thông tin.
+- Distinguish the `RequestId` returned by Alibaba Cloud, the application's internal correlation ID, and the observability system's trace ID.
+- Extract `RequestId` on success and business error paths, and understand why timeouts may have no `RequestId`.
+- Design structured logs that record only the fields needed for incident investigation; avoid logging raw requests, responses, or exceptions containing unsanitized data.
+- Identify credentials in headers, URLs, bodies, configurations, and exceptions, and redact/remove them before logging.
+- Use `RequestId` to investigate incidents via OpenAPI Troubleshoot, correlate audit logs when needed, and test against information leakage.
 
-Ví dụ sử dụng **Alibaba Cloud Java SDK V2.0 (Tea SDK)** và API `DescribeInstances` của ECS. SDK OSS độc lập, API Gateway và các sản phẩm khác có thể dùng kiểu đối tượng hoặc tên header khác; luôn đối chiếu tài liệu của sản phẩm đang tích hợp.
+The examples use **Alibaba Cloud Java SDK V2.0 (Tea SDK)** and the ECS `DescribeInstances` API. Standalone OSS SDKs, API Gateway, and other products may use different object types or header names; always check the documentation for the product you are integrating.
 
-## 2. `RequestId` dùng để làm gì?
+## 2. What Is `RequestId` Used For?
 
-`RequestId` là định danh mà phía Alibaba Cloud gắn cho một lần xử lý yêu cầu OpenAPI. Nó giúp định vị một yêu cầu trong hệ thống của nhà cung cấp khi điều tra lỗi. Trong nhiều OpenAPI, trường này nằm ở `RequestId` của response body; tùy API cũng có thể thấy ở HTTP header `x-acs-request-id`. Các sản phẩm khác, chẳng hạn OSS hay API Gateway, có quy ước header riêng nên không nên viết logic phụ thuộc cứng vào một tên header cho mọi sản phẩm.
+`RequestId` is an identifier assigned by Alibaba Cloud to a single OpenAPI request execution. It helps locate a request inside the provider's systems when investigating errors. In many OpenAPIs, this field sits in `RequestId` of the response body; depending on the API, it may also appear in the HTTP header `x-acs-request-id`. Other products, such as OSS or API Gateway, follow their own header conventions, so you should not hardcode logic expecting a single header name across all products.
 
-Không đồng nhất `RequestId` với các định danh khác:
+Do not equate `RequestId` with other identifiers:
 
-| Định danh | Ai tạo? | Phạm vi và cách dùng |
+| Identifier | Who creates it? | Scope and usage |
 | --- | --- | --- |
-| `requestId` của Alibaba Cloud | Dịch vụ Alibaba Cloud xử lý OpenAPI | Tra cứu một yêu cầu ở phía nhà cung cấp; có thể chỉ xuất hiện khi đã nhận được phản hồi từ dịch vụ. |
-| `callId` hoặc `correlationId` | Ứng dụng Java | Liên kết log của một thao tác nghiệp vụ xuyên qua bước gọi SDK, kể cả khi không nhận được response. |
-| `traceId` / `spanId` | Hệ thống distributed tracing | Liên kết các đoạn xử lý trong hệ thống phân tán; không thay thế được `RequestId` của nhà cung cấp. |
-| `clientToken` hoặc khóa idempotency, nếu API hỗ trợ | Ứng dụng gọi API | Ngăn tạo thao tác trùng lặp khi retry; mục tiêu khác với truy vết và không phải mọi API đều hỗ trợ. |
+| Alibaba Cloud `requestId` | Alibaba Cloud service handling OpenAPI | Look up a single request on the provider side; may only appear when a service response is received. |
+| `callId` or `correlationId` | Java application | Link logs of a business operation across the SDK call step, even when no response is received. |
+| `traceId` / `spanId` | Distributed tracing system | Link processing spans across a distributed system; does not replace the provider's `RequestId`. |
+| `clientToken` or idempotency key, if supported by API | API-calling application | Prevent duplicate operations on retry; serves a different goal than tracing and is not supported by every API. |
 
-Ví dụ một thao tác "đọc danh sách ECS" có thể có `callId=78e…` ở ứng dụng và `requestId=EB2D…` ở Alibaba Cloud. Khi SDK tự retry, cùng một `callId` có thể bao phủ nhiều lần thử gửi yêu cầu, mỗi lần được máy chủ tiếp nhận có thể có `RequestId` khác nhau. Response cuối cùng không nhất thiết cho phép truy xuất mọi `RequestId` của các lần thử trước.
+For example, a "list ECS instances" operation might have `callId=78e…` in the application and `requestId=EB2D…` on Alibaba Cloud. When the SDK retries automatically, a single `callId` may span multiple send attempts, and each attempt accepted by the server can have a different `RequestId`. The final response does not necessarily let you retrieve every `RequestId` from earlier attempts.
 
 ```mermaid
 sequenceDiagram
-    participant U as Ứng dụng gọi
+    participant U as Calling Application
     participant A as Java/Spring Boot
     participant C as Alibaba Cloud OpenAPI
-    U->>A: Yêu cầu nghiệp vụ (correlationId)
-    A->>A: Tạo callId, bắt đầu đo thời gian
+    U->>A: Business request (correlationId)
+    A->>A: Generate callId, start timer
     A->>C: SDK: DescribeInstances
-    alt Thành công hoặc lỗi nghiệp vụ có phản hồi
+    alt Success or business error with response
         C-->>A: Response/error + RequestId
-        A->>A: Log callId + RequestId + kết quả
-    else Lỗi mạng, không nhận được phản hồi
-        A->>A: Log callId + loại lỗi; RequestId=unavailable
+        A->>A: Log callId + RequestId + outcome
+    else Network error, no response received
+        A->>A: Log callId + error category; RequestId=unavailable
     end
-    A-->>U: Kết quả hoặc lỗi an toàn
+    A-->>U: Result or safe error
 ```
 
-**Giới hạn quan trọng:** `RequestId` là dữ liệu phục vụ điều tra, không phải bằng chứng một thay đổi đã được hoàn tất hay bằng chứng danh tính người gọi. Với thao tác tạo/sửa/xóa tài nguyên, vẫn phải kiểm tra trạng thái thực tế của tài nguyên và cơ chế idempotency của API tương ứng.
+**Important limitation:** `RequestId` is diagnostic data, not proof that a change completed or proof of caller identity. For resource create/update/delete operations, you must still verify the actual resource state and the API's idempotency mechanism.
 
-## 3. Thu thập `RequestId` theo từng kết quả gọi SDK
+## 3. Collecting `RequestId` Across SDK Call Outcomes
 
-### 3.1. Thành công
+### 3.1. Success
 
-Với các response model của Java SDK V2.0 có trường `RequestId`, có thể đọc qua đối tượng `body`:
+For Java SDK V2.0 response models that contain a `RequestId` field, you can read it through the `body` object:
 
 ```java
 DescribeInstancesResponse response = client.describeInstances(request);
 String requestId = response.getBody().getRequestId();
 ```
 
-Lưu ý rằng cấu trúc phản hồi được **sinh theo từng OpenAPI**. Khi dùng operation khác, cần kiểm tra lớp `*Response` và `*ResponseBody` tương ứng thay vì giả định mọi API đều có phương thức giống nhau. Không in toàn bộ `response.getBody().toMap()`, `response.toString()` hay JSON để lấy một trường duy nhất; các đối tượng phản hồi khác có thể mang dữ liệu nhạy cảm.
+Note that response structures are **generated per OpenAPI**. When using another operation, inspect the corresponding `*Response` and `*ResponseBody` classes instead of assuming every API has identical methods. Do not print the entire `response.getBody().toMap()`, `response.toString()`, or serialized JSON just to inspect a single field; other response objects may carry sensitive data.
 
-### 3.2. Lỗi nghiệp vụ (`TeaException`)
+### 3.2. Business Errors (`TeaException`)
 
-Java SDK V2.0 sử dụng `com.aliyun.tea.TeaException` cho lỗi do dịch vụ trả về, ví dụ sai quyền RAM, thiếu tham số hoặc xung đột tài nguyên. Thông tin thường có:
+Java SDK V2.0 uses `com.aliyun.tea.TeaException` for errors returned by the service, such as invalid RAM permissions, missing parameters, or resource conflicts. Available information typically includes:
 
-- `getCode()`: mã lỗi của API, chẳng hạn `Forbidden.RAM` hoặc `InvalidParameter`.
-- `getMessage()`: nội dung lỗi, thường có cả Request ID, nhưng có thể chứa dữ liệu đầu vào hoặc chi tiết nội bộ nên **không ghi nguyên văn** vào log chia sẻ rộng.
-- `getData()`: chi tiết lỗi trả về; có thể chứa `RequestId`, `Recommend`, `AccessDeniedDetail` và thông tin bổ sung. Không ghi trực tiếp toàn bộ map này.
-- `getRequestId()`: phương thức lấy trực tiếp ID được minh họa trong tài liệu OpenAPI hiện hành; khi làm việc với phiên bản SDK cụ thể cần kiểm tra phương thức có sẵn hoặc lấy trường `RequestId` từ dữ liệu lỗi.
+- `getCode()`: API error code, such as `Forbidden.RAM` or `InvalidParameter`.
+- `getMessage()`: error message, often including the Request ID, but it may contain input data or internal details and therefore **must not be logged verbatim** into broadly shared logs.
+- `getData()`: returned error details; may contain `RequestId`, `Recommend`, `AccessDeniedDetail`, and extra metadata. Do not log the entire map directly.
+- `getRequestId()`: a direct ID accessor illustrated in current OpenAPI documentation; when working with a specific SDK version, check available methods or extract the `RequestId` field from the error data.
 
-Khi đã có exception, chỉ trích xuất những trường cần thiết vào log: loại lỗi, mã lỗi đã chuẩn hóa và ID an toàn. `AccessDeniedDetail` có thể chứa thông tin định danh/quyền của tài khoản và thông điệp chẩn đoán mã hóa; chỉ chuyển cho công cụ chẩn đoán hoặc đội hỗ trợ qua kênh được phép khi thực sự cần.
+Once you catch the exception, extract only the fields needed for logging: error category, normalized error code, and safe IDs. `AccessDeniedDetail` may contain account identity/permission details and encoded diagnostic messages; forward it only to diagnostic tools or support teams via authorized channels when truly needed.
 
-### 3.3. Lỗi kết nối (`TeaUnretryableException`)
+### 3.3. Connection Errors (`TeaUnretryableException`)
 
-`TeaUnretryableException` thường xuất hiện khi lỗi kết nối, DNS hoặc timeout kéo dài sau các lần retry của SDK. Ở tình huống máy khách chưa nhận được phản hồi từ máy chủ, **không thể tự suy ra một `RequestId` hợp lệ**. Ghi `requestId=unavailable` cùng `callId`, operation, loại lỗi, thời lượng và thời điểm để điều tra mạng, endpoint, timeout hoặc retry policy.
+`TeaUnretryableException` typically occurs on connection failures, DNS failures, or prolonged timeouts after SDK retries are exhausted. When the client has not received a response from the server, **you cannot fabricate a valid `RequestId`**. Log `requestId=unavailable` alongside `callId`, operation, error type, duration, and timestamp to investigate network, endpoint, timeout, or retry policy issues.
 
-Một số tài liệu giới thiệu `getLastRequest()` để hỗ trợ kiểm tra lần gửi cuối, nhưng đối tượng này có thể chứa URL, header và chi tiết yêu cầu. **Không serialize hoặc đẩy đối tượng `lastRequest` vào hệ thống log**; chỉ kiểm tra cục bộ dưới quyền hạn thích hợp và rút ra những trường đã được cho phép.
+Some documentation introduces `getLastRequest()` to inspect the final attempt, but this object can contain URLs, headers, and request details. **Never serialize or push the `lastRequest` object into the logging system**; inspect it only locally with appropriate authorization and extract only allowlisted fields.
 
-## 4. Thiết kế log an toàn theo danh sách cho phép
+## 4. Designing Safe Logs with an Allowlist
 
-Log có cấu trúc (structured logging) giúp truy vấn theo trường ổn định, tránh phải tìm chuỗi tự do. Một bản ghi tối thiểu cho mỗi lệnh gọi OpenAPI có thể chứa:
+Structured logging enables reliable field-based queries without relying on free-text searches. A minimal log record for each OpenAPI call can contain:
 
-| Trường | Ví dụ | Quy tắc |
+| Field | Example | Rule |
 | --- | --- | --- |
-| `timestamp` | `2026-11-29T03:10:00Z` | Dùng mốc UTC rõ múi giờ. |
-| `cloud` / `product` | `alibaba` / `ecs` | Giá trị từ danh sách cho phép. |
-| `operation` | `DescribeInstances` | Tên API, không trộn dữ liệu tham số. |
-| `region` | `cn-hangzhou` | Chỉ ghi khi phù hợp chính sách và đã kiểm soát giá trị. |
-| `callId` / `traceId` | UUID / trace ID | Phục vụ tương quan log của ứng dụng. |
-| `requestId` | UUID do API trả về hoặc `unavailable` | Chỉ ghi ID, không ghi nguyên response. |
-| `outcome` / `errorCode` | `success`, `business_error`, `transport_error` / `Forbidden.RAM` | Chuẩn hóa mã; không copy toàn bộ error message. |
-| `durationMs` | `184` | Thời gian từ trước khi gọi đến khi nhận kết quả. |
+| `timestamp` | `2026-11-29T03:10:00Z` | Use UTC with an explicit timezone indicator. |
+| `cloud` / `product` | `alibaba` / `ecs` | Values from an allowlist. |
+| `operation` | `DescribeInstances` | API name, without mixing in parameter values. |
+| `region` | `cn-hangzhou` | Log only when compliant with policy and after value validation. |
+| `callId` / `traceId` | UUID / trace ID | Used to correlate application logs. |
+| `requestId` | API-returned UUID or `unavailable` | Log only the ID, not the raw response. |
+| `outcome` / `errorCode` | `success`, `business_error`, `transport_error` / `Forbidden.RAM` | Normalize codes; do not copy full error messages. |
+| `durationMs` | `184` | Elapsed time from before the call until outcome. |
 
-Không cần ghi cùng lúc tất cả các trường trong mọi hệ thống. Ưu tiên **cho phép rõ từng trường**; chỉ đưa thêm `resourceId`, `accountId`, `userId` hoặc địa chỉ IP khi có mục đích vận hành xác định, chính sách lưu trữ và kiểm soát truy cập. Ngay cả một ID không phải mật khẩu cũng có thể là thông tin nội bộ không phù hợp với log công khai.
+Not every system needs all fields simultaneously. Prefer an **explicit field-level allowlist**; include `resourceId`, `accountId`, `userId`, or IP addresses only when there is a defined operational purpose, retention policy, and access control. Even a non-password identifier may be internal information unsuitable for broad logs.
 
-Ví dụ log tốt (giá trị định danh minh họa, không phải kết quả gọi thực tế):
+Example of a good log record (illustrative identifiers, not an actual call output):
 
 ```json
 {
@@ -111,26 +111,26 @@ Ví dụ log tốt (giá trị định danh minh họa, không phải kết qu�
 }
 ```
 
-Ví dụ **không được dùng** trong ứng dụng sản xuất:
+Examples **not to use** in production applications:
 
 ```java
-// Có thể làm lộ thông tin xác thực và dữ liệu trả về.
+// May leak credentials and response payloads.
 log.debug("request={}", request);
 log.debug("response={}", response);
 log.error("Alibaba API failed; config={}; error={}", config, exception, exception);
 log.debug("HTTP headers={}, url={}, body={}", headers, url, body);
 ```
 
-Lý do: nhiều lớp `toString()` và logger HTTP tự chuyển đối tượng thành chuỗi, khiến token hoặc chữ ký bị ghi vào log kể cả khi lập trình viên không gọi tên trường bí mật. Log có thể bị gửi tiếp tới SLS, hệ thống phân tích hoặc hệ thống cảnh báo với quyền truy cập rộng hơn ứng dụng gốc.
+Reason: many `toString()` implementations and HTTP loggers serialize objects into strings, causing tokens or signatures to appear in logs even when developers never explicitly reference secret fields. Logs may be forwarded to SLS, analytics systems, or alerting channels with broader access than the origin application.
 
-## 5. Ví dụ Java SDK V2.0: ghi log thành công, lỗi nghiệp vụ và lỗi mạng
+## 5. Java SDK V2.0 Example: Logging Success, Business Errors, and Network Errors
 
-Ví dụ dùng ECS `DescribeInstances` để minh họa **cách ghi log**, không thực hiện thay đổi tài nguyên. Phần phụ thuộc cần có: SDK `com.aliyun:alibabacloud_ecs20140526`, thư viện credentials tương thích, `tea` và SLF4J (thường do Spring Boot cung cấp). Lấy phiên bản tương thích từ trang hướng dẫn hoặc mã mẫu của OpenAPI Explorer; không khóa một số phiên bản không được kiểm chứng.
+This example uses ECS `DescribeInstances` to illustrate **how to log**, without modifying resources. Required dependencies: SDK `com.aliyun:alibabacloud_ecs20140526`, compatible credentials library, `tea`, and SLF4J (typically provided by Spring Boot). Obtain compatible versions from the documentation or OpenAPI Explorer code samples; do not pin unverified arbitrary versions.
 
-Thông tin xác thực được SDK đọc qua credential provider chain, không gắn cứng AccessKey trong mã:
+Credentials are read by the SDK via the credential provider chain, without hardcoding AccessKeys in code:
 
 ```java
-import com.aliyun.credentials.Client; // Credential client; khác với ECS Client
+import com.aliyun.credentials.Client; // Credential client; distinct from ECS Client
 import com.aliyun.teaopenapi.models.Config;
 
 com.aliyun.credentials.Client credentials = new Client();
@@ -141,9 +141,9 @@ com.aliyun.ecs20140526.Client ecs =
         new com.aliyun.ecs20140526.Client(config);
 ```
 
-Trong môi trường triển khai trên ECS hoặc nền tảng phù hợp, ưu tiên role và STS credentials ngắn hạn. Cần cấp đúng quyền đọc ECS theo nguyên tắc ít đặc quyền nhất, cấu hình endpoint và region khớp nhau. **Không log đối tượng `credentials` hoặc `config`.**
+When deploying on ECS or compatible platforms, prefer RAM roles and short-lived STS credentials. Grant exact ECS read permissions following least privilege, and ensure endpoint and region match. **Do not log the `credentials` or `config` objects.**
 
-Lớp sau gom log theo một cấu trúc nhất quán. Phương thức chỉ đọc danh sách ECS; `callId` được tạo tại đầu cuộc gọi. Ví dụ dùng `getData()` để có thể kiểm soát riêng trường `RequestId`, tránh log toàn bộ exception:
+The following class logs in a consistent structure. The method only reads the ECS instance list; `callId` is created at the start of the call. The example uses `getData()` to selectively control the `RequestId` field and avoid logging the full exception:
 
 ```java
 import com.aliyun.ecs20140526.models.DescribeInstancesRequest;
@@ -184,15 +184,15 @@ public final class EcsRequestLogger {
             return response;
 
         } catch (TeaUnretryableException ex) {
-            // Chưa chắc đã nhận response: không suy đoán RequestId.
+            // Response receipt is uncertain: do not fabricate a RequestId.
             LOG.warn("cloud=alibaba product=ecs operation=DescribeInstances "
                             + "outcome=transport_error callId={} requestId=unavailable durationMs={}",
                     callId, elapsedMs(start));
             throw ex;
 
         } catch (TeaException ex) {
-            // Chỉ chọn ID và mã lỗi; tuyệt đối không log ex.getData(),
-            // ex.getMessage() hay bản thân ex vào log thông thường.
+            // Select only ID and error code; never log ex.getData(),
+            // ex.getMessage(), or ex itself to normal logs.
             LOG.warn("cloud=alibaba product=ecs operation=DescribeInstances "
                             + "outcome=business_error callId={} requestId={} errorCode={} durationMs={}",
                     callId, requestIdFrom(ex), safeErrorCode(ex.getCode()), elapsedMs(start));
@@ -215,7 +215,7 @@ public final class EcsRequestLogger {
     private static String safeId(Object value) {
         if (!(value instanceof String)) return "unavailable";
         String id = (String) value;
-        // Chỉ cho ký tự thường gặp trong RequestId và giới hạn độ dài.
+        // Allow only common RequestId characters and cap length.
         return id.matches("[A-Za-z0-9_-]{8,128}") ? id : "unavailable";
     }
 
@@ -226,108 +226,108 @@ public final class EcsRequestLogger {
 }
 ```
 
-**Phạm vi của ví dụ:** `throws Exception` để tầng nghiệp vụ phía trên tự quyết định phục hồi hay trả lỗi. Khi xây dựng REST API, tầng xử lý lỗi cuối phải trả thông báo an toàn như `Không thể truy vấn ECS; mã tham chiếu: <callId>`, đồng thời tránh tự động đưa nguyên `TeaException`/stack trace ra response HTTP hoặc log của bộ xử lý lỗi toàn cục. Trong ứng dụng thật, nên nhận `correlationId` từ request context hoặc tracing hiện có thay vì tạo ID mới ở mọi lớp.
+**Scope of the example:** `throws Exception` lets the upper business layer decide whether to recover or return an error. When building a REST API, the top-level error handler should return a safe message such as `Unable to query ECS; reference ID: <callId>`, while avoiding automatically exposing raw `TeaException`/stack traces in HTTP responses or global exception-handler logs. In a real application, retrieve `correlationId` from the existing request context or tracing setup rather than generating a new ID in every layer.
 
-Ví dụ trên minh họa một phép gọi độc lập; số lần retry do SDK thực hiện bên trong không được thể hiện chi tiết. `safeId` chỉ đảm bảo định dạng trước khi log, **không** xác minh nguồn gốc hoặc độ tin cậy của ID. Với SDK phiên bản có `TeaException#getRequestId()`, có thể đọc trực tiếp trường đó thay vì xem map; luôn kiểm thử bằng phiên bản dependency thực tế.
+The example illustrates a standalone call; internal retries performed by the SDK are not broken down in detail. `safeId` only enforces formatting before logging—it **does not** verify the authenticity or trustworthiness of the ID. On SDK versions that provide `TeaException#getRequestId()`, you can read that field directly instead of inspecting the map; always test against your actual dependency version.
 
-## 6. Che thông tin xác thực: nên xóa gì và xóa ở đâu?
+## 6. Redacting Credentials: What to Remove and Where?
 
-### 6.1. Phân loại thông tin
+### 6.1. Information Classification
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý với log vận hành |
+| Data category | Examples | Handling in operational logs |
 | --- | --- | --- |
-| **Bí mật xác thực** | `AccessKeySecret`, `SecurityToken` (STS), `Authorization`, bearer token, mật khẩu, private key, cookie phiên | Không ghi. Xóa hoàn toàn hoặc thay bằng `[REDACTED]` trước khi vào logger. |
-| **Vật liệu ký và đường dẫn mang chữ ký** | `Signature`, `x-acs-security-token`, presigned URL, canonical request, query chứa credential | Không ghi nguyên vẹn, kể cả ở DEBUG hoặc trong exception. |
-| **Định danh xác thực** | `AccessKeyId`, principal/account ID, tên role | Mặc định không ghi; chỉ khi có yêu cầu kiểm toán, phân quyền rõ ràng và quy tắc che phù hợp. |
-| **Dữ liệu nghiệp vụ/cá nhân** | số điện thoại, email, nội dung SMS, tên object OSS, body yêu cầu hoặc phản hồi | Không ghi mặc định; nếu cần, chọn trường tối thiểu, ẩn hoặc băm theo chính sách dữ liệu. |
-| **Thông tin hỗ trợ chẩn đoán** | tên sản phẩm, operation, thời lượng, loại kết quả, mã lỗi, `RequestId`, `callId` | Cho phép sau khi chuẩn hóa và giới hạn độ dài. |
+| **Authentication secrets** | `AccessKeySecret`, `SecurityToken` (STS), `Authorization`, bearer tokens, passwords, private keys, session cookies | Do not log. Strip completely or replace with `[REDACTED]` before reaching the logger. |
+| **Signing material and signed URLs** | `Signature`, `x-acs-security-token`, presigned URLs, canonical requests, queries containing credentials | Never log verbatim, even at DEBUG or inside exceptions. |
+| **Authentication identifiers** | `AccessKeyId`, principal/account ID, role name | Omit by default; log only when required for audit with explicit access controls and masking rules. |
+| **Business / personal data** | Phone numbers, emails, SMS contents, OSS object names, request or response bodies | Omit by default; if needed, select minimal fields, mask, or hash per data policy. |
+| **Diagnostic metadata** | Product name, operation, duration, outcome category, error code, `RequestId`, `callId` | Allowed after normalization and length capping. |
 
-Ví dụ, bản ghi `Authorization: ACS3-HMAC-SHA256 Credential=... Signature=...` có thể lộ dữ liệu dùng cho xác thực. Tương tự, URL đã ký cho OSS có thể cấp quyền truy cập trong thời hạn hiệu lực; chỉ xóa `AccessKeySecret` khỏi cấu hình vẫn chưa đủ nếu URL đó xuất hiện trong access log.
+For example, a record containing `Authorization: ACS3-HMAC-SHA256 Credential=... Signature=...` can expose authentication material. Similarly, a presigned OSS URL grants access while valid; removing `AccessKeySecret` from configuration is insufficient if that URL appears in access logs.
 
-### 6.2. Áp dụng che/xóa tại nhiều lớp
+### 6.2. Applying Redaction/Removal Across Multiple Layers
 
-1. **Ở nguồn dữ liệu:** dùng credential provider/role thay vì hardcode bí mật. Không truyền secret qua chuỗi log, message của exception hoặc tham số URL nghiệp vụ.
-2. **Ở lớp SDK/HTTP client:** tắt ghi body/header thô trong môi trường vận hành; nếu cần bật tạm để điều tra, phải có cơ chế lọc trước khi phát log. Kiểm tra cả interceptor, proxy, APM agent và công cụ bắt request.
-3. **Ở logger ứng dụng:** ghi các trường từ danh sách cho phép. Với cấu trúc lồng nhau, che bằng khóa trong DTO/map **trước** khi serialize; không dựa hoàn toàn vào regex chạy sau khi log đã được tạo.
-4. **Ở hệ thống thu thập log:** thêm bộ lọc/phát hiện rò rỉ làm lớp bảo vệ bổ sung, giới hạn quyền truy cập, thời gian lưu giữ và xuất dữ liệu. Không coi việc che ở pipeline là cách thay thế kiểm soát tại nguồn.
-5. **Ở giao diện trả lỗi và cảnh báo:** chỉ đưa thông điệp an toàn và mã tham chiếu; webhook, chatops và thông báo lỗi cũng là nơi có thể làm lộ bí mật.
+1. **At the source:** use credential providers/roles instead of hardcoded secrets. Never pass secrets in log messages, exception messages, or business URL parameters.
+2. **At the SDK/HTTP client layer:** disable raw body/header logging in production; if temporarily enabled for investigation, apply filtering before logs are emitted. Check interceptors, proxies, APM agents, and request capture tools as well.
+3. **At the application logger:** log fields from an allowlist. For nested structures, mask keys inside DTOs/maps **before** serialization; do not rely solely on regexes running after log strings are already formatted.
+4. **At the log collection pipeline:** add leak filters/detectors as an extra defense layer, and restrict read access, retention periods, and export capabilities. Never treat pipeline redaction as a substitute for source-level control.
+5. **At error responses and alerts:** include only safe messages and reference IDs; webhooks, ChatOps, and error notifications can also leak secrets.
 
-Minh họa chính sách chọn trường khi chuẩn hóa một map metadata để ghi log:
+Illustrating field selection policy when normalizing a metadata map for logging:
 
 ```java
-// Minh họa nguyên tắc allowlist: KHÔNG nhận nguyên toàn bộ headers vào logger.
+// Illustrating the allowlist principle: NEVER pass raw headers directly to the logger.
 Map<String, Object> logFields = new java.util.LinkedHashMap<>();
 logFields.put("operation", "DescribeInstances");
-logFields.put("requestId", safeRequestIdFromResponse); // Giá trị đã chuẩn hóa
+logFields.put("requestId", safeRequestIdFromResponse); // Normalized value
 logFields.put("durationMs", durationMs);
 logFields.put("outcome", "success");
-// Không thêm Authorization, x-acs-security-token, AccessKeyId, URL, body.
+// Do NOT add Authorization, x-acs-security-token, AccessKeyId, URL, or body.
 ```
 
-Nếu yêu cầu nghiệp vụ bắt buộc hiển thị phần cuối của một định danh, hãy định nghĩa riêng quy tắc mask, ví dụ `LTAI********XY` cho **định danh** AccessKey sau khi được phép ghi. Không áp dụng kiểu "giữ 4 ký tự cuối" cho AccessKey Secret hoặc STS token: các loại này cần bị loại bỏ hoàn toàn khỏi log.
+If business requirements mandate showing the trailing portion of an identifier, define a dedicated masking rule—such as `LTAI********XY` for an AccessKey **identifier** after it has been approved for logging. Never apply "keep last 4 characters" to an AccessKey Secret or STS token: those must be removed completely from logs.
 
-## 7. Quy trình xử lý một sự cố thực tế
+## 7. Incident Response Workflow in Practice
 
-Giả sử dịch vụ quản trị ECS gặp lỗi khi truy vấn `DescribeInstances` trên region `cn-hangzhou`.
+Suppose an ECS management service encounters an error while querying `DescribeInstances` in region `cn-hangzhou`.
 
-1. **Tìm bản ghi ứng dụng** theo `callId` hoặc `traceId`, ghi nhận thời điểm, sản phẩm `ecs`, operation, region (nếu được phép), loại lỗi và thời lượng. Không gửi file cấu hình credentials cho người hỗ trợ.
-2. **Nếu là `TeaException`:** lấy `errorCode` và `requestId` đã trích xuất an toàn. Ví dụ `Forbidden.RAM` hướng tới kiểm tra quyền RAM của chính API đang gọi. Dùng ID để tra trong [OpenAPI Troubleshoot](https://next.api.alibabacloud.com/troubleshoot) hoặc gửi cho Alibaba Cloud Support qua kênh hỗ trợ chính thức.
-3. **Nếu là timeout/`TeaUnretryableException`:** dựa vào `callId`, trace, mốc thời gian, endpoint, DNS, egress, proxy, timeout và chính sách retry. Không tự tạo ID giả để chẩn đoán ở Alibaba Cloud.
-4. **Đối chiếu kiểm toán:** nếu cần biết thao tác từ tài khoản hoặc role nào, kiểm tra bản ghi liên quan trong ActionTrail (nếu có dữ liệu) với quyền truy cập phù hợp. Request ID hữu ích để đối chiếu, nhưng khả năng tìm kiếm cụ thể tùy dịch vụ và dữ liệu được thu thập.
-5. **Đóng sự cố:** ghi nguyên nhân, thay đổi cần thiết và tham chiếu trong hệ thống ticket an toàn. Không sao chép nội dung secret, response đầy đủ hoặc URL có chữ ký vào ticket.
+1. **Locate the application log** by `callId` or `traceId`, noting the timestamp, product `ecs`, operation, region (if permitted), error type, and duration. Never send credentials configuration files to support personnel.
+2. **If `TeaException`:** take the safely extracted `errorCode` and `requestId`. For instance, `Forbidden.RAM` points toward checking RAM permissions for that specific API. Use the ID to look up diagnostics in [OpenAPI Troubleshoot](https://next.api.alibabacloud.com/troubleshoot) or send it to Alibaba Cloud Support through official channels.
+3. **If timeout/`TeaUnretryableException`:** rely on `callId`, traces, timestamps, endpoint, DNS, egress, proxy, timeout, and retry policy. Do not fabricate an ID for Alibaba Cloud diagnostics.
+4. **Audit correlation:** if you need to know which account or role issued an action, check corresponding records in ActionTrail (if data exists) with appropriate permissions. Request IDs help correlate events, though exact searchability depends on the service and collected telemetry.
+5. **Close the incident:** record root cause, required changes, and references in a secure ticketing system. Never copy secrets, full responses, or signed URLs into tickets.
 
-Ví dụ diễn giải kết quả:
+Examples of interpreting symptoms:
 
-| Dấu hiệu | Hướng kiểm tra đầu tiên |
+| Symptom | First area to inspect |
 | --- | --- |
-| `Forbidden.RAM` cùng `RequestId` | Chính sách RAM, action của API, điều kiện quyền, role đang được sử dụng. |
-| `InvalidParameter` cùng `RequestId` | Tên và ràng buộc tham số theo tài liệu API; log **tên tham số**, không log giá trị nhạy cảm. |
-| `TeaUnretryableException`, `requestId=unavailable` | Kết nối mạng, endpoint/region, DNS/proxy, timeout và retry. |
-| API trả thành công nhưng tài nguyên chưa đúng trạng thái mong đợi | Kiểm tra tính bất đồng bộ của thao tác, trạng thái tài nguyên và idempotency; `RequestId` không đồng nghĩa trạng thái cuối. |
+| `Forbidden.RAM` with `RequestId` | RAM policies, API action, permission conditions, active role. |
+| `InvalidParameter` with `RequestId` | Parameter names and constraints per API documentation; log **parameter name**, not sensitive values. |
+| `TeaUnretryableException`, `requestId=unavailable` | Network connectivity, endpoint/region, DNS/proxy, timeouts, and retries. |
+| API returned success but resource is not yet in expected state | Check operation asynchronicity, resource state, and idempotency; `RequestId` does not guarantee final state. |
 
-## 8. Lưu ý dành cho ứng dụng Spring Boot trong môi trường vận hành
+## 8. Notes for Spring Boot Applications in Production
 
-- **Tương quan xuyên luồng:** đưa `callId`/trace ID vào MDC hoặc tracing context, sau đó dọn MDC bằng `try/finally` ở ranh giới xử lý. Khi chạy `@Async`, Reactor hoặc executor, context không tự được truyền theo mọi cơ chế; cấu hình propagation phù hợp.
-- **Log level:** thông thường `INFO` cho kết quả thành công tổng hợp, `WARN` cho lỗi có thể xử lý, `ERROR` cho lỗi ảnh hưởng hoạt động; tránh ghi lặp một exception ở mọi tầng. DEBUG cũng phải tuân chính sách xóa secret.
-- **Metrics:** dùng product, operation, outcome, errorCode đã chuẩn hóa để tổng hợp tỷ lệ lỗi và độ trễ. Không dùng `RequestId`, `callId` hay ID người dùng làm nhãn metric vì độ phân mảnh cực lớn.
-- **Phân quyền và lưu trữ:** giới hạn người đọc log, chính sách retention và quyền truy cập SLS/OSS đích nhận log. Cân nhắc mã hóa, audit truy cập và khả năng xóa dữ liệu theo chính sách tổ chức.
-- **Kiểm soát quyền thật:** log an toàn chỉ giảm nguy cơ lộ dữ liệu; tiếp tục dùng RAM role/STS, least privilege, luân chuyển/thu hồi AccessKey khi cần. Nếu phát hiện secret đã xuất hiện trong log, xử lý như sự cố lộ credential: khoanh vùng, thu hồi/rotate credential, kiểm tra hoạt động bất thường và phạm vi log đã phát tán.
+- **Cross-thread correlation:** place `callId`/trace ID into MDC or the tracing context, and clear MDC in `try/finally` at processing boundaries. When using `@Async`, Reactor, or executors, context does not propagate automatically across all mechanisms; configure propagation properly.
+- **Log levels:** typically `INFO` for summarized success, `WARN` for handled failures, and `ERROR` for operationally impactful failures; avoid logging the same exception repeatedly at every layer. `DEBUG` must still obey secret-redaction rules.
+- **Metrics:** use product, operation, outcome, and normalized `errorCode` to aggregate error rates and latency. Do not use `RequestId`, `callId`, or user IDs as metric labels due to extreme cardinality.
+- **Access control and retention:** restrict log readers, retention policies, and permissions on destination SLS/OSS buckets. Consider encryption, access auditing, and deletion capabilities under organizational policy.
+- **Real access control:** safe logging only reduces exposure risk; continue enforcing RAM roles/STS, least privilege, and key rotation/revocation when needed. If a secret is discovered in logs, handle it as a credential exposure incident: contain, revoke/rotate credentials, inspect for anomalous activity, and assess log distribution scope.
 
-## 9. Bài thực hành và tiêu chí nghiệm thu
+## 9. Hands-On Practice and Acceptance Criteria
 
-Thực hiện trong môi trường thử nghiệm có quyền RAM tối thiểu, dùng credential provider và không dùng AccessKey thật trong ví dụ tài liệu. Nếu không có tài khoản Alibaba Cloud, có thể dùng test double hoặc giả lập lớp `Client`/service adapter để kiểm chứng hành vi log mà không gọi cloud.
+Execute in a test environment with minimal RAM permissions, using a credential provider and never placing real AccessKeys into documentation examples. If you do not have an Alibaba Cloud account, use test doubles or mock the `Client`/service adapter layer to verify logging behavior without calling the cloud.
 
-**Bài A — Thành công:** chạy một lần `DescribeInstances` hợp lệ hoặc mô phỏng response. Xác minh log chỉ chứa `operation`, `callId`, `requestId`, `outcome`, `durationMs`; không xuất hiện nội dung request/response hay chuỗi credential.
+**Exercise A — Success:** execute a valid `DescribeInstances` call or simulate a response. Verify logs contain only `operation`, `callId`, `requestId`, `outcome`, and `durationMs`, with no request/response payloads or credential strings.
 
-**Bài B — Lỗi phân quyền:** mô phỏng `TeaException` có mã `Forbidden.RAM` và `RequestId`. Xác minh `errorCode`, `requestId` được ghi đúng; `getMessage()`, `getData()` và `AccessDeniedDetail` không xuất hiện toàn bộ trong log. Đảm bảo lỗi trả về cho người dùng không lộ exception thô.
+**Exercise B — Authorization error:** simulate a `TeaException` with code `Forbidden.RAM` and a `RequestId`. Verify `errorCode` and `requestId` are logged properly, and that `getMessage()`, `getData()`, and `AccessDeniedDetail` do not appear in full in logs. Ensure user-facing error responses do not expose raw exceptions.
 
-**Bài C — Lỗi mạng:** mô phỏng timeout/`TeaUnretryableException`. Xác minh `callId` vẫn có, `requestId=unavailable`, không phát tán `lastRequest`, header hoặc chuỗi URL chưa kiểm duyệt.
+**Exercise C — Network error:** simulate a timeout/`TeaUnretryableException`. Verify `callId` is present, `requestId=unavailable`, and no `lastRequest`, headers, or unsanitized URL strings are emitted.
 
-**Bài D — Chống rò rỉ:** đưa các giá trị giả như `ALIBABA_CLOUD_ACCESS_KEY_SECRET=FAKE_SECRET_123`, `Authorization=FAKE_SIGNATURE`, `x-acs-security-token=FAKE_TOKEN` vào dữ liệu giả lập từ nhiều nguồn (map, header, exception). Kiểm tra toàn bộ kết quả log và cảnh báo bằng việc tìm những chuỗi giả đó; kết quả kỳ vọng là **không tìm thấy**. Sử dụng fixture giả, không đưa credential đang hoạt động vào bài test.
+**Exercise D — Anti-leak verification:** inject fake values such as `ALIBABA_CLOUD_ACCESS_KEY_SECRET=FAKE_SECRET_123`, `Authorization=FAKE_SIGNATURE`, and `x-acs-security-token=FAKE_TOKEN` into test fixtures across multiple sources (maps, headers, exceptions). Scan all log outputs and alerts for those fake strings; the expected result is **not found**. Use fake fixtures only; never put live credentials into tests.
 
-Tiêu chí đạt:
+Acceptance criteria:
 
-- Có thể tra một lần gọi bằng `callId`; nếu có response thì tìm được `RequestId` phù hợp.
-- Ghi được kết quả thành công, lỗi nghiệp vụ và lỗi mạng; không gán Request ID giả cho timeout.
-- Không có secret, URL đã ký, body/headers chưa lọc, exception thô hoặc `lastRequest` trong log và thông điệp trả về cho người dùng.
-- Trường log ổn định, ID được chuẩn hóa, không làm tăng cardinality của metric.
-- Có hướng xử lý sự cố với `RequestId` bằng công cụ chẩn đoán chính thức và nguyên tắc phân quyền tối thiểu.
+- Individual calls can be traced by `callId`; when a response exists, the matching `RequestId` can be retrieved.
+- Success, business error, and network error outcomes are logged accurately; no fabricated Request ID is assigned to timeouts.
+- No secrets, signed URLs, unfiltered bodies/headers, raw exceptions, or `lastRequest` objects appear in logs or user-facing messages.
+- Log fields are consistent, IDs are normalized, and metric cardinality does not blow up.
+- Incidents can be investigated with `RequestId` using official diagnostic tools and least-privilege principles.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao cần ghi cả `callId` lẫn `RequestId`, nhất là khi SDK có cơ chế retry?
-2. Sau một timeout, có được suy ra Alibaba Cloud đã không thực hiện thao tác hay không? Vì sao?
-3. Tại sao `log.error("{}", exception)` và `log.debug("{}", response.toMap())` có thể gây rò rỉ?
-4. Nếu `TeaException` chứa `AccessDeniedDetail`, những trường nào nên ghi trực tiếp vào log vận hành? Những trường nào chỉ nên giữ trong kênh xử lý được kiểm soát?
-5. Có nên thêm `RequestId` làm nhãn Prometheus metric? Giải thích tác động tới cardinality.
+1. Why should both `callId` and `RequestId` be logged, especially when the SDK enables retries?
+2. After a timeout, can you conclude that Alibaba Cloud did not execute the operation? Why or why not?
+3. Why can `log.error("{}", exception)` and `log.debug("{}", response.toMap())` cause data leaks?
+4. If a `TeaException` contains `AccessDeniedDetail`, which fields should go directly into operational logs, and which should stay within restricted handling channels?
+5. Should `RequestId` be added as a Prometheus metric label? Explain the impact on cardinality.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-Các nguồn chính thức để đối chiếu với phiên bản SDK và dịch vụ đang dùng:
+Official sources to cross-check against the SDK and service version in use:
 
-1. Alibaba Cloud, [Get the RequestId of an API request](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — nguồn lấy và chẩn đoán Request ID của OpenAPI.
-2. Alibaba Cloud SDK, [Exception handling for Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException` và cách xử lý.
-3. Alibaba Cloud ECS, [Use SDK for Java](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) — ví dụ Java `DescribeInstances` với request/response model.
-4. Alibaba Cloud SDK, [Manage access credentials for Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — credential provider và cách khởi tạo client.
-5. Alibaba Cloud RAM, [Best practices for identity and access management](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control) — dùng RAM role/STS, bảo vệ AccessKey và nguyên tắc ít đặc quyền.
-6. Alibaba Cloud OpenAPI, [Query OpenAPI logs](https://www.alibabacloud.com/help/en/openapi/query-logs) — truy vấn sự kiện qua ActionTrail và dữ liệu hoạt động OpenAPI.
+1. Alibaba Cloud, [Get the RequestId of an API request](https://www.alibabacloud.com/help/en/openapi/support/how-to-get-requestid) — retrieving and diagnosing OpenAPI Request IDs.
+2. Alibaba Cloud SDK, [Exception handling for Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling) — `TeaException`, `TeaUnretryableException`, and handling guidance.
+3. Alibaba Cloud ECS, [Use SDK for Java](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java) — Java `DescribeInstances` example with request/response models.
+4. Alibaba Cloud SDK, [Manage access credentials for Java SDK V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) — credential providers and client initialization.
+5. Alibaba Cloud RAM, [Best practices for identity and access management](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control) — RAM roles/STS, protecting AccessKeys, and least privilege.
+6. Alibaba Cloud OpenAPI, [Query OpenAPI logs](https://www.alibabacloud.com/help/en/openapi/query-logs) — querying events via ActionTrail and OpenAPI activity logs.

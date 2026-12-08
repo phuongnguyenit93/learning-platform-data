@@ -1,42 +1,42 @@
-# Lần theo một chương trình từ biên dịch, liên kết đến không gian địa chỉ
+# Tracing a Program from Compilation and Linking to the Address Space
 
-Khi chạy một chương trình C, CPU không đọc trực tiếp các dòng mã nguồn mà lập trình viên viết. Mã nguồn được tiền xử lý, biên dịch và hợp dịch thành các tệp đối tượng; linker kết hợp các tệp này và thư viện thành một tệp thực thi; hệ điều hành cùng bộ nạp động thiết lập chương trình trong không gian địa chỉ ảo của một tiến trình. Mỗi giai đoạn tạo ra một dạng dữ liệu khác nhau và để lại dấu vết có thể kiểm tra.
+When running a C program, the CPU does not directly read the lines of source code that a programmer writes. Source code is preprocessed, compiled, and assembled into object files; the linker combines these files and libraries into an executable file; the operating system together with the dynamic loader sets up the program in the virtual address space of a process. Each stage produces a different form of data and leaves behind inspectable artifacts.
 
-Bài thực hành tích hợp này thuộc module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, kết nối kiến thức về biểu diễn lệnh máy, CPU, bộ nhớ, lưu trữ, mạng và hệ điều hành. Ta sẽ xây dựng một chương trình C nhỏ trên Linux, lần theo các tạo tác từ mã nguồn đến tệp ELF, rồi quan sát các vùng nhớ khi chương trình đang chạy. Mục tiêu là giải thích được một địa chỉ hoặc một lỗi xuất hiện ở giai đoạn nào và vì sao.
+This integrated practice belongs to the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, connecting knowledge about machine instruction representation, CPU, memory, storage, networking, and operating systems. We will build a small C program on Linux, trace the artifacts from source code to the ELF file, and then observe the memory regions while the program is running. The goal is to be able to explain at which stage an address or an error appears and why.
 
-## 1. Mục tiêu và mô hình cần theo dõi
+## 1. Objectives and Model to Follow
 
-Sau khi hoàn thành, người học có thể:
+After completing this practice, the learner can:
 
-- Phân biệt tiền xử lý, biên dịch, hợp dịch và liên kết qua đầu vào, đầu ra của từng bước.
-- Đọc symbol table và relocation để giải thích cách các tệp đối tượng tham chiếu đến nhau.
-- Phân biệt section trong tệp với segment mà hệ điều hành ánh xạ vào bộ nhớ.
-- Theo dõi cách kernel và dynamic linker nạp chương trình, thư viện và khởi tạo tiến trình.
-- Nhận diện các vùng mã, dữ liệu, heap, stack và thư viện trong không gian địa chỉ ảo.
-- Dùng công cụ dòng lệnh để khoanh vùng lỗi build, lỗi liên kết và lỗi khi nạp chương trình.
+- Distinguish preprocessing, compilation, assembly, and linking through the inputs and outputs of each step.
+- Read symbol tables and relocations to explain how object files reference one another.
+- Distinguish sections in a file from segments that the operating system maps into memory.
+- Trace how the kernel and dynamic linker load a program, load libraries, and initialize a process.
+- Identify code, data, heap, stack, and library regions in the virtual address space.
+- Use command-line tools to isolate build errors, linking errors, and program loading errors.
 
-Ta dùng Linux với GCC, binutils và định dạng ELF. Các lệnh có thể chạy trên máy Linux thật hoặc môi trường Linux như WSL. Tên section, lệnh disassemble và chi tiết ABI có thể khác theo kiến trúc; ví dụ về relocation cụ thể sẽ được hiểu theo toolchain tạo ra tệp.
+We use Linux with GCC, binutils, and the ELF format. The commands can be run on a real Linux machine or a Linux environment such as WSL. Section names, disassembly instructions, and ABI details may vary by architecture; examples of specific relocations should be understood according to the toolchain that produced the file.
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn C và header"] --> B["Tiền xử lý"]
-    B --> C["Biên dịch thành mã hợp dịch"]
-    C --> D["Hợp dịch thành tệp đối tượng"]
-    D --> E["Liên kết tệp đối tượng và thư viện"]
-    E --> F["Tệp thực thi ELF"]
-    F --> G["Kernel tạo ảnh tiến trình và ánh xạ segment"]
-    G --> H["Dynamic linker nạp thư viện và relocation"]
-    H --> I["Runtime khởi động rồi gọi main"]
-    I --> J["CPU thực thi trong không gian địa chỉ ảo"]
+    A["C source code and headers"] --> B["Preprocessing"]
+    B --> C["Compilation to assembly code"]
+    C --> D["Assembly to object files"]
+    D --> E["Linking object files and libraries"]
+    E --> F["ELF executable"]
+    F --> G["Kernel creates process image and maps segments"]
+    G --> H["Dynamic linker loads libraries and resolves relocations"]
+    H --> I["Runtime startup then calls main"]
+    I --> J["CPU executes in virtual address space"]
 ```
 
-Đây là mô hình điển hình cho chương trình C native liên kết động. Một số toolchain tích hợp assembler; chương trình liên kết tĩnh không cần dynamic linker để nạp thư viện dùng chung; chương trình dùng bytecode hoặc JIT có chuỗi thực thi khác.
+This is the typical model for a dynamically linked native C program. Some toolchains integrate the assembler; statically linked programs do not need a dynamic linker to load shared libraries; programs using bytecode or JIT have a different execution chain.
 
-## 2. Tạo chương trình mẫu gồm nhiều đơn vị dịch
+## 2. Creating a Sample Program with Multiple Translation Units
 
-Chương trình có ba tệp. `math_ops.h` khai báo hàm `add`; `math_ops.c` định nghĩa hàm; `main.c` gọi hàm đó và in địa chỉ của một số đối tượng nằm ở các vùng nhớ khác nhau.
+The program has three files. `math_ops.h` declares the `add` function; `math_ops.c` defines the function; `main.c` calls that function and prints the addresses of several objects located in different memory regions.
 
-**Tệp `math_ops.h`:**
+**File `math_ops.h`:**
 
 ```c
 #ifndef MATH_OPS_H
@@ -47,7 +47,7 @@ int add(int left, int right);
 #endif
 ```
 
-**Tệp `math_ops.c`:**
+**File `math_ops.c`:**
 
 ```c
 #include "math_ops.h"
@@ -57,7 +57,7 @@ int add(int left, int right) {
 }
 ```
 
-**Tệp `main.c`:**
+**File `main.c`:**
 
 ```c
 #include <stdio.h>
@@ -97,13 +97,13 @@ int main(void) {
 }
 ```
 
-Hai biến toàn cục giúp quan sát dữ liệu đã khởi tạo và dữ liệu mặc định bằng 0. `label` là mảng ký tự chỉ đọc. `local` là biến tự động trong hàm; `heap_value` là con trỏ cục bộ, còn vùng nhớ mà nó trỏ tới được cấp phát bằng `malloc`. Chương trình in PID rồi chờ Enter để ta có thời gian xem bản đồ bộ nhớ từ terminal thứ hai.
+The two global variables help observe initialized data and zero-initialized data. `label` is a read-only character array. `local` is an automatic variable inside the function; `heap_value` is a local pointer, while the memory region it points to is allocated using `malloc`. The program prints its PID and waits for Enter so we have time to inspect the memory map from a second terminal.
 
-Các địa chỉ được in là địa chỉ ảo trong tiến trình hiện tại. Không nên mong chúng giống nhau giữa các lần chạy: ASLR, PIE, thư viện, allocator và môi trường có thể làm bố trí thay đổi.
+The printed addresses are virtual addresses within the current process. Do not expect them to be identical across runs: ASLR, PIE, libraries, the allocator, and the environment can cause the layout to change.
 
-## 3. Lần theo tiền xử lý, biên dịch và hợp dịch
+## 3. Tracing Preprocessing, Compilation, and Assembly
 
-Chạy các lệnh sau trong thư mục chứa ba tệp nguồn. Có thể dùng một thư mục build riêng để giữ mã nguồn và tạo tác tách biệt.
+Run the following commands in the directory containing the three source files. You can use a separate build directory to keep source code and build artifacts separated.
 
 ```bash
 mkdir -p build-trace
@@ -111,58 +111,58 @@ cp main.c math_ops.c math_ops.h build-trace/
 cd build-trace
 ```
 
-Các lệnh sau giả sử ba tệp nguồn đã được sao chép vào `build-trace`; nếu muốn làm việc trực tiếp trong thư mục chứa mã nguồn, hãy bỏ cả ba lệnh chuẩn bị thư mục và chạy các lệnh build tại đó.
+The following commands assume the three source files have been copied into `build-trace`; if you want to work directly in the directory containing the source code, skip all three directory preparation commands and run the build commands there.
 
-### Bước 1: tiền xử lý
+### Step 1: preprocessing
 
 ```bash
 gcc -E main.c -o main.i
 ```
 
-`-E` yêu cầu GCC chỉ chạy tiền xử lý. Tệp `main.i` vẫn là mã C, nhưng nội dung header đã được mở rộng, macro đã được thay thế và các nhánh tiền xử lý đã được chọn. Các dòng chỉ dẫn vị trí nguồn mà GCC chèn vào giúp giữ thông tin ánh xạ về tệp và dòng mã gốc cho những công đoạn tiếp theo.
+`-E` tells GCC to run only the preprocessor. The `main.i` file is still C code, but header contents have been expanded, macros have been substituted, and preprocessing branches have been selected. The source location line directives inserted by GCC preserve mapping information back to the original source file and line numbers for subsequent stages.
 
-Có thể tìm lời gọi `add` và khai báo từ header trong tệp đã tiền xử lý:
+You can search for the `add` call and the declaration from the header in the preprocessed file:
 
 ```bash
 grep -n "int add" main.i
 grep -n "global_initialized" main.i
 ```
 
-Header không trở thành một tệp đối tượng riêng. Mỗi tệp `.c` được tiền xử lý thành một đơn vị dịch độc lập; vì vậy `main.c` và `math_ops.c` thường tạo ra hai tệp đối tượng riêng.
+Headers do not become a separate object file. Each `.c` file is preprocessed into an independent translation unit; therefore `main.c` and `math_ops.c` usually produce two separate object files.
 
-### Bước 2: biên dịch thành mã hợp dịch
+### Step 2: compilation to assembly code
 
 ```bash
 gcc -S -O0 -g main.i -o main.s
 ```
 
-`-S` yêu cầu dừng sau khi compiler sinh mã hợp dịch. `-O0` tắt phần lớn tối ưu hóa để ví dụ dễ theo dõi; `-g` yêu cầu tạo thông tin gỡ lỗi. Mở `main.s` để xem các nhãn, mnemonic và chỉ thị assembler. Tên thanh ghi và lệnh phụ thuộc kiến trúc CPU.
+`-S` tells the compiler to stop after generating assembly code. `-O0` disables most optimizations to make the example easy to follow; `-g` requests debugging information. Open `main.s` to view labels, mnemonics, and assembler directives. Register names and instructions depend on the CPU architecture.
 
-Compiler thực hiện phân tích cú pháp, kiểm tra ngữ nghĩa, chuyển chương trình qua các biểu diễn trung gian, tối ưu hóa theo tùy chọn và sinh mã cho target. Với kiến trúc có ABI khác nhau, cách truyền tham số, lưu thanh ghi và bố trí dữ liệu có thể khác.
+The compiler performs syntax parsing, semantic checking, converts the program through intermediate representations, optimizes according to options, and generates code for the target. For architectures with different ABIs, parameter passing, register saving, and data layout may differ.
 
-### Bước 3: hợp dịch thành tệp đối tượng
+### Step 3: assembly into object files
 
 ```bash
 gcc -c -O0 -g main.s -o main.o
 gcc -c -O0 -g math_ops.c -o math_ops.o
 ```
 
-Lệnh đầu hợp dịch tệp `main.s`; lệnh thứ hai để GCC thực hiện tiền xử lý, biên dịch và hợp dịch `math_ops.c` rồi dừng trước liên kết. Tùy chọn `-c` có nghĩa là tạo tệp đối tượng, không tạo tệp thực thi cuối cùng.
+The first command assembles `main.s`; the second lets GCC perform preprocessing, compilation, and assembly on `math_ops.c` and stop before linking. The `-c` option means create an object file without creating the final executable.
 
-Tệp đối tượng thường chứa mã máy và dữ liệu trong các section như `.text`, `.rodata`, `.data`, `.bss`; bảng ký hiệu; các mục relocation; và có thể có thông tin gỡ lỗi. Các tham chiếu tới hàm hoặc biến ở tệp khác có thể vẫn chưa được giải quyết.
+An object file typically contains machine code and data in sections such as `.text`, `.rodata`, `.data`, `.bss`; a symbol table; relocation entries; and possibly debugging information. References to functions or variables in other files may still be unresolved.
 
-Trong thực tế, có thể rút gọn ba bước trên cho mỗi tệp nguồn bằng một lệnh:
+In practice, the three steps above for each source file can be shortened to a single command:
 
 ```bash
 gcc -O0 -g -c main.c -o main.o
 gcc -O0 -g -c math_ops.c -o math_ops.o
 ```
 
-Trình điều khiển GCC tự gọi các công đoạn cần thiết. Muốn xem các lệnh con mà nó thực hiện, dùng `-v` hoặc `-###`.
+The GCC driver automatically invokes the necessary stages. To see the subcommands it executes, use `-v` or `-###`.
 
-## 4. Quan sát symbol và relocation trước khi liên kết
+## 4. Observing Symbols and Relocations Before Linking
 
-Linker cần biết một tệp đối tượng định nghĩa ký hiệu nào và tham chiếu đến ký hiệu nào. `nm` và `readelf` giúp quan sát thông tin này.
+The linker needs to know which symbols an object file defines and which symbols it references. `nm` and `readelf` help inspect this information.
 
 ```bash
 nm -C main.o
@@ -172,70 +172,70 @@ readelf -s main.o
 readelf -r main.o
 ```
 
-Trong `main.o`, `add` thường xuất hiện dưới dạng ký hiệu chưa được định nghĩa tại tệp này, thường được `nm` đánh dấu `U` (undefined). Trong `math_ops.o`, `add` là ký hiệu được định nghĩa trong vùng mã, thường có ký hiệu loại `T`. Các ký hiệu như `printf`, `malloc`, `free` hoặc `getpid` cũng có thể xuất hiện là undefined trong `main.o`; chúng sẽ được cung cấp qua thư viện runtime tương ứng.
+In `main.o`, `add` usually appears as an undefined symbol in this file, typically marked `U` (undefined) by `nm`. In `math_ops.o`, `add` is a symbol defined in the code region, usually marked with type `T`. Symbols such as `printf`, `malloc`, `free`, or `getpid` may also appear as undefined in `main.o`; they will be provided by the corresponding runtime library.
 
-Relocation entry đánh dấu vị trí trong mã hoặc dữ liệu mà địa chỉ chưa thể được điền chính xác khi tạo riêng tệp đối tượng. Khi linker bố trí các phần đầu vào, nó giải quyết symbol và tính giá trị cần ghi vào vị trí relocation. Tên loại relocation, ví dụ `R_X86_64_PLT32` trên một số bản build x86-64, phụ thuộc kiến trúc, ABI, compiler và linker; không nên coi một tên cụ thể là quy tắc chung cho mọi máy.
+A relocation entry marks a location in code or data where the address cannot yet be filled in accurately when creating the object file alone. When the linker lays out the input sections, it resolves symbols and computes the values to write into the relocation sites. The relocation type name, such as `R_X86_64_PLT32` on some x86-64 builds, depends on the architecture, ABI, compiler, and linker; a specific name should not be treated as a universal rule across all machines.
 
-Có thể xem mã máy kèm relocation bằng:
+You can view machine code alongside relocations with:
 
 ```bash
 objdump -dr main.o
 ```
 
-Ở đây, `-d` disassemble mã và `-r` hiển thị relocation liên quan. Nếu thấy một lời gọi hàm có relocation gắn với `add`, đó là dấu vết cho thấy địa chỉ đích sẽ được xử lý ở giai đoạn liên kết.
+Here, `-d` disassembles the code and `-r` displays related relocations. If you see a function call with a relocation attached to `add`, that is evidence that the target address will be resolved during the linking stage.
 
-## 5. Liên kết thành tệp thực thi
+## 5. Linking into an Executable File
 
-Kết hợp hai tệp đối tượng:
+Combine the two object files:
 
 ```bash
 gcc -O0 -g main.o math_ops.o -Wl,-Map=demo.map -o demo
 ```
 
-GCC gọi linker cùng các tệp khởi động và thư viện runtime phù hợp. `-Wl,-Map=demo.map` chuyển tùy chọn tạo link map cho linker; tệp `demo.map` giúp quan sát các section đầu vào được ghép và bố trí ra sao.
+GCC invokes the linker along with the appropriate startup files and runtime libraries. `-Wl,-Map=demo.map` passes an option to the linker to generate a link map; `demo.map` lets you observe how input sections are merged and laid out.
 
-Linker thực hiện các việc chính:
+The linker performs the following main tasks:
 
-1. Thu thập tệp đối tượng và thư viện được chỉ định.
-2. Giải quyết tham chiếu symbol, chẳng hạn ghép lời gọi `add` trong `main.o` với định nghĩa trong `math_ops.o`.
-3. Kết hợp các section tương ứng, bố trí chúng trong tệp đầu ra và xử lý relocation.
-4. Tạo cấu trúc executable theo định dạng mục tiêu, gồm header, program header và thông tin phụ thuộc thư viện nếu liên kết động.
+1. Collects the specified object files and libraries.
+2. Resolves symbol references, such as matching the call to `add` in `main.o` with its definition in `math_ops.o`.
+3. Merges corresponding sections, lays them out in the output file, and processes relocations.
+4. Builds the executable structure according to the target format, including headers, program headers, and library dependency information if dynamically linked.
 
-Với lệnh trên, `demo` thường là ELF executable liên kết động. Trên nhiều bản phân phối Linux hiện đại, GCC mặc định tạo PIE; vì vậy ELF header có thể ghi loại `DYN` dù tệp là chương trình thực thi PIE. Hãy dùng `file` cùng `readelf -h` để nhận diện thay vì suy luận chỉ từ một trường đơn lẻ.
+With the command above, `demo` is typically a dynamically linked ELF executable. On many modern Linux distributions, GCC creates PIE by default; therefore the ELF header may record type `DYN` even though the file is a PIE executable program. Use `file` together with `readelf -h` to identify it rather than inferring from a single field alone.
 
-### Liên kết tĩnh và liên kết động
+### Static Linking and Dynamic Linking
 
-Khi liên kết tĩnh, linker đưa mã cần thiết từ thư viện tĩnh vào sản phẩm. Khi liên kết động, tệp thực thi ghi nhận các thư viện dùng chung cần thiết; bộ nạp động tìm và ánh xạ chúng khi chương trình chạy.
+When statically linking, the linker includes the required code from static libraries directly into the output artifact. When dynamically linking, the executable records the required shared libraries; the dynamic loader finds and maps them when the program runs.
 
-Có thể tạo một thư viện dùng chung từ `math_ops.c`:
+You can create a shared library from `math_ops.c`:
 
 ```bash
 gcc -fPIC -shared math_ops.c -o libmath_ops.so
 gcc -O0 -g main.c -L. -lmath_ops -Wl,-rpath,'$ORIGIN' -o demo_shared
 ```
 
-`-fPIC` tạo mã phù hợp cho shared object; `-shared` tạo thư viện dùng chung. `-L.` thêm thư mục hiện tại vào nơi tìm thư viện ở thời điểm liên kết; `-lmath_ops` chọn thư viện có tên gốc `math_ops`. `-rpath,'$ORIGIN'` ghi đường dẫn runtime tương đối theo thư mục chứa executable để bộ nạp có thể tìm `libmath_ops.so` trong cùng thư mục. Dấu nháy đơn giữ `$ORIGIN` nguyên vẹn để dynamic linker diễn giải lúc chạy trong shell kiểu Bash.
+`-fPIC` generates position-independent code suitable for a shared object; `-shared` creates a shared library. `-L.` adds the current directory to the library search path at link time; `-lmath_ops` selects the library with base name `math_ops`. `-rpath,'$ORIGIN'` embeds a runtime search path relative to the directory containing the executable so the loader can find `libmath_ops.so` in the same directory. Single quotes keep `$ORIGIN` intact so the dynamic linker interprets it at runtime in Bash-style shells.
 
-Kiểm tra dependency:
+Check dependencies:
 
 ```bash
 readelf -d demo_shared
 ldd ./demo_shared
 ```
 
-Trong dynamic section, `DT_NEEDED` liệt kê các thư viện cần thiết. `ldd` hiển thị các thư viện mà môi trường hiện tại phân giải được. Chỉ dùng `ldd` với chương trình do mình tạo hoặc nguồn đáng tin cậy; khi phân tích tệp lạ, ưu tiên đọc metadata bằng `readelf`.
+In the dynamic section, `DT_NEEDED` lists the required libraries. `ldd` displays the libraries that the current environment resolves. Only use `ldd` on programs you built yourself or from trusted sources; when analyzing unfamiliar files, prefer reading metadata with `readelf`.
 
-Có thể thử liên kết tĩnh nếu toolchain đã cài các thư viện static cần thiết:
+You can try static linking if the toolchain has the necessary static libraries installed:
 
 ```bash
 gcc -static -O0 -g main.c math_ops.c -o demo_static
 ```
 
-Lệnh này có thể thất bại nếu hệ thống thiếu gói thư viện tĩnh. Một executable liên kết tĩnh thường không cần dynamic linker để nạp thư viện dùng chung, nhưng vẫn phụ thuộc vào kernel, kiến trúc và các tài nguyên hệ thống cần thiết.
+This command may fail if the system lacks static library packages. A statically linked executable generally does not need a dynamic linker to load shared libraries, but it still depends on the kernel, architecture, and required system resources.
 
-## 6. Đọc cấu trúc ELF: section và segment
+## 6. Reading ELF Structure: Sections and Segments
 
-Sau khi liên kết, hãy kiểm tra định dạng và cấu trúc tệp:
+After linking, inspect the file format and structure:
 
 ```bash
 file demo
@@ -246,67 +246,67 @@ readelf -d demo
 size -A demo
 ```
 
-Các lệnh cho biết những lớp thông tin khác nhau:
+These commands provide different layers of information:
 
-| Công cụ/tham số | Thông tin cần tìm |
+| Tool/flag | Information to look for |
 |---|---|
-| `file` | Định dạng, kiến trúc, executable hay shared object và có thể là PIE |
-| `readelf -h` | ELF class, endianness, machine, loại tệp và entry point |
-| `readelf -S` | Section như `.text`, `.rodata`, `.data`, `.bss`, `.symtab` và `.debug_*` |
-| `readelf -l` | Program header và các segment mà bộ nạp quan tâm |
-| `readelf -d` | Dynamic section, thư viện `NEEDED`, RPATH/RUNPATH nếu có |
-| `size -A` | Kích thước các section theo cách công cụ trình bày |
+| `file` | Format, architecture, executable or shared object, and whether it is PIE |
+| `readelf -h` | ELF class, endianness, machine, file type, and entry point |
+| `readelf -S` | Sections such as `.text`, `.rodata`, `.data`, `.bss`, `.symtab`, and `.debug_*` |
+| `readelf -l` | Program headers and segments relevant to the loader |
+| `readelf -d` | Dynamic section, `NEEDED` libraries, RPATH/RUNPATH if present |
+| `size -A` | Section sizes as presented by the tool |
 
-**Section và segment phục vụ hai mục đích khác nhau.** Section tổ chức nội dung phục vụ linker, symbol và công cụ phát triển. Segment mô tả các vùng mà hệ điều hành cần ánh xạ khi nạp. Một segment `PT_LOAD` có thể chứa nhiều section; không phải mọi section đều được ánh xạ khi chạy, chẳng hạn một số section phục vụ symbol hoặc debug có thể không cần cho quá trình thực thi.
+**Sections and segments serve two different purposes.** Sections organize content for the linker, symbols, and development tools. Segments describe the regions that the operating system needs to map when loading. A `PT_LOAD` segment can contain multiple sections; not every section is mapped at runtime—for instance, some symbol or debug sections may not be needed for execution.
 
-Những section thường gặp:
+Common sections:
 
-- `.text`: lệnh máy của chương trình.
-- `.rodata`: dữ liệu chỉ đọc như chuỗi hằng.
-- `.data`: biến toàn cục hoặc static đã khởi tạo với giá trị khác 0.
-- `.bss`: vùng cho biến toàn cục hoặc static chưa khởi tạo tường minh hoặc có giá trị khởi tạo bằng 0. Trong ELF, section này thường là `SHT_NOBITS`, nên không cần lưu toàn bộ byte 0 trong tệp.
-- `.symtab`, `.strtab`: bảng symbol và chuỗi tên symbol, thường phục vụ liên kết và phân tích; có thể bị loại bỏ khi strip.
-- `.debug_*`: thông tin gỡ lỗi khi build với `-g` và chưa bị loại bỏ.
+- `.text`: machine instructions of the program.
+- `.rodata`: read-only data such as constant strings.
+- `.data`: global or static variables initialized with non-zero values.
+- `.bss`: region for global or static variables not explicitly initialized or initialized to 0. In ELF, this section is usually `SHT_NOBITS`, so there is no need to store all zero bytes in the file.
+- `.symtab`, `.strtab`: symbol table and symbol name strings, usually used for linking and analysis; can be removed when stripped.
+- `.debug_*`: debugging information when built with `-g` and not yet stripped.
 
-Các program header thường đáng chú ý:
+Notable program headers:
 
-- `PT_LOAD`: vùng cần ánh xạ vào không gian địa chỉ. Quyền `R`, `W`, `E` mô tả quyền đọc, ghi và thực thi.
-- `PT_INTERP`: tên bộ thông dịch ELF, thường là dynamic linker trên hệ thống liên kết động.
-- `PT_DYNAMIC`: thông tin để dynamic linker xử lý dependency, symbol và relocation động.
-- `PT_GNU_STACK`: thuộc tính stack, thường dùng để biểu thị stack có được phép thực thi hay không.
-- `PT_GNU_RELRO`: vùng có thể được chuyển sang chỉ đọc sau khi hoàn tất một số relocation.
+- `PT_LOAD`: region to map into the address space. Permissions `R`, `W`, `E` describe read, write, and execute permissions.
+- `PT_INTERP`: name of the ELF interpreter, usually the dynamic linker on dynamically linked systems.
+- `PT_DYNAMIC`: information for the dynamic linker to process dependencies, symbols, and dynamic relocations.
+- `PT_GNU_STACK`: stack attributes, commonly used to indicate whether the stack is permitted to be executable.
+- `PT_GNU_RELRO`: region that can be made read-only after completing certain relocations.
 
-Với `PT_LOAD`, so sánh `FileSiz` và `MemSiz` trong `readelf -l`. Nếu `MemSiz` lớn hơn `FileSiz`, phần chênh lệch được thiết lập như vùng bộ nhớ bổ sung, thường phục vụ `.bss` và được khởi tạo bằng 0. Nhờ đó, chương trình có vùng dữ liệu zero-initialized mà không phải lưu hàng loạt byte 0 trong executable.
+For `PT_LOAD`, compare `FileSiz` and `MemSiz` in `readelf -l`. If `MemSiz` is larger than `FileSiz`, the difference is set up as additional memory, typically serving `.bss`, and initialized to 0. Thus, the program gets a zero-initialized data region without storing a mass of zero bytes in the executable.
 
-## 7. Từ `execve` đến hàm `main`
+## 7. From `execve` to `main`
 
-Khi người dùng gõ `./demo`, shell thường tạo tiến trình con (chẳng hạn bằng `fork` hoặc cơ chế tương đương), sau đó tiến trình con gọi `execve`. `execve` thay ảnh chương trình hiện tại bằng chương trình mới; PID của tiến trình con được giữ nguyên qua thao tác này. Kernel kiểm tra executable, định dạng và kiến trúc, rồi thiết lập ảnh tiến trình mới.
+When the user types `./demo`, the shell typically creates a child process (for example via `fork` or an equivalent mechanism), and then the child process calls `execve`. `execve` replaces the current program image with the new program; the child process's PID is preserved across this operation. The kernel checks the executable, format, and architecture, and then sets up the new process image.
 
-Với ELF liên kết động, luồng khái quát như sau:
+For a dynamically linked ELF, the general flow is as follows:
 
-1. Kernel đọc ELF header và program header để xác định entry point, các `PT_LOAD` và `PT_INTERP`.
-2. Kernel ánh xạ các segment của executable vào không gian địa chỉ ảo với quyền phù hợp. Ánh xạ tệp thường dùng demand paging: một trang có thể chỉ được đọc từ tệp khi CPU truy cập lần đầu và phát sinh page fault.
-3. Nếu có `PT_INTERP`, kernel ánh xạ dynamic linker được chỉ định và chuyển quyền điều khiển ban đầu đến entry point của bộ liên kết động.
-4. Dynamic linker nạp các shared library cần thiết, xử lý symbol và dynamic relocation, rồi thực hiện các bước khởi tạo runtime cần thiết.
-5. Mã khởi động C runtime (thường đi qua `_start`) chuẩn bị môi trường, gọi các hàm khởi tạo phù hợp và cuối cùng gọi `main`.
+1. The kernel reads the ELF header and program headers to determine the entry point, `PT_LOAD` segments, and `PT_INTERP`.
+2. The kernel maps the executable's segments into the virtual address space with appropriate permissions. File mapping typically uses demand paging: a page may only be read from the file when the CPU accesses it for the first time and triggers a page fault.
+3. If `PT_INTERP` is present, the kernel maps the specified dynamic linker and transfers initial control to the dynamic linker's entry point.
+4. The dynamic linker loads the required shared libraries, resolves symbols and dynamic relocations, and performs necessary runtime initialization steps.
+5. C runtime startup code (typically going through `_start`) prepares the environment, calls appropriate initialization functions, and finally calls `main`.
 
-Vì vậy, `main` thường không phải entry point mà kernel đọc trực tiếp từ ELF header. Trường entry point trong ELF của chương trình C thường trỏ đến mã khởi động runtime. Với executable liên kết tĩnh, không cần nạp dynamic linker qua `PT_INTERP`, nhưng mã khởi động runtime vẫn thực hiện các bước cần thiết trước khi gọi `main`.
+Therefore, `main` is usually not the entry point that the kernel reads directly from the ELF header. The entry point field in a C program's ELF typically points to runtime startup code. For a statically linked executable, there is no need to load a dynamic linker via `PT_INTERP`, but runtime startup code still performs the necessary steps before calling `main`.
 
-### Ánh xạ tệp không đồng nghĩa đọc toàn bộ tệp vào RAM
+### Mapping a file does not mean reading the entire file into RAM
 
-Kernel thiết lập các vùng địa chỉ ảo gắn với segment của tệp. Khi tiến trình truy cập một trang chưa có trong RAM, cơ chế page fault có thể khiến kernel đọc trang tương ứng từ tệp hoặc tạo trang mới. Nhiều tiến trình có thể cùng ánh xạ trang mã chỉ đọc của một shared library và dùng chung trang vật lý; mỗi tiến trình vẫn có không gian địa chỉ ảo và dữ liệu riêng theo cơ chế bảo vệ bộ nhớ.
+The kernel sets up virtual address regions backed by the file's segments. When the process accesses a page not yet in RAM, the page fault mechanism may cause the kernel to read the corresponding page from the file or allocate a new page. Multiple processes can map read-only code pages of a shared library and share physical pages; each process still maintains its own virtual address space and private data through memory protection mechanisms.
 
-Địa chỉ ảo được CPU dịch qua cơ chế phân trang và bảng trang do kernel quản lý. Một con trỏ trong chương trình là địa chỉ ảo của tiến trình; nó không phải địa chỉ vật lý và cũng không thể được dùng trực tiếp để suy ra vị trí dữ liệu trong RAM.
+Virtual addresses are translated by the CPU through paging and page tables managed by the kernel. A pointer in a program is a process virtual address; it is not a physical address and cannot be used directly to infer the data's location in RAM.
 
-## 8. Quan sát không gian địa chỉ khi chương trình đang chạy
+## 8. Observing the Address Space While the Program Is Running
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 ./demo
 ```
 
-Chương trình in PID, kết quả tính toán và địa chỉ của các đối tượng rồi chờ Enter. Khi chương trình đang chờ, mở terminal thứ hai và thay `<PID>` bằng số PID vừa in:
+The program prints its PID, computation result, and object addresses, then waits for Enter. While the program is waiting, open a second terminal and replace `<PID>` with the printed PID number:
 
 ```bash
 cat /proc/<PID>/maps
@@ -314,38 +314,38 @@ grep -E 'demo|libc|ld-linux|heap|stack|vdso|vvar' /proc/<PID>/maps
 pmap -x <PID>
 ```
 
-`/proc/<PID>/maps` mô tả các vùng địa chỉ ảo của tiến trình. Mỗi dòng thường gồm khoảng địa chỉ, quyền truy cập, offset trong tệp, device, inode và tên tệp hoặc nhãn vùng.
+`/proc/<PID>/maps` describes the process's virtual address regions. Each line typically includes the address range, access permissions, file offset, device, inode, and file path or region label.
 
-| Dấu hiệu trong bản đồ | Vai trò thường gặp |
+| Indicator in the map | Typical role |
 |---|---|
-| Đường dẫn tới `demo` với quyền `r-xp` | Segment chứa mã có thể đọc và thực thi |
-| Đường dẫn tới `demo` với quyền `r--p` | Segment chỉ đọc, có thể chứa dữ liệu hằng hoặc metadata cần ánh xạ |
-| Đường dẫn tới `demo` với quyền `rw-p` | Segment dữ liệu có thể ghi, gồm dữ liệu khởi tạo và vùng liên quan `.bss` |
-| `[heap]` | Vùng heap truyền thống được quản lý qua `brk` trên Linux |
-| `[stack]` | Stack chính của luồng ban đầu |
-| Đường dẫn tới `libc.so`, `ld-linux` và các `.so` khác | Các thư viện dùng chung đã được ánh xạ |
-| `[vdso]`, `[vvar]` | Các vùng đặc biệt do kernel cung cấp để hỗ trợ một số thao tác giữa user space và kernel |
+| Path to `demo` with `r-xp` permissions | Segment containing readable and executable code |
+| Path to `demo` with `r--p` permissions | Read-only segment, may contain constant data or metadata requiring mapping |
+| Path to `demo` with `rw-p` permissions | Writable data segment, containing initialized data and `.bss`-related region |
+| `[heap]` | Traditional heap region managed via `brk` on Linux |
+| `[stack]` | Main stack of the initial thread |
+| Paths to `libc.so`, `ld-linux`, and other `.so` files | Mapped shared libraries |
+| `[vdso]`, `[vvar]` | Special regions provided by the kernel to support certain operations between user space and kernel |
 
-So sánh địa chỉ mà chương trình in ra:
+Compare the addresses printed by the program:
 
-- `&global_initialized` và `&global_zero` thường nằm trong vùng dữ liệu có thể ghi của executable.
-- `label` nằm trong vùng dữ liệu chỉ đọc; có thể quan sát nó trong section `.rodata` và segment tương ứng.
-- `&local` là địa chỉ của biến cục bộ, thường nằm trong stack của luồng đang chạy.
-- `heap_value` là địa chỉ vùng cấp phát bởi `malloc`; vùng này thường nằm trong heap đối với cấp phát nhỏ, nhưng allocator có thể dùng ánh xạ `mmap` riêng nên không phải mọi lần cấp phát đều nằm trong dòng `[heap]`.
+- `&global_initialized` and `&global_zero` typically reside in the writable data region of the executable.
+- `label` resides in the read-only data region; it can be observed in the `.rodata` section and corresponding segment.
+- `&local` is the address of a local variable, typically located on the stack of the running thread.
+- `heap_value` is the address of the region allocated by `malloc`; for small allocations this region is usually in the heap, though the allocator may use separate `mmap` mappings, so not every allocation appears under the `[heap]` line.
 
-Quyền `r`, `w`, `x` tương ứng đọc, ghi và thực thi; hậu tố `p` biểu thị private mapping. Các khoảng địa chỉ và vị trí cụ thể thay đổi theo kiến trúc, kernel, loader, thư viện và ASLR. Vì vậy, hãy dùng bản đồ của chính tiến trình đang quan sát để kết luận.
+Permissions `r`, `w`, `x` correspond to read, write, and execute; the `p` suffix indicates a private mapping. Specific address ranges and locations vary by architecture, kernel, loader, libraries, and ASLR. Therefore, use the map of the specific running process being observed to draw conclusions.
 
-Nhấn Enter ở terminal thứ nhất để chương trình kết thúc. Khi tiến trình đã thoát, `/proc/<PID>/maps` không còn tồn tại.
+Press Enter in the first terminal for the program to exit. Once the process has exited, `/proc/<PID>/maps` no longer exists.
 
-### Quan sát bằng GDB
+### Observing with GDB
 
-Nếu đã cài GDB, có thể dừng tại `main` và xem địa chỉ cùng các vùng mapping:
+If GDB is installed, you can stop at `main` and inspect addresses along with memory mappings:
 
 ```bash
 gdb ./demo
 ```
 
-Trong GDB:
+Inside GDB:
 
 ```gdb
 start
@@ -362,86 +362,86 @@ x/12i $pc
 continue
 ```
 
-`start` dừng ở đầu hàm `main`; bốn lệnh `next` trong ví dụ lần lượt đi qua khai báo biến, cấp phát heap, kiểm tra con trỏ và gán giá trị. Các lệnh `p` in địa chỉ hoặc giá trị biến. `info proc mappings` hiển thị mapping trên hệ Linux; `x/12i $pc` xem các lệnh máy bắt đầu tại program counter. Thông tin biến phụ thuộc bản build có `-g` và mức tối ưu hóa.
+`start` stops at the beginning of `main`; the four `next` commands in the example step through variable declaration, heap allocation, pointer check, and value assignment. The `p` commands print addresses or variable values. `info proc mappings` displays mappings on Linux systems; `x/12i $pc` inspects machine instructions starting at the program counter. Variable information depends on building with `-g` and the optimization level.
 
-## 9. ASLR và PIE: vì sao địa chỉ thay đổi?
+## 9. ASLR and PIE: Why Do Addresses Change?
 
-ASLR (Address Space Layout Randomization) làm thay đổi vị trí một số vùng trong không gian địa chỉ giữa các lần chạy, nhằm gây khó khăn cho việc dự đoán địa chỉ khi khai thác lỗi bộ nhớ. PIE (Position Independent Executable) cho phép executable được ánh xạ tại một base address thay đổi.
+ASLR (Address Space Layout Randomization) randomizes the placement of several regions in the address space across runs, making it harder to predict addresses when exploiting memory bugs. PIE (Position Independent Executable) allows an executable to be mapped at a variable base address.
 
-Chạy chương trình vài lần và so sánh các địa chỉ. Trên Linux hiện đại, nếu executable là PIE, base address của các segment chương trình thường thay đổi theo ASLR. Địa chỉ của shared library, stack và các vùng ánh xạ khác cũng thường thay đổi. Các giá trị quan sát được trong một lần chạy chỉ có ý nghĩa trong không gian địa chỉ của tiến trình đó.
+Run the program several times and compare the addresses. On modern Linux, if the executable is PIE, the base address of the program's segments usually changes under ASLR. Addresses of shared libraries, the stack, and other mapped regions also usually change. Values observed in one run are meaningful only within that process's address space.
 
-Kiểm tra PIE và loại ELF:
+Check PIE and ELF type:
 
 ```bash
 file demo
 readelf -h demo
 ```
 
-Có thể tạo bản build non-PIE để so sánh trên GCC/Linux:
+You can create a non-PIE build for comparison on GCC/Linux:
 
 ```bash
 gcc -O0 -g -fno-pie -no-pie main.c math_ops.c -o demo_nonpie
 ```
 
-Ở executable non-PIE, địa chỉ mã và dữ liệu của chính executable thường có bố trí cố định hơn; stack, heap và shared library vẫn có thể chịu ASLR. Không nên dùng kết quả non-PIE để suy luận rằng địa chỉ luôn cố định trên mọi hệ thống.
+In a non-PIE executable, the addresses of the executable's own code and data usually have a more fixed layout; the stack, heap, and shared libraries may still be subject to ASLR. Do not use non-PIE results to infer that addresses are always fixed on all systems.
 
-## 10. Dùng dấu vết để phân biệt lỗi ở từng giai đoạn
+## 10. Using Artifacts to Distinguish Errors at Each Stage
 
-Một chương trình có thể thất bại trước khi executable được tạo, khi linker tạo executable, hoặc sau khi hệ điều hành bắt đầu nạp nó. Phân loại đúng giai đoạn giúp chọn công cụ kiểm tra phù hợp.
+A program can fail before the executable is created, when the linker creates the executable, or after the operating system begins loading it. Classifying the stage accurately helps choose the right inspection tool.
 
-| Dấu hiệu | Giai đoạn | Cách khoanh vùng |
+| Symptom | Stage | How to isolate |
 |---|---|---|
-| `fatal error: math_ops.h: No such file or directory` | Tiền xử lý | Kiểm tra đường dẫn header và tùy chọn `-I` |
-| `expected ';'` hoặc lỗi kiểu | Biên dịch | Kiểm tra cú pháp, khai báo, kiểu và phạm vi tên |
-| `undefined reference to 'add'` | Liên kết | Kiểm tra `math_ops.o` hoặc thư viện định nghĩa `add` có nằm trong lệnh link không |
-| `multiple definition of ...` | Liên kết | Tìm các định nghĩa trùng giữa những đơn vị dịch |
-| `cannot find -lmath_ops` | Liên kết | Kiểm tra tên thư viện, thư mục `-L` và kiến trúc thư viện |
-| `error while loading shared libraries` | Nạp động lúc chạy | Kiểm tra `DT_NEEDED`, RUNPATH/RPATH và thư viện có sẵn trong môi trường |
-| `Exec format error` hoặc sai kiến trúc | Nạp | Kiểm tra ELF machine, định dạng tệp và kiến trúc hệ thống |
-| `Segmentation fault` sau khi chương trình bắt đầu | Thực thi | Dùng GDB, core dump và thông tin mapping để tìm truy cập bộ nhớ sai |
+| `fatal error: math_ops.h: No such file or directory` | Preprocessing | Check header path and `-I` options |
+| `expected ';'` or type error | Compilation | Check syntax, declarations, types, and name scope |
+| `undefined reference to 'add'` | Linking | Check whether `math_ops.o` or the library defining `add` is included in the link command |
+| `multiple definition of ...` | Linking | Find duplicate definitions across translation units |
+| `cannot find -lmath_ops` | Linking | Check library name, `-L` directories, and library architecture |
+| `error while loading shared libraries` | Dynamic loading at runtime | Check `DT_NEEDED`, RUNPATH/RPATH, and libraries available in the environment |
+| `Exec format error` or wrong architecture | Loading | Check ELF machine, file format, and system architecture |
+| `Segmentation fault` after program starts | Execution | Use GDB, core dump, and mapping info to locate invalid memory access |
 
-Có thể tái hiện lỗi liên kết bằng cách bỏ `math_ops.o`:
+You can reproduce a linking error by omitting `math_ops.o`:
 
 ```bash
 gcc -O0 -g main.o -o demo_missing_symbol
 ```
 
-Lệnh thường thất bại với `undefined reference to 'add'`, vì `main.o` tham chiếu đến symbol nhưng không có định nghĩa tương ứng trong các đầu vào liên kết. Đây là lỗi linker; kernel chưa có executable hợp lệ để nạp.
+The command typically fails with `undefined reference to 'add'`, because `main.o` references the symbol without a corresponding definition among the link inputs. This is a linker error; the kernel does not yet have a valid executable to load.
 
-Với lỗi thư viện động, executable có thể đã được tạo thành công nhưng không khởi chạy nếu dynamic linker không tìm được thư viện cần thiết. Kiểm tra dependency và đường dẫn tìm kiếm bằng `readelf -d`, `ldd` với executable đáng tin cậy, và biến môi trường hoặc cấu hình loader của hệ thống.
+For dynamic library errors, the executable may have been built successfully yet fail to launch if the dynamic linker cannot find a required library. Inspect dependencies and search paths with `readelf -d`, `ldd` on trusted executables, and environment variables or system loader configuration.
 
-## 11. Bài tập mở rộng
+## 11. Extension Exercises
 
-Thực hiện các thay đổi sau và ghi lại quan sát trước/sau:
+Make the following changes and record before/after observations:
 
-1. Đổi `global_initialized` từ `42` thành `0`. Build lại rồi so sánh section hoặc symbol của biến. Compiler/linker có thể đặt biến có giá trị khởi tạo bằng 0 vào `.bss` tùy quy tắc và cách sinh mã.
-2. Thêm một mảng toàn cục lớn chưa khởi tạo. So sánh kích thước tệp bằng `ls -l demo` và kích thước vùng nhớ qua `size -A` hoặc program header. `.bss` thường làm tăng `MemSiz` mà không tăng tương ứng số byte nội dung trong tệp.
-3. Tạo `libmath_ops.so`, liên kết `demo_shared`, rồi so sánh `readelf -d` và `/proc/<PID>/maps` giữa executable liên kết trực tiếp với `math_ops.o` và executable dùng shared library.
-4. Chạy chương trình nhiều lần và ghi lại địa chỉ của `main` trong GDB hoặc mapping của executable. Giải thích vai trò của PIE và ASLR.
-5. Build với `-O2` thay cho `-O0`. So sánh mã hợp dịch và khả năng quan sát biến trong GDB. Giải thích vì sao tối ưu hóa có thể loại bỏ biến hoặc thay đổi vị trí lưu trữ của chúng.
-6. Chạy `readelf -l demo` và `readelf -S demo`, sau đó xác định section nào thuộc segment `PT_LOAD`. Giải thích vì sao linker quan tâm section còn loader quan tâm segment.
+1. Change `global_initialized` from `42` to `0`. Rebuild and compare the variable's section or symbol. The compiler/linker may place zero-initialized variables into `.bss` depending on rules and code generation.
+2. Add a large uninitialized global array. Compare the file size using `ls -l demo` and memory region sizes via `size -A` or program headers. `.bss` typically increases `MemSiz` without a corresponding increase in content bytes stored in the file.
+3. Create `libmath_ops.so`, link `demo_shared`, and compare `readelf -d` and `/proc/<PID>/maps` between the executable linked directly with `math_ops.o` and the executable using the shared library.
+4. Run the program multiple times and record the address of `main` in GDB or the executable's mappings. Explain the roles of PIE and ASLR.
+5. Build with `-O2` instead of `-O0`. Compare the assembly code and variable visibility in GDB. Explain why optimization can eliminate variables or change their storage locations.
+6. Run `readelf -l demo` and `readelf -S demo`, then identify which sections belong to which `PT_LOAD` segments. Explain why the linker cares about sections while the loader cares about segments.
 
-Các bài tập chỉ cần thay đổi tệp trong thư mục làm việc của người học. Dùng lại cùng lệnh build để bảo đảm kết quả có thể so sánh được.
+These exercises only require modifying files in your working directory. Reuse the same build commands to ensure results remain comparable.
 
-## 12. Checklist hoàn thành thực hành
+## 12. Practice Completion Checklist
 
-Người học đã lần theo được chương trình khi có thể tự giải thích các điểm sau:
+The learner has traced the program successfully when able to explain the following points independently:
 
-- [ ] `main.i` khác mã nguồn ban đầu ở những điểm nào sau tiền xử lý?
-- [ ] `main.s` thể hiện lựa chọn lệnh và quy ước gọi hàm ra sao?
-- [ ] Vì sao `main.o` tham chiếu `add` nhưng chưa tự chứa định nghĩa hàm đó?
-- [ ] Linker dùng symbol table và relocation để tạo `demo` như thế nào?
-- [ ] Section `.text`, `.rodata`, `.data`, `.bss` khác segment `PT_LOAD` ra sao?
-- [ ] `PT_INTERP` cho biết điều gì về bộ nạp động?
-- [ ] Vì sao kernel thường chuyển quyền điều khiển đến `_start` thay vì `main`?
-- [ ] Địa chỉ của biến toàn cục, biến cục bộ và vùng `malloc` xuất hiện ở đâu trong bản đồ bộ nhớ?
-- [ ] ASLR và PIE làm thay đổi địa chỉ qua các lần chạy như thế nào?
-- [ ] Dùng công cụ nào để phân biệt lỗi tiền xử lý, biên dịch, liên kết, nạp và thực thi?
+- [ ] How does `main.i` differ from the original source code after preprocessing?
+- [ ] How does `main.s` reflect instruction selection and calling conventions?
+- [ ] Why does `main.o` reference `add` without containing that function's definition itself?
+- [ ] How does the linker use the symbol table and relocations to produce `demo`?
+- [ ] How do the `.text`, `.rodata`, `.data`, `.bss` sections differ from `PT_LOAD` segments?
+- [ ] What does `PT_INTERP` indicate about the dynamic loader?
+- [ ] Why does the kernel usually transfer control to `_start` instead of `main`?
+- [ ] Where do addresses of global variables, local variables, and `malloc` regions appear in the memory map?
+- [ ] How do ASLR and PIE change addresses across runs?
+- [ ] Which tools distinguish preprocessing, compilation, linking, loading, and execution errors?
 
-## 13. Kết nối với các nền tảng hệ thống máy tính
+## 13. Connecting to Computer Systems Foundations
 
-Thực hành cho thấy chương trình đi qua nhiều lớp trừu tượng. Compiler biến cấu trúc ngôn ngữ thành lệnh theo tập lệnh CPU; assembler mã hóa lệnh và tạo metadata; linker giải quyết symbol và relocation; định dạng ELF mô tả cách tổ chức chương trình; kernel cùng dynamic linker thiết lập không gian địa chỉ; MMU và bảng trang giúp CPU truy cập bộ nhớ ảo với quyền phù hợp.
+Practice shows that a program passes through multiple layers of abstraction. The compiler transforms language constructs into instructions according to the CPU instruction set; the assembler encodes instructions and generates metadata; the linker resolves symbols and relocations; the ELF format describes how the program is organized; the kernel and dynamic linker establish the address space; and the MMU and page tables enable the CPU to access virtual memory with proper permissions.
 
-Các tệp `.i`, `.s`, `.o`, executable và shared library là những tạo tác trên lưu trữ. Khi chạy, chúng được ánh xạ thành các vùng trong không gian địa chỉ ảo; trang vật lý có thể được nạp theo nhu cầu và chia sẻ khi phù hợp. Do đó, lỗi build, lỗi dependency, lỗi nạp và lỗi truy cập bộ nhớ là những vấn đề ở các giai đoạn khác nhau của cùng vòng đời chương trình.
+`.i`, `.s`, `.o`, executable, and shared library files are artifacts on storage. When running, they are mapped into regions in the virtual address space; physical pages can be loaded on demand and shared when appropriate. Consequently, build errors, dependency errors, loading errors, and memory access errors are issues at different stages of the same program lifecycle.
 
-Khi gặp một sự cố, hãy lần theo ba mốc: **tệp nào được tạo ra cuối cùng**, **kernel và loader đã ánh xạ những gì**, và **CPU đang thực thi tại vùng địa chỉ nào khi lỗi xảy ra**. Những bằng chứng từ tệp đối tượng, ELF header, program header, dynamic section và `/proc/<PID>/maps` giúp biến việc suy đoán thành một quá trình chẩn đoán có thể kiểm chứng.
+When encountering an incident, trace three checkpoints: **which artifact was produced last**, **what the kernel and loader mapped**, and **which address region the CPU was executing in when the error occurred**. Evidence from object files, ELF headers, program headers, dynamic sections, and `/proc/<PID>/maps` turns guesswork into a verifiable diagnostic process.

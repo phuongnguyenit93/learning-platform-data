@@ -1,14 +1,14 @@
-# Thiết kế lớp chống xâm lấn để cách ly hệ thống cũ hoặc nhà cung cấp
+# Designing an Anti-Corruption Layer to Isolate Legacy Systems or External Providers
 
-Trong Domain-Driven Design (DDD), mỗi Bounded Context có mô hình, thuật ngữ và quy tắc riêng. Khi một context cần tích hợp với hệ thống cũ hoặc dịch vụ của nhà cung cấp, hai bên thường không chia sẻ cùng một cách hiểu về dữ liệu. Hệ thống ngoài có thể dùng mã trạng thái khó hiểu, cấu trúc dữ liệu cũ, đơn vị đo khác nhau hoặc một mô hình được thiết kế quanh giới hạn kỹ thuật của nó. Nếu đưa trực tiếp những khái niệm đó vào domain model, ngôn ngữ của context nội bộ sẽ dần bị chi phối bởi mô hình bên ngoài.
+In Domain-Driven Design (DDD), each Bounded Context has its own model, terminology, and rules. When a context needs to integrate with a legacy system or external vendor service, the two sides rarely share the same understanding of data. An external system may use cryptic status codes, legacy data structures, different units of measure, or a model shaped around its own technical limitations. If those concepts are brought directly into the domain model, the internal context's language gradually becomes dominated by the external model.
 
-**Anti-Corruption Layer (ACL)** là lớp chuyển đổi và cách ly giúp bảo vệ mô hình của context đang xây dựng. ACL tiếp nhận giao thức hoặc cấu trúc dữ liệu từ bên ngoài, diễn giải chúng theo ngôn ngữ của context nội bộ, rồi chuyển yêu cầu nội bộ thành định dạng mà hệ thống ngoài hiểu được. Nhờ đó, domain model giữ được thuật ngữ, invariant và thiết kế riêng trong khi vẫn có thể sử dụng năng lực của hệ thống cũ hoặc nhà cung cấp.
+An **Anti-Corruption Layer (ACL)** is a translation and isolation layer that protects the model of the context being built. The ACL ingests external protocols or data structures, interprets them in the internal context's language, and converts internal requests into formats the external system understands. As a result, the domain model retains its own terminology, invariants, and design while still leveraging the capabilities of the legacy system or vendor.
 
-Bài học này trình bày khi nào cần ACL, cách xác định ranh giới upstream/downstream, cách thiết kế port và adapter, cách dịch dữ liệu và lỗi, cách kiểm thử hợp đồng tích hợp, cùng những trường hợp không cần tạo ACL đầy đủ.
+This lesson covers when an ACL is needed, how to identify upstream/downstream boundaries, how to design ports and adapters, how to translate data and errors, how to test integration contracts, and when a full ACL is unnecessary.
 
-## 1. Vấn đề khi để mô hình bên ngoài xâm nhập domain model
+## 1. The Problem of Letting External Models Intrude into the Domain Model
 
-Giả sử bounded context Ordering cần lấy thông tin sản phẩm từ một hệ thống Catalog cũ. Hệ thống cũ trả về dữ liệu như sau:
+Suppose the Ordering bounded context needs product information from a legacy Catalog system. The legacy system returns data like this:
 
 ```json
 {
@@ -21,69 +21,69 @@ Giả sử bounded context Ordering cần lấy thông tin sản phẩm từ m�
 }
 ```
 
-Các tên trường là viết tắt theo quy ước của hệ thống cũ. Trạng thái `A` có thể có nghĩa là được phép bán, `D` là ngừng kinh doanh. Nếu Ordering dùng trực tiếp những trường này, domain model có thể xuất hiện các khái niệm như `SELL_ST`, `UNIT_PRC` hoặc `UOM`. Mọi use case phải biết cách diễn giải mã trạng thái và chuỗi số tiền.
+The field names are abbreviations following the legacy system's conventions. Status `A` may mean available for sale, while `D` means discontinued. If Ordering uses these fields directly, concepts like `SELL_ST`, `UNIT_PRC`, or `UOM` can leak into the domain model. Every use case must know how to interpret status codes and monetary strings.
 
-Điều đó tạo ra một số vấn đề:
+This creates several problems:
 
-- Thuật ngữ nội bộ bị trộn với thuật ngữ và cấu trúc của nhà cung cấp.
-- Quy tắc chuyển đổi bị lặp ở nhiều nơi gọi API.
-- Khi nhà cung cấp đổi tên field hoặc mã trạng thái, nhiều thành phần nội bộ phải sửa.
-- Domain model phụ thuộc vào chi tiết giao thức, JSON hoặc schema của hệ thống ngoài.
-- Dữ liệu sai hoặc chưa được hỗ trợ có thể đi sâu vào Aggregate trước khi được phát hiện.
-- Kiểm thử nghiệp vụ cần dựng các object theo cấu trúc của nhà cung cấp thay vì ngôn ngữ nội bộ.
+- Internal terminology gets mixed with vendor terms and structures.
+- Conversion rules are duplicated across every place calling the API.
+- When the vendor renames fields or changes status codes, multiple internal components must be modified.
+- The domain model becomes coupled to external protocol details, JSON, or schemas.
+- Invalid or unsupported data can travel deep into Aggregates before being detected.
+- Business tests have to construct objects matching vendor structures rather than internal language.
 
-ACL gom việc diễn giải vào một ranh giới có chủ đích. Bên trong Ordering, ứng dụng làm việc với `Sku`, `ProductSnapshot`, `Money` và `ProductAvailability`; bên ngoài, adapter làm việc với `ITEM_NO`, `UNIT_PRC`, `SELL_ST` và giao thức của Catalog cũ.
+An ACL consolidates interpretation into a deliberate boundary. Inside Ordering, the application works with `Sku`, `ProductSnapshot`, `Money`, and `ProductAvailability`; outside, the adapter handles `ITEM_NO`, `UNIT_PRC`, `SELL_ST`, and the legacy Catalog protocol.
 
-## 2. ACL trong Context Map
+## 2. ACL in the Context Map
 
-Context Map mô tả quan hệ giữa các Bounded Context và cách chúng phối hợp. Khi một context tiêu thụ mô hình hoặc dịch vụ do context khác cung cấp, quan hệ upstream/downstream giúp xác định bên nào có ảnh hưởng tới hợp đồng tích hợp.
+A Context Map describes relationships between Bounded Contexts and how they collaborate. When one context consumes a model or service provided by another context, the upstream/downstream relationship helps identify which side influences the integration contract.
 
-- **Upstream:** context hoặc hệ thống cung cấp năng lực, dữ liệu hoặc hợp đồng mà bên khác sử dụng.
-- **Downstream:** context tiêu thụ năng lực hoặc dữ liệu từ upstream và phải thích nghi với hợp đồng đó ở một mức độ nào đó.
-- **ACL:** cơ chế phía downstream để dịch mô hình upstream thành mô hình nội bộ và giữ cho thay đổi bên ngoài không lan vào domain model.
+- **Upstream:** the context or system providing capabilities, data, or contracts used by another party.
+- **Downstream:** the context consuming capabilities or data from upstream and having to adapt to that contract to some degree.
+- **ACL:** a mechanism on the downstream side to translate the upstream model into the internal model and keep external changes from leaking into the domain model.
 
 ```mermaid
 flowchart LR
-    A[Legacy Catalog / Supplier API] -->|Contract bên ngoài| B[ACL Adapter]
+    A[Legacy Catalog / Supplier API] -->|External contract| B[ACL Adapter]
     B --> C[Translator / Mapper]
-    C -->|Mô hình nội bộ| D[Ordering Application]
+    C -->|Internal model| D[Ordering Application]
     D --> E[Ordering Domain Model]
 ```
 
-ACL thường nằm ở phía downstream vì đó là nơi cần bảo vệ mô hình của chính mình. Nó không có nghĩa phải xây một microservice riêng. ACL có thể là một module, adapter, gateway hoặc nhóm mapper trong cùng ứng dụng, miễn là ranh giới và trách nhiệm được thể hiện rõ.
+The ACL typically lives on the downstream side because that is where the internal model needs protection. It does not require building a separate microservice. An ACL can be a module, adapter, gateway, or group of mappers within the same application, as long as boundaries and responsibilities are explicit.
 
-### 2.1. ACL không thay đổi quyền sở hữu mô hình
+### 2.1. An ACL Does Not Change Model Ownership
 
-Ordering sở hữu `Order`, `Sku`, `Money` và các quy tắc đặt hàng của nó. Catalog cũ sở hữu mã `SELL_ST`, cách biểu diễn giá và giao thức của nó. ACL dịch giữa hai bên; nó không làm cho Ordering trở thành chủ sở hữu dữ liệu Catalog, cũng không cho phép Catalog quyết định invariant nội bộ của Order.
+Ordering owns `Order`, `Sku`, `Money`, and its ordering rules. The legacy Catalog owns the `SELL_ST` codes, price representation, and its protocol. The ACL translates between the two sides; it does not make Ordering the owner of Catalog data, nor does it let Catalog dictate Order's internal invariants.
 
-### 2.2. ACL không nhất thiết là một Context Map relationship riêng
+### 2.2. An ACL Is Not Necessarily a Standalone Context Map Relationship
 
-ACL là một cách triển khai ranh giới tích hợp, thường dùng trong quan hệ downstream với upstream. Context Map còn có những kiểu quan hệ khác như Conformist, Shared Kernel, Customer-Supplier, Partnership hoặc Published Language. Chọn quan hệ phù hợp trước, rồi mới xác định ACL có cần thiết không.
+An ACL is a way of implementing an integration boundary, commonly used in a downstream-to-upstream relationship. Context Maps also include relationships such as Conformist, Shared Kernel, Customer-Supplier, Partnership, or Published Language. Choose the appropriate relationship first, then determine whether an ACL is needed.
 
-## 3. Khi nào nên dùng Anti-Corruption Layer?
+## 3. When Should You Use an Anti-Corruption Layer?
 
-ACL hữu ích khi mô hình hoặc giao thức bên ngoài khác đáng kể với mô hình nội bộ, hoặc khi việc phụ thuộc trực tiếp sẽ làm tăng chi phí thay đổi.
+An ACL is useful when the external model or protocol differs significantly from the internal model, or when direct coupling would drive up change costs.
 
-Một số dấu hiệu:
+Some indicators:
 
-- Hệ thống cũ dùng schema, mã trạng thái hoặc tên trường khó hiểu.
-- Nhà cung cấp có thuật ngữ không phù hợp với ngôn ngữ chung của context.
-- Một API bên ngoài gộp nhiều khái niệm mà domain model cần phân biệt.
-- Đơn vị đo, tiền tệ, timezone hoặc quy tắc làm tròn khác nhau.
-- Hợp đồng ngoài thay đổi thường xuyên hoặc có nhiều phiên bản.
-- Hệ thống ngoài trả lỗi và mã phản hồi theo cách không phù hợp với use case nội bộ.
-- Nhiều adapter cần dùng chung một chính sách dịch và chuẩn hóa.
-- Cần thay thế nhà cung cấp trong tương lai mà không viết lại domain model.
+- Legacy systems use cryptic schemas, status codes, or field names.
+- A vendor's terminology does not fit the context's ubiquitous language.
+- An external API merges concepts that the domain model needs to distinguish.
+- Units of measure, currencies, timezones, or rounding rules differ.
+- External contracts change frequently or have multiple versions.
+- The external system returns errors and status codes in ways ill-suited to internal use cases.
+- Multiple adapters need to share a common translation and normalization policy.
+- You may need to replace a vendor in the future without rewriting the domain model.
 
-Không phải mọi tích hợp đều cần một ACL lớn. Nếu API bên ngoài đã có mô hình đơn giản, ổn định và gần với ngôn ngữ nội bộ, một adapter mỏng có thể đủ. ACL cần có giá trị bảo vệ cụ thể; nếu chỉ chuyển tiếp từng field mà không có quy tắc dịch nào, nó có thể trở thành lớp pass-through làm tăng độ phức tạp.
+Not every integration needs a heavy ACL. If an external API already has a simple, stable model close to the internal language, a thin adapter may suffice. An ACL must provide concrete protective value; if it merely forwards every field without translation rules, it can become a pass-through layer that adds complexity.
 
-## 4. Thiết kế ranh giới: port nội bộ và adapter bên ngoài
+## 4. Boundary Design: Internal Ports and External Adapters
 
-Một cách triển khai phổ biến là để application/domain layer định nghĩa port theo nhu cầu của use case. Adapter ở infrastructure layer thực hiện port bằng cách gọi API, SDK, SOAP service, message broker hoặc database cũ.
+A common implementation pattern is to let the application/domain layer define a port tailored to use-case needs. An adapter in the infrastructure layer implements the port by calling an API, SDK, SOAP service, message broker, or legacy database.
 
-Port nên dùng kiểu và thuật ngữ của context nội bộ. Không đưa `LegacyProductResponse`, `HttpResponse`, `JsonNode` hoặc lớp SDK của nhà cung cấp vào chữ ký port.
+The port should use the internal context's types and terminology. Do not put `LegacyProductResponse`, `HttpResponse`, `JsonNode`, or vendor SDK classes into the port signature.
 
-Ví dụ port trong Ordering:
+Example port in Ordering:
 
 ```java
 import java.util.Optional;
@@ -93,7 +93,7 @@ public interface ProductCatalog {
 }
 ```
 
-Các kiểu miền tối thiểu:
+Minimal domain types:
 
 ```java
 import java.math.BigDecimal;
@@ -105,7 +105,7 @@ public record Sku(String value) {
         Objects.requireNonNull(value);
         value = value.trim();
         if (value.isEmpty()) {
-            throw new IllegalArgumentException("SKU không được để trống");
+            throw new IllegalArgumentException("SKU must not be empty");
         }
     }
 }
@@ -115,7 +115,7 @@ public record Money(BigDecimal amount, Currency currency) {
         Objects.requireNonNull(amount);
         Objects.requireNonNull(currency);
         if (amount.signum() < 0) {
-            throw new IllegalArgumentException("Giá bán không được âm");
+            throw new IllegalArgumentException("Price must not be negative");
         }
     }
 }
@@ -137,17 +137,17 @@ public record ProductSnapshot(
         Objects.requireNonNull(availability);
         Objects.requireNonNull(unitPrice);
         if (name.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không được để trống");
+            throw new IllegalArgumentException("Product name must not be blank");
         }
     }
 }
 ```
 
-`ProductSnapshot` là dữ liệu mà Ordering cần tại thời điểm tra cứu. Đây không nhất thiết là Entity `Product` của Catalog. Ordering có thể chỉ cần tên, trạng thái được phép bán và giá tham chiếu để tạo dòng hàng; vòng đời đầy đủ của Product vẫn thuộc Catalog.
+`ProductSnapshot` is the data Ordering needs at lookup time. It is not necessarily Catalog's `Product` Entity. Ordering may only need name, sellability status, and reference price to create an order line; the full Product lifecycle still belongs to Catalog.
 
-### 4.1. Adapter che giấu giao thức
+### 4.1. Adapters Hide Protocol Details
 
-Adapter có trách nhiệm gọi dịch vụ ngoài, xử lý giao thức, xác thực response ở mức kỹ thuật và chuyển dữ liệu qua translator. Ví dụ, adapter dùng một client của hệ thống Catalog cũ:
+The adapter is responsible for calling the external service, handling the protocol, validating the response technically, and passing data to the translator. For example, the adapter uses a client for the legacy Catalog system:
 
 ```java
 public interface LegacyCatalogClient {
@@ -164,23 +164,23 @@ public record LegacyProductResponse(
 ) {}
 ```
 
-Những kiểu `Legacy...` chỉ nên tồn tại trong adapter/infrastructure. Domain model và application handler không nhận chúng trực tiếp.
+These `Legacy...` types should exist only inside the adapter/infrastructure layer. Domain models and application handlers do not receive them directly.
 
-## 5. Translator: chuyển ngôn ngữ, không chỉ đổi tên field
+## 5. Translator: Converting Languages, Not Just Renaming Fields
 
-Translator thực hiện việc diễn giải ý nghĩa của dữ liệu upstream thành khái niệm nội bộ. Công việc có thể gồm:
+The translator interprets the meaning of upstream data into internal concepts. Its responsibilities may include:
 
-- Đổi tên trường theo ngôn ngữ nội bộ.
-- Chuyển mã trạng thái thành enum hoặc khái niệm miền.
-- Parse chuỗi số thành `BigDecimal` và ghép với `Currency` thành `Money`.
-- Chuẩn hóa SKU, mã quốc gia, đơn vị đo hoặc timezone.
-- Chọn giá trị phù hợp khi upstream có nhiều trường gần giống nhau.
-- Từ chối dữ liệu không thể diễn giải an toàn.
-- Ghi nhận thông tin chẩn đoán mà không làm lộ chi tiết kỹ thuật vào domain model.
+- Renaming fields according to internal language.
+- Converting status codes into domain enums or concepts.
+- Parsing numeric strings into `BigDecimal` and pairing them with `Currency` into `Money`.
+- Normalizing SKUs, country codes, units of measure, or timezones.
+- Selecting the right value when upstream has multiple similar fields.
+- Rejecting data that cannot be safely interpreted.
+- Capturing diagnostic information without leaking technical details into the domain model.
 
-Translator không nên âm thầm đoán khi dữ liệu ngoài không rõ nghĩa. Ví dụ, trạng thái `X` chưa biết không nên tự động coi là `AVAILABLE`. Hãy định nghĩa rõ cách xử lý mã không hỗ trợ: từ chối response, đưa vào trạng thái `UNKNOWN` nếu domain cho phép, hoặc đánh dấu cần xử lý thủ công.
+A translator should not silently guess when external data is ambiguous. For example, an unknown status `X` should not automatically be treated as `AVAILABLE`. Explicitly define how unsupported codes are handled: reject the response, map to `UNKNOWN` if the domain allows, or flag for manual intervention.
 
-Ví dụ translator:
+Example translator:
 
 ```java
 import java.math.BigDecimal;
@@ -206,7 +206,7 @@ public final class LegacyProductTranslator {
 
     private String requireText(String value, String field) {
         if (value == null || value.isBlank()) {
-            throw new InvalidLegacyProduct("Thiếu trường " + field);
+            throw new InvalidLegacyProduct("Missing field " + field);
         }
         return value.trim();
     }
@@ -214,7 +214,7 @@ public final class LegacyProductTranslator {
 
 final class UnsupportedLegacyStatus extends RuntimeException {
     UnsupportedLegacyStatus(String status) {
-        super("Mã trạng thái Catalog không được hỗ trợ: " + status);
+        super("Unsupported Catalog status code: " + status);
     }
 }
 
@@ -225,32 +225,32 @@ final class InvalidLegacyProduct extends RuntimeException {
 }
 ```
 
-Mã trạng thái và tên trường trong ví dụ là hợp đồng giả định của hệ thống cũ. Khi triển khai thật, phải xác nhận ý nghĩa với chủ sở hữu hệ thống upstream. `UOM` cũng chưa được đưa vào `ProductSnapshot` vì ví dụ Ordering chưa cần đơn vị bán; nếu use case cần, hãy ánh xạ nó thành một Value Object như `UnitOfMeasure` với danh sách đơn vị được hỗ trợ.
+The status codes and field names in this example represent a hypothetical legacy contract. In real implementation, confirm their meaning with the upstream system owner. `UOM` is also omitted from `ProductSnapshot` because the Ordering example does not yet need a sales unit; if a use case requires it, map it into a Value Object such as `UnitOfMeasure` with supported units.
 
-### 5.1. Không làm mất ý nghĩa khi chuẩn hóa
+### 5.1. Do Not Lose Meaning During Normalization
 
-Chuẩn hóa không đồng nghĩa với xóa bỏ khác biệt có ý nghĩa. Ví dụ:
+Normalization does not mean erasing meaningful distinctions. For example:
 
-- `VND` và `USD` không thể được đổi thành cùng một `Money` chỉ bằng cách bỏ mã tiền tệ.
-- `kg` và `lb` cần quy đổi theo công thức và độ chính xác xác định; không chỉ đổi nhãn.
-- Thời điểm UTC và giờ địa phương cần timezone hoặc offset rõ ràng.
-- Trạng thái `SUSPENDED` không nhất thiết tương đương `DISCONTINUED`.
+- `VND` and `USD` cannot be converted into the same `Money` just by stripping the currency code.
+- `kg` and `lb` must be converted with an explicit formula and precision, not merely relabeled.
+- UTC timestamps and local times require explicit timezones or offsets.
+- A `SUSPENDED` status is not necessarily equivalent to `DISCONTINUED`.
 
-Nếu upstream biểu diễn hai trường hợp mà domain cần phân biệt, translator phải giữ sự phân biệt đó. Nếu context không cần phân biệt, quyết định gộp cần được ghi nhận trong ngôn ngữ nội bộ và được chuyên gia nghiệp vụ xác nhận.
+If upstream represents two cases that the domain must distinguish, the translator must preserve that distinction. If the context does not need to distinguish them, the merging decision should be documented in internal language and confirmed by domain experts.
 
-### 5.2. Dữ liệu thiếu, không hợp lệ và chưa biết
+### 5.2. Missing, Invalid, and Unknown Data
 
-Hãy phân biệt ba trường hợp:
+Distinguish three cases:
 
-- **Thiếu dữ liệu bắt buộc:** response không đủ để tạo mô hình nội bộ hợp lệ; cần từ chối hoặc đưa vào quy trình xử lý lỗi.
-- **Giá trị không hợp lệ:** dữ liệu có mặt nhưng không thỏa định dạng hoặc invariant; cần báo lỗi mapping và ghi log phù hợp.
-- **Giá trị hợp lệ nhưng chưa biết ý nghĩa:** hợp đồng upstream có thể đã mở rộng; cần chính sách tương thích rõ, không mặc định coi là giá trị an toàn.
+- **Missing required data:** the response is insufficient to build a valid internal model; reject or route to an error-handling workflow.
+- **Invalid values:** data is present but violates format or invariants; raise a mapping error and log appropriately.
+- **Valid values with unknown meaning:** the upstream contract may have expanded; apply an explicit compatibility policy rather than defaulting to a safe value.
 
-Đối với enum, cách xử lý mã mới cần được cân nhắc. Nếu domain model có `UNKNOWN` và mọi hành vi phía sau xử lý an toàn, có thể ánh xạ vào đó. Nếu mã trạng thái ảnh hưởng đến việc cho phép bán hoặc thanh toán, fail closed thường an toàn hơn việc đoán.
+For enums, consider carefully how new codes are handled. If the domain model has an `UNKNOWN` value and all downstream behaviors handle it safely, mapping to it may work. If the status code affects sellability or payment authorization, failing closed is usually safer than guessing.
 
-## 6. Adapter hoàn chỉnh cho Product Catalog cũ
+## 6. Complete Adapter for the Legacy Product Catalog
 
-Adapter triển khai port nội bộ và dùng client cùng translator ở phía hạ tầng:
+The adapter implements the internal port and uses the client and translator in infrastructure:
 
 ```java
 import java.util.Optional;
@@ -284,20 +284,20 @@ public final class LegacyProductCatalogAdapter implements ProductCatalog {
 
 final class ProductCatalogUnavailable extends RuntimeException {
     ProductCatalogUnavailable(Throwable cause) {
-        super("Không thể truy cập Product Catalog", cause);
+        super("Unable to access Product Catalog", cause);
     }
 }
 ```
 
-Adapter ánh xạ trường hợp “không tìm thấy SKU” thành `Optional.empty()` nếu đó là ý nghĩa đúng của use case. Lỗi kết nối được chuyển thành lỗi kỹ thuật nội bộ `ProductCatalogUnavailable`, không giả vờ rằng sản phẩm không tồn tại. Lỗi mapping như `UnsupportedLegacyStatus` hoặc `InvalidLegacyProduct` cũng cần được phân loại riêng để quan sát và xử lý.
+The adapter maps "SKU not found" to `Optional.empty()` if that matches the use case's meaning. Connection failures are translated into an internal technical error `ProductCatalogUnavailable`, rather than pretending the product does not exist. Mapping errors such as `UnsupportedLegacyStatus` or `InvalidLegacyProduct` should also be classified separately for observability and handling.
 
-Trong code thực tế, `LegacyItemNotFound` và `LegacyTransportException` là kiểu lỗi do client adapter định nghĩa dựa trên giao thức upstream. Không đưa các exception của SDK nhà cung cấp qua port nội bộ.
+In real code, `LegacyItemNotFound` and `LegacyTransportException` are error types defined by the client adapter based on the upstream protocol. Do not pass vendor SDK exceptions through the internal port.
 
-## 7. Dịch cả chiều đi: command nội bộ thành request bên ngoài
+## 7. Translating Outbound Too: Internal Commands to External Requests
 
-ACL không chỉ chuyển dữ liệu từ upstream vào. Khi Ordering yêu cầu giữ hàng hoặc tạo giao dịch với một nhà cung cấp, adapter cũng cần dịch command nội bộ sang request mà bên ngoài hiểu.
+An ACL does not only translate data flowing inbound from upstream. When Ordering asks a supplier to reserve stock or create a transaction, the adapter must also translate internal commands into requests the external system understands.
 
-Ví dụ, nội bộ có command:
+For example, an internal command:
 
 ```java
 public record ReserveStock(Sku sku, Quantity quantity, OrderId orderId) {}
@@ -305,13 +305,13 @@ public record ReserveStock(Sku sku, Quantity quantity, OrderId orderId) {}
 public record Quantity(int value) {
     public Quantity {
         if (value <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
     }
 }
 ```
 
-Nhà cung cấp có thể yêu cầu payload:
+The supplier may require a payload:
 
 ```json
 {
@@ -321,7 +321,7 @@ Nhà cung cấp có thể yêu cầu payload:
 }
 ```
 
-Adapter tạo request ngoài từ command nội bộ. Khi nhận phản hồi, nó dịch mã kết quả của nhà cung cấp thành kết quả nội bộ như `StockReserved`, `InsufficientStock` hoặc `SupplierUnavailable`.
+The adapter builds the external request from the internal command. Upon receiving a response, it translates supplier result codes into internal outcomes such as `StockReserved`, `InsufficientStock`, or `SupplierUnavailable`.
 
 ```mermaid
 flowchart LR
@@ -333,103 +333,103 @@ flowchart LR
     F --> G[Internal Result]
 ```
 
-Không để application handler phải tự dựng JSON, đặt header, xử lý mã HTTP hoặc hiểu mã lỗi của nhà cung cấp. Những chi tiết đó thuộc adapter.
+Do not force application handlers to build JSON, set headers, handle HTTP status codes, or understand supplier error codes. Those details belong in the adapter.
 
-## 8. Dịch lỗi và phân loại kết quả
+## 8. Translating Errors and Classifying Outcomes
 
-Một ACL tốt không chỉ dịch dữ liệu thành công mà còn chuyển lỗi upstream thành các loại kết quả có ý nghĩa trong context nội bộ.
+A good ACL does not only translate successful data; it also converts upstream errors into meaningful outcomes for the internal context.
 
-| Kết quả bên ngoài | Ý nghĩa có thể có | Cách biểu diễn nội bộ |
+| External Result | Possible Meaning | Internal Representation |
 |---|---|---|
-| HTTP 404 hoặc mã “item not found” | Không có sản phẩm theo SKU | `Optional.empty()` hoặc `ProductNotFound` tùy use case |
-| HTTP 429 | Bị giới hạn tốc độ | `SupplierRateLimited` hoặc lỗi tạm thời để retry |
-| HTTP 5xx / timeout | Nhà cung cấp tạm thời không khả dụng | `ProductCatalogUnavailable` |
-| HTTP 401/403 | Sai credential hoặc thiếu quyền tích hợp | Lỗi cấu hình/quyền tích hợp, cần cảnh báo vận hành |
-| Response thiếu field bắt buộc | Hợp đồng không đáp ứng yêu cầu | `InvalidSupplierResponse` |
-| Mã trạng thái mới chưa biết | Hợp đồng đã thay đổi hoặc dữ liệu mới | Lỗi mapping hoặc trạng thái `UNKNOWN` nếu an toàn |
-| Từ chối nghiệp vụ rõ ràng | Không thể thực hiện yêu cầu theo chính sách | Kết quả miền tương ứng, ví dụ `InsufficientStock` |
+| HTTP 404 or "item not found" code | No product exists for the SKU | `Optional.empty()` or `ProductNotFound` depending on use case |
+| HTTP 429 | Rate limited | `SupplierRateLimited` or transient error for retry |
+| HTTP 5xx / timeout | Supplier temporarily unavailable | `ProductCatalogUnavailable` |
+| HTTP 401/403 | Invalid credentials or missing integration permission | Integration configuration/authorization error, needs ops alert |
+| Response missing required fields | Contract does not meet requirements | `InvalidSupplierResponse` |
+| Unknown new status code | Contract evolved or new data | Mapping error or `UNKNOWN` status if safe |
+| Explicit business rejection | Request cannot be fulfilled under policy | Corresponding domain outcome, e.g., `InsufficientStock` |
 
-Không gộp mọi lỗi thành `RuntimeException("API failed")`. Phân loại rõ giúp application layer biết trường hợp nào cần hiển thị thông báo, retry, yêu cầu người dùng sửa dữ liệu hoặc báo đội vận hành.
+Do not lump all errors into `RuntimeException("API failed")`. Clear classification helps the application layer know when to display a message, retry, ask the user to fix input, or alert operations.
 
-### 8.1. Không biến lỗi kỹ thuật thành kết quả nghiệp vụ sai
+### 8.1. Do Not Turn Technical Errors into Wrong Business Outcomes
 
-Nếu nhà cung cấp timeout khi tra cứu sản phẩm, không được ánh xạ timeout thành “không tìm thấy sản phẩm”. `Optional.empty()` có nghĩa là đã tra cứu thành công và không có kết quả; `ProductCatalogUnavailable` có nghĩa là chưa xác định được kết quả.
+If the supplier times out during a product lookup, do not map the timeout to "product not found." `Optional.empty()` means the lookup succeeded and yielded no result; `ProductCatalogUnavailable` means the outcome could not be determined.
 
-Tương tự, lỗi xác thực tích hợp không phải là lỗi người dùng nhập SKU. Giữ đúng ý nghĩa giúp hệ thống không từ chối đơn hàng sai lý do hoặc tiếp tục xử lý dựa trên dữ liệu chưa xác thực.
+Similarly, an integration authentication failure is not a user error entering a bad SKU. Preserving accurate meaning prevents the system from rejecting orders for the wrong reason or proceeding on unverified data.
 
-### 8.2. Retry, timeout và circuit breaker
+### 8.2. Retries, Timeouts, and Circuit Breakers
 
-Adapter có thể áp dụng timeout, retry có giới hạn và circuit breaker cho lời gọi ngoài. Chính sách cần dựa trên tính chất thao tác:
+Adapters can apply timeouts, bounded retries, and circuit breakers to external calls. Policies should reflect the nature of the operation:
 
-- Lời gọi đọc thường có thể retry khi lỗi tạm thời, nếu request an toàn.
-- Lời gọi ghi cần idempotency key hoặc mã tham chiếu duy nhất trước khi retry, để tránh tạo giao dịch trùng.
-- Không retry vô hạn; đặt deadline và giới hạn số lần thử.
-- Circuit breaker giúp ngừng gọi một dịch vụ đang lỗi liên tục và cho hệ thống phục hồi.
-- Ghi nhận metric và log có correlation ID để truy vết.
+- Read calls can generally be retried on transient failures if the request is safe.
+- Write calls require an idempotency key or unique reference before retrying to avoid duplicate transactions.
+- Never retry indefinitely; set deadlines and attempt limits.
+- Circuit breakers stop calling a consistently failing service and give the system time to recover.
+- Record metrics and logs with correlation IDs for traceability.
 
-Đây là chính sách độ tin cậy ở ranh giới tích hợp. Nó không thay thế validation miền hoặc quyết định nghiệp vụ.
+These are reliability policies at the integration boundary. They do not replace domain validation or business decisions.
 
-## 9. ACL với REST, SOAP, message và database cũ
+## 9. ACL with REST, SOAP, Messaging, and Legacy Databases
 
-ACL có thể bọc nhiều loại giao thức. Nguyên tắc không thay đổi: giao thức và schema bên ngoài dừng ở adapter; bên trong chỉ dùng mô hình của context hiện tại.
+An ACL can wrap many kinds of protocols. The principle remains the same: external protocols and schemas stop at the adapter; internally, only the current context's model is used.
 
-| Kiểu tích hợp | Trách nhiệm của adapter/ACL | Điều cần chú ý |
+| Integration Style | Adapter/ACL Responsibilities | Key Considerations |
 |---|---|---|
-| REST/HTTP | Xây request, xác thực, parse response, map status code | Timeout, version API, pagination, rate limit |
-| SOAP/XML | Tạo/đọc XML, xử lý namespace và fault | Schema XSD, mã lỗi và tương thích WSDL |
-| Message broker | Map integration event, metadata và version | Duplicate, ordering, idempotency, retry, dead-letter |
-| File/batch | Đọc layout, encoding, delimiter và record code | File một phần, bản ghi lỗi, replay và đối soát |
-| Database cũ | Chuyển schema/query thành mô hình nội bộ | Quyền sở hữu dữ liệu, transaction, coupling và lịch thay đổi |
+| REST/HTTP | Build requests, authenticate, parse responses, map status codes | Timeouts, API versions, pagination, rate limits |
+| SOAP/XML | Build/read XML, handle namespaces and faults | XSD schemas, fault codes, WSDL compatibility |
+| Message broker | Map integration events, metadata, and versions | Duplicates, ordering, idempotency, retries, dead-lettering |
+| File/batch | Read layouts, encodings, delimiters, and record codes | Partial files, bad records, replay, and reconciliation |
+| Legacy database | Translate schemas/queries into internal model | Data ownership, transactions, coupling, and change schedules |
 
-### 9.1. Tránh truy vấn trực tiếp database của hệ thống khác
+### 9.1. Avoid Querying Another System's Database Directly
 
-Nếu có thể, hãy dùng API hoặc hợp đồng được upstream hỗ trợ. Truy vấn trực tiếp bảng của hệ thống cũ làm downstream phụ thuộc vào schema nội bộ, index, trigger và giả định chưa được công bố. Khi upstream thay đổi, ACL có thể không có cách phát hiện sớm.
+Whenever possible, use APIs or contracts supported by upstream. Querying a legacy system's tables directly couples downstream to internal schemas, indexes, triggers, and undocumented assumptions. When upstream changes, the ACL may have no way to detect it early.
 
-Nếu không thể tránh đọc database cũ, hãy coi schema đó là hợp đồng tích hợp: cô lập SQL trong adapter, chỉ đọc các view hoặc bảng được thỏa thuận, xác định quyền sở hữu, theo dõi thay đổi và kiểm thử với dữ liệu đại diện. Không để domain model phụ thuộc trực tiếp vào tên bảng hoặc cột cũ.
+If reading a legacy database is unavoidable, treat that schema as an integration contract: isolate SQL inside the adapter, read only agreed-upon views or tables, clarify ownership, monitor changes, and test against representative data. Never let the domain model depend directly on legacy table or column names.
 
-### 9.2. Message event cần translator riêng
+### 9.2. Message Events Need Dedicated Translators
 
-Một integration event của nhà cung cấp không nhất thiết là Domain Event của Ordering. Ví dụ, nhà cung cấp phát `INV_STK_01` với field `MATNR`, `QTY_AVL`; ACL chuyển thành một thông tin nội bộ có tên `StockAvailabilityUpdated` hoặc một command phù hợp.
+A vendor integration event is not necessarily an Ordering Domain Event. For instance, a vendor emits `INV_STK_01` with fields `MATNR`, `QTY_AVL`; the ACL converts it into an internal signal named `StockAvailabilityUpdated` or an appropriate command.
 
-Không dùng nguyên schema event ngoài làm class domain nội bộ. Hợp đồng event công bố ra ngoài cần version và compatibility policy riêng; Domain Event nội bộ có thể thay đổi theo mô hình của context.
+Do not use external event schemas directly as internal domain classes. Published external event contracts need their own versioning and compatibility policies; internal Domain Events can evolve with the context's model.
 
-## 10. ACL và Published Language
+## 10. ACL and Published Language
 
-Published Language là ngôn ngữ hoặc hợp đồng được công bố để các context trao đổi với nhau. Một upstream có thể công bố API hoặc event schema rõ ràng, nhưng downstream vẫn có thể cần ACL nếu ngôn ngữ đó không phù hợp với mô hình của mình.
+Published Language is a documented language or contract enabling contexts to communicate. An upstream may publish clear APIs or event schemas, yet downstream may still need an ACL if that language does not fit its model.
 
-ACL không có nghĩa phải từ chối mọi thuật ngữ upstream. Nó có nghĩa downstream chủ động quyết định thuật ngữ nào được đưa vào mô hình nội bộ và cách chuyển đổi chúng. Nếu hai context đã có ngôn ngữ tích hợp ổn định, được hai bên cùng sở hữu và có ý nghĩa gần nhau, mapper có thể rất mỏng.
+An ACL does not mean rejecting every upstream term. It means downstream deliberately decides which terms enter its internal model and how they are translated. If two contexts already share a stable integration language with joint ownership and close semantics, the mapper can be very thin.
 
-### 10.1. Khi nào Conformist có thể phù hợp?
+### 10.1. When Might Conformist Fit?
 
-Conformist là lựa chọn khi downstream chấp nhận mô hình upstream và không đầu tư xây lớp dịch riêng. Cách này có thể hợp lý khi:
+Conformist is a choice when downstream adopts the upstream model without investing in a separate translation layer. This can make sense when:
 
-- Mô hình upstream đơn giản, ổn định và đã phù hợp với nhu cầu downstream.
-- Context downstream không có mô hình nghiệp vụ riêng đáng kể cho phần tích hợp.
-- Chi phí xây và duy trì ACL lớn hơn lợi ích bảo vệ.
-- Hai bên có mức độ phụ thuộc được chấp nhận rõ ràng.
+- The upstream model is simple, stable, and already fits downstream needs.
+- The downstream context has no substantial domain model of its own for the integrated area.
+- Building and maintaining an ACL costs more than its protective benefit.
+- Both sides explicitly accept the level of dependency.
 
-Nếu downstream có domain model giàu quy tắc và muốn giữ ngôn ngữ riêng, Conformist có thể khiến mô hình nội bộ bị ràng buộc quá chặt với upstream.
+If downstream has a rule-rich domain model and wants to preserve its own language, Conformist can overly constrain the internal model to upstream.
 
-### 10.2. Khi nào cần Customer-Supplier hoặc Partnership?
+### 10.2. When Are Customer-Supplier or Partnership Needed?
 
-Nếu hai đội có thể phối hợp, Customer-Supplier giúp downstream tham gia vào việc định hình hợp đồng upstream theo nhu cầu của mình. Partnership phù hợp khi hai bên phụ thuộc lẫn nhau và cùng phối hợp phát triển. ACL vẫn có thể hữu ích để giữ ranh giới nội bộ, ngay cả khi quan hệ giữa hai đội tốt.
+If two teams can collaborate, Customer-Supplier allows downstream to participate in shaping upstream contracts to fit its needs. Partnership suits two mutually dependent teams co-developing together. An ACL can still be helpful to preserve internal boundaries even when team relationships are strong.
 
-## 11. Kiểm thử ACL
+## 11. Testing the ACL
 
-ACL nên được kiểm thử ở nhiều mức để bảo đảm dữ liệu và lỗi được dịch đúng.
+An ACL should be tested at multiple levels to ensure data and errors are translated accurately.
 
-### 11.1. Unit test cho Translator
+### 11.1. Unit Tests for Translators
 
-Kiểm tra:
+Verify:
 
-- Mã trạng thái upstream được ánh xạ đúng.
-- Giá tiền và tiền tệ được tạo đúng.
-- Dữ liệu thiếu hoặc sai định dạng bị từ chối.
-- Mã trạng thái mới chưa biết được xử lý theo chính sách.
-- Chuẩn hóa không làm mất khác biệt có ý nghĩa.
-- Request nội bộ được chuyển thành payload bên ngoài chính xác.
+- Upstream status codes map properly.
+- Prices and currencies are constructed accurately.
+- Missing or malformed data is rejected.
+- New unknown status codes follow policy.
+- Normalization preserves meaningful distinctions.
+- Internal requests map accurately to external payloads.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -452,136 +452,136 @@ void mapsLegacyAvailableStatusToInternalAvailability() {
 }
 ```
 
-### 11.2. Contract test
+### 11.2. Contract Tests
 
-Contract test xác nhận adapter và upstream thống nhất về request/response hoặc event schema. Nếu có môi trường sandbox của nhà cung cấp, kiểm tra:
+Contract tests verify that the adapter and upstream agree on request/response or event schemas. If a vendor sandbox environment exists, check:
 
-- Endpoint, method, header và authentication.
-- Tên field, kiểu dữ liệu, format và trường bắt buộc.
-- Mã trạng thái và error response.
-- Pagination, rate limit và version.
-- Hành vi khi thêm field hoặc mã enum mới.
+- Endpoints, methods, headers, and authentication.
+- Field names, data types, formats, and required fields.
+- Status codes and error responses.
+- Pagination, rate limits, and versions.
+- Behavior when new fields or enum codes are added.
 
-Nếu upstream không cung cấp môi trường contract test, có thể lưu fixture response đã ẩn dữ liệu nhạy cảm và kiểm thử translator/adapter trên fixture. Fixture cần được quản lý phiên bản và cập nhật khi hợp đồng thay đổi.
+If upstream provides no contract test environment, save sanitized response fixtures with sensitive data redacted and test translators/adapters against them. Fixtures should be versioned and updated when contracts change.
 
-### 11.3. Integration test và characterization test
+### 11.3. Integration Tests and Characterization Tests
 
-Integration test kiểm tra adapter với client, serialization và môi trường kết nối thật hoặc giả lập gần thực tế. Với hệ thống cũ ít tài liệu, characterization test ghi lại hành vi hiện tại của nó bằng các mẫu request/response đã biết trước khi thay đổi adapter.
+Integration tests verify the adapter with its client, serialization, and real or realistic mock connections. For poorly documented legacy systems, characterization tests capture current behavior using known request/response samples before modifying the adapter.
 
-Test không nên chỉ xác nhận “HTTP 200”. Cần chứng minh dữ liệu được dịch đúng và lỗi được chuyển thành ý nghĩa nội bộ đúng.
+Tests should not merely assert "HTTP 200." They must prove data is translated accurately and errors map to the right internal meanings.
 
-## 12. Theo dõi thay đổi hợp đồng và phiên bản
+## 12. Tracking Contract Changes and Versioning
 
-Hệ thống cũ hoặc nhà cung cấp có thể thay đổi schema, mã trạng thái, cách tính giá hoặc chính sách xác thực. ACL giúp cô lập thay đổi nhưng không làm cho thay đổi biến mất.
+Legacy systems or vendors may change schemas, status codes, pricing rules, or authentication policies. An ACL isolates change, though it does not eliminate it.
 
-Một quy trình quản lý hợp đồng nên gồm:
+A contract management workflow should include:
 
-1. Theo dõi tài liệu API, schema hoặc thông báo phiên bản của upstream.
-2. Lưu ví dụ request/response đại diện và test fixture.
-3. Phát hiện field bắt buộc bị thiếu, kiểu dữ liệu thay đổi hoặc mã enum mới.
-4. Cập nhật translator và contract test trước khi đưa phiên bản mới vào sử dụng.
-5. Nếu cần hỗ trợ hai phiên bản, tạo adapter hoặc mapper theo version rồi chuẩn hóa về cùng mô hình nội bộ.
-6. Loại bỏ mapping cũ sau khi upstream ngừng hỗ trợ và dữ liệu đã được chuyển đổi.
+1. Monitoring upstream API documentation, schemas, or version announcements.
+2. Saving representative request/response examples and test fixtures.
+3. Detecting missing required fields, type changes, or new enum codes.
+4. Updating translators and contract tests before adopting a new version.
+5. If two versions must be supported, creating versioned adapters or mappers and normalizing them into the same internal model.
+6. Removing old mappings once upstream stops supporting them and data has migrated.
 
-Không nên để translator tích tụ nhiều nhánh `if` cho mọi phiên bản mà không có kế hoạch loại bỏ. Khi khác biệt giữa các phiên bản lớn, tách adapter theo version giúp trách nhiệm rõ hơn.
+Avoid accumulating endless `if` branches inside a single translator for every version without a retirement plan. When version differences are large, separating adapters by version keeps responsibilities clearer.
 
-## 13. ACL không phải nơi chứa toàn bộ nghiệp vụ
+## 13. An ACL Is Not the Home for All Business Logic
 
-ACL chịu trách nhiệm dịch và cách ly. Nó không nên trở thành nơi quyết định mọi quy tắc của Ordering hoặc sao chép domain model của upstream.
+The ACL is responsible for translation and isolation. It should not become the place that decides every rule of Ordering or duplicates upstream's domain model.
 
-Ví dụ, translator có thể chuyển trạng thái `A` thành `ProductAvailability.AVAILABLE`. Nhưng quyết định có cho phép đặt sản phẩm vào đơn hay không có thể còn phụ thuộc vào thời gian bán, kênh bán, khách hàng, chính sách giá và trạng thái của Order. Quyết định đó thuộc domain/application logic của Ordering.
+For instance, a translator can map status `A` to `ProductAvailability.AVAILABLE`. However, deciding whether a product may be placed on an order may also depend on sales windows, channels, customer eligibility, pricing policies, and Order status. That decision belongs to Ordering's domain/application logic.
 
-Phân chia trách nhiệm:
+Division of responsibilities:
 
-| Trách nhiệm | Nơi phù hợp |
+| Responsibility | Appropriate Place |
 |---|---|
 | HTTP, SOAP, SDK, serialization | Adapter/infrastructure |
-| Đổi tên field, mã trạng thái, đơn vị và format | Translator/ACL |
-| Ánh xạ lỗi giao thức thành lỗi tích hợp nội bộ | Adapter/ACL |
-| Quyết định nghiệp vụ có được đặt hàng không | Domain/application của Ordering |
-| Bảo vệ invariant của Order | Aggregate Root hoặc domain service phù hợp |
-| Retry, timeout, circuit breaker | Integration adapter/platform policy |
-| Lưu lịch sử tương tác và correlation ID | Observability/integration layer theo chính sách |
+| Renaming fields, status codes, units, and formats | Translator/ACL |
+| Mapping protocol errors to internal integration errors | Adapter/ACL |
+| Business decision on whether ordering is allowed | Ordering domain/application |
+| Protecting Order invariants | Aggregate Root or appropriate domain service |
+| Retries, timeouts, circuit breakers | Integration adapter/platform policy |
+| Recording interaction history and correlation IDs | Observability/integration layer per policy |
 
-ACL không nên chứa quy tắc định giá, quyền phê duyệt hoặc invariant của Aggregate nếu những quy tắc đó thuộc context nội bộ. Ngược lại, domain model không nên parse JSON hoặc hiểu mã lỗi HTTP của nhà cung cấp.
+An ACL should not hold pricing rules, approval authority, or Aggregate invariants belonging to the internal context. Conversely, the domain model should not parse JSON or understand vendor HTTP status codes.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Đưa DTO bên ngoài vào domain model:** thuật ngữ và cấu trúc của upstream lan vào nội bộ.
-- **Chỉ đổi tên field nhưng không dịch ý nghĩa:** các mã trạng thái và đơn vị vẫn mang ngữ nghĩa không rõ ràng.
-- **Map giá trị chưa biết thành trạng thái an toàn:** có thể cho phép hành vi nghiệp vụ sai.
-- **Biến timeout thành không tìm thấy:** lỗi kỹ thuật bị hiểu nhầm thành kết quả nghiệp vụ.
-- **Đưa toàn bộ nghiệp vụ vào ACL:** adapter trở thành domain service thứ hai và khó xác định nơi sở hữu quy tắc.
-- **Tạo ACL pass-through:** thêm lớp nhưng không bảo vệ hoặc chuẩn hóa được điều gì.
-- **Dùng một DTO chung cho nhiều context:** ngôn ngữ và nhu cầu của các bounded context bị trộn.
-- **Dùng trực tiếp database của hệ thống cũ:** downstream phụ thuộc vào schema và chi tiết triển khai không được cam kết.
-- **Dùng integration event ngoài làm Domain Event nội bộ:** hợp đồng công bố và mô hình miền bị gắn chặt.
-- **Không có contract test:** upstream đổi field hoặc mã trạng thái mà downstream không phát hiện.
-- **Retry thao tác ghi mà không có idempotency:** có thể tạo giao dịch trùng.
-- **Không theo dõi lỗi mapping:** dữ liệu upstream mới hoặc sai format bị bỏ qua âm thầm.
-- **Không có kế hoạch bỏ mapping phiên bản cũ:** adapter tích tụ nhánh tương thích không còn cần thiết.
+- **Bringing external DTOs into the domain model:** upstream terms and structures leak internally.
+- **Renaming fields without translating meaning:** status codes and units retain ambiguous semantics.
+- **Mapping unknown values to safe defaults:** can allow erroneous business behavior.
+- **Turning timeouts into not-found:** technical errors get mistaken for business outcomes.
+- **Putting all business logic into the ACL:** the adapter becomes a second domain service, blurring rule ownership.
+- **Creating a pass-through ACL:** adds a layer without protecting or normalizing anything.
+- **Sharing a single DTO across contexts:** languages and needs of different bounded contexts get mixed.
+- **Accessing a legacy database directly:** downstream couples to uncommitted schemas and implementation details.
+- **Using external integration events as internal Domain Events:** published contracts and domain models become tightly bound.
+- **Having no contract tests:** upstream changes fields or status codes unnoticed by downstream.
+- **Retrying write operations without idempotency:** can create duplicate transactions.
+- **Not monitoring mapping failures:** new or malformed upstream data is silently dropped.
+- **Having no plan to remove old version mappings:** adapters accumulate obsolete compatibility branches.
 
-## 15. Quy trình thiết kế Anti-Corruption Layer
+## 15. Anti-Corruption Layer Design Process
 
-Có thể triển khai ACL theo các bước sau:
+An ACL can be implemented through the following steps:
 
-1. **Xác định context cần bảo vệ:** ghi rõ domain model, thuật ngữ và invariant mà context nội bộ sở hữu.
-2. **Làm rõ quan hệ upstream/downstream:** ai cung cấp hợp đồng, ai tiêu thụ và ai có thể thay đổi nó.
-3. **Liệt kê điểm khác biệt:** field, enum, đơn vị, timezone, quy tắc giá, lỗi, giao thức và version.
-4. **Định nghĩa port nội bộ:** đặt tên theo use case và dùng kiểu miền, không dùng DTO của nhà cung cấp.
-5. **Xây adapter:** đóng gói client, HTTP/SOAP/message/file/database và cấu hình kết nối.
-6. **Xây translator:** chuyển dữ liệu, lỗi và command theo chính sách rõ ràng; từ chối dữ liệu không thể diễn giải an toàn.
-7. **Xác định reliability policy:** timeout, retry, idempotency, circuit breaker và observability.
-8. **Viết test:** unit test cho translator, contract test cho schema và integration test cho adapter.
-9. **Theo dõi hợp đồng:** quản lý version, fixture, thay đổi và kế hoạch loại bỏ mapping cũ.
-10. **Đánh giá chi phí:** giữ ACL ở mức cần thiết; không biến nó thành một lớp trừu tượng rỗng.
+1. **Identify the context to protect:** document the domain model, terminology, and invariants owned internally.
+2. **Clarify upstream/downstream relationships:** who provides the contract, who consumes it, and who can change it.
+3. **List divergences:** fields, enums, units, timezones, pricing rules, errors, protocols, and versions.
+4. **Define internal ports:** name them after use cases and use domain types, never vendor DTOs.
+5. **Build the adapter:** encapsulate clients, HTTP/SOAP/messaging/file/database details, and connection configs.
+6. **Build the translator:** convert data, errors, and commands under explicit policies; reject data that cannot be safely interpreted.
+7. **Define reliability policies:** timeouts, retries, idempotency, circuit breakers, and observability.
+8. **Write tests:** unit tests for translators, contract tests for schemas, and integration tests for adapters.
+9. **Monitor the contract:** manage versions, fixtures, changes, and retirement plans for old mappings.
+10. **Evaluate cost:** keep the ACL proportional to need; do not turn it into an empty abstraction layer.
 
 ```mermaid
 flowchart TD
-    A[Phân tích hai mô hình] --> B[Xác định thuật ngữ và invariant nội bộ]
-    B --> C[Định nghĩa port theo nhu cầu context]
-    C --> D[Adapter cho giao thức upstream]
-    D --> E[Translator cho dữ liệu và lỗi]
+    A[Analyze both models] --> B[Identify internal terms and invariants]
+    B --> C[Define port based on context needs]
+    C --> D[Adapter for upstream protocol]
+    D --> E[Translator for data and errors]
     E --> F[Contract / integration tests]
-    F --> G{Hợp đồng và mapping đúng?}
-    G -->|Không| E
-    G -->|Có| H[Đưa adapter vào use case]
-    H --> I[Theo dõi version và vận hành]
+    F --> G{Contract and mapping valid?}
+    G -->|No| E
+    G -->|Yes| H[Wire adapter into use cases]
+    H --> I[Monitor versions and operations]
 ```
 
-## 16. Checklist thiết kế ACL
+## 16. ACL Design Checklist
 
-Trước khi hoàn thiện một tích hợp, hãy kiểm tra:
+Before finalizing an integration, verify:
 
-- [ ] Bounded Context nội bộ và mô hình cần bảo vệ đã được xác định.
-- [ ] Quan hệ upstream/downstream và quyền sở hữu hợp đồng đã rõ.
-- [ ] Port nội bộ dùng thuật ngữ và kiểu dữ liệu của context hiện tại.
-- [ ] DTO, SDK và mã lỗi của nhà cung cấp không lọt vào domain model.
-- [ ] Translator xử lý rõ field, enum, đơn vị, timezone, tiền tệ và dữ liệu thiếu.
-- [ ] Giá trị không biết hoặc không hợp lệ không bị âm thầm map thành trạng thái an toàn.
-- [ ] Lỗi kỹ thuật được phân biệt với kết quả nghiệp vụ như không tìm thấy hoặc từ chối.
-- [ ] Adapter xử lý timeout, retry, idempotency và circuit breaker theo loại thao tác.
-- [ ] Domain logic và invariant vẫn nằm ở context sở hữu chúng.
-- [ ] Có contract test hoặc fixture cho request/response/event.
-- [ ] Có log, metric và correlation ID để theo dõi lỗi tích hợp.
-- [ ] Có chính sách version và kế hoạch loại bỏ mapping cũ.
-- [ ] ACL mang lại giá trị bảo vệ cụ thể, không chỉ là lớp pass-through.
+- [ ] The internal Bounded Context and the model needing protection are identified.
+- [ ] Upstream/downstream relationships and contract ownership are clear.
+- [ ] Internal ports use the current context's terminology and data types.
+- [ ] Vendor DTOs, SDKs, and error codes do not leak into the domain model.
+- [ ] The translator handles fields, enums, units, timezones, currencies, and missing data explicitly.
+- [ ] Unknown or invalid values are not silently mapped to safe states.
+- [ ] Technical errors are distinguished from business outcomes like not-found or rejection.
+- [ ] The adapter handles timeouts, retries, idempotency, and circuit breakers per operation type.
+- [ ] Domain logic and invariants remain in their owning context.
+- [ ] Contract tests or fixtures exist for requests/responses/events.
+- [ ] Logs, metrics, and correlation IDs track integration errors.
+- [ ] Versioning policies and deprecation plans for old mappings exist.
+- [ ] The ACL provides concrete protective value rather than acting as a pass-through layer.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao mô hình của hệ thống cũ hoặc nhà cung cấp có thể làm xói mòn ngôn ngữ của một Bounded Context?
-2. Anti-Corruption Layer thường được đặt ở phía nào trong quan hệ upstream/downstream? Vì sao?
-3. Khác biệt giữa adapter và translator là gì?
-4. Vì sao port nội bộ không nên nhận DTO của nhà cung cấp?
-5. Khi gặp mã trạng thái upstream chưa biết, cần quyết định theo những tiêu chí nào?
-6. Vì sao timeout không nên được ánh xạ thành “không tìm thấy sản phẩm”?
-7. ACL khác Conformist và Published Language ở vai trò nào?
-8. Khi nào một adapter mỏng là đủ và khi nào cần ACL rõ ràng?
-9. Làm thế nào để kiểm thử thay đổi hợp đồng của API hoặc message upstream?
-10. Vì sao ACL không nên chứa invariant của Aggregate hoặc toàn bộ nghiệp vụ nội bộ?
+1. Why can a legacy system's or vendor's model erode a Bounded Context's language?
+2. On which side of an upstream/downstream relationship is an Anti-Corruption Layer typically placed? Why?
+3. What is the difference between an adapter and a translator?
+4. Why should internal ports not accept vendor DTOs?
+5. When encountering an unknown upstream status code, what criteria guide the decision?
+6. Why should a timeout not be mapped to "product not found"?
+7. How does an ACL differ in role from Conformist and Published Language?
+8. When is a thin adapter enough, and when is an explicit ACL needed?
+9. How can you test contract changes in an upstream API or message?
+10. Why should an ACL not contain Aggregate invariants or all internal business logic?
 
-## Kết luận
+## Conclusion
 
-Anti-Corruption Layer bảo vệ một Bounded Context bằng cách đặt ranh giới giữa mô hình nội bộ và hệ thống bên ngoài. Port thể hiện nhu cầu bằng ngôn ngữ nội bộ; adapter xử lý giao thức; translator diễn giải dữ liệu, trạng thái và lỗi thành khái niệm mà context có thể hiểu và kiểm soát.
+An Anti-Corruption Layer protects a Bounded Context by placing a boundary between the internal model and external systems. Ports express needs in the internal language; adapters handle protocols; translators interpret data, statuses, and errors into concepts the context can understand and control.
 
-Hãy xây ACL khi khác biệt về mô hình hoặc hợp đồng có nguy cơ lan vào domain model. Dịch ý nghĩa chứ không chỉ đổi tên field, giữ invariant ở context sở hữu chúng, phân biệt lỗi kỹ thuật với kết quả nghiệp vụ và kiểm thử hợp đồng tích hợp. Một ACL hiệu quả giúp context nội bộ tiếp tục phát triển theo ngôn ngữ và quy tắc của chính nó ngay cả khi hệ thống cũ hoặc nhà cung cấp thay đổi.
+Build an ACL when differences in models or contracts risk leaking into the domain model. Translate meaning rather than just renaming fields, keep invariants in their owning context, distinguish technical errors from business outcomes, and test integration contracts. An effective ACL allows the internal context to keep evolving according to its own language and rules even as legacy systems or vendors change.

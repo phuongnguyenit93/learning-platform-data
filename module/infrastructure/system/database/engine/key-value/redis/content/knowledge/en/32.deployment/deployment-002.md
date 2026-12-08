@@ -1,75 +1,75 @@
-# Volume bền vững, quyền tệp và vòng đời container trong triển khai Redis
+# Persistent Volumes, File Permissions, and Container Lifecycle in Redis Deployment
 
-Redis chạy trong container vẫn là một hệ thống xử lý dữ liệu có trạng thái. Một image Redis có thể khởi động và trả `PONG` ngay, nhưng sau khi xóa rồi tạo lại container, các key vừa ghi có thể biến mất nếu thư mục persistence chỉ nằm trên **lớp ghi tạm của container**. Ngược lại, đã gắn volume vào `/data` cũng chưa đủ nếu Redis đang ghi RDB/AOF sang một thư mục khác, user trong container không có quyền tạo tệp, storage đầy hoặc pod bị dừng trước khi dữ liệu được lưu bền.
+Redis running in a container is still a stateful data processing system. A Redis image can start and return `PONG` immediately, yet after removing and recreating the container, newly written keys can vanish if the persistence directory resides only on the **container's ephemeral writable layer**. Conversely, mounting a volume at `/data` is not enough if Redis writes RDB/AOF files to another directory, the container user lacks permissions to create files, storage fills up, or the pod is stopped before data is persisted.
 
-Vì vậy ba câu hỏi vận hành phải được trả lời đồng thời:
+Three operational questions must therefore be answered simultaneously:
 
-1. **Volume bền vững:** những byte nào tồn tại độc lập với vòng đời của container/pod, dữ liệu RDB/AOF thực sự nằm ở đâu, và volume thuộc failure domain nào?
-2. **Quyền tệp:** tiến trình Redis chạy bằng UID/GID nào, có quyền đọc/ghi/thay tệp trong thư mục dữ liệu, và ai khác có quyền truy cập dữ liệu lưu trên đĩa?
-3. **Vòng đời container:** khi start, restart, SIGTERM, rolling update, node drain hoặc OOM kill, Redis nạp và ghi dữ liệu ra sao, ứng dụng Java có xử lý khoảng gián đoạn đúng không?
+1. **Persistent volumes:** which bytes survive independently of the container/pod lifecycle, where do RDB/AOF files actually reside, and which failure domain does the volume belong to?
+2. **File permissions:** which UID/GID does the Redis process run under, does it have permissions to read/write/replace files in the data directory, and who else can access data stored on disk?
+3. **Container lifecycle:** during start, restart, SIGTERM, rolling update, node drain, or OOM kill, how does Redis load and persist data, and does the Java application handle the interruption window properly?
 
-Bài thuộc chương **Triển khai** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Các ví dụ liên hệ Redis String, Hash, Set, Sorted Set, Streams, TTL, RDB/AOF, cache, replication, Sentinel, Redis Cluster, Java clients và giám sát hiệu năng. Bài chỉ hướng dẫn thực hành trên **môi trường thử nghiệm cô lập**; không cho phép tùy tiện dừng Redis production, xóa PVC, format ổ đĩa hoặc mở port dữ liệu ra Internet.
+This lesson belongs to the **Deployment** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. Examples relate to Redis String, Hash, Set, Sorted Set, Streams, TTL, RDB/AOF, cache, replication, Sentinel, Redis Cluster, Java clients, and performance monitoring. Practice instructions are strictly for an **isolated test environment**; arbitrarily stopping production Redis, deleting PVCs, formatting disks, or exposing data ports to the Internet is not permitted.
 
-**Mục tiêu học tập**
+**Learning objectives**
 
-- Phân biệt container image, writable layer, bind mount, Docker named volume, Kubernetes PersistentVolume/PersistentVolumeClaim và backup độc lập.
-- Cấu hình `dir`, `dbfilename`, `appendonly`, thư mục AOF và mount path đúng với cách Redis lưu dữ liệu.
-- Giải thích các lỗi `Permission denied`, UID/GID mismatch, `fsGroup`, mount read-only, đầy disk/inode và ảnh hưởng tới lệnh ghi.
-- Thiết kế Docker Compose và Kubernetes StatefulSet có volume, security context, lifecycle và probes phù hợp.
-- Phân biệt stop/restart có kiểm soát với process crash, SIGKILL hoặc node loss; xác định giới hạn của AOF `everysec` và snapshot RDB.
-- Kiểm tra sau restart bằng **key/value, type, TTL, file và persistence metrics**, không chỉ `PING`.
-- Lập runbook backup/restore, migration volume, version upgrade, giám sát và xử lý lỗi khởi động.
+- Distinguish between container image, writable layer, bind mount, Docker named volume, Kubernetes PersistentVolume/PersistentVolumeClaim, and independent backups.
+- Configure `dir`, `dbfilename`, `appendonly`, AOF directory, and mount paths to match how Redis stores data.
+- Explain `Permission denied` errors, UID/GID mismatches, `fsGroup`, read-only mounts, disk/inode exhaustion, and their effects on write commands.
+- Design Docker Compose and Kubernetes StatefulSet manifests with appropriate volumes, security contexts, lifecycles, and probes.
+- Distinguish controlled stop/restart from process crashes, SIGKILL, or node loss; identify limitations of AOF `everysec` and RDB snapshots.
+- Verify after restart using **keys/values, types, TTLs, files, and persistence metrics**, not only `PING`.
+- Establish runbooks for backup/restore, volume migration, version upgrades, monitoring, and startup failure troubleshooting.
 
-## 1. Vì sao container không tự mang lại độ bền dữ liệu?
+## 1. Why Containers Do Not Automatically Provide Data Durability
 
-Một container gồm image read-only và lớp filesystem ghi được trong vòng đời container. Redis có thể chạy `SET` bình thường dù thư mục `/data` đang nằm trong lớp ghi này. Tuy nhiên:
+A container consists of a read-only image and a writable filesystem layer for the container's lifecycle. Redis can execute `SET` normally even when `/data` resides on this writable layer. However:
 
-- **Restart cùng container** thường giữ writable layer hiện có.
-- **Xóa rồi tạo container mới** thường mất writable layer của container cũ.
-- **Tạo lại pod** trong Kubernetes tạo container mới; ephemeral filesystem của container trước không phải nguồn khôi phục được bảo đảm.
-- **Named volume/PVC** có thể tồn tại sau khi container bị xóa, nhưng còn phụ thuộc mount, storage lifecycle và các chính sách xóa.
-- **Replicas và backup** vẫn cần thiết tùy RPO/RTO; persistent volume không đồng nghĩa có bản sao ngoài lỗi ổ đĩa.
+- **Restarting the same container** usually preserves the existing writable layer.
+- **Removing and recreating a new container** usually loses the previous container's writable layer.
+- **Recreating a pod** in Kubernetes creates a new container; the prior container's ephemeral filesystem is not a guaranteed recovery source.
+- **Named volumes/PVCs** can outlive container deletion, though this still depends on mounts, storage lifecycle, and deletion policies.
+- **Replicas and backups** remain necessary depending on RPO/RTO; a persistent volume does not equal a copy outside disk failure.
 
 ```mermaid
 flowchart TD
     IMG["Redis container image (read-only)"] --> CTR["Container runtime"]
-    CTR --> RW["Writable layer trong vòng đời container"]
+    CTR --> RW["Writable layer for container lifecycle"]
     CTR --> M["Volume mount /data"]
-    RW --> E["Mất khi container bị remove/recreate"]
-    M --> V["Docker named volume hoặc Kubernetes PVC"]
-    V --> P["Dữ liệu còn khi container thay đổi, nếu storage được giữ"]
-    P --> B["Backup độc lập và restore test vẫn cần"]
+    RW --> E["Lost when container is removed/recreated"]
+    M --> V["Docker named volume or Kubernetes PVC"]
+    V --> P["Data survives container replacement, if storage is retained"]
+    P --> B["Independent backups and restore tests still needed"]
 ```
 
-**Lưu ý:** "Restart giữ lại dữ liệu" trong bài chỉ nói về lớp filesystem nếu nó còn tồn tại. Redis vẫn phải **đã persist dữ liệu**: với `appendonly no` và RDB chưa chụp, key vừa SET có thể mất sau một lần stop dù volume vẫn còn.
+**Note:** "Restart preserves data" in this context refers only to the filesystem layer if it still exists. Redis must still **have persisted the data**: with `appendonly no` and an untaken RDB snapshot, a key just written via `SET` can be lost after a stop even if the volume remains intact.
 
-### 1.1. Hai trục độc lập: vòng đời storage và thời điểm persistence
+### 1.1. Two Independent Axes: Storage Lifecycle and Persistence Timing
 
-| Tình trạng | Volume vẫn còn? | Redis đã lưu thay đổi mới nhất? | Kết quả có thể xảy ra |
+| Situation | Does the volume remain? | Has Redis saved the latest changes? | Possible outcome |
 | --- | --- | --- | --- |
-| Container restart, không gắn volume | Có thể còn writable layer | Có/không tùy config | Có thể nạp lại, nhưng không phải bảo đảm khi replace |
-| Container replace, không gắn volume | Không giữ lớp ghi cũ | Dù file có trong lớp cũ | Container mới không thấy dữ liệu cũ |
-| Container replace, có named volume | Thường có, trừ khi bị xóa volume | Có | Nạp lại RDB/AOF từ volume |
-| Container replace, có named volume | Có | Không | Key chưa persist vẫn mất |
-| Node/ổ vật lý hỏng, PVC cùng miền lỗi | Có thể mất/unavailable | Có thể đã ghi | Cần HA/backup ở miền lỗi khác |
-| Cả primary và replica bị xóa key đúng protocol | Volume còn | Xóa có thể đã persist | Không lấy lại key cũ chỉ bằng volume |
+| Container restart, no volume attached | Writable layer may remain | Yes/no depending on config | May reload, but not guaranteed across replacement |
+| Container replacement, no volume attached | Old writable layer not kept | Even if files existed in old layer | New container does not see old data |
+| Container replacement, with named volume | Usually yes, unless volume is deleted | Yes | Reloads RDB/AOF from volume |
+| Container replacement, with named volume | Yes | No | Unpersisted keys are still lost |
+| Node/physical disk fails, PVC in same failure domain | May be lost/unavailable | May have been written | Needs HA/backups in another failure domain |
+| Both primary and replica receive valid protocol key delete | Volume remains | Deletion may have persisted | Cannot recover old keys using the volume alone |
 
-### 1.2. Volume giữ byte, không cam kết nghiệp vụ
+### 1.2. Volumes Keep Bytes, Not Business Guarantees
 
-Một tệp `dump.rdb` hợp lệ vẫn có thể chứa **trạng thái đã bị ghi sai**. Một AOF trên volume vẫn có thể ghi lại lệnh `DEL` hợp lệ nhưng đáng tiếc. Muốn quay về trạng thái trước sự cố, cần **backup độc lập có recovery point và retention**.
+A valid `dump.rdb` file can still hold **erroneously written state**. An AOF on a volume can still record a protocol-valid yet regrettable `DEL` command. To roll back to a pre-incident state, you need **independent backups with recovery points and retention**.
 
-## 2. Redis lưu dữ liệu trên đĩa thế nào?
+## 2. How Does Redis Store Data on Disk?
 
-Redis chủ yếu phục vụ dataset từ RAM. Persistence là cách ghi trạng thái/hoạt động ra storage để có thể nạp lại sau restart theo cấu hình. Hai họ cơ chế chính:
+Redis serves its dataset primarily from RAM. Persistence writes state/operations to storage so it can be reloaded after a restart per configuration. Two main mechanism families:
 
-- **RDB (Redis Database snapshot):** lưu ảnh chụp dataset theo thời điểm; tạo qua lịch `save` hoặc `BGSAVE`. Một lần write xảy ra sau snapshot có thể chưa nằm trong RDB.
-- **AOF (Append Only File):** ghi những thay đổi có tác dụng lên dataset để khôi phục. Tốc độ đồng bộ xuống storage phụ thuộc `appendfsync` và hành vi OS/storage.
-- Có thể dùng cả hai. Khi AOF được bật và hợp lệ, Redis thường ưu tiên nạp AOF để khôi phục dữ liệu theo thiết kế persistence tương ứng; xác minh bằng phiên bản và log thực.
+- **RDB (Redis Database snapshot):** saves a point-in-time snapshot of the dataset; triggered via `save` schedule or `BGSAVE`. A write occurring after a snapshot may not yet be in the RDB.
+- **AOF (Append Only File):** logs mutating dataset operations for recovery. Sync speed to storage depends on `appendfsync` and OS/storage behavior.
+- Both can be enabled together. When AOF is enabled and valid, Redis typically prioritizes loading AOF to recover data according to the corresponding persistence design; verify against actual version and logs.
 
-### 2.1. Các tham số cốt lõi
+### 2.1. Core Parameters
 
 ```conf
-# Minh họa cấu hình, không tự coi là cấu hình production.
+# Illustrative configuration, do not treat directly as production configuration.
 dir /data
 dbfilename dump.rdb
 
@@ -78,37 +78,37 @@ appendfilename "appendonly.aof"
 appenddirname "appendonlydir"
 appendfsync everysec
 
-# Snapshot theo ngưỡng thời gian và số thay đổi, ví dụ.
+# Snapshot thresholds by time and change count, example.
 save 900 1
 save 300 10
 save 60 10000
 ```
 
-Ý nghĩa:
+Meanings:
 
-| Tham số | Câu hỏi |
+| Parameter | Question |
 | --- | --- |
-| `dir /data` | Redis ghi dữ liệu persistence tương đối với thư mục nào? |
-| `dbfilename` | RDB snapshot có tên gì? |
-| `appendonly yes` | Có bật AOF không? |
-| `appendfilename` | Tên nền cho AOF theo cơ chế/version Redis |
-| `appenddirname` | Thư mục chứa các phần AOF trong phiên bản hỗ trợ multi-part AOF |
-| `appendfsync everysec` | Redis cố đồng bộ AOF theo chu kỳ khoảng một giây, với các giới hạn crash/storage |
-| `save ...` | Điều kiện lịch snapshot RDB, không có nghĩa snapshot chụp sau mọi SET |
+| `dir /data` | Relative to which directory does Redis write persistence data? |
+| `dbfilename` | What is the name of the RDB snapshot? |
+| `appendonly yes` | Is AOF enabled? |
+| `appendfilename` | Base name for AOF depending on Redis mechanism/version |
+| `appenddirname` | Directory holding AOF parts in versions supporting multi-part AOF |
+| `appendfsync everysec` | Redis attempts to sync AOF roughly every second, subject to crash/storage caveats |
+| `save ...` | RDB snapshot schedule conditions; does not mean a snapshot runs after every SET |
 
-**Tính tương thích:** tên/semantics chi tiết, đặc biệt `appenddirname` và cách quản lý multi-part AOF, phụ thuộc phiên bản Redis. Ví dụ triển khai nên kiểm tra `redis-server --version` và `redis-cli CONFIG GET ...` trên image **đã pin**.
+**Compatibility:** exact names/semantics, especially `appenddirname` and multi-part AOF handling, depend on the Redis version. Implementation examples should check `redis-server --version` and `redis-cli CONFIG GET ...` on a **pinned** image.
 
-### 2.2. Thư mục được mount phải khớp `dir`
+### 2.2. The Mounted Directory Must Match `dir`
 
-Nếu gắn volume ở `/data` nhưng cấu hình:
+If you mount a volume at `/data` but configure:
 
 ```conf
 dir /var/lib/redis
 ```
 
-thì snapshot/AOF có thể nằm ở `/var/lib/redis` — **không được giữ trong volume `/data`** trừ khi có mount riêng. Khi đó deployment trông như có persistent storage nhưng dữ liệu không đi đúng nơi.
+then snapshots/AOF may live in `/var/lib/redis` — **not retained in the `/data` volume** unless separately mounted. The deployment then looks like it has persistent storage while data goes elsewhere.
 
-Kiểm tra lúc runtime:
+Check at runtime:
 
 ```bash
 redis-cli CONFIG GET dir
@@ -118,29 +118,29 @@ redis-cli CONFIG GET appenddirname
 redis-cli INFO persistence
 ```
 
-Một số managed Redis/ACL không cho `CONFIG GET`. Sử dụng thông tin cấu hình được phép và logs thay vì tự nâng quyền quan sát.
+Some managed Redis/ACLs disallow `CONFIG GET`. Use permitted configuration views and logs instead of escalating privileges to inspect.
 
-## 3. Phân biệt Docker named volume, bind mount và tmpfs
+## 3. Distinguishing Docker Named Volumes, Bind Mounts, and tmpfs
 
-| Cách lưu | Ví dụ | Khi phù hợp | Nguy cơ |
+| Storage option | Example | When appropriate | Risks |
 | --- | --- | --- | --- |
-| **Named volume** | `redis-data:/data` | Dữ liệu của container cần giữ khi container được thay | Dễ xóa nhầm với `docker compose down -v` hoặc `docker volume rm` |
-| **Bind mount** | `./redis-data:/data` | Cần biết đường dẫn host, có quy trình backup/quản lý ngoài Docker | Quyền UID/GID/SELinux, sai path, host file permissions |
-| **tmpfs** | Mount RAM ở đường dẫn | Scratch/temp data không cần bền | Mất sau restart/mất nguồn; không dùng cho RDB/AOF cần giữ |
-| **Container writable layer** | Không mount gì | Lab nhất thời, cache tự rebuild, không cần khôi phục | Mất khi container bị remove/recreate |
-| **Kubernetes PVC** | `volumeClaimTemplates` / `persistentVolumeClaim` | Pod có state cần tồn tại qua rescheduling | Rủi ro reclaimPolicy, zone affinity, access modes, provisioning |
+| **Named volume** | `redis-data:/data` | Container data that must persist across container replacement | Easy to delete accidentally with `docker compose down -v` or `docker volume rm` |
+| **Bind mount** | `./redis-data:/data` | Need explicit host path, external backup/management workflow | UID/GID/SELinux permissions, wrong path, host file permissions |
+| **tmpfs** | RAM mount at path | Ephemeral scratch/temp data needing no durability | Lost on restart/power loss; never use for RDB/AOF needing retention |
+| **Container writable layer** | No mount | Throwaway labs, self-rebuilding cache, no recovery needed | Lost when container is removed/recreated |
+| **Kubernetes PVC** | `volumeClaimTemplates` / `persistentVolumeClaim` | Stateful pods needing persistence across rescheduling | ReclaimPolicy, zone affinity, access modes, provisioning risks |
 
-### 3.1. Named volume có ưu điểm nào?
+### 3.1. What Advantages Do Named Volumes Have?
 
-Docker quản lý vị trí storage và lifecycle riêng với container, giúp thay image/container mà giữ directory dữ liệu. Tuy nhiên volume thường vẫn nằm trên **một host/storage backend** và có thể mất khi host/volume bị hỏng. Nó không tự có cross-region copy, immutable versions hay khả năng restore đã được kiểm chứng.
+Docker manages storage location and lifecycle independently from the container, allowing image/container replacement while keeping the data directory. However, the volume typically remains on **a single host/storage backend** and can be lost if the host/volume fails. It does not automatically provide cross-region copies, immutable versions, or verified restore capability.
 
-### 3.2. Bind mount cần kiểm tra đường dẫn host
+### 3.2. Bind Mounts Require Checking the Host Path
 
 ```bash
 mkdir -p ./redis-data
 ```
 
-Trong Docker trên Linux, có thể dùng bind mount:
+In Docker on Linux, you can use a bind mount:
 
 ```bash
 docker run --rm \
@@ -148,15 +148,15 @@ docker run --rm \
   redis:7.4 redis-server --dir /data --appendonly yes
 ```
 
-Đây là cú pháp shell kiểu POSIX minh họa; trên Windows PowerShell, macOS Docker Desktop hoặc remote Docker host, cách xử lý path/UID và mount sharing có thể khác. **Không dùng `--rm` để kiểm thử việc xóa volume**: nó xóa container chứ không tự xóa host bind directory, nhưng việc cấu hình đường dẫn sai vẫn có thể làm mất state.
+This is illustrative POSIX shell syntax; on Windows PowerShell, macOS Docker Desktop, or remote Docker hosts, path/UID handling and mount sharing may differ. **Do not use `--rm` to test volume deletion**: it deletes the container without automatically deleting the host bind directory, though misconfiguring the path can still cause state loss.
 
-### 3.3. Tránh tạo bind directory sai ngoài ý muốn
+### 3.3. Avoid Unintentionally Creating the Wrong Bind Directory
 
-Với mount theo cú pháp ngắn `-v /path:/data`, Docker có các hành vi tạo thư mục trên host khi path không tồn tại; với `--mount type=bind` thường dễ thấy lỗi thiếu path sớm hơn. Trong runbook nên kiểm tra đúng path/case/host trước khi start, không tự sinh một thư mục rỗng rồi kết luận “Redis mất dữ liệu”.
+With short `-v /path:/data` syntax, Docker can create a host directory if the path does not exist; `--mount type=bind` usually surfaces missing-path errors earlier. In runbooks, verify exact path/case/host before starting instead of auto-creating an empty directory and concluding "Redis lost data."
 
-## 4. Lab nền tảng: Docker named volume và AOF
+## 4. Foundational Lab: Docker Named Volume and AOF
 
-Chỉ chạy trên máy/VM Docker **cô lập** có quyền quản lý, không gắn vào Redis production. Trong ví dụ, tên container/volume riêng để tránh trùng:
+Run only on an **isolated** Docker host/VM you are authorized to manage, never attached to production Redis. In this example, dedicated container/volume names avoid collisions:
 
 ```bash
 docker volume create redis-deploy-002-data
@@ -171,9 +171,9 @@ docker run -d --name redis-deploy-002 \
     --save 900 1
 ```
 
-`redis:7.4` là image minh họa cho lab, **không phải bản Redis mới nhất mặc định**. Trong production phải dùng image version/digest đã phê duyệt, nguồn image đáng tin và kiểm tra khả năng tương thích.
+`redis:7.4` is an illustrative lab image, **not necessarily the default latest Redis version**. In production, use an approved image version/digest from a trusted registry and verify compatibility.
 
-### 4.1. Ghi đa dạng data types
+### 4.1. Writing Diverse Data Types
 
 ```bash
 redis-cli -p 16379 PING
@@ -185,9 +185,9 @@ redis-cli -p 16379 XADD lab:deploy:002:events '*' type CREATED id 42
 redis-cli -p 16379 INFO persistence
 ```
 
-Các lệnh ghi thật vào **Redis lab đang chạy**, không phải minh họa chỉ đọc. Không áp dụng nguyên văn lên production.
+These commands perform real writes against the **running lab Redis**, not read-only illustrations. Do not run them verbatim on production.
 
-### 4.2. Xác minh Redis viết vào mount
+### 4.2. Verifying Redis Writes to the Mount
 
 ```bash
 docker inspect redis-deploy-002
@@ -197,16 +197,16 @@ docker exec redis-deploy-002 redis-cli CONFIG GET appendonly
 docker exec redis-deploy-002 redis-cli INFO persistence
 ```
 
-Không cần truy cập trực tiếp đường dẫn internal Docker volume từ host để xác định đúng mount; thông tin mounts, config và phép thử restart/recreate quan trọng hơn.
+There is no need to access Docker's internal host volume path directly to confirm the mount; mount metadata, config, and restart/recreate tests matter more.
 
-### 4.3. Kiểm thử thay container, giữ volume
+### 4.3. Testing Container Replacement While Keeping the Volume
 
 ```bash
-# Dừng có kiểm soát, đợi Redis hoàn tất đóng.
+# Controlled stop, waiting for Redis to finish shutting down.
 docker stop -t 60 redis-deploy-002
 docker rm redis-deploy-002
 
-# Tạo container mới với CÙNG volume đã có.
+# Create a new container with the SAME existing volume.
 docker run -d --name redis-deploy-002 \
   -p 127.0.0.1:16379:6379 \
   --mount type=volume,src=redis-deploy-002-data,dst=/data \
@@ -218,9 +218,9 @@ redis-cli -p 16379 HGETALL lab:deploy:002:cart
 redis-cli -p 16379 XLEN lab:deploy:002:events
 ```
 
-Nếu lệnh `GET` trả `READY` và các cấu trúc còn đúng, lab chứng minh **file persistence đã được tạo và có thể được container mới cùng cấu hình nạp lại**. Một kết quả thành công không chứng minh RPO=0 trong mọi kiểu crash.
+If `GET` returns `READY` and the structures remain intact, the lab proves **persistence files were created and can be reloaded by a new container with matching config**. One successful run does not prove RPO=0 across every crash type.
 
-### 4.4. Không xóa named volume khi dọn container
+### 4.4. Do Not Delete the Named Volume When Cleaning Up the Container
 
 ```bash
 docker stop -t 60 redis-deploy-002
@@ -228,49 +228,49 @@ docker rm redis-deploy-002
 docker volume inspect redis-deploy-002-data
 ```
 
-Sau khi xóa container, volume vẫn có thể tồn tại. **Chỉ khi chắc chắn không còn cần dữ liệu lab**, một người được ủy quyền mới cân nhắc xóa volume đúng tên. Không đặt lệnh `docker volume rm` hoặc `docker compose down -v` vào runbook reset production.
+After removing the container, the volume can still exist. **Only when certain the lab data is no longer needed** should an authorized operator consider deleting the exact named volume. Never put `docker volume rm` or `docker compose down -v` into production reset runbooks.
 
-## 5. RDB và AOF trên volume: hai câu chuyện khác nhau
+## 5. RDB and AOF on Volumes: Two Different Stories
 
-### 5.1. Chỉ bật RDB thì có thể mất write gần nhất
+### 5.1. RDB Alone Can Lose Recent Writes
 
-Nếu container được cấu hình `appendonly no` và snapshot định kỳ, một `SET` ngay trước crash có thể chưa nằm trong RDB. Volume còn nguyên nhưng RDB gần nhất cũ hơn.
+If a container is configured with `appendonly no` and periodic snapshots, a `SET` right before a crash may not yet be in the RDB. The volume remains intact, yet the latest RDB is older.
 
 ```text
-12:00:00   Snapshot RDB thành công
+12:00:00   RDB snapshot succeeds
 12:03:00   SET order:42 PAID
-12:03:01   Container bị kill/crash trước lần BGSAVE kế
-12:04:00   Redis được dựng lại từ RDB 12:00
-            -> write 12:03 có thể không tồn tại
+12:03:01   Container killed/crashes before next BGSAVE
+12:04:00   Redis restarts from 12:00 RDB
+           -> write at 12:03 may not exist
 ```
 
-Không nói “có PVC thì không thể mất key” nếu chưa hiểu persistence/RPO.
+Never claim "having a PVC means keys cannot be lost" without understanding persistence/RPO.
 
-### 5.2. AOF everysec không phải fsync của mọi command
+### 5.2. AOF `everysec` Is Not an fsync of Every Command
 
-`appendfsync everysec` hướng tới đồng bộ AOF theo chu kỳ gần một giây trong hoạt động thông thường. OS/storage crash, fsync latency và điều kiện workload có thể làm lượng dữ liệu chưa lưu bền khác kỳ vọng. Nó là **đánh đổi** giữa hiệu năng và nguy cơ mất dữ liệu, không phải bảo đảm zero data loss.
+`appendfsync everysec` aims to sync the AOF roughly every second during normal operation. OS/storage crashes, fsync latency, and workload conditions can make the amount of unpersisted data differ from expectations. It is a **trade-off** between performance and data loss risk, not a zero-data-loss guarantee.
 
-Các chế độ thường thấy:
+Common modes:
 
-| Chính sách | Ý tưởng | Đánh đổi |
+| Policy | Idea | Trade-off |
 | --- | --- | --- |
-| `appendfsync always` | Cố fsync mỗi chu kỳ write thích hợp | Chi phí I/O/latency cao hơn, vẫn không thay chống lỗi chung |
-| `appendfsync everysec` | Fsync theo chu kỳ | Cân bằng phổ biến giữa thông lượng và durability |
-| `appendfsync no` | Để OS quyết định flush nhiều hơn | Tăng rủi ro mất write sau crash |
+| `appendfsync always` | Attempts fsync on every suitable write cycle | Higher I/O and latency cost; still does not replace general fault protection |
+| `appendfsync everysec` | Periodic fsync | Common balance between throughput and durability |
+| `appendfsync no` | Leaves flush timing largely to the OS | Higher risk of losing writes after a crash |
 
-### 5.3. Multi-part AOF cần cả bộ artifact nhất quán
+### 5.3. Multi-Part AOF Requires the Entire Consistent Set of Artifacts
 
-Redis 7.x có thể sử dụng nhiều AOF files (base, incremental và manifest) dưới thư mục AOF. Một job backup chỉ copy `appendonly.aof` theo thói quen cũ **có thể thiếu dữ liệu**. Không copy tùy tiện file live trong lúc Redis đang ghi/rewrite; tạo snapshot nhất quán hoặc sử dụng quy trình backup đã được kiểm chứng.
+Redis 7.x can use multiple AOF files (base, incremental, and manifest) under the AOF directory. A backup job that copies only `appendonly.aof` out of old habit **can miss data**. Never arbitrarily copy live files while Redis is writing/rewriting; create a consistent snapshot or use a verified backup procedure.
 
-### 5.4. AOF rewrite và RDB BGSAVE cần khoảng trống
+### 5.4. AOF Rewrite and RDB BGSAVE Need Headroom
 
-`BGREWRITEAOF`/`BGSAVE` có thể dùng fork và copy-on-write, tạo I/O đột biến và tăng RSS/độ sử dụng disk tạm thời. Volume đủ để chứa dataset hiện tại chưa chắc đủ cho rewrite hoặc các tệp tạm. Cần quan sát space, inodes, fsync, CPU, memory headroom và tốc độ upload backup.
+`BGREWRITEAOF`/`BGSAVE` can use fork and copy-on-write, causing I/O spikes and temporarily increasing RSS/disk usage. A volume large enough for the current dataset may be insufficient for rewrites or temporary files. Monitor space, inodes, fsync, CPU, memory headroom, and backup upload speed.
 
-## 6. Quyền tệp: UID/GID mới là danh tính kernel xét
+## 6. File Permissions: UID/GID Is the Identity the Kernel Checks
 
-Redis server phải có quyền đọc/ghi thư mục `dir`, tạo tệp RDB/AOF, tạo/rename/replace tệp theo workflow. Quyền Linux không dựa vào **tên user hiển thị** mà dựa vào **UID/GID và mode bits/ACL/SELinux context**.
+The Redis server must have permissions to read/write the `dir` directory, create RDB/AOF files, and create/rename/replace files per workflow. Linux permissions rely not on **display usernames** but on **UID/GID and mode bits/ACLs/SELinux contexts**.
 
-Ví dụ:
+Example:
 
 ```text
 Host directory:
@@ -278,92 +278,92 @@ Host directory:
   mode=0700
 
 Redis process in container:
-  uid=999, gid=999 (CHỈ minh họa, không phải UID cố định)
+  uid=999, gid=999 (ILLUSTRATIVE ONLY, not a fixed UID)
 
-Kết quả:
-  Redis có thể không được phép ghi /data
+Result:
+  Redis may be denied permission to write to /data
 ```
 
-**Không hardcode UID 999** từ một image/tag khác. UID có thể thay đổi theo image, bản dựng, security context hoặc quy tắc arbitrary UID của nền tảng.
+**Do not hardcode UID 999** from another image/tag. UIDs can change depending on the image, build, security context, or platform arbitrary-UID rules.
 
-### 6.1. Kiểm tra UID/GID thật
+### 6.1. Checking Actual UID/GID
 
-Trên container lab có shell/`id`:
+On a lab container with a shell/`id`:
 
 ```bash
 docker exec redis-deploy-002 id
 docker exec redis-deploy-002 redis-cli CONFIG GET dir
 ```
 
-Trên host Linux được phép quản trị:
- 
+On an authorized Linux host:
+
 ```bash
 ls -ldn ./redis-data
 stat ./redis-data
 ```
 
-Nếu image tối giản không có shell/id, dựa vào securityContext, image metadata và số đo từ quy trình quan sát phù hợp; không cài thêm tool trực tiếp vào image production chỉ để chạy debug.
+If a minimal image lacks a shell/`id`, rely on securityContext, image metadata, and approved observability metrics; do not install extra tools directly into production images just to debug.
 
-### 6.2. Redis cần quyền gì ở directory?
+### 6.2. What Directory Permissions Does Redis Need?
 
-Không chỉ có thể ghi nội dung một file. Để tạo, rename, thay RDB/AOF và xóa file tạm, tiến trình cần **quyền phù hợp trên thư mục cha và các thư mục con**. Quyền tệp có thể đúng nhưng parent directory không cho traverse, dẫn tới `Permission denied`.
+Writing file contents alone is not enough. To create, rename, replace RDB/AOF files, and delete temp files, the process needs **appropriate permissions on parent and child directories**. File permissions may look right while a parent directory blocks traversal, resulting in `Permission denied`.
 
-### 6.3. Đừng chữa lỗi bằng chmod 777
+### 6.3. Do Not "Fix" Errors with `chmod 777`
 
 ```bash
-# KHÔNG dùng như biện pháp mặc định:
+# DO NOT use as a default measure:
 chmod -R 777 ./redis-data
 ```
 
-Quyền quá rộng cho phép tiến trình/người dùng khác trên cùng host đọc hoặc sửa RDB/AOF, nơi có thể chứa PII và secrets. Hãy sửa đúng owner/group, mount options, `fsGroup`, SELinux labels và quyền tối thiểu sau khi đánh giá hệ điều hành/nền tảng.
+Overly broad permissions let other processes/users on the same host read or modify RDB/AOF files, which may contain PII and secrets. Fix the exact owner/group, mount options, `fsGroup`, SELinux labels, and least-privilege permissions after evaluating the OS/platform.
 
-### 6.4. Mount read-only không thích hợp với dữ liệu đang được persist
+### 6.4. Read-Only Mounts Are Unsuitable for Persisted Data
 
-Nếu gắn `/data` read-only trong khi Redis bật RDB/AOF, các lần write vào dataset trong RAM có thể tạm thành công nhưng persistence không thể tạo/thay file, hoặc Redis kích hoạt chính sách ngăn write khi background save fail. Cần phân biệt **filesystem read-only** với Redis ACL user read-only.
+If `/data` is mounted read-only while Redis has RDB/AOF enabled, writes to the in-memory dataset may temporarily succeed, yet persistence cannot create/replace files, or Redis triggers policies blocking writes when background saves fail. Distinguish **filesystem read-only** from a read-only Redis ACL user.
 
-## 7. File permissions không thay thế backup security
+## 7. File Permissions Do Not Replace Backup Security
 
-Ngay cả khi Redis chạy dưới non-root UID và `/data` có quyền tối thiểu, các bên có quyền vào host, CSI backend, snapshot store hoặc backup account vẫn có thể đọc tệp.
+Even if Redis runs under a non-root UID and `/data` has minimal permissions, parties with access to the host, CSI backend, snapshot store, or backup account can still read the files.
 
-- Redis RDB/AOF có thể chứa key/value nhạy cảm.
-- TLS cho client không mã hóa tự động các file trên volume.
-- Snapshot PVC có thể tạo bản sao dataset ngoài Redis ACL.
-- Backup jobs cần IAM/secret riêng và hạn chế quyền xóa/restore.
-- Redis user nội bộ không phải người có quyền ở mức cloud storage.
+- Redis RDB/AOF files can contain sensitive keys/values.
+- Client TLS does not automatically encrypt files on a volume.
+- PVC snapshots can produce dataset copies outside Redis ACLs.
+- Backup jobs need dedicated IAM/secrets and restricted delete/restore rights.
+- Internal Redis users are not the same principals authorized at the cloud storage layer.
 
-Hãy bảo vệ **đường mạng, file storage, volume snapshots, backup artifacts và quyền người vận hành** như các trust boundaries riêng.
+Protect **network paths, file storage, volume snapshots, backup artifacts, and operator permissions** as separate trust boundaries.
 
-## 8. Khi chạy non-root và rootless container
+## 8. Running Non-Root and Rootless Containers
 
-Chạy tiến trình Redis không phải root giúp giảm nguy cơ của một số sự cố ở runtime. Tuy nhiên điều này chỉ hoạt động khi image, mount và thư mục cần ghi **đều tương thích với UID/GID đã chọn**.
+Running the Redis process as non-root reduces the risk of certain runtime incidents. However, this only works when the image, mounts, and writable directories **are all compatible with the chosen UID/GID**.
 
-### 8.1. Quyền với Docker bind mount
+### 8.1. Permissions with Docker Bind Mounts
 
-Một tình huống điển hình:
+A typical scenario:
 
-1. Admin tạo `/srv/redis-data` trên host với owner root và mode 0700.
-2. Redis process trong container chạy UID không phải root.
-3. Bind mount vào `/data`.
-4. Redis khởi động nhưng không ghi được AOF/RDB.
+1. An admin creates `/srv/redis-data` on the host owned by root with mode 0700.
+2. The Redis process in the container runs under a non-root UID.
+3. It bind-mounts into `/data`.
+4. Redis starts up but cannot write AOF/RDB files.
 
-Sửa đúng là xác định UID/GID của workload, ủy quyền thư mục có kiểm soát, thử trên staging và áp dụng principle of least privilege. Không tự đổi owner **toàn bộ** `/srv` hoặc mount shared volume đang chứa dữ liệu ứng dụng khác.
+The proper fix is determining the workload's UID/GID, delegating directory ownership in a controlled way, testing on staging, and applying the principle of least privilege. Never change ownership of **all** of `/srv` or mount shared volumes holding other applications' data.
 
-### 8.2. Docker rootless khác với Redis process non-root
+### 8.2. Rootless Docker Differs from a Non-Root Redis Process
 
-**Rootless Docker** thay cơ chế đặc quyền của daemon/container runtime. **Redis process non-root** giới hạn UID trong container. Hai lựa chọn liên quan nhưng không phải đồng nghĩa; host UID mapping và khả năng mount có thể khác. Cần thử trên chính môi trường runtime.
+**Rootless Docker** changes the privilege model of the daemon/container runtime. A **non-root Redis process** restricts the UID inside the container. Both choices are related yet not identical; host UID mapping and mount capabilities can differ. Test on the exact target runtime environment.
 
-### 8.3. readOnlyRootFilesystem và /data
+### 8.3. `readOnlyRootFilesystem` and `/data`
 
-Với Kubernetes, có thể dùng `readOnlyRootFilesystem: true` khi image/config không cần ghi vào root filesystem, đồng thời mount `/data` writable và cung cấp những writable paths khác nếu Redis/entrypoint cần. Không bật cờ mà chưa thử:
+In Kubernetes, `readOnlyRootFilesystem: true` can be used when the image/config does not need to write to the root filesystem, while mounting `/data` writable and providing other writable paths if Redis/entrypoint needs them. Never enable the flag without testing:
 
-- Redis có tạo tệp tạm/rewrite ở vị trí ngoài `/data` không?
-- TLS/ACL config/secret có nằm trên read-only mount không?
-- Script entrypoint có cần đổi owner khi container start không?
-- Logging đi stdout/stderr hay cố ghi vào thư mục không writable?
+- Does Redis create temp/rewrite files outside `/data`?
+- Are TLS/ACL configs/secrets on read-only mounts?
+- Does an entrypoint script try to change ownership at container start?
+- Do logs go to stdout/stderr or attempt to write into a non-writable directory?
 
-## 9. Docker Compose: giữ volume qua container recreation
+## 9. Docker Compose: Preserving Volumes Across Container Recreation
 
-Một mẫu lab Compose có thể thể hiện rõ data dir, AOF và lifecycle:
+A Compose lab template can make the data dir, AOF, and lifecycle explicit:
 
 ```yaml
 services:
@@ -396,28 +396,28 @@ volumes:
   redis_deploy_data:
 ```
 
-**Đây là mẫu lab, không phải deployment production hoàn chỉnh**: chưa có TLS/ACL, network segmentation, quotas hay monitoring, và `redis-cli PING` chỉ là health check cơ bản.
+**This is a lab sample, not a complete production deployment**: it lacks TLS/ACL, network segmentation, quotas, or monitoring, and `redis-cli PING` is only a basic health check.
 
-### 9.1. Hành vi các lệnh Compose dễ nhầm
+### 9.1. Easily Confused Compose Command Behaviors
 
-| Thao tác | Tác động thường gặp |
+| Operation | Common effect |
 | --- | --- |
-| `docker compose up -d` | Khởi động service, có thể recreate container nếu config/image đổi |
-| `docker compose restart redis` | Restart service container, thường không xóa named volume |
-| `docker compose stop redis` | Dừng container, giữ tài nguyên liên quan |
-| `docker compose down` | Xóa containers/networks thuộc project, thường giữ named volume |
-| `docker compose down -v` | **Có thể xóa named volumes của project** và làm mất dữ liệu |
-| `docker volume rm ...` | Xóa volume chỉ định nếu điều kiện cho phép; hành động phá hủy dữ liệu |
+| `docker compose up -d` | Starts service; may recreate container if config/image changed |
+| `docker compose restart redis` | Restarts service container; typically preserves named volumes |
+| `docker compose stop redis` | Stops container, retaining associated resources |
+| `docker compose down` | Removes project containers/networks; typically keeps named volumes |
+| `docker compose down -v` | **Can delete project named volumes** and cause data loss |
+| `docker volume rm ...` | Deletes specified volume if allowed; destructive data operation |
 
-Trong mọi trường hợp, cần kiểm tra tên Compose project/volume **thực tế** để không nhầm dữ liệu. Không chạy `down -v` như thói quen cleanup trên production.
+In all cases, inspect the **actual** Compose project/volume names so you do not mix up data. Never run `down -v` as a routine cleanup habit in production.
 
-### 9.2. Thay image không tương đương backup
+### 9.2. Swapping Images Is Not Equivalent to a Backup
 
-Một file Compose chỉ định `image: redis:7.4` có thể được cập nhật sang image khác khi deployment chạy. Volume vẫn còn, nhưng **tính tương thích dữ liệu/RDB/AOF, modules, ACL, config và Java client** phải được thử trước. Khôi phục binary cũ không tự bảo đảm đọc được persistence format mới.
+A Compose file specifying `image: redis:7.4` may be updated to another image during deployment. The volume remains, yet **data/RDB/AOF compatibility, modules, ACLs, config, and Java clients** must be tested beforehand. Rolling back to an old binary does not automatically guarantee it can read a newer persistence format.
 
-## 10. Đường đi khi container được dừng có kiểm soát
+## 10. Path During Controlled Container Shutdown
 
-Trong môi trường container, runtime thường gửi **SIGTERM** tới PID1, đợi grace period, rồi có thể gửi **SIGKILL** nếu process vẫn chưa thoát.
+In container environments, the runtime typically sends **SIGTERM** to PID 1, waits for the grace period, and may then send **SIGKILL** if the process has not exited.
 
 ```mermaid
 sequenceDiagram
@@ -426,89 +426,89 @@ sequenceDiagram
     participant F as Persistent volume
     participant C as Java client
     O->>R: SIGTERM
-    Note over R: Redis thực hiện shutdown theo config/trạng thái
-    R->>F: Hoàn tất công việc persistence liên quan nếu có thể
+    Note over R: Redis performs shutdown per config/state
+    R->>F: Finishes relevant persistence work if possible
     R-->>O: Process exit
-    O-->>C: Endpoint không còn nhận lệnh
+    O-->>C: Endpoint stops accepting commands
     Note over C: Reconnect/backoff/topology refresh
 ```
 
-**Cần phân biệt** Redis có thể cố hoàn tất công việc lưu bền khi shutdown bình thường tùy cấu hình, nhưng **không cam kết** mọi write/backup sẽ chắc chắn an toàn nếu grace period hết, disk hỏng hoặc SIGKILL đến. Hãy đo thời gian Redis cần cho shutdown trên dataset thực, thay vì giả sử 10 giây luôn đủ.
+**Distinguish clearly:** Redis may attempt to complete persistence tasks during normal shutdown depending on configuration, yet **cannot guarantee** all writes/backups are safe if the grace period expires, the disk fails, or SIGKILL arrives. Measure how long Redis needs to shut down on your real dataset instead of assuming 10 seconds is always enough.
 
-### 10.1. PID1 phải nhận signal
+### 10.1. PID 1 Must Receive the Signal
 
-Các cách gọi entrypoint qua shell sai có thể khiến shell là PID1 mà không chuyển tiếp tín hiệu đúng. Ưu tiên lệnh dạng exec hoặc entrypoint có cơ chế `exec redis-server ...` để Redis nhận SIGTERM.
+Incorrect shell-form entrypoints can leave the shell as PID 1 without forwarding signals properly. Prefer exec-form commands or an entrypoint using `exec redis-server ...` so Redis receives SIGTERM.
 
-### 10.2. Khi nào Redis bị kill không kịp flush?
+### 10.2. When Is Redis Killed Before Flushing?
 
-- Grace period quá ngắn.
-- Background persistence đang tốn thời gian và disk I/O nghẽn.
-- Process/container bị OOM kill.
-- Host/container runtime mất nguồn hoặc crash.
-- Volume/network storage không phản hồi.
-- Cấu hình shutdown/persistence có chủ đích không snapshot.
+- Grace period is too short.
+- Background persistence is taking long and disk I/O is saturated.
+- Process/container is OOM-killed.
+- Host/container runtime loses power or crashes.
+- Volume/network storage becomes unresponsive.
+- Shutdown/persistence configuration intentionally skips snapshots.
 
-**Grace period là ngân sách thời gian dừng**, không phải cam kết RPO=0.
+**The grace period is a shutdown time budget**, not an RPO=0 guarantee.
 
-### 10.3. Java có thể thấy outcome UNKNOWN
+### 10.3. Java May See an `UNKNOWN` Outcome
 
-Nếu Java gửi `INCR`/`XADD` rồi connection đứt lúc Redis đang shutdown, client không nhận reply **không biết chắc lệnh đã thực thi hay chưa**. Không retry mù operations có side effects; dùng idempotency/operation ID và reconciliation.
+If Java sends `INCR`/`XADD` and the connection drops while Redis is shutting down, a client receiving no reply **does not know whether the command executed**. Do not blindly retry operations with side effects; use idempotency/operation IDs and reconciliation.
 
-## 11. Lỗi SIGKILL, OOM kill và container crash khác graceful stop
+## 11. SIGKILL, OOM Kill, and Container Crashes Differ from Graceful Stops
 
-| Tình huống | Có signal/quy trình shutdown hợp lệ? | Rủi ro |
+| Scenario | Valid shutdown signal/procedure? | Risks |
 | --- | --- | --- |
-| Docker stop đủ grace period | Có thể | Cần xác minh Redis exit/persistence hoàn tất |
-| Kubernetes Pod termination có grace period | Có thể | Endpoint draining, preStop và PID1 phải phối hợp |
-| `kill -9` / SIGKILL | Không | Chỉ còn những dữ liệu đã persist trước đó |
-| Container bị kernel OOM killer | Không đảm bảo | Mất thay đổi chưa fsync, gián đoạn dịch vụ |
-| Node/VM mất điện | Không | Phụ thuộc fsync, storage và RPO |
-| Volume bị detach/IO error | Dừng bình thường cũng có thể thất bại | RDB/AOF không ghi được hoặc khởi động lại lỗi |
+| Docker stop with sufficient grace period | Possibly | Must verify Redis exited and persistence completed |
+| Kubernetes Pod termination with grace period | Possibly | Endpoint draining, preStop, and PID 1 must coordinate |
+| `kill -9` / SIGKILL | No | Only previously persisted data remains |
+| Container killed by kernel OOM killer | Not guaranteed | Loses un-fsynced changes, service disruption |
+| Node/VM power loss | No | Depends on fsync, storage, and RPO |
+| Volume detached / IO error | Even normal stop may fail | RDB/AOF cannot be written or restart fails |
 
-### 11.1. Docker stop timeout không nên được chọn tùy tiện
+### 11.1. Docker Stop Timeout Should Not Be Chosen Arbitrarily
 
-Với Redis dataset lớn, điều kiện RDB/AOF và tốc độ disk khác nhau, thời gian graceful shutdown có thể thay đổi đáng kể. Đặt timeout dựa trên **số đo thời gian shutdown trên staging**, không copy một giá trị số học theo cảm giác.
+With large Redis datasets, varying RDB/AOF settings, and different disk speeds, graceful shutdown duration varies significantly. Set timeouts based on **measured shutdown times in staging**, rather than copying a number by gut feel.
 
-### 11.2. Đừng cố cứu dữ liệu bằng cách xóa container rồi chạy lại
+### 11.2. Do Not Try to Rescue Data by Deleting and Recreating the Container
 
-Khi Redis có lỗi AOF corruption hoặc `Permission denied`, xóa container và tạo cái mới với volume rỗng có thể che mất nguyên nhân, đồng thời mất cơ hội khôi phục. Trước khi thao tác, chụp metadata/logs và bảo toàn volume/backup theo runbook.
+When Redis hits AOF corruption or `Permission denied`, deleting the container and spinning up a new one with an empty volume can hide the root cause and destroy recovery options. Before acting, capture metadata/logs and preserve the volume/backups per runbook.
 
-## 12. Health check: PING không đủ làm readiness
+## 12. Health Checks: `PING` Is Not Enough for Readiness
 
-`PING` trả `PONG` là tín hiệu Redis process/protocol hoạt động. Nhưng ứng dụng có thể vẫn chưa sẵn sàng:
+`PING` returning `PONG` signals that the Redis process/protocol is responsive. However, the application may still not be ready:
 
-- Node là replica và service cần ghi.
-- Replica chưa sync xong hoặc lag vượt ngân sách.
-- Redis Cluster thiếu slot coverage hoặc client chưa cập nhật topology.
-- Redis đang nạp dataset, hoặc module/function/index bắt buộc chưa sẵn sàng.
-- ACL user của ứng dụng không có quyền truy cập lệnh/key cần thiết.
-- Redis có connection nhưng write bị OOM hoặc persistence đang lỗi.
+- The node is a replica and the service requires writes.
+- The replica has not finished syncing or lag exceeds budget.
+- Redis Cluster lacks slot coverage or clients have not updated topology.
+- Redis is loading its dataset, or required modules/functions/indexes are not ready.
+- The application's ACL user lacks permissions for needed commands/keys.
+- Redis accepts connections, yet writes fail with OOM or persistence errors.
 
-### 12.1. Liveness, startup và readiness
+### 12.1. Liveness, Startup, and Readiness
 
-| Probe | Mục đích | Điều không nên làm |
+| Probe | Purpose | What not to do |
 | --- | --- | --- |
-| Startup probe | Cho Redis có thời gian nạp RDB/AOF lớn trước khi liveness tác động | Restart liên tục khi recovery cần thời gian |
-| Liveness probe | Phát hiện process mắc kẹt nghiêm trọng | Dùng các lệnh tốn CPU/đổi dataset |
-| Readiness probe | Chỉ nhận traffic khi đúng role/dữ liệu/sync/topology phù hợp | Dựa vào PONG duy nhất cho service ghi dữ liệu quan trọng |
+| Startup probe | Give Redis time to load large RDB/AOF before liveness acts | Restart repeatedly while recovery needs time |
+| Liveness probe | Detect severely stuck processes | Run CPU-heavy or dataset-mutating commands |
+| Readiness probe | Receive traffic only when role/data/sync/topology match | Rely solely on PONG for critical write services |
 
-### 12.2. TCP probe còn yếu hơn authenticated Redis PING
+### 12.2. TCP Probes Are Even Weaker Than Authenticated Redis `PING`
 
-TCP socket mở **không** chứng minh TLS/ACL/Redis command hoạt động. Nếu K8s probe chỉ dùng TCP, xem đó là mức connectivity cơ bản; phải kết hợp monitoring/driver readiness riêng khi yêu cầu mạnh hơn.
+An open TCP socket **does not** prove TLS/ACL/Redis commands work. If K8s probes only check TCP, treat that as basic connectivity; combine it with separate monitoring/driver readiness when stronger guarantees are required.
 
-## 13. Dung lượng disk, inode và fsync latency
+## 13. Disk Capacity, Inodes, and fsync Latency
 
-Persistent volume có giới hạn dung lượng và số inode/file. Redis có thể lỗi ghi snapshot/AOF khi:
+Persistent volumes have capacity and inode/file limits. Redis can fail to write snapshots/AOF when:
 
-- **Disk đầy**: `No space left on device`.
-- **Inode cạn**: vẫn còn byte trống nhưng không tạo được file mới.
-- **Read-only filesystem**: backend storage bị remount read-only hoặc mount sai.
-- **Permission denied**: UID/GID/mode/SELinux không đúng.
-- **Disk I/O chậm**: `fsync` hoặc rewrite làm tăng latency.
-- **PVC detach**: volume không mount được sau node failover.
-- **Quota/project limits**: giới hạn khác với dung lượng thiết bị tổng.
+- **Disk full:** `No space left on device`.
+- **Inodes exhausted:** free bytes remain, yet no new files can be created.
+- **Read-only filesystem:** storage backend remounted read-only or mounted incorrectly.
+- **Permission denied:** wrong UID/GID/mode/SELinux.
+- **Slow disk I/O:** `fsync` or rewrites spike latency.
+- **PVC detached:** volume cannot mount after node failover.
+- **Quota/project limits:** limits lower than total device capacity.
 
-### 13.1. Dấu hiệu Redis khi persistence gặp lỗi
+### 13.1. Redis Indicators When Persistence Fails
 
 ```bash
 redis-cli INFO persistence
@@ -516,129 +516,129 @@ redis-cli INFO memory
 redis-cli INFO stats
 ```
 
-Quan sát các trường phù hợp phiên bản như `rdb_last_bgsave_status`, `aof_last_write_status`, `aof_last_bgrewrite_status`, `aof_rewrite_in_progress` và log Redis.
+Watch version-appropriate fields such as `rdb_last_bgsave_status`, `aof_last_write_status`, `aof_last_bgrewrite_status`, `aof_rewrite_in_progress`, and Redis logs.
 
-### 13.2. stop-writes-on-bgsave-error
+### 13.2. `stop-writes-on-bgsave-error`
 
-Redis có cấu hình `stop-writes-on-bgsave-error` liên quan việc **từ chối những write gây thay đổi dataset** khi RDB snapshot không thành công trong những điều kiện phù hợp. Đây là một biện pháp tránh hệ thống tiếp tục ghi mà không có độ bền kỳ vọng, nhưng không áp dụng như nhau cho mọi cấu hình AOF/RDB.
+Redis has the `stop-writes-on-bgsave-error` setting governing **rejecting writes that modify the dataset** when RDB snapshots fail under applicable conditions. This prevents the system from continuing to accept writes without expected durability, though it does not apply identically across all AOF/RDB configurations.
 
-Đừng tắt tùy chọn này chỉ để API báo thành công trở lại khi disk bị lỗi mà chưa đánh giá hậu quả mất dữ liệu. Sửa nguyên nhân persistence và khôi phục monitoring/backup.
+Do not disable this option just to make APIs report success again while the disk is failing without evaluating data-loss consequences. Fix the persistence root cause and restore monitoring/backups.
 
-## 14. Memory cgroup và maxmemory phải có headroom
+## 14. Container Memory Cgroups and `maxmemory` Need Headroom
 
-Docker/Kubernetes có thể đặt giới hạn RAM ở cấp container; Redis có `maxmemory` ở cấp engine. Hai giới hạn **không giống nhau**.
+Docker/Kubernetes can set container-level RAM limits; Redis has engine-level `maxmemory`. The two limits **are not the same**.
 
 ```text
-Container memory limit  : ví dụ 1 GiB
-Redis maxmemory         : ví dụ 650 MiB
-Khoảng còn lại           : runtime, fragmentation, clients,
-                           replication buffers, fork/COW, hệ thống
+Container memory limit  : e.g., 1 GiB
+Redis maxmemory         : e.g., 650 MiB
+Remaining margin        : runtime, fragmentation, clients,
+                          replication buffers, fork/COW, system
 ```
 
-Các con số chỉ để minh họa, **không phải tỷ lệ mặc định khuyến nghị**. Headroom phải dựa trên dataset, snapshot frequency, write rate, client buffers, modules, kernel/cgroup metrics và thử tải.
+These numbers are illustrative only, **not a recommended default ratio**. Headroom must reflect dataset, snapshot frequency, write rate, client buffers, modules, kernel/cgroup metrics, and load tests.
 
-### 14.1. Redis eviction không cứu được mọi kiểu OOM
+### 14.1. Redis Eviction Cannot Save Against Every Kind of OOM
 
-`allkeys-lru` có thể thu hồi một số keys khi `maxmemory` bị áp lực, nhưng nó không làm **mọi RSS/process allocation** biến mất. Redis có thể bị OOM killer trong khi server vẫn áp dụng eviction policy, chẳng hạn do copy-on-write, buffers hoặc memory pressure khác.
+`allkeys-lru` can reclaim keys under `maxmemory` pressure, yet it does not eliminate **all RSS/process allocations**. Redis can still be killed by the OOM killer while applying its eviction policy—for example due to copy-on-write, buffers, or other memory pressure.
 
-### 14.2. Đo memory per node trong Cluster
+### 14.2. Measure Per-Node Memory in Cluster
 
-Một Redis Cluster có tổng RAM lớn nhưng một primary nóng vẫn có thể OOM. Storage/PVC và memory limits cũng **theo pod/node**, không cộng chung để tự động cứu một shard. Resharding cần kế hoạch, không thể chuyển slot để sửa sai khi node đã mất khả năng ghi mà không đánh giá topology.
+A Redis Cluster may have large total RAM, yet a single hot primary can still OOM. Storage/PVCs and memory limits are also **per pod/node**, not pooled to save one shard automatically. Resharding requires planning; you cannot simply shift slots to recover once a node can no longer write without evaluating topology.
 
-## 15. Vòng đời volume khác vòng đời container
+## 15. Volume Lifecycle Differs from Container Lifecycle
 
 ```mermaid
 flowchart TD
-    CREATE["Tạo volume / PVC"] --> ATTACH["Mount vào container/pod"]
-    ATTACH --> RUN["Redis chạy, lưu persistence"]
-    RUN --> STOP["Container dừng/recreate"]
-    STOP --> KEEP{"Volume vẫn được giữ?"}
-    KEEP -->|"Có"| ATTACH
-    KEEP -->|"Không"| LOSS["Dữ liệu ở volume có thể mất"]
-    RUN --> BK["Backup snapshot độc lập"]
-    BK --> STORE["Kho lưu/retention/restore test"]
-    STORE --> RECV["Khôi phục nếu volume bị mất/hỏng"]
+    CREATE["Create volume / PVC"] --> ATTACH["Mount to container/pod"]
+    ATTACH --> RUN["Redis runs, saves persistence"]
+    RUN --> STOP["Container stops/recreates"]
+    STOP --> KEEP{"Is volume retained?"}
+    KEEP -->|"Yes"| ATTACH
+    KEEP -->|"No"| LOSS["Data on volume may be lost"]
+    RUN --> BK["Independent snapshot backup"]
+    BK --> STORE["Storage / retention / restore test"]
+    STORE --> RECV["Recover if volume is lost/corrupted"]
 ```
 
-### 15.1. Các thao tác có tác động khác nhau
+### 15.1. Operations Have Different Effects
 
-- `docker restart`: tác động đến process/container, không mặc nhiên xóa named volume.
-- `docker rm`: xóa container, không mặc nhiên xóa named volume.
-- `docker volume rm`: thao tác xóa volume và dữ liệu tương ứng khi có hiệu lực.
-- `docker compose down -v`: có thể xóa named volumes được định nghĩa bởi project.
-- Xóa Pod Kubernetes: không mặc nhiên xóa PVC được quản lý riêng.
-- Xóa PVC Kubernetes: có thể dẫn đến **xóa PV/storage** tùy reclaim policy và storage provider.
-- Đổi StorageClass/volume type: không tự động chuyển dữ liệu cũ sang volume mới.
+- `docker restart`: affects the process/container; does not implicitly delete named volumes.
+- `docker rm`: removes the container; does not implicitly delete named volumes.
+- `docker volume rm`: deletes the volume and its data when permitted.
+- `docker compose down -v`: can delete named volumes defined by the project.
+- Deleting a Kubernetes Pod: does not implicitly delete independently managed PVCs.
+- Deleting a Kubernetes PVC: may lead to **deleting the PV/storage** depending on reclaim policy and storage provider.
+- Changing StorageClass/volume type: does not automatically migrate old data to a new volume.
 
-### 15.2. Tên tài nguyên rất quan trọng
+### 15.2. Resource Names Matter Greatly
 
-Compose project name và StatefulSet ordinal/name quyết định volume/PVC nào được mount. Một deployment có thể tình cờ chạy Redis với volume **mới trống** sau khi rename resource, dù volume cũ còn nằm đâu đó. Trước upgrade/rename, ghi lại identity và mapping cụ thể.
+Compose project names and StatefulSet ordinals/names determine which volume/PVC gets mounted. A deployment can accidentally start Redis with a **fresh empty volume** after renaming a resource, even though the old volume still sits elsewhere. Before upgrading/renaming, record exact identities and mappings.
 
-## 16. Nền tảng cho Kubernetes: PV, PVC, StorageClass
+## 16. Foundations for Kubernetes: PV, PVC, StorageClass
 
-Kubernetes có các lớp:
+Kubernetes has these layers:
 
-| Khái niệm | Vai trò | Chú ý |
+| Concept | Role | Notes |
 | --- | --- | --- |
-| `PersistentVolume` (PV) | Đối tượng đại diện tài nguyên storage | Có capacity, access mode, reclaim policy, node affinity |
-| `PersistentVolumeClaim` (PVC) | Yêu cầu cấp storage của workload | Bind tới PV/provision theo StorageClass |
-| `StorageClass` | Mô tả cơ chế provision/storage policy | Performance, zone, expansion, reclaim default tùy provider |
-| CSI driver | Tích hợp storage backend | Phải thử mount, snapshot, resize, permissions |
-| `volumeClaimTemplates` | Tạo PVC riêng cho từng ordinal của StatefulSet | Tên và retention policy quan trọng |
-| `VolumeSnapshot` | Snapshot qua CSI API khi được hỗ trợ | Không tự bảo đảm consistency/backup độc lập |
+| `PersistentVolume` (PV) | Object representing storage resource | Has capacity, access mode, reclaim policy, node affinity |
+| `PersistentVolumeClaim` (PVC) | Workload storage request | Binds to a PV or provisions via StorageClass |
+| `StorageClass` | Describes provisioning/storage policy | Performance, zone, expansion, reclaim defaults vary by provider |
+| CSI driver | Storage backend integration | Must test mount, snapshot, resize, and permissions |
+| `volumeClaimTemplates` | Creates separate PVC per StatefulSet ordinal | Naming and retention policy matter |
+| `VolumeSnapshot` | Snapshot via CSI API when supported | Does not guarantee application consistency/independent backup alone |
 
-### 16.1. ReadWriteOnce không có nghĩa chỉ một pod luôn luôn
+### 16.1. `ReadWriteOnce` Does Not Always Mean Strictly One Pod
 
-`ReadWriteOnce` (RWO) thường giới hạn việc mount read-write vào một **node**, nhưng không phải lúc nào cũng bảo đảm chỉ đúng một pod sử dụng volume. `ReadWriteOncePod` (khi supported) có semantics mạnh hơn về một pod độc quyền. Cần đánh giá CSI driver/version và Redis deployment để tránh **hai Redis processes cùng sửa một data directory**.
+`ReadWriteOnce` (RWO) normally restricts read-write mounting to a single **node**, not always guaranteeing strictly one pod uses the volume. `ReadWriteOncePod` (when supported) has stronger single-pod exclusivity semantics. Evaluate your CSI driver/version and Redis deployment to prevent **two Redis processes from mutating the same data directory**.
 
-### 16.2. PV reclaimPolicy và PVC retention là hai tầng
+### 16.2. PV `reclaimPolicy` and PVC Retention Are Two Layers
 
-- `persistentVolumeReclaimPolicy` như `Delete` hoặc `Retain` ảnh hưởng số phận volume backend sau khi PVC bị xóa/release.
-- StatefulSet có thể có `persistentVolumeClaimRetentionPolicy` theo phiên bản Kubernetes, chi phối việc xóa PVC của template khi StatefulSet xóa hoặc scale down.
-- Một policy `Retain` không tự giữ được data nếu admin xóa backend disk trực tiếp.
+- `persistentVolumeReclaimPolicy` such as `Delete` or `Retain` governs the backend volume's fate after a PVC is deleted/released.
+- StatefulSets can define `persistentVolumeClaimRetentionPolicy` depending on Kubernetes version, governing template PVC deletion when the StatefulSet is deleted or scaled down.
+- A `Retain` policy does not preserve data if an admin deletes the backend disk directly.
 
-Không suy “đã dùng StatefulSet thì PVC không bao giờ bị xóa”. Phải kiểm tra policy **trên môi trường thật**.
+Do not assume "using a StatefulSet means PVCs are never deleted." Verify policies **in the real environment**.
 
-## 17. StatefulSet thay vì Deployment khi Redis cần identity ổn định
+## 17. StatefulSet Instead of Deployment When Redis Needs Stable Identity
 
-Một Redis standalone có PVC vẫn có thể chạy bằng Deployment được thiết kế cẩn thận, nhưng StatefulSet thường thích hợp hơn khi cần:
+A standalone Redis with a PVC can still run via a carefully designed Deployment, yet StatefulSet is usually preferable when you need:
 
-- Tên pod ổn định theo ordinal.
-- Mỗi pod/ordinal có PVC riêng.
-- Thứ tự khởi tạo/xóa phù hợp với topology có state.
-- Liên kết DNS/service discovery với từng node.
-- Quy trình rescheduling kiểm soát volume attach/detach.
+- Stable pod names by ordinal.
+- Each pod/ordinal having its own PVC.
+- Ordered creation/deletion suited to stateful topologies.
+- DNS/service discovery bindings per node.
+- Controlled volume attach/detach workflows during rescheduling.
 
 ```text
-redis-0 --> data-redis-0 (PVC riêng)
-redis-1 --> data-redis-1 (PVC riêng)
-redis-2 --> data-redis-2 (PVC riêng)
+redis-0 --> data-redis-0 (dedicated PVC)
+redis-1 --> data-redis-1 (dedicated PVC)
+redis-2 --> data-redis-2 (dedicated PVC)
 ```
 
-**Đừng hiểu ba pods của một StatefulSet có nghĩa đã có Redis replication.** Redis replication, Sentinel, Cluster slot ownership, ACL/TLS và readiness phải được cấu hình riêng. Không chỉ tăng `replicas: 3` rồi cho cả ba process cùng đọc một thư mục hay tự coi chúng là một cluster.
+**Do not assume three pods in a StatefulSet mean Redis replication is active.** Redis replication, Sentinel, Cluster slot ownership, ACL/TLS, and readiness must be configured separately. Do not just raise `replicas: 3` and have three processes share one directory or treat them as a cluster.
 
-## 18. Tại sao không share một PVC ghi giữa nhiều Redis primaries?
+## 18. Why Not Share One Writable PVC Across Multiple Redis Primaries?
 
-Nếu Redis A và Redis B cùng ghi `dump.rdb`/AOF trong một thư mục, các tệp tạm, manifest và rename operations có thể tranh chấp. Redis **không** được thiết kế như một shared-disk database để hai primaries tự điều phối cùng data dir bằng RWX.
+If Redis A and Redis B both write `dump.rdb`/AOF in the same directory, temp files, manifests, and rename operations will collide. Redis is **not** designed as a shared-disk database where two primaries coordinate over one RWX data directory.
 
 ```text
-SAI:
+WRONG:
   Pod redis-A ---> RWX PVC /data <--- Pod redis-B
-  (cả hai redis-server ghi cùng các file persistence)
+  (both redis-server processes write the same persistence files)
 
-ĐÚNG VỀ NGUYÊN TẮC:
+CORRECT IN PRINCIPLE:
   Pod redis-A ---> PVC-A /data
   Pod redis-B ---> PVC-B /data
-  Redis replication/Cluster protocol quản lý sao chép/tính nhất quán
+  Redis replication/Cluster protocol manages copying/consistency
 ```
 
-Nếu cần nhiều replicas, mỗi Redis process phải có storage độc lập theo topology và replication protocol; đừng dùng cùng PVC như một cách “tiết kiệm” storage.
+If multiple replicas are needed, each Redis process must have independent storage per topology and replication protocol; never share one PVC to "save" storage.
 
-## 19. Mẫu ConfigMap, Service và StatefulSet có PVC
+## 19. Sample ConfigMap, Service, and StatefulSet with PVC
 
-Ví dụ dưới đây minh họa **một Redis standalone** chạy với PVC riêng và cấu hình từ ConfigMap. Không triển khai nguyên mẫu trên production: nó chưa có TLS/NetworkPolicy, lưu secret riêng, chính sách backup, HA và probe readiness theo nghiệp vụ.
+The example below illustrates **one standalone Redis** running with its own PVC and configuration from a ConfigMap. Do not deploy this verbatim to production: it omits TLS/NetworkPolicy, external secret management, backup policies, HA, and business readiness probes.
 
-**Điều kiện trước:** namespace đã tồn tại; có StorageClass mặc định hỗ trợ PVC; Secret tên `redis-deploy-002-acl` với key `users.acl` đã được tạo an toàn theo quy trình; image/UID/GID và quyền mount đã được kiểm tra trên cluster thử nghiệm.
+**Prerequisites:** the namespace exists; a default StorageClass supporting PVCs exists; a Secret named `redis-deploy-002-acl` with key `users.acl` has been securely created; image/UID/GID and mount permissions have been verified on a test cluster.
 
 ```yaml
 apiVersion: v1
@@ -754,56 +754,56 @@ spec:
             storage: 8Gi
 ```
 
-### 19.1. Đây là ví dụ cấu trúc, không phải cách bật Redis public
+### 19.1. This Is a Structural Example, Not How to Expose Redis Publicly
 
-`bind 0.0.0.0` cho Redis lắng nghe trong network namespace pod để Service có thể kết nối. Nó **không kiểm soát ai được truy cập Service**. Phải bổ sung Kubernetes NetworkPolicy, hạn chế nguồn pod/namespace, dùng TLS/mTLS theo kiến trúc, Redis ACL hợp lệ và service account RBAC. Không expose NodePort/LoadBalancer ra Internet cho Redis data port.
+`bind 0.0.0.0` lets Redis listen inside the pod's network namespace so the Service can reach it. It **does not control who can reach the Service**. You must add Kubernetes NetworkPolicies restricting source pods/namespaces, use TLS/mTLS per architecture, valid Redis ACLs, and service account RBAC. Never expose NodePort/LoadBalancer for the Redis data port to the Internet.
 
-### 19.2. Secret users.acl phải được quản lý riêng
+### 19.2. The `users.acl` Secret Must Be Managed Separately
 
-Định dạng ACL (chỉ minh họa, **không chứa password thật**):
+ACL format (illustrative only, **contains no real passwords**):
 
 ```text
 user default off
 user app on >REPLACE_WITH_STRONG_SECRET ~cache:* +ping +get +set +del +expire
 ```
 
-Trên môi trường thật, credential phải được tạo/lưu bằng secret manager hoặc Kubernetes Secret theo chính sách của tổ chức, không đặt plaintext trong ConfigMap hay Git repository. Khả năng ghi `ACL SAVE` khi ACL file được mount read-only không phù hợp; cập nhật ACL qua quy trình quản lý Secret/config và rollout có kiểm soát.
+In real environments, credentials must be generated/stored via a secret manager or Kubernetes Secret per organizational policy, never placed in plaintext inside ConfigMaps or Git repositories. Running `ACL SAVE` when the ACL file is mounted read-only is inappropriate; update ACLs through Secret/config management and controlled rollouts.
 
-### 19.3. Vì sao chọn TCP probes ở ví dụ?
+### 19.3. Why Choose TCP Probes in This Example?
 
-Để giữ manifest ngắn và không nhúng secret vào script probe, mẫu dùng TCP socket. Đây chỉ kiểm tra **listener**; không chứng minh Redis đã xác thực thành công, là primary, có quyền ghi hoặc có dữ liệu đúng. Với production, cần xây readiness/observability phù hợp ACL/TLS và mode Redis, tránh in password trong `exec` args/process list.
+To keep the manifest concise and avoid embedding secrets into probe scripts, the template uses TCP sockets. This checks only the **listener**; it does not prove Redis authenticated successfully, is primary, can write, or has valid data. For production, build readiness/observability matching ACL/TLS and Redis mode, avoiding printing passwords in `exec` args or process lists.
 
-### 19.4. Vì sao securityContext có thể không chạy ngay?
+### 19.4. Why Might `securityContext` Not Work Immediately?
 
-UID `10001` chỉ là ví dụ, image Redis đã chọn có thể có entrypoint/path behavior khác. `fsGroup`/`fsGroupChangePolicy` còn phụ thuộc CSI driver và mount semantics; PVC mới hoặc volumes đã có file cũ có thể gặp ownership mismatch. **Kiểm thử khởi động và việc tạo RDB/AOF** trước khi áp dụng. Với CSI không hỗ trợ đổi ownership theo cách mong muốn, cần provision volume đúng UID/GID hoặc init job được cấp quyền, không bật root vĩnh viễn một cách tùy tiện.
+UID `10001` is only an example; the chosen Redis image may have different entrypoint/path behaviors. `fsGroup`/`fsGroupChangePolicy` also depend on the CSI driver and mount semantics; new PVCs or volumes with pre-existing files can encounter ownership mismatches. **Test startup and RDB/AOF creation** before deploying. With CSI drivers that do not adjust ownership as desired, provision volumes with matching UID/GID or use an authorized init job rather than enabling root permanently.
 
-### 19.5. Cập nhật version và PVC retention
+### 19.5. Version Updates and PVC Retention
 
-Mẫu không định nghĩa `persistentVolumeClaimRetentionPolicy`; hành vi retention thực tế phải kiểm tra theo Kubernetes version, StatefulSet/policy và PV reclaimPolicy. Khi vận hành, pin image digest, chọn StorageClass rõ ràng và ghi lại mapping PVC/PV/zone trước rolling update.
+The sample does not define `persistentVolumeClaimRetentionPolicy`; actual retention behavior must be checked against your Kubernetes version, StatefulSet/policy, and PV reclaimPolicy. In operations, pin image digests, specify explicit StorageClasses, and record PVC/PV/zone mappings before rolling updates.
 
-## 20. fsGroup, supplemental groups và CSI drivers
+## 20. `fsGroup`, Supplemental Groups, and CSI Drivers
 
-Một lỗi triển khai thường gặp:
+A common deployment error:
 
 ```text
-StatefulSet pod bắt đầu với uid=10001
-PVC được mount /data nhưng owner root:root mode 0700
+StatefulSet pod starts with uid=10001
+PVC mounted at /data has owner root:root mode 0700
 Redis: Can't open /data/appendonlydir/... Permission denied
 ```
 
-### 20.1. fsGroup làm gì?
+### 20.1. What Does `fsGroup` Do?
 
-Trong Kubernetes, `fsGroup` chỉ định group dùng cho filesystem access của pod trên những volume/driver phù hợp. Kubernetes hoặc CSI có thể điều chỉnh quyền group của volume để process trong pod truy cập. Nhưng:
+In Kubernetes, `fsGroup` specifies the group used for pod filesystem access on supported volumes/drivers. Kubernetes or CSI can adjust volume group ownership so container processes can access it. However:
 
-- Không phải mọi loại volume/CSI đều hỗ trợ ownership management giống nhau.
-- Việc quét/chown/chgrp trên volume nhiều file có thể làm startup lâu.
-- `fsGroupChangePolicy: OnRootMismatch` có thể giảm một số thao tác khi quyền thư mục gốc đã đúng, nhưng không tự sửa mọi file sâu bên trong nếu trạng thái đã mâu thuẫn.
-- `runAsUser` xác định UID process; `runAsGroup` xác định primary GID; `fsGroup` có vai trò khác.
-- Driver có thể dùng chính sách `fsGroupPolicy` hoặc cơ chế mount groups riêng.
+- Not all volume types/CSIs handle ownership management identically.
+- Scanning/chown/chgrp across volumes with many files can slow down startup.
+- `fsGroupChangePolicy: OnRootMismatch` can skip extra work when root directory permissions match, yet does not fix deep nested files if state is inconsistent.
+- `runAsUser` sets the process UID; `runAsGroup` sets the primary GID; `fsGroup` serves a different role.
+- Drivers may apply their own `fsGroupPolicy` or mount-group mechanisms.
 
-### 20.2. Cách chẩn đoán
+### 20.2. How to Diagnose
 
-Trong pod lab có quyền phù hợp:
+In an authorized lab pod:
 
 ```bash
 kubectl describe pod redis-deploy-002-0
@@ -812,87 +812,87 @@ kubectl get pv
 kubectl logs redis-deploy-002-0
 ```
 
-Nếu image chứa công cụ:
+If the image includes utilities:
 
 ```bash
 kubectl exec redis-deploy-002-0 -- id
 kubectl exec redis-deploy-002-0 -- ls -ldn /data
 ```
 
-Đây là các lệnh **quan sát**, không đảm bảo tất cả được phép bởi RBAC hoặc pod image. Nếu `kubectl exec` không thể chạy shell/id, dùng debug pod có quyền được kiểm soát hoặc job staging; không tự chmod/chown toàn volume production.
+These are **observational** commands and may be restricted by RBAC or minimal pod images. If `kubectl exec` cannot run shell/`id`, use an authorized debug pod or staging job; never run blanket chmod/chown across production volumes.
 
-### 20.3. Init container chown có rủi ro gì?
+### 20.3. What Risks Do Root `initContainer` Chowns Carry?
 
-Một số triển khai dùng init container có quyền root để chỉnh owner của mount trước khi Redis start. Nếu volume rất lớn, đệ quy đổi owner có thể mất nhiều thời gian, tăng load và gây rủi ro quyền truy cập; Pod Security Admission có thể cấm root. Ưu tiên **provision quyền đúng từ đầu**, test CSI behavior và chỉ dùng migration/init job sau khi được phê duyệt.
+Some deployments use a privileged root init container to change mount ownership before Redis starts. If a volume is huge, recursive ownership changes take a long time, increase load, and introduce privilege risks; Pod Security Admission may also forbid root. Prefer **provisioning proper permissions from the start**, testing CSI behavior, and using migration/init jobs only with approval.
 
-## 21. PVC có thể còn nhưng pod không chạy
+## 21. PVC Exists Yet the Pod Fails to Run
 
-PVC tồn tại chưa đủ để mount thành công. Các trạng thái cần phân biệt:
+Having a PVC is not enough for a successful mount. Distinguish these states:
 
-| Tín hiệu | Khả năng |
+| Signal | Likely cause |
 | --- | --- |
-| `PVC Pending` | StorageClass/provisioner/capacity/zone binding chưa đáp ứng |
-| `Pod Pending` | Scheduler không tìm được node phù hợp với volume/node affinity/resource requests |
-| `ContainerCreating` kéo dài | Mount attach/detach, volume permissions, CSI driver |
-| `CrashLoopBackOff` | Redis startup fail: config/ACL/path/persistence/format/permissions |
-| `Multi-Attach error` | Volume đang gắn vào node khác hoặc attach chưa kết thúc |
-| `Read-only file system` | Mount backend hoặc option sai, snapshot mounted read-only |
-| `No space left on device` | Disk bytes/inodes/quota cạn |
-| Startup lâu | Redis đang load AOF/RDB lớn hoặc ownership adjustment |
+| `PVC Pending` | StorageClass/provisioner/capacity/zone binding unmet |
+| `Pod Pending` | Scheduler cannot find a node matching volume/node affinity/resource requests |
+| Prolonged `ContainerCreating` | Mount attach/detach, volume permissions, CSI driver |
+| `CrashLoopBackOff` | Redis startup failed: config/ACL/path/persistence/format/permissions |
+| `Multi-Attach error` | Volume still attached to another node or detach incomplete |
+| `Read-only file system` | Backend mount or wrong option, snapshot mounted read-only |
+| `No space left on device` | Disk bytes/inodes/quota exhausted |
+| Slow startup | Redis loading large AOF/RDB or adjusting ownership |
 
-### 21.1. Volume zone affinity
+### 21.1. Volume Zone Affinity
 
-Một block volume được provision trong availability zone A có thể không được attach vào node của zone B. StatefulSet có node/pod scheduling và storage affinity; không giả định Kubernetes có thể chuyển volume sang bất kỳ node/zone nào.
+A block volume provisioned in availability zone A may not attach to a node in zone B. StatefulSets involve node/pod scheduling and storage affinity; do not assume Kubernetes can move a volume to any arbitrary node/zone.
 
-### 21.2. Force delete pod không chữa lỗi lưu trữ
+### 21.2. Force-Deleting Pods Does Not Fix Storage Errors
 
-`kubectl delete pod --force --grace-period=0` có thể phá quá trình dừng đúng và dẫn đến hai node cùng tin còn process đang hoạt động nếu storage/cluster đang phân vùng. Không dùng như bước đầu khi PVC không attach; cần xác định node cũ thực sự không ghi, bảo đảm fencing và xử lý theo runbook storage.
+`kubectl delete pod --force --grace-period=0` can bypass proper termination and lead to two nodes believing their process still owns the volume if storage/cluster is partitioned. Never use it as a first step when a PVC fails to attach; confirm the old node has genuinely stopped writing, ensure fencing, and follow the storage runbook.
 
-## 22. Redis primary/replica trong Kubernetes: storage phải tách riêng
+## 22. Redis Primary/Replica in Kubernetes: Storage Must Be Isolated
 
-Một topology HA có primary và replicas thường cần mỗi Redis process một data directory/PVC độc lập:
+An HA topology with primary and replicas typically requires each Redis process to have its own independent data directory/PVC:
 
 ```mermaid
 flowchart TD
     APP["Java services"] --> P["Redis primary / PVC-P"]
     P -->|"Redis replication protocol"| R1["Replica 1 / PVC-R1"]
     P -->|"Redis replication protocol"| R2["Replica 2 / PVC-R2"]
-    S["Sentinel hoặc Cluster control plane"] --> P
+    S["Sentinel or Cluster control plane"] --> P
     S --> R1
     S --> R2
-    R1 -->|"Tạo RDB đã xác minh"| BK["Kho backup độc lập"]
+    R1 -->|"Creates verified RDB"| BK["Independent backup store"]
 ```
 
-PVC-P, PVC-R1 và PVC-R2 có thể cùng storage platform, nhưng phải là **các volume khác nhau** có quy tắc ownership/snapshot riêng. Phân bố vùng lỗi nếu yêu cầu HA, giám sát replication lag và storage performance.
+PVC-P, PVC-R1, and PVC-R2 can use the same storage platform, yet must be **distinct volumes** with separate ownership/snapshot rules. Spread across failure domains if HA is required, and monitor replication lag and storage performance.
 
-### 22.1. Volume không tự biến standalone thành Sentinel/Cluster
+### 22.1. Volumes Do Not Turn Standalone into Sentinel/Cluster
 
-Kubernetes sẽ cố đưa pod trở lại theo controller, nhưng nó không tự bầu Redis primary mới theo semantics Redis. Muốn auto failover cần Redis Sentinel/Cluster hoặc giải pháp operator/managed service đúng topology. Một Redis standalone với một PVC có thể cần nhiều phút attach ở node khác; đó là **restart/recovery**, không phải replication HA.
+Kubernetes attempts to restart pods per its controller, yet does not elect a new Redis primary according to Redis semantics. Automatic failover requires Redis Sentinel/Cluster or an operator/managed service with proper topology. A standalone Redis with one PVC may take minutes to reattach on another node; that is **restart/recovery**, not replication HA.
 
-### 22.2. Replica cùng storage platform chưa là backup
+### 22.2. Replicas on the Same Storage Platform Are Not Backups
 
-Nếu ứng dụng ghi sai hoặc xóa key, các thay đổi có thể được replicate sang tất cả replicas. PVC của replica không giữ recovery point cũ. Backup cần **snapshot có mốc, lưu ngoài failure domain, retention và restore test**.
+If an application writes bad data or deletes keys, those changes replicate to all replicas. Replica PVCs do not retain older recovery points. Backups need **point-in-time snapshots stored outside the failure domain, retention, and restore tests**.
 
-### 22.3. Sentinel cũng cần quản lý config/writable paths
+### 22.3. Sentinel Also Needs Config/Writable Path Management
 
-Sentinel có state/config và cơ chế cập nhật file config trong vận hành. Không mount Sentinel configuration chỉ đọc một cách máy móc nếu phiên bản/kiến trúc cần nó tự ghi trạng thái. Hãy phân biệt **Redis dataset persistence** với **Sentinel config state**, bảo vệ cả hai nhưng không chia sẻ cùng thư mục dữ liệu với primary.
+Sentinel maintains state/config and rewrites its config file during operation. Do not blindly mount Sentinel configuration read-only if your version/architecture requires it to persist state. Separate **Redis dataset persistence** from **Sentinel config state**, protecting both without sharing the primary's data directory.
 
-## 23. Redis Cluster: PVC theo node và hash slots
+## 23. Redis Cluster: Per-Node PVCs and Hash Slots
 
-Redis Cluster có nhiều primaries, mỗi primary giữ các hash slots của nó. Storage cần tương ứng với **node identity, dataset shard và slot ownership**.
+Redis Cluster has multiple primaries, each holding a subset of hash slots. Storage must align with **node identity, dataset shard, and slot ownership**.
 
-- Không copy một PVC snapshot từ node A lên node B rồi cho cả hai dùng cùng Redis Cluster node identity.
-- Không khởi chạy hai Redis processes trên một thư mục cấu hình node/appendonly.
-- Migrate/reshard cần xem source/destination memory/disk và backlog của replicas.
-- Khi PVC A bị mất, backup của shard B không chứa dữ liệu shard A.
-- PVC snapshot từng node có thời điểm khác nhau: không mặc nhiên là một **global consistent snapshot**.
-- Backup Cluster cần đủ shards, topology manifest và kịch bản restore riêng.
+- Never copy a PVC snapshot from node A onto node B and run both with the same Redis Cluster node identity.
+- Never start two Redis processes against the same node/appendonly directory.
+- Migrations/resharding require checking source/destination memory/disk and replica backlogs.
+- If PVC A is lost, shard B's backup does not contain shard A's data.
+- Per-node PVC snapshots occur at slightly different times: they are not automatically a **global consistent snapshot**.
+- Cluster backups require all shards, a topology manifest, and a dedicated restore scenario.
 
-### 23.1. Đừng “mở nhiều replicas” bằng cách dùng chung volume
+### 23.1. Do Not "Scale Replicas" by Sharing One Volume
 
-Khi Redis Cluster node ID/slot config được lưu trên cùng volume và mount cho nhiều pods, các node có thể tạo xung đột identity/topology, dữ liệu và persistence files. Thiết kế đúng là **mỗi ordinal một PVC**, Redis replication/Cluster protocol quản lý dữ liệu giữa chúng.
+When Redis Cluster node ID/slot config is stored on a shared volume mounted across multiple pods, nodes will clash over identity/topology, data, and persistence files. The right design is **one PVC per ordinal**, letting Redis replication/Cluster protocol manage data across them.
 
-### 23.2. Cần kiểm tra sau storage migration
+### 23.2. Checks After Storage Migration
 
 ```bash
 redis-cli -c -p 7000 CLUSTER INFO
@@ -900,335 +900,334 @@ redis-cli -c -p 7000 CLUSTER SHARDS
 redis-cli -c -p 7000 INFO replication
 ```
 
-Port chỉ minh họa. Cần xác minh slot coverage, primary/replica relationships, Redis node identities, AOF/RDB trạng thái tốt và Java client routing; không chỉ xem đủ số pods Ready.
+The port is illustrative. Verify slot coverage, primary/replica relationships, Redis node identities, healthy AOF/RDB status, and Java client routing; do not just check that pods are Ready.
 
-## 24. Backup và VolumeSnapshot: hai phương thức phục hồi khác nhau
+## 24. Backups and `VolumeSnapshot`: Two Different Recovery Methods
 
-Một snapshot PVC/block volume là **ảnh chụp storage**; tính nhất quán của Redis dataset phụ thuộc driver, filesystem, trạng thái Redis và cách phối hợp lúc chụp. Redis RDB là **artifact logic của Redis** được tạo theo cơ chế Redis.
+A PVC/block volume snapshot is a **storage-level snapshot**; consistency of the Redis dataset depends on the driver, filesystem, Redis state, and coordination at capture time. A Redis RDB is a **logical Redis artifact** produced by Redis itself.
 
-| Cơ chế | Mức bảo đảm mặc định | Kiểm tra bổ sung |
+| Mechanism | Default guarantee | Additional checks |
 | --- | --- | --- |
-| RDB qua BGSAVE | Dataset snapshot của Redis process khi BGSAVE hoàn tất | Copy khỏi node, checksum, metadata, restore |
-| AOF files | Persistence log của Redis theo cấu hình | Nhất quán multi-part manifest/fsync/rewrite |
-| Kubernetes VolumeSnapshot | Ảnh chụp storage theo CSI | Application consistency, volume availability, portability, restore drill |
-| Copy live `/data` | Sao chép file theo thời điểm copy | Có thể thiếu tính nhất quán, không tự an toàn |
-| Backup immutable/offsite | Recovery point ngoài miền lỗi đã chọn | Credentials, retention, checksum, restore và RPO/RTO |
+| RDB via `BGSAVE` | Dataset snapshot of the Redis process when `BGSAVE` finishes | Copy off-node, checksum, metadata, restore |
+| AOF files | Redis persistence log per configuration | Multi-part manifest/fsync/rewrite consistency |
+| Kubernetes `VolumeSnapshot` | Storage snapshot via CSI | Application consistency, volume availability, portability, restore drill |
+| Copying live `/data` | File copy at time of copy | Can lack consistency; not inherently safe |
+| Immutable/offsite backup | Recovery point outside chosen failure domain | Credentials, retention, checksum, restore, and RPO/RTO |
 
-### 24.1. Vì sao VolumeSnapshot chưa phải backup độc lập?
+### 24.1. Why Is `VolumeSnapshot` Not Yet an Independent Backup?
 
-VolumeSnapshot có thể được lưu trên cùng storage backend/region hoặc chịu chung quyền xóa. Nếu backend mất hoặc account bị xâm nhập, snapshot cũng có thể mất. Muốn chống **host/AZ/region/account-wide failure**, cần thiết kế tách biệt phù hợp và kiểm tra khả năng phục hồi.
+A `VolumeSnapshot` may reside on the same storage backend/region or share deletion permissions. If the backend fails or an account is compromised, snapshots can be lost too. To survive **host/AZ/region/account-wide failures**, design proper isolation and verify recoverability.
 
-### 24.2. Restore không phải luôn copy RDB vào đang chạy
+### 24.2. Restoring Is Not Always Copying RDB Into a Running Instance
 
-Không thay `dump.rdb`/AOF của Redis process đang ghi bằng file từ backup rồi kỳ vọng server tự đọc ngay và an toàn. Quy trình thông thường là dựng instance **cô lập**, stop Redis có kiểm soát, khôi phục file hợp lệ đúng config/path, startup và kiểm tra dữ liệu trước khi cutover.
+Do not swap `dump.rdb`/AOF beneath a live writing Redis process expecting it to reload safely on the fly. Standard practice is provisioning an **isolated** instance, stopping Redis cleanly, restoring valid files to the configured path, starting up, and verifying data before cutover.
 
-### 24.3. Redis ACL không bảo vệ file backup
+### 24.3. Redis ACLs Do Not Protect Backup Files
 
-Nếu người vận hành có quyền đọc snapshot PVC hoặc object storage, họ có thể lấy nội dung Redis dù không có ACL `GET`. Phải bảo vệ volume/snapshot/backup bằng IAM, encryption, network controls và audit riêng.
+Anyone authorized to read PVC snapshots or object storage can read Redis contents without a Redis ACL `GET` grant. Protect volumes/snapshots/backups with separate IAM, encryption, network controls, and auditing.
 
-## 25. Vòng đời khi nâng cấp Redis image
+## 25. Lifecycle When Upgrading the Redis Image
 
-Quy trình rolling upgrade một workload Redis có state cần xét:
+Rolling upgrades for stateful Redis workloads must consider:
 
-1. Chọn Redis target version và xác minh khả năng đọc RDB/AOF, modules/functions, config/ACL và Java client.
-2. Tạo backup artifact độc lập đã verify/restore trước khi đổi image.
-3. Ghi lại PVC/PV mapping, Redis node identities, topology và failure domains.
-4. Kiểm tra memory/disk headroom trong AOF rewrite, RDB load và resync.
-5. Thiết kế thứ tự upgrade theo standalone, Sentinel hay Cluster mode.
-6. Đo time-to-ready, replication lag, error rate, p99 và failover behavior.
-7. Không cho hai Redis processes cùng mount một data dir để “giảm downtime”.
-8. Giữ plan rollback dựa trên **backup/version compatibility**, không chỉ pin image cũ.
+1. Select the target Redis version and verify compatibility with RDB/AOF, modules/functions, config/ACL, and Java clients.
+2. Create an independent verified/restorable backup artifact before changing the image.
+3. Record PVC/PV mappings, Redis node identities, topology, and failure domains.
+4. Check memory/disk headroom during AOF rewrites, RDB loads, and resyncs.
+5. Design upgrade order for standalone, Sentinel, or Cluster mode.
+6. Measure time-to-ready, replication lag, error rates, p99, and failover behavior.
+7. Never attach two Redis processes to one data dir to "reduce downtime."
+8. Keep a rollback plan grounded in **backup/version compatibility**, not just pinning the old image tag.
 
-### 25.1. Downgrade binary có thể không đọc file mới
+### 25.1. Binary Downgrades Might Not Read Newer Files
 
-Nếu image Redis mới ghi persistence format hoặc cấu trúc/module data không được binary cũ hỗ trợ, lệnh “đổi image về phiên bản cũ” **không bảo đảm phục hồi được**. Cần thử restore/rollback trên staging với dữ liệu tương đương trước khi quyết định.
+If a newer Redis image writes a persistence format or module/data structure unsupported by the older binary, "reverting the image tag" **does not guarantee recovery**. Test restore/rollback in staging with representative data beforehand.
 
-### 25.2. Không sửa trực tiếp image running
+### 25.2. Do Not Modify Running Containers In-Place
 
-Một container đang chạy không phải nơi duy trì thay đổi cấu hình bằng tay. Sử dụng declarative config, image digest và quy trình thay thế có kiểm soát. Mọi thay đổi thuộc config file/Secret/ACL phải có cách triển khai/rollback rõ ràng.
+A running container is not where manual config edits should persist. Use declarative configs, image digests, and controlled replacement workflows. Every change to configs/Secrets/ACLs must have clear rollout and rollback steps.
 
-## 26. Java Lettuce/Jedis: reconnect không bằng tính bền vững
+## 26. Java Lettuce/Jedis: Reconnecting Does Not Equal Durability
 
-Một Java service có thể kết nối lại Redis mới rất nhanh nhưng dữ liệu cache/state vẫn khác trước:
+A Java service may reconnect to a new Redis quickly while cache/state data still differs from before:
 
-- Nếu Redis nạp RDB cũ, một số key mới có thể mất.
-- Nếu AOF thiếu phần cuối sau crash, write đã ACK có thể chưa persist.
-- Nếu node được promote từ replica lag, Redis role thay đổi và state có thể thiếu write gần nhất.
-- Nếu dữ liệu cũ không tương thích serializer mới, `GET` có thể trả byte nhưng ứng dụng deserialize lỗi.
-- Nếu Redis Cluster node address/slot mapping thay đổi, client phải refresh topology.
+- If Redis loaded an older RDB, recent keys may be missing.
+- If the AOF lost its tail after a crash, ACKed writes may not be persisted.
+- If a lagging replica was promoted, Redis roles changed and recent writes may be missing.
+- If old data is incompatible with a new serializer, `GET` may return bytes that fail application deserialization.
+- If Redis Cluster node addresses/slot mappings changed, the client must refresh topology.
 
-### 26.1. Không retry mù với operation có side effect
+### 26.1. Do Not Blindly Retry Operations with Side Effects
 
 ```java
-// Pseudocode Java: không suy lệnh chưa chạy chỉ vì timeout.
+// Java pseudocode: do not assume a command did not run just because of a timeout.
 try {
     incrementStockReservationCounter();
 } catch (RedisConnectionException ex) {
-    // Outcome có thể UNKNOWN nếu command đã được gửi.
-    // Ghi operation ID và đối soát trước khi retry.
+    // Outcome may be UNKNOWN if the command was already sent.
+    // Record operation ID and reconcile before retrying.
     markOperationForReconciliation();
 }
 ```
 
-`RedisConnectionException` ở đây là tên minh họa theo API/Lettuce; exception cụ thể phụ thuộc client/phiên bản. Mục tiêu là tách **confirmed error** với **unknown outcome** sau disconnect.
+`RedisConnectionException` here is an illustrative Lettuce/API name; exact exceptions depend on client/version. The goal is separating **confirmed errors** from **unknown outcomes** after disconnection.
 
-### 26.2. Probe ứng dụng phải đo đúng nghiệp vụ
+### 26.2. Application Probes Must Measure Actual Business Health
 
-Một probe Java/HTTP có thể:
+A Java/HTTP probe can:
 
-- Kiểm tra Redis connectivity/auth/TLS.
-- Xác minh đúng primary/Cluster slot routing cho command write.
-- Đo cache hit/miss, serialization, Redis command p95/p99.
-- Kiểm tra replica read lag/consistency policy nếu đọc từ replica.
-- Giám sát health của Stream consumer/group và nhiệm vụ còn pending.
+- Check Redis connectivity/auth/TLS.
+- Verify proper primary/Cluster slot routing for writes.
+- Measure cache hit/miss, serialization, and Redis command p95/p99.
+- Check replica read lag/consistency policy if reading from replicas.
+- Monitor health of Stream consumers/groups and pending tasks.
 
-`PING=PONG` chỉ chứng minh một phần. Đừng viết health probe ghi key mỗi giây vào production mà không có lifecycle/TTL/cleanup phù hợp.
+`PING=PONG` proves only part of the picture. Do not write health probes that insert keys every second in production without proper lifecycle/TTL/cleanup.
 
-## 27. Metrics tối thiểu cho container có persistent Redis
+## 27. Minimum Metrics for Persistent Redis Containers
 
-| Nhóm | Metric/tín hiệu | Điều tra gì? |
+| Category | Metric/signal | What it investigates |
 | --- | --- | --- |
-| Container | Restarts, termination reason, exit code, OOMKilled | Vì sao Redis rời tiến trình? |
-| Volume | PVC bound, mount errors, attach/detach latency | Storage có sẵn sàng? |
-| Filesystem | Capacity used/free, inode usage, fs errors | Disk/inode có sắp đầy? |
-| I/O | fsync latency, disk IOPS/latency, throttling | Persistence có gây tail latency? |
-| Redis persistence | `rdb_last_bgsave_status`, `aof_last_write_status` | RDB/AOF có lỗi? |
-| Redis memory | `used_memory`, `used_memory_rss`, maxmemory | RAM/cgroup có dư cho COW? |
-| Redis replication | Link/lag/offset, full sync | Replica có theo kịp và sẵn sàng failover? |
-| Redis availability | Client connection/timeout/reconnect | Java có phục vụ được không? |
-| Backup | Last verified artifact, restore drill time, RPO | Có thể khôi phục nếu volume mất? |
-| Security | ACL/TLS failures, volume/snapshot IAM changes | Có thay đổi không được phép? |
+| Container | Restarts, termination reason, exit code, `OOMKilled` | Why did Redis exit? |
+| Volume | PVC bound, mount errors, attach/detach latency | Is storage available? |
+| Filesystem | Capacity used/free, inode usage, fs errors | Are disk/inodes nearly full? |
+| I/O | fsync latency, disk IOPS/latency, throttling | Is persistence causing tail latency? |
+| Redis persistence | `rdb_last_bgsave_status`, `aof_last_write_status` | Are RDB/AOF failing? |
+| Redis memory | `used_memory`, `used_memory_rss`, `maxmemory` | Does RAM/cgroup have headroom for COW? |
+| Redis replication | Link/lag/offset, full sync | Are replicas keeping up and ready for failover? |
+| Redis availability | Client connections/timeouts/reconnects | Can Java serve requests? |
+| Backup | Last verified artifact, restore drill time, RPO | Can we recover if the volume is lost? |
+| Security | ACL/TLS failures, volume/snapshot IAM changes | Were unauthorized changes made? |
 
-### 27.1. Cảnh báo theo kết quả, không chỉ tín hiệu đơn lẻ
+### 27.1. Alert on Outcomes, Not Isolated Signals
 
-`PVC Bound` không chứng minh Redis đã nạp AOF xong. `rdb_last_bgsave_status=ok` không chứng minh bản sao đã có trên storage ngoài node. `container restart count=0` không chứng minh dữ liệu đang được backup.
+`PVC Bound` does not prove Redis finished loading AOF. `rdb_last_bgsave_status=ok` does not prove a copy exists off-node. `container restart count=0` does not prove data is being backed up.
 
-Một cảnh báo đáng hành động thường kết hợp **persistence error + số write bị từ chối + disk headroom**, hoặc **replication link down + thiếu backup recoverable**.
+Actionable alerts combine signals like **persistence error + rejected writes + disk headroom**, or **replication link down + missing recoverable backup**.
 
-### 27.2. Đọc log với giới hạn bảo mật
+### 27.2. Read Logs Within Security Boundaries
 
-Log Redis có thể chứa đường dẫn config, tên client, address, command detail và đôi khi key-related metadata. Không dump ACL secrets, TLS keys hoặc toàn bộ `/data` vào hệ thống log không có quyền truy cập phù hợp.
+Redis logs can contain config paths, client names, addresses, command details, and sometimes key-related metadata. Never dump ACL secrets, TLS keys, or entire `/data` contents into logging systems lacking proper access controls.
 
-## 28. Runbook: Redis startup thất bại vì Permission denied
+## 28. Runbook: Redis Startup Fails Due to `Permission denied`
 
-**Triệu chứng:** Pod lặp CrashLoopBackOff; log nhắc `/data/appendonlydir`, `dump.rdb` hoặc lỗi không thể mở/rename file.
+**Symptom:** Pod loops in `CrashLoopBackOff`; logs mention `/data/appendonlydir`, `dump.rdb`, or failure to open/rename files.
 
-1. Ghi lại namespace/pod/ordinal/image digest/securityContext.
-2. Xác định PVC/PV đang gắn và mount path trong container.
-3. Đọc Redis config `dir`/`appenddirname`, log và quyền file/parent directories.
-4. Xác minh process UID/GID, `fsGroup`, CSI behavior, SELinux/AppArmor nếu có.
-5. Chọn cách sửa quyền **đúng owner/group** trên volume theo quy trình change control; không `chmod -R 777`.
-6. Nếu volume đang read-only, điều tra storage/backend trước khi remount hoặc ghi.
-7. Khởi động canary/staging cùng cấu hình, kiểm tra Redis tạo AOF/RDB mới.
-8. Kiểm tra file/persistence metrics và data readback sau rollout.
-9. Bảo toàn volume/copy nếu nghi artifact hỏng; không xóa PVC để pod Ready giả.
+1. Record namespace/pod/ordinal/image digest/securityContext.
+2. Identify attached PVC/PV and container mount path.
+3. Inspect Redis config `dir`/`appenddirname`, logs, and file/parent directory permissions.
+4. Verify process UID/GID, `fsGroup`, CSI behavior, and SELinux/AppArmor if present.
+5. Choose how to fix **exact owner/group** permissions on the volume under change control; never `chmod -R 777`.
+6. If the volume is read-only, investigate the storage/backend before remounting or writing.
+7. Start a canary/staging instance with identical config, verifying Redis creates new AOF/RDB files.
+8. Verify file/persistence metrics and data readback after rollout.
+9. Preserve the volume/copy if artifact corruption is suspected; never delete the PVC just to make the pod look Ready.
 
-**Không thực hiện:** đổi sang một `emptyDir` để bỏ lỗi rồi báo production đã phục hồi; khi đó Redis có thể chỉ chạy với **dataset mới rỗng**.
+**Do not:** switch to an `emptyDir` to silence the error and declare production recovered; Redis may simply be running with an **empty dataset**.
 
-## 29. Runbook: container restart nhưng mất dữ liệu
+## 29. Runbook: Container Restarts Yet Data Is Lost
 
-**Triệu chứng:** Redis trở lại trạng thái Ready/PONG, nhưng key/Stream quan trọng biến mất.
+**Symptom:** Redis returns Ready/PONG, yet critical keys/Streams are gone.
 
-1. Phân biệt **restart cùng container**, **recreate** và **Pod được reschedule**.
-2. Kiểm tra mounts thực tế: đúng named volume/PVC chưa, data dir khớp `CONFIG GET dir` chưa?
-3. Kiểm tra image/version/config có bật persistence không: `appendonly`, RDB `save` và logs startup.
-4. Kiểm tra volume mapping trước/sau: có đổi tên Compose project/StatefulSet/PVC không?
-5. Xem Redis load RDB/AOF nào, có lỗi/corruption và fallback không?
-6. Đánh giá write có thực sự được persist trước SIGTERM/SIGKILL/host failure không.
-7. Kiểm tra TTL expiration/eviction và liệu key bị `DEL` hợp lệ từ ứng dụng không.
-8. Nếu cần khôi phục, xác định backup recovery point và restore vào instance cô lập.
-9. Đối soát Java/DB/Streams và chọn rebuild/selective restore hoặc full recovery có phê duyệt.
-10. Thêm test regression cho lần recreate mới và cảnh báo missing backup/mount drift.
+1. Distinguish **same-container restart**, **recreate**, and **Pod rescheduling**.
+2. Inspect actual mounts: is the right named volume/PVC attached, and does `CONFIG GET dir` match?
+3. Check image/version/config persistence settings: `appendonly`, RDB `save`, and startup logs.
+4. Check volume mappings before/after: were Compose project/StatefulSet/PVC names changed?
+5. Check which RDB/AOF Redis loaded, and whether errors/corruption triggered fallbacks.
+6. Assess whether writes had actually persisted before SIGTERM/SIGKILL/host failure.
+7. Check TTL expiration/eviction and whether keys were legitimately removed via `DEL` by the app.
+8. If recovery is required, identify a backup recovery point and restore into an isolated instance.
+9. Reconcile Java/DB/Streams and choose rebuild/selective restore or approved full recovery.
+10. Add regression tests for container recreation and alerts for missing backups/mount drift.
 
-### 29.1. Không lấy PING làm bằng chứng dữ liệu đã trở lại
+### 29.1. Do Not Use `PING` as Proof Data Returned
 
-Một Redis mới trống vẫn trả PONG. Test nên bao gồm `TYPE`, `GET`, `HGETALL`, `XLEN` hoặc sample queries được thiết kế và so với kỳ vọng nghiệp vụ.
+A brand-new empty Redis still returns PONG. Tests must include `TYPE`, `GET`, `HGETALL`, `XLEN`, or designed sample queries checked against business expectations.
 
-## 30. Runbook: disk đầy hoặc AOF rewrite thất bại
+## 30. Runbook: Disk Full or AOF Rewrite Failure
 
-1. Đọc events của pod/volume, `INFO persistence` và logs.
-2. Xác định thiếu **bytes**, **inodes**, quota hay backend I/O errors.
-3. Kiểm tra kích thước AOF base/incremental/manifest và các file rewrite/tạm; không xóa thủ công file khi Redis đang dùng.
-4. Đánh giá Redis có từ chối write do RDB/AOF lỗi hay không, và tác động đến SLA.
-5. Xác định nguyên nhân dataset tăng: key cardinality, TTL thiếu, Streams retention, payload lớn, client buffers.
-6. Nếu StorageClass hỗ trợ expansion, lập kế hoạch tăng PVC có giám sát filesystem resize và capacity; không assume tất cả backends resize online.
-7. Nếu cần giảm dataset, chỉ xóa **namespace có quyền và kế hoạch rebuild**, không `FLUSHALL` để dọn disk.
-8. Nếu persistence corrupt, bảo toàn artifact/logs và dùng recovery procedure tương thích phiên bản.
-9. Xác minh `INFO persistence`, write success, replication và backup resume sau xử lý.
+1. Read pod/volume events, `INFO persistence`, and logs.
+2. Determine whether exhaustion is **bytes**, **inodes**, quotas, or backend I/O errors.
+3. Inspect sizes of AOF base/incremental/manifest and temporary/rewrite files; never manually delete files while Redis uses them.
+4. Assess whether Redis is rejecting writes due to RDB/AOF errors and the SLA impact.
+5. Identify why the dataset grew: key cardinality, missing TTLs, Streams retention, large payloads, client buffers.
+6. If the StorageClass supports expansion, plan PVC expansion while monitoring filesystem resize and capacity; do not assume all backends resize online.
+7. If dataset reduction is needed, delete only **authorized namespaces with a rebuild plan**—never run `FLUSHALL` to free disk.
+8. If persistence is corrupt, preserve artifacts/logs and use a version-compatible recovery procedure.
+9. Verify `INFO persistence`, write success, replication, and backup resumption afterward.
 
-### 30.1. Redis AOF rewrite có thể cần thêm disk
+### 30.1. Redis AOF Rewrite Can Require Extra Disk
 
-Ngay cả khi AOF hiện tại nhỏ hơn capacity, rewrite có thể tạo temporary/base files và tăng usage trong khi hoạt động. Capacity phải tính peak trong quá trình rewrite và retention của backup nội bộ nếu có.
+Even when the current AOF is smaller than capacity, rewrites create temporary/base files and raise disk usage while running. Capacity must account for peak rewrite space and any local backup retention.
 
-## 31. Runbook: PVC không attach được sau node failure
+## 31. Runbook: PVC Fails to Attach After Node Failure
 
-1. Đọc `kubectl describe pod`/`pvc` và CSI events; xác định node cũ/new node, zone affinity.
-2. Xác minh node cũ thực sự đã ngừng ghi và không còn Redis process đang giữ volume.
-3. Đối chiếu access mode RWO/ReadWriteOncePod và attach controller/driver trạng thái.
-4. Không force detach/delete khi có nguy cơ **hai writers**.
-5. Nếu volume không thể chuyển zone, chọn đường HA replica/restore từ backup thay vì ép scheduler.
-6. Dựng Redis trên volume được phép và kiểm tra persistence file, version, ownership.
-7. Kiểm tra role/slot/replication trước khi mở Java traffic.
-8. Ghi nhận thời gian service thực sự sẵn sàng để đo RTO, không lấy thời gian Pod Scheduled làm RTO.
+1. Read `kubectl describe pod`/`pvc` and CSI events; identify old/new nodes and zone affinity.
+2. Confirm the old node has genuinely stopped writing and no Redis process still holds the volume.
+3. Check RWO/`ReadWriteOncePod` access modes and attach controller/driver status.
+4. Never force-detach/delete when there is risk of **two writers**.
+5. If the volume cannot cross zones, use HA replica failover or restore from backup rather than forcing the scheduler.
+6. Bring up Redis on a permitted volume and verify persistence files, version, and ownership.
+7. Verify roles/slots/replication before opening Java traffic.
+8. Record when the service actually becomes ready to measure RTO, not when Pod Scheduled occurs.
 
-## 32. Runbook: rolling update bị kẹt ở startup
+## 32. Runbook: Rolling Update Stuck at Startup
 
-- Container crash vì image không còn đọc được RDB/AOF phiên bản trước?
-- `/data` bị đổi sang path khác và Redis startup với dataset trống?
-- `fsGroup` đang thay quyền quá lâu?
-- Startup probe thiếu ngân sách khi loading AOF lớn?
-- ACL Secret/ConfigMap không mount được hoặc định dạng sai?
-- Không đủ RAM để load dataset/copy-on-write?
-- PVC ở zone không có node hợp lệ?
-- Redis Sentinel/Cluster role/topology chưa sẵn sàng?
-- Java client đang dùng endpoint cũ hoặc TLS cert cũ?
+- Did the container crash because the image can no longer read prior-version RDB/AOF files?
+- Did `/data` move to another path, starting Redis with an empty dataset?
+- Is `fsGroup` taking too long changing permissions?
+- Does the startup probe lack enough budget to load a large AOF?
+- Did the ACL Secret/ConfigMap fail to mount or have invalid syntax?
+- Is RAM insufficient to load the dataset or handle copy-on-write?
+- Is the PVC in a zone with no eligible nodes?
+- Are Redis Sentinel/Cluster roles/topology unready?
+- Are Java clients holding stale endpoints or old TLS certs?
 
-**Quy trình:** đọc trạng thái/bằng chứng, tạm dừng rollout theo cơ chế controller, bảo toàn dữ liệu, thử image/config tương thích với volume trong staging, có recovery checkpoint và chỉ tiếp tục khi data/HA probes đạt. Không xóa StatefulSet/PVC để ép rollout thành công.
+**Procedure:** gather state/evidence, pause rollout via controller mechanisms, preserve data, test compatible image/config against the volume in staging, establish a recovery checkpoint, and proceed only when data/HA probes pass. Never delete the StatefulSet/PVC just to force a rollout through.
 
-## 33. Bảng quyết định: loại dữ liệu nào cần volume và backup?
+## 33. Decision Matrix: Which Data Needs Volumes and Backups?
 
-| Tình huống | Volume bền vững | Replica/HA | Backup độc lập |
+| Scenario | Persistent volume | Replica/HA | Independent backup |
 | --- | --- | --- | --- |
-| Cache tạm, có thể rebuild nhanh | Có thể không bắt buộc | Theo latency/availability SLO | Có thể không cần cache backup |
-| Cache warmup đắt, dữ liệu lớn | Có ích để warm-start | Tùy yêu cầu | Cân nhắc backup/restore để giảm chi phí |
-| Session xác thực | Cần xét TTL và yêu cầu bảo mật | Thường cần HA | Không nên hồi sinh session cũ mù |
-| Rate limiter/idempotency | Cần độ bền phù hợp correctness | Có thể cần | Nguồn đối soát quan trọng hơn chỉ backup |
-| Redis Streams nghiệp vụ | Cần retention/persistence rõ | Cần HA theo RTO | Có, nếu events không thể rebuild |
-| Inventory/state quan trọng | Persistence với RPO được định nghĩa | HA phù hợp | Backup/versioned + nguồn sự thật giao dịch |
-| Redis Cluster đa shard | PVC riêng per shard/node | Replicas theo topology | Backup đủ shard và manifest |
-| Stateless cache chỉ thử local | Có thể dùng container layer | Không | Không nếu mất dữ liệu được chấp nhận |
+| Temporary cache, fast rebuild | Optional | Per latency/availability SLO | Cache backup may be unnecessary |
+| Expensive cache warmup, large dataset | Useful for warm-start | Per requirements | Consider backup/restore to cut rebuild cost |
+| Auth sessions | Weigh TTL and security rules | Usually needs HA | Avoid blindly resurrecting old sessions |
+| Rate limiter/idempotency | Needs correctness-appropriate durability | May be needed | Reconciliation source matters more than backup alone |
+| Business Redis Streams | Needs clear retention/persistence | Needs HA per RTO | Yes, if events cannot be rebuilt |
+| Critical inventory/state | Persistence with defined RPO | Appropriate HA | Versioned backups + transactional source of truth |
+| Multi-shard Redis Cluster | Dedicated PVC per shard/node | Replicas per topology | Back up all shards and manifest |
+| Stateless local-only test cache | Container layer suffices | No | No, if data loss is acceptable |
 
-**Không có quy tắc “Redis phải luôn có PVC” áp dụng cho mọi cache**, cũng không có quy tắc “có PVC thì không cần backup”. Quyết định dựa trên **RPO, RTO, khả năng rebuild, giá trị dữ liệu và failure domains**.
+**There is no universal rule that "Redis must always have a PVC,"** nor "having a PVC eliminates backups." Base decisions on **RPO, RTO, rebuildability, data value, and failure domains**.
 
-## 34. Các hiểu nhầm phổ biến
+## 34. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Container restart luôn xóa dữ liệu.” | Restart cùng container có thể giữ writable layer, nhưng replace thì khác |
-| “Docker image chứa dataset mới nhất.” | Image chủ yếu chứa binary/config, không tự chứa writes runtime |
-| “Named volume là backup.” | Volume có thể mất/corrupt; backup cần recovery point độc lập |
-| “Đã mount /data thì Redis chắc chắn ghi vào đó.” | Phải kiểm tra `dir` và AOF directory thực |
-| “RDB/AOF lưu ra disk nghĩa mọi write đã bền.” | Phụ thuộc snapshot/fsync/crash model |
-| “appendfsync everysec đảm bảo tối đa chính xác 1 giây mất dữ liệu.” | Crash/storage stall có thể làm kết quả khác kỳ vọng |
-| “Copy một AOF file khi Redis đang chạy là đủ.” | Multi-part AOF và rewrite cần backup nhất quán |
-| “chmod 777 là giải pháp tốt cho Permission denied.” | Tạo lỗ hổng file/data; sửa owner, group, CSI, mount đúng |
-| “UID 999 đúng cho mọi Redis image.” | UID/GID phụ thuộc image/version/runtime |
-| “fsGroup tự sửa mọi filesystem permissions.” | Phụ thuộc driver và trạng thái volume |
-| “ReadWriteOnce nghĩa tuyệt đối một pod.” | Semantics thường theo node; xem ReadWriteOncePod |
-| “Hai Redis pods có thể ghi chung một PVC RWX.” | Không an toàn nếu cùng data dir |
-| “StatefulSet 3 replicas là Redis Cluster.” | Cần Redis replication/slot protocol cấu hình riêng |
-| “PVC Bound nghĩa Redis dữ liệu đã nạp xong.” | Bound chỉ nói storage claim đã liên kết |
-| “Pod Ready vì TCP probe nghĩa Redis primary nhận write.” | TCP không xác minh role/ACL/dataset |
-| “Có volume nên không cần graceful shutdown.” | Vẫn có dữ liệu chưa fsync/snapshot |
-| “SIGKILL tương đương SIGTERM.” | SIGKILL không cho tiến trình cleanup |
-| “CPU/RAM limit cũng chính là maxmemory.” | Cgroup và Redis memory accounting khác nhau |
-| “Eviction bảo đảm chống mọi container OOM.” | Fork/COW và buffers vẫn tiêu tốn RAM |
-| “docker compose down -v chỉ dọn container.” | Có thể xóa dữ liệu named volume |
-| “Xóa Pod Kubernetes sẽ xóa PVC.” | Không mặc định; phụ thuộc lifecycle và policies |
-| “Xóa PVC luôn chỉ xóa một Kubernetes object vô hại.” | PV reclaim policy có thể xóa storage backend |
-| “PV reclaim Retain nghĩa backup offsite có sẵn.” | Retain không tạo recovery point ngoài backend |
-| “VolumeSnapshot luôn application-consistent.” | Phụ thuộc CSI và phối hợp Redis |
-| “Replica có PVC riêng chính là backup.” | Delete/write lỗi cũng replicate |
-| “Cluster có 3 primary, backup 1 PVC đủ cả data.” | Cần đủ các shards và manifest |
-| “Rollback image sẽ đọc được mọi format AOF/RDB mới.” | Phải test downgrade compatibility |
-| “Redis PONG là hoàn thành restore.” | Cần kiểm tra key/value, TTL, Stream và ứng dụng |
-| “Tăng maxmemory bằng giới hạn container là an toàn.” | Không còn headroom cho RSS/overhead/COW |
-| “Bật readOnlyRootFilesystem nghĩa /data phải read-only.” | Có thể mount writable volume riêng tại /data |
+| "Container restart always deletes data." | Restarting the same container can keep the writable layer; replacement differs |
+| "The Docker image holds the latest dataset." | Images mainly hold binaries/configs, not runtime writes |
+| "A named volume is a backup." | Volumes can be lost/corrupted; backups need independent recovery points |
+| "Mounting `/data` guarantees Redis writes there." | Must verify `dir` and actual AOF directory |
+| "Saving RDB/AOF to disk means every write is durable." | Depends on snapshot/fsync/crash model |
+| "`appendfsync everysec` guarantees at most 1 second of data loss." | Crashes/storage stalls can yield different outcomes |
+| "Copying one AOF file while Redis runs is enough." | Multi-part AOF and rewrites require consistent backups |
+| "`chmod 777` is a good fix for `Permission denied`." | Exposes files/data; fix owner, group, CSI, and mount properly |
+| "UID 999 applies to every Redis image." | UID/GID depends on image/version/runtime |
+| "`fsGroup` fixes all filesystem permissions automatically." | Depends on driver and volume state |
+| "`ReadWriteOnce` strictly means one pod." | Semantics are usually per-node; see `ReadWriteOncePod` |
+| "Two Redis pods can share one RWX PVC for writes." | Unsafe if sharing a data directory |
+| "A 3-replica StatefulSet is a Redis Cluster." | Redis replication/slot protocols must be configured separately |
+| "`PVC Bound` means Redis finished loading data." | Bound only means the storage claim attached |
+| "Pod Ready via TCP probe means Redis primary accepts writes." | TCP does not verify role/ACL/dataset |
+| "Having a volume removes the need for graceful shutdown." | Un-fsynced/unsnapshotted writes still exist |
+| "`SIGKILL` equals `SIGTERM`." | `SIGKILL` skips process cleanup |
+| "Container CPU/RAM limits equal `maxmemory`." | Cgroup and Redis memory accounting differ |
+| "Eviction prevents all container OOMs." | Fork/COW and buffers still consume RAM |
+| "`docker compose down -v` only cleans containers." | Can delete named volume data |
+| "Deleting a Kubernetes Pod deletes its PVC." | Not by default; depends on lifecycle and policies |
+| "Deleting a PVC is just deleting a harmless Kubernetes object." | PV reclaim policy may delete backend storage |
+| "PV reclaim `Retain` means offsite backups exist." | `Retain` does not create recovery points outside the backend |
+| "`VolumeSnapshot` is always application-consistent." | Depends on CSI and Redis coordination |
+| "A replica with its own PVC is a backup." | Erroneous deletes/writes replicate too |
+| "For a 3-primary Cluster, backing up 1 PVC covers all data." | Need all shards and manifest |
+| "Image rollback reads any newer AOF/RDB format." | Must test downgrade compatibility |
+| "Redis `PONG` means restore succeeded." | Must check keys/values, TTL, Streams, and app |
+| "Setting `maxmemory` equal to container limit is safe." | Leaves no headroom for RSS/overhead/COW |
+| "Enabling `readOnlyRootFilesystem` means `/data` must be read-only." | Separate writable volumes can still mount at `/data` |
 
-## 35. Bài lab kiểm chứng tổng hợp
+## 35. Comprehensive Verification Lab
 
-Hãy dùng **Redis lab riêng** để trả lời các câu hỏi sau bằng bằng chứng:
+Use a **dedicated Redis lab** to answer these with evidence:
 
-1. Tạo named volume và Redis AOF, ghi một `SET`, một `HSET`, một `XADD`.
-2. Xem `CONFIG GET dir` và `INFO persistence` rồi đối chiếu mounts của container.
-3. Dừng container bằng `docker stop -t 60`, xóa container (không xóa volume), tạo lại cùng volume.
-4. Đọc lại key, Hash fields và Stream length; ghi nhận điều kiện nào được bảo toàn.
-5. Lặp lại bằng container **không gắn volume** và remove/recreate: điều gì khác?
-6. Thử mô hình bind mount chỉ trên thư mục host lab, ghi nhận UID/GID trước khi sửa quyền.
-7. Dựng một YAML StatefulSet giả lập với PVC, `fsGroup` và những nguồn cấu hình/Secret tách biệt.
-8. Giải thích vì sao TCP startup probe vẫn có thể PASS khi ACL user Java không ghi được.
-9. Đề xuất headroom RAM/disk cho RDB/AOF rewrite; nêu những metric cần đo để kiểm chứng.
-10. Thiết kế backup RDB độc lập và cách restore vào Redis lab cô lập, không overwrite production.
+1. Create a named volume and AOF Redis, writing one `SET`, one `HSET`, and one `XADD`.
+2. Inspect `CONFIG GET dir` and `INFO persistence` and match against container mounts.
+3. Stop with `docker stop -t 60`, remove container (keep volume), recreate with the same volume.
+4. Read back key, Hash fields, and Stream length; record what conditions preserved them.
+5. Repeat with a container **without a volume**, remove/recreate: what differs?
+6. Test bind mounting strictly on a lab host directory, recording UID/GID before fixing permissions.
+7. Draft a mock StatefulSet YAML with PVC, `fsGroup`, and separated ConfigMap/Secret sources.
+8. Explain why a TCP startup probe can PASS while the Java ACL user cannot write.
+9. Propose RAM/disk headroom for RDB/AOF rewrites; list metrics to verify it.
+10. Design an independent RDB backup and restore procedure into an isolated lab Redis without overwriting production.
 
-**Tiêu chí PASS:** câu trả lời chỉ rõ Redis version/image, các mount paths, mode persistence, dữ liệu trước/sau recreate, UID/GID, file/persistence status và các bước phục hồi thực tế. Không cần chạy thử lỗi destructive trên production để hoàn thành.
+**PASS criteria:** answers explicitly specify Redis version/image, mount paths, persistence mode, data before/after recreate, UID/GID, file/persistence status, and concrete recovery steps. Never run destructive failure tests on production to complete this.
 
-## 36. Câu hỏi ôn tập và bài tập thiết kế
+## 36. Review Questions and Design Exercises
 
-1. Phân biệt container image, writable layer và persistent volume theo vòng đời.
-2. Vì sao xóa rồi tạo container mới có thể làm mất dữ liệu dù `docker restart` giữ được?
-3. Cấu hình `dir` khác gì `dbfilename` và `appenddirname`?
-4. Redis chỉ bật RDB, vừa SET xong thì SIGKILL: tại sao key có thể mất dù volume còn?
-5. `appendfsync everysec` khác `appendfsync always` ở rủi ro và chi phí nào?
-6. Khi copy AOF trong Redis 7.x, vì sao phải xét manifest/base/incremental files?
-7. So sánh Docker named volume, bind mount và tmpfs.
-8. Một bind mount không tồn tại trên host tạo ra rủi ro gì?
-9. Tại sao kiểm tra mount và `CONFIG GET dir` phải làm cùng nhau?
-10. UID/GID khác nhau giữa host và Redis process dẫn tới lỗi gì?
-11. Vì sao quyền thư mục cha quan trọng khi Redis rename RDB/AOF?
-12. `chmod -R 777` tạo rủi ro nào cho backup và dữ liệu Redis?
-13. Khi nào rootless Docker khác `runAsNonRoot` trong Kubernetes?
-14. `fsGroup` được áp dụng theo những điều kiện nào và có giới hạn gì?
-15. Vì sao `fsGroupChangePolicy: OnRootMismatch` không luôn sửa mọi quyền bên trong?
-16. Khi nào init container chown có thể làm startup chậm?
-17. Vì sao `readOnlyRootFilesystem` vẫn có thể dùng cùng writable `/data`?
-18. `docker compose down -v` khác `docker compose down` thế nào?
-19. Redis container nhận SIGTERM như thế nào và vì sao PID1 quan trọng?
-20. SIGKILL hoặc node failure tác động RPO thế nào?
-21. Grace period 60 giây có bảo đảm Redis luôn lưu đủ mọi write không?
-22. Java client timeout khi `XADD` trong lúc restart có thể có outcome gì?
-23. Vì sao `PING` không chứng minh AOF đã khôi phục toàn bộ dataset?
-24. Startup probe khác readiness probe và liveness probe ra sao?
-25. Một TCP probe thành công có kiểm chứng Redis TLS/ACL không?
-26. `maxmemory` khác giới hạn RAM container/cgroup thế nào?
-27. Vì sao AOF rewrite/RDB BGSAVE có thể đẩy RSS hoặc disk usage vượt mức dự kiến?
-28. Khi volume báo full nhưng `df -h` còn chỗ, nên kiểm tra gì về inode/quota?
-29. `stop-writes-on-bgsave-error` tác động thế nào khi RDB lỗi?
-30. StatefulSet giúp gì hơn Deployment đối với Redis có state?
-31. `volumeClaimTemplates` và PVC theo ordinal có ý nghĩa gì?
-32. Phân biệt `ReadWriteOnce` và `ReadWriteOncePod`.
-33. Vì sao không gắn cùng PVC RWX cho hai Redis primaries?
-34. PV reclaimPolicy `Delete` và `Retain` khác nhau thế nào?
-35. Vì sao xóa PVC có thể làm mất disk thật, dù không xóa Pod?
-36. StorageClass/CSI ảnh hưởng volume attachment, snapshot và quyền tệp như thế nào?
-37. Pod chuyển sang zone khác nhưng PVC nằm zone cũ sẽ gặp gì?
-38. Redis Sentinel/Cluster có được tạo tự động chỉ bằng `replicas: 3` không?
-39. Vì sao một replica với PVC riêng vẫn chưa là backup?
-40. Redis Cluster cần những dữ liệu backup nào từ các shards?
-41. VolumeSnapshot có bảo đảm consistency của Redis application không?
-42. Nâng cấp image Redis cần kiểm tra tính tương thích nào với RDB/AOF?
-43. Vì sao rollback binary không chắc phục hồi được dataset?
-44. Một `CrashLoopBackOff` với Permission denied cần runbook kiểm tra những gì?
-45. Một pod Ready nhưng key biến mất sau rollout: hãy liệt kê ít nhất năm giả thuyết.
-46. Khi PVC bị Multi-Attach, tại sao không force detach/delete ngay?
-47. Đề xuất dashboard cho disk, inode, fsync latency, Redis persistence và pod restarts.
-48. Vì sao backup độc lập phải tách khỏi host/storage account hiện tại?
-49. Thiết kế kế hoạch migrate Redis standalone sang StatefulSet có RPO/RTO rõ ràng.
-50. Nêu acceptance criteria để tuyên bố “container được tạo lại nhưng Redis data vẫn khôi phục đúng”.
+1. Compare container image, writable layer, and persistent volume by lifecycle.
+2. Why can deleting and recreating a container lose data even though `docker restart` kept it?
+3. How does `dir` differ from `dbfilename` and `appenddirname`?
+4. Redis enables only RDB, runs `SET`, then gets `SIGKILL`: why can the key vanish despite the volume remaining?
+5. How does `appendfsync everysec` differ from `appendfsync always` in risk and cost?
+6. When copying AOF in Redis 7.x, why must manifest/base/incremental files be handled together?
+7. Compare Docker named volumes, bind mounts, and tmpfs.
+8. What risk arises when a host bind mount path does not exist?
+9. Why must mount inspection and `CONFIG GET dir` be checked together?
+10. What error results from UID/GID mismatch between host and Redis process?
+11. Why do parent directory permissions matter when Redis renames RDB/AOF files?
+12. What risks does `chmod -R 777` pose to backups and Redis data?
+13. When does rootless Docker differ from `runAsNonRoot` in Kubernetes?
+14. Under what conditions does `fsGroup` apply and what are its limits?
+15. Why might `fsGroupChangePolicy: OnRootMismatch` not fix all inner permissions?
+16. When can an init-container `chown` slow down startup?
+17. Why can `readOnlyRootFilesystem` still be paired with a writable `/data`?
+18. How does `docker compose down -v` differ from `docker compose down`?
+19. How does a Redis container receive `SIGTERM` and why does PID 1 matter?
+20. How do `SIGKILL` or node failures affect RPO?
+21. Does a 60-second grace period guarantee Redis flushes every write?
+22. What outcomes can a Java client observe if `XADD` times out during a restart?
+23. Why does `PING` not prove AOF restored the full dataset?
+24. How do startup, readiness, and liveness probes differ?
+25. Does a passing TCP probe verify Redis TLS/ACL?
+26. How does `maxmemory` differ from container/cgroup RAM limits?
+27. Why can AOF rewrite/RDB `BGSAVE` push RSS or disk usage beyond expectations?
+28. When a volume reports full yet `df -h` shows free space, what should you check regarding inodes/quotas?
+29. How does `stop-writes-on-bgsave-error` behave when RDB fails?
+30. What advantages does StatefulSet offer over Deployment for stateful Redis?
+31. What are `volumeClaimTemplates` and ordinal PVCs used for?
+32. Distinguish `ReadWriteOnce` from `ReadWriteOncePod`.
+33. Why should you not attach the same RWX PVC to two Redis primaries?
+34. How do PV `reclaimPolicy` values `Delete` and `Retain` differ?
+35. Why can deleting a PVC destroy physical disks even without deleting the Pod?
+36. How do StorageClass/CSI affect volume attachment, snapshots, and file permissions?
+37. What happens if a Pod moves to another zone while its PVC remains in the old zone?
+38. Are Redis Sentinel/Cluster created automatically just by setting `replicas: 3`?
+39. Why is a replica with its own PVC still not a backup?
+40. What backup data does Redis Cluster need across shards?
+41. Does `VolumeSnapshot` guarantee Redis application consistency?
+42. What RDB/AOF compatibility checks are needed before upgrading a Redis image?
+43. Why is binary rollback not guaranteed to restore a dataset?
+44. What should a runbook check on `CrashLoopBackOff` with `Permission denied`?
+45. A pod is Ready yet keys vanished after rollout: list at least five hypotheses.
+46. On PVC `Multi-Attach`, why should you not immediately force-detach/delete?
+47. Design a dashboard covering disk, inodes, fsync latency, Redis persistence, and pod restarts.
+48. Why must independent backups be isolated from the current host/storage account?
+49. Design a migration plan from standalone Redis to StatefulSet with explicit RPO/RTO.
+50. Define acceptance criteria to declare "container recreated yet Redis data properly restored."
 
-## 37. Checklist trước khi triển khai production
+## 37. Pre-Production Deployment Checklist
 
-- [ ] Đã phân loại dữ liệu Redis: cache có thể rebuild hay state không thể mất.
-- [ ] Có RPO/RTO rõ cho restart, host loss, failover và khôi phục từ backup.
-- [ ] `dir`, `appenddirname`, `dbfilename` trùng với thư mục được mount.
-- [ ] Cấu hình RDB/AOF và fsync policy đã kiểm thử với workload.
-- [ ] Không dùng writable layer hoặc `emptyDir` cho dữ liệu bắt buộc phải bền.
-- [ ] Named volume/PVC identity được quản lý ổn định qua recreate/upgrade.
-- [ ] Không chia sẻ một writable data dir cho nhiều Redis processes.
-- [ ] UID/GID/group/SELinux/CSI permission được xác minh trên thực tế.
-- [ ] Không dựa vào `chmod 777` để xử lý mount permission.
-- [ ] Có startup/readiness/liveness probes phù hợp và timeout có kiểm soát.
-- [ ] Graceful termination và PID1 signaling được kiểm thử với dataset lớn.
-- [ ] `maxmemory` chừa headroom cho Redis RSS, buffers và fork/COW.
-- [ ] PVC capacity, inode, storage IOPS và disk latency có monitoring/alert.
-- [ ] PV/PVC reclaim/retention policies được đọc và ghi vào runbook.
-- [ ] StatefulSet/PVC scheduling phù hợp node/zone affinity và storage backend.
-- [ ] Redis Sentinel/Cluster/replication được cấu hình riêng, không dựa vào replicas count.
-- [ ] TLS, ACL, Secrets và network isolation áp dụng theo security policy.
-- [ ] Backup ngoài failure domain hiện tại và restore drill đã PASS.
-- [ ] Đã kiểm chứng Redis image/version và RDB/AOF compatibility trước upgrade.
-- [ ] Có runbook khi volume missing, Permission denied, disk full, crash và rollback.
-- [ ] Có test dữ liệu sau container recreate bằng key/value/TTL/Streams và Java API.
-- [ ] Không có lệnh `down -v`, xóa PVC hay force delete trong automation cleanup production thiếu phê duyệt.
+- [ ] Classified Redis data: rebuildable cache vs. non-losable state.
+- [ ] Defined RPO/RTO for restarts, host loss, failover, and backup restore.
+- [ ] `dir`, `appenddirname`, and `dbfilename` match the mounted directory.
+- [ ] RDB/AOF settings and fsync policy tested under workload.
+- [ ] Writable layer or `emptyDir` not used for mandatory durable data.
+- [ ] Named volume/PVC identity managed consistently across recreate/upgrade.
+- [ ] No writable data dir shared among multiple Redis processes.
+- [ ] UID/GID/group/SELinux/CSI permissions verified in practice.
+- [ ] Not relying on `chmod 777` to resolve mount permissions.
+- [ ] Suitable startup/readiness/liveness probes with controlled timeouts.
+- [ ] Graceful termination and PID 1 signaling tested on large datasets.
+- [ ] `maxmemory` leaves headroom for Redis RSS, buffers, and fork/COW.
+- [ ] PVC capacity, inodes, storage IOPS, and disk latency monitored/alerted.
+- [ ] PV/PVC reclaim/retention policies reviewed and documented in runbooks.
+- [ ] StatefulSet/PVC scheduling aligned with node/zone affinity and storage backend.
+- [ ] Redis Sentinel/Cluster/replication configured explicitly, not inferred from replica count.
+- [ ] TLS, ACL, Secrets, and network isolation enforced per security policy.
+- [ ] Off-failure-domain backups and restore drills PASSED.
+- [ ] Redis image/version and RDB/AOF compatibility verified before upgrade.
+- [ ] Runbooks exist for missing volume, Permission denied, disk full, crash, and rollback.
+- [ ] Post-recreate data verification tests cover keys/values/TTL/Streams and Java APIs.
+- [ ] No `down -v`, PVC deletions, or force deletes in unapproved production cleanup automation.
 
-**Ghi nhớ:** Container chỉ là **môi trường chạy Redis**, không phải đơn vị bảo đảm độ bền của dữ liệu. Named volume, bind mount hoặc PVC giữ **tệp RDB/AOF ngoài vòng đời container**, nhưng chỉ hữu ích khi Redis thực sự ghi đúng `dir`, có quyền UID/GID, còn dung lượng/I/O và đã persist thay đổi theo RPO cho phép. `fsGroup`, StatefulSet và PV reclaim policies phải được kiểm chứng với CSI/version; **mỗi Redis node cần data directory riêng**. Khi SIGTERM, crash, OOM kill hoặc rolling update, cần kế hoạch graceful shutdown, startup/readiness theo nghiệp vụ, Java reconnect và xử lý outcome UNKNOWN. Volume không thay replica/HA và càng không thay **backup độc lập có restore test**. Thành công của triển khai được đo bằng **khả năng đọc lại dữ liệu đúng sau recreate/failover cùng thời gian phục hồi chấp nhận được**, không chỉ Pod Running hay Redis PONG.
-
+**Takeaway:** A container is merely **a runtime environment for Redis**, not a unit guaranteeing data durability. Named volumes, bind mounts, or PVCs preserve **RDB/AOF files outside the container lifecycle**, yet are only useful when Redis actually writes to the right `dir`, holds proper UID/GID permissions, has disk/I/O headroom, and has persisted changes within allowed RPO. `fsGroup`, StatefulSets, and PV reclaim policies must be verified against your CSI/version; **each Redis node needs its own data directory**. Across SIGTERM, crashes, OOM kills, or rolling updates, plan for graceful shutdown, business-aligned startup/readiness, Java reconnects, and `UNKNOWN` outcomes. Volumes do not replace replicas/HA and never replace **independent backups with restore tests**. Deployment success is measured by **correctly reading back data after recreate/failover within acceptable recovery time**, not just Pod Running or Redis PONG.

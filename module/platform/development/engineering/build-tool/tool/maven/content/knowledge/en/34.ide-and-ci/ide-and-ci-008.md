@@ -1,55 +1,55 @@
-# Phân biệt cache tải thư viện với artifact cần bàn giao trong Maven, IDE và CI
+# Distinguishing Dependency Download Caches from Deliverable Artifacts in Maven, IDE, and CI
 
-> **Build Tool Maven · IDE và CI**  
-> Phạm vi thực hành: Maven 3.9.x, Java 17, Maven Compiler Plugin 3.14.1, Surefire Plugin 3.6.1, JAR Plugin 3.5.1 và JUnit Jupiter 5.11.4. Bài giải thích vì sao **Maven local repository cache**, **thư mục `target/`**, **CI cache**, **CI build artifact** và **Maven artifact repository** không phải cùng một khái niệm; hướng dẫn cách tạo, kiểm tra, lưu và bàn giao đúng file để job khác có thể tiếp tục mà không phụ thuộc bộ cache riêng của developer hoặc runner.
+> **Build Tool Maven · IDE and CI**  
+> Practice scope: Maven 3.9.x, Java 17, Maven Compiler Plugin 3.14.1, Surefire Plugin 3.6.1, JAR Plugin 3.5.1, and JUnit Jupiter 5.11.4. This lesson explains why the **Maven local repository cache**, **the `target/` directory**, **CI cache**, **CI build artifact**, and **Maven artifact repository** are not the same concept; and guides you on how to create, inspect, store, and hand off the exact files so downstream jobs can proceed without depending on a developer's or runner's private cache.
 
-## 1. Bài toán thực tế: “Máy tôi chạy được, nhưng job sau không thấy JAR”
+## 1. Real-World Problem: "Works on My Machine, Yet the Next Job Can't Find the JAR"
 
-Giả sử developer chạy:
+Suppose a developer runs:
 
 ```bash
 mvn -B clean verify
 ```
 
-và nhận:
+and gets:
 
 ```text
 BUILD SUCCESS
 ```
 
-IDE đang dùng JUnit, Maven đã tải nhiều thư viện, file JAR nằm dưới `target/`. Sau đó một job triển khai ở runner khác báo:
+The IDE uses JUnit, Maven downloaded several libraries, and the JAR sits under `target/`. Later, a deployment job on another runner fails with:
 
 ```text
 File not found: handoff-demo-1.0.0.jar
 ```
 
-Có thể build không sai. Vấn đề là **đã nhầm dữ liệu hỗ trợ build với sản phẩm cần bàn giao**:
+The build itself might not be broken. The problem is **confusing build-support data with the deliverable artifact**:
 
-- Máy developer đã có dependency trong `~/.m2/repository`.
-- Job build có JAR trong `target/`.
-- Job triển khai chạy ở **workspace khác**.
-- CI cache có thể chứa dependencies nhưng **không hứa chứa JAR đã QA**.
-- Nếu không upload/download artifact hoặc publish vào repository được kiểm soát, **file cần bàn giao không tự đến job kế tiếp**.
+- The developer's machine had dependencies in `~/.m2/repository`.
+- The build job produced the JAR in `target/`.
+- The deployment job ran in a **different workspace**.
+- A CI cache may hold dependencies, yet **makes no promise to hold the QA-verified JAR**.
+- Without uploading/downloading workflow artifacts or publishing to a controlled repository, **deliverable files do not automatically reach the next job**.
 
-**Quy tắc nền tảng:**
+**Foundational rule:**
 
-> **Cache là tối ưu hiệu năng, có thể mất và có thể tái tạo. Artifact bàn giao là kết quả cụ thể của một lần build, phải được đặt tên, lưu giữ, chuyển giao và kiểm tra tính toàn vẹn theo hợp đồng.**
+> **A cache is a performance optimization that can be lost and regenerated. A deliverable artifact is the concrete output of a build run that must be named, stored, transferred, and integrity-checked by contract.**
 
-Một cache hit có thể giảm thời gian download; nó **không thay thế** việc tạo JAR, chạy tests và bảo đảm job sau nhận đúng JAR đã được kiểm thử.
+A cache hit cuts download time; it **does not replace** building the JAR, running tests, and guaranteeing the downstream job receives the exact tested JAR.
 
-## 2. Năm loại “nơi chứa file” cần phân biệt
+## 2. Five Types of "File Storage" to Distinguish
 
-| Loại | Nơi thường gặp | Chứa gì? | Mục đích | Có được coi là bản bàn giao? |
+| Type | Typical location | Contents | Purpose | Deliverable? |
 | --- | --- | --- | --- | --- |
-| Maven local repository | `~/.m2/repository` hoặc `-Dmaven.repo.local=...` | Dependency JAR/POM, plugins, metadata, artifacts `mvn install` cục bộ | Tái sử dụng input cho Maven Resolver | **Không mặc định** |
-| Project build output | `target/` | `.class`, test XML, JAR/WAR, resources, generated files | Sản phẩm và trung gian của lần build trong workspace | **Chỉ sau khi chọn đúng output và lưu riêng** |
-| CI dependency cache | Cache store của GitHub/GitLab/runner | Các thư viện/plugins tải về và file đắt để tái tạo | Tăng tốc nhiều lần CI | **Không** |
-| CI workflow/job artifact | Artifact store gắn CI run/job | JAR đã build, test reports, checksum, logs được chọn | Chuyển giữa jobs, tải để kiểm tra, giữ evidence | **Có, theo retention và quyền truy cập** |
-| Maven artifact repository | Maven Central/Nexus/Artifactory/GitLab registry hoặc repo nội bộ | GAV-versioned JAR/POM, classifiers, metadata | Publish/distribute release cho consumers | **Có, theo chính sách version/immutability** |
+| Maven local repository | `~/.m2/repository` or `-Dmaven.repo.local=...` | Dependency JAR/POMs, plugins, metadata, locally `mvn install`ed artifacts | Reusable inputs for Maven Resolver | **Not by default** |
+| Project build output | `target/` | `.class`, test XMLs, JAR/WAR, resources, generated files | Build outputs and intermediates in current workspace | **Only after selecting the right output and storing separately** |
+| CI dependency cache | GitHub/GitLab/runner cache store | Downloaded libraries/plugins and expensive-to-rebuild intermediates | Speeds up multiple CI runs | **No** |
+| CI workflow/job artifact | Artifact store tied to CI run/job | Built JAR, test reports, checksums, selected logs | Inter-job handoff, inspection downloads, retaining evidence | **Yes, per retention and access controls** |
+| Maven artifact repository | Maven Central/Nexus/Artifactory/GitLab registry or internal repo | GAV-versioned JAR/POM, classifiers, metadata | Publish/distribute releases to consumers | **Yes, per versioning/immutability policy** |
 
-**Đặc biệt:** `target/` không phải **CI artifact store**. Nó chỉ là một thư mục trên filesystem của job hiện tại. CI chỉ biết cần giữ file nào khi workflow có lệnh upload artifact phù hợp.
+**Specifically:** `target/` is not a **CI artifact store**. It is merely a directory on the current job's filesystem. CI only preserves files when the workflow executes an explicit artifact upload step.
 
-### 2.1. Sơ đồ luồng dữ liệu
+### 2.1. Data Flow Diagram
 
 ```text
              Project source + pom.xml
@@ -71,7 +71,7 @@ Một cache hit có thể giảm thời gian download; nó **không thay thế**
   build intermediates                 final output
   .class, generated, temp            handoff-demo-1.0.0.jar
         |                                  |
-        |                             chọn + kiểm tra
+        |                             select + verify
         |                                  |
         |                                  v
         |                      handoff/JAR + POM + reports
@@ -87,14 +87,14 @@ Một cache hit có thể giảm thời gian download; nó **không thay thế**
         |                                  |
         |                    Maven repository/registry
         |
-        +--> không coi toàn bộ target là release package
+        +--> never treat all of target/ as a release package
 ```
 
-**Không nhất thiết phải dùng cả CI artifacts lẫn Maven repository cho mọi dự án.** Pipeline PR có thể chỉ cần CI artifact để review; thư viện dùng chung nên publish Maven GAV vào registry; ứng dụng triển khai có thể chuyển JAR qua kho artifact immutable rồi đưa vào image. Quan trọng là **điểm bàn giao và cách xác nhận bytes**.
+**Not every project needs both CI artifacts and a Maven repository.** A PR pipeline might only need CI artifacts for review; shared libraries should publish Maven GAVs to a registry; deployable applications might pass a JAR through an immutable artifact store into a container image. What matters is **the handoff point and byte verification**.
 
-## 3. Maven local repository: cache cho thư viện, plugins và metadata
+## 3. Maven Local Repository: Cache for Libraries, Plugins, and Metadata
 
-Theo Maven Settings Reference, local repository mặc định thường là:
+Per the Maven Settings Reference, the default local repository is typically:
 
 ```text
 Linux/macOS:
@@ -104,17 +104,17 @@ Windows:
   %USERPROFILE%\.m2\repository
 ```
 
-Có thể thay bằng `settings.xml` hoặc CLI:
+It can be overridden via `settings.xml` or the CLI:
 
 ```bash
 mvn -Dmaven.repo.local=/tmp/maven-cache-lab clean verify
 ```
 
-Ví dụ đường dẫn `/tmp/...` dành cho hệ Unix; trên Windows cần đường dẫn hợp lệ tương ứng.
+The `/tmp/...` example path applies to Unix systems; use a valid equivalent path on Windows.
 
-### 3.1. Cấu trúc thường thấy
+### 3.1. Typical Layout
 
-Sau khi resolve JUnit Jupiter hoặc Maven plugins, cache có thể chứa:
+After resolving JUnit Jupiter or Maven plugins, the cache may contain:
 
 ```text
 ~/.m2/repository/
@@ -125,16 +125,16 @@ Sau khi resolve JUnit Jupiter hoặc Maven plugins, cache có thể chứa:
 │   └── maven-compiler-plugin-3.14.1.jar
 ├── org/apache/maven/plugins/maven-surefire-plugin/3.6.1/
 │   └── maven-surefire-plugin-3.6.1.jar
-└── ... metadata, checksums và dependencies liên quan
+└── ... related metadata, checksums, and dependencies
 ```
 
-Đây là **cây minh họa**, không phải danh sách đảm bảo đầy đủ; Maven có thể lưu thêm `.lastUpdated`, `_remote.repositories`, `maven-metadata-...xml`, POMs của dependencies bắc cầu, plugin dependencies và dữ liệu bookkeeping khác. Khi một artifact chưa được tải, những file tương ứng có thể chưa tồn tại.
+This is an **illustrative tree**, not an exhaustive guarantee; Maven also stores `.lastUpdated`, `_remote.repositories`, `maven-metadata-...xml`, transitive dependency POMs, plugin dependencies, and bookkeeping files. Before an artifact is downloaded, those files do not exist.
 
-Một **local repository** còn có thể chứa artifacts **do chính dự án cài vào bằng `mvn install`**. Vì vậy tên “local repository” chính xác hơn “folder chỉ chứa thư viện tải về”.
+A **local repository** can also store artifacts **installed by the project itself via `mvn install`**. Hence "local repository" is more accurate than "downloaded libraries folder."
 
-### 3.2. Vai trò của local cache trong vòng đời Maven
+### 3.2. Role of the Local Cache in the Maven Lifecycle
 
-Khi Maven cần:
+When Maven needs:
 
 ```xml
 <dependency>
@@ -145,53 +145,53 @@ Khi Maven cần:
 </dependency>
 ```
 
-nó sẽ tra local repository và các repository remote/mirror theo rules resolution. Nếu đã có artifact hợp lệ trong local repository, Maven có thể **tránh tải lại**. Khi metadata cần cập nhật, SNAPSHOT hoặc policy khác có thể khiến nó liên hệ remote.
+it consults the local repository and remote/mirror repositories per resolution rules. If a valid artifact already resides locally, Maven **skips re-downloading**. Metadata updates, `SNAPSHOT`s, or other policies may still contact remotes.
 
-Trong ví dụ của bài, JUnit là **test input**; nó không tự được đóng vào main JAR chỉ vì có mặt trong Maven cache. Một project có `junit-jupiter` không phải ứng dụng runtime luôn cần JUnit.
+In this lesson's example, JUnit is a **test input**; it is not bundled into the main JAR simply by existing in the Maven cache. Having `junit-jupiter` in the project does not mean the runtime app needs JUnit.
 
-### 3.3. Cache không có bảo đảm về “mới nhất” hay “đúng release”
+### 3.3. Caching Guarantees Neither "Latest" Nor "Right Release"
 
-Có những tình huống:
+Common scenarios:
 
-- Máy A đã tải SNAPSHOT ngày hôm trước, máy B tải snapshot mới.
-- Hai runners có metadata range khác nhau.
-- Mirror/repository manager thay artifact hoặc upstream.
-- Local repository có artifact tự `install` từ project riêng.
-- Cache bị xóa do disk cleanup/retention/quota.
-- Plugin chưa cache khiến offline build fail.
-- Cache bị chiếm dụng hoặc bị poison trong workflow trust boundary yếu.
+- Machine A downloaded a `SNAPSHOT` yesterday while Machine B fetches today's snapshot.
+- Two runners hold different metadata ranges.
+- A mirror/repository manager swapped an artifact or upstream.
+- A local repository contains a locally `install`ed artifact from another project.
+- A cache was evicted due to disk cleanup, retention, or quota limits.
+- An uncached plugin causes an offline build to fail.
+- A cache was compromised or poisoned across a weak workflow trust boundary.
 
-Từ đó, **cache hit không phải một bước QA**. CI vẫn cần xây code, chạy tests, kiểm tra dependencies và tạo release output đúng version.
+Consequently, **a cache hit is not a QA step**. CI must still build the code, run tests, verify dependencies, and produce a properly versioned release output.
 
-### 3.4. `mvn -o` và `mvn -U`
+### 3.4. `mvn -o` and `mvn -U`
 
 ```bash
 mvn -o clean verify
 mvn -U clean verify
 ```
 
-- `-o` bật offline mode: Maven không truy cập remote, chỉ dùng local repository đã có. Build có thể fail nếu thiếu dependency/plugin/metadata.
-- `-U` yêu cầu Maven kiểm tra lại cập nhật cho một số loại metadata/SNAPSHOT; nó không “khóa” versions hay bảo đảm reproducibility.
+- `-o` enables offline mode: Maven does not contact remotes and relies solely on the existing local repository. The build fails if any dependency, plugin, or metadata is missing.
+- `-U` forces Maven to check for updates to certain metadata and `SNAPSHOT`s; it does not "lock" versions or guarantee reproducibility.
 
-**Offline không phải lockfile.** Cache hai máy có thể khác, nên hai máy offline có thể cho kết quả khác nhau. **Refresh cũng không phải verification:** nó có thể khiến snapshot/range resolution thay đổi.
+**Offline mode is not a lockfile.** Two machines' caches can differ, so two offline runs can yield different results. **Refreshing is not verification either:** it can cause snapshot or range resolutions to shift.
 
-### 3.5. `dependency:go-offline` có ích nhưng không thay artifact bàn giao
+### 3.5. `dependency:go-offline` Helps Yet Does Not Replace Deliverable Artifacts
 
-Maven Dependency Plugin 3.11.0 có goal:
+Maven Dependency Plugin 3.11.0 provides:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:go-offline
 ```
 
-Mục đích là pre-resolve project dependencies, plugins và report dependencies để chuẩn bị cho offline builds. Nó **không** đóng gói ứng dụng thành JAR và **không** upload JAR sang job khác.
+Its goal is pre-resolving project dependencies, plugins, and reporting dependencies for offline builds. It **does not** package the application into a JAR and **does not** upload a JAR to another job.
 
-Trong các project có plugin/generator/profile riêng, vẫn nên kiểm tra thực tế `mvn -o clean verify` trong môi trường thử nghiệm vì có thể còn input chỉ được yêu cầu ở một execution không được prefetch như mong đợi.
+In projects with custom plugins, generators, or profiles, still test `mvn -o clean verify` in a test environment because some executions request inputs not prefetched by default.
 
-**Không đưa toàn bộ `~/.m2` vào artifact phát hành** chỉ vì `go-offline` đã tải xong. Cache có thể rất lớn, chứa các phiên bản không liên quan và metadata không có ý nghĩa với người tiêu thụ JAR.
+**Never bundle all of `~/.m2` into a release artifact** just because `go-offline` populated it. The cache can be huge and contain irrelevant versions and metadata meaningless to JAR consumers.
 
-## 4. `target/`: đầu ra cục bộ của build, không phải một package bàn giao hoàn chỉnh
+## 4. `target/`: Local Build Output, Not a Complete Handoff Package
 
-Với project Maven chuẩn, output folder thường có:
+In a standard Maven project, the output directory typically holds:
 
 ```text
 target/
@@ -204,137 +204,137 @@ target/
 └── handoff-demo-1.0.0.jar
 ```
 
-Cây có thể khác theo packaging, plugins, active profiles và phases được chạy. Không có `surefire-reports` nếu chưa chạy tests; không có JAR nếu chưa đi tới phase package trong một project đóng gói JAR.
+The tree varies by packaging, plugins, active profiles, and executed phases. There is no `surefire-reports` if tests haven't run, and no JAR if packaging hasn't executed in a JAR project.
 
-### 4.1. Phân biệt build intermediates và sản phẩm cuối
+### 4.1. Build Intermediates vs. Final Outputs
 
-| Đường dẫn | Bản chất | Có nên bàn giao? |
+| Path | Nature | Should be handed off? |
 | --- | --- | --- |
-| `target/classes/` | Classes/resources sau biên dịch | Thường **không** nếu phát hành JAR |
-| `target/test-classes/` | Compiled test classes | Không đưa vào production package mặc định |
-| `target/surefire-reports/` | XML/text unit-test results | Có thể **đính kèm evidence**, không phải runtime artifact |
-| `target/generated-sources/` | Generated source code | Chỉ bàn giao khi contract yêu cầu |
-| `target/maven-status/` | Compiler/build bookkeeping | Không |
-| `target/handoff-demo-1.0.0.jar` | Packaged application JAR | Có, sau tests/QA và kiểm tra |
-| `target/*-sources.jar` | Classified source artifact nếu plugin tạo | Có nếu library release policy yêu cầu |
-| `target/*-javadoc.jar` | API docs artifact nếu plugin tạo | Có nếu release policy yêu cầu |
-| `target/*.war` | WAR deployment package nếu packaging WAR | Có, theo ứng dụng |
-| `target/site/` | Website/report HTML nếu Site lifecycle chạy | Có nếu cần publish site, không phải JAR runtime |
+| `target/classes/` | Compiled classes/resources | Usually **no** when delivering a JAR |
+| `target/test-classes/` | Compiled test classes | Never include in production packages by default |
+| `target/surefire-reports/` | XML/text unit-test results | Can **attach as evidence**, not a runtime artifact |
+| `target/generated-sources/` | Generated source code | Hand off only if a contract requires it |
+| `target/maven-status/` | Compiler/build bookkeeping | No |
+| `target/handoff-demo-1.0.0.jar` | Packaged application JAR | Yes, after tests/QA and inspection |
+| `target/*-sources.jar` | Classified source artifact if generated | Yes if library release policy requires it |
+| `target/*-javadoc.jar` | API docs artifact if generated | Yes if release policy requires it |
+| `target/*.war` | WAR deployment package if WAR packaging | Yes, per application |
+| `target/site/` | HTML site/reports if Site lifecycle ran | Yes if publishing site, not JAR runtime |
 
-**Không kết luận `target` luôn có đúng một JAR.** Project có classifier, shade/assembly hoặc multi-module có thể tạo nhiều file. Cần biết file nào là **final artifact** và file nào chỉ là intermediate/original.
+**Do not assume `target` always holds exactly one JAR.** Projects with classifiers, shade/assembly plugins, or multi-module layouts produce multiple files. Know which file is the **final artifact** and which are intermediate or original unshaded files.
 
-### 4.2. `mvn clean` xóa gì?
+### 4.2. What Does `mvn clean` Delete?
 
-Maven Clean Plugin theo default xóa project build output directory, thường là:
+By default, Maven Clean Plugin deletes the project build output directory, usually:
 
 ```text
 target/
 ```
 
-Nó **không tự xóa** local repository `~/.m2/repository` và **không xóa** CI artifact đã được upload lên storage riêng.
+It **does not automatically delete** the `~/.m2/repository` local repository and **does not delete** CI artifacts already uploaded to remote CI storage.
 
-Nhờ vậy người học có thể chạy `mvn clean verify` để tạo output sạch mà vẫn reuse dependency/plugin downloads trong local repository.
+Thus learners can run `mvn clean verify` for clean outputs while reusing downloaded dependencies and plugins in the local repository.
 
-Một ví dụ về ba kết quả khác nhau:
+Illustration of three distinct scopes:
 
 ```text
 mvn clean:
-  target/ bị xóa và sẽ được build lại
+  target/ is deleted and rebuilt
 
 ~/.m2/repository:
-  vẫn còn dependency/plugin caches đã có
+  retains existing dependency/plugin caches
 
 CI artifact archive:
-  vẫn ở storage CI nếu chưa hết retention/chưa bị xóa
+  remains in CI storage until retention expiry or deletion
 ```
 
-### 4.3. Vì sao `target/` không tự đi qua jobs?
+### 4.3. Why Doesn't `target/` Automatically Persist Across Jobs?
 
-GitHub-hosted runners và nhiều GitLab runners có workspace riêng cho từng job. Khi job build kết thúc, **đừng giả định filesystem còn được giữ cho job sau**.
+GitHub-hosted runners and many GitLab runners allocate an isolated workspace per job. Once the build job finishes, **never assume the filesystem persists for the next job**.
 
-Ngay cả với self-hosted runner dùng lại ổ đĩa, không nên lấy workspace persistence tình cờ làm contract, vì gây stale outputs, race conditions và khó audit. Hãy **upload artifact** hoặc publish package theo cơ chế được hỗ trợ.
+Even on self-hosted runners reusing disks, never treat accidental workspace persistence as a contract—it introduces stale outputs, race conditions, and weak auditability. Always **upload artifacts** or publish packages through supported mechanisms.
 
-## 5. CI cache và CI artifact: cùng lưu file, khác hợp đồng
+## 5. CI Cache and CI Artifacts: Both Store Files, Different Contracts
 
-Theo GitHub Actions và GitLab CI chính thức:
+Per official GitHub Actions and GitLab CI documentation:
 
-- **Cache:** dùng để tái sử dụng files tốn thời gian để tải/tính lại, cải thiện tốc độ. Cache có thể bị miss, bị evict, không có, hoặc nằm ở namespace khác.
-- **Artifact:** dùng để lưu **output của một job** để tải sau khi job kết thúc, chia sẻ giữa jobs/stages hoặc dùng làm evidence.
+- **Cache:** reuses files expensive to download or recompute for speed. A cache can miss, be evicted, be absent, or live in another namespace.
+- **Artifact:** stores **a job's outputs** for download after completion, inter-job/stage sharing, or evidence retention.
 
-### 5.1. So sánh tập trung
+### 5.1. Focused Comparison
 
-| Tiêu chí | Cache | CI Artifact |
+| Criterion | Cache | CI Artifact |
 | --- | --- | --- |
-| Nguồn chính | Downloaded dependencies/plugins hoặc intermediate có thể tái sinh | Build output/report/evidence |
-| Mục đích | Performance | Handoff, review, retention |
-| Tồn tại | Best effort theo key, quota, policy | Theo job/run và retention cấu hình |
-| Định danh | Cache key và cache namespace | Workflow/job/run, artifact name/ID |
-| Khi mất | Thường tải/tạo lại, build vẫn phải chạy | Job sau có thể **không đủ input**, nên fail |
-| Khi quá cũ | Dùng sai dependency hoặc incremental state | Có nguy cơ triển khai nhầm bản nếu không check run/digest |
-| Bảo mật | Có nguy cơ cache poisoning/secret leakage | Phải giới hạn download, retention, nội dung nhạy cảm |
-| Job sau dùng để deploy | **Không dùng làm nguồn chứng cứ release** | Có thể dùng nếu hash/approval được verify |
-| Nên đưa `~/.m2` vào? | Thường có, theo policy | Không |
-| Nên đưa final JAR vào? | Không mặc định | **Có** |
-| Có phải Maven repository GAV? | Không | Không, trừ khi publish riêng |
+| Primary source | Downloaded dependencies/plugins or regenerable intermediates | Build outputs/reports/evidence |
+| Purpose | Performance | Handoff, review, retention |
+| Persistence | Best effort per key, quota, policy | Bound to job/run and configured retention |
+| Identity | Cache key and cache namespace | Workflow/job/run, artifact name/ID |
+| On miss | Re-downloaded/rebuilt; build still proceeds | Downstream job **lacks inputs** and fails |
+| When stale | Wrong dependency or incremental state | Risk of deploying wrong build if run/digest unchecked |
+| Security | Cache poisoning / secret leakage risks | Must restrict downloads, retention, sensitive contents |
+| Downstream deploy | **Never use as release proof** | Usable if hash/approval verified |
+| Put `~/.m2` in it? | Commonly yes, per policy | No |
+| Put final JAR in it? | Not by default | **Yes** |
+| Is it a Maven GAV repository? | No | No, unless separately published |
 
-**Lưu ý:** một số CI caching features cho phép cache intermediate build outputs. Về mặt tính năng vẫn hợp lệ để tăng tốc, nhưng **không biến cache thành bản bàn giao release**. Một cache entry được restore không thay yêu cầu QA lại code hiện tại.
+**Note:** some CI caching tools permit caching intermediate build outputs. While valid for speedups, **never turn a cache into a release handoff**. Restoring a cache entry never replaces running QA on the current code.
 
-### 5.2. Cache miss là bình thường; artifact miss là lỗi bàn giao
+### 5.2. A Cache Miss Is Normal; an Artifact Miss Is a Handoff Failure
 
-Kịch bản:
+Scenario:
 
 ```text
-Job build, lần #101:
-  Cache miss -> tải JUnit/plugin -> compile/test -> tạo JAR -> upload artifact
+Build job, run #101:
+  Cache miss -> download JUnit/plugins -> compile/test -> build JAR -> upload artifact
 
-Job build, lần #102:
-  Cache hit  -> bớt tải JUnit/plugin -> compile/test -> tạo JAR -> upload artifact
+Build job, run #102:
+  Cache hit  -> skip downloading JUnit/plugins -> compile/test -> build JAR -> upload artifact
 
-Job handoff, lần #102:
-  Download artifact của chính lần #102 -> verify SHA-256 -> chạy JAR
+Handoff job, run #102:
+  Download artifact from run #102 -> verify SHA-256 -> run JAR
 ```
 
-Khi cache miss, pipeline phải vẫn làm việc nếu remote repository và policy cho phép. Nếu job handoff không tải được **artifact của lần #102**, pipeline nên fail thay vì lục cache để tìm một file có tên tương tự.
+On a cache miss, the pipeline must still work provided remote repositories and policies allow it. If the handoff job cannot download **run #102's artifact**, the pipeline must fail rather than rummaging through a cache for a similarly named file.
 
-### 5.3. Đừng cache cùng path với artifact output
+### 5.3. Never Cache the Same Path as Artifact Output
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 Cache path: target/
 Artifact path: target/
 ```
 
-Một cache từ run trước có thể restore stale JAR; một artifact mới có thể overwrite, và quá trình restore khác nhau theo nền tảng. GitLab docs cảnh báo cache và artifacts cùng path có thể chồng lấn vì cache thường được restore trước artifacts.
+A cache from a prior run can restore a stale JAR; a fresh artifact can overwrite it; and restore ordering varies by platform. GitLab docs explicitly warn that caching and artifacting the same path causes overlaps because caches typically restore before artifacts.
 
-**Chính sách dễ kiểm soát hơn:**
+**Cleaner policy:**
 
 ```text
 Cache:      Maven local repo (.m2/repository)
 Build:      mvn clean verify
-Artifact:   chỉ JAR + POM + test report/checksum cần bàn giao
+Artifact:   only handoff JAR + POM + test report/checksum
 ```
 
-Nếu muốn cache compiler intermediates để tăng tốc, cần cache key/staleness policy riêng và vẫn bắt buộc QA final output; không trộn chúng với release artifacts.
+If you want to cache compiler intermediates for speed, keep separate cache keys/staleness policies and still mandate QA on final outputs; never mix them with release artifacts.
 
-## 6. Hợp đồng bàn giao tối thiểu: “file nào, từ run nào, đúng bytes nào?”
+## 6. Minimum Handoff Contract: "Which File, Which Run, Which Exact Bytes?"
 
-Một **handoff manifest** cho Java JAR nên trả lời:
+A **handoff manifest** for a Java JAR should answer:
 
-1. **Tên artifact:** ví dụ `handoff-demo-1.0.0.jar`.
+1. **Artifact filename:** e.g., `handoff-demo-1.0.0.jar`.
 2. **Maven coordinates:** `org.example:handoff-demo:jar:1.0.0`.
-3. **Nguồn:** repository, commit SHA/tag đã checkout.
-4. **CI run:** workflow/job/build ID, URL và builder identity.
-5. **Quality:** lệnh test, test count, failures/errors/skipped và policy gates.
-6. **SHA-256:** digest tính trên **final JAR bytes** sau packaging.
-7. **POM:** bản POM được dùng/published; version và dependencies.
-8. **Retention:** lưu bao lâu, ai được download, artifact có thể hết hạn không.
-9. **Đích:** job tiếp theo, staging repository hoặc registry nào nhận file.
-10. **Approval/provenance:** chữ ký, attestation hoặc release approval khi cần.
+3. **Source:** repository, checked-out commit SHA/tag.
+4. **CI run:** workflow/job/build ID, URL, and builder identity.
+5. **Quality:** test command, test count, failures/errors/skipped, and policy gates.
+6. **SHA-256:** digest computed on the **final JAR bytes** after packaging.
+7. **POM:** the POM used/published; version and dependencies.
+8. **Retention:** how long kept, who can download, whether it expires.
+9. **Destination:** next job, staging repository, or target registry.
+10. **Approval/provenance:** signatures, attestations, or release approvals as required.
 
-Không phải mọi PR build cần đầy đủ chữ ký và SBOM; nhưng **final filename + build run identity + test status + digest** là nền tảng mạnh để tránh nhầm bản.
+Not every PR build needs full signatures and an SBOM; however, **final filename + build run identity + test status + digest** is a solid foundation to avoid shipping the wrong file.
 
-### 6.1. Bộ file bàn giao gợi ý
+### 6.1. Recommended Handoff Bundle
 
 ```text
 handoff/
@@ -344,29 +344,29 @@ handoff/
 └── handoff-demo-1.0.0.jar.sha256
 ```
 
-Đây là **bộ file mẫu**, không phải thứ Maven tự tạo toàn bộ. `pom.xml` được copy vào thư mục bàn giao; checksum được tạo bằng CLI; test XML do Surefire sinh.
+This is a **sample bundle**, not something Maven creates automatically in full. `pom.xml` is copied into the handoff folder; the checksum is generated via CLI; the test XML comes from Surefire.
 
-Nếu bàn giao **Maven library** với sources/Javadoc classifiers hoặc một WAR/container image, hợp đồng phải thay theo loại artifact. Không hardcode `*.jar` nếu sản phẩm thực là `*.war`, `.zip`, Docker image digest hay POM-only module.
+When handing off a **Maven library** with sources/Javadoc classifiers, a WAR, or a container image, adapt the contract to the artifact type. Never hardcode `*.jar` if the deliverable is `*.war`, `.zip`, a Docker image digest, or a POM-only module.
 
-### 6.2. Tính SHA-256 trên JAR chứ không phải ZIP wrapper của CI
+### 6.2. Compute SHA-256 on the JAR, Not the CI's ZIP Wrapper
 
-GitHub/GitLab có thể nén artifact bundle thành một archive để lưu/tải. Archive bytes, metadata, nén và entry ordering **không nhất thiết giống bytes file JAR bên trong**.
+GitHub/GitLab may compress artifact bundles into an archive for storage/download. Archive bytes, metadata, compression, and entry ordering **need not match the inner JAR bytes**.
 
-Cách kiểm chứng tốt:
+Sound verification:
 
 ```text
-SHA-256(final JAR được tạo ở build job)
+SHA-256(final JAR produced in build job)
                  ==
-SHA-256(JAR sau khi download artifact ở job sau)
+SHA-256(JAR after downloading artifact in downstream job)
 ```
 
-Nếu cần verify chữ ký, kiểm chứng **đúng file JAR/POM** sau khi tải và trusted key/provenance policy, không chỉ tin archive tên đẹp.
+When verifying signatures, check the **actual JAR/POM files** after downloading against trusted keys/provenance policies—do not trust a nicely named archive alone.
 
-## 7. Dự án Java 17 chạy được: cache JUnit nhưng bàn giao application JAR
+## 7. Runnable Java 17 Project: Caching JUnit While Handing Off the Application JAR
 
-Lab đơn giản cố ý có **test dependency JUnit** để Maven phải tải thư viện/plug-in, nhưng main application **không cần JUnit ở runtime**. Vì vậy có thể `java -jar` trực tiếp và quan sát rõ cache là input, JAR là output.
+This simple lab intentionally includes a **JUnit test dependency** so Maven downloads libraries/plugins, while the main application **needs no JUnit at runtime**. Thus you can run `java -jar` directly and clearly see the cache as an input and the JAR as an output.
 
-### 7.1. Cấu trúc project
+### 7.1. Project Structure
 
 ```text
 handoff-demo/
@@ -376,9 +376,9 @@ handoff-demo/
     └── test/java/org/example/ci/ArtifactAppTest.java
 ```
 
-Yêu cầu: **JDK 17+**, Maven **3.9.x**, Maven Central hoặc approved mirror có thể resolve plugins/dependencies.
+Requirements: **JDK 17+**, Maven **3.9.x**, Maven Central or an approved mirror able to resolve plugins/dependencies.
 
-### 7.2. `pom.xml` hoàn chỉnh
+### 7.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -448,15 +448,15 @@ Yêu cầu: **JDK 17+**, Maven **3.9.x**, Maven Central hoặc approved mirror c
 </project>
 ```
 
-**Điểm quan trọng trong POM:**
+**Key points in the POM:**
 
-- `junit-jupiter` có **`test` scope**, dùng để compile/run tests; không cần đóng vào JAR production.
-- Compiler Plugin ghim version **3.14.1** và `maven.compiler.release=17`.
-- Surefire Plugin **3.6.1** chạy JUnit tests ở phase `test`.
-- JAR Plugin **3.5.1** tạo JAR và đặt `Main-Class` để chạy bằng `java -jar`.
-- Clean Plugin **3.5.0** xóa `target` khi gọi `clean`; không xóa Maven local repo.
-- `project.build.outputTimestamp` giúp ổn định archive timestamps với plugin hỗ trợ, **không tự chứng minh toàn bộ build reproducible**.
-- Không có `<distributionManagement>` hay credentials trong POM; demo chỉ **build và handoff**, không upload remote release repository.
+- `junit-jupiter` has **`test` scope** to compile/run tests; it is not packaged into the production JAR.
+- Compiler Plugin is pinned at **3.14.1** with `maven.compiler.release=17`.
+- Surefire Plugin **3.6.1** runs JUnit tests at phase `test`.
+- JAR Plugin **3.5.1** builds the JAR and sets `Main-Class` so it runs with `java -jar`.
+- Clean Plugin **3.5.0** deletes `target` on `clean` without deleting the Maven local repo.
+- `project.build.outputTimestamp` stabilizes archive timestamps on supporting plugins; it **does not guarantee the whole build is reproducible**.
+- No `<distributionManagement>` or credentials exist in the POM; the demo only **builds and hands off**, without uploading to a remote release repository.
 
 ### 7.3. `src/main/java/org/example/ci/ArtifactApp.java`
 
@@ -481,7 +481,7 @@ public final class ArtifactApp {
 }
 ```
 
-Main code chỉ dùng `java.base` của JDK 17. `Math.addExact` trả `5` cho `2+3` và báo `ArithmeticException` nếu phép cộng `int` bị overflow; ta kiểm thử cả hai trường hợp.
+Main code uses only JDK 17's `java.base`. `Math.addExact` returns `5` for `2+3` and throws `ArithmeticException` on `int` overflow; we test both cases.
 
 ### 7.4. `src/test/java/org/example/ci/ArtifactAppTest.java`
 
@@ -513,11 +513,11 @@ class ArtifactAppTest {
 }
 ```
 
-Ba tests cho thấy **test dependency là input của build**. Tests được đặt trong `src/test/java`; các `.class` của chúng ở `target/test-classes` và test XML ở `target/surefire-reports`. Chúng không phải entry point của JAR production.
+Three tests show that **test dependencies are build inputs**. Tests live under `src/test/java`, compiled `.class` files in `target/test-classes`, and test XMLs in `target/surefire-reports`. They are not entry points of the production JAR.
 
-### 7.5. Chạy project
+### 7.5. Running the Project
 
-Trong thư mục chứa POM:
+In the directory containing the POM:
 
 ```bash
 java -version
@@ -525,7 +525,7 @@ mvn -version
 mvn -B -ntp clean verify
 ```
 
-Nếu environment resolve được dependencies và tests PASS, Maven sinh:
+If the environment resolves dependencies and tests PASS, Maven generates:
 
 ```text
 target/classes/org/example/ci/ArtifactApp.class
@@ -534,46 +534,46 @@ target/surefire-reports/TEST-org.example.ci.ArtifactAppTest.xml
 target/handoff-demo-1.0.0.jar
 ```
 
-Phần tổng kết kiểm thử **dự kiến**:
+**Expected** test summary:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Không coi dòng trên là log thật cho đến khi đã chạy Maven; nó là **kết quả kỳ vọng từ ba JUnit tests đã viết**. Job CI phải kiểm tra test runner status và số tests thực thi.
+Do not treat that line as an actual log until Maven has run; it is **the expected outcome of the three written JUnit tests**. CI jobs must verify test runner status and executed test counts.
 
-### 7.6. Chạy đúng JAR đã tạo
+### 7.6. Running the Created JAR Directly
 
 ```bash
 java -jar target/handoff-demo-1.0.0.jar
 ```
 
-**Stdout chính xác từ `ArtifactApp.main`:**
+**Exact stdout from `ArtifactApp.main`:**
 
 ```text
 handoff-demo: 2 + 3 = 5
 ```
 
-Không cần JUnit JAR ở runtime, bởi application không tham chiếu JUnit. Nếu bạn đổi app sang dùng thư viện bên ngoài ở runtime, một **thin JAR** sẽ cần classpath/dependency packaging phù hợp; cache `~/.m2` trên máy build **không** khiến một JAR bất kỳ chạy độc lập trên máy khác.
+No JUnit JAR is needed at runtime because the application never references JUnit. If you change the app to use external runtime libraries, a **thin JAR** will need proper classpath/dependency packaging; `~/.m2` on the build machine **does not** make an arbitrary JAR run standalone on another machine.
 
-### 7.7. Soi JAR và test output
+### 7.7. Inspecting the JAR and Test Output
 
 ```bash
 jar tf target/handoff-demo-1.0.0.jar
 ```
 
-Kỳ vọng có:
+Expected entries:
 
 ```text
 META-INF/MANIFEST.MF
 org/example/ci/ArtifactApp.class
 ```
 
-Với một JDK 17 đầy đủ, `jar` command có sẵn. Danh sách `jar tf` có thể có thêm Maven metadata; không đòi đầu ra chỉ đúng hai dòng.
+On a full JDK 17, the `jar` tool is included. `jar tf` output may also list Maven metadata; do not expect only those two lines.
 
-### 7.8. Tạo bộ bàn giao
+### 7.8. Assembling the Handoff Bundle
 
-Trên Linux/macOS có `cp` và GNU/coreutils `sha256sum`:
+On Linux/macOS with `cp` and GNU/coreutils `sha256sum`:
 
 ```bash
 mkdir -p handoff
@@ -586,17 +586,17 @@ cp target/surefire-reports/TEST-org.example.ci.ArtifactAppTest.xml handoff/
 )
 ```
 
-**Đây là phép copy cụ thể** và tạo checksum sau build, không copy toàn bộ `target` hoặc `.m2`. Với macOS mặc định không có `sha256sum`, có thể dùng:
+**This copies specific files** and computes the post-build checksum rather than copying all of `target` or `.m2`. On macOS without `sha256sum`, use:
 
 ```bash
 shasum -a 256 handoff/handoff-demo-1.0.0.jar
 ```
 
-Nếu muốn tạo file checksum theo format GNU `sha256sum -c`, hãy dùng công cụ phù hợp hoặc script có format kiểm chứng tương ứng; đừng giả định `shasum`/`sha256sum` cùng được cài trên mọi OS.
+If you want a GNU `sha256sum -c`-compatible checksum file, use the matching tool or script format; never assume both `shasum` and `sha256sum` exist on every OS.
 
-### 7.9. Windows PowerShell tạo handoff
+### 7.9. Creating the Handoff in Windows PowerShell
 
-Từ root project:
+From the project root:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\handoff | Out-Null
@@ -611,13 +611,13 @@ $hash = (Get-FileHash -Algorithm SHA256 `
     Set-Content -Encoding Ascii .\handoff\handoff-demo-1.0.0.jar.sha256
 ```
 
-Dòng checksum tạo ở đây tương thích về nội dung với dạng `sha256sum` phổ biến: 64 ký tự hex, hai dấu cách và tên file. Trên Windows có thể kiểm tra lại bằng `Get-FileHash` và so giá trị, không cần cài GNU tools.
+The generated checksum line matches the common `sha256sum` format: 64 hex chars, two spaces, and the filename. On Windows you can re-verify using `Get-FileHash` and compare values without installing GNU tools.
 
-**Không copy `~/.m2/repository` vào `handoff/`.** Thư mục ấy là cache thư viện và plugins, không phải một phần contract triển khai JAR này.
+**Never copy `~/.m2/repository` into `handoff/`.** That directory is a library and plugin cache, not part of this JAR's deployment contract.
 
-## 8. GitHub Actions: `setup-java cache: maven` khác `upload-artifact`
+## 8. GitHub Actions: `setup-java cache: maven` vs. `upload-artifact`
 
-Ví dụ workflow dưới đây **cố ý tách thành hai jobs** để thấy rõ ranh giới. Nó chỉ chạy trên push vào `main` hoặc khi kích hoạt thủ công; không cần publisher secret.
+The workflow below **intentionally splits into two jobs** to show the boundary clearly. It triggers only on pushes to `main` or manual dispatch; no publisher secrets are needed.
 
 File `.github/workflows/java-handoff.yml`:
 
@@ -688,29 +688,29 @@ jobs:
           java -jar handoff-demo-1.0.0.jar
 ```
 
-### 8.1. Từng phần làm gì?
+### 8.1. What Does Each Part Do?
 
-- `actions/setup-java@v4` với `cache: maven` dùng tính năng Maven dependency caching của GitHub; về cơ bản giúp reuse local Maven repository downloads.
-- `mvn -B -ntp clean verify` **vẫn chạy build và tests** dù cache hit.
-- `handoff/` chỉ chứa file được chọn làm output và evidence.
-- `actions/upload-artifact@v4` lưu các file ấy dưới một **artifact name gắn run ID**.
-- `if-no-files-found: error` tránh trường hợp glob/path sai nhưng step upload vẫn “xanh”.
-- Job `inspect-handoff` chạy trong **runner/job riêng**, không thấy `target/` của job `build`.
-- `actions/download-artifact@v4` tải output được đặt tên từ **chính workflow run hiện tại**.
-- `sha256sum -c` kiểm tra **JAR sau khi download** khớp checksum đã ghi lúc build.
-- `java -jar` chạy file đã bàn giao, không chạy lại Maven compile.
+- `actions/setup-java@v4` with `cache: maven` enables GitHub's Maven dependency caching; essentially reusing local Maven repository downloads.
+- `mvn -B -ntp clean verify` **still runs the build and tests** even on a cache hit.
+- `handoff/` contains only the files chosen as outputs and evidence.
+- `actions/upload-artifact@v4` stores those files under an **artifact name tied to the run ID**.
+- `if-no-files-found: error` prevents a wrong glob/path from letting the upload step appear "green."
+- Job `inspect-handoff` runs on a **separate runner/job** and cannot see `build`'s `target/`.
+- `actions/download-artifact@v4` fetches the named output from **this exact workflow run**.
+- `sha256sum -c` verifies the **downloaded JAR** matches the checksum recorded at build time.
+- `java -jar` runs the handed-off file without re-running Maven compile.
 
-### 8.2. Ranh giới chứng minh của ví dụ
+### 8.2. Verification Boundaries of This Example
 
-Đoạn workflow dùng `actions/checkout@v4`, `setup-java@v4` và `upload/download-artifact@v4` vì dễ học. Với production có yêu cầu chống action substitution, nên pin GitHub Actions theo **verified commit SHAs**, kiểm soát branch protections và action allowlist.
+The workflow uses `actions/checkout@v4`, `setup-java@v4`, and `upload/download-artifact@v4` for readability. Production setups defending against action substitution should pin GitHub Actions to **verified commit SHAs**, enforce branch protections, and maintain an action allowlist.
 
-**Checksum đi kèm JAR trong cùng artifact bundle kiểm tra được sự thay đổi do truyền/giải nén hoặc nhầm file**, nhưng nếu một attacker sửa được **cả JAR lẫn checksum** ở nguồn thì hai file có thể vẫn khớp. Release cần digest kỳ vọng/attestation từ nguồn đáng tin cậy và approval/provenance policy.
+**A checksum bundled inside the same artifact detects transfer/extraction corruption or wrong files**, yet if an attacker alters **both the JAR and the checksum** at the source, the two still match. Releases require expected digests/attestations from a trusted authority and approval/provenance policies.
 
-`retention-days: 14` là lựa chọn **minh họa**; giới hạn retention thực tế phụ thuộc repository/org/enterprise settings. CI artifact có thể hết hạn, nên package dùng lâu dài cần publish vào kho có retention phù hợp.
+`retention-days: 14` is an **illustrative** choice; actual limits depend on repository/org/enterprise settings. CI artifacts expire, so long-lived packages must be published to a repository with proper retention.
 
-### 8.3. Nếu workflow chỉ cache Maven mà không upload artifact?
+### 8.3. What If the Workflow Only Caches Maven Without Uploading Artifacts?
 
-Ví dụ:
+For example:
 
 ```yaml
 - uses: actions/setup-java@v4
@@ -721,26 +721,26 @@ Ví dụ:
 - run: mvn clean verify
 ```
 
-có thể giảm download, nhưng **không cung cấp file bàn giao cho job mới**. Nếu người kiểm thử tải artifacts qua GitHub UI, phần upload vẫn phải được cấu hình. GitHub docs phân biệt rõ *dependency caching* với *workflow artifacts*.
+this reduces downloads, yet **provides no deliverable file to downstream jobs**. If reviewers want to download artifacts from the GitHub UI, artifact upload must still be configured. GitHub docs clearly separate *dependency caching* from *workflow artifacts*.
 
-### 8.4. Nếu artifact thiếu khi tải?
+### 8.4. What If the Artifact Is Missing on Download?
 
-Kiểm tra:
+Check:
 
-1. `build` job có PASS không.
-2. Step `Prepare exact handoff files` có tạo đủ files không.
-3. `upload-artifact` có `if-no-files-found: error` không.
-4. Artifact name có đúng run ID không.
-5. Job download dùng `needs: build` không.
-6. Artifact còn trong retention/quyền truy cập không.
-7. File được download vào `handoff/` hay thư mục khác.
-8. SHA-256 sau tải có khớp không.
+1. Did the `build` job PASS?
+2. Did `Prepare exact handoff files` produce all files?
+3. Does `upload-artifact` set `if-no-files-found: error`?
+4. Does the artifact name match the run ID?
+5. Does the download job specify `needs: build`?
+6. Is the artifact still within retention and accessible?
+7. Was the file downloaded into `handoff/` or a different directory?
+8. Does the SHA-256 match after download?
 
-**Không tự chuyển sang cache hoặc một JAR ở runner cũ** khi artifact bàn giao thiếu.
+**Never fall back to a cache or an old runner's JAR** when the deliverable artifact is missing.
 
-## 9. GitLab CI/CD: `cache:` và `artifacts:` là hai cấu hình riêng
+## 9. GitLab CI/CD: `cache:` and `artifacts:` Are Two Separate Configurations
 
-Ví dụ `.gitlab-ci.yml` cho pipeline từ **default branch đã được review**. Cache Maven đặt ở path **bên trong workspace** vì GitLab cache paths phải nằm trong project directory:
+Example `.gitlab-ci.yml` for a pipeline running on a **reviewed default branch**. The Maven cache sits **inside the workspace** because GitLab cache paths must reside inside the project directory:
 
 ```yaml
 stages:
@@ -786,50 +786,50 @@ inspect:
     - java -jar handoff-demo-1.0.0.jar
 ```
 
-### 9.1. Vì sao dùng `.m2/repository` thay cho `~/.m2/repository`?
+### 9.1. Why Use `.m2/repository` Instead of `~/.m2/repository`?
 
-GitLab CI cache paths được khai báo **relative với project directory**. Vì thế Maven được gọi với:
+GitLab CI cache paths are declared **relative to the project directory**. Therefore Maven is invoked with:
 
 ```bash
 "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
 ```
 
-để các files Maven tải đi vào `.m2/repository` dưới checkout, nơi `cache.paths` có thể lưu lại. Nếu Maven vẫn tải vào HOME trong khi GitLab cache `.m2/` của project, cache sẽ **không chứa đúng dữ liệu cần thiết**.
+so downloaded files land in `.m2/repository` inside the checkout, where `cache.paths` can archive them. If Maven still downloads into `HOME` while GitLab caches project `.m2/`, the cache will **miss the actual data**.
 
-Ví dụ **không dùng credential file** hay `settings.xml` chứa secrets làm cache. `.m2/repository` chỉ chứa Maven artifacts/metadata cho build trong bài này.
+This example **never caches credential files** or secret-bearing `settings.xml`. `.m2/repository` only holds Maven artifacts/metadata for this build.
 
-### 9.2. Vì sao `cache:key:files` dựa vào `pom.xml`?
+### 9.2. Why Does `cache:key:files` Rely on `pom.xml`?
 
-Khi POM đổi, cache key có thể đổi. Điều này tránh dùng chung một cache key cho mọi cấu hình mã nguồn, nhưng **không bảo đảm mọi dependency input khác cũng đã được khóa**:
+When the POM changes, the cache key rotates. This avoids sharing one cache key across all source configs, yet **does not lock every other dependency input**:
 
-- Parent/BOM POMs có thể đổi nếu repository cho overwrite.
-- Multi-module project còn nhiều `pom.xml`.
-- SNAPSHOT/range dependencies phụ thuộc metadata.
-- Maven `settings.xml`, mirror, JDK hoặc plugin configs có thể khác.
+- Parent/BOM POMs can change if a repository permits overwrites.
+- Multi-module projects contain multiple `pom.xml` files.
+- `SNAPSHOT`/range dependencies depend on metadata.
+- Maven `settings.xml`, mirrors, JDKs, or plugin configs can vary.
 
-Với mono-repo hoặc multi-module, nên thiết kế cache keys từ **đúng các build descriptor files liên quan**, Maven/JDK/runner context và trust boundary, hoặc dùng chiến lược tách cache theo branch/project.
+In monorepos or multi-module projects, base cache keys on **all relevant build descriptor files**, Maven/JDK/runner context, and trust boundaries, or partition caches by branch/project.
 
-### 9.3. Vì sao artifact là hợp đồng giữa hai jobs?
+### 9.3. Why Are Artifacts the Contract Between Two Jobs?
 
-`needs: [job: build, artifacts: true]` yêu cầu job `inspect` tải artifacts do job `build` tạo, dựa trên đúng pipeline dependency. CI artifact được giải nén vào workspace của `inspect`, nên có `handoff/` để verify và chạy.
+`needs: [job: build, artifacts: true]` instructs `inspect` to download artifacts produced by `build` along that exact pipeline dependency. CI artifacts extract into `inspect`'s workspace, providing `handoff/` for verification and execution.
 
-`cache:` không được dùng làm lối thay thế để truyền JAR qua stages; GitLab docs khuyến nghị dùng **artifacts** cho kết quả trung gian giữa jobs.
+`cache:` must never be used as a substitute to pass JARs across stages; GitLab docs recommend **artifacts** for inter-job outputs.
 
-### 9.4. Vì sao ví dụ chỉ cho trusted default branch?
+### 9.4. Why Does the Example Restrict to the Trusted Default Branch?
 
-Một cache `pull-push` có thể nhận dữ liệu từ job chạy code không tin cậy; nếu runner/cache sharing policy yếu, cache poisoning có thể khiến trusted builds dùng bytes bị thay. Ví dụ giới hạn bằng `rules` để tránh tự đưa untrusted merge request vào job có quyền cập nhật cache cùng namespace.
+A `pull-push` cache can accept data written by untrusted code; if runner/cache sharing policies are weak, cache poisoning can make trusted builds consume altered bytes. Restricting via `rules` prevents untrusted merge requests from updating the same cache namespace.
 
-Trong CI thực, còn cần xem **protected vs unprotected branches**, runner isolation, artifact sharing settings và quyền publish. Default branch restriction **không tự đủ** nếu users vẫn có khả năng thay workflow/cache key không được review.
+In production CI, also consider **protected vs. unprotected branches**, runner isolation, artifact sharing rules, and publish rights. A default-branch restriction **alone is insufficient** if users can edit workflows or cache keys without review.
 
-### 9.5. `artifacts: when: on_success` có tác dụng gì?
+### 9.5. What Does `artifacts: when: on_success` Do?
 
-Nó chỉ upload handoff khi **build job thành công**. Đừng publish một JAR từ build thất bại chỉ vì `artifacts: when: always` mang toàn bộ `target/` từ workspace chưa sạch.
+It uploads the handoff only when the **build job succeeds**. Never publish a JAR from a failed build merely because `artifacts: when: always` swept up an unclean `target/` workspace.
 
-Nếu cần lưu logs/test reports khi build fail, tạo **artifact báo lỗi riêng**, giới hạn đúng paths và không cho deploy job tiêu thụ package chưa PASS. Một pipeline có thể lưu test report để debug nhưng vẫn chặn release.
+To retain logs/test reports on failure, define a **separate failure-reporting artifact** restricted to diagnostic paths, and never let deploy jobs consume packages that did not PASS. A pipeline can preserve test reports for debugging while still blocking release.
 
-## 10. Khi nào dùng Maven `install` hoặc `deploy` thay vì CI workflow artifact?
+## 10. When to Use Maven `install` or `deploy` Instead of CI Workflow Artifacts?
 
-Ba lệnh này có ý nghĩa khác nhau:
+These three commands mean different things:
 
 ```bash
 mvn package
@@ -837,19 +837,19 @@ mvn install
 mvn deploy
 ```
 
-- `package` tạo artifact trong project output, thường `target/...jar`.
-- `install` đi qua build lifecycle và cài **artifact/POM vào Maven local repository** để các project local khác resolve như một dependency.
-- `deploy` đi qua lifecycle và publish tới **remote Maven repository** theo `distributionManagement`/publisher plugin phù hợp.
+- `package` builds the artifact in project output, usually `target/...jar`.
+- `install` runs the build lifecycle and installs the **artifact/POM into the Maven local repository** so other local projects can resolve it as a dependency.
+- `deploy` runs the lifecycle and publishes to a **remote Maven repository** per `distributionManagement` or an appropriate publisher plugin.
 
-### 10.1. `mvn install` không phải bàn giao cho máy khác
+### 10.1. `mvn install` Is Not a Handoff to Another Machine
 
-Sau:
+After:
 
 ```bash
 mvn -B clean install
 ```
 
-bạn có thể thấy file do chính dự án tạo trong local repository:
+you see the project's own files in the local repository:
 
 ```text
 ~/.m2/repository/org/example/handoff-demo/1.0.0/
@@ -857,11 +857,11 @@ bạn có thể thấy file do chính dự án tạo trong local repository:
     handoff-demo-1.0.0.pom
 ```
 
-**Đây vẫn là local repository của máy hiện tại.** Job ở runner khác không tự có bản này. Một developer `mvn install` rồi consumer ở máy đó build thành công không chứng minh version đã có trong remote repository.
+**This is still the current machine's local repository.** Jobs on other runners do not automatically have this copy. A developer running `mvn install` so a local consumer builds does not prove the version exists in a remote repository.
 
-### 10.2. `mvn deploy` là xuất bản theo GAV
+### 10.2. `mvn deploy` Publishes by GAV
 
-Một **fragment minh họa** cho POM release:
+**Illustrative fragment** for a release POM:
 
 ```xml
 <distributionManagement>
@@ -872,58 +872,58 @@ Một **fragment minh họa** cho POM release:
 </distributionManagement>
 ```
 
-`.invalid` là URL cố ý không hoạt động; không chạy deploy thật bằng fragment này. Remote repository dùng credentials ở `settings.xml` hoặc provider-specific flow, không đưa tokens trong POM.
+`.invalid` is intentionally non-functional; never run a live deploy with this fragment. Remote repositories use credentials in `settings.xml` or provider-specific flows, never tokens inside the POM.
 
-**Khi nào nên dùng?**
+**When to use which?**
 
-- **CI artifact:** cần JAR cho bước test/download/deploy trong workflow hoặc lưu logs/report ngắn hạn.
-- **Maven repository:** cần library/versioned artifacts cho các teams/projects khác resolve qua GAV lâu dài.
-- **Container registry:** ứng dụng được đóng OCI image, deployment lấy **image digest** làm artifact thực; có thể vẫn lưu JAR evidence riêng.
+- **CI artifact:** when downstream test/download/deploy steps in the workflow need the JAR, or for short-term logs/reports.
+- **Maven repository:** when other teams/projects need to resolve versioned library artifacts via GAV long-term.
+- **Container registry:** when the app is packaged as an OCI image and deployment pulls by **image digest**; you can still archive JAR evidence separately.
 
-Nếu release pipeline dùng CI artifact trước khi deploy, nên **promote chính bytes đã test** hoặc verify SHA-256 giữa build job và deploy job, không build lại rồi suy hai JAR giống nhau.
+If a release pipeline passes CI artifacts before deploying, **promote the exact tested bytes** or verify SHA-256 matches between build and deploy jobs rather than rebuilding and assuming two JARs match.
 
-### 10.3. Maven artifact classifier không phải CI archive name
+### 10.3. Maven Artifact Classifier Is Not a CI Archive Name
 
-Trong Maven:
+In Maven:
 
 ```text
 org.example:handoff-demo:jar:1.0.0
 org.example:handoff-demo:jar:sources:1.0.0
 ```
 
-có thể phân biệt main artifact và source classifier (nếu nguồn thực được attach). Tên `java17-package-123456` trong GitHub Actions chỉ là **CI artifact name**, không phải Maven groupId/artifactId/version.
+distinguishes the main artifact from a source classifier (when sources are attached). A name like `java17-package-123456` in GitHub Actions is only a **CI artifact name**, not a Maven groupId/artifactId/version.
 
-Một CI archive có thể chứa nhiều Maven artifacts, nhưng không thay thế published POM, metadata, classifier và repository layout dùng cho dependency resolution.
+A CI archive can bundle multiple Maven artifacts, yet it does not replace published POMs, metadata, classifiers, and repository layouts used by dependency resolution.
 
-## 11. Điều gì phải được giữ lại khi bàn giao?
+## 11. What Must Be Preserved During Handoff?
 
-Không phải cứ nén `target/` là đủ. Tùy loại sản phẩm:
+Merely zipping `target/` is not enough. Depending on the product:
 
-| Artifact bàn giao | Nên có | Không tự ý thêm |
+| Deliverable | Should include | Never add blindly |
 | --- | --- | --- |
 | Executable JAR | Final JAR + SHA-256 + commit/build ID + test result | Local `.m2` |
-| Library JAR | Main JAR, published POM, sources/Javadoc nếu policy, signature/checksum | Test classes/metadata private |
-| WAR | Final WAR + test evidence + deployment config **không có secrets** | IDE caches hoặc workspace state |
-| Multi-module release | Mỗi module GAV + artifact digest + parent POM/BOM refs | Một JAR duy nhất đại diện mọi module |
-| CI debug bundle | Relevant logs, Surefire XML, diagnostics đã redact | Passwords, tokens, personal settings |
-| Static site | `target/site` assets/HTML theo website policy | Maven caches và files không dùng |
-| Docker/OCI image | Image digest + SBOM/provenance + deployment refs | Chỉ image tag không kèm digest |
+| Library JAR | Main JAR, published POM, sources/Javadoc per policy, signature/checksum | Private test classes/metadata |
+| WAR | Final WAR + test evidence + deployment config **without secrets** | IDE caches or workspace state |
+| Multi-module release | Each module GAV + artifact digest + parent POM/BOM refs | A single JAR standing in for all modules |
+| CI debug bundle | Relevant logs, Surefire XML, redacted diagnostics | Passwords, tokens, personal settings |
+| Static site | `target/site` HTML/assets per website policy | Maven caches and unused files |
+| Docker/OCI image | Image digest + SBOM/provenance + deployment refs | Image tag alone without digest |
 
-### 11.1. Không upload toàn bộ `target/` nếu không biết nó chứa gì
+### 11.1. Never Upload All of `target/` Without Knowing Its Contents
 
-`target/` có thể chứa:
+`target/` can contain:
 
-- Debug symbols, build logs, generated code và temporary files.
-- Test data có credentials hoặc thông tin nhạy cảm.
-- Dependency copies hoặc original unshaded JAR.
-- Classifiers, samples hoặc artifacts không được phê duyệt.
-- Files cũ nếu không có `clean`.
+- Debug symbols, build logs, generated code, and temporary files.
+- Test data containing credentials or sensitive info.
+- Dependency copies or original unshaded JARs.
+- Unapproved classifiers, samples, or artifacts.
+- Stale files if `clean` wasn't run.
 
-Chỉ upload đúng những paths đã được review; dùng `mvn clean verify` và kiểm tra file tồn tại/size/digest. Đừng vô tình public test fixtures/secrets.
+Upload only reviewed paths; run `mvn clean verify` and check file existence, size, and digests. Never accidentally expose test fixtures or secrets.
 
-### 11.2. Kiểm tra file cuối trước upload
+### 11.2. Checking the Final File Before Upload
 
-Trên Linux:
+On Linux:
 
 ```bash
 test -s target/handoff-demo-1.0.0.jar
@@ -931,32 +931,32 @@ jar tf target/handoff-demo-1.0.0.jar
 sha256sum target/handoff-demo-1.0.0.jar
 ```
 
-- `test -s` fail khi file không tồn tại hoặc rỗng.
-- `jar tf` đọc archive structure.
-- `sha256sum` cho digest để đối chiếu sau bàn giao.
+- `test -s` fails if the file is missing or empty.
+- `jar tf` inspects the archive structure.
+- `sha256sum` computes the digest for post-handoff comparison.
 
-**Lưu ý:** `jar tf` và SHA-256 không tự chứng minh chất lượng code. Tests và release policy cần là các gates riêng.
+**Note:** `jar tf` and SHA-256 do not prove code quality. Tests and release policies must be enforced by separate gates.
 
-### 11.3. Đối chiếu SHA-256 sau download
+### 11.3. Verifying SHA-256 After Download
 
-Trong job consumer có GNU coreutils:
+In a consumer job with GNU coreutils:
 
 ```bash
 cd handoff
 sha256sum -c handoff-demo-1.0.0.jar.sha256
 ```
 
-Kết quả thành công thường có dạng:
+Success typically looks like:
 
 ```text
 handoff-demo-1.0.0.jar: OK
 ```
 
-Đây là output **dự kiến** của `sha256sum -c` khi checksum khớp; đường dẫn/locale/tool version có thể làm cách hiển thị khác. Nếu file/hash không khớp, **chặn deploy**.
+This is the **expected** `sha256sum -c` output on match; path/locale/tool differences can vary formatting. If the file or hash fails to match, **block deployment**.
 
-### 11.4. POM và test report không phải bằng chứng tuyệt đối
+### 11.4. POM and Test Reports Are Not Absolute Proof
 
-Một POM/CI test XML trong cùng artifact archive có thể bị sửa nếu người có quyền upload archive bị chiếm tài khoản. Trong release quan trọng, cần kết nối:
+A POM or CI test XML inside the same artifact archive could be modified if an account with artifact-upload access is compromised. For critical releases, link together:
 
 ```text
 Source Git commit
@@ -967,104 +967,104 @@ Source Git commit
     -> approved deploy target
 ```
 
-Không chỉ tin filename `release-latest.jar`, `BUILD SUCCESS` hoặc JAR được tải từ cache.
+Never trust a filename like `release-latest.jar`, a `BUILD SUCCESS` line, or a JAR pulled out of a cache.
 
-## 12. Mấu chốt về cache key, retention và xóa dữ liệu
+## 12. Key Points on Cache Keys, Retention, and Purging Data
 
-### 12.1. Cache key nên dựa vào cái gì?
+### 12.1. What Should a Cache Key Depend On?
 
-Một cache key có thể kết hợp:
+A cache key can combine:
 
 ```text
 OS + JDK major + Maven distribution
-+ pom.xml (và các module POMs)
-+ dependency lock/approved resolved inputs nếu có
-+ repository profile/trust context
++ pom.xml (and module POMs)
++ dependency lock / approved resolved inputs if any
++ repository profile / trust context
 ```
 
-Đừng đưa **secret value** trực tiếp vào key; keys có thể bị lộ trong logs/metadata. Đừng dùng một cache key toàn cục cho private/protected và untrusted PR workflows mà không kiểm tra isolation.
+Never embed **secret values** directly in keys; keys can appear in logs/metadata. Never share one global cache key across private/protected workflows and untrusted PR workflows without verifying isolation.
 
-**Không cần chạm cache để đổi artifact name.** Cache key và CI artifact ID giải quyết hai vấn đề khác nhau.
+**You do not need to touch the cache to change an artifact name.** Cache keys and CI artifact IDs solve two separate problems.
 
-### 12.2. Cache invalidation không sửa dependency resolution policy
+### 12.2. Cache Invalidation Does Not Fix Dependency Resolution Policy
 
-Ví dụ POM có:
+Suppose the POM has:
 
 ```xml
 <version>2.0.0-SNAPSHOT</version>
 ```
 
-Thay cache key hay xóa cache có thể khiến Maven tải **SNAPSHOT mới**, chứ không tái hiện chính xác build cũ. Version ranges cũng có thể resolve khác sau khi repository metadata cập nhật.
+Rotating the cache key or wiping the cache may force Maven to download a **newer SNAPSHOT** rather than reproducing an older build. Version ranges can also resolve differently after repository metadata changes.
 
-Để release tái lập cần pin versions, kiểm soát mirrors/Repositories, tránh mutable releases và lưu artifact input digests. Cache chỉ làm quá trình tải nhanh hay chậm.
+Reproducible releases require pinned versions, controlled mirrors/repositories, avoiding mutable releases, and recording input artifact digests. Caching only makes downloads faster or slower.
 
-### 12.3. Cache retention khác artifact retention
+### 12.3. Cache Retention Differs from Artifact Retention
 
-Cache có thể bị evict vì quota/LRU/TTL và không nên là nguồn phục hồi release. CI artifacts cũng có retention, thường có thể cấu hình nhưng không phải kho lưu trữ vĩnh viễn.
+Caches can be evicted due to quotas, LRU, or TTLs, and must never serve as a release recovery source. CI artifacts also have retention windows—often configurable, yet not permanent archival storage.
 
-Đối với releases cần truy vết dài hạn:
+For releases needing long-term traceability:
 
-- Publish Maven artifact vào approved immutable repository.
-- Lưu release provenance/test evidence đủ thời gian theo SLA.
-- Đối chiếu SHA-256 của artifact đã deploy.
-- Có backup/retention policy độc lập với ephemeral runner cache.
+- Publish Maven artifacts to an approved immutable repository.
+- Retain release provenance and test evidence long enough per SLA.
+- Verify the SHA-256 of deployed artifacts.
+- Keep backup/retention policies independent of ephemeral runner caches.
 
-### 12.4. `mvn clean` không xóa cache; dọn cache không được làm mất release artifact
+### 12.4. `mvn clean` Does Not Wipe Caches; Cleaning Caches Must Not Destroy Release Artifacts
 
-Nếu muốn điều tra dependency cache, dùng repo tách biệt thay vì xóa bừa:
+To investigate dependency caches, use an isolated repo rather than wiping blindly:
 
 ```bash
 mvn -B -Dmaven.repo.local=/tmp/m2-cleanroom clean verify
 ```
 
-Bài này dùng local path ví dụ trên Unix. Nó giúp quan sát lần tải mới mà không phá HOME Maven cache của developer. Khi cần dọn chọn lọc, có các goals của Maven Dependency Plugin, nhưng phải hiểu scope trước khi purge.
+This uses a Unix example path to observe fresh downloads without destroying the developer's HOME Maven cache. For selective cleanup, Maven Dependency Plugin provides purge goals—understand their scope first.
 
-**Không dùng `rm -rf ~/.m2/repository` như phản xạ đầu tiên** và không coi việc cache bị xóa là “mất artifact phát hành” nếu release đã được lưu đúng nơi.
+**Never make `rm -rf ~/.m2/repository` your first reflex**, and never treat a cleared cache as "losing a published artifact" when releases live in the proper repository.
 
-## 13. IDE: vì sao build/run trong IDE khác `mvn package`?
+## 13. IDE: Why IDE Build/Run Differs from `mvn package`
 
-IDE như IntelliJ IDEA, Eclipse/m2e hoặc VS Code Java có thể:
+IDEs such as IntelliJ IDEA, Eclipse/m2e, or VS Code Java can:
 
-- Import Maven POM và resolve dependencies qua local repository.
-- Dùng compiler/incremental build của IDE hoặc delegate build cho Maven.
-- Tạo output ở `out/`, `bin/` hoặc `target/classes` tùy IDE/config.
-- Chạy application từ classpath của IDE với dependencies đã tải.
-- Chạy JUnit qua IDE test runner.
-- Không nhất thiết chạy `maven-jar-plugin` để tạo final JAR.
+- Import the Maven POM and resolve dependencies through the local repository.
+- Use their own compiler/incremental build or delegate builds to Maven.
+- Output classes to `out/`, `bin/`, or `target/classes` depending on IDE/config.
+- Launch the application from an IDE classpath containing downloaded dependencies.
+- Run JUnit via the IDE's own test runner.
+- Skip running `maven-jar-plugin` to build a final JAR.
 
-Vì thế **“Run trong IDE thành công”** chưa chứng minh:
+Therefore **"Run in IDE succeeded"** does not prove:
 
 ```text
 target/handoff-demo-1.0.0.jar
 ```
 
-đã tồn tại hoặc chạy được ở máy sạch.
+exists or runs on a clean machine.
 
-### 13.1. Ba phép thử nên tách
+### 13.1. Three Checks to Keep Separate
 
-1. **IDE run:** tiện debug code, classpath được IDE quản lý.
-2. **Maven CLI `clean verify`:** chuẩn hóa lifecycle, plugins, tests và packaged output.
-3. **Artifact handoff test:** download file thật sang môi trường khác, verify checksum và chạy JAR/WAR/container.
+1. **IDE run:** convenient for debugging, with an IDE-managed classpath.
+2. **Maven CLI `clean verify`:** standardizes lifecycle, plugins, tests, and packaged outputs.
+3. **Artifact handoff test:** downloads the actual file to another environment, checks its checksum, and runs the JAR/WAR/container.
 
-Một số IDE có nút “Build Artifact” riêng tạo JAR với cấu hình khác POM; nếu CI contract dùng Maven thì phải lấy đúng output của Maven, không dùng file mà IDE xuất trong thư mục khác chỉ vì tên giống.
+Some IDEs have a separate "Build Artifact" action creating a JAR differently from the POM; when CI uses Maven, always take Maven's output rather than an IDE-built file from another folder just because the name looks similar.
 
-### 13.2. “Invalidate caches” trong IDE khác xóa Maven cache
+### 13.2. "Invalidate Caches" in an IDE Is Not Deleting the Maven Cache
 
-IDE có indexes/workspace caches cho code analysis, inspections và navigation. Xóa IDE index **không nhất thiết** xóa Maven `~/.m2/repository`; và xóa Maven local repo **không có nghĩa** IDE index sẽ tự đồng bộ ngay.
+IDEs keep indexes and workspace caches for code analysis, inspections, and navigation. Clearing IDE indexes **does not necessarily** delete Maven `~/.m2/repository`; conversely, deleting the Maven local repo **does not mean** IDE indexes sync immediately.
 
-Khi gặp lỗi dependency:
+When encountering dependency issues:
 
-- Xem IDE đang dùng đúng `settings.xml`, JDK và Maven distribution chưa.
-- So `mvn -version` với cấu hình IDE.
-- Reimport/sync Maven model đúng cách.
-- Kiểm tra repository mirror/auth và versions.
-- Nếu cần, thử Maven CLI trong workspace sạch.
+- Check whether the IDE uses the right `settings.xml`, JDK, and Maven distribution.
+- Compare `mvn -version` against IDE settings.
+- Reimport/sync the Maven model properly.
+- Check repository mirrors/auth and versions.
+- If needed, test Maven CLI in a clean workspace.
 
-**Không chuyển artifact cho CI bằng cách copy IDE cache directory.**
+**Never hand off artifacts to CI by copying an IDE cache directory.**
 
-## 14. Multi-module Maven: bàn giao không chỉ một JAR ở root
+## 14. Multi-Module Maven: Handoff Is Not Just One Root JAR
 
-Ví dụ reactor:
+Reactor example:
 
 ```text
 platform-parent/       (packaging=pom)
@@ -1073,7 +1073,7 @@ platform-parent/       (packaging=pom)
 └── web-app/            (packaging=war)
 ```
 
-`mvn clean verify` từ root có thể sinh:
+`mvn clean verify` from the root produces:
 
 ```text
 common-lib/target/common-lib-1.0.0.jar
@@ -1081,26 +1081,26 @@ service-api/target/service-api-1.0.0.jar
 web-app/target/web-app-1.0.0.war
 ```
 
-Root `pom` module có thể không có `root/target/*.jar`. **Không viết CI upload glob `target/*.jar` ở root và kết luận toàn bộ reactor đã bàn giao.**
+The root `pom` module typically has no `root/target/*.jar`. **Never write a CI upload glob `target/*.jar` at the root and assume the entire reactor was handed off.**
 
-### 14.1. Xác định tập artifacts cần thiết
+### 14.1. Defining the Exact Set of Deliverable Artifacts
 
-- **Library release:** JAR/POM của từng module được publish với GAV chính xác.
-- **Deployable application:** có thể chỉ bàn giao WAR/boot JAR của ứng dụng cuối, nhưng cần provenance và dependency inventory.
-- **Integration-test stage:** có thể cần JAR của modules phụ trợ, config files và test reports.
-- **Parent/BOM artifacts:** Maven POM cũng là publishable artifact dù không sinh JAR.
+- **Library release:** JAR/POM of each module published under exact GAVs.
+- **Deployable application:** may hand off only the final app's WAR/boot JAR, yet still needs provenance and dependency inventory.
+- **Integration-test stage:** may need helper module JARs, config files, and test reports.
+- **Parent/BOM artifacts:** Maven POMs are publishable artifacts even without producing a JAR.
 
-Tạo release manifest liệt kê từng file/GAV/digest. Nếu một file thiếu, fail job; không dùng wildcard quá rộng làm upload “có vài JAR là PASS”.
+Create a release manifest listing every file/GAV/digest. If any file is missing, fail the job; never use overly broad wildcards that mark "a few JARs found" as PASS.
 
-### 14.2. `mvn install` có thể giúp local reactor, không thay distribution contract
+### 14.2. `mvn install` Helps Local Reactors, Not Distribution Contracts
 
-Một reactor nhiều modules thường dùng Maven dependency resolution giữa modules, và các team có thể chạy `mvn install` để cache module artifacts local. Nhưng job khác/consumer khác vẫn cần **CI artifacts hoặc remote Maven repository** chứa đúng coordinates và bytes.
+Multi-module reactors resolve internal dependencies across modules, and teams sometimes run `mvn install` to cache module artifacts locally. Yet other jobs and consumers still require **CI artifacts or a remote Maven repository** holding the exact coordinates and bytes.
 
-Nếu dùng `-pl`/`-am` để build subset, phải xác định đúng modules được bao gồm; đừng kỳ vọng root `target` tự gom mọi sản phẩm.
+When using `-pl`/`-am` to build a subset, identify which modules were included; never expect root `target` to gather all outputs automatically.
 
-### 14.3. Shade/Assembly/Spring Boot repackage
+### 14.3. Shade / Assembly / Spring Boot Repackage
 
-Một project có thể có:
+A project may produce:
 
 ```text
 target/original-app.jar
@@ -1108,318 +1108,318 @@ target/app.jar
 target/app-exec.jar
 ```
 
-hoặc file đã shaded/repackaged mang tên khác. File nào là **final deliverable** phải được xác định theo plugin config và tests/deployment process, không chỉ bằng `find target -name '*.jar'` rồi chọn file đầu.
+or a shaded/repackaged file under another name. Which file is the **final deliverable** must be defined by plugin config and tests/deployment processes, not `find target -name '*.jar'` picking the first match.
 
-**Tính digest và ký file cuối cùng**, sau đó deploy đúng bytes ấy. Một JAR trung gian trong `target/` không nên tự trở thành artifact production vì nó có tên giống.
+**Digest and sign the final file**, then deploy those exact bytes. An intermediate JAR inside `target/` must never become a production artifact just because its name looks right.
 
-## 15. Quy trình hai job để chứng minh bàn giao thực sự
+## 15. Two-Job Workflow Proving Genuine Handoff
 
-Một cách kiểm thử không phụ thuộc CI provider:
+A CI-provider-agnostic verification pattern:
 
 ```text
 Job A (builder):
-  1. Checkout đúng Git commit
+  1. Checkout exact Git commit
   2. Setup JDK/Maven
-  3. Restore dependency cache nếu có
-  4. mvn clean verify, kiểm tra 3 tests PASS
-  5. Chọn final JAR, tạo checksum
+  3. Restore dependency cache if available
+  4. mvn clean verify, confirm 3 tests PASS
+  5. Select final JAR, compute checksum
   6. Upload handoff artifact
 
 Job B (consumer):
-  1. Bắt đầu với workspace/runner riêng, không dựa cache builder
-  2. Download artifact từ Job A của cùng workflow run
-  3. Kiểm tra file name/version/size và SHA-256
-  4. Đọc POM/evidence/test summary nếu policy cần
-  5. Chạy java -jar hoặc integration test/smoke test
-  6. Cho phép promotion/deploy chỉ khi mọi gate PASS
+  1. Start on a fresh workspace/runner, independent of builder cache
+  2. Download artifact from Job A of the same workflow run
+  3. Check filename/version/size and SHA-256
+  4. Read POM/evidence/test summary per policy
+  5. Run java -jar or integration/smoke test
+  6. Allow promotion/deployment only if all gates PASS
 ```
 
-Nếu job B vẫn thành công khi builder cache bị xóa, đó là tín hiệu tốt: **đã tách đúng artifact handoff khỏi dependency cache**. Tuy nhiên job B cần network/runner JDK để chạy tests/smoke tests, tùy trường hợp.
+If Job B still succeeds even when the builder's cache is cleared, that is a healthy sign: **artifact handoff is cleanly decoupled from the dependency cache**. Job B still needs a network/runner JDK as appropriate to run smoke tests.
 
-### 15.1. Không build lại âm thầm giữa hai jobs
+### 15.1. Do Not Silently Rebuild Between Jobs
 
-Thiết kế rủi ro:
+Risky design:
 
 ```text
-Job A: mvn clean verify -> JAR A -> test PASS
+Job A: mvn clean verify -> JAR A -> tests PASS
 Job B: mvn clean package -> JAR B -> deploy
 ```
 
-JAR B có thể khác A nếu timestamp, SNAPSHOT, plugin, JDK hoặc build inputs thay đổi. Nếu bắt buộc rebuild, phải so artifact digests và giải thích differences; nếu không, hãy **promote file A**.
+JAR B can differ from A if timestamps, `SNAPSHOT`s, plugins, JDKs, or build inputs shift. If a rebuild is unavoidable, compare artifact digests and account for differences; otherwise, **promote file A directly**.
 
-### 15.2. Cache chỉ là input; artifact là output cần gắn commit/run
+### 15.2. Cache Is an Input; Artifact Is Output Tied to Commit/Run
 
-Một dashboard release đúng nên có:
+A proper release record should capture:
 
 ```text
 sourceCommit = full Git object ID
 mavenGav = org.example:handoff-demo:jar:1.0.0
 buildRun = CI run/job ID
 toolchain = JDK/Maven build image
-tests = 3 executed, 0 failed, 0 errors, 0 skipped (nếu thực tế đúng)
-artifactSha256 = hash thực của JAR
-artifactLocation = CI artifact URL hoặc registry coordinates
+tests = 3 executed, 0 failed, 0 errors, 0 skipped (if true)
+artifactSha256 = actual hash of the JAR
+artifactLocation = CI artifact URL or registry coordinates
 deployment = environment + verified digest
 ```
 
-Tất cả values trong ví dụ là **fields để lưu**, không được tự bịa run ID/hash. Build script phải lấy chúng từ CI/Git/file thực.
+All fields above are **values to record**, never fabricated run IDs or hashes. Build scripts must extract them from CI, Git, and the real file.
 
-## 16. An toàn bảo mật khi lưu cache và artifacts
+## 16. Security When Storing Caches and Artifacts
 
-### 16.1. Không đưa secrets vào cache
+### 16.1. Never Put Secrets in Caches
 
-Maven `settings.xml` có thể chứa credentials cho private repository. Nếu cache path quá rộng:
+Maven `settings.xml` can hold private repository credentials. An overly broad cache path:
 
 ```text
 ~/.m2/
 ```
 
-nó có thể vô tình lưu cả `settings.xml`, `settings-security.xml`, server tokens hoặc files khác trong HOME Maven directory.
+can accidentally archive `settings.xml`, `settings-security.xml`, server tokens, or other files inside the Maven home directory.
 
-**Chỉ cache `.m2/repository` khi phù hợp**; vẫn rà soát có private artifacts/sensitive metadata không. Protected vs untrusted branches có security boundary riêng; không cho fork PR đọc cache chứa private dependencies nếu policy cấm.
+**Cache only `.m2/repository` where appropriate**, and audit for private artifacts or sensitive metadata. Protected and untrusted branches have distinct security boundaries; prevent fork PRs from reading caches containing private dependencies if policy forbids it.
 
-### 16.2. Cache poisoning
+### 16.2. Cache Poisoning
 
-Cache có thể bị poison khi untrusted workflow được phép ghi bytes để trusted release job restore. Điều này có thể khiến Maven Resolver/plugins dùng dữ liệu không đáng tin dù `pom.xml` không đổi.
+Caches can be poisoned if untrusted workflows can write bytes later restored by trusted release jobs, making Maven Resolver or plugins consume untrusted inputs even with an unchanged `pom.xml`.
 
-Các biện pháp:
+Mitigations:
 
-- Tách caches theo trust level/branch/project.
-- Không cho untrusted PR cập nhật cache được trusted release dùng.
-- Pin plugin/dependency versions và approved repositories.
-- Validate checksums và provenance theo policy.
-- Dùng runners/containers cô lập.
-- Xóa cache nghi ngờ và kiểm tra lại từ approved source.
-- Không coi cache được restore là “đã QA”.
+- Partition caches by trust level, branch, and project.
+- Never allow untrusted PRs to update caches used by trusted releases.
+- Pin plugin/dependency versions and use approved repositories.
+- Validate checksums and provenance per policy.
+- Use isolated runners/containers.
+- Evict suspected caches and re-verify from approved sources.
+- Never treat a restored cache as "QA-verified."
 
-### 16.3. CI artifacts cũng cần quyền và retention
+### 16.3. CI Artifacts Also Need Access Controls and Retention
 
-Một CI artifact có thể chứa test logs, stack traces, internal URLs, config hoặc dữ liệu test. Vì vậy:
+A CI artifact can contain test logs, stack traces, internal URLs, configs, or test payloads. Therefore:
 
-- Chỉ upload những file được phê duyệt.
-- Không để private token trong compiled resources hoặc logs.
-- Cấu hình ai được download.
-- Định nghĩa retention theo nhu cầu audit.
-- Không dùng một public artifact archive làm nơi lưu `settings.xml` thật.
-- Với binary release quan trọng, verify signature/attestation và repository provenance.
+- Upload only approved files.
+- Never embed private tokens in compiled resources or logs.
+- Restrict who can download artifacts.
+- Configure retention to match audit needs.
+- Never store a real `settings.xml` inside a public artifact archive.
+- For critical binary releases, verify signatures/attestations and repository provenance.
 
-### 16.4. Checksums trong cùng bundle chưa đủ để chống tamper có chủ đích
+### 16.4. Checksums Inside the Same Bundle Are Insufficient Against Deliberate Tampering
 
-Khi bundle chứa cả `jar` và `.sha256`, consumer so được file đã download có khớp record trong bundle. Nhưng một người sửa được **cả hai** vẫn có thể tạo cặp nhất quán.
+Bundling both `jar` and `.sha256` lets consumers verify the downloaded file matches the bundle's record. Yet anyone able to modify **both** can forge a matching pair.
 
-Đối với phát hành nghiêm ngặt, xác minh digest kỳ vọng từ **trusted CI attestation/approval** hoặc cryptographic signature đúng identity. `sha256sum -c` là bước integrity hữu ích, không phải toàn bộ supply-chain verification.
+For strict releases, verify the expected digest against a **trusted CI attestation/approval** or a valid cryptographic signature. `sha256sum -c` is a useful integrity check, not complete supply-chain verification.
 
-## 17. Xử lý lỗi thường gặp
+## 17. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| IDE chạy được nhưng thiếu JAR | Chỉ run/build classes trong IDE | `mvn clean package` hoặc `verify` |
-| JUnit dependency có trong `.m2`, JAR không thấy | `.m2` chứa input, không phải target output | Kiểm tra `target/` |
-| Job B không tìm thấy JAR | Không upload/download artifact | Thêm CI artifact handoff |
-| Cache hit nhưng không có file triển khai | Cache không lưu deliverable | Upload đúng final artifact |
-| Cache miss nên build chậm | Cache evicted/key mismatch | Tải lại dependencies, đừng skip tests |
-| GitHub upload thành công nhưng bundle rỗng | Path sai hoặc không cấu hình fail | `if-no-files-found: error` |
-| GitLab cache `.m2/` trống | Maven đang tải vào HOME | Dùng `-Dmaven.repo.local` trỏ project |
-| GitLab job sau không thấy `handoff/` | Chưa có `artifacts:` hoặc `needs:artifacts` | Cấu hình truyền artifact |
-| Job B lấy nhầm artifact run cũ | Dùng name/URL không gắn run | Handoff theo current run/needs |
-| JAR cùng tên nhưng hash khác | Rebuild/nondeterministic inputs | Dừng deploy, so digests |
-| `mvn clean` xóa JAR | `target/` là build output | Build lại hoặc download CI artifact |
-| `mvn clean` làm mất cache? | Nhầm target với local repo | `~/.m2` vẫn có, kiểm tra location |
-| `mvn -o` fail | Thiếu plugin/dependency trong cache | Prefetch, hoặc build online |
-| `mvn -U` lấy dependency khác | SNAPSHOT/metadata thay | Pin release inputs, so graph |
-| JAR `java -jar` lỗi `no main manifest attribute` | Chưa cấu hình Main-Class | Cấu hình JAR Plugin |
-| `java -jar` lỗi `ClassNotFound` | Thin JAR cần runtime deps | Đóng dependency/runtimes đúng cách |
-| `jar tf` có `.class` nhưng test XML thiếu | Surefire chưa chạy/bị skip | Kiểm tra test phase/logs |
-| Copy cả `target/` làm bundle quá lớn | Upload intermediates | Chọn files cần bàn giao |
-| Release artifact hết hạn sau 14 ngày | CI artifact retention | Publish immutable registry/long-term store |
-| `mvn install` xong runner B không resolve được | Install chỉ local repo A | Remote registry hoặc artifact handoff |
-| Maven deployed artifact khác artifact QA | Rebuild khi deploy | Promote exact tested bytes |
-| Multi-module chỉ upload root `target/*.jar` | Outputs nằm ở modules con | Liệt kê đúng module paths |
-| Có cả `original-*.jar` và final JAR | Shade/Boot/Assembly thay output | Chọn final deployable |
-| Checksum valid với file đã bị đổi | JAR và checksum cùng bị sửa | Trusted digest/signature/attestation |
-| Runner cache chứa token private repo | Cache scope quá rộng | Thu hồi token, cache lại paths đúng |
-| PR workflow có thể poison cache | Không tách trust boundary | Bảo vệ cache keys/branches/runner |
-| Tests failed nhưng CI vẫn upload JAR | `when: always`/step condition sai | Chỉ publish package khi verify PASS |
-| `pom.xml` upload không khớp JAR | Rebuild/version drift | Gắn source commit, GAV, hash |
-| Artifact gắn tên “latest” | Tên dễ tái sử dụng/nhầm | Gắn run ID/version/digest |
-| Report Surefire từ build trước | Không clean hoặc cache `target` | `mvn clean verify`, kiểm tra XML mới |
+| Runs in IDE yet JAR is missing | Only built/ran classes inside IDE | Run `mvn clean package` or `verify` |
+| JUnit exists in `.m2`, JAR missing | `.m2` holds inputs, not target outputs | Check `target/` |
+| Job B cannot find JAR | Missing upload/download artifact | Add CI artifact handoff |
+| Cache hit yet deployable missing | Cache does not store deliverables | Upload the actual final artifact |
+| Build slow on cache miss | Cache evicted / key mismatch | Re-download deps; never skip tests |
+| GitHub upload passes with empty bundle | Wrong path or missing fail check | Set `if-no-files-found: error` |
+| GitLab `.m2/` cache empty | Maven downloaded into HOME | Set `-Dmaven.repo.local` inside project |
+| Downstream GitLab job misses `handoff/` | Missing `artifacts:` or `needs:artifacts` | Configure artifact passing |
+| Job B grabs wrong run's artifact | Name/URL not scoped to run | Scope handoff to current run/`needs` |
+| Same-named JAR has different hash | Rebuild / nondeterministic inputs | Halt deploy, compare digests |
+| `mvn clean` deleted JAR | `target/` is build output | Rebuild or download CI artifact |
+| Did `mvn clean` wipe the cache? | Confused `target` with local repo | `~/.m2` remains; verify path |
+| `mvn -o` fails | Missing plugin/dependency in cache | Prefetch or build online |
+| `mvn -U` pulls different dependency | `SNAPSHOT`/metadata updated | Pin release inputs, diff graph |
+| `java -jar` gives `no main manifest attribute` | Missing `Main-Class` | Configure JAR Plugin |
+| `java -jar` gives `ClassNotFound` | Thin JAR lacks runtime deps | Package dependencies/runtime properly |
+| `jar tf` has `.class`, missing test XML | Surefire skipped or didn't run | Check test phase/logs |
+| Copying all of `target/` makes bundle huge | Uploading intermediates | Select only deliverable files |
+| Release artifact expired after 14 days | CI artifact retention elapsed | Publish to immutable registry / long-term store |
+| `mvn install` done, runner B fails to resolve | `install` only updates local repo A | Use remote registry or artifact handoff |
+| Deployed Maven artifact differs from QA's | Rebuilt during deploy | Promote exact tested bytes |
+| Multi-module only uploads root `target/*.jar` | Outputs live in child modules | List each module's paths |
+| Both `original-*.jar` and final JAR present | Shade/Boot/Assembly renamed output | Pick the final deployable |
+| Checksum passes on altered file | JAR and checksum both tampered | Trusted digest/signature/attestation |
+| Runner cache holds private repo token | Cache path too broad | Revoke token, narrow cache paths |
+| PR workflow could poison cache | Missing trust boundary | Protect cache keys/branches/runners |
+| Tests failed yet CI uploaded JAR | Wrong `when: always`/step condition | Publish packages only when `verify` PASSES |
+| Uploaded `pom.xml` mismatches JAR | Rebuild / version drift | Tie together source commit, GAV, hash |
+| Artifact named `"latest"` | Name reused/ambiguous | Include run ID/version/digest |
+| Surefire report from prior build | Missing `clean` or cached `target` | Run `mvn clean verify`, inspect fresh XML |
 
-### 17.1. Runbook điều tra thiếu file bàn giao
+### 17.1. Runbook for Missing Handoff Files
 
-1. Xác định job **sinh** file và lifecycle command thực.
-2. Kiểm tra `mvn -version`, JDK, POM version và packaging.
-3. Đọc logs compile/test/package, xác nhận build PASS.
-4. Liệt kê `target/` trong **chính job builder**.
-5. Kiểm tra upload path/glob, file size và artifact name.
-6. Kiểm tra CI artifact storage, retention và download permission.
-7. Kiểm tra consumer job thật sự download artifact của đúng run.
-8. So checksum file sau download.
-9. Nếu hash mismatch, dừng promotion và điều tra.
-10. Nếu cần Maven library cho các dự án khác, kiểm tra remote Maven GAV registry riêng.
+1. Identify which job **produces** the file and the exact lifecycle command run.
+2. Check `mvn -version`, JDK, POM version, and packaging.
+3. Read compile/test/package logs and confirm the build PASSED.
+4. List `target/` inside the **builder job itself**.
+5. Verify upload paths/globs, file sizes, and artifact names.
+6. Verify CI artifact storage, retention, and download permissions.
+7. Verify the consumer job actually downloads the artifact from the right run.
+8. Compare the file checksum after download.
+9. On hash mismatch, halt promotion and investigate.
+10. If other projects consume it as a Maven library, inspect the remote Maven GAV registry separately.
 
-## 18. Những quyết định thiết kế nên thống nhất trong đội
+## 18. Team Design Decisions to Standardize
 
-| Quyết định | Hướng khuyến nghị |
+| Decision | Recommended direction |
 | --- | --- |
-| Build entry point | Maven CLI + POM, không phụ thuộc IDE-specific output |
-| Cache | Chỉ dependencies/plugins, đường dẫn rõ, tách trust levels |
-| Cache key | Build descriptors + OS/JDK/profile context theo nhu cầu |
-| CI package artifact | Final file(s) và checksums; không upload toàn bộ `.m2` |
+| Build entry point | Maven CLI + POM, never IDE-specific output |
+| Cache | Dependencies/plugins only, explicit paths, isolated by trust level |
+| Cache key | Build descriptors + OS/JDK/profile context as needed |
+| CI package artifact | Final file(s) and checksums; never upload all of `.m2` |
 | Inter-job transfer | `upload/download-artifact`, GitLab `artifacts/needs` |
-| Test evidence | Surefire XML mới từ cùng run, test count và status |
+| Test evidence | Fresh Surefire XML from same run, test counts and status |
 | Delivery identity | Maven GAV + CI run + Git SHA + artifact digest |
-| Retention | CI short-term; immutable repository cho release dài hạn |
-| Publisher | Chỉ job protected; không trao token cho PR builds |
-| Rebuild | Tránh khi promote; nếu có phải verify digest equality |
-| Multi-module | Liệt kê đúng artifacts từng module, không glob nhầm root |
-| Incident response | Giữ logs/evidence, so hashes, isolate corrupted cache |
+| Retention | Short-term in CI; immutable repository for long-term releases |
+| Publisher | Protected jobs only; never give tokens to PR builds |
+| Rebuild | Avoid during promotion; if forced, verify digest equality |
+| Multi-module | Explicitly list module artifacts; never glob root blindly |
+| Incident response | Preserve logs/evidence, compare hashes, isolate corrupted caches |
 
-### 18.1. Khi nào **không** cần cache?
+### 18.1. When Is Caching **Not** Needed?
 
-- Build nhỏ với ít dependencies và network tốt.
-- Cache overhead/lưu trữ vượt lợi ích.
-- Reproducibility/security policy yêu cầu mỗi build lấy fresh inputs từ một approved immutable repository.
-- Workflows có source không tin cậy và cache sharing khó cách ly.
+- Small builds with few dependencies and fast networking.
+- Cache transfer/storage overhead outweighs savings.
+- Reproducibility/security policies require every build to pull fresh inputs from an approved immutable repository.
+- Workflows run untrusted code where cache sharing is hard to isolate.
 
-**Không cache vẫn có thể bàn giao tốt** nếu artifact upload/verification được thiết kế đúng. Ngược lại, caching rất tốt mà thiếu artifact retention thì vẫn bàn giao kém.
+**You can still hand off cleanly without caching** if artifact upload and verification are designed right. Conversely, great caching with poor artifact retention still yields unreliable handoffs.
 
-### 18.2. Khi nào không cần CI artifact giữa jobs?
+### 18.2. When Are Inter-Job CI Artifacts Unnecessary?
 
-Nếu chỉ có **một job** build/test/deploy và file vẫn ở cùng workspace, có thể dùng `target/` trực tiếp trong job ấy. Tuy vậy release evidence/rollback thường vẫn cần **lưu binary cuối ở kho có kiểm soát**.
+If a **single job** builds, tests, and deploys within the same workspace, it can read `target/` directly inside that job. Even then, release evidence and rollback needs normally call for **storing the final binary in a controlled store**.
 
-Với một **Maven library được publish trực tiếp lên repository** có thể không cần giữ thêm CI artifact ZIP, nếu repository immutability, test provenance và retention đã đáp ứng yêu cầu. Hai đường lưu này bổ sung nhau, không phải luôn bắt buộc đồng thời.
+For a **Maven library published directly to a repository**, keeping an extra CI artifact ZIP may be unnecessary if repository immutability, test provenance, and retention already meet policy. Both mechanisms complement each other and aren't always needed simultaneously.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** `~/.m2/repository` dùng chủ yếu cho gì?  
-**Đáp án:** Local Maven repository cho dependencies, plugins, metadata và artifacts cài bằng `mvn install`.
+**1.** What is `~/.m2/repository` mainly used for?  
+**Answer:** The local Maven repository for dependencies, plugins, metadata, and artifacts installed with `mvn install`.
 
-**2.** `target/` chứa gì?  
-**Đáp án:** Outputs/intermediates của lần Maven build trong workspace.
+**2.** What does `target/` hold?  
+**Answer:** Outputs and intermediates of a workspace Maven build.
 
-**3.** Cache hit có chứng minh tests PASS không?  
-**Đáp án:** Không, cần chạy/kiểm tra test runner.
+**3.** Does a cache hit prove tests PASSED?  
+**Answer:** No; you must run and check the test runner.
 
-**4.** `mvn clean` có xóa `~/.m2/repository` không?  
-**Đáp án:** Không mặc định.
+**4.** Does `mvn clean` delete `~/.m2/repository`?  
+**Answer:** Not by default.
 
-**5.** `mvn clean` có thể làm mất JAR dưới `target/` không?  
-**Đáp án:** Có, vì nó làm sạch build outputs.
+**5.** Can `mvn clean` remove JARs under `target/`?  
+**Answer:** Yes, because it cleans build outputs.
 
-**6.** `mvn -o` có đảm bảo build tái lập không?  
-**Đáp án:** Không, nó chỉ dùng local repository có sẵn.
+**6.** Does `mvn -o` guarantee a reproducible build?  
+**Answer:** No; it merely uses whatever is in the local repository.
 
-**7.** `dependency:go-offline` có tạo application JAR không?  
-**Đáp án:** Không; mục đích là pre-resolve build inputs.
+**7.** Does `dependency:go-offline` build the application JAR?  
+**Answer:** No; its purpose is pre-resolving build inputs.
 
-**8.** `mvn install` có đẩy artifact tới Maven Central không?  
-**Đáp án:** Không, nó cài vào local repository.
+**8.** Does `mvn install` push artifacts to Maven Central?  
+**Answer:** No; it installs into the local repository.
 
-**9.** `mvn deploy` có phải GitHub `upload-artifact` không?  
-**Đáp án:** Không; Maven deploy publish tới Maven repository, upload-artifact lưu CI workflow output.
+**9.** Is `mvn deploy` the same as GitHub `upload-artifact`?  
+**Answer:** No; Maven `deploy` publishes to a Maven repository, while `upload-artifact` stores CI workflow outputs.
 
-**10.** Job mới có tự thấy `target/` của runner trước không?  
-**Đáp án:** Không nên giả định; dùng CI artifact transfer.
+**10.** Does a new job automatically see the previous runner's `target/`?  
+**Answer:** Never assume so; use CI artifact transfer.
 
-**11.** Vì sao không cache `target/` làm nguồn deploy?  
-**Đáp án:** Dễ stale/intermediate outputs, cache không phải handoff contract.
+**11.** Why shouldn't `target/` be cached as a deployment source?  
+**Answer:** Risk of stale/intermediate outputs; caches are not handoff contracts.
 
-**12.** Vì sao final JAR cần checksum?  
-**Đáp án:** Để so bytes trước/sau khi bàn giao và triển khai.
+**12.** Why does the final JAR need a checksum?  
+**Answer:** To compare bytes before and after handoff and deployment.
 
-**13.** Checksum nằm cùng artifact archive có đủ chống tamper không?  
-**Đáp án:** Không nếu kẻ tấn công sửa được cả JAR và checksum; cần trusted digest/signature.
+**13.** Is a checksum inside the same artifact archive sufficient against tampering?  
+**Answer:** No, if an attacker can modify both the JAR and checksum; trusted digests/signatures are required.
 
-**14.** `cache: maven` trong `setup-java` làm gì?  
-**Đáp án:** Tăng tốc restore/save local Maven dependencies, không upload JAR đầu ra.
+**14.** What does `cache: maven` in `setup-java` do?  
+**Answer:** Speeds up restoring/saving local Maven dependencies; it does not upload output JARs.
 
-**15.** `actions/upload-artifact` làm gì?  
-**Đáp án:** Lưu các files do job tạo làm CI artifacts để download/view hoặc chuyển jobs.
+**15.** What does `actions/upload-artifact` do?  
+**Answer:** Saves job-created files as CI artifacts for downloading, viewing, or sharing across jobs.
 
-**16.** `if-no-files-found: error` có lợi gì?  
-**Đáp án:** Fail sớm khi upload path sai/missing.
+**16.** How does `if-no-files-found: error` help?  
+**Answer:** Fails fast when an upload path is wrong or missing.
 
-**17.** GitLab vì sao cần `-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository`?  
-**Đáp án:** Đặt cache Maven trong project folder để GitLab `cache.paths` có thể lưu.
+**17.** Why does GitLab need `-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository`?  
+**Answer:** Places the Maven cache inside the project directory so GitLab `cache.paths` can archive it.
 
-**18.** GitLab nên dùng `cache` hay `artifacts` để truyền JAR giữa stages?  
-**Đáp án:** `artifacts` và `needs`/`dependencies`.
+**18.** Should GitLab use `cache` or `artifacts` to pass JARs between stages?  
+**Answer:** `artifacts` and `needs`/`dependencies`.
 
-**19.** Tại sao không đưa `settings.xml` chứa token vào cache?  
-**Đáp án:** Vì có thể lộ secrets giữa jobs/branches/runners.
+**19.** Why never put a token-bearing `settings.xml` into a cache?  
+**Answer:** It can leak secrets across jobs, branches, and runners.
 
-**20.** Một release artifact nằm trong `~/.m2` có đủ để máy khác resolve không?  
-**Đáp án:** Không, cần remote Maven repository hoặc handoff bytes.
+**20.** Is a release artifact sitting in `~/.m2` enough for other machines to resolve?  
+**Answer:** No; a remote Maven repository or handoff of the bytes is required.
 
-**21.** Vì sao Maven thin JAR có thể chạy trong IDE nhưng lỗi khi chuyển máy?  
-**Đáp án:** IDE cấp runtime classpath; JAR riêng chưa chứa external runtime dependencies.
+**21.** Why can a Maven thin JAR run in an IDE yet fail on another machine?  
+**Answer:** The IDE provides the runtime classpath; the standalone JAR lacks external runtime dependencies.
 
-**22.** Multi-module cần chú ý gì khi upload?  
-**Đáp án:** Artifacts ở từng module `target`, không nhất thiết ở root `target`.
+**22.** What must multi-module uploads watch out for?  
+**Answer:** Artifacts live inside each module's `target`, not necessarily root `target`.
 
-**23.** Có thể coi mọi `target/*.jar` là final deployable không?  
-**Đáp án:** Không, có thể gồm original/shaded/sources/test classifiers.
+**23.** Can every `target/*.jar` be treated as the final deployable?  
+**Answer:** No; there may be original, shaded, sources, or test-classifier JARs.
 
-**24.** CI artifact hết retention thì nên xử lý release lâu dài thế nào?  
-**Đáp án:** Publish vào immutable repository/registry và lưu provenance phù hợp.
+**24.** When a CI artifact expires, how should long-term releases be preserved?  
+**Answer:** Publish to an immutable repository/registry and retain provenance.
 
-**25.** Nếu job deploy rebuild lại JAR, điều gì phải xác nhận?  
-**Đáp án:** File mới có cùng digest đã test/approved hoặc dùng chính file đã QA.
+**25.** If a deploy job rebuilds the JAR, what must be verified?  
+**Answer:** That the new file has the exact digest tested/approved, or better yet, promote the exact QA-tested file.
 
-**26.** Một cache bị xóa có nên làm mất release đã publish không?  
-**Đáp án:** Không; release được giữ riêng ở kho artifacts phù hợp.
+**26.** Should clearing a cache ever erase a published release?  
+**Answer:** No; releases live separately in a proper artifact repository.
 
-**27.** Thế nào là handoff đúng?  
-**Đáp án:** Đúng file final, đúng run/commit/GAV, QA PASS, digest verify, quyền và retention rõ.
+**27.** What defines a proper handoff?  
+**Answer:** Right final file, right run/commit/GAV, QA PASS, verified digest, and clear access/retention controls.
 
-**28.** IDE “Invalidate Caches” có đồng nghĩa xóa local Maven repo không?  
-**Đáp án:** Không nhất thiết; IDE index và Maven dependency cache là hai lớp khác nhau.
+**28.** Does IDE "Invalidate Caches" equal deleting the local Maven repo?  
+**Answer:** Not necessarily; IDE indexes and Maven dependency caches are separate layers.
 
-## 20. Checklist thực hành cho team
+## 20. Practical Team Checklist
 
-- [ ] Build bằng Maven lifecycle rõ, cùng POM/toolchain với CI.
-- [ ] Biết chính xác Maven local repo path; không nhầm `~/.m2` với `target/`.
-- [ ] Không dùng CI dependency cache làm nơi bàn giao final JAR.
-- [ ] `mvn clean verify` chạy và Surefire tests có số lượng kỳ vọng.
-- [ ] Chọn đúng final binary sau packaging/shade/repackage.
-- [ ] Tạo checksum trên **final file** và lưu cùng evidence.
-- [ ] Ghi Git SHA, Maven GAV, CI run ID/URL vào release record.
-- [ ] Chỉ upload file cần thiết, không upload toàn bộ caches.
-- [ ] Test reports được lấy từ chính build run.
-- [ ] CI upload path có fail khi thiếu file.
-- [ ] Job consumer download artifact của đúng run.
-- [ ] Job consumer kiểm tra checksum và smoke test trên file đã download.
-- [ ] Cache miss không ngăn build nếu repositories khả dụng.
-- [ ] Cache keys có strategy theo build descriptors/JDK/branch trust.
-- [ ] Không lưu secrets trong cache hoặc public artifacts.
-- [ ] CI artifacts có retention phù hợp cho review/handoff.
-- [ ] Release dài hạn có immutable artifact repository/registry.
-- [ ] `mvn install` không được nhầm với remote publication.
-- [ ] Multi-module khai báo đủ artifacts của từng module.
-- [ ] Có chính sách QA riêng cho output failure diagnostics.
-- [ ] Không tự publish file từ build failed/skipped tests.
-- [ ] Nếu cần reproducible release, kiểm tra input digests và toolchain.
-- [ ] Nếu có signing/provenance, verify đúng signer/trusted identity.
-- [ ] Khi gặp cache corruption, không xóa bừa `~/.m2` của người khác.
-- [ ] Khi thiếu artifact bàn giao, điều tra upload/download và run ID trước.
+- [ ] Build using an explicit Maven lifecycle matching CI's POM and toolchain.
+- [ ] Know the exact Maven local repo path; never confuse `~/.m2` with `target/`.
+- [ ] Never use a CI dependency cache to hand off final JARs.
+- [ ] Run `mvn clean verify` and ensure Surefire executes the expected test count.
+- [ ] Select the exact final binary after packaging/shading/repackaging.
+- [ ] Compute a checksum on the **final file** and store it with evidence.
+- [ ] Record Git SHA, Maven GAV, and CI run ID/URL in the release record.
+- [ ] Upload only needed files, never entire caches.
+- [ ] Collect test reports from the exact build run.
+- [ ] Configure CI uploads to fail if expected files are missing.
+- [ ] Consumer jobs download artifacts from the exact matching run.
+- [ ] Consumer jobs verify checksums and smoke-test the downloaded file.
+- [ ] Builds still succeed on cache misses when repositories are reachable.
+- [ ] Cache keys follow a strategy covering build descriptors, JDK, and branch trust.
+- [ ] Never store secrets in caches or public artifacts.
+- [ ] CI artifacts have retention fitting review and handoff needs.
+- [ ] Long-term releases reside in an immutable artifact repository/registry.
+- [ ] `mvn install` is never confused with remote publication.
+- [ ] Multi-module setups list every module's required artifacts.
+- [ ] Have a separate QA policy for failure diagnostic outputs.
+- [ ] Never publish files from failed or test-skipped builds.
+- [ ] When reproducible releases are required, verify input digests and toolchains.
+- [ ] Verify signers/trusted identities when signatures/provenance are used.
+- [ ] On cache corruption, never blindly delete another user's or runner's `~/.m2`.
+- [ ] When a handoff artifact is missing, inspect upload/download configs and run IDs first.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-1. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — `localRepository`, mirrors và server settings.
-2. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) — local/remote repositories và Maven Resolver.
+1. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — `localRepository`, mirrors, and server settings.
+2. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html) — local/remote repositories and Maven Resolver.
 3. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — compile/test/package/verify/install/deploy.
-4. [Maven Clean Plugin — Usage](https://maven.apache.org/plugins/maven-clean-plugin/usage.html) — dọn project target build outputs.
-5. [Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/) — đóng gói main application JAR.
-6. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — JUnit execution và XML reports.
-7. [Maven Dependency Plugin 3.11.0 — go-offline](https://maven.apache.org/components/plugins/maven-dependency-plugin/go-offline-mojo.html) — pre-resolve project dependencies/plugins.
-8. [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — inspect resolved dependency graph.
-9. [GitHub Actions — Dependency caching](https://docs.github.com/en/actions/concepts/workflows-and-actions/dependency-caching) — cache là tối ưu cho downloaded inputs.
-10. [GitHub Actions — Workflow artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts) — lưu job outputs/chuyển giữa jobs.
-11. [GitHub Docs — Building and testing Java with Maven](https://docs.github.com/en/actions/tutorials/build-and-test-code/java-with-maven) — setup-java cache Maven và upload artifacts.
-12. [GitHub Actions — Store and share data with workflow artifacts](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow) — upload/download và retention.
-13. [GitLab Docs — Caching in GitLab CI/CD](https://docs.gitlab.com/ci/caching/) — cache vs artifacts.
-14. [GitLab Docs — CI/CD YAML syntax](https://docs.gitlab.com/ci/yaml/) — cache key, artifacts, needs.
-15. [GitLab Docs — Maven packages in package registry](https://docs.gitlab.com/user/packages/maven_repository/) — publish Maven GAV vào GitLab registry.
-16. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — `outputTimestamp` và binary reproducibility.
+4. [Maven Clean Plugin — Usage](https://maven.apache.org/plugins/maven-clean-plugin/usage.html) — cleaning project target build outputs.
+5. [Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/) — packaging main application JARs.
+6. [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/) — JUnit execution and XML reports.
+7. [Maven Dependency Plugin 3.11.0 — go-offline](https://maven.apache.org/components/plugins/maven-dependency-plugin/go-offline-mojo.html) — pre-resolving project dependencies/plugins.
+8. [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — inspecting resolved dependency graphs.
+9. [GitHub Actions — Dependency caching](https://docs.github.com/en/actions/concepts/workflows-and-actions/dependency-caching) — caching as optimization for downloaded inputs.
+10. [GitHub Actions — Workflow artifacts](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts) — storing job outputs and sharing across jobs.
+11. [GitHub Docs — Building and testing Java with Maven](https://docs.github.com/en/actions/tutorials/build-and-test-code/java-with-maven) — `setup-java` Maven caching and uploading artifacts.
+12. [GitHub Actions — Store and share data with workflow artifacts](https://docs.github.com/en/actions/how-tos/writing-workflows/choosing-what-your-workflow-does/storing-and-sharing-data-from-a-workflow) — upload/download and retention.
+13. [GitLab Docs — Caching in GitLab CI/CD](https://docs.gitlab.com/ci/caching/) — cache vs. artifacts.
+14. [GitLab Docs — CI/CD YAML syntax](https://docs.gitlab.com/ci/yaml/) — cache keys, artifacts, `needs`.
+15. [GitLab Docs — Maven packages in package registry](https://docs.gitlab.com/user/packages/maven_repository/) — publishing Maven GAVs to GitLab registry.
+16. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — `outputTimestamp` and binary reproducibility.
 
-**Kết luận:** `~/.m2/repository` và CI cache giúp Maven **không phải tải lại thư viện/plugin mỗi lần**; `target/` chứa **kết quả cục bộ sau compile/test/package**; còn CI artifact/Maven repository là **nơi bàn giao chính file cuối đã kiểm thử, định danh và lưu giữ theo chính sách**. Cache có thể mất mà build vẫn có thể chạy lại; **artifact được deploy phải là đúng bytes đã QA và được chuyển giao có thể kiểm chứng**.
+**Conclusion:** `~/.m2/repository` and CI caches keep Maven from **re-downloading libraries and plugins on every run**; `target/` holds **local outputs from compile/test/package**; and CI artifacts/Maven repositories are **where the final tested file is identified, handed off, and retained per policy**. A cache can disappear and the build can still re-run; **the deployed artifact must be the exact QA-tested bytes transferred verifiably**.

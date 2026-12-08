@@ -1,10 +1,10 @@
-# Quan hệ giữa mở rộng cấu trúc, mixin và kế thừa trong AOP
+# Relationship Between Structural Extension, Mixins, and Inheritance in AOP
 
-> **Phạm vi:** Kiến thức lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP) từ cơ bản đến nâng cao. Bài làm rõ ba khái niệm dễ bị gọi thay thế nhau: **mở rộng cấu trúc (structural extension / introduction)**, **mixin** và **kế thừa (inheritance)**; đồng thời phân biệt với composition, delegation, interface default methods và proxy. Khả năng thêm interface, method, field hoặc quan hệ cha vào lớp đã có phụ thuộc mô hình ngôn ngữ/công cụ AOP. Các ví dụ Java 17 minh họa nguyên lý và giới hạn, không phải cú pháp một bộ dệt AOP cụ thể.
+> **Scope:** Aspect-Oriented Programming (AOP) knowledge from fundamentals to advanced topics. This lesson clarifies three concepts often used interchangeably: **structural extension / introduction**, **mixin**, and **inheritance**; and distinguishes them from composition, delegation, interface default methods, and proxies. The ability to add interfaces, methods, fields, or parent relationships to existing classes depends on the AOP language/tool model. The Java 17 examples illustrate principles and limits, not the syntax of a specific AOP weaver.
 
-## 1. Tại sao cần phân biệt ba khái niệm?
+## 1. Why distinguish the three concepts?
 
-Một lớp nghiệp vụ ban đầu chỉ cung cấp các thao tác cốt lõi:
+A business class initially provides only core operations:
 
 ~~~text
 Order
@@ -13,70 +13,70 @@ Order
   + calculateTotal()
 ~~~
 
-Sau đó hệ thống muốn các Order có thể được gắn nhãn, ghi thông tin truy vết hoặc tham gia một hợp đồng mới. Có ít nhất ba hướng thiết kế:
+Later, the system wants `Order`s to be taggable, record trace information, or participate in a new contract. There are at least three design directions:
 
-1. **Kế thừa:** định nghĩa một kiểu con mở rộng kiểu cha đã có.
-2. **Mixin:** tái sử dụng một nhóm hành vi giữa các kiểu khác nhau, thường không muốn ép chúng vào một nhánh phân cấp chung.
-3. **Mở rộng cấu trúc bằng AOP:** dùng cơ chế introduction/inter-type declaration tương ứng để khai báo thêm thành viên hoặc quan hệ kiểu cho những lớp đích từ bên ngoài phần khai báo ban đầu.
+1. **Inheritance:** defining a subtype that extends an existing parent type.
+2. **Mixin:** reusing a group of behaviors across different types, usually without forcing them into a shared inheritance branch.
+3. **Structural extension with AOP:** using a corresponding introduction/inter-type declaration mechanism to declare extra members or type relationships for target classes from outside the initial declaration.
 
-Ba hướng có thể cho cảm giác giống nhau ở điểm cuối cùng: object có thêm một API hoặc hành vi. Nhưng **chúng khác nhau về nguồn khai báo, cơ chế áp dụng, danh tính kiểu, thứ tự phân giải method và vòng đời trạng thái**.
+All three directions can feel similar at the end point: the object gains an extra API or behavior. Yet **they differ in declaration source, application mechanism, type identity, method resolution order, and state lifecycle**.
 
-Câu hỏi thiết kế không phải “cách nào thêm được method?” mà là: *Ai sở hữu hợp đồng mới? Object gốc có thật sự trở thành thành viên của interface đó không? Hành vi được cài ở đâu? Điều gì xảy ra khi kế thừa và các extension xung đột?*
+The design question is not "how do we add a method?" but: *Who owns the new contract? Does the original object truly become a member of that interface? Where is the behavior installed? What happens when inheritance and extensions collide?*
 
-## 2. Ba định nghĩa cốt lõi
+## 2. Three core definitions
 
-### 2.1. Kế thừa
+### 2.1. Inheritance
 
-**Inheritance** là quan hệ giữa kiểu con và kiểu cha được ngôn ngữ/hệ kiểu định nghĩa. Trong Java, một class có thể extends một class cha trực tiếp và có thể implements nhiều interface theo luật ngôn ngữ.
+**Inheritance** is the relationship between subtype and supertype defined by the language/type system. In Java, a class can extend one direct parent class and implement multiple interfaces per language rules.
 
-Kế thừa có thể đem lại:
+Inheritance can provide:
 
-- Hành vi được thừa hưởng từ superclass.
-- Override method theo quy tắc dynamic dispatch.
-- Khả năng dùng subtype ở nơi yêu cầu supertype khi hợp đồng phù hợp.
-- Trạng thái instance từ superclass và quan hệ khởi tạo tương ứng.
+- Behavior inherited from the superclass.
+- Method overriding per dynamic dispatch rules.
+- Ability to use the subtype where the supertype is expected when the contract fits.
+- Instance state from the superclass and corresponding initialization relationships.
 
-Kế thừa không đồng nghĩa “mọi object sẽ tự nhận code mới khi ta khai báo một class con”. Một instance vốn thuộc class gốc không tự chuyển thành instance của class con mới.
+Inheritance does not mean "every existing object automatically receives new code when we declare a subclass." An instance originally belonging to the base class does not turn itself into an instance of the new subclass.
 
 ### 2.2. Mixin
 
-**Mixin** là ý tưởng tái sử dụng một phần chức năng giữa nhiều kiểu, chẳng hạn nhóm method gắn nhãn, kiểm toán hoặc định dạng, mà không nhất thiết mô tả một quan hệ “là một” của domain.
+**Mixin** is the idea of reusing a piece of functionality across multiple types—such as tagging, auditing, or formatting methods—without necessarily describing a domain "is-a" relationship.
 
-Mixin có nhiều cách hiện thực tùy ngôn ngữ:
+Mixins have many implementations depending on the language:
 
-- Trait hoặc module có method dùng lại.
-- Interface cùng default methods khi khả năng ngôn ngữ cho phép.
-- Delegate object cung cấp hành vi.
-- Một đối tượng triển khai interface và chia sẻ logic bằng composition.
-- Structural introduction kết hợp interface với một implementation/delegate trong hệ AOP có hỗ trợ.
+- Traits or modules with reusable methods.
+- Interfaces with `default` methods when language capabilities permit.
+- Delegate objects providing behavior.
+- An object implementing an interface and sharing logic via composition.
+- Structural introduction combining an interface with an implementation/delegate in a supporting AOP system.
 
-**Mixin là mẫu tổ chức/tái sử dụng hành vi**, không mặc định là một cú pháp, cũng không mặc định tạo superclass mới.
+**Mixin is a pattern for organizing/reusing behavior**, not by default a syntax, nor does it by default create a new superclass.
 
-### 2.3. Mở rộng cấu trúc trong AOP
+### 2.3. Structural extension in AOP
 
-**Structural extension** là việc thay đổi **cấu trúc nhìn thấy được của một kiểu hoặc đối tượng qua hệ thống can thiệp**, thay vì chỉ chạy advice trước/sau/bao quanh lời gọi.
+**Structural extension** is changing **the visible structure of a type or object via an intervention system**, rather than merely running advice before/after/around calls.
 
-Một cơ chế introduction có thể, tùy công cụ:
+An introduction mechanism can, depending on the tool:
 
-- Làm một lớp đích thực hiện thêm interface.
-- Cung cấp một hoặc nhiều method được giới thiệu.
-- Cung cấp trạng thái bổ sung hoặc delegate cho hành vi mới.
-- Thêm quan hệ kiểu cha/con trong giới hạn được cơ chế hỗ trợ.
-- Thay cách các công cụ compile/weave nhìn thấy các thành viên được bổ sung.
+- Make a target class implement an additional interface.
+- Provide one or more introduced methods.
+- Provide additional state or delegates for new behavior.
+- Add parent/child type relationships within limits supported by the mechanism.
+- Change how compile/weave tools see added members.
 
-Không được mặc định rằng mọi engine AOP có đủ tất cả khả năng này. Một engine chỉ có runtime interception cũng có thể **không hỗ trợ structural changes**.
+Never assume every AOP engine has all of these capabilities. An engine with only runtime interception may **not support structural changes**.
 
-## 3. AOP hành vi và AOP cấu trúc khác nhau
+## 3. Behavioral AOP and structural AOP differ
 
-**Behavioral advice** bổ sung hành vi tại join point:
+**Behavioral advice** adds behavior at join points:
 
 ~~~text
 Caller -> Before/around/after advice -> Original method
 ~~~
 
-Cấu trúc method và interface mà caller thấy có thể vẫn giữ nguyên. Ví dụ logging trước pay không có nghĩa đối tượng PaymentService tự implements Loggable.
+The method and interface structure seen by callers can remain unchanged. For example, logging before `pay` does not mean the `PaymentService` object automatically implements `Loggable`.
 
-**Structural introduction** hướng đến một thay đổi dạng:
+**Structural introduction** aims at a change like:
 
 ~~~text
 Before:
@@ -88,27 +88,27 @@ After introduction (conceptually):
   + tags()
 ~~~
 
-Một advice có thể dùng trạng thái mới sau introduction, nhưng **advice và introduction không cùng một thao tác**. Advice tác động vào các điểm thực thi; introduction tác động vào mô hình cấu trúc/kiểu hoặc mặt ngoài đối tượng theo cơ chế.
+An advice can use the new state after an introduction, yet **advice and introduction are not the same operation**. Advice acts on execution points; introduction acts on the structural/type model or the object's exterior per the mechanism.
 
-## 4. Bảng so sánh ở mức kiến trúc
+## 4. Architecture-level comparison table
 
-| Tiêu chí | Kế thừa | Mixin / trait | AOP structural extension |
+| Criterion | Inheritance | Mixin / trait | AOP structural extension |
 |---|---|---|---|
-| Mục đích chính | Quan hệ subtype và mở rộng kiểu | Tái sử dụng hành vi | Bổ sung cấu trúc ngoài phần khai báo target |
-| Nơi khai báo | Class/interface ở mã nguồn | Trait/interface/delegate | Aspect hoặc quy tắc introduction |
-| Target có cần biết tính năng? | Thường có trong khai báo subtype | Phụ thuộc cách áp dụng | Có thể giảm thay đổi trực tiếp target |
-| Thay đổi hệ kiểu? | Có, theo ngôn ngữ | Có hoặc không | Có thể có, tùy weaving/proxy model |
-| Bổ sung instance state? | Qua class/subclass | Tùy implementation | Phụ thuộc loại introduction |
-| Method resolution | Luật ngôn ngữ | Luật trait/default/delegate | Luật công cụ kết hợp ngôn ngữ |
-| Tranh chấp tên | Override/overload | Conflict resolution | Có thể fail weaving hoặc cần precedence/giải quyết |
-| Vòng đời | Theo object class | Theo owner/delegate | Per-target/per-instance/per-proxy tùy mô hình |
-| Công cụ thực thi | Compiler/runtime Java | Compiler/runtime của cách áp dụng | Weaver/interceptor/adapter tương ứng |
+| Primary purpose | Subtype relationship and type extension | Behavior reuse | Adding structure outside the target declaration |
+| Where declared | Class/interface in source code | Trait/interface/delegate | Aspect or introduction rules |
+| Does target need to know the feature? | Usually yes in subtype declaration | Depends on application style | Can reduce direct edits to target |
+| Alters type system? | Yes, per language | Yes or no | Possibly, depending on weaving/proxy model |
+| Adds instance state? | Via class/subclass | Depends on implementation | Depends on introduction kind |
+| Method resolution | Language rules | Trait/default/delegate rules | Tool rules combined with language |
+| Name contention | Override/overload | Conflict resolution | Can fail weaving or require precedence/resolution |
+| Lifecycle | Follows object class | Follows owner/delegate | Per-target/per-instance/per-proxy depending on model |
+| Execution tool | Java compiler/runtime | Compiler/runtime of chosen technique | Corresponding weaver/interceptor/adapter |
 
-Không đánh đồng ô “thay đổi hệ kiểu” giữa một **proxy implementing interface** và **class gốc thực sự được dệt để implements interface**.
+Do not equate the "alters type system" cell between a **proxy implementing an interface** and an **original class genuinely woven to implement an interface**.
 
-## 5. Ví dụ trực giác: một tính năng gắn nhãn
+## 5. Intuitive example: a tagging feature
 
-Giả sử nhiều đối tượng domain cần thao tác:
+Suppose several domain objects need operations:
 
 ~~~text
 Taggable
@@ -116,41 +116,41 @@ Taggable
   + tags()
 ~~~
 
-Các đối tượng gồm Order, Invoice và Shipment; chúng không nhất thiết có một superclass domain chung ngoài Object.
+The objects include `Order`, `Invoice`, and `Shipment`; they do not necessarily share a common domain superclass beyond `Object`.
 
-Một giải pháp inheritance có thể tạo một lớp nền TaggedEntity, nhưng điều đó:
+An inheritance solution could create a `TaggedEntity` base class, yet that:
 
-- Đưa tính năng gắn nhãn vào phân cấp class.
-- Có thể bất tiện với một superclass đã được chọn.
-- Tạo nguy cơ base class tích lũy quá nhiều mối quan tâm.
-- Có thể buộc domain class phụ thuộc hạ tầng tagging.
+- Pushes tagging into the class hierarchy.
+- May conflict with an already-chosen superclass.
+- Risks turning the base class into a dumping ground of concerns.
+- May force domain classes to depend on tagging infrastructure.
 
-Một giải pháp mixin/delegate có thể cho các class sử dụng chung TagState/TagService mà không cần cùng superclass.
+A mixin/delegate solution can let classes share `TagState`/`TagService` without needing the same superclass.
 
-Một giải pháp introduction trong AOP có thể khai báo ở ngoài rằng một nhóm lớp đích nay hỗ trợ Taggable, nếu cơ chế chọn lớp và bổ sung interface/member cho phép.
+An introduction solution in AOP can declare externally that a group of target classes now supports `Taggable`, if the class-selection and interface/member-addition mechanism permits.
 
-**Cùng API đầu ra không có nghĩa cùng quan hệ kiểu hoặc cùng vị trí lưu trạng thái.**
+**The same output API does not imply the same type relationship or the same state storage location.**
 
-## 6. Hệ kiểu Java và single class inheritance
+## 6. Java's type system and single class inheritance
 
-Java class chỉ có **một superclass trực tiếp**. Một class có thể implements nhiều interface, và các interface có thể mở rộng nhiều interface khác.
+A Java class has only **one direct superclass**. A class can implement multiple interfaces, and interfaces can extend multiple other interfaces.
 
-Điều này ảnh hưởng thiết kế mixin:
+This affects mixin design:
 
-- Không thể cho một class Java extends đồng thời hai concrete base classes.
-- Một interface default method có thể cung cấp hành vi chung nhưng không có instance field theo cách một class bình thường có.
-- Nếu hành vi mixin cần state, phải xác định nơi state được lưu: trong class, delegate, external map hoặc cấu trúc do weaver tạo.
-- Một công cụ structural AOP không nên được hiểu là “bỏ qua mọi luật hợp lệ của hệ kiểu Java”.
+- A Java class cannot extend two concrete base classes simultaneously.
+- An interface `default` method can provide shared behavior, yet cannot hold instance fields the way an ordinary class does.
+- If mixin behavior needs state, you must decide where state is stored: in the class, delegate, external map, or weaver-created structure.
+- A structural AOP tool must not be understood as "ignoring all validity rules of the Java type system."
 
-Nếu introduction muốn thêm quan hệ superclass, phải tuân theo **ràng buộc của class hierarchy và bytecode**. Không thể tùy ý ghép nhiều superclass class như một phép mixin vô điều kiện.
+If an introduction wants to add a superclass relationship, it must obey **class hierarchy and bytecode constraints**. You cannot arbitrarily combine multiple concrete superclasses like an unconditional mixin.
 
-## 7. Interface và mixin không hoàn toàn đồng nghĩa
+## 7. Interfaces and mixins are not completely synonymous
 
-Một interface thể hiện một **hợp đồng kiểu**. Java interface có thể có abstract methods, default methods, static methods và private helper methods trong phạm vi luật ngôn ngữ.
+An interface expresses a **type contract**. A Java interface can contain abstract methods, `default` methods, `static` methods, and `private` helper methods within language rules.
 
-Mixin là ý tưởng **chia sẻ implementation**. Một interface chỉ chứa abstract method tạo hợp đồng nhưng không cung cấp code dùng chung; một interface có default methods có thể đóng vai trò mixin-like.
+Mixin is the idea of **sharing implementation**. An interface with only abstract methods creates a contract without supplying shared code; an interface with `default` methods can play a mixin-like role.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 interface Describable {
@@ -162,13 +162,13 @@ interface Describable {
 }
 ~~~
 
-Đây là mảnh Java hợp lệ nhưng không phải file runnable độc lập.
+This is a valid Java fragment, though not a standalone runnable file.
 
-Một class implements Describable cần cung cấp code(); khi ấy có thể dùng default description(). Điều này là **mixin-like behavior bằng ngôn ngữ Java**, không cần structural weaver và cũng không tự giới thiệu interface cho các class vốn chưa implements nó.
+A class implementing `Describable` must supply `code()`; it can then use the default `description()`. This is **mixin-like behavior in the Java language**, needing no structural weaver and not automatically introducing the interface to classes that do not already implement it.
 
-## 8. Composition/delegation cũng có thể giống mixin
+## 8. Composition/delegation can also look like a mixin
 
-Một class có thể giữ delegate:
+A class can hold a delegate:
 
 ~~~text
 Order
@@ -176,47 +176,47 @@ Order
   addTag delegates to TagState.add
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- State owner rõ.
-- Kiểm thử delegate độc lập.
-- Không cần hierarchy phức tạp.
-- Dễ chọn thread-safety/synchronization.
-- Không phụ thuộc bytecode weaving để biết method tồn tại.
+- Clear state owner.
+- Delegate tested independently.
+- No complex hierarchy needed.
+- Easy to choose thread-safety/synchronization.
+- Does not depend on bytecode weaving for the method to exist.
 
-Nhược điểm có thể là phải viết forwarding methods, sửa target hoặc bọc target trong adapter.
+Disadvantages may be having to write forwarding methods, edit the target, or wrap the target in an adapter.
 
-Trong một số hệ AOP, một introduction có thể được hiện thực bằng **delegate**. Nhưng điều này phụ thuộc cơ chế; không được tuyên bố mọi introduction đều tương đương composition thủ công.
+In some AOP systems, an introduction can be implemented via a **delegate**. However, this depends on the mechanism; never declare that every introduction equals manual composition.
 
-## 9. Kế thừa là subtype relation chứ không phải dán thêm method
+## 9. Inheritance is a subtype relation, not pasting extra methods
 
-Nếu class PriorityOrder extends Order, quan hệ:
+If class `PriorityOrder extends Order`, the relationship:
 
 ~~~text
 PriorityOrder is-an Order
 ~~~
 
-có ý nghĩa với overload resolution, subtype checks và dynamic dispatch.
+carries meaning for overload resolution, subtype checks, and dynamic dispatch.
 
-Một Taggable mixin được áp dụng cho Order có thể chỉ biểu thị:
+A `Taggable` mixin applied to `Order` may merely express:
 
 ~~~text
 Order supports Taggable behavior
 ~~~
 
-Không nhất thiết tạo ra quan hệ domain “TaggedOrder là một nhánh con của Order”. Một structural introduction có thể đưa ra interface membership, còn việc có superclass relation mới hay không phải dựa vào tính năng của công cụ.
+It does not necessarily create a domain relation "TaggedOrder is a sub-branch of Order." A structural introduction can provide interface membership, while whether a new superclass relation exists depends on the tool's capabilities.
 
-**Mối quan hệ kiểu nên phản ánh ý nghĩa hợp đồng**, không chỉ tiện viết code.
+**Type relationships should reflect contract meaning**, not merely coding convenience.
 
-## 10. Ví dụ Java 17 số 1: interface default, xung đột và kế thừa
+## 10. Java 17 Example 1: interface defaults, collisions, and inheritance
 
-Chương trình này trình bày ba quy tắc Java cụ thể:
+This program demonstrates three concrete Java rules:
 
-1. Một class implements hai interface cung cấp default method cùng chữ ký phải giải quyết xung đột phù hợp.
-2. Một subclass có thể override method đã được class cha giải quyết.
-3. Method concrete được thừa hưởng từ superclass có ưu tiên trước default method interface tương ứng trong trường hợp minh họa.
+1. A class implementing two interfaces supplying a `default` method with the same signature must resolve the conflict properly.
+2. A subclass can override a method already resolved by its parent class.
+3. A concrete method inherited from a superclass takes precedence over a corresponding interface `default` method in the illustrated case.
 
-Lưu file **InheritanceMixinDemo.java**:
+Save file **InheritanceMixinDemo.java**:
 
 ~~~java
 public class InheritanceMixinDemo {
@@ -256,7 +256,7 @@ public class InheritanceMixinDemo {
 
     static class DerivedRecord extends BaseRecord
             implements LeftLabel {
-        // BaseRecord.label() đã cung cấp implementation.
+        // BaseRecord.label() already supplies the implementation.
     }
 
     public static void main(String[] args) {
@@ -273,14 +273,14 @@ public class InheritanceMixinDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17:
+Compile/run with JDK 17:
 
 ~~~bash
 javac InheritanceMixinDemo.java
 java InheritanceMixinDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [combined] LEFT+RIGHT
@@ -289,65 +289,65 @@ java InheritanceMixinDemo
 [as-interface] LEFT+RIGHT
 ~~~
 
-### 10.1. Combined phải giải quyết xung đột
+### 10.1. `Combined` must resolve the collision
 
-LeftLabel và RightLabel đều cung cấp label(). Combined override rõ ràng và gọi hai default implementations qua InterfaceName.super.
+`LeftLabel` and `RightLabel` both provide `label()`. `Combined` explicitly overrides and calls both default implementations via `InterfaceName.super`.
 
-Nếu Combined không có một quy tắc override phù hợp, compiler Java sẽ báo xung đột default methods. Không có chuyện JVM tùy ý chọn interface xuất hiện đầu tiên trong implements list.
+If `Combined` lacked an appropriate override rule, the Java compiler would report a default-method collision. The JVM never arbitrarily chooses the first interface in the `implements` list.
 
-### 10.2. Specialized minh họa kế thừa và dynamic dispatch
+### 10.2. `Specialized` illustrates inheritance and dynamic dispatch
 
-Specialized extends Combined và override label. Khi gọi trên đối tượng Specialized, implementation override được thực thi.
+`Specialized` extends `Combined` and overrides `label`. When called on a `Specialized` object, the overridden implementation executes.
 
-Đây là luật Java thông thường, không phải weaving hoặc introduction. Việc có mixin-like behavior từ interface không xóa quy tắc subclass dispatch.
+These are ordinary Java rules, not weaving or introduction. Having mixin-like behavior from interfaces does not erase subclass dispatch rules.
 
-### 10.3. BaseRecord minh họa ưu tiên class implementation
+### 10.3. `BaseRecord` illustrates class-implementation precedence
 
-DerivedRecord extends BaseRecord và implements LeftLabel. BaseRecord đã cung cấp label concrete; do đó trong tình huống này method của class được dùng thay vì default label của interface.
+`DerivedRecord` extends `BaseRecord` and implements `LeftLabel`. `BaseRecord` already provides a concrete `label`; therefore, in this situation, the class's method is used rather than the interface's default `label`.
 
-Không suy rằng mọi engine introduction có thể dễ dàng áp dụng một default method để ghi đè method sẵn có của class. Muốn chặn/thay hành vi method đang tồn tại là một chủ đề **behavioral advice/override/dispatch** khác với bổ sung cấu trúc, và có các quy tắc xung đột riêng.
+Do not assume every introduction engine can easily apply a default method to overwrite an existing class method. Intercepting/replacing existing method behavior is a **behavioral advice/override/dispatch** topic distinct from structural addition, with its own conflict rules.
 
-### 10.4. Gọi qua interface không thay implementation động
+### 10.4. Calling via interface does not change dynamic implementation
 
-Khi cast combined thành LeftLabel và gọi label(), method override ở Combined vẫn được dùng. Hợp đồng interface quyết định cách sử dụng về mặt kiểu; dispatch tới implementation hợp lệ tại runtime.
+When casting `combined` to `LeftLabel` and calling `label()`, the override in `Combined` is still used. The interface contract dictates type usage; dispatch targets the valid runtime implementation.
 
-## 11. Đây chưa phải structural AOP
+## 11. This is not yet structural AOP
 
-InheritanceMixinDemo chỉ dùng những tính năng sẵn có trong source Java. Các class **tự khai báo** implements/extends; không có aspect nào bổ sung interface cho một class đã định nghĩa.
+`InheritanceMixinDemo` uses only features already built into Java source. The classes **declare `implements`/`extends` themselves**; no aspect adds an interface to an already-defined class.
 
-Điều quan trọng là dùng ví dụ để hiểu **luật kiểu và giải quyết xung đột** mà một implementation AOP có thể phải tương thích, không coi Java default methods là một ngôn ngữ introduction chung.
+What matters is using the example to understand the **type and conflict-resolution rules** an AOP implementation may have to respect, rather than treating Java default methods as a general introduction language.
 
-Muốn quan sát hiệu ứng thêm interface ở ngoài target source, cần phân biệt **adapter/proxy** với **weaving thực sự thay đổi định nghĩa class**.
+To observe the effect of adding an interface outside target source, distinguish **adapter/proxy** from **weaving that genuinely alters class definitions**.
 
-## 12. Introduction có thể có nhiều cấp độ
+## 12. Introduction can have multiple levels
 
-Một số kiểu mở rộng cấu trúc về mặt khái niệm:
+Conceptual forms of structural extension:
 
 ### 12.1. Interface introduction
 
-Công cụ khiến lớp đích được nhìn nhận là thực hiện một interface mới. Khi có hỗ trợ đầy đủ, code được biên dịch trong môi trường biết introduction có thể gọi các method của interface theo hợp đồng.
+The tool causes the target class to be seen as implementing a new interface. With full support, code compiled in an introduction-aware environment can invoke the interface's methods per contract.
 
 ### 12.2. Method introduction
 
-Một method mới được bổ sung vào mô hình cấu trúc của lớp đích. Việc compiler, class loader và reflection có nhìn thấy nó ra sao phụ thuộc cách weaving.
+A new method is added to the target class's structural model. How the compiler, class loader, and reflection see it depends on the weaving approach.
 
 ### 12.3. Field/state introduction
 
-Một trạng thái mới được tổ chức để phục vụ hành vi bổ sung. Nó có thể gắn từng instance, một aspect instance, một delegate hoặc một vùng lưu bên ngoài.
+New state is organized to support the added behavior. It can attach per instance, to an aspect instance, a delegate, or an external store.
 
 ### 12.4. Parent-type introduction
 
-Một số hệ AOP có khả năng thay hoặc khai báo thêm quan hệ kiểu cha trong giới hạn nhất định. Phải xem tính hợp lệ trong hierarchy; không coi đây là một cách tùy ý vượt luật single class inheritance.
+Some AOP systems can alter or declare additional parent-type relationships within defined limits. Validity in the hierarchy must be checked; do not view this as a way to arbitrarily bypass single class inheritance rules.
 
 ### 12.5. Delegate-backed introduction
 
-Một mặt ngoài mới được ghép từ target và delegate. Đôi khi caller chỉ tương tác qua một wrapper/proxy; khi đó target gốc có thể **không bị thay cấu trúc thật**.
+A new exterior is composed from target and delegate. Sometimes callers interact only through a wrapper/proxy; in that case, the original target may **not undergo real structural changes**.
 
-Bốn/five cấp độ này không mặc nhiên cùng được một engine hỗ trợ.
+These four/five levels are not automatically supported together by one engine.
 
-## 13. Mixin trong AOP thường là hợp đồng cộng implementation
+## 13. Mixins in AOP are usually contract plus implementation
 
-Một thiết kế điển hình ở mức khái niệm:
+A typical conceptual design:
 
 ~~~text
 Target: Order
@@ -360,25 +360,25 @@ Introduction policy:
   delegate Taggable methods to a suitable state holder
 ~~~
 
-Mục tiêu là tái sử dụng implementation Taggable cho nhiều target types mà không chép method vào từng class source.
+The goal is reusing the `Taggable` implementation across many target types without copying methods into each source class.
 
-Điểm cần chốt:
+Points to settle:
 
-- Ai tạo delegate?
-- Mỗi target một delegate hay nhiều target dùng chung?
-- Ai hủy hoặc thu hồi state?
-- Một target có được nhiều proxy đại diện không?
-- Phương thức introduced có dispatch tới target hay delegate?
-- Quan hệ interface có nhìn thấy từ object gốc, proxy hay class đã weave?
-- Khi nhiều introductions trùng method signature, lỗi/precedence xử lý ra sao?
+- Who creates the delegate?
+- One delegate per target, or shared across multiple targets?
+- Who destroys or reclaims state?
+- Can one target be represented by multiple proxies?
+- Do introduced methods dispatch to the target or the delegate?
+- Is the interface relationship visible from the original object, proxy, or woven class?
+- When multiple introductions collide on a method signature, how are errors/precedence handled?
 
-Nếu không làm rõ, một “mixin” có thể vô tình trộn trạng thái giữa các đối tượng hoặc gây memory leak.
+If left unspecified, a "mixin" can accidentally mix state across objects or cause memory leaks.
 
-## 14. Proxy không tự biến đổi class đích
+## 14. Proxies do not transform the target class
 
-Trong Java, Dynamic Proxy có thể tạo một object mới triển khai một tập interface xác định và chuyển lời gọi tới InvocationHandler.
+In Java, Dynamic Proxy can create a new object implementing a specified set of interfaces and forwarding calls to an `InvocationHandler`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Original object: Order
@@ -388,19 +388,19 @@ Proxy object:    OrderView + Taggable
                      +-- Taggable calls use extra state
 ~~~
 
-Ở đây **proxy** có thể implements Taggable, nhưng **Order gốc không tự implements Taggable**.
+Here **the proxy** implements `Taggable`, yet **the original `Order` does not implement `Taggable`**.
 
-Điều đó khác với một loại class-level structural weaving thực sự khiến target class được nhận diện là implement interface mới.
+This differs from class-level structural weaving that actually causes the target class to be recognized as implementing the new interface.
 
-Một runtime interceptor có thể dùng proxy làm “mặt ngoài đã mở rộng”, nhưng phải mô tả đúng giới hạn. Casting original Order thành Taggable có thể không hợp lệ; casting proxy thì có thể hợp lệ.
+A runtime interceptor can use a proxy as an "extended exterior," yet must accurately document its limits. Casting the original `Order` to `Taggable` may be invalid; casting the proxy can be valid.
 
-## 15. Ví dụ Java 17 số 2: proxy đưa thêm interface, nhưng không weave object gốc
+## 15. Java 17 Example 2: proxy adds an interface without weaving the original object
 
-Ví dụ này dùng Java Dynamic Proxy để **mô phỏng một mặt ngoài bổ sung hành vi Taggable**. Đây không phải một implementation structural AOP tự động.
+This example uses Java Dynamic Proxy to **simulate an exterior adding `Taggable` behavior**. This is not an automatic structural AOP implementation.
 
-Mỗi proxy có một LinkedHashSet riêng lưu tags. Hai proxy cùng ủy quyền tới một Order gốc vẫn có state tags khác nhau. Điều này minh họa vì sao **per-proxy state** không nên bị lẫn với **per-target state**.
+Each proxy has its own `LinkedHashSet` storing tags. Two proxies delegating to the same original `Order` still have separate tag state. This illustrates why **per-proxy state** must not be confused with **per-target state**.
 
-Lưu file **ProxyMixinDemo.java**:
+Save file **ProxyMixinDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -502,14 +502,14 @@ public class ProxyMixinDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac ProxyMixinDemo.java
 java ProxyMixinDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [original] taggable=false
@@ -521,43 +521,43 @@ java ProxyMixinDemo
 [original] code=ORD-7
 ~~~
 
-### 15.1. Tại sao original không Taggable?
+### 15.1. Why is `original` not `Taggable`?
 
-Order chỉ khai báo implements OrderView. Nó là một class Java được biên dịch bình thường và không hề được một weaver thay đổi. Interface Taggable xuất hiện **trên proxy object** do Proxy.newProxyInstance tạo.
+`Order` only declares `implements OrderView`. It is an ordinarily compiled Java class and has not been altered by any weaver. The `Taggable` interface appears **on the proxy object** created by `Proxy.newProxyInstance`.
 
-### 15.2. Tại sao proxy Taggable?
+### 15.2. Why is the proxy `Taggable`?
 
-newProxyInstance nhận hai interface: OrderView và Taggable. Proxy class tại runtime implements cả hai nên proxyOne instanceof Taggable đúng.
+`newProxyInstance` receives two interfaces: `OrderView` and `Taggable`. The runtime proxy class implements both, so `proxyOne instanceof Taggable` is true.
 
-Điều này chỉ cho phép cast **proxy object**, không cung cấp một phép cast mới cho **original object**.
+This only permits casting the **proxy object**; it provides no new cast for the **original object**.
 
-### 15.3. Tại sao proxyOne và proxyTwo có tags khác nhau?
+### 15.3. Why do `proxyOne` and `proxyTwo` have different tags?
 
-Mỗi lần gọi introduce tạo một LinkedHashSet mới bên trong InvocationHandler closure. Hai proxies cùng trỏ tới target code ORD-7, nhưng state của Taggable nằm **per-proxy**, không nằm trong Order.
+Each call to `introduce` creates a new `LinkedHashSet` inside the `InvocationHandler` closure. Both proxies point to target code `ORD-7`, yet `Taggable`'s state resides **per-proxy**, not inside `Order`.
 
-Nếu yêu cầu thực tế là tags gắn lâu dài với **target**, thiết kế per-proxy ở đây không đáp ứng: truy cập qua proxy khác không thấy tags đã lưu. Cần xác định key ownership và state lifetime ở cấp target.
+If the real requirement is for tags to stay persistently attached to the **target**, the per-proxy design here does not satisfy it: accessing through another proxy misses previously saved tags. Key ownership and state lifetime must be defined at the target level.
 
-### 15.4. Tại sao hot chỉ xuất hiện một lần?
+### 15.4. Why does `hot` appear only once?
 
-LinkedHashSet giữ phần tử không trùng và theo thứ tự chèn. Sau khi addTag("hot") hai lần và "review" một lần, chuỗi nối là hot,review.
+`LinkedHashSet` stores unique elements in insertion order. After calling `addTag("hot")` twice and `"review"` once, the joined string is `hot,review`.
 
-Đây là thuộc tính cấu trúc dữ liệu được dùng trong demo, không phải quy tắc tự có của một mixin.
+This is a property of the data structure used in the demo, not an inherent rule of mixins.
 
-### 15.5. Hạn chế cố ý của ví dụ
+### 15.5. Intentional limitations of the example
 
-- Không có code weaving, inter-type compiler hay pointcut selection.
-- Không thay đổi class Order gốc.
-- Dynamic Proxy chỉ dựng mặt ngoài dựa trên interface.
-- Object methods được xử lý bằng identity semantics của proxy trong demo, không phải quy tắc equality cho mọi application.
-- LinkedHashSet trong handler chưa đồng bộ hóa, không an toàn nếu cùng proxy bị nhiều thread sửa đồng thời.
-- Handler triển khai method name rõ cho ví dụ, không phải adapter phổ dụng cho mọi overloaded method.
-- Không mô tả toàn bộ cơ chế checked exceptions của reflection/proxy; nếu handler dùng Method.invoke phải xử lý InvocationTargetException và hợp đồng throws thích hợp.
+- No code weaving, inter-type compiler, or pointcut selection.
+- Does not alter the original `Order` class.
+- Dynamic Proxy only builds an exterior based on interfaces.
+- `Object` methods are handled with proxy identity semantics in the demo, not an equality rule for all applications.
+- `LinkedHashSet` in the handler is unsynchronized and unsafe if the same proxy is modified concurrently by multiple threads.
+- The handler switches on explicit method names for the example, not a universal adapter for all overloaded methods.
+- Does not cover the full checked-exception mechanism of reflection/proxies; if a handler uses `Method.invoke`, it must handle `InvocationTargetException` and appropriate `throws` contracts.
 
-**Bài học:** proxy có thể cho trải nghiệm “object hỗ trợ thêm interface”, nhưng phải biết **object nào được mở rộng** và **state gắn với gì**.
+**Lesson:** a proxy can provide the experience of "an object supporting extra interfaces," yet you must know **which object is extended** and **what state is attached to**.
 
-## 16. Structural weaving thực sự khác proxy bọc
+## 16. True structural weaving differs from proxy wrapping
 
-Giả sử một công cụ AOP có inter-type declarations thực sự được weave vào một class:
+Suppose an AOP tool with inter-type declarations genuinely weaves into a class:
 
 ~~~text
 Source declares Order only.
@@ -566,48 +566,48 @@ Resulting Order class can expose added interface/members
 within the supported configuration.
 ~~~
 
-Khi ấy có thể có sự khác biệt so với proxy:
+Then differences from a proxy can arise:
 
-- Code tương thích có thể xem **instance của Order class** là interface mới.
-- Method introduction có thể được nhìn thấy trong class metadata hoặc reflection theo cách weaving.
-- Không cần caller luôn cầm một proxy wrapper riêng.
-- Semantics về lifecycle và field storage phụ thuộc những gì weaver đã bổ sung.
+- Compatible code can view **instances of the `Order` class** as the new interface.
+- Method introductions can be visible in class metadata or reflection depending on weaving.
+- Callers do not always need to hold a separate proxy wrapper.
+- Semantics of lifecycle and field storage depend on what the weaver added.
 
-Nhưng không được nói mọi kỹ thuật weaving đều hoạt động như trên ở mọi phase. **Compile-time, post-compile và load-time weaving** có điểm thời gian, khả năng ảnh hưởng tới caller đã biên dịch, instrumentation scope và class loading khác nhau.
+However, never say every weaving technique works as above in every phase. **Compile-time, post-compile, and load-time weaving** differ in timing, ability to affect already-compiled callers, instrumentation scope, and class loading.
 
-## 17. Thời điểm weaving ảnh hưởng khả năng nhìn thấy API
+## 17. Weaving timing affects API visibility
 
-Có thể phân biệt ba nhóm khái niệm:
+Three conceptual groups can be distinguished:
 
-1. **Compile-time weaving:** mã nguồn và quy tắc aspect được kết hợp trong quá trình build thích hợp.
-2. **Post-compile/binary weaving:** class artifacts đã biên dịch được biến đổi trước khi được sử dụng theo cơ chế.
-3. **Load-time weaving:** class được biến đổi khi nạp, trước khi JVM định nghĩa class tương ứng nếu cơ chế hỗ trợ.
+1. **Compile-time weaving:** source code and aspect rules are combined during the appropriate build step.
+2. **Post-compile/binary weaving:** already-compiled class artifacts are transformed before use per the mechanism.
+3. **Load-time weaving:** classes are transformed at load time, before the JVM defines the class if the mechanism supports it.
 
-Một thay đổi structural có thể ảnh hưởng **kiểu nhìn thấy lúc compile** của caller. Nếu caller đã biên dịch mà không biết method introduced, nó không tự có source-level type checking và lời gọi trực tiếp tới method đó.
+A structural change can affect the caller's **compile-time visible type**. If the caller was compiled without knowing the introduced method, it lacks source-level type checking and direct calls to that method.
 
-Ngược lại, bytecode được weave đúng thời điểm có thể cung cấp runtime interface membership, nhưng bản thân điều ấy chưa làm **source code cũ tự xuất hiện lời gọi method mới**.
+Conversely, bytecode woven at the right time can provide runtime interface membership, yet that alone does not make **old source code suddenly sprout calls to the new method**.
 
-Cần phân biệt **API visibility khi biên dịch**, **cấu trúc runtime đã nạp**, và **cơ chế truy cập thông qua proxy/adapter**.
+Distinguish **API visibility at compile time**, **loaded runtime structure**, and **access mechanisms via proxy/adapter**.
 
-## 18. Binary compatibility và class loading
+## 18. Binary compatibility and class loading
 
-Structural change có thể tương tác với:
+Structural changes can interact with:
 
-- Các class đã được JVM nạp.
-- Multiple class loaders có các bản định nghĩa class khác nhau.
-- Module boundaries và access rules.
+- Classes already loaded by the JVM.
+- Multiple class loaders holding different class definitions.
+- Module boundaries and access rules.
 - Method descriptors/erasure.
-- Những caller đã biên dịch với phiên bản cũ.
-- Serialization contracts hoặc reflection metadata.
-- Interface method dispatch và default-method rules.
+- Callers compiled against old versions.
+- Serialization contracts or reflection metadata.
+- Interface method dispatch and default-method rules.
 
-Không tự cho rằng sau khi một class đã được JVM định nghĩa, hệ thống có thể tùy ý thêm method/interface cho class ấy ở mọi thời điểm. Các API redefine/retransform class trong JVM có **những giới hạn cụ thể**; cấu trúc có thể cần được quyết định trước khi class được định nghĩa.
+Do not assume that once the JVM has defined a class, the system can arbitrarily add methods/interfaces to it at any point. JVM class redefine/retransform APIs have **specific limitations**; structure may need to be decided before the class is defined.
 
-Vì vậy structural AOP thường nhạy hơn advice thuần quan sát đối với build/deployment/class-loading environment.
+Hence, structural AOP is usually more sensitive than pure observation advice to the build/deployment/class-loading environment.
 
-## 19. Khả năng casting phải gắn với danh tính object
+## 19. Casting ability must match object identity
 
-Ba tình huống:
+Three cases:
 
 ~~~text
 1) Subclass object:
@@ -622,15 +622,15 @@ Ba tình huống:
    depending on weaving model and load scope
 ~~~
 
-Không thể chỉ từ một log “introduced Taggable” mà kết luận **mọi reference tới object gốc** đều cast được thành Taggable. Phải biết nó chỉ là proxy mặt ngoài hay thay đổi class runtime thật.
+You cannot conclude solely from a log saying "introduced `Taggable`" that **every reference to the original object** can be cast to `Taggable`. You must know whether it is just an exterior proxy or a real runtime class change.
 
-Điều này quan trọng khi một phần code dùng proxy còn code khác giữ reference trực tiếp tới target.
+This matters when one part of the code uses a proxy while another part holds a direct reference to the target.
 
-## 20. Identity và equality khi dùng mixin/proxy
+## 20. Identity and equality when using mixins/proxies
 
-Với inheritance, một object instance có danh tính của chính nó. Với wrapper/proxy, có ít nhất **hai object**: original và proxy.
+With inheritance, an object instance has its own identity. With a wrapper/proxy, there are at least **two objects**: original and proxy.
 
-Nếu hai proxies cùng đại diện một target:
+If two proxies represent the same target:
 
 ~~~text
 proxyOne != proxyTwo (identity)
@@ -638,89 +638,89 @@ proxyOne delegates to target X
 proxyTwo delegates to target X
 ~~~
 
-Định nghĩa equals/hashCode của proxy có thể:
+A proxy's `equals`/`hashCode` definition can be:
 
-- Dựa trên identity của proxy.
-- Dựa trên identity của target.
-- Dựa trên business key của target.
-- Dựa trên một contract riêng.
+- Based on the proxy's identity.
+- Based on the target's identity.
+- Based on the target's business key.
+- Based on a custom contract.
 
-Mỗi lựa chọn có tác động tới Set/Map caching, context storage và mixin state. Không tự dùng equals của target làm khóa lưu state nếu hai target **equals bằng nhau về nghiệp vụ nhưng là hai object khác** mà state cần tách.
+Each choice affects `Set`/`Map` caching, context storage, and mixin state. Do not blindly use the target's `equals` as the key for storing state if two targets are **business-equal yet are two distinct objects** whose state must remain separate.
 
-Nếu state nên gắn mỗi target instance, **object identity** và lifetime/GC cần được thiết kế rõ.
+If state should belong to each target instance, **object identity** and lifetime/GC must be clearly designed.
 
 ## 21. State ownership: per-instance, per-target, per-proxy, per-type
 
-Một mixin có thể cần trạng thái:
+A mixin may need state:
 
-| Mô hình state | Ý nghĩa | Rủi ro |
+| State model | Meaning | Risk |
 |---|---|---|
-| **Per-target instance** | Mỗi target object một state | Cần lifecycle gắn target/GC |
-| **Per-proxy** | Mỗi proxy view một state | Hai proxies của một target khác state |
-| **Per-aspect singleton** | Shared state toàn scope | Nhiều target/request trộn dữ liệu |
-| **Per-type** | Shared state theo class/type | Không chứa dữ liệu riêng instance |
-| **Per-invocation** | State tạm cho một lời gọi | Không giữ lâu hơn lời gọi |
-| **External keyed store** | State nằm trong map/delegate ngoài | Key/equality, retention, concurrency |
+| **Per-target instance** | One state per target object | Needs lifecycle tied to target/GC |
+| **Per-proxy** | One state per proxy view | Two proxies of one target have different state |
+| **Per-aspect singleton** | Scope-wide shared state | Multiple targets/requests mix data |
+| **Per-type** | State shared per class/type | Does not hold instance-specific data |
+| **Per-invocation** | Temporary state for one call | Does not outlive the call |
+| **External keyed store** | State lives in external map/delegate | Keys/equality, retention, concurrency |
 
-Không được đặt requestId hiện tại vào mixin instance sống lâu qua nhiều request chỉ vì nó gắn với một target. **Per-target không phải per-request**.
+Do not put the current `requestId` into a long-lived mixin instance across multiple requests just because it is attached to a target. **Per-target is not per-request**.
 
-Một introduction tạo field trên target có thể có lifetime theo target; một delegate per-proxy có lifetime theo proxy. Chúng không hoán đổi được khi thiết kế dữ liệu.
+An introduction creating a field on the target can have a lifetime tied to the target; a per-proxy delegate has a lifetime tied to the proxy. They are not interchangeable in data design.
 
-## 22. Giữ state bên ngoài có thể gây memory leak
+## 22. Holding external state can cause memory leaks
 
-Nếu dùng một static map:
+If using a static map:
 
 ~~~text
 Map<Target, MixinState>
 ~~~
 
-và giữ strong references, target objects có thể không được thu hồi dù ứng dụng không còn dùng.
+and holding strong references, target objects may never be reclaimed even when the application no longer uses them.
 
-Một weak-key map có thể giảm retention trong một số thiết kế, nhưng cần hiểu semantics của equals/hashCode và việc **value không được giữ đường tham chiếu ngược tới key** nếu mục tiêu là GC. Ngoài ra weak references có thể bị thu hồi ở thời điểm không dự đoán trước.
+A weak-key map can reduce retention in some designs, yet you must understand `equals`/`hashCode` semantics and ensure **values hold no back-reference to keys** if GC is the goal. Moreover, weak references can be collected at unpredictable times.
 
-Một identity map cho phép phân biệt object identity nhưng nếu nó giữ strong key vẫn có thể tạo leak. Không có một loại map nào tự giải quyết mọi yêu cầu identity, lifecycle và concurrency.
+An identity map distinguishes object identity, yet still leaks if it holds strong keys. No single map type automatically solves all identity, lifecycle, and concurrency requirements.
 
-Nếu dùng field thực sự trong woven object, state thường có lifetime theo object. Nếu dùng proxy, state có thể theo proxy. **Hãy xác định nơi state thật sự nằm trước khi chọn cleanup.**
+If using a real field inside a woven object, state typically lives with the object. If using a proxy, state may live with the proxy. **Determine where state truly resides before choosing cleanup.**
 
-## 23. Concurrency của mixin state
+## 23. Concurrency of mixin state
 
-Một mixin có thể được áp dụng lên shared target nhiều thread cùng gọi. Nếu introduced field hoặc delegate chứa HashMap, ArrayList hoặc LinkedHashSet mutable, không thể mặc định thread safe.
+A mixin may be applied to a shared target called simultaneously by multiple threads. If an introduced field or delegate contains a mutable `HashMap`, `ArrayList`, or `LinkedHashSet`, thread safety cannot be assumed.
 
-Ví dụ ProxyMixinDemo sử dụng LinkedHashSet không được synchronized. Dùng an toàn trong một demo tuần tự, không chứng minh rằng addTag đồng thời là an toàn.
+`ProxyMixinDemo` uses an unsynchronized `LinkedHashSet`. Safe in a sequential demo, it does not prove concurrent `addTag` calls are safe.
 
-Các lựa chọn gồm:
+Options include:
 
-- Immutable value replacement với cơ chế publish phù hợp.
-- Thread-safe collection nếu semantics đúng.
-- Synchronization/lock có phạm vi hẹp.
-- Atomic state khi thao tác đủ đơn giản.
-- Per-invocation state nếu không cần chia sẻ.
-- Ownership theo thread hoặc actor model phù hợp.
+- Immutable value replacement with proper publication.
+- Thread-safe collections if semantics match.
+- Narrowly scoped synchronization/locks.
+- Atomic state when operations are simple enough.
+- Per-invocation state if sharing is unnecessary.
+- Thread-confined ownership or an appropriate actor model.
 
-Không dùng synchronized mù quáng nếu cross-cutting code có thể re-enter target hoặc gọi advice khác, vì dễ tạo lock ordering/deadlock problem.
+Do not use `synchronized` blindly if cross-cutting code can re-enter the target or invoke other advice, as that easily causes lock-ordering/deadlock issues.
 
-## 24. Method lookup, overriding và conflict resolution
+## 24. Method lookup, overriding, and conflict resolution
 
-Nếu một method được bổ sung trùng tên với method có sẵn, không đủ để biết “ai thắng” chỉ bằng tên.
+If an added method has the same name as an existing method, name alone is insufficient to know "who wins."
 
-Phải kiểm tra:
+You must check:
 
-1. Chữ ký đầy đủ (name và parameter types, method descriptor khi xét bytecode).
-2. Visibility/access của cả hai khai báo.
-3. Static hay instance method.
-4. Return-type covariance hợp lệ hay không.
-5. Method abstract/default/concrete.
+1. Full signature (name and parameter types, method descriptor when inspecting bytecode).
+2. Visibility/access of both declarations.
+3. Static vs instance method.
+4. Whether return-type covariance is valid.
+5. Abstract/default/concrete method.
 6. Superclass/interface precedence.
-7. Phạm vi generic và type erasure.
-8. Bridge methods do compiler tạo.
-9. Rules về conflict của công cụ structural AOP.
-10. Có method final hoặc ràng buộc khác không thể thay thế.
+7. Generic scope and type erasure.
+8. Compiler-generated bridge methods.
+9. Conflict rules of the structural AOP tool.
+10. Any `final` methods or other unreplaceable constraints.
 
-Ở Java, overriding một method đã có khác với **thêm method mới**. Một introduction không thể tự được coi là quyền override mọi method final hoặc ghi đè default resolution tùy ý.
+In Java, overriding an existing method differs from **adding a new method**. An introduction cannot automatically be assumed to have the right to override final methods or arbitrarily overwrite default resolution.
 
-## 25. Hai mixin đưa ra cùng một member
+## 25. Two mixins supplying the same member
 
-Giả sử có hai mixin:
+Suppose there are two mixins:
 
 ~~~text
 TagMixin:
@@ -730,105 +730,105 @@ AuditMixin:
     label()
 ~~~
 
-Nếu cả hai được áp dụng cho cùng target và cùng signature, hệ thống có thể gặp xung đột.
+If both are applied to the same target with the same signature, the system can encounter a conflict.
 
-Các cách xử lý **phụ thuộc ngôn ngữ/công cụ**:
+Handling approaches **depend on the language/tool**:
 
-- Báo lỗi compile/weave.
-- Yêu cầu khai báo override/alias rõ.
-- Định nghĩa precedence tường minh.
-- Đổi API thành hai tên/namespace không trùng.
-- Dùng delegate composition và forwarding có chủ đích.
+- Report a compile/weave error.
+- Require an explicit override/alias declaration.
+- Define explicit precedence.
+- Change the API into two non-overlapping names/namespaces.
+- Use delegate composition and intentional forwarding.
 
-Không giả định “aspect khai báo sau luôn thắng” hoặc “mixin gần target hơn luôn thắng”. Nếu thứ tự ảnh hưởng correctness, phải có bảo đảm thực tế và kiểm thử.
+Do not assume "the later-declared aspect always wins" or "the mixin closer to the target always wins." If order affects correctness, there must be real guarantees and tests.
 
-Một cách thiết kế tốt là **tránh làm mờ ownership**: hai trách nhiệm khác nhau nên có hai interface/method names rõ, thay vì tranh một method chung không mang ngữ nghĩa cụ thể.
+Good design **avoids blurring ownership**: two distinct responsibilities should have two clear interface/method names instead of fighting over one generic method name.
 
-## 26. Overload khác override
+## 26. Overloading differs from overriding
 
-Hai method cùng tên nhưng khác tham số là **overload**. Một method trong subtype có cùng chữ ký phù hợp và ràng buộc return/access là **override**.
+Two methods with the same name but different parameters are **overloaded**. A method in a subtype with a matching signature and valid return/access constraints is an **override**.
 
-Mixin giới thiệu:
+A mixin introducing:
 
 ~~~text
 label()
 label(Locale)
 ~~~
 
-có thể tạo overload. Nhưng thêm label() cùng signature với method có sẵn có thể là conflict hoặc một cơ chế override tùy luật.
+can create an overload. Yet adding `label()` with the same signature as an existing method can be a conflict or an override mechanism depending on rules.
 
-AOP advice chọn method call bằng pointcut cũng có thể bị nhầm giữa các overload nếu biểu thức chọn chỉ dùng tên. Khi làm structural introduction, cần kiểm tra **hợp đồng chữ ký và type resolution**, không chỉ tên hiển thị trên log.
+AOP advice selecting method calls via pointcuts can also confuse overloads if the selection expression only matches by name. When performing structural introduction, check **signature contracts and type resolution**, not just the name printed in logs.
 
-## 27. Generics và type erasure
+## 27. Generics and type erasure
 
-Java generics có **type erasure**; nhiều thông tin tham số kiểu không tồn tại như các method descriptors runtime khác nhau.
+Java generics have **type erasure**; much type-parameter information does not exist as distinct runtime method descriptors.
 
-Nếu introduction/mixin cố tạo các method chỉ khác nhau về generic type arguments nhưng bị erase thành cùng descriptor, có thể gặp name clash.
+If an introduction/mixin tries to create methods differing only in generic type arguments that erase to the same descriptor, a name clash can occur.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 process(List<String>)
 process(List<Integer>)
 ~~~
 
-Hai chữ ký này không thể là hai overload Java hợp lệ chỉ dựa trên generic argument vì cùng erasure List.
+These two signatures cannot be two valid Java overloads based solely on generic arguments because both erase to `List`.
 
-Cần chú ý compiler-generated bridge methods trong các quan hệ override tổng quát. Một công cụ weaving xử lý bytecode phải nhất quán với những quy tắc này; không được hứa thêm mọi generic method tùy ý mà không xét collision.
+Pay attention to compiler-generated bridge methods in general override relationships. A weaving tool manipulating bytecode must be consistent with these rules; never promise adding arbitrary generic methods without checking collisions.
 
-## 28. Kế thừa và substitution
+## 28. Inheritance and substitution
 
-Một subtype hợp lệ về kiểu chưa chắc giữ đúng mọi giả định về **hành vi**. Thiết kế nên tôn trọng khả năng thay thế: nơi mong đợi supertype không nên bị phá invariants bởi subtype hoặc introduced behavior.
+A type-valid subtype is not guaranteed to uphold every **behavioral** assumption. Design should respect substitutability: places expecting a supertype must not have invariants broken by a subtype or introduced behavior.
 
-Ví dụ một introduction thêm Taggable cho Order chỉ nên thể hiện **một hợp đồng mà Order thật sự đáp ứng**. Nếu addTag được cho phép nhưng tags luôn trả dữ liệu từ proxy khác không đồng nhất, có thể vi phạm kỳ vọng của client.
+For instance, an introduction adding `Taggable` to `Order` should express **a contract `Order` genuinely fulfills**. If `addTag` is allowed yet `tags` always returns inconsistent data from another proxy, client expectations can be violated.
 
-Hợp đồng hành vi gồm:
+Behavioral contracts include:
 
-- Điều kiện trước/sau.
-- Bất biến của object.
-- Ngữ nghĩa exceptions.
+- Pre/postconditions.
+- Object invariants.
+- Exception semantics.
 - State consistency.
 - Thread safety.
 - Equality/identity.
-- Persistence/serialization nếu có.
-- Khả năng dùng qua các reference khác nhau.
+- Persistence/serialization if applicable.
+- Usability across different references.
 
-Structural typing nhìn có vẻ đúng chưa bảo đảm behavior đúng.
+Correct-looking structural typing does not guarantee correct behavior.
 
-## 29. Mixin không phải đa kế thừa class
+## 29. Mixins are not multiple class inheritance
 
-Một ngôn ngữ có thể hỗ trợ traits, modules hoặc multiple inheritance với các quy tắc linearization và conflict resolution riêng. Java class inheritance không có đa kế thừa class.
+Some languages support traits, modules, or multiple inheritance with specific linearization and conflict-resolution rules. Java class inheritance has no multiple concrete class inheritance.
 
-Interface default methods đem lại một dạng tái sử dụng code, nhưng:
+Interface default methods bring a form of code reuse, yet:
 
-- Không kế thừa multiple concrete class state.
-- Có quy tắc xung đột default methods rõ ràng.
-- Không tự giới thiệu interface vào target chưa khai báo.
-- Không tự giải quyết state ownership.
-- Không thay thế composition cho mọi nhu cầu.
+- Do not inherit multiple concrete class states.
+- Have clear default-method conflict rules.
+- Do not automatically introduce interfaces to undeclared targets.
+- Do not automatically solve state ownership.
+- Do not replace composition for all needs.
 
-Vì vậy gọi mixin là “đa kế thừa” chỉ chính xác khi nói về một mô hình ngôn ngữ cụ thể có semantics phù hợp; không phải một định nghĩa phổ quát.
+Hence calling mixins "multiple inheritance" is only accurate when speaking of a specific language model with matching semantics, not as a universal definition.
 
-## 30. AOP structural introduction và open classes
+## 30. AOP structural introduction and open classes
 
-**Open class** là ý tưởng cho phép bổ sung phần khai báo hoặc hành vi của class từ ngoài module class ban đầu theo một cách có tổ chức.
+**Open class** is the idea of allowing declarations or behavior to be added to a class from outside its original module in an organized way.
 
-Structural introduction trong AOP có thể được xem như một dạng hỗ trợ open classes trong những mô hình cho phép thêm members hoặc parent types.
+Structural introduction in AOP can be seen as a form of open-class support in models permitting added members or parent types.
 
-Nhưng “open classes” là một khái niệm thiết kế rộng. Không phải một runtime monkey-patching system bất kỳ cũng có type checking hoặc weaving semantics giống structural AOP.
+However, "open classes" is a broad design concept. Not every arbitrary runtime monkey-patching system shares the type checking or weaving semantics of structural AOP.
 
-Điểm cần xét:
+Points to examine:
 
-- Extension được giải quyết ở compile time hay runtime?
-- Có thể nhìn thấy từ những module khác không?
-- Có một định nghĩa class thống nhất hay nhiều wrapper views?
-- Konflikt method được phát hiện lúc nào?
-- Metadata reflection có phản ánh không?
-- Binary compatibility được đảm bảo ở mức nào?
+- Are extensions resolved at compile time or runtime?
+- Are they visible from other modules?
+- Is there one unified class definition or multiple wrapper views?
+- When are method conflicts detected?
+- Does reflection metadata reflect them?
+- To what degree is binary compatibility guaranteed?
 
-## 31. Thiết kế introduction tránh phụ thuộc quá nhiều vào target
+## 31. Designing introductions to avoid over-coupling to targets
 
-Một structural aspect có thể phải chọn nhiều classes:
+A structural aspect may need to select multiple classes:
 
 ~~~text
 Apply Taggable to:
@@ -837,260 +837,260 @@ Apply Taggable to:
   Shipment
 ~~~
 
-Mục tiêu tái sử dụng là rõ, nhưng nếu selection quá rộng:
+The reuse goal is clear, yet if selection is too broad:
 
-- Một class vốn đã implements Taggable có thể bị conflict.
-- Một class mới vô tình nhận API không phù hợp domain.
-- Một method introduced vô tình trùng tên với method mới của target sau refactor.
-- Một version library mới thay hierarchy làm weaving không còn hợp lệ.
-- Một target từ module khác không nằm trong phạm vi weave.
+- A class that already implements `Taggable` can collide.
+- A new class accidentally receives a domain-inappropriate API.
+- An introduced method accidentally collides with a new target method after refactoring.
+- A new library version alters the hierarchy, rendering weaving invalid.
+- A target from another module falls outside weaving scope.
 
-Nên chọn **tiêu chí áp dụng có ý nghĩa** và có test âm: class nào chắc chắn **không được nhận extension**.
+Choose **meaningful application criteria** and include negative tests: classes that definitely **must not receive the extension**.
 
-## 32. Khi nào chọn kế thừa?
+## 32. When to choose inheritance?
 
-Kế thừa phù hợp khi:
+Inheritance fits when:
 
-- Có quan hệ subtype thực sự, rõ hợp đồng.
-- Chúng ta kiểm soát source hierarchy.
-- Một shared base class không cản trở nhu cầu mở rộng khác.
-- Các invariants của superclass và subclass tương thích.
-- Việc thiết kế mở rộng không làm lớp nền trở thành “god object”.
+- There is a genuine subtype relationship with a clear contract.
+- We control the source hierarchy.
+- A shared base class does not block other extension needs.
+- Superclass and subclass invariants are compatible.
+- Extending does not turn the base class into a "god object."
 
-Không nên dùng kế thừa chỉ để gom logging, metrics, tagging và audit vào một base class nếu chúng không cùng bản chất domain.
+Do not use inheritance just to lump logging, metrics, tagging, and auditing into one base class if they do not share domain essence.
 
-Nếu một tính năng là optional/cross-cutting, composition hoặc mixin có thể biểu đạt tốt hơn. Nếu cần bổ sung cấu trúc vào code không muốn hoặc không thể sửa, structural AOP có thể phù hợp **khi công cụ và deployment có hỗ trợ chắc chắn**.
+If a feature is optional/cross-cutting, composition or mixins may express it better. If structure must be added to code you cannot or prefer not to edit, structural AOP can fit **when tools and deployment provide solid support**.
 
-## 33. Khi nào chọn mixin/delegation?
+## 33. When to choose mixin/delegation?
 
-Mixin/delegation phù hợp khi:
+Mixin/delegation fits when:
 
-- Hành vi được tái sử dụng ở nhiều domain types.
-- Không muốn đưa các types vào một concrete superclass chung.
-- Có thể định nghĩa một interface rõ.
-- State được lưu ở delegate hoặc owner hợp lý.
-- Conflict resolution và thread safety dễ kiểm soát.
-- Không cần thay bytecode hay runtime type model của class đích.
+- Behavior is reused across many domain types.
+- You do not want to force types under one shared concrete superclass.
+- A clear interface can be defined.
+- State is stored in a reasonable delegate or owner.
+- Conflict resolution and thread safety are easy to control.
+- Modifying bytecode or the target class's runtime type model is unnecessary.
 
-Một adapter/proxy có thể là giải pháp khi caller được phép nhận một wrapper object mới. Cần tài liệu hóa rằng **caller phải dùng wrapper**, và direct target reference có thể không có interface mở rộng.
+An adapter/proxy can be the solution when callers are permitted to receive a new wrapper object. Document that **callers must use the wrapper**, and direct target references may lack the extended interface.
 
-## 34. Khi nào chọn structural extension bằng AOP?
+## 34. When to choose structural extension with AOP?
 
-Nên cân nhắc khi:
+Consider it when:
 
-- Nhiều target classes cần cùng một hợp đồng ngoài concern cốt lõi.
-- Source target không nên bị sửa hoặc nằm ở một module có khả năng mở rộng được kiểm soát.
-- Mô hình AOP có **structural introductions được định nghĩa rõ**.
-- Build/deployment có thể đảm bảo weaving đúng classes.
-- Caller cần kiểu mới theo ngữ nghĩa thực, không chỉ intercept behavior.
-- Các conflicts, constructor/lifetime/state và class loading đã được đánh giá.
-- Có integration tests về cast, reflection, dispatch và concurrency.
+- Multiple target classes need the same contract outside core concerns.
+- Target source should not be edited or sits in a controllably extensible module.
+- The AOP model has **well-defined structural introductions**.
+- Build/deployment can guarantee weaving the right classes.
+- Callers need the new type semantically, not just behavior interception.
+- Conflicts, constructors/lifetime/state, and class loading have been evaluated.
+- Integration tests cover casts, reflection, dispatch, and concurrency.
 
-Không nên dùng structural AOP chỉ vì muốn log một method: **behavioral advice** thường đúng mục tiêu và đơn giản hơn.
+Do not use structural AOP just because you want to log a method: **behavioral advice** is usually more targeted and simpler.
 
-## 35. Thử nghiệm phải kiểm tra lớp nào thật sự được thay
+## 35. Tests must verify which class was actually changed
 
-Các ca test có giá trị:
+Valuable test cases:
 
-| Ca | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Class đích được chọn | Nhận đúng extension theo mô hình |
-| Class không được chọn | Không vô tình nhận interface/member |
-| Proxy được gắn interface | Proxy cast được |
-| Original target sau proxy wrapping | Không mặc định cast được |
-| Woven class thật | Kiểm tra runtime interface membership khi được hỗ trợ |
-| Target đã có method cùng chữ ký | Conflict/precedence đúng đặc tả |
-| Hai mixin trùng member | Không có thứ tự ngầm nguy hiểm |
-| Subclass override | Dispatch theo hợp đồng |
-| Superclass method và interface default | Luật ngôn ngữ được giữ |
-| Nhiều proxy cho cùng target | State ownership đúng |
-| Hai targets equals nhưng khác identity | Không trộn state |
-| Nhiều threads dùng shared target | Không race mixin state |
-| Generic erasure collision | Không tạo class không hợp lệ |
-| Reflection lookup | Chỉ khẳng định những method runtime thực có |
-| Caller đã compile trước weaving | API visibility được xác nhận |
-| Module/class loader boundary | Không nhầm hai lớp cùng tên khác loader |
-| GC/release | Không giữ target qua static map ngoài ý định |
-| Exception từ delegate | Không che lỗi gốc hoặc phá API |
+| Selected target class | Receives exact extension per model |
+| Unselected class | Does not accidentally receive interface/member |
+| Proxy attached with interface | Proxy can be cast |
+| Original target after proxy wrapping | Cannot automatically be cast |
+| Real woven class | Verify runtime interface membership when supported |
+| Target already having same-signature method | Conflict/precedence matches specification |
+| Two mixins with overlapping member | No dangerous implicit ordering |
+| Subclass override | Dispatches per contract |
+| Superclass method and interface default | Language rules upheld |
+| Multiple proxies for same target | State ownership is right |
+| Two equal targets with distinct identity | State is not mixed |
+| Multiple threads using shared target | Mixin state does not race |
+| Generic erasure collision | No invalid class produced |
+| Reflection lookup | Only asserts methods actually present at runtime |
+| Caller compiled before weaving | API visibility confirmed |
+| Module/class loader boundary | Two same-named classes from different loaders not confused |
+| GC/release | Targets not retained via static maps unintentionally |
+| Exception from delegate | Does not mask original error or break API |
 
-Một unit test của delegate chưa đủ chứng minh structural weaving đã áp dụng lên đúng class ở môi trường chạy thật.
+A unit test of the delegate alone is insufficient to prove structural weaving applied to the right class in a real runtime environment.
 
-## 36. Lỗi phổ biến và cách sửa
+## 36. Common errors and fixes
 
-**Lỗi 1 — Đồng nhất mixin với kế thừa.** Mixin là tổ chức tái sử dụng hành vi; kế thừa có subtype semantics cụ thể. Chọn đúng theo hợp đồng.
+**Error 1 — Equating mixin with inheritance.** Mixin organizes behavior reuse; inheritance has specific subtype semantics. Choose per contract.
 
-**Lỗi 2 — Cho rằng proxy đã sửa class gốc.** Proxy là object khác; phải phân biệt reference gốc và proxy.
+**Error 2 — Assuming a proxy modified the original class.** A proxy is another object; distinguish original and proxy references.
 
-**Lỗi 3 — Coi interface default method là state-bearing mixin.** Interface không có instance fields tùy ý; phải thiết kế state owner.
+**Error 3 — Treating interface default methods as state-bearing mixins.** Interfaces cannot hold arbitrary instance fields; a state owner must be designed.
 
-**Lỗi 4 — Đặt state của mọi target vào singleton aspect field.** Nhiều object có thể trộn trạng thái.
+**Error 4 — Putting all targets' state in a singleton aspect field.** Multiple objects can mix state.
 
-**Lỗi 5 — Sử dụng map strong-key lưu per-target state mãi.** Có thể giữ target sống lâu gây memory leak.
+**Error 5 — Using a strong-key map to hold per-target state forever.** Can keep targets alive indefinitely, causing memory leaks.
 
-**Lỗi 6 — Mỗi proxy tự có state nhưng ứng dụng kỳ vọng per-target.** Hai wrapper nhìn thấy dữ liệu không nhất quán. Quy định scope rõ.
+**Error 6 — Each proxy has its own state while the app expects per-target.** Two wrappers see inconsistent data. Specify scope clearly.
 
-**Lỗi 7 — Bỏ qua thread safety.** Introduced field/delegate vẫn chịu concurrency như field thông thường.
+**Error 7 — Ignoring thread safety.** Introduced fields/delegates are still subject to concurrency just like normal fields.
 
-**Lỗi 8 — Hai introductions trùng tên và dựa vào order ngẫu nhiên.** Dùng naming/override/precedence được bảo đảm hoặc báo conflict.
+**Error 8 — Two introductions with the same name relying on accidental order.** Use guaranteed naming/overrides/precedence or report conflicts.
 
-**Lỗi 9 — Cho rằng mọi AOP engine hỗ trợ thêm method/field.** Phải kiểm tra đúng join point và introduction capabilities.
+**Error 9 — Assuming every AOP engine supports adding methods/fields.** Check exact join-point and introduction capabilities.
 
-**Lỗi 10 — Nhầm advice với introduction.** Chặn lời gọi không tạo thành viên kiểu mới.
+**Error 10 — Confusing advice with introduction.** Intercepting calls does not create new type members.
 
-**Lỗi 11 — Coi một cast thành công ở proxy chứng minh target cast được.** Test cả hai reference.
+**Error 11 — Treating a successful cast on a proxy as proof the target can be cast.** Test both references.
 
-**Lỗi 12 — Không tính generic erasure và bridge methods.** Dễ gây collision/dispatch khác mong đợi.
+**Error 12 — Ignoring generic erasure and bridge methods.** Easily causes unexpected collisions/dispatch.
 
-**Lỗi 13 — Đổi hierarchy nhưng không xét binary compatibility.** Caller và class loader có thể dùng version khác.
+**Error 13 — Changing hierarchy without considering binary compatibility.** Callers and class loaders may use different versions.
 
-**Lỗi 14 — Tạo mixin làm sai subtype invariants.** Interface membership về kiểu không đảm bảo behavior của contract.
+**Error 14 — Creating a mixin that breaks subtype invariants.** Type-level interface membership does not guarantee behavioral contract compliance.
 
-**Lỗi 15 — Không kiểm thử negative selection.** Lớp ngoài phạm vi vẫn có thể bị mở rộng không mong muốn.
+**Error 15 — Failing to test negative selection.** Out-of-scope classes may still be unintentionally extended.
 
-## 37. Quy trình phân tích một mở rộng cấu trúc
+## 37. Workflow for analyzing a structural extension
 
-1. Xác định **hợp đồng mới** cần cung cấp.
-2. Xác định yêu cầu là **behavioral advice** hay **structural API change**.
-3. Xem kế thừa có phản ánh quan hệ domain thật không.
-4. Xem mixin/delegate có thể tái sử dụng hành vi mà không sửa target không.
-5. Nếu dùng AOP introduction, xác minh công cụ hỗ trợ interface/method/field/parent ở mức nào.
-6. Xác định **object nhận interface**: target thật, woven instance hay proxy view.
-7. Xác định **state owner**: per-instance, per-target, per-proxy hay per-type.
-8. Xác định thứ tự method lookup, override và các conflicts.
-9. Kiểm tra Java inheritance, generic erasure và access constraints.
-10. Kiểm tra compile-time API visibility so với runtime structure.
-11. Kiểm tra class loading, module boundaries và build/deployment.
-12. Định nghĩa thread safety và release/GC policy.
-13. Kiểm thử cast, reflection, delegate behavior và negative target selection.
-14. Đo overhead và ảnh hưởng debug/stack traces.
-15. Ghi tài liệu về điều kiện extension hoạt động và nơi không hoạt động.
+1. Identify the **new contract** to provide.
+2. Determine whether the requirement is **behavioral advice** or a **structural API change**.
+3. Check whether inheritance reflects a genuine domain relationship.
+4. Check whether mixin/delegate can reuse behavior without editing the target.
+5. If using AOP introduction, verify to what extent the tool supports interfaces/methods/fields/parents.
+6. Identify **which object receives the interface**: real target, woven instance, or proxy view.
+7. Identify **state owner**: per-instance, per-target, per-proxy, or per-type.
+8. Determine method lookup order, overrides, and conflicts.
+9. Check Java inheritance, generic erasure, and access constraints.
+10. Check compile-time API visibility against runtime structure.
+11. Check class loading, module boundaries, and build/deployment.
+12. Define thread safety and release/GC policies.
+13. Test casts, reflection, delegate behavior, and negative target selection.
+14. Measure overhead and impact on debugging/stack traces.
+15. Document conditions under which the extension works and where it does not.
 
-Không bắt đầu bằng việc tìm một cú pháp “thêm interface nhanh nhất” khi chưa biết **kiểu và state có ý nghĩa gì ở runtime**.
+Do not start by hunting for the "fastest syntax to add an interface" before knowing **what the type and state mean at runtime**.
 
-## 38. Bài tập tự kiểm tra
+## 38. Self-check exercises
 
-### Câu 1. Mixin và superclass
+### Question 1. Mixin and superclass
 
-Order và Shipment cần gắn nhãn nhưng thuộc hai hierarchy khác nhau. Có bắt buộc đưa chúng vào cùng một superclass TaggableBase không?
+`Order` and `Shipment` need tagging yet belong to two different hierarchies. Must they be placed under a common `TaggableBase` superclass?
 
-**Đáp án:** không. Có thể dùng interface + delegation, default methods khi đủ, hoặc structural introduction nếu cơ chế hỗ trợ.
+**Answer:** No. You can use interface + delegation, default methods where sufficient, or structural introduction if supported by the mechanism.
 
-### Câu 2. Proxy và cast
+### Question 2. Proxy and cast
 
-Một proxy implements Taggable, target gốc không. Có thể cast target gốc thành Taggable chỉ vì proxy của nó cast được không?
+A proxy implements `Taggable`, the original target does not. Can the original target be cast to `Taggable` just because its proxy can?
 
-**Đáp án:** không. Proxy và target là hai object với type membership có thể khác nhau.
+**Answer:** No. Proxy and target are two objects whose type memberships can differ.
 
-### Câu 3. Hai default methods
+### Question 3. Two default methods
 
-Hai interfaces cung cấp cùng default label(). Một class implements cả hai có thể dựa vào thứ tự implements để chọn method không?
+Two interfaces provide the same `default label()`. Can a class implementing both rely on the `implements` order to pick a method?
 
-**Đáp án:** không. Cần tuân thủ luật giải quyết conflict, ví dụ override rõ như chương trình đầu.
+**Answer:** No. Conflict-resolution rules must be obeyed, such as an explicit override as in the first program.
 
-### Câu 4. Superclass và interface
+### Question 4. Superclass and interface
 
-BaseRecord có label concrete, DerivedRecord extends BaseRecord implements LeftLabel có label default. Method nào được dùng trong ví dụ?
+`BaseRecord` has concrete `label`, `DerivedRecord extends BaseRecord implements LeftLabel` which has default `label`. Which method is used in the example?
 
-**Đáp án:** method từ BaseRecord.
+**Answer:** The method from `BaseRecord`.
 
-### Câu 5. Hai proxies, cùng target
+### Question 5. Two proxies, same target
 
-ProxyOne và ProxyTwo được tạo từ một Order nhưng mỗi handler có state riêng. Tags thêm vào ProxyOne có tự xuất hiện ở ProxyTwo không?
+`ProxyOne` and `ProxyTwo` are created from one `Order`, yet each handler has its own state. Do tags added to `ProxyOne` automatically appear on `ProxyTwo`?
 
-**Đáp án:** không trong chương trình minh họa. State được cấp phát per-proxy.
+**Answer:** Not in the illustrative program. State is allocated per-proxy.
 
-### Câu 6. Per-target và per-request
+### Question 6. Per-target and per-request
 
-Một target service sống lâu phục vụ nhiều requests. Có nên lưu currentRequestId vào introduced field per-target và xem đó là request scope không?
+A long-lived target service serves many requests. Should `currentRequestId` be stored in a per-target introduced field and treated as request scope?
 
-**Đáp án:** không. Per-target lifetime có thể dài hơn request, gây nhầm dữ liệu và concurrency issues.
+**Answer:** No. Per-target lifetime can outlive requests, causing data mix-ups and concurrency issues.
 
-### Câu 7. Advice và introduction
+### Question 7. Advice and introduction
 
-Một advice log trước calculateTotal. Order có tự trở thành Loggable interface không?
+An advice logs before `calculateTotal`. Does `Order` automatically become a `Loggable` interface?
 
-**Đáp án:** không. Behavioral advice không mặc định thay đổi cấu trúc kiểu.
+**Answer:** No. Behavioral advice does not by default change type structure.
 
-### Câu 8. Generic overload
+### Question 8. Generic overload
 
-Có thể thêm hai overload process(List<String>) và process(List<Integer>) chỉ dựa vào generic arguments trong Java không?
+Can two overloads `process(List<String>)` and `process(List<Integer>)` be added solely based on generic arguments in Java?
 
-**Đáp án:** không, vì type erasure khiến chữ ký xung đột.
+**Answer:** No, because type erasure causes signatures to collide.
 
-### Câu 9. Field introduction và GC
+### Question 9. Field introduction and GC
 
-Một static map có strong keys là target objects và chứa state mixin. Rủi ro là gì?
+A static map has strong keys that are target objects and holds mixin state. What is the risk?
 
-**Đáp án:** map có thể giữ targets sống lâu hơn dự kiến và gây memory retention.
+**Answer:** The map can keep targets alive longer than intended and cause memory retention.
 
-### Câu 10. Class loading
+### Question 10. Class loading
 
-Một app đã load class trước khi bộ biến đổi có cơ hội thêm interface. Có thể tự giả định mọi object đã tạo sẽ nhận interface mới không?
+An app loaded a class before the transformer had a chance to add an interface. Can it be assumed every created object receives the new interface?
 
-**Đáp án:** không. Cần xem weaving phase và giới hạn JVM/class redefinition.
+**Answer:** No. Examine the weaving phase and JVM/class-redefinition limits.
 
-### Câu 11. Thêm method có sẵn
+### Question 11. Adding an existing method
 
-Một introduction khai báo method cùng chữ ký với method của target. Có chắc introduction sẽ override theo ý tác giả không?
+An introduction declares a method with the same signature as a target method. Is the introduction guaranteed to override as the author expects?
 
-**Đáp án:** không. Có thể conflict hoặc áp dụng một precedence/dispatch riêng tùy công cụ; phải kiểm chứng đặc tả.
+**Answer:** No. It may conflict or follow a specific precedence/dispatch depending on the tool; verify the specification.
 
-### Câu 12. Chọn kỹ thuật
+### Question 12. Choosing a technique
 
-Cần gắn logging vào mọi lời gọi pay nhưng không thay public API. Có nhất thiết dùng structural introduction không?
+Logging must be attached to every `pay` call without changing the public API. Is structural introduction necessary?
 
-**Đáp án:** không. Behavioral advice thường phù hợp hơn.
+**Answer:** No. Behavioral advice is generally better suited.
 
-### Câu 13. Trait và đa kế thừa
+### Question 13. Trait and multiple inheritance
 
-Có thể gọi mọi mixin trong Java là multiple concrete class inheritance không?
+Can every mixin in Java be called multiple concrete class inheritance?
 
-**Đáp án:** không. Java không hỗ trợ một class extends hai concrete superclasses; mixin-like behavior qua interfaces/delegates có semantics khác.
+**Answer:** No. Java does not allow one class to extend two concrete superclasses; mixin-like behavior via interfaces/delegates has different semantics.
 
-### Câu 14. Runtime type identity
+### Question 14. Runtime type identity
 
-Hai class cùng tên được nạp bởi hai class loaders khác nhau có mặc định là cùng Java runtime type không?
+Are two classes with the same name loaded by two different class loaders by default the same Java runtime type?
 
-**Đáp án:** không. Class loader identity là một phần của runtime type identity; weaving/casting cần đúng loader scope.
+**Answer:** No. Class loader identity is part of runtime type identity; weaving/casting needs the right loader scope.
 
-### Câu 15. Interface contract
+### Question 15. Interface contract
 
-Một target được introduce Taggable nhưng implementation addTag và tags không nhất quán. Thành công về instanceof có đủ xác nhận thiết kế đúng không?
+A target is introduced with `Taggable`, yet the `addTag` and `tags` implementations are inconsistent. Is `instanceof` succeeding enough to confirm a valid design?
 
-**Đáp án:** không. Hợp đồng hành vi, state consistency và khả năng thay thế vẫn phải được kiểm thử.
+**Answer:** No. Behavioral contracts, state consistency, and substitutability must still be tested.
 
-## 39. Checklist cuối cùng
+## 39. Final checklist
 
-- [ ] Phân biệt rõ inheritance, mixin, introduction và delegation.
-- [ ] Biết object nào thật sự mang interface mới.
-- [ ] Không nhầm proxy surface với class-level weaving.
-- [ ] Có hợp đồng kiểu và hành vi xác định.
-- [ ] Kiểm tra giới hạn một superclass trực tiếp của Java class.
-- [ ] Có quy tắc giải quyết trùng method/field.
-- [ ] Xác định state lifetime per-target/per-proxy/per-instance.
-- [ ] Không dùng singleton state cho dữ liệu riêng target hoặc request.
-- [ ] Đã xem xét concurrency và GC retention.
-- [ ] Đã xét binary compatibility và load-time scope.
-- [ ] Không giả định mọi công cụ hỗ trợ mọi introduction.
-- [ ] Có test dương/âm về target selection.
-- [ ] Có test casting trên target và proxy khi thích hợp.
-- [ ] Có test default-method conflicts, overriding và generics erasure.
-- [ ] Có integration test với build/runtime thật.
-- [ ] Tài liệu hóa điều kiện và giới hạn để người dùng API không hiểu nhầm.
+- [ ] Clearly distinguish inheritance, mixin, introduction, and delegation.
+- [ ] Know which object genuinely carries the new interface.
+- [ ] Do not confuse proxy surface with class-level weaving.
+- [ ] Have defined type and behavioral contracts.
+- [ ] Check Java's single-direct-superclass constraint.
+- [ ] Have rules to resolve duplicate methods/fields.
+- [ ] Determine state lifetime: per-target/per-proxy/per-instance.
+- [ ] Do not use singleton state for per-target or per-request data.
+- [ ] Consider concurrency and GC retention.
+- [ ] Consider binary compatibility and load-time scope.
+- [ ] Do not assume every tool supports every introduction.
+- [ ] Have positive/negative tests for target selection.
+- [ ] Have casting tests on both target and proxy where applicable.
+- [ ] Have tests for default-method conflicts, overriding, and generics erasure.
+- [ ] Have integration tests against real build/runtime.
+- [ ] Document conditions and limits so API users are not misled.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Kế thừa** diễn đạt quan hệ subtype và tái sử dụng theo hệ phân cấp. **Mixin** diễn đạt tái sử dụng một nhóm hành vi, có thể hiện thực bằng default methods, delegation, traits hoặc các cơ chế ngôn ngữ khác. **Mở rộng cấu trúc trong AOP** dùng một cơ chế introduction tương ứng để đưa interface, member hoặc quan hệ kiểu mới vào mô hình của những lớp đích, nếu công cụ hỗ trợ.
+**Inheritance** expresses subtype relationships and reuse along a hierarchy. **Mixin** expresses reusing a group of behaviors, implementable via default methods, delegation, traits, or other language mechanisms. **Structural extension in AOP** uses a corresponding introduction mechanism to bring new interfaces, members, or type relationships into target classes' models, if supported by tools.
 
-Những phân biệt phải nhớ:
+Distinctions to remember:
 
-- **Thêm advice không đồng nghĩa thêm API cấu trúc.**
-- **Proxy implementing interface không làm class gốc tự implements interface.**
-- **Mixin không mặc định là multiple concrete class inheritance.**
-- **Java default methods có quy tắc conflict/dispatch rõ, không do thứ tự ghi tùy ý.**
-- **State ownership quyết định dữ liệu được chia sẻ per-target hay per-proxy.**
-- **Class loading/weaving phase quyết định khả năng hiện diện của structural members.**
-- **Casting, reflection, method resolution, generics và binary compatibility phải được kiểm chứng theo runtime thật.**
-- **Một cấu trúc hợp lệ về kiểu vẫn phải bảo toàn hợp đồng hành vi và thread safety.**
+- **Adding advice does not mean adding structural APIs.**
+- **A proxy implementing an interface does not make the original class implement that interface.**
+- **Mixins are not by default multiple concrete class inheritance.**
+- **Java default methods have clear conflict/dispatch rules, not arbitrary declaration order.**
+- **State ownership determines whether data is shared per-target or per-proxy.**
+- **Class loading/weaving phase determines the presence of structural members.**
+- **Casting, reflection, method resolution, generics, and binary compatibility must be verified at real runtime.**
+- **A type-valid structure must still preserve behavioral contracts and thread safety.**
 
-**Câu hỏi thiết kế quyết định:** *Chúng ta muốn một quan hệ subtype thật, một nhóm hành vi có thể tái sử dụng hay một API mới được đưa vào những lớp sẵn có từ bên ngoài — và caller đang tương tác với original object, proxy view hay một class đã được weave?*
+**The decisive design question:** *Do we want a true subtype relationship, a reusable group of behaviors, or a new API brought into existing classes from outside — and is the caller interacting with the original object, a proxy view, or a woven class?*

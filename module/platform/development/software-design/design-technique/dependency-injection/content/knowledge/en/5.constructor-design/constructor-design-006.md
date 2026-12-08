@@ -1,29 +1,29 @@
-# Nhiều constructor và nguy cơ tạo đối tượng ở trạng thái không đầy đủ
+# Multiple Constructors and the Risk of Creating Partially Initialized Objects
 
-Một lớp Java có thể khai báo nhiều constructor (constructor overloading). Đây là tính năng hữu ích khi cần cung cấp các cách khởi tạo thuận tiện. Tuy nhiên, với **Dependency Injection (DI)**, mỗi constructor còn là một **hợp đồng về những phụ thuộc phải có** để đối tượng hoạt động đúng. Nếu các constructor yêu cầu những tập phụ thuộc khác nhau mà không làm rõ lý do, chương trình có thể tạo được đối tượng nhưng chỉ phát hiện thiếu phụ thuộc khi gọi một phương thức sau đó.
+A Java class can declare multiple constructors (constructor overloading). This is a useful feature when providing convenient ways to instantiate an object. However, with **Dependency Injection (DI)**, each constructor is also a **contract specifying the dependencies required** for the object to work properly. If overloaded constructors require different sets of dependencies without making the reason clear, a program may construct an object only to discover missing dependencies later when calling a method.
 
-Ví dụ: `BookingService` bắt buộc cần `BookingRepository` để lưu dữ liệu và `BookingNotifier` để thông báo. Nếu tồn tại constructor chỉ nhận repository rồi để notifier bằng `null`, người gọi vẫn tạo được service, nhưng luồng nghiệp vụ gửi thông báo sẽ lỗi muộn. Mục tiêu của thiết kế constructor là làm cho **trạng thái hợp lệ trở thành trạng thái mặc định sau khi khởi tạo thành công**, đồng thời giữ việc tạo và lắp ghép phụ thuộc tại **composition root**.
+For example: `BookingService` strictly requires `BookingRepository` to persist data and `BookingNotifier` to notify. If a constructor exists that accepts only the repository and leaves notifier as `null`, callers can still create the service, yet the notification workflow fails late. The goal of constructor design is to make **valid state the default state after successful instantiation**, while keeping dependency creation and wiring in the **composition root**.
 
-Bài này thuộc chương **Thiết kế constructor** trong nội dung học **Dependency Injection và Inversion of Control (IoC)**. Ta sẽ phân tích các constructor chồng lấp, cách duy trì bất biến, cách dùng constructor chaining, thiết kế phụ thuộc bắt buộc và tùy chọn, kiểm thử bằng Java thuần, rồi liên hệ tới scope, vòng đời và DI container.
+This lesson belongs to the **Constructor Design** chapter in the **Dependency Injection and Inversion of Control (IoC)** curriculum. We will analyze overlapping constructors, maintaining invariants, constructor chaining, designing required vs. optional dependencies, testing in plain Java, and connecting to scopes, lifecycles, and DI containers.
 
-## 1. Thế nào là đối tượng ở trạng thái không đầy đủ?
+## 1. What Is a Partially Initialized Object?
 
-Một đối tượng ở trạng thái không đầy đủ khi constructor trả về một instance nhưng instance đó **chưa có đủ dữ liệu hoặc cộng tác viên để thực hiện những hành vi mà API của nó cam kết**.
+An object is in a partially initialized (incomplete) state when a constructor returns an instance that **lacks sufficient data or collaborators to perform the behaviors its API promises**.
 
-Với `BookingService`, các điều kiện sau có thể là **bất biến** (*invariants*) của đối tượng:
+For `BookingService`, the following conditions may be object **invariants**:
 
-- `repository` khác `null` vì mọi booking hợp lệ phải được lưu.
-- `notifier` khác `null` vì quy trình tạo booking bắt buộc thông báo.
-- `clock` khác `null` vì hệ thống phải ghi thời điểm tạo booking.
-- Các điều kiện này đúng **ngay sau khi constructor hoàn tất**, và tiếp tục được duy trì trong vòng đời của instance.
+- `repository` is non-null because every valid booking must be saved.
+- `notifier` is non-null because booking creation requires notification.
+- `clock` is non-null because the system must record the booking creation timestamp.
+- These conditions hold **immediately after the constructor finishes**, and continue to hold throughout the instance's lifetime.
 
-Một đối tượng không nhất thiết phải có dữ liệu nghiệp vụ ngay khi khởi tạo. Chẳng hạn, một repository rỗng vẫn là repository hợp lệ; một service chưa xử lý booking nào vẫn hợp lệ. **Chưa có dữ liệu** và **chưa được cấu hình đủ để hoạt động** là hai trạng thái khác nhau.
+An object does not necessarily hold business data immediately upon creation. For instance, an empty repository is still a valid repository; a service that has not processed any bookings yet is still valid. **Having no data yet** and **not being sufficiently configured to operate** are two different states.
 
-Trong Java, trình biên dịch chỉ đảm bảo các quy tắc về cú pháp và khởi tạo trường `final`, chứ không tự biết một trường tham chiếu có bắt buộc phải khác `null` hay không. Trường `final BookingRepository repository` vẫn có thể nhận giá trị `null` nếu constructor cho phép. Vì vậy, thiết kế API và kiểm tra bất biến vẫn là trách nhiệm của người viết lớp.
+In Java, the compiler enforces only syntax rules and `final` field assignment, not whether a reference field is required to be non-null. A `final BookingRepository repository` field can still receive `null` if the constructor permits it. Therefore, API design and invariant checks remain the responsibility of the class author.
 
-## 2. Lỗi điển hình: nhiều constructor, mỗi đường khởi tạo thiếu một phần
+## 2. Typical Mistake: Multiple Constructors, Each Initialization Path Missing a Piece
 
-Xét lớp sau (các interface sẽ được định nghĩa trong ví dụ đầy đủ ở phần 5):
+Consider the following class (interfaces will be defined in the complete example in section 5):
 
 ```java
 final class UnsafeBookingService {
@@ -31,7 +31,7 @@ final class UnsafeBookingService {
     private BookingNotifier notifier;
 
     UnsafeBookingService() {
-        // Không gán repository, notifier.
+        // Does not assign repository or notifier.
     }
 
     UnsafeBookingService(BookingRepository repository) {
@@ -52,7 +52,7 @@ final class UnsafeBookingService {
 }
 ```
 
-Các câu lệnh sau **đều biên dịch được**:
+All of these statements **compile**:
 
 ```java
 new UnsafeBookingService();
@@ -60,31 +60,31 @@ new UnsafeBookingService(repository);
 new UnsafeBookingService(repository, notifier);
 ```
 
-Nhưng:
+Yet:
 
-| Cách khởi tạo | Trạng thái sau constructor | Lỗi có thể xuất hiện |
+| Construction call | State after constructor | Possible failure |
 | --- | --- | --- |
-| `new UnsafeBookingService()` | Thiếu cả repository và notifier | `NullPointerException` ở lần gọi `create` đầu |
-| `new UnsafeBookingService(repository)` | Có repository, thiếu notifier | Có thể đã lưu rồi mới lỗi ở bước thông báo |
-| `new UnsafeBookingService(repository, notifier)` | Có đủ hai phụ thuộc *nếu* caller truyền giá trị hợp lệ | Vẫn có thể lỗi nếu truyền `null` |
+| `new UnsafeBookingService()` | Missing both repository and notifier | `NullPointerException` on the first `create` call |
+| `new UnsafeBookingService(repository)` | Has repository, missing notifier | May save first and then fail at the notification step |
+| `new UnsafeBookingService(repository, notifier)` | Has both dependencies *if* caller passed valid values | Can still fail if `null` is passed |
 
-Nguy hiểm nhất là tình huống thứ hai: repository có thể đã thay đổi trạng thái, còn notifier chưa được gọi. Đó không còn đơn thuần là lỗi khởi tạo; nó có thể để lại hệ quả nghiệp vụ cần xử lý. Constructor không đầy đủ **đẩy lỗi cấu hình từ thời điểm khởi động sang thời điểm sử dụng**.
+Most dangerous is the second case: the repository may already have mutated state while the notifier was never invoked. That is no longer just a construction error; it can leave behind business side effects that must be reconciled. Incomplete constructors **push configuration errors from startup time to usage time**.
 
-Thêm setter sau đó không tự giải quyết được vấn đề:
+Adding setters afterward does not solve the problem by itself:
 
 ```java
 UnsafeBookingService service = new UnsafeBookingService(repository);
-// service.setNotifier(notifier);  // Ai đảm bảo lệnh này luôn được gọi?
-service.create(booking);           // Vẫn có nguy cơ dùng instance chưa đủ.
+// service.setNotifier(notifier);  // Who guarantees this line is always called?
+service.create(booking);           // Still risks using an incomplete instance.
 ```
 
-Setter injection có chỗ dùng với thuộc tính thực sự tùy chọn hoặc thay đổi trong vòng đời. Với **phụ thuộc bắt buộc** của service, constructor injection giúp thể hiện yêu cầu ngay trên API và giảm trạng thái trung gian phải quản lý.
+Setter injection has a place for genuinely optional properties or properties that change during the lifecycle. For **required dependencies** of a service, constructor injection expresses requirements directly on the API and reduces intermediate states that must be managed.
 
-## 3. Nguyên tắc cốt lõi: mọi constructor công khai phải giữ cùng bất biến
+## 3. Core Principle: Every Public Constructor Must Preserve the Same Invariants
 
-Đặt câu hỏi trước khi thêm một constructor mới: **sau khi đi qua constructor này, đối tượng có thể được sử dụng an toàn theo hợp đồng chung của lớp không?**
+Ask before adding a new constructor: **after passing through this constructor, can the object be used safely under the class's shared contract?**
 
-Một thiết kế rõ ràng có thể chọn **một constructor duy nhất nhận đủ phụ thuộc bắt buộc**:
+A clear design can choose **a single constructor taking all required dependencies**:
 
 ```java
 final class BookingService {
@@ -102,13 +102,13 @@ final class BookingService {
 }
 ```
 
-Khi đó, caller không thể bỏ một đối số bắt buộc mà vẫn biên dịch; nếu truyền `null`, lỗi xuất hiện **ngay tại lúc khởi tạo**. `Objects.requireNonNull` kiểm tra ranh giới, còn `final` giúp giữ tham chiếu ổn định sau khi tạo. Tuy nhiên, `final` không khiến các đối tượng được tham chiếu trở nên bất biến hoặc an toàn cho nhiều luồng.
+Then callers cannot omit a required argument and still compile; if `null` is passed, the error triggers **right at initialization**. `Objects.requireNonNull` guards the boundary, while `final` keeps references stable after creation. However, `final` does not make the referenced objects immutable or thread-safe.
 
-### Có nhất thiết cấm nhiều constructor?
+### Must Multiple Constructors Always Be Forbidden?
 
-Không. Nhiều constructor có thể hợp lý nếu mỗi đường khởi tạo **đều dẫn tới một trạng thái đầy đủ** và chỉ khác nhau ở **giá trị mặc định có ý nghĩa** hoặc một chế độ được thiết kế rõ. Ví dụ: repository và notifier là bắt buộc; `Clock` là cấu hình thời gian có thể dùng mặc định `Clock.systemUTC()`.
+No. Multiple constructors can be reasonable if every construction path **leads to a complete state** and differs only by **a meaningful default** or an explicitly designed mode. For instance, repository and notifier are required; `Clock` is time configuration that can default to `Clock.systemUTC()`.
 
-Khi đó, hai constructor sau đều hợp lệ:
+In that case, both constructors below are valid:
 
 ```java
 BookingService(BookingRepository repository, BookingNotifier notifier) {
@@ -127,28 +127,28 @@ BookingService(
 }
 ```
 
-Đây là **constructor chaining**: constructor ngắn ủy quyền cho constructor đầy đủ qua `this(...)`. Với cú pháp Java phổ biến trước các thay đổi mới của ngôn ngữ, lệnh `this(...)` phải là câu lệnh đầu tiên trong constructor gọi nó. Cách này gom việc gán trường và kiểm tra điều kiện vào một nơi, giảm nguy cơ mỗi constructor xử lý một kiểu.
+This is **constructor chaining**: the shorter constructor delegates to the full constructor via `this(...)`. In standard Java syntax prior to recent language changes, `this(...)` must be the first statement in the calling constructor. This centralizes field assignment and validation checks in one place, reducing the risk of constructors handling things inconsistently.
 
-Không thể xem mọi giá trị mặc định là an toàn. Ví dụ, ngầm thay notifier bị thiếu bằng một implementation không làm gì có thể khiến hệ thống âm thầm bỏ qua thông báo bắt buộc. **Giá trị mặc định chỉ hợp lệ nếu phù hợp hợp đồng nghiệp vụ**, không phải vì nó tránh được `NullPointerException`.
+Not every default can be considered safe. For example, silently substituting a missing notifier with a no-op implementation can cause the system to quietly drop mandatory notifications. **A default is valid only if it fits the business contract**, not merely because it avoids a `NullPointerException`.
 
-## 4. Phân biệt phụ thuộc bắt buộc và cấu hình tùy chọn
+## 4. Distinguishing Required Dependencies from Optional Configuration
 
-Đối với từng tham số dự định đưa vào constructor, hãy xác định vai trò của nó:
+For each parameter planned for a constructor, identify its role:
 
-| Vai trò | Ví dụ | Cách biểu đạt nên cân nhắc |
+| Role | Examples | Representation to consider |
 | --- | --- | --- |
-| Phụ thuộc bắt buộc | `BookingRepository`, `BookingNotifier` | Constructor yêu cầu tham số; kiểm tra `null` và bất biến |
-| Cấu hình có giá trị mặc định hợp lệ | `Clock` mặc định UTC | Constructor tiện lợi gọi constructor chuẩn với giá trị mặc định |
-| Dữ liệu của từng lần gọi | `bookingId`, giá tiền yêu cầu | Tham số của phương thức `book(...)` |
-| Trạng thái thuộc một request | ID xác thực, ngữ cảnh người dùng | Truyền theo request hoặc cung cấp trong scope phù hợp |
-| Khả năng thực sự không bắt buộc | Bộ đo lường tùy chọn, nếu được hợp đồng cho phép | Implementation no-op, phương thức factory có tên rõ, hoặc thiết kế vai trò khác |
+| Required dependency | `BookingRepository`, `BookingNotifier` | Constructor requires parameter; validate non-null and invariants |
+| Configuration with valid default | `Clock` defaulting to UTC | Convenience constructor calling canonical constructor with default value |
+| Per-call data | `bookingId`, requested amount | Parameter of method `book(...)` |
+| Per-request state | Auth ID, user context | Pass per request or supply in an appropriate scope |
+| Truly optional capability | Optional metrics sink, if allowed by contract | No-op implementation, clearly named factory method, or different role design |
 
-Không nên đưa dữ liệu theo từng request vào constructor của một service dùng chung lâu dài. Một service được tạo lúc khởi động ứng dụng với `bookingId = "BK-001"` không thể xử lý đúng nhiều booking nếu ID bị giữ cố định ở trường chỉ đọc.
+Do not put per-request data into the constructor of a long-lived shared service. A service created at application startup with `bookingId = "BK-001"` cannot handle multiple bookings properly if the ID is fixed in a read-only field.
 
-Nếu có hai cách tạo khác nhau về *ý nghĩa nghiệp vụ*, một **static factory có tên** thường rõ hơn thêm nhiều overload khó phân biệt:
+If two creation modes differ in *business meaning*, a **named static factory** is often clearer than adding hard-to-distinguish overloads:
 
 ```java
-// Chỉ minh họa tên API; mặc định có hợp lệ hay không tùy quy tắc nghiệp vụ.
+// Illustrates API naming only; whether default is valid depends on business rules.
 static BookingService withStandardClock(
         BookingRepository repository,
         BookingNotifier notifier) {
@@ -156,13 +156,13 @@ static BookingService withStandardClock(
 }
 ```
 
-Trong ứng dụng thật, factory có thể là phương thức `static` ở lớp thích hợp hoặc hàm tại composition root. Đừng tạo factory chỉ để che việc thiếu một cộng tác viên bắt buộc. Một lớp có thể chỉ cần một constructor đầy đủ là đủ.
+In a real application, a factory can be a `static` method on an appropriate class or a helper in the composition root. Do not create factories just to hide a missing required collaborator. A single complete constructor may be all a class needs.
 
-## 5. Ví dụ hoàn chỉnh: hai constructor, một trạng thái hợp lệ
+## 5. Complete Example: Two Constructors, One Valid State
 
-Ví dụ dưới đây chạy với **Java thuần**, không cần framework hay DI container. `BookingService` luôn nhận repository và notifier; constructor hai tham số cung cấp đồng hồ UTC mặc định, constructor ba tham số cho phép truyền đồng hồ tùy chỉnh để kiểm thử.
+The example below runs in **plain Java**, without any framework or DI container. `BookingService` always receives a repository and a notifier; the two-argument constructor supplies a default UTC clock, while the three-argument constructor allows passing a custom clock for testing.
 
-Tạo file `BookingConstructorDemo.java`:
+Create file `BookingConstructorDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -178,7 +178,7 @@ final class Booking {
     Booking(String id, Instant createdAt) {
         String normalizedId = Objects.requireNonNull(id, "id").trim();
         if (normalizedId.isEmpty()) {
-            throw new IllegalArgumentException("id khong duoc rong");
+            throw new IllegalArgumentException("id must not be blank");
         }
         this.id = normalizedId;
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
@@ -217,7 +217,7 @@ final class InMemoryBookingRepository implements BookingRepository {
 final class ConsoleBookingNotifier implements BookingNotifier {
     @Override
     public void onCreated(Booking booking) {
-        System.out.println("Da thong bao booking " + booking.id());
+        System.out.println("Notified booking " + booking.id());
     }
 }
 
@@ -226,12 +226,12 @@ final class BookingService {
     private final BookingNotifier notifier;
     private final Clock clock;
 
-    // Constructor tien loi: chi mac dinh Clock, khong bo phu thuoc bat buoc.
+    // Convenience constructor: defaults Clock only, never omits required dependencies.
     BookingService(BookingRepository repository, BookingNotifier notifier) {
         this(repository, notifier, Clock.systemUTC());
     }
 
-    // Constructor chuan: bat bien duoc kiem tra tai mot noi.
+    // Canonical constructor: invariants validated in a single place.
     BookingService(
             BookingRepository repository,
             BookingNotifier notifier,
@@ -251,61 +251,61 @@ final class BookingService {
 
 public class BookingConstructorDemo {
     public static void main(String[] args) {
-        // Composition root: tao va ket noi cac phu thuoc.
+        // Composition root: create and wire dependencies.
         InMemoryBookingRepository repository = new InMemoryBookingRepository();
         BookingNotifier notifier = new ConsoleBookingNotifier();
 
-        // Chon constructor tien loi; Clock da co mac dinh hop le.
+        // Pick convenience constructor; Clock has a valid default.
         BookingService service = new BookingService(repository, notifier);
 
         Booking booking = service.book("BK-001");
-        System.out.println("Da luu: " + (repository.find("BK-001") == booking));
-        System.out.println("Thoi diem UTC: " + booking.createdAt());
+        System.out.println("Saved: " + (repository.find("BK-001") == booking));
+        System.out.println("UTC time: " + booking.createdAt());
     }
 }
 ```
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 javac BookingConstructorDemo.java
 java BookingConstructorDemo
 ```
 
-Kết quả có dạng (thời điểm thay đổi theo lần chạy):
+Sample output (timestamp varies by run):
 
 ```text
-Da thong bao booking BK-001
-Da luu: true
-Thoi diem UTC: 2026-11-18T02:00:00Z
+Notified booking BK-001
+Saved: true
+UTC time: 2026-11-18T02:00:00Z
 ```
 
-Thời điểm trong ví dụ đầu ra chỉ là minh họa. Điều quan trọng là **cả hai constructor đều tạo một `BookingService` có repository, notifier và clock khác `null`**. Nếu truyền thiếu repository hoặc notifier, không có constructor một tham số hoặc không tham số nào để vô tình lách qua yêu cầu.
+The timestamp in the sample output is illustrative. What matters is that **both constructors produce a `BookingService` with non-null repository, notifier, and clock**. If repository or notifier is omitted, there is no one-argument or zero-argument constructor to accidentally bypass the requirement.
 
-### Đường khởi tạo của hai constructor
+### Initialization Paths of the Two Constructors
 
 ```mermaid
 flowchart TD
     A["new BookingService(repository, notifier)"]
     B["new BookingService(repository, notifier, clock)"]
     D["Clock.systemUTC()"]
-    C["Constructor chuẩn: kiểm tra repository, notifier, clock"]
-    E["Service ở trạng thái đầy đủ"]
-    X["Ném lỗi ngay khi đối số không hợp lệ"]
+    C["Canonical constructor: check repository, notifier, clock"]
+    E["Service in complete state"]
+    X["Throw immediately on invalid argument"]
     A --> D
     D --> C
     B --> C
-    C -->|"Đủ điều kiện"| E
+    C -->|"Valid"| E
     C -->|"null"| X
 ```
 
-Đồ thị này cũng chỉ rõ nơi triển khai **IoC**: `BookingService` không tự tạo repository hay notifier. Composition root chọn implementation và chuyển instance vào constructor. Việc constructor tự cung cấp `Clock.systemUTC()` chỉ hợp lý vì đây là **chính sách mặc định được xác định rõ** của API, không phải một phụ thuộc hạ tầng bắt buộc đang bị giấu.
+This diagram also highlights where **IoC** happens: `BookingService` does not create its repository or notifier. The composition root selects implementations and passes instances into the constructor. Having the constructor supply `Clock.systemUTC()` is reasonable only because it is a **well-defined default policy** of the API, not a hidden required infrastructure dependency.
 
-## 6. Kiểm thử mọi đường tạo đối tượng bằng Java thuần
+## 6. Testing Every Construction Path in Plain Java
 
-Một bài kiểm thử quan trọng với nhiều constructor là: **mọi đường khởi tạo được hỗ trợ đều giữ cùng bất biến**. Đồng thời, thử constructor đầy đủ bằng đồng hồ cố định để kết quả không phụ thuộc thời gian thực.
+An important test when multiple constructors exist is: **every supported construction path preserves the same invariants**. Also test the full constructor using a fixed clock so results do not depend on real wall-clock time.
 
-Tạo file `BookingConstructorTest.java` trong cùng thư mục:
+Create `BookingConstructorTest.java` in the same directory:
 
 ```java
 import java.time.Clock;
@@ -339,30 +339,30 @@ public class BookingConstructorTest {
         Instant expected = Instant.parse("2026-01-01T00:00:00Z");
         Clock fixedClock = Clock.fixed(expected, ZoneOffset.UTC);
 
-        // Constructor du ba doi so: co the kiem soat thoi gian.
+        // Full three-argument constructor: time can be controlled.
         BookingService service =
             new BookingService(repository, notifier, fixedClock);
         Booking result = service.book("BK-TEST");
 
-        check(result.createdAt().equals(expected), "Sai thoi diem");
-        check(repository.saved == result, "Chua luu booking");
-        check(notifier.notified == result, "Chua thong bao booking");
-        check(notifier.count == 1, "Thong bao phai duoc goi mot lan");
+        check(result.createdAt().equals(expected), "Wrong timestamp");
+        check(repository.saved == result, "Booking not saved");
+        check(notifier.notified == result, "Booking not notified");
+        check(notifier.count == 1, "Notifier must be called once");
 
-        // Constructor hai doi so van tao ra service hoat dong duoc.
+        // Two-argument constructor still creates a working service.
         BookingService defaultClockService =
             new BookingService(repository, notifier);
         check(defaultClockService.book("BK-DEFAULT") != null,
-            "Constructor tien loi khong hoat dong");
+            "Convenience constructor did not work");
 
-        // Thieu phu thuoc bat buoc: phat hien loi ngay luc new.
+        // Missing required dependency: fail immediately on new.
         boolean rejectedNull = false;
         try {
             new BookingService(null, notifier);
         } catch (NullPointerException expectedException) {
             rejectedNull = true;
         }
-        check(rejectedNull, "Phai tu choi repository null");
+        check(rejectedNull, "Must reject null repository");
 
         boolean rejectedClock = false;
         try {
@@ -370,7 +370,7 @@ public class BookingConstructorTest {
         } catch (NullPointerException expectedException) {
             rejectedClock = true;
         }
-        check(rejectedClock, "Phai tu choi clock null");
+        check(rejectedClock, "Must reject null clock");
 
         System.out.println("BookingConstructorTest PASSED");
     }
@@ -383,126 +383,126 @@ public class BookingConstructorTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac BookingConstructorDemo.java BookingConstructorTest.java
 java BookingConstructorTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 BookingConstructorTest PASSED
 ```
 
-Các `RecordingRepository` và `RecordingNotifier` là fake ghi nhận hành vi. Chúng giúp kiểm tra service mà không tạo kết nối DB hoặc gửi thông báo thật. `Clock.fixed(...)` giúp xác minh chính xác thời điểm, không cần chờ hoặc phụ thuộc vào giờ máy chạy. Test này kiểm tra **ngữ nghĩa khởi tạo và phối hợp của service**; nó chưa chứng minh rằng một adapter DB thực có hoạt động đúng. Phần đó cần kiểm thử tích hợp riêng.
+`RecordingRepository` and `RecordingNotifier` are behavior-recording fakes. They let you test the service without creating DB connections or sending real notifications. `Clock.fixed(...)` verifies exact timestamps without sleeping or depending on the host clock. This test verifies **initialization semantics and service coordination**; it does not prove that a real DB adapter works properly. That requires separate integration testing.
 
-## 7. Khi các constructor quá nhiều: dấu hiệu cần xem lại API
+## 7. When Constructors Multiply: A Sign to Review the API
 
-Một kiểu viết thường gặp là *telescoping constructors*: liên tiếp bổ sung tham số tùy chọn.
+A common pattern is *telescoping constructors*: adding optional parameters one after another.
 
 ```java
-// Phác họa API giả định, không phải một ví dụ đầy đủ để biên dịch.
+// Hypothetical API sketch, not a complete compilable example.
 new ReportService(repository);
 new ReportService(repository, clock);
 new ReportService(repository, clock, locale);
 new ReportService(repository, clock, locale, retryPolicy);
 ```
 
-Điều này có thể dẫn tới:
+This can lead to:
 
-1. **Số lượng đường khởi tạo tăng:** mỗi overload phải tuân theo cùng tập bất biến.
-2. **Ý nghĩa đối số khó đoán:** nhiều tham số cùng kiểu, như `String region` và `String currency`, dễ bị truyền nhầm mà compiler không phát hiện.
-3. **Giá trị mặc định phân tán:** constructor A đặt một default, constructor B đặt default khác; khi đổi quy tắc phải sửa nhiều chỗ.
-4. **Tích hợp DI khó hiểu:** nếu class có nhiều constructor có thể dùng để inject, cần quy tắc rõ ràng về constructor nào được chọn.
+1. **Exploding construction paths:** every overload must uphold the same set of invariants.
+2. **Hard-to-guess arguments:** multiple parameters of the same type, such as `String region` and `String currency`, are easy to swap without the compiler catching it.
+3. **Scattered defaults:** constructor A sets one default while constructor B sets another; when rules change, multiple places must be updated.
+4. **Confusing DI integration:** if a class has several injectable constructors, clear rules are needed on which constructor gets selected.
 
-Để xử lý, trước tiên hãy **giảm số biến thể không cần thiết** và phân biệt phụ thuộc bắt buộc với cấu hình tùy chọn. Nếu thực sự có nhiều cấu hình tùy chọn, cân nhắc object cấu hình có kiểm tra hợp lệ hoặc builder. Một builder **chỉ an toàn khi phương thức `build()` từ chối cấu hình thiếu trường bắt buộc**; không nên chuyển đối tượng không đầy đủ từ constructor sang builder rồi xem như vấn đề đã biến mất.
+To address this, first **cut unnecessary variants** and separate required dependencies from optional configuration. If there genuinely are many optional settings, consider a validated configuration object or a builder. A builder is **only safe when `build()` rejects configurations missing required fields**; do not merely move incomplete objects from constructors into builders and assume the problem disappeared.
 
-Ví dụ, một object cấu hình không nên có trạng thái `retryCount = -1` hoặc timeout âm nếu không có ý nghĩa. Có thể dùng một constructor hoặc static factory xác thực cấu hình ngay khi tạo, rồi truyền object cấu hình hợp lệ vào service.
+For example, a configuration object should not allow `retryCount = -1` or a negative timeout if meaningless. You can use a constructor or static factory that validates configuration upon creation, then pass the valid configuration object into the service.
 
-## 8. Các tình huống dễ nhầm trong thiết kế constructor
+## 8. Common Pitfalls in Constructor Design
 
-### 8.1. Nghĩ `final` tự động bảo đảm khác `null`
+### 8.1. Assuming `final` Automatically Guarantees Non-Null
 
 ```java
 final class BadExample {
     private final BookingRepository repository;
 
     BadExample() {
-        repository = null; // Java cho phép gán một lần, nhưng sai bất biến.
+        repository = null; // Java allows one-time assignment, but breaks invariants.
     }
 }
 ```
 
-Trường `final` không bị gán lại, nhưng vẫn thiếu phụ thuộc. Cần ràng buộc trong constructor bằng API bắt buộc và kiểm tra giá trị.
+The `final` field will not be reassigned, yet the dependency is still missing. Enforce constraints in the constructor via required API parameters and value checks.
 
-### 8.2. Giữ constructor không tham số chỉ để “cho tiện”
+### 8.2. Keeping a No-Arg Constructor Just "For Convenience"
 
-Trong Java, nếu lớp **không khai báo constructor nào**, compiler cung cấp constructor không tham số mặc định (với mức truy cập tương ứng). Nhưng khi đã tự khai báo constructor có tham số, compiler **không tự tạo thêm** constructor không tham số.
+In Java, if a class **declares no constructors**, the compiler supplies a default no-arg constructor (with matching visibility). Once you declare any parameterized constructor, the compiler **no longer generates** a no-arg constructor.
 
-Đừng vội thêm constructor rỗng để đáp ứng một đoạn mã khởi tạo cũ nếu service có phụ thuộc bắt buộc. Hãy cập nhật composition root cho đúng hợp đồng mới. Nếu một framework thực sự cần constructor rỗng, cần hiểu mô hình tạo và gán thuộc tính của framework đó; không nên áp dụng yêu cầu ấy lên mọi service DI theo thói quen.
+Do not rush to add back an empty constructor to appease legacy instantiation code when a service has required dependencies. Update the composition root to match the new contract. If a framework genuinely requires a no-arg constructor, understand that framework's instantiation and property-binding model; do not apply that habit blindly to every DI service.
 
-### 8.3. Dùng một overload để giấu lựa chọn implementation
+### 8.3. Using an Overload to Hide Implementation Selection
 
 ```java
-// Neu notifier bat buoc va co nhieu cach gui, day la lua chon ngam.
+// If notifier is required and has multiple delivery channels, this is an implicit choice.
 BookingService(BookingRepository repository) {
     this(repository, new ConsoleBookingNotifier());
 }
 ```
 
-Overload này không để service thiếu notifier, nhưng nó **chuyển lựa chọn implementation vào service**. Nếu thông báo console chỉ dành cho môi trường phát triển, việc tạo mặc định như vậy có thể gây sai mục đích ở môi trường khác. Nên giữ lựa chọn adapter tại composition root, còn constructor chỉ yêu cầu những cộng tác viên cần dùng.
+This overload does not leave the service without a notifier, yet it **pulls implementation selection inside the service**. If console notification is intended only for development, creating it by default can cause wrong behavior in other environments. Keep adapter selection in the composition root, and have constructors ask only for the collaborators they need.
 
-### 8.4. Chọn nhầm overload khi truyền `null`
+### 8.4. Ambiguous Overload Selection When Passing `null`
 
 ```java
-// API minh họa:
+// Illustrative API:
 ExampleService(BookingRepository repository, Clock clock) { ... }
 ExampleService(BookingRepository repository, BookingNotifier notifier) { ... }
 ```
 
-Khi caller viết `new ExampleService(repository, null)`, Java không thể chọn rõ constructor thứ hai là `Clock` hay `BookingNotifier` vì các kiểu không liên quan; lời gọi sẽ không biên dịch do mơ hồ. Ngay cả khi có thể ép kiểu để chọn overload, truyền `null` vẫn làm mục đích sử dụng khó hiểu. Tên factory rõ nghĩa và kiểm tra tham số giúp API dễ dùng hơn.
+When a caller writes `new ExampleService(repository, null)`, Java cannot unambiguously choose whether the second constructor parameter is `Clock` or `BookingNotifier` because the types are unrelated; the call fails to compile as ambiguous. Even when casting could disambiguate an overload, passing `null` obscures intent. Expressive factory names and argument validation make APIs easier to use.
 
-### 8.5. Gọi phương thức có thể override trong constructor
+### 8.5. Calling Overridable Methods Inside Constructors
 
-Nếu constructor của lớp cha gọi phương thức bị lớp con override, phương thức lớp con có thể chạy **trước khi trường riêng của lớp con khởi tạo xong**. Tương tự, đăng ký `this` vào listener hoặc luồng khác ngay trong constructor có thể làm lộ object chưa hoàn tất. Đây là một dạng trạng thái không đầy đủ xảy ra *trong quá trình xây dựng đối tượng*, dù các tham số DI có đủ. Ưu tiên giữ constructor đơn giản: kiểm tra, gán trường, thiết lập bất biến; chỉ công bố instance sau khi hoàn tất.
+If a superclass constructor calls a method overridden by a subclass, the subclass method may run **before the subclass's own fields finish initializing**. Likewise, registering `this` with listeners or other threads inside a constructor can expose an incomplete object. This is a form of partial initialization happening *during object construction*, even when DI arguments are complete. Prefer keeping constructors simple: validate, assign fields, establish invariants; publish the instance only after completion.
 
-## 9. Liên hệ composition root, scope và DI container
+## 9. Connection to Composition Root, Scope, and DI Containers
 
-Constructor injection tách hai trách nhiệm: **service sử dụng phụ thuộc** còn **composition root tạo và lắp ghép phụ thuộc**. Trong ví dụ, `main` chọn `InMemoryBookingRepository`, `ConsoleBookingNotifier` rồi truyền cả hai vào service. Khi chuyển sang DI container, ý tưởng không đổi, nhưng container có thể làm phần lắp ghép tự động.
+Constructor injection separates two responsibilities: **the service uses dependencies** while **the composition root creates and wires dependencies**. In the example, `main` picks `InMemoryBookingRepository` and `ConsoleBookingNotifier` and passes both into the service. When moving to a DI container, the concept stays identical, though the container can automate the wiring.
 
-Số constructor có ảnh hưởng tới quá trình lắp ghép trong container:
+The number of constructors affects container wiring:
 
-- Một số container chọn constructor theo quy ước; một số cần đánh dấu constructor được inject hoặc cấu hình binding. **Không có quy tắc chọn constructor chung áp dụng cho mọi DI container**.
-- Nếu một class có cả constructor rỗng và constructor nhận đủ phụ thuộc, phải đảm bảo container chọn đường khởi tạo phù hợp; nếu không, có thể tạo instance chưa được cấu hình đúng.
-- Khi có nhiều constructor cần phân biệt, **một constructor injection rõ ràng** thường dễ kiểm soát hơn. Chỉ thêm overload nếu nó giữ bất biến và có lợi ích rõ.
+- Some containers pick constructors by convention; some require annotating the injected constructor or configuring bindings. **No single constructor-selection rule applies universally across all DI containers**.
+- If a class has both an empty constructor and a full-dependency constructor, make sure the container selects the intended path; otherwise it may create improperly configured instances.
+- When multiple constructors need disambiguation, **a single explicit injection constructor** is usually easier to control. Add overloads only if they preserve invariants and offer clear benefits.
 
-Đồng thời, **số lượng constructor không quyết định scope**. Một `BookingService` được tạo một lần hay theo request phụ thuộc vào cách composition root/container quản lý vòng đời. Constructor có đủ tham số không giúp một singleton an toàn nếu nó giữ trực tiếp trạng thái riêng của request hoặc một phụ thuộc không an toàn khi truy cập đồng thời.
+At the same time, **constructor count does not determine scope**. Whether a `BookingService` is created once or per request depends on how the composition root or container manages its lifecycle. Having complete constructor parameters does not make a singleton safe if it directly holds per-request state or non-thread-safe dependencies.
 
-Một dấu hiệu cần rà soát là service sống lâu nhận qua constructor một đối tượng chỉ hợp lệ trong một request. Điều này cần giải quyết ở ranh giới scope hoặc qua dữ liệu của từng lời gọi, thay vì thêm overload nhận `RequestContext` tùy lúc và để service dùng trạng thái đã hết hạn.
+A smell worth reviewing is a long-lived service receiving via constructor an object valid only for a single request. This should be solved at the scope boundary or via per-call method data, rather than adding ad-hoc overloads taking `RequestContext` and letting the service hold expired state.
 
-## 10. Checklist trước khi thêm một constructor
+## 10. Checklist Before Adding a Constructor
 
-Trước khi đưa overload mới vào một class nhận DI, hãy tự trả lời:
+Before adding a new overload to a DI-receiving class, ask yourself:
 
-1. **Phụ thuộc nào thực sự bắt buộc** để mọi phương thức công khai của class hoạt động đúng?
-2. Constructor mới có thể trả về instance khi thiếu một trong các phụ thuộc đó không?
-3. Mọi giá trị mặc định có **ý nghĩa nghiệp vụ rõ ràng** hay chỉ đang che việc thiếu phụ thuộc?
-4. Có thể dùng **`this(...)` gọi constructor chuẩn** để tập trung kiểm tra bất biến không?
-5. Đối số có dễ bị truyền nhầm vì overload hoặc nhiều tham số cùng kiểu không?
-6. Composition root hoặc DI container có chọn được **đúng đường khởi tạo** theo thiết kế không?
-7. Các bài kiểm thử có bao phủ **mọi constructor được hỗ trợ**, trường hợp đầu vào không hợp lệ và hành vi sau khi tạo không?
-8. Instance được tạo có giữ phụ thuộc đúng **scope và vòng đời** của nó không?
+1. **Which dependencies are truly required** for all public methods of the class to function properly?
+2. Could the new constructor return an instance missing one of those dependencies?
+3. Does every default value have **clear business meaning**, or is it merely masking a missing dependency?
+4. Can **`this(...)` call a canonical constructor** to centralize invariant checks?
+5. Are arguments easy to pass in the wrong order due to overloads or multiple parameters of the same type?
+6. Will the composition root or DI container select the **intended construction path** by design?
+7. Do tests cover **every supported constructor**, invalid input cases, and post-construction behavior?
+8. Will created instances hold dependencies matching their **scope and lifecycle**?
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Tìm bất biến bị phá vỡ.** Một `PaymentService` có ba constructor: rỗng, chỉ nhận `PaymentGateway`, và nhận cả `PaymentGateway` lẫn `AuditLogger`. Phương thức `pay(...)` luôn gọi hai cộng tác viên. Hãy chỉ ra constructor nào có nguy cơ tạo instance không đầy đủ và đề xuất chữ ký constructor an toàn. *Hướng giải:* nếu cả gateway và logger đều bắt buộc, chỉ cho phép khởi tạo với đủ hai phụ thuộc hoặc một đường ủy quyền có giá trị mặc định thật sự hợp lệ.
+**Exercise 1 — Spot the broken invariant.** A `PaymentService` has three constructors: empty, taking only `PaymentGateway`, and taking both `PaymentGateway` and `AuditLogger`. Method `pay(...)` always calls both collaborators. Point out which constructors risk creating incomplete instances and propose a safe constructor signature. *Solution direction:* if both gateway and logger are required, allow construction only with both dependencies or a delegating path with a genuinely valid default.
 
-**Bài 2 — Viết constructor chaining.** Mở rộng `BookingService` để có thêm cấu hình `ZoneId`. Constructor tiện lợi mặc định `ZoneOffset.UTC`; constructor đầy đủ nhận `ZoneId` khác `null`. Hãy bảo đảm mọi đường khởi tạo đều đi qua một constructor chuẩn. *Lưu ý:* nếu chỉ dùng `Clock`, hãy cân nhắc `Clock.getZone()` đã đủ cho yêu cầu chưa trước khi thêm trường mới.
+**Exercise 2 — Write constructor chaining.** Extend `BookingService` to include a `ZoneId` setting. The convenience constructor defaults to `ZoneOffset.UTC`; the full constructor requires a non-null `ZoneId`. Ensure every construction path goes through one canonical constructor. *Note:* if only `Clock` is used, consider whether `Clock.getZone()` already meets the requirement before adding a new field.
 
-**Bài 3 — Bẫy `null`.** Tạo hai overload nhận `Clock` hoặc `BookingNotifier` ở vị trí tham số thứ hai rồi thử gọi bằng `null`. Quan sát lỗi biên dịch và giải thích vì sao overload mơ hồ. Thay bằng các static factory có tên hoặc API constructor rõ hơn.
+**Exercise 3 — The `null` trap.** Create two overloads taking `Clock` or `BookingNotifier` as the second parameter and try calling with `null`. Observe the compiler error and explain why the overload is ambiguous. Replace with named static factories or a clearer constructor API.
 
-**Bài 4 — Kiểm thử đường khởi tạo.** Bổ sung test `new BookingService(repository, null)` phải thất bại ngay, đồng thời kiểm tra rằng sau khi service được tạo hợp lệ, lời gọi `book(...)` chỉ lưu và thông báo một lần. Dùng các fake ghi nhận hành vi; không cần thư viện mock.
+**Exercise 4 — Test construction paths.** Add a test asserting `new BookingService(repository, null)` fails immediately, and verify that after valid service construction, calling `book(...)` saves and notifies exactly once. Use recording fakes; no mocking library is needed.
 
-Điều cần giữ xuyên suốt là **mỗi constructor được hỗ trợ phải tạo ra một đối tượng đã sẵn sàng thực hiện hợp đồng của nó**. Constructor injection phát huy tác dụng khi các phụ thuộc bắt buộc được khai báo rõ, mọi đường khởi tạo cùng tuân theo bất biến, và việc lựa chọn implementation vẫn nằm ở nơi lắp ghép đối tượng.
+The principle to carry throughout is that **every supported constructor must produce an object ready to fulfill its contract**. Constructor injection shines when required dependencies are declared explicitly, all construction paths uphold shared invariants, and implementation choices stay at the object wiring site.

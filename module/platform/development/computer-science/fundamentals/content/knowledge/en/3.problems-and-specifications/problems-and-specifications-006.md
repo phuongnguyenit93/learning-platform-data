@@ -1,227 +1,227 @@
-# Bài toán quyết định, tìm kiếm, đếm và tối ưu hóa
+# Decision, Search, Counting, and Optimization Problems
 
-Khi nghe câu “hãy giải bài toán này”, ta thường nghĩ ngay đến việc tìm một đáp án. Nhưng trong khoa học máy tính, ngay cả khi sử dụng **cùng dữ liệu và cùng quy tắc hợp lệ**, người dùng có thể yêu cầu bốn kiểu kết quả rất khác nhau: **có tồn tại lời giải không**, **hãy đưa ra một lời giải**, **có bao nhiêu lời giải**, hoặc **lời giải tốt nhất là gì**. Đó lần lượt là các **bài toán quyết định (decision)**, **tìm kiếm (search)**, **đếm (counting)** và **tối ưu hóa (optimization)**.
+When hearing "solve this problem", we immediately think of finding one answer. Yet in computer science, even when using the **same data and same validity rules**, a user may ask for four very different kinds of results: **does a solution exist**, **give me one solution**, **how many solutions exist**, or **what is the best solution**. These are respectively **decision**, **search**, **counting**, and **optimization** problems.
 
-Phân biệt bốn loại bài toán giúp đặc tả đúng yêu cầu trước khi chọn thuật toán và cấu trúc dữ liệu. Nó cũng giúp xác định điều gì cần chứng minh, kiểm thử, lưu trữ và tính toán. Một câu hỏi chỉ cần trả lời “có/không” có thể được giải bằng cách dừng ngay khi tìm thấy một phương án; câu hỏi “có bao nhiêu phương án” lại không thể làm như vậy nếu cần đếm chính xác.
+Distinguishing these four problem types helps specify requirements accurately before choosing algorithms and data structures. It also clarifies what must be proven, tested, stored, and computed. A question needing only a "yes/no" answer can be solved by stopping as soon as one valid option is found; a question asking "how many options" cannot stop early if an exact count is needed.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Nhận diện bốn loại bài toán qua **kiểu đầu ra** và tiêu chí thành công.
-2. Viết đặc tả đầu vào, tập phương án hợp lệ, đầu ra và điều kiện kiểm chứng cho từng loại.
-3. Chuyển cùng một tình huống thực tế thành bốn câu hỏi tính toán khác nhau.
-4. Thiết kế thuật toán duyệt phương án, giải thích tính đúng và điểm dừng.
-5. Phân biệt chi phí tìm một lời giải, đếm mọi lời giải và chứng minh tính tối ưu; biết giới hạn của cách duyệt toàn bộ.
-6. Liên hệ các bài toán với truy vấn cơ sở dữ liệu, mạng, thuật toán đồ thị và hệ thống phần mềm.
+1. Identify the four problem types by **output type** and success criteria.
+2. Write specifications for inputs, feasible solution set, outputs, and verification conditions for each type.
+3. Turn the same real-world scenario into four different computational questions.
+4. Design an enumeration algorithm, explaining its correctness and termination.
+5. Distinguish the cost of finding one solution, counting all solutions, and proving optimality; recognize the limits of exhaustive search.
+6. Relate these problem types to database queries, networks, graph algorithms, and software systems.
 
-## 1. Điểm chung: dữ liệu, phương án và quy tắc hợp lệ
+## 1. Common Ground: Data, Candidates, and Feasibility Rules
 
-Trước khi đặt câu hỏi thuộc loại nào, cần xác định **một thể hiện bài toán** (instance), tức bộ dữ liệu cụ thể đầu vào; **một phương án** (candidate solution); và **điều kiện hợp lệ** (feasibility constraints).
+Before asking which type a question belongs to, define a **problem instance** (the concrete input dataset), a **candidate solution**, and **feasibility constraints**.
 
-Ví dụ: một câu lạc bộ có ngân sách **9 đơn vị** để chọn các hạng mục trang bị cho hoạt động học tập:
+Example: a club has a budget of **9 units** to select equipment items for learning activities:
 
-| Hạng mục | Mã | Chi phí | Giá trị sử dụng |
+| Item | ID | Cost | Utility value |
 | --- | :---: | ---: | ---: |
-| Bộ tài liệu | A | 3 | 4 |
-| Bộ dụng cụ | B | 4 | 5 |
-| Thiết bị trình chiếu | C | 5 | 7 |
-| Thiết bị ghi hình | D | 6 | 8 |
+| Document kit | A | 3 | 4 |
+| Tool kit | B | 4 | 5 |
+| Projector | C | 5 | 7 |
+| Camera | D | 6 | 8 |
 
-Quy ước của ví dụ:
+Conventions of this example:
 
-- Mỗi hạng mục chỉ được chọn **tối đa một lần**; có thể không chọn hạng mục nào.
-- Chi phí và giá trị đều là số nguyên không âm, được đo trên cùng thang đo tương ứng.
-- Một tập hạng mục **hợp lệ** nếu tổng chi phí **không vượt quá 9**.
-- Giá trị của một tập bằng tổng giá trị của các hạng mục thuộc tập ấy; ví dụ, tập {A, D} có chi phí 3 + 6 = 9 và giá trị 4 + 8 = 12.
-- Các hạng mục có mã phân biệt; **thứ tự chọn không tạo ra phương án mới**. {A, D} và {D, A} là cùng một tập.
-- Khi cần ngưỡng chất lượng, ta đặt **T = 12**: phương án đạt yêu cầu nếu vừa hợp lệ về ngân sách vừa có giá trị ít nhất 12.
+- Each item may be selected **at most once**; choosing zero items is permitted.
+- Costs and values are non-negative integers measured on their respective uniform scales.
+- A set of items is **feasible** if its total cost **does not exceed 9**.
+- The value of a set equals the sum of values of items in it; e.g., set {A, D} has cost 3 + 6 = 9 and value 4 + 8 = 12.
+- Items have distinct IDs; **selection order does not create a new candidate**. {A, D} and {D, A} are the same set.
+- When a quality threshold is needed, set **T = 12**: an option qualifies if it is both within budget and has value at least 12.
 
-Mỗi phương án là một **tập con** của {A, B, C, D}; bốn hạng mục tạo ra 2⁴ = 16 tập con, kể cả tập rỗng. Việc quy định “mỗi món tối đa một lần” và “không tính thứ tự” là thiết yếu: nếu được phép chọn lặp lại, hoặc thứ tự có ý nghĩa, số phương án sẽ khác.
+Each candidate is a **subset** of {A, B, C, D}; four items yield 2⁴ = 16 subsets, including the empty set. Specifying "each item at most once" and "order does not matter" is essential: if repetition were allowed or order mattered, the number of candidates would differ.
 
-### Ký hiệu chung
+### Common Notation
 
-Với n hạng mục, gọi I = {1, 2, …, n}; mỗi hạng mục i có chi phí cᵢ và giá trị vᵢ. Một phương án S là tập con của I.
+With n items, let I = {1, 2, …, n}; each item i has cost cᵢ and value vᵢ. A candidate S is a subset of I.
 
-- **Chi phí:** cost(S) = tổng cᵢ với i thuộc S.
-- **Giá trị:** value(S) = tổng vᵢ với i thuộc S.
-- **Tập phương án hợp lệ:** F = {S ⊆ I | cost(S) ≤ B}, trong đó B là ngân sách.
-- **Tập phương án đạt ngưỡng:** Q = {S ∈ F | value(S) ≥ T}.
+- **Cost:** cost(S) = sum of cᵢ for i in S.
+- **Value:** value(S) = sum of vᵢ for i in S.
+- **Feasible solution set:** F = {S ⊆ I | cost(S) ≤ B}, where B is the budget.
+- **Threshold-qualifying set:** Q = {S ∈ F | value(S) ≥ T}.
 
-Ở ví dụ này B = 9 và T = 12. Những ký hiệu giúp ta đặt bốn câu hỏi khác nhau về **cùng F và Q** mà không phải phát minh lại quy tắc mỗi lần.
+In this example B = 9 and T = 12. This notation lets us ask four different questions about the **same F and Q** without reinventing rules each time.
 
-## 2. Bài toán quyết định: có tồn tại phương án đạt yêu cầu không?
+## 2. Decision Problems: Does a Qualifying Solution Exist?
 
-**Bài toán quyết định** hỏi một mệnh đề có đúng hay sai. Đầu ra thuộc tập {Có, Không}, thường được biểu diễn bằng Boolean (true/false).
+A **decision problem** asks whether a proposition is true or false. The output belongs to {Yes, No}, commonly represented as a Boolean (true/false).
 
-Đặc tả của ví dụ:
+Specification of the example:
 
-> **Đầu vào:** các hạng mục cùng chi phí và giá trị, ngân sách B = 9, ngưỡng T = 12. **Câu hỏi:** có tồn tại tập S có tổng chi phí ≤ 9 và tổng giá trị ≥ 12 không? **Đầu ra:** Có hoặc Không.
+> **Input:** items with costs and values, budget B = 9, threshold T = 12. **Question:** does there exist a set S with total cost ≤ 9 and total value ≥ 12? **Output:** Yes or No.
 
-Viết gọn bằng logic: **∃ S ∈ F sao cho value(S) ≥ T?**
+In concise logic: **∃ S ∈ F such that value(S) ≥ T?**
 
-**Đáp án: Có**, bởi {A, D} có tổng chi phí 9 và tổng giá trị 12. Với bài toán quyết định, việc trưng ra phương án đó là một **chứng cứ cho câu trả lời Có**. Người yêu cầu chỉ cần biết tính tồn tại, nên thuật toán có thể ngừng ngay khi tìm thấy phương án đáp ứng ngưỡng.
+**Answer: Yes**, because {A, D} has total cost 9 and total value 12. For a decision problem, exhibiting that option serves as a **witness for Yes**. The requester only needs existence, so the algorithm can halt immediately upon finding any threshold-meeting option.
 
-Ngược lại, để trả lời **Không một cách chắc chắn**, cần có lý do rằng không phương án hợp lệ nào đạt ngưỡng. Việc thử vài trường hợp rồi không thấy đáp án chưa phải chứng minh không tồn tại; thuật toán phải tìm hết không gian liên quan, hoặc dùng một phương pháp có tính đúng đắn đã được lập luận.
+Conversely, to answer **No with certainty**, there must be a reason why no feasible option meets the threshold. Testing a few cases without finding an answer does not prove non-existence; the algorithm must search the entire relevant space or use a method whose correctness has been reasoned through.
 
-**Ví dụ khác:** “Có đường đi giữa hai máy chủ trong đồ thị kết nối mạng không?”, “Có lịch phân công không trùng ca không?”, “Cơ sở dữ liệu có ít nhất một bản ghi thỏa điều kiện không?”. Tất cả đều yêu cầu câu trả lời nhị phân.
+**Other examples:** "Is there a path between two servers in a network graph?", "Does a conflict-free shift schedule exist?", "Does the database contain at least one record matching the filter?" All require a binary answer.
 
-## 3. Bài toán tìm kiếm: hãy chỉ ra một phương án
+## 3. Search Problems: Exhibit One Solution
 
-**Bài toán tìm kiếm** yêu cầu xuất ra **một đối tượng cụ thể** thỏa điều kiện, hoặc báo không có đối tượng nào. Khác với bài toán quyết định, chỉ nói “Có” là chưa đủ.
+A **search problem** asks to output **one concrete object** satisfying the conditions, or report that none exists. Unlike a decision problem, merely saying "Yes" is insufficient.
 
-Đặc tả:
+Specification:
 
-> Tìm một tập S sao cho cost(S) ≤ 9 và value(S) ≥ 12. Nếu có nhiều phương án, có thể trả về bất kỳ phương án nào; nếu không có, trả về “không tồn tại”.
+> Find a set S such that cost(S) ≤ 9 and value(S) ≥ 12. If multiple options exist, any one may be returned; if none exist, return "does not exist."
 
-**Một đáp án hợp lệ:** {A, D}. Ngoài ra, {B, C} cũng hợp lệ: chi phí 4 + 5 = 9, giá trị 5 + 7 = 12. Do đặc tả không yêu cầu ưu tiên một trong hai, cả hai đều là kết quả đúng.
+**One valid answer:** {A, D}. In addition, {B, C} is also valid: cost 4 + 5 = 9, value 5 + 7 = 12. Because the specification specifies no preference between them, both are right answers.
 
-Cần phân biệt **tìm một** với **liệt kê tất cả**:
+Distinguish **finding one** from **listing all**:
 
-- **Tìm một lời giải:** có thể dừng ngay khi thấy một phương án phù hợp.
-- **Liệt kê mọi lời giải:** cần xuất toàn bộ các phương án đạt ngưỡng. Đây là yêu cầu đầu ra khác, có thể tốn nhiều thời gian và bộ nhớ hơn chỉ tìm một lời giải.
-- **Tìm một lời giải tối ưu:** phải chứng minh không tồn tại phương án tốt hơn; đây đã là bài toán tối ưu hóa, không chỉ là tìm một lời giải hợp lệ.
+- **Find one solution:** may stop as soon as a suitable option is found.
+- **Enumerate all solutions:** must output every qualifying option. This is a different output requirement, potentially costing much more time and memory than finding one.
+- **Find an optimal solution:** must prove no better option exists; this is already an optimization problem, not merely finding one feasible solution.
 
-Để kiểm chứng một kết quả tìm kiếm, ta kiểm tra hai điều kiện trên tập trả về: tổng chi phí ≤ B và tổng giá trị ≥ T. Nhưng nếu thuật toán báo “không tồn tại”, cần xem xét **tính đầy đủ** của phương pháp, không chỉ tính hợp lệ của một đáp án.
+To verify a search result, check two conditions on the returned set: total cost ≤ B and total value ≥ T. However, if the algorithm reports "does not exist", examine the **completeness** of the method, not merely the validity of a single witness.
 
-## 4. Bài toán đếm: có bao nhiêu phương án đạt yêu cầu?
+## 4. Counting Problems: How Many Qualifying Solutions Exist?
 
-**Bài toán đếm** hỏi **số lượng** phương án khác nhau thỏa điều kiện. Kết quả là một số nguyên không âm.
+A **counting problem** asks for the **number** of distinct options satisfying the conditions. The result is a non-negative integer.
 
-Đặc tả:
+Specification:
 
-> Có bao nhiêu tập S phân biệt sao cho cost(S) ≤ 9 và value(S) ≥ 12?
+> How many distinct sets S satisfy cost(S) ≤ 9 and value(S) ≥ 12?
 
-Viết gọn: **|Q|**, tức kích thước tập các phương án đạt ngưỡng.
+Concise notation: **|Q|**, the size of the set of threshold-qualifying solutions.
 
-Với dữ liệu đã cho:
+With the given data:
 
-| Phương án | Tổng chi phí | Tổng giá trị | Đạt ngưỡng? |
+| Option | Total cost | Total value | Meets threshold? |
 | --- | ---: | ---: | :---: |
-| {A, D} | 9 | 12 | Có |
-| {B, C} | 9 | 12 | Có |
+| {A, D} | 9 | 12 | Yes |
+| {B, C} | 9 | 12 | Yes |
 
-Các tập khác hoặc có tổng giá trị nhỏ hơn 12 khi không vượt ngân sách, hoặc vượt ngân sách. Vì vậy **kết quả đếm là 2**.
+Other sets either have total value below 12 within budget or exceed the budget. Therefore **the count is 2**.
 
-Lưu ý cách hiểu:
+Interpretation notes:
 
-- **Không đếm thứ tự:** {A, D} và {D, A} chỉ tính một phương án.
-- **Không đếm nghiệm không hợp lệ:** {A, B, C} có giá trị 16 nhưng chi phí 12, nên không được tính.
-- **Đếm phương án đạt ngưỡng** khác với **đếm mọi phương án hợp lệ về ngân sách** và khác với **đếm số phương án đạt giá trị tối ưu**. Ba phép đếm có thể cho các số khác nhau.
-- Số lượng có thể rất lớn, tới mức cần kiểu số nguyên độ rộng lớn tùy ngôn ngữ lập trình và phạm vi bài toán.
+- **Do not count orderings:** {A, D} and {D, A} count as one option.
+- **Do not count infeasible solutions:** {A, B, C} has value 16 yet cost 12, so it is excluded.
+- **Counting threshold-qualifying options** differs from **counting all budget-feasible options** and differs from **counting options achieving the optimal value**. The three counts can produce different numbers.
+- Counts can become huge, requiring wide integer types depending on the programming language and problem scale.
 
-Biết **có ít nhất một** phương án là thông tin yếu hơn biết **chính xác có bao nhiêu**. Một cách giải quyết định chỉ cần thấy một phương án rồi dừng không đủ cho nhiệm vụ đếm chính xác.
+Knowing **at least one** option exists is weaker information than knowing **exactly how many**. A decision solver that stops upon seeing one option cannot produce an exact count.
 
-## 5. Bài toán tối ưu hóa: phương án nào tốt nhất?
+## 5. Optimization Problems: Which Option Is Best?
 
-**Bài toán tối ưu hóa** yêu cầu đạt giá trị mục tiêu **tốt nhất** trong những phương án hợp lệ; thường là **nhỏ nhất** hoặc **lớn nhất**. Nó luôn cần chỉ rõ **ràng buộc**, **hàm mục tiêu** và cách xử lý khi có nhiều phương án đồng hạng.
+An **optimization problem** asks to achieve the **best** objective value among feasible options—typically **minimum** or **maximum**. It always requires specifying **constraints**, the **objective function**, and how ties are handled.
 
-Đặc tả của ví dụ:
+Specification of the example:
 
-> Trong mọi tập S có cost(S) ≤ 9, hãy chọn tập có **tổng giá trị lớn nhất**.
+> Among all sets S with cost(S) ≤ 9, choose one with the **largest total value**.
 
-Ký hiệu: **max {value(S) | S ∈ F}**; nếu yêu cầu cả phương án, ta trả thêm một S đạt giá trị lớn nhất đó.
+Notation: **max {value(S) | S ∈ F}**; if the option itself is also required, return an S attaining that maximum value.
 
-**Giá trị tối ưu là 12**. Cả {A, D} lẫn {B, C} đều đạt 12 với chi phí 9. Vì vậy một lời giải tối ưu có thể là {A, D}; nếu đặc tả yêu cầu liệt kê **mọi** phương án tối ưu, cần trả cả hai.
+**The optimal value is 12.** Both {A, D} and {B, C} achieve 12 with cost 9. Thus an optimal solution can be {A, D}; if the specification asks to list **all** optimal options, return both.
 
-Ở phiên bản tối ưu hóa này, **T không phải điều kiện đầu vào bắt buộc**: thuật toán phải tìm giá trị tốt nhất dưới giới hạn B. Nếu bài toán có thêm ngưỡng T, ngưỡng ấy có thể dùng để hỏi “giá trị tối ưu có ít nhất bằng T không?”, chuyển thành một câu hỏi quyết định.
+In this optimization version, **T is not a mandatory input condition**: the algorithm must find the best value under budget B. If the problem adds a threshold T, that threshold can be used to ask "is the optimal value at least T?", turning it into a decision question.
 
-### “Tốt nhất” phải được định nghĩa rõ
+### "Best" Must Be Defined Precisely
 
-Nếu người dùng nói “chọn gói phù hợp nhất” nhưng không chỉ rõ tiêu chí, chưa thể thiết kế thuật toán đúng. Các mục tiêu khác nhau dẫn đến kết quả khác nhau:
+If a user says "pick the most suitable bundle" without specifying criteria, you cannot design the right algorithm yet. Different objectives yield different outcomes:
 
-| Cách phát biểu | Bài toán thực sự |
+| Phrasing | Actual problem |
 | --- | --- |
-| “Tìm bộ đồ có tổng giá trị ít nhất 12, không vượt ngân sách” | Tìm kiếm một phương án đạt ngưỡng |
-| “Tìm bộ đồ có giá trị cao nhất trong ngân sách” | Tối đa hóa giá trị |
-| “Trong các bộ đạt giá trị ít nhất 12, chọn bộ ít tốn chi phí nhất” | Tối thiểu hóa chi phí với ràng buộc giá trị |
-| “Trong các bộ có giá trị cao nhất, chọn bộ ít món nhất” | Tối ưu hóa có quy tắc phá hòa |
+| "Find a kit with total value at least 12 within budget" | Search for one qualifying option |
+| "Find the kit with highest value within budget" | Maximize value |
+| "Among kits achieving value at least 12, pick the cheapest" | Minimize cost subject to value constraint |
+| "Among highest-value kits, pick the one with fewest items" | Optimization with a tie-breaking rule |
 
-Từ “tối ưu” không có nghĩa chung chung là nhanh hoặc đẹp. Một thuật toán có thể trả ra **phương án khả thi tốt** nhưng chưa chứng minh được đó là **phương án tốt nhất**. Cần phân biệt **lời giải xấp xỉ/heuristic** với **lời giải tối ưu chính xác**.
+"Optimal" does not vaguely mean fast or pretty. An algorithm might return a **good feasible option** without having proven it is the **best option**. Distinguish **approximate/heuristic solutions** from **exact optimal solutions**.
 
-## 6. So sánh bốn loại bài toán trên cùng dữ liệu
+## 6. Comparing the Four Problem Types on the Same Data
 
-| Loại bài toán | Câu hỏi | Kiểu đầu ra | Kết quả với ví dụ |
+| Problem type | Question | Output type | Result on example |
 | --- | --- | --- | --- |
-| Quyết định | Có tập chi phí ≤ 9 và giá trị ≥ 12 không? | Boolean | Có |
-| Tìm kiếm | Hãy đưa ra một tập như vậy | Một phương án hoặc không tồn tại | {A, D} |
-| Đếm | Có bao nhiêu tập như vậy? | Số nguyên không âm | 2 |
-| Tối ưu hóa | Giá trị lớn nhất với chi phí ≤ 9 là bao nhiêu và đạt bởi tập nào? | Giá trị tối ưu, có thể kèm phương án | 12, ví dụ {A, D} |
+| Decision | Does a set with cost ≤ 9 and value ≥ 12 exist? | Boolean | Yes |
+| Search | Return one such set | One option or does not exist | {A, D} |
+| Counting | How many such sets exist? | Non-negative integer | 2 |
+| Optimization | What is the maximum value with cost ≤ 9, and which set achieves it? | Optimal value, optionally with solution | 12, e.g., {A, D} |
 
-Sự khác biệt nằm ở **yêu cầu đầu ra**, không nhất thiết nằm ở dữ liệu. Cùng một bài toán mua sắm có thể là một trong bốn loại, tùy câu hỏi mà người dùng thực sự muốn trả lời.
+The difference lies in the **output requirement**, not necessarily the data. The same purchasing problem can be any of the four types, depending on which question the user genuinely wants answered.
 
-### Mối quan hệ logic giữa các loại
+### Logical Relationships Between Types
 
-Với tập Q đã định nghĩa:
+Given set Q as defined:
 
-- **Đếm → quyết định:** nếu biết chính xác |Q|, chỉ cần kiểm tra |Q| > 0 để biết có tồn tại phương án đạt ngưỡng.
-- **Tìm kiếm → xác nhận Có:** một phương án được kiểm tra hợp lệ là bằng chứng cho “Có”; kết luận “Không” chỉ đáng tin nếu phương pháp tìm kiếm đầy đủ.
-- **Tối ưu hóa → quyết định:** nếu biết giá trị tối ưu V*, bài toán quyết định với ngưỡng T có đáp án Có đúng khi V* ≥ T, giả sử tập F không rỗng.
-- **Quyết định ↔ tìm kiếm:** ở một số họ bài toán, có thể dùng nhiều lần một thủ tục quyết định trên những đầu vào bị ràng buộc thêm để dựng một lời giải; điều này cần cấu trúc phù hợp và phải được chứng minh, không thể áp dụng máy móc cho mọi bài toán.
-- **Biết có nghiệm không cho biết số nghiệm hoặc nghiệm tốt nhất.** Ví dụ chỉ một lời giải bất kỳ chưa đủ xác định con số |Q| hay V*.
+- **Counting → Decision:** if |Q| is known exactly, checking |Q| > 0 reveals whether a qualifying solution exists.
+- **Search → Confirming Yes:** one verified valid option proves "Yes"; concluding "No" is trustworthy only if the search method is complete.
+- **Optimization → Decision:** knowing optimal value V*, the decision problem with threshold T answers Yes precisely when V* ≥ T, assuming F is non-empty.
+- **Decision ↔ Search:** for some problem families, repeatedly invoking a decision procedure on further constrained inputs can reconstruct a solution; this requires suitable structure and proof, and cannot be applied mechanically to every problem.
+- **Knowing a solution exists reveals neither the count nor the best solution.** A single arbitrary solution is insufficient to determine |Q| or V*.
 
-Đây là các **mối quan hệ về thông tin hoặc cách xây dựng thuật toán**, không có nghĩa chi phí tính toán của bốn loại luôn bằng nhau.
+These are **informational or algorithmic-reduction relationships**, not claims that the computational cost of all four types is always equal.
 
-## 7. Từ đặc tả đến thuật toán duyệt toàn bộ
+## 7. From Specification to Exhaustive Search Algorithm
 
-Một cách giải trực tiếp cho ví dụ nhỏ là **liệt kê toàn bộ tập con** của n hạng mục, xét tổng chi phí và tổng giá trị của từng tập. Mỗi phần tử được chọn hoặc không chọn, nên có 2ⁿ tập con.
+A direct approach for small instances is **enumerating all subsets** of n items and checking each subset's total cost and value. Each item is either included or excluded, giving 2ⁿ subsets.
 
-### Giả mã dùng chung
+### Unified Pseudocode
 
 ~~~text
-ĐẦU VÀO: danh sách n hạng mục, ngân sách B, ngưỡng T
-YÊU CẦU: B ≥ 0; chi phí và giá trị là số nguyên không âm
+INPUT: list of n items, budget B, threshold T
+REQUIREMENT: B ≥ 0; costs and values are non-negative integers
 
-SỐ_LƯỢNG_ĐẠT_NGƯỠNG ← 0
-PHƯƠNG_ÁN_ĐẦU_TIÊN ← không có
-GIÁ_TRỊ_TỐT_NHẤT ← -1
-PHƯƠNG_ÁN_TỐT_NHẤT ← không có
+QUALIFYING_COUNT ← 0
+FIRST_SOLUTION ← none
+BEST_VALUE ← -1
+BEST_SUBSET ← none
 
-VỚI MỖI tập con S của các hạng mục:
-    NẾU cost(S) > B:
-        BỎ QUA tập con S
+FOR EACH subset S of items:
+    IF cost(S) > B:
+        SKIP subset S
 
-    NẾU value(S) ≥ T:
-        SỐ_LƯỢNG_ĐẠT_NGƯỠNG ← SỐ_LƯỢNG_ĐẠT_NGƯỠNG + 1
-        NẾU PHƯƠNG_ÁN_ĐẦU_TIÊN chưa có:
-            PHƯƠNG_ÁN_ĐẦU_TIÊN ← S
+    IF value(S) ≥ T:
+        QUALIFYING_COUNT ← QUALIFYING_COUNT + 1
+        IF FIRST_SOLUTION is none:
+            FIRST_SOLUTION ← S
 
-    NẾU value(S) > GIÁ_TRỊ_TỐT_NHẤT:
-        GIÁ_TRỊ_TỐT_NHẤT ← value(S)
-        PHƯƠNG_ÁN_TỐT_NHẤT ← S
+    IF value(S) > BEST_VALUE:
+        BEST_VALUE ← value(S)
+        BEST_SUBSET ← S
 
-QUYẾT_ĐỊNH ← (SỐ_LƯỢNG_ĐẠT_NGƯỠNG > 0)
-TÌM_KIẾM ← PHƯƠNG_ÁN_ĐẦU_TIÊN
-ĐẾM ← SỐ_LƯỢNG_ĐẠT_NGƯỠNG
-TỐI_ƯU ← (GIÁ_TRỊ_TỐT_NHẤT, PHƯƠNG_ÁN_TỐT_NHẤT)
+DECISION ← (QUALIFYING_COUNT > 0)
+SEARCH ← FIRST_SOLUTION
+COUNT ← QUALIFYING_COUNT
+OPTIMAL ← (BEST_VALUE, BEST_SUBSET)
 ~~~
 
-Chương trình tổng hợp trên tính cả bốn kết quả trong **một lượt duyệt**, nhằm cho thấy sự liên hệ giữa chúng. Nếu chỉ cần quyết định hoặc tìm kiếm, có thể dừng sớm sau phương án đầu tiên đạt ngưỡng. Nếu cần **đếm chính xác** hoặc **tối ưu hóa chính xác bằng duyệt toàn bộ**, phải tiếp tục xét những phương án có thể ảnh hưởng kết quả.
+The combined routine above computes all four outputs in **one traversal** to highlight their relationships. If only decision or search is needed, it can stop early after the first threshold-qualifying option. If **exact counting** or **exact optimization via exhaustive search** is needed, it must keep examining candidates that could affect the outcome.
 
-### Sơ đồ giải quyết một phương án
+### Flowchart for Processing One Candidate
 
 ~~~mermaid
 flowchart TD
-    A["Sinh tập con S"] --> B["Tính cost(S), value(S)"]
+    A["Generate subset S"] --> B["Compute cost(S), value(S)"]
     B --> C{"cost(S) ≤ B?"}
-    C -- "Không" --> D["Bỏ qua S"]
-    C -- "Có" --> E{"value(S) ≥ T?"}
-    E -- "Có" --> F["Tăng bộ đếm; lưu nghiệm đầu tiên nếu cần"]
-    E -- "Không" --> G["Không tăng bộ đếm"]
-    F --> H{"value(S) tốt hơn giá trị cao nhất hiện có?"}
+    C -- "No" --> D["Skip S"]
+    C -- "Yes" --> E{"value(S) ≥ T?"}
+    E -- "Yes" --> F["Increment counter; save first solution if needed"]
+    E -- "No" --> G["Do not increment counter"]
+    F --> H{"value(S) better than current best value?"}
     G --> H
-    H -- "Có" --> I["Cập nhật phương án tốt nhất"]
-    H -- "Không" --> J["Giữ phương án tốt nhất"]
-    I --> K["Xét tập con tiếp theo"]
+    H -- "Yes" --> I["Update best subset"]
+    H -- "No" --> J["Keep best subset"]
+    I --> K["Consider next subset"]
     J --> K
     D --> K
 ~~~
 
-Lưu ý sơ đồ cho phép cập nhật tối ưu đối với **mọi** phương án có chi phí ≤ B, kể cả khi chưa đạt T. Đây là yêu cầu của bài toán tối ưu hóa theo ngân sách, không phải chỉ tối ưu trong các phương án đạt ngưỡng.
+Note that the flowchart updates the optimum for **every** option with cost ≤ B, even if it has not reached T. That is required by budget-constrained optimization, rather than optimizing only among threshold-qualifying options.
 
-## 8. Ví dụ chương trình Python có thể đọc và chạy độc lập
+## 8. Standalone Readable and Runnable Python Example
 
-Đoạn mã dưới đây dùng danh sách và các tổ hợp để sinh từng tập con đúng một lần. Nó tính cả bốn đầu ra nhằm thuận tiện quan sát sự khác nhau. Với dữ liệu nhỏ, cách làm này dễ kiểm tra bằng tay.
+The code below uses lists and combinations to generate each subset exactly once. It computes all four outputs so differences are easy to observe. On small data, this approach is straightforward to verify by hand.
 
 ~~~python
 from itertools import combinations
@@ -237,10 +237,10 @@ items = [
 budget = 9
 threshold = 12
 
-# Các nghiệm đạt ngưỡng; giữ lại để minh họa.
+# Qualifying solutions; retained for illustration.
 qualifying = []
 
-# Tập rỗng hợp lệ khi ngân sách không âm.
+# Empty set is feasible when budget is non-negative.
 best_value = -1
 best_subset = []
 
@@ -265,55 +265,55 @@ decision = len(qualifying) > 0
 search_result = qualifying[0] if qualifying else None
 count_result = len(qualifying)
 
-print("Quyết định:", decision)       # True
-print("Tìm kiếm:", search_result)    # ['A', 'D']
-print("Đếm:", count_result)          # 2
-print("Tối ưu:", best_value, best_subset)  # 12 ['A', 'D']
+print("Decision:", decision)       # True
+print("Search:", search_result)      # ['A', 'D']
+print("Count:", count_result)        # 2
+print("Optimal:", best_value, best_subset)  # 12 ['A', 'D']
 ~~~
 
-**Vì sao có kết quả này?** Hàm combinations tạo các tập theo kích thước từ 0 đến n và theo thứ tự hạng mục đã khai báo. Trong các tập đạt ngưỡng, {A, D} xuất hiện trước {B, C}, nên được lưu làm kết quả tìm kiếm đầu tiên. Khi tối ưu, chương trình chỉ cập nhật nếu tìm thấy giá trị **lớn hơn** (dấu >); do vậy nó cũng giữ {A, D} khi gặp {B, C} có cùng giá trị 12.
+**Why this output?** `combinations` generates sets by size from 0 to n in declared item order. Among qualifying sets, {A, D} appears before {B, C}, so it is stored as the first search result. During optimization, the program updates only when finding a **strictly greater** value (`>`), so it also retains {A, D} upon encountering {B, C} with the same value 12.
 
-Khi ứng dụng thật cần trả nhiều phương án đồng hạng hoặc có quy tắc phá hòa (ít chi phí hơn, ít món hơn, thứ tự mã...), phải **đưa quy tắc ấy vào đặc tả và cách so sánh**. Không nên vô tình phụ thuộc vào thứ tự sinh phương án của thư viện.
+When a real application needs all tied optimal solutions or a tie-breaking rule (lower cost, fewer items, ID order...), **put that rule into the specification and comparison logic**. Do not accidentally rely on a library's generation order.
 
-**Lưu ý về dữ liệu đầu vào:** ví dụ giả định mã hạng mục là duy nhất, số liệu hợp lệ, ngân sách không âm. Chương trình dịch vụ cần kiểm tra các giả định đó ở ranh giới nhận dữ liệu. Với một số ngôn ngữ, phép cộng số nguyên và bộ đếm lớn còn có thể tràn kiểu dữ liệu; Python hỗ trợ số nguyên độ chính xác tùy ý nên không gặp kiểu tràn số nguyên cố định thông thường.
+**Input data note:** the example assumes unique item IDs, valid numbers, and non-negative budget. Service code must validate those assumptions at the data-entry boundary. In some languages, integer sums and large counters can also overflow fixed-width types; Python supports arbitrary-precision integers, avoiding ordinary fixed-width integer overflow.
 
-## 9. Vì sao thuật toán đúng và khi nào nó kết thúc?
+## 9. Why Is the Algorithm Correct and When Does It Terminate?
 
-### 9.1. Tính dừng
+### 9.1. Termination
 
-Với n hạng mục hữu hạn, thuật toán sinh đúng 2ⁿ tập con. Mỗi tập con được xử lý bằng một số hữu hạn phép tính tổng và phép so sánh; không có bước nào sinh thêm hạng mục mới. Vì vậy thuật toán kết thúc.
+For a finite set of n items, the algorithm generates exactly 2ⁿ subsets. Each subset is processed with a finite number of additions and comparisons; no step spawns new items. Hence the algorithm terminates.
 
-### 9.2. Tính đúng của từng đầu ra
+### 9.2. Correctness of Each Output
 
-- **Quyết định:** kết quả là Có nếu và chỉ nếu bộ đếm lớn hơn 0. Bộ đếm chỉ tăng khi một tập con thỏa cả ràng buộc ngân sách lẫn ngưỡng, và mọi tập con đều được xét, nên kết luận không bỏ sót.
-- **Tìm kiếm:** phương án lưu lại được kiểm tra hợp lệ trước khi thêm vào qualifying. Nếu không có phương án nào, danh sách rỗng và kết quả tìm kiếm là None; sự vắng mặt này đáng tin vì đã xét mọi tập con.
-- **Đếm:** mỗi tập con xuất hiện đúng một lần, được tính đúng một lần khi thỏa điều kiện; do đó số đếm bằng số tập con phân biệt đạt ngưỡng.
-- **Tối ưu hóa:** best_value chỉ thay đổi theo phương án có chi phí ≤ B và giá trị lớn hơn giá trị tốt nhất đã thấy. Sau khi xét mọi tập con, không còn phương án hợp lệ nào có giá trị lớn hơn best_value; best_subset đạt đúng giá trị đó.
+- **Decision:** output is Yes if and only if the counter exceeds 0. The counter increments only when a subset satisfies both budget and threshold, and every subset is examined, so no witness is missed.
+- **Search:** any saved option is verified valid before appending to `qualifying`. If none exist, the list is empty and search returns `None`; this absence is reliable because all subsets were checked.
+- **Counting:** each subset appears exactly once and is counted once when qualifying; hence the count equals the number of distinct qualifying subsets.
+- **Optimization:** `best_value` updates only for options with cost ≤ B and value strictly exceeding the best seen so far. After checking all subsets, no feasible option has value greater than `best_value`; `best_subset` attains that exact value.
 
-Một **bất biến** hữu ích của vòng lặp: sau khi xử lý k tập con đầu tiên, bộ đếm bằng số tập đạt ngưỡng trong k tập đó; best_value bằng giá trị lớn nhất của những tập hợp lệ đã thấy, hoặc -1 nếu chưa thấy tập hợp lệ. Bất biến đúng lúc khởi tạo; mỗi vòng lặp giữ nó đúng; khi k = 2ⁿ, ta thu được các kết luận trên.
+A useful **loop invariant**: after processing the first k subsets, the counter equals the number of qualifying subsets among those k subsets; `best_value` equals the maximum value among feasible subsets seen so far, or -1 if none seen yet. The invariant holds at initialization; each iteration preserves it; at k = 2ⁿ, the conclusions above follow.
 
-Tập rỗng có chi phí 0 và giá trị 0, nên khi B ≥ 0 luôn có **ít nhất một phương án hợp lệ** cho bài toán tối ưu hóa trong mô hình này. Nếu thay đổi mô hình thành “bắt buộc phải chọn ít nhất một món”, cần xử lý thêm trường hợp không tồn tại phương án hợp lệ.
+The empty set has cost 0 and value 0, so when B ≥ 0 there is always **at least one feasible option** for optimization in this model. Changing the model to "must pick at least one item" requires handling the case where no feasible option exists.
 
-### 9.3. Kiểm chứng thuật toán khác kiểm chứng đặc tả
+### 9.3. Verifying the Algorithm Differs from Verifying the Specification
 
-Đoạn mã có thể đúng với mô hình nhưng vẫn giải **sai nhu cầu thực tế** nếu người dùng muốn “phải có thiết bị C”, “mỗi loại chọn được nhiều chiếc”, “giá trị không cộng tuyến tính” hoặc “ngân sách tính bằng một đơn vị khác”. Những điều này phải được làm rõ ở bước đặc tả, trước khi chỉnh thuật toán.
+Code can match the model yet still solve the **wrong real need** if users wanted "must include item C", "multiple copies of each item allowed", "non-additive values", or "budget measured in a different unit." Those must be clarified at the specification step before modifying the algorithm.
 
-## 10. Kiểm thử bốn loại kết quả
+## 10. Testing the Four Result Types
 
-Một bộ kiểm thử tốt gồm ví dụ chuẩn, trường hợp biên, trường hợp không có nghiệm đạt ngưỡng và các quy tắc đặc biệt của đầu ra.
+A good test suite includes standard cases, edge cases, cases with no qualifying solution, and special output rules.
 
-| Tình huống | Quyết định | Tìm kiếm | Đếm | Tối ưu hóa |
+| Scenario | Decision | Search | Count | Optimization |
 | --- | --- | --- | --- | --- |
-| Dữ liệu mẫu, B = 9, T = 12 | Có | {A, D} hoặc {B, C} | 2 | Giá trị 12 |
-| Dữ liệu mẫu, B = 9, T = 13 | Không | Không tồn tại | 0 | Vẫn là giá trị 12 |
-| Dữ liệu mẫu, B = 0, T = 1 | Không | Không tồn tại | 0 | Giá trị 0, tập rỗng |
-| Dữ liệu mẫu, B = 0, T = 0 | Có | Tập rỗng | 1 | Giá trị 0, tập rỗng |
-| Không có hạng mục, B = 9, T = 1 | Không | Không tồn tại | 0 | Giá trị 0, tập rỗng |
-| Chỉ A, B = 3, T = 4 | Có | {A} | 1 | Giá trị 4 |
+| Sample data, B = 9, T = 12 | Yes | {A, D} or {B, C} | 2 | Value 12 |
+| Sample data, B = 9, T = 13 | No | None | 0 | Still value 12 |
+| Sample data, B = 0, T = 1 | No | None | 0 | Value 0, empty set |
+| Sample data, B = 0, T = 0 | Yes | Empty set | 1 | Value 0, empty set |
+| No items, B = 9, T = 1 | No | None | 0 | Value 0, empty set |
+| Only A, B = 3, T = 4 | Yes | {A} | 1 | Value 4 |
 
-Ở hàng B = 0, T = 0, tập rỗng được tính là một phương án vì ví dụ **cho phép không chọn món nào**. Đây là trường hợp biên dễ bị bỏ quên nếu người lập trình cho rằng “không chọn gì” đồng nghĩa “không có lời giải”.
+In the row B = 0, T = 0, the empty set counts as an option because the example **permits selecting nothing**. This is an edge case easily missed if a developer assumes "selecting nothing" means "no solution."
 
-Có thể chuyển các mong đợi thành kiểm thử, ví dụ với chương trình ở phần 8:
+Expectations can be turned into tests, for example for Section 8's program:
 
 ~~~python
 assert decision is True
@@ -323,188 +323,188 @@ assert best_value == 12
 assert best_subset in (["A", "D"], ["B", "C"])
 ~~~
 
-Đây là các phép kiểm thử **được trình bày để thực hành**; việc có mã trong tài liệu không đồng nghĩa chúng đã được chạy trong một môi trường dự án. Khi triển khai, cần kiểm tra thêm đầu vào thiếu trường, số âm hoặc sai kiểu, mã trùng, đơn vị đo không nhất quán và quy tắc phá hòa nếu có.
+These assertions are **presented for practice**; having code in documentation does not mean it was run in a project environment. In implementation, also test missing fields, negative/wrong-type numbers, duplicate IDs, inconsistent units, and tie-breaking rules if present.
 
-### Những thuộc tính có thể kiểm tra
+### Testable General Properties
 
-Ngoài so sánh với một ví dụ cố định, có thể dùng các tính chất tổng quát để phát hiện lỗi:
+Beyond comparing against one fixed example, general properties help catch bugs:
 
-1. **Đếm và quyết định nhất quán:** quyết định là Có khi và chỉ khi số đếm lớn hơn 0.
-2. **Tìm kiếm hợp lệ:** nếu trả một tập S thì cost(S) ≤ B và value(S) ≥ T.
-3. **Tối ưu hóa chặn trên mọi lời giải hợp lệ:** value(S) ≤ V* với mọi S trong F.
-4. **Tăng ngưỡng không thể tăng số nghiệm:** giữ nguyên dữ liệu và B, nếu T tăng thì số tập đạt ngưỡng không tăng.
-5. **Tăng ngân sách không thể làm giá trị tối ưu giảm:** giữ nguyên dữ liệu, nếu B tăng thì tập phương án hợp lệ chỉ mở rộng.
+1. **Count–decision consistency:** decision is Yes if and only if count > 0.
+2. **Search validity:** if a set S is returned, cost(S) ≤ B and value(S) ≥ T.
+3. **Optimization upper-bounds all feasible solutions:** value(S) ≤ V* for all S in F.
+4. **Raising threshold cannot increase solution count:** holding data and B fixed, if T rises, the number of qualifying subsets does not increase.
+5. **Raising budget cannot decrease optimal value:** holding data fixed, if B rises, the feasible set can only expand.
 
-Các tính chất trên giúp xây dựng kiểm thử theo thuộc tính. Riêng tính chất thứ ba khó chứng minh chỉ từ vài ví dụ; nó cần một thuật toán tối ưu đúng, cận trên có chứng minh hoặc một cách kiểm tra đầy đủ.
+These properties support property-based testing. Property 3 alone is hard to verify from a few examples; it requires a correct optimizer, a proven upper bound, or exhaustive checking.
 
-## 11. Độ phức tạp: vì sao loại đầu ra ảnh hưởng chi phí?
+## 11. Complexity: Why Does Output Type Affect Cost?
 
-Giả sử có n hạng mục, cần xét tất cả 2ⁿ tập con. Cách hiện thực bằng combinations và sum tính lại chi phí/giá trị từng tập, tốn tối đa O(n) công việc cho một tập. Vì thế:
+With n items, all 2ⁿ subsets must be considered. Implementing via `combinations` and `sum` recomputes cost/value per subset, taking up to O(n) work per subset. Thus:
 
-- **Thời gian xấu nhất:** O(n × 2ⁿ).
-- **Bộ nhớ của chương trình minh họa:** ngoài các hạng mục, có thể lưu tới O(n × 2ⁿ) thông tin mã hạng mục trong qualifying nếu rất nhiều tập đạt ngưỡng; bản thân một tập con đang xét có nhiều nhất n phần tử.
-- **Nếu chỉ cần đếm:** có thể dùng một biến đếm và không giữ toàn bộ qualifying, tiết kiệm bộ nhớ.
-- **Nếu chỉ cần quyết định hoặc tìm một:** có thể trả về sớm khi gặp lời giải, nhưng trường hợp xấu nhất vẫn có thể phải xem hết 2ⁿ tập con.
+- **Worst-case time:** O(n × 2ⁿ).
+- **Memory of the illustrative program:** besides the items, `qualifying` may store up to O(n × 2ⁿ) item-ID entries if many subsets qualify; a single candidate subset has at most n elements.
+- **If only counting is needed:** a single counter suffices without storing `qualifying`, saving memory.
+- **If only decision or finding one is needed:** early return is possible on hitting a witness, though the worst case may still inspect all 2ⁿ subsets.
 
-| Số hạng mục n | Số tập con 2ⁿ |
+| Item count n | Subsets 2ⁿ |
 | ---: | ---: |
 | 4 | 16 |
-| 10 | 1.024 |
-| 20 | 1.048.576 |
-| 30 | 1.073.741.824 |
+| 10 | 1,024 |
+| 20 | 1,048,576 |
+| 30 | 1,073,741,824 |
 
-Đây là lý do duyệt toàn bộ phù hợp để giảng giải, làm mốc kiểm thử hoặc xử lý bộ dữ liệu rất nhỏ; với n lớn, cần nghiên cứu thêm cấu trúc của bài toán.
+This is why exhaustive enumeration suits teaching, test oracles, or very small datasets; for large n, deeper problem structure must be exploited.
 
-### 11.1. Lập trình động cho biến thể tối ưu hóa 0/1
+### 11.1. Dynamic Programming for the 0/1 Optimization Variant
 
-Nếu chi phí là **số nguyên không âm** và ngân sách B đủ nhỏ, bài toán tối đa hóa giá trị trong ngân sách có thể dùng **lập trình động**. Đặt dp[b] là giá trị tối đa có thể đạt với ngân sách không vượt b khi đã xử lý những món trước đó. Khi xét một món có chi phí c và giá trị v, ta cập nhật từ b = B giảm dần về c:
+When costs are **non-negative integers** and budget B is small enough, maximizing value within budget can use **dynamic programming**. Let `dp[b]` be the maximum value achievable with budget at most b after processing prior items. When considering an item with cost c and value v, update downward from b = B down to c:
 
 ~~~text
-dp[0..B] ← toàn số 0
+dp[0..B] ← all 0s
 
-VỚI MỖI món (chi phí c, giá trị v):
-    VỚI b TỪ B GIẢM DẦN ĐẾN c:
+FOR EACH item (cost c, value v):
+    FOR b FROM B DOWN TO c:
         dp[b] ← max(dp[b], dp[b - c] + v)
 
-GIÁ_TRỊ_TỐI_ƯU ← dp[B]
+OPTIMAL_VALUE ← dp[B]
 ~~~
 
-Đi ngược chiều ngân sách giúp không dùng cùng một món nhiều lần trong một lượt cập nhật. Thời gian là **O(nB)** và bộ nhớ **O(B)** nếu chỉ cần giá trị tối ưu; muốn dựng lại danh sách món đã chọn cần lưu thêm thông tin hoặc dùng kỹ thuật truy vết phù hợp.
+Iterating downward in budget prevents reusing the same item multiple times in one update pass. Time is **O(nB)** and memory is **O(B)** if only the optimal value is needed; reconstructing selected items requires storing extra tracking info or backtracking appropriately.
 
-**Lưu ý quan trọng:** O(nB) là **giả đa thức (pseudo-polynomial)**: B là một giá trị số, còn độ dài biểu diễn B bằng nhị phân chỉ tăng theo log₂B. Vì thế O(nB) không bảo đảm thời gian đa thức theo kích thước đầu vào khi B rất lớn. Lập trình động cũng không tự động trả số lượng phương án đạt ngưỡng; muốn **đếm chính xác** phải thiết kế trạng thái và phép cộng số cách tương ứng.
+**Important note:** O(nB) is **pseudo-polynomial**: B is a numeric value, whereas B's binary representation length grows only as log₂B. Hence O(nB) does not guarantee polynomial time in input size when B is huge. Dynamic programming also does not automatically yield the count of threshold-qualifying subsets; **exact counting** requires designing appropriate states and summing counts.
 
-### 11.2. Vì sao không thể chỉ nhìn loại câu hỏi để đoán độ khó?
+### 11.2. Why You Cannot Guess Difficulty from Question Type Alone
 
-Quyết định, tìm kiếm, đếm và tối ưu hóa **không mặc nhiên có** độ phức tạp cố định. Độ khó còn phụ thuộc cấu trúc dữ liệu, ràng buộc và cách biểu diễn đầu vào. Ví dụ:
+Decision, search, counting, and optimization **do not inherently have** fixed complexities. Difficulty also depends on data structures, constraints, and input representation. For example:
 
-- Trên một danh sách **đã sắp xếp**, quyết định một số có xuất hiện hay không và tìm vị trí của nó đều có thể dùng tìm kiếm nhị phân với O(log n) phép so sánh.
-- Trong một đồ thị **không trọng số**, có thể tìm đường đi ngắn nhất giữa hai đỉnh bằng tìm kiếm theo chiều rộng trong O(V + E), với V đỉnh và E cạnh.
-- Với các bài toán tổ hợp có nhiều lựa chọn phụ thuộc lẫn nhau, việc tìm hay đếm chính xác có thể tăng rất nhanh theo kích thước đầu vào.
+- On a **sorted** list, deciding whether a number appears and finding its index can both use binary search in O(log n) comparisons.
+- In an **unweighted** graph, shortest path between two vertices can be found by breadth-first search in O(V + E), for V vertices and E edges.
+- In combinatorial problems with interdependent choices, exact search or counting can grow very rapidly with input size.
 
-Một lời giải tìm kiếm có thể được **kiểm tra nhanh** không đồng nghĩa có thể **tìm được nhanh**. Tương tự, kiểm tra một phương án hợp lệ chưa chứng minh nó là phương án tối ưu: phải loại trừ khả năng tồn tại phương án tốt hơn.
+Being able to **verify a search solution fast** does not mean **finding one fast**. Likewise, checking a feasible option does not prove it optimal: better options must be ruled out.
 
-## 12. Cùng bốn loại câu hỏi ở đồ thị, mạng và cơ sở dữ liệu
+## 12. The Same Four Questions in Graphs, Networks, and Databases
 
-### 12.1. Mạng máy tính và đường đi
+### 12.1. Computer Networks and Paths
 
-Xem mạng như **đồ thị**: các máy chủ là đỉnh, các kết nối là cạnh. Giả sử cần di chuyển từ máy chủ S đến máy chủ T:
+View a network as a **graph**: servers are vertices, links are edges. Suppose we want to travel from server S to server T:
 
-| Loại | Câu hỏi |
+| Type | Question |
 | --- | --- |
-| Quyết định | Có đường đi từ S đến T không? |
-| Tìm kiếm | Hãy đưa ra một đường đi cụ thể từ S đến T |
-| Đếm | Có bao nhiêu **đường đi đơn** (không lặp đỉnh) từ S đến T? |
-| Tối ưu hóa | Đường đi nào có tổng độ trễ nhỏ nhất? |
+| Decision | Does a path exist from S to T? |
+| Search | Return one concrete path from S to T |
+| Counting | How many **simple paths** (no repeated vertices) exist from S to T? |
+| Optimization | Which path has the smallest total latency? |
 
-Ở bài toán đếm, điều kiện “đường đi đơn” rất quan trọng: nếu cho phép đi vòng lại và đồ thị có chu trình, số **lộ trình đi bộ (walk)** có thể là vô hạn. Chọn cách định nghĩa đối tượng cần đếm là một phần không thể thiếu của đặc tả.
+In the counting problem, the "simple path" condition is vital: if loops are allowed and the graph has cycles, the number of **walks** can be infinite. Defining what object is counted is an indispensable part of the specification.
 
-Với đường đi ngắn nhất, cần quy định trọng số: độ trễ, số chặng hay chi phí? Thuật toán phù hợp tùy loại trọng số và giới hạn dữ liệu. Một đường đi có ít cạnh nhất chưa chắc có tổng độ trễ nhỏ nhất nếu độ trễ trên các cạnh khác nhau.
+For shortest paths, specify edge weights: latency, hop count, or cost? Suitable algorithms depend on weight types and data limits. A path with the fewest edges need not have the lowest total latency if edge latencies differ.
 
-### 12.2. Truy vấn trong cơ sở dữ liệu
+### 12.2. Database Queries
 
-Giả sử có bảng orders, mỗi đơn hàng có id, customer_id và total, và ta quan tâm đến đơn hàng của một khách với giá trị từ 1.000.000 đồng trở lên.
+Suppose an `orders` table has `id`, `customer_id`, and `total`, and we care about a customer's orders of at least 1,000,000 VND.
 
 ~~~sql
--- Quyết định: có bản ghi thỏa điều kiện không?
+-- Decision: does a matching record exist?
 SELECT EXISTS (
     SELECT 1
     FROM orders
     WHERE customer_id = 42 AND total >= 1000000
 );
 
--- Tìm kiếm: đưa ra một bản ghi cụ thể.
+-- Search: return one concrete record.
 SELECT id, total
 FROM orders
 WHERE customer_id = 42 AND total >= 1000000
 ORDER BY id
 LIMIT 1;
 
--- Đếm: số bản ghi thỏa điều kiện.
+-- Counting: number of matching records.
 SELECT COUNT(*)
 FROM orders
 WHERE customer_id = 42 AND total >= 1000000;
 
--- Tối ưu hóa giá trị: tổng tiền lớn nhất của đơn thỏa điều kiện.
+-- Value optimization: largest order total matching filter.
 SELECT MAX(total)
 FROM orders
 WHERE customer_id = 42 AND total >= 1000000;
 ~~~
 
-Các ví dụ minh họa SQL theo cú pháp phổ biến có hỗ trợ EXISTS và LIMIT; kiểu dữ liệu Boolean/hiển thị kết quả phụ thuộc hệ quản trị. **MAX(total)** chỉ trả về giá trị lớn nhất, không tự xác định đầy đủ bản ghi khi có nhiều đơn đồng hạng. Khi cần một đơn có total lớn nhất, có thể dùng **ORDER BY total DESC, id ASC LIMIT 1** để xác định cách phá hòa.
+These illustrative SQL examples follow common syntax supporting `EXISTS` and `LIMIT`; Boolean types and display depend on the DBMS. **`MAX(total)`** returns only the largest value, not uniquely identifying a record when ties occur. To fetch one order with the largest `total`, use **`ORDER BY total DESC, id ASC LIMIT 1`** to make tie-breaking deterministic.
 
-Ở hệ thống thật, thiết kế **chỉ mục** (index), phân bố dữ liệu, kích thước bảng, giao dịch và mạng có thể ảnh hưởng thời gian truy vấn. Đừng đồng nhất số dòng SQL ít hơn với thuật toán chắc chắn nhanh hơn. Công cụ tối ưu truy vấn của cơ sở dữ liệu có thể chọn cách thực thi khác nhau.
+In real systems, **index** design, data distribution, table size, transactions, and network affect query duration. Never equate fewer SQL lines with a guaranteed faster algorithm. The database query optimizer may choose different execution plans.
 
-### 12.3. Bài toán thực tế cần ràng buộc rõ
+### 12.3. Real-World Problems Need Clear Constraints
 
-Một hệ thống phân ca nhân viên có thể hỏi:
+An employee shift-scheduling system might ask:
 
-- Có lịch làm không vi phạm thời gian nghỉ tối thiểu không? (Quyết định)
-- Hãy xuất một lịch hợp lệ để quản lý duyệt. (Tìm kiếm)
-- Có bao nhiêu lịch hợp lệ cho tuần này? (Đếm)
-- Lịch hợp lệ nào tối thiểu hóa chi phí hoặc cân bằng tải tốt nhất? (Tối ưu hóa)
+- Does a schedule exist violating no minimum rest periods? (Decision)
+- Output one valid schedule for the manager to review. (Search)
+- How many valid schedules exist for this week? (Counting)
+- Which valid schedule minimizes cost or best balances workload? (Optimization)
 
-Nếu “công bằng” chưa có thước đo, bài toán tối ưu hóa chưa được đặc tả đủ. Người thiết kế phải làm rõ mục tiêu, dữ liệu và ưu tiên trước khi mã hóa các quy tắc.
+If "fairness" has no metric, the optimization problem is underspecified. Designers must clarify goals, data, and priorities before encoding rules.
 
-## 13. Các lỗi thường gặp khi nhận diện và đặc tả bài toán
+## 13. Common Mistakes When Identifying and Specifying Problems
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ hỏi “tìm câu trả lời” | Không biết cần Boolean, một nghiệm, số nghiệm hay nghiệm tối ưu | Ghi rõ **kiểu đầu ra** |
-| Nhầm “có một nghiệm” với “có bao nhiêu nghiệm” | Dừng sớm và đếm thiếu | Tách quyết định khỏi đếm chính xác |
-| Đếm thứ tự khi thứ tự không có nghĩa | Cùng một tập bị đếm nhiều lần | Định nghĩa hai phương án khi nào là khác nhau |
-| Đếm cả phương án không hợp lệ | Kết quả đếm sai | Áp dụng mọi ràng buộc trước khi tính |
-| Chọn phương án đầu tiên rồi gọi là tối ưu | Không có bằng chứng không thể tốt hơn | Chứng minh tối ưu hoặc ghi rõ đó là phương án khả thi |
-| Bỏ qua hòa điểm tối ưu | Hai lần chạy có thể trả hai phương án khác nhau | Quy định rõ mọi nghiệm tối ưu hay quy tắc phá hòa |
-| Không nói rõ tập rỗng có hợp lệ không | Sai trường hợp ngân sách bằng 0 | Ghi quy ước ngay trong đặc tả |
-| Cho rằng thời gian chạy chỉ phụ thuộc kiểu câu hỏi | Chọn phương pháp không phù hợp dữ liệu lớn | Phân tích kích thước đầu vào và cấu trúc bài toán |
-| Nhầm giá trị mục tiêu với đối tượng tối ưu | Trả số 12 trong khi người dùng cần danh sách món | Ghi cả giá trị và phương án khi yêu cầu |
+| Asking only "find the answer" | Unclear whether Boolean, one solution, count, or optimal solution is needed | Explicitly state the **output type** |
+| Confusing "one solution exists" with "how many solutions" | Stops early and undercounts | Separate decision from exact counting |
+| Counting orderings when order is meaningless | Same set gets counted multiple times | Define when two candidates count as distinct |
+| Counting infeasible options | Wrong count | Enforce all constraints before counting |
+| Calling the first solution found "optimal" | No proof nothing better exists | Prove optimality or label it a feasible solution |
+| Ignoring optimal ties | Two runs may return different options | Specify all optimal solutions or a tie-breaking rule |
+| Failing to specify whether empty set is valid | Fails on zero-budget boundary | State convention right in the specification |
+| Assuming runtime depends only on question type | Picks method unsuited to large data | Analyze input size and problem structure |
+| Confusing objective value with optimal object | Returns 12 when user wants the item list | Return both value and candidate when requested |
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài 1 — Nhận diện loại bài toán
+### Exercise 1 — Identifying Problem Types
 
-Hãy phân loại các yêu cầu sau:
+Classify the following requests:
 
-1. “Có ít nhất một tuyến xe buýt từ điểm A đến B không?”
-2. “Cho tôi một tuyến xe buýt có thể đi từ A đến B.”
-3. “Có bao nhiêu tuyến không đi qua trạm cấm?”
-4. “Tuyến nào mất ít thời gian dự kiến nhất?”
+1. "Is there at least one bus route from point A to B?"
+2. "Give me a bus route that can go from A to B."
+3. "How many routes avoid restricted stops?"
+4. "Which route takes the least expected time?"
 
-Sau đó tự xác định đầu ra tương ứng là Boolean, một đối tượng, số nguyên hay giá trị/phương án tối ưu.
+Then identify each corresponding output as Boolean, a single object, an integer, or optimal value/solution.
 
-### Bài 2 — Thay đổi ngưỡng
+### Exercise 2 — Changing the Threshold
 
-Giữ nguyên bốn món và B = 9. Thay T bằng 13. Hãy nêu kết quả của cả bốn loại bài toán và giải thích **vì sao bài toán tối ưu hóa không đổi kết quả** khi ngưỡng T chỉ được dùng cho câu hỏi đạt ngưỡng.
+Keep the four items and B = 9. Change T to 13. State the results of all four problem types and explain **why the optimization problem's result does not change** when threshold T is only used for the qualifying-threshold question.
 
-### Bài 3 — Phương án không tính thứ tự
+### Exercise 3 — Unordered Candidates
 
-Với ba món X, Y, Z, hãy liệt kê đủ 2³ tập con, kể cả tập rỗng. Giải thích vì sao {X, Y} và {Y, X} không được đếm hai lần trong ví dụ chọn món.
+Given three items X, Y, Z, list all 2³ subsets, including the empty set. Explain why {X, Y} and {Y, X} are not counted twice in the item-selection example.
 
-### Bài 4 — Kiểm chứng tính tối ưu
+### Exercise 4 — Verifying Optimality
 
-Giả sử một chương trình đưa ra phương án có giá trị 11 dưới ngân sách 9. Chỉ kiểm tra chi phí và giá trị của phương án ấy có đủ để khẳng định “tối ưu” không? Hãy dùng bộ dữ liệu mẫu chứng minh hoặc bác bỏ.
+Suppose a program outputs an option with value 11 under budget 9. Is checking only the cost and value of that option enough to claim "optimal"? Use the sample dataset to prove or refute.
 
-*Gợi ý:* Có phương án {A, D} đạt giá trị 12 trong cùng ngân sách.
+*Hint:* Option {A, D} reaches value 12 within the same budget.
 
-### Bài 5 — Phân tích thuật toán
+### Exercise 5 — Algorithm Analysis
 
-Một thuật toán chỉ cần trả lời “Có/Không” đã tìm thấy phương án đạt ngưỡng ngay sau tập con thứ ba. Nó có thể dừng không? Nếu cần đếm chính xác, liệu nó có được dừng không? Giải thích sự khác nhau giữa **thời gian tốt nhất của một lần chạy** và **độ phức tạp trường hợp xấu nhất**.
+An algorithm that only needs to answer "Yes/No" finds a qualifying option on the third subset. Can it stop? If an exact count is required, may it stop? Explain the difference between **best-case single-run time** and **worst-case complexity**.
 
-### Bài 6 — Tối ưu có hai mục tiêu
+### Exercise 6 — Two-Criteria Optimization
 
-Nếu ban tổ chức muốn **tối đa hóa giá trị**, rồi trong những phương án có giá trị cao nhất chọn phương án **ít hạng mục nhất**, hãy viết quy tắc so sánh hai phương án. Thử quy tắc ấy trên dữ liệu mẫu; sau đó đề xuất cách xử lý nếu cả giá trị và số món vẫn bằng nhau.
+If organizers want to **maximize value**, and among highest-value options choose the one with **fewest items**, write the comparison rule between two options. Test that rule on the sample dataset; then propose how to handle ties when both value and item count are equal.
 
-### Bài 7 — Viết đặc tả cho hệ thống thật
+### Exercise 7 — Writing Specifications for a Real System
 
-Một ứng dụng học tập muốn gợi ý lộ trình gồm nhiều bài học, có giới hạn tổng thời gian học. Hãy thiết kế một câu hỏi quyết định, một câu hỏi tìm kiếm, một câu hỏi đếm và một câu hỏi tối ưu hóa. Với mỗi câu hỏi, ghi rõ: đầu vào, thế nào là lộ trình hợp lệ, đầu ra và trường hợp không có lời giải.
+A learning app wants to suggest a study path of multiple lessons under a total time budget. Design one decision question, one search question, one counting question, and one optimization question. For each, state inputs, what makes a path valid, outputs, and the no-solution case.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Quyết định** trả lời *có/không*; **tìm kiếm** trả một lời giải; **đếm** trả số lời giải phân biệt; **tối ưu hóa** trả giá trị tốt nhất và có thể kèm phương án đạt giá trị đó.
-- Bốn câu hỏi có thể dùng **cùng bộ dữ liệu và ràng buộc**, nhưng cần **đặc tả đầu ra và tiêu chí kiểm chứng khác nhau**.
-- “Một lời giải hợp lệ” chưa đồng nghĩa “lời giải tối ưu”; một chứng cứ cho “Có” chưa đủ chứng minh “Không” hoặc tính chính xác của số đếm.
-- Phải thống nhất phương án nào được coi là khác nhau, thứ tự có ý nghĩa hay không, tập rỗng có hợp lệ không và phải làm gì khi có nhiều nghiệm tối ưu.
-- Duyệt mọi tập con cho lời giải dễ hiểu và chính xác trên dữ liệu nhỏ, nhưng chi phí có thể tăng theo 2ⁿ; cấu trúc dữ liệu, lập trình động và thuật toán chuyên biệt có thể cải thiện hiệu năng khi bài toán có tính chất phù hợp.
-- Trong ứng dụng thực tế, mô hình dữ liệu, thuật toán, hệ điều hành, mạng và cơ sở dữ liệu cùng ảnh hưởng đến chất lượng kết quả và thời gian phản hồi.
+- **Decision** answers *yes/no*; **search** returns one solution; **counting** returns the count of distinct solutions; **optimization** returns the best value and optionally an option achieving it.
+- Four questions can share the **same dataset and constraints**, yet require **different output specifications and verification criteria**.
+- "A feasible solution" does not mean "an optimal solution"; a witness for "Yes" does not prove "No" or exact count accuracy.
+- Agree on when options count as distinct, whether order matters, whether the empty set is valid, and what to do when multiple optimal solutions tie.
+- Enumerating all subsets gives an understandable, exact solution on small data, but cost can grow as 2ⁿ; data structures, dynamic programming, and specialized algorithms can improve performance when the problem has suitable structure.
+- In real applications, data models, algorithms, operating systems, networks, and databases all affect output quality and response time.
 
-**Câu hỏi tự kiểm tra:** Nếu người dùng nói “hãy tìm cách chọn các hạng mục tốt nhất trong ngân sách”, bạn cần hỏi rõ điều gì để biết đây là bài toán tìm kiếm hay tối ưu hóa, và bằng chứng nào cho thấy kết quả đạt đúng mục tiêu họ cần?
+**Self-check question:** If a user says "find the best way to pick items within budget", what must you clarify to tell whether this is a search or optimization problem, and what evidence shows the result achieves the exact goal they need?

@@ -1,63 +1,63 @@
-# Không commit key vào source hoặc pipeline log
+# Never Commit Keys to Source or Pipeline Logs
 
-## 1. Vì sao API key và secret phải được quản lý riêng?
+## 1. Why must API keys and secrets be managed separately?
 
-API key, client secret, access token, signing key, mật khẩu database và webhook secret đều là thông tin xác thực. Ai có được credential phù hợp có thể gọi API, đọc dữ liệu, tạo giao dịch hoặc triển khai mã với quyền của hệ thống đang sở hữu nó. Một key bị lộ trong Git hoặc pipeline log có thể bị sao chép và sử dụng từ bên ngoài mà không cần xâm nhập trực tiếp vào server.
+API keys, client secrets, access tokens, signing keys, database passwords, and webhook secrets are all authentication credentials. Anyone who obtains a valid credential can call APIs, read data, create transactions, or deploy code with the permissions of the system that owns it. A key leaked in Git or pipeline logs can be copied and used from outside without needing to directly compromise the server.
 
-Credential thường xuất hiện ở nhiều nơi trong vòng đời phát triển:
+Credentials often appear in many places across the development lifecycle:
 
-- Source code, file cấu hình, file `.env`, ví dụ README, test fixture và script migration.
-- Git commit, pull request, branch, tag, fork, patch, code review và lịch sử repository.
-- CI/CD variable, command line, shell trace, log build, log test, artifact và cache.
-- Dockerfile, build argument, image layer, container environment, crash dump và diagnostic bundle.
-- Ticket, chat, paste, ảnh chụp màn hình và tài liệu chia sẻ.
+- Source code, configuration files, `.env` files, README examples, test fixtures, and migration scripts.
+- Git commits, pull requests, branches, tags, forks, patches, code reviews, and repository history.
+- CI/CD variables, command lines, shell traces, build logs, test logs, artifacts, and caches.
+- Dockerfiles, build arguments, image layers, container environments, crash dumps, and diagnostic bundles.
+- Tickets, chats, pastes, screenshots, and shared documents.
 
-Một credential được xóa khỏi file hiện tại vẫn có thể tồn tại trong commit cũ, fork, cache hoặc log đã lưu. Vì vậy, quy tắc an toàn là không đưa secret vào source, lịch sử Git, đầu ra build hay nội dung log ngay từ đầu. Nếu key đã bị lộ, phải coi nó là không còn bí mật và xử lý theo quy trình sự cố.
+A credential deleted from the current file can still exist in old commits, forks, caches, or stored logs. Therefore, the safety rule is never to put secrets into source, Git history, build output, or log contents in the first place. If a key has been exposed, treat it as no longer secret and handle it through the incident response procedure.
 
-## 2. Nhận diện dữ liệu cần bảo vệ
+## 2. Identifying data that needs protection
 
-Không phải mọi chuỗi trông giống key đều có cùng mức độ nhạy cảm. Hãy phân loại theo khả năng sử dụng và quyền mà credential cấp:
+Not every string that looks like a key has the same sensitivity level. Classify based on usability and the permissions the credential grants:
 
-| Loại dữ liệu | Ví dụ | Cách xử lý |
+| Data type | Examples | Handling approach |
 |---|---|---|
-| API key có quyền truy cập dịch vụ | Key gọi payment, email, cloud hoặc dịch vụ AI. | Lưu trong secret manager; giới hạn scope, quota, IP/audience nếu hỗ trợ; xoay vòng khi cần. |
-| OAuth client secret | Secret của confidential client. | Lưu ở server/secret manager; không đóng gói vào SPA, mobile app hoặc desktop app phân phối công khai. |
-| Access token / refresh token | Token truy cập API hoặc gia hạn phiên. | Không commit hoặc log; giới hạn audience, scope, thời hạn và khả năng thu hồi. |
-| Private signing key | Khóa ký JWT, webhook hoặc dữ liệu. | Dùng KMS/HSM hoặc kho khóa được bảo vệ; không lưu plaintext trong repository hoặc pipeline. |
-| Mật khẩu và connection string | Database password, Redis password, JDBC URL chứa credential. | Cấp phát lúc chạy; che/redact toàn bộ giá trị trong log và cấu hình chẩn đoán. |
-| Webhook secret | Secret xác minh chữ ký webhook. | Quản lý như khóa mật mã; hỗ trợ rotation và xác minh chữ ký an toàn. |
-| Public identifier | Client ID, key ID hoặc tên secret không có khả năng xác thực. | Có thể xuất hiện trong cấu hình nếu thực sự không nhạy cảm; vẫn cần tránh nhầm với secret. |
+| API key with service access | Key calling payment, email, cloud, or AI services. | Store in a secret manager; restrict scope, quota, IP/audience if supported; rotate when needed. |
+| OAuth client secret | Secret of a confidential client. | Store on server/secret manager; never package into SPAs, mobile apps, or publicly distributed desktop apps. |
+| Access token / refresh token | Token accessing an API or renewing a session. | Never commit or log; restrict audience, scope, lifetime, and revocation capability. |
+| Private signing key | Key signing JWTs, webhooks, or data. | Use KMS/HSM or protected key store; never store plaintext in repositories or pipelines. |
+| Passwords and connection strings | Database password, Redis password, JDBC URL containing credentials. | Provision at runtime; mask/redact the entire value in logs and diagnostic configs. |
+| Webhook secret | Secret verifying webhook signatures. | Manage like a cryptographic key; support rotation and secure signature verification. |
+| Public identifier | Client ID, key ID, or secret name without authentication capability. | May appear in config if genuinely non-sensitive; still avoid confusing it with secrets. |
 
-Tên biến như `API_KEY`, `TOKEN` hay `PASSWORD` không tự chứng minh dữ liệu là secret. Ngược lại, một giá trị nhạy cảm có thể được đặt tên rất bình thường. Phân loại theo chức năng và quyền thực tế, không chỉ theo tên field.
+Variable names like `API_KEY`, `TOKEN`, or `PASSWORD` do not automatically prove data is a secret. Conversely, a sensitive value can be given a very ordinary name. Classify by function and actual permissions, not solely by field name.
 
-## 3. Không đưa key vào source code hoặc cấu hình được commit
+## 3. Never put keys into source code or committed configs
 
-### Cách làm không an toàn
+### Insecure approach
 
 ```java
 public final class PaymentClientConfig {
-    // Ví dụ minh họa giá trị giả, tuyệt đối không dùng key thật tại đây.
+    // Illustrative fake value example; never use real keys here.
     private static final String API_KEY = "sk_example_do_not_use_123456";
 }
 ```
 
-Credential trong source có thể bị nhân bản qua mọi clone, fork, bản build và môi trường triển khai. Việc repository là private không loại bỏ rủi ro: quyền đọc repository có thể thay đổi, máy developer có thể bị xâm nhập, hoặc log/patch có thể được chia sẻ ra ngoài.
+Credentials in source can be replicated across every clone, fork, build, and deployment environment. A private repository does not eliminate risk: repository read permissions can change, developer machines can be compromised, or logs/patches can be shared externally.
 
-Các vị trí cần tránh gồm:
+Locations to avoid include:
 
-- Hằng số trong Java, JavaScript, Python hoặc mã nguồn khác.
-- `application.yml`, `application.properties`, file cấu hình theo môi trường có giá trị thật.
-- `.env` chứa key thật, file JSON credentials, file `.p12`/`.jks` có private key và file export từ secret manager.
-- Unit test, integration test, snapshot, fixture, mock server hoặc dữ liệu mẫu dùng key thật.
-- README, tài liệu onboarding, ví dụ lệnh, commit message, issue và pull request description.
-- URL query string như `?api_key=...`; URL thường được ghi vào access log, proxy log, browser history và hệ thống analytics.
+- Constants in Java, JavaScript, Python, or other source code.
+- `application.yml`, `application.properties`, and per-environment config files containing real values.
+- `.env` files containing real keys, JSON credential files, `.p12`/`.jks` files with private keys, and export files from secret managers.
+- Unit tests, integration tests, snapshots, fixtures, mock servers, or sample data using real keys.
+- READMEs, onboarding docs, command examples, commit messages, issues, and pull request descriptions.
+- URL query strings like `?api_key=...`; URLs are often recorded in access logs, proxy logs, browser history, and analytics systems.
 
-### Cách làm an toàn hơn
+### Safer approach
 
-Source chỉ tham chiếu đến tên cấu hình hoặc secret reference. Ứng dụng nhận secret từ môi trường chạy thông qua secret manager, workload identity hoặc cơ chế cấp phát phù hợp.
+Source only references a config name or secret reference. The application receives the secret from the runtime environment through a secret manager, workload identity, or appropriate provisioning mechanism.
 
 ```yaml
-# application.yml: chỉ khai báo tên property, không đặt giá trị bí mật.
+# application.yml: declare only the property name, never put secret values.
 payment:
   api-key: ${PAYMENT_API_KEY}
 ```
@@ -73,13 +73,13 @@ public record PaymentProperties(String apiKey) {
 }
 ```
 
-Ví dụ trên chỉ minh họa việc inject cấu hình. Trong production, `PAYMENT_API_KEY` nên được cấp bởi secret manager hoặc nền tảng triển khai với quyền đọc giới hạn. Không ghi giá trị property vào log khi debug cấu hình, dump object hoặc xử lý lỗi.
+The example above only illustrates injecting configuration. In production, `PAYMENT_API_KEY` should be provisioned by a secret manager or deployment platform with restricted read access. Do not log property values when debugging configuration, dumping objects, or handling errors.
 
-Với ứng dụng cần gọi API bên thứ ba, chỉ backend đáng tin cậy mới nên giữ key bí mật. Nếu key được nhúng trong JavaScript, mobile app hoặc binary phân phối cho người dùng, attacker có thể trích xuất nó; obfuscation không biến secret phía client thành bí mật.
+For applications needing to call third-party APIs, only a trusted backend should hold secret keys. If a key is embedded in JavaScript, a mobile app, or a binary distributed to users, attackers can extract it; obfuscation does not make a client-side secret truly secret.
 
-### `.gitignore` giúp gì và không giúp gì?
+### What `.gitignore` does and does not help with
 
-Có thể bỏ qua file chứa secret cục bộ:
+Local secret files can be ignored:
 
 ```gitignore
 .env
@@ -90,26 +90,26 @@ Có thể bỏ qua file chứa secret cục bộ:
 secrets/
 ```
 
-`.env.example` chỉ nên chứa tên biến và giá trị giả, chẳng hạn `PAYMENT_API_KEY=replace-me`. Quy tắc ignore không gỡ một file đã được Git track khỏi index hoặc lịch sử; file đã commit vẫn cần được xử lý riêng. Cũng không nên dựa vào `.gitignore` như hàng rào duy nhất: secret có thể bị copy vào file khác hoặc được truyền trực tiếp qua command line.
+`.env.example` should only contain variable names and placeholder values, such as `PAYMENT_API_KEY=replace-me`. Ignore rules do not remove a file already tracked by Git from the index or history; already-committed files still need separate handling. Nor should `.gitignore` be relied upon as the sole barrier: secrets can be copied into other files or passed directly via the command line.
 
-## 4. Không làm lộ key trong pipeline log
+## 4. Never expose keys in pipeline logs
 
-CI/CD thường có quyền truy cập repository, registry, cloud account và môi trường triển khai. Pipeline log có thể được lưu lâu, chia sẻ cho nhiều người hoặc tự động gửi sang hệ thống quan sát. Một lệnh debug tưởng vô hại có thể in toàn bộ môi trường và làm lộ hàng loạt credential.
+CI/CD often has access to repositories, registries, cloud accounts, and deployment environments. Pipeline logs can be retained for a long time, shared with many people, or automatically shipped to observability systems. A seemingly harmless debug command can print the entire environment and leak a slew of credentials.
 
-### Những nguồn rò rỉ thường gặp
+### Common leak sources
 
-- Shell tracing như `set -x`, chế độ verbose hoặc debug command in giá trị biến đã mở rộng.
-- `echo`, `printf`, `env`, `printenv`, `set`, `export -p` hoặc lệnh dump toàn bộ cấu hình.
-- Truyền key trực tiếp trong command-line argument; process listing hoặc diagnostic output có thể hiển thị tham số.
-- Đưa secret vào URL, query string, HTTP header dump, curl verbose hoặc exception message.
-- Test thất bại in request/response đầy đủ, object `ConfigurationProperties`, environment hoặc connection string.
-- Build tool in cấu hình đã resolve; plugin, script hoặc dependency độc hại đọc biến môi trường.
-- Upload log, test report, crash dump, artifact, cache hoặc Docker image layer chứa dữ liệu đã mở rộng.
-- Pipeline bật debug trace hoặc chia sẻ log/artifact rộng hơn quyền truy cập secret.
+- Shell tracing such as `set -x`, verbose mode, or debug commands printing expanded variable values.
+- `echo`, `printf`, `env`, `printenv`, `set`, `export -p`, or commands dumping the full configuration.
+- Passing keys directly in command-line arguments; process listings or diagnostic outputs can display arguments.
+- Putting secrets into URLs, query strings, HTTP header dumps, curl verbose output, or exception messages.
+- Failing tests printing full requests/responses, `ConfigurationProperties` objects, environments, or connection strings.
+- Build tools printing resolved configurations; malicious plugins, scripts, or dependencies reading environment variables.
+- Uploading logs, test reports, crash dumps, artifacts, caches, or Docker image layers containing expanded data.
+- Pipelines enabling debug traces or sharing logs/artifacts more broadly than secret access permissions allow.
 
-### Truyền secret có kiểm soát
+### Passing secrets in a controlled way
 
-Ví dụ dưới đây minh họa một job GitHub Actions. Giá trị secret được đưa vào environment của đúng step cần sử dụng; script không in giá trị đó:
+The example below illustrates a GitHub Actions job. The secret value is placed in the environment of only the step that needs it; the script does not print that value:
 
 ```yaml
 jobs:
@@ -124,21 +124,21 @@ jobs:
         run: ./gradlew integrationTest
 ```
 
-Đây là ví dụ cú pháp cho GitHub Actions; cần điều chỉnh theo chính sách pin action/version và nền tảng CI đang dùng. Chỉ cấp secret cho job/step cần nó. Với pull request từ fork hoặc mã nguồn chưa được tin cậy, không cấp credential production. Không in biến, không dump environment và không bật shell trace quanh đoạn xử lý secret.
+This is a syntax example for GitHub Actions; adapt it to your action/version pinning policy and CI platform in use. Provision secrets only to the jobs/steps that need them. For pull requests from forks or untrusted source code, never provide production credentials. Do not print variables, do not dump environments, and do not enable shell tracing around code handling secrets.
 
-Không dựa hoàn toàn vào tính năng masking của CI. Masking thường chỉ che đúng chuỗi đã đăng ký; biến đổi như Base64, URL encoding, cắt chuỗi, thêm khoảng trắng hoặc in từng phần có thể vượt qua bộ lọc. Masking là lớp giảm thiểu hậu quả, không phải quyền được phép in secret.
+Do not rely entirely on CI masking features. Masking usually hides only the exact registered string; transformations like Base64, URL encoding, string slicing, adding spaces, or printing piece by piece can bypass filters. Masking is a damage-mitigation layer, not permission to print secrets.
 
-### Quy tắc cho log và lỗi
+### Rules for logs and errors
 
-- Log tên secret, secret reference, key ID hoặc fingerprint đã được phê duyệt thay vì giá trị credential.
-- Không log `Authorization`, `Cookie`, `Set-Cookie`, private key, refresh token, password hoặc request header chứa secret.
-- Khi ghi request/response, dùng allowlist field cần thiết và redact các field nhạy cảm trước khi serialize.
-- Không nối giá trị secret vào exception, assertion message, test report hoặc thông báo lỗi trả về client.
-- Tắt verbose HTTP/TLS logging ở production hoặc cấu hình bộ lọc nhạy cảm đã được kiểm thử.
-- Giới hạn người có quyền xem log, thời hạn lưu, khả năng tải xuống và quyền chia sẻ artifact.
-- Nếu cần debug, tái hiện bằng credential giả có quyền thấp trong môi trường thử nghiệm.
+- Log the secret name, secret reference, key ID, or an approved fingerprint instead of the credential value.
+- Do not log `Authorization`, `Cookie`, `Set-Cookie`, private keys, refresh tokens, passwords, or request headers containing secrets.
+- When logging requests/responses, use an allowlist of necessary fields and redact sensitive fields before serialization.
+- Do not concatenate secret values into exceptions, assertion messages, test reports, or error messages returned to clients.
+- Disable verbose HTTP/TLS logging in production or configure tested sensitive-data filters.
+- Restrict who can view logs, retention duration, download capabilities, and artifact sharing permissions.
+- When debugging is needed, reproduce using low-privilege fake credentials in a test environment.
 
-Ví dụ hàm che dữ liệu chỉ nên được xem là một lớp phòng vệ bổ sung:
+An example data-masking helper should only be viewed as an additional defense layer:
 
 ```java
 private static String safeAuthorizationLog(String authorization) {
@@ -149,133 +149,133 @@ private static String safeAuthorizationLog(String authorization) {
 }
 ```
 
-Trong thực tế tốt hơn là không đưa header nhạy cảm vào đối tượng log ngay từ đầu. Một bộ lọc redact có thể bỏ sót tên header viết khác kiểu, field lồng nhau hoặc dữ liệu được mã hóa; allowlist log an toàn thường dễ kiểm soát hơn blacklist.
+In practice, it is better not to put sensitive headers into log objects in the first place. A redaction filter can miss differently cased header names, nested fields, or encoded data; a safe-logging allowlist is usually easier to control than a blacklist.
 
-## 5. Quản lý secret trong CI/CD và quá trình build
+## 5. Managing secrets in CI/CD and the build process
 
-### Lưu trữ API key do hệ thống của mình phát hành
+### Storing API keys issued by your own system
 
-Cần phân biệt key mà ứng dụng **phát hành để xác thực caller** với key mà ứng dụng **nhận từ nhà cung cấp để gọi dịch vụ khác**:
+Distinguish keys that the application **issues to authenticate callers** from keys that the application **receives from providers to call other services**:
 
-- Với key ngẫu nhiên do hệ thống phát hành và chỉ cần so sánh khi caller gửi lên, lưu hash an toàn của key thay vì plaintext. Khi tạo key, chỉ hiển thị giá trị đầy đủ một lần; lưu metadata như key ID/prefix, chủ sở hữu, scope, thời hạn, trạng thái và thời điểm dùng gần nhất. Khi xác thực, tìm record bằng key ID/prefix rồi so sánh hash theo cách an toàn.
-- Với credential bên thứ ba mà backend cần lấy lại để ký request hoặc gọi API upstream, hash một chiều không đủ. Lưu giá trị trong secret manager hoặc kho mã hóa được bảo vệ, giới hạn workload được đọc và không đưa vào database/log ở dạng plaintext.
+- For high-entropy random keys issued by the system that only need to be compared when callers send them, store a secure hash of the key instead of plaintext. When creating a key, display the full value only once; store metadata such as key ID/prefix, owner, scope, expiration, status, and last-used timestamp. When authenticating, look up the record by key ID/prefix and compare hashes securely.
+- For third-party credentials that the backend must retrieve to sign requests or call upstream APIs, a one-way hash is not enough. Store the value in a secret manager or protected encrypted store, restrict which workloads can read it, and never put it in databases/logs in plaintext.
 
-Trong cả hai trường hợp, API key phải có scope, quota, thời hạn và cơ chế revoke. Không dùng chính key đầy đủ làm ID hiển thị trong giao diện hoặc log; dùng một prefix không nhạy cảm hay key ID riêng.
+In both cases, API keys must have scopes, quotas, expiration, and a revocation mechanism. Do not use the full key itself as a display ID in UIs or logs; use a non-sensitive prefix or separate key ID.
 
-### Secret manager và quyền tối thiểu
+### Secret managers and least privilege
 
-Lưu secret trong kho chuyên dụng như cloud secret manager, Vault hoặc cơ chế secret của nền tảng triển khai. Tổ chức cần kiểm soát:
+Store secrets in a dedicated vault such as a cloud secret manager, HashiCorp Vault, or the deployment platform's secret mechanism. The organization needs to control:
 
-- Ai được tạo, đọc, cập nhật, rotate và revoke secret.
-- Workload nào được đọc secret nào, ở môi trường nào và trong khoảng thời gian nào.
-- Secret có được phân tách theo dev, test, staging, production và theo ứng dụng hay không.
-- Ai đã truy cập secret, vào thời điểm nào và từ workload nào.
-- Secret được cache trong bộ nhớ bao lâu, khi rotate thì ứng dụng nhận giá trị mới bằng cách nào.
+- Who can create, read, update, rotate, and revoke secrets.
+- Which workloads can read which secrets, in which environments, and during what timeframes.
+- Whether secrets are separated across dev, test, staging, production, and per application.
+- Who accessed the secret, at what time, and from which workload.
+- How long secrets are cached in memory, and how applications pick up new values upon rotation.
 
-Không dùng một key production chung cho laptop developer, CI, staging và tất cả service. Mỗi workload nên có credential riêng, scope nhỏ và quota phù hợp để giới hạn phạm vi ảnh hưởng khi bị lộ.
+Do not use a shared production key across developer laptops, CI, staging, and all services. Each workload should have its own credential, narrow scopes, and appropriate quotas to limit blast radius if leaked.
 
-### Ưu tiên credential ngắn hạn
+### Prefer short-lived credentials
 
-Nếu nền tảng hỗ trợ workload identity hoặc federation, dùng danh tính workload để đổi lấy token ngắn hạn thay vì lưu cloud access key dài hạn trong CI. Ví dụ OIDC federation cho phép pipeline chứng minh danh tính thông qua issuer, repository, branch/environment hoặc claims đã được ràng buộc; cloud IAM cấp quyền trong thời gian ngắn theo policy.
+If the platform supports workload identity or federation, use workload identity to exchange for short-lived tokens rather than storing long-lived cloud access keys in CI. For example, OIDC federation allows pipelines to prove identity via issuer, repository, branch/environment, or bound claims; cloud IAM grants short-lived permissions according to policy.
 
-Điều này giảm số secret dài hạn phải lưu và xoay vòng. Tuy nhiên, trust policy phải giới hạn đúng repository, workflow, branch hoặc environment; một OIDC trust rule quá rộng vẫn có thể cho pipeline không mong muốn lấy credential. Không cấp quyền production cho mọi branch hoặc mọi pull request.
+This reduces the number of long-lived secrets that must be stored and rotated. However, trust policies must restrict to the exact repository, workflow, branch, or environment; an overly broad OIDC trust rule can still let unintended pipelines obtain credentials. Do not grant production permissions to every branch or every pull request.
 
-### Không đóng gói secret vào image hoặc artifact
+### Do not package secrets into images or artifacts
 
-Không truyền secret bằng Docker `ARG` hoặc ghi vào `ENV` trong Dockerfile để dùng ở build time. Giá trị có thể xuất hiện trong metadata, layer, history hoặc được giữ lại trong image. Dùng cơ chế secret mount của BuildKit hoặc cấp secret ở runtime. Không copy `.env`, keystore hoặc file credential vào build context; giới hạn context bằng `.dockerignore`.
+Do not pass secrets via Docker `ARG` or write them to `ENV` in a Dockerfile for build-time use. Values can appear in metadata, layers, history, or remain inside the image. Use BuildKit secret mounts or provide secrets at runtime. Do not copy `.env`, keystores, or credential files into the build context; restrict the context with `.dockerignore`.
 
-Artifact và cache cần được xem như dữ liệu có thể rò rỉ. Không upload file cấu hình đã resolve, thư mục home của runner, dump môi trường, keystore hoặc report chứa request thật. Chỉ giữ artifact cần thiết và đặt quyền truy cập/thời hạn phù hợp.
+Artifacts and caches must be treated as potentially leakable data. Do not upload resolved config files, runner home directories, environment dumps, keystores, or reports containing real requests. Retain only necessary artifacts and set appropriate access permissions and retention periods.
 
-### Phân tách pipeline theo mức độ tin cậy
+### Segregating pipelines by trust level
 
-- Pull request chạy từ fork chỉ được dùng dữ liệu giả và dependency không có quyền truy cập production.
-- Job build/test không cần deploy credential thì không được nhận deploy credential.
-- Job deploy production chỉ chạy sau điều kiện phê duyệt và policy của môi trường.
-- Dùng runner riêng hoặc ephemeral runner cho công việc nhạy cảm; xóa workspace, credential tạm và cache sau job.
-- Pin action/plugin/dependency quan trọng, kiểm soát thay đổi pipeline và hạn chế script bên thứ ba được chạy trong job có secret.
+- Pull requests running from forks may only use dummy data and dependencies without production access.
+- Build/test jobs that do not need deploy credentials must not receive deploy credentials.
+- Production deploy jobs run only after approvals and environment policies.
+- Use dedicated or ephemeral runners for sensitive work; clean workspaces, temporary credentials, and caches after jobs.
+- Pin critical actions/plugins/dependencies, control pipeline changes, and restrict third-party scripts running in jobs that have secrets.
 
-## 6. Secret scanning và ngăn chặn trước khi push
+## 6. Secret scanning and preventing leaks before push
 
-Secret scanning nên có nhiều lớp vì không có một công cụ nào bắt được mọi định dạng hoặc mọi đường rò rỉ.
+Secret scanning should have multiple layers because no single tool catches every format or every leak path.
 
-| Lớp kiểm soát | Thời điểm | Mục tiêu |
+| Control layer | Timing | Goal |
 |---|---|---|
-| Developer review và pre-commit hook | Trước commit | Phát hiện secret trong diff khi chi phí sửa còn thấp. |
-| Secret scanning cục bộ | Trước push | Quét staged files và có thể quét lịch sử local theo chính sách. |
-| Push protection/server-side scanning | Khi push hoặc mở PR | Chặn credential nhận diện được trước khi vào repository trung tâm. |
-| CI secret scan | Trong pipeline | Quét diff, source, cấu hình, IaC và một số artifact phù hợp. |
-| Periodic repository/history scan | Định kỳ | Phát hiện secret cũ, secret bị bỏ sót hoặc credential mới được thêm vào. |
-| Runtime detection và audit | Khi chạy | Phát hiện key bị sử dụng từ nguồn, thời điểm hoặc mức độ bất thường. |
+| Developer review and pre-commit hook | Before commit | Detect secrets in diffs when remediation cost is low. |
+| Local secret scanning | Before push | Scan staged files and optionally local history per policy. |
+| Push protection/server-side scanning | On push or PR open | Block recognizable credentials before they enter the central repository. |
+| CI secret scan | In pipeline | Scan diffs, source, configs, IaC, and relevant artifacts. |
+| Periodic repository/history scan | Periodically | Detect old secrets, missed secrets, or newly added credentials. |
+| Runtime detection and auditing | At runtime | Detect keys used from anomalous sources, times, or volumes. |
 
-Công cụ có thể dùng gồm secret scanning tích hợp của nền tảng Git, Gitleaks, TruffleHog hoặc scanner được tổ chức phê duyệt. Cần cấu hình rule và baseline cẩn thận để giảm false positive; không đưa giá trị secret thật vào allowlist hoặc file suppression. Khi cần bỏ qua một kết quả giả, ghi nhận lý do và chỉ suppress fingerprint/đường dẫn cụ thể theo quy trình review.
+Tools can include built-in Git platform secret scanning, Gitleaks, TruffleHog, or organization-approved scanners. Rules and baselines must be configured carefully to reduce false positives; never put real secret values into allowlists or suppression files. When a false positive must be ignored, document the reason and suppress only the specific fingerprint/path following a review process.
 
-Secret scanning có giới hạn: key tùy biến có thể không khớp pattern; secret được mã hóa hoặc chia nhỏ có thể không bị phát hiện; công cụ không chứng minh key còn hiệu lực hay không. Kết quả “không phát hiện” không thay thế việc quản lý secret đúng cách.
+Secret scanning has limitations: custom keys may not match patterns; encoded or split secrets may go undetected; tools do not prove whether a key is still active. A "no findings" result does not replace proper secret management.
 
-## 7. Nếu key đã bị commit hoặc xuất hiện trong log
+## 7. If a key has already been committed or appeared in logs
 
-Hãy xử lý như một sự cố credential. Xóa dòng secret khỏi file hiện tại là chưa đủ.
+Treat it as a credential incident. Deleting the secret line from the current file is not enough.
 
-1. **Thu hồi hoặc vô hiệu hóa key bị lộ ngay:** dùng console/API quản lý của nhà cung cấp hoặc hệ thống cấp phát. Nếu cần duy trì dịch vụ, tạo credential thay thế với quyền tối thiểu và chuyển ứng dụng sang key mới trước khi thu hồi key cũ khi quy trình cho phép.
-2. **Xác định phạm vi:** key thuộc môi trường nào, quyền gì, được lưu ở commit/branch/tag/fork/log/artifact/cache nào, ai có thể đọc và thời gian lộ kéo dài bao lâu.
-3. **Điều tra việc sử dụng:** xem audit log, IP/identity, thời gian, API được gọi, quota và tác dụng phụ phát sinh. Coi cả hành vi chưa thấy trong log là chưa được loại trừ nếu log không đầy đủ.
-4. **Cấp lại và giới hạn quyền:** tạo key mới riêng cho workload cần dùng; giảm scope/quota; cập nhật secret manager và pipeline; xác nhận ứng dụng hoạt động bằng credential mới.
-5. **Làm sạch bản sao:** loại secret khỏi source hiện tại, Git history, branch/tag, PR diff, artifact, cache và log theo khả năng của nền tảng. Việc rewrite history cần phối hợp người quản lý repository vì ảnh hưởng clone/fork và người đang làm việc.
-6. **Kiểm tra lại:** chạy secret scan trên working tree và lịch sử theo phạm vi; xác minh key cũ không còn được chấp nhận; kiểm tra pipeline không tiếp tục in secret.
-7. **Ghi nhận và cải thiện:** lập timeline, nguyên nhân gốc, phạm vi ảnh hưởng, hành động khắc phục và bổ sung push protection, policy hoặc kiểm thử còn thiếu.
+1. **Revoke or disable the exposed key immediately:** use the management console/API of the provider or issuing system. If service continuity is required, create a replacement credential with least privilege and switch the application to the new key before revoking the old one when procedure allows.
+2. **Determine the scope:** which environment the key belongs to, what permissions it has, which commits/branches/tags/forks/logs/artifacts/caches contain it, who could read it, and how long it was exposed.
+3. **Investigate usage:** examine audit logs, IPs/identities, timestamps, APIs called, quotas, and resulting side effects. Consider activity not visible in logs as not ruled out if logs are incomplete.
+4. **Reissue and restrict permissions:** create a new key dedicated to the needed workload; reduce scope/quota; update the secret manager and pipeline; confirm the application works with the new credential.
+5. **Clean up copies:** remove the secret from current source, Git history, branches/tags, PR diffs, artifacts, caches, and logs as supported by the platform. Rewriting history requires coordinating with repository maintainers because it affects clones/forks and active contributors.
+6. **Re-verify:** run secret scans across the working tree and history within scope; verify the old key is no longer accepted; verify pipelines do not continue printing secrets.
+7. **Document and improve:** create a timeline, root cause, blast radius, remediation actions, and add missing push protection, policies, or tests.
 
-Thứ tự ưu tiên là vô hiệu hóa khả năng sử dụng credential, sau đó mới dọn các bản sao. Rewrite Git history hoặc xóa log không thể làm một key đã bị sao chép trở lại an toàn. Nếu key thuộc đối tác hoặc khách hàng, thực hiện quy trình thông báo theo hợp đồng và chính sách sự cố của tổ chức.
+The priority order is disabling credential usability first, then cleaning up copies. Rewriting Git history or deleting logs cannot make a key that has already been copied safe again. If the key belongs to a partner or customer, execute notification procedures per contracts and organizational incident policy.
 
-## 8. Ví dụ quy trình pipeline an toàn
+## 8. Example of a secure pipeline workflow
 
-Một pipeline deploy nên lấy credential đúng lúc, dùng trong phạm vi nhỏ và không đưa giá trị vào output:
+A deployment pipeline should fetch credentials just in time, use them within a narrow scope, and never write values to output:
 
 ```mermaid
 flowchart TD
-    A[Pull request / commit] --> B[Secret scan trên diff]
-    B -->|Phát hiện secret| C[Chặn pipeline và xử lý credential]
-    B -->|Không phát hiện| D[Build và test với dữ liệu giả]
-    D --> E[Artifact không chứa secret]
-    E --> F{Được phép deploy?}
-    F -->|Không| G[Kết thúc job]
-    F -->|Có| H[Workload identity / secret manager]
-    H --> I[Nhận credential ngắn hạn hoặc secret runtime]
-    I --> J[Deploy với quyền tối thiểu]
+    A[Pull request / commit] --> B[Secret scan on diff]
+    B -->|Secret detected| C[Block pipeline and handle credential]
+    B -->|None detected| D[Build and test with dummy data]
+    D --> E[Artifacts contain no secrets]
+    E --> F{Allowed to deploy?}
+    F -->|No| G[End job]
+    F -->|Yes| H[Workload identity / secret manager]
+    H --> I[Receive short-lived credential or runtime secret]
+    I --> J[Deploy with least privilege]
     J --> K[Redacted logs + audit]
 ```
 
-Pipeline cần bảo đảm secret không được truyền sang job không cần nó. Nếu nhiều job dùng chung workspace, kiểm tra file tạm và biến môi trường có được dọn đúng cách hay không. Không dùng log của job trước làm nơi trao đổi secret giữa các job.
+Pipelines must ensure secrets are not passed to jobs that do not need them. If multiple jobs share a workspace, check whether temporary files and environment variables are cleaned up properly. Never use the log of an earlier job as a place to exchange secrets between jobs.
 
-## 9. Kiểm thử và giám sát
+## 9. Testing and monitoring
 
-Kiểm soát secret cần được kiểm thử bằng giá trị giả được đánh dấu rõ, không thử bằng key production thật.
+Secret controls need to be tested using clearly marked fake values, never with real production keys.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test case | Action | Expected result |
 |---|---|---|
-| Secret trong staged file | Thêm chuỗi giả có pattern secret vào file rồi chạy pre-commit/scan. | Scanner phát hiện hoặc chặn theo policy. |
-| Secret trong Git diff | Thử push commit chứa credential giả. | Push protection hoặc CI scan phát hiện. |
-| Secret trong log | Chạy job test có biến secret giả và tạo lỗi có kiểm soát. | Log/report không chứa giá trị gốc hoặc biến thể dễ đảo ngược. |
-| Shell tracing | Bật debug trong môi trường kiểm thử và xác minh policy ngăn in secret. | Job nhạy cảm không trace lệnh chứa secret; pipeline policy phát hiện cấu hình nguy hiểm. |
-| Pull request từ fork | Tạo PR từ nguồn không tin cậy. | Không được cấp secret production hoặc deploy permission. |
-| Artifact và cache | Kiểm tra file được upload và cache sau build. | Không có `.env`, keystore, dump environment hoặc credential. |
-| Quyền secret manager | Workload không được cấp quyền đọc secret của service khác. | Access bị từ chối và có audit event. |
-| Rotation | Thay key theo quy trình và thu hồi key cũ. | Workload chuyển sang key mới; key cũ không còn xác thực được. |
-| Incident simulation | Dùng key giả được đánh dấu là compromised. | Runbook xác định được thao tác revoke, điều tra và xác minh. |
+| Secret in staged file | Add a fake string with a secret pattern to a file and run pre-commit/scan. | Scanner detects or blocks according to policy. |
+| Secret in Git diff | Try pushing a commit containing a fake credential. | Push protection or CI scan detects it. |
+| Secret in logs | Run a test job with a fake secret variable and trigger a controlled error. | Logs/reports contain neither the original value nor easily reversible variants. |
+| Shell tracing | Enable debug in a test environment and verify policy prevents printing secrets. | Sensitive jobs do not trace commands containing secrets; pipeline policy detects dangerous configs. |
+| Pull request from fork | Create a PR from an untrusted source. | No production secrets or deploy permissions are granted. |
+| Artifacts and caches | Inspect uploaded files and caches after build. | No `.env`, keystores, environment dumps, or credentials. |
+| Secret manager permissions | Workload without permission tries to read another service's secret. | Access is denied and an audit event is recorded. |
+| Rotation | Replace key per procedure and revoke old key. | Workload switches to new key; old key can no longer authenticate. |
+| Incident simulation | Use a fake key marked as compromised. | Runbook identifies revoke, investigation, and verification actions. |
 
-Giám sát nên ghi nhận secret access theo principal/workload, secret reference, hành động đọc/rotate/revoke, thời gian và kết quả. Theo dõi key được dùng từ nguồn lạ, tăng đột biến request, vượt quota, quyền truy cập secret bất thường và lỗi rotation. Không ghi chính giá trị secret vào audit log.
+Monitoring should record secret access by principal/workload, secret reference, read/rotate/revoke actions, timestamp, and result. Watch for keys used from unfamiliar sources, request spikes, quota breaches, unusual secret access permissions, and rotation failures. Do not log the secret value itself in audit logs.
 
-## 10. Checklist cho repository và pipeline
+## 10. Checklist for repositories and pipelines
 
-- [ ] Source code chỉ chứa tên cấu hình hoặc secret reference, không chứa credential thật?
-- [ ] `.env`, keystore, file credential và output nhạy cảm đã được ignore khỏi Git?
-- [ ] `.env.example` và test fixture chỉ chứa dữ liệu giả?
-- [ ] Không truyền key qua URL, command-line argument, commit message hoặc pull request?
-- [ ] Pipeline không dump environment, không echo secret và không bật shell trace quanh secret?
-- [ ] Log, test report, artifact, cache và Docker image không chứa secret?
-- [ ] CI cấp secret đúng job/step và không cấp cho pull request không tin cậy?
-- [ ] Secret được lưu trong secret manager hoặc cơ chế bảo vệ tương đương, có quyền tối thiểu?
-- [ ] Có ưu tiên workload identity/credential ngắn hạn khi nền tảng hỗ trợ?
-- [ ] Có secret scanning trước commit/push, tại server và trong CI?
-- [ ] Có rotation, revoke, audit và runbook xử lý key bị lộ?
-- [ ] Key mới/cũ được quản lý riêng theo service, môi trường và scope?
+- [ ] Source code contains only config names or secret references, never real credentials?
+- [ ] `.env`, keystores, credential files, and sensitive outputs are ignored from Git?
+- [ ] `.env.example` and test fixtures contain only dummy data?
+- [ ] Keys are never passed via URLs, command-line arguments, commit messages, or pull requests?
+- [ ] Pipelines do not dump environments, echo secrets, or enable shell tracing around secrets?
+- [ ] Logs, test reports, artifacts, caches, and Docker images contain no secrets?
+- [ ] CI provisions secrets only to the right jobs/steps and never to untrusted pull requests?
+- [ ] Secrets are stored in a secret manager or equivalent protected mechanism with least privilege?
+- [ ] Workload identity/short-lived credentials are preferred when supported by the platform?
+- [ ] Secret scanning runs before commit/push, on the server, and in CI?
+- [ ] Rotation, revocation, auditing, and a leaked-key runbook are in place?
+- [ ] New/old keys are managed separately by service, environment, and scope?
 
-Không commit key vào source hoặc pipeline log là yêu cầu xuyên suốt vòng đời phát triển. Secret manager, workload identity, quyền tối thiểu, secret scanning và log redaction giúp giảm khả năng lộ lọt; quy trình revoke/rotation giúp giới hạn thiệt hại khi một credential vẫn bị phát hiện. Mỗi endpoint và workload cần có credential riêng, quyền rõ ràng và cách giám sát việc sử dụng.
+Never committing keys to source or pipeline logs is a requirement across the entire development lifecycle. Secret managers, workload identities, least privilege, secret scanning, and log redaction help reduce the chance of leakage; revocation/rotation procedures help limit damage if a credential is still exposed. Each endpoint and workload needs its own credential, clear permissions, and usage monitoring.

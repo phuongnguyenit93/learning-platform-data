@@ -1,28 +1,28 @@
-# Bổ sung thư viện ngoài và chạy JAR từ thư mục phân phối sạch
+# Adding an External Library and Running a JAR from a Clean Distribution Directory
 
-> **Build Tool Ant → Thực hành**  
-> **Mục tiêu:** Thêm một dependency Java bên ngoài, cấu hình classpath khi biên dịch và chạy, đóng gói JAR cùng dependency, sau đó thử chạy sản phẩm từ một thư mục chỉ chứa file phân phối.
+> **Build Tool Ant → Practice**  
+> **Goal:** Add an external Java dependency, configure the classpath for compilation and execution, package the JAR along with its dependency, and then test running the product from a directory containing only the distribution files.
 
-## 1. Tình huống thực tế
+## 1. Real-World Scenario
 
-Một ứng dụng Java có thể chạy bình thường từ IDE hoặc từ thư mục `build/classes` nhưng thất bại khi chỉ gửi file JAR cho người dùng. Nguyên nhân phổ biến là chương trình tham chiếu lớp nằm trong một thư viện ngoài, còn file JAR ứng dụng chỉ chứa các class tự viết.
+A Java application may run normally from an IDE or from a `build/classes` directory, yet fail when only the JAR file is sent to users. A common cause is that the program references a class from an external library, while the application JAR only contains self-written classes.
 
-Ví dụ, source có:
+For example, the source contains:
 
 ```java
 import org.apache.commons.lang3.StringUtils;
 ```
 
-Nếu `StringUtils` không có trong **compile classpath**, `javac` sẽ báo không tìm thấy package/class. Nếu có lúc compile nhưng thiếu khi chạy JAR, JVM có thể báo:
+If `StringUtils` is missing from the **compile classpath**, `javac` will report that the package or class cannot be found. If it is present at compile time but missing when running the JAR, the JVM may report:
 
 ```text
 Exception in thread "main" java.lang.NoClassDefFoundError:
     org/apache/commons/lang3/StringUtils
 ```
 
-Đây là hai vấn đề khác nhau. Bài thực hành giải quyết cả hai và cố ý kiểm chứng thành phẩm trong môi trường tách khỏi classpath của IDE.
+These are two distinct problems. This exercise addresses both and deliberately verifies the final product in an environment isolated from the IDE's classpath.
 
-Sản phẩm mong muốn:
+Expected deliverable:
 
 ```text
 build/dist/
@@ -31,36 +31,36 @@ build/dist/
     └── commons-lang3-3.14.0.jar
 ```
 
-Sau khi copy nguyên cây `dist/` sang thư mục mới, người dùng chỉ cần Java runtime tương thích và chạy:
+After copying the entire `dist/` tree to a new directory, a user only needs a compatible Java runtime and can run:
 
 ```bash
 java -jar greeting-app.jar ant
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào, Ant!
 ```
 
-Chúng ta dùng mô hình **thin JAR + thư mục `lib/`**: JAR chính chứa ứng dụng, JAR của thư viện ngoài nằm bên cạnh. Cách này khác với fat/uber JAR, nơi các class của dependency được gộp vào một file.
+We use the **thin JAR + `lib/` directory** model: the main JAR contains the application, while external library JARs sit alongside it. This differs from a fat/uber JAR, where dependency classes are merged into a single file.
 
-## 2. Phân biệt các classpath
+## 2. Distinguishing Classpaths
 
-| Phạm vi | Nơi cấu hình | Thành phần cần có |
+| Scope | Where Configured | Required Components |
 |---|---|---|
-| Compile | `<javac><classpath>` | JAR chứa các class mà source tham chiếu |
-| Test compile | `<javac>` cho source test | Class ứng dụng và library/test API liên quan |
-| Test runtime | `<java>` hoặc test runner | Class ứng dụng, class test, các runtime dependency |
-| Runtime phân phối | Manifest `Class-Path` hoặc launcher | JAR ứng dụng và toàn bộ dependency runtime |
+| Compile | `<javac><classpath>` | JARs containing classes referenced by source code |
+| Test compile | `<javac>` for test sources | Application classes and relevant libraries/test APIs |
+| Test runtime | `<java>` or test runner | Application classes, test classes, all runtime dependencies |
+| Distribution runtime | Manifest `Class-Path` or launcher | Application JAR and all runtime dependencies |
 
-Một entry trong compile classpath **không tự trở thành nội dung của JAR ứng dụng**. Ant cũng không tự viết manifest `Class-Path` từ classpath của `<javac>`. Bạn phải quyết định rõ ứng dụng được phân phối cùng thư viện bằng cách nào.
+An entry on the compile classpath **does not automatically become part of the application JAR's contents**. Nor does Ant automatically write a `Class-Path` manifest entry from `<javac>`'s classpath. You must explicitly decide how the application is distributed alongside its libraries.
 
-Để thực hành, ta dùng Commons Lang 3.14.0 (tọa độ Maven `org.apache.commons:commons-lang3:3.14.0`). Đây là thư viện cung cấp các tiện ích, trong đó có `StringUtils.isBlank` và `StringUtils.capitalize`.
+For this exercise, we use Commons Lang 3.14.0 (Maven coordinates `org.apache.commons:commons-lang3:3.14.0`). This library provides utilities including `StringUtils.isBlank` and `StringUtils.capitalize`.
 
-## 3. Chuẩn bị thư mục và dependency
+## 3. Preparing Directories and the Dependency
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 ant-external-lib/
@@ -70,14 +70,14 @@ ant-external-lib/
 ├── src/
 │   ├── main/java/demo/App.java
 │   └── test/java/demo/AppTest.java
-└── build/                          # sinh ra, không commit
+└── build/                          # generated, do not commit
     ├── classes/
     ├── test-classes/
     ├── dist/
     └── isolated-run/
 ```
 
-Cần JDK 17 và Ant 1.10.x. Kiểm tra:
+JDK 17 and Ant 1.10.x are required. Verify:
 
 ```bash
 java -version
@@ -85,13 +85,13 @@ javac -version
 ant -version
 ```
 
-Thư viện đã ghim phiên bản có đường dẫn Maven Central:
+The pinned library version has the Maven Central URL:
 
 ```text
 https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 mkdir -p lib
@@ -100,20 +100,20 @@ curl --fail --location --show-error \
   https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar
 ```
 
-Trên Windows PowerShell (mỗi dòng là một lệnh):
+On Windows PowerShell (each line is one command):
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\lib | Out-Null
 Invoke-WebRequest -Uri 'https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar' -OutFile '.\lib\commons-lang3-3.14.0.jar'
 ```
 
-Cần xác minh checksum/chữ ký với giá trị đáng tin từ nguồn phát hành trong quy trình thật. Việc chỉ tự tính SHA-256 rồi in ra **không đủ** để biết file tải về có đúng hay không. Trên CI, file này phải đến từ nguồn được kiểm soát: repository, artifact store nội bộ hoặc bước tải có kiểm tra integrity. Bài thực hành giả định file đã tồn tại trong `lib/`.
+In a real workflow, checksums or signatures must be verified against trusted values from the release source. Simply computing a SHA-256 hash yourself and printing it **is not enough** to know whether the downloaded file is legitimate. In CI, this file should come from a controlled source: a repository, an internal artifact store, or a download step with integrity verification. This exercise assumes the file already exists in `lib/`.
 
-Thêm `/build/` vào `.gitignore` vì thư mục đó chứa toàn bộ đầu ra do Ant sinh ra.
+Add `/build/` to `.gitignore` because that directory holds all outputs generated by Ant.
 
-## 4. Viết ứng dụng sử dụng Commons Lang
+## 4. Writing an Application Using Commons Lang
 
-Tạo `src/main/java/demo/App.java`:
+Create `src/main/java/demo/App.java`:
 
 ```java
 package demo;
@@ -141,13 +141,13 @@ public final class App {
 }
 ```
 
-`StringUtils.isBlank` và `StringUtils.capitalize` thực thi khi chương trình chạy. Vì thế đóng gói thành JAR không chứa Commons Lang trong runtime classpath sẽ tạo ra lỗi, ngay cả khi bước `javac` trước đó thành công.
+`StringUtils.isBlank` and `StringUtils.capitalize` execute at runtime. Therefore, packaging into a JAR without Commons Lang on the runtime classpath will fail, even if the earlier `javac` step succeeded.
 
-`String.strip()` thuộc JDK từ Java 11. Bài chọn `release="17"` để nhắm tới Java 17, phù hợp toolchain đã chuẩn bị.
+`String.strip()` has been part of the JDK since Java 11. This exercise chooses `release="17"` to target Java 17, matching the prepared toolchain.
 
-### 4.1. Test runner Java tối giản
+### 4.1. Minimal Java Test Runner
 
-Tạo `src/test/java/demo/AppTest.java`:
+Create `src/test/java/demo/AppTest.java`:
 
 ```java
 package demo;
@@ -185,11 +185,11 @@ public final class AppTest {
 }
 ```
 
-Đây là runner nhỏ để minh họa classpath và exit status mà không yêu cầu thêm JUnit. Khi có assertion lỗi, Java ném `AssertionError` và tiến trình thoát khác `0`. Với dự án lớn, thay bằng JUnit/TestNG và report XML, nhưng vẫn giữ bước kiểm tra JAR phân phối.
+This is a small runner to demonstrate classpaths and exit status without requiring JUnit. When an assertion fails, Java throws an `AssertionError` and the process exits with a non-zero code. For larger projects, replace this with JUnit/TestNG and XML reports, while keeping the step that verifies the distribution JAR.
 
-## 5. Buildfile Ant hoàn chỉnh
+## 5. Complete Ant Buildfile
 
-Tạo `build.xml` trong thư mục gốc:
+Create `build.xml` in the root directory:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -197,14 +197,14 @@ Tạo `build.xml` trong thư mục gốc:
          default="verify-dist"
          basedir=".">
 
-    <!-- Tên dependency cố định, dùng ở cả compile và dist. -->
+    <!-- Pinned dependency name, used for both compile and dist. -->
     <property name="commons.version" value="3.14.0"/>
     <property name="commons.filename"
               value="commons-lang3-${commons.version}.jar"/>
     <property name="commons.jar"
               location="lib/${commons.filename}"/>
 
-    <!-- Chỉ dữ liệu build sinh ra mới nằm trong build/. -->
+    <!-- Only generated build data belongs inside build/. -->
     <property name="build.dir" location="build"/>
     <property name="classes.dir"
               location="${build.dir}/classes"/>
@@ -236,7 +236,7 @@ Tạo `build.xml` trong thư mục gốc:
         <mkdir dir="${dist.lib.dir}"/>
     </target>
 
-    <!-- Compile: JAR ngoài là thành phần bắt buộc. -->
+    <!-- Compile: external JAR is a required component. -->
     <target name="compile" depends="prepare">
         <javac srcdir="src/main/java"
                destdir="${classes.dir}"
@@ -249,7 +249,7 @@ Tạo `build.xml` trong thư mục gốc:
         </javac>
     </target>
 
-    <!-- Biên dịch test ngoài cây class của ứng dụng. -->
+    <!-- Compile tests outside the application's class tree. -->
     <target name="compile-test" depends="compile">
         <javac srcdir="src/test/java"
                destdir="${test.classes.dir}"
@@ -263,7 +263,7 @@ Tạo `build.xml` trong thư mục gốc:
         </javac>
     </target>
 
-    <!-- Test runtime cần cả class ứng dụng và thư viện ngoài. -->
+    <!-- Test runtime needs both application classes and external library. -->
     <target name="test" depends="compile-test">
         <java classname="demo.AppTest"
               fork="true"
@@ -276,7 +276,7 @@ Tạo `build.xml` trong thư mục gốc:
         </java>
     </target>
 
-    <!-- Tạo thin JAR có manifest Class-Path tương đối. -->
+    <!-- Create thin JAR with relative manifest Class-Path. -->
     <target name="dist" depends="test">
         <copy file="${commons.jar}"
               todir="${dist.lib.dir}"
@@ -292,7 +292,7 @@ Tạo `build.xml` trong thư mục gốc:
         </jar>
     </target>
 
-    <!-- Copy chính bản phân phối, không copy classpath repo. -->
+    <!-- Copy only the distribution, not the repository classpath. -->
     <target name="smoke-dist" depends="dist">
         <mkdir dir="${isolated.dir}"/>
         <copy todir="${isolated.dir}"
@@ -317,44 +317,44 @@ Tạo `build.xml` trong thư mục gốc:
               message="Distribution JAR returned wrong output"/>
     </target>
 
-    <!-- Điểm vào thực hành được chạy từ đầu trên máy sạch. -->
+    <!-- Practice entry point run from scratch on a clean machine. -->
     <target name="verify-dist" depends="clean,smoke-dist">
         <echo message="VERIFIED: ${dist.dir}"/>
     </target>
 </project>
 ```
 
-### 5.1. Thứ tự thực thi
+### 5.1. Execution Order
 
 ```mermaid
 flowchart TD
-    A["ant verify-dist"] --> B["clean: xóa đầu ra cũ"]
+    A["ant verify-dist"] --> B["clean: delete old outputs"]
     B --> C["check-dependency"]
     C --> D["prepare"]
     D --> E["compile"]
     E --> F["compile-test"]
     F --> G["test"]
-    G --> H["dist: copy thư viện + tạo JAR"]
-    H --> I["smoke-dist: copy sang isolated-run"]
-    I --> J["java -jar từ bản sao"]
-    J --> K{"Exit code 0, stdout đúng?"}
-    K -->|Có| L["BUILD SUCCESSFUL"]
-    K -->|Không| M["BUILD FAILED"]
+    G --> H["dist: copy library + create JAR"]
+    H --> I["smoke-dist: copy to isolated-run"]
+    I --> J["java -jar from copy"]
+    J --> K{"Exit code 0, correct stdout?"}
+    K -->|Yes| L["BUILD SUCCESSFUL"]
+    K -->|No| M["BUILD FAILED"]
 ```
 
-Trong Ant, `depends="clean,smoke-dist"` xác định `clean` chạy trước khi thực thi nhánh `smoke-dist`. Vì vậy khi gọi `verify-dist`, thư mục `build/` được tạo lại từ đầu. Gọi riêng `ant dist` không tự dọn class cũ; đó là target phục vụ công đoạn build riêng.
+In Ant, `depends="clean,smoke-dist"` specifies that `clean` runs before executing the `smoke-dist` branch. Thus, when invoking `verify-dist`, the `build/` directory is recreated from scratch. Calling `ant dist` by itself does not automatically delete old classes; it serves as an individual build stage target.
 
-### 5.2. Vì sao bước test khác bước smoke?
+### 5.2. Why Is the Test Step Different From the Smoke Step?
 
-Target `test` chạy `demo.AppTest` với classpath có **JAR thư viện ở `lib/` của repository**. Nó kiểm tra logic Java, nhưng chưa xác nhận thứ được giao cho người dùng.
+The `test` target runs `demo.AppTest` with a classpath pointing to the **library JAR in the repository's `lib/` directory**. It tests Java logic, but does not verify what is actually delivered to users.
 
-Target `smoke-dist` chỉ copy nội dung `dist/` sang `isolated-run/`, rồi chạy JAR bằng `<java jar="...">` mà không truyền classpath từ repository. JVM phải dựa vào manifest và file `isolated-run/lib/commons-lang3-3.14.0.jar`. Bước này phát hiện lỗi “IDE/CI build được nhưng artifact không chạy”.
+The `smoke-dist` target copies only the contents of `dist/` into `isolated-run/`, then runs the JAR using `<java jar="...">` without passing any classpath from the repository. The JVM must rely on the manifest and the file `isolated-run/lib/commons-lang3-3.14.0.jar`. This step catches the "builds in IDE/CI, fails when distributed" bug.
 
-`fork="true"` bảo đảm process riêng và mã thoát rõ ràng. `failonerror="true"` truyền lỗi runtime lên Ant. `outputproperty` và `<condition>` còn kiểm tra nội dung stdout, thay vì chỉ tin chương trình thoát mã `0`.
+`fork="true"` ensures a separate process and a clean exit code. `failonerror="true"` propagates runtime errors to Ant. `outputproperty` and `<condition>` also verify stdout contents rather than trusting an exit code of `0` alone.
 
-## 6. Manifest: chìa khóa của lệnh java -jar
+## 6. Manifest: The Key to `java -jar`
 
-Khi chạy `jar`, Ant tạo `META-INF/MANIFEST.MF`. Nội dung logic quan trọng:
+When running `jar`, Ant generates `META-INF/MANIFEST.MF`. The key logical contents are:
 
 ```text
 Manifest-Version: 1.0
@@ -362,13 +362,13 @@ Main-Class: demo.App
 Class-Path: lib/commons-lang3-3.14.0.jar
 ```
 
-**`Main-Class`** là tên class đầy đủ có method `public static void main(String[] args)`. Nếu thiếu, lệnh `java -jar` có thể báo:
+**`Main-Class`** is the fully qualified name of the class containing `public static void main(String[] args)`. If missing, `java -jar` may report:
 
 ```text
 no main manifest attribute, in greeting-app.jar
 ```
 
-**`Class-Path`** liệt kê đường dẫn library runtime, được giải quyết **tương đối với vị trí của JAR chứa manifest**. Vì vậy giữ nguyên:
+**`Class-Path`** lists runtime library paths, resolved **relative to the location of the JAR containing the manifest**. Therefore, preserve the layout:
 
 ```text
 distribution/
@@ -376,23 +376,23 @@ distribution/
 └── lib/commons-lang3-3.14.0.jar
 ```
 
-Đường dẫn trong manifest dùng dấu `/` trên cả Windows và Linux. Có nhiều runtime JAR thì liệt kê từng entry phân cách bằng khoảng trắng:
+Paths inside the manifest use `/` on both Windows and Linux. If there are multiple runtime JARs, list each entry separated by spaces:
 
 ```text
 Class-Path: lib/a.jar lib/b.jar lib/c.jar
 ```
 
-Không dựa vào wildcard `lib/*` trong manifest; wildcard là một tính năng khác của tùy chọn classpath ở Java launcher. Việc đổi tên JAR ở `lib` mà không sửa manifest sẽ làm dependency không được tìm thấy.
+Do not rely on the wildcard `lib/*` in the manifest; wildcard expansion is a separate feature of the Java launcher's classpath option. Renaming a JAR in `lib` without updating the manifest will prevent the dependency from being found.
 
-### 6.1. Phân biệt java -jar và java -cp
+### 6.1. Distinguishing `java -jar` and `java -cp`
 
-Khi manifest đúng:
+When the manifest is correct:
 
 ```bash
 java -jar greeting-app.jar ant
 ```
 
-Nếu cần gọi class trực tiếp với classpath do người chạy cung cấp:
+If you need to invoke the class directly with a caller-supplied classpath:
 
 **Linux/macOS:**
 
@@ -406,19 +406,19 @@ java -cp "greeting-app.jar:lib/*" demo.App ant
 java -cp "greeting-app.jar;lib/*" demo.App ant
 ```
 
-Dấu phân cách các entry CLI là `:` trên Linux/macOS và `;` trên Windows. Với `java -jar`, các tham số sau tên JAR được chuyển tới `main`; câu lệnh `java -jar greeting-app.jar -cp lib/*` không thêm runtime dependency như người mới thường tưởng.
+The CLI entry separator is `:` on Linux/macOS and `;` on Windows. With `java -jar`, arguments after the JAR name are forwarded to `main`; running `java -jar greeting-app.jar -cp lib/*` does not add runtime dependencies as beginners often assume.
 
-## 7. Chạy thử gói phân phối
+## 7. Testing the Distribution Package
 
-### 7.1. Tạo artifact
+### 7.1. Building the Artifact
 
-Từ thư mục chứa `build.xml`:
+From the directory containing `build.xml`:
 
 ```bash
 ant -f build.xml verify-dist
 ```
 
-Bộ kiểm thử in `PASS: four checks`; Ant tạo:
+The test suite prints `PASS: four checks`; Ant creates:
 
 ```text
 build/dist/greeting-app.jar
@@ -427,9 +427,9 @@ build/isolated-run/greeting-app.jar
 build/isolated-run/lib/commons-lang3-3.14.0.jar
 ```
 
-Nếu không có lỗi compile/test/smoke, log kết thúc với `BUILD SUCCESSFUL`. Tên file log/timestamp có thể khác nhau theo Ant và hệ điều hành.
+If there are no compile, test, or smoke errors, the log ends with `BUILD SUCCESSFUL`. Log formatting and timestamps may vary depending on Ant and the OS.
 
-### 7.2. Thử ngoài repository trên Linux/macOS
+### 7.2. Testing Outside the Repository on Linux/macOS
 
 ```bash
 ant -f build.xml verify-dist
@@ -442,15 +442,15 @@ cp -R build/dist/. "$CHECK_DIR/"
 )
 ```
 
-Kết quả mong muốn:
+Expected output:
 
 ```text
 Xin chào, Ant!
 ```
 
-`mktemp -d` tạo thư mục mới, không có class, test hay thư viện từ IDE. `cp -R build/dist/.` sao chép cả JAR ứng dụng lẫn thư mục `lib`. Khi hoàn tất, chỉ xóa đúng thư mục tạm mình đã tạo nếu muốn dọn dẹp.
+`mktemp -d` creates a fresh directory containing no classes, tests, or IDE libraries. `cp -R build/dist/.` copies both the application JAR and the `lib` directory. When done, only delete the temporary directory you created if you want to clean up.
 
-### 7.3. Thử trên Windows PowerShell
+### 7.3. Testing on Windows PowerShell
 
 ```powershell
 ant -f build.xml verify-dist
@@ -470,52 +470,52 @@ finally {
 }
 ```
 
-### 7.4. Cố ý làm sai để nhìn thấy lỗi
+### 7.4. Intentionally Breaking Things to Observe Errors
 
-Trong **bản sao thư mục phân phối**, tạm chuyển `lib/commons-lang3-3.14.0.jar` ra nơi khác rồi gọi lại `java -jar greeting-app.jar ant`. Do `demo.App` dùng `StringUtils` ở runtime, JVM sẽ thất bại với `NoClassDefFoundError`.
+In a **copy of the distribution directory**, temporarily move `lib/commons-lang3-3.14.0.jar` elsewhere and re-run `java -jar greeting-app.jar ant`. Because `demo.App` uses `StringUtils` at runtime, the JVM will fail with `NoClassDefFoundError`.
 
-Khôi phục thư viện là ứng dụng có thể chạy lại. Điều này chứng minh JAR ứng dụng chỉ là một phần của sản phẩm; file trong `dist/lib/` cũng bắt buộc.
+Restoring the library allows the application to run again. This proves that the application JAR is only part of the deliverable; the file inside `dist/lib/` is also mandatory.
 
-Một thử nghiệm khác: giữ file Commons Lang nhưng sửa `Class-Path` trong manifest thành tên không tồn tại. Compile và copy đều đúng nhưng JAR cũng không chạy. Vì vậy cần so khớp **cả file thật lẫn manifest**.
+Another experiment: keep the Commons Lang file, but edit `Class-Path` in the manifest to a non-existent filename. Compilation and copying both succeed, yet the JAR still fails to run. Hence, **both the actual file and the manifest** must match.
 
-## 8. Kiểm tra JAR bằng công cụ JDK
+## 8. Inspecting JARs with JDK Tools
 
-Liệt kê thành phần JAR ứng dụng:
+List the contents of the application JAR:
 
 ```bash
 jar tf build/dist/greeting-app.jar
 ```
 
-Bạn cần thấy `META-INF/MANIFEST.MF` và `demo/App.class`. Trong thin JAR, `StringUtils.class` ở file Commons Lang bên ngoài, không nằm trong ứng dụng. Kiểm tra thư viện:
+You should see `META-INF/MANIFEST.MF` and `demo/App.class`. In a thin JAR, `StringUtils.class` resides in the external Commons Lang file, not inside the application JAR. Inspect the library:
 
 ```bash
 jar tf build/dist/lib/commons-lang3-3.14.0.jar
 ```
 
-Danh sách có entry `org/apache/commons/lang3/StringUtils.class`.
+The listing includes `org/apache/commons/lang3/StringUtils.class`.
 
-Trên hệ thống có `unzip`, xem manifest:
+On systems with `unzip`, view the manifest:
 
 ```bash
 unzip -p build/dist/greeting-app.jar META-INF/MANIFEST.MF
 ```
 
-Manifest có thể gấp các dòng dài thành nhiều dòng vật lý; cần đọc theo quy tắc format JAR. Kiểm tra `Main-Class`, `Class-Path` và tên file thực tế.
+Manifests may wrap long lines across multiple physical lines; read them according to the JAR format specification. Verify `Main-Class`, `Class-Path`, and actual filenames.
 
-Để phân tích liên kết class tĩnh, JDK có `jdeps`:
+To analyze static class dependencies, the JDK provides `jdeps`:
 
 ```bash
 jdeps -summary --class-path "build/dist/lib/*" \
   build/dist/greeting-app.jar
 ```
 
-`jdeps` không nhất thiết phát hiện tất cả dependency nạp động qua reflection, cấu hình hoặc `ServiceLoader`. Vì vậy không thay thế bước thực thi sản phẩm cuối.
+`jdeps` does not necessarily detect all dynamically loaded dependencies via reflection, configuration, or `ServiceLoader`. Therefore, it does not replace actually executing the final deliverable.
 
-## 9. Khi có nhiều thư viện hoặc dependency bắc cầu
+## 9. Handling Multiple Libraries or Transitive Dependencies
 
-Dự án ví dụ có đúng một thư viện ngoài. Trong dự án thực, thư viện A có thể còn phụ thuộc B/C. **Runtime distribution phải mang đủ tập phụ thuộc runtime**, kể cả JAR không được import trực tiếp từ source của ứng dụng.
+The sample project has a single external library. In real projects, library A may depend on B and C. **The runtime distribution must carry the entire set of runtime dependencies**, including JARs not directly imported in application source code.
 
-Ví dụ:
+Example:
 
 ```text
 dist/
@@ -526,15 +526,15 @@ dist/
     └── library-c.jar
 ```
 
-Manifest phải tham chiếu các JAR runtime cần thiết bằng đường dẫn hợp lệ hoặc ứng dụng phải có launcher cung cấp classpath. Không nên giả định wildcard `lib/*` được hỗ trợ trong manifest.
+The manifest must reference all necessary runtime JARs using valid paths, or the application must have a launcher that provides the classpath. Do not assume the `lib/*` wildcard is supported inside the manifest.
 
-Với nhiều dependency, việc tải bằng `curl` từng file sẽ khó duy trì. Có thể dùng **Apache Ivy** hoặc resolver khác để khai báo tọa độ, ghim version, lấy dependency bắc cầu và copy đúng tập runtime sang `dist/lib`. Tuy nhiên resolver không thay thế việc kiểm tra rằng artifact cuối chứa đủ file và hoạt động trong thư mục sạch.
+With many dependencies, downloading each file with `curl` becomes hard to maintain. You can use **Apache Ivy** or another resolver to declare coordinates, pin versions, fetch transitive dependencies, and copy the exact runtime set into `dist/lib`. However, a resolver does not replace verifying that the final artifact contains all required files and works in a clean directory.
 
-Nếu dự án cần **một file JAR duy nhất**, có thể dùng fat/uber JAR, nhưng việc gộp các JAR phải xử lý class/resource trùng tên, `META-INF/services`, chữ ký, manifest và license. Không nên coi việc giải nén mọi JAR rồi ZIP lại là một giải pháp luôn đúng.
+If a project requires **a single JAR file**, a fat/uber JAR can be used, but merging JARs must handle duplicate classes/resources, `META-INF/services`, signatures, manifests, and licenses. Simply unpacking all JARs and re-zipping them should not be treated as a universally safe solution.
 
-### 9.1. Phát hành dưới dạng ZIP
+### 9.1. Distributing as a ZIP Archive
 
-Thin JAR vẫn có thể cung cấp **một file tải về** bằng cách nén cả cây thư mục phân phối:
+A thin JAR can still be provided as **a single downloadable file** by compressing the entire distribution directory tree:
 
 ```xml
 <target name="zip-dist" depends="dist">
@@ -543,17 +543,17 @@ Thin JAR vẫn có thể cung cấp **một file tải về** bằng cách nén 
 </target>
 ```
 
-Người dùng giải nén ZIP thành thư mục có `greeting-app.jar` và `lib/`, sau đó chạy `java -jar`. ZIP chứa nhiều file JAR và fat JAR là hai khái niệm khác nhau.
+Users extract the ZIP into a directory containing `greeting-app.jar` and `lib/`, then run `java -jar`. A ZIP containing multiple JAR files and a fat JAR are two different concepts.
 
-## 10. Kết nối với CI
+## 10. Integrating with CI
 
-CI phải chạy cùng lệnh:
+CI must run the same command:
 
 ```bash
 ant -f build.xml verify-dist
 ```
 
-Ví dụ GitHub Actions, với giả định `lib/commons-lang3-3.14.0.jar` đã được quản lý cùng repository hoặc chuẩn bị bằng một bước resolve dependency có kiểm soát:
+Example GitHub Actions workflow, assuming `lib/commons-lang3-3.14.0.jar` is tracked in the repository or provisioned by a controlled dependency resolution step:
 
 ```yaml
 name: Verify Ant distribution
@@ -595,63 +595,63 @@ jobs:
           if-no-files-found: error
 ```
 
-Nếu `lib/` không được đưa vào repository, workflow cần bước lấy dependency trước khi gọi Ant. File JAR không tự xuất hiện trên runner mới. Với thin JAR, phải upload **cả thư mục `dist/`**, tránh chỉ upload JAR ứng dụng rồi làm mất runtime dependency.
+If `lib/` is not committed to the repository, the workflow needs a dependency retrieval step before calling Ant. JAR files do not appear automatically on a fresh runner. For a thin JAR, **the entire `dist/` directory** must be uploaded—avoid uploading only the application JAR and losing runtime dependencies.
 
-Không che mã thoát lệnh kiểm chứng bằng `ant verify-dist || true`. Khi thiếu file, test hoặc smoke thất bại, CI phải nhận exit code khác `0` và dừng bước phát hành.
+Never mask the verification exit code with `ant verify-dist || true`. When files are missing or tests/smoke checks fail, CI must receive a non-zero exit code and halt the release step.
 
-## 11. Xử lý các lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Triệu chứng | Giai đoạn | Nguyên nhân và hướng sửa |
+| Symptom | Stage | Cause and Fix |
 |---|---|---|
-| `package org.apache.commons.lang3 does not exist` | Compile | Không có Commons Lang trong compile classpath hoặc file JAR sai đường dẫn |
-| `Missing library: ...` | Kiểm tra đầu vào | Chưa tải đúng file vào `lib/` |
-| `NoClassDefFoundError: StringUtils` | Runtime | Thiếu JAR trong `dist/lib` hoặc manifest trỏ sai |
-| `no main manifest attribute` | Khởi chạy | Chưa đặt `Main-Class` trong manifest |
-| `Could not find or load main class demo.App` | Khởi chạy | Class không nằm trong JAR hoặc `Main-Class` sai |
-| `UnsupportedClassVersionError` | Runtime | JVM cũ hơn mức bytecode đã biên dịch; dùng runtime phù hợp Java 17 |
-| `NoSuchMethodError` | Runtime | Thư viện thực tế không cùng phiên bản/API như lúc compile |
-| Chạy được từ IDE, lỗi khi copy dist | Phân phối | IDE bổ sung classpath còn bản phân phối thiếu file |
-| CI xanh dù test thất bại | Chạy test | Test runner nuốt lỗi hoặc thiếu `failonerror="true"` |
-| Artifact tải về thiếu `lib` | Phát hành | Upload nhầm chỉ một JAR thay vì nguyên cây `dist` |
+| `package org.apache.commons.lang3 does not exist` | Compile | Commons Lang missing from compile classpath or JAR path is wrong |
+| `Missing library: ...` | Input check | Correct file has not been downloaded into `lib/` |
+| `NoClassDefFoundError: StringUtils` | Runtime | Missing JAR in `dist/lib` or manifest points to wrong path |
+| `no main manifest attribute` | Startup | `Main-Class` not set in manifest |
+| `Could not find or load main class demo.App` | Startup | Class missing from JAR or `Main-Class` is wrong |
+| `UnsupportedClassVersionError` | Runtime | JVM is older than compiled bytecode target; use a Java 17-compatible runtime |
+| `NoSuchMethodError` | Runtime | Runtime library differs in version/API from compile time |
+| Runs in IDE, fails when copying dist | Distribution | IDE supplies extra classpath entries while distribution is missing files |
+| CI stays green despite test failure | Test run | Test runner swallows errors or lacks `failonerror="true"` |
+| Downloaded artifact missing `lib` | Publishing | Accidentally uploaded only one JAR instead of the whole `dist` tree |
 
-Chẩn đoán theo giai đoạn giúp tránh sửa sai chỗ. Thêm compile classpath không giải quyết việc bỏ quên runtime JAR; thêm file vào `dist/lib` không giải quyết lỗi `Main-Class` sai.
+Diagnosing by stage avoids fixing the wrong thing. Adding to the compile classpath does not fix a forgotten runtime JAR; adding a file to `dist/lib` does not fix an incorrect `Main-Class`.
 
-## 12. Bài thực hành mở rộng
+## 12. Extension Exercises
 
-1. **Bỏ compile classpath:** Tạm xóa `<pathelement location="${commons.jar}"/>` trong target `compile` của bản sao buildfile. Chạy `verify-dist` và nhận diện lỗi `javac`.
-2. **Bỏ copy thư viện:** Khôi phục compile classpath nhưng tạm bỏ `<copy file="${commons.jar}">` trong target `dist`. Chạy lại và quan sát smoke thất bại sau khi compile/test đã qua.
-3. **Đổi tên trong manifest:** Thay `lib/commons-lang3-3.14.0.jar` bằng tên sai trong `Class-Path`. Phân tích vì sao file thư viện tồn tại nhưng runtime vẫn thiếu class.
-4. **Di chuyển phân phối:** Copy trọn `build/dist/` sang một thư mục khác rồi chạy `java -jar greeting-app.jar Alice`. Chứng minh source và `build/classes` không cần thiết.
-5. **Thêm dependency thứ hai:** Chọn một thư viện có version cố định, bổ sung compile/test classpath, copy sang `dist/lib`, cập nhật manifest và viết smoke test cho chức năng mới.
-6. **Kiểm tra phụ thuộc bắc cầu:** Chọn một thư viện cần thêm runtime dependency; quan sát lỗi khi chỉ copy dependency trực tiếp và sửa bằng bộ library đầy đủ.
-7. **Đóng ZIP:** Thêm `zip-dist`, giải nén ở thư mục tạm, chạy JAR trong cây thư mục đã giải nén.
-8. **Thay runner bằng JUnit:** Dùng JUnit 5 để tạo report XML nhưng giữ `verify-dist` là lệnh chung; lỗi assertion vẫn khiến Ant/CI thất bại.
-9. **Thử trên CI sạch:** Cho runner lấy đúng phiên bản dependency qua cơ chế dự án đã chọn, kiểm chứng đầu ra không phụ thuộc cache hoặc thư viện cài toàn cục.
+1. **Remove compile classpath:** Temporarily remove `<pathelement location="${commons.jar}"/>` from the `compile` target in a copy of the buildfile. Run `verify-dist` and observe the `javac` error.
+2. **Skip copying the library:** Restore the compile classpath, but temporarily remove `<copy file="${commons.jar}">` in the `dist` target. Re-run and observe the smoke test failing after compile/test passed.
+3. **Rename in manifest:** Replace `lib/commons-lang3-3.14.0.jar` with an incorrect name in `Class-Path`. Analyze why the library file exists yet runtime still misses the class.
+4. **Relocate distribution:** Copy all of `build/dist/` to another directory and run `java -jar greeting-app.jar Alice`. Demonstrate that sources and `build/classes` are unnecessary.
+5. **Add a second dependency:** Pick a pinned library version, add it to compile/test classpaths, copy it to `dist/lib`, update the manifest, and write a smoke test for the new feature.
+6. **Check transitive dependencies:** Choose a library that requires additional runtime dependencies; observe the error when copying only the direct dependency, and fix it by providing the full library set.
+7. **Bundle as ZIP:** Add `zip-dist`, extract it in a temporary directory, and run the JAR inside the extracted directory tree.
+8. **Replace runner with JUnit:** Use JUnit 5 to produce XML reports while keeping `verify-dist` as the common command; assertion failures must still fail Ant/CI.
+9. **Test on clean CI:** Have the runner fetch exact dependency versions via your project's chosen mechanism, verifying the output does not rely on caches or globally installed libraries.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Mục | Điều kiện đạt |
+| Item | Passing Condition |
 |---|---|
-| Dependency | File Commons Lang có phiên bản cụ thể và được cung cấp rõ ràng |
-| Compile | Source sử dụng `StringUtils` và biên dịch thành công |
-| Test | Test chạy với runtime classpath đầy đủ và báo lỗi khi assertion sai |
-| JAR | `greeting-app.jar` chứa `demo/App.class` |
-| Manifest | Có `Main-Class: demo.App` và đường dẫn `Class-Path` đúng |
-| Distribution | `dist/lib/commons-lang3-3.14.0.jar` được copy đầy đủ |
-| Chạy độc lập | `java -jar` chạy từ bản sao `dist` không có mã nguồn |
-| Kiểm tra lỗi | Bỏ JAR runtime khiến smoke và CI thất bại |
-| Phát hành | Upload nguyên cây `dist` hoặc ZIP chứa nguyên cây |
+| Dependency | Commons Lang file has a specific version and is explicitly provided |
+| Compile | Source uses `StringUtils` and compiles successfully |
+| Test | Tests run with full runtime classpath and fail on wrong assertions |
+| JAR | `greeting-app.jar` contains `demo/App.class` |
+| Manifest | Has `Main-Class: demo.App` and correct `Class-Path` |
+| Distribution | `dist/lib/commons-lang3-3.14.0.jar` is properly copied |
+| Standalone run | `java -jar` runs from a copy of `dist` with no source code |
+| Failure check | Removing the runtime JAR makes smoke and CI fail |
+| Publishing | Entire `dist` tree or a ZIP containing the full tree is uploaded |
 
-Thực hành đạt mục tiêu khi có thể chuyển thư mục phân phối sang một vị trí sạch, chạy ứng dụng bằng Java runtime tương thích mà không cần IDE, Ant, source code hay classpath riêng của máy phát triển.
+The exercise achieves its goal when you can move the distribution directory to a clean location and run the application using a compatible Java runtime without needing an IDE, Ant, source code, or a developer machine's custom classpath.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Apache Ant Manual — Javac](https://ant.apache.org/manual/Tasks/javac.html): biên dịch với classpath.
-- [Apache Ant Manual — Java](https://ant.apache.org/manual/Tasks/java.html): chạy JVM riêng, báo lỗi và đọc output.
-- [Apache Ant Manual — Jar](https://ant.apache.org/manual/Tasks/jar.html): tạo JAR và manifest.
-- [Apache Ant Manual — Copy](https://ant.apache.org/manual/Tasks/copy.html): copy các file dependency.
-- [Oracle Java — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): `Main-Class` và `Class-Path`.
-- [Maven Central — Apache Commons Lang 3.14.0](https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/): artifact ví dụ.
-- [Apache Ivy](https://ant.apache.org/ivy/): quản lý dependency và phụ thuộc bắc cầu.
+- [Apache Ant Manual — Javac](https://ant.apache.org/manual/Tasks/javac.html): compiling with a classpath.
+- [Apache Ant Manual — Java](https://ant.apache.org/manual/Tasks/java.html): running a forked JVM, failing on errors, and reading output.
+- [Apache Ant Manual — Jar](https://ant.apache.org/manual/Tasks/jar.html): creating JARs and manifests.
+- [Apache Ant Manual — Copy](https://ant.apache.org/manual/Tasks/copy.html): copying dependency files.
+- [Oracle Java — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): `Main-Class` and `Class-Path`.
+- [Maven Central — Apache Commons Lang 3.14.0](https://repo.maven.apache.org/maven2/org/apache/commons/commons-lang3/3.14.0/): example artifact.
+- [Apache Ivy](https://ant.apache.org/ivy/): managing dependencies and transitive dependencies.
 
-**Nguyên tắc thực hành:** cấu hình đúng compile classpath là điều kiện cần; để giao một ứng dụng có thể chạy, phải đóng gói đủ các runtime dependency, khai báo đường dẫn tương đối chính xác và kiểm chứng `java -jar` từ thư mục phân phối sạch.
+**Practice principle:** configuring the compile classpath correctly is a necessary condition; to ship a runnable application, you must package all runtime dependencies, declare accurate relative paths, and verify `java -jar` from a clean distribution directory.

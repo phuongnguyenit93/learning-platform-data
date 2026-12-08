@@ -1,38 +1,38 @@
-# Delegated object access — Ủy quyền truy cập đối tượng an toàn
+# Delegated object access — Securely delegating object access
 
-## 1. Cho người khác truy cập không đồng nghĩa trao quyền sở hữu
+## 1. Granting access does not mean granting ownership
 
-Giả sử nhân viên A sở hữu một hồ sơ chi phí và muốn nhờ B xem, bổ sung nhận xét trong hai ngày. B cần truy cập đúng hồ sơ đó, nhưng không vì thế được xem mọi hồ sơ của A, đổi người nhận tiền, duyệt chi hoặc chia sẻ tiếp cho người khác.
+Suppose employee A owns an expense report and wants B to review and add comments for two days. B needs access to that exact report, yet should not thereby be able to view all of A's reports, change the payee, approve disbursement, or share it further with others.
 
-**Delegated object access** là cơ chế cho một chủ thể thực hiện một tập hành động có giới hạn trên một đối tượng mà họ không sở hữu, dựa trên sự ủy quyền được hệ thống công nhận.
+**Delegated object access** is a mechanism that lets a principal perform a limited set of actions on an object they do not own, based on a system-recognized delegation.
 
-Một thiết kế an toàn phải giữ được hai điều:
+A secure design must preserve two things:
 
-- Quyền sở hữu và trách nhiệm của đối tượng không bị thay đổi ngầm.
-- Người nhận chỉ có đúng quyền, trên đúng đối tượng, trong đúng điều kiện được cấp.
+- The object's ownership and accountability are not silently altered.
+- The recipient receives only the exact permissions, on the exact object, under the exact conditions granted.
 
-Nếu chỉ truyền `ownerId` của A xuống backend hoặc cho B thao tác dưới danh tính A, hệ thống dễ mất dấu người thực sự làm việc và mở ra các đường vượt quyền nghiệp vụ.
+Merely passing A's `ownerId` to the backend or letting B operate under A's identity easily loses track of who actually performed the work and opens business privilege-escalation paths.
 
-Bài học sử dụng hồ sơ chi phí làm ví dụ, tập trung vào quyền theo đối tượng, nguồn ủy quyền, thời hạn, thu hồi, transaction, idempotency và kiểm thử các cách lạm dụng quyền được giao.
+This lesson uses expense reports as a running example, focusing on per-object permissions, delegation authority sources, expiration, revocation, transactions, idempotency, and testing abuse paths for delegated permissions.
 
-## 2. Phân biệt ủy quyền với các cơ chế gần giống
+## 2. Distinguishing delegation from similar mechanisms
 
-| Cơ chế | Ý nghĩa | Điều không tự có |
+| Mechanism | Meaning | What it does not automatically provide |
 | --- | --- | --- |
-| Quyền sở hữu | Quan hệ sở hữu hoặc quản lý đối tượng theo mô hình nghiệp vụ | Không mặc nhiên bỏ qua mọi điều kiện trạng thái và phân tách nhiệm vụ |
-| Role trong một phạm vi | Năng lực theo nhiệm vụ, tenant hoặc đơn vị | Không tự là quyền trên mọi đối tượng có cùng loại |
-| Chia sẻ hoặc ủy quyền đối tượng | Quyền hẹp trên đối tượng được nêu rõ | Không tự đổi chủ sở hữu hoặc cho chia sẻ tiếp |
-| Thao tác thay danh tính | Một chủ thể làm việc trong ngữ cảnh danh tính khác theo cơ chế đặc biệt | Không được làm mất actor gốc hoặc giả thành người độc lập |
-| Dịch vụ gọi thay người dùng | Service thực hiện một bước thay cho chủ thể được xác định | Quyền kỹ thuật của service không thay thế phạm vi người dùng |
-| Link truy cập dạng bearer | Người giữ bí mật trong link có thể dùng quyền theo hợp đồng của link | Không chứng minh người dùng là người nhận cụ thể nếu link không ràng buộc danh tính |
+| Ownership | Relationship of owning or managing an object per business model | Does not implicitly bypass state conditions or separation of duties |
+| Scoped role | Capability by duty, tenant, or organizational unit | Does not by itself grant permission on every object of that type |
+| Object sharing or delegation | Narrow permission on an explicitly named object | Does not automatically change owner or permit re-sharing |
+| Impersonation / acting-as | A principal working in another identity's context via a special mechanism | Must not lose the original actor or masquerade as an independent person |
+| Service calling on behalf of user | Service executing a step on behalf of an identified principal | Service technical privileges do not replace user scope |
+| Bearer access link | Anyone holding the secret in the link can use its contracted permissions | Does not prove the user is a specific recipient if the link is not identity-bound |
 
-Ví dụ trong bài dùng grant gắn với danh tính người nhận đã xác thực. Một grant ID bị đoán được hoặc bị lộ không đủ để người thứ ba truy cập.
+Examples in this lesson use grants bound to the authenticated recipient's identity. A guessed or leaked grant ID is insufficient for a third party to gain access.
 
-Link chia sẻ ẩn danh là một mô hình khác, có giới hạn quy trách nhiệm và thu hồi riêng. Không áp dụng ngầm mô hình bearer cho một chức năng mà sản phẩm mô tả là chỉ chia sẻ với đồng nghiệp được chỉ định.
+Anonymous sharing links are a different model with separate accountability and revocation limits. Do not silently apply a bearer model to a feature described as sharing only with designated colleagues.
 
-## 3. Mô hình nghiệp vụ xuyên suốt
+## 3. Running business model
 
-Xét hồ sơ chi phí có:
+Consider an expense report with:
 
 ```text
 ExpenseReport = {
@@ -45,24 +45,24 @@ ExpenseReport = {
 }
 ```
 
-Hành động có thể gồm:
+Possible actions include:
 
-| Action | Ý nghĩa |
+| Action | Meaning |
 | --- | --- |
-| `REPORT_READ` | Đọc những trường của hồ sơ được policy cho phép |
-| `REPORT_COMMENT_ADD` | Thêm nhận xét khi trạng thái cho phép |
-| `REPORT_ATTACHMENT_DOWNLOAD` | Tải chứng từ thuộc hồ sơ theo điều kiện riêng |
-| `REPORT_EDIT_FINANCIAL_DATA` | Sửa dữ liệu tài chính |
-| `REPORT_SUBMIT` | Gửi hồ sơ vào quy trình duyệt |
-| `REPORT_APPROVE` | Ra quyết định phê duyệt |
-| `REPORT_DELEGATE_ACCESS` | Tạo quyền truy cập đối tượng cho người khác |
-| `REPORT_TRANSFER_OWNERSHIP` | Thay quan hệ sở hữu qua quy trình riêng |
+| `REPORT_READ` | Read fields of the report permitted by policy |
+| `REPORT_COMMENT_ADD` | Add comments when state permits |
+| `REPORT_ATTACHMENT_DOWNLOAD` | Download attachments belonging to the report under separate conditions |
+| `REPORT_EDIT_FINANCIAL_DATA` | Edit financial data |
+| `REPORT_SUBMIT` | Submit the report into the approval workflow |
+| `REPORT_APPROVE` | Make an approval decision |
+| `REPORT_DELEGATE_ACCESS` | Create object access permissions for others |
+| `REPORT_TRANSFER_OWNERSHIP` | Change ownership relationship via a separate workflow |
 
-Chính sách ủy quyền minh họa chỉ cho chia sẻ đọc và thêm nhận xét. Quyền tải chứng từ là lựa chọn riêng nếu được phép. Các hành động sửa dữ liệu tài chính, gửi duyệt, phê duyệt, chuyển chủ sở hữu và cấp lại quyền không tự đi kèm.
+The illustrative delegation policy only allows sharing read and comment-add access. Attachment download is a separate option if permitted. Editing financial data, submitting, approving, transferring ownership, and re-delegating are not included.
 
-Ngay cả khi A là chủ sở hữu, A không được tự trao cho B một action mà chức năng chia sẻ không cho phép ủy quyền. Đọc được đối tượng cũng không đồng nghĩa được cấp quyền đọc đó cho người khác.
+Even if A is the owner, A must not be able to grant B an action that the sharing feature does not permit delegating. Being able to read an object also does not imply permission to grant read access to others.
 
-## 4. Một grant ủy quyền cần biểu diễn điều gì?
+## 4. What must a delegation grant represent?
 
 ```text
 ObjectDelegationGrant = {
@@ -83,82 +83,82 @@ ObjectDelegationGrant = {
 }
 ```
 
-| Thành phần | Mục đích bảo vệ |
+| Component | Protection goal |
 | --- | --- |
-| Tenant và đối tượng có kiểu rõ ràng | Không dùng grant của nơi khác hoặc loại tài nguyên khác |
-| Người cấp | Truy nguyên nguồn thẩm quyền và kiểm tra khả năng tiếp tục cấp quyền |
-| Người nhận | Chặn người thứ ba dùng grant ID như mật khẩu |
-| Tập action | Không biến quyền xem thành quyền sửa, duyệt hoặc chia sẻ |
-| Khoảng thời gian | Giới hạn khi nào grant được dùng |
-| Trạng thái và version | Hỗ trợ thu hồi và thay đổi có kiểm soát |
-| `owner_epoch` | Làm mất hiệu lực quyền cũ khi quan hệ sở hữu thay đổi theo chính sách |
-| Policy revision | Giải thích quy tắc đã áp dụng |
+| Explicitly typed tenant and object | Prevents using a grant from elsewhere or another resource type |
+| Grantor | Traces authority source and checks ongoing authority to grant |
+| Grantee | Prevents a third party from using a grant ID like a password |
+| Action set | Prevents turning view access into edit, approve, or share rights |
+| Time window | Restricts when the grant may be used |
+| State and version | Supports revocation and controlled changes |
+| `owner_epoch` | Invalidates old permissions when ownership changes per policy |
+| Policy revision | Explains which rules were applied |
 
-Thông tin người cấp phải lấy từ danh tính tin cậy và policy, không lấy nguyên `grantorId` trong request. Người nhận được server giải quyết thành một chủ thể hoặc membership có thẩm quyền, không chỉ là một chuỗi email chưa được xác minh.
+Grantor information must come from trusted identity and policy, not raw `grantorId` from the request. The recipient is resolved server-side into an authorized principal or membership, not just an unverified email string.
 
-### 4.1. Phạm vi một đối tượng phải giữ nguyên
+### 4.1. Single-object scope must hold
 
-Grant trên report R1 không tự áp dụng cho:
+A grant on report R1 does not automatically apply to:
 
-- Report R2 của cùng chủ sở hữu.
-- Mọi report trong cùng dự án.
-- Tài khoản của chủ sở hữu.
-- Những dữ liệu liên quan nhưng có chính sách truy cập riêng.
+- Report R2 of the same owner.
+- All reports in the same project.
+- The owner's account.
+- Related data that has its own access policy.
 
-Nếu cần chia sẻ một tập đối tượng hoặc cả dự án, hãy định nghĩa một loại scope riêng và quy tắc truyền quyền rõ ràng. Không tự mở rộng từ một report sang mọi đối tượng có cùng `owner_id`.
+If sharing a set of objects or an entire project is required, define a dedicated scope type and explicit propagation rules. Never automatically expand from one report to every object sharing the same `owner_id`.
 
-## 5. Điều kiện sử dụng grant phải được kiểm tra đầy đủ
+## 5. Grant usage conditions must be fully checked
 
-Trong bài, chọn chính sách nguồn quyền còn sống: người cấp phải còn đủ thẩm quyền đối với action được ủy quyền ở thời điểm người nhận sử dụng.
+In this lesson, a live-authority policy is chosen: the grantor must still hold sufficient authority for the delegated action at the time the grantee uses it.
 
-Một điều kiện tổng quát:
+A general predicate:
 
 ```text
 usable(grant, actor, report, action, t) =
-    actor đã được xác thực
-    AND actor là đúng grantee đã ràng buộc
-    AND actor còn là chủ thể được phép hoạt động trong tenant
+    actor is authenticated
+    AND actor is the exact bound grantee
+    AND actor remains an active permitted principal in the tenant
     AND grant.tenant_id == report.tenant_id == active_tenant
     AND grant.resource_type == EXPENSE_REPORT
     AND grant.resource_id == report.id
     AND grant.lifecycle_state == ACTIVE
     AND grant.not_before <= t < grant.not_after
     AND grant.owner_epoch == report.owner_epoch
-    AND action thuộc grant.allowed_actions
-    AND action vẫn thuộc tập được phép ủy quyền theo policy
-    AND grantor còn đủ thẩm quyền cấp action đó trên report
-    AND không có điều kiện cấm hoặc xung đột bắt buộc
+    AND action in grant.allowed_actions
+    AND action remains delegable under policy
+    AND grantor still holds sufficient authority to grant that action on the report
+    AND no mandatory prohibition or conflict applies
 ```
 
-Ngoài điều kiện về nguồn quyền, action còn phải hợp lệ với trạng thái và dữ liệu hiện tại. Một grant thêm nhận xét còn hạn không cho phép thêm nhận xét sau khi hồ sơ đã khóa bình luận.
+Beyond authority-source checks, the action must also be valid against current state and data. An unexpired comment grant does not permit adding comments after the report has locked commenting.
 
-### 5.1. Chọn rõ chính sách sống hay snapshot
+### 5.1. Explicitly choose live vs. snapshot policy
 
-Không phải mọi hệ thống đều dùng cùng chính sách cho người cấp:
+Not all systems use the same grantor policy:
 
-| Chính sách | Ý nghĩa | Điều phải thiết kế thêm |
+| Policy | Meaning | Additional design requirements |
 | --- | --- | --- |
-| Nguồn quyền còn sống | Grant phụ thuộc quyền hiện tại của người cấp | Kiểm tra, độ mới dữ liệu và cách thu hồi khi nguồn thay đổi |
-| Ủy quyền độc lập sau khi cấp | Grant có thẩm quyền riêng đến khi hết hạn hoặc bị thu hồi theo hợp đồng | Điều kiện ai được cấp loại quyền này, phạm vi, audit và cơ chế thu hồi riêng |
+| Live authority source | Grant depends on the grantor's current permissions | Checks, data freshness, and revocation behavior when source changes |
+| Independent grant after issuance | Grant carries standalone authority until expiry or explicit revocation per contract | Rules on who may issue this type, scope, audit, and dedicated revocation |
 
-Không được kiểm tra quyền người cấp lúc tạo grant rồi tuyên bố tự động thu hồi theo người cấp nếu đường sử dụng không có cơ chế thực thi điều đó.
+Do not check the grantor's permissions at creation time and promise automatic revocation tied to the grantor if the usage path has no mechanism enforcing it.
 
-Ví dụ của bài dùng chính sách thứ nhất. Những giới hạn nhất quán với nguồn IAM bên ngoài phải được nêu đúng; một annotation transaction không làm dữ liệu quyền ở hai hệ thống tự đồng bộ tức thời.
+This lesson's example uses the first policy. Any consistency limits with external IAM sources must be stated accurately; a transaction annotation does not automatically keep permissions synchronized instantaneously across two separate systems.
 
-## 6. Tạo ủy quyền: chủ sở hữu cũng có giới hạn
+## 6. Creating a delegation: owners have limits too
 
-Quá trình tạo grant cần kiểm tra:
+Grant creation must verify:
 
-1. Người gọi được phép cấp truy cập trên đúng report.
-2. Người nhận thuộc loại chủ thể và tenant mà chính sách cho phép.
-3. Mọi action yêu cầu đều nằm trong tập được phép ủy quyền.
-4. Người cấp có nguồn quyền cần thiết theo chính sách, không chỉ quyền xem.
-5. Khoảng thời gian hợp lệ và không vượt giới hạn được phép.
-6. Các giới hạn trường dữ liệu, chứng từ hoặc điều kiện bổ sung được xác định rõ.
-7. Không có rule cấm chia sẻ hoặc yêu cầu phê duyệt chưa được đáp ứng.
-8. Grant, audit và outbox bắt buộc được ghi cùng transaction cục bộ.
+1. The caller is permitted to grant access on that exact report.
+2. The recipient belongs to a principal type and tenant allowed by policy.
+3. Every requested action is within the delegable set.
+4. The grantor holds the required authority source per policy, not merely view access.
+5. The time window is valid and within permitted bounds.
+6. Field limits, attachments, or extra conditions are explicitly specified.
+7. No sharing prohibition or unmet approval requirement exists.
+8. The grant, audit, and mandatory outbox write in the same local transaction.
 
-Một yêu cầu minh họa:
+An illustrative request:
 
 ```http
 POST /expense-reports/report-123/access-delegations
@@ -171,48 +171,48 @@ Content-Type: application/json
   "actions": ["REPORT_READ", "REPORT_COMMENT_ADD"],
   "notAfter": "2026-12-03T09:00:00Z",
   "expectedReportVersion": 18,
-  "reason": "Nhờ rà soát chứng từ trước khi gửi duyệt"
+  "reason": "Requesting document review before submission"
 }
 ```
 
-Server tự quyết định tenant, người cấp, thời điểm ghi nhận, `owner_epoch` và trạng thái ban đầu. Deadline do client đề nghị phải được kiểm tra theo policy; nó không tự có thẩm quyền.
+The server determines the tenant, grantor, recorded timestamp, `owner_epoch`, and initial state. Client-proposed deadlines must be validated against policy; they are not authoritative on their own.
 
-Nếu request đòi thêm `REPORT_APPROVE` hoặc `canRedelegate=true` mà hợp đồng không hỗ trợ, không được âm thầm mở quyền. Có thể từ chối yêu cầu vượt phạm vi để người gọi biết chính xác điều gì chưa được cấp.
+If the request asks for `REPORT_APPROVE` or `canRedelegate=true` when the contract does not support it, never silently grant extra permissions. Reject out-of-scope requests so the caller knows precisely what was not granted.
 
-### 6.1. Không dùng mass assignment cho grant
+### 6.1. Do not use mass assignment for grants
 
-Không map trực tiếp JSON vào entity có các trường như trạng thái thu hồi, người cấp, tenant, parent grant hoặc owner epoch. DTO tạo grant chỉ chứa những trường người dùng được đề nghị; server tính các trường bảo mật từ nguồn có thẩm quyền.
+Do not map JSON directly into an entity containing fields such as revocation state, grantor, tenant, parent grant, or owner epoch. Grant-creation DTOs should contain only user-proposed fields; the server derives security fields from authoritative sources.
 
-## 7. Ủy quyền tiếp không được mặc định tồn tại
+## 7. Re-delegation does not exist by default
 
-Trong phiên bản đơn giản của ví dụ, người nhận không được chia sẻ tiếp chỉ nhờ grant đã nhận. B có quyền đọc report của A không có nghĩa B có quyền tạo grant cho C.
+In the simple version of this example, the recipient cannot share further merely from receiving a grant. B having permission to read A's report does not mean B can create a grant for C.
 
-Nếu B có một nguồn thẩm quyền chia sẻ độc lập được policy công nhận, nguồn đó phải được đánh giá riêng. Không dùng quyền đọc được ủy quyền làm bằng chứng cho quyền cấp lại.
+If B holds an independent sharing authority recognized by policy, that source must be evaluated separately. Do not treat delegated read permission as proof of re-granting authority.
 
-### 7.1. Nếu hỗ trợ chuỗi ủy quyền
+### 7.1. If delegation chains are supported
 
-Một thiết kế chuỗi cần ít nhất các điều kiện:
+A chained design requires at least these conditions:
 
 ```text
-action_con là tập con của action_cha
-scope_con không rộng hơn scope_cha
-khoảng_hiệu_lực_con nằm trong khoảng được cha cho phép
-cha cho phép ủy quyền tiếp
-mọi grant tổ tiên bắt buộc vẫn hợp lệ theo hợp đồng
-chuỗi không có chu trình và không vượt độ sâu được hỗ trợ
+child_actions is a subset of parent_actions
+child_scope is no broader than parent_scope
+child_validity_window lies within parent's allowed window
+parent permits re-delegation
+all required ancestor grants remain valid per contract
+chain is acyclic and within supported depth
 ```
 
-Thu hồi cha phải có cách làm quyền con mất khả năng sử dụng theo chính sách đã chọn. Không chỉ đánh dấu cha mà để đường kiểm tra quyền con bỏ qua tổ tiên.
+Revoking a parent must disable child permissions according to the chosen policy. Do not just mark the parent revoked while child-permission checks skip ancestors.
 
-Không cho client tự trỏ `parentGrantId` vào một grant không thuộc quyền của họ hoặc đổi cha sau khi tạo để làm như có nguồn hợp lệ.
+Do not let clients point `parentGrantId` to a grant they do not control or change the parent after creation to fabricate a valid chain.
 
-Chuỗi phải giữ actor thực sự, người khởi tạo và nguồn thẩm quyền cần thiết. Đi qua nhiều người hoặc nhiều service không làm một giao dịch trở thành có hai người độc lập nếu chính sách vẫn coi cùng chủ thể chịu trách nhiệm.
+Chains must preserve the actual actor, initiator, and required authority sources. Passing through multiple people or services does not turn a single transaction into two independent people if policy still considers the same principal responsible.
 
-## 8. Danh tính thật phải được giữ khi người nhận thao tác
+## 8. Real identity must be preserved when the grantee acts
 
-Nếu B thêm nhận xét dựa trên grant của A, bản ghi phải thể hiện B là người viết. Không gán `created_by=A` chỉ vì A là chủ sở hữu hoặc người cấp.
+If B adds a comment under A's grant, the record must show B as the author. Never assign `created_by=A` merely because A is the owner or grantor.
 
-Một sự kiện có thể giữ:
+An event may preserve:
 
 ```text
 actor_subject = B
@@ -223,61 +223,61 @@ report_id = R
 tenant_id = T
 ```
 
-Với service gọi thay, có thể cần thêm service principal và chủ thể khởi tạo. Không dùng một tài khoản `system` chung làm mất toàn bộ chuỗi quy trách nhiệm.
+When a service calls on behalf of a user, the service principal and initiating principal may also be needed. Never use a generic `system` account that erases the entire accountability chain.
 
-### 8.1. Bảo vệ phân tách nhiệm vụ
+### 8.1. Protecting separation of duties
 
-Nếu một phiên bản sản phẩm cho phép người nhận sửa dữ liệu tài chính, lịch sử cần ghi chủ thể thực sự sửa và những trách nhiệm liên quan theo policy. Không giả thành chủ sở hữu để né rule maker-checker hoặc để đổ trách nhiệm sang người cấp.
+If a product version allows a grantee to edit financial data, history must record the actual editor and relevant accountability per policy. Never impersonate the owner to bypass maker–checker rules or shift liability onto the grantor.
 
-Ngược lại, việc A cấp quyền không mặc nhiên có nghĩa mọi hành động sau đó của B đều được coi là A thực hiện. Chính sách phải xác định rõ ai là chủ thể xung đột cho từng nghiệp vụ, không suy luận tùy ý chỉ từ một trường tên người sở hữu.
+Conversely, A granting access does not automatically mean every subsequent action by B is treated as executed by A. Policy must clearly define conflicting principals per business operation rather than guessing from an owner-name field.
 
-Hai tài khoản của cùng một người cũng không tự tạo hai chủ thể độc lập. Việc đối chiếu cần dựa trên danh tính chuẩn hóa hoặc quan hệ danh tính được hệ thống tin cậy.
+Two accounts belonging to the same person also do not create two independent principals. Matching must rely on canonical identities or system-trusted identity links.
 
-## 9. Kiểm tra đối tượng con, trường dữ liệu và đường truy cập phụ
+## 9. Checking child objects, fields, and secondary access paths
 
-### 9.1. Chứng từ phải thực sự thuộc report được chia sẻ
+### 9.1. Attachments must truly belong to the shared report
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```text
 GET /expense-reports/R1/attachments/A1
 ```
 
-Không đủ để kiểm tra người dùng được đọc R1 rồi tải A1 bằng ID toàn cục. Phải kiểm tra A1 thuộc R1, cùng tenant và action tải chứng từ được phép theo policy.
+Checking that the user can read R1 and then fetching A1 by global ID is insufficient. Verify that A1 belongs to R1, matches the tenant, and that the attachment download action is permitted under policy.
 
-Thay A1 bằng chứng từ của R2 không được biến quyền R1 thành quyền R2.
+Swapping A1 for an attachment from R2 must never turn R1 permissions into R2 permissions.
 
-### 9.2. Quyền đọc hồ sơ không tự mở mọi trường liên quan
+### 9.2. Reading a record does not expose every related field
 
-Một report có thể tham chiếu tài khoản nhận tiền, thông tin nhân sự hoặc dữ liệu nhà cung cấp. Quyền đọc report chỉ cho phép biểu diễn dữ liệu mà hợp đồng chia sẻ cho phép.
+A report may reference payout accounts, HR details, or vendor data. Report read access only exposes data representations permitted by the sharing contract.
 
-Không trả toàn bộ entity và các quan hệ lồng nhau rồi chỉ ẩn trường trên giao diện. Bộ lọc trường và kiểm tra dữ liệu liên quan phải ở server.
+Do not return the entire entity with nested relationships and merely hide fields in the UI. Field filtering and related-data checks must occur server-side.
 
-### 9.3. Search, export và link tải cũng cần kiểm tra
+### 9.3. Search, export, and download links must also check permissions
 
-Quyền đọc qua API chính không đủ nếu endpoint tìm kiếm, export hoặc dịch vụ ký URL tải dùng một mô hình yếu hơn.
+Checking read access on the primary API is insufficient if search endpoints, export endpoints, or URL-signing services use a weaker model.
 
-Một URL tải có thời hạn có thể cho tiếp tục truy cập đến khi hết hạn theo hợp đồng của cơ chế đó. Nếu yêu cầu thu hồi ngay, cần khả năng kiểm soát tương ứng ở đường tải; không hứa thu hồi sớm chỉ bằng việc sửa grant trong cơ sở dữ liệu nếu URL đã phát hành vẫn hoạt động độc lập.
+A time-limited download URL may allow continued access until expiration under its mechanism's contract. If immediate revocation is required, the download path itself must enforce it; do not promise early revocation solely by updating a database grant if issued URLs continue working independently.
 
-## 10. Ví dụ Java: dùng grant để thêm nhận xét
+## 10. Java example: using a grant to add a comment
 
-### 10.1. Giả định và thứ tự đồng bộ
+### 10.1. Assumptions and synchronization order
 
-Ví dụ dùng Spring transaction và dữ liệu cục bộ cho report, grant, membership, quyền cần thiết, audit và outbox.
+This example uses Spring transactions and local storage for reports, grants, memberships, required permissions, audits, and outbox.
 
-Để diễn đạt chính sách nguồn quyền còn sống:
+To enforce the live-authority policy:
 
-- Đường sử dụng lấy một guard quyết định quyền của tenant trước khi đọc snapshot quyền cục bộ.
-- Thay đổi membership hoặc quyền nguồn có giao thức khóa tương thích để không đổi dữ liệu đã được bảo vệ giữa lúc kiểm tra và commit.
-- Sau guard quyền, thao tác khóa report rồi grant theo thứ tự cố định.
-- Tạo, thu hồi grant, đổi chủ sở hữu và thay trạng thái liên quan tuân theo giao thức tương ứng.
-- Không gọi IAM hoặc dịch vụ ngoài trong khi giữ transaction này.
+- The usage path acquires a tenant authorization decision guard before reading the local permission snapshot.
+- Membership or source-permission changes use a compatible locking protocol so protected data does not change between check and commit.
+- After the decision guard, operations lock the report and then the grant in a fixed order.
+- Grant creation, revocation, ownership transfer, and related state transitions follow the corresponding protocol.
+- Never call external IAM or external services while holding this transaction.
 
-Guard có thể được thiết kế bằng khóa đọc và ghi hoặc cơ chế phiên bản phù hợp. Ví dụ không yêu cầu mọi lần đọc dữ liệu đều phải dùng cùng một kiểu khóa, nhưng một cơ chế khác phải xác định rõ điểm cấp quyền và bảo đảm nhất quán của nó.
+The guard can be designed using read/write locks or an appropriate versioning mechanism. The example does not mandate the exact same lock type for every read, but alternative mechanisms must clearly define the authorization point and guarantee consistency.
 
-### 10.2. Service minh họa
+### 10.2. Illustrative service
 
-Các repository, policy và kiểu dữ liệu cần được triển khai. Constructor injection được lược bỏ; đây không phải ứng dụng hoàn chỉnh có thể chạy độc lập.
+Repositories, policies, and types must be implemented. Constructor injection is omitted; this is not a complete runnable standalone application.
 
 ```java
 @Service
@@ -320,8 +320,8 @@ public class DelegatedReportCommentService {
 
         Instant checkedAt = databaseTime.currentInstant();
 
-        // Bao gồm đúng người nhận, tenant, đối tượng, action,
-        // thời hạn, owner epoch và quyền nguồn hiện tại của người cấp.
+        // Covers exact grantee, tenant, object, action,
+        // validity window, owner epoch, and grantor's current source authority.
         DelegationDecision decision = policy.requireDelegatedAuthority(
                 actor, report, grant,
                 BusinessAction.REPORT_COMMENT_ADD,
@@ -341,7 +341,7 @@ public class DelegatedReportCommentService {
             return previous.get().receipt();
         }
 
-        // Guard trạng thái áp dụng cho lần thêm nhận xét mới.
+        // State guard applies to the new comment insertion.
         report.requireCommentsOpen(command.expectedReportVersion());
 
         UUID commentId = UUID.randomUUID();
@@ -371,31 +371,31 @@ public class DelegatedReportCommentService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo bằng constructor. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý và các repository phải tham gia đúng transaction manager của ví dụ.
+`final` dependencies must be initialized via constructor. With typical Spring proxy-based transactions, calls must go through a managed bean and repositories must participate in the example's transaction manager.
 
-`lockForUse()` phải thật sự ràng buộc tenant, grant ID, loại đối tượng và report ID, không chỉ có tên method như vậy. Policy kiểm tra người nhận từ danh tính đã xác thực; grant ID không thay cho xác thực.
+`lockForUse()` must genuinely bind tenant, grant ID, resource type, and report ID—not merely by method name. Policy verifies the grantee from authenticated identity; the grant ID does not replace authentication.
 
-`noteCommentAdded()` cần cập nhật có điều kiện theo version, owner epoch và trạng thái cho phép, đồng thời tăng version. Nếu ghi audit hoặc outbox bắt buộc thất bại, transaction phải rollback cả comment và cập nhật report.
+`noteCommentAdded()` must conditionally update on version, owner epoch, and permitted state while incrementing the version. If writing mandatory audit or outbox fails, the transaction must roll back both the comment and the report update.
 
-### 10.3. Hợp đồng retry của ví dụ
+### 10.3. Retry contract of the example
 
-Ví dụ kiểm tra grant hiện tại trước khi trả receipt cũ. Nếu grant đã bị thu hồi hoặc hết hạn và không có quyền đọc receipt theo cơ chế khác, retry bị từ chối; một comment đã commit trước đó vẫn tồn tại, không bị thực hiện lại.
+The example checks the current grant before returning a prior receipt. If the grant was revoked or expired and no separate mechanism grants receipt-read access, retries are denied; any previously committed comment remains stored and is not re-executed.
 
-Đây là lựa chọn hợp đồng có chủ ý. Một hệ thống có thể cung cấp endpoint đọc trạng thái command với quyền riêng, nhưng không dùng idempotency key làm quyền truy cập độc lập.
+This is an intentional contract choice. A system may offer a command-status endpoint with separate permissions, without turning an idempotency key into a standalone access credential.
 
-Trong khi grant còn dùng được, cùng key và cùng nội dung trả lại receipt cũ trước guard version của lần ghi mới. Fingerprint phải ràng buộc report, grant được dùng, nội dung nhận xét và các trường quyết định ý định theo hợp đồng API.
+While the grant remains usable, the same key and content return the saved receipt before the new-write version guard. The fingerprint must bind the report, grant used, comment content, and intent-defining fields per the API contract.
 
-Đổi key có thể tạo một nhận xét mới hợp lệ. Nếu nghiệp vụ cần chống trùng theo một intent riêng, phải có ràng buộc cho intent đó; idempotency không tự nhận diện mọi nội dung giống nhau là cùng một ý định.
+Changing the key may legitimately create a new comment. If business rules require deduplication by a specific intent, add an explicit constraint for that intent; idempotency does not automatically treat identical text as the same intent.
 
-## 11. Thu hồi grant và cuộc đua với hành động đang thực hiện
+## 11. Grant revocation and races with in-flight actions
 
-### 11.1. Ai được thu hồi?
+### 11.1. Who may revoke?
 
-Có thể cho người cấp hiện còn đủ thẩm quyền, chủ sở hữu hoặc một vai trò quản trị truy cập được phép thu hồi. Quyền thu hồi cần kiểm tra trên đúng đối tượng và tenant.
+Revocation may be allowed for the grantor who still holds sufficient authority, the owner, or an authorized access-administration role. Revocation permissions must be checked on the exact object and tenant.
 
-Người nhận có thể được phép từ chối hoặc ngừng dùng grant của mình qua một action riêng. Điều đó không tạo quyền thu hồi grant của người khác.
+The grantee may be allowed to decline or stop using their own grant via a separate action. That does not grant permission to revoke someone else's grant.
 
-Một cập nhật minh họa:
+An illustrative update:
 
 ```sql
 UPDATE report_delegation
@@ -409,224 +409,224 @@ WHERE tenant_id = :tenantId
   AND lifecycle_state = 'ACTIVE';
 ```
 
-Đoạn SQL chỉ minh họa thay đổi vòng đời. Kiểm tra quyền, thứ tự khóa, audit và outbox bắt buộc vẫn phải có trong transaction phù hợp. Tham số phải được bind qua lớp truy cập dữ liệu.
+The SQL only illustrates the lifecycle transition. Permission checks, lock ordering, mandatory audits, and outbox writes must still occur in the appropriate transaction. Parameters must be bound via the data access layer.
 
-### 11.2. Chọn một điểm phân định rõ ràng
+### 11.2. Choose a clear serialization point
 
-Nếu đường thêm comment và thu hồi cùng khóa report rồi grant:
+If both comment-addition and revocation lock the report and then the grant:
 
-| Thứ tự hợp lệ | Kết quả |
+| Valid ordering | Outcome |
 | --- | --- |
-| Comment được nhận và commit trước | Comment tồn tại với bằng chứng grant hợp lệ tại gate; thu hồi chặn lần dùng mới |
-| Thu hồi commit trước | Lần thêm comment sau không được dùng grant đã thu hồi |
+| Comment is accepted and committed first | Comment exists with valid grant evidence at the gate; revocation blocks new uses |
+| Revocation commits first | Subsequent comment attempts cannot use the revoked grant |
 
-Không yêu cầu thu hồi xóa ngược những hành động đã hợp lệ, trừ khi có nghiệp vụ khác được thiết kế để xử lý chúng.
+Do not require revocation to retroactively erase already valid actions unless another business workflow is specifically designed to reverse them.
 
-Với response đọc dữ liệu đã được chấp nhận trước thu hồi, dữ liệu có thể đang trên đường truyền. Thu hồi quyền không làm người nhận quên dữ liệu đã xem hoặc tự lấy lại file đã tải.
+For read responses already accepted before revocation, data may already be in transit. Revoking permission does not make the recipient forget viewed data or recall previously downloaded files.
 
-### 11.3. Không nhầm trạng thái worker với kết quả nghiệp vụ
+### 11.3. Do not confuse worker state with business outcome
 
-Nếu một action được ủy quyền tạo tác động bên ngoài, hủy task hoặc mất lease không chứng minh hiệu ứng đã dừng. Cần command bền vững, định danh hiệu ứng, idempotency và đối soát phù hợp.
+If a delegated action triggers external side effects, cancelling a task or losing a lease does not prove the side effect stopped. Durable commands, effect identifiers, idempotency, and reconciliation are required.
 
-Một grant hết hạn sau khi command đã được nhận có thể hoặc không ảnh hưởng command theo hợp đồng đã chọn. Phải tách quyền nhận hành động mới khỏi quy trình xử lý công việc đã nhận, tránh tạo hiệu ứng lặp khi mở lại đường thực thi.
+Whether a grant expiring after command acceptance affects that command depends on the chosen contract. Separate permission to accept new actions from execution of already accepted work, avoiding duplicate side effects when retrying execution.
 
-## 12. Hết hạn, quyền nguồn thay đổi và chuyển chủ sở hữu
+## 12. Expiration, source-permission changes, and ownership transfer
 
-### 12.1. Hết hạn không phụ thuộc scheduler
+### 12.1. Expiration does not depend on a scheduler
 
-Đường sử dụng grant phải tự kiểm tra khoảng `[not_before, not_after)`. Một job nền chưa ghi nhãn `EXPIRED` không giữ quyền sống sau deadline.
+The grant usage path must check the `[not_before, not_after)` interval directly. A background job that has not yet marked `EXPIRED` must not keep access alive past the deadline.
 
-Tại đúng `not_after`, grant hết hiệu lực theo quy ước nửa mở. Thời điểm gate cần lấy từ nguồn server phù hợp sau các thời gian chờ khóa cần thiết, không dùng mốc do client gửi.
+At exactly `not_after`, the grant expires under the half-open convention. The gate timestamp must come from an appropriate server time source after any lock waits, not from a client-supplied timestamp.
 
-### 12.2. Quyền nguồn bị thu hồi
+### 12.2. Source permissions revoked
 
-Theo chính sách nguồn quyền còn sống của bài, người cấp mất thẩm quyền cần thiết thì grant không còn đủ điều kiện dùng. Có thể ghi nhận trạng thái tổng hợp sau đó, nhưng hàng rào nằm ở kiểm tra nguồn tại gate và cơ chế nhất quán đã công bố.
+Under this lesson's live-authority policy, once the grantor loses the necessary authority, the grant is no longer eligible for use. Aggregated status may be recorded asynchronously, but enforcement relies on gate-time source checks and published consistency mechanisms.
 
-Nếu nguồn quyền ở một IAM ngoài và chỉ đồng bộ định kỳ, độ trễ đó cần được nêu đúng. Cache hoặc token cũ không tự hỗ trợ thu hồi tức thời.
+If the authority source lives in an external IAM system synced periodically, state that lag accurately. Stale caches or tokens do not automatically support immediate revocation.
 
-### 12.3. Chuyển chủ sở hữu
+### 12.3. Ownership transfer
 
-Ví dụ:
+Example:
 
 ```text
-Trước chuyển: owner=A, owner_epoch=7.
-Sau chuyển:   owner=C, owner_epoch=8.
-Grant cũ G:   owner_epoch=7.
+Before transfer: owner=A, owner_epoch=7.
+After transfer:  owner=C, owner_epoch=8.
+Old grant G:     owner_epoch=7.
 ```
 
-Grant G không tự có hiệu lực dưới chủ sở hữu C. Nếu C muốn tiếp tục chia sẻ, tạo quyết định mới theo policy thay vì làm sống lại quyền cũ.
+Old grant G does not automatically remain valid under owner C. If C wants to continue sharing, issue a new decision per policy rather than reviving old permissions.
 
-Epoch tăng đơn điệu. Không đặt lại epoch khi hồ sơ quay về một chủ sở hữu cũ, vì request hoặc token cũ có thể khớp trở lại.
+Epochs increase monotonically. Never reset the epoch when a record returns to a former owner, because stale requests or tokens could match again.
 
-Chuyển sở hữu trong tenant khác với chuyển tenant. Không dùng chức năng chia sẻ để âm thầm thay `tenant_id` hoặc đưa đối tượng sang một miền quản trị khác.
+Same-tenant ownership transfer differs from tenant transfer. Never use sharing features to silently alter `tenant_id` or move an object into another administrative domain.
 
-### 12.4. Sao chép đối tượng
+### 12.4. Copying an object
 
-Bản sao có định danh và quan hệ sở hữu riêng. Không mặc định sao chép toàn bộ grant của bản gốc. Nếu sản phẩm muốn giữ một phần quyền, phải định nghĩa và kiểm tra đó như một hành động cấp quyền mới phù hợp với đối tượng đích.
+A copy has its own identity and ownership relationships. Do not copy all grants from the original by default. If the product wants to retain certain permissions, model and check that as a new grant-creation action tailored to the target object.
 
-## 13. Token tự chứa, grant lưu server và cache
+## 13. Self-contained tokens, server-stored grants, and caches
 
-### 13.1. Grant lưu ở server
+### 13.1. Server-stored grants
 
-Đường thực thi có thể tra grant hiện tại theo ID rồi kiểm tra actor, đối tượng, thời gian và nguồn quyền. Cách này hỗ trợ quyết định theo trạng thái hiện tại, nhưng vẫn cần giữ nhất quán với cache và các thay đổi đồng thời.
+The execution path can look up the current grant by ID and verify actor, object, time, and authority source. This supports decisions against current state, while still requiring consistency with caches and concurrent mutations.
 
-### 13.2. Token hoặc capability tự chứa
+### 13.2. Self-contained tokens or capabilities
 
-Nếu token có chữ ký chứa quyền truy cập, cần bảo vệ ít nhất các thành phần có ý nghĩa: tenant, đối tượng, action, người nhận nếu ràng buộc danh tính, thời hạn, owner epoch và tham chiếu grant hoặc nguồn quyền theo thiết kế.
+If a signed token carries access rights, protect at least the meaningful components: tenant, object, action, recipient (if identity-bound), expiration, owner epoch, and reference to the grant or authority source per design.
 
-Chữ ký hợp lệ không chứng minh grant chưa bị thu hồi. Nếu không kiểm tra trạng thái hoặc cơ chế thu hồi tương ứng, token có thể tiếp tục dùng đến hết hạn theo hợp đồng của nó.
+A valid signature does not prove the grant has not been revoked. Without status checks or a revocation mechanism, tokens can remain usable until expiration per their contract.
 
-Không dùng một bearer token rồi mô tả nó như quyền chỉ dành cho một người đã xác thực nếu server không thực sự đối chiếu người nhận.
+Do not use a bearer token and describe it as restricted to a single authenticated user if the server does not actually verify the recipient.
 
-### 13.3. Cache phải giữ đúng phạm vi
+### 13.3. Caches must preserve proper scope
 
-Cache quyết định chỉ theo `reportId` có thể làm quyền của B bị dùng cho C. Cache theo người và report nhưng bỏ action có thể biến quyền đọc thành quyền thêm hoặc tải dữ liệu.
+Caching decisions solely by `reportId` can let B's permission be used by C. Caching by user and report while omitting action can turn read permission into comment-add or download permission.
 
-Các phụ thuộc còn gồm grant version, owner epoch, quyền nguồn, membership, policy revision và giới hạn thời gian. Chỉ giảm TTL không bảo đảm thu hồi tức thời hoặc xử lý đúng chuyển chủ sở hữu.
+Dependencies also include grant version, owner epoch, source permissions, membership, policy revision, and time bounds. Simply shortening TTL does not guarantee immediate revocation or correct handling of ownership transfers.
 
-Nếu cache dùng cho đường nhạy cảm, cần chứng minh hợp đồng invalidation hoặc kiểm tra version. Nhãn chia sẻ trên giao diện không phải bằng chứng cuối để server thực hiện action.
+If caching is used on sensitive paths, prove the invalidation contract or version checks. Sharing badges in the UI are never final proof for the server to execute an action.
 
-## 14. Tích hợp service và tác vụ bất đồng bộ
+## 14. Service integration and asynchronous tasks
 
-Một service có quyền kỹ thuật đọc dữ liệu không được trở thành trung gian lấy mọi đối tượng theo ID mà người dùng gửi.
+A service with technical read access must never become a proxy that fetches arbitrary objects by client-supplied IDs.
 
-Ví dụ, job export được tạo từ grant phải giữ tham chiếu command, tenant, report, action, người khởi tạo và bằng chứng đã được nhận. Payload không được tự thay sang report khác mà vẫn dùng quyền rộng của worker.
+For example, an export job created from a grant must preserve the command reference, tenant, report, action, initiator, and accepted evidence. The payload must not be swapped to another report while still running under the worker's broad privileges.
 
-Cần định nghĩa riêng:
+Explicitly define:
 
-- Grant phải hợp lệ khi nhận job hay cả khi worker bắt đầu đọc dữ liệu?
-- Nếu grant hết hạn trong lúc tạo file, job tiếp tục, dừng hay chuyển trạng thái nào?
-- Khi tải file kết quả, người dùng có phải còn quyền trên report không?
-- File đã tạo được lưu và hết hạn theo cơ chế nào?
+- Must the grant be valid when accepting the job, or also when the worker starts reading data?
+- If the grant expires while generating the file, does the job continue, stop, or transition to a specific state?
+- When downloading the output file, must the user still hold permission on the report?
+- How are generated files stored and expired?
 
-Một câu “grant đã hợp lệ lúc bấm export” không tự trả lời các câu hỏi trên. Nếu yêu cầu đọc lại quyền lúc tải, đường tải phải thực sự kiểm tra; một URL độc lập còn hạn có thể không đáp ứng yêu cầu đó.
+Saying "the grant was valid when export was clicked" does not answer these questions. If re-checking permissions at download is required, the download path must enforce it; an independent unexpired URL may not satisfy that requirement.
 
-Với batch, từng report và action phải nằm trong nguồn quyền hợp lệ. Không kiểm tra grant cho phần tử đầu rồi áp dụng cho toàn bộ danh sách.
+For batches, every report and action must be covered by valid authority sources. Never check a grant for the first item and apply it to the entire list.
 
-## 15. Audit và giải thích quyết định
+## 15. Auditing and decision explainability
 
-Audit cần liên kết được:
+Audits must link:
 
-- Người cấp, người nhận và actor thực tế của từng hành động.
-- Tenant, loại đối tượng, object ID và owner epoch.
-- Grant ID, version, tập action và khoảng hiệu lực.
-- Nguồn thẩm quyền của người cấp đã dùng theo chính sách.
-- Thời điểm gate, policy revision và command ID.
-- Thay đổi trạng thái, thu hồi, hết hạn hoặc chuyển chủ sở hữu có liên quan.
+- Grantor, grantee, and actual actor for each action.
+- Tenant, resource type, object ID, and owner epoch.
+- Grant ID, version, action set, and validity window.
+- Grantor authority source used per policy.
+- Gate timestamp, policy revision, and command ID.
+- Related state changes, revocations, expirations, or ownership transfers.
 
-Không chỉ ghi “owner truy cập thành công” nếu người thực sự làm việc là delegate. Cũng không ghi token chia sẻ, access token hoặc URL chứa bí mật nguyên văn vào log.
+Do not log simply "owner accessed successfully" when the actual worker was a delegate. Also never log sharing tokens, access tokens, or URLs containing raw secrets.
 
-Nhận xét, tên người nhận và lý do chia sẻ là dữ liệu không đáng tin. Cần giới hạn đầu vào và hiển thị bằng cơ chế escaping phù hợp; quyền thêm comment không bao gồm quyền chèn nội dung thực thi trong công cụ của người duyệt.
+Comments, recipient names, and sharing reasons are untrusted data. Enforce input bounds and proper output escaping; permission to add comments does not include permission to inject executable content into a reviewer's tool.
 
-| Tín hiệu | Điều cần kiểm tra |
+| Signal | What to inspect |
 | --- | --- |
-| Dùng grant với nhiều actor không khớp | Grant ID có thể bị coi như bearer ngoài ý muốn hoặc có dò quyền |
-| Nhiều request đổi report ID nhưng giữ grant | Có thể đang thử truy cập đối tượng ngang cấp |
-| Grant cũ xuất hiện sau chuyển chủ sở hữu | Có replay hoặc đường kiểm tra bỏ owner epoch |
-| Người nhận thử cấp tiếp hoặc thêm action nhạy cảm | Có thể đang mở rộng quyền vượt hợp đồng |
-| Quyền vẫn được dùng lâu sau thu hồi | Cache, token hoặc worker có thể không tuân thủ hợp đồng thu hồi |
-| Service thực hiện trên đối tượng khác command gốc | Có thể có lỗi trung gian dùng quyền rộng |
-| Lịch sử ghi chủ sở hữu thay cho actor | Mất quy trách nhiệm và có nguy cơ vượt SoD |
+| Grant used by multiple mismatched actors | Grant ID may be inadvertently treated as a bearer token, or enumeration/probing is occurring |
+| Multiple requests changing report ID while keeping grant | Possible horizontal access probing across sibling objects |
+| Old grant appearing after ownership transfer | Replay or check path omitting `owner_epoch` |
+| Grantee attempting to re-grant or add sensitive actions | Attempted privilege escalation beyond contract |
+| Permission still usable long after revocation | Cache, token, or worker may not honor revocation contract |
+| Service acting on an object different from original command | Possible confused-deputy bug using broad privileges |
+| History records owner instead of actor | Loss of accountability and risk of bypassing SoD |
 
-Audit thành công bắt buộc cần commit cùng hiệu ứng cục bộ tương ứng. Các lần thử bị từ chối có thể cần đường ghi riêng vì transaction rollback không giữ lại bản ghi cùng transaction đó.
+Mandatory success audits must commit alongside corresponding local side effects. Denied attempts may require a separate logging path because a rolled-back transaction will not retain records written inside it.
 
-## 16. Kiểm thử tình huống tấn công logic
+## 16. Testing logic attack scenarios
 
-### 16.1. Người nhận, đối tượng và action
+### 16.1. Recipient, object, and action
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| B được chia sẻ R1 và truy cập R1 đúng action | Được phép khi thỏa các điều kiện còn lại |
-| C dùng grant ID của B | Bị từ chối dù grant có tồn tại và còn hạn |
-| B đổi R1 thành R2 cùng chủ sở hữu | Không mở rộng theo owner ID |
-| Grant tenant A dùng cho đối tượng tenant B | Không truy cập hoặc tiết lộ ngoài phạm vi |
-| Grant đọc được dùng để thêm comment hoặc duyệt | Không suy ra action chưa được cấp |
-| B tự thêm `canRedelegate` hoặc action vào body | Không thay quyền server đã quyết định |
-| B chia sẻ tiếp chỉ dựa vào grant đọc | Bị từ chối trong mô hình không cho cấp tiếp |
-| Grant trên report được dùng tải chứng từ của report khác | Bị chặn bởi quan hệ đối tượng con |
-| Report trả quan hệ lồng nhau nhạy cảm | Chỉ dữ liệu được policy cho phép được xuất ra |
+| B is shared R1 and accesses R1 with allowed action | Permitted when remaining conditions hold |
+| C uses B's grant ID | Denied even though grant exists and is unexpired |
+| B swaps R1 for R2 with the same owner | Does not expand access by `ownerId` |
+| Tenant A grant used for tenant B object | No access or disclosure out of scope |
+| Read grant used to add comments or approve | Cannot infer ungranted actions |
+| B injects `canRedelegate` or extra actions into body | Does not alter server-decided permissions |
+| B re-shares based solely on read grant | Denied in models disallowing re-delegation |
+| Grant on report used to download another report's attachment | Blocked by child-object relationship check |
+| Report exposes sensitive nested relationships | Only policy-permitted fields are returned |
 
-### 16.2. Thời gian, thu hồi và quyền nguồn
+### 16.2. Time, revocation, and source permissions
 
-Kiểm tra trước, đúng và sau `not_before`, `not_after` theo độ chính xác thực tế. Dùng abstraction thời gian điều khiển được cho logic thuần, không phụ thuộc `sleep` để chờ hết hạn.
+Test before, exactly at, and after `not_before` and `not_after` at real precision. Use a controllable time abstraction for pure logic rather than relying on `sleep` to wait for expiration.
 
-Các trường hợp cần có:
+Required cases:
 
-1. Scheduler hết hạn bị dừng nhưng grant đã qua deadline.
-2. Người cấp mất quyền nguồn theo chính sách còn sống.
-3. Người nhận bị vô hiệu membership.
-4. Grant bị thu hồi nhưng token hoặc cache cũ vẫn còn.
-5. Chủ sở hữu thay đổi rồi đổi lại, owner epoch vẫn khác grant cũ.
-6. Request bắt đầu trước hạn nhưng chờ khóa đến sau hạn.
-7. Client đổi đồng hồ hoặc gửi timestamp cũ để xin quyền.
-8. Grant được gia hạn hoặc tạo lại phải có quyết định và bằng chứng phù hợp, không tự gia hạn khi đọc.
+1. Expiry scheduler is stopped, yet the grant has passed its deadline.
+2. Grantor loses source authority under live-authority policy.
+3. Grantee's membership is disabled.
+4. Grant is revoked, yet stale tokens or caches remain.
+5. Ownership changes and changes back; `owner_epoch` still differs from the old grant.
+6. Request starts before expiration, waits for a lock until after expiration.
+7. Client alters its clock or sends an old timestamp to request access.
+8. Extending or recreating a grant requires explicit decision and evidence rather than auto-renewing on read.
 
-Với PostgreSQL, nếu gate yêu cầu thời gian mới sau chờ khóa, cần hiểu rằng `now()` và `CURRENT_TIMESTAMP` phản ánh thời điểm bắt đầu transaction. Chọn nguồn thời gian phù hợp, chẳng hạn lấy mốc mới từ `clock_timestamp()` sau các điểm chờ cần thiết, và kiểm tra đúng ngữ nghĩa đó bằng test tích hợp.
+In PostgreSQL, if the gate needs fresh time after waiting on locks, understand that `now()` and `CURRENT_TIMESTAMP` reflect transaction start time. Choose an appropriate time source—such as reading fresh time via `clock_timestamp()` after lock waits—and verify those exact semantics with integration tests.
 
-### 16.3. Concurrency và idempotency
+### 16.3. Concurrency and idempotency
 
-Dùng hai transaction độc lập cùng barrier hoặc latch để tạo lịch có chủ đích:
+Use two independent transactions with barriers or latches to force deterministic schedules:
 
 ```text
-A. Thu hồi commit trước lần thêm comment.
-   Kết quả: comment không được nhận bằng grant đã thu hồi.
+A. Revocation commits before comment addition.
+   Result: comment is not accepted using the revoked grant.
 
-B. Comment nhận và commit trước thu hồi.
-   Kết quả: comment giữ actor và bằng chứng nguồn đúng;
-   thu hồi chặn lần dùng mới, không tạo lại hoặc xóa ngầm comment cũ.
+B. Comment accepted and committed before revocation.
+   Result: comment preserves exact actor and source evidence;
+   revocation blocks new uses without recreating or silently deleting the old comment.
 
-C. Chuyển chủ sở hữu cạnh tranh với sử dụng grant cũ.
-   Kết quả: gate và owner epoch tuân theo thứ tự được bảo vệ,
-   không dùng quyền của chủ cũ trên trạng thái chủ mới trái policy.
+C. Ownership transfer races against old grant usage.
+   Result: gate and owner_epoch follow protected ordering;
+   former owner's permissions are not used on new owner's state contrary to policy.
 ```
 
-Gửi hai request cùng key và cùng nội dung khi grant còn hợp lệ để chứng minh chỉ có một comment. Cùng key nhưng đổi grant hoặc nội dung phải xung đột theo fingerprint. Sau khi hết quyền, retry phải tuân theo chính sách đọc receipt hiện tại, không biến key thành một quyền truy cập mới.
+Send two requests with the same key and content while the grant is valid to prove only one comment is created. Same key with a different grant or content must conflict by fingerprint. After losing permission, retries must follow the current receipt-read policy rather than turning the key into new access.
 
-### 16.4. Lỗi transaction và đường phụ
+### 16.4. Transaction failures and secondary paths
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Audit hoặc outbox bắt buộc lỗi | Comment, version và receipt không commit nửa vời |
-| Mất response sau commit | Không tạo thêm comment khi retry cùng ý định được nhận diện |
-| Queue message đổi report hoặc tenant | Worker không dùng quyền kỹ thuật để thực hiện trên đối tượng khác |
-| Batch trộn nhiều report | Mọi phần tử được kiểm tra bằng nguồn quyền phù hợp |
-| URL tải đã phát hành trước thu hồi | Hành vi đúng giới hạn mà cơ chế tải thực sự hỗ trợ |
-| Search hoặc export đi đường khác API đọc chính | Không mở rộng quyền ngoài grant |
-| Actor qua service bị ghi thành owner | Test audit phát hiện mất quy trách nhiệm |
-| Chuỗi ủy quyền lỗi hoặc quá sâu nếu có hỗ trợ | Không cấp quyền từ kết quả phân giải một phần |
+| Mandatory audit or outbox fails | Comment, version, and receipt do not partially commit |
+| Response lost after commit | No duplicate comment when retry with same intent is recognized |
+| Queue message alters report or tenant | Worker does not use technical privileges to act on another object |
+| Batch mixes multiple reports | Every element is checked against valid authority sources |
+| Download URL issued before revocation | Behavior matches the limits actually supported by the download mechanism |
+| Search or export follows a path distinct from primary read API | Does not widen permissions beyond the grant |
+| Actor via service recorded as owner | Audit test catches loss of accountability |
+| Broken or overly deep delegation chain (if supported) | Never grants access from partial resolution |
 
-Không chỉ kiểm tra HTTP status. Cần kiểm tra dữ liệu report, comment, grant, audit, outbox, job và quyền tải kết quả. Mock repository không chứng minh được hành vi khóa, commit hoặc khả năng thu hồi của nơi lưu file.
+Do not check only HTTP status codes. Inspect report rows, comments, grants, audits, outbox entries, jobs, and artifact download permissions. Repository mocks cannot prove locking, commit behavior, or revocation capabilities of file storage.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design pitfalls to avoid
 
-| Cách làm | Vì sao tạo lỗ hổng logic | Hướng thay thế |
+| Practice | Why it creates a logic vulnerability | Alternative |
 | --- | --- | --- |
-| Dùng grant ID như đủ quyền | Người thứ ba có thể dùng lại | Ràng buộc danh tính và kiểm tra nguồn quyền |
-| Chia sẻ một đối tượng nhưng query theo owner | Mở quyền sang mọi đối tượng của chủ sở hữu | Ràng buộc tenant, loại và ID đối tượng |
-| Có read thì tự có edit, approve hoặc delegate | Mở action ngoài quyết định | Tập action rõ ràng và policy giới hạn |
-| Ghi actor thành người cấp | Mất trách nhiệm thực tế và có thể vượt SoD | Giữ actor thật cùng nguồn ủy quyền |
-| Chỉ kiểm tra người cấp lúc tạo nhưng hứa thu hồi sống | Hợp đồng không được thực thi khi sử dụng | Kiểm tra nguồn hoặc chọn mô hình ủy quyền độc lập rõ ràng |
-| Chỉ dựa vào scheduler hết hạn | Job chậm giữ quyền quá hạn | Kiểm tra thời gian trực tiếp tại gate |
-| Đổi owner nhưng giữ grant cũ | Chủ mới kế thừa chia sẻ ngoài ý muốn | Owner epoch hoặc cơ chế vô hiệu hóa tương đương |
-| Cache theo object ID | Quyền một người hoặc một action bị dùng cho người khác | Khóa và version đủ phạm vi |
-| Thu hồi DB rồi hứa lấy lại mọi file | Dữ liệu đã tải hoặc URL độc lập có giới hạn khác | Công bố và thực thi đúng hợp đồng tải |
-| Khóa grant nhưng bỏ quyền nguồn thay đổi | Quyết định dùng dữ liệu không còn đúng theo policy sống | Giao thức nhất quán cho các phụ thuộc cần thiết |
-| Worker tin payload và có quyền rộng | Service bị dùng làm trung gian vượt quyền | Command bền vững, đối tượng ràng buộc và xác thực nguồn |
-| Chia sẻ làm đổi tenant hoặc chủ sở hữu | Trộn cấp truy cập với chuyển giao dữ liệu | Workflow riêng cho thay đổi quan hệ sở hữu |
+| Treating grant ID as sufficient authority | Third parties can reuse it | Bind identity and verify authority source |
+| Sharing one object but querying by owner | Opens access to all objects of that owner | Bind tenant, resource type, and object ID |
+| Read implies edit, approve, or delegate | Grants actions beyond the decision | Explicit action sets and policy limits |
+| Recording grantor as actor | Loses real accountability and risks bypassing SoD | Preserve real actor alongside delegation source |
+| Checking grantor only at creation while promising live revocation | Contract is not enforced at usage time | Check source at gate or clearly adopt an independent-grant model |
+| Relying solely on expiry scheduler | Lagging jobs keep permissions alive past deadline | Check time bounds directly at the gate |
+| Changing owner while keeping old grants | New owner inherits unintended shares | `owner_epoch` or equivalent invalidation mechanism |
+| Caching by object ID | One user's or action's permissions bleed to another | Sufficiently scoped cache keys and versions |
+| Revoking in DB while promising to recall all files | Downloaded data or standalone URLs have different limits | Disclose and enforce exact download contracts |
+| Locking grant while ignoring source-permission changes | Decisions rely on stale authority under live policy | Consistent protocol covering required dependencies |
+| Worker trusts payload with broad privileges | Service becomes a confused deputy | Durable commands, bound objects, and source verification |
+| Sharing alters tenant or owner | Mixes access granting with data transfer | Separate workflows for ownership changes |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế chức năng cho chủ hồ sơ chi phí chia sẻ quyền đọc và nhận xét với đồng nghiệp trong cùng tenant. Chứng từ có thể chứa dữ liệu cần bảo vệ riêng. Quyền phải hết hạn, có thể thu hồi và không tự tiếp tục sau khi hồ sơ đổi chủ sở hữu.
+Design a feature allowing an expense-report owner to share read and comment access with colleagues in the same tenant. Attachments may contain separately protected data. Access must expire, be revocable, and not carry over automatically after ownership changes.
 
-Hãy mô tả:
+Describe:
 
-1. Grant ràng buộc người cấp, người nhận, đối tượng và action như thế nào?
-2. Người cấp phải có quyền gì ngoài khả năng đọc, và nguồn quyền có phải còn sống khi sử dụng không?
-3. Cơ chế nào ngăn chia sẻ tiếp hoặc dùng grant R1 cho R2?
-4. Owner epoch, thời gian và trạng thái report được kiểm tra tại gate nào?
-5. Lần thêm comment và thu hồi grant cạnh tranh sẽ có những kết quả hợp lệ nào?
-6. Actor thật, người cấp và service làm thay được lưu ra sao để không vượt phân tách nhiệm vụ?
-7. Đường tải chứng từ và export có hợp đồng thu hồi gì, gồm giới hạn nào của URL đã phát hành?
-8. Những test nào chứng minh API chính, queue, batch và cache đều giữ đúng phạm vi ủy quyền?
+1. How the grant binds grantor, grantee, object, and actions.
+2. What permissions the grantor needs beyond read access, and whether source authority must remain live at usage time.
+3. What prevents re-delegation or using an R1 grant for R2.
+4. At which gate `owner_epoch`, time bounds, and report state are checked.
+5. What valid outcomes exist when adding a comment races against revoking the grant.
+6. How real actor, grantor, and acting-on-behalf service are stored so separation of duties is not bypassed.
+7. What revocation contract applies to attachment downloads and exports, including limitations of issued URLs.
+8. Which tests prove the primary API, queues, batches, and caches all preserve delegation boundaries.
 
-Một thiết kế đạt yêu cầu phải giải thích được ai đang làm việc, quyền đến từ đâu, được dùng trên đối tượng nào và điều gì làm quyền đó mất hiệu lực, trong khi quan hệ sở hữu và các bất biến nghiệp vụ vẫn được giữ đúng.
+A satisfactory design explains who is acting, where permission comes from, which object it applies to, and what invalidates it—while preserving ownership relationships and business invariants.

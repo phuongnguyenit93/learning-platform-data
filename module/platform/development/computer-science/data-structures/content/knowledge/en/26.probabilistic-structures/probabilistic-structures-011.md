@@ -1,52 +1,52 @@
-# Phân biệt bộ lọc xác suất với tập hợp lưu khóa chính xác
+# Distinguishing Probabilistic Filters from Exact Key-Storing Sets
 
-**Bộ lọc xác suất** (*probabilistic membership filter*) và **tập hợp lưu khóa chính xác** (*exact set*) đều có thể trả lời câu hỏi “khóa này có trong tập dữ liệu không?”, nhưng chúng đưa ra hai loại bảo đảm khác nhau. Bộ lọc xác suất tiết kiệm bộ nhớ bằng cách không lưu từng khóa; kết quả dương tính chỉ có nghĩa là khóa *có thể* tồn tại. Tập hợp chính xác lưu khóa hoặc thông tin đủ để xác nhận khóa bằng phép so sánh, nên trả lời membership chính xác. Trong hệ thống lớn, hai cấu trúc thường được kết hợp: bộ lọc loại nhanh trường hợp chắc chắn không có, còn kho chính xác xác nhận mọi trường hợp có thể có.
+A **probabilistic membership filter** and an **exact key-storing set** (*exact set*) both answer the question “is this key in the dataset?”, yet they provide two different kinds of guarantees. A probabilistic filter saves memory by not storing individual keys; a positive result only means the key *might* exist. An exact set stores keys or sufficient information to confirm keys via equality comparison, thereby answering membership exactly. In large systems, both structures are often combined: the filter quickly eliminates definitely absent cases, while the exact store confirms every possibly present case.
 
-Bài thuộc chương **Cấu trúc xác suất** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ phân biệt hợp đồng của hai cấu trúc, giải thích false positive/false negative, so sánh Bloom Filter, Cuckoo Filter và XOR Filter với hash set, cài đặt ví dụ Python, rồi phân tích cách đặt bộ lọc trước cơ sở dữ liệu mà không làm sai kết quả. Trọng tâm là nhớ rằng **bộ lọc xác suất là lớp tăng tốc; tập hợp chính xác mới là nguồn xác nhận membership** khi ứng dụng cần kết quả tuyệt đối.
+This lesson belongs to the **Probabilistic Structures** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will distinguish the contracts of both structures, explain false positives and false negatives, compare Bloom Filters, Cuckoo Filters, and XOR Filters against hash sets, implement Python examples, and analyze placing a filter in front of a database without corrupting results. The core takeaway is remembering that **a probabilistic filter is an acceleration layer; an exact set is the source of truth for membership** when the application requires absolute accuracy.
 
-## 1. Cùng một câu hỏi, hai loại câu trả lời
+## 1. Same Question, Two Kinds of Answers
 
-Giả sử một dịch vụ nhận khóa người dùng, mã sản phẩm hoặc URL và cần biết khóa đó đã tồn tại hay chưa.
+Suppose a service receives a user key, product code, or URL and needs to know whether that key already exists.
 
-Một exact set có thể trả lời:
+An exact set can answer:
 
-- Có: khóa thực sự nằm trong tập.
-- Không: khóa thực sự không nằm trong tập.
+- Yes: the key truly belongs to the set.
+- No: the key truly does not belong to the set.
 
-Bộ lọc xác suất thường trả lời:
+A probabilistic filter typically answers:
 
-- **Definitely not present:** chắc chắn không có, theo các giả định của cấu trúc.
-- **Possibly present:** có thể có; cần kiểm tra thêm nếu cần độ chính xác.
+- **Definitely not present:** definitely absent, under the structure's assumptions.
+- **Possibly present:** might exist; requires further verification if exactness is needed.
 
-Khác biệt quan trọng nằm ở câu trả lời dương tính. Exact set xác nhận khóa đã tồn tại. Bộ lọc chỉ nói rằng dấu vết của khóa phù hợp với trạng thái hiện tại của bộ lọc; một khóa khác có thể tạo ra dấu vết giống như vậy.
+The key difference lies in the positive answer. An exact set confirms the key exists. A filter only says the key's footprint matches the filter's current state; another key could produce the same footprint.
 
-## 2. Ví dụ: kiểm tra URL đã được crawl
+## 2. Example: Checking Crawled URLs
 
-Một crawler đã xử lý hàng chục triệu URL và muốn tránh tải lại URL đã gặp.
+A crawler has processed tens of millions of URLs and wants to avoid re-downloading already-seen URLs.
 
-- Hash set lưu từng URL đã xử lý. Kiểm tra chính xác nhưng cần lưu nhiều chuỗi hoặc khóa đã chuẩn hóa.
-- Bloom filter lưu một mảng bit nhỏ hơn nhiều. Nếu trả về “chắc chắn chưa thấy”, crawler có thể bỏ qua bước tra cứu kho dữ liệu. Nếu trả về “có thể đã thấy”, crawler kiểm tra kho chính xác trước khi quyết định bỏ URL.
+- A hash set stores every processed URL. Checks are exact, yet require storing many strings or normalized keys.
+- A Bloom filter stores a much smaller bit array. If it returns “definitely not seen”, the crawler can skip querying the data store. If it returns “possibly seen”, the crawler checks the exact store before deciding to skip the URL.
 
-Nếu crawler chỉ dùng Bloom filter và bỏ qua mọi URL có kết quả dương tính, false positive có thể khiến URL mới bị bỏ qua. Nếu URL mới là nội dung quan trọng, đó là lỗi nghiệp vụ.
+If the crawler relies solely on the Bloom filter and skips every URL returning positive, false positives can cause new URLs to be skipped. If a new URL holds important content, that is a business bug.
 
-## 3. Bộ lọc xác suất là approximate membership structure
+## 3. Probabilistic Filters Are Approximate Membership Structures
 
-Bộ lọc xác suất thường không lưu khóa gốc. Nó ánh xạ khóa vào một lượng trạng thái nhỏ hơn bằng hàm băm, fingerprint hoặc các bit đánh dấu.
+A probabilistic filter generally does not store original keys. It maps keys into a smaller amount of state using hash functions, fingerprints, or marker bits.
 
-Các ví dụ phổ biến:
+Common examples:
 
-- **Bloom Filter:** bật nhiều bit cho mỗi khóa.
-- **Counting Bloom Filter:** dùng bộ đếm thay cho bit để hỗ trợ xóa phần tử đã biết.
-- **Cuckoo Filter:** lưu fingerprint trong các bucket và hỗ trợ xóa fingerprint đã chèn.
-- **XOR Filter:** lưu fingerprint theo cấu trúc XOR, thường được xây dựng cho một tập tĩnh.
+- **Bloom Filter:** sets multiple bits per key.
+- **Counting Bloom Filter:** uses counters instead of bits to support deleting known elements.
+- **Cuckoo Filter:** stores fingerprints in buckets and supports deleting inserted fingerprints.
+- **XOR Filter:** stores fingerprints arranged via XOR relations, typically built for a static set.
 
-Những cấu trúc này đánh đổi độ chính xác tuyệt đối để giảm bộ nhớ hoặc tăng tốc kiểm tra. Chúng phù hợp để lọc ứng viên, không thay thế tự động một kho khóa chính xác.
+These structures trade absolute accuracy for lower memory or faster checks. They are suited for candidate screening, not automatically replacing an exact key store.
 
-## 4. Exact set lưu khóa và xác nhận bằng equality
+## 4. Exact Sets Store Keys and Confirm via Equality
 
-Một hash set lưu khóa hoặc tham chiếu tới khóa. Khi kiểm tra, cấu trúc tính hash để tìm bucket/vị trí ứng viên, sau đó dùng phép so sánh bằng để xác nhận khóa.
+A hash set stores keys or references to keys. When checking, the structure hashes to locate a candidate bucket/slot, then performs an equality check to confirm the key.
 
-Ví dụ:
+Example:
 
 ~~~python
 known_users = {
@@ -65,144 +65,144 @@ known_users.discard(b"bob")
 assert b"bob" not in known_users
 ~~~
 
-Một hash set có thể gặp **hash collision**: hai khóa khác nhau tạo cùng giá trị hash. Điều này không tự tạo false positive, vì cấu trúc tiếp tục so sánh khóa để phân biệt chúng. Va chạm có thể làm hiệu năng giảm, nhưng phép equality giữ cho kết quả membership chính xác.
+A hash set can encounter a **hash collision**: two distinct keys produce the same hash value. This does not automatically cause a false positive, because the structure still compares keys directly to distinguish them. Collisions can degrade performance, yet equality checking keeps membership results exact.
 
-## 5. False positive và false negative
+## 5. False Positives and False Negatives
 
-Với bộ lọc membership xác suất:
+For a probabilistic membership filter:
 
-| Kết quả thực | Bộ lọc trả về | Tên | Ý nghĩa |
+| Actual Truth | Filter Returns | Name | Meaning |
 | --- | --- | --- | --- |
-| Có trong tập | Có thể có | True positive | Phù hợp |
-| Không trong tập | Chắc chắn không | True negative | Phù hợp |
-| Không trong tập | Có thể có | False positive | Khóa mới bị xem là ứng viên có thể tồn tại |
-| Có trong tập | Chắc chắn không | False negative | Khóa đã thêm bị bỏ sót |
+| In set | Possibly present | True positive | Consistent |
+| Not in set | Definitely absent | True negative | Consistent |
+| Not in set | Possibly present | False positive | New key is treated as a possible candidate |
+| In set | Definitely absent | False negative | Added key is missed |
 
-Bloom Filter chuẩn chỉ thêm có tính chất **one-sided error**: có thể false positive, nhưng không false negative nếu mọi lần thêm và truy vấn dùng cùng quy tắc hash, bit không bị xóa sai và filter không bị thiếu cập nhật.
+An append-only standard Bloom Filter has **one-sided error**: false positives can occur, while false negatives never occur provided every insertion and query uses identical hash rules, no bits are wrongly cleared, and the filter misses no updates.
 
-Exact set không có hai loại lỗi xác suất này nếu khóa được chuẩn hóa nhất quán và phép hash/equality được cài đặt đúng. Nó vẫn có thể gặp lỗi chương trình, lỗi đồng bộ hoặc dữ liệu sai; đó không phải false positive do thiết kế xác suất.
+An exact set has neither of these probabilistic error types when keys are normalized consistently and hash/equality are implemented correctly. It can still suffer software bugs, sync lag, or corrupted data; those are not false positives from probabilistic design.
 
-## 6. Hash collision khác fingerprint collision
+## 6. Hash Collisions Differ from Fingerprint Collisions
 
-Hai khái niệm dễ bị nhầm:
+Two concepts often confused:
 
-- Trong hash set, hash collision chỉ đưa nhiều khóa vào cùng vùng ứng viên. Phép equality kiểm tra khóa gốc để xác nhận, nên hai khóa khác nhau vẫn phân biệt được.
-- Trong Bloom/Cuckoo/XOR filter, cấu trúc không giữ khóa gốc để xác nhận. Nếu khóa chưa có tạo ra cùng các bit/fingerprint với khóa đã có, bộ lọc có thể trả “có thể có”. Đây là false positive.
+- In a hash set, a hash collision merely puts multiple keys in the same candidate region. Equality checks the original keys to confirm, so distinct keys stay distinguishable.
+- In Bloom/Cuckoo/XOR filters, the structure retains no original keys to confirm. If an absent key produces the same bits/fingerprint as an added key, the filter may answer “possibly present”. That is a false positive.
 
-Vì vậy không thể kết luận “hash set cũng xác suất vì hash có va chạm”. Hash set dùng hash để tìm nhanh, nhưng dùng equality để quyết định membership.
+Therefore, you cannot conclude “a hash set is also probabilistic because hashes collide”. A hash set uses hashing to search quickly, yet uses equality to decide membership.
 
-## 7. Bloom Filter: bit thay cho danh sách khóa
+## 7. Bloom Filter: Bits Instead of a Key List
 
-Bloom Filter có m bit và k vị trí hash cho mỗi khóa. Khi thêm khóa x, filter bật các bit:
+A Bloom Filter has m bits and k hash positions per key. When adding key x, the filter sets the bits:
 
 \[
 bit[h_i(x)]\leftarrow 1,\quad i=1,\ldots,k.
 \]
 
-Khi kiểm tra:
+When checking:
 
-- Có bit nào bằng 0: chắc chắn khóa chưa được thêm.
-- Tất cả bit đều bằng 1: khóa có thể đã được thêm.
+- Any bit equal to 0: the key was definitely never added.
+- All bits equal to 1: the key might have been added.
 
 ~~~text
-Mảng bit:
+Bit array:
 index:  0 1 2 3 4 5 6 7 8 9
 bits:   0 1 1 0 1 0 0 1 1 0
 
-Khóa A dùng [1, 4, 7]
-Khóa B dùng [2, 4, 8]
+Key A uses [1, 4, 7]
+Key B uses [2, 4, 8]
 
-A và B cùng bật bit 4.
-Một khóa C khác cũng có thể tình cờ dùng đúng các bit đang bật.
+A and B both set bit 4.
+Another key C could coincidentally check bits that are already on.
 ~~~
 
-Filter không thể khôi phục khóa A hoặc liệt kê các khóa đã thêm. Nó chỉ giữ dấu vết membership.
+The filter cannot recover key A or list added keys. It keeps only a membership trace.
 
-## 8. Xác suất false positive và cách chọn kích thước
+## 8. False-Positive Probability and Sizing
 
-Gọi:
+Let:
 
-- m: số bit.
-- n: số lần thêm khóa (thường dùng số phần tử dự kiến để thiết kế).
-- k: số vị trí hash mỗi khóa.
+- m: number of bits.
+- n: number of key insertions (typically expected item count for design).
+- k: number of hash positions per key.
 
-Xác suất false positive gần đúng:
+Approximate false-positive probability:
 
 \[
 p\approx\left(1-e^{-kn/m}\right)^k.
 \]
 
-Với m và n cố định, số hash tối ưu gần:
+With m and n fixed, optimal hash count is roughly:
 
 \[
 k^*=\frac{m}{n}\ln 2.
 \]
 
-Nếu biết false-positive target p và số khóa dự kiến n, số bit cần thiết gần:
+Given target false-positive rate p and expected keys n, required bit count is roughly:
 
 \[
 m=-\frac{n\ln p}{(\ln 2)^2}.
 \]
 
-Ví dụ với 100.000 khóa và mục tiêu false positive 1%, cần khoảng 958.506 bit và 7 vị trí hash mỗi khóa. Đây là ước lượng theo mô hình hash phân bố đều, độc lập; hệ thống cần đo tỷ lệ thực tế và theo dõi khi số khóa vượt capacity.
+For example, 100,000 keys with a 1% false-positive target requires roughly 958,506 bits and 7 hash positions per key. This is an estimate assuming uniform, independent hashes; systems must measure observed rates and monitor when keys exceed capacity.
 
-## 9. Cuckoo Filter và XOR Filter
+## 9. Cuckoo Filters and XOR Filters
 
-**Cuckoo Filter** lưu fingerprint ngắn của khóa trong một trong hai bucket có thể chọn. Nó hỗ trợ kiểm tra và xóa fingerprint đã chèn. Vì chỉ lưu fingerprint, hai khóa có thể va chạm fingerprint và gây false positive. Nếu xóa khóa không thực sự tồn tại, fingerprint trùng của khóa khác có thể bị xóa; cần xác nhận membership hoặc tuân thủ hợp đồng API.
+**Cuckoo Filter** stores a short fingerprint of each key in one of two candidate buckets. It supports checking and deleting inserted fingerprints. Because only fingerprints are stored, two keys can collide on fingerprints and produce false positives. Deleting a key that does not truly exist may delete another key's colliding fingerprint; verify membership or follow API contracts.
 
-**XOR Filter** lưu fingerprint được tổ chức sao cho phép XOR các fingerprint trong một cấu trúc cho phép kiểm tra membership nhanh. Nó thường phù hợp với tập dữ liệu tĩnh hoặc ít thay đổi: xây filter từ tập khóa rồi dùng để kiểm tra. Khi tập thay đổi, thường cần xây lại hoặc dùng biến thể hỗ trợ cập nhật.
+**XOR Filter** stores fingerprints arranged so XORing fingerprints in a structure permits fast membership checks. It usually fits static or rarely changing datasets: build the filter from a key set, then query it. When the set changes, a rebuild or an updatable variant is usually needed.
 
-| Bộ lọc | Dấu vết lưu trữ | False positive | Xóa/cập nhật |
+| Filter | Stored Trace | False Positives | Deletion / Updates |
 | --- | --- | --- | --- |
-| Bloom | Bit array | Có | Bản chuẩn không xóa an toàn |
-| Counting Bloom | Counter array | Có | Có thể xóa nếu xác nhận phần tử đã thêm |
-| Cuckoo | Fingerprint trong bucket | Có | Hỗ trợ xóa fingerprint đã chèn; chèn có thể thất bại khi đầy |
-| XOR | Fingerprint trong cấu trúc XOR | Có | Thường xây cho tập tĩnh, cập nhật thường cần rebuild |
+| Bloom | Bit array | Yes | Standard version cannot safely delete |
+| Counting Bloom | Counter array | Yes | Can delete if added element is verified |
+| Cuckoo | Fingerprints in buckets | Yes | Supports deleting inserted fingerprints; insert can fail when full |
+| XOR | Fingerprints in XOR structure | Yes | Typically built for static sets; updates usually need rebuild |
 
-Không bộ lọc nào ở trên lưu đầy đủ khóa gốc để xác nhận chính xác như exact set.
+None of the filters above stores full original keys to confirm membership like an exact set.
 
-## 10. So sánh với tập hợp lưu khóa chính xác
+## 10. Comparison with Exact Key-Storing Sets
 
-| Tiêu chí | Bộ lọc xác suất | Exact set |
+| Criterion | Probabilistic Filter | Exact Set |
 | --- | --- | --- |
-| Lưu khóa gốc | Không | Có hoặc giữ tham chiếu tới khóa |
-| Membership | Gần đúng | Chính xác |
-| False positive | Có thể có | Không do hash collision nếu equality đúng |
-| False negative | Phụ thuộc loại filter và cách cập nhật; Bloom chỉ thêm thì không | Không do thiết kế xác suất |
-| Liệt kê khóa | Không | Có |
-| Lấy dữ liệu theo khóa | Không thể chỉ từ filter | Có thể nếu lưu key-value/index |
-| Xóa một khóa | Tùy biến thể; Bloom chuẩn không hỗ trợ | Có |
-| Bộ nhớ | Thường thấp hơn nhiều | Thường tăng theo số khóa |
-| Cấu hình | Cần chọn capacity/FPR | Không cần chọn FPR |
-| Kết quả | Có thể cần xác minh thêm | Dùng làm nguồn xác nhận |
+| Stores original keys | No | Yes, or holds references to keys |
+| Membership | Approximate | Exact |
+| False positives | Possible | Never from hash collisions if equality is correct |
+| False negatives | Depends on filter type and updates; none for append-only Bloom | Never from probabilistic design |
+| Enumerate keys | No | Yes |
+| Fetch data by key | Impossible from filter alone | Possible if storing key-value/index |
+| Delete a key | Variant-dependent; unsupported in standard Bloom | Yes |
+| Memory | Usually much lower | Usually scales with key count |
+| Configuration | Must pick capacity/FPR | No FPR to choose |
+| Result | May require extra verification | Acts as verification source |
 
-Hash set thường có O(1) kỳ vọng cho thêm, tìm và xóa; trường hợp xấu do va chạm có thể chậm hơn. Bộ lọc Bloom có O(k) cho thêm/kiểm tra và dùng m bit. So sánh bộ nhớ cần tính cả overhead thực tế của ngôn ngữ và kiểu khóa.
+Hash sets typically have expected O(1) add, lookup, and delete; worst-case collisions can slow them down. Bloom filters take O(k) for add/check and use m bits. Memory comparisons must include actual language and key-type overhead.
 
-## 11. Khi nào dùng bộ lọc, khi nào dùng exact set?
+## 11. When to Use a Filter vs. When to Use an Exact Set
 
-Chọn bộ lọc xác suất khi:
+Choose a probabilistic filter when:
 
-- Tập rất lớn và bộ nhớ là giới hạn quan trọng.
-- Chỉ cần loại nhanh trường hợp chắc chắn không có.
-- Có thể chấp nhận false positive.
-- Có kho dữ liệu chính xác để xác minh kết quả dương tính, hoặc nghiệp vụ chấp nhận quyết định gần đúng.
-- Tập dữ liệu ít thay đổi hoặc filter có biến thể cập nhật phù hợp.
+- The set is very large and memory is a critical constraint.
+- You only need fast elimination of definitely absent cases.
+- False positives are tolerable.
+- An exact data store exists to verify positive results, or business logic tolerates approximate decisions.
+- The dataset changes infrequently or the filter variant supports the required updates.
 
-Chọn exact set khi:
+Choose an exact set when:
 
-- Cần membership chính xác.
-- Cần thêm, xóa, liệt kê hoặc lấy lại khóa.
-- False positive có thể làm mất dữ liệu, bỏ giao dịch hoặc từ chối người dùng hợp lệ.
-- Số lượng khóa đủ nhỏ để lưu chính xác.
+- Exact membership is required.
+- You need to add, delete, enumerate, or retrieve keys.
+- False positives could lose data, drop transactions, or reject valid users.
+- Key count is small enough to store accurately.
 
-Trong nhiều hệ thống, lựa chọn tốt nhất là dùng cả hai thay vì buộc một cấu trúc làm mọi việc.
+In many systems, the best choice is using both together rather than forcing one structure to do everything.
 
-## 12. Mẫu kết hợp an toàn: filter trước, exact store sau
+## 12. Safe Combined Pattern: Filter First, Exact Store Second
 
-Một kiến trúc phổ biến:
+A common architecture:
 
-~~~text
-                 Kiểm tra key
+```text
+                  Check key
                       |
                       v
                 Bloom Filter
@@ -210,46 +210,46 @@ Một kiến trúc phổ biến:
        Definitely absent  Possibly present
               |                  |
               v                  v
-        Trả về không       Tra exact store
+         Return no        Query exact store
                                   |
                             +-----+-----+
                             |           |
-                           Có          Không
+                           Yes         No
                             |           |
                             v           v
-                         Trả có      Trả không
-~~~
+                        Return yes  Return no
+```
 
-Quy tắc:
+Rules:
 
-1. Nếu filter trả về chắc chắn không có, có thể bỏ qua exact store **chỉ khi filter chắc chắn đã nhận mọi khóa đang có trong exact store**.
-2. Nếu filter trả về có thể có, tra exact store để xác nhận.
-3. Không được coi kết quả dương tính của filter là bằng chứng khóa tồn tại.
+1. If the filter returns definitely absent, you may skip the exact store **only if the filter is guaranteed to have received every key present in the exact store**.
+2. If the filter returns possibly present, query the exact store to confirm.
+3. Never treat a filter's positive result as proof the key exists.
 
-Khi các giả định đồng bộ được giữ, kết quả cuối cùng vẫn chính xác; Bloom Filter chỉ giảm số lần đọc exact store.
+When synchronization assumptions hold, the final answer remains exact; the Bloom Filter merely reduces exact-store reads.
 
-## 13. Điều kiện đồng bộ: filter phải là superset của exact store
+## 13. Synchronization Condition: Filter Must Be a Superset of the Exact Store
 
-Gọi E là tập khóa trong kho chính xác và F là tập khóa mà Bloom Filter đã nhận. Để dùng kết quả âm tính làm lý do bỏ qua kho chính xác, cần:
+Let E be the set of keys in the exact store and F be the set of keys added to the Bloom Filter. To use negative answers as a reason to skip the exact store, we need:
 
 \[
 E\subseteq F.
 \]
 
-Nghĩa là mọi khóa đang có trong exact store đều đã được thêm vào filter. Filter có thể chứa thêm khóa đã bị xóa khỏi exact store; điều đó chỉ tạo false positive, rồi exact store sẽ trả lời không.
+That is, every key currently in the exact store has already been added to the filter. The filter may contain extra keys later deleted from the exact store; those merely cause false positives, which the exact store answers with no.
 
-Nguy hiểm nhất là một khóa đã commit vào exact store nhưng chưa được thêm vào filter. Filter có thể trả “chắc chắn không”, khiến hệ thống bỏ qua exact store và trả sai.
+The gravest danger is a key committed to the exact store that has not yet been added to the filter. The filter may return “definitely absent”, causing the system to skip the exact store and answer wrongly.
 
-Các cách giữ điều kiện này:
+Ways to preserve this condition:
 
-- Thêm khóa vào filter trước khi công bố/commit khóa trong exact store; nếu bước sau thất bại, filter chỉ có dấu vết thừa, tạo false positive.
-- Dùng transaction/outbox để cập nhật filter bền vững và xử lý retry.
-- Theo dõi watermark/version; nếu filter chưa theo kịp nguồn dữ liệu, bỏ qua filter và tra exact store trực tiếp.
-- Khi khởi động hoặc phục hồi, rebuild filter từ snapshot chính xác trước khi cho phép dùng kết quả âm tính.
+- Add keys to the filter before publishing/committing them in the exact store; if the latter fails, extra bits in the filter only create false positives.
+- Use transactions/outbox patterns to update the filter durably and handle retries.
+- Track watermarks/versions; if the filter lags behind the data source, bypass the filter and query the exact store directly.
+- On startup or recovery, rebuild the filter from an exact snapshot before allowing negative answers to skip lookups.
 
-## 14. Cài đặt Bloom Filter đơn giản bằng Python
+## 14. Simple Bloom Filter Implementation in Python
 
-Ví dụ nhận khóa kiểu bytes. Mỗi vị trí dùng BLAKE2b với tiền tố chỉ số hash. Lớp này chỉ có add và might_contain; không có remove.
+The example accepts `bytes` keys. Each position uses BLAKE2b prefixed by the hash index. This class provides only `add` and `might_contain`, with no `remove`.
 
 ~~~python
 import hashlib
@@ -259,9 +259,9 @@ import math
 class BloomFilter:
     def __init__(self, expected_items, false_positive_rate):
         if expected_items <= 0:
-            raise ValueError("expected_items phải > 0")
+            raise ValueError("expected_items must be > 0")
         if not 0 < false_positive_rate < 1:
-            raise ValueError("false_positive_rate phải trong (0, 1)")
+            raise ValueError("false_positive_rate must be in (0, 1)")
 
         self.m = max(
             1,
@@ -278,7 +278,7 @@ class BloomFilter:
 
     def _positions(self, key):
         if not isinstance(key, bytes):
-            raise TypeError("key phải là bytes")
+            raise TypeError("key must be bytes")
 
         for i in range(self.k):
             digest = hashlib.blake2b(
@@ -307,15 +307,15 @@ bloom.add(b"user:200")
 assert bloom.might_contain(b"user:100")
 assert bloom.might_contain(b"user:200")
 
-# Kết quả có thể True hoặc False; True chưa xác nhận khóa tồn tại.
+# Result may be True or False; True does not confirm key exists.
 candidate = bloom.might_contain(b"user:300")
 ~~~
 
-Trong ví dụ, BLAKE2b được gọi k lần cho dễ đọc. Một triển khai tối ưu có thể dùng double hashing để tạo nhiều vị trí từ hai hash nền. Dù dùng cách nào, add và query phải dùng cùng một quy tắc.
+In this example, BLAKE2b is invoked k times for readability. An optimized implementation can use double hashing to generate multiple positions from two base hashes. Either way, `add` and `query` must share the exact same rule.
 
-## 15. Exact set và pipeline xác minh
+## 15. Exact Set and Verification Pipeline
 
-Exact set giữ khóa thật và dùng equality để xác nhận:
+An exact set retains true keys and verifies via equality:
 
 ~~~python
 class ExactKeySet:
@@ -342,15 +342,15 @@ exact.remove(b"user:200")
 assert not exact.contains(b"user:200")
 ~~~
 
-Kết hợp bộ lọc với exact set:
+Combining the filter with an exact set:
 
 ~~~python
 def contains_exact(key, bloom, exact_store):
-    # Chỉ được tin kết quả âm khi Bloom là superset của exact_store.
+    # Trust negatives only when Bloom is a superset of exact_store.
     if not bloom.might_contain(key):
         return False
 
-    # Dương tính chỉ là ứng viên; exact store quyết định kết quả.
+    # Positives are merely candidates; exact store decides the result.
     return exact_store.contains(key)
 
 
@@ -358,8 +358,8 @@ exact = ExactKeySet()
 bloom = BloomFilter(1000, 0.01)
 
 def add_key(key):
-    # Đưa dấu vết vào filter trước. Nếu exact add thất bại,
-    # filter thừa bit chỉ làm tăng false positive.
+    # Add trace to filter first. If exact add fails,
+    # extra bits in the filter only increase false positives.
     bloom.add(key)
     exact.add(key)
 
@@ -369,13 +369,13 @@ assert contains_exact(b"account:42", bloom, exact)
 assert not contains_exact(b"account:99", bloom, exact)
 ~~~
 
-Đây là mô hình đơn giản trong một tiến trình. Hệ thống phân tán cần bảo đảm thứ tự ghi, tính bền vững, retry và phục hồi filter; nếu không xác nhận được filter đã theo kịp exact store, hãy tra exact store trực tiếp.
+This is a simple single-process model. Distributed systems must ensure write ordering, durability, retries, and filter recovery; whenever it is uncertain that the filter has caught up to the exact store, query the exact store directly.
 
-## 16. Chuẩn hóa khóa phải giống nhau ở cả hai cấu trúc
+## 16. Key Normalization Must Match Across Both Structures
 
-Giả sử ứng dụng coi email không phân biệt chữ hoa/chữ thường. Khi đó hai dạng Alice@example.com và alice@example.com có thể được xem là cùng một khóa. Bộ lọc và exact set phải dùng cùng quy tắc canonicalization trước khi hash hoặc so sánh.
+Suppose an application treats emails case-insensitively. Then `Alice@example.com` and `alice@example.com` represent the same key. Both the filter and the exact set must apply the same canonicalization rule before hashing or comparing.
 
-Ví dụ:
+Example:
 
 ~~~python
 def canonical_email(value):
@@ -387,89 +387,89 @@ bloom.add(key)
 exact.add(key)
 ~~~
 
-Không áp dụng casefold hoặc trim nếu nghiệp vụ coi các chuỗi đó khác nhau. Với dữ liệu Unicode, cần quy định thêm chuẩn hóa Unicode (ví dụ NFC) nếu các biểu diễn code point khác nhau phải được coi là cùng một khóa.
+Do not apply `casefold` or `strip` if business logic treats those strings as distinct. For Unicode data, also specify Unicode normalization (e.g., NFC) if differing code point sequences must represent the same key.
 
-Nếu Bloom nhận byte thô còn exact set nhận chuỗi đã chuẩn hóa, một khóa đã tồn tại có thể tạo hash khác và filter trả âm tính. Đây là lỗi tích hợp, không phải xác suất false negative vốn có của Bloom Filter.
+If Bloom receives raw bytes while the exact set receives normalized strings, an existing key can hash differently and the filter can return negative. That is an integration bug, not an inherent false-negative probability of Bloom Filters.
 
-## 17. Hash set chính xác vẫn có giới hạn hiệu năng
+## 17. Exact Hash Sets Still Have Performance Limits
 
-Exact set chính xác về kết quả, nhưng không có nghĩa mọi thao tác luôn O(1):
+An exact set is accurate in results, yet not every operation is guaranteed O(1):
 
-- Hash set thường có O(1) kỳ vọng cho thêm, tìm và xóa.
-- Va chạm hash nhiều có thể làm thao tác chậm hơn.
-- Bộ nhớ lưu khóa và metadata có thể lớn hơn dữ liệu bit của Bloom nhiều lần.
-- Nếu cần thứ tự sắp xếp, range query hoặc prefix lookup, có thể cần ordered set, B-tree hoặc trie thay vì hash set.
+- Hash sets typically offer expected O(1) for add, lookup, and delete.
+- Heavy hash collisions can slow operations down.
+- Memory storing keys and metadata can be many times larger than Bloom bit data.
+- If sorted order, range queries, or prefix lookups are needed, ordered sets, B-trees, or tries may be needed instead of hash sets.
 
-Độ chính xác là thuộc tính ngữ nghĩa; Big-O là thuộc tính hiệu năng. Không nên đánh đồng “chính xác” với “luôn nhanh” hoặc “xác suất” với “luôn chậm”.
+Exactness is a semantic property; Big-O is a performance property. Never equate “exact” with “always fast” or “probabilistic” with “always slow”.
 
-## 18. Bảng quyết định theo workload
+## 18. Workload Decision Table
 
-| Workload | Lựa chọn phù hợp |
+| Workload | Suitable Choice |
 | --- | --- |
-| Tập nhỏ, cần membership chính xác và xóa thường xuyên | Exact hash set |
-| Tập rất lớn, chủ yếu thêm và cần lọc âm tính nhanh | Bloom Filter |
-| Tập lớn, cần xóa phần tử đã biết và chấp nhận fingerprint | Cuckoo Filter hoặc Counting Bloom Filter |
-| Tập tĩnh, kiểm tra membership nhiều, muốn fingerprint gọn | XOR Filter |
-| Cần liệt kê khóa hoặc lấy value theo key | Exact set/map hoặc database |
-| False positive có thể chấp nhận nhưng false negative không thể chấp nhận | Bloom Filter chỉ thêm, đồng bộ đầy đủ |
-| Dương tính phải được xác nhận trước hành động quan trọng | Filter + exact store |
+| Small set, exact membership and frequent deletion | Exact hash set |
+| Very large set, mostly append, fast negative filtering | Bloom Filter |
+| Large set, deleting known elements, fingerprints acceptable | Cuckoo Filter or Counting Bloom Filter |
+| Static set, heavy membership queries, compact fingerprints | XOR Filter |
+| Need to enumerate keys or fetch values by key | Exact set/map or database |
+| False positives tolerable, false negatives unacceptable | Append-only Bloom Filter, fully synchronized |
+| Positives must be confirmed before critical actions | Filter + exact store |
 
-Ví dụ: bộ lọc trước SSTable giúp tránh đọc file khi chắc chắn khóa không có; khi filter trả dương tính, hệ thống vẫn đọc index/block thật để xác nhận. Trong hệ thống thanh toán hoặc quyền truy cập, không dùng một kết quả dương tính xác suất làm bằng chứng duy nhất để cấp quyền hoặc ghi nhận giao dịch.
+Example: a filter ahead of an SSTable avoids reading files when a key is definitely absent; when the filter returns positive, the system reads the real index/block to confirm. In payment or access-control systems, never use a probabilistic positive result as sole proof to grant access or record a transaction.
 
-## 19. Lỗi thường gặp và cách kiểm tra
+## 19. Common Mistakes and Testing
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Coi “possibly present” là “definitely present” | False positive thành lỗi nghiệp vụ | Xác minh bằng exact store |
-| Nghĩ hash collision trong hash set tạo false positive | Hiểu sai semantics của hash set | Nhớ rằng equality phân biệt khóa |
-| Tin kết quả âm khi filter bị thiếu cập nhật | Bỏ sót khóa có trong kho chính xác | Duy trì E là tập con của F hoặc bypass filter |
-| Dùng cách chuẩn hóa khác nhau | Cùng khóa có hash khác giữa filter và exact set | Dùng một hàm canonicalization chung |
-| Dùng Bloom chuẩn rồi clear bit để xóa | Tạo false negative cho khóa khác | Rebuild hoặc chọn filter hỗ trợ xóa |
-| Vượt capacity dự kiến | False-positive rate tăng | Theo dõi tải và mở rộng/rebuild |
-| Dùng filter để liệt kê khóa | Không thể khôi phục khóa gốc | Dùng exact store |
-| Cho rằng exact set luôn O(1) worst case | Ước lượng hiệu năng sai | Phân biệt expected và worst case |
-| Coi Counting/Cuckoo Filter là chính xác | Va chạm counter/fingerprint vẫn có thể gây sai | Xác nhận thao tác xóa và kết quả dương tính |
-| Không kiểm tra độ trễ đồng bộ | Filter có thể trả âm cho khóa mới | Dùng watermark, outbox hoặc fallback |
+| Treating “possibly present” as “definitely present” | False positives become business bugs | Verify with an exact store |
+| Thinking hash collisions in a hash set cause false positives | Misunderstanding hash set semantics | Remember equality distinguishes keys |
+| Trusting negatives when filter misses updates | Skips keys present in exact store | Maintain `E ⊆ F` or bypass filter |
+| Using different normalization rules | Same key hashes differently across filter and set | Share one canonicalization function |
+| Clearing bits on standard Bloom to delete | Creates false negatives for other keys | Rebuild or pick a deletion-capable filter |
+| Exceeding designed capacity | False-positive rate rises | Monitor load and expand/rebuild |
+| Using a filter to enumerate keys | Cannot recover original keys | Use exact store |
+| Assuming exact sets are O(1) worst-case | Wrong performance estimates | Distinguish expected vs. worst-case |
+| Treating Counting/Cuckoo Filters as exact | Counter/fingerprint collisions can still err | Verify deletions and positive results |
+| Ignoring synchronization lag | Filter can return negative for recent keys | Use watermarks, outbox, or fallback |
 
-Các kiểm thử quan trọng:
+Key tests to run:
 
-- Mọi khóa trong exact store đều phải cho filter kết quả dương tính.
-- Khóa không có có thể cho false positive; pipeline vẫn phải trả kết quả chính xác sau bước xác minh.
-- Xóa khóa khỏi exact store nhưng để dấu vết trong Bloom chỉ được tạo thêm false positive, không được làm hỏng khóa khác.
-- Mô phỏng lỗi cập nhật filter và xác nhận read path chuyển sang exact lookup.
-- Kiểm tra cùng một khóa qua mọi đường canonicalization.
+- Every key in the exact store must test positive in the filter.
+- Absent keys may produce false positives; the pipeline must still return exact results after verification.
+- Deleting a key from the exact store while leaving its trace in Bloom may only add false positives, never break other keys.
+- Simulate filter update lag/failure and verify the read path falls back to exact lookup.
+- Verify the same key across all canonicalization paths.
 
-## 20. Quy trình lựa chọn và câu hỏi tự kiểm tra
+## 20. Selection Process and Self-Check Questions
 
-Trước khi chọn cấu trúc membership:
+Before picking a membership structure:
 
-1. **Xác định hợp đồng kết quả:** cần chính xác tuyệt đối hay chấp nhận false positive?
-2. **Xác định loại lỗi được phép:** false positive có thể xử lý bằng lookup bổ sung không; false negative có được phép không?
-3. **Xác định thao tác:** chỉ add/query hay cần delete, enumerate và retrieve value?
-4. **Ước lượng quy mô:** số khóa, kích thước khóa, bộ nhớ và false-positive target.
-5. **Chọn bộ lọc:** Bloom cho add/query; Cuckoo hoặc Counting Bloom nếu cần xóa; XOR cho tập tĩnh phù hợp.
-6. **Chọn exact store:** hash set, ordered set, trie hoặc database theo nhu cầu truy xuất.
-7. **Thiết kế đường đọc:** filter âm chỉ được bỏ qua exact lookup khi filter là superset của dữ liệu chính xác; filter dương phải xác minh nếu cần kết quả exact.
-8. **Thiết kế đường ghi:** bảo đảm cập nhật filter không bị tụt sau exact store; dùng transaction/outbox, watermark hoặc fallback.
-9. **Chuẩn hóa khóa:** cùng encoding và canonicalization ở mọi đường thêm/tra cứu.
-10. **Đo thực tế:** theo dõi false-positive rate, số lần exact lookup được tránh, bộ nhớ và độ trễ.
+1. **Define result contract:** is absolute accuracy required, or are false positives acceptable?
+2. **Define allowable errors:** can false positives be resolved by an extra lookup; are false negatives permitted?
+3. **Define operations:** add/query only, or also delete, enumerate, and retrieve values?
+4. **Estimate scale:** key count, key size, memory, and false-positive target.
+5. **Select filter:** Bloom for add/query; Cuckoo or Counting Bloom if deletion is needed; XOR for suitable static sets.
+6. **Select exact store:** hash set, ordered set, trie, or database based on access patterns.
+7. **Design read path:** negative filter skips exact lookup only when the filter is a superset of exact data; positive filter verifies when exactness is required.
+8. **Design write path:** ensure filter updates never lag behind the exact store; use transactions/outbox, watermarks, or fallback.
+9. **Normalize keys:** apply identical encoding and canonicalization on every insert/lookup path.
+10. **Measure in practice:** track false-positive rate, avoided exact lookups, memory, and latency.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Bộ lọc xác suất trả về hai loại kết quả nào?
-2. Vì sao kết quả dương tính của Bloom Filter chưa chứng minh khóa tồn tại?
-3. Exact hash set dùng equality để xử lý hash collision như thế nào?
-4. False positive và false negative khác nhau ra sao?
-5. Vì sao Bloom Filter chỉ thêm không có false negative nếu cập nhật đúng?
-6. Cuckoo Filter lưu fingerprint ở đâu và hỗ trợ xóa bằng cách nào?
-7. XOR Filter thường phù hợp với tập dữ liệu nào?
-8. Vì sao bộ lọc xác suất không thể liệt kê các khóa gốc?
-9. Khi nào một hash set là lựa chọn đơn giản và đúng đắn hơn Bloom Filter?
-10. Điều kiện E là tập con của F có ý nghĩa gì trong pipeline filter + exact store?
-11. Vì sao filter bị thiếu cập nhật nguy hiểm hơn filter có dấu vết thừa?
-12. Làm thế nào false positive chỉ làm tăng số lần đọc exact store mà không làm sai kết quả cuối?
-13. Vì sao hai cấu trúc phải dùng cùng quy tắc canonicalization?
-14. Khi nào nên bypass filter và tra exact store trực tiếp?
-15. Nếu cần vừa tiết kiệm bộ nhớ vừa trả membership chính xác, có thể kết hợp những cấu trúc nào?
+1. What two types of results does a probabilistic filter return?
+2. Why does a positive Bloom Filter result not prove a key exists?
+3. How does an exact hash set use equality to handle hash collisions?
+4. How do false positives differ from false negatives?
+5. Why does an append-only Bloom Filter have no false negatives when updated properly?
+6. Where does a Cuckoo Filter store fingerprints and how does it support deletion?
+7. What kind of dataset does an XOR Filter typically suit?
+8. Why cannot probabilistic filters enumerate original keys?
+9. When is a hash set a simpler and better choice than a Bloom Filter?
+10. What does the condition `E ⊆ F` mean in a filter + exact store pipeline?
+11. Why is a filter missing updates more dangerous than a filter with stale extra traces?
+12. How do false positives only increase exact-store reads without corrupting final output?
+13. Why must both structures share identical canonicalization rules?
+14. When should you bypass the filter and query the exact store directly?
+15. If you need both memory savings and exact membership answers, which structures can be combined?
 
-**Ghi nhớ:** bộ lọc xác suất lưu dấu vết nhỏ của khóa và có thể trả false positive; exact set lưu khóa và xác nhận bằng equality. Hash collision trong hash set không làm kết quả sai vì khóa gốc vẫn được so sánh. Một pipeline an toàn dùng filter để bỏ qua những khóa chắc chắn không có, rồi xác minh mọi kết quả có thể có bằng exact store. Điều kiện quan trọng là mọi khóa trong exact store phải đã được đưa vào filter; khi không chắc điều đó, hãy bỏ qua filter và tra nguồn chính xác.
+**Summary:** probabilistic filters store compact footprints of keys and can return false positives; exact sets store keys and confirm via equality. Hash collisions in a hash set do not corrupt results because original keys are compared. A safe pipeline uses the filter to skip definitely absent keys, then verifies every possibly present result against the exact store. The critical condition is that every key in the exact store must already be in the filter; whenever uncertain, bypass the filter and query the authoritative source.

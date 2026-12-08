@@ -1,46 +1,46 @@
-# API bất đồng bộ, polling và kiểm tra trạng thái tài nguyên với Alibaba Cloud Java SDK/OpenAPI
+# Asynchronous APIs, Polling, and Checking Resource Status with Alibaba Cloud Java SDK/OpenAPI
 
-> **Chương:** SDK và OpenAPI cho Java
+> **Chapter:** SDK and OpenAPI for Java
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh:** Xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu đến ACK, container, serverless và tích hợp sự kiện; thực hành an toàn, mở rộng, giám sát và kiểm soát chi phí.
+> **Context:** Building and operating applications on Alibaba Cloud—from accounts/RAM, VPC, ECS, OSS, and databases to ACK, containers, serverless, and event integration—while practicing security, scalability, monitoring, and cost control.
 
-Một nền tảng học trực tuyến dùng Spring Boot trên ACK để điều phối các ECS workers tạo báo cáo hoặc xử lý video lưu trên OSS. Ứng dụng gọi ECS OpenAPI `RunInstances`, được trả `InstanceId` nhưng ngay sau đó truy vấn có thể không thấy máy hoặc thấy `Pending`. Thậm chí máy đã `Running` nhưng cloud-init chưa cài xong Java worker. Nếu ứng dụng coi một HTTP 200 hoặc một `CompletableFuture` đã hoàn tất là “tài nguyên đã sẵn sàng”, nó có thể tạo workflow lỗi hoặc mất phí do retry tạo máy.
+An online learning platform uses Spring Boot on ACK to orchestrate ECS workers that generate reports or transcode videos stored in OSS. The application calls ECS OpenAPI `RunInstances`, receives an `InstanceId`, yet an immediate follow-up query may find no instance or see `Pending`. Even after the VM reports `Running`, cloud-init may still be installing the Java worker. Treating an HTTP 200 or a completed `CompletableFuture` as "the resource is ready" leads to broken workflows or extra costs from duplicate creation retries.
 
-Bài này xây dựng một quy trình đúng: **submit → persist correlation IDs → observe resource/task status → deadline/backoff → success/failure/reconcile → next workflow step**, với Alibaba Cloud Java SDK V2, ECS, Function Compute, CloudMonitor/EventBridge, RDS và Spring Boot. Các request tạo tài nguyên có **thể phát sinh phí**; ví dụ lab sử dụng dry-run, read-only hoặc mô phỏng nếu chưa được cấp phép.
+This lesson builds a sound workflow: **submit → persist correlation IDs → observe resource/task status → deadline/backoff → success/failure/reconcile → next workflow step**, using Alibaba Cloud Java SDK V2, ECS, Function Compute, CloudMonitor/EventBridge, RDS, and Spring Boot. Requests that create resources **may incur charges**; lab exercises use dry-run, read-only calls, or mocks unless specifically authorized.
 
-**Mốc tài liệu: 29/11/2026.** Các IP, Region, deadlines, ngưỡng và IDs trong ví dụ là giả định. APIs, status names, SDK package và mã lỗi phải đối chiếu đúng phiên bản dịch vụ.
+**Documentation baseline: 29/11/2026.** IP addresses, Regions, deadlines, thresholds, and IDs in examples are hypothetical. APIs, status names, SDK packages, and error codes must be verified against the exact service version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, học viên có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Java Async SDK I/O**, **Alibaba Cloud OpenAPI control-plane bất đồng bộ** và **Function Compute async invocation**.
-2. Giải thích vai trò `HTTP 200/202`, `RequestId`, `TaskId`, `InvocationId`, `ResourceId`, `ClientToken`.
-3. Mô tả ECS `RunInstances` trả ID trước khi instance `Running` và ảnh hưởng **eventual consistency**.
-4. Dùng SDK for Java V2 và Java Async SDK V2 đúng family/builder/credentials/endpoint.
-5. Gọi `DescribeInstanceStatus`, `DescribeInstances` hoặc đúng status API của tài nguyên để kiểm tra.
-6. Viết waiter có deadline, exponential backoff, jitter, cancellation và terminal predicates.
-7. Phân biệt retry **submission** với retry **status reads** và bảo đảm idempotency bằng `ClientToken`.
-8. Xử lý 404 tạm, AccessDenied, IncorrectInstanceStatus, throttling, resource deletion, quota exhausted.
-9. Không block request thread đến khi cloud job dài hàng phút hoàn tất; thiết kế Spring Boot operation API trả `202`.
-10. Lưu operation states trong RDS để phục hồi sau JVM/ACK restart.
-11. Chọn polling, CloudMonitor/EventBridge status event hoặc hybrid event + reconciliation.
-12. Phân loại success kỹ thuật và **readiness nghiệp vụ**, ví dụ ECS Running khác app health UP.
-13. Giới hạn số pollers, QPS, retries, budget và tránh thundering herd.
-14. Bảo vệ RAM credentials, STS refresh, tenant isolation, network và secrets.
-15. Áp dụng pattern tương tự cho ECS image/snapshot, Function Compute stateful invocations, RDS/ACK tasks.
-16. Thực hành các kịch bản success, eventual-not-found, terminal failure, timeout, duplicate submit và cost safety.
+1. Distinguish **Java Async SDK I/O**, **asynchronous Alibaba Cloud control-plane OpenAPIs**, and **Function Compute async invocations**.
+2. Explain the roles of `HTTP 200/202`, `RequestId`, `TaskId`, `InvocationId`, `ResourceId`, and `ClientToken`.
+3. Explain why ECS `RunInstances` returns IDs before instances become `Running` and the impact of **eventual consistency**.
+4. Use SDK for Java V2 and Java Async SDK V2 with the right SDK family, builders, credentials, and endpoints.
+5. Call `DescribeInstanceStatus`, `DescribeInstances`, or the proper resource status API to verify state.
+6. Implement a waiter with deadlines, exponential backoff, jitter, cancellation, and terminal predicates.
+7. Distinguish **submission** retries from **status read** retries and enforce idempotency with `ClientToken`.
+8. Handle temporary 404s, `AccessDenied`, `IncorrectInstanceStatus`, throttling, unexpected deletion, and exhausted quotas.
+9. Avoid blocking HTTP request threads for multi-minute cloud jobs; design a Spring Boot operation API returning `202`.
+10. Persist operation state in RDS to recover across JVM/ACK restarts.
+11. Choose among polling, CloudMonitor/EventBridge status events, or hybrid event + reconciliation architectures.
+12. Separate technical call success from **business readiness** (e.g., ECS `Running` differs from application health `UP`).
+13. Bound pollers, QPS, retries, and budgets while preventing thundering herds.
+14. Protect RAM credentials, STS refreshes, tenant isolation, network endpoints, and secrets.
+15. Apply similar patterns to ECS images/snapshots, Function Compute stateful invocations, and RDS/ACK tasks.
+16. Practice scenarios for success, eventual-not-found, terminal failures, timeouts, duplicate submits, and cost safety.
 
-## 2. Ba khái niệm bất đồng bộ không được trộn lẫn
+## 2. Three Asynchronous Concepts That Must Not Be Confused
 
-| Loại | Cơ chế | Hoàn tất khi nào? | Không có nghĩa |
+| Category | Mechanism | When does it complete? | What it does NOT mean |
 |---|---|---|---|
-| **Java async I/O** | `AsyncClient.describeInstances(req)` trả `CompletableFuture<Response>` | OpenAPI call nhận response/exception | Resource đã hoàn thành thay đổi |
-| **Cloud resource async** | ECS `RunInstances`, `CreateImage`… | Resource đã chuyển trạng thái mong muốn | Ứng dụng bên trong đã deploy/ready |
-| **Service async execution** | Function Compute async invocation trả accepted | Invocation đã chạy xong hoặc failed | HTTP 202 là business success |
-| **Business workflow async** | API của app trả operation ID rồi xử lý dài | Toàn bộ điều kiện nghiệp vụ đạt | Chỉ cần giữ state trong JVM |
+| **Java async I/O** | `AsyncClient.describeInstances(req)` returning `CompletableFuture<Response>` | OpenAPI call receives response or exception | That the resource finished its state transition |
+| **Cloud resource async** | ECS `RunInstances`, `CreateImage`, etc. | Resource reaches target cloud state | That software inside is deployed and ready |
+| **Service async execution** | Function Compute async invocation returns accepted | Invocation execution finishes or fails | That HTTP 202 guarantees business success |
+| **Business workflow async** | App API returns operation ID then runs long tasks | All business conditions pass | That state can stay only inside JVM RAM |
 
 ```mermaid
 sequenceDiagram
@@ -63,23 +63,23 @@ sequenceDiagram
     J-->>U: GET operation = SUCCEEDED
 ```
 
-Đây là **timeline minh họa**, không phải cam kết thời gian. Resource vừa được trả ID có thể chưa tồn tại trong read replica; sau `Running` worker còn cần cài dependency/đăng ký service.
+This is an **illustrative timeline**, not a timing guarantee. Newly returned IDs may not yet be visible on read replicas; even after `Running`, workers may still be installing dependencies or registering services.
 
-### 2.1. Future, requestId, resourceId và invocationId
+### 2.1. Future, `requestId`, `resourceId`, and `invocationId`
 
-- `CompletableFuture`: object trong RAM của process Java. Restart JVM làm mất future nhưng **không hủy cloud job**.
-- `RequestId`: correlation phục vụ support/tracing một OpenAPI invocation; **không có universal API** `GetStatusByRequestId`.
-- `ResourceId` (`InstanceId`, `ImageId`, `SnapshotId`): dùng cho `Describe…` theo product/Region.
-- `ClientToken`: token ứng dụng dùng để retry **cùng một logical mutating request**, không phải secret đăng nhập.
-- `InvocationId`: ID của Function Compute stateful async invocation khi mode đó đã bật.
-- `operationId`: ID do ứng dụng cấp để khách hàng xem kết quả workflow, **không** đồng nhất với ID cloud.
-- `traceId`: quan sát request xuyên gateway/app/SDK/event; không thay business ID.
+- `CompletableFuture`: an in-memory Java process object. Restarting the JVM destroys the future **without canceling the cloud job**.
+- `RequestId`: correlation ID for supporting/tracing one OpenAPI call; **there is no universal API** `GetStatusByRequestId`.
+- `ResourceId` (`InstanceId`, `ImageId`, `SnapshotId`): queried via `Describe…` per product and Region.
+- `ClientToken`: application-supplied token used to safely retry **the exact same logical mutating request**, not a login secret.
+- `InvocationId`: identifier of a Function Compute stateful async invocation when enabled.
+- `operationId`: application-generated ID returned to clients for workflow tracking—**distinct** from cloud IDs.
+- `traceId`: traces requests across gateway/app/SDK/events; does not replace business IDs.
 
-### 2.2. Không chặn request thread bằng cloud workflow
+### 2.2. Never Block Request Threads Waiting on Cloud Workflows
 
-Sai: controller gọi `runInstances(req).join()`, rồi vòng `while(!Running) Thread.sleep(1000)` trong HTTP thread. Nếu một workflow 10 phút, các request giữ connection/thread trong 10 phút, dễ gây timeout, retry của caller và chi phí cao. Đúng: lưu operation, trả `202 + Location`, scheduler/worker riêng cập nhật trạng thái.
+Wrong: a controller executes `runInstances(req).join()` and spins in `while(!Running) Thread.sleep(1000)` on an HTTP thread. A 10-minute workflow pins connections and threads for 10 minutes, causing caller timeouts, duplicate retries, and high resource usage. Right: persist the operation, return `202 + Location`, and let dedicated schedulers/workers track status.
 
-## 3. State machine ứng dụng khác lifecycle của tài nguyên
+## 3. Application State Machine vs. Resource Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -100,59 +100,59 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-Các nhãn `NEW/SUBMITTING/WAITING/TIMED_OUT` là **trạng thái của hệ thống học tập**, không phải trạng thái gốc ECS. `TIMED_OUT` chỉ nghĩa “không có kết luận trong thời hạn đã định”; resource có thể tiếp tục được cấp phát. Không tự tạo lại với `ClientToken` mới hoặc delete nếu chưa reconcile.
+Labels `NEW/SUBMITTING/WAITING/TIMED_OUT` represent **learning-platform application states**, not native ECS statuses. `TIMED_OUT` means "no conclusion within the allotted window"; provisioning may still finish in the background. Never retry with a fresh `ClientToken` or delete resources before reconciling.
 
-### 3.1. ECS resource status khi mục tiêu Running
+### 3.1. ECS Resource Statuses When Targeting `Running`
 
-| ECS status/quan sát | Cách hiểu | Hành động |
+| ECS status / observation | Interpretation | Action |
 |---|---|---|
-| `Pending` | Đang cấp phát ban đầu | Chờ và poll lại |
-| `Starting` | Đang khởi động | Chờ và poll lại |
-| `Running` | Control plane báo máy đang chạy | Kiểm thêm worker/cloud-init/application health |
-| `Stopping` / `Stopped` | Có stop/terminate hoặc race với operator | Không gọi là “đang tiến tới Running”; điều tra |
-| Query rỗng ngay sau submit | Eventual consistency, sai Region/permissions cũng có thể gây tương tự | Retry ngắn chỉ trong grace window, đối chiếu IDs |
-| Resource đã thấy rồi biến mất | Có thể bị release/system failure | Tra events/history và kết luận theo policy |
-| `OperationLocks` | Có restriction trong instance | Kiểm lock reason trước khi làm dependent operation |
+| `Pending` | Initial provisioning in progress | Wait and poll again |
+| `Starting` | Booting up | Wait and poll again |
+| `Running` | Control plane reports VM running | Verify worker, cloud-init, and app health |
+| `Stopping` / `Stopped` | Stop/terminate occurred or operator race | Do not assume it is progressing toward `Running`; investigate |
+| Empty query right after submit | Eventual consistency, wrong Region, or permissions | Short bounded retries within grace window; verify IDs |
+| Resource seen then disappeared | Possible release or system failure | Inspect history/events and follow policy |
+| `OperationLocks` | Instance carries restrictions | Check lock reason before running dependent operations |
 
-**Quan trọng:** `RunInstances` hỗ trợ tự start; `CreateInstance` thường tạo tài nguyên ở `Pending` và cần `StartInstance` theo workflow cụ thể. Không áp quy tắc “mọi create đều chờ Running” cho tất cả OpenAPI.
+**Important:** `RunInstances` auto-starts instances; `CreateInstance` normally leaves the VM in `Pending`/`Stopped` and requires `StartInstance` depending on workflow. Never apply a blanket rule that "every create waits for `Running`" across all OpenAPIs.
 
-### 3.2. Sẵn sàng ở tầng business
+### 3.2. Readiness at the Business Layer
 
-- ECS: `Running` + OS/cloud-init OK + `/health/readiness` của worker đạt.
-- Image: `CreateImage` trả `ImageId` rồi chờ `DescribeImages` trả `Available`.
-- Snapshot: chờ trạng thái completion của snapshot API, kiểm consistency/backup policy.
-- RDS: “instance running” chưa có nghĩa schema/users/network đã được provision đúng.
-- ACK: cluster task complete chưa bảo đảm workloads, ingress/CRDs/app ready.
-- FC: HTTP 202 chỉ là request accepted, phải xem invocation status/outputs cho mode stateful.
+- ECS: `Running` + OS/cloud-init complete + worker `/health/readiness` passes.
+- Image: `CreateImage` returns `ImageId`, then poll `DescribeImages` until `Available`.
+- Snapshot: wait for completion via snapshot APIs, verifying consistency/backup policy.
+- RDS: "instance running" does not prove schemas, users, or network endpoints are provisioned.
+- ACK: cluster provisioning completion does not prove workloads, ingress, CRDs, or apps are ready.
+- FC: HTTP 202 confirms acceptance only; query stateful invocation status/outputs when enabled.
 
-## 4. Eventual consistency của ECS OpenAPI
+## 4. Eventual Consistency in ECS OpenAPI
 
-Theo tài liệu ECS cập nhật **09/10/2026**, OpenAPI resource mutations chạy qua hệ thống phân tán và **read-after-write không đảm bảo strong consistency**.
+Per ECS documentation updated **09/10/2026**, OpenAPI resource mutations flow through distributed systems and **read-after-write does not guarantee strong consistency**.
 
-### 4.1. Những cửa sổ lỗi
+### 4.1. Inconsistency Windows
 
-1. **Create → read:** `RunInstances` trả ID nhưng `DescribeInstances`/`DescribeInstanceStatus` có thể tạm trả rỗng/`InvalidInstance.NotFound`. Dependent API `AttachDisk/RunCommand` có thể chưa được phép.
-2. **Delete → read:** Sau `DeleteInstances`, query vẫn thấy instance trong một khoảng; không coi list đang thấy là chưa delete.
-3. **Modify → read:** Sau `DetachDisk`, query vẫn phản ánh disk attached một lúc.
-4. **List totals/paging:** Tổng số resources được trả không nhất quán tức thời khi nhiều resources thay đổi.
+1. **Create → read:** `RunInstances` returns an ID, yet `DescribeInstances`/`DescribeInstanceStatus` may momentarily return empty or `InvalidInstance.NotFound`. Dependent calls like `AttachDisk` or `RunCommand` may also fail temporarily.
+2. **Delete → read:** Right after `DeleteInstances`, queries may continue returning the instance briefly; do not conclude deletion failed from an immediate read.
+3. **Modify → read:** After `DetachDisk`, reads may still show the disk attached briefly.
+4. **List totals/paging:** Total counts may fluctuate inconsistently during concurrent mutations.
 
-Nguồn: [ECS OpenAPI eventual consistency](https://www.alibabacloud.com/help/en/ecs/developer-reference/final-consistency-of-alibaba-cloud-ecs-openapi-resources).
+Source: [ECS OpenAPI eventual consistency](https://www.alibabacloud.com/help/en/ecs/developer-reference/final-consistency-of-alibaba-cloud-ecs-openapi-resources).
 
-### 4.2. Quy tắc xử lý NotFound
+### 4.2. Rules for Handling `NotFound`
 
-- Chỉ phân loại `NOT_VISIBLE_YET` khi đã lưu bằng chứng **submit accepted cùng resource ID**, đúng account/Region và còn trong grace window.
-- `404` ở ngày hôm sau không thể được retry như “eventual consistency” vô hạn.
-- `AccessDenied`/wrong resource owner/Region không phải lỗi eventual; sửa IAM/cấu hình.
-- Nếu đã từng thấy resource rồi biến mất, tìm release/system events, không dùng lại nhánh “not visible yet” đơn giản.
-- Nếu `SystemFailure.Delete` do thiếu capacity xuất hiện sau `RunInstances`, xem là failed creation theo resource event.
-- Nếu đã đến deadline, workflow chuyển `TIMED_OUT/UNKNOWN` và kích hoạt reconciliation, không tự reset ID.
-- Phân trang đầy đủ thay vì kết luận resource không có chỉ dựa page đầu.
+- Classify as `NOT_VISIBLE_YET` only when you hold persisted evidence of **accepted submission with that resource ID**, matching account/Region, inside the grace window.
+- A `404` the next day cannot be retried indefinitely as "eventual consistency."
+- `AccessDenied`, wrong resource owner, or wrong Region are not eventual consistency—fix IAM or configuration.
+- If a resource appeared once and later vanished, query release/system events instead of looping in `NOT_VISIBLE_YET`.
+- If `SystemFailure.Delete` appears after `RunInstances` due to capacity exhaustion, treat provisioning as failed per event records.
+- Once the deadline expires, move to `TIMED_OUT`/`UNKNOWN` and trigger reconciliation rather than resetting the ID.
+- Paginate completely before concluding a resource is absent based solely on page 1.
 
-### 4.3. Không có TTL consistency phổ quát
+### 4.3. No Universal Consistency TTL
 
-Docs gợi ý polling exponential backoff với thời gian chờ tối đa **ví dụ 5 phút** cho một số tình huống, không phải SLA rằng mọi instance/image sẽ Running trong 5 phút. Chọn deadline dựa sản phẩm, workflow và SLO, rồi đo histogram completion time.
+Documentation suggests exponential backoff polling up to **e.g. 5 minutes** for certain scenarios—this is illustrative guidance, not an SLA guaranteeing every VM or image completes in 5 minutes. Base deadlines on product behavior, workflows, and SLOs, measuring completion histograms in practice.
 
-## 5. Polling, event và reconciliation
+## 5. Polling, Events, and Reconciliation
 
 ```mermaid
 flowchart TB
@@ -166,19 +166,19 @@ flowchart TB
     DEC --> NEXT["Next step: configure app / notify"]
 ```
 
-| Chiến lược | Ưu | Hạn chế |
+| Strategy | Pros | Cons |
 |---|---|---|
-| Polling | Đơn giản; kiểm hiện trạng theo API | Tốn API QPS/cost, trễ tối đa interval |
-| Event-driven | Giảm query dư, phản ứng nhanh | Event có thể lặp/trễ, policy retry/DLQ khác nhau |
-| Hybrid | Event trigger Describe, polling dự phòng | Hai pipelines, cần dedupe |
-| Reconciliation | Phục hồi missed events/stuck jobs | Tốn list queries, có độ trễ |
-| Managed workflow | Quản lý steps/timeouts/branching | Phụ thuộc product, complexity/cost |
+| Polling | Simple; pulls current status directly | Consumes API QPS/cost; delay bounded by poll interval |
+| Event-driven | Eliminates redundant reads; fast reaction | Events can repeat or arrive late; separate retry/DLQ policies |
+| Hybrid | Events trigger `Describe`, polling acts as safety net | Two pipelines requiring deduplication |
+| Reconciliation | Recovers missed events and stuck jobs | Costs list queries; higher detection latency |
+| Managed workflow | Built-in step orchestration, timeouts, branching | Product lock-in, added complexity/cost |
 
-ECS đề xuất **event-driven** khi có status event phù hợp; CloudMonitor/EventBridge có `Instance:StateChange`. Không dùng event payload như nguồn duy nhất nếu state có thể đã đổi lần nữa; tra Describe khi quyết định bước nghiệp vụ quan trọng.
+ECS recommends **event-driven** patterns where appropriate status events exist; CloudMonitor/EventBridge emits `Instance:StateChange`. Never rely solely on an event payload if state might have transitioned again—run `Describe` before critical downstream actions.
 
-Nguồn: [ECS status event subscription](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-event-notifications), [ECS system events](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-ecs-system-events).
+Sources: [ECS status event subscription](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-event-notifications), [ECS system events](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-ecs-system-events).
 
-## 6. Operation record lưu gì?
+## 6. What Should an Operation Record Store?
 
 ```json
 {
@@ -200,52 +200,52 @@ Nguồn: [ECS status event subscription](https://www.alibabacloud.com/help/en/ec
 }
 ```
 
-Đây là **JSON nghiệp vụ minh họa**, không phải output nguyên bản ECS. `operationId` gắn tenant/owner, không cho user đoán ID của tenant khác rồi đọc trạng thái. Không lưu AccessKey/SecretKey/password/session token trong row.
+This is **illustrative application JSON**, not native ECS output. Scope `operationId` by tenant/owner so users cannot guess another tenant's ID to read state. Never store AccessKeys, SecretKeys, passwords, or session tokens in ledger rows.
 
-## 7. Java SDK V2 sync khác Java Async SDK V2
+## 7. Java SDK V2 Sync vs. Java Async SDK V2
 
-| Đặc điểm | Java SDK V2 sync (Tea) | Java Async SDK V2 |
+| Feature | Java SDK V2 sync (Tea) | Java Async SDK V2 |
 |---|---|---|
-| API call | Block đến khi có response | `CompletableFuture<Response>` |
-| Package đặc trưng | `com.aliyun.ecs20140526`, `TeaException` | `com.aliyun.sdk.service.ecs20140526.AsyncClient` |
+| API call | Blocks until response arrives | Returns `CompletableFuture<Response>` |
+| Typical package | `com.aliyun.ecs20140526`, `TeaException` | `com.aliyun.sdk.service.ecs20140526.AsyncClient` |
 | Client config | `com.aliyun.teaopenapi.models.Config` | `ClientOverrideConfiguration` |
-| Timeout | `RuntimeOptions` của Tea sync | `RequestConfiguration`/`ClientOverrideConfiguration`/HttpClient |
+| Timeout | Tea sync `RuntimeOptions` | `RequestConfiguration`/`ClientOverrideConfiguration`/HttpClient |
 | Retry | Sync SDK `RuntimeOptions`/Tea | Async SDK `RetryPolicy`/override |
 | Credentials | V2 credential providers | `DefaultCredentialProvider`/RAM role/OIDC/STS |
-| Resource ready? | Vẫn cần Describe/event | Vẫn cần Describe/event |
-| Hạn chế | Theo product SDK | Async không hỗ trợ OpenAPI file upload/file-URL parameters |
+| Resource ready? | Still needs `Describe`/events | Still needs `Describe`/events |
+| Limitations | Follows product SDK | Async does not support OpenAPI file upload/file-URL parameters |
 
-Tài liệu 20/09/2026 xác nhận Java Async SDK chỉ dùng cho V2 SDKs, **JDK tối thiểu 8**, và không hỗ trợ OpenAPI operations cần upload file/file URL; dùng Java sync SDK ở trường hợp đó.
+Docs dated 20/09/2026 confirm the Java Async SDK targets V2 SDKs exclusively, requires **JDK 8 minimum**, and omits support for OpenAPI operations requiring file uploads or file URLs—use the sync SDK for those cases.
 
-Nguồn: [Java Async SDK V2 integrate](https://help.aliyun.com/en/sdk/developer-reference/v2-java-async-integrated-sdk), [SDK version support matrix](https://www.alibabacloud.com/help/en/sdk/product-overview/alibaba-cloud-sdk-version-matrix).
+Sources: [Java Async SDK V2 integrate](https://help.aliyun.com/en/sdk/developer-reference/v2-java-async-integrated-sdk), [SDK version support matrix](https://www.alibabacloud.com/help/en/sdk/product-overview/alibaba-cloud-sdk-version-matrix).
 
-### 7.1. Dùng đúng dependency/generated client
+### 7.1. Use Matching Dependencies and Generated Clients
 
-Alibaba Cloud SDK Center cho ECS Java asynchronous sinh client `com.aliyun.sdk.service.ecs20140526.AsyncClient`. Generic async POP OpenAPI không cần product SDK riêng có `com.aliyun:aliyun-gateway-pop` và `CommonAsyncClient`. Generated sync Java V2 dùng `tea-openapi`/`com.aliyun.ecs20140526.Client`. **Không trộn** các model types hoặc error classes của hai families rồi coi compile tự đúng.
+Alibaba Cloud SDK Center for ECS Java asynchronous generates `com.aliyun.sdk.service.ecs20140526.AsyncClient`. Generic async POP calls without product SDKs use `com.aliyun:aliyun-gateway-pop` and `CommonAsyncClient`. Generated sync Java V2 uses `tea-openapi`/`com.aliyun.ecs20140526.Client`. **Never mix** model types or exception classes across the two families.
 
-### 7.2. AsyncClient sống qua nhiều requests
+### 7.2. `AsyncClient` Lives Across Requests
 
-AsyncClient thread-safe và dùng connection pool; tạo **singleton per credentials+endpoint** rồi đóng khi app shutdown, không tạo/đóng cho từng lần polling. Một CLI one-shot phải đợi future hoàn tất trước khi close client, nếu không có thể cắt request chưa kết thúc. Không `join()` trong event-loop thread; với Spring MVC request cũng không chờ cloud provisioning nhiều phút.
+`AsyncClient` is thread-safe and manages a connection pool; create **a singleton per credential+endpoint pair** and close it on shutdown rather than creating and closing per poll. A one-shot CLI tool must wait for futures to complete before closing the client so in-flight requests are not aborted. Never call `.join()` on an event-loop thread, nor wait inside a Spring MVC controller thread for multi-minute cloud provisioning.
 
-## 8. RAM, endpoint và network
+## 8. RAM, Endpoints, and Networking
 
-- App ở ECS nên dùng **instance RAM role**, app ở ACK có thể dùng **RRSA/OIDC role**, tránh AccessKey root.
-- Credential provider `DefaultCredentialProvider` có chain system properties, environment variables, OIDC roles, CLI profile, ECS instance role… và có caching; temporary tokens cần refresh.
-- Phân tách `ecs:RunInstances` (submit) và `ecs:DescribeInstanceStatus` (read) theo least privilege; các action phụ thuộc phải xem RAM API authorization reference.
-- Với status query, luôn dùng **Region của resource** và endpoint hợp lệ, ví dụ `ecs.cn-hangzhou.aliyuncs.com` cho ECS `cn-hangzhou`.
-- Ưu tiên VPC endpoints khi product/Region hỗ trợ và workloads chạy trong VPC, dùng TLS verify certificates và allowlist endpoints.
-- Không nhận arbitrary endpoint host/region/action từ user trong API server: tránh SSRF, lộ information hoặc cross-tenant access.
-- Không log raw request body chứa SSH keys, passwords hay STS credentials.
+- Apps on ECS should use **instance RAM roles**; apps on ACK can use **RRSA/OIDC roles**—avoid root AccessKeys.
+- `DefaultCredentialProvider` checks system properties, env vars, OIDC roles, CLI profiles, ECS instance roles, etc., with caching; temporary tokens refresh automatically.
+- Separate `ecs:RunInstances` (submit) from `ecs:DescribeInstanceStatus` (read) under least privilege; verify dependent actions in RAM authorization docs.
+- For status queries, always target the **resource's Region** and valid endpoint (e.g., `ecs.cn-hangzhou.aliyuncs.com` for ECS `cn-hangzhou`).
+- Prefer VPC endpoints when supported by the product/Region for VPC workloads, enforcing TLS verification and endpoint allowlists.
+- Never accept arbitrary endpoint hosts, regions, or actions from end-user API requests (prevents SSRF, info disclosure, and cross-tenant access).
+- Never log raw request bodies containing SSH keys, passwords, or STS credentials.
 
-Nguồn: [Async SDK credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials), [Async SDK endpoint config](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-endpoint-configuration).
+Sources: [Async SDK credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials), [Async SDK endpoint config](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-endpoint-configuration).
 
-## 9. Maven và cấu hình AsyncClient
+## 9. Maven Setup and `AsyncClient` Configuration
 
-### 9.1. Dependency với version được duyệt
+### 9.1. Approved Dependency Versions
 
 ```xml
-<!-- Dùng SDK Center -> ECS -> Java (asynchronous)
-     để lấy chính xác coordinates và version, không chạy literal placeholder. -->
+<!-- Use SDK Center -> ECS -> Java (asynchronous)
+     to fetch exact coordinates and version; do not run literal placeholders. -->
 <dependencies>
   <dependency>
     <groupId>com.aliyun</groupId>
@@ -255,16 +255,16 @@ Nguồn: [Async SDK credentials](https://www.alibabacloud.com/help/en/sdk/develo
 </dependencies>
 ```
 
-Tên artifact/version cần đối chiếu **SDK Center tại thời điểm build**; generated SDKs có release riêng và không giống sync `com.aliyun:ecs20140526`. Ví dụ này chỉ là skeleton để giải thích phụ thuộc; không có nghĩa đã chạy build. Kiểm vulnerability scan và lock phiên bản đã duyệt.
+Check artifact names and versions in **SDK Center at build time**; async generated artifacts differ from sync `com.aliyun:ecs20140526`. This snippet merely illustrates dependency layout and has not been compiled here. Run vulnerability scans and pin approved versions.
 
-### 9.2. Tạo client với DefaultCredentialProvider
+### 9.2. Creating a Client With `DefaultCredentialProvider`
 
 ```java
 import com.aliyun.auth.credentials.provider.DefaultCredentialProvider;
 import com.aliyun.sdk.service.ecs20140526.AsyncClient;
 import darabonba.core.client.ClientOverrideConfiguration;
 
-// Application singleton: đóng khi lifecycle kết thúc, không sau mỗi async call.
+// Application singleton: close on lifecycle shutdown, not after every async call.
 DefaultCredentialProvider provider = DefaultCredentialProvider.builder().build();
 
 AsyncClient client = AsyncClient.builder()
@@ -275,15 +275,15 @@ AsyncClient client = AsyncClient.builder()
     .build();
 ```
 
-Tài liệu async SDK sử dụng builder `.credentialsProvider(…)` và `.overrideConfiguration(…)`. Nếu generated SDK patch không tương thích dependency version đã chọn, chỉnh versions/coordinates dựa SDK Center; **không hardcode AccessKey** để “chữa lỗi” dependency.
+Async SDK docs use `.credentialsProvider(…)` and `.overrideConfiguration(…)`. If a generated SDK patch conflicts with another dependency version, align coordinates via SDK Center—**never hardcode AccessKeys** to bypass dependency issues.
 
-### 9.3. Timeout SDK là timeout HTTP, không phải waiter deadline
+### 9.3. SDK Timeouts Are HTTP Timeouts, Not Waiter Deadlines
 
-Async SDK tài liệu 17/06/2026 ghi connect timeout mặc định **10.000ms**, response timeout **20.000ms** (thay được theo RequestConfiguration > ClientOverrideConfiguration > HttpClient). Đây là **thời gian request**, không phải deadline “ECS phải Running trong 20 giây”.
+Async SDK docs dated 17/06/2026 specify default connect timeout **10,000 ms** and response timeout **20,000 ms** (overridable in order: `RequestConfiguration` > `ClientOverrideConfiguration` > `HttpClient`). These bound **individual HTTP calls**, not "ECS must reach `Running` within 20 seconds."
 
-Nguồn: [Async SDK Timeout configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration).
+Source: [Async SDK Timeout configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration).
 
-## 10. Java AsyncClient: đọc ECS status một lần
+## 10. Java `AsyncClient`: Single ECS Status Read
 
 ```java
 import com.aliyun.sdk.service.ecs20140526.AsyncClient;
@@ -313,9 +313,9 @@ public final class EcsStatusProbe {
 }
 ```
 
-Javadoc generated [DescribeInstanceStatusRequest.Builder](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-async-tea/8.0.65/com/aliyun/sdk/service/ecs20140526/models/DescribeInstanceStatusRequest.Builder.html) xác nhận `instanceId(List<String>)` và `regionId(String)`. Response `getBody()` có các nested fields theo generated release. Khi parse, **match đúng InstanceId trong list**, đừng lấy record đầu tiên rồi coi là status của resource cần kiểm.
+Generated Javadoc [DescribeInstanceStatusRequest.Builder](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-async-tea/8.0.65/com/aliyun/sdk/service/ecs20140526/models/DescribeInstanceStatusRequest.Builder.html) confirms `instanceId(List<String>)` and `regionId(String)`. `getBody()` exposes nested fields matching the generated release. When parsing, **match the exact `InstanceId` in the list** rather than grabbing the first record.
 
-Đây là **một query**, chưa phải waiter. Một response JSON điển hình mang `RequestId` và `InstanceStatuses.InstanceStatus`:
+This performs **one read**, not a waiter loop. A typical JSON payload includes `RequestId` and `InstanceStatuses.InstanceStatus`:
 
 ```json
 {
@@ -328,13 +328,13 @@ Javadoc generated [DescribeInstanceStatusRequest.Builder](https://aliyunsdk-page
 }
 ```
 
-`Starting` nên được map vào `WAITING` chứ không ném lỗi. Một list rỗng trong grace window map `NOT_VISIBLE_YET`; ngoài grace window cần điều tra IAM/Region/resource failure. Khi polling nhiều instance IDs, phải đối chiếu status theo từng ID và phân trang đúng.
+Map `Starting` to `WAITING` instead of throwing an error. Map an empty list inside the grace window to `NOT_VISIBLE_YET`; outside the grace window, investigate IAM, Region, or resource failure. When querying multiple IDs, match status per ID and handle pagination.
 
-## 11. Gửi một yêu cầu tạo ECS và hiểu response
+## 11. Submitting an ECS Creation Request and Interpreting the Response
 
-### 11.1. RunInstances là asynchronous resource create
+### 11.1. `RunInstances` Is an Asynchronous Resource Creation
 
-Theo [ECS RunInstances — cập nhật 22/10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances), request tạo batch có thể **trả InstanceIds trước khi instances được tạo và khởi động xong**. Hãy dùng `DescribeInstanceStatus` và kiểm `Running` trước khi thao tác phụ thuộc.
+Per [ECS RunInstances — updated 22/10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances), batch creation requests can **return `InstanceIds` before instances finish provisioning and booting**. Always call `DescribeInstanceStatus` and wait for `Running` before dependent actions.
 
 ```mermaid
 sequenceDiagram
@@ -360,7 +360,7 @@ sequenceDiagram
     O->>O: Mark workflow SUCCEEDED once ready
 ```
 
-### 11.2. Java generated request skeleton — tạo máy **có tính phí**
+### 11.2. Java Generated Request Skeleton — Creates **Billable** VMs
 
 ```java
 import com.aliyun.sdk.service.ecs20140526.AsyncClient;
@@ -368,7 +368,7 @@ import com.aliyun.sdk.service.ecs20140526.models.RunInstancesRequest;
 import com.aliyun.sdk.service.ecs20140526.models.RunInstancesResponse;
 import java.util.concurrent.CompletableFuture;
 
-// Chỉ gọi khi có phê duyệt ngân sách/tài nguyên và đã xác minh quota.
+// Invoke only with budget/resource approval and verified quotas.
 public CompletableFuture<RunInstancesResponse> submitEcs(
         AsyncClient ecs, EcsProvisionPlan plan, String stableClientToken) {
     RunInstancesRequest req = RunInstancesRequest.builder()
@@ -379,67 +379,67 @@ public CompletableFuture<RunInstancesResponse> submitEcs(
         .vSwitchId(plan.vSwitchId())
         .amount(1)
         .clientToken(stableClientToken)
-        .dryRun(false) // THAO TÁC THẬT: có thể phát sinh phí!
+        .dryRun(false) // LIVE ACTION: may incur charges!
         .build();
 
     return ecs.runInstances(req);
 }
 ```
 
-**Đây là skeleton để minh họa generated SDK V2 async**, cần `EcsProvisionPlan`, imports, credentials, Region endpoint, prerequisites VPC/security group, instance charge/disk configs và exception handling đúng version. Không thực thi đoạn này trên tài khoản thật khi chưa duyệt ngân sách.
+**Skeleton illustrating generated SDK V2 async builders**: supply `EcsProvisionPlan`, imports, credentials, Region endpoint, VPC/security group prerequisites, charge/disk settings, and version-specific exception handling. Do not execute against real accounts without budget approval.
 
-Trong **bài lab**, đổi `dryRun(true)`: ECS chỉ precheck, **không tạo máy, không trả InstanceId để poll**. Một số errors inventory/quota/permission vẫn có thể được trả khi dry run; test các negative paths mà không cấp phát resource.
+In **labs**, set `dryRun(true)`: ECS performs preflight validation **without launching VMs or returning `InstanceId`s to poll**. Many inventory, quota, and permission errors still surface during dry run, letting you test negative paths without allocating resources.
 
-### 11.3. Không coi HTTP success là đủ
+### 11.3. HTTP Success Alone Is Not Enough
 
-Sau `RunInstances`:
-- Lưu `RequestId` để trace API submit.
-- Lưu **toàn bộ** `InstanceIds`, không giả định request batch luôn tạo đủ số lượng theo cấu hình `Amount/MinAmount`.
-- Đọc `DescribeInstanceStatus` cho **từng ID** hoặc batch trong cùng Region.
-- Xem `SystemFailure.Delete`/`DescribeInstanceHistoryEvents` nếu instance bị hủy sau request vì thiếu inventory.
-- Cấp tag `owner=lab`, `operationId=...` theo API hỗ trợ để dễ reconcile và cleanup.
-- **Không auto retry tạo tài nguyên mới bằng token khác** chỉ vì request timed out.
+After `RunInstances`:
+- Save `RequestId` to trace the submit call.
+- Save **all** returned `InstanceIds`; never assume batch calls always provision the full `Amount` when `MinAmount` allows partial allocation.
+- Poll `DescribeInstanceStatus` for **every ID** or batch within the same Region.
+- Inspect `SystemFailure.Delete`/`DescribeInstanceHistoryEvents` if an instance is reclaimed post-submit due to inventory shortages.
+- Apply `owner=lab` and `operationId=...` tags where supported for reconciliation and cleanup.
+- **Never auto-retry resource creation with a new token** simply because a request timed out.
 
-### 11.4. Với CreateInstance thay vì RunInstances
+### 11.4. `CreateInstance` vs. `RunInstances`
 
-`CreateInstance` thường tạo máy không tự start, có thể cần `StartInstance` sau khi instance available. State machine phải biết action ban đầu để xác định điều kiện mục tiêu:
-- `CreateInstance`: poll ID visible, sau đó StartInstance đúng preconditions, rồi wait Running.
-- `RunInstances`: gửi create+start, đợi Running.
-- `StopInstances`: đợi Stopped theo API.
-- `DeleteInstances`: đợi resource no longer exists sau grace/reconciliation; không dùng Running predicate.
+`CreateInstance` typically provisions a stopped instance requiring a subsequent `StartInstance` call depending on workflow. Your state machine must know the starting action to pick the target predicate:
+- `CreateInstance`: poll until visible, issue `StartInstance` once preconditions pass, then wait for `Running`.
+- `RunInstances`: combines create + start, wait for `Running`.
+- `StopInstances`: wait for `Stopped` per API docs.
+- `DeleteInstances`: wait until absent beyond grace/reconciliation windows—never use a `Running` predicate.
 
-## 12. ClientToken và unknown outcome: tránh tạo tài nguyên trùng
+## 12. `ClientToken` and Unknown Outcomes: Preventing Duplicate Resources
 
-### 12.1. Tình huống dual uncertainty
+### 12.1. Dual Uncertainty Scenario
 
 ```text
-POST logical create /operations/{op} với token T
+POST logical create /operations/{op} with token T
   |
-  +-- ECS nhận RunInstances(T) và tạo i-001
+  +-- ECS receives RunInstances(T) and provisions i-001
   |
-  +-- HTTP response timeout trước khi Java nhận InstanceId
+  +-- HTTP response times out before Java receives InstanceId
   |
-  +-- Java không biết ECS đã nhận hay chưa
-       -> nếu retry với token T' mới: có thể tạo i-002 và tốn phí
-       -> nếu retry với token T: ECS idempotency trả cùng logical result
-          (theo API/retention/parameters) và có thể khôi phục i-001
+  +-- Java does not know if ECS received it
+       -> retry with new token T': risks creating i-002 and extra billing
+       -> retry with same token T: ECS idempotency returns same logical result
+          (per API/retention/parameters) and recovers i-001
 ```
 
-ECS `ClientToken` cho một số mutating operations có tối đa **64 ký tự ASCII, case-sensitive**, và khi cùng token nhưng request parameters khác có thể trả `IdempotentParameterMismatch`. Retry cùng token **cùng tham số** mới phù hợp.
+ECS `ClientToken` on supported mutating APIs accepts up to **64 case-sensitive ASCII characters**, and altering parameters while keeping the same token triggers `IdempotentParameterMismatch`. Replay with **identical token and parameters**.
 
-Nguồn: [ECS ensure idempotence — 10/04/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence).
+Source: [ECS ensure idempotence — 10/04/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence).
 
-### 12.2. Một operation ID → một ClientToken ổn định
+### 12.2. One Operation ID → One Stable `ClientToken`
 
-- Tạo `operationId` (UUID hoặc ULID) ở server trước cloud request.
-- Sinh `clientToken` ổn định từ operation ID, persist **trước khi gửi**.
-- Ghi canonical request parameters/hash, để retry vẫn giống logic ban đầu.
-- Nếu user retry `POST` cùng idempotency key, trả lại **cùng operation ID**, không tạo một operation mới.
-- Nếu request parameters bị thay mà token giữ nguyên, **không retry mù** khi nhận `IdempotentParameterMismatch`; đây là business conflict.
-- Nếu create thất bại do shortage nhưng muốn thay InstanceType/Zone, đó có thể là một **logical attempt mới** với token và audit riêng sau khi xác nhận attempt cũ không còn tạo resource.
-- Khi SDK tự ký/retry, để SDK sinh fresh signature/nonce/timestamp; không cache raw signed HTTP request.
+- Generate `operationId` (UUID or ULID) server-side before any cloud call.
+- Derive/assign a stable `clientToken` from the operation ID and persist it **before sending**.
+- Persist canonical request parameters/hash so retries stay true to original intent.
+- If the user retries `POST` with the same idempotency key, return the **same operation ID** instead of creating a new row.
+- If parameters change under an existing token, **never blindly retry** on `IdempotentParameterMismatch`—treat it as a business conflict.
+- If creation fails for capacity shortage and you decide to try another `InstanceType` or Zone, create a **new logical attempt** with its own token and audit trail after confirming the prior attempt left no resources.
+- Let the SDK generate fresh signature/nonce/timestamp headers on retries; never cache raw signed HTTP requests.
 
-### 12.3. Mẫu lưu request fingerprint
+### 12.3. Request Fingerprint Example
 
 ```json
 {
@@ -455,21 +455,21 @@ Nguồn: [ECS ensure idempotence — 10/04/2026](https://www.alibabacloud.com/he
 }
 ```
 
-`requestFingerprint` là **hash canonical parameters** trong thiết kế ứng dụng; không tự có trong ECS. Không ghi plaintext request body nếu chứa bootstrap password/cloud-init secrets.
+`requestFingerprint` is a **hash of canonical parameters** defined by the application—not an ECS field. Never persist plaintext request bodies containing bootstrap passwords or cloud-init secrets.
 
-## 13. Polling state machine: điều kiện dừng, deadline và jitter
+## 13. Polling State Machine: Stop Conditions, Deadlines, and Jitter
 
-### 13.1. Vì sao poll 1 giây vĩnh viễn là sai?
+### 13.1. Why Polling Every 1 Second Forever Is Wrong
 
-- Tăng QPS khi có hàng nghìn instances đang pending.
-- Chạm OpenAPI rate quota/`Throttling` → càng retry càng nghẽn.
-- Quét một resource bị kẹt nhiều ngày dù operation đã timeout.
-- Dồn requests đồng thời khi mỗi ứng dụng start/redeploy.
-- Tăng bill/latency và làm khó phân biệt really-stuck vs long-running.
+- Drives excessive QPS when thousands of instances stay pending.
+- Trips OpenAPI rate quotas/`Throttling` → retries amplify congestion.
+- Keeps scanning stuck resources for days after operations expired.
+- Causes synchronized bursts whenever pods start or redeploy.
+- Increases latency/cost while blurring genuinely stuck jobs vs. normal long runs.
 
-### 13.2. Exponential backoff + full jitter
+### 13.2. Exponential Backoff + Full Jitter
 
-Ví dụ policy do ứng dụng định nghĩa, **không phải Alibaba Cloud default waiter**:
+Application-defined policy example (**not an Alibaba Cloud default waiter**):
 
 ```text
 baseDelay = 2 seconds
@@ -484,37 +484,37 @@ Before each poll:
   else fetch exact resource status with read-only API
 ```
 
-Full jitter giúp nhiều workers không cùng gửi requests mỗi 2, 4, 8 giây. **Không ngủ bằng `Thread.sleep` bên trong SDK async callback/event loop**, dùng scheduler (ScheduledExecutorService/Reactor/managed job scheduler). Khi dùng exponential multiplier, chặn overflow và quy định cap.
+Full jitter stops workers from firing synchronously every 2, 4, and 8 seconds. **Never call `Thread.sleep` inside SDK async callbacks or event loops**; schedule asynchronously via `ScheduledExecutorService`, Reactor, or durable job schedulers. Prevent integer overflow when computing powers and enforce a ceiling.
 
-### 13.3. Monotonic deadline và wall-clock persistence
+### 13.3. Monotonic Deadlines vs. Persisted Wall-Clock Deadlines
 
-- Trong một process, dùng `System.nanoTime()` cho elapsed/deadline monotonic (tránh wall clock adjust/NTP).
-- Trong RDS lưu `deadline_at` theo UTC để phục hồi sau crash/restart; khi nhận job, tính lại remaining duration từ wall-clock đáng tin.
-- Bảo đảm một **hard overall deadline** gồm network call timeouts + retries + poll delays + app readiness checks.
-- `CompletableFuture.orTimeout` chỉ timeout **future/network stage** trong JVM; không bảo đảm hủy task cloud hoặc reconcile.
-- Nếu user cancel operation, đừng giả định `future.cancel(true)` đã hủy ECS instance hoặc FC invocation.
+- Inside a single JVM process, use `System.nanoTime()` for monotonic elapsed checks (immune to NTP wall-clock jumps).
+- In RDS, store `deadline_at` in UTC to survive crashes and restarts; compute remaining budget from trusted wall clock upon resuming.
+- Enforce an **overall hard deadline** covering network calls, retries, poll delays, and app readiness checks.
+- `CompletableFuture.orTimeout` bounds only the **in-JVM future/network stage**; it neither cancels cloud tasks nor reconciles state.
+- If a user cancels an operation, never assume `future.cancel(true)` terminated an ECS VM or FC invocation.
 
-### 13.4. Điều kiện terminal
+### 13.4. Terminal Conditions
 
-| Quan sát | Phân loại | Hành động |
+| Observation | Classification | Action |
 |---|---|---|
-| Status đúng mục tiêu + business readiness OK | SUCCESS | Persist state, tiếp tục workflow |
-| Transitional status | WAIT | Schedule next poll |
-| Temporary not found trong grace window | WAIT | Jitter retry query |
-| Terminal failure/system delete | FAIL | Persist reason, optional compensation |
-| Permission denied/invalid parameters | FAIL (configuration/security) | Dừng retry, alert |
-| 429/5xx/network transient | RETRY_READ | Bounded backoff, alert nếu kéo dài |
-| Deadline reached | TIMED_OUT | Persist, stop active polling, reconcile |
-| Resource biến mất sau từng thấy | SUSPECT_FAILURE | Query events/history, không tạo lại |
-| Status không biết trong SDK map | UNKNOWN_STATE | Audit; **không** mark success mặc định |
+| Target status + business readiness OK | `SUCCESS` | Persist state, advance workflow |
+| Transitional status | `WAIT` | Schedule next poll |
+| Temporary not found inside grace window | `WAIT` | Retry read with jitter |
+| Terminal failure / system delete | `FAIL` | Persist cause, run optional compensation |
+| Permission denied / invalid parameters | `FAIL` (config/security) | Stop retrying, alert |
+| 429 / 5xx / transient network fault | `RETRY_READ` | Bounded backoff, alert if prolonged |
+| Deadline reached | `TIMED_OUT` | Persist, stop active polling, reconcile |
+| Resource vanished after once appearing | `SUSPECT_FAILURE` | Query events/history; never recreate automatically |
+| Unrecognized status string from SDK | `UNKNOWN_STATE` | Audit; **never** default to success |
 
-**Không coi “status khác Failed” là Success**. Dùng exact desired predicate + explicit failure classifications; unknown values phải được quan sát.
+**Never treat "anything other than `Failed`" as `Success`.** Match explicit desired-state predicates and failure classifications; flag unknown states for inspection.
 
-## 14. Java polling engine: CompletableFuture + ScheduledExecutorService
+## 14. Java Polling Engine: `CompletableFuture` + `ScheduledExecutorService`
 
-### 14.1. Mẫu waiter framework-agnostic
+### 14.1. Framework-Agnostic Waiter Pattern
 
-Để tránh phụ thuộc vào nested generated response class, tách adapter `StatusReader` (gọi ECS SDK) khỏi `StatusWaiter` (scheduler/state rules). Cấu trúc Java 17:
+Decouple the `StatusReader` adapter (calling the ECS SDK) from `StatusWaiter` (timer and state transitions) to isolate generated response types. Java 17 sketch:
 
 ```java
 import java.time.Duration;
@@ -526,8 +526,8 @@ enum CloudCheckState { WAIT, SUCCEEDED, FAILED, NOT_VISIBLE_YET }
 
 record Observation(CloudCheckState state, String detail) {}
 
-// Interface adapter: chuyển generated ECS response -> Observation.
-// Không gọi API create ở đây.
+// Adapter interface: converts generated ECS response -> Observation.
+// Never call creation APIs here.
 @FunctionalInterface
 interface StatusReader {
     CompletionStage<Observation> read();
@@ -561,7 +561,7 @@ final class StatusWaiter {
         reader.read().whenComplete((obs, error) -> {
             if (result.isDone()) return;
             if (error != null) {
-                // Adapter/classifier PHẢI phân biệt transient/permanent.
+                // Adapter/classifier MUST distinguish transient vs. permanent errors.
                 result.completeExceptionally(error);
                 return;
             }
@@ -583,31 +583,31 @@ final class StatusWaiter {
 }
 ```
 
-**Giới hạn quan trọng của ví dụ:** code này chỉ minh họa **non-blocking timer + terminal predicate** trong *một process*. Nó **không** làm cancellation/SDK errors retry classification, stage timeout cho mỗi `read()`, RDS persistence hay thread-pool saturation. Các phần đó phải bổ sung trước production.
+**Important scope limitations:** this snippet demonstrates only **non-blocking scheduling + terminal predicates** within a *single JVM process*. It omits cancellation wiring, SDK retry classification, per-read timeouts, RDS persistence, and thread-pool backpressure—all of which must be added before production.
 
-### 14.2. Nguy cơ stage never completes
+### 14.2. Risk of Hanging Stages
 
-Nếu `reader.read()` không hoàn tất do bug/network client, vòng sẽ không schedule bước kế. Cấu hình **SDK connect/response timeout** và deadline từng read stage; `CompletableFuture.orTimeout` được dùng nếu generated future type hỗ trợ, nhưng cancellation không tự xóa cloud task.
+If `reader.read()` stalls indefinitely due to a client bug, scheduling halts without finishing. Always configure **SDK connect/response timeouts** and per-read timeouts; use `CompletableFuture.orTimeout` when supported by the returned stage, keeping in mind local cancellation never aborts cloud work.
 
-### 14.3. Điểm cải tiến production
+### 14.3. Production Enhancements
 
-- Dùng scheduler pool bounded và semaphore cho số in-flight reads.
-- Retry transient read failures với backoff, permanent errors thành FAILED.
-- Persist `attempts/last_status/next_check_at` sau mỗi observation.
-- Dùng optimistic lock/version khi cả event handler và poller cùng update operation.
-- Dừng khi user cancel hoặc workflow deadline hết; separate **cancel cloud operation** nếu API hỗ trợ.
-- Không giữ `CompletableFuture` cho hàng trăm nghìn jobs xuyên nhiều ngày; dùng durable queue + DB scheduler.
-- Thêm metrics success/failure/timeout, read latency, rate limited và oldest pending age.
+- Bound scheduler pools and use semaphores to limit in-flight reads.
+- Retry transient read errors with backoff while failing fast on permanent errors.
+- Persist `attempts`/`last_status`/`next_check_at` on each observation.
+- Use optimistic locking/versioning when both event handlers and pollers update operations.
+- Halt polling on user cancellation or workflow expiration; call a separate **cloud stop API** if supported.
+- Never park `CompletableFuture` instances in RAM for hundreds of thousands of multi-day jobs—use durable queues and DB-backed schedulers.
+- Export metrics for outcomes, read latency, throttling, and oldest pending age.
 
-## 15. Retry ở SDK khác polling retries
+## 15. SDK Retries Differ From Polling Retries
 
-### 15.1. Async SDK retry policy năm 2026
+### 15.1. Async SDK Retry Policy (2026)
 
-Tài liệu [Async Java SDK retry policy — 04/06/2026](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) mô tả default retry tới **3 lần**, exponential **full jitter** (base 100ms, cap 20.000ms), điều kiện HTTP **408, 429, 500, 502, 503, 504** hoặc một số `AliyunException/IOException`.
+Docs [Async Java SDK retry policy — 04/06/2026](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) specify default retries up to **3 times**, exponential **full jitter** (base 100 ms, cap 20,000 ms), matching HTTP **408, 429, 500, 502, 503, 504** or specific `AliyunException`/`IOException` types.
 
-**Khác biệt:** Java **sync SDK** có tài liệu default khác (có nơi retry disabled). Không áp thông số sync lên async hoặc đoán behavior từ tên V2 chung.
+**Key difference:** Java **sync SDK** documentation lists different defaults (including retry off by default). Never assume sync and async settings are interchangeable just because both carry the V2 label.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 AsyncClient ecs = AsyncClient.builder()
@@ -628,39 +628,39 @@ AsyncClient ecs = AsyncClient.builder()
     .build();
 ```
 
-`numRetries(2)` là **giả định cấu hình ứng dụng**, không phải current default. Kiểm generated SDK version và whether retries re-send mutation; **bắt buộc ClientToken/idempotency** với APIs tạo tài nguyên khi outcome unknown. Với read-only Describe, retry transient an toàn hơn nhưng vẫn phải có deadline.
+`numRetries(2)` is an **illustrative application choice**, not the current SDK default. Check your generated SDK version and whether retries replay mutations; **require `ClientToken`/idempotency** whenever mutating outcomes can become ambiguous. For read-only `Describe` calls, transient retries are safer yet still require deadlines.
 
-### 15.2. Nhân retries theo tầng là vấn đề lớn
+### 15.2. Multiplicative Stacking Across Layers Is Dangerous
 
-Giả sử:
-- SDK retry up to 3 lần.
-- Operation orchestrator retry submit 2 lần.
-- API caller retry POST 3 lần khi HTTP timeout.
+Suppose:
+- The SDK retries up to 3 times.
+- The orchestrator retries submission 2 times.
+- The external caller retries `POST` 3 times on HTTP timeouts.
 
-Không có idempotency, một logical request có thể trở thành nhiều lần gửi lên cloud, tạo tài nguyên/phí. Dù có ClientToken, số API attempts lớn vẫn tạo throttling/cost và mở rộng latency. Quy định **một retry budget tổng**, không cho retry ở mọi lớp tự quyết.
+Without idempotency, one logical request turns into many cloud dispatches, spawning duplicate resources and spend. Even with `ClientToken`, high attempt counts inflate throttling, costs, and tail latency. Enforce **one total retry budget** instead of independent retry loops at every tier.
 
-### 15.3. Phân loại lỗi
+### 15.3. Error Classification
 
-| Code/loại lỗi | Ví dụ | Cách xử lý |
-|---|---|---|
-| Transport timeout, unknown submission | Request có thể đã tới cloud | Retry cùng ClientToken, reconcile |
-| Transient 408/429/5xx | Throttling, server overloaded | Backoff+jitter, giới hạn concurrency |
-| `InvalidInstance.NotFound` ngay sau accepted create | Eventual read lag | Retry **read** trong grace window |
-| `InvalidInstance.NotFound` về sau | Sai Region, resource bị release, wrong credentials | Investigate; không loop mãi |
-| `IncorrectInstanceStatus` khi dependent operation | Precondition chưa đạt | Wait target state, chỉ retry action khi hợp lệ |
-| `IdempotentParameterMismatch` | Dùng lại token với parameters khác | Dừng/reconcile, sửa logical request |
-| Invalid image/instance type/quota | Request/config không hợp lệ | Fail fast hoặc yêu cầu approval/change plan |
-| `AccessDenied`/security lock | IAM/policy/resource lock | Fail và alert, không tự tăng quyền |
-| `SystemFailure.Delete` | Tạo ECS thất bại sau accepted | Mark FAILED, rollback/alert |
-| 200 với list rỗng tạm | Read replica chưa thấy | Wait bounded với ID đúng |
+| Code / error type | Example | Remediation |
+| --- | --- | --- |
+| Transport timeout, unknown submit | Request may have reached cloud | Retry with identical `ClientToken`, reconcile |
+| Transient 408 / 429 / 5xx | Throttling, overloaded server | Backoff + jitter, cap concurrency |
+| `InvalidInstance.NotFound` right after accepted create | Eventual read lag | Retry **read** within grace window |
+| `InvalidInstance.NotFound` later | Wrong Region, released resource, wrong credentials | Investigate; never loop endlessly |
+| `IncorrectInstanceStatus` on dependent call | Precondition unmet | Wait for target state, retry only once eligible |
+| `IdempotentParameterMismatch` | Token reused with different params | Halt/reconcile, fix logical request |
+| Invalid image / instance type / quota | Invalid request/config | Fail fast or request approval/plan change |
+| `AccessDenied` / security lock | IAM/policy/resource lock | Fail and alert—never escalate to root |
+| `SystemFailure.Delete` | ECS creation failed post-accept | Mark `FAILED`, roll back/alert |
+| 200 with temporarily empty list | Read replica lag | Wait bounded time for the exact ID |
 
-Không retry mọi `4xx`; một số code trạng thái có thể tạm, nhưng cần **per-code semantics**, không cấu hình blanket.
+Never retry all `4xx` blindly; while a few status codes can be transient, classify by **exact code semantics** rather than blanket rules.
 
-## 16. Query một resource vs query batch và pagination
+## 16. Single-Resource Reads vs. Batch Queries and Pagination
 
-### 16.1. Batch DescribeInstanceStatus
+### 16.1. Batch `DescribeInstanceStatus`
 
-`DescribeInstanceStatus` hỗ trợ danh sách InstanceIDs (theo Javadoc async 8.0.65, tối đa **100 IDs** trong một request) nhưng có phân trang `pageNumber/pageSize`, page size tối đa **50**; phải kiểm response pagination nếu request chứa nhiều IDs.
+`DescribeInstanceStatus` accepts a list of Instance IDs (per async Javadoc 8.0.65, up to **100 IDs** per request) alongside `pageNumber`/`pageSize` pagination (max page size **50**); verify pagination when requesting large batches.
 
 ```java
 DescribeInstanceStatusRequest req =
@@ -674,47 +674,47 @@ CompletableFuture<DescribeInstanceStatusResponse> stage =
     client.describeInstanceStatus(req);
 ```
 
-**Khi xử lý batch:** map returned status theo `InstanceId`; ID không xuất hiện có thể là not-visible, region mismatch hoặc pagination omission; không mặc định nó đã `Running`. Với 100 IDs và pageSize 50, implement pagination cho đến khi đủ response/last page theo API.
+**When processing batches:** map statuses by `InstanceId`; a missing ID could stem from read lag, region mismatch, or page truncation—never assume missing implies `Running`. With 100 IDs and `pageSize=50`, loop through pages until reaching the end per the API contract.
 
-### 16.2. DescribeInstances query list lớn
+### 16.2. `DescribeInstances` for Larger Lists
 
-`DescribeInstances` có pagination với `MaxResults/NextToken` theo docs; dùng token từ trang trước, không giả định một trang chứa toàn bộ resources. Resource totals có thể stale khi có create/delete song song; một lần full scan **không tạo snapshot nhất quán mạnh** trong môi trường biến động.
+`DescribeInstances` paginates via `MaxResults`/`NextToken`; pass each returned token until empty rather than assuming one page holds all resources. Resource totals may drift during concurrent creates/deletes; a single full scan **does not form a strongly consistent snapshot** under churn.
 
-Nguồn: [ECS DescribeInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances).
+Source: [ECS DescribeInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances).
 
-### 16.3. Batch poll theo Region và deadline
+### 16.3. Batch Polling by Region and Deadline
 
-Thay vì 10.000 jobs cùng `DescribeInstances`:
-1. Nhóm operations theo Region/account/resource type.
-2. Chỉ poll những jobs `next_check_at <= now`.
-3. Batch IDs trong giới hạn API/SDK, paginate.
-4. Áp per-Region rate limiter và in-flight semaphore.
-5. Tính next poll time riêng theo attempts/deadline/jitter.
-6. Bỏ khỏi active polling khi terminal; giữ periodic reconciler cho unknown/timeouts.
-7. Đo QPS, P95 batch duration, error/rate limit.
-8. Nếu item có different desired state, update independent predicates.
+Instead of 10,000 jobs individually invoking `DescribeInstances`:
+1. Group pending operations by Region, account, and resource type.
+2. Fetch only jobs where `next_check_at <= now`.
+3. Batch IDs up to API/SDK limits and paginate properly.
+4. Apply per-Region rate limiters and in-flight semaphores.
+5. Recompute individual `next_check_at` timestamps from attempts, deadline, and jitter.
+6. Remove terminal operations from active polling; let a periodic reconciler handle unknowns/timeouts.
+7. Measure QPS, p95 batch latency, and error/throttling rates.
+8. When items target different desired states, evaluate predicates independently.
 
-### 16.4. Poll mỗi 30 giây hay 1 giây?
+### 16.4. Polling Every 30 Seconds vs. 1 Second
 
-Khi 10.000 jobs đang chờ:
+With 10,000 in-flight jobs:
 
 ```text
-10,000 / 1s  ~= 10,000 status checks/s
-10,000 / 30s ~=    333 status checks/s
+Every 1s:  10,000 / 1s  ~= 10,000 status checks/s
+Every 30s: 10,000 / 30s ~=    333 status checks/s
 
-Batch 50 IDs/request (lý thuyết):
+Batched 50 IDs/request (theoretical):
 10,000 / 50 / 30s ~= 6.67 API requests/s
 ```
 
-Đây là **ước tính lý thuyết** không gồm retries, pagination, jitter, API limits/overhead. Không chọn `30s` mà chưa đo latency SLO và cost. Event-driven + periodic reconcile có thể giảm đáng kể API polling QPS khi các completion events được phát đầy đủ.
+These are **theoretical estimates** excluding retries, pagination, jitter, API quotas, and overhead. Never pick `30s` without checking detection latency SLOs and cost. Event-driven updates plus periodic reconciliation dramatically cut polling QPS when completion events arrive reliably.
 
-## 17. EventBridge/CloudMonitor cho ECS state changes
+## 17. EventBridge/CloudMonitor for ECS State Changes
 
-### 17.1. Event subscription thực tế
+### 17.1. Practical Event Subscriptions
 
-Alibaba Cloud ECS gửi `Instance:StateChange` qua CloudMonitor. Có thể chọn delivery đến Simple Message Queue (SMQ, trước đây MNS), Function Compute, webhook hoặc EventBridge tùy service/Region. Theo tài liệu 15/05/2026, các sự kiện change có thể phát ngay cả khi không hiển thị trên tab system maintenance events ở console.
+Alibaba Cloud ECS emits `Instance:StateChange` through CloudMonitor, deliverable to Simple Message Queue (SMQ, formerly MNS), Function Compute, webhooks, or EventBridge depending on service and Region. Docs dated 15/05/2026 note that state-change events can fire even when absent from the console's system maintenance events tab.
 
-Nguồn: [Subscribe to ECS events](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-event-notifications), [CloudMonitor system events](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-ecs-system-events), [Event notification overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-35).
+Sources: [Subscribe to ECS events](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-event-notifications), [CloudMonitor system events](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-ecs-system-events), [Event notification overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-35).
 
 ```mermaid
 flowchart LR
@@ -728,9 +728,9 @@ flowchart LR
     RE --> NEXT["Continue orchestration"]
 ```
 
-### 17.2. Event payload chỉ là dữ liệu, không là lệnh quản trị
+### 17.2. Event Payloads Are Signals, Not Authoritative State Commands
 
-Một bản tin minh họa `Instance:StateChange`:
+Sample `Instance:StateChange` event:
 
 ```json
 {
@@ -745,47 +745,47 @@ Một bản tin minh họa `Instance:StateChange`:
 }
 ```
 
-Schema thực tế do product/subscription/transform quyết định. **Validate event source, event type, Region, account/owner, resourceId và signature/trusted delivery**, không nhận arbitrary webhook JSON từ Internet rồi cập nhật job thành SUCCEEDED.
+Exact schema depends on product, subscription, and transform rules. **Validate event source, type, Region, account/owner, `resourceId`, and signature/trusted delivery**—never blindly let unauthenticated public webhooks transition jobs to `SUCCEEDED`.
 
-### 17.3. Bảo vệ trước event lặp, trễ và đảo thứ tự
+### 17.3. Guarding Against Duplicate, Delayed, and Out-of-Order Events
 
-Một `Running` event đến trễ sau khi máy đã `Stopped` không nên tự đổi operation thành success. Tốt hơn:
-1. Event handler tra `operationId` bằng resourceId+Region+account.
-2. Dedupe eventId (nếu có) hoặc dùng idempotent state machine.
-3. Chạy `DescribeInstanceStatus` để xác minh status **hiện tại** trước bước tiếp.
-4. Thực hiện conditional update chỉ khi job đang ở nonterminal status hợp lệ.
-5. Event và poll cùng báo success: một transaction thắng, bên kia skip.
-6. Reconcile định kỳ các jobs không có event vì DLQ/retention/subscription lỗi.
+A delayed `Running` event arriving after an instance already transitioned to `Stopped` must never flip the operation to success. Better:
+1. Resolve `operationId` using `resourceId` + Region + account.
+2. Deduplicate by `eventId` (if present) or enforce idempotent state transitions.
+3. Call `DescribeInstanceStatus` to confirm **current** state before advancing workflows.
+4. Run conditional DB updates only from eligible non-terminal states.
+5. If both event consumer and poller report success simultaneously, one transaction wins and the other becomes a no-op.
+6. Run periodic reconciliation for jobs whose events hit DLQs or dropped subscriptions.
 
-### 17.4. DLQ và retry event subscriber
+### 17.4. DLQs and Event Subscriber Retries
 
-SMQ subscription hoặc EventBridge event task có retry/DLQ policy tùy component. Đừng giả định mọi cloud event bus là durable audit log mãi mãi. Với business quan trọng, lưu operation ledger và system traces có thời hạn, cảnh báo DLQ age và có redrive kiểm idempotency.
+SMQ subscriptions and EventBridge targets follow component-specific retry/DLQ rules. Never treat a cloud event bus as an infinite durable audit log. For critical workloads, store durable operation ledgers and system traces, alert on DLQ age, and verify idempotency before re-driving dead letters.
 
-## 18. Function Compute async invocation: một kiểu async khác
+## 18. Function Compute Async Invocations: A Different Async Boundary
 
-### 18.1. Async invoke thường trả accepted, không trả result xử lý
+### 18.1. Async Invokes Return Accepted, Not Execution Output
 
-Tài liệu Function Compute quick start mô tả async invocation (chọn invocation type async) **HTTP 202** với request ID khi request đã enqueue, còn execution diễn ra sau đó. Nếu API business cần biết kết quả, phải có status/output tracking mechanism.
+Function Compute quick-start docs state that asynchronous invocations (async invocation type) return **HTTP 202** with a request ID once queued, while execution runs asynchronously afterward. Business APIs needing outputs require an explicit status/output tracking flow.
 
-Nguồn: [FC Java quick start](https://www.alibabacloud.com/help/en/functioncompute/quick-start-java).
+Source: [FC Java quick start](https://www.alibabacloud.com/help/en/functioncompute/quick-start-java).
 
-### 18.2. Stateful asynchronous invocation
+### 18.2. Stateful Asynchronous Invocations
 
-Theo docs FC cập nhật **01/04/2026**, stateful async invocation có **unique invocation ID**, hỗ trợ enable, submit, query/list và stop. Quy trình:
+Per FC docs updated **01/04/2026**, stateful async invocations support a **unique invocation ID**, enabling/disabling, submitting, querying/listing, and stopping invocations:
 
-1. Enable `statefulInvocation` trong async config của function theo product/version.
-2. Submit invocation async, gán invocation ID duy nhất (API contract/SDK cụ thể).
-3. Lưu invocationId, function identifier, Region, deadline, tenant.
-4. Query stateful invocation status by ID đến terminal success/failure.
-5. Nếu cancel, gọi **FC stop invocation API** nếu được phép và phù hợp, không chỉ cancel `CompletableFuture` Java.
-6. Reconcile output/OSS artifact/business transaction sau execution.
+1. Enable `statefulInvocation` in the function's async configuration per product/version.
+2. Submit the async invoke with a unique invocation ID (per SDK/API contract).
+3. Persist `invocationId`, function identifier, Region, deadline, and tenant.
+4. Query stateful invocation status by ID until terminal success or failure.
+5. To cancel, call the **FC stop invocation API** where authorized and applicable—never rely solely on canceling a Java `CompletableFuture`.
+6. Reconcile output OSS artifacts or business transactions upon completion.
 
-Nguồn: [Manage stateful async invocations](https://www.alibabacloud.com/help/en/functioncompute/manage-stateful-asynchronous-invocations-1).
+Source: [Manage stateful async invocations](https://www.alibabacloud.com/help/en/functioncompute/manage-stateful-asynchronous-invocations-1).
 
-### 18.3. Code minh họa theo tài liệu FC Java
+### 18.3. Illustrative Snippet From FC Java Docs
 
 ```java
-// Sketch từ FC Java SDK đời tương ứng; khác package của ECS AsyncClient V2.
+// Sketch from the corresponding FC Java SDK line; distinct from ECS AsyncClient V2.
 String invocationId = "fc-invocation-unique-id";
 InvokeFunctionRequest req =
     new InvokeFunctionRequest(serviceName, functionName);
@@ -793,28 +793,28 @@ req.setHeader("x-fc-invocation-type", Const.INVOCATION_TYPE_ASYNC);
 req.setStatefulAsyncInvocationId(invocationId);
 InvokeFunctionResponse response = fcClient.invokeFunction(req);
 
-// Đây là accepted invocation, chưa chắc function execution SUCCEEDED.
-// Query bằng FC stateful invocation API có ID này.
+// This confirms invocation acceptance, NOT function execution SUCCEEDED.
+// Query status using FC's stateful invocation API with this ID.
 ```
 
-**Không copy class `FunctionComputeClient` của một SDK FC product/version vào `com.aliyun.sdk.service.ecs20140526.AsyncClient`.** Hai SDK families khác. Trong bài production phải đối chiếu **FC 2.x/3.x API semantics, functions/versions/aliases, invocation ID/async config, retries và quota**.
+**Never copy `FunctionComputeClient` classes from a specific FC SDK product/version into `com.aliyun.sdk.service.ecs20140526.AsyncClient` code.** They belong to different SDK families. Verify **FC 2.x/3.x API semantics, functions/versions/aliases, invocation IDs/async configs, retries, and quotas** for production use.
 
-## 19. Polling + event hybrid: race và source of truth
+## 19. Hybrid Polling + Events: Races and Sources of Truth
 
-### 19.1. Race thường gặp
+### 19.1. Common Race Condition
 
 ```text
 Poller sees Starting at t1
-ECS changes to Running at t2
+ECS transitions to Running at t2
 Event consumer writes SUCCEEDED at t3
-Poller writes WAITING based on stale t1 result at t4
-=> regression nếu dùng UPDATE không có version/guard
+Poller writes WAITING based on stale t1 observation at t4
+=> state regression if UPDATE lacks version/state guards
 ```
 
-Chống bằng conditional transition:
+Prevent this with conditional transitions:
 
 ```sql
--- SQL ví dụ, transaction/locking phải áp đúng DB schema.
+-- Example SQL; wrap in transactions/locking appropriate to your DB schema.
 UPDATE cloud_operation
 SET state = 'SUCCEEDED',
     version = version + 1,
@@ -824,21 +824,21 @@ WHERE operation_id = ?
   AND version = ?;
 ```
 
-Nếu rows affected = 0, worker đọc lại current state; không ghi đè terminal success/failed. Tương tự, poller không nên dùng `UPDATE state='WAITING'` vô điều kiện sau event success.
+If `rows affected == 0`, re-read current state rather than overwriting terminal `SUCCEEDED` or `FAILED`. Similarly, pollers must never issue unconditional `UPDATE state='WAITING'` statements.
 
-### 19.2. Source of truth theo lớp
+### 19.2. Source of Truth by Layer
 
-- Cloud resource state: source of truth là **product Describe API/system events**; event là tín hiệu, có thể stale.
-- Business operation status: source of truth là **RDS ledger/orchestrator state**, được cập nhật dựa trên evidence.
-- Readiness của app: health endpoint/Cloud Assistant/synthetic probe, có retry và deadline riêng.
-- Billing/cost: resource exists/usage/billing system, **không** dựa vào operation record nói “Timed out”.
-- User-facing API: trả trạng thái **đã quan sát** và `data_as_of`, không che quá trình pending.
+- Cloud resource state: authoritative source is the **product `Describe` API / system events**; events act as hints that can lag.
+- Business operation status: authoritative source is the **RDS ledger / orchestrator state**, updated from verified evidence.
+- Application readiness: health endpoints, Cloud Assistant, or synthetic probes with independent retries and deadlines.
+- Billing/cost: live cloud resources and billing systems—**never** trust a ledger row marked `TIMED_OUT` as proof zero costs exist.
+- User-facing APIs: return **observed** state plus `data_as_of` without hiding pending phases.
 
-## 20. Spring Boot API trả 202 và polling URI
+## 20. Spring Boot API Returning `202` and a Polling URI
 
-### 20.1. API contract
+### 20.1. API Contract
 
-`POST /v1/cloud-operations` trả accepted cho một request đã lưu bền vững:
+`POST /v1/cloud-operations` accepts a request only after persisting it durably:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -849,9 +849,9 @@ Content-Type: application/json
 {"operationId":"op-demo-201","state":"ACCEPTED"}
 ```
 
-HTTP `202` là ứng dụng **đã nhận operation bền vững**, không chứng nhận ECS đã tạo/Running. API should return same operation ID when client retries with same Idempotency-Key + request hash. Đừng trả 202 trước khi write job vào DB thành công, nếu không consumer nhận ID nhưng server mất job khi JVM crash.
+HTTP `202` tells callers the application **durably recorded the operation**—not that the ECS instance exists or is `Running`. Return the same `operationId` when clients retry with identical `Idempotency-Key` and request hash. Never return `202` before committing the job to the DB, otherwise callers receive an ID for work lost in a JVM crash.
 
-### 20.2. GET operation status
+### 20.2. `GET` Operation Status
 
 ```http
 GET /v1/cloud-operations/op-demo-201 HTTP/1.1
@@ -867,24 +867,24 @@ Cache-Control: no-store
  "retryAfterSeconds":10}
 ```
 
-Một client có thể poll endpoint này với `Retry-After`/exponential backoff. Server đọc **RDS local state**, không gọi Alibaba Cloud Describe **trên mỗi lần GET của user**, để tránh n+1 traffic nhân đôi. Phân quyền GET theo authenticated tenant/owner, không để đoán operation ID của tenant khác.
+Clients poll this URI honoring `Retry-After` or exponential backoff. The backend reads **local RDS state** rather than calling Alibaba Cloud `Describe` on every incoming `GET`, avoiding 1:N fan-out amplification. Enforce tenant/owner authorization on `GET` so callers cannot enumerate other tenants' operation IDs.
 
-### 20.3. Mã HTTP và state semantics
+### 20.3. HTTP Status Codes and State Semantics
 
-| API app | Kết quả | Ý nghĩa |
+| App endpoint | Outcome | Meaning |
 |---|---|---|
-| `POST` 202 | ACCEPTED | Durable job đã nhận |
-| `POST` 200/202 same idempotency key | Existing operation | Không duplicate cloud resource |
-| `POST` 409 | Idempotency key reused with different payload | Conflict |
-| `GET` 200 WAITING | Still processing | Có thể poll tiếp |
-| `GET` 200 SUCCEEDED | Ready | Có thể dùng `result` |
-| `GET` 200 FAILED | Business operation failed | Inspect error code/policy |
-| `GET` 200 TIMED_OUT | Deadline exhausted | Chưa chứng minh cloud job failed |
-| `GET` 404 | No authorized operation matching ID | Không tiết lộ cross-tenant existence |
-| `GET` 429 | Client poll quá nhanh | Retry-After/backoff |
-| `POST` 503 | Job store unavailable | Không hứa accepted nếu không persist |
+| `POST` 202 | `ACCEPTED` | Durable job persisted |
+| `POST` 200/202 (same idempotency key) | Existing operation | Zero duplicate cloud resources |
+| `POST` 409 | Key reused with different payload | Conflict |
+| `GET` 200 `WAITING` | Still in progress | Keep polling |
+| `GET` 200 `SUCCEEDED` | Ready | Safe to use `result` |
+| `GET` 200 `FAILED` | Business operation failed | Inspect error code/policy |
+| `GET` 200 `TIMED_OUT` | Waiter deadline expired | Does not prove cloud job failed |
+| `GET` 404 | No authorized operation with ID | Avoid leaking cross-tenant existence |
+| `GET` 429 | Client polling too aggressively | Honor `Retry-After`/backoff |
+| `POST` 503 | Job store unavailable | Refuse acceptance when persistence fails |
 
-### 20.4. Spring MVC controller skeleton
+### 20.4. Spring MVC Controller Skeleton
 
 ```java
 @RestController
@@ -917,14 +917,14 @@ final class CloudOperationController {
 }
 ```
 
-Skeleton cần `OperationService`, DTOs, validation, Spring Security và imports; không có background task được chạy trực tiếp trong controller. Đừng dùng `@Async void` fire-and-forget không có durable job store cho cloud provisioning quan trọng.
+This skeleton requires `OperationService`, DTOs, validation, Spring Security, and imports; no background work runs inline inside the controller. Avoid `@Async void` fire-and-forget calls lacking a durable job store for critical cloud provisioning.
 
-## 21. RDS job ledger và worker scheduling
+## 21. RDS Job Ledger and Worker Scheduling
 
-### 21.1. Schema MySQL lab
+### 21.1. Lab MySQL Schema
 
 ```sql
--- MySQL InnoDB LAB, schema ví dụ cần migration/schema review production.
+-- MySQL InnoDB LAB example schema; requires migration/review before production.
 CREATE TABLE cloud_operation (
   operation_id VARCHAR(64) PRIMARY KEY,
   tenant_id VARCHAR(64) NOT NULL,
@@ -960,28 +960,28 @@ CREATE TABLE cloud_operation_idempotency (
 ) ENGINE=InnoDB;
 ```
 
-- Nếu app cần ghi events sau state transition, thêm **transactional outbox** và consumer dedupe.
-- `lease_owner/lease_until` giúp workers claim jobs khi nhiều ACK replicas; leases hết hạn có thể dẫn tới duplicate execution, nên trạng thái/version/idempotency vẫn cần.
-- Khi dùng timestamp, nên xác định UTC và DB/session timezone; timezone sai có thể làm jobs overdue/bị poll dồn.
-- `client_token` unique per logical resource mutation; với một multi-step workflow có nhiều independent actions, mỗi action nên có token riêng.
-- Không lưu sensitive request payload/credentials vào DB nếu có thể dùng request hash/config reference.
+- When publishing downstream events on state transitions, add a **transactional outbox** with consumer deduplication.
+- `lease_owner`/`lease_until` coordinate job claims across ACK replicas; since expired leases can allow concurrent execution, state guards, version checks, and idempotency remain mandatory.
+- Standardize timestamps in UTC across both app and DB session timezones to avoid overdue bursts.
+- Enforce unique `client_token` per logical mutation; give each independent step of a multi-step workflow its own token.
+- Avoid storing raw sensitive payloads or credentials in DB columns when request hashes or config references suffice.
 
-### 21.2. Scheduler quét due jobs
+### 21.2. Scheduler Polling Due Jobs
 
-Mỗi worker:
-1. Claim batch operations `state IN ('ACCEPTED','WAITING','UNKNOWN')` và `next_check_at <= now` theo transaction/lease.
-2. Thử status queries với concurrency limit và Region-bucket quota.
-3. Update `last_status/attempts/next_check_at/version` conditional theo lease/version.
-4. Khi terminal, ghi `SUCCEEDED/FAILED` và outbox event trong transaction.
-5. Nếu worker crash, lease expires, worker khác tiếp tục; không mất job.
-6. Reconciler quét `TIMED_OUT/UNKNOWN`, tìm orphan resources và kiểm system events.
-7. Dọn operation records theo retention/audit requirement sau khi confirmed cleanup.
+Each worker loop:
+1. Claims a batch of jobs where `state IN ('ACCEPTED','WAITING','UNKNOWN')` and `next_check_at <= now` using a short transaction/lease.
+2. Issues status queries bounded by concurrency limits and per-Region rate quotas.
+3. Conditionally updates `last_status`/`attempts`/`next_check_at`/`version` matching the claimed lease/version.
+4. On terminal transition, writes `SUCCEEDED`/`FAILED` alongside outbox events atomically.
+5. On crash, expired leases let peer workers resume safely without dropping jobs.
+6. A background reconciler scans `TIMED_OUT`/`UNKNOWN`, discovers orphans, and inspects system events.
+7. Archives/purges records per retention/audit policy only after verified cleanup.
 
-**Chỉ một `@Scheduled(fixedRate=1000)` trên mọi Pod không đủ bảo đảm uniqueness.** Nếu chạy 10 Pods, có thể 10 pollers đụng một job nếu không có database claim/lease.
+**Running `@Scheduled(fixedRate=1000)` across Pods does not guarantee single execution.** Ten Pods without DB leases will poll the exact same jobs concurrently.
 
-## 22. Multi-step workflow: ECS → app ready → OSS/RDS
+## 22. Multi-Step Workflow: ECS → App Ready → OSS/RDS
 
-Giả sử muốn tạo ECS worker rồi đưa vào nhóm xử lý video:
+Suppose we provision an ECS worker and admit it into a video-processing pool:
 
 ```mermaid
 flowchart TD
@@ -998,97 +998,97 @@ flowchart TD
     F --> G["Mark SUCCEEDED + emit worker available"]
 ```
 
-### 22.1. Chạy dependent steps đúng precondition
+### 22.1. Enforcing Preconditions Between Dependent Steps
 
-- Không gọi `RunCommand` ngay khi `RunInstances` return ID, vì ECS docs nói API kế tiếp có thể tạm `NotFound`.
-- Chỉ sau `Running` và Cloud Assistant available mới gửi bootstrap command hoặc probe application; policy phải có timeout riêng.
-- App readiness cần kiểm version, health/worker handshake, không chỉ ping port.
-- ECS RAM role/OSS bucket policy phải giới hạn đúng prefix; database credentials cần secret distribution riêng.
-- Nếu bootstrap thất bại sau ECS Running, **resource vẫn tồn tại và bị tính phí**; cần cleanup/owner approval/reconciliation.
-- Khi rollback/delete, đợi delete consistency; không coi một 200/empty read duy nhất là bằng chứng không còn billable resources.
+- Never invoke `RunCommand` immediately after `RunInstances` returns an ID—ECS docs warn follow-up calls may fail with temporary `NotFound`.
+- Wait for both `Running` and Cloud Assistant availability before sending bootstrap commands or health probes, enforcing a second bounded timeout.
+- Verify real application version, health, and worker handshake—not just an open TCP port.
+- Scope the ECS instance RAM role / OSS policy to exact prefixes, distributing DB secrets securely.
+- If bootstrap fails after ECS reaches `Running`, **the billable VM remains alive**; trigger cleanup, owner approval, and reconciliation.
+- When rolling back via deletion, wait for deletion consistency rather than trusting a single `200` or empty read as proof zero billable assets remain.
 
-## 23. Cancel, timeout, compensation và cleanup
+## 23. Cancellation, Timeouts, Compensation, and Cleanup
 
-### 23.1. Những thao tác không đồng nghĩa với nhau
+### 23.1. Actions That Do Not Mean the Same Thing
 
-| Thao tác | Ví dụ | Có hủy cloud resource không? |
+| Action | Example | Cancels the cloud resource? |
 |---|---|---|
-| Cancel Java Future | `future.cancel(true)` | Không bảo đảm; request có thể đã tới ECS |
-| Stop waiter | Mark job `TIMED_OUT` | Không, chỉ dừng quan sát ở ứng dụng |
-| Stop cloud task | FC stateful invocation stop API | Có thể, nếu sản phẩm cho phép và đúng trạng thái |
-| Delete cloud resource | ECS `DeleteInstance` | Theo API, cần xác minh trạng thái hoàn tất |
-| Compensation | Xóa worker sau bootstrap failure | Theo approval/billing/data retention policy |
+| Cancel Java Future | `future.cancel(true)` | Not guaranteed; request may already have reached ECS |
+| Stop waiter | Mark job `TIMED_OUT` | No—stops application observation only |
+| Stop cloud task | FC stateful invocation stop API | Possibly, if supported by the product and current state |
+| Delete cloud resource | ECS `DeleteInstance` | Per API rules; still verify deletion completes |
+| Compensation | Terminating worker after failed bootstrap | Governed by approval, billing, and data retention policy |
 
-**Timeout của waiter không phải lỗi terminal cloud**. ECS có thể vẫn cấp phát và tiếp tục phát sinh phí sau khi Spring Boot dừng poll. Không được tự retry tạo instance với token mới chỉ vì Java caller timeout; không được tự delete một resource không thuộc job/tenant.
+**Waiter timeout is not a terminal cloud failure.** ECS may finish booting and charge the account long after Spring Boot stops polling. Never mint a new token to re-create on timeout, and never delete unverified resources belonging to other jobs or tenants.
 
-### 23.2. Runbook khi hết deadline
+### 23.2. Deadline-Exceeded Runbook
 
-1. Persist `TIMED_OUT`, last observed status, attempts, requestId, resource IDs.
-2. Ngừng active polling để không đốt API QPS nhưng lên lịch reconciliation.
-3. Tra đúng Region/account bằng `DescribeInstanceStatus` và event history.
-4. Nếu resource đã Running nhưng app chưa Ready, khởi động readiness sub-workflow theo budget riêng.
-5. Nếu resource failure, ghi failed reason và quyết định compensation.
-6. Nếu instance orphan có nguy cơ tính phí, xác minh tags/owner/approval trước cleanup.
-7. Sau delete, đối chiếu EBS disk, EIP, snapshots/other billable assets còn sót.
-8. Audit toàn bộ operation và thông báo owner.
+1. Persist `TIMED_OUT`, `lastObservedStatus`, attempts, `requestId`, and `resourceIds`.
+2. Stop active high-frequency polling to conserve QPS while scheduling lower-frequency reconciliation.
+3. Query the right Region/account via `DescribeInstanceStatus` and instance event history.
+4. If the VM reached `Running` yet the app is not `Ready`, enter a readiness sub-workflow with its own budget.
+5. On confirmed resource failure, record the failure reason and decide on compensation.
+6. If an orphaned VM risks recurring charges, verify tags, ownership, and approval before deleting.
+7. After deletion, check for lingering EBS disks, EIPs, or snapshots.
+8. Log the full audit trail and notify owners.
 
-Theo [ECS DeleteInstance](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-deleteinstance), xóa máy có thể mất dữ liệu vĩnh viễn và **manual snapshots/EIPs/retained disks** có thể vẫn bị tính phí. Không delete mù resources do user khác tạo. Multi-step workflows nhiều dịch vụ cần **saga/compensation**, không có một ACID rollback chung giữa ECS, RDS, OSS và FC.
+Per [ECS DeleteInstance](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-deleteinstance), terminating instances can permanently destroy data while **manual snapshots, EIPs, and retained disks** may keep accruing charges. Never delete resources blindly across tenants. Multi-service workflows require **saga/compensation patterns**, as no single ACID transaction spans ECS, RDS, OSS, and FC.
 
-## 24. Bảo mật và phân quyền
+## 24. Security and Least Privilege
 
-### 24.1. Tách quyền theo worker
+### 24.1. Separating Permissions by Component
 
-| Component | Quyền cần thiết | Không nên có |
+| Component | Required permissions | Withhold |
 |---|---|---|
-| Submit worker | `ecs:RunInstances` và dependent actions được liệt kê trong docs | Root AccessKey |
+| Submit worker | `ecs:RunInstances` and documented dependent actions | Root AccessKeys |
 | Poller | `ecs:DescribeInstanceStatus`, optional `DescribeInstances`/`DescribeInstanceHistoryEvents` | `ecs:DeleteInstance` |
-| Event consumer | SMQ/EventBridge consumer + read ECS status | Admin toàn account |
-| Cleanup worker | Delete được duyệt cho resource/tag/scope phù hợp | Arbitrary delete từ user-supplied ID |
-| API HTTP | RDS operation table và kiểm user/tenant | User-supplied Alibaba API credentials |
-| Operator | RAM/IaC/logging/approval | Shared permanent secrets |
+| Event consumer | SMQ/EventBridge consumer + ECS status read | Account-wide admin |
+| Cleanup worker | Approved deletes scoped by resource/tag | Arbitrary delete on user-supplied IDs |
+| HTTP API | RDS operations table + tenant/user validation | User-supplied Alibaba API credentials |
+| Operator | RAM/IaC/logging/approvals | Shared permanent secrets |
 
-Một số ECS Describe API yêu cầu resource `*` ở RAM policy, tùy authorization metadata; không bịa quyền resource-level cho API không hỗ trợ. Nếu có conditions về tags/Region/account, áp dụng theo API thực tế.
+Some ECS `Describe` APIs require wildcard `*` resource scope in RAM policies depending on authorization metadata; verify supported resource-level ARNs and tag/Region/account conditions per operation rather than inventing unsupported ARNs.
 
-### 24.2. Workload identity và tenant security
+### 24.2. Workload Identity and Tenant Isolation
 
-- ECS worker dùng ECS RAM role; ACK có thể dùng RRSA/OIDC assume role; STS credentials có TTL/refresh.
-- Spring Security xác minh business principal, authorize plan/budget/Region/allowed instance type/VPC/SG.
-- `operationId` gắn tenant ID; `GET /operations/{id}` không được để user A đọc IDs/InstanceIds của tenant B.
-- Không forward STS/Aliyun AccessKey cho browser chỉ để làm status polling.
-- Không nhận arbitrary endpoint host từ request: tránh SSRF và credential exfiltration.
-- TLS verify CA/hostname, private VPC endpoint nếu product/Region hỗ trợ.
-- Không log UserData/cloud-init secrets, SSH keys, AccessKey/SecretKey/session token, raw JWT.
-- Event handlers phải verify trusted delivery, source/account/Region/event schema và chống replay.
+- ECS workers use ECS RAM roles; ACK uses RRSA/OIDC assume-role; STS credentials rotate via TTL/refresh.
+- Spring Security verifies the caller principal and validates plan, budget, Region, instance type, VPC, and SG rules.
+- Bind `operationId` to `tenantId`; `GET /operations/{id}` must prevent User A from inspecting Tenant B's IDs or `InstanceIds`.
+- Never ship STS tokens or Aliyun AccessKeys down to browsers for client-side polling.
+- Never allow requests to dictate arbitrary endpoint hosts (SSRF and credential exfiltration risk).
+- Enforce TLS CA/hostname validation and private VPC endpoints where supported.
+- Scrub `UserData`/cloud-init secrets, SSH keys, AccessKeys, SecretKeys, session tokens, and raw JWTs from logs.
+- Event consumers must verify trusted origin, account, Region, schema, and replay resistance.
 
-### 24.3. Làm sao xử lý AccessDenied?
+### 24.3. Handling `AccessDenied`
 
-`AccessDenied` không phải transient. Đừng tăng quyền root rồi gọi lại ngay; kiểm effective RAM policy, resource owner, account Region, action/condition và credentials refresh. Thông báo an toàn, không phơi thông tin cloud account cho user cuối.
+`AccessDenied` is not a transient glitch. Never temporarily swap in root credentials to force retries through; check effective RAM policies, resource ownership, account Region, action conditions, and credential refresh state. Return a safe user error without exposing internal cloud account details.
 
-## 25. Polling QPS, công suất và chi phí
+## 25. Polling QPS, Capacity, and FinOps
 
-### 25.1. Tính tải đọc trạng thái
+### 25.1. Estimating Status Read Load
 
-Giả sử có 3.600 resources đang cấp phát:
+Suppose 3,600 resources are provisioning concurrently:
 
 ```text
-Mỗi 3 giây:  3600/3 = 1200 status checks/s
-Mỗi 20 giây: 3600/20 = 180 status checks/s
-Nếu batch 20 IDs/request, interval 20s:
-  3600/20/20 = 9 API calls/s (lý thuyết)
+Every 3s:  3600/3  = 1200 status checks/s
+Every 20s: 3600/20 =  180 status checks/s
+Batched 20 IDs/request, 20s interval:
+  3600/20/20 = 9 API calls/s (theoretical)
 ```
 
-Những số này **không phải Alibaba Cloud quota hay báo giá**; chưa tính retries, pagination, rate limits, Region, payload/SDK overhead. Query ít hơn thường làm detection latency tăng. Chọn interval/deadline theo SLO, thực đo service quota và batch hỗ trợ.
+These figures are **neither Alibaba Cloud quotas nor pricing**—real rates must factor in retries, pagination, limits, Regions, and SDK overhead. Wider intervals trade higher detection latency for lower load. Tune intervals and deadlines from SLOs, actual quotas, and supported batch sizes.
 
-### 25.2. Thundering herd
+### 25.2. Thundering Herd
 
-Khi 100 ACK Pods cùng restart, nếu mỗi Pod poll 20 jobs ở 00 giây, API nhận 2.000 calls cùng lúc. Thiết kế:
-- Persist `next_check_at` và jitter, không reset mọi job về cùng schedule.
-- Distributed leases/claim để không 10 Pods poll cùng job.
-- Group IDs theo Region/resource type, batch status query đúng API limits.
-- Semaphore và rate limiter theo Alibaba account/Region/API action.
-- Retry/backoff khi 429, không lập vòng retry tức thì.
-- Remove terminal jobs khỏi active queue; reconciliation periodic riêng.
-- Mỗi tenant có max outstanding operations/budget để ngăn resource explosion.
+If 100 ACK Pods restart simultaneously and each starts polling 20 jobs at second 00, the API absorbs 2,000 concurrent requests. Prevent this by:
+- Persisting jittered `next_check_at` timestamps so restarts do not realign schedules.
+- Using distributed DB leases so multiple Pods never poll identical jobs.
+- Grouping IDs by Region/resource type and batching up to API limits.
+- Enforcing semaphores and rate limiters per account/Region/API action.
+- Applying backoff on 429 rather than spinning tight retry loops.
+- Removing terminal operations from active polling and offloading exceptions to periodic reconciliation.
+- Capping concurrent outstanding operations per tenant.
 
 ### 25.3. TCO
 
@@ -1103,29 +1103,29 @@ Monthly automation TCO =
   + orphan resource cleanup and SRE incident time
 ```
 
-Một resource `TIMED_OUT` vẫn có thể bị tính phí nếu ECS còn tồn tại. Lấy pricing theo Region/SKU/charge mode thực từ [Alibaba Cloud pricing](https://www.alibabacloud.com/pricing); không dùng “API 200” làm dấu hiệu cost đã dừng.
+A `TIMED_OUT` operation can still accrue full cloud spend if the ECS VM remains alive. Check real SKU rates per Region and billing mode at [Alibaba Cloud pricing](https://www.alibabacloud.com/pricing); never treat HTTP `200` or local timeouts as the end of billing.
 
-## 26. Observability và audit
+## 26. Observability and Auditing
 
-### 26.1. Metrics cần thu thập
+### 26.1. Key Metrics
 
-| Metric (tên ví dụ, không mặc định có sẵn) | Ý nghĩa |
+| Metric (illustrative names, not built-in defaults) | Meaning |
 |---|---|
-| `cloud_submit_total{action,outcome}` | Submit accepted/failed/unknown |
-| `cloud_status_poll_total{action,region}` | Read QPS/batch efficiency |
+| `cloud_submit_total{action,outcome}` | Submissions accepted/failed/unknown |
+| `cloud_status_poll_total{action,region}` | Read QPS and batch efficiency |
 | `cloud_status_poll_latency_seconds` | SDK/network/query latency |
-| `cloud_poll_throttled_total` | 429 và retry storm |
-| `cloud_operation_age_seconds` | Age jobs nonterminal |
-| `cloud_operation_wait_duration_seconds` | End-to-end resource ready time |
-| `cloud_operation_timeout_total` | Deadline failures |
-| `cloud_operation_unknown_total` | Cloud outcome chưa kết luận |
-| `cloud_reconciliation_orphans_total` | Cloud resource không có owner job |
-| `cloud_event_lag_seconds` | Event delivery time |
-| `cloud_duplicate_events_total` | At-least-once event handling |
-| `cloud_worker_lease_expired_total` | Process restart/worker failures |
-| `cloud_cleanup_pending_total` | Billable leftovers |
+| `cloud_poll_throttled_total` | 429s and retry storms |
+| `cloud_operation_age_seconds` | Age of non-terminal operations |
+| `cloud_operation_wait_duration_seconds` | End-to-end time until resource ready |
+| `cloud_operation_timeout_total` | Waiter deadline expirations |
+| `cloud_operation_unknown_total` | Inconclusive submission outcomes |
+| `cloud_reconciliation_orphans_total` | Cloud resources lacking owner jobs |
+| `cloud_event_lag_seconds` | Event delivery delay |
+| `cloud_duplicate_events_total` | At-least-once event deduplications |
+| `cloud_worker_lease_expired_total` | Process restarts / crashed workers |
+| `cloud_cleanup_pending_total` | Remaining billable assets |
 
-### 26.2. Correlation
+### 26.2. End-to-End Correlation
 
 ```text
 userRequestId -> operationId -> ClientToken
@@ -1134,29 +1134,29 @@ userRequestId -> operationId -> ClientToken
  -> app readiness -> next job / final outcome
 ```
 
-Logs dùng operationId/action/Region/errorCode/elapsed, không log raw credentials. Hạn chế label metric chứa mọi InstanceId/RequestId (high cardinality), lưu correlation chi tiết trong SLS/RDS với access control và retention. Cần hai dashboard riêng: **OpenAPI request success** và **resource readiness success**, vì có thể 99,9% SDK calls 2xx nhưng provisioning job bị timeout hàng loạt.
+Logs capture `operationId`, action, Region, `errorCode`, and elapsed durations without raw credentials. Keep high-cardinality values (`InstanceId`, `RequestId`) out of Prometheus labels; persist them in access-controlled SLS/RDS stores. Separate dashboards for **OpenAPI HTTP success** vs. **business resource readiness**, because 99.9% of SDK calls can return 2xx while provisioning workflows fail downstream.
 
-## 27. Lab A — Read-only status query bằng Java Async SDK
+## 27. Lab A — Read-Only Status Query With the Java Async SDK
 
-**Mục tiêu:** gọi một generated async `DescribeInstanceStatus` trên ECS instance đã có, không tạo/xóa resources.
+**Goal:** run generated async `DescribeInstanceStatus` against an existing ECS instance without creating or deleting resources.
 
-### 27.1. Chuẩn bị
+### 27.1. Preparation
 
-- RAM role read-only `ecs:DescribeInstanceStatus` trong account/Region lab; credentials có TTL hợp lý.
-- JDK 17/21, SDK Center generated Java asynchronous ECS đúng version, HTTPS/VPC endpoint.
-- `InstanceId` của máy lab được owner cho phép kiểm tra, không dùng production.
-- Không cần mở SSH/public port. Endpoint/Region lấy từ console chính xác.
+- Read-only RAM role granted `ecs:DescribeInstanceStatus` in a lab account/Region using short-lived credentials.
+- JDK 17/21, matching ECS Java asynchronous SDK from SDK Center, HTTPS/VPC endpoint.
+- Approved test `InstanceId` belonging to the lab—never production.
+- No SSH or public ports needed; fetch accurate endpoint/Region from the console.
 
-### 27.2. Thao tác
+### 27.2. Steps
 
-1. Dựng singleton AsyncClient với DefaultCredentialProvider.
-2. Tạo `DescribeInstanceStatusRequest.builder().regionId(...).instanceId(List.of(id))`.
-3. `CompletableFuture<DescribeInstanceStatusResponse>` dùng `thenApply`/`handle` hoặc trong CLI `get` với timeout HTTP ngắn.
-4. Log RequestId/status/resource ID đã mask, **không** khẳng định future complete là instance Running.
-5. Thử wrong Region với ID lab, ghi empty/not found và điều tra (không coi deleted).
-6. Thử resource ID không tồn tại và kiểm response empty policy.
-7. Thử AccessDenied bằng fake mock; fail fast, không tăng credentials.
-8. Đóng client **sau khi future đã hoàn tất** trong CLI one-shot; Spring singleton chỉ close khi app shutdown.
+1. Initialize a singleton `AsyncClient` with `DefaultCredentialProvider`.
+2. Build `DescribeInstanceStatusRequest.builder().regionId(...).instanceId(List.of(id))`.
+3. Handle `CompletableFuture<DescribeInstanceStatusResponse>` via `thenApply`/`handle`, or `.get()` with a brief HTTP timeout in a CLI runner.
+4. Log masked `RequestId`/status/resource ID, **never** treating future completion as VM `Running`.
+5. Query the lab ID in the wrong Region; observe empty/not-found behavior without concluding deleted.
+6. Query a nonexistent ID and verify empty-response handling.
+7. Simulate `AccessDenied` using a mock; verify fast failure without credential escalation.
+8. Close the client **only after awaited futures finish** in one-shot CLIs; Spring singletons close on shutdown.
 
 ```java
 CompletableFuture<DescribeInstanceStatusResponse> f =
@@ -1169,20 +1169,20 @@ CompletableFuture<DescribeInstanceStatusResponse> f =
 try {
     DescribeInstanceStatusResponse response = f.get(15, TimeUnit.SECONDS);
     System.out.println("Describe HTTP status " + response.getStatusCode());
-    // Parse response.getBody() by generated SDK version;
-    // find exact instance ID and evaluate state separately.
+    // Parse response.getBody() per generated SDK version;
+    // locate exact instance ID and evaluate state separately.
 } finally {
     client.close(); // ONLY one-shot CLI after the awaited future is done.
 }
 ```
 
-**15 giây chỉ là deadline HTTP stage lab**, không phải deadline để ECS hoàn tất khởi tạo. Nếu `get` timeout, phải xử lý/cancel local stage có kiểm soát và không suy ra resource failure.
+**15 seconds here is solely an HTTP stage deadline for the lab**, not an ECS provisioning deadline. On `.get()` timeout, clean up/cancel locally without asserting the cloud resource failed.
 
-## 28. Lab B — Waiter giả lập: không cần tài khoản Alibaba Cloud
+## 28. Lab B — Simulated Waiter: No Alibaba Cloud Account Required
 
-**Mục tiêu:** tự kiểm tra trạng thái, backoff và deadline trước khi gửi request lên cloud.
+**Goal:** validate state transitions, backoff, and deadlines offline before making cloud calls.
 
-### 28.1. Dãy status giả
+### 28.1. Simulated Status Sequence
 
 ```json
 {
@@ -1198,45 +1198,45 @@ try {
 }
 ```
 
-### 28.2. Bài thực hành
+### 28.2. Exercises
 
-1. Tạo fake `StatusReader` trả lần lượt NOT_VISIBLE_YET, Pending, Starting, Running và app readiness.
-2. Dùng `StatusWaiter` mục 14, yêu cầu terminal predicate là đúng `Running` hoặc thêm readiness check theo business.
-3. Kiểm waiter không báo success sau mỗi CompletableFuture read bình thường.
-4. Ghi thời điểm poll thực, jitter delay, số attempts.
-5. Stub trả explicit `FAILED` ở lần hai → dừng ngay.
-6. Stub luôn `Pending` → hết deadline và không giữ vòng polling vĩnh viễn.
-7. Stub trả `429` transient → bổ sung classifier/backoff rồi retry có giới hạn.
-8. Stub trả `AccessDenied` → fail fast, không retry.
-9. Test unknown state như `ProvisioningDelayed` → không tự Success.
-10. Stub một future không complete → SDK stage timeout/overall deadline hoạt động.
-11. Test process restart: in-memory waiter mất state, cần DB ledger để resume.
-12. Dùng virtual test clock/fake scheduler nếu cần test hàng nghìn operations nhanh, không tạo hàng nghìn threads.
+1. Implement a fake `StatusReader` yielding `NOT_VISIBLE_YET`, `Pending`, `Starting`, `Running`, and app readiness sequentially.
+2. Wire `StatusWaiter` from section 14 requiring terminal predicate `Running` (plus optional app readiness).
+3. Assert the waiter does not resolve on mere read-future completion.
+4. Record actual poll timestamps, jittered delays, and attempt counts.
+5. Stub explicit `FAILED` on attempt 2 → halt immediately.
+6. Stub continuous `Pending` → hit deadline and exit polling cleanly.
+7. Stub transient `429` → integrate classifier/backoff for bounded read retries.
+8. Stub `AccessDenied` → fail fast with zero retries.
+9. Inject an unknown state like `ProvisioningDelayed` → verify it does not default to success.
+10. Stub an incomplete future → verify stage timeouts and overall deadlines trigger.
+11. Test process restart: confirm in-memory waiters lose state, proving the need for DB persistence.
+12. Use a virtual clock / fake scheduler to simulate thousands of operations rapidly without spawning thousands of threads.
 
-**Giới hạn mẫu:** Waiter mục 14 chưa implement full retry classification, persistence, cancellation; bài tập yêu cầu học viên bổ sung, không được đánh dấu PASS tự động khi chưa viết code.
+**Code sample limits:** section 14's `StatusWaiter` omits full retry classification, persistence, and cancellation wiring; learners must implement those pieces rather than treating the skeleton as automatically passing.
 
-## 29. Lab C — ECS RunInstances DryRun và idempotency
+## 29. Lab C — ECS `RunInstances` `DryRun` and Idempotency
 
-**Mục tiêu:** kiểm request/schema/permissions mà không phát sinh ECS instance.
+**Goal:** verify request schemas and RAM permissions without launching real ECS instances.
 
-1. Chuẩn bị VPC/vSwitch/security group/image/instance type **của account lab**, Region và IAM.
-2. Dùng `RunInstancesRequest.builder()` theo mục 11, đặt `dryRun(true)`.
-3. Xem precheck response theo ECS docs, phân biệt validation/permission/inventory failure.
-4. **Không** chờ InstanceId khi DryRun: không có resource nào được tạo.
-5. Sinh `ClientToken` ASCII ≤64 ký tự từ operationId, persist trước submit.
-6. Với mock API, giả lập timeout rồi retry **cùng token cùng parameters**.
-7. Với mock API, giả lập same token/different parameters → `IdempotentParameterMismatch`.
-8. Với mock, giả lập response accepted chứa một ID và status chưa thấy để test eventual consistency.
-9. Verify DB job state có một logical operation khi caller retry POST cùng idempotency key.
-10. Khẳng định không có instance live phát sinh trong dry-run; nếu dùng cloud console kiểm billing/resource count, chỉ đọc.
+1. Prepare **lab-owned** VPC, vSwitch, security group, image, instance type, Region, and IAM permissions.
+2. Build `RunInstancesRequest` per section 11 with `dryRun(true)`.
+3. Inspect precheck responses per ECS docs, separating validation, permission, and inventory errors.
+4. **Do not** expect an `InstanceId` during `DryRun`—no VM is created.
+5. Persist a ≤64-ASCII `ClientToken` derived from `operationId` before submit.
+6. Against a mock API, simulate timeout followed by **same-token, same-parameter** retry.
+7. Against the mock, test same token with altered parameters → `IdempotentParameterMismatch`.
+8. Against the mock, return an accepted ID followed by temporary `NotFound` reads to test eventual consistency.
+9. Verify DB ledger stores one logical operation even if clients replay `POST` with the same `Idempotency-Key`.
+10. Confirm zero live VMs exist during dry run via read-only console/billing inspection.
 
-**Không yêu cầu `dryRun(false)` để đạt bài**. Nếu tổ chức cho phép live create, phải có cost cap, TTL/tags, approval, plan release và đủ quyền trước khi gọi.
+**Setting `dryRun(false)` is not required to complete this lab.** Any live provisioning requires cost caps, TTL/tags, approvals, teardown plans, and explicit authorization.
 
-## 30. Lab D — CloudMonitor state events và SMQ queue
+## 30. Lab D — CloudMonitor State Events and SMQ Queue
 
-**Mục tiêu:** dùng event làm tín hiệu đánh thức watcher, không phụ thuộc mỗi request polling.
+**Goal:** use cloud events to trigger state checks rather than relying purely on frequent polling.
 
-### 30.1. Thiết kế
+### 30.1. Architecture
 
 ```text
 ECS Instance:StateChange
@@ -1248,200 +1248,200 @@ ECS Instance:StateChange
   -> Conditional DB state update, ACK after commit
 ```
 
-### 30.2. Các bước
+### 30.2. Steps
 
-1. Cấu hình subscription **chỉ trên môi trường lab được owner đồng ý**.
-2. Chọn ECS `Instance:StateChange`, target SMQ/Function Compute/webhook phù hợp.
-3. Nếu không phát live event, dùng CloudMonitor **Debug Event Subscription** hoặc mock JSON.
-4. Parse/validate source, event name, Region, account, resource ID và schema.
-5. Không tin tùy ý webhook public chưa xác minh.
-6. Tra operation RDS, check tenant/resource ownership.
-7. Gọi Describe nếu cần xác thực trạng thái hiện tại.
-8. Đến hai lần cùng event: consumer dedupe, không duplicate state transition.
-9. Out-of-order event Running đến sau event Stopped: current Describe/policy quyết định.
-10. Simulate consumer crash sau DB commit trước queue ACK: redelivery được xử lý idempotent.
-11. Simulate event missing: reconciliation job vẫn tìm thấy resource sau deadline.
-12. Theo dõi DLQ/retention/oldest age, dọn CloudMonitor/SMQ configs lab khi kết thúc.
+1. Configure subscriptions **only in an owner-approved lab environment**.
+2. Subscribe to ECS `Instance:StateChange` targeting a test SMQ queue, FC function, or webhook.
+3. If live events are unavailable, use CloudMonitor **Debug Event Subscription** or mock JSON payloads.
+4. Validate source, event name, Region, account, resource ID, and schema.
+5. Never trust unverified public webhook traffic.
+6. Look up the RDS operation and validate tenant/resource ownership.
+7. Invoke `Describe` to verify authoritative current state.
+8. Inject duplicate delivery of the same event: confirm consumer deduplicates without double-transitioning.
+9. Inject an out-of-order `Running` event arriving after `Stopped`: confirm current `Describe` state governs.
+10. Crash consumer after DB commit yet prior to queue ACK: verify idempotent handling upon redelivery.
+11. Drop an event completely: confirm the periodic reconciler recovers state after deadline.
+12. Monitor DLQ age/retention and tear down lab CloudMonitor/SMQ configs afterward.
 
-**Một event “Running” không chứng minh application readiness**, và SMQ/EventBridge không tự là log audit vô hạn. Có thể kết hợp events với poll một lần để xác nhận trạng thái.
+**A `Running` event never proves application readiness**, and neither SMQ nor EventBridge serves as an infinite audit store. Combine events with a confirmation `Describe` read.
 
-## 31. Lab E — Spring Boot API 202 + ledger tồn tại qua restart
+## 31. Lab E — Spring Boot `202` API + Restart-Resilient Ledger
 
-**Mục tiêu:** chứng minh workflow không chỉ sống trong `CompletableFuture` của một JVM.
+**Goal:** demonstrate workflows surviving beyond a single JVM's in-memory `CompletableFuture`.
 
-1. Chuẩn bị MySQL/RDS **sandbox** và các bảng ở mục 21.
-2. Dùng fake ECS AsyncClient trả `InstanceId=i-demo-001`, không tạo cloud instance.
-3. `POST /v1/cloud-operations` với Idempotency-Key cố định → operation row được commit, trả `202 + Location`.
-4. Retry POST cùng key và payload → trả cùng operationId, không có hàng thứ hai.
-5. Retry same key nhưng payload khác → `409 Conflict`.
-6. Poller giả lập từ Pending→Starting→Running, sau đó health check Ready.
-7. Client `GET /v1/cloud-operations/{id}` chỉ đọc RDS, không gọi ECS theo mỗi HTTP GET.
-8. Kill worker khi WAITING; restart/reclaim lease và tiếp tục status checks.
-9. Cho event handler ghi SUCCEEDED đúng lúc poller định ghi WAITING cũ; optimistic version ngăn regression.
-10. Test tenant B đọc operation tenant A → 403/404 theo policy, không lộ InstanceId.
-11. Test quá nhiều GET từ client → app rate limit mà không tạo vô hạn ECS Describe calls.
-12. Test deadline hết trong lúc cloud mock vẫn pending → TIMED_OUT và reconcile.
-13. Dọn bảng sandbox, verify không có billing cloud.
+1. Provision a **sandbox** MySQL/RDS instance using section 21's schema.
+2. Wire a fake ECS `AsyncClient` returning `InstanceId=i-demo-001` without touching real cloud APIs.
+3. Send `POST /v1/cloud-operations` with a fixed `Idempotency-Key` → row commits, returning `202 + Location`.
+4. Replay `POST` with same key and payload → returns same `operationId` with zero duplicate rows.
+5. Replay `POST` with same key and altered payload → returns `409 Conflict`.
+6. Simulate poller stepping `Pending` → `Starting` → `Running`, followed by a readiness health check.
+7. Verify `GET /v1/cloud-operations/{id}` reads RDS only, firing zero ECS calls per client poll.
+8. Kill the worker mid-`WAITING`; restart/reclaim lease and resume polling seamlessly.
+9. Race the event handler writing `SUCCEEDED` against a stale poller writing `WAITING`; confirm optimistic versioning blocks regression.
+10. Have Tenant B query Tenant A's operation → `403`/`404` without exposing `InstanceId`.
+11. Hammer `GET` from a test client → app-layer rate limiting stops abuse without amplifying ECS `Describe` QPS.
+12. Expire the deadline while the fake cloud remains pending → transition to `TIMED_OUT` and reconcile.
+13. Clean up sandbox DB tables and verify zero cloud billing.
 
-**Đạt yêu cầu** khi job state tồn tại qua JVM restart, idempotency ngăn duplicate create, và terminal state không bị ghi đè bởi event/poller đến trễ.
+**Passing criteria:** job state survives JVM restarts, idempotency blocks duplicate creates, and late pollers/events never overwrite terminal states.
 
-## 32. Lab F — Function Compute stateful asynchronous invocation
+## 32. Lab F — Function Compute Stateful Asynchronous Invocation
 
-**Mục tiêu:** học cách quản lý invocation status tách khỏi Java AsyncClient ECS.
+**Goal:** learn invocation tracking distinct from the ECS Java `AsyncClient`.
 
-1. Tạo một function **sandbox được cấp phép**, không xử lý dữ liệu cá nhân.
-2. Enable stateful async invocation theo SDK/Function Compute version phù hợp.
-3. Submit async invocation với unique invocationId.
-4. HTTP 202/request ID chỉ xác nhận accepted; chưa có result.
-5. Query stateful invocation ID cho đến success/failure/cancelled theo product API.
-6. Nếu invocation chạy lỗi, response accepted ban đầu không được nâng lên SUCCEEDED.
-7. Test retry/dedup invocation ID **theo FC semantics**, không giả định ECS ClientToken.
-8. Test stop invocation bằng supported FC API và quyền, **không** coi Java future cancel là cloud cancel.
-9. Với function output OSS, verify object/checksum/permission trước khi báo business success.
-10. Theo dõi retry/DLQ/max attempts/retention theo FC async config cụ thể.
-11. Dọn functions, triggers, log stores và billing resources sau lab.
-12. Nếu không có FC sandbox, dùng mock stateful invocation transitions thay cho live API.
+1. Deploy a **sandbox-approved** function processing zero personal data.
+2. Enable stateful async invocations matching your SDK and FC version.
+3. Submit an async invocation with a unique `invocationId`.
+4. Verify HTTP 202 / request ID reflects acceptance only, not execution output.
+5. Poll stateful invocation status by ID until terminal success, failure, or cancellation.
+6. Confirm failed executions never promote the initial `202 Accepted` to `SUCCEEDED`.
+7. Test invocation ID deduplication/retries **per FC docs**, never assuming ECS `ClientToken` semantics.
+8. Test stopping an invocation with the authorized FC stop API—**never** equating Java `future.cancel` with cloud stop.
+9. If the function writes to OSS, verify object presence, checksum, and permissions before declaring business success.
+10. Monitor FC retries, DLQs, max attempts, and retention windows per function config.
+11. Delete functions, triggers, log stores, and billable lab resources after finishing.
+12. Without an FC sandbox, mock stateful invocation transitions instead of hitting live endpoints.
 
-Nguồn: [Function Compute stateful async invocation management](https://www.alibabacloud.com/help/en/functioncompute/manage-stateful-asynchronous-invocations-1).
+Source: [Function Compute stateful async invocation management](https://www.alibabacloud.com/help/en/functioncompute/manage-stateful-asynchronous-invocations-1).
 
-## 33. Troubleshooting và runbook
+## 33. Troubleshooting and Runbooks
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 |---|---|---|
-| Java Future complete nhưng ECS chưa Running | Nhầm HTTP response và lifecycle | DescribeInstanceStatus |
-| RunInstances trả ID, Describe rỗng | Eventual consistency | Bounded grace window, retry read |
-| Resource xuất hiện rồi biến mất | SystemFailure.Delete/release | InstanceHistoryEvents |
-| CreateInstance ở Pending mãi | Cần StartInstance | Kiểm đúng workflow |
-| ECS Running nhưng worker chưa chạy | Cloud-init/app not ready | Health/Cloud Assistant |
-| Submit request timeout | Outcome unknown | Same ClientToken, reconcile |
-| Có hai ECS cho một job | Retry dùng token khác | Persist stable token |
-| IdempotentParameterMismatch | Same token, different params | So fingerprint, stop |
-| AccessDenied | RAM role/STS/owner sai | Check IAM, không tăng quyền root |
-| NotFound kéo dài | Wrong Region/owner hoặc đã delete | Events + Region + inventory |
-| IncorrectInstanceStatus | Dependent operation quá sớm | Wait precondition |
-| SDK 429 liên tục | Poll quá dày/too many workers | Jitter, rate limiter, batch |
-| Future không bao giờ complete | Network/SDK missing timeout | Stage/overall deadline |
-| Poller chạy mãi | Không có deadline/terminal predicate | Bound with clock/reconciliation |
-| Timed out nhưng ECS vẫn bị tính phí | Timeout != delete | Orphan cleanup approval |
-| FC 202 nhưng result rỗng | Invocation vẫn đang chạy | Stateful invocation status |
-| Cancel local Future nhưng FC vẫn chạy | Cancel không chuyển cloud task | FC stop API (nếu hỗ trợ) |
-| Worker crash làm mất job | In-memory state | RDS durable ledger |
-| Nhiều Pods poll cùng job | Không claim lease | Transaction/optimistic version |
-| Event Running đến sau Stopped | Stale/out-of-order event | Verify current Describe |
-| Event processed hai lần | At-least-once/redelivery | Idempotency, ACK after COMMIT |
-| EventBridge không trigger | Rule/filter/target/IAM sai | Inspect errors, DLQ |
-| List 100 IDs thiếu 50 | pageSize/pagination | Paginate, match ID |
-| SDK bị closed quá sớm | Close trước future complete | Singleton until shutdown |
-| Throttle tăng sau ACK rollout | Schedulers synchronized | Persist next_check_at + jitter |
-| CreateImage có ID nhưng không dùng được | Image chưa Available | Image status check |
-| Cleanup vẫn có phí | Disk/EIP/snapshot retained | Asset inventory |
-| Job success nhưng user không dùng được resource | Chưa app readiness | Second-level health checks |
-| User khác xem operation ID | AuthZ thiếu tenant filter | Tenant scoped RDS query |
-| SLS logs chứa AccessKey | Secret log leak | Redact, rotate, incident |
-| Observability chỉ đo SDK 2xx | Không đo business completion | Resource-level SLO |
-| Wrong endpoint | Sai Region/hostname/VPC policy | Official endpoint and TLS |
-| Retry mọi 4xx | Sai error classifier | Permanent vs transient |
-| Duplicate POST operations | No Idempotency-Key/DB unique key | Durable request dedupe |
+| Java future completes yet ECS not `Running` | Confused HTTP response with cloud lifecycle | Poll `DescribeInstanceStatus` |
+| `RunInstances` returns ID, `Describe` returns empty | Eventual consistency | Retry read within bounded grace window |
+| Resource appeared then vanished | `SystemFailure.Delete`/release | Inspect `InstanceHistoryEvents` |
+| `CreateInstance` stays `Pending` indefinitely | Needs `StartInstance` | Verify intended workflow |
+| ECS `Running` yet worker inactive | Cloud-init/app still starting | Check health/Cloud Assistant |
+| Submit request timed out | Outcome unknown | Keep `ClientToken`, reconcile |
+| Two ECS instances launched for one job | Retry generated a fresh token | Persist stable tokens pre-submit |
+| `IdempotentParameterMismatch` | Same token reused with different params | Diff fingerprints, halt |
+| `AccessDenied` | Wrong RAM role/STS/owner | Fix IAM; never escalate to root |
+| Prolonged `NotFound` | Wrong Region/owner or already deleted | Inspect events, Region, and inventory |
+| `IncorrectInstanceStatus` on dependent call | Unmet precondition | Wait for required state |
+| Continuous SDK 429s | Over-frequent polling / too many workers | Add jitter, rate limiters, batching |
+| Future never completes | Missing network/SDK timeout | Enforce stage and overall deadlines |
+| Poller runs forever | Missing deadline/terminal predicate | Bound with clock and reconciler |
+| Operation timed out yet ECS still billed | Timeout != deletion | Request approval for orphan cleanup |
+| FC 202 returns empty execution result | Invocation still running | Query stateful invocation status |
+| Local future canceled yet FC runs on | Cancel doesn't propagate to cloud | Call FC stop API if supported |
+| Worker crash loses job | In-memory-only state | Move to durable RDS ledger |
+| Multiple Pods poll same job | Missing lease claim | Use DB leases and optimistic versioning |
+| `Running` event arrives after `Stopped` | Stale / out-of-order event | Verify current state with `Describe` |
+| Event processed twice | At-least-once delivery / redelivery | Enforce idempotency, ACK after commit |
+| EventBridge fails to trigger | Bad rule/filter/target/IAM | Check errors and DLQ |
+| List of 100 IDs misses 50 | `pageSize`/pagination truncation | Paginate completely and map by ID |
+| SDK closed prematurely | Closed while futures remained in flight | Keep singleton open until shutdown |
+| Throttling spikes after ACK rollout | Synchronized pod schedulers | Persist jittered `next_check_at` |
+| `CreateImage` returns ID yet unusable | Image not yet `Available` | Poll image status |
+| Charges continue post-cleanup | Leftover disks, EIPs, or snapshots | Audit full asset inventory |
+| Job `SUCCEEDED` yet unusable by callers | Missing app readiness check | Add second-level readiness probes |
+| Cross-tenant access to operation ID | Missing tenant filter in AuthZ | Enforce tenant-scoped RDS queries |
+| AccessKeys appear in SLS logs | Secret exposure in logs | Redact, rotate keys, treat as incident |
+| Dashboards show high SDK 2xx despite broken jobs | Tracking HTTP instead of business completion | Add resource-level readiness SLOs |
+| Wrong endpoint | Mismatched Region/hostname/VPC rule | Configure official endpoints + TLS |
+| Retrying every 4xx | Flawed error classifier | Separate permanent vs. transient errors |
+| Duplicate `POST` operations | Missing `Idempotency-Key` / DB unique key | Enforce durable request deduplication |
 
-### 33.1. Runbook 12 bước
+### 33.1. 12-Step Diagnostic Runbook
 
-1. Lấy `operationId`, current state, owner, deadline và request fingerprint.
-2. Xác định action/Region/account/ClientToken/RequestId/ResourceId.
-3. Phân biệt submit accepted, failed hay unknown outcome.
-4. Nếu unknown, reconcile cùng token/params, không tự sinh token mới.
-5. Kiểm client SDK family, version, endpoint/TLS và credential provider.
-6. Kiểm RAM quyền, STS refresh, network route.
-7. Query status API đúng resource type, pagination và exact IDs.
-8. Xác minh eventual consistency grace window vs permanent not found.
-9. Kiểm system events, failure notifications và CloudMonitor/EventBridge/DLQ.
-10. Kiểm retries, 429, batch QPS, worker leases, timer và lag.
-11. Kiểm orphan resources, EBS/EIP/snapshots và cost before deletion.
-12. Sửa trong lab/canary, chạy regression tests, ghi evidence/audit.
+1. Retrieve `operationId`, current state, owner, deadline, and request fingerprint.
+2. Identify action, Region, account, `ClientToken`, `RequestId`, and `ResourceId`.
+3. Separate accepted submission, definitive failure, and unknown outcome.
+4. For unknown outcomes, reconcile with the same token/params—never mint a new token.
+5. Inspect SDK family, version, endpoint/TLS settings, and credential provider.
+6. Inspect RAM permissions, STS refreshes, and network routes.
+7. Query status APIs matching the exact resource type, pagination, and exact IDs.
+8. Distinguish eventual-consistency grace windows from permanent `NotFound`.
+9. Inspect system events, failure notices, and CloudMonitor/EventBridge/DLQ queues.
+10. Inspect retries, 429s, batch QPS, worker leases, timers, and queue lag.
+11. Inspect orphan resources, EBS disks, EIPs, snapshots, and costs prior to deletion.
+12. Validate fixes in lab/canary, run regression tests, and record audit evidence.
 
-**Không chữa lỗi bằng cách đổi ClientToken bừa bãi, bỏ IAM check, đặt infinite retry hoặc xóa resource chưa xác minh ownership.**
+**Never "fix" issues by swapping `ClientToken`s recklessly, disabling IAM checks, setting infinite retries, or deleting unverified resources.**
 
-## 34. Ma trận 60 ca kiểm thử
+## 34. 60-Scenario Test Matrix
 
-| Test | Kịch bản | Kết quả kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| T1 | Future Describe completed | Chỉ OpenAPI call xong |
-| T2 | RunInstances accepted/IDs | WAITING, không tự SUCCEEDED |
-| T3 | ECS Pending | Poll |
-| T4 | ECS Starting | Poll |
-| T5 | ECS Running, app not ready | Chưa business ready |
-| T6 | ECS Running + app ready | SUCCEEDED |
-| T7 | ECS Stopped trong flow create-and-start | Không coi Starting |
-| T8 | Describe không thấy ID ngay sau create | Bounded NOT_VISIBLE_YET |
-| T9 | ID đã thấy rồi mất | Query events/history |
-| T10 | Wrong Region | Check endpoint/owner |
-| T11 | Batch response thứ tự không giống request | Match by InstanceId |
-| T12 | 100 IDs, pageSize 50 | Handle pagination |
-| T13 | DescribeInstances NextToken | Iterate to completion |
-| T14 | Resource count stale | Không giả định strong consistency |
-| T15 | CreateInstance chưa StartInstance | Chọn workflow đúng |
-| T16 | RunInstances có automatic start | Wait Running |
-| T17 | CreateImage accepted | Wait Available |
-| T18 | CreateSnapshot accepted | Wait snapshot completion |
-| T19 | SystemFailure.Delete after accepted | FAILED |
-| T20 | RequestId dùng làm InstanceId | Fail test |
-| T21 | Same ClientToken/same parameters | No duplicate logical create |
-| T22 | New token on uncertain outcome | Fail design |
-| T23 | Same token/different parameters | IdempotentParameterMismatch |
-| T24 | ClientToken >64 ASCII | Validation reject |
-| T25 | Network timeout submitting create | UNKNOWN, reconcile |
-| T26 | SDK 429 when reading | Bounded jitter retry |
-| T27 | InvalidParameter | Fail fast |
-| T28 | AccessDenied | Fail/alert IAM |
-| T29 | IncorrectInstanceStatus for dependent op | Wait precondition |
-| T30 | Retry all 4xx forever | Fail design |
+| T1 | Describe future completes | Indicates OpenAPI HTTP call finished only |
+| T2 | `RunInstances` accepted with IDs | Transition to `WAITING`, not `SUCCEEDED` |
+| T3 | ECS `Pending` | Continue polling |
+| T4 | ECS `Starting` | Continue polling |
+| T5 | ECS `Running`, app not ready | Not business-ready yet |
+| T6 | ECS `Running` + app ready | `SUCCEEDED` |
+| T7 | ECS `Stopped` during create-and-start flow | Do not treat as `Starting` |
+| T8 | `Describe` empty immediately post-create | Bounded `NOT_VISIBLE_YET` |
+| T9 | ID visible then disappears | Query events/history |
+| T10 | Wrong Region | Inspect endpoint/owner |
+| T11 | Batch response order differs from request | Match by `InstanceId` |
+| T12 | 100 IDs with `pageSize` 50 | Handle pagination completely |
+| T13 | `DescribeInstances` `NextToken` | Loop until exhausted |
+| T14 | Stale resource totals | Do not assume strong consistency |
+| T15 | `CreateInstance` prior to `StartInstance` | Follow correct workflow |
+| T16 | `RunInstances` auto-starts | Wait for `Running` |
+| T17 | `CreateImage` accepted | Wait for `Available` |
+| T18 | `CreateSnapshot` accepted | Wait for snapshot completion |
+| T19 | `SystemFailure.Delete` post-accept | Mark `FAILED` |
+| T20 | `RequestId` misused as `InstanceId` | Fail test |
+| T21 | Same `ClientToken` / same parameters | Zero duplicate logical creates |
+| T22 | Fresh token minted on uncertain outcome | Fail design |
+| T23 | Same token / altered parameters | `IdempotentParameterMismatch` |
+| T24 | `ClientToken` > 64 ASCII chars | Rejected by validation |
+| T25 | Network timeout submitting create | `UNKNOWN`, reconcile |
+| T26 | SDK 429 during read | Bounded jittered retry |
+| T27 | `InvalidParameter` | Fail fast |
+| T28 | `AccessDenied` | Fail and alert IAM |
+| T29 | `IncorrectInstanceStatus` on dependent op | Wait for precondition |
+| T30 | Retrying all 4xx infinitely | Fail design |
 | T31 | Poller lacks deadline | Fail design |
-| T32 | Timeout then resource Running later | Reconcile, not auto delete |
-| T33 | Unknown new status string | No default success |
-| T34 | 100 pollers all due same second | Jitter/cap rate |
-| T35 | Multiple workers claim one job | Lease/lock |
-| T36 | Worker restarts WAITING | Resume from DB |
-| T37 | Poller writes WAITING after success event | Version prevents regression |
-| T38 | Duplicate EventBridge event | Idempotent |
-| T39 | Late Running event after Stopped | Verify Describe |
-| T40 | Event lost | Periodic reconciliation |
+| T32 | Timeout followed by resource reaching `Running` later | Reconcile rather than auto-deleting |
+| T33 | Unrecognized new status string | Never default to success |
+| T34 | 100 pollers due in same second | Apply jitter and rate caps |
+| T35 | Multiple workers claim one job | Enforce lease/locking |
+| T36 | Worker restarts while `WAITING` | Resume from DB |
+| T37 | Poller writes `WAITING` after success event | Versioning blocks regression |
+| T38 | Duplicate EventBridge event | Idempotent no-op |
+| T39 | Delayed `Running` event after `Stopped` | Confirm via `Describe` |
+| T40 | Lost event | Periodic reconciler recovers |
 | T41 | ACK event before DB commit | Fail design |
-| T42 | FC async HTTP 202 | Not final execution result |
-| T43 | FC stateful invocation ID | Query correct FC status |
-| T44 | Java future cancel | Not equivalent to cloud stop |
-| T45 | FC stop API supported | Verify state after stop |
+| T42 | FC async HTTP 202 | Not final execution outcome |
+| T43 | FC stateful invocation ID | Query exact FC status API |
+| T44 | Java future cancel | Does not stop cloud execution |
+| T45 | Supported FC stop API | Verify post-stop state |
 | T46 | HTTP 202 before RDS commit | Fail design |
-| T47 | POST same idempotency key/body | Same operation ID |
-| T48 | POST key reused different body | 409 Conflict |
-| T49 | GET operation of another tenant | 403/404 |
-| T50 | Client GET status many times | Does not multiply ECS Describe QPS |
-| T51 | AsyncClient closed with future in-flight | Fail lifecycle |
-| T52 | New AsyncClient every poll | Fail cost/performance |
-| T53 | STS token expired | Refresh provider |
-| T54 | Wrong service endpoint Region | Correct source endpoint |
-| T55 | Timeout job needs cleanup | Owner approval first |
-| T56 | Deleted ECS left disks/EIP | Detect billable resources |
-| T57 | 10k resources polled every second | Batch/throttle/backoff |
-| T58 | Resource missing ownership tag | Never auto-delete blindly |
-| T59 | Raw secret logged | Security fail, rotate |
-| T60 | SDK request success high, job success low | Alert readiness SLO |
+| T47 | `POST` identical idempotency key and body | Returns same operation ID |
+| T48 | `POST` same key with different body | `409 Conflict` |
+| T49 | `GET` another tenant's operation | `403`/`404` |
+| T50 | Client polls `GET` status rapidly | Never amplifies ECS `Describe` QPS |
+| T51 | `AsyncClient` closed with futures in flight | Fail lifecycle test |
+| T52 | Creating new `AsyncClient` per poll | Fail cost/performance check |
+| T53 | Expired STS token | Refresh via provider |
+| T54 | Wrong service endpoint Region | Correct target endpoint |
+| T55 | Timed-out job needs cleanup | Obtain owner approval first |
+| T56 | Deleted ECS leaves lingering disks/EIPs | Detect remaining billable assets |
+| T57 | Polling 10k resources every second | Enforce batching/throttling/backoff |
+| T58 | Resource missing ownership tags | Never blindly auto-delete |
+| T59 | Raw secret logged | Security failure; rotate keys |
+| T60 | High SDK 2xx rate with low job success rate | Alert readiness SLO |
 
-**Tất cả chaos/error injection, cancel, delete và load tests chỉ thực hiện trong môi trường lab được phép.** Phần lớn ca nên chạy bằng fake SDK/status reader, không dùng ECS thật hoặc dữ liệu người dùng.
+**Run all chaos/fault injection, cancellation, deletion, and load tests exclusively inside approved lab environments.** Prefer mock SDKs and stubbed readers over live ECS instances or real user data.
 
-## 35. Case study: tạo ECS worker cho video OSS trong Spring Boot
+## 35. Case Study: Provisioning ECS Workers for OSS Videos in Spring Boot
 
-**Giả định:** nền tảng học tập có 2.000 video mới/ngày. Video ngắn xử lý trên ACK, video dài cần ECS worker riêng. Spring Boot ghi job vào RDS, gọi Alibaba Cloud Java Async SDK và chỉ điều phối video khi instance Running **và** worker app ready; CloudMonitor/SMQ giúp giảm polling dày.
+**Scenario:** a learning platform ingests 2,000 new videos daily. Short clips run on ACK, while long videos require dedicated ECS workers. Spring Boot writes jobs to RDS, calls the Alibaba Cloud Java Async SDK, and dispatches video jobs only once the VM reaches `Running` **and** the worker app reports ready; CloudMonitor/SMQ reduces polling overhead.
 
-### 35.1. So sánh kiến trúc
+### 35.1. Architectural Comparison
 
-| Cách làm | Lợi thế | Nhược điểm |
+| Approach | Advantages | Drawbacks |
 |---|---|---|
-| A. HTTP controller chờ EC2/ECS Running | Code ngắn | Thread/timeout/duplicate create/cost, không khuyến nghị |
-| B. CompletableFuture chain trong JVM | POC nhanh | Mất state khi Pod restart |
-| C. RDS ledger + status polling workers | Durable, dễ kiểm soát deadline | QPS, lease/locking, operation cleanup |
-| D. RDS ledger + CloudMonitor/EventBridge + reconciler | Event-driven, resilience, giảm polling | Event infrastructure/permissions/DLQ/ops |
-| E. Managed workflow state machine | Có thể xử lý nhiều bước dài | Product-specific integration và phí |
+| A. HTTP controller blocks waiting for ECS `Running` | Minimal code | Thread exhaustion, timeouts, duplicate creates, high cost; not recommended |
+| B. In-JVM `CompletableFuture` chains | Quick POC | Loses state on Pod restarts |
+| C. RDS ledger + status polling workers | Durable, strict deadline enforcement | Higher read QPS, requires leases/locking and cleanup |
+| D. RDS ledger + CloudMonitor/EventBridge + reconciler | Event-driven, resilient, minimal polling | Needs event infra, permissions, DLQ monitoring, and ops |
+| E. Managed workflow state machine | Handles long multi-step flows natively | Product integration overhead and service fees |
 
-### 35.2. Reference architecture
+### 35.2. Reference Architecture
 
 ```mermaid
 flowchart LR
@@ -1460,27 +1460,27 @@ flowchart LR
     API --> LOG["SLS/OTel audit"]
 ```
 
-### 35.3. Checklist đầu ra
+### 35.3. Deliverable Checklist
 
-1. Giải thích vì sao một số jobs cần ECS thay vì ACK Job/Function Compute.
-2. Chọn Async Java SDK version phù hợp, không trộn sync Tea classes.
-3. Phân biệt future completion với ECS resource state.
-4. Định nghĩa operationId/ClientToken/RequestId/ResourceId/tenant.
-5. Validate RAM, VPC, SG, Region, instance cost cap trước submit.
-6. Persist job và idempotency trong RDS trước cloud call.
-7. Retry same token/params khi outcome unknown.
-8. Dùng batch Describe, pagination và map chính xác ResourceId.
-9. Thiết kế deadline, backoff/jitter, terminal conditions.
-10. Event notification + reconciliation cho missed events.
-11. App readiness sau ECS Running; không dispatch sớm.
-12. Business idempotency cho video job, tránh xử lý hai lần.
-13. Cleanup ECS/EIP/disks/snapshots theo policy/approval.
-14. Giới hạn GET operation theo authenticated tenant.
-15. Đo p95 wait duration, 429, orphan count, total cost.
-16. Chạy T1–T60 bằng mock trước khi live POC.
-17. Ghi rollback/canary, owner, RTO, billing accountability.
+1. Explain why specific jobs run on ECS instead of ACK Jobs or Function Compute.
+2. Select matching Async Java SDK versions without mixing sync Tea classes.
+3. Separate future completion from ECS resource lifecycle state.
+4. Define `operationId`, `ClientToken`, `RequestId`, `ResourceId`, and tenant boundaries.
+5. Validate RAM, VPC, SG, Region, and instance cost caps prior to submit.
+6. Persist jobs and idempotency keys in RDS before making cloud calls.
+7. Retry with identical token/params on unknown outcomes.
+8. Use batched `Describe`, pagination, and strict `ResourceId` matching.
+9. Enforce deadlines, jittered backoff, and explicit terminal predicates.
+10. Combine event notifications with periodic reconciliation for missed events.
+11. Gate dispatching on app readiness after ECS `Running`—never dispatch prematurely.
+12. Enforce business-level idempotency on video jobs to avoid double processing.
+13. Clean up ECS, EIPs, disks, and snapshots under approval policies.
+14. Scope `GET` operation endpoints strictly to authenticated tenants.
+15. Measure p95 wait latency, 429 counts, orphan counts, and total spend.
+16. Pass T1–T60 via mocks before running live POCs.
+17. Document rollback/canary plans, owners, RTOs, and billing accountability.
 
-### 35.4. ADR mẫu
+### 35.4. Sample ADR Template
 
 ```text
 Decision ID / Review date:
@@ -1502,74 +1502,74 @@ Metrics, SLO, audit/security:
 Canary tests and owner approval:
 ```
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-1. **Java Async SDK future hoàn tất có phải ECS Running?** Không.
-2. **RunInstances trả gì khi accepted?** InstanceIds, chưa chắc máy đã Ready.
-3. **RequestId và InstanceId có thay thế được nhau?** Không.
-4. **ClientToken dùng để làm gì?** Idempotency của mutating OpenAPI khi retry.
-5. **Same ClientToken + changed parameters?** `IdempotentParameterMismatch`.
-6. **Timeout gửi RunInstances có chắc không tạo ECS?** Không, outcome unknown.
-7. **Vì sao persist token trước submit?** Để retry cùng logical operation qua crash.
-8. **ECS Pending/Starting/Running phản ánh gì?** Resource lifecycle, không app readiness.
-9. **CreateInstance luôn tự start?** Không; phân biệt RunInstances.
-10. **Describe ngay sau accepted trả rỗng có thể hợp lệ?** Có, eventual consistency.
-11. **NotFound kéo dài ngoài grace window nên làm gì?** Điều tra Region/owner/events.
-12. **Resource list totals có strong consistency ngay không?** Không.
-13. **Polling 10k instances mỗi giây có hợp lý?** Không, dễ throttling.
-14. **Jitter tránh gì?** Thundering herd.
-15. **Monotonic deadline dùng gì trong JVM?** `System.nanoTime()`.
-16. **Deadline qua restart lưu sao?** UTC deadline_at trong RDS.
-17. **Waiter timeout có tự xóa ECS không?** Không.
-18. **Java future.cancel() có stop FC không?** Không mặc định.
-19. **Tại sao cần reconciliation?** Event miss/unknown outcome/orphans.
-20. **CloudMonitor có event ECS tên gì?** `Instance:StateChange`.
-21. **Event Running cũ có chứng minh status hiện tại?** Không, verify Describe.
-22. **Consumer event cần idempotency?** Có.
-23. **Operation ledger nên lưu gì?** IDs, Region, status, deadline, retries/lease.
-24. **Có lưu AccessKey secret trong RDS operation table?** Không.
-25. **DescribeInstanceStatusRequest nhận IDs theo kiểu gì?** List String (Javadoc).
-26. **Một page 50 records đủ query 100 IDs?** Không, paginate.
-27. **Java SDK V2 sync và async có cùng package?** Không.
-28. **Tạo AsyncClient mỗi lần poll có tốt?** Không, reuse connection pool.
-29. **SDK connect timeout có nghĩa resource deadline?** Không.
-30. **FC async HTTP 202 nghĩa function thành công?** Không.
-31. **FC stateful invocation ID có thể dùng thế nào?** Query/stop theo API.
-32. **Thread.sleep trong controller chờ cloud lâu có tốt?** Không.
-33. **Read-only Describe 429 nên xử lý sao?** Backoff+jitter/limit.
-34. **AccessDenied nên retry mãi?** Không.
-35. **Tại sao orphan resource còn tốn phí?** Timeout không xóa tài nguyên.
-36. **Delete ECS có thể còn EIP/disks?** Có.
-37. **HTTP 202 của app nên trả lúc nào?** Sau durable DB operation commit.
-38. **GET operation của tenant khác có được không?** Không.
-39. **SDK HTTP 2xx có đủ xác nhận business success?** Không.
-40. **Ba thuộc tính quan trọng của async orchestration?** Idempotency, observation, reconciliation.
+1. **Does Java Async SDK future completion mean ECS is `Running`?** No.
+2. **What does `RunInstances` return upon acceptance?** `InstanceIds`, before VMs are necessarily `Ready`.
+3. **Are `RequestId` and `InstanceId` interchangeable?** No.
+4. **What is `ClientToken` for?** Idempotency when retrying mutating OpenAPIs.
+5. **Same `ClientToken` + changed parameters?** `IdempotentParameterMismatch`.
+6. **Does a timeout submitting `RunInstances` guarantee zero ECS VMs were created?** No, the outcome is `UNKNOWN`.
+7. **Why persist tokens prior to submission?** To retry the exact logical operation safely across crashes.
+8. **What do ECS `Pending`/`Starting`/`Running` reflect?** Infrastructure resource lifecycle, not application readiness.
+9. **Does `CreateInstance` always auto-start?** No; distinguish it from `RunInstances`.
+10. **Can an empty `Describe` result right after acceptance be valid?** Yes, due to eventual consistency.
+11. **What should you do when `NotFound` persists past the grace window?** Investigate Region, owner, and system events.
+12. **Are list totals strongly consistent immediately?** No.
+13. **Is polling 10k instances every second sensible?** No; it invites throttling.
+14. **What does jitter prevent?** Thundering herds.
+15. **How do you implement monotonic deadlines in the JVM?** `System.nanoTime()`.
+16. **How do deadlines survive restarts?** Persist UTC `deadline_at` in RDS.
+17. **Does a waiter timeout automatically terminate the ECS VM?** No.
+18. **Does `future.cancel()` in Java stop a Function Compute execution?** Not by default.
+19. **Why is reconciliation still necessary?** Covers missed events, unknown outcomes, and orphans.
+20. **What is CloudMonitor's ECS state-change event called?** `Instance:StateChange`.
+21. **Does an older `Running` event prove current state?** No; confirm via `Describe`.
+22. **Do event consumers need idempotency?** Yes.
+23. **What should the operation ledger store?** IDs, Region, status, deadlines, retries, and lease metadata.
+24. **Should AccessKey secrets ever be stored in RDS operation tables?** No.
+25. **What type does `DescribeInstanceStatusRequest` take for IDs?** `List<String>` (per Javadoc).
+26. **Can one 50-record page cover 100 IDs?** No; paginate.
+27. **Do Java SDK V2 sync and async share packages?** No.
+28. **Should you instantiate a new `AsyncClient` on every poll?** No; reuse connection pools.
+29. **Is SDK connect timeout equal to resource deadline?** No.
+30. **Does FC async HTTP 202 guarantee function execution succeeded?** No.
+31. **How is an FC stateful invocation ID used?** To query or stop execution via the FC API.
+32. **Is sleeping inside HTTP controllers waiting for cloud tasks safe?** No.
+33. **How should read-only `Describe` 429s be handled?** Jittered backoff and rate limits.
+34. **Should `AccessDenied` be retried continuously?** No.
+35. **Why do orphaned resources continue accruing bills?** Client timeouts never delete provisioned cloud assets.
+36. **Can deleting an ECS instance leave lingering EIPs or disks?** Yes.
+37. **When should the application return HTTP `202`?** Only after committing the durable DB operation.
+38. **Should users be allowed to `GET` another tenant's operations?** No.
+39. **Does SDK HTTP 2xx suffice to prove business success?** No.
+40. **What are three core pillars of async orchestration?** Idempotency, observation, and reconciliation.
 
-## 37. Tài liệu chính thức tham khảo (đối chiếu 29/11/2026)
+## 37. Official References (Verified 29/11/2026)
 
-1. [Alibaba Cloud Java Async SDK V2 integration](https://help.aliyun.com/en/sdk/developer-reference/v2-java-async-integrated-sdk): AsyncClient, CompletableFuture, credentials.
+1. [Alibaba Cloud Java Async SDK V2 integration](https://help.aliyun.com/en/sdk/developer-reference/v2-java-async-integrated-sdk): `AsyncClient`, `CompletableFuture`, credentials.
 2. [SDK version support matrix — 09/2026](https://www.alibabacloud.com/help/en/sdk/product-overview/alibaba-cloud-sdk-version-matrix): sync/async lifecycle.
-3. [Java asynchronous generic OpenAPI](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-generalization-invocation): CommonAsyncClient.
-4. [Java SDK V2 synchronous integration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk): Tea/client distinction.
-5. [Java Async SDK credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials): DefaultCredentialProvider, STS, roles.
-6. [Java Async SDK endpoint configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-endpoint-configuration): Region/VPC endpoint.
+3. [Java asynchronous generic OpenAPI](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-generalization-invocation): `CommonAsyncClient`.
+4. [Java SDK V2 synchronous integration](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-integrated-sdk): Tea/client distinctions.
+5. [Java Async SDK credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials): `DefaultCredentialProvider`, STS, roles.
+6. [Java Async SDK endpoint configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-endpoint-configuration): Region/VPC endpoints.
 7. [Java Async SDK timeout](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration): timeout hierarchy.
-8. [Java Async SDK retry policy — 06/2026](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy): jitter, conditions, retry count.
-9. [Java Async SDK advanced configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-advanced-configuration/): connection pool.
-10. [ECS Java AsyncClient generated Javadoc](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-async-tea/8.0.65/com/aliyun/sdk/service/ecs20140526/AsyncClient.html): runInstances/describeInstanceStatus.
-11. [DescribeInstanceStatusRequest.Builder](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-async-tea/8.0.65/com/aliyun/sdk/service/ecs20140526/models/DescribeInstanceStatusRequest.Builder.html): instanceId List, RegionId, page.
-12. [ECS RunInstances — 10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances): asynchronous create, IDs, DryRun.
-13. [ECS DescribeInstanceStatus](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancestatus): lifecycle status.
-14. [ECS DescribeInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances): NextToken pagination.
+8. [Java Async SDK retry policy — 06/2026](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy): jitter, conditions, retry counts.
+9. [Java Async SDK advanced configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-advanced-configuration/): connection pooling.
+10. [ECS Java AsyncClient generated Javadoc](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-async-tea/8.0.65/com/aliyun/sdk/service/ecs20140526/AsyncClient.html): `runInstances`/`describeInstanceStatus`.
+11. [DescribeInstanceStatusRequest.Builder](https://aliyunsdk-pages.alicdn.com/apidocs/Ecs/2014-05-26/java-async-tea/8.0.65/com/aliyun/sdk/service/ecs20140526/models/DescribeInstanceStatusRequest.Builder.html): `instanceId` list, `RegionId`, pagination.
+12. [ECS RunInstances — 10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances): asynchronous creation, IDs, `DryRun`.
+13. [ECS DescribeInstanceStatus](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancestatus): lifecycle statuses.
+14. [ECS DescribeInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstances): `NextToken` pagination.
 15. [ECS OpenAPI eventual consistency — 10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/final-consistency-of-alibaba-cloud-ecs-openapi-resources): read-after-write lag.
-16. [ECS ClientToken idempotency — 04/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence): 64 ASCII, same parameters.
-17. [ECS CreateImage — 10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createimage): ImageId/Available.
-18. [ECS DescribeInstanceHistoryEvents — 06/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancehistoryevents): SystemFailure.Delete.
+16. [ECS ClientToken idempotency — 04/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/how-to-ensure-idempotence): 64 ASCII, identical parameters.
+17. [ECS CreateImage — 10/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-createimage): `ImageId`/`Available`.
+18. [ECS DescribeInstanceHistoryEvents — 06/2026](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-describeinstancehistoryevents): `SystemFailure.Delete`.
 19. [ECS system event overview — 05/2026](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-ecs-system-events): lifecycle events.
-20. [CloudMonitor ECS state event subscription](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-event-notifications): Instance:StateChange.
+20. [CloudMonitor ECS state event subscription](https://www.alibabacloud.com/help/en/ecs/user-guide/configure-event-notifications): `Instance:StateChange`.
 21. [Function Compute stateful async invocation](https://www.alibabacloud.com/help/en/functioncompute/manage-stateful-asynchronous-invocations-1): invocation ID/status/stop.
 22. [Function Compute Java quick start](https://www.alibabacloud.com/help/en/functioncompute/quick-start-java): async HTTP 202.
-23. [ECS DeleteInstance](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-deleteinstance): data loss/disks/EIP.
+23. [ECS DeleteInstance](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-deleteinstance): data loss/disks/EIPs.
 24. [Alibaba Cloud pricing](https://www.alibabacloud.com/pricing): Region/SKU/usage.
 
-**Kết luận:** `CompletableFuture` chỉ thể hiện kết quả **một OpenAPI request** chứ không theo dõi đầy đủ vòng đời cloud resource. Với Java trên Alibaba Cloud, một workflow đúng cần **ClientToken/idempotency, status API theo resource type, polling deadline/backoff+jitter, phân loại terminal errors, durable operation ledger, event-driven notification và periodic reconciliation**. Chỉ báo thành công khi **resource status lẫn business readiness thật sự đạt**; kiểm IAM/tenant, orphan resources và cost, không chỉ một HTTP 200.
+**Conclusion:** `CompletableFuture` tracks only a **single OpenAPI request**, never the full cloud resource lifecycle. Reliable Java orchestration on Alibaba Cloud demands **`ClientToken`/idempotency, resource-specific status APIs, bounded polling deadlines with jittered backoff, terminal error classification, a durable operation ledger, event-driven notifications, and periodic reconciliation**. Report success only once **both resource status and business readiness hold**, auditing IAM/tenant isolation, orphans, and spend beyond a simple HTTP 200.

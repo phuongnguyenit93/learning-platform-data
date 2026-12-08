@@ -1,74 +1,74 @@
-# Quyền tệp và lỗi truy cập khi triển khai
+# File Permissions and Access Errors During Deployment
 
-Tomcat cần quyền đọc cấu hình và ứng dụng, đồng thời cần quyền ghi vào một số thư mục runtime để khởi động, triển khai và phục vụ request. Nếu tài khoản chạy Tomcat không đọc được WAR, không đi qua được thư mục cha, không tạo được thư mục `work` hoặc `temp`, hay không ghi được log, ứng dụng có thể không deploy hoặc instance có thể khởi động không đầy đủ.
+Tomcat requires read access to configurations and applications, while also requiring write access to certain runtime directories to start up, deploy, and serve requests. If the account running Tomcat cannot read a WAR, cannot traverse parent directories, cannot create `work` or `temp` directories, or cannot write logs, applications may fail to deploy or the instance may start incompletely.
 
-Khi điều tra lỗi truy cập, cần phân biệt tài khoản triển khai artifact với tài khoản chạy Tomcat. Tài khoản CI/CD hoặc quản trị viên có thể cần quyền ghi vào `webapps` để chép WAR; tài khoản runtime thường chỉ cần đọc artifact và có quyền ghi vào những thư mục mà Tomcat hoặc ứng dụng thực sự sử dụng. Cấp quyền quá rộng như `777` hoặc chạy Tomcat bằng tài khoản `root` che lấp lỗi cấu hình và làm tăng hậu quả khi ứng dụng bị khai thác.
+When investigating access errors, distinguish the artifact deployment account from the account running Tomcat. A CI/CD account or administrator may need write access to `webapps` to copy WARs; the runtime account typically only needs read access to artifacts and write access to directories that Tomcat or the application actually uses. Granting overly broad permissions like `777` or running Tomcat as `root` masks configuration errors and increases the blast radius if the application is exploited.
 
-## 1. Tomcat truy cập những loại tệp nào?
+## 1. What types of files does Tomcat access?
 
-Một instance Tomcat thường có các thư mục quan trọng trong `CATALINA_BASE`:
+A Tomcat instance typically has the following key directories under `CATALINA_BASE`:
 
 ```text
 CATALINA_BASE/
-├── bin/        # script hoặc công cụ riêng của instance nếu có
+├── bin/        # instance-specific scripts or tools if present
 ├── conf/       # server.xml, context.xml, logging.properties...
-├── lib/        # thư viện cấp instance nếu được sử dụng
-├── logs/       # log của Tomcat và access log
-├── temp/       # file tạm của JVM/container
-├── webapps/    # WAR và ứng dụng đã giải nén
-└── work/       # dữ liệu làm việc sinh ra khi chạy ứng dụng
+├── lib/        # instance-level libraries if used
+├── logs/       # Tomcat logs and access logs
+├── temp/       # JVM/container temporary files
+├── webapps/    # WARs and unpacked applications
+└── work/       # working data generated while running applications
 ```
 
-Tomcat và ứng dụng có các nhu cầu truy cập khác nhau:
+Tomcat and applications have different access needs:
 
-| Đường dẫn / tài nguyên | Quyền thường cần cho tài khoản runtime | Lý do |
+| Path / resource | Permissions typically needed for runtime account | Reason |
 |---|---|---|
-| `conf/` và các file cấu hình | Đọc; chỉ ghi khi quy trình vận hành yêu cầu sửa tại runtime | Tomcat đọc cấu hình khi khởi động hoặc triển khai |
-| `lib/` | Đọc và đi qua thư mục | JVM/Tomcat nạp thư viện cấp instance |
-| `webapps/*.war` | Đọc và đi qua thư mục cha | Tomcat đọc archive để triển khai ứng dụng |
-| Thư mục ứng dụng đã giải nén | Đọc và đi qua thư mục; ghi chỉ khi ứng dụng thật sự cần | Tomcat/ứng dụng đọc class, resource và static content |
-| `work/` | Ghi, đọc và tạo thư mục con | Tomcat sinh dữ liệu làm việc như nội dung biên dịch JSP |
-| `temp/` | Ghi, đọc và tạo/xóa file tạm | Container, JVM hoặc ứng dụng có thể tạo file tạm |
-| `logs/` | Ghi, tạo file và xoay log theo cấu hình | Tomcat cần ghi log runtime và access log |
-| Thư mục upload hoặc dữ liệu ứng dụng | Theo đúng chức năng; thường cần ghi | Ứng dụng lưu file, báo cáo hoặc dữ liệu tạm |
-| Keystore/private key | Đọc có giới hạn | Tomcat cần đọc chứng thư và khóa khi kết thúc TLS |
+| `conf/` and config files | Read; write only when operational workflows require runtime modification | Tomcat reads config at startup or deploy |
+| `lib/` | Read and traverse directories | JVM/Tomcat loads instance-level libraries |
+| `webapps/*.war` | Read and traverse parent directories | Tomcat reads archive to deploy application |
+| Unpacked application directory | Read and traverse directories; write only when the app genuinely needs to | Tomcat/app reads classes, resources, and static content |
+| `work/` | Write, read, and create subdirectories | Tomcat generates working data such as compiled JSP output |
+| `temp/` | Write, read, and create/delete temp files | Container, JVM, or app may create temporary files |
+| `logs/` | Write, create files, and rotate logs per config | Tomcat needs to write runtime and access logs |
+| Upload or app data directory | Per exact function; usually needs write | App stores files, reports, or temporary data |
+| Keystore/private key | Restricted read | Tomcat needs to read certificates and keys for TLS termination |
 
-Không phải mọi instance đều dùng đủ mọi thư mục hoặc cần cùng một mức quyền. Ví dụ, ứng dụng không upload file thì tài khoản runtime không cần quyền ghi vào `webapps` chỉ để phục vụ request. Một ứng dụng ghi file vào vùng lưu trữ riêng cần quyền tại vùng đó, không nên biến toàn bộ thư mục triển khai thành nơi lưu dữ liệu nghiệp vụ.
+Not every instance uses every directory or requires the same permission level. For example, if an application does not accept file uploads, the runtime account does not need write access to `webapps` just to serve requests. An application writing files to a dedicated storage area needs permissions in that area rather than turning the entire deployment directory into a business data store.
 
-## 2. Phân biệt tài khoản deploy và tài khoản runtime
+## 2. Distinguishing the deploy account and runtime account
 
-Trong production, thường có ít nhất hai danh tính:
+In production, there are usually at least two identities:
 
-- **Tài khoản triển khai:** CI/CD agent hoặc người vận hành dùng để chép WAR, cập nhật cấu hình được phép hoặc gọi quy trình deploy.
-- **Tài khoản runtime:** user/service account mà systemd, Windows Service hoặc container dùng để chạy JVM Tomcat.
+- **Deployment account:** used by the CI/CD agent or operator to copy WARs, update approved configurations, or invoke deployment procedures.
+- **Runtime account:** the user/service account used by systemd, Windows Service, or a container to run the Tomcat JVM.
 
-Hai danh tính này không cần giống nhau. Một mô hình quyền tối thiểu thường như sau:
+These two identities do not need to be the same. A least-privilege model typically looks like:
 
-| Tác vụ | Tài khoản triển khai | Tài khoản runtime Tomcat |
+| Task | Deployment account | Tomcat runtime account |
 |---|---|---|
-| Đọc artifact trước khi triển khai | Có | Không nhất thiết |
-| Ghi WAR vào thư mục staging/deploy | Có | Không nhất thiết |
-| Đọc WAR đã triển khai | Có thể | Có |
-| Ghi `conf/` | Chỉ theo quy trình cấu hình được duyệt | Thường không cần |
-| Ghi `logs/`, `temp/`, `work/` | Không cần | Có |
-| Ghi `webapps/` | Có nếu triển khai bằng cách copy artifact | Chỉ khi cơ chế deploy/unpack cần |
-| Dừng/khởi động service | Quyền vận hành được giới hạn | Tiến trình chạy dưới service account |
+| Read artifact prior to deployment | Yes | Not necessarily |
+| Write WAR to staging/deploy directory | Yes | Not necessarily |
+| Read deployed WAR | Optional | Yes |
+| Write `conf/` | Only via approved configuration workflow | Usually not needed |
+| Write `logs/`, `temp/`, `work/` | Not needed | Yes |
+| Write `webapps/` | Yes if deploying by copying artifacts | Only if deploy/unpack mechanism requires |
+| Stop/start service | Restricted operational privilege | Process runs under service account |
 
-Nếu dùng Tomcat Manager để deploy từ xa, quyền triển khai được cấp qua tài khoản quản trị Manager và endpoint quản trị. Điều đó không có nghĩa tiến trình Tomcat cần chạy bằng tài khoản có quyền ghi toàn hệ thống. Cần bảo vệ endpoint Manager, giới hạn nguồn truy cập và dùng role tối thiểu.
+If using Tomcat Manager to deploy remotely, deployment permissions are granted via Manager accounts and administrative endpoints. That does not mean the Tomcat process should run under an account with system-wide write permissions. Protect the Manager endpoint, restrict source access, and use least-privilege roles.
 
-## 3. Quyền đọc file và quyền đi qua thư mục trên Linux/Unix
+## 3. File read and directory traverse permissions on Linux/Unix
 
-Trên hệ thống POSIX, quyền `r`, `w`, `x` có ý nghĩa khác nhau tùy file hay directory:
+On POSIX systems, `r`, `w`, and `x` permissions have different meanings for files vs. directories:
 
-| Quyền | Với file | Với thư mục |
+| Permission | For files | For directories |
 |---|---|---|
-| `r` | Đọc nội dung file | Liệt kê tên các mục trong thư mục |
-| `w` | Sửa nội dung file | Tạo, xóa hoặc đổi tên mục bên trong, nếu có quyền cần thiết trên thư mục |
-| `x` | Thực thi file nếu định dạng và quyền cho phép | Đi qua/truy cập mục con khi biết tên đường dẫn |
+| `r` | Read file contents | List entry names inside the directory |
+| `w` | Modify file contents | Create, delete, or rename entries inside, given required directory permissions |
+| `x` | Execute file if format and permissions allow | Traverse/access child entries when path names are known |
 
-Để Tomcat đọc `/srv/tomcat/orders/webapps/orders.war`, tài khoản runtime cần quyền đọc file WAR và quyền `x` trên từng thư mục cha của đường dẫn, ví dụ `/srv`, `/srv/tomcat`, `/srv/tomcat/orders` và `webapps`. Chỉ cấp `r` cho file mà không có quyền traverse ở thư mục cha vẫn có thể dẫn đến `Permission denied`.
+For Tomcat to read `/srv/tomcat/orders/webapps/orders.war`, the runtime account needs read permission on the WAR file and `x` permission on every parent directory in the path, such as `/srv`, `/srv/tomcat`, `/srv/tomcat/orders`, and `webapps`. Granting `r` on the file without traverse permission on parent directories still results in `Permission denied`.
 
-Ví dụ kiểm tra:
+Verification example:
 
 ```bash
 namei -l /srv/tomcat/orders/webapps/orders.war
@@ -76,20 +76,20 @@ ls -ld /srv /srv/tomcat /srv/tomcat/orders/webapps
 ls -l /srv/tomcat/orders/webapps/orders.war
 ```
 
-`namei -l` hữu ích vì hiển thị quyền trên từng thành phần của đường dẫn. Nếu một thư mục cha không cho service account đi qua, Tomcat không thể đọc file dù file cuối có quyền `644`.
+`namei -l` is helpful because it displays permissions on every path component. If one parent directory prevents the service account from traversing it, Tomcat cannot read the file even if the final file has `644` permissions.
 
-## 4. Mô hình quyền POSIX thường dùng
+## 4. Common POSIX permission model
 
-Một cách tổ chức đơn giản là dùng group riêng cho nhóm vận hành và tài khoản service riêng cho Tomcat. Ví dụ:
+A straightforward organization is using a dedicated group for operators and a dedicated service account for Tomcat. Example:
 
 ```bash
 sudo groupadd tomcat
 sudo useradd --system --home-dir /srv/tomcat --shell /usr/sbin/nologin --gid tomcat tomcat
 ```
 
-Lệnh trên chỉ minh họa cách tạo user/group trên một số Linux distribution; tùy hệ điều hành, có thể dùng `adduser`, system user management hoặc account đã được chuẩn hóa.
+These commands only illustrate creating a user/group on certain Linux distributions; depending on your OS, use `adduser`, system user management, or standardized accounts.
 
-Có thể đặt quyền cơ bản như sau:
+Basic permissions can be set as follows:
 
 ```bash
 sudo chown -R root:tomcat /opt/apache-tomcat
@@ -103,27 +103,27 @@ sudo chmod 750 /srv/tomcat/orders/temp
 sudo chmod 750 /srv/tomcat/orders/work
 ```
 
-Đây là ví dụ minh họa, không phải lệnh áp dụng nguyên xi cho mọi bản cài. Nếu script trong `CATALINA_HOME/bin` cần thực thi trực tiếp, phải giữ quyền execute phù hợp cho script; lệnh `find ... -type f -exec chmod 640` ở ví dụ trên sẽ loại quyền execute, nên với bản cài thực tế cần đặt lại quyền cho script được gọi. Ví dụ:
+These are illustrative examples, not commands to apply verbatim across every installation. If scripts in `CATALINA_HOME/bin` must be executed directly, preserve execute permissions on those scripts; the `find ... -type f -exec chmod 640` command above removes execute bits, so in real installations restore execute permissions for invoked scripts. Example:
 
 ```bash
 sudo chmod 750 /opt/apache-tomcat/bin/*.sh
 ```
 
-Nếu `CATALINA_HOME` do root sở hữu và chỉ đọc bởi group `tomcat`, runtime account có thể nạp thư viện và chạy script mà không có quyền sửa bộ cài. `CATALINA_BASE` có thể thuộc `tomcat:tomcat` hoặc được chia quyền theo từng thư mục. Nên tách cấu hình read-only khỏi các vùng runtime writable để giảm rủi ro.
+If `CATALINA_HOME` is owned by `root` and readable only by the `tomcat` group, the runtime account can load libraries and run scripts without modifying the installation binaries. `CATALINA_BASE` can belong to `tomcat:tomcat` or have permissions split by directory. Separate read-only configurations from writable runtime areas to reduce risk.
 
-Không dùng `chmod -R 777` để “sửa nhanh” lỗi triển khai. Quyền ghi cho mọi user có thể cho phép sửa WAR, thay cấu hình, cấy mã hoặc xóa log. Hãy xác định user/group thực sự của tiến trình và cấp quyền đúng thư mục.
+Never use `chmod -R 777` as a "quick fix" for deployment errors. World-writable permissions can allow modifying WARs, altering configuration, injecting code, or deleting logs. Identify the actual user/group of the process and grant permissions to the right directories.
 
-## 5. Quyền ghi vào `work`, `temp` và `logs`
+## 5. Write permissions on `work`, `temp`, and `logs`
 
-Tomcat thường cần quyền ghi vào các thư mục runtime:
+Tomcat typically needs write permissions on runtime directories:
 
-- `work/`: dữ liệu làm việc theo Context, ví dụ file được sinh khi biên dịch JSP.
-- `temp/`: file tạm do container, JVM hoặc ứng dụng tạo.
-- `logs/`: log của Catalina, localhost, access log hoặc các logger được cấu hình ghi vào đây.
+- `work/`: Context working data, such as files generated when compiling JSPs.
+- `temp/`: temporary files created by the container, JVM, or applications.
+- `logs/`: Catalina, localhost, access logs, or loggers configured to write here.
 
-Nếu các thư mục này không tồn tại, Tomcat hoặc script/service manager có thể tạo chúng tùy cách cài đặt. Trong production, nên tạo sẵn với owner/group và quyền rõ ràng để tránh lỗi lúc startup.
+If these directories do not exist, Tomcat or startup scripts/service managers may create them depending on installation method. In production, pre-create them with explicit owner/group and permissions to avoid startup errors.
 
-Ví dụ:
+Example:
 
 ```bash
 sudo install -d -o tomcat -g tomcat -m 0750 \
@@ -132,41 +132,41 @@ sudo install -d -o tomcat -g tomcat -m 0750 \
   /srv/tomcat/orders/work
 ```
 
-Nếu log được chuyển sang journald hoặc stdout, Tomcat có thể không cần ghi file log tại `CATALINA_BASE/logs` cho một số logger; tuy nhiên, hãy kiểm tra từng handler và access log. Nếu ứng dụng tự ghi file, cần xác định chính xác đường dẫn và cấp quyền ở vùng dữ liệu ứng dụng.
+If logs go to journald or stdout, Tomcat may not need to write log files in `CATALINA_BASE/logs` for certain loggers; however, verify every handler and access log. If the application writes files itself, pinpoint the exact paths and grant permissions in the application data area.
 
-Khi `work/` hoặc `temp/` bị đầy, lỗi có thể biểu hiện như không biên dịch được JSP, không ghi được multipart file, không tạo được file tạm hoặc ứng dụng deploy thất bại. Cần kiểm tra cả quyền truy cập và dung lượng/inode, vì `Permission denied` và `No space left on device` có nguyên nhân khác nhau.
+When `work/` or `temp/` fills up, failures can manifest as inability to compile JSPs, write multipart files, create temporary files, or deploy applications. Check both permissions and disk space/inodes, as `Permission denied` and `No space left on device` have different root causes.
 
-## 6. Quyền trên `webapps`, WAR và thư mục ứng dụng
+## 6. Permissions on `webapps`, WARs, and application directories
 
-Quyền cần thiết phụ thuộc cách triển khai:
+Required permissions depend on the deployment method:
 
-### 6.1. Copy WAR vào `appBase`
+### 6.1. Copying WARs into `appBase`
 
-Nếu CI/CD copy `orders.war` vào `CATALINA_BASE/webapps`, tài khoản deploy cần quyền ghi vào thư mục đích. Tài khoản runtime cần đọc WAR và đi qua các thư mục cha.
+If CI/CD copies `orders.war` into `CATALINA_BASE/webapps`, the deploy account needs write permission on the destination directory. The runtime account needs to read the WAR and traverse parent directories.
 
-Nếu `unpackWARs="true"`, Tomcat giải nén WAR thành thư mục ứng dụng. Trong mô hình này, tài khoản runtime thường cần quyền tạo và ghi vào thư mục `appBase` để tạo nội dung giải nén. Nếu không có quyền, WAR có thể tồn tại nhưng ứng dụng không được unpack hoặc deploy đúng.
+If `unpackWARs="true"`, Tomcat unpacks the WAR into an application directory. In this model, the runtime account usually needs permission to create and write inside `appBase` to create the unpacked content. Without permission, the WAR may exist yet fail to unpack or deploy properly.
 
-Nếu `unpackWARs="false"`, Tomcat có thể chạy trực tiếp từ WAR theo cơ chế hỗ trợ của phiên bản; nhu cầu ghi vào `appBase` để giải nén không còn giống trường hợp trên. Tuy nhiên, Tomcat vẫn cần quyền đọc archive và quyền ghi vào các thư mục runtime như `work`/`temp`.
+If `unpackWARs="false"`, Tomcat can run directly from the WAR as supported by the version; write access to `appBase` for unpacking is no longer needed in the same way. However, Tomcat still needs read access on the archive and write access on runtime directories such as `work`/`temp`.
 
-### 6.2. Deploy thư mục ứng dụng đã giải nén
+### 6.2. Deploying an unpacked application directory
 
-Nếu artifact được triển khai thành thư mục, runtime cần quyền đọc class, resource và static content. Chỉ cấp quyền ghi vào thư mục đó khi ứng dụng hoặc cơ chế deploy thực sự cần ghi. Nhiều ứng dụng nên coi nội dung deploy là bất biến sau khi phát hành.
+If the artifact is deployed as a directory, runtime needs read access on classes, resources, and static content. Grant write access on that directory only when the application or deployment mechanism truly requires writing. Many applications should treat deployed content as immutable post-release.
 
-### 6.3. Deploy qua Manager
+### 6.3. Deploying via Manager
 
-Tomcat Manager có thể ghi WAR hoặc thao tác deploy theo quyền của tiến trình Tomcat. Vì vậy, nếu Manager được dùng để deploy artifact, tài khoản runtime có thể cần quyền ghi vào `appBase` và giải nén tùy chế độ triển khai. Đây là một lý do cần cân nhắc giữa deploy trực tiếp qua Manager và pipeline copy artifact theo quyền tách biệt.
+Tomcat Manager writes WARs or executes deployments under the privileges of the Tomcat process. Thus, if Manager deploys artifacts, the runtime account may need write access to `appBase` and unpacking rights depending on deployment mode. This is one reason to weigh deploying directly via Manager against a pipeline copying artifacts under separated privileges.
 
-## 7. `autoDeploy`, `deployOnStartup` và `unpackWARs`
+## 7. `autoDeploy`, `deployOnStartup`, and `unpackWARs`
 
-Ba thuộc tính Host ảnh hưởng đến cách Tomcat phát hiện và triển khai ứng dụng:
+Three Host attributes influence how Tomcat discovers and deploys applications:
 
-| Thuộc tính | Ý nghĩa vận hành | Hệ quả liên quan quyền |
+| Attribute | Operational meaning | Permission implications |
 |---|---|---|
-| `deployOnStartup` | Triển khai ứng dụng đã có trong `appBase` khi Host khởi động | Runtime cần đọc WAR/thư mục; nếu unpack, cần ghi vùng giải nén |
-| `autoDeploy` | Theo dõi và triển khai thay đổi trong khi Tomcat đang chạy theo cơ chế Host | Cần xem xét quyền đọc, tạo/xóa file và quyền ghi nếu thao tác deploy cần unpack |
-| `unpackWARs` | Giải nén WAR thành thư mục ứng dụng hay chạy từ WAR | Khi bật, cần khả năng ghi vào `appBase` để tạo nội dung giải nén |
+| `deployOnStartup` | Deploys existing apps in `appBase` when the Host starts | Runtime needs to read WARs/directories; if unpacking, needs write on unpack target |
+| `autoDeploy` | Watches and deploys changes while Tomcat runs per Host mechanism | Requires checking read, file creation/deletion, and write permissions if deploy unpacks |
+| `unpackWARs` | Unpacks WARs into app directories or runs from WARs | When enabled, needs write ability in `appBase` to create unpacked contents |
 
-Ví dụ:
+Example:
 
 ```xml
 <Host name="localhost"
@@ -176,41 +176,41 @@ Ví dụ:
       unpackWARs="true" />
 ```
 
-Các giá trị này minh họa. Khi thiết kế production, cần cân nhắc có thực sự cần hot deploy hay không. Nếu pipeline triển khai kiểm soát restart/rollout và artifact bất biến, có thể tắt `autoDeploy` để giảm thay đổi filesystem ngoài kế hoạch. Việc tắt một thuộc tính không tự giải quyết mọi quyền truy cập; vẫn phải đảm bảo Tomcat đọc được cấu hình và ứng dụng.
+These values are illustrative. When designing production, evaluate whether hot deployment is truly needed. If a deployment pipeline controls restarts/rollouts and immutable artifacts, `autoDeploy` can be disabled to minimize unplanned filesystem changes. Disabling an attribute does not solve all access issues; you must still ensure Tomcat can read configurations and applications.
 
-## 8. Quyền đối với cấu hình, thư viện và keystore
+## 8. Permissions for configuration, libraries, and keystores
 
-Tài khoản runtime thường chỉ cần đọc các file cấu hình và thư viện:
+The runtime account usually only needs read access to configuration files and libraries:
 
-- `conf/server.xml`, `context.xml`, `web.xml` mặc định và `logging.properties`.
-- Các file cấu hình ứng dụng được cấp qua filesystem.
-- Thư viện cấp Tomcat trong `lib/` và thư viện của ứng dụng.
-- Keystore/truststore được Connector hoặc ứng dụng tham chiếu.
+- `conf/server.xml`, default `context.xml`, `web.xml`, and `logging.properties`.
+- Application config files supplied via the filesystem.
+- Tomcat-level libraries in `lib/` and application libraries.
+- Keystores/truststores referenced by Connectors or applications.
 
-Không nên để service account có quyền sửa `server.xml` hoặc file cấu hình bảo mật nếu runtime không cần. Nếu một ứng dụng bị khai thác, quyền ghi vào cấu hình hoặc thư viện có thể cho phép kẻ tấn công duy trì truy cập qua lần restart tiếp theo.
+Never let the service account modify `server.xml` or security config files if runtime does not require it. If an application is compromised, write access to configuration or libraries can allow attackers to persist across restarts.
 
-Keystore chứa private key cần quyền đọc rất hạn chế. Ví dụ trên Linux, có thể đặt owner root và group riêng cho Tomcat, chỉ cấp đọc cho group đó:
+Keystores holding private keys require tightly restricted read permissions. For example, on Linux, set `root` ownership with a Tomcat-specific group, granting read only to that group:
 
 ```bash
 sudo chown root:tomcat /etc/tomcat/tls/server.p12
 sudo chmod 640 /etc/tomcat/tls/server.p12
 ```
 
-Thư mục cha của keystore cũng phải cho Tomcat traverse nhưng không nên cho mọi user đọc. Mật khẩu keystore nên được cung cấp bằng cơ chế secret/configuration management phù hợp; không commit vào repository hoặc ghi vào log.
+Parent directories of the keystore must also allow Tomcat to traverse them without being readable by all users. Keystore passwords should be supplied via proper secret/configuration management; never commit them to repositories or write them into logs.
 
-## 9. Windows NTFS ACL và tài khoản Windows Service
+## 9. Windows NTFS ACLs and Windows Service accounts
 
-Trên Windows, quyền được kiểm soát bằng ACL của NTFS. Tomcat Windows Service thường chạy dưới một tài khoản service cụ thể; quyền của người dùng đang đăng nhập tương tác không nhất thiết là quyền của service.
+On Windows, permissions are enforced via NTFS ACLs. A Tomcat Windows Service typically runs under a specific service account; the permissions of an interactive logged-in user do not necessarily match the service's permissions.
 
-Khi gặp lỗi access denied, cần xác định:
+When encountering access denied errors, verify:
 
-1. Service đang chạy dưới tài khoản nào trong tab Log On của Windows Services hoặc cấu hình Procrun.
-2. Tài khoản đó có quyền Read & Execute trên `CATALINA_HOME`, `CATALINA_BASE/conf`, WAR và thư mục ứng dụng hay không.
-3. Tài khoản đó có quyền Modify trên `logs`, `temp`, `work` và các vùng dữ liệu cần ghi hay không.
-4. Tất cả thư mục cha có quyền traverse/list phù hợp hay không.
-5. File keystore, certificate và secret có ACL giới hạn đúng tài khoản hay không.
+1. Which account the service runs under in the Log On tab of Windows Services or Procrun configuration.
+2. Whether that account has Read & Execute permissions on `CATALINA_HOME`, `CATALINA_BASE/conf`, WARs, and application directories.
+3. Whether that account has Modify permissions on `logs`, `temp`, `work`, and writable data areas.
+4. Whether all parent directories have appropriate traverse/list permissions.
+5. Whether keystore, certificate, and secret files have ACLs restricted to the right account.
 
-Có thể kiểm tra ACL bằng PowerShell:
+You can inspect ACLs with PowerShell:
 
 ```powershell
 Get-Acl 'D:\Tomcat\orders\webapps\orders.war' | Format-List
@@ -219,7 +219,7 @@ icacls 'D:\Tomcat\orders\webapps\orders.war'
 icacls 'D:\Tomcat\orders\work'
 ```
 
-Ví dụ cấp quyền Modify cho tài khoản service trên thư mục runtime:
+Example granting Modify permission to the service account on runtime directories:
 
 ```powershell
 icacls 'D:\Tomcat\orders\logs' /grant 'NT SERVICE\TomcatOrders:(OI)(CI)M'
@@ -227,15 +227,15 @@ icacls 'D:\Tomcat\orders\temp' /grant 'NT SERVICE\TomcatOrders:(OI)(CI)M'
 icacls 'D:\Tomcat\orders\work' /grant 'NT SERVICE\TomcatOrders:(OI)(CI)M'
 ```
 
-Tên service account trong ví dụ chỉ là minh họa. Thay bằng danh tính thực tế của Windows Service. `(OI)(CI)` áp dụng kế thừa cho file và thư mục con; `M` là Modify. Không cấp `Full Control` nếu service chỉ cần đọc/ghi runtime.
+The service account name in the example is illustrative; substitute your Windows Service's actual identity. `(OI)(CI)` applies inheritance to files and subdirectories; `M` is Modify. Do not grant `Full Control` if the service only needs runtime read/write.
 
-Không chạy service bằng `LocalSystem` chỉ để vượt qua lỗi ACL. Hãy dùng tài khoản service chuyên dụng hoặc virtual service account và cấp quyền tối thiểu trên đúng đường dẫn.
+Never run the service as `LocalSystem` just to bypass ACL errors. Use a dedicated service account or virtual service account with least-privilege permissions on the exact paths.
 
-## 10. SELinux và AppArmor có thể chặn dù mode bit đã đúng
+## 10. SELinux and AppArmor can block access even when mode bits look right
 
-Trên Linux, quyền POSIX không phải lớp kiểm soát duy nhất. SELinux hoặc AppArmor có thể từ chối truy cập dù `ls -l` cho thấy owner/group và mode bit hợp lệ.
+On Linux, POSIX permissions are not the only control layer. SELinux or AppArmor can deny access even when `ls -l` shows valid owner/group and mode bits.
 
-Với SELinux, kiểm tra context và audit log:
+With SELinux, check contexts and audit logs:
 
 ```bash
 ls -Z /srv/tomcat/orders/webapps/orders.war
@@ -244,21 +244,21 @@ getenforce
 sudo ausearch -m AVC -ts recent
 ```
 
-Nếu file được đặt trong một thư mục tùy chỉnh, context SELinux có thể không phù hợp với policy của dịch vụ. Hãy cấu hình file context bền vững bằng `semanage fcontext` và áp dụng bằng `restorecon` theo policy của distribution. Không tắt SELinux hoặc dùng `setenforce 0` như cách sửa production.
+If files reside in a custom directory, the SELinux context may not match the service policy. Configure persistent file contexts with `semanage fcontext` and apply them using `restorecon` per your distribution's policy. Never disable SELinux or run `setenforce 0` as a production fix.
 
-Với AppArmor, kiểm tra profile gắn với tiến trình Java/Tomcat và log kernel/audit để tìm denial. Cập nhật profile để cho phép đúng đường dẫn cần thiết; tránh chuyển profile sang complain/disable lâu dài chỉ để bỏ qua lỗi.
+With AppArmor, check the profile attached to the Java/Tomcat process and kernel/audit logs for denials. Update the profile to permit the exact required paths; avoid leaving profiles in complain/disable mode long-term just to ignore errors.
 
-## 11. Quyền trong container và volume mount
+## 11. Permissions in containers and volume mounts
 
-Khi chạy Tomcat trong Docker hoặc Kubernetes, quyền file phụ thuộc cả image và volume mount:
+When running Tomcat in Docker or Kubernetes, file permissions depend on both the image and volume mounts:
 
-- Image có thể khai báo user runtime không phải root.
-- Bind mount từ host giữ ownership/mode/ACL của filesystem host.
-- Persistent volume có thể được mount với UID/GID khác với user trong image.
-- `readOnlyRootFilesystem` có thể làm các đường dẫn mặc định không ghi được.
-- `runAsUser`, `runAsGroup` và `fsGroup` ảnh hưởng quyền truy cập volume trong Kubernetes, tùy loại volume và driver.
+- The image may declare a non-root runtime user.
+- Host bind mounts preserve host filesystem ownership/mode/ACLs.
+- Persistent volumes may mount with a UID/GID different from the image user.
+- `readOnlyRootFilesystem` can make default paths non-writable.
+- `runAsUser`, `runAsGroup`, and `fsGroup` affect volume access in Kubernetes depending on volume type and driver.
 
-Ví dụ Pod security context:
+Example Pod security context:
 
 ```yaml
 spec:
@@ -274,39 +274,39 @@ spec:
         readOnlyRootFilesystem: true
 ```
 
-Ví dụ này cần volume writable được mount vào các đường dẫn Tomcat cần ghi, chẳng hạn `logs`, `temp`, `work` hoặc vùng upload. `fsGroup` không bảo đảm mọi loại volume/CSI driver đều tự thay đổi ownership theo cùng một cách; kiểm tra hành vi của storage driver và quyền thực tế bên trong container.
+This example requires writable volumes mounted at paths Tomcat needs to write to, such as `logs`, `temp`, `work`, or upload directories. `fsGroup` does not guarantee every volume/CSI driver changes ownership identically; check the storage driver's behavior and effective permissions inside the container.
 
-Nếu `readOnlyRootFilesystem: true`, không ghi vào image filesystem. Tách các vùng writable thành volume hoặc `emptyDir` phù hợp. Không mount một volume rộng có quyền ghi vào toàn bộ `CATALINA_BASE` nếu chỉ cần ghi một vài thư mục con.
+When `readOnlyRootFilesystem: true`, do not write into the image filesystem. Separate writable areas into appropriate volumes or `emptyDir`. Do not mount a broad writable volume over all of `CATALINA_BASE` if only a few subdirectories require write access.
 
-## 12. Quyền file không thay thế quyền truy cập ứng dụng
+## 12. File permissions do not replace application access control
 
-Quyền filesystem kiểm soát tiến trình Tomcat có thể đọc, ghi hoặc thực thi file trên máy. Authentication và authorization của web application kiểm soát người dùng HTTP được phép truy cập endpoint hoặc dữ liệu nào. Hai lớp này giải quyết các ranh giới khác nhau.
+Filesystem permissions govern whether the Tomcat process can read, write, or execute files on the machine. Web application authentication and authorization govern which HTTP users may access which endpoints or data. These two layers enforce different boundaries.
 
-Ví dụ:
+Examples:
 
-- Tomcat có thể đọc `WEB-INF/classes` để nạp class; điều đó không có nghĩa client có thể tải trực tiếp file class qua HTTP.
-- Một user có quyền truy cập URL `/admin` theo security constraint không đồng nghĩa tài khoản hệ điều hành của Tomcat có quyền quản trị máy.
-- HTTP 403 có thể do ứng dụng từ chối quyền, Valve/RemoteAddrValve chặn IP, proxy policy hoặc static resource bị từ chối; không mặc định đó là lỗi NTFS/POSIX.
-- `Permission denied` trong log JVM thường liên quan filesystem hoặc security policy của OS; cần đọc exception và đường dẫn cụ thể.
+- Tomcat can read `WEB-INF/classes` to load classes; that does not mean clients can download class files directly over HTTP.
+- A user allowed to access `/admin` via security constraints does not imply Tomcat's OS account has machine administration privileges.
+- HTTP 403 can result from application authorization denial, a Valve/`RemoteAddrValve` blocking IPs, proxy policies, or static resource restrictions; do not assume it is an NTFS/POSIX error.
+- `Permission denied` in JVM logs usually points to filesystem or OS security policies; read the exception and exact path.
 
-Không khắc phục lỗi authorization bằng cách chmod rộng thư mục. Cũng không khắc phục lỗi filesystem bằng cách cấp thêm role Manager cho user HTTP.
+Never fix authorization errors by loosening directory `chmod` permissions. Conversely, never fix filesystem errors by granting extra Manager roles to HTTP users.
 
-## 13. Quy trình điều tra `Permission denied` khi deploy
+## 13. Procedure for investigating `Permission denied` during deployment
 
-Khi Tomcat báo không thể đọc WAR, tạo thư mục hoặc ghi file, hãy đi theo trình tự:
+When Tomcat reports it cannot read a WAR, create a directory, or write a file, follow this order:
 
-1. **Xác định đúng tiến trình:** PID, service name, user/group hoặc Windows service account.
-2. **Xác định đúng instance:** `CATALINA_HOME`, `CATALINA_BASE`, `appBase`, `docBase` và đường dẫn tuyệt đối trong log.
-3. **Xác định thao tác bị từ chối:** open/read, create/write, rename/delete, execute hoặc traverse.
-4. **Kiểm tra đường dẫn từng cấp:** quyền file và mọi thư mục cha.
-5. **Kiểm tra lớp policy bổ sung:** SELinux, AppArmor, NTFS ACL, container security context, read-only mount.
-6. **Kiểm tra dung lượng và inode:** tránh nhầm lỗi đầy filesystem với lỗi quyền.
-7. **Kiểm tra cách deploy:** copy WAR, unpackWARs, autoDeploy, Manager hoặc deployment tool.
-8. **Cấp quyền tối thiểu cho đúng user và thư mục:** tránh thay đổi toàn cây thư mục nếu không cần.
-9. **Thử lại bằng đúng tài khoản runtime:** không chỉ kiểm tra bằng user quản trị đang đăng nhập.
-10. **Xác minh deploy và quyền sau triển khai:** đọc log, kiểm tra Context state và gọi health endpoint.
+1. **Identify the exact process:** PID, service name, user/group, or Windows service account.
+2. **Identify the exact instance:** `CATALINA_HOME`, `CATALINA_BASE`, `appBase`, `docBase`, and absolute paths in logs.
+3. **Identify the denied operation:** open/read, create/write, rename/delete, execute, or traverse.
+4. **Inspect the path level by level:** permissions on the file and every parent directory.
+5. **Inspect additional policy layers:** SELinux, AppArmor, NTFS ACLs, container security context, read-only mounts.
+6. **Check disk space and inodes:** avoid confusing full filesystems with permission errors.
+7. **Inspect deployment method:** copying WAR, `unpackWARs`, `autoDeploy`, Manager, or deployment tooling.
+8. **Grant least privilege to the exact user and directory:** avoid changing the entire directory tree unnecessarily.
+9. **Test using the exact runtime account:** do not test only as an interactive admin user.
+10. **Verify deployment and post-deploy access:** read logs, check Context state, and call health endpoints.
 
-Trên Linux, một số lệnh chẩn đoán:
+On Linux, useful diagnostic commands:
 
 ```bash
 ps -o user,group,pid,cmd -p <TOMCAT_PID>
@@ -316,68 +316,68 @@ df -h /srv/tomcat/orders
 df -i /srv/tomcat/orders
 ```
 
-Thay `<TOMCAT_PID>` bằng PID thực tế. Không chạy `chmod` hoặc `chown` trước khi xác định đường dẫn và tài khoản sở hữu; thay đổi quyền sai có thể ảnh hưởng nhiều instance.
+Replace `<TOMCAT_PID>` with the actual PID. Never run `chmod` or `chown` before identifying the paths and owning accounts; wrong permission changes can impact multiple instances.
 
-## 14. Các lỗi thường gặp và nguyên nhân
+## 14. Common errors and root causes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `Permission denied` khi đọc WAR | Runtime không có quyền đọc file hoặc traverse thư mục cha | Kiểm tra user tiến trình, `namei -l`, owner/group và ACL |
-| WAR có trong `webapps` nhưng không deploy | `appBase` sai, quyền đọc thiếu, XML lỗi hoặc deploy scan chưa chạy | Đọc log Host/Context, xác nhận `appBase`, quyền và tên WAR |
-| Không giải nén được WAR | `unpackWARs=true` nhưng runtime không ghi được `appBase` | Kiểm tra quyền tạo thư mục và dung lượng filesystem |
-| Không tạo được JSP work file | `work/` không writable hoặc disk đầy | Kiểm tra owner, mode, ACL, `df -h`, inode và log Jasper |
-| Tomcat khởi động nhưng không ghi log | `logs/` không writable hoặc logger trỏ sang đường dẫn khác | Kiểm tra handler, đường dẫn log và quyền runtime account |
-| Multipart upload thất bại | `temp/` hoặc multipart `location` không writable/đầy | Kiểm tra Servlet multipart config, temp directory, quota và disk |
-| Chạy tay được nhưng Windows Service lỗi | Service chạy bằng tài khoản khác với user tương tác | Kiểm tra tab Log On, Procrun và NTFS ACL |
-| Mode bit đúng nhưng Linux vẫn từ chối | SELinux/AppArmor policy chặn | Kiểm tra audit log và security context |
-| Container báo read-only filesystem | `readOnlyRootFilesystem` hoặc volume mount read-only | Kiểm tra mount, securityContext và writable volume |
-| Deploy lỗi sau khi đổi quyền | File/dir bị đổi owner, mất execute bit hoặc ACL inheritance sai | So sánh quyền trước/sau, phục hồi quyền đúng theo từng loại tài nguyên |
-| HTTP 403 khi tải tài nguyên | Có thể do security constraint, proxy/Valve hoặc file access | Kiểm tra access log, app security và log filesystem trước khi kết luận |
+| `Permission denied` reading WAR | Runtime lacks file read or parent directory traverse permission | Check process user, `namei -l`, owner/group, and ACLs |
+| WAR is in `webapps` yet not deployed | Wrong `appBase`, missing read permission, XML error, or deploy scan hasn't run | Read Host/Context logs; confirm `appBase`, permissions, and WAR name |
+| Cannot unpack WAR | `unpackWARs=true` yet runtime cannot write to `appBase` | Check directory creation permission and filesystem space |
+| Cannot create JSP work files | `work/` not writable or disk full | Check owner, mode, ACL, `df -h`, inodes, and Jasper logs |
+| Tomcat starts yet writes no logs | `logs/` not writable or logger points elsewhere | Check handlers, log paths, and runtime account permissions |
+| Multipart upload fails | `temp/` or multipart `location` not writable/full | Check Servlet multipart config, temp directory, quotas, and disk |
+| Runs manually yet fails as Windows Service | Service runs as a different account than interactive user | Check Log On tab, Procrun, and NTFS ACLs |
+| Mode bits look right yet Linux still denies | SELinux/AppArmor policy blocks access | Check audit logs and security contexts |
+| Container reports read-only filesystem | `readOnlyRootFilesystem` or read-only volume mount | Check mounts, `securityContext`, and writable volumes |
+| Deploy fails after changing permissions | Files/dirs changed owner, lost execute bit, or broken ACL inheritance | Compare permissions before/after and restore per resource type |
+| HTTP 403 loading resources | May be security constraints, proxy/Valve, or file access | Check access logs, app security, and filesystem logs before concluding |
 
-## 15. Quyền tệp và quy trình deploy an toàn
+## 15. File permissions and safe deployment workflows
 
-Một quy trình triển khai có kiểm soát nên tách staging khỏi thư mục đang phục vụ:
+A controlled deployment workflow should separate staging from live serving directories:
 
-1. CI/CD tạo WAR và kiểm tra checksum/signature.
-2. Artifact được chuyển vào thư mục staging chỉ tài khoản deploy được ghi.
-3. Quy trình triển khai xác minh artifact, version và cấu hình.
-4. WAR được đưa vào vị trí deploy theo cơ chế được chọn; thao tác thay file nên tránh để Tomcat đọc một archive đang copy dở.
-5. Tomcat triển khai artifact và tạo thư mục giải nén nếu cấu hình yêu cầu.
-6. Health check xác nhận Context hoạt động.
-7. Giữ lại artifact phiên bản trước để rollback theo quy trình.
+1. CI/CD builds the WAR and verifies checksum/signature.
+2. The artifact is transferred to a staging directory writable only by the deploy account.
+3. The deployment workflow verifies the artifact, version, and configuration.
+4. The WAR moves into the deploy location via the chosen mechanism; replacement operations should prevent Tomcat from reading a partially copied archive.
+5. Tomcat deploys the artifact and creates the unpacked directory if configured.
+6. Health checks confirm the Context is operational.
+7. Retain the prior artifact for rollback according to procedure.
 
-Nếu copy file vào `appBase`, nên copy sang file tạm trên cùng filesystem rồi rename nguyên tử khi thao tác và nền tảng hỗ trợ. Không thay file đang được Tomcat đọc bằng cách ghi đè từng byte lên archive hiện tại. Việc rename atomic và lock file có semantics khác nhau giữa filesystem, Windows và network share; kiểm thử trên môi trường triển khai thật.
+When copying files into `appBase`, copy to a temporary file on the same filesystem and atomically rename when supported by the operation and platform. Never overwrite a live archive being read by Tomcat byte by byte. Atomic rename and file-locking semantics differ across filesystems, Windows, and network shares; test in the real deployment environment.
 
-Không cho tài khoản runtime sửa source code hoặc thư viện đã deploy sau khi ứng dụng khởi động. Nếu ứng dụng cần ghi dữ liệu, tạo một vùng riêng như `/var/lib/myapp/data` và cấp quyền rõ ràng cho user service. Điều này giúp tách code bất biến khỏi dữ liệu thay đổi.
+Do not let the runtime account modify deployed source code or libraries after the application starts. If the application needs to write data, create a separate area such as `/var/lib/myapp/data` and grant explicit permissions to the service user. This keeps immutable code separate from mutable data.
 
-## 16. Checklist quyền tối thiểu cho production
+## 16. Least-privilege production checklist
 
-- Tomcat chạy dưới tài khoản service riêng, không phải root/Administrator nếu không có yêu cầu đặc biệt.
-- `CATALINA_HOME` và thư viện runtime chỉ cần đọc/execute; không writable bởi user không tin cậy.
-- `conf/` chỉ cho nhóm vận hành thay đổi; service account chủ yếu cần đọc.
-- WAR và thư mục ứng dụng được runtime đọc; chỉ cấp quyền ghi `appBase` khi cơ chế deploy/unpack cần.
-- `logs/`, `temp/`, `work/` có quyền ghi đúng service account.
-- Thư mục upload/data tách khỏi web root và có quota/retention.
-- Keystore/private key chỉ readable bởi tài khoản hoặc group cần thiết.
-- Mọi thư mục cha cho phép traverse đúng user/group.
-- SELinux/AppArmor và NTFS ACL được cấu hình thay vì vô hiệu hóa.
-- Container mount writable đúng vị trí; image filesystem có thể read-only.
-- Không dùng `chmod 777`, `Full Control` hoặc quyền ghi toàn cây làm giải pháp mặc định.
-- Có kiểm thử deploy, redeploy, restart, rollback và log rotation bằng đúng service account.
+- Tomcat runs under a dedicated service account, not `root`/`Administrator` unless specially required.
+- `CATALINA_HOME` and runtime libraries are read/execute only; not writable by untrusted users.
+- `conf/` is modifiable only by the operations group; the service account mainly needs read.
+- WARs and application directories are readable by runtime; grant write on `appBase` only when the deploy/unpack mechanism requires it.
+- `logs/`, `temp/`, and `work/` have write permissions for the exact service account.
+- Upload/data directories are separated from web root with quotas/retention.
+- Keystores/private keys are readable only by the required account or group.
+- All parent directories allow traverse for the right user/group.
+- SELinux/AppArmor and NTFS ACLs are configured properly instead of disabled.
+- Containers mount writable volumes at exact locations; image filesystem can stay read-only.
+- Never use `chmod 777`, `Full Control`, or tree-wide write permissions as a default fix.
+- Deploy, redeploy, restart, rollback, and log rotation are tested under the exact service account.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Knowledge self-check
 
-1. Phân biệt quyền của tài khoản deploy và tài khoản runtime Tomcat.
-2. Vì sao đọc được file WAR vẫn có thể thất bại nếu một thư mục cha thiếu quyền execute/traverse?
-3. Tomcat cần quyền ghi vào `work`, `temp` và `logs` để làm gì?
-4. Khi `unpackWARs=true`, vì sao runtime có thể cần quyền ghi vào `appBase`?
-5. Điều gì khác nhau về quyền khi triển khai WAR và thư mục ứng dụng đã giải nén?
-6. Vì sao `chmod 777` không phải cách sửa lỗi triển khai an toàn?
-7. Một Tomcat chạy tốt trong terminal nhưng lỗi khi chạy Windows Service. Cần xác định những thông tin nào?
-8. Vì sao SELinux có thể từ chối truy cập dù mode bit POSIX cho phép?
-9. Khi bật `readOnlyRootFilesystem` trong Kubernetes, cần mount writable vào những thư mục nào?
-10. Phân biệt HTTP 403 do authorization với `Permission denied` do filesystem.
+1. Distinguish the permissions of the deployment account and the Tomcat runtime account.
+2. Why can reading a WAR file still fail if a parent directory lacks execute/traverse permission?
+3. Why does Tomcat need write permission on `work`, `temp`, and `logs`?
+4. When `unpackWARs=true`, why might runtime need write permission on `appBase`?
+5. What differs permission-wise between deploying a WAR and deploying an unpacked application directory?
+6. Why is `chmod 777` not a safe fix for deployment errors?
+7. Tomcat runs fine in a terminal yet fails as a Windows Service. What details must you inspect?
+8. Why can SELinux deny access even when POSIX mode bits allow it?
+9. When enabling `readOnlyRootFilesystem` in Kubernetes, which directories need writable mounts?
+10. Distinguish HTTP 403 from authorization versus `Permission denied` from the filesystem.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Quyền tệp khi triển khai Tomcat phải được thiết kế theo danh tính thực sự chạy tiến trình và thao tác mà từng thư mục phục vụ. Runtime thường cần đọc cấu hình, thư viện và ứng dụng; cần ghi vào `logs`, `temp`, `work` và vùng dữ liệu được cấp. Quyền ghi `appBase` chỉ cần khi cơ chế triển khai hoặc giải nén WAR yêu cầu. Trên Linux cần xét cả quyền traverse của thư mục cha và SELinux/AppArmor; trên Windows cần kiểm tra NTFS ACL của đúng service account; trong container phải tính đến UID/GID và volume mount. Cấp quyền tối thiểu, tách artifact khỏi dữ liệu và kiểm thử bằng đúng tài khoản service giúp triển khai ổn định mà vẫn giữ được ranh giới bảo mật.
+File permissions for Tomcat deployment must be designed around the actual identity running the process and the operations each directory serves. Runtime generally needs to read configurations, libraries, and applications; and write to `logs`, `temp`, `work`, and designated data areas. Write access on `appBase` is needed only when the deployment mechanism or WAR unpacking requires it. On Linux, account for parent directory traverse permissions and SELinux/AppArmor; on Windows, check NTFS ACLs for the exact service account; in containers, account for UID/GID and volume mounts. Applying least privilege, separating artifacts from data, and testing with the exact service account ensures reliable deployments while preserving security boundaries.

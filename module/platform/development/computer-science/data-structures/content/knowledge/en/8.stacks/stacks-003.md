@@ -1,38 +1,38 @@
-# Ngăn xếp bằng danh sách liên kết
+# Linked-List Stack
 
-Một **ngăn xếp (stack)** hoạt động theo nguyên tắc **LIFO — Last In, First Out**: phần tử được đưa vào sau cùng sẽ được lấy ra trước tiên. Ta có thể cài ngăn xếp bằng mảng, mảng động hoặc **danh sách liên kết**. Với danh sách liên kết đơn, cách tự nhiên nhất là đặt **đỉnh ngăn xếp (`top`)** tại **đầu danh sách**, để thêm hoặc lấy phần tử chỉ cần thay đổi một vài liên kết.
+A **stack** operates on the **LIFO — Last In, First Out** principle: the last element pushed is the first element popped. You can implement a stack using an array, a dynamic array, or a **linked list**. With a singly linked list, the most natural approach is to place the **top of the stack (`top`)** at the **head of the list**, so that pushing or popping an element only requires changing a few links.
 
-Bài này thuộc chương **Ngăn xếp** trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Ở đây, ta tập trung vào **mô hình stack cài bằng danh sách liên kết**, cách chứng minh tính đúng đắn, xử lý bộ nhớ và so sánh với stack cài bằng mảng động.
+This lesson belongs to the **Stacks** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to choose the right structure. Here, we focus on the **linked-list stack model**, how to prove its correctness, memory management, and comparison with dynamic-array stacks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả chính xác ngữ nghĩa `push`, `pop`, `peek` và `is_empty` của ngăn xếp LIFO.
-2. Cài stack bằng các nút `value` và `next`, cùng một tham chiếu `top`.
-3. Chứng minh `push` và `pop` chỉ cập nhật một số cố định liên kết nên có thời gian `O(1)` trong mô hình thông dụng.
-4. Xử lý ngăn xếp rỗng, một phần tử, lỗi cấp phát và việc truy cập sai sau khi xóa nút.
-5. Phân biệt **chi phí thao tác stack** với **chi phí tìm kiếm/dọn dẹp cả danh sách**.
-6. So sánh stack dựa trên danh sách liên kết với stack dựa trên mảng động về thời gian, bộ nhớ và tính cục bộ cache.
-7. Áp dụng stack vào kiểm tra dấu ngoặc và duyệt đồ thị theo chiều sâu.
+1. Describe accurately the semantics of `push`, `pop`, `peek`, and `is_empty` for a LIFO stack.
+2. Implement a stack using nodes with `value` and `next`, together with a `top` reference.
+3. Prove that `push` and `pop` update only a constant number of links and therefore take `O(1)` time under standard models.
+4. Handle an empty stack, a single-element stack, allocation failures, and invalid access after node removal.
+5. Distinguish **stack operation cost** from **the cost of searching or clearing the entire list**.
+6. Compare a linked-list-backed stack with a dynamic-array-backed stack in terms of time, memory, and cache locality.
+7. Apply a stack to bracket matching and iterative depth-first graph traversal.
 
-## 2. Stack là kiểu dữ liệu trừu tượng, không phải một dạng lưu trữ duy nhất
+## 2. A Stack Is an Abstract Data Type, Not a Single Storage Form
 
-**Stack (ngăn xếp)** là một **kiểu dữ liệu trừu tượng (ADT — Abstract Data Type)**: nó quy định **các thao tác quan sát được và thứ tự kết quả**, không bắt buộc phải sử dụng một cách lưu trữ duy nhất.
+A **stack** is an **Abstract Data Type (ADT)**: it specifies **observable operations and result ordering**, without requiring a single specific storage layout.
 
-Giả sử `S` biểu diễn các phần tử từ **đáy đến đỉnh**. Với `S = [A, B]`, phần tử `B` ở đỉnh.
+Suppose `S` represents elements from **bottom to top**. With `S = [A, B]`, element `B` is at the top.
 
-| Thao tác | Ý nghĩa | Ví dụ |
+| Operation | Meaning | Example |
 |---|---|---|
-| `push(x)` | Đặt `x` lên đỉnh | `[A, B] → [A, B, X]` |
-| `pop()` | Lấy **và xóa** phần tử trên đỉnh | `[A, B, X] → [A, B]`, trả `X` |
-| `peek()` / `top()` | Xem phần tử trên đỉnh, **không xóa** | Trả `X`, stack không đổi |
-| `is_empty()` | Kiểm tra có phần tử nào không | `[]` → `true` |
-| `size()` | Số phần tử đang có | `[A, B]` → `2` |
+| `push(x)` | Place `x` on top | `[A, B] → [A, B, X]` |
+| `pop()` | Retrieve **and remove** the top element | `[A, B, X] → [A, B]`, returns `X` |
+| `peek()` / `top()` | Inspect the top element, **without removing** | Returns `X`, stack unchanged |
+| `is_empty()` | Check whether any elements exist | `[]` → `true` |
+| `size()` | Current number of elements | `[A, B]` → `2` |
 
-**LIFO** không có nghĩa là phần tử lớn nhất, nhỏ nhất hay có độ ưu tiên cao nhất được lấy ra. Stack chỉ quan tâm đến **thứ tự được đưa vào**, khác với **queue** theo FIFO và **priority queue/heap** theo độ ưu tiên.
+**LIFO** does not mean the largest, smallest, or highest-priority element is removed. A stack cares only about **insertion order**, unlike a **queue** (FIFO) or a **priority queue/heap** (by priority).
 
-Ví dụ, với chuỗi thao tác:
+For example, given the sequence of operations:
 
 ```text
 push(A) → push(B) → push(C) → pop() → push(D) → pop()
@@ -40,23 +40,23 @@ push(A) → push(B) → push(C) → pop() → push(D) → pop()
                                     C                D
 ```
 
-Hai lần `pop` lần lượt trả `C` và `D`. Stack cuối cùng còn `[A, B]` theo thứ tự đáy → đỉnh.
+The two `pop` calls return `C` and `D` in order. The final stack contains `[A, B]` from bottom to top.
 
-## 3. Biểu diễn stack bằng danh sách liên kết đơn
+## 3. Representing a Stack with a Singly Linked List
 
-Mỗi **nút (node)** có hai trường:
+Each **node** has two fields:
 
-- `value`: giá trị dữ liệu.
-- `next`: tham chiếu đến nút nằm **ngay dưới** nó trong stack; nút đáy có `next = null`.
+- `value`: the data value.
+- `next`: reference to the node **immediately below** it in the stack; the bottom node has `next = null`.
 
-Đối tượng stack giữ `top`, có thể giữ thêm `size` để truy vấn số phần tử nhanh.
+The stack object holds `top`, and may also hold `size` for fast element count queries.
 
 ```text
                    top
                     │
                     ▼
                  ┌────────────┐
-                 │ value: C   │   ĐỈNH: vào sau cùng
+                 │ value: C   │   TOP: entered last
                  │ next: ─────┼────┐
                  └────────────┘    │
                                    ▼
@@ -66,64 +66,64 @@ Mỗi **nút (node)** có hai trường:
                               └────────────┘    │
                                                 ▼
                                            ┌────────────┐
-                                           │ value: A   │   ĐÁY: vào đầu tiên
+                                           │ value: A   │   BOTTOM: entered first
                                            │ next: null │
                                            └────────────┘
 
-           Thứ tự pop: C → B → A
+           Pop order: C → B → A
            size = 3
 ```
 
-Khác với danh sách liên kết đôi, ta **không cần trường `prev`** cho thao tác stack cơ bản. Vì stack chỉ thêm và xóa ở một đầu, một liên kết `next` trên mỗi nút là đủ.
+Unlike a doubly linked list, we **do not need a `prev` field** for basic stack operations. Because a stack only inserts and deletes at one end, a single `next` link per node suffices.
 
-### Vì sao đỉnh nên là đầu danh sách?
+### Why Should the Top Be the Head of the List?
 
-Nếu `top` trỏ đến **đầu danh sách**, ta có thể:
+If `top` points to the **head of the list**, we can:
 
-- Thêm nút mới **trước đầu cũ** trong `O(1)`.
-- Xóa nút đầu và chuyển `top` đến `top.next` trong `O(1)`.
+- Insert a new node **before the old head** in `O(1)`.
+- Remove the head node and advance `top` to `top.next` in `O(1)`.
 
-Nếu đặt đỉnh tại **cuối danh sách liên kết đơn**, `push` có thể vẫn `O(1)` khi có `tail`, nhưng để `pop` phần tử cuối, thường phải tìm **nút đứng ngay trước cuối** bằng cách duyệt từ đầu, mất `O(n)`. Dùng danh sách liên kết đôi có thể xử lý cuối trong `O(1)`, nhưng tốn thêm liên kết `prev` trên từng nút. Với stack dựa trên danh sách đơn, **đặt đỉnh ở đầu là giải pháp đơn giản và phù hợp nhất**.
+If the top were placed at the **tail of a singly linked list**, `push` could still be `O(1)` with a `tail` pointer, but to `pop` the last element, you would normally have to find the **node immediately before the tail** by traversing from the head, taking `O(n)`. A doubly linked list can handle the tail in `O(1)`, at the cost of an extra `prev` link per node. For a singly linked list stack, **placing the top at the head is the simplest and most natural solution**.
 
-## 4. Bất biến phải luôn đúng
+## 4. Invariants That Must Always Hold
 
-Với cấu trúc dùng `top` và `size`, các **bất biến** là:
+For a structure using `top` and `size`, the **invariants** are:
 
-1. **Trạng thái rỗng:** `top is null` khi và chỉ khi `size = 0`.
-2. **Chuỗi hợp lệ:** nếu không rỗng, lần theo `next` từ `top` đi qua đúng `size` nút và kết thúc tại `null`.
-3. **Không có vòng:** chuỗi `next` không chứa chu trình và không đi qua cùng một nút nhiều lần.
-4. **LIFO:** nút `top` chứa giá trị được `push` gần nhất trong số các phần tử chưa bị `pop`.
-5. **Quyền sở hữu rõ ràng:** mỗi nút của stack được quản lý theo một giao thức; không được vừa giải phóng vừa tiếp tục dùng nút đó.
+1. **Empty state:** `top is null` if and only if `size = 0`.
+2. **Valid chain:** if non-empty, following `next` from `top` traverses exactly `size` nodes and ends at `null`.
+3. **Acyclic:** the `next` chain contains no cycles and never visits the same node twice.
+4. **LIFO:** the `top` node holds the most recently pushed value among elements not yet popped.
+5. **Clear ownership:** every node in the stack is managed under a consistent protocol; a node must never be both freed and used afterward.
 
-Trong mô hình này, `size` không bắt buộc. Nếu không lưu `size`, có thể xác định số phần tử bằng cách duyệt danh sách `O(n)`. Lưu `size` chỉ tốn thêm một trường metadata và thêm một phép tăng/giảm mỗi lần `push`/`pop`, nhưng cho `size() = O(1)`.
+In this model, `size` is optional. Without storing `size`, you can determine the element count by traversing the list in `O(n)`. Storing `size` costs one metadata field and one increment/decrement per `push`/`pop`, while giving `size() = O(1)`.
 
-Một phép cập nhật được xem là **đúng** khi từ trạng thái thỏa bất biến, thao tác trả kết quả đúng ngữ nghĩa LIFO và trạng thái mới **vẫn thỏa các bất biến**.
+An update is considered **correct** when, starting from a state satisfying the invariants, the operation returns a result conforming to LIFO semantics and the new state **still satisfies the invariants**.
 
-## 5. Push: thêm nút mới lên đỉnh trong O(1)
+## 5. Push: Adding a New Node to the Top in O(1)
 
-Giả sử stack đang có `top → B → A → null`. Để thực hiện `push(C)`:
+Suppose the stack currently has `top → B → A → null`. To perform `push(C)`:
 
-1. Tạo nút mới `x` chứa giá trị `C`.
-2. Cho `x.next` trỏ đến đỉnh cũ (`B`).
-3. Đổi `top` thành `x`.
-4. Nếu lưu `size`, tăng `size` lên 1.
+1. Create a new node `x` holding value `C`.
+2. Point `x.next` to the old top (`B`).
+3. Update `top` to `x`.
+4. If `size` is tracked, increment `size` by 1.
 
 ```text
-Trước push(C):
+Before push(C):
 top ───▶ [B] ───▶ [A] ───▶ null
 
-Chuẩn bị nút mới:
+Prepare new node:
 [C].next ───▶ [B]
 
-Sau push(C):
+After push(C):
 top ───▶ [C] ───▶ [B] ───▶ [A] ───▶ null
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 push(stack, value):
-    node = allocate_node(value)   // Có thể thất bại.
+    node = allocate_node(value)   // May fail.
     if node allocation failed:
         report failure
         leave stack unchanged
@@ -134,39 +134,39 @@ push(stack, value):
     return success
 ```
 
-**Thứ tự rất quan trọng:** phải gán `node.next = stack.top` **trước khi** đổi `stack.top`. Nếu viết `stack.top = node` trước rồi mới lấy `stack.top` làm nút sau, chương trình có thể tạo `node.next = node`, tức **vòng một nút**, đồng thời đánh mất đường tới các nút cũ.
+**Order matters:** you must assign `node.next = stack.top` **before** updating `stack.top`. If you write `stack.top = node` first and then read `stack.top` as the next node, the program can create `node.next = node`—a **single-node cycle**—while losing the path to the old nodes.
 
-**Khi stack rỗng:** `stack.top = null`, nên `node.next = null`; sau đó `top = node`. Không cần trường hợp biên riêng cho thao tác chèn.
+**When the stack is empty:** `stack.top = null`, so `node.next = null`; then `top = node`. No special-case branch is needed for insertion.
 
-### Vì sao push có chi phí O(1)?
+### Why Does push Cost O(1)?
 
-Với nút có kích thước cố định và giả định thao tác cấp phát/khởi tạo giá trị là `O(1)`, `push` chỉ tạo **một** nút và thực hiện **một số cố định phép gán** dù stack đang có 0, 10 hay 1 triệu phần tử. Bởi vậy thời gian thường được phân tích là **`O(1)` mỗi lần push**.
+Assuming fixed-size nodes and `O(1)` node allocation/value initialization, `push` creates **one** node and performs **a constant number of assignments** regardless of whether the stack has 0, 10, or 1 million elements. Therefore, its time complexity is analyzed as **`O(1)` per push**.
 
-Không có bước **sao chép toàn bộ các nút cũ** hay **mở rộng bộ đệm liên tiếp** như một số lần `append` của mảng động. Tuy nhiên, thời gian thực tế của bộ cấp phát có thể thay đổi; phân tích `O(1)` ở đây là trong **mô hình thao tác bộ nhớ thông dụng**, không phải bảo đảm thời gian thực tuyệt đối từ hệ điều hành.
+There is no step that **copies all old nodes** or **resizes a contiguous buffer** as in some dynamic-array `append` calls. However, actual allocator latency can vary; the `O(1)` analysis here applies under the **standard memory operation model**, not an absolute real-time guarantee from the operating system.
 
-## 6. Pop: tháo nút ở đỉnh trong O(1)
+## 6. Pop: Removing the Top Node in O(1)
 
-Giả sử `top → C → B → A → null`. Muốn `pop()`:
+Suppose `top → C → B → A → null`. To perform `pop()`:
 
-1. Nếu `top = null`, xử lý **underflow**: không có phần tử để lấy.
-2. Lưu tham chiếu `old = top` và giá trị cần trả từ nút này.
-3. Cập nhật `top = old.next`.
-4. Tách nút cũ khỏi chuỗi, giảm `size`.
-5. Giải phóng nút cũ **theo cơ chế sở hữu của ngôn ngữ**, rồi trả giá trị đã lưu.
+1. If `top = null`, handle **underflow**: there is no element to retrieve.
+2. Save the reference `old = top` and the value to return from this node.
+3. Update `top = old.next`.
+4. Detach the old node from the chain and decrement `size`.
+5. Release the old node **according to the language's ownership model**, then return the saved value.
 
 ```text
-Trước pop():
+Before pop():
 top ───▶ [C] ───▶ [B] ───▶ [A] ───▶ null
           │
-          └─ nút cần tháo
+          └─ node to remove
 
-Sau pop():
+After pop():
 top ────────────▶ [B] ───▶ [A] ───▶ null
 
-Giá trị trả về: C
+Return value: C
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 pop(stack):
@@ -176,32 +176,32 @@ pop(stack):
     old = stack.top
     result = old.value
     stack.top = old.next
-    old.next = null          // Tách liên kết, nếu hữu ích.
+    old.next = null          // Clear link, if helpful.
     stack.size -= 1
-    release_node(old)        // Theo giao thức quản lý bộ nhớ.
+    release_node(old)        // Per memory management protocol.
     return result
 ```
 
-Thao tác `pop` **không cần duyệt tìm nút đứng trước `top`**, vì đỉnh chính là nút đầu; sau khi tháo nút đầu, nút `next` đã chỉ sẵn đỉnh mới.
+`pop` **does not need to traverse to find the node before `top`**, because the top is the head node; once the head is detached, `next` already points to the new top.
 
-**Trường hợp stack có một phần tử:** `old.next = null`, sau `top = old.next` thì `top = null` và `size = 0`. Bất biến trạng thái rỗng được phục hồi tự nhiên.
+**Single-element stack case:** `old.next = null`, so after `top = old.next`, `top = null` and `size = 0`. The empty-state invariant is restored naturally.
 
-**Chi phí:** số lần đọc/ghi liên kết và cập nhật `size` là hằng số, nên `pop` có thời gian **`O(1)`** theo mô hình tương tự `push`. Việc hủy đối tượng phức tạp hoặc trả tài nguyên ra ngoài có thể có chi phí riêng; phải tính thêm khi các giá trị lưu trong nút không hủy được trong thời gian hằng số.
+**Cost:** the number of link reads/writes and `size` updates is constant, so `pop` takes **`O(1)`** time under the same model as `push`. Destroying complex objects or releasing external resources may carry its own cost; add that cost when values stored in nodes cannot be destroyed in constant time.
 
-### Đừng giải phóng nút quá sớm
+### Do Not Free the Node Too Early
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công, cách sau là sai:
+In languages with manual memory management, the following is wrong:
 
 ```text
 release_node(stack.top)
-stack.top = stack.top.next     // SAI: dùng nút sau khi giải phóng.
+stack.top = stack.top.next     // WRONG: using a node after freeing it.
 ```
 
-Phải lấy liên kết `next` và giá trị cần trả **trước khi giải phóng**. Nếu mã còn giữ con trỏ đến nút đã `pop` và giải phóng, dùng lại nó có thể gây **use-after-free** hoặc **double free**.
+You must read the `next` link and return value **before freeing**. If code still holds a pointer to a node that was popped and freed, reusing it can cause **use-after-free** or **double free**.
 
-## 7. Peek, is_empty và size
+## 7. Peek, is_empty, and size
 
-Không phải mọi thao tác đều thay đổi cấu trúc:
+Not every operation mutates the structure:
 
 ```text
 peek(stack):
@@ -216,33 +216,33 @@ size(stack):
     return stack.size
 ```
 
-Mỗi thao tác trên có thể thực hiện trong **`O(1)`** khi `size` được lưu sẵn. `peek` khác `pop` ở chỗ **không tháo nút và không giảm `size`**.
+Each of these operations runs in **`O(1)`** when `size` is stored. `peek` differs from `pop` in that it **neither detaches the node nor decrements `size`**.
 
-Khi muốn lưu giá trị `null`/`None` như **dữ liệu hợp lệ**, không nên dùng giá trị `None` của `peek` hoặc `pop` làm tín hiệu duy nhất rằng stack rỗng: kết quả sẽ bị mơ hồ. Có thể sử dụng **ngoại lệ** (`IndexError`), một cặp `(success, value)`, hoặc kiểu `Option/Optional` theo hợp đồng của ngôn ngữ.
+When storing `null`/`None` as **valid data**, do not use a `None` return from `peek` or `pop` as the sole indicator that the stack is empty: the result would be ambiguous. You can use an **exception** (`IndexError`), a `(success, value)` pair, or an `Option/Optional` type per the language's conventions.
 
-Đặt một quy tắc xử lý rỗng thống nhất giúp mọi nơi gọi API phân biệt lỗi và dữ liệu.
+Establishing a consistent empty-handling rule lets every API caller distinguish errors from data.
 
-## 8. Theo dõi một chuỗi thao tác đầy đủ
+## 8. Tracing a Complete Sequence of Operations
 
-Xét stack ban đầu rỗng, `top = null` và `size = 0`:
+Consider an initially empty stack with `top = null` and `size = 0`:
 
-| Bước | Thao tác | Chuỗi từ đỉnh xuống đáy | Giá trị trả | `size` |
+| Step | Operation | Sequence from top to bottom | Return value | `size` |
 |---:|---|---|---|---:|
-| 0 | Khởi tạo | `[]` | — | 0 |
-| 1 | `push(4)` | `[4]` | Thành công | 1 |
-| 2 | `push(9)` | `[9,4]` | Thành công | 2 |
+| 0 | Initialize | `[]` | — | 0 |
+| 1 | `push(4)` | `[4]` | Success | 1 |
+| 2 | `push(9)` | `[9,4]` | Success | 2 |
 | 3 | `peek()` | `[9,4]` | `9` | 2 |
-| 4 | `push(2)` | `[2,9,4]` | Thành công | 3 |
+| 4 | `push(2)` | `[2,9,4]` | Success | 3 |
 | 5 | `pop()` | `[9,4]` | `2` | 2 |
 | 6 | `pop()` | `[4]` | `9` | 1 |
 | 7 | `pop()` | `[]` | `4` | 0 |
 | 8 | `pop()` | `[]` | Underflow | 0 |
 
-Với tất cả bước thành công, ta thấy **giá trị ở đỉnh luôn là giá trị của lần `push` gần nhất chưa được `pop`**. Ở bước 8, trạng thái phải **giữ nguyên**, không được thay đổi `size` thành số âm hoặc truy cập `top.next` khi `top` là `null`.
+Across all successful steps, notice that **the top value is always the value of the most recent push that has not yet been popped**. At step 8, the state must **remain unchanged**—never let `size` become negative or access `top.next` when `top` is `null`.
 
-## 9. Cài đặt Python đầy đủ
+## 9. Complete Python Implementation
 
-Trong Python, một `list` có thể dùng làm stack qua `append`/`pop` ở cuối, nhưng ví dụ này **cố ý tự cài bằng nút liên kết** để quan sát rõ bất biến `top` và `next`.
+In Python, a `list` can serve as a stack via `append`/`pop` at the end, but this example **deliberately implements it with linked nodes** so you can observe the `top` and `next` invariants directly.
 
 ```python
 class _Node:
@@ -259,7 +259,7 @@ class LinkedStack:
         self._size = 0
 
     def push(self, value):
-        # Chuẩn bị nút mới trỏ đến top cũ, rồi cập nhật top.
+        # Prepare a new node pointing to the old top, then update top.
         self._top = _Node(value, self._top)
         self._size += 1
 
@@ -270,7 +270,7 @@ class LinkedStack:
         old_top = self._top
         result = old_top.value
         self._top = old_top.next
-        old_top.next = None  # Không để nút đã tháo trỏ tới phần còn lại.
+        old_top.next = None  # Keep detached node from pointing into the rest.
         self._size -= 1
         return result
 
@@ -286,7 +286,7 @@ class LinkedStack:
         return self._size
 
     def to_list_top_first(self):
-        # Hàm quan sát, đi qua các nút: O(n).
+        # Inspection helper, traverses nodes: O(n).
         result = []
         cursor = self._top
         while cursor is not None:
@@ -295,7 +295,7 @@ class LinkedStack:
         return result
 
     def clear(self):
-        # Gỡ từng nút bằng vòng lặp; O(n), không đệ quy.
+        # Detach nodes iteratively; O(n), non-recursive.
         while self._top is not None:
             self.pop()
 
@@ -305,7 +305,7 @@ stack.push("A")
 stack.push("B")
 stack.push("C")
 print(stack.to_list_top_first())  # ['C', 'B', 'A']
-print(stack.peek())               # C, stack vẫn có 3 phần tử.
+print(stack.peek())               # C, stack still has 3 elements.
 print(stack.pop())                # C
 print(stack.pop())                # B
 print(len(stack))                 # 1
@@ -318,21 +318,21 @@ except IndexError as exc:
     print(exc)                    # pop from empty stack
 ```
 
-### Điều gì xảy ra với bộ nhớ trong Python?
+### What Happens to Memory in Python?
 
-Mỗi lần `push` tạo một đối tượng `_Node`. Mỗi lần `pop` đặt `_top` về nút tiếp theo; nếu không có tham chiếu nào khác giữ nút cũ, bộ nhớ của nó có thể được runtime thu hồi theo cơ chế quản lý bộ nhớ.
+Each `push` creates a `_Node` object. Each `pop` sets `_top` to the next node; if no other references hold the old node, its memory can be reclaimed by the runtime's memory management mechanism.
 
-Việc đặt `old_top.next = None` làm nút đã tách không còn giữ phần stack phía dưới thông qua liên kết `next`. Trong mã này, nút là thành phần **nội bộ**, không được trả cho mã bên ngoài. Giá trị `result` có thể vẫn là một đối tượng được tham chiếu ở nơi khác — **xóa nút không đồng nghĩa xóa dữ liệu mà những nơi khác vẫn sử dụng**.
+Setting `old_top.next = None` prevents the detached node from keeping the lower part of the stack alive through its `next` link. In this code, nodes are **internal** components not returned to external callers. The `result` value may still be an object referenced elsewhere—**removing a node does not mean deleting data that other parts of the program still use**.
 
-`clear()` trong ví dụ lần lượt `pop` cho đến khi rỗng, nên mất `O(n)` thời gian với `n` nút. Dùng vòng lặp thay vì hủy đệ quy qua chuỗi `next` cũng giúp trình bày rõ quá trình dọn dẹp khi stack rất dài.
+`clear()` in the example pops elements one by one until empty, taking `O(n)` time for `n` nodes. Using a loop rather than recursive destruction down the `next` chain also illustrates safe cleanup when the stack is very long.
 
-## 10. Cài đặt C: cấp phát và giải phóng từng nút
+## 10. C Implementation: Allocating and Freeing Each Node
 
-Trong C, trách nhiệm quản lý vùng nhớ phải được chỉ rõ. Ví dụ dưới đây có API:
+In C, memory ownership responsibilities must be explicit. The example below provides this API:
 
-- `stack_push` trả `true` khi cấp phát và thêm thành công, `false` khi cấp phát thất bại.
-- `stack_pop` và `stack_peek` trả `false` nếu rỗng hoặc con trỏ kết quả không hợp lệ.
-- `stack_clear` giải phóng **từng nút** và trả stack về trạng thái rỗng.
+- `stack_push` returns `true` when allocation and insertion succeed, `false` when allocation fails.
+- `stack_pop` and `stack_peek` return `false` if empty or if the output pointer is invalid.
+- `stack_clear` frees **every node** and returns the stack to an empty state.
 
 ```c
 #include <stdbool.h>
@@ -360,14 +360,14 @@ bool stack_is_empty(const LinkedStack *stack) {
 }
 
 bool stack_push(LinkedStack *stack, int value) {
-    // Nếu size đã đạt SIZE_MAX, không được làm tràn size.
+    // If size has reached SIZE_MAX, do not overflow size.
     if (stack->size == (size_t)-1) {
         return false;
     }
 
     Node *node = malloc(sizeof *node);
     if (node == NULL) {
-        return false;                 // Stack chưa thay đổi.
+        return false;                 // Stack is unchanged.
     }
 
     node->value = value;
@@ -392,7 +392,7 @@ bool stack_pop(LinkedStack *stack, int *out_value) {
 
     Node *old_top = stack->top;
     *out_value = old_top->value;
-    stack->top = old_top->next;       // Lưu đường đi trước khi free.
+    stack->top = old_top->next;       // Save next path before free.
     --stack->size;
     free(old_top);
     return true;
@@ -424,108 +424,108 @@ int main(void) {
     }
     printf("\n");
 
-    stack_clear(&stack);              // An toàn khi stack đã rỗng.
+    stack_clear(&stack);              // Safe when stack is already empty.
     return 0;
 }
 ```
 
-### Các bảo đảm và tiền điều kiện trong C
+### Guarantees and Preconditions in C
 
-Ví dụ giả định các con trỏ `stack` truyền vào hàm là **hợp lệ, trỏ tới một cấu trúc đã khởi tạo và không bị truy cập đồng thời mà thiếu đồng bộ**. `stack_push` cố ý cấp phát nút **trước khi cập nhật `top`**: nếu `malloc` thất bại, không làm hỏng stack hiện tại.
+The example assumes that `stack` pointers passed to functions are **valid, point to an initialized struct, and are not accessed concurrently without synchronization**. `stack_push` intentionally allocates the node **before updating `top`**: if `malloc` fails, it does not corrupt the existing stack.
 
-`stack_pop` đọc giá trị và `next` trước khi `free` nút. Nó trả `bool` riêng vì một giá trị `int` bất kỳ — kể cả `0` hay `-1` — đều có thể là dữ liệu hợp lệ, không nên dùng một giá trị số để báo stack rỗng.
+`stack_pop` reads the value and `next` before calling `free` on the node. It returns a separate `bool` because any `int` value—including `0` or `-1`—could be valid data, so no numeric value should be overloaded to signal an empty stack.
 
-`stack_clear` duyệt `n` nút và giải phóng từng nút, nên mất **`O(n)` thời gian** với giả định mỗi lần `free` nút có chi phí hằng số trong mô hình. Với cấu trúc chứa con trỏ đến dữ liệu được cấp phát động riêng, còn phải quy định **stack có sở hữu dữ liệu đích hay chỉ sở hữu nút chứa con trỏ** để tránh rò rỉ hoặc giải phóng nhầm.
+`stack_clear` traverses `n` nodes and frees each one, taking **`O(n)` time** assuming each node `free` takes constant time in the model. If the struct stores pointers to separately heap-allocated data, you must also specify **whether the stack owns the target data or only the nodes holding the pointers** to prevent leaks or accidental frees.
 
-## 11. Lập luận tính đúng đắn bằng bất biến
+## 11. Proving Correctness with Invariants
 
-Có thể chứng minh bằng **quy nạp theo số thao tác** rằng stack liên kết trả kết quả đúng LIFO.
+We can prove by **induction on the number of operations** that a linked stack returns results in valid LIFO order.
 
-### Trạng thái ban đầu
+### Initial State
 
-Stack rỗng có `top = null`, `size = 0`. Chuỗi nút là rỗng; bất biến `top`, độ dài và không có chu trình đều đúng.
+An empty stack has `top = null`, `size = 0`. The node chain is empty; the `top`, length, and acyclic invariants all hold.
 
-### Sau một phép push(x) thành công
+### After a Successful push(x)
 
-Giả sử trước thao tác các nút từ đỉnh xuống là `[a, b, c, …]`, đúng thứ tự phần tử từ mới đến cũ. Tạo nút `x` và đặt `x.next` đến `top` cũ, nên chuỗi mới là:
+Suppose before the operation the nodes from top down are `[a, b, c, …]`, ordered from newest to oldest. Creating node `x` and setting `x.next` to the old `top` yields the new chain:
 
 \[
 [x,a,b,c,\ldots].
 \]
 
-Nút mới đứng đầu, không làm thay đổi liên kết của các nút bên dưới. Nếu không tái sử dụng nút đã thuộc cấu trúc, không tạo vòng mới. `size` tăng một, nên độ dài đếm được cũng tăng một. `x` là phần tử mới nhất — đúng LIFO.
+The new node sits at the head without altering the links of nodes below it. As long as an existing node in the structure is not reused, no cycle is created. `size` increases by one, matching the new chain length. `x` is the newest element—satisfying LIFO.
 
-### Sau một phép pop() thành công
+### After a Successful pop()
 
-Với chuỗi trước thao tác là `[x,a,b,\ldots]`, giá trị trên đỉnh là `x`. Đổi `top` thành `old_top.next`, ta có chuỗi mới:
+With the pre-operation chain `[x,a,b,\ldots]`, the top value is `x`. Updating `top` to `old_top.next` produces the new chain:
 
 \[
 [a,b,\ldots].
 \]
 
-Thao tác trả `x` và giảm `size` một đơn vị, giữ nguyên thứ tự các nút còn lại. Vậy `pop` trả **đúng phần tử được thêm gần nhất trong số các phần tử còn tồn tại**.
+The operation returns `x` and decrements `size` by one while preserving the order of the remaining nodes. Thus `pop` returns **the most recently added element among those still present**.
 
-### Nếu thao tác thất bại
+### When an Operation Fails
 
-- `pop`/`peek` trên stack rỗng báo lỗi và **không thay đổi trạng thái**.
-- `push` thất bại khi cấp phát không được làm thay đổi `top` hay `size`.
+- `pop`/`peek` on an empty stack reports an error and **leaves the state unchanged**.
+- A `push` that fails during allocation must not modify `top` or `size`.
 
-Nhờ đó bất biến được duy trì qua mọi chuỗi thao tác hợp lệ. Chi phí của `push` và `pop` không phụ thuộc số nút trong chuỗi, vì chúng chỉ truy cập `top` và tối đa một liên kết `next`.
+Consequently, the invariants are preserved across every valid sequence of operations. The cost of `push` and `pop` does not depend on the number of nodes in the chain, because they only access `top` and at most one `next` link.
 
-## 12. Độ phức tạp thời gian và bộ nhớ
+## 12. Time and Space Complexity
 
-Giả sử lưu `n` phần tử, mỗi nút có kích thước cố định và thao tác cấp phát, truy cập, giải phóng một nút được tính là `O(1)`.
+Assume `n` elements are stored, each node has fixed size, and allocating, accessing, or freeing a node counts as `O(1)`.
 
-| Thao tác | Thời gian | Bộ nhớ phụ do thao tác | Lý do |
+| Operation | Time | Auxiliary space per operation | Reason |
 |---|---|---|---|
-| `push(x)` | `O(1)` | `O(1)` cho một nút mới | Nối nút mới trước `top` |
-| `pop()` | `O(1)` | `O(1)` trong quá trình tháo | Lấy `top` rồi chuyển sang `next` |
-| `peek()` | `O(1)` | `O(1)` | Đọc giá trị từ `top` |
-| `is_empty()` | `O(1)` | `O(1)` | So sánh `top` với `null` |
-| `size()` nếu lưu bộ đếm | `O(1)` | `O(1)` | Đọc metadata |
-| `size()` nếu không lưu bộ đếm | `O(n)` | `O(1)` | Phải đếm các nút |
-| Duyệt toàn bộ stack | `\Theta(n)` | `O(1)` nếu chỉ dùng biến con trỏ | Thăm từng nút |
-| Sao chép toàn bộ stack | `O(n)` nếu sao chép từng nút/giá trị `O(1)` | `O(n)` | Phải tạo `n` nút |
-| `clear()` | `O(n)` | `O(1)` nếu giải phóng lặp | Xử lý từng nút |
+| `push(x)` | `O(1)` | `O(1)` for one new node | Prepend new node before `top` |
+| `pop()` | `O(1)` | `O(1)` during removal | Read `top`, advance to `next` |
+| `peek()` | `O(1)` | `O(1)` | Read value from `top` |
+| `is_empty()` | `O(1)` | `O(1)` | Compare `top` with `null` |
+| `size()` with counter | `O(1)` | `O(1)` | Read metadata |
+| `size()` without counter | `O(n)` | `O(1)` | Must count all nodes |
+| Traverse entire stack | `\Theta(n)` | `O(1)` using only a cursor variable | Visit each node |
+| Copy entire stack | `O(n)` if copying each node/value is `O(1)` | `O(n)` | Must create `n` nodes |
+| `clear()` | `O(n)` | `O(1)` if freed iteratively | Process each node |
 
-**Dung lượng lưu trữ của stack:** `O(n)` để giữ `n` nút, mỗi nút gồm giá trị và ít nhất một liên kết. `size` và `top` chỉ cần bộ nhớ metadata `O(1)`.
+**Storage space of the stack:** `O(n)` to hold `n` nodes, each containing a value and at least one link. `size` and `top` require only `O(1)` metadata space.
 
-Chú ý rằng “`pop` bộ nhớ phụ `O(1)`” không có nghĩa stack vẫn chiếm đúng số byte như trước: một nút có thể được **giải phóng**. Ngược lại, bộ cấp phát hoặc runtime có thể giữ vùng nhớ đã được giải phóng ở cấp phát thấp để tái sử dụng, nên số byte bộ nhớ tiến trình thấy từ hệ điều hành **không nhất thiết giảm ngay**.
+Note that "`pop` uses `O(1)` auxiliary space" does not mean the stack still occupies the exact same number of bytes as before: a node can be **freed**. Conversely, an allocator or runtime may retain freed memory at a lower level for reuse, so the process byte count visible to the OS **does not necessarily drop immediately**.
 
-Với phần tử là đối tượng lớn có thao tác sao chép/hủy không hằng số, cần cộng chi phí **khởi tạo/sao chép/hủy giá trị** vào phân tích; thời gian `O(1)` ở đây nói về **số bước liên kết nút** theo mô hình đã giả định.
+For elements that are large objects with non-constant copy/destruction costs, add the cost of **initializing/copying/destroying values** to the analysis; `O(1)` here refers to **node linking steps** under the assumed model.
 
-## 13. So sánh stack liên kết với stack mảng động
+## 13. Comparing a Linked Stack with a Dynamic-Array Stack
 
-Một stack cũng có thể cài bằng **mảng động**, đặt đỉnh ở **cuối mảng** để `push` tương ứng với `append`, `pop` tương ứng với xóa phần tử cuối.
+A stack can also be implemented with a **dynamic array**, placing the top at the **end of the array** so `push` corresponds to `append` and `pop` corresponds to removing the last element.
 
-| Tiêu chí | Stack bằng danh sách liên kết đơn | Stack bằng mảng động |
+| Criterion | Singly linked list stack | Dynamic-array stack |
 |---|---|---|
-| Vị trí đỉnh | Nút đầu `top` | Phần tử cuối vùng dữ liệu |
-| `push` | `O(1)` thay liên kết; thường cấp phát một nút | `O(1)` **khấu hao** khi tăng dung lượng theo tỷ lệ; lần mở rộng có thể `O(n)` |
-| `pop` | `O(1)`, tháo nút đầu | `O(1)` cho xóa cuối trong các triển khai thông dụng; có thể phụ thuộc chính sách thu hẹp |
-| Chi phí bộ nhớ | Mỗi nút thêm ít nhất một liên kết và overhead cấp phát | Một vùng lưu trữ liên tiếp, có thể dư `capacity - size` ô |
-| Cấp phát | Thường một nút khi mỗi lần `push` | Thường mở rộng theo từng đợt |
-| Tính cục bộ cache | Các nút có thể nằm rải rác | Phần tử thường được đặt liên tiếp, thuận lợi hơn khi duyệt |
-| Địa chỉ phần tử | Các nút còn sống thường không phải di chuyển khi thêm nút khác | Reallocation có thể làm thay đổi địa chỉ phần tử |
-| Giới hạn sức chứa | Thường không có `capacity` logic cố định, nhưng bị giới hạn bởi bộ nhớ | Cũng bị giới hạn bởi bộ nhớ, kích thước và chính sách cấp phát |
+| Top position | Head node `top` | Last element of data buffer |
+| `push` | `O(1)` link update; typically allocates one node | `O(1)` **amortized** with geometric growth; expansion can be `O(n)` |
+| `pop` | `O(1)`, detach head node | `O(1)` for end removal in common implementations; may depend on shrink policy |
+| Memory overhead | Each node adds at least one link and allocation overhead | One contiguous storage region, possibly `capacity - size` spare slots |
+| Allocation | Typically one node per `push` | Typically expands in batches |
+| Cache locality | Nodes may be scattered | Elements are usually contiguous, favorable for traversal |
+| Element addresses | Live nodes normally do not move when others are pushed | Reallocation can change element addresses |
+| Capacity limits | Usually no fixed logical `capacity`, bounded by memory | Also bounded by memory, size limits, and allocation policy |
 
-**Kết luận chọn cấu trúc:** nếu chỉ cần LIFO với giá trị nhỏ và hiệu năng thực tế tốt, stack dựa trên mảng động thường hấp dẫn do ít nút cấp phát riêng và tính cục bộ bộ nhớ. Nếu cần thêm/xóa đầu bằng cách nối nút, muốn tránh dời các nút hiện có, hoặc dữ liệu đã tồn tại sẵn dưới dạng các nút liên kết, stack liên kết đáng cân nhắc.
+**Choosing a structure:** if you only need LIFO with small values and strong practical performance, a dynamic-array stack is often attractive due to fewer individual allocations and better memory locality. If you need head insertion/deletion by linking nodes, want to avoid moving existing nodes, or already have data in linked-node form, a linked stack is worth considering.
 
-Không nên suy ra **stack liên kết luôn nhanh hơn** chỉ vì `push` có worst-case `O(1)` về số bước liên kết. Chi phí cấp phát một nút, phân mảnh, truy cập con trỏ và hiệu năng cache có thể khiến nó chậm hơn mảng động trong nhiều trường hợp thực tế.
+Do not conclude that **a linked stack is always faster** simply because `push` has `O(1)` worst-case link steps. Per-node allocation cost, fragmentation, pointer dereferencing, and cache misses can make it slower than a dynamic array in many real workloads.
 
-### So với queue và heap
+### Compared to Queue and Heap
 
-Stack liên kết đơn **thêm và xóa cùng một đầu**, phù hợp LIFO. Queue FIFO cần **đưa vào một đầu và lấy ra ở đầu còn lại**; nếu cài bằng danh sách đơn thường giữ cả `head` và `tail` để `enqueue/dequeue` `O(1)`. Priority queue bằng heap chọn theo **độ ưu tiên**, không phải theo thời điểm vào. Hãy chọn ADT theo **bất biến thứ tự xử lý**, rồi mới chọn biểu diễn dữ liệu phù hợp.
+A singly linked stack **inserts and removes at the same end**, fitting LIFO. A FIFO queue needs to **enqueue at one end and dequeue at the other**; when implemented with a singly linked list, it usually maintains both `head` and `tail` so `enqueue/dequeue` are `O(1)`. A priority queue via a heap selects by **priority**, not insertion time. Choose the ADT based on the **processing order invariant**, then pick an appropriate data representation.
 
-## 14. Ứng dụng 1: kiểm tra dấu ngoặc đúng thứ tự
+## 14. Application 1: Checking Properly Nested Brackets
 
-Một trường hợp ứng dụng LIFO là kiểm tra dấu ngoặc mở/đóng trong biểu thức. Khi gặp dấu mở, đưa vào stack; khi gặp dấu đóng, lấy **dấu mở gần nhất chưa được ghép** để đối chiếu. Đây là đúng tính chất LIFO.
+One LIFO application is validating opening/closing brackets in an expression. When encountering an opening bracket, push it onto the stack; when encountering a closing bracket, pop the **most recent unmatched opening bracket** and compare. This is exactly LIFO.
 
 ```python
 def balanced_brackets(text):
     openings = "([{"
     matching_open = {")": "(", "]": "[", "}": "{"}
-    stack = LinkedStack()  # Dùng lớp ở mục 9.
+    stack = LinkedStack()  # Using the class from section 9.
 
     for ch in text:
         if ch in openings:
@@ -535,7 +535,7 @@ def balanced_brackets(text):
                 return False
             if stack.pop() != matching_open[ch]:
                 return False
-        # Các ký tự khác không tham gia kiểm tra dấu ngoặc.
+        # Other characters do not participate in bracket matching.
 
     return stack.is_empty()
 
@@ -546,15 +546,15 @@ print(balanced_brackets("(()"))            # False
 print(balanced_brackets("())"))            # False
 ```
 
-Với chuỗi `n` ký tự, mỗi ký tự được đọc một lần và mỗi dấu ngoặc được `push` hoặc `pop` nhiều nhất một lần; thời gian **`O(n)`** theo mô hình thao tác stack `O(1)`, bộ nhớ phụ **`O(n)`** ở trường hợp tất cả ký tự là dấu mở.
+For an `n`-character string, each character is read once and each bracket is pushed or popped at most once; time is **`O(n)`** under the `O(1)` stack operation model, and auxiliary space is **`O(n)`** in the case where all characters are opening brackets.
 
-**Giới hạn ví dụ:** đoạn mã chỉ kiểm tra thứ tự ba loại dấu ngoặc và **bỏ qua các ký tự khác**. Nếu đầu vào là một ngôn ngữ lập trình có chuỗi ký tự, chú thích và escape, việc phân tích cú pháp thật phải phân biệt dấu ngoặc **nằm trong literal/comment** với dấu ngoặc thực sự tạo cấu trúc.
+**Example limitation:** this snippet checks only the ordering of three bracket pairs and **ignores other characters**. If the input is a programming language containing string literals, comments, and escapes, a real parser must distinguish brackets **inside literals/comments** from brackets that actually form syntax structure.
 
-## 15. Ứng dụng 2: duyệt DFS trên đồ thị không đệ quy
+## 15. Application 2: Non-Recursive Graph DFS
 
-**DFS (Depth-First Search)** có thể dùng stack tường minh để duyệt đồ thị theo hướng ưu tiên một nhánh rồi quay lui. Khi thay lời gọi đệ quy bằng stack, ta chủ động quản lý những đỉnh còn chờ xử lý.
+**DFS (Depth-First Search)** can use an explicit stack to traverse a graph by exploring one branch deeply before backtracking. Replacing recursive calls with a stack lets you explicitly manage pending vertices.
 
-Ví dụ dùng danh sách kề `graph`, trong đó mỗi đỉnh là một khóa có thể băm:
+Example using an adjacency list `graph`, where each vertex is a hashable key:
 
 ```python
 def iterative_dfs(graph, start):
@@ -569,7 +569,7 @@ def iterative_dfs(graph, start):
 
         for neighbor in graph.get(vertex, []):
             if neighbor not in seen:
-                seen.add(neighbor)  # Đánh dấu khi push: tránh push lặp.
+                seen.add(neighbor)  # Mark on push: avoid duplicate pushes.
                 stack.push(neighbor)
 
     return order
@@ -585,77 +585,77 @@ graph = {
 print(iterative_dfs(graph, "A"))  # ['A', 'C', 'D', 'B']
 ```
 
-Ở ví dụ, thứ tự duyệt các đỉnh kề **có ảnh hưởng** đến thứ tự DFS vì đỉnh được `push` sau sẽ được `pop` trước. Việc đánh dấu vào `seen` **khi `push`** giúp mỗi đỉnh được thêm nhiều nhất một lần; với danh sách kề, thao tác duyệt các cạnh và đỉnh có tổng thời gian **`O(V+E)`** đối với đồ thị được duyệt, giả định thao tác tập băm có chi phí kỳ vọng `O(1)`. Bộ nhớ cho `seen` và stack tường minh là **`O(V)`** ngoài dữ liệu đồ thị.
+In this example, the order in which neighbors are iterated **affects** the DFS order because a vertex pushed later is popped earlier. Marking vertices in `seen` **when pushing** ensures each vertex is pushed at most once; with adjacency lists, traversing edges and vertices takes **`O(V+E)`** total time for the explored subgraph, assuming hash-set operations cost `O(1)` expected. Space for `seen` and the explicit stack is **`O(V)`** beyond the graph itself.
 
-**Phân biệt hai mục tiêu:** DFS tường minh này trả **thứ tự các đỉnh được thăm**, không phải cây DFS với đầy đủ thời điểm vào/ra hay phân loại cạnh như một số thuật toán đồ thị chuyên sâu. Nếu cần mô phỏng chính xác hành vi vào/ra của DFS đệ quy, stack có thể phải lưu **khung trạng thái** gồm đỉnh và vị trí duyệt hàng xóm, chứ không chỉ lưu đỉnh.
+**Distinguishing two goals:** this explicit DFS returns the **visitation order of vertices**, not a full DFS tree with entry/exit timestamps or edge classifications needed by some advanced graph algorithms. If you need to mirror the exact entry/exit behavior of recursive DFS, the stack may have to store **state frames** containing both the vertex and its neighbor-iteration position, not just the vertex itself.
 
-## 16. Những lỗi thường gặp khi cài stack liên kết
+## 16. Common Mistakes When Implementing a Linked Stack
 
-| Lỗi | Triệu chứng | Cách sửa |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Gán `top = node` rồi `node.next = top` | Nút mới tự trỏ tới mình, mất chuỗi cũ | Gán `node.next = top` trước, rồi đổi `top` |
-| `pop` truy cập `top.next` khi rỗng | Truy cập `null` hoặc exception | Kiểm tra underflow trước |
-| Giải phóng `top` trước khi đọc `next` | Use-after-free | Lưu nút/`next` trước khi giải phóng |
-| Quên cập nhật `size` | Metadata không khớp số nút | Tăng sau `push` thành công, giảm sau `pop` thành công |
-| `push` cập nhật `top` trước khi biết cấp phát thành công | Stack có thể hỏng khi hết bộ nhớ | Chuẩn bị nút trước khi nối |
-| Không giải phóng nút khi xóa trong C | Memory leak | `free` mỗi nút đúng một lần |
-| Dùng `None` hoặc `-1` làm dấu underflow duy nhất | Nhầm lẫn với dữ liệu thật | Dùng ngoại lệ hoặc trạng thái thành công riêng |
-| Dùng nút cuối làm đỉnh của danh sách đơn không có `prev` | `pop` có thể phải duyệt `O(n)` | Dùng nút đầu làm đỉnh |
-| Dùng tên `stack` để suy luận luôn nằm trên call stack | Nhầm ADT với vùng nhớ lời gọi hàm | Phân biệt ngăn xếp dữ liệu và call stack của runtime |
-| Hai luồng cùng sửa `top` không đồng bộ | Mất nút, cập nhật sai hoặc lỗi vòng đời | Dùng khóa hoặc stack đồng thời được thiết kế riêng |
+| Setting `top = node` then `node.next = top` | New node points to itself, old chain lost | Set `node.next = top` first, then update `top` |
+| `pop` accesses `top.next` when empty | Null dereference or exception | Check for underflow first |
+| Freeing `top` before reading `next` | Use-after-free | Save node/`next` before freeing |
+| Forgetting to update `size` | Metadata disagrees with node count | Increment after successful `push`, decrement after successful `pop` |
+| `push` updates `top` before knowing allocation succeeded | Stack can be corrupted on OOM | Prepare node before linking |
+| Not freeing nodes on removal in C | Memory leak | `free` each node exactly once |
+| Using `None` or `-1` as the sole underflow signal | Confused with valid data | Use exceptions or a separate success status |
+| Using the tail as top of a singly linked list without `prev` | `pop` may require an `O(n)` traversal | Use the head node as the top |
+| Assuming the name `stack` means it lives on the call stack | Confuses ADT with function call frames | Distinguish data stacks from the runtime call stack |
+| Two threads mutating `top` without synchronization | Lost nodes, wrong updates, or lifetime bugs | Use locks or a dedicated concurrent stack |
 
-### Stack liên kết không tự động an toàn khi chạy đa luồng
+### A Linked Stack Is Not Automatically Thread-Safe
 
-`push` và `pop` có một vài phép gán con trỏ, nhưng **không phải vì vậy mà chúng nguyên tử (atomic)**. Nếu hai luồng cùng đọc và ghi `top` không được đồng bộ, một cập nhật có thể ghi đè cập nhật khác, gây mất dữ liệu. Trong thiết kế stack lock-free, việc cập nhật `top` thường sử dụng thao tác nguyên tử thích hợp và còn phải xử lý vấn đề **ABA**, thu hồi nút an toàn (ví dụ hazard pointers hoặc epoch-based reclamation). Đây là bài toán khác với cài đặt stack đơn luồng cơ bản.
+`push` and `pop` consist of only a few pointer assignments, yet **that does not make them atomic**. If two threads read and write `top` without synchronization, one update can overwrite another, losing data. In lock-free stack design, updating `top` typically uses appropriate atomic operations and must also handle the **ABA** problem and safe node reclamation (such as hazard pointers or epoch-based reclamation). That is a separate problem from a basic single-threaded stack implementation.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Mô phỏng trạng thái.** Stack ban đầu rỗng. Thực hiện `push(1)`, `push(3)`, `push(5)`, `pop()`, `push(8)`, `peek()`, `pop()`. Hai lần `pop` và một lần `peek` trả về gì? Stack cuối cùng chứa gì từ đỉnh xuống?
+**Exercise 1 — State Trace.** A stack starts empty. Execute `push(1)`, `push(3)`, `push(5)`, `pop()`, `push(8)`, `peek()`, `pop()`. What do the two `pop` calls and one `peek` call return? What does the stack contain from top to bottom at the end?
 
-**Gợi ý:** `pop` đầu trả `5`; `peek` trả `8`; `pop` cuối trả `8`. Stack còn `[3, 1]` từ đỉnh xuống.
+**Hint:** First `pop` returns `5`; `peek` returns `8`; last `pop` returns `8`. Stack holds `[3, 1]` from top to bottom.
 
-**Bài 2 — Kiểm tra bất biến.** Stack liên kết đơn có `top → N3 → N2 → N1 → null`, `size = 3`. Sau `pop()`, hãy mô tả `top`, `size` và liên kết của nút đã tháo.
+**Exercise 2 — Invariant Check.** A singly linked stack has `top → N3 → N2 → N1 → null`, `size = 3`. After `pop()`, describe `top`, `size`, and the link of the detached node.
 
-**Gợi ý:** `top = N2`, `size = 2`. Nút `N3` được tách; nếu còn giữ nó trong mô hình quản lý, có thể đặt `N3.next = null` trước khi giải phóng.
+**Hint:** `top = N2`, `size = 2`. Node `N3` is detached; if managed explicitly, you can set `N3.next = null` before freeing it.
 
-**Bài 3 — Phát hiện lỗi.** Vì sao đoạn mã `stack.top = node; node.next = stack.top;` không đúng cho `push`?
+**Exercise 3 — Bug Spotting.** Why is the snippet `stack.top = node; node.next = stack.top;` wrong for `push`?
 
-**Gợi ý:** Sau phép gán đầu tiên, `stack.top` đã là `node`, nên `node.next` sẽ trỏ chính `node`. Chuỗi cũ bị mất khỏi `top`; bất biến không có chu trình bị phá vỡ.
+**Hint:** After the first assignment, `stack.top` is already `node`, so `node.next` points to `node` itself. The old chain is lost from `top`, and the acyclic invariant is broken.
 
-**Bài 4 — Thời gian xử lý.** Cần thực hiện `n` lần `push` rồi `n` lần `pop` trên stack danh sách liên kết. Tổng số bước liên kết và chi phí bộ nhớ lớn nhất là bao nhiêu, với giả định mỗi nút có kích thước cố định?
+**Exercise 4 — Processing Time.** You need to execute `n` `push` operations followed by `n` `pop` operations on a linked-list stack. What are the total link steps and peak memory cost, assuming fixed-size nodes?
 
-**Gợi ý:** Tổng thời gian `O(n)` trong mô hình mỗi thao tác `O(1)`; số nút lớn nhất là `n` nên bộ nhớ đỉnh `O(n)`.
+**Hint:** Total time `O(n)` under the `O(1)`-per-operation model; peak node count is `n`, so peak memory is `O(n)`.
 
-**Bài 5 — Lựa chọn cấu trúc.** Vì sao stack bằng danh sách liên kết đơn không cần `tail`, trong khi queue cài bằng danh sách đơn thường lưu cả `head` và `tail`?
+**Exercise 5 — Structure Selection.** Why does a singly linked stack not need `tail`, whereas a singly linked queue usually stores both `head` and `tail`?
 
-**Gợi ý:** Stack chỉ thêm/xóa ở đầu nên chỉ cần `top`. Queue thêm ở cuối và xóa ở đầu để đáp ứng FIFO; giữ `tail` cho thêm cuối `O(1)`.
+**Hint:** A stack only inserts and removes at the head, so `top` suffices. A queue enqueues at the tail and dequeues at the head for FIFO; keeping `tail` makes enqueue `O(1)`.
 
-**Bài 6 — An toàn bộ nhớ.** Trong C, vì sao phải đọc `old_top->next` trước khi gọi `free(old_top)`? Khi nào nên phân biệt giải phóng nút và giải phóng dữ liệu mà nút trỏ tới?
+**Exercise 6 — Memory Safety.** In C, why must you read `old_top->next` before calling `free(old_top)`? When should you distinguish freeing a node from freeing the data it points to?
 
-**Gợi ý:** Sau `free` không được truy cập `old_top`. Nếu `value` là con trỏ đến bộ nhớ được quản lý riêng, phải có hợp đồng rõ ai sở hữu dữ liệu đích; không tự `free` nếu stack chỉ mượn tham chiếu.
+**Hint:** After `free`, `old_top` must not be accessed. If `value` is a pointer to separately managed memory, there must be a clear ownership contract for the target data; do not `free` it if the stack only borrows a reference.
 
-**Bài 7 — Bài toán ứng dụng.** Với chuỗi dấu ngoặc `"([]{})"`, giải thích ngắn gọn những thao tác stack khi gặp dấu đóng `']'` và `'}'`. Nếu chuỗi là `"([)]"`, thuật toán phát hiện sai ở đâu?
+**Exercise 7 — Application.** Given the bracket string `"([]{})"`, briefly explain the stack operations when encountering `']'` and `'}'`. For `"([)]"`, where does the algorithm detect the error?
 
-**Gợi ý:** Với chuỗi hợp lệ, `']'` cần gặp `'['` đang ở đỉnh và `'}'` cần gặp `'{'`. Với `"([)]"`, khi gặp `')'` thì đỉnh đang là `'['`, không khớp `'('` nên trả sai.
+**Hint:** For the valid string, `']'` must see `'['` at the top and `'}'` must see `'{'`. For `"([)]"`, upon seeing `')'`, the top is `'['`, which does not match `'('`, so it returns false.
 
-## 18. Checklist khi triển khai
+## 18. Implementation Checklist
 
-Trước khi dùng stack liên kết trong một hệ thống thật, hãy tự kiểm tra:
+Before using a linked stack in a real system, check:
 
-1. **Ngữ nghĩa LIFO** đã được thể hiện bằng các phép `push`, `pop`, `peek` chưa?
-2. **`top` trỏ đầu danh sách** để cả thêm và xóa đều không phải tìm nút trước?
-3. **Bất biến rỗng và `size`** được giữ đúng sau mọi thao tác?
-4. **Nút mới được chuẩn bị trước khi đổi `top`**, đặc biệt khi cấp phát có thể thất bại?
-5. **`pop` xử lý underflow** và không truy cập nút sau khi giải phóng?
-6. **Quyền sở hữu dữ liệu** khác với quyền sở hữu nút đã được quy định rõ chưa?
-7. **Chi phí cấp phát/giải phóng, bộ nhớ mỗi nút và cache locality** đã được cân nhắc khi so sánh với mảng động?
-8. **Truy cập đồng thời** có bị cấm, khóa lại hoặc xử lý bởi cấu trúc thread-safe thích hợp chưa?
-9. **Các trường hợp biên** — rỗng, một phần tử, nhiều phần tử, lỗi cấp phát, `clear` lặp lại — đã được kiểm tra?
+1. Are **LIFO semantics** properly expressed by `push`, `pop`, and `peek`?
+2. Does **`top` point to the head of the list** so neither insertion nor removal has to find the preceding node?
+3. Are the **empty and `size` invariants** preserved after every operation?
+4. Is **a new node prepared before updating `top`**, especially when allocation can fail?
+5. Does **`pop` handle underflow** and avoid accessing nodes after freeing?
+6. Is **data ownership** clearly separated from node ownership?
+7. Have **allocation/deallocation overhead, per-node memory, and cache locality** been weighed against a dynamic array?
+8. Is **concurrent access** either disallowed, locked, or handled by a suitable thread-safe structure?
+9. Have **boundary cases**—empty, one element, many elements, allocation failure, repeated `clear`—been tested?
 
-## 19. Tổng kết
+## 19. Summary
 
-**Stack bằng danh sách liên kết đơn** là một cách cài đặt LIFO gọn: mỗi nút chứa `value` và `next`, còn stack giữ tham chiếu **`top`** đến nút đầu. `push` nối nút mới lên trước `top`; `pop` tháo nút hiện tại rồi chuyển `top` tới `next`. Khi đã có `top` hợp lệ, **hai thao tác chỉ cập nhật số lượng liên kết không đổi**, thường được phân tích là **`O(1)` mỗi lần**.
+**A singly linked list stack** is a clean LIFO implementation: each node stores `value` and `next`, while the stack holds a **`top`** reference to the head node. `push` prepends a new node before `top`; `pop` detaches the current node and advances `top` to `next`. Given a valid `top`, **both operations update a constant number of links**, typically analyzed as **`O(1)` per operation**.
 
-Đánh đổi của biểu diễn liên kết là **con trỏ và cấp phát riêng trên mỗi nút**, tính cục bộ bộ nhớ thường kém hơn vùng lưu trữ liên tiếp, cùng trách nhiệm giữ vòng đời nút an toàn. Stack dựa trên mảng động có `push` **khấu hao `O(1)`** và có thể tận dụng cache tốt; stack liên kết tránh phải dời toàn bộ các nút khi tăng quy mô. Việc chọn biểu diễn nên dựa trên **bất biến LIFO, mẫu thao tác, chi phí bộ nhớ, độ trễ và ngôn ngữ sử dụng**, thay vì chỉ nhìn một ký hiệu Big-O.
+The trade-offs of a linked representation are **per-node pointers and allocations**, generally poorer memory locality than contiguous storage, and node-lifetime management responsibilities. A dynamic-array stack has **amortized `O(1)`** `push` and often leverages cache well; a linked stack avoids relocating all elements during growth. Choosing between them should rest on **LIFO invariants, access patterns, memory cost, latency, and the implementation language**, rather than a single Big-O symbol.
 
-Nắm vững cách liên kết `top` cũng mở đường cho nhiều thuật toán thực tế: **kiểm tra dấu ngoặc, phân tích biểu thức, hoàn tác thao tác và duyệt sâu đồ thị**. Điểm quan trọng nhất không chỉ là viết được `push/pop`, mà còn **giữ đúng thứ tự LIFO, bất biến liên kết, trách nhiệm giải phóng và hợp đồng lỗi** qua mọi trường hợp.
+Mastering `top` link manipulation also opens the door to many practical algorithms: **bracket checking, expression parsing, undo history, and depth-first graph traversal**. What matters most is not merely writing `push/pop`, but **preserving LIFO order, link invariants, deallocation responsibilities, and error contracts** across every case.

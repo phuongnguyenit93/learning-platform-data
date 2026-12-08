@@ -1,37 +1,37 @@
-# Thin JAR và cách cung cấp thư viện bên ngoài
+# Thin JARs and How to Supply External Libraries
 
-Một tệp JAR Java có thể chứa các lớp và tài nguyên của chính ứng dụng mà không chứa toàn bộ thư viện mà ứng dụng sử dụng. Kiểu đóng gói này thường được gọi là **Thin JAR** (JAR mỏng). Khi chạy, JVM cần tìm được cả JAR ứng dụng lẫn các thư viện phụ thuộc ở bên ngoài.
+A Java JAR file can contain only the classes and resources of the application itself without containing all the libraries the application uses. This packaging style is commonly called a **Thin JAR**. At runtime, the JVM needs to find both the application JAR and its external dependency libraries.
 
-Thin JAR giúp artifact gọn, tránh sao chép lại nội dung của nhiều thư viện và phù hợp với cách phân phối thư viện qua Maven repository. Tuy nhiên, nếu tạo một ứng dụng có thể chạy độc lập, bạn phải cung cấp dependency cùng với JAR và cấu hình classpath hoặc manifest để JVM nạp chúng.
+A Thin JAR keeps the artifact compact, avoids duplicating the contents of many libraries, and fits how libraries are distributed via Maven repositories. However, if you are producing a runnable application, you must supply dependencies alongside the JAR and configure the classpath or manifest so the JVM loads them.
 
-Ví dụ cấu trúc phân phối:
+Example distribution structure:
 
 ```text
 my-app/
 ├── bin/
-│   └── my-app                 # Script khởi chạy
+│   └── my-app                 # Launch script
 ├── lib/
-│   ├── my-app-1.0.0.jar       # Thin JAR của ứng dụng
-│   ├── http-client.jar        # Thư viện bên ngoài
+│   ├── my-app-1.0.0.jar       # Application Thin JAR
+│   ├── http-client.jar        # External libraries
 │   └── json-core.jar
 └── conf/
     └── application.yml
 ```
 
-Ở đây, `my-app-1.0.0.jar` chứa lớp và tài nguyên của ứng dụng. Các JAR phụ thuộc nằm riêng trong `lib/`. Script khởi chạy sẽ đưa chúng vào classpath khi gọi JVM, hoặc JAR ứng dụng có thể khai báo các thư viện tương đối trong thuộc tính `Class-Path` của manifest.
+Here, `my-app-1.0.0.jar` contains the application's classes and resources. Dependency JARs sit separately in `lib/`. The launch script adds them to the classpath when invoking the JVM, or the application JAR can declare relative library paths in its manifest `Class-Path` attribute.
 
-## 1. Thin JAR là gì?
+## 1. What Is a Thin JAR?
 
-JAR (Java Archive) là định dạng archive dựa trên ZIP. Một JAR có thể chứa:
+JAR (Java Archive) is a ZIP-based archive format. A JAR can contain:
 
-- Các tệp `.class` đã biên dịch.
-- Tài nguyên như properties, YAML, XML, ảnh hoặc template.
-- Metadata trong `META-INF/`, chẳng hạn `MANIFEST.MF`.
-- Các tệp bổ sung được cấu hình trong quá trình đóng gói.
+- Compiled `.class` files.
+- Resources such as properties, YAML, XML, images, or templates.
+- Metadata in `META-INF/`, such as `MANIFEST.MF`.
+- Additional files configured during packaging.
 
-Với Thin JAR, nội dung chính thường là output của ứng dụng hoặc thư viện. Các dependency bên ngoài không được giải nén và chép vào cùng archive. Chúng được phân phối riêng và cần có mặt trong runtime classpath.
+With a Thin JAR, the main contents are normally the application's or library's own outputs. External dependencies are not unpacked and copied into the same archive. They are distributed separately and must be present on the runtime classpath.
 
-Ví dụ:
+Example:
 
 ```text
 my-app-1.0.0.jar
@@ -47,85 +47,85 @@ lib/
 └── logging-api-2.0.jar
 ```
 
-`Main.class` có thể tham chiếu đến các lớp nằm trong `http-client`, `json-core` hoặc `logging-api`. Nếu JVM chỉ nạp `my-app-1.0.0.jar`, các lớp bên ngoài sẽ không được tìm thấy và ứng dụng có thể dừng với `NoClassDefFoundError` hoặc `ClassNotFoundException`.
+`Main.class` may reference classes located in `http-client`, `json-core`, or `logging-api`. If the JVM loads only `my-app-1.0.0.jar`, those external classes will not be found and the application may stop with `NoClassDefFoundError` or `ClassNotFoundException`.
 
-### Thin JAR và Fat/Uber JAR
+### Thin JAR vs. Fat/Uber JAR
 
-| Đặc điểm | Thin JAR | Fat/Uber JAR |
+| Characteristic | Thin JAR | Fat/Uber JAR |
 |---|---|---|
-| Lớp của ứng dụng | Có trong JAR | Có trong JAR |
-| Dependency bên ngoài | Nằm ở các JAR riêng | Thường được gom vào cùng archive hoặc được nạp qua cơ chế đóng gói đặc biệt |
-| Cách chạy | Cần classpath hoặc manifest trỏ đến dependency | Thường có thể chạy bằng `java -jar` nếu đã cấu hình entry point/loader |
-| Kích thước JAR ứng dụng | Thường nhỏ hơn | Thường lớn hơn |
-| Cập nhật dependency | Có thể thay thư viện riêng trong gói phân phối nếu tương thích | Thường phải tạo lại artifact ứng dụng |
-| Rủi ro | Thiếu JAR hoặc classpath sai | Xung đột tài nguyên, service descriptor hoặc lớp trùng khi gom archive |
+| Application classes | Inside the JAR | Inside the JAR |
+| External dependencies | Reside in separate JARs | Usually merged into the same archive or loaded via a special packaging mechanism |
+| How to run | Needs classpath or manifest pointing to dependencies | Can usually run with `java -jar` if entry point/loader is configured |
+| Application JAR size | Typically smaller | Typically larger |
+| Updating dependencies | Individual library can be swapped in the bundle if compatible | Usually requires rebuilding the application artifact |
+| Risks | Missing JAR or misconfigured classpath | Resource, service descriptor, or duplicate class conflicts when merging archives |
 
-Thin JAR không có nghĩa ứng dụng không có dependency. Nó chỉ có nghĩa dependency không được nhúng vào chính JAR ứng dụng. Người phát hành vẫn phải cung cấp chúng qua repository, thư mục `lib/`, container hoặc môi trường chạy.
+A Thin JAR does not mean the application has no dependencies. It only means dependencies are not embedded inside the application JAR itself. The publisher must still provide them via a repository, a `lib/` directory, a container, or the runtime environment.
 
-## 2. JVM tìm lớp từ đâu?
+## 2. Where Does the JVM Look for Classes?
 
-JVM sử dụng classpath để tìm lớp và tài nguyên. Một mục classpath có thể là:
+The JVM uses the classpath to locate classes and resources. A classpath entry can be:
 
-- Thư mục chứa cây package và tệp `.class`.
-- Một tệp JAR.
-- Một wildcard đại diện cho các JAR trực tiếp trong thư mục, khi cú pháp classpath hỗ trợ.
+- A directory containing a package tree and `.class` files.
+- A JAR file.
+- A wildcard representing direct JARs in a directory, where classpath syntax supports it.
 
-Ví dụ, nếu ứng dụng có lớp chính `com.example.app.Main` và các dependency nằm trong `lib/`, có thể chạy bằng classpath.
+For example, if the application has main class `com.example.app.Main` and dependencies sit in `lib/`, it can be run using the classpath.
 
-Trên Windows:
+On Windows:
 
 ```powershell
 java -cp "lib/my-app-1.0.0.jar;lib/*" com.example.app.Main
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```shell
 java -cp "lib/my-app-1.0.0.jar:lib/*" com.example.app.Main
 ```
 
-Dấu phân cách giữa các mục classpath khác nhau theo hệ điều hành:
+The separator between classpath entries differs by operating system:
 
-- Windows dùng dấu chấm phẩy `;`.
-- Linux và macOS dùng dấu hai chấm `:`.
+- Windows uses a semicolon `;`.
+- Linux and macOS use a colon `:`.
 
-Wildcard `lib/*` đưa các tệp JAR trực tiếp trong thư mục `lib` vào classpath. Nó không tìm JAR đệ quy trong mọi thư mục con. Đặt cả JAR ứng dụng và dependency vào cùng classpath giúp JVM tìm được các lớp cần thiết.
+The `lib/*` wildcard puts JAR files directly inside `lib` onto the classpath. It does not search recursively through subdirectories. Putting both the application JAR and dependencies onto the same classpath lets the JVM locate all needed classes.
 
-### Vì sao cần dấu ngoặc kép?
+### Why Are Quotes Needed?
 
-Class path có thể chứa khoảng trắng hoặc ký tự đặc biệt. Dấu ngoặc kép giúp shell truyền toàn bộ chuỗi classpath thành một đối số cho `java`:
+A classpath can contain spaces or special characters. Quotes make the shell pass the entire classpath string as a single argument to `java`:
 
 ```powershell
 java -cp "C:\Program Files\my-app\lib\*" com.example.app.Main
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```shell
 java -cp "/opt/my app/lib/*" com.example.app.Main
 ```
 
-Dấu ngoặc kép là cú pháp của shell, không phải một phần của đường dẫn. Khi viết script, hãy trích dẫn biến chứa classpath để tránh tách đối số ngoài ý muốn.
+Quotes are shell syntax, not part of the path itself. When writing scripts, quote variables holding the classpath to avoid unintended argument splitting.
 
-### `-cp` và `-jar` khác nhau
+### `-cp` and `-jar` Are Different
 
-Chạy lớp chính bằng classpath:
+Running a main class via the classpath:
 
 ```shell
 java -cp "app.jar:lib/*" com.example.app.Main
 ```
 
-Chạy một JAR:
+Running a JAR:
 
 ```shell
 java -jar app.jar
 ```
 
-Khi dùng `-jar`, JVM lấy lớp chính từ manifest và sử dụng `Class-Path` trong manifest nếu có. Các tùy chọn classpath khác như `-cp` không được dùng để bổ sung classpath cho chế độ `-jar`. Vì vậy, không nên chạy `java -jar app.jar -cp lib/*` với kỳ vọng `-cp` sẽ thêm dependency. Nếu muốn dùng `-jar`, hãy khai báo `Class-Path` phù hợp trong manifest hoặc dùng một cơ chế khởi chạy khác.
+When `-jar` is used, the JVM reads the main class from the manifest and uses `Class-Path` in the manifest if present. Other classpath options such as `-cp` are not used to supplement the classpath in `-jar` mode. Therefore, do not run `java -jar app.jar -cp lib/*` expecting `-cp` to add dependencies. If you want to use `-jar`, declare an appropriate `Class-Path` in the manifest or use a different launch mechanism.
 
-## 3. Dùng manifest `Class-Path` cho Thin JAR
+## 3. Using Manifest `Class-Path` for Thin JARs
 
-Manifest của JAR nằm tại `META-INF/MANIFEST.MF`. Một manifest có thể khai báo lớp chính và classpath tương đối:
+A JAR's manifest resides at `META-INF/MANIFEST.MF`. A manifest can declare the main class and a relative classpath:
 
 ```text
 Manifest-Version: 1.0
@@ -133,19 +133,19 @@ Main-Class: com.example.app.Main
 Class-Path: lib/http-client-4.2.jar lib/json-core-3.1.jar
 ```
 
-Khi chạy:
+When running:
 
 ```shell
 java -jar my-app-1.0.0.jar
 ```
 
-JVM đọc `Main-Class` để biết lớp có phương thức `main` cần khởi chạy. Các mục trong `Class-Path` được dùng để tìm thêm lớp và tài nguyên.
+the JVM reads `Main-Class` to find the class with `main` to launch. Entries in `Class-Path` are used to locate additional classes and resources.
 
-### Đường dẫn trong manifest được tính từ đâu?
+### Where Are Paths in the Manifest Resolved From?
 
-Các mục trong thuộc tính `Class-Path` của manifest là URL tương đối hoặc tuyệt đối theo quy tắc manifest/JAR. Với đường dẫn tương đối, mốc là vị trí của JAR chứa manifest, không phải thư mục làm việc hiện tại của Terminal.
+Entries in the manifest `Class-Path` attribute are relative or absolute URLs according to manifest/JAR rules. For relative paths, the base is the location of the JAR containing the manifest, not the terminal's current working directory.
 
-Ví dụ:
+Example:
 
 ```text
 dist/
@@ -155,29 +155,29 @@ dist/
     └── json-core.jar
 ```
 
-Manifest trong `my-app.jar` có thể ghi:
+The manifest in `my-app.jar` can specify:
 
 ```text
 Class-Path: lib/http-client.jar lib/json-core.jar
 ```
 
-Khi JVM mở `dist/my-app.jar`, nó tìm các dependency tương ứng trong `dist/lib/`. Nếu chuyển riêng JAR sang thư mục khác mà không chuyển `lib/` theo cùng cấu trúc, ứng dụng sẽ không tìm thấy dependency.
+When the JVM opens `dist/my-app.jar`, it looks for the corresponding dependencies in `dist/lib/`. If you move the JAR alone to another folder without moving `lib/` in the same layout, the application will not find its dependencies.
 
-### Các quy tắc cần nhớ
+### Rules to Remember
 
-- Các mục classpath trong manifest được phân tách bằng khoảng trắng.
-- Mỗi mục nên là URL hợp lệ; đường dẫn có ký tự đặc biệt hoặc khoảng trắng phải được mã hóa theo quy tắc URL.
-- Đường dẫn tương đối được giải quyết từ vị trí JAR chứa manifest.
-- JAR phụ thuộc cũng có thể có manifest riêng, nhưng nên tránh dựa vào chuỗi manifest lồng nhau khó theo dõi.
-- Manifest có giới hạn định dạng dòng; công cụ `jar` và plugin đóng gói thường tự xử lý việc xuống dòng tiếp nối khi ghi thuộc tính dài.
+- Classpath entries in the manifest are separated by spaces.
+- Each entry should be a valid URL; paths with special characters or spaces must be URL-encoded accordingly.
+- Relative paths resolve from the location of the JAR containing the manifest.
+- Dependency JARs can also have their own manifests, though you should avoid relying on hard-to-trace nested manifest chains.
+- Manifests have line formatting limits; the `jar` tool and packaging plugins usually handle continuation line wrapping automatically when writing long attributes.
 
-Không nên viết một dòng `Class-Path` rất dài bằng tay nếu có hàng chục dependency. Hãy để build tool tạo manifest từ danh sách dependency đã phân giải.
+Do not write a very long `Class-Path` line by hand when there are dozens of dependencies. Let the build tool generate the manifest from the resolved dependency list.
 
-## 4. Tạo Thin JAR bằng Gradle
+## 4. Creating a Thin JAR with Gradle
 
-Gradle Java plugin tạo JAR từ output của source set `main`. Dependency được khai báo trong `implementation`, `api` hoặc `runtimeOnly` không tự động được đóng gói bên trong JAR thông thường.
+The Gradle Java plugin creates a JAR from the `main` source set's outputs. Dependencies declared in `implementation`, `api`, or `runtimeOnly` are not automatically packaged inside the regular JAR.
 
-Ví dụ `build.gradle`:
+Example `build.gradle`:
 
 ```groovy
 plugins {
@@ -201,32 +201,32 @@ tasks.jar {
 }
 ```
 
-Sau khi chạy task `jar`, artifact thường nằm tại:
+After running the `jar` task, the artifact typically resides at:
 
 ```text
 build/libs/<project-name>-1.0.0.jar
 ```
 
-JAR chứa các lớp và tài nguyên của project. Các dependency được Gradle phân giải riêng trong `runtimeClasspath`, không được tự động chép vào JAR tiêu chuẩn.
+The JAR contains the project's classes and resources. Dependencies resolved separately by Gradle in `runtimeClasspath` are not automatically copied into the standard JAR.
 
-### Chỉ khai báo `Main-Class` chưa đủ để chạy Thin JAR
+### Declaring `Main-Class` Alone Is Not Enough to Run a Thin JAR
 
-Manifest trên có entry point nhưng chưa có `Class-Path`. Nếu `Main` tham chiếu đến `http-client` hoặc `json-core`, lệnh:
+The manifest above has an entry point but lacks `Class-Path`. If `Main` references `http-client` or `json-core`, running:
 
 ```shell
 java -jar build/libs/my-app-1.0.0.jar
 ```
 
-có thể thất bại vì JVM không tìm thấy các dependency. Bạn cần cung cấp chúng bằng một trong các cách:
+may fail because the JVM cannot find the dependencies. You must supply them in one of these ways:
 
-- Tạo manifest `Class-Path` trỏ đến thư mục chứa dependency.
-- Chạy lớp chính bằng `-cp` và đưa cả JAR ứng dụng lẫn dependency vào classpath.
-- Tạo một distribution gồm JAR ứng dụng, thư viện và script khởi chạy.
-- Dùng plugin đóng gói ứng dụng hoặc tạo executable/fat JAR nếu yêu cầu triển khai phù hợp.
+- Generate a manifest `Class-Path` pointing to the dependency directory.
+- Run the main class with `-cp` and put both the application JAR and dependencies on the classpath.
+- Create a distribution containing the application JAR, libraries, and launch scripts.
+- Use an application packaging plugin or create an executable/fat JAR if deployment requirements fit.
 
-## 5. Tạo manifest classpath từ dependency của Gradle
+## 5. Generating a Manifest Classpath from Gradle Dependencies
 
-Với một ứng dụng nhỏ, có thể tạo manifest `Class-Path` từ các file trong `runtimeClasspath`. Ví dụ sau giả định JAR ứng dụng và thư mục `lib/` được phân phối cùng nhau:
+For a small application, you can generate manifest `Class-Path` from files in `runtimeClasspath`. The following example assumes the application JAR and `lib/` directory are distributed together:
 
 ```groovy
 plugins {
@@ -248,11 +248,11 @@ tasks.jar {
 }
 ```
 
-Đoạn cấu hình minh họa cách lấy các dependency runtime đã phân giải và tạo danh sách tên tương đối. Nó giả định các JAR đó sẽ được copy vào thư mục `lib/` bên cạnh JAR ứng dụng. Chỉ tạo manifest mà không phân phối các file dependency tương ứng thì ứng dụng vẫn không chạy được.
+This configuration snippet illustrates taking resolved runtime dependencies and building a list of relative filenames. It assumes those JARs will be copied into `lib/` next to the application JAR. Generating only the manifest without distributing the matching dependency files will still prevent the application from running.
 
-### Sao chép dependency vào thư mục phân phối
+### Copying Dependencies into a Distribution Directory
 
-Có thể tạo task copy dependency runtime:
+You can create a task to copy runtime dependencies:
 
 ```groovy
 tasks.register('copyRuntimeLibs', Copy) {
@@ -267,15 +267,15 @@ tasks.register('stageThinDistribution', Copy) {
 }
 ```
 
-Ví dụ trên tạo cấu trúc `build/dist/<app>.jar` và `build/dist/lib/<dependency>.jar`, khớp với manifest `Class-Path` có tiền tố `lib/`. Đây là ví dụ tối giản; với dự án nhiều loại artifact hoặc cần xử lý trùng tên, hãy cấu hình tên file và output của từng task một cách tường minh.
+This example creates `build/dist/<app>.jar` and `build/dist/lib/<dependency>.jar`, matching a manifest `Class-Path` with the `lib/` prefix. This is a minimal example; for projects with multiple artifact types or potential filename collisions, configure filenames and task outputs explicitly.
 
-Một cách dễ bảo trì hơn cho ứng dụng là dùng Gradle Application plugin, vì plugin này cung cấp tác vụ tạo distribution gồm script khởi chạy, JAR ứng dụng và runtime dependencies.
+A more maintainable approach for applications is using the Gradle Application plugin, because it provides tasks to build a distribution with launch scripts, the application JAR, and runtime dependencies.
 
-## 6. Dùng Gradle Application plugin để phân phối Thin JAR
+## 6. Using the Gradle Application Plugin to Distribute a Thin JAR
 
-Application plugin là lựa chọn phù hợp khi cần đóng gói ứng dụng Java có thể chạy cùng các thư viện riêng. Plugin sử dụng application main class và runtime classpath để tạo thư mục phân phối.
+The Application plugin is a good fit when you need to package a runnable Java application with separate libraries. The plugin uses the application main class and runtime classpath to generate a distribution directory.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -295,19 +295,19 @@ application {
 }
 ```
 
-Tạo distribution:
+Create the distribution:
 
 ```shell
 ./gradlew installDist
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat installDist
 ```
 
-Output mặc định thường có dạng:
+The default output typically looks like:
 
 ```text
 build/install/<application-name>/
@@ -320,24 +320,24 @@ build/install/<application-name>/
     └── json-core-3.1.0.jar
 ```
 
-Script trong `bin/` được tạo để thiết lập classpath và khởi chạy lớp chính. Thư viện nằm riêng trong `lib/`, nên đây là một dạng phân phối Thin JAR. Người dùng có thể chạy script mà không phải tự ghép classpath bằng tay.
+The scripts in `bin/` are generated to configure the classpath and launch the main class. Libraries sit separately in `lib/`, making this a Thin JAR distribution. Users can run the script without constructing the classpath manually.
 
-### Tạo gói ZIP hoặc TAR
+### Creating a ZIP or TAR Bundle
 
-Application plugin còn cung cấp các task archive distribution, thường gồm:
+The Application plugin also provides distribution archive tasks, typically:
 
 ```shell
 ./gradlew distZip
 ./gradlew distTar
 ```
 
-Các archive thường nằm trong `build/distributions/`. Người dùng giải nén gói rồi chạy script trong thư mục `bin/`.
+The archives usually sit in `build/distributions/`. Users extract the bundle and run the script inside `bin/`.
 
-Distribution là một đơn vị triển khai hoàn chỉnh hơn JAR đơn lẻ: nó mang theo JAR ứng dụng, các dependency runtime và script khởi chạy. Nếu cần thêm file cấu hình hoặc tài nguyên ngoài JAR, có thể mở rộng nội dung distribution theo cấu hình plugin.
+A distribution is a more complete deployment unit than a bare JAR: it carries the application JAR, runtime dependencies, and launch scripts. If configuration files or external resources are needed outside the JAR, you can extend distribution contents in the plugin configuration.
 
-## 7. Tạo Thin JAR và manifest classpath bằng Maven
+## 7. Creating a Thin JAR and Manifest Classpath with Maven
 
-Với Maven, Maven JAR Plugin tạo JAR ứng dụng. Để thêm `Main-Class` và `Class-Path` vào manifest, có thể cấu hình plugin như sau:
+In Maven, the Maven JAR Plugin creates the application JAR. To add `Main-Class` and `Class-Path` to the manifest, configure the plugin as follows:
 
 ```xml
 <build>
@@ -360,13 +360,13 @@ Với Maven, Maven JAR Plugin tạo JAR ứng dụng. Để thêm `Main-Class` v
 </build>
 ```
 
-`mainClass` đặt entry point trong manifest. `addClasspath` yêu cầu plugin thêm các dependency được phân giải vào thuộc tính `Class-Path`. `classpathPrefix` thêm tiền tố `lib/` cho mỗi mục classpath.
+`mainClass` sets the entry point in the manifest. `addClasspath` tells the plugin to add resolved dependencies to the `Class-Path` attribute. `classpathPrefix` prepends `lib/` to each classpath entry.
 
-Để JAR chạy được, dependency runtime cần được đặt trong thư mục `lib/` bên cạnh JAR ứng dụng. Maven JAR Plugin ghi danh sách đường dẫn; nó không tự copy toàn bộ dependency vào thư mục phân phối chỉ vì `addClasspath` được bật.
+For the JAR to run, runtime dependencies must be placed in a `lib/` directory alongside the application JAR. The Maven JAR Plugin writes the list of paths; it does not automatically copy all dependencies into the distribution directory just because `addClasspath` is enabled.
 
-### Copy dependency runtime bằng Maven Dependency Plugin
+### Copying Runtime Dependencies with Maven Dependency Plugin
 
-Cấu hình plugin để copy dependency:
+Configure the plugin to copy dependencies:
 
 ```xml
 <plugin>
@@ -389,15 +389,15 @@ Cấu hình plugin để copy dependency:
 </plugin>
 ```
 
-Goal `copy-dependencies` copy dependency đã phân giải vào `target/lib`. `includeScope` giới hạn tập dependency được copy theo scope; lựa chọn `runtime` bao gồm dependency cần cho runtime và các dependency compile phù hợp theo quy tắc scope của Maven. Nếu ứng dụng cần một tập dependency khác, hãy điều chỉnh scope và xác nhận nội dung thư mục.
+The `copy-dependencies` goal copies resolved dependencies into `target/lib`. `includeScope` restricts the copied set by scope; choosing `runtime` includes dependencies needed at runtime and relevant compile dependencies per Maven scope rules. If the application needs a different dependency set, adjust the scope and inspect the directory contents.
 
-Sau khi chạy:
+After running:
 
 ```shell
 mvn package
 ```
 
-Bạn thường có:
+you typically have:
 
 ```text
 target/
@@ -407,19 +407,19 @@ target/
     └── json-core-3.1.0.jar
 ```
 
-Vì manifest dùng `classpathPrefix` là `lib/`, các đường dẫn tương đối sẽ trỏ đến `target/lib/` khi JAR nằm trong `target/`. Có thể chạy:
+Because the manifest uses `classpathPrefix` `lib/`, relative paths point to `target/lib/` when the JAR sits in `target/`. You can run:
 
 ```shell
 java -jar target/my-app-1.0.0.jar
 ```
 
-Hãy xác nhận manifest và thư mục dependency được phân phối cùng nhau. Nếu copy JAR sang một thư mục khác mà bỏ lại `lib/`, classpath trong manifest sẽ không còn trỏ đúng vị trí.
+Verify that the manifest and dependency directory are distributed together. If you copy the JAR into another directory and leave `lib/` behind, the classpath in the manifest will no longer point to the right locations.
 
-## 8. Phân phối Maven bằng Assembly Plugin
+## 8. Maven Distribution with the Assembly Plugin
 
-Nếu muốn tạo một gói ZIP chứa JAR, dependency và script/config bổ sung, Maven Assembly Plugin có thể đóng gói distribution. Một cách thường dùng là tạo assembly descriptor riêng.
+If you want to build a ZIP bundle containing the JAR, dependencies, and extra scripts/configuration, the Maven Assembly Plugin can package the distribution. A common approach is creating a separate assembly descriptor.
 
-Ví dụ `src/assembly/distribution.xml`:
+Example `src/assembly/distribution.xml`:
 
 ```xml
 <assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
@@ -450,9 +450,9 @@ Ví dụ `src/assembly/distribution.xml`:
 </assembly>
 ```
 
-Descriptor trên đặt project artifact và dependency runtime trong `lib/`, đồng thời copy script từ `src/main/assembly/bin`. Tên, đường dẫn và quyền file cần điều chỉnh cho dự án và hệ điều hành mục tiêu.
+This descriptor places the project artifact and runtime dependencies in `lib/` while copying scripts from `src/main/assembly/bin`. Adjust names, paths, and file permissions for your project and target OS.
 
-Kích hoạt plugin trong `pom.xml`:
+Enable the plugin in `pom.xml`:
 
 ```xml
 <plugin>
@@ -476,23 +476,23 @@ Kích hoạt plugin trong `pom.xml`:
 </plugin>
 ```
 
-Chạy:
+Run:
 
 ```shell
 mvn package
 ```
 
-Archive ZIP thường được tạo trong `target/`. Khi giải nén, người dùng nhận được một thư mục ứng dụng có JAR và các dependency riêng. Script khởi chạy cần được viết để sử dụng classpath tương ứng.
+The ZIP archive is typically placed in `target/`. When extracted, users receive an application directory with the JAR and separate dependencies. The launch script should be written to use the corresponding classpath.
 
-Assembly descriptor có nhiều tùy chọn hơn ví dụ trên, bao gồm cách đặt base directory, file permissions, dependency scope, module và các file bổ sung. Hãy xem tài liệu plugin đúng phiên bản khi xây dựng gói triển khai thực tế.
+Assembly descriptors support many more options than shown above, including base directory naming, file permissions, dependency scopes, modules, and extra files. Consult the documentation for your exact plugin version when building real deployment bundles.
 
-## 9. Viết script khởi chạy cho Thin JAR
+## 9. Writing Launch Scripts for a Thin JAR
 
-Một distribution thường đi kèm script để người dùng không phải tự nhập classpath. Script cần xác định thư mục cài đặt dựa trên vị trí của chính script, sau đó ghép JAR ứng dụng và các dependency.
+A distribution typically includes scripts so users do not have to type the classpath manually. The script should determine the installation directory from the script's own location, then assemble the application JAR and dependencies.
 
-### Script trên Linux/macOS
+### Script on Linux/macOS
 
-Ví dụ `bin/my-app`:
+Example `bin/my-app`:
 
 ```sh
 #!/bin/sh
@@ -505,17 +505,17 @@ LIB_DIR="$APP_HOME/lib"
 exec java -cp "$APP_JAR:$LIB_DIR/*" com.example.app.Main "$@"
 ```
 
-Script tính `APP_HOME` từ vị trí file script, vì vậy người dùng có thể gọi nó từ thư mục làm việc bất kỳ. `exec` thay tiến trình shell bằng JVM. `"$@"` chuyển nguyên vẹn các đối số mà người dùng truyền vào ứng dụng.
+The script computes `APP_HOME` from the script file's location, so users can invoke it from any working directory. `exec` replaces the shell process with the JVM. `"$@"` passes user-supplied arguments intact to the application.
 
-Đặt quyền thực thi cho script trong gói phân phối hoặc khi cài đặt:
+Set execute permissions on the script in the distribution bundle or upon installation:
 
 ```shell
 chmod +x bin/my-app
 ```
 
-### Script trên Windows
+### Script on Windows
 
-Ví dụ `bin/my-app.bat`:
+Example `bin/my-app.bat`:
 
 ```bat
 @echo off
@@ -526,61 +526,61 @@ set "LIB_DIR=%APP_HOME%\lib"
 java -cp "%APP_JAR%;%LIB_DIR%\*" com.example.app.Main %*
 ```
 
-`%~dp0` là thư mục chứa script batch. `%*` chuyển các đối số dòng lệnh cho ứng dụng. Dấu phân cách classpath trên Windows là `;`.
+`%~dp0` is the directory containing the batch script. `%*` passes command-line arguments to the application. The classpath separator on Windows is `;`.
 
-Các script thực tế nên kiểm tra Java có trong `PATH` không, hiển thị thông báo rõ ràng khi thiếu runtime và cho phép cấu hình JVM options. Nếu cần hỗ trợ đường dẫn có ký tự đặc biệt hoặc đối số phức tạp, hãy kiểm tra kỹ cách shell/batch truyền tham số.
+Production scripts should check whether Java is on `PATH`, show a clear error message if the runtime is missing, and allow configuring JVM options. If paths with special characters or complex arguments must be supported, thoroughly test how the shell/batch file forwards arguments.
 
-## 10. Chọn đúng tập dependency cần phân phối
+## 10. Selecting the Right Dependency Set to Distribute
 
-Không phải mọi dependency trong build đều cần đưa vào thư mục runtime. Build tool phân biệt dependency theo configuration hoặc scope.
+Not every dependency in the build belongs in the runtime directory. Build tools distinguish dependencies by configuration or scope.
 
 ### Gradle
 
-Với Java plugin:
+With the Java plugin:
 
-| Configuration khai báo | Vai trò khái quát | Có trong runtime classpath chính? |
+| Declared Configuration | General Role | Included on Main Runtime Classpath? |
 |---|---|---|
-| `implementation` | Dependency dùng trong implementation của ứng dụng. | Có. |
-| `runtimeOnly` | Chỉ cần khi chạy. | Có. |
-| `compileOnly` | Cần để biên dịch nhưng runtime được cung cấp bởi môi trường hoặc cơ chế khác. | Không theo mặc định. |
-| `testImplementation` | Dependency dành cho mã kiểm thử. | Không trong runtime chính. |
-| `testRuntimeOnly` | Dependency chỉ cần khi chạy test. | Không trong runtime chính. |
+| `implementation` | Dependency used in the application's implementation. | Yes. |
+| `runtimeOnly` | Needed only at runtime. | Yes. |
+| `compileOnly` | Needed to compile, but runtime is provided by the environment or another mechanism. | No by default. |
+| `testImplementation` | Dependency for test code. | Not in main runtime. |
+| `testRuntimeOnly` | Dependency needed only when running tests. | Not in main runtime. |
 
-Vì vậy, khi copy dependency cho Thin JAR, `runtimeClasspath` thường là điểm xuất phát phù hợp. Nếu ứng dụng dựa vào một thư viện được môi trường cung cấp, chẳng hạn API của container, không nên copy nó như thư viện runtime thông thường nếu hợp đồng triển khai yêu cầu container cung cấp.
+Therefore, when copying dependencies for a Thin JAR, `runtimeClasspath` is usually the right starting point. If the application relies on a library supplied by the environment, such as a container API, do not copy it as a normal runtime library when the deployment contract requires the container to supply it.
 
 ### Maven
 
-Các scope Maven cũng ảnh hưởng tập dependency:
+Maven scopes also affect the dependency set:
 
-- `compile`: có trong compile classpath và thường được truyền bắc cầu.
-- `runtime`: cần khi chạy nhưng không cần để biên dịch source của project hiện tại.
-- `provided`: môi trường chạy dự kiến cung cấp; thường không nên đóng gói như dependency runtime riêng.
-- `test`: chỉ phục vụ kiểm thử.
-- `system`: tham chiếu file cục bộ và khó di chuyển; không phù hợp cho distribution dùng chung.
+- `compile`: present on the compile classpath and typically propagated transitively.
+- `runtime`: needed at runtime, not needed to compile the current project's source.
+- `provided`: expected to be provided by the runtime environment; normally should not be packaged as a standalone runtime dependency.
+- `test`: for testing only.
+- `system`: references a local file and is hard to port; unsuitable for shared distributions.
 
-Với Maven Dependency Plugin, `includeScope` có thể chọn tập dependency để copy. Hãy kiểm tra kết quả thực tế trong `target/lib/` và đối chiếu với runtime requirements của ứng dụng.
+With the Maven Dependency Plugin, `includeScope` selects which dependency set to copy. Inspect the actual result in `target/lib/` and check it against the application's runtime requirements.
 
-### Dependency tùy chọn và loại trừ
+### Optional Dependencies and Exclusions
 
-Một dependency optional hoặc bị exclude có thể không được truyền bắc cầu theo cách bạn kỳ vọng. Nếu ứng dụng sử dụng trực tiếp một thư viện, hãy khai báo dependency trực tiếp để runtime distribution có thể chứa nó. Nếu thư viện cha cần một dependency optional cho một tính năng mà ứng dụng đang bật, hãy khai báo dependency đó theo cấu hình ứng dụng.
+An optional or excluded dependency may not propagate transitively the way you expect. If the application uses a library directly, declare a direct dependency so the runtime distribution includes it. If a parent library needs an optional dependency for a feature the application enables, declare that dependency in the application's configuration.
 
-Đừng dùng số lượng JAR trong `lib/` làm bằng chứng duy nhất rằng distribution đầy đủ. Hãy kiểm tra chức năng ứng dụng trên môi trường sạch, nơi không có thư viện tình cờ trong classpath của máy phát triển.
+Do not rely on the JAR count in `lib/` as the sole proof that the distribution is complete. Test application functionality in a clean environment without accidental libraries on the developer machine's classpath.
 
-## 11. Kiểm tra manifest và nội dung gói
+## 11. Checking the Manifest and Bundle Contents
 
-Sau khi tạo JAR, dùng công cụ `jar` của JDK để xem manifest:
+After creating the JAR, use the JDK's `jar` tool to inspect the manifest:
 
 ```shell
 jar --list --file build/libs/my-app-1.0.0.jar
 ```
 
-Giải nén riêng manifest hoặc đọc bằng công cụ ZIP để kiểm tra:
+Extract only the manifest or read it with a ZIP tool to verify:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Manifest có thể chứa:
+The manifest may contain:
 
 ```text
 Manifest-Version: 1.0
@@ -588,45 +588,45 @@ Main-Class: com.example.app.Main
 Class-Path: lib/http-client-4.2.jar lib/json-core-3.1.jar
 ```
 
-Kiểm tra:
+Verify:
 
-1. `Main-Class` có đúng tên đầy đủ của lớp có phương thức `main` không?
-2. Mỗi mục trong `Class-Path` có trỏ đến file thực sự tồn tại không?
-3. Các dependency có được đặt tương đối với JAR đúng như manifest không?
-4. Các JAR cần thiết có bị thiếu do scope, optional dependency hoặc exclusion không?
-5. Tài nguyên cấu hình mà ứng dụng cần có nằm trong JAR hoặc thư mục phân phối không?
+1. Does `Main-Class` have the exact fully qualified name of the class with `main`?
+2. Does every entry in `Class-Path` point to a file that actually exists?
+3. Are dependencies placed relative to the JAR exactly as specified in the manifest?
+4. Are any required JARs missing due to scope, optional dependencies, or exclusions?
+5. Are configuration resources needed by the application inside the JAR or distribution directory?
 
-Có thể kiểm tra nội dung distribution sau khi giải nén và chạy script từ một thư mục làm việc khác. Cách này xác nhận script không vô tình dựa vào thư mục hiện tại của Terminal.
+You can inspect the extracted distribution contents and run the script from a different working directory. This confirms the script does not accidentally depend on the terminal's current directory.
 
-## 12. Những lỗi thường gặp khi chạy Thin JAR
+## 12. Common Errors When Running a Thin JAR
 
-| Lỗi hoặc biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Error or Symptom | Common Cause | Resolution |
 |---|---|---|
-| `NoClassDefFoundError` | Lớp có lúc compile nhưng không có trong runtime classpath. | Xác định JAR chứa lớp và thêm vào runtime distribution/classpath. |
-| `ClassNotFoundException` | Class loader không tìm thấy tên lớp được yêu cầu. | Kiểm tra classpath, manifest `Class-Path` và vị trí JAR. |
-| `java -jar` chạy được lớp chính nhưng lỗi khi gọi thư viện | Manifest có `Main-Class` nhưng thiếu hoặc sai `Class-Path`. | Thêm dependency tương đối hoặc dùng script `-cp`. |
-| Copy JAR ứng dụng sang nơi khác thì không chạy | Thư mục `lib/` không được chuyển cùng hoặc đường dẫn manifest không còn hợp lệ. | Phân phối nguyên cấu trúc thư mục hoặc tạo lại manifest phù hợp. |
-| Chạy được trên IDE nhưng không chạy từ distribution | IDE tự cấu hình dependency classpath. | Kiểm tra runtime dependency được copy và script khởi chạy. |
-| Thiếu driver/database provider | Dependency có scope hoặc configuration không nằm trong runtime output. | Kiểm tra `runtimeClasspath` hoặc Maven scope và khai báo phù hợp. |
-| Lớp trùng hoặc version thư viện xung đột | Nhiều JAR chứa cùng class hoặc API không tương thích. | Đọc dependency tree, quản lý version và loại bỏ dependency trùng có chủ đích. |
-| Manifest classpath không tìm thấy file có khoảng trắng | Mục URL trong manifest chưa được mã hóa đúng. | Dùng build tool tạo manifest; tránh tự nối chuỗi URL thủ công. |
-| Script hoạt động chỉ khi chạy từ thư mục cài đặt | Script dựa vào working directory thay vì vị trí của script. | Tính thư mục gốc từ đường dẫn script và dùng đường dẫn tuyệt đối sau khi xác định APP_HOME. |
+| `NoClassDefFoundError` | Class existed at compile time but is absent from runtime classpath. | Identify the JAR containing the class and add it to the runtime distribution/classpath. |
+| `ClassNotFoundException` | Classloader cannot find the requested class name. | Check classpath, manifest `Class-Path`, and JAR locations. |
+| `java -jar` runs main class but fails when calling a library | Manifest has `Main-Class` but lacks or mis-specifies `Class-Path`. | Add relative dependencies or use a `-cp` script. |
+| Copying application JAR elsewhere breaks execution | `lib/` directory was not moved alongside, or manifest paths are no longer valid. | Distribute the full directory structure or regenerate an appropriate manifest. |
+| Runs in IDE but fails from distribution | IDE configures dependency classpath automatically. | Check copied runtime dependencies and launch scripts. |
+| Missing driver/database provider | Dependency has a scope or configuration excluded from runtime output. | Check `runtimeClasspath` or Maven scope and declare appropriately. |
+| Duplicate classes or conflicting library versions | Multiple JARs contain the same class or incompatible APIs. | Inspect the dependency tree, manage versions, and deliberately eliminate duplicates. |
+| Manifest classpath fails to find files with spaces | URL entry in manifest was not properly encoded. | Let the build tool generate the manifest; avoid manual URL string concatenation. |
+| Script works only when run from installation directory | Script relies on working directory instead of script location. | Derive root directory from script path and use absolute paths after resolving `APP_HOME`. |
 
-### Phân biệt lỗi compile và lỗi runtime
+### Distinguishing Compile Errors from Runtime Errors
 
-Nếu compiler báo `package ... does not exist`, vấn đề nằm ở compile classpath hoặc dependency resolution khi biên dịch. Nếu compile thành công nhưng khi chạy báo `NoClassDefFoundError`, vấn đề thường nằm ở runtime classpath hoặc dependency bị thiếu trong distribution.
+If the compiler reports `package ... does not exist`, the issue lies in the compile classpath or compile-time dependency resolution. If compilation succeeds yet runtime throws `NoClassDefFoundError`, the issue usually lies in the runtime classpath or missing dependencies in the distribution.
 
-Một dependency có thể có trong `compileClasspath` nhưng không có trong `runtimeClasspath` nếu khai báo sai scope. Vì vậy, hãy xem cả hai graph thay vì chỉ kiểm tra compile thành công.
+A dependency can exist on `compileClasspath` while missing from `runtimeClasspath` if declared with the wrong scope. Therefore, inspect both graphs instead of checking compile success alone.
 
-## 13. Thin JAR trong các tình huống phân phối khác nhau
+## 13. Thin JARs in Different Distribution Scenarios
 
-Thin JAR phù hợp với một số cách sử dụng khác nhau:
+Thin JARs suit several distinct usage models:
 
-### Thư viện được tiêu thụ qua Maven/Gradle repository
+### Libraries Consumed via a Maven/Gradle Repository
 
-Nếu JAR là thư viện dùng bởi project khác, thông thường không cần nhúng dependency vào JAR. Build tool của project tiêu thụ đọc metadata publication/POM hoặc module metadata để phân giải dependency bắc cầu.
+If the JAR is a library used by other projects, dependencies generally do not need to be embedded in the JAR. The consuming project's build tool reads publication/POM or module metadata to resolve transitive dependencies.
 
-Ví dụ dependency:
+Dependency example:
 
 ```groovy
 dependencies {
@@ -634,86 +634,86 @@ dependencies {
 }
 ```
 
-Repository cung cấp JAR của `payment-core` cùng metadata mô tả các dependency cần thiết. Gradle/Maven của project tiêu thụ tải các artifact và xây dựng classpath. Đây là mô hình thư viện tiêu chuẩn.
+The repository supplies `payment-core`'s JAR along with metadata describing needed dependencies. The consumer's Gradle/Maven downloads artifacts and builds the classpath. This is the standard library model.
 
-### Ứng dụng chạy độc lập trên máy người dùng
+### Standalone Applications on User Machines
 
-Nếu người dùng tải một gói ZIP/TAR và chạy ứng dụng, distribution nên chứa:
+If users download a ZIP/TAR package and run the application, the distribution should contain:
 
-- Thin JAR của ứng dụng.
-- Tất cả runtime dependency cần thiết.
-- Script khởi chạy hoặc hướng dẫn classpath.
-- Cấu hình mẫu và tài liệu cần thiết.
+- The application's Thin JAR.
+- All required runtime dependencies.
+- Launch scripts or classpath instructions.
+- Sample configuration and required documentation.
 
-Gradle Application plugin hoặc Maven Assembly Plugin có thể hỗ trợ tạo gói như vậy.
+The Gradle Application plugin or Maven Assembly Plugin can help create such a bundle.
 
-### Ứng dụng chạy trong container
+### Applications Running in Containers
 
-Một image container có thể chứa JAR ứng dụng và các dependency riêng trong image. Dockerfile hoặc entrypoint script thiết lập classpath khi container khởi chạy. Thin JAR vẫn có thể phù hợp nếu image chứa đầy đủ thư viện runtime và cấu trúc đường dẫn ổn định.
+A container image can hold the application JAR and separate dependencies inside the image. The Dockerfile or entrypoint script configures the classpath when the container starts. A Thin JAR still works well if the image contains all runtime libraries and a stable directory layout.
 
-Nếu dùng một framework/plugin tạo executable JAR riêng, hãy hiểu định dạng archive và cách loader tìm dependency của framework đó. Một executable JAR của framework có thể không còn là JAR chuẩn chỉ chứa application classes và manifest classpath.
+If using a framework/plugin that builds a custom executable JAR, understand that framework's archive format and how its loader locates dependencies. A framework executable JAR may no longer be a plain JAR containing only application classes and a manifest classpath.
 
-## 14. Lựa chọn giữa Thin JAR và Fat JAR
+## 14. Choosing Between a Thin JAR and a Fat JAR
 
-Không có một cách đóng gói phù hợp cho mọi ứng dụng. Hãy dựa trên cách artifact được phân phối và vận hành.
+No single packaging approach suits every application. Base the choice on how the artifact is distributed and operated.
 
-| Tiêu chí | Thin JAR + thư viện riêng | Fat/Uber JAR |
+| Criterion | Thin JAR + Separate Libraries | Fat/Uber JAR |
 |---|---|---|
-| Đơn vị phân phối | Một thư mục/gói gồm nhiều JAR | Thường một archive ứng dụng |
-| Cách cập nhật thư viện | Có thể thay JAR riêng nếu tương thích và kiểm soát version | Thường build lại artifact ứng dụng |
-| Classpath | Script hoặc manifest phải cấu hình đúng | Loader hoặc archive layout gom dependency |
-| Debug dependency | Có thể nhìn từng JAR trong thư mục `lib/` | Cần xem nội dung archive hoặc metadata của plugin |
-| Tính đơn giản khi gửi một file | Kém thuận tiện hơn | Thuận tiện hơn |
-| Xung đột tài nguyên | Các JAR riêng vẫn giữ cấu trúc, nhưng classpath order có thể quan trọng | Quá trình merge có thể cần xử lý service files, license và resource trùng |
+| Distribution unit | A directory/bundle containing multiple JARs | Usually a single application archive |
+| Updating a library | Individual JAR can be swapped if compatible and version-controlled | Usually rebuild the application artifact |
+| Classpath | Script or manifest must configure paths accurately | Loader or archive layout bundles dependencies |
+| Debugging dependencies | Each JAR is visible directly in `lib/` | Must inspect archive contents or plugin metadata |
+| Simplicity of sending a single file | Less convenient | More convenient |
+| Resource conflicts | Separate JARs preserve structure, though classpath order can matter | Merging may require handling service files, licenses, and colliding resources |
 
-Thin JAR phù hợp với thư viện, distribution có cấu trúc rõ và môi trường đã quản lý classpath. Fat JAR thuận tiện khi muốn gửi một file ứng dụng, nhưng cần plugin/loader đóng gói đúng cách. Không nên tự giải nén mọi dependency vào JAR mà bỏ qua các file service descriptor hoặc tài nguyên có cùng đường dẫn.
+Thin JARs fit libraries, clearly structured distributions, and environments that already manage classpaths. Fat JARs are convenient when sending a single application file, provided the right packaging plugin/loader is used. Never unpack all dependencies into a JAR while ignoring service descriptor files or colliding resource paths.
 
-## 15. Bảo mật và vận hành khi phân phối thư viện riêng
+## 15. Security and Operations When Distributing Separate Libraries
 
-Thư mục `lib/` là một phần của runtime supply chain. Mỗi JAR trong đó có thể chứa code được thực thi trong tiến trình ứng dụng.
+The `lib/` directory is part of the runtime supply chain. Every JAR inside it can contain code executed in the application's process.
 
-Các nguyên tắc nên áp dụng:
+Principles to follow:
 
-- Quản lý version dependency rõ ràng và ưu tiên version cụ thể cho distribution phát hành.
-- Lấy dependency từ repository được kiểm soát và xác minh nguồn gốc theo chính sách tổ chức.
-- Lưu checksum hoặc metadata truy vết cho gói phát hành khi quy trình yêu cầu.
-- Quét lỗ hổng trên dependency trực tiếp lẫn bắc cầu.
-- Không cho phép người dùng không đáng tin cậy ghi đè JAR trong thư mục `lib/` của ứng dụng đang chạy.
-- Phân phối các file cần thiết cùng một gói có version rõ ràng để tránh trộn JAR từ nhiều lần phát hành.
-- Không đưa secret, mật khẩu hoặc token vào manifest hay file cấu hình được đóng gói.
+- Manage dependency versions explicitly and prefer exact versions for release distributions.
+- Pull dependencies from controlled repositories and verify provenance per organizational policy.
+- Store checksums or traceability metadata for release bundles when required.
+- Scan both direct and transitive dependencies for vulnerabilities.
+- Do not allow untrusted users to overwrite JARs in a running application's `lib/` directory.
+- Distribute all required files together in a clearly versioned bundle to avoid mixing JARs across releases.
+- Never put secrets, passwords, or tokens in the manifest or packaged configuration files.
 
-Việc thay một JAR riêng lẻ có thể thuận tiện nhưng cũng có thể làm thay đổi hành vi của ứng dụng. Nếu thay dependency, cần xác nhận tương thích API và kiểm thử lại distribution hoàn chỉnh.
+Replacing an individual JAR can be convenient, but it can also alter application behavior. If a dependency is replaced, verify API compatibility and retest the complete distribution.
 
-## 16. Quy trình điều tra khi Thin JAR không chạy
+## 16. Investigation Workflow When a Thin JAR Fails to Run
 
-Khi ứng dụng chạy trong IDE nhưng thất bại sau khi đóng gói, hãy kiểm tra theo thứ tự:
+When an application runs in the IDE but fails after packaging, check in order:
 
-1. Xác định lớp gây lỗi từ exception đầu tiên, ví dụ `NoClassDefFoundError`.
-2. Tìm JAR chứa lớp đó trong dependency graph của `runtimeClasspath` hoặc Maven runtime tree.
-3. Xác nhận JAR có được copy vào thư mục phân phối không.
-4. Nếu chạy bằng `java -cp`, xác nhận wildcard và dấu phân cách classpath đúng hệ điều hành.
-5. Nếu chạy bằng `java -jar`, đọc manifest và xác nhận `Class-Path` trỏ đến đúng file tương đối với JAR ứng dụng.
-6. Xác nhận `Main-Class` đúng và lớp có phương thức `main` hợp lệ.
-7. Chạy script từ một thư mục làm việc khác để phát hiện giả định sai về current directory.
-8. Kiểm tra các dependency bị thiếu do `provided`, `compileOnly`, `optional` hoặc exclusion.
-9. Kiểm tra version và class trùng trong thư mục `lib/`.
-10. Tạo lại distribution từ build sạch và thử trên môi trường không có IDE hoặc classpath phụ.
+1. Identify the failing class from the first exception, such as `NoClassDefFoundError`.
+2. Locate the JAR containing that class in `runtimeClasspath` or Maven's runtime dependency tree.
+3. Confirm whether that JAR was copied into the distribution directory.
+4. If running with `java -cp`, verify wildcards and OS-specific classpath separators.
+5. If running with `java -jar`, read the manifest and confirm `Class-Path` points to exact files relative to the application JAR.
+6. Confirm `Main-Class` is correct and the class has a valid `main` method.
+7. Run the script from a different working directory to catch incorrect assumptions about the current directory.
+8. Check for missing dependencies caused by `provided`, `compileOnly`, `optional`, or exclusions.
+9. Check for duplicate versions and duplicate classes inside `lib/`.
+10. Rebuild the distribution from a clean build and test in an environment without an IDE or extra classpath.
 
-Ví dụ, nếu `NoClassDefFoundError: com/example/json/JsonReader` xuất hiện, tìm module cung cấp `JsonReader`, xem nó có trong runtime graph không, rồi kiểm tra JAR tương ứng trong `lib/`. Nếu JAR có mặt, kiểm tra classpath thực tế hoặc manifest. Nếu JAR không có mặt, kiểm tra cấu hình copy dependency và scope.
+For example, if `NoClassDefFoundError: com/example/json/JsonReader` appears, find the module providing `JsonReader`, check whether it is in the runtime graph, and check for its JAR in `lib/`. If the JAR is present, inspect the actual classpath or manifest. If the JAR is absent, check dependency copy configuration and scopes.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Thực hành trên một ứng dụng Java nhỏ có ít nhất hai dependency runtime:
+Practice on a small Java application with at least two runtime dependencies:
 
-1. Tạo ứng dụng có lớp chính `com.example.app.Main` và thêm hai thư viện bên ngoài.
-2. Tạo Thin JAR bằng Gradle Java plugin hoặc Maven JAR Plugin.
-3. Kiểm tra nội dung JAR và xác nhận các dependency bên ngoài không bị nhúng vào archive.
-4. Thử chạy chỉ với JAR ứng dụng và quan sát lỗi khi thiếu dependency.
-5. Copy runtime dependency vào thư mục `lib/` và chạy bằng `java -cp`, dùng đúng dấu phân cách của hệ điều hành.
-6. Cấu hình `Main-Class` và `Class-Path` trong manifest, sau đó chạy bằng `java -jar`.
-7. Chuyển cả JAR và thư mục `lib/` sang một vị trí khác, rồi chạy lại để xác nhận đường dẫn tương đối hoạt động.
-8. Với Gradle, thử Application plugin và chạy `installDist`, `distZip` hoặc `distTar`. Với Maven, thử Dependency Plugin và Assembly Plugin.
-9. Mở gói distribution và xác nhận tất cả runtime dependency, script và tài nguyên cần thiết đều có mặt.
-10. Chạy script từ thư mục làm việc khác và kiểm tra rằng nó vẫn xác định đúng thư mục cài đặt.
+1. Create an application with main class `com.example.app.Main` and add two external libraries.
+2. Create a Thin JAR using the Gradle Java plugin or Maven JAR Plugin.
+3. Inspect the JAR contents and confirm external dependencies are not embedded in the archive.
+4. Try running only the application JAR and observe the error when dependencies are missing.
+5. Copy runtime dependencies into a `lib/` directory and run via `java -cp`, using the correct OS separator.
+6. Configure `Main-Class` and `Class-Path` in the manifest, then run via `java -jar`.
+7. Move both the JAR and `lib/` directory to another location, then run again to confirm relative paths work.
+8. With Gradle, try the Application plugin and run `installDist`, `distZip`, or `distTar`. With Maven, try the Dependency Plugin and Assembly Plugin.
+9. Open the distribution package and confirm all required runtime dependencies, scripts, and resources are present.
+10. Run the script from another working directory and verify it still resolves the installation directory properly.
 
-Sau bài thực hành, bạn cần giải thích được Thin JAR khác Fat JAR thế nào, JVM tìm dependency từ classpath và manifest ra sao, vì sao `java -jar` không dùng tùy chọn `-cp` như chế độ chạy lớp, và cách tạo một distribution có đầy đủ thư viện bên ngoài. Đây là nền tảng để đóng gói ứng dụng Java gọn, dễ truy vết và chạy ổn định ngoài IDE.
+After completing the exercise, you should be able to explain how a Thin JAR differs from a Fat JAR, how the JVM locates dependencies from the classpath and manifest, why `java -jar` does not use `-cp` like class execution mode, and how to build a distribution with all external libraries included. This forms the basis for packaging Java applications cleanly, traceably, and reliably outside the IDE.

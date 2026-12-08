@@ -1,35 +1,35 @@
-# Khóa nóng, cache nhiều tầng và client-side caching trong Redis
+# Hot Keys, Multi-Level Caching, and Client-Side Caching in Redis
 
-Redis có độ trễ thấp, hỗ trợ String, Hash, Set, Sorted Set, Streams và nhiều cơ chế TTL, lưu bền, replication, clustering. Nhưng đặt Redis ở giữa ứng dụng và cơ sở dữ liệu **không tự bảo đảm** hệ thống chịu được lượng truy cập lớn. Nếu phần lớn request cùng đọc một key, một node Redis vẫn có thể quá tải; nếu hàng nghìn instance cùng làm mới cache khi TTL hết, database phía sau có thể bị đánh sập.
+Redis delivers low latency and supports String, Hash, Set, Sorted Set, Streams, plus TTL, persistence, replication, and clustering. Yet placing Redis between the application and database **does not automatically make a system handle heavy traffic**. If most requests hit a single key, one Redis node can still saturate; if thousands of instances refresh cache together on TTL expiry, the backing database can still collapse.
 
-Trong chương **Thiết kế bộ nhớ đệm**, bài học này tập trung vào ba kỹ thuật liên quan:
+In the **Cache Design** chapter, this lesson covers three closely connected techniques:
 
-1. **Hot key (khóa nóng):** phát hiện và giảm tải các key nhận lượng truy cập bất thường.
-2. **Multi-level cache (cache nhiều tầng):** dùng cache cục bộ gần ứng dụng trước khi truy cập Redis và nguồn dữ liệu gốc.
-3. **Client-side caching với Redis:** tận dụng cơ chế Redis hỗ trợ thông báo invalidation để cache tại client có thể được làm mới khi dữ liệu thay đổi.
+1. **Hot keys:** detecting and offloading keys that receive disproportionate traffic.
+2. **Multi-level caching:** placing fast local caches near the application ahead of Redis and the origin data source.
+3. **Client-side caching with Redis:** leveraging Redis invalidation notifications so client caches refresh when data mutates.
 
-Mục tiêu không chỉ là tăng hit rate mà còn kiểm soát **độ cũ của dữ liệu, tải của từng tầng, tính đúng đắn khi ghi và khả năng phục hồi khi Redis gặp sự cố**.
+The goal is not merely raising hit rates, but controlling **data staleness, per-tier load, write correctness, and resilience when Redis fails**.
 
-## 1. Phân biệt hot key, big key và cache stampede
+## 1. Distinguishing Hot Keys, Big Keys, and Cache Stampedes
 
-**Hot key** là key được truy cập rất thường xuyên so với các key khác. Key đó có thể chứa một String chỉ vài byte. **Big key** là key có giá trị hoặc số phần tử quá lớn, chẳng hạn Hash hàng triệu field hay Sorted Set khổng lồ. Một key có thể vừa nóng vừa lớn, nhưng hai vấn đề này có nguyên nhân và biện pháp xử lý khác nhau.
+A **hot key** is accessed far more frequently than other keys—it may hold just a few bytes as a String. A **big key** holds an oversized value or element count, like a Hash with millions of fields or a massive Sorted Set. A key can be both hot and big, yet the two issues have distinct causes and fixes.
 
-| Hiện tượng | Ví dụ | Tác động |
+| Phenomenon | Example | Impact |
 |---|---|---|
-| Hot key khi đọc | `GET catalog:product:42` nhận 30.000 request/giây | CPU, băng thông và độ trễ trên một node có thể tăng mạnh, dù mỗi lệnh có độ phức tạp thấp. |
-| Hot key khi ghi | `INCR api:counter:global` chạy liên tục | Tất cả thao tác cập nhật dồn vào cùng key; việc replica đọc thay primary không giải quyết áp lực ghi. |
-| Big key | `SMEMBERS users:active` trên Set rất lớn | Phản hồi lớn, nhiều dữ liệu qua mạng, thời gian xử lý và bộ nhớ tạm tăng. |
-| Cache stampede | Một key nổi tiếng hết TTL; 500 request cùng gọi database để tạo lại | Database bị tăng tải đột biến; các instance có thể tiếp tục đè ghi cùng một giá trị. |
-| Cache penetration | Request liên tục hỏi ID không tồn tại, cache luôn miss | Hệ thống cứ truy cập database vì không cache kết quả “không có dữ liệu”. |
-| Cache avalanche | Rất nhiều key hết TTL cùng một thời điểm hoặc Redis gặp sự cố | Lưu lượng lớn đồng thời đổ về tầng dữ liệu gốc. |
+| Read hot key | `GET catalog:product:42` receives 30,000 requests/s | CPU, bandwidth, and latency on one node spike even though each command is O(1). |
+| Write hot key | `INCR api:counter:global` runs continuously | All updates funnel into one key; read replicas do not relieve write pressure. |
+| Big key | `SMEMBERS users:active` on a huge Set | Huge replies, high network traffic, slow processing, and buffer bloat. |
+| Cache stampede | A popular key's TTL expires; 500 requests hit the DB simultaneously | Sudden DB spike; instances keep overwriting the same value. |
+| Cache penetration | Repeated queries for missing IDs always miss | Traffic hits DB continuously because absent results are uncached. |
+| Cache avalanche | Many keys expire simultaneously or Redis goes down | Massive concurrent traffic floods the origin tier. |
 
-Redis Cluster có **16.384 hash slot** và phân phối các slot giữa primary. Tuy nhiên, **một key thuộc về một slot**, nên thêm shard không tự chia các lệnh của chính key đó qua nhiều primary. Chuyển slot chứa hot key sang node ít bận có thể giảm tải tạm thời, nhưng không làm biến mất điểm nóng nếu key vẫn chiếm phần lớn lưu lượng.
+Redis Cluster splits keyspace across **16,384 hash slots** distributed among primaries. However, **one key maps to one slot**, so adding shards does not split commands for that single key across primaries. Migrating a hot key's slot to a quieter node gives temporary relief, yet cannot remove the hotspot if one key dominates cluster traffic.
 
-### 1.1. Chẩn đoán trước khi chọn giải pháp
+### 1.1. Diagnose Before Picking a Fix
 
-Đừng chỉ nhìn CPU tổng của cả cluster. Cần phân biệt node nào đang nghẽn, lệnh nào tạo tải, bao nhiêu byte được truyền và số request thất bại.
+Never look only at cluster-wide average CPU. Identify which node is bottlenecked, which commands generate load, bytes transferred, and failed requests.
 
-Một số lệnh quan sát có thể dùng trong môi trường được cấp quyền:
+Useful diagnostic commands in authorized environments:
 
 ```bash
 redis-cli INFO stats
@@ -40,33 +40,33 @@ redis-cli SLOWLOG GET 20
 redis-cli LATENCY DOCTOR
 ```
 
-- `INFO commandstats` cho số lượt và thời gian xử lý theo **loại lệnh**, không cho biết key cụ thể. `SLOWLOG` chỉ ghi nhận thời gian thực thi lệnh ở server vượt ngưỡng cấu hình; không đo đầy đủ network I/O hoặc tổng độ trễ của request.
-- `redis-cli --bigkeys` hỗ trợ tìm key lớn bằng quá trình quét. Chạy có kiểm soát trên tập dữ liệu lớn; không nhầm công cụ này với cách phát hiện key được truy cập nhiều.
-- `redis-cli --hotkeys` sử dụng thông tin tần suất truy cập của chính sách eviction **LFU**, nên chỉ hữu ích khi Redis được cấu hình với chính sách LFU thích hợp; không đổi chính sách eviction trên production chỉ để dùng công cụ này.
-- `MONITOR` cho phép quan sát lệnh đang thực thi nhưng có chi phí lớn, có thể làm lộ dữ liệu nhạy cảm và giảm hiệu năng. Tránh bật kéo dài trên production.
-- Ở tầng ứng dụng hoặc proxy, lấy mẫu số lần truy cập theo **key pattern đã chuẩn hóa** (ví dụ `catalog:product:{id}`), đo tần suất theo key và tách read/write. Không đưa nguyên session ID, token hay PII vào metric label/log vì nguy cơ lộ dữ liệu và bùng nổ cardinality.
+- `INFO commandstats` aggregates counts and time by **command type**, not individual keys. `SLOWLOG` tracks only server-side execution exceeding thresholds, excluding network I/O and full request latency.
+- `redis-cli --bigkeys` scans for large keys; run carefully on large datasets and do not confuse it with finding frequently accessed keys.
+- `redis-cli --hotkeys` relies on **LFU** eviction metadata, so it works only when Redis uses an LFU eviction policy; never switch production eviction policies just to run this flag.
+- `MONITOR` streams live commands at heavy performance cost and risks exposing sensitive values; avoid leaving it enabled in production.
+- At the application or proxy tier, sample accesses by **normalized key pattern** (e.g., `catalog:product:{id}`), tracking per-key frequency split by read/write. Never include raw session IDs, tokens, or PII in metric labels or logs to avoid data leaks and cardinality explosions.
 
-Các tín hiệu cần theo dõi gồm Redis ops/giây theo node, network ingress/egress, CPU, hit/miss, p95/p99 latency, số kết nối, độ trễ database, tốc độ tạo key và số lỗi timeout. Khi cùng một key dẫn đầu lưu lượng, hãy xác minh dữ liệu đó **thật sự cần giữ nguyên một bản sao duy nhất** hay có thể phục vụ từ các tầng đọc.
+Monitor per-node Redis ops/sec, network ingress/egress, CPU, hit/miss, p95/p99 latency, connections, DB latency, key creation rate, and timeouts. When one key dominates traffic, verify whether the data **truly requires a single shared copy** or can be served across tiered read layers.
 
-## 2. Các cách giảm tải hot key
+## 2. Ways to Offload Hot Keys
 
-Không có một kỹ thuật phù hợp với mọi hot key. Quyết định phụ thuộc vào **đọc hay ghi, kích thước value, mức chấp nhận dữ liệu cũ và giới hạn nhất quán**.
+No single technique fits all hot keys. Decisions depend on **reads vs. writes, value size, staleness tolerance, and consistency bounds**.
 
-| Cách tiếp cận | Phù hợp | Chi phí hoặc giới hạn |
+| Approach | Best Fit | Cost or Limitation |
 |---|---|---|
-| **L1 in-process cache** với TTL ngắn | Key đọc thường xuyên, ít thay đổi, có thể chịu stale vài giây | Bản sao nằm trên mỗi instance, cần giới hạn bộ nhớ và chính sách invalidation. |
-| **Request coalescing / singleflight** | Nhiều request đồng thời miss cùng key | Giảm các truy vấn trùng lặp **trong một instance**; nhiều instance vẫn có thể cùng tải từ Redis/DB. |
-| **Stale-while-revalidate** | Dữ liệu đọc chấp nhận cũ trong một khoảng ngắn | Phải đặt giới hạn stale và chạy refresh có kiểm soát. |
-| **Đọc từ replica** | Read-heavy, chấp nhận replication lag | Replication thường bất đồng bộ; dữ liệu đọc có thể cũ và áp lực trên primary không biến mất với các lệnh ghi. |
-| **Precompute/materialized view** | Dữ liệu tổng hợp đắt đỏ như bảng xếp hạng | Cần pipeline cập nhật; phải có chiến lược nếu refresh thất bại. |
-| **Tách hoặc nhân bản key đọc** | Hot key vẫn quá tải sau khi thêm cache gần ứng dụng | Phải đồng bộ nhiều bản sao; dễ làm phát sinh dữ liệu lệch và chi phí ghi. |
-| **Rate limiting, load shedding** | Truy cập bất thường, spike hoặc client không đáng tin | Cần chính sách ưu tiên request; có thể phải từ chối hoặc trả dữ liệu cũ. |
+| **Short-TTL L1 in-process cache** | Frequently read, slowly changing keys tolerating a few seconds lag | Copies live on every instance; needs memory caps and invalidation |
+| **Request coalescing / singleflight** | Concurrent misses on one key | Deduplicates **within one instance**; multiple instances can still hit Redis/DB |
+| **Stale-while-revalidate** | Reads tolerating brief staleness | Requires hard stale caps and controlled background refresh |
+| **Read from replicas** | Read-heavy workloads tolerating replication lag | Replication is usually async; reads can lag and primary write load remains |
+| **Precompute / materialized view** | Expensive aggregates like leaderboards | Needs update pipelines and refresh-failure fallbacks |
+| **Key splitting or replication** | Hot read keys still overloaded despite local caches | Requires syncing copies; risks divergence and extra write cost |
+| **Rate limiting, load shedding** | Abusive spikes or untrusted clients | Requires request prioritization; may reject or serve stale |
 
-**Ví dụ:** sản phẩm đang khuyến mại có JSON 3 KB và nhận 30.000 lượt đọc/giây. Nếu mỗi request đều `GET` từ cùng một primary, Redis có thể phải trả khoảng **90 MB/giây dữ liệu payload** (chưa tính giao thức, TLS, mạng). Cache L1 có hit rate 95% sẽ giảm số lần đọc Redis xuống khoảng **1.500 lượt/giây**, tương đương khoảng 4,5 MB/giây payload, trong điều kiện lưu lượng và phân phối request giả định như trên. Số thực tế phải đo vì hit rate có thể khác nhau giữa các instance.
+**Example:** a promotional product has a 3 KB JSON payload and gets 30,000 reads/second. If every request runs `GET` against one primary, Redis pushes ~**90 MB/s of payload** (before protocol, TLS, and network overhead). An L1 cache with a 95% hit rate cuts Redis traffic to ~**1,500 reads/s** (~4.5 MB/s payload) under that assumed load and distribution. Measure real values since hit rates vary per instance.
 
-### 2.1. Đặc biệt lưu ý hot key ghi
+### 2.1. Special Care for Write Hot Keys
 
-Không giải quyết `INCR global:views` bằng cách cho mỗi instance cập nhật một bản sao thiếu kiểm soát rồi xem đó là cùng một counter. Nếu nghiệp vụ chỉ cần thống kê gần đúng, có thể **shard counter**:
+Do not fix `INCR global:views` by letting every instance update an uncoordinated local copy and pretending it is one counter. If business rules accept approximate analytics, **shard the counter**:
 
 ```text
 views:article:42:part:00
@@ -76,99 +76,99 @@ views:article:42:part:02
 views:article:42:part:15
 ```
 
-Mỗi request chọn một phần dựa trên hash/nguồn ngẫu nhiên phù hợp, thao tác `INCR` chỉ trên phần đó; định kỳ cộng các phần để hiển thị tổng. Đổi lại, kết quả tổng không còn cập nhật tức thời, thao tác đọc phức tạp hơn và phải xử lý phần thiếu khi node lỗi. Trong Redis Cluster, các phần cần được phân tán **qua slot khác nhau**; đừng gán chung một hash tag khiến chúng cùng slot. Đối với số dư, tồn kho, thanh toán hoặc counter cần chính xác tuyệt đối, chọn nơi ghi có cam kết nhất quán phù hợp rồi mới tính phương án cache.
+Each request picks a shard via hash or randomness and increments only that shard; a periodic job sums shards for display. Trade-off: totals lag behind real time, reads get more complex, and missing shards on node failures need handling. In Redis Cluster, spread shards **across different hash slots**; never wrap them in one shared hash tag that forces them onto one slot. For balances, inventory, payments, or exact counters, pick a write store with the required consistency guarantees before designing caches.
 
-## 3. Kiến trúc cache nhiều tầng L1 – L2 – nguồn dữ liệu
+## 3. Multi-Level Architecture: L1 – L2 – Origin Data Source
 
-Mô hình thường gặp ở ứng dụng Java:
+Common layout in Java applications:
 
 ```mermaid
 flowchart TD
-    R["HTTP request"] --> A["L1: Caffeine / cache trong JVM"]
-    A -->|"Hit"| H["Trả kết quả"]
+    R["HTTP request"] --> A["L1: Caffeine / in-JVM cache"]
+    A -->|"Hit"| H["Return result"]
     A -->|"Miss"| B["L2: Redis"]
-    B -->|"Hit"| C["Ghi L1 TTL ngắn"]
+    B -->|"Hit"| C["Write short-TTL L1"]
     C --> H
-    B -->|"Miss"| D["Nguồn dữ liệu: database / dịch vụ"]
-    D --> E["Tạo dữ liệu cache, đặt TTL + jitter"]
-    E --> F["Ghi Redis L2"]
-    F --> G["Ghi L1"]
+    B -->|"Miss"| D["Origin: database / service"]
+    D --> E["Build payload, set TTL + jitter"]
+    E --> F["Write L2 Redis"]
+    F --> G["Write L1"]
     G --> H
 ```
 
-- **L1 – local cache:** bộ nhớ trong process, thường dùng Caffeine. Truy cập rất nhanh, không cần mạng; mỗi instance có tập dữ liệu và vòng đời riêng. Số instance tăng thì **tổng bộ nhớ L1** cũng tăng.
-- **L2 – Redis:** chia sẻ giữa các instance, giảm truy vấn database. Redis giữ TTL, có thể làm cache trung tâm và hỗ trợ tracking/invalidation. Khi Redis Cluster reshard hoặc failover, client phải có cấu hình kết nối và topology discovery phù hợp.
-- **Nguồn dữ liệu gốc:** database hoặc dịch vụ được phép trả dữ liệu authoritative. Redis trong mô hình cache-aside là một bản sao; dữ liệu quan trọng phải có nơi lưu và khôi phục theo yêu cầu nghiệp vụ.
+- **L1 – local cache:** in-process RAM, commonly Caffeine. Ultra-fast with zero network hop; each instance maintains its own entries and lifecycle. Scaling out instances scales **total L1 memory**.
+- **L2 – Redis:** shared across instances, offloading the database. Redis manages TTLs, acts as central cache, and supports tracking/invalidation. Across Redis Cluster resharding or failover, clients need proper topology discovery and reconnect config.
+- **Origin data source:** database or service owning authoritative truth. In cache-aside, Redis holds a disposable copy; durable data must live in and recover from the origin per business requirements.
 
-### 3.1. Đọc theo cache-aside
+### 3.1. Cache-Aside Read Path
 
-1. Kiểm tra L1 theo key và version/namespace nếu có.
-2. Nếu miss L1, đọc L2 Redis. Nếu hit, có thể ghi vào L1 với TTL ngắn hơn TTL còn lại của dữ liệu nếu cần ràng buộc tuổi dữ liệu.
-3. Nếu miss L2, đọc nguồn gốc; khi hợp lệ, ghi L2 và L1. Với dữ liệu không tồn tại, quyết định có **negative cache** hay không.
-4. Nếu Redis/database chậm hoặc lỗi, tuân theo deadline, circuit breaker và chính sách fallback; không phát retry không giới hạn.
+1. Check L1 by key and version/namespace if applicable.
+2. On L1 miss, query L2 Redis. On hit, populate L1 with a TTL bounded below the entry's remaining lifetime if enforcing age limits.
+3. On L2 miss, query the origin; if valid, populate L2 and L1. For missing records, decide whether to **negative-cache**.
+4. If Redis or the DB slows or fails, enforce deadlines, circuit breakers, and fallback policies; never retry unboundedly.
 
-Trong hệ thống có nhiều process, **cache L1 của instance A không tự biết L1 của instance B đã thay đổi**. TTL là cơ chế chặn tuổi dữ liệu đơn giản; invalidation rút ngắn khoảng stale khi update xuất hiện.
+Across multiple processes, **instance A's L1 does not automatically know when instance B's data changed**. Short TTLs bound staleness simply; invalidation shrinks that window when mutations occur.
 
-### 3.2. Hit rate và chi phí từng tầng
+### 3.2. Per-Tier Hit Rate and Traffic Math
 
-Giả sử có 50.000 request/giây, tỷ lệ hit L1 toàn hệ thống 97% và tỷ lệ hit L2 trên **những lần đã miss L1** là 95%:
+Suppose traffic is 50,000 requests/second, overall L1 hit ratio is 97%, and L2 hit ratio on **L1 misses** is 95%:
 
 ```text
-Lưu lượng vào Redis ≈ 50.000 × (1 - 0,97) = 1.500 request/giây
-Lưu lượng vào database ≈ 1.500 × (1 - 0,95) = 75 request/giây
+Traffic reaching Redis    ≈ 50,000 × (1 - 0.97) = 1,500 requests/second
+Traffic reaching database ≈  1,500 × (1 - 0.95) =    75 requests/second
 ```
 
-Đây là phép tính kỳ vọng dưới giả định mọi request cần đúng một lần lookup và không có refresh/prefetch/retry. Khi thiết kế, cộng thêm tải từ invalidation, kiểm tra sức khỏe, dữ liệu lớn, lỗi và các request cache miss đồng thời. Đo **L1 hit ratio, L2 hit ratio trên số miss L1, và database QPS** thành các metric riêng; chỉ một hit rate chung có thể che giấu việc Redis hoặc DB quá tải.
+This assumes one lookup per request with no refreshes, prefetches, or retries. When sizing, add invalidations, health checks, oversized values, error paths, and concurrent misses. Track **L1 hit ratio, L2 hit ratio on L1 misses, and database QPS** as separate metrics; a single blended hit rate can mask Redis or DB overload.
 
-## 4. TTL, invalidation và vấn đề dữ liệu cũ
+## 4. TTL, Invalidation, and Staleness Challenges
 
-Cache nhanh nhưng sai dữ liệu có thể gây lỗi nghiệp vụ. Với dữ liệu giá, trạng thái sản phẩm, phân quyền, giỏ hàng hay tồn kho, cần định nghĩa rõ **tối đa được cũ bao lâu** trước khi đặt TTL.
+Fast yet wrong cache data breaks business logic. For pricing, product status, authorization, carts, or inventory, define **maximum allowable staleness** before setting TTLs.
 
-| Chính sách | Cách hoạt động | Khi nên dùng |
+| Policy | How It Works | When to Use |
 |---|---|---|
-| TTL ngắn | L1 tự hết hạn sau một thời gian | Dữ liệu đọc nhiều, thay đổi chậm; chấp nhận stale trong thời gian TTL. |
-| TTL + jitter | Thêm thời gian ngẫu nhiên vào TTL từng key | Hạn chế hàng loạt key hết hạn cùng lúc; không đồng nhất dữ liệu cũ cho mọi nghiệp vụ. |
-| Event-driven invalidation | Khi cập nhật thành công, gửi thông báo xóa/làm mới cache | Cần phản ứng nhanh với thay đổi; thông báo có thể trễ hoặc mất nếu kênh không bền vững. |
-| Redis server-assisted tracking | Redis gửi thông báo về key có thay đổi đến client đã theo dõi | Giảm stale trong điều kiện kết nối và tracking hoạt động; cần chính sách khi mất thông báo. |
-| Versioned/immutable cache key | Version trở thành một phần key, update tạo bản mới | Hạn chế việc bản dữ liệu cũ đè lên bản mới; cần quản lý con trỏ version và vòng đời key cũ. |
-| Read-through với xác nhận version | Kiểm tra version trước khi chấp nhận dữ liệu vừa nạp | Phù hợp khi có nguồn version đáng tin và cần tránh race khi refill. |
+| Short TTL | L1 expires entries quickly | Read-heavy, slowly changing data tolerating brief TTL lag |
+| TTL + jitter | Adds randomness to each key's TTL | Prevents synchronized expirations; trades uniform staleness bounds |
+| Event-driven invalidation | Emits delete/refresh events after successful writes | Needs fast update propagation; events can lag or drop on non-durable channels |
+| Redis server-assisted tracking | Redis pushes key-change invalidations to tracked clients | Shrinks L1 staleness while tracking stays connected; needs disconnect fallback |
+| Versioned / immutable keys | Version lives in key; updates write new keys | Prevents old values overwriting new ones; needs version pointer & lifecycle cleanup |
+| Read-through with version check | Verifies version before caching fetched data | Useful when a reliable version source exists to stop refill races |
 
-### 4.1. Vì sao “ghi DB rồi DEL cache” vẫn có race?
+### 4.1. Why "Write DB Then DEL Cache" Still Races
 
-Xét hai request cùng key `catalog:product:42`:
+Consider two concurrent requests on `catalog:product:42`:
 
 ```text
-T1 Reader: cache miss, bắt đầu đọc bản cũ từ database
-T2 Writer: commit bản mới vào database
-T2 Writer: DEL catalog:product:42 ở Redis
-T1 Reader: nhận kết quả đọc cũ và SET lại bản cũ vào Redis
+T1 Reader: misses cache, begins reading old value from database
+T2 Writer: commits new value to database
+T2 Writer: DEL catalog:product:42 in Redis
+T1 Reader: receives old DB value and SETs it back into Redis
 ```
 
-Cache đã bị xóa nhưng sau đó lại bị lấp bằng dữ liệu cũ. Redis không hỏng; trình tự hai luồng hợp lệ nhưng chiến lược invalidation chưa giải quyết cạnh tranh.
+The cache was deleted yet promptly refilled with stale data. Redis worked fine; two valid threads interleaved and the invalidation strategy lacked race protection.
 
-Giải pháp thực tế có nhiều mức bảo đảm:
+Practical mitigation levels:
 
-- Với dữ liệu không quá nhạy, **TTL hữu hạn + invalidation sau commit + theo dõi stale** có thể đủ; phải chấp nhận khả năng cũ trong một khoảng thời gian.
-- Dùng **version dữ liệu** từ nguồn gốc để ngăn một lần refill với version cũ ghi đè version mới. Có thể lưu version trong value và dùng thao tác so sánh/ghi có điều kiện nguyên tử ở Redis; việc đọc nguồn version cũng phải đúng ngữ nghĩa cần bảo đảm.
-- Dùng key gắn version, ví dụ `catalog:product:42:v17`. Cơ chế công bố version hiện tại phải được đồng bộ với commit và có cách làm mới; chỉ đổi tên key không tự tạo strong consistency.
-- Với dữ liệu quan trọng, phối hợp transaction/outbox, cơ chế ghi có điều kiện hoặc nguồn dữ liệu mạnh hơn thay vì hứa hẹn cache luôn đúng ngay sau mọi cập nhật.
+- For low-sensitivity data, **finite TTL + post-commit invalidation + stale monitoring** often suffices, accepting brief staleness windows.
+- Embed an authoritative **data version** so stale refills cannot overwrite newer versions via atomic Redis conditional writes; reading the authoritative version must match consistency guarantees.
+- Use versioned keys like `catalog:product:42:v17`. Publishing the active version pointer must align with commits and refresh cleanly; renaming keys alone does not create strong consistency.
+- For critical data, pair transactions/outbox, conditional writes, or stronger origin paths instead of promising instant cache consistency across all writes.
 
-**Cần phân biệt hai thứ:** xóa cache sau khi giao dịch DB commit là một thao tác tốt để giảm cửa sổ stale, nhưng **không phải một giao dịch nguyên tử** bao trùm Redis và DB. Nếu mạng mất đúng lúc xóa cache, một event outbox bền vững có thể giúp retry invalidation; trong thời gian đó vẫn cần TTL và giám sát.
+**Distinguish two facts:** deleting cache after DB commit reduces stale windows, yet **never forms an atomic transaction** spanning Redis and the DB. If the network drops right before deletion, a durable outbox can retry invalidation while finite TTLs and alerts act as backup.
 
-### 4.2. Negative caching và stale-while-revalidate
+### 4.2. Negative Caching and Stale-While-Revalidate
 
-Với ID không tồn tại, có thể lưu sentinel riêng (ví dụ `{"missing":true}`) trong **TTL rất ngắn**. Phân biệt “không tồn tại” với lỗi timeout/Redis unavailable; tuyệt đối không cache lỗi hệ thống như một kết quả “không có dữ liệu”. Nếu ID vừa được tạo, negative cache vẫn có thể trả sai cho đến khi hết TTL hoặc bị invalidation.
+For non-existent IDs, store a sentinel (e.g., `{"missing":true}`) with a **very short TTL**. Separate "not found" from timeouts or Redis outages; never cache system errors as "absent." If a record is created right afterward, negative cache still returns missing until expired or invalidated.
 
-Stale-while-revalidate dùng hai hạn:
+Stale-while-revalidate uses two limits:
 
-- **Soft TTL:** hết hạn thì kích hoạt refresh nền (giới hạn một tác vụ làm mới cho mỗi key), nhưng có thể trả dữ liệu cũ trong lúc chờ.
-- **Hard TTL:** vượt quá ngưỡng thì không được tiếp tục trả dữ liệu cũ; request phải đọc nguồn phù hợp hoặc trả lỗi theo chính sách.
+- **Soft TTL:** once passed, trigger background refresh (at most one per key) while returning the stale value temporarily.
+- **Hard TTL:** once exceeded, stop serving stale; requests must fetch from the origin or return an error per policy.
 
-Ví dụ trang danh mục có thể chấp nhận stale 5 giây; trạng thái thu hồi quyền truy cập hoặc giá trị liên quan thanh toán thường không nên dựa vào cache stale theo cách này.
+A catalog page might allow 5 seconds of staleness; permission revocations or checkout totals generally must not rely on stale caching this way.
 
-## 5. Ví dụ Java: L1 Caffeine, L2 Redis và database
+## 5. Java Example: L1 Caffeine, L2 Redis, and Database
 
-Ví dụ sau sử dụng Spring Boot, Spring Data Redis, Caffeine và repository cung cấp JSON sản phẩm. L1 có thời gian sống **2 giây**, L2 có TTL **90–119 giây** với jitter; chọn thời gian này chỉ để minh họa một danh mục sản phẩm cho phép dữ liệu cũ rất ngắn.
+This example uses Spring Boot, Spring Data Redis, Caffeine, and a repository returning product JSON. L1 uses a **2-second** lifetime and L2 uses **90–119 seconds** with jitter—illustrative values for a catalog tolerating very brief lag.
 
 ```java
 import com.github.benmanes.caffeine.cache.Cache;
@@ -195,7 +195,7 @@ public class ProductCacheService {
     }
 
     public String findJson(long productId) {
-        // Cache.get thực thi một mapping function cho cùng key ở một thời điểm.
+        // Cache.get executes one mapping function per key at a time.
         return l1.get(productId, this::loadFromRedisOrDatabase);
     }
 
@@ -208,7 +208,7 @@ public class ProductCacheService {
 
         String json = repository.findProductJsonById(productId);
         if (json == null) {
-            return null; // Ví dụ này chưa negative-cache kết quả không tồn tại.
+            return null; // Negative caching omitted in this basic example.
         }
 
         long seconds = 90 + ThreadLocalRandom.current().nextInt(30);
@@ -216,32 +216,32 @@ public class ProductCacheService {
         return json;
     }
 
-    // Gọi khi event cập nhật sản phẩm đã được xử lý thành công.
+    // Invoked once a product-update invalidation event is processed.
     public void invalidateLocally(long productId) {
         l1.invalidate(productId);
     }
 }
 ```
 
-`CatalogRepository` là giao diện của tầng dữ liệu trong ứng dụng, có phương thức `findProductJsonById(long)`. Đoạn mã chỉ minh họa **read path và cấu hình TTL**, không tự giải quyết race refill và nhất quán giữa nhiều instance. Trong triển khai thật, cần thêm:
+`CatalogRepository` is an application data interface exposing `findProductJsonById(long)`. This code demonstrates **read paths and TTL setup** without cross-instance consistency or refill race guards. In production, add:
 
-- Invalidation tại Redis khi update đã commit, cùng thông báo đến các L1 khác hoặc cơ chế client tracking; khi nhận event liên quan key, gọi `invalidateLocally`.
-- Chiến lược chống refill cũ (version/conditional write) nếu dữ liệu không được phép stale theo TTL đã chọn.
-- Timeout, circuit breaker, fallback có kiểm soát khi Redis lỗi; tránh mọi instance ồ ạt truy vấn database. Nếu Redis `GET`/`SET` lỗi, ví dụ hiện tại sẽ ném exception theo hành vi mặc định của client.
-- Bound bộ nhớ cho value lớn, metrics L1 eviction/hit/miss, phân tách namespace/tenant, hỗ trợ serialization ổn định. `maximumSize(10_000)` giới hạn số entry theo cơ chế ước lượng, không giới hạn chính xác số byte bộ nhớ.
-- Phân biệt TTL Redis còn lại khi nạp từ L2 vào L1. Nếu L2 key gần hết hạn hoặc có quy tắc hết hạn nghiệp vụ, L1 tuyệt đối không được kéo dài tính hợp lệ của dữ liệu quá giới hạn cho phép.
+- Redis invalidation upon commit plus cross-instance L1 notifications or client tracking invoking `invalidateLocally`.
+- Stale-refill protection (versioning/conditional writes) if data cannot tolerate TTL-length staleness.
+- Timeouts, circuit breakers, and bounded fallbacks on Redis errors so instances do not stampede the DB. Currently, Redis failures propagate exceptions per client defaults.
+- Memory bounds for large values, L1 eviction/hit/miss metrics, tenant/namespace isolation, and resilient serialization. Note `maximumSize(10_000)` caps estimated entry count, not exact heap bytes.
+- Respecting remaining L2 Redis TTL when filling L1. Never let L1 keep an entry alive longer than L2's remaining lifetime or business expiry allows.
 
-**Điểm đáng chú ý:** Caffeine giúp gom các lần load đồng thời cho **cùng key trong một JVM** khi dùng `Cache.get(key, mappingFunction)`. Nếu có 20 instance, các instance vẫn có thể cùng miss. Khi mức cache stampede vượt khả năng chịu của Redis/DB, cần thêm giới hạn concurrency ở tầng dùng chung hoặc chiến lược stale-while-revalidate.
+**Important note:** Caffeine's `Cache.get(key, mappingFunction)` coalesces concurrent loads **per key inside one JVM**. Across 20 instances, all 20 can still miss together. When stampedes exceed Redis/DB headroom, add shared-tier concurrency caps or stale-while-revalidate.
 
-## 6. Redis server-assisted client-side caching
+## 6. Redis Server-Assisted Client-Side Caching
 
-Từ **Redis 6**, server hỗ trợ **client-side caching** qua lệnh `CLIENT TRACKING`. Redis có thể thông báo khi những key client đang cache bị sửa/xóa, nhờ đó client xóa bản L1 và lấy lại dữ liệu ở lần đọc sau.
+Starting in **Redis 6**, Redis supports **client-side caching** via `CLIENT TRACKING`. Redis notifies clients whenever tracked keys change or are deleted, allowing clients to evict L1 entries and reload on the next read.
 
-Khác với cơ chế client tự subscribe vào một kênh sự kiện nghiệp vụ, Redis tracking dựa trên các key được truy cập và các thay đổi mà Redis xử lý. Cơ chế này **gửi invalidation**, không tự chuyển value mới vào cache và không tự cập nhật mọi cache trong ứng dụng.
+Unlike subscribing to custom business event topics, Redis tracking monitors accessed keys and mutations executed in Redis. It **delivers invalidations**, not new payloads, and does not automatically refresh arbitrary application caches.
 
-### 6.1. Tracking mặc định theo từng key
+### 6.1. Default Per-Key Tracking
 
-Với RESP3, server có thể gửi **push message** chứa invalidation trên kết nối client. Ví dụ thử trong môi trường phát triển với hai terminal:
+Over RESP3, the server pushes invalidation **push messages** over the client's connection. Dev-environment test with two terminals:
 
 Terminal A:
 
@@ -249,62 +249,62 @@ Terminal A:
 redis-cli -3
 ```
 
-Trên kết nối A:
+On connection A:
 
 ```redis
 CLIENT TRACKING ON
 GET catalog:product:42
 ```
 
-Terminal B sử dụng kết nối khác:
+Terminal B on a separate connection:
 
 ```redis
-SET catalog:product:42 "{\"name\":\"Bản mới\"}"
+SET catalog:product:42 "{\"name\":\"Updated Edition\"}"
 ```
 
-Khi có thay đổi, Redis gửi thông báo invalidation cho client đang theo dõi key (cách công cụ hiển thị push message phụ thuộc client và chế độ tương tác). Client cần tự loại entry `catalog:product:42` khỏi L1 trước lần dùng tiếp theo.
+On mutation, Redis sends an invalidation notification to tracking clients (display depends on client and interactive mode). The client must remove `catalog:product:42` from L1 before using it again.
 
-**Lưu ý:** ví dụ giả định kết nối A đang hoạt động và Redis có hỗ trợ RESP3. Chỉ bật `CLIENT TRACKING ON` ở mức giao thức không làm một `HashMap` hay Caffeine cache tự xử lý invalidation. Ứng dụng cần driver hỗ trợ đọc push message, callback xóa cache và quản lý lifecycle của kết nối tracking.
+**Note:** this assumes connection A remains alive and Redis supports RESP3. Enabling `CLIENT TRACKING ON` at the protocol level does not make a plain `HashMap` or Caffeine cache self-invalidate. Your driver must parse push messages, run eviction callbacks, and manage tracking connection lifecycles.
 
-### 6.2. Ba cách theo dõi phổ biến
+### 6.2. Three Common Tracking Modes
 
-| Chế độ | Ví dụ lệnh | Ý nghĩa và đánh đổi |
+| Mode | Example Command | Semantics and Trade-offs |
 |---|---|---|
-| Theo dõi mặc định | `CLIENT TRACKING ON` | Redis theo dõi key client truy cập để gửi invalidation; server phải lưu trạng thái theo dõi. |
-| Opt-in | `CLIENT TRACKING ON OPTIN` rồi `CLIENT CACHING YES` trước lệnh đọc muốn track | Chỉ track những lần đọc được đánh dấu; phù hợp khi ứng dụng chỉ cache một tập key. |
-| Broadcast theo prefix | `CLIENT TRACKING ON BCAST PREFIX catalog:` | Redis gửi invalidation cho các key có prefix phù hợp, không cần biết client đã đọc key nào; có thể tạo nhiều thông báo hơn. |
+| Default tracking | `CLIENT TRACKING ON` | Redis tracks every key the client reads to push invalidations; consumes server tracking state. |
+| Opt-in | `CLIENT TRACKING ON OPTIN` then `CLIENT CACHING YES` before tracked reads | Tracks only explicitly flagged reads; fits apps caching a small subset of keys. |
+| Prefix broadcast | `CLIENT TRACKING ON BCAST PREFIX catalog:` | Redis pushes invalidations for all matching prefixes without per-client key tracking; noisier traffic. |
 
-Với `OPTIN`, `CLIENT CACHING YES` áp dụng cho lệnh tiếp theo trên **cùng kết nối**. Nếu dùng connection pool, pipeline hoặc multiplexing, logic chọn lệnh nào được track phải được driver thực hiện đúng thứ tự; không tự chạy `CLIENT CACHING YES` ở một kết nối rồi đọc key trên kết nối khác.
+With `OPTIN`, `CLIENT CACHING YES` applies to the next command on **the same connection**. Under pooling, pipelining, or multiplexing, drivers must preserve command ordering on one connection; never issue `CLIENT CACHING YES` on one connection and read on another.
 
-`BCAST` hữu ích khi mọi instance cache các key có cùng prefix nhưng số client/key lớn. Tuy nhiên, broadcast thông báo về cả những key instance chưa cache; prefix quá rộng như `user:` có thể tạo lượng invalidation lớn và tốn tài nguyên mạng. Thiết kế prefix theo nhóm dữ liệu cụ thể, tránh gộp các tenant hoặc dữ liệu có độ nhạy khác nhau một cách tùy tiện.
+`BCAST` shines when many instances cache keys sharing prefixes across large keyspaces. However, it broadcasts changes even for keys an instance never cached; overly broad prefixes like `user:` flood the network with invalidations. Scope prefixes tightly by data family instead of mixing tenants or sensitivity levels.
 
-### 6.3. RESP2, RESP3 và kết nối nhận thông báo
+### 6.3. RESP2, RESP3, and Notification Connections
 
-- **RESP3:** invalidation có thể được gửi bằng push message trên kết nối đang chạy lệnh; driver phải hỗ trợ parse và dispatch callback.
-- **RESP2:** thường dùng một kết nối riêng `SUBSCRIBE __redis__:invalidate`, lấy client ID của kết nối nhận, rồi bật tracking ở kết nối thực hiện lệnh với `CLIENT TRACKING ON REDIRECT <client-id>`. Kết nối nhận thông báo phải được duy trì; một subscription mất kết nối không tự phát lại các invalidation đã bỏ lỡ.
-- **Redirect/tracking lifecycle:** thay connection, reconnect, failover hoặc đổi node Redis Cluster có thể yêu cầu đăng ký tracking lại theo các kết nối mới. Không giả định chỉ bật một lần lúc startup là đủ vĩnh viễn.
+- **RESP3:** invalidations travel as push messages on the active connection; drivers must parse and dispatch callbacks.
+- **RESP2:** typically opens a dedicated connection running `SUBSCRIBE __redis__:invalidate`, passes its client ID to command connections via `CLIENT TRACKING ON REDIRECT <client-id>`. The notification connection must stay up; missed invalidations during disconnects are not replayed.
+- **Redirect / tracking lifecycle:** connection replacement, reconnects, failovers, or Redis Cluster node shifts may require re-registering tracking on new connections. Never assume enabling it once at startup lasts forever.
 
-Redis Cluster có nhiều node xử lý các key khác nhau. Client tracking phải được tổ chức phù hợp với những kết nối và node có chứa key; cấu hình một seed node rồi cho rằng mọi invalidation của cả cluster sẽ đi qua một kết nối duy nhất là không đúng.
+Redis Cluster distributes keys across multiple nodes. Client tracking must cover connections to every node holding relevant keys; tracking only a single seed node will miss invalidations from other primaries.
 
-### 6.4. Invalidation không tương đương strong consistency
+### 6.4. Invalidation Is Not Strong Consistency
 
-Các thông báo invalidation là cơ chế hữu ích để giảm dữ liệu cũ nhưng **không phải nhật ký sự kiện bền vững**, không tự đảm bảo exactly-once và không thay thế transaction ứng dụng. Tình huống có thể xảy ra:
+Invalidation pushes cut staleness but are **not a durable event log**, provide no exactly-once guarantee, and never replace application transactions. Consider this race:
 
-1. Client đọc value cũ từ Redis, đang chuẩn bị đưa value vào L1.
-2. Redis cập nhật key và gửi invalidation.
-3. Callback xóa entry L1 trước khi luồng đọc kịp ghi value cũ vào.
-4. Luồng đọc ghi value cũ trở lại L1 **sau khi callback đã xóa**.
+1. Client reads an old value from Redis and prepares to store it in L1.
+2. Redis updates the key and sends an invalidation.
+3. Callback evicts L1 before the read thread finishes storing the old value.
+4. Read thread writes the stale value into L1 **after eviction ran**.
 
-Nếu không phối hợp giữa **cache-fill** và **invalidation**, hệ thống vẫn phục vụ stale dù thông báo đã đến đúng lúc.
+Without coordinating **cache-fill** and **invalidation**, stale values persist even when notifications arrive on time.
 
-Một thiết kế phòng vệ có thể dùng **generation counter** cho mỗi key trong L1:
+A defensive design uses a per-key **generation counter** in L1:
 
 ```text
 read(key):
     g0 = generation[key]
     value = read_redis(key)
     if generation[key] != g0:
-        # Có invalidation khi đang fetch, không chấp nhận bản vừa lấy.
+        # Invalidated mid-fetch; discard fetched value.
         retry_with_bound_or_return_without_caching()
     else:
         cache_l1_if_generation_still_equals(key, g0, value)
@@ -315,114 +315,114 @@ on_invalidation(key):
         remove_l1(key)
 ```
 
-Phép **kiểm tra generation và ghi L1** phải phối hợp nguyên tử với việc tăng generation/xóa L1; nếu chỉ kiểm tra rồi ghi riêng biệt, race vẫn tồn tại. Pseudocode này là mô hình kiểm soát local race, chưa giải quyết trường hợp **client bỏ lỡ invalidation vì mất kết nối**.
+Checking generation and writing L1 must coordinate atomically with incrementing generation and removing L1; separate check-then-write steps still race. This pseudocode guards local races, not **missed invalidations during connection drops**.
 
-Khi phát hiện mất kết nối nhận invalidation, thay primary, chuyển node hoặc không thể khôi phục trạng thái tracking đáng tin cậy, lựa chọn an toàn là **xóa cache L1 liên quan hoặc vô hiệu hóa generation cũ, thiết lập tracking lại trước khi tiếp tục tin vào các entry hiện có**. Dùng TTL giới hạn làm hàng rào bổ sung. Nếu ứng dụng đòi hỏi đọc nhất quán mạnh, thiết kế phải có bước đọc/xác nhận từ nguồn authoritative thay vì chỉ trông vào tracking.
+Upon tracking disconnects, primary failovers, slot moves, or lost tracking state, the safe action is to **flush affected L1 caches or bump generations, then re-establish tracking before trusting cached entries**. Keep bounded TTLs as a safety net. For strict read consistency, query or verify against the authoritative origin instead of relying on tracking alone.
 
-## 7. Cơ chế invalidation nên chọn theo yêu cầu dữ liệu
+## 7. Choosing an Invalidation Mechanism by Data Requirements
 
-Redis hỗ trợ Pub/Sub, keyspace notifications, Streams và client tracking, nhưng chúng phục vụ các mục đích khác nhau:
+Redis offers Pub/Sub, keyspace notifications, Streams, and client tracking for different purposes:
 
-| Kênh | Thông tin mang theo | Có thể mất sự kiện khi subscriber offline? | Phù hợp |
+| Channel | Carried Information | Can Events Drop When Subscriber Offline? | Best Fit |
 |---|---|---|---|
-| `CLIENT TRACKING` | Key bị invalidation (client tự xóa local copy) | Có; cần phục hồi trạng thái cache khi reconnect | Cache đọc Redis ở L1, giảm stale. |
-| Pub/Sub nghiệp vụ | Event do ứng dụng phát ra, có thể chứa ID/version | Có; Pub/Sub không lưu backlog cho subscriber offline | Đồng bộ cache best-effort, chấp nhận TTL làm lớp bảo vệ. |
-| Keyspace notifications | Event Redis cho thao tác key, khi đã bật cấu hình tương ứng | Có; không bền vững, thêm overhead | Quan sát/tiện ích hoặc invalidation best-effort. |
-| Redis Streams / outbox | Event có ID; consumer group có thể quản lý đọc lại/pending | Có khả năng phát lại trong giới hạn retention và vận hành; vẫn cần idempotency | Quy trình cập nhật cache cần khả năng truy hồi và retry. |
+| `CLIENT TRACKING` | Invalidated key names (client evicts local copy) | Yes; flush/recover cache on reconnect | L1 caches backed by Redis reads to shrink staleness |
+| Business Pub/Sub | App-emitted events (can include ID/version) | Yes; Pub/Sub keeps no offline backlog | Best-effort cache sync paired with TTL safety net |
+| Keyspace notifications | Redis key-mutation events when enabled | Yes; non-durable and adds overhead | Diagnostics or best-effort invalidation |
+| Redis Streams / outbox | IDed events; consumer groups manage replay/pending | Replayable within retention and ops rules; needs idempotency | Cache updates requiring auditability and retries |
 
-Ngay cả dùng Streams, nếu event được tạo sau khi database đã commit bằng một thao tác độc lập, vẫn có thể có khoảng trống khi process chết trước khi phát event. **Transactional outbox** ghi bản ghi event cùng giao dịch database là phương án cho hệ thống cần đảm bảo sự kiện cập nhật không bị quên. Consumer invalidation cũng phải idempotent và xử lý lại an toàn.
+Even with Streams, emitting events separately after DB commit leaves a crash window before publishing. A **transactional outbox** recording events inside the DB transaction prevents silent update drops. Invalidation consumers must also be idempotent and retry-safe.
 
-**Chọn mức bảo đảm theo nhóm dữ liệu**:
+**Choosing guarantees by dataset:**
 
-- Danh mục sản phẩm, bài viết, cấu hình ít thay đổi: L1 TTL ngắn + Redis L2 + invalidation best-effort thường hiệu quả.
-- Bảng xếp hạng Sorted Set: có thể cache snapshot top-N với TTL ngắn; khi điểm thay đổi nhiều, cân nhắc mức stale chấp nhận thay vì invalidate toàn bộ mỗi lần `ZINCRBY`.
-- Set/Hash có thay đổi thường xuyên: cache toàn bộ có thể tốn bộ nhớ và tạo invalidation liên tục; cân nhắc cache field hoặc kết quả query được định danh rõ ràng.
-- Stream chứa sự kiện nghiệp vụ: không đặt L1 như nguồn sự thật của `XREADGROUP`, pending state hay acknowledgment; hành vi consumer cần do Redis và quy trình xử lý sự kiện điều khiển.
-- Session, phân quyền, số dư, tồn kho: cần xác định tính đúng đắn và thời gian thu hồi hiệu lực; một tầng cache cục bộ không kiểm soát có thể làm lộ quyền cũ hoặc bán vượt tồn.
+- Catalogs, articles, static config: short L1 TTL + L2 Redis + best-effort invalidation usually works well.
+- Sorted Set leaderboards: cache top-N snapshots with short TTL; tolerate bounded lag instead of wiping on every `ZINCRBY`.
+- Frequently mutated Sets/Hashes: caching whole collections wastes RAM and invalidation churn; cache targeted fields or well-scoped query results.
+- Streams carrying business events: never treat L1 as authoritative for `XREADGROUP`, pending state, or acknowledgements; keep consumer state driven by Redis and event workflows.
+- Sessions, authorization, balances, inventory: enforce exact correctness and revocation windows; uncontrolled local caches risk honoring revoked access or overselling.
 
-## 8. Chống cache stampede ở nhiều tầng
+## 8. Preventing Multi-Tier Cache Stampedes
 
-Giảm tải hot key bằng L1 có thể chuyển vấn đề sang **thời điểm hết hạn**: hàng nghìn instance cùng miss rồi đổ dồn vào Redis hoặc database. Nên kết hợp nhiều cơ chế:
+Shifting hot-key load to L1 often concentrates **expiration misses**: thousands of instances miss together and slam Redis or the DB. Layer multiple defenses:
 
-1. **TTL jitter:** phân tán mốc hết hạn của các key; đặc biệt hữu ích cho batch pre-warm hoặc cache được tạo cùng lúc.
-2. **Singleflight cục bộ:** nhiều request cùng key trong một JVM chờ chung kết quả load, thay vì cùng tạo truy vấn.
-3. **Giới hạn concurrency dùng chung:** khi miss L2, chỉ một nhóm nhỏ tiến hành refresh; các request khác chờ có giới hạn hoặc nhận bản stale có chính sách.
-4. **Soft/hard TTL:** phục vụ bản cũ trong khoảng an toàn và làm mới nền; tránh quá nhiều refresh khi lưu lượng tăng.
-5. **Backoff, circuit breaker và load shedding:** khi Redis hoặc database suy giảm, cắt sớm hoặc trả fallback thích hợp để giữ hệ thống còn hoạt động.
+1. **TTL jitter:** spread key expirations, especially after batch pre-warming or synchronized creation.
+2. **Local singleflight:** coalesce concurrent requests for one key inside each JVM instead of issuing duplicate loads.
+3. **Shared-tier concurrency caps:** on L2 misses, let only a small number refresh while others wait briefly or read approved stale copies.
+4. **Soft/hard TTL:** serve stale within safe limits and refresh asynchronously to avoid blocking spikes.
+5. **Backoff, circuit breakers, and load shedding:** when Redis or DB degrades, fail fast or degrade gracefully to preserve system stability.
 
-Ví dụ coordination đơn giản ở Redis:
+Simple Redis coordination example:
 
 ```redis
 SET lock:catalog:product:42 <random-token> NX PX 5000
 ```
 
-Chỉ bên nhận `OK` được phép tạo lại cache trong thời gian lock còn hiệu lực. Các bên khác có thể chờ **có timeout và jitter**, dùng bản stale hợp lệ hoặc trả lỗi. Khi thả lock phải **so sánh token rồi mới xóa** bằng thao tác nguyên tử (thường dùng Lua), tránh xóa lock mà tiến trình khác đã nhận sau khi lock cũ hết hạn.
+Only the `OK` recipient rebuilds the cache while the lock holds. Others wait with **bounded jittered timeouts**, read valid stale data, or error cleanly. On release, **verify token ownership atomically before deleting** (typically Lua) so expired holders never delete another worker's lock.
 
-Lock TTL chỉ là cơ chế phối hợp hữu hạn: nếu làm mới mất hơn 5 giây, có thể xuất hiện hai tác vụ cùng chạy; nếu process chết, lock tự hết hạn. Với **cache regeneration** có thể chấp nhận việc tính lại nhiều lần nhưng cần tránh kết quả cũ ghi đè mới. Với thao tác kinh doanh đòi hỏi exclusivity nghiêm ngặt, Redis lock đơn giản không thay thế được thiết kế giao dịch/đồng bộ phù hợp.
+Lock TTL provides bounded coordination: if rebuilds exceed 5 seconds, two workers can overlap; if a holder crashes, the lock expires. For **cache regeneration**, occasional duplicate computation is harmless if stale overwrites are blocked. For business operations requiring strict mutual exclusion, simple Redis locks do not replace proper transactional/locking designs.
 
-## 9. Giám sát cache nhiều tầng và client-side caching
+## 9. Monitoring Multi-Level and Client-Side Caching
 
-Một thay đổi chỉ được coi là hiệu quả nếu giảm tải **đúng chỗ** và không làm tăng lỗi dữ liệu.
+An optimization succeeds only if it offloads **the right bottleneck** without introducing data correctness bugs.
 
-| Nhóm metric | Cần quan sát |
+| Metric Group | What to Observe |
 |---|---|
-| L1 | Hit/miss theo key pattern, eviction count, kích thước cache, bộ nhớ JVM/GC, tuổi dữ liệu và số lần invalidate. |
-| L2 Redis | Hit/miss, ops/s theo node, CPU, network bytes, p95/p99 latency, connection count, memory, evictions, số redirect khi cluster đổi topology. |
-| Tracking/invalidation | Số event đã nhận, độ trễ nhận/xử lý, lần mất kết nối, lần xóa toàn bộ cache vì reconnect, lượng event theo prefix. |
-| Nguồn dữ liệu | Query/s, latency, connection pool, số lần load đồng thời, lỗi và mức tải đột biến. |
-| Đúng đắn | Tỷ lệ stale được phát hiện bằng sampling/version, lỗi negative cache, dữ liệu bị trả quá hard TTL, số request bị fallback. |
-| Hiệu năng hệ thống | p50/p95/p99 response time, error rate, throughput, tỷ lệ request bị timeout hoặc load shedding. |
+| L1 | Hits/misses by key pattern, evictions, cache size, JVM heap/GC, data age, invalidation counts |
+| L2 Redis | Hits/misses, per-node ops/s, CPU, network bytes, p95/p99 latency, connections, memory, evictions, cluster redirects |
+| Tracking / invalidation | Events received, receive/process lag, disconnect count, reconnect cache flushes, events per prefix |
+| Origin data source | Queries/s, latency, connection pool usage, concurrent loads, errors, spike levels |
+| Correctness | Sampled/versioned stale rates, negative-cache bugs, hard-TTL breaches, fallback counts |
+| System performance | p50/p95/p99 response times, error rates, throughput, timeout / load-shedding rates |
 
-Tránh gắn từng raw key vào metric label ở quy mô hàng triệu key. Có thể theo dõi **top-K hot key có kiểm soát** trong một bảng phân tích riêng, đồng thời giữ metric vận hành theo namespace hoặc nhóm nghiệp vụ. Đối với ứng dụng nhiều tenant, cần theo dõi tải theo tenant để một tenant tạo hot key không làm giảm chất lượng của tenant khác.
+Avoid raw-key labels at multi-million-key scale. Track **controlled top-K hot keys** in separate diagnostics while keeping operational metrics tagged by namespace or domain group. In multi-tenant apps, track per-tenant load so one tenant's hot key does not starve others.
 
-### Kịch bản diễn tập tối thiểu
+### Minimal Drill Scenario
 
-Giả sử có 10 instance Java, Redis Cluster ba primary, database chứa thông tin sản phẩm. Một sản phẩm nổi bật tăng lên 30.000 GET/giây.
+Suppose 10 Java instances share a 3-primary Redis Cluster and DB storing products. One featured item surges to 30,000 GET/s.
 
-1. **Baseline:** đo ops/s trên primary giữ key, p99 ứng dụng, băng thông Redis, database QPS và hit rate của cache hiện tại.
-2. **Bật L1 TTL 2 giây:** đo lại hit L1, tải Redis và bộ nhớ JVM. Kiểm tra liệu dữ liệu cũ 2 giây có phù hợp sản phẩm này không.
-3. **Kích hoạt invalidation:** cập nhật giá sản phẩm, kiểm tra thời gian để cả 10 instance thôi trả value cũ. Mô phỏng một instance mất kết nối nhận event rồi reconnect; xác minh cache được xóa/đồng bộ theo chính sách.
-4. **Kích hoạt stampede:** làm nhiều entry hết TTL gần đồng thời. Đo số truy vấn database trùng lặp và tác dụng của singleflight/soft TTL.
-5. **Mô phỏng lỗi Redis:** chặn tạm kết nối trên staging. Xác nhận circuit breaker/deadline ngăn hàng nghìn request cùng dồn vào database và hệ thống phục hồi sau khi kết nối trở lại.
-6. **Đánh giá đúng đắn:** so sánh JSON, version, TTL, hit rate, cache miss và p99 với SLO. Không chỉ nhìn throughput mà bỏ qua stale/độ chính xác dữ liệu.
+1. **Baseline:** capture ops/s on the primary holding the key, app p99, Redis bandwidth, DB QPS, and current hit rate.
+2. **Enable 2s L1 TTL:** measure L1 hits, Redis load, and JVM heap. Confirm 2-second staleness fits product requirements.
+3. **Test invalidation:** update product price and measure how fast all 10 instances stop returning old data. Disconnect one instance's event stream, reconnect, and verify cache flush/resync works per policy.
+4. **Trigger stampede:** expire many entries closely. Measure duplicate DB queries and singleflight/soft-TTL effectiveness.
+5. **Simulate Redis outage:** temporarily block Redis in staging. Confirm circuit breakers/deadlines stop thousands of requests from slamming the DB and verify clean recovery.
+6. **Verify correctness:** compare JSON payloads, versions, TTLs, hit rates, misses, and p99 against SLOs—never celebrate throughput while ignoring staleness.
 
-**Kỳ vọng:** Sau tối ưu, Redis xử lý ít request hơn, database không bị đỉnh tải bất thường, các thay đổi dữ liệu phản ánh theo thời hạn chấp nhận và lỗi kết nối không khiến L1 giữ stale vô thời hạn.
+**Expected result:** Redis handles fewer requests, DB sees no abnormal spikes, updates propagate within allowed lag, and disconnects never leave L1 stale indefinitely.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Pitfalls
 
-| Sai lầm | Vì sao gây vấn đề | Hướng xử lý |
+| Pitfall | Why It Causes Problems | Fix |
 |---|---|---|
-| Tăng số shard để xử lý một hot key | Một key vẫn thuộc một slot/primary. | L1, precompute, replica read khi chấp nhận stale hoặc phân tách dữ liệu đúng ngữ nghĩa. |
-| Chỉ cache Redis, mọi request vẫn đi qua một key | Redis có thể trở thành điểm nghẽn CPU/băng thông. | L1 cache gần ứng dụng và đo hit rate. |
-| TTL không giới hạn vì đã có Pub/Sub hoặc tracking | Mất thông báo khi disconnect có thể để stale vô hạn. | TTL có trần và xóa cache khi mất trạng thái tracking đáng tin. |
-| Tin rằng invalidation đã đến thì không còn race | Luồng đọc có thể ghi bản cũ sau khi callback xóa. | Generation/version và phối hợp atomic giữa fill/invalidate. |
-| Dùng `GET` → `SET` vô điều kiện cho cache cần đúng version | Reader cũ có thể ghi đè kết quả reader mới. | Conditional write, versioned key hoặc mô hình consistency phù hợp. |
-| Retry mọi thao tác Redis khi timeout | Có thể làm tăng đột biến tải, tác dụng phụ bị lặp với ghi. | Retry budget, backoff/jitter, idempotency, deadline. |
-| Bật tracking trên pool mà không quản lý kết nối | Tracking gắn với kết nối cụ thể; lệnh và invalidation có thể lệch nhau. | Sử dụng hỗ trợ chính thức của driver và lifecycle rõ ràng. |
-| Cache mọi dữ liệu trong JVM không giới hạn | Bộ nhớ và GC tăng, eviction kém, gây OOM khi thêm instance. | Bounded cache theo kích thước/byte, theo dõi value size và GC. |
-| Cache trạng thái xác thực dài hạn | Quyền bị thu hồi vẫn được sử dụng. | TTL phù hợp yêu cầu bảo mật, invalidation đáng tin hoặc kiểm tra authoritative. |
+| Adding shards to fix one hot key | One key still lives on one slot/primary | Use L1, precompute, replica reads if staleness allowed, or semantic splitting |
+| Relying only on Redis with every read hitting one key | Redis CPU/bandwidth saturates | Add near-app L1 cache and track hit rate |
+| Setting infinite TTL because Pub/Sub or tracking is enabled | Missed messages on disconnect leave infinite staleness | Keep bounded TTLs and flush L1 when tracking confidence drops |
+| Assuming invalidation arrival prevents races | Concurrent reads can refill stale values post-eviction | Use generation/version counters and atomic fill/invalidate coordination |
+| Unconditional `GET` → `SET` for version-sensitive caches | Older readers overwrite newer values | Conditional writes, versioned keys, or matching consistency model |
+| Retrying every timed-out Redis command | Amplifies load and duplicates non-idempotent writes | Retry budgets, jittered backoff, idempotency, deadlines |
+| Enabling tracking on pools without connection management | Tracking binds per connection; commands and pushes diverge | Use official driver support with explicit lifecycle handling |
+| Caching unboundedly inside JVM | Heap bloat, GC pauses, OOM as instances scale | Cap entry count/bytes, monitor value sizes and GC |
+| Long-caching authorization state | Revoked access remains active | Align TTL to security rules, use reliable invalidation, or check origin |
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercise
 
-Một hệ thống thương mại điện tử dùng Spring Boot và Redis Cluster để cache thông tin sản phẩm, Set danh mục và Sorted Set bảng xếp hạng. Mỗi đợt flash sale có khoảng 40.000 request/giây tập trung vào một sản phẩm; cache Redis đang đặt TTL 10 phút. Khi hết TTL, database nhận hàng nghìn truy vấn đồng thời. Thông tin sản phẩm có thể cũ tối đa **3 giây**, nhưng trạng thái tồn kho cần độ chính xác cao hơn.
+An e-commerce platform runs Spring Boot and Redis Cluster to cache product info, category Sets, and leaderboard Sorted Sets. During flash sales, ~40,000 requests/s hit one product while Redis uses a 10-minute TTL. When it expires, thousands of concurrent queries slam the database. Product info tolerates at most **3 seconds** of staleness, whereas inventory requires stricter accuracy.
 
-Hãy thiết kế giải pháp và chỉ rõ:
+Design the solution covering:
 
-1. Phân biệt đâu là hot key, đâu là big key, cách đo từ metrics ứng dụng/Redis mà không thu thập raw ID nhạy cảm.
-2. Chọn L1/L2, TTL, jitter và singleflight. Nếu dùng Caffeine, giải thích tại sao mỗi JVM có hit rate riêng.
-3. Chọn `CLIENT TRACKING` theo key, `OPTIN` hoặc `BCAST PREFIX`; cách nhận invalidation khi Redis Cluster có nhiều node và khi client mất kết nối.
-4. Mô tả race giữa read refill và write invalidation; đưa ra cơ chế generation/version hoặc nêu rõ stale tối đa có thể chấp nhận.
-5. Tách cache sản phẩm khỏi logic tồn kho: nêu nguồn authoritative của tồn kho và cách tránh bán vượt khi Redis failover.
-6. Lập bảng đo trước/sau: Redis QPS, DB QPS, L1 hit rate, p99, lượng stale, số invalidation bỏ lỡ và thời gian phục hồi.
+1. Distinguish hot keys vs. big keys and explain how to detect them from app/Redis metrics without logging sensitive raw IDs.
+2. Choose L1/L2 setup, TTLs, jitter, and singleflight; explain why Caffeine hit rates differ across JVMs.
+3. Choose between default `CLIENT TRACKING`, `OPTIN`, or `BCAST PREFIX`, and explain handling multi-node Cluster invalidations and client disconnects.
+4. Trace the read-refill vs. write-invalidation race; specify generation/version guards or justify bounded staleness.
+5. Decouple product cache from inventory logic: name the authoritative inventory store and prevent overselling during Redis failover.
+6. Build a before/after validation table: Redis QPS, DB QPS, L1 hit rate, p99, stale rate, missed invalidations, and recovery time.
 
-Một thiết kế hợp lệ có thể dùng L1 TTL tối đa 1–2 giây, L2 Redis có TTL dài hơn với jitter, invalidation khi giá sản phẩm thay đổi và hard TTL để chặn stale. Nạp lại sản phẩm qua singleflight, có rate limit khi database suy giảm. Với tồn kho, không dùng cache sản phẩm làm cơ sở duy nhất để trừ hàng; cập nhật/kiểm tra tại hệ thống giao dịch authoritative và xử lý idempotency.
+One valid design uses a 1–2s L1 TTL, longer jittered L2 Redis TTL, price-change invalidation, and hard TTLs capping staleness. Rebuild via singleflight with DB rate limits under degradation. For inventory, never deduct stock solely from product cache; validate/update against the authoritative transactional store with idempotency.
 
-**Tiêu chí đạt:** Thí nghiệm tái hiện được hot key và stampede, chứng minh lưu lượng Redis/DB giảm sau thay đổi, kết quả đọc không vượt mức stale 3 giây trong phạm vi cam kết, đồng thời nêu rõ giới hạn nhất quán trong mất mạng và failover.
+**Pass criteria:** drills reproduce hot keys and stampedes, prove Redis/DB load drops after changes, read responses stay within the 3-second staleness bound under committed scope, and network-partition/failover consistency limits are explicitly stated.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Client-side caching](https://redis.io/docs/latest/develop/reference/client-side-caching/): `CLIENT TRACKING`, RESP3, invalidation, `BCAST` và `OPTIN`.
-- [Redis — CLIENT TRACKING](https://redis.io/docs/latest/commands/client-tracking/): cú pháp và lựa chọn theo dõi key.
-- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): LFU/LRU và các chính sách quản lý bộ nhớ.
-- [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): slot mapping, giới hạn phân phối một key.
-- [Caffeine — User guide](https://github.com/ben-manes/caffeine/wiki): cache trong JVM, eviction, expiration và cơ chế load.
+- [Redis — Client-side caching](https://redis.io/docs/latest/develop/reference/client-side-caching/): `CLIENT TRACKING`, RESP3, invalidation, `BCAST`, and `OPTIN`.
+- [Redis — CLIENT TRACKING](https://redis.io/docs/latest/commands/client-tracking/): syntax and key-tracking options.
+- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): LFU/LRU and memory management policies.
+- [Redis — Redis Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): slot mapping and single-key distribution limits.
+- [Caffeine — User guide](https://github.com/ben-manes/caffeine/wiki): JVM caching, eviction, expiration, and loading mechanics.

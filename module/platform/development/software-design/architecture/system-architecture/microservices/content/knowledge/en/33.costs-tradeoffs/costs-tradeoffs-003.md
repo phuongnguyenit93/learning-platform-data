@@ -1,161 +1,161 @@
-# Chi phí quan sát, môi trường và đường ống phát hành
+# Observability, Environment, and Release Pipeline Costs
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Chi phí và đánh đổi. Tài liệu phân tích tổng chi phí sở hữu của ba năng lực thường tăng nhanh khi hệ thống phát triển thành nhiều microservice: **observability** (logs, metrics, traces, alerting), **môi trường chạy** (local, test, preview, staging, production) và **CI/CD pipelines** (build, test, scan, publish, deploy, verify). Mục tiêu là giữ khả năng chẩn đoán, kiểm thử và phát hành an toàn trong khi kiểm soát cloud spend, công cụ, lưu trữ telemetry, compute, thời gian chờ CI và công sức vận hành.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Costs and Trade-offs. This document analyzes the total cost of ownership of three capabilities that frequently grow rapidly as a system evolves into many microservices: **observability** (logs, metrics, traces, alerting), **runtime environments** (local, test, preview, staging, production), and **CI/CD pipelines** (build, test, scan, publish, deploy, verify). The goal is to preserve diagnostic clarity, test coverage, and release safety while controlling cloud spend, tooling, telemetry storage, compute, CI wait times, and operational effort.
 
-## 1. Vì sao chi phí vận hành tăng nhanh khi số microservice tăng?
+## 1. Why do operational costs grow quickly as microservice count rises?
 
-Một ứng dụng nguyên khối thường có một vài pipeline, một nhóm dashboard, một môi trường kiểm thử và một số deployment units. Khi tách thành nhiều service, mỗi service có thể kéo theo:
+A monolithic application typically has a few pipelines, one set of dashboards, one test environment, and a small number of deployment units. When split into many services, each service can bring:
 
-- Build image, lưu artifact, SBOM và vulnerability scan riêng.
-- Pipeline test, contract verification, integration test và deploy riêng.
-- Namespace, config, secret, service account và network policy.
-- Logs, metrics, traces, dashboards, alerts và retention.
-- Database/schema, broker topic, cache, storage và backup.
-- Preview environment cho pull request, staging và vùng DR.
-- On-call runbook, SLO, capacity planning và cost allocation.
-- Thời gian kỹ sư chờ build, đọc log, xử lý flaky test và bảo trì tooling.
+- Separate image builds, artifact storage, SBOMs, and vulnerability scans.
+- Separate test pipelines, contract verification, integration tests, and deployments.
+- Namespaces, configs, secrets, service accounts, and network policies.
+- Logs, metrics, traces, dashboards, alerts, and retention.
+- Databases/schemas, broker topics, caches, storage, and backups.
+- Preview environments for pull requests, staging, and DR regions.
+- On-call runbooks, SLOs, capacity planning, and cost allocation.
+- Engineering time spent waiting on builds, reading logs, fixing flaky tests, and maintaining tooling.
 
-Chi phí không tăng đơn giản theo số lượng service. Một số hạ tầng dùng chung có thể chia sẻ hiệu quả, nhưng **telemetry volume, số pipeline executions, số môi trường tồn tại đồng thời và mức độ phức tạp của dependency graph** có thể tăng nhanh hơn traffic người dùng.
+Costs do not scale strictly by service count. Some shared infrastructure amortizes well, yet **telemetry volume, pipeline executions, concurrent environments, and dependency-graph complexity** can grow faster than user traffic.
 
-Ví dụ một nền tảng có 40 service, mỗi service chạy 3 replicas, tạo log ở mức 2 KB/request, nhận tổng cộng 8.000 request/s và trace sampling 10%. Nếu mỗi service có dashboard/alert/CI riêng nhưng không có chuẩn chung, nhóm vận hành vừa trả tiền cho dữ liệu, vừa trả tiền cho thời gian kỹ sư tìm kiếm và xử lý nhiễu.
+For example, a platform with 40 services running 3 replicas each, logging at 2 KB/request, handling 8,000 requests/s total, and sampling traces at 10%: if every service maintains custom dashboards, alerts, and CI without shared standards, operations pays both for the data and for engineer time spent hunting through noise.
 
-**Tổng chi phí sở hữu (TCO)** cần tính cả chi phí cloud, license, data transfer, storage, build minutes, runner capacity, môi trường tạm, công sức platform/SRE, on-call interruptions và thời gian phát triển bị mất. Tối ưu chỉ hóa đơn hạ tầng mà làm điều tra sự cố chậm hơn có thể khiến TCO tăng.
+**Total Cost of Ownership (TCO)** must include cloud bills, licenses, data transfer, storage, build minutes, runner capacity, ephemeral environments, platform/SRE effort, on-call interruptions, and lost development time. Optimizing only the infrastructure bill while slowing down incident investigation can raise TCO.
 
-## 2. Khung TCO cho observability, môi trường và CI/CD
+## 2. TCO framework for observability, environments, and CI/CD
 
-Có thể chia chi phí thành các nhóm:
+Costs can be grouped into categories:
 
-| Nhóm | Thành phần tính phí | Chi phí ẩn thường bị bỏ qua |
+| Category | Billable components | Hidden costs often overlooked |
 | --- | --- | --- |
-| Observability | Ingestion logs/metrics/traces, index, retention, query, alerting, egress | Cardinality, debug time, alert fatigue, instrumentation maintenance |
-| Runtime environments | Compute, memory, database, broker, cache, storage, network, load balancer | Idle resources, data copies, drift, cleanup, secrets và access management |
-| CI/CD | Runner minutes, build cache, artifact storage, registry transfer, security scans | Pipeline maintenance, queue time, flaky reruns, duplicated builds |
-| Shared platform | Control plane, cluster, gateways, secrets, policy, developer portal | Platform on-call, upgrades, support tickets, capacity reserve |
+| Observability | Log/metric/trace ingestion, indexing, retention, queries, alerting, egress | Cardinality, debug time, alert fatigue, instrumentation maintenance |
+| Runtime environments | Compute, memory, databases, brokers, caches, storage, networking, load balancers | Idle resources, data copies, drift, cleanup, secrets and access management |
+| CI/CD | Runner minutes, build caches, artifact storage, registry transfer, security scans | Pipeline maintenance, queue time, flaky reruns, duplicate builds |
+| Shared platform | Control plane, clusters, gateways, secrets, policies, developer portals | Platform on-call, upgrades, support tickets, capacity reserves |
 | People | SRE/platform/DevEx time, incident response, release coordination | Context switching, manual approvals, repeated troubleshooting |
-| Risk | Downtime, failed release, data recovery, compliance | Mất doanh thu, phạt SLA, customer trust, recovery work |
+| Risk | Downtime, failed releases, data recovery, compliance | Lost revenue, SLA penalties, customer trust, recovery work |
 
-Một mô hình đơn giản:
+A simple model:
 
 \[
 TCO = C_{telemetry} + C_{environment} + C_{pipeline} + C_{platform} + C_{people} + C_{risk}
 \]
 
-Không phải mọi khoản đều có thể quy đổi chính xác thành tiền. Tuy nhiên cần tách **cash cost** (hóa đơn cloud/tooling) khỏi **engineering opportunity cost** (giờ kỹ sư) và **risk cost** (sự cố, release failure, recovery). Khi so sánh hai phương án, giữ cùng phạm vi và kỳ đo, tránh cộng trùng chi phí shared infrastructure.
+Not every item translates neatly into currency. Still, separate **cash cost** (cloud/tooling invoices) from **engineering opportunity cost** (engineer hours) and **risk cost** (incidents, failed releases, recovery). When comparing two options, keep scope and measurement window identical and avoid double-counting shared infrastructure.
 
-## 3. Chi phí observability gồm những gì?
+## 3. What makes up observability costs?
 
-Observability thường gồm ba loại dữ liệu chính:
+Observability typically consists of three primary telemetry types:
 
-- **Logs:** sự kiện có ngữ cảnh, error messages, audit và diagnostic records.
-- **Metrics:** chuỗi số liệu có nhãn, phù hợp dashboard, alert và phân tích xu hướng.
-- **Traces:** các span nối request qua gateway, service, database và dependency.
+- **Logs:** contextual events, error messages, audit, and diagnostic records.
+- **Metrics:** labeled numeric time series suited for dashboards, alerts, and trend analysis.
+- **Traces:** spans linking a request across gateways, services, databases, and dependencies.
 
-Có thể thêm profiling, continuous profiling, RUM, synthetic monitoring, events và audit streams. Mỗi loại có đặc tính volume, cardinality, retention và giá trị điều tra khác nhau.
+Additional signals include profiling, continuous profiling, RUM, synthetic monitoring, events, and audit streams. Each differs in volume, cardinality, retention, and investigative value.
 
 ### 3.1. Logs
 
-Chi phí logs thường chịu ảnh hưởng bởi:
+Log costs are typically driven by:
 
-- Số request và số dòng log trên mỗi request.
-- Kích thước trung bình mỗi record sau serialization/compression.
-- Log level và mức độ verbose.
-- Số lần ghi lặp trong retry/error loops.
-- Ingestion, parsing, indexing và replication.
+- Request volume and log lines emitted per request.
+- Average record size after serialization/compression.
+- Log level and verbosity.
+- Repeated writes inside retry/error loops.
+- Ingestion, parsing, indexing, and replication.
 - Hot/warm/cold retention.
-- Query frequency và scan volume.
+- Query frequency and scan volume.
 - Cross-region/network egress.
-- Data redaction, enrichment và routing.
+- Data redaction, enrichment, and routing.
 
-Ví dụ: 5.000 request/s, mỗi request tạo 4 log records, trung bình 700 bytes/record:
+Example: 5,000 requests/s, 4 log records per request, averaging 700 bytes/record:
 
 \[
-5.000 \times 4 \times 700 = 14.000.000 \text{ bytes/s}
+5{,}000 \times 4 \times 700 = 14{,}000{,}000 \text{ bytes/s}
 \]
 
-Tương đương khoảng 14 MB/s trước compression, khoảng 1,21 TB/ngày theo đơn vị thập phân nếu volume ổn định cả ngày. Đây là phép tính minh họa; thực tế phải đo kích thước record sau pipeline và tính burst, replication, indexing.
+This equals roughly 14 MB/s before compression, or about 1.21 TB/day in decimal units if volume stays steady all day. This is an illustrative calculation; in practice measure post-pipeline record sizes and include bursts, replication, and indexing.
 
-Nếu mọi request đều ghi INFO log gồm toàn bộ payload, header và response body, chi phí có thể tăng mạnh đồng thời tạo rủi ro PII/secret. Log nên mô tả **sự kiện có giá trị vận hành**, không phải sao chép toàn bộ giao tiếp.
+If every request writes INFO logs containing full payloads, headers, and response bodies, costs soar while creating PII/secret exposure risks. Logs should record **operationally meaningful events**, not mirror entire wire payloads.
 
-### 3.2. Metrics và cardinality
+### 3.2. Metrics and cardinality
 
-Metrics thường có chi phí liên quan đến số lượng time series, scrape interval, label cardinality và retention.
+Metrics costs generally depend on active time series count, scrape intervals, label cardinality, and retention.
 
-Một metric `http_requests_total` có thể có labels:
+An `http_requests_total` metric might carry labels:
 
 - `service`
-- `route` (route template, không phải URL chứa ID)
+- `route` (route template, not a URL containing IDs)
 - `method`
 - `status_class`
 - `region`
 
-Nếu thêm `user_id`, `order_id`, `trace_id`, `session_id` hoặc raw URL làm label, mỗi giá trị mới có thể tạo series mới. Cardinality bùng nổ khiến memory, ingestion, query và storage tăng.
+Adding `user_id`, `order_id`, `trace_id`, `session_id`, or raw URLs as labels causes every new value to spawn a new series. Cardinality explosions drive up memory, ingestion, query, and storage costs.
 
-Ví dụ 30 service × 20 route × 5 status classes × 3 regions = 9.000 tổ hợp tiềm năng cho một metric. Thêm 100.000 user IDs sẽ khiến số tổ hợp lý thuyết lên tới hàng trăm triệu, dù không phải tất cả đều xuất hiện đồng thời.
+For example, 30 services × 20 routes × 5 status classes × 3 regions = 9,000 potential combinations for one metric. Adding 100,000 user IDs pushes theoretical combinations into the hundreds of millions, even if not all appear simultaneously.
 
-**Không dùng metric labels cho dữ liệu định danh từng request.** Trace ID và order ID phù hợp trong log/traces có access control; metrics dùng dimension hữu hạn, được kiểm soát.
+**Never put per-request identifiers into metric labels.** Trace IDs and order IDs belong in access-controlled logs/traces; metrics should use bounded, governed dimensions.
 
-### 3.3. Traces và sampling
+### 3.3. Traces and sampling
 
-Một distributed trace có thể tạo nhiều span cho mỗi hành trình. Nếu một request qua gateway, 6 service, 3 database calls và 2 message operations, trace có thể có hàng chục span.
+A distributed trace can generate many spans per journey. If a request crosses a gateway, 6 services, 3 database calls, and 2 messaging operations, the trace may contain dozens of spans.
 
-Chi phí chịu ảnh hưởng bởi:
+Costs are driven by:
 
 - Request volume × spans/request.
-- Sampling ratio và tail-sampling policy.
-- Span attributes/events và payload size.
-- Storage/index/retention.
-- Query và cross-service correlation.
-- Trace propagation và collector compute.
+- Sampling ratio and tail-sampling policies.
+- Span attributes/events and payload size.
+- Storage/indexing/retention.
+- Queries and cross-service correlation.
+- Trace propagation and collector compute.
 
-Head sampling quyết định ở đầu request nên có chi phí thấp và dễ dự đoán, nhưng có thể bỏ sót lỗi hiếm. Tail sampling đợi thấy kết quả trace rồi chọn giữ trace lỗi/chậm; có giá trị chẩn đoán cao hơn nhưng cần buffer, memory và collector capacity.
+Head sampling decides at the start of a request, keeping cost low and predictable while risking missing rare errors. Tail sampling waits to inspect the trace outcome and keeps slow/error traces; it offers higher diagnostic value at the cost of buffering, memory, and collector capacity.
 
-Một chính sách thường dùng: giữ tỷ lệ nhỏ trace bình thường, ưu tiên trace có error, latency vượt ngưỡng, retry bất thường hoặc route critical. Tuy nhiên sampling phải nhất quán theo trace để các service không giữ những đoạn rời rạc. Không tăng sampling lên 100% toàn hệ thống chỉ vì một incident ngắn mà không có timebox/guardrail.
+A common policy: retain a small percentage of normal traces while prioritizing traces with errors, latency breaches, unusual retries, or critical routes. However, sampling decisions must stay consistent per trace so services do not keep disconnected fragments. Never crank sampling to 100% system-wide for a brief incident without a timebox/guardrail.
 
-## 4. Đo volume trước khi chọn công cụ
+## 4. Measure volume before selecting tools
 
-Đừng bắt đầu bằng bảng giá của vendor. Hãy đo workload:
+Do not start with a vendor price list. Measure the workload first:
 
-| Đầu vào | Cách thu thập |
+| Input | How to collect |
 | --- | --- |
-| Requests/second theo service/route | Gateway và service metrics |
-| Logs/request và bytes/log | Sample log pipeline ở production-like load |
-| Spans/request và bytes/span | Trace collector statistics |
-| Metric active series | Prometheus/metrics backend cardinality view |
-| Retention theo loại dữ liệu | Policy hiện hành và nhu cầu điều tra |
+| Requests/second per service/route | Gateway and service metrics |
+| Logs/request and bytes/log | Sample log pipeline under production-like load |
+| Spans/request and bytes/span | Trace collector statistics |
+| Active metric series | Prometheus/metrics backend cardinality view |
+| Retention by data type | Current policy and investigation needs |
 | Query rate/concurrency | Audit/query analytics |
-| Ingestion burst factor | Peak traffic, deploy, batch jobs, incident |
-| Replication/egress | Cloud network metrics và vendor billing |
-| Data growth | So sánh volume theo tuần/tháng |
-| Cost per unit | Billing export, usage API hoặc invoice |
+| Ingestion burst factor | Peak traffic, deploys, batch jobs, incidents |
+| Replication/egress | Cloud network metrics and vendor billing |
+| Data growth | Week-over-week / month-over-month volume comparison |
+| Cost per unit | Billing exports, usage APIs, or invoices |
 
-Tách **steady state**, **peak**, **incident mode** và **backfill/replay**. Khi hệ thống gặp lỗi, retry loops và verbose logs có thể làm ingestion tăng đúng lúc observability cần hoạt động nhất. Thiết kế budget có headroom và giới hạn chống log storm.
+Separate **steady state**, **peak**, **incident mode**, and **backfill/replay**. During an outage, retry loops and verbose logs can spike ingestion right when observability is needed most. Build budgets with headroom and log-storm limits.
 
-Một baseline hữu ích gồm:
-- GB logs/ngày theo service và environment.
-- Active metric series và samples/second.
-- Traces ingested/ngày, spans/trace và sampling ratio.
-- Storage hot/warm/cold.
-- Chi phí query và số người dùng/công cụ.
-- Thời gian từ alert đến tìm ra trace/log hữu ích.
-- Tỷ lệ alert actionable và false positive.
+A useful baseline includes:
+- GB of logs/day by service and environment.
+- Active metric series and samples/second.
+- Traces ingested/day, spans/trace, and sampling ratio.
+- Hot/warm/cold storage.
+- Query costs and user/tool counts.
+- Time from alert to finding a useful trace/log.
+- Actionable vs. false-positive alert rates.
 
-## 5. Quản lý log level và nội dung log
+## 5. Managing log levels and log contents
 
-### 5.1. Log level theo mục đích
+### 5.1. Purpose-driven log levels
 
-| Level | Khi nào dùng | Chính sách điển hình |
+| Level | When to use | Typical policy |
 | --- | --- | --- |
-| ERROR | Một thao tác quan trọng thất bại, cần xử lý | Có error code, correlation ID và context tối thiểu |
-| WARN | Hành vi bất thường nhưng có thể phục hồi/degrade | Tránh lặp mỗi retry nếu cùng một lỗi |
-| INFO | Lifecycle hoặc business events có giá trị | Có chọn lọc, không log từng bước vô nghĩa |
-| DEBUG | Chi tiết phục vụ chẩn đoán | Tắt mặc định ở production, bật có giới hạn/timebox |
-| TRACE | Chi tiết rất sâu | Chỉ dùng ngắn hạn và có guardrail |
+| ERROR | An important operation failed and needs attention | Include error code, correlation ID, and minimal context |
+| WARN | Abnormal behavior that can recover/degrade | Avoid repeating on every retry for the same error |
+| INFO | Valuable lifecycle or business events | Selective; do not log meaningless micro-steps |
+| DEBUG | Diagnostic details | Off by default in production; enabled with limits/timebox |
+| TRACE | Very deep detail | Short-lived only, with strict guardrails |
 
-Không log ERROR cho mọi lỗi validation do người dùng nhập sai; điều đó làm alert và dashboard nhiễu. Một lỗi được retry thành công có thể là WARN hoặc metric/event tùy policy. Nếu log một stack trace cho từng request trong outage, ingestion có thể tăng gấp nhiều lần.
+Do not log ERROR for every user-input validation failure; that creates noisy alerts and dashboards. An error resolved by a successful retry may be WARN or a metric/event depending on policy. Logging a full stack trace for every request during an outage can multiply ingestion many times over.
 
 ### 5.2. Structured logging
 
-Ưu tiên JSON/structured fields thay vì chuỗi văn bản khó truy vấn:
+Prefer JSON/structured fields over hard-to-query text strings:
 
 ~~~json
 {
@@ -173,44 +173,44 @@ Không log ERROR cho mọi lỗi validation do người dùng nhập sai; điề
 }
 ~~~
 
-Giá trị chỉ là ví dụ. Không đưa access token, cookie, mật khẩu, payment card data, PII không cần thiết hoặc raw request body vào log. Correlation ID phải được tạo/kiểm soát phù hợp; không dùng nó làm credential.
+Values are illustrative only. Never log access tokens, cookies, passwords, payment card data, unnecessary PII, or raw request bodies. Correlation IDs must be generated and governed properly; never use them as credentials.
 
-### 5.3. Sampling log
+### 5.3. Log sampling
 
-Có thể áp dụng:
-- Giữ toàn bộ security/audit events bắt buộc theo retention policy.
-- Giữ error events có ý nghĩa và một tỷ lệ success logs.
-- Giảm log lặp theo cùng error fingerprint.
-- Gộp periodic status thành metrics thay vì log mỗi vài giây.
-- Bật DEBUG có thời hạn, scope theo service/tenant/trace khi được phép.
-- Đảm bảo sampling không làm mất bằng chứng bắt buộc cho compliance hoặc điều tra.
+Techniques to apply:
+- Retain 100% of mandatory security/audit events per retention policy.
+- Keep meaningful error events and a sampled percentage of success logs.
+- Deduplicate repeated logs sharing the same error fingerprint.
+- Roll periodic status checks into metrics instead of logging every few seconds.
+- Enable timeboxed DEBUG logging scoped by service/tenant/trace where permitted.
+- Ensure sampling never drops evidence required for compliance or investigations.
 
-Sampling không phải cách che lỗi. Nếu bỏ log theo tỷ lệ, vẫn cần metrics đếm tổng số request/error để không làm sai SLI.
+Sampling is not a way to hide failures. If you drop a fraction of logs, keep metrics counting total requests and errors so SLIs stay accurate.
 
-## 6. Retention và tiering dữ liệu quan sát
+## 6. Retention and tiering for observability data
 
-Không phải mọi dữ liệu cần giữ cùng thời gian hoặc cùng tốc độ truy vấn.
+Not all telemetry needs the same retention window or query speed.
 
-| Tier | Dữ liệu phù hợp | Mục tiêu | Trade-off |
+| Tier | Suitable data | Goal | Trade-offs |
 | --- | --- | --- | --- |
-| Hot | Metrics gần đây, error logs, trace lỗi/chậm | Truy vấn nhanh trong incident | Giá lưu trữ/index cao |
-| Warm | Logs/traces phục vụ điều tra theo tuần/tháng | Truy vấn ít thường xuyên | Chậm hơn, chi phí thấp hơn |
-| Cold/archive | Audit hoặc dữ liệu bắt buộc dài hạn | Lưu giữ/tuân thủ | Restore/query chậm, chi phí truy xuất |
-| Drop/aggregate | Debug noise, high-volume success details | Giảm volume | Không còn chi tiết từng event |
+| Hot | Recent metrics, error logs, error/slow traces | Fast queries during incidents | High storage/indexing cost |
+| Warm | Logs/traces for weekly/monthly investigations | Less frequent queries | Slower, lower cost |
+| Cold/archive | Audits or long-term mandatory records | Retention/compliance | Slow restore/query, retrieval fees |
+| Drop/aggregate | Debug noise, high-volume success details | Reduce volume | Loses individual event detail |
 
-Retention phải căn cứ:
-- SLO/incident investigation window.
-- Compliance, legal hold và audit obligations.
-- Data classification và privacy policy.
-- Thời gian phát hiện lỗi tiềm ẩn (ví dụ corruption phát hiện sau nhiều tuần).
-- Chi phí storage, index và restore.
-- Khả năng tái tạo dữ liệu từ nguồn khác.
+Base retention on:
+- SLO/incident investigation windows.
+- Compliance, legal holds, and audit obligations.
+- Data classification and privacy policies.
+- Time to detect latent bugs (e.g., data corruption noticed weeks later).
+- Storage, indexing, and restore costs.
+- Ability to regenerate data from another source.
 
-Đừng tự động xóa audit logs chỉ vì giá cao. Ngược lại, không giữ raw debug logs vô thời hạn nếu không có lý do và quyền truy cập rõ. Có thể giữ metrics aggregate lâu hơn logs chi tiết; traces lỗi/chậm theo policy khác với traces success bình thường.
+Never auto-delete audit logs just because pricing is high. Conversely, do not retain raw debug logs forever without a clear reason and access controls. Aggregate metrics can be kept longer than detailed logs; error/slow traces can follow a different policy from normal success traces.
 
-## 7. Observability pipeline và kiến trúc collector
+## 7. Observability pipelines and collector architecture
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ~~~text
 Application SDK / Agent
@@ -230,41 +230,41 @@ Gateway / Regional Collector
 Dashboards / Alerts / Query
 ~~~
 
-Các điểm thiết kế ảnh hưởng chi phí:
+Design choices impacting cost:
 
-- Thu thập ở node/daemon hay sidecar theo từng Pod.
-- Buffer, batch, compression và retry ở collector.
-- Sampling/filtering trước hay sau khi gửi qua network.
-- Centralized vs regional gateway.
-- Multi-tenant isolation và quotas.
-- Backpressure khi backend chậm.
-- Collector CPU/memory và autoscaling.
+- Node/daemon collection vs. per-Pod sidecars.
+- Buffering, batching, compression, and retries in the collector.
+- Sampling/filtering before vs. after network transmission.
+- Centralized vs. regional gateways.
+- Multi-tenant isolation and quotas.
+- Backpressure when backends slow down.
+- Collector CPU/memory and autoscaling.
 - Cross-region egress.
-- Redaction trước khi dữ liệu rời workload.
-- HA của collector để telemetry không bị mất khi một Pod/node lỗi.
+- Redaction before data leaves the workload.
+- Collector HA so telemetry is not lost when a Pod/node fails.
 
-Sidecar có thể cô lập cấu hình theo service nhưng tạo overhead cho từng Pod; daemonset dùng chung agent hiệu quả hơn nhưng cần quản lý isolation và resource limits. Không có mô hình luôn rẻ nhất; đo theo số Pod, throughput và yêu cầu bảo mật.
+Sidecars isolate per-service configuration while adding per-Pod overhead; DaemonSets share agents more efficiently while requiring isolation and resource-limit management. Neither is universally cheapest; measure by Pod count, throughput, and security needs.
 
-**Telemetry backend không được làm hỏng business path.** Nếu collector/backend chậm, ứng dụng nên có bounded buffer, drop policy có ưu tiên và metric báo dropped telemetry. Không block request nghiệp vụ vô hạn để chờ ghi log/traces.
+**Telemetry backends must never break the business path.** If a collector/backend stalls, applications need bounded buffers, priority drop policies, and a dropped-telemetry metric. Never block business requests indefinitely waiting to flush logs or traces.
 
-## 8. Managed observability hay tự vận hành?
+## 8. Managed observability vs. self-hosted
 
-| Phương án | Chi phí trực tiếp | Chi phí vận hành | Phù hợp khi |
+| Option | Direct costs | Operational costs | Fits when |
 | --- | --- | --- | --- |
-| Managed SaaS | Usage/license, ingestion, retention, egress | Ít quản lý backend hơn, vẫn cần instrumentation/governance | Muốn triển khai nhanh, ít năng lực vận hành data platform |
-| Self-hosted | Compute, storage, network, backup | Upgrade, scaling, HA, tuning, incident, security | Có đội platform/data đủ năng lực và workload ổn định |
-| Hybrid | Một số dữ liệu ở SaaS, số khác lưu nội bộ | Hai hệ thống và routing phức tạp hơn | Có yêu cầu residency/compliance hoặc tối ưu từng data type |
+| Managed SaaS | Usage/licenses, ingestion, retention, egress | Less backend management; still needs instrumentation/governance | Fast rollout desired, limited data-platform ops capacity |
+| Self-hosted | Compute, storage, network, backups | Upgrades, scaling, HA, tuning, incidents, security | Strong platform/data team and steady workloads |
+| Hybrid | Some data in SaaS, other data kept in-house | Two systems and more complex routing | Residency/compliance needs or per-data-type optimization |
 
-Không so sánh chỉ giá ingestion. Self-hosted còn có:
-- Kỹ sư quản lý cluster, shard, index và storage.
-- Backup/restore, upgrades và vulnerability patching.
-- HA, capacity, query performance và on-call.
-- Chi phí phần cứng/compute dự phòng.
-- Thời gian xây dashboards, alerting và access controls.
+Do not compare ingestion list prices alone. Self-hosted also incurs:
+- Engineering time managing clusters, shards, indexes, and storage.
+- Backup/restore, upgrades, and vulnerability patching.
+- HA, capacity, query performance, and on-call.
+- Spare hardware/compute overhead.
+- Time building dashboards, alerting, and access controls.
 
-Managed SaaS có thể tính thêm retention, high-cardinality metrics, query volume, users, synthetic checks hoặc network egress. Hãy dùng usage export thực tế và dự báo 12 tháng, không chỉ con số giá niêm yết.
+Managed SaaS may add fees for retention, high-cardinality metrics, query volume, seats, synthetic checks, or network egress. Use actual usage exports and a 12-month forecast rather than headline sticker prices.
 
-Một công thức so sánh:
+A comparison formula:
 
 \[
 C_{managed}=C_{license}+C_{ingestion}+C_{retention}+C_{query}+C_{egress}+C_{people}
@@ -274,115 +274,115 @@ C_{managed}=C_{license}+C_{ingestion}+C_{retention}+C_{query}+C_{egress}+C_{peop
 C_{self}=C_{compute}+C_{storage}+C_{network}+C_{backup}+C_{people}+C_{risk}
 \]
 
-Đưa cùng workload, retention, availability target và staffing assumptions vào phép so sánh. Chi phí con người cần dùng số giờ thực tế và chi phí nội bộ được tổ chức chấp nhận, không ước đoán như giá vendor.
+Feed identical workloads, retention, availability targets, and staffing assumptions into both equations. People costs should reflect real hours and organizationally accepted internal rates, not arbitrary vendor-style guesses.
 
-## 9. Chi phí môi trường phát triển và kiểm thử
+## 9. Development and testing environment costs
 
-Một microservice có thể chạy ở nhiều loại môi trường:
+A microservice may run across several environment types:
 
-| Môi trường | Mục đích | Tuổi thọ | Chi phí cần kiểm soát |
+| Environment | Purpose | Lifespan | Costs to control |
 | --- | --- | --- | --- |
-| Local | Phát triển, unit/component test | Theo máy developer | CPU/RAM, Docker images, data seed |
-| Shared dev | Tích hợp thường xuyên | Dài hạn | Shared database, contention, drift |
-| Per-PR preview | Review thay đổi và workflow | Tạm thời | Namespace, DB, broker, DNS, cleanup |
-| Integration test | Test dependency thật có kiểm soát | Theo job/suite | Container startup và data |
-| Staging | Kiểm thử gần production, release rehearsal | Dài hạn hoặc theo đợt | Replicas, data refresh, drift |
-| Performance | Load/stress/capacity test | Theo lịch | Compute lớn, data volume, external sandbox |
-| DR/recovery | Restore/failover rehearsal | Theo bài diễn tập | Standby capacity, snapshots, replication |
-| Production | Phục vụ khách hàng | Liên tục | Availability, scale, redundancy |
+| Local | Development, unit/component tests | Per developer machine | CPU/RAM, Docker images, seed data |
+| Shared dev | Frequent integration | Long-lived | Shared DB, contention, drift |
+| Per-PR preview | Change and workflow review | Ephemeral | Namespaces, DB, broker, DNS, cleanup |
+| Integration test | Controlled real-dependency testing | Per job/suite | Container startup and data |
+| Staging | Production-like testing, release rehearsal | Long-lived or batched | Replicas, data refresh, drift |
+| Performance | Load/stress/capacity testing | Scheduled | Heavy compute, data volume, external sandboxes |
+| DR/recovery | Restore/failover rehearsal | Per drill | Standby capacity, snapshots, replication |
+| Production | Serving customers | Continuous | Availability, scale, redundancy |
 
-Nếu mỗi PR tạo một bản copy đầy đủ của production (40 service, database, broker, cache, load balancer), chi phí có thể tăng rất nhanh. Ngược lại, một shared dev environment duy nhất có thể tạo queue, data collisions và feedback chậm, làm engineering cost cao.
+If every PR clones full production (40 services, databases, brokers, caches, load balancers), costs explode rapidly. Conversely, a single shared dev environment creates queues, data collisions, and slow feedback, driving up engineering costs.
 
-**Chọn mức cô lập theo rủi ro và mục tiêu test**, không mặc định mọi test phải có một cluster hoàn chỉnh.
+**Select isolation levels by risk and test objective**, rather than giving every test a complete cluster by default.
 
-## 10. Mô hình môi trường: shared, ephemeral và hybrid
+## 10. Environment models: shared, ephemeral, and hybrid
 
 ### Shared environments
 
-Ưu điểm:
-- Tài nguyên được chia sẻ.
-- Dễ giữ một bộ dữ liệu tích hợp.
-- Phù hợp test tương tác dài hạn hoặc demo.
+Pros:
+- Shared resources.
+- Easy to maintain a single integration dataset.
+- Good for long-running exploratory testing or demos.
 
-Nhược điểm:
-- Data collisions, state drift và test flakiness.
-- Một nhóm deploy ảnh hưởng nhóm khác.
-- Khó tạo fault injection riêng.
-- Chi phí tranh chấp và thời gian chờ không xuất hiện trên invoice.
+Cons:
+- Data collisions, state drift, and test flakiness.
+- One team's deploy disrupts another team.
+- Hard to run isolated fault injection.
+- Contention and wait costs stay hidden from invoices.
 
 ### Ephemeral environments
 
-Mỗi pull request hoặc test suite tạo tài nguyên có tên theo run ID, sau đó tự cleanup.
+Each pull request or test suite spins up resources tagged with a run ID, then cleans them up automatically.
 
-Ưu điểm:
-- Cách ly code/config/data.
-- Có thể chạy song song.
-- Dễ tái hiện bug theo version.
-- Không tích tụ tài nguyên nếu TTL/cleanup hoạt động.
+Pros:
+- Code/config/data isolation.
+- Parallel execution.
+- Easy version-specific bug reproduction.
+- No resource accumulation if TTL/cleanup works.
 
-Nhược điểm:
-- Startup/teardown cost.
-- Nhiều bản sao DB/broker và network resources.
-- Cần tự động hóa secrets, DNS, quota, policy.
-- Nếu tạo cả stack production cho mọi PR, chi phí và thời gian lớn.
+Cons:
+- Startup/teardown overhead.
+- Many DB/broker copies and network resources.
+- Requires automating secrets, DNS, quotas, and policies.
+- Cloning the full production stack per PR is slow and expensive.
 
 ### Hybrid
 
-Giữ shared platform services (registry, cluster control plane, observability) nhưng tạo namespace/schema/topic/tenant riêng cho mỗi PR; chỉ những dependency cần semantics thật mới được tạo container hoặc instance riêng.
+Keep shared platform services (registry, cluster control plane, observability) while provisioning isolated namespaces/schemas/topics/tenants per PR; spin up dedicated containers or instances only for dependencies needing authentic engine semantics.
 
-Hybrid thường là điểm khởi đầu tốt:
-- Unit tests không cần cluster.
-- Component tests dùng Testcontainers.
-- Contract tests dùng provider state/contract broker.
-- Workflow slices dùng namespace hoặc compose stack nhỏ.
-- Một số PR quan trọng tạo preview environment đầy đủ hơn.
-- Staging và production-like performance test có lịch riêng.
+Hybrid is often the best starting point:
+- Unit tests need no cluster.
+- Component tests use Testcontainers.
+- Contract tests use provider states/contract brokers.
+- Workflow slices use a small namespace or Compose stack.
+- Critical PRs spin up fuller preview environments.
+- Staging and production-like performance tests run on separate schedules.
 
-## 11. Chi phí của một ephemeral environment
+## 11. Cost of an ephemeral environment
 
-Một preview environment có thể gồm:
+A preview environment may include:
 
-- Kubernetes namespace, service deployments và ingress.
-- PostgreSQL schema/instance hoặc database ephemeral.
-- Kafka topics/consumer groups hoặc broker container.
+- Kubernetes namespace, service deployments, and ingress.
+- Ephemeral PostgreSQL schema/instance or database.
+- Kafka topics/consumer groups or broker container.
 - Redis/cache namespace.
 - Object storage prefix.
-- DNS/certificate/route.
-- Secret/identity và policy.
-- Observability labels, logs và traces.
-- Test runner và cleanup controller.
+- DNS/certificates/routes.
+- Secrets/identities and policies.
+- Observability labels, logs, and traces.
+- Test runners and cleanup controllers.
 
-Ước tính chi phí:
+Cost estimate:
 
 \[
 C_{preview} = \sum_i (resource\_quantity_i \times unit\_rate_i \times lifetime_i)
 \]
 
-Ví dụ minh họa: một PR preview dùng 2 vCPU và 4 GiB RAM trong 3 giờ, cùng database nhỏ 1 vCPU/2 GiB trong 3 giờ. Nếu giá nội bộ giả định lần lượt là 0,04 USD/vCPU-hour và 0,006 USD/GiB-hour, phần compute ước tính:
+Illustrative example: a PR preview uses 2 vCPU and 4 GiB RAM for 3 hours, plus a small 1 vCPU/2 GiB database for 3 hours. Assuming hypothetical internal rates of 0.04 USD/vCPU-hour and 0.006 USD/GiB-hour, estimated compute is:
 
-- App CPU: 2 × 3 × 0,04 = 0,24 USD.
-- App memory: 4 × 3 × 0,006 = 0,072 USD.
-- DB CPU: 1 × 3 × 0,04 = 0,12 USD.
-- DB memory: 2 × 3 × 0,006 = 0,036 USD.
-- Tổng minh họa: 0,468 USD, chưa gồm storage, network, load balancer, control plane, log ingestion, snapshots và shared overhead.
+- App CPU: 2 × 3 × 0.04 = 0.24 USD.
+- App memory: 4 × 3 × 0.006 = 0.072 USD.
+- DB CPU: 1 × 3 × 0.04 = 0.12 USD.
+- DB memory: 2 × 3 × 0.006 = 0.036 USD.
+- Illustrative total: 0.468 USD, excluding storage, networking, load balancers, control plane, log ingestion, snapshots, and shared overhead.
 
-Các đơn giá chỉ là giả định để minh họa công thức, **không phải giá cloud hiện hành**. Phải lấy đơn giá từ billing export/pricing contract của môi trường thực tế.
+These unit rates are hypothetical to illustrate the formula, **not current cloud pricing**. Use real unit rates from your environment's billing exports/pricing contracts.
 
-Nếu có 80 PR/ngày, mỗi preview sống trung bình 3 giờ và chi phí 0,468 USD, chi phí biến đổi minh họa khoảng 37,44 USD/ngày. Nếu preview không tự dọn và sống 48 giờ, chi phí có thể tăng theo lifetime và concurrency. **TTL và cleanup là cơ chế FinOps**, không chỉ hygiene.
+At 80 PRs/day, each preview living 3 hours at 0.468 USD, illustrative variable cost is about 37.44 USD/day. If previews fail to clean up and linger 48 hours, costs scale with lifetime and concurrency. **TTLs and cleanup are FinOps mechanisms**, not just housekeeping.
 
-## 12. Giới hạn lifetime và tự động dọn môi trường
+## 12. Lifetime limits and automated environment cleanup
 
-Mọi môi trường tạm nên có:
+Every ephemeral environment should have:
 
 - `owner`, `pull_request`, `run_id`, `created_at`, `expires_at`.
-- TTL mặc định theo loại môi trường.
-- Controller/job cleanup sau merge, close hoặc cancel.
-- Scheduled janitor để xử lý orphan resources.
-- Exception có owner và ngày hết hạn, không có TTL vô thời hạn.
-- Báo cáo tài nguyên không còn traffic nhưng còn chi phí.
-- Cleanup theo đúng namespace/schema/topic/prefix được sở hữu.
+- Default TTL by environment type.
+- Cleanup controller/job triggered on merge, close, or cancellation.
+- Scheduled janitor to sweep orphan resources.
+- Exceptions with an owner and expiry date—never infinite TTLs.
+- Reporting on resources incurring cost with zero traffic.
+- Scoped cleanup touching only owned namespaces/schemas/topics/prefixes.
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~yaml
 environment:
@@ -395,75 +395,75 @@ environment:
   cleanup_policy: on-merge-or-ttl
 ~~~
 
-Đây là ví dụ. Trước khi xóa phải xác minh resource ownership và trạng thái test; không dùng một cleanup command wildcard xóa shared namespaces hoặc topic của người khác. Với môi trường cần giữ để điều tra, cho phép **hold with expiry** có approval và audit.
+This is an example. Always verify resource ownership and test state before deleting; never run wildcard cleanup commands that wipe shared namespaces or another team's topics. When an environment must be kept for investigation, support a **hold with expiry** backed by approval and auditing.
 
-Metrics môi trường:
-- Active previews theo PR/team.
+Environment metrics:
+- Active previews per PR/team.
 - Average/max lifetime.
 - Cost per preview.
 - Orphan resource count.
 - Cleanup success/failure rate.
 - Idle resource hours.
 - Startup time.
-- Quota exhaustion và scheduling delay.
+- Quota exhaustion and scheduling delays.
 
-## 13. Database và dữ liệu test trong môi trường tạm
+## 13. Databases and test data in ephemeral environments
 
-Database là một trong những phần tốn chi phí nhất của preview. Một số lựa chọn:
+Databases are among the costliest parts of previews. Options:
 
-| Cách làm | Ưu điểm | Trade-off |
+| Approach | Pros | Trade-offs |
 | --- | --- | --- |
-| DB container riêng | Cô lập tốt, version gần production | Startup và storage cost theo job |
-| Shared DB, schema riêng | Tiết kiệm instance, nhanh | Cần quota/cleanup/schema isolation |
-| Database branch/clone | Tạo snapshot nhanh tùy nền tảng | Storage copy-on-write và vendor limits |
-| Synthetic fixtures | Nhẹ, không chứa dữ liệu thật | Cần seed logic đủ đại diện |
-| Shared staging database | Dễ dùng | Data collision và test không deterministic |
+| Dedicated DB container | Good isolation, close to prod version | Per-job startup and storage cost |
+| Shared DB, separate schema | Saves instances, fast | Needs quotas/cleanup/schema isolation |
+| Database branch/clone | Fast snapshots depending on platform | Copy-on-write storage and vendor limits |
+| Synthetic fixtures | Lightweight, no real data | Needs representative seed logic |
+| Shared staging database | Simple to use | Data collisions and non-deterministic tests |
 
-Không copy nguyên PII production vào preview để “giống thật”. Dùng synthetic data hoặc dữ liệu đã anonymize theo policy; kiểm tra quyền, retention và xóa sau khi kết thúc.
+Never copy raw production PII into previews for "realism." Use synthetic or properly anonymized data per policy; enforce permissions, retention, and post-test deletion.
 
-Với database branch, đo:
-- Thời gian tạo/đóng branch.
-- Storage tăng thêm.
+With database branching, measure:
+- Branch creation/deletion time.
+- Incremental storage growth.
 - Backup/retention semantics.
 - Connection limits.
-- Isolation của migrations.
-- Tính tương thích với extension/version.
-- Chi phí giữ branch sau khi PR đóng.
+- Migration isolation.
+- Extension/version compatibility.
+- Cost of retaining branches after PR closure.
 
-Nếu test yêu cầu kiểm tra locking, migration, transaction isolation hoặc engine-specific behavior, dùng đúng engine/version phù hợp thay vì giả lập tất cả bằng H2.
+When tests verify locking, migrations, transaction isolation, or engine-specific behavior, use the actual matching engine/version rather than mocking everything with H2.
 
-## 14. Broker, cache và dependency trong preview
+## 14. Brokers, caches, and dependencies in previews
 
-Không nhất thiết mỗi PR cần một cluster Kafka/RabbitMQ đầy đủ. Có thể chọn:
-- Broker container cho integration tests ngắn.
-- Shared broker cluster với topic, ACL và consumer group riêng.
-- Managed ephemeral namespace/tenant nếu nền tảng hỗ trợ.
-- Contract test cho schema/producer/consumer khi không cần broker runtime.
-- Workflow slice chỉ tạo broker thật khi cần kiểm tra ordering, ack, offset và replay.
+Not every PR needs a full Kafka/RabbitMQ cluster. Choose among:
+- Ephemeral broker containers for short integration tests.
+- Shared broker cluster with dedicated topics, ACLs, and consumer groups.
+- Managed ephemeral namespaces/tenants where supported.
+- Contract tests for schemas/producers/consumers when a live broker is unnecessary.
+- Workflow slices spinning up real brokers only when verifying ordering, acks, offsets, and replays.
 
-Với Redis/cache:
-- Dùng prefix theo run ID hoặc instance riêng.
-- Không `FLUSHALL` trên shared cluster.
-- Xác định TTL và key cleanup.
-- Kiểm tra hot-key/cache stampede ở performance environment riêng.
-- Tránh cache dữ liệu test tồn tại sau khi namespace bị xóa.
+For Redis/caches:
+- Prefix keys by run ID or use isolated instances.
+- Never run `FLUSHALL` on a shared cluster.
+- Set explicit TTLs and key cleanup.
+- Test hot-key/cache-stampede behavior in dedicated performance environments.
+- Prevent test data from outliving namespace deletion.
 
-External provider sandbox thường có quota hoặc tài khoản dùng chung. Dùng stub/virtualization cho đa số test và chỉ chạy một số integration tests sandbox theo lịch/tenant được quản lý.
+External provider sandboxes often have shared quotas or accounts. Use stubs/virtualization for most tests and run live sandbox integration tests on a managed schedule/tenant.
 
-## 15. Staging có còn cần khi đã có preview environments?
+## 15. Is staging still needed when preview environments exist?
 
-Có. Staging và preview giải quyết hai mục tiêu khác nhau:
+Yes. Staging and previews serve distinct goals:
 
-- **Preview** kiểm tra một thay đổi cụ thể trong phạm vi cô lập.
-- **Staging** kiểm tra tích hợp của một candidate release gần với cấu hình production, phối hợp release, smoke và performance/security rehearsal theo policy.
+- **Previews** validate a single isolated change.
+- **Staging** validates an integrated release candidate in near-production configuration, coordinating releases, smoke tests, and policy-driven performance/security rehearsals.
 
-Staging không nhất thiết phải có mọi replica và data volume như production, nhưng nên pin config/artifact và ghi rõ khác biệt. Một staging dùng chung có thể được refresh theo lịch, có owner và release window để giảm drift.
+Staging does not need production replica counts or full data volumes, though configs/artifacts should be pinned and differences documented. A shared staging environment can be refreshed on schedule with clear ownership and release windows to limit drift.
 
-Không dùng staging làm nơi duy nhất chạy mọi test nghiệp vụ vì nó tạo dependency vào lịch deploy và shared state. Ngược lại, preview không thay thế bài test routing, IAM, TLS, DNS, capacity và deployment strategy nếu những yếu tố đó không được mô phỏng.
+Do not force all business tests onto staging, as that creates deployment-queue bottlenecks and shared-state issues. Conversely, previews do not replace routing, IAM, TLS, DNS, capacity, and deployment-strategy validation if those layers are omitted.
 
-## 16. Chi phí CI/CD pipeline
+## 16. CI/CD pipeline costs
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
 ~~~text
 Commit / Pull Request
@@ -499,55 +499,55 @@ Promotion / release
 Post-deploy verification + rollback guard
 ~~~
 
-Các yếu tố cost:
-- Số pipeline runs và số jobs mỗi run.
-- Runner CPU/RAM và thời gian thực thi.
-- Cache hit/miss và dependency download.
-- Docker build time và image size.
-- Artifact/image storage và retention.
-- Testcontainers startup, test duration và flaky retries.
-- Security scans và SBOM generation.
-- Preview environment lifetime.
-- Deploy verification và post-deploy tests.
-- Queue time và số runner luôn bật.
+Cost factors:
+- Pipeline run count and jobs per run.
+- Runner CPU/RAM and execution duration.
+- Cache hits/misses and dependency downloads.
+- Docker build times and image sizes.
+- Artifact/image storage and retention.
+- Testcontainers startup, test duration, and flaky retries.
+- Security scans and SBOM generation.
+- Preview environment lifetimes.
+- Deploy verification and post-deploy tests.
+- Queue time and always-on runner pools.
 - Parallelism/concurrency limits.
-- Pipeline maintenance và failures do tooling.
+- Pipeline maintenance and tooling failures.
 
-Ví dụ 500 PR/build runs/ngày × 12 runner-minutes/run = 6.000 runner-minutes/ngày, tương đương 100 runner-hours/ngày. Nếu chỉ 15% là reruns do flaky tests, có thể tốn thêm 15 runner-hours/ngày mà không tăng chất lượng. Cần đo **cost per successful change** và cost per pipeline stage, không chỉ total build minutes.
+Example: 500 PR/build runs/day × 12 runner-minutes/run = 6,000 runner-minutes/day, or 100 runner-hours/day. If 15% of runs are flaky-test reruns, that burns 15 extra runner-hours/day with zero quality gain. Measure **cost per successful change** and per-stage cost, not just raw build minutes.
 
-## 17. Thiết kế pipeline theo rủi ro và feedback time
+## 17. Designing pipelines around risk and feedback time
 
-Không phải mọi commit cần chạy toàn bộ test suite trên mọi service. Một pipeline nhiều tầng:
+Not every commit needs to run the entire test suite across every service. A tiered pipeline:
 
-| Stage | Nội dung | Khi chạy | Mục tiêu |
+| Stage | Contents | When run | Goal |
 | --- | --- | --- | --- |
-| Fast feedback | Compile, lint, unit tests | Mọi PR/commit | Phát hiện lỗi nhanh |
-| Service validation | Component, DB/container tests | Service code/config thay đổi | Kiểm tra behavior service |
-| Contract gate | Consumer/provider compatibility | Contract/provider/client thay đổi | Ngăn breaking changes |
-| Workflow slice | Vài luồng đa service critical | PR ảnh hưởng boundary/logic quan trọng | Xác minh tích hợp thật |
-| Full integration | Bộ test lớn hơn, môi trường riêng | Nightly/release candidate hoặc risk-based | Phát hiện regressions rộng |
-| Performance/security | Load, fuzz, DAST, policy checks | Theo change risk và lịch | Xác minh non-functional |
-| Deploy smoke | Canary, health, synthetic journeys | Sau deploy | Kiểm tra runtime thật |
+| Fast feedback | Compile, lint, unit tests | Every PR/commit | Catch defects quickly |
+| Service validation | Component, DB/container tests | Service code/config changes | Verify service behavior |
+| Contract gate | Consumer/provider compatibility | Contract/provider/client changes | Prevent breaking changes |
+| Workflow slice | A few critical multi-service flows | PRs touching key boundaries/logic | Verify real integration |
+| Full integration | Broader suite, dedicated environment | Nightly/release candidate or risk-based | Catch wide regressions |
+| Performance/security | Load, fuzz, DAST, policy checks | Risk- and schedule-based | Verify non-functional traits |
+| Deploy smoke | Canary, health, synthetic journeys | Post-deploy | Validate live runtime |
 
-Chọn test selection dựa trên dependency graph, code ownership và contract impact. Không bỏ qua test chỉ vì đường dependency chưa được khai báo; service catalog và build graph phải đủ chính xác.
+Select tests using dependency graphs, code ownership, and contract impact. Never skip tests merely because a dependency edge was omitted; keep service catalogs and build graphs accurate.
 
-**Không đánh đổi coverage mù quáng để giảm phút CI.** Nếu bỏ một workflow test làm tăng incident/release rollback, chi phí tiết kiệm runner có thể nhỏ hơn nhiều so với risk cost.
+**Never sacrifice coverage blindly just to trim CI minutes.** Dropping a workflow check that leads to an incident or rollback costs far more than the saved runner minutes.
 
-## 18. Tối ưu build và dependency cache
+## 18. Optimizing builds and dependency caching
 
-Các biện pháp:
-- Dùng dependency lockfiles và cache theo checksum/version.
-- Cache Maven/Gradle/NPM package downloads theo môi trường an toàn.
-- Tách build layer ít đổi khỏi source layer đổi thường xuyên.
-- Multi-stage Docker builds và base images nhỏ phù hợp runtime.
-- Chỉ build service bị ảnh hưởng khi monorepo dependency graph cho phép.
-- Reuse artifact giữa test và deploy; không build lại image khác sau khi test.
-- Pin toolchain và base image digest để tái lập.
-- Dùng remote build cache có access control và invalidation đúng.
-- Không cache output phụ thuộc secret hoặc dữ liệu nhạy cảm.
-- Theo dõi cache hit rate, cache storage, egress và time saved.
+Practices:
+- Use dependency lockfiles and checksum/version-keyed caches.
+- Cache Maven/Gradle/NPM package downloads securely per environment.
+- Separate slow-changing dependency layers from fast-changing source layers.
+- Use multi-stage Docker builds and compact runtime base images.
+- Build only affected services when a monorepo dependency graph allows.
+- Reuse artifacts between test and deploy; never rebuild a fresh image after testing.
+- Pin toolchains and base image digests for reproducibility.
+- Use remote build caches with access control and proper invalidation.
+- Never cache outputs derived from secrets or sensitive data.
+- Track cache hit rates, cache storage, egress, and time saved.
 
-Ví dụ multi-stage Dockerfile:
+Example multi-stage Dockerfile:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -564,55 +564,55 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Ví dụ mang tính minh họa; dự án cần kiểm tra build artifact, test execution, dependency/plugin versions và base image. Không dùng `-DskipTests` làm bằng chứng pipeline đã test; tests phải chạy ở stage tương ứng trước khi artifact được promote. Có thể build một lần, chạy tests trên artifact đã build rồi publish/promote chính digest đó.
+This example is illustrative; projects must verify build artifacts, test execution, dependency/plugin versions, and base images. Never treat `-DskipTests` as proof a pipeline tested the code; tests must run in their proper stage before artifact promotion. Build once, run tests against the built artifact, then publish/promote that exact digest.
 
-## 19. Tối ưu runner và parallelism
+## 19. Optimizing runners and parallelism
 
-Tăng parallelism giảm wall-clock time nhưng có thể tăng compute cost, queue contention và tải dependency.
+More parallelism lowers wall-clock time while potentially increasing compute cost, queue contention, and dependency load.
 
-Cần phân biệt:
-- **Wall-clock duration:** người phát triển phải chờ bao lâu.
-- **Runner consumption:** tổng CPU/minutes đã dùng.
-- **Queue time:** chờ runner rảnh.
+Distinguish:
+- **Wall-clock duration:** how long developers wait.
+- **Runner consumption:** total CPU/minutes burned.
+- **Queue time:** waiting for an available runner.
 - **Resource utilization:** CPU/RAM/I/O.
-- **Dependency contention:** database/broker test có bị overload vì quá nhiều jobs.
-- **Flakiness:** test thất bại do chạy song song.
+- **Dependency contention:** whether test DBs/brokers overload under too many concurrent jobs.
+- **Flakiness:** tests failing due to parallel execution.
 
-Ví dụ 10 jobs chạy tuần tự mỗi job 3 phút tiêu thụ 30 runner-minutes, wall-clock khoảng 30 phút. Chạy 10 jobs song song có thể wall-clock khoảng 3 phút nhưng vẫn tiêu thụ xấp xỉ 30 runner-minutes, chưa tính overhead và contention. Nếu cần 10 runner luôn sẵn, còn có thể phát sinh idle capacity cost.
+For example, 10 sequential 3-minute jobs consume 30 runner-minutes with ~30 minutes wall-clock time. Running all 10 in parallel takes ~3 minutes wall-clock yet still burns roughly 30 runner-minutes before overhead and contention. Keeping 10 warm runners on standby can add idle capacity cost.
 
-Chiến lược:
-1. Parallelize jobs độc lập.
-2. Giới hạn concurrency cho DB/broker-heavy tests.
-3. Chia shard cân bằng theo thời gian lịch sử.
-4. Dùng cancellation cho build cũ của cùng PR khi commit mới xuất hiện, theo policy.
-5. Tránh rerun tự động vô hạn.
-6. Đo p50/p95 pipeline queue và runtime.
-7. Giữ runner ephemeral khi cần isolation/security.
-8. Chỉ dùng self-hosted persistent runner khi có nhu cầu rõ, và bảo vệ workspace/credential giữa jobs.
+Strategies:
+1. Parallelize independent jobs.
+2. Cap concurrency for DB/broker-heavy tests.
+3. Balance shards using historical runtimes.
+4. Cancel superseded runs on the same PR when new commits arrive, per policy.
+5. Avoid unbounded automatic reruns.
+6. Track p50/p95 pipeline queue and run durations.
+7. Keep runners ephemeral where isolation/security matters.
+8. Use persistent self-hosted runners only with clear justification, sanitizing workspaces and credentials between jobs.
 
-## 20. Flaky tests là một khoản chi phí trực tiếp
+## 20. Flaky tests are a direct cost
 
-Flaky test tạo:
-- Rerun runner minutes.
-- Queue delay cho các PR khác.
-- Kỹ sư đọc log và phân loại lỗi giả.
-- Thời gian merge bị kéo dài.
-- Niềm tin vào CI giảm, khiến cảnh báo thật bị bỏ qua.
-- Nguy cơ bỏ qua test để tăng tốc.
+Flaky tests create:
+- Wasted rerun runner minutes.
+- Queue delays for other PRs.
+- Engineers reading logs and triaging false failures.
+- Prolonged merge times.
+- Eroded trust in CI, causing real alerts to be ignored.
+- Pressure to skip tests for speed.
 
-Theo dõi:
-- Flake rate theo test suite/service.
-- Retry rate và success-on-retry.
+Track:
+- Flake rate by test suite/service.
+- Retry rate and success-on-retry rate.
 - Failure classification: code, environment, timing, shared state, infrastructure.
 - Median time to diagnose.
 - Cost of reruns.
-- Test quarantine age và owner.
+- Quarantined test age and owner.
 
-Không biến retry thành cách làm xanh pipeline mà không giải quyết gốc. Quarantine test phải có owner, deadline và policy; các kiểm tra critical không được âm thầm bị loại khỏi merge gate.
+Never treat retries as a way to turn pipelines green without fixing root causes. Quarantined tests must carry an owner, deadline, and policy; critical checks must never be silently stripped from merge gates.
 
-## 21. Artifact registry và image lifecycle
+## 21. Artifact registries and image lifecycles
 
-Mỗi microservice có thể tạo nhiều image:
+Each microservice can accumulate multiple images:
 - Commit/PR images.
 - Release candidates.
 - Immutable production releases.
@@ -620,55 +620,55 @@ Mỗi microservice có thể tạo nhiều image:
 - Multi-architecture variants.
 - Base image versions.
 
-Cost gồm storage, replication, scan, download egress và retention. Chính sách nên:
-- Tag commit/build ID nhưng deploy bằng immutable digest.
-- Giữ production releases và artifact đang được tham chiếu bởi rollback policy.
-- Xóa preview/PR images sau thời gian phù hợp khi không còn environment dùng.
-- Giữ SBOM/provenance/security scan metadata theo compliance.
-- Tránh build cùng artifact nhiều lần ở các stage.
-- Có registry mirror ở region cần DR để tránh phụ thuộc một registry duy nhất.
-- Kiểm tra pull time và image size ảnh hưởng rollout/RTO.
+Costs cover storage, replication, scanning, download egress, and retention. Policies should:
+- Tag with commit/build IDs while deploying via immutable digests.
+- Retain production releases and artifacts referenced by rollback policies.
+- Delete preview/PR images promptly once no environment uses them.
+- Retain SBOM/provenance/security scan metadata per compliance.
+- Avoid rebuilding the same artifact across stages.
+- Maintain registry mirrors in DR regions to avoid single-registry dependencies.
+- Check pull times and image sizes impacting rollouts and RTO.
 
-Không xóa image chỉ vì cũ nếu nó còn được chạy hoặc là rollback target. Registry cleanup cần kiểm tra deployment references, retention/legal policy và recovery plan.
+Never delete an image purely due to age if it is still running or serves as a rollback target. Registry cleanup must check deployment references, retention/legal policies, and recovery plans.
 
-## 22. Chi phí deploy và rollout
+## 22. Deploy and rollout costs
 
-Phát hành một service có thể tạo chi phí ngoài CI runner:
-- Surge replicas trong rolling update.
-- Canary replicas và shadow traffic.
-- Load balancer, ingress và service mesh.
-- Database migration job.
+Releasing a service incurs costs beyond CI runners:
+- Surge replicas during rolling updates.
+- Canary replicas and shadow traffic.
+- Load balancers, ingress, and service mesh.
+- Database migration jobs.
 - Smoke/synthetic tests.
-- Temporary preview/staging stack.
-- Log/trace volume tăng trong rollout.
-- Rollback image storage và network transfer.
+- Temporary preview/staging stacks.
+- Elevated log/trace volume during rollouts.
+- Rollback image storage and network transfer.
 
-Ví dụ Deployment có 10 replicas, `maxSurge: 30%` có thể cần thêm tối đa 3 Pod trong quá trình rollout theo cách làm tròn và trạng thái controller. Nếu cluster không có headroom, Pod mới Pending làm rollout chậm và tăng thời gian giữ cả version cũ/mới. Chi phí cần tính theo **peak overlap**, không chỉ số replicas steady state.
+For example, a Deployment with 10 replicas and `maxSurge: 30%` can spin up to 3 extra Pods during rollout depending on rounding and controller state. Without cluster headroom, new Pods stay Pending, slowing rollouts and prolonging overlap between old and new versions. Budget for **peak overlap**, not just steady-state replicas.
 
-Canary có thể tăng cost ngắn hạn nhưng giảm blast radius. Với service thanh toán, một canary có thể rẻ hơn nhiều so với một lần release lỗi. Không loại bỏ rollout safety chỉ để giảm compute vài phút.
+Canaries raise short-term compute slightly while shrinking blast radius. For a payment service, a canary is far cheaper than a bad release. Never strip rollout safety just to shave a few compute minutes.
 
-## 23. CI/CD security và supply chain
+## 23. CI/CD security and supply chain
 
-Pipeline cũng là một bề mặt tấn công. Cost control không được làm mất các kiểm soát:
-- Least privilege cho CI identity.
-- Ephemeral credentials và secret masking.
+Pipelines are an attack surface. Cost controls must preserve essential controls:
+- Least privilege for CI identities.
+- Ephemeral credentials and secret masking.
 - Dependency pinning, provenance, SBOM.
 - Container/image vulnerability scanning.
-- Artifact signing/verification khi policy yêu cầu.
-- Protected branches/environments và approval gates.
-- Isolated runners cho untrusted pull requests.
-- Không cho PR fork truy cập production secrets.
-- Audit logs cho publish/deploy/rollback.
-- Policy as code và kiểm tra IaC.
-- Quản lý base image/runtime EOL.
+- Artifact signing/verification where policy requires.
+- Protected branches/environments and approval gates.
+- Isolated runners for untrusted pull requests.
+- Blocking fork PRs from accessing production secrets.
+- Audit logs for publish/deploy/rollback.
+- Policy as code and IaC checks.
+- Base image/runtime EOL management.
 
-Có thể cache package và artifact, nhưng cache từ untrusted PR không nên được sử dụng như nguồn tin cậy cho release production nếu có nguy cơ cache poisoning. Runner persistent phải được làm sạch và cách ly credentials.
+Package and artifact caching is effective, yet caches populated by untrusted PRs must not be trusted for production releases if cache poisoning is possible. Persistent runners must sanitize workspaces and isolate credentials.
 
-## 24. Build once, promote same artifact
+## 24. Build once, promote the same artifact
 
-Một lỗi phổ biến là build image một lần cho staging và build lại cho production, khiến artifact đã test không còn là artifact được deploy.
+A common mistake is building one image for staging and rebuilding another for production, meaning the tested artifact is no longer the deployed artifact.
 
-Luồng tốt hơn:
+Better flow:
 
 ~~~text
 Source commit
@@ -696,138 +696,138 @@ Promote same digest to production
 Canary + post-deploy verification
 ~~~
 
-Lợi ích:
-- Giảm build duplication và runner cost.
-- Tái lập chính xác version đã kiểm tra.
-- Truy vết dễ khi incident.
-- Giảm rủi ro khác biệt giữa staging và production build.
-- Tăng khả năng rollback artifact đã biết.
+Benefits:
+- Cuts build duplication and runner cost.
+- Reproduces the exact tested version.
+- Simplifies incident traceability.
+- Eliminates staging-vs.-production build drift.
+- Improves rollback reliability to known-good artifacts.
 
-Config có thể khác theo environment nhưng cần version và validation. Không đóng gói secret production vào image; giữ cấu hình runtime externalized.
+Configuration can vary across environments, provided it is versioned and validated. Never bake production secrets into images; keep runtime config externalized.
 
-## 25. Tính cost per service và cost per change
+## 25. Calculating cost per service and cost per change
 
-Để quyết định đầu tư, phân bổ chi phí shared theo một driver có lý do:
+To guide investment decisions, allocate shared costs using defensible drivers:
 
-- Telemetry: GB ingest, active series, spans hoặc query usage.
-- CI: runner minutes, build duration hoặc pipeline count.
-- Environment: vCPU/GiB-hours, DB/storage, lifetime và network.
-- Registry: GB-month, pulls và replication.
-- Platform people: support tickets, platform hours hoặc số workload theo độ phức tạp.
-- Shared cluster: resource requests/actual usage, không chia đều bất kể mức sử dụng.
+- Telemetry: GB ingested, active series, spans, or query usage.
+- CI: runner minutes, build duration, or pipeline count.
+- Environments: vCPU/GiB-hours, DB/storage, lifetime, and networking.
+- Registry: GB-month, pulls, and replication.
+- Platform people: support tickets, platform hours, or complexity-weighted workloads.
+- Shared cluster: resource requests/actual usage, rather than flat even splits regardless of consumption.
 
-Ví dụ bảng:
+Example table:
 
 | Service | Logs GB/day | Active series | Trace spans/day | CI runner min/day | Preview hours/day |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| order-service | 18 | 2.400 | 4,5 triệu | 420 | 36 |
-| pricing-service | 9 | 1.100 | 2,0 triệu | 260 | 24 |
-| cart-service | 4 | 650 | 0,8 triệu | 180 | 18 |
-| notification-worker | 7 | 800 | 1,2 triệu | 210 | 12 |
+| order-service | 18 | 2,400 | 4.5M | 420 | 36 |
+| pricing-service | 9 | 1,100 | 2.0M | 260 | 24 |
+| cart-service | 4 | 650 | 0.8M | 180 | 18 |
+| notification-worker | 7 | 800 | 1.2M | 210 | 12 |
 
-Số liệu chỉ minh họa, không phản ánh workbook hoặc hệ thống thật. Không nên dùng một metric duy nhất để chargeback: service critical có thể tạo nhiều trace nhưng giúp giảm incident; một worker batch có thể tạo ít request nhưng log rất lớn.
+Figures are illustrative only and do not reflect any real workbook or system. Never charge back based on a single metric: a critical service may generate more traces while cutting incident duration; a batch worker may serve few requests while logging heavily.
 
-Các chỉ số kinh tế hữu ích:
-- Cost per 1.000 user journeys.
+Useful economic indicators:
+- Cost per 1,000 user journeys.
 - Cost per successful deployment.
 - Cost per active service/month.
-- Cost per GB telemetry by data type.
+- Cost per GB of telemetry by data type.
 - CI cost per merged PR.
 - Preview cost per PR-hour.
 - Engineering hours spent on pipeline failures.
 - Incident response cost per service.
 
-Đưa cost vào review cùng SLO, quality và developer experience; không thưởng cho team chỉ vì cắt telemetry đến mức không thể debug.
+Review cost alongside SLOs, quality, and developer experience; never reward teams for stripping telemetry to the point where debugging becomes impossible.
 
-## 26. FinOps guardrails cho môi trường và telemetry
+## 26. FinOps guardrails for environments and telemetry
 
-Một guardrail có thể gồm:
+Practical guardrails include:
 
 **Ownership and tagging**
-- Mỗi resource có `team`, `service`, `environment`, `owner`, `cost-center`, `expires-at`.
-- Resource không có owner bị cảnh báo và có thời hạn xử lý.
-- Preview có TTL mặc định.
+- Every resource carries `team`, `service`, `environment`, `owner`, `cost-center`, `expires-at`.
+- Unowned resources trigger alerts and remediation deadlines.
+- Previews carry default TTLs.
 
 **Budgets and alerts**
-- Budget theo team/service và theo loại cost.
-- Alert khi ingestion tăng bất thường, active series bùng nổ, preview lifetime vượt ngưỡng.
-- Phân biệt forecast alert với hard quota.
-- Không tự động xóa dữ liệu bắt buộc khi budget vượt.
+- Budgets per team/service and cost category.
+- Alerts on abnormal ingestion spikes, active-series explosions, or excessive preview lifetimes.
+- Distinguish forecast alerts from hard quotas.
+- Never auto-delete mandatory data on budget breach.
 
 **Quotas**
-- Log ingestion rate per service/environment.
-- Metric series/cardinality limits.
+- Log ingestion rates per service/environment.
+- Metric series/cardinality caps.
 - Trace sampling caps.
-- Runner concurrency.
+- Runner concurrency limits.
 - Preview namespace/resource quotas.
 - Artifact retention/storage quotas.
-- DB connections và test tenant limits.
+- DB connection and test-tenant limits.
 
-**Policy**
-- DEBUG production có timebox/approval.
-- Long retention cần business/compliance rationale.
-- Production deployment chỉ dùng artifact đã scan.
-- Resource exception có owner và expiry.
-- Cleanup phải idempotent, có audit và chỉ tác động resource thuộc run.
+**Policies**
+- Production DEBUG requires timeboxes/approvals.
+- Long retention requires business/compliance justification.
+- Production deploys require scanned artifacts.
+- Resource exceptions carry owners and expiries.
+- Cleanups must be idempotent, audited, and scoped strictly to run-owned resources.
 
-## 27. Cost anomaly và bảo vệ trong incident mode
+## 27. Cost anomalies and incident-mode protections
 
-Chi phí observability có thể tăng đột biến đúng lúc sự cố:
-- Retry loop tạo hàng triệu logs.
-- Một label động tạo cardinality explosion.
-- Trace exporter retry vô hạn.
-- Debug mode bật ở toàn bộ replicas.
-- Error stack trace bị ghi cho từng request.
-- Consumer replay phát log cho từng message.
-- Traffic burst làm sampling/ingestion tăng.
+Observability bills often spike precisely during outages:
+- Retry loops flooding millions of logs.
+- A dynamic label triggering cardinality explosion.
+- Trace exporters retrying indefinitely.
+- Debug mode left enabled across all replicas.
+- Full stack traces logged on every request.
+- Consumer replays logging every message.
+- Traffic bursts inflating sampling/ingestion.
 
-Cần có:
-- Log rate limiting/dedup theo fingerprint.
-- Bounded collector queues và drop policy ưu tiên.
-- Sampling theo error/latency với memory budget.
-- Quota theo service/tenant.
-- Alert khi ingest bytes/sec hoặc series count tăng bất thường.
-- Cách bật diagnostic detail theo scope và timebox.
-- Giữ audit/security logs theo retention bắt buộc.
-- Dashboard để biết telemetry nào đang bị drop.
+Protections needed:
+- Fingerprint-based log rate limiting/deduplication.
+- Bounded collector queues and priority drop policies.
+- Error/latency sampling within memory budgets.
+- Per-service/tenant quotas.
+- Alerts on abnormal ingest bytes/sec or series growth.
+- Scoped, timeboxed diagnostic detail toggles.
+- Mandatory retention protection for audit/security logs.
+- Dashboards revealing which telemetry is being dropped.
 
-Không drop tất cả telemetry khi vượt budget. Giữ tín hiệu cốt lõi: service health, error counters, SLO metrics, security/audit events và một tỷ lệ trace đủ chẩn đoán. Policy phải minh bạch để kỹ sư biết dữ liệu nào có thể thiếu trong incident.
+Never drop all telemetry on budget breach. Preserve core signals: service health, error counters, SLO metrics, security/audit events, and enough traces to diagnose. Policies must be transparent so responders know what data may be missing during an incident.
 
-## 28. Tối ưu observability mà không mất khả năng điều tra
+## 28. Optimizing observability without losing investigative power
 
-Các chiến lược:
+Strategies:
 
-1. **Metrics cho xu hướng, logs cho sự kiện, traces cho đường đi:** không dùng logs làm time-series database.
-2. Dùng route template và bounded labels.
+1. **Metrics for trends, logs for events, traces for paths:** do not use logs as a time-series database.
+2. Use route templates and bounded labels.
 3. Aggregate high-volume success events.
-4. Sample normal traces, giữ error/slow traces theo policy.
-5. Tách audit/security streams khỏi debug telemetry.
-6. Giảm duplicate instrumentation ở SDK, agent và sidecar.
-7. Batch/compress collector export.
-8. Dùng retention tier theo mục đích.
-9. Redact dữ liệu nhạy cảm trước khi export.
-10. Đo cost/GB và query latency.
-11. Tạo dashboard theo user journey và service owner.
-12. Test alert/trace links như một phần release readiness.
+4. Sample normal traces while retaining error/slow traces per policy.
+5. Separate audit/security streams from debug telemetry.
+6. Eliminate duplicate instrumentation across SDKs, agents, and sidecars.
+7. Batch/compress collector exports.
+8. Tier retention by purpose.
+9. Redact sensitive data before export.
+10. Measure cost/GB and query latency.
+11. Build dashboards around user journeys and service owners.
+12. Verify alert/trace links as part of release readiness.
 
-Một trace sample chất lượng cao có thể hữu ích hơn hàng nghìn success logs lặp. Nhưng khi debug một bug hiếm, cần cơ chế tăng sampling có giới hạn, không phụ thuộc vào việc tái hiện đúng một request cụ thể bằng raw PII.
+A high-quality trace sample can beat thousands of repetitive success logs. Yet when chasing a rare bug, you need bounded sampling boosts rather than relying on reproducing an exact request with raw PII.
 
-## 29. Môi trường local: giảm friction mà không nhân bản production
+## 29. Local environments: reducing friction without cloning production
 
-Local development nên ưu tiên:
-- Unit tests không cần container.
-- Component tests với dependency nhẹ hoặc Testcontainers.
-- Contract tests với mock/fixtures có version.
-- Compose profile chỉ bật các service cần thiết.
-- Seed data nhỏ và deterministic.
-- Fake external providers cho hầu hết test.
-- Config mẫu không chứa secret production.
-- Một lệnh start/test/stop rõ.
-- Tài liệu RAM/CPU tối thiểu và cleanup.
+Local development should prioritize:
+- Unit tests requiring no containers.
+- Component tests using lightweight dependencies or Testcontainers.
+- Contract tests with versioned mocks/fixtures.
+- Compose profiles starting only needed services.
+- Small, deterministic seed datasets.
+- Faked external providers for most tests.
+- Sample configs free of production secrets.
+- Clear one-command start/test/stop workflows.
+- Documented minimum RAM/CPU and cleanup commands.
 
-Không bắt mỗi developer chạy 30 service nếu họ chỉ sửa Pricing API. Có thể chạy service đang phát triển thật, còn dependency thay bằng contract stub hoặc shared dev sandbox có data riêng.
+Never force every developer to run 30 services locally just to edit the Pricing API. Run the active service locally while substituting dependencies with contract stubs or an isolated shared dev sandbox.
 
-Ví dụ Compose profile:
+Example Compose profile:
 
 ~~~yaml
 services:
@@ -848,359 +848,359 @@ services:
       - postgres
 ~~~
 
-Manifest là minh họa, cần cấu hình healthcheck, secrets test, network và port phù hợp. Password trong ví dụ chỉ là credential test local, không dùng production. Nếu local profile có database persistent, ghi rõ lệnh reset an toàn và phạm vi volume.
+Manifest is illustrative; configure proper healthchecks, test secrets, networks, and ports. The password shown is strictly a local test credential, never for production. If a local profile mounts persistent database volumes, document safe reset commands and volume scope.
 
-## 30. Môi trường preview cho pull request
+## 30. Pull-request preview environments
 
-Một preview tốt nên:
-- Dùng artifact digest của PR.
-- Có URL riêng nếu cần review UI/API.
-- Dùng namespace/schema/topic/prefix riêng.
-- Tạo test identity và secret có TTL.
-- Chỉ seed dữ liệu synthetic.
-- Có quota và lifetime giới hạn.
-- Chạy smoke/contract/workflow tests cần thiết.
-- Tự cleanup khi PR merged/closed hoặc hết TTL.
-- Gắn owner/run ID để truy vết.
-- Có cơ chế hold tạm thời khi cần debug với expiry.
+A good preview should:
+- Deploy the PR's artifact digest.
+- Provide a dedicated URL if UI/API review is needed.
+- Use isolated namespaces/schemas/topics/prefixes.
+- Issue short-lived TTL test identities and secrets.
+- Seed only synthetic data.
+- Enforce resource quotas and lifetime limits.
+- Run required smoke/contract/workflow checks.
+- Auto-clean when the PR merges/closes or TTL expires.
+- Tag owner/run ID for traceability.
+- Support temporary debug holds with explicit expiry.
 
-Không phải mọi PR cần preview. Với sửa README hoặc unit logic không có UI/integration risk, tạo cả stack có thể tốn nhiều hơn giá trị. Dùng change classification hoặc workflow labels để chọn mức môi trường.
+Not every PR needs a preview. For README edits or isolated unit logic without UI/integration risk, spinning up an entire stack costs more than it yields. Use change classification or workflow labels to select environment depth.
 
-## 31. Staging và production parity: giống ở đâu, khác ở đâu?
+## 31. Staging and production parity: what should match, what can differ?
 
-Staging nên gần production ở các yếu tố quyết định behavior:
-- Runtime/JDK/framework và container image.
+Staging should closely match production on behavior-defining dimensions:
+- Runtime/JDK/framework and container images.
 - Database engine/schema/migrations.
-- Auth, TLS, network routing và service identity.
-- Broker protocol/schema registry/consumer behavior.
-- Config shape, resource limits và deployment strategy.
-- Observability instrumentation và alert logic.
+- Auth, TLS, network routing, and service identities.
+- Broker protocols/schema registry/consumer behavior.
+- Config shapes, resource limits, and deployment strategies.
+- Observability instrumentation and alert logic.
 
-Có thể khác về:
-- Data volume (synthetic/ẩn danh).
-- Replica count/capacity nếu mục tiêu test cho phép.
-- External providers (sandbox/stub).
+Acceptable differences:
+- Data volume (synthetic/anonymized).
+- Replica count/capacity if test goals allow.
+- External providers (sandboxes/stubs).
 - Retention/backup scale.
 - Traffic mix.
 
-Ghi rõ những khác biệt ảnh hưởng tới kết luận. Không tuyên bố staging load test chứng minh production capacity nếu số partition, DB size, network egress và concurrency khác đáng kể.
+Document every difference that affects conclusions. Never claim a staging load test proves production capacity if partition counts, DB sizes, network egress, and concurrency differ materially.
 
-## 32. Release pipeline và approval cost
+## 32. Release pipelines and approval costs
 
-Approval thủ công có thể cần cho production hoặc thay đổi rủi ro cao, nhưng nếu mọi deploy đều chờ một người duyệt, queue time tăng và nhóm có xu hướng gom nhiều thay đổi vào một đợt lớn.
+Manual approvals may be warranted for production or high-risk changes, yet gating every deploy on a human reviewer inflates queue times and pushes teams toward large batched releases.
 
-Có thể phân loại:
-- Low-risk service change đã qua automated gates: auto promote theo policy.
-- Medium-risk change: canary và owner approval.
-- High-risk data/security/financial change: review/approval chuyên môn, change window nếu cần.
-- Emergency mitigation: break-glass theo policy, audit và hậu kiểm.
+Classify changes:
+- Low-risk service changes passing automated gates: auto-promote per policy.
+- Medium-risk changes: canary plus owner approval.
+- High-risk data/security/financial changes: specialist review/approval, change windows if needed.
+- Emergency mitigation: break-glass per policy, audited and reviewed afterward.
 
-Giảm approval latency bằng:
+Trim approval latency using:
 - Risk-based gates.
-- CODEOWNERS/reviewer routing chính xác.
-- Deployment windows được công bố.
+- Accurate CODEOWNERS/reviewer routing.
+- Published deployment windows.
 - Automated compatibility/security checks.
-- Rollback/feature flags đã chuẩn bị.
-- Không lặp lại approval ở nhiều stage nếu cùng một evidence/artifact.
+- Pre-prepared rollbacks/feature flags.
+- Avoiding repeated manual approvals across stages for identical evidence/artifacts.
 
-**Không bỏ approval chỉ để pipeline nhanh.** Mục tiêu là loại bỏ chờ đợi không có giá trị và giữ quyết định ở nơi có rủi ro cần kiểm soát.
+**Never remove approvals purely to speed up pipelines.** Aim to eliminate zero-value waiting while keeping human judgment on genuine risks.
 
-## 33. Pipeline reliability: thời gian chạy không phải chỉ số duy nhất
+## 33. Pipeline reliability: duration is not the only metric
 
-Theo dõi:
+Monitor:
 - Pipeline success rate.
-- Queue time p50/p95.
-- Runtime p50/p95 theo stage.
-- Rerun rate và success-on-retry.
+- p50/p95 queue time.
+- p50/p95 runtime per stage.
+- Rerun rate and success-on-retry.
 - Build cache hit rate.
 - Dependency download time.
 - Runner utilization.
-- Artifact/image size và pull time.
+- Artifact/image size and pull time.
 - Test environment startup/cleanup duration.
 - Deployment lead time.
-- Change failure rate và rollback rate.
-- Time to restore pipeline sau sự cố.
+- Change failure rate and rollback rate.
+- Time to restore broken pipelines.
 
-Một pipeline chạy 4 phút nhưng thất bại ngẫu nhiên 20% có thể chậm hơn pipeline chạy 7 phút nhưng ổn định. Một pipeline rất nhanh nhưng không chạy contract/security tests có thể tăng risk cost.
+A 4-minute pipeline failing randomly 20% of the time can be slower in practice than a rock-solid 7-minute pipeline. A blazing-fast pipeline skipping contract and security tests raises risk cost.
 
-**DORA metrics** như deployment frequency, lead time for changes, change failure rate và time to restore service có thể hỗ trợ đánh giá flow, nhưng không nên tối ưu số lượng deploy tách rời quality/SLO. Nhiều deploy nhỏ an toàn thường tốt hơn release lớn hiếm khi nhưng rủi ro cao.
+**DORA metrics**—deployment frequency, lead time for changes, change failure rate, and time to restore service—help evaluate flow, provided deploy volume is never optimized in isolation from quality/SLOs. Frequent small, safe deployments generally beat rare, high-risk mega-releases.
 
-## 34. Tối ưu pipeline trong monorepo nhiều service
+## 34. Optimizing pipelines in multi-service monorepos
 
-Một monorepo có thể chứa hàng chục service. Build tất cả cho mọi commit dễ lãng phí, nhưng dependency selection sai có thể bỏ qua service bị ảnh hưởng.
+A monorepo may contain dozens of services. Building everything on every commit wastes compute, whereas flawed dependency selection misses impacted services.
 
-Chiến lược:
-1. Duy trì dependency graph chính xác giữa modules/services.
-2. Chạy unit tests của module thay đổi.
-3. Chạy consumer/provider contract tests cho boundary liên quan.
-4. Chạy workflow slice nếu thay đổi ảnh hưởng critical journey.
-5. Chạy shared library compatibility tests cho các consumer đang active.
-6. Build image chỉ cho service cần deploy.
-7. Với release candidate, chạy suite rộng hơn và deploy smoke.
-8. Có scheduled full suite để bắt dependency graph bị thiếu.
-9. Không cache artifact giữa branches nếu cache key không bao gồm version/toolchain.
-10. Lưu mapping commit → artifact digest → deployed service version.
+Strategy:
+1. Maintain an accurate module/service dependency graph.
+2. Run unit tests for changed modules.
+3. Run consumer/provider contract tests for touched boundaries.
+4. Run workflow slices when changes touch critical journeys.
+5. Run shared-library compatibility tests across active consumers.
+6. Build images only for services needing deployment.
+7. For release candidates, run broader suites and deploy smoke checks.
+8. Schedule periodic full suites to catch missing dependency-graph edges.
+9. Avoid sharing build artifact caches across branches unless keys include versions/toolchains.
+10. Record the mapping `commit → artifact digest → deployed service version`.
 
-Nếu một shared library thay đổi, có thể ảnh hưởng nhiều service dù code folder của chúng không đổi. Pipeline cần biết dependency graph chứ không chỉ lọc theo đường dẫn file.
+Changing a shared library can affect many services even if their own directories remain untouched. Pipelines must follow the dependency graph rather than filtering strictly by file path.
 
-## 35. Chi phí test data và test execution
+## 35. Test data and test execution costs
 
-Một integration test có thể tốn nhiều thời gian hơn logic test vì:
-- Container image pull.
-- Database migration.
+Integration tests often spend more time on setup than business logic:
+- Container image pulls.
+- Database migrations.
 - Broker startup.
-- App context startup.
-- Seed/cleanup.
-- Waiting for asynchronous processing.
-- Test suite serial execution.
+- Application context startup.
+- Seeding/cleanup.
+- Waiting on asynchronous processing.
+- Serial test suite execution.
 
-Tối ưu:
-- Reuse container trong phạm vi suite khi isolation vẫn đúng.
-- Chạy migrations một lần trên schema riêng nếu suite phù hợp.
-- Seed fixture tối thiểu.
-- Chia test nhanh và test heavy.
-- Dùng broker/database thật ở nơi semantics quan trọng.
-- Contract test thay full stack khi mục tiêu là compatibility.
-- Tránh sleep cố định; condition-based await.
-- Pin images và cache layers.
-- Giới hạn parallelism theo DB/broker capacity.
-- Lưu diagnostics khi fail để tránh rerun mù.
+Optimizations:
+- Reuse containers within a suite when isolation stays intact.
+- Run migrations once per isolated schema where appropriate.
+- Seed minimal fixtures.
+- Separate fast tests from heavy tests.
+- Keep real brokers/databases where semantics matter.
+- Use contract tests instead of full stacks when checking compatibility.
+- Replace fixed sleeps with condition-based waits.
+- Pin images and cache layers.
+- Cap parallelism to match DB/broker capacity.
+- Save diagnostics on failure to prevent blind reruns.
 
-Không tối ưu bằng cách mock cả database/broker nếu mục tiêu là kiểm tra transaction, migration, serialization, ack hoặc replay. Chi phí một container có thể thấp hơn chi phí một lỗi production khó phát hiện.
+Never mock out the database or broker when testing transactions, migrations, serialization, acks, or replays. One container costs far less than an undetected production bug.
 
-## 36. Môi trường performance và security chuyên biệt
+## 36. Dedicated performance and security environments
 
-Performance test thường cần tài nguyên lớn hơn staging bình thường:
-- Dataset có kích thước phù hợp.
-- Traffic generator và network profile.
-- DB/cache/broker đủ capacity.
+Performance testing generally demands larger resources than standard staging:
+- Appropriately sized datasets.
+- Traffic generators and realistic network profiles.
+- Sufficient DB/cache/broker capacity.
 - External provider virtualization.
-- Telemetry đủ để xác định bottleneck.
-- Quota tránh ảnh hưởng shared cluster.
+- Telemetry detailed enough to pinpoint bottlenecks.
+- Quotas protecting shared clusters.
 
-Chạy load test nặng trên shared staging giờ cao điểm có thể làm ảnh hưởng người khác. Có thể dùng dedicated performance environment theo lịch, ephemeral stack theo đợt hoặc môi trường isolated với capacity có thể điều chỉnh.
+Running heavy load tests on shared staging during peak hours disrupts other teams. Use scheduled dedicated performance environments, batched ephemeral stacks, or isolated scalable environments.
 
-Security tests:
-- SAST/DAST, dependency scanning, container scan, IaC policy.
-- Secret scanning và provenance.
-- Isolated untrusted runners.
-- Test authorization/tenant isolation.
-- Dữ liệu synthetic.
-- Report retention theo policy.
+Security testing:
+- SAST/DAST, dependency scanning, container scans, IaC policy checks.
+- Secret scanning and provenance.
+- Isolated runners for untrusted code.
+- Authorization/tenant-isolation tests.
+- Synthetic datasets.
+- Policy-compliant report retention.
 
-Không chạy DAST/fuzz traffic vào production ngoài phạm vi được phê duyệt. Pipeline phải tách scan có thể chạy mỗi PR và kiểm tra chuyên sâu theo lịch/risk.
+Never run DAST/fuzz traffic against production outside approved scopes. Split fast per-PR scans from scheduled or risk-triggered deep checks.
 
-## 37. Cách lập ngân sách và forecast
+## 37. Budgeting and forecasting
 
-Một bảng forecast hàng tháng:
+A monthly forecast table:
 
 | Cost center | Driver | Baseline | Forecast | Guardrail |
 | --- | --- | ---: | ---: | --- |
-| Logs | GB ingested/day × retention | Đo thực tế | Theo traffic growth | Per-service quota |
-| Metrics | Active series × samples × retention | Đo backend | Theo label/service growth | Cardinality cap |
-| Traces | Spans/day × sample × retention | Collector usage | Theo fan-out/traffic | Sampling policy |
-| Preview | PR-hours × resource rates | Active previews | Theo số PR/concurrency | TTL + namespace quota |
+| Logs | GB ingested/day × retention | Measured actuals | Traffic growth | Per-service quota |
+| Metrics | Active series × samples × retention | Backend measurement | Label/service growth | Cardinality cap |
+| Traces | Spans/day × sample × retention | Collector usage | Fan-out/traffic | Sampling policy |
+| Preview | PR-hours × resource rates | Active previews | PR count/concurrency | TTL + namespace quota |
 | Staging | vCPU/GiB/storage hours | Utilization | Release schedule | Scheduled scale-down |
 | CI | Runner minutes × rate | Billing export | Build volume growth | Concurrency/cache |
 | Registry | GB-month + egress | Artifact inventory | Release volume | Lifecycle policy |
-| Platform toil | Engineering hours | Time tracking/survey | Service count/change | Golden paths |
+| Platform toil | Engineering hours | Time tracking/surveys | Service count/changes | Golden paths |
 
-Forecast nên có ít nhất:
+Forecasts should include at least:
 - Base case.
 - Growth case.
 - Peak/campaign case.
 - Incident/replay case.
 - Retention/compliance case.
 
-Không lấy forecast làm cam kết invoice chính xác. Cloud pricing, discount, reserved capacity và vendor contract có thể thay đổi; cập nhật bằng actual billing export.
+Never treat a forecast as a guaranteed invoice figure. Cloud pricing, discounts, reserved capacity, and vendor contracts shift; reconcile continually against actual billing exports.
 
-## 38. Ví dụ tính chi phí observability theo volume
+## 38. Example: calculating observability costs by volume
 
-Giả sử một hệ thống ingest:
-- 300 GB logs/ngày.
-- 1,2 triệu active metric series (không phải samples).
-- 40 triệu spans/ngày sau sampling.
-- Retention hot 7 ngày, warm 30 ngày.
-- Query traffic ở mức vừa phải.
+Suppose a system ingests:
+- 300 GB of logs/day.
+- 1.2 million active metric series (not samples).
+- 40 million spans/day post-sampling.
+- 7 days hot retention, 30 days warm retention.
+- Moderate query traffic.
 
-Để ước tính storage logs chưa nén ở mức thô:
-- Hot: 300 × 7 = 2.100 GB.
-- Warm: 300 × 30 = 9.000 GB nếu toàn bộ log được giữ cùng volume ở warm tier.
-- Tổng logical retention: 11.100 GB trước compression/index/replication.
+Rough uncompressed raw log storage estimate:
+- Hot: 300 × 7 = 2,100 GB.
+- Warm: 300 × 30 = 9,000 GB if all logs stay at the same volume in warm storage.
+- Total logical retention: 11,100 GB before compression/indexing/replication.
 
-Nếu chỉ 20% logs cần hot index và phần còn lại chuyển warm/archive, hot storage có thể thấp hơn đáng kể. Tuy nhiên phải đảm bảo query và retrieval time đáp ứng incident response.
+If only 20% of logs need hot indexing while the rest move to warm/archive, hot storage drops considerably—while still ensuring query and retrieval speeds meet incident-response needs.
 
-Với traces, 40 triệu spans/ngày × 1 KB/span ≈ 40 GB/ngày logical raw trước compression/index. Nếu giảm sampling từ 20% xuống 5% trên cùng traffic, số spans có thể giảm khoảng 75%, nhưng cần kiểm tra error/slow trace coverage không giảm theo.
+For traces, 40 million spans/day × 1 KB/span ≈ 40 GB/day logical raw before compression/indexing. Cutting sampling from 20% to 5% on identical traffic drops spans roughly 75%, provided error/slow-trace coverage does not shrink alongside it.
 
-**Không suy ra giá tiền từ volume này nếu chưa có đơn giá và kiến trúc storage thật.** Bài toán minh họa nhằm xác định driver, retention và tỷ lệ sampling; invoice phải lấy từ vendor/cloud usage.
+**Never infer monetary cost from volume alone without real unit rates and storage architectures.** This exercise illustrates drivers, retention, and sampling ratios; invoices come from vendor/cloud usage.
 
-## 39. Định nghĩa unit economics cho developer platform
+## 39. Defining unit economics for developer platforms
 
-Một platform có thể đo:
+A platform can track:
 - Cost per successful pipeline.
 - Cost per PR preview hour.
 - Cost per deployment.
-- Cost per 1.000 production requests/journeys.
-- Cost per GB logs/traces retained.
-- Cost per service onboarded.
+- Cost per 1,000 production requests/journeys.
+- Cost per GB of retained logs/traces.
+- Cost per onboarded service.
 - Cost per incident investigation hour.
 
-Ví dụ: nếu pipeline có 10 runner-minutes và 10% pipeline cần retry thêm 10 phút, expected runner consumption trung bình là 11 phút/pipeline. Nếu giảm flake rate từ 10% xuống 2%, consumption còn khoảng 10,2 phút, giảm khoảng 7,3% so với mức 11 phút. Tính toán đơn giản giả định một retry và thời lượng đều nhau; dùng dữ liệu thực để forecast.
+Example: if a pipeline runs 10 runner-minutes and 10% of runs need a 10-minute retry, expected average runner consumption is 11 minutes/pipeline. Cutting the flake rate from 10% to 2% drops consumption to roughly 10.2 minutes—a ~7.3% drop from 11 minutes. This simple math assumes one retry of equal length; use real telemetry for forecasting.
 
-Đừng đánh giá platform chỉ theo số phút tiết kiệm. Nếu golden path giúp một service mới có dashboard, SLO và rollback trong một ngày thay vì một tuần, lợi ích lớn có thể nằm ở lead time và reliability.
+Do not judge a platform solely on shaved build minutes. If a golden path gets a new service live with dashboards, SLOs, and rollback in one day instead of a week, the primary payoff lies in lead time and reliability.
 
-## 40. Quy trình tối ưu chi phí theo vòng lặp
+## 40. Iterative cost optimization loop
 
-1. **Inventory:** liệt kê service, telemetry streams, environments, runners, artifacts và owners.
-2. **Measure:** thu usage/billing, volume, retention, queue time, cleanup và engineering toil.
-3. **Attribute:** gắn chi phí về team/service/environment bằng driver có ý nghĩa.
-4. **Prioritize:** chọn khoản lớn hoặc tăng nhanh, không tối ưu một hạng mục nhỏ chỉ vì dễ.
-5. **Experiment:** thay sampling/retention, preview TTL, cache, pipeline parallelism hoặc schedule.
-6. **Verify:** đo cả cost, SLO, diagnostic usefulness, pipeline reliability và developer wait.
-7. **Guard:** thêm quota, alert, TTL, policy và owner.
-8. **Review:** so sánh forecast với actual, cập nhật unit economics và kế hoạch capacity.
+1. **Inventory:** list services, telemetry streams, environments, runners, artifacts, and owners.
+2. **Measure:** gather usage/billing, volumes, retention, queue times, cleanups, and engineering toil.
+3. **Attribute:** map costs to teams/services/environments via meaningful drivers.
+4. **Prioritize:** target large or fast-growing items rather than micro-optimizing trivial lines just because they are easy.
+5. **Experiment:** adjust sampling/retention, preview TTLs, caching, pipeline parallelism, or schedules.
+6. **Verify:** measure cost alongside SLOs, diagnostic usefulness, pipeline reliability, and developer wait time.
+7. **Guard:** add quotas, alerts, TTLs, policies, and owners.
+8. **Review:** compare forecasts with actuals, update unit economics and capacity plans.
 
-Một cải tiến chỉ được coi tốt khi **chi phí giảm mà chất lượng quan sát, khả năng kiểm thử và an toàn phát hành vẫn đạt mục tiêu**. Nếu cost giảm do bỏ log, bỏ test hoặc không tạo preview cho một thay đổi rủi ro cao, đó có thể là chuyển chi phí sang incident.
+An optimization succeeds only when **costs fall while observability quality, test reliability, and release safety still meet targets**. Cutting spend by dropping logs, skipping tests, or removing previews for risky changes merely shifts cost onto future incidents.
 
-## 41. Ma trận lựa chọn theo loại thay đổi
+## 41. Selection matrix by change type
 
-| Thay đổi | Observability | Environment | Pipeline |
+| Change | Observability | Environment | Pipeline |
 | --- | --- | --- | --- |
-| Sửa business rule đơn giản | Existing metrics/logs, trace sample | Unit/component test | Fast PR checks |
-| Thay SQL/migration | DB latency/pool metrics, migration logs | DB engine thật, schema riêng | Integration + migration verification |
-| Thay API/event contract | Consumer/provider trace và error metrics | Contract/provider test context | Contract gate |
-| Thay retry/timeout | Retry counters, dependency spans | Stub failure modes | Component/workflow test |
-| Thay cache strategy | Hit/miss/stale/eviction metrics | Cache test container/namespace | Load test theo rủi ro |
-| Thay IAM/TLS | Audit/security telemetry | Environment có identity/network policy phù hợp | Security/policy/deploy smoke |
-| Thay chart/infra | Control-plane and rollout events | Preview/ephemeral namespace | IaC validation + canary |
-| Thay critical payment flow | Business SLI, reconciliation, traces | Provider sandbox và workflow slice | Expanded gate + release smoke |
+| Simple business rule fix | Existing metrics/logs, trace sample | Unit/component tests | Fast PR checks |
+| SQL/migration change | DB latency/pool metrics, migration logs | Real DB engine, isolated schema | Integration + migration verification |
+| API/event contract change | Consumer/provider traces and error metrics | Contract/provider test context | Contract gate |
+| Retry/timeout change | Retry counters, dependency spans | Stubbed failure modes | Component/workflow tests |
+| Cache strategy change | Hit/miss/stale/eviction metrics | Cache test container/namespace | Risk-based load test |
+| IAM/TLS change | Audit/security telemetry | Environment with matching identity/network policy | Security/policy/deploy smoke |
+| Chart/infra change | Control-plane and rollout events | Preview/ephemeral namespace | IaC validation + canary |
+| Critical payment flow change | Business SLIs, reconciliation, traces | Provider sandbox and workflow slice | Expanded gate + release smoke |
 
-Ma trận giúp chọn **mức kiểm thử và telemetry tương ứng rủi ro**, không chạy full stack cho mọi thay đổi hoặc bỏ kiểm tra quan trọng vì muốn tiết kiệm.
+This matrix matches **test and telemetry depth to change risk**, avoiding running full stacks for trivial edits or skipping critical checks for savings.
 
-## 42. Anti-patterns gây lãng phí
+## 42. Wasteful anti-patterns
 
-| Anti-pattern | Hậu quả | Cách tiếp cận tốt hơn |
+| Anti-pattern | Consequence | Better approach |
 | --- | --- | --- |
-| Log mọi request/response body | Ingestion cao, lộ PII | Structured events, sampling và redaction |
-| Metric label chứa user/order ID | Cardinality explosion | Bounded labels, trace/log correlation |
-| Trace sampling 100% mãi mãi | Storage/query cost lớn | Head/tail sampling theo policy |
-| Giữ mọi log hot trong 1 năm | Index/storage đắt | Tiered retention theo giá trị |
-| Mỗi PR clone toàn bộ production | Preview cost và startup tăng | Risk-based ephemeral slices |
-| Shared staging cho mọi test | Contention và state drift | Component/contract/preview tests |
-| Preview không TTL | Orphan resources | Auto cleanup + janitor |
-| Mọi test chạy tuần tự | Feedback chậm | Parallelize độc lập, limit dependency |
-| Parallelism không giới hạn | DB/runner contention | Concurrency budgets |
-| Rerun flaky tests vô hạn | Che lỗi, tăng runner cost | Flake ownership và quarantine có hạn |
-| Build lại image ở từng stage | Chi phí và artifact mismatch | Build once, promote digest |
-| Runner persistent có secret rộng | Supply-chain risk | Ephemeral/isolated runners |
-| Retain artifact vô thời hạn | Registry bill tăng | Lifecycle policy theo release/rollback |
-| Auto-scale staging 24/7 | Idle cost | Scheduled scale-down |
-| Tắt security scans để nhanh | Risk tăng | Risk-based stages và caching an toàn |
-| Tự host observability không tính người | Toil và outage backend | TCO managed vs self-host |
-| Cắt telemetry khi budget vượt | Blind spots trong incident | Quotas, priority retention, anomaly policy |
-| Chỉ đo cloud bill | Bỏ qua developer time | Cost per successful change và incident |
-| Chia shared cost đều mọi service | Sai incentives | Attribute theo usage/complexity |
-| Preview dùng data production | Privacy và compliance risk | Synthetic/anonymized fixtures |
+| Logging every request/response body | High ingestion, PII exposure | Structured events, sampling, and redaction |
+| Putting user/order IDs in metric labels | Cardinality explosion | Bounded labels, trace/log correlation |
+| 100% trace sampling forever | Massive storage/query costs | Policy-driven head/tail sampling |
+| Keeping all logs hot for 1 year | Expensive indexing/storage | Value-based tiered retention |
+| Cloning full production per PR | High preview cost and startup lag | Risk-based ephemeral slices |
+| Shared staging for all tests | Contention and state drift | Component/contract/preview tests |
+| Previews without TTLs | Orphan resources | Auto-cleanup + janitor |
+| Running all tests sequentially | Slow feedback | Parallelize independent suites, cap dependency concurrency |
+| Unbounded parallelism | DB/runner contention | Concurrency budgets |
+| Infinitely rerunning flaky tests | Hides bugs, inflates runner spend | Flake ownership and timeboxed quarantine |
+| Rebuilding images at every stage | Extra cost and artifact mismatch | Build once, promote digest |
+| Persistent runners with broad secrets | Supply-chain risk | Ephemeral/isolated runners |
+| Retaining artifacts indefinitely | Growing registry bills | Release/rollback-driven lifecycle policies |
+| Running staging at peak scale 24/7 | Idle cost | Scheduled scale-down |
+| Disabling security scans for speed | Elevated risk | Risk-based stages and safe caching |
+| Self-hosting observability ignoring labor | Toil and backend outages | Managed vs. self-hosted TCO |
+| Dropping all telemetry on budget breach | Blind spots during incidents | Quotas, priority retention, anomaly policies |
+| Measuring only the cloud bill | Ignores developer time | Cost per successful change and incident |
+| Splitting shared costs evenly | Skewed incentives | Attribute by usage/complexity |
+| Using production data in previews | Privacy and compliance risk | Synthetic/anonymized fixtures |
 
-## 43. Checklist thiết kế observability cost
+## 43. Checklist for observability cost design
 
-- [ ] Đo logs GB/day, metric active series, samples/s, spans/day và query usage.
-- [ ] Có owner và cost attribution theo service/environment.
-- [ ] Structured logs có schema và redact secrets/PII.
-- [ ] Không dùng unbounded identifiers làm metric labels.
-- [ ] Log levels và sampling policy được định nghĩa.
-- [ ] Error/slow traces có cơ chế giữ ưu tiên.
-- [ ] Collector buffer/queue có giới hạn và drop policy.
-- [ ] Retention phân tầng theo mục tiêu điều tra/compliance.
-- [ ] Audit/security logs có policy riêng, không bị drop tùy tiện.
-- [ ] Có cảnh báo cardinality, ingest burst và telemetry cost anomaly.
-- [ ] DEBUG production có timebox, scope và audit.
-- [ ] Dashboard/alert vẫn đủ hữu ích sau tối ưu volume.
+- [ ] Measure log GB/day, active metric series, samples/s, spans/day, and query usage.
+- [ ] Assign owners and cost attribution by service/environment.
+- [ ] Enforce structured log schemas and redact secrets/PII.
+- [ ] Keep unbounded identifiers out of metric labels.
+- [ ] Define log levels and sampling policies.
+- [ ] Prioritize keeping error/slow traces.
+- [ ] Bound collector buffers/queues with priority drop policies.
+- [ ] Tier retention around investigation and compliance goals.
+- [ ] Protect audit/security logs under dedicated non-drop policies.
+- [ ] Alert on cardinality, ingest bursts, and telemetry cost anomalies.
+- [ ] Timebox, scope, and audit production DEBUG sessions.
+- [ ] Confirm dashboards and alerts stay actionable after volume cuts.
 
-## 44. Checklist thiết kế môi trường
+## 44. Checklist for environment design
 
-- [ ] Mỗi loại environment có mục đích, owner và lifetime rõ.
-- [ ] Local setup không buộc chạy toàn bộ microservices khi không cần.
-- [ ] Preview được tạo theo risk, không mặc định cho mọi PR.
-- [ ] Mỗi preview có run ID, owner, TTL và cleanup policy.
-- [ ] Namespace/schema/topic/cache/object prefix được cô lập.
-- [ ] Database/broker engine thật được dùng cho semantics cần kiểm chứng.
-- [ ] Data test synthetic/anonymized; không copy PII trái policy.
-- [ ] Shared staging có owner, refresh strategy và release policy.
-- [ ] Staging khác production ở đâu được ghi nhận.
-- [ ] Performance/DR/security environments có lịch và quota.
-- [ ] Orphan resources được phát hiện và cleanup có audit.
-- [ ] Preview hold exception có expiry và người chịu trách nhiệm.
-- [ ] Cost được đo theo PR-hour/resource-hours và storage.
+- [ ] Give every environment type a clear purpose, owner, and lifetime.
+- [ ] Keep local setup free from running all microservices unnecessarily.
+- [ ] Trigger previews by risk rather than blindly for every PR.
+- [ ] Tag every preview with run ID, owner, TTL, and cleanup policy.
+- [ ] Isolate namespaces/schemas/topics/caches/object prefixes.
+- [ ] Use real database/broker engines where semantics must be verified.
+- [ ] Use synthetic/anonymized test data; never copy PII against policy.
+- [ ] Assign shared staging an owner, refresh strategy, and release policy.
+- [ ] Document where staging differs from production.
+- [ ] Schedule and quota-bound performance/DR/security environments.
+- [ ] Detect and clean up orphan resources with audit trails.
+- [ ] Give preview hold exceptions explicit expiries and owners.
+- [ ] Measure cost per PR-hour/resource-hour and storage.
 
-## 45. Checklist tối ưu CI/CD
+## 45. Checklist for CI/CD optimization
 
-- [ ] Pipeline stages phản ánh risk và feedback need.
-- [ ] Unit/component/contract/workflow tests chạy ở đúng tầng.
-- [ ] Dependency/build cache có key và invalidation an toàn.
-- [ ] Build once, test và promote cùng artifact digest.
-- [ ] Runner concurrency cân bằng wall-clock và total consumption.
-- [ ] Queue time, p95 duration, flake/retry rate được theo dõi.
-- [ ] Integration tests có container/resource limits.
-- [ ] Monorepo affected-service graph được duy trì chính xác.
-- [ ] Artifact registry có retention/rollback policy.
-- [ ] Security scan, SBOM và provenance không bị bỏ qua tùy tiện.
-- [ ] Untrusted PR không truy cập production secrets.
-- [ ] Preview/deploy jobs có cancellation và cleanup.
-- [ ] Production gates theo risk, có canary và rollback guard.
-- [ ] Pipeline failure có diagnostics, owner và cách rerun xác định.
-- [ ] Cost per successful change được review định kỳ.
+- [ ] Align pipeline stages with risk and feedback needs.
+- [ ] Run unit/component/contract/workflow tests at appropriate layers.
+- [ ] Key and invalidate dependency/build caches safely.
+- [ ] Build once, test, and promote the same artifact digest.
+- [ ] Balance runner concurrency between wall-clock time and total consumption.
+- [ ] Track queue times, p95 duration, and flake/retry rates.
+- [ ] Set container/resource limits on integration tests.
+- [ ] Maintain an accurate monorepo affected-service graph.
+- [ ] Enforce artifact registry retention/rollback policies.
+- [ ] Keep security scans, SBOMs, and provenance intact.
+- [ ] Prevent untrusted PRs from accessing production secrets.
+- [ ] Enable cancellation and cleanup on preview/deploy jobs.
+- [ ] Gate production by risk with canaries and rollback guards.
+- [ ] Provide diagnostics, ownership, and deterministic reruns for pipeline failures.
+- [ ] Review cost per successful change regularly.
 
-## 46. Câu hỏi thường gặp
+## 46. Frequently asked questions
 
-**Có nên dùng một observability vendor cho tất cả logs, metrics và traces không?**
+**Should one observability vendor handle all logs, metrics, and traces?**
 
-Không bắt buộc. Một nền tảng thống nhất có lợi cho correlation và vận hành, nhưng có thể không tối ưu cho mọi loại dữ liệu, retention hoặc compliance. So sánh TCO, integration, query workflow, access control và exit cost; tránh chia nhỏ quá mức khiến incident phải tìm dữ liệu ở nhiều nơi.
+Not necessarily. A unified platform aids correlation and operations, though it may not be optimal for every data type, retention window, or compliance rule. Compare TCO, integration, query workflows, access control, and exit costs; avoid over-fragmenting to the point where responders must hunt across many disconnected tools during incidents.
 
-**Có nên sample tất cả traces ở 5% không?**
+**Should all traces be sampled at 5%?**
 
-Đó có thể là baseline cho trace bình thường nhưng không phù hợp mọi service. Error, latency cao, critical journeys và hiếm gặp có thể cần tail sampling hoặc rule ưu tiên. Giữ trace theo toàn bộ trace ID để tránh span bị rời rạc.
+That can serve as a baseline for normal traces, yet rarely fits every service. Errors, high latency, critical journeys, and rare paths often need tail sampling or priority rules. Sample by complete trace ID to avoid fragmented spans.
 
-**Preview environment có cần tạo cho mọi pull request không?**
+**Do preview environments need to be created for every pull request?**
 
-Không. Sửa code nhỏ/unit logic có thể không cần; thay UI, routing, contract, migration hoặc workflow quan trọng có thể cần. Chọn theo risk và chi phí; mọi preview phải có TTL và cleanup.
+No. Minor code fixes or isolated unit logic may not need one; UI, routing, contract, migration, or critical-workflow changes often do. Decide by risk and cost; enforce TTLs and cleanup on every preview.
 
-**Có nên dùng shared database cho mọi preview để giảm chi phí?**
+**Should a shared database be used for all previews to cut costs?**
 
-Có thể dùng schema/tenant riêng nếu isolation, quota và cleanup đảm bảo. Nhưng test migration, locking và engine behavior có thể cần DB riêng. Không dùng chung schema hoặc ID khiến test đè dữ liệu nhau.
+Dedicated schemas/tenants work when isolation, quotas, and cleanup are solid. Yet testing migrations, locking, and engine behavior may require dedicated DBs. Never share schemas or IDs where tests overwrite each other's data.
 
-**Tăng parallelism có luôn làm CI rẻ hơn?**
+**Does increasing parallelism always make CI cheaper?**
 
-Không. Nó giảm thời gian chờ wall-clock nhưng thường không giảm tổng runner-minutes; có thể tăng resource contention và retry. Tối ưu scheduling, caching, sharding và concurrency theo bottleneck.
+No. It cuts wall-clock wait time without typically reducing total runner-minutes; it can even increase resource contention and retries. Optimize scheduling, caching, sharding, and concurrency around bottlenecks.
 
-**Tự host observability có rẻ hơn SaaS không?**
+**Is self-hosted observability cheaper than SaaS?**
 
-Chỉ khi tính cả compute, storage, backup, HA, upgrades, on-call và nhân lực. Một hóa đơn cloud thấp hơn nhưng cần nhiều giờ SRE bảo trì có thể đắt hơn managed service.
+Only once compute, storage, backups, HA, upgrades, on-call, and staffing are included. A lower cloud bill requiring heavy SRE maintenance can cost more overall than a managed service.
 
-**Có nên giảm retention logs khi cost tăng?**
+**Should log retention be shortened when costs rise?**
 
-Có thể, nhưng phải phân loại logs, audit obligations, incident window và khả năng điều tra. Giữ lâu hơn dữ liệu có giá trị pháp lý/security; aggregate hoặc tier dữ liệu vận hành ít giá trị. Đo tác động sau thay đổi.
+Potentially, after reviewing log classifications, audit obligations, incident windows, and diagnostic needs. Keep legally/security-valuable logs longer; aggregate or tier low-value operational logs. Measure impact after changing.
 
-**Làm sao biết telemetry đang quá nhiều?**
+**How can we tell when telemetry is excessive?**
 
-Theo dõi GB/ngày, series cardinality, spans/request, query cost, log duplication, alert actionability và tỷ lệ dữ liệu thực sự được dùng trong điều tra. Không chỉ nhìn invoice; đánh giá diagnostic usefulness.
+Track GB/day, series cardinality, spans/request, query costs, log duplication, alert actionability, and the share of data actually used in investigations. Look at diagnostic usefulness, not just invoices.
 
-**Tại sao build một lần rồi promote cùng digest quan trọng?**
+**Why does building once and promoting the same digest matter?**
 
-Nó đảm bảo artifact đã test chính là artifact được deploy, giảm build duplication và tăng khả năng truy vết/rollback. Config vẫn có thể khác theo môi trường nhưng cần version và validation.
+It guarantees the tested artifact is the deployed artifact, cuts duplicate builds, and strengthens traceability/rollbacks. Per-environment configs can still differ as long as they are versioned and validated.
 
-**Chi phí môi trường có thể giảm bằng cách scale staging về 0 ban đêm không?**
+**Can environment costs be cut by scaling staging to zero overnight?**
 
-Có thể nếu không có test, integration hoặc stakeholder cần nó liên tục; cần startup/restore readiness, scheduled jobs, cleanup và alert routing. Không scale down dependency dùng chung mà không xác minh các workload còn phụ thuộc.
+Yes, if no nightly tests, integrations, or stakeholders need it continuously; account for startup/restore readiness, scheduled jobs, cleanup, and alert routing. Never scale down shared dependencies without checking dependent workloads.
 
-**Có nên xóa logs khi vượt quota để tránh bill tăng?**
+**Should logs be dropped once a quota is exceeded to avoid higher bills?**
 
-Không tự động xóa mọi dữ liệu. Dùng ingest controls, sampling, dedup và ưu tiên security/audit/SLO signals. Giữ retention theo policy; alert anomaly và điều tra nguyên nhân volume tăng.
+Never blindly delete all data. Use ingest controls, sampling, deduplication, and prioritize security/audit/SLO signals. Preserve policy-mandated retention; alert on anomalies and investigate volume spikes.
 
-**Cost per deployment thấp có nghĩa platform tốt?**
+**Does a low cost per deployment mean a good platform?**
 
-Không nếu đổi lại là nhiều deployment failure, test bị bỏ, thiếu telemetry hoặc incident response tốn kém. Đánh giá cùng change failure rate, lead time, SLO, developer wait và recovery cost.
+Not if bought through higher deployment failures, skipped tests, missing telemetry, or expensive incident response. Evaluate alongside change failure rate, lead time, SLOs, developer wait time, and recovery cost.
 
 ---
 
-**Nguyên lý ghi nhớ:** *Tối ưu chi phí observability, môi trường và CI/CD bằng cách đo đúng volume và thời gian, phân bổ chi phí theo owner, chọn mức cô lập theo rủi ro, tự động dọn tài nguyên tạm, kiểm soát cardinality/retention/sampling và xây pipeline build-once có feedback nhanh. Mọi khoản tiết kiệm cần được kiểm chứng cùng chất lượng chẩn đoán, độ tin cậy kiểm thử và an toàn phát hành.*
+**Guiding principle:** *Optimize observability, environment, and CI/CD costs by measuring volumes and durations accurately, attributing spend to owners, matching isolation levels to risk, auto-cleaning ephemeral resources, governing cardinality/retention/sampling, and running fast-feedback build-once pipelines. Every cost saving must be validated against diagnostic quality, test reliability, and release safety.*

@@ -1,211 +1,211 @@
-# Ngữ nghĩa at-most-once, at-least-once và phạm vi bảo đảm exactly-once
+# At-Most-Once, At-Least-Once, and the Scope of Exactly-Once Guarantees
 
-Trong hệ phân tán, một yêu cầu có thể được gửi qua mạng nhưng phản hồi bị mất; một message có thể đã được xử lý nhưng ACK chưa tới broker; một worker có thể hoàn tất cập nhật cơ sở dữ liệu rồi bị dừng trước khi ghi nhận tiến độ. Khi hệ thống thử lại, cùng một công việc có thể xuất hiện nhiều lần. Khi hệ thống không thử lại, công việc có thể biến mất mà người gửi không biết.
+In a distributed system, a request may be sent over the network while the response is lost; a message may have been processed while its ACK never reaches the broker; a worker may finish updating a database and then crash before recording progress. When the system retries, the same piece of work may appear multiple times. When the system does not retry, work may vanish without the sender knowing.
 
-Ba ngữ nghĩa thường dùng để mô tả cách hệ thống xử lý tình huống này là **at-most-once**, **at-least-once** và **exactly-once**:
+Three semantics commonly describe how systems handle this: **at-most-once**, **at-least-once**, and **exactly-once**:
 
-- **At-most-once:** một công việc được giao hoặc tạo hiệu ứng không quá một lần; nó có thể không xảy ra lần nào.
-- **At-least-once:** hệ thống tiếp tục thử cho tới khi có xác nhận theo quy tắc; công việc có thể được giao hoặc xử lý nhiều lần.
-- **Exactly-once:** một công việc logic tạo ra đúng một hiệu ứng được quan sát trong một phạm vi bảo đảm đã xác định, dù thông điệp hoặc thao tác có thể được gửi lại bên dưới.
+- **At-most-once:** a unit of work is delivered or takes effect no more than once; it may happen zero times.
+- **At-least-once:** the system keeps retrying until acknowledgment is received per rules; work may be delivered or processed multiple times.
+- **Exactly-once:** a logical unit of work produces exactly one observable effect within a defined guarantee scope, even though the underlying message or operation may be resent.
 
-Bài này thuộc chương **Chịu lỗi** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ phân biệt giao nhận message, thực thi handler và hiệu ứng nghiệp vụ; phân tích các cửa sổ lỗi quanh ACK, commit và retry; thiết kế idempotency key cùng deduplication; hiểu transactional inbox/outbox; và xác định ranh giới mà một hệ thống thực sự có thể bảo đảm exactly-once.
+This lesson belongs to the **Fault Tolerance** chapter in the computer science system foundations track. Learners will distinguish message delivery, handler execution, and business effect; analyze failure windows around ACK, commit, and retry; design idempotency keys and deduplication; understand transactional inbox/outbox; and determine the boundaries within which a system can genuinely guarantee exactly-once.
 
-## 1. Vì sao cần ngữ nghĩa giao nhận?
+## 1. Why do delivery semantics matter?
 
-Một lời gọi qua mạng không giống một lời gọi hàm trong cùng tiến trình. Khi client gửi request tới server, có nhiều kết quả có thể xảy ra:
+A call over a network is not like a function call inside the same process. When a client sends a request to a server, many outcomes are possible:
 
-1. Request chưa rời client vì lỗi cục bộ.
-2. Request rời client nhưng bị mất trên đường truyền.
-3. Server nhận request nhưng dừng trước khi xử lý.
-4. Server xử lý xong nhưng response bị mất.
-5. Client nhận response nhưng bị dừng trước khi lưu kết quả.
+1. The request never leaves the client due to a local error.
+2. The request leaves the client but is lost in transit.
+3. The server receives the request but stops before processing it.
+4. The server finishes processing, but the response is lost.
+5. The client receives the response but stops before persisting the result.
 
-Ở trường hợp 4, client không biết server đã thực hiện thao tác hay chưa. Nếu client gửi lại, server có thể thực hiện lần thứ hai. Nếu client không gửi lại, thao tác có thể đã thành công nhưng client không nhận được kết quả.
+In case 4, the client does not know whether the server executed the operation. If the client resends, the server may execute it a second time. If the client does not resend, the operation may have succeeded without the client receiving the result.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    C->>S: Gửi request
-    S->>S: Thực hiện nghiệp vụ
-    S--xC: Response bị mất
-    Note over C: Client không biết nghiệp vụ đã hoàn tất
+    C->>S: Send request
+    S->>S: Execute business logic
+    S--xC: Response lost
+    Note over C: Client does not know if business logic completed
     C->>S: Retry request
-    S->>S: Có thể thực hiện lại
+    S->>S: May execute again
     S-->>C: Response
 ~~~
 
-Ngữ nghĩa giao nhận xác định hệ thống ưu tiên điều gì khi không thể biết chắc một thao tác đã được thực hiện: tránh lặp, tránh mất, hay tạo một hiệu ứng logic duy nhất trong một phạm vi cụ thể.
+Delivery semantics define what the system prioritizes when it cannot be sure whether an operation executed: avoiding duplication, avoiding loss, or producing a single logical effect within a specific scope.
 
-## 2. Phân biệt delivery, processing và effect
+## 2. Distinguishing delivery, processing, and effect
 
-Từ exactly-once thường được dùng chung chung, nhưng cần tách ít nhất ba tầng:
+The term *exactly-once* is often used loosely, yet at least three layers must be separated:
 
-- **Delivery (giao nhận):** message được chuyển tới consumer hoặc endpoint bao nhiêu lần?
-- **Processing (xử lý):** handler hoặc consumer thực thi logic bao nhiêu lần?
-- **Effect (hiệu ứng):** thay đổi nghiệp vụ có thể quan sát được xảy ra bao nhiêu lần?
+- **Delivery:** how many times is the message transferred to the consumer or endpoint?
+- **Processing:** how many times does the handler or consumer execute its logic?
+- **Effect:** how many times does the observable business change occur?
 
-Ví dụ một message yêu cầu cộng 100 điểm vào tài khoản:
+Consider a message instructing to add 100 points to an account:
 
-- Broker có thể giao cùng message hai lần.
-- Consumer có thể chạy handler hai lần.
-- Nếu consumer nhận diện message ID đã xử lý và bỏ qua lần sau, tài khoản chỉ được cộng 100 điểm một lần.
+- The broker may deliver the same message twice.
+- The consumer may run the handler twice.
+- If the consumer recognizes the processed message ID and skips the duplicate, the account only receives +100 points once.
 
-Như vậy, delivery có thể at-least-once, processing có thể nhiều lần, nhưng effect được bảo đảm một lần trong phạm vi giao dịch dữ liệu đã thiết kế.
+Thus, delivery may be at-least-once, processing may happen multiple times, yet the effect is guaranteed once within the designed data transaction scope.
 
-| Tầng | Câu hỏi cần trả lời | Ví dụ quan sát |
+| Layer | Question to answer | Observable example |
 |---|---|---|
-| Delivery | Endpoint/consumer nhận message mấy lần? | Broker redelivery sau khi consumer mất kết nối |
-| Processing | Handler chạy mấy lần? | Log bắt đầu xử lý có hai lần cùng message ID |
-| Effect | Thay đổi nghiệp vụ xảy ra mấy lần? | Số dư chỉ thay đổi một lần |
+| Delivery | How many times does the endpoint/consumer receive the message? | Broker redelivery after consumer loses connection |
+| Processing | How many times does the handler run? | Processing-start logs show two entries for the same message ID |
+| Effect | How many times does the business state change? | Account balance changes only once |
 
-Khi đọc tài liệu sản phẩm hoặc thiết kế hệ thống, hãy hỏi exactly-once đang nói về tầng nào, dữ liệu nào, và trong ranh giới transaction nào.
+When reading product documentation or designing systems, always ask which layer, which data, and within which transaction boundary exactly-once is being claimed.
 
-## 3. At-most-once: không xử lý quá một lần
+## 3. At-most-once: never process more than once
 
-**At-most-once** bảo đảm một message hoặc thao tác logic không được xử lý nhiều hơn một lần trong phạm vi đã định. Đổi lại, hệ thống chấp nhận khả năng công việc không được xử lý lần nào.
+**At-most-once** guarantees that a message or logical operation is not processed more than once within the defined scope. In exchange, the system accepts the possibility that work is never processed at all.
 
-Một cách triển khai phổ biến là ghi nhận message đã tiêu thụ hoặc xác nhận vị trí đọc trước khi thực hiện nghiệp vụ:
+A common implementation records message consumption or confirms read position before executing business logic:
 
-1. Consumer lấy message.
-2. Consumer commit offset hoặc ACK.
-3. Consumer xử lý message.
-4. Nếu tiến trình dừng sau bước 2 nhưng trước khi hoàn tất bước 3, message có thể không được giao lại.
+1. Consumer fetches the message.
+2. Consumer commits offset or sends ACK.
+3. Consumer processes the message.
+4. If the process stops after step 2 but before completing step 3, the message may never be redelivered.
 
 ~~~mermaid
 sequenceDiagram
     participant B as Broker
     participant C as Consumer
     B->>C: Message M
-    C->>B: ACK / commit trước xử lý
-    B-->>C: Đã ghi nhận
-    Note over C: Consumer crash trước khi xử lý M
-    Note over B: M không được giao lại theo vị trí đã commit
+    C->>B: ACK / commit before processing
+    B-->>C: Recorded
+    Note over C: Consumer crashes before processing M
+    Note over B: M is not redelivered per committed offset
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Tránh thực hiện lặp do retry ở tầng giao nhận.
-- Có thể giảm chi phí deduplication và xử lý trùng.
-- Phù hợp với dữ liệu có thể bỏ qua hoặc thao tác mà lặp lại gây hại và mất một số sự kiện được chấp nhận.
+- Avoids duplicate execution caused by delivery-layer retries.
+- Can reduce deduplication and duplicate-handling overhead.
+- Suitable for droppable data or operations where duplication is harmful and losing some events is acceptable.
 
-Hạn chế:
+Limitations:
 
-- Message có thể mất khỏi luồng xử lý nếu consumer dừng sau ACK/commit nhưng trước khi tạo hiệu ứng.
-- Không phù hợp nếu yêu cầu nghiệp vụ là mọi đơn hàng, thanh toán hoặc sự kiện đều phải được xử lý.
-- Không thể suy ra rằng dữ liệu đã được xử lý chỉ vì broker đã nhận ACK.
+- Messages can be lost from the pipeline if the consumer crashes after ACK/commit but before applying the effect.
+- Unsuitable when business rules require every order, payment, or event to be processed.
+- One cannot infer data was processed just because the broker received an ACK.
 
-At-most-once không có nghĩa hệ thống luôn thành công đúng một lần. Nó chỉ giới hạn số lần tối đa; số lần thực tế có thể là 0 hoặc 1.
+At-most-once does not mean the system always succeeds once. It only caps the maximum count; the actual count can be 0 or 1.
 
-Giới hạn này phải gắn với một đơn vị nhận diện cụ thể, chẳng hạn một broker record hoặc một request ID. Nếu producer phát cùng một ý định nghiệp vụ thành hai message khác ID, at-most-once trên từng record vẫn có thể xử lý mỗi record một lần và tạo hai hiệu ứng. Muốn nhận ra hai record đó là cùng một ý định, hệ thống cần khóa nghiệp vụ hoặc deduplication ở tầng ứng dụng.
+This cap must tie to a specific unit of identity, such as a broker record or a request ID. If a producer emits the same business intent as two messages with different IDs, per-record at-most-once can still process each record once and produce two effects. Recognizing two records as the same intent requires business keys or application-level deduplication.
 
-## 4. At-least-once: tiếp tục thử cho tới khi được xác nhận
+## 4. At-least-once: keep retrying until confirmed
 
-**At-least-once** ưu tiên tránh mất message. Sender hoặc broker giữ message chưa được xác nhận và thử giao lại khi timeout, kết nối đứt hoặc consumer không hoàn tất ACK.
+**At-least-once** prioritizes avoiding message loss. The sender or broker retains unacknowledged messages and retries delivery upon timeout, disconnect, or incomplete consumer ACK.
 
-Một trình tự điển hình:
+A typical sequence:
 
-1. Broker giao message M cho consumer.
-2. Consumer thực hiện nghiệp vụ.
-3. Consumer ACK sau khi xử lý.
-4. Nếu consumer crash trước ACK, broker giao lại M.
+1. Broker delivers message M to consumer.
+2. Consumer executes business logic.
+3. Consumer sends ACK after processing.
+4. If consumer crashes before ACK, broker redelivers M.
 
 ~~~mermaid
 sequenceDiagram
     participant B as Broker
     participant C as Consumer
     B->>C: Message M
-    C->>C: Xử lý M và commit hiệu ứng
-    Note over C: Crash trước ACK
-    B->>C: Giao lại message M
-    C->>C: Có thể xử lý M lần nữa
+    C->>C: Process M and commit effect
+    Note over C: Crash before ACK
+    B->>C: Redeliver message M
+    C->>C: May process M again
     C->>B: ACK M
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Giảm nguy cơ mất công việc khi consumer hoặc mạng gặp lỗi.
-- Dễ kết hợp với retry, queue bền vững và xác nhận sau xử lý.
-- Phù hợp với tác vụ cần hoàn tất, miễn là hệ thống xử lý được message trùng.
+- Reduces risk of losing work when consumers or networks fail.
+- Pairs naturally with retries, durable queues, and post-processing acknowledgments.
+- Suitable for tasks that must complete, provided the system handles duplicate messages.
 
-Hạn chế:
+Limitations:
 
-- Một message có thể được giao nhiều lần.
-- Handler có thể chạy lại sau khi đã tạo hiệu ứng nhưng ACK bị mất.
-- Nếu thao tác không idempotent, retry có thể tạo hiệu ứng nghiệp vụ trùng.
+- A message may be delivered multiple times.
+- Handlers can re-run after applying an effect when an ACK is lost.
+- If the operation is not idempotent, retries can produce duplicate business effects.
 
-At-least-once có nghĩa công việc được giao hoặc xử lý một hay nhiều lần theo điều kiện hoạt động và retry của hệ thống. Nó không có nghĩa mọi request sẽ thành công bất kể lỗi vĩnh viễn, hết hạn message, chính sách retry hay việc dead-letter.
+At-least-once means work is delivered or processed one or more times depending on operating conditions and retries. It does not mean every request succeeds regardless of permanent errors, message expiration, retry limits, or dead-lettering.
 
-## 5. Exactly-once: một hiệu ứng logic trong phạm vi xác định
+## 5. Exactly-once: one logical effect within a defined scope
 
-**Exactly-once** thường được hiểu là mỗi công việc logic tạo ra đúng một hiệu ứng được quan sát, ngay cả khi message được giao hoặc handler chạy lại. Để đạt điều này, hệ thống cần nhận diện các lần gửi lại và đảm bảo việc ghi nhận đã xử lý cùng hiệu ứng nghiệp vụ được commit nhất quán.
+**Exactly-once** is typically understood as each logical unit of work producing exactly one observable effect, even if the message is redelivered or the handler runs again. To achieve this, the system must detect resends and ensure the processed-marker and business effect commit consistently.
 
-Một mô hình đơn giản:
+A simple model:
 
-1. Message có ID ổn định.
-2. Consumer kiểm tra ID đã được xử lý chưa.
-3. Nếu chưa, consumer ghi nhận ID và thực hiện hiệu ứng trong cùng transaction.
-4. Nếu đã xử lý, consumer bỏ qua hiệu ứng trùng và trả ACK.
+1. Message has a stable ID.
+2. Consumer checks whether the ID has already been processed.
+3. If not, consumer records the ID and applies the effect in the same transaction.
+4. If already processed, consumer skips the duplicate effect and returns ACK.
 
 ~~~mermaid
 flowchart TD
-    MSG["Nhận message với ID ổn định"] --> CHECK{"ID đã được commit?"}
-    CHECK -->|"Có"| SKIP["Bỏ qua hiệu ứng trùng"]
-    CHECK -->|"Chưa"| TX["Mở transaction"]
-    TX --> RECORD["Ghi ID vào bảng dedup"]
-    RECORD --> EFFECT["Cập nhật dữ liệu nghiệp vụ"]
-    EFFECT --> COMMIT["Commit cả hai cùng lúc"]
+    MSG["Receive message with stable ID"] --> CHECK{"ID already committed?"}
+    CHECK -->|"Yes"| SKIP["Skip duplicate effect"]
+    CHECK -->|"No"| TX["Begin transaction"]
+    TX --> RECORD["Write ID to dedup table"]
+    RECORD --> EFFECT["Update business data"]
+    EFFECT --> COMMIT["Commit both together"]
     COMMIT --> ACK["ACK message"]
     SKIP --> ACK
 ~~~
 
-Điểm quyết định là **ghi dấu đã xử lý và hiệu ứng nghiệp vụ phải nằm trong cùng một ranh giới nguyên tử**. Nếu ghi dấu trước rồi crash trước hiệu ứng, công việc bị bỏ qua. Nếu tạo hiệu ứng trước rồi crash trước ghi dấu, retry có thể tạo hiệu ứng lần nữa.
+The decisive point is that **recording the processed marker and applying the business effect must sit inside the same atomic boundary**. If the marker is written first and a crash occurs before the effect, the work is skipped. If the effect is applied first and a crash occurs before the marker, a retry can repeat the effect.
 
-Exactly-once không nhất thiết có nghĩa message chỉ được truyền qua mạng đúng một lần. Một hệ thống có thể giao message nhiều lần nhưng tạo một hiệu ứng duy nhất nhờ idempotency và transaction.
+Exactly-once does not necessarily mean a message crosses the network only once. A system can deliver a message multiple times yet produce a single effect via idempotency and transactions.
 
-## 6. Cửa sổ lỗi giữa xử lý và ACK
+## 6. Failure window between processing and ACK
 
-Giả sử consumer thực hiện hai thao tác riêng: cập nhật database và ACK broker. Không có transaction chung bao trùm cả hai hệ thống, nên luôn có một khoảng giữa hai thao tác mà crash có thể làm trạng thái không rõ ràng.
+Suppose a consumer performs two separate operations: updating a database and ACKing a broker. There is no shared transaction spanning both systems, so there is always a window between them where a crash leaves the state ambiguous.
 
-| Thứ tự thao tác | Điểm crash | Kết quả có thể xảy ra |
+| Operation order | Crash point | Possible outcome |
 |---|---|---|
-| ACK trước, rồi cập nhật DB | Sau ACK, trước DB commit | Message không được giao lại nhưng hiệu ứng bị mất |
-| DB commit trước, rồi ACK | Sau DB commit, trước ACK | Broker giao lại; hiệu ứng có thể bị lặp |
-| DB commit và ACK đều hoàn tất | Sau cả hai | Thông thường hoàn tất theo mong muốn |
+| ACK first, then update DB | After ACK, before DB commit | Message is not redelivered, yet the effect is lost |
+| DB commit first, then ACK | After DB commit, before ACK | Broker redelivers; effect may be duplicated |
+| Both DB commit and ACK complete | After both | Normally completes as desired |
 
-Không thể loại bỏ khoảng lỗi chỉ bằng cách đổi thứ tự hai thao tác. ACK trước ưu tiên at-most-once và có nguy cơ mất; commit trước ưu tiên at-least-once và có nguy cơ trùng. Cần một cơ chế bổ sung như deduplication nguyên tử, transactional messaging hoặc giao thức phối hợp có phạm vi rõ ràng.
+The failure window cannot be eliminated merely by reversing the order of the two operations. ACKing first favors at-most-once and risks loss; committing first favors at-least-once and risks duplication. An additional mechanism such as atomic deduplication, transactional messaging, or a clearly scoped coordination protocol is required.
 
-## 7. Idempotency: lặp lại mà không lặp hiệu ứng
+## 7. Idempotency: repeating without duplicating effects
 
-Một thao tác **idempotent** có cùng hiệu ứng trạng thái nếu thực hiện một hay nhiều lần với cùng đầu vào logic:
+An **idempotent** operation has the same state effect whether executed once or multiple times with the same logical input:
 
 \[
 f(f(x))=f(x).
 \]
 
-Ví dụ đặt trạng thái đơn hàng thành SHIPPED là idempotent nếu lệnh lặp lại không tạo thêm hiệu ứng. Ngược lại, lệnh cộng thêm 100 điểm mỗi lần chạy không idempotent:
+For example, setting an order status to SHIPPED is idempotent if repeating the command creates no further effect. Conversely, adding 100 points on each run is not idempotent:
 
 \[
 balance \leftarrow balance+100.
 \]
 
-Lặp lệnh này hai lần làm số dư tăng 200.
+Running this twice increases the balance by 200.
 
-Có thể thiết kế thao tác thành idempotent bằng cách:
+Operations can be designed to be idempotent by:
 
-- Dùng ID thao tác ổn định và lưu kết quả đã thực hiện.
-- Dùng unique constraint để ngăn ghi nhận cùng ID hai lần.
-- Dùng phép gán trạng thái mong muốn thay vì phép cộng lặp lại khi phù hợp.
-- Dùng version hoặc compare-and-set để tránh cập nhật lặp trên cùng phiên bản.
-- Đưa việc kiểm tra trùng và thay đổi nghiệp vụ vào cùng transaction.
+- Using stable operation IDs and storing executed results.
+- Using unique constraints to prevent recording the same ID twice.
+- Using desired-state assignment instead of repeated increments where appropriate.
+- Using versions or compare-and-set to avoid repeated updates on the same version.
+- Placing duplicate checking and business mutation inside the same transaction.
 
-Idempotency không giống deduplication. Idempotency là tính chất của thao tác hoặc API; deduplication là kỹ thuật nhận diện và loại bỏ các lần xuất hiện trùng. Deduplication thường giúp tạo hiệu ứng idempotent cho một luồng message.
+Idempotency is not the same as deduplication. Idempotency is a property of an operation or API; deduplication is a technique for detecting and filtering out repeated occurrences. Deduplication often helps achieve idempotent effects for a message stream.
 
-## 8. Idempotency key cho API
+## 8. Idempotency keys for APIs
 
-Với API có thao tác tạo giao dịch, client có thể gửi một **idempotency key** duy nhất cho một ý định nghiệp vụ. Khi retry do timeout, client dùng lại key đó thay vì tạo key mới.
+For APIs that create transactions, clients can send a unique **idempotency key** for a single business intent. When retrying after a timeout, the client reuses that key rather than generating a new one.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -216,29 +216,29 @@ Idempotency-Key: order-8472-payment-v1
 {"order_id":"8472","amount":250000,"currency":"VND"}
 ~~~
 
-Server lưu key cùng trạng thái và kết quả xử lý. Nếu request cùng key được gửi lại:
+The server stores the key along with processing state and result. If a request with the same key is resent:
 
-- Nếu thao tác đã hoàn tất, server trả lại kết quả đã lưu.
-- Nếu thao tác đang xử lý, server có thể trả trạng thái đang xử lý hoặc cho client thử lại sau.
-- Nếu request cùng key nhưng payload khác, server nên từ chối hoặc báo xung đột thay vì dùng lại kết quả sai ngữ cảnh.
+- If the operation completed, the server returns the stored result.
+- If the operation is in progress, the server may return an in-progress status or instruct the client to try again later.
+- If a request has the same key but a different payload, the server should reject or signal a conflict instead of reusing an out-of-context result.
 
-Key phải đại diện cho một ý định nghiệp vụ ổn định. Client không được tạo key mới cho mỗi lần retry; nếu làm vậy, server sẽ coi mỗi lần gửi là một thao tác mới.
+The key must represent a stable business intent. Clients must not generate a new key for each retry; doing so causes the server to treat each submission as a new operation.
 
-### Lưu ý khi thiết kế key
+### Key design considerations
 
-- Key cần đủ duy nhất trong phạm vi tenant, người dùng hoặc API phù hợp.
-- Lưu hash hoặc fingerprint của request để phát hiện cùng key nhưng payload khác.
-- Đặt thời hạn lưu key phù hợp với thời gian retry, thời gian xử lý trễ và khả năng replay.
-- Lưu kết quả hoặc trạng thái đủ để trả lời retry nhất quán.
-- Xử lý hai request đồng thời cùng key bằng unique constraint hoặc khóa nguyên tử.
+- Keys must be sufficiently unique within the appropriate tenant, user, or API scope.
+- Store a request hash or fingerprint to detect key reuse with different payloads.
+- Set key retention long enough for retry windows, delayed processing, and replay possibilities.
+- Store enough result or state to answer retries consistently.
+- Handle concurrent requests sharing a key via unique constraints or atomic locks.
 
-Nếu xóa key quá sớm, một request cũ được retry hoặc replay sau đó có thể tạo hiệu ứng lần nữa.
+Deleting keys too early allows an older retried or replayed request to produce the effect a second time.
 
-## 9. Deduplication trong consumer
+## 9. Deduplication in consumers
 
-Với message broker, mỗi message nên có định danh ổn định, chẳng hạn event ID hoặc command ID. Consumer lưu ID đã xử lý trong một bảng inbox/deduplication.
+With message brokers, each message should carry a stable identifier, such as an event ID or command ID. Consumers store processed IDs in an inbox/deduplication table.
 
-Ví dụ cấu trúc SQL:
+Example SQL schema:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -249,10 +249,10 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Khi xử lý message, consumer bắt đầu transaction, chèn ID vào bảng và cập nhật dữ liệu nghiệp vụ. Nếu khóa chính đã tồn tại, message là bản giao lại và không được áp dụng hiệu ứng lần nữa.
+When processing a message, the consumer begins a transaction, inserts the ID into the table, and updates business data. If the primary key already exists, the message is a redelivery and must not re-apply the effect.
 
 ~~~sql
--- Cú pháp minh họa theo PostgreSQL
+-- Illustrative PostgreSQL syntax
 BEGIN;
 
 INSERT INTO processed_messages (consumer_name, message_id)
@@ -260,62 +260,62 @@ VALUES ('billing-projection', 'evt-9f31')
 ON CONFLICT DO NOTHING
 RETURNING message_id;
 
--- Ứng dụng kiểm tra kết quả RETURNING:
--- Có một hàng: cập nhật dữ liệu nghiệp vụ trong transaction này.
--- Không có hàng: ID đã tồn tại, bỏ qua hiệu ứng trùng.
+-- Application checks the RETURNING result:
+-- One row returned: update business data inside this transaction.
+-- No row returned: ID already exists, skip duplicate effect.
 
 COMMIT;
 ~~~
 
-Đây là mẫu minh họa theo cú pháp PostgreSQL; các hệ quản trị khác có cú pháp lấy số hàng được chèn khác nhau. Ứng dụng phải chỉ cập nhật nghiệp vụ khi nó thực sự giành được quyền xử lý message ID đó. Cả thao tác insert và cập nhật nghiệp vụ phải nằm trong cùng transaction.
+This sample illustrates PostgreSQL syntax; other database engines have different ways to retrieve inserted row counts. The application must update business data only when it actually wins the right to process that message ID. Both the insert and the business update must be inside the same transaction.
 
-Deduplication table phải được lưu bền vững. Một cache trong RAM không đủ nếu process restart hoặc consumer chuyển sang máy khác. Cũng cần quyết định thời gian giữ ID: giữ quá ngắn có thể cho phép replay cũ tạo hiệu ứng lại; giữ vĩnh viễn có thể làm bảng tăng không giới hạn.
+Deduplication tables must be stored durably. An in-RAM cache is insufficient across process restarts or consumer failovers to another machine. Retention duration must also be decided: too short permits old replays to repeat effects; forever can cause unbounded table growth.
 
-## 10. Vì sao dedup và hiệu ứng phải cùng transaction?
+## 10. Why must dedup and effect share the same transaction?
 
-Xét hai thao tác:
+Consider two operations:
 
-1. Ghi message ID vào bảng processed_messages.
-2. Cộng tiền vào tài khoản.
+1. Write the message ID into `processed_messages`.
+2. Credit funds to an account.
 
-Nếu hai thao tác không cùng transaction:
+If the two operations are not in the same transaction:
 
-- Ghi ID trước, crash trước khi cộng tiền: retry thấy ID tồn tại và bỏ qua; tiền không được cộng.
-- Cộng tiền trước, crash trước khi ghi ID: retry cộng tiền lần nữa.
+- Write ID first, crash before crediting: retry sees ID exists and skips; funds are never credited.
+- Credit first, crash before writing ID: retry credits funds a second time.
 
-Nếu hai thao tác cùng transaction ACID:
+If both operations are in the same ACID transaction:
 
-- Hoặc cả ID và hiệu ứng đều commit.
-- Hoặc cả hai rollback.
-- Khi broker giao lại sau crash, consumer nhìn thấy trạng thái đã commit hoặc chưa commit một cách nhất quán.
+- Either both the ID and the effect commit.
+- Or both roll back.
+- When the broker redelivers after a crash, the consumer consistently sees either committed or uncommitted state.
 
 ~~~mermaid
 flowchart TD
-    START["Consumer nhận message"] --> BEGIN["BEGIN transaction"]
+    START["Consumer receives message"] --> BEGIN["BEGIN transaction"]
     BEGIN --> INSERT["INSERT message ID"]
-    INSERT --> DUP{"ID đã tồn tại?"}
-    DUP -->|"Có"| ROLLBACK["Không tạo hiệu ứng; kết thúc xử lý trùng"]
-    DUP -->|"Chưa"| UPDATE["Cập nhật nghiệp vụ"]
+    INSERT --> DUP{"ID already exists?"}
+    DUP -->|"Yes"| ROLLBACK["Apply no effect; finish duplicate handling"]
+    DUP -->|"No"| UPDATE["Update business data"]
     UPDATE --> COMMIT["COMMIT"]
     COMMIT --> ACK["ACK broker"]
     ROLLBACK --> ACK
 ~~~
 
-ACK thường được gửi sau commit. Nếu process crash sau commit nhưng trước ACK, broker giao lại; lần sau consumer phát hiện ID đã tồn tại và không lặp hiệu ứng. Consumer có thể ACK bản giao lại an toàn.
+ACK is usually sent after commit. If the process crashes after commit but before ACK, the broker redelivers; next time, the consumer finds the ID already exists and does not repeat the effect. The consumer can safely ACK the redelivery.
 
-## 11. Transactional inbox và transactional outbox
+## 11. Transactional inbox and transactional outbox
 
-**Inbox pattern** lưu message ID đã nhận và hiệu ứng nghiệp vụ trong cùng transaction của database. Nó giúp consumer xử lý message at-least-once mà tránh áp dụng hiệu ứng trùng trong phạm vi database đó.
+The **Inbox pattern** stores the received message ID and business effect inside the same database transaction. It lets a consumer process at-least-once messages while avoiding duplicate effects within that database's scope.
 
-**Outbox pattern** giải quyết chiều ngược lại: một dịch vụ vừa cập nhật database nghiệp vụ vừa cần phát event. Nếu cập nhật DB rồi gửi message riêng, crash giữa hai bước có thể làm DB đã đổi nhưng event không được gửi, hoặc event đã gửi nhưng DB rollback.
+The **Outbox pattern** solves the reverse direction: a service both updates its business database and needs to emit an event. If it updates the DB and then sends a message separately, a crash between the two steps can leave the DB changed without sending the event, or send the event while the DB rolls back.
 
-Outbox lưu thay đổi nghiệp vụ và event cần phát trong cùng transaction:
+Outbox stores the business change and the event to emit in the same transaction:
 
-1. Transaction cập nhật đơn hàng.
-2. Cùng transaction chèn event vào bảng outbox.
-3. Commit cả hai.
-4. Một relay đọc outbox và publish event tới broker.
-5. Relay đánh dấu event đã gửi hoặc lưu checkpoint.
+1. Transaction updates the order.
+2. Same transaction inserts an event into the outbox table.
+3. Commit both.
+4. A relay reads the outbox and publishes events to the broker.
+5. Relay marks events as sent or updates a checkpoint.
 
 ~~~mermaid
 flowchart LR
@@ -329,147 +329,147 @@ flowchart LR
     BROKER --> CONSUMER["Consumer + inbox dedup"]
 ~~~
 
-Outbox bảo đảm thay đổi DB và bản ghi sự kiện được tạo cùng nhau trong một transaction. Relay vẫn có thể publish event nhiều lần nếu broker nhận event nhưng ACK hoặc checkpoint của relay bị mất. Consumer vẫn cần idempotency hoặc inbox deduplication.
+Outbox guarantees the DB change and event record are created together in one transaction. The relay may still publish an event multiple times if the broker receives the event while the relay's ACK or checkpoint is lost. Consumers still need idempotency or inbox deduplication.
 
-Vì vậy, outbox không tự tạo exactly-once delivery trên toàn mạng. Nó giúp đạt **không mất event giữa commit DB và phát event**, còn việc tránh hiệu ứng lặp ở consumer cần một cơ chế tương ứng.
+Therefore, outbox does not by itself produce network-wide exactly-once delivery. It achieves **no lost events between DB commit and event publication**, while preventing duplicate effects at the consumer requires a corresponding mechanism.
 
-## 12. Phạm vi exactly-once của message broker
+## 12. Exactly-once scope in message brokers
 
-Một broker có thể cung cấp các tính năng như producer idempotence, transaction, offset commit và read-committed. Các tính năng đó có thể bảo đảm một số hiệu ứng đúng một lần trong phạm vi broker hoặc pipeline stream processing được hỗ trợ.
+A broker may provide features such as producer idempotence, transactions, offset commits, and read-committed isolation. Those features can guarantee certain single-occurrence effects within the supported broker or stream-processing pipeline scope.
 
-Ví dụ một pipeline:
+Example pipeline:
 
-1. Consumer đọc message từ topic A.
-2. Xử lý message và tạo output cho topic B.
-3. Ghi output và offset đã đọc trong cùng transaction broker.
-4. Transaction commit nguyên tử; consumer đọc theo chế độ chỉ thấy transaction đã commit nếu broker yêu cầu cấu hình isolation như vậy.
+1. Consumer reads a message from topic A.
+2. Processes the message and produces output for topic B.
+3. Writes output and consumed offset inside the same broker transaction.
+4. Transaction commits atomically; downstream consumers read in a mode showing only committed transactions if the broker requires such isolation settings.
 
-Nếu worker crash trước commit, transaction chưa hoàn tất có thể bị hủy và input được xử lý lại. Nếu commit thành công nhưng ACK kết quả commit bị mất, client/framework có thể khôi phục trạng thái transaction và offset từ broker, tránh tạo output logic lần thứ hai trong phạm vi transaction được broker bảo vệ khi được cấu hình đúng.
+If the worker crashes before commit, the incomplete transaction can be aborted and the input reprocessed. If commit succeeds yet the commit-result ACK is lost, the client/framework can recover transaction state and offsets from the broker, avoiding a second logical output within the broker-protected transaction domain when properly configured.
 
-Điểm quan trọng là phạm vi bảo đảm:
+What matters is the guarantee boundary:
 
-- Input và output có nằm trong cùng broker/transaction domain không?
-- Offset hoặc checkpoint có được commit cùng output không?
-- Consumer có đọc theo isolation level phù hợp để không nhìn thấy dữ liệu transaction chưa commit không?
-- Side effect bên ngoài broker có được đưa vào cùng giao dịch hay không?
+- Do input and output reside in the same broker/transaction domain?
+- Is the offset or checkpoint committed alongside the output?
+- Do consumers read at the proper isolation level so uncommitted transaction data is not observed?
+- Are side effects outside the broker included in the same transaction or not?
 
-Không nên chuyển một tuyên bố exactly-once của broker thành kết luận rằng toàn bộ hệ thống, gồm database, email, thanh toán và API bên thứ ba, cũng exactly-once. Phạm vi được hỗ trợ phụ thuộc sản phẩm, phiên bản, cấu hình và loại connector.
+Never extrapolate a broker's exactly-once claim into a conclusion that the entire system—including databases, emails, payments, and third-party APIs—is also exactly-once. The supported scope depends on product, version, configuration, and connector type.
 
-## 13. Vì sao exactly-once xuyên nhiều hệ thống khó?
+## 13. Why is cross-system exactly-once hard?
 
-Giả sử một consumer nhận message, cập nhật database, rồi gọi API thanh toán của nhà cung cấp bên ngoài. Database và API bên ngoài không tham gia cùng một transaction nguyên tử.
+Suppose a consumer receives a message, updates a database, and then calls an external provider's payment API. The database and the external API do not participate in a single atomic transaction.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Consumer
     participant D as Database
     participant P as Payment API
-    C->>D: Ghi trạng thái PAYMENT_PENDING
-    D-->>C: Commit thành công
+    C->>D: Write PAYMENT_PENDING state
+    D-->>C: Commit succeeded
     C->>P: Charge payment
-    P->>P: Trừ tiền thành công
-    P--xC: Response bị mất
-    Note over C: Không biết payment đã được charge
+    P->>P: Charge succeeded
+    P--xC: Response lost
+    Note over C: Unknown if payment was charged
     C->>P: Retry
-    Note over P: Có thể charge lần hai nếu không hỗ trợ idempotency
+    Note over P: May charge twice if idempotency unsupported
 ~~~
 
-Nếu consumer retry, nhà cung cấp có thể trừ tiền lần nữa. Nếu consumer không retry, có thể giao dịch chưa bao giờ được thực hiện. Consumer không thể tự suy ra kết quả từ việc response bị mất.
+If the consumer retries, the provider may charge again. If the consumer does not retry, the transaction may never have happened. The consumer cannot deduce the outcome from a lost response.
 
-Các lựa chọn:
+Options:
 
-- Nhà cung cấp hỗ trợ idempotency key ổn định cho một payment intent.
-- Nhà cung cấp có API tra cứu trạng thái giao dịch theo mã tham chiếu.
-- Dùng state machine để lưu trạng thái PENDING, CONFIRMED, FAILED và đối soát kết quả chưa rõ.
-- Dùng saga/compensation cho quy trình nhiều dịch vụ, chấp nhận rằng các bước có thể được hoàn tác bằng hành động nghiệp vụ bù.
+- Provider supports stable idempotency keys for a payment intent.
+- Provider offers a transaction status lookup API by reference code.
+- Use a state machine to track PENDING, CONFIRMED, FAILED and reconcile unclear outcomes.
+- Use sagas/compensation for multi-service workflows, accepting that steps can be undone via compensating business actions.
 
-Không có cách tổng quát để bảo đảm một hiệu ứng đúng một lần với một hệ thống bên ngoài không cung cấp idempotency, transaction hoặc khả năng tra cứu trạng thái đáng tin cậy.
+There is no general way to guarantee an exact single effect with an external system that provides neither idempotency, transactions, nor reliable status lookup.
 
-## 14. Exactly-once effect không đồng nghĩa exactly-once execution
+## 14. Exactly-once effect does not mean exactly-once execution
 
-Một handler có thể chạy hai lần vì message được giao lại. Nếu lần đầu commit thành công nhưng ACK mất, lần thứ hai cần nhận ra công việc đã hoàn tất. Như vậy:
+A handler may run twice because a message is redelivered. If the first run committed successfully while ACK was lost, the second run must recognize the work is already done. Thus:
 
-- Execution count có thể lớn hơn 1.
-- Delivery count có thể lớn hơn 1.
-- Business effect count có thể bằng 1.
+- Execution count may be greater than 1.
+- Delivery count may be greater than 1.
+- Business effect count can equal 1.
 
-Đây thường là cách thực tế để đạt exactly-once effect. Hệ thống không cần ngăn mọi lần thực thi lặp; nó cần làm cho lần lặp không tạo thêm hiệu ứng.
+This is typically the practical way to achieve an exactly-once effect. The system does not need to prevent all repeat executions; it needs to ensure repeat runs produce no extra effects.
 
-Ví dụ một consumer xử lý sự kiện ORDER_PAID:
+Example consumer handling an ORDER_PAID event:
 
-1. Nhận event ID evt-123.
-2. Transaction ghi evt-123 vào inbox và đổi đơn hàng sang PAID.
-3. Commit.
-4. ACK bị mất, broker giao lại evt-123.
-5. Consumer thấy ID đã có và không đổi trạng thái lần nữa.
-6. Consumer ACK bản giao lại.
+1. Receives event ID evt-123.
+2. Transaction records evt-123 in inbox and transitions order to PAID.
+3. Commits.
+4. ACK is lost; broker redelivers evt-123.
+5. Consumer sees ID already exists and does not change state again.
+6. Consumer ACKs the redelivery.
 
-Handler đã được gọi hai lần, nhưng trạng thái đơn hàng chỉ chuyển sang PAID một lần.
+The handler was invoked twice, yet the order transitioned to PAID only once.
 
-## 15. Retry, timeout và backoff
+## 15. Retries, timeouts, and backoff
 
-Retry là cơ chế cần thiết để vượt qua lỗi tạm thời, nhưng retry không tự làm thao tác an toàn. Trước khi retry, cần xác định:
+Retries are necessary to survive transient errors, yet retries do not automatically make operations safe. Before retrying, determine:
 
-- Lỗi có khả năng tạm thời hay là lỗi nghiệp vụ vĩnh viễn?
-- Request có thể đã tạo hiệu ứng dù client không nhận response không?
-- Thao tác có idempotent không?
-- Có idempotency key hoặc deduplication không?
-- Hạn retry và deadline còn bao lâu?
+- Is the error likely transient or a permanent business error?
+- Could the request have already caused an effect even though the client got no response?
+- Is the operation idempotent?
+- Is there an idempotency key or deduplication?
+- How much retry budget and deadline remain?
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- **Exponential backoff:** tăng khoảng chờ giữa các lần retry.
-- **Jitter:** thêm ngẫu nhiên để nhiều client không retry đồng thời.
-- **Retry budget:** giới hạn tổng số lần hoặc tổng thời gian retry.
-- **Timeout:** giới hạn thời gian chờ một lần gọi.
-- **Circuit breaker:** tạm ngừng gọi dịch vụ đang lỗi để tránh khuếch đại sự cố.
-- **Dead-letter queue (DLQ):** chuyển message không xử lý được sau chính sách retry sang vùng cách ly để điều tra.
+- **Exponential backoff:** increase wait intervals between retries.
+- **Jitter:** add randomness so multiple clients do not retry simultaneously.
+- **Retry budget:** cap total retry counts or total retry time.
+- **Timeout:** limit wait duration for a single call.
+- **Circuit breaker:** temporarily pause calling a failing service to avoid amplifying incidents.
+- **Dead-letter queue (DLQ):** route messages unprocessable within retry policies to a quarantine area for investigation.
 
 ~~~mermaid
 flowchart TD
-    SEND["Thực hiện thao tác"] --> RESULT{"Kết quả"}
-    RESULT -->|"Thành công"| DONE["Hoàn tất"]
-    RESULT -->|"Lỗi tạm thời"| RETRY{"Còn retry budget?"}
-    RETRY -->|"Có"| WAIT["Backoff + jitter"]
+    SEND["Execute operation"] --> RESULT{"Outcome"}
+    RESULT -->|"Success"| DONE["Completed"]
+    RESULT -->|"Transient error"| RETRY{"Retry budget remaining?"}
+    RETRY -->|"Yes"| WAIT["Backoff + jitter"]
     WAIT --> SEND
-    RETRY -->|"Không"| DLQ["DLQ / báo lỗi / đối soát"]
-    RESULT -->|"Lỗi nghiệp vụ vĩnh viễn"| FAIL["Không retry mù quáng"]
+    RETRY -->|"No"| DLQ["DLQ / error / reconcile"]
+    RESULT -->|"Permanent business error"| FAIL["Do not retry blindly"]
 ~~~
 
-Không retry mọi lỗi 4xx hoặc mọi lỗi database giống nhau. Ví dụ lỗi xác thực, dữ liệu không hợp lệ hoặc vi phạm quy tắc nghiệp vụ thường cần sửa đầu vào; retry không làm chúng tự biến mất. Lỗi timeout lại có thể là kết quả không xác định, nên idempotency quan trọng.
+Do not retry all 4xx or database errors alike. For example, authentication errors, invalid data, or business-rule violations typically require fixing input; retrying will not make them disappear. Timeouts can represent indeterminate outcomes, making idempotency essential.
 
-## 16. Ordering và delivery semantics là hai vấn đề riêng
+## 16. Ordering and delivery semantics are separate concerns
 
-At-most-once, at-least-once và exactly-once nói về số lần giao nhận hoặc hiệu ứng. Chúng không tự bảo đảm thứ tự message.
+At-most-once, at-least-once, and exactly-once address delivery or effect counts. They do not automatically guarantee message ordering.
 
-Ví dụ hai event cho cùng tài khoản:
+Example of two events for the same account:
 
-1. Đặt số dư thành 100.
-2. Đặt số dư thành 50.
+1. Set balance to 100.
+2. Set balance to 50.
 
-Nếu event thứ hai được xử lý trước rồi event thứ nhất xử lý sau, trạng thái cuối có thể thành 100 dù thứ tự nghiệp vụ mong muốn là 50. Ngay cả khi mỗi event chỉ tạo hiệu ứng một lần, thứ tự vẫn có thể sai.
+If the second event is processed first and the first event afterward, the final state can become 100 even though the desired business order yields 50. Even when each event produces only one effect, ordering can still be wrong.
 
-Để quản lý ordering, có thể dùng:
+To manage ordering, use:
 
-- Sequence/version number theo entity.
-- Partition key để các event cùng entity đi cùng một partition có thứ tự.
-- Kiểm tra version trước khi áp dụng event.
-- Buffer event tới khi nhận đủ thứ tự hoặc phát hiện gap.
-- Dùng timestamp nghiệp vụ chỉ khi có quy tắc xử lý clock skew rõ ràng.
+- Per-entity sequence/version numbers.
+- Partition keys so events for the same entity land on one ordered partition.
+- Version checks prior to applying an event.
+- Buffering events until in-order sequence arrives or gaps are detected.
+- Business timestamps only when explicit clock-skew rules exist.
 
-Deduplication xử lý event trùng; ordering xử lý event đến sai thứ tự. Hệ thống thường cần cả hai.
+Deduplication handles duplicate events; ordering handles out-of-order events. Systems often need both.
 
-## 17. Thiết kế một consumer an toàn khi redelivery
+## 17. Designing a redelivery-safe consumer
 
-Một consumer at-least-once có thể theo quy trình:
+An at-least-once consumer can follow this workflow:
 
-1. Nhận message có message ID ổn định.
-2. Bắt đầu transaction database.
-3. Thử insert message ID vào inbox với unique constraint.
-4. Nếu ID đã tồn tại, không áp dụng hiệu ứng; commit/hoàn tất xử lý trùng.
-5. Nếu ID mới, kiểm tra điều kiện nghiệp vụ và cập nhật dữ liệu trong cùng transaction.
-6. Commit transaction.
-7. Chỉ sau commit mới ACK broker.
+1. Receive message with a stable message ID.
+2. Start a database transaction.
+3. Attempt to insert the message ID into the inbox with a unique constraint.
+4. If the ID already exists, apply no effect; commit/finish duplicate handling.
+5. If the ID is new, verify business rules and update data in the same transaction.
+6. Commit the transaction.
+7. Only ACK the broker after commit.
 
 Pseudocode:
 
@@ -487,66 +487,66 @@ onMessage(message):
     acknowledge broker message
 ~~~
 
-Nếu process crash trước commit, database rollback và broker có thể giao lại. Nếu crash sau commit nhưng trước ACK, broker giao lại nhưng unique constraint ngăn hiệu ứng trùng. Nếu ACK thành công, message không cần giao lại theo cơ chế broker.
+If the process crashes before commit, the database rolls back and the broker can redeliver. If it crashes after commit but before ACK, the broker redelivers, yet the unique constraint prevents duplicate effects. If ACK succeeds, the message does not need broker redelivery.
 
-Để an toàn, insert inbox và business change phải cùng database transaction. Nếu business change gọi một dịch vụ ngoài, transaction database không thể tự bao trùm side effect đó; cần idempotency key, outbox/saga hoặc cơ chế phối hợp riêng.
+To be safe, the inbox insert and business change must share the same database transaction. If the business change calls an external service, the database transaction cannot cover that external side effect; an idempotency key, outbox/saga, or separate coordination mechanism is required.
 
-## 18. Lựa chọn ngữ nghĩa theo loại công việc
+## 18. Choosing semantics by workload type
 
-| Công việc | Ngữ nghĩa thường cân nhắc | Lý do |
+| Workload | Commonly considered semantics | Reason |
 |---|---|---|
-| Telemetry có thể mất một số mẫu | At-most-once hoặc best-effort | Giảm tải; không cần xử lý lại mọi mẫu |
-| Log hoặc event cần lưu đầy đủ | At-least-once + consumer idempotent | Ưu tiên không mất, chấp nhận dedup |
-| Cập nhật số dư, ghi sổ kế toán | At-least-once delivery + transactional dedup | Cần hiệu ứng nghiệp vụ duy nhất và audit |
-| Tạo payment qua API ngoài | Retry với idempotency key và đối soát | Response có thể mất sau khi nhà cung cấp đã thực hiện |
-| Pipeline xử lý stream trong cùng broker | Transactional exactly-once nếu phạm vi broker hỗ trợ | Có thể commit input offset cùng output |
-| Gửi email | At-least-once có thể gây email trùng; at-most-once có thể mất email | Cần quyết định ưu tiên và kiểm soát bằng ID/nhà cung cấp |
-| Cập nhật trạng thái cache | Idempotent write hoặc at-most-once tùy dữ liệu | Có thể tái tạo từ nguồn chính |
+| Telemetry where losing some samples is tolerable | At-most-once or best-effort | Reduces load; no need to reprocess every sample |
+| Logs or events requiring complete retention | At-least-once + idempotent consumer | Prioritizes no loss, accepts dedup |
+| Balance updates, accounting ledgers | At-least-once delivery + transactional dedup | Requires single business effect and auditability |
+| Creating payments via external API | Retry with idempotency key and reconciliation | Response may be lost after provider execution |
+| Stream processing pipeline within the same broker | Transactional exactly-once if broker scope supports it | Can commit input offsets together with output |
+| Sending emails | At-least-once risks duplicate emails; at-most-once risks lost emails | Must choose priority and control via ID/provider |
+| Updating cache state | Idempotent write or at-most-once depending on data | Can be reconstructed from source of truth |
 
-Không có một ngữ nghĩa tốt nhất cho mọi hệ thống. Hãy xét chi phí mất công việc, chi phí hiệu ứng trùng, khả năng phục hồi và giá trị nghiệp vụ.
+No single semantic is optimal for every system. Weigh the cost of lost work, the cost of duplicate effects, recoverability, and business value.
 
-## 19. Đo lường và vận hành
+## 19. Measurement and operations
 
-Một hệ thống có retry và dedup cần theo dõi:
+A system with retries and deduplication should monitor:
 
-- Số message giao lần đầu và số lần redelivery.
-- Số lần retry theo nguyên nhân và độ trễ.
-- Số duplicate message bị loại bỏ.
-- Số transaction rollback và commit.
-- Số message trong DLQ và tuổi message cũ nhất.
-- Số idempotency key đang ở trạng thái xử lý.
-- Tỷ lệ request timeout nhưng kết quả nghiệp vụ chưa xác định.
-- Độ trễ từ lúc nhận tới lúc ACK.
+- Initial message deliveries vs. redeliveries.
+- Retry counts by cause and latency.
+- Deduplicated duplicate messages skipped.
+- Transaction rollbacks and commits.
+- DLQ message count and oldest message age.
+- Idempotency keys currently in processing state.
+- Rate of timed-out requests with unknown business outcomes.
+- Latency from receipt to ACK.
 
-Không nên chỉ đo số ACK thành công. ACK có thể được gửi trước khi hiệu ứng nghiệp vụ được commit, tùy thứ tự triển khai. Metric cần phản ánh ranh giới thực sự mà hệ thống muốn bảo đảm.
+Do not measure successful ACKs alone. An ACK might be sent before the business effect commits depending on implementation order. Metrics must reflect the actual boundary the system intends to guarantee.
 
-Khi phát hiện duplicate, cần phân biệt:
+When duplicates are observed, distinguish:
 
-- Redelivery bình thường sau crash hoặc timeout.
-- Producer gửi cùng event nhiều lần.
-- Client tạo key mới cho cùng một ý định.
-- Broker hoặc connector replay khi khôi phục.
-- Consumer dedup store bị xóa hoặc hết thời hạn lưu.
+- Normal redelivery after a crash or timeout.
+- Producer emitting the same event multiple times.
+- Client generating a new key for the same intent.
+- Broker or connector replay during recovery.
+- Consumer dedup store purged or expired.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common misconceptions
 
-1. **Cho rằng at-most-once nghĩa là luôn thành công một lần:** nó cho phép 0 hoặc 1 lần.
-2. **Cho rằng at-least-once không có duplicate:** retry sau khi ACK bị mất có thể giao lại message đã xử lý.
-3. **Cho rằng exactly-once nghĩa là message chỉ đi qua mạng một lần:** message có thể được gửi hoặc xử lý lại nhưng hiệu ứng được deduplicate.
-4. **Cho rằng ACK broker nghĩa nghiệp vụ đã commit:** điều này phụ thuộc thứ tự ACK và transaction của consumer.
-5. **Cho rằng idempotency key chỉ cần duy nhất theo từng HTTP request:** retry cùng một ý định phải dùng lại key.
-6. **Cho rằng deduplication trong RAM đủ bền:** restart hoặc failover có thể làm mất dấu đã xử lý.
-7. **Cho rằng ghi dedup trước hoặc sau nghiệp vụ là đủ:** hai thao tác cần cùng transaction để tránh cửa sổ lỗi.
-8. **Cho rằng outbox bảo đảm broker chỉ nhận event một lần:** relay có thể publish lại; consumer vẫn cần dedup.
-9. **Cho rằng exactly-once của broker bao trùm database và API ngoài:** bảo đảm chỉ có trong transaction domain được hỗ trợ.
-10. **Cho rằng exactly-once bảo đảm ordering:** thứ tự cần sequence/version hoặc cơ chế riêng.
-11. **Cho rằng retry luôn cải thiện độ tin cậy:** retry không kiểm soát có thể khuếch đại quá tải và tạo hiệu ứng trùng.
-12. **Cho rằng TCP ACK hoặc HTTP 200 là xác nhận commit nghiệp vụ:** phải xác định ACK/response đó được gửi ở bước nào.
+1. **Assuming at-most-once means always succeeding once:** it allows 0 or 1 times.
+2. **Assuming at-least-once has no duplicates:** retries after a lost ACK can redeliver already-processed messages.
+3. **Assuming exactly-once means a message crosses the network only once:** messages can be resent or reprocessed while effects are deduplicated.
+4. **Assuming broker ACK means business logic committed:** this depends on ACK ordering and consumer transactions.
+5. **Assuming an idempotency key only needs to be unique per HTTP request:** retries of the same intent must reuse the key.
+6. **Assuming in-RAM deduplication is durable enough:** restarts or failovers lose processed markers.
+7. **Assuming writing dedup before or after business logic suffices:** both operations must share a transaction to eliminate failure windows.
+8. **Assuming outbox guarantees the broker receives events only once:** relays can republish; consumers still need dedup.
+9. **Assuming broker exactly-once covers databases and external APIs:** guarantees apply only inside supported transaction domains.
+10. **Assuming exactly-once guarantees ordering:** ordering requires sequence/version numbers or separate mechanisms.
+11. **Assuming retries always improve reliability:** uncontrolled retries can amplify overload and cause duplicate effects.
+12. **Assuming TCP ACK or HTTP 200 confirms business commit:** verify which step sends that ACK/response.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-At-most-once giới hạn một công việc không được xử lý quá một lần nhưng có thể mất. At-least-once ưu tiên không mất công việc bằng cách retry, nên message hoặc handler có thể xuất hiện nhiều lần. Exactly-once có ý nghĩa khi xác định rõ tầng và ranh giới: delivery, processing hay business effect.
+At-most-once ensures work is not processed more than once but may lose work. At-least-once prioritizes no lost work via retries, so messages or handlers may appear multiple times. Exactly-once is meaningful only when specifying the layer and boundary: delivery, processing, or business effect.
 
-Trong hệ thống thực tế, cách phổ biến để tạo exactly-once effect là kết hợp at-least-once delivery với message ID ổn định, idempotency, deduplication bền vững và transaction bao trùm cả dấu đã xử lý lẫn thay đổi nghiệp vụ. Inbox và outbox giúp thu hẹp khoảng lỗi giữa database và broker, nhưng không tự biến mọi dịch vụ bên ngoài thành một transaction phân tán duy nhất.
+In practical systems, the common way to achieve an exactly-once effect is combining at-least-once delivery with stable message IDs, idempotency, durable deduplication, and transactions spanning both the processed marker and the business mutation. Inbox and outbox narrow the failure gap between databases and brokers, but do not automatically turn external services into a single distributed transaction.
 
-Khi tích hợp API ngoài, cần idempotency key, tra cứu trạng thái hoặc quy trình đối soát/compensation. Ordering, retry, timeout, DLQ và durability cần được thiết kế riêng. **Một tuyên bố exactly-once chỉ có giá trị khi nêu rõ hiệu ứng nào được bảo đảm, trong ranh giới nào, trong thời hạn nào và dưới những giả định lỗi nào.**
+When integrating external APIs, use idempotency keys, status lookups, or reconciliation/compensation workflows. Ordering, retries, timeouts, DLQs, and durability must be designed explicitly. **An exactly-once claim is only valuable when it states which effect is guaranteed, within what boundary, for what retention window, and under which failure assumptions.**

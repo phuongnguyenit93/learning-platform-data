@@ -1,71 +1,71 @@
-# Thay lỗi bằng giá trị mặc định hoặc một nguồn khác
+# Replacing Errors with a Default Value or Another Source
 
-Một Publisher có thể thất bại trong lúc truy vấn dịch vụ, đọc cache hoặc xử lý một sự kiện. Ở một số tình huống, ứng dụng vẫn có thể tiếp tục bằng giá trị mặc định hoặc bằng một nguồn dữ liệu dự phòng. Reactor cung cấp `onErrorReturn` để thay lỗi bằng một giá trị và `onErrorResume` để chuyển sang một Publisher khác. Chọn đúng toán tử giúp pipeline phục hồi có chủ đích mà vẫn giữ được thông tin về lỗi và hợp đồng dữ liệu.
+A Publisher can fail while querying a service, reading a cache, or processing an event. In some situations, the application can continue with a default value or a fallback data source. Reactor provides `onErrorReturn` to replace an error with a value and `onErrorResume` to switch to another Publisher. Choosing the right operator lets a pipeline recover intentionally while preserving error visibility and data contracts.
 
-Bài học thuộc chương **Lỗi và phục hồi** của module `REACTIVE_PROGRAMMING`. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trọng tâm ở đây là thay thế nhánh lỗi bằng kết quả có thể sử dụng tiếp, giới hạn loại lỗi được phục hồi và hiểu chính xác điều gì xảy ra sau khi một phần luồng đã được phát.
+This lesson belongs to the **Errors and Recovery** chapter of the `REACTIVE_PROGRAMMING` module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. The focus here is replacing an error branch with a usable result, restricting which errors are recovered, and understanding exactly what happens after part of a stream has already been emitted.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `onErrorReturn` để phát một giá trị mặc định khi nguồn lỗi.
-- Dùng `onErrorResume` để chuyển sang nguồn dự phòng hoặc tạo kết quả theo nguyên nhân lỗi.
-- Chỉ phục hồi các loại lỗi mà nghiệp vụ cho phép.
-- Phân biệt lỗi với kết quả empty và với cancellation.
-- Hiểu cách fallback hoạt động khi `Flux` đã phát một số phần tử trước khi lỗi.
-- Sắp xếp `retryWhen`, logging và fallback theo đúng mục tiêu.
-- Kiểm thử cả nhánh thành công, fallback và lỗi của chính nguồn dự phòng bằng `StepVerifier`.
+- Use `onErrorReturn` to emit a default value when a source fails.
+- Use `onErrorResume` to switch to a fallback source or build a result based on the error cause.
+- Recover only the error types allowed by business rules.
+- Distinguish errors from empty results and from cancellation.
+- Understand how fallback behaves when a `Flux` has already emitted some elements before failing.
+- Order `retryWhen`, logging, and fallbacks according to your goal.
+- Test the success path, fallback path, and failure of the fallback source itself using `StepVerifier`.
 
-## 1. Phục hồi lỗi có nghĩa là thay thế tín hiệu lỗi
+## 1. Error Recovery Means Replacing the Error Signal
 
-Trong Reactive Streams, `onError` là tín hiệu đầu cuối. Sau khi Publisher phát `onError`, subscription đó không tiếp tục phát thêm `onNext` hoặc một tín hiệu đầu cuối khác. Reactor cho phép đặt toán tử phục hồi ở phía sau nguồn lỗi để thay nhánh kết thúc bằng lỗi bằng một nhánh khác.
+In Reactive Streams, `onError` is a terminal signal. Once a Publisher emits `onError`, that subscription cannot emit further `onNext` values or another terminal signal. Reactor lets you place a recovery operator downstream of the error source to replace the error-terminated branch with another branch.
 
 ```text
-Nguồn chính
+Primary source
     |
     +---- onNext(value) ----> downstream
     |
-    +---- onComplete -------> downstream hoàn tất
+    +---- onComplete -------> downstream completes
     |
     +---- onError(error)
               |
               v
-       toán tử phục hồi
+       recovery operator
           /       \
          /         \
-  giá trị mặc định  Publisher dự phòng
+  default value   fallback Publisher
          \         /
           \       /
            downstream
 ```
 
-Phục hồi không làm cho thao tác ban đầu thành công. Nó định nghĩa cách pipeline tiếp tục sau khi nhận lỗi. Vì vậy, cần phân biệt:
+Recovery does not make the original operation succeed. It defines how the pipeline proceeds after receiving an error. Therefore, distinguish:
 
-- **Thành công:** nguồn chính phát dữ liệu và hoàn tất bình thường.
-- **Phục hồi:** nguồn chính lỗi, toán tử thay nhánh lỗi bằng giá trị hoặc Publisher khác.
-- **Thất bại cuối cùng:** nguồn chính lỗi và không có chính sách phục hồi phù hợp, hoặc chính nhánh dự phòng cũng lỗi.
+- **Success:** the primary source emits data and completes normally.
+- **Recovery:** the primary source fails, and the operator replaces the error branch with a value or another Publisher.
+- **Final failure:** the primary source fails and no recovery policy applies, or the fallback branch itself fails.
 
-Một fallback chỉ nên được dùng khi kết quả thay thế đáp ứng yêu cầu nghiệp vụ. Ví dụ, dùng cache khi dịch vụ hồ sơ tạm thời không truy cập được có thể hợp lý; dùng một cấu hình mặc định khi hệ thống không đọc được chính sách bảo mật có thể tạo ra hành vi nguy hiểm.
+A fallback should only be used when the replacement result meets business requirements. For example, using a cache when the profile service is temporarily unreachable can make sense; using a default configuration when the system fails to read security policies can create dangerous behavior.
 
-## 2. `onErrorReturn`: thay lỗi bằng một giá trị cố định
+## 2. `onErrorReturn`: Replace an Error with a Fixed Value
 
-`onErrorReturn` phát một giá trị được chỉ định khi upstream báo lỗi, rồi hoàn tất bình thường. Toán tử này phù hợp khi có một giá trị mặc định đơn giản, không cần truy vấn nguồn khác.
+`onErrorReturn` emits a specified value when upstream reports an error, then completes normally. This operator fits when a simple default value exists and no other source needs to be queried.
 
 ```java
 Mono<Configuration> configuration = loadConfiguration()
     .onErrorReturn(Configuration.safeDefaults());
 ```
 
-Nếu `loadConfiguration()` thành công, giá trị cấu hình thật được phát. Nếu nguồn báo lỗi, `Configuration.safeDefaults()` được phát thay thế, sau đó downstream nhận `onComplete`.
+If `loadConfiguration()` succeeds, the real configuration value is emitted. If the source signals an error, `Configuration.safeDefaults()` is emitted instead, followed by `onComplete` downstream.
 
-Có thể giới hạn fallback theo loại exception:
+You can restrict the fallback by exception type:
 
 ```java
 Mono<String> displayName = loadDisplayName(userId)
-    .onErrorReturn(TimeoutException.class, "Khách");
+    .onErrorReturn(TimeoutException.class, "Guest");
 ```
 
-Chỉ `TimeoutException` được thay bằng chuỗi `"Khách"`. Các lỗi khác tiếp tục truyền xuống dưới dạng `onError`.
+Only `TimeoutException` is replaced with the string `"Guest"`. Other errors continue propagating downstream as `onError`.
 
-Overload theo predicate cũng cho phép chọn lỗi theo điều kiện:
+Predicate overloads also let you select errors conditionally:
 
 ```java
 Mono<Profile> profile = loadProfile(userId)
@@ -75,50 +75,50 @@ Mono<Profile> profile = loadProfile(userId)
     );
 ```
 
-Hãy nhớ `onErrorReturn` dùng một giá trị đã có. Nếu cần gọi dịch vụ khác, tính fallback dựa trên exception hoặc tạo một Publisher mới, hãy dùng `onErrorResume`.
+Remember that `onErrorReturn` uses an already-created value. If you need to call another service, compute a fallback based on the exception, or create a new Publisher, use `onErrorResume`.
 
-### `onErrorReturn` với `Flux`
+### `onErrorReturn` with `Flux`
 
-Với `Flux`, giá trị mặc định được phát như một phần tử thay thế cho tín hiệu lỗi. Các phần tử upstream đã phát trước lỗi vẫn được giữ lại:
+With `Flux`, the default value is emitted as a replacement element for the error signal. Upstream elements already emitted before the error remain emitted:
 
 ```java
 Flux<Integer> values = Flux.concat(
         Flux.just(10, 20),
-        Flux.error(new IllegalStateException("Nguồn bị gián đoạn"))
+        Flux.error(new IllegalStateException("Source interrupted"))
     )
     .onErrorReturn(-1);
 ```
 
-Downstream nhận `10`, `20`, `-1`, rồi hoàn tất. `-1` không thay thế toàn bộ luồng từ đầu; nó thay thế tín hiệu lỗi xảy ra sau hai phần tử đầu tiên.
+Downstream receives `10`, `20`, `-1`, then completes. `-1` does not replace the entire stream from the start; it replaces the error signal that occurred after the first two elements.
 
-Chỉ dùng sentinel như `-1` khi nó không thể bị nhầm với dữ liệu hợp lệ. Với dữ liệu nghiệp vụ, một kiểu kết quả rõ ràng như `Result`, `Optional` hoặc record trạng thái thường an toàn hơn một giá trị đặc biệt.
+Only use sentinel values like `-1` when they cannot be confused with valid data. For business data, an explicit result type such as `Result`, `Optional`, or a status record is usually safer than a magic value.
 
-## 3. `onErrorResume`: chuyển sang một Publisher khác
+## 3. `onErrorResume`: Switch to Another Publisher
 
-Khi fallback cần truy vấn cache, gọi dịch vụ dự phòng hoặc tạo kết quả dựa trên exception, dùng `onErrorResume`.
+When a fallback needs to query a cache, call a backup service, or construct a result based on the exception, use `onErrorResume`.
 
 ```java
 Mono<User> user = remoteUserClient.findById(userId)
     .onErrorResume(error -> localUserCache.findById(userId));
 ```
 
-Nếu nguồn chính lỗi, function nhận exception và trả về một Publisher khác. Reactor subscribe Publisher dự phòng và chuyển các tín hiệu của nó xuống downstream. Publisher dự phòng phải phát cùng kiểu phần tử tương thích với kiểu đầu ra của pipeline.
+If the primary source fails, the function receives the exception and returns another Publisher. Reactor subscribes to the fallback Publisher and forwards its signals downstream. The fallback Publisher must emit elements compatible with the pipeline's output type.
 
-Trong ví dụ thực tế, nên giới hạn loại lỗi được phục hồi:
+In real applications, restrict the error types to recover:
 
 ```java
 Mono<User> user = remoteUserClient.findById(userId)
     .onErrorResume(TimeoutException.class, error -> {
-        log.warn("Dịch vụ hồ sơ timeout, chuyển sang cache", error);
+        log.warn("Profile service timed out, switching to cache", error);
         return localUserCache.findById(userId);
     });
 ```
 
-Nếu remote service trả về lỗi xác thực, lỗi dữ liệu hoặc lỗi lập trình, các lỗi đó không khớp `TimeoutException` và tiếp tục truyền xuống. Việc phân loại giúp tránh biến mọi sự cố thành một kết quả tưởng như hợp lệ.
+If the remote service returns an authentication error, data error, or programming error, those errors do not match `TimeoutException` and continue propagating downstream. Classifying errors prevents turning every failure into a seemingly valid result.
 
-### Chọn nguồn dự phòng theo nguyên nhân lỗi
+### Choosing a Fallback Source Based on Error Cause
 
-Function của `onErrorResume` có thể chọn các nguồn khác nhau:
+The `onErrorResume` function can select different sources:
 
 ```java
 Mono<ExchangeRate> rate = primaryRateClient.getRate(currency)
@@ -135,17 +135,17 @@ Mono<ExchangeRate> rate = primaryRateClient.getRate(currency)
     });
 ```
 
-Ở đây:
+Here:
 
-- Bị giới hạn tốc độ ở nguồn chính thì gọi nhà cung cấp dự phòng.
-- Timeout thì đọc tỷ giá cache.
-- Lỗi không được nhận diện thì truyền tiếp lỗi ban đầu.
+- When rate-limited on the primary source, call the backup provider.
+- On timeout, read cached exchange rates.
+- For unrecognized errors, re-emit the original error.
 
-Trong ứng dụng lớn, có thể tách logic chọn fallback thành một hàm riêng để dễ kiểm thử. Tránh tạo một chuỗi `instanceof` dài nếu có thể dùng overload theo class hoặc một chính sách phục hồi có cấu trúc.
+In large applications, extract fallback selection logic into a separate method for easier testing. Avoid long `instanceof` chains when class overloads or a structured recovery policy can be used.
 
-### Tạo nguồn dự phòng đúng thời điểm
+### Creating the Fallback Source at the Right Time
 
-Nguồn dự phòng chỉ nên được gọi khi nhánh lỗi xảy ra. Có thể dùng `Mono.defer` để trì hoãn việc tạo Publisher:
+The fallback source should only be invoked when the error branch occurs. You can use `Mono.defer` to defer Publisher creation:
 
 ```java
 Mono<Product> product = catalogClient.findProduct(productId)
@@ -153,27 +153,27 @@ Mono<Product> product = catalogClient.findProduct(productId)
         error -> Mono.defer(() -> backupCatalog.findProduct(productId)));
 ```
 
-`onErrorResume` chỉ gọi function fallback khi nhận lỗi phù hợp. `defer` hữu ích khi việc tạo Publisher dự phòng có logic hoặc tác dụng phụ cần chạy đúng lúc subscription fallback bắt đầu. Đừng gọi trước một phương thức blocking để tạo giá trị fallback trong lúc lắp ráp pipeline.
+`onErrorResume` only invokes the fallback function when a matching error arrives. `defer` is helpful when creating the fallback Publisher involves logic or side effects that should run only when the fallback subscription begins. Never call a blocking method eagerly to build a fallback value during pipeline assembly.
 
-## 4. Phân biệt error, empty và cancellation
+## 4. Distinguishing Error, Empty, and Cancellation
 
-Fallback cho lỗi không được kích hoạt bởi mọi tình huống không có dữ liệu hoặc không có kết quả.
+Error fallbacks are not triggered by every case where data or results are missing.
 
-| Tình huống | Tín hiệu từ upstream | Toán tử thường dùng |
+| Situation | Signal from Upstream | Commonly Used Operators |
 |---|---|---|
-| Không tìm thấy dữ liệu và đây là kết quả hợp lệ | `onComplete` mà không có `onNext` | `switchIfEmpty`, `defaultIfEmpty` |
-| Thao tác thất bại | `onError(error)` | `onErrorReturn`, `onErrorResume` |
-| Subscriber không còn cần dữ liệu | `cancel` | Quản lý cancellation và giải phóng tài nguyên |
-| Nguồn chưa phát tín hiệu | Chưa có tín hiệu | `timeout` nếu cần giới hạn thời gian chờ |
+| Data not found and this is a valid outcome | `onComplete` without `onNext` | `switchIfEmpty`, `defaultIfEmpty` |
+| Operation failed | `onError(error)` | `onErrorReturn`, `onErrorResume` |
+| Subscriber no longer needs data | `cancel` | Cancellation handling and resource cleanup |
+| Source has not emitted a signal yet | No signal yet | `timeout` if waiting time must be bounded |
 
-Ví dụ, nếu truy vấn cache trả về `Mono.empty()`, `onErrorResume` không chạy vì không có lỗi. Nếu muốn một giá trị mặc định cho trường hợp không tìm thấy, dùng `defaultIfEmpty` hoặc `switchIfEmpty`:
+For example, if a cache lookup returns `Mono.empty()`, `onErrorResume` does not run because there is no error. If you want a default or fallback when nothing is found, use `defaultIfEmpty` or `switchIfEmpty`:
 
 ```java
 Mono<User> user = cache.findById(userId)
     .switchIfEmpty(remoteUserClient.findById(userId));
 ```
 
-Nếu muốn phục hồi cả lỗi cache lẫn trường hợp cache empty, hai chính sách cần được viết riêng và theo đúng thứ tự:
+If you want to recover from both cache errors and an empty cache result, write both policies explicitly and in the right order:
 
 ```java
 Mono<User> user = cache.findById(userId)
@@ -182,13 +182,13 @@ Mono<User> user = cache.findById(userId)
     .switchIfEmpty(remoteUserClient.findById(userId));
 ```
 
-Trong ví dụ này, lỗi cache phù hợp được chuyển sang remote; nếu cache hoàn tất empty thì `switchIfEmpty` cũng gọi remote. Nếu remote có thể được gọi nhiều lần hoặc việc tạo Publisher có tác dụng phụ, hãy dùng `Mono.defer` cho nhánh dự phòng và kiểm thử số lần subscribe.
+In this example, matching cache errors fall back to remote; if the cache completes empty, `switchIfEmpty` also calls remote. If remote might be invoked multiple times or Publisher creation has side effects, use `Mono.defer` for the fallback branch and test subscription counts.
 
-Cancellation không phải `onError`. Khi downstream hủy subscription, `onErrorResume` không được gọi để tạo fallback. Đây là điều mong muốn: khi caller đã ngừng quan tâm, hệ thống không nên tiếp tục công việc chỉ để tạo một kết quả thay thế.
+Cancellation is not `onError`. When downstream cancels the subscription, `onErrorResume` is not invoked to produce a fallback. This is desirable: when the caller is no longer interested, the system should not continue working just to build a replacement result.
 
-## 5. Fallback trong `Flux` sau khi đã phát một phần dữ liệu
+## 5. Fallback in `Flux` After Emitting Part of the Data
 
-Với `Flux`, nguồn có thể phát nhiều phần tử trước khi lỗi. Khi `onErrorResume` chuyển sang nguồn dự phòng, các phần tử đã được phát không bị thu hồi. Publisher dự phòng tiếp tục từ thời điểm lỗi theo luồng tín hiệu hiện tại.
+With `Flux`, a source can emit multiple elements before failing. When `onErrorResume` switches to a fallback source, already-emitted elements are not retracted. The fallback Publisher continues from the point of failure along the current signal stream.
 
 ```java
 Flux<String> events = Flux.concat(
@@ -199,7 +199,7 @@ Flux<String> events = Flux.concat(
         error -> Flux.just("backup-event-3", "backup-event-4"));
 ```
 
-Downstream nhận:
+Downstream receives:
 
 ```text
 event-1
@@ -209,9 +209,9 @@ backup-event-4
 onComplete
 ```
 
-Đây là **thay phần còn lại của luồng**, không phải phát lại toàn bộ từ đầu. Nếu nguồn dự phòng đọc lại lịch sử từ đầu, ứng dụng có thể nhận bản ghi trùng. Nếu nguồn chính đã phát đến sequence `2`, fallback nên có cách tiếp tục từ sequence tiếp theo hoặc có cơ chế loại trùng theo ID.
+This is **replacing the remainder of the stream**, not replaying everything from the start. If the fallback source reads history from the beginning, the application may receive duplicate records. If the primary source already emitted up to sequence `2`, the fallback should resume from the next sequence or apply ID-based deduplication.
 
-Ví dụ dùng sequence number để tiếp tục:
+Example using a sequence number to resume:
 
 ```java
 Flux<OrderEvent> events = primaryFeed.events()
@@ -221,21 +221,21 @@ Flux<OrderEvent> events = primaryFeed.events()
     );
 ```
 
-`lastSeenSequence` ở ví dụ là trạng thái dùng chung, nên trong ứng dụng thực tế cần bảo vệ nó nếu có nhiều thread truy cập và cần xác định chính sách khi có nhiều subscriber. Có thể mô hình hóa trạng thái trong một service riêng hoặc dùng một cơ chế state an toàn. Điều quan trọng là fallback phải tiếp tục từ vị trí nghiệp vụ phù hợp.
+`lastSeenSequence` in this example is shared state, so in a real application it must be protected if accessed by multiple threads and you must define a policy when there are multiple subscribers. You can model state in a dedicated service or use a safe state mechanism. The key point is that the fallback must resume from the appropriate business position.
 
-Nếu mục tiêu là chạy lại toàn bộ thao tác từ đầu, đó là bài toán retry. `onErrorResume` thay nhánh lỗi bằng Publisher khác; nó không tự động subscribe lại nguồn ban đầu.
+If the goal is to rerun the entire operation from the beginning, that is a retry problem. `onErrorResume` replaces the error branch with another Publisher; it does not automatically resubscribe to the original source.
 
-## 6. Chọn giữa giá trị mặc định, nguồn dự phòng và retry
+## 6. Choosing Between Default Value, Fallback Source, and Retry
 
-Ba cách tiếp cận có mục đích khác nhau:
+These three approaches serve distinct purposes:
 
-| Cơ chế | Hành vi | Khi nào dùng |
+| Mechanism | Behavior | When to Use |
 |---|---|---|
-| `onErrorReturn(value)` | Phát một giá trị thay thế rồi hoàn tất | Có giá trị mặc định an toàn, không cần nguồn khác. |
-| `onErrorResume(error -> publisher)` | Chuyển sang Publisher dự phòng | Có cache, nhà cung cấp khác hoặc logic fallback dựa trên lỗi. |
-| `retry` / `retryWhen` | Subscribe lại nguồn upstream theo chính sách | Lỗi có thể tạm thời và thao tác có thể được thử lại an toàn. |
+| `onErrorReturn(value)` | Emits a replacement value and completes | A safe default value exists and no other source is needed. |
+| `onErrorResume(error -> publisher)` | Switches to a fallback Publisher | You have a cache, another provider, or error-driven fallback logic. |
+| `retry` / `retryWhen` | Resubscribes to the upstream source by policy | The error may be transient and the operation is safe to repeat. |
 
-Ví dụ retry trước rồi mới fallback:
+Example retrying first and then falling back:
 
 ```java
 Mono<Quote> quote = primaryQuoteClient.get(symbol)
@@ -245,9 +245,9 @@ Mono<Quote> quote = primaryQuoteClient.get(symbol)
         error -> backupQuoteClient.get(symbol));
 ```
 
-Nguồn chính được thử lại tối đa hai lần theo chính sách `Retry.max(2)`; nếu lỗi mạng tạm thời vẫn còn, pipeline chuyển sang nhà cung cấp dự phòng. Cần xác minh semantics retry của phiên bản Reactor và tính idempotent của thao tác trước khi áp dụng cho lệnh ghi.
+The primary source is retried up to two times under `Retry.max(2)`; if the transient network error persists, the pipeline switches to the backup provider. Verify the retry semantics of your Reactor version and operation idempotency before applying this to write commands.
 
-Thứ tự ngược lại có ý nghĩa khác:
+Reversing the order has a different meaning:
 
 ```java
 Mono<Quote> quote = primaryQuoteClient.get(symbol)
@@ -255,30 +255,30 @@ Mono<Quote> quote = primaryQuoteClient.get(symbol)
     .retryWhen(Retry.max(2));
 ```
 
-Ở đây retry đặt sau fallback nên có thể subscribe lại toàn bộ chuỗi đã phục hồi. Nó có thể gọi lại cả nguồn chính lẫn nguồn dự phòng tùy nơi lỗi phát sinh. Nếu fallback đã trả về kết quả thành công, không có lỗi để retry. Hãy đặt retry ở đúng ranh giới nguồn cần thử lại.
+Here, retry sits after the fallback, so it can resubscribe to the entire recovered chain. It may call both the primary source and the backup source again depending on where an error occurs. If the fallback already returned a successful result, there is no error left to retry. Place retry at the exact source boundary that should be retried.
 
-Retry không phải lúc nào cũng an toàn. Một lệnh thanh toán hoặc tạo đơn hàng có thể đã được hệ thống bên ngoài thực hiện trước khi kết nối bị ngắt. Thử lại mà không có idempotency key hoặc cơ chế xác nhận trạng thái có thể tạo giao dịch trùng.
+Retry is not always safe. A payment or order-creation command might already have been executed by the external system before the connection dropped. Retrying without an idempotency key or state verification mechanism can create duplicate transactions.
 
-## 7. Quan sát lỗi trước khi thay thế
+## 7. Observing Errors Before Replacing Them
 
-Khi fallback thành công, downstream không còn nhận lỗi gốc. Nếu không ghi nhận lỗi trước khi phục hồi, hệ thống có thể mất dấu sự cố của nguồn chính.
+When a fallback succeeds, downstream no longer receives the original error. If errors are not recorded before recovery, the system may lose visibility into primary source failures.
 
 ```java
 Mono<Profile> profile = remoteClient.fetchProfile(userId)
     .doOnError(error -> metrics.increment("profile.remote.failed"))
     .onErrorResume(TimeoutException.class, error -> {
-        log.warn("Dùng cache vì nguồn chính timeout", error);
+        log.warn("Using cache because primary source timed out", error);
         return profileCache.find(userId);
     });
 ```
 
-`doOnError` đứng trước `onErrorResume` quan sát lỗi của nguồn chính trước khi nó được thay thế. Nếu đặt `doOnError` sau `onErrorResume`, nó chỉ quan sát lỗi còn thoát ra từ nhánh fallback hoặc lỗi khác chưa được phục hồi; nó không nhìn thấy lỗi chính đã được thay thế thành công.
+`doOnError` placed before `onErrorResume` observes the primary source error before it is replaced. Placing `doOnError` after `onErrorResume` only observes errors escaping from the fallback branch or unrecovered errors; it will not see primary errors that were successfully recovered.
 
-Không nên log mọi lỗi ở nhiều tầng nếu chúng tạo bản ghi trùng. Hãy chọn một ranh giới có trách nhiệm quan sát lỗi, đồng thời ghi metric cho số lần fallback, tỷ lệ fallback thành công, độ trễ nguồn dự phòng và lỗi của fallback.
+Do not log the same error at multiple layers if that creates duplicate records. Pick one boundary responsible for error observation while recording metrics for fallback count, fallback success rate, fallback latency, and fallback errors.
 
-### Lỗi từ chính Publisher dự phòng
+### Errors from the Fallback Publisher Itself
 
-Fallback cũng có thể thất bại. Ví dụ, remote service timeout và cache cũng không truy cập được. Khi Publisher trả về từ `onErrorResume` phát `onError`, lỗi fallback sẽ được truyền xuống downstream.
+A fallback can fail too. For example, the remote service times out and the cache is also unreachable. When the Publisher returned by `onErrorResume` emits `onError`, the fallback error propagates downstream.
 
 ```java
 Mono<User> user = remoteClient.findUser(userId)
@@ -288,13 +288,13 @@ Mono<User> user = remoteClient.findUser(userId)
                 new UserLookupFailedException(userId, primaryError, cacheError)));
 ```
 
-Ví dụ đóng gói cả lỗi nguồn chính và lỗi cache vào một exception nghiệp vụ. Cách này giúp caller hiểu rằng cả hai nguồn đều thất bại. Thiết kế exception cần giữ nguyên nguyên nhân gốc để phục vụ chẩn đoán.
+This example wraps both the primary source error and the cache error into a business exception. This informs the caller that both sources failed. Exception design should preserve root causes for diagnostics.
 
-## 8. Giá trị fallback cần có cùng ý nghĩa nghiệp vụ
+## 8. Fallback Values Need the Same Business Semantics
 
-Fallback có cùng kiểu Java chưa chắc có cùng ý nghĩa nghiệp vụ. Ví dụ `User.empty()` và một người dùng thật đều có thể mang kiểu `User`, nhưng caller cần biết đâu là dữ liệu thật và đâu là trạng thái dự phòng.
+A fallback having the same Java type does not necessarily carry the same business meaning. For example, `User.empty()` and a real user both have type `User`, yet the caller needs to know which is real data and which is a fallback state.
 
-Một cách biểu diễn rõ ràng là dùng record trạng thái:
+A clear way to model this is a status record:
 
 ```java
 enum DataSource {
@@ -316,15 +316,15 @@ Mono<UserResult> loadUserResult(String userId) {
 }
 ```
 
-Kết quả cho biết dữ liệu đến từ nguồn chính, cache hay giá trị mặc định. Ví dụ này cũng thể hiện sự khác nhau giữa lỗi và empty: lỗi timeout mới kích hoạt `onErrorResume`; nếu cả nguồn được chọn hoàn tất empty, `defaultIfEmpty` mới phát kết quả mặc định.
+The result indicates whether the data came from the primary source, cache, or default value. This example also shows the difference between error and empty: only a timeout error triggers `onErrorResume`; if whichever source was selected completes empty, `defaultIfEmpty` emits the default result.
 
-Chỉ dùng giá trị mặc định khi caller có thể xử lý nó như một kết quả hợp lệ. Nếu giá trị mặc định làm sai lệch quyết định nghiệp vụ, hãy để lỗi truyền xuống hoặc biểu diễn rõ trạng thái không khả dụng.
+Use a default value only when the caller can treat it as a valid result. If a default value distorts business decisions, let the error propagate or model the unavailable state explicitly.
 
-## 9. Kiểm thử fallback bằng StepVerifier
+## 9. Testing Fallbacks with `StepVerifier`
 
-Kiểm thử nên xác nhận cả dữ liệu thay thế lẫn việc lỗi không thuộc phạm vi vẫn được truyền xuống.
+Tests should verify both replacement data and that out-of-scope errors still propagate downstream.
 
-### Kiểm thử `onErrorReturn`
+### Testing `onErrorReturn`
 
 ```java
 StepVerifier.create(
@@ -335,7 +335,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-### Kiểm thử `onErrorResume`
+### Testing `onErrorResume`
 
 ```java
 StepVerifier.create(
@@ -346,7 +346,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-### Kiểm thử chỉ phục hồi loại lỗi đã chọn
+### Testing Recovery Only for Selected Error Types
 
 ```java
 StepVerifier.create(
@@ -358,7 +358,7 @@ StepVerifier.create(
     .verify();
 ```
 
-### Kiểm thử `Flux` giữ phần tử đã phát
+### Testing `Flux` Keeping Already-Emitted Elements
 
 ```java
 StepVerifier.create(
@@ -372,7 +372,7 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-### Kiểm thử fallback cũng thất bại
+### Testing Fallback Failure as Well
 
 ```java
 StepVerifier.create(
@@ -384,33 +384,33 @@ StepVerifier.create(
     .verify();
 ```
 
-Ngoài các ví dụ trên, hãy kiểm tra fallback không được subscribe khi nguồn chính thành công, cancellation không kích hoạt fallback, và fallback được gọi đúng số lần khi có retry hoặc nhiều subscriber.
+Beyond these examples, also verify that the fallback is not subscribed to when the primary source succeeds, cancellation does not trigger the fallback, and the fallback is invoked the expected number of times under retry or multiple subscribers.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Cách làm sai | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `onErrorReturn` khi cần gọi nguồn dự phòng | Chỉ có một giá trị cố định, không thực hiện truy vấn thay thế. | Dùng `onErrorResume` để trả về Publisher khác. |
-| Phục hồi mọi loại exception | Lỗi lập trình, dữ liệu hoặc xác thực có thể bị che thành kết quả hợp lệ. | Chọn class hoặc predicate cho lỗi được phép phục hồi. |
-| Nghĩ `onErrorResume` xử lý cả empty | Empty là `onComplete`, không phải `onError`. | Dùng `switchIfEmpty` hoặc `defaultIfEmpty`. |
-| Nghĩ fallback chạy khi downstream cancel | Cancellation không phải tín hiệu lỗi. | Quản lý tài nguyên bằng cancellation hook hoặc `using` phù hợp. |
-| Dùng `onErrorResume` để chạy lại nguồn chính | Fallback thay nhánh lỗi bằng Publisher khác. | Dùng `retry`/`retryWhen` nếu cần subscribe lại nguồn. |
-| Cho fallback `Flux` đọc lại từ đầu sau khi đã phát một phần | Có thể tạo bản ghi trùng hoặc sai thứ tự. | Tiếp tục từ cursor/sequence đã xử lý hoặc loại trùng theo ID. |
-| Không quan sát lỗi nguồn chính trước khi fallback | Sự cố được che giấu khi fallback thành công. | Ghi log/metric ở trước toán tử phục hồi. |
-| Cho rằng fallback chắc chắn thành công | Nguồn dự phòng cũng có thể lỗi hoặc empty. | Kiểm thử lỗi fallback và định nghĩa kết quả cuối cùng. |
+| Using `onErrorReturn` when a fallback source must be queried | Only provides a fixed value, performs no alternative lookup | Use `onErrorResume` to return another Publisher |
+| Recovering every exception type | Programming, data, or auth errors may be disguised as valid results | Specify a class or predicate for recoverable errors |
+| Thinking `onErrorResume` handles empty | Empty is `onComplete`, not `onError` | Use `switchIfEmpty` or `defaultIfEmpty` |
+| Thinking fallback runs when downstream cancels | Cancellation is not an error signal | Manage resources with cancellation hooks or `using` |
+| Using `onErrorResume` to rerun the primary source | Fallback replaces the error branch with another Publisher | Use `retry`/`retryWhen` when you need to resubscribe to the source |
+| Letting a `Flux` fallback read from the beginning after partial emission | Can produce duplicate records or out-of-order items | Resume from the processed cursor/sequence or deduplicate by ID |
+| Not observing primary errors before fallback | Incidents are hidden when fallbacks succeed | Log and record metrics before the recovery operator |
+| Assuming the fallback always succeeds | The backup source can also error or be empty | Test fallback errors and define the final outcome |
 
-## 11. Checklist thiết kế chính sách fallback
+## 11. Fallback Policy Design Checklist
 
-Trước khi đưa fallback vào production, hãy xác định:
+Before shipping a fallback to production, verify:
 
-- Lỗi nào được phép phục hồi và lỗi nào phải truyền xuống?
-- Dùng một giá trị mặc định hay cần một Publisher dự phòng?
-- Giá trị thay thế có cùng ý nghĩa nghiệp vụ và cùng hợp đồng kiểu dữ liệu không?
-- Nguồn chính đã phát một phần dữ liệu chưa; fallback cần tiếp tục từ vị trí nào?
-- Có cần retry nguồn chính trước khi chuyển sang fallback không?
-- Fallback có thể empty, lỗi hoặc chậm không; có timeout riêng không?
-- Đã ghi nhận lỗi nguồn chính và đo tỷ lệ sử dụng fallback chưa?
-- Cancellation có dừng được công việc nguồn chính và nguồn dự phòng không?
-- Đã kiểm thử thành công, lỗi được chọn, lỗi không được chọn, fallback lỗi và partial emission chưa?
+- Which errors are allowed to recover and which must propagate downstream?
+- Is a default value sufficient or is a fallback Publisher needed?
+- Does the replacement value share the same business semantics and type contract?
+- Has the primary source emitted partial data; from what position should the fallback resume?
+- Should the primary source be retried before switching to the fallback?
+- Can the fallback be empty, fail, or be slow; does it have its own timeout?
+- Are primary errors recorded and fallback usage rates measured?
+- Does cancellation stop work on both the primary and fallback sources?
+- Have success, selected error, unselected error, fallback error, and partial emission cases been tested?
 
-`onErrorReturn` phù hợp với một giá trị mặc định đã xác định; `onErrorResume` phù hợp khi cần thay nhánh lỗi bằng một Publisher khác. Phục hồi tốt cần chọn đúng loại lỗi, giữ đúng ý nghĩa dữ liệu, tính đến những phần tử đã phát và quan sát được sự cố của nguồn chính. Khi các điều kiện đó rõ ràng, pipeline `Mono`/`Flux` có thể tiếp tục một cách có kiểm soát mà vẫn giữ được tính minh bạch của hợp đồng Publisher–Subscriber.
+`onErrorReturn` fits a known default value; `onErrorResume` fits replacing an error branch with another Publisher. Good recovery requires selecting the right error types, preserving data semantics, accounting for already-emitted elements, and observing primary source failures. With those conditions clear, `Mono`/`Flux` pipelines can continue in a controlled way while maintaining the transparency of the Publisher–Subscriber contract.

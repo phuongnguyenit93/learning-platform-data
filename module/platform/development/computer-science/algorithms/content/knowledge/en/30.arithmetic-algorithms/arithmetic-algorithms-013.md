@@ -1,139 +1,139 @@
-# Tính tổ hợp theo modulo và giả thiết về môđun
+# Modular Combinations and Modulus Assumptions
 
-**Chủ đề:** Computer Science Algorithms · Thuật toán số học
+**Topic:** Computer Science Algorithms · Number-Theoretic Algorithms
 
-## 1. Tại sao môđun quyết định thuật toán?
+## 1. Why the Modulus Determines the Algorithm
 
-Số tổ hợp chập k của n, ký hiệu C(n,k) hoặc \(\binom{n}{k}\), đếm số cách chọn k phần tử không xét thứ tự từ n phần tử phân biệt. Khi 0≤k≤n:
+The binomial coefficient "n choose k," written `C(n,k)` or \(\binom{n}{k}\), counts unordered ways to choose `k` items from `n` distinct items. For `0≤k≤n`:
 
 \[
 \binom{n}{k}=\frac{n!}{k!(n-k)!}.
 \]
 
-Bài toán lập trình yêu cầu **C(n,k) mod m**, trong đó m là một số nguyên dương. Giá trị C(n,k) có thể lớn hơn mọi kiểu số nguyên cố định; lấy phần dư giúp trả lời ngắn gọn. Nhưng điều đó **không có nghĩa có thể lấy modulo mọi giai thừa rồi chia như phép chia thông thường**.
+Programming problems ask for **`C(n,k) mod m`**, where `m` is a positive integer. `C(n,k)` itself can exceed every fixed-width integer type; taking a remainder keeps the answer compact. However, that **does not mean you can take every factorial modulo `m` and then divide like ordinary division**.
 
-Trước khi chọn công thức, cần kiểm tra:
-1. **m có nguyên tố không?** Phép nghịch đảo dựa trên Fermat đòi môđun nguyên tố.
-2. **Nếu m=p là nguyên tố, n có nhỏ hơn p không?** Với n≥p, n!≡0 (mod p), không có nghịch đảo.
-3. **Mẫu số cần chia có khả nghịch không?** a có nghịch đảo mod m khi và chỉ khi gcd(a,m)=1.
-4. **Có bao nhiêu truy vấn và kích thước n,k?** Một bảng giai thừa thích hợp cho nhiều truy vấn với giới hạn n, còn Pascal DP hoặc BigInteger có thể dễ kiểm chứng hơn cho truy vấn nhỏ và môđun hợp số.
+Before selecting a formula, check:
+1. **Is `m` prime?** Fermat-based inverses require a prime modulus.
+2. **If `m=p` is prime, is `n` smaller than `p`?** For `n≥p`, `n!≡0 (mod p)`, which has no inverse.
+3. **Is the denominator invertible?** `a` has an inverse mod `m` if and only if `gcd(a,m)=1`.
+4. **How many queries and how large are `n,k`?** A factorial table works well for many queries up to bounded `n`, whereas Pascal DP or `BigInteger` can be easier to verify for small query counts and composite moduli.
 
-Bài học lần lượt trình bày **Pascal DP cho mọi môđun dương**, **factorial/inverse factorial cho p nguyên tố với n<p**, **định lý Lucas cho n lớn khi p nguyên tố**, và **BigInteger/prime powers/CRT cho môđun hợp số**. Mã Java 17 chủ động kiểm tra những giả thiết có thể gây sai đáp án.
+This lesson covers **Pascal DP for any positive modulus**, **factorial/inverse factorial for prime `p` with `n<p`**, **Lucas's theorem for large `n` when `p` is prime**, and **`BigInteger`/prime powers/CRT for composite moduli**. The Java 17 code explicitly validates assumptions that would otherwise corrupt answers.
 
-## 2. Định nghĩa và trường hợp biên
+## 2. Definitions and Boundary Cases
 
-Với n≥0, ta quy ước:
+For `n≥0`, we adopt the conventions:
 
 \[
 C(n,0)=C(n,n)=1,
-\qquad C(n,k)=0\text{ nếu }k<0\text{ hoặc }k>n.
+\qquad C(n,k)=0\text{ if }k<0\text{ or }k>n.
 \]
 
-Công thức đối xứng:
+Symmetry identity:
 
 \[
 C(n,k)=C(n,n-k).
 \]
 
-Nhờ vậy trong phép tính tích, có thể lấy r=min(k,n−k), giảm số bước lặp.
+This lets product computations pick `r=min(k,n−k)`, shrinking the loop count.
 
-**Công thức Pascal** với 0<k<n:
+**Pascal's identity** for `0<k<n`:
 
 \[
 \boxed{C(n,k)=C(n-1,k-1)+C(n-1,k)}.
 \]
 
-Chứng minh: chọn một phần tử phân biệt x. Một nhóm k phần tử hoặc chứa x (chọn thêm k−1 trong n−1 phần tử còn lại), hoặc không chứa x (chọn k trong n−1 phần tử). Hai trường hợp rời nhau và bao phủ mọi tổ hợp.
+Proof: pick one distinguished element `x`. A `k`-element subset either contains `x` (pick `k−1` more from the remaining `n−1` elements) or excludes `x` (pick `k` from the remaining `n−1` elements). These two disjoint cases cover all combinations.
 
-### Môđun 1 không giống môđun nguyên tố
+### Modulus `1` Is Not Like a Prime Modulus
 
-Với m=1, mọi số nguyên có phần dư bằng 0:
+For `m=1`, every integer has remainder `0`:
 
 ~~~text
-C(0,0) = 1, nhưng C(0,0) mod 1 = 0
-C(5,2) = 10, nhưng C(5,2) mod 1 = 0
+C(0,0) = 1, yet C(0,0) mod 1 = 0
+C(5,2) = 10, yet C(5,2) mod 1 = 0
 ~~~
 
-Môđun 1 là số nguyên dương hợp lệ cho Pascal và BigInteger rồi mod, nhưng **không phải số nguyên tố** và không được dùng công thức nghịch đảo Fermat.
+Modulus `1` is a valid positive integer for Pascal DP and `BigInteger`-then-mod, yet **it is not prime** and must never be used with Fermat's inverse formula.
 
-Trong các API Java của bài:
-- n<0: từ chối bằng IllegalArgumentException.
-- k<0 hoặc k>n: trả 0 theo quy ước tổ hợp.
-- m≤0: từ chối vì môđun không hợp lệ.
-- Bảng tiền xử lý cho n tới N: từ chối truy vấn n vượt N, không âm thầm truy cập sai bảng.
+In the Java APIs of this lesson:
+- `n<0`: rejected with `IllegalArgumentException`.
+- `k<0` or `k>n`: returns `0` by combinatorial convention.
+- `m≤0`: rejected as invalid modulus.
+- Precomputed table up to `N`: rejects queries with `n>N` rather than silently accessing out of bounds.
 
-## 3. Phép chia modulo có thực sự tồn tại?
+## 3. Does Modular Division Actually Exist?
 
-Trong số nguyên:
+In ordinary integers:
 
 \[
 C(6,2)=\frac{6\cdot5}{2}=15.
 \]
 
-Còn modulo 12, phép chia cho 2 **không được định nghĩa bằng một nghịch đảo**, vì không tồn tại x sao cho 2x≡1 (mod 12).
+Modulo `12`, however, division by `2` **is not defined via a modular inverse**, because no `x` satisfies `2x≡1 (mod 12)`.
 
-Muốn thực hiện phép chia cho b modulo m, cần tìm b^−1 thỏa:
+To divide by `b` modulo `m`, you need `b^−1` satisfying:
 
 \[
 b\cdot b^{-1}\equiv1\pmod m.
 \]
 
-Điều kiện cần và đủ:
+Necessary and sufficient condition:
 
 \[
 \boxed{\gcd(b,m)=1}.
 \]
 
-Ví dụ:
-- b=3, m=8: nghịch đảo tồn tại và bằng 3, vì 3×3≡1 (mod 8).
-- b=2, m=12: không có nghịch đảo vì gcd(2,12)=2.
+Examples:
+- `b=3, m=8`: inverse exists and equals `3`, since `3×3≡1 (mod 8)`.
+- `b=2, m=12`: no inverse exists because `gcd(2,12)=2`.
 
-Phương trình 2x≡6 (mod 12) có hai lớp nghiệm x≡3 và x≡9 (mod 12). Không có một phép “chia 6 cho 2 modulo 12” xác định duy nhất. Tuy nhiên, **C(6,2) mod 12 vẫn bằng 3**, vì đó là phần dư của tổ hợp nguyên 15. Lỗi ở cách lấy nghịch đảo không tồn tại, không phải ở định nghĩa kết quả.
+The congruence `2x≡6 (mod 12)` has two solution classes `x≡3` and `x≡9 (mod 12)`. There is no uniquely defined "division of `6` by `2` modulo `12`." Nevertheless, **`C(6,2) mod 12` still equals `3`**, as the remainder of the integer `15`. The error lies in invoking a nonexistent inverse, not in the definition of the answer.
 
-### Fermat nhỏ, không phải phép màu cho mọi môđun
+### Fermat's Little Theorem Is Not Magic for Every Modulus
 
-Nếu p **nguyên tố** và a không chia hết cho p, định lý Fermat nhỏ cho:
+If `p` is **prime** and `a` is not divisible by `p`, Fermat's little theorem states:
 
 \[
 a^{p-1}\equiv1\pmod p.
 \]
 
-Suy ra:
+Hence:
 
 \[
 \boxed{a^{-1}\equiv a^{p-2}\pmod p}
 \]
 
-với **hai điều kiện đồng thời**: p nguyên tố và a mod p khác 0.
+under **both conditions simultaneously**: `p` is prime and `a mod p != 0`.
 
-Ví dụ modulo 7, inverse(3)=5 vì 3×5=15≡1 (mod 7). Lũy thừa 3^(7−2)=3^5 cũng cho 5 modulo 7.
+For example, modulo `7`, `inverse(3)=5` because `3×5=15≡1 (mod 7)`. The power `3^(7−2)=3^5` also gives `5` modulo `7`.
 
-Phản ví dụ với m=8 hợp số: 3 vẫn có nghịch đảo bằng 3, nhưng 3^(8−2)=3^6≡1 (mod 8), **không phải nghịch đảo**. Thay p bằng m trong số m−2 là sai về mặt toán học.
+Counterexample with composite `m=8`: `3` still has inverse `3`, yet `3^(8−2)=3^6≡1 (mod 8)`, **not the inverse**. Substituting composite `m` for `p` in `m−2` is mathematically wrong.
 
-Với m hợp số, có thể dùng **Euclid mở rộng** để tìm nghịch đảo khi gcd(a,m)=1. Nhưng nếu gcd khác 1 thì không có nghịch đảo, dù dùng Euclid hay lũy thừa.
+For composite `m`, **Extended Euclid** finds the inverse whenever `gcd(a,m)=1`. If `gcd` is not `1`, no inverse exists under either Euclid or exponentiation.
 
-## 4. Phương pháp Pascal DP: không bao giờ cần phép chia
+## 4. Pascal DP Method: Never Needs Division
 
-Từ công thức Pascal, sau khi lấy modulo m:
+From Pascal's identity modulo `m`:
 
 \[
 C(n,k)\bmod m=
 (C(n-1,k-1)+C(n-1,k))\bmod m.
 \]
 
-Phương pháp này đúng với **mọi m≥1**, bất kể nguyên tố hay hợp số.
+This method works for **every `m≥1`**, whether prime or composite.
 
-Dùng mảng dp[0..r], r=min(k,n−k):
-1. dp[0]=1 mod m.
-2. Với mỗi hàng i từ 1 đến n, cập nhật j từ min(i,r) **giảm dần** về 1:
+Using array `dp[0..r]` with `r=min(k,n−k)`:
+1. `dp[0]=1 mod m`.
+2. For each row `i` from `1` to `n`, update `j` from `min(i,r)` **downward** to `1`:
    \[
    dp[j]=(dp[j]+dp[j-1])\bmod m.
    \]
-3. Trả dp[r].
+3. Return `dp[r]`.
 
-**Lý do duyệt từ phải sang trái:** dp[j] và dp[j−1] phải đều thuộc hàng Pascal trước. Nếu duyệt j tăng dần, dp[j−1] đã là giá trị hàng mới, làm sai công thức.
+**Why iterate right-to-left:** both `dp[j]` and `dp[j−1]` must come from the previous Pascal row. Iterating left-to-right overwrites `dp[j−1]` with the new row's value, corrupting the formula.
 
-Ví dụ:
+Examples:
 
 ~~~text
 C(6,2) = 15; 15 mod 12 = 3
@@ -141,13 +141,13 @@ C(10,3) = 120; 120 mod 8 = 0
 C(0,0) = 1; 1 mod 1 = 0
 ~~~
 
-Không trường hợp nào cần môđun nguyên tố.
+None of these require a prime modulus.
 
-**Độ phức tạp:** O(nr) phép cộng modulo và O(r) bộ nhớ, với r=min(k,n−k). Với n lớn hàng tỷ, ngay cả r=1 thì số vòng theo n quá lớn, nên Pascal chỉ hợp khi n vừa phải.
+**Complexity:** `O(nr)` modular additions and `O(r)` space, where `r=min(k,n−k)`. When `n` reaches billions, even `r=1` has too many `n` iterations, so Pascal is suited only to moderate `n`.
 
-### Tránh overflow ngay trong phép cộng
+### Avoiding Overflow Even in Addition
 
-Nếu a,b đã trong [0,m−1] và m gần Long.MAX_VALUE, a+b có thể tràn long **trước khi lấy phần dư**. Dùng quy tắc:
+If `a,b` lie in `[0,m−1]` and `m` is near `Long.MAX_VALUE`, `a+b` can overflow `long` **before taking the remainder**. Use:
 
 ~~~text
 if a >= m-b:
@@ -156,73 +156,73 @@ else:
     answer = a+b
 ~~~
 
-Trong nhánh đầu, kết quả bằng a+b−m nhưng không tính tổng dễ tràn. Trong nhánh sau, a+b<m nên không tràn. Code áp dụng quy tắc này cho mọi môđun long dương.
+In the first branch, the result equals `a+b−m` without forming an overflowing sum. In the second branch, `a+b<m`, so addition is safe. The code uses this rule for every positive `long` modulus.
 
-## 5. Khi p nguyên tố và n<p: factorial/inverse factorial
+## 5. When `p` Is Prime and `n<p`: Factorial / Inverse Factorial
 
-Với p nguyên tố và **n<p**, tất cả các số 1,2,...,n đều khác 0 modulo p. Do đó n!, k!, (n−k)! đều **khả nghịch**.
+When `p` is prime and **`n<p`**, all integers `1,2,...,n` are nonzero modulo `p`. Therefore `n!`, `k!`, and `(n−k)!` are all **invertible**.
 
-Đặt:
-- fact[i] = i! mod p.
-- invFact[i] = (i!)^−1 mod p.
+Define:
+- `fact[i] = i! mod p`.
+- `invFact[i] = (i!)^−1 mod p`.
 
-Khi 0≤k≤n<p:
+For `0≤k≤n<p`:
 
 \[
 \boxed{C(n,k)\equiv fact[n]\cdot invFact[k]\cdot invFact[n-k]\pmod p}.
 \]
 
-### Tiền xử lý một bảng cho nhiều truy vấn
+### Precomputing One Table for Many Queries
 
-Cho giới hạn N, bắt buộc **N<p**.
+Given limit `N`, require **`N<p`**.
 
-- fact[0]=1 và fact[i]=fact[i−1]×i mod p.
-- Tính invFact[N]=fact[N]^(p−2) mod p bằng lũy thừa nhị phân.
-- Với i=N,N−1,...,1, tính invFact[i−1]=invFact[i]×i mod p.
+- `fact[0]=1` and `fact[i]=fact[i−1]×i mod p`.
+- Compute `invFact[N]=fact[N]^(p−2) mod p` via binary exponentiation.
+- For `i=N,N−1,...,1`, compute `invFact[i−1]=invFact[i]×i mod p`.
 
-Vì i! = (i−1)!×i, từ nghịch đảo i! nhân với i thu được nghịch đảo (i−1)!.
+Because `i! = (i−1)!×i`, multiplying the inverse of `i!` by `i` recovers the inverse of `(i−1)!`.
 
-Chi phí:
-- O(N) phép nhân để xây factorial.
-- O(log p) phép nhân cho một nghịch đảo.
-- O(N) phép nhân để suy ra các inverse factorial còn lại.
-- O(N) bộ nhớ.
-- Sau tiền xử lý, mỗi truy vấn trong bảng dùng O(1) phép nhân modulo.
+Costs:
+- `O(N)` multiplications to build factorials.
+- `O(log p)` multiplications for a single modular inverse.
+- `O(N)` multiplications to derive all remaining inverse factorials.
+- `O(N)` space.
+- After preprocessing, each in-range query takes `O(1)` modular multiplications.
 
-Các cận trên đếm phép toán ở mức cao; nếu dùng BigInteger cho phép nhân an toàn, một phép toán còn phụ thuộc độ dài bit của p.
+These upper bounds count high-level operations; if using `BigInteger` for overflow-safe multiplication, each operation also scales with the bit length of `p`.
 
-### Ví dụ p=7
+### Example `p=7`
 
-Có thể xây bảng đến N=6 vì 6<7.
+We can build the table up to `N=6` since `6<7`.
 
 ~~~text
 C(5,2)=10 => 3 mod 7
 C(6,3)=20 => 6 mod 7
 ~~~
 
-### Tại sao không được lấy N≥p?
+### Why Cannot `N≥p`?
 
-Khi n≥p, n! chứa thừa số p nên:
+When `n≥p`, `n!` contains the factor `p`, so:
 
 \[
 n!\equiv0\pmod p.
 \]
 
-**Zero không có nghịch đảo modulo p.**
+**Zero has no inverse modulo `p`.**
 
-Phản ví dụ:
+Counterexample:
 
 \[
 C(8,7)=8\equiv1\pmod7.
 \]
 
-Nhưng 8! và 7! đều bằng 0 modulo 7, nên công thức dùng invFact[8] hay invFact[7] hoàn toàn không hợp lệ. Một chương trình có thể chạy ra 0 do nghịch đảo giả của 0, nhưng đáp án thật là 1.
+Yet `8!` and `7!` are both `0` modulo `7`, so any formula invoking `invFact[8]` or `invFact[7]` is completely invalid. A buggy program computing a bogus inverse of `0` might output `0`, while the true answer is `1`.
 
-Lưu ý tinh tế: nếu n≥p nhưng **k<p**, công thức tích k thừa số ở tử chia k! vẫn có thể tính trong modulo p, bởi k! khả nghịch. Điều kiện n<p ở đây là điều kiện cho **bảng giai thừa đến n**; nó không có nghĩa mọi cách tính C(n,k) đều thất bại khi n≥p.
+Subtle note: if `n≥p` yet **`k<p`**, the ratio of the `k`-factor numerator product divided by `k!` can still be computed modulo `p` directly because `k!` is invertible. The `n<p` constraint applies specifically to **a factorial table up to `n`**; it does not mean every method for `C(n,k)` fails when `n≥p`.
 
-## 6. Định lý Lucas khi n có thể lớn hơn p
+## 6. Lucas's Theorem When `n` Can Exceed `p`
 
-Với p nguyên tố, viết n và k dưới dạng chữ số cơ số p:
+For prime `p`, write `n` and `k` in base `p`:
 
 \[
 n=n_0+n_1p+n_2p^2+\cdots,
@@ -230,104 +230,104 @@ n=n_0+n_1p+n_2p^2+\cdots,
 k=k_0+k_1p+k_2p^2+\cdots.
 \]
 
-**Định lý Lucas**:
+**Lucas's Theorem**:
 
 \[
 \boxed{C(n,k)\equiv\prod_{i\ge0}C(n_i,k_i)\pmod p}.
 \]
 
-Mỗi chữ số n_i,k_i nhỏ hơn p. Nếu có một chữ số k_i>n_i thì C(n_i,k_i)=0, và toàn bộ kết quả bằng 0.
+Each digit `n_i,k_i` is strictly less than `p`. If any digit has `k_i>n_i`, then `C(n_i,k_i)=0` and the entire product becomes `0`.
 
-### Ví dụ 1: C(8,7) mod 7
+### Example 1: `C(8,7) mod 7`
 
-Viết ở cơ số 7:
+In base `7`:
 
 ~~~text
-8 = (11) base 7: digits [1,1] từ thấp lên cao
-7 = (10) base 7: digits [0,1] từ thấp lên cao
+8 = (11) base 7: digits [1,1] from low to high
+7 = (10) base 7: digits [0,1] from low to high
 ~~~
 
-Vậy C(8,7)≡C(1,0)×C(1,1)=1 modulo 7.
+Thus `C(8,7)≡C(1,0)×C(1,1)=1` modulo `7`.
 
-### Ví dụ 2: C(10,3) mod 7
+### Example 2: `C(10,3) mod 7`
 
 ~~~text
 10 = (13) base 7: digits [3,1]
  3 = (03) base 7: digits [3,0]
 ~~~
 
-Vậy C(10,3)≡C(3,3)×C(1,0)=1 modulo 7. Thực tế C(10,3)=120 và 120 mod 7=1.
+Thus `C(10,3)≡C(3,3)×C(1,0)=1` modulo `7`. Indeed, `C(10,3)=120` and `120 mod 7=1`.
 
-### Ví dụ 3: C(100,30) mod 7
+### Example 3: `C(100,30) mod 7`
 
 ~~~text
 100 = (202) base 7: digits [2,0,2]
  30 = (042) base 7: digits [2,4,0]
 ~~~
 
-Chữ số thứ hai từ phải có k_i=4>n_i=0, nên C(100,30)≡**0** (mod 7).
+The second digit from the right has `k_i=4>n_i=0`, so `C(100,30)≡0` (mod `7`).
 
-### Chi phí của Lucas
+### Cost of Lucas
 
-Có O(log_p(n+1)) cặp chữ số. Nếu p nhỏ, có thể dựng bảng factorial/invFact đến p−1 để tính mỗi C(n_i,k_i) nhanh. Tuy nhiên, nếu p rất lớn, bảng kích thước O(p) có thể không phù hợp.
+There are `O(log_p(n+1))` digit pairs. If `p` is small, you can precompute a factorial/`invFact` table up to `p−1` to evaluate each `C(n_i,k_i)` quickly. For very large `p`, however, an `O(p)` table is infeasible.
 
-Bản Java trong bài tính từng C(n_i,k_i) bằng tích:
-- r_i=min(k_i,n_i−k_i).
-- Tích tử n_i−r_i+1 đến n_i modulo p.
-- Tích mẫu 1 đến r_i modulo p.
-- Lấy nghịch đảo mẫu bằng Fermat.
+The Java code in this lesson computes each `C(n_i,k_i)` via products:
+- `r_i=min(k_i,n_i−k_i)`.
+- Numerator product from `n_i−r_i+1` to `n_i` modulo `p`.
+- Denominator product from `1` to `r_i` modulo `p`.
+- Invert the denominator using Fermat.
 
-Vì r_i<p, mẫu không chứa thừa số p nên có nghịch đảo. Chi phí tùy thuộc **tổng các r_i**, có thể rất lớn với p cỡ 10^9 và chữ số k_i gần p/2. **Lucas đúng về toán học không có nghĩa mọi cách cài Lucas đều nhanh**.
+Because `r_i<p`, the denominator contains no factor of `p` and is invertible. Total cost scales with **the sum of `r_i`**, which can be large if `p≈10^9` and digits `k_i` sit near `p/2`. **Lucas being mathematically true does not make every implementation of Lucas fast.**
 
-Lucas **yêu cầu p nguyên tố**; không được thay p bằng 8 hoặc 12 rồi cho rằng công thức chữ số vẫn đúng.
+Lucas **requires prime `p`**; never plug in `p=8` or `12` and expect the base-digit product to hold.
 
-## 7. Môđun hợp số: Pascal, BigInteger hay prime powers + CRT?
+## 7. Composite Modulus: Pascal, `BigInteger`, or Prime Powers + CRT?
 
-Khi m hợp số, factorial của các mẫu số có thể không khả nghịch. Có ba hướng phổ biến.
+When `m` is composite, denominator factorials may lack inverses. There are three common approaches.
 
-### 7.1. Dùng Pascal DP
+### 7.1. Pascal DP
 
-Không có phép chia nên kết quả đúng với mọi m≥1. Phù hợp n,k vừa phải.
+Needs no division, so it works for every `m≥1`. Well suited for moderate `n,k`.
 
-### 7.2. Tính tổ hợp nguyên chính xác bằng BigInteger rồi mod
+### 7.2. Exact Integer `C(n,k)` with `BigInteger` Then `mod`
 
-Đặt r=min(k,n−k) và result=1. Với i từ 1 đến r:
+Let `r=min(k,n−k)` and `result=1`. For `i` from `1` to `r`:
 
 \[
 result\gets result\cdot\frac{n-r+i}{i}.
 \]
 
-Phép tính được thực hiện theo thứ tự **nhân BigInteger rồi chia BigInteger**, **trước khi lấy modulo**. Sau bước i, result=C(n−r+i,i), luôn là số nguyên; do đó phép chia ở mỗi bước là chia chính xác, không mất phần dư.
+Operations execute as **`BigInteger` multiply followed by exact `BigInteger` divide**, **before taking modulo**. After step `i`, `result=C(n−r+i,i)`, which is always an integer; therefore every division is exact with zero remainder.
 
 ~~~text
 result = 1
 for i=1..r:
-    result = (result * (n-r+i)) / i   // số nguyên chính xác
+    result = (result * (n-r+i)) / i   // exact integer division
 return result mod m
 ~~~
 
-Đây **không phải phép chia trong vành modulo m** nên không yêu cầu inverse(i,m).
+This is **not division in the ring modulo `m`**, so `inverse(i,m)` is not required.
 
-Ví dụ:
-- C(6,2)=15, modulo 12 được 3.
-- C(10,3)=120, modulo 8 được 0.
-- C(200,100) modulo 1.000.000.006 được **98.670.600**.
+Examples:
+- `C(6,2)=15`, modulo `12` gives `3`.
+- `C(10,3)=120`, modulo `8` gives `0`.
+- `C(200,100)` modulo `1,000,000,006` gives **`98,670,600`**.
 
-Ưu điểm: dễ hiểu, đúng với mọi m≥1 và rất hữu ích làm oracle kiểm thử. Hạn chế: số tổ hợp nguyên có thể rất lớn; dù chỉ có r vòng, mỗi phép nhân/chia BigInteger có chi phí theo độ dài bit của số trung gian.
+Pros: easy to understand, valid for all `m≥1`, and great as a test oracle. Cons: intermediate exact binomial integers can grow huge; even with only `r` iterations, each `BigInteger` multiplication/division scales with intermediate bit width.
 
-### 7.3. Phân tích m thành các lũy thừa nguyên tố
+### 7.3. Factoring `m` into Prime Powers
 
-Với m lớn, nhiều truy vấn, có thể phân tích:
+For large composite `m` with many queries, factorize:
 
 \[
 m=\prod_i p_i^{e_i}.
 \]
 
-Các \(p_i^{e_i}\) là những môđun đôi một nguyên tố cùng nhau. Ta:
-1. Tính C(n,k) mod từng p_i^{e_i} bằng thuật toán phù hợp.
-2. Ghép các kết quả bằng **Định lý phần dư Trung Hoa (CRT)** thành số duy nhất trong [0,m−1].
+The factors \(p_i^{e_i}\) are pairwise coprime moduli. We:
+1. Compute `C(n,k)` modulo each `p_i^{e_i}` using a suitable algorithm.
+2. Combine the results via the **Chinese Remainder Theorem (CRT)** into the unique value in `[0,m−1]`.
 
-Ví dụ m=12=4×3 và C(6,2)=15:
+Example `m=12=4×3` and `C(6,2)=15`:
 
 ~~~text
 15 mod 4 = 3
@@ -336,64 +336,64 @@ CRT: x ≡ 3 (mod 4), x ≡ 0 (mod 3)
 => x ≡ 3 (mod 12)
 ~~~
 
-**Không áp dụng Lucas nguyên bản cho modulo 4**, vì 4 không nguyên tố.
+**Never apply raw Lucas modulo `4`**, since `4` is not prime.
 
-### 7.4. Vì sao modulo p^e cần tách thừa số p?
+### 7.4. Why Does Modulo `p^e` Require Extracting Factors of `p`?
 
-Định lý Legendre:
+Legendre's formula:
 
 \[
 v_p(n!)=\sum_{j\ge1}\left\lfloor\frac{n}{p^j}\right\rfloor.
 \]
 
-Số mũ của p trong tổ hợp là:
+The exponent of `p` in the binomial coefficient is:
 
 \[
 v_p(C(n,k))=v_p(n!)-v_p(k!)-v_p((n-k)!).
 \]
 
-Nếu số mũ này ≥e, tổ hợp bằng 0 modulo p^e. Nếu nhỏ hơn e, cần **tách các thừa số p** khỏi những giai thừa, chỉ lấy nghịch đảo phần **nguyên tố cùng nhau với p**, rồi nhân lại p với số mũ thích hợp.
+If this exponent is `≥e`, the binomial coefficient is `0` modulo `p^e`. If smaller than `e`, you must **strip out powers of `p`** from the factorials, invert only the parts **coprime to `p`**, and multiply back the remaining power of `p`.
 
-Một thuật toán nhanh còn cần xử lý tích các số không chia hết cho p, chu kỳ theo lũy thừa nguyên tố và bước CRT. Đây là phần mở rộng không thể thay thế bằng cách dùng công thức Fermat với môđun p^e.
+A fast algorithm must handle products of integers not divisible by `p`, periodicity modulo prime powers, and CRT combination. This extension cannot be replaced by applying Fermat's formula to `p^e`.
 
-### 7.5. So sánh lựa chọn
+### 7.5. Comparing Options
 
-| Điều kiện | Phương pháp | Rủi ro cần tránh |
+| Condition | Method | Pitfall to avoid |
 |---|---|---|
-| m≥1 bất kỳ, n vừa phải | Pascal DP | O(n min(k,n−k)) |
-| m≥1 bất kỳ, min(k,n−k) nhỏ | BigInteger exact rồi mod | Số trung gian rất lớn nếu k lớn |
-| p nguyên tố, n≤N<p, nhiều truy vấn | fact/invFact | Không dùng nếu N≥p |
-| p nguyên tố, n có thể ≥p | Lucas | Chi phí từng chữ số có thể cao |
-| m hợp số, n,k lớn, nhiều truy vấn | Prime powers + CRT | Phải tính đúng modulo p^e |
-| Cần chia cho b modulo m | Euclid mở rộng nếu gcd(b,m)=1 | Không được chia khi b không khả nghịch |
+| Any `m≥1`, moderate `n` | Pascal DP | `O(n min(k,n−k))` |
+| Any `m≥1`, small `min(k,n−k)` | Exact `BigInteger` then `mod` | Intermediate integers explode if `k` is large |
+| Prime `p`, `n≤N<p`, many queries | `fact/invFact` | Invalid if `N≥p` |
+| Prime `p`, `n` may be `≥p` | Lucas | Per-digit product cost can still be high |
+| Composite `m`, large `n,k`, many queries | Prime powers + CRT | Must compute modulo `p^e` accurately |
+| Need to divide by `b` modulo `m` | Extended Euclid if `gcd(b,m)=1` | Never divide when `b` is non-invertible |
 
-## 8. Tránh overflow khi nhân modulo Java long
+## 8. Avoiding Overflow in Java `long` Modular Multiplication
 
-Ngay cả khi đầu ra nhỏ hơn môđun, phép nhân **trước khi lấy phần dư** có thể tràn long.
+Even when the final answer is below the modulus, multiplication **before taking the remainder** can overflow `long`.
 
-Ví dụ nếu a,b gần 10^18, tích a×b vượt 64-bit. Dùng biểu thức (a*b)%m với long sẽ không bảo toàn tích toán học ban đầu.
+For example, if `a,b` are near `10^18`, `a×b` exceeds 64 bits. Evaluating `(a*b)%m` in `long` corrupts the mathematical product.
 
-Chương trình Java dùng:
-- Cộng modulo bằng hàm addMod không tạo tổng dễ tràn.
-- Nhân modulo bằng BigInteger.multiply rồi BigInteger.mod.
-- Nghịch đảo Fermat bằng BigInteger.modPow.
-- Tính tổ hợp nguyên bằng BigInteger.divide chính xác trước modulo.
+The Java program uses:
+- `addMod` for modular addition without forming overflowing sums.
+- `BigInteger.multiply` followed by `BigInteger.mod` for modular multiplication.
+- `BigInteger.modPow` for Fermat inverses.
+- Exact `BigInteger.divide` before modulo for exact integer binomials.
 
-Đây là lựa chọn ưu tiên **tính đúng**. Với hệ thống cần hàng triệu phép nhân modulo, có thể tối ưu bằng thuật toán nhân modulo chuyên dụng, nhưng phải kiểm thử tràn số và điều kiện đầu vào.
+This prioritizes **correctness**. When millions of modular multiplications per second are needed, you can substitute a specialized overflow-safe modular multiplication after thorough testing and domain checks.
 
-Trong Java, toán tử phần dư với số âm có thể tạo kết quả âm. Nếu đầu vào cho phép âm, cần quy ước phần dư không âm, ví dụ Math.floorMod hoặc BigInteger.mod. Bài này sử dụng những số dư nội bộ luôn không âm.
+In Java, `%` on negative values can yield a negative remainder. If an API allows negative inputs, enforce a nonnegative remainder convention such as `Math.floorMod` or `BigInteger.mod`. This lesson keeps all internal residues nonnegative.
 
-## 9. Java 17 độc lập, có kiểm tra giả thiết
+## 9. Standalone Java 17 Code with Assumption Checks
 
-Bốn API:
-- **pascal(n,k,m):** mọi m nguyên dương.
-- **exactMod(n,k,m):** mọi m nguyên dương, dùng BigInteger.
-- **PrimeTable(N,p).choose(n,k):** bắt buộc p nguyên tố, N<p.
-- **lucas(n,k,p):** bắt buộc p nguyên tố, xử lý cả n≥p.
+Four APIs:
+- **`pascal(n,k,m)`:** any positive integer `m`.
+- **`exactMod(n,k,m)`:** any positive integer `m`, using `BigInteger`.
+- **`PrimeTable(N,p).choose(n,k)`:** requires prime `p` and `N<p`.
+- **`lucas(n,k,p)`:** requires prime `p`, handles `n≥p`.
 
-Để không phụ thuộc thư viện ngoài, code kiểm tra nguyên tố long bằng **trial division** tới căn bậc hai. Kiểm tra này chính xác nhưng O(√p), chậm cho p cực lớn; chỉ phù hợp minh họa, ví dụ p=7 hoặc p=1.000.000.007. Trong hệ thống lớn nên dùng kiểm tra nguyên tố nhanh được chứng minh cho miền dữ liệu hoặc coi tính nguyên tố là điều kiện đã được bảo đảm bởi đề bài.
+To avoid external dependencies, the code checks `long` primality via **trial division** up to the square root. This check is exact yet `O(√p)`, slow for huge `p`, suitable here for demonstration (`p=7` or `p=1,000,000,007`). In large-scale systems, use a fast primality test proven for the domain or rely on problem-guaranteed primality.
 
-Lưu thành **BinomialModuloDemo.java**:
+Save as **`BinomialModuloDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -416,7 +416,7 @@ public final class BinomialModuloDemo {
         }
     }
 
-    // 0 <= a,b < m; không tạo phép cộng tràn long.
+    // 0 <= a,b < m; avoids long addition overflow.
     private static long addMod(long a, long b, long m) {
         long rest = m - b;
         return a >= rest ? a - rest : a + b;
@@ -429,7 +429,7 @@ public final class BinomialModuloDemo {
                 .longValueExact();
     }
 
-    // Chính xác với long dương, O(sqrt(p)) trong trường hợp xấu.
+    // Exact for positive long, O(sqrt(p)) worst case.
     private static boolean isPrime(long p) {
         if (p < 2) {
             return false;
@@ -452,7 +452,7 @@ public final class BinomialModuloDemo {
         }
     }
 
-    // Caller bảo đảm p nguyên tố, 1 <= a < p.
+    // Caller guarantees p is prime, 1 <= a < p.
     private static long inversePrime(long a, long p) {
         if (a <= 0 || a >= p) {
             throw new IllegalArgumentException(
@@ -464,7 +464,7 @@ public final class BinomialModuloDemo {
                 .longValueExact();
     }
 
-    // Pascal: n>=0, mọi m>=1; k ngoài [0,n] trả 0.
+    // Pascal: n>=0, any m>=1; k outside [0,n] returns 0.
     public static long pascal(int n, int k, long m) {
         requireModulus(m);
         requireN(n);
@@ -485,7 +485,7 @@ public final class BinomialModuloDemo {
         return dp[r];
     }
 
-    // Tính C(n,k) trên số nguyên trước khi mod.
+    // Compute exact integer C(n,k) before taking mod.
     public static long exactMod(long n, long k, long m) {
         requireModulus(m);
         requireN(n);
@@ -498,7 +498,7 @@ public final class BinomialModuloDemo {
 
         if (r > 0) {
             for (long i = 1; ; i++) {
-                // n-r+i <= n, không tràn long.
+                // n-r+i <= n, does not overflow long.
                 long factor = n - r + i;
                 result = result
                         .multiply(BigInteger.valueOf(factor))
@@ -513,7 +513,7 @@ public final class BinomialModuloDemo {
                 .longValueExact();
     }
 
-    // Bảng factorial chỉ cho N<p, p nguyên tố.
+    // Factorial table valid only for N<p, prime p.
     public static final class PrimeTable {
         private final long prime;
         private final int maxN;
@@ -561,7 +561,7 @@ public final class BinomialModuloDemo {
         }
     }
 
-    // Một chữ số Lucas, 0 <= k <= n < p.
+    // Single Lucas digit, 0 <= k <= n < p.
     private static long digitChoose(
             long n, long k, long p) {
         long r = Math.min(k, n - k);
@@ -585,7 +585,7 @@ public final class BinomialModuloDemo {
                 numerator, inversePrime(denominator, p), p);
     }
 
-    // Lucas với số n bất kỳ, p nguyên tố.
+    // Lucas for arbitrary n, prime p.
     public static long lucas(long n, long k, long p) {
         requireN(n);
         requirePrime(p);
@@ -684,16 +684,16 @@ public final class BinomialModuloDemo {
 }
 ~~~
 
-### 9.1. Biên dịch và chạy
+### 9.1. Compile and Run
 
-Với JDK 17 hoặc mới hơn, lưu file đúng tên và chạy:
+With JDK 17 or later, save with matching filename and run:
 
 ~~~bash
 javac -encoding UTF-8 BinomialModuloDemo.java
 java BinomialModuloDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 Pascal C(6,2) mod 12: 3
@@ -718,145 +718,145 @@ Reject modulus zero: true
 Invalid k mod 9: 0
 ~~~
 
-### 9.2. Ý nghĩa từng phương pháp
+### 9.2. Purpose of Each Method
 
-**pascal:** không sử dụng chia nên đúng với mọi môđun m≥1, kể cả hợp số và m=1. Duyệt j từ phải qua trái để không ghi đè dữ liệu hàng Pascal trước.
+**`pascal`:** uses no division, so it holds for every modulus `m≥1`, including composites and `m=1`. Iterates `j` right-to-left to avoid overwriting the prior Pascal row.
 
-**exactMod:** mỗi bước dùng BigInteger nhân rồi chia chính xác trên số nguyên, sau đó mới lấy modulo. Không cần nghịch đảo modulo, nhưng số trung gian có thể rất lớn nếu k lớn.
+**`exactMod`:** uses `BigInteger` multiplication then exact integer division at each step, taking modulo only at the end. Needs no modular inverse, though intermediate values grow large if `k` is large.
 
-**PrimeTable:** xác minh nguyên tố, từ chối N≥p, xây fact và invFact. Một nghịch đảo của fact[N] được tính bằng Fermat; các invFact trước đó được suy ngược bằng nhân. Truy vấn ngoài vùng bảng bị từ chối.
+**`PrimeTable`:** verifies primality, rejects `N≥p`, builds `fact` and `invFact`. One inverse for `fact[N]` uses Fermat; earlier `invFact` entries follow backward via multiplication. Out-of-range queries are rejected.
 
-**lucas:** bóc chữ số n_i,k_i trong cơ số p. Nếu k_i>n_i, trả 0. Với chữ số hợp lệ, mẫu số 1×2×...×r<p không chứa thừa số p, nên có nghịch đảo Fermat.
+**`lucas`:** extracts base-`p` digits `n_i, k_i`. If `k_i>n_i`, returns `0`. For valid digits, the denominator `1×2×...×r<p` has no factor `p` and has a Fermat inverse.
 
-**mulMod:** nhân BigInteger trước khi mod, nên không overflow long. Nếu cần tối ưu tốc độ cho p cố định, có thể thay bằng kỹ thuật nhân modulo an toàn khác sau khi kiểm thử đầy đủ.
+**`mulMod`:** multiplies in `BigInteger` before taking `mod`, avoiding `long` overflow. When optimizing speed for a fixed `p`, you may swap in another overflow-safe modular multiplication after thorough testing.
 
-**isPrime:** thử các ước lẻ từ 3 đến căn p bằng điều kiện d≤p/d, tránh d*d tràn. Đây là phép thử đúng nhưng không hiệu quả cho p cực lớn; bài dùng nó để không che giấu giả thiết nguyên tố.
+**`isPrime`:** tests odd divisors from `3` up to `√p` via `d≤p/d`, preventing `d*d` overflow. Exact yet inefficient for huge `p`; used here so primality assumptions are never silently bypassed.
 
-**Không có phép chia modulo hợp số không điều kiện.** Nếu gcd của mẫu với m khác 1, phải đổi phương pháp thay vì gọi inverse trên mẫu ấy.
+**No unconditional composite modular division.** Whenever `gcd` of the denominator and `m` differs from `1`, switch algorithms instead of calling `inverse`.
 
-## 10. Kiểm thử bằng oracle độc lập
+## 10. Testing with an Independent Oracle
 
-Với n nhỏ, dùng BigInteger tính C(n,k) **chính xác**, rồi lấy phần dư để làm oracle. Các bước kiểm thử:
-1. Sinh n,k và môđun m≥1.
-2. Tính C(n,k) chính xác bằng công thức tích/đối xứng.
-3. Đối chiếu với Pascal cho mọi m.
-4. Nếu p nguyên tố và N<p, đối chiếu thêm PrimeTable.
-5. Nếu p nguyên tố, đối chiếu Lucas kể cả trường hợp n≥p.
-6. Kiểm tra ngoại lệ khi N≥p, p hợp số, n âm, m≤0.
-7. Kiểm tra tính đối xứng C(n,k)=C(n,n−k) và recurrence Pascal.
+For small `n`, compute `C(n,k)` **exactly** via `BigInteger` and take the remainder as the oracle. Testing steps:
+1. Generate `n,k` and modulus `m≥1`.
+2. Compute exact `C(n,k)` using the product/symmetry formula.
+3. Cross-check against `pascal` for all `m`.
+4. When `p` is prime and `N<p`, cross-check against `PrimeTable`.
+5. When `p` is prime, cross-check `lucas`, including `n≥p`.
+6. Verify exceptions when `N≥p`, `p` is composite, `n<0`, `m≤0`.
+7. Verify symmetry `C(n,k)=C(n,n−k)` and Pascal's recurrence.
 
-### Bảng test định hướng
+### Targeted Test Cases
 
-| Trường hợp | Đáp án |
+| Case | Expected |
 |---|---|
-| C(5,2) mod 7 | 3 |
-| C(6,3) mod 7 | 6 |
-| C(8,7) mod 7 | 1 dù n≥p |
-| C(10,3) mod 7 | 1 |
-| C(100,30) mod 7 | 0 do có chữ số Lucas không đủ |
-| C(14,7) mod 7 | 2 |
-| C(6,2) mod 12 | 3, không dùng inverse 2 |
-| C(10,3) mod 8 | 0 |
-| C(200,100) mod 1000000006 | 98670600 |
-| C(0,0) mod 1 | 0 |
-| k<0 hoặc k>n | 0 theo hợp đồng |
-| Bảng factorial N≥p | Từ chối |
-| Bảng factorial p hợp số | Từ chối |
-| n âm hoặc m≤0 | Từ chối |
+| `C(5,2) mod 7` | `3` |
+| `C(6,3) mod 7` | `6` |
+| `C(8,7) mod 7` | `1` even though `n≥p` |
+| `C(10,3) mod 7` | `1` |
+| `C(100,30) mod 7` | `0` due to an invalid Lucas digit |
+| `C(14,7) mod 7` | `2` |
+| `C(6,2) mod 12` | `3`, without inverting `2` |
+| `C(10,3) mod 8` | `0` |
+| `C(200,100) mod 1000000006` | `98670600` |
+| `C(0,0) mod 1` | `0` |
+| `k<0` or `k>n` | `0` by contract |
+| Factorial table with `N≥p` | Rejected |
+| Factorial table with composite `p` | Rejected |
+| Negative `n` or `m≤0` | Rejected |
 
-Các test ngẫu nhiên nên gồm môđun 1, 2, 3, 4, 5, 6, 8, 9, 12, 97 và một nguyên tố lớn, để lộ lỗi không phân biệt prime/composite. Với Lucas, dùng các p nhỏ 2,3,5,7,11,13,17,97 và n trải qua nhiều bội p, để bắt lỗi khi n≥p.
+Random tests should include moduli `1, 2, 3, 4, 5, 6, 8, 9, 12, 97` plus a large prime to expose prime/composite assumptions. For Lucas, test small primes `2,3,5,7,11,13,17,97` with `n` crossing multiples of `p` to catch `n≥p` bugs.
 
-Đánh giá cả độ phức tạp: Pascal O(n min(k,n−k)) có thể không phù hợp với n khổng lồ; Exact BigInteger cần bộ nhớ cho số tổ hợp; bảng factorial O(N); Lucas nhân theo từng chữ số có thể tốn nhiều bước.
+Evaluate complexity too: Pascal `O(n min(k,n−k))` fails for huge `n`; Exact `BigInteger` needs space for the exact integer; factorial tables need `O(N)`; Lucas digit products can take many steps when `p` is large.
 
-## 11. Sai lầm thường gặp
+## 11. Common Pitfalls
 
-1. **Dùng phép chia thường sau khi lấy modulo** như thể phần dư là phân số.
-2. **Dùng Fermat a^(m−2) với m hợp số**.
-3. **Không kiểm tra gcd(a,m)=1** trước khi cần nghịch đảo.
-4. **Dùng invFact[n] khi n≥p**, dù fact[n]≡0.
-5. **Cho rằng p nguyên tố là đủ cho mọi bảng factorial**, quên N<p.
-6. **Áp dụng Lucas nguyên bản cho p^e hoặc hợp số m**.
-7. **Tính factorial đến p−1 khi p cực lớn** mà không xét RAM.
-8. **Khẳng định Lucas luôn chạy nhanh**, dù chữ số r_i có thể gần p/2.
-9. **Cập nhật Pascal từ trái qua phải**, lấy nhầm giá trị hàng mới.
-10. **Quên C(n,k)=C(n,n−k)**, lặp dư.
-11. **Trả 1 cho C(0,0) mod1**, quên phần dư modulo 1 phải bằng 0.
-12. **Quên k ngoài [0,n] trả 0** theo quy ước API.
-13. **Nhân hoặc cộng long rồi mới lấy modulo sau khi đã overflow**.
-14. **Dùng BigInteger.divide sau khi đã lấy modulo**, nhầm phép chia nguyên với phép nghịch đảo.
-15. **Bỏ qua chữ số k_i>n_i trong Lucas**, trả khác 0 khi đáng ra 0.
-16. **Làm CRT theo các môđun không nguyên tố cùng nhau** mà không kiểm tra điều kiện.
-17. **Không xử lý prime powers trong m hợp số**, chỉ áp dụng Lucas cho từng thừa số p rồi cho rằng đủ.
-18. **Xem mọi số dư khác 0 modulo m hợp số đều khả nghịch**.
-19. **Không kiểm thử môđun hợp số hoặc n≥p**, khiến công thức sai giả thiết vẫn qua test ASCII tương đương dễ.
-20. **Không tính chi phí xác minh nguyên tố hoặc phân tích m** trong lựa chọn hiệu năng.
-21. **Quên chuẩn hóa số dư của số âm** nếu API cho đầu vào âm.
-22. **Chỉ kiểm tra kết quả mẫu**, bỏ chứng minh điều kiện tồn tại nghịch đảo.
+1. **Using ordinary integer division after taking modulo** as if remainders were fractions.
+2. **Using Fermat `a^(m−2)` with a composite `m`**.
+3. **Not checking `gcd(a,m)=1`** before seeking an inverse.
+4. **Using `invFact[n]` when `n≥p`**, where `fact[n]≡0`.
+5. **Assuming prime `p` suffices for any factorial table**, forgetting `N<p`.
+6. **Applying raw Lucas to `p^e` or composite `m`**.
+7. **Precomputing factorials up to `p−1` when `p` is huge** without checking RAM.
+8. **Claiming Lucas is always fast**, even when digit `r_i` approaches `p/2`.
+9. **Updating Pascal DP left-to-right**, reading already-updated values from the new row.
+10. **Forgetting `C(n,k)=C(n,n−k)`**, doing redundant iterations.
+11. **Returning `1` for `C(0,0) mod 1`**, forgetting remainder modulo `1` is `0`.
+12. **Forgetting `k` outside `[0,n]` returns `0`** per API contract.
+13. **Multiplying or adding `long` before modulo after overflow has occurred**.
+14. **Calling `BigInteger.divide` after taking modulo**, confusing integer division with modular inverse.
+15. **Ignoring `k_i>n_i` digits in Lucas**, returning nonzero instead of `0`.
+16. **Running CRT on non-coprime moduli** without compatibility checks.
+17. **Ignoring prime powers in composite `m`**, applying Lucas to each prime `p` and thinking that suffices.
+18. **Assuming every nonzero residue modulo a composite `m` is invertible**.
+19. **Not testing composite moduli or `n≥p`**, letting invalid assumptions pass simple prime tests.
+20. **Ignoring the cost of primality verification or factoring `m`** in performance budgeting.
+21. **Forgetting to normalize negative remainders** if an API allows negative inputs.
+22. **Checking only sample outputs**, skipping proofs of inverse existence conditions.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Khi nào b có nghịch đảo modulo m?
+**Question 1.** When does `b` have a modular inverse modulo `m`?
 
-**Đáp án:** Khi và chỉ khi gcd(b,m)=1.
+**Answer:** If and only if `gcd(b,m)=1`.
 
-**Câu 2.** C(6,2) mod 12 có bằng 3 không, dù inverse(2,12) không tồn tại?
+**Question 2.** Does `C(6,2) mod 12` equal `3`, even though `inverse(2,12)` does not exist?
 
-**Đáp án:** Có. C(6,2)=15, 15 mod12=3. Tính chính xác rồi lấy phần dư khác với phép chia bên trong modulo.
+**Answer:** Yes. `C(6,2)=15`, `15 mod 12=3`. Computing exactly and then taking the remainder is different from dividing inside modular arithmetic.
 
-**Câu 3.** Điều kiện dùng a^(p−2) làm nghịch đảo?
+**Question 3.** Conditions for using `a^(p−2)` as an inverse?
 
-**Đáp án:** p nguyên tố và a không chia hết cho p.
+**Answer:** `p` is prime and `a` is not divisible by `p`.
 
-**Câu 4.** Bảng factorial/invFact đòi điều kiện nào?
+**Question 4.** What conditions does the `fact/invFact` table require?
 
-**Đáp án:** p nguyên tố và giới hạn N<p; nếu N≥p thì N!≡0 không khả nghịch.
+**Answer:** `p` prime and limit `N<p`; if `N≥p`, `N!≡0` is non-invertible.
 
-**Câu 5.** Vì sao C(8,7) mod7 bằng 1 nhưng bảng fact đến 8 không dùng được?
+**Question 5.** Why is `C(8,7) mod 7` equal to `1` when a factorial table up to `8` cannot be used?
 
-**Đáp án:** 8! và 7! đều chia hết cho 7; Lucas tính C(8,7)≡C(1,0)C(1,1)=1.
+**Answer:** `8!` and `7!` are both divisible by `7`; Lucas computes `C(8,7)≡C(1,0)C(1,1)=1`.
 
-**Câu 6.** Lucas hoạt động trên môđun nào?
+**Question 6.** What moduli does Lucas's theorem support?
 
-**Đáp án:** Nguyên tố p; nó phân tích n,k thành chữ số cơ số p.
+**Answer:** Prime `p`; it expands `n,k` into base-`p` digits.
 
-**Câu 7.** Nếu k_i>n_i trong một chữ số Lucas?
+**Question 7.** What if `k_i>n_i` at some Lucas digit?
 
-**Đáp án:** Kết quả bằng 0 modulo p.
+**Answer:** The result is `0` modulo `p`.
 
-**Câu 8.** Pascal DP có yêu cầu m nguyên tố không?
+**Question 8.** Does Pascal DP require `m` to be prime?
 
-**Đáp án:** Không. Nó chỉ dùng phép cộng, đúng với mọi m nguyên dương.
+**Answer:** No. It uses only addition, valid for every positive integer `m`.
 
-**Câu 9.** Vì sao Pascal cần duyệt j giảm dần?
+**Question 9.** Why must Pascal DP iterate `j` downward?
 
-**Đáp án:** Để cả hai giá trị dp[j] và dp[j−1] vẫn thuộc hàng Pascal trước.
+**Answer:** So both `dp[j]` and `dp[j−1]` still hold values from the previous Pascal row.
 
-**Câu 10.** BigInteger exactMod có cần nghịch đảo modulo không?
+**Question 10.** Does `BigInteger exactMod` need a modular inverse?
 
-**Đáp án:** Không. Nó chia chính xác trong số nguyên rồi lấy phần dư sau cùng.
+**Answer:** No. It performs exact integer division and takes the remainder at the very end.
 
-**Câu 11.** CRT giúp gì khi môđun hợp số?
+**Question 11.** How does CRT help when the modulus is composite?
 
-**Đáp án:** Ghép kết quả modulo các lũy thừa nguyên tố đôi một nguyên tố cùng nhau thành kết quả modulo m.
+**Answer:** It combines results modulo pairwise coprime prime-power factors into the result modulo `m`.
 
-**Câu 12.** Tại sao phải tách số mũ của p trong bài modulo p^e?
+**Question 12.** Why must exponents of `p` be stripped out when working modulo `p^e`?
 
-**Đáp án:** Vì các thừa số chia hết cho p không khả nghịch modulo p^e, nên cần xử lý chúng riêng.
+**Answer:** Because factors divisible by `p` are not invertible modulo `p^e` and must be tracked separately.
 
-**Câu 13.** Vì sao (a*b)%m dùng long vẫn có thể sai?
+**Question 13.** Why can `(a*b)%m` in `long` still be wrong?
 
-**Đáp án:** Tích a*b có thể tràn trước khi lấy phần dư.
+**Answer:** The product `a*b` can overflow before the remainder is taken.
 
-**Câu 14.** Với rất nhiều truy vấn cùng p nguyên tố và n<p, nên làm gì?
+**Question 14.** With many queries sharing prime `p` and `n<p`, what should you do?
 
-**Đáp án:** Tiền xử lý fact/invFact đến N<p, mỗi truy vấn sau đó cần O(1) phép nhân modulo.
+**Answer:** Precompute `fact/invFact` up to `N<p`; each query afterward takes `O(1)` modular multiplications.
 
-**Câu 15.** Nếu p rất lớn, Lucas có nhất thiết nhanh không?
+**Question 15.** If `p` is huge, is Lucas necessarily fast?
 
-**Đáp án:** Không. Tính mỗi tổ hợp chữ số bằng tích trực tiếp có thể cần gần p/2 bước.
+**Answer:** No. Evaluating a digit combination by direct products can take up to nearly `p/2` steps.
 
-**Câu 16.** C(0,0) mod1 là bao nhiêu?
+**Question 16.** What is `C(0,0) mod 1`?
 
-**Đáp án:** 0, mặc dù C(0,0)=1 trước khi lấy modulo.
+**Answer:** `0`, even though `C(0,0)=1` before taking modulo.
 
-**Ghi nhớ:** Với bài tổ hợp modulo, **giả thiết về môđun là một phần của thuật toán**. Pascal và BigInteger exact dùng được với mọi m≥1; factorial/invFact yêu cầu **p nguyên tố và N<p**; Lucas xử lý n≥p khi p nguyên tố; còn môđun hợp số tổng quát có thể cần **phân tích prime powers + CRT**. Không chia trong modulo nếu mẫu số không có nghịch đảo.
+**Key takeaway:** In modular combinatorics, **assumptions on the modulus are part of the algorithm**. Pascal DP and exact `BigInteger` work for all `m≥1`; `fact/invFact` requires **prime `p` and `N<p`**; Lucas handles `n≥p` for prime `p`; general composite moduli may require **prime-power factorization + CRT**. Never divide modulo `m` when the denominator has no inverse.

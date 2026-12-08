@@ -1,21 +1,21 @@
-# So sánh bằng giá trị và cài đặt equals, hashCode
+# Value-Based Equality and Implementing equals and hashCode
 
-Trong Domain-Driven Design (DDD), Value Object (đối tượng giá trị) được nhận diện bằng những giá trị cấu thành nó thay vì một danh tính riêng. Hai đối tượng biểu diễn cùng một giá trị nghiệp vụ được xem là bằng nhau, ngay cả khi chúng được tạo ở hai thời điểm khác nhau và nằm ở hai vị trí bộ nhớ khác nhau.
+In Domain-Driven Design (DDD), a Value Object is identified by the values that compose it rather than by a separate identity. Two objects representing the same business value are considered equal, even if they were created at different times and reside in different memory locations.
 
-Trong Java, hành vi này được thể hiện chủ yếu qua hai phương thức equals() và hashCode(). Nếu cài đặt sai, Value Object có thể hoạt động không nhất quán khi so sánh, tìm kiếm trong HashSet, sử dụng làm khóa HashMap hoặc được xử lý trong các thuật toán loại bỏ trùng lặp.
+In Java, this behavior is expressed primarily through two methods: `equals()` and `hashCode()`. If implemented incorrectly, a Value Object can behave inconsistently when compared, looked up in a `HashSet`, used as a `HashMap` key, or processed in deduplication algorithms.
 
-Bài học này giải thích ý nghĩa của equality theo giá trị, hợp đồng của equals() và hashCode(), cách cài đặt chúng cho Value Object, những bẫy thường gặp với BigDecimal và Java record, cũng như cách kiểm thử để bảo đảm mô hình giữ được ngữ nghĩa nghiệp vụ.
+This lesson explains the meaning of value-based equality, the contract of `equals()` and `hashCode()`, how to implement them for Value Objects, common pitfalls with `BigDecimal` and Java records, and how to test them to ensure the model preserves business semantics.
 
-## 1. Equality theo giá trị trong DDD
+## 1. Value-Based Equality in DDD
 
-### 1.1. Hai Value Object bằng nhau khi biểu diễn cùng một giá trị
+### 1.1. Two Value Objects Are Equal When They Represent the Same Value
 
-Giả sử một hệ thống bán hàng tạo hai đối tượng Money:
+Suppose a sales system creates two `Money` objects:
 
-- Đối tượng thứ nhất biểu diễn 150.000 VND.
-- Đối tượng thứ hai cũng biểu diễn 150.000 VND.
+- The first object represents 150,000 VND.
+- The second object also represents 150,000 VND.
 
-Nếu loại tiền và số tiền có cùng ý nghĩa nghiệp vụ, hai đối tượng này bằng nhau dù được tạo bằng hai câu lệnh new riêng biệt.
+If the currency and amount have the same business meaning, these two objects are equal even though they were created by two separate `new` statements.
 
 ~~~java
 Money first = new Money(
@@ -29,63 +29,63 @@ Money second = new Money(
 );
 ~~~
 
-Theo ngữ nghĩa Value Object:
+According to Value Object semantics:
 
 ~~~java
 first.equals(second); // true
 ~~~
 
-Điều này khác với phép so sánh tham chiếu:
+This differs from reference comparison:
 
 ~~~java
 first == second; // false
 ~~~
 
-Toán tử == trên hai biến kiểu tham chiếu kiểm tra chúng có trỏ đến cùng một đối tượng hay không. Phương thức equals() kiểm tra sự bằng nhau theo định nghĩa của kiểu đối tượng.
+The `==` operator on two reference-type variables checks whether they point to the same object. The `equals()` method checks equality as defined by the object's type.
 
-### 1.2. So sánh Entity và Value Object
+### 1.2. Comparing Entity and Value Object
 
-Entity được nhận diện bằng danh tính ổn định. Hai Entity có cùng thuộc tính vẫn có thể là hai đối tượng khác nhau.
+Entities are identified by a stable identity. Two Entities with identical attributes can still be two distinct objects.
 
-Value Object được nhận diện bằng giá trị. Nếu tất cả thuộc tính có ý nghĩa cấu thành giá trị đều tương đương, hai đối tượng được xem là bằng nhau.
+Value Objects are identified by value. If all meaningful attributes constituting the value are equivalent, the two objects are considered equal.
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Cách nhận diện | Danh tính riêng | Giá trị cấu thành |
-| Equality | Thường dựa trên identity | Dựa trên value |
-| Thay đổi | Có thể thay đổi trạng thái theo vòng đời | Thường bất biến |
-| Ví dụ | Customer, Order, Account | Money, Address, Quantity, DateRange |
-| Hai đối tượng cùng thuộc tính | Có thể vẫn khác nhau nếu ID khác | Thường bằng nhau nếu giá trị tương đương |
+| Identification | Separate identity | Constituent values |
+| Equality | Usually based on identity | Based on value |
+| Mutation | Can change state over its lifecycle | Usually immutable |
+| Examples | Customer, Order, Account | Money, Address, Quantity, DateRange |
+| Two objects with identical attributes | Can still be different if IDs differ | Usually equal if values are equivalent |
 
-Ví dụ, hai khách hàng có cùng tên và địa chỉ không nhất thiết là một khách hàng. Họ có thể là hai người khác nhau. Nhưng hai Money cùng số tiền và loại tiền có thể được xem là cùng một giá trị.
+For example, two customers with the same name and address are not necessarily the same customer. They may be two different people. However, two `Money` instances with the same amount and currency can be treated as the same value.
 
-### 1.3. Xác định những thuộc tính tham gia equality
+### 1.3. Identifying Attributes That Participate in Equality
 
-Không phải mọi field đều mặc nhiên phải được đưa vào equals() và hashCode(). Chỉ những thuộc tính cấu thành ý nghĩa của Value Object mới nên tham gia.
+Not every field must automatically be included in `equals()` and `hashCode()`. Only the attributes that constitute the meaning of the Value Object should participate.
 
-Ví dụ Money có thể gồm:
+For example, `Money` may consist of:
 
-- amount: số tiền.
-- currency: loại tiền.
+- amount: monetary amount.
+- currency: currency type.
 
-Nếu hai Money có cùng amount nhưng khác currency, chúng không bằng nhau.
+If two `Money` instances have the same `amount` but different `currency`, they are not equal.
 
 ~~~text
-Money(100, USD) không bằng Money(100, VND)
-Money(100, USD) bằng Money(100.00, USD)
+Money(100, USD) is not equal to Money(100, VND)
+Money(100, USD) is equal to Money(100.00, USD)
 ~~~
 
-Dòng thứ hai chỉ đúng nếu nghiệp vụ xem scale của số thập phân là không có ý nghĩa đối với equality. Nếu scale hoặc độ chính xác có ý nghĩa nghiệp vụ riêng, định nghĩa phải khác. Người thiết kế cần xác nhận semantics trước khi viết code.
+The second line is true only if the business considers decimal scale irrelevant to equality. If scale or precision carries its own business meaning, the definition must differ. Designers must confirm the semantics before writing code.
 
-Các thuộc tính như thời điểm tạo đối tượng, số lần đọc, bộ đếm cache hoặc thông tin log thường không phải thành phần của giá trị. Không đưa chúng vào equality nếu chúng không làm thay đổi ý nghĩa nghiệp vụ.
+Attributes such as object creation timestamp, read count, cache counter, or logging metadata are usually not part of the value. Do not include them in equality if they do not change business meaning.
 
-## 2. Vai trò của equals() và hashCode() trong Java
+## 2. The Role of equals() and hashCode() in Java
 
-### 2.1. equals() xác định hai đối tượng có bằng nhau không
+### 2.1. equals() Determines Whether Two Objects Are Equal
 
-Mọi lớp Java đều kế thừa equals() từ Object. Cài đặt mặc định của Object.equals() kiểm tra identity: hai tham chiếu phải trỏ đến cùng đối tượng.
+Every Java class inherits `equals()` from `Object`. The default implementation of `Object.equals()` checks identity: two references must point to the same object.
 
-Value Object cần định nghĩa lại equals() để so sánh các thành phần giá trị.
+Value Objects must override `equals()` to compare value components.
 
 ~~~java
 Money first = new Money(
@@ -98,26 +98,26 @@ Money second = new Money(
     Currency.getInstance("USD")
 );
 
-System.out.println(first.equals(second)); // true nếu Money định nghĩa equality theo giá trị
+System.out.println(first.equals(second)); // true if Money defines value-based equality
 ~~~
 
-Nếu không override equals(), hai đối tượng được tạo riêng sẽ không được xem là bằng nhau dù nội dung giống hệt.
+Without overriding `equals()`, two separately created objects will not be considered equal even with identical contents.
 
-### 2.2. hashCode() cung cấp mã băm phục vụ cấu trúc dữ liệu
+### 2.2. hashCode() Provides a Hash Code for Data Structures
 
-hashCode() trả về một số nguyên được dùng bởi các cấu trúc dữ liệu dựa trên hash, chẳng hạn:
+`hashCode()` returns an integer used by hash-based data structures, such as:
 
 - HashSet.
 - HashMap.
 - LinkedHashSet.
 - LinkedHashMap.
-- Một số thư viện cache hoặc indexing.
+- Some caching or indexing libraries.
 
-Hash không phải mã định danh duy nhất. Hai đối tượng khác nhau có thể có cùng hashCode(). Đây là hiện tượng collision và các collection vẫn cần gọi equals() để xác định phần tử có thực sự bằng nhau không.
+A hash is not a unique identifier. Two distinct objects can have the same `hashCode()`. This is a collision, and collections still call `equals()` to determine whether elements are truly equal.
 
-Ví dụ:
+Example:
 
-Trong đoạn mã này, first và second là hai biến đã được tạo ở ví dụ trước.
+In this snippet, `first` and `second` are the two variables created in the previous example.
 
 ~~~java
 Set<Money> prices = new HashSet<>();
@@ -125,16 +125,16 @@ Set<Money> prices = new HashSet<>();
 prices.add(first);
 prices.add(second);
 
-System.out.println(prices.size()); // 1 nếu first và second bằng nhau
+System.out.println(prices.size()); // 1 if first and second are equal
 ~~~
 
-HashSet sử dụng hashCode() để tìm vùng lưu trữ phù hợp, sau đó dùng equals() để kiểm tra phần tử đã tồn tại hay chưa.
+`HashSet` uses `hashCode()` to locate the appropriate storage bucket, then uses `equals()` to check whether the element already exists.
 
-### 2.3. Hợp đồng bắt buộc giữa equals() và hashCode()
+### 2.3. The Mandatory Contract Between equals() and hashCode()
 
-Java quy định mối quan hệ quan trọng:
+Java specifies an important relationship:
 
-**Nếu hai đối tượng bằng nhau theo equals(), chúng bắt buộc phải có cùng hashCode().**
+**If two objects are equal according to equals(), they must have the same hashCode().**
 
 ~~~text
 a.equals(b) == true
@@ -143,82 +143,82 @@ a.equals(b) == true
 a.hashCode() == b.hashCode()
 ~~~
 
-Chiều ngược lại không bắt buộc. Hai đối tượng có cùng hashCode() chưa chắc bằng nhau.
+The converse is not required. Two objects with the same `hashCode()` are not necessarily equal.
 
 ~~~text
 a.hashCode() == b.hashCode()
         |
         v
-a.equals(b) có thể true hoặc false
+a.equals(b) can be true or false
 ~~~
 
-Nếu equals() cho rằng hai đối tượng bằng nhau nhưng hashCode() khác nhau, HashSet có thể lưu cả hai và HashMap có thể không tìm được khóa tương đương. Điều đó phá vỡ ngữ nghĩa của collection.
+If `equals()` considers two objects equal while their `hashCode()` differs, `HashSet` may store both and `HashMap` may fail to find an equivalent key. That breaks collection semantics.
 
-### 2.4. Các thuộc tính của hợp đồng equals()
+### 2.4. Properties of the equals() Contract
 
-Một cài đặt equals() đúng phải tuân thủ các tính chất sau:
+A correct `equals()` implementation must satisfy the following properties:
 
-| Tính chất | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 |---|---|---|
-| Reflexive (phản xạ) | Đối tượng luôn bằng chính nó | a.equals(a) là true |
-| Symmetric (đối xứng) | Nếu a bằng b thì b phải bằng a | a.equals(b) và b.equals(a) cùng true |
-| Transitive (bắc cầu) | Nếu a bằng b và b bằng c thì a phải bằng c | Ba Money tương đương phải nhất quán |
-| Consistent (nhất quán) | Khi dữ liệu tham gia equality không đổi, kết quả lặp lại không đổi | Gọi equals nhiều lần cho cùng cặp cho cùng kết quả |
-| Non-null | Đối tượng khác null không bằng null | a.equals(null) là false |
+| Reflexive | An object must equal itself | `a.equals(a)` is true |
+| Symmetric | If `a` equals `b`, `b` must equal `a` | `a.equals(b)` and `b.equals(a)` are both true |
+| Transitive | If `a` equals `b` and `b` equals `c`, `a` must equal `c` | Three equivalent `Money` values must be consistent |
+| Consistent | While equality data is unchanged, repeated calls return the same result | Calling `equals` repeatedly for the same pair returns the same result |
+| Non-null | A non-null object must not equal null | `a.equals(null)` is false |
 
-Ngoài ra, hashCode() phải trả về cùng kết quả trong các lần gọi khi thông tin được dùng trong equality không thay đổi. Các đối tượng bằng nhau phải có cùng hashCode().
+In addition, `hashCode()` must return the same result across invocations while information used in equality does not change. Equal objects must have the same `hashCode()`.
 
-## 3. Thiết kế equality trước khi viết code
+## 3. Designing Equality Before Writing Code
 
-### 3.1. Xác định ngữ nghĩa giá trị
+### 3.1. Determine Value Semantics
 
-Trước tiên, hãy trả lời:
+First, answer:
 
-- Đối tượng này đại diện cho giá trị nghiệp vụ nào?
-- Thuộc tính nào tạo nên giá trị?
-- Có thuộc tính nào chỉ phục vụ kỹ thuật hoặc hiển thị?
-- Có cần chuẩn hóa dữ liệu trước khi so sánh không?
-- Hai biểu diễn khác nhau về mặt cú pháp có thể cùng một giá trị không?
+- What business value does this object represent?
+- Which attributes make up the value?
+- Are any attributes purely technical or for display?
+- Does data need normalization before comparison?
+- Can two syntactically different representations represent the same value?
 
-Ví dụ, một địa chỉ có thể chứa tên đường, thành phố, mã bưu chính và quốc gia. Có nên xem chữ hoa và chữ thường là tương đương không? Có nên loại bỏ khoảng trắng đầu cuối không? Việc này phụ thuộc quy tắc nghiệp vụ và dữ liệu nguồn.
+For example, an address may contain a street name, city, postal code, and country. Should uppercase and lowercase be treated as equivalent? Should leading and trailing whitespace be trimmed? This depends on business rules and source data.
 
-Không tự ý chuẩn hóa dữ liệu chỉ để equals() dễ cài đặt. Chuẩn hóa sai có thể làm mất thông tin hoặc gộp hai giá trị mà nghiệp vụ phân biệt.
+Do not normalize data arbitrarily just to make `equals()` easy to implement. Incorrect normalization can lose information or merge two values that the business distinguishes.
 
-### 3.2. Tách giá trị khỏi metadata
+### 3.2. Separate Value from Metadata
 
-Giả sử một Money có thêm trường createdAt để phục vụ theo dõi thời điểm khởi tạo. Nếu createdAt không làm thay đổi giá trị tiền, nó không nên tham gia equals() và hashCode().
+Suppose a `Money` has an additional `createdAt` field to track creation time. If `createdAt` does not alter the monetary value, it should not participate in `equals()` and `hashCode()`.
 
-Ngược lại, currency là phần thiết yếu của Money. Nếu bỏ currency khỏi equality, 100 USD có thể bị xem là bằng 100 VND, điều này sai về mặt nghiệp vụ.
+Conversely, `currency` is an essential part of `Money`. If `currency` is omitted from equality, 100 USD could be treated as equal to 100 VND, which is wrong from a business perspective.
 
-### 3.3. Equality nên cùng kiểu khái niệm
+### 3.3. Equality Should Match Conceptual Type
 
-Không nên xem Money(100, USD) bằng BigDecimal(100) chỉ vì amount giống nhau. Một giá trị tiền bao gồm cả đơn vị tiền tệ và quy tắc nghiệp vụ.
+`Money(100, USD)` should not be considered equal to `BigDecimal(100)` merely because the amount matches. A monetary value includes both the currency unit and business rules.
 
-Tương tự, Quantity(5, BOX) không nhất thiết bằng Quantity(5, PIECE). Hai giá trị có cùng con số nhưng khác đơn vị đo.
+Similarly, `Quantity(5, BOX)` is not necessarily equal to `Quantity(5, PIECE)`. The two values share the same number but differ in unit of measure.
 
-### 3.4. Value Object nên bất biến
+### 3.4. Value Objects Should Be Immutable
 
-Nếu thuộc tính tham gia equality thay đổi sau khi đối tượng được thêm vào HashSet hoặc dùng làm khóa HashMap, hashCode() có thể thay đổi. Collection có thể không tìm được đối tượng ở vị trí cũ.
+If an attribute participating in equality changes after the object is added to a `HashSet` or used as a `HashMap` key, `hashCode()` may change. The collection may no longer find the object at its previous bucket.
 
-Do đó, Value Object nên:
+Therefore, Value Objects should:
 
-- Dùng field final.
-- Không cung cấp setter.
-- Không để lộ collection có thể sửa.
-- Sao chép dữ liệu mutable khi nhận vào và khi trả ra.
-- Chỉ cung cấp hành vi tạo ra một Value Object mới khi giá trị thay đổi.
+- Use `final` fields.
+- Provide no setters.
+- Never expose modifiable collections.
+- Copy mutable data on input and output.
+- Only provide behaviors that produce a new Value Object when the value changes.
 
-Bất biến giúp equality và hashCode ổn định trong suốt vòng đời của đối tượng.
+Immutability keeps equality and hashCode stable throughout the object's lifetime.
 
-## 4. Cài đặt equals() và hashCode() cho Value Object
+## 4. Implementing equals() and hashCode() for Value Objects
 
-### 4.1. Ví dụ Money bất biến
+### 4.1. Immutable Money Example
 
-Giả sử nghiệp vụ quy định scale của số thập phân không làm thay đổi giá trị tiền. Khi đó 10.0 USD và 10.00 USD được xem là bằng nhau.
+Suppose the business specifies that decimal scale does not change monetary value. Then 10.0 USD and 10.00 USD are considered equal.
 
-Ta có thể chuẩn hóa BigDecimal trong constructor bằng stripTrailingZeros(), sau đó dùng equals() và hashCode() trên giá trị đã chuẩn hóa.
+We can normalize `BigDecimal` in the constructor using `stripTrailingZeros()`, then use `equals()` and `hashCode()` on the normalized value.
 
-Các ví dụ Java trong bài lược bỏ những import chuẩn như java.math.BigDecimal, java.util.Objects, java.util.Currency và các kiểu collection để tập trung vào phần mô hình. Đoạn kiểm thử sử dụng cú pháp JUnit 5.
+The Java examples in this article omit standard imports such as `java.math.BigDecimal`, `java.util.Objects`, `java.util.Currency`, and collection types to focus on the model. Test snippets use JUnit 5 syntax.
 
 ~~~java
 public final class Money {
@@ -262,7 +262,7 @@ public final class Money {
 }
 ~~~
 
-Lớp Money là final nên không có lớp con thay đổi cách so sánh. Constructor chuẩn hóa amount trước khi lưu. Vì vậy:
+The `Money` class is `final`, so no subclass can alter comparison behavior. The constructor normalizes `amount` before storing it. Therefore:
 
 ~~~java
 Money a = new Money(
@@ -279,21 +279,21 @@ System.out.println(a.equals(b)); // true
 System.out.println(a.hashCode() == b.hashCode()); // true
 ~~~
 
-Nếu nghiệp vụ xem scale là một phần của giá trị, không dùng stripTrailingZeros(). Hãy giữ nguyên scale và dùng semantics phù hợp.
+If the business considers scale part of the value, do not use `stripTrailingZeros()`. Preserve the original scale and use appropriate semantics.
 
-### 4.2. Vì sao dùng Objects.requireNonNull()
+### 4.2. Why Use Objects.requireNonNull()
 
-Một Value Object thường không có ý nghĩa nếu thiếu thành phần bắt buộc. Money không thể có amount hoặc currency null.
+A Value Object usually makes no sense if a required component is missing. `Money` cannot have a null `amount` or `currency`.
 
-Kiểm tra null ngay trong constructor giúp đối tượng không bao giờ được tạo ở trạng thái thiếu thành phần. equals() và hashCode() vì vậy không cần xử lý những trạng thái không hợp lệ này ở mọi nơi.
+Checking for null right in the constructor ensures the object can never be created in a state missing required components. `equals()` and `hashCode()` therefore do not need to handle these invalid states everywhere.
 
-Nếu một thuộc tính thực sự là tùy chọn theo nghiệp vụ, hãy mô hình hóa điều đó rõ ràng và dùng Objects.equals() hoặc logic phù hợp để so sánh null.
+If an attribute is genuinely optional in the business domain, model that explicitly and use `Objects.equals()` or appropriate logic to handle null comparisons.
 
-### 4.3. Vì sao dùng Objects.hash()
+### 4.3. Why Use Objects.hash()
 
-Objects.hash(amount, currency) tạo hash dựa trên các thành phần. Cách này ngắn gọn và dễ đọc, phù hợp với nhiều Value Object.
+`Objects.hash(amount, currency)` generates a hash based on the components. This approach is concise and readable, suitable for many Value Objects.
 
-Có thể tự tính hash để tránh tạo mảng varargs:
+You can compute the hash manually to avoid varargs array allocation:
 
 ~~~java
 @Override
@@ -304,11 +304,11 @@ public int hashCode() {
 }
 ~~~
 
-Hai cách đều hợp lệ nếu sử dụng cùng chính xác các thành phần equality và bảo đảm hợp đồng. Không nên tối ưu sớm bằng một thuật toán hash khó hiểu. Chỉ cân nhắc khi profiling cho thấy hashCode() là điểm nóng thực sự.
+Both approaches are valid as long as they use the exact same equality components and preserve the contract. Do not optimize prematurely with an obscure hashing algorithm. Only consider doing so when profiling shows `hashCode()` is an actual hotspot.
 
-### 4.4. Sử dụng Objects.equals() khi có trường tùy chọn
+### 4.4. Using Objects.equals() When Optional Fields Exist
 
-Nếu Value Object có trường có thể null, có thể dùng:
+If a Value Object has nullable fields, you can use:
 
 ~~~java
 @Override
@@ -327,15 +327,15 @@ public boolean equals(Object other) {
 }
 ~~~
 
-Objects.equals(a, b) trả về true nếu cả hai cùng null hoặc nếu a.equals(b) trả về true. Nó giúp tránh NullPointerException khi so sánh thành phần tùy chọn.
+`Objects.equals(a, b)` returns `true` if both are null or if `a.equals(b)` returns `true`. It prevents `NullPointerException` when comparing optional components.
 
-Tuy nhiên, nếu start hoặc end bắt buộc phải có, hãy kiểm tra trong constructor. Đừng dùng null như một cách né tránh việc xác định mô hình miền.
+However, if `start` or `end` is required, validate it in the constructor. Do not use null as a way to avoid defining the domain model properly.
 
-## 5. Bẫy BigDecimal: equals() và compareTo()
+## 5. BigDecimal Pitfall: equals() vs. compareTo()
 
-### 5.1. BigDecimal phân biệt scale trong equals()
+### 5.1. BigDecimal Distinguishes Scale in equals()
 
-BigDecimal có hai khái niệm so sánh dễ gây nhầm:
+`BigDecimal` has two comparison concepts that are easy to confuse:
 
 ~~~java
 BigDecimal x = new BigDecimal("10.0");
@@ -345,23 +345,23 @@ System.out.println(x.equals(y));    // false
 System.out.println(x.compareTo(y)); // 0
 ~~~
 
-equals() xem cả giá trị và scale. compareTo() so sánh giá trị số và trả về 0 khi hai số có giá trị bằng nhau dù scale khác nhau.
+`equals()` examines both value and scale. `compareTo()` compares numeric value and returns 0 when two numbers have equal value even if their scales differ.
 
-Vì vậy, nếu Value Object dùng BigDecimal trực tiếp trong equals(), kết quả có thể không khớp với ngữ nghĩa nghiệp vụ.
+Therefore, if a Value Object uses `BigDecimal` directly in `equals()`, the result may not match business semantics.
 
-### 5.2. Có ba cách xử lý thường gặp
+### 5.2. Three Common Handling Approaches
 
-| Cách | Khi phù hợp | Lưu ý |
+| Approach | When Suitable | Notes |
 |---|---|---|
-| Chuẩn hóa bằng stripTrailingZeros() | Scale không có ý nghĩa đối với equality | Cần thống nhất cách lưu và hiển thị |
-| Dùng compareTo() trong equals() và chuẩn hóa trong hashCode() | Muốn giữ biểu diễn gốc nhưng so sánh theo giá trị số | Phải bảo đảm hash dùng cùng semantics |
-| Giữ nguyên scale | Scale là một phần của giá trị nghiệp vụ | 10.0 và 10.00 được xem là khác |
+| Normalize with `stripTrailingZeros()` | Scale has no meaning for equality | Must standardize storage and display conventions |
+| Use `compareTo()` in `equals()` and normalize in `hashCode()` | Want to preserve original representation while comparing numerically | Must ensure hash uses the same semantics |
+| Preserve original scale | Scale is part of the business value | `10.0` and `10.00` are treated as different |
 
-Cách thứ nhất thường đơn giản khi mô hình muốn canonicalize giá trị ngay khi tạo.
+The first approach is usually simplest when the model wants to canonicalize values at creation time.
 
-### 5.3. Nếu dùng compareTo(), hashCode() phải tương ứng
+### 5.3. If Using compareTo(), hashCode() Must Match
 
-Một cài đặt sai thường gặp:
+A common incorrect implementation:
 
 ~~~java
 @Override
@@ -379,9 +379,9 @@ public int hashCode() {
 }
 ~~~
 
-Với 10.0 và 10.00, equals() trả về true nhưng BigDecimal.hashCode() có thể khác nhau do scale. Cài đặt này vi phạm hợp đồng.
+For `10.0` and `10.00`, `equals()` returns `true` while `BigDecimal.hashCode()` may differ due to scale. This implementation violates the contract.
 
-Nếu muốn so sánh số học không phụ thuộc scale, có thể chuẩn hóa trong hash:
+If you want scale-independent numeric comparison, normalize in the hash:
 
 ~~~java
 @Override
@@ -390,21 +390,21 @@ public int hashCode() {
 }
 ~~~
 
-Vẫn cần đưa các thuộc tính khác như currency vào hash nếu chúng tham gia equals().
+Other attributes such as `currency` must still be included in the hash if they participate in `equals()`.
 
-### 5.4. Phân biệt equality với làm tròn tiền tệ
+### 5.4. Distinguishing Equality from Currency Rounding
 
-stripTrailingZeros() chỉ chuẩn hóa cách biểu diễn số, không phải quy tắc làm tròn tiền tệ.
+`stripTrailingZeros()` only normalizes numeric representation, not currency rounding rules.
 
-Ví dụ, 10.005 USD có được làm tròn thành 10.01 USD hay không là một quy tắc nghiệp vụ riêng, phụ thuộc loại giao dịch và chính sách làm tròn. Không được dùng stripTrailingZeros() để thay thế rounding mode hoặc scale quy định cho tiền tệ.
+For example, whether 10.005 USD should round to 10.01 USD is a separate business rule depending on transaction type and rounding policy. Do not use `stripTrailingZeros()` to replace a `RoundingMode` or the currency's prescribed scale.
 
-Nếu cần làm tròn, hãy có hành vi hoặc chính sách rõ ràng, chẳng hạn roundForSettlement() hoặc một dịch vụ miền chịu trách nhiệm tính toán.
+If rounding is needed, provide an explicit behavior or policy, such as `roundForSettlement()` or a domain service responsible for calculations.
 
-## 6. Sử dụng Java record cho Value Object
+## 6. Using Java Records for Value Objects
 
-### 6.1. Record tự sinh equals() và hashCode()
+### 6.1. Records Automatically Generate equals() and hashCode()
 
-Từ Java 16, record là lựa chọn phù hợp cho nhiều Value Object đơn giản. Java tự sinh constructor, accessor, equals(), hashCode() và toString() dựa trên các component.
+Since Java 16, `record` has been a suitable choice for many simple Value Objects. Java automatically generates the constructor, accessors, `equals()`, `hashCode()`, and `toString()` based on its components.
 
 ~~~java
 public record Address(
@@ -423,7 +423,7 @@ public record Address(
 }
 ~~~
 
-Hai Address có cùng các component sau chuẩn hóa sẽ bằng nhau theo equals() được sinh tự động.
+Two `Address` instances with the same components after normalization will be equal according to the automatically generated `equals()`.
 
 ~~~java
 Address a = new Address(
@@ -443,22 +443,22 @@ Address b = new Address(
 System.out.println(a.equals(b)); // true
 ~~~
 
-Chuẩn hóa countryCode thành chữ hoa là một quyết định trong ví dụ. Chỉ thực hiện chuẩn hóa tương tự khi quy tắc miền xác nhận hai cách viết là cùng một giá trị.
+Normalizing `countryCode` to uppercase is a decision in this example. Perform similar normalization only when domain rules confirm both spellings represent the same value.
 
-### 6.2. Record chỉ bất biến nông (shallow immutability)
+### 6.2. Records Only Provide Shallow Immutability
 
-Các component của record là final, nhưng nếu component trỏ đến một đối tượng mutable thì đối tượng đó vẫn có thể thay đổi.
+Record components are `final`, but if a component points to a mutable object, that object can still be modified.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record Tags(List<String> values) {
 }
 ~~~
 
-Nếu truyền một ArrayList vào, bên gọi vẫn có thể sửa danh sách sau khi tạo Tags. Điều đó có thể làm thay đổi equality và hashCode của record.
+If an `ArrayList` is passed in, the caller can still modify the list after creating `Tags`. That can alter the record's equality and `hashCode`.
 
-Hãy sao chép và đóng băng collection:
+Copy and freeze the collection instead:
 
 ~~~java
 public record Tags(List<String> values) {
@@ -468,11 +468,11 @@ public record Tags(List<String> values) {
 }
 ~~~
 
-Với mảng, cần sao chép cả đầu vào và đầu ra, đồng thời tự định nghĩa equality theo nội dung mảng nếu đó là ngữ nghĩa mong muốn.
+For arrays, copy both on input and output, and define equality by array contents if that is the desired semantics.
 
-### 6.3. Bẫy mảng trong record
+### 6.3. Array Pitfall in Records
 
-Mảng Java không so sánh nội dung bằng equals() mặc định. Hai mảng có cùng byte vẫn không bằng nhau nếu là hai instance khác nhau.
+Java arrays do not compare contents via default `equals()`. Two arrays with the same bytes are still unequal if they are distinct instances.
 
 ~~~java
 byte[] first = {1, 2, 3};
@@ -482,9 +482,9 @@ System.out.println(first.equals(second)); // false
 System.out.println(Arrays.equals(first, second)); // true
 ~~~
 
-Nếu record chứa byte[] và dùng equals() tự sinh, record sẽ dùng semantics equals() của mảng, tức là so sánh identity của mảng.
+If a record contains `byte[]` and uses auto-generated `equals()`, the record uses the array's `equals()` semantics, which compares array identity.
 
-Một Value Object chứa mảng cần tự bảo vệ tính bất biến và định nghĩa equality theo nội dung:
+A Value Object containing an array must protect immutability itself and define equality by contents:
 
 ~~~java
 public final class Digest {
@@ -519,61 +519,61 @@ public final class Digest {
 }
 ~~~
 
-Nếu dùng record cho dữ liệu dạng mảng, cần override accessor để trả bản sao và override equals/hashCode để so sánh nội dung. Đừng giả định record tự động làm mọi component trở nên bất biến sâu.
+If using a record for array data, override the accessor to return a copy and override `equals`/`hashCode` to compare contents. Do not assume records automatically make every component deeply immutable.
 
-## 7. Những lỗi thường gặp khi cài đặt equals() và hashCode()
+## 7. Common Mistakes When Implementing equals() and hashCode()
 
-### 7.1. Override equals() nhưng quên hashCode()
+### 7.1. Overriding equals() But Forgetting hashCode()
 
-Đây là lỗi phổ biến nhất. Hai đối tượng có thể bằng nhau theo equals() nhưng hash khác nhau. HashSet và HashMap sẽ hoạt động không như mong đợi.
+This is the most common mistake. Two objects may be equal according to `equals()` yet have different hashes. `HashSet` and `HashMap` will not behave as expected.
 
-Luôn xem equals() và hashCode() là một cặp. Khi thay đổi thuộc tính tham gia equality, hãy xem lại cả hai phương thức.
+Always treat `equals()` and `hashCode()` as a pair. Whenever you change the attributes participating in equality, review both methods.
 
-### 7.2. Dùng == để so sánh object
+### 7.2. Using == to Compare Objects
 
 ~~~java
 return this.currency == money.currency;
 ~~~
 
-Với object như Currency, String hoặc Value Object khác, nên dùng equals() thay vì ==, trừ khi đang so sánh enum hoặc cố ý kiểm tra identity.
+For objects like `Currency`, `String`, or other Value Objects, use `equals()` instead of `==`, unless comparing enums or intentionally checking identity.
 
-### 7.3. Bỏ sót một thuộc tính cấu thành giá trị
+### 7.3. Omitting a Constituent Value Attribute
 
-Nếu Money chỉ so sánh amount mà bỏ currency, 100 USD sẽ bằng 100 VND. Nếu Address bỏ countryCode, hai địa chỉ ở hai quốc gia có thể bị xem là bằng nhau.
+If `Money` only compares `amount` and omits `currency`, 100 USD will equal 100 VND. If `Address` omits `countryCode`, two addresses in different countries could be considered equal.
 
-Hãy xác định đầy đủ các thuộc tính cấu thành giá trị trước khi viết code.
+Identify all attributes constituting the value completely before writing code.
 
-### 7.4. Đưa thuộc tính kỹ thuật vào equality
+### 7.4. Including Technical Attributes in Equality
 
-Một trường createdAt, cacheKey hoặc displayLabel không nhất thiết thuộc giá trị nghiệp vụ. Nếu đưa nó vào equality, hai giá trị giống nhau có thể bị xem là khác chỉ vì thời điểm tạo hoặc cách hiển thị.
+A `createdAt`, `cacheKey`, or `displayLabel` field does not necessarily belong to the business value. If included in equality, two identical values may be considered different solely because of creation time or display label.
 
-### 7.5. Dùng field mutable trong hashCode()
+### 7.5. Using Mutable Fields in hashCode()
 
-Nếu hashCode phụ thuộc vào danh sách mutable hoặc field có thể đổi, đối tượng có thể nằm sai bucket sau khi bị thay đổi.
+If `hashCode` depends on a mutable list or a changeable field, the object may end up in the wrong bucket after mutation.
 
-Value Object nên bất biến. Nếu bắt buộc dùng dữ liệu mutable, không sử dụng đối tượng đó làm khóa trong hash collection trong khi dữ liệu có thể thay đổi.
+Value Objects should be immutable. If mutable data must be used, do not use that object as a key in a hash collection while its data can change.
 
-### 7.6. Dùng instanceof với hệ thống kế thừa không được kiểm soát
+### 7.6. Using instanceof with Uncontrolled Inheritance
 
-Equality phải đối xứng. Nếu lớp cha và lớp con so sánh theo các tập thuộc tính khác nhau, có thể xảy ra trường hợp a.equals(b) là true nhưng b.equals(a) là false.
+Equality must be symmetric. If a superclass and subclass compare different sets of attributes, `a.equals(b)` could be `true` while `b.equals(a)` is `false`.
 
-Với Value Object, thường nên dùng lớp final hoặc record để tránh kế thừa. Nếu cần hierarchy, phải thiết kế semantics equality rõ ràng và kiểm tra tính đối xứng, bắc cầu.
+For Value Objects, it is usually best to use a `final` class or a `record` to prevent inheritance. If a hierarchy is needed, design equality semantics carefully and verify symmetry and transitivity.
 
-### 7.7. Dùng hashCode như mã định danh
+### 7.7. Using hashCode as an Identifier
 
-HashCode không bảo đảm duy nhất, có thể thay đổi khi thuật toán hoặc dữ liệu thay đổi và không được thiết kế để lưu lâu dài. Không dùng nó thay cho ID, khóa nghiệp vụ hoặc checksum.
+`hashCode` is not guaranteed to be unique, can change when algorithms or data change, and is not designed for long-term storage. Do not use it in place of an ID, business key, or checksum.
 
-### 7.8. Dùng Objects.hash() mà không hiểu collision
+### 7.8. Using Objects.hash() Without Understanding Collisions
 
-Objects.hash() không tạo hash duy nhất. Collision là bình thường và collection xử lý bằng equals(). Không nên viết logic nghiệp vụ dựa trên việc hai hash khác nhau hoặc giống nhau.
+`Objects.hash()` does not produce unique hashes. Collisions are normal and collections resolve them using `equals()`. Do not write business logic assuming two hashes being different or equal implies anything about equality.
 
-### 7.9. Nhầm compareTo() với equals()
+### 7.9. Confusing compareTo() with equals()
 
-Comparable.compareTo() xác định thứ tự. equals() xác định equality. Với BigDecimal, hai phương thức có semantics khác nhau về scale. Nếu Value Object triển khai Comparable, cần cân nhắc để compareTo() nhất quán với equals(), đặc biệt khi dùng TreeSet hoặc TreeMap.
+`Comparable.compareTo()` defines ordering. `equals()` defines equality. With `BigDecimal`, these two methods have different semantics regarding scale. If a Value Object implements `Comparable`, consider making `compareTo()` consistent with `equals()`, especially when using `TreeSet` or `TreeMap`.
 
-## 8. Tác động của equality đến Collection
+## 8. Impact of Equality on Collections
 
-### 8.1. HashSet loại bỏ phần tử trùng theo equals/hashCode
+### 8.1. HashSet Deduplicates Elements by equals/hashCode
 
 ~~~java
 Set<Money> values = new HashSet<>();
@@ -588,12 +588,12 @@ values.add(new Money(
     Currency.getInstance("USD")
 ));
 
-System.out.println(values.size()); // 1 nếu Money chuẩn hóa scale
+System.out.println(values.size()); // 1 if Money normalizes scale
 ~~~
 
-Nếu hashCode() không phù hợp với equals(), HashSet có thể giữ cả hai đối tượng.
+If `hashCode()` is inconsistent with `equals()`, `HashSet` may retain both objects.
 
-### 8.2. HashMap sử dụng Value Object làm khóa
+### 8.2. HashMap Using Value Objects as Keys
 
 ~~~java
 Map<Money, String> labels = new HashMap<>();
@@ -613,15 +613,15 @@ Money lookup = new Money(
 System.out.println(labels.get(lookup)); // Fifty dollars
 ~~~
 
-Khả năng tra cứu bằng một instance khác có cùng giá trị là một lợi ích quan trọng của Value Object.
+Being able to look up an entry using a different instance with the same value is a major benefit of Value Objects.
 
-### 8.3. TreeSet và TreeMap dùng thứ tự so sánh
+### 8.3. TreeSet and TreeMap Use Comparison Ordering
 
-TreeSet và TreeMap dựa vào compareTo() hoặc Comparator để xác định vị trí và tính tương đương trong cây. Nếu compareTo() trả về 0 cho hai đối tượng mà equals() trả về false, TreeSet có thể xem chúng là cùng một phần tử dù HashSet xem chúng là khác nhau.
+`TreeSet` and `TreeMap` rely on `compareTo()` or a `Comparator` to determine position and equivalence in the tree. If `compareTo()` returns 0 for two objects while `equals()` returns `false`, `TreeSet` may treat them as the same element even though `HashSet` treats them as different.
 
-Vì vậy, khi Value Object triển khai Comparable, nên bảo đảm thứ tự so sánh phù hợp với equality nếu muốn dùng an toàn trong cả hai nhóm collection.
+Therefore, when a Value Object implements `Comparable`, ensure the comparison ordering aligns with equality if you want safe behavior across both groups of collections.
 
-### 8.4. Không thay đổi đối tượng sau khi dùng làm khóa
+### 8.4. Do Not Mutate an Object After Using It as a Key
 
 ~~~java
 Set<MutableKey> keys = new HashSet<>();
@@ -630,14 +630,14 @@ MutableKey key = new MutableKey("A");
 keys.add(key);
 key.setValue("B");
 
-// contains(key) có thể không tìm được theo bucket cũ
+// contains(key) may fail to find it in the old bucket
 ~~~
 
-Đây là một minh họa về rủi ro của khóa mutable. Với Value Object bất biến, tình huống này được loại bỏ từ thiết kế.
+This illustrates the risk of mutable keys. With immutable Value Objects, this problem is eliminated by design.
 
-## 9. Kiểm thử equals() và hashCode()
+## 9. Testing equals() and hashCode()
 
-### 9.1. Kiểm tra bằng nhau theo giá trị
+### 9.1. Verifying Value-Based Equality
 
 ~~~java
 @Test
@@ -656,7 +656,7 @@ void moneyWithSameValueShouldBeEqual() {
 }
 ~~~
 
-### 9.2. Kiểm tra hợp đồng hashCode()
+### 9.2. Verifying the hashCode() Contract
 
 ~~~java
 @Test
@@ -676,7 +676,7 @@ void equalMoneyShouldHaveSameHashCode() {
 }
 ~~~
 
-### 9.3. Kiểm tra thuộc tính khác nhau
+### 9.3. Verifying Different Attributes
 
 ~~~java
 @Test
@@ -695,7 +695,7 @@ void differentCurrencyShouldNotBeEqual() {
 }
 ~~~
 
-### 9.4. Kiểm tra HashSet và HashMap
+### 9.4. Verifying HashSet and HashMap Behavior
 
 ~~~java
 @Test
@@ -738,11 +738,11 @@ void equivalentMoneyShouldFindHashMapEntry() {
 }
 ~~~
 
-### 9.5. Kiểm tra các tính chất equals()
+### 9.5. Verifying equals() Contract Properties
 
-Nên kiểm tra reflexive, symmetric, transitive, consistent và non-null. Có thể viết test riêng hoặc sử dụng thư viện kiểm tra hợp đồng equality nếu dự án đã có.
+Verify reflexivity, symmetry, transitivity, consistency, and non-nullity. You can write dedicated tests or use an equality contract verification library if the project already uses one.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -771,89 +771,89 @@ void equalsShouldBeSymmetricAndTransitive() {
 }
 ~~~
 
-Bài kiểm thử này minh họa các trường hợp cơ bản. Một bộ kiểm tra đầy đủ nên dùng nhiều giá trị và kiểu đối tượng khác nhau, bao gồm trường hợp collision hash nếu cần.
+This test illustrates the basic cases. A thorough test suite should use varied values and object types, including hash collision cases if necessary.
 
-## 10. Equality và ngôn ngữ chung trong miền
+## 10. Equality and Ubiquitous Language in the Domain
 
-### 10.1. Equality là quyết định nghiệp vụ
+### 10.1. Equality Is a Business Decision
 
-Việc hai đối tượng có bằng nhau hay không không chỉ là chi tiết Java. Đó là một phần định nghĩa Value Object.
+Whether two objects are equal is not just a Java implementation detail. It is part of the Value Object's definition.
 
-Ví dụ, hai địa chỉ có cùng số nhà và tên đường nhưng khác mã bưu chính có thể là hai địa chỉ khác nhau. Hai khoảng thời gian có cùng thời điểm bắt đầu nhưng khác thời điểm kết thúc chắc chắn không biểu diễn cùng một khoảng.
+For example, two addresses with the same house number and street name but different postal codes may be two distinct addresses. Two time periods with the same start time but different end times definitely do not represent the same period.
 
-Một email có phân biệt chữ hoa chữ thường hay không phụ thuộc vào quy tắc định danh và hệ thống nhận email. Không nên tự chuyển mọi email về chữ thường nếu miền không cho phép.
+Whether an email is case-sensitive depends on identity rules and the receiving mail system. Do not automatically lowercase every email if the domain does not permit it.
 
-### 10.2. Chuẩn hóa cần có chủ sở hữu
+### 10.2. Normalization Needs an Owner
 
-Nếu nhiều hệ thống tự chuẩn hóa cùng một dữ liệu theo các quy tắc khác nhau, equality giữa chúng có thể không thống nhất.
+If multiple systems independently normalize the same data using different rules, equality between them may become inconsistent.
 
-Hãy xác định:
+Determine:
 
-- Ngữ cảnh nào sở hữu định nghĩa giá trị?
-- Quy tắc chuẩn hóa nào được áp dụng?
-- Chuẩn hóa xảy ra khi nhập, khi tạo Value Object hay khi hiển thị?
-- Có cần giữ nguyên biểu diễn gốc để đối soát không?
+- Which context owns the value definition?
+- Which normalization rules apply?
+- Does normalization happen on input, when creating the Value Object, or on display?
+- Does the original representation need to be preserved for reconciliation?
 
-Không phải mọi biểu diễn khác nhau đều cần bị hợp nhất. Một số trường hợp cần giữ nguyên dữ liệu đầu vào để kiểm toán hoặc đáp ứng yêu cầu pháp lý.
+Not all differing representations should be merged. Some cases require preserving raw input for auditing or regulatory compliance.
 
-### 10.3. Equality giúp mô hình diễn đạt khái niệm rõ hơn
+### 10.3. Equality Helps the Model Express Concepts More Clearly
 
-Khi Value Object có equality chính xác, code nghiệp vụ trở nên dễ đọc:
+When a Value Object has accurate equality, business code becomes easier to read:
 
 ~~~java
 if (requestedAddress.equals(customer.deliveryAddress())) {
-    // Cùng một giá trị địa chỉ giao hàng theo định nghĩa của miền
+    // Same shipping address value according to domain definition
 }
 ~~~
 
-Bên gọi không cần tự so sánh từng thuộc tính ở mọi nơi. Quy tắc equality được định nghĩa một lần trong Value Object và tái sử dụng nhất quán.
+Callers do not need to manually compare individual attributes everywhere. The equality rule is defined once inside the Value Object and reused consistently.
 
-## 11. Checklist thiết kế equals() và hashCode()
+## 11. Checklist for Designing equals() and hashCode()
 
-Trước khi hoàn thành một Value Object, hãy kiểm tra:
+Before completing a Value Object, check:
 
-- Đã xác định rõ ý nghĩa nghiệp vụ của giá trị.
-- Đã chọn đầy đủ các thuộc tính tham gia equality.
-- Đã loại bỏ metadata không thuộc giá trị.
-- Đã xác định cách chuẩn hóa và so sánh dữ liệu.
-- equals() tuân thủ reflexive, symmetric, transitive, consistent và non-null.
-- Hai đối tượng bằng nhau luôn có cùng hashCode().
-- hashCode() sử dụng cùng các thành phần và semantics với equals().
-- Đối tượng bất biến hoặc dữ liệu tham gia equality không thể thay đổi.
-- Không có mảng hoặc collection mutable bị lộ ra ngoài.
-- Nếu dùng record, semantics của các component phù hợp với equality mong muốn.
-- Nếu dùng BigDecimal, đã quyết định rõ scale có thuộc giá trị không.
-- Nếu triển khai Comparable, đã xem xét quan hệ giữa compareTo() và equals().
-- Có unit test cho equality, hashCode và hành vi trong collection.
+- The business meaning of the value is clearly defined.
+- All attributes participating in equality are selected.
+- Metadata that does not belong to the value is excluded.
+- Data normalization and comparison rules are specified.
+- `equals()` satisfies reflexivity, symmetry, transitivity, consistency, and non-nullity.
+- Equal objects always have the same `hashCode()`.
+- `hashCode()` uses the same components and semantics as `equals()`.
+- The object is immutable, or data participating in equality cannot mutate.
+- No mutable arrays or collections are exposed externally.
+- If using a record, component semantics match the intended equality.
+- If using `BigDecimal`, whether scale belongs to the value has been explicitly decided.
+- If implementing `Comparable`, the relationship between `compareTo()` and `equals()` has been examined.
+- Unit tests cover equality, `hashCode`, and collection behavior.
 
-## 12. Bài tập thực hành: Value Object cho khoảng thời gian giao hàng
+## 12. Practice Exercise: Value Object for a Delivery Time Window
 
-Một hệ thống giao hàng có Value Object DeliveryWindow biểu diễn khoảng thời gian khách có thể nhận hàng, gồm:
+A delivery system has a `DeliveryWindow` Value Object representing the time slot in which a customer can receive a shipment, consisting of:
 
-- start: thời điểm bắt đầu.
-- end: thời điểm kết thúc.
-- timeZone: múi giờ áp dụng.
+- `start`: start timestamp.
+- `end`: end timestamp.
+- `timeZone`: applicable time zone.
 
-Chính sách giả định:
+Assumed policies:
 
-- start và end bắt buộc phải có.
-- end phải sau start.
-- timeZone là một phần của giá trị vì cùng thời điểm địa phương ở hai múi giờ có thể biểu diễn hai khoảng thời gian khác nhau.
-- Hai DeliveryWindow bằng nhau nếu start, end và timeZone đều bằng nhau theo semantics đã chọn.
-- Đối tượng không được thay đổi sau khi tạo.
+- `start` and `end` are required.
+- `end` must be after `start`.
+- `timeZone` is part of the value because the same local time in two time zones can represent two different time windows.
+- Two `DeliveryWindow` instances are equal if `start`, `end`, and `timeZone` are all equal under the chosen semantics.
+- The object must not be mutated after creation.
 
-Hãy thực hiện:
+Tasks:
 
-1. Xác định các thuộc tính tham gia equality.
-2. Cài đặt DeliveryWindow bằng record hoặc final class.
-3. Kiểm tra điều kiện end sau start trong constructor.
-4. Cài đặt hoặc sử dụng equals/hashCode phù hợp.
-5. Tạo hai instance có cùng giá trị và xác nhận chúng bằng nhau.
-6. Thay đổi timeZone và xác nhận kết quả không bằng nhau theo chính sách giả định.
-7. Dùng DeliveryWindow làm khóa HashMap và tra cứu bằng một instance tương đương.
-8. Viết test cho các trường hợp null, khoảng thời gian không hợp lệ và equality.
+1. Identify the attributes participating in equality.
+2. Implement `DeliveryWindow` as a `record` or `final` class.
+3. Validate `end` after `start` in the constructor.
+4. Implement or leverage appropriate `equals`/`hashCode`.
+5. Create two instances with identical values and verify they are equal.
+6. Change `timeZone` and verify the result is not equal under the assumed policy.
+7. Use `DeliveryWindow` as a `HashMap` key and look it up with an equivalent instance.
+8. Write tests for null cases, invalid time ranges, and equality.
 
-### 12.1. Gợi ý triển khai bằng record
+### 12.1. Suggested Record Implementation
 
 ~~~java
 public record DeliveryWindow(
@@ -875,13 +875,12 @@ public record DeliveryWindow(
 }
 ~~~
 
-Record tự sinh equals() và hashCode() dựa trên ba component. Vì Instant và ZoneId là các kiểu giá trị bất biến, chúng phù hợp với ví dụ này.
+The `record` automatically generates `equals()` and `hashCode()` based on the three components. Because `Instant` and `ZoneId` are immutable value types, they fit this example well.
 
-Nếu nghiệp vụ muốn xem hai khoảng là bằng nhau khi chúng biểu diễn cùng một khoảng thời gian tuyệt đối bất kể múi giờ hiển thị, timeZone có thể không tham gia equality. Đó là một quyết định ngữ nghĩa khác và cần được xác nhận trước khi triển khai.
+If the business wants to consider two windows equal when they represent the same absolute time interval regardless of display time zone, `timeZone` might not participate in equality. That is a different semantic decision and must be confirmed before implementation.
 
-## Kết luận
+## Conclusion
 
-Value Object được nhận diện bằng giá trị, vì vậy equals() và hashCode() phải phản ánh chính xác ý nghĩa nghiệp vụ của những thuộc tính cấu thành giá trị đó. equals() quyết định hai đối tượng có tương đương hay không; hashCode() giúp các cấu trúc dữ liệu dựa trên hash tìm và tổ chức những đối tượng đó một cách nhất quán.
+Value Objects are identified by value, so `equals()` and `hashCode()` must accurately reflect the business meaning of the attributes that constitute that value. `equals()` determines whether two objects are equivalent; `hashCode()` enables hash-based data structures to locate and organize those objects consistently.
 
-Một Value Object tốt cần có semantics equality rõ ràng, bất biến và được kiểm thử. Hãy chú ý các kiểu dữ liệu có quy tắc so sánh đặc biệt như BigDecimal, các component mutable trong record và sự khác nhau giữa equals(), hashCode() và compareTo(). Khi những quy tắc này được định nghĩa đúng trong mô hình, Value Object có thể được so sánh, lưu trong collection và tái sử dụng một cách đáng tin cậy trong toàn bộ miền nghiệp vụ.
-
+A good Value Object has clear equality semantics, is immutable, and is thoroughly tested. Pay attention to data types with special comparison rules such as `BigDecimal`, mutable components inside records, and the differences between `equals()`, `hashCode()`, and `compareTo()`. When these rules are properly defined in the model, Value Objects can be compared, stored in collections, and reused reliably across the entire business domain.

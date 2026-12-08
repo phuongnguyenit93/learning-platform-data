@@ -1,55 +1,55 @@
-# Heap Fibonacci, cập nhật lười và bảo đảm khấu hao
+# Fibonacci Heaps, Lazy Updates, and Amortized Guarantees
 
-Binary heap là lựa chọn phổ biến cho hàng đợi ưu tiên vì thêm phần tử và lấy phần tử nhỏ nhất đều có thời gian `O(log n)`, còn xem phần tử nhỏ nhất là `O(1)`. Nhưng trong một số thuật toán đồ thị, thao tác **giảm khóa ưu tiên (decrease-key)** có thể xảy ra rất nhiều lần. Nếu mỗi lần đều phải đi lên heap theo chiều cao, chi phí cộng dồn có thể đáng kể.
+A binary heap is a popular choice for priority queues because insertions and minimum extractions both take `O(log n)` time, while peeking the minimum is `O(1)`. However, in certain graph algorithms, **decreasing a priority key (`decrease-key`)** can happen very frequently. If every call must walk up the heap's height, cumulative cost can become substantial.
 
-**Fibonacci heap** được thiết kế để làm cho `decrease-key` có chi phí **khấu hao `O(1)`**, đồng thời hỗ trợ `insert` và `meld` với chi phí khấu hao `O(1)`. Ý tưởng chính là **trì hoãn một phần công việc cấu trúc**: không lập tức hợp nhất các cây sau mỗi lần thêm, mà để việc gom các cây cùng bậc diễn ra khi lấy phần tử nhỏ nhất. Khi một nút mất con, thuật toán cũng chỉ cắt nó khi cần; các lần cắt dây chuyền được kiểm soát bằng bit đánh dấu và phân tích thế năng.
+A **Fibonacci heap** is designed to give `decrease-key` an **amortized `O(1)`** cost while also supporting `insert` and `meld` in amortized `O(1)`. The central idea is to **defer part of the structural work**: instead of immediately merging trees after every insertion, equal-degree trees are consolidated when extracting the minimum. When a node loses a child, it is cut only when necessary; cascading cuts are controlled by mark bits and potential analysis.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **cấu trúc Fibonacci heap, cập nhật lười và phương pháp phân tích khấu hao**, đặc biệt là phương pháp thế năng.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while studying invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **Fibonacci heap structure, lazy updates, and amortized analysis**, particularly the potential method.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả Fibonacci heap như một tập các cây có thứ tự heap, cùng danh sách gốc và con trỏ minimum.
-2. Giải thích vì sao cấu trúc trì hoãn consolidation sau `insert` và `meld`.
-3. Mô tả thao tác `extract-min`, gom các cây có cùng bậc và cập nhật con trỏ minimum.
-4. Giải thích `cut` và `cascading cut`, cùng vai trò của bit `mark`.
-5. Phân biệt độ phức tạp thực tế của một thao tác với **độ phức tạp khấu hao** trên một chuỗi thao tác.
-6. Dùng hàm thế năng `Φ(H)=t(H)+2m(H)` để giải thích các cận khấu hao.
-7. Hiểu vì sao bậc tối đa của một nút là `O(log n)` nhờ quan hệ với dãy Fibonacci.
-8. Phân biệt lazy consolidation của Fibonacci heap với lazy invalidation dùng các entry cũ trong một priority queue.
-9. So sánh Fibonacci heap với binary heap và chọn cấu trúc theo workload.
-10. Nhận diện ứng dụng của `decrease-key` trong Dijkstra và Prim.
+1. Describe a Fibonacci heap as a collection of heap-ordered trees with a root list and a minimum pointer.
+2. Explain why the structure defers consolidation after `insert` and `meld`.
+3. Describe `extract-min`, merging trees of the same degree, and updating the minimum pointer.
+4. Explain `cut` and `cascading cut`, along with the role of the `mark` bit.
+5. Distinguish the actual worst-case complexity of a single operation from **amortized complexity** over a sequence of operations.
+6. Use the potential function `Φ(H)=t(H)+2m(H)` to explain amortized bounds.
+7. Understand why the maximum degree of a node is `O(log n)` via its relation to Fibonacci numbers.
+8. Distinguish lazy consolidation in a Fibonacci heap from lazy invalidation using stale entries in a priority queue.
+9. Compare Fibonacci heaps with binary heaps and choose structures by workload.
+10. Recognize applications of `decrease-key` in Dijkstra's and Prim's algorithms.
 
-## 2. Vì sao binary heap chưa phải lựa chọn tối ưu cho mọi workload?
+## 2. Why Isn't a Binary Heap Optimal for Every Workload?
 
-Với binary min-heap:
+For a binary min-heap:
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 |---|---:|
 | `find-min` / `peek` | `O(1)` |
 | `insert` | `O(log n)` |
 | `extract-min` | `O(log n)` |
-| `decrease-key` nếu có handle | `O(log n)` |
-| `meld` hai heap | Thường `O(n)` nếu phải gộp rồi dựng lại |
+| `decrease-key` with handle | `O(log n)` |
+| `meld` two heaps | Typically `O(n)` if merging and rebuilding |
 
-Trong Dijkstra, một đỉnh có thể được cải thiện khoảng cách nhiều lần trước khi được chốt. Mỗi lần tìm thấy đường ngắn hơn có thể gọi `decrease-key`. Với đồ thị có nhiều cạnh, số lần giảm khóa có thể gần `O(E)`, trong đó `E` là số cạnh.
+In Dijkstra's algorithm, a vertex's tentative distance can be improved many times before it is settled. Each shorter path discovered can trigger `decrease-key`. On dense graphs with many edges, the number of key decreases can approach `O(E)`, where `E` is the edge count.
 
-Fibonacci heap giảm chi phí khấu hao của thao tác này xuống `O(1)`. Đổi lại, cấu trúc phức tạp hơn, dùng nhiều con trỏ và thường có hằng số thực thi lớn hơn binary heap.
+A Fibonacci heap lowers the amortized cost of this operation to `O(1)`. In return, the structure is more complex, uses more pointers, and typically carries larger constant factors than a binary heap.
 
-**Điểm cần nhớ:** Fibonacci heap không làm mọi thao tác đều nhanh hơn binary heap. Nó đặc biệt có lợi trong phân tích lý thuyết khi workload có nhiều `decrease-key` và/hoặc `meld`.
+**Key point:** A Fibonacci heap does not make every operation faster than a binary heap. It shines primarily in theoretical bounds when workloads feature heavy `decrease-key` and/or `meld`.
 
-## 3. Cấu trúc tổng thể của Fibonacci heap
+## 3. Overall Structure of a Fibonacci Heap
 
-Fibonacci heap không phải một cây duy nhất. Nó là **một tập các cây có thứ tự heap** (heap-ordered trees).
+A Fibonacci heap is not a single tree. It is a **collection of heap-ordered trees**.
 
-Một heap thường lưu:
+A heap typically stores:
 
 ```text
 FibonacciHeap:
-    min        // con trỏ tới root có key nhỏ nhất
-    n          // tổng số node
-    root_list  // danh sách vòng, liên kết đôi các root
+    min        // pointer to the root with the smallest key
+    n          // total number of nodes
+    root_list  // circular doubly linked list of roots
 
 Node:
     key
@@ -62,22 +62,22 @@ Node:
     mark
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `min`: trỏ tới root có khóa nhỏ nhất theo comparator.
-- `n`: số nút đang có trong heap.
-- `root_list`: danh sách vòng liên kết đôi chứa mọi root.
-- `parent`: cha của nút; root có `parent = None`.
-- `child`: một nút con bất kỳ (hoặc `None` nếu không có con).
-- `left`, `right`: hai liên kết trong danh sách vòng cùng cấp.
-- `degree`: số con trực tiếp.
-- `mark`: cho biết nút không phải root đã mất ít nhất một con kể từ lần nó trở thành con của một nút khác.
+- `min`: points to the root with the smallest key under the comparator.
+- `n`: current number of nodes in the heap.
+- `root_list`: circular doubly linked list holding all roots.
+- `parent`: parent node; roots have `parent = None`.
+- `child`: an arbitrary child node (or `None` if childless).
+- `left`, `right`: sibling links in a circular doubly linked list at the same level.
+- `degree`: number of direct children.
+- `mark`: indicates whether a non-root node has lost at least one child since it last became a child of another node.
 
-Các cây thỏa **min-heap order**: khóa của cha không lớn hơn khóa của bất kỳ con nào. Vì vậy minimum của toàn heap luôn nằm ở một root; con trỏ `min` cho phép đọc nó trực tiếp.
+Trees satisfy **min-heap order**: a parent's key is no greater than any child's key. Consequently, the minimum of the entire heap always sits at a root; the `min` pointer lets us read it directly.
 
-### Danh sách vòng liên kết đôi
+### Circular Doubly Linked Lists
 
-Danh sách root và danh sách con thường là danh sách vòng liên kết đôi:
+Both the root list and child lists are typically circular doubly linked lists:
 
 ```text
        +-------------------------------+
@@ -87,64 +87,64 @@ Danh sách root và danh sách con thường là danh sách vòng liên kết đ
      ^                                 |
      +---------------------------------+
 
-Mỗi node có thể được tháo khỏi danh sách hoặc nối vào
-danh sách khác bằng một số phép cập nhật pointer.
+Any node can be spliced out of a list or spliced into
+another list with a constant number of pointer updates.
 ```
 
-Nhờ vậy, cắt một node khỏi danh sách anh em hoặc nối hai danh sách root có thể thực hiện trong `O(1)` phép gán con trỏ, nếu đã có handle tới node.
+As a result, cutting a node from its sibling list or concatenating two root lists takes `O(1)` pointer assignments once a handle to the node is known.
 
-## 4. Bất biến của Fibonacci heap
+## 4. Invariants of a Fibonacci Heap
 
-Fibonacci heap duy trì các bất biến:
+A Fibonacci heap maintains these invariants:
 
-1. **Heap order:** mỗi node cha có khóa nhỏ hơn hoặc bằng khóa của các con (với min-heap).
-2. **Root list:** mọi node không có parent đều nằm trong danh sách root.
-3. **Child list:** mỗi node con xuất hiện đúng một lần trong danh sách con của parent.
-4. **Degree:** `degree(x)` bằng số con trực tiếp thực tế của `x`.
-5. **Minimum pointer:** nếu heap không rỗng, `min` trỏ tới root có khóa nhỏ nhất.
-6. **Mark:** root không cần mark; node không phải root có thể được đánh dấu sau lần mất con đầu tiên.
-7. **Số node:** `n` bằng tổng số node trong tất cả các cây.
+1. **Heap order:** every parent node has a key no greater than its children's keys (in a min-heap).
+2. **Root list:** every node without a parent resides in the root list.
+3. **Child list:** every child node appears exactly once in its parent's child list.
+4. **Degree:** `degree(x)` equals `x`'s actual number of direct children.
+5. **Minimum pointer:** if the heap is non-empty, `min` points to a root with the smallest key.
+6. **Mark:** roots need not be marked; non-root nodes become marked after losing their first child.
+7. **Node count:** `n` equals the total number of nodes across all trees.
 
-Không có yêu cầu các cây phải có cùng chiều cao hoặc cùng bậc. Fibonacci heap có thể giữ nhiều cây root trong một thời gian; việc giảm số cây được trì hoãn tới `extract-min`.
+There is no requirement that trees share the same height or degree. A Fibonacci heap may keep many root trees for a while; reducing the number of trees is deferred until `extract-min`.
 
-## 5. Ý tưởng cập nhật lười (lazy consolidation)
+## 5. The Lazy Consolidation Idea
 
-Trong binary heap, mỗi lần insert phải sift-up để đưa phần tử vào vị trí phù hợp trong một cây hoàn chỉnh duy nhất.
+In a binary heap, every insert must sift up to place the element inside a single complete tree.
 
-Trong Fibonacci heap, insert đơn giản hơn:
+In a Fibonacci heap, insertion is simpler:
 
-1. Tạo một node riêng lẻ, chưa có con.
-2. Thêm node đó vào root list.
-3. Nếu khóa mới nhỏ hơn `min`, cập nhật `min`.
-4. Tăng `n`.
+1. Create a singleton node with no children.
+2. Add that node to the root list.
+3. If the new key is smaller than `min`, update `min`.
+4. Increment `n`.
 
-Không cần gộp cây, không cần tìm vị trí sâu hơn. Sau nhiều lần insert, root list có thể có rất nhiều cây một node.
+No tree merging, no searching deeper levels. After many inserts, the root list may contain many single-node trees.
 
-**Lazy consolidation** có nghĩa là trì hoãn việc hợp nhất các cây cho tới khi `extract-min`. Khi cần lấy minimum, thuật toán mới gom các root có cùng bậc để giới hạn số cây còn lại.
+**Lazy consolidation** means deferring the merging of trees until `extract-min`. When retrieving the minimum, the algorithm groups roots of equal degree to bound the remaining number of trees.
 
 ```text
-Sau nhiều insert:
+After several inserts:
 
 Root list:
   [4] <-> [9] <-> [2] <-> [7] <-> [5]
           min = [2]
 
-Chưa cần hợp nhất các cây ngay.
+No need to merge trees immediately.
 
-Khi extract-min:
-  - bỏ root [2]
-  - đưa các con của [2] lên root list
-  - hợp nhất các root cùng degree
-  - tìm min mới
+On extract-min:
+  - remove root [2]
+  - promote [2]'s children to root list
+  - merge roots with matching degrees
+  - find new min
 ```
 
-Đây là một hình thức **trì hoãn công việc**: insert rẻ, còn extract-min nhận phần chi phí consolidation đã tích lũy.
+This is a form of **deferred work**: inserts are cheap, while `extract-min` absorbs the accumulated consolidation cost.
 
-## 6. Insert và find-min
+## 6. Insert and Find-Min
 
 ### Insert
 
-Mã giả:
+Pseudocode:
 
 ```text
 INSERT(H, key, value):
@@ -158,31 +158,31 @@ INSERT(H, key, value):
     return handle(x)
 ```
 
-Node mới có:
+The new node has:
 
 - `parent = None`
 - `child = None`
 - `degree = 0`
 - `mark = false`
 
-Insert cần một số lượng hằng số phép gán pointer và một lần so sánh khóa. Chi phí thực tế là `O(1)`.
+Insert requires a constant number of pointer updates and one key comparison. Actual time is `O(1)`.
 
-### Find-min
+### Find-Min
 
 ```text
 FIND-MIN(H):
     return H.min
 ```
 
-Vì `min` luôn được cập nhật khi insert, meld, decrease-key và extract-min, thao tác này có thời gian `O(1)` worst-case.
+Because `min` is kept current across insert, meld, decrease-key, and extract-min, this operation runs in `O(1)` worst-case time.
 
-## 7. Meld: gộp hai Fibonacci heap
+## 7. Meld: Merging Two Fibonacci Heaps
 
-Giả sử hai heap `H1` và `H2` có cùng comparator, chứa hai tập node không giao nhau. Ta có thể:
+Suppose two heaps `H1` and `H2` share the same comparator and hold disjoint node sets. We can:
 
-1. Nối danh sách root của `H1` và `H2` thành một danh sách vòng.
-2. Chọn con trỏ minimum nhỏ hơn trong `H1.min` và `H2.min`.
-3. Cộng số node.
+1. Concatenate the root lists of `H1` and `H2` into one circular list.
+2. Pick the smaller minimum pointer between `H1.min` and `H2.min`.
+3. Add node counts.
 
 ```text
 MELD(H1, H2):
@@ -192,34 +192,34 @@ MELD(H1, H2):
     return H
 ```
 
-Với danh sách vòng liên kết đôi, việc nối hai root list tốn `O(1)` phép cập nhật. Không cần consolidation ngay. Do đó `meld` có chi phí `O(1)` thực tế và `O(1)` khấu hao.
+With circular doubly linked lists, concatenating two root lists takes `O(1)` updates. Immediate consolidation is unnecessary. Hence `meld` costs `O(1)` actual time and `O(1)` amortized time.
 
-API cần quy định ownership sau meld: `H1` và `H2` có còn dùng được độc lập hay bị tiêu thụ/invalidated? Không được để hai heap cùng quản lý một node sau khi gộp.
+The API must specify ownership after melding: can `H1` and `H2` still be used independently, or are they consumed/invalidated? Never let two heaps manage the same node after melding.
 
-## 8. Extract-min: lấy root nhỏ nhất và consolidation
+## 8. Extract-Min: Removing the Minimum Root and Consolidating
 
-`extract-min` là thao tác phức tạp hơn:
+`extract-min` is the more involved operation:
 
-1. Lưu node `z = H.min`.
-2. Đưa tất cả con của `z` lên root list; đặt parent của chúng thành `None` và `mark=false`.
-3. Gỡ `z` khỏi root list.
-4. Nếu không còn root, đặt `min=None`.
-5. Nếu còn root, chạy consolidation để hợp nhất các root có cùng degree.
-6. Quét root list sau consolidation để tìm minimum mới.
-7. Giảm `n` và trả entry của `z`.
+1. Save node `z = H.min`.
+2. Promote all children of `z` to the root list; set their `parent` to `None` and `mark=false`.
+3. Remove `z` from the root list.
+4. If no roots remain, set `min=None`.
+5. If roots remain, run consolidation to link roots of matching degree.
+6. Scan the post-consolidation root list to find the new minimum.
+7. Decrement `n` and return `z`'s entry.
 
-### Vì sao cần gom các root cùng degree?
+### Why Merge Roots of Equal Degree?
 
-Nếu có hai root cùng degree `d`, ta có thể **link** chúng: root có khóa lớn hơn trở thành con của root có khóa nhỏ hơn. Degree của root mới tăng lên một.
+If two roots share degree `d`, we can **link** them: the root with the larger key becomes a child of the root with the smaller key. The new root's degree increases by one.
 
 ```text
-Trước link (cùng degree):
+Before link (same degree):
 
       3                 8
     /   \             /   \
    ...  ...          ...  ...
 
-Sau link:
+After link:
 
           3
        /  |  \
@@ -227,16 +227,16 @@ Sau link:
                / \
              ... ...
 
-Root có key nhỏ hơn giữ vai trò cha.
+The root with the smaller key stays parent.
 ```
 
-Sau khi gom, mỗi bậc chỉ còn tối đa một root. Vì bậc tối đa là `O(log n)`, số root sau consolidation cũng là `O(log n)`.
+After consolidation, at most one root remains per degree. Because the maximum degree is `O(log n)`, the root count after consolidation is also `O(log n)`.
 
-## 9. Consolidation bằng bảng theo degree
+## 9. Consolidation with a Degree Table
 
-Ta dùng một mảng tạm `A`, trong đó `A[d]` giữ một root có degree `d` nếu đã gặp.
+We use a temporary array `A`, where `A[d]` holds a root of degree `d` if one has been seen.
 
-Mã giả khái quát:
+High-level pseudocode:
 
 ```text
 CONSOLIDATE(H):
@@ -262,30 +262,30 @@ CONSOLIDATE(H):
     H.min = the root with smallest key
 ```
 
-Trong cài đặt thực tế, cần cẩn thận khi duyệt root list vì thao tác link thay đổi danh sách. Có thể chụp danh sách root ban đầu hoặc lặp qua các node theo cách bảo đảm không bỏ sót node chưa xử lý.
+In practice, be careful when iterating the root list because linking mutates the list. Taking a snapshot of the initial roots or iterating carefully ensures no unprocessed root is skipped.
 
-`link(y, x)` phải:
+`link(y, x)` must:
 
-- Gỡ `y` khỏi root list.
-- Đặt `y.parent = x`.
-- Đưa `y` vào danh sách con của `x`.
-- Tăng `x.degree`.
-- Đặt `y.mark = false`.
+- Remove `y` from the root list.
+- Set `y.parent = x`.
+- Insert `y` into `x`'s child list.
+- Increment `x.degree`.
+- Set `y.mark = false`.
 
-Chỉ link hai root khi chúng có cùng degree, và giữ root có key nhỏ hơn làm cha để bảo toàn heap order.
+Link two roots only when they share the same degree, keeping the root with the smaller key as parent to preserve heap order.
 
-## 10. Cut: cắt một node khỏi cha
+## 10. Cut: Detaching a Node from Its Parent
 
-Khi giảm khóa của một node `x`, khóa mới có thể nhỏ hơn khóa cha `y`. Nếu để `x` làm con, heap order bị phá.
+When decreasing the key of node `x`, the new key may become smaller than its parent `y`'s key. Leaving `x` as a child would violate heap order.
 
-Ta **cut** `x` khỏi `y`:
+We **cut** `x` from `y`:
 
-1. Gỡ `x` khỏi danh sách con của `y`.
-2. Giảm `y.degree`.
-3. Đặt `x.parent=None`.
-4. Đặt `x.mark=false`.
-5. Thêm `x` vào root list.
-6. Cập nhật `min` nếu cần.
+1. Remove `x` from `y`'s child list.
+2. Decrement `y.degree`.
+3. Set `x.parent=None`.
+4. Set `x.mark=false`.
+5. Add `x` to the root list.
+6. Update `min` if necessary.
 
 ```text
 CUT(H, x, y):
@@ -296,21 +296,21 @@ CUT(H, x, y):
     add x to H.root_list
 ```
 
-Nhờ danh sách vòng liên kết đôi, việc tháo và nối node đã biết vị trí có thể thực hiện trong `O(1)`.
+Thanks to circular doubly linked lists, detaching and splicing a node whose position is known runs in `O(1)`.
 
-## 11. Mark và cascading cut
+## 11. Mark and Cascading Cut
 
-Fibonacci heap cho phép một node không phải root mất **một con** mà chưa bị cắt khỏi cha. Khi mất con đầu tiên, ta đặt `mark=true`.
+A Fibonacci heap allows a non-root node to lose **one child** without being cut from its parent. On its first child loss, we set `mark=true`.
 
-Nếu node đã mark lại mất thêm một con nữa, ta cắt node đó khỏi cha và đưa nó lên root list. Sau đó xét tiếp cha của nó. Quá trình có thể lan truyền lên nhiều tầng, gọi là **cascading cut** (cắt dây chuyền).
+If an already-marked node loses another child, we cut that node from its parent and move it to the root list. Then we check its parent in turn. This process can propagate upward across multiple levels and is called a **cascading cut**.
 
-Quy tắc:
+Rule:
 
-- Node không phải root chưa mark mất con đầu tiên → đánh dấu nó.
-- Node đã mark mất thêm con → cắt node đó, rồi tiếp tục kiểm tra cha.
-- Node được cắt trở thành root và mark được đặt lại `false`.
+- Unmarked non-root loses its first child → mark it.
+- Marked node loses another child → cut that node, then continue checking its parent.
+- A cut node becomes a root and its mark resets to `false`.
 
-Mã giả:
+Pseudocode:
 
 ```text
 CASCADING-CUT(H, y):
@@ -324,17 +324,17 @@ CASCADING-CUT(H, y):
             CASCADING-CUT(H, z)
 ```
 
-Mark ghi nhận việc node đã mất một con kể từ lần được nối dưới một parent. Giới hạn mất tối đa một con trước khi bị cắt giúp ta chứng minh rằng một node bậc `k` phải có cây con đủ lớn, từ đó giới hạn bậc tối đa.
+`mark` records that a node has lost one child since last becoming a child of a parent. Limiting loss to at most one child before being cut lets us prove that a degree-`k` node must root a sufficiently large subtree, thereby bounding the maximum degree.
 
-## 12. Decrease-key
+## 12. Decrease-Key
 
-Thao tác `decrease-key` cần handle tới node cần cập nhật:
+`decrease-key` requires a handle to the node to update:
 
-1. Kiểm tra khóa mới không lớn hơn khóa cũ theo quy ước min-heap.
-2. Gán khóa mới.
-3. Nếu node có parent và khóa mới nhỏ hơn khóa parent, cut node đó.
-4. Gọi cascading cut trên parent cũ.
-5. Nếu khóa mới nhỏ hơn `H.min.key`, cập nhật `H.min`.
+1. Check that the new key is not larger than the old key under the min-heap convention.
+2. Assign the new key.
+3. If the node has a parent and the new key is smaller than the parent's key, cut the node.
+4. Call cascading cut on the old parent.
+5. If the new key is smaller than `H.min.key`, update `H.min`.
 
 ```text
 DECREASE-KEY(H, x, new_key):
@@ -352,62 +352,62 @@ DECREASE-KEY(H, x, new_key):
         H.min = x
 ```
 
-Nếu node `x` đang là root, không cần cut. Nếu khóa mới vẫn không nhỏ hơn parent, heap order được giữ và không có thay đổi cấu trúc.
+If node `x` is already a root, no cut is needed. If the new key is still no smaller than its parent's key, heap order holds and no structural change occurs.
 
-Một lần `decrease-key` có thể gây nhiều cascading cut trong trường hợp xấu, nhưng chi phí **khấu hao** là `O(1)`. Đây là kết quả quan trọng nhất của Fibonacci heap.
+A single `decrease-key` can trigger many cascading cuts in the worst case, yet its **amortized** cost is `O(1)`. This is the signature result of the Fibonacci heap.
 
-## 13. Hàm thế năng: đếm công việc đã trì hoãn
+## 13. Potential Function: Accounting for Deferred Work
 
-Để phân tích khấu hao, định nghĩa:
+For amortized analysis, define:
 
 \[
 \boxed{\Phi(H)=t(H)+2m(H)}
 \]
 
-Trong đó:
+Where:
 
-- `t(H)`: số root hiện có trong root list.
-- `m(H)`: số node không phải root đang được đánh dấu `mark=true`.
+- `t(H)`: number of roots currently in the root list.
+- `m(H)`: number of non-root nodes currently marked (`mark=true`).
 
-Hàm thế năng luôn không âm:
+The potential function is always non-negative:
 
 \[
 \Phi(H)\ge 0.
 \]
 
-Ý nghĩa trực giác:
+Intuition:
 
-- Nhiều root nghĩa là có nhiều cây chưa được gom; `extract-min` có thể phải làm thêm việc.
-- Nhiều node marked nghĩa là đã có các node mất con và có thể gây cascading cut sau này.
-- Hệ số `2` đặt một khoản “tín dụng” đủ để trả cho chi phí cắt dây chuyền.
+- More roots mean more unmerged trees; `extract-min` may have extra work to do.
+- More marked nodes mean nodes that have already lost a child and may trigger cascading cuts later.
+- The factor of `2` stores enough "credit" to pay for cascading cuts.
 
-Độ phức tạp khấu hao của thao tác thứ `i` được định nghĩa:
+The amortized cost of the `i`-th operation is defined as:
 
 \[
 \boxed{\hat c_i=c_i+\Phi(H_i)-\Phi(H_{i-1})}
 \]
 
-Trong đó `c_i` là chi phí thực tế, `H_{i-1}` là trạng thái trước và `H_i` là trạng thái sau thao tác.
+where `c_i` is actual cost, `H_{i-1}` is the prior state, and `H_i` is the post-operation state.
 
-Nếu một thao tác tốn nhiều công việc thực tế nhưng làm thế năng giảm mạnh, chi phí khấu hao có thể nhỏ. Nếu thao tác rẻ nhưng làm tăng thế năng, nó “nạp tín dụng” cho các thao tác sau.
+If an operation does lots of actual work while dropping potential sharply, its amortized cost stays small. If an operation is cheap yet raises potential, it "deposits credit" for future operations.
 
-## 14. Vì sao tổng chi phí khấu hao giới hạn tổng chi phí thực tế?
+## 14. Why Does Total Amortized Cost Bound Total Actual Cost?
 
-Cộng công thức qua `N` thao tác:
+Summing the definition over `N` operations:
 
 \[
 \sum_{i=1}^{N}\hat c_i
 =\sum_{i=1}^{N}c_i+\Phi(H_N)-\Phi(H_0).
 \]
 
-Sắp xếp lại:
+Rearranging:
 
 \[
 \sum_{i=1}^{N}c_i
 =\sum_{i=1}^{N}\hat c_i+\Phi(H_0)-\Phi(H_N).
 \]
 
-Vì `Φ(H_N) ≥ 0`:
+Since `Φ(H_N) ≥ 0`:
 
 \[
 \boxed{
@@ -417,139 +417,139 @@ Vì `Φ(H_N) ≥ 0`:
 }
 \]
 
-Nếu heap ban đầu rỗng thì `Φ(H_0)=0`. Do đó, nếu tổng chi phí khấu hao của chuỗi thao tác là `O(f(N))`, tổng chi phí thực tế cũng là `O(f(N))`.
+If the heap starts empty, `Φ(H_0)=0`. Thus if the total amortized cost of an operation sequence is `O(f(N))`, the total actual cost is also `O(f(N))`.
 
-**Khấu hao không có nghĩa mỗi thao tác đều chạy trong cận đó.** Nó bảo đảm tổng chi phí của một chuỗi thao tác; một thao tác riêng lẻ vẫn có thể đắt hơn cận khấu hao.
+**Amortized does not mean every individual operation runs within that bound.** It bounds the total cost over a sequence of operations; a single operation may still be more expensive than the amortized bound.
 
-## 15. Phân tích khấu hao của insert và meld
+## 15. Amortized Analysis of Insert and Meld
 
 ### Insert
 
-Insert tạo một root mới:
+Insert creates one new root:
 
-- Chi phí thực tế `c_i=O(1)`.
-- Số root tăng một: `Δt=+1`.
-- Số node marked không đổi: `Δm=0`.
+- Actual cost `c_i=O(1)`.
+- Root count increases by one: `Δt=+1`.
+- Marked node count unchanged: `Δm=0`.
 
-Vì vậy:
+Therefore:
 
 \[
 \Delta\Phi=1,\qquad
 \hat c_i=O(1)+1=O(1).
 \]
 
-Insert có chi phí `O(1)` khấu hao.
+Insert has amortized cost `O(1)`.
 
 ### Meld
 
-Với hai heap rời nhau, cùng comparator:
+Given two disjoint heaps with compatible comparators:
 
-- Nối hai root list tốn `O(1)`.
-- Chọn minimum mới tốn `O(1)`.
-- Số root và số marked của heap kết quả bằng tổng hai heap trước đó.
+- Concatenating two root lists takes `O(1)`.
+- Choosing the new minimum takes `O(1)`.
+- Resulting root count and marked count equal the sums from both input heaps.
 
-Do đó thế năng kết quả bằng tổng thế năng đầu vào; không cần trả một khoản consolidation ngay lúc meld. Chi phí meld là `O(1)` khấu hao (và `O(1)` phép nối danh sách trong mô hình pointer).
+Hence the resulting potential equals the sum of input potentials; no consolidation fee is paid at meld time. Meld costs `O(1)` amortized (and `O(1)` list splices in the pointer model).
 
-## 16. Phân tích khấu hao của decrease-key
+## 16. Amortized Analysis of Decrease-Key
 
-Giả sử một lần `decrease-key` gây `c` lần cut, tính cả lần cắt node mục tiêu nếu có.
+Suppose one `decrease-key` performs `c` cuts, counting the initial cut of the target node if it occurs.
 
-Mỗi cut:
+Each cut:
 
-- Tăng số root thêm một, nên `t` tăng `c`.
-- Mỗi node marked bị cắt được bỏ mark, làm `m` giảm.
-- Khi quá trình dừng ở một node chưa mark, node đó có thể được đánh dấu, làm `m` tăng tối đa một.
+- Increases root count by one, so `t` grows by `c`.
+- Unmarks every marked node that gets cut, reducing `m`.
+- When cascading stops at an unmarked node, that node may get marked, increasing `m` by at most one.
 
-Với `c` lần cut, trong số các node bị cắt, tối đa `c−1` node trước đó đã marked (các node cascade); một node dừng cuối cùng có thể vừa được mark. Vì thế:
+With `c` cuts, among the cut nodes at most `c−1` were previously marked (the cascading nodes); one final stopping node may become newly marked. Therefore:
 
 \[
 \Delta m\le 1-(c-1)=2-c.
 \]
 
-Suy ra:
+It follows that:
 
 \[
 \Delta\Phi=\Delta t+2\Delta m
 \le c+2(2-c)=4-c.
 \]
 
-Trong mô hình đếm mỗi cut và thao tác đánh dấu là một số hằng đơn vị, chi phí thực tế không vượt quá số lần cut cộng một hằng số cố định:
+In a cost model charging a constant number of units per cut and mark operation, actual cost is bounded by the number of cuts plus a fixed constant:
 
 \[
 c_i\le c+c_0.
 \]
 
-Kết hợp với thay đổi thế năng:
+Combining with the potential change:
 
 \[
 \hat c_i=c_i+\Delta\Phi
 \le (c+c_0)+(4-c)=c_0+4=O(1).
 \]
 
-Đây là trực giác của phân tích: những lần cut dây chuyền tốn thời gian thật, nhưng các mark đã tích lũy từ trước cung cấp thế năng để bù chi phí đó.
+Here is the intuition behind the analysis: cascading cuts spend real time, yet previously accumulated marks provide potential credit that pays for that work.
 
-## 17. Vì sao extract-min có chi phí khấu hao O(log n)?
+## 17. Why Is Extract-Min Amortized O(log n)?
 
-Trước khi consolidation, root list có thể chứa `t` root, thậm chí `Θ(n)` root sau nhiều insert.
+Before consolidation, the root list may contain `t` roots, even `Θ(n)` roots after many inserts.
 
-`extract-min` có thể cần:
+`extract-min` may have to:
 
-- Gỡ root minimum.
-- Đưa các con của nó lên root list.
-- Duyệt danh sách root.
-- Link các root trùng degree.
-- Tìm minimum mới.
+- Remove the minimum root.
+- Promote its children to the root list.
+- Scan the root list.
+- Link roots of matching degree.
+- Locate the new minimum.
 
-Chi phí thực tế có dạng `O(t + D(n))`, trong đó `D(n)` là bậc tối đa của một node. Sau consolidation, mỗi degree chỉ còn tối đa một root, nên số root còn lại là `O(D(n))`.
+Actual cost has the form `O(t + D(n))`, where `D(n)` is the maximum degree of any node. After consolidation, each degree has at most one root, so at most `O(D(n))` roots remain.
 
-Thế năng giảm do số root giảm:
+Potential drops because root count drops:
 
-- Trước thao tác có `t` root.
-- Sau consolidation có tối đa `D(n)+1` root.
-- Việc đưa con của minimum lên root và link các root đã được tính trong số root cuối cùng; link làm giảm root count.
-- Các mark của con minimum được xóa khi đưa chúng lên root, không làm tăng số mark.
+- Before the operation there are `t` roots.
+- After consolidation there are at most `D(n)+1` roots.
+- Promoting the minimum's children and linking roots are accounted for in the final root count; linking reduces the root count.
+- Marks on the minimum's children are cleared upon becoming roots, never increasing the mark count.
 
-Vì vậy phần thay đổi thế năng có một thành phần giảm xấp xỉ `t-D(n)`, bù lại chi phí quét root list. Sau khi triệt tiêu thành phần phụ thuộc `t`, còn:
+Thus the potential change contains a negative term roughly `-(t - D(n))`, canceling the cost of scanning the root list. After canceling the `t`-dependent term, we are left with:
 
 \[
 \boxed{\hat c_{\mathrm{extract-min}}=O(D(n)).}
 \]
 
-Ở mục tiếp theo, ta chứng minh `D(n)=O(log n)`. Do đó:
+In the next section, we prove `D(n)=O(log n)`. Therefore:
 
 \[
 \boxed{\hat c_{\mathrm{extract-min}}=O(\log n).}
 \]
 
-Một lần extract-min riêng lẻ vẫn có thể tốn `O(n)` trong trường hợp root list rất lớn; cận logarithmic là cận **khấu hao** trên chuỗi thao tác.
+A single `extract-min` call can still cost `O(n)` when the root list is huge; the logarithmic bound is an **amortized** bound over a sequence of operations.
 
-## 18. Vì sao bậc tối đa chỉ là O(log n)?
+## 18. Why Is the Maximum Degree Only O(log n)?
 
-Điểm khó là một Fibonacci heap không bắt buộc cây phải cân bằng theo chiều cao. Tuy nhiên, quy tắc mark/cascading cut bảo đảm **mỗi node có degree `k` phải có ít nhất một số lượng node tăng theo dãy Fibonacci**.
+The tricky part is that a Fibonacci heap does not enforce height-balanced trees. Yet the mark/cascading-cut rule guarantees that **any node of degree `k` must have a subtree whose size grows at least like the Fibonacci sequence**.
 
-Gọi các con của một node `x` theo thứ tự chúng được link vào `x` là `y1, y2, ..., yk`.
+Let the children of a node `x`, in the order they were linked to `x`, be `y1, y2, ..., yk`.
 
-- Con thứ nhất có degree ít nhất `0`.
-- Con thứ hai có degree ít nhất `0`.
-- Khi con thứ `i` được link, `x` đã có ít nhất `i−1` con. Hai root được link phải có cùng degree, nên con mới có degree ít nhất `i−1` tại thời điểm link.
-- Sau khi trở thành con của `x`, nó có thể mất tối đa một con mà vẫn ở lại. Nếu mất con thứ hai, cascading cut sẽ tách nó khỏi `x`.
-- Vì vậy degree hiện tại của `yi` ít nhất `max(0, i−2)`.
+- The first child has degree at least `0`.
+- The second child has degree at least `0`.
+- When the `i`-th child was linked, `x` already had at least `i−1` children. Two linked roots must have equal degree, so the new child had degree at least `i−1` at link time.
+- After becoming a child of `x`, it can lose at most one child while remaining attached. If it lost a second child, cascading cut would detach it from `x`.
+- Therefore, the current degree of `yi` is at least `max(0, i−2)`.
 
-Gọi `S(k)` là số node nhỏ nhất trong cây gốc có degree `k`. Từ các cận degree của con:
+Let `S(k)` be the minimum number of nodes in any rooted tree of degree `k`. From the child degree bounds:
 
 \[
 S(0)=1,\quad S(1)\ge2,
 \]
 
-và với `k≥2`:
+and for `k≥2`:
 
 \[
 S(k)\ge 1+\sum_{i=1}^{k}S(\max(0,i-2)).
 \]
 
-Các giá trị nhỏ đầu tiên:
+First few values:
 
-| Degree `k` | Số node nhỏ nhất `S(k)` | Số Fibonacci tương ứng |
+| Degree `k` | Minimum Nodes `S(k)` | Corresponding Fibonacci Number |
 |---:|---:|---:|
 | 0 | 1 | `F2 = 1` |
 | 1 | 2 | `F3 = 2` |
@@ -558,49 +558,49 @@ Các giá trị nhỏ đầu tiên:
 | 4 | 8 | `F6 = 8` |
 | 5 | 13 | `F7 = 13` |
 
-Từ đó có cận:
+This yields the bound:
 
 \[
 S(k)\ge F_{k+2}.
 \]
 
-Dãy Fibonacci tăng theo hàm mũ với tỷ lệ vàng `φ=(1+√5)/2`. Nếu heap có `n` node:
+Fibonacci numbers grow exponentially with the golden ratio `φ=(1+√5)/2`. If the heap has `n` nodes:
 
 \[
 n\ge F_{D+2}\approx \frac{\varphi^{D+2}}{\sqrt5}.
 \]
 
-Lấy logarithm:
+Taking logarithms:
 
 \[
 \boxed{D(n)=O(\log_{\varphi} n)=O(\log n).}
 \]
 
-Đây là lý do tên Fibonacci heap gắn với dãy Fibonacci: **cận bậc của node** được chứng minh bằng tốc độ tăng của dãy này.
+This is why the Fibonacci heap is named after the Fibonacci sequence: the **node degree bound** is proved via the growth rate of these numbers.
 
-## 19. Bảng độ phức tạp khấu hao
+## 19. Amortized Complexity Table
 
-Với Fibonacci heap chuẩn:
+For a standard Fibonacci heap:
 
-| Thao tác | Chi phí khấu hao | Ghi chú |
+| Operation | Amortized Cost | Notes |
 |---|---:|---|
-| `make-heap` | `O(1)` | Tạo heap rỗng |
-| `find-min` | `O(1)` | Đọc con trỏ `min` |
-| `insert` | `O(1)` | Thêm một root, chưa consolidate |
-| `meld` / `union` | `O(1)` | Nối root list tương thích |
-| `decrease-key` | `O(1)` | Có thể cut dây chuyền trong thực tế |
-| `extract-min` | `O(log n)` | Consolidate và giới hạn degree |
-| `delete` | `O(log n)` | Thường giảm khóa xuống cực tiểu rồi extract |
-| Search tùy ý | `O(n)` | Heap order không hỗ trợ tìm theo khóa tùy ý nhanh |
+| `make-heap` | `O(1)` | Create empty heap |
+| `find-min` | `O(1)` | Read `min` pointer |
+| `insert` | `O(1)` | Add a root, defer consolidation |
+| `meld` / `union` | `O(1)` | Concatenate compatible root lists |
+| `decrease-key` | `O(1)` | May cascade cuts in actual execution |
+| `extract-min` | `O(log n)` | Consolidate and bound degrees |
+| `delete` | `O(log n)` | Typically decrease key to minimum then extract |
+| Arbitrary search | `O(n)` | Heap order does not support fast arbitrary key lookup |
 
-Các cận trong bảng là **amortized bounds**, ngoại trừ `find-min` vốn cũng là `O(1)` worst-case. Không được diễn giải `decrease-key O(1)` thành “mọi lần gọi đều chỉ thực hiện một phép gán”.
+The bounds in this table are **amortized bounds**, except `find-min` which is also `O(1)` worst-case. Do not interpret "`decrease-key` is `O(1)`" to mean every call executes only a single assignment.
 
-## 20. Delete một node bất kỳ
+## 20. Deleting an Arbitrary Node
 
-Nếu có handle tới node `x`, một cách triển khai delete là:
+Given a handle to node `x`, one way to implement delete is:
 
-1. Giảm khóa của `x` xuống nhỏ hơn mọi khóa khác (ví dụ `−∞` trong miền số).
-2. Gọi `extract-min`.
+1. Decrease `x`'s key below every other key (e.g., `−∞` in numeric domains).
+2. Call `extract-min`.
 
 ```text
 DELETE(H, x):
@@ -608,33 +608,33 @@ DELETE(H, x):
     EXTRACT-MIN(H)
 ```
 
-Chi phí khấu hao:
+Amortized cost:
 
 \[
 O(1)+O(\log n)=O(\log n).
 \]
 
-Với comparator tổng quát không có giá trị `−∞`, cần dùng một sentinel được định nghĩa là nhỏ hơn mọi khóa hoặc triển khai thao tác delete trực tiếp có handle. Không nên giả định mọi kiểu dữ liệu đều có một số âm vô cực.
+With general comparators lacking `−∞`, use a sentinel defined to precede every key or implement direct deletion with a handle. Never assume every data type has a negative infinity value.
 
-Nếu không có handle và chỉ biết payload, tìm node có thể tốn `O(n)`; cận `O(log n)` cho delete không bao gồm bước tìm kiếm tùy ý đó.
+Without a handle when only payload is known, finding the node can cost `O(n)`; the `O(log n)` delete bound excludes that arbitrary search step.
 
-## 21. Lazy consolidation và lazy invalidation không phải một
+## 21. Lazy Consolidation vs. Lazy Invalidation
 
-Hai kỹ thuật đều trì hoãn công việc nhưng trì hoãn **hai loại việc khác nhau**:
+Both techniques defer work, yet they defer **two different kinds of work**:
 
-| Kỹ thuật | Trì hoãn điều gì? | Khi nào xử lý? | Chi phí/rủi ro |
+| Technique | What Is Deferred? | When Is It Processed? | Cost / Risk |
 |---|---|---|---|
-| Lazy consolidation trong Fibonacci heap | Hợp nhất các root cùng degree | Khi `extract-min` | Root list có thể lớn; extract-min phải gom cây |
-| Lazy invalidation trong priority queue dùng heap thông thường | Xóa/cập nhật entry cũ | Khi entry cũ được pop | Heap có thể chứa nhiều entry stale và dùng thêm bộ nhớ |
+| Lazy consolidation in Fibonacci heap | Merging roots of matching degree | On `extract-min` | Root list can grow large; extract-min must merge trees |
+| Lazy invalidation in standard heap PQ | Removing/updating stale entries | When stale entry is popped | Heap can hold many stale entries and use extra memory |
 
-### Lazy invalidation với binary heap
+### Lazy Invalidation with a Binary Heap
 
-Một cách triển khai Dijkstra bằng `heapq` có thể không giảm khóa tại chỗ:
+A Dijkstra implementation using `heapq` can avoid in-place key decreases:
 
-1. Khi khoảng cách của đỉnh tốt hơn, push một entry mới.
-2. Giữ khoảng cách tốt nhất trong một bảng `dist`.
-3. Đánh dấu entry cũ là stale hoặc đã bị hủy.
-4. Khi pop, nếu giá trị lấy ra khác `dist[v]`, bỏ qua vì entry đã cũ.
+1. When a vertex's distance improves, push a new entry.
+2. Track best distances in a `dist` table.
+3. Treat old entries as stale or canceled.
+4. On pop, if the popped distance differs from `dist[v]`, skip it as outdated.
 
 ```python
 import heapq
@@ -648,7 +648,7 @@ def dijkstra_lazy(graph, source):
     while heap:
         popped_distance, u = heapq.heappop(heap)
 
-        # Bỏ entry cũ nếu dist[u] đã được cải thiện.
+        # Skip stale entry if dist[u] was already improved.
         if popped_distance != dist[u]:
             continue
 
@@ -661,174 +661,174 @@ def dijkstra_lazy(graph, source):
     return dist
 ```
 
-Đây là **lazy duplicate/stale-entry strategy**, không phải Fibonacci heap. Nó đơn giản và thường hiệu quả trong thực tế, nhưng số entry trong heap có thể lên tới `O(E)` theo số lần relax; chi phí heap dựa trên kích thước heap thực tế, không chỉ số đỉnh `V`.
+This is a **lazy duplicate/stale-entry strategy**, not a Fibonacci heap. It is simple and often effective in practice, though heap size can reach `O(E)` across relaxations; heap operation cost scales with actual heap size, not just vertex count `V`.
 
-## 22. Fibonacci heap trong Dijkstra và Prim
+## 22. Fibonacci Heaps in Dijkstra and Prim
 
 ### Dijkstra
 
-Với đồ thị có trọng số cạnh không âm, Dijkstra cần:
+On graphs with non-negative edge weights, Dijkstra requires:
 
-- `extract-min` để chọn đỉnh chưa chốt có khoảng cách nhỏ nhất.
-- `decrease-key` khi tìm được đường ngắn hơn tới một đỉnh.
+- `extract-min` to select the unsettled vertex with the smallest distance.
+- `decrease-key` when discovering a shorter path to a vertex.
 
-Dùng Fibonacci heap:
+Using a Fibonacci heap:
 
-- Có tối đa `V` lần insert.
-- Có `V` lần extract-min.
-- Có tối đa `O(E)` lần decrease-key thành công.
+- At most `V` inserts.
+- `V` extract-mins.
+- At most `O(E)` successful decrease-keys.
 
-Tổng thời gian:
+Total time:
 
 \[
 O(V)+O(V\log V)+O(E)=
 \boxed{O(E+V\log V)}.
 \]
 
-Với binary heap, một cách triển khai decrease-key có handle thường cho cận `O((V+E)\log V)`; lazy duplicate implementation có thể phụ thuộc `E` entry trong heap và cho cận thường viết `O((V+E)\log E)`.
+With a binary heap, a handle-based decrease-key implementation yields `O((V+E)\log V)`; a lazy duplicate implementation can hold up to `E` entries in the heap, often written as `O((V+E)\log E)`.
 
 ### Prim
 
-Prim cũng duy trì khóa của mỗi đỉnh: trọng số cạnh nhỏ nhất nối đỉnh đó vào cây khung hiện tại. Khi tìm thấy cạnh tốt hơn, gọi decrease-key.
+Prim's algorithm also maintains a key per vertex: the minimum edge weight connecting that vertex to the current spanning tree. When a lighter edge is found, it calls `decrease-key`.
 
-Với Fibonacci heap, cận thời gian lý thuyết cho đồ thị liên thông dạng adjacency list là `O(E+V log V)`.
+With a Fibonacci heap, the theoretical bound for connected adjacency-list graphs is `O(E+V log V)`.
 
-**Cần nhớ:** các cận này giả định thao tác và cấu trúc được triển khai đúng; Dijkstra vẫn yêu cầu trọng số không âm. Fibonacci heap không thay đổi điều kiện đúng đắn của thuật toán đồ thị.
+**Remember:** these bounds assume operations and structures are implemented properly; Dijkstra still requires non-negative weights. A Fibonacci heap does not alter graph algorithm correctness preconditions.
 
-## 23. Fibonacci heap so với binary heap và pairing heap
+## 23. Fibonacci Heap vs. Binary Heap and Pairing Heap
 
-| Tiêu chí | Binary heap | Fibonacci heap | Pairing heap |
+| Criterion | Binary heap | Fibonacci heap | Pairing heap |
 |---|---|---|---|
-| Cấu trúc | Mảng complete tree | Danh sách các cây pointer-based | Cây pointer-based |
+| Structure | Array-backed complete tree | Collection of pointer-based trees | Pointer-based tree |
 | `find-min` | `O(1)` | `O(1)` | `O(1)` |
-| `insert` | `O(log n)` worst-case | `O(1)` amortized | `O(1)` amortized trong phân tích phổ biến |
-| `meld` | Thường không rẻ | `O(1)` amortized | `O(1)` amortized |
-| `decrease-key` | `O(log n)` | `O(1)` amortized | Thực tế thường nhanh; cận lý thuyết phụ thuộc biến thể |
-| `extract-min` | `O(log n)` | `O(log n)` amortized | Cận amortized phụ thuộc biến thể |
-| Bộ nhớ và pointer | Gọn, liên tục | Nhiều pointer/metadata | Pointer-based, ít quy tắc hơn Fibonacci |
-| Độ phức tạp cài đặt | Thấp | Cao | Trung bình |
+| `insert` | `O(log n)` worst-case | `O(1)` amortized | `O(1)` amortized in common analyses |
+| `meld` | Usually not cheap | `O(1)` amortized | `O(1)` amortized |
+| `decrease-key` | `O(log n)` | `O(1)` amortized | Often fast in practice; theoretical bound varies by variant |
+| `extract-min` | `O(log n)` | `O(log n)` amortized | Amortized bound varies by variant |
+| Memory and pointers | Compact, contiguous | Many pointers/metadata | Pointer-based, fewer rules than Fibonacci |
+| Implementation complexity | Low | High | Medium |
 
-Fibonacci heap nổi bật về cận lý thuyết, nhưng trong nhiều ứng dụng thực tế binary heap hoặc pairing heap có thể nhanh hơn nhờ locality bộ nhớ tốt hơn, ít pointer và code đơn giản hơn.
+Fibonacci heaps stand out in asymptotic bounds, yet in many real applications binary heaps or pairing heaps run faster thanks to better memory locality, fewer pointers, and simpler code.
 
-## 24. Khi nào Fibonacci heap đáng dùng?
+## 24. When Is a Fibonacci Heap Worth Using?
 
-Cân nhắc Fibonacci heap khi:
+Consider a Fibonacci heap when:
 
-- Workload có rất nhiều `decrease-key` so với `extract-min`.
-- Cần meld hai heap thường xuyên.
-- Bài toán cần cận lý thuyết tốt, chẳng hạn phân tích Dijkstra/Prim.
-- Có thể quản lý handle và vòng đời node rõ ràng.
-- Chi phí pointer và độ phức tạp triển khai chấp nhận được.
+- The workload has vastly more `decrease-key` calls than `extract-min`.
+- Frequent heap melding is required.
+- Tight theoretical bounds matter, such as asymptotic Dijkstra/Prim analysis.
+- Handles and node lifecycles can be managed cleanly.
+- Pointer overhead and implementation complexity are acceptable.
 
-Ưu tiên binary heap hoặc một implementation đơn giản hơn khi:
+Prefer a binary heap or simpler implementation when:
 
-- `decrease-key` hiếm hoặc có thể dùng lazy duplicate.
-- Không cần meld.
-- Muốn dữ liệu lưu liên tục trong mảng để tận dụng cache.
-- Đội ngũ cần code dễ kiểm thử và bảo trì.
-- Benchmark cho thấy cấu trúc đơn giản nhanh hơn trên workload thực.
+- `decrease-key` is rare or lazy duplicates suffice.
+- Melding is unnecessary.
+- Contiguous array storage for cache locality is desirable.
+- The team needs code that is easy to test and maintain.
+- Benchmarks show a simpler structure outperforms on the real workload.
 
-Không nên chọn chỉ dựa vào một dòng `O(1)` hay `O(log n)`. Hãy tính **tỷ lệ thao tác**, kích thước dữ liệu, bộ nhớ, hằng số thực thi và chi phí vận hành.
+Never pick based solely on one `O(1)` or `O(log n)` cell. Account for **operation ratios**, data sizes, memory, constant factors, and operational complexity.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Consolidate sau mọi insert | Mất lợi thế insert `O(1)` khấu hao | Trì hoãn consolidate tới extract-min |
-| Quên cập nhật `min` khi insert/decrease-key | `find-min` trả sai root | So sánh và cập nhật min ở mọi thao tác có thể tạo min mới |
-| Đưa con của min lên root nhưng giữ parent cũ | Quan hệ cha–con sai | Đặt `parent=None`, `mark=false` |
-| Link hai root khác degree | Consolidation không theo invariant | Chỉ link khi degree bằng nhau |
-| Giữ node có key lớn làm cha | Vi phạm heap order | Root có key nhỏ hơn phải làm cha |
-| Quên cập nhật degree khi cut/link | Bảng consolidate dùng bậc sai | Cập nhật degree đúng số con trực tiếp |
-| Không xóa mark khi cut node | Thế năng và cascading cut sai | Node được đưa lên root phải `mark=false` |
-| Cắt node ở lần mất con đầu tiên | Mất lợi thế khấu hao của mark | Đánh dấu lần đầu, cắt từ lần mất con tiếp theo |
-| Không cascading cut khi node đã mark mất con | Node có thể mất quá nhiều con, phá degree bound | Gọi cascading cut lên parent |
-| Nghĩ decrease-key luôn chạy O(1) worst-case | Bỏ qua chuỗi cut dài | Phân biệt worst-case và amortized |
-| Quên handle | Không xác định được node để decrease-key | Lưu handle tới node hoặc chấp nhận tìm `O(n)` |
-| Dùng comparator không nhất quán | Heap order không xác định | Comparator phải tạo thứ tự hợp lệ |
-| Nhầm lazy consolidation với lazy invalidation | Phân tích sai bộ nhớ và chi phí | Xác định công việc nào đang bị trì hoãn |
-| Chỉ nhìn cận khấu hao để chọn cấu trúc | Có thể bỏ qua hằng số và locality | Benchmark trên workload thực tế |
+| Consolidating after every insert | Loses `O(1)` amortized insert benefit | Defer consolidation until `extract-min` |
+| Forgetting to update `min` on insert/decrease-key | `find-min` returns the wrong root | Compare and update `min` on every operation that can introduce a new minimum |
+| Promoting min's children to roots while keeping old parent | Broken parent–child links | Set `parent=None`, `mark=false` |
+| Linking two roots of different degrees | Consolidation breaks degree invariant | Link only when degrees match |
+| Keeping the larger-key root as parent | Violates heap order | Smaller-key root must become parent |
+| Forgetting to update degree on cut/link | Degree table uses stale degrees | Keep `degree` synced with direct child count |
+| Not clearing `mark` when cutting a node | Potential and cascading cuts break | Nodes moved to root list must have `mark=false` |
+| Cutting a node on its first lost child | Loses amortized benefit of marks | Mark on first loss, cut starting on subsequent loss |
+| Skipping cascading cut when a marked node loses a child | Node can lose too many children, breaking degree bound | Recurse cascading cut up to parent |
+| Thinking `decrease-key` is always `O(1)` worst-case | Ignores long cascading cut chains | Distinguish worst-case from amortized |
+| Losing node handles | Cannot locate node for `decrease-key` | Return/track node handles or accept `O(n)` search |
+| Using an inconsistent comparator | Heap order becomes ill-defined | Comparator must define a valid ordering |
+| Confusing lazy consolidation with lazy invalidation | Misjudges memory and cost | Identify which work is being deferred |
+| Choosing a structure solely by amortized bounds | Ignores constant factors and locality | Benchmark on real workloads |
 
-## 26. Bài tập vận dụng
+## 26. Practice Exercises
 
-**Bài 1 — Cấu trúc.** Fibonacci heap có bắt buộc chỉ chứa một cây không?
+**Exercise 1 — Structure.** Must a Fibonacci heap always contain just one tree?
 
-**Gợi ý:** Không. Nó là một tập các cây có thứ tự heap, nối bằng root list.
+**Hint:** No. It is a collection of heap-ordered trees connected via a root list.
 
-**Bài 2 — Insert.** Vì sao insert không cần consolidation ngay?
+**Exercise 2 — Insert.** Why does insert not require immediate consolidation?
 
-**Gợi ý:** Node mới có thể trở thành một root đơn; heap order vẫn đúng và `min` có thể cập nhật trong `O(1)`.
+**Hint:** The new node can become a singleton root; heap order stays valid and `min` updates in `O(1)`.
 
-**Bài 3 — Extract-min.** Vì sao thao tác này phải gom các root cùng degree?
+**Exercise 3 — Extract-min.** Why must this operation merge roots of matching degree?
 
-**Gợi ý:** Link các root cùng bậc để giới hạn số root và chuẩn bị cho cận logarithmic của degree.
+**Hint:** Linking equal-degree roots bounds the number of roots and supports the logarithmic degree bound.
 
-**Bài 4 — Mark.** Một node không phải root mất con đầu tiên thì điều gì xảy ra?
+**Exercise 4 — Mark.** A non-root node loses its first child. What happens?
 
-**Gợi ý:** Đặt `mark=true`; chưa cắt node khỏi parent.
+**Hint:** Set `mark=true`; do not cut the node from its parent yet.
 
-**Bài 5 — Cascading cut.** Một node đã marked lại mất thêm một con. Thuật toán làm gì?
+**Exercise 5 — Cascading cut.** An already marked node loses another child. What does the algorithm do?
 
-**Gợi ý:** Cắt node khỏi cha, đưa lên root list, bỏ mark và tiếp tục xét cha của nó.
+**Hint:** Cut the node from its parent, move it to the root list, clear its mark, and continue checking its parent.
 
-**Bài 6 — Potential.** Với heap có 5 root và 3 marked non-root node, thế năng là bao nhiêu?
+**Exercise 6 — Potential.** Given a heap with 5 roots and 3 marked non-root nodes, what is the potential?
 
-**Gợi ý:** `Φ=5+2·3=11`.
+**Hint:** `Φ=5+2·3=11`.
 
-**Bài 7 — Insert khấu hao.** Một insert tạo thêm một root và không thay đổi mark. ΔΦ bằng bao nhiêu?
+**Exercise 7 — Amortized insert.** An insert adds one root and changes no marks. What is ΔΦ?
 
-**Gợi ý:** `+1`; chi phí thực tế hằng số nên chi phí khấu hao `O(1)`.
+**Hint:** `+1`; actual cost is constant so amortized cost is `O(1)`.
 
-**Bài 8 — Decrease-key.** Vì sao nhiều cut vẫn có thể cho chi phí khấu hao `O(1)`?
+**Exercise 8 — Decrease-key.** Why can multiple cuts still result in `O(1)` amortized cost?
 
-**Gợi ý:** Mỗi cut tăng root count nhưng cũng gỡ mark ở các node cascade; phần giảm thế năng bù chi phí thực tế tỷ lệ với số cut.
+**Hint:** Each cut increments root count yet unmarks cascading nodes; the potential drop offsets actual work proportional to the number of cuts.
 
-**Bài 9 — Degree bound.** Vai trò của quy tắc “node chỉ mất tối đa một con trước khi bị cắt” là gì?
+**Exercise 9 — Degree bound.** What role does the rule "a node loses at most one child before being cut" play?
 
-**Gợi ý:** Nó đặt cận dưới cho degree của các con theo thứ tự được link, từ đó subtree size tăng ít nhất theo Fibonacci.
+**Hint:** It establishes a lower bound on children's degrees in linking order, ensuring subtree sizes grow at least like Fibonacci numbers.
 
-**Bài 10 — Delete.** Vì sao delete bằng decrease-key rồi extract-min có chi phí khấu hao `O(log n)`?
+**Exercise 10 — Delete.** Why does deleting via `decrease-key` then `extract-min` cost `O(log n)` amortized?
 
-**Gợi ý:** `decrease-key O(1)` amortized cộng `extract-min O(log n)` amortized.
+**Hint:** `O(1)` amortized `decrease-key` plus `O(log n)` amortized `extract-min`.
 
-**Bài 11 — Lazy invalidation.** Dijkstra dùng `heapq` push nhiều entry cho cùng đỉnh và bỏ qua entry cũ khi pop. Đây có phải Fibonacci heap không?
+**Exercise 11 — Lazy invalidation.** Dijkstra using `heapq` pushes multiple entries for the same vertex and skips stale entries on pop. Is that a Fibonacci heap?
 
-**Gợi ý:** Không. Đó là lazy duplicate/stale-entry strategy trên binary heap.
+**Hint:** No. That is a lazy duplicate/stale-entry strategy on a binary heap.
 
-**Bài 12 — Chọn cấu trúc.** Một ứng dụng có rất nhiều decrease-key và meld, cần phân tích worst sequence tốt. Vì sao Fibonacci heap đáng cân nhắc? Khi nào binary heap vẫn hợp hơn?
+**Exercise 12 — Choosing a structure.** An application has heavy `decrease-key` and `meld` and needs strong worst-sequence bounds. Why consider a Fibonacci heap? When does a binary heap remain preferable?
 
-**Gợi ý:** Fibonacci heap có decrease-key và meld `O(1)` amortized; binary heap đơn giản, gọn và có locality tốt nếu các thao tác này không chiếm ưu thế.
+**Hint:** Fibonacci heap offers `O(1)` amortized `decrease-key` and `meld`; a binary heap is simpler, tighter, and has better locality when those operations do not dominate.
 
-## 27. Checklist khi phân tích hoặc chọn Fibonacci heap
+## 27. Checklist When Analyzing or Selecting a Fibonacci Heap
 
-Trước khi triển khai hoặc sử dụng, hãy kiểm tra:
+Before implementing or adopting one, check:
 
-1. **Comparator:** min-heap hay max-heap, thứ tự có nhất quán?
-2. **Root list:** mọi root đều nằm trong danh sách vòng liên kết đôi?
-3. **Minimum pointer:** `min` luôn trỏ tới root nhỏ nhất?
-4. **Heap order:** parent không lớn hơn child?
-5. **Degree:** số con trực tiếp khớp trường `degree`?
-6. **Mark:** lần mất con đầu tiên đánh dấu, lần mất tiếp theo kích hoạt cascading cut?
-7. **Cut:** node bị cắt được tháo khỏi child list, cập nhật degree và thành root?
-8. **Extract-min:** các con được đưa lên root list và bỏ mark?
-9. **Consolidation:** chỉ link các root cùng degree, root nhỏ hơn làm cha?
-10. **Meld:** hai heap có comparator tương thích và ownership node không bị chia sẻ?
-11. **Handle:** decrease-key/delete xác định đúng node?
-12. **Potential:** đang dùng `Φ=t+2m` và phân biệt chi phí thực tế/khấu hao?
-13. **Degree bound:** dùng tính chất Fibonacci để chứng minh `D(n)=O(log n)`?
-14. **Workload:** có đủ nhiều decrease-key/meld để lợi ích lý thuyết đáng giá?
-15. **Lazy strategy:** đang trì hoãn consolidation hay đang giữ entry stale?
+1. **Comparator:** min-heap or max-heap, and is ordering consistent?
+2. **Root list:** are all roots in a circular doubly linked list?
+3. **Minimum pointer:** does `min` always point to the smallest root?
+4. **Heap order:** is every parent key no greater than its children's keys?
+5. **Degree:** does direct child count match the `degree` field?
+6. **Mark:** does losing the first child mark the node, and does a subsequent loss trigger cascading cut?
+7. **Cut:** is a cut node detached from its child list, parent's degree updated, and node promoted to root?
+8. **Extract-min:** are children moved to the root list with marks cleared?
+9. **Consolidation:** are only equal-degree roots linked, with the smaller root as parent?
+10. **Meld:** do both heaps have compatible comparators with no shared node ownership?
+11. **Handles:** do `decrease-key`/`delete` target the exact intended node?
+12. **Potential:** are we using `Φ=t+2m` and distinguishing actual vs. amortized cost?
+13. **Degree bound:** are Fibonacci properties used to prove `D(n)=O(log n)`?
+14. **Workload:** are there enough `decrease-key`/`meld` calls for theoretical gains to matter?
+15. **Lazy strategy:** are we deferring consolidation or holding stale entries?
 
-## 28. Tổng kết
+## 28. Summary
 
-**Fibonacci heap là một tập các cây có thứ tự heap, dùng root list, con trỏ minimum, degree và mark để trì hoãn việc tái cấu trúc.** Insert và meld chỉ cần nối danh sách root; extract-min mới thực hiện consolidation. Khi decrease-key phá heap order, node được cut; nếu cha đã mark, cascading cut tiếp tục đưa các node lên root list.
+**A Fibonacci heap is a collection of heap-ordered trees using a root list, minimum pointer, degrees, and marks to defer restructuring.** `insert` and `meld` simply splice root lists; `extract-min` performs consolidation. When `decrease-key` breaks heap order, the node is cut; if its parent is already marked, cascading cuts promote nodes up to the root list.
 
-Bảo đảm khấu hao được giải thích bằng thế năng:
+The amortized guarantees are explained by the potential function:
 
 \[
 \Phi(H)=t(H)+2m(H),
 \]
 
-với `t` là số root và `m` là số node marked không phải root. Insert, meld và decrease-key có chi phí `O(1)` khấu hao; extract-min và delete có chi phí `O(log n)` khấu hao. Bậc tối đa là `O(log n)` vì cây con của node degree `k` có ít nhất cỡ số Fibonacci `F(k+2)` node.
+where `t` is the root count and `m` is the number of marked non-root nodes. `insert`, `meld`, and `decrease-key` cost `O(1)` amortized; `extract-min` and `delete` cost `O(log n)` amortized. Maximum degree is `O(log n)` because a degree-`k` node's subtree has size at least on the order of the Fibonacci number `F(k+2)`.
 
-**Khấu hao là bảo đảm cho tổng chi phí của chuỗi thao tác, không phải lời hứa mọi lần gọi đều có worst-case nhỏ.** Fibonacci heap có lợi thế khi decrease-key và meld xuất hiện thường xuyên, nhưng pointer overhead và độ phức tạp triển khai khiến binary heap hoặc lazy invalidation vẫn là lựa chọn thực tế tốt trong nhiều ứng dụng. Hãy chọn theo workload, hợp đồng và chi phí đo được.
+**Amortized bounds guarantee the total cost of an operation sequence, not a small worst-case bound for every individual call.** Fibonacci heaps excel when `decrease-key` and `meld` occur heavily, yet pointer overhead and implementation complexity mean binary heaps or lazy invalidation remain practical defaults in many applications. Choose based on workload, contract, and measured cost.

@@ -1,268 +1,268 @@
-# Ngăn ngừa lỗi, thông báo lỗi và hỗ trợ phục hồi
+# Error Prevention, Error Messages, and Recovery Support
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi thao tác của người dùng, lỗi do hiểu sai cách hệ thống hoạt động và lỗi kỹ thuật phát sinh trong hệ thống.
-2. Thiết kế giao diện để **ngăn ngừa lỗi** bằng ràng buộc hợp lý, dấu hiệu nhận biết, phản hồi kịp thời và giá trị mặc định an toàn.
-3. Viết **thông báo lỗi** rõ điều gì xảy ra, ảnh hưởng đến đâu và người dùng có thể làm gì tiếp theo.
-4. Chọn cách **phục hồi** phù hợp như sửa tại chỗ, hoàn tác, thử lại, lưu bản nháp, khôi phục phiên hoặc liên hệ hỗ trợ.
-5. Liên hệ thiết kế tương tác với các khái niệm khoa học máy tính: kiểm tra dữ liệu, máy trạng thái, giao dịch, tính lặp lại an toàn và xử lý lỗi mạng.
-6. Kiểm thử và đo lường khả năng ngăn lỗi, phát hiện lỗi và hoàn thành tác vụ sau lỗi, kể cả với người dùng sử dụng bàn phím hoặc công nghệ hỗ trợ.
+1. Distinguish user action slips, mistakes caused by misunderstanding how the system works, and technical errors arising inside the system.
+2. Design interfaces to **prevent errors** using sensible constraints, clear signifiers, timely feedback, and safe defaults.
+3. Write **error messages** that clarify what happened, what is affected, and what users can do next.
+4. Select appropriate **recovery** mechanisms such as inline correction, undo, retry, draft saving, session restoration, or contacting support.
+5. Connect interaction design to computer science concepts: input validation, state machines, transactions, idempotency, and network error handling.
+6. Test and measure error prevention, error detection, and post-error task completion, including for users relying on keyboards or assistive technologies.
 
-Bài thuộc chương **Tương tác người và máy** của học phần **Nền tảng khoa học máy tính (COMPUTER_SCIENCE_FUNDAMENTALS)**. Mục tiêu là kết nối tư duy thuật toán, logic, biểu diễn thông tin, chương trình, mạng và cơ sở dữ liệu với trải nghiệm của người thật khi sử dụng phần mềm.
+This lesson belongs to the **Human-Computer Interaction** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its goal is to connect algorithmic thinking, logic, information representation, programs, networks, and databases with the lived experience of real people using software.
 
-## 1. Lỗi trong tương tác người và máy là gì?
+## 1. What Is an Error in Human-Computer Interaction?
 
-Một người đặt vé tàu chọn nhầm ngày, một người điền biểu mẫu thiếu mã bưu chính, hoặc người dùng bấm “Thanh toán” rồi mất kết nối mạng. Các tình huống đều cản trở mục tiêu, nhưng nguyên nhân và cách xử lý khác nhau.
+Someone booking a train ticket picks the wrong date, someone filling a form omits a postal code, or a user clicks "Pay" and loses network connectivity. Each situation blocks the user's goal, yet the causes and remedies differ.
 
-Trong tương tác người và máy (Human–Computer Interaction, **HCI**), “lỗi” không chỉ là chương trình bị crash. Lỗi có thể xảy ra khi:
+In Human–Computer Interaction (**HCI**), an "error" is not only a program crash. Errors occur when:
 
-- Người dùng chọn hoặc nhập một hành động không khớp với mục tiêu của họ.
-- Giao diện khiến người dùng hiểu sai ý nghĩa nút, trạng thái hay quy trình.
-- Phần mềm từ chối dữ liệu hợp lệ vì kiểm tra không phù hợp.
-- Một thao tác hợp lệ không hoàn tất vì mất mạng, hết phiên, xung đột dữ liệu hoặc dịch vụ gặp sự cố.
-- Hệ thống hoàn tất hành động nhưng không báo rõ kết quả, khiến người dùng không biết có nên làm lại.
+- A user selects or enters an action that does not match their goal.
+- The interface causes users to misinterpret a button's meaning, state, or workflow.
+- The software rejects valid data due to overly rigid validation.
+- A valid operation fails to complete due to network drops, expired sessions, data conflicts, or service outages.
+- The system completes the action without clearly reporting the result, leaving users unsure whether to redo it.
 
-**Trách nhiệm thiết kế:** hỗ trợ người dùng đạt mục tiêu trong điều kiện thực tế, kể cả khi họ thiếu kinh nghiệm, bị phân tâm, nhập sai hoặc gặp sự cố. Một giao diện tốt giảm khả năng lỗi xảy ra và giúp phục hồi khi lỗi vẫn xuất hiện.
+**Design responsibility:** help users reach their goal under real-world conditions, even when they lack experience, are distracted, mistype, or encounter failures. A good interface lowers the likelihood of errors and supports recovery when errors still happen.
 
-### 1.1. Slips, mistakes và lỗi hệ thống
+### 1.1. Slips, Mistakes, and System Errors
 
-Có thể dùng ba nhóm để phân tích nguyên nhân:
+Three categories help analyze root causes:
 
-| Nhóm | Đặc điểm | Ví dụ | Hướng xử lý chính |
+| Category | Characteristics | Examples | Primary Remedies |
 |---|---|---|---|
-| **Slips** — sai thao tác | Người dùng biết mục tiêu đúng nhưng thực hiện sai động tác | Bấm “Xóa” thay vì “Lưu”, gõ nhầm một chữ số | Tăng khả năng phân biệt, giới hạn thao tác nguy hiểm, hoàn tác, xác nhận khi cần. |
-| **Mistakes** — sai trong cách hiểu hoặc quyết định | Người dùng xây dựng kế hoạch sai vì không hiểu hệ thống hoặc thông tin | Tưởng “Lưu nháp” đã gửi hồ sơ; hiểu nhầm múi giờ | Làm rõ mô hình hoạt động, nhãn, ngữ cảnh, xem trước kết quả và hướng dẫn đúng thời điểm. |
-| **Lỗi kỹ thuật/hệ thống** | Hệ thống không thực hiện được thao tác như dự kiến | Timeout, lỗi lưu dữ liệu, xung đột phiên bản | Thông báo trạng thái chính xác, bảo toàn dữ liệu, thử lại an toàn và đường phục hồi. |
+| **Slips** — execution errors | User has the right goal but executes the wrong action | Clicking "Delete" instead of "Save", mistyping a digit | Improve visual distinction, constrain risky actions, offer undo, confirm when needed. |
+| **Mistakes** — conceptual or decision errors | User builds a flawed plan due to misunderstanding the system or info | Thinking "Save draft" submitted the application; misreading time zones | Clarify mental models, labels, context, preview outcomes, and give timely guidance. |
+| **Technical/system errors** | System fails to carry out the operation as expected | Timeout, storage write failure, version conflict | Report accurate state, preserve data, support safe retry and recovery paths. |
 
-Một sự cố có thể có nhiều nguyên nhân. Nếu nút “Gửi” nằm sát nút “Hủy”, người dùng bấm nhầm là slip nhưng bố cục giao diện cũng đã góp phần gây lỗi. Không nên mặc định quy mọi sự cố cho “người dùng bất cẩn”.
+One incident can have multiple causes. If a "Submit" button sits right next to "Cancel", a user clicking the wrong one is a slip, yet the layout also contributed to the error. Do not automatically blame incidents on "careless users".
 
-### 1.2. Phân biệt lỗi, phát hiện lỗi và hậu quả
+### 1.2. Distinguishing Errors, Error Detection, and Consequences
 
-- **Lỗi đầu vào:** một trường không đáp ứng quy tắc, ví dụ email thiếu ký tự cần thiết.
-- **Lỗi thao tác:** hành động không khớp mục tiêu, ví dụ chọn nhầm tài khoản nhận.
-- **Lỗi thực thi:** yêu cầu đã hợp lệ nhưng máy chủ xử lý thất bại.
-- **Hậu quả:** mất dữ liệu, mất thời gian, phải làm lại, thanh toán trùng, hoặc đưa ra quyết định sai.
+- **Input error:** a field fails a rule, such as an email missing a required symbol.
+- **Action error:** an action mismatches the goal, such as picking the wrong recipient account.
+- **Execution error:** a valid request fails during server processing.
+- **Consequences:** lost data, wasted time, rework, duplicate payments, or wrong decisions.
 
-Cùng một lỗi đầu vào có thể chỉ mất vài giây nếu hệ thống chỉ rõ cách sửa, nhưng cũng có thể khiến người dùng bỏ dở quy trình nếu biểu mẫu xóa sạch dữ liệu đã nhập. Vì vậy đánh giá thiết kế cần xét cả **mức nghiêm trọng và khả năng phục hồi**, không chỉ đếm số thông báo lỗi.
+The same input error might cost only a few seconds if the system pinpoints how to fix it, or cause a user to abandon the flow if the form wipes out all entered fields. Evaluating a design must therefore account for **severity and recoverability**, not merely count error messages.
 
-## 2. Chu trình tương tác: hành động, phản hồi và điều chỉnh
+## 2. Interaction Cycle: Action, Feedback, and Adjustment
 
-Người dùng thường đi qua một vòng lặp: hình thành mục tiêu, chọn hành động, thao tác, nhìn phản hồi, so sánh kết quả với mục tiêu rồi quyết định bước tiếp theo.
+Users typically move through a loop: forming a goal, choosing an action, executing it, observing feedback, comparing the result against the goal, and deciding what to do next.
 
 ~~~mermaid
 flowchart LR
-    A[Mục tiêu của người dùng] --> B[Chọn hành động]
-    B --> C[Thực hiện thao tác]
-    C --> D[Hệ thống xử lý]
-    D --> E[Phản hồi hiển thị]
-    E --> F[Người dùng đánh giá kết quả]
-    F -->|Cần điều chỉnh| B
-    F -->|Đạt mục tiêu| G[Hoàn thành]
+    A[User goal] --> B[Choose action]
+    B --> C[Execute action]
+    C --> D[System processes]
+    D --> E[Feedback displayed]
+    E --> F[User evaluates outcome]
+    F -->|Needs adjustment| B
+    F -->|Goal achieved| G[Done]
 ~~~
 
-Rủi ro xuất hiện ở nhiều chỗ:
+Risks appear at multiple points:
 
-- **Trước thao tác:** nhãn không rõ, điều khiển quá giống nhau, quy tắc bị giấu.
-- **Trong thao tác:** trường nhập dễ nhầm, nút bị bấm nhiều lần, không hỗ trợ kiểm tra.
-- **Sau thao tác:** không có trạng thái đang xử lý, báo lỗi chung chung, xóa dữ liệu, hoặc không biết hệ thống đã nhận yêu cầu chưa.
+- **Before action:** unclear labels, overly similar controls, hidden rules.
+- **During action:** error-prone inputs, buttons clicked repeatedly, lack of validation assistance.
+- **After action:** missing processing indicator, vague error notices, wiped data, or uncertainty over whether the request was received.
 
-Ba lớp thiết kế tương ứng là:
+Three corresponding layers of design are:
 
-1. **Ngăn ngừa:** làm cho lựa chọn hợp lệ trở nên dễ nhận biết và thao tác sai khó xảy ra.
-2. **Phát hiện và giải thích:** cho người dùng biết vấn đề cụ thể, đúng thời điểm và bằng ngôn ngữ có thể hiểu.
-3. **Hỗ trợ phục hồi:** giữ lại công việc, cung cấp bước tiếp theo và tạo đường quay lại trạng thái phù hợp.
+1. **Prevention:** make valid options easy to recognize and wrong actions hard to trigger.
+2. **Detection and explanation:** inform users of the specific problem at the right moment in understandable language.
+3. **Recovery support:** preserve work, offer next steps, and provide a path back to a valid state.
 
-Cả ba phải được xét ngay từ thiết kế luồng tác vụ, không chỉ thêm thông báo lỗi sau khi phần mềm đã viết xong.
+All three must be considered from initial task-flow design, not added as error messages after coding is finished.
 
-## 3. Ngăn ngừa lỗi trước khi người dùng bấm nút
+## 3. Preventing Errors Before the User Clicks
 
-### 3.1. Hiển thị rõ ý nghĩa và kết quả của hành động
+### 3.1. Clearly Show the Meaning and Result of Actions
 
-Nhãn như “OK”, “Xác nhận”, “Tiếp tục” đôi khi thiếu ngữ cảnh. Với hành động quan trọng, mô tả rõ kết quả:
+Labels such as "OK", "Confirm", or "Continue" often lack context. For important actions, describe the outcome clearly:
 
-| Ít rõ ràng | Rõ hơn trong ngữ cảnh |
+| Less Clear | Clearer in Context |
 |---|---|
-| “OK” ở hộp thoại xóa tệp | “Xóa 3 tệp” |
-| “Xác nhận” ở trang đặt hàng | “Đặt hàng và thanh toán” |
-| “Gửi” ở biểu mẫu | “Gửi hồ sơ đăng ký” |
-| “Hủy” nằm cạnh nút lưu | “Bỏ thay đổi chưa lưu” |
+| "OK" in a file deletion dialog | "Delete 3 files" |
+| "Confirm" on a checkout page | "Place order and pay" |
+| "Submit" on a form | "Submit application" |
+| "Cancel" next to a save button | "Discard unsaved changes" |
 
-Nhãn phải phản ánh **hành vi thực tế**. Nếu hệ thống chỉ tạo đơn chờ thanh toán, không được ghi “Đã thanh toán”.
+Labels must reflect **actual behavior**. If the system only creates an order awaiting payment, do not label it "Paid".
 
-Một **signifier** (dấu hiệu cho biết cách tương tác) như nút rõ trạng thái, con trỏ phù hợp, nhãn trường hoặc biểu tượng kèm chữ giúp người dùng nhận ra điều khiển. Khả năng thao tác (*affordance*) phải phù hợp với điều mà giao diện gợi ra.
+A **signifier** (a cue indicating how to interact)—such as clear button styling, appropriate cursors, field labels, or icons with text—helps users spot controls. Actual *affordance* must match what the UI suggests.
 
-### 3.2. Ràng buộc hợp lý thay vì bắt người dùng tự đoán
+### 3.2. Sensible Constraints Instead of Guessing
 
-**Constraint** giới hạn lựa chọn để giảm thao tác không hợp lệ:
+**Constraints** narrow choices to reduce invalid actions:
 
-- Chỉ cho chọn ngày trong khoảng hợp lệ nếu lịch thực sự đã biết khoảng đó.
-- Chỉ hiển thị phương thức vận chuyển được hỗ trợ cho địa chỉ đã chọn.
-- Với số lượng hàng, dùng điều khiển nhập số có mô tả min/max phù hợp; vẫn kiểm tra phía máy chủ.
-- Khi người dùng chọn “Nhận tại cửa hàng”, hiển thị trường chọn cửa hàng thay vì buộc nhập địa chỉ nhận hàng không cần thiết.
+- Allow selecting dates only within valid ranges if the schedule truly knows those bounds.
+- Show only shipping methods supported for the selected address.
+- For item quantities, use numeric controls with appropriate min/max guidance, while still validating on the server.
+- When the user picks "In-store pickup", show store selection instead of forcing unnecessary shipping address fields.
 
-Tuy nhiên, ràng buộc cứng có thể gây lỗi mới. Nếu lịch không cho chọn ngày vì dữ liệu tải chưa xong, người dùng có thể tưởng hết chỗ. Cần phân biệt **đang tải**, **không có lựa chọn** và **không hợp lệ**.
+However, rigid constraints can introduce new errors. If a calendar blocks dates because availability has not finished loading, users may think no slots remain. Distinguish **loading**, **no options available**, and **invalid**.
 
-**Không sử dụng disabled làm lời giải thích duy nhất.** Nút bị vô hiệu hóa mà không chỉ rõ điều kiện để bật lại tạo cảm giác “giao diện bị hỏng”. Khi hợp lý, trình bày ngay gần nút điều kiện còn thiếu.
+**Never use disabled state as the sole explanation.** A disabled button without clear indication of how to re-enable it feels like a "broken UI". When appropriate, display missing requirements right near the button.
 
-### 3.3. Giá trị mặc định an toàn
+### 3.3. Safe Defaults
 
-Mặc định nên giảm rủi ro khi người dùng giữ nguyên:
+Defaults should minimize risk if users leave them unchanged:
 
-- Tùy chọn không công khai dữ liệu cá nhân có thể là mặc định phù hợp với ngữ cảnh.
-- Với thao tác gửi thông báo hàng loạt, chọn “Xem trước” trước khi gửi thực tế.
-- Hệ thống chỉnh sửa tài liệu cần hiển thị rõ thay đổi đã lưu hay còn nháp.
+- Keeping personal data private can be an appropriate default depending on context.
+- For bulk notifications, default to "Preview" before actual sending.
+- Document editors should clearly distinguish saved changes from drafts.
 
-Tránh điền sẵn những lựa chọn mang ý nghĩa pháp lý, tài chính hoặc đồng ý sử dụng dữ liệu mà người dùng chưa chủ động quyết định. “An toàn” cần xét cả quyền lựa chọn và tác động thực tế, không chỉ giảm số lần nhấp.
+Avoid pre-checking options with legal, financial, or data-consent implications without explicit user choice. "Safe" covers both user autonomy and real-world impact, not merely reducing clicks.
 
-### 3.4. Ngăn lỗi dựa vào nhận biết thay vì trí nhớ
+### 3.4. Prevent Errors Using Recognition Rather Than Recall
 
-Người dùng dễ mắc lỗi khi phải nhớ mã, tên trường hoặc quy tắc nằm ở một màn hình khác. Hãy giúp họ **nhận biết** ngay tại điểm cần quyết định:
+Users make mistakes when forced to recall codes, field names, or rules from another screen. Help them **recognize** information right at the decision point:
 
-- Hiển thị định dạng mong muốn ngay dưới trường nhập.
-- Đưa ví dụ giá trị hợp lệ, nhưng phân biệt ví dụ với dữ liệu thật.
-- Duy trì nhãn trường kể cả khi đã có nội dung; không dùng placeholder làm nhãn duy nhất.
-- Hiển thị đơn vị (kg, MB, VND) thay vì để người dùng đoán.
-- Nếu hệ thống hiển thị thời gian, nêu rõ múi giờ.
-- Xem lại chi tiết đơn hàng, địa chỉ nhận và tổng phí trước hành động khó hoàn tác.
+- Display expected format directly beneath the input field.
+- Provide valid example values, clearly distinguishing examples from real user input.
+- Keep field labels visible even after text is entered; never rely on placeholders as the sole label.
+- Display units (kg, MB, VND) instead of making users guess.
+- When displaying times, state the time zone clearly.
+- Let users review order items, delivery address, and total fees before hard-to-reverse actions.
 
-Kỹ thuật này liên hệ đến **biểu diễn thông tin**: cùng một giá trị có thể được hiểu khác nhau nếu thiếu đơn vị, kiểu dữ liệu hoặc ngữ cảnh.
+This technique ties into **information representation**: the same value can be interpreted differently without units, data types, or context.
 
-### 3.5. Phản hồi tức thời và trạng thái hệ thống
+### 3.5. Immediate Feedback and System Status
 
-Khi người dùng thao tác, giao diện cần cho biết:
+When users act, the interface should communicate:
 
-- Hệ thống **đã nhận** hành động hay chưa.
-- Tác vụ **đang thực hiện** hay đã hoàn tất.
-- Kết quả **thành công**, **thất bại** hay **chưa thể xác định**.
-- Có thể tiếp tục, hủy hoặc thử lại không.
+- Whether the system **received** the action.
+- Whether the task is **in progress** or finished.
+- Whether the outcome **succeeded**, **failed**, or is **undetermined**.
+- Whether they can continue, cancel, or retry.
 
-Ví dụ: khi tải lên tệp, hiển thị tên tệp, kích thước, tiến trình nếu đo được, trạng thái “Đang tải lên”, “Đã lưu” hoặc “Không tải lên được”. Một spinner vô thời hạn thiếu ngữ cảnh chỉ khiến người dùng chờ hoặc bấm lại.
+For example, when uploading a file, display filename, size, measurable progress, and statuses like "Uploading", "Saved", or "Upload failed". An indefinite spinner without context only leaves users waiting or clicking again.
 
-Phản hồi phải đúng với trạng thái thật của hệ thống. Không hiện thông báo “Đã lưu” chỉ vì giao diện đã thêm dòng dữ liệu trên màn hình trong khi máy chủ chưa xác nhận.
+Feedback must match the real system state. Never display "Saved" merely because the UI appended a row locally before server confirmation.
 
-## 4. Kiểm tra dữ liệu đầu vào đúng thời điểm
+## 4. Validating Input at the Right Moment
 
-**Validation** là quá trình kiểm tra dữ liệu so với các điều kiện hợp lệ. Có thể kiểm tra khi nhập, khi rời trường, khi gửi biểu mẫu và trên máy chủ.
+**Validation** checks data against validity rules. It can occur while typing, on leaving a field, on form submission, and on the server.
 
-### 4.1. Kiểm tra ở đâu?
+### 4.1. Where Should Validation Run?
 
-| Thời điểm | Phù hợp cho | Rủi ro cần tránh |
+| Timing | Best Suited For | Risks to Avoid |
 |---|---|---|
-| **Trong lúc nhập** | Gợi ý định dạng, độ dài, mức hoàn thành mật khẩu | Báo lỗi khi người dùng chưa nhập xong; nhảy bố cục liên tục. |
-| **Khi rời trường (blur)** | Kiểm tra định dạng đã hoàn tất như ngày sinh, địa chỉ email | Cảnh báo quá sớm hoặc không cập nhật sau khi sửa. |
-| **Khi gửi** | Kiểm tra tổng thể, quan hệ giữa nhiều trường | Nếu chỉ báo lỗi lúc gửi, người dùng phải quay lại sửa nhiều chỗ. |
-| **Trên máy chủ** | Xác thực dữ liệu có thẩm quyền, quyền truy cập, tồn kho, tính duy nhất | Độ trễ và gián đoạn; cần trả lỗi có thể ánh xạ về giao diện. |
+| **While typing** | Format hints, character counts, password strength indicators | Flagging errors mid-typing; causing continuous layout shifts. |
+| **On leaving a field (blur)** | Complete format checks like birth date or email address | Warning too early or failing to clear after the user fixes it. |
+| **On submit** | Holistic checks and cross-field rules | Reporting errors only at submit forces users to hunt back through many fields. |
+| **On the server** | Authoritative data validation, permissions, inventory, uniqueness | Latency and interruption; must return errors mappable back to UI fields. |
 
-**Kiểm tra phía giao diện không phải cơ chế bảo mật.** Người dùng hoặc phần mềm khác có thể gửi yêu cầu trực tiếp đến API, bỏ qua trình duyệt. Máy chủ vẫn phải kiểm tra quy tắc nghiệp vụ và quyền truy cập.
+**Client-side validation is not a security boundary.** Users or external tools can send requests straight to the API, bypassing the browser. The server must always enforce business rules and access control.
 
-### 4.2. Đừng báo lỗi quá sớm
+### 4.2. Do Not Report Errors Too Early
 
-Giả sử người dùng đang gõ email `an@example.com`. Khi họ mới nhập `an@`, việc hiện thông báo đỏ “Email không hợp lệ!” có thể gây nhiễu. Một chính sách dễ chịu hơn:
+Suppose a user is typing `an@example.com`. As soon as they type `an@`, flashing a red "Invalid email!" message is distracting. A friendlier policy:
 
-- Hướng dẫn ngắn về định dạng ngay từ đầu, nếu cần.
-- Kiểm tra khi rời trường hoặc khi gửi lần đầu.
-- Sau khi trường đã được báo lỗi, cập nhật phản hồi khi người dùng sửa, theo nhịp phù hợp.
-- Tránh thay đổi dữ liệu người dùng một cách âm thầm nếu việc tự sửa có thể làm đổi ý nghĩa.
+- Give a brief format hint upfront when helpful.
+- Validate on blur or first submission attempt.
+- Once a field has been flagged with an error, update feedback as the user edits at an appropriate cadence.
+- Avoid silently rewriting user input if auto-correction might alter intended meaning.
 
-Điều này khác với kiểm tra ở cấp hệ thống: máy chủ vẫn thực hiện xác thực đầy đủ khi gửi.
+This differs from system-level enforcement: the server still runs full validation upon submission.
 
-### 4.3. Phân biệt quy tắc kiểm tra và nguyên nhân thất bại
+### 4.3. Distinguish Validation Rules From Failure Causes
 
-Ví dụ trường số lượng vé:
+Consider a ticket quantity field:
 
-- **Sai định dạng:** nhập “hai” khi trường yêu cầu số nguyên.
-- **Ngoài giới hạn:** nhập 0 khi quy tắc cho phép từ 1 đến 6.
-- **Không còn chỗ:** nhập 4 vé đúng định dạng nhưng hiện chỉ còn 2.
-- **Dịch vụ chưa phản hồi:** chưa xác định được số vé còn lại.
+- **Invalid format:** entering "two" when an integer is required.
+- **Out of range:** entering 0 when rules allow 1 to 6.
+- **Insufficient availability:** entering a valid 4 tickets when only 2 remain.
+- **Service unresponsive:** remaining ticket count could not be determined.
 
-Bốn tình huống cần bốn thông báo khác nhau và cách phục hồi khác nhau. Không nên gộp tất cả thành “Giá trị không hợp lệ”.
+Four situations require four distinct messages and recovery paths. Do not collapse all of them into "Invalid value".
 
-## 5. Thông báo lỗi có ích cần chứa gì?
+## 5. What Should a Helpful Error Message Contain?
 
-Một thông báo tốt giúp người dùng trả lời được ba câu hỏi:
+A good message helps users answer three questions:
 
-1. **Điều gì xảy ra?**
-2. **Điều đó ảnh hưởng đến công việc của tôi thế nào?**
-3. **Tôi có thể làm gì tiếp theo?**
+1. **What happened?**
+2. **How does it affect my work?**
+3. **What can I do next?**
 
-Công thức viết ngắn gọn:
+Concise writing formula:
 
-> **Vấn đề cụ thể + phạm vi ảnh hưởng + hành động tiếp theo (khi có).**
+> **Specific problem + impact scope + next action (when available).**
 
-Không phải lỗi nào cũng cần đoạn văn dài. Lỗi ở một trường có thể chỉ cần “Ngày kết thúc phải sau ngày bắt đầu”. Một lỗi thanh toán không rõ kết quả lại cần giải thích kỹ để tránh người dùng chuyển tiền hai lần.
+Not every error requires a paragraph. A single-field mistake may only need "End date must be after start date." Conversely, a payment error with an uncertain outcome needs clear explanation to keep users from paying twice.
 
-### 5.1. So sánh thông báo mơ hồ và thông báo có thể hành động
+### 5.1. Comparing Vague vs. Actionable Messages
 
-| Thông báo kém hữu ích | Thông báo cải thiện | Vì sao tốt hơn |
+| Unhelpful Message | Improved Message | Why It Is Better |
 |---|---|---|
-| “Có lỗi xảy ra.” | “Chưa lưu được bản nháp. Nội dung bạn nhập vẫn ở đây. Hãy thử lưu lại.” | Nêu trạng thái dữ liệu và bước tiếp theo. |
-| “Invalid input.” | “Số lượng phải từ 1 đến 6.” | Chỉ rõ quy tắc bằng ngôn ngữ quen thuộc. |
-| “Error 409.” | “Tài liệu đã được chỉnh sửa ở nơi khác. Xem thay đổi mới trước khi lưu.” | Dịch mã kỹ thuật thành vấn đề thực tế. |
-| “Đăng nhập thất bại.” | “Email hoặc mật khẩu chưa đúng. Kiểm tra và thử lại hoặc đặt lại mật khẩu.” | Hỗ trợ sửa mà không tiết lộ tài khoản có tồn tại hay không. |
-| “Upload failed.” | “Không tải lên được tệp vì vượt giới hạn 10 MB. Chọn tệp nhỏ hơn.” | Cung cấp lý do và cách khắc phục cụ thể nếu đã xác định được. |
-| “Timeout.” | “Chưa xác nhận được trạng thái đơn hàng. Kiểm tra lịch sử đơn trước khi đặt lại.” | Tránh gợi ý hành động có thể gây trùng giao dịch. |
+| "An error occurred." | "Could not save draft. Your entered text is still here. Please try saving again." | States data status and next step. |
+| "Invalid input." | "Quantity must be between 1 and 6." | States the rule in familiar terms. |
+| "Error 409." | "This document was updated elsewhere. Review the latest changes before saving." | Translates technical code into the real issue. |
+| "Login failed." | "Email or password is incorrect. Check and try again, or reset your password." | Helps recover without leaking whether an account exists. |
+| "Upload failed." | "Could not upload file because it exceeds the 10 MB limit. Choose a smaller file." | Gives specific reason and fix when known. |
+| "Timeout." | "Order status could not be confirmed. Check your order history before placing another." | Avoids suggesting an action that could cause duplicate transactions. |
 
-Chỉ khẳng định nguyên nhân khi hệ thống **có bằng chứng đáng tin cậy**. Nếu mạng mất trong lúc thanh toán, giao diện không nên tuyên bố “Thanh toán thất bại” nếu chưa biết máy chủ có xử lý thành công hay không.
+Assert a cause only when the system **has reliable evidence**. If connectivity drops during checkout, the UI should not declare "Payment failed" unless it knows the server failed to process it.
 
-### 5.2. Chỉ đúng vị trí và giữ đúng ngữ cảnh
+### 5.2. Point to the Exact Location and Preserve Context
 
-Nếu lỗi thuộc về một trường, đặt thông báo gần trường đó. Nếu nhiều trường cùng lỗi, có thể thêm **bản tổng hợp lỗi** ở đầu biểu mẫu; mỗi mục dẫn tới trường tương ứng và cũng giữ lỗi ở ngay trường.
+If an error belongs to one field, place the message right next to that field. When multiple fields have errors, add an **error summary** at the top of the form; each item links to its field while keeping inline messages at each field.
 
-Nếu lỗi liên quan toàn bộ tác vụ, như không thể lưu vì dịch vụ tạm ngừng, thông báo có thể xuất hiện ở vùng trạng thái của tác vụ hoặc vùng thông báo toàn trang. Không nên đặt lỗi máy chủ “lạc chỗ” dưới một trường email vô can.
+If an error affects the entire task, such as a temporary service outage preventing saves, place the notice in the task status area or page-level alert region. Never drop a server error underneath an unrelated email input.
 
-Người dùng nên nhìn thấy:
+Users should clearly see:
 
-- Dữ liệu nào họ đã nhập vẫn còn.
-- Trường hoặc bước nào cần sửa.
-- Phần nào đã lưu thành công và phần nào chưa.
-- Nút hành động thích hợp: “Sửa”, “Thử lại”, “Xem bản mới”, “Khôi phục bản nháp”...
+- Which data they entered is still preserved.
+- Which field or step needs fixing.
+- Which parts saved successfully and which did not.
+- Appropriate action buttons: "Edit", "Retry", "View latest version", "Restore draft", etc.
 
-### 5.3. Giọng điệu và ngôn ngữ
+### 5.3. Tone and Language
 
-Thông báo nên:
+Messages should be:
 
-- Trung tính, lịch sự, trực tiếp; tránh “Bạn đã làm sai” hoặc câu gây đổ lỗi.
-- Dùng từ người dùng hiểu, không đòi biết stack trace hay HTTP status.
-- Hạn chế mã nội bộ trong phần nội dung chính; mã tham chiếu có thể đặt ở phần hỗ trợ.
-- Sử dụng cách viết số, ngày và đơn vị quen thuộc với ngôn ngữ giao diện.
-- Phân biệt chắc chắn, khả năng và chưa xác định được; không hứa rằng dữ liệu đã lưu nếu chưa có xác nhận.
+- Neutral, polite, and direct; avoid "You did this wrong" or blaming phrasing.
+- Written in terms users understand, without requiring stack traces or HTTP status knowledge.
+- Free of internal codes in the main body; reference IDs can go in a support details area.
+- Using number, date, and unit formatting familiar to the interface locale.
+- Honest about certainty, likelihood, and unknowns; never claim data is saved without confirmation.
 
-Ví dụ, thay “Bạn nhập sai số thẻ”, viết “Kiểm tra lại số thẻ và thử lại” nếu biết lỗi liên quan định dạng; không tự chỉ rõ số thẻ sai khi nhà cung cấp thanh toán chỉ trả một lỗi chung.
+For example, instead of "You entered the wrong card number", write "Check your card number and try again" when format error is known; do not blame the card number specifically if the payment provider only returned a generic decline.
 
-## 6. Thiết kế thông báo lỗi trong biểu mẫu
+## 6. Designing Error Messages in Forms
 
-Xét biểu mẫu tạo tài khoản có các trường họ tên, email và mật khẩu.
+Consider an account creation form with full name, email, and password fields.
 
-### 6.1. Trạng thái cần hiển thị
+### 6.1. States to Display
 
-Một trường có thể có các trạng thái:
+A field may move through these states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ChuaNhap
-    ChuaNhap --> DangNhap: Bắt đầu nhập
-    DangNhap --> HopLe: Hoàn tất kiểm tra
-    DangNhap --> CanSua: Kiểm tra phát hiện vấn đề
-    CanSua --> DangNhap: Người dùng chỉnh sửa
-    HopLe --> DangNhap: Người dùng chỉnh sửa
-    HopLe --> DangGui: Gửi biểu mẫu
-    DangGui --> ThanhCong: Máy chủ xác nhận
-    DangGui --> CanSua: Máy chủ trả lỗi thuộc trường
-    DangGui --> LoiHeThong: Lỗi tác vụ / chưa xác định
-    LoiHeThong --> DangGui: Thử lại an toàn
+    [*] --> Empty
+    Empty --> Typing: Starts typing
+    Typing --> Valid: Passes validation
+    Typing --> NeedsFix: Validation finds issue
+    NeedsFix --> Typing: User edits
+    Valid --> Typing: User edits
+    Valid --> Submitting: Form submitted
+    Submitting --> Succeeded: Server confirms
+    Submitting --> NeedsFix: Server returns field error
+    Submitting --> SystemError: Task failure / unknown outcome
+    SystemError --> Submitting: Safe retry
 ~~~
 
-Sơ đồ mô tả một luồng mẫu, không bắt buộc giao diện phải hiển thị đủ mọi trạng thái theo cùng cách. Một form có nhiều trường còn cần trạng thái tổng thể riêng với trạng thái từng trường.
+This diagram illustrates an example flow; an interface does not have to display every state identically. A multi-field form also needs overall form state separate from individual field states.
 
-### 6.2. Ví dụ HTML cho một trường có lỗi
+### 6.2. HTML Example for a Field With an Error
 
 ~~~html
 <form>
   <div>
-    <label for="email">Địa chỉ email</label>
+    <label for="email">Email address</label>
     <input
       id="email"
       name="email"
@@ -272,110 +272,110 @@ Sơ đồ mô tả một luồng mẫu, không bắt buộc giao diện phải h
       aria-describedby="email-hint email-error"
       value="abc@"
     >
-    <p id="email-hint">Ví dụ: ten@example.com</p>
-    <p id="email-error">Kiểm tra lại địa chỉ email, ví dụ ten@example.com.</p>
+    <p id="email-hint">Example: name@example.com</p>
+    <p id="email-error">Check your email address, e.g., name@example.com.</p>
   </div>
 
-  <button type="submit">Tạo tài khoản</button>
+  <button type="submit">Create account</button>
 </form>
 ~~~
 
-Đây là mã **minh họa một trạng thái lỗi tĩnh**, chưa phải biểu mẫu hoạt động đầy đủ. Trong ứng dụng thực tế:
+This code **illustrates a static error state**, not a complete working form. In a real application:
 
-- `aria-invalid` nên phản ánh trạng thái kiểm tra hiện tại thay vì luôn đặt `true`.
-- `aria-describedby` liên kết thông tin trợ giúp và thông báo lỗi với trường.
-- Trường cần có nhãn thực sự; màu đỏ hoặc biểu tượng cảnh báo không phải tín hiệu duy nhất.
-- Sau khi submit có lỗi, giao diện cần đưa sự chú ý tới phần tổng hợp lỗi hoặc trường đầu tiên theo một cách có thể dự đoán được, tránh tự ý thay đổi tiêu điểm quá nhiều lần.
-- Khi lỗi xuất hiện động, cần thiết kế thông báo để người dùng công nghệ hỗ trợ nhận biết; chỉ thêm ARIA không đảm bảo mọi trình đọc màn hình đều thông báo như mong muốn.
-- Giá trị đã nhập nên được giữ lại để sửa. Với dữ liệu nhạy cảm như mật khẩu, cân nhắc riêng chính sách giữ lại, tự động điền và bảo mật.
+- `aria-invalid` should reflect current validation state rather than always being `true`.
+- `aria-describedby` links helper hints and error text to the input.
+- Fields must have real labels; red styling or warning icons must not be the sole signal.
+- After submitting with errors, guide user attention to the error summary or first invalid field predictably, avoiding jarring repeated focus jumps.
+- When errors appear dynamically, announce them cleanly for assistive-technology users; adding ARIA alone does not guarantee every screen reader behaves identically.
+- Entered values should be retained for correction. For sensitive inputs like passwords, apply tailored policies for retention, autofill, and security.
 
-### 6.3. Đối với nhiều lỗi cùng lúc
+### 6.3. Handling Multiple Simultaneous Errors
 
-Nếu biểu mẫu có 15 trường, người dùng cần thấy tổng quan thay vì chỉ một câu “Có 3 lỗi”. Ví dụ:
+If a form has 15 fields, users need an overview instead of just "There are 3 errors." For example:
 
 ~~~text
-Chưa gửi được hồ sơ. Hãy kiểm tra 3 mục:
-- Ngày sinh: nhập ngày hợp lệ theo định dạng được hướng dẫn.
-- Số điện thoại: thiếu 1 chữ số.
-- Tệp đính kèm: chỉ hỗ trợ PDF hoặc PNG, tối đa 10 MB.
-Các mục khác bạn đã nhập vẫn được giữ lại.
+Could not submit application. Please check 3 items:
+- Date of birth: enter a valid date in the guided format.
+- Phone number: missing 1 digit.
+- Attachment: only PDF or PNG supported, max 10 MB.
+Your other entries are still preserved.
 ~~~
 
-Mục đích không phải gom mọi thứ thành một banner dài. Bản tóm tắt giúp điều hướng; thông báo ở từng trường vẫn giúp sửa đúng chỗ.
+The goal is not to cram everything into one long banner. The summary aids navigation; inline messages next to each field guide editing right in place.
 
-Một tình huống thường bị bỏ qua: phía giao diện kiểm tra thành công nhưng phía máy chủ báo lỗi. Phải đưa lỗi máy chủ về đúng trường nếu có thể, đồng thời giữ mọi giá trị đã nhập ở những trường khác.
+An often overlooked case: client-side validation passes, yet the server reports an error. Map server errors back to the right fields whenever possible, while preserving all valid values in other fields.
 
-## 7. Hỗ trợ phục hồi: giúp người dùng tiếp tục công việc
+## 7. Recovery Support: Helping Users Continue Their Work
 
-**Recovery** là đưa người dùng từ trạng thái gặp vấn đề trở về trạng thái có thể đạt mục tiêu. Có những kiểu phục hồi khác nhau.
+**Recovery** moves users from a problem state back to a state where they can achieve their goal. Different situations call for different recovery mechanisms.
 
-| Tình huống | Hướng phục hồi thích hợp | Điểm cần bảo đảm |
+| Situation | Appropriate Recovery Path | What Must Be Guaranteed |
 |---|---|---|
-| Sai một trường biểu mẫu | Sửa trực tiếp tại trường | Giữ dữ liệu ở các trường khác. |
-| Lỡ xóa một ghi chú | **Hoàn tác (Undo)** nếu có thể | Nêu rõ phạm vi và thời hạn hoàn tác. |
-| Mất mạng khi lưu bản nháp | Lưu cục bộ tạm, đồng bộ lại hoặc đưa lựa chọn thử lại | Không báo “đã lưu lên máy chủ” khi chưa được xác nhận. |
-| Phiên đăng nhập hết hạn | Cho đăng nhập lại, sau đó tiếp tục tác vụ nếu an toàn | Tránh làm mất nội dung soạn trước đó; giữ an toàn thông tin nhạy cảm. |
-| Một tệp tải lên thất bại | Thử lại đúng tệp hoặc chọn lại tệp | Hiển thị tệp nào thành công, tệp nào lỗi. |
-| Hai người cùng sửa tài liệu | Xem bản mới, hợp nhất hoặc chọn phiên bản | Không âm thầm ghi đè công việc của người khác. |
-| Giao dịch thanh toán chưa rõ kết quả | Tra cứu trạng thái giao dịch trước khi tạo yêu cầu khác | Tránh thu phí hoặc tạo đơn trùng. |
+| One invalid form field | Edit inline at the field | Preserve data in all other fields. |
+| Accidentally deleted a note | **Undo** if supported | State scope and time window for undo. |
+| Connection dropped saving draft | Save locally temporarily, sync later or offer retry | Do not report "saved to server" without confirmation. |
+| Login session expired | Allow re-login, then resume task if safe | Avoid losing prior edits; keep sensitive info secure. |
+| One file upload failed | Retry just that file or choose another | Clearly show which files succeeded and which failed. |
+| Two people edited the same doc | View newer version, merge, or pick a version | Never silently overwrite another person's work. |
+| Payment outcome unknown | Query transaction status before creating another request | Prevent double charges or duplicate orders. |
 
-### 7.1. Undo và xác nhận: chọn theo khả năng đảo ngược
+### 7.1. Undo vs. Confirmation: Choose by Reversibility
 
-**Undo** thường phù hợp với hành động dễ đảo ngược, ví dụ chuyển ghi chú sang thùng rác. Giao diện có thể hiển thị “Đã chuyển 1 ghi chú vào thùng rác. Hoàn tác” và giữ hành động hoàn tác trong một khoảng đủ dùng.
+**Undo** usually fits easily reversible actions, such as moving a note to trash. The interface can show "Moved 1 note to trash. Undo" and keep undo available for a usable window.
 
-**Confirmation** hữu ích khi hậu quả nghiêm trọng hoặc khó đảo ngược, ví dụ xóa vĩnh viễn dữ liệu, xuất bản nội dung cho toàn bộ tổ chức, hoặc chuyển tiền. Hộp thoại nên:
+**Confirmation** is helpful when consequences are severe or hard to reverse, such as permanently deleting data, publishing content organization-wide, or transferring money. A confirmation dialog should:
 
-- Nêu **đối tượng** và **hậu quả cụ thể**.
-- Dùng nút hành động rõ nghĩa như “Xóa vĩnh viễn”, không phải “OK”.
-- Đưa lựa chọn an toàn dễ tìm, ví dụ “Giữ lại”.
-- Không dùng kiểu cảnh báo lặp lại liên tục cho thao tác thường ngày, vì người dùng dễ hình thành thói quen bấm xác nhận mà không đọc.
+- Name the **target object** and **concrete consequence**.
+- Use explicit action buttons like "Delete permanently", not "OK".
+- Provide an easy-to-find safe option, such as "Keep".
+- Avoid popping up repetitive warnings for routine actions, as users develop a habit of clicking through without reading.
 
-Một hộp thoại xác nhận không thay thế biện pháp kỹ thuật: nếu hai yêu cầu gửi đồng thời vẫn tạo hai giao dịch, giao diện có hỏi xác nhận cũng không ngăn được lỗi ở tầng xử lý.
+A confirmation dialog does not replace technical safeguards: if two concurrent requests still create two transactions, asking for confirmation in the UI will not prevent the processing-layer bug.
 
-### 7.2. Giữ tiến trình công việc
+### 7.2. Preserving Work Progress
 
-Phục hồi thường tốt hơn khi hệ thống đã chuẩn bị trước:
+Recovery works best when the system plans ahead:
 
-- **Autosave:** lưu bản nháp định kỳ hoặc khi có thay đổi có ý nghĩa; phân biệt “Đang lưu”, “Đã lưu lúc ...”, “Lưu chưa thành công”.
-- **Bản nháp và lịch sử phiên bản:** giúp quay lại nội dung đã lưu khi chỉnh sửa sai.
-- **Nhớ bước đang làm:** khi phiên đăng nhập hết hạn, cố gắng trở về đúng trang và bước, miễn là an toàn.
-- **Lưu bộ lọc và trạng thái điều hướng:** người dùng không phải thực hiện lại hàng loạt thao tác để trở về vị trí cũ.
-- **Tải lên có thể tiếp tục:** nếu hạ tầng hỗ trợ, không buộc tải lại tệp lớn từ đầu; nếu không hỗ trợ, thông báo rõ phải tải lại.
-- **Liên hệ hỗ trợ:** cung cấp mã tham chiếu, thời điểm, bước bị lỗi mà không buộc người dùng tự thu thập log kỹ thuật.
+- **Autosave:** save drafts periodically or on meaningful edits; distinguish "Saving", "Saved at...", and "Save failed".
+- **Drafts and version history:** let users revert to saved versions after bad edits.
+- **Remember current step:** when a session expires, return users to the same page and step whenever safe.
+- **Preserve filters and navigation state:** users should not repeat tedious setup steps to return where they were.
+- **Resumable uploads:** if infrastructure supports it, avoid restarting large uploads from zero; if unsupported, clearly tell users they must re-upload.
+- **Contacting support:** surface reference IDs, timestamps, and failing steps without forcing users to collect technical logs.
 
-Việc lưu bản nháp cũng cần xác định ai được truy cập, lưu ở đâu, lưu bao lâu và khi nào phải xóa; không nên tự lưu lâu dài thông tin nhạy cảm mà người dùng không biết.
+Draft persistence also requires defining who can access drafts, where they are stored, for how long, and when they are purged; never silently persist sensitive data long-term without user awareness.
 
-## 8. Sự cố mạng: vì sao “Thử lại” không phải lúc nào cũng an toàn?
+## 8. Network Failures: Why "Retry" Is Not Always Safe
 
-Một ví dụ quan trọng kết nối HCI với mạng và cơ sở dữ liệu:
+An important example bridging HCI, networking, and databases:
 
-1. Người dùng bấm “Thanh toán”.
-2. Trình duyệt gửi yêu cầu tới máy chủ.
-3. Máy chủ xử lý thành công và lưu giao dịch.
-4. Kết nối bị ngắt trước khi phản hồi tới trình duyệt.
+1. A user clicks "Pay".
+2. The browser sends the request to the server.
+3. The server processes successfully and commits the transaction.
+4. The connection drops before the response reaches the browser.
 
-Trình duyệt chỉ biết **không nhận được phản hồi**. Nó không biết yêu cầu **chưa tới**, **đã tới nhưng thất bại**, hay **đã xử lý thành công**.
+The browser only knows **no response arrived**. It cannot tell whether the request **never arrived**, **arrived and failed**, or **succeeded**.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Giao diện
-    participant S as Máy chủ
-    U->>C: Bấm Thanh toán
-    C->>S: Yêu cầu thanh toán (mã tác vụ K)
-    S->>S: Ghi nhận giao dịch thành công
-    S--xC: Phản hồi bị mất
-    C-->>U: Chưa xác nhận được kết quả
-    C->>S: Tra cứu trạng thái tác vụ K
-    S-->>C: Đã hoàn tất
-    C-->>U: Hiển thị xác nhận đã thanh toán
+    participant U as User
+    participant C as Interface
+    participant S as Server
+    U->>C: Clicks Pay
+    C->>S: Payment request (task key K)
+    S->>S: Records transaction successfully
+    S--xC: Response lost
+    C-->>U: Outcome not confirmed yet
+    C->>S: Query status of task K
+    S-->>C: Completed
+    C-->>U: Display payment confirmation
 ~~~
 
-### 8.1. Tính lặp lại an toàn (idempotency)
+### 8.1. Idempotency
 
-Trong thiết kế API, một thao tác **idempotent** cho phép gửi lại cùng yêu cầu mà không tạo thêm tác dụng ngoài ý muốn sau lần đầu đã áp dụng. Đối với tạo giao dịch hoặc đơn hàng, có thể dùng **idempotency key** do phía gọi gửi kèm; máy chủ lưu và nhận diện các lần yêu cầu trùng khóa theo phạm vi và thời hạn được thiết kế.
+In API design, an **idempotent** operation allows resending the same request without causing unintended extra side effects after the first application. For creating transactions or orders, the caller can attach an **idempotency key**; the server stores and recognizes duplicate keys within a designed scope and retention window.
 
-Ví dụ giả lập:
+Illustrative snippet:
 
 ~~~text
 POST /payments
@@ -384,24 +384,24 @@ Idempotency-Key: checkout-7f2d
 { "orderId": "ORDER-42", "amount": 150000 }
 ~~~
 
-Một lần gửi lại với cùng khóa và cùng nội dung cần được máy chủ xử lý theo hợp đồng API để không thu tiền hai lần. **Chỉ vô hiệu hóa nút trên giao diện không đảm bảo idempotency**: người dùng có thể tải lại trang, mở tab khác hoặc mạng tự gửi lại.
+A retry with the same key and payload must be handled per the API contract so the user is not charged twice. **Simply disabling the UI button does not guarantee idempotency**: users can reload the page, open another tab, or networks may automatically retry.
 
-Cần lưu ý:
+Key considerations:
 
-- Thiết kế server phải xác định phạm vi khóa, lưu kết quả, kiểm tra nội dung yêu cầu và xử lý yêu cầu đồng thời.
-- Không dùng lại khóa cũ cho một giao dịch mới khác.
-- Khi chưa biết kết quả, giao diện nên tra cứu trạng thái bằng mã tác vụ hoặc tham chiếu giao dịch trước khi gợi ý thử tạo giao dịch mới.
-- Giao diện chỉ thông báo “đã thanh toán” khi có bằng chứng từ nguồn có thẩm quyền.
+- Server design must define key scope, cache results, validate matching payloads, and handle concurrent requests.
+- Never reuse an old key for a distinct new transaction.
+- When outcome is unknown, the UI should look up status via task ID or transaction reference before suggesting creating a new transaction.
+- The UI only displays "paid" when backed by evidence from an authoritative source.
 
-### 8.2. Phân biệt retry, resume và recreate
+### 8.2. Distinguishing Retry, Resume, and Recreate
 
-**Retry** là thử lại cùng thao tác theo quy tắc an toàn. **Resume** là tiếp tục phần chưa hoàn tất, ví dụ tải tệp theo từng khối. **Recreate** là tạo một tác vụ mới, có thể phát sinh tác dụng khác.
+**Retry** repeats the same operation under safe rules. **Resume** continues an incomplete operation, such as chunked file uploads. **Recreate** starts a new operation, which may introduce separate side effects.
 
-Nút “Thử lại” mơ hồ giữa ba ý nghĩa này. Với thao tác nhạy cảm, nhãn và hành vi phải nói rõ sẽ “Kiểm tra lại trạng thái” hay “Gửi lại yêu cầu”.
+A bare "Retry" button is ambiguous among these three meanings. For sensitive actions, labels and behavior must clarify whether it will "Check status again" or "Resend request".
 
-## 9. Trạng thái hệ thống và mã lỗi: thiết kế từ bên trong ra ngoài
+## 9. System States and Error Codes: Designing From the Inside Out
 
-Thông báo lỗi thân thiện cần dựa trên trạng thái chính xác ở tầng kỹ thuật. Một ứng dụng đặt đơn có thể mô tả trạng thái như sau:
+Friendly error messages depend on accurate underlying technical states. An ordering app might model states like this:
 
 ~~~text
 DRAFT -> SUBMITTING -> CONFIRMED
@@ -411,21 +411,21 @@ DRAFT -> SUBMITTING -> CONFIRMED
                   -> FAILED_RETRYABLE
 ~~~
 
-Trong đó:
+Where:
 
-- **DRAFT:** dữ liệu còn là bản nháp, chưa gửi.
-- **SUBMITTING:** đã bắt đầu gửi, đang chờ kết quả.
-- **CONFIRMED:** nguồn có thẩm quyền xác nhận hoàn tất.
-- **REJECTED_VALIDATION:** dữ liệu chưa hợp lệ, người dùng có thể sửa.
-- **REJECTED_BUSINESS_RULE:** dữ liệu hợp định dạng nhưng vi phạm quy tắc, ví dụ không đủ hàng.
-- **UNKNOWN_RESULT:** chưa xác định yêu cầu đã được áp dụng hay chưa; cần đối soát.
-- **FAILED_RETRYABLE:** hệ thống biết thao tác chưa hoàn tất và có cơ chế thử lại an toàn.
+- **DRAFT:** data is still a draft, not yet submitted.
+- **SUBMITTING:** submission started, awaiting result.
+- **CONFIRMED:** authoritative source confirmed completion.
+- **REJECTED_VALIDATION:** invalid data, user can fix it.
+- **REJECTED_BUSINESS_RULE:** syntactically valid but breaks a business rule, e.g., insufficient stock.
+- **UNKNOWN_RESULT:** unknown whether the request took effect; requires reconciliation.
+- **FAILED_RETRYABLE:** system knows the operation did not complete and supports safe retry.
 
-Đây là **một mô hình minh họa**; ứng dụng thật cần định nghĩa chuyển trạng thái, mã phản hồi và thứ tự xử lý chính xác. Không nên suy ra `UNKNOWN_RESULT` chỉ từ mọi lỗi mạng nếu quy trình có cơ chế chứng minh kết quả.
+This is **an illustrative model**; real applications must define exact state transitions, response codes, and processing order. Avoid inferring `UNKNOWN_RESULT` blindly from every network error if the protocol provides proof of outcome.
 
-### 9.1. Hợp đồng lỗi giữa API và giao diện
+### 9.1. Error Contract Between API and UI
 
-Máy chủ có thể trả lỗi có cấu trúc để giao diện định vị và diễn giải:
+The server can return structured errors so the UI can locate and explain them:
 
 ~~~json
 {
@@ -438,263 +438,263 @@ Máy chủ có thể trả lỗi có cấu trúc để giao diện định vị 
 }
 ~~~
 
-Giao diện tiếng Việt có thể dùng mã lỗi và tham số để hiển thị:
+An English UI can render the error code and parameters as:
 
-> “Hiện chỉ còn 2 sản phẩm. Giảm số lượng rồi thử lại.”
+> "Only 2 items left in stock. Reduce the quantity and try again."
 
-Các nguyên tắc thực hiện:
+Implementation principles:
 
-- **Mã lỗi ổn định:** tách ý nghĩa máy đọc được khỏi câu chữ dùng để hiển thị.
-- **Tham số có kiểm soát:** chỉ cung cấp dữ liệu an toàn để người dùng xem; không để lộ chi tiết SQL, đường dẫn nội bộ hay dữ liệu của tài khoản khác.
-- **Lỗi có vị trí:** nếu thuộc một trường, máy chủ nên chỉ rõ tên trường hoặc đường dẫn dữ liệu tương ứng.
-- **Request ID:** giúp đội hỗ trợ tra cứu log; không dùng làm bằng chứng rằng giao dịch đã thành công.
-- **Không xem HTTP status là đủ:** `400`, `409` hay `500` có ý nghĩa kỹ thuật nhưng người dùng cần câu giải thích theo hành động.
+- **Stable error codes:** decouple machine-readable meaning from display copy.
+- **Controlled parameters:** return only data safe for the user to see; never leak SQL details, internal paths, or other accounts' data.
+- **Located errors:** if tied to a field, the server should specify the field name or data path.
+- **Request ID:** helps support teams trace logs; do not treat it as proof that a transaction succeeded.
+- **HTTP status alone is insufficient:** `400`, `409`, or `500` carry technical meaning, whereas users need actionable explanations.
 
-Các định dạng lỗi cụ thể tùy API. Tên trường và mã trong ví dụ chỉ dùng để minh họa, không phải một chuẩn bắt buộc.
+Specific error formats vary across APIs. Field names and codes above are illustrative, not a mandatory standard.
 
-### 9.2. Những bảo đảm kỹ thuật giúp phục hồi thật sự
+### 9.2. Technical Guarantees Behind Real Recovery
 
-| Mong muốn của người dùng | Cơ chế kỹ thuật có thể cần |
+| User Expectation | Technical Mechanisms Likely Needed |
 |---|---|
-| “Tôi không muốn mất nội dung vừa soạn.” | Bản nháp, autosave, lưu bền vững và khôi phục. |
-| “Tôi không muốn thanh toán hai lần.” | Idempotency key, giao dịch và đối soát trạng thái. |
-| “Tôi không muốn ghi đè nội dung đồng nghiệp.” | Versioning, kiểm tra phiên bản, optimistic concurrency control. |
-| “Tôi muốn biết yêu cầu đã xong chưa.” | Trạng thái tác vụ có thể tra cứu, mã tham chiếu và phản hồi chính xác. |
-| “Tôi muốn hoàn tác khi xóa nhầm.” | Soft delete, lịch sử sửa đổi hoặc thao tác đảo ngược được. |
-| “Tôi không muốn người khác xem thông tin riêng.” | Kiểm tra quyền phía máy chủ, giới hạn dữ liệu lỗi và chính sách lưu tạm. |
+| "I don't want to lose what I just typed." | Drafts, autosave, durable storage, and restoration. |
+| "I don't want to pay twice." | Idempotency keys, transactions, and status reconciliation. |
+| "I don't want to overwrite a colleague's edits." | Versioning, version checks, optimistic concurrency control. |
+| "I want to know whether my request finished." | Queryable task state, reference IDs, and accurate feedback. |
+| "I want to undo accidental deletions." | Soft delete, revision history, or reversible operations. |
+| "I don't want others seeing my private info." | Server-side authorization, sanitized error payloads, temporary-storage policies. |
 
-**Thiết kế giao diện và thiết kế hệ thống phải phối hợp.** Một nút “Hoàn tác” không có ý nghĩa nếu dữ liệu đã bị xóa không thể khôi phục; một dòng “Đã lưu” là sai nếu kết quả chỉ còn nằm trong bộ nhớ trình duyệt.
+**UI design and system design must work together.** An "Undo" button is meaningless if deleted data is unrecoverable; a "Saved" notice is false if data only sits in browser memory.
 
-## 10. Xung đột khi nhiều người cùng chỉnh sửa
+## 10. Multi-User Editing Conflicts
 
-Giả sử hai người mở cùng hồ sơ ở phiên bản 5:
+Suppose two people open the same profile at version 5:
 
-1. Người A đổi số điện thoại và lưu, tạo phiên bản 6.
-2. Người B vẫn nhìn bản 5 và đổi địa chỉ.
-3. Nếu B ghi toàn bộ hồ sơ bằng dữ liệu cũ, số điện thoại A vừa sửa có thể bị ghi đè.
+1. Person A updates the phone number and saves, creating version 6.
+2. Person B still sees version 5 and updates the address.
+3. If B overwrites the entire profile with old data, A's phone number change gets wiped out.
 
-Đây là **lost update**. Giao diện cần tránh đưa người dùng vào tình huống không nhận ra công việc của người khác bị mất.
+This is a **lost update**. Interfaces must avoid letting users silently overwrite someone else's work.
 
-Một cách xử lý thường gặp là cập nhật có điều kiện theo phiên bản:
+A common approach is version-conditioned updates:
 
 ~~~text
-B gửi yêu cầu:
+B sends request:
   update profile
   expected_version = 5
 
-Máy chủ phát hiện phiên bản hiện tại = 6
-  => Từ chối ghi đè; trả CONFLICT
+Server detects current version = 6
+  => Reject overwrite; return CONFLICT
 
-Giao diện:
-  "Hồ sơ đã được cập nhật ở nơi khác.
-   Xem phiên bản mới và giữ lại những thay đổi bạn vừa nhập."
+Interface:
+  "This profile was updated elsewhere.
+   Review the new version and keep the changes you just entered."
 ~~~
 
-Nếu các thay đổi không chồng lấn, hệ thống có thể đề xuất hợp nhất có kiểm soát. Nếu cùng sửa một trường, cần người dùng chọn giá trị phù hợp. Với nội dung phức tạp, có thể hiển thị bản so sánh hai phiên bản; không tự động chấp nhận ghi đè khi chưa có quy tắc rõ.
+If edits do not overlap, the system may propose a controlled merge. If both edited the same field, let the user choose which value to keep. For rich content, show a side-by-side comparison; never silently accept an overwrite without explicit rules.
 
-Khóa phiên bản, ETag/If-Match hoặc kiểm tra điều kiện trong giao dịch có thể hỗ trợ nguyên tắc này. Giao diện phải **giữ bản thay đổi của B** trong khi giúp giải quyết xung đột, nếu không thông báo “có xung đột” chỉ tạo thêm mất mát.
+Version locks, ETag/If-Match headers, or conditional checks inside transactions support this principle. The interface must **preserve B's unsaved edits** while helping resolve the conflict; otherwise a "conflict detected" notice only causes extra loss.
 
-## 11. Ưu tiên và cách trình bày lỗi
+## 11. Prioritizing and Presenting Errors
 
-Không phải mọi vấn đề đều cần hộp thoại toàn màn hình. Chọn mức hiển thị theo **ảnh hưởng đến tác vụ** và **mức hành động cần thiết**.
+Not every issue warrants a full-screen modal. Choose visibility based on **impact on the task** and **required user action**.
 
-| Loại vấn đề | Vị trí/phản hồi thường phù hợp | Ví dụ |
+| Problem Type | Suitable Placement / Feedback | Example |
 |---|---|---|
-| Hướng dẫn trước lỗi | Dòng hướng dẫn ngay cạnh điều khiển | “Tối đa 10 MB, PDF hoặc PNG.” |
-| Lỗi một trường có thể sửa | Thông báo ngay cạnh trường, kèm trạng thái | “Ngày kết thúc phải sau ngày bắt đầu.” |
-| Nhiều lỗi khi gửi | Tóm tắt đầu biểu mẫu + lỗi từng trường | “Còn 3 mục cần kiểm tra.” |
-| Thao tác phụ thất bại | Thông báo gần tính năng liên quan, cho thử lại | “Không tải được ảnh xem trước.” |
-| Toàn bộ tác vụ bị chặn | Thông báo rõ trong luồng chính, kèm hành động phục hồi | “Chưa lưu được tài liệu.” |
-| Thao tác có hậu quả khó đảo ngược | Xác nhận có chủ đích trước khi thực hiện | “Xóa vĩnh viễn 15 tệp?” |
-| Kết quả giao dịch chưa xác định | Trạng thái riêng và tra cứu kết quả | “Đang kiểm tra trạng thái thanh toán.” |
+| Pre-error guidance | Helper line directly beside control | "Max 10 MB, PDF or PNG." |
+| Fixable single-field error | Inline message next to field, with status | "End date must be after start date." |
+| Multiple errors on submit | Form-top summary + inline errors per field | "3 items need your attention." |
+| Secondary action fails | Notice near related feature, allow retry | "Could not load preview image." |
+| Entire task blocked | Clear notice in main flow with recovery action | "Could not save document." |
+| Hard-to-reverse action | Intentional confirmation before executing | "Permanently delete 15 files?" |
+| Uncertain transaction result | Dedicated status and result lookup | "Checking payment status." |
 
-Không cần dùng màu đỏ cho mọi thông tin. Màu sắc, biểu tượng, chữ, vị trí và tiêu đề cần phối hợp để phân biệt mức độ, nhưng **không dựa duy nhất vào màu**. Một trạng thái “Đang kiểm tra” có thể là thông tin trung tính, không nên tô màu như thất bại chắc chắn.
+Do not color everything red. Color, icons, wording, placement, and headings should collaborate to distinguish severity, while **never relying solely on color**. A "Checking status" state is neutral information and should not be styled like a confirmed failure.
 
-Tránh thông báo tự biến mất quá nhanh đối với lỗi cần đọc hoặc thao tác. Nếu dùng toast cho thành công thông thường, lỗi quan trọng vẫn cần vị trí ổn định để người dùng quay lại xem.
+Avoid auto-dismissing toasts for errors users need to read or act upon. Even if toasts are used for routine successes, important errors need a stable location users can revisit.
 
-## 12. Khả năng tiếp cận khi xảy ra lỗi
+## 12. Accessibility When Errors Occur
 
-Người dùng có thể thao tác bằng bàn phím, trình đọc màn hình, phóng to, điều khiển giọng nói hoặc thiết bị cảm ứng. Một luồng báo lỗi chỉ hoạt động tốt với chuột và màn hình lớn là chưa đủ.
+Users may interact via keyboard, screen reader, zoom, voice control, or touch screens. An error flow that works only with a mouse on a large screen is inadequate.
 
-### 12.1. Những nguyên tắc cần kiểm tra
+### 12.1. Principles to Verify
 
-- **Nhãn và chỉ dẫn:** mọi trường quan trọng có nhãn chương trình nhận diện được; chỉ dẫn không ẩn trong placeholder.
-- **Liên kết lỗi:** thông báo được gắn với trường tương ứng để công nghệ hỗ trợ có thể truy xuất.
-- **Thông báo động:** khi lỗi được bổ sung sau submit hoặc khi xử lý xong, người dùng công nghệ hỗ trợ có cách nhận biết phù hợp.
-- **Tiêu điểm (focus):** sau khi gửi biểu mẫu lỗi, hướng tiêu điểm đến nơi có ích; không tạo vòng lặp hoặc di chuyển tiêu điểm bất ngờ khi người dùng còn đang gõ.
-- **Bàn phím:** có thể tới lỗi và điều khiển phục hồi mà không bắt buộc dùng chuột.
-- **Màu sắc và độ tương phản:** vẫn hiểu lỗi khi không phân biệt được màu đỏ/xanh; văn bản đủ dễ đọc.
-- **Thời gian:** không buộc người dùng đọc và sửa quá gấp; khi hết phiên, cần cân nhắc cảnh báo và cách giữ công việc theo chính sách bảo mật.
-- **Ngôn ngữ:** dùng câu ngắn, từ quen thuộc, nhất quán; không dùng riêng biểu tượng mà thiếu văn bản.
+- **Labels and instructions:** every important field has a programmatically determinable label; instructions are not hidden inside placeholders.
+- **Error association:** messages are linked to their respective fields so assistive tools can retrieve them.
+- **Dynamic announcements:** when errors appear after submit or async completion, assistive-technology users receive timely notification.
+- **Focus:** after submitting a form with errors, move focus usefully; avoid trapping focus or jumping unexpectedly while typing.
+- **Keyboard:** users can reach errors and recovery controls without needing a mouse.
+- **Color and contrast:** errors remain understandable without distinguishing red/green; text meets readability contrast.
+- **Timing:** do not rush users reading and fixing errors; on session timeout, warn and preserve work per security policy.
+- **Language:** use short sentences, familiar words, and consistent terms; never rely on bare icons without text.
 
-**ARIA không thay thế HTML ngữ nghĩa.** Nên ưu tiên `label`, loại điều khiển đúng và cấu trúc trang hợp lý trước khi thêm các thuộc tính hỗ trợ. Sau đó cần thử với bàn phím và công nghệ hỗ trợ thực tế, vì chỉ nhìn DOM hoặc kiểm tra tự động không đủ đánh giá trải nghiệm.
+**ARIA does not replace semantic HTML.** Prioritize `label`, proper input types, and logical page structure before adding ARIA attributes. Then test manually with keyboards and assistive tools, because inspecting the DOM or running automated checks alone cannot verify lived experience.
 
-### 12.2. Ví dụ về tiêu điểm và lỗi
+### 12.2. Focus and Error Handling Example
 
-Khi người dùng bấm “Gửi” và có ba lỗi, một mẫu thiết kế có thể là:
+When a user clicks "Submit" and three errors exist, one pattern is:
 
-1. Hiển thị phần tóm tắt với tiêu đề “Chưa gửi được hồ sơ”.
-2. Đưa tiêu điểm đến tiêu đề hoặc vùng tóm tắt theo cách được kiểm thử với công nghệ hỗ trợ.
-3. Cho phép đi tới từng lỗi, sửa và gửi lại mà không mất dữ liệu.
-4. Tránh vừa di chuyển tiêu điểm vừa mở hộp thoại mới nếu không cần thiết.
+1. Show an error summary headed "Could not submit application".
+2. Move focus to the summary heading or container in a way tested with assistive technologies.
+3. Let users jump to each error, fix it, and resubmit without losing data.
+4. Avoid moving focus and opening a new dialog simultaneously unless necessary.
 
-Không có một quy tắc “luôn focus ô đầu tiên” phù hợp mọi luồng. Điều cần đo là người dùng **nhận ra lỗi, biết nơi sửa và không bị mất vị trí**.
+No single rule like "always focus the first input" suits every flow. What matters is whether users **notice the error, know where to fix it, and do not lose their place**.
 
-## 13. Tình huống thực tế: thiết kế luồng nộp hồ sơ trực tuyến
+## 13. Practical Case: Designing an Online Application Submission Flow
 
-Giả sử một cổng học tập có quy trình nộp hồ sơ gồm: thông tin cá nhân, chọn khóa học, tải tệp và xác nhận gửi.
+Suppose a learning portal has an application workflow consisting of: personal details, course selection, file upload, and final confirmation.
 
-### 13.1. Phiên bản kém
+### 13.1. Poor Version
 
-- Trường ngày sinh chỉ dùng placeholder “DD/MM/YYYY”.
-- Nút “Tiếp tục” bị vô hiệu hóa mà không có giải thích.
-- Người dùng tải tệp lớn; màn hình chỉ hiện spinner.
-- Hết phiên đăng nhập, toàn bộ biểu mẫu bị xóa.
-- Sau khi bấm “Gửi”, hiển thị “Error 500”.
-- Người dùng bấm “Gửi” lần nữa vì không biết hồ sơ trước đã tạo hay chưa.
+- Birth-date field uses only placeholder "DD/MM/YYYY".
+- "Continue" button is disabled without explanation.
+- User uploads a large file; screen shows only a spinner.
+- Session expires, wiping the entire form.
+- After clicking "Submit", screen displays "Error 500".
+- User clicks "Submit" again because they do not know whether the previous application was created.
 
-Các lỗi này thuộc nhiều giai đoạn: hướng dẫn kém, thiếu phản hồi, không có bảo toàn dữ liệu, thông báo mơ hồ và phục hồi không an toàn.
+These issues span multiple stages: poor guidance, missing feedback, no data preservation, vague messages, and unsafe recovery.
 
-### 13.2. Phiên bản cải thiện
+### 13.2. Improved Version
 
-**Bước thông tin:** trường ngày sinh có nhãn, gợi ý định dạng và phản hồi sau khi nhập xong; dữ liệu không hợp lệ được chỉ rõ mà vẫn giữ các trường khác.
+**Personal details step:** birth-date field has a persistent label, format hint, and validation after input completion; invalid fields are flagged while other fields remain intact.
 
-**Bước chọn khóa học:** chỉ hiển thị khóa còn nhận đăng ký khi đã tải xong dữ liệu; nếu dữ liệu chưa tải được, nói rõ “Chưa tải được danh sách khóa học” kèm nút “Thử tải lại”.
+**Course selection step:** displays open courses only once data finishes loading; if loading fails, clearly states "Could not load course list" with a "Reload" button.
 
-**Bước tải tệp:** hiển thị định dạng, giới hạn kích thước và tiến trình tải; chỉ đánh dấu “Tải lên thành công” khi máy chủ xác nhận; nếu một tệp lỗi thì giữ những tệp đã tải thành công.
+**File upload step:** states supported formats, size limit, and upload progress; marks "Uploaded successfully" only upon server confirmation; if one file fails, keeps successfully uploaded files.
 
-**Trong khi soạn:** lưu bản nháp theo khả năng hệ thống; thể hiện “Đang lưu”, “Đã lưu” hoặc “Chưa lưu được”. Khi phiên hết hạn, hướng dẫn đăng nhập lại và khôi phục dữ liệu theo cơ chế an toàn.
+**While drafting:** auto-saves drafts as supported; displays "Saving", "Saved", or "Could not save". On session expiration, guides re-login and restores data safely.
 
-**Trước khi gửi:** trang xem lại thông tin hiển thị nội dung, tệp, khóa đăng ký, chính sách liên quan và nút “Gửi hồ sơ”.
+**Before submitting:** review page displays entered content, files, selected course, relevant policies, and "Submit application" button.
 
-**Sau khi gửi:** sử dụng mã yêu cầu hoặc cơ chế xử lý trùng hợp lý. Khi có kết quả xác nhận, hiển thị mã hồ sơ. Nếu mạng mất, cho tra cứu trạng thái trước khi tạo yêu cầu khác.
+**After submitting:** uses a request key or proper deduplication. Upon confirmation, displays application ID. If connectivity drops, lets users look up status before creating another request.
 
-### 13.3. Bảng kiểm thiết kế cho tình huống
+### 13.3. Design Checklist for the Scenario
 
-| Bước | Lỗi dễ gặp | Ngăn ngừa | Khi vẫn có lỗi |
+| Step | Likely Error | Prevention | When Error Still Occurs |
 |---|---|---|---|
-| Nhập ngày sinh | Sai định dạng hoặc ngày không tồn tại | Nhãn, gợi ý, kiểm tra giá trị | Nêu định dạng và trường cần sửa. |
-| Chọn khóa | Chọn khóa đã đóng | Trạng thái tuyển sinh rõ ràng, cập nhật dữ liệu | Giải thích khóa đã đóng, gợi ý chọn lại. |
-| Tải tệp | Tệp quá lớn, mất mạng | Nêu giới hạn, hiển thị tiến trình | Giữ tệp thành công, cho tải lại tệp lỗi. |
-| Lưu nháp | Mất kết nối | Lưu định kỳ, trạng thái lưu | Giữ bản local nếu an toàn và báo chưa đồng bộ. |
-| Gửi cuối | Nhấn trùng hoặc mất phản hồi | Trạng thái đang xử lý, mã thao tác | Tra cứu kết quả, tránh tạo hồ sơ trùng. |
-| Sửa sau nộp | Không còn được phép sửa | Làm rõ mốc chốt hồ sơ trước gửi | Hướng dẫn quy trình yêu cầu chỉnh sửa nếu có. |
+| Enter birth date | Wrong format or nonexistent date | Label, hint, value validation | Specify expected format and target field. |
+| Choose course | Selecting a closed course | Clear enrollment status, fresh data | Explain course closed, suggest picking another. |
+| Upload file | File too large, network drop | State limits, show progress | Keep successful files, allow retrying failed file. |
+| Save draft | Lost connection | Periodic save, save status | Keep local copy if safe and report unsynced state. |
+| Final submit | Duplicate clicks or lost response | Processing state, operation ID | Look up outcome, prevent duplicate applications. |
+| Post-submit edit | Edits no longer allowed | Clarify lock cutoff before submit | Explain amendment request process if available. |
 
-Bảng này thể hiện một nguyên tắc: **cách ngăn và xử lý lỗi phải phụ thuộc tác vụ cụ thể**, không áp dụng cùng một hộp thoại “Thử lại” cho mọi lỗi.
+This table illustrates one core rule: **error prevention and handling must fit the concrete task**, rather than applying the same generic "Retry" popup to everything.
 
-## 14. Kiểm thử thiết kế ngăn ngừa và phục hồi lỗi
+## 14. Testing Error Prevention and Recovery Design
 
-Một giao diện trông rõ ràng với người xây dựng có thể vẫn gây khó khăn cho người mới. Kiểm thử nên bao gồm cả hành vi chức năng và trải nghiệm thực tế.
+An interface that looks obvious to its builders can still trip up newcomers. Testing should cover both functional behavior and real usage experience.
 
-### 14.1. Những kịch bản quan trọng
+### 14.1. Key Test Scenarios
 
-1. **Thiếu dữ liệu bắt buộc:** nộp biểu mẫu với một trường trống; quan sát có biết trường nào và cách sửa không.
-2. **Sai định dạng:** nhập ngày không tồn tại, số quá giới hạn, tệp sai loại; kiểm tra câu báo có chính xác không.
-3. **Sửa nhiều lỗi:** người dùng sửa lỗi thứ nhất rồi thứ hai; dữ liệu ở trường khác phải còn nguyên.
-4. **Bấm hành động nhiều lần:** nhấp nút gửi liên tiếp và/hoặc tải lại trang; xác nhận không sinh tác dụng trùng ngoài ý muốn.
-5. **Mất mạng trước/sau khi máy chủ ghi:** thử cả hai tình huống để kiểm tra thông báo “chưa xác định” và cách phục hồi.
-6. **Phiên đăng nhập hết hạn:** đang điền biểu mẫu hoặc tải tệp; kiểm tra khả năng quay lại làm tiếp.
-7. **Hai người cùng sửa:** cố tình tạo xung đột phiên bản; bảo đảm không mất thay đổi âm thầm.
-8. **Thao tác nhầm:** thử xóa nhầm và hoàn tác; kiểm tra thời hạn hoàn tác và thông báo.
-9. **Bàn phím/công nghệ hỗ trợ:** điều hướng lỗi không dùng chuột; kiểm tra nhãn, tiêu điểm và thông báo động.
-10. **Màn hình hẹp hoặc phóng to:** lỗi không che nút hành động, không làm mất khả năng cuộn hoặc định hướng.
+1. **Missing required data:** submit the form with an empty required field; verify whether users identify which field and how to fix it.
+2. **Invalid formats:** enter nonexistent dates, out-of-range numbers, wrong file types; verify accurate error wording.
+3. **Fixing multiple errors:** user fixes error one then error two; data in other fields must stay intact.
+4. **Repeated action clicks:** click submit consecutively and/or reload the page; verify no unintended duplicate side effects occur.
+5. **Network loss before/after server write:** test both cases to verify "unknown" messaging and recovery path.
+6. **Expired session:** midway through form or file upload; check ability to log back in and continue.
+7. **Concurrent edits:** deliberately trigger a version conflict; verify no silent data loss occurs.
+8. **Accidental actions:** test accidental delete and undo; verify undo window and feedback.
+9. **Keyboard/assistive tech:** navigate errors without a mouse; check labels, focus, and live announcements.
+10. **Narrow screen or zoom:** errors must not obscure action buttons, break scrolling, or cause disorientation.
 
-Với kịch bản mạng, test cần điều khiển được thời điểm mất phản hồi. Chỉ giả lập “máy chủ luôn trả 500” không kiểm tra được trường hợp đã ghi thành công nhưng phản hồi bị mất.
+For network scenarios, tests must control when the response drops. Simulating only "server always returns 500" fails to test the case where the write succeeded but the response was lost.
 
-### 14.2. Đo lường hiệu quả
+### 14.2. Measuring Effectiveness
 
-Một vài chỉ số có ích:
+Useful metrics:
 
-| Chỉ số | Cách hiểu | Lưu ý |
+| Metric | Interpretation | Caveat |
 |---|---|---|
-| **Tỷ lệ hoàn thành tác vụ** | Phần người dùng đạt mục tiêu trong điều kiện thử nghiệm | Phải xác định “hoàn thành” theo kết quả thực, không chỉ bấm nút. |
-| **Tỷ lệ lỗi theo bước** | Số lượt xảy ra vấn đề trên số lượt thực hiện bước | Nên phân loại theo nguyên nhân; tỷ lệ thấp không tự chứng minh giao diện dễ hiểu. |
-| **Thời gian phục hồi** | Khoảng thời gian từ lúc phát hiện lỗi đến lúc tiếp tục hoặc hoàn thành | Có thể tăng do chính sách xác minh an toàn cần thiết. |
-| **Tỷ lệ bỏ dở sau lỗi** | Phần người dùng dừng quy trình sau khi gặp sự cố | Phải xét lý do bỏ dở, không quy hoàn toàn cho UI. |
-| **Tỷ lệ thử lại thành công** | Phần lần thử lại hợp lệ giúp hoàn tất | Không dùng để khuyến khích retry với thao tác có tác dụng trùng. |
-| **Dữ liệu bị mất hoặc tác dụng trùng** | Sự cố mất nội dung, gửi trùng, thu phí trùng | Có thể ít gặp nhưng mức nghiêm trọng cao. |
-| **Khả năng hiểu thông báo** | Người dùng giải thích đúng lỗi và bước tiếp theo | Có thể đánh giá bằng quan sát và phỏng vấn tác vụ. |
+| **Task completion rate** | Share of users reaching the goal under test conditions | Define "completion" by actual outcome, not button click. |
+| **Step error rate** | Issues per step execution | Categorize by root cause; low rate alone does not prove clarity. |
+| **Recovery time** | Duration from noticing an error to resuming or finishing | May legitimately rise due to necessary safety checks. |
+| **Post-error abandonment rate** | Share of users quitting after hitting a failure | Examine causes; do not blame UI alone. |
+| **Retry success rate** | Share of valid retries completing the task | Do not use this to encourage blind retries on duplicating actions. |
+| **Data loss or duplicate effects** | Lost text, duplicate sends, double charges | May be rare yet carry high severity. |
+| **Message comprehension** | Users accurately explain the error and next step | Evaluate via observation and task interviews. |
 
-Ví dụ: trong 100 lần gửi biểu mẫu, có 20 lượt báo lỗi; 18 lượt sửa và hoàn thành, 2 lượt bỏ dở. Điều này gợi ý cần xem xét **vì sao 20 lỗi xảy ra** và **vì sao 2 người không phục hồi được**; không nên chỉ kết luận thông báo đạt tỷ lệ phục hồi 90% là đủ tốt.
+For example: out of 100 form submissions, 20 hit validation errors; 18 fix and complete, 2 abandon. This indicates investigating **why 20 errors occurred** and **why 2 users failed to recover**, rather than concluding a 90% recovery rate is good enough.
 
-Phân tích số liệu cần tôn trọng quyền riêng tư. Log có thể ghi **mã lỗi, bước tác vụ, thời điểm, phiên bản ứng dụng và mã tham chiếu** thay vì lưu toàn bộ giá trị người dùng đã nhập. Với lỗi liên quan mật khẩu, thông tin thanh toán hoặc nội dung cá nhân, tuyệt đối tránh ghi giá trị nhạy cảm vào log lỗi.
+Metric logging must respect privacy. Logs can record **error codes, task step, timestamp, app version, and request ID** instead of storing raw user input. For errors involving passwords, payment details, or private data, strictly avoid logging sensitive values.
 
-## 15. Những sai lầm thiết kế thường gặp
+## 15. Common Design Pitfalls
 
-### “Chỉ cần thêm một hộp thoại cảnh báo”
+### "Just Add a Confirmation Popup"
 
-Nếu người dùng phải xác nhận liên tục, họ có thể bấm theo thói quen. Với hành động đảo ngược được, Undo thường thuận tiện hơn; với hành động không thể đảo ngược, cần xác nhận có ý nghĩa và cơ chế kỹ thuật hạn chế hậu quả.
+When users have to confirm constantly, they click through by habit. For reversible actions, Undo is usually smoother; for irreversible actions, use meaningful confirmation alongside technical safeguards limiting harm.
 
-### “Có mã lỗi là đủ”
+### "An Error Code Is Enough"
 
-Mã `ERR_27` hữu ích cho hệ thống ghi log nhưng không chỉ ra người dùng cần làm gì. Nội dung chính nên nói bằng ngôn ngữ tác vụ, có thể kèm mã tham chiếu trong phần hỗ trợ.
+`ERR_27` helps log diagnostics but does not tell users what to do. Main messages should speak task language, optionally tucking a reference ID into support details.
 
-### “Kiểm tra ở trình duyệt thì máy chủ không cần kiểm tra nữa”
+### "Browser Validation Means the Server Doesn't Need to Validate"
 
-Kiểm tra trình duyệt giúp phản hồi nhanh, nhưng không phải nguồn bảo đảm tính đúng đắn hoặc quyền truy cập. API phải kiểm tra đầy đủ, và giao diện phải xử lý phản hồi lỗi của API.
+Browser checks provide fast feedback, not correctness or security guarantees. The API must perform full validation, and the UI must handle API error responses gracefully.
 
-### “Thất bại thì xóa biểu mẫu để bắt đầu lại”
+### "On Failure, Clear the Form and Start Over"
 
-Điều này làm tăng mất mát công sức, nhất là với biểu mẫu dài. Phần lớn trường hợp cần giữ dữ liệu đã nhập, đưa người dùng về nơi cần sửa và bảo vệ thông tin nhạy cảm theo chính sách.
+This wastes user effort, especially on long forms. Most cases should preserve entered data, guide users to what needs fixing, and protect sensitive fields according to policy.
 
-### “Mất kết nối là chắc chắn chưa xử lý”
+### "Lost Connection Definitely Means Unprocessed"
 
-Trong hệ thống phân tán, mất phản hồi không đồng nghĩa máy chủ chưa áp dụng yêu cầu. Những thao tác như thanh toán, tạo đơn hoặc gửi biểu mẫu phải có cơ chế truy vấn trạng thái và phòng tránh tác dụng trùng.
+In distributed systems, a lost response does not mean the server skipped the request. Operations like payments, orders, or submissions need status lookup and deduplication safeguards.
 
-### “Thông báo lỗi chỉ là việc của người viết câu chữ”
+### "Error Messages Are Just Copywriting"
 
-Một giao diện không thể nói “Có thể hoàn tác” nếu dữ liệu không được giữ lại; không thể nói “Đã lưu” nếu chưa có xác nhận. Trải nghiệm lỗi phụ thuộc cả thiết kế, API, cơ sở dữ liệu và hạ tầng.
+An interface cannot truthfully claim "Can be undone" if data is already gone, nor "Saved" without confirmation. Error experience depends jointly on design, APIs, databases, and infrastructure.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-**Bài 1 — Phân loại tình huống.** Một người biết cần lưu tài liệu nhưng bấm nhầm “Xóa”; một người tưởng “Xem trước” đồng nghĩa “Đã gửi”; một người bấm “Gửi” đúng nhưng máy chủ timeout. Hãy phân loại và đề xuất một cách hỗ trợ cho mỗi trường hợp.
+**Exercise 1 — Classify Situations.** Someone means to save a document but accidentally clicks "Delete"; someone thinks "Preview" means "Submitted"; someone clicks "Submit" properly but the server times out. Classify each and propose one way to help.
 
-**Gợi ý đáp án:** bấm nhầm là slip, nên tách nút và hỗ trợ Undo; hiểu sai là mistake, nên cải thiện nhãn/trạng thái; timeout là lỗi kỹ thuật, nên giữ dữ liệu và cung cấp cách kiểm tra hoặc thử lại an toàn.
+**Suggested answer:** clicking wrong button is a slip—separate buttons and support Undo; misunderstanding is a mistake—improve labels/states; timeout is a technical error—preserve data and offer safe status check or retry.
 
-**Bài 2 — Viết lại thông báo.** Thay “Something went wrong” trong tình huống biểu mẫu có 2 trường sai, máy chủ đã xác định rõ các trường ấy.
+**Exercise 2 — Rewrite a Message.** Replace "Something went wrong" when a form has 2 invalid fields identified by the server.
 
-**Ví dụ đáp án:** “Chưa gửi được hồ sơ. Kiểm tra lại số điện thoại và ngày sinh được đánh dấu bên dưới; các thông tin khác vẫn được giữ lại.” Kèm thông báo cụ thể ngay mỗi trường.
+**Example answer:** "Could not submit application. Check the phone number and birth date marked below; your other entries are still preserved." Pair with specific inline messages at each field.
 
-**Bài 3 — Phân biệt phản hồi mạng.** Người dùng tạo đơn hàng, máy chủ đã lưu đơn nhưng phản hồi mất. Có thể hiển thị ngay “Đơn hàng thất bại, hãy đặt lại” không? Vì sao?
+**Exercise 3 — Interpret Network Feedback.** A user creates an order, the server saves it, and the response is lost. Can the UI immediately say "Order failed, please place it again"? Why?
 
-**Đáp án:** Không. Kết quả chưa biết từ phía trình duyệt; đặt lại có thể tạo đơn trùng. Cần tra cứu trạng thái bằng mã giao dịch/yêu cầu và sử dụng cơ chế chống gửi trùng.
+**Answer:** No. From the browser's perspective the outcome is unknown; reordering may create a duplicate order. Look up status using transaction/request ID and enforce deduplication.
 
-**Bài 4 — Thiết kế luồng xóa.** Với một ghi chú có thể khôi phục từ thùng rác và một dữ liệu sẽ bị xóa vĩnh viễn, hãy chọn Undo hoặc Confirmation và giải thích.
+**Exercise 4 — Design Deletion Flows.** Compare a note recoverable from trash versus data that will be permanently deleted; choose Undo or Confirmation and explain.
 
-**Gợi ý:** Với ghi chú có thùng rác, có thể cho xóa và Undo; với xóa vĩnh viễn, cần cảnh báo hậu quả và xác nhận rõ ràng, đồng thời cân nhắc quy trình sao lưu/phục hồi.
+**Hint:** For trashable notes, allow deletion with Undo; for permanent deletion, warn of consequences and require explicit confirmation, while considering backup/restore policies.
 
-**Bài 5 — Phân tích xung đột.** Hai người sửa cùng hồ sơ từ phiên bản 5. Người A lưu phiên bản 6; người B gửi bản cũ. Hệ thống nên làm gì để tránh mất dữ liệu?
+**Exercise 5 — Analyze a Conflict.** Two users edit the same profile from version 5. User A saves version 6; user B submits an edit based on the stale version. What should the system do to prevent data loss?
 
-**Đáp án:** Kiểm tra phiên bản khi ghi, phát hiện xung đột, giữ thay đổi B, cho xem bản mới và hỗ trợ hợp nhất hoặc lựa chọn có kiểm soát.
+**Answer:** Check version on write, detect conflict, preserve B's changes, show the newer version, and support controlled merging or selection.
 
-**Bài 6 — Kiểm thử khả năng tiếp cận.** Khi bấm gửi, một biểu mẫu hiện lỗi bằng viền đỏ nhưng không có chữ. Người dùng chỉ dùng bàn phím và trình đọc màn hình gặp khó khăn gì?
+**Exercise 6 — Test Accessibility.** On submit, a form highlights errors only with red borders and no text. What difficulties do keyboard-only and screen reader users face?
 
-**Đáp án:** Họ có thể không biết trường nào lỗi hoặc vì sao. Cần văn bản liên kết với trường, chỉ dẫn cụ thể, tiêu điểm và thông báo động phù hợp, đồng thời kiểm thử bằng công nghệ hỗ trợ.
+**Answer:** They may not know which field failed or why. Link descriptive text to fields, provide concrete instructions, manage focus and live announcements appropriately, and test with assistive technologies.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Ngăn ngừa lỗi** bắt đầu từ nhãn rõ nghĩa, trạng thái hiển thị, ràng buộc hợp lý, giá trị mặc định an toàn và khả năng nhận biết lựa chọn.
-- **Thông báo lỗi hữu ích** mô tả vấn đề cụ thể, mức ảnh hưởng và hành động tiếp theo; không đổ lỗi hoặc khẳng định điều hệ thống chưa biết.
-- **Phục hồi** cần giữ lại công sức, hỗ trợ sửa, Undo, khôi phục hoặc đối soát trạng thái; mỗi loại lỗi có đường xử lý khác nhau.
-- **UI và backend cùng chịu trách nhiệm.** Xác thực dữ liệu ở máy chủ, chống yêu cầu trùng, kiểm tra phiên bản và lưu bản nháp tạo cơ sở kỹ thuật cho một trải nghiệm phục hồi đáng tin.
-- **Khả năng tiếp cận là một phần của xử lý lỗi:** người dùng phải nhận ra, hiểu và sửa lỗi được qua nhiều phương thức tương tác.
-- **Đo và kiểm thử theo mục tiêu thật:** bao nhiêu người hoàn thành sau lỗi, có mất dữ liệu hay tác dụng trùng không, và lỗi nào lặp lại có thể ngăn từ đầu.
+- **Error prevention** starts with clear labels, visible states, sensible constraints, safe defaults, and recognizable options.
+- **Helpful error messages** describe the specific problem, impact, and next action; never blame users or claim facts the system does not know.
+- **Recovery** requires preserving effort, supporting edits, Undo, restoration, or state reconciliation; different errors require different recovery paths.
+- **UI and backend share responsibility.** Server-side validation, deduplication, version checks, and draft persistence form the technical foundation for trustworthy recovery.
+- **Accessibility is part of error handling:** users must be able to detect, understand, and fix errors across interaction modes.
+- **Measure and test against real goals:** how many users complete after an error, whether data loss or duplicate effects occur, and which recurring errors can be prevented upfront.
 
-### Thuật ngữ chính
+### Key Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Slip | Thực hiện sai thao tác dù mục tiêu người dùng là đúng. |
-| Mistake | Chọn kế hoạch hoặc hành động sai vì hiểu sai tình huống/hệ thống. |
-| Constraint | Giới hạn lựa chọn để giảm hành động không hợp lệ. |
-| Signifier | Dấu hiệu giúp nhận biết nơi và cách tương tác. |
-| Validation | Kiểm tra dữ liệu đáp ứng quy tắc hợp lệ. |
-| Inline error | Thông báo lỗi gần điều khiển hoặc trường liên quan. |
-| Error summary | Phần tổng hợp lỗi, thường có liên kết đến các vị trí cần sửa. |
-| Recovery | Đưa người dùng trở về trạng thái có thể tiếp tục và đạt mục tiêu. |
-| Undo | Thao tác đảo ngược một thay đổi đã thực hiện nếu hệ thống hỗ trợ. |
-| Autosave | Tự lưu tiến trình công việc, cần báo rõ trạng thái lưu. |
-| Idempotency | Tính chất cho phép lặp yêu cầu theo hợp đồng mà không nhân tác dụng ngoài ý muốn. |
-| Conflict / lost update | Xung đột cập nhật / việc thay đổi trước đó bị ghi đè không chủ ý. |
-| Focus management | Cách giao diện điều hướng tiêu điểm bàn phím hoặc công nghệ hỗ trợ. |
-| Error code / request ID | Mã phân loại lỗi / mã tham chiếu để tra cứu hỗ trợ kỹ thuật. |
+| Slip | Executing the wrong action despite having the right goal. |
+| Mistake | Choosing a flawed plan or action due to misunderstanding the situation or system. |
+| Constraint | Limiting options to reduce invalid actions. |
+| Signifier | A cue helping users perceive where and how to interact. |
+| Validation | Checking data against validity rules. |
+| Inline error | Error message placed near the related control or field. |
+| Error summary | Consolidated list of errors, typically linking to places needing fixes. |
+| Recovery | Returning users to a state where they can continue and reach their goal. |
+| Undo | Reversing a completed change if supported by the system. |
+| Autosave | Automatically saving work progress, requiring clear save-state feedback. |
+| Idempotency | Property allowing a request to repeat per contract without multiplying unintended side effects. |
+| Conflict / lost update | Update conflict / prior changes being unintentionally overwritten. |
+| Focus management | How an interface directs keyboard or assistive-technology focus. |
+| Error code / request ID | Error classification code / reference identifier for technical support lookup. |

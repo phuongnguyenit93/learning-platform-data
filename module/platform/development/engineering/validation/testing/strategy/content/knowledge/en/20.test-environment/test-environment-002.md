@@ -1,515 +1,515 @@
-# Chọn môi trường riêng, dùng chung hoặc tạm theo lần chạy
+# Choosing Dedicated, Shared, or Ephemeral Per-Run Environments
 
-## 1. Vì sao cần lựa chọn mô hình môi trường kiểm thử?
+## 1. Why Do We Need to Choose a Test Environment Model?
 
-Môi trường kiểm thử ảnh hưởng trực tiếp đến độ tin cậy, tốc độ phản hồi và chi phí của hoạt động xác nhận. Cùng một bộ kiểm thử có thể cho kết quả khác nhau nếu chạy trên cấu hình, phiên bản dịch vụ, dữ liệu, mạng hoặc tài nguyên khác nhau. Môi trường thiếu cô lập có thể khiến hai lần chạy tác động lẫn nhau; môi trường quá ổn định nhưng khác xa sản xuất có thể che giấu lỗi tích hợp; môi trường được tạo mới cho mọi lần chạy có thể tốn tài nguyên hoặc mất quá nhiều thời gian khởi tạo.
+The test environment directly affects the reliability, feedback speed, and cost of validation activities. The same test suite can produce different results if run against different configurations, service versions, data, networks, or resources. An insufficiently isolated environment can cause two runs to interfere with each other; an overly stable environment that differs significantly from production can hide integration bugs; an environment created fresh for every run can consume excessive resources or take too long to spin up.
 
-Ba mô hình thường được cân nhắc là:
+Three models are commonly considered:
 
-- **Môi trường riêng (dedicated environment):** tài nguyên hoặc một phần hệ thống được dành riêng cho một nhóm, một sản phẩm, một mục đích kiểm thử hoặc một khoảng thời gian xác định.
-- **Môi trường dùng chung (shared environment):** nhiều người, nhóm hoặc pipeline cùng sử dụng một tập dịch vụ và tài nguyên kiểm thử.
-- **Môi trường tạm theo lần chạy (ephemeral/per-run environment):** môi trường được tạo cho một test run, pull request, nhánh hoặc phiên kiểm thử rồi được thu hồi sau khi hoàn tất.
+- **Dedicated environment:** resources or a portion of the system are reserved exclusively for a team, a product, a testing purpose, or a defined time window.
+- **Shared environment:** multiple people, teams, or pipelines use a single shared set of services and testing resources.
+- **Ephemeral/per-run environment:** an environment created for a specific test run, pull request, branch, or testing session and torn down once complete.
 
-Không có mô hình nào phù hợp với mọi loại kiểm thử. Môi trường riêng giúp kiểm soát thay đổi và tài nguyên nhưng có thể tốn chi phí. Môi trường dùng chung thuận tiện cho kiểm thử xuyên dịch vụ và sử dụng tài nguyên hiệu quả nhưng cần quản lý xung đột. Môi trường tạm hỗ trợ cô lập và tái lập nhưng đòi hỏi tự động hóa cấp phát, cấu hình, dữ liệu và dọn dẹp.
+No single model fits every type of testing. Dedicated environments make it easier to control changes and resources but can be expensive. Shared environments are convenient for cross-service testing and efficient resource utilization but require conflict management. Ephemeral environments support isolation and reproducibility but require automation for provisioning, configuration, data, and cleanup.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, lựa chọn môi trường cần xuất phát từ mục tiêu kiểm thử, mức rủi ro, độ trung thực cần thiết, thời gian phản hồi, khả năng cô lập, nhu cầu phối hợp, chi phí và năng lực vận hành. Có thể kết hợp cả ba mô hình trong cùng một chiến lược: kiểm thử nhanh trên môi trường tạm, kiểm thử tích hợp xuyên nhóm trên môi trường dùng chung và kiểm thử hiệu năng hoặc phần cứng trên môi trường riêng.
+Within **VALIDATION_TESTING_STRATEGY**, environment selection must stem from test objectives, risk level, required fidelity, feedback time, isolation capability, coordination needs, cost, and operational capacity. All three models can be combined in one strategy: fast tests on ephemeral environments, cross-team integration tests on shared environments, and performance or hardware tests on dedicated environments.
 
-## 2. Hiểu ba mô hình môi trường
+## 2. Understanding the Three Environment Models
 
-### 2.1. Môi trường riêng
+### 2.1. Dedicated Environment
 
-Môi trường riêng là môi trường có tài nguyên, cấu hình hoặc quyền sử dụng được dành cho một đối tượng cụ thể. Đối tượng đó có thể là một nhóm, một dịch vụ, một chương trình kiểm thử hoặc một hoạt động có thời gian dài.
+A dedicated environment is one whose resources, configuration, or usage rights are reserved for a specific entity. That entity could be a team, a service, a testing program, or a long-running activity.
 
-Ví dụ:
+Examples:
 
-- Một nhóm sở hữu một môi trường staging riêng để xác nhận các thay đổi trước phát hành.
-- Một cụm máy chủ được dành riêng cho kiểm thử hiệu năng để tránh tải từ nhóm khác làm sai kết quả.
-- Một thiết bị phần cứng hoặc thiết bị di động vật lý được dành cho nhóm kiểm thử tương thích.
-- Một môi trường tích hợp dành riêng cho một dự án có nhiều phụ thuộc phức tạp.
+- A team owns a dedicated staging environment to verify changes prior to release.
+- A server cluster is reserved exclusively for performance testing so load from other teams does not skew results.
+- A hardware rig or physical mobile device is dedicated to a compatibility testing team.
+- An integration environment dedicated to a project with many complex dependencies.
 
-**Ưu điểm**
+**Advantages**
 
-- Dễ kiểm soát thời điểm triển khai, cấu hình, phiên bản và dữ liệu.
-- Giảm xung đột do nhóm khác thay đổi môi trường trong lúc kiểm thử.
-- Có thể dành đủ tài nguyên cho các phép đo hiệu năng hoặc kiểm thử kéo dài.
-- Dễ tái hiện lỗi khi trạng thái môi trường được giữ ổn định.
-- Phù hợp với thiết bị, phần mềm có giấy phép, mạng hoặc phụ thuộc chuyên biệt.
+- Easy to control deployment timing, configuration, versions, and data.
+- Reduces conflicts caused by other teams altering the environment during testing.
+- Can dedicate sufficient resources for performance measurements or long-running tests.
+- Easy to reproduce defects when environment state is kept stable.
+- Suitable for hardware devices, licensed software, networks, or specialized dependencies.
 
-**Hạn chế**
+**Limitations**
 
-- Chi phí hạ tầng, giấy phép, bảo trì và giám sát có thể cao.
-- Tài nguyên có thể nhàn rỗi khi nhóm không sử dụng.
-- Cấu hình riêng có thể dần lệch khỏi cấu hình chuẩn hoặc sản xuất.
-- Nhóm sở hữu phải duy trì cập nhật, backup, dữ liệu và xử lý sự cố.
-- Nếu môi trường được tùy chỉnh quá nhiều, kết quả khó so sánh với môi trường khác.
+- Infrastructure, licensing, maintenance, and monitoring costs can be high.
+- Resources may sit idle when the team is not using them.
+- Custom configuration can gradually drift from standard or production configurations.
+- The owning team must maintain updates, backups, data, and incident handling.
+- If the environment is overly customized, results are difficult to compare with other environments.
 
-Môi trường riêng không có nghĩa là một máy chủ duy nhất hoặc không dùng chung bất kỳ thành phần nào. Có thể chỉ dành riêng namespace, database, cluster node, thiết bị hoặc khoảng thời gian sử dụng. Cần mô tả rõ phạm vi nào thực sự được cô lập.
+A dedicated environment does not necessarily mean a single server or zero shared components. Only a namespace, database, cluster node, device, or time window may be dedicated. Clearly describe which scope is actually isolated.
 
-### 2.2. Môi trường dùng chung
+### 2.2. Shared Environment
 
-Môi trường dùng chung là môi trường được nhiều người hoặc nhóm sử dụng theo quy tắc phối hợp. Ví dụ thường gặp là integration, QA hoặc staging environment của một sản phẩm có nhiều dịch vụ.
+A shared environment is used by multiple people or teams following coordination rules. Common examples are integration, QA, or staging environments of a multi-service product.
 
-**Ưu điểm**
+**Advantages**
 
-- Nhiều nhóm có thể xác nhận tích hợp trên cùng một cấu hình.
-- Giảm chi phí so với việc duy trì một bản sao đầy đủ cho từng nhóm.
-- Phù hợp với kiểm thử xuyên dịch vụ, luồng nghiệp vụ liên nhóm và xác nhận cấu hình chung.
-- Giúp phát hiện vấn đề tương tác giữa các phiên bản dịch vụ được triển khai cùng nhau.
-- Có thể tập trung quản lý dữ liệu, quyền truy cập, giám sát và hỗ trợ.
+- Multiple teams can verify integration against the same configuration.
+- Reduces cost compared to maintaining a full copy for each team.
+- Suitable for cross-service testing, inter-team business flows, and verifying shared configuration.
+- Helps detect interaction issues between service versions deployed together.
+- Allows centralized management of data, access permissions, monitoring, and support.
 
-**Hạn chế**
+**Limitations**
 
-- Nhóm này có thể làm thay đổi dữ liệu hoặc cấu hình mà nhóm khác đang dùng.
-- Triển khai không đồng bộ có thể tạo tổ hợp phiên bản không được hỗ trợ.
-- Tài nguyên, tài khoản, cổng mạng hoặc dữ liệu có thể bị tranh chấp.
-- Lỗi môi trường khó tái hiện nếu trạng thái thay đổi liên tục.
-- Lịch bảo trì hoặc sự cố của một thành phần có thể chặn nhiều nhóm.
+- One team may alter data or configuration that another team is using.
+- Unsynchronized deployments can create unsupported combinations of versions.
+- Resources, accounts, network ports, or data may experience contention.
+- Environment issues are hard to reproduce if state changes continuously.
+- Maintenance windows or incidents in one component can block multiple teams.
 
-Môi trường dùng chung cần có chủ sở hữu, lịch sử dụng hoặc quy tắc điều phối, catalog phiên bản, quy trình thay đổi, cơ chế phân vùng dữ liệu và kênh thông báo. Nếu không có những điều kiện này, môi trường dễ trở thành nguồn gây nhiễu cho kiểm thử.
+A shared environment needs an owner, usage schedule or coordination rules, a version catalog, change procedures, data partitioning mechanisms, and notification channels. Without these conditions, the environment easily becomes a source of test noise.
 
-### 2.3. Môi trường tạm theo lần chạy
+### 2.3. Ephemeral Per-Run Environment
 
-Môi trường tạm được tạo tự động cho một đơn vị công việc cụ thể như pull request, commit, test run hoặc phiên kiểm thử. Khi hoàn thành hoặc hết thời hạn, môi trường được thu hồi.
+An ephemeral environment is provisioned automatically for a specific unit of work such as a pull request, commit, test run, or testing session. Upon completion or expiration, the environment is torn down.
 
-Môi trường tạm có thể là:
+An ephemeral environment may be:
 
-- Một stack dịch vụ chạy trong container hoặc máy ảo.
-- Một namespace riêng trong Kubernetes hoặc nền tảng tương tự.
-- Một database/schema riêng trong cụm database dùng chung.
-- Một preview deployment cho một pull request.
-- Một tenant hoặc bộ dữ liệu riêng trên nền tảng tích hợp.
+- A service stack running in containers or virtual machines.
+- A dedicated namespace in Kubernetes or a similar platform.
+- A dedicated database/schema in a shared database cluster.
+- A preview deployment for a pull request.
+- A dedicated tenant or dataset on an integration platform.
 
-**Ưu điểm**
+**Advantages**
 
-- Mỗi lần chạy có trạng thái và dữ liệu riêng, giảm ảnh hưởng chéo.
-- Có thể tạo lại từ mã nguồn và cấu hình đã phiên bản hóa.
-- Hỗ trợ chạy song song nhiều nhánh hoặc nhiều test run.
-- Dễ gắn môi trường với commit, test report và artifact.
-- Giảm tình trạng môi trường tồn tại lâu nhưng không rõ ai sở hữu.
+- Each run has its own state and data, reducing cross-impact.
+- Can be recreated from versioned source code and configuration.
+- Supports running multiple branches or test runs in parallel.
+- Easy to tie the environment to a commit, test report, and artifacts.
+- Reduces long-lived environments with unclear ownership.
 
-**Hạn chế**
+**Limitations**
 
-- Thời gian khởi tạo và dọn dẹp có thể làm tăng thời gian pipeline.
-- Cần tự động hóa provisioning, cấu hình, seed dữ liệu, readiness và cleanup.
-- Một số phụ thuộc không thể tạo mới cho mỗi lần chạy, như hệ thống đối tác, phần cứng hoặc dịch vụ có chi phí cao.
-- Nếu giới hạn tài nguyên không tốt, nhiều môi trường đồng thời có thể gây quá tải cụm.
-- Dữ liệu hoặc artifact có thể bị mất khi môi trường bị thu hồi nếu không lưu đúng cách.
+- Startup and teardown times can increase pipeline duration.
+- Requires automating provisioning, configuration, data seeding, readiness, and cleanup.
+- Some dependencies cannot be spun up fresh per run, such as partner systems, hardware, or high-cost services.
+- Without proper resource limits, many concurrent environments can overload the cluster.
+- Data or artifacts may be lost when the environment is torn down if not saved properly.
 
-Môi trường tạm không nhất thiết là bản sao đầy đủ của sản xuất. Có thể tạo một lát cắt tối thiểu gồm các dịch vụ cần thiết và mô phỏng một số phụ thuộc bên ngoài. Phần được mô phỏng và giới hạn của bằng chứng phải được ghi rõ.
+An ephemeral environment does not have to be a full replica of production. A minimal slice consisting of the necessary services can be created while simulating some external dependencies. What is simulated and the limits of the evidence must be clearly documented.
 
-## 3. Phân biệt môi trường với namespace, tenant và dữ liệu
+## 3. Distinguishing Environment from Namespace, Tenant, and Data
 
-Trong thực tế, các thuật ngữ này đôi khi bị dùng thay thế nhau nhưng không hoàn toàn giống nhau:
+In practice, these terms are sometimes used interchangeably, though they are not identical:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Environment | Tập hợp cấu hình, dịch vụ, tài nguyên và phụ thuộc dùng cho một mục đích triển khai/kiểm thử | Integration, QA, staging |
-| Namespace | Phạm vi logic để nhóm và cô lập tài nguyên trong một nền tảng | Namespace Kubernetes theo pull request |
-| Tenant | Phạm vi dữ liệu và quyền của một khách hàng/đơn vị trong ứng dụng đa thuê bao | Tenant kiểm thử của nhóm thanh toán |
-| Database/schema riêng | Phạm vi lưu trữ tách biệt cho dữ liệu kiểm thử | Schema test_run_482 |
-| Container/VM | Đơn vị đóng gói hoặc máy tính cung cấp môi trường thực thi | Container PostgreSQL hoặc VM kiểm thử |
-| Preview deployment | Bản triển khai tạm gắn với nhánh hoặc pull request | URL preview cho một thay đổi giao diện |
+| Environment | A set of configuration, services, resources, and dependencies used for a deployment/testing purpose | Integration, QA, staging |
+| Namespace | A logical scope to group and isolate resources within a platform | Kubernetes namespace per pull request |
+| Tenant | A data and permission scope for a customer/unit in a multi-tenant application | Payments team's test tenant |
+| Dedicated database/schema | A separated storage scope for test data | Schema `test_run_482` |
+| Container/VM | A packaging unit or compute machine providing an execution environment | PostgreSQL container or test VM |
+| Preview deployment | A temporary deployment tied to a branch or pull request | Preview URL for a UI change |
 
-Một namespace riêng trong cluster dùng chung có thể cung cấp mức cô lập tốt cho workload và dữ liệu, nhưng vẫn chia sẻ kernel, mạng, control plane hoặc database nền. Một tenant riêng có thể cô lập dữ liệu logic nhưng không bảo đảm tài nguyên CPU hay bộ nhớ được dành riêng. Vì vậy, cần đánh giá mức cô lập thực tế theo từng chiều.
+A dedicated namespace in a shared cluster can provide good workload and data isolation, yet still share the kernel, network, control plane, or underlying database. A dedicated tenant may isolate logical data but does not guarantee dedicated CPU or memory resources. Therefore, actual isolation must be evaluated across each dimension.
 
-## 4. Các chiều cần đánh giá khi chọn môi trường
+## 4. Dimensions to Evaluate When Choosing an Environment
 
-### 4.1. Mức cô lập
+### 4.1. Isolation Level
 
-Xác định điều gì cần được cô lập:
+Determine what needs to be isolated:
 
-- **Tài nguyên tính toán:** CPU, bộ nhớ, GPU, dung lượng lưu trữ và giới hạn đồng thời.
-- **Dữ liệu:** database, schema, bucket, queue, cache và file.
-- **Cấu hình:** feature flag, biến môi trường, secret, endpoint và tham số dịch vụ.
-- **Phiên bản:** ứng dụng, service dependency, schema và image.
-- **Mạng và bảo mật:** route, firewall, chứng chỉ, danh tính và quyền truy cập.
-- **Trạng thái:** session, message, cache, scheduler và dữ liệu nền.
-- **Thời gian:** lịch chạy, đồng hồ, timezone và thời điểm hết hạn.
+- **Compute resources:** CPU, memory, GPU, storage capacity, and concurrency limits.
+- **Data:** databases, schemas, buckets, queues, caches, and files.
+- **Configuration:** feature flags, environment variables, secrets, endpoints, and service parameters.
+- **Versions:** application, service dependencies, schemas, and images.
+- **Network and security:** routes, firewalls, certificates, identities, and access permissions.
+- **State:** sessions, messages, caches, schedulers, and background data.
+- **Time:** schedules, clocks, timezones, and expiration timestamps.
 
-Mức cô lập cần tương ứng với rủi ro. Kiểm thử đơn vị có thể chỉ cần tiến trình riêng; kiểm thử API có thể cần database riêng; kiểm thử hiệu năng có thể cần tài nguyên và mạng riêng; kiểm thử tích hợp có thể cần một số dịch vụ thật trong môi trường phối hợp.
+The isolation level should match the risk. Unit tests may only need a separate process; API tests may need a separate database; performance tests may need dedicated compute and network; integration tests may need several real services in a coordinated environment.
 
-### 4.2. Độ trung thực so với môi trường đích
+### 4.2. Fidelity to the Target Environment
 
-Độ trung thực (fidelity) phản ánh mức độ môi trường kiểm thử đại diện cho điều kiện mà hệ thống sẽ hoạt động. Cần xem xét:
+Fidelity reflects how closely the test environment represents the conditions under which the system will operate. Consider:
 
-- Phiên bản runtime, hệ điều hành và thư viện.
-- Phiên bản database, broker, cache và schema.
-- Cấu hình mạng, TLS, gateway và DNS.
-- Tài nguyên, topology, số replica và giới hạn kết nối.
-- Dữ liệu, phân bố, kích thước và trạng thái cache.
-- Cơ chế xác thực, phân quyền và secret.
-- Dịch vụ bên ngoài thật, sandbox hay simulator.
+- Runtime, operating system, and library versions.
+- Database, broker, cache, and schema versions.
+- Network, TLS, gateway, and DNS configuration.
+- Resources, topology, replica counts, and connection limits.
+- Data, distribution, size, and cache state.
+- Authentication, authorization, and secret mechanisms.
+- Real external services, sandboxes, or simulators.
 
-Môi trường giống sản xuất hơn không tự động tốt hơn cho mọi test. Kiểm thử nhanh và cô lập thường cần một môi trường đơn giản; xác nhận hiệu năng, bảo mật hoặc triển khai cần môi trường đại diện hơn. Điều quan trọng là biết giới hạn của mỗi kết quả.
+A more production-like environment is not automatically better for every test. Fast, isolated tests often need a simple environment; performance, security, or deployment validation needs a more representative environment. What matters is knowing the limits of each result.
 
-### 4.3. Tốc độ phản hồi
+### 4.3. Feedback Speed
 
-Đo tổng thời gian từ lúc yêu cầu môi trường đến khi có kết quả:
+Measure total time from requesting the environment to getting results:
 
-- Thời gian cấp phát tài nguyên.
-- Thời gian tải image và khởi động dịch vụ.
-- Thời gian migration và seed dữ liệu.
-- Thời gian chờ health check.
-- Thời gian chạy test.
-- Thời gian thu thập artifact và dọn dẹp.
+- Resource provisioning time.
+- Image pull and service startup time.
+- Migration and data seeding time.
+- Health check wait time.
+- Test execution time.
+- Artifact collection and cleanup time.
 
-Một môi trường tạm có mức cô lập cao nhưng mất 20 phút để khởi tạo có thể không phù hợp với mọi pull request. Có thể dùng môi trường tạm cho kiểm thử nhanh với phụ thuộc đóng gói sẵn, còn các kiểm thử dài chạy theo lịch hoặc trên môi trường riêng.
+A highly isolated ephemeral environment that takes 20 minutes to spin up may not suit every pull request. Ephemeral environments can be used for fast tests with pre-packaged dependencies, while long-running tests execute on a schedule or in a dedicated environment.
 
-### 4.4. Khả năng tái lập
+### 4.4. Reproducibility
 
-Môi trường có thể được tạo lại với cùng phiên bản, cấu hình và dữ liệu hay không? Cần phiên bản hóa hạ tầng dưới dạng mã, image, manifest, schema, cấu hình và script seed. Ghi lại commit, build ID, dependency version, seed và tham số quan trọng của lần chạy.
+Can the environment be recreated with the exact same versions, configuration, and data? Infrastructure as code, images, manifests, schemas, configuration, and seed scripts must be versioned. Record the commit, build ID, dependency versions, seed, and key parameters for each run.
 
-Môi trường dùng chung có thể khó tái lập nếu cấu hình bị thay đổi thủ công. Môi trường riêng cũng có thể trôi cấu hình theo thời gian. Môi trường tạm có lợi thế khi được tạo từ cấu hình có phiên bản, nhưng chỉ khi mọi phụ thuộc quan trọng đều được quản lý.
+Shared environments can be hard to reproduce if configuration is edited manually. Dedicated environments can also drift in configuration over time. Ephemeral environments have an advantage when built from versioned configuration, provided all critical dependencies are managed.
 
-### 4.5. Chi phí và mức sử dụng
+### 4.5. Cost and Utilization
 
-Không chỉ tính chi phí máy chủ. Cần tính:
+Do not count only server costs. Account for:
 
-- Chi phí tài nguyên và lưu trữ.
-- Giấy phép phần mềm hoặc thiết bị.
-- Chi phí vận hành, nâng cấp và hỗ trợ.
-- Thời gian chờ của nhóm.
-- Chi phí xử lý xung đột và flaky test.
-- Chi phí tạo, giữ và dọn môi trường tạm.
-- Chi phí dữ liệu, backup, artifact và giám sát.
+- Compute and storage resource costs.
+- Software or device licenses.
+- Operational, upgrade, and support costs.
+- Team wait time.
+- Cost of resolving conflicts and flaky tests.
+- Cost of creating, holding, and cleaning up ephemeral environments.
+- Data, backup, artifact, and monitoring costs.
 
-Môi trường riêng có thể nhàn rỗi nhưng cần thiết cho các phép đo có kiểm soát. Môi trường dùng chung tiết kiệm tài nguyên nhưng có thể tạo chi phí ẩn do chờ đợi và xung đột. Môi trường tạm có thể tự động thu hồi tài nguyên nhưng cần kiểm soát số lượng và thời gian tồn tại.
+Dedicated environments may sit idle yet remain necessary for controlled measurements. Shared environments save resources but can create hidden costs due to waiting and conflicts. Ephemeral environments can automatically reclaim resources, though concurrency counts and lifespans must be controlled.
 
-### 4.6. Khả năng vận hành và sở hữu
+### 4.6. Operability and Ownership
 
-Mỗi môi trường cần có owner hoặc nhóm chịu trách nhiệm về trạng thái, phiên bản, quyền truy cập, cảnh báo, backup, bảo trì và xử lý sự cố. Với môi trường tạm, cần xác định ai chịu trách nhiệm cho bộ điều khiển provisioning, template và cleanup.
+Every environment needs an owner or team responsible for status, versions, access permissions, alerts, backups, maintenance, and incident response. For ephemeral environments, define who is responsible for the provisioning controller, templates, and cleanup.
 
-Nếu không có chủ sở hữu, môi trường có thể bị bỏ quên, dùng phiên bản lỗi thời hoặc tích tụ dữ liệu. Việc có một URL hoạt động không đồng nghĩa môi trường được quản lý tốt.
+Without an owner, an environment can be neglected, run outdated versions, or accumulate stale data. Having a working URL does not equate to a well-managed environment.
 
-## 5. Chọn mô hình theo loại kiểm thử
+## 5. Choosing a Model by Test Type
 
-Không cần ép một loại kiểm thử vào một mô hình duy nhất. Bảng dưới đây là định hướng ban đầu:
+Do not force a test type into a single model. The table below offers initial guidance:
 
-| Hoạt động kiểm thử | Mô hình thường phù hợp | Lý do và lưu ý |
+| Test Activity | Typically Suitable Model | Rationale and Notes |
 |---|---|---|
-| Unit test | Tiến trình cục bộ hoặc runner cô lập | Nhanh, ít phụ thuộc; thường không cần môi trường dịch vụ đầy đủ |
-| Component/repository test | Container hoặc môi trường tạm | Có thể tạo database/broker theo phiên bản và dữ liệu riêng |
-| API test | Môi trường tạm hoặc namespace riêng; shared cho một số luồng tích hợp | Cần dữ liệu cô lập và endpoint ổn định |
-| Contract test | Môi trường tạm hoặc provider verification trên runner; shared sandbox khi cần | Hợp đồng cần được xác minh với phiên bản provider phù hợp |
-| Integration test xuyên dịch vụ | Shared environment có quản trị hoặc ephemeral stack nếu khả thi | Cần nhiều dịch vụ phối hợp và tổ hợp phiên bản rõ |
-| End-to-end test | Staging/shared được kiểm soát hoặc preview environment | Cần hành trình thực tế; nên giới hạn số kịch bản dài |
-| Kiểm thử hiệu năng | Dedicated hoặc môi trường có tài nguyên cô lập | Tránh tải từ nhóm khác làm sai số đo |
-| Kiểm thử bảo mật | Dedicated hoặc môi trường được phê duyệt với dữ liệu an toàn | Cần kiểm soát phạm vi, quyền và tác động |
-| Kiểm thử tương thích thiết bị | Dedicated device lab hoặc lịch dùng chung có quản lý | Phần cứng và hệ điều hành có thể không dễ tạo tạm |
-| Kiểm thử phục hồi/chaos | Môi trường riêng hoặc môi trường được giới hạn rõ | Cần kiểm soát blast radius và khả năng khôi phục |
+| Unit test | Local process or isolated runner | Fast, minimal dependencies; usually needs no full service environment |
+| Component/repository test | Container or ephemeral environment | Can create versioned database/broker and isolated data |
+| API test | Ephemeral environment or dedicated namespace; shared for some integration flows | Needs isolated data and stable endpoints |
+| Contract test | Ephemeral environment or provider verification on runner; shared sandbox when needed | Contracts must be verified against compatible provider versions |
+| Cross-service integration test | Governed shared environment or ephemeral stack if feasible | Requires multiple services coordinating and clear version combinations |
+| End-to-end test | Controlled staging/shared or preview environment | Needs realistic journeys; should limit the number of long scenarios |
+| Performance testing | Dedicated or resource-isolated environment | Prevents load from other teams skewing measurements |
+| Security testing | Dedicated or approved environment with safe data | Requires control over scope, permissions, and impact |
+| Device compatibility testing | Dedicated device lab or managed shared schedule | Physical hardware and OS cannot easily be created ephemerally |
+| Resilience/chaos testing | Dedicated environment or clearly bounded environment | Must control blast radius and recoverability |
 
-Một chiến lược phổ biến là:
+A common strategy is:
 
 ~~~text
 Pull request
     |
     v
-Runner/unit test và môi trường tạm cho API/component
+Runner/unit tests and ephemeral environment for API/component
     |
     v
-Môi trường tích hợp dùng chung hoặc stack tạm xuyên dịch vụ
+Shared integration environment or ephemeral cross-service stack
     |
     v
-Môi trường riêng cho hiệu năng/bảo mật/chuyên biệt
+Dedicated environment for performance/security/specialized testing
     |
     v
-Staging có kiểm soát và xác nhận trước phát hành
+Controlled staging and pre-release verification
     |
     v
-Smoke test và giám sát sau triển khai
+Post-deployment smoke tests and monitoring
 ~~~
 
-Luồng thực tế có thể chạy một số bước song song hoặc theo lịch. Mỗi bước cần chỉ rõ loại rủi ro được xác nhận và phần nào chưa được kiểm tra.
+In practice, some steps may run in parallel or on a schedule. Each step must specify what type of risk is verified and what remains untested.
 
-## 6. Quy trình lựa chọn mô hình môi trường
+## 6. Process for Selecting an Environment Model
 
-### Bước 1: Xác định mục tiêu và rủi ro
+### Step 1: Define Objectives and Risks
 
-Mô tả hành vi cần kiểm tra, hậu quả nếu lỗi và bằng chứng cần có. Ví dụ, kiểm thử concurrency cần tài nguyên và trạng thái có thể kiểm soát; kiểm thử giao diện có thể cần một trình duyệt và API test environment; kiểm thử hiệu năng cần cấu hình tài nguyên đại diện.
+Describe the behavior to test, consequences of failure, and required evidence. For example, concurrency testing needs controllable resources and state; UI testing may require a browser and API test environment; performance testing needs representative resource configuration.
 
-### Bước 2: Liệt kê phụ thuộc
+### Step 2: List Dependencies
 
-Xác định ứng dụng, database, broker, cache, dịch vụ ngoài, thiết bị, gateway, hệ thống xác thực và dữ liệu cần thiết. Phân loại phụ thuộc có thể đóng gói, mô phỏng, dùng chung hoặc phải truy cập qua sandbox/thiết bị thật.
+Identify required applications, databases, brokers, caches, external services, devices, gateways, authentication systems, and data. Classify which dependencies can be containerized, simulated, shared, or accessed via sandboxes/real devices.
 
-### Bước 3: Xác định mức cô lập cần thiết
+### Step 3: Determine Required Isolation Level
 
-Đánh giá khả năng test run ảnh hưởng lẫn nhau. Nếu một test sửa dữ liệu dùng chung, chạy song song có thể gây sai kết quả. Nếu kiểm thử tải chia sẻ CPU và mạng với nhóm khác, số đo có thể không đáng tin.
+Assess the likelihood of test runs affecting each other. If a test modifies shared data, parallel execution can cause erroneous results. If load testing shares CPU and network with another team, measurements may be unreliable.
 
-### Bước 4: Xác định độ trung thực cần thiết
+### Step 4: Determine Required Fidelity
 
-Liệt kê những khác biệt có thể làm thay đổi kết quả: phiên bản database, topology, dữ liệu, cache, quyền, mạng, cấu hình hoặc phụ thuộc. Chọn môi trường có đủ độ trung thực cho rủi ro đang xác nhận và ghi rõ phần khác biệt.
+List differences that could alter outcomes: database version, topology, data, cache, permissions, network, configuration, or dependencies. Choose an environment with sufficient fidelity for the risk being verified and explicitly note differences.
 
-### Bước 5: So sánh tốc độ, chi phí và khả năng vận hành
+### Step 5: Compare Speed, Cost, and Operability
 
-Ước lượng thời gian khởi tạo, thời gian chờ, tài nguyên, công sức hỗ trợ, mức sử dụng và chi phí dọn dẹp. Đánh giá khả năng tự động hóa, theo dõi và phục hồi.
+Estimate startup time, wait time, resources, support effort, utilization, and cleanup cost. Evaluate automation, observability, and recovery capabilities.
 
-### Bước 6: Chọn mô hình hoặc tổ hợp
+### Step 6: Choose a Model or Combination
 
-Chọn môi trường riêng, dùng chung hoặc tạm theo lần chạy. Có thể kết hợp, ví dụ tạo namespace tạm trong cluster dùng chung nhưng kết nối đến một sandbox đối tác cố định. Ghi rõ phần nào được cô lập và phần nào vẫn dùng chung.
+Choose dedicated, shared, or ephemeral per-run. Combinations are possible—for example, creating an ephemeral namespace in a shared cluster while connecting to a fixed partner sandbox. Document clearly what is isolated and what remains shared.
 
-### Bước 7: Định nghĩa vòng đời và quy tắc sử dụng
+### Step 7: Define Lifecycle and Usage Rules
 
-Quy định cách yêu cầu/tạo môi trường, điều kiện sẵn sàng, phiên bản, dữ liệu, quyền, thời hạn, cleanup và xử lý sự cố. Với môi trường dùng chung, xác định lịch, quy tắc thay đổi và thông báo. Với môi trường tạm, xác định TTL và cơ chế thu hồi.
+Specify how to request/create environments, readiness criteria, versions, data, permissions, lifespans, cleanup, and incident handling. For shared environments, define schedules, change rules, and notifications. For ephemeral environments, define TTL and reclamation mechanisms.
 
-### Bước 8: Đo lường và xem xét lại
+### Step 8: Measure and Review
 
-Theo dõi thời gian chờ, tỷ lệ môi trường sẵn sàng, flaky test, xung đột, mức sử dụng, chi phí và lỗi do sai khác môi trường. Xem xét lại khi kiến trúc, số nhóm, tải kiểm thử hoặc yêu cầu bảo mật thay đổi.
+Track wait times, environment readiness rates, flaky tests, conflicts, utilization, costs, and bugs caused by environment mismatches. Review when architecture, team count, test load, or security requirements change.
 
-## 7. Quản trị môi trường riêng
+## 7. Governing Dedicated Environments
 
-### 7.1. Xác định mục đích và giới hạn
+### 7.1. Define Purpose and Boundaries
 
-Mỗi môi trường riêng cần nêu rõ được dùng cho việc gì, ai được sử dụng, phụ thuộc nào được kết nối và loại kiểm thử nào được phép chạy. Ví dụ, môi trường performance dành cho đo tải có thể không cho phép triển khai tùy ý trong thời gian đo.
+Each dedicated environment must specify what it is used for, who may use it, which dependencies are connected, and which test types are permitted to run. For example, a performance environment used for load measurement may prohibit arbitrary deployments during measurement windows.
 
-### 7.2. Quản lý cấu hình và phiên bản
+### 7.2. Manage Configuration and Versions
 
-Dùng cấu hình có phiên bản và quy trình triển khai được kiểm soát. Ghi nhận image, runtime, database, schema, cấu hình gateway và feature flag. Tránh chỉnh sửa thủ công không có lịch sử vì sẽ làm mất khả năng tái lập.
+Use versioned configuration and controlled deployment processes. Record images, runtimes, databases, schemas, gateway configurations, and feature flags. Avoid unlogged manual edits because they destroy reproducibility.
 
-### 7.3. Lịch bảo trì và trạng thái
+### 7.3. Maintenance Schedule and Status
 
-Đặt lịch cập nhật, backup, kiểm tra dung lượng, chứng chỉ và dependency. Có dashboard hoặc thông tin trạng thái để người dùng biết môi trường sẵn sàng, đang bảo trì hay bị lỗi.
+Schedule updates, backups, capacity checks, certificate checks, and dependency checks. Provide a status dashboard or channel so users know whether the environment is ready, under maintenance, or degraded.
 
-### 7.4. Tránh môi trường riêng bị lệch
+### 7.4. Prevent Drift in Dedicated Environments
 
-Môi trường riêng tồn tại lâu có nguy cơ drift: phiên bản và cấu hình dần khác chuẩn. Định kỳ tái tạo hoặc đối chiếu cấu hình với baseline. Nếu có khác biệt có chủ đích, ghi rõ lý do và giới hạn kết quả kiểm thử.
+Long-lived dedicated environments carry a risk of drift: versions and configuration gradually diverge from standards. Periodically recreate or reconcile configuration against the baseline. If intentional differences exist, document the reason and limits on test results.
 
-## 8. Quản trị môi trường dùng chung
+## 8. Governing Shared Environments
 
-### 8.1. Chủ sở hữu và catalog
+### 8.1. Owner and Catalog
 
-Mỗi môi trường dùng chung cần có owner, mô tả mục đích, URL/endpoint nội bộ, thành phần, phiên bản hiện tại, lịch bảo trì và kênh hỗ trợ. Catalog giúp nhóm biết môi trường nào phù hợp và ai có quyền thay đổi.
+Every shared environment needs an owner, purpose description, internal URL/endpoints, components, current versions, maintenance schedule, and support channel. A catalog helps teams know which environment is suitable and who has permission to change it.
 
-### 8.2. Điều phối lịch sử dụng và triển khai
+### 8.2. Coordinate Usage Schedules and Deployments
 
-Với hoạt động có tác động lớn như hồi quy đầu cuối, migration hoặc kiểm thử tải, có thể cần đặt lịch. Không phải mọi thao tác đều cần đặt lịch; namespace và dữ liệu riêng có thể cho phép nhiều nhóm chạy song song.
+High-impact activities like end-to-end regression, migrations, or load testing may require scheduling. Not every operation requires a booking; isolated namespaces and data can let multiple teams run in parallel.
 
-Quy định thời điểm đóng băng phiên bản, cách thông báo triển khai và cách xử lý khi một nhóm cần thay đổi khẩn cấp. Ghi lại phiên bản từng dịch vụ trong mỗi lần chạy để hiểu tổ hợp đã được kiểm thử.
+Define version freeze windows, deployment notification rules, and how to handle urgent changes from a team. Record each service's version per run to understand the exact combination tested.
 
-### 8.3. Cô lập dữ liệu và trạng thái
+### 8.3. Isolate Data and State
 
-Dùng tenant, schema, namespace hoặc tiền tố dữ liệu riêng cho từng nhóm/test run. Nếu không thể cô lập hoàn toàn, quy định quyền ghi, lịch chạy và quy trình reset. Test cần dọn dữ liệu do chính nó tạo ra và tránh xóa dữ liệu của nhóm khác.
+Use separate tenants, schemas, namespaces, or data prefixes per team/test run. Where full isolation is impossible, enforce write permissions, run schedules, and reset procedures. Tests should clean up data they create and avoid deleting data belonging to other teams.
 
-Cache, queue và file storage cũng cần được tính đến. Chỉ tách database nhưng dùng chung queue hoặc cache có thể vẫn gây nhiễu. Có thể dùng key prefix, queue riêng hoặc consumer group riêng nếu nền tảng hỗ trợ.
+Caches, queues, and file storage must also be accounted for. Isolating only the database while sharing a queue or cache can still cause interference. Use key prefixes, dedicated queues, or separate consumer groups where the platform supports them.
 
-### 8.4. Theo dõi thay đổi và sức khỏe
+### 8.4. Monitor Changes and Health
 
-Theo dõi trạng thái dịch vụ, CPU, bộ nhớ, dung lượng, queue lag, kết nối database, chứng chỉ, DNS và lỗi triển khai. Khi môi trường không khỏe, công bố trạng thái để nhóm không kết luận nhầm lỗi môi trường thành lỗi sản phẩm.
+Monitor service status, CPU, memory, storage, queue lag, database connections, certificates, DNS, and deployment failures. When the environment is unhealthy, announce its status so teams do not misclassify environment failures as product defects.
 
-### 8.5. Xử lý xung đột
+### 8.5. Resolving Conflicts
 
-Khi phát hiện hai nhóm ảnh hưởng lẫn nhau, xác định thành phần dùng chung, thời điểm thay đổi và dữ liệu bị tác động. Khôi phục môi trường, chạy smoke test và thông báo các nhóm. Sau đó quyết định có cần tăng mức cô lập, thêm namespace hay thay đổi lịch sử dụng.
+When two teams interfere with each other, identify the shared component, timing of changes, and affected data. Restore the environment, run smoke tests, and notify the teams. Then decide whether to increase isolation, add namespaces, or adjust usage schedules.
 
-## 9. Tự động hóa môi trường tạm theo lần chạy
+## 9. Automating Ephemeral Per-Run Environments
 
-### 9.1. Vòng đời tiêu chuẩn
+### 9.1. Standard Lifecycle
 
-Một môi trường tạm nên có vòng đời tự động và có thể quan sát:
+An ephemeral environment should have an automated, observable lifecycle:
 
 ~~~text
-Yêu cầu môi trường (PR/commit/test run)
+Environment request (PR/commit/test run)
                  |
                  v
-       Cấp phát tài nguyên/namespace
+       Provision resources/namespace
                  |
                  v
-       Triển khai phiên bản xác định
+       Deploy specific version
                  |
                  v
-       Seed dữ liệu và cấu hình
+       Seed data and configuration
                  |
                  v
-       Health check và readiness
+       Health checks and readiness
                  |
                  v
-       Chạy kiểm thử và thu thập artifact
+       Run tests and collect artifacts
                  |
                  v
-       Giữ môi trường để điều tra (nếu cần)
+       Preserve environment for investigation (if needed)
                  |
                  v
-       Cleanup và xác nhận thu hồi
+       Cleanup and confirm reclamation
 ~~~
 
-Nếu test thất bại, có thể giữ môi trường trong một khoảng thời gian giới hạn để điều tra. Cần có TTL và cơ chế thu hồi tự động để tránh môi trường lỗi tồn tại vô hạn.
+If tests fail, the environment may be retained for a limited period for investigation. A TTL and automatic reclamation mechanism are required so failed environments do not persist indefinitely.
 
-### 9.2. Gắn môi trường với định danh lần chạy
+### 9.2. Tie Environment to Run Identifiers
 
-Đặt tên hoặc label theo PR, commit hoặc run ID. Metadata nên bao gồm:
+Name or label environments by PR, commit, or run ID. Metadata should include:
 
-- Owner hoặc nhóm yêu cầu.
-- Commit/build và phiên bản image.
-- Thời điểm tạo và TTL.
-- Namespace, tenant hoặc database/schema.
-- Trạng thái provisioning/readiness/test/cleanup.
-- Liên kết đến pipeline và artifact.
+- Requesting owner or team.
+- Commit/build and image versions.
+- Creation time and TTL.
+- Namespace, tenant, or database/schema.
+- Provisioning/readiness/test/cleanup status.
+- Links to pipeline and artifacts.
 
-Không đưa thông tin nhạy cảm vào tên hoặc label. ID nên đủ duy nhất để tránh hai test run dùng chung tài nguyên ngoài ý muốn.
+Do not include sensitive information in names or labels. IDs should be unique enough to prevent two test runs from unintentionally sharing resources.
 
-### 9.3. Quản lý tài nguyên và giới hạn đồng thời
+### 9.3. Resource Management and Concurrency Limits
 
-Đặt quota cho CPU, memory, storage, số pod, database connection và số môi trường đồng thời. Có thể giới hạn số preview environment theo nhóm hoặc ưu tiên pull request quan trọng. Khi hết quota, pipeline nên báo trạng thái chờ rõ ràng thay vì treo không thời hạn.
+Set quotas for CPU, memory, storage, pod counts, database connections, and concurrent environments. You may cap preview environments per team or prioritize critical pull requests. When quota is exhausted, pipelines should report a clear waiting state rather than hanging indefinitely.
 
-Theo dõi thời gian sống trung bình, tỷ lệ môi trường bị rò rỉ và chi phí theo nhóm. Thu hồi môi trường đã hết TTL, nhưng giữ artifact và metadata cần thiết trước khi xóa.
+Track average lifespan, leaked environment rate, and cost per team. Reclaim expired-TTL environments while preserving necessary artifacts and metadata prior to deletion.
 
-### 9.4. Readiness và phụ thuộc
+### 9.4. Readiness and Dependencies
 
-Không bắt đầu test chỉ vì tài nguyên đã được tạo. Cần kiểm tra dịch vụ sẵn sàng, migration hoàn tất, dữ liệu seed xong, endpoint có thể truy cập và phụ thuộc đáp ứng. Dùng health check và timeout hữu hạn.
+Do not start tests just because resources were created. Check that services are ready, migrations are finished, seed data is loaded, endpoints are reachable, and dependencies respond. Use health checks and bounded timeouts.
 
-Nếu môi trường tạm phụ thuộc dịch vụ dùng chung, ghi rõ phiên bản và trạng thái của dịch vụ đó. Một môi trường chỉ cô lập ứng dụng nhưng vẫn phụ thuộc vào database hoặc API chung có thể chưa tái lập hoàn toàn.
+If an ephemeral environment depends on a shared service, record that service's version and state. An environment that only isolates the application while still relying on a shared database or API may not be fully reproducible.
 
-### 9.5. Lưu bằng chứng trước cleanup
+### 9.5. Save Evidence Before Cleanup
 
-Trước khi thu hồi môi trường, lưu báo cáo, log đã làm sạch, ảnh, trace, cấu hình và định danh phiên bản. Nếu cần điều tra sâu, có thể giữ môi trường với TTL ngắn được phê duyệt. Không phụ thuộc vào việc môi trường còn tồn tại để giữ bằng chứng.
+Before tearing down an environment, save reports, sanitized logs, screenshots, traces, configuration, and version identifiers. For deep investigation, an environment may be retained with an approved short TTL. Do not rely on the environment remaining alive to preserve evidence.
 
-### 9.6. Cleanup an toàn
+### 9.6. Safe Cleanup
 
-Cleanup cần giới hạn đúng tài nguyên của run ID. Xóa namespace hoặc database dùng chung theo wildcard có thể gây mất dữ liệu ngoài phạm vi. Script cleanup nên xác minh owner/label, ghi lại tài nguyên đã xóa và có thể chạy lại an toàn.
+Cleanup must strictly scope to the run ID's resources. Deleting namespaces or shared databases using wildcards can cause out-of-scope data loss. Cleanup scripts should verify owner/labels, log deleted resources, and be idempotent.
 
-## 10. Kết hợp ba mô hình trong một chiến lược
+## 10. Combining All Three Models in One Strategy
 
-Một tổ chức có thể dùng cả ba mô hình theo mục tiêu:
+An organization can use all three models depending on objectives:
 
-| Lớp môi trường | Mô hình | Ví dụ sử dụng |
+| Environment Layer | Model | Example Usage |
 |---|---|---|
-| Runner/unit | Tạm theo job | Unit test và phân tích tĩnh trong pipeline |
-| Component/API | Tạm theo lần chạy | Container database và namespace riêng cho mỗi pull request |
-| Integration | Dùng chung có quản trị hoặc stack tạm | Kiểm thử phối hợp nhiều dịch vụ |
-| Performance/security | Riêng hoặc có cửa sổ sử dụng riêng | Đo tải, kiểm thử xâm nhập có kiểm soát |
-| Staging/release | Dùng chung được kiểm soát hoặc riêng | Hồi quy trước phát hành và xác nhận cấu hình |
-| Device lab | Riêng hoặc dùng chung theo lịch | Kiểm thử thiết bị vật lý, trình duyệt và hệ điều hành |
+| Runner/unit | Ephemeral per job | Unit tests and static analysis in pipelines |
+| Component/API | Ephemeral per run | Dedicated database container and namespace per pull request |
+| Integration | Governed shared or ephemeral stack | Multi-service coordination tests |
+| Performance/security | Dedicated or dedicated time windows | Load measurement, controlled penetration testing |
+| Staging/release | Controlled shared or dedicated | Pre-release regression and configuration verification |
+| Device lab | Dedicated or scheduled shared | Physical devices, browsers, and operating systems |
 
-Ví dụ, pipeline của một dịch vụ đặt hàng có thể tạo môi trường tạm gồm ứng dụng và database cho API test. Sau đó, một tập contract test chạy với provider verification. Kiểm thử đầu cuối xuyên dịch vụ chạy trên integration environment dùng chung đã công bố phiên bản. Kiểm thử tải chạy trên cụm riêng để tránh ảnh hưởng các nhóm. Staging được dùng cho xác nhận phát hành cuối cùng với dữ liệu tổng hợp gần thực tế.
+For example, an order service pipeline might spin up an ephemeral environment with the application and database for API tests. Next, contract tests run with provider verification. Cross-service E2E tests run on a shared integration environment with published versions. Load tests run on a dedicated cluster to avoid impacting other teams. Staging is used for final release verification with near-realistic synthetic data.
 
-Sự kết hợp này cần có bản đồ phụ thuộc và quy tắc rõ. Nếu test trên môi trường tạm gọi sang dịch vụ dùng chung, kết quả vẫn phụ thuộc trạng thái dịch vụ đó. Không mô tả môi trường là hoàn toàn cô lập khi chỉ một phần được tạo riêng.
+This combination requires a clear dependency map and rules. If a test in an ephemeral environment calls a shared service, results still depend on that service's state. Do not describe an environment as fully isolated when only part of it is created per run.
 
-## 11. Bảo mật, quyền truy cập và dữ liệu
+## 11. Security, Access Control, and Data
 
-Mọi mô hình môi trường đều cần kiểm soát bảo mật:
+Every environment model needs security controls:
 
-- Dùng danh tính và quyền tối thiểu theo vai trò.
-- Cấp credential qua secret manager hoặc cơ chế được phê duyệt; không ghi cứng vào repository, manifest hoặc log.
-- Tách secret giữa môi trường phát triển, kiểm thử và sản xuất.
-- Dùng dữ liệu tổng hợp hoặc dữ liệu đã được xử lý theo chính sách.
-- Hạn chế kết nối từ môi trường kiểm thử đến hệ thống sản xuất.
-- Giới hạn quyền tạo tải, gửi email, thanh toán hoặc tác dụng phụ bên ngoài.
-- Quản lý chứng chỉ, TLS, firewall, DNS và network policy.
-- Ghi log truy cập và thay đổi cấu hình theo yêu cầu.
-- Có thời hạn lưu dữ liệu, artifact và tài nguyên.
+- Use least-privilege identities and permissions by role.
+- Provision credentials via a secret manager or approved mechanism; never hard-code them in repositories, manifests, or logs.
+- Separate secrets across development, testing, and production environments.
+- Use synthetic data or data processed according to policy.
+- Restrict connections from test environments to production systems.
+- Restrict permissions for generating load, sending emails, processing payments, or causing external side effects.
+- Manage certificates, TLS, firewalls, DNS, and network policies.
+- Log access and configuration changes as required.
+- Enforce retention limits on data, artifacts, and resources.
 
-Môi trường tạm có thời gian sống ngắn vẫn có thể bị truy cập trái phép nếu endpoint công khai hoặc secret bị lộ. Môi trường dùng chung cần phân tách tenant và quyền; môi trường riêng cần kiểm tra quyền truy cập và cập nhật bản vá.
+Short-lived ephemeral environments can still be exposed to unauthorized access if endpoints are public or secrets leak. Shared environments require tenant and permission separation; dedicated environments require access audits and patch updates.
 
-## 12. Đánh giá độ tin cậy của kết quả theo mô hình môi trường
+## 12. Evaluating Result Reliability by Environment Model
 
-### 12.1. Ghi rõ điều kiện chạy
+### 12.1. Record Run Conditions
 
-Mỗi kết quả kiểm thử quan trọng nên liên kết với:
+Each significant test result should link to:
 
-- Environment ID và mô hình môi trường.
-- Phiên bản ứng dụng, dịch vụ và dependency.
-- Cấu hình, feature flag và tài nguyên.
-- Seed, namespace/tenant và trạng thái dữ liệu.
-- Thời điểm chạy và trạng thái phụ thuộc.
-- Mã test, run ID và artifact.
+- Environment ID and environment model.
+- Application, service, and dependency versions.
+- Configuration, feature flags, and resources.
+- Seed, namespace/tenant, and data state.
+- Execution time and dependency status.
+- Test ID, run ID, and artifacts.
 
-Nhờ đó, nhóm có thể phân biệt kết quả do sản phẩm với kết quả do môi trường hoặc dữ liệu.
+This allows the team to distinguish product outcomes from environment or data effects.
 
-### 12.2. Nhận diện lỗi môi trường
+### 12.2. Identifying Environment Failures
 
-Các dấu hiệu có thể gồm nhiều test không liên quan cùng thất bại, health check không đạt, tài nguyên cạn, dịch vụ phụ thuộc không sẵn sàng hoặc cấu hình khác dự kiến. Tuy nhiên, không nên tự động phân loại mọi lỗi đồng loạt là lỗi môi trường. Cần thu thập bằng chứng và xác định nguyên nhân.
+Signs may include multiple unrelated tests failing together, failing health checks, exhausted resources, unavailable dependent services, or unexpected configuration. However, do not automatically classify every batch failure as an environment error. Collect evidence and determine the root cause.
 
-Nếu môi trường không khỏe, đánh dấu kết quả bị chặn hoặc chưa xác định theo quy ước. Không tính test chưa chạy thành đạt. Sau khi sửa môi trường, chạy lại tập kiểm thử bị ảnh hưởng và ghi liên kết với lần chạy trước.
+If the environment is unhealthy, mark results as blocked or inconclusive per convention. Never count unexecuted tests as passed. Once the environment is fixed, rerun affected tests and link them to the prior run.
 
-### 12.3. Kiểm soát drift
+### 12.3. Controlling Drift
 
-So sánh cấu hình thực tế với cấu hình khai báo. Theo dõi thay đổi phiên bản, secret reference, network policy, schema, feature flag và dependency. Với môi trường dùng chung hoặc riêng tồn tại lâu, nên có lịch tái tạo hoặc kiểm tra drift.
+Compare actual configuration against declared configuration. Track changes to versions, secret references, network policies, schemas, feature flags, and dependencies. For long-lived shared or dedicated environments, schedule periodic recreation or drift checks.
 
-Môi trường tạm giảm thời gian drift nhưng không loại bỏ hoàn toàn rủi ro nếu image hoặc dependency tag không được ghim, hoặc dịch vụ bên ngoài thay đổi độc lập.
+Ephemeral environments reduce drift duration but do not eliminate risk if image or dependency tags are unpinned, or if external services change independently.
 
-## 13. Đo lường hiệu quả của môi trường
+## 13. Measuring Environment Effectiveness
 
-Theo dõi cả trải nghiệm nhóm và chất lượng kỹ thuật:
+Track both team experience and technical quality:
 
-| Chỉ số | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Provisioning time | Thời gian từ yêu cầu đến khi môi trường sẵn sàng | Tối ưu pipeline và thời gian chờ |
-| Readiness success rate | Tỷ lệ môi trường đạt health check trong giới hạn | Đánh giá độ tin cậy của cấp phát và cấu hình |
-| Environment availability | Thời gian môi trường sẵn sàng khi cần | Đánh giá shared/dedicated environment |
-| Queue/wait time | Thời gian chờ tài nguyên hoặc lịch sử dụng | Phát hiện thiếu năng lực hoặc điều phối kém |
-| Conflict rate | Số lần test bị ảnh hưởng do dữ liệu/cấu hình dùng chung | Đánh giá nhu cầu cô lập |
-| Cleanup success rate | Tỷ lệ môi trường được thu hồi đúng hạn | Phát hiện rò rỉ tài nguyên |
-| Environment drift | Mức sai khác giữa cấu hình thực tế và baseline | Cải thiện tái lập |
-| Flaky rate | Tỷ lệ kết quả không ổn định do test/môi trường | Phân loại nguyên nhân và tăng độ tin cậy |
-| Cost per run | Chi phí tài nguyên và vận hành cho một lần chạy | So sánh mô hình theo giá trị |
-| Fidelity gap | Các khác biệt quan trọng so với môi trường đích | Hiểu giới hạn của bằng chứng |
+| Provisioning time | Time from request to environment ready | Optimize pipelines and wait times |
+| Readiness success rate | Percentage of environments passing health checks within limits | Assess provisioning and configuration reliability |
+| Environment availability | Uptime when environment is needed | Evaluate shared/dedicated environments |
+| Queue/wait time | Time waiting for resources or usage slots | Detect capacity shortages or poor coordination |
+| Conflict rate | Number of tests impacted by shared data/configuration | Assess isolation needs |
+| Cleanup success rate | Percentage of environments reclaimed on time | Detect resource leaks |
+| Environment drift | Divergence between actual configuration and baseline | Improve reproducibility |
+| Flaky rate | Rate of unstable results caused by tests/environments | Classify causes and increase reliability |
+| Cost per run | Resource and operational cost per test run | Compare models by value |
+| Fidelity gap | Significant differences from target environment | Understand evidence limitations |
 
-Không tối ưu một chỉ số riêng lẻ. Giảm provisioning time bằng cách bỏ health check có thể làm tăng test thất bại giả; tăng mức sử dụng bằng cách chia sẻ mọi tài nguyên có thể tạo xung đột; giữ môi trường lâu hơn giúp điều tra nhưng làm tăng chi phí. Cần đánh giá tổng thể.
+Do not optimize a single metric in isolation. Cutting provisioning time by skipping health checks can increase false failures; maximizing utilization by sharing every resource can create conflicts; keeping environments longer aids investigation but increases cost. Evaluate holistically.
 
-## 14. Ma trận quyết định lựa chọn môi trường
+## 14. Environment Selection Decision Matrix
 
-Bảng sau giúp định hướng lựa chọn ban đầu:
+The table below guides initial selection:
 
-| Tiêu chí | Môi trường riêng | Môi trường dùng chung | Môi trường tạm theo lần chạy |
+| Criterion | Dedicated Environment | Shared Environment | Ephemeral Per-Run Environment |
 |---|---|---|---|
-| Cô lập thay đổi | Cao nếu tài nguyên và cấu hình thực sự riêng | Thấp đến trung bình, phụ thuộc phân vùng | Cao với tài nguyên được tạo riêng |
-| Tái lập | Tốt nếu cấu hình được quản lý; có nguy cơ drift | Phụ thuộc kỷ luật quản trị và lịch sử thay đổi | Tốt nếu provisioning và dependency được phiên bản hóa |
-| Thời gian sẵn sàng | Thường nhanh sau khi đã vận hành | Có sẵn nhưng có thể phải chờ lịch/tài nguyên | Có thêm thời gian provisioning và seed |
-| Chi phí tài nguyên | Có thể cao do tài nguyên dành riêng | Có thể tiết kiệm nhờ chia sẻ | Linh hoạt nhưng cần quota và cleanup |
-| Kiểm thử xuyên nhóm | Phù hợp nếu môi trường được thiết kế cho tích hợp | Thường phù hợp | Khó nếu cần nhiều dịch vụ hoặc phụ thuộc không thể tạo mới |
-| Kiểm thử hiệu năng | Phù hợp khi cần kiểm soát tải | Dễ bị nhiễu bởi nhóm khác | Phù hợp nếu có đủ tài nguyên và cấu hình đại diện |
-| Chạy song song | Cần cấp nhiều môi trường riêng hoặc vùng tài nguyên | Có thể xung đột nếu thiếu namespace | Phù hợp nếu quota và dữ liệu được cô lập |
-| Công sức vận hành | Owner duy trì dài hạn | Cần điều phối, lịch, catalog và xử lý xung đột | Cần tự động hóa lifecycle, quota và cleanup |
-| Thiết bị/phụ thuộc đặc biệt | Thường phù hợp | Có thể dùng chung theo lịch | Thường khó tạo tạm cho từng run |
+| Change isolation | High if resources and config are truly dedicated | Low to medium, depending on partitioning | High for newly provisioned resources |
+| Reproducibility | Good if config is managed; risk of drift | Depends on governance discipline and change history | Good if provisioning and dependencies are versioned |
+| Time to readiness | Usually fast once operational | Readily available but may wait for schedule/resources | Additional provisioning and seeding time |
+| Resource cost | Can be high due to reserved resources | Can be economical via sharing | Flexible but requires quotas and cleanup |
+| Cross-team testing | Suitable if designed for integration | Usually suitable | Difficult if many services or non-ephemeral dependencies are needed |
+| Performance testing | Suitable when controlled load is needed | Easily distorted by other teams | Suitable if sufficient resources and representative config exist |
+| Parallel execution | Needs multiple dedicated environments or resource pools | Can conflict without namespaces | Suitable if quotas and data are isolated |
+| Operational effort | Owner maintains long-term | Requires coordination, schedules, catalog, and conflict resolution | Requires lifecycle, quota, and cleanup automation |
+| Special devices/dependencies | Usually suitable | Can be shared on a schedule | Often difficult to provision ephemerally per run |
 
-Một cách ra quyết định thực tế:
+A practical decision approach:
 
-1. Nếu kết quả cần đo tài nguyên, tải hoặc phần cứng có kiểm soát, ưu tiên môi trường riêng.
-2. Nếu mục tiêu là xác nhận tích hợp thật giữa nhiều nhóm và các bên cần cùng quan sát trạng thái, cân nhắc môi trường dùng chung có quản trị.
-3. Nếu cần phản hồi nhanh, chạy song song và tái lập theo commit, ưu tiên môi trường tạm.
-4. Nếu phụ thuộc không thể tạo mới, kết hợp môi trường tạm với một sandbox hoặc dịch vụ dùng chung, đồng thời ghi rõ phần phụ thuộc.
-5. Nếu không thể đạt mức cô lập hoặc độ trung thực cần thiết, điều chỉnh phạm vi kiểm thử hoặc bổ sung bằng chứng ở môi trường khác.
+1. If results require measuring controlled resources, load, or hardware, prioritize a dedicated environment.
+2. If the goal is verifying real integration across multiple teams and stakeholders need shared visibility, consider a governed shared environment.
+3. If fast feedback, parallel execution, and per-commit reproducibility are needed, prioritize an ephemeral environment.
+4. If dependencies cannot be created fresh, combine an ephemeral environment with a shared sandbox or service, while explicitly documenting the dependency.
+5. If required isolation or fidelity cannot be achieved, adjust the test scope or supplement evidence in another environment.
 
-## 15. Ví dụ thực tế
+## 15. Practical Examples
 
-### Ví dụ A: Môi trường tạm cho pull request
+### Example A: Ephemeral Environment for Pull Requests
 
-Một nhóm phát triển dịch vụ hồ sơ muốn kiểm tra API khi mở pull request. Pipeline tạo namespace riêng, triển khai image theo commit, tạo schema database, seed dữ liệu tổng hợp và chạy API test. Khi hoàn tất, pipeline lưu báo cáo và thu hồi namespace.
+A team developing a profile service wants to test its API when pull requests are opened. The pipeline creates a dedicated namespace, deploys the commit's image, creates a database schema, seeds synthetic data, and runs API tests. Upon completion, it saves the report and tears down the namespace.
 
-Một test thất bại có thể giữ namespace thêm một khoảng thời gian ngắn để điều tra. TTL vẫn được áp dụng; nếu hết hạn, hệ thống lưu artifact rồi xóa tài nguyên. Nhóm theo dõi thời gian provisioning, tỷ lệ readiness và số lần cleanup thất bại.
+A failed test may retain the namespace briefly for investigation. A TTL still applies; upon expiration, the system saves artifacts before deleting resources. The team tracks provisioning time, readiness rate, and cleanup failure counts.
 
-### Ví dụ B: Môi trường dùng chung cho tích hợp nhiều dịch vụ
+### Example B: Shared Environment for Multi-Service Integration
 
-Một sản phẩm gồm order, payment, inventory và notification do các nhóm khác nhau sở hữu. Nhóm duy trì integration environment với phiên bản dịch vụ được công bố, lịch triển khai và dữ liệu theo tenant. Trước khi chạy hồi quy xuyên dịch vụ, pipeline xác nhận health check và phiên bản các thành phần.
+A product consists of order, payment, inventory, and notification services owned by different teams. The teams maintain an integration environment with published service versions, a deployment schedule, and per-tenant data. Before running cross-service regression, the pipeline verifies health checks and component versions.
 
-Một nhóm có thể triển khai thay đổi trong namespace riêng nếu kiến trúc hỗ trợ. Nếu phải triển khai vào cùng stack, cần thông báo và phối hợp lịch. Khi test thất bại, nhóm kiểm tra phiên bản và thay đổi gần nhất của từng dịch vụ để xác định phạm vi ảnh hưởng.
+A team can deploy changes in an isolated namespace if architecture permits. If deploying to the shared stack is required, notification and schedule coordination are mandatory. When tests fail, teams inspect versions and recent changes of each service to pinpoint impact scope.
 
-### Ví dụ C: Môi trường riêng cho kiểm thử hiệu năng
+### Example C: Dedicated Environment for Performance Testing
 
-Một API báo cáo cần đáp ứng mục tiêu p95 khi dữ liệu tăng lên hàng trăm triệu bản ghi. Nhóm dùng cụm riêng có cấu hình tài nguyên được kiểm soát, dữ liệu tổng hợp theo phân bố đã xác định và lịch chạy không bị tải từ nhóm khác ảnh hưởng.
+A reporting API must meet p95 targets as data scales to hundreds of millions of records. The team uses a dedicated cluster with controlled resource configuration, synthetic data following a defined distribution, and scheduled runs free from other teams' load.
 
-Nhóm ghi lại phiên bản database, index, cache, topology, CPU, bộ nhớ và mô hình tải. Kết quả trên cụm này được dùng để đánh giá hiệu năng trong cấu hình đã thử; các khác biệt so với sản xuất vẫn cần được ghi rõ.
+The team records database version, indexes, cache, topology, CPU, memory, and load model. Results on this cluster evaluate performance under the tested configuration; differences from production must still be explicitly documented.
 
-### Ví dụ D: Kết hợp môi trường tạm với sandbox đối tác
+### Example D: Combining Ephemeral Environment with Partner Sandbox
 
-Một dịch vụ đặt vé cần gọi API đối tác để xác nhận chỗ. Mỗi pull request tạo ứng dụng và database riêng, nhưng gọi đến sandbox đối tác dùng chung. Vì sandbox có giới hạn tài khoản và dữ liệu, nhóm cấp một test account theo lịch và làm sạch dữ liệu sau khi chạy.
+A ticketing service needs to call a partner API to confirm seats. Each pull request provisions its own application and database, but calls a shared partner sandbox. Since the sandbox has account and data limits, the team allocates a test account on a schedule and cleans up data post-run.
 
-Các tình huống timeout, phản hồi trùng và lỗi hiếm được kiểm tra bằng simulator trong môi trường tạm. Một tập kiểm thử nhỏ với sandbox xác nhận hợp đồng và xác thực thật. Báo cáo phải phân biệt kết quả mô phỏng với kết quả sandbox.
+Timeouts, duplicate responses, and rare errors are tested using a simulator in the ephemeral environment. A small suite against the sandbox verifies the contract and real authentication. Reports must distinguish simulated results from sandbox results.
 
-### Ví dụ E: Phòng thiết bị dùng chung theo lịch
+### Example E: Scheduled Shared Device Lab
 
-Một ứng dụng di động cần kiểm tra trên một số thiết bị vật lý và phiên bản hệ điều hành. Không thể tạo môi trường thiết bị tạm cho mỗi commit. Nhóm quản lý device lab dùng chung với lịch đặt chỗ, trạng thái pin/kết nối, phiên bản hệ điều hành và quy trình reset thiết bị.
+A mobile application needs testing across several physical devices and OS versions. Temporary physical device environments cannot be created per commit. The team manages a shared device lab with a booking calendar, battery/connectivity status, OS versions, and device reset procedures.
 
-Test tự động trên emulator chạy trong pipeline cho phản hồi nhanh; kiểm thử trên thiết bị vật lý chạy theo lịch hoặc trước phát hành. Mỗi báo cáo ghi model, OS version, app build và cấu hình thiết bị để có thể tái hiện.
+Automated emulator tests run in pipelines for fast feedback; physical device tests run on schedule or pre-release. Each report logs device model, OS version, app build, and device configuration for reproducibility.
 
-## 16. Mẫu mô tả và cấp phát môi trường
+## 16. Environment Description and Provisioning Template
 
-Một yêu cầu môi trường có thể được mô tả bằng cấu trúc như sau:
+An environment request can be described using a structure like the following:
 
 ~~~yaml
 environment_request:
   id: ENV-PR-482
   model: ephemeral
   owner: order-team
-  purpose: "API và component test cho pull request"
+  purpose: "API and component tests for pull request"
 
 source:
   commit: "a81f2d"
@@ -540,66 +540,66 @@ evidence:
   save_sanitized_logs: true
 ~~~
 
-Đây là ví dụ minh họa, không phải manifest triển khai có thể dùng trực tiếp. Tên image, secret, namespace, quyền và TTL phải theo chính sách nền tảng. Không ghi credential vào file cấu hình hoặc artifact.
+This is an illustrative example, not a ready-to-use deployment manifest. Image names, secrets, namespaces, permissions, and TTLs must follow platform policy. Never place credentials into configuration files or artifacts.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- **Dùng một môi trường cho mọi loại kiểm thử:** nhu cầu cô lập, độ trung thực và tài nguyên khác nhau.
-- **Gọi namespace là cô lập hoàn toàn:** vẫn có thể chia sẻ node, network, database hoặc control plane.
-- **Dùng môi trường chung không có owner:** không rõ ai chịu trách nhiệm khi cấu hình hoặc dữ liệu bị thay đổi.
-- **Không ghi phiên bản thành phần:** khó biết tổ hợp dịch vụ nào đã được kiểm thử.
-- **Chỉ tạo môi trường tạm mà không cleanup:** tài nguyên và dữ liệu tồn dư làm tăng chi phí.
-- **Cleanup quá rộng:** xóa nhầm namespace, database hoặc artifact của nhóm khác.
-- **Bắt đầu test trước readiness:** tạo lỗi ngẫu nhiên do dịch vụ chưa sẵn sàng.
-- **Dùng shared dependency mà không ghi nhận:** kết quả không thể tái lập khi dependency thay đổi.
-- **Đo hiệu năng trên tài nguyên bị tranh chấp:** số đo bị nhiễu và dẫn đến kết luận sai.
-- **Giữ môi trường lỗi vô thời hạn:** chi phí tăng và tạo bề mặt tấn công không cần thiết.
-- **Đồng nhất staging với production:** khác biệt dữ liệu, tài nguyên, mạng và quyền vẫn có thể tồn tại.
-- **Không lưu artifact trước khi thu hồi:** mất bằng chứng khi môi trường tạm bị xóa.
-- **Không theo dõi drift:** môi trường riêng hoặc dùng chung dần khác cấu hình chuẩn.
-- **Không phân biệt kết quả thật và mô phỏng:** người đọc có thể hiểu nhầm mức độ tích hợp đã được xác nhận.
+- **Using one environment for all test types:** isolation, fidelity, and resource needs differ.
+- **Treating namespaces as complete isolation:** nodes, networks, databases, or control planes may still be shared.
+- **Using shared environments without an owner:** unclear who is responsible when configuration or data is modified.
+- **Not recording component versions:** difficult to know which combination of services was tested.
+- **Creating ephemeral environments without cleanup:** leftover resources and data drive up costs.
+- **Overly broad cleanup:** accidentally deleting another team's namespace, database, or artifacts.
+- **Starting tests before readiness:** causes random failures because services are not yet ready.
+- **Using shared dependencies undocumented:** results cannot be reproduced when dependencies change.
+- **Measuring performance on contended resources:** noisy measurements lead to wrong conclusions.
+- **Keeping failed environments indefinitely:** increases cost and creates unnecessary attack surface.
+- **Equating staging with production:** differences in data, resources, networks, and permissions may still exist.
+- **Not saving artifacts before teardown:** loses evidence when ephemeral environments are deleted.
+- **Not tracking drift:** dedicated or shared environments gradually diverge from standard configuration.
+- **Not distinguishing real vs. simulated results:** readers may misunderstand the degree of integration verified.
 
-## 18. Checklist lựa chọn và quản trị môi trường
+## 18. Environment Selection and Governance Checklist
 
-### Trước khi lựa chọn
+### Before Selecting
 
-- [ ] Mục tiêu, rủi ro và loại kiểm thử đã được xác định.
-- [ ] Các dịch vụ, dữ liệu, thiết bị và phụ thuộc cần thiết đã được liệt kê.
-- [ ] Mức cô lập về tài nguyên, dữ liệu, cấu hình, phiên bản và trạng thái được xác định.
-- [ ] Độ trung thực cần thiết và khác biệt với môi trường đích được ghi nhận.
-- [ ] Thời gian provisioning, thời gian chờ và chi phí được ước lượng.
-- [ ] Có owner và năng lực vận hành phù hợp.
-- [ ] Đã quyết định dùng riêng, dùng chung, tạm theo lần chạy hoặc kết hợp.
+- [ ] Test objectives, risks, and test types are defined.
+- [ ] Required services, data, devices, and dependencies are listed.
+- [ ] Isolation levels for resources, data, configuration, versions, and state are defined.
+- [ ] Required fidelity and differences from target environment are documented.
+- [ ] Provisioning time, wait time, and costs are estimated.
+- [ ] Appropriate owner and operational capability exist.
+- [ ] Decision made among dedicated, shared, ephemeral per-run, or a combination.
 
-### Khi vận hành môi trường riêng hoặc dùng chung
+### When Operating Dedicated or Shared Environments
 
-- [ ] Mục đích, owner, phiên bản và trạng thái môi trường được công bố.
-- [ ] Cấu hình và thay đổi có lịch sử.
-- [ ] Dữ liệu, namespace, tenant, queue và cache được phân vùng phù hợp.
-- [ ] Có quy tắc lịch sử dụng, triển khai và thông báo thay đổi.
-- [ ] Health check, giám sát và quy trình khôi phục hoạt động.
-- [ ] Có kiểm tra drift và lịch bảo trì.
-- [ ] Quyền truy cập và secret được quản lý an toàn.
+- [ ] Purpose, owner, versions, and status of the environment are published.
+- [ ] Configuration and changes have a history.
+- [ ] Data, namespaces, tenants, queues, and caches are properly partitioned.
+- [ ] Usage schedules, deployment rules, and change notifications exist.
+- [ ] Health checks, monitoring, and recovery procedures operate properly.
+- [ ] Drift checks and maintenance schedules exist.
+- [ ] Access permissions and secrets are securely managed.
 
-### Khi vận hành môi trường tạm
+### When Operating Ephemeral Environments
 
-- [ ] Môi trường gắn với PR/commit/run ID và owner.
-- [ ] Provisioning, deployment, seed và readiness được tự động hóa.
-- [ ] Có quota và giới hạn số môi trường chạy đồng thời.
-- [ ] TTL và cleanup được cấu hình, kiểm tra đúng phạm vi.
-- [ ] Artifact và metadata được lưu trước khi thu hồi.
-- [ ] Có cơ chế giữ môi trường thất bại trong thời gian giới hạn để điều tra.
-- [ ] Phụ thuộc dùng chung và giới hạn cô lập được ghi rõ.
+- [ ] Environments are tagged with PR/commit/run ID and owner.
+- [ ] Provisioning, deployment, seeding, and readiness are automated.
+- [ ] Quotas and concurrency limits exist.
+- [ ] TTL and cleanup are configured and verified for proper scoping.
+- [ ] Artifacts and metadata are saved prior to teardown.
+- [ ] A mechanism exists to retain failed environments for a limited time for investigation.
+- [ ] Shared dependencies and isolation limits are clearly documented.
 
-### Khi đánh giá kết quả
+### When Evaluating Results
 
-- [ ] Mỗi lần chạy ghi environment ID, phiên bản, cấu hình và dữ liệu.
-- [ ] Lỗi môi trường được phân biệt với lỗi sản phẩm dựa trên bằng chứng.
-- [ ] Kết quả bị chặn hoặc chưa xác định không bị tính là đạt.
-- [ ] Mức độ đại diện của môi trường được nêu trong báo cáo.
-- [ ] Thời gian chờ, readiness, xung đột, drift, cleanup và chi phí được theo dõi.
-- [ ] Mô hình môi trường được xem xét lại khi kiến trúc hoặc nhu cầu thay đổi.
+- [ ] Each run records environment ID, versions, configuration, and data.
+- [ ] Environment failures are distinguished from product defects based on evidence.
+- [ ] Blocked or inconclusive results are never counted as passed.
+- [ ] The environment's representativeness is stated in the report.
+- [ ] Wait times, readiness, conflicts, drift, cleanup, and costs are tracked.
+- [ ] The environment model is revisited when architecture or needs change.
 
-## Kết luận
+## Conclusion
 
-Chọn môi trường riêng, dùng chung hay tạm theo lần chạy là quyết định cân bằng giữa cô lập, độ trung thực, tốc độ, chi phí và khả năng vận hành. Môi trường riêng phù hợp khi cần kiểm soát tài nguyên hoặc điều kiện chuyên biệt; môi trường dùng chung hỗ trợ phối hợp tích hợp nếu có owner và quy tắc rõ; môi trường tạm hỗ trợ phản hồi nhanh, chạy song song và tái lập khi vòng đời được tự động hóa. Nhiều chiến lược cần kết hợp cả ba. Khi nhóm ghi rõ phạm vi cô lập, phiên bản, dữ liệu, phụ thuộc, vòng đời và giới hạn bằng chứng, kết quả kiểm thử sẽ dễ tin cậy và dễ giải thích hơn.
+Choosing a dedicated, shared, or ephemeral per-run environment is a balancing decision among isolation, fidelity, speed, cost, and operability. Dedicated environments fit when controlled resources or specialized conditions are needed; shared environments support integration coordination when backed by clear owners and rules; ephemeral environments support fast feedback, parallel runs, and reproducibility when lifecycles are automated. Many strategies require combining all three. When the team explicitly documents isolation scope, versions, data, dependencies, lifecycle, and evidence limits, test results become far more trustworthy and explainable.

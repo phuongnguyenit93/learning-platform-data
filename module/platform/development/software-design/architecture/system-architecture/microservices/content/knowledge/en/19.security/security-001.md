@@ -1,69 +1,69 @@
-# Mô hình đe dọa và ranh giới tin cậy trong hệ thống nhiều dịch vụ
+# Threat Modeling and Trust Boundaries in Multi-Service Systems
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi một ứng dụng được tách thành nhiều dịch vụ, một yêu cầu nghiệp vụ có thể đi qua trình duyệt, API Gateway, các service nội bộ, message broker, cơ sở dữ liệu và nhà cung cấp bên ngoài. Mỗi lần dữ liệu hoặc lệnh vượt qua một ranh giới tin cậy là một điểm cần xác định **ai đang gọi, danh tính được chứng minh bằng cách nào, được phép làm gì, dữ liệu nào có thể bị thao túng và hệ thống sẽ xử lý ra sao khi giả định tin cậy sai**.
+When an application is decomposed into multiple services, a business request may traverse a browser, an API Gateway, internal services, a message broker, databases, and external providers. Every time data or a command crosses a trust boundary is a point where you must determine **who is calling, how identity is proved, what they are permitted to do, what data could be manipulated, and how the system behaves when a trust assumption fails**.
 
-Mô hình đe dọa (threat modeling) là quá trình có cấu trúc để tìm đường tấn công, đánh giá hậu quả và quyết định biện pháp giảm thiểu ngay từ thiết kế. Nó tạo ra một danh sách quyết định có thể kiểm chứng; một sơ đồ hạ tầng hoặc danh sách công nghệ bảo mật riêng lẻ chưa đủ để trở thành mô hình đe dọa.
+Threat modeling is a structured process for identifying attack paths, assessing consequences, and deciding on mitigations from the design stage onward. It produces a verifiable list of decisions; an infrastructure diagram or a standalone list of security technologies is not sufficient to constitute a threat model.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Xác định tài sản cần bảo vệ, tác nhân, luồng dữ liệu và các giả định tin cậy của kiến trúc nhiều service.
-2. Vẽ Data Flow Diagram (DFD) có ranh giới tin cậy, nhận diện điểm chuyển danh tính và thay đổi quyền.
-3. Áp dụng STRIDE vào từng thành phần và từng luồng, kể cả luồng bất đồng bộ.
-4. Chọn kiểm soát phù hợp theo rủi ro, trách nhiệm của từng service và khả năng xác minh.
-5. Duy trì threat model khi hệ thống có endpoint, service, tenant, nhà cung cấp hoặc cơ chế triển khai mới.
+1. Identify assets to protect, actors, data flows, and trust assumptions in a multi-service architecture.
+2. Draw a Data Flow Diagram (DFD) with trust boundaries, identifying identity transitions and privilege changes.
+3. Apply STRIDE to each component and each flow, including asynchronous flows.
+4. Select appropriate controls based on risk, each service's responsibilities, and verifiability.
+5. Maintain the threat model when the system introduces new endpoints, services, tenants, providers, or deployment mechanisms.
 
-Ví dụ xuyên suốt: nền tảng đặt hàng có Order Service, Payment Service, Inventory Service, Notification Service, API Gateway, message broker và cổng thanh toán bên thứ ba (PSP). Ví dụ chỉ để minh họa phương pháp; ranh giới và biện pháp thực tế phải được xác nhận theo hệ thống cụ thể.
+Running example: an ordering platform consisting of Order Service, Payment Service, Inventory Service, Notification Service, API Gateway, a message broker, and a third-party payment service provider (PSP). This example is solely to illustrate the methodology; actual boundaries and controls must be validated against the specific system.
 
-## 2. Khái niệm cốt lõi
+## 2. Core Concepts
 
-| Khái niệm | Ý nghĩa thực hành | Ví dụ |
+| Concept | Practical Meaning | Example |
 |---|---|---|
-| Asset (tài sản) | Dữ liệu, quyền hoặc tính chất nghiệp vụ cần bảo vệ | Thông tin đơn hàng, khóa API PSP, số tiền thanh toán |
-| Threat actor | Chủ thể có khả năng gây hại, cố ý hoặc do bị chiếm quyền | Khách hàng độc hại, service bị xâm nhập, nhân sự có quyền quá rộng |
-| Entry point | Điểm nhận dữ liệu hoặc hành động từ chủ thể khác | REST API, webhook, topic, tác vụ quản trị, pipeline CI/CD |
-| Trust boundary | Nơi mức tin cậy hoặc cách xác thực/ủy quyền thay đổi | Internet → Gateway; Order → Payment; service → database |
-| Trust assumption | Điều đang được giả định là đúng | “Gateway đã xác thực token”; “event chỉ do Order phát” |
-| Security invariant | Điều luôn phải đúng dù yêu cầu đi qua bao nhiêu service | Một tenant không đọc được đơn hàng tenant khác |
-| Attack path | Chuỗi bước khiến tác nhân đạt mục tiêu gây hại | Chiếm token → gọi API nội bộ → truy cập tài nguyên tenant khác |
-| Mitigation | Kiểm soát làm giảm khả năng hoặc mức độ thiệt hại | Kiểm tra audience, ủy quyền cấp đối tượng, hạn chế egress |
-| Residual risk | Rủi ro còn lại sau khi có biện pháp | Tấn công DoS phân tán vẫn có thể làm giảm khả dụng |
+| Asset | Data, privilege, or business property that needs protection | Order information, PSP API key, payment amount |
+| Threat actor | Entity capable of causing harm, intentionally or via compromise | Malicious customer, compromised service, over-privileged staff |
+| Entry point | Point receiving data or actions from another entity | REST API, webhook, topic, administrative task, CI/CD pipeline |
+| Trust boundary | Place where trust level or authentication/authorization mechanism changes | Internet → Gateway; Order → Payment; service → database |
+| Trust assumption | Condition being assumed to hold true | "Gateway already validated the token"; "events are published only by Order" |
+| Security invariant | Property that must always hold regardless of how many services a request traverses | One tenant cannot read another tenant's orders |
+| Attack path | Sequence of steps enabling an actor to achieve a harmful goal | Steal token → call internal API → access another tenant's resource |
+| Mitigation | Control that reduces the likelihood or severity of damage | Audience validation, object-level authorization, egress restriction |
+| Residual risk | Risk remaining after controls are in place | Distributed DoS attack can still degrade availability |
 
-**Ranh giới tin cậy không đồng nghĩa ranh giới mạng.** Hai pod ở cùng Kubernetes namespace vẫn có thể khác quyền. Hai tenant dùng chung một database vẫn có ranh giới logic. Một API Gateway có thể xác thực người dùng nhưng không thể thay service quyết định người đó có quyền với từng đơn hàng hay không. mTLS có thể chứng minh danh tính workload, nhưng tự nó không chứng minh quyền gọi nghiệp vụ.
+**A trust boundary is not synonymous with a network boundary.** Two pods in the same Kubernetes namespace can still have different privileges. Two tenants sharing one database still have a logical boundary. An API Gateway can authenticate a user but cannot decide on behalf of a service whether that user is authorized for each individual order. mTLS can prove workload identity, but on its own it does not prove business-level call authorization.
 
-### 2.1. Ba loại danh tính phải phân biệt
+### 2.1. Three Types of Identity That Must Be Distinguished
 
-- **End-user identity:** người dùng cuối, gồm subject, tenant, nhóm/quyền được cấp. Không tự suy ra quyền truy cập đối tượng từ việc token hợp lệ.
-- **Workload identity:** service hoặc tác vụ đang gọi, ví dụ danh tính gắn với chứng chỉ mTLS hoặc token riêng cho service. Cần phân quyền service-to-service.
-- **Resource identity:** đơn hàng, tài khoản, kho, chứng từ, đối tượng thuộc tenant và chủ sở hữu nào. Phải kiểm tra tại thời điểm truy cập.
+- **End-user identity:** the end user, including subject, tenant, and granted groups/permissions. Do not automatically infer object access rights merely because a token is valid.
+- **Workload identity:** the calling service or task, such as an identity bound to an mTLS certificate or a service-specific token. Service-to-service authorization is required.
+- **Resource identity:** the order, account, warehouse, or document—which tenant and owner the object belongs to. Must be checked at access time.
 
-Một yêu cầu Payment Service có thể đồng thời mang danh tính workload “order-service” và ngữ cảnh người dùng “customer-123”. Hai danh tính phục vụ hai quyết định khác nhau: Order có được gọi Payment không, và người dùng có được thanh toán đơn hàng cụ thể không.
+A request to Payment Service may simultaneously carry the workload identity `"order-service"` and the user context `"customer-123"`. The two identities serve two distinct decisions: whether Order is allowed to call Payment, and whether the user is allowed to pay for that specific order.
 
-## 3. Xác định tài sản và bất biến bảo mật trước khi vẽ sơ đồ
+## 3. Identifying Assets and Security Invariants Before Drawing Diagrams
 
-Bắt đầu từ hậu quả có thể xảy ra, thay vì liệt kê công nghệ hiện có.
+Start from possible consequences rather than listing existing technologies.
 
-| Tài sản hoặc bất biến | Hậu quả nếu vi phạm | Dịch vụ chịu trách nhiệm chính |
+| Asset or Invariant | Consequence if Violated | Primarily Responsible Service |
 |---|---|---|
-| Chủ đơn hàng và tenant của đơn | Rò rỉ đơn hàng, thay đổi trái phép | Order |
-| Số tiền và đơn vị tiền tệ của giao dịch | Tính sai tiền, gian lận | Order + Payment với hợp đồng dữ liệu rõ ràng |
-| Quy tắc “một yêu cầu thanh toán không thu tiền hai lần” | Double charge khi retry hoặc replay | Payment |
-| Thông tin định danh và địa chỉ giao hàng | Rò rỉ dữ liệu cá nhân | Order + các consumer được phép |
-| Tồn kho và số lượng đã giữ chỗ | Bán vượt kho, phá vỡ nhất quán | Inventory |
-| Khóa gọi PSP, khóa ký webhook | Kẻ tấn công giả mạo giao dịch | Payment + nền tảng secrets |
-| Tính xác thực và thứ tự trạng thái sự kiện | Chuyển trạng thái sai, xử lý lặp | Producer và consumer |
-| Khả dụng của checkout | Không thể đặt hàng dù service riêng lẻ còn hoạt động | Toàn luồng checkout |
+| Order owner and order tenant | Order leakage, unauthorized modification | Order |
+| Transaction amount and currency | Incorrect charging, fraud | Order + Payment with a clear data contract |
+| Rule: "one payment request must not charge twice" | Double charge upon retry or replay | Payment |
+| Identifying info and shipping address | Personal data leakage | Order + authorized consumers |
+| Inventory stock and reserved quantities | Overselling, consistency breakdown | Inventory |
+| PSP call keys, webhook signing keys | Attacker forges transactions | Payment + secrets platform |
+| Event authenticity and state ordering | Invalid state transitions, duplicate processing | Producer and consumer |
+| Checkout availability | Orders cannot be placed even if individual services remain up | Entire checkout flow |
 
-Viết bất biến dưới dạng có thể kiểm chứng: “Payment chỉ chấp nhận số tiền từ bản ghi đơn hàng đã được xác nhận”, “Webhook phải gắn đúng payment attempt”, “Order API chỉ trả đơn thuộc tenant trong principal đã xác thực”, “Mọi thay đổi trạng thái thanh toán đều có bằng chứng truy vết”.
+Write invariants in verifiable form: "Payment only accepts the amount from a confirmed order record", "Webhook must match the exact payment attempt", "Order API only returns orders belonging to the tenant in the authenticated principal", "Every payment state change has a traceable audit record".
 
-## 4. DFD và bản đồ ranh giới tin cậy
+## 4. DFD and Trust Boundary Map
 
-### 4.1. Sơ đồ ví dụ
+### 4.1. Example Diagram
 
 ~~~mermaid
 flowchart LR
-    subgraph INTERNET["TB-0: Internet / client không tin cậy"]
+    subgraph INTERNET["TB-0: Internet / untrusted clients"]
       User["Web / Mobile client"]
       Attacker["External caller"]
     end
@@ -98,96 +98,96 @@ flowchart LR
     GW -->|"F11 routed webhook"| Payments
 ~~~
 
-Khung trong sơ đồ giúp nhóm thảo luận, nhưng **mỗi mũi tên vẫn phải được xem là một chuyển tiếp có điều kiện tin cậy**. Không gắn nhãn “trusted internal” cho tất cả các mũi tên trong cluster. Tách rõ control plane (CI/CD, secret manager, quản trị) ra khỏi data plane khi phân tích hệ thống thật.
+Boxes in the diagram aid group discussion, but **every arrow must still be treated as a transition with trust conditions**. Do not label all arrows inside a cluster as "trusted internal". Clearly separate the control plane (CI/CD, secret manager, administration) from the data plane when analyzing a real system.
 
-### 4.2. Bảng chuyển ranh giới
+### 4.2. Boundary Crossing Table
 
-| Luồng | Dữ liệu/động tác | Câu hỏi cần trả lời khi vượt ranh giới |
+| Flow | Data / Action | Questions to Answer When Crossing the Boundary |
 |---|---|---|
-| F1 Client → Gateway | Token, giỏ hàng, mã đơn | Ai phát hành token? Có chặn giả mạo, quá tải, payload quá cỡ không? |
-| F2 Gateway → Order | Identity context, yêu cầu đọc/sửa đơn | Order có tự xác minh principal và quyền trên đúng đối tượng không? Header danh tính có thể bị client tự đặt không? |
-| F3 Order → Payment | Lệnh tạo thanh toán, amount, orderId | Payment có nhận diện workload gọi, xác thực order state và chống gọi lặp không? |
-| F4/F5 Service → DB | Câu truy vấn và dữ liệu nhạy cảm | Credential có giới hạn service, schema, thao tác không? Có truy vấn chéo tenant không? |
-| F6 Order → Broker | OrderPlaced, event ID, tenant, order ID | Ai được publish? Event có schema, quyền topic và tính toàn vẹn không? |
-| F7/F8 Broker → Consumer | Bản tin có thể lặp, đến trễ, sai thứ tự | Consumer có validate schema, tự ủy quyền hành động, idempotency không? |
-| F9 Payment → PSP | Yêu cầu thu tiền, khóa truy cập PSP | Có giới hạn endpoint được gọi, timeout, retry policy, kiểm tra TLS không? |
-| F10/F11 PSP → Payment | Webhook trạng thái giao dịch | Có xác thực chữ ký trên raw body, chống replay và đối chiếu giao dịch không? |
+| F1 Client → Gateway | Token, cart, order ID | Who issued the token? Are spoofing, overload, and oversized payloads blocked? |
+| F2 Gateway → Order | Identity context, read/modify order request | Does Order independently verify the principal and permissions on the specific object? Can identity headers be forged by the client? |
+| F3 Order → Payment | Create payment command, amount, orderId | Does Payment identify the calling workload, validate order state, and prevent duplicate calls? |
+| F4/F5 Service → DB | Queries and sensitive data | Are credentials scoped to service, schema, and operations? Are cross-tenant queries possible? |
+| F6 Order → Broker | OrderPlaced, event ID, tenant, order ID | Who is allowed to publish? Does the event have schema validation, topic permissions, and integrity? |
+| F7/F8 Broker → Consumer | Messages that may be duplicated, delayed, out of order | Does the consumer validate schema, independently authorize actions, and enforce idempotency? |
+| F9 Payment → PSP | Charge request, PSP access key | Are target endpoints restricted, with timeouts, retry policy, and TLS verification? |
+| F10/F11 PSP → Payment | Transaction status webhook | Is the signature verified over the raw body, with replay protection and transaction reconciliation? |
 
-Đánh dấu thêm ranh giới **tenant A ↔ tenant B**, **operator ↔ production**, **build pipeline ↔ runtime**, **service ↔ metadata/cloud control API**, và **backup/analytics ↔ production data** nếu chúng tồn tại. Đây là các ranh giới dễ bị bỏ quên vì không nằm trực tiếp trong luồng checkout.
+Also mark boundaries for **tenant A ↔ tenant B**, **operator ↔ production**, **build pipeline ↔ runtime**, **service ↔ metadata/cloud control API**, and **backup/analytics ↔ production data** if they exist. These boundaries are easily overlooked because they do not sit directly on the main checkout path.
 
-### 4.3. Cách vẽ DFD có ích cho bảo mật
+### 4.3. How to Draw a Security-Useful DFD
 
-1. Xác nhận phạm vi và trường hợp sử dụng: checkout, hoàn tiền, đổi địa chỉ, nhập kho, đọc báo cáo.
-2. Vẽ external entity, process/service, data store và các mũi tên có hướng; ghi rõ giao thức, loại dữ liệu, principal và mức nhạy cảm.
-3. Gạch rõ trust boundary ở nơi thay đổi chủ thể kiểm soát, credential, quyền, tenant hoặc chính sách.
-4. Ghi nhận mọi điểm chuyển từ một danh tính sang danh tính khác: token exchange, service account, webhook, job queue.
-5. Với từng mũi tên, hỏi nguồn dữ liệu có thể bị giả mạo, sửa đổi, phát lại, truy cập quá quyền hay gây cạn kiệt tài nguyên không.
-6. Đối chiếu sơ đồ với tuyến gọi thực tế và các thành phần vận hành: admin API, cache, queue, object storage, tracing, cron job và pipeline.
+1. Confirm scope and use cases: checkout, refund, address change, stock intake, report reading.
+2. Draw external entities, processes/services, data stores, and directed arrows; clearly label protocol, data type, principal, and sensitivity level.
+3. Explicitly mark trust boundaries where controlling entity, credential, privilege, tenant, or policy changes.
+4. Record every point where one identity transitions to another: token exchange, service account, webhook, job queue.
+5. For each arrow, ask whether the data source can be spoofed, tampered with, replayed, over-privileged, or used to exhaust resources.
+6. Cross-check the diagram against actual call paths and operational components: admin APIs, caches, queues, object storage, tracing, cron jobs, and pipelines.
 
-Đặt nhãn dữ liệu cụ thể. “OrderCreated {eventId, orderId, tenantId, version}” hữu ích hơn “message”. “PSP webhook có chữ ký” hữu ích hơn “callback”.
+Use specific data labels. "OrderCreated {eventId, orderId, tenantId, version}" is more useful than "message". "Signed PSP webhook" is more useful than "callback".
 
-## 5. Dùng STRIDE để tìm đe dọa
+## 5. Using STRIDE to Find Threats
 
-STRIDE là khung đặt câu hỏi theo sáu nhóm; một mối đe dọa có thể thuộc nhiều nhóm. Áp dụng lên từng process, data store và data flow; không dừng ở câu hỏi tổng quát “hệ thống có an toàn không?”.
+STRIDE is a questioning framework across six categories; a single threat may belong to multiple categories. Apply it to each process, data store, and data flow; do not stop at the generic question "is the system secure?".
 
-| Nhóm | Câu hỏi trong hệ thống nhiều service | Ví dụ |
+| Category | Questions in a Multi-Service System | Example |
 |---|---|---|
-| **S – Spoofing** (giả mạo) | Ai có thể giả user/service/producer/webhook? | Dùng token phát cho Service A để gọi Service B vì B không kiểm tra audience |
-| **T – Tampering** (sửa đổi) | Payload/event/trạng thái có thể bị sửa ở đâu? | Client tự sửa amount; consumer tin amount không có đối chiếu |
-| **R – Repudiation** (phủ nhận) | Có thể chứng minh ai yêu cầu hành động và kết quả nào xảy ra không? | Không phân biệt retry tự động và yêu cầu thanh toán mới |
-| **I – Information disclosure** (lộ thông tin) | Dữ liệu vượt ra ngoài tenant/vai trò/log/tracing không? | IDOR/BOLA qua GET /orders/{id}; token xuất hiện trong log |
-| **D – Denial of service** (từ chối dịch vụ) | Có thể làm cạn CPU, connection pool, queue hoặc quota không? | Một API gây fan-out tới nhiều service và retry hàng loạt |
-| **E – Elevation of privilege** (leo thang quyền) | Chủ thể ít quyền có thể mượn quyền service mạnh hơn không? | Service nhận URL do người dùng nhập rồi gọi metadata endpoint bằng quyền workload |
+| **S – Spoofing** | Who can impersonate a user/service/producer/webhook? | Using a token issued for Service A to call Service B because B does not check audience |
+| **T – Tampering** | Where can payload/event/state be modified? | Client alters amount; consumer trusts amount without cross-checking |
+| **R – Repudiation** | Can we prove who requested an action and what outcome occurred? | Failing to distinguish an automatic retry from a new payment request |
+| **I – Information disclosure** | Does data leak beyond tenant/role/logs/tracing? | IDOR/BOLA via GET /orders/{id}; token appearing in logs |
+| **D – Denial of service** | Can CPU, connection pools, queues, or quotas be exhausted? | One API triggers fan-out across multiple services and cascading retries |
+| **E – Elevation of privilege** | Can a low-privilege entity borrow the privilege of a stronger service? | Service accepts a user-supplied URL and calls a metadata endpoint using workload credentials |
 
-### 5.1. Những chuỗi tấn công cần thử nghĩ đến
+### 5.1. Attack Chains to Consider
 
-**Đường A — Truy cập chéo tenant.** Người dùng tenant X có token hợp lệ, đổi orderId thành ID của tenant Y. Gateway chấp nhận token; Order chỉ kiểm tra “đã đăng nhập” và truy vấn theo ID. Kết quả: lộ đơn hàng tenant Y. Kiểm soát phải nằm ở truy vấn/ủy quyền của Order, ví dụ lọc theo tenant đáng tin cậy và chính sách truy cập tài nguyên; ID ngẫu nhiên không thay thế authorization.
+**Path A — Cross-tenant access.** A user in tenant X holds a valid token and changes `orderId` to an ID belonging to tenant Y. Gateway accepts the token; Order only checks "logged in" and queries by ID. Result: tenant Y's order is leaked. The control must reside in Order's query/authorization logic—such as filtering by the trusted tenant and enforcing resource access policies; random IDs do not replace authorization.
 
-**Đường B — Lạm dụng danh tính nội bộ.** Notification bị chiếm quyền và thử gọi Payment API. Nếu Payment tin mọi pod “trong mạng” hoặc nhận token không kiểm tra audience, attacker có thể tạo hoặc sửa yêu cầu thanh toán. Cần danh tính workload riêng, policy allowlist service→action, token audience phù hợp, mạng mặc định từ chối và nhật ký cảnh báo.
+**Path B — Internal identity abuse.** Notification is compromised and attempts to call Payment API. If Payment trusts every pod "on the network" or accepts tokens without audience checks, the attacker can create or modify payment requests. Dedicated workload identities, a service→action allowlist policy, proper token audience, default-deny networking, and alert logging are required.
 
-**Đường C — Replay bất đồng bộ.** Consumer Inventory nhận lại cùng OrderPlaced sau timeout. Nếu mỗi lần nhận đều trừ kho, một đơn trừ kho nhiều lần. Cần eventId duy nhất, bảng inbox/processed-events hoặc khóa idempotency, state transition hợp lệ và cơ chế xử lý bản tin lỗi. “Exactly once” ở một đoạn broker không tự đảm bảo exactly-once cho side effect xuyên qua database và PSP.
+**Path C — Asynchronous replay.** Inventory consumer receives the same `OrderPlaced` event again after a timeout. If it deducts stock on every receipt, a single order deducts stock multiple times. A unique `eventId`, an inbox/processed-events table or idempotency key, valid state transitions, and poison-message handling are required. "Exactly once" on one broker segment does not automatically guarantee exactly-once side effects across databases and PSPs.
 
-**Đường D — Webhook giả.** Attacker gửi POST báo “payment_succeeded”. Nếu Payment tin header hoặc payload mà không kiểm tra chữ ký/timestamp/transaction mapping, đơn có thể được đánh dấu đã trả tiền. Phải xác thực trên raw request body theo cơ chế PSP, so sánh an toàn, chống replay, và đối chiếu số tiền, tiền tệ, payment attempt với bản ghi nội bộ.
+**Path D — Forged webhook.** An attacker sends a POST reporting `"payment_succeeded"`. If Payment trusts headers or payload without verifying signature/timestamp/transaction mapping, the order can be marked paid. Verification must run on the raw request body using the PSP's mechanism, with constant-time comparison, replay protection, and reconciliation of amount, currency, and payment attempt against internal records.
 
-## 6. Sổ đăng ký đe dọa mẫu
+## 6. Sample Threat Register
 
-Một threat model hữu ích cần liên kết **đường tấn công → tác động → kiểm soát → bằng chứng kiểm thử → người chịu trách nhiệm**. Bảng dưới là ví dụ để nhóm điều chỉnh, không phải danh sách đầy đủ.
+A useful threat model links **attack path → impact → control → verification evidence → owner**. The table below is an example for the team to adapt, not an exhaustive list.
 
-| ID | Ranh giới / tài sản | Đe dọa và tác động | Kiểm soát đề xuất | Bằng chứng xác minh |
+| ID | Boundary / Asset | Threat and Impact | Proposed Control | Verification Evidence |
 |---|---|---|---|---|
-| T-01 | F2, tenant → Order | BOLA/IDOR làm lộ đơn tenant khác | Object-level authorization; truy vấn gắn tenant từ principal; audit | Test GET/PATCH orderId của tenant khác trả 403 hoặc 404, không rò nội dung |
-| T-02 | F3, Order → Payment | Workload giả mạo hoặc token dùng sai đích | mTLS/workload identity, kiểm issuer/audience, policy theo service+action | Token cấp cho Inventory bị Payment từ chối |
-| T-03 | F3, tiền thanh toán | Client sửa amount/currency hoặc order state | Payment tra cứu snapshot/bản ghi đáng tin cậy; state machine; kiểm tổng tiền | Tamper amount/request bị từ chối hoặc bỏ qua giá trị không đáng tin |
-| T-04 | F3/F9, tính duy nhất | Retry tạo hai lần charge | Idempotency key ràng buộc đơn/payment attempt; unique constraint; PSP idempotency | Gửi cùng lệnh đồng thời nhiều lần chỉ tạo một hiệu ứng thu tiền |
-| T-05 | F6/F7, broker | Producer trái phép publish sự kiện giả | Topic ACL theo identity, schema validation, phân quyền producer/consumer | Workload không được cấp quyền publish bị từ chối |
-| T-06 | F7/F8, consumer | Duplicate/reorder khiến trạng thái sai | Event ID, version/sequence, inbox, transition guard, DLQ | Bản tin lặp hoặc đến ngược thứ tự không trừ kho hai lần |
-| T-07 | F10/F11, webhook | Giả webhook hoặc replay cập nhật thanh toán | Xác thực chữ ký, timestamp/nonce, đối chiếu payment ID và amount | Chữ ký sai/quá hạn/replay bị từ chối |
-| T-08 | Service → DB, tenant | Query không giới hạn tenant, quyền DB quá rộng | Tenant-scoped query, least-privilege DB role, tách credential | Query chéo tenant bị chặn; role Order không sửa Payment DB |
-| T-09 | Workload → outbound | SSRF tới metadata service/endpoint nội bộ | Kiểm soát URL đích, egress policy, chặn IP nội bộ, cloud metadata hardening | URL tới loopback, private CIDR, metadata bị từ chối |
-| T-10 | API và queue | Fan-out/retry storm gây cạn tài nguyên | Rate limit, quota, timeout, bounded retries, backoff+jitter, bulkhead, DLQ | Load test duy trì giới hạn connection/queue và thoát quá tải |
-| T-11 | Log/trace/metrics | Lộ token, PII, bí mật qua observability | Mask/redact theo trường; RBAC; retention; không log raw token/body | Kiểm tra trace/log của luồng thanh toán không chứa bí mật |
-| T-12 | CI/CD → runtime | Artifact hoặc secret bị thay thế, quyền deploy quá rộng | Artifact signing/provenance, least-privilege deploy, secret manager, kiểm soát môi trường | Build/deploy không hợp lệ hoặc image không tin cậy bị chặn |
+| T-01 | F2, tenant → Order | BOLA/IDOR leaks another tenant's order | Object-level authorization; query scoped to tenant from principal; audit | Test GET/PATCH on another tenant's `orderId` returns 403 or 404, no content leaked |
+| T-02 | F3, Order → Payment | Workload spoofing or token used for wrong target | mTLS/workload identity, check issuer/audience, policy per service+action | Token issued to Inventory is rejected by Payment |
+| T-03 | F3, payment money | Client tampers with amount/currency or order state | Payment looks up trusted snapshot/record; state machine; verify total | Tampered amount/request is rejected or untrusted value is ignored |
+| T-04 | F3/F9, uniqueness | Retry causes double charge | Idempotency key bound to order/payment attempt; unique constraint; PSP idempotency | Sending the same command concurrently multiple times produces only one charge effect |
+| T-05 | F6/F7, broker | Unauthorized producer publishes forged event | Identity-based topic ACL, schema validation, separate producer/consumer permissions | Workload without publish permission is rejected |
+| T-06 | F7/F8, consumer | Duplicate/reordered messages corrupt state | Event ID, version/sequence, inbox, transition guard, DLQ | Duplicate or out-of-order messages do not deduct stock twice |
+| T-07 | F10/F11, webhook | Forged or replayed webhook updates payment | Signature verification, timestamp/nonce, reconcile payment ID and amount | Invalid signature/expired/replayed webhook is rejected |
+| T-08 | Service → DB, tenant | Unscoped tenant queries, overly broad DB privileges | Tenant-scoped query, least-privilege DB role, separate credentials | Cross-tenant query is blocked; Order role cannot modify Payment DB |
+| T-09 | Workload → outbound | SSRF to metadata service/internal endpoints | Target URL validation, egress policy, block internal IPs, cloud metadata hardening | URLs to loopback, private CIDR, metadata are rejected |
+| T-10 | API and queue | Fan-out/retry storm exhausts resources | Rate limit, quota, timeout, bounded retries, backoff+jitter, bulkhead, DLQ | Load test maintains connection/queue bounds and recovers from overload |
+| T-11 | Logs/traces/metrics | Tokens, PII, secrets leaked via observability | Field-level masking/redaction; RBAC; retention; do not log raw tokens/bodies | Inspecting payment flow traces/logs shows no secrets |
+| T-12 | CI/CD → runtime | Artifact or secret replaced, overly broad deploy rights | Artifact signing/provenance, least-privilege deploy, secret manager, environment controls | Invalid build/deploy or untrusted image is blocked |
 
-Với từng mục, bổ sung **trạng thái (open/mitigated/accepted), owner, ngày cần xử lý, bằng chứng và residual risk**. Đừng tuyên bố “đã giảm thiểu” chỉ vì một công cụ đã được cài; phải có kiểm tra hành vi tương ứng.
+For each item, add **status (open/mitigated/accepted), owner, due date, evidence, and residual risk**. Do not claim "mitigated" merely because a tool has been installed; there must be corresponding behavioral verification.
 
-## 7. Thiết kế kiểm soát theo từng ranh giới
+## 7. Designing Controls Per Boundary
 
 ### 7.1. Internet → API Gateway → Service
 
-- Dùng TLS từ client; cấu hình giới hạn request size, rate limit, timeout và chống abuse tại edge. Các lớp này giảm tải nhưng không thay logic bảo mật trong service.
-- Xác thực access token bằng thư viện tin cậy: chữ ký và khóa hợp lệ, thuật toán cho phép, issuer, audience, thời hạn, thời điểm hiệu lực; kiểm soát clock skew phù hợp. Chỉ decode nội dung JWT không phải xác thực.
-- Chọn mô hình truyền danh tính rõ ràng. Nếu gateway chuyển trusted identity headers, backend phải ngăn client trực tiếp truy cập/giả header và xác thực nguồn upstream; tốt hơn là dùng token có thể xác minh tại service hoặc cơ chế identity propagation được thiết kế và giám sát.
-- Tại Order, kiểm tra quyền hành động trên **đối tượng cụ thể**; ràng buộc tenant từ principal đã xác minh thay vì tenantId do request tự khai. Tách quyền “xem đơn” với “hoàn tiền” hoặc “sửa giá”.
-- Không trả về stack trace, secret hay thông tin tồn tại của tài nguyên không được phép. Đặt mã 403/404 theo chính sách nhưng nhất quán tránh rò dữ liệu qua khác biệt phản hồi.
+- Use TLS from clients; configure request size limits, rate limits, timeouts, and abuse protection at the edge. These layers reduce load but do not replace security logic inside services.
+- Validate access tokens with a trusted library: valid signature and key, allowed algorithms, issuer, audience, expiration, not-before time; handle clock skew appropriately. Simply decoding JWT contents is not authentication.
+- Choose an explicit identity propagation model. If the gateway forwards trusted identity headers, the backend must prevent clients from directly reaching/spoofing headers and must authenticate the upstream source; even better is using tokens verifiable at the service or a properly designed and monitored identity propagation mechanism.
+- At Order, check action permissions on the **specific object**; bind tenant from the verified principal rather than a `tenantId` self-declared by the request. Separate "view order" from "refund" or "adjust price".
+- Do not return stack traces, secrets, or existence details of unauthorized resources. Return 403/404 consistently per policy to avoid leaking data via response differences.
 
-Ví dụ logic cấp tài nguyên (mã minh họa, phụ thuộc framework/repository thực tế):
+Example resource-level logic (illustrative code; depends on actual framework/repository):
 
 ~~~java
-// jwt đã được Resource Server kiểm tra chữ ký, issuer, audience và thời hạn.
+// jwt has already been verified by Resource Server for signature, issuer, audience, and expiration.
 String authenticatedTenant = jwt.getClaimAsString("tenant_id");
 String requester = jwt.getSubject();
 
-// Không lấy tenant quyết định quyền từ query parameter của client.
+// Do not take the authorization-deciding tenant from a client query parameter.
 Order order = orderRepository
     .findByIdAndTenantId(orderId, authenticatedTenant)
     .orElseThrow(NotFoundException::new);
@@ -198,48 +198,48 @@ if (!policy.canReadOrder(requester, order)) {
 return orderViewMapper.toSafeDto(order);
 ~~~
 
-Bài học: kiểm tra “token hợp lệ” là **authentication**; kiểm tra tenant và quyền trên bản ghi là **authorization**. Phải có cả hai.
+Lesson: checking "valid token" is **authentication**; checking tenant and permissions on the record is **authorization**. Both are required.
 
-### 7.2. Service → Service: tránh “mạng nội bộ là tin cậy”
+### 7.2. Service → Service: Avoiding "The Internal Network Is Trusted"
 
-- Cấp workload identity duy nhất cho từng service/instance; cân nhắc mTLS với danh tính chứng chỉ được quản lý và luân chuyển tự động.
-- Ở service đích, chặn mặc định rồi cấp quyền theo caller, hành động và phạm vi tài nguyên. “Bất cứ service nào trong cluster” không phải policy đủ hẹp.
-- Nếu dùng token giữa service, kiểm tra issuer, audience đúng service đích, scopes và expiry. Không chuyển nguyên token có audience dành cho API khác rồi mặc định được chấp nhận.
-- Khi thực hiện hành động “thay mặt người dùng”, ghi rõ mô hình delegation/token exchange và giới hạn quyền; không nâng yêu cầu người dùng thành quyền admin chỉ vì worker có service account mạnh.
-- Tách credential của Order, Payment, Inventory; hạn chế truy cập trực tiếp database của service khác. Giao tiếp qua API/event có hợp đồng và cơ chế ủy quyền.
-- NetworkPolicy/firewall và service mesh là lớp bổ trợ. Lỗi logic trong đối tượng vẫn cần kiểm soát ở ứng dụng.
+- Issue a unique workload identity per service/instance; consider mTLS with managed certificate identities and automated rotation.
+- At the target service, deny by default and grant permissions by caller, action, and resource scope. "Any service in the cluster" is not a narrow enough policy.
+- If using tokens between services, verify issuer, audience matching the target service, scopes, and expiry. Do not blindly forward a token whose audience is another API and assume it should be accepted.
+- When performing actions "on behalf of a user", explicitly specify the delegation/token-exchange model and scope limits; do not elevate a user request to admin privileges simply because a worker has a powerful service account.
+- Separate credentials for Order, Payment, and Inventory; restrict direct database access across service boundaries. Communicate via APIs/events with clear contracts and authorization.
+- NetworkPolicy/firewalls and service mesh are complementary layers. Object-level logic bugs still require application-level controls.
 
-Ma trận chính sách mẫu:
+Sample policy matrix:
 
-| Caller | Callee | Hành động được phép | Mặc định |
+| Caller | Callee | Allowed Actions | Default |
 |---|---|---|---|
-| API Gateway | Order | submitOrder, readOwnOrder | Cấm mọi API quản trị |
-| Order | Payment | createPaymentAttempt, queryPaymentStatus | Cấm refund nếu không có luồng riêng |
-| Order | Broker | publish OrderPlaced theo topic sở hữu | Cấm publish PaymentSucceeded |
-| Inventory | Payment | Không có | Deny |
-| Notification | Order | Truy vấn projection đã giới hạn hoặc nhận event | Cấm chỉnh sửa đơn |
+| API Gateway | Order | `submitOrder`, `readOwnOrder` | Deny all admin APIs |
+| Order | Payment | `createPaymentAttempt`, `queryPaymentStatus` | Deny refund unless via a separate flow |
+| Order | Broker | publish `OrderPlaced` on owned topic | Deny publishing `PaymentSucceeded` |
+| Inventory | Payment | None | Deny |
+| Notification | Order | Query restricted projection or receive events | Deny modifying orders |
 
 ### 7.3. Service → Database/Cache/Object Storage
 
-- Mỗi service dùng tài khoản DB riêng với đặc quyền tối thiểu; tránh tài khoản shared admin. Kiểm soát quyền migration tách khỏi quyền runtime.
-- Truy vấn tenant phải có tenant filter đáng tin cậy; cân nhắc row-level security như lớp phòng thủ bổ sung nếu phù hợp. Kiểm tra cả export, report, search index và cache key có chứa tenant.
-- Chống SQL injection bằng parameterized queries. Hạn chế quyền gọi function, schema, extension và thao tác nguy hiểm.
-- Mã hóa dữ liệu truyền và lưu trữ phù hợp phân loại dữ liệu, với chính sách cấp và xoay khóa có thể vận hành được.
-- Secret chỉ được lấy từ secret manager/managed identity theo quyền; không lưu trong repository, image, log hoặc biến môi trường bị in ra trong diagnostic.
-- Backup, snapshot, analytics và quyền support/operator là những đường ra dữ liệu riêng cần đánh giá trust boundary.
+- Each service uses a dedicated DB account with least privilege; avoid shared admin accounts. Separate migration privileges from runtime privileges.
+- Tenant queries must include a trusted tenant filter; consider row-level security as an additional defense layer if appropriate. Also verify that exports, reports, search indexes, and cache keys include tenant scope.
+- Prevent SQL injection with parameterized queries. Restrict permissions to invoke dangerous functions, schemas, extensions, and operations.
+- Encrypt data in transit and at rest according to data classification, with an operable key provisioning and rotation policy.
+- Secrets must be retrieved only from a secret manager/managed identity under access control; never store them in repositories, images, logs, or environment variables printed in diagnostics.
+- Backups, snapshots, analytics, and support/operator access are separate data egress paths that require trust boundary evaluation.
 
 ### 7.4. Service → Broker → Consumer
 
-Thông điệp đến từ broker **không tự động là yêu cầu đã được ủy quyền**. Producer có thể bị xâm nhập, cấu hình ACL sai hoặc payload cũ được gửi lại.
+Messages arriving from a broker **are not automatically authorized requests**. A producer may be compromised, an ACL misconfigured, or an old payload replayed.
 
-- Quy định schema và phiên bản sự kiện; validate kiểu, giới hạn kích thước, giá trị enum và transition hợp lệ. Tránh deserialization không an toàn.
-- Gắn eventId, producer, occurredAt, aggregateId, tenantId và version/sequence phù hợp. Các trường trong payload vẫn phải được đánh giá theo nguồn tin cậy.
-- Cấp quyền publish/subscribe riêng theo topic và consumer group. Không cho một service tùy tiện phát event của service khác.
-- Dùng idempotent consumer, transaction/inbox/outbox phù hợp; duplicate là tình huống bình thường trong hệ thống at-least-once.
-- Kiểm soát retry, dead-letter queue, poison message và backpressure; bảo vệ PII trong topic, DLQ và hệ thống quan sát.
-- Khi event vượt tổ chức/vùng tin cậy, cần thêm kiểm soát xác thực nguồn/tính toàn vẹn theo hợp đồng, ngoài ACL của broker.
+- Define event schemas and versions; validate types, size limits, enum values, and valid transitions. Avoid unsafe deserialization.
+- Include `eventId`, `producer`, `occurredAt`, `aggregateId`, `tenantId`, and appropriate `version`/`sequence`. Payload fields must still be evaluated against trusted sources.
+- Grant separate publish/subscribe permissions per topic and consumer group. Do not allow one service to arbitrarily emit another service's events.
+- Use idempotent consumers and appropriate transaction/inbox/outbox patterns; duplicates are normal in at-least-once systems.
+- Control retries, dead-letter queues, poison messages, and backpressure; protect PII in topics, DLQs, and observability systems.
+- When events cross organizations/trust zones, add source-authenticity/integrity controls per contract beyond broker ACLs.
 
-Ví dụ xử lý event có thể nhận nhiều lần:
+Example handling an event that may be delivered multiple times:
 
 ~~~text
 on OrderPlaced(event):
@@ -254,84 +254,84 @@ on OrderPlaced(event):
     return ACK
 ~~~
 
-Để tránh race, khóa duy nhất cho eventId và thay đổi tồn kho cần nằm trong một giao dịch nhất quán tại consumer; nếu side effect ngoài DB, cần thiết kế idempotency tương ứng.
+To avoid races, the uniqueness constraint for `eventId` and the inventory mutation must sit in one consistent transaction at the consumer; if side effects occur outside the DB, design corresponding idempotency.
 
-### 7.5. Payment → PSP và webhook ngược
+### 7.5. Payment → PSP and Inbound Webhooks
 
-- Xác định danh sách host/endpoint PSP, bảo vệ khóa truy cập, bật TLS verification và giới hạn egress.
-- Giữ một payment attempt ID nội bộ, idempotency key và trạng thái chuyển hợp lệ. Retry sau timeout phải hỏi trạng thái/tiếp tục cùng attempt theo hợp đồng PSP, thay vì tự động tạo lệnh thu tiền mới.
-- Webhook phải được xác thực bằng cơ chế chữ ký chính thức của PSP trên **raw body** và các header/timestamp cần thiết. So sánh chữ ký an toàn; dùng cơ chế chống replay theo hướng dẫn PSP.
-- Không tin orderId, amount, currency, status chỉ vì webhook hợp lệ: đối chiếu với payment attempt trong DB; hạn chế state transition, ví dụ không biến trạng thái đã hoàn tiền thành chưa thanh toán.
-- Trả ACK nhanh, chuyển công việc nặng sang xử lý idempotent. Có lịch đối soát độc lập với PSP để xử lý webhook bị mất hoặc gửi trễ.
+- Restrict the list of allowed PSP hosts/endpoints, protect access keys, enable TLS verification, and restrict egress.
+- Maintain an internal payment attempt ID, idempotency key, and valid state transitions. Retries after timeouts must query status or resume the same attempt per the PSP contract rather than automatically creating a new charge command.
+- Webhooks must be verified using the PSP's official signature mechanism over the **raw body** and required headers/timestamps. Compare signatures securely; apply replay protection per PSP guidance.
+- Do not trust `orderId`, `amount`, `currency`, or `status` solely because the webhook signature is valid: reconcile against the payment attempt in the DB; constrain state transitions (e.g., never transition a refunded state back to unpaid).
+- Return ACK promptly and offload heavy work to idempotent processing. Maintain an independent scheduled reconciliation with the PSP to handle lost or delayed webhooks.
 
-### 7.6. Luồng vận hành và chuỗi cung ứng
+### 7.6. Operational Flows and Supply Chain
 
-Threat model cần gồm đường phát hành code/secret vào production: repository → build → artifact registry → deploy → runtime. Xem xét người có quyền thay CI, token của runner, dependency, artifact tampering, cấu hình IaC và quyền quản trị cluster. Quy tắc tối thiểu: phân quyền deploy theo môi trường, bảo vệ nhánh, kiểm soát provenance và dependency, xoay credential, ghi audit sự kiện thay đổi quyền và cấu hình. Phân biệt người xem log với người có quyền đọc secret hoặc thực thi command trong production.
+The threat model must cover the path releasing code/secrets to production: repository → build → artifact registry → deploy → runtime. Examine who can modify CI, runner tokens, dependencies, artifact tampering, IaC configurations, and cluster admin privileges. Minimum rules: environment-scoped deploy permissions, branch protection, provenance and dependency controls, credential rotation, and auditing of permission and configuration changes. Distinguish people who view logs from those permitted to read secrets or execute commands in production.
 
-## 8. Lựa chọn ưu tiên và quyết định rủi ro
+## 8. Prioritization and Risk Decisions
 
-Không cần giả vờ rằng mọi đe dọa có cùng mức ưu tiên. Một cách đơn giản là chấm **khả năng xảy ra (L)** và **mức tác động (I)** trên thang 1–5, rồi lấy L × I làm điểm sàng lọc. Đây là quy ước nội bộ để so sánh tương đối; không phải xác suất thực tế hay phép đo độ an toàn tuyệt đối.
+Do not pretend every threat carries the same priority. A simple approach is scoring **likelihood (L)** and **impact (I)** on a 1–5 scale, then using L × I as a screening score. This is an internal convention for relative comparison; it is not real-world probability or an absolute measure of security.
 
-| Mức điểm minh họa | Hướng xử lý |
+| Illustrative Score Range | Handling Approach |
 |---|---|
-| 15–25 | Ưu tiên chặn trước khi release hoặc cần phê duyệt ngoại lệ rất rõ |
-| 8–14 | Lập kế hoạch giảm thiểu có owner và hạn |
-| 1–7 | Có thể chấp nhận có điều kiện, theo dõi giả định và trigger đánh giá lại |
+| 15–25 | Prioritize blocking before release or require very explicit exception approval |
+| 8–14 | Schedule mitigation with owner and deadline |
+| 1–7 | May be conditionally accepted, tracking assumptions and re-evaluation triggers |
 
-Khi chấm, xem xét khả năng attacker tiếp cận ranh giới, mức đặc quyền cần có, độ khó khai thác, phạm vi dữ liệu, tác động tài chính và khả năng phát hiện/khôi phục. Nếu một lỗ hổng có tác động đặc biệt nghiêm trọng (ví dụ thu tiền sai hoặc rò dữ liệu liên tenant), có thể nâng ưu tiên bất kể điểm tổng.
+When scoring, consider how easily an attacker reaches the boundary, required privilege level, exploitation difficulty, data scope, financial impact, and detection/recovery capability. If a flaw has especially severe impact (such as incorrect charging or cross-tenant data leakage), priority can be raised regardless of the total score.
 
-Ví dụ:
+Examples:
 
-- **T-01 Truy cập chéo tenant:** tiếp cận dễ qua API công khai, tác động cao; ưu tiên sửa object-level authorization và test âm tính trước release.
-- **T-06 Duplicate event:** dễ xảy ra ngay cả khi không có attacker, tác động trung bình/cao; idempotency là yêu cầu thiết kế và tính đúng đắn.
-- **T-10 Retry storm:** khả năng cao trong sự cố downstream; ưu tiên timeout, bounded retry, queue limit và thử nghiệm tải.
+- **T-01 Cross-tenant access:** easy reachability via public API, high impact; prioritize fixing object-level authorization and negative tests before release.
+- **T-06 Duplicate event:** likely to happen even without an attacker, medium/high impact; idempotency is a design and correctness requirement.
+- **T-10 Retry storm:** high likelihood during downstream outages; prioritize timeouts, bounded retries, queue limits, and load testing.
 
-Mỗi quyết định nên lưu lý do, owner, kiểm soát đã có, bằng chứng kiểm thử, residual risk, hạn xử lý và người chấp nhận nếu còn tồn tại. “WAF đang bật” hoặc “service mesh đã triển khai” không đủ làm chứng cứ rủi ro đã được xử lý.
+Each decision should record rationale, owner, existing controls, test evidence, residual risk, remediation deadline, and risk acceptor if risk remains. "WAF is enabled" or "service mesh is deployed" is not sufficient evidence that a risk has been addressed.
 
-## 9. Từ đe dọa đến bài kiểm thử
+## 9. From Threats to Tests
 
-Thiết kế test từ bất biến bảo mật và đường tấn công, thay vì chỉ kiểm tra luồng thành công.
+Design tests from security invariants and attack paths rather than testing only happy paths.
 
-| Kiểm thử | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected Outcome |
 |---|---|---|
-| AuthN | Token hết hạn, issuer sai, audience sai, chữ ký sai | Từ chối trước nghiệp vụ; log mã lỗi không lộ token |
-| AuthZ đối tượng | User tenant A truy cập orderId tenant B | Không trả dữ liệu, không thay đổi trạng thái |
-| AuthZ workload | Notification gọi API refund của Payment | Bị từ chối kể cả cùng cluster |
-| Payload tampering | Client sửa price/currency/tenantId | Amount lấy từ nguồn đáng tin; dữ liệu client không nâng quyền |
-| Duplicate/replay | Gửi cùng createPayment/event nhiều lần, kể cả đồng thời | Một side effect hợp lệ; trạng thái nhất quán |
-| Event ordering | PaymentSucceeded đến trước PaymentPending | State machine từ chối hoặc xử lý đúng theo quy tắc |
-| Webhook | Chữ ký sai, timestamp cũ, amount lệch, ID lạ | Không ghi nhận thanh toán thành công |
-| Resource exhaustion | Nhiều request dài, downstream timeout, retry tăng | Rate limit, bounded queue, circuit breaker, graceful degradation |
-| SSRF | URL trỏ localhost, private IP, metadata endpoint, redirect | Chặn tại URL validation/egress sau khi resolve và theo redirect policy |
-| Data exposure | Trace/log khi checkout thất bại | Không có token, CVV, secret, body nhạy cảm; chỉ metadata cần thiết |
+| AuthN | Expired token, wrong issuer, wrong audience, invalid signature | Rejected before business logic; error code logged without leaking token |
+| Object AuthZ | User in tenant A accesses `orderId` of tenant B | No data returned, no state modified |
+| Workload AuthZ | Notification calls Payment's refund API | Rejected even within the same cluster |
+| Payload tampering | Client modifies price/currency/`tenantId` | Amount comes from trusted source; client data cannot elevate privilege |
+| Duplicate/replay | Send same `createPayment`/event multiple times, including concurrently | At most one valid side effect; consistent state |
+| Event ordering | `PaymentSucceeded` arrives before `PaymentPending` | State machine rejects or handles properly per rules |
+| Webhook | Invalid signature, stale timestamp, mismatched amount, unknown ID | Payment is not recorded as succeeded |
+| Resource exhaustion | Many long requests, downstream timeouts, escalating retries | Rate limits, bounded queues, circuit breakers, graceful degradation |
+| SSRF | URL points to localhost, private IP, metadata endpoint, redirect | Blocked at URL validation/egress after resolution and per redirect policy |
+| Data exposure | Traces/logs on failed checkout | No tokens, CVV, secrets, or sensitive bodies; only necessary metadata |
 
-Cần có **integration/security tests** tại service chịu trách nhiệm, **contract tests** cho giao tiếp liên service và **chaos/load tests** cho timeout, retry và phụ thuộc downstream. Với mục rủi ro cao, ghi rõ kiểm thử nào chứng minh kiểm soát đang hoạt động; kết quả pass chỉ có nghĩa trong phạm vi các giả định và kịch bản đã kiểm thử.
+Include **integration/security tests** at the responsible service, **contract tests** for inter-service communication, and **chaos/load tests** for timeouts, retries, and downstream dependencies. For high-risk items, specify which tests prove the control works; passing results only hold within the tested assumptions and scenarios.
 
-## 10. Quan sát, điều tra và ứng phó sự cố
+## 10. Observability, Investigation, and Incident Response
 
-Nhật ký là kiểm soát quan trọng cho nhóm Repudiation và phát hiện lạm dụng, nhưng cũng là nơi rò dữ liệu nhạy cảm.
+Logs are an essential control for Repudiation and abuse detection, yet also a common leak vector for sensitive data.
 
-- Gắn correlation/trace ID xuyên luồng; mỗi service ghi principal đã xác minh, workload caller, hành động, mã tài nguyên không nhạy cảm, decision allow/deny và outcome. Tránh ghi toàn bộ access token, secret, số thẻ hoặc payload chứa PII.
-- Khi delegated request, ghi rõ **ai yêu cầu** và **service nào thực thi**, tránh chỉ thấy service account chung.
-- Lưu audit cho thanh toán/hoàn tiền, thay đổi đặc quyền, thay đổi policy, triển khai và truy cập dữ liệu nhạy cảm. Bảo vệ quyền sửa/xóa và thời hạn lưu theo yêu cầu tổ chức.
-- Đặt cảnh báo cho 401/403 tăng đột biến, service gọi API lạ, publish trái quyền, webhook chữ ký sai, retry bất thường, idempotency conflict và truy cập chéo tenant.
-- Có phương án vô hiệu hóa credential bị lộ, thu hồi workload, khóa egress, dừng route/payment method, replay event có kiểm soát và đối soát giao dịch. Diễn tập cách phân biệt charge thật với timeout không rõ kết quả.
+- Propagate a correlation/trace ID across flows; each service logs the verified principal, caller workload, action, non-sensitive resource ID, allow/deny decision, and outcome. Avoid logging full access tokens, secrets, card numbers, or payloads containing PII.
+- For delegated requests, record clearly **who requested** and **which service executed**, avoiding visibility limited to a generic service account.
+- Retain audit records for payments/refunds, privilege changes, policy changes, deployments, and sensitive data access. Protect modification/deletion rights and retention periods per organizational requirements.
+- Alert on spikes in 401/403 responses, services calling unexpected APIs, unauthorized publishes, invalid webhook signatures, abnormal retries, idempotency conflicts, and cross-tenant access attempts.
+- Maintain runbooks to revoke exposed credentials, isolate workloads, block egress, disable routes/payment methods, perform controlled event replays, and reconcile transactions. Rehearse distinguishing an actual charge from an unknown-outcome timeout.
 
-## 11. Quy trình workshop threat modeling 60–90 phút
+## 11. A 60–90 Minute Threat Modeling Workshop Process
 
-**Đầu vào:** một use case, sơ đồ hiện tại, danh sách endpoint/topic, phân loại dữ liệu, quyền của workload, giả định vận hành và người hiểu nghiệp vụ. Nên có developer, kiến trúc sư, security và người phụ trách vận hành; nhóm nhỏ vẫn thực hiện được với vai trò kiêm nhiệm.
+**Inputs:** one use case, current architecture diagram, endpoint/topic list, data classification, workload permissions, operational assumptions, and domain experts. Ideally includes developers, an architect, security, and operations; small teams can run it with combined roles.
 
-**Bước 1 — Chốt phạm vi và bất biến (10–15 phút).** Chọn một luồng có hậu quả rõ ràng, ví dụ “tạo đơn → giữ tồn → thanh toán”. Liệt kê dữ liệu/tiền/quyền cần bảo vệ và điều tuyệt đối không được sai.
+**Step 1 — Lock scope and invariants (10–15 minutes).** Pick a flow with clear consequences, e.g., "create order → reserve stock → pay". List the data/money/privileges to protect and what must never go wrong.
 
-**Bước 2 — Vẽ luồng và ranh giới (15–20 phút).** Vẽ actor, service, data store, nhà cung cấp, cả request và callback/event. Mỗi mũi tên có loại dữ liệu, giao thức và danh tính. Đánh dấu các điểm chuyển quyền, tenant và tổ chức.
+**Step 2 — Draw flows and boundaries (15–20 minutes).** Draw actors, services, data stores, and providers—both requests and callbacks/events. Label each arrow with data type, protocol, and identity. Mark privilege, tenant, and organizational boundaries.
 
-**Bước 3 — Tìm đe dọa theo STRIDE (20 phút).** Đi từng mũi tên/điểm xử lý; đặt câu hỏi: có thể giả caller, sửa dữ liệu, chối bỏ, đọc trái quyền, làm cạn tài nguyên, nâng quyền không? Viết kịch bản có tác nhân và kết quả, ví dụ “customer A đổi orderId và đọc dữ liệu customer B”, thay vì nhãn chung “API không an toàn”.
+**Step 3 — Identify threats via STRIDE (20 minutes).** Walk each arrow and processing node; ask whether someone can spoof the caller, tamper with data, repudiate actions, read without authorization, exhaust resources, or elevate privileges. Write scenarios with actor and outcome, e.g., "customer A changes `orderId` and reads customer B's data", rather than vague labels like "API insecure".
 
-**Bước 4 — Xếp ưu tiên và gán kiểm soát (15 phút).** Ghi threat ID, impact, likelihood, mitigation, service owner, deadline và quyết định chấp nhận rủi ro nếu có.
+**Step 4 — Prioritize and assign controls (15 minutes).** Record threat ID, impact, likelihood, mitigation, service owner, deadline, and risk acceptance decisions if any.
 
-**Bước 5 — Chuyển thành việc kỹ thuật (10–20 phút).** Mỗi threat quan trọng có test âm tính, kiểm soát có thể triển khai, chủ sở hữu và tiêu chí hoàn thành. Lưu sơ đồ và threat register cùng tài liệu kiến trúc; cập nhật khi thay đổi thiết kế.
+**Step 5 — Turn into engineering work (10–20 minutes).** Each critical threat gets negative tests, implementable controls, an owner, and acceptance criteria. Store diagrams and the threat register alongside architecture docs; update them when the design changes.
 
-Đầu ra tối thiểu:
+Minimum output:
 
 ~~~text
 Use case: Checkout
@@ -349,67 +349,67 @@ Residual risk: PSP outage with unknown final state; periodic reconciliation
 Review trigger: change PSP provider or payment retry contract
 ~~~
 
-## 12. Những lỗi tư duy thường gặp
+## 12. Common Thinking Pitfalls
 
-1. **“Gateway đã xác thực nên mọi service phía sau an toàn.”** Gateway không biết đầy đủ quyền trên từng bản ghi, tenant và trạng thái nghiệp vụ. Quyết định ủy quyền phải được thực thi ở thành phần sở hữu tài nguyên.
-2. **“Trong VPC/cluster thì mặc định tin cậy.”** Một workload bị chiếm quyền có thể lateral movement. Mọi service có identity, quyền và giới hạn mạng rõ ràng.
-3. **“mTLS giải quyết authorization.”** mTLS giúp xác thực workload/kênh, nhưng Payment vẫn phải kiểm caller được làm hành động gì, với đối tượng nào.
-4. **“Event trên broker đều hợp lệ.”** Producer có thể bị chiếm quyền và bản tin có thể lặp/sai thứ tự. Kiểm ACL, schema, quyền nghiệp vụ và idempotency ở consumer.
-5. **“Token hợp lệ nghĩa là có quyền.”** Signature/issuer/audience/expiry xác nhận token dành cho service này; quyền với orderId cần kiểm riêng.
-6. **“Một lần delivery nghĩa là một lần side effect.”** Transaction nằm ở database, broker và PSP là các hệ khác nhau. Thiết kế phục hồi/idempotency rõ ràng.
-7. **“Gắn công cụ bảo mật là xong threat model.”** Công cụ chỉ có giá trị khi policy được áp dụng, cấu hình đúng và được kiểm thử.
-8. **“Sơ đồ chỉ cần đường happy path.”** Webhook, callback, cron, admin, backup, DLQ và CI/CD thường tạo đường tấn công ngoài luồng chính.
-9. **“Đã review lần đầu thì không cần cập nhật.”** Thay service, endpoint, scope, tenant model, nhà cung cấp hoặc auth flow phải kích hoạt review.
+1. **"Gateway already authenticated, so every backend service is safe."** The gateway lacks full knowledge of per-record permissions, tenants, and business state. Authorization decisions must be enforced by the component owning the resource.
+2. **"Inside the VPC/cluster is trusted by default."** A compromised workload can perform lateral movement. Every service needs explicit identity, permissions, and network limits.
+3. **"mTLS solves authorization."** mTLS authenticates the workload/channel, but Payment must still check which actions the caller may perform on which objects.
+4. **"Events on the broker are all valid."** A producer may be compromised and messages may be duplicated or out of order. Enforce ACLs, schemas, business authorization, and consumer idempotency.
+5. **"Valid token means authorized."** Signature/issuer/audience/expiry confirm the token was meant for this service; access to `orderId` must be checked separately.
+6. **"Once-delivery means one-time side effect."** Transactions across databases, brokers, and PSPs belong to different systems. Design recovery and idempotency explicitly.
+7. **"Adding a security tool finishes the threat model."** Tools only matter when policies are applied, configured properly, and tested.
+8. **"Diagrams only need the happy path."** Webhooks, callbacks, cron jobs, admin APIs, backups, DLQs, and CI/CD frequently create off-path attack vectors.
+9. **"Reviewed once means no updates needed."** Changing services, endpoints, scopes, tenant models, providers, or auth flows must trigger a review.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-### Bài A — Phân tích ranh giới
+### Exercise A — Boundary Analysis
 
-Một Order Service nhận access token của người dùng, sau đó gọi Payment Service bằng token đó. Payment chỉ kiểm chữ ký và thời hạn, không kiểm audience; Payment API có endpoint /refund.
+An Order Service receives a user's access token and calls Payment Service using that same token. Payment only checks signature and expiration without checking audience; Payment API exposes `/refund`.
 
-Hãy xác định: (1) danh tính người dùng và workload đang bị trộn như thế nào; (2) ranh giới nào có thể bị vượt quá quyền; (3) cần kiểm gì ở Payment; (4) test nào chứng minh /refund không bị gọi bởi token dành cho Order.
+Identify: (1) how user identity and workload identity are being conflated; (2) which boundaries can be bypassed with excessive privilege; (3) what Payment must verify; (4) what test proves `/refund` cannot be invoked with a token meant for Order.
 
-**Gợi ý:** mô tả issuer/audience/scopes, chính sách workload→action, ủy quyền trên payment attempt và quyền refund riêng; tạo test dùng token đúng chữ ký nhưng sai audience.
+**Hint:** describe issuer/audience/scopes, workload→action policy, authorization on the payment attempt, and separate refund permissions; write a test using a validly signed token with the wrong audience.
 
-### Bài B — Thiết kế idempotency
+### Exercise B — Idempotency Design
 
-Order publish OrderPlaced tới broker; Inventory consumer trừ kho và ACK. Consumer crash sau khi commit DB nhưng trước ACK; broker redeliver.
+Order publishes `OrderPlaced` to the broker; Inventory consumer deducts stock and ACKs. The consumer crashes after committing the DB transaction but before sending the ACK; the broker redelivers.
 
-Hãy thiết kế transaction boundary, unique key cho eventId, cách phát hiện duplicate, xử lý lỗi và quan sát. Giải thích vì sao dùng “retry 3 lần” không ngăn trừ kho hai lần.
+Design the transaction boundary, unique key for `eventId`, duplicate detection, error handling, and observability. Explain why "retry 3 times" does not prevent deducting stock twice.
 
-**Gợi ý:** thao tác reserve và ghi processed-event trong cùng transaction, unique constraint và test redelivery. Nếu có gọi API ngoài DB, hãy thiết kế idempotency cho API đó.
+**Hint:** execute the reservation and record the processed event in the same transaction, add a unique constraint, and test redelivery. If external API calls outside the DB occur, design idempotency for those APIs.
 
-### Bài C — Đa tenant
+### Exercise C — Multi-Tenancy
 
-GET /orders/{orderId} chạy sau API Gateway. Ở tầng service, hệ thống lấy tenantId từ query string; order ID là UUID khó đoán.
+`GET /orders/{orderId}` sits behind an API Gateway. At the service layer, the system reads `tenantId` from the query string; order IDs are hard-to-guess UUIDs.
 
-Hãy tìm bất biến bị vi phạm, đề xuất truy vấn có điều kiện tenant được suy ra từ principal và viết test âm tính cho hai tenant. Giải thích vì sao UUID khó đoán chỉ giảm đoán ID chứ không tạo authorization.
+Identify the violated invariant, propose a query conditioned on a tenant derived from the principal, and write negative tests across two tenants. Explain why unguessable UUIDs only hinder ID guessing rather than providing authorization.
 
-### Bài D — Kịch bản sự cố liên service
+### Exercise D — Cross-Service Incident Scenario
 
-Một service bị khai thác SSRF và có quyền egress rộng. Hãy vẽ attack path từ URL do client cung cấp tới metadata endpoint, credential và Payment API. Đề xuất lớp phòng thủ theo thứ tự: input/URL handling, DNS/IP checks sau resolve, network egress, metadata hardening, workload IAM và Payment authorization.
+A service is vulnerable to SSRF and has broad egress permissions. Trace the attack path from a client-supplied URL to the metadata endpoint, credentials, and Payment API. Propose defense layers in order: input/URL handling, post-resolution DNS/IP checks, network egress, metadata hardening, workload IAM, and Payment authorization.
 
-## 14. Checklist khi đưa threat model vào một dự án thật
+## 14. Checklist for Applying Threat Modeling in a Real Project
 
-- [ ] Có phạm vi, tài sản, bất biến bảo mật và người chịu trách nhiệm.
-- [ ] DFD thể hiện request, event, webhook, database, third party, admin và pipeline quan trọng.
-- [ ] Mỗi luồng quan trọng ghi rõ principal, giao thức, dữ liệu và ranh giới tin cậy.
-- [ ] Tenant isolation, object-level authorization và delegated actions được đánh giá riêng.
-- [ ] Workload identity, audience và quyền service-to-service có chính sách chặn mặc định.
-- [ ] Các thao tác có side effect (tiền, tồn kho, email) có idempotency/state transition rõ ràng.
-- [ ] Broker, consumer, DLQ, webhook và retry được phân tích theo giả định mất/lặp/trễ/sai thứ tự.
-- [ ] Đường exfiltration, log/trace, secret, egress và CI/CD nằm trong phạm vi phù hợp.
-- [ ] Threat register có owner, ưu tiên, kiểm soát và test xác minh.
-- [ ] Có trigger cập nhật khi kiến trúc, quyền hoặc nhà cung cấp thay đổi.
+- [ ] Scope, assets, security invariants, and owners are defined.
+- [ ] DFD covers requests, events, webhooks, databases, third parties, admin paths, and critical pipelines.
+- [ ] Every key flow specifies principal, protocol, data, and trust boundary.
+- [ ] Tenant isolation, object-level authorization, and delegated actions are evaluated explicitly.
+- [ ] Workload identity, audience, and service-to-service permissions follow a default-deny policy.
+- [ ] Operations with side effects (money, inventory, email) have explicit idempotency/state transitions.
+- [ ] Brokers, consumers, DLQs, webhooks, and retries are analyzed under loss/duplication/delay/reordering assumptions.
+- [ ] Exfiltration paths, logs/traces, secrets, egress, and CI/CD are covered appropriately.
+- [ ] Threat register includes owner, priority, controls, and verification tests.
+- [ ] Review triggers exist when architecture, permissions, or providers change.
 
-## 15. Tổng kết kiến thức cần vận dụng
+## 15. Summary of Actionable Knowledge
 
-Mô hình đe dọa trong microservices bắt đầu bằng **bất biến nghiệp vụ và sơ đồ luồng có ranh giới tin cậy**, sau đó mới chọn công nghệ. Ở mọi ranh giới, trả lời năm câu hỏi:
+Threat modeling in microservices starts with **business invariants and flow diagrams showing trust boundaries**, and only then selects technologies. At every boundary, answer five questions:
 
-1. **Ai** đang gọi: người dùng, workload hay nhà cung cấp nào?
-2. **Bằng chứng** nào xác thực danh tính và đích của thông điệp?
-3. **Quyền** nào cho phép hành động trên đúng tài nguyên/tenant?
-4. **Điều gì có thể sai** khi payload giả, lặp, trễ, sai thứ tự hoặc khi service bị chiếm quyền?
-5. **Kiểm chứng** nào cho thấy biện pháp bảo vệ thực sự hoạt động?
+1. **Who** is calling: which user, workload, or provider?
+2. **What proof** authenticates the message's identity and intended target?
+3. **What permission** authorizes the action on the exact resource/tenant?
+4. **What can go wrong** if payloads are forged, duplicated, delayed, out of order, or a service is compromised?
+5. **What verification** demonstrates that the protective controls actually work?
 
-Một threat model tốt phải giúp người xây dựng hệ thống quyết định chỗ nào cần chặn, test nào cần chạy và ai chịu trách nhiệm với rủi ro còn lại.
+A good threat model must help system builders decide where to enforce controls, which tests to run, and who owns the residual risk.

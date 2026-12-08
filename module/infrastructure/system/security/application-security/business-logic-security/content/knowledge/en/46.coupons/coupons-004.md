@@ -1,75 +1,75 @@
-# Giới hạn số lần dùng coupon theo người dùng (Coupon per user limit)
+# Coupon per user limit
 
-## 1. Giới hạn theo người dùng bảo vệ điều gì?
+## 1. What does a per-user coupon limit protect?
 
-Trong chương Coupons, **coupon per user limit** là giới hạn số lượt hưởng ưu đãi mà một chủ thể được phép sử dụng trong một phạm vi và khoảng thời gian xác định. Quy tắc có thể là “mỗi tài khoản một lần cho chiến dịch này” hoặc “mỗi khách hàng tối đa hai lần mỗi ngày”.
+In the Coupons chapter, a **coupon per user limit** is a cap on the number of promotional usages a subject is allowed within a defined scope and time window. The rule might be “once per account for this campaign” or “at most twice per customer per day.”
 
-Đây là một bất biến nghiệp vụ, không chỉ là việc ẩn nút nhập mã sau khi khách hàng đã mua hàng. Người dùng có thể mở nhiều tab, tạo nhiều checkout, gọi trực tiếp API hoặc gửi yêu cầu đồng thời. Các tác vụ thanh toán, hủy đơn và hết hạn giữ chỗ còn có thể chạy lệch thứ tự.
+This is a business invariant, not merely hiding the code input button after a customer completes a purchase. Users can open multiple tabs, create multiple checkouts, call APIs directly, or send concurrent requests. Payment, cancellation, and hold-expiration jobs can also execute out of order.
 
-Một thiết kế đúng cần giải quyết cùng lúc:
+A sound design must address all of these simultaneously:
 
-- Ai là người được tính hạn mức, và danh tính đó do đâu xác định?
-- Hạn mức áp dụng cho từng mã, một chiến dịch hay một nhóm quyền lợi?
-- Lượt đang giữ chỗ và lượt đã hưởng ưu đãi được tính thế nào?
-- Hai request cùng tranh lượt cuối có thể cùng thành công không?
-- Retry, webhook lặp, hủy đơn và hoàn tiền có làm sai bộ đếm không?
+- Who is counted against the limit, and where is that identity established?
+- Does the limit apply per code, per campaign, or per benefit group?
+- How are held usages and already-redeemed usages accounted for?
+- Can two requests racing for the last slot both succeed?
+- Do retries, duplicate webhooks, order cancellations, and refunds corrupt the counter?
 
-Bài học tập trung vào business invariants, state machine, quyền theo đối tượng, transaction và idempotency để ngăn lạm dụng giới hạn. Các chính sách và con số bên dưới là giả định minh họa, cần được chốt riêng cho sản phẩm thực tế.
+This lesson focuses on business invariants, state machines, object-level authorization, transactions, and idempotency to prevent limit abuse. Policies and numbers below are illustrative assumptions and must be finalized specifically for each real product.
 
-### 1.1. Phân biệt các loại giới hạn
+### 1.1. Distinguishing limit types
 
-| Loại giới hạn | Ví dụ | Có thay thế giới hạn theo người dùng không? |
+| Limit type | Example | Does it replace per-user limits? |
 | --- | --- | --- |
-| Toàn coupon hoặc chiến dịch | Tối đa 10.000 lượt toàn hệ thống | Không; một người vẫn có thể dùng nhiều lượt |
-| Theo người dùng | Mỗi khách hàng một lượt trong chiến dịch | Là đối tượng của bài học |
-| Theo đơn hàng | Một đơn chỉ áp dụng một coupon cùng nhóm | Không; người dùng có thể tạo nhiều đơn |
-| Theo request | Không thực hiện lại cùng một yêu cầu retry | Không; người dùng có thể tạo ý định mới |
-| Rate limit | Tối đa một số request trong một khoảng ngắn | Không; gửi chậm vẫn có thể dùng vượt hạn mức |
-| Theo số tiền | Tổng tiền giảm của một khách hàng không vượt một ngưỡng | Khác đơn vị đếm, cần quy tắc và bộ đếm riêng |
+| Global coupon or campaign | Max 10,000 usages platform-wide | No; one person can still consume multiple usages |
+| Per user | One usage per customer in the campaign | The focus of this lesson |
+| Per order | One order may apply only one coupon in the same group | No; a user can create multiple orders |
+| Per request | Do not re-execute the same retried request | No; a user can create new intents |
+| Rate limit | Max number of requests in a short interval | No; slow requests can still exceed the limit |
+| By monetary amount | Total discount for a customer does not exceed a cap | Different counting unit; requires separate rules and counters |
 
-Idempotency xử lý việc lặp lại cùng một ý định. Giới hạn theo người dùng kiểm soát nhiều ý định khác nhau của cùng chủ thể. Một hệ thống thường cần cả hai.
+Idempotency handles repeating the same intent. Per-user limits control multiple distinct intents by the same subject. A system usually needs both.
 
-## 2. Định nghĩa rõ khóa hạn mức và thời điểm tính lượt
+## 2. Clearly defining the limit key and counting moment
 
-### 2.1. Không dùng một câu “mỗi user một lần” chưa đủ nghĩa
+### 2.1. A single phrase “once per user” is underspecified
 
-Một chính sách cần trả lời:
+A policy must answer:
 
-| Thành phần | Ví dụ được chọn trong bài |
+| Component | Illustrative choice in this lesson |
 | --- | --- |
-| Tenant | Đơn vị sở hữu chiến dịch và dữ liệu khách hàng |
-| Chủ thể hưởng ưu đãi | `benefitSubjectId` do server xác định từ khách hàng đã đăng nhập |
-| Phạm vi hạn mức | Một `limitScopeId` ổn định của chiến dịch |
-| Cửa sổ thời gian | `LIFETIME` trong toàn phạm vi chiến dịch |
-| Số lượt tối đa | `L = 1` |
-| Đơn vị một lượt | Một lần áp dụng coupon cho một đơn, không phụ thuộc số sản phẩm |
-| Lượt đang xử lý | Giữ một suất trước khi thanh toán để ngăn các đơn song song |
-| Lượt đã dùng | Thanh toán và xác nhận hưởng ưu đãi thành công theo workflow của ví dụ |
-| Khôi phục sau hoàn tiền | Không tự khôi phục; chỉ theo chính sách ngoại lệ được phê duyệt |
+| Tenant | Owner of the campaign and customer data |
+| Benefit subject | `benefitSubjectId` determined by the server from the logged-in customer |
+| Limit scope | A stable `limitScopeId` for the campaign |
+| Time window | `LIFETIME` across the entire campaign scope |
+| Maximum usages | `L = 1` |
+| Unit of one usage | One coupon application to an order, regardless of item count |
+| In-flight usages | Hold one slot prior to payment to prevent parallel orders |
+| Used usages | Successful payment and benefit confirmation per the example workflow |
+| Post-refund restoration | Not automatically restored; only via approved exception policy |
 
-Khóa đếm có thể được mô hình hóa:
+The counting key can be modeled as:
 
 ```text
 QuotaKey = (tenantId, limitScopeId, benefitSubjectId, windowKey)
 ```
 
-`couponCode` là phương tiện tìm cấu hình, không nhất thiết là phạm vi đếm. Nếu `WELCOME-A` và `WELCOME-B` cùng thuộc quyền lợi “ưu đãi khách hàng mới một lần”, hai mã phải trỏ tới cùng `limitScopeId`. Nếu khóa bộ đếm theo từng chuỗi mã, khách hàng có thể đổi mã để dùng lại cùng quyền lợi.
+`couponCode` is a lookup mechanism, not necessarily the counting scope. If `WELCOME-A` and `WELCOME-B` belong to the same “once per new customer” benefit, both codes must point to the same `limitScopeId`. If counters are keyed per code string, customers can switch codes to reuse the same benefit.
 
-Tương tự, tạo phiên bản mô tả hoặc đổi mức giảm không được tự tạo lại quota mới nếu ý định kinh doanh vẫn là một lượt cho cả chiến dịch.
+Similarly, creating a description revision or changing the discount amount must not implicitly create a fresh quota if the business intent remains one usage for the whole campaign.
 
-### 2.2. Công thức gồm lượt đã dùng và lượt đang giữ
+### 2.2. Formula including used and held usages
 
-Với một khóa hạn mức, đặt:
+For a quota key, define:
 
 ```text
-U = số lượt đã dùng còn được tính vào hạn mức
-R = số lượt đang được giữ bởi các reservation còn chiếm suất
-L = giới hạn được phê duyệt
+U = number of used usages still counted toward the limit
+R = number of usages currently held by active slot-occupying reservations
+L = approved limit
 
-Điều kiện cấp thêm một suất: U + R + 1 <= L
+Condition to allocate one more slot: U + R + 1 <= L
 ```
 
-Trong ví dụ giới hạn cố định, hệ thống bảo toàn:
+In the fixed-limit example, the system preserves:
 
 ```text
 U >= 0
@@ -77,24 +77,24 @@ R >= 0
 U + R <= L
 ```
 
-Ví dụ `L = 1`:
+Example with `L = 1`:
 
-| Thời điểm | U | R | Có thể cấp thêm lượt không? |
+| Moment | U | R | Can another usage be allocated? |
 | --- | --- | --- | --- |
-| Chưa dùng, chưa giữ | 0 | 0 | Có |
-| Checkout A đang giữ | 0 | 1 | Không |
-| A thanh toán thành công | 1 | 0 | Không |
-| A được giải phóng trước khi hưởng ưu đãi | 0 | 0 | Có |
+| Unused, unheld | 0 | 0 | Yes |
+| Checkout A holding | 0 | 1 | No |
+| A payment succeeded | 1 | 0 | No |
+| A released before benefit granted | 0 | 0 | Yes |
 
-Nếu chỉ đếm đơn đã thanh toán, hai checkout có thể cùng được giảm giá trước khi cả hai thanh toán xong. Reservation đưa quyền sử dụng đang treo vào phép đếm ngay từ đầu.
+If counting only paid orders, two checkouts can both receive the discount before either completes payment. Reservations bring pending usage rights into the count from the start.
 
-Không tính một reservation quá hạn thành đã giải phóng chỉ vì `expiresAt` đã qua. Bộ đếm phải được thay đổi cùng một chuyển trạng thái nguyên tử. Dọn trễ có thể tạm thời từ chối thêm lượt; tự bỏ qua reservation trong phép đọc nhưng vẫn giữ bộ đếm sẽ gây hai nguồn sự thật không nhất quán.
+Do not treat an overdue reservation as released merely because `expiresAt` has passed. Counters must change together with an atomic state transition. Delayed cleanup may temporarily reject extra usages; silently ignoring reservations during reads while leaving the counter unchanged creates two inconsistent sources of truth.
 
-## 3. Danh tính hưởng ưu đãi phải do server kiểm soát
+## 3. Benefit identity must be server-controlled
 
-### 3.1. Không lấy userId từ payload làm danh tính quyết định
+### 3.1. Never use userId from the payload as the deciding identity
 
-Ví dụ request nguy hiểm nếu backend tin trực tiếp `userId`:
+Example of a dangerous request if the backend directly trusts `userId`:
 
 ```json
 {
@@ -105,131 +105,131 @@ Ví dụ request nguy hiểm nếu backend tin trực tiếp `userId`:
 }
 ```
 
-Server phải lấy danh tính actor từ phiên hoặc token đã xác thực, xác định tenant được phép và ánh xạ tới chủ thể hưởng ưu đãi theo chính sách. Sau đó kiểm tra actor có quyền trên checkout, đơn hàng và coupon đang thao tác.
+The server must derive the actor identity from the authenticated session or token, determine the authorized tenant, and map to the benefit subject per policy. Then verify the actor has permissions on the checkout, order, and coupon being operated on.
 
-Không để khách hàng chọn một `benefitSubjectId` khác chỉ để mượn hạn mức. Việc biết ID hoặc dùng UUID không chứng minh quyền truy cập đối tượng.
+Do not allow a customer to pick another `benefitSubjectId` merely to borrow quota. Knowing an ID or using UUIDs does not prove object access authorization.
 
-### 3.2. Actor và chủ thể hưởng ưu đãi có thể khác nhau
+### 3.2. Actor and benefit subject can differ
 
-Nhân viên chăm sóc khách hàng có thể tạo đơn thay khách. Khi đó:
+A customer support agent may create an order on a customer's behalf. In that case:
 
-- `actorId` là nhân viên thực hiện, dùng cho phân quyền và audit.
-- `benefitSubjectId` là khách hàng nhận ưu đãi, dùng cho quota.
+- `actorId` is the staff member performing the action, used for authorization and audit.
+- `benefitSubjectId` is the customer receiving the promotion, used for quota.
 
-Nếu đếm theo tài khoản nhân viên, nhiều khách hàng có thể tranh cùng quota hoặc một khách hàng có thể đổi nhân viên để hưởng lại. Lệnh thao tác thay cần quyền riêng, quan hệ với khách hàng được kiểm tra và lý do được ghi nhận theo chính sách.
+If counting against the agent's account, multiple customers would contend for the same quota, or one customer could switch agents to reuse the promotion. Act-on-behalf commands require dedicated permissions, verified customer relationships, and recorded reasons per policy.
 
-### 3.3. “Một tài khoản” không tự đồng nghĩa “một con người”
+### 3.3. “One account” does not automatically mean “one human”
 
-Giới hạn theo ID tài khoản có thể được thực thi chính xác nhưng vẫn bị lạm dụng bằng nhiều tài khoản. Cần công bố đúng phạm vi bảo đảm:
+An account-ID limit may be enforced accurately yet still be abused via multiple accounts. Publish the exact guarantee scope:
 
-| Mô hình chủ thể | Giới hạn thực sự kiểm soát |
+| Subject model | What the limit actually controls |
 | --- | --- |
-| Account ID | Mỗi tài khoản |
-| Customer identity ổn định | Mỗi hồ sơ khách hàng theo quy tắc liên kết |
-| Danh tính đã xác minh theo quy trình riêng | Mỗi danh tính trong mức bảo đảm của quy trình đó |
-| Cookie hoặc guest session | Mỗi phiên/thiết bị theo dữ liệu có thể bị đặt lại |
+| Account ID | Per account |
+| Stable customer identity | Per customer profile under linking rules |
+| Verified identity under dedicated process | Per identity within that process's assurance level |
+| Cookie or guest session | Per session/device based on resettable data |
 
-Email mới, đổi số điện thoại hoặc xóa tài khoản không nên tự xóa lịch sử hưởng quyền lợi nếu chính sách dựa trên một danh tính khách hàng ổn định. Ngược lại, không tự gom mọi người dùng chung IP hoặc địa chỉ nhà thành một người; điều đó có thể từ chối nhầm thành viên gia đình hoặc người dùng mạng công cộng.
+A new email, changed phone number, or deleted account should not automatically erase benefit history if policy relies on a stable customer identity. Conversely, never automatically merge everyone sharing an IP or home address into one person; that can falsely reject family members or public network users.
 
-Nếu cho phép checkout khách vãng lai, phải xác định cách chống đặt lại danh tính và cách chuyển quota khi khách đăng nhập. Nếu không có nguồn danh tính đủ cho chính sách, có thể yêu cầu đăng nhập trước khi cấp ưu đãi thay vì tuyên bố đã bảo đảm mỗi người một lượt.
+If guest checkout is allowed, define how identity resets are prevented and how quota transfers when the guest logs in. If no identity source suffices for the policy, require login before granting the promotion rather than claiming once-per-person enforcement.
 
-## 4. Mô hình đe dọa và các bất biến cần bảo toàn
+## 4. Threat model and invariants to preserve
 
-| Cách lạm dụng | Lỗ hổng tạo cơ hội |
+| Abuse vector | Enabling vulnerability |
 | --- | --- |
-| Mở nhiều tab/checkout cùng nhập mã | Kiểm tra quota và ghi nhận sử dụng tách rời |
-| Dùng nhiều idempotency key | Chỉ chống retry, không kiểm tra quota chủ thể |
-| Gửi userId khác hoặc sửa tenant | Tin dữ liệu client và thiếu quyền theo đối tượng |
-| Đổi mã cùng chiến dịch | Bộ đếm gắn chuỗi code thay vì phạm vi quyền lợi |
-| Tạo phiên bản coupon mới | Phiên bản cấu hình vô tình làm mới lịch sử |
-| Hủy/thử lại nhiều lần | Giải phóng hoặc khôi phục lượt không theo trạng thái |
-| Phát lại webhook thành công | Cùng reservation bị cộng lượt đã dùng nhiều lần |
-| Gây timeout thanh toán | Hệ thống giải phóng suất trong khi thanh toán có thể đã thành công |
-| Gộp hoặc tạo lại tài khoản | Lịch sử quota không đi cùng danh tính được chính sách sử dụng |
-| Gửi qua nhiều vùng triển khai | Mỗi vùng dùng một bộ đếm riêng, không phối hợp |
+| Opening multiple tabs/checkouts to enter code | Quota check and usage recording separated |
+| Using multiple idempotency keys | Only preventing retries; not checking subject quota |
+| Sending another `userId` or altering tenant | Trusting client data and missing object-level authorization |
+| Switching codes in the same campaign | Counter keyed by code string rather than benefit scope |
+| Creating a new coupon version | Configuration versioning accidentally resets history |
+| Repeatedly canceling/retrying | Releasing or restoring usages without state checks |
+| Replaying success webhooks | Same reservation increments used count multiple times |
+| Inducing payment timeouts | System releases slot while payment may have succeeded |
+| Merging or recreating accounts | Quota history does not follow policy-defined identity |
+| Sending across deployment regions | Each region uses an uncoordinated local counter |
 
-Các bất biến đề xuất:
+Proposed invariants:
 
-| Mã | Bất biến |
+| Code | Invariant |
 | --- | --- |
-| C1 | Chủ thể quota do server xác định, thuộc tenant và quan hệ truy cập hợp lệ |
-| C2 | Mọi mã cùng một quyền lợi bị giới hạn chia sẻ đúng `limitScopeId` |
-| C3 | Với giới hạn cố định, tổng lượt đã tính và đang giữ không vượt L |
-| C4 | Mỗi lần cấp suất có một reservation định danh, gắn với checkout/đơn và snapshot được kiểm soát |
-| C5 | Mỗi reservation chỉ thực hiện tác dụng của một chuyển trạng thái đúng một lần |
-| C6 | Retry cùng ý định không giữ hoặc tiêu thụ thêm suất |
-| C7 | Không giải phóng suất khi tác dụng thanh toán/hưởng ưu đãi còn chưa rõ |
-| C8 | Đổi cấu hình, đổi mã hoặc đổi cửa sổ không âm thầm xóa lịch sử thuộc phạm vi cũ |
-| C9 | Bộ đếm, reservation, audit thành công và sự kiện cục bộ cùng commit/rollback |
-| C10 | Quyền quản trị sửa hạn mức, khôi phục lượt và liên kết danh tính được kiểm tra riêng |
+| C1 | Quota subject is server-determined, within valid tenant and access relationships |
+| C2 | All codes for the same limited benefit share the exact `limitScopeId` |
+| C3 | Under a fixed limit, counted plus held usages never exceed `L` |
+| C4 | Each slot allocation has an identified reservation bound to checkout/order and controlled snapshot |
+| C5 | Each reservation executes the counter effect of a state transition exactly once |
+| C6 | Retrying the same intent does not hold or consume extra slots |
+| C7 | Never release a slot while payment/benefit outcome remains unknown |
+| C8 | Changing configuration, codes, or windows does not silently erase old-scope history |
+| C9 | Counters, reservations, success audits, and local events commit/roll back together |
+| C10 | Admin permissions for editing limits, restoring usages, and linking identities are checked separately |
 
-Việc suy ra dữ liệu quan trọng trên server, mô hình hóa workflow và bảo vệ vùng tranh chấp là các nguyên tắc được trình bày trong [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). C1–C10 là thiết kế minh họa áp dụng cho coupon theo người dùng.
+Deriving critical data on the server, modeling workflows, and protecting race regions are principles covered in the [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html). C1–C10 represent an illustrative design applied to per-user coupons.
 
-## 5. State machine của lượt sử dụng
+## 5. Usage state machine
 
-### 5.1. Phân biệt giữ suất và đã dùng
+### 5.1. Distinguishing slot hold from consumed
 
-Một workflow có thanh toán bất đồng bộ có thể dùng:
+An asynchronous payment workflow can use:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Giu suat hop le
-    HELD --> CONSUMING: Bat dau thao tac thanh toan
-    HELD --> RELEASED: Huy truoc khi thanh toan
-    HELD --> EXPIRED: Het han va chua bat dau thanh toan
-    CONSUMING --> REDEEMED: Xac nhan huong uu dai thanh cong
-    CONSUMING --> RELEASED: Xac nhan that bai cuoi cung
-    CONSUMING --> REVIEW: Chua ro ket qua
-    REVIEW --> REDEEMED: Doi soat thanh cong
-    REVIEW --> RELEASED: Xac nhan khong co tac dung con treo
-    REDEEMED --> REVERSED: Khoi phuc luot theo chinh sach duoc duyet
+    [*] --> HELD: Valid slot hold
+    HELD --> CONSUMING: Payment operation started
+    HELD --> RELEASED: Canceled before payment
+    HELD --> EXPIRED: Expired before payment started
+    CONSUMING --> REDEEMED: Benefit consumption confirmed
+    CONSUMING --> RELEASED: Confirmed final failure
+    CONSUMING --> REVIEW: Outcome unknown
+    REVIEW --> REDEEMED: Reconciliation succeeded
+    REVIEW --> RELEASED: Confirmed no pending effect
+    REDEEMED --> REVERSED: Usage restored per approved policy
 ```
 
-| Trạng thái reservation | Đóng góp vào R | Đóng góp vào U |
-| --- | --- | --- |
+| Reservation state | Contributes to R | Contributes to U |
+| --- | ---: | ---: |
 | HELD | 1 | 0 |
 | CONSUMING | 1 | 0 |
 | REVIEW | 1 | 0 |
 | REDEEMED | 0 | 1 |
 | RELEASED, EXPIRED | 0 | 0 |
-| REVERSED | 0 | 0, chỉ khi chính sách cho khôi phục lượt |
+| REVERSED | 0 | 0, only when policy permits usage restoration |
 
-REVERSED không có nghĩa một khoản hoàn tiền bất kỳ đều tự động khôi phục lượt. Đây là trạng thái dùng khi nghiệp vụ đã chấp thuận không tính lượt đó nữa. Lịch sử hưởng ưu đãi và sự kiện khôi phục vẫn được giữ.
+`REVERSED` does not mean any arbitrary refund automatically restores a usage. It is the state used when the business has approved no longer counting that usage. Benefit history and restoration events are still retained.
 
-### 5.2. Tác động bộ đếm theo chuyển trạng thái
+### 5.2. Counter effects per state transition
 
 ```text
-Tạo HELD:                  R += 1
-HELD → CONSUMING:          không đổi U, R
-CONSUMING → REVIEW:        không đổi U, R
+Create HELD:                  R += 1
+HELD → CONSUMING:             U, R unchanged
+CONSUMING → REVIEW:           U, R unchanged
 CONSUMING/REVIEW → REDEEMED:
-                           R -= 1; U += 1
-HELD → RELEASED/EXPIRED:   R -= 1
+                              R -= 1; U += 1
+HELD → RELEASED/EXPIRED:      R -= 1
 CONSUMING/REVIEW → RELEASED:
-                           R -= 1, sau khi xác nhận điều kiện giải phóng
-REDEEMED → REVERSED:       U -= 1, nếu được chính sách cho phép
+                              R -= 1, after confirming release conditions
+REDEEMED → REVERSED:          U -= 1, if permitted by policy
 ```
 
-Mỗi dòng là một chuyển trạng thái có điều kiện trên trạng thái nguồn, được thực hiện trong transaction với bộ đếm. Request lặp gặp trạng thái đích không thực hiện tác dụng lần nữa.
+Each line is a conditional transition on the source state, executed in a transaction alongside the counters. Duplicate requests hitting the target state do not re-apply the effect.
 
-Trước khi gọi cổng thanh toán, chuyển HELD sang CONSUMING và lưu định danh payment attempt. Một timeout không chứng minh thất bại cuối cùng; lượt vẫn chiếm R trong CONSUMING hoặc REVIEW cho tới khi có kết quả có thẩm quyền.
+Before calling the payment gateway, transition `HELD` to `CONSUMING` and persist the payment attempt identifier. A timeout does not prove final failure; the usage remains counted in `R` under `CONSUMING` or `REVIEW` until an authoritative outcome arrives.
 
-## 6. Mô hình dữ liệu: quota, reservation và lịch sử
+## 6. Data model: quota, reservation, and history
 
-### 6.1. Không chỉ lưu một boolean trên tài khoản
+### 6.1. Do not store just a boolean on the account
 
-`user.hasUsedCoupon = true` không diễn đạt được nhiều chiến dịch, giới hạn lớn hơn một, cửa sổ thời gian hoặc lượt đang giữ. Một mô hình có thể tách:
+`user.hasUsedCoupon = true` cannot express multiple campaigns, limits greater than one, time windows, or held usages. A model can separate:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Chính sách coupon có phiên bản | Xác định phạm vi, L, thời hạn, chủ thể và quy tắc khôi phục |
-| Quota theo chủ thể | Lưu U và R để cấp suất nguyên tử |
-| Reservation | Gắn một suất với checkout/đơn, trạng thái và payment attempt |
-| Lịch sử chuyển trạng thái | Giải thích tăng/giảm bộ đếm và phục vụ đối soát |
-| Kết quả idempotency | Nhận diện retry của một lệnh |
-| Inbox/outbox nếu có sự kiện | Tiếp nhận/phát tin bền vững và xử lý lặp |
+| Versioned coupon policy | Defines scope, `L`, expiration, subject, and restoration rules |
+| Subject quota | Stores `U` and `R` for atomic slot allocation |
+| Reservation | Binds a slot to checkout/order, state, and payment attempt |
+| Transition history | Explains counter increments/decrements and supports reconciliation |
+| Idempotency results | Identifies retries of a command |
+| Inbox/outbox if evented | Durable event intake/emission and deduplicated processing |
 
-Một schema rút gọn cho quota trong PostgreSQL:
+A simplified PostgreSQL schema for quota:
 
 ```sql
 CREATE TABLE coupon_subject_quota (
@@ -248,9 +248,9 @@ CREATE TABLE coupon_subject_quota (
 );
 ```
 
-L được lấy từ chính sách có thẩm quyền, không nhận từ client. Các CHECK trên không tự thực thi giới hạn liên quan đến bảng chính sách; điều kiện cấp suất nằm trong giao thức cập nhật được kiểm soát.
+`L` is fetched from the authoritative policy, not accepted from the client. The `CHECK` constraints above do not automatically enforce limits tied to the policy table; the slot-allocation condition sits in the controlled update protocol.
 
-Reservation nên lưu tối thiểu:
+A reservation should store at minimum:
 
 ```text
 reservationId
@@ -260,50 +260,50 @@ checkoutId/orderId + applicationSequence
 checkoutRevision/quoteReference
 state + revision
 expiresAt
-paymentAttemptId nếu có
+paymentAttemptId if any
 createdAt + updatedAt
 ```
 
-Khóa ngoại tới quota cần mang đủ các thành phần, bao gồm tenant. Các liên kết tới checkout, đơn hàng và coupon cũng phải ngăn trộn tenant.
+Foreign keys to quota must include all composite components, including tenant. Links to checkout, orders, and coupons must also prevent cross-tenant mixing.
 
-### 6.2. Ràng buộc duy nhất theo đúng đơn vị nghiệp vụ
+### 6.2. Unique constraints matching the exact business unit
 
-Với L lớn hơn một, `UNIQUE(couponId, userId)` sẽ chặn cả lượt hợp lệ thứ hai. Ngược lại, chỉ unique trên idempotency key sẽ không ngăn nhiều ý định khác nhau vượt L.
+When `L > 1`, `UNIQUE(couponId, userId)` blocks even a valid second usage. Conversely, uniqueness solely on the idempotency key will not stop different intents from exceeding `L`.
 
-Có thể đặt unique theo `(tenant, checkout, applicationSequence, limitScopeId)` cho từng lần áp dụng do server cấp số thứ tự. Bên cạnh đó, checkout cần kiểm soát chỉ có một lần áp dụng còn hiệu lực của cùng phạm vi theo chính sách. Mở lần áp dụng mới sau khi hủy phải qua workflow cho phép và vẫn đi qua quota U + R.
+You can enforce uniqueness on `(tenant, checkout, applicationSequence, limitScopeId)` for each server-sequenced application. Additionally, checkout must enforce at most one active application in the same scope per policy. Opening a new attempt after cancellation must go through an allowed workflow and still pass through the `U + R` quota.
 
-Không đưa `expiresAt > now()` vào ý tưởng unique “còn hiệu lực” mà kỳ vọng chỉ thời gian trôi qua sẽ cập nhật index và bộ đếm. Hết hạn là một chuyển trạng thái do ứng dụng thực hiện.
+Do not put `expiresAt > now()` into a “currently valid” unique index expecting mere passage of time to update indexes and counters. Expiration is a state transition executed by the application.
 
-### 6.3. Bộ đếm và lịch sử phải đối soát được
+### 6.3. Counters and history must be reconcilable
 
-Quota phục vụ quyết định nhanh; reservation và lịch sử phục vụ chứng minh con số. Nếu lưu cả hai, mỗi thay đổi phải cùng transaction. Hệ thống có thể định kỳ so sánh:
+Quota serves fast decisions; reservations and history prove the numbers. When storing both, every change must share the same transaction. The system can periodically compare:
 
 ```text
-R = số reservation đang ở HELD, CONSUMING hoặc REVIEW của đúng QuotaKey
-U = số lượt REDEEMED còn được tính theo chính sách của đúng QuotaKey
+R = count of reservations in HELD, CONSUMING, or REVIEW for that QuotaKey
+U = count of REDEEMED usages still counted per policy for that QuotaKey
 ```
 
-Không xóa reservation cũ rồi giữ nguyên bộ đếm mà không có cơ chế lưu lịch sử thay thế. Khi phát hiện lệch, cần khoanh vùng cấp thêm suất và sửa có audit; không tự đặt U/R về 0 để “làm sạch”.
+Do not delete old reservations while keeping counters unchanged without an alternative history mechanism. When discrepancies are detected, quarantine further allocations and repair under audit; never zero out `U/R` to “clean up.”
 
-## 7. Cấp suất nguyên tử để chặn race condition
+## 7. Atomic slot allocation to block race conditions
 
-### 7.1. Mẫu check-then-act không an toàn
+### 7.1. Unsafe check-then-act pattern
 
 ```java
-// Ví dụ có lỗi, không dùng làm mẫu triển khai.
+// Buggy example, do not use as an implementation pattern.
 long used = repository.countPaidOrders(userId, couponId);
 if (used < perUserLimit) {
     checkout.applyCoupon(couponId);
 }
 ```
 
-Với giới hạn một lần, hai request có thể cùng đọc `used = 0`, cùng áp dụng rồi cùng thanh toán. Đặt đoạn mã trong hai transaction riêng cũng không tự làm điều kiện “chưa ai dùng” được bảo vệ.
+With a once-per-user limit, two requests can both read `used = 0`, both apply, and both pay. Placing the snippet inside two separate transactions does not automatically protect the “nobody has used it yet” condition.
 
-Khóa trong bộ nhớ như `synchronized` không bảo vệ các instance khác, job hoặc API ghi qua đường khác. Cache đọc từ replica trễ cũng không phù hợp để quyết định cấp suất cuối.
+In-memory locks like `synchronized` do not protect other instances, jobs, or APIs writing through different paths. Reading from lagged replica caches is also unsuitable for final slot-allocation decisions.
 
-### 7.2. Tạo hàng quota nếu chưa có
+### 7.2. Creating the quota row if absent
 
-Một `SELECT ... FOR UPDATE` không tìm thấy hàng không phải là đã khóa được khóa quota logic đó. Cần có ràng buộc duy nhất và cơ chế tạo hàng an toàn:
+A `SELECT ... FOR UPDATE` that finds no rows has not locked that logical quota key. A unique constraint and safe initialization mechanism are required:
 
 ```sql
 INSERT INTO coupon_subject_quota (
@@ -315,11 +315,11 @@ ON CONFLICT (
 ) DO NOTHING;
 ```
 
-`ON CONFLICT` dùng ràng buộc duy nhất để xử lý trường hợp đồng thời khởi tạo; xem [PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html). Ví dụ giả định mức cô lập READ COMMITTED và các câu lệnh tiếp theo có thể nhìn thấy hàng đã được tạo sau khi tranh chấp kết thúc. Với mức cô lập khác hoặc lỗi serialization/deadlock, cần retry toàn bộ transaction theo hợp đồng đã chọn.
+`ON CONFLICT` uses the unique constraint to handle concurrent initialization; see [PostgreSQL 18 — INSERT](https://www.postgresql.org/docs/18/sql-insert.html). The example assumes READ COMMITTED isolation so subsequent statements see the created row after contention resolves. Under other isolation levels or serialization/deadlock errors, retry the entire transaction per contract.
 
-### 7.3. Cập nhật có điều kiện và kiểm tra số hàng
+### 7.3. Conditional update and row-count check
 
-Sau khi khóa/đọc chính sách hiệu lực, cấp một suất bằng:
+After locking/reading the effective policy, allocate one slot via:
 
 ```sql
 UPDATE coupon_subject_quota
@@ -333,51 +333,51 @@ WHERE tenant_id = :tenant_id
 RETURNING redeemed_count, reserved_count, revision;
 ```
 
-`:approved_limit` phải do server lấy từ chính sách đã được bảo vệ khỏi thay đổi đồng thời không tương thích. Một hàng trả về nghĩa là đã giữ được suất; không có hàng trả về thì không được tiếp tục cấp ưu đãi. Không thay thế kết quả này bằng một lần đọc cache.
+`:approved_limit` must be retrieved by the server from a policy protected against incompatible concurrent changes. Returning one row means the slot was held; returning zero rows means promotion allocation must not proceed. Do not replace this result with a cache read.
 
-Việc cập nhật hàng tạo điểm tranh chấp cho cùng QuotaKey. Nếu dùng `SELECT ... FOR UPDATE` để kiểm tra rồi cập nhật, mọi đường cấp suất cũng phải khóa đúng hàng. Các đặc tính khóa hàng được mô tả trong [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+Updating the row creates a serialization point for the same `QuotaKey`. If using `SELECT ... FOR UPDATE` to check then update, all allocation paths must lock the same row. Row-locking semantics are described in [PostgreSQL 18 — Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-Trong cùng transaction, ghi reservation, liên kết checkout, lịch sử thành công, outbox và kết quả idempotency. Nếu bất kỳ bước nào lỗi, rollback cả phần tăng R. Không để một exception ở bước ghi reservation biến thành suất bị giữ không có chủ.
+Within the same transaction, write the reservation, checkout link, success history, outbox, and idempotency result. If any step fails, roll back the `R` increment as well. Never let an exception during reservation insertion turn into an unowned held slot.
 
-Nếu có giới hạn toàn chiến dịch hoặc ngân sách tiền giảm, chúng cần được cấp cùng giao thức. Cấp được suất cá nhân không đồng nghĩa toàn chiến dịch vẫn còn lượt.
+If there is a campaign-wide limit or discount budget, they must be allocated under the same protocol. Winning a personal slot does not mean the overall campaign still has capacity.
 
-## 8. Idempotency và giới hạn nghiệp vụ bổ sung cho nhau
+## 8. Idempotency and business limits complement each other
 
-### 8.1. Chọn đúng phạm vi khóa request
+### 8.1. Choosing the right request key scope
 
-Một hợp đồng có thể dùng:
+A contract can use:
 
 ```text
 IdempotencyScope = (tenantId, actorId, operation, idempotencyKey)
 Fingerprint = checkoutId + checkoutRevision + couponCode
-              + các tham số ngữ nghĩa khác được chuẩn hóa
+              + other canonicalized semantic parameters
 ```
 
-Không đưa thời gian hiện tại vào fingerprint. Actor là người thực hiện request, còn chủ thể quota được server suy ra; hai vai trò không bị đánh đồng khi nhân viên đặt hàng thay.
+Do not include current time in the fingerprint. The actor is whoever executes the request, while the quota subject is derived by the server; these two roles must not be conflated when an agent orders on behalf of a customer.
 
-| Trường hợp | Xử lý |
+| Case | Handling |
 | --- | --- |
-| Cùng key, cùng fingerprint, đã thành công | Kiểm tra quyền hiện tại rồi trả reservationId/kết quả cũ |
-| Cùng key, khác checkout hoặc payload | Từ chối xung đột key |
-| Request trước đang thực thi | Chờ có giới hạn hoặc trả phản hồi retry theo hợp đồng |
-| Key khác, cùng chủ thể và phạm vi | Vẫn kiểm tra quota U + R và ràng buộc checkout |
-| Key hết hạn lưu | Quota và lịch sử nghiệp vụ vẫn ngăn dùng vượt |
+| Same key, same fingerprint, succeeded | Check current permissions then return old `reservationId`/result |
+| Same key, different checkout or payload | Reject key conflict |
+| Prior request still in flight | Bounded wait or return retry response per contract |
+| Different key, same subject and scope | Still check `U + R` quota and checkout constraints |
+| Key retention expired | Business keys and limits still prevent overuse |
 
-[Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests) minh họa việc lưu kết quả để retry và đối chiếu tham số. Cách lưu lỗi, thời hạn và phạm vi key trong dịch vụ coupon phải được thiết kế riêng, không mặc định sao chép toàn bộ hành vi của Stripe.
+[Stripe — Idempotent requests](https://docs.stripe.com/api/idempotent_requests) illustrates storing results for retries and parameter comparison. Error caching, retention periods, and key scopes in the coupon service must be designed specifically rather than blindly copying all Stripe behaviors.
 
-### 8.2. Lưu key và tác dụng nghiệp vụ cùng transaction
+### 8.2. Persisting key and business effects in the same transaction
 
-Một cách thực hiện là dùng unique key cho bảng kết quả lệnh, chiếm key bằng insert có xử lý xung đột, rồi ghi kết quả thành công trong cùng transaction với reservation. Nếu lệnh lỗi, rollback cả key mới và tác dụng nghiệp vụ.
+One approach uses a unique key on a command-result table, claims the key via conflict-handled insert, and writes the success result in the same transaction as the reservation. If the command fails, both the new key and business effects roll back.
 
-Không commit một hàng “thành công” trước khi quota/reservation commit. Nếu dùng cơ chế tách riêng trạng thái đang xử lý, phải có quyền sở hữu, timeout và phục hồi rõ ràng; không để hai worker cùng tiếp quản rồi đều cấp suất.
+Never commit a “succeeded” row before quota/reservation commits. If using a separate in-progress state mechanism, define clear ownership, timeouts, and recovery; never let two workers both take over and both allocate slots.
 
-Request replay được kiểm tra fingerprint và quyền trước khi trả dữ liệu. Nó không cần giữ thêm suất hoặc đối chiếu lại revision như một ý định mới, vì lần trước có thể đã làm revision tăng. Tuy nhiên, response lịch sử không tự gia hạn một reservation đã hết hạn hoặc đã giải phóng.
+A replayed request checks the fingerprint and permissions before returning data. It does not need to reserve another slot or re-match the revision as a fresh intent, because the first attempt may have incremented the revision. However, a historical response does not automatically extend an expired or released reservation.
 
-Đặc biệt, trả lại `reservationId` cũ không có nghĩa caller được dùng nó cho checkout khác. Mọi bước bắt đầu thanh toán và chốt đơn vẫn kiểm tra liên kết đối tượng, trạng thái và thời hạn phù hợp.
+In particular, returning an old `reservationId` does not mean the caller can use it on another checkout. Every payment-start and order-confirmation step must still check object bindings, state, and validity windows.
 
-## 9. Ví dụ API và application service bằng mã giả Java
+## 9. API and application service example in Java pseudocode
 
-### 9.1. API chỉ nhận ý định áp dụng coupon
+### 9.1. API accepts only coupon application intent
 
 ```http
 POST /checkouts/co_42/coupon-reservations
@@ -391,13 +391,13 @@ Content-Type: application/json
 }
 ```
 
-Danh tính khách hàng hưởng ưu đãi thuộc dữ liệu checkout đã được kiểm tra quyền, không lấy từ trường userId tùy ý. `expectedCheckoutRevision` chỉ là điều kiện mong đợi; server phải đối chiếu với bản ghi hiện tại.
+The customer identity receiving the benefit comes from authorized checkout data, not an arbitrary `userId` field. `expectedCheckoutRevision` is only an expected precondition; the server must match it against the current record.
 
-Không nhận `perUserLimit`, `usedCount`, `discountAmount`, `forceApply` hay `limitScopeId` để khách hàng tự quyết định. Mã coupon được chuẩn hóa theo quy tắc của hệ thống và tra trong đúng tenant. Nhiều alias của cùng coupon không được tách thành nhiều lịch sử quota.
+Do not accept `perUserLimit`, `usedCount`, `discountAmount`, `forceApply`, or `limitScopeId` for the client to decide. The coupon code is canonicalized per system rules and looked up within the right tenant. Aliases of the same coupon must not split into separate quota histories.
 
-### 9.2. Mã giả cấp một suất
+### 9.2. Pseudocode for allocating one slot
 
-Đây là mã giả định hướng thiết kế, không phải lớp Java có thể biên dịch độc lập. Ví dụ giả định dữ liệu quota, checkout và mapping danh tính cần thiết cùng nằm trong một cơ sở dữ liệu; các helper không gọi dịch vụ ngoài khi đang giữ khóa.
+This is design-oriented pseudocode, not a standalone compilable Java class. The example assumes required quota, checkout, and identity-mapping data reside in the same database; helpers do not call external services while holding locks.
 
 ```java
 ReservationResult reserveCoupon(Actor actor,
@@ -412,7 +412,7 @@ ReservationResult reserveCoupon(Actor actor,
     Fingerprint fingerprint = fingerprintOf(
         tenant.id(), checkoutId, command);
 
-    // Chỉ trả kết quả ra ngoài sau khi commit thành công.
+    // Return result externally only after commit succeeds.
     return tx.required(() -> {
         CommandSlot slot = commands.claimOrLoadForUpdate(
             tenant.id(), actor.id(), "RESERVE_COUPON",
@@ -465,233 +465,233 @@ ReservationResult reserveCoupon(Actor actor,
 }
 ```
 
-Các điều kiện cần giữ khi triển khai:
+Conditions to maintain during implementation:
 
-- Helper idempotency đối chiếu fingerprint trước khi phát lại kết quả.
-- Policy guard bảo vệ quyết định hiệu lực, L và ánh xạ code sang scope khỏi cập nhật đồng thời không tương thích. Có thể dùng khóa đọc phù hợp để không bắt mọi người dùng tranh một khóa độc quyền toàn chiến dịch.
-- Mapping danh tính phải nhất quán với các luồng liên kết/gộp tài khoản. Nếu nguồn danh tính nằm ngoài cơ sở dữ liệu, cần một hợp đồng phiên bản và phối hợp riêng; transaction cục bộ không tự khóa được dịch vụ đó.
-- `reserveOneOrThrow` thực hiện cập nhật nguyên tử và kiểm tra số hàng. `globalQuotas` có thể là đối tượng không tạo tác dụng nếu chính sách không có quota chung.
-- Toàn bộ đường reserve, release, redeem, expiry và reversal dùng thứ tự khóa thống nhất. Nếu nhiều tài nguyên cùng loại, sắp xếp khóa theo thứ tự ổn định.
-- Gắn reservation vào checkout phải kiểm tra đúng revision, cập nhật snapshot giá và revision mới theo mô hình checkout; không chỉ thêm một cờ giảm giá.
-- Bất kỳ lỗi nào sau tăng R phải rollback toàn bộ. Không bắt exception rồi vẫn commit reservation thiếu liên kết hoặc quota thiếu lịch sử.
+- The idempotency helper compares the fingerprint before replaying a result.
+- The policy guard protects active status, `L`, and code-to-scope mapping against incompatible concurrent updates. An appropriate read lock can be used so all users do not contend on a single campaign-wide exclusive lock.
+- Identity mapping must be consistent with account linking/merging flows. If the identity source lies outside the database, a separate versioning and coordination contract is needed; a local transaction cannot lock that external service.
+- `reserveOneOrThrow` performs an atomic update and verifies row count. `globalQuotas` can be a no-op object if the policy has no shared global quota.
+- All reserve, release, redeem, expiry, and reversal paths use a uniform lock ordering. If multiple resources of the same type are locked, sort locks in a deterministic order.
+- Attaching the reservation to checkout must verify the exact revision, updating the price snapshot and new revision per checkout model rather than merely flipping a discount flag.
+- Any error after incrementing `R` must roll back completely. Never catch an exception and commit an unlinked reservation or a quota without history.
 
-Nếu chờ khóa đi qua biên cửa sổ thời gian, `requireSameWindow` yêu cầu thực hiện lại toàn bộ quyết định với cửa sổ phù hợp, không ghi một lượt mới vào bucket đã chọn từ trước khi chờ.
+If waiting for locks crosses a time-window boundary, `requireSameWindow` requires retrying the full decision under the appropriate window rather than writing a new usage into the bucket selected before waiting.
 
-## 10. Thanh toán bất đồng bộ và hết hạn giữ chỗ
+## 10. Asynchronous payments and hold expiration
 
-### 10.1. Không đồng nhất timeout với thất bại
+### 10.1. Do not equate timeout with failure
 
-Một chuỗi nguy hiểm:
+A dangerous sequence:
 
 ```text
-1. Checkout A giữ lượt duy nhất.
-2. Cổng thanh toán nhận yêu cầu, nhưng response bị mất.
-3. Hệ thống coi timeout là thất bại và giải phóng lượt của A.
-4. Checkout B dùng cùng coupon, thanh toán thành công.
-5. Webhook của A tới muộn và xác nhận đã thanh toán thành công.
+1. Checkout A holds the sole remaining usage.
+2. Payment gateway receives the request, but the response is lost.
+3. System treats timeout as failure and releases A's usage.
+4. Checkout B uses the same coupon and completes payment.
+5. A's webhook arrives late and confirms payment succeeded.
 ```
 
-Nếu cả A và B đều được nhận ưu đãi, người dùng đã hưởng hai lượt dù L bằng một. Idempotency của request ban đầu không tự giải quyết việc giải phóng sai thời điểm.
+If both A and B receive the promotion, the user enjoyed two usages even though `L = 1`. Initial request idempotency does not fix a prematurely released slot.
 
-Cách xử lý trong state machine của bài:
+Handling under this lesson's state machine:
 
-1. Transaction đầu chuyển HELD sang CONSUMING, kiểm tra còn hạn và gắn payment attempt ổn định.
-2. Sau commit, gọi cổng thanh toán bằng cơ chế idempotency cho cùng payment attempt.
-3. Nếu chưa rõ kết quả, giữ suất trong CONSUMING hoặc REVIEW, thực hiện truy vấn/đối soát có giới hạn vận hành.
-4. Khi xác nhận thành công và điều kiện chốt đơn thỏa mãn, chuyển sang REDEEMED, giảm R và tăng U trong cùng transaction với trạng thái đơn liên quan.
-5. Chỉ giải phóng khi có căn cứ chắc chắn không còn tác dụng hưởng ưu đãi/thanh toán có thể được chốt theo attempt đó, hoặc đã hoàn tất bù trừ theo chính sách.
+1. First transaction transitions `HELD` to `CONSUMING`, verifies validity, and binds a stable payment attempt.
+2. After commit, call the payment gateway with idempotency for that payment attempt.
+3. If the outcome is uncertain, keep the slot in `CONSUMING` or `REVIEW` and run bounded queries/reconciliation.
+4. When success is confirmed and order-confirmation conditions are met, transition to `REDEEMED`, decrement `R`, and increment `U` in the same transaction as the order state.
+5. Release only upon reliable grounds that no benefit/payment effect can be finalized for that attempt, or after compensation has completed per policy.
 
-Nếu không thể xác định ngay kết quả, ưu tiên bảo toàn suất và đưa vào quy trình xử lý thay vì cấp tiếp một lượt dựa trên phỏng đoán. Reservation REVIEW cần được giám sát, có trách nhiệm xử lý và thời hạn đối soát; không được bỏ quên vô thời hạn.
+When the outcome cannot be determined immediately, prefer preserving capacity and routing into a review workflow rather than re-allocating a slot based on guesswork. `REVIEW` reservations must be monitored, owned, and bounded by reconciliation SLAs; never leave them forgotten indefinitely.
 
-### 10.2. Expiry chỉ áp dụng cho trạng thái được phép
+### 10.2. Expiration applies only to permitted states
 
-Job hết hạn kiểm tra `state = HELD` và `expiresAt <= decisionTime` trong transaction. Nếu request bắt đầu thanh toán thắng trước và chuyển sang CONSUMING, job không được giảm R.
+The expiration job checks `state = HELD` and `expiresAt <= decisionTime` inside the transaction. If a payment-start request wins first and transitions to `CONSUMING`, the job must not decrement `R`.
 
-Nếu job hết hạn thắng trước, lệnh bắt đầu thanh toán phải thấy EXPIRED và dừng. Không gọi cổng thanh toán trước khi đã chiếm được chuyển trạng thái HELD → CONSUMING.
+If the expiration job wins first, the payment-start command must see `EXPIRED` and abort. Never call the payment gateway before securing the `HELD → CONSUMING` transition.
 
-Quy tắc này cần áp dụng cho mọi đường thanh toán, kể cả app mobile, API nội bộ và tác vụ retry. Một đường gọi trực tiếp cổng thanh toán rồi mới tạo reservation sẽ phá vỡ giao thức.
+This rule must apply to all payment paths, including mobile apps, internal APIs, and retry jobs. Any path calling the payment gateway directly and creating a reservation afterward breaks the protocol.
 
-### 10.3. Webhook cần kiểm tra nguồn và xử lý lặp
+### 10.3. Webhooks must verify origin and handle duplicates
 
-Callback từ trình duyệt như `paymentSuccess=true` không phải căn cứ để tăng U. Dùng thông tin thanh toán có thẩm quyền, kiểm tra liên kết provider account, tenant, payment attempt, đơn hàng, số tiền và tiền tệ theo mô hình thanh toán.
+Browser callbacks like `paymentSuccess=true` are not valid grounds to increment `U`. Use authoritative payment data and verify provider account, tenant, payment attempt, order, amount, and currency per the payment model.
 
-[Stripe — Webhooks](https://docs.stripe.com/webhooks) mô tả việc xác minh chữ ký, khả năng nhận sự kiện trùng và không bảo đảm thứ tự giao sự kiện. Đây là một ví dụ nhà cung cấp; triển khai phải theo hợp đồng của cổng thanh toán thực tế.
+[Stripe — Webhooks](https://docs.stripe.com/webhooks) describes signature verification, potential duplicate deliveries, and lack of guaranteed ordering. This is one provider example; implementations must follow the actual payment gateway's contract.
 
-Lưu eventId giúp chống giao lặp cùng bản tin, nhưng vẫn cần tính idempotent theo payment attempt và chuyển trạng thái reservation. Hai bản tin khác eventId có thể cùng phản ánh một kết quả nghiệp vụ. Một bản tin thất bại cũ tới sau thành công không được kéo reservation đã REDEEMED về trạng thái giải phóng.
+Storing `eventId` deduplicates identical messages, yet idempotency per payment attempt and reservation transition is still needed. Two messages with different `eventId` values can reflect the same business outcome. An old failure message arriving after success must not drag a `REDEEMED` reservation back to released.
 
-Nếu nhận bằng hàng đợi/inbox, chỉ xác nhận tiếp nhận thành công sau khi sự kiện đã được ghi bền vững theo giao thức đã chọn. Sau đó consumer thực hiện cập nhật đơn, reservation, quota và dấu đã xử lý nguyên tử ở phần dữ liệu cục bộ.
+If consuming via a queue/inbox, acknowledge receipt only after durably persisting the event per chosen protocol. The consumer then atomically updates the order, reservation, quota, and processed marker in local storage.
 
-### 10.4. Không cấp quyền lợi trước khi xác nhận trạng thái nội bộ
+### 10.4. Never grant benefits before confirming internal state
 
-Tác dụng cấp hàng, điểm thưởng hoặc quyền truy cập phải dựa trên quyết định đã commit theo workflow. Nếu chỉ nhìn một callback thành công rồi cấp quyền lợi ngoài transaction, hệ thống có thể phát ưu đãi dù quota/đơn chưa được chốt.
+Fulfilling goods, loyalty points, or access rights must rely on decisions committed through the workflow. Acting immediately on a success callback outside the transaction can grant promotions even if quota/order confirmation failed.
 
-Outbox có thể ghi sự kiện chốt quyền lợi cùng transaction với REDEEMED. Việc giao sự kiện có thể lặp; tác dụng ở consumer vẫn cần cơ chế idempotency hoặc đối soát tương ứng.
+An outbox can record the benefit-finalization event in the same transaction as `REDEEMED`. Event delivery can repeat; consumer side effects still require idempotency or reconciliation.
 
-## 11. Hủy đơn, hoàn tiền và chính sách khôi phục lượt
+## 11. Cancellations, refunds, and restoration policies
 
-### 11.1. Chốt định nghĩa khôi phục trước khi viết decrement
+### 11.1. Finalize restoration rules before writing decrements
 
-| Sự kiện | Cách xử lý trong ví dụ |
+| Event | Handling in the example |
 | --- | --- |
-| Bỏ checkout trước khi bắt đầu thanh toán | HELD được giải phóng hoặc hết hạn theo quy trình |
-| Thanh toán thất bại cuối cùng, không có quyền lợi được cấp | Giải phóng reservation còn chiếm R |
-| Thanh toán chưa rõ kết quả | Giữ R và đối soát |
-| Đơn đã hưởng ưu đãi rồi hủy/hoàn tiền | Không tự giảm U |
-| Ngoại lệ được phép khôi phục và đã hoàn tất điều kiện | REDEEMED → REVERSED một lần, giảm U đúng khóa gốc |
-| Hoàn một phần đơn hàng | Không tự suy ra được khôi phục một lượt nguyên |
+| Checkout abandoned before starting payment | `HELD` released or expired per workflow |
+| Payment definitively failed, no benefit granted | Release reservation still occupying `R` |
+| Payment outcome unknown | Keep `R` and reconcile |
+| Order already benefited, then canceled/refunded | Do not automatically decrement `U` |
+| Permitted exception to restore and conditions completed | `REDEEMED → REVERSED` once; decrement `U` on original key |
+| Partial order refund | Does not automatically infer restoring a whole usage |
 
-Nếu chính sách cho hoàn lại lượt sau hủy, phải xác định hủy ở giai đoạn nào, hàng/quyền lợi đã được thu hồi chưa và khoản hoàn tiền đã có kết quả cuối cùng chưa. Một yêu cầu hoàn tiền đang chờ không đồng nghĩa ưu đãi đã được hoàn tác.
+If policy restores usages after cancellation, specify at which stage cancellation occurs, whether goods/benefits were reclaimed, and whether the refund has reached a final state. A pending refund request does not mean the benefit was undone.
 
-Ngăn vòng lặp mua hàng hưởng ưu đãi, yêu cầu hoàn tiền, nhận lại lượt rồi mua tiếp khi quyền lợi trước chưa bị thu hồi. Với hàng số hoặc điểm thưởng đã sử dụng, việc bù trừ có thể cần workflow riêng.
+Prevent loops of buying with a promotion, requesting a refund, getting the usage back, and buying again while prior benefits remain unrevoked. For digital goods or spent loyalty points, clawback may require its own workflow.
 
-### 11.2. Khôi phục theo reservation gốc, không theo dữ liệu hiện tại tùy ý
+### 11.2. Restore from original reservation, not arbitrary current data
 
-Lệnh reversal tham chiếu reservation đã REDEEMED, khóa đúng quota mà reservation đã chiếm và kiểm tra chính sách/ủy quyền cho phép. Không nhận `restoreCount=10` hoặc `userId` khác từ API khách hàng.
+A reversal command references the `REDEEMED` reservation, locks the exact quota the reservation occupied, and checks policy/authorization. Never accept `restoreCount=10` or another `userId` from a customer-facing API.
 
-Trong một transaction:
+Within a transaction:
 
 ```text
-Khóa các đối tượng theo thứ tự chung
-  → Xác nhận reservation còn REDEEMED
-  → Kiểm tra căn cứ cho phép khôi phục
-  → Chuyển REVERSED có điều kiện
-  → Giảm U của đúng QuotaKey, yêu cầu U >= 1
-  → Ghi lý do, actor, tham chiếu hủy/hoàn tiền và outbox
+Lock objects in shared order
+  → Confirm reservation is still REDEEMED
+  → Verify grounds allowing restoration
+  → Conditionally transition to REVERSED
+  → Decrement U for the exact QuotaKey, requiring U >= 1
+  → Record reason, actor, cancel/refund reference, and outbox
   → Commit
 ```
 
-Callback hoặc lệnh reversal trùng không được giảm U lần nữa. Nếu bộ đếm không phù hợp với lịch sử, dừng để đối soát; không dùng `max(0, U - 1)` để che giấu sai lệch.
+Duplicate callbacks or reversal commands must not decrement `U` again. If counters diverge from history, stop for reconciliation; never use `max(0, U - 1)` to hide discrepancies.
 
-Nhân viên có quyền hoàn tiền chưa chắc có quyền cấp lại ưu đãi. Quyền khôi phục quota cần được định nghĩa và kiểm tra riêng, nhất là với ngoại lệ vượt chính sách thông thường.
+Staff authorized to issue refunds do not necessarily have authority to re-grant promotions. Quota restoration permissions must be defined and checked separately, especially for exceptions beyond normal policy.
 
-## 12. Cửa sổ thời gian, thay đổi chính sách và danh tính
+## 12. Time windows, policy edits, and identity
 
-### 12.1. Lifetime, theo ngày và rolling window là các chính sách khác nhau
+### 12.1. Lifetime, daily, and rolling windows are different policies
 
-Với `LIFETIME`, windowKey cố định trong phạm vi quyền lợi; đổi ngày không xóa lịch sử.
+For `LIFETIME`, `windowKey` is fixed within the benefit scope; crossing midnight does not erase history.
 
-Với hạn mức theo ngày, cần múi giờ kinh doanh và quy tắc gán cửa sổ. Ví dụ có thể quy định lượt thuộc ngày mà reservation được cấp. Khi chốt sau nửa đêm hoặc giải phóng hôm sau, vẫn cập nhật bucket gốc lưu trong reservation. Không giảm bộ đếm “hôm nay” trong khi suất đã giữ ở “hôm qua”.
+For daily limits, define a business timezone and window-assignment rule. For example, a usage may belong to the day the reservation was granted. When settling after midnight or releasing the next day, still update the original bucket stored in the reservation. Never decrement “today's” counter when the slot was held “yesterday.”
 
-Nếu muốn tính theo ngày thanh toán thành công, phải thiết kế việc chuyển reservation từ bucket nguồn sang bucket đích và kiểm tra suất ở bucket đích một cách nhất quán. Không đổi windowKey khi nhận webhook rồi bỏ qua phần giữ trước đó.
+If counting by successful payment date, design an explicit transfer of the reservation from the source bucket to the target bucket while verifying capacity in the target bucket consistently. Never switch `windowKey` upon webhook arrival and ignore the prior hold.
 
-“Hai lần trong ngày lịch” khác “hai lần trong 24 giờ trượt”. Rolling window cần đánh giá lịch sử trong khoảng thời gian động với cơ chế bảo vệ theo chủ thể/phạm vi; tạo một hàng quota mới vào nửa đêm không thực thi được quy tắc đó.
+“Twice per calendar day” differs from “twice in a rolling 24 hours.” A rolling window evaluates history over a sliding interval with per-subject/scope protection; creating a new quota row at midnight does not enforce a rolling rule.
 
-### 12.2. Phiên bản mới không mặc nhiên cấp lại lượt
+### 12.2. New versions do not implicitly re-grant usages
 
-Tách:
+Separate:
 
-- `couponConfigVersion`: mức giảm, điều kiện hàng, thời gian và các nội dung cấu hình.
-- `limitScopeId`: phạm vi lịch sử mà quyền lợi được tính chung.
-- `limitPolicyVersion`: nội dung chính sách đếm và xử lý vòng đời.
+- `couponConfigVersion`: discount amount, item conditions, schedule, and config content.
+- `limitScopeId`: history scope across which benefits are jointly counted.
+- `limitPolicyVersion`: counting rules and lifecycle policies.
 
-Nếu chỉ sửa nội dung hiển thị hoặc thay mức giảm trong cùng chiến dịch một lượt, giữ scope theo quyết định kinh doanh. Chỉ tạo scope mới khi thực sự muốn cấp một quyền lợi mới và việc đó đã được phê duyệt.
+If merely updating display copy or adjusting the discount inside the same one-per-user campaign, keep the scope per business decision. Only create a new scope when genuinely granting a new entitlement and approved to do so.
 
-Tăng L từ một lên hai có thể cho phép cấp thêm theo lịch sử hiện có. Giảm L khi U + R đang lớn hơn mức mới không thể làm các quyền lợi đã cấp biến mất. Cần chính sách chuyển đổi: chặn cấp thêm, xử lý reservation chưa chốt theo cam kết đã công bố và ghi nhận phần lịch sử vượt mức mới.
+Raising `L` from one to two can permit additional allocations given existing history. Lowering `L` when `U + R` already exceeds the new level cannot erase already-granted entitlements. A transition policy is needed: block new allocations, honor pending reservations per published commitments, and preserve the history exceeding the new cap.
 
-Bất biến U + R <= L của ví dụ giả định L cố định. Không tuyên bố bất biến đó luôn đúng ngay sau một lần giảm L xuống dưới mức đã cam kết mà chưa có giao thức chuyển đổi tương ứng.
+The example's `U + R <= L` invariant assumes a fixed `L`. Do not claim that invariant holds immediately after lowering `L` below committed levels without a corresponding transition protocol.
 
-### 12.3. Gộp tài khoản hoặc thay mapping danh tính
+### 12.3. Account merges or identity mapping changes
 
-Hai tài khoản có thể đã từng được tính riêng. Khi gộp, cần chuyển hướng mọi yêu cầu mới về một chủ thể chuẩn và xử lý toàn bộ lịch sử/reservation liên quan trong cùng quy trình nhất quán. Không chỉ chuyển email đăng nhập rồi tạo một hàng quota trống.
+Two accounts may previously have been counted separately. Upon merging, route all new requests to a canonical subject and process all associated history/reservations in a consistent workflow. Never merely update a login email and leave an empty quota row.
 
-Nếu mỗi tài khoản đã dùng một lượt trước khi được phát hiện là cùng chủ thể, việc gộp có thể tạo tổng lịch sử lớn hơn L. Hệ thống không thể đảo ngược quá khứ chỉ bằng sửa counter; cần chặn cấp thêm theo chính sách và lưu nguyên căn cứ lịch sử.
+If each account already spent one usage before being identified as the same subject, merging can create combined history exceeding `L`. The system cannot rewrite the past by editing counters; block further allocations per policy and retain the historical evidence.
 
-Các reservation đang CONSUMING/REVIEW phải tiếp tục được đối soát theo định danh gốc hoặc mapping đã chuyển có kiểm soát. Không để callback sau gộp cập nhật hàng cũ trong khi API mới cấp thêm theo hàng mới mà không nhìn cùng nghĩa vụ quota.
+Reservations in `CONSUMING/REVIEW` must continue reconciling against their original identifiers or controlled migrated mappings. Never let a post-merge callback update the old row while new API calls allocate freely on a new row unaware of the same quota obligations.
 
-## 13. Triển khai nhiều instance, cache và khả năng quan sát
+## 13. Multi-instance deployments, caching, and observability
 
-### 13.1. Một nguồn quyết định có thẩm quyền cho cùng quota
+### 13.1. A single authoritative decision source per quota
 
-Nhiều instance phải đi qua cùng nguồn quota có bảo đảm nhất quán cần thiết. Hai vùng triển khai ghi vào hai bộ đếm độc lập có thể cùng cấp lượt duy nhất.
+Multiple instances must go through the same quota source with required consistency guarantees. Two deployment regions writing to independent counters can simultaneously allocate the sole usage.
 
-Nếu phân bổ trước các suất giữa vùng hoặc dùng một dịch vụ coupon riêng, cần một giao thức cho biết ai có quyền cấp suất nào, chuyển quyền ra sao và khôi phục sau lỗi thế nào. Đồng bộ sự kiện sau cùng không tự bảo đảm một giới hạn cứng bằng một ở mọi thời điểm.
+If pre-allocating quotas across regions or running a dedicated coupon service, specify a protocol defining which region can allocate which slots, how shares transfer, and how failure recovery works. Eventual synchronization alone cannot strictly enforce a hard limit of one at all times.
 
-Phân vùng dữ liệu theo QuotaKey có thể giúp tập trung tranh chấp đúng nơi. Giới hạn toàn chiến dịch vẫn cần phối hợp ở cấp phù hợp; không được bỏ qua chỉ vì quota cá nhân đã được xử lý.
+Partitioning data by `QuotaKey` concentrates contention where it belongs. Campaign-wide limits still require coordination at the right level; never skip them merely because personal quota succeeded.
 
-### 13.2. Cache chỉ hỗ trợ hiển thị và giảm tải hợp lý
+### 13.2. Caches only assist display and reasonable load shedding
 
-Giao diện có thể hiển thị số lượt còn lại từ cache, nhưng lệnh cấp suất phải kiểm tra nguồn có thẩm quyền. Không trả thành công chỉ vì cache báo `remaining = 1`.
+UI may show remaining uses from a cache, but slot allocation commands must check the authoritative source. Never return success merely because a cache reports `remaining = 1`.
 
-Không cache “chưa dùng” vô thời hạn khi không tìm thấy hàng quota. Trường hợp chưa có hàng phải đi qua bước khởi tạo có ràng buộc duy nhất và cấp suất nguyên tử.
+Do not cache “unused” indefinitely when a quota row is missing. The uninitialized case must go through unique-constrained creation and atomic allocation.
 
-Rate limiting, giới hạn số checkout giữ chỗ và giám sát tài khoản liên quan giúp giảm lạm dụng tài nguyên. Chúng bổ sung cho quota, không thay thế bất biến. Thời hạn HELD cần hợp lý, còn CONSUMING/REVIEW phải dựa trên workflow thanh toán thay vì TTL giải phóng tùy tiện.
+Rate limiting, capping concurrent holding checkouts, and monitoring linked accounts help curb resource abuse. They complement quota rather than replacing invariants. `HELD` durations should be bounded, while `CONSUMING/REVIEW` must follow payment workflows rather than arbitrary release TTLs.
 
-### 13.3. Audit và đối soát
+### 13.3. Audit and reconciliation
 
-Ghi đủ dữ liệu để trả lời một lượt đã được giữ, tiêu thụ hoặc trả lại bởi sự kiện nào:
+Record enough data to answer which event held, consumed, or returned a usage:
 
-- Actor thực hiện và chủ thể hưởng ưu đãi, tenant, scope và windowKey.
-- Coupon/config/policy version, checkout/đơn, reservation và payment attempt.
-- Trạng thái trước/sau, revision, thay đổi U/R và reason code.
-- Correlation ID, tham chiếu request idempotency hoặc sự kiện nguồn theo chính sách log.
+- Acting actor and benefit subject, tenant, scope, and `windowKey`.
+- Coupon/config/policy version, checkout/order, reservation, and payment attempt.
+- Prior/new states, revision, `U/R` deltas, and reason code.
+- Correlation ID, idempotency request reference, or source event per logging policy.
 
-Không ghi access token, dữ liệu thanh toán nhạy cảm hoặc toàn bộ thông tin cá nhân vào log vận hành dùng chung. Hạn chế quyền sửa quota và lịch sử; thao tác sửa dữ liệu do sự cố cần có audit riêng.
+Do not log access tokens, sensitive payment data, or full personal details into shared operational logs. Restrict permissions to edit quotas and history; incident data repairs require separate auditing.
 
-Theo dõi reservation REVIEW tồn đọng, R không khớp lịch sử, U/R âm, mức xung đột quota tăng, webhook lặp, số lần reversal bất thường và chênh lệch giữa thanh toán thành công với reservation đã chốt. Chỉ số là đầu mối điều tra, không tự chứng minh hành vi gian lận.
+Monitor stuck `REVIEW` reservations, `R` vs. history mismatches, negative `U/R`, rising quota conflicts, duplicate webhooks, unusual reversal counts, and mismatches between successful payments and finalized reservations. Metrics are investigation leads, not standalone proof of fraud.
 
-## 14. Kiểm thử các tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-Các trường hợp sau là kế hoạch kiểm thử cho phần hiện thực. Chúng không phải tuyên bố mã giả và SQL trong bài đã được chạy hoặc đã vượt qua kiểm thử.
+The cases below form a test plan for implementations. They do not claim that the pseudocode and SQL in this lesson were executed or passed tests.
 
-| Tình huống | Thao tác | Kết quả cần quan sát |
+| Scenario | Action | Observable result |
 | --- | --- | --- |
-| Lượt đầu hợp lệ | Chủ thể có U = 0, R = 0, L = 1 | Tạo đúng một HELD, R = 1 |
-| Lượt thứ hai khi đã dùng | U = 1, thử checkout khác | Bị từ chối, không thêm reservation |
-| Lượt thứ hai khi đang giữ | R = 1, chưa thanh toán, thử checkout khác | Không cấp suất thứ hai |
-| Đồng thời từ nhiều tab | Hai transaction cùng tranh lượt cuối | Chỉ một transaction được cấp suất |
-| Chưa có hàng quota | Hai request đồng thời khởi tạo cùng QuotaKey | Một hàng quota, không cấp vượt |
-| Giới hạn lớn hơn một | L = 3, gửi nhiều ý định đồng thời | Không vượt ba suất tính cả U và R |
-| Hai người dùng khác nhau | Cùng coupon, khác chủ thể | Quota cá nhân độc lập, vẫn tuân giới hạn chung |
-| Giả danh tính | Gửi userId/benefitSubjectId của người khác | Không được đổi chủ thể quota trái phép |
-| Khác tenant | Dùng code, checkout hoặc reservation tenant khác | Từ chối và không lộ dữ liệu ngoài quyền |
-| Nhân viên thao tác thay | Hai nhân viên tạo đơn cho cùng khách | Cùng quota khách hàng, actor audit khác nhau |
-| Hai code cùng quyền lợi | Dùng alias hoặc mã khác cùng limitScopeId | Không tạo thêm lượt ngoài scope |
-| Phiên bản coupon mới | Đổi configVersion trong cùng quyền lợi | Không tự làm mới lịch sử |
-| Retry sau mất response | Commit reserve rồi gửi lại cùng key | Cùng reservationId, R không tăng |
-| Cùng key khác payload | Đổi checkout, revision hoặc code | Từ chối xung đột key |
-| Key mới cho ý định khác | Gửi key khác cùng chủ thể | Quota nghiệp vụ vẫn chặn khi hết lượt |
-| Key đã bị dọn | Retry sau thời hạn lưu idempotency | Lịch sử và quota vẫn ngăn dùng vượt |
-| Lỗi giữa transaction | Gây lỗi sau tăng R, trước ghi reservation/outbox | Không còn thay đổi thành công từng phần |
-| Expiry tranh với bắt đầu trả tiền | Hai transaction cùng xử lý HELD | Chỉ một chuyển trạng thái thắng, R đúng |
-| Timeout thanh toán | Provider có thể đã nhận nhưng chưa trả kết quả | Suất tiếp tục bị giữ, không cấp lại tùy tiện |
-| Thành công đến muộn | Đối soát/webhook xác nhận sau timeout | Chốt reservation cũ một lần, không phát quyền lợi ngoài quota |
-| Webhook trùng/khác eventId | Nhiều bản tin cho cùng payment attempt | R giảm và U tăng đúng một lần |
-| Sai thứ tự sự kiện | Thất bại cũ tới sau thành công | Không giải phóng lượt đã REDEEMED |
-| Hủy và hết hạn cùng lúc | Hai đường giải phóng cùng reservation | R chỉ giảm một lần, không âm |
-| Hoàn tiền theo mặc định | Đơn đã hưởng ưu đãi được hoàn tiền | Không tự giảm U khi chính sách không cho |
-| Reversal hợp lệ bị lặp | Hai lệnh cùng khôi phục một reservation | U chỉ giảm một lần, lịch sử đủ |
-| Qua nửa đêm | Reserve hôm trước, settle/release hôm sau | Cập nhật đúng bucket theo chính sách đã chọn |
-| Gộp tài khoản | Gộp hai chủ thể có lịch sử/giữ chỗ | Không xuất hiện quota mới trống để dùng lại |
-| Giảm L dưới nghĩa vụ hiện tại | Sửa chính sách khi U + R đã cao | Thực hiện quy trình chuyển đổi, không xóa lịch sử |
-| Nhiều instance/vùng ghi | Gửi đồng thời qua các instance | Cùng bảo toàn giới hạn có thẩm quyền |
-| Cache trễ | Cache báo còn lượt sau khi đã reserve | Lệnh ghi vẫn từ chối đúng ở nguồn quota |
+| Valid first usage | Subject has `U = 0, R = 0, L = 1` | Exactly one `HELD` created, `R = 1` |
+| Second attempt when already used | `U = 1`, try another checkout | Rejected; no extra reservation added |
+| Second attempt while held | `R = 1`, unpaid, try another checkout | No second slot allocated |
+| Concurrent from multiple tabs | Two transactions race for last slot | Only one transaction wins the slot |
+| Missing quota row | Two concurrent requests initialize same `QuotaKey` | One quota row; no over-allocation |
+| Limit greater than one | `L = 3`, send multiple concurrent intents | Never exceeds three slots across `U` and `R` |
+| Two different users | Same coupon, different subjects | Independent personal quotas; still obey global limit |
+| Identity spoofing | Send another person's `userId`/`benefitSubjectId` | Quota subject cannot be swapped unauthorized |
+| Cross-tenant | Use code, checkout, or reservation from another tenant | Rejected without leaking unauthorized data |
+| Agent acting on behalf | Two staff members create orders for same customer | Shared customer quota; distinct audit actors |
+| Two codes, same benefit | Use alias or another code sharing `limitScopeId` | No extra usages outside scope |
+| New coupon version | Change `configVersion` within same benefit | Does not reset history |
+| Retry after lost response | Commit reserve then resend same key | Same `reservationId`; `R` unchanged |
+| Same key, different payload | Change checkout, revision, or code | Key conflict rejected |
+| New key for another intent | Send different key for same subject | Business quota still blocks once exhausted |
+| Key pruned | Retry after idempotency retention window | History and quota still prevent overuse |
+| Mid-transaction error | Fail after incrementing `R`, before persisting reservation/outbox | No partial successful changes remain |
+| Expiry vs. payment start race | Two transactions process `HELD` simultaneously | Only one transition wins; `R` stays accurate |
+| Payment timeout | Provider may have received call without returning result | Slot stays held; not arbitrarily re-allocated |
+| Late success | Reconciliation/webhook confirms after timeout | Finalizes original reservation once; no extra benefit |
+| Duplicate webhooks / distinct `eventId` | Multiple messages for same payment attempt | `R` decrements and `U` increments once |
+| Out-of-order events | Stale failure arrives after success | Does not release a `REDEEMED` usage |
+| Concurrent cancel and expire | Two paths release the same reservation | `R` decrements once; never negative |
+| Refund under default policy | Order with promotion is refunded | Does not auto-decrement `U` when policy forbids |
+| Replayed valid reversal | Two commands restore the same reservation | `U` decrements once; full history kept |
+| Across midnight | Reserve yesterday, settle/release today | Updates correct bucket per chosen policy |
+| Account merge | Merge two subjects with history/holds | No empty fresh quota appears for reuse |
+| Lowering `L` below current obligations | Edit policy when `U + R` is already high | Executes transition workflow; does not erase history |
+| Multi-instance/region writes | Concurrent requests across instances | Authoritative limit jointly preserved |
+| Lagged cache | Cache reports capacity after reservation | Write path still rejects at quota source |
 
-Test concurrency cần connection/transaction độc lập và barrier/latch để cố định điểm tranh chấp. Không chỉ gọi tuần tự hoặc dùng `sleep` ngẫu nhiên rồi kết luận không có race condition.
+Concurrency tests need independent connections/transactions and barriers/latches to pin the contention point. Never just invoke sequentially or use random `sleep` calls and conclude there is no race condition.
 
-Kiểm tra HTTP status chưa đủ. Sau mỗi tình huống, kiểm tra QuotaKey, U/R, trạng thái reservation, checkout/đơn, payment attempt, lịch sử và outbox. Đặc biệt xác nhận không có quyền lợi được cấp khi transaction cấp suất đã rollback.
+Checking HTTP status is not enough. After each scenario, verify `QuotaKey`, `U/R`, reservation state, checkout/order, payment attempt, history, and outbox. Specifically confirm no benefit was granted when the slot-allocation transaction rolled back.
 
-Các thuộc tính hữu ích để kiểm thử theo nhiều chuỗi thao tác:
+Useful properties to test across operation sequences:
 
 ```text
-Với mỗi QuotaKey và chính sách giới hạn cố định:
+For every QuotaKey under a fixed-limit policy:
     U >= 0, R >= 0, U + R <= L
 
-Mỗi reservation chiếm đúng một suất trong trạng thái giữ,
-hoặc đúng một lượt đã dùng, hoặc không chiếm suất theo trạng thái cuối.
+Each reservation occupies exactly one slot in a held state,
+or exactly one used usage, or zero slots in a terminal non-consuming state.
 
-Retry hoặc sự kiện lặp không làm thay đổi U/R lần nữa
-cho cùng một chuyển trạng thái đã hoàn tất.
+Retries or duplicate events do not modify U/R again
+for the same completed state transition.
 
-Không cấp quyền lợi cho một checkout bằng reservation
-của chủ thể, tenant hoặc đơn hàng khác.
+No benefit is granted to a checkout via a reservation belonging
+to a different subject, tenant, or order.
 ```
 
-Nếu có thao tác gộp danh tính hoặc giảm L xuống dưới mức đã cam kết, test cần đối chiếu chính sách chuyển đổi và phần lịch sử được giữ, thay vì áp máy móc bất biến giới hạn cố định cho quá khứ.
+If performing identity merges or lowering `L` below committed obligations, tests should verify transition policies and preserved history rather than mechanically applying fixed-limit invariants to the past.
 
-## 15. Những điểm cần ghi nhớ khi thiết kế
+## 15. Key design takeaways
 
-Giới hạn coupon theo người dùng cần một định nghĩa rõ về **chủ thể**, **phạm vi quyền lợi**, **cửa sổ** và **thời điểm tính lượt**. Không để userId, chuỗi code, phiên bản cấu hình hoặc ngày hiện tại vô tình quyết định lại những khái niệm đó.
+Per-user coupon limits require clear definitions of **subject**, **benefit scope**, **window**, and **counting moment**. Never let `userId`, raw code strings, config versions, or the current date accidentally redefine those concepts.
 
-Để ngăn dùng vượt khi có nhiều yêu cầu, cần tính cả lượt đã dùng và lượt đang giữ, cấp suất nguyên tử và gắn mỗi suất với một reservation có state machine. Các thao tác thanh toán, hủy, hết hạn và khôi phục phải bảo toàn cùng bộ đếm trong transaction hoặc giao thức phối hợp đã chọn.
+To prevent over-use under concurrent requests, count both used and held usages, allocate slots atomically, and bind each slot to a state-machine-backed reservation. Payment, cancellation, expiration, and restoration operations must preserve the same counters within a transaction or chosen coordination protocol.
 
-Idempotency bảo vệ retry; quota bảo vệ nhiều ý định khác nhau. Danh tính tài khoản ổn định giúp thực thi đúng hạn mức đã định nghĩa, nhưng không tự chứng minh nhiều tài khoản thuộc cùng một con người. Thiết kế và báo cáo cần giữ đúng phạm vi bảo đảm đó.
+Idempotency protects retries; quota protects distinct intents. Stable account identities enforce the defined limit accurately, though they do not by themselves prove multiple accounts belong to different humans. Design and reporting must remain honest about that assurance boundary.

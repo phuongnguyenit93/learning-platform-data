@@ -1,99 +1,99 @@
-# Khảo sát hành vi, phụ thuộc và đường chạy quan trọng
+# Investigating Behavior, Dependencies, and Critical Execution Paths
 
-Bạn được giao sửa một lỗi trong hệ thống quản lý đơn hàng đã tồn tại nhiều năm. Ticket chỉ có một câu: “Một số đơn đã thanh toán vẫn bị đánh dấu chưa hoàn tất”. Bạn tìm thấy phương thức `completeOrder`, nhưng nó chỉ cập nhật trạng thái. Trước đó có worker xử lý thanh toán, listener nhận sự kiện và job đồng bộ chạy định kỳ. Chưa rõ thành phần nào thực sự quyết định trạng thái cuối cùng, dữ liệu được ghi ở đâu và hệ thống bên ngoài có tham gia hay không.
+You are assigned to fix a bug in an order management system that has existed for many years. The ticket has only one sentence: "Some paid orders are still marked as incomplete." You find the `completeOrder` method, but it only updates the status. Before it, there are a payment-processing worker, an event listener, and a scheduled synchronization job. It is not yet clear which component actually decides the final status, where the data is written, and whether an external system is involved.
 
-Nếu sửa ngay phương thức đầu tiên có tên gần giống ticket, bạn có thể chỉ xử lý triệu chứng. Thay đổi có thể bỏ sót một đường chạy khác, phá retry hoặc làm sai dữ liệu ở nhánh không được nhìn thấy trong test hiện có.
+If you immediately fix the first method whose name resembles the ticket, you may only be treating a symptom. Your change could miss another execution path, break retry behavior, or corrupt data on a branch not visible in existing tests.
 
-Khi làm việc với mã hiện hữu, bước đầu tiên thường không phải viết lại hay refactor. Đó là **khảo sát hành vi, phụ thuộc và những đường chạy quan trọng đủ để hiểu nơi thay đổi sẽ tác động**. Khảo sát có mục tiêu giúp giảm phỏng đoán, nhận ra ranh giới thật của hệ thống và chọn cách xác minh phù hợp.
+When working with existing code, the first step is usually not rewriting or refactoring. It is **investigating behavior, dependencies, and critical execution paths enough to understand where a change will take effect**. Targeted investigation reduces guesswork, reveals the real boundaries of the system, and helps choose an appropriate verification strategy.
 
-Trong chương **Mã hiện hữu** thuộc module `CODE_QUALITY_FUNDAMENTALS`, việc hiểu hệ thống đang chạy ra sao là nền tảng để giữ mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**. Mã hiện hữu thường chứa quyết định lịch sử, hợp đồng ngầm và phụ thuộc không thể thấy chỉ từ tên lớp. Cần kết hợp đọc mã, test, cấu hình, lịch sử thay đổi và quan sát runtime để tạo một mô hình đủ chính xác cho công việc trước mắt.
+In the **Existing Code** chapter of the `CODE_QUALITY_FUNDAMENTALS` module, understanding how the running system behaves is the foundation for keeping source code **reliable, understandable, and easy to change**. Existing code often contains historical decisions, implicit contracts, and dependencies that cannot be seen from class names alone. You need to combine reading code, tests, configuration, change history, and runtime observations to build a model that is accurate enough for the task at hand.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định câu hỏi và phạm vi khảo sát trước khi đọc code.
-- Lần theo entry point từ HTTP, message, scheduler hoặc CLI tới kết quả và tác dụng phụ.
-- Phân biệt phụ thuộc trực tiếp, phụ thuộc runtime, cấu hình và phụ thuộc dữ liệu.
-- Tìm đường chạy quan trọng theo tác động nghiệp vụ, tần suất, rủi ro và khả năng phục hồi.
-- Dùng test hiện có, log, trace và database schema để kiểm chứng giả thuyết.
-- Viết characterization test ghi nhận hành vi hiện tại trước khi thay đổi.
-- Tạo bản đồ luồng và danh sách câu hỏi còn mở mà không cố mô tả toàn bộ repository.
-- Chọn bước thay đổi nhỏ có thể xác minh và giảm rủi ro.
+- Define investigation questions and scope before reading code.
+- Trace entry points from HTTP, messages, schedulers, or CLI to outcomes and side effects.
+- Distinguish direct source dependencies, runtime wiring, configuration, and data dependencies.
+- Identify critical execution paths by business impact, frequency, risk, and recoverability.
+- Use existing tests, logs, traces, and database schemas to verify hypotheses.
+- Write characterization tests that record current behavior before making changes.
+- Create a flow map and a list of open questions without trying to document the entire repository.
+- Choose a small, verifiable change step that reduces risk.
 
-## 1. Khảo sát bắt đầu từ một câu hỏi cụ thể
+## 1. Investigation Starts with a Specific Question
 
-Một repository có thể có hàng nghìn file. Đọc tuần tự từ thư mục gốc thường tiêu tốn thời gian mà chưa chắc giúp trả lời vấn đề cần giải quyết. Hãy bắt đầu bằng câu hỏi có phạm vi rõ.
+A repository can have thousands of files. Reading sequentially from the root directory is time-consuming and rarely answers the problem you need to solve. Start with a clearly scoped question.
 
-Ví dụ thay vì “Tìm hiểu module checkout”, hãy đặt câu hỏi:
+For example, instead of "Understand the checkout module," ask:
 
-- Khi người mua xác nhận đơn, thành phần nào nhận request đầu tiên?
-- Phí giao hàng được tính ở đâu và dựa trên dữ liệu nào?
-- Đơn được ghi trước hay sau khi gọi cổng thanh toán?
-- Nếu cổng thanh toán timeout, trạng thái đơn và lần retry tiếp theo ra sao?
-- Những consumer nào đọc trạng thái đơn?
-- Test nào bảo vệ điều kiện “đã thanh toán” và “đã hoàn tiền”?
+- When a buyer confirms an order, which component receives the request first?
+- Where is the shipping fee calculated and based on what data?
+- Is the order persisted before or after calling the payment gateway?
+- If the payment gateway times out, what happens to the order status and the next retry?
+- Which consumers read the order status?
+- Which tests protect the "paid" and "refunded" conditions?
 
-Mỗi câu hỏi định hướng một loại bằng chứng. Entry point cần xem controller hoặc listener; thứ tự tác dụng phụ cần đọc service và transaction; trạng thái sau timeout có thể cần xem adapter, retry policy, event handler, log hoặc trace.
+Each question points to a different kind of evidence. Entry points require checking controllers or listeners; side-effect ordering requires reading services and transactions; post-timeout state may require inspecting adapters, retry policies, event handlers, logs, or traces.
 
-### Phạm vi khảo sát cần có ranh giới
+### Investigation Scope Needs Boundaries
 
-Trước khi mở file, ghi ngắn:
+Before opening files, briefly note:
 
-| Thành phần | Ví dụ |
+| Element | Example |
 | --- | --- |
-| Vấn đề quan sát | Một số đơn đã thanh toán nhưng trạng thái chưa hoàn tất |
-| Hành vi cần hiểu | Luồng xác nhận thanh toán và cập nhật đơn |
-| Điểm bắt đầu dự kiến | Webhook thanh toán, message consumer, job đồng bộ |
-| Kết quả cần xác minh | Trạng thái lưu trong database và phản hồi API |
-| Hệ thống liên quan | Payment provider, message broker, database |
-| Ngoài phạm vi hiện tại | Giao diện hiển thị lịch sử đơn, trừ khi ảnh hưởng trạng thái |
+| Observed problem | Some orders are paid but their status remains incomplete |
+| Behavior to understand | Payment confirmation and order update flow |
+| Expected starting points | Payment webhook, message consumer, sync job |
+| Outcomes to verify | Status stored in the database and API response |
+| Related systems | Payment provider, message broker, database |
+| Out of current scope | Order history display UI, unless it affects status |
 
-Phạm vi có thể mở rộng khi bằng chứng cho thấy một phụ thuộc ngoài phạm vi đang tác động trực tiếp. Nhưng mỗi lần mở rộng nên gắn với một câu hỏi cụ thể, tránh biến khảo sát thành việc đọc cả hệ thống không có điểm dừng.
+Scope can expand when evidence shows an out-of-scope dependency has a direct impact. However, each expansion should be tied to a specific question to avoid turning the investigation into an endless reading of the entire system.
 
-## 2. Bắt đầu từ hành vi quan sát được, không chỉ từ tên lớp
+## 2. Start from Observed Behavior, Not Just Class Names
 
-Tên lớp, package và method giúp tìm điểm vào, nhưng chúng không phải bằng chứng cuối cùng về hành vi.
+Class, package, and method names help locate entry points, but they are not final proof of behavior.
 
-Một phương thức tên `markPaid` có thể chỉ cập nhật một cột. Trạng thái thanh toán thực tế có thể được quyết định bởi webhook đã xác thực, kết quả truy vấn đối soát hoặc một workflow nhiều bước. Tương tự, một controller tên `OrderController` có thể ủy quyền toàn bộ logic cho application service và không chứa quy tắc nghiệp vụ nào.
+A method named `markPaid` might only update a single column. The actual payment status might be determined by a verified webhook, a reconciliation query result, or a multi-step workflow. Similarly, a controller named `OrderController` might delegate all logic to an application service and contain no business rules at all.
 
-Hãy mô tả hành vi bằng những yếu tố quan sát được:
+Describe behavior using observable elements:
 
-- **Đầu vào:** request, message, command, lịch chạy hoặc thao tác người dùng.
-- **Điều kiện:** xác thực, quyền, trạng thái hiện tại, dữ liệu cấu hình.
-- **Quyết định:** quy tắc nghiệp vụ được áp dụng.
-- **Tác dụng phụ:** ghi database, phát event, gọi HTTP, gửi email, cập nhật cache.
-- **Đầu ra:** response, message tiếp theo, trạng thái được lưu hoặc lỗi.
-- **Thời điểm:** ngay trong request, bất đồng bộ hay theo lịch.
+- **Input:** request, message, command, schedule, or user action.
+- **Preconditions:** authentication, permissions, current state, configuration data.
+- **Decisions:** business rules applied.
+- **Side effects:** database writes, emitted events, HTTP calls, emails sent, cache updates.
+- **Output:** response, follow-up message, persisted state, or error.
+- **Timing:** synchronous within the request, asynchronous, or scheduled.
 
-Ví dụ một mô tả có ích:
+Example of a useful description:
 
 ```text
-Khi nhận webhook thanh toán:
-1. Xác minh chữ ký và mã giao dịch.
-2. Tìm đơn theo mã tham chiếu.
-3. Kiểm tra trạng thái hiện tại và tính lặp của sự kiện.
-4. Ghi nhận giao dịch thanh toán.
-5. Chuyển đơn sang trạng thái đã thanh toán.
-6. Phát sự kiện cho quy trình giao hàng.
-7. Trả phản hồi cho nhà cung cấp.
+When receiving a payment webhook:
+1. Verify signature and transaction ID.
+2. Find the order by reference code.
+3. Check current status and event idempotency/duplication.
+4. Record the payment transaction.
+5. Transition the order to paid status.
+6. Emit an event for the fulfillment process.
+7. Return a response to the provider.
 ```
 
-Đây là **giả thuyết luồng** để điều tra. Chỉ đánh dấu một bước là đã xác nhận sau khi tìm thấy bằng chứng từ code, test, cấu hình hoặc quan sát phù hợp.
+This is a **flow hypothesis** for investigation. Only mark a step as confirmed after finding supporting evidence from code, tests, configuration, or appropriate observations.
 
-## 3. Tìm entry point và lần theo luồng chính
+## 3. Find Entry Points and Trace the Main Flow
 
-Entry point là nơi một luồng công việc đi vào ứng dụng. Trong hệ thống Java, nó có thể là:
+An entry point is where a unit of work enters the application. In a Java system, it can be:
 
-- HTTP controller hoặc endpoint của framework.
-- Message listener/consumer.
-- Scheduler hoặc job định kỳ.
-- CLI command hoặc tác vụ quản trị.
-- Callback/webhook từ hệ thống bên ngoài.
-- Event handler nội bộ.
-- Listener trong ứng dụng desktop hoặc batch processor.
+- An HTTP controller or framework endpoint.
+- A message listener/consumer.
+- A scheduler or periodic job.
+- A CLI command or administrative task.
+- A callback/webhook from an external system.
+- An internal event handler.
+- A listener in a desktop application or batch processor.
 
-Một cách tìm là bắt đầu từ route, tên event hoặc tên job trong yêu cầu. Sau đó lần theo lời gọi đến lớp nghiệp vụ và adapter.
+One way to find it is to start from the route, event name, or job name in the request/ticket, then follow calls into business services and adapters.
 
-Ví dụ luồng HTTP:
+Example HTTP flow:
 
 ```text
 HTTP request
@@ -114,11 +114,11 @@ ConfirmOrderService
 HTTP response
 ```
 
-Sơ đồ này chỉ là dạng khái quát. Luồng thật có thể phát event trước khi transaction commit, gọi payment gateway qua một worker, hoặc trả response trước khi công việc nền hoàn tất. Cần kiểm tra thứ tự và ranh giới thực tế.
+This diagram is only a conceptual sketch. The real flow might publish an event before transaction commit, call the payment gateway via a worker, or return a response before background work finishes. You must verify the actual ordering and boundaries.
 
-### Tìm điểm bắt đầu bằng công cụ tìm kiếm code
+### Finding Starting Points with Code Search Tools
 
-Có thể dùng tìm kiếm theo route, annotation, tên event hoặc tên phương thức. Ví dụ các lệnh Git/rg minh họa:
+You can search by route, annotation, event name, or method name. Example illustrative Git/rg commands:
 
 ```text
 rg -n "ConfirmOrder|confirmOrder|/orders/.*/confirm" src
@@ -126,36 +126,36 @@ rg -n "@PostMapping|@KafkaListener|@Scheduled" src
 rg -n "PaymentSucceeded|OrderPaid" src
 ```
 
-Tên annotation và framework thực tế có thể khác. Hãy tìm theo biểu tượng cụ thể đã xuất hiện trong yêu cầu hoặc cấu hình dự án. Nếu tìm thấy nhiều entry point, đừng mặc định chúng cùng gọi một service; kiểm tra từng đường.
+Actual annotation and framework names may differ. Search for specific symbols that appear in the ticket or project configuration. If you find multiple entry points, do not assume they all call the same service; inspect each path.
 
-### Lần theo lời gọi tới điểm kết thúc
+### Trace Calls to Their Endpoints
 
-Từ entry point, ghi nhận:
+From an entry point, record:
 
-1. Method được gọi trực tiếp.
-2. Method nào chứa quyết định nghiệp vụ.
-3. Adapter nào thực hiện I/O.
-4. Dữ liệu nào được trả về hoặc lưu lại.
-5. Công việc nào tiếp tục bất đồng bộ.
-6. Lỗi được truyền lên, chuyển đổi, retry hay nuốt.
+1. Methods called directly.
+2. Which method holds the business decision.
+3. Which adapter performs I/O.
+4. What data is returned or persisted.
+5. What work continues asynchronously.
+6. Whether errors are propagated, translated, retried, or swallowed.
 
-Không cần chép toàn bộ call graph. Hãy ghi những nút làm thay đổi trạng thái, quyết định quyền, tính tiền hoặc điều phối phụ thuộc.
+There is no need to copy the entire call graph. Record the nodes that mutate state, decide permissions, calculate money, or coordinate dependencies.
 
-## 4. Theo dõi dữ liệu qua các ranh giới
+## 4. Follow Data Across Boundaries
 
-Một luồng gọi cho biết thành phần nào gọi thành phần nào; **luồng dữ liệu** cho biết thông tin nào được truyền, biến đổi và lưu ở đâu.
+A call flow tells you which component calls which; **data flow** tells you what information is passed, transformed, and stored where.
 
-Với một trường như `paymentStatus`, hãy hỏi:
+For a field such as `paymentStatus`, ask:
 
-- Giá trị ban đầu đến từ request, message hay database?
-- Ai được phép thay đổi?
-- Có mapping giữa enum Java, mã database và trạng thái provider không?
-- Có default value hoặc fallback không?
-- Giá trị có được cache hoặc sao chép sang bảng khác không?
-- Những consumer nào đọc giá trị?
-- Có migration hoặc dữ liệu cũ mang trạng thái không còn được tạo mới không?
+- Does the initial value come from a request, a message, or the database?
+- Who is allowed to change it?
+- Is there a mapping between Java enums, database codes, and provider statuses?
+- Is there a default value or fallback?
+- Is the value cached or replicated to another table?
+- Which consumers read the value?
+- Are there migrations or legacy records carrying statuses that are no longer newly created?
 
-Ví dụ:
+Example:
 
 ```text
 Provider event: "captured"
@@ -180,34 +180,34 @@ Order.status = PAID
        +----> Query API
 ```
 
-Một provider status có thể được map thành trạng thái nội bộ khác. Không nên tìm và thay chuỗi "captured" ở mọi nơi trước khi biết mapping và ý nghĩa từng trạng thái.
+A provider status can map to a different internal status. Do not search-and-replace the string `"captured"` everywhere before knowing the mapping and meaning of each status.
 
-### Phân biệt nguồn sự thật với bản sao
+### Distinguish the Source of Truth from Copies
 
-Database có thể lưu trạng thái giao dịch và trạng thái đơn riêng. Cache, search index và read model có thể giữ bản sao để truy vấn nhanh. Khi điều tra lỗi, cần biết:
+A database may store transaction status and order status separately. Caches, search indexes, and read models may hold copies for fast queries. When investigating a bug, you need to know:
 
-- Nơi nào là nguồn sự thật cho trạng thái thanh toán?
-- Read model được cập nhật đồng bộ hay bất đồng bộ?
-- Có độ trễ nhất quán được chấp nhận không?
-- Nếu event bị xử lý hai lần, bản sao có bị cập nhật sai không?
-- Có cơ chế rebuild hoặc đối soát khi dữ liệu lệch không?
+- Where is the source of truth for payment status?
+- Is the read model updated synchronously or asynchronously?
+- Is there an acceptable consistency lag?
+- If an event is processed twice, can the copy be updated incorrectly?
+- Is there a rebuild or reconciliation mechanism when data drifts?
 
-Một màn hình hiển thị trạng thái cũ chưa chắc database nguồn đã sai. Có thể read model hoặc cache chưa được cập nhật. Khảo sát cần lần từ nơi quan sát được vấn đề tới nguồn dữ liệu và đường đồng bộ.
+A screen showing stale status does not automatically mean the source database is wrong. The read model or cache may simply not have been updated yet. Investigation must trace from where the symptom is observed back to the data source and the synchronization path.
 
-## 5. Lập bản đồ phụ thuộc theo loại
+## 5. Map Dependencies by Type
 
-Không phải mọi phụ thuộc đều hiện thành một lời gọi phương thức. Một bản đồ có ích nên phân biệt ít nhất bốn loại:
+Not every dependency appears as a method call. A useful map should distinguish at least four types:
 
-| Loại phụ thuộc | Ví dụ | Cách xác minh |
+| Dependency Type | Example | How to Verify |
 | --- | --- | --- |
-| **Mã nguồn trực tiếp** | Service gọi repository hoặc policy | IDE navigation, tìm reference, call hierarchy |
-| **Runtime/điều phối** | Listener được framework đăng ký, bean được inject | Annotation, configuration, dependency injection wiring |
-| **Cấu hình/môi trường** | URL payment provider, feature flag, timeout | Config file, environment binding, deployment configuration được phép xem |
-| **Dữ liệu/tích hợp** | Schema, message topic, API contract, shared table | Migration, DTO/schema, consumer/producer, integration test |
+| **Direct source code** | Service calling a repository or policy | IDE navigation, find references, call hierarchy |
+| **Runtime/orchestration** | Framework-registered listener, injected bean | Annotations, configuration, dependency injection wiring |
+| **Configuration/environment** | Payment provider URL, feature flag, timeout | Config files, environment bindings, deployment configuration you are permitted to view |
+| **Data/integration** | Schema, message topic, API contract, shared table | Migrations, DTOs/schemas, consumers/producers, integration tests |
 
-Một service có thể không import trực tiếp lớp provider nhưng vẫn phụ thuộc provider qua interface và cấu hình wiring. Nếu chỉ xem import, ta bỏ sót phụ thuộc runtime.
+A service may not directly import a provider class yet still depend on the provider through an interface and wiring configuration. Looking only at imports misses runtime dependencies.
 
-### Phụ thuộc trực tiếp và phụ thuộc gián tiếp
+### Direct and Indirect Dependencies
 
 ```text
 CheckoutService
@@ -221,147 +221,147 @@ CheckoutService
            Payment Provider API
 ```
 
-`CheckoutService` phụ thuộc trực tiếp vào hợp đồng `PaymentGateway`. Hành vi runtime còn phụ thuộc adapter được cấu hình là `HttpPaymentGateway`, URL, credentials, timeout và phiên bản API của provider.
+`CheckoutService` directly depends on the `PaymentGateway` contract. Runtime behavior also depends on the configured adapter `HttpPaymentGateway`, URL, credentials, timeouts, and the provider's API version.
 
-Cần ghi rõ **điều đã xác nhận** và **điều còn suy đoán**. Chỉ nhìn interface không chứng minh production đang dùng adapter nào.
+Clearly distinguish **what is confirmed** from **what is still assumed**. Looking only at the interface does not prove which adapter production uses.
 
-### Dùng tìm kiếm và navigation có mục tiêu
+### Use Targeted Search and Navigation
 
-Một số thao tác hữu ích:
+Useful actions include:
 
-- Tìm nơi khai báo interface và mọi implementation.
-- Tìm nơi constructor nhận interface đó.
-- Tìm configuration hoặc factory tạo implementation.
-- Tìm nơi publish và consume cùng event/topic.
-- Tìm tên bảng, cột hoặc query được đọc/ghi.
-- Tìm test cấu hình adapter và contract.
+- Find where an interface is declared and all its implementations.
+- Find where constructors accept that interface.
+- Find configuration or factories that instantiate the implementation.
+- Find where the same event/topic is published and consumed.
+- Find table names, columns, or queries being read/written.
+- Find tests for adapter configuration and contracts.
 
-Nếu có nhiều implementation cho test, local và production, hãy xác định profile hoặc điều kiện chọn. Đừng coi một fake trong test là cấu hình chạy production.
+If there are multiple implementations for test, local, and production, identify the profile or selection condition. Do not treat a test fake as the production runtime configuration.
 
-## 6. Phân biệt dependency với data ownership
+## 6. Distinguish Dependency from Data Ownership
 
-Một lớp có thể phụ thuộc vào repository nhưng không sở hữu dữ liệu mà repository lưu. Một service có thể nhận một object mutable nhưng không nên giữ nó sau khi request kết thúc.
+A class may depend on a repository without owning the data that the repository stores. A service may receive a mutable object without being meant to retain it after the request ends.
 
-Khi đọc một field hoặc tham số, hãy hỏi:
+When reading a field or parameter, ask:
 
-- Ai tạo giá trị?
-- Ai được quyền sửa?
-- Ai đảm bảo tính hợp lệ?
-- Vòng đời của dữ liệu là request, transaction, process hay lâu dài?
-- Có sao chép dữ liệu giữa các thành phần không?
-- Ai chịu trách nhiệm đồng bộ khi có nhiều luồng hoặc instance?
+- Who creates the value?
+- Who has the authority to modify it?
+- Who enforces its validity?
+- Is the data lifetime per-request, per-transaction, per-process, or long-lived?
+- Is data copied between components?
+- Who is responsible for synchronization across multiple threads or instances?
 
-Ví dụ `OrderRepository` là dependency của `ConfirmOrderService`. Bản ghi đơn hàng là dữ liệu miền được lưu bền vững. Cache trạng thái đơn có thể là bản sao. Ba thứ có liên hệ nhưng không phải cùng một khái niệm.
+For example, `OrderRepository` is a dependency of `ConfirmOrderService`. The order record is persistently stored domain data. An order status cache may be a copy. The three are related, not the same concept.
 
-Nếu nhiều service trực tiếp cập nhật cùng một bảng mà không có hợp đồng rõ, đó là tín hiệu cần xem lại ownership và transaction. Tuy nhiên, không nên kết luận repository pattern đang bị vi phạm chỉ vì có nhiều query; có thể hệ thống dùng một mô hình persistence khác có chủ đích.
+If multiple services directly update the same table without a clear contract, that is a signal to review ownership and transactions. However, do not conclude that the repository pattern is being violated solely because there are multiple queries; the system may intentionally use a different persistence model.
 
-## 7. Tìm đường chạy quan trọng theo tác động
+## 7. Identify Critical Execution Paths by Impact
 
-Không phải mọi đường chạy đều có mức quan trọng như nhau. Một endpoint health check được gọi thường xuyên có thể đơn giản và ít tác động nghiệp vụ. Một luồng hoàn tiền hiếm khi chạy có thể ảnh hưởng trực tiếp tới tiền và dữ liệu kế toán.
+Not all execution paths have the same importance. A frequently called health check endpoint can be simple with low business impact. A rarely executed refund flow can directly affect money and accounting data.
 
-Để chọn đường cần khảo sát sâu, kết hợp các chiều:
+To choose paths for deep investigation, combine these dimensions:
 
-- **Tác động nghiệp vụ:** ảnh hưởng tới tiền, quyền, dữ liệu, đơn hàng hoặc cam kết với khách hàng.
-- **Tần suất:** được gọi bao nhiêu lần, vào thời điểm nào, theo burst hay theo lịch.
-- **Rủi ro lỗi:** hậu quả khi sai, khả năng phát hiện và phục hồi.
-- **Độ phức tạp phụ thuộc:** số hệ thống, queue, transaction và trạng thái liên quan.
-- **Khả năng thay đổi:** có roadmap, ticket hoặc thay đổi thường xuyên không.
-- **Khả năng quan sát:** có log, trace, metric và test để xác nhận không.
+- **Business impact:** impact on money, permissions, data, orders, or customer commitments.
+- **Frequency:** how often it is called, when, in bursts or on a schedule.
+- **Failure risk:** consequences when wrong, detectability, and recoverability.
+- **Dependency complexity:** number of systems, queues, transactions, and states involved.
+- **Likelihood of change:** whether there are roadmap items, tickets, or frequent modifications.
+- **Observability:** whether logs, traces, metrics, and tests exist to confirm behavior.
 
-Một bảng ưu tiên khảo sát:
+An investigation priority table:
 
-| Luồng | Tần suất | Tác động khi sai | Phụ thuộc | Ưu tiên điều tra |
+| Flow | Frequency | Impact When Wrong | Dependencies | Investigation Priority |
 | --- | --- | --- | --- | --- |
-| Xem danh sách đơn | Cao | Trung bình | Database, cache | Theo dõi hiệu năng và phân quyền |
-| Xác nhận thanh toán | Trung bình | Cao | Provider, DB, event | Cao |
-| Hoàn tiền | Thấp | Rất cao | Provider, DB, kế toán | Cao |
-| Xuất báo cáo cũ | Thấp | Thấp–trung bình | DB, file storage | Theo yêu cầu thay đổi |
-| Health check | Rất cao | Thấp nếu chỉ đọc trạng thái | Runtime, dependency probe | Đảm bảo nhẹ và không tạo tải |
+| View order list | High | Medium | Database, cache | Monitor performance and authorization |
+| Confirm payment | Medium | High | Provider, DB, event | High |
+| Refund | Low | Very high | Provider, DB, accounting | High |
+| Export legacy reports | Low | Low–medium | DB, file storage | On demand when changing |
+| Health check | Very high | Low if read-only status | Runtime, dependency probe | Ensure lightweight and non-loading |
 
-Các mức trong bảng là ví dụ định tính. Một luồng có thể cần ưu tiên cao vì rủi ro dù tần suất thấp. Không dùng tần suất đơn độc để xếp hạng.
+The levels in the table are qualitative examples. A flow may require high priority due to risk even with low frequency. Never rank by frequency alone.
 
-### “Đường chạy quan trọng” có hai nghĩa cần làm rõ
+### "Critical Path" Has Two Meanings to Clarify
 
-Trong khảo sát hệ thống, cụm này có thể chỉ:
+In system investigation, this phrase can mean:
 
-1. **Đường nghiệp vụ quan trọng:** một hành trình có tác động lớn nếu sai, như thanh toán hoặc cấp quyền.
-2. **Đường thực thi quan trọng:** chuỗi lời gọi và phụ thuộc thực sự được kích hoạt khi một hành vi diễn ra.
+1. **Critical business path:** a journey with major consequences if wrong, such as payment or authorization.
+2. **Critical execution path:** the chain of calls and dependencies actually triggered when a behavior occurs.
 
-Hai góc nhìn cần kết hợp. Một hành trình thanh toán quan trọng nhưng chưa biết entry point thì chưa đủ để sửa. Một call path dài nhưng không nằm trên luồng có tác động lớn có thể chưa cần ưu tiên.
+Both perspectives must be combined. Knowing a payment journey is important without knowing its entry point is not enough to fix it. A long call path that does not lie on a high-impact flow may not need priority yet.
 
-## 8. Tìm các nhánh lỗi và đường chạy không thành công
+## 8. Find Failure Branches and Unsuccessful Paths
 
-Chỉ khảo sát happy path thường bỏ sót phần rủi ro nhất của hệ thống hiện hữu.
+Investigating only the happy path misses the riskiest parts of an existing system.
 
-Với mỗi phụ thuộc, hãy hỏi:
+For each dependency, ask:
 
-- Timeout xảy ra ở đâu?
-- Exception được truyền lên hay chuyển thành kết quả?
-- Có retry không, số lần và khoảng chờ ra sao?
-- Thao tác có idempotent không?
-- Nếu process dừng giữa hai bước, dữ liệu còn ở trạng thái nào?
-- Có transaction bao quanh những thao tác nào?
-- Có dead-letter queue hoặc cơ chế replay không?
-- Người vận hành biết lỗi qua metric, log hoặc alert nào?
+- Where do timeouts occur?
+- Are exceptions propagated or converted into results?
+- Are there retries, and what are the counts and backoff intervals?
+- Is the operation idempotent?
+- If the process stops between two steps, what state does the data remain in?
+- Which operations are wrapped in a transaction?
+- Is there a dead-letter queue or replay mechanism?
+- How do operators learn about failures via metrics, logs, or alerts?
 
-Ví dụ:
+Example:
 
 ```text
-Xác nhận thanh toán
+Confirm payment
       |
       v
-Gọi provider
+Call provider
       |
-      +----> Thành công ----> Ghi PaymentRecord
+      +----> Success ----> Write PaymentRecord
       |                          |
       |                          v
-      |                     Đánh dấu Order PAID
+      |                     Mark Order PAID
       |                          |
       |                          v
-      |                     Phát OrderPaid
+      |                     Publish OrderPaid
       |
-      +----> Timeout -----> Kết quả chưa rõ
+      +----> Timeout -----> Outcome unknown
                                  |
                                  v
-                         Đối soát hoặc retry an toàn
+                         Reconcile or safe retry
 ```
 
-Timeout không luôn có nghĩa provider chưa xử lý. Provider có thể đã thu tiền nhưng response bị mất trên mạng. Nếu ứng dụng retry một thao tác không idempotent, có thể tạo giao dịch trùng.
+A timeout does not always mean the provider has not processed the request. The provider may have charged the customer while the response was lost on the network. If the application retries a non-idempotent operation, it can create a duplicate charge.
 
-Đường lỗi vì thế cần được khảo sát cùng với trạng thái lưu và hợp đồng provider. Không được giả định “exception nghĩa là không có side effect”.
+Failure paths must therefore be investigated alongside persisted state and provider contracts. Never assume "an exception means no side effect happened."
 
-## 9. Đọc test như tài liệu về hành vi hiện tại
+## 9. Read Tests as Documentation of Current Behavior
 
-Test hiện có thường là nguồn thông tin hữu ích, đặc biệt khi tài liệu hệ thống đã lỗi thời. Hãy tìm:
+Existing tests are often a valuable source of information, especially when system documentation is outdated. Look for:
 
-- Unit test cho policy hoặc service.
-- Integration test cho repository, transaction và adapter.
-- Contract test giữa producer và consumer.
-- Test cho trạng thái và chuyển trạng thái.
-- Test lỗi, timeout, retry và duplicate event.
-- Fixture hoặc test data thể hiện dữ liệu cũ.
+- Unit tests for policies or services.
+- Integration tests for repositories, transactions, and adapters.
+- Contract tests between producers and consumers.
+- Tests for states and state transitions.
+- Tests for errors, timeouts, retries, and duplicate events.
+- Fixtures or test data representing legacy data.
 
-Test cho biết tác giả trước đây **đã chọn xác nhận điều gì**. Nó không nhất thiết bao phủ mọi hành vi hiện tại, và một test có thể đang ghi nhận một bug cũ.
+Tests show what previous authors **chose to assert**. They do not necessarily cover all current behavior, and a test might be recording an old bug.
 
-Khi đọc test, hãy tách ba câu hỏi:
+When reading a test, separate three questions:
 
-1. Test đang xác nhận quy tắc nào?
-2. Quy tắc đó đến từ yêu cầu hay chỉ từ cách code đang hoạt động?
-3. Có nhánh quan trọng nào chưa được test?
+1. What rule is the test asserting?
+2. Does that rule come from a requirement or merely from how the code currently behaves?
+3. What important branches are not yet tested?
 
-Một test có tên `shouldReturnSuccess` nhưng không assert trạng thái lưu, event phát ra hoặc tác dụng phụ có thể cung cấp ít thông tin hơn tên gọi gợi ý.
+A test named `shouldReturnSuccess` that does not assert persisted state, emitted events, or side effects may provide less information than its name suggests.
 
-### Chạy test có mục tiêu
+### Run Targeted Tests
 
-Khi khảo sát, ưu tiên test liên quan tới đường chạy thay đổi. Nếu chưa biết build command, cấu trúc test hoặc trạng thái môi trường, đừng tự suy ra rằng toàn bộ test đã chạy. Ghi chính xác lệnh và kết quả nếu có thực thi.
+During investigation, prioritize tests related to the execution path under change. If you do not yet know the build command, test layout, or environment state, do not infer that the full test suite ran. Record the exact command and result if you execute tests.
 
-Một test thất bại trước khi sửa không phải bằng chứng thay đổi mới gây lỗi. Cần xác định baseline, môi trường, fixture và tính ổn định của test.
+A test failing before your edit is not proof that a new change broke it. You must establish the baseline, environment, fixtures, and test stability.
 
-## 10. Characterization test: ghi nhận hành vi trước khi thay đổi
+## 10. Characterization Tests: Record Behavior Before Changing
 
-Với mã cũ thiếu đặc tả, **characterization test** ghi lại hành vi đang quan sát được ở những tình huống quan trọng. Nó giúp người sửa biết một refactor có làm thay đổi kết quả hay không.
+For legacy code lacking specifications, a **characterization test** records observed behavior in important scenarios. It helps the person making changes know whether a refactor alters outcomes.
 
-Ví dụ một policy hiện tại:
+Example existing policy:
 
 ```java
 final class LegacyShippingPolicy {
@@ -374,7 +374,7 @@ final class LegacyShippingPolicy {
 }
 ```
 
-Test ghi nhận hành vi hiện tại:
+Test recording current behavior:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -394,62 +394,62 @@ class LegacyShippingPolicyCharacterizationTest {
 }
 ```
 
-Test cho thấy implementation hiện tại **không miễn phí ở đúng 500.000 VND**. Đây là mô tả hành vi hiện tại, không khẳng định hành vi đó đúng với chính sách sản phẩm.
+The test shows that the current implementation **does not waive the fee at exactly 500,000 VND**. This describes current behavior; it does not assert that this behavior matches product policy.
 
-Nếu yêu cầu mới nói đúng ngưỡng cũng được miễn phí, hãy cập nhật test thành test chức năng cho hành vi mong muốn trong thay đổi riêng. Đừng giữ characterization test như luật bất biến khi đã xác nhận hành vi cũ là bug.
+If a new requirement states that the exact threshold should also be free, update the test into a functional test for the desired behavior in a separate change. Do not keep a characterization test as an immutable law once the old behavior is confirmed to be a bug.
 
-### Khi nào characterization test có thể ghi nhận điều không mong muốn?
+### When Can a Characterization Test Record Undesired Behavior?
 
-Có thể test phải ghi nhận một hành vi hiện hữu mà nhóm chưa biết là bug hay contract. Trong trường hợp đó, đặt tên test và ghi chú rõ nó đang “characterize” behavior, rồi xác nhận với chủ sở hữu nghiệp vụ trước khi biến nó thành hợp đồng dài hạn.
+A test may have to record an existing behavior when the team does not yet know whether it is a bug or a contract. In that case, name the test and comment clearly that it is characterizing current behavior, then confirm with the business owner before turning it into a long-term contract.
 
-Không nên chụp lại mọi bug trong mã cũ thành test vĩnh viễn. Mục tiêu là tạo điểm tựa cho thay đổi, không đóng băng mọi hành vi ngẫu nhiên.
+Do not snapshot every bug in legacy code into permanent tests. The goal is to build a safety net for change, not to freeze every accidental behavior.
 
-## 11. Dùng log, metric và trace để kiểm chứng luồng runtime
+## 11. Use Logs, Metrics, and Traces to Verify Runtime Flows
 
-Đọc source cho biết code có thể làm gì; log, metric và trace giúp biết **đường nào thực sự đã chạy** trong một môi trường cụ thể.
+Reading source code shows what code can do; logs, metrics, and traces reveal **which path actually ran** in a given environment.
 
-### Log
+### Logs
 
-Log hữu ích có thể cho biết:
+Useful logs can show:
 
-- Request hoặc event đã tới service nào.
-- Correlation ID/trace ID nào liên kết các bước.
-- Kết quả mapping trạng thái.
-- Lỗi phụ thuộc và retry.
-- Kết quả transaction hoặc số bản ghi bị ảnh hưởng, nếu được ghi an toàn.
+- Which service a request or event reached.
+- Which correlation ID/trace ID links the steps.
+- Status mapping results.
+- Dependency errors and retries.
+- Transaction outcomes or affected record counts, if logged safely.
 
-Không nên log toàn bộ payload, token, dữ liệu thanh toán hoặc thông tin cá nhân chỉ để “hiểu luồng”. Dùng định danh tương quan và trường dữ liệu tối thiểu theo chính sách bảo mật.
+Do not log full payloads, tokens, payment details, or personal data just to "understand the flow." Use correlation identifiers and minimal fields in accordance with security policies.
 
-### Metric
+### Metrics
 
-Metric có thể chỉ ra:
+Metrics can indicate:
 
-- Số request/event theo loại.
-- Tỷ lệ thành công/lỗi/timeout.
-- Thời gian xử lý và phân vị.
-- Số retry, duplicate event và queue lag.
-- Tỷ lệ trạng thái đơn bị treo hoặc cần đối soát.
-- Connection pool, worker và backlog.
+- Request/event counts by type.
+- Success/error/timeout rates.
+- Processing latency and percentiles.
+- Retry counts, duplicate events, and queue lag.
+- Rate of orders stuck in a state or needing reconciliation.
+- Connection pools, workers, and backlogs.
 
-Metric thường tổng hợp nên không đủ để giải thích một giao dịch cụ thể. Chúng giúp nhận diện mẫu và chọn nơi đào sâu.
+Metrics are usually aggregated, so they cannot explain a single specific transaction. They help spot patterns and choose where to dig deeper.
 
-### Trace
+### Traces
 
-Distributed trace có thể liên kết các span qua controller, service, database và HTTP client. Khi đọc trace, xác định:
+Distributed traces can link spans across controllers, services, databases, and HTTP clients. When reading a trace, identify:
 
-- Span nào là cha/con?
-- Thời gian chờ hay thời gian CPU?
-- Có lời gọi bất đồng bộ hoặc message mới không?
-- Có span bị thiếu do instrumentation không?
-- Trace sampling có bỏ sót một số request không?
+- Which spans are parent/child?
+- Is time spent waiting or on CPU?
+- Are there asynchronous calls or new messages?
+- Are any spans missing due to instrumentation?
+- Does trace sampling omit certain requests?
 
-Trace không phải bản đồ đầy đủ mọi đường chạy. Một trace chỉ thể hiện một lần thực thi cụ thể; cần so sánh nhiều mẫu, gồm cả thành công và thất bại.
+A trace is not a complete map of every execution path. One trace shows only one specific execution; you need to compare multiple samples, including both successes and failures.
 
-## 12. Kiểm tra transaction, thứ tự side effect và tính nhất quán
+## 12. Check Transactions, Side-Effect Ordering, and Consistency
 
-Một luồng có thể gọi ba thành phần nhưng thứ tự thực hiện quyết định dữ liệu cuối cùng.
+A flow may call three components, yet the execution order determines the final data.
 
-Ví dụ:
+Example:
 
 ```java
 store.save(order);
@@ -457,71 +457,71 @@ eventPublisher.publish(new OrderCreated(order.id()));
 emailSender.sendConfirmation(order);
 ```
 
-Cần hỏi:
+Ask:
 
-- `save` có commit trước khi publish không?
-- `publish` là đồng bộ hay chỉ ghi vào outbox?
-- Nếu email lỗi, đơn có bị rollback không?
-- Nếu event publish thành công nhưng transaction DB rollback, consumer sẽ thấy gì?
-- Nếu retry toàn bộ method, event hoặc email có bị gửi trùng không?
+- Does `save` commit before publishing?
+- Is `publish` synchronous, or does it only write to an outbox?
+- If the email fails, is the order rolled back?
+- If the event publishes successfully but the DB transaction rolls back, what will consumers see?
+- If the whole method is retried, can the event or email be sent twice?
 
-Chỉ nhìn thứ tự các dòng chưa đủ biết ranh giới transaction. Cần xem annotation/configuration, transaction manager, outbox implementation, broker acknowledgment và test tích hợp.
+Looking only at line order is not enough to know transaction boundaries. You must inspect annotations/configuration, transaction managers, outbox implementations, broker acknowledgments, and integration tests.
 
-### Một bảng ghi nhận thứ tự và kết quả lỗi
+### A Table Recording Order and Failure Outcomes
 
-| Bước | Tác dụng phụ | Nếu bước này lỗi |
+| Step | Side Effect | If This Step Fails |
 | --- | --- | --- |
-| Lưu đơn | Ghi DB | Không phát event nếu chưa có đơn hợp lệ |
-| Phát event | Gửi message hoặc ghi outbox | Cần xác định transaction và retry |
-| Gửi email | Gọi dịch vụ ngoài | Đơn có thể đã tồn tại; không được tạo đơn mới khi retry mù |
+| Save order | DB write | Do not emit event if no valid order exists |
+| Publish event | Send message or write outbox | Must determine transaction and retry behavior |
+| Send email | Call external service | Order may already exist; must not create a duplicate order on blind retry |
 
-Bảng này là khung câu hỏi, không phải khẳng định mọi hệ thống phải dùng thứ tự đó. Một hệ thống có outbox có thể ghi đơn và event trong cùng transaction, rồi worker gửi event sau commit.
+This table is a question framework, not an assertion that every system must use this order. A system with an outbox may write the order and event in the same transaction, and a worker then sends the event after commit.
 
-## 13. Dùng schema và migration để hiểu hợp đồng dữ liệu
+## 13. Use Schemas and Migrations to Understand Data Contracts
 
-Database thường chứa các quyết định lịch sử không còn thấy trong code mới:
+Databases often contain historical decisions no longer visible in new code:
 
-- Cột nullable nhưng code mới giả định không null.
-- Enum lưu bằng chuỗi cũ.
-- Bảng có nhiều bản ghi trùng do thiếu unique constraint.
-- Trigger hoặc stored procedure tạo thêm tác dụng phụ.
-- Index phản ánh cách truy vấn quan trọng.
-- Migration cũ cho biết cách schema đã tiến hóa.
+- Nullable columns where new code assumes non-null.
+- Enums stored as legacy strings.
+- Tables with duplicate records due to missing unique constraints.
+- Triggers or stored procedures creating additional side effects.
+- Indexes reflecting critical query patterns.
+- Old migrations showing how the schema evolved.
 
-Khi điều tra một đường chạy ghi dữ liệu, hãy xác định:
+When investigating a write path, identify:
 
-1. Bảng và cột được đọc/ghi.
-2. Khóa chính, unique constraint và foreign key.
-3. Nullable/default value.
-4. Transaction và isolation level có liên quan.
-5. Index phục vụ query chính.
-6. Migration thay đổi schema theo thời gian.
-7. Stored procedure/trigger nếu ứng dụng sử dụng.
+1. Tables and columns read/written.
+2. Primary keys, unique constraints, and foreign keys.
+3. Nullability/default values.
+4. Relevant transactions and isolation levels.
+5. Indexes serving key queries.
+6. Migrations changing the schema over time.
+7. Stored procedures/triggers if the application uses them.
 
-Không nên chỉ dựa vào entity Java để kết luận schema thật. ORM mapping, migration và database đang chạy có thể khác nhau nếu môi trường bị lệch phiên bản.
+Do not rely solely on Java entities to infer the real schema. ORM mappings, migrations, and the running database can differ if an environment has drifted in version.
 
-### Dữ liệu cũ có thể làm lộ nhánh không còn được tạo mới
+### Legacy Data Can Reveal Branches No Longer Newly Created
 
-Code mới có thể chỉ tạo ba trạng thái, nhưng database cũ còn chứa `LEGACY_PENDING`. Code hiện tại có thể có fallback hoặc bỏ qua giá trị này. Khi sửa mapping, cần xem dữ liệu đang tồn tại và consumer đọc nó, không chỉ test object mới tạo.
+New code may only create three statuses, while the existing database still holds `LEGACY_PENDING`. Current code might have a fallback or ignore this value. When modifying mappings, inspect existing data and consumers that read it, not just newly created test objects.
 
-Nếu cần dữ liệu production để xác minh, chỉ dùng quyền truy cập được phép và phương pháp bảo vệ dữ liệu. Không sao chép dữ liệu nhạy cảm vào log hoặc fixture.
+If production data is needed for verification, use only authorized access and data-protection practices. Never copy sensitive data into logs or fixtures.
 
-## 14. Khảo sát phụ thuộc ngoài: timeout, retry, quota và contract
+## 14. Investigate External Dependencies: Timeouts, Retries, Quotas, and Contracts
 
-Một adapter HTTP có thể chỉ có một method `capturePayment`, nhưng hành vi phụ thuộc nhiều điều:
+An HTTP adapter may expose only a single `capturePayment` method, yet its behavior depends on many factors:
 
-- URL và phiên bản API.
+- URL and API version.
 - Authentication/signature.
-- Timeout kết nối và timeout toàn request.
-- Retry policy và backoff.
+- Connection timeout and overall request timeout.
+- Retry policy and backoff.
 - Idempotency key.
-- Mapping HTTP status và payload lỗi.
-- Rate limit/quota.
-- Thay đổi contract từ provider.
+- HTTP status and error payload mapping.
+- Rate limits/quotas.
+- Provider contract changes.
 
-Hãy tìm nơi cấu hình các yếu tố đó, không chỉ đọc method gọi HTTP. Nếu dùng SDK, xem phiên bản và cấu hình client. Nếu retry được cấu hình ở cả SDK, service và gateway, tổng số lần gọi có thể lớn hơn dự kiến.
+Locate where those factors are configured, not just the method making the HTTP call. If using an SDK, check the version and client configuration. If retries are configured at the SDK, service, and gateway levels, total call attempts may exceed expectations.
 
-### Hợp đồng ngoài có thể rộng hơn interface Java
+### External Contracts Can Be Broader Than a Java Interface
 
 ```java
 interface PaymentGateway {
@@ -533,21 +533,21 @@ interface PaymentGateway {
 }
 ```
 
-Chữ ký Java chưa nói rõ:
+The Java signature does not specify:
 
-- Cùng key được gọi lại có trả cùng kết quả không?
-- Timeout có thể xảy ra sau khi provider đã thu tiền không?
-- `PaymentResult` có thể là pending không?
-- Lỗi nào có thể retry?
-- Có yêu cầu đối soát không?
+- Does calling again with the same key return the same result?
+- Can a timeout happen after the provider has already captured funds?
+- Can `PaymentResult` be pending?
+- Which errors are retryable?
+- Is reconciliation required?
 
-Những điều này phải được tìm trong tài liệu contract, adapter, test hoặc quan sát tích hợp. Đừng suy ra semantics chỉ từ tên method.
+These details must be found in contract documentation, adapters, tests, or integration observations. Never infer semantics solely from method names.
 
-## 15. Vẽ bản đồ khảo sát đủ dùng
+## 15. Draw a Sufficient Investigation Map
 
-Một bản đồ tốt không cần mô tả mọi class. Nó cần làm rõ các điểm quan trọng và phần chưa biết.
+A good map does not need to describe every class. It needs to clarify key points and what remains unknown.
 
-Ví dụ:
+Example:
 
 ```text
                     [Payment Provider]
@@ -578,227 +578,227 @@ Ví dụ:
                  [Fulfillment Consumer]
 ```
 
-Bên cạnh sơ đồ, ghi chú:
+Alongside the diagram, note:
 
-- Đường nét liền: đã xác nhận bằng code hoặc trace.
-- Đường nét đứt: giả thuyết hoặc phụ thuộc chưa xác nhận.
-- Nút có nhãn riêng: nơi ghi trạng thái, quyết định quyền hoặc gọi hệ thống ngoài.
-- Mỗi cạnh nên có tên dữ liệu hoặc event khi điều đó giúp hiểu.
+- Solid lines: confirmed by code or trace.
+- Dashed lines: hypotheses or unconfirmed dependencies.
+- Specially labeled nodes: places that write state, decide permissions, or call external systems.
+- Each edge should name the data or event when it helps understanding.
 
-Không cần tô màu nếu sơ đồ chỉ có vài thành phần. Điều quan trọng là **không trình bày giả thuyết như kiến trúc đã xác nhận**.
+Colors are unnecessary if the diagram has only a few components. What matters is **not presenting hypotheses as confirmed architecture**.
 
-### Một bản đồ có thể có nhiều mức
+### A Map Can Have Multiple Levels
 
-- **Mức hệ thống:** service, database, broker, provider.
-- **Mức ứng dụng:** controller/listener, application service, domain policy, adapter.
-- **Mức dữ liệu:** input, mapping, trạng thái, event, output.
-- **Mức vận hành:** retry, timeout, scheduler, queue, alert.
+- **System level:** services, databases, brokers, providers.
+- **Application level:** controllers/listeners, application services, domain policies, adapters.
+- **Data level:** inputs, mappings, states, events, outputs.
+- **Operational level:** retries, timeouts, schedulers, queues, alerts.
 
-Chỉ đi sâu mức cần thiết cho câu hỏi đang giải quyết.
+Only go as deep as needed for the question being solved.
 
-## 16. Ghi lại phát hiện theo mức độ chắc chắn
+## 16. Record Findings by Confidence Level
 
-Một ghi chú khảo sát có thể chia thành:
+An investigation note can be structured as:
 
-| Nhận định | Trạng thái | Bằng chứng cần giữ |
+| Finding | Status | Evidence to Keep |
 | --- | --- | --- |
-| Webhook đi vào `PaymentWebhookController` | Đã xác nhận | Route/handler và test tương ứng |
-| Handler gọi `ConfirmPaymentService` | Đã xác nhận | Call site |
-| Production đang dùng `HttpPaymentGateway` | Cần xác minh | Wiring/profile triển khai |
-| Retry xảy ra sau timeout | Giả thuyết | Client config, log/trace hoặc integration test |
-| Event được publish sau commit | Chưa rõ | Transaction/outbox implementation |
-| Read model cập nhật bất đồng bộ | Cần xác minh | Consumer và metric lag |
+| Webhook enters `PaymentWebhookController` | Confirmed | Route/handler and corresponding test |
+| Handler calls `ConfirmPaymentService` | Confirmed | Call site |
+| Production uses `HttpPaymentGateway` | Needs verification | Deployment wiring/profile |
+| Retry happens after timeout | Hypothesis | Client config, logs/traces, or integration test |
+| Event is published after commit | Unknown | Transaction/outbox implementation |
+| Read model updates asynchronously | Needs verification | Consumer and lag metrics |
 
-Dùng nhãn như **đã xác nhận**, **giả thuyết**, **chưa rõ** giúp người khác biết đâu là dữ kiện và đâu là suy luận.
+Using labels like **confirmed**, **hypothesis**, and **unknown** helps others separate facts from inferences.
 
-Không nên ghi một sơ đồ đẹp rồi bỏ mất nguồn. Gắn đường dẫn file, tên test, tên metric hoặc ID trace đã được phép chia sẻ để người sau có thể xác minh lại.
+Do not draw a neat diagram and lose the sources. Attach file paths, test names, metric names, or shareable trace IDs so later readers can re-verify.
 
-### Ghi lại cả điều chưa tìm thấy
+### Also Record What Has Not Been Found
 
-Ví dụ:
+Examples:
 
-- Chưa tìm được test cho webhook duplicate.
-- Chưa xác nhận timeout có hủy tác vụ đang chạy hay không.
-- Chưa biết provider có idempotency guarantee trong phiên bản API hiện tại.
-- Chưa xác định trạng thái nào là nguồn sự thật cho báo cáo.
+- No test found for duplicate webhooks.
+- Not yet confirmed whether timeout cancels in-flight work.
+- Unknown whether the provider guarantees idempotency in the current API version.
+- Not yet identified which status is the source of truth for reporting.
 
-Đây là kết quả hữu ích. Nó giúp kế hoạch tiếp theo tập trung vào **khoảng trống kiến thức có ảnh hưởng đến quyết định**, thay vì tiếp tục tìm kiếm không định hướng.
+This is a useful outcome. It focuses the next plan on **knowledge gaps that affect decisions**, instead of continuing undirected searching.
 
-## 17. Tránh các bẫy khi đọc mã hiện hữu
+## 17. Avoid Common Pitfalls When Reading Existing Code
 
-**Đọc từ file đầu tiên đến file cuối cùng.** Cách này không ưu tiên đường chạy liên quan; bắt đầu từ hành vi cần hiểu và lần theo bằng chứng.
+**Reading from the first file to the last.** This fails to prioritize relevant paths; start from the behavior to understand and follow evidence.
 
-**Tin tên lớp và tên method.** Tên có thể lỗi thời hoặc quá chung; xác nhận bằng call site, test và runtime.
+**Trusting class and method names.** Names can be outdated or overly generic; confirm via call sites, tests, and runtime.
 
-**Chỉ đọc happy path.** Timeout, duplicate message, rollback và retry thường là nơi rủi ro thực sự xuất hiện.
+**Reading only the happy path.** Timeouts, duplicate messages, rollbacks, and retries are usually where real risk appears.
 
-**Chỉ xem controller.** Logic có thể nằm trong listener, scheduler, consumer hoặc stored procedure.
+**Looking only at controllers.** Logic may live in listeners, schedulers, consumers, or stored procedures.
 
-**Chỉ xem interface.** Wiring runtime, profile và cấu hình có thể chọn implementation khác.
+**Looking only at interfaces.** Runtime wiring, profiles, and configuration can select a different implementation.
 
-**Chỉ dựa vào test hiện có.** Test có thể thiếu nhánh hoặc đóng băng bug; phân biệt hành vi hiện tại với hành vi mong muốn.
+**Relying solely on existing tests.** Tests may miss branches or freeze bugs; distinguish current behavior from desired behavior.
 
-**Chỉ dựa vào log.** Log có thể thiếu, sampling hoặc ghi sai mức; kết hợp code, trace, metric và test.
+**Relying solely on logs.** Logs may be missing, sampled, or logged at the wrong level; combine code, traces, metrics, and tests.
 
-**Coi mọi dependency là cùng mức rủi ro.** Một helper thuần túy khác với payment provider hoặc database dùng chung.
+**Treating all dependencies as equal risk.** A pure helper differs from a payment provider or a shared database.
 
-**Tạo sơ đồ quá chi tiết.** Bản đồ hàng trăm node nhanh chóng lỗi thời; giữ phần liên quan đến câu hỏi và các ranh giới quan trọng.
+**Creating overly detailed diagrams.** A map with hundreds of nodes quickly goes stale; keep only what relates to the question and key boundaries.
 
-**Bỏ qua dữ liệu cũ.** Schema, enum và record lịch sử có thể làm lộ các nhánh không xuất hiện trong dữ liệu test mới.
+**Ignoring legacy data.** Schemas, enums, and historical records can reveal branches absent from fresh test data.
 
-**Sửa ngay khi vừa tìm thấy một code smell.** Ghi nhận và xác định mối liên hệ với vấn đề trước; đừng mở rộng phạm vi ngoài yêu cầu.
+**Fixing a code smell the moment you spot it.** Record it and determine its relation to the problem first; do not expand scope beyond the request.
 
-**Coi một lần trace là toàn bộ hành vi.** Trace thể hiện một lần thực thi; cần xét biến thể thành công, lỗi và tải khác nhau.
+**Treating one trace as the entire behavior.** A trace shows one execution; examine success, error, and varying load variants.
 
-## 18. Quy trình khảo sát thực tế theo từng bước
+## 18. A Practical Step-by-Step Investigation Process
 
-Một quy trình vừa đủ có thể gồm:
+A sufficient workflow may include:
 
-### Bước 1 — Chốt câu hỏi và tác động
+### Step 1 — Lock Down the Question and Impact
 
-Viết hành vi đang sai, người dùng/thành phần bị ảnh hưởng và kết quả mong muốn. Xác định phần nào chưa thuộc phạm vi.
+Write down the broken behavior, affected users/components, and desired outcome. Define what is out of scope.
 
-### Bước 2 — Tìm entry point
+### Step 2 — Find Entry Points
 
-Tìm route, listener, scheduler, event hoặc command có liên quan. Liệt kê nhiều entry point nếu cùng tác động đến trạng thái.
+Find relevant routes, listeners, schedulers, events, or commands. List multiple entry points if they affect the same state.
 
-### Bước 3 — Lần theo luồng dữ liệu
+### Step 3 — Trace the Data Flow
 
-Theo input qua validation, mapping, policy, repository và output. Ghi nguồn sự thật, trạng thái suy ra và dữ liệu sao chép.
+Follow input through validation, mapping, policy, repository, and output. Note the source of truth, derived states, and copied data.
 
-### Bước 4 — Lập bản đồ phụ thuộc
+### Step 4 — Map Dependencies
 
-Ghi code dependency, runtime wiring, config, database, broker và provider. Xác nhận implementation đang dùng nếu điều đó ảnh hưởng kết luận.
+Record code dependencies, runtime wiring, configuration, databases, brokers, and providers. Confirm the active implementation if it affects conclusions.
 
-### Bước 5 — Xác định đường quan trọng và nhánh lỗi
+### Step 5 — Identify Critical Paths and Failure Branches
 
-Theo dõi happy path cùng timeout, retry, duplicate, exception, rollback và tác vụ bất đồng bộ. Xếp ưu tiên theo tác động và rủi ro.
+Follow the happy path alongside timeouts, retries, duplicates, exceptions, rollbacks, and asynchronous tasks. Prioritize by impact and risk.
 
-### Bước 6 — Đọc test và quan sát runtime
+### Step 6 — Read Tests and Runtime Observations
 
-Tìm test đặc tả, integration test, log, metric và trace. Ghi rõ bằng chứng nào xác nhận điều gì và giới hạn của nó.
+Find specification tests, integration tests, logs, metrics, and traces. State clearly which evidence confirms what and its limitations.
 
-### Bước 7 — Ghi giả thuyết và khoảng trống
+### Step 7 — Record Hypotheses and Gaps
 
-Tách dữ kiện đã xác nhận khỏi điều chưa rõ. Chọn những câu hỏi nếu được trả lời sẽ thay đổi quyết định sửa code.
+Separate confirmed facts from unknowns. Pick questions whose answers would change the code-fix decision.
 
-### Bước 8 — Đề xuất thay đổi nhỏ có thể xác minh
+### Step 8 — Propose a Small, Verifiable Change
 
-Nêu file/ranh giới dự kiến, test cần thêm, side effect cần giữ và rủi ro còn lại. Chỉ mở rộng phạm vi khi bằng chứng mới cho thấy cần thiết.
+State expected files/boundaries, tests to add, side effects to preserve, and remaining risks. Only expand scope when new evidence shows it is necessary.
 
-### Bước 9 — Cập nhật bản đồ sau khi hiểu thêm
+### Step 9 — Update the Map as Understanding Grows
 
-Nếu phát hiện luồng khác, ghi lý do cập nhật. Bản đồ là công cụ làm việc, không phải tài liệu bất biến cần hoàn hảo trước khi bắt đầu.
+If you uncover a different flow, note why you updated the map. The map is a working tool, not an immutable document that must be perfected before starting.
 
-## 19. Mẫu ghi chú khảo sát cho một ticket
+## 19. Investigation Note Template for a Ticket
 
 ```markdown
-# Khảo sát: [mô tả vấn đề]
+# Investigation: [problem description]
 
-## Hành vi quan sát được
-- Triệu chứng:
-- Điều kiện xuất hiện:
-- Kết quả mong đợi:
+## Observed Behavior
+- Symptom:
+- Trigger conditions:
+- Expected outcome:
 
-## Phạm vi
+## Scope
 - Entry point:
-- Thành phần liên quan:
-- Ngoài phạm vi hiện tại:
+- Related components:
+- Out of current scope:
 
-## Luồng chính đã xác nhận
+## Confirmed Main Flow
 1. ...
 2. ...
 3. ...
 
-## Dữ liệu và trạng thái
-- Nguồn đầu vào:
-- Nơi lưu nguồn sự thật:
-- Bản sao/cache/read model:
-- Quy tắc chuyển trạng thái:
+## Data and State
+- Input source:
+- Source-of-truth storage:
+- Copies/caches/read models:
+- State transition rules:
 
-## Phụ thuộc
-- Mã nguồn:
+## Dependencies
+- Source code:
 - Runtime wiring:
-- Cấu hình:
+- Configuration:
 - Database/broker/provider:
 
-## Đường lỗi cần hiểu
-- Timeout:
-- Retry/duplicate:
-- Transaction/rollback:
-- Tác vụ bất đồng bộ:
+## Failure Paths to Understand
+- Timeouts:
+- Retries/duplicates:
+- Transactions/rollbacks:
+- Asynchronous tasks:
 
-## Bằng chứng
+## Evidence
 - Source:
 - Tests:
 - Logs/metrics/traces:
 - Schema/migrations:
 
-## Giả thuyết và điều chưa rõ
-- Đã xác nhận:
-- Giả thuyết:
-- Chưa rõ:
-- Người/nhóm cần xác nhận:
+## Hypotheses and Unknowns
+- Confirmed:
+- Hypotheses:
+- Unknowns:
+- People/teams to confirm with:
 
-## Đề xuất bước tiếp
-- Thay đổi nhỏ:
-- Test cần có:
-- Rủi ro và cách xác minh:
+## Proposed Next Steps
+- Small change:
+- Required tests:
+- Risks and verification plan:
 ```
 
-Không cần điền mọi mục cho mọi ticket. Mẫu giúp tránh bỏ sót các câu hỏi quan trọng khi đường chạy liên quan nhiều hệ thống.
+You do not need to fill in every section for every ticket. The template helps avoid missing key questions when an execution path spans multiple systems.
 
-## 20. Bài tập tình huống
+## 20. Case Study Exercises
 
-### Tình huống A — Trạng thái đơn không đồng nhất
+### Case A — Inconsistent Order Status
 
-API chi tiết đơn hiển thị `PENDING`, trong khi cổng thanh toán báo giao dịch đã capture. Hệ thống có webhook, job đối soát và consumer cập nhật read model.
+The order-details API shows `PENDING`, while the payment gateway reports the transaction as captured. The system has a webhook, a reconciliation job, and a consumer that updates a read model.
 
-Hãy tìm các entry point, nguồn sự thật của trạng thái thanh toán, đường cập nhật order và read model. Bằng chứng nào giúp phân biệt lỗi ở database nguồn với độ trễ đồng bộ?
+Find the entry points, the source of truth for payment status, and the update paths for the order and read model. What evidence distinguishes a bug in the source database from synchronization lag?
 
-### Tình huống B — Timeout nhưng khách đã bị trừ tiền
+### Case B — Timeout While the Customer Was Charged
 
-Request capture timeout. Client retry và một số khách bị thu tiền hai lần.
+A capture request times out. The client retries, and some customers are charged twice.
 
-Hãy lần theo idempotency key từ controller đến provider, xác định retry ở những tầng nào, trạng thái nào được lưu và cần kiểm tra contract gì. Nêu các câu hỏi cần trả lời trước khi sửa.
+Trace the idempotency key from the controller to the provider, identify at which layers retries happen, what state is persisted, and what contract needs verification. List the questions that must be answered before fixing.
 
-### Tình huống C — Một event có nhiều consumer
+### Case C — One Event with Multiple Consumers
 
-Event `OrderPaid` được publish bởi checkout và được consume bởi fulfillment, email và analytics. Một consumer xử lý trùng event.
+The `OrderPaid` event is published by checkout and consumed by fulfillment, email, and analytics. One consumer processes duplicate events.
 
-Hãy vẽ producer/consumer map, tìm acknowledgment và retry policy, xác định consumer nào có side effect và test nào cần có cho duplicate event.
+Draw the producer/consumer map, locate the acknowledgment and retry policies, identify which consumers have side effects, and specify what tests are needed for duplicate events.
 
-### Tình huống D — Test unit qua nhưng production sai
+### Case D — Unit Tests Pass While Production Fails
 
-Unit test cho `PaymentStatusMapper` đều qua, nhưng production dùng implementation khác theo profile. Hãy lần từ interface đến wiring runtime, profile/configuration và adapter thực tế. Bạn cần bằng chứng nào để xác nhận implementation được deploy?
+Unit tests for `PaymentStatusMapper` all pass, yet production uses a different implementation based on profile. Trace from the interface to runtime wiring, profile/configuration, and the actual adapter. What evidence do you need to confirm which implementation is deployed?
 
-### Tình huống E — Dữ liệu cũ có trạng thái không còn dùng
+### Case E — Legacy Data Contains Deprecated Statuses
 
-Code mới chỉ biết `PENDING`, `PAID`, `CANCELLED`, nhưng database còn nhiều bản ghi `LEGACY_PENDING`. Hãy khảo sát migration, mapper, query filter, báo cáo và consumer. Cần kiểm tra dữ liệu nào trước khi xóa nhánh cũ?
+New code knows only `PENDING`, `PAID`, and `CANCELLED`, while the database still has many `LEGACY_PENDING` records. Investigate migrations, mappers, query filters, reports, and consumers. What data must be checked before removing the legacy branch?
 
-### Tình huống F — Job định kỳ và API cùng cập nhật
+### Case F — Scheduled Job and API Update Concurrently
 
-API hủy đơn và scheduler tự động hủy đơn quá hạn có thể chạy cùng lúc. Hãy xác định entry point, trạng thái đọc/ghi, transaction và cơ chế chống cập nhật cạnh tranh. Những integration test nào mô tả đúng hành vi mong muốn?
+An order-cancellation API and a scheduler that auto-cancels expired orders can run at the same time. Identify entry points, read/write states, transactions, and concurrency controls. Which integration tests accurately describe the desired behavior?
 
-### Tình huống G — Một ticket nhỏ mở rộng thành khảo sát lớn
+### Case G — A Small Ticket Expands into a Large Investigation
 
-Bạn bắt đầu sửa một điều kiện ở `OrderService`, nhưng phát hiện stored procedure, trigger và message consumer cũng cập nhật trạng thái. Hãy quyết định phạm vi khảo sát tiếp theo dựa trên câu hỏi nào; ghi rõ điều gì cần xác nhận trước khi thay đổi và phần nào có thể để ngoài phạm vi.
+You start fixing a condition in `OrderService`, only to discover that a stored procedure, a trigger, and a message consumer also update the status. Decide which questions govern the next scope of investigation; clearly state what must be confirmed before making changes and what can remain out of scope.
 
-Với mỗi tình huống, trả lời theo chuỗi: **hành vi cần hiểu → entry point → luồng dữ liệu → phụ thuộc → đường thành công/lỗi → bằng chứng → giả thuyết còn lại → bước tiếp theo**.
+For each case, answer following the sequence: **behavior to understand → entry points → data flow → dependencies → success/failure paths → evidence → remaining hypotheses → next steps**.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Khảo sát mã hiện hữu không phải là đọc hết repository. Đó là quá trình tạo một mô hình đủ chính xác về **hành vi, dữ liệu, phụ thuộc và các đường chạy quan trọng** để đưa ra thay đổi an toàn.
+Investigating existing code is not reading the whole repository. It is the process of building a sufficiently accurate model of **behavior, data, dependencies, and critical execution paths** to make safe changes.
 
-- Bắt đầu từ một câu hỏi và hành vi quan sát được; giới hạn phạm vi theo tác động.
-- Tìm tất cả entry point liên quan, không chỉ controller hoặc method có tên gần ticket.
-- Lần theo dữ liệu từ đầu vào đến nơi lưu và các consumer đọc lại.
-- Phân biệt dependency trực tiếp, runtime wiring, cấu hình và contract dữ liệu.
-- Xem cả đường thành công lẫn timeout, retry, duplicate, rollback và bất đồng bộ.
-- Dùng test, log, metric, trace, schema và migration như các nguồn bằng chứng bổ sung.
-- Characterization test ghi nhận hành vi hiện tại; cần phân biệt nó với hành vi nghiệp vụ mong muốn.
-- Ghi rõ điều đã xác nhận, giả thuyết và câu hỏi chưa trả lời; không biến suy luận thành sự thật.
-- Ưu tiên khảo sát theo tác động nghiệp vụ, rủi ro và khả năng thay đổi.
-- Chọn bước sửa nhỏ có thể kiểm chứng, giữ bất biến và ranh giới side effect.
+- Start from a specific question and observed behavior; bound scope by impact.
+- Find all related entry points, not just the controller or method whose name resembles the ticket.
+- Follow data from input to storage and to consumers reading it back.
+- Distinguish direct dependencies, runtime wiring, configuration, and data contracts.
+- Inspect both success paths and timeouts, retries, duplicates, rollbacks, and async paths.
+- Use tests, logs, metrics, traces, schemas, and migrations as complementary sources of evidence.
+- Characterization tests record current behavior; distinguish them from desired business behavior.
+- Clearly document what is confirmed, what is hypothesized, and what remains unanswered; never turn inferences into facts.
+- Prioritize investigation by business impact, risk, and likelihood of change.
+- Choose small, verifiable fix steps that preserve invariants and side-effect boundaries.
 
-Khi hiểu được **đường chạy nào thực sự quyết định kết quả, dữ liệu đến từ đâu, phụ thuộc nào có thể thất bại và bằng chứng nào xác nhận hành vi**, bạn có thể thay đổi mã hiện hữu với ít phỏng đoán hơn và bảo vệ tốt hơn những phần đang hoạt động.
+When you understand **which execution path truly determines the outcome, where data comes from, which dependencies can fail, and which evidence confirms behavior**, you can change existing code with less guesswork and better protect the parts that already work.

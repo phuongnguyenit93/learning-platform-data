@@ -1,21 +1,21 @@
-# GEOSEARCH và GEOSEARCHSTORE trong Redis
+# GEOSEARCH and GEOSEARCHSTORE in Redis
 
-Một ứng dụng đặt xe, giao hàng, tìm cửa hàng hoặc tra cứu thiết bị tại hiện trường thường phải trả lời hai câu hỏi: **“Những địa điểm nào nằm gần vị trí này?”** và **“Có thể lưu lại tập địa điểm đã lọc để tiếp tục xử lý không?”**. Trong Redis, hai lệnh **GEOSEARCH** và **GEOSEARCHSTORE** đáp ứng lần lượt nhu cầu truy vấn địa lý và lưu kết quả truy vấn.
+A ride-hailing, delivery, store-finder, or field-device lookup application often has to answer two questions: **"Which locations are near this position?"** and **"Can the filtered set of locations be saved for further processing?"**. In Redis, the two commands **GEOSEARCH** and **GEOSEARCHSTORE** address geographic querying and storing query results, respectively.
 
-Hai lệnh không phải một hệ quản trị bản đồ đầy đủ. Redis lưu tọa độ theo dạng mã địa lý (geohash) trong **Sorted Set**, thực hiện tìm ứng viên dựa trên ô địa lý rồi lọc theo khoảng cách hoặc khung chữ nhật. Hiểu cách tìm tâm, hình dạng vùng tìm kiếm, độ chính xác của score, cách chọn phần tử bằng **COUNT ANY** và ý nghĩa của **STOREDIST** là điều kiện để xây dựng tính năng chính xác, dễ vận hành.
+Neither command is a full map management system. Redis stores coordinates as geographic codes (geohashes) in a **Sorted Set**, finds candidates based on geographic cells, and then filters by distance or rectangular bounding box. Understanding how the center is chosen, search region shapes, score precision, element selection with **COUNT ANY**, and the semantics of **STOREDIST** is essential for building accurate, maintainable features.
 
-Bài thuộc chương **Dữ liệu địa lý** của module Redis, sử dụng các ví dụ Redis CLI, thiết kế khóa và Java/Spring Data Redis; đồng thời liên hệ với TTL, Sorted Set, Redis Cluster, an toàn dữ liệu vị trí và xử lý tải cao.
+This lesson belongs to the **Geospatial Data** chapter of the Redis module, using Redis CLI examples, key design, and Java/Spring Data Redis, while connecting with TTL, Sorted Sets, Redis Cluster, location data security, and high-load handling.
 
-## 1. Bài toán và mô hình dữ liệu
+## 1. Problem Statement and Data Model
 
-Giả sử một dịch vụ giao hàng muốn lưu các điểm nhận hàng. Với mỗi điểm có:
+Suppose a delivery service wants to store pickup points. Each point has:
 
-- **ID** ổn định, ví dụ **site:A**, **site:B** hoặc **site:C**.
-- **Longitude** (kinh độ), ví dụ 106.7000.
-- **Latitude** (vĩ độ), ví dụ 10.7800.
-- Metadata không gian như tên, địa chỉ, trạng thái hoạt động và loại cửa hàng.
+- A stable **ID**, such as **site:A**, **site:B**, or **site:C**.
+- **Longitude**, such as 106.7000.
+- **Latitude**, such as 10.7800.
+- Non-spatial metadata such as name, address, operating status, and store type.
 
-Redis Geo lưu thành viên cùng tọa độ trong một key:
+Redis Geo stores members and their coordinates in a key:
 
 ~~~text
 Key: geo:{city-demo}:sites
@@ -27,32 +27,32 @@ site:C    106.7300     10.8000
 site:D    106.8000     10.9000
 ~~~
 
-Các tọa độ trên **chỉ để thực hành**, không đại diện cho những doanh nghiệp hoặc địa điểm thực tế. Với tâm gần site:A, site:B ở khoảng vài trăm mét, site:C xa hơn vài kilomet, còn site:D cách nhiều kilomet.
+The coordinates above are **for practice only** and do not represent real businesses or places. With a center near site:A, site:B is a few hundred meters away, site:C is several kilometers away, and site:D is many kilometers away.
 
-Có thể mô tả luồng truy vấn:
+The query flow can be illustrated as:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng gửi vị trí / điểm tâm"] --> B["GEOSEARCH"]
-    B --> C["Redis chọn ứng viên theo geohash"]
-    C --> D["Lọc theo bán kính hoặc hộp"]
-    D --> E["Sắp xếp / giới hạn kết quả"]
-    E --> F["Trả danh sách member"]
-    E --> G["GEOSEARCHSTORE: lưu Sorted Set đích"]
-    F --> H["Tra metadata trong Hash / database"]
+    A["Application sends center position / point"] --> B["GEOSEARCH"]
+    B --> C["Redis selects candidates via geohash"]
+    C --> D["Filter by radius or box"]
+    D --> E["Sort / limit results"]
+    E --> F["Return list of members"]
+    E --> G["GEOSEARCHSTORE: save destination Sorted Set"]
+    F --> H["Look up metadata in Hash / database"]
 ~~~
 
-Redis Geo **không tự lưu tên cửa hàng, giờ mở cửa hoặc địa chỉ đầy đủ** vào mỗi member. Nên dùng Geo làm **chỉ mục vị trí**, còn metadata nằm ở Hash, String, database hoặc một hệ thống tìm kiếm thích hợp.
+Redis Geo **does not automatically store store names, opening hours, or full addresses** inside each member. You should use Geo as a **location index**, while metadata lives in a Hash, String, database, or suitable search system.
 
-## 2. Chuẩn bị dữ liệu bằng GEOADD
+## 2. Preparing Data with GEOADD
 
-Trước khi gọi GEOSEARCH, cần tạo vị trí:
+Before calling GEOSEARCH, you need to create locations:
 
 ~~~redis
 GEOADD key longitude latitude member [longitude latitude member ...]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli DEL 'geo:{city-demo}:sites'
@@ -62,12 +62,12 @@ redis-cli GEOADD 'geo:{city-demo}:sites' \
   106.7050 10.7820 site:B \
   106.7300 10.8000 site:C \
   106.8000 10.9000 site:D
-# (integer) 4 nếu ban đầu chưa có member nào
+# (integer) 4 if no members existed initially
 ~~~
 
-**Thứ tự đối số là kinh độ rồi vĩ độ**: longitude trước, latitude sau. Nhiều API địa lý ở các hệ thống khác lại biểu diễn tọa độ theo (latitude, longitude), nên cần thống nhất và kiểm tra ngay tại biên hệ thống.
+**Argument order is longitude then latitude**: longitude first, latitude second. Many geographic APIs in other systems represent coordinates as (latitude, longitude), so you must standardize and validate at the system boundary.
 
-Một số lệnh hỗ trợ kiểm tra:
+Some helpful inspection commands:
 
 ~~~bash
 redis-cli GEOPOS 'geo:{city-demo}:sites' site:A site:B
@@ -76,30 +76,30 @@ redis-cli GEOHASH 'geo:{city-demo}:sites' site:A
 redis-cli TYPE 'geo:{city-demo}:sites'
 ~~~
 
-Kết quả **TYPE** là **zset** vì Redis hiện thực cấu trúc địa lý bằng Sorted Set. GEOADD lưu một mã geohash số nguyên trong score, không lưu khoảng cách tới một tâm cố định. Vì vậy:
+**TYPE** returns **zset** because Redis implements geospatial structures using a Sorted Set. GEOADD stores an integer geohash code in the score, not the distance to a fixed center. Therefore:
 
-- **ZSCORE** trên key Geo trả mã điểm geohash đã mã hóa, **không phải số kilomet**.
-- **GEOHASH** trả chuỗi geohash theo biểu diễn riêng, khác với số từ **ZSCORE**.
-- **GEOPOS** trả tọa độ đã được Redis mã hóa và giải mã, có thể hơi lệch tọa độ đầu vào vì lượng tử hóa.
+- **ZSCORE** on a Geo key returns the encoded geohash point code, **not kilometers**.
+- **GEOHASH** returns a geohash string in its own representation, different from the number from **ZSCORE**.
+- **GEOPOS** returns coordinates encoded and decoded by Redis, which may differ slightly from input coordinates due to quantization.
 
-### 2.1. Một member chỉ có một vị trí hiện hành
+### 2.1. One Member Has Only One Current Location
 
 ~~~bash
 redis-cli GEOADD 'geo:{city-demo}:sites' 106.7060 10.7830 site:B
 redis-cli GEOPOS 'geo:{city-demo}:sites' site:B
 ~~~
 
-GEOADD cùng member **cập nhật tọa độ của member đó**, không tạo hai site:B trong một key. Nếu cần lịch sử di chuyển của một tài xế hoặc thiết bị, chỉ một key Geo theo vị trí hiện tại là không đủ: cần kho lưu lịch sử hoặc cơ chế event phù hợp.
+Calling GEOADD with the same member **updates that member's coordinates** rather than creating two site:B entries in one key. If you need the movement history of a driver or device, a single Geo key for current location is not enough: you need a history store or suitable event mechanism.
 
-### 2.2. Phạm vi tọa độ được hỗ trợ
+### 2.2. Supported Coordinate Range
 
-Redis sử dụng không gian mã hóa geohash có giới hạn theo Web Mercator. Kinh độ hợp lệ thường thuộc khoảng **-180 đến +180 độ**; vĩ độ được hỗ trợ xấp xỉ **-85,05112878 đến +85,05112878 độ**. Tọa độ vượt miền này bị từ chối.
+Redis uses a geohash encoding space bounded according to Web Mercator. Valid longitudes typically fall in **-180 to +180 degrees**; supported latitudes are approximately **-85.05112878 to +85.05112878 degrees**. Coordinates outside this range are rejected.
 
-Geo index không thích hợp để lưu điểm chính xác cực địa ngoài miền vĩ độ hỗ trợ. Nó cũng không phải hệ tọa độ địa phương tùy ý: nếu dữ liệu đầu vào là VN-2000, UTM hoặc tọa độ pixel của bản đồ, phải chuyển đổi sang longitude/latitude tương thích trước khi GEOADD.
+A Geo index is not suitable for storing exact polar points outside the supported latitude range. Nor is it an arbitrary local coordinate system: if input data is in VN-2000, UTM, or map pixel coordinates, you must convert it to compatible longitude/latitude before GEOADD.
 
-## 3. GEOSEARCH: cú pháp tổng quát
+## 3. GEOSEARCH: General Syntax
 
-Lệnh **GEOSEARCH** xuất hiện từ **Redis 6.2** và tìm các member trong vùng địa lý quanh một tâm.
+The **GEOSEARCH** command was introduced in **Redis 6.2** and searches for members inside a geographic region around a center.
 
 ~~~redis
 GEOSEARCH key
@@ -112,31 +112,31 @@ GEOSEARCH key
   [WITHHASH]
 ~~~
 
-Dòng trên được xuống dòng để dễ đọc; khi gọi CLI, có thể nhập thành một dòng.
+The lines above are wrapped for readability; in the CLI, you can enter them on a single line.
 
-Mỗi truy vấn cần chọn **một cách xác định tâm** và **một hình dạng vùng tìm kiếm**:
+Each query must select **one way to specify the center** and **one search region shape**:
 
-| Nhóm | Lựa chọn | Ý nghĩa |
+| Group | Option | Meaning |
 | --- | --- | --- |
-| Tâm | **FROMMEMBER member** | Lấy vị trí hiện tại của member có trong key Geo làm tâm |
-| Tâm | **FROMLONLAT lon lat** | Dùng tọa độ do ứng dụng truyền làm tâm |
-| Vùng | **BYRADIUS r unit** | Tìm trong hình tròn theo bán kính |
-| Vùng | **BYBOX width height unit** | Tìm trong khung có chiều rộng/cao xác định |
-| Sắp thứ tự | **ASC** | Kết quả gần tâm trước |
-| Sắp thứ tự | **DESC** | Kết quả xa tâm trước |
-| Giới hạn | **COUNT n** | Giới hạn tối đa số kết quả trả về |
-| Tối ưu | **COUNT n ANY** | Có thể dừng tìm sớm khi đủ ứng viên, không bảo đảm là n kết quả gần nhất |
-| Dữ liệu thêm | **WITHDIST** | Trả khoảng cách từ tâm |
-| Dữ liệu thêm | **WITHCOORD** | Trả tọa độ của từng member |
-| Dữ liệu thêm | **WITHHASH** | Trả giá trị geohash số nguyên dùng làm score |
+| Center | **FROMMEMBER member** | Uses the current location of a member existing in the Geo key as the center |
+| Center | **FROMLONLAT lon lat** | Uses coordinates passed by the application as the center |
+| Region | **BYRADIUS r unit** | Searches within a circle of the specified radius |
+| Region | **BYBOX width height unit** | Searches within a box of the specified width and height |
+| Sorting | **ASC** | Results nearest to center first |
+| Sorting | **DESC** | Results farthest from center first |
+| Limit | **COUNT n** | Caps the maximum number of returned results |
+| Optimization | **COUNT n ANY** | May stop early once enough candidates are found; does not guarantee the n nearest results |
+| Extra data | **WITHDIST** | Returns distance from the center |
+| Extra data | **WITHCOORD** | Returns coordinates of each member |
+| Extra data | **WITHHASH** | Returns the integer geohash value used as the score |
 
-Nếu không có **ASC** hoặc **DESC**, không nên dựa vào một thứ tự ổn định của kết quả. Để xây dựng API “gần nhất”, hãy dùng **ASC** và xác định rõ chính sách xử lý khi các khoảng cách rất gần nhau.
+Without **ASC** or **DESC**, you should not rely on a stable result order. To build a "nearest" API, use **ASC** and define a clear policy for handling nearly equal distances.
 
-## 4. Chọn tâm bằng FROMLONLAT
+## 4. Selecting the Center with FROMLONLAT
 
-**FROMLONLAT** phù hợp khi tâm là vị trí hiện tại của người dùng, địa chỉ đã geocode hoặc tọa độ từ một request API — và vị trí tâm **không cần tồn tại dưới dạng member trong Redis**.
+**FROMLONLAT** is appropriate when the center is the user's current position, a geocoded address, or coordinates from an API request—and the center location **does not need to exist as a member in Redis**.
 
-Ví dụ tìm các site trong bán kính 2 km từ tọa độ 106.7000, 10.7800:
+Example finding sites within a 2 km radius from coordinates 106.7000, 10.7800:
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
@@ -144,9 +144,9 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   BYRADIUS 2 km
 ~~~
 
-Với dữ liệu thử nghiệm, kết quả sẽ bao gồm những site đủ gần, như **site:A** và **site:B**; site:C và site:D ở xa hơn phạm vi 2 km. **Thứ tự nếu không có ASC/DESC không phải hợp đồng API**.
+With the sample data, results will include sufficiently close sites such as **site:A** and **site:B**; site:C and site:D are beyond the 2 km range. **Ordering without ASC/DESC is not an API contract.**
 
-Sắp xếp theo khoảng cách:
+Sorting by distance:
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
@@ -154,11 +154,11 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   BYRADIUS 2 km ASC
 ~~~
 
-Khi tâm gần site:A, site:A dự kiến đứng trước site:B. Các khoảng cách thực tế do Redis tính từ tọa độ lưu trữ đã được lượng tử hóa; không nên dựa vào con số gần đúng được suy luận bằng mắt để kiểm thử đến từng centimet.
+With the center near site:A, site:A is expected to appear before site:B. Actual distances are computed by Redis from stored quantized coordinates; do not rely on eyeball estimates for centimeter-level test assertions.
 
-### 4.1. Tâm là vị trí do người dùng gửi lên
+### 4.1. When the Center Comes from User Input
 
-Một request API có thể nhận:
+An API request might receive:
 
 ~~~json
 {
@@ -169,62 +169,62 @@ Một request API có thể nhận:
 }
 ~~~
 
-Ứng dụng nên kiểm tra **giá trị hữu hạn**, giới hạn longitude/latitude, radius dương và limit hợp lý trước khi gọi Redis. Không đưa trực tiếp radius rất lớn hoặc COUNT không giới hạn cho mỗi request công khai.
+The application should validate **finite values**, longitude/latitude bounds, positive radius, and a reasonable limit before calling Redis. Do not pass huge radii or unbounded COUNT directly from public requests.
 
-### 4.2. Tránh nhầm longitude và latitude
+### 4.2. Avoid Mixing Up Longitude and Latitude
 
-Sai:
+Wrong:
 
 ~~~text
 FROMLONLAT 10.7800 106.7000
 ~~~
 
-Ở đây 106.7000 bị đặt vào vị trí latitude và nằm ngoài miền hợp lệ. Một số trường hợp đảo tọa độ vẫn nằm trong miền cho phép và khó phát hiện hơn, khiến truy vấn trả về địa điểm ở sai vùng. Đặt tên biến rõ ràng như **longitude**, **latitude**, không chỉ **x**, **y** hoặc **coord1**, **coord2**.
+Here, 106.7000 is placed in the latitude position and falls outside the valid range. Some swapped coordinate pairs still lie within valid ranges and are harder to detect, causing the query to return places in the wrong region. Use explicit variable names like **longitude** and **latitude**, not just **x**, **y**, or **coord1**, **coord2**.
 
-## 5. Chọn tâm bằng FROMMEMBER
+## 5. Selecting the Center with FROMMEMBER
 
-Khi điểm tâm đã được lưu trong cùng key Geo, dùng:
+When the center point is already stored in the same Geo key, use:
 
 ~~~redis
 GEOSEARCH key FROMMEMBER member BYRADIUS radius unit
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   FROMMEMBER site:A BYRADIUS 2 km ASC
 ~~~
 
-Redis đọc tọa độ hiện tại của **site:A** làm tâm, rồi tìm các member ở phạm vi đã chọn. Nếu site:A thuộc bán kính, **site:A cũng có thể có mặt trong kết quả** với khoảng cách 0; ứng dụng cần tự loại bỏ nếu bài toán là “các site khác gần A”.
+Redis reads the current coordinates of **site:A** as the center, then finds members within the selected range. Since site:A lies within the radius, **site:A may also appear in the results** at distance 0; the application should filter it out if the requirement is "other sites near A".
 
-### 5.1. Member tâm phải tồn tại
+### 5.1. The Center Member Must Exist
 
-Nếu **site:missing** chưa có trong key:
+If **site:missing** is not yet in the key:
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   FROMMEMBER site:missing BYRADIUS 2 km
 ~~~
 
-Redis sẽ không tìm được vị trí của member tâm và có thể báo lỗi tương ứng. Điều này **khác** với việc tìm bằng **FROMLONLAT** trong một key trống: vị trí tâm vẫn có sẵn do client cung cấp, nên danh sách kết quả chỉ đơn giản là rỗng.
+Redis cannot find the center member's location and may return an appropriate error. This **differs** from searching with **FROMLONLAT** on an empty key: the center position is supplied by the client, so the result list is simply empty.
 
-Ứng dụng cần phân biệt:
+Applications should distinguish:
 
-- **Member tâm không tồn tại**: dữ liệu định vị tham chiếu chưa sẵn sàng; cần cập nhật hoặc chọn tâm khác.
-- **Có tâm nhưng không có site phù hợp**: kết quả tìm kiếm hợp lệ nhưng rỗng.
-- **Key Geo bị xóa/evict/hết TTL**: cần khởi tạo lại chỉ mục hoặc trả trạng thái suy giảm dịch vụ theo chính sách.
-- **Sai kiểu dữ liệu** tại key Geo: lỗi WRONGTYPE, phải điều tra namespace và thao tác ghi.
+- **Center member does not exist**: reference location data is not ready; need to update or choose another center.
+- **Center exists but no matching sites**: valid search with empty results.
+- **Geo key deleted/evicted/TTL expired**: need to rebuild the index or return a degraded service state per policy.
+- **Wrong data type** at Geo key: WRONGTYPE error, investigate namespace and write paths.
 
-### 5.2. Tâm có thể thay đổi khi member di chuyển
+### 5.2. The Center Can Shift as a Member Moves
 
-Nếu một tài xế được GEOADD lại với tọa độ mới, truy vấn **FROMMEMBER driver:42** sau đó dùng tọa độ mới. Vì vậy hai truy vấn giống hệt nhau có thể trả kết quả khác nhau nếu dữ liệu nguồn cập nhật đồng thời.
+If a driver is updated via GEOADD with new coordinates, a subsequent **FROMMEMBER driver:42** query uses the new coordinates. Hence two identical queries can return different results if source data updates concurrently.
 
-Nếu nghiệp vụ cần một tâm cố định tại thời điểm bắt đầu phiên xử lý, lưu tọa độ snapshot và dùng **FROMLONLAT** thay vì để tâm thay đổi ngoài ý muốn.
+If business logic requires a fixed center as of the start of a session, save a snapshot of the coordinates and use **FROMLONLAT** rather than letting the center drift unexpectedly.
 
-## 6. BYRADIUS: tìm trong hình tròn
+## 6. BYRADIUS: Searching Within a Circle
 
-**BYRADIUS** là lựa chọn tự nhiên cho câu hỏi “cách vị trí này không quá N kilomet”.
+**BYRADIUS** is the natural choice for the question "no more than N kilometers from this location".
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
@@ -232,20 +232,20 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   BYRADIUS 5 km WITHDIST ASC
 ~~~
 
-Vùng kết quả được xét theo **khoảng cách địa lý từ tâm tới từng điểm**. Redis xử lý trên mặt cầu xấp xỉ với các công thức khoảng cách phù hợp; không coi kinh độ/vĩ độ là trục tọa độ phẳng và tự áp dụng định lý Pythagoras với đơn vị độ.
+The result area is evaluated by **geographic distance from the center to each point**. Redis operates on a spherical approximation using appropriate distance formulas; do not treat longitude/latitude as flat planar axes and apply the Pythagorean theorem in degrees.
 
-Đơn vị được hỗ trợ:
+Supported units:
 
-| Ký hiệu | Đơn vị |
+| Symbol | Unit |
 | --- | --- |
-| **m** | Mét |
-| **km** | Kilomet |
+| **m** | Meters |
+| **km** | Kilometers |
 | **ft** | Feet |
-| **mi** | Mile |
+| **mi** | Miles |
 
-Các lựa chọn trên chỉ định **đơn vị của tham số bán kính và khoảng cách đầu ra**, không thay đổi tọa độ địa lý đã lưu.
+These choices specify the **unit of the radius parameter and output distance**; they do not change the stored geographic coordinates.
 
-### 6.1. Kết quả WITHDIST
+### 6.1. WITHDIST Output
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
@@ -253,9 +253,9 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   ASC WITHDIST
 ~~~
 
-Khi bật WITHDIST, mỗi kết quả gồm **member và khoảng cách đến tâm**. Khoảng cách được trả theo **đơn vị khai báo trong BYRADIUS** (ở đây là km).
+When WITHDIST is enabled, each result includes the **member and its distance from the center**. The distance is returned in the **unit declared in BYRADIUS** (here km).
 
-Ví dụ về dạng dữ liệu, không phải số đo chính xác của bộ mẫu:
+Illustration of output format, not exact measurements of the sample set:
 
 ~~~text
 site:A -> distance ≈ 0 km
@@ -263,22 +263,22 @@ site:B -> distance ≈ 0.6 km
 site:C -> distance ≈ 4 km
 ~~~
 
-Các giá trị nêu trên chỉ để hình dung, phải dùng đầu ra thật của Redis khi viết assertion trong bài kiểm thử.
+The values above are only for illustration; use actual Redis output when writing test assertions.
 
-### 6.2. Kiểm tra yếu tố nghiệp vụ ngoài khoảng cách
+### 6.2. Checking Business Factors Beyond Distance
 
-Trong ứng dụng giao hàng, “site cách khách dưới 5 km” **không đồng nghĩa** “site có thể giao tới khách trong 5 km đường đi”. Geo Redis ước tính khoảng cách địa lý giữa hai điểm, không tính:
+In a delivery app, "site within 5 km of the customer" **does not mean** "the site can deliver to the customer within 5 km of road travel". Redis Geo estimates geographic distance between two points, ignoring:
 
-- Đường giao thông một chiều hoặc cấm đường.
-- Cầu, sông, đèo, khoảng cách lái xe và thời gian di chuyển thực tế.
-- Địa giới phục vụ, khu vực hạn chế hay trạng thái cửa hàng.
-- Công suất xử lý đơn, giờ mở cửa, tồn kho.
+- One-way streets or road closures.
+- Bridges, rivers, mountain passes, actual driving distance, and travel time.
+- Service territory borders, restricted zones, or store status.
+- Order processing capacity, opening hours, and inventory.
 
-Cách tiếp cận phù hợp là dùng GEOSEARCH để **lọc ứng viên nhanh**, sau đó kết hợp quy tắc nghiệp vụ hoặc dịch vụ định tuyến khi cần.
+The right approach is to use GEOSEARCH for **fast candidate filtering**, then combine it with business rules or a routing service as needed.
 
-## 7. BYBOX: tìm trong khung chữ nhật
+## 7. BYBOX: Searching Within a Rectangular Box
 
-**BYBOX width height unit** tìm các điểm nằm trong vùng hình chữ nhật có tâm là vị trí chỉ định.
+**BYBOX width height unit** finds points inside a rectangular area centered at the specified location.
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
@@ -286,67 +286,67 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   BYBOX 3 3 km
 ~~~
 
-Lệnh tìm trong hộp có **chiều rộng 3 km** và **chiều cao 3 km** xung quanh tâm. Không nhầm 3 km là nửa chiều rộng; đó là kích thước toàn vùng.
+This command searches within a box of **width 3 km** and **height 3 km** around the center. Do not mistake 3 km for half the width; it is the full dimension of the region.
 
 ~~~text
-                Bắc
-                 ^
-      +--------------------+
-      |                    |
-      |       tâm          |   Chiều cao: 3 km
-      |          o         |
-      |                    |
-      +--------------------+
-          Chiều rộng: 3 km
-                 |
-                 v
-                Nam
+                North
+                  ^
+       +--------------------+
+       |                    |
+       |       center       |   Height: 3 km
+       |          o         |
+       |                    |
+       +--------------------+
+           Width: 3 km
+                  |
+                  v
+                South
 ~~~
 
-**BYRADIUS 3 km** và **BYBOX 3 3 km** là hai vùng khác nhau:
+**BYRADIUS 3 km** and **BYBOX 3 3 km** define two different regions:
 
-- BYRADIUS 3 km: tập điểm trong một **hình tròn bán kính 3 km**.
-- BYBOX 3 3 km: tập điểm trong một **hình chữ nhật có kích thước 3 × 3 km**.
+- BYRADIUS 3 km: points inside a **circle of radius 3 km**.
+- BYBOX 3 3 km: points inside a **rectangle measuring 3 × 3 km**.
 
-Nếu cùng một đơn vị, hộp 3 × 3 km thường nhỏ hơn đáng kể hình tròn bán kính 3 km; không đổi giữa hai cấu hình mà cho rằng chúng tương đương.
+With the same unit, a 3 × 3 km box is noticeably smaller than a 3 km radius circle; do not swap between the two configurations assuming they are equivalent.
 
-### 7.1. Khi nào BYBOX hữu ích?
+### 7.1. When Is BYBOX Useful?
 
-- Lọc địa điểm trong khung đang xem trên một bản đồ, nếu khung có thể được mô tả bằng tâm và chiều rộng/cao.
-- Tiền xử lý ứng viên trước khi áp thêm polygon hay điều kiện không gian phức tạp.
-- Truy vấn khu vực có phạm vi kinh độ/vĩ độ xấp xỉ hình chữ nhật.
+- Filtering places within a visible map viewport, when the viewport can be described by center and width/height.
+- Pre-filtering candidates before applying complex polygons or spatial conditions.
+- Querying an area with an approximately rectangular longitude/latitude extent.
 
-**BYBOX không phải truy vấn một đa giác bất kỳ**. Nó cũng không thể hiện chính xác mọi viewport của bản đồ web trong mọi phép chiếu và độ cao vĩ độ; nếu cần kiểm soát ranh giới pháp lý hoặc polygon nhiều cạnh, cần kiểm tra ứng viên qua công cụ địa lý phù hợp.
+**BYBOX is not an arbitrary polygon query.** Nor does it accurately match every web map viewport across all projections and latitudes; if legal boundaries or multi-vertex polygons must be enforced, verify candidates through a suitable geospatial tool.
 
-## 8. Sắp xếp ASC, DESC và nhóm đồng khoảng cách
+## 8. Sorting ASC, DESC, and Equal-Distance Ties
 
-Mặc định thứ tự kết quả của GEOSEARCH **không nên được xem là ổn định**. Khi cần “gần nhất” hoặc “xa nhất”:
+By default, GEOSEARCH result ordering **should not be assumed stable**. When you need "nearest" or "farthest":
 
 ~~~redis
 GEOSEARCH key FROMLONLAT lon lat BYRADIUS 5 km ASC
 GEOSEARCH key FROMLONLAT lon lat BYRADIUS 5 km DESC
 ~~~
 
-- **ASC**: khoảng cách nhỏ hơn đứng trước.
-- **DESC**: khoảng cách lớn hơn đứng trước.
+- **ASC**: smaller distances first.
+- **DESC**: larger distances first.
 
-Đây là khoảng cách tới **tâm tìm kiếm**, không phải điểm số geohash đang nằm trong ZSET.
+This is distance to the **search center**, not the geohash score stored in the ZSET.
 
-### 8.1. Các điểm gần như đồng khoảng cách
+### 8.1. Nearly Equal-Distance Points
 
-Khi hai site cách tâm gần bằng nhau:
+When two sites are nearly equidistant from the center:
 
-- Khoảng cách tính từ tọa độ đã lưu có sai số lượng tử hóa.
-- Bài toán nghiệp vụ có thể muốn ưu tiên site đang mở, site có tồn kho hoặc site có ID nhỏ.
-- Không nên dựa vào thứ tự mặc định của Redis nếu cần quy tắc tie-breaker có thể kiểm chứng.
+- Distances computed from stored coordinates have quantization error.
+- Business logic may prefer an open site, a site with inventory, or a smaller site ID.
+- You should not rely on Redis's default ordering when a verifiable tie-breaker rule is required.
 
-Nếu thứ tự cuối phải là **distance ASC → priority DESC → site ID ASC**, có thể lấy tập ứng viên phù hợp rồi áp một comparator ở tầng ứng dụng. Cần kiểm tra chi phí xử lý khi tập ứng viên lớn; nếu chỉ lấy COUNT 10 quá sớm, có thể bỏ mất site ưu tiên cao ở khoảng cách ngang nhau. Với yêu cầu nghiêm ngặt, phải định nghĩa ngưỡng khoảng cách được xem là đồng hạng và cách lấy thêm ứng viên ở ranh giới.
+If the final order must be **distance ASC → priority DESC → site ID ASC**, fetch an appropriate candidate set and apply a comparator in the application layer. Check the processing cost when the candidate set is large; taking COUNT 10 too early may miss a higher-priority site at a tied distance. Under strict requirements, define the distance threshold considered a tie and how boundary candidates are over-fetched.
 
-### 8.2. BYBOX vẫn có thể dùng ASC/DESC
+### 8.2. BYBOX Can Still Use ASC/DESC
 
-Dù hình tìm kiếm là chữ nhật, **ASC/DESC vẫn dựa trên khoảng cách từ tâm**, không dựa trên vị trí x/y trong hộp hoặc kinh độ/latitude. Một điểm nằm gần góc hộp có thể xa tâm hơn điểm ở cạnh.
+Even though the search region is rectangular, **ASC/DESC still sorts by distance from the center**, not by x/y position inside the box or longitude/latitude. A point near a corner of the box can be farther from the center than a point near an edge.
 
-## 9. COUNT và COUNT ANY: giới hạn kết quả đúng mục đích
+## 9. COUNT and COUNT ANY: Limiting Results for the Right Purpose
 
 ### 9.1. COUNT n
 
@@ -356,9 +356,9 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   BYRADIUS 10 km ASC COUNT 2
 ~~~
 
-Với **ASC COUNT 2**, Redis tìm các điểm phù hợp và trả **tối đa hai kết quả gần tâm nhất** theo cách xếp hạng được yêu cầu, xét trong những điểm đúng phạm vi. Nếu có ít hơn hai điểm hợp lệ, chỉ trả số tìm được.
+With **ASC COUNT 2**, Redis finds matching points and returns **at most the two results nearest to the center** per the requested sort, among points inside the range. If fewer than two valid points exist, only those found are returned.
 
-Không thêm COUNT nếu không thật sự muốn trả toàn bộ các site có thể rất nhiều. Một endpoint công khai có thể đặt **limit tối đa** (ví dụ 50 hoặc 100) và bắt client phân trang/tăng độ phân giải nếu cần.
+Do not omit COUNT unless you truly want to return all matching sites, which could be huge. A public endpoint should enforce a **maximum limit** (such as 50 or 100) and require clients to paginate or narrow resolution if needed.
 
 ### 9.2. COUNT n ANY
 
@@ -368,26 +368,26 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   BYRADIUS 10 km ASC COUNT 2 ANY
 ~~~
 
-Tùy chọn **ANY** cho phép Redis dừng tìm sớm sau khi tìm được đủ ứng viên phù hợp, giảm công việc trong những vùng có mật độ lớn. Đổi lại, **hai kết quả không được bảo đảm là hai địa điểm gần nhất trong toàn bộ vùng**.
+The **ANY** option lets Redis stop searching early once enough matching candidates are found, reducing work in dense areas. The trade-off is that **the two results are not guaranteed to be the two nearest locations across the entire region**.
 
-Bảng chọn lựa:
+Selection table:
 
-| Nhu cầu | Cấu hình phù hợp | Lưu ý |
+| Requirement | Appropriate Configuration | Notes |
 | --- | --- | --- |
-| Tìm **5 site gần nhất** trong bán kính | **ASC COUNT 5**, không ANY | Ưu tiên độ đúng của top-k |
-| Chỉ cần **bất kỳ 5 site đủ điều kiện** | **COUNT 5 ANY** | Có thể nhanh hơn, không cam kết gần nhất |
-| Lấy toàn bộ site trong vùng để batch | Không COUNT hoặc COUNT theo chính sách batch | Cần giới hạn tải và số kết quả |
-| Tìm site xa nhất trong vùng | **DESC COUNT n** | Không nhầm với top-k gần nhất |
+| Find the **5 nearest sites** within radius | **ASC COUNT 5**, without ANY | Prioritizes top-k accuracy |
+| Just need **any 5 qualifying sites** | **COUNT 5 ANY** | Potentially faster, does not guarantee nearest |
+| Fetch all sites in region for batching | No COUNT or policy-bounded COUNT | Must bound load and result count |
+| Find farthest sites in region | **DESC COUNT n** | Do not confuse with nearest top-k |
 
-**ANY không có nghĩa “bỏ qua hình học”**: các member trả về vẫn phải phù hợp điều kiện vùng tìm kiếm, nhưng việc chọn nhóm kết quả có thể không tối ưu theo khoảng cách toàn vùng.
+**ANY does not mean "ignore geometry"**: returned members must still satisfy the search region condition, though the chosen subset may not be globally optimal by distance.
 
-### 9.3. COUNT không phải phân trang
+### 9.3. COUNT Is Not Pagination
 
-GEOSEARCH không có tham số **offset/page** tương đương một API phân trang đầy đủ. **COUNT 10** nghĩa là tối đa mười phần tử, không phải “trang số 10”. Nếu giao diện cần phân trang ổn định theo khoảng cách khi dữ liệu liên tục di chuyển, có thể cần chiến lược snapshot, cursor tự thiết kế hoặc một hệ tìm kiếm/địa lý chuyên dụng.
+GEOSEARCH has no **offset/page** parameter comparable to a full pagination API. **COUNT 10** means at most ten elements, not "page 10". If a UI needs stable distance-based pagination while data continuously moves, you may need a snapshot strategy, a custom cursor, or a dedicated search/geospatial engine.
 
-## 10. WITHDIST, WITHCOORD và WITHHASH
+## 10. WITHDIST, WITHCOORD, and WITHHASH
 
-GEOSEARCH mặc định trả **member**. Các tùy chọn mở rộng giúp client nhận thêm thông tin:
+GEOSEARCH returns **members** by default. Extended options provide extra information to the client:
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
@@ -396,31 +396,31 @@ redis-cli GEOSEARCH 'geo:{city-demo}:sites' \
   WITHDIST WITHCOORD WITHHASH
 ~~~
 
-Dạng đầu ra RESP/CLI có thể là các phần tử lồng nhau; khi dùng client Java, hãy parse theo **giao thức và thư viện đang dùng**, không giả định lúc nào server cũng trả một mảng String phẳng.
+The RESP/CLI output format can contain nested elements; in a Java client, parse according to the **protocol and library in use**, rather than assuming the server always returns a flat String array.
 
-| Tùy chọn | Thông tin bổ sung | Cách dùng |
+| Option | Additional Information | Usage |
 | --- | --- | --- |
-| **WITHDIST** | Khoảng cách từ tâm, theo đơn vị truy vấn | Hiển thị “cách bạn 1,2 km”, sắp xếp hoặc lọc thêm |
-| **WITHCOORD** | Longitude và latitude được lưu | Hiển thị marker trên bản đồ hoặc đối chiếu tọa độ |
-| **WITHHASH** | Số nguyên geohash được lưu ở score Sorted Set | Chẩn đoán hoặc phân tích nội bộ; không phải distance |
-| Không tùy chọn | Chỉ member | Thích hợp khi ứng dụng chỉ cần danh sách ID |
+| **WITHDIST** | Distance from center, in query units | Display "1.2 km away", sort, or filter further |
+| **WITHCOORD** | Stored longitude and latitude | Plot markers on a map or cross-check coordinates |
+| **WITHHASH** | Integer geohash stored as Sorted Set score | Diagnostics or internal analysis; not distance |
+| No options | Member only | Suitable when the application only needs an ID list |
 
-**WITHHASH không phải chuỗi GEOHASH**, và không phải một phép đo khoảng cách. Không đưa giá trị hash ra UI như một con số kilomet.
+**WITHHASH is not a GEOHASH string**, nor is it a distance measurement. Do not surface the hash value to the UI as a kilometer figure.
 
-### 10.1. Sai số vị trí và hiển thị
+### 10.1. Position Error and Display
 
-Redis Geo mã hóa vị trí dưới dạng geohash có độ phân giải hữu hạn, nên GEOPOS/WITHCOORD có thể trả tọa độ hơi khác đầu vào. Khoảng cách được tính trên mô hình địa lý xấp xỉ, không nhất thiết trùng phép đo GPS độ chính xác cao hoặc cự ly đường thực.
+Redis Geo encodes locations as finite-resolution geohashes, so GEOPOS/WITHCOORD may return coordinates slightly different from input. Distances are calculated on an approximate geographic model and need not match high-precision GPS measurements or actual road lengths.
 
-Đối với giao diện:
+For the UI:
 
-- Hiển thị khoảng cách với số chữ số phù hợp, chẳng hạn một chữ số thập phân theo km.
-- Không hứa độ chính xác centimet từ Redis Geo.
-- Với vùng tìm kiếm rất nhỏ, cân nhắc sai số tọa độ, GPS của thiết bị và dữ liệu đầu vào.
-- Khi cần quy tắc vào/ra vùng chính xác tuyệt đối ở ranh giới, đánh giá lại khả năng của mô hình Redis Geo và công cụ GIS thích hợp.
+- Display distances with appropriate precision, such as one decimal place in km.
+- Do not promise centimeter-level accuracy from Redis Geo.
+- For very small search regions, account for coordinate error, device GPS noise, and input data quality.
+- When strict boundary inclusion/exclusion rules are needed, re-evaluate Redis Geo's capabilities and use an appropriate GIS tool.
 
-## 11. GEOSEARCHSTORE: lưu kết quả thành Sorted Set mới
+## 11. GEOSEARCHSTORE: Saving Results as a New Sorted Set
 
-Lệnh **GEOSEARCHSTORE** lưu các member phù hợp truy vấn vào **destination**:
+The **GEOSEARCHSTORE** command stores members matching a query into **destination**:
 
 ~~~redis
 GEOSEARCHSTORE destination source
@@ -431,9 +431,9 @@ GEOSEARCHSTORE destination source
   [STOREDIST]
 ~~~
 
-Khác với GEOSEARCH, lệnh này **ghi dữ liệu vào Redis** và trả về **số member được lưu**. Nó không trả trực tiếp danh sách member cùng WITHDIST/WITHCOORD/WITHHASH.
+Unlike GEOSEARCH, this command **writes data to Redis** and returns the **number of stored members**. It does not directly return the member list with WITHDIST/WITHCOORD/WITHHASH.
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli GEOSEARCHSTORE \
@@ -447,9 +447,9 @@ redis-cli TYPE 'geo:{city-demo}:near-2km'
 redis-cli ZRANGE 'geo:{city-demo}:near-2km' 0 -1 WITHSCORES
 ~~~
 
-### 11.1. Không có STOREDIST: score vẫn là vị trí mã hóa
+### 11.1. Without STOREDIST: Scores Remain Encoded Positions
 
-Mặc định, các member được sao chép sang destination với **score geohash** của chúng. Vì vậy đích vẫn là một **geo index được xây bằng Sorted Set** và có thể phục vụ một số lệnh GEO phù hợp:
+By default, members are copied to destination with their **geohash scores**. Thus destination remains a **geo index backed by a Sorted Set** and can serve compatible GEO commands:
 
 ~~~bash
 redis-cli GEOPOS 'geo:{city-demo}:near-2km' site:A site:B
@@ -458,11 +458,11 @@ redis-cli GEOSEARCH 'geo:{city-demo}:near-2km' \
   FROMLONLAT 106.7000 10.7800 BYRADIUS 2 km
 ~~~
 
-Điều quan trọng: **ZRANGE ... WITHSCORES** trên đích mặc định trả mã geohash, **không phải cự ly kilomet**, và thứ tự score không phải thứ tự gần nhất từ tâm.
+Important: **ZRANGE ... WITHSCORES** on the default destination returns geohash codes, **not kilometer distances**, and score order is not nearest-from-center order.
 
-### 11.2. STOREDIST: thay score bằng khoảng cách đến tâm
+### 11.2. STOREDIST: Replacing Scores with Distance to Center
 
-Thêm **STOREDIST** khi muốn lưu kết quả dưới dạng một **Sorted Set xếp theo khoảng cách**:
+Add **STOREDIST** when you want to store results as a **Sorted Set ranked by distance**:
 
 ~~~bash
 redis-cli GEOSEARCHSTORE \
@@ -474,42 +474,42 @@ redis-cli GEOSEARCHSTORE \
 redis-cli ZRANGE 'geo:{city-demo}:distance-2km' 0 -1 WITHSCORES
 ~~~
 
-Với **STOREDIST**, score trên đích là **khoảng cách từ tâm**, theo đơn vị truy vấn (ở đây **km**), thay vì mã geohash vị trí.
+With **STOREDIST**, scores in destination become the **distance from the center**, in the query unit (here **km**), instead of location geohash codes.
 
-Điều này cho phép dùng **ZRANGE** hoặc **ZRANK** trên đích như một danh sách xếp theo khoảng cách tại thời điểm tìm kiếm. Nhưng **không được tiếp tục xem Sorted Set ấy là một Geo index hợp lệ**: các score đã bị đổi thành số khoảng cách, không còn là mã geohash tọa độ để GEOSEARCH/GEOPOS diễn giải.
+This lets you use **ZRANGE** or **ZRANK** on destination as a list ordered by distance at query time. However, **you must no longer treat that Sorted Set as a valid Geo index**: its scores have been replaced with distance numbers, no longer coordinate geohashes for GEOSEARCH/GEOPOS to interpret.
 
-| GEOSEARCHSTORE | Score ở destination | Có thể dùng làm gì? |
+| GEOSEARCHSTORE | Score in Destination | What Can It Be Used For? |
 | --- | --- | --- |
-| Không STOREDIST | Geohash vị trí | Geo index con, tra tọa độ, tiếp tục truy vấn vị trí |
-| Có STOREDIST | Khoảng cách từ tâm | Xếp theo cự ly, dùng lệnh ZSET thông thường |
-| Cả hai trường hợp | Member của các điểm phù hợp | Danh sách ID; metadata vẫn cần nguồn khác |
+| Without STOREDIST | Location geohash | Sub-Geo index, read coordinates, continue location queries |
+| With STOREDIST | Distance from center | Rank by distance, use standard ZSET commands |
+| Both cases | Matching point members | ID list; metadata still requires another source |
 
-### 11.3. Một tình huống cần tránh
+### 11.3. A Scenario to Avoid
 
-Nếu gọi:
+If you run:
 
 ~~~redis
 GEOSEARCHSTORE geo:{city-demo}:sites geo:{city-demo}:sites
   FROMLONLAT 106.7000 10.7800 BYRADIUS 2 km STOREDIST
 ~~~
 
-thì **destination trùng source** và lệnh có thể ghi đè ngay key vị trí ban đầu bằng danh sách score khoảng cách. Điều này phá ý nghĩa Geo index của dữ liệu gốc.
+then **destination equals source**, and the command can immediately overwrite the original location key with distance scores. This destroys the Geo index semantics of the source data.
 
-**Luôn dùng tên destination khác với key Geo nguồn**, đặc biệt khi có **STOREDIST**. Với một kết quả cache, nên đặt tên phản ánh bản chất như **geo:{city-demo}:nearby-hash** hoặc **geo:{city-demo}:distance-cache**.
+**Always use a destination name distinct from the source Geo key**, especially with **STOREDIST**. For a cached result, choose a name reflecting its nature such as **geo:{city-demo}:nearby-hash** or **geo:{city-demo}:distance-cache**.
 
-## 12. Ghi đè destination, TTL và kết quả rỗng
+## 12. Destination Overwrite, TTL, and Empty Results
 
-**GEOSEARCHSTORE là lệnh ghi tạo/thay thế destination**, không phải append từng member như GEOADD.
+**GEOSEARCHSTORE is a write command that creates/replaces destination**, not a per-member append like GEOADD.
 
-Hệ quả:
+Consequences:
 
-1. Nếu destination đã tồn tại, kết quả cũ sẽ bị thay bởi tập member mới. Không coi đó là một phép hợp với danh sách trước.
-2. Nếu truy vấn không có kết quả, destination trước đó có thể bị loại bỏ; đừng giả định cache cũ được giữ nguyên.
-3. Destination mới thường không kế thừa TTL của source hay TTL cũ ở destination. Nếu cần cache tạm, hãy đặt TTL theo quy tắc của ứng dụng.
-4. Nếu dữ liệu nguồn thay đổi sau khi lưu, destination **không tự cập nhật**. Kết quả lưu là snapshot của một lần tìm kiếm.
-5. TTL của source chỉ áp dụng cho toàn bộ Geo key, không áp dụng riêng từng member.
+1. If destination already exists, the old results are replaced by the new member set. Do not treat it as a union with the previous list.
+2. If the query returns no results, a pre-existing destination may be removed; do not assume the old cache is preserved.
+3. A new destination normally does not inherit the source's TTL or the previous destination's TTL. If temporary caching is needed, set a TTL according to application rules.
+4. If source data changes after storing, destination **does not auto-update**. The stored result is a snapshot of a single search.
+5. Source TTL applies to the whole Geo key, not to individual members.
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli GEOSEARCHSTORE \
@@ -521,23 +521,23 @@ redis-cli EXPIRE 'geo:{city-demo}:cache:near' 60
 redis-cli TTL 'geo:{city-demo}:cache:near'
 ~~~
 
-**Lưu ý tính nguyên tử:** GEOSEARCHSTORE và EXPIRE là **hai lệnh riêng**. Nếu Java client bị lỗi sau khi STORE nhưng trước EXPIRE, destination có thể không có thời hạn. Nếu bắt buộc tạo tập kết quả kèm TTL mà không có trạng thái trung gian, cần gom logic vào giao dịch hoặc script phù hợp và tuân thủ ràng buộc Redis Cluster.
+**Atomicity note:** GEOSEARCHSTORE and EXPIRE are **two separate commands**. If the Java client fails after STORE but before EXPIRE, destination may remain without an expiration. If creating the result set with a TTL atomically without intermediate state is mandatory, wrap the logic in an appropriate transaction or script while respecting Redis Cluster constraints.
 
-### 12.1. Cache theo tâm tìm kiếm phải có khóa đủ phân biệt
+### 12.1. Cache Keys per Search Center Must Be Distinct Enough
 
-Không dùng một destination chung như **geo:nearby:result** cho mọi request. Hai request khác tâm/bán kính có thể ghi đè dữ liệu của nhau.
+Do not use a shared destination like **geo:nearby:result** for all requests. Two requests with different centers or radii will overwrite each other's data.
 
-Một key cache có thể gắn:
+A cache key might include:
 
 ~~~text
 geo:{city-demo}:cache:r2km:tile-123:v1
 ~~~
 
-Trong đó **tile-123** là ô vị trí đã làm tròn theo quy tắc ứng dụng. Tuy nhiên, việc gộp nhiều tâm vào một tile có thể cho kết quả không hoàn toàn tương đương. Cần cân nhắc sai số và định nghĩa cache key theo đủ yếu tố: vị trí/tile, radius/box, unit, phiên bản chỉ mục, bộ lọc nghiệp vụ.
+Where **tile-123** is a location cell rounded according to application rules. However, snapping multiple centers onto one tile can yield slightly different results. Weigh the error margin and define cache keys with sufficient dimensions: location/tile, radius/box, unit, index version, and business filters.
 
-## 13. COUNT ANY khi lưu kết quả
+## 13. COUNT ANY When Storing Results
 
-GEOSEARCHSTORE hỗ trợ **COUNT n** và **COUNT n ANY** tương tự GEOSEARCH:
+GEOSEARCHSTORE supports **COUNT n** and **COUNT n ANY** just like GEOSEARCH:
 
 ~~~bash
 redis-cli GEOSEARCHSTORE \
@@ -547,22 +547,22 @@ redis-cli GEOSEARCHSTORE \
   BYRADIUS 10 km COUNT 2 ANY
 ~~~
 
-Ở đây destination chỉ là một **mẫu** site phù hợp, không nên gọi nó là “hai site gần nhất”. Dù thêm ASC, lựa chọn **ANY** cho phép dừng sớm và không bảo đảm đã xét toàn vùng để chọn top-k chính xác.
+Here destination is only a **sample** of matching sites and should not be labeled "the two nearest sites". Even with ASC, **ANY** permits early termination and does not guarantee scanning the full region to select the exact top-k.
 
-Nếu dịch vụ đặt xe cần tài xế **gần nhất** trước khi áp tiêu chí khác, chọn **ASC COUNT n** mà không dùng ANY (và cân nhắc số ứng viên phải lấy rộng hơn n để áp điều kiện kinh doanh). Nếu chỉ cần vài site để gửi thông báo thử nghiệm hoặc kiểm tra tình trạng, COUNT ANY có thể tiết kiệm CPU.
+If a ride-hailing service needs the **nearest** drivers before applying other criteria, choose **ASC COUNT n** without ANY (and consider over-fetching beyond n to apply business filters). If you only need a few sites for test notifications or health checks, COUNT ANY can save CPU.
 
-## 14. GEOSEARCHSTORE trong Redis Cluster
+## 14. GEOSEARCHSTORE in Redis Cluster
 
-Redis Cluster phân bố key vào các **hash slot**. GEOSEARCH chỉ đọc một key Geo, được client Cluster định tuyến tới primary/replica phù hợp theo chính sách đọc của client. Nhưng **GEOSEARCHSTORE** thao tác với **source và destination** trong một lệnh ghi, nên hai key phải **cùng hash slot** trên Redis Cluster.
+Redis Cluster distributes keys across **hash slots**. GEOSEARCH reads a single Geo key, routed by the Cluster client to the appropriate primary or replica per the client's read policy. However, **GEOSEARCHSTORE** operates on **source and destination** in a single write command, so both keys must reside in the **same hash slot** on Redis Cluster.
 
-Ví dụ **không được bảo đảm** cùng slot:
+Example **not guaranteed** to share a slot:
 
 ~~~text
 geo:city-demo:sites
 geo:city-demo:nearby
 ~~~
 
-Thiết kế dùng hash tag:
+Design using hash tags:
 
 ~~~text
 geo:{city-demo}:sites
@@ -570,7 +570,7 @@ geo:{city-demo}:nearby
 geo:{city-demo}:distance-2km
 ~~~
 
-Phần **{city-demo}** là input để tính hash slot, nên các key trên thuộc cùng slot.
+The **{city-demo}** part is used to compute the hash slot, so these keys fall into the same slot.
 
 ~~~mermaid
 flowchart TD
@@ -580,61 +580,61 @@ flowchart TD
     D["geo:{another-city}:sites"] --> T["Hash slot another-city"]
 ~~~
 
-**Không dùng cùng hash tag cho tất cả thành phố hoặc tenant.** Một Geo key lớn theo vùng, hoặc quá nhiều cache trong cùng slot, có thể dồn tải và RAM lên một shard. Khi một thành phố quá lớn, cần thiết kế phân vùng địa lý hoặc theo tenant từ đầu, chấp nhận logic truy vấn/ghép kết quả giữa các vùng ở ứng dụng.
+**Do not use the same hash tag for all cities or tenants.** One huge regional Geo key, or too many caches in the same slot, can concentrate load and RAM onto a single shard. When a city grows very large, plan geographic or tenant-based partitioning upfront, accepting application-level query/merge logic across regions.
 
-### 14.1. CROSSSLOT và việc chuyển dữ liệu giữa node
+### 14.1. CROSSSLOT and Moving Data Between Nodes
 
-Nếu source và destination ở các slot khác nhau, Redis Cluster có thể trả **CROSSSLOT**. GEOSEARCHSTORE không phải công cụ copy dữ liệu từ shard này sang shard khác.
+If source and destination map to different slots, Redis Cluster can return **CROSSSLOT**. GEOSEARCHSTORE is not a tool for copying data from one shard to another.
 
-Khi cần hợp nhất ứng viên từ nhiều shard/vùng, có thể gọi GEOSEARCH riêng trên từng key và ghép/deduplicate/sắp theo cự ly trong ứng dụng. Nhưng mô hình đó cần xác định ranh giới không gian, độ trễ và snapshot có nhất quán không. Không nên trông đợi một lệnh GEOSEARCH đơn lẻ tự tìm trên toàn bộ các Geo key của Cluster.
+When you need to merge candidates across multiple shards/regions, you can issue separate GEOSEARCH calls per key and merge/deduplicate/sort by distance in the application. However, that pattern requires defining spatial boundaries, latency budgets, and whether snapshot consistency is needed. Do not expect a single GEOSEARCH command to search across every Geo key in a Cluster.
 
-## 15. Hiệu năng và quy mô dữ liệu
+## 15. Performance and Data Scale
 
-Redis Geo thường tổ chức tìm kiếm bằng geohash và Sorted Set, không đơn giản là duyệt mọi member một cách tuyến tính cho mọi truy vấn. Tuy nhiên hiệu năng phụ thuộc vào:
+Redis Geo organizes searches using geohashes and Sorted Sets rather than naively scanning every member linearly for every query. Still, performance depends on:
 
-- **Số điểm trong vùng ứng viên** sau khi giải mã các ô địa lý.
-- **Mật độ điểm** quanh tâm.
-- **Kích thước radius hoặc box**; vùng càng lớn có thể lấy nhiều ứng viên.
-- Việc cần **sort ASC/DESC** và lọc top-k chính xác.
-- **COUNT ANY** có cho phép dừng sớm hay không.
-- Số trường trả về như WITHDIST/WITHCOORD/WITHHASH và kích thước payload.
-- Áp lực trên Redis node/shard, mạng và số client truy vấn đồng thời.
+- **Number of points in the candidate region** after decoding geographic cells.
+- **Point density** around the center.
+- **Size of radius or box**; larger areas can yield many candidates.
+- Whether **ASC/DESC sorting** and exact top-k filtering are needed.
+- Whether **COUNT ANY** allows early termination.
+- Returned fields such as WITHDIST/WITHCOORD/WITHHASH and payload size.
+- Load on the Redis node/shard, network, and concurrent query volume.
 
-Không nên tuyên bố GEOSEARCH luôn O(log N) chỉ vì Geo được lưu trong ZSet. Truy vấn phải xem xét các điểm trong vùng ứng viên; vùng bán kính rất lớn hoặc cực đông điểm vẫn có thể tốn tài nguyên đáng kể.
+Do not claim GEOSEARCH is always O(log N) simply because Geo is stored in a ZSet. The query must examine points in the candidate area; very large radii or extremely dense areas can still consume substantial resources.
 
-### 15.1. Kiến trúc hai giai đoạn
+### 15.1. Two-Stage Architecture
 
-Một API “cửa hàng gần bạn” thường nên làm:
+A "stores near you" API should typically work as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Request: lon, lat, bán kính, limit"] --> B["Validate input và quyền"]
-    B --> C["GEOSEARCH: lấy site ID + distance"]
-    C --> D["Batch lấy metadata"]
-    D --> E["Loại site đóng cửa / hết hàng"]
-    E --> F["Sắp theo distance + quy tắc nghiệp vụ"]
-    F --> G["Trả tối đa N site"]
+    A["Request: lon, lat, radius, limit"] --> B["Validate input and permissions"]
+    B --> C["GEOSEARCH: fetch site IDs + distance"]
+    C --> D["Batch fetch metadata"]
+    D --> E["Filter out closed / out-of-stock sites"]
+    E --> F["Sort by distance + business rules"]
+    F --> G["Return up to N sites"]
 ~~~
 
-Nếu loại site không đủ điều kiện **sau** GEOSEARCH **ASC COUNT N**, có thể chỉ còn vài site hoặc không có site phù hợp, dù xa hơn vẫn còn nhiều site hoạt động. Cân nhắc lấy **N × k ứng viên** theo ngân sách hợp lý hoặc thiết kế chỉ mục phụ theo trạng thái hoạt động. Không tăng radius vô hạn để bù dữ liệu không sạch.
+If ineligible sites are filtered out **after** GEOSEARCH **ASC COUNT N**, too few or zero matching sites may remain even when active sites exist slightly farther away. Consider fetching **N × k candidates** within a sensible budget or maintaining secondary indexes by operating status. Do not expand the radius indefinitely to compensate for stale data.
 
-### 15.2. Quy trình cập nhật điểm di động
+### 15.2. Workflow for Updating Moving Points
 
-Dịch vụ định vị xe có thể cập nhật liên tục bằng GEOADD:
+A vehicle tracking service can continuously update positions with GEOADD:
 
 ~~~redis
 GEOADD geo:{city-demo}:drivers 106.7050 10.7820 driver:42
 ~~~
 
-Một member được cập nhật tại vị trí mới; GEOSEARCH tiếp theo đọc trạng thái mới. Nhưng Geo index không tự lưu lịch sử, thứ tự sự kiện hoặc tuổi của lần cập nhật. Nếu cần loại tài xế quá cũ, nên lưu **lastUpdatedAt** ở cấu trúc khác và lọc theo điều kiện, cùng quy trình dọn member stale.
+A member is updated to its new position; subsequent GEOSEARCH queries read the new state. However, the Geo index does not automatically store history, event order, or update age. If stale drivers must be excluded, store **lastUpdatedAt** in another structure and filter accordingly, alongside a stale-member cleanup process.
 
-Không tự xóa một member chỉ dựa trên key TTL vì TTL áp dụng **toàn bộ Geo key**, không theo từng tài xế.
+Do not rely on key TTL to expire individual members, because TTL applies to the **entire Geo key**, not per driver.
 
-## 16. Mô hình Java với Spring Data Redis
+## 16. Java Pattern with Spring Data Redis
 
-Một ứng dụng Java có thể dùng **StringRedisTemplate** cho các lệnh Geo của Redis. API Spring Data Redis có thể khác nhau theo phiên bản, vì vậy cần kiểm tra phiên bản đã tích hợp, nhất là đối với các tùy chọn GEOSEARCH/GEOSEARCHSTORE mới.
+A Java application can use **StringRedisTemplate** for Redis Geo commands. Spring Data Redis APIs vary by version, so check your integrated version, especially for newer GEOSEARCH/GEOSEARCHSTORE options.
 
-### 16.1. Thêm điểm và đọc khoảng cách
+### 16.1. Adding Points and Reading Distance
 
 ~~~java
 import org.springframework.data.geo.Distance;
@@ -672,11 +672,11 @@ public final class GeoIndexService {
 }
 ~~~
 
-Ở đây **Point(x, y)** được truyền theo **x = longitude, y = latitude**. Phương thức add trả số member mới thêm theo ngữ nghĩa GEOADD; cập nhật tọa độ một member đã có có thể trả 0 dù vị trí đã đổi. Giá trị distance có thể là null nếu một trong các member không có.
+Here **Point(x, y)** is passed as **x = longitude, y = latitude**. The add method returns the count of newly added members following GEOADD semantics; updating an existing member's coordinates can return 0 even though its location changed. The distance value may be null if one of the members is missing.
 
-### 16.2. Gọi GEOSEARCH bằng low-level command
+### 16.2. Calling GEOSEARCH via Low-Level Command
 
-Để minh họa rõ cú pháp **FROMLONLAT / BYRADIUS / ASC / COUNT / WITHDIST**, có thể gọi lệnh Redis qua kết nối cấp thấp:
+To clearly illustrate **FROMLONLAT / BYRADIUS / ASC / COUNT / WITHDIST** syntax, you can invoke the Redis command via a low-level connection:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -724,13 +724,13 @@ public final class NearbyLookup {
 }
 ~~~
 
-Đoạn code dùng **RedisConnection.execute** để minh họa việc gửi trực tiếp một lệnh đến Redis khi driver hỗ trợ. **Object** trả về phụ thuộc driver và giao thức RESP, có thể chứa danh sách lồng nhau và byte array; trong production cần parse thành DTO rõ ràng (siteId, distanceKm) theo phiên bản Spring Data Redis/Lettuce/Jedis đang dùng. Nếu phiên bản Spring Data có API **GeoOperations.search** phù hợp, nên ưu tiên API typed thay vì xây chuỗi lệnh thủ công.
+This snippet uses **RedisConnection.execute** to demonstrate sending a command directly to Redis when the driver supports it. The returned **Object** depends on the driver and RESP protocol and may contain nested lists and byte arrays; in production, parse it into explicit DTOs (siteId, distanceKm) matching your Spring Data Redis/Lettuce/Jedis version. If your Spring Data version provides a suitable **GeoOperations.search** API, prefer the typed API over manually building raw commands.
 
-Trong code trên, count bị giới hạn tối đa 100 để tránh trả quá nhiều dữ liệu. Giá trị 100 chỉ là **quy tắc minh họa của ứng dụng**, không phải giới hạn bắt buộc của Redis.
+In the code above, count is capped at 100 to prevent returning excessive data. The value 100 is merely an **illustrative application rule**, not a mandatory Redis limit.
 
-### 16.3. Lưu kết quả bằng GEOSEARCHSTORE
+### 16.3. Storing Results with GEOSEARCHSTORE
 
-Ở tầng ứng dụng, lệnh tương ứng có dạng:
+At the application layer, the corresponding command looks like:
 
 ~~~redis
 GEOSEARCHSTORE geo:{city-demo}:cache:near geo:{city-demo}:sites
@@ -738,58 +738,58 @@ GEOSEARCHSTORE geo:{city-demo}:cache:near geo:{city-demo}:sites
   BYRADIUS 2 km ASC COUNT 20
 ~~~
 
-Có thể gửi bằng API geo search-and-store của thư viện nếu phiên bản hỗ trợ, hoặc low-level **RedisConnection.execute("GEOSEARCHSTORE", ...)** với tham số byte array và xử lý số lượng member trả về. Không nên đưa destination do client tự chọn mà không kiểm tra namespace; một request sai có thể ghi đè Geo key quan trọng.
+You can send it via the library's geo search-and-store API if supported by your version, or low-level **RedisConnection.execute("GEOSEARCHSTORE", ...)** with byte-array arguments and handling the returned member count. Never accept a client-supplied destination without validating its namespace; an invalid request could overwrite a critical Geo key.
 
-Đối với công việc thực tế, hãy gắn TTL hợp lý và kiểm tra rủi ro **source/destination cùng tên** trước khi STORE. Với Cluster, phải bảo đảm hai key cùng slot, và không dùng STOREDIST nếu cần truy vấn địa lý tiếp trên đích.
+In real deployments, attach an appropriate TTL and guard against **identical source/destination names** before storing. In Cluster, ensure both keys map to the same slot, and do not use STOREDIST if further geographic queries will run on the destination.
 
-## 17. TTL, eviction, replication và độ tin cậy
+## 17. TTL, Eviction, Replication, and Reliability
 
-### 17.1. TTL ở cấp Geo key
+### 17.1. Key-Level TTL on a Geo Key
 
 ~~~bash
 redis-cli EXPIRE 'geo:{city-demo}:sites' 3600
 redis-cli TTL 'geo:{city-demo}:sites'
 ~~~
 
-TTL áp dụng cho **toàn bộ Geo key**, không áp dụng từng member. Nếu muốn tài xế tự hết hạn sau 30 giây không cập nhật, cần một chỉ mục thời gian phụ hoặc hệ thống cleanup:
+TTL applies to the **entire Geo key**, not individual members. If you want a driver to expire after 30 seconds without updates, you need an auxiliary time index or cleanup system:
 
-- GEOADD cập nhật vị trí.
-- Ghi **lastSeen** theo driver ID hoặc một ZSet timestamp riêng.
-- Worker xác định driver quá hạn và **ZREM** khỏi Geo key tương ứng.
-- Đồng bộ hai bước theo quy tắc và cơ chế đối soát, đặc biệt nếu có nhiều cập nhật đồng thời.
+- GEOADD updates the location.
+- Record **lastSeen** per driver ID or in a separate timestamp ZSet.
+- A worker identifies overdue drivers and runs **ZREM** on the corresponding Geo key.
+- Synchronize both steps according to clear rules and reconciliation, especially under concurrent updates.
 
-**Không chỉ EXPIRE một Geo key** nếu muốn mỗi driver có thời hạn độc lập.
+**Do not merely EXPIRE a Geo key** if each driver requires an independent lifetime.
 
 ### 17.2. Eviction
 
-Nếu instance dùng **allkeys-lru/allkeys-lfu**, Redis có thể loại bỏ **cả Geo key** khi thiếu RAM, kể cả khi chưa hết TTL. Khi index mất, GEOSEARCH trả rỗng không có nghĩa ngoài đời không còn địa điểm nào.
+If the instance uses **allkeys-lru/allkeys-lfu**, Redis can evict **the entire Geo key** under memory pressure, even before TTL expires. When the index vanishes, GEOSEARCH returning empty does not mean no real-world locations exist.
 
-Cần phân biệt cache vị trí **có thể xây dựng lại** với dữ liệu định vị mà ứng dụng coi là nguồn sự thật. Với dữ liệu quan trọng, cân nhắc noeviction, nguồn database và cơ chế backup/đối soát; noeviction có thể làm lệnh ghi trả OOM khi đầy bộ nhớ.
+Distinguish between a **rebuildable** location cache and location data treated by the application as the source of truth. For critical data, consider `noeviction`, a backing database, and backup/reconciliation mechanisms; `noeviction` can cause write commands to return OOM errors when memory is full.
 
-### 17.3. Replication/failover
+### 17.3. Replication/Failover
 
-Cập nhật GEOADD và GEOSEARCHSTORE là các thao tác ghi chịu ngữ nghĩa persistence/replication của Redis. Một primary có thể xác nhận cập nhật trước khi dữ liệu đến hoặc được ghi bền vững ở mọi replica. Sau failover, Geo key có thể tạm thời không phản ánh cập nhật cuối mà client đã thấy.
+GEOADD and GEOSEARCHSTORE updates are write operations subject to Redis persistence/replication semantics. A primary may acknowledge an update before the data reaches or is persisted on every replica. After a failover, a Geo key may temporarily fail to reflect the latest update seen by a client.
 
-Nếu truy vấn vị trí cần độ mới rất cao, cần xác định rõ **read-after-write**, chính sách đọc replica, nguồn cập nhật và cách ứng dụng xử lý dữ liệu stale; không coi GEOSEARCH là một giao dịch địa lý toàn hệ thống.
+If location queries require high freshness, explicitly define **read-after-write** guarantees, replica read policies, update sources, and how the application handles stale data; do not treat GEOSEARCH as a system-wide distributed geographic transaction.
 
-## 18. Bảo vệ dữ liệu vị trí và quyền truy cập
+## 18. Protecting Location Data and Access Control
 
-Tọa độ vị trí của người dùng/thiết bị có thể là **dữ liệu nhạy cảm**. Dù Redis giúp truy vấn nhanh, việc lưu từng vị trí với ID cố định có thể cho phép suy ra lịch trình nếu dữ liệu bị truy cập trái phép.
+User or device coordinates can be **sensitive data**. Even though Redis enables fast queries, storing locations tied to fixed IDs can allow movement patterns to be inferred if accessed without authorization.
 
-Các biện pháp cần thiết:
+Essential safeguards:
 
-1. Chỉ thu thập vị trí khi có mục đích nghiệp vụ và quyền/đồng ý phù hợp.
-2. Giới hạn ACL Redis, bảo vệ kênh kết nối bằng TLS khi cần và tách key theo tenant.
-3. Không trả danh sách ID/tọa độ toàn bộ người dùng từ GEOSEARCH cho API công khai nếu không có kiểm tra quyền.
-4. Tránh ghi vị trí chính xác, ID định danh nhạy cảm và token vào log truy vấn.
-5. Đặt chính sách lưu trữ, dọn dữ liệu cũ và tối thiểu hóa độ chính xác nếu sản phẩm không cần chi tiết cao.
-6. Không dùng geo key hay dữ liệu cache của tenant này để trả kết quả cho tenant khác.
+1. Only collect location data when there is a valid business purpose and appropriate permission/consent.
+2. Restrict Redis ACLs, protect connections with TLS where needed, and isolate keys by tenant.
+3. Never return full lists of user IDs/coordinates from GEOSEARCH on public APIs without authorization checks.
+4. Avoid writing precise coordinates, sensitive identifiers, and tokens into query logs.
+5. Enforce retention policies, purge old data, and minimize precision if high granularity is unnecessary.
+6. Never serve one tenant's geo key or cached results to another tenant.
 
-Hash tag **{tenant42}** phục vụ phân bổ slot trong Redis Cluster, **không phải cơ chế bảo vệ tenant**. Quyền dữ liệu vẫn phải được thực thi ở ứng dụng và cấu hình hạ tầng.
+Hash tags like **{tenant42}** exist for slot placement in Redis Cluster, **not for tenant security isolation**. Data access control must still be enforced in application logic and infrastructure configuration.
 
-## 19. Chẩn đoán lỗi phổ biến
+## 19. Troubleshooting Common Issues
 
-Các lệnh quan sát cơ bản:
+Basic inspection commands:
 
 ~~~bash
 redis-cli TYPE 'geo:{city-demo}:sites'
@@ -804,29 +804,29 @@ redis-cli INFO stats
 redis-cli SLOWLOG GET 10
 ~~~
 
-| Dấu hiệu | Nguyên nhân cần xem | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| GEOADD báo lỗi tọa độ | Đảo lon/lat hoặc vượt miền hỗ trợ | Kiểm tra thứ tự, giới hạn và nguồn dữ liệu |
-| Tâm FROMMEMBER gây lỗi | Member chưa có hoặc đã bị xóa | GEOPOS/ZSCORE kiểm tra nguồn, xử lý missing |
-| Truy vấn không thấy site gần đó | Sai đơn vị, radius quá nhỏ, site chưa cập nhật hoặc sai key | Kiểm tra GEOPOS, GEODIST, tham số và namespace |
-| COUNT ANY không trả site gần nhất | ANY cho phép dừng sớm | Bỏ ANY nếu cần nearest-k |
-| Thứ tự kết quả thay đổi | Không dùng ASC/DESC hoặc tọa độ đang cập nhật | Yêu cầu ASC và định nghĩa snapshot |
-| BYBOX khác dự đoán BYRADIUS | Hình chữ nhật khác hình tròn | Xác nhận width/height, radius và unit |
-| ZSCORE không phải km | Score gốc là geohash | Dùng WITHDIST hoặc GEODIST |
-| GEOSEARCH trên đích STOREDIST không ra vị trí đúng | Score đã thành khoảng cách, không phải geohash | Chỉ dùng ZRANGE cho tập distance |
-| Cache đích biến mất sau STORE | Kết quả rỗng hoặc TTL/eviction | Kiểm tra số member trả về, TTL và policy |
-| Source Geo key mất sau GEOSEARCHSTORE | Destination trùng source hoặc bị ghi đè | Tách namespace và bảo vệ key nguồn |
-| CROSSSLOT | Source/destination khác slot | Dùng hash tag có chủ đích |
-| Latency tăng khi tìm vùng rất lớn | Nhiều ứng viên, sắp xếp và trả payload lớn | Thu nhỏ phạm vi, áp COUNT, đo tài nguyên |
-| Vị trí tài xế cũ vẫn xuất hiện | Chưa có lastSeen/cleanup theo member | Thêm chỉ mục thời gian và đối soát |
+| GEOADD returns coordinate error | Swapped lon/lat or out of supported range | Verify order, bounds, and source data |
+| FROMMEMBER center returns error | Member missing or already deleted | Check source with GEOPOS/ZSCORE, handle missing case |
+| Query misses nearby sites | Wrong unit, too small radius, site not updated, or wrong key | Check GEOPOS, GEODIST, parameters, and namespace |
+| COUNT ANY does not return nearest sites | ANY allows early stopping | Omit ANY when nearest-k is required |
+| Result order shifts | Not using ASC/DESC or coordinates updating | Require ASC and define snapshot semantics |
+| BYBOX differs from expected BYRADIUS | Rectangle differs from circle | Verify width/height, radius, and unit |
+| ZSCORE is not in km | Original score is a geohash | Use WITHDIST or GEODIST |
+| GEOSEARCH on STOREDIST destination gives wrong positions | Score became distance, no longer geohash | Only use ZRANGE for distance-sorted sets |
+| Cached destination vanishes after STORE | Empty query result or TTL/eviction | Check returned member count, TTL, and eviction policy |
+| Source Geo key lost after GEOSEARCHSTORE | Destination matched source or was overwritten | Separate namespaces and protect source keys |
+| CROSSSLOT | Source and destination in different slots | Design deliberate hash tags |
+| Latency spikes on huge search areas | Many candidates, sorting, and large payloads | Narrow range, apply COUNT, measure resource usage |
+| Stale driver locations keep appearing | Missing per-member lastSeen/cleanup | Add a time index and reconciliation |
 
-**SLOWLOG** chủ yếu phản ánh thời gian Redis thực thi lệnh, không bao gồm toàn bộ mạng và thời gian xếp hàng ở client. Không thấy lệnh trong SLOWLOG không chứng minh request end-to-end không chậm.
+**SLOWLOG** primarily reflects Redis server command execution time, excluding full network time and client-side queuing. Absence from SLOWLOG does not prove end-to-end requests are fast.
 
-## 20. Bài thực hành tổng hợp
+## 20. Comprehensive Lab Exercise
 
-Thực hành trên Redis local/staging riêng, dùng prefix **geo:{lab}:**. Không chỉnh maxmemory hoặc xóa Geo key production.
+Practice on a dedicated local/staging Redis instance using the prefix **geo:{lab}:**. Do not modify maxmemory or delete production Geo keys.
 
-### Bài 1 — Tạo Geo index
+### Exercise 1 — Create the Geo Index
 
 ~~~bash
 redis-cli DEL 'geo:{lab}:sites'
@@ -839,9 +839,9 @@ redis-cli TYPE 'geo:{lab}:sites'
 redis-cli GEOPOS 'geo:{lab}:sites' site:A site:B
 ~~~
 
-Giải thích tại sao TYPE trả zset và GEOPOS có thể không hiển thị tọa độ đúng từng chữ số như đầu vào.
+Explain why TYPE returns zset and why GEOPOS may not display the exact input digits.
 
-### Bài 2 — FROMMEMBER và FROMLONLAT
+### Exercise 2 — FROMMEMBER and FROMLONLAT
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{lab}:sites' \
@@ -851,9 +851,9 @@ redis-cli GEOSEARCH 'geo:{lab}:sites' \
   FROMLONLAT 106.7000 10.7800 BYRADIUS 2 km ASC WITHDIST
 ~~~
 
-So sánh kết quả. Vì sao chúng có thể gần như giống nhau, nhưng vẫn có khác biệt nhỏ do tọa độ site:A đã mã hóa/lượng tử hóa?
+Compare the results. Why are they almost identical, yet can still have tiny differences due to site:A's encoded/quantized coordinates?
 
-### Bài 3 — BYBOX và BYRADIUS
+### Exercise 3 — BYBOX and BYRADIUS
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{lab}:sites' \
@@ -863,9 +863,9 @@ redis-cli GEOSEARCH 'geo:{lab}:sites' \
   FROMLONLAT 106.7000 10.7800 BYRADIUS 3 km
 ~~~
 
-Vẽ hình tương ứng. Giải thích tại sao diện tích và tập member không bắt buộc bằng nhau.
+Sketch the corresponding shapes. Explain why their areas and returned member sets are not necessarily equal.
 
-### Bài 4 — COUNT so với COUNT ANY
+### Exercise 4 — COUNT vs. COUNT ANY
 
 ~~~bash
 redis-cli GEOSEARCH 'geo:{lab}:sites' \
@@ -877,9 +877,9 @@ redis-cli GEOSEARCH 'geo:{lab}:sites' \
   ASC COUNT 2 ANY
 ~~~
 
-Nêu sự khác nhau về **đảm bảo gần nhất**. Trên một tập dữ liệu nhỏ, hai câu lệnh có thể tình cờ trả cùng kết quả; không xem điều đó là bằng chứng ANY bảo đảm top-k.
+State the difference regarding **nearest guarantee**. On a small dataset, both commands might happen to return the same result; do not take that as proof that ANY guarantees top-k.
 
-### Bài 5 — Lưu một Geo subset
+### Exercise 5 — Store a Geo Subset
 
 ~~~bash
 redis-cli GEOSEARCHSTORE \
@@ -891,9 +891,9 @@ redis-cli GEOPOS 'geo:{lab}:nearby-hash' site:A
 redis-cli ZRANGE 'geo:{lab}:nearby-hash' 0 -1 WITHSCORES
 ~~~
 
-Giải thích tại sao score là geohash chứ không phải km. Sau đó thử GEOSEARCH trên Geo subset để thấy nó vẫn lưu tọa độ.
+Explain why the score is a geohash rather than km. Then try GEOSEARCH on the Geo subset to observe that it still preserves coordinates.
 
-### Bài 6 — Lưu khoảng cách bằng STOREDIST
+### Exercise 6 — Store Distances with STOREDIST
 
 ~~~bash
 redis-cli GEOSEARCHSTORE \
@@ -904,48 +904,48 @@ redis-cli GEOSEARCHSTORE \
 redis-cli ZRANGE 'geo:{lab}:nearby-distance' 0 -1 WITHSCORES
 ~~~
 
-Giải thích vì sao destination này **không nên dùng như Geo index**, và vì sao ZRANGE tăng dần gần tương ứng thứ tự khoảng cách đến tâm ở thời điểm STORE.
+Explain why this destination **should not be used as a Geo index**, and why ascending ZRANGE matches the distance order from the center at STORE time.
 
-### Bài 7 — TTL của kết quả lưu
+### Exercise 7 — TTL of Stored Results
 
 ~~~bash
 redis-cli EXPIRE 'geo:{lab}:nearby-hash' 60
 redis-cli TTL 'geo:{lab}:nearby-hash'
 ~~~
 
-Gọi GEOSEARCHSTORE lần nữa vào cùng destination, rồi kiểm tra lại TTL. Thảo luận vì sao một kết quả cache nên được tạo với TTL rõ ràng và cần tránh việc client crash giữa STORE và EXPIRE.
+Run GEOSEARCHSTORE again into the same destination, then check TTL again. Discuss why a cached result should be created with an explicit TTL and why client crashes between STORE and EXPIRE must be avoided.
 
-### Bài 8 — Thiết kế API geospatial cho nhiều pod Java
+### Exercise 8 — Designing a Geospatial API for Multiple Java Pods
 
-Giả sử có một dịch vụ giao hàng với:
+Suppose a delivery service has:
 
-- 100.000 địa điểm nhận hàng phân bố ở nhiều vùng.
-- Vị trí người dùng thay đổi khi di chuyển.
-- Cần trả tối đa 10 điểm gần nhất còn hoạt động.
-- Những địa điểm đã đóng cửa phải bị loại khỏi kết quả.
-- Redis Cluster có nhiều shard và API phải hoạt động khi một node failover.
+- 100,000 pickup locations spread across multiple regions.
+- User locations changing as they move.
+- A requirement to return up to 10 nearest active locations.
+- Closed locations must be excluded from results.
+- Redis Cluster has multiple shards and the API must keep working during a node failover.
 
-Hãy đề xuất tên Geo key/partition, vị trí lưu metadata, truy vấn GEOSEARCH phù hợp, COUNT ban đầu, cách xử lý không đủ 10 địa điểm hợp lệ, chính sách TTL/eviction và cách theo dõi độ trễ.
+Propose Geo key/partition names, metadata storage, suitable GEOSEARCH queries, initial COUNT, handling fewer than 10 valid places, TTL/eviction policy, and latency monitoring.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. GEOSEARCH khác GEOSEARCHSTORE ở tác dụng với Redis keyspace như thế nào?
-2. Khi nào nên dùng FROMMEMBER thay vì FROMLONLAT?
-3. Tại sao GEOADD và FROMLONLAT nhận **longitude trước latitude**?
-4. BYRADIUS 3 km có giống BYBOX 3 3 km không?
-5. ASC/DESC trong GEOSEARCH sắp theo geohash hay khoảng cách?
-6. COUNT 10 ANY có đảm bảo 10 site gần nhất không?
-7. WITHDIST, WITHCOORD và WITHHASH trả thêm thông tin gì?
-8. Vì sao ZSCORE của Geo key không phải khoảng cách kilomet?
-9. Khi GEOSEARCHSTORE không có STOREDIST, destination có còn dùng để tra cứu tọa độ không?
-10. Khi dùng STOREDIST, tại sao không được đọc destination như một Geo key?
-11. Khi truy vấn không có điểm phù hợp, destination cũ có luôn được giữ nguyên không?
-12. Vì sao phải dùng source/destination cùng hash slot trong Redis Cluster?
-13. TTL của một Geo key có làm từng member hết hạn riêng được không?
-14. Khi cần lọc “site đang mở cửa”, vì sao phải kết hợp Geo index với metadata và quy tắc nghiệp vụ?
-15. Redis Geo có trả khoảng cách lái xe thật trên mạng đường phố không?
-16. Khi nhiều request có tâm khác nhau cùng ghi một destination, lỗi dữ liệu có thể xảy ra như thế nào?
-17. Tại sao cache Geo query cần cả key phân biệt và TTL hợp lý?
-18. Cần bảo vệ thông tin vị trí của người dùng như thế nào khi lưu trong Redis?
+1. How does GEOSEARCH differ from GEOSEARCHSTORE in its effect on the Redis keyspace?
+2. When should you use FROMMEMBER instead of FROMLONLAT?
+3. Why do GEOADD and FROMLONLAT take **longitude before latitude**?
+4. Is BYRADIUS 3 km the same as BYBOX 3 3 km?
+5. Does ASC/DESC in GEOSEARCH sort by geohash or by distance?
+6. Does COUNT 10 ANY guarantee the 10 nearest sites?
+7. What extra information do WITHDIST, WITHCOORD, and WITHHASH return?
+8. Why is ZSCORE of a Geo key not a distance in kilometers?
+9. When GEOSEARCHSTORE runs without STOREDIST, can destination still be used to look up coordinates?
+10. When using STOREDIST, why must destination not be read as a Geo key?
+11. When a query finds no matching points, is the previous destination always preserved?
+12. Why must source and destination share a hash slot in Redis Cluster?
+13. Can a Geo key's TTL expire individual members independently?
+14. When filtering for "currently open sites", why must the Geo index be combined with metadata and business rules?
+15. Does Redis Geo return real driving distance on the road network?
+16. When multiple requests with different centers write to the same destination, what data errors can occur?
+17. Why does caching Geo queries require both distinct keys and an appropriate TTL?
+18. How should user location data be protected when stored in Redis?
 
-**Điểm cần nhớ:** **GEOSEARCH** truy vấn các member của Geo index theo **tâm + hình vùng + cách sắp xếp**, còn **GEOSEARCHSTORE** ghi tập tìm được sang một **Sorted Set đích**. Các tùy chọn **FROMMEMBER/FROMLONLAT**, **BYRADIUS/BYBOX**, **ASC/DESC**, **COUNT/ANY** và **WITHDIST/WITHCOORD/WITHHASH** quyết định hình học và dữ liệu trả về. **STOREDIST** thay score vị trí bằng **khoảng cách**, vì vậy làm thay đổi cách sử dụng destination. Khi triển khai thực tế, hãy kiểm soát sai số tọa độ, hash slot, TTL/eviction, quyền truy cập và quy tắc nghiệp vụ thay vì coi Redis Geo là một dịch vụ bản đồ hoàn chỉnh.
+**Key Takeaways:** **GEOSEARCH** queries Geo index members by **center + region shape + sort order**, while **GEOSEARCHSTORE** writes the matching set into a **destination Sorted Set**. The options **FROMMEMBER/FROMLONLAT**, **BYRADIUS/BYBOX**, **ASC/DESC**, **COUNT/ANY**, and **WITHDIST/WITHCOORD/WITHHASH** govern the geometry and returned fields. **STOREDIST** replaces location scores with **distances**, thereby changing how the destination can be used. In production deployments, manage coordinate error, hash slots, TTL/eviction, access control, and business rules rather than treating Redis Geo as a complete mapping service.

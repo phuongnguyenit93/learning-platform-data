@@ -1,72 +1,72 @@
-# Validation error semantics — Ngữ nghĩa lỗi kiểm tra dữ liệu nghiệp vụ
+# Validation Error Semantics — Error Semantics in Business Data Validation
 
-## 1. Một thông báo lỗi là một phần của hợp đồng nghiệp vụ
+## 1. An Error Message Is Part of the Business Contract
 
-Khi API trả lỗi, client cần hiểu không chỉ câu chữ mà cả ý nghĩa xử lý: request đã được nhận chưa, có phải sửa dữ liệu không, có được gửi lại không và lần gửi lại có thể tạo hiệu ứng trùng không.
+When an API returns an error, the client needs to understand not only the wording but also the processing semantics: was the request accepted, must data be edited, can it be retried, and could retrying create duplicate side effects?
 
-Ví dụ, ba tình huống sau không thể được biểu diễn an toàn bằng cùng một thông báo “Dữ liệu không hợp lệ”:
+For example, the following three situations cannot be safely represented by the same `"Invalid data"` message:
 
-- Hồ sơ thiếu mục đích thanh toán, chưa được gửi duyệt.
-- Hồ sơ đã được người khác sửa, request đang dùng version cũ.
-- Lệnh thanh toán có thể đã được nhận nhưng response bị mất.
+- The record lacks a payment purpose and has not been submitted.
+- The record was modified by someone else, and the request used a stale version.
+- The payment command may already have been accepted, yet the response was lost.
 
-Nếu client hiểu tình huống cuối như lỗi dữ liệu, nó có thể tạo request mới với key mới và làm phát sinh lần chi thứ hai. Nếu server trả chi tiết quá sớm, thông báo lỗi cũng có thể tiết lộ hóa đơn, người nhận hoặc trạng thái của đối tượng ngoài quyền truy cập.
+If the client interprets the last situation as a data error, it might create a new request with a new key and trigger a second payout. If the server returns details too early, the error message might also disclose an invoice, recipient, or state of an object outside the caller's access rights.
 
-**Validation error semantics** là việc định nghĩa chính xác lỗi có nghĩa gì đối với input, quyền truy cập, trạng thái nghiệp vụ, kết quả xử lý và hành động phục hồi.
+**Validation error semantics** is defining precisely what an error means for inputs, access control, business state, processing outcomes, and recovery actions.
 
-Bài học dùng quy trình gửi duyệt đề nghị thanh toán làm ví dụ, đồng thời chỉ ra những khác biệt khi có command bất đồng bộ hoặc tác động ra hệ thống bên ngoài.
+This lesson uses the payment-request submission workflow as an example, while also highlighting differences when asynchronous commands or external-system side effects are involved.
 
-## 2. Đừng gộp mọi thất bại thành lỗi validation
+## 2. Do Not Collapse All Failures into Validation Errors
 
-| Nhóm thất bại | Câu hỏi chính | Ví dụ | Hướng xử lý thường gặp |
+| Failure category | Primary question | Example | Common recovery path |
 | --- | --- | --- | --- |
-| Cú pháp hoặc kiểu dữ liệu | Request có đọc được theo hợp đồng không? | JSON hỏng, ID không đúng định dạng | Sửa cách tạo request |
-| Xác thực | Đã xác định được danh tính hợp lệ chưa? | Credential không hợp lệ | Xác thực lại theo cơ chế hệ thống |
-| Phân quyền | Chủ thể có được thực hiện hoặc biết chi tiết không? | Dùng ID hồ sơ tenant khác | Không truy cập trái phép; không chỉ sửa field để thử lại |
-| Validation nghiệp vụ | Candidate có đủ điều kiện theo rule không? | Thiếu giải trình hoặc bằng chứng chưa đạt | Sửa dữ liệu hoặc bổ sung bằng chứng |
-| Xung đột trạng thái hoặc version | Request có dựa trên trạng thái còn phù hợp không? | Draft đã bị sửa hoặc hồ sơ đã đóng | Đọc lại tài nguyên và quyết định lại |
-| Trùng ý định hoặc dùng key sai | Đang retry cùng command hay tạo command khác? | Cùng key nhưng đổi nội dung | Làm theo hợp đồng idempotency |
-| Lỗi tạm thời của nguồn cần thiết | Có thể đánh giá đủ điều kiện không? | Nguồn xác minh không sẵn sàng | Chờ hoặc thử lại theo chính sách |
-| Kết quả xử lý chưa xác định | Có thể khẳng định command chưa được nhận không? | Mất kết nối quanh commit hoặc timeout nhà cung cấp | Tra cứu hoặc retry đúng command, không tạo hiệu ứng mới |
+| Syntax or data type | Can the request be parsed per contract? | Malformed JSON, invalid ID format | Fix how the request is constructed |
+| Authentication | Has a valid identity been established? | Invalid credentials | Re-authenticate via system mechanism |
+| Authorization | May the principal act on or know details of this object? | Using a record ID from another tenant | Deny unauthorized access; never just edit fields and retry |
+| Business validation | Does the candidate satisfy the rules? | Missing justification or ineligible evidence | Edit data or supply evidence |
+| State or version conflict | Is the request based on a still-applicable state? | Draft was modified or record is closed | Re-read resource and decide again |
+| Duplicate intent or key misuse | Retrying the same command or creating a different one? | Same key with changed content | Follow the idempotency contract |
+| Transient failure of required source | Can eligibility even be evaluated? | Verification source unavailable | Wait or retry per policy |
+| Indeterminate processing outcome | Can the server confirm the command was not accepted? | Disconnect near commit or provider timeout | Query status or retry exact command; never create a new effect |
 
-Phân loại là để hướng dẫn đúng hành động và giữ bất biến, không phải để gán một mã HTTP cố định cho mọi trường hợp có tên tương tự.
+Categorization exists to guide proper actions and preserve invariants—not to assign a fixed HTTP code to every similarly named situation.
 
-Một lỗi không thể đánh giá policy vì thiếu nguồn không đồng nghĩa input sai. Một timeout sau khi gửi yêu cầu ra ngoài không chứng minh nghiệp vụ đã thất bại.
+An inability to evaluate policy due to a missing source does not mean the input is wrong. A timeout after sending an external request does not prove the business operation failed.
 
-## 3. Xác định lỗi thuộc action nào và candidate nào
+## 3. Identify Which Action and Which Candidate the Error Belongs To
 
-Validation phải gắn với ý định nghiệp vụ cụ thể:
+Validation must bind to a specific business intent:
 
 ```text
 validate(candidate, action, policy_revision, trusted_context)
 ```
 
-Một bản nháp có thể được lưu khi còn thiếu thông tin nhưng không được gửi duyệt. Một hồ sơ đã gửi không được chỉnh các trường trọng yếu bằng endpoint lưu draft.
+A draft may be saved while incomplete, yet must not be submitted for approval. A submitted record must not have critical fields edited via the draft-saving endpoint.
 
-Ví dụ:
+Examples:
 
-| Action | Tình huống | Ngữ nghĩa phù hợp |
+| Action | Situation | Appropriate semantics |
 | --- | --- | --- |
-| Lưu draft | Mục đích còn để trống và policy cho phép chuẩn bị dần | Không nhất thiết là lỗi |
-| Gửi duyệt | Mục đích bắt buộc nhưng trống | Lỗi điều kiện gửi duyệt |
-| Gửi duyệt | Hồ sơ không còn ở `DRAFT` | Xung đột action với trạng thái hiện tại |
-| Duyệt | Bằng chứng thuộc content version cũ | Không đủ bằng chứng cho nội dung đang duyệt |
-| Nhận thực thi | Phê duyệt hết hiệu lực tại gate | Không còn điều kiện cấp quyền thực thi mới |
+| Save draft | Purpose is still blank and policy permits gradual drafting | Not necessarily an error |
+| Submit for approval | Purpose is required yet blank | Submission-condition error |
+| Submit for approval | Record is no longer in `DRAFT` | Action conflict with current state |
+| Approve | Evidence belongs to an older content version | Insufficient evidence for the content under approval |
+| Accept for execution | Approval expired at the gate | No longer eligible to grant new execution authority |
 
-Không dùng một cờ `valid=false` mà không biết nó có nghĩa cho bước nào. Cũng không báo lỗi theo bản dữ liệu cũ rồi lưu một candidate khác.
+Do not use a single `valid=false` flag without knowing which step it refers to. Also never report errors against an old data copy while persisting a different candidate.
 
-### 3.1. Điều kiện nghiệp vụ và lỗi kỹ thuật cần ranh giới
+### 3.1. Boundary Between Business Conditions and Technical Failures
 
-“Không có bằng chứng bắt buộc” khác với “không kết nối được kho bằng chứng”. Trường hợp đầu có thể hướng người dùng bổ sung. Trường hợp sau không nên khiến người dùng tải thêm file hoặc đổi nội dung để vượt một sự cố hệ thống.
+"Missing required evidence" differs from "cannot reach the evidence store." The first guides the user to upload evidence. The second must never push the user to upload more files or alter content to bypass a system outage.
 
-## 4. Hợp đồng lỗi gồm những thành phần nào?
+## 4. What Components Make Up an Error Contract?
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```json
 {
   "code": "PAYMENT_SUBMISSION_INVALID",
-  "message": "Chưa thể gửi duyệt. Hãy kiểm tra các thông tin được đánh dấu.",
+  "message": "Cannot submit yet. Please review the highlighted fields.",
   "operationOutcome": "NOT_ACCEPTED",
   "recovery": {
     "action": "EDIT_INPUT"
@@ -85,93 +85,93 @@ Một cấu trúc minh họa:
 }
 ```
 
-Đây là hợp đồng ứng dụng được chọn cho bài, không phải một bộ field bắt buộc chung cho mọi API.
+This is the application contract chosen for the lesson, not a mandatory set of fields for every API.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `code` | Mã ổn định mô tả loại thất bại ở mức action |
-| `message` | Giải thích phù hợp cho người dùng, có thể bản địa hóa |
-| `operationOutcome` | Điều server biết về việc nhận xử lý ý định tương ứng |
-| `recovery.action` | Hướng phục hồi có cấu trúc, không phải một quyền mới |
-| `violations` | Những lỗi field hoặc rule được phép tiết lộ |
-| `correlationId` | Liên kết lần gọi với dữ liệu điều tra phía server |
+| `code` | Stable action-level failure category code |
+| `message` | User-appropriate explanation; may be localized |
+| `operationOutcome` | What the server knows about acceptance of the corresponding intent |
+| `recovery.action` | Structured recovery guidance, not a new grant of authority |
+| `violations` | Field or rule errors permitted for disclosure |
+| `correlationId` | Links the call to server-side investigative data |
 
-Không bắt client phân tích chuỗi `message` để quyết định có retry hoặc có giữ nguyên key không. Chuỗi dịch có thể thay đổi mà ngữ nghĩa xử lý không thay đổi.
+Never force the client to parse the `message` string to decide whether to retry or keep the same key. Translated strings may change without altering processing semantics.
 
-### 4.1. Mã lỗi khác với tên exception
+### 4.1. Error Codes Differ from Exception Names
 
-Những tên như `NullPointerException`, mã lỗi driver hoặc tên constraint nội bộ không nên tự trở thành hợp đồng công khai.
+Names such as `NullPointerException`, driver error codes, or internal constraint names should never automatically become the public contract.
 
-Server cần ánh xạ những tình huống đã biết sang mã nghiệp vụ ổn định. Một lỗi lập trình không nên bị đổi tên thành lỗi người dùng chỉ để tránh trả lỗi hệ thống.
+The server must map known situations to stable business codes. A programming bug must not be relabeled as a user error solely to avoid returning a system error.
 
-### 4.2. Tham số thông báo phải có danh sách cho phép
+### 4.2. Message Parameters Require an Allowlist
 
-Có thể trả giới hạn hợp lệ nếu người gọi được phép biết, chẳng hạn số phần tử tối đa. Không tự đính kèm toàn bộ giá trị bị từ chối, số tài khoản, token hoặc dữ liệu của đối tượng tham chiếu.
+Valid limits such as maximum item counts may be returned if the caller is authorized to know them. Never automatically attach full rejected values, account numbers, tokens, or referenced-object data.
 
-Tham số cần có kiểu, giới hạn kích thước và quy tắc hiển thị. Không truyền thẳng `exception.getMessage()` hoặc cả entity vào response.
+Parameters need types, size caps, and display rules. Never pass `exception.getMessage()` or entire entities straight into responses.
 
-## 5. Kết quả nhận xử lý phải được diễn đạt riêng
+## 5. Processing Outcomes Must Be Expressed Separately
 
-Một mô hình hữu ích gồm:
+A useful model includes:
 
-| `operationOutcome` | Ý nghĩa cần bảo đảm |
+| `operationOutcome` | Guarantee required |
 | --- | --- |
-| `NOT_ACCEPTED` | Ý định đang được phản hồi chưa được nhận thành công theo hợp đồng của action |
-| `ACCEPTED` | Đã có command hoặc thay đổi được nhận bền vững; công việc tiếp theo có thể chưa hoàn tất |
-| `UNKNOWN` | Server chưa có đủ bằng chứng để kết luận việc nhận hoặc hiệu ứng liên quan |
+| `NOT_ACCEPTED` | The intent being answered has not been accepted under the action's contract |
+| `ACCEPTED` | A command or mutation has been durably accepted; downstream work may still be pending |
+| `UNKNOWN` | The server lacks sufficient evidence to conclude acceptance or related effects |
 
-Chỉ trả `NOT_ACCEPTED` khi hệ thống thực sự có cơ sở cho khẳng định đó. Không suy từ mã `500`, timeout hay mất kết nối rằng mọi thay đổi chắc chắn đã rollback.
+Return `NOT_ACCEPTED` only when the system truly has grounds for that assertion. Never infer from a `500`, timeout, or disconnect that all changes definitely rolled back.
 
-### 5.1. Validation trước ghi dữ liệu
+### 5.1. Validation Before Persisting Data
 
-Nếu action chưa tạo command, chưa ghi hiệu ứng và validation đã từ chối candidate trước bước ghi, server thường có thể kết luận không nhận ý định đó.
+If the action has created no command, written no effects, and validation rejected the candidate before the write step, the server can usually conclude the intent was not accepted.
 
-Nếu đã ghi dữ liệu rồi gặp lỗi, cần biết transaction đã rollback theo bảo đảm nào. Nếu tình trạng commit không rõ hoặc đã có tác động ngoài transaction, phản hồi không được khẳng định kết quả mà hệ thống chưa biết.
+If data was already written before an error occurred, know under what guarantees the transaction rolled back. If commit status is unclear or effects escaped the transaction, the response must never claim an outcome the system does not know.
 
-### 5.2. Chấp nhận chưa có nghĩa hoàn tất
+### 5.2. Acceptance Does Not Mean Completion
 
-Một request bất đồng bộ có thể trả `202 Accepted` cùng operation ID hoặc status URL. Điều đó không có nghĩa tiền đã chuyển hoặc mọi bước đã thành công.
+An asynchronous request may return `202 Accepted` with an operation ID or status URL. That does not mean funds moved or every step succeeded.
 
-Nếu validation nghiệp vụ cuối được thực hiện bởi worker, API cần nói rõ nó mới nhận công việc, chưa kết luận mọi điều kiện của bước sau đều đạt. Kết quả của operation phải thể hiện những thất bại về sau theo mô hình trạng thái đã định nghĩa.
+If final business validation is performed by a worker, the API must make clear it only accepted the work rather than concluding all downstream conditions pass. Later failures must appear in the operation outcome under the defined state model.
 
-### 5.3. Tránh diễn giải sai lỗi dùng lại key
+### 5.3. Avoid Misinterpreting Key-Reuse Errors
 
-Khi cùng key được gửi với nội dung khác, việc từ chối nội dung mới không chứng minh command gốc chưa được nhận. Client phải kiểm tra command gốc nếu cần, thay vì đọc một mã lỗi rồi kết luận có thể tạo hiệu ứng mới an toàn.
+When the same key is sent with different content, rejecting the new content does not prove the original command was not accepted. The client must inspect the original command if needed, rather than reading an error code and assuming it is safe to create a new side effect.
 
-Phạm vi của mọi phát biểu về kết quả phải rõ: ý định nào, key nào và command nào đang được nói đến.
+The scope of every outcome statement must be explicit: which intent, which key, and which command is being discussed.
 
-## 6. Mã HTTP và mã nghiệp vụ hỗ trợ nhau
+## 6. HTTP Status Codes and Business Codes Support Each Other
 
-Một cách ánh xạ nhất quán cho ví dụ:
+A consistent mapping for the example:
 
-| Tình huống | HTTP minh họa | Mã nghiệp vụ minh họa |
+| Situation | Illustrative HTTP | Illustrative business code |
 | --- | --- | --- |
-| JSON hoặc kiểu dữ liệu không đọc được | `400` | `INPUT_MALFORMED` |
-| Request vượt giới hạn kích thước | `413` | `REQUEST_TOO_LARGE` |
-| Danh tính không hợp lệ | `401` | `AUTHENTICATION_REQUIRED` |
-| Không có quyền action trên đối tượng được phép nhận biết | `403` | `ACTION_NOT_ALLOWED` |
-| Không có đối tượng trong phạm vi được phép tra cứu | `404` | `RESOURCE_NOT_FOUND` |
-| Candidate đọc được nhưng không đạt rule gửi duyệt | `422` | `PAYMENT_SUBMISSION_INVALID` |
-| Version hoặc trạng thái không còn phù hợp | `409` | `RESOURCE_VERSION_CONFLICT` hoặc `STATE_CONFLICT` |
-| Cùng key nhưng khác ý định | `409` | `IDEMPOTENCY_KEY_REUSED` |
-| Nguồn bắt buộc tạm thời không sẵn sàng | `503` | `VALIDATION_DEPENDENCY_UNAVAILABLE` |
-| Lỗi ngoài dự kiến | `500` | `PROCESSING_FAILED` |
+| Unreadable JSON or wrong data types | `400` | `INPUT_MALFORMED` |
+| Request exceeds size limit | `413` | `REQUEST_TOO_LARGE` |
+| Invalid identity | `401` | `AUTHENTICATION_REQUIRED` |
+| No permission for action on a discoverable object | `403` | `ACTION_NOT_ALLOWED` |
+| Object absent from allowed lookup scope | `404` | `RESOURCE_NOT_FOUND` |
+| Readable candidate fails submission rules | `422` | `PAYMENT_SUBMISSION_INVALID` |
+| Version or state no longer eligible | `409` | `RESOURCE_VERSION_CONFLICT` or `STATE_CONFLICT` |
+| Same key with different intent | `409` | `IDEMPOTENCY_KEY_REUSED` |
+| Required source temporarily unavailable | `503` | `VALIDATION_DEPENDENCY_UNAVAILABLE` |
+| Unexpected failure | `500` | `PROCESSING_FAILED` |
 
-Hệ thống có thể chọn cách phân chia một số lỗi input khác, nhưng phải thống nhất và tài liệu hóa. Không ép mọi lỗi vào `400`, cũng không trả `200` với `success=false` rồi kỳ vọng các thành phần trung gian hiểu cùng một nghĩa.
+Systems may split some input errors differently, provided it is consistent and documented. Never cram every error into `400`, and never return `200` with `success=false` expecting intermediaries to understand the same semantics.
 
-Mã HTTP không tự cho biết command đã commit hay chưa. Một lỗi `500` có thể xuất hiện trước hoặc sau điểm nhận bền vững. Hướng phục hồi phải dựa thêm trên hợp đồng operation và idempotency.
+An HTTP status code alone does not reveal whether a command committed. A `500` can occur before or after the durable acceptance point. Recovery guidance must also rely on the operation and idempotency contracts.
 
-### 6.1. `403` hay `404` là quyết định về tiết lộ
+### 6.1. `403` vs. `404` Is a Disclosure Decision
 
-Có thể dùng phản hồi không tìm thấy cho cả đối tượng không tồn tại và đối tượng ngoài phạm vi tra cứu, nếu chính sách muốn hạn chế xác nhận sự tồn tại.
+You can return not-found for both non-existent objects and out-of-scope objects if policy aims to restrict existence confirmation.
 
-Không chỉ đổi status rồi vẫn trả `currentState`, owner hoặc lý do “hóa đơn thuộc tenant B”. Cấu trúc, field và chi tiết lỗi cũng phải tuân theo cùng chính sách tiết lộ.
+Do not merely swap the status code while still returning `currentState`, `owner`, or `"invoice belongs to tenant B"`. Structure, fields, and error details must follow the same disclosure policy.
 
-## 7. Field error, cross-field error và lỗi cấp action
+## 7. Field Errors, Cross-Field Errors, and Action-Level Errors
 
-### 7.1. Lỗi một field
+### 7.1. Single-Field Errors
 
-Ví dụ `purpose` bắt buộc hoặc số lượng phải dương. Field path cần ổn định theo hợp đồng API, không phải tên thuộc tính Java hoặc cột dữ liệu tự động lộ ra ngoài.
+For example, `purpose` is required or `quantity` must be positive. Field paths must be stable per the API contract rather than Java property names or database columns leaking outward.
 
 ```json
 {
@@ -180,9 +180,9 @@ Ví dụ `purpose` bắt buộc hoặc số lượng phải dương. Field path 
 }
 ```
 
-### 7.2. Lỗi quan hệ nhiều field
+### 7.2. Cross-Field Relationship Errors
 
-Ví dụ một loại yêu cầu cần đúng một trong hai nguồn chứng minh, hoặc ngày kết thúc phải sau ngày bắt đầu. Không nên gắn tùy tiện lỗi vào một field rồi khiến người dùng sửa sai chỗ.
+For instance, a request type requires exactly one of two supporting sources, or end date must follow start date. Never arbitrarily pin the error on one field and mislead the user into fixing the wrong place.
 
 ```json
 {
@@ -191,86 +191,86 @@ Ví dụ một loại yêu cầu cần đúng một trong hai nguồn chứng mi
 }
 ```
 
-Các field liên quan và mã lỗi phải do rule phía server xác định từ danh sách cho phép. Không lấy một chuỗi đường dẫn tùy ý do client gửi để xây response nội bộ.
+Related fields and error codes must be determined by server-side rules from an allowlist. Never construct internal response paths from an arbitrary client-supplied string.
 
-### 7.3. Lỗi không có field cần sửa
+### 7.3. Errors with No Editable Field
 
-Một hồ sơ đã đóng hoặc một phiên bản đã cũ không nhất thiết có field nào sửa được để giải quyết. Trả lỗi cấp action cùng hướng đọc lại tài nguyên hoặc quy trình tiếp theo.
+A closed record or stale version does not necessarily have an editable field that resolves the problem. Return an action-level error with guidance to reload the resource or follow the next workflow step.
 
-Không đánh dấu field số tiền là sai nếu vấn đề thật là quyền không còn hoặc hệ thống xác minh đang lỗi.
+Do not mark the amount field as invalid when the real issue is revoked permissions or an unreachable verification service.
 
-### 7.4. Lỗi trong danh sách
+### 7.4. Errors Inside Lists
 
-Một path như `items[2].quantity` chỉ có ý nghĩa nếu nó tham chiếu đúng thứ tự của candidate đã đánh giá. Với danh sách có thể sắp xếp lại, có thể dùng thêm một `clientItemId` ổn định, được kiểm tra độ dài và tính duy nhất.
+A path like `items[2].quantity` is meaningful only if it refers to the exact order of the evaluated candidate. For reorderable lists, an optional stable `clientItemId`—validated for length and uniqueness—can be used.
 
-`clientItemId` giúp đối chiếu dòng, không phải chứng cứ quyền sở hữu. ID đối tượng và tenant vẫn phải được server kiểm tra riêng.
+`clientItemId` helps correlate lines, not prove ownership. Object IDs and tenants must still be verified separately by the server.
 
-## 8. Thứ tự kiểm tra ảnh hưởng trực tiếp đến bảo mật
+## 8. Validation Order Directly Affects Security
 
-Một luồng phù hợp cho action gửi duyệt có thể là:
-
-```text
-Giới hạn request và parse an toàn
-  → xác thực
-  → xác định tenant và quyền trên đối tượng
-  → kiểm tra idempotency đã được nhận
-  → kiểm tra version và trạng thái của lần gửi mới
-  → dựng candidate từ nguồn được phép
-  → đánh giá rule nghiệp vụ
-  → nhận thay đổi, ghi audit và outbox
-```
-
-Một số kiểm tra cú pháp hoặc giới hạn dữ liệu phải diễn ra trước khi có ngữ cảnh đầy đủ. Điều đó không cho phép đọc đối tượng ngoài quyền để trả lỗi nghiệp vụ chi tiết.
-
-### 8.1. Không biến validation thành công cụ dò đối tượng
-
-Ví dụ nguy hiểm:
+An appropriate flow for submission can be:
 
 ```text
-Caller không có quyền trên hóa đơn X.
-Server trả: X tồn tại, đã xác minh, thiếu một phê duyệt của trưởng phòng Y.
+Request limits and safe parsing
+  → authentication
+  → resolve tenant and object-level permissions
+  → check already-accepted idempotency
+  → check version and state for new submission
+  → build candidate from permitted sources
+  → evaluate business rules
+  → accept mutation, write audit and outbox
 ```
 
-Thông tin đó có thể nhạy cảm dù server chưa tạo giao dịch. Kiểm tra phạm vi trước khi dựng hoặc công bố những lỗi phụ thuộc dữ liệu được bảo vệ.
+Some syntactic checks or size bounds must run before full context exists. That never authorizes reading unauthorized objects just to craft detailed business errors.
 
-### 8.2. Không gom lỗi qua mọi lớp một cách mù quáng
+### 8.1. Do Not Turn Validation into an Object-Enumeration Tool
 
-Có thể gom nhiều lỗi field sau khi đã xác định người gọi được biết nội dung candidate. Không gom cả lỗi quyền, dữ liệu của đối tượng tham chiếu ngoài scope và nội dung nội bộ vào một response “tiện cho frontend”.
+Dangerous example:
 
-Một thông báo chung có thể là lựa chọn đúng cho lỗi tham chiếu không dùng được, trong khi audit giữ reason code chi tiết theo quyền điều tra.
+```text
+Caller lacks permission on invoice X.
+Server responds: X exists, is verified, missing approval from manager Y.
+```
 
-### 8.3. Không hứa che giấu hoàn toàn chỉ bằng đổi câu chữ
+That information can be sensitive even if the server created no transaction. Check scope before building or disclosing errors that depend on protected data.
 
-Thông báo, status và dữ liệu trả về nhất quán giúp giảm rò rỉ. Thời gian xử lý, đường cache hoặc số lượng kết quả cũng có thể tạo khác biệt. Cần kiểm tra các đường đó theo mô hình đe dọa, không tuyên bố rằng dùng cùng chuỗi lỗi đã loại bỏ mọi khả năng suy đoán.
+### 8.2. Do Not Blindly Aggregate Errors Across Every Layer
 
-## 9. Ngữ nghĩa thời điểm và phiên bản của lỗi
+Multiple field errors can be aggregated once the caller is confirmed authorized to view candidate contents. Never bundle authorization errors, out-of-scope reference details, and internal content into one response "for frontend convenience."
 
-Validation phản ánh candidate và policy tại lần đánh giá cụ thể, không phải một phán quyết vĩnh viễn.
+A generic message may be the right choice for an unusable reference error, while the audit log keeps detailed reason codes under investigative access controls.
 
-Ví dụ:
+### 8.3. Do Not Promise Perfect Concealment Solely by Changing Text
 
-- Evidence chưa đạt hôm nay có thể được chấp nhận sau khi xác minh.
-- Hạn mức có thể thay đổi trước lần gửi tiếp theo.
-- Bản nháp có thể được người khác sửa ngay sau khi API trả lỗi.
-- Policy mới có thể yêu cầu thêm thông tin.
+Consistent messages, statuses, and response bodies reduce leakage. Processing timing, cache paths, or result counts can still create differences. Test those channels per your threat model rather than claiming identical error strings eliminate all inference.
 
-Client cần gắn lỗi với phiên bản biểu mẫu đã gửi. Không giữ lỗi trên field mà người dùng đã sửa rồi cho rằng đó là kết luận của candidate mới.
+## 9. Point-in-Time and Version Semantics of Errors
 
-### 9.1. Bản xem trước không phải quyền thực thi
+Validation reflects the candidate and policy at a specific evaluation instant, not a permanent verdict.
 
-Endpoint kiểm tra trước có thể giúp hiển thị lỗi sớm. Đến lúc nhận hành động, server vẫn phải kiểm tra dữ liệu hiện tại hoặc xác minh snapshot được phép dùng.
+For example:
 
-Một response “validation passed” không được biến thành bearer token cho bất kỳ nội dung nào về sau. Nếu phát hành permit, nó cần ràng buộc action, đối tượng, version, nội dung, thời hạn và các nghĩa vụ theo một cơ chế riêng.
+- Evidence failing today may be accepted after verification completes.
+- Limits can change before the next submission attempt.
+- A draft may be edited by someone else immediately after the API returns an error.
+- A new policy may require additional information.
 
-### 9.2. Lỗi version không nên bị tự sửa ngầm
+The client must tie errors to the submitted form version. Never keep an error stuck on a field the user already fixed or treat it as a verdict on a new candidate.
 
-Khi expected version đã cũ, không lấy version mới rồi thực hiện lại mà không xem người dùng có đang xác nhận đúng nội dung hay không. Đặc biệt với giá, số tiền, người nhận và điều kiện phê duyệt, tải lại có thể dẫn đến một ý định khác cần được xác nhận lại.
+### 9.1. A Preview Is Not Execution Authority
 
-## 10. Transaction: báo lỗi phải đi cùng trạng thái dữ liệu đúng
+A pre-check endpoint can help surface errors early. When accepting the actual action, the server still validates current data or verifies a permitted snapshot.
 
-### 10.1. Response lỗi không tự rollback dữ liệu
+A `"validation passed"` response must never become a bearer token for arbitrary future content. If a permit is issued, it must strictly bind action, object, version, content, expiration, and obligations via its own mechanism.
 
-Ví dụ dễ gây lỗi:
+### 9.2. Version Errors Should Not Be Silently Auto-Fixed
+
+When an expected version is stale, never fetch the new version and re-execute without checking whether the user is confirming the exact content. Especially for prices, amounts, recipients, and approval conditions, reloading may present a different intent requiring explicit re-confirmation.
+
+## 10. Transactions: Reporting an Error Must Align with Data State
+
+### 10.1. An Error Response Does Not Automatically Roll Back Data
+
+Error-prone example:
 
 ```java
 @Transactional
@@ -285,25 +285,25 @@ public SubmitResult submit(Command command) {
 }
 ```
 
-Nếu ngoại lệ bị bắt và method trả bình thường, transaction có thể commit những thay đổi trước đó. Một số lỗi cơ sở dữ liệu có thể đánh dấu rollback-only, nhưng không được dựa vào hành vi đó để sửa một thiết kế bắt và nuốt lỗi nghiệp vụ.
+If the exception is caught and the method returns normally, the transaction can commit earlier changes. Certain database errors mark rollback-only, yet you must never rely on that side effect to rescue a design that catches and swallows business exceptions.
 
-Nên kiểm tra candidate trước khi tạo hiệu ứng khi có thể. Với các thao tác bắt buộc phải ghi rồi mới phát hiện xung đột, ngoại lệ và cấu hình transaction phải bảo đảm rollback toàn bộ phần không được chấp nhận.
+Validate candidates before creating side effects whenever possible. For operations that must write first to detect contention, exceptions and transaction settings must guarantee rollback of all unaccepted mutations.
 
-### 10.2. Không gọi hệ thống ngoài rồi báo validation thất bại như chưa làm gì
+### 10.2. Never Call External Systems and Report Validation Failure as If Nothing Happened
 
-Nếu đã gửi lệnh chuyển tiền hoặc tạo hiệu ứng bên ngoài, rollback cơ sở dữ liệu cục bộ không làm hiệu ứng đó biến mất. Một lỗi sau đó không thể tự được mô tả là `NOT_ACCEPTED` nếu chưa có bằng chứng phù hợp.
+Once a transfer command or external side effect is dispatched, rolling back the local database does not undo that effect. A subsequent error cannot simply be described as `NOT_ACCEPTED` without appropriate proof.
 
-Dùng command bền vững, outbox, idempotency và đối soát theo ranh giới nghiệp vụ. Validation dữ liệu cần thiết nên hoàn tất trước bước nhận hiệu ứng, còn thất bại trong xử lý command phải đi theo state machine của command đó.
+Use durable commands, outbox, idempotency, and reconciliation along business boundaries. Required data validation should finish before accepting side effects, while failures during command execution must follow that command's state machine.
 
-### 10.3. Không ghi sự kiện thành công trước commit
+### 10.3. Never Emit Success Events Before Commit
 
-Một lỗi gửi duyệt không được để lại notification hoặc audit bên ngoài khẳng định đã gửi thành công trong khi transaction đã rollback.
+A failed submission must never leave behind an external notification or audit asserting submission succeeded while the transaction rolled back.
 
-Nhật ký thành công bắt buộc và outbox nên nằm cùng transaction với thay đổi cục bộ. Lần thử thất bại cần một loại sự kiện và đường ghi phù hợp riêng nếu hệ thống yêu cầu theo dõi.
+Mandatory success logs and outbox records should sit inside the same transaction as local changes. Failed attempts need their own event types and write paths if tracking is required.
 
-## 11. Ví dụ Java: tách lỗi domain khỏi biểu diễn HTTP
+## 11. Java Example: Separating Domain Errors from HTTP Representation
 
-### 11.1. Ngoại lệ chỉ chứa dữ liệu công khai đã kiểm soát
+### 11.1. Exceptions Carry Only Controlled Public Data
 
 ```java
 public record PublicViolation(
@@ -327,11 +327,11 @@ public final class SubmissionValidationException extends RuntimeException {
 }
 ```
 
-Các code và field trong `PublicViolation` phải được tạo từ rule đã kiểm soát, không phải dữ liệu thô hoặc đường dẫn tùy ý của người gọi. Trong mã thực tế, có thể dùng kiểu enum hoặc các kiểu giá trị để giảm lỗi cấu hình và giới hạn phần được serialize.
+Codes and fields inside `PublicViolation` must originate from controlled rules, never raw data or arbitrary caller-supplied paths. In production code, enums or value types can reduce misconfiguration and constrain what gets serialized.
 
-Ví dụ này giả định `relatedFields` được tạo bất biến và hợp lệ bởi bộ ánh xạ. `List.copyOf()` ở exception không tự làm mọi object lồng nhau bất biến hoặc an toàn.
+This example assumes `relatedFields` is created immutable and valid by the mapper. `List.copyOf()` on the exception does not automatically make nested objects immutable or safe.
 
-### 11.2. Service giữ ngữ nghĩa nghiệp vụ
+### 11.2. Service Preserving Business Semantics
 
 ```java
 @Transactional(rollbackFor = Exception.class)
@@ -362,7 +362,7 @@ public SubmissionReceipt submit(
                 publicViolations.allowedFor(actor, request, validation));
     }
 
-    // Từ đây mới nhận thay đổi nghiệp vụ của command.
+    // Only from here do we persist business changes of the command.
     SubmissionReceipt receipt = requests.submit(candidate);
     audits.appendSubmitted(actor, candidate, receipt);
     outbox.appendSubmitted(candidate, receipt);
@@ -371,13 +371,13 @@ public SubmissionReceipt submit(
 }
 ```
 
-Các repository và helper là thành phần cần triển khai, không phải một ứng dụng hoàn chỉnh. Ví dụ giả định actor đã được xác thực, command đã được kiểm tra cú pháp, dữ liệu cần thiết được bảo vệ đúng giao thức transaction và không có lời gọi tạo hiệu ứng ngoài transaction.
+Repositories and helpers are components to implement, not a complete application. The example assumes the actor is authenticated, the command passed syntactic validation, needed data is protected under proper transaction protocols, and no external effect calls occur inside the transaction.
 
-Service phải được gọi qua cơ chế quản lý transaction có hiệu lực. Với Spring proxy thông thường, lời gọi nội bộ trong cùng instance không tự tạo ranh giới transaction mới.
+The service must be invoked through active transaction management. With standard proxy-based Spring transactions, self-invocation within the same instance does not start a new transaction boundary.
 
-Ngoại lệ validation ở mẫu này phát sinh trước khi command tạo thay đổi nghiệp vụ. Những lỗi khác sau khi bắt đầu ghi cần cơ chế rollback và ánh xạ riêng, không được tự gọi tất cả là validation trước nhận.
+Validation exceptions in this pattern occur before the command creates business mutations. Other failures occurring after writes begin require dedicated rollback and mapping, rather than labeling everything pre-acceptance validation.
 
-### 11.3. Lớp HTTP ánh xạ những lỗi đã biết
+### 11.3. HTTP Layer Mapping Known Errors
 
 ```java
 @RestControllerAdvice(assignableTypes = PaymentSubmissionController.class)
@@ -394,7 +394,7 @@ public class SubmissionErrorHandler {
 
         ApiError error = new ApiError(
                 "PAYMENT_SUBMISSION_INVALID",
-                "Chưa thể gửi duyệt. Hãy kiểm tra thông tin hồ sơ.",
+                "Cannot submit yet. Please check the request details.",
                 OperationOutcome.NOT_ACCEPTED,
                 RecoveryAction.EDIT_INPUT,
                 ex.violations(),
@@ -409,7 +409,7 @@ public class SubmissionErrorHandler {
 
         ApiError error = new ApiError(
                 "RESOURCE_VERSION_CONFLICT",
-                "Hồ sơ đã thay đổi. Hãy tải lại trước khi gửi.",
+                "The record has changed. Please reload before submitting.",
                 OperationOutcome.NOT_ACCEPTED,
                 RecoveryAction.REFRESH_RESOURCE,
                 List.of(),
@@ -420,91 +420,91 @@ public class SubmissionErrorHandler {
 }
 ```
 
-`ApiError`, enum và controller là các kiểu minh họa cần định nghĩa; cấu trúc serialize phải thống nhất với hợp đồng API được chọn. Lỗi xác thực và phân quyền của framework cần được xử lý ở đường phù hợp, không mặc định đi qua chính handler này.
+`ApiError`, enums, and controller are illustrative types to define; serialized structure must align with the chosen API contract. Framework authentication and authorization errors must be handled along appropriate paths rather than assuming they flow through this handler.
 
-`NOT_ACCEPTED` trong hai handler dựa trên hợp đồng rằng các ngoại lệ tương ứng xảy ra trước lần nhận thay đổi của command hiện tại và chỉ được công bố sau kiểm tra quyền phù hợp. Không tái sử dụng chúng cho lỗi commit chưa xác định hoặc timeout hệ thống ngoài.
+`NOT_ACCEPTED` in both handlers relies on the contract that the respective exceptions occur before the current command accepts mutations and are disclosed only after proper permission checks. Never reuse them for indeterminate commit errors or external system timeouts.
 
-Lỗi ngoài dự kiến cần handler riêng với thông tin công khai tối thiểu. Nếu không xác định được kết quả xử lý, hướng phục hồi phải phản ánh sự chưa xác định thay vì khẳng định đã rollback.
+Unexpected errors need a separate handler with minimal public information. When the processing outcome cannot be determined, recovery guidance must reflect uncertainty rather than claiming rollback occurred.
 
-## 12. Ánh xạ lỗi cơ sở dữ liệu có kiểm soát
+## 12. Controlled Mapping of Database Errors
 
-Một số ràng buộc chỉ có thể được quyết định chắc chắn ở cơ sở dữ liệu khi có concurrency, chẳng hạn nguồn nghiệp vụ đã được nhận bởi request khác.
+Some constraints can only be decided with certainty in the database under concurrency, such as a business source already claimed by another request.
 
-Có thể ánh xạ một constraint đã biết thành lỗi nghiệp vụ ổn định nếu:
+You may map a known constraint to a stable business error if:
 
-- Xác định chính xác constraint và tình huống mà nó bảo vệ.
-- Transaction được xử lý đúng sau thất bại.
-- Người gọi được phép biết nội dung được công bố.
-- Mã lỗi không tiết lộ entity, câu SQL hoặc dữ liệu của người khác.
+- The exact constraint and protected scenario are identified.
+- The transaction is properly handled after failure.
+- The caller is permitted to know the disclosed information.
+- The error code does not expose entities, SQL statements, or another party's data.
 
-Ví dụ có thể trả `SOURCE_ALREADY_IN_USE` cho một nguồn mà người gọi có quyền quản lý, thay vì lộ ID và chủ sở hữu của hồ sơ đang dùng nguồn đó.
+For instance, return `SOURCE_ALREADY_IN_USE` for a source the caller is authorized to manage, rather than leaking the ID and owner of the record currently using it.
 
-Không đổi mọi lỗi integrity thành “invoiceId không hợp lệ”. Một lỗi khóa ngoại có thể là dữ liệu tham chiếu thay đổi, một đường ghi sai tenant hoặc một lỗi lập trình. Đánh đồng chúng làm mất tín hiệu điều tra và hướng người dùng sửa sai input.
+Never convert every integrity error into `"invalid invoiceId"`. A foreign-key error can reflect changing reference data, a cross-tenant write bug, or a programming error. Equating them obscures investigation signals and misleads users into editing the wrong input.
 
-Không gửi nguyên thông báo từ driver, stack trace hoặc tên bảng nội bộ cho client.
+Never send raw driver messages, stack traces, or internal table names to clients.
 
-## 13. Retry, idempotency và lỗi chưa rõ kết quả
+## 13. Retries, Idempotency, and Indeterminate Errors
 
-### 13.1. Sửa input khác với retry cùng command
+### 13.1. Editing Input Differs from Retrying the Same Command
 
-| Tình huống | Ý định phục hồi |
+| Situation | Recovery intent |
 | --- | --- |
-| Validation không đạt và chắc chắn chưa nhận | Sửa dữ liệu; tạo ý định và key theo hợp đồng API |
-| Version cũ | Đọc lại, xem thay đổi và xác nhận lại ý định nếu cần |
-| Cùng key và cùng nội dung đã được nhận | Đọc lại receipt hoặc trạng thái của command cũ |
-| Cùng key nhưng nội dung khác | Không tái diễn giải key cũ; kiểm tra command gốc và dùng hợp đồng cho ý định mới |
-| Timeout hoặc kết quả chưa xác định | Tra cứu hoặc retry cùng command với cùng key theo cơ chế được hỗ trợ |
-| Command đang xử lý | Theo dõi operation, không tạo command tương đương bằng key mới |
+| Validation failed and definitely not accepted | Edit data; form new intent and key per API contract |
+| Stale version | Re-read, review changes, and re-confirm intent if needed |
+| Same key and same already-accepted content | Read back receipt or status of old command |
+| Same key with different content | Do not reinterpret old key; inspect original command and follow contract for new intent |
+| Timeout or indeterminate outcome | Look up or retry exact command with same key per supported mechanism |
+| Command currently processing | Track operation; never create an equivalent command with a new key |
 
-Không để client tự đổi key mỗi khi nhận một lỗi chung. Điều đó có thể biến một retry thành một hiệu ứng mới.
+Do not let clients swap keys automatically on every generic error. That can turn a retry into a duplicate effect.
 
-### 13.2. Một cờ `retryable` thường chưa đủ
+### 13.2. A `retryable` Flag Is Usually Insufficient
 
-`retryable=true` không nói retry cùng nội dung hay đã sửa nội dung, cùng key hay key mới, ngay lập tức hay sau khi đọc trạng thái.
+`retryable=true` does not specify whether to retry the same content or edited content, same key or new key, immediately or after reading state.
 
-Nên có hướng phục hồi có cấu trúc hoặc tài liệu đủ rõ. Ví dụ `RETRY_SAME_COMMAND` khác `REFRESH_RESOURCE`, và cả hai khác `CHECK_OPERATION_STATUS`.
+Provide structured recovery guidance or sufficiently clear documentation. For example, `RETRY_SAME_COMMAND` differs from `REFRESH_RESOURCE`, and both differ from `CHECK_OPERATION_STATUS`.
 
-Ngay cả với lỗi tạm thời, retry cần có giới hạn, thời gian chờ phù hợp và giữ định danh hiệu ứng. Đối với lỗi nghiệp vụ xác định như thiếu field, retry không đổi dữ liệu thường không giúp gì.
+Even for transient errors, retries need bounds, appropriate backoff, and preserved effect identifiers. For deterministic business errors like missing fields, retrying unchanged data rarely helps.
 
-### 13.3. Quyền truy cập vẫn được kiểm tra khi đọc kết quả cũ
+### 13.3. Access Control Still Applies When Reading Old Results
 
-Biết idempotency key hoặc operation ID không thay thế quyền đọc. Nếu quyền đã bị thu hồi, việc trả receipt hoặc trạng thái phải tuân theo chính sách hiện tại của endpoint đọc đó.
+Knowing an idempotency key or operation ID does not replace read permissions. If access has been revoked, returning receipts or statuses must still obey the current policy of that read endpoint.
 
-Mặt khác, quyền đọc kết quả không tự cấp quyền tạo lại một hành động mới. Hai quyết định này cần được phân biệt trong service và hợp đồng client.
+Conversely, permission to read an outcome does not automatically grant permission to trigger a new action. Distinguish these two decisions in both services and client contracts.
 
-## 14. Gom lỗi, thứ tự lỗi và giới hạn tài nguyên
+## 14. Error Aggregation, Ordering, and Resource Limits
 
-### 14.1. Gom lỗi sau những hàng rào phù hợp
+### 14.1. Aggregate Errors After Appropriate Guardrails
 
-Với một candidate mà caller được phép xem, gom nhiều lỗi field giúp người dùng sửa một lần. Tuy nhiên, không cần tiếp tục chạy những kiểm tra tốn kém hoặc không thể đánh giá khi dữ liệu nền còn thiếu.
+For a candidate the caller is authorized to view, collecting multiple field errors lets the user fix everything in one pass. Still, do not keep running expensive or unevaluatable checks when foundational data is missing.
 
-Ví dụ chưa có hóa đơn dùng được thì không thể đánh giá chính xác rule dựa trên số tiền của hóa đơn. Có thể trả lỗi nguồn nền mà không bịa thêm kết luận “không cần bằng chứng giá trị cao”.
+For example, without a usable invoice, rules based on the invoice amount cannot be accurately evaluated. Return the foundational source error rather than fabricating `"no high-value evidence needed"`.
 
-### 14.2. Giới hạn kích thước response lỗi
+### 14.2. Bound Error Response Sizes
 
-Một mảng rất lớn có thể tạo hàng chục nghìn lỗi. Cần giới hạn request, số phần tử, chi phí đánh giá và số violation trả về.
+A huge array can produce tens of thousands of errors. Limit request size, element count, evaluation cost, and returned violations.
 
-Nếu cắt bớt lỗi, có thể có cờ như `violationsTruncated=true`. Điều đó nói danh sách hiển thị chưa đầy đủ, không nói những field không xuất hiện chắc chắn đã hợp lệ.
+If errors are truncated, include a flag such as `violationsTruncated=true`. That indicates the displayed list is incomplete—never implying unlisted fields are guaranteed valid.
 
-Khi đã xác định input không đạt, có thể dừng những kiểm tra không cần thiết theo thiết kế. Nhưng đường cho phép vẫn phải đáp ứng mọi điều kiện bắt buộc; không được biến giới hạn đánh giá thành cho phép từ kết quả một phần.
+Once input is known to fail, skip unnecessary checks by design. Yet the acceptance path must still satisfy every mandatory condition; never turn evaluation limits into acceptance from partial checks.
 
-### 14.3. Thứ tự và khử trùng
+### 14.3. Ordering and Deduplication
 
-Có thể sắp xếp lỗi theo thứ tự field hoặc ưu tiên được công bố để kết quả ổn định. Không để thứ tự phụ thuộc ngẫu nhiên vào hash map hoặc query khiến UI và test khó hiểu.
+Sort errors by published field order or priority so output is deterministic. Do not let ordering depend arbitrarily on hash maps or queries, making UI behavior and tests confusing.
 
-Khử trùng theo code, field và đối tượng liên quan phù hợp. Không gộp hai lỗi khác nhau chỉ vì message tiếng Việt hiện đang giống nhau.
+Deduplicate by code, field, and relevant related object. Never merge two distinct errors merely because their localized messages happen to sound alike.
 
-## 15. Batch và kết quả từng phần
+## 15. Batches and Partial Results
 
-Một batch cần hợp đồng rõ:
+A batch requires an explicit contract:
 
-| Chế độ | Ý nghĩa |
+| Mode | Meaning |
 | --- | --- |
-| Toàn bộ hoặc không nhận | Một lỗi bắt buộc làm batch không tạo các hiệu ứng bị loại trừ bởi hợp đồng nguyên tử |
-| Chấp nhận từng phần | Mỗi item có kết quả nhận, từ chối hoặc chưa xác định riêng |
-| Nhận xử lý bất đồng bộ | API nhận batch, kết quả cuối được tra cứu ở operation tương ứng |
+| All-or-nothing | One mandatory failure prevents the batch from creating effects excluded by the atomic contract |
+| Partial acceptance | Each item has its own accepted, rejected, or indeterminate outcome |
+| Asynchronous acceptance | API accepts batch; final per-item results are queried on the corresponding operation |
 
-Ví dụ kết quả từng phần có thể dùng envelope:
+For example, partial results can use an envelope:
 
 ```json
 {
@@ -530,125 +530,125 @@ Ví dụ kết quả từng phần có thể dùng envelope:
 }
 ```
 
-Client không được retry toàn bộ batch với những key mới chỉ vì một item thất bại. Cần định danh và idempotency tương ứng với đơn vị hiệu ứng của thiết kế.
+Clients must never retry the entire batch with new keys just because one item failed. Identifiers and idempotency must align with the design's unit of effect.
 
-Nếu có hạn mức dùng chung, việc từng item hợp lệ riêng lẻ không chứng minh cả tập đều được nhận. Phải giữ bất biến tổng khi nhận các item cạnh tranh.
+When shared limits exist, each item being individually valid does not prove the whole set can be accepted. Preserve global invariants across competing items.
 
-Nếu quá trình dừng trước một số item, phân biệt chúng chưa được xử lý với item đã bị validation từ chối. Không tạo một danh sách lỗi giả cho dữ liệu mà server chưa đánh giá.
+If processing stops before later items, distinguish unprocessed items from validation-rejected items. Never fabricate validation failures for data the server never evaluated.
 
-## 16. Bản địa hóa, audit và vận hành
+## 16. Localization, Auditing, and Operations
 
-### 16.1. Message phục vụ người dùng, code phục vụ hợp đồng
+### 16.1. Messages Serve Users; Codes Serve Contracts
 
-Có thể thay đổi câu chữ tiếng Việt hoặc ngôn ngữ khác mà giữ code và recovery action ổn định. Client không nên quyết định logic bằng cách so chuỗi “thiếu”, “đã tồn tại” hoặc “hãy thử lại”.
+Wording in Vietnamese or other languages may evolve while keeping codes and recovery actions stable. Clients must never drive logic by substring-matching `"missing"`, `"already exists"`, or `"try again"`.
 
-Khi đổi tên field trong API, cần chiến lược tương thích cho error path. Không để một refactor entity nội bộ tự đổi hợp đồng lỗi công khai.
+When renaming fields in the API, maintain a compatibility strategy for error paths. Never let an internal entity refactor silently alter public error contracts.
 
-### 16.2. Audit cần nhiều hơn response công khai
+### 16.2. Audits Need More Than Public Responses
 
-Log nội bộ được phân quyền có thể ghi action, actor, tenant, object ID, version, policy revision, rule đã đánh giá, kết quả operation và correlation ID.
+Access-controlled internal logs can record the action, actor, tenant, object ID, version, policy revision, evaluated rules, operation outcome, and correlation ID.
 
-Không vì cần điều tra mà ghi toàn bộ body, token hoặc chứng từ nhạy cảm. Correlation ID nên do hệ thống quản lý theo chính sách, không để một chuỗi tùy ý từ client phá cấu trúc log hoặc thay danh tính request khác.
+Do not dump full request bodies, tokens, or sensitive documents for debugging convenience. Correlation IDs should be system-managed per policy rather than letting an arbitrary client string break log structure or spoof another request's identity.
 
-### 16.3. Phân biệt lỗi người dùng với dấu hiệu hệ thống
+### 16.3. Distinguish User Errors from System Signals
 
-| Tín hiệu | Điều cần xem xét |
+| Signal | What to investigate |
 | --- | --- |
-| Nhiều lỗi bắt buộc ở cùng một client version | UI hoặc client có thể không biết policy mới |
-| Nhiều tham chiếu ngoài tenant | Có thể đang dò đối tượng hoặc có lỗi scope |
-| Tăng lỗi version | Có cạnh tranh, dữ liệu cũ hoặc cơ chế cập nhật chưa phù hợp |
-| Nhiều key trùng với fingerprint khác | Client đang tái dùng key sai hoặc đổi ý định không đúng hợp đồng |
-| Tăng lỗi nguồn validation không sẵn sàng | Không nên bị che thành input sai |
-| `UNKNOWN` tăng quanh commit hoặc provider | Cần kiểm tra khả năng tra cứu, retry và đối soát |
-| Response báo lỗi nhưng có sự kiện thành công | Có thể có vấn đề ranh giới transaction hoặc phát event trước commit |
+| Surge of required-field errors on one client version | UI or client may be unaware of a new policy |
+| Surge of cross-tenant references | Potential object probing or scoping bug |
+| Increase in version errors | Contention, stale data, or unsuitable update patterns |
+| Repeated keys with different fingerprints | Client misusing keys or altering intent outside contract |
+| Spike in validation-source unavailability | Must not be masked as invalid input |
+| Rise in `UNKNOWN` around commits or providers | Check query, retry, and reconciliation capabilities |
+| Error responses paired with emitted success events | Possible transaction boundary bug or pre-commit event emission |
 
-Khi cảnh báo, cần giữ ngữ cảnh đủ để phân biệt sự cố client, thay đổi policy và hành vi lạm dụng; không kết luận mọi validation failure đều là tấn công.
+When alerting, retain enough context to separate client bugs, policy rollouts, and abuse; never classify every validation failure as an attack.
 
-## 17. Kiểm thử ngữ nghĩa lỗi như một phần của bảo mật
+## 17. Testing Error Semantics as Part of Security
 
-### 17.1. Kiểm thử hợp đồng
+### 17.1. Contract Testing
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| JSON hỏng hoặc kiểu sai | Mã cú pháp ổn định, không đi vào nghiệp vụ |
-| Thiếu trường bắt buộc ở bước gửi | Lỗi field đúng action và `NOT_ACCEPTED` có cơ sở |
-| Bản nháp được phép thiếu | Không bị từ chối sai chỉ vì dùng validator của bước gửi |
-| Field đơn, cross-field và lỗi action | Đường dẫn và cấp lỗi phản ánh đúng chỗ cần xử lý |
-| Thay ngôn ngữ message | Code, outcome và recovery không đổi ngữ nghĩa |
-| Violation rất nhiều | Response bị giới hạn theo hợp đồng, không cấp quyền từ kiểm tra một phần |
-| Giá trị nhạy cảm bị từ chối | Không bị phản chiếu vào response hoặc log ngoài chính sách |
+| Malformed JSON or wrong types | Stable syntax code; never enters business logic |
+| Missing required field at submission | Action-appropriate field error and grounded `NOT_ACCEPTED` |
+| Draft permitted to omit fields | Not falsely rejected by applying submission validator |
+| Single-field, cross-field, and action errors | Paths and error levels point accurately to what needs handling |
+| Changing message language | Codes, outcome, and recovery semantics remain unchanged |
+| Excessive violations | Response bounded per contract; never grants acceptance from partial checks |
+| Sensitive rejected values | Never reflected into responses or logs outside policy |
 
-### 17.2. Kiểm thử không tiết lộ ngoài quyền
+### 17.2. Testing Non-Disclosure Beyond Permissions
 
-So sánh truy cập tới ID không tồn tại và ID ngoài scope theo chính sách phản hồi của hệ thống. Kiểm tra cả body, code, metadata và những chi tiết phụ thuộc đối tượng.
+Compare responses for a non-existent ID and an out-of-scope ID under the system's disclosure policy. Inspect body, code, metadata, and object-dependent details.
 
-Một caller không có quyền không được biết hóa đơn đã xác minh, tên owner, số tiền hoặc thiếu người duyệt nào thông qua validation. Đồng thời, người có quyền hợp lệ vẫn cần nhận được hướng dẫn sửa phù hợp trong phạm vi được phép.
+An unauthorized caller must never learn via validation whether an invoice is verified, the owner's name, the amount, or which approver is missing. At the same time, authorized callers still need actionable repair guidance within permitted bounds.
 
-Kiểm tra các đường batch, tìm kiếm, import và endpoint xem trước, không chỉ API gửi chính.
+Test batch, search, import, and preview endpoints—not only the primary submission API.
 
-### 17.3. Kiểm thử transaction và kết quả chưa rõ
+### 17.3. Testing Transactions and Indeterminate Outcomes
 
-Chèn lỗi có kiểm soát tại các điểm:
+Inject controlled faults at key points:
 
 ```text
-A. Validation từ chối trước bước ghi.
-   Kết quả: không có thay đổi, command hay sự kiện thành công mới.
+A. Validation rejects before write step.
+   Result: no mutations, commands, or new success events.
 
-B. Sau khi đổi state nhưng trước audit hoặc outbox bắt buộc.
-   Kết quả: transaction rollback toàn bộ thay đổi cục bộ bắt buộc;
-   response không được dựa vào một success record chưa commit.
+B. After mutating state but before mandatory audit or outbox.
+   Result: transaction rolls back all mandatory local changes;
+   response never relies on an uncommitted success record.
 
-C. Commit thành công nhưng response bị mất.
-   Kết quả: retry cùng key tìm được command cũ, không tạo hiệu ứng mới.
+C. Commit succeeds but response is lost.
+   Result: retry with same key finds old command; creates no new effect.
 
-D. Đã gửi provider nhưng chưa biết kết quả.
-   Kết quả: không báo input sai và hướng tạo command mới;
-   đi theo tra cứu hoặc đối soát đúng định danh hiệu ứng.
+D. Dispatched to provider with unknown outcome.
+   Result: never reports invalid input or guides creating a new command;
+   follows lookup or reconciliation by effect identifier.
 ```
 
-Nếu tình trạng commit không xác định, test phải kiểm tra rằng hợp đồng không khẳng định `NOT_ACCEPTED` thiếu cơ sở. Mock repository không chứng minh được hành vi rollback hoặc sự cố kết nối quanh commit thực tế.
+If commit status is indeterminate, tests must verify the contract does not assert an ungrounded `NOT_ACCEPTED`. Mocking repositories cannot prove real rollback behavior or connection failures near actual commits.
 
-### 17.4. Kiểm thử retry, version và batch
+### 17.4. Testing Retries, Versions, and Batches
 
-1. Cùng key và nội dung đã nhận trả lại receipt, không kiểm tra lại như một lần tạo hiệu ứng mới.
-2. Cùng key nhưng nội dung khác trả xung đột mà không làm mất dấu command gốc.
-3. Lỗi version yêu cầu đọc lại, không tự thay expected version rồi thực thi âm thầm.
-4. Sửa input sau một lỗi chắc chắn chưa nhận tuân theo hợp đồng key của API.
-5. Batch từng phần không khiến item thành công bị thực hiện lại vì item khác lỗi.
-6. Item chưa đánh giá không bị ghi thành validation đã thất bại.
-7. Quyền đọc receipt bị thu hồi thì key không thành đường lấy dữ liệu trái phép.
-8. Parser, validator và mapper không lộ stack trace, SQL hoặc entity nội bộ.
+1. Same key and accepted content returns the receipt without re-running creation effects.
+2. Same key with different content returns a conflict without erasing traces of the original command.
+3. Version errors require reloading, never silently swapping `expectedVersion` and executing.
+4. Editing input after a confirmed non-accepted failure obeys the API's key contract.
+5. Partial batches do not cause succeeded items to re-execute when another item fails.
+6. Unevaluated items are never recorded as failed validation.
+7. When receipt read permission is revoked, knowing the key never becomes an unauthorized data-access path.
+8. Parsers, validators, and mappers never leak stack traces, SQL, or internal entities.
 
-### 17.5. Những assertion quan trọng
+### 17.5. Key Assertions
 
-Không chỉ assert status `422` hoặc chuỗi message. Hãy kiểm tra code, field path, operation outcome, recovery action, quyền được tiết lộ và trạng thái dữ liệu sau request.
+Do not assert only HTTP `422` or message text. Verify error codes, field paths, operation outcome, recovery action, disclosure bounds, and post-request persisted state.
 
-Với nội dung đa ngôn ngữ, ưu tiên assert mã và tham số có cấu trúc cho logic xử lý. Test thông điệp hiển thị phục vụ mục tiêu riêng, không nên là nền tảng duy nhất của hợp đồng API.
+For multilingual content, prioritize asserting structured codes and parameters for client logic. Display-text tests serve a separate purpose and should not be the sole foundation of the API contract.
 
-## 18. Các lỗi thiết kế cần tránh và bài tập
+## 18. Design Mistakes to Avoid and Exercise
 
-| Cách làm | Vì sao gây lỗi nghiệp vụ | Hướng thay thế |
+| Practice | Why it causes business bugs | Alternative approach |
 | --- | --- | --- |
-| Mọi thất bại là “invalid input” | Client sửa sai chỗ hoặc tạo lại hiệu ứng | Phân loại theo input, quyền, trạng thái và kết quả xử lý |
-| Trả lỗi đồng nghĩa chắc chắn chưa làm gì | Có thể đã commit hoặc có hiệu ứng ngoài transaction | Outcome có cơ sở và cơ chế tra cứu |
-| Retry bằng key mới sau mọi lỗi | Có thể nhân đôi command đã được nhận | Retry cùng ý định đúng key khi kết quả chưa rõ |
-| Response lỗi tự động rollback | Method trả bình thường vẫn có thể commit | Ranh giới exception và transaction rõ ràng |
-| Hiển thị nguyên exception | Lộ schema, dữ liệu hoặc bí mật | Mã công khai ổn định và chi tiết nội bộ được phân quyền |
-| Gom lỗi trước kiểm tra quyền đối tượng | Tạo công cụ dò dữ liệu | Chỉ công bố lỗi trong phạm vi caller được biết |
-| Thông báo chuỗi quyết định retry | Bản địa hóa hoặc đổi câu chữ làm sai logic | Code, outcome và recovery có cấu trúc |
-| Dùng preview làm quyền thực thi | Candidate hoặc policy có thể đã đổi | Kiểm tra lại tại gate hoặc permit ràng buộc chặt |
-| Mọi SQL constraint là lỗi một field | Che lỗi hệ thống và dễ tiết lộ dữ liệu | Ánh xạ chính xác các trường hợp đã biết |
-| Một lỗi batch khiến retry tất cả | Thực hiện lại những item đã nhận | Kết quả và idempotency đúng đơn vị hiệu ứng |
+| Every failure is `"invalid input"` | Clients fix the wrong thing or recreate effects | Categorize by input, authorization, state, and processing outcome |
+| Returning an error means nothing happened | Commit or external effect may already have occurred | Grounded outcomes and status-lookup mechanisms |
+| Retrying with a new key after every error | Can duplicate an already-accepted command | Retry same intent with same key when outcome is unclear |
+| Assuming error response rolls back automatically | Method returning normally can still commit | Explicit exception and transaction boundaries |
+| Exposing raw exceptions | Leaks schema, data, or secrets | Stable public codes and access-controlled internal details |
+| Aggregating errors before object authorization | Creates a data-enumeration oracle | Disclose errors only within caller's permitted scope |
+| String messages driving retry logic | Localization or rewording breaks logic | Structured code, outcome, and recovery |
+| Treating preview as execution authority | Candidate or policy may have changed | Re-validate at the gate or strictly bound permits |
+| Treating every SQL constraint as a single-field error | Masks system bugs and risks data leaks | Map known constraints accurately |
+| One batch failure triggers retrying all items | Re-executes already-accepted items | Per-effect-unit outcomes and idempotency |
 
-Thiết kế hợp đồng lỗi cho action gửi duyệt đề nghị thanh toán với các trường hợp: thiếu mục đích, hóa đơn không dùng được, bằng chứng chưa xác minh, version cũ, key bị tái sử dụng, nguồn policy lỗi và kết quả commit chưa xác định.
+Design the error contract for the payment-request submission action covering: missing purpose, unusable invoice, unverified evidence, stale version, reused key, failing policy source, and indeterminate commit outcome.
 
-Với từng trường hợp, hãy xác định:
+For each case, determine:
 
-1. Caller được phép biết những chi tiết nào?
-2. Mã lỗi, field path và HTTP status được chọn là gì?
-3. Server có thể khẳng định outcome nào và dựa trên bằng chứng nào?
-4. Client phải sửa dữ liệu, tải lại tài nguyên, retry cùng command hay tra cứu trạng thái?
-5. Transaction và audit để lại trạng thái gì?
-6. Test nào chứng minh response không làm phát sinh hiệu ứng trùng hoặc rò rỉ đối tượng ngoài quyền?
+1. Which details is the caller permitted to know?
+2. Which error code, field path, and HTTP status are chosen?
+3. Which outcome can the server assert and based on what evidence?
+4. Must the client edit data, reload the resource, retry the same command, or query status?
+5. What state do the transaction and audit leave behind?
+6. What tests prove the response neither triggers duplicate effects nor leaks out-of-scope objects?
 
-Một hợp đồng lỗi đạt yêu cầu phải giúp người dùng sửa đúng vấn đề, giúp client phục hồi đúng ý định và không làm mất sự thật về quyền truy cập hoặc trạng thái xử lý của nghiệp vụ.
+A sound error contract helps users fix the right problem, helps clients recover the right intent, and preserves truth about access permissions and business processing state.

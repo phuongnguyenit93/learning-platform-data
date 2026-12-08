@@ -1,8 +1,8 @@
-# Sắp xếp và phân trang
+# Ordering and Pagination
 
-Trong một DSL truy vấn (query DSL), người dùng thường cần chọn một tập bản ghi, sắp xếp chúng theo tiêu chí nghiệp vụ rồi lấy một phần kết quả để hiển thị hoặc xử lý. **Sắp xếp (ordering)** xác định thứ tự các dòng trong kết quả; **phân trang (pagination)** chia kết quả thành những phần nhỏ có thể truy xuất lần lượt. Hai chức năng này thường được dùng cùng nhau trong bảng dữ liệu, danh sách tìm kiếm, API và báo cáo.
+In a query DSL, users often need to select a set of records, sort them by business criteria, and then retrieve a slice of results for display or processing. **Ordering** determines the sequence of rows in the result; **pagination** divides results into smaller chunks that can be retrieved sequentially. These two capabilities are typically used together in data tables, search lists, APIs, and reports.
 
-Ví dụ, một truy vấn đơn hàng có thể lấy các đơn đang chờ xử lý, sắp xếp theo thời điểm tạo mới nhất rồi trả về 20 đơn mỗi trang:
+For example, an order query might retrieve pending orders, sort them by most recent creation time, and return 20 orders per page:
 
 ```text
 query pendingOrders {
@@ -13,13 +13,13 @@ query pendingOrders {
 }
 ```
 
-Để kết quả đúng và ổn định, DSL cần quy định rõ thứ tự ưu tiên của nhiều khóa sắp xếp, cách xử lý giá trị null, collation của chuỗi, tie-breaker, giới hạn kích thước trang và cách xác định vị trí tiếp theo. Khi truy vấn được chuyển thành SQL hoặc thực thi trên nhiều nguồn dữ liệu, compiler/runtime cũng phải giữ nguyên semantics đó.
+For accurate and stable results, the DSL must clearly define precedence across multiple sort keys, null handling, string collation, tie-breakers, page size limits, and how the next position is determined. When translated to SQL or executed across multiple data sources, the compiler and runtime must preserve these exact semantics.
 
-## 1. Sắp xếp và phân trang là gì?
+## 1. What Are Ordering and Pagination?
 
-Sắp xếp biến một tập kết quả thành một dãy có thứ tự theo một hoặc nhiều biểu thức. Phân trang chọn một đoạn của dãy đó hoặc tiếp tục từ một vị trí đã biết.
+Ordering transforms a result set into an ordered sequence based on one or more expressions. Pagination selects a slice of that sequence or resumes from a known position.
 
-Có thể mô hình hóa:
+This can be modeled as:
 
 ```text
 filtered = filter(source, predicate)
@@ -27,30 +27,30 @@ ordered = sort(filtered, ordering)
 page = slice(ordered, offset, limit)
 ```
 
-Thứ tự khái niệm thường là lọc, sắp xếp rồi phân trang. Nếu phân trang trước khi sắp xếp, mỗi trang có thể chứa các bản ghi không theo thứ tự toàn cục.
+The conceptual order is usually filter, then sort, then paginate. Paginating before sorting can yield pages containing records that are not in global order.
 
-### 1.1. Sắp xếp (ordering)
+### 1.1. Ordering
 
-Sắp xếp quy định bản ghi nào đứng trước bản ghi nào. Một tiêu chí sắp xếp thường gồm:
+Ordering defines which record precedes another. A sort criterion typically includes:
 
-- Biểu thức lấy giá trị dùng để so sánh, ví dụ `createdAt` hoặc `total`.
-- Hướng sắp xếp: tăng dần (ascending) hoặc giảm dần (descending).
-- Quy tắc cho giá trị null.
-- Quy tắc so sánh chuỗi, số, ngày giờ hoặc kiểu miền.
+- An expression producing the comparison value, such as `createdAt` or `total`.
+- Sort direction: ascending or descending.
+- Rules for null values.
+- Comparison rules for strings, numbers, dates/times, or domain types.
 
-### 1.2. Phân trang (pagination)
+### 1.2. Pagination
 
-Phân trang giới hạn số bản ghi được trả về trong một lần truy vấn. Nó giúp giảm payload, thời gian truyền dữ liệu và lượng dữ liệu cần hiển thị hoặc xử lý ở client.
+Pagination bounds the number of records returned in a single query execution. It reduces payload size, transfer time, and the volume of data the client must render or process.
 
-### 1.3. Vì sao hai chức năng phải được thiết kế cùng nhau?
+### 1.3. Why Must They Be Designed Together?
 
-Pagination chỉ có ý nghĩa khi thứ tự kết quả được xác định. Nếu dữ liệu không có thứ tự ổn định, cùng một trang có thể trả về các bản ghi khác nhau giữa hai lần gọi, gây trùng hoặc bỏ sót khi người dùng chuyển trang.
+Pagination is meaningful only when result order is well defined. If data has no stable order, the same page can return different records across two requests, causing duplicates or skipped items when users turn pages.
 
-## 2. Thứ tự mặc định và tính xác định
+## 2. Default Ordering and Determinism
 
-Nhiều nguồn dữ liệu không bảo đảm thứ tự tự nhiên. Một database có thể trả các dòng theo thứ tự khác nhau tùy query plan, index, phân vùng hoặc lần chạy. Vì vậy, nếu DSL không khai báo `orderBy`, không nên giả định kết quả có thứ tự ổn định.
+Many data sources do not guarantee a natural order. A database may return rows in different orders depending on query plans, indexes, partitions, or runs. Thus, if a DSL omits `orderBy`, never assume results are stably ordered.
 
-Ví dụ:
+For example:
 
 ```text
 query customers {
@@ -59,45 +59,45 @@ query customers {
 }
 ```
 
-Truy vấn này giới hạn số dòng nhưng chưa xác định khách hàng nào nằm ở trang đầu. Nếu thứ tự quan trọng, DSL nên yêu cầu hoặc khuyến nghị `orderBy`.
+This query limits the row count without specifying which customers belong on page one. If order matters, the DSL should require or recommend `orderBy`.
 
-### 2.1. Total order
+### 2.1. Total Order
 
-Một thứ tự tổng (total order) có thể so sánh mọi cặp bản ghi và quyết định bản ghi nào đứng trước. Nếu sắp xếp theo một trường không duy nhất như `createdAt`, nhiều bản ghi có thể bằng nhau. Khi đó, thứ tự giữa chúng chưa được xác định.
+A total order can compare every pair of records and decide which comes first. If sorting by a non-unique field like `createdAt`, multiple records may tie, leaving their relative order undetermined.
 
-Để có total order, thường thêm một khóa duy nhất làm tie-breaker:
+To establish a total order, add a unique key as a tie-breaker:
 
 ```text
 orderBy createdAt descending, id ascending
 ```
 
-`createdAt` quyết định thứ tự chính; nếu hai bản ghi cùng thời điểm, `id` quyết định thứ tự phụ. Điều này đặc biệt quan trọng với pagination.
+`createdAt` defines the primary order; when timestamps tie, `id` decides the secondary order. This is especially important for pagination.
 
-### 2.2. Stable sort
+### 2.2. Stable Sort
 
-Stable sort giữ nguyên thứ tự tương đối của các phần tử có khóa so sánh bằng nhau. Tính ổn định này hữu ích khi sắp xếp một tập đã có thứ tự trước đó, nhưng không thay thế tie-breaker nếu nguồn ban đầu không có thứ tự được bảo đảm.
+A stable sort preserves the relative order of elements with equal sort keys. Stability is useful when sorting an already-ordered collection, but does not replace a tie-breaker when the initial source lacks guaranteed ordering.
 
-### 2.3. Deterministic ordering
+### 2.3. Deterministic Ordering
 
-Ordering deterministic nghĩa là cùng tập dữ liệu và cùng tiêu chí sẽ tạo cùng thứ tự. Để đạt điều này, cần xác định:
+Deterministic ordering means the same dataset and criteria always yield the same sequence. Achieving this requires specifying:
 
-- Các khóa sắp xếp và thứ tự ưu tiên.
-- Cách xử lý giá trị bằng nhau.
-- Quy tắc null.
-- Collation và locale của chuỗi.
-- Kiểu so sánh và precision của số.
-- Time zone hoặc cách chuẩn hóa thời gian khi có liên quan.
+- Sort keys and their precedence.
+- How equal values are resolved.
+- Null rules.
+- String collation and locale.
+- Numeric comparison types and precision.
+- Timezone or timestamp normalization where applicable.
 
-## 3. Sắp xếp tăng dần và giảm dần
+## 3. Ascending and Descending Sort
 
-Tiêu chí cơ bản có hai hướng:
+Basic criteria have two directions:
 
-| Hướng | Ý nghĩa | Ví dụ với số |
+| Direction | Meaning | Numeric example |
 |---|---|---|
-| Ascending (ASC) | Giá trị nhỏ đến lớn | `2, 5, 9, 12` |
-| Descending (DESC) | Giá trị lớn đến nhỏ | `12, 9, 5, 2` |
+| Ascending (ASC) | Smallest to largest | `2, 5, 9, 12` |
+| Descending (DESC) | Largest to smallest | `12, 9, 5, 2` |
 
-Ví dụ DSL:
+DSL examples:
 
 ```text
 query productsByPrice {
@@ -113,23 +113,23 @@ query newestProducts {
 }
 ```
 
-### 3.1. Hướng mặc định
+### 3.1. Default Direction
 
-DSL có thể yêu cầu viết rõ `ascending` hoặc `descending`, hoặc mặc định là ascending. Nếu có mặc định, cần tài liệu hóa và bảo đảm parser/editor hiển thị nhất quán.
+The DSL may require writing `ascending` or `descending` explicitly, or default to ascending. If a default exists, document it and ensure the parser and editor display it consistently.
 
-### 3.2. Hướng sắp xếp không thay đổi giá trị
+### 3.2. Sort Direction Does Not Mutate Values
 
-Descending chỉ đảo thứ tự so sánh; nó không biến đổi dữ liệu. Không nên hiểu `orderBy price descending` là phép tính `-price`, vì điều đó có thể sai với kiểu không phải số hoặc giá trị biên.
+Descending merely reverses comparison order; it does not transform data. Never treat `orderBy price descending` as computing `-price`, as that breaks on non-numeric types and boundary values.
 
-### 3.3. Kiểu không có thứ tự tự nhiên
+### 3.3. Types Without a Natural Order
 
-Một số kiểu miền như `Money` có thể chỉ so sánh được khi cùng currency. Kiểu trạng thái có thể có thứ tự nghiệp vụ riêng hoặc không có thứ tự. DSL cần định nghĩa comparator hoặc từ chối sort nếu không có semantics phù hợp.
+Some domain types like `Money` can be compared only within the same currency. Status types may have a custom business ordering or no order at all. The DSL must define a comparator or reject sorting when no valid semantics exist.
 
-## 4. Sắp xếp theo nhiều khóa
+## 4. Multi-Key Ordering
 
-Nhiều truy vấn cần tiêu chí chính và tiêu chí phụ. Các khóa được xét theo thứ tự khai báo: chỉ khi khóa trước bằng nhau mới xét khóa tiếp theo.
+Many queries require primary and secondary sort criteria. Keys are evaluated in declaration order: the next key is consulted only when preceding keys tie.
 
-Ví dụ:
+For example:
 
 ```text
 query tickets {
@@ -138,45 +138,45 @@ query tickets {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. Ticket có priority cao đứng trước.
-2. Nếu priority bằng nhau, ticket cũ hơn đứng trước.
-3. Nếu cả priority và createdAt bằng nhau, `id` quyết định thứ tự.
+1. Higher-priority tickets appear first.
+2. When priority ties, older tickets appear first.
+3. When both priority and `createdAt` tie, `id` breaks the tie.
 
-### 4.1. Lexicographic ordering
+### 4.1. Lexicographic Ordering
 
-Đây là thứ tự từ điển theo bộ khóa. Có thể biểu diễn mỗi bản ghi bằng tuple:
+This is lexicographic ordering across a tuple of keys. Each record can be represented as a tuple:
 
 ```text
 (priority DESC, createdAt ASC, id ASC)
 ```
 
-So sánh tuple bắt đầu ở phần tử đầu tiên. Khi một cặp khóa khác nhau, kết quả của khóa đó quyết định thứ tự; các khóa sau không còn ảnh hưởng.
+Tuple comparison starts at the first element. Once a key pair differs, that key decides the order; later keys have no effect.
 
-### 4.2. Mỗi khóa có hướng riêng
+### 4.2. Per-Key Directions
 
-Các khóa trong cùng một `orderBy` có thể có hướng khác nhau:
+Keys within a single `orderBy` can have independent directions:
 
 ```text
 orderBy status ascending, total descending, id ascending
 ```
 
-Không nên giả định một hướng chung cho toàn bộ danh sách trừ khi cú pháp DSL quy định rõ.
+Do not assume a single direction applies to the entire list unless the DSL syntax explicitly defines it.
 
-### 4.3. Tie-breaker
+### 4.3. Tie-Breakers
 
-Tie-breaker là khóa phụ được thêm để phân biệt bản ghi có cùng giá trị ở các khóa chính. Khóa duy nhất như primary key thường là lựa chọn tốt.
+A tie-breaker is a secondary key added to distinguish records sharing identical values on primary keys. A unique key such as a primary key is usually a good choice.
 
-### 4.4. Khóa phụ và pagination
+### 4.4. Secondary Keys and Pagination
 
-Nếu page boundary nằm giữa nhiều bản ghi có cùng khóa chính, thiếu tie-breaker có thể khiến các bản ghi đổi vị trí giữa các request. Kết quả là một bản ghi có thể xuất hiện ở hai trang hoặc không xuất hiện ở trang nào.
+If a page boundary falls between multiple records sharing the same primary key, missing a tie-breaker can cause records to shift between requests. Consequently, a record may appear on two pages or disappear entirely.
 
-## 5. Sắp xếp theo biểu thức
+## 5. Sorting by Expressions
 
-DSL có thể cho phép sort theo biểu thức tính toán thay vì chỉ tên field.
+A DSL may permit sorting by computed expressions rather than only raw field names.
 
-Ví dụ:
+For example:
 
 ```text
 orderBy lower(customer.name) ascending
@@ -184,29 +184,29 @@ orderBy quantity * unitPrice descending
 orderBy date(createdAt) ascending
 ```
 
-Biểu thức sắp xếp cần được kiểm tra kiểu và khả năng thực thi trên target. Nếu DSL cho phép gọi hàm trong `orderBy`, hàm đó cần có implementation tương ứng trong database hoặc runtime.
+Sort expressions must be type-checked and executable on the target. If the DSL allows function calls in `orderBy`, the database or runtime must provide matching implementations.
 
-### 5.1. Computed key
+### 5.1. Computed Keys
 
-Có thể tính khóa sắp xếp một lần cho mỗi bản ghi rồi dùng khóa đó để so sánh. Với truy vấn database, biểu thức thường được chuyển thành biểu thức `ORDER BY`; database quyết định cách thực thi.
+Sort keys can be computed once per record and used for comparisons. For database queries, expressions are typically translated into SQL `ORDER BY` expressions, leaving execution strategy to the database.
 
-### 5.2. Alias của projection
+### 5.2. Projection Aliases
 
-Nếu truy vấn đã tính `totalWithTax`, DSL có thể cho phép `orderBy totalWithTax`. Cần quy định có thể sắp xếp theo alias projection hay phải lặp lại biểu thức gốc.
+If a query computes `totalWithTax`, the DSL may permit `orderBy totalWithTax`. Define whether sorting by projection alias is allowed or if the original expression must be repeated.
 
-### 5.3. Aggregation và grouping
+### 5.3. Aggregation and Grouping
 
-Với truy vấn `groupBy`, ordering có thể áp dụng lên khóa nhóm hoặc kết quả aggregate như `count()` và `sum(amount)`. DSL cần xác định thứ tự sắp xếp xảy ra sau aggregation và những biểu thức nào được phép dùng.
+In `groupBy` queries, ordering can apply to grouping keys or aggregate results such as `count()` and `sum(amount)`. The DSL must specify that sorting occurs after aggregation and define which expressions are valid.
 
-### 5.4. Biểu thức có tác dụng phụ
+### 5.4. Expressions with Side Effects
 
-Biểu thức dùng làm sort key nên thuần (pure) và xác định. Nếu biểu thức thay đổi trạng thái hoặc trả kết quả khác nhau mỗi lần gọi, thứ tự có thể không ổn định và database có thể đánh giá nó theo cách không dự đoán được.
+Sort key expressions should be pure and deterministic. If an expression mutates state or returns different values per invocation, ordering can become unstable and the database may evaluate it unpredictably.
 
-## 6. Giá trị null trong sắp xếp
+## 6. Null Values in Ordering
 
-Khi khóa sắp xếp có thể null, cần quy định null đứng trước hay sau các giá trị bình thường.
+When a sort key is nullable, define whether nulls appear before or after normal values.
 
-Ví dụ dữ liệu:
+Example data:
 
 | Customer | lastLogin |
 |---|---|
@@ -214,100 +214,100 @@ Ví dụ dữ liệu:
 | Bình | null |
 | Chi | 2026-02-02 |
 
-Có thể có các chính sách:
+Possible policies include:
 
-- `NULLS FIRST`: null đứng trước.
-- `NULLS LAST`: null đứng sau.
-- Default theo target/database dialect.
-- Cấm sort theo nullable field nếu không chỉ rõ.
+- `NULLS FIRST`: nulls appear first.
+- `NULLS LAST`: nulls appear last.
+- Target/database dialect default.
+- Disallowing sorting on nullable fields unless explicitly specified.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 orderBy lastLogin descending nulls last
 ```
 
-### 6.1. Default null ordering
+### 6.1. Default Null Ordering
 
-Các database có thể khác nhau về thứ tự mặc định của null khi sort ASC hoặc DESC. Nếu DSL muốn hành vi portable, nên định nghĩa null ordering độc lập với target hoặc luôn yêu cầu khai báo tường minh.
+Databases differ on default null placement in `ASC` vs. `DESC` sorts. For portable DSL behavior, define null ordering independently of the target or require explicit declarations.
 
-### 6.2. Null không phải giá trị nhỏ nhất
+### 6.2. Null Is Not the Minimum Value
 
-Không nên giả định null tương đương 0, chuỗi rỗng hoặc ngày sớm nhất. Null biểu thị thiếu hoặc không có giá trị; comparator cần xử lý nó như một trạng thái riêng.
+Never assume null equals `0`, an empty string, or the earliest date. Null denotes absence or unknown state; comparators must treat it as a distinct state.
 
-### 6.3. Optional values
+### 6.3. Optional Values
 
-Với kiểu `Optional<T>` hoặc `T?`, quy tắc sort cần xác định cách lấy giá trị và vị trí của trường hợp absent. Nếu DSL phân biệt missing với null, có thể cần quy tắc riêng cho từng trạng thái.
+For `Optional<T>` or `T?`, sort rules must specify unwrapping behavior and where absent values land. If the DSL distinguishes missing from null, separate rules may be needed for each.
 
-## 7. Collation và sắp xếp chuỗi
+## 7. Collation and String Ordering
 
-Sắp xếp chuỗi phức tạp hơn so sánh số vì phụ thuộc bảng chữ cái, locale, chữ hoa/thường, dấu và quy tắc Unicode.
+String sorting is more complex than numeric comparison because it depends on alphabets, locales, casing, diacritics, and Unicode rules.
 
-Ví dụ các chuỗi:
+Example strings:
 
 ```text
 "An", "Ánh", "Binh", "bình", "Đạt"
 ```
 
-Thứ tự có thể khác tùy collation. Một database dùng binary ordering có thể cho kết quả khác so với collation tiếng Việt không phân biệt hoa thường hoặc dấu.
+Ordering varies with collation. A database using binary byte ordering yields a different order than a case- and accent-insensitive Vietnamese collation.
 
 ### 7.1. Locale
 
-Locale xác định quy tắc ngôn ngữ và vùng. DSL có thể hỗ trợ:
+Locale defines language and regional rules. A DSL can support:
 
 ```text
 orderBy customer.name ascending collate "vi-VN"
 ```
 
-Locale cần được chuẩn hóa và giới hạn theo các collation mà target hỗ trợ.
+Locales must be normalized and restricted to collations supported by the target.
 
-### 7.2. Case sensitivity
+### 7.2. Case Sensitivity
 
-Có thể sắp xếp phân biệt chữ hoa/thường hoặc không phân biệt. Một cách là dùng collation phù hợp; cách khác là áp dụng biểu thức như `lower(name)`. Hai cách không luôn tương đương về Unicode.
+Sorting can be case-sensitive or case-insensitive. One approach uses an appropriate collation; another uses expressions such as `lower(name)`. The two are not always equivalent under Unicode.
 
-### 7.3. Accent sensitivity
+### 7.3. Accent Sensitivity
 
-Một collation có thể coi `a` và `á` tương đương ở một cấp so sánh, hoặc phân biệt chúng. Cần xác định quy tắc nếu người dùng cần thứ tự ổn định qua các môi trường.
+A collation may treat `a` and `á` as equal at a primary comparison level or distinguish them. Rules must be specified when users expect consistent ordering across environments.
 
-### 7.4. Natural sorting
+### 7.4. Natural Sorting
 
-Natural sort coi đoạn số trong chuỗi như số. Ví dụ `item2` có thể đứng trước `item10`, dù thứ tự từ điển thuần có thể đặt `item10` trước. Đây là tính năng riêng, không nên mặc định cho mọi chuỗi.
+Natural sort treats embedded digit sequences numerically—for example, placing `item2` before `item10` even though pure lexicographic order places `item10` first. This is a specialized feature and should not be the default for all strings.
 
-## 8. Kiểu dữ liệu và comparator
+## 8. Data Types and Comparators
 
-Ordering phải dùng comparator phù hợp với kiểu dữ liệu.
+Ordering must use a comparator tailored to each data type.
 
-| Kiểu | Quy tắc cần xác định |
+| Type | Rules to define |
 |---|---|
-| Integer | So sánh số học và overflow không liên quan đến sort key đã lưu |
-| Decimal | Precision và scale |
-| Date | Thứ tự ngày lịch |
-| Instant/DateTime | Time zone hoặc chuẩn hóa thời điểm |
+| Integer | Arithmetic comparison; overflow does not affect stored sort keys |
+| Decimal | Precision and scale |
+| Date | Calendar date order |
+| Instant/DateTime | Timezone or instant normalization |
 | String | Collation, locale, case/accent sensitivity |
-| Enum | Thứ tự khai báo hay thứ tự nghiệp vụ |
-| Money | Currency có tương thích hay không |
-| Duration | Đơn vị chuẩn hóa |
-| Custom type | Comparator được đăng ký hoặc từ chối |
+| Enum | Declaration order vs. business order |
+| Money | Whether currencies must match |
+| Duration | Unit normalization |
+| Custom type | Registered comparator or rejection |
 
-### 8.1. Số thập phân
+### 8.1. Decimals
 
-Không nên chuyển Decimal sang floating-point chỉ để sắp xếp nếu việc chuyển đổi có thể làm mất độ chính xác. Comparator cần dùng semantics của kiểu nguồn.
+Do not convert `Decimal` to floating point just to sort if precision could be lost. Comparators must follow source type semantics.
 
-### 8.2. Date và Instant
+### 8.2. Date and Instant
 
-`Date` biểu diễn ngày lịch, còn `Instant` biểu diễn thời điểm tuyệt đối. Sắp xếp hai kiểu cần theo ý nghĩa tương ứng; không được so sánh chuỗi ngày định dạng tùy ý như thể mọi chuỗi đều có thứ tự thời gian.
+`Date` represents a calendar date, whereas `Instant` represents an absolute point in time. Sorting both types must match their respective semantics; never compare arbitrarily formatted date strings assuming all strings sort chronologically.
 
 ### 8.3. Money
 
-So sánh `Money` có thể yêu cầu cùng currency. Nếu có nhiều currency, DSL cần quy định quy đổi theo tỷ giá và thời điểm cụ thể hoặc không cho phép so sánh trực tiếp.
+Comparing `Money` may require matching currencies. With multiple currencies, the DSL must define conversion using specific exchange rates and timestamps or disallow direct comparison.
 
-### 8.4. Custom comparator
+### 8.4. Custom Comparators
 
-DSL có thể cho phép đăng ký comparator cho kiểu miền. Comparator cần có tính nhất quán, xác định và tương thích giữa các target nếu cùng truy vấn có thể chạy ở nhiều nơi.
+A DSL can allow registering comparators for domain types. Comparators must be consistent, deterministic, and compatible across targets if a query can run in multiple environments.
 
-## 9. Phân trang bằng offset và limit
+## 9. Offset and Limit Pagination
 
-Offset pagination chọn một đoạn kết quả bằng vị trí bắt đầu và số dòng tối đa.
+Offset pagination picks a slice of results by starting position and maximum row count.
 
 ```text
 query orders {
@@ -318,40 +318,40 @@ query orders {
 }
 ```
 
-Truy vấn bỏ qua 40 dòng đầu và lấy tối đa 20 dòng tiếp theo.
+The query skips the first 40 rows and retrieves at most the next 20 rows.
 
-### 9.1. Page number và page size
+### 9.1. Page Number and Page Size
 
-API có thể nhận page number và page size rồi chuyển thành offset:
+APIs can accept page number and page size and compute offset:
 
 ```text
 offset = (pageNumber - 1) * pageSize
 ```
 
-Nếu page number bắt đầu từ 1, trang đầu có offset 0. Nếu API dùng zero-based index, trang đầu có page number 0. Quy ước cần được công bố rõ.
+With 1-based page numbers, the first page has offset `0`. With zero-based indexing, the first page has page number `0`. Document the convention clearly.
 
 ### 9.2. Limit
 
-Limit là số dòng tối đa được trả về. Nên đặt giới hạn page size tối đa để tránh client yêu cầu hàng triệu dòng và gây quá tải.
+`Limit` is the maximum number of rows returned. Enforce a maximum page size to prevent clients from requesting millions of rows and overloading the system.
 
-### 9.3. Offset lớn
+### 9.3. Deep Offsets
 
-Offset lớn có thể tốn kém vì database vẫn phải xác định và bỏ qua nhiều dòng trước khi trả kết quả. Với bảng lớn, trang càng sâu có thể càng chậm.
+Large offsets can be expensive because the database must still identify and discard many rows before returning results. On large tables, deeper pages become progressively slower.
 
-### 9.4. Khi nào offset phù hợp?
+### 9.4. When Is Offset Appropriate?
 
-Offset phù hợp khi:
+Offset fits when:
 
-- Dữ liệu vừa phải.
-- Người dùng cần nhảy trực tiếp đến trang số N.
-- Thứ tự ổn định và thay đổi dữ liệu trong lúc duyệt không gây vấn đề lớn.
-- Database có thể xử lý offset hiệu quả.
+- Datasets are moderate in size.
+- Users need to jump directly to page N.
+- Order is stable and mid-traversal mutations are not critical.
+- The database handles offsets efficiently enough.
 
-## 10. Keyset pagination (seek pagination)
+## 10. Keyset Pagination (Seek Pagination)
 
-Keyset pagination tiếp tục từ giá trị khóa của bản ghi cuối trang trước thay vì đếm và bỏ qua một số lượng dòng.
+Keyset pagination resumes from the key values of the last record on the previous page rather than counting and skipping rows.
 
-Ví dụ sắp xếp theo `createdAt DESC, id ASC`. Trang tiếp theo lấy các dòng nằm sau cursor cuối cùng:
+For example, sorting by `createdAt DESC, id ASC`. The next page retrieves rows after the last cursor:
 
 ```text
 where createdAt < lastCreatedAt
@@ -360,34 +360,34 @@ orderBy createdAt descending, id ascending
 limit 20
 ```
 
-Điều kiện so sánh cần khớp chính xác hướng của từng khóa. Với nhiều khóa, cursor chứa giá trị của tất cả khóa cần thiết để xác định vị trí tiếp theo.
+Comparison operators must match each key's sort direction. With multiple keys, the cursor carries values for every key needed to identify the next position.
 
-### 10.1. Ưu điểm
+### 10.1. Advantages
 
-- Không phải bỏ qua một offset lớn.
-- Hiệu quả hơn khi có index phù hợp.
-- Ít bị xáo trộn bởi việc thêm bản ghi ở đầu danh sách.
-- Phù hợp với feed, API duyệt dữ liệu lớn và truy vấn tuần tự.
+- Avoids skipping large offsets.
+- More efficient when backed by matching indexes.
+- Less disrupted by new records inserted at the top of the list.
+- Suited for feeds, large-dataset traversal APIs, and sequential scanning.
 
-### 10.2. Hạn chế
+### 10.2. Limitations
 
-- Khó nhảy trực tiếp đến trang bất kỳ.
-- Cần một thứ tự tổng và cursor chứa đủ khóa.
-- Cursor phải được mã hóa/serialize an toàn.
-- Các khóa sort cần ổn định trong quá trình duyệt.
-- Điều kiện seek cho nhiều khóa và null phức tạp hơn.
+- Hard to jump directly to an arbitrary page number.
+- Requires a total order and a cursor carrying all relevant keys.
+- Cursors must be securely encoded and serialized.
+- Sort keys must remain stable during traversal.
+- Seek conditions with multiple keys and nulls are more complex.
 
-### 10.3. Cursor
+### 10.3. Cursors
 
-Cursor là token đại diện cho vị trí tiếp tục. Nó có thể chứa:
+A cursor is a token representing the continuation position. It may contain:
 
-- Các giá trị sort key của bản ghi cuối trang.
+- Sort key values of the page's final record.
 - Unique tie-breaker.
-- Hướng và phiên bản sort definition.
-- Query/filter fingerprint để tránh dùng cursor với truy vấn khác.
-- Snapshot hoặc version nếu hệ thống hỗ trợ.
+- Sort directions and definition version.
+- Query/filter fingerprint to reject mismatched queries.
+- Snapshot or version if supported by the system.
 
-Ví dụ payload khái niệm:
+Conceptual payload example:
 
 ```json
 {
@@ -398,23 +398,23 @@ Ví dụ payload khái niệm:
 }
 ```
 
-Cursor công khai thường nên opaque đối với client. Server có thể encode và ký token để người dùng không sửa các trường nội bộ.
+Public cursors should generally be opaque to clients. The server can encode and sign tokens so users cannot tamper with internal fields.
 
-### 10.4. Forward và backward pagination
+### 10.4. Forward and Backward Pagination
 
-Forward pagination lấy các bản ghi sau cursor; backward pagination lấy các bản ghi trước cursor. Khi truy vấn ngược, cần đảo hướng so sánh và có thể đảo kết quả trước khi trả về để giữ thứ tự hiển thị thống nhất.
+Forward pagination fetches records after the cursor; backward pagination fetches records before the cursor. When querying backward, invert comparison directions and reverse the resulting slice before returning to keep display order consistent.
 
-## 11. Cursor và điều kiện nhiều khóa
+## 11. Cursors and Multi-Key Conditions
 
-Với ordering nhiều khóa, điều kiện keyset là biểu thức từ điển tương ứng với từng hướng.
+For multi-key ordering, the keyset condition is a lexicographic expression matching each key's direction.
 
-Giả sử:
+Suppose:
 
 ```text
 orderBy priority descending, createdAt ascending, id ascending
 ```
 
-Với cursor `(p, t, id)`, các bản ghi tiếp theo có thể được mô tả bằng:
+Given cursor `(p, t, id)`, subsequent records are described by:
 
 ```text
 priority < p
@@ -422,23 +422,23 @@ or (priority == p and createdAt > t)
 or (priority == p and createdAt == t and id > cursorId)
 ```
 
-Đây là dạng khái niệm cho trường hợp các khóa không null. Nếu khóa có null, điều kiện phải phản ánh null ordering đã chọn. Không nên tự tạo cursor predicate bằng cách áp dụng cùng một toán tử cho mọi khóa.
+This is the conceptual form for non-null keys. If keys can be null, the condition must reflect the chosen null ordering policy. Never generate cursor predicates by applying the same comparison operator uniformly to every key.
 
-### 11.1. Cursor phải chứa tie-breaker
+### 11.1. Cursors Must Include the Tie-Breaker
 
-Nếu cursor chỉ lưu `createdAt` mà nhiều bản ghi có cùng thời điểm, server không thể xác định duy nhất vị trí tiếp tục. Cần lưu thêm unique key như `id`.
+If a cursor stores only `createdAt` and multiple records share that timestamp, the server cannot uniquely locate the continuation point. A unique key such as `id` must be stored as well.
 
-### 11.2. Cursor gắn với truy vấn
+### 11.2. Cursors Bound to Queries
 
-Không nên dùng cursor của query A cho query B có filter hoặc sort khác. Server có thể lưu query fingerprint trong cursor và từ chối nếu không khớp.
+Never allow a cursor from query A to be reused with query B having different filters or sorts. The server can embed a query fingerprint in the cursor and reject mismatches.
 
-### 11.3. Cursor có chữ ký
+### 11.3. Signed Cursors
 
-Ký cursor hoặc dùng token server-side giúp phát hiện việc client sửa giá trị. Cursor không nên chứa secret; nếu có dữ liệu nhạy cảm, cần mã hóa hoặc chỉ lưu opaque identifier phía server.
+Signing cursors or using server-side opaque tokens detects client tampering. Cursors should not contain secrets; if sensitive fields are present, encrypt them or keep only opaque server-side identifiers.
 
-## 12. Page metadata và tổng số bản ghi
+## 12. Page Metadata and Total Counts
 
-API phân trang thường trả dữ liệu cùng metadata:
+Paginated APIs commonly return data alongside metadata:
 
 ```json
 {
@@ -453,40 +453,40 @@ API phân trang thường trả dữ liệu cùng metadata:
 }
 ```
 
-Các trường phổ biến:
+Common fields:
 
-- `items`: bản ghi của trang hiện tại.
-- `page` hoặc `cursor`: vị trí trang.
-- `pageSize`: kích thước yêu cầu hoặc thực tế.
-- `hasNext`/`hasPrevious`: còn dữ liệu ở hướng tương ứng không.
-- `totalCount`: tổng số bản ghi phù hợp với filter.
-- `totalPages`: tổng số trang nếu biết totalCount và pageSize.
+- `items`: records on the current page.
+- `page` or `cursor`: page position.
+- `pageSize`: requested or actual page size.
+- `hasNext`/`hasPrevious`: whether additional records exist in either direction.
+- `totalCount`: total records matching the filter.
+- `totalPages`: total pages when `totalCount` and `pageSize` are known.
 
-### 12.1. Count query
+### 12.1. Count Queries
 
-`totalCount` thường cần một truy vấn count riêng với cùng điều kiện lọc nhưng không áp dụng pagination. Nếu có join hoặc group by, count cần đếm đúng đơn vị kết quả, không nhất thiết là số dòng của bảng gốc.
+`totalCount` usually requires a separate count query with the exact same filters without pagination. With joins or `group by`, count must measure result items accurately rather than simply counting base-table rows.
 
-### 12.2. Count có thể tốn kém
+### 12.2. Counting Can Be Expensive
 
-Với dữ liệu lớn hoặc truy vấn phức tạp, count chính xác có thể tốn kém hơn lấy một trang. API có thể chỉ trả `hasNext`, hoặc cho phép total count tùy chọn.
+On large datasets or complex queries, an exact count can cost more than fetching one page. APIs may return only `hasNext` or make total counts optional.
 
-### 12.3. Total pages
+### 12.3. Total Pages
 
-Nếu `totalCount = 0`, `totalPages` thường là 0. Nếu có dữ liệu:
+If `totalCount = 0`, `totalPages` is usually `0`. When data exists:
 
 ```text
 totalPages = ceil(totalCount / pageSize)
 ```
 
-Page size phải lớn hơn 0. Cần quy định page number vượt quá total pages trả danh sách rỗng, lỗi hay được điều chỉnh về trang cuối.
+`pageSize` must be greater than `0`. Define whether out-of-range page numbers return an empty list, raise an error, or clamp to the last page.
 
-### 12.4. Count và dữ liệu phải nhất quán
+### 12.4. Consistency Between Count and Data
 
-Nếu count và page query chạy ở hai snapshot khác nhau, `totalCount` có thể không khớp số trang thực tế trong lúc dữ liệu thay đổi. Với yêu cầu nhất quán cao, cần transaction/snapshot phù hợp hoặc chấp nhận metadata gần đúng.
+If count and page queries execute against different snapshots, `totalCount` can mismatch actual pages while data changes. When high consistency is needed, use appropriate transactions/snapshots or document approximate metadata.
 
-## 13. Thứ tự thực thi và vị trí của pagination trong query
+## 13. Execution Order and Position of Pagination in a Query
 
-Query DSL cần quy định thứ tự các phép toán. Một pipeline quan hệ phổ biến:
+A query DSL must define operator execution order. A common relational pipeline:
 
 ```text
 FROM / JOIN
@@ -510,29 +510,29 @@ OFFSET / LIMIT
 SELECT / RESULT
 ```
 
-Đây là mô hình logic; database optimizer có thể thay đổi thứ tự thực thi vật lý nếu vẫn giữ kết quả quan sát được.
+This is a logical model; database optimizers may alter physical execution order while preserving observable results.
 
-### 13.1. Filter trước pagination
+### 13.1. Filter Before Pagination
 
-Thông thường cần lọc tập kết quả trước rồi mới sắp xếp và phân trang. Nếu limit trước filter, một trang có thể trả ít bản ghi dù còn nhiều bản ghi phù hợp phía sau.
+Results are normally filtered first, then sorted and paginated. Limiting before filtering can underfill a page even when matching records exist further down.
 
-### 13.2. Sort sau aggregation
+### 13.2. Sort After Aggregation
 
-Với group query, sort thường áp dụng lên các group hoặc aggregate result, không phải từng dòng nguồn. Ví dụ `orderBy sum(amount) descending` cần được thực hiện sau khi nhóm.
+In grouped queries, sorting usually applies to groups or aggregate results rather than raw input rows. For example, `orderBy sum(amount) descending` must run after grouping.
 
-### 13.3. Projection và sort key
+### 13.3. Projection and Sort Keys
 
-Có thể sort theo field không được trả trong projection nếu query semantics cho phép. DSL cần quy định điều này, đặc biệt khi có `distinct`, `groupBy` hoặc query chạy trên nhiều target.
+Sorting by a field absent from projection may be allowed if query semantics support it. The DSL must specify this, especially alongside `distinct`, `groupBy`, or multi-target execution.
 
 ### 13.4. Distinct
 
-Khi có `distinct`, cần xác định ordering áp dụng trên tập giá trị distinct. Nếu sort key không nằm trong projection, một số target không cho phép hoặc cần quy tắc riêng.
+When `distinct` is present, specify that ordering applies over the deduplicated set. If a sort key is omitted from projection, some targets forbid it or require dedicated rules.
 
-## 14. Mapping sang SQL
+## 14. Mapping to SQL
 
-Với relational backend, `orderBy`, offset và limit thường được chuyển thành SQL `ORDER BY`, `OFFSET` và `FETCH/LIMIT` tùy dialect.
+For relational backends, `orderBy`, `offset`, and `limit` typically map to SQL `ORDER BY`, `OFFSET`, and `FETCH`/`LIMIT` depending on dialect.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 query recentOrders {
@@ -544,7 +544,7 @@ query recentOrders {
 }
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT id, created_at, total
@@ -555,101 +555,101 @@ OFFSET 20 ROWS
 FETCH NEXT 10 ROWS ONLY;
 ```
 
-SQL cụ thể phụ thuộc dialect. Một số database dùng `LIMIT 10 OFFSET 20`; một số dùng `FETCH FIRST` hoặc cú pháp khác.
+Exact SQL depends on dialect. Some databases use `LIMIT 10 OFFSET 20`; others use `FETCH FIRST` or alternative syntax.
 
-### 14.1. Không tự nối giá trị người dùng vào SQL
+### 14.1. Never Interpolate User Values into SQL
 
-Giá trị filter phải được bind parameter. Sort field và direction thường không thể bind như một value parameter, nên cần lấy từ AST đã resolve và allowlist theo schema/query model, không chèn raw text do client gửi.
+Filter values must be bound as parameters. Sort fields and directions usually cannot be bound as value parameters, so resolve them from the validated AST and schema allowlist—never insert raw client strings.
 
-### 14.2. Dialect portability
+### 14.2. Dialect Portability
 
-Null ordering, collation, offset syntax và cursor predicates có thể khác giữa database. Backend cần chuyển semantics DSL sang dialect cụ thể hoặc báo tính năng không hỗ trợ.
+Null ordering, collation, offset syntax, and cursor predicates can differ across databases. The backend must translate DSL semantics to the target dialect or report unsupported features.
 
-### 14.3. Keyset predicate
+### 14.3. Keyset Predicates
 
-Backend có thể sinh điều kiện `WHERE` tương ứng với cursor. Với khóa nhiều chiều, cần tạo biểu thức OR lồng nhau theo đúng hướng và null policy.
+The backend can generate a `WHERE` clause matching the cursor. For multi-dimensional keys, construct nested `OR` expressions respecting directions and null policies.
 
-### 14.4. Không có ORDER BY thì LIMIT không ổn định
+### 14.4. LIMIT Without ORDER BY Is Unstable
 
-SQL không bảo đảm thứ tự dòng nếu không có `ORDER BY`. `LIMIT` hoặc `OFFSET` một mình không tạo thứ tự ổn định.
+SQL guarantees no row order without `ORDER BY`. `LIMIT` or `OFFSET` alone does not establish a stable sequence.
 
-## 15. Hiệu năng và index
+## 15. Performance and Indexes
 
-Ordering và pagination có thể chiếm phần lớn chi phí của query. Thiết kế DSL nên cho phép backend tận dụng index và tránh yêu cầu sort lớn không cần thiết.
+Ordering and pagination can dominate query cost. DSL design should allow backends to leverage indexes and avoid unnecessary large sorts.
 
-### 15.1. Index theo khóa sort
+### 15.1. Indexes on Sort Keys
 
-Index trên cột lọc và sort có thể giúp database tìm và trả kết quả nhanh hơn. Với multi-key ordering, composite index có thể hữu ích nếu thứ tự cột và hướng phù hợp query pattern.
+Indexes on filtered and sorted columns help databases locate and return rows quickly. For multi-key ordering, composite indexes help when column order and directions align with query patterns.
 
-### 15.2. Filter kết hợp ordering
+### 15.2. Combining Filters with Ordering
 
-Ví dụ query luôn lọc `status` rồi sort `createdAt DESC, id ASC`. Composite index như `(status, createdAt, id)` có thể phù hợp hơn các index rời, tùy database và selectivity.
+Suppose a query always filters `status` and sorts `createdAt DESC, id ASC`. A composite index such as `(status, createdAt, id)` may outperform separate indexes depending on the database and selectivity.
 
-### 15.3. Sort in memory
+### 15.3. In-Memory Sorting
 
-Nếu DSL chạy trên collection trong bộ nhớ, sort thường cần O(n log n) thời gian và có thể cần O(n) bộ nhớ tùy thuật toán. Với dữ liệu lớn, nên đẩy sorting xuống data source hoặc dùng streaming strategy khi có thể.
+When a DSL runs on in-memory collections, sorting typically takes $O(n \log n)$ time and up to $O(n)$ memory depending on the algorithm. For large datasets, push sorting to the data source or use streaming strategies when possible.
 
-### 15.4. Offset sâu
+### 15.4. Deep Offsets
 
-Offset lớn thường buộc database đọc/bỏ qua nhiều dòng. Keyset pagination thường hiệu quả hơn khi duyệt tuần tự và có index phù hợp.
+Large offsets force databases to scan and discard many rows. Keyset pagination is usually much faster for sequential traversal with a suitable index.
 
-### 15.5. Query plan
+### 15.5. Query Plans
 
-Có thể kiểm tra execution plan để xem database dùng index, sort operation, temporary storage hoặc full scan. Đây là công cụ tối ưu hiệu năng, không thay thế kiểm tra tính đúng đắn.
+Inspect execution plans to verify whether the database uses an index, sort operator, temporary disk spill, or full scan. This optimizes performance, though it does not replace correctness testing.
 
-## 16. Pagination khi dữ liệu thay đổi
+## 16. Pagination When Data Changes
 
-Khi người dùng xem trang 1 rồi chuyển sang trang 2, dữ liệu có thể đã được thêm, xóa hoặc cập nhật. Cần xác định semantics mong muốn.
+Between viewing page 1 and page 2, records may be inserted, deleted, or updated. Desired semantics must be defined.
 
-### 16.1. Offset pagination và dịch chuyển trang
+### 16.1. Offset Pagination and Page Drift
 
-Giả sử trang đầu có 20 bản ghi. Trước khi tải trang 2, một bản ghi mới được thêm vào đầu danh sách. Offset 20 có thể làm một bản ghi cũ bị lặp hoặc bỏ qua vì vị trí của các dòng đã dịch chuyển.
+Suppose page 1 holds 20 records. Before page 2 loads, a new record is inserted at the top of the list. `Offset 20` can duplicate an already-seen record or skip one because row positions shifted.
 
-### 16.2. Keyset pagination và thay đổi dữ liệu
+### 16.2. Keyset Pagination and Data Changes
 
-Keyset ít bị ảnh hưởng bởi bản ghi mới thêm trước cursor, vì trang tiếp theo dựa trên giá trị khóa cuối cùng. Tuy nhiên, nếu sort key của bản ghi thay đổi hoặc bản ghi bị xóa, tập kết quả vẫn có thể thay đổi.
+Keyset pagination is less sensitive to new insertions before the cursor because the next page hinges on the last key values. However, if a record's sort key changes or a record is deleted, the result set can still shift.
 
-### 16.3. Snapshot consistency
+### 16.3. Snapshot Consistency
 
-Nếu cần duyệt một tập dữ liệu nhất quán qua nhiều trang, hệ thống có thể dùng snapshot ID, transaction snapshot hoặc version watermark. Mỗi request tiếp theo phải đọc cùng snapshot hoặc cùng giới hạn version.
+To traverse a consistent dataset across pages, systems can use snapshot IDs, transaction snapshots, or version watermarks. Subsequent requests read from the same snapshot or version bound.
 
-### 16.4. Eventual consistency
+### 16.4. Eventual Consistency
 
-Với search index hoặc hệ thống phân tán, dữ liệu có thể cập nhật trễ. Pagination cần chấp nhận kết quả gần đúng hoặc sử dụng snapshot/version nếu yêu cầu không bỏ sót dữ liệu.
+In search indexes or distributed stores, updates propagate asynchronously. Pagination must tolerate approximate views or rely on snapshots/versions if skipping records is unacceptable.
 
-### 16.5. Cursor gắn với snapshot
+### 16.5. Snapshot-Bound Cursors
 
-Cursor có thể chứa snapshot token hoặc watermark để đảm bảo các trang thuộc cùng một phiên duyệt. Snapshot có thể hết hạn; server cần trả lỗi rõ và hướng dẫn bắt đầu lại.
+A cursor can carry a snapshot token or watermark so pages belong to a consistent traversal session. Snapshots may expire; the server should return a clear error instructing the client to restart.
 
-## 17. Phân trang trong hệ thống phân tán
+## 17. Pagination in Distributed Systems
 
-Khi dữ liệu nằm trên nhiều shard hoặc partition, việc sắp xếp toàn cục phức tạp hơn sort trên một bảng.
+When data spans multiple shards or partitions, global ordering is harder than single-table sorting.
 
-### 17.1. Local ordering và global ordering
+### 17.1. Local Ordering vs. Global Ordering
 
-Mỗi shard có thể trả các dòng đã sắp xếp cục bộ. Coordinator cần merge các luồng đã sắp xếp để tạo global order. Có thể dùng heap hoặc k-way merge thay vì gom toàn bộ dữ liệu rồi sort lại.
+Each shard can return locally sorted streams. The coordinator must merge sorted streams to produce global order using a heap or k-way merge rather than pulling everything and re-sorting.
 
-### 17.2. Tie-breaker toàn cục
+### 17.2. Global Tie-Breakers
 
-Khóa tie-breaker phải duy nhất trên toàn bộ tập dữ liệu, không chỉ duy nhất trong từng shard. Có thể dùng global ID hoặc tuple `(shardId, localId)` nếu semantics đảm bảo duy nhất.
+The tie-breaker must be globally unique across the entire dataset, not merely unique within a shard. A global ID or `(shardId, localId)` tuple works if guaranteed unique.
 
-### 17.3. Offset qua nhiều shard
+### 17.3. Offsets Across Multiple Shards
 
-Offset lớn có thể khiến mỗi shard phải đọc nhiều dữ liệu rồi coordinator mới bỏ phần không cần. Keyset pagination và pushdown predicate thường giảm chi phí.
+Large offsets can force every shard to read large volumes of rows before the coordinator discards unneeded ones. Keyset pagination and pushed predicates reduce this overhead.
 
-### 17.4. Cursor phân tán
+### 17.4. Distributed Cursors
 
-Cursor có thể cần lưu vị trí tiếp theo của từng shard hoặc một global merge key. Token cần được bảo vệ và có thể chứa snapshot/version của các partition.
+Cursors may need to store each shard's continuation position or a global merge key. Tokens must be protected and can carry partition snapshots/versions.
 
-### 17.5. Thứ tự nhất quán giữa các shard
+### 17.5. Consistent Ordering Across Shards
 
-Các shard cần dùng comparator tương thích, đặc biệt với collation, null ordering và kiểu số/ngày. Nếu mỗi shard so sánh chuỗi theo locale khác nhau, kết quả merge toàn cục có thể sai.
+Shards must use compatible comparators, especially for collation, null ordering, and numeric/date types. If shards sort strings under different locales, the global merge will be wrong.
 
-## 18. Thiết kế cú pháp trong query DSL
+## 18. Syntax Design in a Query DSL
 
-Cú pháp nên thể hiện rõ thứ tự, hướng và chính sách cần thiết mà không làm truy vấn khó đọc.
+Syntax should make ordering, direction, and policies explicit without cluttering queries.
 
-Ví dụ một dạng DSL:
+Example DSL syntax:
 
 ```text
 query orders {
@@ -667,16 +667,16 @@ query orders {
 }
 ```
 
-Hoặc cú pháp gọn:
+Or compact syntax:
 
 ```text
 orderBy createdAt desc, id asc
 limit 25 offset 50
 ```
 
-### 18.1. Grammar và AST
+### 18.1. Grammar and AST
 
-AST có thể mô hình hóa:
+The AST can model:
 
 ```text
 Query
@@ -693,36 +693,36 @@ Query
     └── cursor?
 ```
 
-Việc giữ mỗi ordering thành node riêng giúp validator, optimizer và backend xử lý nhất quán.
+Representing each ordering clause as a distinct node keeps validation, optimization, and backend code generation consistent.
 
-### 18.2. Chỉ một cơ chế pagination mỗi query?
+### 18.2. One Pagination Mechanism Per Query?
 
-DSL có thể cho phép offset/limit hoặc cursor, nhưng không nhất thiết cho phép dùng cả hai cùng lúc. Nếu hỗ trợ cả hai, cần định nghĩa precedence hoặc từ chối kết hợp để tránh ngữ nghĩa mơ hồ.
+A DSL can permit offset/limit or cursor pagination without necessarily allowing both simultaneously. If both are permitted, define precedence or reject combinations to avoid ambiguous semantics.
 
-### 18.3. Giá trị động
+### 18.3. Dynamic Values
 
-Page size có thể đến từ parameter như `:pageSize`. Cần kiểm tra kiểu, giá trị dương và giới hạn tối đa tại thời điểm phù hợp.
+Page size can come from a parameter like `:pageSize`. Validate type, positivity, and maximum limits at the appropriate phase.
 
-### 18.4. Default page size
+### 18.4. Default Page Size
 
-Có thể đặt page size mặc định, nhưng cần thống nhất giữa compiler, runtime và API. Default quá lớn gây tải không cần thiết; quá nhỏ khiến client phải gọi nhiều lần.
+A default page size can be configured, provided compiler, runtime, and APIs agree. Too large a default causes unnecessary load; too small a default forces excessive client round trips.
 
-## 19. Validation và lỗi thường gặp
+## 19. Validation and Common Errors
 
-Query validator nên kiểm tra các điều kiện:
+The query validator should verify:
 
-- Sort expression có thể được resolve và có kiểu hỗ trợ ordering.
-- Direction chỉ nhận ASC hoặc DESC.
-- Null policy chỉ áp dụng cho kiểu nullable hoặc được định nghĩa rõ.
-- Collation hợp lệ và được target hỗ trợ.
-- Offset không âm.
-- Limit lớn hơn 0 và không vượt maximum.
-- Cursor đúng định dạng, đúng query và đúng version.
-- Không kết hợp các chế độ pagination bị cấm.
-- Với cursor pagination, ordering tạo được total order.
-- Sort key không dùng expression không xác định hoặc có tác dụng phụ nếu policy yêu cầu purity.
+- Sort expressions resolve and have orderable types.
+- Direction accepts only `ASC` or `DESC`.
+- Null policy applies only to nullable types or follows clear rules.
+- Collation is valid and supported by the target.
+- Offset is non-negative.
+- Limit is positive and does not exceed maximum.
+- Cursor is well-formed, matches the query, and matches the version.
+- Disallowed pagination combinations are rejected.
+- For cursor pagination, ordering defines a total order.
+- Sort keys avoid non-deterministic or side-effecting expressions when purity is required.
 
-Ví dụ diagnostic:
+Diagnostic examples:
 
 ```text
 Invalid pagination limit: 0
@@ -734,53 +734,53 @@ Cursor pagination requires a deterministic ordering.
 Add a unique tie-breaker such as "id" to the ORDER BY clause.
 ```
 
-### 19.1. Offset âm
+### 19.1. Negative Offsets
 
-Offset âm thường không hợp lệ. DSL nên báo lỗi thay vì phụ thuộc vào database xử lý hoặc tự chuyển về 0.
+Negative offsets are typically invalid. The DSL should raise an error rather than deferring to database behavior or silently clamping to `0`.
 
-### 19.2. Limit quá lớn
+### 19.2. Excessive Limits
 
-Limit vượt maximum có thể bị từ chối hoặc clamp theo policy. Từ chối thường dễ phát hiện lỗi client hơn; clamp cần được công bố để tránh client hiểu sai số dòng trả về.
+Limits above the maximum can be rejected or clamped by policy. Rejecting makes client bugs easier to detect; clamping must be documented so clients do not misinterpret returned counts.
 
-### 19.3. Cursor sai hoặc hết hạn
+### 19.3. Invalid or Expired Cursors
 
-Cursor không parse được, chữ ký không hợp lệ, query fingerprint không khớp hoặc snapshot hết hạn cần tạo diagnostic/API error riêng. Không nên bỏ qua cursor rồi trả trang đầu vì có thể khiến client lặp dữ liệu.
+Malformed cursors, invalid signatures, mismatched query fingerprints, or expired snapshots must produce dedicated diagnostics or API errors. Never ignore a bad cursor and silently return page one, as that causes clients to duplicate data.
 
-### 19.4. Unsupported sort expression
+### 19.4. Unsupported Sort Expressions
 
-Backend có thể không hỗ trợ một function hoặc collation trong ORDER BY. Cần báo rõ target không thể biểu diễn expression đó thay vì sinh query khác semantics.
+A backend may not support a function or collation inside `ORDER BY`. Report clearly that the target cannot express it instead of emitting a query with different semantics.
 
-## 20. Bảo mật và giới hạn tài nguyên
+## 20. Security and Resource Limits
 
-Pagination cũng là một cơ chế bảo vệ tài nguyên. Nếu client có thể yêu cầu limit rất lớn hoặc cursor tùy ý, truy vấn có thể gây quá tải.
+Pagination is also a resource-protection control. Allowing arbitrary limits or forged cursors can overload the system.
 
-Các biện pháp:
+Controls:
 
-- Giới hạn page size tối đa.
-- Giới hạn offset sâu hoặc khuyến nghị cursor pagination.
-- Bind filter values và kiểm soát sort fields qua allowlist.
-- Ký hoặc mã hóa cursor nếu nó chứa metadata nội bộ.
-- Gắn cursor với người dùng/tenant/query nếu cần.
-- Giới hạn thời gian và chi phí truy vấn.
-- Áp dụng authorization trước khi phân trang để không làm lộ số lượng hoặc vị trí bản ghi không được phép xem.
+- Cap maximum page size.
+- Cap deep offsets or recommend cursor pagination.
+- Bind filter values and restrict sort fields via allowlists.
+- Sign or encrypt cursors containing internal metadata.
+- Bind cursors to user/tenant/query scope where needed.
+- Enforce query timeouts and cost budgets.
+- Apply authorization before pagination so counts and positions never leak unauthorized records.
 
-### 20.1. Sort field do client chọn
+### 20.1. Client-Chosen Sort Fields
 
-Không nên chèn tên cột raw do client gửi vào SQL. Client gửi sort key logic như `createdAt`; server resolve key này qua schema/AST và ánh xạ đến biểu thức đã được phê duyệt.
+Never inject client-sent column names raw into SQL. Clients send logical sort keys like `createdAt`; the server resolves them through the schema/AST and maps them to approved expressions.
 
-### 20.2. Cursor tampering
+### 20.2. Cursor Tampering
 
-Client có thể sửa giá trị cursor để truy vấn vị trí khác hoặc cố vượt phạm vi tenant. Server cần kiểm tra chữ ký, query fingerprint, authorization và giới hạn cursor.
+Clients might alter cursor values to jump to unauthorized positions or cross tenant boundaries. The server must verify signatures, query fingerprints, authorization, and cursor bounds.
 
-### 20.3. Authorization trước pagination
+### 20.3. Authorization Before Pagination
 
-Phải lọc theo quyền truy cập trước khi xác định trang và total count. Nếu phân trang trước rồi mới loại bản ghi không được phép, kết quả có thể thiếu dòng, sai metadata hoặc làm lộ thông tin về dữ liệu bị ẩn.
+Access control must filter data before determining pages and total counts. Paginating first and filtering afterward produces underfilled pages, inaccurate metadata, and potential information leaks about hidden records.
 
-## 21. API response và trải nghiệm người dùng
+## 21. API Responses and User Experience
 
-API nên cung cấp metadata đủ để client điều hướng mà không phải tự đoán.
+APIs should return enough metadata for clients to navigate without guessing.
 
-Ví dụ offset response:
+Offset response example:
 
 ```json
 {
@@ -794,7 +794,7 @@ Ví dụ offset response:
 }
 ```
 
-Ví dụ cursor response:
+Cursor response example:
 
 ```json
 {
@@ -807,104 +807,104 @@ Ví dụ cursor response:
 
 ### 21.1. Offset UI
 
-Offset pagination phù hợp với giao diện có số trang, nút đầu/cuối và nhảy đến trang cụ thể. Nếu total count không có sẵn, UI có thể chỉ hiển thị Next/Previous.
+Offset pagination suits interfaces with page numbers, first/last buttons, and direct page jumps. When total count is unavailable, UIs can display Next/Previous controls.
 
 ### 21.2. Cursor UI
 
-Cursor pagination phù hợp với nút “Load more”, infinite scroll hoặc feed. Client giữ token opaque và gửi lại token để lấy trang tiếp theo.
+Cursor pagination suits "Load more" buttons, infinite scroll, and feeds. Clients hold the opaque token and send it back for the next slice.
 
-### 21.3. Empty page
+### 21.3. Empty Pages
 
-Kết quả rỗng có thể nghĩa là không có dữ liệu phù hợp hoặc page number vượt quá phạm vi. API nên giữ semantics rõ ràng để client hiển thị đúng.
+An empty result can mean zero matching records or a page number past the end. APIs should keep semantics distinct so clients display appropriate states.
 
-### 21.4. Kích thước trang thay đổi
+### 21.4. Changing Page Size
 
-Nếu client thay page size giữa một phiên cursor, cursor cũ có thể vẫn hợp lệ nhưng số lượng item tiếp theo thay đổi. Query contract cần quy định cursor có gắn với page size hay không.
+If a client changes page size mid-cursor session, the existing cursor may remain valid while returning a different number of items. The query contract must clarify whether cursors bind to page size.
 
-## 22. Kiểm thử ordering và pagination
+## 22. Testing Ordering and Pagination
 
-Kiểm thử cần bao phủ cả semantics của comparator và hành vi qua nhiều trang.
+Tests must cover comparator semantics and multi-page traversal behavior.
 
-Các trường hợp nên có:
+Key test cases:
 
-1. Sort ascending và descending với số, chuỗi và ngày.
-2. Multi-key ordering với nhiều bản ghi bằng khóa chính.
-3. Tie-breaker duy nhất tạo total order.
-4. Nulls first và nulls last.
-5. Collation, case và accent sensitivity.
-6. Sort theo expression và aggregate.
-7. Offset đầu, giữa, cuối và vượt phạm vi.
-8. Limit nhỏ nhất, lớn nhất và không hợp lệ.
-9. Page number zero-based/one-based theo hợp đồng.
-10. Keyset pagination với khóa nhiều chiều.
-11. Cursor sai, bị sửa, hết hạn hoặc dùng với query khác.
-12. Thêm/xóa/cập nhật dữ liệu giữa các lần lấy trang.
-13. Snapshot consistency và concurrent updates.
-14. Count query khớp filter và semantics grouping.
-15. SQL dialect khác nhau cho null ordering và pagination.
-16. Authorization được áp dụng trước pagination.
-17. Query plan và hiệu năng với index phù hợp.
-18. Dữ liệu phân tán qua nhiều shard.
+1. Ascending and descending sorts across numbers, strings, and dates.
+2. Multi-key ordering with multiple records tying on primary keys.
+3. Unique tie-breakers establishing a total order.
+4. Nulls first and nulls last.
+5. Collation, case, and accent sensitivity.
+6. Sorting by expressions and aggregates.
+7. First, middle, last, and out-of-range offsets.
+8. Minimum, maximum, and invalid limits.
+9. Zero-based vs. one-based page numbering per contract.
+10. Keyset pagination with multi-dimensional keys.
+11. Malformed, tampered, expired, or cross-query cursors.
+12. Insertions, deletions, and updates between page requests.
+13. Snapshot consistency and concurrent updates.
+14. Count queries matching filter and grouping semantics.
+15. SQL dialect differences for null ordering and pagination.
+16. Authorization enforced prior to pagination.
+17. Query plans and performance with suitable indexes.
+18. Distributed data across multiple shards.
 
-### 22.1. Property tests
+### 22.1. Property Tests
 
-Với cùng dataset và total order, có thể kiểm tra rằng:
+Given a fixed dataset and total order, verify that:
 
-- Kết quả sort đã có thứ tự không giảm hoặc không tăng theo comparator.
-- Mỗi bản ghi xuất hiện đúng một lần khi ghép tất cả trang trên snapshot cố định.
-- Các trang không chồng lặp và không bỏ sót bản ghi.
-- Tổng số item qua các trang bằng số dòng trong tập kết quả nếu count chính xác.
-- Cursor tiếp tục sau khóa cuối của trang trước.
+- Sorted output is non-decreasing or non-increasing under the comparator.
+- Every record appears exactly once when concatenating all pages over a fixed snapshot.
+- Pages neither overlap nor skip records.
+- Total item count across pages matches total matching rows when exact counting applies.
+- Cursors resume immediately after the prior page's final key.
 
-### 22.2. Test dữ liệu có khóa trùng
+### 22.2. Testing Duplicate Key Data
 
-Không chỉ test với sort key duy nhất. Cần tạo nhiều bản ghi cùng `createdAt`, cùng tên hoặc cùng priority để xác nhận tie-breaker thực sự được dùng.
+Do not test solely with unique sort keys. Create multiple records sharing the same `createdAt`, name, or priority to verify that tie-breakers actually take effect.
 
-### 22.3. Test khi dữ liệu thay đổi
+### 22.3. Testing Concurrent Data Changes
 
-Chạy test thêm/xóa record giữa page requests để xác nhận semantics đã chọn: best-effort traversal, keyset behavior hoặc snapshot consistency.
+Insert and delete records between page requests to confirm documented semantics: best-effort traversal, keyset behavior, or snapshot consistency.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Phân trang không có ordering | Trang không ổn định, trùng hoặc thiếu bản ghi | Yêu cầu ordering deterministic |
-| Sort theo khóa không duy nhất | Thứ tự giữa các dòng bằng nhau không xác định | Thêm unique tie-breaker |
-| Sort sau limit | Trang không phản ánh thứ tự toàn bộ tập | Filter, sort rồi mới paginate |
-| Không quy định null ordering | Kết quả khác giữa database dialect | Khai báo null policy |
-| Không xác định collation | Chuỗi có thứ tự khác giữa môi trường | Chọn collation/locale tường minh |
-| Offset quá sâu | Query chậm do bỏ qua nhiều dòng | Dùng keyset/cursor khi phù hợp |
-| Cursor chỉ chứa khóa chính | Không phân biệt được vị trí trong multi-key sort | Lưu mọi sort key và tie-breaker |
-| Cursor không gắn với query | Có thể dùng token sai filter/sort | Dùng query fingerprint và signature |
-| Count không cùng filter | Metadata sai với dữ liệu trả về | Dùng cùng predicate và snapshot phù hợp |
-| Count bắt buộc cho mọi query | Tốn chi phí không cần thiết | Cho phép hasNext hoặc total tùy chọn |
-| Client tự gửi raw sort column | Rủi ro injection hoặc truy cập field trái phép | Resolve qua allowlist/schema |
-| Authorization sau pagination | Lộ dữ liệu hoặc làm trang thiếu dòng | Áp dụng quyền trước sort/page |
-| Không kiểm tra concurrent changes | Kết quả duyệt có thể thiếu/lặp | Snapshot hoặc semantics nhất quán được công bố |
+| Paginating without ordering | Unstable pages, duplicates, or skipped records | Require deterministic ordering |
+| Sorting by non-unique keys | Undefined order among tied rows | Add a unique tie-breaker |
+| Sorting after limit | Pages do not reflect global order | Filter, sort, then paginate |
+| Leaving null ordering unspecified | Results differ across database dialects | Declare null policy explicitly |
+| Leaving collation unspecified | String order varies across environments | Pick collation/locale explicitly |
+| Deep offsets | Slow queries scanning and discarding rows | Use keyset/cursor when suitable |
+| Cursors holding only primary key | Cannot pinpoint position in multi-key sorts | Store all sort keys and tie-breakers |
+| Cursors unbound to query | Tokens usable across wrong filters/sorts | Embed query fingerprint and signature |
+| Count using different filters | Metadata mismatches returned rows | Share predicate and appropriate snapshot |
+| Mandatory count on every query | Unnecessary overhead | Support `hasNext` or optional totals |
+| Client sending raw sort columns | Injection or unauthorized field access | Resolve via allowlist/schema |
+| Authorization after pagination | Data leaks or underfilled pages | Enforce permissions before sort/page |
+| Ignoring concurrent changes | Traversal skips or duplicates items | Use snapshots or document consistency |
 
-## 24. Nguyên tắc thiết kế sắp xếp và phân trang cho DSL
+## 24. Design Principles for Ordering and Pagination in a DSL
 
-Khi xây dựng query DSL, có thể áp dụng các nguyên tắc sau:
+When building a query DSL, apply these principles:
 
-1. **Định nghĩa ordering rõ ràng.** Mỗi khóa có expression, direction, null policy và collation khi cần.
-2. **Hỗ trợ nhiều khóa.** Xác định thứ tự ưu tiên và hướng riêng cho từng khóa.
-3. **Bảo đảm total order khi paginate.** Thêm tie-breaker duy nhất hoặc từ chối cursor query không xác định.
-4. **Không giả định thứ tự tự nhiên.** Nếu không có `orderBy`, kết quả không được xem là ổn định.
-5. **Đặt pagination sau filter và ordering.** Với grouping, áp dụng trên tập group theo semantics được công bố.
-6. **Chọn pagination strategy phù hợp.** Offset cho nhảy trang; keyset/cursor cho duyệt tuần tự trên dữ liệu lớn.
-7. **Quy định page size.** Có default, minimum và maximum rõ ràng.
-8. **Thiết kế cursor an toàn.** Chứa đủ sort keys, tie-breaker và query identity; kiểm tra signature/version.
-9. **Xác định count semantics.** Count phải cùng filter, group và snapshot nếu yêu cầu chính xác.
-10. **Xử lý concurrent changes.** Chọn best-effort, keyset hoặc snapshot consistency theo yêu cầu.
-11. **Giữ portability giữa target.** Chuẩn hóa null ordering, collation và dialect translation.
-12. **Tận dụng index.** Xem xét filter/order composite indexes và execution plan.
-13. **Áp dụng authorization trước pagination.** Không để phân trang làm lộ dữ liệu bị hạn chế.
-14. **Kiểm thử khóa trùng và trường hợp biên.** Bao gồm cursor, null, dữ liệu thay đổi và nhiều shard.
+1. **Define ordering explicitly.** Each key specifies expression, direction, null policy, and collation where needed.
+2. **Support multiple keys.** Define key precedence and per-key directions.
+3. **Ensure total order when paginating.** Add a unique tie-breaker or reject non-deterministic cursor queries.
+4. **Never assume natural order.** Without `orderBy`, result order is unstable.
+5. **Place pagination after filtering and ordering.** With grouping, apply over groups per published semantics.
+6. **Choose an appropriate pagination strategy.** Offset for random page jumps; keyset/cursor for sequential traversal at scale.
+7. **Bound page size.** Define clear defaults, minimums, and maximums.
+8. **Design secure cursors.** Include all sort keys, tie-breakers, and query identity; verify signatures/versions.
+9. **Define count semantics.** Count must match filters, groups, and snapshot when accuracy is required.
+10. **Handle concurrent mutations.** Pick best-effort, keyset, or snapshot consistency per requirements.
+11. **Preserve cross-target portability.** Standardize null ordering, collation, and dialect translations.
+12. **Leverage indexes.** Consider composite filter/order indexes and execution plans.
+13. **Enforce authorization before pagination.** Never let pagination leak restricted records.
+14. **Test tied keys and edge cases.** Cover cursors, nulls, changing data, and multiple shards.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Sắp xếp xác định thứ tự của tập kết quả; phân trang chọn một phần của thứ tự đó để truy xuất theo từng lần. Trong query DSL, hai chức năng phải được mô hình hóa cùng nhau vì pagination chỉ đáng tin khi ordering có semantics rõ và ổn định.
+Ordering defines the sequence of a result set; pagination selects slices of that sequence for incremental retrieval. In a query DSL, both features must be modeled together because pagination is reliable only when ordering has clear, stable semantics.
 
-Với truy vấn đơn giản, offset/limit dễ dùng và hỗ trợ nhảy đến trang bất kỳ. Với dữ liệu lớn hoặc duyệt tuần tự, keyset/cursor pagination thường hiệu quả và ít bị dịch chuyển vị trí hơn. Dù chọn cách nào, cần tie-breaker duy nhất, quy tắc null/collation, cursor gắn với query, page size giới hạn và semantics nhất quán khi dữ liệu thay đổi.
+For simple queries, offset/limit is intuitive and supports arbitrary page jumps. For large datasets or sequential traversal, keyset/cursor pagination is typically more efficient and resilient to position shifts. Either way, you need unique tie-breakers, null/collation rules, query-bound cursors, bounded page sizes, and clear semantics under concurrent mutations.
 
-Khi compiler hoặc runtime chuyển query DSL sang SQL hay backend phân tán, nó phải giữ đúng thứ tự logic, bind dữ liệu an toàn, áp dụng authorization trước pagination và tận dụng index phù hợp. Một thiết kế tốt giúp kết quả có thể dự đoán, API dễ sử dụng và truy vấn hoạt động ổn định khi quy mô dữ liệu tăng.
+When the compiler or runtime translates a query DSL into SQL or distributed backends, it must preserve logical order, bind parameters safely, enforce authorization before pagination, and leverage appropriate indexes. A sound design makes results predictable, APIs ergonomic, and queries resilient as data grows.

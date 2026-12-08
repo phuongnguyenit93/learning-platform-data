@@ -1,37 +1,37 @@
-# Chọn aspect không trạng thái hoặc có trạng thái trong vòng đời AOP
+# Choosing Stateless or Stateful Aspects in the AOP Lifecycle
 
-Khi thiết kế một **aspect** trong **Aspect-Oriented Programming (AOP – lập trình hướng khía cạnh)**, quyết định quan trọng không chỉ là **advice chạy ở join point nào**, mà còn là **aspect có giữ trạng thái giữa các lần advice được thực thi hay không**. Quyết định này ảnh hưởng trực tiếp tới phạm vi dùng chung, vòng đời đối tượng, tính an toàn đa luồng, khả năng mở rộng, kết quả kiểm thử và nguy cơ giữ dữ liệu quá lâu.
+When designing an **aspect** in **Aspect-Oriented Programming (AOP)**, the critical decision is not only **at which join points advice runs**, but also **whether the aspect retains state across advice executions**. This decision directly affects sharing scope, object lifecycle, multithreaded safety, scalability, test outcomes, and the risk of retaining data too long.
 
-Quy tắc khởi đầu thường hữu ích: **ưu tiên aspect không trạng thái (stateless) cho những concern độc lập giữa các lời gọi**, và chỉ dùng **aspect có trạng thái (stateful)** khi có yêu cầu nghiệp vụ hoặc cơ chế rõ ràng phải nhớ thông tin giữa các sự kiện. Nếu cần trạng thái, phải xác định **trạng thái thuộc về ai, tồn tại trong bao lâu, được đồng bộ thế nào và được hủy khi nào**.
+A useful starting rule: **prefer stateless aspects for concerns independent across calls**, and use **stateful aspects** only when a clear business requirement or mechanism needs to remember information across events. When state is needed, you must define **who owns the state, how long it lives, how it is synchronized, and when it is destroyed**.
 
-Đừng đồng nhất ba điều sau:
+Do not equate these three things:
 
-1. **Số instance của aspect** – dùng một instance chung, tạo theo target, theo đối tượng đang thực thi, theo luồng điều khiển hay theo một cơ chế khác.
-2. **Tính có trạng thái của hành vi** – advice có giữ dữ liệu mutable sống qua nhiều lần gọi không?
-3. **Vị trí thật của trạng thái** – field trong aspect, một service/cache bên ngoài, `ThreadLocal`, map keyed theo target hay biến cục bộ của một lần invocation.
+1. **Number of aspect instances** – using one shared instance, or creating per target, per executing object, per control flow, or via another mechanism.
+2. **Statefulness of behavior** – does the advice retain mutable data surviving across multiple calls?
+3. **Actual location of state** – fields inside the aspect, an external service/cache, `ThreadLocal`, a map keyed by target, or local variables of a single invocation.
 
-Một aspect được cấu hình **chỉ có một instance** vẫn có thể hoàn toàn stateless. Ngược lại, một aspect chỉ có field `final` trỏ tới **đối tượng mutable dùng chung** vẫn có thể mang trạng thái gián tiếp. Vấn đề cốt lõi là **ngữ nghĩa dữ liệu và vòng đời**, không phải chỉ số lượng instance.
+An aspect configured with **only one instance** can still be completely stateless. Conversely, an aspect having only `final` fields pointing to **a shared mutable object** can still carry state indirectly. The core issue is **data semantics and lifecycle**, not merely instance count.
 
-## 1. Nhắc lại: aspect, advice, join point và vòng đời
+## 1. Recap: Aspect, Advice, Join Point, and Lifecycle
 
-Trong AOP:
+In AOP:
 
-- **Aspect** là đơn vị tổ chức một concern cắt ngang, chẳng hạn tracing, validation, audit, retry hoặc cache.
-- **Join point** là điểm chương trình mà mô hình AOP có thể can thiệp, ví dụ method call hoặc method execution khi được hỗ trợ.
-- **Pointcut** xác định những join point phù hợp.
-- **Advice** là đoạn hành vi chạy tại điểm được chọn: before, after, around hoặc biến thể khác tùy mô hình.
-- **Weaving** kết hợp aspect/advice với chương trình bằng compiler, biến đổi binary, load-time hoặc một cơ chế trung gian phù hợp.
-- **Aspect instance và lifecycle** mô tả khi nào đối tượng chứa advice/state được tạo, được gắn vào phạm vi nào, dùng chung với ai và khi nào kết thúc.
+- **Aspect** is the modular unit for a cross-cutting concern, such as tracing, validation, auditing, retry, or caching.
+- **Join point** is a program point where the AOP model can intervene, such as a method call or method execution when supported.
+- **Pointcut** identifies matching join points.
+- **Advice** is the behavior running at selected points: before, after, around, or other variants depending on the model.
+- **Weaving** combines aspects/advice with the program via compiler, binary transformation, load-time transformation, or an appropriate intermediary mechanism.
+- **Aspect instance and lifecycle** describe when the object holding advice/state is created, which scope it binds to, who shares it, and when it ends.
 
-**Pointcut selection khác aspect instantiation.** Pointcut xác định nơi có thể chạy advice; cơ chế vòng đời xác định **instance nào** phục vụ lần thực thi ấy. Hai join point cùng match một pointcut có thể sử dụng cùng một instance hoặc hai instance khác nhau, tùy chính sách khởi tạo aspect.
+**Pointcut selection differs from aspect instantiation.** Pointcuts decide where advice can run; the lifecycle mechanism decides **which instance** serves that execution. Two join points matching the same pointcut may use the same instance or two different instances, depending on the aspect instantiation policy.
 
-Một hình dung đơn giản:
+A simple visualization:
 
 ~~~text
-Nhiều invocation cùng pointcut
+Multiple invocations matching the same pointcut
           |
           v
-   Chọn aspect instance
+   Select aspect instance
      /         |         \
     /          |          \
 shared      per-target   per-flow
@@ -42,20 +42,20 @@ instance     instance    instance
   state?      state?      state?
 ~~~
 
-Dấu hỏi là cố ý: **mỗi phạm vi instance đều có thể thiết kế theo hướng stateless hoặc stateful**, nếu mô hình cung cấp phạm vi đó. Không phải cứ per-target là bắt buộc có bộ đếm, hoặc cứ shared là bắt buộc có biến toàn cục.
+The question marks are intentional: **each instance scope can be designed as stateless or stateful**, if the model provides that scope. Being per-target does not force having a counter, nor does being shared force having global mutable variables.
 
-## 2. Định nghĩa “không trạng thái” và “có trạng thái”
+## 2. Defining “Stateless” and “Stateful”
 
-### 2.1 Aspect không trạng thái – stateless
+### 2.1 Stateless aspect
 
-Một advice stateless **không phụ thuộc vào dữ liệu mutable được nó giữ lại từ những invocation trước** để quyết định kết quả hiện tại. Nó có thể dùng:
-- Tham số của invocation hiện tại.
-- Chữ ký, target, ngữ cảnh join point hiện tại.
-- Biến cục bộ trong advice.
-- Giá trị cấu hình bất biến.
-- Một dependency được sử dụng theo hợp đồng phù hợp, ví dụ clock hoặc emitter chỉ nhận sự kiện.
+Stateless advice **does not depend on mutable data retained from prior invocations** to decide its current result. It may use:
+- Parameters of the current invocation.
+- Signature, target, and context of the current join point.
+- Local variables inside the advice.
+- Immutable configuration values.
+- A dependency used under an appropriate contract, such as a clock or an event-only emitter.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 before each selected invocation:
@@ -63,22 +63,22 @@ before each selected invocation:
     recordEvent(operation, "START")
 ~~~
 
-Không có bộ đếm hay `lastUser` tồn tại xuyên suốt các lần gọi. Các biến cục bộ được tạo lại cho mỗi invocation, nên không tự gây tranh chấp giữa hai thread chỉ vì cùng dùng một aspect instance.
+No counter or `lastUser` persists across calls. Local variables are recreated for each invocation, so they do not inherently cause contention between two threads merely by sharing one aspect instance.
 
-**Lưu ý:** stateless **không nhất thiết là hàm thuần (pure function)**. Một advice có thể gửi log/metric (tác dụng phụ) mà bản thân không giữ trạng thái giữa các invocation. Việc service log ở bên ngoài có bộ đệm hoặc tài nguyên không làm biến cục bộ trong advice trở thành bộ đếm, nhưng dependency ấy vẫn có yêu cầu thread safety riêng.
+**Note:** stateless **does not necessarily mean a pure function**. Advice can emit logs/metrics (side effects) without itself retaining state between invocations. The fact that an external logging service has buffers or resources does not turn local variables in advice into a counter, though that dependency still has its own thread-safety requirements.
 
-### 2.2 Aspect có trạng thái – stateful
+### 2.2 Stateful aspect
 
-Một aspect có trạng thái lưu thông tin **vượt quá vòng đời của một invocation**, chẳng hạn:
-- Số lần phương thức của một đối tượng đã được gọi.
-- Một máy trạng thái nghiệp vụ tích lũy qua nhiều sự kiện.
-- Token bucket/rate limit theo một chủ thể.
-- Thời điểm lần cuối một tài nguyên được truy cập.
-- Cache có vòng đời được quản lý.
-- Số lần thất bại liên tiếp để quyết định circuit breaker.
-- Trạng thái một phiên theo dõi hoặc một luồng điều khiển.
+A stateful aspect retains information **beyond the lifetime of a single invocation**, such as:
+- How many times an object's method has been called.
+- A business state machine accumulating across multiple events.
+- A token bucket / rate limit per subject.
+- The last timestamp a resource was accessed.
+- A lifecycle-managed cache.
+- Consecutive failure counts to drive a circuit breaker.
+- State of a tracing session or control flow.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~text
 state calls = 0
@@ -88,9 +88,9 @@ before each selected invocation:
     emit("calls", calls)
 ~~~
 
-Đây là stateful vì kết quả invocation thứ hai phụ thuộc **lịch sử** của invocation thứ nhất. Nhưng code này **chưa bảo đảm an toàn đa luồng**: tăng một số nguyên là thao tác read-modify-write; nếu nhiều thread dùng cùng instance, có thể mất lượt cập nhật.
+This is stateful because the second invocation's output depends on the **history** of the first invocation. Yet this code is **not yet thread-safe**: incrementing an integer is a read-modify-write operation; if multiple threads use the same instance, updates can be lost.
 
-### 2.3 Trạng thái cục bộ theo invocation không làm aspect tự thành stateful
+### 2.3 Per-invocation local state does not make an aspect stateful
 
 ~~~text
 around invocation:
@@ -102,60 +102,60 @@ around invocation:
         emitLatency(duration)
 ~~~
 
-`start` và `duration` thuộc **mỗi lần gọi**, dù có nhiều invocation chạy song song trên một instance aspect. Chúng không phải field sống qua nhiều lần gọi. Một timing advice có thể stateless dù nó sử dụng các giá trị thay đổi trong thân advice.
+`start` and `duration` belong to **each call**, even when many invocations run concurrently on a single aspect instance. They are not fields surviving across calls. Timing advice can be stateless even though it uses changing values inside the advice body.
 
-Phải tách:
-- **Ephemeral invocation state**: cục bộ, kết thúc theo invocation.
-- **Persistent aspect state**: duy trì qua các invocation.
-- **External shared state**: trạng thái nằm ở một thành phần khác nhưng advice truy cập được.
+Separate:
+- **Ephemeral invocation state**: local, ends with the invocation.
+- **Persistent aspect state**: maintained across invocations.
+- **External shared state**: state residing in another component accessed by advice.
 
-## 3. Vì sao mặc định stateless thường dễ đúng hơn?
+## 3. Why Defaulting to Stateless Is Usually Easier to Get Right
 
-Một aspect stateless có lợi thế:
+A stateless aspect brings advantages:
 
-1. **Ít chia sẻ mutable state:** giảm race condition, lost updates và nhu cầu khóa.
-2. **Dễ tái sử dụng:** một instance có thể phục vụ nhiều target/invocation nếu mô hình cho phép.
-3. **Dễ kiểm thử:** kết quả ít phụ thuộc thứ tự chạy các test trước.
-4. **Dễ mở rộng:** không cần đồng bộ hoặc chuyển trạng thái tích lũy giữa nhiều aspect instances.
-5. **Vòng đời đơn giản:** không có state của user/session phải dọn khi target mất tham chiếu.
-6. **Giảm rủi ro lộ dữ liệu:** không giữ tham số, token hoặc object liên quan cá nhân lâu hơn cần thiết.
-7. **Ít ảnh hưởng đến reentrancy:** lời gọi advice lồng nhau không đè lên một field như `currentRequest`.
-8. **Rõ ràng hơn khi retry:** mỗi invocation tạo local context riêng thay vì dùng một biến đếm/mốc thời gian toàn cục khó phân biệt.
+1. **Less shared mutable state:** reduces race conditions, lost updates, and locking needs.
+2. **Easy reuse:** one instance can serve multiple targets/invocations if the model permits.
+3. **Easy testing:** outcomes depend less on the execution order of prior tests.
+4. **Easy scaling:** no need to synchronize or transfer accumulated state across multiple aspect instances.
+5. **Simple lifecycle:** no user/session state to clean up when targets lose references.
+6. **Reduced data-leak risk:** does not retain parameters, tokens, or personal objects longer than needed.
+7. **Minimal impact on reentrancy:** nested advice calls do not overwrite a field such as `currentRequest`.
+8. **Clearer under retries:** each invocation gets its own local context rather than a confusing global counter/timestamp.
 
-Ví dụ concern thường hợp với stateless:
-- Validation dựa trên dữ liệu invocation hiện tại.
-- Ghi log an toàn bằng schema cố định.
-- Đo thời gian bằng biến cục bộ `start`.
-- Ghi một sự kiện audit độc lập vào kênh đã định nghĩa.
-- Chuẩn hóa dữ liệu đầu vào theo một hàm không phụ thuộc lịch sử.
-- Kiểm tra quyền **dựa trên danh tính đáng tin và policy hiện hành** thông qua một dịch vụ rõ ràng, thay vì ghi `lastAuthorizedUser` vào aspect.
+Examples of concerns that typically fit stateless design:
+- Validation based on current invocation data.
+- Safe logging with a fixed schema.
+- Timing with a local `start` variable.
+- Writing an independent audit event to a defined channel.
+- Normalizing input data via a history-independent function.
+- Authorization checks **based on trusted identity and current policy** via an explicit service, rather than storing `lastAuthorizedUser` in the aspect.
 
-**Ngoại lệ:** Một bộ ghi metrics bên ngoài vẫn có state để tổng hợp số liệu. Điều đó không bắt buộc logic advice giữ state riêng. Ta có thể để hệ thống metrics chuyên dụng quản lý aggregation, đồng bộ và retention.
+**Exception:** An external metrics recorder still holds state to aggregate statistics. That does not force advice logic itself to hold separate state. You can let the dedicated metrics system manage aggregation, synchronization, and retention.
 
-## 4. Khi nào stateful là hợp lý?
+## 4. When Is Stateful Appropriate?
 
-Dùng aspect stateful khi **hợp đồng thực sự yêu cầu nhớ quá khứ** và có thể định nghĩa phạm vi phù hợp.
+Use a stateful aspect when **the contract genuinely requires remembering the past** and an appropriate scope can be defined.
 
-| Yêu cầu | Trạng thái cần thiết | Phạm vi gợi ý | Điều kiện thiết kế |
+| Requirement | Needed state | Suggested scope | Design conditions |
 | --- | --- | --- | --- |
-| Đếm lượt của mỗi target | Counter theo object | Per-target hoặc registry keyed theo target | Xác định identity, đồng thời và cleanup |
-| Circuit breaker | Số lỗi, trạng thái CLOSED/OPEN/HALF_OPEN, mốc thời gian | Theo dependency/endpoint được bảo vệ | Đồng bộ chuyển trạng thái, giới hạn retry |
-| Rate limiting | Token/đếm trong cửa sổ | Theo principal/tenant/resource tùy hợp đồng | Không dùng một counter chung sai phạm vi |
-| Cache | Key → value và TTL | Phạm vi dữ liệu phù hợp | Quyền, consistency, eviction, đồng thời |
-| Máy trạng thái workflow | Pha xử lý giữa nhiều sự kiện | Theo workflow/session/correlation | Vòng đời, timeout, thứ tự sự kiện |
-| Dedup/idempotency | Key yêu cầu → trạng thái/kết quả | Theo operation/domain có bảo đảm | Chống race và trạng thái đang xử lý |
-| Chống lặp lại hành vi | Dấu đã kiểm tra/lần xử lý trước | Theo object hoặc request logic | Tránh biến state thành quyền truy cập |
-| Theo dõi thời gian trong một nested flow | Context theo flow | Per-control-flow hoặc context tường minh | Hỗ trợ nested, async propagation, cleanup |
+| Count calls per target | Per-object counter | Per-target or registry keyed by target | Identity, concurrency, and cleanup defined |
+| Circuit breaker | Failure count, CLOSED/OPEN/HALF_OPEN state, timestamp | Per protected dependency/endpoint | Synchronized transitions, retry limits |
+| Rate limiting | Tokens/counts in a window | Per principal/tenant/resource per contract | Avoid a wrong-scoped shared counter |
+| Caching | Key → value and TTL | Appropriate data scope | Permissions, consistency, eviction, concurrency |
+| Workflow state machine | Processing phase across events | Per workflow/session/correlation | Lifecycle, timeouts, event ordering |
+| Dedup/idempotency | Request key → state/result | Per guaranteed operation/domain | Guard against races and in-progress states |
+| Prevent repeated actions | Already-checked marker / prior run | Per object or logical request | Avoid turning state into access authority |
+| Timing within a nested flow | Per-flow context | Per-control-flow or explicit context | Support nesting, async propagation, cleanup |
 
-**Phạm vi phải được chọn từ ý nghĩa của dữ liệu.** Ví dụ rate limit theo người dùng không thể dùng chung một counter cho tất cả người dùng rồi cho rằng “đã bảo vệ từng người”. Ngược lại, circuit breaker của một backend dùng chung nhiều caller có thể cần state **chia sẻ theo dependency**, không phải một bộ breaker riêng bị vô hiệu tác dụng cho từng caller.
+**Scope must be chosen from the meaning of the data.** For example, per-user rate limiting cannot share one counter across all users and claim “each user is protected.” Conversely, a circuit breaker for a backend shared by many callers may need state **shared per dependency**, rather than separate ineffective breakers per caller.
 
-## 5. Các mô hình vòng đời aspect thường gặp
+## 5. Common Aspect Lifecycle Models
 
-AOP tổng quát có nhiều phương án; các tên/cú pháp kích hoạt chỉ có ở hệ thống hỗ trợ chúng.
+General AOP offers several options; specific names/activation syntax exist only in systems supporting them.
 
 ### 5.1 Shared/single instance
 
-Một instance phục vụ nhiều join point hoặc nhiều target:
+One instance serves multiple join points or multiple targets:
 
 ~~~text
 Target A ----              -> Shared aspect instance
@@ -163,50 +163,50 @@ Target B ----/
 Target C ----/
 ~~~
 
-- **Stateless + shared**: thường phù hợp log, validation, tracing thuần ngữ cảnh.
-- **Stateful + shared**: hợp lý khi cố ý cần bộ đếm toàn cục, circuit breaker theo endpoint hoặc registry chia sẻ; nhưng phải thread-safe và phân vùng đúng dữ liệu.
-- **Rủi ro:** field `currentUser`, `lastTarget`, `startTime` trong instance dùng chung rất dễ bị ghi đè bởi invocation khác.
+- **Stateless + shared**: typically suits logging, validation, purely contextual tracing.
+- **Stateful + shared**: makes sense when intentionally needing global counters, per-endpoint circuit breakers, or shared registries; must be thread-safe and properly partitioned.
+- **Risk:** fields like `currentUser`, `lastTarget`, or `startTime` in a shared instance are easily overwritten by other invocations.
 
-Nếu dùng một instance chung cho audit, không nên có field lưu `mostRecentPassword` hay payload của user gần nhất. Ngoài nguy cơ rò dữ liệu, đây còn là thiết kế khó đồng bộ.
+If using a shared instance for auditing, do not keep fields storing `mostRecentPassword` or the latest user's payload. Beyond data-leak risks, it is hard to synchronize.
 
 ### 5.2 Per-target instance
 
-Một aspect instance được gắn với **target object** có thể phục vụ nhiều invocation trên target đó:
+An aspect instance bound to a **target object** can serve multiple invocations on that target:
 
 ~~~text
 Target A ---> Aspect A [callsA, lastSuccessA]
 Target B ---> Aspect B [callsB, lastSuccessB]
 ~~~
 
-Phù hợp khi dữ liệu mô tả **lịch sử của từng target**. Lưu ý:
-- Một target có thể được gọi đồng thời bởi nhiều thread. Per-target **không phải** per-thread.
-- Cần xác định thế nào là "cùng target": identity hay logical ID?
-- Nếu registry giữ key target quá lâu, target sẽ không được garbage collect.
-- Nếu có nhiều proxy trỏ cùng target, phải quyết định dùng **một state chung** hay state riêng theo từng proxy.
-- Khi target bị thay hoặc reload, state cũ có cần di chuyển hay được bỏ?
+Fits when data describes **the history of each individual target**. Note:
+- One target can be invoked concurrently by multiple threads. Per-target **is not** per-thread.
+- Define what counts as "the same target": identity or logical ID?
+- If a registry holds target keys too long, targets cannot be garbage-collected.
+- If multiple proxies point to the same target, decide whether to use **one shared state** or separate per-proxy state.
+- When a target is replaced or reloaded, should old state migrate or be discarded?
 
-### 5.3 Per-executing-object hoặc per-caller
+### 5.3 Per-executing-object or per-caller
 
-Ở những mô hình AOP phân biệt **`this` của join point** với target, một aspect có thể được gắn theo object đang thực thi. Nhưng ở **method call join point**, `this` phía caller có thể khác target là object nhận lời gọi. Ở **method execution** của một phương thức instance, this thường chính là object đang chạy phần thân.
+In AOP models distinguishing the join point's **`this`** from `target`, an aspect can bind to the executing object. Yet at a **method call join point**, caller-side `this` can differ from `target`, the receiving object. At **method execution** of an instance method, `this` is usually the object running the body.
 
-Không đồng nhất **per-this** với **per-target** nếu ngữ nghĩa join point không bảo đảm hai object là một.
+Do not equate **per-this** with **per-target** unless join point semantics guarantee both objects are identical.
 
-### 5.4 Per-control-flow hoặc theo một luồng xử lý logic
+### 5.4 Per-control-flow or per logical processing flow
 
-Một số mô hình AOP hỗ trợ instance theo **dynamic control flow**, ví dụ một chuỗi lời gọi lồng nhau hoặc một hoạt động nghiệp vụ.
+Some AOP models support instances per **dynamic control flow**, such as a nested call chain or a business operation.
 
 ~~~text
 Flow 1: entry -> a -> b -> exit    Aspect state F1
 Flow 2: entry -> c -> d -> exit    Aspect state F2
 ~~~
 
-Trạng thái kiểu này phù hợp cho correlation hoặc theo dõi pha, nhưng phải xử lý **nested flow** và **phát sinh task bất đồng bộ**. Một Java thread có thể phục vụ nhiều request liên tiếp, còn một request có thể chuyển qua nhiều thread. Do đó **per-thread không tự đồng nghĩa per-request hoặc per-flow**.
+This state suits correlation or phase tracking, yet must handle **nested flows** and **spawning async tasks**. One Java thread can serve many consecutive requests, while one request can span multiple threads. Therefore **per-thread does not automatically mean per-request or per-flow**.
 
-### 5.5 Per-invocation và trạng thái ngắn hạn
+### 5.5 Per-invocation and short-lived state
 
-Nếu chỉ cần thời gian bắt đầu hoặc số lần retry **trong cùng một invocation**, đặt trạng thái ở **biến cục bộ/closure của around advice** thường đơn giản hơn tạo aspect instance mới cho từng lời gọi.
+If you only need a start time or retry count **within a single invocation**, placing state in **local variables/closures of an around advice** is usually simpler than creating a new aspect instance for each call.
 
-Ví dụ:
+Example:
 
 ~~~text
 around:
@@ -219,11 +219,11 @@ around:
             continue
 ~~~
 
-Đây là **giả mã**, chỉ áp dụng khi nền tảng AOP cho phép continuation được gọi lại theo cách phù hợp. Retry nhiều lần có thể lặp side effects; phải xem idempotency. Biến `attempts` cục bộ thuộc vòng đời một invocation, không chứng minh aspect object là stateful.
+This is **pseudocode**, applicable only when the AOP platform allows re-invoking the continuation appropriately. Retrying multiple times can repeat side effects; check idempotency. The local `attempts` variable belongs to a single invocation's lifecycle and does not make the aspect object stateful.
 
-## 6. Sai lầm: dùng field của shared aspect làm biến tạm
+## 6. Mistake: Using a Shared Aspect Field as a Temporary Variable
 
-Mẫu dễ sai:
+Error-prone pattern:
 
 ~~~java
 class BadTimingAdvice {
@@ -235,7 +235,7 @@ class BadTimingAdvice {
             return next.call();
         } finally {
             long elapsed = System.nanoTime() - startedAtNanos;
-            // Có thể dùng mốc của invocation khác.
+            // May use another invocation's timestamp.
         }
     }
 
@@ -245,9 +245,9 @@ class BadTimingAdvice {
 }
 ~~~
 
-Đây là **mảnh minh họa lỗi thiết kế**, không có chương trình `main`. Nếu một instance được nhiều thread hoặc lời gọi lồng nhau dùng chung, invocation B có thể ghi đè `startedAtNanos` giữa hai bước của invocation A. Kết quả đo A sẽ sai dù `System.nanoTime()` hợp lệ.
+This is a **design-flaw snippet**, without a `main` program. If one instance is shared by multiple threads or nested calls, invocation B can overwrite `startedAtNanos` between invocation A's two steps. A's measurement will be wrong even though `System.nanoTime()` is valid.
 
-Cách tốt hơn dùng biến cục bộ:
+Better approach using a local variable:
 
 ~~~java
 class BetterTimingAdvice {
@@ -257,7 +257,7 @@ class BetterTimingAdvice {
             return next.call();
         } finally {
             long elapsed = System.nanoTime() - startedAtNanos;
-            // Ghi elapsed qua một API nhận số liệu an toàn.
+            // Record elapsed via a thread-safe metrics API.
         }
     }
 
@@ -267,23 +267,23 @@ class BetterTimingAdvice {
 }
 ~~~
 
-Trạng thái `startedAtNanos` được giữ trong **stack frame của mỗi lần gọi**. Lời gọi lồng nhau có stack frame riêng; hai thread cũng có biến cục bộ riêng. Không cần khóa để bảo vệ biến này.
+`startedAtNanos` resides on **each call's stack frame**. Nested calls have separate stack frames; two threads also have separate local variables. No lock is needed to protect this variable.
 
-**Không được biến lời khuyên này thành tuyệt đối:** nếu mục đích là đo một hoạt động **trải qua nhiều invocation** thì phải có một context sống đủ lâu hơn, nhưng context nên có phạm vi được đặt tên rõ ràng.
+**Do not make this advice absolute:** if the goal is measuring an operation **spanning multiple invocations**, a longer-lived context is required, though that context should have a clearly named scope.
 
-## 7. Java 17 chạy độc lập: stateless tracing và stateful per-target
+## 7. Standalone Java 17: Stateless Tracing and Stateful Per-Target
 
-Ví dụ sau có:
-- Hai target nghiệp vụ `Worker A` và `Worker B`.
-- Một `TraceAdvice` **không có field mutable**, dùng chung cho cả A và B.
-- Hai `CounterAdvice` riêng, lần lượt gắn với A và B. Mỗi counter lưu số **attempts qua wrapper** của target tương ứng.
-- Một wrapper nhận invocation, chạy trace, tăng counter rồi chuyển tiếp tới target.
-- Nhánh lỗi chứng minh counter đếm **lượt thử**, dù target không trả về thành công.
-- Lời gọi trực tiếp tới target chứng minh **state chỉ được cập nhật khi đi qua ranh giới đã lắp advice**.
+The following example has:
+- Two business targets `Worker A` and `Worker B`.
+- One `TraceAdvice` **with no mutable fields**, shared across both A and B.
+- Two separate `CounterAdvice` instances, attached respectively to A and B. Each counter stores the number of **attempts through the wrapper** of its target.
+- A wrapper receiving invocations, running trace, incrementing counter, and forwarding to the target.
+- An error branch proving the counter counts **attempts**, even when the target fails to return normally.
+- A direct call to the target proving **state is updated only when crossing the advice-installed boundary**.
 
-Đây là Java thuần mô phỏng vòng đời aspect bằng wrapper; nó không tự là một ngôn ngữ khai báo pointcut hoặc bộ bytecode weaver. Nội dung quan trọng là **state thuộc phạm vi nào**.
+This is plain Java simulating aspect lifecycles via wrappers; it is not a pointcut declaration language or bytecode weaver. The key lesson is **which scope owns which state**.
 
-Tạo file `AspectStateLifecycleDemo.java`:
+Create `AspectStateLifecycleDemo.java`:
 
 ~~~java
 public class AspectStateLifecycleDemo {
@@ -317,7 +317,7 @@ public class AspectStateLifecycleDemo {
         }
     }
 
-    // Một instance dùng chung. Không giữ state giữa các invocation.
+    // One shared instance. Holds no state across invocations.
     static final class TraceAdvice {
         String around(Worker target, Proceed next) {
             System.out.println("TRACE before " + target.name());
@@ -334,7 +334,7 @@ public class AspectStateLifecycleDemo {
         }
     }
 
-    // Một instance trên mỗi target theo cách khởi tạo của demo.
+    // One instance per target per the demo's construction.
     static final class CounterAdvice {
         private final String label;
         private int calls;
@@ -404,14 +404,14 @@ public class AspectStateLifecycleDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ~~~bash
 javac AspectStateLifecycleDemo.java
 java AspectStateLifecycleDemo
 ~~~
 
-Stdout chính xác của ví dụ:
+Exact stdout of the example:
 
 ~~~text
 CASE first-A
@@ -446,33 +446,33 @@ DIRECT A:bypass
 STATE A=2 B=2
 ~~~
 
-### 7.1 Chứng minh phần stateless
+### 7.1 Proving the stateless part
 
-`TraceAdvice` không có instance field mutable. Phương thức `around` nhận **target** và **continuation** của invocation hiện tại, viết sự kiện before, chờ kết quả rồi viết after/error. Một instance `sharedTrace` được cả `proxyA` và `proxyB` dùng mà không cần giữ `currentTarget` hay `lastResult` vào field.
+`TraceAdvice` has no mutable instance fields. Its `around` method takes the current invocation's **target** and **continuation**, prints the before event, awaits the result, then prints after/error. One `sharedTrace` instance is used by both `proxyA` and `proxyB` without keeping `currentTarget` or `lastResult` in fields.
 
-Số lần trace in ra nhiều dòng không biến object này thành stateful. Nó **đang thực hiện tác dụng phụ** với `System.out`, nhưng nội dung bản thân `TraceAdvice` không cần nhớ lịch sử invocation để hoạt động.
+Printing multiple trace lines does not turn this object stateful. It **performs side effects** on `System.out`, yet `TraceAdvice` itself needs no invocation history to function.
 
-### 7.2 Chứng minh phần stateful
+### 7.2 Proving the stateful part
 
-`CounterAdvice` có field `calls` thay đổi sau mỗi lần qua wrapper. Hai instance được tạo độc lập:
-- `aCounter` chỉ dùng trong wrapper của A.
-- `bCounter` chỉ dùng trong wrapper của B.
+`CounterAdvice` has a `calls` field mutated on each pass through the wrapper. Two instances are created independently:
+- `aCounter` is used only in A's wrapper.
+- `bCounter` is used only in B's wrapper.
 
-Sau ba lần gọi bình thường: `A=2`, `B=1`. Lần B ném lỗi vẫn tăng đếm thành `B=2`, bởi code tăng trước khi gọi nghiệp vụ. Đây là **đếm attempts**, không phải số lần **thành công**.
+After three normal calls: `A=2`, `B=1`. B throwing an error still increments the count to `B=2`, because the code increments before calling business logic. This **counts attempts**, not **successes**.
 
-Nếu muốn đếm thành công, phải tăng **sau khi `next.call()` trả về bình thường**, và làm rõ cùng tên metric đếm điều gì.
+To count successes, increment **after `next.call()` returns normally**, and make sure the metric name matches what is counted.
 
-### 7.3 Vì sao nhánh direct không tăng state?
+### 7.3 Why does the direct branch not increment state?
 
-`a.run("bypass")` gọi trực tiếp target; nó không đi qua `proxyA`, nên không chạy `TraceAdvice` hoặc `CounterAdvice`. Điều này phản ánh **giới hạn của mô hình wrapper**, không phải một thuộc tính của mọi weaving ở method execution.
+`a.run("bypass")` calls the target directly; it does not pass through `proxyA`, so neither `TraceAdvice` nor `CounterAdvice` runs. This reflects **a limitation of the wrapper model**, not a property of all method-execution weaving.
 
-Nếu chính sách bắt buộc audit **mọi lần** chạy nghiệp vụ, chỉ đặt counter trong một proxy có thể bị bypass là chưa đủ. Cần quản lý mọi đường gọi hoặc chọn cơ chế can thiệp khác phù hợp.
+If policy mandates auditing **every** business execution, putting a counter solely inside a bypassable proxy is insufficient. Control all call paths or choose a suitable interception mechanism.
 
-### 7.4 Quan trọng: per-target không tự thread-safe
+### 7.4 Important: per-target is not automatically thread-safe
 
-`CounterAdvice` ở ví dụ dùng `int calls` vì phần demo là **đơn luồng** và output cần xác định. Nếu nhiều thread gọi `proxyA.run(...)` đồng thời, `calls++` có thể bị mất lượt.
+`CounterAdvice` in the example uses `int calls` because the demo is **single-threaded** and needs deterministic output. If multiple threads call `proxyA.run(...)` concurrently, `calls++` can lose updates.
 
-Một cách sửa cho phép đếm concurrent attempts trong cùng JVM là dùng `AtomicInteger`:
+One fix for counting concurrent attempts within one JVM is `AtomicInteger`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -490,42 +490,42 @@ final class ThreadSafeCounter {
 }
 ~~~
 
-Đây là **mảnh khai báo riêng** về counter, không phải phần của file demo. Nó giải quyết **cập nhật counter nguyên tử trên một instance trong JVM**, không tự tạo trạng thái phân tán nhất quán giữa nhiều tiến trình. Cũng không giải quyết tự động logic phức tạp gồm nhiều field phải cập nhật cùng lúc.
+This is a **separate counter declaration snippet**, not part of the demo file. It solves **atomic counter updates on a single JVM instance**, without automatically providing distributed consistent state across processes. Nor does it automatically handle complex logic involving multiple fields updated together.
 
-## 8. An toàn đa luồng: chọn đúng loại trạng thái và đồng bộ
+## 8. Multithreaded Safety: Choosing the Right State Type and Synchronization
 
-### 8.1 Shared mutable state là nguồn race condition
+### 8.1 Shared mutable state is a source of race conditions
 
-Ví dụ tăng biến đếm bằng `calls++` gồm các bước đọc–cộng–ghi không nguyên tử theo nghĩa cần thiết cho counter concurrent. Nếu hai invocation cùng đọc giá trị 5, cả hai có thể ghi 6; một lượt bị mất.
+For example, incrementing a counter via `calls++` consists of read-add-write steps that are not atomic as needed for concurrent counters. If two invocations both read 5, both may write 6; one update is lost.
 
-Với state đơn giản, `AtomicInteger`, `AtomicLong` hoặc `LongAdder` có thể phù hợp tùy yêu cầu:
-- **AtomicInteger/AtomicLong** hỗ trợ cập nhật nguyên tử và đọc giá trị có ngữ nghĩa rõ.
-- **LongAdder** có thể giảm contention khi tăng nhiều, nhưng `sum()` dưới cạnh tranh không phải snapshot nguyên tử toàn bộ cập nhật; không dùng nó như một bộ phát số thứ tự chính xác.
-- **ConcurrentHashMap** hữu ích cho registry concurrent, nhưng không tự biến mọi chuỗi nhiều thao tác trên nhiều phần tử thành transaction.
+For simple state, `AtomicInteger`, `AtomicLong`, or `LongAdder` may fit depending on requirements:
+- **AtomicInteger/AtomicLong** support atomic updates and reading values with clear semantics.
+- **LongAdder** can reduce contention under heavy increments, yet `sum()` under contention is not an atomic snapshot across all updates; do not use it as a strict sequence number generator.
+- **ConcurrentHashMap** is useful for concurrent registries, yet does not turn arbitrary multi-step operations across entries into transactions.
 
-Nếu máy trạng thái có nhiều bước (ví dụ circuit breaker), cần giữ **bất biến toàn trạng thái**. Chỉ đổi từng field thành `volatile` không đảm bảo nhóm field cập nhật nguyên tử.
+If a state machine has multiple steps (such as a circuit breaker), preserve **whole-state invariants**. Merely marking individual fields `volatile` does not make multi-field updates atomic.
 
-### 8.2 Per-target vẫn có thể bị nhiều thread chạm tới
+### 8.2 Per-target can still be touched by multiple threads
 
-Một target có thể là service dùng chung. Nếu 100 thread gọi cùng target, **một CounterAdvice gắn theo target** vẫn nhận 100 concurrent invocations. Vì vậy per-target là **phạm vi logic dữ liệu**, không phải một kỹ thuật đồng bộ.
+A target can be a shared service. If 100 threads invoke the same target, **a single `CounterAdvice` bound to that target** still receives 100 concurrent invocations. Hence per-target is a **logical data scope**, not a synchronization technique.
 
-### 8.3 `volatile` không thay phép tăng nguyên tử
+### 8.3 `volatile` does not replace atomic increments
 
-`volatile int counter` cung cấp các bảo đảm visibility/ordering nhất định, nhưng `counter++` vẫn không thành thao tác read-modify-write nguyên tử. Chọn primitive đồng bộ theo **hợp đồng**: đếm chính xác, thống kê gần đúng, cập nhật nhiều biến hay throughput.
+`volatile int counter` provides certain visibility/ordering guarantees, yet `counter++` remains a non-atomic read-modify-write operation. Pick synchronization primitives according to the **contract**: exact counts, approximate stats, multi-variable updates, or throughput.
 
-### 8.4 Trạng thái bất biến và snapshot
+### 8.4 Immutable state and snapshots
 
-Nếu một aspect cần giữ cấu hình động, có thể dùng object `Policy` bất biến được thay bằng `AtomicReference<Policy>`. Mỗi invocation đọc một snapshot đầu vào nhất quán. Điều này thường an toàn và dễ kiểm thử hơn thay từng field cấu hình mutable.
+If an aspect needs dynamic configuration, use an immutable `Policy` object swapped via `AtomicReference<Policy>`. Each invocation reads a consistent input snapshot. This is usually safer and easier to test than mutating individual config fields.
 
-Tuy nhiên, `AtomicReference` chỉ bảo vệ việc thay **tham chiếu policy**; nó không làm những object mutable mà policy trỏ tới tự trở thành bất biến.
+However, `AtomicReference` only protects swapping the **policy reference**; it does not make mutable objects referenced inside the policy immutable.
 
-## 9. Trạng thái theo thread, control flow và bất đồng bộ
+## 9. State by Thread, Control Flow, and Asynchrony
 
-### 9.1 Vì sao `ThreadLocal` hấp dẫn nhưng rủi ro?
+### 9.1 Why is `ThreadLocal` tempting yet risky?
 
-`ThreadLocal<T>` cung cấp một giá trị riêng theo **Java thread**, không theo user hay request logic. Có thể dùng cho một số ngữ cảnh đồng bộ đã được quản lý; nhưng trong thread pool, thread được tái sử dụng cho nhiều request. Nếu quên dọn context, dữ liệu của request trước có thể còn tồn tại ở request sau.
+`ThreadLocal<T>` provides a value per **Java thread**, not per user or logical request. It can serve certain managed synchronous contexts; however, in thread pools, threads are reused across many requests. Forgetting to clear context leaves the previous request's data visible to the next request.
 
-Mẫu tối thiểu:
+Minimal pattern:
 
 ~~~java
 static final ThreadLocal<String> TRACE =
@@ -546,26 +546,26 @@ static void handle(String traceId, Runnable next) {
 }
 ~~~
 
-Đây là mảnh minh họa có ý thức **khôi phục giá trị trước** cho nested calls. Nó không giải quyết tự động propagation sang thread khác; cũng không cho phép lưu token hoặc bí mật không cần thiết trong TRACE.
+This snippet deliberately **restores the previous value** for nested calls. It does not automatically propagate across threads; nor does it justify storing unnecessary tokens or secrets in `TRACE`.
 
-### 9.2 Async làm phạm vi flow phức tạp hơn
+### 9.2 Asynchrony complicates flow scope
 
-Một request có thể bắt đầu trên thread T1, chuyển sang executor trên T2, rồi tiếp tục trên T3. Một aspect dùng `ThreadLocal` trên T1 không thể mặc định T2 và T3 nhận cùng context.
+A request may start on thread T1, hop to an executor on T2, and resume on T3. An aspect using `ThreadLocal` on T1 cannot assume T2 and T3 receive the same context.
 
-Cách tiếp cận an toàn:
-- Chỉ truyền **context tối thiểu** có mục đích rõ ràng.
-- Dùng cấu trúc bất biến và cơ chế truyền context được hỗ trợ.
-- Định nghĩa nơi bắt đầu/kết thúc hoạt động logic, cancellation và cleanup.
-- Không giữ trực tiếp request/target lớn chỉ để lấy một correlation ID.
-- Với nested hoặc recursive flows, dùng stack/scope thay vì một field `currentFlow` bị ghi đè.
+Safe approach:
+- Propagate only **minimal context** with a clear purpose.
+- Use immutable structures and supported context-propagation mechanisms.
+- Define where logical work starts/ends, cancellation, and cleanup.
+- Do not retain an entire large request/target just to carry a correlation ID.
+- For nested or recursive flows, use a stack/scope instead of an overwritable `currentFlow` field.
 
-### 9.3 Thread-per-request không phải định nghĩa AOP
+### 9.3 Thread-per-request is not an AOP definition
 
-Một hệ thống có thể dùng event loop, thread pool, virtual threads hoặc mô hình khác. Ngữ nghĩa **per-control-flow** trong AOP không nhất thiết đồng nghĩa **per-thread**; không chuyển đổi hai khái niệm chỉ vì code chạy đúng trong một demo đơn luồng.
+A system may use an event loop, thread pool, virtual threads, or another model. **Per-control-flow** semantics in AOP do not necessarily mean **per-thread**; do not conflate the two concepts just because code passes in a single-threaded demo.
 
-## 10. Vòng đời, tham chiếu và nguy cơ rò bộ nhớ
+## 10. Lifecycle, References, and Memory Leak Risks
 
-Một aspect stateful có thể giữ tham chiếu tới target, principal hoặc kết quả trong registry:
+A stateful aspect can retain references to targets, principals, or results in a registry:
 
 ~~~text
 Shared aspect
@@ -578,65 +578,65 @@ Map<Target, State>
     +--> Target C -> Counter C
 ~~~
 
-Nếu map giữ **strong references** tới các target đã hết vòng đời, GC không thể thu hồi chúng cho đến khi entry được xóa. Đây là một nguy cơ **memory leak** đặc biệt khi target được tạo nhiều hoặc có dữ liệu lớn.
+If the map holds **strong references** to targets whose lifecycle has ended, GC cannot reclaim them until entries are removed. This is a **memory leak** risk, especially when many targets are created or hold large data.
 
-Một số giải pháp tùy tình huống:
-- Gắn state trong object sở hữu có lifecycle rõ.
-- Xóa entry khi target được release/dispose.
-- Dùng registry có eviction/TTL nếu dữ liệu được phép hết hạn.
-- Cân nhắc weak-key association nếu semantics cho phép, nhưng hiểu cách weak reference, equality và vòng đời hoạt động.
-- Không dùng `WeakHashMap` rồi mặc định an toàn nếu **value giữ tham chiếu mạnh trở lại key**, khiến key vẫn không thể được thu hồi.
-- Đặt giới hạn kích thước và cơ chế dọn dẹp có thể quan sát.
+Solutions depending on the situation:
+- Store state inside an owning object with an explicit lifecycle.
+- Remove entries when targets are released/disposed.
+- Use a registry with eviction/TTL if data may expire.
+- Consider weak-key associations if semantics allow, while understanding weak references, equality, and lifecycle rules.
+- Do not use `WeakHashMap` assuming safety if **values hold strong references back to keys**, preventing keys from being collected.
+- Set size bounds and observable cleanup mechanisms.
 
-### 10.1 Tránh nhầm identity với logical key
+### 10.1 Avoid confusing identity with logical keys
 
-Nếu hai object `CustomerAccount` đại diện cùng một logical account, aspect stateful per-instance sẽ có **hai state khác nhau**. Nếu yêu cầu là rate limit hoặc breaker theo **account ID**, gắn state theo object identity có thể là phạm vi sai.
+If two `CustomerAccount` objects represent the same logical account, a per-instance stateful aspect has **two distinct states**. If the requirement is rate limiting or circuit breaking per **account ID**, binding state by object identity is the wrong scope.
 
-Ngược lại, hai target objects bằng nhau theo `equals` không nhất thiết là cùng một đối tượng có vòng đời. `HashMap` dùng equals/hashCode; `IdentityHashMap` dùng identity. Lựa chọn phải theo **ngữ nghĩa nghiệp vụ** và quy tắc lifecycle, không theo thói quen dùng loại Map quen thuộc.
+Conversely, two target objects equal under `equals` are not necessarily the same lifecycle object. `HashMap` uses `equals/hashCode`; `IdentityHashMap` uses identity. Choose according to **business semantics** and lifecycle rules, not out of habit for a familiar Map type.
 
-### 10.2 Khi nào phải xóa state?
+### 10.2 When must state be deleted?
 
-Đặt câu hỏi ngay lúc thiết kế:
-- Sau một invocation?
-- Sau khi target bị hủy?
-- Sau khi workflow hoàn tất?
-- Khi session hết hạn?
-- Khi tenant/logout/permission thay đổi?
-- Sau một khoảng TTL?
-- Khi phiên bản aspect mới được triển khai?
+Ask immediately at design time:
+- After a single invocation?
+- After the target is destroyed?
+- After a workflow completes?
+- When a session expires?
+- When tenant/logout/permissions change?
+- After a TTL interval?
+- When a new aspect version is deployed?
 
-Nếu không thể mô tả **thời điểm kết thúc**, nguy cơ state tồn tại lâu hơn hợp đồng là rất lớn.
+If you cannot describe **the end point**, the risk of state outliving its contract is very high.
 
-## 11. Tác động của precedence, short-circuit và retry lên state
+## 11. Impact of Precedence, Short-Circuiting, and Retries on State
 
-Một aspect stateful chỉ quan sát những sự kiện **đi tới nó**.
+A stateful aspect only observes events **that reach it**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Cache(Counter(Target))
 ~~~
 
-Nếu Cache ở ngoài và có cache hit mà không gọi continuation, Counter bên trong **không tăng**. Nếu mục đích là đếm **mọi yêu cầu**, cấu trúc này sai phạm vi.
+If Cache is outer and gets a cache hit without invoking the continuation, the inner Counter **does not increment**. If the goal is counting **every request**, this structure has the wrong scope.
 
 ~~~text
 Counter(Cache(Target))
 ~~~
 
-Ở cấu trúc thứ hai, Counter ở ngoài nhìn thấy cả cache hit, giả sử mọi caller đều đi qua outer wrapper.
+In the second structure, the outer Counter sees cache hits too, assuming every caller goes through the outer wrapper.
 
-**Không có bộ đếm nào “đúng” tự thân**: cần định nghĩa đang đếm requests, attempts, method executions, successes, failures hay cache misses.
+**No counter is “right” on its own**: you must define whether you are counting requests, attempts, method executions, successes, failures, or cache misses.
 
-### 11.1 Retry làm số lượng lần thực thi khác số yêu cầu
+### 11.1 Retries make execution counts differ from request counts
 
 ~~~text
 Retry(Counter(Target))
 Counter(Retry(Target))
 ~~~
 
-Nếu Retry gọi continuation nhiều lần, Counter nằm trong có thể tăng theo mỗi attempt; Counter ở ngoài chỉ tăng một lần cho toàn lời gọi logic. Nhưng ngữ nghĩa chính xác còn tùy một cơ chế AOP có cho gọi lại `proceed` và ranh giới transaction/exception như thế nào.
+If Retry invokes the continuation multiple times, an inner Counter can increment per attempt; an outer Counter increments once for the whole logical call. Exact semantics also depend on whether an AOP mechanism allows calling `proceed` repeatedly and on transaction/exception boundaries.
 
-### 11.2 Counter trước hay sau `proceed`?
+### 11.2 Counter before or after `proceed`?
 
 ~~~text
 before proceed: attempts++
@@ -645,185 +645,185 @@ on exception: failures++
 finally: completedInvocations++
 ~~~
 
-Đây là **giả mã**. Nếu một outer advice short-circuit, counter bên trong không được vào; nếu một inner advice short-circuit thành công, counter ngoài có thể vẫn coi đó là success. Cần đặt tên metric theo **phạm vi quan sát**.
+This is **pseudocode**. If an outer advice short-circuits, inner counters are never entered; if an inner advice short-circuits successfully, outer counters may still see it as success. Name metrics according to **observation scope**.
 
-### 11.3 State của security advice
+### 11.3 State in security advice
 
-Không lưu `lastAuthorizedUser` hoặc một boolean `authorized=true` dùng chung để quyết định lời gọi tiếp theo. Quyền thường phụ thuộc **chủ thể đã xác thực, tài nguyên, hành động và thời điểm**. Nếu dùng cache kết quả phân quyền, cần khóa đầy đủ, timeout/revocation phù hợp và cơ chế chống nhầm người dùng/tenant. Một stateful security aspect thiết kế sai có thể trở thành lỗ hổng nghiêm trọng.
+Do not store `lastAuthorizedUser` or a shared `authorized=true` boolean to decide subsequent calls. Authorization usually depends on **authenticated principal, resource, action, and timestamp**. If caching authorization decisions, require complete keys, proper timeouts/revocation, and safeguards against mixing users/tenants. A poorly designed stateful security aspect can become a severe vulnerability.
 
-## 12. State có thể nằm ngoài aspect
+## 12. State Can Reside Outside the Aspect
 
-Một cách thiết kế khác:
+Another design pattern:
 
 ~~~text
 Stateless advice
       |
       +--> metrics recorder (thread-safe)
       |
-      +--> rate limit store (theo key được duyệt)
+      +--> rate limit store (by approved key)
       |
-      +--> correlation provider (context tối thiểu)
+      +--> correlation provider (minimal context)
 ~~~
 
-Advice không giữ state theo user/target dưới dạng field mutable. Nó **ủy quyền việc quản lý state** cho thành phần chuyên trách có hợp đồng: API thread-safe, TTL, key scope, concurrency, đo đạc và cleanup.
+Advice holds no per-user/per-target state in mutable fields. It **delegates state management** to specialized components with explicit contracts: thread-safe APIs, TTLs, key scoping, concurrency, instrumentation, and cleanup.
 
-Cách này thường tốt cho state chia sẻ nhiều instance hoặc nhiều process. Nhưng nói "aspect stateless" **không loại bỏ** yêu cầu kiểm thử độ nhất quán, tính sẵn sàng và bảo mật của store bên ngoài.
+This pattern often works well for state shared across instances or processes. Yet calling an “aspect stateless” **does not eliminate** the need to test consistency, availability, and security of the external store.
 
-### 12.1 Trạng thái trong nhiều JVM
+### 12.1 State across multiple JVMs
 
-Một `AtomicInteger` trong một JVM chỉ đếm các lời gọi đi qua đúng instance đó. Nếu triển khai bốn process, có thể có bốn counter độc lập. Nếu yêu cầu nghiệp vụ là giới hạn **toàn hệ thống**, phải dùng một giải pháp đồng bộ/distributed store phù hợp, với quy tắc consistency và thất bại được định nghĩa.
+An `AtomicInteger` inside one JVM counts only calls passing through that specific instance. If four processes are deployed, there are four independent counters. If the business requirement is a **system-wide** limit, use a proper synchronized/distributed store with defined consistency and failure rules.
 
-Không cố thay điều này bằng biến `static` vì biến static cũng chỉ sống trong phạm vi class loader/JVM liên quan; nó không tự chia sẻ giữa máy hoặc tiến trình.
+Do not try to solve this with `static` variables, because static variables live only within their class loader / JVM; they do not share across machines or processes.
 
-### 12.2 Cache không phải cứ có state là xấu
+### 12.2 Caching is not bad just because it has state
 
-Cache stateful có thể tăng hiệu năng đáng kể nếu dữ liệu **được phép tái sử dụng**. Điều kiện tiên quyết gồm:
-- Khóa cache đầy đủ theo args, tenant, quyền, version và môi trường khi cần.
-- Chính sách TTL/invalidation.
-- Chống cache stampede khi nhiều miss đồng thời.
-- Không trả dữ liệu stale nếu hợp đồng đòi consistency chặt.
-- Giới hạn bộ nhớ/eviction.
-- Không bỏ qua một advice authorization nằm bên trong khi cache hit.
+Stateful caching can boost performance dramatically when data is **permitted for reuse**. Prerequisites include:
+- Complete cache keys covering args, tenant, permissions, version, and environment as needed.
+- TTL/invalidation policies.
+- Cache stampede protection on concurrent misses.
+- Not returning stale data when the contract demands strong consistency.
+- Memory bounds / eviction.
+- Not bypassing an inner authorization advice on a cache hit.
 
-Stateful là một **công cụ**, không phải lỗi mặc định. Lỗi là dùng state sai phạm vi hoặc thiếu cơ chế quản lý.
+Being stateful is a **tool**, not a default flaw. The flaw is mis-scoping state or lacking management mechanisms.
 
-## 13. Vòng đời aspect khi thay đổi cấu hình hoặc phiên bản
+## 13. Aspect Lifecycle Across Configuration or Version Changes
 
-Với aspect stateless, thay định nghĩa advice thường tập trung vào **tập join point, precedence và hành vi mới**. Với aspect stateful, còn cần xác định:
+For stateless aspects, changing an advice definition focuses mainly on **the join point set, precedence, and new behavior**. For stateful aspects, you must also determine:
 
-1. Instance cũ có tiếp tục sống sau khi deploy/reload hay không?
-2. Trạng thái cũ có tương thích kiểu và ý nghĩa với aspect mới không?
-3. Counter/cache/policy cần reset, migrate hay giữ nguyên?
-4. Những active invocations đang dùng state nào?
-5. Class loader cũ có thể bị giữ sống bởi aspect registry hoặc ThreadLocal không?
-6. Bảo mật có đòi xóa state gắn với user/session ngay khi logout hoặc revoke không?
-7. Có giai đoạn triển khai hai phiên bản aspect đồng thời không?
+1. Do old instances stay alive after deploy/reload?
+2. Is old state type- and meaning-compatible with the new aspect?
+3. Should counters/caches/policies be reset, migrated, or preserved?
+4. Which active invocations are using which state?
+5. Could old class loaders be kept alive by aspect registries or `ThreadLocal`?
+6. Does security require clearing user/session-bound state immediately upon logout or revocation?
+7. Is there a rollout window where two aspect versions run concurrently?
 
-Không nên mặc định sửa source aspect trong repository là JVM đã cập nhật state. Compile-time/post-compile weaving thường tạo artifact mới; load-time weaving thường áp dụng tại thời điểm class được nạp; runtime proxy có thể đọc config động nếu được thiết kế vậy. **Cập nhật code và chuyển đổi state** là hai bài toán riêng.
+Do not assume editing aspect source in the repository means the JVM has updated its state. Compile-time/post-compile weaving produces new artifacts; load-time weaving applies when classes load; runtime proxies may read dynamic config if designed to. **Updating code and migrating state** are two separate problems.
 
-## 14. Bảng lựa chọn thực tế
+## 14. Practical Decision Table
 
-| Tình huống | Phương án nên ưu tiên | Lý do | Kiểm tra thêm |
+| Scenario | Preferred approach | Reason | Additional checks |
 | --- | --- | --- | --- |
-| Ghi log bắt đầu/kết thúc mỗi call | Stateless advice | Không cần nhớ lịch sử | Không log dữ liệu nhạy cảm |
-| Đo latency mỗi invocation | Stateless với biến local | Mốc thời gian thuộc từng call | Exception/finally, monotonic clock |
-| Đếm attempts theo target | Stateful per-target | Lịch sử gắn target | Thread safety, identity, cleanup |
-| Đếm tổng requests theo ứng dụng | Stateless advice + metrics backend, hoặc shared counter có kiểm soát | Aggregation có scope riêng | Multi-JVM, request vs attempt |
-| Circuit breaker theo dependency | Stateful theo dependency | Cần trạng thái xuyên nhiều call | Atomic transitions, timeout, half-open |
-| Tương quan một request async | Context tường minh/per-logical-flow | Thread có thể thay đổi | Context propagation và cleanup |
-| Authorization từng invocation | Stateless kiểm tra policy hiện tại | Tránh nhầm trạng thái user | Trusted identity, tất cả đường vào |
-| Cache kết quả đọc | Stateful cache chuyên trách | Cần lưu giá trị giữa call | Key scope, TTL, security, memory |
-| Retry limit trong một around invocation | Biến local `attempts` | State chỉ sống trong một call | Side effects, idempotency |
-| Giới hạn toàn cụm theo tenant | Shared state store đúng domain | Một instance aspect không đủ | Distributed consistency và failure modes |
-| Theo dõi một workflow phức tạp | Stateful theo workflow ID/lifecycle | Trạng thái qua nhiều sự kiện | TTL, persistence, transaction và replay |
+| Log start/end of every call | Stateless advice | No need to remember history | Do not log sensitive data |
+| Measure per-invocation latency | Stateless with local variables | Timestamps belong per call | Exceptions/`finally`, monotonic clock |
+| Count attempts per target | Stateful per-target | History tied to target | Thread safety, identity, cleanup |
+| Count total app requests | Stateless advice + metrics backend, or controlled shared counter | Aggregation has its own scope | Multi-JVM, request vs. attempt |
+| Circuit breaker per dependency | Stateful per dependency | Needs state across calls | Atomic transitions, timeout, half-open |
+| Correlate an async request | Explicit context / per-logical-flow | Threads may change | Context propagation and cleanup |
+| Per-invocation authorization | Stateless checking current policy | Avoids mixing user states | Trusted identity, all entry points |
+| Cache read results | Dedicated stateful cache | Must store values across calls | Key scope, TTL, security, memory |
+| Retry limit within one around call | Local `attempts` variable | State lives only within one call | Side effects, idempotency |
+| Cluster-wide per-tenant quota | Shared domain-appropriate state store | One aspect instance is insufficient | Distributed consistency and failure modes |
+| Track a complex workflow | Stateful by workflow ID/lifecycle | State across multiple events | TTL, persistence, transactions, replay |
 
-### 14.1 Quy tắc quyết định theo thứ tự
+### 14.1 Ordered decision checklist
 
-**Câu 1:** Có cần nhớ kết quả từ lần gọi trước không? Nếu **không**, ưu tiên stateless.
+**Question 1:** Do you need to remember results from previous calls? If **no**, prefer stateless.
 
-**Câu 2:** Nếu có, state thuộc **một invocation, target, caller, flow, tenant, dependency hay toàn hệ thống**? Đặt scope theo câu trả lời này.
+**Question 2:** If yes, does the state belong to **an invocation, target, caller, flow, tenant, dependency, or whole system**? Set scope from this answer.
 
-**Câu 3:** Có nhiều thread/process cùng truy cập không? Chọn đồng bộ và consistency theo hợp đồng.
+**Question 3:** Will multiple threads/processes access it concurrently? Choose synchronization and consistency per contract.
 
-**Câu 4:** State kết thúc khi nào? Thiết kế cleanup, TTL hoặc lifecycle event.
+**Question 4:** When does the state end? Design cleanup, TTL, or lifecycle events.
 
-**Câu 5:** Nếu advice được bypass hoặc short-circuit, state có còn phản ánh đúng đơn vị đo không? Kiểm tra vị trí trong chuỗi.
+**Question 5:** If advice is bypassed or short-circuited, does the state still reflect the right unit of measurement? Verify chain placement.
 
-**Câu 6:** State có thông tin nhạy cảm không? Tối thiểu hóa và bảo vệ quyền truy cập, retention và lưu trữ.
+**Question 6:** Does the state hold sensitive data? Minimize and protect access rights, retention, and storage.
 
-Nếu một trong các câu trên chưa có câu trả lời, việc thêm field vào aspect thường là giải pháp quá sớm.
+If any of the above questions lacks an answer, adding fields to an aspect is usually premature.
 
-## 15. Kiểm thử stateless và stateful
+## 15. Testing Stateless and Stateful Aspects
 
-Một chiến lược kiểm thử cần phản ánh đúng **phạm vi state**, **thứ tự thực thi** và **bộ dệt/proxy** đang được dùng.
+A testing strategy must reflect the actual **state scope**, **execution order**, and **weaver/proxy** in use.
 
-| Phép thử | Stateless | Stateful |
+| Test case | Stateless | Stateful |
 | --- | --- | --- |
-| Hai invocation liên tiếp | Không bị ảnh hưởng do state riêng từ invocation trước | Kết quả/counter biến đổi đúng theo lịch sử |
-| Hai target độc lập | Không vô tình giữ dữ liệu target cũ | Trạng thái phải tách hay chia theo thiết kế |
-| Đồng thời trên một target | Không dùng chung field tạm | Không lost updates/race, giữ invariant |
-| Invocation lồng nhau | Local state của frame riêng | Không bị ghi đè state flow ngoài |
-| Exception trước/sau `proceed` | Cleanup/log error đúng | Counter success/failure đúng đơn vị |
-| Cache hit/short-circuit ngoài | Biết advice nào không được vào | Counters không bị hiểu nhầm là requests |
-| Retry nhiều attempt | Local attempt count đúng | State shared không tăng ngoài ý định |
-| Direct-call bypass proxy | Biết giới hạn coverage | State chỉ tính những call được instrument |
-| Garbage collection/cleanup | Không giữ object không cần | Registry, ThreadLocal, cache được giải phóng |
-| Redeploy/reload | Advice mới chạy đúng phiên bản | State reset/migrate theo policy |
-| Nhiều JVM | Advice hoạt động ở từng process | State phân tán có quy tắc rõ |
-| Sensitive args | Không ghi raw dữ liệu | Không lưu secret qua vòng đời dài |
+| Two consecutive invocations | Unaffected by state from prior invocation | Results/counters evolve properly with history |
+| Two independent targets | Does not accidentally retain old target data | State isolated or shared per design |
+| Concurrent calls on one target | Uses no shared temporary fields | No lost updates/races, invariants hold |
+| Nested invocations | Local state in separate frames | Does not overwrite outer flow state |
+| Exception before/after `proceed` | Cleanup/error logs correct | Success/failure counters match exact unit |
+| Outer cache hit / short-circuit | Know which advice is skipped | Counters not mistaken for total requests |
+| Multiple retry attempts | Local attempt count accurate | Shared state does not over-increment unexpectedly |
+| Direct call bypassing proxy | Know coverage limits | State counts only instrumented calls |
+| Garbage collection / cleanup | Retains no unnecessary objects | Registries, `ThreadLocal`, caches freed |
+| Redeploy / reload | New advice runs right version | State reset/migrated per policy |
+| Multiple JVMs | Advice runs in each process | Distributed state has clear rules |
+| Sensitive arguments | Does not log raw data | Does not retain secrets across long lifetimes |
 
-### 15.1 Đảm bảo số lần đúng hơn dòng log
+### 15.1 Assert exact counts rather than log lines
 
-Nếu đang kiểm tra counter, assert chính **giá trị counter**, không chỉ đọc stdout. Log có thể bị sampling hoặc mất ở exporter. Với async/concurrent, kết quả xuất dòng có thể xen kẽ; nên kiểm tra bất biến cuối hoặc event ID/correlation thay vì dựa vào thứ tự print của nhiều thread.
+When testing counters, assert the **counter value itself**, not just stdout text. Logs can be sampled or dropped at exporters. Under async/concurrent runs, printed lines can interleave; check final invariants or event IDs/correlation instead of relying on multi-thread print order.
 
-### 15.2 Dùng test độc lập để tránh order dependence
+### 15.2 Use isolated tests to avoid order dependence
 
-Một test stateful có thể pass khi chạy riêng, nhưng fail khi chạy sau test khác nếu aspect instance dùng chung chưa reset state. Hãy:
-- Tạo instance state mới cho mỗi test khi hợp đồng cho phép.
-- Có cơ chế reset/cleanup rõ cho shared state.
-- Kiểm tra cả một chuỗi nhiều test để phát hiện state leak.
-- Không sửa test cho phụ thuộc vào thứ tự chạy của framework test runner.
+A stateful test may pass in isolation yet fail after another test if a shared aspect instance did not reset state. Make sure to:
+- Create fresh state instances per test when the contract allows.
+- Provide explicit reset/cleanup for shared state.
+- Run test sequences to catch state leaks.
+- Never alter tests to depend on the test runner's execution order.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Pitfalls
 
-1. **“Singleton aspect là stateful.”** Sai: số instance và có state là hai thuộc tính khác nhau.
-2. **“Aspect chỉ có field `final` chắc chắn stateless.”** Sai nếu field trỏ vào object mutable chứa state.
-3. **“Biến local làm aspect stateful.”** Không nếu biến thuộc riêng từng invocation và không sống qua call.
-4. **“Per-target thì không có race.”** Sai: một target thường được gọi đồng thời.
-5. **“Dùng `volatile` là tăng counter an toàn.”** `counter++` vẫn không nguyên tử.
-6. **“`ThreadLocal` đồng nghĩa per-request.”** Sai khi dùng thread pool hoặc async.
-7. **“State của target chính là state của aspect.”** Hai loại state có thể liên quan nhưng khác nơi sở hữu và vòng đời.
-8. **“Đếm sau `proceed` là đếm mọi lời gọi.”** Nó có thể chỉ đếm successes.
-9. **“Đếm trước `proceed` là đếm mọi request từ người dùng.”** Chỉ đếm những call thực sự đi tới advice.
-10. **“Một shared counter phản ánh tổng toàn cụm.”** Sai khi có nhiều JVM/instance.
-11. **“Dùng map keyed theo target không cần cleanup.”** Có thể giữ strong references khiến target không được GC.
-12. **“Weak key tự động giải quyết mọi leak.”** Value có thể tham chiếu lại key hoặc dữ liệu còn bị giữ ở nơi khác.
-13. **“Cache hit bên ngoài không ảnh hưởng state của advice bên trong.”** Nó có thể skip phần bên trong hoàn toàn.
-14. **“Stateful luôn tốt hơn vì có thêm thông tin.”** Càng nhiều state càng có chi phí đồng bộ, retention, memory và bảo mật.
-15. **“Stateless nghĩa là không có side effect.”** Một advice stateless vẫn có thể ghi log và gửi metric.
-16. **“Thay aspect code là state cũ tự chuyển.”** State migration/reset là vấn đề riêng khi đổi phiên bản.
+1. **“A singleton aspect is stateful.”** False: instance count and holding state are two distinct properties.
+2. **“An aspect with only `final` fields is definitely stateless.”** False if fields point to mutable stateful objects.
+3. **“Local variables make an aspect stateful.”** Not if variables belong strictly to one invocation and do not outlive the call.
+4. **“Per-target has no races.”** False: one target is often called concurrently.
+5. **“Using `volatile` makes incrementing a counter safe.”** `counter++` is still non-atomic.
+6. **“`ThreadLocal` equals per-request.”** False with thread pools or asynchrony.
+7. **“Target state is the same as aspect state.”** The two may relate yet have different owners and lifecycles.
+8. **“Counting after `proceed` counts all calls.”** It may count only successes.
+9. **“Counting before `proceed` counts all user requests.”** It counts only calls that actually reach the advice.
+10. **“One shared counter reflects the cluster total.”** False with multiple JVMs/instances.
+11. **“A map keyed by target needs no cleanup.”** It can hold strong references preventing targets from being GC'd.
+12. **“Weak keys automatically solve all leaks.”** Values can point back to keys or data can be retained elsewhere.
+13. **“An outer cache hit doesn't affect inner advice state.”** It can skip the inner chain entirely.
+14. **“Stateful is always better because it carries more info.”** More state brings synchronization, retention, memory, and security costs.
+15. **“Stateless means no side effects.”** Stateless advice can still log and emit metrics.
+16. **“Changing aspect code automatically migrates old state.”** State migration/reset is a separate concern on version change.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1.** Một aspect có một instance dùng chung và một phương thức before chỉ in tên thao tác từ invocation hiện tại. Nó stateless hay stateful?
+**Question 1.** An aspect has one shared instance and a `before` method that only prints the current invocation's operation name. Is it stateless or stateful?
 
-**Đáp:** stateless, nếu không giữ giá trị mutable của invocation này để dùng cho lần sau. Việc dùng chung một instance không biến nó thành stateful.
+**Answer:** stateless, provided it retains no mutable values from this invocation for later calls. Sharing one instance does not make it stateful.
 
-**Câu 2.** Một around advice có biến cục bộ `long startedAt` để đo thời gian; có cần tạo aspect per-invocation không?
+**Question 2.** An around advice uses a local variable `long startedAt` to measure time; do we need a per-invocation aspect?
 
-**Đáp:** không nhất thiết. Biến cục bộ đã phân biệt từng invocation; một aspect instance có thể xử lý nhiều lời gọi khi các dependency của nó an toàn.
+**Answer:** not necessarily. Local variables already separate each invocation; one aspect instance can serve many calls if its dependencies are safe.
 
-**Câu 3.** Một aspect per-target giữ `int calls`; 10 thread cùng gọi target. Số đếm có chắc chính xác không?
+**Question 3.** A per-target aspect holds `int calls`; 10 threads call the target concurrently. Is the count guaranteed accurate?
 
-**Đáp:** không nếu tăng bằng `calls++` không đồng bộ. Per-target là phạm vi lưu state, không cung cấp thread safety.
+**Answer:** no, if incremented via unsynchronized `calls++`. Per-target is a state storage scope, not a thread-safety guarantee.
 
-**Câu 4.** Một aspect lưu `lastAuthorizedUser` để kiểm soát quyền cho lần gọi kế tiếp. Vấn đề gì?
+**Question 4.** An aspect stores `lastAuthorizedUser` to enforce access control on the next call. What is the problem?
 
-**Đáp:** dữ liệu của chủ thể này có thể bị dùng nhầm cho chủ thể khác, gây vi phạm bảo mật. Kiểm tra quyền phải dựa vào identity đáng tin và tài nguyên của chính invocation hiện tại; nếu cache quyền, cần scope và invalidation rõ.
+**Answer:** one principal's data can be misused for another principal, causing a security breach. Access checks must rely on trusted identity and resources of the current invocation; if caching decisions, use explicit scoping and invalidation.
 
-**Câu 5.** `Counter(Cache(Target))` và `Cache(Counter(Target))` đếm cùng một số lần khi có cache hit?
+**Question 5.** Do `Counter(Cache(Target))` and `Cache(Counter(Target))` count the same number on a cache hit?
 
-**Đáp:** không nhất thiết. Khi Cache ở ngoài và trả hit, Counter bên trong không chạy.
+**Answer:** not necessarily. When `Cache` is outer and returns a hit, the inner `Counter` does not execute.
 
-**Câu 6.** Dùng `ThreadLocal` trong aspect per-thread có bảo đảm trạng thái đi theo một workflow bất đồng bộ qua thread pool không?
+**Question 6.** Does using `ThreadLocal` in a per-thread aspect ensure state follows an async workflow across a thread pool?
 
-**Đáp:** không. Phải truyền context phù hợp một cách tường minh hoặc dùng cơ chế propagation được hỗ trợ, đồng thời cleanup khi hoàn tất.
+**Answer:** no. Context must be propagated explicitly or via a supported propagation mechanism, with cleanup upon completion.
 
-**Câu 7.** Một registry `Map<Target, State>` giữ state của object đã hết sử dụng có thể gây gì?
+**Question 7.** What can a `Map<Target, State>` registry retaining state of unused objects cause?
 
-**Đáp:** giữ strong reference làm object không được GC, gây memory leak. Cần lifecycle/eviction/disposal hoặc weak association được thiết kế đúng.
+**Answer:** holding strong references prevents GC of those objects, causing memory leaks. Proper lifecycle/eviction/disposal or well-designed weak association is required.
 
-**Câu 8.** Khi chạy nhiều JVM, `AtomicInteger` trong một shared aspect có phản ánh tổng số requests toàn hệ thống không?
+**Question 8.** When running multiple JVMs, does an `AtomicInteger` inside a shared aspect reflect total system-wide requests?
 
-**Đáp:** không. Nó chỉ phản ánh phạm vi instance/process liên quan. Nếu cần tổng toàn cụm phải có cơ chế aggregation hoặc state chia sẻ được kiểm soát.
+**Answer:** no. It reflects only the scope of that specific instance/process. Cluster-wide totals require controlled aggregation or shared state.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Java SE 17 – AtomicInteger](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): bộ đếm nguyên tử trên một instance.
-- [Java SE 17 – ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): trạng thái theo thread và phương thức `remove()`.
-- [Java SE 17 – WeakHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/WeakHashMap.html): weak keys và lưu ý value tham chiếu key.
-- [Java SE 17 – AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): thay một cấu hình bất biến theo snapshot.
-- [Java SE 17 – ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): bản đồ concurrent và thao tác phối hợp.
-- [AspectJ Programming Guide – Aspect Instantiation](https://eclipse.dev/aspectj/doc/released/progguide/semantics-aspects.html): ví dụ về các phạm vi instantiation aspect; cú pháp cụ thể của công cụ chỉ để tham khảo, không bắt buộc cho mô hình AOP tổng quát.
+- [Java SE 17 – AtomicInteger](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html): atomic counter on a single instance.
+- [Java SE 17 – ThreadLocal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ThreadLocal.html): thread-bound state and `remove()`.
+- [Java SE 17 – WeakHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/WeakHashMap.html): weak keys and caveat about values referencing keys.
+- [Java SE 17 – AtomicReference](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): swapping an immutable configuration snapshot.
+- [Java SE 17 – ConcurrentHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): concurrent map and coordinated operations.
+- [AspectJ Programming Guide – Aspect Instantiation](https://eclipse.dev/aspectj/doc/released/progguide/semantics-aspects.html): example of aspect instantiation scopes; tool-specific syntax is for reference only, not mandatory for general AOP models.
 
-**Kết luận:** chọn **stateless** nếu advice chỉ cần ngữ cảnh của invocation hiện tại; chọn **stateful** khi cần ghi nhớ một lịch sử có ý nghĩa và quản lý được vòng đời. Sau đó xác định **scope thực tế** (shared/per-target/per-executing-object/per-flow/ngoài aspect), **thread safety**, **retention/cleanup**, **coverage của advice** và **ý nghĩa số liệu**. Câu hỏi đúng không phải “aspect có field hay không?”, mà là **“ai sở hữu state, ai có thể thay đổi nó, nó được dùng cho những lần gọi nào và khi nào nó hết hiệu lực?”**
+**Conclusion:** choose **stateless** if advice needs only the current invocation's context; choose **stateful** when remembering meaningful history with a manageable lifecycle is required. Then specify **actual scope** (shared/per-target/per-executing-object/per-flow/external to the aspect), **thread safety**, **retention/cleanup**, **advice coverage**, and **metric semantics**. The right question is not “does the aspect have fields?”, but **“who owns the state, who can mutate it, which calls share it, and when does it expire?”**

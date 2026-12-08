@@ -1,35 +1,35 @@
-# Bulkhead và tách tài nguyên giữa các phụ thuộc
+# Bulkhead and Resource Isolation Between Dependencies
 
-> **Phạm vi:** Software Design Architecture → System Architecture → Microservices → Khả năng chịu lỗi.  
-> **Trọng tâm:** giới hạn mức độ tiêu thụ tài nguyên của từng phụ thuộc để một dịch vụ chậm hoặc lỗi không làm cạn kiệt năng lực phục vụ các luồng nghiệp vụ khác.
+> **Scope:** Software Design Architecture → System Architecture → Microservices → Fault Tolerance.  
+> **Focus:** Limit how many resources each dependency can consume so a slow or failing service does not exhaust capacity needed by other business flows.
 
-## 1. Vấn đề: một phụ thuộc chậm có thể làm cả dịch vụ ngừng phục vụ
+## 1. The Problem: One Slow Dependency Can Bring Down the Whole Service
 
-Xét **Order Service** nhận yêu cầu tạo đơn hàng. Trong một request, dịch vụ lần lượt hoặc song song gọi **Inventory Service** để kiểm tra hàng, **Payment Service** để thanh toán và **Recommendation Service** để lấy sản phẩm gợi ý. Recommendation chỉ là chức năng bổ sung, nhưng cả ba lời gọi dùng chung một nhóm thread, connection hoặc executor.
+Consider **Order Service** receiving order-creation requests. Within a single request, it sequentially or concurrently calls **Inventory Service** to check stock, **Payment Service** to process payment, and **Recommendation Service** to fetch suggested items. Recommendation is merely a secondary feature, yet all three calls share a single pool of threads, connections, or executors.
 
-Ở trạng thái bình thường, Recommendation trả lời sau 100 ms. Khi Recommendation suy giảm và mỗi lời gọi giữ tài nguyên trong 5 giây, các request đang chờ nó tăng nhanh. Nếu tất cả dùng một pool 200 thread, các lời gọi Recommendation có thể chiếm gần hết pool. Khi đó Inventory và Payment vẫn khỏe nhưng không lấy được thread để chạy. Kết quả là phần tạo đơn hàng thất bại cùng với tính năng gợi ý.
+Normally, Recommendation responds in 100 ms. When Recommendation degrades and each call holds resources for 5 seconds, requests waiting on it pile up rapidly. If everything shares one 200-thread pool, Recommendation calls can occupy nearly the entire pool. Even though Inventory and Payment remain healthy, they cannot acquire threads to run. As a result, order creation fails alongside the recommendation feature.
 
-Đây là **resource exhaustion** dẫn tới **cascading failure**: vấn đề bắt đầu từ một dependency nhưng lan sang các chức năng không liên quan thông qua tài nguyên dùng chung.
+This is **resource exhaustion** leading to **cascading failure**: an issue starts in one dependency and spreads to unrelated capabilities through shared resources.
 
-Các tài nguyên thường bị cạnh tranh gồm:
+Commonly contended resources include:
 
-- Thread xử lý HTTP, worker thread của executor, event-loop nếu bị chặn bằng I/O đồng bộ.
-- Connection trong pool HTTP hoặc database; socket, file descriptor và bộ nhớ.
-- Hàng đợi đang chờ xử lý; bộ nhớ lưu task hoặc request chưa hoàn thành.
-- CPU, heap, container quota và giới hạn số request đồng thời tại downstream.
+- HTTP handling threads, executor worker threads, or event loops if blocked by synchronous I/O.
+- Connections in HTTP or database pools; sockets, file descriptors, and memory.
+- Queues awaiting execution; memory holding unfinished tasks or requests.
+- CPU, heap, container quotas, and downstream concurrency limits.
 
-**Timeout** chỉ giới hạn thời gian chờ của từng lời gọi. Nếu rất nhiều lời gọi cùng chờ đến lúc timeout, hệ thống vẫn có thể hết thread hoặc connection. Cần thêm cơ chế giới hạn số lời gọi đồng thời và cách phân bổ tài nguyên giữa các phụ thuộc.
+A **timeout** only caps how long an individual call waits. If many calls wait simultaneously until their timeouts expire, the system can still run out of threads or connections. You also need mechanisms to cap concurrent calls and partition resources across dependencies.
 
-## 2. Bulkhead là gì?
+## 2. What Is a Bulkhead?
 
-**Bulkhead pattern** lấy ý tưởng từ các khoang kín trên tàu: khi một khoang gặp sự cố, nước không tràn sang toàn bộ con tàu. Trong microservices, mỗi dependency hoặc nhóm công việc được cấp một **giới hạn tài nguyên độc lập**. Dependency quá tải sẽ làm đầy phần tài nguyên của chính nó; phần còn lại vẫn phục vụ được.
+The **Bulkhead pattern** borrows from watertight compartments on a ship: when one compartment floods, water does not spill across the entire vessel. In microservices, each dependency or work group is given an **independent resource limit**. An overloaded dependency fills only its own allocation; the rest of the system continues serving.
 
-Một bulkhead thường có:
+A bulkhead typically defines:
 
-1. **Ranh giới cô lập:** theo dependency, endpoint, nhóm nghiệp vụ hoặc loại workload.
-2. **Giới hạn:** số request đồng thời, số thread, số connection hoặc kích thước queue.
-3. **Chính sách khi đầy:** từ chối sớm, chờ tối đa một khoảng ngắn, chuyển sang fallback hoặc báo lỗi rõ ràng.
-4. **Đo lường:** số slot đang dùng, thời gian chờ, lượt bị từ chối và ảnh hưởng đến độ trễ nghiệp vụ.
+1. **Isolation boundary:** per dependency, endpoint, business capability, or workload type.
+2. **Limit:** concurrent requests, threads, connections, or queue capacity.
+3. **Policy when full:** fail fast, wait briefly at most, switch to a fallback, or return a clear error.
+4. **Telemetry:** active slots, wait duration, rejections, and impact on business latency.
 
 ~~~mermaid
 flowchart LR
@@ -37,85 +37,85 @@ flowchart LR
     O --> P["Payment bulkhead<br/>30 concurrent calls"]
     O --> I["Inventory bulkhead<br/>25 concurrent calls"]
     O --> R["Recommendation bulkhead<br/>12 concurrent calls"]
-    R -->|Hết slot / timeout| F["Fallback: không hiển thị gợi ý"]
+    R -->|Slots exhausted / timeout| F["Fallback: omit recommendations"]
     P --> PD[Payment Service]
     I --> ID[Inventory Service]
     R --> RD[Recommendation Service]
 ~~~
 
-Sơ đồ minh họa **giới hạn độc lập**. Các con số chỉ là ví dụ, không phải mặc định nên sao chép vào mọi hệ thống.
+The diagram illustrates **independent limits**. The numbers are examples only, not defaults to copy into every system.
 
-Bulkhead không làm downstream nhanh hơn và không tự chữa lỗi downstream. Nó bảo vệ những phần còn khỏe bằng cách **giữ sự cố trong phạm vi tài nguyên đã định**.
+A bulkhead does not make a downstream faster and does not fix downstream errors. It protects healthy parts of the system by **confining incidents within allocated resource boundaries**.
 
-## 3. Chọn ranh giới cô lập đúng
+## 3. Choosing the Right Isolation Boundaries
 
-Nên xác định ranh giới theo **failure domain**: nhóm lời gọi nào có thể chậm, lỗi hoặc tăng tải cùng nhau và nhóm nào phải giữ khả năng hoạt động độc lập.
+Define boundaries by **failure domain**: which groups of calls tend to slow down, fail, or spike together, and which must remain independently operable.
 
-| Ranh giới | Ví dụ | Khi phù hợp |
-| --- | --- | --- |
-| Theo dependency | Payment, Inventory, Recommendation có giới hạn riêng | Một downstream có thể suy giảm độc lập |
-| Theo chức năng | Checkout tách khỏi báo cáo và gợi ý | Chức năng quan trọng không bị tác vụ phụ chiếm tài nguyên |
-| Theo workload | Request tương tác tách batch/export | Batch chạy lâu, có nguy cơ chiếm thread và connection |
-| Theo tenant/priority | Khách hàng thông thường tách khỏi luồng quản trị quan trọng | Cần công bằng hoặc ưu tiên theo chính sách |
-| Theo cấp hạ tầng | Pool kết nối, executor, pod hoặc process riêng | Cần cô lập sâu hơn giới hạn đồng thời ở tầng ứng dụng |
+| Boundary | Example | When Appropriate |
+|---|---|---|
+| By dependency | Payment, Inventory, and Recommendation have separate limits | A single downstream can degrade independently |
+| By capability | Checkout isolated from reporting and recommendations | Core capabilities must not be starved by secondary tasks |
+| By workload | Interactive requests isolated from batch/exports | Long-running batch jobs risk consuming threads and connections |
+| By tenant/priority | Standard customers separated from critical admin flows | Fairness or policy-based prioritization is required |
+| By infrastructure level | Separate connection pools, executors, pods, or processes | Deeper isolation is needed beyond application-level concurrency caps |
 
-Không nhất thiết tạo một bulkhead cho mọi endpoint. Nếu hàng chục endpoint cùng gọi một dịch vụ có cùng hồ sơ rủi ro, có thể dùng chung nhóm giới hạn. Ngược lại, nếu checkout và báo cáo cùng truy cập database nhưng có yêu cầu độ trễ khác nhau, cần xem xét pool hoặc workload riêng dù cùng một database.
+You do not need a separate bulkhead for every single endpoint. If dozens of endpoints call one service with the same risk profile, they can share a limit group. Conversely, if checkout and reporting access the same database with different latency requirements, consider separate pools or workloads even though they share one database.
 
-**Cẩn thận với tài nguyên vẫn dùng chung bên dưới.** Hai semaphore độc lập không bảo đảm cô lập nếu các lời gọi vẫn tranh nhau một HTTP connection pool chỉ có 20 connection, cùng một executor toàn cục hoặc một database chỉ nhận được 50 connection. Phải lần theo đường đi của request đến tài nguyên hữu hạn thực sự.
+**Watch out for shared resources underneath.** Two independent semaphores do not guarantee isolation if calls still compete for a single 20-connection HTTP pool, one global executor, or a database that accepts only 50 connections. Trace the request path down to every genuinely finite resource.
 
-## 4. Các cách triển khai bulkhead
+## 4. Ways to Implement a Bulkhead
 
-### 4.1. Semaphore bulkhead: giới hạn số lời gọi đồng thời
+### 4.1. Semaphore Bulkhead: Limiting Concurrent Calls
 
-Semaphore cấp tối đa **N permit** cho một dependency. Lời gọi phải lấy được permit trước khi thực hiện và trả permit sau khi hoàn tất. Khi hết permit, request có thể bị từ chối ngay hoặc chờ một khoảng rất ngắn.
+A semaphore grants up to **N permits** for a dependency. A call must acquire a permit before executing and release it afterward. When permits run out, requests fail immediately or wait a very short time.
 
-**Ưu điểm:** ít chi phí thread, cấu hình đơn giản, phù hợp lời gọi đồng bộ hoặc luồng đã có executor được kiểm soát. **Giới hạn:** semaphore không tạo thread riêng, không kiểm soát timeout I/O và không bảo vệ khỏi shared executor bị chặn trước khi lời gọi tới bulkhead. Nó chỉ cô lập **số tác vụ đang chạy trong đoạn mã được bảo vệ**.
+**Advantages:** low thread overhead, simple configuration, well suited for synchronous calls or flows already running on a controlled executor. **Limitations:** a semaphore does not create dedicated threads, does not enforce I/O timeouts, and cannot protect against an upstream shared executor already blocked before reaching the bulkhead. It only bounds **the number of concurrent tasks inside the guarded block**.
 
-Ví dụ: cho Recommendation tối đa 12 lời gọi đồng thời; request thứ 13 không lấy được permit trong 10 ms thì trả fallback. Payment dùng một giới hạn riêng, nên việc Recommendation đầy slot không chiếm permit của Payment.
+For example, allow Recommendation at most 12 concurrent calls; the 13th request failing to acquire a permit within 10 ms returns a fallback. Payment uses a separate limit, so Recommendation filling its slots never takes permits away from Payment.
 
-### 4.2. Thread-pool bulkhead: executor và queue riêng
+### 4.2. Thread-Pool Bulkhead: Dedicated Executor and Bounded Queue
 
-Mỗi nhóm công việc có executor riêng, với số thread và queue **được chặn trên**. Ví dụ Recommendation có 8 worker và queue 16 task; Payment có executor khác. Khi queue Recommendation đầy, hệ thống từ chối thêm tác vụ cho nhóm này.
+Each work group gets its own executor with a **bounded** thread count and queue. For example, Recommendation gets 8 workers and a 16-task queue; Payment uses a separate executor. When Recommendation's queue fills, the system rejects new tasks for that group.
 
-**Ưu điểm:** cô lập rõ ràng khi dùng I/O chặn hoặc thư viện đồng bộ; dễ giới hạn thread và độ dài queue theo dependency. **Đánh đổi:** thêm context switch, bộ nhớ cho thread, queue và chi phí quản lý; queue dài có thể tạo độ trễ cao dù downstream đã phục hồi. Pool riêng cũng không tránh được cạn CPU, RAM hay connection chung của cả process.
+**Advantages:** clear isolation when using blocking I/O or synchronous libraries; straightforward per-dependency bounds on threads and queue length. **Trade-offs:** extra context switching, memory for threads and queues, and management overhead; deep queues can cause high latency even after the downstream recovers. Separate pools still do not prevent exhausting process-wide CPU, RAM, or shared connections.
 
-Trong ứng dụng **Spring MVC** với HTTP client blocking, thread-pool bulkhead có thể hữu ích. Trong **Spring WebFlux / Reactor**, không được dùng cách này để che giấu việc chặn event-loop: ưu tiên client non-blocking, giới hạn concurrency bằng toán tử phù hợp và chỉ offload tác vụ blocking sang scheduler riêng có giới hạn.
+In **Spring MVC** with blocking HTTP clients, a thread-pool bulkhead can be helpful. In **Spring WebFlux / Reactor**, never use one to disguise blocking an event loop: prefer non-blocking clients, limit concurrency with appropriate operators, and offload unavoidable blocking work only to a dedicated bounded scheduler.
 
-### 4.3. Cô lập connection pool, queue và tài nguyên hạ tầng
+### 4.3. Isolating Connection Pools, Queues, and Infrastructure Resources
 
-Bulkhead hiệu quả thường phải đi qua nhiều lớp:
+Effective bulkheads often span multiple layers:
 
-- **HTTP:** cấu hình max connection tổng, max connection theo host, thời gian chờ lấy connection và timeout cho từng dependency.
-- **Database:** giới hạn kết nối cho từng nhóm truy cập hoặc tách pool khi thực sự cần; tránh cấp tổng số connection vượt khả năng database.
-- **Async worker:** tách queue cho tác vụ thời gian thực và batch; giới hạn đồng thời từng consumer.
-- **Container/deployment:** cân nhắc autoscaling, CPU/memory quotas, deployment riêng cho workload có mức tiêu thụ tài nguyên rất khác.
-- **Downstream:** tổng lưu lượng từ nhiều pod vẫn có thể vượt giới hạn dịch vụ đích; bulkhead trong một pod không thay thế giới hạn toàn cụm.
+- **HTTP:** configure total max connections, max connections per host, connection acquisition wait time, and per-dependency timeouts.
+- **Database:** limit connections per access group or split pools when genuinely needed; ensure aggregate pool sizes never exceed database capacity.
+- **Async workers:** separate queues for real-time tasks and batch jobs; cap per-consumer concurrency.
+- **Containers/deployments:** consider autoscaling, CPU/memory quotas, and separate deployments for workloads with sharply different resource profiles.
+- **Downstream:** aggregate traffic across many pods can still exceed the target service's capacity; a per-pod bulkhead does not replace cluster-wide limits.
 
-Chọn mức cô lập nhỏ nhất giải quyết được failure domain thực tế. Tách mọi thứ thành process riêng khi chưa có nhu cầu có thể làm tăng độ phức tạp vận hành mà không tạo thêm giá trị.
+Choose the lightest isolation level that addresses the actual failure domain. Splitting everything into separate processes prematurely adds operational complexity without corresponding value.
 
-## 5. Luồng xử lý khi bulkhead đầy
+## 5. Processing Flow When a Bulkhead Is Full
 
-Một lời gọi qua bulkhead nên có đường đi rõ ràng:
+Calls passing through a bulkhead should follow a clear path:
 
-1. Xác định dependency và ngân sách thời gian còn lại của request.
-2. Thử lấy slot hoặc đưa task vào queue đã giới hạn.
-3. Nếu không nhận được slot trong thời gian cho phép, trả **bulkhead rejection** ngay.
-4. Nếu nhận được, thực hiện lời gọi với connect timeout và request/read timeout phù hợp.
-5. Dù thành công, lỗi hay bị ngắt, trả slot và ghi metrics.
-6. Controller hoặc service áp dụng fallback hay trả lỗi theo **mức độ quan trọng của nghiệp vụ**.
+1. Identify the dependency and the request's remaining time budget.
+2. Try to acquire a slot or enqueue the task into a bounded queue.
+3. If no slot is obtained within the allowed wait, return a **bulkhead rejection** immediately.
+4. If acquired, execute the call with appropriate connect and request/read timeouts.
+5. Regardless of success, error, or interruption, release the slot and emit metrics.
+6. The controller or service applies a fallback or returns an error according to **business criticality**.
 
-| Loại dependency | Khi đầy slot | Nguyên tắc |
-| --- | --- | --- |
-| Gợi ý, analytics, enrichment phụ | Bỏ qua kết quả, dùng dữ liệu cache hoặc danh sách rỗng | Ưu tiên duy trì chức năng cốt lõi |
-| Inventory/check tồn kho | Trả lỗi có kiểm soát hoặc trạng thái “chưa xác nhận” | Không giả định còn hàng khi không kiểm chứng được |
-| Thanh toán | Trả trạng thái rõ ràng, giữ idempotency, có cơ chế kiểm tra/đối soát | Không giả lập thanh toán thành công và không retry tạo giao dịch trùng |
-| Công việc nền có thể trì hoãn | Đưa vào hàng đợi bền vững đã giới hạn hoặc từ chối có thể retry | Không giữ vô hạn trong queue bộ nhớ |
+| Dependency Category | When Slots Are Full | Principle |
+|---|---|---|
+| Recommendations, analytics, secondary enrichment | Skip result, serve cached data or empty list | Prioritize preserving core functionality |
+| Inventory/stock check | Return controlled error or "unconfirmed" state | Never assume stock exists when unverified |
+| Payment | Return explicit status, preserve idempotency, enable status check/reconciliation | Never fabricate payment success or retry into duplicate charges |
+| Deferrable background work | Enqueue into a bounded durable queue or reject retriably | Do not buffer unboundedly in memory |
 
-**Fast fail** có ích khi downstream đang chậm và việc chờ tiếp không mang lại kết quả có giá trị. Lỗi HTTP có thể là 503 kèm Retry-After khi dịch vụ thiếu năng lực tạm thời; 429 thường phù hợp khi phía ứng dụng chủ động áp quota/rate limit cho client. Mã phản hồi cần nhất quán với API contract, không mặc định mọi lần bulkhead đầy đều là 429.
+**Failing fast** helps when a downstream is slow and waiting longer yields no useful outcome. HTTP errors may be 503 with `Retry-After` during temporary capacity shortages; 429 is typically appropriate when enforcing caller quotas/rate limits. Status codes must align with the API contract rather than returning 429 on every bulkhead rejection by default.
 
-## 6. Ví dụ Java: bảo vệ Recommendation bằng Semaphore
+## 6. Java Example: Protecting Recommendation with a Semaphore
 
-Ví dụ sau minh họa đường gọi **đồng bộ**. Recommendation là thông tin tùy chọn nên khi không còn permit hoặc dependency không sẵn sàng, gateway trả danh sách rỗng. Interface client là một adapter của ứng dụng; adapter phải tự đặt timeout cho I/O.
+This example illustrates a **synchronous** call path. Since Recommendation is optional, when no permits remain or the dependency is unavailable, the gateway returns an empty list. The client interface represents an application adapter responsible for enforcing real I/O timeouts.
 
 ~~~java
 import java.time.Duration;
@@ -143,11 +143,11 @@ public final class RecommendationGateway {
             );
 
             if (!acquired) {
-                // Ghi metric bulkhead_rejected; chức năng này cho phép degrade.
+                // Record bulkhead_rejected metric; this feature allows degradation.
                 return List.of();
             }
 
-            // Adapter phải thực thi timeout này ở network client thật.
+            // Adapter must enforce this timeout on the real network client.
             return client.fetch(customerId, Duration.ofMillis(250));
 
         } catch (InterruptedException interrupted) {
@@ -155,7 +155,7 @@ public final class RecommendationGateway {
             return List.of();
 
         } catch (RecommendationUnavailableException unavailable) {
-            // Ghi metric dependency_failed; fallback chỉ dành cho gợi ý.
+            // Record dependency_failed metric; fallback applies only to suggestions.
             return List.of();
 
         } finally {
@@ -178,20 +178,20 @@ public final class RecommendationGateway {
 }
 ~~~
 
-**Ý nghĩa của ví dụ:**
+**Key points of this example:**
 
-- Semaphore là **field dùng chung cho tất cả lời gọi qua cùng gateway instance**; tạo semaphore trong method sẽ vô hiệu hóa giới hạn.
-- **tryAcquire** chỉ đợi tối đa 10 ms để xin permit. Nó không có quyền hủy lời gọi mạng sau 250 ms; adapter chịu trách nhiệm thực thi timeout.
-- **finally** đảm bảo trả permit kể cả khi client ném exception. Chỉ được release khi đã acquire thành công.
-- Nếu thread bị interrupt, khôi phục cờ interrupt để tầng trên nhận biết việc hủy.
-- Mỗi instance ứng dụng có 12 permit riêng. Với 5 replica, tổng số lời gọi đồng thời có thể tới 60; cần tính cả năng lực downstream.
-- Fallback danh sách rỗng là đúng với gợi ý nhưng **không được sao chép** sang thanh toán, chuyển tiền hoặc ghi dữ liệu quan trọng.
+- The `Semaphore` is a **shared field across all calls through the same gateway instance**; creating it inside the method nullifies the limit.
+- **`tryAcquire`** waits at most 10 ms for a permit. It cannot abort a network call after 250 ms; the adapter must enforce that timeout.
+- **`finally`** guarantees the permit is released even if the client throws an exception. Only release if acquisition succeeded.
+- If the thread is interrupted, restore the interrupt flag so upper layers observe the cancellation.
+- Each application instance owns 12 permits independently. Across 5 replicas, aggregate concurrent calls can reach 60; account for downstream capacity.
+- Returning an empty list is valid for suggestions, but **must never be copied** to payments, transfers, or critical writes.
 
-Trong ứng dụng thực tế, cần ghi logs/metrics theo loại kết quả, dùng dependency-specific exception, bảo đảm các cách gọi khác không đi vòng qua gateway, và thống nhất các timeout trong toàn chuỗi request.
+In production applications, emit logs/metrics per outcome type, use dependency-specific exceptions, ensure other code paths cannot bypass the gateway, and keep timeouts consistent across the entire request chain.
 
-## 7. Cấu hình theo tên dependency với Resilience4j
+## 7. Named Dependency Configuration with Resilience4j
 
-Thay vì tự quản lý semaphore, ứng dụng Spring Boot có thể dùng **Resilience4j Bulkhead**. Hai biến thể thường dùng là semaphore bulkhead và thread-pool bulkhead. Dưới đây là ví dụ cấu hình minh họa; thuộc tính và cách gắn annotation cần phù hợp phiên bản Resilience4j/Spring đang sử dụng.
+Instead of managing semaphores manually, Spring Boot applications can use **Resilience4j Bulkhead**. The two common variants are semaphore bulkheads and thread-pool bulkheads. Below is an illustrative configuration; property names and annotations must match your Resilience4j/Spring version.
 
 ~~~yaml
 resilience4j:
@@ -212,143 +212,143 @@ resilience4j:
         queueCapacity: 16
 ~~~
 
-Khi tích hợp:
+When integrating:
 
-- Đặt tên instance theo dependency hoặc workload để số liệu vận hành có ý nghĩa.
-- Gắn bulkhead tại **ranh giới outbound call**, không chỉ ở controller; những caller khác của cùng dependency cũng phải đi qua giới hạn tương ứng.
-- Xử lý **BulkheadFullException** (hoặc tín hiệu rejection tương đương) theo hợp đồng nghiệp vụ.
-- Với thread-pool bulkhead, kiểm tra kiểu trả về bất đồng bộ tương thích với cơ chế decorator/annotation của phiên bản thư viện.
-- Nếu dùng Spring AOP annotation, chú ý self-invocation trong cùng bean có thể không đi qua proxy. Test bằng tải thực tế để xác nhận giới hạn có hiệu lực.
-- Dùng metrics tích hợp Micrometer/Actuator nếu có, rồi liên kết chúng với dashboard và cảnh báo.
+- Name instances after dependencies or workloads so operational metrics stay meaningful.
+- Apply bulkheads at the **outbound call boundary**, not solely in controllers; other callers of the same dependency must go through the corresponding limit.
+- Handle **`BulkheadFullException`** (or equivalent rejection signal) according to the business contract.
+- With thread-pool bulkheads, check async return types compatible with your library version's decorators or annotations.
+- When using Spring AOP annotations, beware that self-invocation within the same bean may bypass the proxy. Test under real load to confirm limits take effect.
+- Export Micrometer/Actuator metrics where available and wire them to dashboards and alerts.
 
-Một cấu hình hoàn toàn đúng cú pháp vẫn có thể tạo điểm nghẽn mới khi giới hạn quá nhỏ. Giá trị cần xuất phát từ tải, thời gian phục vụ, SLO và năng lực downstream.
+A syntactically valid configuration can still create a new bottleneck if limits are set too low. Values must be derived from traffic, service times, SLOs, and downstream capacity.
 
-## 8. Ước tính sức chứa và độ chờ
+## 8. Estimating Capacity and Queueing
 
-Để có điểm bắt đầu, dùng định luật Little cho hệ ổn định:
+As a starting point, apply Little's Law for a steady-state system:
 
 **L ≈ λ × W**
 
-Trong đó:
+Where:
 
-- **L:** số lời gọi đang xử lý đồng thời trung bình.
-- **λ:** tốc độ lời gọi đến dependency (request/giây).
-- **W:** thời gian mỗi lời gọi chiếm slot (giây).
+- **L:** average number of concurrent calls in flight.
+- **λ:** arrival rate of calls to the dependency (requests/second).
+- **W:** duration each call occupies a slot (seconds).
 
-Ví dụ Recommendation nhận 60 request/giây, thời gian gọi trung bình 150 ms:
+For example, if Recommendation receives 60 requests/second with an average call duration of 150 ms:
 
-**L ≈ 60 × 0,15 = 9 lời gọi đồng thời.**
+**L ≈ 60 × 0.15 = 9 concurrent calls.**
 
-Giới hạn 12–16 permit có thể là giả thuyết khởi đầu để load test, vì tải có burst và phân phối latency có đuôi dài. Đây không phải công thức đảm bảo hiệu năng; phải xem p95/p99, concurrency thực tế, retry và traffic theo từng replica.
+A limit of 12–16 permits can serve as an initial hypothesis for load testing, given traffic bursts and long-tailed latency distributions. This is not a performance-guarantee formula; evaluate p95/p99, actual concurrency, retries, and per-replica traffic.
 
-Khi dependency chậm đến 3 giây nhưng vẫn nhận 60 request/giây, nhu cầu giữ slot sẽ tăng lên khoảng **180** nếu không có hạn chế. Bulkhead 12 slot sẽ **không** tự tăng lên 180; nó bảo vệ Order Service bằng cách bắt đầu từ chối hoặc degrade bớt yêu cầu.
+When the dependency slows to 3 seconds while still receiving 60 requests/second, slot demand would climb to roughly **180** if left unrestricted. A 12-slot bulkhead will **not** expand to 180; it protects Order Service by rejecting or degrading excess requests.
 
-Khi thiết kế giới hạn, cần cân nhắc:
+When sizing limits, consider:
 
-1. **Ngân sách của request:** nếu toàn bộ API chỉ có 800 ms, không nên để một queue chờ 700 ms rồi mới bắt đầu gọi downstream.
-2. **Giới hạn downstream:** với N replica, mức concurrency tối đa có thể gần N × maxConcurrentCalls; cộng thêm traffic từ các hệ thống khác.
-3. **Số lượng queue:** queue dài biến overload thành độ trễ. Một queue 100 task, tốc độ xử lý 20 task/giây có thể tạo nhiều giây chờ cho task cuối.
-4. **Chi phí mỗi request:** request nặng CPU và request chờ I/O đòi hỏi cách tính khác nhau; không dùng chung một con số permit cho mọi loại.
-5. **Burst và công bằng:** khi có nhiều tenant hoặc priority, một nhóm traffic có thể độc chiếm permit nếu không bổ sung phân loại.
+1. **Request budget:** if the overall API budget is 800 ms, do not let a queue wait 700 ms before even calling downstream.
+2. **Downstream capacity:** with `N` replicas, max concurrency can approach `N × maxConcurrentCalls`, plus traffic from other callers.
+3. **Queue depth:** deep queues convert overload into latency. A 100-task queue draining at 20 tasks/second adds up to several seconds of wait for the last task.
+4. **Per-request cost:** CPU-heavy requests and I/O-bound requests require different sizing; do not share one permit figure across all types.
+5. **Bursts and fairness:** with multiple tenants or priority levels, one traffic class can monopolize permits without explicit partitioning.
 
-Bắt đầu với giới hạn nhỏ có thể đo được; dùng canary, load test và số liệu sản xuất để điều chỉnh theo từng dependency.
+Start with small, measurable limits; refine per dependency using canaries, load tests, and production telemetry.
 
-## 9. Kết hợp Bulkhead với các cơ chế chịu lỗi khác
+## 9. Combining Bulkhead with Other Fault-Tolerance Mechanisms
 
-| Cơ chế | Câu hỏi nó giải quyết | Quan hệ với Bulkhead |
-| --- | --- | --- |
-| **Timeout** | Chờ một lời gọi tối đa bao lâu? | Hạn chế thời gian chiếm permit; timeout không giới hạn concurrency |
-| **Circuit Breaker** | Dependency đang lỗi nhiều, có nên tiếp tục gọi? | Ngắt sớm lời gọi đến dependency bất ổn, còn bulkhead bảo vệ tài nguyên khi có nhiều lời gọi đồng thời |
-| **Rate Limiter** | Nhận bao nhiêu request trong một khoảng thời gian? | Giới hạn tốc độ, khác với số lời gọi in-flight; có thể cần cả hai |
-| **Retry** | Lỗi tạm thời có nên thử lại? | Có thể khuếch đại tải; mỗi lần retry phải tôn trọng bulkhead và tổng deadline |
-| **Load Shedding** | Khi quá tải, nên chủ động từ chối phần nào? | Bulkhead là một ranh giới cho quyết định từ chối có kiểm soát |
-| **Fallback/Cache** | Khi dependency không dùng được, còn trả kết quả nào an toàn? | Cho phép dịch vụ tiếp tục cung cấp phần giá trị còn lại |
+| Mechanism | Question It Answers | Relationship to Bulkhead |
+|---|---|---|
+| **Timeout** | How long to wait for one call? | Bounds how long a permit is held; timeouts alone do not cap concurrency |
+| **Circuit Breaker** | Dependency is failing heavily—should we keep calling? | Short-circuits calls to unstable dependencies, while bulkheads cap resource consumption under high concurrency |
+| **Rate Limiter** | How many requests to accept over a time interval? | Bounds arrival rate rather than in-flight count; both may be needed |
+| **Retry** | Should transient errors be retried? | Can amplify load; every retry must respect the bulkhead and overall deadline |
+| **Load Shedding** | Under overload, what should be dropped proactively? | Bulkheads provide a boundary for controlled rejection decisions |
+| **Fallback/Cache** | When a dependency is unusable, what safe output can be returned? | Lets the service keep delivering remaining business value |
 
-Không có một thứ tự decorator phù hợp cho mọi ứng dụng. Ví dụ có thể kiểm tra trạng thái Circuit Breaker trước khi giành permit để tránh chiếm slot cho một lời gọi chắc chắn bị chặn; nhưng còn tùy thư viện và cách compose. Quy tắc quan trọng là mỗi lần retry đều phải có **deadline tổng**, không vượt chính sách concurrency, và không biến một request thành hàng chục request gây thêm quá tải.
+No single decorator order fits all applications. For instance, you may check Circuit Breaker state before acquiring a permit to avoid reserving a slot for a call guaranteed to be blocked, though exact behavior depends on the library and composition. The key rule is that every retry must honor the **total deadline**, stay within concurrency policies, and never turn one request into dozens that worsen overload.
 
-Với giao dịch có side effect, retry phải dựa trên **idempotency key**, phân biệt lỗi tạm thời với trạng thái kết quả chưa biết, và tuyệt đối không giả định timeout đồng nghĩa downstream chưa thực hiện nghiệp vụ.
+For operations with side effects, retries must rely on an **idempotency key**, distinguish transient failures from unknown outcomes, and never assume a timeout means the downstream did not execute the business action.
 
-## 10. Quan sát hệ thống: làm sao biết bulkhead đang phát huy tác dụng?
+## 10. Observability: How Do You Know the Bulkhead Is Working?
 
-Ít nhất nên đo **theo tên bulkhead/dependency**, có phân biệt instance, môi trường và kết quả:
+Measure at least **by bulkhead/dependency name**, broken down by instance, environment, and outcome:
 
-| Nhóm tín hiệu | Ví dụ cần theo dõi | Ý nghĩa |
-| --- | --- | --- |
-| Sức chứa | Available/used permits, active threads, active connections | Bulkhead có gần đầy liên tục không? |
-| Từ chối | Rejected calls, tỷ lệ rejection theo phút | Đang chủ động chặn overload ở đâu? |
-| Thời gian | Wait-to-acquire, queue wait, downstream p50/p95/p99 | Chậm do chờ slot hay do chính dependency? |
-| Lỗi | Timeout, connection error, Circuit Breaker open, cancellation | Nhận diện nguyên nhân thay vì gộp tất cả thành 5xx |
-| Nghiệp vụ | Tỷ lệ checkout thành công, payment pending, fallback recommendation | Hạn chế lỗi kỹ thuật có giữ được mục tiêu nghiệp vụ? |
-| Hạ tầng | Thread pool saturation, HTTP/DB pool usage, CPU, heap | Có điểm nghẽn dùng chung nằm ngoài bulkhead không? |
+| Signal Group | Examples to Track | Meaning |
+|---|---|---|
+| Capacity | Available/used permits, active threads, active connections | Is the bulkhead staying near saturation? |
+| Rejections | Rejected calls, rejection rate per minute | Where is overload being actively shed? |
+| Timing | Wait-to-acquire, queue wait, downstream p50/p95/p99 | Is slowness from waiting for slots or from the dependency itself? |
+| Errors | Timeouts, connection errors, Circuit Breaker opens, cancellations | Identify causes instead of lumping everything into 5xx |
+| Business | Checkout success rate, payment pending rate, recommendation fallback rate | Is fault containment preserving business goals? |
+| Infrastructure | Thread pool saturation, HTTP/DB pool usage, CPU, heap | Are there shared bottlenecks outside the bulkhead? |
 
-Nếu Recommendation rejection tăng nhưng checkout latency và tỷ lệ thành công vẫn ổn, đó có thể là dấu hiệu **cô lập thành công** trong một sự cố downstream. Tuy nhiên, rejection kéo dài cũng có thể nghĩa là giới hạn đặt quá thấp hoặc upstream tăng tải; cần xem đồng thời throughput, error budget và năng lực downstream.
+If Recommendation rejections spike while checkout latency and success rates remain steady, that is likely a sign of **successful isolation** during a downstream incident. However, sustained rejections could also indicate the limit is too tight or upstream traffic grew; examine throughput, error budgets, and downstream capacity together.
 
-Tránh gắn customer ID, request ID hoặc URL động làm nhãn metrics có cardinality cao. Dùng distributed tracing để lần theo request cụ thể khi cần điều tra.
+Avoid putting customer IDs, request IDs, or dynamic URLs into high-cardinality metric labels. Use distributed tracing to inspect individual requests when investigating.
 
-## 11. Kiểm thử bằng kịch bản suy giảm
+## 11. Testing with Degradation Scenarios
 
-Tạo môi trường kiểm thử có Order Service gọi hai dependency quan trọng và một dependency tùy chọn:
+Set up a test environment where Order Service calls two critical dependencies and one optional dependency:
 
-1. **Baseline:** đo throughput, tỷ lệ lỗi, p95 latency, số slot và queue khi mọi dependency khỏe.
-2. **Làm chậm Recommendation:** tăng latency từ 100 ms lên 3–5 giây, giữ traffic vào Order Service. Kỳ vọng Recommendation chạm giới hạn rồi bắt đầu fallback; Payment và Inventory vẫn có tài nguyên.
-3. **Làm lỗi Recommendation:** trả timeout/503. Kỳ vọng các lỗi được ghi đúng loại, slot được release và hệ thống hồi phục khi dependency khỏe trở lại.
-4. **Burst traffic:** tăng đột ngột concurrency. Kỳ vọng queue bị chặn trên, thời gian chờ không tăng vô hạn và API thể hiện chính sách từ chối rõ ràng.
-5. **Làm chậm Payment:** kiểm tra luồng quan trọng báo trạng thái phù hợp, không trả thành công giả, không tạo giao dịch trùng do retry.
-6. **Chạy nhiều replica:** đo tổng số outbound call và mức tải phía downstream; xác nhận giới hạn cục bộ không vượt năng lực toàn cụm.
+1. **Baseline:** measure throughput, error rate, p95 latency, slot usage, and queues when all dependencies are healthy.
+2. **Slow Recommendation:** raise latency from 100 ms to 3–5 seconds while maintaining Order traffic. Expect Recommendation to hit its cap and fall back; Payment and Inventory keep sufficient resources.
+3. **Failing Recommendation:** inject timeouts/503s. Expect errors to be properly classified, slots released, and recovery once healthy again.
+4. **Traffic burst:** spike concurrency suddenly. Expect queues to stay bounded, wait times not to grow unbounded, and the API to enforce clear rejection policies.
+5. **Slow Payment:** verify critical flows report accurate statuses, never fabricate success, and never create duplicate transactions via retries.
+6. **Multi-replica run:** measure aggregate outbound calls and downstream load; verify local limits do not exceed cluster-wide downstream capacity.
 
-**Tiêu chí quan sát:** dependency chậm bị giới hạn tại nhóm của nó; các request khác không bị kẹt theo; không có hàng đợi phình vô hạn; permit/connection được trả sau mọi nhánh kết thúc; tỷ lệ thành công của nghiệp vụ cốt lõi tốt hơn cấu hình dùng chung tài nguyên.
+**Verification criteria:** the slow dependency is contained within its pool; unrelated requests do not stall; queues do not grow unboundedly; permits/connections are released across every exit path; core business success rates beat shared-resource configurations.
 
-Nên chạy load test cùng fault injection hoặc network impairment. Unit test một lời gọi bị từ chối chỉ chứng minh nhánh xử lý exception, chưa chứng minh sự cô lập dưới contention.
+Combine load tests with fault injection or network impairment. A unit test of one rejected call only proves the exception handler runs—not isolation under contention.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-- **Có semaphore nhưng vẫn dùng shared executor đã cạn trước đó:** giới hạn ở quá muộn trong call path. Cần cô lập hoặc giới hạn tài nguyên dùng chung thật sự.
-- **Tạo pool riêng nhưng queue vô hạn:** tránh hết thread trước mắt, đổi lại backlog, memory pressure và request lỗi thời.
-- **Không đặt timeout I/O:** một permit có thể bị giữ rất lâu; toàn bộ bulkhead kẹt vĩnh viễn.
-- **Đặt permit quá lớn:** từng dependency lại có khả năng chiếm hầu hết connection hoặc CPU của process, làm mất tác dụng cô lập.
-- **Đặt permit quá nhỏ và fallback âm thầm:** chức năng bị degrade thường xuyên nhưng dashboard tổng thể vẫn “xanh”.
-- **Mỗi request tạo semaphore mới:** không có giới hạn chung giữa các request.
-- **Release permit sai nhánh:** leak permit nếu thiếu finally, hoặc vượt giới hạn nếu release dù acquire không thành công.
-- **Chỉ giới hạn tại một replica:** autoscaling làm tổng concurrency vượt sức downstream.
-- **Retry ngay khi bị rejection:** tạo retry storm, cần backoff có jitter và giới hạn tổng số thử lại khi chính sách nghiệp vụ cho phép.
-- **Giữ permit quá rộng:** chiếm slot trong lúc serialize response, xử lý dữ liệu cục bộ hoặc chờ công việc không liên quan.
-- **Tách thread pool nhưng vẫn dùng chung connection pool quá nhỏ:** nghẽn chuyển xuống tầng connection.
-- **Áp fallback sai cho nghiệp vụ cốt lõi:** recommendation có thể bỏ qua; thanh toán và thay đổi trạng thái đơn hàng cần trạng thái đúng và cơ chế phục hồi rõ ràng.
+- **Adding a semaphore while still sharing an already-exhausted executor:** the cap sits too late in the call path. Isolate or bound the genuinely shared resource.
+- **Separate pools with unbounded queues:** prevents immediate thread exhaustion at the cost of backlogs, memory pressure, and expired requests.
+- **Omitting I/O timeouts:** a single permit can be held indefinitely, wedging the entire bulkhead permanently.
+- **Setting permits too high:** each dependency can still consume most of the process's connections or CPU, defeating isolation.
+- **Setting permits too low and silently falling back:** features degrade constantly while top-level dashboards stay "green."
+- **Creating a new semaphore per request:** enforces zero cross-request limit.
+- **Releasing permits on the wrong branch:** leaks permits if `finally` is missing, or inflates limits if released when `tryAcquire` failed.
+- **Sizing only for a single replica:** autoscaling pushes aggregate concurrency past downstream limits.
+- **Retrying immediately on rejection:** causes retry storms; use backoff with jitter and total retry caps when business policy allows.
+- **Holding permits over too broad a scope:** keeping a slot during response serialization, local processing, or unrelated waits.
+- **Splitting thread pools while sharing a tiny connection pool:** contention simply moves to the connection layer.
+- **Misapplying fallbacks to core business operations:** recommendations can be omitted; payments and order state transitions require accurate status and clear recovery flows.
 
-## 13. Hướng dẫn áp dụng từng bước
+## 13. Step-by-Step Adoption Guide
 
-Với một hệ microservices hiện hữu, cách triển khai thực dụng là:
+For an existing microservices system, a practical rollout looks like:
 
-1. Vẽ call graph từ 1–2 API quan trọng, ghi các downstream và tài nguyên thực sự dùng chung.
-2. Xác định dependency tùy chọn và dependency bắt buộc; viết rõ chính sách rejection/fallback cho từng cái.
-3. Chọn một failure domain có nguy cơ cao và đặt giới hạn đồng thời có thể quan sát được.
-4. Cấu hình timeout, max wait, connection pool và queue nhất quán với deadline của request.
-5. Công bố metrics và thử tải với dependency chậm trước khi mở rộng pattern.
-6. Điều chỉnh số permit dựa trên traffic, latency, capacity downstream, số replica và SLO, rồi mới nhân rộng sang dependency khác.
+1. Map the call graph of 1–2 critical APIs, noting downstreams and genuinely shared resources.
+2. Distinguish optional from mandatory dependencies; document rejection and fallback policies for each.
+3. Pick one high-risk failure domain and apply an observable concurrency cap.
+4. Align timeouts, max wait, connection pools, and queues with the request deadline.
+5. Publish metrics and load-test with a slow dependency before expanding the pattern.
+6. Tune permit counts using traffic, latency, downstream capacity, replica count, and SLOs, then roll out to other dependencies.
 
-**Ví dụ quyết định thiết kế:** Nếu Order Service phải duy trì checkout khi Recommendation chậm, hãy đặt bulkhead riêng cho Recommendation, không chờ slot lâu, trả fallback an toàn và bảo đảm nó không chiếm pool được Payment sử dụng. Nếu Payment chậm, ưu tiên trạng thái thanh toán rõ ràng, timeout, idempotency và cơ chế đối soát; không tái sử dụng fallback “thành công” của Recommendation.
+**Design decision example:** If Order Service must keep checkout running when Recommendation slows down, give Recommendation a dedicated bulkhead, keep permit wait short, return a safe fallback, and ensure it cannot consume the pool used by Payment. If Payment slows down, prioritize explicit payment status, timeouts, idempotency, and reconciliation; never reuse Recommendation's "succeed anyway" fallback.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Tại sao có timeout 2 giây vẫn có thể hết thread?**  
-Vì trong 2 giây đó hàng trăm request vẫn giữ thread/connection đồng thời. Timeout giới hạn thời gian một request chiếm tài nguyên, còn bulkhead giới hạn số request cùng chiếm tài nguyên.
+**1. Why can a 2-second timeout still exhaust threads?**  
+Because during those 2 seconds, hundreds of requests can hold threads/connections concurrently. A timeout caps how long one request holds a resource, while a bulkhead caps how many requests hold resources at once.
 
-**2. Rate limit 100 request/giây có thay thế bulkhead 20 permit không?**  
-Không. Nếu mỗi lời gọi mất 5 giây, 100 request/giây vẫn có thể tạo hàng trăm lời gọi in-flight. Tốc độ và concurrency là hai chiều khác nhau.
+**2. Can a 100 requests/second rate limit replace a 20-permit bulkhead?**  
+No. If each call takes 5 seconds, 100 requests/second can still accumulate hundreds of in-flight calls. Rate and concurrency are two distinct dimensions.
 
-**3. Nếu có 10 replica, mỗi replica tối đa 20 lời gọi Payment, downstream cần chuẩn bị bao nhiêu concurrency?**  
-Chỉ riêng ứng dụng này có thể mở tới khoảng 200 lời gọi đồng thời, chưa tính ứng dụng khác. Phải kiểm tra giới hạn thực của downstream và dùng thêm cơ chế phối hợp khi cần.
+**3. With 10 replicas, each allowing up to 20 Payment calls, how much concurrency must the downstream handle?**  
+This application alone can open around 200 concurrent calls, excluding other callers. Verify downstream capacity and add coordination if needed.
 
-**4. Khi một dependency bắt buộc đã đầy slot, có nên trả dữ liệu giả để đáp ứng SLA?**  
-Không. Cần trả trạng thái lỗi hoặc pending đúng với nghiệp vụ, kèm idempotency/khôi phục nếu là giao dịch có side effect.
+**4. When a mandatory dependency's slots are full, should we return fake data to meet the SLA?**  
+No. Return an error or pending status faithful to business semantics, with idempotency/recovery for side-effecting transactions.
 
-**5. Khi nào cần thread-pool bulkhead thay vì semaphore?**  
-Khi phải cô lập các tác vụ blocking vào executor riêng có giới hạn thread/queue; semaphore phù hợp hơn khi chỉ cần chặn concurrency và đã có mô hình thực thi được kiểm soát.
+**5. When should you use a thread-pool bulkhead instead of a semaphore?**  
+When blocking tasks must be isolated onto a separate executor with bounded threads and queue capacity; a semaphore is better suited when you only need concurrency bounding over an already-controlled execution model.
 
-## Tài liệu tham khảo
+## References
 
 - Resilience4j — Bulkhead: https://resilience4j.readme.io/docs/bulkhead
 - Java SE 21 — Semaphore: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html
 - AWS Builders' Library — Using load shedding to avoid overload: https://aws.amazon.com/builders-library/using-load-shedding-to-avoid-overload/
 
-**Ghi nhớ:** Bulkhead là một quyết định **phân bổ năng lực và phạm vi chịu lỗi**. Hệ thống chịu lỗi tốt khi sự cố ở một dependency có giới hạn, quan sát được, được xử lý đúng nghiệp vụ và không khiến tài nguyên của các luồng khác cạn theo.
+**Takeaway:** A bulkhead is a **capacity-allocation and fault-containment decision**. A system is resilient when a fault in one dependency stays bounded, observable, properly handled by business rules, and unable to drain resources from other flows.

@@ -1,69 +1,69 @@
-# Mở rộng theo chiều dọc, chiều ngang và giới hạn của tài nguyên chia sẻ
+# Vertical Scaling, Horizontal Scaling, and the Limits of Shared Resources
 
-Khi số người dùng, lượng dữ liệu hoặc số yêu cầu tăng lên, một hệ thống có thể phản hồi chậm, hàng đợi dài hoặc không còn đủ khả năng phục vụ. Một cách xử lý là bổ sung tài nguyên. Ta có thể làm một máy mạnh hơn bằng cách tăng CPU, RAM hoặc năng lực lưu trữ; cũng có thể thêm nhiều máy để chia tải. Hai hướng này thường được gọi là **mở rộng theo chiều dọc** (*vertical scaling, scale up*) và **mở rộng theo chiều ngang** (*horizontal scaling, scale out*).
+As users, data volumes, or request rates grow, a system can become sluggish, build long queues, or run out of serving capacity. One response is adding resources. You can make a single machine more powerful by upgrading CPU, RAM, or storage capacity; alternatively, you can add more machines to distribute the load. These two approaches are called **vertical scaling** (*scale up*) and **horizontal scaling** (*scale out*).
 
-Thêm máy hoặc thêm lõi CPU không bảo đảm hiệu năng tăng tương ứng. Một ứng dụng phân tán vẫn có thể bị giới hạn bởi một cơ sở dữ liệu dùng chung, một khóa toàn cục, băng thông mạng, thiết bị lưu trữ hoặc một dịch vụ điều phối duy nhất. Khi nhiều thành phần cùng tranh chấp tài nguyên, chi phí chờ và phối hợp có thể tăng nhanh hơn phần năng lực được bổ sung.
+Adding machines or CPU cores does not guarantee proportional performance gains. A distributed application can still be bottlenecked by a shared database, a global lock, network bandwidth, storage devices, or a single coordination service. When many components contend for a shared resource, waiting and coordination overhead can grow faster than the added capacity.
 
-Để chọn cách mở rộng phù hợp, cần hiểu workload, đo đúng nút thắt và xác định giới hạn của từng tài nguyên. Mục tiêu là tăng năng lực phục vụ mà vẫn giữ độ trễ, độ tin cậy và chi phí trong giới hạn chấp nhận được.
+Choosing the right scaling strategy requires understanding the workload, measuring the true bottleneck, and identifying each resource's limits. The goal is to expand serving capacity while keeping latency, reliability, and cost within acceptable bounds.
 
-## 1. Hiệu năng và năng lực cần đo
+## 1. Performance and Capacity Metrics to Measure
 
-Trước khi mở rộng, cần xác định hệ thống đang cần cải thiện điều gì. Một số chỉ số cơ bản:
+Before scaling, clarify what the system needs to improve. Fundamental metrics include:
 
-| Chỉ số | Ý nghĩa | Câu hỏi cần trả lời |
+| Metric | Meaning | Question to Answer |
 |---|---|---|
-| Throughput | Số yêu cầu hoặc lượng dữ liệu xử lý trong một đơn vị thời gian | Hệ thống xử lý được bao nhiêu yêu cầu mỗi giây? |
-| Latency | Thời gian một yêu cầu đi từ lúc bắt đầu đến khi có kết quả | Một yêu cầu phải chờ bao lâu? |
-| p95 / p99 latency | Phân vị độ trễ mà 95% / 99% yêu cầu không vượt quá | Các yêu cầu chậm ở đuôi phân bố có ảnh hưởng trải nghiệm không? |
-| Utilization | Tỷ lệ thời gian hoặc năng lực tài nguyên đang được sử dụng | CPU, bộ nhớ, đĩa, mạng hoặc pool đang gần bão hòa không? |
-| Error rate | Tỷ lệ yêu cầu lỗi hoặc timeout | Hệ thống có đang từ chối hoặc làm hỏng yêu cầu không? |
-| Cost per request | Chi phí tài nguyên để xử lý một yêu cầu | Năng lực tăng có đáng với chi phí không? |
+| Throughput | Requests or data volume processed per unit time | How many requests per second does the system complete? |
+| Latency | Time from request start until result delivery | How long must a request wait? |
+| p95 / p99 latency | Latency thresholds not exceeded by 95% / 99% of requests | Are tail-end slow requests hurting user experience? |
+| Utilization | Share of resource time or capacity in use | Are CPU, memory, disk, network, or pools nearing saturation? |
+| Error rate | Fraction of requests failing or timing out | Is the system rejecting or failing requests? |
+| Cost per request | Resource cost to serve a single request | Is the added capacity worth the cost? |
 
-Throughput và latency có liên hệ nhưng không thay thế cho nhau. Một hệ thống có thể tăng throughput bằng cách xử lý nhiều yêu cầu đồng thời, nhưng khi tài nguyên gần bão hòa, thời gian chờ trong hàng đợi có thể khiến latency tăng mạnh. Trung bình độ trễ cũng có thể che khuất một nhóm nhỏ yêu cầu rất chậm, vì vậy nên theo dõi các phân vị như p95 và p99.
+Throughput and latency relate closely without replacing each other. A system can boost throughput by handling more concurrent requests, yet near saturation, queueing delays cause latency to surge. Average latency can also mask a small cluster of ultra-slow requests, so track percentiles such as p95 and p99.
 
-Một hệ thống có năng lực xử lý cực đại cao cũng chưa chắc phù hợp nếu thời gian phục hồi sau lỗi quá lâu hoặc tỷ lệ lỗi tăng khi tải cao. Khi đặt mục tiêu mở rộng, nên quy định đồng thời throughput, latency, error rate, độ sẵn sàng và ngân sách chi phí.
+High peak throughput also fails if recovery from failures takes too long or error rates climb under heavy load. When setting scaling goals, specify throughput, latency, error rate, availability, and cost budgets together.
 
-## 2. Mở rộng theo chiều dọc (scale up)
+## 2. Vertical Scaling (Scale Up)
 
-Scale up là tăng năng lực của một máy hoặc một nút bằng cách dùng tài nguyên mạnh hơn. Ví dụ:
+Scaling up increases the capacity of a single host or node using stronger hardware or larger resource allocations. Examples:
 
-- Thay CPU bằng bộ xử lý có nhiều lõi hơn hoặc năng lực mỗi lõi cao hơn.
-- Tăng RAM để giữ thêm dữ liệu trong bộ nhớ và giảm truy cập lưu trữ chậm.
-- Dùng thiết bị lưu trữ có IOPS hoặc băng thông cao hơn.
-- Tăng tốc độ hoặc số lượng card mạng để nâng năng lực truyền dữ liệu.
-- Nâng cấp máy ảo hoặc cấu hình máy chủ sang một cấp tài nguyên lớn hơn.
+- Upgrading CPUs for more cores or higher per-core speed.
+- Adding RAM to keep more data in memory and cut slow storage accesses.
+- Using storage devices with higher IOPS or bandwidth.
+- Upgrading network interface speed or link count.
+- Resizing a VM or server instance to a larger tier.
 
 ```mermaid
 flowchart TB
-    A[May chu ban dau] --> B[Nang cap CPU]
-    A --> C[Tang RAM]
-    A --> D[Nang cap SSD / IOPS]
-    B --> E[Mot nut co nang luc cao hon]
+    A[Initial server] --> B[Upgrade CPU]
+    A --> C[Add RAM]
+    A --> D[Upgrade SSD / IOPS]
+    B --> E[Single node with higher capacity]
     C --> E
     D --> E
 ```
 
-### Ưu điểm
+### Advantages
 
-- Thường giữ nguyên mô hình ứng dụng và cách truy cập dữ liệu; ít phải thay đổi kiến trúc phân tán.
-- Tránh được một phần chi phí giao tiếp mạng, đồng bộ và sao chép giữa nhiều máy.
-- Dễ vận hành hơn khi ứng dụng vốn được thiết kế cho một nút hoặc dùng nhiều trạng thái trong bộ nhớ cục bộ.
-- Có thể tăng dung lượng RAM để giảm cache miss hoặc tăng tốc độ thiết bị lưu trữ để giảm thời gian I/O.
+- Usually preserves the application model and data access patterns; minimal distributed architecture changes needed.
+- Avoids much of the network communication, synchronization, and replication overhead across multiple hosts.
+- Simpler operations when the application was built for one node or relies heavily on local in-memory state.
+- Larger RAM cuts cache misses, while faster storage reduces I/O wait times.
 
-### Giới hạn
+### Limitations
 
-- Một máy có giới hạn vật lý và giới hạn của nền tảng ảo hóa. Không thể tăng CPU, RAM hoặc băng thông vô hạn.
-- Cấu hình lớn thường có chi phí tăng theo bậc; một máy rất lớn có thể đắt hơn nhiều máy phổ thông có tổng năng lực tương đương.
-- Máy đơn vẫn có thể là điểm lỗi đơn. Nếu phần cứng, hệ điều hành hoặc tiến trình chính dừng, toàn dịch vụ có thể bị ảnh hưởng.
-- Thay đổi cấu hình đôi khi cần khởi động lại, di chuyển workload hoặc bảo trì.
-- Nhiều lõi hơn không giúp nhiều nếu ứng dụng tuần tự, bị khóa hoặc chờ một tài nguyên dùng chung.
-- Máy nhiều socket có thể có kiến trúc NUMA. Truy cập bộ nhớ ở node xa, tranh chấp băng thông bộ nhớ hoặc đặt luồng không hợp lý có thể làm hiệu năng kém hơn dự kiến.
+- A single machine faces physical hardware and virtualization platform ceilings. CPU, RAM, and bandwidth cannot scale indefinitely.
+- Very large configurations often scale non-linearly in price; one giant host can cost more than commodity hosts totaling equivalent capacity.
+- A single host can remain a single point of failure. If hardware, OS, or the primary process stops, the whole service may go down.
+- Reconfiguring hardware sometimes requires restarts, workload migration, or maintenance windows.
+- Extra cores help little if the application is sequential, lock-bound, or waiting on a shared resource.
+- Multi-socket servers introduce NUMA architectures. Remote-node memory accesses, memory bandwidth contention, or suboptimal thread placement can degrade performance below expectations.
 
-Scale up phù hợp khi nút thắt là tài nguyên cục bộ có thể nâng cấp, ứng dụng khó phân tán hoặc chi phí phối hợp giữa các nút lớn hơn lợi ích của việc thêm máy. Nó cũng là bước hữu ích để trì hoãn việc phân tán một hệ thống còn nhỏ, miễn là vẫn có kế hoạch xử lý điểm lỗi đơn.
+Scaling up fits when the bottleneck is an upgradable local resource, the application is hard to distribute, or cross-node coordination overhead outweighs the gains of adding machines. It is also an effective way to defer distributing a small system, provided single-point-of-failure risks are addressed.
 
-## 3. Mở rộng theo chiều ngang (scale out)
+## 3. Horizontal Scaling (Scale Out)
 
-Scale out là thêm nhiều máy hoặc nhiều instance để cùng xử lý workload. Thay vì nâng một máy từ 8 lõi lên 32 lõi, hệ thống có thể chạy bốn instance 8 lõi và phân phối yêu cầu giữa chúng.
+Scaling out adds more machines or instances to share the workload. Instead of upgrading one 8-core machine to 32 cores, the system runs four 8-core instances and distributes requests across them.
 
 ```mermaid
 flowchart TD
@@ -76,89 +76,89 @@ flowchart TD
     D --> DB
 ```
 
-### Ưu điểm
+### Advantages
 
-- Có thể tăng năng lực theo từng bước bằng cách thêm instance khi tải tăng.
-- Có thể phân bố workload qua nhiều máy hoặc nhiều miền lỗi, tăng khả năng chịu sự cố của một nút.
-- Cho phép dùng các máy phổ thông và tự động mở rộng theo tải trong môi trường cloud hoặc cluster.
-- Có thể phân vùng dữ liệu hoặc công việc để nhiều nút xử lý song song.
+- Capacity scales incrementally by adding instances as load climbs.
+- Workload spreads across machines or fault domains, improving resilience to single-node failures.
+- Uses commodity machines and enables elastic autoscaling in cloud or cluster environments.
+- Data or tasks can be partitioned for parallel execution across nodes.
 
-### Chi phí và thách thức
+### Costs and Challenges
 
-- Hệ thống cần load balancer, service discovery, health check và cơ chế phân phối yêu cầu.
-- Dữ liệu hoặc trạng thái cần được chia sẻ, sao chép hoặc lưu ở dịch vụ bên ngoài. Điều này phát sinh chi phí mạng và đồng bộ.
-- Các nút có thể nhìn thấy trạng thái khác nhau trong một khoảng thời gian; ứng dụng phải xác định mức nhất quán cần thiết.
-- Phân phối không đều khiến một số nút quá tải trong khi nút khác còn rảnh.
-- Một thành phần dùng chung như database, cache, message broker hoặc metadata service có thể trở thành nút thắt mới.
-- Quan sát, triển khai, cấu hình, bảo mật và xử lý sự cố phức tạp hơn vì có nhiều instance và nhiều đường giao tiếp.
+- Requires load balancers, service discovery, health checks, and request routing.
+- Data or state must be shared, replicated, or externalized, adding network and synchronization overhead.
+- Nodes may briefly observe divergent state; applications must define required consistency guarantees.
+- Uneven load distribution overloads some nodes while others sit idle.
+- A shared component—database, cache, message broker, or metadata service—can become the new bottleneck.
+- Observability, deployment, configuration, security, and debugging grow more complex across many instances and network hops.
 
-Scale out có hiệu quả nhất khi công việc có thể chia thành các phần tương đối độc lập, dữ liệu có thể phân vùng hoặc sao chép hợp lý, và chi phí phối hợp thấp so với phần công việc được thực hiện.
+Scaling out works best when work divides into relatively independent units, data partitions or replicates cleanly, and coordination overhead stays small relative to the actual work.
 
-## 4. So sánh hai hướng mở rộng
+## 4. Comparing Both Scaling Approaches
 
-| Tiêu chí | Scale up | Scale out |
+| Criterion | Scale Up | Scale Out |
 |---|---|---|
-| Cách tăng năng lực | Tăng tài nguyên của một nút | Thêm nhiều nút hoặc instance |
-| Thay đổi ứng dụng | Thường ít hơn | Có thể cần thiết kế phân tán |
-| Giao tiếp giữa các nút | Ít hoặc không cần cho workload chính | Tăng theo mức phân tán |
-| Giới hạn chính | Trần phần cứng và khả năng song song của một máy | Phân vùng, phối hợp, mạng và tài nguyên dùng chung |
-| Chịu lỗi nút | Máy lớn có thể là điểm lỗi đơn | Có thể tiếp tục nếu các nút còn lại đủ năng lực và dữ liệu an toàn |
-| Mở rộng theo nhu cầu | Thường theo cấp cấu hình | Có thể thêm/bớt instance linh hoạt |
-| Vận hành | Thường đơn giản hơn | Cần điều phối, quan sát và quản lý trạng thái phân tán |
-| Trường hợp phù hợp | Cơ sở dữ liệu hoặc ứng dụng khó phân tán; nút thắt nằm ở máy | Web/API stateless, worker độc lập, workload có thể partition |
+| How capacity grows | Upgrade resources on one node | Add multiple nodes or instances |
+| Application changes | Usually fewer | Often requires distributed design |
+| Inter-node communication | Little or none for core workload | Increases with distribution |
+| Main limits | Hardware ceilings and single-host parallelism | Partitioning, coordination, networking, shared resources |
+| Node fault tolerance | Large host can be a single point of failure | Can continue if surviving nodes have capacity and safe data |
+| Elasticity | Usually stepped by instance tiers | Can add/remove instances flexibly |
+| Operations | Typically simpler | Needs orchestration, observability, distributed state management |
+| Good fit | Databases or hard-to-split apps; host-level bottlenecks | Stateless web/APIs, independent workers, partitionable workloads |
 
-Hai hướng không loại trừ nhau. Một hệ thống có thể dùng máy chủ mạnh hơn cho từng node rồi thêm node khi cần. Ví dụ, mỗi worker có thể được nâng từ 4 lên 8 lõi, sau đó số worker được tăng từ 3 lên 6. Điều quan trọng là xác định nút thắt nào được giải quyết ở mỗi bước.
+Both strategies are not mutually exclusive. A system can upgrade individual nodes and also add nodes as needed—for instance, sizing each worker from 4 to 8 cores while scaling worker count from 3 to 6. What matters is identifying which bottleneck each step resolves.
 
-## 5. Giới hạn song song: định luật Amdahl
+## 5. Parallelism Limits: Amdahl's Law
 
-Thêm lõi hoặc thêm máy chỉ tăng tốc phần công việc có thể chạy song song. Nếu một phần của chương trình phải thực hiện tuần tự, phần đó giới hạn mức tăng tốc tổng thể.
+Adding cores or machines accelerates only the parallelizable fraction of work. If part of a program must run sequentially, that portion caps overall speedup.
 
-Định luật Amdahl mô hình hóa mức tăng tốc lý tưởng khi phần `P` của workload có thể song song hóa và phần `1 - P` phải chạy tuần tự:
+Amdahl's Law models ideal speedup when fraction `P` of a workload is parallelizable and fraction `1 - P` must execute sequentially:
 
 \[
 S(N) = \frac{1}{(1-P) + \frac{P}{N}}
 \]
 
-Trong đó:
+Where:
 
-- `P` là tỷ lệ công việc có thể song song hóa, từ 0 đến 1.
-- `N` là số bộ xử lý hoặc worker chạy song song.
-- `S(N)` là mức tăng tốc so với chạy trên một bộ xử lý, trong mô hình lý tưởng.
+- `P` is the parallelizable share of work, between 0 and 1.
+- `N` is the number of parallel processors or workers.
+- `S(N)` is the speedup relative to a single processor under the ideal model.
 
-Ví dụ, nếu 90% công việc có thể song song hóa (`P = 0.9`) và dùng 8 worker:
+For example, if 90% of work parallelizes (`P = 0.9`) across 8 workers:
 
 \[
 S(8) = \frac{1}{0.1 + \frac{0.9}{8}} \approx 4.71
 \]
 
-Tám worker chỉ đạt mức tăng tốc khoảng 4,71 lần trong mô hình này. Khi số worker tiến tới vô hạn, giới hạn tăng tốc là:
+Eight workers achieve roughly a 4.71x speedup in this model. As workers approach infinity, maximum theoretical speedup is:
 
 \[
 S_{max} = \frac{1}{1-P}
 \]
 
-Với `P = 0.9`, giới hạn lý tưởng là 10 lần. Phần tuần tự chiếm 10% khiến hệ thống không thể tăng tốc vô hạn chỉ bằng cách thêm worker.
+With `P = 0.9`, the ideal ceiling is 10x. The 10% sequential fraction prevents unbounded speedup simply by adding workers.
 
-Trong thực tế, kết quả thường thấp hơn vì còn có thời gian tạo tác vụ, đồng bộ, khóa, truyền dữ liệu, chuyển ngữ cảnh và tranh chấp tài nguyên. Do đó, Amdahl là mô hình để nhận diện giới hạn, không phải dự báo chính xác cho mọi workload.
+In practice, actual gains are often lower due to task-creation overhead, synchronization, locks, data transfer, context switching, and resource contention. Amdahl's Law reveals structural limits rather than offering exact predictions for every workload.
 
-## 6. Tài nguyên chia sẻ và tranh chấp
+## 6. Shared Resources and Contention
 
-Khi nhiều worker cùng chạy, chúng thường cần dùng chung một số tài nguyên. Các tài nguyên này có thể giới hạn throughput của toàn hệ thống dù số CPU hoặc số instance tiếp tục tăng.
+When multiple workers run concurrently, they often depend on shared resources. Those shared resources can cap system-wide throughput even as CPUs or instances keep scaling.
 
-| Tài nguyên chia sẻ | Cơ chế giới hạn | Biểu hiện khi quá tải |
+| Shared Resource | Limiting Mechanism | Overload Symptoms |
 |---|---|---|
-| Khóa hoặc critical section | Chỉ một hoặc một số ít worker được vào vùng bảo vệ tại một thời điểm | Worker chờ khóa, context switch tăng, throughput không tăng theo số lõi |
-| Cơ sở dữ liệu dùng chung | Giới hạn CPU, IOPS, connection, transaction hoặc khả năng ghi tuần tự | Query chậm, connection pool cạn, lock wait và queue tăng |
-| Bộ nhớ và cache coherence | Các lõi tranh chấp băng thông RAM hoặc cache line | Cache miss, false sharing, thời gian truy cập bộ nhớ tăng |
-| Mạng và NIC | Các node chia sẻ băng thông, packet processing và hàng đợi | RTT tăng, packet drop, retransmission và throughput giảm |
-| Thiết bị lưu trữ | Nhiều yêu cầu tranh chấp IOPS, băng thông hoặc hàng đợi thiết bị | I/O wait và tail latency tăng |
-| Message broker | Partition, consumer group hoặc broker có năng lực hữu hạn | Consumer lag, hàng đợi tích tụ |
-| Leader hoặc metadata service | Nhiều node phải hỏi cùng một điểm điều phối | Tắc nghẽn tại leader, thời gian điều phối tăng |
-| Cache hoặc bộ đếm toàn cục | Truy cập ghi tập trung và đồng bộ invalidation | Hot key, lock contention, nhiều lần truy cập mạng |
+| Locks or critical sections | Only one or a few workers enter the protected region at a time | Workers block on locks, context switches climb, throughput fails to scale with cores |
+| Shared database | Limits on CPU, IOPS, connections, transactions, or sequential writes | Slow queries, exhausted connection pools, rising lock waits and queues |
+| Memory and cache coherence | Cores contend for RAM bandwidth or cache lines | Cache misses, false sharing, rising memory access times |
+| Network and NIC | Nodes share bandwidth, packet processing, and queues | Rising RTT, packet drops, retransmissions, falling throughput |
+| Storage devices | Requests contend for IOPS, bandwidth, or device queues | Rising I/O wait and tail latency |
+| Message brokers | Partitions, consumer groups, or brokers have finite capacity | Consumer lag, accumulating backlogs |
+| Leader or metadata service | Many nodes query the same coordinator | Congestion at the leader, rising coordination latency |
+| Global cache or counters | Concentrated writes and invalidation synchronization | Hot keys, lock contention, heavy network chatter |
 
-### Ví dụ: khóa toàn cục
+### Example: Global Lock
 
-Giả sử 16 worker cùng xử lý yêu cầu nhưng mỗi yêu cầu đều phải lấy một khóa toàn cục để cập nhật bộ đếm. Nếu phần cập nhật dưới khóa chiếm phần lớn thời gian, các worker sẽ xếp hàng chờ nhau. Tăng worker từ 16 lên 32 có thể làm hàng đợi khóa dài hơn mà throughput gần như không đổi.
+Suppose 16 workers process requests, and each request acquires a single global lock to update a counter. If work inside the lock dominates execution time, workers queue behind one another. Scaling from 16 to 32 workers merely lengthens the lock wait queue while throughput stays flat.
 
 ```mermaid
 flowchart TD
@@ -169,203 +169,203 @@ flowchart TD
     L --> C[Shared counter]
 ```
 
-Các cách giảm tranh chấp có thể gồm gom nhiều cập nhật thành một lần (*batching*), dùng bộ đếm cục bộ rồi tổng hợp theo chu kỳ, phân vùng khóa theo key, giảm thời gian giữ khóa hoặc thiết kế dữ liệu bất biến để giảm nhu cầu ghi chung. Mỗi cách có đánh đổi về độ chính xác tức thời, bộ nhớ, độ trễ và độ phức tạp.
+Ways to ease contention include batching updates, keeping per-worker local counters merged periodically, sharding locks by key, shrinking lock hold times, or using immutable structures to reduce shared writes. Each carries trade-offs in real-time precision, memory, latency, and complexity.
 
-## 7. Kiến trúc chia sẻ dữ liệu khi scale out
+## 7. Data-Sharing Architectures When Scaling Out
 
-Scale out ứng dụng thường dẫn đến câu hỏi: các node chia sẻ hoặc sở hữu dữ liệu như thế nào? Có một số mẫu kiến trúc phổ biến.
+Scaling out applications raises the question: how do nodes share or own data? Common architectural patterns include:
 
-### Shared-everything
+### Shared-Everything
 
-Nhiều worker cùng truy cập bộ nhớ hoặc lưu trữ dùng chung. Mô hình này đơn giản hóa việc nhìn thấy dữ liệu chung nhưng dễ phát sinh tranh chấp khóa, cache coherence, băng thông và điểm nghẽn ở storage.
+Multiple workers access shared memory or shared storage. This simplifies viewing unified state, yet invites lock contention, cache coherence traffic, bandwidth bottlenecks, and storage congestion.
 
-### Shared-disk
+### Shared-Disk
 
-Nhiều node xử lý riêng nhưng cùng truy cập một hệ thống lưu trữ. Nó có thể giúp chuyển workload giữa node, song cần cơ chế khóa, quản lý quyền ghi và nhất quán cache để tránh nhiều node cập nhật cùng dữ liệu không an toàn.
+Multiple nodes maintain separate compute while accessing a common storage system. This aids moving workloads between nodes, yet requires locking, write coordination, and cache coherence to prevent unsafe concurrent updates.
 
-### Shared-nothing
+### Shared-Nothing
 
-Mỗi node sở hữu CPU, bộ nhớ và phần dữ liệu riêng; dữ liệu được chia theo shard hoặc partition. Mô hình này giảm tranh chấp tài nguyên cục bộ, nhưng yêu cầu định tuyến đúng node, xử lý truy vấn liên shard, sao chép dữ liệu và phục hồi khi node lỗi.
+Each node owns dedicated CPU, memory, and its own slice of data partitioned across shards. This minimizes local resource contention, yet demands proper routing, cross-shard query handling, replication, and node-failure recovery.
 
-| Mẫu | Dữ liệu | Điểm mạnh | Giới hạn nổi bật |
+| Pattern | Data Ownership | Strengths | Notable Limits |
 |---|---|---|---|
-| Shared-everything | Bộ nhớ/lưu trữ được nhiều worker cùng dùng | Dễ chia sẻ trạng thái | Tranh chấp và đồng bộ tài nguyên chung |
-| Shared-disk | Node riêng, storage chung | Tách compute khỏi storage | Storage và khóa chung có thể thành nút thắt |
-| Shared-nothing | Mỗi node sở hữu partition riêng | Có thể tăng năng lực theo số partition | Phân vùng, rebalance và giao dịch liên partition phức tạp |
+| Shared-everything | Memory/storage shared across workers | Easy shared state | Contention and synchronization on shared resources |
+| Shared-disk | Separate compute nodes, shared storage | Decouples compute from storage | Shared storage and locking can bottleneck |
+| Shared-nothing | Each node owns distinct partitions | Scales capacity with partition count | Partitioning, rebalancing, and cross-partition transactions add complexity |
 
-Không có mẫu nào luôn tốt hơn. Một hệ thống có thể kết hợp: ứng dụng stateless scale out, cache phân tán, database chia shard và mỗi shard dùng sao chép leader-follower.
+No single pattern wins everywhere. Systems often combine them: stateless scaled-out application nodes, distributed caches, sharded databases, and leader-follower replication within each shard.
 
-## 8. Phân vùng dữ liệu, nhân bản và tải không đồng đều
+## 8. Data Partitioning, Replication, and Skewed Load
 
-**Sharding** chia dữ liệu thành nhiều phần để các node khác nhau chịu trách nhiệm cho các partition khác nhau. Nếu dữ liệu và yêu cầu được phân phối đều, nhiều node có thể xử lý song song.
+**Sharding** splits data across partitions so different nodes handle separate slices. When data and traffic distribute evenly, nodes execute work in parallel.
 
-Ví dụ, hệ thống lưu hồ sơ người dùng có thể định tuyến theo `hash(user_id) mod N`. Mỗi shard lưu một phần người dùng. Khi số shard thay đổi, cách định tuyến đơn giản có thể khiến nhiều khóa phải di chuyển; consistent hashing hoặc thuật toán phân vùng có virtual node có thể giảm lượng dữ liệu phải chuyển, nhưng vẫn cần quy trình rebalance.
+For example, a user-profile system may route via `hash(user_id) mod N`, storing a subset of users per shard. When shard count changes, naive modular hashing forces massive key movement; consistent hashing or virtual-node partitioning cuts data migration, though rebalancing procedures are still required.
 
-Phân vùng không đều (*data skew*) tạo ra **hot shard**. Ví dụ, một tài khoản nổi tiếng nhận phần lớn yêu cầu, hoặc một tenant lớn chiếm nhiều dữ liệu hơn các tenant khác. Dù tổng số node tăng, shard nóng vẫn giới hạn throughput. Cần đo tải theo partition, không chỉ nhìn CPU trung bình toàn cụm.
+Uneven partitioning (*data skew*) creates **hot shards**. For example, a celebrity account attracts a huge share of requests, or one large tenant holds far more data than peers. Even as total nodes grow, that hot shard caps throughput. Monitor load per partition, not just cluster-wide average CPU.
 
-**Replication** tạo nhiều bản sao của dữ liệu để tăng khả năng đọc, độ bền hoặc tính sẵn sàng. Replication có thể làm tăng năng lực đọc nếu các bản sao được dùng hợp lý, nhưng ghi thường cần phối hợp giữa leader và follower, hoặc một giao thức đồng thuận. Sao chép cũng tiêu tốn mạng, CPU và I/O; replication lag có thể khiến đọc từ replica trả dữ liệu cũ.
+**Replication** maintains multiple copies of data to boost read capacity, durability, or availability. Replication can scale reads when replicas are used properly, while writes still require leader-follower coordination or consensus protocols. Replication also consumes network, CPU, and I/O; replication lag can cause replica reads to return stale data.
 
-| Kỹ thuật | Mục tiêu chính | Chi phí cần tính |
+| Technique | Primary Goal | Costs to Factor In |
 |---|---|---|
-| Sharding | Chia tải và dung lượng dữ liệu | Định tuyến, rebalance, truy vấn/giao dịch liên shard |
-| Replication | Dự phòng, tăng khả năng đọc và độ bền | Mạng, lưu trữ, đồng bộ và độ trễ nhất quán |
-| Caching | Giảm truy cập tài nguyên gốc | Cache invalidation, stale data, memory footprint |
-| Partitioning queue | Chia công việc cho consumer | Thứ tự theo partition, hot key, rebalance consumer |
+| Sharding | Split load and storage capacity | Routing, rebalancing, cross-shard queries/transactions |
+| Replication | Redundancy, read scaling, durability | Network, storage, synchronization, consistency lag |
+| Caching | Reduce origin resource hits | Cache invalidation, stale data, memory footprint |
+| Queue partitioning | Split work across consumers | Per-partition ordering, hot keys, consumer rebalancing |
 
-## 9. Hàng đợi, độ bão hòa và định luật Little
+## 9. Queues, Saturation, and Little's Law
 
-Khi tốc độ yêu cầu đến gần hoặc vượt năng lực xử lý, yêu cầu bắt đầu tích tụ trong hàng đợi. Nếu không có giới hạn, hàng đợi có thể chiếm hết bộ nhớ và làm độ trễ tăng không kiểm soát.
+When request arrival rates near or exceed processing capacity, requests pile up in queues. Unbounded queues can exhaust memory and drive latency out of control.
 
-Định luật Little mô tả quan hệ giữa số công việc trung bình trong hệ thống, tốc độ đến và thời gian ở trong hệ thống:
+Little's Law relates average work in the system, arrival/completion rate, and residence time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L` là số yêu cầu trung bình đang ở trong hệ thống (đang chờ hoặc đang xử lý).
-- `λ` là throughput trung bình, với điều kiện hệ thống ổn định.
-- `W` là thời gian trung bình một yêu cầu ở trong hệ thống.
+- `L` is the average number of requests inside the system (waiting or processing).
+- `λ` is average throughput in steady state.
+- `W` is average time a request stays in the system.
 
-Ví dụ, nếu hệ thống xử lý trung bình 200 yêu cầu mỗi giây và mỗi yêu cầu mất trung bình 0,25 giây trong hệ thống:
+For example, if a system processes an average of 200 requests/second and each takes an average of 0.25 seconds inside the system:
 
 \[
 L = 200 \times 0.25 = 50
 \]
 
-Trung bình có khoảng 50 yêu cầu đang chờ hoặc được xử lý. Nếu thời gian chờ tăng lên 1 giây trong khi throughput vẫn là 200 yêu cầu/giây, số yêu cầu trong hệ thống tăng lên khoảng 200.
+Roughly 50 requests are waiting or processing on average. If waiting pushes residence time to 1 second while throughput holds at 200 requests/s, items in the system swell to roughly 200.
 
-Với một hàng đợi M/M/1 lý tưởng, thời gian trong hệ thống là:
+In an idealized M/M/1 queue, time in system is:
 
 \[
 W = \frac{1}{\mu - \lambda}, \quad \lambda < \mu
 \]
 
-`μ` là tốc độ phục vụ trung bình và `λ` là tốc độ đến trung bình. Khi `λ` tiến gần `μ`, thời gian chờ tăng nhanh. Đây là mô hình đơn giản với giả định đến và phục vụ theo phân bố mũ, một server và hàng đợi ổn định; hệ thống thực tế có nhiều worker và phân bố khác có công thức riêng. Dù vậy, nó minh họa vì sao chạy gần 100% utilization thường làm tail latency tăng mạnh.
+`μ` is average service rate and `λ` is average arrival rate. As `λ` nears `μ`, wait times surge. This simplified model assumes exponential arrivals/services, one server, and a stable queue; real multi-worker systems with varied distributions follow different formulas. Still, it illustrates why running continuously near 100% utilization drives tail latency sharply upward.
 
-Các biện pháp bảo vệ thường dùng:
+Common protective measures include:
 
-- **Backpressure:** làm chậm hoặc từ chối nguồn gửi khi hàng đợi hoặc consumer đã quá tải.
-- **Bounded queue:** giới hạn kích thước hàng đợi để tránh tiêu thụ bộ nhớ vô hạn.
-- **Load shedding:** loại bỏ công việc ít quan trọng hoặc đã quá hạn để bảo vệ phần cốt lõi.
-- **Admission control:** chỉ nhận yêu cầu khi còn đủ năng lực và ngân sách tài nguyên.
-- **Bulkhead:** tách pool hoặc hàng đợi theo nhóm công việc để một workload không chiếm hết tài nguyên của workload khác.
+- **Backpressure:** slow down or reject upstream senders when queues or consumers overload.
+- **Bounded queues:** cap queue size to prevent unbounded memory consumption.
+- **Load shedding:** drop low-priority or expired work to safeguard core paths.
+- **Admission control:** accept requests only while capacity and resource budgets permit.
+- **Bulkheads:** isolate pools or queues by workload group so one cannot exhaust resources for another.
 
-Thêm worker chỉ có ích khi worker mới có thể lấy công việc và tài nguyên phía sau còn năng lực. Nếu hàng đợi đang chờ database đã bão hòa, thêm worker ứng dụng có thể làm số kết nối và truy vấn đồng thời tăng, khiến database chậm hơn.
+Adding workers helps only if new workers can pull work and downstream resources still have capacity. If queues are stalling behind a saturated database, adding application workers drives up concurrent connections and queries, making the database slower.
 
-## 10. Mô hình năng lực và ví dụ tính nút thắt
+## 10. Capacity Modeling and Bottleneck Calculation Example
 
-Một cách đơn giản để ước lượng throughput cực đại là xét năng lực của từng tầng và lượng tài nguyên mỗi yêu cầu tiêu thụ. Nếu mọi yêu cầu đều đi qua ứng dụng, database và mạng, throughput bị giới hạn bởi tầng có năng lực tương đương thấp nhất.
+A simple way to estimate peak throughput examines each tier's capacity and per-request resource consumption. When every request passes through the application, database, and network, throughput is capped by the tier with the lowest effective capacity.
 
-Giả sử:
+Suppose:
 
-- Một instance ứng dụng xử lý tối đa 1.000 request/giây.
-- Database xử lý tối đa 1.500 thao tác truy vấn/giây.
-- Trung bình mỗi request cần 2 thao tác truy vấn database.
-- Bỏ qua các giới hạn khác để minh họa.
+- One application instance handles up to 1,000 requests/second.
+- The database handles up to 1,500 query operations/second.
+- Each request requires 2 database queries on average.
+- Other limits are ignored for illustration.
 
-Năng lực database quy đổi sang request/giây là:
+Database capacity converted to requests/second is:
 
 \[
 C_{DB} = \frac{1500\ queries/s}{2\ queries/request} = 750\ requests/s
 \]
 
-Với một instance ứng dụng, giới hạn tổng là:
+With one application instance, the overall limit is:
 
 \[
 C = \min(1000, 750) = 750\ requests/s
 \]
 
-Nếu thêm hai instance ứng dụng nữa, tổng năng lực ứng dụng lý thuyết tăng lên 3.000 request/giây, nhưng database vẫn chỉ xử lý được tương đương 750 request/giây. Scale out tầng ứng dụng không làm tăng throughput tổng nếu database vẫn là nút thắt.
+Adding two more application instances raises theoretical application capacity to 3,000 requests/second, yet the database still sustains only 750 requests/second. Scaling out the application tier cannot lift total throughput while the database stays the bottleneck.
 
-Nếu nâng database lên 3.000 query/giây, năng lực quy đổi của database thành 1.500 request/giây. Khi đó, giới hạn mới là:
+Upgrading the database to 3,000 queries/second lifts database capacity to 1,500 requests/second. The new limit becomes:
 
 \[
 C = \min(3000, 1500) = 1500\ requests/s
 \]
 
-Hệ thống tăng throughput từ 750 lên 1.500 request/giây trong mô hình này. Nếu sau đó cache giảm số truy vấn trung bình trên mỗi request, hoặc sharding tăng năng lực ghi, giới hạn có thể dịch chuyển sang CPU ứng dụng, mạng hoặc một tài nguyên khác.
+System throughput doubles from 750 to 1,500 requests/second in this model. If caching subsequently cuts queries per request or sharding boosts write throughput, the bottleneck may shift to application CPU, networking, or another resource.
 
-Mô hình tổng quát hơn:
+More generally:
 
 \[
 C_{system} \leq \min_i \left(\frac{C_i}{d_i}\right)
 \]
 
-Trong đó `C_i` là năng lực phục vụ của tài nguyên `i` theo đơn vị riêng, `d_i` là lượng tài nguyên đó mà một request tiêu thụ. Đây là ước lượng đơn giản; trong thực tế có thể có workload khác nhau, cache hit, request fan-out, contention và giới hạn theo từng partition.
+Where `C_i` is the serving capacity of resource `i` in its native units, and `d_i` is the demand one request places on that resource. This is a simplified bound; real systems involve mixed workloads, cache hits, request fan-out, contention, and per-partition limits.
 
-## 11. Cách chọn chiến lược mở rộng
+## 11. Selecting a Scaling Strategy
 
-Một quy trình thực tế có thể đi theo thứ tự sau:
+A practical process follows this order:
 
-1. **Xác định mục tiêu.** Đặt ngưỡng throughput, p95/p99 latency, error rate, thời gian phục hồi và chi phí.
-2. **Đo baseline.** Dùng workload đại diện, cùng dữ liệu và cấu hình gần môi trường thật. Ghi nhận CPU, RAM, GC, I/O, mạng, hàng đợi, pool và database.
-3. **Tìm nút thắt.** Xác định tài nguyên nào bão hòa hoặc nơi thời gian chờ tích tụ. Đừng kết luận chỉ từ CPU trung bình.
-4. **Thử scale up nếu nút thắt cục bộ.** Ví dụ tăng RAM khi working set vượt bộ nhớ, nâng IOPS khi storage là giới hạn hoặc tăng CPU khi workload thực sự tính toán.
-5. **Thử scale out nếu workload có thể chia.** Kiểm tra statelessness, phân vùng dữ liệu, phân phối tải và chi phí đồng bộ.
-6. **Kiểm tra tài nguyên dùng chung.** Đo database, cache, broker, network, leader, khóa và connection pool sau khi tăng số node.
-7. **Kiểm thử lỗi và tải đuôi.** Mô phỏng node mất, shard nóng, replica chậm, mạng trễ và hàng đợi đầy.
-8. **So sánh chi phí.** Tính chi phí mỗi request thành công, chi phí dự phòng và chi phí vận hành trước khi chọn cấu hình.
+1. **Define objectives.** Set thresholds for throughput, p95/p99 latency, error rate, recovery time, and cost.
+2. **Measure baseline.** Use a representative workload with live-like data and config. Record CPU, RAM, GC, I/O, network, queues, pools, and database metrics.
+3. **Locate the bottleneck.** Identify which resource saturates or where waits accumulate. Never conclude from average CPU alone.
+4. **Try scaling up for local bottlenecks.** For example, add RAM when working sets spill, boost IOPS when storage limits, or scale CPU for genuinely compute-bound loads.
+5. **Try scaling out for partitionable workloads.** Check statelessness, data partitioning, load balancing, and synchronization costs.
+6. **Inspect shared resources.** Re-measure databases, caches, brokers, networks, leaders, locks, and connection pools after adding nodes.
+7. **Test failures and tail loads.** Simulate node loss, hot shards, slow replicas, network delays, and full queues.
+8. **Compare costs.** Weigh cost per successful request, redundancy overhead, and operational complexity before finalizing.
 
-Một số dấu hiệu giúp định hướng:
+Signals guiding direction:
 
-| Dấu hiệu quan sát | Khả năng cần kiểm tra | Hướng thử nghiệm |
+| Observed Signal | Possible Issue to Check | Experiment to Try |
 |---|---|---|
-| CPU cao, workload song song tốt, DB còn dư | Năng lực tính toán ứng dụng | Tăng CPU hoặc thêm app instance |
-| RAM thiếu, paging hoặc cache miss nhiều | Working set vượt bộ nhớ | Tăng RAM, cải thiện locality hoặc cache |
-| CPU thấp nhưng latency cao, DB pool đầy | Chờ database hoặc khóa | Phân tích query, connection pool và lock wait |
-| Một shard nóng, node khác rảnh | Phân phối dữ liệu không đều | Rebalance, chia hot key hoặc tách tenant |
-| Network throughput gần giới hạn, retransmission cao | Băng thông hoặc đường truyền | Giảm dữ liệu truyền, nén hợp lý hoặc tăng năng lực mạng |
-| Queue tăng liên tục dù thêm worker | Tầng downstream đã bão hòa | Backpressure, admission control hoặc tăng năng lực downstream |
+| High CPU, well-parallelized load, DB has headroom | Application compute capacity | Scale CPU or add app instances |
+| Low RAM, heavy paging or cache misses | Working set exceeds memory | Add RAM, improve locality or caching |
+| Low CPU, high latency, DB pool full | Database or lock waits | Analyze queries, connection pools, lock waits |
+| One hot shard, peer nodes idle | Skewed data distribution | Rebalance, split hot keys, or isolate tenants |
+| Network throughput near limit, high retransmissions | Link bandwidth or path | Shrink payloads, compress sensibly, or add network capacity |
+| Queues keep growing despite added workers | Downstream tier saturated | Backpressure, admission control, or scale downstream capacity |
 
-## 12. Đo kiểm mở rộng và tránh kết luận sai
+## 12. Testing Scalability Without False Conclusions
 
-Một thử nghiệm mở rộng tốt thay đổi từng yếu tố có chủ đích và so sánh trên cùng workload. Cần phân biệt:
+Good scalability tests vary one factor deliberately and compare across identical workloads. Distinguish:
 
-- **Load test:** đo hành vi ở tải dự kiến.
-- **Stress test:** tăng tải vượt ngưỡng để tìm điểm bão hòa và cách hệ thống suy giảm.
-- **Soak test:** giữ tải trong thời gian dài để phát hiện rò rỉ bộ nhớ, tích tụ hàng đợi hoặc suy giảm dần.
-- **Scale test:** tăng số worker hoặc node theo từng bước để xem throughput và latency thay đổi ra sao.
-- **Failure test:** làm hỏng một node hoặc đường truyền trong môi trường kiểm soát để đánh giá khả năng tiếp tục và phục hồi.
+- **Load tests:** measure behavior under expected load.
+- **Stress tests:** push load past thresholds to find saturation points and degradation modes.
+- **Soak tests:** sustain load long-term to catch memory leaks, queue drift, or gradual slowdown.
+- **Scale tests:** step worker or node counts up to observe how throughput and latency respond.
+- **Failure tests:** inject node or link failures under control to evaluate resilience and recovery.
 
-Khi tăng số node từ 1 lên 2, 4, 8, nên ghi nhận throughput, p50/p95/p99 latency, CPU mỗi node, utilization của tài nguyên chia sẻ, số yêu cầu đang chờ, replication lag và chi phí. Nếu throughput không tăng nhưng utilization database hoặc network tăng, đó là dấu hiệu nút thắt đã chuyển sang tầng dùng chung.
+When scaling nodes from 1 to 2, 4, and 8, record throughput, p50/p95/p99 latency, per-node CPU, shared-resource utilization, pending requests, replication lag, and cost. If throughput flattens while database or network utilization climbs, the bottleneck has shifted to a shared layer.
 
-Tránh một số sai lầm phổ biến:
+Avoid common mistakes:
 
-- Dùng dữ liệu thử quá nhỏ khiến toàn bộ working set nằm trong cache, trong khi production thường truy cập lưu trữ.
-- Chỉ đo throughput trung bình mà bỏ qua p99 latency và error rate.
-- Dùng client tạo tải không đủ nhanh, khiến kết quả phản ánh giới hạn máy phát tải thay vì hệ thống được thử.
-- Thay đồng thời số worker, kích thước cache và cấu hình database, khiến không xác định được yếu tố nào tạo khác biệt.
-- Không chờ hệ thống ổn định sau khi thay đổi số node hoặc cache warm-up.
-- Không tính chi phí đồng bộ, dữ liệu nhân bản, lưu trữ và vận hành vào kết quả scale out.
+- Using tiny datasets that fit completely in cache when production hits disk.
+- Measuring only mean throughput while ignoring p99 latency and error rates.
+- Using an underpowered load generator so results measure generator limits instead of the target system.
+- Changing worker counts, cache sizes, and database configs simultaneously, obscuring root causes.
+- Failing to wait for steady state after changing node counts or warming caches.
+- Leaving synchronization, replication, storage, and operational costs out of scale-out evaluations.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Tình huống 1:** Một ứng dụng đơn nút có CPU 95%, workload chủ yếu là tính toán độc lập và bộ nhớ còn đủ. Nên thử hướng mở rộng nào trước?
+**Scenario 1:** A single-node application shows 95% CPU, primarily independent compute tasks, and ample free RAM. Which scaling direction should be tested first?
 
-Có thể thử tăng năng lực CPU theo chiều dọc hoặc thêm instance theo chiều ngang nếu các yêu cầu độc lập và có thể phân phối. Cần đo phần tuần tự và overhead trước khi dự đoán mức tăng tốc.
+Try scaling CPU vertically or adding instances horizontally if requests are independent and distributable. Measure sequential fractions and overhead before predicting speedup.
 
-**Tình huống 2:** Sau khi tăng số application instance từ 2 lên 8, throughput gần như không đổi và database CPU luôn 100%. Vì sao?
+**Scenario 2:** After scaling application instances from 2 to 8, throughput barely moves and database CPU hits 100%. Why?
 
-Database có thể là tài nguyên chia sẻ đang giới hạn toàn hệ thống. Thêm application instance chỉ tăng số client cạnh tranh với database. Cần tối ưu truy vấn, giảm số lần truy cập, cache, phân vùng hoặc tăng năng lực database.
+The database is likely the shared resource capping the whole system. Adding app instances just adds clients contending for the database. Optimize queries, reduce round trips, add caching, partition data, or scale the database.
 
-**Tình huống 3:** Một chương trình có 80% công việc song song hóa. Theo định luật Amdahl, giới hạn tăng tốc lý tưởng khi số worker tiến tới vô hạn là bao nhiêu?
+**Scenario 3:** A program is 80% parallelizable. By Amdahl's Law, what is the ideal speedup limit as workers approach infinity?
 
-Với `P = 0.8`, giới hạn là `1 / (1 - 0.8) = 5` lần. Phần tuần tự 20% giới hạn tốc độ tổng thể.
+With `P = 0.8`, the limit is `1 / (1 - 0.8) = 5`x. The 20% sequential fraction caps overall speed.
 
-**Tình huống 4:** Hệ thống có 5 node và dùng quorum đa số. Một phân vùng mạng tạo nhóm 3 node và nhóm 2 node. Nhóm nào có thể tiếp tục commit theo giao thức quorum?
+**Scenario 4:** A 5-node system uses majority quorums. A network partition splits it into a 3-node group and a 2-node group. Which group can keep committing under the quorum protocol?
 
-Nhóm 3 node có thể đạt quorum đa số; nhóm 2 node không đủ quorum để commit. Điều này giúp tránh hai lịch sử ghi mới mâu thuẫn.
+The 3-node group achieves a majority quorum; the 2-node group lacks quorum to commit. This prevents conflicting write histories.
 
-**Tình huống 5:** Một cụm scale out có CPU thấp nhưng p99 latency cao và hàng đợi database tăng. Có nên thêm worker ứng dụng ngay không?
+**Scenario 5:** A scaled-out cluster has low CPU yet high p99 latency and growing database queues. Should you immediately add more app workers?
 
-Không nên quyết định chỉ từ CPU ứng dụng. Cần đo database, lock wait, connection pool và thời gian chờ. Thêm worker có thể làm tăng cạnh tranh tại database và khiến độ trễ xấu hơn.
+Do not decide from app CPU alone. Check database metrics, lock waits, connection pools, and wait times. Adding workers can worsen database contention and degrade latency.
 
-**Tình huống 6:** Một shard nhận 70% lưu lượng trong khi các shard khác gần như rảnh. Tăng tổng số shard có chắc làm hệ thống nhanh hơn không?
+**Scenario 6:** One shard receives 70% of traffic while other shards sit nearly idle. Will increasing total shard count definitely speed up the system?
 
-Không. Nếu hot key hoặc tenant lớn vẫn nằm trong cùng shard, shard đó vẫn là nút thắt. Cần phân tích skew, chia lại dữ liệu hoặc tách workload nóng theo cách giữ được ngữ nghĩa truy cập.
+No. If a hot key or large tenant stays on one shard, that shard remains the bottleneck. Analyze skew, redistribute data, or isolate hot workloads while preserving access semantics.
 
-## Kết luận
+## Conclusion
 
-Scale up tăng năng lực của một nút và thường giữ kiến trúc đơn giản; scale out thêm nút để chia tải và mở rộng linh hoạt hơn nhưng đòi hỏi phân phối dữ liệu, phối hợp và vận hành phân tán. Cả hai đều bị giới hạn bởi phần tuần tự và tài nguyên chia sẻ như database, khóa, mạng, lưu trữ hoặc leader. Amdahl giúp ước lượng giới hạn song song; định luật Little và mô hình hàng đợi giải thích sự tích tụ yêu cầu khi tải tiến gần năng lực phục vụ. Chỉ số throughput, latency phân vị, utilization và chi phí cần được đo cùng nhau để xác định nút thắt thật trước khi chọn cách mở rộng.
+Vertical scaling expands a single node's capacity and usually keeps architecture simple; horizontal scaling adds nodes to share load and scale elastically, yet demands data partitioning, coordination, and distributed operations. Both hit limits imposed by sequential code and shared resources such as databases, locks, networks, storage, or leaders. Amdahl's Law bounds parallel speedup; Little's Law and queueing models explain queue buildup near saturation. Throughput, latency percentiles, utilization, and costs must be measured together to pinpoint the real bottleneck before picking a scaling path.

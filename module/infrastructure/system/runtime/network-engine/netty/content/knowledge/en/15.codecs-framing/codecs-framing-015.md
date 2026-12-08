@@ -1,82 +1,82 @@
-# Kiểm thử phân mảnh, ghép khung và dữ liệu không hợp lệ
+# Testing Fragmentation, Coalescing, and Invalid Data
 
-> **Chương:** Codec và định khung  
+> **Chapter:** Codecs and Framing  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Trọng tâm:** Kiểm chứng decoder/encoder Netty trước dữ liệu TCP bị chia mảnh, nhiều frame đến liền nhau và các đầu vào sai định dạng hoặc vượt giới hạn.
+> **Focus:** Verifying Netty decoders and encoders against fragmented TCP reads, multiple coalesced frames in one read, and malformed or out-of-bounds inputs.
 
-TCP cung cấp một **luồng byte có thứ tự**, không cung cấp ranh giới message của ứng dụng. Một lần **write()** phía client có thể được nhận thành nhiều lần **channelRead()** ở server; ngược lại, nhiều lần ghi có thể được hệ điều hành và Netty gom thành một lần đọc. Vì vậy, decoder phải chịu được cả **fragmentation** (một frame bị chia qua nhiều lần đọc) và **coalescing** (nhiều frame nằm trong một lần đọc).
+TCP provides an **ordered byte stream**, not application message boundaries. A single **write()** on the client may arrive across multiple **channelRead()** calls on the server; conversely, multiple writes may be coalesced by the OS and Netty into one read. Consequently, decoders must tolerate both **fragmentation** (one frame split across multiple reads) and **coalescing** (multiple frames in a single read).
 
-Một codec chỉ chạy với chuỗi “đẹp” được gửi bằng một lần write chưa được kiểm thử đầy đủ. Decoder thực tế còn phải xử lý header chưa đủ byte, length sai, frame quá lớn, payload lỗi, checksum không khớp, frame bị cắt khi kết nối đóng và nhiều frame nối tiếp nhau. Nếu xử lý sai, hệ thống có thể mất đồng bộ luồng byte, tạo allocation quá lớn, giữ cumulation vô hạn hoặc làm hỏng quyền sở hữu **ByteBuf**.
+A codec tested only with "clean" inputs sent in one write has not been thoroughly tested. Real-world decoders must also handle incomplete headers, invalid lengths, oversized frames, corrupted payloads, mismatched checksums, frames truncated on connection close, and consecutive frames. Mishandling these can desynchronize the byte stream, trigger huge allocations, hold cumulation forever, or break **ByteBuf** ownership.
 
-Bài học thuộc module **RUNTIME_NETWORK_ENGINE_NETTY**: xây dựng client/server mạng bất đồng bộ với EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; quản lý ByteBuf/reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+This lesson belongs to the **RUNTIME_NETWORK_ENGINE_NETTY** module: building asynchronous network clients/servers with EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf/reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the EventLoop.
 
-**Mục tiêu học tập:**
+**Learning Objectives:**
 
-1. Giải thích vì sao ranh giới **write()** không phải ranh giới frame TCP.
-2. Dùng **EmbeddedChannel** để mô phỏng fragment, nhiều frame trong một lần đọc và các trường hợp biên.
-3. Thiết kế decoder chỉ tiêu thụ byte khi đã đủ frame, không đọc vượt **readableBytes()**.
-4. Phân biệt **CorruptedFrameException**, **TooLongFrameException**, lỗi payload và lỗi kết nối đóng giữa frame.
-5. Kiểm tra giới hạn frame, checksum, version, magic, length field và khả năng phục hồi/đóng Channel.
-6. Bảo đảm ByteBuf được release hoặc bàn giao đúng ownership trong cả test thành công và test lỗi.
+1. Explain why **write()** boundaries are not TCP frame boundaries.
+2. Use **EmbeddedChannel** to simulate fragmentation, multiple frames in one read, and edge cases.
+3. Design decoders that consume bytes only once a complete frame is present, never reading past **readableBytes()**.
+4. Distinguish **CorruptedFrameException**, **TooLongFrameException**, payload errors, and mid-frame disconnects.
+5. Verify frame limits, checksums, versions, magic numbers, length fields, and Channel recovery/closure behavior.
+6. Ensure ByteBufs are released or transferred with exact ownership in both success and failure tests.
 
-## 1. TCP là byte stream: vì sao phải định khung?
+## 1. TCP Is a Byte Stream: Why Must We Frame?
 
-Giả sử client gửi hai message:
+Suppose a client sends two messages:
 
 ~~~text
 write #1: [HEADER A][PAYLOAD A]
 write #2: [HEADER B][PAYLOAD B]
 ~~~
 
-Server không nhất thiết nhận đúng hai callback tương ứng. Các cách phân mảnh/ghép hợp lệ gồm:
+The server does not necessarily receive two matching callbacks. Valid fragmentation/coalescing patterns include:
 
 ~~~text
-Trường hợp 1 — một frame bị chia:
+Case 1 — one frame split:
 read #1: [HEADER A][PAY]
 read #2: [LOAD A]
 
-Trường hợp 2 — hai frame gộp chung:
+Case 2 — two frames coalesced:
 read #1: [HEADER A][PAYLOAD A][HEADER B][PAYLOAD B]
 
-Trường hợp 3 — chia ở ranh giới bất kỳ:
+Case 3 — split at arbitrary boundaries:
 read #1: [HEAD]
 read #2: [ER A][PAYLOAD A][HEADER B]
 read #3: [PAYLOAD B]
 ~~~
 
-**Không có bảo đảm** một **channelRead** tương ứng với một **write** ở phía peer. Đây là đặc tính của TCP stream, không phải bug của Netty hoặc NIC.
+There is **no guarantee** that one **channelRead** matches one **write** from the peer. This is inherent to TCP streams, not a Netty or NIC bug.
 
-### UDP khác TCP ở điểm nào?
+### How Does UDP Differ From TCP?
 
-UDP giữ ranh giới datagram: một lần gửi datagram tương ứng một đơn vị datagram nhận được (nếu gói đến). Tuy nhiên, UDP có thể mất, trùng, đảo thứ tự datagram; kích thước datagram còn bị giới hạn bởi mạng/IP. Một **DatagramPacket** không cần ghép các datagram lại để khôi phục ranh giới TCP frame, nhưng payload vẫn cần validate protocol length, version và cấu trúc.
+UDP preserves datagram boundaries: sending one datagram corresponds to receiving one datagram unit (if delivered). However, UDP can lose, duplicate, or reorder datagrams, and datagram sizes are bounded by network/IP limits. A **DatagramPacket** never needs to merge across datagrams to recover TCP-like frame boundaries, yet its payload still requires validating protocol length, version, and layout.
 
-**Trong bài này, các test framing chính dùng TCP/ByteBuf.** Nếu dùng UDP, viết test riêng cho từng DatagramPacket và chính sách payload, không áp dụng máy móc mô hình cumulation của TCP.
+**In this lesson, primary framing tests use TCP/ByteBuf.** For UDP, write separate tests for individual DatagramPackets and payload policies rather than blindly applying TCP cumulation models.
 
-## 2. Decoder cần giữ lại dữ liệu chưa đủ, phát hết frame đã đủ
+## 2. Decoders Must Hold Incomplete Data and Emit All Complete Frames
 
-Netty có **ByteToMessageDecoder** làm nền cho nhiều decoder. Nó quản lý cumulation buffer và gọi **decode(ctx, in, out)** khi có dữ liệu. Một decoder chuẩn cần tuân thủ hai nguyên tắc:
+Netty provides **ByteToMessageDecoder** as the foundation for many decoders. It manages the cumulation buffer and invokes **decode(ctx, in, out)** whenever data is available. A well-behaved decoder follows two rules:
 
-- Nếu chưa đủ header hoặc payload, **return mà không tiêu thụ phần byte của frame chưa hoàn chỉnh**.
-- Nếu có đủ frame, tiêu thụ chính xác byte của frame đó, phát message ra **out**, rồi tiếp tục xử lý nếu còn frame khác trong cumulation.
+- If the header or payload is incomplete, **return without consuming bytes of the unfinished frame**.
+- Once a full frame is available, consume its exact bytes, add the message to **out**, and continue if another frame remains in cumulation.
 
 ~~~mermaid
 flowchart TD
-    A["ByteBuf mới từ socket"] --> B["Cumulate với bytes còn lại"]
-    B --> C{"Đủ header?"}
-    C -- "Chưa" --> W["Giữ lại và chờ lần read sau"]
-    C -- "Đủ" --> D["Validate magic/version/length"]
-    D --> E{"Đủ payload + trailer?"}
-    E -- "Chưa" --> W
-    E -- "Đủ" --> F["Tạo frame và tiêu thụ đúng số byte"]
-    F --> G{"Còn byte trong cumulation?"}
-    G -- "Có" --> C
-    G -- "Không" --> H["Chờ lần read tiếp"]
-    D --> X["Dữ liệu sai: reject/close theo policy"]
+    A["New ByteBuf from socket"] --> B["Cumulate with remaining bytes"]
+    B --> C{"Header complete?"}
+    C -- "No" --> W["Keep bytes and wait for next read"]
+    C -- "Yes" --> D["Validate magic/version/length"]
+    D --> E{"Payload + trailer complete?"}
+    E -- "No" --> W
+    E -- "Yes" --> F["Create frame and consume exact bytes"]
+    F --> G{"Bytes left in cumulation?"}
+    G -- "Yes" --> C
+    G -- "No" --> H["Wait for next read"]
+    D --> X["Invalid data: reject/close per policy"]
 ~~~
 
-### Ví dụ frame length-prefix
+### Length-Prefix Frame Example
 
-Một giao thức đơn giản có dạng:
+A simple protocol layout:
 
 ~~~text
 +---------------------+--------------------------+
@@ -84,117 +84,117 @@ Một giao thức đơn giản có dạng:
 +---------------------+--------------------------+
 ~~~
 
-Giả sử trường length chứa **tổng số byte của cả frame, gồm 4 byte header**. Khi dùng **LengthFieldBasedFrameDecoder**, cấu hình phải phản ánh đúng định nghĩa đó. Nếu length chỉ tính payload, **lengthAdjustment** và **maxFrameLength** phải đổi tương ứng.
+Suppose the length field stores **total bytes of the whole frame, including the 4-byte header**. When using **LengthFieldBasedFrameDecoder**, configuration must match that exact definition. If length counted only payload, **lengthAdjustment** and **maxFrameLength** would change accordingly.
 
 ~~~java
 int maxPayload = 64 * 1024;
 int headerBytes = 4;
 
 pipeline.addLast("frame", new LengthFieldBasedFrameDecoder(
-    maxPayload + headerBytes, // max frame tính cả header
-    0,                        // length field bắt đầu ở offset 0
-    4,                        // length field dài 4 byte
-    -4,                       // length đã gồm header, trừ 4 rồi cộng field end
-    4                         // bỏ header trước khi phát payload
+    maxPayload + headerBytes, // max frame including header
+    0,                        // length field starts at offset 0
+    4,                        // length field is 4 bytes
+    -4,                       // length includes header; subtract 4 plus field end
+    4                         // strip header before emitting payload
 ));
 ~~~
 
-Netty tính frame length từ giá trị trường length, **lengthAdjustment** và vị trí kết thúc trường length. Thay đổi một tham số sai có thể làm decoder đợi quá lâu, cắt mất payload hoặc phát nhầm byte của frame tiếp theo.
+Netty computes frame length from the length field value, **lengthAdjustment**, and the end offset of the length field. Misconfiguring a single parameter can make the decoder wait too long, slice off payload bytes, or emit bytes belonging to the next frame.
 
-### Các decoder framing thường dùng
+### Common Framing Decoders
 
-| Decoder | Định dạng | Lưu ý kiểm thử |
+| Decoder | Format | Testing Focus |
 | --- | --- | --- |
-| **FixedLengthFrameDecoder** | Mọi frame có cùng độ dài | Fragmentation và nhiều frame nối tiếp |
-| **LineBasedFrameDecoder** | Dòng kết thúc CR/LF | Fragment ở giữa dòng, dòng quá dài, delimiter split |
-| **DelimiterBasedFrameDecoder** | Frame kết thúc bởi delimiter tùy chọn | Nhiều delimiter, delimiter bị chia qua lần đọc, max length |
-| **LengthFieldBasedFrameDecoder** | Header chứa độ dài frame/payload | Header fragment, length sai, boundary, oversize |
-| **ByteToMessageDecoder** tự viết | Protocol tùy chỉnh | Header/body chưa đủ, malformed field, checksum, trailing bytes |
+| **FixedLengthFrameDecoder** | Every frame has the same length | Fragmentation and back-to-back frames |
+| **LineBasedFrameDecoder** | Lines ending in CR/LF | Split mid-line, overlong lines, split delimiter |
+| **DelimiterBasedFrameDecoder** | Frames ending with custom delimiter | Multiple delimiters, split delimiter, max length |
+| **LengthFieldBasedFrameDecoder** | Header holds frame/payload length | Fragmented header, invalid length, boundaries, oversize |
+| **Custom ByteToMessageDecoder** | Custom protocol | Partial header/body, malformed fields, checksum, trailing bytes |
 
-**Không tự viết decoder chỉ để tái tạo một decoder chuẩn đã có.** Dùng decoder có sẵn khi framing phù hợp; decoder tự viết cần thiết khi protocol có quy tắc riêng như magic, version, checksum, compression hoặc field validation phức tạp.
+**Never write a custom decoder just to reimplement a standard built-in decoder.** Use built-in decoders when framing fits; custom decoders are needed when protocols enforce custom magic numbers, versions, checksums, compression, or complex field validation.
 
-## 3. Bộ dữ liệu kiểm thử cần bao phủ điều gì?
+## 3. What Must a Test Suite Cover?
 
-Một bộ test tốt nên chia thành các nhóm:
+A solid test suite divides into these groups:
 
-| Nhóm | Đầu vào | Kỳ vọng |
+| Group | Input | Expectation |
 | --- | --- | --- |
-| Fragmentation | Header bị chia thành nhiều lần đọc | Không phát frame sớm, không lỗi |
-| Fragmentation | Payload bị chia ở giữa | Cumulation giữ phần trước, phát khi đủ |
-| Coalescing | Hai hoặc nhiều frame liền nhau | Phát đúng từng frame, không gộp sai |
-| Boundary | Frame đúng kích thước tối đa | Chấp nhận |
-| Boundary | Frame lớn hơn giới hạn một byte | Từ chối |
-| Header invalid | Magic/version/length sai | Corrupted/validation failure |
-| Payload invalid | Checksum, encoding hoặc field sai | Từ chối theo protocol |
-| Truncated | Channel đóng khi header/body còn thiếu | Không âm thầm coi là frame hợp lệ |
-| Trailing bytes | Frame hợp lệ nối với byte rác | Phát frame đúng rồi xử lý phần rác theo protocol |
-| Empty payload | Frame có length bằng 0 nếu protocol cho phép | Xử lý rõ ràng |
-| Burst | Nhiều frame trong một ByteBuf lớn | Không bỏ frame, không leak |
-| Ownership | Decoder phát retained ByteBuf, test lấy message | Release đúng số lần |
+| Fragmentation | Header split across multiple reads | No early frame emission, no error |
+| Fragmentation | Payload split in the middle | Cumulation holds prefix, emits once complete |
+| Coalescing | Two or more adjacent frames | Emits each frame properly, never merges wrongly |
+| Boundary | Frame at exact maximum size | Accepted |
+| Boundary | Frame one byte over limit | Rejected |
+| Header invalid | Bad magic/version/length | Corrupted/validation failure |
+| Payload invalid | Bad checksum, encoding, or field | Rejected per protocol |
+| Truncated | Channel closes with missing header/body | Never silently treated as valid frame |
+| Trailing bytes | Valid frame followed by garbage bytes | Valid frame emitted, garbage handled per protocol |
+| Empty payload | Frame with length 0 if allowed by protocol | Handled explicitly |
+| Burst | Many frames inside one large ByteBuf | No dropped frames, no leaks |
+| Ownership | Decoder emits retained ByteBuf, test pulls message | Released exact right number of times |
 
-### Đừng chỉ test một ví dụ mỗi nhóm
+### Never Test Only One Example per Group
 
-Một frame 100 byte có thể chia thành 100 lần đọc một byte, hoặc chia theo những ranh giới đặc biệt:
+A 100-byte frame can be split into 100 single-byte reads, or split at critical boundaries:
 
-- Một byte cuối của length field.
-- Byte cuối header và byte đầu payload.
-- Byte cuối payload và checksum/trailer.
-- Ranh giới giữa frame A và frame B.
-- Một ByteBuf chứa frame A hoàn chỉnh cộng nửa frame B.
+- The final byte of the length field.
+- The last byte of the header and first byte of the payload.
+- The last byte of the payload and the checksum/trailer.
+- The boundary between frame A and frame B.
+- One ByteBuf holding complete frame A plus half of frame B.
 
-Các điểm này thường phát hiện lỗi **readerIndex**, phép tính length và điều kiện “đủ frame” tốt hơn một phép chia đôi ngẫu nhiên.
+These boundaries uncover **readerIndex** bugs, length math bugs, and "frame complete" condition errors far better than arbitrary midpoint splits.
 
-## 4. Thiết kế một protocol mẫu có header và checksum
+## 4. Designing a Sample Protocol With Header and Checksum
 
-Để test malformed data rõ ràng, bài thực hành dùng protocol minh họa:
+To test malformed data clearly, this lab uses an example protocol:
 
 ~~~text
 +--------+---------+----------------+-------------+----------+
 | Magic  | Version | Payload length | Payload     | Checksum |
-| 2 byte | 1 byte  | 2 byte         | N byte      | 1 byte   |
+| 2 bytes| 1 byte  | 2 bytes        | N bytes     | 1 byte   |
 +--------+---------+----------------+-------------+----------+
 ~~~
 
-Quy ước:
+Conventions:
 
-- **Magic**: **0xCAFE**, giúp nhận ra đúng protocol.
-- **Version**: hiện chỉ chấp nhận **1**.
-- **Payload length**: số byte payload, unsigned 16-bit big-endian.
-- **Payload**: tối đa **4.096 byte**.
-- **Checksum**: XOR 8-bit của tất cả byte payload, chỉ dùng minh họa phát hiện lỗi ngẫu nhiên.
+- **Magic**: **0xCAFE**, identifying the expected protocol.
+- **Version**: currently accepts only **1**.
+- **Payload length**: payload byte count, unsigned 16-bit big-endian.
+- **Payload**: maximum **4,096 bytes**.
+- **Checksum**: 8-bit XOR of all payload bytes, solely to illustrate random corruption detection.
 
-Tổng kích thước frame:
+Total frame size:
 
 \[
 \text{frameBytes} = 2 + 1 + 2 + \text{payloadLength} + 1
 = 6 + \text{payloadLength}
 \]
 
-**XOR không phải checksum mạnh hay cơ chế bảo mật.** Nó không chống được sửa đổi có chủ đích và có thể bỏ sót nhiều kiểu lỗi. Protocol thực tế nên dùng CRC phù hợp cho lỗi truyền hoặc MAC/chữ ký khi cần xác thực toàn vẹn trước đối thủ; đồng thời xác thực và giới hạn length trước khi cấp phát payload.
+**XOR is not a strong checksum or security mechanism.** It does not prevent intentional tampering and can miss multi-bit errors. Production protocols should use a proper CRC for transmission errors or a MAC/signature when integrity against adversaries is needed, while validating and bounding length before allocating payloads.
 
-### Những trường hợp malformed
+### Malformed Cases
 
-| Trường | Sai lệch | Lý do từ chối |
+| Field | Deviation | Reason for Rejection |
 | --- | --- | --- |
-| Magic | Khác **0xCAFE** | Không phải protocol mong đợi |
-| Version | Khác **1** | Phiên bản không hỗ trợ |
-| Length | Lớn hơn 4.096 | Có nguy cơ allocation/CPU/memory abuse |
-| Payload | Checksum không khớp | Dữ liệu bị hỏng hoặc protocol sai |
-| Frame | Channel đóng khi còn thiếu byte | Frame bị cắt giữa chừng |
-| Sequence | Field/flag không hợp lệ (nếu mở rộng) | Không tuân thủ state machine protocol |
+| Magic | Not **0xCAFE** | Not the expected protocol |
+| Version | Not **1** | Unsupported version |
+| Length | Greater than 4,096 | Risk of allocation/CPU/memory abuse |
+| Payload | Checksum mismatch | Corrupted data or protocol mismatch |
+| Frame | Channel closes with missing bytes | Mid-stream truncated frame |
+| Sequence | Invalid field/flag (if extended) | Violates protocol state machine |
 
-## 5. Decoder tùy chỉnh: chỉ phát frame khi đủ toàn bộ dữ liệu
+## 5. Custom Decoder: Emit Frames Only Once All Data Arrives
 
-Protocol mẫu có header 5 byte và checksum 1 byte ở cuối. Decoder phải:
+The sample protocol has a 5-byte header and a 1-byte trailing checksum. The decoder must:
 
-1. Chờ đủ **5 byte header** trước khi đọc magic, version và length.
-2. Validate header trước khi giữ/cấp phát payload lớn.
-3. Từ chối length lớn hơn **MAX_PAYLOAD**.
-4. Tính tổng frame length, gồm header + payload + checksum.
-5. Nếu chưa đủ toàn frame, return mà **không dịch readerIndex**.
-6. Khi đủ, đọc payload bằng **readRetainedSlice** để chuyển một frame ByteBuf có ownership cho downstream.
-7. Kiểm tra checksum; nếu sai, release payload vừa retain trước khi ném lỗi.
-8. Khi Channel đóng, từ chối phần byte còn sót nếu nó là frame bị cắt.
+1. Wait for **5 header bytes** before reading magic, version, and length.
+2. Validate the header before buffering/allocating large payloads.
+3. Reject lengths exceeding **MAX_PAYLOAD**.
+4. Compute total frame length, including header + payload + checksum.
+5. If the full frame is missing, return **without advancing readerIndex**.
+6. Once complete, slice payload via **readRetainedSlice** to hand an owned frame ByteBuf downstream.
+7. Verify checksum; on mismatch, release the just-retained payload before throwing.
+8. When the Channel closes, reject leftover bytes if they form an incomplete frame.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -215,7 +215,7 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
     @Override
     protected void decode(ChannelHandlerContext ctx,
                           ByteBuf in, List<Object> out) {
-        // Không đọc header nếu chưa đủ 5 byte.
+        // Do not read header until 5 bytes are available.
         if (in.readableBytes() < HEADER_BYTES) {
             return;
         }
@@ -239,7 +239,7 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
 
         int totalFrameLength = HEADER_BYTES + length + TRAILER_BYTES;
         if (in.readableBytes() < totalFrameLength) {
-            return; // Giữ nguyên readerIndex, chờ lần read tiếp.
+            return; // Keep readerIndex unchanged, wait for next read.
         }
 
         in.skipBytes(HEADER_BYTES);
@@ -253,17 +253,17 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
         }
 
         if (actualChecksum != expectedChecksum) {
-            payload.release(); // Không chuyển ownership vì frame bị từ chối.
+            payload.release(); // Do not transfer ownership since frame is rejected.
             throw new CorruptedFrameException("Checksum mismatch");
         }
 
-        out.add(payload); // Downstream nhận ownership của retained frame.
+        out.add(payload); // Downstream takes ownership of retained frame.
     }
 
     @Override
     protected void decodeLast(ChannelHandlerContext ctx,
                               ByteBuf in, List<Object> out) throws Exception {
-        // Khi đóng Channel, cho phép phát hết các frame hoàn chỉnh còn lại.
+        // On Channel close, flush out all remaining complete frames.
         while (in.isReadable()) {
             int oldReaderIndex = in.readerIndex();
             decode(ctx, in, out);
@@ -277,39 +277,39 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
 }
 ~~~
 
-### Vì sao decode không được skip header trước khi đủ payload?
+### Why Must decode Not Skip the Header Before Payload Arrives?
 
-Một lỗi phổ biến là:
+A common bug:
 
 ~~~java
-// SAI: đã tiêu thụ header dù payload còn thiếu.
+// WRONG: consumed header even though payload is missing.
 int length = in.readUnsignedShort();
 if (in.readableBytes() < length) {
     return;
 }
 ~~~
 
-Khi lần đọc sau đến, decoder có thể bắt đầu từ giữa payload nhưng lại hiểu byte đầu payload thành header mới. Luồng byte mất đồng bộ và những frame sau có thể bị parse sai.
+When the next read arrives, the decoder starts mid-payload and mistakes payload bytes for a new header. The stream loses alignment and subsequent frames get misparsed.
 
-Decoder mẫu ở trên dùng **getUnsigned...** để quan sát header mà không dịch chỉ số. Chỉ khi đã có toàn bộ frame mới **skipBytes/readRetainedSlice/readUnsignedByte** để tiêu thụ đúng số byte.
+The sample decoder above uses **getUnsigned...** to peek the header without shifting indices. Only once the full frame is present do **skipBytes/readRetainedSlice/readUnsignedByte** consume the exact bytes.
 
-### Về decodeLast
+### About decodeLast
 
-Mặc định **ByteToMessageDecoder** gọi logic decode khi Channel inactive, nhưng một protocol cần phát hiện frame bị cắt nên định nghĩa rõ hành vi ở **decodeLast**. Vòng lặp ở đây cho phép phát nhiều frame hoàn chỉnh đang nằm trong cumulation; nếu còn byte mà decode không tiến triển, đó là frame cuối chưa hoàn chỉnh và bị từ chối.
+By default, **ByteToMessageDecoder** runs decode logic when the Channel becomes inactive, yet protocols needing truncated-frame detection should explicitly define behavior in **decodeLast**. The loop here drains multiple complete frames sitting in cumulation; if bytes remain without decode progressing, that trailing incomplete frame is rejected.
 
-Nếu protocol cho phép đóng kết nối với một trailer tùy chọn hoặc bỏ qua padding, hãy thay chính sách decodeLast theo spec. Không được tự động coi mọi byte còn lại là hợp lệ.
+If a protocol allows closing with an optional trailer or ignores padding, adjust the decodeLast policy per spec. Never treat arbitrary leftover bytes as valid automatically.
 
-### Lưu ý về checksum và ByteBuf ownership
+### Notes on Checksums and ByteBuf Ownership
 
-- **readRetainedSlice(length)** tạo view giữ được quyền sống khi cumulation được decoder giải phóng.
-- Nếu checksum sai, decoder đã tạo retained payload nhưng chưa đưa vào out, nên phải **payload.release()** trước khi ném lỗi.
-- Nếu checksum đúng, **out.add(payload)** chuyển ownership cho downstream; decoder không release payload nữa.
-- Downstream tiêu thụ frame thì release, hoặc forward theo hợp đồng.
-- Không gọi **in.release()** trong decode; cumulation do ByteToMessageDecoder quản lý.
+- **readRetainedSlice(length)** creates a view that stays valid even when cumulation is released by the decoder.
+- If the checksum fails, the decoder already created a retained payload without adding it to `out`, so it must call **payload.release()** before throwing.
+- If the checksum matches, **out.add(payload)** transfers ownership downstream; the decoder must not release payload again.
+- Downstream releases upon consuming, or forwards per contract.
+- Never call **in.release()** inside decode; cumulation is managed by ByteToMessageDecoder.
 
-## 6. Xây dựng helper tạo frame để test
+## 6. Building a Frame Helper for Tests
 
-Helper dưới đây tạo frame đúng định dạng mẫu. Nó dùng ByteBuf mới, ghi header, payload và XOR checksum. Trong test, mỗi buffer trả về sẽ được **writeInbound** bàn giao cho EmbeddedChannel hoặc release nếu chưa bàn giao.
+The helper below creates a frame matching the sample layout. It allocates a new ByteBuf, writes header, payload, and XOR checksum. In tests, each returned buffer is handed to EmbeddedChannel via **writeInbound** or released if never handed off.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -317,7 +317,7 @@ import io.netty.buffer.Unpooled;
 
 static ByteBuf encodeFrame(byte[] payload) {
     if (payload.length > ProtocolFrameDecoder.MAX_PAYLOAD) {
-        throw new IllegalArgumentException("Payload quá lớn");
+        throw new IllegalArgumentException("Payload too large");
     }
 
     int checksum = 0;
@@ -338,11 +338,11 @@ static ByteBuf encodeFrame(byte[] payload) {
 }
 ~~~
 
-Đây là helper dành cho test/demo; encoder production nên có contract riêng về việc **caller hay pipeline sở hữu output ByteBuf**, và cần giới hạn tổng lượng output được tạo đồng thời.
+This is a test/demo helper; production encoders should define explicitly whether **caller or pipeline owns output ByteBufs**, and cap total concurrently generated output.
 
-## 7. Kiểm thử fragmentation: chia header và payload qua nhiều lần read
+## 7. Testing Fragmentation: Splitting Header and Payload Across Reads
 
-**EmbeddedChannel.writeInbound(...)** đẩy dữ liệu vào pipeline như dữ liệu inbound. Nếu decoder chưa phát frame, hàng đợi inbound không có message và lời gọi thường trả về **false**. Khi fragment cuối làm frame hoàn chỉnh, decoder phát ByteBuf ra inbound queue.
+**EmbeddedChannel.writeInbound(...)** pushes data into the pipeline as inbound traffic. When the decoder has not emitted a frame, the inbound queue is empty and the call normally returns **false**. Once the final fragment completes the frame, the decoder emits the ByteBuf to the inbound queue.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -368,15 +368,15 @@ class ProtocolFragmentationTest {
         encoded.release();
 
         try {
-            // Fragment 1: mới có 2 byte magic.
+            // Fragment 1: only 2 magic bytes arrived.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(Arrays.copyOfRange(bytes, 0, 2))));
 
-            // Fragment 2: header đã đủ nhưng payload/checksum chưa đủ.
+            // Fragment 2: header complete, payload/checksum incomplete.
             assertFalse(channel.writeInbound(
                 Unpooled.wrappedBuffer(Arrays.copyOfRange(bytes, 2, 7))));
 
-            // Fragment 3: phần payload còn lại + checksum.
+            // Fragment 3: remaining payload + checksum.
             assertTrue(channel.writeInbound(
                 Unpooled.wrappedBuffer(Arrays.copyOfRange(bytes, 7, bytes.length))));
 
@@ -396,13 +396,13 @@ class ProtocolFragmentationTest {
 }
 ~~~
 
-Test chia frame ở các ranh giới có chủ đích: giữa magic, sau header và trong payload. Nếu decoder đọc header trước khi đủ, hoặc dịch readerIndex trước khi đủ payload, test này có thể làm lộ lỗi.
+The test splits the frame at deliberate boundaries: inside magic, right after header, and inside payload. If the decoder reads the header prematurely or shifts readerIndex before payload completes, this test exposes the bug.
 
-**Lưu ý:** Mỗi buffer đưa vào **writeInbound** đã được bàn giao cho pipeline; không release lại các fragment đó ở test. ByteBuf output lấy ra bằng **readInbound()** trở thành trách nhiệm của test và phải release sau assertion.
+**Note:** Each buffer passed to **writeInbound** is handed over to the pipeline; do not release those fragments again in the test. Output ByteBufs pulled with **readInbound()** become the test's responsibility and must be released after assertions.
 
-## 8. Kiểm thử coalescing: nhiều frame trong cùng một ByteBuf
+## 8. Testing Coalescing: Multiple Frames in One ByteBuf
 
-Decoder không được dừng sau khi phát frame đầu tiên nếu cumulation vẫn còn một frame khác hoàn chỉnh. ByteToMessageDecoder tiếp tục gọi decode cho tới khi hết frame có thể xử lý hoặc decoder không còn tiến triển.
+The decoder must not stop after emitting the first frame while cumulation still holds another complete frame. ByteToMessageDecoder keeps calling decode until no complete frames remain or the decoder makes no progress.
 
 ~~~java
 class ProtocolCoalescingTest {
@@ -442,25 +442,25 @@ class ProtocolCoalescingTest {
             }
             assertNull(channel.readInbound());
         } finally {
-            // Nếu buffer chưa được bàn giao do test fail trước writeInbound.
-            // Sau writeInbound thành công, pipeline sở hữu combined.
+            // In case buffer wasn't transferred due to test failure before writeInbound.
+            // After writeInbound succeeds, pipeline owns combined.
             channel.finishAndReleaseAll();
         }
     }
 }
 ~~~
 
-Trong test này **first** và **second** được đọc vào buffer combined; sau khi copy byte xong, hai buffer gốc được release. **combined** được bàn giao cho channel ở lệnh writeInbound. Để test chịu được cả lỗi assertion trước thời điểm bàn giao, có thể quản lý một cờ **transferred** và chỉ release combined tại finally khi cờ còn false; cách đó tránh leak nếu một assertion xảy ra trước writeInbound.
+In this test, **first** and **second** are written into `combined`; after copying bytes, both source buffers are released. **combined** is handed to the channel at `writeInbound`. To also guard against assertion failures prior to handoff, track a **transferred** boolean and release `combined` in `finally` only if false; that prevents leaks if an assertion throws before `writeInbound`.
 
-## 9. Kiểm thử boundary, malformed header và checksum
+## 9. Testing Boundaries, Malformed Headers, and Checksums
 
-Một decoder không chỉ cần hoạt động với dữ liệu hợp lệ. Nó phải từ chối các trường sai **trước khi** cấp phát hoặc giữ một lượng payload lớn. Với protocol mẫu:
+A decoder must do more than handle valid data. It must reject bad fields **before** allocating or holding huge payloads. For the sample protocol:
 
-- Payload dài đúng **4.096 byte** phải được chấp nhận.
-- Payload dài **4.097 byte** phải bị từ chối ngay khi header đã đủ, không cần đợi payload.
-- Magic khác **0xCAFE** phải bị từ chối.
-- Version không hỗ trợ phải bị từ chối.
-- Checksum không khớp phải release retained payload trước khi báo lỗi.
+- A payload of exactly **4,096 bytes** must be accepted.
+- A payload of **4,097 bytes** must be rejected as soon as the header completes, without waiting for the payload.
+- Magic other than **0xCAFE** must be rejected.
+- Unsupported versions must be rejected.
+- Checksum mismatches must release the retained payload before throwing.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -483,7 +483,7 @@ class ProtocolInvalidDataTest {
             assertThrows(DecoderException.class,
                 () -> channel.writeInbound(malformed));
         } finally {
-            // Decoder/channel dọn cumulation sau lỗi.
+            // Decoder/channel cleans up cumulation after error.
             channel.finishAndReleaseAll();
         }
     }
@@ -517,7 +517,7 @@ class ProtocolInvalidDataTest {
         header.writeByte(ProtocolFrameDecoder.VERSION);
         header.writeShort(ProtocolFrameDecoder.MAX_PAYLOAD + 1);
 
-        // Không gửi payload: decoder đã đủ thông tin để từ chối.
+        // No payload sent: decoder already has enough info to reject.
         assertRejected(header);
     }
 
@@ -549,21 +549,21 @@ class ProtocolInvalidDataTest {
 }
 ~~~
 
-Các test trên giả định helper **encodeFrame(...)** từ mục 6 nằm trong cùng test fixture hoặc được đưa vào một lớp test utility. Trong codebase thật, nên gom helper vào một class package-private để không lặp logic encode giữa test.
+These tests assume helper **encodeFrame(...)** from section 6 is in the same test fixture or moved to a test utility class. In a real codebase, place the helper in a package-private utility class to avoid duplicating encoding logic across tests.
 
-**Vì sao oversize test chỉ gửi header?** Decoder biết length vượt giới hạn ngay sau khi nhận đủ header. Nếu nó vẫn đợi 4.097 byte payload mới từ chối, attacker có thể giữ nhiều kết nối và buộc server tích lũy dữ liệu không cần thiết.
+**Why does the oversize test send only the header?** The decoder sees the out-of-bounds length as soon as the header completes. If it waited for 4,097 payload bytes before rejecting, attackers could hold many connections open forcing the server to cumulate unneeded data.
 
-## 10. Kiểm thử frame bị cắt khi Channel đóng
+## 10. Testing Truncated Frames on Channel Close
 
-Fragment chưa đủ frame không phải lúc nào cũng sai ngay: có thể phần còn lại đang trên đường tới. Nó trở thành **truncated frame** khi Channel đóng mà protocol yêu cầu frame phải hoàn chỉnh.
+An incomplete fragment is not immediately invalid: the rest may still be in transit. It becomes a **truncated frame** when the Channel closes while the protocol demands a complete frame.
 
-Decoder mẫu override **decodeLast** để phát hiện byte còn lại mà không tạo thành frame hợp lệ:
+The sample decoder overrides **decodeLast** to detect leftover bytes failing to form a valid frame:
 
 ~~~java
 @Test
 void closingChannelWithIncompleteFrameIsReported() {
-    // Imports cần có: EmbeddedChannel, DecoderException, Test,
-    // ByteBuf, Unpooled, StandardCharsets và Arrays.
+    // Required imports: EmbeddedChannel, DecoderException, Test,
+    // ByteBuf, Unpooled, StandardCharsets, and Arrays.
     EmbeddedChannel channel =
         new EmbeddedChannel(new ProtocolFrameDecoder());
 
@@ -573,7 +573,7 @@ void closingChannelWithIncompleteFrameIsReported() {
     complete.getBytes(complete.readerIndex(), bytes);
     complete.release();
 
-    // Gửi header + một phần payload nhưng bỏ checksum và byte cuối.
+    // Send header + partial payload omitting checksum and last byte.
     int partialLength = bytes.length - 2;
     assertFalse(channel.writeInbound(
         Unpooled.wrappedBuffer(Arrays.copyOfRange(
@@ -582,33 +582,33 @@ void closingChannelWithIncompleteFrameIsReported() {
     try {
         assertThrows(DecoderException.class, channel::finish);
     } finally {
-        // finish đã đóng Channel; release mọi inbound/outbound còn lại.
+        // finish closed Channel; release any remaining inbound/outbound.
         channel.finishAndReleaseAll();
     }
 }
 ~~~
 
-Tùy cách EmbeddedChannel/exception propagation của phiên bản Netty đang dùng, exception có thể được lưu và ném ra khi thao tác test kiểm tra trạng thái Channel. Nếu test harness bắt exception ở một **exception handler** riêng, hãy assert handler ghi nhận **CorruptedFrameException** thay vì yêu cầu exception thoát trực tiếp khỏi close.
+Depending on EmbeddedChannel/exception propagation in your Netty version, exceptions may be stored and thrown when tests check Channel status. If a test harness catches exceptions in a dedicated **exception handler**, assert that the handler recorded **CorruptedFrameException** rather than expecting an exception directly out of close.
 
-### Một chính sách khác: bỏ qua phần cuối không đầy đủ
+### Alternative Policy: Silently Dropping Incomplete Tails
 
-Không phải protocol nào cũng cần báo lỗi ứng dụng khi socket đóng giữa frame; một số hệ thống coi đó là disconnect bình thường và bỏ phần frame chưa hoàn chỉnh. Nhưng lựa chọn này phải có chủ đích:
-- Không phát phần frame dở dang như một message hợp lệ.
-- Cumulation vẫn phải được giải phóng.
-- Ghi metric về truncated input nếu đó là tín hiệu abuse hoặc lỗi client.
-- Không giữ state của Channel sau khi đóng.
+Not every protocol needs to raise an application error when a socket closes mid-frame; some systems treat it as a normal disconnect and drop incomplete frames. Still, that choice must be deliberate:
+- Never emit the partial frame as a valid message.
+- Cumulation must still be released.
+- Record metrics on truncated input if it signals abuse or client bugs.
+- Retain no Channel state after closure.
 
-Nếu cần strict protocol, từ chối frame dở dang là phù hợp. Nếu disconnect thường xuyên là bình thường, có thể chọn policy khác nhưng vẫn cleanup đầy đủ.
+For strict protocols, rejecting partial frames is appropriate. Where frequent disconnects are normal, another policy works as long as cleanup is thorough.
 
-## 11. Kiểm thử nhiều frame và fragment ở ranh giới liên tiếp
+## 11. Testing Multiple Frames and Cross-Boundary Fragments
 
-Ngoài test “hai frame trong một lần read”, cần kiểm tra trường hợp **một frame đầy đủ + một frame dở dang**. Decoder phải phát frame đầu, giữ phần đầu frame thứ hai, rồi hoàn tất nó khi bytes tiếp theo tới.
+Beyond testing "two frames in one read", also test **one complete frame + one partial frame**. The decoder must emit the first frame, retain the start of the second frame, and finish it once the remaining bytes arrive.
 
 ~~~java
 @Test
 void emitsCompleteFrameAndKeepsNextPartialFrame() {
-    // Imports cần có: ByteBuf, Unpooled, EmbeddedChannel, Test,
-    // StandardCharsets và Arrays.
+    // Required imports: ByteBuf, Unpooled, EmbeddedChannel, Test,
+    // StandardCharsets, and Arrays.
     EmbeddedChannel channel =
         new EmbeddedChannel(new ProtocolFrameDecoder());
 
@@ -623,7 +623,7 @@ void emitsCompleteFrameAndKeepsNextPartialFrame() {
 
     try {
         combined.writeBytes(first);
-        combined.writeBytes(secondBytes, 0, 7); // Header + 2 byte payload.
+        combined.writeBytes(secondBytes, 0, 7); // Header + 2 payload bytes.
 
         first.release();
 
@@ -640,7 +640,7 @@ void emitsCompleteFrameAndKeepsNextPartialFrame() {
 
         assertNull(channel.readInbound());
 
-        // Phần còn lại của frame thứ hai đến sau.
+        // Rest of second frame arrives later.
         ByteBuf rest = Unpooled.wrappedBuffer(
             Arrays.copyOfRange(secondBytes, 7, secondBytes.length));
         assertTrue(channel.writeInbound(rest));
@@ -659,15 +659,15 @@ void emitsCompleteFrameAndKeepsNextPartialFrame() {
 }
 ~~~
 
-Đoạn test giữ bản **byte[]** đã encode của frame thứ hai để chia đúng ranh giới. Lần đọc đầu chứa một frame đầy đủ và bảy byte đầu của frame tiếp theo; decoder phát frame thứ nhất nhưng giữ phần thứ hai. Lần đọc sau cung cấp phần còn lại và decoder phát đúng message thứ hai.
+The test stores the encoded **byte[]** of the second frame so it can split at an exact boundary. The first read holds one complete frame plus the first seven bytes of the next frame; the decoder emits the first frame while retaining the second. The next read supplies the rest and the decoder emits the second message properly.
 
-## 12. Kiểm thử decoder chuẩn LengthFieldBasedFrameDecoder
+## 12. Testing Built-In LengthFieldBasedFrameDecoder
 
-Decoder tự viết ở trên giúp kiểm soát protocol mẫu, nhưng khi giao thức chỉ có length prefix, nên ưu tiên **LengthFieldBasedFrameDecoder**. Test dưới đây xác minh ba hành vi quan trọng:
+The custom decoder above gives full control over the sample protocol, yet when a protocol uses only a length prefix, prefer **LengthFieldBasedFrameDecoder**. The tests below verify three crucial behaviors:
 
-- Header và payload có thể bị chia qua nhiều lần inbound.
-- Một lần inbound có thể chứa nhiều frame.
-- Length nhỏ hơn header hoặc vượt max bị từ chối.
+- Header and payload can arrive split across multiple inbound writes.
+- One inbound write can contain multiple frames.
+- Lengths smaller than header or above max are rejected.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -683,7 +683,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LengthFieldDecoderTest {
     private static EmbeddedChannel newChannel() {
-        // length field chứa tổng frame, gồm chính 4 byte length.
+        // length field holds total frame, including its own 4 length bytes.
         return new EmbeddedChannel(
             new LengthFieldBasedFrameDecoder(
                 64, 0, 4, -4, 4, true));
@@ -779,31 +779,31 @@ class LengthFieldDecoderTest {
 }
 ~~~
 
-Trong cấu hình này:
-- **maxFrameLength = 64** tính cả 4 byte length.
+In this configuration:
+- **maxFrameLength = 64** includes the 4 length bytes.
 - **lengthFieldOffset = 0**, **lengthFieldLength = 4**.
-- Trường length đã gồm header nên **lengthAdjustment = -4**.
-- **initialBytesToStrip = 4** bỏ header trước khi phát payload.
-- **failFast = true** yêu cầu decoder báo oversize ngay khi phát hiện length vượt giới hạn.
+- Length field includes the header, so **lengthAdjustment = -4**.
+- **initialBytesToStrip = 4** strips the header before emitting payload.
+- **failFast = true** tells the decoder to report oversize immediately upon seeing length exceed limit.
 
-Nếu protocol ghi length chỉ là **payload bytes**, cấu hình thường sẽ dùng **maxFrameLength = maxPayload + 4**, **lengthAdjustment = 0** và vẫn strip 4 byte header. Luôn xác minh định nghĩa trường length của protocol trước khi chọn tham số.
+If the protocol records length as **payload bytes only**, configuration typically uses **maxFrameLength = maxPayload + 4**, **lengthAdjustment = 0**, and still strips 4 header bytes. Always verify the protocol's length-field definition before picking parameters.
 
-### failFast của LengthFieldBasedFrameDecoder
+### failFast in LengthFieldBasedFrameDecoder
 
-Khi frame khai báo vượt **maxFrameLength**:
-- **failFast = true**: báo TooLongFrameException sớm khi phát hiện frame vượt giới hạn.
-- **failFast = false**: decoder có thể bỏ qua phần còn lại của frame quá dài rồi mới báo lỗi khi đã discard xong.
+When a frame exceeds **maxFrameLength**:
+- **failFast = true**: raises `TooLongFrameException` early when the limit violation is detected.
+- **failFast = false**: the decoder discards the rest of the overlong frame first, raising the error once discarding finishes.
 
-Chế độ discard có thể hữu ích khi protocol cho phép tiếp tục đọc frame tiếp theo sau một frame quá dài. Nhưng với dữ liệu không tin cậy, cần cân nhắc client có thể khai báo frame rất lớn rồi gửi nhỏ giọt để giữ Channel ở trạng thái discard. Timeout, rate limit và chính sách đóng kết nối vẫn cần thiết.
+Discard mode helps when the protocol permits continuing to the next frame after an oversized frame. Yet for untrusted inputs, keep in mind a client could declare a huge frame and drip bytes slowly to pin the Channel in discard state. Timeouts, rate limits, and connection-closure policies remain essential.
 
-## 13. Kiểm thử mọi điểm chia của một frame
+## 13. Testing Every Split Point of a Frame
 
-Một cách kiểm thử deterministic rất hiệu quả là chạy **mỗi điểm chia có thể có** của cùng một frame. Nếu frame có 30 byte, test sẽ thử 29 cách chia thành hai fragment:
+A highly effective deterministic test runs **every possible split point** of the same frame. For a 30-byte frame, the test tries all 29 ways to split it into two fragments:
 
 ~~~java
 @Test
 void everyTwoFragmentSplitProducesTheSamePayload() {
-    // Cần import ByteBufUtil và Arrays.
+    // Requires importing ByteBufUtil and Arrays.
     byte[] payload = "fragment-boundaries".getBytes(StandardCharsets.UTF_8);
     ByteBuf encoded = encodeFrame(payload);
     byte[] wire = new byte[encoded.readableBytes()];
@@ -840,13 +840,13 @@ void everyTwoFragmentSplitProducesTheSamePayload() {
 }
 ~~~
 
-Đoạn test cần import **io.netty.buffer.ByteBufUtil** và **java.util.Arrays**. Nó kiểm tra mọi ranh giới chia thành đúng hai mảnh, bao gồm cắt ngay giữa từng field. Bổ sung thêm test chia thành 3–5 fragment hoặc mỗi lần một byte để kiểm tra decoder với lịch nhận dữ liệu phức tạp hơn.
+This snippet requires importing **io.netty.buffer.ByteBufUtil** and **java.util.Arrays**. It tests every two-piece split boundary, including cuts right inside each field. Add tests splitting into 3–5 fragments or one byte at a time to exercise decoders with more complex arrival schedules.
 
-**Không nên tạo một assertion cho từng lần channelRead callback**. Một lần writeInbound có thể không tạo output, hoặc tạo nhiều output. Điều cần assert là **message cuối cùng**, thứ tự và dữ liệu được phát ra.
+**Do not assert one-to-one on each channelRead callback.** A single `writeInbound` may emit zero outputs or multiple outputs. What matters are the **final messages**, ordering, and emitted data.
 
-## 14. Kiểm thử LineBasedFrameDecoder và delimiter bị phân mảnh
+## 14. Testing LineBasedFrameDecoder and Fragmented Delimiters
 
-Giao thức dòng vẫn cần framing test. Dấu xuống dòng có thể nằm ở fragment khác với phần text; một dòng không có delimiter có thể vượt max length.
+Line protocols still need framing tests. A newline can land in a different fragment from the text; an unterminated line can exceed max length.
 
 ~~~java
 @Test
@@ -871,14 +871,14 @@ void lineDelimiterCanBeSplitAcrossReads() {
 }
 ~~~
 
-Với **LineBasedFrameDecoder(16, true, true)**:
-- Giới hạn frame là 16 byte theo cách decoder đo frame.
-- **stripDelimiter = true** loại CR/LF khỏi message phát ra.
-- **failFast = true** báo lỗi khi dòng vượt giới hạn thay vì chờ tới delimiter.
+With **LineBasedFrameDecoder(16, true, true)**:
+- Frame limit is 16 bytes as measured by the decoder.
+- **stripDelimiter = true** strips CR/LF from emitted messages.
+- **failFast = true** fails as soon as a line exceeds the limit instead of waiting for the delimiter.
 
-Với UTF-8, giới hạn byte và số ký tự Unicode không giống nhau. Một ký tự có thể chiếm nhiều byte; giới hạn frame phải được hiểu theo **wire bytes** để bảo vệ memory và framing.
+With UTF-8, byte limits and Unicode character counts differ. One character can take multiple bytes; frame limits must be understood in **wire bytes** to protect memory and framing.
 
-Test dòng quá dài:
+Testing an overlong line:
 
 ~~~java
 @Test
@@ -896,23 +896,23 @@ void rejectsLineLongerThanConfiguredMaximum() {
 }
 ~~~
 
-Khi decoder đã phát hiện một frame quá dài và chuyển sang trạng thái discard, test tiếp theo cần xác minh chính sách của ứng dụng: đóng Channel hay chờ delimiter rồi tiếp tục. Đừng giả định decoder tự quyết định chính sách session của bạn.
+Once the decoder detects an overlong frame and enters discard state, subsequent tests must verify the application's policy: closing the Channel vs. waiting for the delimiter to continue. Never assume the decoder chooses your session policy automatically.
 
-## 15. Kiểm tra encoder và round-trip protocol
+## 15. Testing Encoders and Protocol Round-Trips
 
-Decoder test không chứng minh encoder tạo đúng wire format. Nên test cả hai hướng:
-- **Encoder** tạo header/length/checksum đúng.
-- **Decoder** đọc lại được output encoder.
-- Encoder không mutate input ngoài contract.
-- Output ByteBuf được release đúng ownership.
-- Nhiều message encode nối tiếp tạo một luồng byte hợp lệ.
+Decoder tests do not prove encoders produce valid wire formats. Test both directions:
+- **Encoder** generates valid header/length/checksum.
+- **Decoder** parses encoder output back cleanly.
+- Encoder does not mutate inputs beyond contract.
+- Output ByteBufs are released per ownership.
+- Multiple consecutively encoded messages form a valid byte stream.
 
-Với protocol mẫu, helper **encodeFrame(...)** ở mục 6 đóng vai trò encoder đơn giản. Test round-trip có thể tạo frame bằng helper, đưa qua decoder và so sánh payload gốc:
+For the sample protocol, helper **encodeFrame(...)** from section 6 acts as a simple encoder. Round-trip tests can build a frame via the helper, feed it through the decoder, and compare against the original payload:
 
 ~~~java
 @Test
 void encodedFrameCanBeDecodedBackToOriginalPayload() {
-    // Cần import ByteBufUtil.
+    // Requires importing ByteBufUtil.
     byte[] original = "round-trip".getBytes(StandardCharsets.UTF_8);
     EmbeddedChannel channel =
         new EmbeddedChannel(new ProtocolFrameDecoder());
@@ -932,55 +932,55 @@ void encodedFrameCanBeDecodedBackToOriginalPayload() {
 }
 ~~~
 
-Đây là round-trip **helper encoder + decoder**. Khi ứng dụng có class **MessageToByteEncoder** hoặc **MessageToMessageEncoder** thật, hãy cài chính encoder đó vào **EmbeddedChannel** để test wire bytes thực tế, thay vì chỉ test helper mô phỏng.
+This tests a round-trip of **helper encoder + decoder**. Once the application has real **MessageToByteEncoder** or **MessageToMessageEncoder** classes, install those actual encoders into **EmbeddedChannel** to verify real wire bytes rather than only simulated helpers.
 
-### Test outbound encoder
+### Testing Outbound Encoders
 
-Với **EmbeddedChannel(new MyEncoder())**, có thể gọi **writeOutbound(message)** rồi đọc **readOutbound()**. Nếu encoder phát ByteBuf, test phải release ByteBuf đã lấy ra. Nếu encoder không nhận kiểu message, kiểm tra exception hoặc message được forward theo contract mong đợi.
+With **EmbeddedChannel(new MyEncoder())**, call **writeOutbound(message)** and pull from **readOutbound()**. If the encoder emits a ByteBuf, the test must release every ByteBuf retrieved. If the encoder rejects a message type, verify the expected exception or passthrough forwarding contract.
 
-**Không kiểm tra duy nhất rằng writeOutbound trả true.** Hãy xác minh byte-by-byte: magic, version, length, payload, checksum, thứ tự frame và không có byte thừa.
+**Never check only that writeOutbound returns true.** Verify byte-by-byte: magic, version, length, payload, checksum, frame order, and zero trailing bytes.
 
-## 16. Khi dữ liệu sai: đóng kết nối, discard hay resynchronize?
+## 16. On Invalid Data: Close Connection, Discard, or Resynchronize?
 
-Sau khi phát hiện malformed frame, ứng dụng cần chọn một chính sách nhất quán:
+Upon detecting a malformed frame, the application must choose a consistent policy:
 
-| Lỗi | Chính sách thường dùng | Lý do |
+| Error | Common Policy | Reason |
 | --- | --- | --- |
-| Magic sai ở đầu stream | Đóng Channel | Không biết vị trí frame tiếp theo đáng tin cậy |
-| Version không hỗ trợ | Trả lỗi protocol nếu framing đủ tin cậy, rồi đóng hoặc chuyển version negotiation | Tránh parse bằng schema không tương thích |
-| Length âm/nhỏ hơn header | Đóng Channel | Không có frame length hợp lệ |
-| Length vượt max | Fail-fast và đóng, hoặc discard có giới hạn rõ | Bảo vệ memory/CPU |
-| Checksum sai | Thường đóng hoặc từ chối frame theo protocol | Payload không đáng tin cậy |
-| Payload parse sai nhưng frame length vẫn tin cậy | Có thể từ chối message và tiếp tục frame kế tiếp | Ranh giới frame kế tiếp vẫn xác định được |
-| Frame bị cắt khi EOF | Ghi nhận truncated input và kết thúc session | Không có byte còn lại để hoàn thành |
-| Dữ liệu không hợp lệ ở giữa stream | Chỉ resynchronize nếu protocol có marker/escaping và thuật toán scan an toàn | Quét magic ngây thơ có thể đồng bộ nhầm payload |
+| Bad magic at stream start | Close Channel | Cannot reliably locate next frame |
+| Unsupported version | Return protocol error if framing is trustworthy, then close or negotiate version | Avoid parsing with incompatible schema |
+| Negative length / smaller than header | Close Channel | No valid frame length |
+| Length exceeds max | Fail-fast and close, or bounded discard | Protect memory/CPU |
+| Checksum mismatch | Usually close or reject frame per protocol | Payload untrusted |
+| Payload parse error while frame length remains trustworthy | May reject message and continue to next frame | Next frame boundary remains known |
+| Frame truncated at EOF | Record truncated input and end session | No remaining bytes to finish frame |
+| Invalid data mid-stream | Resynchronize only if protocol has markers/escaping and safe scan algorithm | Naive magic scanning can falsely sync on payload bytes |
 
-### Vì sao không nên tìm magic tiếp theo một cách tùy tiện?
+### Why Not Arbitrarily Scan for the Next Magic?
 
-Nếu payload hợp lệ có thể chứa byte **0xCAFE**, decoder tìm chuỗi magic trong dữ liệu còn lại có thể nhầm payload thành frame mới. Resynchronization chỉ an toàn khi protocol định nghĩa marker, escaping, checksum/length và quy tắc xác nhận candidate đủ mạnh. Với nhiều giao thức TCP, lựa chọn dễ kiểm soát nhất khi header bị hỏng là **đóng Channel**.
+If valid payloads can contain bytes **0xCAFE**, a decoder scanning remaining data for magic can mistake payload bytes for a new frame. Resynchronization is only safe when the protocol defines unambiguous markers, escaping, checksum/length checks, and strong candidate-validation rules. For many TCP protocols, the cleanest choice on corrupted headers is **closing the Channel**.
 
-### exceptionCaught cần chính sách rõ
+### exceptionCaught Needs an Explicit Policy
 
 ~~~java
 @Override
 public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
     if (cause instanceof CorruptedFrameException
             || cause instanceof TooLongFrameException) {
-        // Dữ liệu protocol không hợp lệ: kết thúc session.
+        // Invalid protocol data: terminate session.
         ctx.close();
         return;
     }
 
-    // Lỗi khác cần được ghi nhận/phân loại theo policy ứng dụng.
+    // Other errors must be logged/classified per application policy.
     ctx.close();
 }
 ~~~
 
-Đây là ví dụ handler; **TooLongFrameException** và **CorruptedFrameException** đều là các loại **DecoderException**. Chúng là những loại lỗi khác nhau nên có thể phân loại riêng trước khi áp dụng policy chung. Tránh log toàn bộ payload thô của dữ liệu không tin cậy; log loại lỗi, độ dài, Channel ID và correlation metadata an toàn.
+This is an example handler; **TooLongFrameException** and **CorruptedFrameException** are both subtypes of **DecoderException**. They represent distinct error categories and can be classified separately before applying a shared policy. Avoid logging raw untrusted payloads; log error type, lengths, Channel ID, and safe correlation metadata.
 
-## 17. Kiểm thử phân mảnh ngẫu nhiên và dữ liệu fuzz
+## 17. Testing Random Fragmentation and Fuzz Data
 
-Test mọi điểm chia thành hai mảnh rất hữu ích, nhưng một decoder còn có thể gặp hàng trăm kiểu phân mảnh. Có thể tạo một test deterministic với seed cố định để chia cùng frame thành các chunk có độ dài khác nhau:
+Testing every two-fragment split is great, yet decoders can also see hundreds of multi-chunk split shapes. You can write a deterministic test with a fixed seed to split the same frame into varying chunk sizes:
 
 ~~~java
 @Test
@@ -1023,17 +1023,17 @@ void randomChunkBoundariesStillDecodeTheSameFrame() {
 }
 ~~~
 
-Cần import **java.util.Random**, **java.util.Arrays**, **io.netty.buffer.ByteBufUtil** và các kiểu EmbeddedChannel/JUnit đã dùng. Seed cố định giúp lỗi có thể tái hiện khi test thất bại. Có thể mở rộng bằng nhiều seed trong property-based testing, nhưng khi một seed fail phải in lại seed và chunk boundaries để tái hiện chính xác.
+Requires importing **java.util.Random**, **java.util.Arrays**, **io.netty.buffer.ByteBufUtil**, and the EmbeddedChannel/JUnit types already used. A fixed seed keeps failures reproducible. You can expand with multiple seeds in property-based tests, printing the failing seed and chunk boundaries so failures can be reproduced exactly.
 
-### Fuzz malformed input
+### Fuzzing Malformed Inputs
 
-Fuzz test không nên yêu cầu mọi dữ liệu ngẫu nhiên đều trả cùng một exception cụ thể. Mục tiêu chính là bảo đảm decoder:
+Fuzz tests should not require all random inputs to throw one specific exception. The main goal is guaranteeing the decoder:
 
-- Không ném lỗi ngoài dự kiến như **IndexOutOfBoundsException** do đọc vượt buffer.
-- Không treo vòng lặp decode khi không tiến triển.
-- Không phát message có kích thước vượt giới hạn.
-- Không làm leak các retained frame đã phát hoặc frame bị từ chối.
-- Có hành vi kết thúc xác định khi Channel đóng với dữ liệu dở dang.
+- Never throws unexpected errors like **IndexOutOfBoundsException** from reading past buffer bounds.
+- Never hangs in a non-advancing decode loop.
+- Never emits messages exceeding size limits.
+- Never leaks emitted retained frames or rejected frames.
+- Terminates deterministically when the Channel closes with incomplete data.
 
 ~~~java
 @Test
@@ -1050,7 +1050,7 @@ void randomWireBytesNeverProduceOversizedMessages() {
             try {
                 channel.writeInbound(Unpooled.wrappedBuffer(bytes));
             } catch (DecoderException malformed) {
-                // Dữ liệu ngẫu nhiên thường không có magic/header hợp lệ.
+                // Random bytes rarely carry valid magic/headers.
             }
 
             Object message;
@@ -1067,21 +1067,21 @@ void randomWireBytesNeverProduceOversizedMessages() {
             try {
                 channel.finishAndReleaseAll();
             } catch (DecoderException truncated) {
-                // Frame dở dang ở EOF là malformed theo policy của decoder.
+                // Incomplete frame at EOF is malformed per decoder policy.
             }
         }
     }
 }
 ~~~
 
-Đây là fuzz smoke test cơ bản, chưa phải fuzz harness hoàn chỉnh. Khi mở rộng, cần phân biệt exception protocol được dự đoán với lỗi lập trình; **không bắt Throwable rồi bỏ qua tất cả**, vì như vậy sẽ che bug trong decoder. Nên thêm corpus các header hợp lệ, length ở boundary, checksum sai và frame lồng/ghép theo protocol.
+This is a basic fuzz smoke test, not a complete fuzzing harness. When extending it, separate expected protocol exceptions from programming bugs; **never catch Throwable and ignore everything**, as that hides decoder bugs. Add a corpus of valid headers, boundary lengths, bad checksums, and nested/coalesced frames matching the protocol.
 
-## 18. Mỗi Channel cần decoder state riêng
+## 18. Each Channel Needs Its Own Decoder State
 
-**ByteToMessageDecoder không được đánh dấu @Sharable** và không nên dùng chung một instance cho nhiều Channel. Nó quản lý cumulation và state đọc của từng luồng byte; nếu hai Channel dùng chung một decoder instance, dữ liệu của hai client có thể bị trộn hoặc state nội bộ bị tranh chấp.
+**ByteToMessageDecoder must not be marked @Sharable** and must not share one instance across multiple Channels. It manages cumulation and read state for an individual byte stream; sharing one decoder instance between two Channels can mix client data or race on internal state.
 
 ~~~java
-// ĐÚNG: tạo decoder mới cho mỗi Channel.
+// CORRECT: create a new decoder per Channel.
 bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
     @Override
     protected void initChannel(SocketChannel channel) {
@@ -1091,10 +1091,10 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
 });
 ~~~
 
-Không làm như sau:
+Never do this:
 
 ~~~java
-// SAI: dùng chung một ByteToMessageDecoder cho nhiều Channel.
+// WRONG: sharing one ByteToMessageDecoder across multiple Channels.
 ProtocolFrameDecoder shared = new ProtocolFrameDecoder();
 
 bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
@@ -1105,96 +1105,96 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
 });
 ~~~
 
-**ChannelInitializer** được Netty thiết kế để khởi tạo pipeline cho từng Channel; hãy tạo instance decoder có state trong **initChannel**. Một handler chỉ có thể chia sẻ nếu được thiết kế đúng contract **@Sharable**, không giữ state riêng per-Channel và an toàn đa luồng. Không tự gắn @Sharable lên decoder có cumulation.
+Netty's **ChannelInitializer** is designed to initialize pipelines per Channel; instantiate stateful decoders inside **initChannel**. A handler can only be shared if designed to honor **@Sharable**, holding no per-Channel state and remaining thread-safe. Never slap `@Sharable` onto a cumulating decoder.
 
-## 19. Kiểm thử ở cấp socket thật và tải thực tế
+## 19. Testing at Real Socket Level and Realistic Load
 
-**EmbeddedChannel** cho phép quyết định chính xác fragment boundaries, điều này rất hữu ích cho unit test. Nhưng nó không kiểm tra đầy đủ:
-- NIO/epoll/kqueue transport và cách EventLoop dispatch read.
-- Socket receive buffer, kernel coalescing, packet retransmission.
-- TLS handshake, encrypted records và lỗi chứng chỉ.
-- Client đọc chậm, write buffer watermarks và áp lực outbound.
-- Shutdown khi đang có I/O hoặc native ByteBuf allocation.
+**EmbeddedChannel** lets you control exact fragment boundaries, which is invaluable for unit tests. However, it does not test:
+- NIO/epoll/kqueue transports and EventLoop read dispatch.
+- Socket receive buffers, kernel coalescing, and packet retransmissions.
+- TLS handshakes, encrypted records, and certificate errors.
+- Slow-reading clients, write buffer watermarks, and outbound pressure.
+- Shutdown mid-I/O or native ByteBuf allocations.
 
-Integration test nên mở server/client TCP thật và gửi:
-1. Header và payload bằng nhiều lần write/flush riêng.
-2. Nhiều frame liên tiếp trước khi đọc phản hồi.
-3. Header hợp lệ nhưng body không bao giờ đủ.
-4. Frame quá lớn và magic/version sai.
-5. Kết nối bị đóng giữa header hoặc giữa payload.
-6. Nhiều client cùng gửi burst, trong khi server xử lý chậm.
+Integration tests should open real TCP servers/clients and send:
+1. Header and payload across separate write/flush calls.
+2. Multiple consecutive frames before reading responses.
+3. Valid headers whose bodies never complete.
+4. Oversized frames and invalid magic/versions.
+5. Connections closed mid-header or mid-payload.
+6. Multiple clients sending bursts while the server processes slowly.
 
-**Không thể ép OS phải tạo đúng một callback channelRead cho mỗi lần write/flush.** TCP stack có thể gom các lần gửi hoặc chia nhỏ tùy tình trạng mạng. Vì vậy, kiểm tra chính xác từng split dùng EmbeddedChannel; integration test xác nhận giao thức vẫn đúng qua socket thật, không assert số lần callback phải bằng số lần write.
+**You cannot force the OS to fire exactly one channelRead callback per write/flush call.** TCP stacks may coalesce writes or fragment them depending on network state. Therefore, test exact splits with EmbeddedChannel; integration tests confirm the protocol works end-to-end over real sockets without asserting callback counts equal write counts.
 
-### Kiểm thử client đọc chậm
+### Testing Slow-Reading Clients
 
-Tạo client không đọc response hoặc giới hạn tốc độ đọc. Server cần chứng minh:
-- **Channel.isWritable()** chuyển trạng thái theo watermarks khi outbound buffer tăng.
-- Ứng dụng dừng hoặc giảm nguồn sinh response.
-- Queue riêng có giới hạn; không giữ vô hạn các ByteBuf outbound.
-- Write Future được quan sát và timeout/close giải phóng pending state.
-- Khi client đọc trở lại hoặc kết nối đóng, tài nguyên được thu hồi theo ownership.
+Create a client that stops reading responses or throttles its read rate. The server must prove:
+- **Channel.isWritable()** transitions per watermarks as outbound buffers fill.
+- The application pauses or throttles response producers.
+- Custom queues are bounded, never holding unbounded outbound ByteBufs.
+- Write Futures are monitored and timeouts/closures release pending state.
+- When the client resumes reading or disconnects, resources are reclaimed per ownership.
 
-## 20. Charset, compression và payload validation
+## 20. Charset, Compression, and Payload Validation
 
-Frame decoder chỉ khôi phục ranh giới message. Nó chưa chứng minh nội dung bên trong là hợp lệ.
+A frame decoder only recovers message boundaries. It does not prove internal contents are valid.
 
-### UTF-8 không hợp lệ
+### Invalid UTF-8
 
-**StringDecoder(StandardCharsets.UTF_8)** tiện cho protocol text, nhưng decoder charset mặc định có thể thay thế một số chuỗi byte sai bằng ký tự replacement thay vì từ chối theo chính sách ứng dụng. Nếu protocol yêu cầu UTF-8 nghiêm ngặt, dùng **CharsetDecoder** với **CodingErrorAction.REPORT** và test các chuỗi:
-- Byte continuation đứng riêng.
-- Multi-byte sequence bị cắt ở cuối frame.
-- Overlong/sequence không hợp lệ theo UTF-8.
-- Ký tự hợp lệ bị chia qua các TCP read nhưng nằm đầy đủ trong cùng frame.
+**StringDecoder(StandardCharsets.UTF_8)** is convenient for text protocols, yet default charset decoders can substitute malformed byte sequences with replacement characters instead of rejecting them per application policy. If the protocol mandates strict UTF-8, use **CharsetDecoder** with **CodingErrorAction.REPORT** and test sequences such as:
+- Lone continuation bytes.
+- Multi-byte sequences truncated at the end of a frame.
+- Overlong or invalid UTF-8 sequences.
+- Valid characters split across TCP reads yet intact within one frame.
 
-Ranh giới charset phải áp dụng **sau framing**: không decode từng mảnh TCP độc lập thành String, vì một ký tự UTF-8 nhiều byte có thể bị chia giữa hai lần read.
+Charset boundaries must apply **after framing**: never decode individual TCP fragments independently into Strings, because a multi-byte UTF-8 character can split across two reads.
 
-### Compression bomb
+### Compression Bombs
 
-Nếu payload là dữ liệu nén, giới hạn **compressed frame length** không đủ. Decoder giải nén có thể tạo ra lượng dữ liệu lớn hơn nhiều lần. Hãy giới hạn:
-- Số byte output sau giải nén.
-- Tỷ lệ nở nếu protocol cần giới hạn.
-- Thời gian/CPU cho một message.
-- Số message giải nén đồng thời.
-- Tổng bytes giữ trong worker/outbound queue.
+If payloads are compressed, limiting **compressed frame length** is insufficient. Decompression can produce far larger data. Cap:
+- Output bytes after decompression.
+- Expansion ratio if required by protocol.
+- Time/CPU spent per message.
+- Concurrent decompression tasks.
+- Total bytes retained in worker/outbound queues.
 
-### Validate trước khi tạo object graph lớn
+### Validate Before Building Huge Object Graphs
 
-Sau khi frame hoàn chỉnh:
+Once a frame completes:
 1. Validate magic/version/length/checksum.
-2. Validate field count, nesting depth và tổng kích thước string/binary.
-3. Chỉ sau đó mới parse JSON/Protobuf/format phức tạp.
-4. Không để một payload hợp lệ ở wire nhưng có object graph khổng lồ làm cạn heap.
+2. Validate field counts, nesting depth, and total string/binary sizes.
+3. Only then parse JSON/Protobuf/complex formats.
+4. Never let a wire-valid payload build an object graph huge enough to exhaust the heap.
 
-## 21. Checklist review codec và framing
+## 21. Codec and Framing Review Checklist
 
-Trước khi đưa codec vào pipeline production, kiểm tra:
+Before deploying a codec to production pipelines, check:
 
-1. Định nghĩa frame có nêu rõ byte order, length bao gồm hay không bao gồm header, delimiter và checksum không?
-2. Decoder có chờ đủ header trước khi đọc field không?
-3. Nếu payload chưa đủ, decoder có giữ nguyên readerIndex và không phát frame dở dang không?
-4. Nếu có nhiều frame trong một cumulation, decoder có phát hết theo đúng thứ tự không?
-5. Frame đúng max length có được chấp nhận, frame vượt max bị từ chối ngay đúng thời điểm không?
-6. Length âm, nhỏ hơn header, overflow và giá trị không hợp lệ có bị từ chối trước allocation không?
-7. Channel đóng giữa frame có policy truncated rõ ràng không?
-8. Decoder có xử lý magic/version/checksum/payload invalid và close/discard/resync theo spec không?
-9. ByteBuf phát ra có ownership rõ ràng, retained buffer được release đúng, không double release không?
-10. Mỗi Channel có instance decoder riêng, không chia sẻ ByteToMessageDecoder stateful không?
-11. Có test fragmentation, coalescing, mọi điểm chia, exact boundary, malformed và random input không?
-12. Có integration test socket thật, slow peer, TLS và shutdown giữa I/O không?
-13. Có giới hạn memory/CPU cho compression, string parsing và object graph không?
-14. Có log/metric đủ để điều tra lỗi nhưng không ghi payload nhạy cảm hoặc blocking EventLoop không?
+1. Does the frame spec clearly state byte order, whether length includes/excludes headers, delimiters, and checksums?
+2. Does the decoder wait for a full header before reading fields?
+3. When payload is incomplete, does the decoder keep `readerIndex` unchanged and emit no partial frame?
+4. When multiple frames sit in cumulation, does the decoder emit all of them in order?
+5. Are exact-max frames accepted and over-max frames rejected at the exact right moment?
+6. Are negative lengths, lengths smaller than header, overflows, and invalid values rejected before allocating?
+7. Does mid-frame Channel closure have an explicit truncated-frame policy?
+8. Does the decoder handle invalid magic/version/checksum/payload and close/discard/resync per spec?
+9. Do emitted ByteBufs have clear ownership, with retained buffers released properly and no double releases?
+10. Does every Channel get its own decoder instance without sharing stateful `ByteToMessageDecoder`s?
+11. Are there tests for fragmentation, coalescing, every split point, exact boundaries, malformed data, and random inputs?
+12. Are there real-socket integration tests for slow peers, TLS, and shutdown mid-I/O?
+13. Are memory/CPU limits in place for compression, string parsing, and object graphs?
+14. Are logs/metrics sufficient for debugging without logging sensitive payloads or blocking the EventLoop?
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Netty 4.1 — ByteToMessageDecoder](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html): cumulation, decode, decodeLast và vòng đời decoder.
-- [Netty 4.1 — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): cấu hình length field, max frame length, failFast và discard.
-- [Netty 4.1 — LineBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html): framing theo CR/LF và giới hạn dòng.
-- [Netty 4.1 — DelimiterBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/DelimiterBasedFrameDecoder.html): framing theo delimiter.
-- [Netty 4.1 — EmbeddedChannel](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): test inbound/outbound pipeline trong bộ nhớ.
-- [Netty — Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html): ownership, retain/release và derived ByteBuf.
-- [Netty 4.1 — CorruptedFrameException](https://netty.io/4.1/api/io/netty/handler/codec/CorruptedFrameException.html) và [TooLongFrameException](https://netty.io/4.1/api/io/netty/handler/codec/TooLongFrameException.html): phân loại lỗi framing.
+- [Netty 4.1 — ByteToMessageDecoder](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html): cumulation, decode, decodeLast, and decoder lifecycle.
+- [Netty 4.1 — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): length field configuration, max frame length, failFast, and discard.
+- [Netty 4.1 — LineBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html): CR/LF framing and line limits.
+- [Netty 4.1 — DelimiterBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/DelimiterBasedFrameDecoder.html): delimiter framing.
+- [Netty 4.1 — EmbeddedChannel](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): testing inbound/outbound pipelines in memory.
+- [Netty — Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html): ownership, retain/release, and derived ByteBufs.
+- [Netty 4.1 — CorruptedFrameException](https://netty.io/4.1/api/io/netty/handler/codec/CorruptedFrameException.html) and [TooLongFrameException](https://netty.io/4.1/api/io/netty/handler/codec/TooLongFrameException.html): framing error classification.
 
-Các ví dụ dựa trên API Netty **4.1.x**. Khi áp dụng, hãy kiểm tra đúng phiên bản dependency và hợp đồng protocol đang chạy. Các test minh họa tập trung vào framing và ownership; Content QA chuyên môn, kiểm thử tải và đánh giá bảo mật vẫn là những bước riêng.
+Examples are based on Netty **4.1.x** APIs. When applying them, verify exact dependency versions and your active protocol contract. The sample tests focus on framing and ownership; technical content QA, load testing, and security reviews remain separate steps.
 
-**Ghi nhớ:** TCP là **byte stream**, không giữ ranh giới message của ứng dụng. Decoder phải giữ nguyên byte khi header/body chưa đủ, phát hết frame hoàn chỉnh theo đúng thứ tự, validate length trước allocation và xử lý rõ frame quá dài, malformed hoặc bị cắt. **EmbeddedChannel** cho phép kiểm soát chính xác fragment/coalescing và kiểm tra từng điểm chia; integration test socket thật xác minh hành vi end-to-end mà không giả định số lần write bằng số lần channelRead. Mỗi ByteBuf phát ra cần ownership rõ ràng: release khi consume, bàn giao khi forward, và release mọi retained buffer ở nhánh lỗi. Một codec chỉ đáng tin khi nó hoạt động với **mọi ranh giới byte hợp lệ**, từ chối dữ liệu sai có kiểm soát và không làm leak bộ nhớ dưới tải.
+**Takeaway:** TCP is a **byte stream** that does not preserve application message boundaries. Decoders must preserve bytes when headers/bodies are incomplete, emit all complete frames in order, validate lengths prior to allocation, and cleanly handle oversized, malformed, or truncated frames. **EmbeddedChannel** gives exact control over fragmentation/coalescing and every split boundary; real-socket integration tests verify end-to-end behavior without assuming write counts equal channelRead counts. Every emitted ByteBuf needs explicit ownership: release when consuming, transfer when forwarding, and release retained buffers on error paths. A codec is trustworthy only when it works across **every valid byte boundary**, rejects bad data safely, and never leaks memory under load.

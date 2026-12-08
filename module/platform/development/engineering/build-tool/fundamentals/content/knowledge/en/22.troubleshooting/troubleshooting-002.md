@@ -1,154 +1,154 @@
-# Xác định lỗi thuộc môi trường, cấu hình hay thực thi tác vụ
+# Identifying Whether an Error Belongs to Environment, Configuration, or Task Execution
 
-Khi một lệnh Gradle thất bại, thông báo cuối cùng thường chỉ cho biết build đã dừng ở đâu. Muốn tìm đúng nguyên nhân, cần xác định lỗi xuất hiện trong giai đoạn nào và thành phần nào chịu trách nhiệm: môi trường chạy Gradle, cấu hình build, quá trình phân giải dependency hay action của một task.
+When a Gradle command fails, the final message usually only indicates where the build stopped. To find the real cause, you need to determine which phase the error appeared in and which component is responsible: the Gradle runtime environment, build configuration, dependency resolution, or a task's action.
 
-Ví dụ, lỗi không tìm thấy JDK có thể xảy ra trước khi Gradle đọc build script. Lỗi plugin không tìm thấy thường xảy ra khi Gradle cấu hình build và phân giải plugin. Lỗi biên dịch Java xảy ra khi task compiler thực thi. Cả ba đều làm lệnh build trả về mã lỗi, nhưng cách xử lý hoàn toàn khác nhau.
+For example, a missing JDK error can occur before Gradle reads the build script. A plugin-not-found error usually occurs when Gradle configures the build and resolves plugins. A Java compilation error occurs when the compiler task executes. All three cause the build command to return an error code, yet the troubleshooting steps are completely different.
 
-Bài này trình bày một quy trình chẩn đoán theo vòng đời build, giúp thu hẹp nguyên nhân trước khi thay đổi code hoặc cấu hình.
+This lesson presents a diagnostic workflow aligned with the build lifecycle to help narrow down the cause before modifying code or configuration.
 
-## 1. Bắt đầu từ vòng đời của một Gradle build
+## 1. Start from the Lifecycle of a Gradle Build
 
-Một lần gọi Gradle thường đi qua ba giai đoạn chính: initialization, configuration và execution. Trước các giai đoạn này, Gradle Wrapper và JVM cũng phải khởi động thành công.
+A Gradle invocation typically goes through three main phases: initialization, configuration, and execution. Before these phases, the Gradle Wrapper and JVM must also start successfully.
 
 ~~~text
-Lệnh ./gradlew ...
+Command ./gradlew ...
        |
        v
 Gradle Wrapper / JVM startup
-Tìm wrapper, tải distribution nếu cần,
-chọn JVM và khởi động Gradle
+Locate wrapper, download distribution if needed,
+select JVM, and start Gradle
        |
        v
 1. Initialization
-Đọc settings.gradle(.kts)
-Tạo Gradle và Project model
-Xác định các project trong build
+Read settings.gradle(.kts)
+Create Gradle and Project models
+Identify projects in the build
        |
        v
 2. Configuration
-Đọc build.gradle(.kts)
-Áp dụng plugin
-Cấu hình task và dependency
-Xây dựng task graph
+Read build.gradle(.kts)
+Apply plugins
+Configure tasks and dependencies
+Build task graph
        |
        v
 Dependency / variant resolution
-Tìm component, version, artifact phù hợp
+Find matching components, versions, and artifacts
        |
        v
 3. Execution
-Chạy task theo graph
+Run tasks according to the graph
 Compile, test, package, copy, deploy...
        |
        v
 Build result
-SUCCESS hoặc FAILED
+SUCCESS or FAILED
 ~~~
 
-| Giai đoạn | Gradle đang làm gì? | Ví dụ lỗi thường gặp |
+| Phase | What is Gradle doing? | Common error examples |
 |---|---|---|
-| Wrapper/JVM startup | Tìm Gradle distribution, chọn JVM và khởi động | Không tải được distribution, sai JDK, JVM không khởi động |
-| Initialization | Đọc settings, xác định root project, included builds và project | Không đọc được settings, project path sai |
-| Configuration | Đọc build script, áp dụng plugin, cấu hình task | Syntax error, plugin không tìm thấy, cấu hình task không hợp lệ |
-| Dependency resolution | Tìm module, version, metadata, variant và artifact | Repository lỗi, thiếu credential, không có variant tương thích |
-| Execution | Thực thi task và chương trình bên ngoài | Compile error, test fail, permission denied khi ghi output |
+| Wrapper/JVM startup | Locate Gradle distribution, choose JVM, and start up | Failed to download distribution, wrong JDK, JVM fails to start |
+| Initialization | Read settings, determine root project, included builds, and subprojects | Cannot read settings, invalid project path |
+| Configuration | Read build scripts, apply plugins, configure tasks | Syntax error, plugin not found, invalid task configuration |
+| Dependency resolution | Find modules, versions, metadata, variants, and artifacts | Repository error, missing credentials, no compatible variant |
+| Execution | Execute tasks and external programs | Compile error, test failure, permission denied writing output |
 
-Dependency resolution có thể được kích hoạt trong những thời điểm khác nhau vì Gradle dùng cấu hình lazy. Một số configuration chỉ được resolve khi task cần đến chúng. Do đó, lỗi resolve dependency có thể xuất hiện trong lúc Gradle chuẩn bị task hoặc ngay trước khi task chạy.
+Dependency resolution can be triggered at different times because Gradle uses lazy configuration. Some configurations are only resolved when a task requires them. Therefore, a dependency resolution error may appear while Gradle prepares a task or right before the task runs.
 
-Điểm cần nhớ: tên task xuất hiện trong log không tự động có nghĩa lỗi nằm trong task action. Gradle có thể đang resolve input hoặc cấu hình task đó trước khi thực thi.
+Point to remember: a task name appearing in the log does not automatically mean the error is inside the task action. Gradle might be resolving inputs or configuring that task prior to execution.
 
-## 2. Ba nhóm nguyên nhân chính
+## 2. Three Main Cause Categories
 
-Có thể bắt đầu bằng ba nhóm lớn:
+You can start with three broad categories:
 
-**Lỗi môi trường** xảy ra khi máy hoặc tiến trình Gradle không có điều kiện cần thiết để chạy: JDK không phù hợp, thiếu quyền, hết dung lượng, network/proxy lỗi, file bị khóa hoặc tiến trình không khởi động được.
+**Environment errors** occur when the machine or Gradle process lacks the conditions required to run: incompatible JDK, missing permissions, out of disk space, network/proxy errors, locked files, or process startup failures.
 
-**Lỗi cấu hình** xảy ra khi Gradle không thể xây dựng build model hợp lệ: settings/build script sai, plugin không áp dụng được, project path không tồn tại, property thiếu hoặc task được cấu hình không hợp lệ.
+**Configuration errors** occur when Gradle cannot construct a valid build model: broken settings/build scripts, inapplicable plugins, non-existent project paths, missing properties, or invalid task configurations.
 
-**Lỗi thực thi task** xảy ra sau khi Gradle đã xây dựng task graph và bắt đầu chạy công việc: compiler thất bại, test thất bại, task đọc/ghi file lỗi hoặc chương trình con trả về exit code khác 0.
+**Task execution errors** occur after Gradle has constructed the task graph and started executing work: compiler failure, test failure, task file read/write errors, or a child process returning a non-zero exit code.
 
-Dependency resolution là một điểm cần nhận diện riêng khi chẩn đoán. Nó thường gắn với cấu hình dependency và repository, nhưng cũng chịu ảnh hưởng của môi trường mạng, credential, metadata và variant.
+Dependency resolution is a distinct area to identify during diagnosis. It is often tied to dependency and repository configuration, yet it is also affected by network environment, credentials, metadata, and variants.
 
-| Nhóm | Câu hỏi đầu tiên | Bằng chứng thường thấy |
+| Category | First question | Common evidence |
 |---|---|---|
-| Môi trường | Gradle/JVM có thể khởi động và truy cập tài nguyên cần thiết không? | Wrapper, JVM, permission, network, disk, lock |
-| Cấu hình | Gradle có thể đọc và cấu hình build hợp lệ không? | Settings, build script, plugin, property, task configuration |
-| Resolution | Gradle có tìm được dependency/variant cần thiết không? | Repository, version, metadata, credentials, variant |
-| Thực thi | Task action hoặc process nào đã thất bại? | Compiler, test worker, archive, external process, output file |
+| Environment | Can Gradle/JVM start and access required resources? | Wrapper, JVM, permissions, network, disk, file locks |
+| Configuration | Can Gradle read and configure a valid build? | Settings, build scripts, plugins, properties, task configuration |
+| Resolution | Can Gradle find the required dependencies/variants? | Repositories, versions, metadata, credentials, variants |
+| Execution | Which task action or process failed? | Compiler, test worker, archive, external process, output files |
 
-Một lỗi có thể liên quan đến nhiều nhóm. Ví dụ, compile task báo thiếu class có thể do code import sai, compile classpath thiếu dependency hoặc dependency resolution thất bại. Cần lần theo bằng chứng thay vì phân loại chỉ từ một dòng thông báo.
+An error can involve multiple categories. For instance, a compile task reporting a missing class could stem from a wrong import in code, a missing dependency on the compile classpath, or failed dependency resolution. Follow the evidence rather than categorizing from a single message line.
 
-## 3. Bước đầu tiên: xác định lệnh và môi trường thực sự được dùng
+## 3. First Step: Identify the Command and Environment Actually Used
 
-Trước khi sửa build, ghi lại cách lệnh được gọi. Cùng một repository có thể chạy bằng những môi trường khác nhau:
+Before editing the build, record how the command was invoked. The same repository can be run in different environments:
 
-- Gradle Wrapper trong terminal.
-- Gradle được cài toàn hệ thống.
-- Gradle chạy từ IDE.
-- CI runner với biến môi trường và secret riêng.
-- Container hoặc remote build agent.
+- Gradle Wrapper in the terminal.
+- Globally installed Gradle.
+- Gradle run from the IDE.
+- CI runner with its own environment variables and secrets.
+- Container or remote build agent.
 
-Nếu terminal dùng Wrapper nhưng IDE dùng một Gradle distribution khác, kết quả có thể khác nhau. Nếu terminal và IDE chọn JDK khác nhau, lỗi có thể chỉ xuất hiện ở một nơi.
+If the terminal uses the Wrapper while the IDE uses a different Gradle distribution, results may differ. If the terminal and IDE pick different JDKs, the error might only appear in one place.
 
-### Luôn kiểm tra Gradle Wrapper
+### Always check the Gradle Wrapper
 
-Trong project có Wrapper, ưu tiên chạy:
+In a project with a Wrapper, prefer running:
 
 ~~~shell
 ./gradlew build
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\gradlew.bat build
 ~~~
 
-Wrapper chọn Gradle distribution được khai báo trong file:
+The Wrapper selects the Gradle distribution declared in:
 
 ~~~text
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
 ~~~
 
-Nếu Wrapper chưa tải được distribution, build có thể thất bại trước khi đọc settings hoặc build script. Trong trường hợp này, xem URL, network, proxy, TLS certificate, quyền ghi vào Gradle User Home và dung lượng đĩa.
+If the Wrapper fails to download the distribution, the build can fail before reading settings or build scripts. In this case, check the URL, network, proxy, TLS certificates, write permissions to Gradle User Home, and disk space.
 
-Không nên thay Wrapper bằng một lệnh Gradle cài toàn hệ thống chỉ để thử nhanh mà không ghi lại sự khác biệt về version. Điều đó có thể che giấu lỗi tương thích giữa Wrapper và môi trường.
+Do not swap the Wrapper for a globally installed Gradle command just for a quick test without recording the version difference. Doing so can hide compatibility issues between the Wrapper and the environment.
 
-### Ghi nhận version và JVM
+### Record versions and JVM
 
-Chạy:
+Run:
 
 ~~~shell
 ./gradlew --version
 ~~~
 
-Lệnh này giúp xác định Gradle version, JVM đang chạy Gradle và thông tin môi trường liên quan. Nếu lệnh này cũng thất bại, hãy xử lý vấn đề Wrapper/JVM trước khi điều tra task.
+This command helps determine the Gradle version, the JVM running Gradle, and related environment details. If this command also fails, resolve the Wrapper/JVM issue before investigating tasks.
 
-Đối chiếu thêm:
+Cross-check further:
 
 ~~~shell
 java -version
 javac -version
 ~~~
 
-Hai lệnh này cho biết Java được tìm thấy qua PATH. Chúng không nhất thiết là JDK mà Gradle daemon hoặc IDE đang sử dụng.
+These two commands show the Java found on PATH. They are not necessarily the JDK that the Gradle daemon or IDE is using.
 
-## 4. Phân biệt JVM chạy Gradle với Java toolchain
+## 4. Distinguishing the JVM Running Gradle from Java Toolchains
 
-Một nguyên nhân thường gây nhầm lẫn là project có thể dùng nhiều JDK cho các mục đích khác nhau.
+A common source of confusion is that a project can use multiple JDKs for different purposes.
 
-- **Gradle JVM** là JVM chạy Gradle daemon và build logic.
-- **Java toolchain** là JDK/JRE được task Java chọn để compile, test hoặc chạy Java tool.
-- **IDE Gradle JVM** là JVM IDE dùng khi import/sync hoặc chạy Gradle từ IDE.
-- **JAVA_HOME/PATH** ảnh hưởng cách shell tìm Java và cách Wrapper/Gradle được khởi động, tùy cấu hình.
+- **Gradle JVM**: the JVM running the Gradle daemon and build logic.
+- **Java toolchain**: the JDK/JRE selected by Java tasks to compile, test, or run Java tools.
+- **IDE Gradle JVM**: the JVM the IDE uses when importing/syncing or running Gradle from the IDE.
+- **JAVA_HOME/PATH**: affects how the shell locates Java and how the Wrapper/Gradle is launched, depending on configuration.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 java {
@@ -158,77 +158,77 @@ java {
 }
 ~~~
 
-Project yêu cầu toolchain Java 21 cho các task Java phù hợp. Điều đó không tự động có nghĩa Gradle daemon cũng phải chạy bằng Java 21. Gradle daemon cần một JVM tương thích với phiên bản Gradle đang dùng; toolchain phục vụ compiler/runtime của project.
+The project requires a Java 21 toolchain for compatible Java tasks. That does not automatically mean the Gradle daemon must also run on Java 21. The Gradle daemon needs a JVM compatible with the Gradle version in use; the toolchain serves the project's compiler/runtime.
 
-### Dấu hiệu lỗi JDK/JVM
+### Signs of JDK/JVM errors
 
-| Thông báo hoặc triệu chứng | Hướng điều tra |
+| Message or symptom | Investigation direction |
 |---|---|
-| JAVA_HOME is set to an invalid directory | Kiểm tra đường dẫn và JDK tại JAVA_HOME |
-| Could not determine java version | Kiểm tra Java được Wrapper/Gradle chọn và khả năng tương thích |
-| Unsupported class file major version | Kiểm tra JDK/Gradle/plugin đọc hoặc chạy bytecode phiên bản nào |
-| No matching toolchains found | Kiểm tra toolchain yêu cầu, JDK đã cài và cấu hình toolchain download |
-| Build chạy trong terminal nhưng lỗi ở IDE | So sánh Gradle JVM và Gradle distribution của IDE |
-| Compiler dùng sai Java version | Kiểm tra Java toolchain và task compiler |
+| JAVA_HOME is set to an invalid directory | Check the path and JDK at JAVA_HOME |
+| Could not determine java version | Check the Java selected by Wrapper/Gradle and compatibility |
+| Unsupported class file major version | Check which JDK/Gradle/plugin is reading or running which bytecode version |
+| No matching toolchains found | Check required toolchain, installed JDKs, and toolchain download configuration |
+| Build works in terminal but fails in IDE | Compare the IDE's Gradle JVM and Gradle distribution |
+| Compiler uses wrong Java version | Check Java toolchain and compiler task configuration |
 
-### Kiểm tra cấu hình Java
+### Check Java configuration
 
-Tìm các thiết lập liên quan:
+Look up the relevant settings:
 
-- JAVA_HOME và PATH của terminal.
-- org.gradle.java.home trong gradle.properties hoặc cấu hình người dùng.
-- Java toolchain trong build script/convention plugin.
-- Gradle JVM trong IDE.
-- JDK cài trên máy hoặc được cung cấp bởi CI image.
+- Terminal's JAVA_HOME and PATH.
+- org.gradle.java.home in gradle.properties or user configuration.
+- Java toolchain in build scripts/convention plugins.
+- Gradle JVM in the IDE.
+- JDKs installed on the machine or provided by the CI image.
 
-Không thay đổi đồng thời mọi thiết lập. Trước tiên xác định JVM nào thực sự được dùng ở giai đoạn thất bại.
+Do not change all settings simultaneously. First identify which JVM is actually being used at the failing stage.
 
-## 5. Lỗi môi trường: Wrapper, daemon, network và tài nguyên máy
+## 5. Environment Errors: Wrapper, Daemon, Network, and Machine Resources
 
-Nếu Gradle chưa thể khởi động hoặc không truy cập được tài nguyên cần thiết, hãy điều tra môi trường trước.
+If Gradle cannot start yet or cannot access required resources, investigate the environment first.
 
-### Wrapper không tải được Gradle distribution
+### Wrapper fails to download Gradle distribution
 
-Các nguyên nhân có thể gồm:
+Possible causes include:
 
-- Không truy cập được URL distribution.
-- Proxy không được cấu hình cho tiến trình Gradle.
-- TLS inspection hoặc certificate của tổ chức không được JVM tin cậy.
-- Máy chủ distribution tạm thời không khả dụng.
-- Không có quyền ghi vào Gradle User Home.
-- Dung lượng đĩa không đủ để tải/giải nén distribution.
+- Cannot reach the distribution URL.
+- Proxy is not configured for the Gradle process.
+- TLS inspection or corporate certificate is not trusted by the JVM.
+- Distribution server is temporarily unavailable.
+- No write permissions in Gradle User Home.
+- Insufficient disk space to download/extract the distribution.
 
-Kiểm tra distributionUrl, network/proxy và log của Wrapper. Nếu máy chỉ thất bại khi tải distribution lần đầu, nhưng chạy được sau khi distribution đã có trong cache, đây là dấu hiệu cần điều tra truy cập mạng hoặc quyền ghi cache.
+Check distributionUrl, network/proxy, and Wrapper logs. If the machine only fails when downloading the distribution the first time, yet runs fine once the distribution is cached, this points to network access or cache write permissions.
 
 ### Gradle daemon
 
-Gradle daemon là tiến trình nền được tái sử dụng giữa các lần build. Daemon giúp tránh chi phí khởi động JVM và nạp build logic lặp lại.
+The Gradle daemon is a background process reused between builds. It avoids repeated JVM startup and build logic loading overhead.
 
-Có thể kiểm tra trạng thái:
+You can check status:
 
 ~~~shell
 ./gradlew --status
 ~~~
 
-Dừng daemon:
+Stop the daemon:
 
 ~~~shell
 ./gradlew --stop
 ~~~
 
-Sau đó chạy lại build để xem lỗi có liên quan đến trạng thái tiến trình nền hay không.
+Then re-run the build to see whether the error is related to background process state.
 
-Một số tình huống đáng xem xét:
+Situations worth checking:
 
-- Daemon bị dừng do thiếu bộ nhớ.
-- JVM daemon dùng option không tương thích.
-- Daemon cũ giữ trạng thái môi trường hoặc file handle.
-- Plugin hoặc build logic gây lỗi trong tiến trình daemon.
-- Máy có giới hạn process/thread hoặc tài nguyên hệ thống.
+- The daemon was killed due to out-of-memory.
+- The daemon JVM uses incompatible options.
+- An old daemon holds stale environment state or file handles.
+- A plugin or build logic causes an error inside the daemon process.
+- The machine has process/thread limits or system resource constraints.
 
-Dừng daemon là phép thử có kiểm soát; nó không tự sửa lỗi cấu hình hoặc lỗi code. Nếu lỗi tái diễn, xem log daemon tương ứng với Gradle version và thời điểm chạy.
+Stopping the daemon is a controlled test; it does not fix configuration or code bugs by itself. If the error recurs, inspect the daemon log corresponding to the Gradle version and timestamp.
 
-Log daemon thường nằm trong Gradle User Home dưới cấu trúc:
+Daemon logs are usually in Gradle User Home under the structure:
 
 ~~~text
 caches/
@@ -238,44 +238,44 @@ daemon/
     daemon-<pid>.out.log
 ~~~
 
-Vị trí thực tế phụ thuộc Gradle User Home. Có thể xác định Gradle User Home qua môi trường hoặc cấu hình người dùng.
+The actual location depends on Gradle User Home. You can determine Gradle User Home via environment variables or user configuration.
 
-### Network, proxy và repository
+### Network, proxy, and repositories
 
-Một lỗi network có thể xuất hiện khi resolve plugin hoặc dependency. Cần phân biệt:
+A network error can occur when resolving plugins or dependencies. Distinguish between:
 
-- Không truy cập được Gradle distribution.
-- Không truy cập được plugin repository.
-- Không truy cập được dependency repository.
-- DNS/TLS/proxy lỗi.
-- Repository yêu cầu authentication.
-- Server trả về HTTP 401, 403, 404 hoặc 5xx.
+- Cannot reach the Gradle distribution.
+- Cannot reach the plugin repository.
+- Cannot reach the dependency repository.
+- DNS/TLS/proxy errors.
+- Repository requires authentication.
+- Server returns HTTP 401, 403, 404, or 5xx.
 
-Các loại repository có thể được cấu hình ở những vị trí khác nhau. Plugin DSL thường dùng pluginManagement.repositories trong settings; dependency của project dùng repositories trong build script hoặc dependency resolution management.
+Different repository types can be configured in different places. The Plugin DSL typically uses pluginManagement.repositories in settings; project dependencies use repositories in build scripts or dependency resolution management.
 
-Nếu plugin không resolve được, thêm repository vào repositories của project có thể không giải quyết đúng vấn đề. Hãy kiểm tra repository ở đúng lớp.
+If a plugin cannot be resolved, adding a repository to the project's repositories block may not solve the problem. Check the repository at the right layer.
 
-### Quyền truy cập, file lock và dung lượng
+### Permissions, file locks, and disk space
 
-Các thông báo như AccessDeniedException, Permission denied, Read-only file system, No space left on device hoặc lỗi tạo thư mục thường chỉ ra vấn đề môi trường/filesystem.
+Messages such as AccessDeniedException, Permission denied, Read-only file system, No space left on device, or directory creation errors usually indicate environment/filesystem issues.
 
-Kiểm tra:
+Check:
 
-- User chạy Gradle có quyền đọc source và ghi thư mục build không.
-- Gradle User Home có quyền ghi không.
-- Antivirus/indexer có đang khóa file output không.
-- Có tiến trình khác đang sử dụng file không.
-- Dung lượng đĩa và inode có đủ không.
-- Path có quá dài hoặc chứa ký tự không được công cụ bên ngoài hỗ trợ không.
-- CI workspace có quyền sở hữu đúng không.
+- Does the user running Gradle have permissions to read sources and write to the build directory?
+- Is Gradle User Home writable?
+- Is an antivirus/indexer locking output files?
+- Is another process using the files?
+- Are disk space and inodes sufficient?
+- Is the path too long or containing characters unsupported by external tools?
+- Does the CI workspace have the right ownership?
 
-Không xóa Gradle cache hoặc thư mục build hàng loạt khi chưa xác định file nào bị lỗi. Trước tiên đọc exception đầy đủ và xác định đường dẫn cụ thể.
+Do not delete the Gradle cache or build directories wholesale without identifying which file is failing. First read the full exception and pinpoint the exact path.
 
-## 6. Lỗi initialization và settings
+## 6. Initialization and Settings Errors
 
-Initialization xảy ra trước khi Gradle cấu hình từng project. Các vấn đề ở đây thường liên quan đến settings và cấu trúc build.
+Initialization happens before Gradle configures individual projects. Issues here usually relate to settings and build structure.
 
-Các file thường cần xem:
+Common files to inspect:
 
 ~~~text
 settings.gradle
@@ -286,37 +286,37 @@ build-logic/
 included build settings
 ~~~
 
-### Project path không tồn tại
+### Non-existent project path
 
-Ví dụ settings:
+Example settings:
 
 ~~~groovy
 rootProject.name = 'shop'
 include 'app', 'domain', 'shared'
 ~~~
 
-Nếu project được include nhưng thư mục không tồn tại hoặc projectDir ánh xạ sai, Gradle có thể không tạo được project model như mong đợi.
+If a project is included but the directory does not exist or projectDir is mapped incorrectly, Gradle may fail to create the expected project model.
 
-Ánh xạ project directory:
+Mapping a project directory:
 
 ~~~groovy
 include 'domain'
 project(':domain').projectDir = file('modules/domain-core')
 ~~~
 
-Khi gặp lỗi không tìm thấy project, kiểm tra:
+When encountering a project-not-found error, check:
 
-- Project path được viết đúng chưa.
-- Project đã được include trong settings chưa.
-- projectDir có trỏ đến thư mục hợp lệ không.
-- Settings của included build có hợp lệ không.
-- Lệnh đang được chạy từ đúng root build không.
+- Is the project path spelled correctly?
+- Is the project included in settings?
+- Does projectDir point to a valid directory?
+- Are settings in included builds valid?
+- Is the command being run from the correct root build directory?
 
-### Lỗi settings plugin và pluginManagement
+### Settings plugin and pluginManagement errors
 
-Plugin được khai báo trong settings hoặc plugin DSL có thể cần repository riêng.
+Plugins declared in settings or via the plugin DSL may need dedicated repositories.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 pluginManagement {
@@ -327,11 +327,11 @@ pluginManagement {
 }
 ~~~
 
-Nếu settings plugin hoặc plugin được áp dụng qua plugins block không resolve được, hãy kiểm tra pluginManagement, plugin ID, version và repository. Đừng nhầm lớp resolve plugin với dependency repository của project.
+If a settings plugin or a plugin applied via the plugins block fails to resolve, check pluginManagement, plugin ID, version, and repositories. Do not confuse the plugin resolution layer with project dependency repositories.
 
-### Included build và build logic
+### Included builds and build logic
 
-Một build có thể include build logic riêng:
+A build can include separate build logic:
 
 ~~~groovy
 pluginManagement {
@@ -339,17 +339,17 @@ pluginManagement {
 }
 ~~~
 
-Included build vẫn là một build riêng có settings, project model và lifecycle riêng. Gradle có thể kết nối component giữa các build qua composite build substitution hoặc plugin management theo cấu hình.
+An included build is still a separate build with its own settings, project model, and lifecycle. Gradle can wire components between builds via composite build substitution or plugin management according to configuration.
 
-Nếu included build có settings/build script lỗi, root build có thể thất bại ngay trong initialization hoặc configuration. Khi đó, lỗi có thể không nằm trong project app đang được build.
+If the included build has broken settings or build scripts, the root build can fail right during initialization or configuration. In that case, the error might not be inside the app project being built.
 
-Hãy đọc project path và file path trong stacktrace để xác định build nào thực sự thất bại.
+Read the project path and file path in the stack trace to determine which build actually failed.
 
-## 7. Lỗi configuration: build script, plugin và project model
+## 7. Configuration Errors: Build Scripts, Plugins, and Project Model
 
-Configuration phase đọc build script, áp dụng plugin, tạo task và thiết lập các property. Lỗi trong giai đoạn này thường xảy ra trước khi task action chạy.
+The configuration phase reads build scripts, applies plugins, creates tasks, and sets properties. Errors in this phase usually happen before any task actions run.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -361,11 +361,11 @@ tasks.register('packageApp') {
 }
 ~~~
 
-Nếu build script có syntax error, gọi API không tồn tại hoặc tham chiếu task sai, Gradle có thể thất bại trong lúc cấu hình.
+If the build script has a syntax error, calls a non-existent API, or references a task incorrectly, Gradle can fail during configuration.
 
-### Lỗi cú pháp DSL
+### DSL syntax errors
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 dependencies {
@@ -373,7 +373,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -381,18 +381,18 @@ dependencies {
 }
 ~~~
 
-Không thể dùng cú pháp Groovy trực tiếp trong Kotlin DSL hoặc ngược lại. Cần xác định đúng loại file:
+You cannot use Groovy syntax directly in Kotlin DSL or vice versa. Identify the exact file type:
 
 - build.gradle: Groovy DSL.
 - build.gradle.kts: Kotlin DSL.
 - settings.gradle: Groovy settings DSL.
 - settings.gradle.kts: Kotlin settings DSL.
 
-Thông báo compile/syntax error có thể chỉ vào dòng cụ thể, nhưng nguyên nhân đôi khi nằm ở một file được apply từ nơi khác hoặc convention plugin.
+Compile/syntax error messages may point to a specific line, though the cause sometimes lies in an applied script from elsewhere or a convention plugin.
 
-### Plugin không tìm thấy hoặc không tương thích
+### Plugin not found or incompatible
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -400,40 +400,40 @@ plugins {
 }
 ~~~
 
-Các khả năng:
+Possibilities:
 
-- Plugin ID sai.
-- Version không tồn tại.
-- Plugin repository chưa được khai báo.
-- Repository không truy cập được.
-- Plugin yêu cầu Gradle/JDK khác.
-- Plugin được khai báo trong buildSrc hoặc included build nhưng build logic đó lỗi.
-- Plugin đã được cung cấp ở nơi khác và không thể khai báo version theo cách hiện tại.
+- Incorrect plugin ID.
+- Version does not exist.
+- Plugin repository is not declared.
+- Repository is unreachable.
+- Plugin requires a different Gradle/JDK version.
+- Plugin is declared in buildSrc or an included build, and that build logic has an error.
+- Plugin is already provided elsewhere and cannot declare a version in the current way.
 
-Đọc thông báo plugin resolution và stacktrace trước khi thay đổi version ngẫu nhiên. Nếu plugin được resolve nhưng lỗi khi apply, đó là lỗi cấu hình plugin, khác với lỗi không tìm thấy artifact.
+Read the plugin resolution message and stack trace before changing versions randomly. If the plugin resolves successfully but fails when applied, that is a plugin configuration error, distinct from an artifact-not-found error.
 
-### Property bắt buộc bị thiếu
+### Missing required property
 
-Build script hoặc plugin có thể yêu cầu project property:
+Build scripts or plugins may require a project property:
 
 ~~~groovy
 def environmentName = providers.gradleProperty('environmentName')
     .get()
 ~~~
 
-Nếu property không được truyền, Gradle có thể báo lỗi trong configuration phase.
+If the property is not passed, Gradle may report an error during the configuration phase.
 
-Có thể cung cấp qua command line:
+It can be provided via the command line:
 
 ~~~shell
 ./gradlew build -PenvironmentName=staging
 ~~~
 
-Hoặc cấu hình property theo chính sách của project/user/CI. Cần xác định property được đọc ở đâu và giá trị nào là hợp lệ; không tự thêm giá trị giả chỉ để làm build chạy qua.
+Or configured according to project/user/CI policy. Determine where the property is read and what values are valid; do not invent dummy values just to make the build pass.
 
-### Task configuration không hợp lệ
+### Invalid task configuration
 
-Ví dụ task yêu cầu file input nhưng file chưa được cấu hình:
+For example, a task requires an input file that has not been configured:
 
 ~~~groovy
 tasks.register('inspectConfig') {
@@ -441,13 +441,13 @@ tasks.register('inspectConfig') {
 }
 ~~~
 
-Nếu task configuration hoặc plugin truy cập property bắt buộc quá sớm, build có thể thất bại trước execution. Hãy phân biệt property chưa được set, file không tồn tại, và task action không đọc được file khi chạy.
+If task configuration or a plugin accesses a required property too early, the build may fail before execution. Distinguish between an unset property, a missing file, and a task action failing to read the file at runtime.
 
-## 8. Dependency resolution: phân biệt repository, version và variant
+## 8. Dependency Resolution: Distinguishing Repositories, Versions, and Variants
 
-Dependency resolution thường là ranh giới giữa cấu hình và thực thi. Gradle có thể đã cấu hình task nhưng chưa thể thực hiện vì input dependency không resolve được.
+Dependency resolution often sits at the boundary between configuration and execution. Gradle may have configured the tasks but cannot execute them because input dependencies cannot be resolved.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -459,78 +459,78 @@ dependencies {
 }
 ~~~
 
-Thông báo như:
+Messages like:
 
 ~~~text
 Could not resolve all files for configuration ':app:runtimeClasspath'.
 Could not find org.example:service-client:2.0.
 ~~~
 
-cho biết configuration không lấy được dependency. Cần điều tra:
+indicate that the configuration could not obtain the dependency. Investigate:
 
-- Tọa độ group/module/version có chính xác không.
-- Version có tồn tại trong repository không.
-- Repository có được khai báo trong đúng scope không.
-- Network, proxy, TLS và DNS có hoạt động không.
-- Credential có hợp lệ và có quyền đọc artifact không.
-- Metadata của module có hợp lệ không.
-- Dependency constraints hoặc resolution rules có ảnh hưởng không.
-- Variant được consumer yêu cầu có tồn tại không.
+- Are the group/module/version coordinates accurate?
+- Does the version exist in the repository?
+- Is the repository declared in the right scope?
+- Are network, proxy, TLS, and DNS working?
+- Are credentials valid and authorized to read the artifact?
+- Is the module metadata valid?
+- Are dependency constraints or resolution rules taking effect?
+- Does the variant requested by the consumer exist?
 
-### Plugin repository và dependency repository
+### Plugin repositories and dependency repositories
 
-Hai nhóm repository không thể thay thế nhau một cách tùy ý:
+These two repository groups cannot be substituted arbitrarily:
 
-| Loại | Nơi cấu hình thường gặp | Phục vụ |
+| Type | Common configuration location | Purpose |
 |---|---|---|
-| Plugin repository | pluginManagement.repositories trong settings | Resolve plugin được khai báo qua plugin DSL |
-| Dependency repository | repositories trong project hoặc dependencyResolutionManagement | Resolve thư viện và artifact của project |
-| Buildscript repository | buildscript.repositories | Resolve classpath cho legacy buildscript dependencies |
+| Plugin repository | pluginManagement.repositories in settings | Resolve plugins declared via the plugins DSL |
+| Dependency repository | repositories in project or dependencyResolutionManagement | Resolve libraries and project artifacts |
+| Buildscript repository | buildscript.repositories | Resolve classpath for legacy buildscript dependencies |
 
-Nếu plugin không tìm thấy, kiểm tra plugin repository. Nếu thư viện runtime không tìm thấy, kiểm tra dependency repository của configuration tương ứng.
+If a plugin cannot be found, check the plugin repository. If a runtime library cannot be found, check the dependency repository of the corresponding configuration.
 
-### Không có variant phù hợp
+### No matching variant
 
-Một dependency có thể tồn tại nhưng Gradle vẫn không chọn được variant phù hợp.
+A dependency may exist, yet Gradle still fails to select a matching variant.
 
-Ví dụ, consumer yêu cầu Java 21 nhưng producer chỉ công bố variant cho target JVM thấp hơn hoặc có attributes khác. Thông báo thường nói không có variant nào phù hợp hoặc nêu attributes consumer/producer không tương thích.
+For example, the consumer requires Java 21 while the producer only publishes a variant targeting a lower JVM or with different attributes. The message usually states that no matching variant was found or lists incompatible consumer/producer attributes.
 
-Hướng xử lý:
+Troubleshooting steps:
 
-1. Xác định configuration consumer, ví dụ compileClasspath hoặc runtimeClasspath.
-2. Đọc attributes consumer đang yêu cầu.
-3. Đọc variants producer công bố.
-4. Kiểm tra target JVM, usage, category, library elements và custom attributes.
-5. Sửa metadata/toolchain/variant phù hợp ở đúng phía.
+1. Identify the consumer configuration, e.g., compileClasspath or runtimeClasspath.
+2. Read the attributes the consumer is requesting.
+3. Read the variants the producer publishes.
+4. Check target JVM, usage, category, library elements, and custom attributes.
+5. Fix the metadata/toolchain/variant alignment on the proper side.
 
-Không thêm JAR bằng file path để lách variant mismatch nếu dependency cần tham gia resolution như một component.
+Do not add a JAR via a raw file path to bypass a variant mismatch if the dependency needs to participate in resolution as a component.
 
-### Version conflict không nhất thiết là lỗi
+### Version conflicts are not necessarily errors
 
-Gradle có thể chọn một version trong số nhiều version được yêu cầu theo quy tắc resolution. Muốn biết lý do chọn version:
+Gradle can pick one version out of multiple requested versions according to resolution rules. To see why a version was chosen:
 
 ~~~shell
 ./gradlew :app:dependencyInsight --dependency service-client --configuration runtimeClasspath
 ~~~
 
-Lệnh này giúp xem các nhánh dependency và lý do một version được chọn. Nếu build thực sự thất bại do strict constraint hoặc resolution rule, report sẽ giúp tìm nguồn yêu cầu.
+This command shows dependency paths and the reason a version was selected. If the build actually fails due to a strict constraint or resolution rule, the report helps locate the source of the requirement.
 
-## 9. Lỗi execution: xác định task action nào thất bại
+## 9. Execution Errors: Identifying Which Task Action Failed
 
-Khi Gradle đã cấu hình build và bắt đầu execution, log thường hiển thị task path đang chạy.
+Once Gradle has configured the build and started execution, logs normally show the task paths running.
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :domain:compileJava FAILED
 > Task :app:test SKIPPED
 ~~~
 
-Task :domain:compileJava là nơi lỗi được báo. Tuy nhiên, vẫn cần đọc exception để phân biệt lỗi source code, compile classpath, toolchain hoặc filesystem.
+Task :domain:compileJava is where the error is reported. However, you still need to read the exception to distinguish source code errors, compile classpath issues, toolchains, or filesystem errors.
 
-### Compile task
+### Compile tasks
 
-Lỗi compiler thường có thông tin như:
+Compiler errors usually include details such as:
 
 - cannot find symbol
 - package ... does not exist
@@ -538,82 +538,82 @@ Lỗi compiler thường có thông tin như:
 - error: ...
 - Compiler process exited with non-zero code
 
-Nguyên nhân có thể là:
+Possible causes include:
 
-- Code Java không hợp lệ.
-- Import hoặc package sai.
-- Compile dependency thiếu.
-- Compile classpath/variant không đúng.
-- Annotation processor không hoạt động.
-- JDK/toolchain không đúng.
-- Generated source chưa được tạo hoặc chưa được nối vào source set.
+- Invalid Java code.
+- Wrong import or package.
+- Missing compile dependency.
+- Incorrect compile classpath/variant.
+- Annotation processor not running.
+- Incorrect JDK/toolchain.
+- Generated sources not yet created or not wired into the source set.
 
-Nếu lỗi là cannot find symbol, đừng vội kết luận chỉ là lỗi code. Kiểm tra classpath và generated source nếu symbol đến từ module/dependency khác.
+If the error is cannot find symbol, do not jump to the conclusion that it is solely a code bug. Check the classpath and generated sources if the symbol comes from another module/dependency.
 
-### Test task
+### Test tasks
 
-Test task có thể thất bại vì:
+A test task can fail because of:
 
-- Assertion fail.
-- Exception trong test hoặc application code.
-- Test engine không tìm thấy test.
-- Test worker không khởi động.
-- JVM test process bị kill hoặc hết bộ nhớ.
-- Test phụ thuộc service/database bên ngoài.
-- Test dùng resource hoặc file không có trong môi trường CI.
+- Assertion failure.
+- Exception in test or application code.
+- Test engine cannot find tests.
+- Test worker fails to start.
+- Test JVM process was killed or ran out of memory.
+- Test depends on an external service/database.
+- Test uses resources or files missing in the CI environment.
 
-Phân biệt test assertion failure với lỗi khởi động worker. Báo cáo test và log worker thường cung cấp chi tiết hơn dòng :test FAILED.
+Distinguish test assertion failures from worker startup errors. Test reports and worker logs usually provide more detail than the :test FAILED line.
 
-Ví dụ chạy test có log:
+Example running tests with logs:
 
 ~~~shell
 ./gradlew :app:test --info --stacktrace
 ~~~
 
-Nếu cần tập trung vào một test:
+If you need to focus on one test:
 
 ~~~shell
 ./gradlew :app:test --tests "com.example.OrderServiceTest"
 ~~~
 
-Test filter giúp cô lập một nhóm test; nó không sửa môi trường hoặc dependency bị thiếu.
+A test filter helps isolate a subset of tests; it does not fix environment issues or missing dependencies.
 
-### Task chạy external process
+### Tasks running external processes
 
-Một task có thể gọi compiler, Node, Docker, shell script, database migration tool hoặc chương trình khác. Khi process trả exit code khác 0, Gradle có thể báo:
+A task may invoke a compiler, Node, Docker, shell script, database migration tool, or another program. When the process returns a non-zero exit code, Gradle may report:
 
 ~~~text
 Process 'command ...' finished with non-zero exit value 1
 ~~~
 
-Điều này cho biết process con thất bại. Đọc stdout/stderr của process, command line thực tế, working directory, environment và file input của nó.
+This indicates the child process failed. Read the process stdout/stderr, actual command line, working directory, environment, and input files.
 
-Kiểm tra:
+Check:
 
-- Executable có tồn tại trên PATH không.
-- Version tool có đúng không.
-- Process có quyền đọc/ghi file không.
-- Working directory có đúng không.
-- Biến môi trường và credential có được truyền không.
-- Service bên ngoài có sẵn sàng không.
-- Exit code có ý nghĩa gì theo tài liệu của tool.
+- Does the executable exist on PATH?
+- Is the tool version right?
+- Does the process have file read/write permissions?
+- Is the working directory correct?
+- Are environment variables and credentials passed through?
+- Are external services ready?
+- What does the exit code mean according to the tool's documentation?
 
-Đừng sửa Gradle task chỉ vì nó là nơi báo lỗi nếu nguyên nhân thật sự nằm trong chương trình con.
+Do not modify the Gradle task just because it is the reporting point if the real cause lies inside the child program.
 
-## 10. Đọc log: bắt đầu từ lỗi đầu tiên có ý nghĩa
+## 10. Reading Logs: Start from the First Meaningful Error
 
-Một build thất bại có thể in nhiều dòng exception. Các task downstream có thể bị skip hoặc thất bại do một output không được tạo. Dòng cuối cùng không nhất thiết là nguyên nhân gốc.
+A failed build can print many lines of exceptions. Downstream tasks may be skipped or fail because an output was not produced. The last line is not necessarily the root cause.
 
-Một thứ tự đọc hữu ích:
+A useful reading order:
 
-1. Tìm dòng FAILURE: Build failed with an exception.
-2. Đọc phần What went wrong?.
-3. Xác định task/project path nếu có.
-4. Đọc exception đầu tiên có ý nghĩa và các dòng Caused by.
-5. Đối chiếu với task đang thực thi hoặc giai đoạn Gradle đang ở.
-6. Bỏ qua các lỗi downstream chỉ là hệ quả cho đến khi có bằng chứng độc lập.
+1. Find the line `FAILURE: Build failed with an exception.`
+2. Read the `What went wrong?` section.
+3. Identify the task/project path if present.
+4. Read the first meaningful exception and its `Caused by` lines.
+5. Cross-reference with the executing task or Gradle phase.
+6. Ignore downstream errors that are mere consequences until there is independent evidence.
 
-Ví dụ:
+Example:
 
 ~~~text
 > Task :app:compileJava FAILED
@@ -624,290 +624,290 @@ Execution failed for task ':app:compileJava'.
 error: package com.example.domain does not exist
 ~~~
 
-Thông tin này cho thấy compile task thất bại vì compiler không thấy package. Cần xem compileClasspath, project dependency và source/package declaration trước khi sửa task execution.
+This indicates the compile task failed because the compiler could not see the package. Inspect compileClasspath, project dependencies, and source/package declarations before changing task execution.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 Could not resolve all files for configuration ':app:compileClasspath'.
 Could not find com.example:domain-api:2.0.
 ~~~
 
-Ở đây compile task có thể chưa chạy compiler. Lỗi xảy ra khi resolve input classpath. Điều tra repository, tọa độ dependency và network trước.
+Here, the compile task may not have run the compiler at all. The error occurred while resolving input classpath dependencies. Investigate repositories, dependency coordinates, and network first.
 
-### Caused by và exception lồng nhau
+### Caused by and nested exceptions
 
-Một exception Gradle có thể bọc exception từ compiler, filesystem, network hoặc process con. Đọc các lớp exception để tìm nguyên nhân cụ thể.
+A Gradle exception can wrap exceptions from the compiler, filesystem, network, or child processes. Read through the exception layers to locate the concrete cause.
 
-Ví dụ:
+Example:
 
-- Gradle task exception bao một IOException.
-- IOException bao AccessDeniedException.
-- Task failure chỉ là lớp ngoài cùng; vấn đề thật là quyền filesystem.
+- A Gradle task exception wraps an IOException.
+- The IOException wraps an AccessDeniedException.
+- Task failure is just the outermost layer; the actual issue is filesystem permissions.
 
-Stacktrace đầy đủ giúp nối các lớp này.
+The full stack trace helps connect these layers.
 
-## 11. Chọn mức log phù hợp
+## 11. Choosing the Appropriate Log Level
 
-Không cần bắt đầu bằng log chi tiết nhất. Tăng dần mức thông tin theo câu hỏi đang cần trả lời.
+You do not need to start with the most verbose logs. Increase the level of detail according to the question you are trying to answer.
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| Không thêm tùy chọn | Xem lỗi và task outcome cơ bản |
-| --stacktrace | Xem stacktrace của lỗi |
-| --info | Xem thêm thông tin configuration, task và dependency/cache behavior |
-| --debug | Log rất chi tiết cho điều tra sâu |
-| --scan | Tạo Build Scan để quan sát build nếu dịch vụ/plugin được cấu hình và được phép dùng |
+| No extra option | View basic errors and task outcomes |
+| --stacktrace | View the error stack trace |
+| --info | View additional details on configuration, tasks, and dependency/cache behavior |
+| --debug | Very detailed logging for deep investigation |
+| --scan | Generate a Build Scan to inspect the build if the service/plugin is configured and permitted |
 
-Ví dụ:
+Example:
 
 ~~~shell
 ./gradlew build --stacktrace
 ~~~
 
-Khi cần thêm ngữ cảnh:
+When more context is needed:
 
 ~~~shell
 ./gradlew build --info --stacktrace
 ~~~
 
-Dùng debug có chọn lọc:
+Use debug selectively:
 
 ~~~shell
 ./gradlew build --debug
 ~~~
 
-Debug log có thể rất dài và có thể chứa đường dẫn nội bộ, thông tin repository, biến môi trường hoặc dữ liệu nhạy cảm do plugin/task ghi ra. Trước khi chia sẻ log, hãy kiểm tra và che credential/token, URL nội bộ và dữ liệu nhạy cảm.
+Debug logs can be very long and may contain internal paths, repository details, environment variables, or sensitive data written by plugins/tasks. Before sharing logs, review and redact credentials/tokens, internal URLs, and sensitive data.
 
-Build Scan có thể cung cấp timeline và thông tin task chi tiết, nhưng việc tạo scan có thể gửi dữ liệu build đến dịch vụ được cấu hình. Tuân thủ chính sách tổ chức trước khi publish hoặc chia sẻ scan.
+A Build Scan provides detailed timelines and task information, but generating a scan may send build data to a configured service. Follow your organization's policy before publishing or sharing scans.
 
-## 12. Dùng task graph để xác định phạm vi lỗi
+## 12. Using the Task Graph to Scope the Error
 
-Task graph cho biết Gradle dự kiến chạy những task nào và các dependency giữa chúng.
+The task graph shows which tasks Gradle plans to run and the dependencies between them.
 
-Xem task:
+List tasks:
 
 ~~~shell
 ./gradlew tasks --all
 ~~~
 
-Xem thông tin task:
+Inspect task details:
 
 ~~~shell
 ./gradlew help --task test
 ~~~
 
-Xem graph mà không thực thi task action:
+Preview the graph without executing task actions:
 
 ~~~shell
 ./gradlew build --dry-run
 ~~~
 
-Với build nhiều project, dùng task path rõ ràng:
+In multi-project builds, use explicit task paths:
 
 ~~~shell
 ./gradlew :app:compileJava
 ~~~
 
-Điều này giúp giảm phạm vi điều tra. Nếu chỉ gọi build, nhiều task ở nhiều project có thể được chọn và lỗi xuất hiện ở một project không liên quan trực tiếp đến thay đổi đang xem.
+This narrows the scope of investigation. Calling just `build` can select many tasks across multiple projects, causing errors to appear in a project unrelated to the change under inspection.
 
-### Phân biệt task dependency và thứ tự task
+### Distinguishing task dependencies from task ordering
 
-dependsOn thêm task dependency vào graph. mustRunAfter và shouldRunAfter chỉ ràng buộc thứ tự nếu các task liên quan đã được chọn. Nếu consumer cần output của producer, cần khai báo dependency/input-output đúng; chỉ sắp xếp thứ tự không bảo đảm output được tạo.
+`dependsOn` adds a task dependency to the graph. `mustRunAfter` and `shouldRunAfter` only constrain ordering if the relevant tasks are already selected. If a consumer needs a producer's output, you must declare proper dependencies/input-output wiring; ordering alone does not guarantee the output is produced.
 
-Khi task bị skip, kiểm tra lý do skip và dependency của nó. UP-TO-DATE, FROM-CACHE, NO-SOURCE và SKIPPED có ý nghĩa khác nhau; không phải trạng thái nào cũng là lỗi.
+When a task is skipped, check the skip reason and its dependencies. UP-TO-DATE, FROM-CACHE, NO-SOURCE, and SKIPPED have distinct meanings; not every status is an error.
 
-## 13. Cô lập lỗi bằng một lệnh nhỏ hơn
+## 13. Isolating the Error with a Smaller Command
 
-Sau khi đọc lỗi, hãy giảm phạm vi build theo cách vẫn giữ nguyên điều kiện cần thiết.
+After reading the error, reduce the build scope while keeping the necessary conditions intact.
 
-Ví dụ, nếu build đầy đủ thất bại tại compile của :app:
+For example, if the full build fails compiling `:app`:
 
 ~~~shell
 ./gradlew :app:compileJava --stacktrace
 ~~~
 
-Nếu compile task vẫn thất bại, kiểm tra classpath:
+If the compile task still fails, inspect the classpath:
 
 ~~~shell
 ./gradlew :app:dependencies --configuration compileClasspath
 ~~~
 
-Nếu nghi ngờ một dependency cụ thể:
+If a specific dependency is suspected:
 
 ~~~shell
 ./gradlew :app:dependencyInsight --dependency domain-api --configuration compileClasspath
 ~~~
 
-Nếu task phụ thuộc output do generator tạo, gọi consumer trực tiếp để kiểm tra graph:
+If a task depends on output generated by a generator, invoke the consumer directly to inspect the graph:
 
 ~~~shell
 ./gradlew :app:compileJava --dry-run
 ~~~
 
-Sau đó chạy task thực tế với --info để xác nhận producer và consumer được thực thi đúng.
+Then run the actual task with `--info` to confirm the producer and consumer execute properly.
 
-### Cô lập có kiểm soát
+### Controlled isolation
 
-Không nên thay đổi đồng thời JDK, dependency version, plugin version và repository chỉ để thử. Nếu build bắt đầu chạy, sẽ khó biết thay đổi nào giải quyết nguyên nhân.
+Do not change JDK, dependency versions, plugin versions, and repositories simultaneously just to try things out. If the build starts passing, it will be difficult to know which change fixed the root cause.
 
-Thay vào đó:
+Instead:
 
-- Ghi lại lệnh gốc và môi trường.
-- Chọn một giả thuyết.
-- Thay đổi một yếu tố.
-- Chạy lại lệnh tối thiểu có thể tái hiện.
-- So sánh lỗi trước và sau.
-- Giữ lại thông tin để có thể tái hiện.
+- Record the original command and environment.
+- Pick one hypothesis.
+- Change one factor.
+- Re-run the minimal reproducible command.
+- Compare errors before and after.
+- Keep notes so results are reproducible.
 
-## 14. Ma trận triệu chứng và hướng điều tra
+## 14. Symptom and Investigation Matrix
 
-| Triệu chứng | Nhóm cần kiểm tra đầu tiên | Bước tiếp theo |
+| Symptom | First group to check | Next step |
 |---|---|---|
-| Wrapper không tải distribution | Môi trường | URL, proxy, TLS, quyền ghi, disk |
-| JAVA_HOME sai hoặc JVM không khởi động | Môi trường | JDK path, Gradle JVM, Gradle version |
-| Build chỉ lỗi trên IDE | Môi trường/cấu hình IDE | Gradle JVM, Wrapper setting, environment |
-| Không đọc được settings file | Initialization/môi trường | File path, permission, syntax |
-| Project path không tồn tại | Cấu hình settings | include, projectDir, root build |
-| Plugin không tìm thấy | Plugin resolution/cấu hình | Plugin ID/version, pluginManagement.repositories |
-| Không resolve được dependency | Dependency resolution | Coordinates, repositories, credentials, network |
-| Không có variant phù hợp | Dependency/variant configuration | Attributes, target JVM, producer variants |
-| Build script syntax error | Cấu hình | DSL, dòng lỗi, file được apply |
-| Task/property chưa được cấu hình | Cấu hình | Provider/property convention và required value |
-| Compiler báo cannot find symbol | Thực thi compile hoặc compile classpath | Source, imports, dependency, generated source |
-| Test assertion fail | Thực thi test | Test report, application behavior |
-| Test worker không khởi động | Môi trường/thực thi test | Test JVM, memory, process log |
-| AccessDeniedException khi ghi output | Môi trường/thực thi | Quyền thư mục, file lock, antivirus |
-| External process exit code khác 0 | Thực thi process con | Command, stdout/stderr, environment |
-| Configuration cache không lưu được | Cấu hình/build logic | Plugin/task compatibility và report |
-| Task liên tục chạy lại | Task input/output hoặc cache | Input snapshot, output, cacheability |
+| Wrapper fails to download distribution | Environment | URL, proxy, TLS, write permissions, disk |
+| Wrong JAVA_HOME or JVM fails to start | Environment | JDK path, Gradle JVM, Gradle version |
+| Build fails only in IDE | Environment/IDE configuration | Gradle JVM, Wrapper setting, environment |
+| Cannot read settings file | Initialization/environment | File path, permissions, syntax |
+| Project path does not exist | Settings configuration | include, projectDir, root build |
+| Plugin not found | Plugin resolution/configuration | Plugin ID/version, pluginManagement.repositories |
+| Cannot resolve dependency | Dependency resolution | Coordinates, repositories, credentials, network |
+| No matching variant | Dependency/variant configuration | Attributes, target JVM, producer variants |
+| Build script syntax error | Configuration | DSL, error line, applied files |
+| Task/property not configured | Configuration | Provider/property conventions and required values |
+| Compiler reports cannot find symbol | Compile execution or compile classpath | Sources, imports, dependencies, generated sources |
+| Test assertion fails | Test execution | Test report, application behavior |
+| Test worker fails to start | Environment/test execution | Test JVM, memory, process logs |
+| AccessDeniedException writing output | Environment/execution | Directory permissions, file locks, antivirus |
+| External process non-zero exit code | Child process execution | Command, stdout/stderr, environment |
+| Configuration cache cannot be stored | Configuration/build logic | Plugin/task compatibility and report |
+| Task keeps re-running | Task inputs/outputs or cache | Input snapshots, outputs, cacheability |
 
-Ma trận chỉ xác định nơi bắt đầu. Một lỗi có thể đi qua nhiều lớp; cần dùng stacktrace và log để xác nhận.
+The matrix only identifies where to start. An error can cross multiple layers; use stack traces and logs to confirm.
 
-## 15. Ví dụ chẩn đoán: build lỗi vì JDK
+## 15. Diagnostic Example: Build Fails Due to JDK
 
-Giả sử CI báo lỗi khi chạy Wrapper:
+Suppose CI reports an error when running the Wrapper:
 
 ~~~text
 Could not determine java version from '...'
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Chạy ./gradlew --version để xem Wrapper có khởi động được không.
-2. Kiểm tra JDK mà tiến trình CI dùng qua JAVA_HOME và PATH.
-3. Kiểm tra Gradle Wrapper version trong gradle-wrapper.properties.
-4. Đối chiếu yêu cầu JDK của Gradle version đó.
-5. Kiểm tra CI image và IDE có đang dùng cùng JDK hay không.
+1. Run `./gradlew --version` to see if the Wrapper starts.
+2. Check the JDK used by the CI process via JAVA_HOME and PATH.
+3. Check the Gradle Wrapper version in `gradle-wrapper.properties`.
+4. Cross-check the JDK requirements for that Gradle version.
+5. Check whether the CI image and IDE are using the same JDK.
 
-Nếu Wrapper không khởi động, chưa cần điều tra compileJava hoặc test. Lỗi xảy ra trước execution.
+If the Wrapper fails to start, there is no need to investigate compileJava or test yet. The error happens before execution.
 
-## 16. Ví dụ chẩn đoán: plugin không tìm thấy
+## 16. Diagnostic Example: Plugin Not Found
 
-Giả sử build báo:
+Suppose the build reports:
 
 ~~~text
 Plugin [id: 'com.example.company-plugin', version: '1.2'] was not found
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Xác nhận plugin ID và version có chính xác.
-2. Xem pluginManagement.repositories trong settings.
-3. Kiểm tra plugin marker/artifact có được publish lên repository dự kiến không.
-4. Kiểm tra credential, proxy và network.
-5. Nếu plugin nằm trong included build hoặc build logic nội bộ, xác nhận included build được khai báo đúng và cấu hình thành công.
+1. Verify the plugin ID and version are accurate.
+2. Check `pluginManagement.repositories` in settings.
+3. Check if the plugin marker/artifact is published to the expected repository.
+4. Check credentials, proxy, and network.
+5. If the plugin lives in an included build or internal build logic, confirm the included build is properly declared and configured.
 
-Không bắt đầu bằng cách thêm dependency vào implementation. Plugin resolution và project dependency resolution là hai cơ chế khác nhau.
+Do not start by adding a dependency to `implementation`. Plugin resolution and project dependency resolution are two different mechanisms.
 
-## 17. Ví dụ chẩn đoán: compile không tìm thấy package
+## 17. Diagnostic Example: Compile Cannot Find Package
 
-Giả sử compiler báo:
+Suppose the compiler reports:
 
 ~~~text
 error: package com.example.domain.api does not exist
 ~~~
 
-Có ít nhất ba hướng cần kiểm tra:
+There are at least three directions to check:
 
-**Source code:** package declaration hoặc import có đúng không? Class/interface có thực sự nằm trong source set được biên dịch không?
+**Source code:** Are the package declaration and imports correct? Is the class/interface actually in the compiled source set?
 
-**Compile classpath:** project consumer đã khai báo implementation project(':domain') hoặc dependency tương ứng chưa? Project producer có export package cần thiết qua module/variant không?
+**Compile classpath:** Did the consumer project declare `implementation project(':domain')` or the corresponding dependency? Does the producer project export the needed package through its module/variant?
 
-**Dependency resolution:** configuration compileClasspath có resolve được producer/dependency không? Có variant mismatch hoặc version conflict không?
+**Dependency resolution:** Does the `compileClasspath` configuration resolve the producer/dependency? Is there a variant mismatch or version conflict?
 
-Dùng:
+Run:
 
 ~~~shell
 ./gradlew :app:dependencies --configuration compileClasspath
 ./gradlew :app:dependencyInsight --dependency domain-api --configuration compileClasspath
 ~~~
 
-Nếu dependency không có trong graph, điều tra khai báo và resolution. Nếu dependency có nhưng package vẫn không tồn tại, kiểm tra artifact thực tế, source set, package name và module encapsulation nếu dùng JPMS.
+If the dependency is missing from the graph, investigate declarations and resolution. If the dependency is present yet the package still does not exist, inspect the actual artifact, source sets, package names, and module encapsulation if using JPMS.
 
-## 18. Ví dụ chẩn đoán: task thất bại khi ghi file
+## 18. Diagnostic Example: Task Fails Writing a File
 
-Giả sử:
+Suppose:
 
 ~~~text
 Execution failed for task ':app:generateConfig'.
 > java.nio.file.AccessDeniedException: ...
 ~~~
 
-Thông báo chỉ ra task đang thực thi và filesystem từ chối thao tác. Hướng điều tra:
+The message points to the executing task and the filesystem denying the operation. Investigation direction:
 
-1. Đọc đường dẫn đầy đủ trong exception.
-2. Xác định task đang ghi output ở đâu.
-3. Kiểm tra user của tiến trình Gradle có quyền ghi thư mục không.
-4. Kiểm tra file có đang bị process khác khóa không.
-5. Kiểm tra antivirus hoặc policy của CI runner.
-6. Kiểm tra task có ghi vào thư mục source hoặc thư mục của project khác không.
-7. Kiểm tra output property có trỏ đến vị trí hợp lệ không.
+1. Read the full path in the exception.
+2. Identify where the task is writing output.
+3. Check if the Gradle process user has directory write permissions.
+4. Check if another process is locking the file.
+5. Check antivirus or CI runner policies.
+6. Check if the task is writing into source directories or another project's directory.
+7. Check if the output property points to a valid location.
 
-Nếu lỗi chỉ xảy ra trên CI, so sánh user, workspace permission và filesystem của runner với máy local. Không cần thay dependency version nếu exception chỉ rõ vấn đề quyền ghi.
+If the error only occurs on CI, compare the runner's user, workspace permissions, and filesystem with the local machine. There is no need to change dependency versions when the exception clearly indicates a write permission issue.
 
-## 19. Configuration cache và lỗi tương thích plugin
+## 19. Configuration Cache and Plugin Compatibility Errors
 
-Nếu bật configuration cache và build báo không thể lưu hoặc tái sử dụng configuration cache, điều đó không nhất thiết có nghĩa task execution bị lỗi.
+If configuration cache is enabled and the build reports it cannot store or reuse the configuration cache, that does not necessarily mean task execution failed.
 
-Có thể chạy đối chiếu:
+You can run a comparison:
 
 ~~~shell
 ./gradlew build --no-configuration-cache
 ~~~
 
-Nếu build chạy được khi tắt configuration cache nhưng thất bại khi bật, tập trung vào build logic, plugin và task configuration compatibility.
+If the build succeeds with configuration cache disabled yet fails when enabled, focus on build logic, plugins, and task configuration compatibility.
 
-Một số nguyên nhân:
+Some causes:
 
-- Plugin truy cập Gradle model theo cách không tương thích.
-- Task action giữ hoặc truy cập object configuration không được hỗ trợ.
-- Build script sử dụng trạng thái bên ngoài mà configuration cache không thể ghi nhận.
-- Custom task không khai báo input/configuration đúng.
-- Plugin version cũ chưa hỗ trợ configuration cache đầy đủ.
+- A plugin accesses the Gradle model in an incompatible way.
+- A task action captures or accesses unsupported configuration objects.
+- The build script reads external state that configuration cache cannot track.
+- A custom task does not declare inputs/configuration properly.
+- An older plugin version does not yet fully support configuration cache.
 
-Tắt configuration cache có thể giúp xác nhận giả thuyết và tiếp tục công việc tạm thời. Để xử lý lâu dài, xem report configuration cache và sửa plugin/build logic liên quan.
+Disabling configuration cache can help confirm the hypothesis and unblock work temporarily. For a permanent fix, inspect the configuration cache report and fix the relevant plugin/build logic.
 
-Không nhầm lỗi configuration cache với build cache. --no-configuration-cache chỉ tắt cơ chế tái sử dụng configuration result cho lần gọi đó; nó không tắt build cache task output.
+Do not confuse configuration cache errors with the build cache. `--no-configuration-cache` only disables reusing configuration results for that invocation; it does not disable the task output build cache.
 
-## 20. Các tùy chọn chẩn đoán thường dùng
+## 20. Commonly Used Diagnostic Options
 
-| Lệnh/tùy chọn | Khi nào dùng |
+| Command/option | When to use |
 |---|---|
-| ./gradlew --version | Xác định Gradle và JVM thực sự được dùng |
-| ./gradlew --status | Xem daemon đang hoạt động |
-| ./gradlew --stop | Dừng daemon để thử lại với tiến trình mới |
-| --stacktrace | Xem exception và nguyên nhân lồng nhau |
-| --info | Bổ sung log về configuration, resolution và task |
-| --debug | Điều tra sâu khi log thường chưa đủ |
-| --dry-run | Xem task graph dự kiến |
-| --offline | Xác định build có phụ thuộc vào artifact chưa cache không |
-| --refresh-dependencies | Kiểm tra lại trạng thái dependency resolution |
-| --no-configuration-cache | So sánh lỗi có liên quan configuration cache không |
-| --no-build-cache | So sánh hành vi khi không khôi phục output từ build cache |
-| --rerun-tasks | Buộc task được chọn chạy lại thay vì up-to-date |
+| ./gradlew --version | Identify the Gradle version and JVM actually used |
+| ./gradlew --status | View running daemons |
+| ./gradlew --stop | Stop daemons to retry with a fresh process |
+| --stacktrace | View exceptions and nested causes |
+| --info | Add logs about configuration, resolution, and tasks |
+| --debug | Deep investigation when standard logs are insufficient |
+| --dry-run | Preview the planned task graph |
+| --offline | Determine whether the build depends on uncached artifacts |
+| --refresh-dependencies | Re-check dependency resolution state |
+| --no-configuration-cache | Compare whether the error relates to configuration cache |
+| --no-build-cache | Compare behavior without restoring outputs from build cache |
+| --rerun-tasks | Force selected tasks to re-run instead of being up-to-date |
 
-Ví dụ một lượt chẩn đoán cơ bản:
+Example of a basic diagnostic pass:
 
 ~~~shell
 ./gradlew --version
@@ -916,102 +916,102 @@ Ví dụ một lượt chẩn đoán cơ bản:
 ./gradlew :app:build --dry-run
 ~~~
 
-Không cần chạy mọi lệnh trong bảng cho mọi lỗi. Chọn lệnh phù hợp với giai đoạn đang nghi ngờ.
+You do not need to run every command in the table for every error. Choose commands that match the suspected phase.
 
-## 21. Một quy trình chẩn đoán từ đầu đến cuối
+## 21. An End-to-End Diagnostic Workflow
 
-Khi nhận một lỗi Gradle, hãy đi theo trình tự sau.
+When receiving a Gradle error, follow this sequence.
 
-### Bước 1 — Lưu lại điều kiện tái hiện
+### Step 1 — Record the reproduction conditions
 
-Ghi nhận:
+Record:
 
-- Lệnh chính xác đã chạy.
-- Thư mục làm việc/root build.
+- The exact command executed.
+- Working directory/build root.
 - Gradle Wrapper version.
-- JVM chạy Gradle.
-- OS, shell và CI/IDE/container nếu liên quan.
+- JVM running Gradle.
+- OS, shell, and CI/IDE/container if relevant.
 - Commit/source state.
-- Lỗi xuất hiện ở local, IDE hay CI.
+- Whether the error appears locally, in the IDE, or on CI.
 
-Không bắt đầu bằng việc thay đổi code; trước tiên cần biết lỗi có thể tái hiện ở đâu.
+Do not start by modifying code; first establish where the error can be reproduced.
 
-### Bước 2 — Xác định Gradle đã khởi động chưa
+### Step 2 — Determine if Gradle has started
 
-Chạy ./gradlew --version.
+Run `./gradlew --version`.
 
-- Nếu không chạy được: tập trung Wrapper, JVM, network và Gradle User Home.
-- Nếu chạy được: tiếp tục xác định initialization/configuration.
+- If it fails to run: focus on Wrapper, JVM, network, and Gradle User Home.
+- If it runs: proceed to check initialization/configuration.
 
-### Bước 3 — Xác định giai đoạn thất bại
+### Step 3 — Identify the failing phase
 
-Đọc phần What went wrong?, task path và stacktrace.
+Read `What went wrong?`, task path, and stack trace.
 
-- Không đọc được settings: initialization.
-- Build script/plugin lỗi: configuration.
-- Không resolve dependency: resolution.
-- Task action/compiler/test/process lỗi: execution.
+- Cannot read settings: initialization.
+- Build script/plugin error: configuration.
+- Cannot resolve dependencies: resolution.
+- Task action/compiler/test/process error: execution.
 
-### Bước 4 — Xác định project và task cụ thể
+### Step 4 — Identify the specific project and task
 
-Dùng task path đầy đủ như :app:compileJava. Nếu cần, xem tasks --all và --dry-run.
+Use the full task path such as `:app:compileJava`. If needed, check `tasks --all` and `--dry-run`.
 
-### Bước 5 — Tách lỗi dependency khỏi lỗi task
+### Step 5 — Separate dependency errors from task errors
 
-Nếu lỗi nhắc đến configuration như compileClasspath hoặc runtimeClasspath, xem dependency report và dependencyInsight. Nếu compiler đã chạy và đưa ra lỗi source, xem compiler output.
+If the error mentions a configuration like `compileClasspath` or `runtimeClasspath`, inspect the dependency report and `dependencyInsight`. If the compiler ran and emitted source errors, inspect the compiler output.
 
-### Bước 6 — Kiểm tra môi trường liên quan
+### Step 6 — Check relevant environment factors
 
-Chỉ kiểm tra các yếu tố phù hợp với exception: JDK, permission, network, disk, process, service hoặc toolchain.
+Inspect only the factors consistent with the exception: JDK, permissions, network, disk, processes, services, or toolchains.
 
-### Bước 7 — Tạo một phép thử nhỏ
+### Step 7 — Create a small test
 
-Chạy task tối thiểu có thể tái hiện lỗi. Không thay nhiều biến cùng lúc.
+Run the minimal task that reproduces the error. Do not change multiple variables at once.
 
-### Bước 8 — Xác nhận nguyên nhân và kết quả sửa
+### Step 8 — Confirm the cause and the fix
 
-Sau khi sửa, chạy lại đúng lệnh đã tái hiện lỗi. Nếu lỗi ban đầu xảy ra trong CI, cần xác nhận trong cùng loại runner hoặc môi trường tương đương.
+After fixing, re-run the exact command that reproduced the error. If the error originally occurred on CI, verify it on the same runner type or an equivalent environment.
 
-### Bước 9 — Ghi lại cách phòng ngừa
+### Step 9 — Document preventive measures
 
-Nếu lỗi do cấu hình hoặc môi trường không ổn định, ghi rõ yêu cầu JDK, property, repository, credential, toolchain hoặc service để người khác có thể tái hiện build.
+If the error was caused by unstable configuration or environment issues, document the required JDK, properties, repositories, credentials, toolchain, or services so others can reproduce the build.
 
-## 22. Những nhầm lẫn thường gặp
+## 22. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Easy to mistake | Correct understanding |
 |---|---|
-| Task có tên compileJava xuất hiện nghĩa lỗi chắc chắn do source | Compile classpath, toolchain hoặc generated source cũng có thể khiến compile task thất bại |
-| Mọi lỗi build đều là lỗi code | Wrapper, JVM, settings, plugin, repository và filesystem đều có thể gây lỗi |
-| Plugin không tìm thấy là dependency implementation thiếu | Plugin resolution có repository và lifecycle riêng |
-| JAVA_HOME quyết định mọi JDK trong build | Gradle JVM, IDE JVM và Java toolchain có thể khác nhau |
-| Dependency có trong cache nghĩa build không cần mạng | Metadata/version có thể cần refresh hoặc artifact khác chưa có |
-| --stacktrace tự chỉ ra cách sửa | Nó cung cấp exception path; cần đọc root cause và ngữ cảnh |
-| Task failure luôn do task action | Resolution hoặc input validation có thể thất bại trước action |
-| --dry-run chứng minh task sẽ chạy thành công | Nó chỉ cho biết graph dự kiến, không thực thi logic task |
-| --stop sửa lỗi Gradle daemon | Nó chỉ dừng daemon; nguyên nhân có thể vẫn tồn tại |
-| Tắt cache giải quyết lỗi build | Chỉ hữu ích khi lỗi liên quan cache behavior; không sửa code hoặc cấu hình sai |
-| Lỗi trên CI chắc chắn là do CI | Cần so sánh JDK, property, repository, permission và service giữa môi trường |
-| Dòng cuối log là root cause | Nguyên nhân có thể nằm ở exception đầu tiên hoặc một Caused by sâu hơn |
+| Task name compileJava appearing means the error is definitely in source code | Compile classpath, toolchain, or generated sources can also cause compile tasks to fail |
+| Every build error is a code bug | Wrapper, JVM, settings, plugins, repositories, and filesystem can all cause failures |
+| Plugin not found means an implementation dependency is missing | Plugin resolution has its own repositories and lifecycle |
+| JAVA_HOME dictates every JDK in the build | Gradle JVM, IDE JVM, and Java toolchain can be different |
+| Cached dependencies mean the build does not need network access | Metadata/versions may need refreshing or other artifacts may be missing |
+| --stacktrace automatically reveals the fix | It provides the exception path; you must read the root cause and context |
+| Task failure is always caused by the task action | Resolution or input validation can fail before the action runs |
+| --dry-run proves tasks will succeed | It only shows the planned graph without executing task logic |
+| --stop fixes Gradle daemon errors | It only stops the daemon; the underlying cause may still remain |
+| Disabling caches fixes build errors | Useful only when errors involve cache behavior; it does not fix broken code or configuration |
+| Errors on CI are always CI's fault | Compare JDK, properties, repositories, permissions, and services across environments |
+| The last log line is the root cause | The cause may be in the first exception or a deeper Caused by |
 
-## 23. Bảng tra cứu nhanh
+## 23. Quick Lookup Table
 
-| Muốn xác định... | Bắt đầu từ... |
+| Want to determine... | Start from... |
 |---|---|
-| Gradle/JVM có khởi động được không? | ./gradlew --version |
-| Wrapper tải distribution ở đâu? | gradle-wrapper.properties |
-| JVM nào chạy Gradle? | --version, JAVA_HOME, org.gradle.java.home, IDE settings |
-| Project nào thuộc build? | settings.gradle(.kts) |
-| Plugin được resolve từ đâu? | pluginManagement.repositories |
-| Dependency được resolve từ đâu? | repositories, configuration và dependency report |
-| Task nào được chọn? | tasks --all, task path, --dry-run |
-| Task thất bại vì gì? | --stacktrace, --info, compiler/test/process output |
-| File bị từ chối truy cập? | Exception path, permission, file lock |
-| Daemon có vấn đề? | --status, --stop, daemon log |
-| Lỗi do configuration cache? | Report cache và thử --no-configuration-cache |
-| Lỗi do build cache? | Task outcome, --no-build-cache, input/output model |
+| Can Gradle/JVM start? | ./gradlew --version |
+| Where does Wrapper download distributions? | gradle-wrapper.properties |
+| Which JVM runs Gradle? | --version, JAVA_HOME, org.gradle.java.home, IDE settings |
+| Which projects belong to the build? | settings.gradle(.kts) |
+| Where are plugins resolved from? | pluginManagement.repositories |
+| Where are dependencies resolved from? | repositories, configurations, and dependency reports |
+| Which tasks are selected? | tasks --all, task paths, --dry-run |
+| Why did a task fail? | --stacktrace, --info, compiler/test/process output |
+| File access denied? | Exception path, permissions, file locks |
+| Daemon having issues? | --status, --stop, daemon log |
+| Configuration cache error? | Cache report and test --no-configuration-cache |
+| Build cache error? | Task outcome, --no-build-cache, input/output model |
 
-## 24. Nguyên tắc điều tra
+## 24. Investigation Principles
 
-Một thông báo build failure là điểm bắt đầu của việc chẩn đoán. Hãy xác định Gradle đã đi đến giai đoạn nào, project/task nào đang được xử lý và exception đầu tiên có ý nghĩa là gì. Sau đó kiểm tra đúng lớp: môi trường, cấu hình, dependency resolution hoặc task execution.
+A build failure message is the starting point of diagnosis. Determine how far Gradle progressed, which project/task was being processed, and what the first meaningful exception is. Then inspect the appropriate layer: environment, configuration, dependency resolution, or task execution.
 
-Khi đã phân loại đúng, phạm vi sửa lỗi thường thu hẹp đáng kể. Lỗi Wrapper/JDK cần kiểm tra tiến trình khởi động; lỗi plugin/settings cần kiểm tra build model; lỗi dependency cần kiểm tra repository và variant; lỗi compile/test/process cần xem input, toolchain và output của task. Cách tiếp cận theo giai đoạn giúp tránh thay đổi nhiều cấu hình không liên quan và giữ được khả năng tái hiện lỗi.
+Once properly categorized, the scope of fixes usually narrows considerably. Wrapper/JDK errors require inspecting startup processes; plugin/settings errors require inspecting the build model; dependency errors require inspecting repositories and variants; compile/test/process errors require inspecting inputs, toolchains, and task outputs. A phased approach avoids changing unrelated configurations and preserves reproducibility.

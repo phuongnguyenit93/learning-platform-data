@@ -1,16 +1,16 @@
-# Java Library plugin và ranh giới api với implementation trong Gradle
+# Java Library plugin and the boundary between api and implementation in Gradle
 
-## 1. Tình huống: thư viện nào cần “lộ” cho project sử dụng?
+## 1. Scenario: which libraries should be "exposed" to consuming projects?
 
-Giả sử một nhóm phát triển **thư viện Java** tên `:library`. Thư viện có API công khai trả về đối tượng `Greeting` từ module `:contracts`, nhưng dùng một module `:engine` chỉ để thực thi bên trong phương thức. Project `:app` sử dụng `:library` và cần:
+Suppose a team develops a **Java library** named `:library`. The library has a public API returning a `Greeting` object from module `:contracts`, while using a module `:engine` solely for internal execution inside a method. Project `:app` uses `:library` and needs to:
 
-- Biên dịch được code gọi các phương thức công khai của `:library` và thao tác với `Greeting`.
-- Không vô tình import `Engine`, bởi đó là chi tiết triển khai mà thư viện muốn tự do thay đổi.
-- Khi chạy ứng dụng, vẫn có `:engine` trên runtime classpath để phương thức nội bộ hoạt động.
+- Compile code that calls `:library`'s public methods and works with `Greeting`.
+- Not accidentally import `Engine`, because that is an implementation detail the library wants freedom to change.
+- Still have `:engine` on the runtime classpath when running the application so the internal method works.
 
-Nếu thư viện đưa tất cả dependencies vào một classpath công khai, consumer có thể dựa vào thứ vốn không thuộc hợp đồng API. Nếu thư viện giấu cả dependency dùng trong **chữ ký công khai**, consumer lại có thể gặp lỗi compile như “class file not found”.
+If the library places all dependencies onto a single public classpath, consumers can end up depending on things that are not part of the API contract. Conversely, if the library hides even dependencies used in **public signatures**, consumers can hit compile errors such as "class file not found".
 
-Gradle giải quyết bài toán ấy bằng **Java Library plugin** và hai dependency scopes chính:
+Gradle solves this with the **Java Library plugin** and two primary dependency scopes:
 
 ~~~kotlin
 plugins {
@@ -23,28 +23,28 @@ dependencies {
 }
 ~~~
 
-**Quy tắc cốt lõi:** `api` dành cho dependency mà **consumer cần khi biên dịch dựa trên API của thư viện**; `implementation` dành cho dependency mà **bản thân thư viện cần**, nhưng consumer không cần để biên dịch với API của nó. Dependency `implementation` **vẫn thường được cung cấp cho consumer ở runtime**.
+**Core rule:** `api` is for dependencies that **consumers need when compiling against the library's API**; `implementation` is for dependencies that **the library itself needs**, which consumers do not need in order to compile against its API. An `implementation` dependency **is still normally provided to the consumer at runtime**.
 
-Bài học này thuộc mục **Dự án Java** của module Build Tool Gradle, tập trung đúng ranh giới giữa `api` và `implementation`, cách nhận diện ABI, classpath và project dependency.
+This lesson belongs to the **Java Projects** section of the Gradle Build Tool module, focusing directly on the boundary between `api` and `implementation`, identifying the ABI, classpaths, and project dependencies.
 
-### Sau bài học, bạn có thể
+### After this lesson, you will be able to
 
-1. Phân biệt plugin `java` với `java-library` và biết lúc nào dùng plugin nào.
-2. Dùng `api`/`implementation` đúng theo **public binary interface** (ABI), không dựa vào `import` một cách máy móc.
-3. Hiểu classpaths của **producer** và **consumer** ở compile/runtime.
-4. Đọc `apiElements`/`runtimeElements`, `compileClasspath`/`runtimeClasspath` và mối liên hệ `extendsFrom`.
-5. Nhận biết `compileOnlyApi`, `compileOnly`, `runtimeOnly`, `annotationProcessor`, `testImplementation`.
-6. Chạy một project **Java 17 đa module** hoàn chỉnh, không cần tải thư viện từ Maven Central, để xác nhận ranh giới compile/runtime.
-7. Thực hiện thí nghiệm cố ý khai báo sai dependency rồi giải thích lỗi compiler một cách chính xác.
-8. Đọc báo cáo Gradle, đối chiếu Groovy DSL và kiểm tra metadata khi publish thư viện.
-9. Hiểu lợi ích **compile classpath nhỏ**, incremental compilation/compile avoidance và kiến trúc tránh rò rỉ dependency.
-10. Phân biệt ranh giới `api`/`implementation` với **Java access modifier**, Java Platform Module System và an toàn bảo mật.
+1. Distinguish the `java` plugin from `java-library` and know when to use each.
+2. Apply `api`/`implementation` accurately based on the **public binary interface** (ABI), rather than mechanically checking `import` statements.
+3. Understand **producer** and **consumer** classpaths at compile and runtime.
+4. Read `apiElements`/`runtimeElements`, `compileClasspath`/`runtimeClasspath`, and `extendsFrom` relationships.
+5. Recognize `compileOnlyApi`, `compileOnly`, `runtimeOnly`, `annotationProcessor`, and `testImplementation`.
+6. Run a complete **multi-module Java 17** project without downloading libraries from Maven Central to verify compile/runtime boundaries.
+7. Perform an intentional misconfiguration experiment and explain the resulting compiler error accurately.
+8. Read Gradle reports, compare with Groovy DSL, and inspect metadata when publishing a library.
+9. Understand the benefits of a **smaller compile classpath**, incremental compilation/compile avoidance, and architecture that avoids dependency leakage.
+10. Distinguish the `api`/`implementation` boundary from **Java access modifiers**, the Java Platform Module System, and security isolation.
 
-## 2. Vì sao `java-library` khác `java`?
+## 2. Why is `java-library` different from `java`?
 
-### 2.1. Plugin `java`
+### 2.1. The `java` plugin
 
-Trong một project Java thông thường:
+In an ordinary Java project:
 
 ~~~kotlin
 plugins {
@@ -56,13 +56,13 @@ dependencies {
 }
 ~~~
 
-Đây là **đoạn minh họa cú pháp**, với tọa độ `org.example:internal-helper:1.0` giả định, không phải project chạy được nếu chưa có repository và artifact thật.
+This is a **syntax illustration snippet** with hypothetical coordinates `org.example:internal-helper:1.0`; it is not a runnable project without a real repository and artifact.
 
-Plugin `java` cung cấp các source sets, compilation tasks, `jar`, `test`, `build` và những configurations chuẩn như `implementation`, `compileOnly`, `runtimeOnly`, `compileClasspath`, `runtimeClasspath`.
+The `java` plugin provides source sets, compilation tasks, `jar`, `test`, `build`, and standard configurations such as `implementation`, `compileOnly`, `runtimeOnly`, `compileClasspath`, and `runtimeClasspath`.
 
-Plugin `java` thích hợp cho nhiều project Java, nhưng **không tạo sẵn dependency bucket `api` cho main library API**. Nếu bạn viết `api("...")` khi chỉ áp dụng `java`, build có thể báo không nhận ra `api` vì chưa có Java Library plugin hoặc plugin khác cung cấp nó.
+The `java` plugin fits many Java projects, but **does not create an `api` dependency bucket out of the box for a main library API**. If you write `api("...")` when only `java` is applied, the build may report that `api` is unrecognized because neither the Java Library plugin nor another plugin providing it is present.
 
-### 2.2. Plugin `java-library`
+### 2.2. The `java-library` plugin
 
 ~~~kotlin
 plugins {
@@ -70,9 +70,9 @@ plugins {
 }
 ~~~
 
-`java-library` **áp dụng và mở rộng** các khả năng của plugin `java`. Nó thêm mô hình **API/implementation separation** phục vụ library được project khác tiêu thụ, cả trong multi-project build lẫn khi publish external artifact.
+`java-library` **applies and extends** the capabilities of the `java` plugin. It adds the **API/implementation separation** model for libraries consumed by other projects, both in multi-project builds and when publishing external artifacts.
 
-Với `java-library`, bạn có thể khai báo:
+With `java-library`, you can declare:
 
 ~~~kotlin
 dependencies {
@@ -81,16 +81,16 @@ dependencies {
 }
 ~~~
 
-Hai tọa độ ở ví dụ này chỉ dùng để diễn giải, không giả định tồn tại. Điều quan trọng là **mục đích của dependency**:
+The two coordinates in this example are purely illustrative and not assumed to exist. What matters is the **purpose of the dependency**:
 
-- `api`: library làm lộ một số kiểu/khả năng trong API mà compiler của consumer cần.
-- `implementation`: dependency sử dụng để xây dựng/triển khai library, không cần để compiler của consumer hiểu các chữ ký công khai của library.
+- `api`: the library exposes certain types/capabilities in its API that the consumer's compiler needs.
+- `implementation`: dependency used to build/implement the library, not needed for the consumer's compiler to understand the library's public signatures.
 
-**Không đồng nghĩa** “`api` = public class” và “`implementation` = private class”. Chúng là **dependency configurations trong Gradle**; Java `public`/`private` là **access modifiers bên trong Java**. Hai tầng có liên quan nhưng không phải cùng một cơ chế.
+**Do not equate** "`api` = public class" and "`implementation` = private class". Those are **Gradle dependency configurations**; Java `public`/`private` are **access modifiers within Java**. The two layers are related, but they are not the same mechanism.
 
-### 2.3. Ứng dụng dùng plugin gì?
+### 2.3. Which plugin should an application use?
 
-Một project ứng dụng chạy `main` thường dùng:
+An application project running `main` typically uses:
 
 ~~~kotlin
 plugins {
@@ -102,29 +102,29 @@ application {
 }
 ~~~
 
-Plugin `application` bao gồm Java support, cung cấp `run` và các tasks tạo distribution. Ứng dụng **không cần** áp dụng `java-library` chỉ vì nó phụ thuộc vào một thư viện Java Library.
+The `application` plugin includes Java support and provides `run` and distribution tasks. An application **does not need** to apply `java-library` merely because it depends on a Java library.
 
-Nếu bạn tạo một module vừa là thư viện có public API vừa có entry point riêng, hãy xác định rõ mục tiêu; không nên thêm plugin không cần thiết chỉ để nhận một task. Ví dụ chạy ở mục 6 có `:library` dùng `java-library` và `:app` dùng `application`.
+If you create a module that is both a library with a public API and has its own entry point, clarify your goal first; do not add unnecessary plugins just to gain a single task. The runnable example in section 6 has `:library` using `java-library` and `:app` using `application`.
 
-## 3. Quy tắc chọn `api` hay `implementation`
+## 3. Rules for choosing `api` vs. `implementation`
 
-Một cách đọc thực tế:
+A practical rule of thumb:
 
-> Một dependency cần `api` nếu **kiểu từ dependency đó xuất hiện trong binary API mà consumer cần biên dịch dựa vào**. Nếu nó chỉ được dùng làm chi tiết triển khai, ưu tiên `implementation`.
+> A dependency needs `api` if **a type from that dependency appears in the binary API that consumers must compile against**. If it is used solely as an implementation detail, prefer `implementation`.
 
-### 3.1. Trường hợp cần `api`
+### 3.1. Cases requiring `api`
 
-Các trường hợp điển hình:
+Typical cases:
 
-- Kiểu từ dependency là **superclass** hoặc **interface** mà public class của bạn extends/implements.
-- Kiểu từ dependency xuất hiện trong **public/protected method parameter**.
-- Kiểu từ dependency xuất hiện trong **public/protected method return type**.
-- Kiểu từ dependency xuất hiện trong **public field**.
-- Kiểu từ dependency nằm trong **generic parameter** của phương thức công khai, ví dụ `List<ExternalType>`.
-- Kiểu annotation từ dependency được xuất bản trong public API mà compiler consumer cần hiểu.
-- Một số package-private signatures hoặc compiler-visible metadata cũng có thể cần dependency trên compile classpath, tùy cách javac sử dụng class files.
+- A type from the dependency is a **superclass** or **interface** that your public class extends/implements.
+- A type from the dependency appears in a **public/protected method parameter**.
+- A type from the dependency appears in a **public/protected method return type**.
+- A type from the dependency appears in a **public field**.
+- A type from the dependency is inside a **generic parameter** of a public method, e.g., `List<ExternalType>`.
+- An annotation type from the dependency is exposed on the public API and must be understood by the consumer's compiler.
+- Certain package-private signatures or compiler-visible metadata may also require the dependency on the compile classpath, depending on how `javac` reads class files.
 
-Ví dụ public API:
+Public API example:
 
 ~~~java
 package demo.library;
@@ -138,13 +138,13 @@ public final class PublicGreeter {
 }
 ~~~
 
-`Greeting` xuất hiện trong kiểu trả về `public static Greeting ...`. Consumer muốn biên dịch lệnh:
+`Greeting` appears in the return type `public static Greeting ...`. A consumer trying to compile:
 
 ~~~java
 Greeting value = PublicGreeter.createGreeting("Linh");
 ~~~
 
-sẽ cần class `Greeting` của module `:contracts` trên compile classpath. Vì vậy trong `:library` cần:
+will need the `Greeting` class from `:contracts` on its compile classpath. Therefore, `:library` needs:
 
 ~~~kotlin
 dependencies {
@@ -152,15 +152,15 @@ dependencies {
 }
 ~~~
 
-### 3.2. Trường hợp thường dùng `implementation`
+### 3.2. Cases normally using `implementation`
 
-- Kiểu chỉ được dùng trong **method body**.
-- Dependency chỉ xuất hiện trong **private field**/private method không ảnh hưởng compiler consumer.
-- Thư viện là adapter, parser, storage driver hoặc helper nội bộ không lộ trong chữ ký API.
-- Implementation có thể thay mà giữ API ổn định.
-- Một framework được dùng bên trong module nhưng consumer không cần reference các kiểu đó khi compile.
+- A type is used only inside a **method body**.
+- A dependency appears only in a **private field**/private method that does not affect the consumer compiler.
+- The library is an internal adapter, parser, storage driver, or helper not exposed in API signatures.
+- The implementation can be swapped while keeping the API stable.
+- A framework is used inside the module, without consumers needing to reference those types when compiling.
 
-Ví dụ:
+Example:
 
 ~~~java
 package demo.library;
@@ -175,7 +175,7 @@ public final class PublicGreeter {
 }
 ~~~
 
-`Engine` chỉ được gọi trong **thân phương thức**, không nằm trong public return type hoặc parameter type. `:library` cần `Engine` để compile và chạy, nhưng compiler của `:app` không nhất thiết cần `Engine`. Khai báo đúng:
+`Engine` is called only inside the **method body**, appearing in neither the public return type nor any parameter type. `:library` needs `Engine` to compile and run, whereas `:app`'s compiler does not necessarily need `Engine`. Proper declaration:
 
 ~~~kotlin
 dependencies {
@@ -184,20 +184,20 @@ dependencies {
 }
 ~~~
 
-**Nguyên tắc thực tế:** Bắt đầu bằng `implementation`, chỉ chuyển sang `api` khi có bằng chứng compiler consumer cần class từ dependency đó như một phần API. Cách này giữ ranh giới và classpath gọn hơn.
+**Practical principle:** Start with `implementation`, and promote to `api` only when there is evidence the consumer compiler needs a class from that dependency as part of the API. This keeps boundaries and classpaths leaner.
 
-### 3.3. Không quyết định chỉ dựa trên dòng import
+### 3.3. Do not decide based solely on import lines
 
-Một file Java có:
+A Java file contains:
 
 ~~~java
 import demo.contract.Greeting;
 import demo.engine.Engine;
 ~~~
 
-**Cả hai đều là import**, nhưng không có nghĩa cả hai phải là `api`. Tên xuất hiện trong import chỉ chứng minh **source của library** dùng chúng. Phải xem **chữ ký công khai, superclass/interface, fields, generics và compiler-visible annotations**.
+**Both are imports**, yet that does not mean both must be `api`. Appearing in an import only proves **the library's own source** uses them. You must examine **public signatures, superclasses/interfaces, fields, generics, and compiler-visible annotations**.
 
-Ngược lại, một kiểu có thể được nhắc bằng fully-qualified name mà **không có import**:
+Conversely, a type may be referenced by its fully-qualified name **without an import**:
 
 ~~~java
 public demo.contract.Greeting greeting() {
@@ -205,46 +205,46 @@ public demo.contract.Greeting greeting() {
 }
 ~~~
 
-Nó vẫn nằm trong public return type nên vẫn là API dependency.
+It is still in the public return type and therefore remains an API dependency.
 
-### 3.4. Mức độ nhìn thấy của Java không đủ quyết định mọi ngoại lệ
+### 3.4. Java visibility alone does not settle every edge case
 
-Tài liệu chính thức của Gradle lưu ý: mặc dù quy tắc ABI là hướng dẫn tốt, **javac trong một số trường hợp cần class của dependency dù kiểu chỉ nằm trong private member**, ví dụ do type annotations hoặc overload resolution phức tạp.
+Official Gradle documentation notes that while the ABI rule is a good guideline, **`javac` in certain cases needs a dependency class even if the type only appears in a private member**, for instance due to type annotations or complex overload resolution.
 
-Nếu compiler consumer thật sự cần class ấy:
+If the consumer compiler genuinely needs that class:
 
-- Dùng `api` nếu dependency cũng cần ở runtime.
-- Dùng `compileOnlyApi` nếu class đó chỉ cần để compile consumer và không nên kéo vào runtime.
-- Cân nhắc **thiết kế lại API** để không làm lộ kiểu nội bộ hoặc compiler metadata không mong muốn.
+- Use `api` if the dependency is also needed at runtime.
+- Use `compileOnlyApi` if the class is needed only to compile the consumer and should not be pulled into runtime.
+- Consider **redesigning the API** to avoid leaking internal types or unwanted compiler metadata.
 
-Không “cố bảo vệ” `implementation` bằng cách bỏ qua lỗi `class file for ... not found` của consumer; hãy giải thích được vì sao compiler cần kiểu đó.
+Do not "insist on keeping" `implementation` by ignoring `class file for ... not found` errors in consumers; be able to explain why the compiler needs that type.
 
-## 4. Bảng quyết định nhanh
+## 4. Quick decision table
 
-| Kiểu sử dụng dependency trong `:library` | Scope thường đúng | Lý do |
+| How the dependency is used in `:library` | Usually right scope | Reason |
 | --- | --- | --- |
-| Public method trả về `external.Type` | `api` | Consumer cần kiểu trả về để compile |
-| Public method nhận `external.Type` | `api` | Kiểu parameter là phần của API |
-| Public class extends external superclass | `api` | Consumer cần hiểu binary superclass |
-| Public interface extends external interface | `api` | External interface thuộc hợp đồng API |
-| Public field có kiểu external | `api` | Kiểu field lộ cho compiler |
-| Public method trả về `List<external.Type>` | `api` | External type có trong generic signature |
-| External type chỉ dùng trong method body | `implementation` | Không lộ vào ABI |
-| Adapter helper chỉ dùng trong private logic | `implementation` | Chi tiết triển khai |
-| Annotation cần cho consumer compile nhưng được cung cấp ở runtime từ nơi khác | `compileOnlyApi` | Cần cho compiler consumer, không mang runtime artifact |
-| API cần thư viện ở compile và runtime | `api` | Truyền xuống cả compile/runtime consumer |
-| Thư viện chỉ cần để compile mã của module hiện tại | `compileOnly` | Không công bố cho consumer |
-| Driver/implementation chỉ cần khi chạy, không compile | `runtimeOnly` | Chỉ runtime |
-| Annotation processor được gọi khi biên dịch | `annotationProcessor` | Classpath processor riêng |
-| Thư viện chỉ dùng cho tests của module | `testImplementation` | Không phải production dependency |
+| Public method returns `external.Type` | `api` | Consumer needs return type to compile |
+| Public method takes `external.Type` | `api` | Parameter type is part of the API |
+| Public class extends external superclass | `api` | Consumer needs to understand binary superclass |
+| Public interface extends external interface | `api` | External interface is part of API contract |
+| Public field has external type | `api` | Field type is exposed to compiler |
+| Public method returns `List<external.Type>` | `api` | External type appears in generic signature |
+| External type used only in method body | `implementation` | Not exposed in the ABI |
+| Adapter helper used only in private logic | `implementation` | Implementation detail |
+| Annotation needed by consumer compiler but provided at runtime elsewhere | `compileOnlyApi` | Needed by consumer compiler, brings no runtime artifact |
+| API needs library at compile and runtime | `api` | Propagates to both compile and runtime of consumer |
+| Library needed only to compile current module | `compileOnly` | Not exposed to consumers |
+| Driver/implementation needed only at runtime, not compile | `runtimeOnly` | Runtime only |
+| Annotation processor invoked during compilation | `annotationProcessor` | Separate processor classpath |
+| Library used only for module's tests | `testImplementation` | Not a production dependency |
 
-Bảng là **nguyên tắc lựa chọn**, không thay cho việc compile thử consumer hoặc kiểm tra metadata/variants của plugin cụ thể.
+This table is a **selection guideline**; it does not replace test-compiling a real consumer or inspecting plugin-specific metadata/variants.
 
-## 5. Ranh giới hiện ra ở classpath nào?
+## 5. On which classpath does the boundary show up?
 
-Đây là phần quan trọng nhất: `implementation` **không** đồng nghĩa “consumer không bao giờ nhận dependency”. Nó có nghĩa **không lộ trên consumer compile classpath thông qua API variant của library**, nhưng **vẫn được mang theo khi consumer cần runtime variant**.
+This is the most important point: `implementation` does **not** mean "the consumer never receives the dependency." It means **not exposed on the consumer compile classpath via the library's API variant**, while **still carried along when the consumer requests the runtime variant**.
 
-### 5.1. Góc nhìn producer `:library`
+### 5.1. Producer `:library` perspective
 
 ~~~text
 :library
@@ -253,24 +253,24 @@ Dependency buckets:
     api                 -> :contracts
     implementation      -> :engine
                               |
-                              + kế thừa api
+                              + extends api
 
 Resolvable configurations:
     compileClasspath    -> :contracts + :engine
-    runtimeClasspath    -> :contracts + :engine (+ runtimeOnly nếu có)
+    runtimeClasspath    -> :contracts + :engine (+ runtimeOnly if any)
 
 Outgoing variants:
     apiElements         -> API-visible dependencies: :contracts
     runtimeElements     -> Runtime dependencies: :contracts + :engine
 ~~~
 
-Trong Java Library plugin, `implementation` kế thừa `api`. Điều đó giúp bản thân library compile với các dependency API lẫn implementation. Nhưng `apiElements` chỉ kế thừa những phần cần công bố cho **consumer compile** (trong đó có `api` và `compileOnlyApi`), không tự đưa `implementation` thuần túy vào.
+In the Java Library plugin, `implementation` extends `api`. That allows the library itself to compile against both API and implementation dependencies. However, `apiElements` extends only what must be exposed for **consumer compilation** (including `api` and `compileOnlyApi`), without automatically including pure `implementation` dependencies.
 
-`runtimeElements` được nối với `implementation`/`runtimeOnly`, do đó runtime graph có `api` gián tiếp qua `implementation` và có các implementation dependencies thật sự cần khi chạy.
+`runtimeElements` is wired to `implementation`/`runtimeOnly`, so the runtime graph includes `api` transitively via `implementation` along with the implementation dependencies actually needed at runtime.
 
-### 5.2. Góc nhìn consumer `:app`
+### 5.2. Consumer `:app` perspective
 
-`:app` chỉ có **một khai báo project dependency**:
+`:app` has only **one project dependency declaration**:
 
 ~~~kotlin
 dependencies {
@@ -278,13 +278,13 @@ dependencies {
 }
 ~~~
 
-Nhưng khi Gradle resolve hai nhu cầu khác nhau, kết quả có thể khác:
+Yet when Gradle resolves the two different usages, the results differ:
 
 ~~~text
 :app compileClasspath --(needs java-api)--> :library apiElements
                                                |
                                                +-- :contracts
-                                               (KHÔNG :engine nếu không có đường khác)
+                                               (NO :engine unless via another path)
 
 :app runtimeClasspath --(needs java-runtime)--> :library runtimeElements
                                                     |
@@ -292,42 +292,42 @@ Nhưng khi Gradle resolve hai nhu cầu khác nhau, kết quả có thể khác:
                                                     +-- :engine
 ~~~
 
-Vì sao như vậy?
+Why does this happen?
 
-1. `compileClasspath` của consumer thường yêu cầu `org.gradle.usage=java-api`.
-2. `runtimeClasspath` thường yêu cầu `org.gradle.usage=java-runtime`.
-3. `:library` công bố `apiElements` và `runtimeElements` với attributes/capabilities tương ứng.
-4. Gradle chọn một **variant tương thích** cho mỗi nhu cầu, không chỉ so tên configuration.
-5. Các dependency declarations trong variant được chọn quyết định nhánh transitive graph.
+1. Consumer `compileClasspath` typically requests `org.gradle.usage=java-api`.
+2. Consumer `runtimeClasspath` typically requests `org.gradle.usage=java-runtime`.
+3. `:library` publishes `apiElements` and `runtimeElements` with matching attributes/capabilities.
+4. Gradle selects a **compatible variant** for each need rather than merely matching configuration names.
+5. The dependency declarations inside the selected variant determine the transitive graph branch.
 
-**Ngoại lệ quan trọng:** Nếu app có thêm dependency trực tiếp hoặc một đường khác tới `:engine`, nó **vẫn có thể** nằm trong compileClasspath. Ranh giới `implementation` của `:library` chỉ nói về **đường dependency được xuất từ library**, không phải một luật cấm module trên toàn graph.
+**Important exception:** If the app adds a direct dependency or another path to `:engine`, `:engine` **can still appear** on `compileClasspath`. `:library`'s `implementation` boundary governs only the **dependency path exported by the library**, not a global ban across the entire graph.
 
-### 5.3. Bảng classpath đầy đủ
+### 5.3. Complete classpath table
 
-| Scope khai báo tại library | Compile library | Runtime library | Compile consumer | Runtime consumer |
+| Declared scope at library | Library compile | Library runtime | Consumer compile | Consumer runtime |
 | --- | --- | --- | --- | --- |
-| `api` | Có | Có | **Có** | Có |
-| `implementation` | Có | Có | **Không qua library API variant** | Có |
-| `compileOnly` | Có | Không | Không | Không |
-| `compileOnlyApi` | Có | Không | **Có** | Không |
-| `runtimeOnly` | Không | Có | Không | Có |
-| `testImplementation` | Trong test library | Trong test library | Không | Không |
-| `annotationProcessor` | Classpath processor của library | Không tự đi vào runtime | Không | Không |
+| `api` | Yes | Yes | **Yes** | Yes |
+| `implementation` | Yes | Yes | **No via library API variant** | Yes |
+| `compileOnly` | Yes | No | No | No |
+| `compileOnlyApi` | Yes | No | **Yes** | No |
+| `runtimeOnly` | No | Yes | No | Yes |
+| `testImplementation` | In library tests | In library tests | No | No |
+| `annotationProcessor` | Library processor classpath | Not automatically in runtime | No | No |
 
-“Có” ở đây là quan hệ **dependency scope** cơ bản khi plugin/metadata hợp lệ; phiên bản/variant/artifact cuối cùng còn chịu ảnh hưởng resolution và các đường dependency khác.
+"Yes" here indicates the basic **dependency scope** relationship when plugin/metadata are valid; the final version/variant/artifact also depends on resolution and other dependency paths.
 
-## 6. Bài thực hành Java 17 hoàn chỉnh: bốn project, không cần Maven Central
+## 6. Complete Java 17 Lab: four projects, no Maven Central needed
 
-Chúng ta tạo một multi-project build với:
+We create a multi-project build with:
 
-- `:contracts`: định nghĩa kiểu `Greeting` dùng trong API công khai.
-- `:engine`: định nghĩa class `Engine` chỉ dùng trong thân phương thức library.
-- `:library`: plugin `java-library`; `api(project(":contracts"))`, `implementation(project(":engine"))`.
-- `:app`: plugin `application`; chỉ có `implementation(project(":library"))`.
+- `:contracts`: defines the `Greeting` type used in the public API.
+- `:engine`: defines the `Engine` class used only inside a library method body.
+- `:library`: `java-library` plugin; `api(project(":contracts"))`, `implementation(project(":engine"))`.
+- `:app`: `application` plugin; only `implementation(project(":library"))`.
 
-Ví dụ **không có external module dependencies**, nên có thể chạy offline sau khi có bản Gradle/JDK phù hợp. Đây là bài Java 17 tự đầy đủ, không có module giả.
+The example **has no external module dependencies**, so it can run offline once a suitable Gradle/JDK is installed. This is a self-contained Java 17 lab with no placeholder modules.
 
-### 6.1. Cây thư mục
+### 6.1. Directory tree
 
 ~~~text
 java-library-boundary-lab/
@@ -346,7 +346,7 @@ java-library-boundary-lab/
     └── src/main/java/demo/app/Main.java
 ~~~
 
-Root project **không cần** `build.gradle.kts` cho ví dụ này; `settings.gradle.kts` đủ để Gradle biết các subprojects. Nếu project convention của bạn yêu cầu root build script, có thể thêm file rỗng. Chưa có Wrapper thì lệnh `./gradlew` chưa sẵn; xem mục 6.13.
+The root project **does not need** a `build.gradle.kts` for this example; `settings.gradle.kts` is enough for Gradle to know the subprojects. If your project convention requires a root build script, you may add an empty file. Without a Wrapper yet, `./gradlew` is not available; see section 6.13.
 
 ### 6.2. settings.gradle.kts
 
@@ -356,7 +356,7 @@ rootProject.name = "java-library-boundary-lab"
 include(":contracts", ":engine", ":library", ":app")
 ~~~
 
-`include(...)` tạo bốn Gradle project paths, không phải khai báo Java packages. Package Java được xác định trong các file `.java`.
+`include(...)` creates four Gradle project paths, not Java package declarations. Java packages are defined inside the `.java` files.
 
 ### 6.3. contracts/build.gradle.kts
 
@@ -372,7 +372,7 @@ java {
 }
 ~~~
 
-Module `:contracts` chỉ chứa một public record đơn giản. Plugin `java` đã đủ để module này trở thành một project Java có outgoing API/runtime variants mà project khác có thể dùng. Không cần thêm `java-library` nếu nó không có dependencies cần phân loại thành API/implementation.
+Module `:contracts` contains only a simple public record. The `java` plugin is enough for this module to be a Java project with outgoing API/runtime variants consumable by other projects. There is no need to add `java-library` if it has no dependencies to classify into API vs. implementation.
 
 ### 6.4. contracts/src/main/java/demo/contract/Greeting.java
 
@@ -383,7 +383,7 @@ public record Greeting(String name) {
 }
 ~~~
 
-`record` là tính năng Java phù hợp với Java 17. Public type `Greeting` sẽ xuất hiện trong **return type và method parameter** của `PublicGreeter`. Vì vậy `:contracts` là **API dependency** của `:library`.
+`record` is a Java feature matching Java 17. The public type `Greeting` will appear in the **return type and method parameter** of `PublicGreeter`. Hence `:contracts` is an **API dependency** of `:library`.
 
 ### 6.5. engine/build.gradle.kts
 
@@ -414,11 +414,11 @@ public final class Engine {
 }
 ~~~
 
-Class `Engine` được khai báo `public` để source trong **module `:library`** có thể gọi nó từ package khác. Điều này **không có nghĩa** consumer `:app` tự có `:engine` trên compile classpath.
+Class `Engine` is declared `public` so source code in **module `:library`** can call it from another package. That **does not mean** consumer `:app` automatically has `:engine` on its compile classpath.
 
-Đây là minh chứng quan trọng: **Java public access** và **Gradle API dependency exposure** thuộc hai tầng khác nhau.
+This is an important demonstration: **Java public access** and **Gradle API dependency exposure** belong to two separate layers.
 
-### 6.7. library/build.gradle.kts — trọng tâm bài học
+### 6.7. library/build.gradle.kts — centerpiece of the lesson
 
 ~~~kotlin
 plugins {
@@ -440,14 +440,14 @@ dependencies {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `java-library` tạo bucket `api` bên cạnh `implementation`, và các tiêu chuẩn công bố API/runtime.
-2. `api(project(":contracts"))` làm cho compiler của consumer có thể nhìn thấy type `Greeting` qua đường phụ thuộc vào library.
-3. `implementation(project(":engine"))` giúp **library tự compile và run** với Engine, đồng thời mang Engine sang **consumer runtime** khi library được dùng.
-4. Compiler của consumer **không tự nhận Engine** thông qua `apiElements` của library.
-5. `group` và `version` giúp default capability/artifact coordinates của library có tên dễ nhận diện trong báo cáo; không ảnh hưởng ý nghĩa `api` vs `implementation`.
-6. Không cần khai báo `repositories { mavenCentral() }` vì dependencies ở đây là **project dependencies trong cùng build**.
+1. `java-library` creates the `api` bucket alongside `implementation`, plus API/runtime publication standards.
+2. `api(project(":contracts"))` lets the consumer's compiler see the `Greeting` type through its dependency on the library.
+3. `implementation(project(":engine"))` lets **the library itself compile and run** with Engine, while also carrying Engine into **consumer runtime** when the library is used.
+4. The consumer's compiler **does not automatically receive Engine** via the library's `apiElements`.
+5. `group` and `version` give the library's default capability/artifact coordinates recognizable names in reports; they do not affect `api` vs. `implementation` semantics.
+6. There is no need to declare `repositories { mavenCentral() }` because dependencies here are **project dependencies within the same build**.
 
 ### 6.8. library/src/main/java/demo/library/PublicGreeter.java
 
@@ -471,13 +471,13 @@ public final class PublicGreeter {
 }
 ~~~
 
-Đọc public signatures:
+Reading the public signatures:
 
-- `public static Greeting createGreeting(String name)`: trả về `Greeting` → `:contracts` là **API dependency**.
-- `public static String render(Greeting greeting)`: nhận `Greeting` → `:contracts` tiếp tục là **API dependency**.
-- `Engine.decorate(...)`: chỉ trong method body; signature của `render` trả về `String` → `:engine` là **implementation dependency**.
+- `public static Greeting createGreeting(String name)`: returns `Greeting` → `:contracts` is an **API dependency**.
+- `public static String render(Greeting greeting)`: takes `Greeting` → `:contracts` remains an **API dependency**.
+- `Engine.decorate(...)`: only inside the method body; `render`'s signature returns `String` → `:engine` is an **implementation dependency**.
 
-Nếu bỏ `implementation(project(":engine"))`, library có thể không compile vì `Engine` không nằm trên compileClasspath của chính library. Nếu đổi `api(project(":contracts"))` thành `implementation(project(":contracts"))`, library vẫn compile được, nhưng app có thể mất khả năng compile mã dùng `Greeting` như public API. Hai lỗi này có nguyên nhân **khác nhau**.
+If you remove `implementation(project(":engine"))`, the library itself fails to compile because `Engine` is missing from the library's own `compileClasspath`. If you change `api(project(":contracts"))` to `implementation(project(":contracts"))`, the library still compiles, yet the app loses the ability to compile code using `Greeting` as part of the public API. These two errors have **different root causes**.
 
 ### 6.9. app/build.gradle.kts
 
@@ -501,7 +501,7 @@ application {
 }
 ~~~
 
-App không khai báo `:contracts` hay `:engine` trực tiếp. Nó nhận đúng transitive API dependency và runtime dependencies qua biến thể của `:library`.
+The app does not declare `:contracts` or `:engine` directly. It receives the proper transitive API dependency and runtime dependencies through `:library`'s variants.
 
 ### 6.10. app/src/main/java/demo/app/Main.java
 
@@ -526,32 +526,32 @@ public final class Main {
 }
 ~~~
 
-Đây là Java 17 **runnable**. App source import `Greeting` và `PublicGreeter` nhưng **không import Engine**. Dòng kiểm tra `getResource(...)` dùng runtime classloader để xem class file `Engine.class` có mặt không; nó không chứng minh rằng app có thể import Engine lúc compile.
+This is **runnable** Java 17. App source imports `Greeting` and `PublicGreeter`, **without importing Engine**. The `getResource(...)` check uses the runtime classloader to see whether `Engine.class` is present; it does not prove that the app can import Engine at compile time.
 
-### 6.11. Chạy ứng dụng qua Gradle
+### 6.11. Running the application via Gradle
 
-Đứng ở thư mục root:
+From the root directory:
 
 ~~~bash
 gradle --quiet :app:run
 ~~~
 
-Stdout **chính xác của mã Java**, với bốn modules đúng như trên:
+**Exact stdout of the Java code**, with the four modules as above:
 
 ~~~text
 Hello, Linh!
 engine-on-runtime-classpath=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- App compile thấy `Greeting` nhờ `:library` công bố dependency `:contracts` qua `apiElements`.
-- App compile thấy `PublicGreeter` qua project dependency `:library`.
-- Library compile thấy `Engine` nhờ `implementation(project(":engine"))`.
-- Khi `:app:run`, Java runtime classpath chứa cả `:library`, `:contracts` và `:engine` nhờ runtime variant; do đó `Engine.class` có mặt và `render` chạy được.
-- Không có network dependency bên ngoài trong project mẫu; nếu build không chạy, kiểm tra Gradle/JDK, các tên file/package và settings.
+- The app compiles seeing `Greeting` because `:library` exposes `:contracts` via `apiElements`.
+- The app compiles seeing `PublicGreeter` via the `:library` project dependency.
+- The library compiles seeing `Engine` via `implementation(project(":engine"))`.
+- During `:app:run`, the Java runtime classpath contains `:library`, `:contracts`, and `:engine` via the runtime variant; hence `Engine.class` is present and `render` works.
+- There are no external network dependencies in this sample project; if the build does not run, check Gradle/JDK, file/package names, and settings.
 
-Lệnh đầy đủ khi không cần chỉ stdout Java:
+Full commands when you do not need only Java stdout:
 
 ~~~bash
 gradle :app:compileJava
@@ -559,29 +559,29 @@ gradle :app:run
 gradle :app:build
 ~~~
 
-Các lệnh này có thể in status `UP-TO-DATE`, `NO-SOURCE` hoặc log Gradle tùy version/môi trường. Chỉ hai dòng ở trên là **stdout cố định từ chương trình**.
+These commands may print `UP-TO-DATE`, `NO-SOURCE`, or Gradle logs depending on version/environment. Only the two lines above are **fixed stdout from the program**.
 
-### 6.12. Kiểm tra artifact/distribution
+### 6.12. Checking artifacts/distribution
 
-Plugin `application` còn cung cấp:
+The `application` plugin also provides:
 
 ~~~bash
 gradle :app:installDist
 ~~~
 
-Distribution thường nằm ở `app/build/install/app` và có script chạy trong `bin/`. Trên macOS/Linux:
+The distribution is typically placed at `app/build/install/app` with launch scripts in `bin/`. On macOS/Linux:
 
 ~~~bash
 ./app/build/install/app/bin/app
 ~~~
 
-Trên Windows PowerShell/cmd, script tương ứng là `app\build\install\app\bin\app.bat`.
+On Windows PowerShell/cmd, the corresponding script is `app\build\install\app\bin\app.bat`.
 
-Distribution do Application plugin tạo mang theo các runtime dependencies cần thiết, thường trong thư mục `lib/`. Nếu app chạy đúng qua Gradle mà distribution gặp lỗi, kiểm tra nội dung distribution/classpath và những rules đóng gói của project; đừng tự cho rằng chỉ cần JAR của app là đủ cho mọi dependencies.
+The distribution created by the Application plugin carries the required runtime dependencies, typically in the `lib/` directory. If the app runs correctly via Gradle yet the distribution fails, inspect the distribution/classpath contents and the project's packaging rules; do not assume the app's JAR alone is enough for all dependencies.
 
-### 6.13. Dùng Gradle Wrapper đúng cách
+### 6.13. Using the Gradle Wrapper properly
 
-Nếu project có `gradlew`/`gradlew.bat`, ưu tiên:
+If the project has `gradlew`/`gradlew.bat`, prefer:
 
 ~~~bash
 # macOS/Linux
@@ -598,9 +598,9 @@ gradlew.bat :app:dependencies --configuration compileClasspath
 gradlew.bat :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Nếu project mới chưa có Wrapper, dùng bản Gradle phù hợp đã cài để chạy `gradle wrapper`. Build cần một JDK 17 toolchain được tìm thấy hoặc cơ chế provisioning đã cấu hình; `java { toolchain... }` không bảo đảm máy tự có JDK 17.
+If a new project does not yet have a Wrapper, use an appropriate installed Gradle to run `gradle wrapper`. The build requires a discoverable JDK 17 toolchain or configured provisioning mechanism; `java { toolchain... }` does not guarantee the machine already has JDK 17 installed.
 
-## 7. Xác minh ranh giới bằng báo cáo dependency graph
+## 7. Verifying the boundary with dependency graph reports
 
 ### 7.1. Consumer compileClasspath
 
@@ -608,7 +608,7 @@ Nếu project mới chưa có Wrapper, dùng bản Gradle phù hợp đã cài �
 gradle :app:dependencies --configuration compileClasspath
 ~~~
 
-Trong dự án mẫu, cây được rút gọn về mặt ý nghĩa:
+In the sample project, the tree simplifies conceptually to:
 
 ~~~text
 compileClasspath
@@ -616,7 +616,7 @@ compileClasspath
      \--- project :contracts
 ~~~
 
-Đoạn này **không phải stdout cố định**; Gradle có thể in markers, thông tin variant hoặc indent khác tùy bản. Điểm cần kiểm tra: `:contracts` là transitive dependency khi compile app, **`:engine` không nằm trên đường API mà library xuất**.
+This snippet **is not fixed verbatim stdout**; Gradle may print markers, variant details, or different indentation depending on version. What to verify: `:contracts` is a transitive dependency when compiling the app, while **`:engine` is not on the API path exported by the library**.
 
 ### 7.2. Consumer runtimeClasspath
 
@@ -624,7 +624,7 @@ compileClasspath
 gradle :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Sơ đồ rút gọn:
+Simplified diagram:
 
 ~~~text
 runtimeClasspath
@@ -633,9 +633,9 @@ runtimeClasspath
      \--- project :engine
 ~~~
 
-Ở runtime, library cần `Engine` để thực hiện `render`, nên `:engine` xuất hiện. Đồng thời `:contracts` vẫn có vì record `Greeting` được tham chiếu runtime.
+At runtime, the library needs `Engine` to execute `render`, so `:engine` appears. At the same time, `:contracts` is still present because the `Greeting` record is referenced at runtime.
 
-**Đừng suy luận** rằng mọi `implementation` của thư viện bị loại khỏi consumer hoàn toàn. Đây chính là hiểu lầm thường gặp nhất của bài học.
+**Do not infer** that all `implementation` dependencies of a library are completely removed from consumers. That is the single most common misconception in this lesson.
 
 ### 7.3. Producer outgoingVariants
 
@@ -644,7 +644,7 @@ gradle :library:outgoingVariants --variant apiElements
 gradle :library:outgoingVariants --variant runtimeElements
 ~~~
 
-Bạn sẽ thấy các attributes/capabilities/artifacts của variants công bố, ví dụ:
+You will see attributes/capabilities/artifacts of the published variants, for example:
 
 ~~~text
 Variant apiElements:
@@ -654,7 +654,7 @@ Variant runtimeElements:
   org.gradle.usage = java-runtime
 ~~~
 
-Đây là **trích đoạn minh họa**. Báo cáo thực tế có thể cho category, JVM version, library elements, artifacts và secondary variants (classes/resources). Nó không phải một listing đơn giản của mọi dependencies nếu bạn chỉ đọc những dòng `Attributes`.
+This is an **illustrative excerpt**. The actual report may show category, JVM version, library elements, artifacts, and secondary variants (classes/resources). It is not a simple listing of every dependency if you read only the `Attributes` lines.
 
 ### 7.4. Consumer resolvableConfigurations
 
@@ -663,33 +663,33 @@ gradle :app:resolvableConfigurations --configuration compileClasspath
 gradle :app:resolvableConfigurations --configuration runtimeClasspath
 ~~~
 
-Tìm các ý:
+Look for:
 
-- `compileClasspath`: yêu cầu Usage `java-api`; kế thừa `compileOnly` và `implementation` của **app**.
-- `runtimeClasspath`: yêu cầu Usage `java-runtime`; kế thừa `runtimeOnly` và `implementation` của **app**.
+- `compileClasspath`: requests Usage `java-api`; extends `compileOnly` and `implementation` of **app**.
+- `runtimeClasspath`: requests Usage `java-runtime`; extends `runtimeOnly` and `implementation` of **app**.
 
-**Lưu ý:** `app:implementation` là một declaration cho `project(":library")`. Nó **không phải** `library:implementation`. Hai project có configurations riêng; Gradle chọn producer variant qua project dependency.
+**Note:** `app:implementation` is a declaration for `project(":library")`. It **is not** `library:implementation`. The two projects have separate configurations; Gradle selects a producer variant across the project dependency.
 
-### 7.5. dependencyInsight để xem lựa chọn thực tế
+### 7.5. dependencyInsight to see the actual selection
 
 ~~~bash
 gradle :app:dependencyInsight --dependency library --configuration compileClasspath
 gradle :app:dependencyInsight --dependency library --configuration runtimeClasspath
 ~~~
 
-Tùy Gradle version, `dependencyInsight` có thể hiển thị selected variant và bảng requested/provided attributes; `--all-variants` cung cấp thêm thông tin khi được hỗ trợ:
+Depending on Gradle version, `dependencyInsight` can display the selected variant and a table of requested/provided attributes; `--all-variants` provides additional information when supported:
 
 ~~~bash
 gradle :app:dependencyInsight --dependency library --configuration compileClasspath --all-variants
 ~~~
 
-Nhìn `java-api` vs `java-runtime` và những attributes khác. Những reports giúp giải thích **variant nào được chọn**, không chỉ module nào có trong graph.
+Compare `java-api` vs. `java-runtime` and the other attributes. These reports explain **which variant was chosen**, not merely which modules exist in the graph.
 
-## 8. Thí nghiệm có chủ đích: đổi `api` thành `implementation` và quan sát lỗi
+## 8. Intentional experiment: changing `api` to `implementation` and observing the error
 
-Thí nghiệm này **cố ý làm build không compile**, không phải trạng thái cuối cần giữ.
+This experiment **deliberately breaks compilation**; it is not the final state to keep.
 
-Trong `library/build.gradle.kts`, đổi:
+In `library/build.gradle.kts`, change:
 
 ~~~kotlin
 dependencies {
@@ -698,7 +698,7 @@ dependencies {
 }
 ~~~
 
-thành:
+to:
 
 ~~~kotlin
 dependencies {
@@ -707,15 +707,15 @@ dependencies {
 }
 ~~~
 
-Bản thân `:library` vẫn có thể compile: nó có `Greeting` và `Engine` trên compileClasspath. Nhưng `:app` đang dùng `Greeting` trong source và API của PublicGreeter.
+`:library` itself can still compile: it has both `Greeting` and `Engine` on its `compileClasspath`. However, `:app` uses `Greeting` in its source and via `PublicGreeter`'s API.
 
-Chạy build sạch của app:
+Run a clean build of the app:
 
 ~~~bash
 gradle :app:clean :app:compileJava
 ~~~
 
-Trong điều kiện app chỉ phụ thuộc `:library` như project mẫu, compiler có thể báo dạng lỗi:
+Under the condition that the app depends only on `:library` as in the sample project, the compiler may report errors like:
 
 ~~~text
 package demo.contract does not exist
@@ -723,11 +723,11 @@ cannot find symbol: class Greeting
 class file for demo.contract.Greeting not found
 ~~~
 
-**Đây là các thông điệp lỗi đại diện, không phải toàn bộ stdout cố định** của javac. Lỗi chính là `:contracts` không còn được xuất qua compile variant của `:library`, dù library riêng vẫn biên dịch thành công.
+**These are representative error messages, not the complete fixed stdout** of `javac`. The root issue is that `:contracts` is no longer exposed via `:library`'s compile variant, even though the library by itself still compiles cleanly.
 
-### 8.1. Cách sửa đúng
+### 8.1. The right fix
 
-Khôi phục:
+Restore:
 
 ~~~kotlin
 dependencies {
@@ -736,24 +736,24 @@ dependencies {
 }
 ~~~
 
-Rồi chạy lại:
+Then re-run:
 
 ~~~bash
 gradle :app:compileJava
 gradle --quiet :app:run
 ~~~
 
-App trở lại trạng thái hợp lệ. Đừng “vá” bằng cách thêm `implementation(project(":contracts"))` vào mọi consumer một cách máy móc, khi `Greeting` thật sự thuộc **API public của library**.
+The app returns to a valid state. Do not "patch" it by mechanically adding `implementation(project(":contracts"))` to every consumer when `Greeting` genuinely belongs to **the library's public API**.
 
-### 8.2. Khi nào thêm trực tiếp vào consumer là hợp lý?
+### 8.2. When is adding directly to the consumer appropriate?
 
-Nếu ứng dụng có **quan hệ nghiệp vụ trực tiếp** với `:contracts` độc lập với library, khai báo `implementation(project(":contracts"))` ở app là có lý do. Nhưng nếu mọi consumer của library đều cần `Greeting` để gọi public methods, trách nhiệm **công bố dependency ở API** thuộc về library.
+If the application has a **direct business relationship** with `:contracts` independent of the library, declaring `implementation(project(":contracts"))` in the app makes sense. But if every consumer of the library needs `Greeting` just to call public methods, the responsibility to **expose the dependency in the API** belongs to the library.
 
-Nguyên tắc thiết kế: **Producer mô tả đúng hợp đồng API; consumer khai báo đúng dependency thật sự của chính nó**. Không biến việc thiếu `api` thành nợ kỹ thuật phân tán trên hàng chục projects.
+Design principle: **Producers accurately describe their API contract; consumers declare their own genuine dependencies.** Do not turn a missing `api` declaration into technical debt scattered across dozens of projects.
 
-## 9. Thí nghiệm ngược: đưa Engine vào API có tốt không?
+## 9. Reverse experiment: is putting Engine into `api` good?
 
-Giả sử bạn chuyển:
+Suppose you switch to:
 
 ~~~kotlin
 dependencies {
@@ -762,53 +762,53 @@ dependencies {
 }
 ~~~
 
-Đây vẫn có thể là cấu hình Gradle hợp lệ, nhưng sẽ **làm `:engine` xuất hiện trên compile classpath của app**, khiến consumer có thể import:
+This may still be valid Gradle configuration, yet it **places `:engine` on the app's compile classpath**, allowing consumers to import:
 
 ~~~java
 import demo.engine.Engine;
 ~~~
 
-và compile code sử dụng `Engine` dù library **không định nghĩa Engine là hợp đồng API công khai**.
+and compile code using `Engine` even though the library **does not define Engine as part of its public API contract**.
 
-Hệ quả:
+Consequences:
 
-- Consumer dễ phụ thuộc chi tiết triển khai.
-- Thay Engine bằng một implementation khác trở thành breaking change đối với consumer đã lỡ sử dụng.
-- Compile classpath phình to, tăng khả năng xung đột dependency.
-- Mỗi thay đổi ABI của Engine có thể làm tăng số downstream projects cần xem xét compile lại.
-- Không nhất thiết phá chức năng ngay hôm nay, nhưng ranh giới kiến trúc yếu đi.
+- Consumers easily come to depend on implementation details.
+- Replacing Engine with a different implementation becomes a breaking change for consumers that happened to use it.
+- Compile classpaths bloat, increasing the likelihood of dependency conflicts.
+- Every ABI change in Engine can increase the number of downstream projects needing recompilation consideration.
+- It may not break functionality today, yet architectural boundaries deteriorate.
 
-**Không** nên cho mọi thư viện nội bộ vào `api` “cho đỡ lỗi compile”. Chỉ promote lên API khi public contract hoặc compiler consumer **thực sự cần**.
+**Do not** throw every internal library into `api` "just to avoid compile errors." Promote to `api` only when the public contract or consumer compiler **genuinely requires it**.
 
-### 9.1. Cố ý import Engine từ app khi nó vẫn là implementation
+### 9.1. Intentionally importing Engine from the app while it stays `implementation`
 
-Nếu giữ cấu hình **đúng** của mục 6, rồi thêm vào `app/src/main/java/demo/app/Main.java`:
+If you keep the **correct** configuration from section 6, then add to `app/src/main/java/demo/app/Main.java`:
 
 ~~~java
-// Đoạn cố ý gây lỗi, KHÔNG đưa vào project runnable ở mục 6.
+// Deliberately erroneous snippet; DO NOT put into the runnable project in section 6.
 import demo.engine.Engine;
 ~~~
 
-sau đó gọi `Engine.decorate(...)` trong `main`, `:app:compileJava` có thể báo:
+and call `Engine.decorate(...)` in `main`, `:app:compileJava` may report:
 
 ~~~text
 package demo.engine does not exist
 cannot find symbol: variable Engine
 ~~~
 
-Khi chạy bằng `:app:run`, code gốc vẫn tìm thấy `Engine.class` **ở runtime**. Hai điều đó không mâu thuẫn: **compile classpath khác runtime classpath**.
+When running via `:app:run`, the original code still finds `Engine.class` **at runtime**. There is no contradiction between these two facts: **compile classpath differs from runtime classpath**.
 
-Nếu app **cần chủ đích** dùng Engine trực tiếp, nó có thể tự khai báo `implementation(project(":engine"))`. Khi đó Engine có trên compile classpath từ **một đường trực tiếp khác**, không phải vì `:library` đã thay đổi chính sách xuất API.
+If the app **intentionally needs** to use Engine directly, it can declare `implementation(project(":engine"))` itself. Engine will then be on the compile classpath via **a separate direct path**, not because `:library` changed its API exposure policy.
 
-### 9.2. `implementation` không phải sandbox bảo mật
+### 9.2. `implementation` is not a security sandbox
 
-Engine có thể tồn tại trên runtime classpath của app. Người viết app có thể chủ đích thêm direct dependency, reflection hoặc cơ chế class loading để truy cập class. Vì thế `implementation` **không phải access-control security boundary**, không ngăn người dùng đọc JAR, và không thay thế Java visibility, JPMS exports, code signing hay quyền truy cập hệ thống.
+Engine can still exist on the app's runtime classpath. An app author can intentionally add a direct dependency, reflection, or class-loading mechanisms to access the class. Thus `implementation` **is not an access-control security boundary**, does not prevent users from reading JARs, and does not replace Java visibility, JPMS exports, code signing, or system permissions.
 
-Nó là **hợp đồng quản lý dependency ở compile time/variant metadata**, giúp tránh sử dụng không chủ đích và hỗ trợ bảo trì.
+It is a **compile-time/variant-metadata dependency management contract**, preventing accidental coupling and aiding maintainability.
 
-## 10. Thử riêng bằng javac/java, không dựa vào Gradle
+## 10. Standalone testing with `javac`/`java`, without Gradle
 
-Đây là phương pháp tốt để thấy rõ **hai classpaths khác nhau**. Các file Java đã được định nghĩa đầy đủ ở mục 6.
+This is a good way to see the **two distinct classpaths** clearly. All Java files are fully defined in section 6.
 
 ### 10.1. macOS/Linux
 
@@ -824,11 +824,11 @@ javac -d out/engine \
 javac -cp "out/contracts:out/engine" -d out/library \
   library/src/main/java/demo/library/PublicGreeter.java
 
-# Compiler của consumer KHÔNG nhận out/engine.
+# The consumer compiler does NOT receive out/engine.
 javac -cp "out/contracts:out/library" -d out/app \
   app/src/main/java/demo/app/Main.java
 
-# Runtime của consumer CÓ nhận out/engine.
+# The consumer runtime DOES receive out/engine.
 java -cp "out/app:out/library:out/contracts:out/engine" demo.app.Main
 ~~~
 
@@ -839,7 +839,7 @@ Hello, Linh!
 engine-on-runtime-classpath=true
 ~~~
 
-Điểm cần thấy: app compiler không cần `out/engine` để biên dịch Main, nhưng chạy `PublicGreeter.render(...)` cần Engine trong runtime classpath.
+Key takeaway: the app compiler does not need `out/engine` to compile `Main`, yet running `PublicGreeter.render(...)` needs `Engine` on the runtime classpath.
 
 ### 10.2. Windows PowerShell/cmd
 
@@ -858,19 +858,19 @@ javac -cp "out\contracts;out\library" -d out\app app\src\main\java\demo\app\Main
 java -cp "out\app;out\library;out\contracts;out\engine" demo.app.Main
 ~~~
 
-Trên Windows, classpath entries dùng dấu `;`; trên Unix dùng dấu `:`. Nếu thư mục `out` đã có files cũ từ lần thử khác, nên bắt đầu trong workspace sạch hoặc dọn đúng thư mục output do chính thí nghiệm tạo.
+On Windows, classpath entries use `;`; on Unix they use `:`. If the `out` directory already holds stale files from another run, start in a clean workspace or clean up only the output directory created by this experiment.
 
-### 10.3. Những lệnh javac/java này chứng minh điều gì?
+### 10.3. What do these `javac`/`java` commands prove?
 
-- Chứng minh các file Java đúng package/class, code Java 17 chạy được.
-- Chứng minh compiler consumer **không cần** Engine trong ví dụ.
-- Chứng minh runtime **cần** Engine vì implementation library gọi nó.
+- They prove the Java files have valid packages/classes and the Java 17 code runs.
+- They prove the consumer compiler **does not need** Engine in this example.
+- They prove runtime **does need** Engine because the library implementation calls it.
 
-Nhưng chúng **không tự chứng minh** Gradle đã cấu hình `apiElements`/`runtimeElements` đúng. Muốn xác minh Gradle variant selection, chạy `:app:dependencies`/`dependencyInsight` cùng `:app:run` như mục 7.
+However, they **do not by themselves prove** that Gradle configured `apiElements`/`runtimeElements` correctly. To verify Gradle variant selection, run `:app:dependencies`/`dependencyInsight` together with `:app:run` as in section 7.
 
-## 11. Groovy DSL tương đương
+## 11. Groovy DSL equivalent
 
-Nếu bạn dùng `build.gradle` thay vì `build.gradle.kts`, logic `api`/`implementation` không đổi. Đây là các **phiên bản thay thế** của scripts ở mục 6; không giữ đồng thời hai DSL scripts cùng mục đích trong một project.
+If you use `build.gradle` instead of `build.gradle.kts`, the `api`/`implementation` logic is unchanged. These are **replacement versions** of the scripts in section 6; do not keep both DSL scripts for the same purpose in a project.
 
 ### 11.1. settings.gradle
 
@@ -879,9 +879,9 @@ rootProject.name = 'java-library-boundary-lab'
 include ':contracts', ':engine', ':library', ':app'
 ~~~
 
-### 11.2. contracts/build.gradle và engine/build.gradle
+### 11.2. contracts/build.gradle and engine/build.gradle
 
-Cả hai module có thể dùng nội dung:
+Both modules can use:
 
 ~~~groovy
 plugins {
@@ -939,30 +939,30 @@ application {
 }
 ~~~
 
-Giữ nguyên bốn file Java ở mục 6. Kết quả `gradle --quiet :app:run` vẫn là:
+Keep the same four Java files from section 6. The result of `gradle --quiet :app:run` remains:
 
 ~~~text
 Hello, Linh!
 engine-on-runtime-classpath=true
 ~~~
 
-Kotlin DSL cần `api(project(":contracts"))`, trong khi Groovy cho phép `api project(':contracts')`. Cả hai gọi vào cùng dependency configurations do Java Library plugin tạo.
+Kotlin DSL requires `api(project(":contracts"))`, whereas Groovy allows `api project(':contracts')`. Both call into the same dependency configurations created by the Java Library plugin.
 
-## 12. `apiElements`, `runtimeElements` và `extendsFrom`
+## 12. `apiElements`, `runtimeElements`, and `extendsFrom`
 
-### 12.1. Tại sao không resolve trực tiếp `api`?
+### 12.1. Why not resolve `api` directly?
 
-`api` và `implementation` là **declarable dependency scopes**. Chúng là những nơi đặt dependency declarations, không phải configuration thường dùng để lấy file classpath. Gradle hướng tới tách roles:
+`api` and `implementation` are **declarable dependency scopes**. They are places to put dependency declarations, not configurations meant for fetching classpath files. Gradle separates roles:
 
-| Vai trò | Ví dụ | Công dụng |
+| Role | Examples | Purpose |
 | --- | --- | --- |
-| Declarable | `api`, `implementation`, `runtimeOnly` | Khai báo dependency |
-| Resolvable | `compileClasspath`, `runtimeClasspath` | Resolve artifacts/variants cho task |
-| Consumable | `apiElements`, `runtimeElements` | Công bố variant cho consumer |
+| Declarable | `api`, `implementation`, `runtimeOnly` | Declare dependencies |
+| Resolvable | `compileClasspath`, `runtimeClasspath` | Resolve artifacts/variants for tasks |
+| Consumable | `apiElements`, `runtimeElements` | Expose variants to consumers |
 
-Đừng gọi `configurations.getByName("api").files` để “xem dependencies”: declarable scope hiện đại không phải configuration hợp lệ để resolve trực tiếp.
+Do not call `configurations.getByName("api").files` to "inspect dependencies": a modern declarable scope is not a valid configuration for direct resolution.
 
-### 12.2. Các quan hệ inheritance tiêu biểu của Java Library
+### 12.2. Typical Java Library inheritance relationships
 
 ~~~text
 api
@@ -980,32 +980,32 @@ implementation ----------> runtimeElements
 runtimeOnly -------------> runtimeElements
 ~~~
 
-Đọc chính xác:
+Read accurately:
 
-- `implementation` **kế thừa** dependency declarations từ `api`.
-- `compileClasspath` kế thừa `compileOnly` và `implementation`.
-- `runtimeClasspath` kế thừa `runtimeOnly` và `implementation`.
-- `apiElements` kế thừa `api` và `compileOnlyApi`.
-- `runtimeElements` kế thừa `runtimeOnly` và `implementation`.
-- `compileOnly` kế thừa `compileOnlyApi`, nên library compile với những type này.
+- `implementation` **extends** dependency declarations from `api`.
+- `compileClasspath` extends `compileOnly` and `implementation`.
+- `runtimeClasspath` extends `runtimeOnly` and `implementation`.
+- `apiElements` extends `api` and `compileOnlyApi`.
+- `runtimeElements` extends `runtimeOnly` and `implementation`.
+- `compileOnly` extends `compileOnlyApi`, so the library itself compiles with these types.
 
-Sơ đồ là đồ hình quan hệ declarations, **không phải task execution DAG**. `extendsFrom` không tự sao chép attributes hoặc vai trò declarable/resolvable/consumable.
+This diagram shows declaration inheritance relationships, **not a task execution DAG**. `extendsFrom` does not automatically copy attributes or declarable/resolvable/consumable roles.
 
-### 12.3. Vì sao dùng variants chứ không phụ thuộc tên configuration?
+### 12.3. Why use variants instead of depending on configuration names?
 
-Một consumer đang compile thường yêu cầu Usage `java-api`; khi chạy thường yêu cầu `java-runtime`. Producer `:library` công bố hai variants với attributes khác nhau. Gradle chọn bằng **variant-aware dependency resolution**, không phải so sánh `"compileClasspath"` với `"apiElements"` bằng tên.
+A compiling consumer typically requests Usage `java-api`; when running, it requests `java-runtime`. Producer `:library` publishes two variants with distinct attributes. Gradle selects via **variant-aware dependency resolution**, not by matching configuration names like `"compileClasspath"` against `"apiElements"`.
 
-Cần xem thêm `org.gradle.category`, `org.gradle.libraryelements`, `org.gradle.jvm.version` và capabilities khi giải quyết project dependencies phức tạp. Trong ví dụ cơ bản, Java ecosystem plugin cấu hình những attributes này giúp selection xảy ra tự nhiên.
+You also need to inspect `org.gradle.category`, `org.gradle.libraryelements`, `org.gradle.jvm.version`, and capabilities when resolving complex project dependencies. In basic examples, the Java ecosystem plugin configures these attributes so selection works naturally.
 
-## 13. `compileOnlyApi`: API cần khi biên dịch nhưng không cần ở runtime
+## 13. `compileOnlyApi`: API needed at compile time but not at runtime
 
-Java Library plugin có `compileOnlyApi` dùng cho dependencies mà **consumer compiler cần** nhưng **consumer runtime không cần theo hợp đồng**.
+The Java Library plugin provides `compileOnlyApi` for dependencies that **the consumer compiler needs**, yet **the consumer runtime does not need by contract**.
 
-Ví dụ điển hình:
+Typical examples:
 
-- Annotation types được compiler cần để đọc một public API nhưng được môi trường runtime cung cấp sẵn hoặc chỉ có ý nghĩa compile.
-- Một kiểu được javac cần khi phân tích class files nhưng dependency không nên được cung cấp như runtime dependency.
-- Các hợp đồng đã được platform/container cung cấp theo chính sách rõ.
+- Annotation types needed by the compiler to read a public API, but supplied by the runtime environment or meaningful only at compile time.
+- A type required by `javac` when analyzing class files where the dependency should not be supplied as a runtime dependency.
+- Contracts already supplied by a platform/container under a clear policy.
 
 Kotlin DSL:
 
@@ -1019,37 +1019,37 @@ dependencies {
 }
 ~~~
 
-Đây là **đoạn minh họa**, module `org.example:provided-annotations:1.0` không được khẳng định tồn tại và cần repository phù hợp nếu dùng external dependency.
+This is an **illustrative snippet**; module `org.example:provided-annotations:1.0` is not guaranteed to exist and requires a suitable repository if using external dependencies.
 
-Sự khác biệt:
+Differences:
 
-| Scope | Compile library | Compile consumer | Runtime consumer |
+| Scope | Library compile | Consumer compile | Consumer runtime |
 | --- | --- | --- | --- |
-| `compileOnly` | Có | Không qua API variant | Không |
-| `compileOnlyApi` | Có | Có | Không |
-| `api` | Có | Có | Có |
-| `implementation` | Có | Không qua API variant | Có |
+| `compileOnly` | Yes | No via API variant | No |
+| `compileOnlyApi` | Yes | Yes | No |
+| `api` | Yes | Yes | Yes |
+| `implementation` | Yes | No via API variant | Yes |
 
-### 13.1. Vì sao không dùng compileOnlyApi cho mọi API type?
+### 13.1. Why not use `compileOnlyApi` for every API type?
 
-Nếu public API thực sự dùng type cần có khi chạy (như `Greeting` trong ví dụ), `compileOnlyApi` là lựa chọn **sai** trừ khi runtime environment có một provider được đảm bảo. App compile có thể pass nhưng runtime gặp `NoClassDefFoundError`/`ClassNotFoundException`.
+If a public API genuinely uses a type required at runtime (such as `Greeting` in the example), `compileOnlyApi` is the **wrong** choice unless the runtime environment has a guaranteed provider. The app may compile yet fail at runtime with `NoClassDefFoundError`/`ClassNotFoundException`.
 
-Với `:contracts` chứa `Greeting` và app dùng record, `api(project(":contracts"))` là lựa chọn đúng trong project mẫu. Đừng đổi thành `compileOnlyApi` chỉ để làm runtime graph nhỏ.
+For `:contracts` containing `Greeting` and the app using the record, `api(project(":contracts"))` is the right choice in the sample project. Do not switch to `compileOnlyApi` merely to shrink the runtime graph.
 
-### 13.2. Compiler có thể cần dependency tưởng như private
+### 13.2. Compilers may require seemingly private dependencies
 
-Một số trường hợp Type annotation/overload resolution làm compiler yêu cầu class từ một dependency mà bạn nghĩ chỉ xuất hiện trong private implementation. Tài liệu Gradle thừa nhận những tình huống này.
+Certain type annotation or overload resolution cases cause the compiler to require a class from a dependency you thought appeared only in private implementation. Gradle documentation acknowledges these cases.
 
-Quy trình:
+Workflow:
 
-1. Compile **module consumer thật** thay vì chỉ compile library.
-2. Đọc lỗi `class file for ... not found`.
-3. Xác định class đó xuất hiện trong binary ABI/annotations/compiler metadata nào.
-4. Nếu runtime cần class, dùng `api`; nếu chỉ compile và runtime đã được cung cấp riêng, xem `compileOnlyApi`.
-5. Nếu đó là leak không mong muốn, **thiết kế lại** public API/annotations.
-6. Test cả compile và runtime để bảo đảm không tạo thiếu dependency.
+1. Compile a **real consumer module** instead of compiling only the library.
+2. Read the `class file for ... not found` error.
+3. Identify where that class appears in the binary ABI/annotations/compiler metadata.
+4. If runtime needs the class, use `api`; if compile-only and runtime is provided separately, consider `compileOnlyApi`.
+5. If it is an unwanted leak, **redesign** the public API/annotations.
+6. Test both compile and runtime to ensure no missing dependency is introduced.
 
-## 14. `runtimeOnly`, `compileOnly`, `testImplementation` và `annotationProcessor`
+## 14. `runtimeOnly`, `compileOnly`, `testImplementation`, and `annotationProcessor`
 
 ### 14.1. runtimeOnly
 
@@ -1059,9 +1059,9 @@ dependencies {
 }
 ~~~
 
-Là cú pháp minh họa. Dùng cho thư viện chỉ cần lúc thực thi (ví dụ driver được nạp qua `ServiceLoader`/reflection). Nó **không tự** có trong compileClasspath của module, nhưng có trong runtime graph tương ứng và có thể được library publish qua runtime variant.
+This is illustrative syntax. Used for libraries needed only during execution (e.g., drivers loaded via `ServiceLoader`/reflection). It is **not automatically** on the module's `compileClasspath`, but participates in the runtime graph and can be published by the library through its runtime variant.
 
-Không dùng `runtimeOnly` cho kiểu xuất hiện trong method signature mà cần compiler consumer biết.
+Do not use `runtimeOnly` for a type appearing in a method signature that the consumer compiler must know about.
 
 ### 14.2. compileOnly
 
@@ -1071,9 +1071,9 @@ dependencies {
 }
 ~~~
 
-Dành cho dependency library cần **chỉ lúc biên dịch**, không export cho consumer compile/runtime qua API variant. Ví dụ các API được environment/container cung cấp theo hợp đồng.
+Intended for dependencies the library needs **only at compile time**, without exposing them to consumer compile/runtime via the API variant. Examples include APIs supplied by the environment/container by contract.
 
-Nếu consumer cũng phải nhìn thấy type ở public API của library, `compileOnly` có thể không đủ; xem `compileOnlyApi`.
+If consumers must also see the type in the library's public API, `compileOnly` may not suffice; see `compileOnlyApi`.
 
 ### 14.3. testImplementation
 
@@ -1083,7 +1083,7 @@ dependencies {
 }
 ~~~
 
-Đây chỉ là thư viện test module này, không phải phần API hay runtime production của consumers. Dù unit tests của `:library` nhìn thấy `Engine` qua classpaths main/test, điều đó **không chứng minh** `:app` có Engine lúc compile.
+This is strictly for testing this module, not part of the API or production runtime for consumers. Even though `:library` unit tests see `Engine` via main/test classpaths, that **does not prove** `:app` has Engine at compile time.
 
 ### 14.4. annotationProcessor
 
@@ -1093,113 +1093,113 @@ dependencies {
 }
 ~~~
 
-Dùng classpath processor riêng cho build-time Java annotation processing. Không nên đưa một annotation processor vào `api` chỉ vì nó giúp generate source, trừ khi một type từ nó **thật sự thuộc hợp đồng API** — đó là chuyện khác.
+Uses a separate processor classpath for build-time Java annotation processing. An annotation processor should not be put into `api` just because it helps generate source, unless a type from it **genuinely belongs to the API contract** — which is a separate concern.
 
-Các tọa độ `org.example` trong mục 14 đều giả định, không dùng làm dependencies của project runnable ở mục 6.
+The `org.example` coordinates in section 14 are all hypothetical and are not dependencies of the runnable project in section 6.
 
-## 15. Hậu quả hiệu năng: compile classpath nhỏ và compile avoidance
+## 15. Performance impact: smaller compile classpath and compile avoidance
 
-### 15.1. Vì sao không đưa mọi thứ vào api?
+### 15.1. Why not put everything in `api`?
 
-Mọi dependency `api` của library có thể được đưa vào compile classpath của nhiều downstream consumers. Một project lớn sẽ:
+Every `api` dependency of a library can be pulled onto the compile classpath of many downstream consumers. A large project will:
 
-- Compile với classpath nhiều JAR hơn.
-- Tăng khả năng dính các type không thuộc hợp đồng công khai.
-- Có thêm version conflicts/ambiguous APIs.
-- Có thể gây thêm recompilation khi thay đổi API dependency.
-- Làm người dùng thư viện khó xác định dependency nào thật sự được hỗ trợ.
+- Compile with more JARs on the classpath.
+- Increase the risk of coupling to types outside the public contract.
+- Encounter more version conflicts/ambiguous APIs.
+- Trigger extra recompilation when an API dependency changes.
+- Make it harder for library users to know which dependencies are actually supported.
 
-Với `implementation`, consumer compile classpath **không cần** mang những implementation-only dependencies của library, giảm cơ hội bị ảnh hưởng bởi thay đổi nội bộ.
+With `implementation`, the consumer compile classpath **does not have to** carry the library's implementation-only dependencies, reducing exposure to internal changes.
 
-### 15.2. Incremental compilation/compile avoidance
+### 15.2. Incremental compilation / compile avoidance
 
-Gradle có thể tránh biên dịch lại consumer khi dependency thay đổi **implementation-only** mà **binary ABI** không đổi, nhờ classpath snapshotting và compile avoidance trong Java ecosystem. Đây là lợi ích lớn của `java-library` khi library được dùng bởi nhiều project.
+Gradle can avoid recompiling consumers when an **implementation-only** dependency changes without changing the **binary ABI**, thanks to classpath snapshotting and compile avoidance in the Java ecosystem. This is a major advantage of `java-library` when a library is consumed by many projects.
 
-Ví dụ:
+Example:
 
 ~~~text
 :app -> :library -> :engine
 
-Thay code trong Engine.decorate():
+Change code inside Engine.decorate():
     "Hello, " + name + "!"
-thành:
+to:
     "Hi, " + name + "!"
 ~~~
 
-Nếu **chữ ký công khai của `:library` không đổi**, compiler của `:app` không cần nhìn thấy một API mới. Gradle **có thể** tránh recompile `:app` trong những điều kiện phù hợp. Nhưng runtime output phải đổi theo implementation mới, nên `:engine` và liên quan runtime vẫn được build/package theo task graph.
+Because **`:library`'s public signature has not changed**, `:app`'s compiler does not see a new API. Gradle **can** skip recompiling `:app` under suitable conditions. However, runtime outputs must reflect the new implementation, so `:engine` and runtime-related tasks are still built/packaged per the task graph.
 
-**Không tuyên bố luôn luôn không recompile:** Annotation processors, thay đổi ABI thật, task plugin tùy chỉnh, generated code, incremental state hoặc project configuration khác có thể buộc compile lại.
+**Do not claim recompilation will always be skipped:** Annotation processors, real ABI changes, custom task plugins, generated code, incremental state, or other project configurations may still require recompilation.
 
-### 15.3. Thay API sẽ có tác động khác
+### 15.3. Changing the API has a different impact
 
-Nếu bạn sửa chữ ký:
+If you change the signature:
 
 ~~~java
 public static Greeting createGreeting(String name)
 ~~~
 
-thành một chữ ký không tương thích, downstream consumers gọi phương thức có thể phải sửa source và recompile. Việc chuyển một dependency từ `implementation` lên `api` cũng làm thay đổi compile graph/metadata của consumer. Đây là thay đổi hợp đồng thư viện, cần test và review rõ.
+to an incompatible signature, downstream consumers calling the method may need source updates and recompilation. Promoting a dependency from `implementation` to `api` also alters consumer compile graphs/metadata. That is a library contract change requiring explicit testing and review.
 
-## 16. Public API “rò rỉ” implementation: ví dụ sai và cách xử lý
+## 16. Public API "leaking" implementation: bad example and how to handle it
 
-Giả sử trong `:library` bạn thêm phương thức công khai:
+Suppose in `:library` you add a public method:
 
 ~~~java
-// Đoạn minh họa sửa PublicGreeter; cố ý KHÔNG giữ trong ví dụ chạy được.
+// Snippet illustrating a PublicGreeter edit; intentionally NOT kept in the runnable example.
 public static demo.engine.Engine currentEngine() {
     return null;
 }
 ~~~
 
-Bây giờ `Engine` **xuất hiện trong public return type**, nên từ góc độ compiler/ABI, module `:engine` không còn hoàn toàn là implementation-only.
+Now `Engine` **appears in the public return type**, so from the compiler/ABI standpoint, `:engine` is no longer purely implementation-only.
 
-Bạn có ba lựa chọn:
+You have three choices:
 
-1. Nếu chính sách thư viện **cố ý công bố Engine như API**, chuyển dependency sang `api(project(":engine"))` và xem đó là phần hợp đồng compatibility.
-2. Nếu muốn giữ Engine nội bộ, **đổi public API** để trả về một interface/DTO/hợp đồng ổn định thuộc library hoặc module contract.
-3. Nếu compiler consumer cần type nhưng runtime do container cung cấp, có thể cân nhắc `compileOnlyApi` **chỉ khi** biết runtime provisioning chắc chắn; không phải lựa chọn mặc định cho một Engine mà library gọi ở runtime.
+1. If library policy **intentionally exposes Engine as API**, switch the dependency to `api(project(":engine"))` and treat it as part of the compatibility contract.
+2. If you want to keep Engine internal, **change the public API** to return a stable interface/DTO/contract belonging to the library or contracts module.
+3. If the consumer compiler needs the type while runtime is provided by a container, consider `compileOnlyApi` **only if** runtime provisioning is guaranteed; this is not the default choice for an Engine that the library calls at runtime.
 
-Ví dụ hướng tái cấu trúc:
+Refactoring direction example:
 
 ~~~java
-// Java conceptual API: chỉ công bố dữ liệu/hợp đồng ổn định.
+// Conceptual Java API: expose only stable data/contracts.
 public interface MessageRenderer {
     String render(String value);
 }
 ~~~
 
-Library có thể dùng Engine ở implementation để thực hiện `MessageRenderer`, nhưng consumer chỉ biết contract. Đây là cách thiết kế API rõ và bền hơn việc công bố mọi helper của library.
+The library can use Engine inside its implementation to implement `MessageRenderer`, while consumers know only the contract. This is a cleaner, more durable API design than exposing every internal helper of the library.
 
-### 16.1. Generic signatures cũng là API
+### 16.1. Generic signatures are also API
 
 ~~~java
-// Demo chữ ký API; cần khai báo types và class context đầy đủ.
+// API signature demo; requires full type declarations and class context.
 public java.util.List<demo.contract.Greeting> getGreetings();
 ~~~
 
-`Greeting` xuất hiện trong generic return type, nên module `:contracts` vẫn là API dependency. Dù JVM type erasure có thể khiến runtime descriptor chỉ chứa `List`, javac đọc generic `Signature` attribute từ classfile để kiểm tra kiểu.
+`Greeting` appears in the generic return type, so `:contracts` remains an API dependency. Even though JVM type erasure makes the runtime descriptor contain only `List`, `javac` reads the generic `Signature` attribute from the class file for type checking.
 
-### 16.2. Public annotations có thể làm lộ dependency
+### 16.2. Public annotations can leak dependencies
 
-Nếu một annotation từ module bên ngoài xuất hiện trên public class/method hoặc compiler phải đọc type annotations, consumer có thể cần annotation class. Chọn `api` hoặc `compileOnlyApi` tùy **runtime contract**, không coi mọi annotation đương nhiên chỉ là implementation detail.
+If an annotation from an external module appears on a public class/method or the compiler must inspect type annotations, consumers may need the annotation class. Choose `api` or `compileOnlyApi` depending on the **runtime contract**, rather than assuming all annotations are naturally implementation-only details.
 
-## 17. Xuất bản thư viện: Gradle Module Metadata và Maven POM
+## 17. Publishing a library: Gradle Module Metadata and Maven POM
 
-### 17.1. Trong multi-project build
+### 17.1. In a multi-project build
 
-Khi `:app` dùng:
+When `:app` uses:
 
 ~~~kotlin
 implementation(project(":library"))
 ~~~
 
-Gradle biết producer `:library` và có thể chọn `apiElements`/`runtimeElements` bằng variant-aware resolution. Đây là trường hợp dễ thấy nhất của `api` vs `implementation`.
+Gradle knows producer `:library` and selects `apiElements`/`runtimeElements` via variant-aware resolution. This is the clearest showcase of `api` vs. `implementation`.
 
-### 17.2. Khi publish Maven repository
+### 17.2. When publishing to a Maven repository
 
-Nếu thư viện dùng `java-library` cùng `maven-publish`, Gradle có thể tạo Gradle Module Metadata và Maven POM mô tả separation phù hợp.
+If the library uses `java-library` with `maven-publish`, Gradle can generate Gradle Module Metadata and a Maven POM describing the proper separation.
 
-Ví dụ snippet **minh họa publishing**, không phải cấu hình đầy đủ của project mẫu:
+Example **illustrative publishing snippet**, not the complete configuration of the sample project:
 
 ~~~kotlin
 import org.gradle.api.publish.maven.MavenPublication
@@ -1221,38 +1221,38 @@ publishing {
 }
 ~~~
 
-Không chạy `publish` trong ví dụ chính vì chưa khai báo repository để publish và chưa xét credentials. `from(components["java"])` dùng Java component có variants phù hợp.
+Do not run `publish` in the main example because no publishing repository or credentials are configured. `from(components["java"])` uses the Java component with the proper variants.
 
-Với Maven POM do Gradle Java Library plugin tạo, thông thường:
+In a Maven POM generated by the Gradle Java Library plugin, typically:
 
-- `api` dependencies được biểu diễn trong Maven **compile** scope.
-- `implementation` dependencies được biểu diễn trong Maven **runtime** scope.
-- Gradle Module Metadata có thể biểu đạt variant attributes/dependencies phong phú hơn POM.
+- `api` dependencies are represented in Maven **compile** scope.
+- `implementation` dependencies are represented in Maven **runtime** scope.
+- Gradle Module Metadata can express richer variant attributes/dependencies than a POM.
 
-Điều này giúp consumer Gradle hoặc Maven nhận compile/runtime graph hợp lý hơn, trong giới hạn metadata format và cách từng tool hiểu scopes.
+This helps Gradle or Maven consumers receive a more accurate compile/runtime graph, within the limits of the metadata format and how each tool interprets scopes.
 
-### 17.3. Không phải mọi Maven POM đều giữ ranh giới sạch
+### 17.3. Not every Maven POM keeps a clean boundary
 
-Nhiều thư viện Maven không phân biệt dependency dùng **để build chính thư viện** với dependency cần khi **biên dịch consumer**, nên đưa quá nhiều libraries vào Maven compile scope. Nếu bạn phụ thuộc một artifact như vậy, downstream compile classpath có thể lớn hơn mong muốn dù **project của bạn** dùng `java-library` đúng.
+Many Maven libraries do not separate dependencies used **to build the library itself** from dependencies needed **when compiling consumers**, putting too many libraries into Maven compile scope. If you depend on such an artifact, downstream compile classpaths may grow larger than desired even when **your own project** uses `java-library` correctly.
 
-Trong trường hợp metadata upstream sai, có thể phải dùng component metadata rules hoặc tìm một phiên bản/library có metadata chính xác. Đừng kỳ vọng `java-library` tự sửa metadata của mọi thư viện bên ngoài.
+When upstream metadata is wrong, you may need component metadata rules or to switch to a version/library with accurate metadata. Do not expect `java-library` to automatically fix metadata of all external libraries.
 
-### 17.4. Không dùng API để “giảm số dòng POM”
+### 17.4. Do not misuse `api` to "shorten the POM"
 
-Việc phân chia scopes cần theo public ABI và runtime semantics, không theo mong muốn làm POM ngắn. Một public API dùng type bên ngoài nhưng chỉ khai báo `implementation` là metadata sai; consumer có thể không compile. Một library đưa mọi implementation dependency vào `api` có thể compile “dễ” nhưng công bố hợp đồng quá rộng.
+Scope separation must follow public ABI and runtime semantics, not a desire to shrink the POM. A public API using an external type declared only as `implementation` is wrong metadata; consumers may fail to compile. A library placing every implementation dependency into `api` might compile "easily", yet exposes an overly broad contract.
 
-### 17.5. Version compatibility khi nâng dependency
+### 17.5. Version compatibility when upgrading dependencies
 
-Nếu public API dùng type từ dependency X, nâng major version X có thể làm **consumer source/binary compatibility** thay đổi. Với implementation-only dependency, bạn thường có nhiều tự do hơn để nâng/thay, miễn là library vẫn giữ chức năng và ABI đúng.
+If a public API uses a type from dependency X, upgrading X's major version can alter **consumer source/binary compatibility**. With an implementation-only dependency, you generally have greater freedom to upgrade or swap it, provided the library preserves functionality and its ABI.
 
-Cũng cần xem runtime transitive conflicts: consumer có thể có dependency khác tới cùng module, và Gradle sẽ giải quyết version/variant dựa trên toàn graph. `implementation` không ngăn xung đột runtime tự động.
+You must also watch for runtime transitive conflicts: a consumer may have another dependency on the same module, and Gradle resolves versions/variants across the entire graph. `implementation` does not automatically prevent runtime conflicts.
 
-## 18. Java Platform Module System (JPMS) không thay thế api/implementation
+## 18. Java Platform Module System (JPMS) does not replace `api`/`implementation`
 
-Nếu bạn tạo `module-info.java` và dùng Java modules:
+If you create `module-info.java` and use Java modules:
 
 ~~~java
-// Ví dụ khái niệm, yêu cầu các modules thực sự có module names đúng.
+// Conceptual example; requires actual modules with matching module names.
 module demo.library {
     requires transitive demo.contracts;
     requires demo.engine;
@@ -1260,137 +1260,137 @@ module demo.library {
 }
 ~~~
 
-Ở JPMS:
+In JPMS:
 
-- `exports` xác định package nào được lộ từ module Java.
-- `requires transitive` làm cho dependency module được đọc bắc cầu theo quan hệ module cho consumers.
-- `requires` biểu đạt dependency module trực tiếp; không tự trở thành `requires transitive`.
+- `exports` determines which packages are exposed by the Java module.
+- `requires transitive` makes the dependency module transitively readable by consumers according to module relationships.
+- `requires` expresses a direct module dependency; it does not automatically become `requires transitive`.
 
-Các directives này là **Java module system metadata**, không phải cú pháp Gradle `api`/`implementation`. Nếu dùng module-path, bạn phải đảm bảo **hai tầng mô hình nhất quán**:
+These directives are **Java module system metadata**, not Gradle `api`/`implementation` syntax. When using the module-path, you must keep **both model layers consistent**:
 
-- Dependency public trong Java module graph có thể cần `requires transitive`.
-- Cùng dependency ở Gradle có thể cần `api`.
-- Dependency nội bộ thường dùng `requires` và `implementation`.
+- A public dependency in the Java module graph may need `requires transitive`.
+- The same dependency in Gradle may need `api`.
+- Internal dependencies typically use `requires` and `implementation`.
 
-Đoạn `module-info.java` ở trên chỉ là minh họa; project runnable ở mục 6 chạy **classpath**, không tạo JPMS modules và không cần module descriptors. Đừng thêm nó vào project lab khi chưa tạo module names cho `:contracts`/`:engine`.
+The `module-info.java` snippet above is illustrative only; the runnable project in section 6 runs on the **classpath**, does not create JPMS modules, and needs no module descriptors. Do not add it to the lab project without also creating module names for `:contracts`/`:engine`.
 
-## 19. Test và kiểm chứng ranh giới của thư viện
+## 19. Testing and verifying the library boundary
 
-### 19.1. Test compile từ consumer thật
+### 19.1. Test compilation from a real consumer
 
-`testImplementation` của **:library** có thể thấy implementation dependencies của library theo Java plugin configuration hierarchy. Vì vậy chỉ viết unit test bên trong library có thể **không phát hiện** rằng API dependency đã khai báo sai.
+`testImplementation` of **:library** can see the library's implementation dependencies due to the Java plugin configuration hierarchy. Therefore, writing unit tests only inside the library can **fail to catch** a misdeclared API dependency.
 
-Một consumer test module như `:app` có giá trị hơn cho lỗi này:
+A consumer test module like `:app` is far more valuable for detecting this issue:
 
-1. Chỉ khai báo `implementation(project(":library"))`.
-2. Viết source sử dụng **public API**.
+1. Declare only `implementation(project(":library"))`.
+2. Write source exercising the **public API**.
 3. Compile `:app:compileJava`.
-4. Đảm bảo không khai báo `:contracts` trực tiếp chỉ để “vá”.
-5. Chạy `:app:run`/smoke test để thấy runtime dependencies đầy đủ.
-6. So sánh `compileClasspath`/`runtimeClasspath` theo đúng scopes.
+4. Ensure you do not declare `:contracts` directly just as a "patch".
+5. Run `:app:run`/smoke tests to observe full runtime dependencies.
+6. Compare `compileClasspath`/`runtimeClasspath` across scopes.
 
-### 19.2. Test publish/consumer metadata
+### 19.2. Testing published/consumer metadata
 
-Với thư viện được publish, thêm integration test tiêu thụ artifact **như một external module** từ repository thử nghiệm (không chỉ project dependency) có thể phát hiện POM/Module Metadata sai. Kiểm tra:
+For published libraries, adding an integration test that consumes the artifact **as an external module** from a staging/local repository (not just a project dependency) can catch invalid POM/Module Metadata. Verify:
 
-- Consumer compile được các signatures public.
-- Runtime của consumer có các implementation dependencies cần thiết.
-- Tọa độ group/name/version và artifacts đúng.
-- Không tự lộ dependency nội bộ không cần ở compile.
-- Public ABI không vô tình chứa types bị thiếu.
+- Consumers can compile public signatures.
+- Consumer runtime has the required implementation dependencies.
+- Group/name/version coordinates and artifacts are correct.
+- Unneeded internal dependencies are not automatically exposed at compile time.
+- The public ABI does not accidentally contain missing types.
 
-### 19.3. Kiểm tra package và binary API
+### 19.3. Inspecting packages and binary API
 
-JDK `javap` giúp đọc các signatures đã biên dịch:
+JDK `javap` helps inspect compiled signatures:
 
 ~~~bash
 gradle :library:classes
 
-# macOS/Linux (đã compile xong)
+# macOS/Linux (after compilation completes)
 javap -public -classpath "library/build/classes/java/main:contracts/build/classes/java/main" demo.library.PublicGreeter
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~bat
 javap -public -classpath "library\build\classes\java\main;contracts\build\classes\java\main" demo.library.PublicGreeter
 ~~~
 
-Output sẽ có hai public methods của library dùng `Greeting` và `String`, **không** có `Engine` trong public signatures của project mẫu. Đây là một cách kiểm tra **ABI thực tế**, khác đọc dòng `import` trong Java source.
+The output will show the library's two public methods using `Greeting` and `String`, with **no** `Engine` in the sample project's public signatures. This checks the **actual ABI**, unlike merely reading `import` lines in Java source.
 
-Không dự đoán toàn bộ stdout `javap` cố định vì version/format javap khác nhau. Điều cần xác minh là có phương thức tạo/trả `Greeting`, render nhận `Greeting`, không có public signature nào chứa Engine.
+Do not assume a fixed verbatim `javap` stdout because `javap` versions/formats vary. What to confirm is that methods creating/returning `Greeting` and `render` taking `Greeting` appear, and no public signature contains `Engine`.
 
-## 20. Cách đọc lỗi thường gặp
+## 20. Interpreting common errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `Unresolved reference: api` hoặc `Could not find method api()` | Project chỉ áp dụng `java` hoặc plugin không tạo `api` | Áp dụng `java-library` trên **producer library** |
-| `class file for ... not found` khi consumer compile | Public ABI của producer dùng type nhưng dependency chỉ ở `implementation` | Chuyển sang `api`/`compileOnlyApi` hoặc sửa API |
-| Consumer compile thấy Engine dù library dùng `implementation` | Consumer có **đường khác** tới Engine, dependency trực tiếp, metadata khác | Dùng `dependencies --configuration compileClasspath` để truy vết |
-| Library compile không tìm thấy Engine | Library chưa khai báo `implementation(project(":engine"))` hoặc sai source/package | Khai báo đúng dependency và project path |
-| Compile app pass, runtime báo `NoClassDefFoundError` | Thư viện cần dependency lúc chạy nhưng scope sai, exclude, hoặc distribution thiếu | Xem `runtimeClasspath`, dùng `implementation`/`runtimeOnly` đúng và kiểm tra distribution |
-| `No matching variant of project ...` | Attributes/capabilities/JVM target hoặc plugin producer sai | Xem `outgoingVariants`/`resolvableConfigurations` và toolchains |
-| `Cannot choose between variants` | Nhiều producer variants tương thích nhưng thiếu thông tin phân biệt | Xem attributes/capabilities, rules phù hợp |
-| Compile downstream chạy lại nhiều lần | API/ABI thay đổi, `api` khai báo quá rộng, processors hoặc classpath khác | So sánh ABI, thu hẹp `api`, kiểm tra compile avoidance |
-| Library test pass nhưng app compile fail | Test của library thấy impl dependencies, không mô phỏng consumer compile | Thêm consumer integration build |
-| Published consumer lỗi còn project dependency chạy được | Metadata Maven POM/Gradle Module Metadata không như kỳ vọng | Test publication từ repository thử nghiệm |
-| App compile không có Engine nhưng runtime thấy Engine | **Hành vi đúng** của `implementation` | Không sửa nếu Engine là detail triển khai |
-| External library xuất nhiều dependency compile hơn mong muốn | Upstream Maven POM đưa impl dependencies vào compile scope | Xem metadata thực, constraints/rules/upstream fix |
+| `Unresolved reference: api` or `Could not find method api()` | Project applies only `java` or a plugin that does not create `api` | Apply `java-library` on the **producer library** |
+| `class file for ... not found` during consumer compile | Producer public ABI uses type, yet dependency is only `implementation` | Switch to `api`/`compileOnlyApi` or adjust API |
+| Consumer compile sees Engine even though library uses `implementation` | Consumer has **another path** to Engine, direct dependency, or different metadata | Use `dependencies --configuration compileClasspath` to trace |
+| Library compile cannot find Engine | Library did not declare `implementation(project(":engine"))` or wrong source/package | Declare the proper dependency and project path |
+| App compile passes, runtime throws `NoClassDefFoundError` | Library needs dependency at runtime, but scope is wrong, excluded, or distribution lacks it | Inspect `runtimeClasspath`, use `implementation`/`runtimeOnly`, and check distribution |
+| `No matching variant of project ...` | Wrong attributes/capabilities/JVM target or producer plugin | Inspect `outgoingVariants`/`resolvableConfigurations` and toolchains |
+| `Cannot choose between variants` | Multiple compatible producer variants lack disambiguation | Inspect attributes/capabilities and matching rules |
+| Downstream compiles run repeatedly | API/ABI changed, `api` overly broad, processors or classpath differences | Compare ABI, narrow `api`, check compile avoidance |
+| Library tests pass yet app compile fails | Library tests see impl dependencies, not simulating consumer compile | Add a consumer integration build |
+| Published consumer fails while project dependency works | Maven POM/Gradle Module Metadata differs from expectations | Test publication from a local/test repository |
+| App compile lacks Engine, runtime sees Engine | **Correct behavior** of `implementation` | Do not "fix" if Engine is an implementation detail |
+| External library exposes more compile dependencies than expected | Upstream Maven POM lists impl dependencies in compile scope | Inspect actual metadata; use constraints/rules/upstream fix |
 
-### 20.1. Đừng sửa sai bằng classpath tùy tiện
+### 20.1. Do not "fix" with arbitrary classpath hacks
 
-Khi gặp lỗi public type không có trong consumer compile, đừng tự thêm `files("path/to/internal.jar")` vào compiler args hoặc bỏ compile checks. Những cách đó che việc **library công bố sai hợp đồng API**. Sửa đúng ở producer và kiểm tra graph.
+When hitting a missing public type error during consumer compilation, do not manually add `files("path/to/internal.jar")` to compiler args or disable compile checks. Those mask the fact that **the library published an incorrect API contract**. Fix it properly at the producer and inspect the graph.
 
-### 20.2. Đừng dùng `api` để chữa lỗi runtime-only
+### 20.2. Do not use `api` to fix runtime-only errors
 
-Nếu một driver không xuất hiện trong public signatures và chỉ cần khi chạy, `runtimeOnly` hoặc `implementation` mới là hướng phù hợp. Đưa nó vào `api` chỉ làm compile graph lớn mà không giải thích bản chất dependency.
+If a driver does not appear in public signatures and is only needed at runtime, `runtimeOnly` or `implementation` is the right direction. Putting it into `api` only inflates the compile graph without accurately representing the dependency.
 
-### 20.3. Đừng nhầm dependency module với source visibility
+### 20.3. Do not confuse module dependencies with source visibility
 
-`api(project(":contracts"))` không tự biến mọi class của module `:contracts` thành “API được bảo đảm ổn định”. Bạn vẫn cần chính sách package, public surface, compatibility và tài liệu. Gradle có thể cho compiler consumer thấy một artifact; **những kiểu nào nên được sử dụng** vẫn là trách nhiệm thiết kế thư viện.
+`api(project(":contracts"))` does not automatically turn every class in `:contracts` into a "guaranteed stable API." You still need package policies, public surface design, compatibility rules, and documentation. Gradle can make an artifact visible to the consumer compiler; **which types should be used** remains a library design responsibility.
 
-## 21. Mười bước thiết kế thư viện Java có API ranh giới tốt
+## 21. Ten steps to design a Java library with a clean API boundary
 
-1. **Xác định consumer thực tế.** Library được dùng bởi module Java nào, JVM target nào, có publish Maven không?
-2. **Liệt kê public/protected signatures.** Superclasses, interfaces, method params/returns, fields, generics, annotations.
-3. **Đánh dấu dependency có type trong ABI.** Những dependency này có thể cần `api` hoặc `compileOnlyApi`.
-4. **Đánh dấu dependency chỉ dùng trong implementation.** Ưu tiên `implementation`.
-5. **Tách compile-only và runtime-only** khi mục đích thật sự khác nhau; không cho tất cả vào `api`.
-6. **Dùng `java-library` ở producer**, `application`/`java` ở consumer theo nhu cầu.
-7. **Viết consumer test module chỉ phụ thuộc library.** Để compiler phát hiện public API leak.
-8. **Xem dependency graph ở cả compile/runtime.** Dùng `:app:dependencies` và `dependencyInsight`.
-9. **Kiểm thử runtime/distribution và publication.** Không chỉ compile library.
-10. **Review API changes và performance.** Tránh mở rộng `api` không cần thiết; ghi rõ các thay đổi breaking/semver theo policy dự án.
+1. **Identify real consumers.** Which Java modules use the library, what JVM target, and is it published to Maven?
+2. **List public/protected signatures.** Superclasses, interfaces, method params/returns, fields, generics, annotations.
+3. **Mark dependencies with types in the ABI.** These likely need `api` or `compileOnlyApi`.
+4. **Mark dependencies used only in implementation.** Prefer `implementation`.
+5. **Separate compile-only and runtime-only** when purposes genuinely differ; do not dump everything into `api`.
+6. **Use `java-library` in producers**, and `application`/`java` in consumers as appropriate.
+7. **Write a consumer test module depending solely on the library.** Let the compiler catch public API leaks.
+8. **Inspect dependency graphs for both compile and runtime.** Use `:app:dependencies` and `dependencyInsight`.
+9. **Test runtime/distribution and publication.** Do not merely compile the library.
+10. **Review API changes and performance.** Avoid expanding `api` unnecessarily; document breaking/semver changes per project policy.
 
-## 22. Bài tập và đáp án
+## 22. Exercises and answers
 
-### Bài 1. Chọn scope cho public return type
+### Exercise 1. Choosing a scope for a public return type
 
-Thư viện có:
+A library has:
 
 ~~~java
 public demo.contract.Greeting createGreeting(String name);
 ~~~
 
-`Greeting` thuộc module `:contracts`. Scope nào ở producer?
+`Greeting` belongs to `:contracts`. Which scope in the producer?
 
-**Đáp án:** `api(project(":contracts"))`, vì consumer compiler cần biết `Greeting` trong public return type và module này cũng cần có ở runtime trong ví dụ.
+**Answer:** `api(project(":contracts"))`, because the consumer compiler needs `Greeting` in the public return type and the module is also needed at runtime in the example.
 
-### Bài 2. Chọn scope cho helper nội bộ
+### Exercise 2. Choosing a scope for an internal helper
 
-Thư viện gọi:
+A library calls:
 
 ~~~java
 String result = demo.engine.Engine.decorate(name);
 ~~~
 
-nhưng chỉ trong thân một method trả về `String`. Scope nào?
+but only inside the body of a method returning `String`. Which scope?
 
-**Đáp án:** `implementation(project(":engine"))`, vì Engine là chi tiết triển khai; library compile/runtime cần nó, consumer compile không cần được công bố qua library API.
+**Answer:** `implementation(project(":engine"))`, because Engine is an implementation detail; the library needs it to compile/run, while consumer compilation does not need it exposed through the library API.
 
-### Bài 3. java hay java-library?
+### Exercise 3. `java` or `java-library`?
 
-Producer muốn viết `api(project(":contracts"))` nhưng chỉ có:
+A producer wants to write `api(project(":contracts"))` yet has only:
 
 ~~~kotlin
 plugins {
@@ -1398,137 +1398,137 @@ plugins {
 }
 ~~~
 
-**Đáp án:** Áp dụng `id("java-library")` ở producer. Plugin `java-library` mở rộng `java` và tạo bucket `api` đúng mục đích. App không nhất thiết phải dùng `java-library`.
+**Answer:** Apply `id("java-library")` on the producer. The `java-library` plugin extends `java` and creates the `api` bucket for this purpose. The app does not need `java-library`.
 
-### Bài 4. Consumer có thấy implementation khi compile không?
+### Exercise 4. Does the consumer see `implementation` at compile time?
 
-`:app` chỉ `implementation(project(":library"))`. Library khai báo `implementation(project(":engine"))`. App có tự import Engine được không?
+`:app` has only `implementation(project(":library"))`. The library declares `implementation(project(":engine"))`. Can the app import Engine automatically?
 
-**Đáp án:** Không qua API variant của library, nếu không có dependency path nào khác tới Engine. Nếu app có direct `implementation(project(":engine"))` riêng thì compiler app có thể thấy Engine qua đường đó.
+**Answer:** Not through the library's API variant, assuming no other dependency path reaches Engine. If the app has its own direct `implementation(project(":engine"))`, the app compiler can see Engine via that path.
 
-### Bài 5. Consumer có thấy Engine khi chạy không?
+### Exercise 5. Does the consumer see Engine at runtime?
 
-App code **không import Engine** nhưng gọi `PublicGreeter.render(...)`, bên trong dùng Engine. Engine có được Gradle đưa vào runtime graph không?
+App code **does not import Engine**, yet calls `PublicGreeter.render(...)`, which uses Engine internally. Does Gradle include Engine on the runtime graph?
 
-**Đáp án:** Có trong project mẫu vì `runtimeElements` của library chứa các implementation dependencies cần chạy. Vì vậy stdout có `engine-on-runtime-classpath=true`.
+**Answer:** Yes, in the sample project, because the library's `runtimeElements` contains the implementation dependencies needed at runtime. That is why stdout shows `engine-on-runtime-classpath=true`.
 
-### Bài 6. Public generic type
+### Exercise 6. Public generic type
 
-Method công khai có chữ ký:
+A public method has signature:
 
 ~~~java
 public java.util.List<demo.contract.Greeting> listGreetings();
 ~~~
 
-`Greeting` trong generic type có phải API dependency?
+Is `Greeting` inside the generic type an API dependency?
 
-**Đáp án:** Có. Generic `Signature` có thể được compiler consumer sử dụng, nên `:contracts` là API dependency.
+**Answer:** Yes. The generic `Signature` can be inspected by the consumer compiler, so `:contracts` is an API dependency.
 
-### Bài 7. Chỉ nhìn import có đủ không?
+### Exercise 7. Is looking at imports enough?
 
-Một file import cả `Greeting` và `Engine`. Có nhất thiết dùng `api` cho cả hai?
+A file imports both `Greeting` and `Engine`. Must both use `api`?
 
-**Đáp án:** Không. Xem types xuất hiện trong compiler-visible ABI, không chỉ dòng import. Engine có thể chỉ nằm trong method body và được đặt ở implementation.
+**Answer:** No. Check types appearing in the compiler-visible ABI, not just import lines. Engine may appear only inside a method body and belong in `implementation`.
 
-### Bài 8. Thay api bằng implementation ở producer
+### Exercise 8. Replacing `api` with `implementation` in the producer
 
-Trong lab, sửa `api(project(":contracts"))` thành `implementation(project(":contracts"))`. Library vẫn compile. Vì sao app có thể fail?
+In the lab, change `api(project(":contracts"))` to `implementation(project(":contracts"))`. The library still compiles. Why can the app fail?
 
-**Đáp án:** Consumer compile graph chọn `apiElements` của library, không nhận `:contracts` nếu chỉ được khai báo như implementation. App đang dùng `Greeting` từ public API nên javac thiếu type.
+**Answer:** The consumer compile graph selects the library's `apiElements`, which does not receive `:contracts` if it is only declared as `implementation`. The app uses `Greeting` from the public API, so `javac` lacks the type.
 
-### Bài 9. Lệnh kiểm tra
+### Exercise 9. Inspection commands
 
-Bạn muốn so sánh classpaths của app. Dùng lệnh nào?
+You want to compare the app's classpaths. Which commands do you run?
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 gradle :app:dependencies --configuration compileClasspath
 gradle :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Để xem producer variants, thêm `gradle :library:outgoingVariants --variant apiElements` và `--variant runtimeElements`.
+To inspect producer variants, also run `gradle :library:outgoingVariants --variant apiElements` and `--variant runtimeElements`.
 
-### Bài 10. Lỗi runtime sau khi dùng compileOnlyApi
+### Exercise 10. Runtime error after using `compileOnlyApi`
 
-Một library API trả về `Greeting`, consumer compile pass nhờ `compileOnlyApi(project(":contracts"))`, nhưng runtime không có `:contracts`. Cách sửa?
+A library API returns `Greeting`; consumer compilation passes thanks to `compileOnlyApi(project(":contracts"))`, yet `:contracts` is absent at runtime. How do you fix it?
 
-**Đáp án:** Nếu runtime thật sự cần `Greeting`, phải có runtime provisioning; trong project bình thường, dùng `api(project(":contracts"))`. `compileOnlyApi` chỉ đúng cho dependency được bảo đảm không cần mang runtime artifact qua thư viện.
+**Answer:** If runtime genuinely needs `Greeting`, runtime provisioning is required; in an ordinary project, use `api(project(":contracts"))`. `compileOnlyApi` is only appropriate when the dependency is guaranteed not to need its runtime artifact delivered via the library.
 
-### Bài 11. Vì sao library unit test chưa đủ?
+### Exercise 11. Why aren't library unit tests enough?
 
-Tests của producer có thể import Engine dù Engine được khai báo implementation. Vậy đã xác minh consumer compile boundary chưa?
+Producer tests can import Engine even though Engine is declared `implementation`. Does that verify the consumer compile boundary?
 
-**Đáp án:** Chưa. Tests của producer thường thấy implementation classpath của producer. Cần compile một consumer module chỉ phụ thuộc library và xem compileClasspath của nó.
+**Answer:** No. Producer tests normally see the producer's implementation classpath. You must compile a consumer module depending solely on the library and inspect its `compileClasspath`.
 
-### Bài 12. Lợi ích của implementation
+### Exercise 12. Benefit of `implementation`
 
-Bạn thay nội dung method của Engine mà không đổi public ABI của library. Lợi ích có thể là gì?
+You change the body of an Engine method without altering the library's public ABI. What benefit is possible?
 
-**Đáp án:** Gradle có thể tránh downstream recompilation trong điều kiện phù hợp, do consumer compile classpath không cần Engine. Tuy nhiên kết quả tùy ABI, processors, task state và build logic; không bảo đảm mọi thay đổi đều không recompile.
+**Answer:** Gradle can avoid downstream recompilation under suitable conditions because the consumer compile classpath does not require Engine. However, results depend on ABI, processors, task state, and build logic; not every change guarantees zero recompilation.
 
-### Bài 13. Public annotation
+### Exercise 13. Public annotation
 
-Một annotation class từ dependency ngoài được dùng trong public API và javac của consumer cần đọc nó. Scope nào?
+An annotation class from an external dependency is used on a public API and the consumer's `javac` needs to read it. Which scope?
 
-**Đáp án:** `api` nếu cần ở runtime, hoặc `compileOnlyApi` nếu chỉ cần khi compile và runtime provisioning phù hợp. Không tự giữ `implementation` nếu consumer compile thất bại.
+**Answer:** `api` if needed at runtime, or `compileOnlyApi` if needed only at compile time with proper runtime provisioning. Do not insist on keeping `implementation` if consumer compilation fails.
 
-### Bài 14. App output
+### Exercise 14. App output
 
-Với bốn projects được giữ nguyên như mục 6, `gradle --quiet :app:run` sẽ in gì?
+With the four projects kept as in section 6, what will `gradle --quiet :app:run` print?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 Hello, Linh!
 engine-on-runtime-classpath=true
 ~~~
 
-### Bài 15. Có phải implementation bảo mật Engine?
+### Exercise 15. Does `implementation` secure Engine?
 
-App có thể tìm Engine bằng runtime classloader. `implementation` có ngăn mọi mã app truy cập Engine không?
+The app can locate Engine via the runtime classloader. Does `implementation` block all app code from accessing Engine?
 
-**Đáp án:** Không. Nó là compile dependency exposure policy của library, không phải sandbox hoặc security boundary. Java access modifiers/JPMS/security practices là các tầng riêng.
+**Answer:** No. It is a compile dependency exposure policy of the library, not a sandbox or security boundary. Java access modifiers, JPMS, and security practices are separate layers.
 
-### Bài 16. Maven publish
+### Exercise 16. Maven publish
 
-Thư viện `java-library` publish bằng `maven-publish`. `api` và `implementation` thường được biểu diễn như thế nào trong generated Maven POM?
+A `java-library` is published using `maven-publish`. How are `api` and `implementation` typically represented in the generated Maven POM?
 
-**Đáp án:** `api` vào Maven compile scope, `implementation` vào runtime scope, với những giới hạn theo metadata/variant và cách publish cụ thể. Gradle Module Metadata biểu đạt nhiều thông tin variant-aware hơn.
+**Answer:** `api` goes into Maven `compile` scope and `implementation` into `runtime` scope, subject to metadata/variant limits and specific publishing setup. Gradle Module Metadata captures richer variant-aware information.
 
-## 23. Bảng ghi nhớ cuối bài
+## 23. End-of-lesson cheat sheet
 
-| Bạn muốn biết | Quy tắc/biện pháp |
+| What you want to know | Rule/action |
 | --- | --- |
-| Library cần export type cho compiler consumer | `api` |
-| Library dùng dependency chỉ trong thân phương thức | `implementation` |
-| Consumer cần type lúc compile nhưng runtime không mang theo | Cân nhắc `compileOnlyApi` |
-| Dependency chỉ khi module hiện tại compile | `compileOnly` |
-| Dependency chỉ khi chạy | `runtimeOnly` |
-| Library khai báo `api` ở plugin nào? | `java-library` |
-| App có cần `java-library` không? | Không; `application`/`java` thường đủ |
-| Library compile thấy gì? | Cả `api` và `implementation` |
-| App compile nhận gì qua library? | `apiElements` và API-related dependency graph |
-| App runtime nhận gì qua library? | `runtimeElements` với `api` + `implementation` + `runtimeOnly` phù hợp |
-| Có nhiều đường khác kéo impl dependency vào app compile? | Có thể; xem full graph |
-| `implementation` có giấu Engine khỏi JVM runtime? | Không |
-| `apiElements`/`runtimeElements` là gì? | Consumable variants của Java Library |
-| `compileClasspath`/`runtimeClasspath` là gì? | Resolvable configurations |
-| `api`/`implementation` là gì? | Declarable dependency scopes |
-| Public API dùng `ExternalType` trong generic/signature | Kiểm tra ABI, thường cần `api` |
-| Vì sao tránh `api` bừa bãi? | Compile classpath nhỏ, giảm leak, hỗ trợ compile avoidance |
-| Chẩn đoán consumer thiếu public type | Compile consumer thật, xem `dependencies`/`dependencyInsight` |
-| Chẩn đoán no matching variant | Xem attributes, JVM version và outgoing/consumer configurations |
+| Library needs to expose a type to consumer compilers | `api` |
+| Library uses dependency only inside method bodies | `implementation` |
+| Consumer needs type at compile time, not carried at runtime | Consider `compileOnlyApi` |
+| Dependency needed only while current module compiles | `compileOnly` |
+| Dependency needed only at runtime | `runtimeOnly` |
+| Which plugin lets a library declare `api`? | `java-library` |
+| Does an app need `java-library`? | No; `application`/`java` is normally enough |
+| What does library compile see? | Both `api` and `implementation` |
+| What does app compile receive via library? | `apiElements` and API-related dependency graph |
+| What does app runtime receive via library? | `runtimeElements` with matching `api` + `implementation` + `runtimeOnly` |
+| Can another path pull an impl dependency into app compile? | Yes; inspect the full graph |
+| Does `implementation` hide Engine from JVM runtime? | No |
+| What are `apiElements`/`runtimeElements`? | Consumable variants of Java Library |
+| What are `compileClasspath`/`runtimeClasspath`? | Resolvable configurations |
+| What are `api`/`implementation`? | Declarable dependency scopes |
+| Public API uses `ExternalType` in generic/signature | Check ABI; usually needs `api` |
+| Why avoid indiscriminate `api`? | Smaller compile classpath, fewer leaks, better compile avoidance |
+| Diagnosing consumer missing a public type | Compile a real consumer; inspect `dependencies`/`dependencyInsight` |
+| Diagnosing no matching variant | Check attributes, JVM version, and outgoing/consumer configurations |
 
-**Kết luận:** Với **Java Library plugin**, ranh giới `api` và `implementation` là **hợp đồng dependency dành cho consumer compilation**, không chỉ là cách tổ chức build script. Hãy dùng `api` cho dependencies xuất hiện trong public binary API và `implementation` cho dependencies nội bộ. Bản thân library cần cả hai để compile, còn consumer thường chỉ nhận `api` trên compile classpath nhưng nhận cả `api` và `implementation` trên runtime classpath. Xác minh điều đó bằng **một consumer module thật**, báo cáo configurations/variants và chạy ứng dụng Java 17.
+**Conclusion:** With the **Java Library plugin**, the boundary between `api` and `implementation` is a **dependency contract for consumer compilation**, not merely a way of organizing build scripts. Use `api` for dependencies appearing in the public binary API and `implementation` for internal dependencies. The library itself needs both to compile, whereas consumers normally receive only `api` on their compile classpath while receiving both `api` and `implementation` on their runtime classpath. Verify this with **a real consumer module**, inspect configuration/variant reports, and run the Java 17 application.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — `api`/`implementation` separation, ABI, `compileOnlyApi`, configuration hierarchy và publishing.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — source sets, `compileClasspath`, `runtimeClasspath` và tasks Java cơ bản.
-- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — `java-api`, `java-runtime`, variants và artifact selection.
-- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html) — declarable/resolvable/consumable roles và `extendsFrom`.
-- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — `dependencies` và `dependencyInsight`.
-- [Gradle — Building Java and JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html) — Java project structure và compile/testing workflow.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html) — Java component publishing và metadata.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html) — `include(":library", ":app")` và project dependencies.
+- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — `api`/`implementation` separation, ABI, `compileOnlyApi`, configuration hierarchy, and publishing.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — source sets, `compileClasspath`, `runtimeClasspath`, and basic Java tasks.
+- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html) — `java-api`, `java-runtime`, variants, and artifact selection.
+- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html) — declarable/resolvable/consumable roles and `extendsFrom`.
+- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html) — `dependencies` and `dependencyInsight`.
+- [Gradle — Building Java and JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html) — Java project structure and compile/testing workflow.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html) — Java component publishing and metadata.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html) — `include(":library", ":app")` and project dependencies.

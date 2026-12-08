@@ -1,122 +1,122 @@
-# Biến đổi cách biểu diễn để bài toán dễ giải hơn
+# Changing Representation to Make Problems Easier to Solve
 
-> **Chương:** Thiết kế thuật toán  
-> **Chủ đề:** Chọn và chuyển đổi cách biểu diễn dữ liệu, trạng thái hoặc quan hệ để làm lộ cấu trúc hữu ích của bài toán, từ đó thiết kế thuật toán đúng, dễ kiểm chứng và phù hợp với tài nguyên thực tế.
+> **Chapter:** Algorithm Design  
+> **Topic:** Choosing and transforming representations of data, states, or relationships to expose useful structure, enabling algorithms that are correct, verifiable, and suited to real-world resource budgets.
 
-Một thư viện có một triệu đầu sách. Người dùng liên tục gửi mã sách để hỏi tên sách tương ứng.
+A library holds one million book titles. Users continuously send book codes to look up corresponding book titles.
 
-Nếu thông tin được lưu dưới dạng **danh sách không có thứ tự**, mỗi lần tìm có thể phải duyệt gần một triệu bản ghi. Nhưng nếu tạo **bảng ánh xạ từ mã sách tới bản ghi**, phần lớn lượt tra cứu có thể truy cập trực tiếp theo khóa, không cần quét từ đầu.
+If records are stored in an **unsorted list**, each lookup may scan nearly one million entries. Yet if you build a **lookup table mapping book codes to records**, most lookups access entries directly by key without scanning from the start.
 
-Bài toán nghiệp vụ **không đổi**: vẫn phải tìm đúng sách theo mã. Điều thay đổi là **cách biểu diễn thông tin** và thao tác thuật toán có thể sử dụng trên biểu diễn đó.
+The business problem **does not change**: we still must find the right book by code. What changed is **how the information is represented** and which algorithmic operations that representation supports.
 
-Đây là một chiến lược thiết kế thuật toán quan trọng:
+This is a major algorithm design strategy:
 
-> **Đôi khi cách giải tốt nhất không phải viết một vòng lặp thông minh hơn, mà là biểu diễn lại bài toán sao cho thao tác cần làm trở nên đơn giản.**
+> **Sometimes the best solution is not writing a cleverer loop, but re-representing the problem so the needed operation becomes simple.**
 
-Biến đổi biểu diễn có thể gồm sắp xếp dữ liệu, xây chỉ mục, gom nhóm theo khóa, tính tổng tiền tố, nén tọa độ, mô hình hóa quan hệ thành đồ thị hoặc đưa các ràng buộc nghiệp vụ về những trạng thái tường minh. Tuy nhiên, phép biến đổi chỉ hữu ích khi nó **giữ được ý nghĩa cần thiết** và chi phí chuyển đổi hợp lý với cách sử dụng.
+Representation transformations include sorting data, indexing, grouping by key, prefix sums, difference arrays, coordinate compression, half-open intervals, modeling relationships as graphs, or making business constraints explicit as states. Still, a transformation helps only when it **preserves essential semantics** and its conversion cost fits the workload.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **bài toán**, **biểu diễn của bài toán**, **cấu trúc dữ liệu** và **thuật toán**.
-2. Xác định thông tin nào phải giữ nguyên khi chuyển từ biểu diễn gốc sang biểu diễn mới.
-3. Sử dụng bảng băm, sắp xếp, tổng tiền tố, mảng hiệu, nén tọa độ, khoảng nửa mở và đồ thị để đơn giản hóa các bài toán phù hợp.
-4. Phân tích chi phí **chuẩn bị dữ liệu – thực hiện truy vấn – cập nhật – lưu trữ**, thay vì chỉ tính một thao tác riêng lẻ.
-5. Đưa ra lập luận về tính đúng đắn, phản ví dụ và trường hợp biên cho một phép biến đổi.
-6. Nhận ra những trường hợp chuyển đổi có thể làm mất thông tin, thay đổi ngữ nghĩa hoặc gây sai lệch khi dữ liệu cập nhật.
-7. Liên hệ chiến lược này với tìm kiếm, hệ điều hành, mạng, cơ sở dữ liệu và phần mềm thực tế.
+1. Distinguish **problem**, **problem representation**, **data structure**, and **algorithm**.
+2. Identify what information must be preserved when converting from the original representation to a new one.
+3. Apply hash tables, sorting, prefix sums, difference arrays, coordinate compression, half-open intervals, and graphs to simplify suitable problems.
+4. Analyze **preparation – query – update – storage** costs rather than looking at a single operation in isolation.
+5. Provide correctness arguments, counterexamples, and edge cases for a transformation.
+6. Recognize when a transformation loses information, alters semantics, or drifts out of sync when data updates.
+7. Connect this strategy to search, operating systems, networks, databases, and production software.
 
-## 2. Bài toán không đồng nhất với cách biểu diễn
+## 2. The Problem Is Not Identical to Its Representation
 
-Hãy phân biệt bốn lớp:
+Distinguish four layers:
 
-| Lớp | Vai trò | Ví dụ |
+| Layer | Role | Example |
 | --- | --- | --- |
-| **Bài toán** | Câu hỏi cần trả lời theo một đặc tả. | “Tìm sách có mã `000127`.” |
-| **Dữ liệu đầu vào** | Thông tin mà bài toán được đặt trên đó. | Các bản ghi sách, mã định danh, tên và số bản khả dụng. |
-| **Biểu diễn** | Cách mã hóa và tổ chức thông tin. | Danh sách, bảng băm, mảng đã sắp xếp, cây chỉ mục. |
-| **Thuật toán** | Quy trình thao tác trên biểu diễn để tạo kết quả. | Quét tuyến tính, tra bảng băm, tìm nhị phân. |
+| **Problem** | Question to answer per specification. | “Find the book with code `000127`.” |
+| **Input data** | Information on which the problem is posed. | Book records, IDs, titles, available copies. |
+| **Representation** | How information is encoded and organized. | List, hash map, sorted array, index tree. |
+| **Algorithm** | Procedure operating on the representation to compute output. | Linear scan, hash lookup, binary search. |
 
-Một biểu diễn **không tự giải bài toán**. Ví dụ, tạo bảng băm chỉ có ý nghĩa nếu khóa, chính sách trùng khóa và cách cập nhật được xác định đúng. Ngược lại, một thuật toán hoàn toàn hợp lệ trên mảng đã sắp xếp có thể **sai** trên danh sách chưa sắp xếp.
+A representation **does not solve a problem by itself**. For example, building a hash map makes sense only if keys, duplicate-key policy, and update rules are properly defined. Conversely, an algorithm completely valid on a sorted array can be **wrong** on an unsorted list.
 
-### 2.1. Mô hình “chuyển đổi – xử lý – diễn giải”
+### 2.1. The “Transform – Solve – Interpret” Model
 
-Ta có thể mô tả chiến lược:
+We can illustrate the strategy:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu hoặc bài toán gốc"] --> B["Biến đổi biểu diễn"]
-    B --> C["Biểu diễn phù hợp"]
-    C --> D["Thuật toán trên biểu diễn mới"]
-    D --> E["Diễn giải hoặc khôi phục kết quả"]
-    E --> F["Kết quả theo đặc tả gốc"]
+    A["Original data or problem"] --> B["Transform representation"]
+    B --> C["Suitable representation"]
+    C --> D["Algorithm on new representation"]
+    D --> E["Interpret or map result back"]
+    E --> F["Result per original spec"]
 ```
 
-Giả sử \(x\) là đầu vào gốc, \(T(x)\) là biểu diễn mới, \(A\) là thuật toán làm việc trên biểu diễn mới và \(R\) là cách chuyển kết quả về ngữ nghĩa ban đầu.
+Let \(x\) be the original input, \(T(x)\) the transformed representation, \(A\) the algorithm running on the new representation, and \(R\) the step mapping results back to original semantics.
 
-Yêu cầu đúng đắn tổng quát là:
+The general correctness requirement is:
 
 \[
-\boxed{R(A(T(x)))\ \text{đáp ứng đặc tả bài toán gốc trên }x.}
+\boxed{R(A(T(x)))\ \text{satisfies the original specification on }x.}
 \]
 
-Nếu bài toán có một hàm kết quả xác định \(F(x)\), ta có thể viết mạnh hơn:
+When the problem defines a unique target function \(F(x)\), we can state even more strictly:
 
 \[
 R(A(T(x)))=F(x)
 \]
 
-với mọi \(x\) thuộc miền hợp lệ.
+for all \(x\) in the valid domain.
 
-Không phải biến đổi nào cũng cần **khôi phục toàn bộ dữ liệu gốc**. Ví dụ, khi chỉ cần biết hai phần tử có cùng mã hay không, một cấu trúc tập hợp khóa có thể là đủ. Nhưng nếu cần trả lại **tên sách và vị trí gốc**, biểu diễn phải giữ hoặc cho phép tra lại những thông tin đó.
+Not every transformation needs to **reconstruct all original data**. For example, if you only need to know whether two elements share a code, a set of keys suffices. But if you must return **book title and original index**, the representation must retain or allow looking up those details.
 
-### 2.2. Tính đúng theo câu hỏi đang giải
+### 2.2. Correctness Relative to the Question Being Solved
 
-Có hai mức bảo toàn cần phân biệt:
+Distinguish two levels of preservation:
 
-- **Bảo toàn dữ liệu:** từ biểu diễn mới có thể dựng lại đầy đủ thông tin gốc, nếu đó là mục tiêu.
-- **Bảo toàn câu trả lời:** có thể trả lời đúng **những truy vấn đã định**, dù một phần dữ liệu không liên quan đã bị bỏ đi.
+- **Data preservation:** original data can be reconstructed fully from the new representation, if required.
+- **Answer preservation:** the representation still answers the **defined queries** accurately, even if irrelevant details were dropped.
 
-Ví dụ, biến danh sách `[4, 2, 4]` thành tập hợp `{2, 4}` bảo toàn câu hỏi “4 có xuất hiện không?”, nhưng **không bảo toàn số lần xuất hiện** của 4, thứ tự hoặc vị trí ban đầu. Phép biến đổi này đúng cho truy vấn **tư cách thành viên** nhưng sai nếu dùng để đếm tần suất hoặc xác định phần tử thứ hai.
+For example, turning list `[4, 2, 4]` into set `{2, 4}` preserves the answer to “does 4 appear?”, yet **loses the occurrence count** of 4, order, and original positions. That transformation works for **membership** queries, yet fails for counting frequencies or finding the second element.
 
-Trước khi chọn cách biểu diễn, cần hỏi: **Bài toán cần quan sát những thuộc tính nào?**
+Before picking a representation, ask: **Which properties must the problem observe?**
 
-## 3. Vì sao thay đổi biểu diễn có thể làm thuật toán dễ hơn?
+## 3. Why Changing Representation Makes Algorithms Easier
 
-Một số thao tác khó vì dữ liệu chưa thể hiện quan hệ mà thuật toán cần:
+Some operations are hard only because raw data hides the relationship the algorithm needs:
 
-| Dữ liệu ban đầu | Biến đổi hữu ích | Thao tác trở nên thuận tiện |
+| Initial Data | Useful Transformation | Operation Made Easy |
 | --- | --- | --- |
-| Danh sách bản ghi chưa tổ chức theo mã | Bảng ánh xạ `mã → bản ghi` | Tra cứu chính xác theo khóa. |
-| Dãy giá trị chưa có thứ tự | Sắp xếp | Tìm kiếm nhị phân, hai con trỏ, phát hiện nhóm trùng. |
-| Dãy số với nhiều truy vấn tổng đoạn | Tổng tiền tố | Tính tổng một đoạn bằng hiệu hai giá trị. |
-| Nhiều lệnh cộng giá trị trên các đoạn | Mảng hiệu | Gom cập nhật trước, tính kết quả hàng loạt sau. |
-| Các tọa độ nguyên rất lớn nhưng chỉ có ít giá trị | Nén tọa độ | Dùng chỉ số nhỏ trong mảng và cấu trúc chỉ mục. |
-| Những khoảng thời gian đầu cuối khó thống nhất | Khoảng nửa mở `[bắt đầu, kết thúc)` | Xử lý biên và nối các đoạn không chồng lấn. |
-| Danh sách các ràng buộc trước–sau | Đồ thị có hướng | Sắp xếp topo, phát hiện chu trình phụ thuộc. |
-| Nhiều cờ quyền độc lập, số lượng nhỏ | Mặt nạ bit | Kiểm tra và kết hợp quyền bằng thao tác bit. |
+| Records unindexed by ID | Map `id → record` | Exact key lookup. |
+| Unordered sequence of values | Sorting | Binary search, two pointers, grouping duplicates. |
+| Number array with many range-sum queries | Prefix sums | Range sum computed by subtracting two values. |
+| Many range-add operations | Difference array | Record endpoint deltas, reconstruct array once at the end. |
+| Huge integer coordinates with few distinct values | Coordinate compression | Use compact array/tree indices. |
+| Ambiguous interval endpoints | Half-open intervals `[start, end)` | Clean boundaries and adjacent non-overlapping ranges. |
+| List of before/after constraints | Directed graph | Topological sorting, dependency cycle detection. |
+| Small set of independent boolean flags | Bitmask | Check and combine flags via bitwise operations. |
 
-Một phép biến đổi có thể tăng **chi phí chuẩn bị** nhưng giảm **chi phí của rất nhiều truy vấn tiếp theo**. Vì vậy tối ưu hóa không thể tách khỏi số lần sử dụng và tần suất dữ liệu thay đổi.
+A transformation can raise **preparation cost** while slashing **cost across many subsequent queries**. Hence optimization cannot ignore query counts and update frequency.
 
-## 4. Phương pháp thiết kế một phép biến đổi biểu diễn
+## 4. Method for Designing a Representation Transformation
 
-Trước khi viết mã, hãy làm theo sáu bước:
+Before coding, follow six steps:
 
-1. **Đặc tả truy vấn hoặc quyết định cần thực hiện.** Ví dụ: tìm đúng một sách theo mã, không phải tìm theo tên gần đúng.
-2. **Tìm thao tác tốn kém.** Có phải mỗi truy vấn đều quét toàn bộ danh sách, tính lại tổng hay giải lại một quan hệ đã biết?
-3. **Tìm cấu trúc tiềm ẩn.** Dữ liệu có khóa duy nhất, thứ tự, quan hệ cộng dồn, phân cấp hay ràng buộc trước–sau không?
-4. **Chọn biểu diễn mới.** Bảng băm, dãy sắp xếp, tổng tiền tố, đồ thị, v.v.
-5. **Chứng minh điều gì được bảo toàn và điều gì bị mất.** Nếu cần, giữ thêm chỉ số hoặc ánh xạ về dữ liệu gốc.
-6. **So sánh tổng chi phí và kiểm thử trường hợp biên.** Bao gồm khởi tạo, cập nhật, bộ nhớ, xử lý trùng lặp và lỗi dữ liệu.
+1. **Specify the query or decision required.** E.g., exact book lookup by code, not fuzzy title search.
+2. **Locate the expensive operation.** Is every query scanning the whole list, recomputing sums, or re-solving a known relation?
+3. **Find hidden structure.** Do keys uniquely identify items, is there an ordering, additive accumulation, hierarchy, or precedence constraints?
+4. **Pick the new representation.** Hash map, sorted sequence, prefix sums, graph, etc.
+5. **Prove what is preserved and what is lost.** Retain original indices or reverse mappings if needed.
+6. **Compare total cost and test edge cases.** Account for setup, updates, memory, duplicates, and malformed inputs.
 
-Một phép biến đổi **đơn giản về hình thức** chưa chắc hiệu quả. Ví dụ, sắp xếp \(n\) phần tử để tìm **một** giá trị có thể tốn hơn quét một lần; nhưng nếu thực hiện hàng nghìn lượt tìm, chi phí sắp xếp có thể được phân bổ trên nhiều lần sử dụng.
+A transformation that looks **tidy on paper** is not always efficient. Sorting \(n\) elements to search **once** usually costs more than one linear scan; yet across thousands of searches, sorting cost amortizes over many lookups.
 
-## 5. Ví dụ 1 — Từ danh sách sách sang bảng ánh xạ
+## 5. Example 1 — From a List of Books to a Lookup Map
 
-### 5.1. Biểu diễn ban đầu: danh sách bản ghi
+### 5.1. Initial Representation: List of Records
 
-Giả sử mỗi sách có một mã duy nhất:
+Suppose every book has a unique code:
 
 ```python
 from dataclasses import dataclass
@@ -147,11 +147,11 @@ assert tim_tuyen_tinh(danh_muc, "000128") == danh_muc[1]
 assert tim_tuyen_tinh(danh_muc, "999999") is None
 ```
 
-Nếu danh sách có \(n\) phần tử, tìm tuyến tính cần \(O(n)\) phép so sánh ở trường hợp xấu nhất. Với \(q\) yêu cầu tra cứu độc lập, chi phí có thể tới \(O(qn)\).
+With \(n\) records, linear search takes up to \(O(n)\) comparisons in the worst case. Across \(q\) independent lookups, cost reaches \(O(qn)\).
 
-### 5.2. Biểu diễn mới: `mã → bản ghi`
+### 5.2. New Representation: `code → record`
 
-Ta biến danh sách thành từ điển:
+Convert the list into a dictionary:
 
 ```python
 def tao_chi_muc(sach_list: list[Sach]) -> dict[str, Sach]:
@@ -159,7 +159,7 @@ def tao_chi_muc(sach_list: list[Sach]) -> dict[str, Sach]:
 
     for sach in sach_list:
         if sach.ma in chi_muc:
-            raise ValueError(f"Mã sách trùng: {sach.ma}")
+            raise ValueError(f"Duplicate book code: {sach.ma}")
         chi_muc[sach.ma] = sach
 
     return chi_muc
@@ -171,50 +171,50 @@ assert chi_muc.get("999999") is None
 assert chi_muc["000127"].ma == "000127"
 ```
 
-**Tại sao tốt hơn cho nhiều truy vấn?** Một từ điển dựa trên bảng băm thường hỗ trợ tra khóa với thời gian **\(O(1)\) kỳ vọng hoặc trung bình theo các giả định của cấu trúc băm**. Không nên khẳng định \(O(1)\) là giới hạn trường hợp xấu nhất trong mọi tình huống.
+**Why is this better for many queries?** A hash-based dictionary typically supports key lookup in **\(O(1)\) expected or average time under standard hashing assumptions**. Do not claim \(O(1)\) as an unconditional worst-case bound in all scenarios.
 
-| Phương án | Chuẩn bị | Tra cứu chính xác | Bộ nhớ phụ trợ |
+| Approach | Preparation | Exact Lookup | Auxiliary Memory |
 | --- | --- | --- | --- |
-| Quét danh sách | Không cần chỉ mục riêng | \(O(n)\) trường hợp xấu nhất | \(O(1)\) cho một lần quét. |
-| Tạo bảng băm | \(O(n)\) kỳ vọng | \(O(1)\) kỳ vọng | \(O(n)\) cho chỉ mục. |
+| Scan list | No separate index needed | \(O(n)\) worst case | \(O(1)\) per scan. |
+| Build hash table | \(O(n)\) expected | \(O(1)\) expected | \(O(n)\) for the index. |
 
-Với \(q\) truy vấn, cách quét có chi phí \(O(qn)\) trong trường hợp xấu nhất; cách lập chỉ mục có tổng chi phí **kỳ vọng** \(O(n+q)\), chưa tính việc xây lại hoặc đồng bộ chỉ mục khi danh mục thay đổi.
+Across \(q\) queries, scanning costs \(O(qn)\) worst case; indexing costs **expected** \(O(n+q)\), excluding rebuilding or syncing when the catalog changes.
 
-### 5.3. Bất biến của chỉ mục
+### 5.3. Index Invariant
 
-Để phép biến đổi đúng, ta cần duy trì:
+For correctness, maintain:
 
 \[
-\forall s\in\text{danh mục}:\ \text{chỉ\_mục}[s.ma]=s.
+\forall s\in\text{catalog}:\ \text{index}[s.ma]=s.
 \]
 
-Nếu mã là duy nhất, truy vấn theo mã trên hai biểu diễn phải cho **cùng bản ghi**, hoặc đều không tìm thấy.
+When codes are unique, querying by code on either representation returns the **exact same record**, or both report not found.
 
-Nếu dữ liệu gốc có **mã trùng**, gán lần lượt vào từ điển có thể làm bản ghi sau **ghi đè** bản ghi trước. Hàm xây chỉ mục ở trên chủ động báo lỗi để không âm thầm thay đổi ngữ nghĩa. Nếu nghiệp vụ cho phép nhiều sách cùng một khóa, có thể dùng `mã → danh sách bản ghi` thay vì `mã → một bản ghi`.
+If raw data contains **duplicate codes**, inserting into a dict silently lets later records **overwrite** earlier ones. The indexing function above explicitly raises an error to avoid changing semantics silently. If business rules allow multiple books per code, map `code → list of records` instead of `code → single record`.
 
-**Mã định danh là chuỗi:** `"000127"` không nên tự đổi thành số nguyên 127 nếu số 0 đầu có ý nghĩa nhận diện. Chuẩn hóa sai khóa có thể tạo va chạm, khiến việc tra cứu nhanh nhưng trả kết quả **sai**.
+**Identifiers are strings:** `"000127"` must not be converted into integer 127 when leading zeros carry identity meaning. Bad key normalization causes collisions, making lookups fast yet **wrong**.
 
-### 5.4. Chi phí duy trì biểu diễn mới
+### 5.4. Maintenance Cost of the New Representation
 
-Khi thêm, xóa hoặc sửa mã sách, chỉ mục phải được cập nhật đồng bộ với dữ liệu có thẩm quyền. Nếu thay mã ở danh sách mà quên cập nhật chỉ mục, truy vấn theo mã cũ có thể trả kết quả lỗi thời.
+When books are added, deleted, or re-coded, the index must stay in sync with the authoritative data. Updating the list without updating the index causes lookups by old codes to return stale results.
 
-Trong một ứng dụng đa người dùng, việc cập nhật hai bản dữ liệu không nhất quán còn có thể gây tình trạng **một người thấy dữ liệu mới, người khác thấy dữ liệu cũ**. Tùy kiến trúc, cần giao dịch, khóa, số phiên bản, sự kiện cập nhật hoặc chính sách nhất quán rõ ràng.
+In multi-user apps, out-of-sync dual copies can cause **one user to see new data while another sees stale data**. Depending on architecture, you need transactions, locks, versioning, update events, or explicit consistency policies.
 
-## 6. Ví dụ 2 — Sắp xếp làm lộ thứ tự và cho phép hai con trỏ
+## 6. Example 2 — Sorting Reveals Order and Enables Two Pointers
 
-**Sắp xếp** không chỉ giúp hiển thị đẹp hơn. Khi dữ liệu có thứ tự, ta có thể **loại bỏ nhiều trường hợp mà không cần kiểm tra trực tiếp**.
+**Sorting** does more than tidy displays. Once ordered, data lets us **eliminate many candidates without inspecting them directly**.
 
-### 6.1. Bài toán tìm hai số có tổng bằng mục tiêu
+### 6.1. Two-Number Target Sum
 
-Đầu vào: một dãy số nguyên `a` và một số nguyên `target`. Cần tìm **hai vị trí khác nhau** \(i\ne j\) sao cho:
+Input: integer array `a` and integer `target`. Find **two distinct indices** \(i\ne j\) such that:
 
 \[
 a_i+a_j=\text{target}.
 \]
 
-Một cách giải đơn giản là kiểm tra mọi cặp vị trí, tốn \(O(n^2)\) phép thử trong trường hợp xấu nhất.
+Brute force checks all index pairs in \(O(n^2)\) worst-case time.
 
-Sau khi **sắp xếp các cặp (giá trị, chỉ số gốc)**, ta có thể dùng hai con trỏ:
+After **sorting `(value, original_index)` pairs**, we can apply two pointers:
 
 ```python
 def tim_cap_hai_con_tro(
@@ -244,25 +244,25 @@ assert a[cap[0]] + a[cap[1]] == 10
 assert tim_cap_hai_con_tro([1, 2, 3], 100) is None
 ```
 
-### 6.2. Vì sao di chuyển con trỏ là đúng?
+### 6.2. Why Is Moving the Pointers Correct?
 
-Gọi \(x\) là giá trị nhỏ nhất còn xét (bên trái), \(y\) là giá trị lớn nhất còn xét (bên phải).
+Let \(x\) be the smallest remaining value (left) and \(y\) be the largest remaining value (right).
 
-- Nếu \(x+y<target\), ghép \(x\) với **bất kỳ giá trị nào không lớn hơn \(y\)** cũng không đủ tổng. Vì vậy không có đáp án hợp lệ dùng vị trí bên trái hiện tại; ta được quyền tăng `left`.
-- Nếu \(x+y>target\), ghép \(y\) với **bất kỳ giá trị nào không nhỏ hơn \(x\)** cũng vượt tổng. Vì vậy không có đáp án hợp lệ dùng vị trí bên phải hiện tại; ta được quyền giảm `right`.
-- Nếu tổng bằng mục tiêu, hai con trỏ khác nhau chỉ ra một cặp hợp lệ.
+- If \(x+y<target\), pairing \(x\) with **any remaining value \(\le y\)** also falls short. Hence no valid solution uses the current left position; advancing `left` is safe.
+- If \(x+y>target\), pairing \(y\) with **any remaining value \(\ge x\)** also overshoots. Hence no valid solution uses the current right position; decrementing `right` is safe.
+- If the sum equals target, the two distinct pointers locate a valid pair.
 
-Lập luận dựa trên **thứ tự không giảm**. Nếu bỏ bước sắp xếp, quyết định loại bỏ một đầu có thể sai.
+This relies on **non-decreasing order**. Skipping the sort breaks pointer elimination.
 
-### 6.3. Chi phí và thông tin cần giữ
+### 6.3. Cost and Information to Retain
 
-Sắp xếp tốn \(O(n\log n)\) thời gian cho cách hiện thực so sánh phổ biến; vòng hai con trỏ tốn \(O(n)\). Vì cần giữ cặp *(giá trị, chỉ số gốc)*, phiên bản minh họa dùng \(O(n)\) bộ nhớ phụ trợ.
+Sorting takes \(O(n\log n)\) under standard comparison sorts; the two-pointer scan takes \(O(n)\). Because we keep `(value, original_index)` pairs, this version uses \(O(n)\) auxiliary memory.
 
-Nếu chỉ sắp xếp giá trị mà bỏ các chỉ số cũ, ta vẫn tìm được **hai giá trị**, nhưng có thể không trả lại được chính xác vị trí gốc theo đặc tả. Giữ chỉ số là cách **bảo toàn thông tin cần để giải thích kết quả**.
+Sorting only raw values and discarding original indices still finds **two values**, yet loses the ability to return original indices per specification. Retaining indices **preserves the information needed to interpret results**.
 
-### 6.4. Cùng bài toán, có thể có biểu diễn tốt hơn
+### 6.4. Same Problem, Potentially Better Representation
 
-Nếu chỉ cần một cặp hai số có tổng mục tiêu, **bảng băm** có thể giúp giải với \(O(n)\) thời gian kỳ vọng mà không cần sắp xếp:
+If you only need one pair summing to target, a **hash map** solves it in \(O(n)\) expected time without sorting:
 
 ```python
 def tim_cap_bang_bam(
@@ -283,72 +283,72 @@ cap = tim_cap_bang_bam([5, 5], 10)
 assert cap == (0, 1)
 ```
 
-So sánh các cách:
+Comparison:
 
-| Phương án | Thời gian | Bộ nhớ phụ trợ | Điểm đáng chú ý |
+| Approach | Time | Auxiliary Memory | Key Notes |
 | --- | --- | --- | --- |
-| Duyệt mọi cặp | \(O(n^2)\) | \(O(1)\) | Đơn giản, không cần cấu trúc phụ. |
-| Sắp xếp + hai con trỏ | \(O(n\log n)\) | \(O(n)\) trong ví dụ có giữ chỉ số | Dựa trên thứ tự; có ích cho nhiều truy vấn liên quan thứ tự. |
-| Bảng băm | \(O(n)\) kỳ vọng | \(O(n)\) | Tìm phần bù `target - value`; không cần sắp xếp. |
+| Check all pairs | \(O(n^2)\) | \(O(1)\) | Simple, needs no extra structure. |
+| Sort + two pointers | \(O(n\log n)\) | \(O(n)\) when storing original indices | Relies on order; helps multiple order-based queries. |
+| Hash map | \(O(n)\) expected | \(O(n)\) | Looks up complement `target - value`; no sort needed. |
 
-Không có biểu diễn tốt nhất cho mọi yêu cầu. Nếu bài toán còn yêu cầu **liệt kê các cặp theo thứ tự** hoặc hỗ trợ nhiều truy vấn trên dữ liệu đã sắp, cách sắp xếp có thể mang lại lợi ích khác; nếu chỉ cần tìm một cặp, bảng băm thường thuận tiện.
+No single representation wins for every requirement. If the problem also asks to **list pairs in order** or serve many order queries, sorting helps; for a single pair lookup, a hash map is convenient.
 
-## 7. Ví dụ 3 — Từ tổng từng đoạn sang tổng tiền tố
+## 7. Example 3 — From Range Sums to Prefix Sums
 
-Xét dãy \(a=[a_0,a_1,\ldots,a_{n-1}]\). Ta phải trả lời nhiều truy vấn:
+Consider array \(a=[a_0,a_1,\ldots,a_{n-1}]\). Answer many queries:
 
-> “Tổng các phần tử từ chỉ số \(l\) đến trước chỉ số \(r\) bằng bao nhiêu?”
+> “What is the sum of elements from index \(l\) up to (but excluding) index \(r\)?”
 
-Tức tính:
+That is:
 
 \[
 \operatorname{sum}(l,r)=\sum_{i=l}^{r-1}a_i,
 \qquad 0\le l\le r\le n.
 \]
 
-Nếu mỗi truy vấn đều duyệt các phần tử trong đoạn, có thể mất \(O(n)\) thời gian mỗi lần. Ta có thể **thay đổi biểu diễn thành các tổng tích lũy**.
+Scanning `[l, r)` on every query can take \(O(n)\) time per query. We can **re-represent the array as cumulative sums**.
 
-### 7.1. Tạo mảng tổng tiền tố
+### 7.1. Building the Prefix Sum Array
 
-Định nghĩa \(P\) có \(n+1\) phần tử:
+Define \(P\) of length \(n+1\):
 
 \[
 P_0=0,\qquad
 P_{i+1}=P_i+a_i.
 \]
 
-Do đó:
+Hence:
 
 \[
 P_k=\sum_{i=0}^{k-1}a_i.
 \]
 
-Ví dụ với \(a=[3,-2,5,1]\):
+Example with \(a=[3,-2,5,1]\):
 
-| Chỉ số \(k\) | \(P_k\) | Ý nghĩa |
+| Index \(k\) | \(P_k\) | Meaning |
 | ---: | ---: | --- |
-| 0 | 0 | Tổng của đoạn rỗng. |
-| 1 | 3 | Tổng `[3]`. |
-| 2 | 1 | Tổng `[3, -2]`. |
-| 3 | 6 | Tổng `[3, -2, 5]`. |
-| 4 | 7 | Tổng `[3, -2, 5, 1]`. |
+| 0 | 0 | Sum of empty prefix. |
+| 1 | 3 | Sum of `[3]`. |
+| 2 | 1 | Sum of `[3, -2]`. |
+| 3 | 6 | Sum of `[3, -2, 5]`. |
+| 4 | 7 | Sum of `[3, -2, 5, 1]`. |
 
-### 7.2. Biến truy vấn tổng thành phép trừ
+### 7.2. Turning Range Queries into Subtraction
 
-Ta có:
+We have:
 
 \[
 P_r=\sum_{i=0}^{r-1}a_i,\qquad
 P_l=\sum_{i=0}^{l-1}a_i.
 \]
 
-Lấy hiệu:
+Subtracting:
 
 \[
 \boxed{\operatorname{sum}(l,r)=P_r-P_l.}
 \]
 
-Các phần tử đứng trước \(l\) xuất hiện trong **cả hai** tổng nên triệt tiêu. Phép biến đổi này đúng cả khi dãy có số âm; không cần giả định các phần tử không âm.
+Elements before \(l\) appear in **both** sums and cancel out. This works even when the array contains negative numbers; no non-negativity assumption is needed.
 
 ```python
 def tao_tong_tien_to(a: list[int]) -> list[int]:
@@ -360,7 +360,7 @@ def tao_tong_tien_to(a: list[int]) -> list[int]:
 
 def tong_doan(p: list[int], l: int, r: int) -> int:
     if not (0 <= l <= r < len(p)):
-        raise IndexError("Khoảng [l, r) không hợp lệ")
+        raise IndexError("Invalid interval [l, r)")
     return p[r] - p[l]
 
 
@@ -369,70 +369,70 @@ p = tao_tong_tien_to(a)
 assert p == [0, 3, 1, 6, 7]
 assert tong_doan(p, 1, 3) == 3   # -2 + 5
 assert tong_doan(p, 0, 4) == 7
-assert tong_doan(p, 2, 2) == 0   # Đoạn rỗng
+assert tong_doan(p, 2, 2) == 0   # Empty range
 ```
 
-### 7.3. Lợi ích và giới hạn
+### 7.3. Benefits and Limits
 
-| Phương án | Chuẩn bị | Một truy vấn tổng đoạn | Bộ nhớ phụ trợ |
+| Approach | Preparation | One Range Query | Auxiliary Memory |
 | --- | --- | --- | --- |
-| Cộng trực tiếp đoạn | Không | \(O(r-l)\), tối đa \(O(n)\) | \(O(1)\) |
-| Tổng tiền tố | \(O(n)\) | \(O(1)\) | \(O(n)\) |
+| Sum range directly | None | \(O(r-l)\), up to \(O(n)\) | \(O(1)\) |
+| Prefix sums | \(O(n)\) | \(O(1)\) | \(O(n)\) |
 
-Với \(q\) truy vấn trên **dữ liệu không đổi**, tổng tiền tố có chi phí \(O(n+q)\), so với tối đa \(O(qn)\) nếu tính từng đoạn từ đầu.
+For \(q\) queries on **immutable data**, prefix sums cost \(O(n+q)\), compared to up to \(O(qn)\) when scanning each range from scratch.
 
-**Nhưng nếu một phần tử \(a_i\) thay đổi**, mọi tổng tiền tố phía sau nó có thể phải sửa. Một cập nhật đơn lẻ có thể tốn \(O(n)\) với cách lưu mảng đơn giản. Nếu có cả **nhiều cập nhật lẫn nhiều truy vấn**, hãy cân nhắc cây Fenwick hoặc cây đoạn (*segment tree*), thường có thể hỗ trợ các thao tác phù hợp trong \(O(\log n)\).
+**However, if one element \(a_i\) changes**, every subsequent prefix sum may need updating. A single point update can cost \(O(n)\) with a plain array. If **updates and queries interleave frequently**, consider a Fenwick tree or segment tree, which commonly support both in \(O(\log n)\).
 
-Việc đổi biểu diễn có nghĩa là **đổi chi phí giữa các loại thao tác**, không phải làm mọi thao tác nhanh hơn.
+Changing representation means **trading cost across operation types**, not making every operation fast simultaneously.
 
-### 7.4. Khi dùng số thực hoặc số nguyên giới hạn
+### 7.4. Floating-Point Numbers and Fixed-Width Integers
 
-Tổng tiền tố với số thực dấu phẩy động có thể xuất hiện **sai số làm tròn**, đặc biệt khi lấy hiệu hai tổng lớn gần bằng nhau. Với số nguyên độ rộng cố định, tổng có thể **tràn số** nếu vượt miền biểu diễn.
+Prefix sums over floating-point numbers can suffer **rounding error**, especially when subtracting two large nearly equal sums. With fixed-width integers, cumulative sums can **overflow** the representable range.
 
-Do đó công thức đúng về mặt toán học vẫn cần chọn kiểu dữ liệu và mức chính xác đáp ứng đặc tả. Với tiền tệ, nhiều hệ thống ưu tiên đơn vị nguyên nhỏ nhất hoặc kiểu số thập phân có quy tắc làm tròn rõ ràng.
+Even when a formula is mathematically exact, pick numeric types and precision rules matching the specification. For currency, systems often prefer integer minor units or decimal types with explicit rounding rules.
 
-## 8. Ví dụ 4 — Mảng hiệu làm đơn giản hóa cập nhật theo đoạn
+## 8. Example 4 — Difference Arrays Simplify Range Updates
 
-Bây giờ đảo chiều bài toán: thay vì truy vấn tổng của nhiều đoạn, ta có nhiều thao tác:
+Now flip the problem: instead of many range sum queries, we receive many updates:
 
-> “Cộng \(\Delta\) vào tất cả phần tử trong đoạn \([l,r)\).”
+> “Add \(\Delta\) to all elements in range \([l,r)\).”
 
-Nếu sửa từng phần tử cho mỗi yêu cầu, một thao tác có thể tốn \(O(n)\). Nhưng nếu **chỉ cần kết quả cuối cùng sau khi nhận tất cả yêu cầu**, ta có thể ghi nhận sự thay đổi ở **hai biên**.
+Updating every element per request can take \(O(n)\) per update. Yet if we **only need the final array after all updates complete**, we can record changes solely at the **two boundaries**.
 
-### 8.1. Biểu diễn bằng sai phân
+### 8.1. Difference Representation
 
-Định nghĩa mảng hiệu \(D\) sao cho:
+Define difference array \(D\) such that:
 
 \[
 D_0=a_0,\qquad D_i=a_i-a_{i-1}\quad(i\ge1).
 \]
 
-Khi cộng \(\Delta\) cho đoạn \([l,r)\), các thay đổi bên trong đoạn **triệt tiêu** trong hiệu hai phần tử kề. Chỉ cần:
+Adding \(\Delta\) across \([l,r)\) cancels out inside the interior of consecutive differences. We only apply:
 
 \[
 D_l\mathrel{+}=\Delta,\qquad
 D_r\mathrel{-}=\Delta
 \]
 
-nếu dùng mảng hiệu có ô canh ở chỉ số \(n\) cho biên cuối.
+using a sentinel slot at index \(n\) for the right boundary.
 
-Sau tất cả các cập nhật, **tính tổng tích lũy của \(D\)** để dựng lại giá trị từng vị trí.
+After all updates, taking the **cumulative sum of \(D\)** reconstructs every position's final value.
 
-### 8.2. Cài đặt Python cho các cập nhật hàng loạt
+### 8.2. Python Implementation for Batch Range Updates
 
-Ví dụ bắt đầu từ mảng toàn số 0:
+Example starting from an all-zero array:
 
 ```python
 def cap_nhat_doan_hang_loat(
     n: int, thao_tac: list[tuple[int, int, int]]
 ) -> list[int]:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     d = [0] * (n + 1)
     for l, r, delta in thao_tac:
         if not (0 <= l <= r <= n):
-            raise IndexError("Đoạn [l, r) không hợp lệ")
+            raise IndexError("Invalid interval [l, r)")
         d[l] += delta
         d[r] -= delta
 
@@ -450,35 +450,35 @@ assert cap_nhat_doan_hang_loat(
 ) == [0, 3, 5, 5, 2]
 ```
 
-Hai cập nhật tương ứng:
+The two updates trace as:
 
 ```text
-Ban đầu:         [0, 0, 0, 0, 0]
-Cộng 3 vào [1,4):[0, 3, 3, 3, 0]
-Cộng 2 vào [2,5):[0, 3, 5, 5, 2]
+Initial:          [0, 0, 0, 0, 0]
+Add 3 to [1,4):   [0, 3, 3, 3, 0]
+Add 2 to [2,5):   [0, 3, 5, 5, 2]
 ```
 
-Với \(m\) thao tác, tổng chi phí là \(O(m+n)\): mỗi thao tác chỉ sửa hai biên, cuối cùng quét một lần để tính kết quả.
+For \(m\) operations, total cost is \(O(m+n)\): each update modifies two endpoints, and one final scan builds the output.
 
-**Điều kiện áp dụng:** cách làm này đặc biệt hữu ích khi có thể **gom toàn bộ cập nhật trước khi cần đọc kết quả**. Nếu sau *mỗi* cập nhật phải hỏi ngay giá trị tại một vị trí hoặc tổng một đoạn, cần cấu trúc khác hoặc chiến lược phối hợp cập nhật/truy vấn phù hợp.
+**Condition to apply:** this shines when **batching all updates before reading outputs**. If queries must be answered immediately after *every* update, you need another data structure or a coordinated update/query strategy.
 
-## 9. Ví dụ 5 — Nén tọa độ: dùng thứ tự thay vì độ lớn tuyệt đối
+## 9. Example 5 — Coordinate Compression: Rank Instead of Absolute Magnitude
 
-Giả sử cần đánh dấu sự kiện tại các mã số nguyên:
+Suppose we need to track events at integer IDs:
 
 ```text
 1_000_000_000, -5, 42, 1_000_000_000
 ```
 
-Nếu tạo mảng trực tiếp theo giá trị mã lớn nhất, cấu trúc sẽ quá lớn hoặc không thể đánh chỉ số âm theo cách mong muốn. Nhưng nếu bài toán chỉ cần **so sánh bằng nhau hoặc thứ tự lớn–nhỏ**, có thể thay mỗi giá trị bằng **thứ hạng** trong tập các giá trị khác nhau.
+Allocating an array indexed up to the largest ID would waste massive memory and fail on negative indices. Yet if the problem only cares about **equality or relative ordering**, replace each value with its **rank** among distinct sorted values.
 
-### 9.1. Thuật toán nén tọa độ
+### 9.1. Coordinate Compression Algorithm
 
-1. Lấy các giá trị xuất hiện.
-2. Loại bỏ trùng.
-3. Sắp xếp tăng dần.
-4. Gán thứ hạng \(0,1,\ldots,k-1\).
-5. Thay mỗi giá trị bằng thứ hạng và lưu ánh xạ ngược nếu cần.
+1. Collect all appearing values.
+2. Remove duplicates.
+3. Sort ascending.
+4. Assign ranks \(0,1,\ldots,k-1\).
+5. Map each original value to its rank, retaining the inverse table if needed.
 
 ```python
 def nen_toa_do(
@@ -499,103 +499,103 @@ assert bang_giai_ma == [-5, 42, 1_000_000_000]
 assert [bang_giai_ma[i] for i in da_nen] == du_lieu
 ```
 
-### 9.2. Phép biến đổi giữ gì, mất gì?
+### 9.2. What Does the Transformation Preserve and Lose?
 
-Với các giá trị \(x,y\) cùng thuộc tập đã nén:
+For values \(x,y\) in the compressed set:
 
 \[
 x=y\iff rank(x)=rank(y)
 \]
 
-và:
+and:
 
 \[
 x<y\iff rank(x)<rank(y).
 \]
 
-Vì vậy, **tính bằng nhau và thứ tự** được bảo toàn.
+Thus **equality and ordering** are preserved.
 
-Nhưng **khoảng cách số học không được bảo toàn**. Ví dụ:
+However, **arithmetic distances are NOT preserved**. For instance:
 
 \[
 42-(-5)=47,\qquad rank(42)-rank(-5)=1.
 \]
 
-Không thể lấy hiệu thứ hạng để suy ra khoảng cách gốc. Nếu bài toán cần **số ngày chênh lệch**, **khoảng cách tọa độ**, **giá trị tiền tệ** hoặc độ rộng một khoảng, phải giữ giá trị gốc hoặc thông tin bổ sung.
+You cannot subtract ranks to recover original gaps. If the problem needs **day differences**, **geometric distances**, **monetary amounts**, or **interval lengths**, preserve original values or auxiliary mapping tables.
 
-### 9.3. Chi phí và dữ liệu thay đổi
+### 9.3. Cost and Changing Data
 
-Với \(n\) giá trị đầu vào, cách làm trên thường có chi phí \(O(n\log n)\) do sắp xếp và dùng \(O(n)\) bộ nhớ. Sau khi nén, có thể sử dụng mảng kích thước bằng **số lượng giá trị khác nhau**, thay vì theo giá trị lớn nhất.
+For \(n\) input values, compression usually takes \(O(n\log n)\) time for sorting and \(O(n)\) memory. Afterward, arrays only need size equal to **distinct value count** rather than maximum magnitude.
 
-Nếu giá trị mới được thêm vào giữa hai giá trị cũ, các thứ hạng phía sau **có thể đổi**. Nén tọa độ thuận tiện nhất khi biết trước tập tọa độ; trong ứng dụng động, cần thiết kế cách cập nhật ánh xạ hoặc dùng cấu trúc hỗ trợ khóa có thứ tự.
+If a new value is inserted between two existing ones, subsequent ranks **can shift**. Coordinate compression works best when all coordinates are known offline; dynamic workloads need re-mapping strategies or ordered key structures.
 
-## 10. Ví dụ 6 — Chuẩn hóa khoảng thành dạng nửa mở
+## 10. Example 6 — Standardizing Intervals into Half-Open Form
 
-Một lỗi phổ biến khi xử lý lịch đặt phòng hoặc phạm vi chỉ số là không thống nhất **điểm kết thúc có thuộc khoảng hay không**.
+A frequent bug in room scheduling or index ranges is inconsistency over **whether the right endpoint is included**.
 
-Hai quy ước:
+Two conventions:
 
-- `[l, r]`: gồm cả `l` và `r`.
-- `[l, r)`: gồm `l` nhưng **không gồm `r`.
+- `[l, r]`: includes both `l` and `r`.
+- `[l, r)`: includes `l` but **excludes `r`**.
 
-Với chỉ số nguyên rời rạc, đoạn đóng `[l, r]` có thể chuyển thành đoạn nửa mở:
+For discrete integer indices, closed `[l, r]` converts to half-open:
 
 \[
 [l,r]\longleftrightarrow[l,r+1).
 \]
 
-Phép chuyển này chỉ an toàn khi \(r+1\) vẫn thuộc miền biểu diễn hợp lệ và đơn vị là các **bước nguyên rời rạc**. Không được tự áp công thức `r+1` cho thời điểm liên tục hoặc cho số nguyên có thể tràn.
+This conversion is safe only when \(r+1\) stays within valid representable bounds and units are **discrete integer steps**. Never blindly apply `r+1` to continuous timestamps or integers near overflow.
 
-### 10.1. Vì sao khoảng nửa mở thường dễ làm việc?
+### 10.1. Why Half-Open Intervals Are Usually Easier to Work With
 
-- Độ dài đoạn chỉ số là \(r-l\).
-- Đoạn rỗng có `l == r`.
-- Hai đoạn liên tiếp `[0, 3)` và `[3, 7)` **không chồng lấn**, dù chung một mốc 3.
-- Có thể biểu diễn toàn bộ mảng độ dài \(n\) bằng `[0, n)`.
+- Length of an index segment is simply \(r-l\).
+- An empty segment has `l == r`.
+- Consecutive segments `[0, 3)` and `[3, 7)` **do not overlap**, despite sharing boundary 3.
+- An entire array of length \(n\) is cleanly `[0, n)`.
 
-Quy tắc này xuất hiện trong phép cắt mảng Python, chỉ số truy vấn tổng tiền tố và nhiều API thao tác theo đoạn.
+This convention appears in Python slicing, prefix sum queries, and many range APIs.
 
-### 10.2. Ví dụ lịch sử dụng phòng
+### 10.2. Room Booking Schedule Example
 
-Giả sử mỗi buổi được biểu diễn bằng khoảng **bắt đầu có tính, kết thúc không tính**:
+Represent each session as **start inclusive, end exclusive**:
 
 ```text
-Buổi A: [09:00, 10:00)
-Buổi B: [10:00, 11:00)
+Session A: [09:00, 10:00)
+Session B: [10:00, 11:00)
 ```
 
-Hai buổi không xung đột vì A kết thúc đúng lúc B bắt đầu. Với hai khoảng nửa mở \([a,b)\), \([c,d)\) **không rỗng**, chúng giao nhau khi và chỉ khi:
+They do not conflict because A finishes right when B starts. Two **non-empty** half-open intervals \([a,b)\) and \([c,d)\) overlap if and only if:
 
 \[
 \boxed{\max(a,c)<\min(b,d).}
 \]
 
-Trong hệ thống lịch thật, phải quy định múi giờ, độ chính xác thời gian và ý nghĩa của giờ kết thúc; không phải mọi nghiệp vụ đều xem hai sự kiện chung một mốc là không xung đột.
+In production calendars, specify time zones, timestamp granularity, and end-boundary semantics; not all domains treat back-to-back events sharing a timestamp as conflict-free.
 
-## 11. Ví dụ 7 — Biến quan hệ phụ thuộc thành đồ thị
+## 11. Example 7 — Turning Dependency Rules into a Graph
 
-Một chương trình đào tạo quy định:
+A curriculum specifies:
 
-- Phải học “Logic” trước “Thuật toán”.
-- Phải học “Cấu trúc dữ liệu” trước “Thuật toán”.
-- “Cấu trúc dữ liệu” và “Logic” không cần có thứ tự tương đối.
+- You must take “Logic” before “Algorithms.”
+- You must take “Data Structures” before “Algorithms.”
+- “Data Structures” and “Logic” need no relative ordering.
 
-Từ những câu tự nhiên, ta có thể tạo **đồ thị có hướng**:
+From natural-language rules, construct a **directed graph**:
 
-- **Đỉnh:** mỗi môn học.
-- **Cạnh \(u\to v\):** phải hoàn thành \(u\) trước khi bắt đầu \(v\).
+- **Vertices:** each course.
+- **Edge \(u\to v\):** must finish \(u\) before starting \(v\).
 
 ```mermaid
 flowchart LR
-    L["Logic"] --> A["Thuật toán"]
-    D["Cấu trúc dữ liệu"] --> A
+    L["Logic"] --> A["Algorithms"]
+    D["Data Structures"] --> A
 ```
 
-Một khi biểu diễn dưới dạng đồ thị, bài toán “tìm thứ tự học hợp lệ” trở thành **sắp xếp topo** (*topological sorting*).
+Once represented as a graph, “find a valid study order” becomes **topological sorting**.
 
-### 11.1. Sắp xếp topo bằng bậc vào
+### 11.1. Topological Sort via In-Degree
 
-**Bậc vào** (*in-degree*) của một đỉnh là số cạnh hướng vào nó. Môn có bậc vào bằng 0 hiện không còn môn tiên quyết chưa xử lý.
+The **in-degree** of a vertex is the count of incoming edges. Courses with in-degree 0 have no remaining uncompleted prerequisites.
 
 ```python
 from collections import deque
@@ -605,16 +605,16 @@ def sap_xep_phu_thuoc(
     mon_hoc: list[str],
     dieu_kien: list[tuple[str, str]],
 ) -> list[str]:
-    # (truoc, sau) nghĩa là truoc phải hoàn tất trước sau.
+    # (truoc, sau) means truoc must finish before sau.
     if len(set(mon_hoc)) != len(mon_hoc):
-        raise ValueError("Tên môn học phải duy nhất")
+        raise ValueError("Course names must be unique")
 
     ke = {mon: [] for mon in mon_hoc}
     bac_vao = {mon: 0 for mon in mon_hoc}
 
     for truoc, sau in dieu_kien:
         if truoc not in ke or sau not in ke:
-            raise ValueError("Cạnh chứa môn không tồn tại")
+            raise ValueError("Edge references non-existent course")
         ke[truoc].append(sau)
         bac_vao[sau] += 1
 
@@ -631,57 +631,57 @@ def sap_xep_phu_thuoc(
                 cho.append(mon_sau)
 
     if len(ket_qua) != len(mon_hoc):
-        raise ValueError("Các điều kiện tạo thành chu trình")
+        raise ValueError("Constraints form a cycle")
     return ket_qua
 
 
-mon_hoc = ["Logic", "Cấu trúc dữ liệu", "Thuật toán"]
+mon_hoc = ["Logic", "Data Structures", "Algorithms"]
 dieu_kien = [
-    ("Logic", "Thuật toán"),
-    ("Cấu trúc dữ liệu", "Thuật toán"),
+    ("Logic", "Algorithms"),
+    ("Data Structures", "Algorithms"),
 ]
 assert sap_xep_phu_thuoc(mon_hoc, dieu_kien) == [
-    "Logic", "Cấu trúc dữ liệu", "Thuật toán"
+    "Logic", "Data Structures", "Algorithms"
 ]
 ```
 
-### 11.2. Bất biến và điều kiện bất khả thi
+### 11.2. Invariant and Infeasibility Condition
 
-Khi lấy một đỉnh bậc vào 0 ra xử lý, không còn cạnh tiên quyết **từ những đỉnh chưa xử lý** hướng vào nó. Vì vậy đưa nó vào thứ tự kết quả không vi phạm quan hệ trước–sau.
+When popping an in-degree-0 vertex, no prerequisite edges from **unprocessed vertices** point into it. Appending it to the output cannot violate any precedence rule.
 
-Nếu còn đỉnh chưa xử lý nhưng **không còn đỉnh bậc vào 0**, trong đồ thị hữu hạn phần còn lại phải chứa chu trình. Ví dụ:
+If unprocessed vertices remain yet **no vertex has in-degree 0**, the remaining finite subgraph must contain a cycle. For example:
 
 ```text
-Logic → Thuật toán → Logic
+Logic → Algorithms → Logic
 ```
 
-Không thể có thứ tự tuyến tính thỏa cả hai điều kiện trước–sau này. Mô hình đồ thị giúp phát hiện **mâu thuẫn của yêu cầu**, thay vì chỉ thử hoán vị từng môn.
+No linear ordering satisfies both prerequisites. The graph representation detects **contradictory requirements** rather than wasting effort testing course permutations.
 
-Với biểu diễn danh sách kề, thuật toán có chi phí \(O(V+E)\) thời gian và \(O(V+E)\) bộ nhớ, với \(V\) là số môn, \(E\) là số quan hệ tiên quyết.
+With adjacency lists, this takes \(O(V+E)\) time and \(O(V+E)\) space, where \(V\) is course count and \(E\) is prerequisite edge count.
 
-### 11.3. Chọn cách biểu diễn đồ thị đúng loại truy vấn
+### 11.3. Picking the Graph Representation Matching Queries
 
-| Biểu diễn | Bộ nhớ thường dùng | Kiểm tra một cạnh | Duyệt hàng xóm |
+| Representation | Typical Memory | Check One Edge | Iterate Neighbors |
 | --- | --- | --- | --- |
-| **Danh sách kề** | \(O(V+E)\) | Có thể cần tìm trong danh sách hàng xóm. | Hiệu quả trên đồ thị thưa. |
-| **Ma trận kề** | \(O(V^2)\) | \(O(1)\) với truy cập chỉ số trực tiếp. | Thường xét \(O(V)\) vị trí cho mỗi đỉnh. |
-| **Tập kề** | \(O(V+E)\) về số phần tử | Tra cạnh \(O(1)\) kỳ vọng với bảng băm. | Duyệt các láng giềng hiện có. |
+| **Adjacency list** | \(O(V+E)\) | May scan neighbor list. | Fast on sparse graphs. |
+| **Adjacency matrix** | \(O(V^2)\) | \(O(1)\) direct index lookup. | Typically scans \(O(V)\) entries per vertex. |
+| **Adjacency set** | \(O(V+E)\) entries | \(O(1)\) expected lookup via hash set. | Iterates existing neighbors. |
 
-Việc chuyển quan hệ thành đồ thị chỉ đúng khi **định hướng cạnh, tính trùng, đối tượng và ý nghĩa quan hệ** được đặc tả. Ví dụ, quan hệ “theo dõi” có hướng; quan hệ “là bạn của nhau” có thể được mô hình bằng cạnh vô hướng; quan hệ “có thể truy cập” cần thêm quy tắc về quyền và trạng thái.
+Representing relations as graphs works only when **edge direction, multiplicity, entities, and semantics** are clear. “Follows” is directed; “mutual friends” may be undirected; “can access” often requires extra permission and state rules.
 
-## 12. Ví dụ 8 — Bitmask cho tập quyền có kích thước nhỏ
+## 12. Example 8 — Bitmasks for Small Permission Sets
 
-Nếu một hệ thống có \(k\) thuộc tính nhị phân độc lập, mỗi thuộc tính có thể tương ứng một **vị trí bit**. Tập quyền `{đọc, ghi, xóa}` có thể mã hóa bằng ba bit:
+If a system has \(k\) independent binary attributes, each corresponds to a **bit position**. Permissions `{read, write, delete}` encode cleanly in three bits:
 
 ```text
-Quyền đọc: 001
-Quyền ghi: 010
-Quyền xóa: 100
-Đọc + ghi: 011
-Tất cả:    111
+Read:         001
+Write:        010
+Delete:       100
+Read + write: 011
+All:          111
 ```
 
-### 12.1. Cài đặt thao tác bit
+### 12.1. Bitwise Implementation
 
 ```python
 DOC = 1 << 0
@@ -694,110 +694,110 @@ assert (quyen & DOC) != 0
 assert (quyen & GHI) != 0
 assert (quyen & XOA) == 0
 
-# Thêm quyền xóa:
+# Grant delete permission:
 quyen |= XOA
 assert quyen == 0b111
 
-# Thu hồi quyền ghi:
+# Revoke write permission:
 quyen &= ~GHI
 assert quyen == 0b101
 ```
 
-Một tập \(k\) quyền độc lập có \(2^k\) tổ hợp. Mặt nạ bit làm gọn biểu diễn và giúp kết hợp, kiểm tra các cờ bằng phép toán bit.
+A set of \(k\) independent permissions has \(2^k\) combinations. Bitmasks compact the representation and enable fast bitwise checks and unions.
 
-**Giới hạn:** nếu hệ thống có quyền phụ thuộc ngữ cảnh (“chỉ được sửa tài liệu do chính mình tạo”, “không sửa khi đã khóa”), mặt nạ bit **không tự diễn tả đủ**. Cần kiểm tra thêm danh tính, đối tượng, trạng thái và chính sách nghiệp vụ ở thành phần có thẩm quyền. Không nên coi việc mã hóa quyền thành số là bằng chứng hệ thống đã an toàn.
+**Limit:** when permissions depend on context (“can edit only documents authored by self,” “read-only once locked”), bitmasks **cannot express the full policy alone**. Authoritative components must still verify identity, resource ownership, state, and business rules. Never equate encoding flags as integers with system security.
 
-## 13. Biến đổi biểu diễn không nhất thiết bảo toàn mọi thông tin
+## 13. Transformations Do Not Always Preserve All Information
 
-Một phép biến đổi có thể là:
+A transformation can be:
 
-- **Khả nghịch** theo đặc tả: có cách tái tạo dữ liệu gốc đầy đủ từ biểu diễn mới.
-- **Không khả nghịch nhưng đủ cho truy vấn:** bỏ thông tin không cần thiết đối với những câu hỏi đã định.
-- **Làm mất thông tin quan trọng:** không còn thể trả lời chính xác yêu cầu gốc.
+- **Invertible** per spec: original data can be reconstructed completely from the new representation.
+- **Lossy yet sufficient for queries:** drops details irrelevant to the specified questions.
+- **Critically lossy:** loses information needed to answer original requirements.
 
-Ví dụ:
+Examples:
 
-| Phép biến đổi | Thông tin giữ được | Điều có thể mất |
+| Transformation | Preserved Information | What Can Be Lost |
 | --- | --- | --- |
-| Sắp xếp danh sách số | Đa tập phần tử và quan hệ giá trị. | Thứ tự vị trí gốc, nếu không giữ chỉ số. |
-| Danh sách → tập hợp | Tư cách thành viên, các giá trị phân biệt. | Số lần xuất hiện và thứ tự. |
-| Danh sách → bảng băm một bản ghi mỗi khóa | Tra cứu theo khóa nếu khóa duy nhất. | Các bản ghi trùng khóa nếu bị ghi đè. |
-| Dãy → tổng tiền tố | Có thể khôi phục \(a_i=P_{i+1}-P_i\) trong số học chính xác. | Không mất giá trị, nhưng có thể có sai số/tràn trong hiện thực. |
-| Giá trị → thứ hạng | Quan hệ bằng nhau, thứ tự. | Khoảng cách và độ lớn tuyệt đối nếu bỏ bảng giá trị gốc. |
-| Chuỗi → chữ thường/chuẩn hóa | Thuận tiện cho một số cách đối chiếu văn bản. | Khác biệt chữ hoa/thường hoặc một số phân biệt khác theo quy tắc chuẩn hóa. |
+| Sort list of numbers | Multiset of values and ordering relation. | Original positions, unless indices are retained. |
+| List → set | Membership, distinct values. | Multiplicities and order. |
+| List → single-record-per-key hash map | Key lookup when keys are unique. | Duplicate-key records if overwritten. |
+| Sequence → prefix sums | Can recover \(a_i=P_{i+1}-P_i\) in exact arithmetic. | Values preserved, though overflow/rounding possible in implementations. |
+| Values → ranks | Equality and ordering. | Distances and absolute magnitudes if value table dropped. |
+| Strings → lowercase / normalized | Convenient for certain text matching. | Case distinction or other distinctions removed by normalization. |
 
-### 13.1. Chuẩn hóa không đồng nghĩa xóa tùy ý thông tin
+### 13.1. Normalization Is Not Arbitrary Deletion of Information
 
-Giả sử hai mã người dùng `"AbC"` và `"abc"`. Nếu hệ thống định nghĩa mã **không phân biệt chữ hoa/thường**, việc chuẩn hóa có thể đúng. Nhưng nếu mã là **định danh có phân biệt chữ hoa/thường**, gộp hai mã sẽ làm mất khả năng phân biệt người dùng.
+Consider two user IDs `"AbC"` and `"abc"`. If the system specifies **case-insensitive** IDs, normalizing case fits. Yet if IDs are **case-sensitive**, merging them destroys user distinction.
 
-Với tiếng Việt và Unicode, những chuỗi hiển thị giống nhau có thể khác biểu diễn mã Unicode. Chuẩn hóa như NFC có thể giúp thống nhất những biểu diễn **tương đương chuẩn**. Tuy nhiên, chuyển hết về chữ thường, bỏ dấu, xóa khoảng trắng hoặc chuyển mã định danh thành số **không phải lúc nào cũng bảo toàn ý nghĩa**.
+With Vietnamese and Unicode, visually identical strings can have different Unicode code-point sequences. Canonical normalization like NFC unifies **canonically equivalent** forms. Yet lowercasing, stripping accents, removing whitespace, or casting IDs to integers **does not always preserve identity**.
 
-Ví dụ, `"Hoa"` và `"Hòa"` không phải hai tên giống nhau theo mọi nghiệp vụ. Bỏ dấu có thể phục vụ tìm kiếm gần đúng, nhưng không nên mặc nhiên dùng làm **khóa định danh duy nhất**.
+For instance, `"Hoa"` and `"Hòa"` are not the same name in every domain. Accent stripping aids fuzzy search, yet must not blindly serve as a **unique primary identifier**.
 
-Một thiết kế thường hữu ích:
+A solid design pattern:
 
-1. Giữ **giá trị gốc có thẩm quyền**.
-2. Tạo thêm **khóa tìm kiếm chuẩn hóa** theo quy tắc đã định.
-3. Xác định cách xử lý va chạm khi nhiều giá trị gốc cùng khóa tìm kiếm.
-4. Trả kết quả dựa trên hợp đồng “tìm chính xác”, “không phân biệt hoa thường” hay “gần đúng”, không trộn lẫn các kiểu tìm.
+1. Keep the **authoritative original value**.
+2. Derive a **normalized search key** per documented rules.
+3. Define collision handling when multiple originals share a search key.
+4. Serve results matching the contract—“exact match,” “case-insensitive,” or “fuzzy”—without mixing modes.
 
-### 13.2. Số thực và tiền tệ
+### 13.2. Floating Point and Currency
 
-Biến một giá tiền thành số dấu phẩy động có thể gây sai khác do biểu diễn nhị phân của phần thập phân. Nếu cần cộng trừ tiền chính xác theo đơn vị nhỏ nhất, có thể dùng **số nguyên biểu diễn số đồng/xu** hoặc kiểu thập phân phù hợp với chính sách làm tròn.
+Converting currency prices to binary floats introduces representation drift on decimals. For exact addition/subtraction in minor units, use **integers counting cents/minor units** or a decimal type with explicit rounding rules.
 
-Ví dụ, chuyển `12.50` đơn vị tiền thành `1250` đơn vị nhỏ nhất là một phép biến đổi biểu diễn hữu ích **khi quy tắc quy đổi và độ chính xác đã rõ**. Không phải mọi số tiền hoặc mọi loại ngoại tệ đều có cùng số chữ số thập phân mặc định; chính sách quy đổi phải xuất phát từ yêu cầu.
+For example, converting `12.50` currency units into `1250` minor units is a useful transformation **once conversion factor and precision are fixed**. Not all currencies share the same decimal places; conversion rules must come from requirements.
 
-## 14. Chi phí xây biểu diễn, truy vấn và cập nhật
+## 14. Costs of Building, Querying, and Updating Representations
 
-Chọn biểu diễn chỉ theo độ phức tạp của **một truy vấn** là một sai lầm phổ biến. Ta cần xét toàn bộ vòng đời dữ liệu.
+Choosing a representation by looking only at **one query's** complexity is a common mistake. Evaluate the full lifecycle.
 
-Một mô hình chi phí đơn giản:
+A simple qualitative cost model:
 
 \[
-C_{\text{tổng}} =
-C_{\text{chuẩn bị}}+
-q\,C_{\text{truy vấn}}+
-u\,C_{\text{cập nhật}}+
-C_{\text{duy trì/phục hồi}},
+C_{\text{total}} =
+C_{\text{build}}+
+q\,C_{\text{query}}+
+u\,C_{\text{update}}+
+C_{\text{maintain/recover}},
 \]
 
-trong đó \(q\) là số lần truy vấn, \(u\) là số cập nhật. Đây là cách nhìn **định tính**: các đại lượng có thể khác nhau theo tải, phân bố dữ liệu và chi phí phần cứng; không phải mọi phép cộng có cùng đơn vị nếu chưa quy về thước đo chung.
+where \(q\) is query count and \(u\) is update count. Treat this **qualitatively**: terms vary with workload, data distribution, and hardware; do not blindly add heterogeneous terms without unifying units.
 
-### 14.1. Ví dụ minh họa chi phí
+### 14.1. Illustrative Cost Comparison
 
-Giả sử có \(n\) bản ghi và \(q\) lượt tìm theo mã:
+Given \(n\) records and \(q\) lookups by code:
 
-- Quét tuyến tính: trường hợp xấu nhất khoảng \(q\cdot n\) lần so sánh khóa.
-- Lập bảng băm: tạo bảng dự kiến \(O(n)\), mỗi lượt tìm dự kiến \(O(1)\), tổng dự kiến \(O(n+q)\).
-- Sắp xếp một lần và tìm nhị phân: khoảng \(O(n\log n+q\log n)\), với dữ liệu đã sắp và truy cập phần tử giữa hiệu quả.
+- Linear scan: worst case roughly \(q\cdot n\) key comparisons.
+- Hash map: expected \(O(n)\) build, expected \(O(1)\) per lookup, expected \(O(n+q)\) total.
+- Sort once + binary search: roughly \(O(n\log n+q\log n)\) with sorted random-access storage.
 
-Nhưng nếu mỗi lượt thêm bản ghi phải xây lại toàn bộ bảng hoặc mảng, ta có thể mất lợi ích. Một bảng băm **cập nhật tăng dần** thường có chi phí bình quân tốt cho thêm/xóa theo khóa; một mảng đã sắp có thể cần dời \(O(n)\) phần tử khi chèn.
+Yet if every single insertion forces rebuilding the whole table or array, gains vanish. An **incrementally updated** hash table gives good amortized insert/delete by key; a sorted array may shift \(O(n)\) elements per insertion.
 
-### 14.2. Bộ nhớ và tài nguyên cũng là ràng buộc
+### 14.2. Memory and System Resources Are Constraints Too
 
-Một chỉ mục phụ có thể tăng tốc truy vấn nhưng tốn thêm bộ nhớ hoặc dung lượng lưu trữ. Trong thiết bị có RAM ít, quét một dãy nhỏ có thể thực tế hơn tạo nhiều chỉ mục.
+An auxiliary index speeds up queries at the cost of RAM or disk space. On memory-tight devices, scanning a small array can be more practical than maintaining multiple indexes.
 
-Ví dụ, một bảng ánh xạ chứa một triệu khóa chuỗi có chi phí lưu trữ lớn hơn chỉ **số lượng ký tự khóa** vì còn các tham chiếu, đối tượng, cấu trúc bảng băm và chi phí cấp phát. Big O cho biết bậc tăng, không cung cấp trực tiếp dung lượng tính theo byte trong môi trường thực.
+A hash map storing one million string keys consumes much more RAM than just the **raw character bytes** due to object headers, references, hash buckets, and allocator overhead. Big-O gives asymptotic scaling, not byte counts in production.
 
-### 14.3. Truy vấn động hay tĩnh?
+### 14.3. Dynamic or Static Queries?
 
-| Tình huống | Biểu diễn nên cân nhắc |
+| Scenario | Representation to Consider |
 | --- | --- |
-| Dữ liệu gần như không đổi, nhiều truy vấn tổng đoạn | Tổng tiền tố. |
-| Nhiều lệnh cộng đoạn, chỉ xem kết quả cuối | Mảng hiệu. |
-| Vừa cập nhật điểm vừa hỏi tổng đoạn liên tục | Cây Fenwick hoặc segment tree theo đặc tả. |
-| Nhiều truy vấn chính xác theo khóa | Bảng băm hoặc chỉ mục phù hợp. |
-| Nhiều truy vấn theo khoảng giá trị | Cấu trúc có thứ tự hoặc chỉ mục cây phù hợp. |
-| Thứ tự thay đổi thường xuyên | Cấu trúc hỗ trợ cập nhật có thứ tự, tránh sắp xếp lại toàn bộ nếu có giải pháp tốt hơn. |
-| Quan hệ phụ thuộc và truy vấn đường đi | Đồ thị và thuật toán duyệt phù hợp. |
+| Mostly static data, many range-sum queries | Prefix sums. |
+| Many range-add updates, read only at the end | Difference array. |
+| Interleaved point updates and range sums | Fenwick tree or segment tree per spec. |
+| Many exact-key lookups | Hash table or suitable index. |
+| Many value-range queries | Ordered structure or tree index. |
+| Frequently changing sort order | Structure supporting ordered updates instead of re-sorting from scratch. |
+| Dependencies and path queries | Graph and appropriate traversal algorithms. |
 
-Không có cấu trúc nào tối ưu đồng thời mọi thao tác, mọi loại dữ liệu và mọi môi trường.
+No single structure optimizes every operation, data shape, and environment simultaneously.
 
-## 15. Liên hệ với cơ sở dữ liệu, hệ điều hành và mạng
+## 15. Connections to Databases, Operating Systems, and Networks
 
-### 15.1. Cơ sở dữ liệu: chỉ mục là một biểu diễn bổ sung
+### 15.1. Databases: Indexes Are Auxiliary Representations
 
-Bảng quan hệ lưu các hàng dữ liệu theo hợp đồng của hệ quản trị. Nếu truy vấn thường dùng:
+A relational table stores rows under DBMS rules. If queries frequently run:
 
 ```sql
 SELECT title
@@ -805,96 +805,96 @@ FROM books
 WHERE book_code = '000127';
 ```
 
-một **chỉ mục phù hợp trên `book_code`** có thể giúp cơ sở dữ liệu tìm hàng mà không phải quét toàn bộ bảng, tùy kế hoạch thực thi, số lượng hàng, phân bố khóa và loại chỉ mục.
+an **appropriate index on `book_code`** helps locate matching rows without scanning the entire table, depending on execution plan, row count, key selectivity, and index type.
 
 ```sql
 CREATE INDEX idx_books_code ON books(book_code);
 ```
 
-Đây là ví dụ cú pháp SQL phổ biến; việc tạo chỉ mục thật phải cân nhắc loại hệ quản trị, khóa trùng và quy tắc triển khai. **Chỉ mục tăng tốc một số truy vấn nhưng làm phát sinh chi phí lưu trữ và duy trì khi dữ liệu thay đổi**.
+This shows common SQL syntax; creating production indexes must consider the DBMS engine, duplicate keys, and deployment impact. **Indexes accelerate reads at the expense of storage and write-maintenance overhead.**
 
-Nếu `book_code` phải duy nhất, nên thể hiện ràng buộc duy nhất tại nơi lưu trữ có thẩm quyền; chỉ tạo một chỉ mục tra cứu thông thường không nhất thiết bảo đảm tính duy nhất.
+If `book_code` must be unique, enforce a uniqueness constraint at the authoritative store; a plain lookup index alone does not guarantee uniqueness.
 
-Đối với câu hỏi “đã mượn bao nhiêu sách trong 30 ngày gần nhất?”, biểu diễn bổ sung có thể là chỉ mục theo thời gian, dữ liệu tổng hợp hoặc bảng kết quả đã tính trước. Nhưng kết quả tổng hợp phải được cập nhật đúng khi có giao dịch mới, hủy hoặc sửa lịch sử.
+For queries like “how many books were borrowed in the last 30 days?”, auxiliary representations include time indexes, rollups, or precomputed summary tables. Any precomputed summary must stay updated upon new checkouts, cancellations, or historical edits.
 
-### 15.2. Hệ điều hành: cấu trúc dữ liệu quyết định thao tác điều phối
+### 15.2. Operating Systems: Data Structures Dictate Dispatch
 
-Một bộ lập lịch có thể tổ chức công việc chờ xử lý bằng:
+A scheduler can organize pending tasks via:
 
-- **Hàng đợi FIFO** nếu muốn lấy công việc theo thứ tự tới trước.
-- **Hàng đợi ưu tiên/heap** nếu cần chọn công việc có mức ưu tiên phù hợp.
-- **Tập hoặc bảng ánh xạ** nếu thường xuyên cần tra một công việc theo định danh.
+- A **FIFO queue** to process arrivals first-come, first-served.
+- A **priority queue / heap** to pick the highest-priority ready task.
+- A **set or map** when frequently looking up tasks by ID.
 
-Cùng một tập công việc nhưng các biểu diễn dẫn tới **chi phí chọn công việc tiếp theo** và **chính sách xử lý** khác nhau. Việc đổi hàng đợi thành heap không chỉ là thay cấu trúc lưu trữ: nếu yêu cầu nghiệp vụ quy định FIFO tuyệt đối, thao tác theo ưu tiên có thể **thay đổi ngữ nghĩa**.
+For the exact same task set, representations yield different **next-task selection costs** and **scheduling policies**. Swapping a queue for a heap is not merely a storage tweak: if business logic mandates strict FIFO, priority ordering **changes semantics**.
 
-Trong bộ nhớ, một mảng liên tiếp có thể có đặc tính truy cập bộ nhớ đệm khác với danh sách nút cấp phát rời rạc. Do đó khi đo hiệu năng thật, cần xét cả **tính cục bộ bộ nhớ**, cấp phát và chi phí truy cập, không chỉ Big O.
+In memory, contiguous arrays have very different cache locality than heap-allocated linked nodes. Real benchmarking must account for **cache locality**, allocation, and access patterns, not just Big-O.
 
-### 15.3. Mạng: biểu diễn để truyền tải và xử lý
+### 15.3. Networking: Representations for Transmission and Parsing
 
-Một thông điệp có thể được biểu diễn dưới dạng văn bản JSON, cấu trúc nhị phân hoặc định dạng có từ điển mã. Chúng khác nhau ở:
+Messages can be encoded as JSON text, binary frames, or dictionary-encoded formats, differing in:
 
-- Dung lượng cần truyền.
-- Chi phí mã hóa/giải mã.
-- Khả năng đọc và gỡ lỗi.
-- Khả năng tương thích phiên bản.
-- Cách xử lý giá trị thiếu, thứ tự trường và kiểu dữ liệu.
+- Payload size on the wire.
+- Serialization/deserialization CPU cost.
+- Readability and debuggability.
+- Version compatibility.
+- Missing fields, field ordering, and type fidelity.
 
-Một định dạng nhỏ hơn có thể giảm băng thông nhưng tăng chi phí CPU; một dạng mã hóa gây mất thông tin có thể khiến phía nhận không phục hồi đúng bản ghi. Vì vậy cần **hợp đồng giao thức**, tính tương thích và kiểm thử đối chiếu dữ liệu sau khi giải mã.
+Compact encodings save bandwidth yet spend CPU; lossy encodings can prevent receivers from reconstructing records faithfully. Therefore enforce **protocol contracts**, compatibility tests, and round-trip verification.
 
-Ví dụ, nén danh sách mã sách thành các chỉ số 0..k-1 có thể giảm kích thước nếu **hai bên đã dùng cùng bảng ánh xạ**. Nếu bảng khác phiên bản hoặc chỉ số không đồng bộ, số nhỏ truyền qua mạng có thể chỉ tới **sách sai**.
+For example, compressing book codes into ranks `0..k-1` shrinks payloads only when **both sides share the exact same lookup table**. Version mismatch or stale indices make compact numbers resolve to **the wrong book**.
 
-### 15.4. Hệ thống nhiều thành phần và sự nhất quán
+### 15.4. Multi-Component Systems and Consistency
 
-Một dịch vụ có thể giữ chỉ mục trong bộ nhớ để tra cứu nhanh, còn cơ sở dữ liệu là nguồn dữ liệu có thẩm quyền. Khi dữ liệu gốc thay đổi, chỉ mục phải được:
+A service may keep an in-memory index for fast reads while the database remains the source of truth. When source data changes, the index must be:
 
-- Cập nhật ngay trong cơ chế nhất quán phù hợp; hoặc
-- Làm mới theo một chính sách được công bố, với mức độ trễ được chấp nhận.
+- Updated synchronously under an appropriate consistency mechanism; or
+- Refreshed on a documented schedule with acceptable staleness bounds.
 
-Nếu không, kết quả nhanh nhưng **lỗi thời**. Trong bài toán có ràng buộc chặt như tồn kho không âm hoặc chỉ được duyệt một phiếu khi còn một bản sách, không thể dựa hoàn toàn vào bộ nhớ đệm chưa được đồng bộ để quyết định giao dịch. Điều kiện phải được kiểm tra tại nơi cập nhật dữ liệu có thẩm quyền, với cơ chế điều phối tương tranh thích hợp.
+Otherwise answers are fast yet **stale**. For strict invariants like non-negative inventory or approving only one borrow request when one copy remains, never rely purely on an unsynchronized cache to authorize writes. Verify invariants at the authoritative store with proper concurrency control.
 
-## 16. Chứng minh phép biến đổi đúng bằng các bất biến
+## 16. Proving Transformations Correct via Invariants
 
-Một phép biến đổi nên có **tuyên bố về điều được bảo toàn** và cách kiểm chứng.
+Every transformation should state **what is preserved** and how to verify it.
 
-| Phép biến đổi | Bất biến hoặc quan hệ bảo toàn |
+| Transformation | Invariant or Preserved Relation |
 | --- | --- |
-| Danh sách → bảng ánh xạ theo khóa duy nhất | Mỗi khóa trong danh sách ứng với đúng một bản ghi trong bảng. |
-| Sắp xếp cặp *(giá trị, chỉ số)* | Mỗi phần tử gốc xuất hiện đúng một lần với đúng chỉ số của nó. |
-| Tổng tiền tố | \(P_0=0\) và \(P_{i+1}-P_i=a_i\). |
-| Mảng hiệu | Tổng tích lũy của mảng hiệu bằng các giá trị sau cập nhật. |
-| Nén tọa độ | \(x<y\iff rank(x)<rank(y)\) với các giá trị thuộc miền đã nén. |
-| Đổi đoạn nguyên đóng sang nửa mở | \(\{l,\ldots,r\}=\{i\mid l\le i<r+1\}\), với miền rời rạc hợp lệ. |
-| Quan hệ tiên quyết → đồ thị | Mỗi ràng buộc “u trước v” tương ứng một cạnh \(u\to v\). |
+| List → unique-key map | Every key in the list maps to its exact unique record. |
+| Sorting `(value, index)` pairs | Every original element appears once paired with its exact original index. |
+| Prefix sums | \(P_0=0\) and \(P_{i+1}-P_i=a_i\). |
+| Difference array | Cumulative sum of difference array equals values after all updates. |
+| Coordinate compression | \(x<y\iff rank(x)<rank(y)\) across compressed values. |
+| Closed integer interval to half-open | \(\{l,\ldots,r\}=\{i\mid l\le i<r+1\}\) within valid discrete bounds. |
+| Prerequisite rules → graph | Each constraint “u before v” maps to edge \(u\to v\). |
 
-### 16.1. Ví dụ chứng minh tổng tiền tố bằng quy nạp
+### 16.1. Inductive Proof Example for Prefix Sums
 
-**Mệnh đề:** sau khi tính \(P\), ta có:
+**Claim:** after constructing \(P\):
 
 \[
 P_k=\sum_{i=0}^{k-1}a_i
 \]
 
-với mọi \(k\) từ 0 đến \(n\).
+for every \(k\) from 0 to \(n\).
 
-- **Cơ sở \(k=0\):** tổng rỗng bằng 0, đúng bằng \(P_0\).
-- **Giả thiết:** \(P_k\) bằng tổng \(k\) phần tử đầu.
-- **Bước quy nạp:** \(P_{k+1}=P_k+a_k\) bằng tổng \(k+1\) phần tử đầu.
+- **Base \(k=0\):** the empty sum is 0, matching \(P_0\).
+- **Hypothesis:** \(P_k\) equals the sum of the first \(k\) elements.
+- **Step:** \(P_{k+1}=P_k+a_k\) equals the sum of the first \(k+1\) elements.
 
-Do đó công thức tiền tố đúng. Lấy hiệu \(P_r-P_l\) loại bỏ chính xác những phần tử trước \(l\), chứng minh cách trả lời tổng đoạn.
+Thus prefix sums are exact. Taking \(P_r-P_l\) cancels elements before \(l\), proving the range-sum formula.
 
-### 16.2. Kiểm thử có hệ thống
+### 16.2. Systematic Testing
 
-Khi viết phép biến đổi, nên kiểm tra:
+When implementing a transformation, check:
 
-1. **Biên rỗng:** danh sách rỗng, đoạn rỗng, đồ thị không có đỉnh.
-2. **Dữ liệu trùng:** mã trùng, hai số bằng nhau, nhiều cạnh tương tự.
-3. **Giá trị đặc biệt:** số âm, số 0, mã chứa số 0 ở đầu, thời điểm biên.
-4. **Trường hợp lớn:** kích thước lớn, tọa độ rất lớn, nhiều truy vấn.
-5. **Biến đổi ngược hoặc kiểm tra thuộc tính:** nếu có thể, xác nhận kết quả vẫn đúng khi khôi phục.
-6. **Tương đương với cách làm chậm nhưng đơn giản:** trên tập đầu vào nhỏ, so sánh phiên bản tối ưu với bản quét/vét cạn.
-7. **Cập nhật:** sau khi dữ liệu gốc thay đổi, biểu diễn phụ có còn đúng không?
+1. **Empty boundaries:** empty list, empty range, empty graph.
+2. **Duplicates:** duplicate IDs, equal values, parallel edges.
+3. **Special values:** negative numbers, 0, leading-zero codes, boundary timestamps.
+4. **Large scale:** big arrays, huge coordinates, many queries.
+5. **Inverse mapping or property checks:** verify decoded values match original records.
+6. **Equivalence with a simple slow reference:** on small inputs, cross-check against a direct scan or brute force.
+7. **Updates:** after source data mutates, is the auxiliary representation still valid?
 
-Ví dụ, để kiểm tra tổng tiền tố với nhiều đoạn:
+Example testing prefix sums over all slices:
 
 ```python
 a = [3, -2, 5, 1]
@@ -905,52 +905,52 @@ for l in range(len(a) + 1):
         assert tong_doan(p, l, r) == sum(a[l:r])
 ```
 
-Đây là một phép kiểm tra hữu hạn trên ví dụ nhỏ, không phải chứng minh cho mọi đầu vào. Lập luận bất biến giúp tăng độ tin cậy cho **toàn bộ miền hợp lệ**; kiểm thử giúp phát hiện lỗi hiện thực và lỗi biên.
+This is a finite check on one small array, not a proof for all inputs. Invariants establish confidence across the **entire valid domain**; tests catch implementation and edge-case bugs.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Đổi danh sách sang tập hợp mà quên số lần xuất hiện. | Sai khi cần đếm hoặc giữ thứ tự. | Xác định truy vấn cần bảo toàn; dùng bảng tần suất nếu phải đếm. |
-| Tạo từ điển nhưng không kiểm tra khóa trùng. | Ghi đè âm thầm, mất bản ghi. | Ràng buộc tính duy nhất hoặc lưu danh sách theo khóa. |
-| Dùng tìm nhị phân với dữ liệu chưa sắp. | Loại bỏ nhầm phần chứa đáp án. | Nêu và kiểm tra tiền điều kiện có thứ tự. |
-| Sắp xếp rồi quên chỉ số gốc. | Không thể trả vị trí ban đầu theo đặc tả. | Lưu cặp *(giá trị, vị trí)* hoặc ánh xạ ngược. |
-| Dùng tổng tiền tố khi dữ liệu cập nhật liên tục mà không duy trì mảng. | Trả tổng lỗi thời. | Thiết kế quy tắc cập nhật hoặc chọn cấu trúc động. |
-| Nén tọa độ rồi dùng hiệu thứ hạng như khoảng cách thật. | Mất ý nghĩa độ lớn tuyệt đối. | Giữ bảng giá trị gốc và chỉ dùng hạng cho thứ tự. |
-| Lẫn đoạn đóng `[l,r]` và nửa mở `[l,r)`. | Sai một phần tử ở biên. | Chuẩn hóa hợp đồng đoạn ngay từ đầu. |
-| Mô hình quan hệ sai hướng cạnh. | Thuật toán đồ thị trả thứ tự hoặc đường đi sai. | Kiểm tra ngữ nghĩa cạnh bằng vài ví dụ nhỏ. |
-| Chuẩn hóa mã định danh bằng cách bỏ số 0 hoặc dấu. | Nhiều mã khác nhau bị nhập thành một. | Tách khóa định danh chính xác khỏi khóa tìm gần đúng. |
-| Chỉ tính thời gian truy vấn, bỏ chi phí xây chỉ mục. | Chọn sai biểu diễn cho một vài yêu cầu. | Tính cả chuẩn bị, cập nhật, bộ nhớ và duy trì. |
-| Chỉ mục trong cache không đồng bộ với dữ liệu thật. | Quyết định nghiệp vụ dựa trên dữ liệu cũ. | Chọn cơ chế nhất quán và nguồn sự thật rõ ràng. |
-| Tin rằng thay biểu diễn luôn làm thuật toán nhanh. | Tăng bộ nhớ hoặc làm thao tác khác chậm hơn. | Đo trong đúng mẫu tải và giải thích đánh đổi. |
+| Converting list to set and forgetting multiplicities. | Wrong counts or ordering. | Specify preserved queries; use frequency maps when counting. |
+| Building a dict without checking duplicate keys. | Silent overwrites, lost records. | Enforce uniqueness or store lists per key. |
+| Running binary search on unsorted data. | Discards the half containing the target. | State and check sortedness preconditions. |
+| Sorting and forgetting original indices. | Cannot return original positions per spec. | Store `(value, index)` pairs or reverse map. |
+| Using prefix sums on mutating data without updates. | Returns stale sums. | Define update rules or choose a dynamic structure. |
+| Treating rank differences as real distances after compression. | Loses true magnitudes. | Keep original value table; use ranks only for ordering. |
+| Mixing closed `[l,r]` and half-open `[l,r)`. | Off-by-one boundary bugs. | Standardize interval contracts early. |
+| Modeling edges in the wrong direction. | Graph algorithms return invalid orders or paths. | Verify edge meaning on small examples. |
+| Normalizing IDs by stripping leading zeros or accents. | Distinct IDs collide into one. | Separate exact IDs from fuzzy search keys. |
+| Measuring only query time, ignoring build cost. | Poor choice for one-off queries. | Include setup, updates, memory, and maintenance. |
+| Cached index drifts out of sync with source of truth. | Business decisions act on stale state. | Define synchronization and authoritative checks. |
+| Believing changing representation always speeds up everything. | Bloats memory or slows down other operations. | Measure on realistic workloads and state trade-offs. |
 
-## 18. Bài luyện tập có hướng giải
+## 18. Practice Exercises with Guided Solutions
 
-### Bài 1 — Tư cách thành viên và số lần xuất hiện
+### Exercise 1 — Membership vs. Occurrence Count
 
-Cho danh sách mã sách:
+Given book codes:
 
 ```text
 ["001", "003", "001", "007", "003", "003"]
 ```
 
-Hãy chọn biểu diễn cho:
+Choose representations for:
 
-1. Truy vấn “mã `003` có xuất hiện không?”.
-2. Truy vấn “mã `003` xuất hiện bao nhiêu lần?”.
-3. Truy vấn “vị trí thứ hai xuất hiện mã `003` là bao nhiêu?”.
+1. “Does code `003` appear?”
+2. “How many times does code `003` appear?”
+3. “What is the index of the second occurrence of `003`?”
 
-**Gợi ý:** với câu 1, tập hợp là đủ; câu 2 có thể dùng bảng tần suất `mã → số lần`; câu 3 cần giữ **vị trí**, chẳng hạn `mã → danh sách chỉ số` hoặc dữ liệu gốc. Ba câu hỏi cần **ba mức thông tin khác nhau**.
+**Hint:** Question 1 needs only a set; Question 2 suits a frequency map `code → count`; Question 3 must keep **positions**, e.g., `code → list of indices` or raw sequence. Three questions demand **three levels of retained information**.
 
-### Bài 2 — Nhiều truy vấn tổng đoạn
+### Exercise 2 — Multiple Range-Sum Queries
 
-Dãy \(a=[2,4,-1,7,3]\). Hãy:
+Given \(a=[2,4,-1,7,3]\):
 
-1. Viết mảng tổng tiền tố \(P\).
-2. Tính tổng đoạn `[1,4)` bằng hiệu hai giá trị tiền tố.
-3. Nêu điều gì xảy ra nếu phần tử ở chỉ số 2 được tăng thêm 10.
+1. Write the prefix sum array \(P\).
+2. Compute the sum of `[1,4)` by subtracting two prefix values.
+3. State what happens if element at index 2 increases by 10.
 
-**Đáp án:**
+**Answer:**
 
 \[
 P=[0,2,6,5,12,15].
@@ -960,21 +960,21 @@ P=[0,2,6,5,12,15].
 \operatorname{sum}(1,4)=P_4-P_1=12-2=10
 \]
 
-vì \(4+(-1)+7=10\). Nếu tăng \(a_2\) thêm 10, các tiền tố `P[3]`, `P[4]`, `P[5]` phải tăng thêm 10; không thể tiếp tục dùng các tổng cũ.
+since \(4+(-1)+7=10\). Increasing \(a_2\) by 10 requires adding 10 to `P[3]`, `P[4]`, and `P[5]`; the old prefix array can no longer be used as-is.
 
-### Bài 3 — Nén tọa độ đúng mục đích
+### Exercise 3 — Coordinate Compression for the Right Purpose
 
-Cho các tọa độ `[100, 1000, 100, -20]`.
+Given coordinates `[100, 1000, 100, -20]`:
 
-1. Tính các hạng sau nén.
-2. Có thể dùng hiệu hạng để tính khoảng cách từ 100 đến 1000 không?
-3. Phải giữ thông tin gì nếu muốn trả lại tọa độ gốc?
+1. Compute compressed ranks.
+2. Can rank difference measure the distance from 100 to 1000?
+3. What information must be kept to recover original coordinates?
 
-**Đáp án:** tập giá trị khác nhau tăng dần là `[-20,100,1000]`, dãy hạng `[1,2,1,0]`. Không thể dùng `2-1=1` làm khoảng cách gốc 900. Cần giữ bảng giá trị tương ứng với từng hạng.
+**Answer:** sorted distinct values are `[-20,100,1000]`, giving ranks `[1,2,1,0]`. You cannot use `2-1=1` as the original distance 900. Keep the lookup array mapping each rank back to its value.
 
-### Bài 4 — Bài toán sắp lịch
+### Exercise 4 — Scheduling Problem
 
-Hai phòng họp có các cuộc hẹn:
+Two meeting rooms have bookings:
 
 ```text
 A: [08:00, 09:00)
@@ -982,77 +982,77 @@ B: [09:00, 10:00)
 C: [08:30, 09:30)
 ```
 
-Theo quy ước nửa mở, những cặp nào chồng lấn?
+Under half-open intervals, which pairs overlap?
 
-**Đáp án:** A và B **không chồng lấn**; A và C có giao `[08:30,09:00)`; B và C có giao `[09:00,09:30)`. Nếu hệ thống yêu cầu thêm thời gian dọn phòng giữa hai buổi, đó là một **ràng buộc nghiệp vụ bổ sung** cần được mô hình hóa.
+**Answer:** A and B **do not overlap**; A and C overlap on `[08:30,09:00)`; B and C overlap on `[09:00,09:30)`. If cleanup buffer time is required between meetings, model that **additional business rule** explicitly.
 
-### Bài 5 — Quan hệ phụ thuộc có chu trình
+### Exercise 5 — Cyclic Dependency Rules
 
-Cho các nhiệm vụ:
+Given tasks:
 
 ```text
-Thiết kế → Lập trình
-Lập trình → Kiểm thử
-Kiểm thử → Thiết kế
+Design → Code
+Code → Test
+Test → Design
 ```
 
-Hãy biến thành đồ thị có hướng và giải thích vì sao không thể tạo thứ tự thực hiện hợp lệ.
+Represent as a directed graph and explain why no valid execution order exists.
 
-**Gợi ý:** đồ thị có chu trình. Mỗi nhiệm vụ đều đòi một nhiệm vụ khác trong chu trình hoàn thành trước, nên không có đỉnh bậc vào 0 để bắt đầu. Sắp xếp topo thất bại **đúng vì các ràng buộc mâu thuẫn**, không phải vì thuật toán chưa đủ thông minh.
+**Hint:** the graph forms a cycle. Every task requires another task in the cycle to finish first, leaving no in-degree-0 vertex to start. Topological sort fails **correctly due to contradictory constraints**, not because the algorithm is weak.
 
-### Bài 6 — Chọn giữa chỉ mục và quét
+### Exercise 6 — Choosing Between Index and Scan
 
-Giả sử:
+Suppose:
 
-- Có 100.000 bản ghi.
-- Chỉ có **một** truy vấn tra cứu rồi chương trình kết thúc.
-- Việc dựng chỉ mục mới cần đọc toàn bộ 100.000 bản ghi.
+- There are 100,000 records.
+- Only **one** lookup runs before the program exits.
+- Building a new hash index requires reading all 100,000 records.
 
-Có nhất thiết phải tạo bảng băm không?
+Is building a hash table necessary?
 
-**Gợi ý:** không. Quét một lần có thể đủ và tránh chi phí lưu chỉ mục. Nếu cùng dữ liệu được tra nhiều lần, dựng chỉ mục có thể đáng giá. Cần xét tần suất truy vấn, tần suất cập nhật, bộ nhớ và môi trường thật.
+**Hint:** no. One linear scan suffices and avoids index memory. When the same dataset serves many lookups, indexing pays off. Weigh query frequency, update rate, memory, and environment.
 
-### Bài 7 — Chứng minh một phép biến đổi
+### Exercise 7 — Proving a Transformation
 
-Hãy chứng minh rằng sau khi sắp xếp các cặp `(giá trị, chỉ số gốc)`, mỗi vị trí gốc xuất hiện **đúng một lần** trong tập kết quả, với giả định ta tạo đúng một cặp từ mỗi phần tử của danh sách.
+Prove that after sorting `(value, original_index)` pairs, every original index appears **exactly once** in the result, assuming one pair is built per list element.
 
-**Gợi ý:** phép tạo cặp là một-một theo chỉ số; phép sắp xếp chỉ là hoán vị các cặp, không thêm/xóa phần tử. Vì vậy tập chỉ số gốc được bảo toàn. Tính chất ấy không còn được bảo đảm nếu bạn **chuyển danh sách sang tập hợp chỉ chứa giá trị** trước khi sắp.
+**Hint:** pairing is one-to-one by index; sorting only permutes pairs without adding or dropping elements. Thus the set of original indices is preserved. That property breaks if you **convert the list to a set of values** before sorting.
 
-### Bài 8 — Kiểm chứng biểu diễn mới bằng bản tham chiếu
+### Exercise 8 — Verifying a New Representation Against a Reference
 
-Viết một chương trình sinh nhiều mảng số nguyên nhỏ và các đoạn `[l,r)` hợp lệ, rồi so sánh kết quả:
+Write a script generating many small integer arrays and valid ranges `[l,r)`, checking:
 
 ```python
 sum(a[l:r]) == tong_doan(tao_tong_tien_to(a), l, r)
 ```
 
-Hãy giải thích giới hạn của phép kiểm thử: nó kiểm tra những dữ liệu đã sinh, không tự chứng minh mọi dữ liệu có thể có. Để kết luận rộng hơn, dùng thêm lập luận về công thức tổng tiền tố và miền dữ liệu hợp lệ.
+Explain the test's limitation: it verifies only generated cases, not all possible inputs. Pair it with the prefix-sum inductive proof across the valid domain for general confidence.
 
-## 19. Bảng tự kiểm tra khi chọn biểu diễn
+## 19. Self-Check Table When Choosing a Representation
 
-| Câu hỏi | Dấu hiệu thiết kế đã rõ |
+| Question | Sign of Clear Design |
 | --- | --- |
-| Câu hỏi thực sự cần trả lời là gì? | Đầu vào, đầu ra và tiêu chí đúng được phát biểu. |
-| Biểu diễn gốc khiến bước nào tốn kém? | Chỉ ra thao tác lặp lại hoặc quan hệ chưa được tổ chức. |
-| Biểu diễn mới giúp thao tác nào? | Xác định được thuật toán cụ thể tận dụng cấu trúc mới. |
-| Điều gì bắt buộc phải được bảo toàn? | Có bất biến hoặc phép ánh xạ ngược khi cần. |
-| Có dữ liệu trùng, rỗng hoặc bất thường không? | Đã xác định chính sách và kiểm thử biên. |
-| Có mất thứ tự, vị trí hoặc độ lớn không? | Tác động tới kết quả gốc đã được đánh giá. |
-| Chi phí chuẩn bị/truy vấn/cập nhật là gì? | Đã xét tổng số thao tác và bộ nhớ. |
-| Dữ liệu có thay đổi đồng thời không? | Biểu diễn phụ có cơ chế đồng bộ hoặc mức trễ được chấp nhận. |
-| Có vấn đề về kiểu dữ liệu, chuẩn hóa hoặc độ chính xác không? | Không làm mất mã định danh hoặc vi phạm tính đúng số học. |
-| Có thể kiểm chứng bằng phiên bản tham chiếu không? | Có test, bất biến và trường hợp phản ví dụ phù hợp. |
+| What exact question must be answered? | Inputs, outputs, and correctness criteria are stated. |
+| Which step does the original representation make costly? | Repeated scans or hidden structure identified. |
+| Which operation does the new representation speed up? | Specific algorithm exploiting new structure identified. |
+| What must be preserved? | Invariant or inverse mapping specified when needed. |
+| Are there duplicates, empties, or anomalies? | Policies defined and boundaries tested. |
+| Is order, position, or magnitude lost? | Impact on original output evaluated. |
+| What are build / query / update costs? | Total operations and memory accounted for. |
+| Can data mutate concurrently? | Synchronization or acceptable staleness policy defined. |
+| Are there type, normalization, or precision issues? | No lost IDs or arithmetic violations. |
+| Can it be verified against a reference? | Tests, invariants, and counterexamples in place. |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Biến đổi cách biểu diễn** là một phương pháp thiết kế thuật toán giúp ta tận dụng cấu trúc vốn có của bài toán:
+**Changing representation** is an algorithm design technique that exposes and exploits hidden structure:
 
-- **Bảng băm** biến nhiều lần tìm theo khóa thành truy vấn thuận tiện, đổi lại chi phí xây và duy trì chỉ mục.
-- **Sắp xếp** làm lộ thứ tự, giúp tìm kiếm nhị phân, hai con trỏ và phát hiện nhóm trùng; cần giữ vị trí gốc nếu đầu ra yêu cầu.
-- **Tổng tiền tố** biến truy vấn tổng đoạn thành phép trừ; **mảng hiệu** biến nhiều cập nhật đoạn thành những thay đổi ở biên.
-- **Nén tọa độ** bảo toàn thứ tự và tính bằng nhau, nhưng không tự giữ khoảng cách hay giá trị gốc.
-- **Khoảng nửa mở** chuẩn hóa biên; **đồ thị** biến phụ thuộc thành đường đi, thứ tự topo và vấn đề chu trình; **bitmask** mã hóa gọn tập thuộc tính nhị phân.
+- **Hash maps** turn repeated key lookups into direct access, trading off index build and maintenance costs.
+- **Sorting** reveals order for binary search, two pointers, and grouping; retain original indices when required.
+- **Prefix sums** turn range sums into subtraction; **difference arrays** turn batch range updates into boundary edits.
+- **Coordinate compression** preserves order and equality, not distances or magnitudes.
+- **Half-open intervals** standardize boundaries; **graphs** turn dependencies into paths, topological orders, and cycle checks; **bitmasks** compact small binary attribute sets.
 
-Chiến lược đúng không dừng ở việc “chạy nhanh hơn”. Nó cần **bảo toàn ngữ nghĩa mà bài toán yêu cầu**, xem xét chi phí chuẩn bị và cập nhật, rồi kiểm tra bằng bất biến, ví dụ biên và đo lường thực tế.
+Sound design does not stop at “runs faster.” It **preserves required problem semantics**, accounts for setup and update costs, and verifies via invariants, edge cases, and realistic measurements.
 
-Khi đứng trước một bài toán khó, hãy thử đặt ba câu hỏi: **“Dữ liệu đang được biểu diễn theo cách nào?”**, **“Nếu biểu diễn lại, thao tác nào sẽ trở nên đơn giản?”** và **“Cần giữ nguyên điều gì để câu trả lời vẫn đúng?”**. Đó là cầu nối giữa tư duy toán học, cấu trúc dữ liệu, thuật toán và thiết kế hệ thống phần mềm đáng tin cậy.
+Whenever facing a tough problem, ask three questions: **“How is the data currently represented?”**, **“What re-representation would make the key operation simple?”**, and **“What must remain preserved so the answer stays right?”** Those bridge mathematical thinking, data structures, algorithms, and dependable software engineering.

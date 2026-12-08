@@ -1,226 +1,226 @@
-# Xây dựng ngôn ngữ chung và phân loại các miền con
+# Building Ubiquitous Language and Classifying Subdomains
 
-Domain-Driven Design (DDD) bắt đầu bằng việc hiểu bài toán kinh doanh và cách tổ chức tạo ra giá trị. Trước khi chọn aggregate, repository hay framework, nhóm cần biết doanh nghiệp đang thực hiện những hoạt động nào, khái niệm nào có ý nghĩa, các quyết định được đưa ra theo quy tắc nào và phần năng lực nào tạo ra lợi thế cạnh tranh. Hai công việc chiến lược quan trọng là xây dựng **Ubiquitous Language (ngôn ngữ chung)** và **phân loại subdomain (miền con)**.
+Domain-Driven Design (DDD) starts by understanding the business problem and how the organization creates value. Before choosing aggregates, repositories, or frameworks, the team needs to know which activities the business performs, which concepts are meaningful, what rules govern decisions, and which capabilities create competitive advantage. Two key strategic activities are building a **Ubiquitous Language** and **classifying subdomains**.
 
-Ubiquitous Language giúp chuyên gia nghiệp vụ và đội phát triển trao đổi bằng cùng một hệ thuật ngữ trong một bounded context. Khi chuyên gia nói “giữ hàng”, “ủy quyền thanh toán” hoặc “xác nhận đơn”, code, test, tài liệu và cuộc thảo luận cần thể hiện đúng ý nghĩa của các hành động đó. Subdomain giúp chia domain lớn thành các phần bài toán có mục tiêu và mức độ chiến lược khác nhau, từ đó quyết định nơi cần đầu tư mô hình sâu, nơi có thể dùng giải pháp tiêu chuẩn và nơi nên đơn giản hóa.
+Ubiquitous Language enables domain experts and the development team to communicate using the same terminology system within a bounded context. When an expert says “reserve stock”, “authorize payment”, or “confirm order”, the code, tests, documentation, and discussions must reflect the exact meaning of those actions. Subdomains help break down a large domain into problem areas with different goals and strategic significance, thereby determining where to invest in deep modeling, where standard solutions suffice, and where to simplify.
 
-Hai việc này liên kết chặt chẽ nhưng không thay thế nhau. Ngôn ngữ chung làm rõ một phần nghiệp vụ; phân loại subdomain cho biết phần đó có vai trò chiến lược ra sao. Bounded Context xác định ranh giới nơi một mô hình và ngôn ngữ nhất quán được áp dụng. Bài học này hướng dẫn một nhóm thực hiện từ khám phá domain, lập glossary, nhận diện subdomain, phân loại Core/Supporting/Generic, đến xác định bounded context và kiểm chứng kết quả bằng một case study xuyên suốt.
+These two activities are closely linked but do not replace each other. A shared language clarifies a part of the business; subdomain classification shows the strategic role of that part. A Bounded Context defines the boundary within which a consistent model and language apply. This lesson guides a team from domain discovery, creating a glossary, identifying subdomains, classifying Core/Supporting/Generic, to defining bounded contexts and validating the results with an end-to-end case study.
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objectives
 
-Sau khi hoàn thành bài thực hành, nhóm cần có khả năng:
+After completing this practice exercise, the team should be able to:
 
-- Mô tả domain và mục tiêu kinh doanh bằng ngôn ngữ dễ hiểu.
-- Thu thập thuật ngữ, hành động, sự kiện, trạng thái và quy tắc từ chuyên gia.
-- Xây dựng Ubiquitous Language có định nghĩa rõ trong từng bounded context.
-- Phát hiện từ đồng nghĩa, từ đồng âm khác nghĩa và thuật ngữ mơ hồ.
-- Phân biệt domain, subdomain và bounded context.
-- Chia domain thành các subdomain theo năng lực và vấn đề kinh doanh.
-- Phân loại subdomain thành Core, Supporting và Generic dựa trên chiến lược.
-- Đưa ra lý do đầu tư, tự phát triển, mua giải pháp hoặc tích hợp dịch vụ bên ngoài.
-- Kết nối kết quả khám phá với context map, backlog và domain model.
+- Describe the domain and business goals in plain, understandable language.
+- Gather terms, actions, events, states, and rules from domain experts.
+- Build a Ubiquitous Language with clear definitions within each bounded context.
+- Detect synonyms, homonyms, and ambiguous terms.
+- Distinguish between domain, subdomain, and bounded context.
+- Partition a domain into subdomains by business capabilities and problem areas.
+- Classify subdomains into Core, Supporting, and Generic based on strategy.
+- Justify decisions to invest, build in-house, buy a solution, or integrate external services.
+- Connect discovery outcomes with context maps, backlogs, and domain models.
 
-Đầu ra không phải một danh sách thuật ngữ hoặc sơ đồ đẹp. Đầu ra cần giúp nhóm đưa ra quyết định thiết kế và phát triển có căn cứ.
+The output is not a pretty glossary list or diagram. The output must help the team make well-grounded design and development decisions.
 
-## 2. Bắt đầu từ domain và mục tiêu kinh doanh
+## 2. Start from the Domain and Business Goals
 
-**Domain** là lĩnh vực vấn đề và hoạt động kinh doanh mà tổ chức đang tham gia. Domain có thể rộng, gồm nhiều năng lực và quy trình khác nhau.
+A **Domain** is the problem space and business activities an organization participates in. A domain can be broad, consisting of many different capabilities and processes.
 
-Ví dụ, domain thương mại điện tử có thể bao gồm:
+For example, an e-commerce domain might include:
 
-- Thu hút và hỗ trợ người mua.
-- Quản lý danh mục sản phẩm.
-- Tìm kiếm và khám phá sản phẩm.
-- Định giá và khuyến mại.
-- Đặt hàng và quản lý đơn.
-- Quản lý tồn kho.
-- Thanh toán và hoàn tiền.
-- Đóng gói, vận chuyển và giao nhận.
-- Chăm sóc khách hàng và xử lý khiếu nại.
-- Báo cáo và đối soát.
+- Attracting and supporting buyers.
+- Managing the product catalog.
+- Product search and discovery.
+- Pricing and promotions.
+- Ordering and order management.
+- Inventory management.
+- Payment and refunds.
+- Packing, shipping, and delivery.
+- Customer support and complaint handling.
+- Reporting and reconciliation.
 
-Nếu nhóm chỉ bắt đầu bằng câu hỏi “cần tạo những bảng nào?”, họ dễ bỏ qua mục tiêu và quy tắc của các hoạt động trên. Hãy bắt đầu bằng những câu hỏi:
+If a team starts only by asking “what tables should we create?”, they easily miss the goals and rules of the activities above. Start with these questions:
 
-1. Tổ chức phục vụ ai?
-2. Khách hàng cần đạt kết quả gì?
-3. Tổ chức tạo ra giá trị bằng những hoạt động nào?
-4. Điều gì khiến khách hàng chọn tổ chức thay vì đối thủ?
-5. Năng lực nào phải được kiểm soát chặt vì ảnh hưởng trực tiếp đến doanh thu, rủi ro hoặc uy tín?
-6. Những phần nào chỉ là điều kiện cần để vận hành?
+1. Who does the organization serve?
+2. What outcomes do customers need to achieve?
+3. Through which activities does the organization create value?
+4. What makes customers choose this organization over competitors?
+5. Which capabilities must be tightly controlled because they directly affect revenue, risk, or reputation?
+6. Which parts are simply necessary conditions for operations?
 
-### 2.1. Phân biệt mục tiêu với giải pháp
+### 2.1. Distinguish Goals from Solutions
 
-“Xây một ứng dụng bán hàng” là mô tả giải pháp. “Giúp khách hàng tìm đúng sản phẩm, mua với mức giá phù hợp và nhận hàng đúng hẹn” mô tả kết quả nghiệp vụ rõ hơn.
+“Build a sales app” describes a solution. “Help customers find the right product, buy at a suitable price, and receive deliveries on time” describes a clearer business outcome.
 
-Mục tiêu giúp nhóm không nhầm lẫn giữa domain và hệ thống hiện tại. Một tổ chức có thể đổi website, ERP hoặc payment provider nhưng domain và mục tiêu kinh doanh vẫn tồn tại.
+Goals help the team avoid confusing the domain with the current system. An organization can replace its website, ERP, or payment provider, yet the domain and business goals still remain.
 
-### 2.2. Xác định phạm vi thực hành
+### 2.2. Define the Practice Scope
 
-Không cần khám phá toàn bộ doanh nghiệp trong một buổi. Chọn một domain đủ cụ thể để có thể trao đổi sâu, ví dụ nền tảng bán lẻ trực tuyến, ngân hàng số, quản lý logistics hoặc đặt lịch khám. Ghi rõ phạm vi, nhóm khách hàng, sản phẩm và khu vực địa lý đang xét.
+There is no need to discover the entire enterprise in a single session. Choose a domain specific enough for deep discussion—for example, an online retail platform, digital banking, logistics management, or medical appointment booking. Clearly record the scope, customer segments, products, and geographic region under consideration.
 
-## 3. Phân biệt Domain, Subdomain và Bounded Context
+## 3. Distinguish Domain, Subdomain, and Bounded Context
 
-Ba khái niệm này thường bị dùng thay thế nhau, nhưng chúng trả lời các câu hỏi khác nhau:
+These three concepts are often used interchangeably, yet they answer different questions:
 
-| Khái niệm | Thuộc góc nhìn | Câu hỏi chính | Ví dụ thương mại điện tử |
+| Concept | Perspective | Main Question | E-commerce Example |
 | --- | --- | --- | --- |
-| Domain | Problem space | Tổ chức đang giải quyết lĩnh vực vấn đề nào? | Thương mại điện tử |
-| Subdomain | Problem space | Domain lớn gồm những phần bài toán/năng lực nào? | Định giá, quản lý đơn, tồn kho |
-| Bounded Context | Solution/model space | Mô hình và ngôn ngữ nào có ranh giới nhất quán? | Sales, Inventory, Billing |
+| Domain | Problem space | What problem area is the organization solving? | E-commerce |
+| Subdomain | Problem space | What problem parts/capabilities make up the large domain? | Pricing, order management, inventory |
+| Bounded Context | Solution/model space | Where do a model and language have a consistent boundary? | Sales, Inventory, Billing |
 
-### 3.1. Domain là bức tranh lớn
+### 3.1. Domain is the Big Picture
 
-Domain bao gồm các mục tiêu, quy trình, quy tắc, con người và năng lực mà tổ chức cần để hoạt động. Domain không nhất thiết tương ứng với một phần mềm hoặc một database.
+The domain encompasses the goals, processes, rules, people, and capabilities an organization needs to operate. A domain does not necessarily correspond to one piece of software or one database.
 
-### 3.2. Subdomain chia nhỏ bài toán
+### 3.2. Subdomains Break Down the Problem
 
-Subdomain là một phần của domain có mục tiêu và quy tắc riêng. Ví dụ, quản lý tồn kho tập trung vào biết hàng đang ở đâu, lượng nào khả dụng và reservation nào còn hiệu lực. Định giá tập trung vào cách xác định giá và ưu đãi cho một giao dịch.
+A subdomain is a part of the domain with its own goals and rules. For instance, inventory management focuses on knowing where stock is, how much is available, and which reservations are valid. Pricing focuses on how to determine prices and promotions for a transaction.
 
-Subdomain giúp nhóm ưu tiên đầu tư và chọn chiến lược xây dựng giải pháp.
+Subdomains help the team prioritize investment and select solution-building strategies.
 
-### 3.3. Bounded Context chia ranh giới mô hình
+### 3.3. Bounded Contexts Define Model Boundaries
 
-Bounded Context xác định nơi một model và Ubiquitous Language có ý nghĩa nhất quán. Nó thường được thiết kế để hỗ trợ một hoặc một số subdomain, nhưng quan hệ không bắt buộc là một-một.
+A Bounded Context defines where a model and Ubiquitous Language have consistent meaning. It is typically designed to support one or several subdomains, though the relationship is not strictly one-to-one.
 
-Ví dụ:
+For example:
 
-- Subdomain Fulfillment có thể được triển khai qua Inventory Context và Shipping Context.
-- Một Sales Context có thể chứa các năng lực liên quan đến đặt hàng và chính sách bán hàng nếu chúng chia sẻ một mô hình phù hợp.
-- Một hệ thống cũ có thể có nhiều bounded context cùng xử lý một subdomain vì lịch sử tổ chức hoặc các mô hình khác nhau.
+- The Fulfillment subdomain may be implemented across an Inventory Context and a Shipping Context.
+- A Sales Context may contain capabilities related to ordering and sales policies if they share an appropriate model.
+- A legacy system may have multiple bounded contexts handling the same subdomain due to organizational history or different models.
 
-Điều quan trọng là không suy ra bounded context chỉ từ tên subdomain hoặc bảng dữ liệu. Cần xem xét ngôn ngữ, invariant, ownership và cách thay đổi mô hình.
+The key is not to derive bounded contexts purely from subdomain names or database tables. You must examine language, invariants, ownership, and how the model evolves.
 
-### 3.4. Quan hệ thường gặp nhưng không phải quy luật cứng
+### 3.4. Common Relationship, Not a Rigid Rule
 
-Subdomain mô tả phần bài toán cần giải quyết; bounded context mô tả ranh giới mô hình dùng để giải quyết. Trong trường hợp đơn giản, một subdomain có thể được hỗ trợ bởi một bounded context. Khi quy trình hoặc ownership phức tạp hơn, một subdomain có thể cần nhiều context, hoặc một context có thể hỗ trợ nhiều năng lực gần nhau.
+Subdomains describe parts of the problem to solve; bounded contexts describe the model boundaries used to solve them. In simple cases, one subdomain may be supported by one bounded context. When processes or ownership are more complex, one subdomain may require multiple contexts, or one context may support several closely related capabilities.
 
-## 4. Khám phá domain cùng chuyên gia
+## 4. Domain Discovery with Experts
 
-Ubiquitous Language không thể được tạo ra chỉ bằng cách đặt tên class. Nhóm cần khám phá cách chuyên gia suy nghĩ và ra quyết định trong công việc.
+Ubiquitous Language cannot be created merely by naming classes. The team must discover how experts think and make decisions in their work.
 
-Những người có thể tham gia:
+Potential participants:
 
-- Domain expert: người hiểu quy tắc và ngoại lệ.
-- Nhân viên vận hành: người thực hiện quy trình hằng ngày.
-- Product owner/business owner: người xác định mục tiêu và ưu tiên.
-- Developer/analyst: người chuyển hiểu biết thành mô hình và kiểm tra tính khả thi.
-- Người hỗ trợ, bán hàng, tài chính hoặc đối tác: người nhìn thấy các trường hợp mà nhóm phát triển có thể bỏ sót.
+- Domain expert: someone who understands rules and exceptions.
+- Operations staff: people who execute the daily workflows.
+- Product owner/business owner: people who set goals and priorities.
+- Developer/analyst: people who translate knowledge into models and verify feasibility.
+- Support, sales, finance, or partners: people who see edge cases the development team might overlook.
 
-### 4.1. Phỏng vấn theo tình huống
+### 4.1. Scenario-Based Interviewing
 
-Thay vì hỏi “quy trình đặt hàng gồm những bước nào?”, hãy yêu cầu chuyên gia kể lại một đơn hàng cụ thể:
+Instead of asking “what are the steps in the ordering process?”, ask the expert to recount a specific order:
 
-- Khách đã chọn sản phẩm nào?
-- Giá được xác định ở thời điểm nào?
-- Khi nào đơn được coi là đã đặt?
-- Điều kiện nào khiến đơn được xác nhận?
-- Hàng được giữ ở đâu và trong bao lâu?
-- Khi thanh toán bị từ chối thì chuyện gì xảy ra?
-- Ai được phép hủy đơn?
-- Nếu khách đổi địa chỉ sau khi đóng gói thì xử lý ra sao?
+- Which products did the customer select?
+- When was the price determined?
+- When was the order considered placed?
+- What conditions caused the order to be confirmed?
+- Where was stock reserved and for how long?
+- When payment was declined, what happened?
+- Who is allowed to cancel an order?
+- If the customer changed the address after packing, how was it handled?
 
-Tình huống thực tế làm lộ ra từ ngữ, sự kiện, trạng thái và quy tắc chính xác hơn mô tả quy trình chung.
+Concrete scenarios reveal terms, events, states, and rules far more accurately than generic process descriptions.
 
-### 4.2. Hỏi “vì sao?” và “trường hợp nào không?”
+### 4.2. Ask “Why?” and “When Not?”
 
-Khi chuyên gia nói “đơn phải được kiểm tra trước khi xác nhận”, hãy hỏi:
+When an expert says “an order must be checked before confirmation”, ask:
 
-- Kiểm tra những điều kiện nào?
-- Ai hoặc hệ thống nào kiểm tra?
-- Có trường hợp được bỏ qua bước không?
-- Kết quả kiểm tra có hết hạn không?
-- Nếu dữ liệu thay đổi sau kiểm tra thì sao?
-- Có thể kiểm tra lại không?
+- Which conditions are checked?
+- Who or which system performs the check?
+- Are there cases where this step is skipped?
+- Do check results expire?
+- What if data changes after the check?
+- Can it be re-checked?
 
-Các câu hỏi này giúp phát hiện những khái niệm như OrderValidation, Reservation, PaymentAuthorization hoặc ApprovalPolicy.
+These questions help uncover concepts like OrderValidation, Reservation, PaymentAuthorization, or ApprovalPolicy.
 
-### 4.3. Ghi nguyên văn từ chuyên gia trước khi chuẩn hóa
+### 4.3. Record Experts' Verbatim Words Before Standardizing
 
-Đừng vội thay thuật ngữ của chuyên gia bằng từ kỹ thuật. Ghi lại từ đang được sử dụng, ví dụ “giữ hàng”, “chốt đơn”, “đối soát”, “hủy mềm”. Sau đó mới hỏi ý nghĩa và thống nhất cách dùng trong context.
+Do not rush to replace an expert's terms with technical jargon. Record the words actually used, such as “hold stock”, “lock order”, “reconcile”, or “soft cancel”. Only afterwards ask for their meanings and align on usage within the context.
 
-Nếu nhóm tự đổi “giữ hàng” thành “trừ tồn” mà hai hành động có semantics khác nhau, mô hình sẽ sai ngay từ ngôn ngữ.
+If the team arbitrarily turns “reserve stock” into “deduct inventory” when the two actions have different semantics, the model will be wrong right from its language.
 
-## 5. Thu thập danh từ, động từ, sự kiện và trạng thái
+## 5. Gather Nouns, Verbs, Events, and States
 
-Một cách khám phá có cấu trúc là phân loại từ ngữ xuất hiện trong cuộc trao đổi.
+A structured discovery technique is categorizing words that emerge during discussions.
 
-| Loại | Câu hỏi | Ví dụ |
+| Category | Question | Example |
 | --- | --- | --- |
-| Danh từ/khái niệm | Ai hoặc cái gì có ý nghĩa? | Buyer, Order, Product, Reservation |
-| Động từ/hành vi | Người hoặc hệ thống làm gì? | Place, Confirm, Reserve, Capture |
-| Sự kiện | Điều gì đã xảy ra? | OrderPlaced, StockReserved |
-| Trạng thái | Đối tượng đang ở tình trạng nào? | Draft, Confirmed, AwaitingPayment |
-| Quy tắc | Điều gì phải đúng? | Không xác nhận đơn rỗng |
-| Chính sách | Quy tắc nào quyết định kết quả? | Miễn phí giao hàng theo phân khúc |
-| Vai trò | Ai chịu trách nhiệm hoặc được phép làm gì? | Buyer, Approver, WarehouseOperator |
+| Noun/concept | Who or what has meaning? | Buyer, Order, Product, Reservation |
+| Verb/behavior | What does a person or system do? | Place, Confirm, Reserve, Capture |
+| Event | What has happened? | OrderPlaced, StockReserved |
+| State | What condition is an object in? | Draft, Confirmed, AwaitingPayment |
+| Rule | What must hold true? | Do not confirm an empty order |
+| Policy | Which rule determines an outcome? | Free shipping by customer segment |
+| Role | Who is responsible or permitted to act? | Buyer, Approver, WarehouseOperator |
 
-### 5.1. Động từ thường tiết lộ domain behavior
+### 5.1. Verbs Often Reveal Domain Behavior
 
-“Đặt hàng”, “xác nhận đơn”, “ủy quyền thanh toán”, “thu tiền”, “giữ hàng” và “bàn giao vận chuyển” là các hành vi khác nhau. Nếu code chỉ có updateStatus(), ý nghĩa của hành động có thể bị che khuất.
+“Place order”, “confirm order”, “authorize payment”, “capture funds”, “reserve stock”, and “hand off shipment” are distinct behaviors. If the code only has `updateStatus()`, the meaning of the action can be obscured.
 
-### 5.2. Event cần diễn đạt fact đã xảy ra
+### 5.2. Events Must Express Facts That Have Occurred
 
-ReserveStock là command yêu cầu giữ hàng. StockReserved là event ghi nhận hàng đã được giữ. Không dùng hai tên này thay thế nhau. Phân biệt command và event giúp nhóm nói chính xác về yêu cầu và kết quả.
+`ReserveStock` is a command requesting to reserve stock. `StockReserved` is an event recording that stock has been reserved. Do not use these two names interchangeably. Distinguishing commands and events helps the team speak precisely about requests and outcomes.
 
-### 5.3. Trạng thái cần có semantics
+### 5.3. States Need Clear Semantics
 
-PAID có thể được hiểu là đã authorization hoặc đã capture. Nếu chuyên gia phân biệt hai bước, model cũng cần phân biệt. Một enum chung không nên gom những fact khác nhau chỉ vì giao diện muốn hiển thị một nhãn ngắn.
+`PAID` could mean either authorized or captured. If experts distinguish between those two steps, the model must distinguish them too. A single generic enum should not lump distinct facts together just because the UI wants to display one short label.
 
-## 6. Xây dựng Ubiquitous Language
+## 6. Building the Ubiquitous Language
 
-**Ubiquitous Language** là hệ thuật ngữ được chuyên gia và developer cùng sử dụng trong thảo luận, tài liệu, thiết kế, code và test của một bounded context.
+**Ubiquitous Language** is the system of terminology shared by domain experts and developers in discussions, documentation, design, code, and tests within a bounded context.
 
-Ngôn ngữ chung không phải một từ điển do analyst viết xong rồi gửi cho developer. Nó hình thành qua trao đổi, ví dụ, mô hình hóa và kiểm chứng liên tục.
+A shared language is not a dictionary written by an analyst and handed to developers. It emerges continuously through discussion, examples, modeling, and validation.
 
-Một thuật ngữ tốt cần:
+A good term needs to:
 
-- Có định nghĩa rõ trong context.
-- Có ví dụ và trường hợp biên.
-- Phân biệt với các thuật ngữ gần nghĩa.
-- Được sử dụng nhất quán trong code và trao đổi.
-- Có owner hoặc người duy trì khi semantics thay đổi.
+- Have a clear definition within the context.
+- Include examples and boundary cases.
+- Be distinguished from closely related terms.
+- Be used consistently in code and conversation.
+- Have an owner or maintainer when semantics change.
 
-### 6.1. Ví dụ glossary cho Sales Context
+### 6.1. Glossary Example for Sales Context
 
-| Thuật ngữ | Định nghĩa | Không đồng nghĩa với |
+| Term | Definition | Not synonymous with |
 | --- | --- | --- |
-| Buyer | Chủ thể thực hiện giao dịch mua trong Sales | Payer hoặc UserAccount |
-| Cart | Tập lựa chọn chưa trở thành đơn đã đặt | Order |
-| Order | Cam kết mua bán được Sales ghi nhận | Shipment |
-| Place Order | Ghi nhận yêu cầu mua thành Order | Confirm Order |
-| Confirm Order | Chấp nhận đơn sau khi thỏa điều kiện Sales | Payment Authorized |
-| Order Total | Tổng tiền được xác định theo chính sách giá của đơn | Số tiền đã capture |
-| Cancel Order | Kết thúc đơn theo chính sách hủy | Refund Payment |
+| Buyer | Entity performing a purchase transaction in Sales | Payer or UserAccount |
+| Cart | Set of selections not yet a placed order | Order |
+| Order | Purchase commitment recorded by Sales | Shipment |
+| Place Order | Recording a purchase request as an Order | Confirm Order |
+| Confirm Order | Accepting an order after meeting Sales conditions | Payment Authorized |
+| Order Total | Total amount determined by the order's pricing policy | Captured amount |
+| Cancel Order | Terminating an order per cancellation policy | Refund Payment |
 
-Định nghĩa cần được xác nhận với chuyên gia. Bảng chỉ là ví dụ để minh họa cách ghi glossary.
+Definitions must be confirmed with experts. The table is only an example illustrating how to write a glossary.
 
-### 6.2. Từ đồng nghĩa
+### 6.2. Synonyms
 
-Nếu các nhóm dùng “đơn”, “đơn mua”, “order” để chỉ cùng một khái niệm, cần chọn thuật ngữ chuẩn trong context. Các từ còn lại có thể được ghi như alias hoặc từ nên tránh.
+If groups use “purchase”, “buy order”, and “order” to refer to the same concept, choose one canonical term within the context. The remaining words can be noted as aliases or terms to avoid.
 
-Việc chuẩn hóa giúp code không có các class PurchaseOrder, SalesOrder và Order cùng biểu diễn một khái niệm mà không có khác biệt semantics.
+Standardization keeps the code free of classes like `PurchaseOrder`, `SalesOrder`, and `Order` all representing one concept with no semantic difference.
 
-### 6.3. Từ đồng âm khác nghĩa
+### 6.3. Homonyms
 
-Một từ có thể mang nghĩa khác trong các context:
+One word can carry different meanings across contexts:
 
-| Từ | Sales | Billing | Shipping |
+| Word | Sales | Billing | Shipping |
 | --- | --- | --- | --- |
-| Customer | Người mua trong giao dịch | Bên chịu trách nhiệm thanh toán | Người nhận hàng có thể được tham chiếu |
-| Order | Cam kết mua bán | Tham chiếu giao dịch cần thu tiền | Yêu cầu giao hàng được tạo từ đơn |
-| Completed | Quy trình bán hàng hoàn tất theo định nghĩa Sales | Nghĩa vụ thanh toán đã hoàn tất | Giao hàng đã hoàn tất |
+| Customer | Buyer in the transaction | Party responsible for payment | Recipient who may be referenced |
+| Order | Purchase commitment | Transaction reference needing collection | Delivery request created from an order |
+| Completed | Sales process finished per Sales definition | Payment obligation completed | Delivery completed |
 
-Không ép các context dùng một định nghĩa toàn cục nếu thực tế khác nhau. Có thể dùng cùng một từ trong giao tiếp đời thường, nhưng trong model và contract phải nêu rõ context và semantics.
+Do not force contexts to use a single global definition if reality differs. The same word may be used in casual conversation, but models and contracts must specify the context and semantics.
 
-### 6.4. Từ mơ hồ cần được làm rõ
+### 6.4. Ambiguous Terms That Need Clarification
 
-Các từ như “xử lý”, “hoàn tất”, “hợp lệ”, “đã thanh toán”, “khả dụng” hoặc “đã duyệt” thường quá rộng. Hãy hỏi chính xác điều gì đã xảy ra, ai xác nhận và điều kiện nào được đáp ứng.
+Words like “processed”, “completed”, “valid”, “paid”, “available”, or “approved” are often too broad. Ask specifically what happened, who confirmed it, and which conditions were satisfied.
 
-## 7. Đưa ngôn ngữ chung vào code và test
+## 7. Bringing Ubiquitous Language into Code and Tests
 
-Ngôn ngữ chung chỉ có giá trị khi được dùng trong mô hình và các hành vi thực tế.
+Ubiquitous Language only has value when used in the model and actual behaviors.
 
-Ví dụ, tên method:
+For example, method names:
 
 ~~~java
 order.place();
@@ -228,14 +228,14 @@ order.confirm();
 order.cancel(reason);
 ~~~
 
-diễn đạt rõ hơn:
+express intent more clearly than:
 
 ~~~java
 order.updateStatus("DONE");
 order.setFlag(true);
 ~~~
 
-Tên event:
+Event names:
 
 ~~~java
 OrderPlaced
@@ -243,226 +243,226 @@ OrderConfirmed
 OrderCancelled
 ~~~
 
-Tên test:
+Test names:
 
 ~~~java
 shouldNotConfirmAnOrderWithoutLines
 shouldRejectCancellationAfterShipmentHandoff
 ~~~
 
-Tên tốt giúp người đọc hiểu hành vi mà không cần đọc implementation trước.
+Good names help readers understand behavior without reading the implementation first.
 
-### 7.1. Tránh đưa chi tiết kỹ thuật vào tên miền
+### 7.1. Avoid Injecting Technical Details into Domain Names
 
-Tên như OrderJpaEntity, OrderKafkaMessage hoặc OrderDto có thể phù hợp ở adapter/infrastructure. Trong domain model, ưu tiên tên khái niệm nghiệp vụ như Order, Reservation hoặc PaymentAuthorization. Không để công nghệ lưu trữ định nghĩa ngôn ngữ của domain.
+Names like `OrderJpaEntity`, `OrderKafkaMessage`, or `OrderDto` may fit in the adapter/infrastructure layer. In the domain model, favor business concept names like `Order`, `Reservation`, or `PaymentAuthorization`. Do not let storage technology define the domain's language.
 
-### 7.2. Không phải mọi thuật ngữ đều cần class
+### 7.2. Not Every Term Needs a Class
 
-Glossary có thể chứa vai trò, quy trình, trạng thái hoặc khái niệm không cần class riêng. Chỉ tạo type khi nó có identity, value semantics, hành vi, quy tắc hoặc lợi ích rõ trong mô hình.
+A glossary may contain roles, processes, states, or concepts that do not require a separate class. Create a type only when it has identity, value semantics, behavior, rules, or clear value in the model.
 
-## 8. Phân rã Domain thành Subdomain
+## 8. Decomposing a Domain into Subdomains
 
-Sau khi hiểu bức tranh domain, nhóm xác định các phần bài toán có mục tiêu riêng. Có thể bắt đầu từ business capability hoặc hoạt động tạo giá trị rồi kiểm tra xem chúng có quy tắc và chuyên môn riêng không.
+After understanding the domain landscape, the team identifies problem areas with distinct goals. You can start from business capabilities or value-creating activities, then check whether they have distinct rules and expertise.
 
-Với thương mại điện tử, một bản phân rã ban đầu có thể gồm:
+For e-commerce, an initial decomposition might include:
 
-- Product Discovery: giúp người mua tìm và đánh giá sản phẩm.
-- Merchandising: tổ chức cách sản phẩm được trưng bày.
-- Pricing and Promotion: xác định giá và ưu đãi cho một giao dịch.
-- Order Management: ghi nhận và quản lý cam kết mua bán.
-- Inventory Management: quản lý tồn và giữ hàng.
-- Payment Management: ủy quyền, thu tiền, hoàn tiền.
-- Fulfillment and Delivery: chuẩn bị và giao hàng.
-- Customer Support: xử lý câu hỏi và khiếu nại.
-- Reporting and Reconciliation: tổng hợp và đối soát.
+- Product Discovery: helping buyers find and evaluate products.
+- Merchandising: organizing how products are presented.
+- Pricing and Promotion: determining prices and offers for a transaction.
+- Order Management: recording and managing purchase commitments.
+- Inventory Management: managing stock and reservations.
+- Payment Management: authorizing, capturing, and refunding.
+- Fulfillment and Delivery: preparing and delivering orders.
+- Customer Support: handling inquiries and complaints.
+- Reporting and Reconciliation: aggregating and reconciling.
 
-### 8.1. Subdomain nên phản ánh năng lực và quy tắc
+### 8.1. Subdomains Should Reflect Capabilities and Rules
 
-Một nhóm bảng như orders, order_lines, order_status_history chưa đủ để chứng minh đó là subdomain. Hãy mô tả năng lực: tổ chức tiếp nhận cam kết mua, xác định trạng thái thương mại, kiểm tra điều kiện xác nhận và xử lý hủy.
+A group of tables like `orders`, `order_lines`, and `order_status_history` is not enough to prove a subdomain exists. Describe the capability: organizing intake of purchase commitments, determining commercial state, checking confirmation conditions, and handling cancellations.
 
-### 8.2. Chia theo mục tiêu, không chia theo màn hình
+### 8.2. Split by Goal, Not by Screen
 
-Một màn hình có thể hiển thị dữ liệu từ nhiều subdomain. Ngược lại, một subdomain có thể hỗ trợ nhiều màn hình và quy trình. UI navigation không phải tiêu chí chính để phân rã domain.
+One screen may display data from multiple subdomains. Conversely, one subdomain may support multiple screens and flows. UI navigation is not the primary criterion for domain decomposition.
 
-### 8.3. Chia quá nhỏ cũng là vấn đề
+### 8.3. Over-Splitting Is Also a Problem
 
-Nếu mỗi bước của một quy trình đều bị đặt tên thành một subdomain riêng, nhóm có thể tạo ra quá nhiều ranh giới không có ownership hoặc mục tiêu riêng. Chỉ tách khi có khác biệt đáng kể về năng lực, quy tắc, chuyên môn hoặc lý do thay đổi.
+If every step of a process is named as a separate subdomain, the team can create too many boundaries without clear ownership or distinct goals. Split only when there are significant differences in capability, rules, expertise, or reasons to change.
 
-## 9. Phân loại Core, Supporting và Generic Subdomain
+## 9. Classifying Core, Supporting, and Generic Subdomains
 
-Sau khi có danh sách subdomain, nhóm đánh giá vai trò chiến lược của từng phần.
+Once you have a list of subdomains, the team evaluates the strategic role of each part.
 
 ### 9.1. Core Subdomain
 
-Core Subdomain là phần tạo ra lợi thế cạnh tranh hoặc giá trị khác biệt quan trọng của tổ chức. Đây thường là nơi tổ chức cần đầu tư chuyên gia, mô hình hóa sâu và năng lực phát triển riêng.
+A Core Subdomain is the part that creates competitive advantage or key differentiating value for the organization. This is usually where the organization needs to invest in domain experts, deep modeling, and custom development capability.
 
-Ví dụ trong một nền tảng bán lẻ cạnh tranh bằng khả năng cá nhân hóa và tối ưu chuyển đổi:
+For example, in a retail platform competing on personalization and conversion optimization:
 
-- Recommendation và Product Discovery có thể là Core.
-- Dynamic Pricing hoặc Promotion Optimization có thể là Core.
-- Năng lực dự báo nhu cầu độc đáo có thể là Core.
+- Recommendation and Product Discovery may be Core.
+- Dynamic Pricing or Promotion Optimization may be Core.
+- Proprietary demand forecasting capability may be Core.
 
-Core không được xác định bằng số lượng code hoặc độ khó kỹ thuật. Một thuật toán phức tạp nhưng không tạo khác biệt chiến lược chưa chắc là Core.
+Core is not determined by lines of code or technical difficulty. A complex algorithm that creates no strategic differentiation is not necessarily Core.
 
 ### 9.2. Supporting Subdomain
 
-Supporting Subdomain cần thiết để tổ chức vận hành hoặc hỗ trợ Core Domain, nhưng bản thân nó không tạo ra lợi thế cạnh tranh chính.
+A Supporting Subdomain is necessary for the organization to operate or to support the Core Domain, though by itself it does not create primary competitive advantage.
 
-Ví dụ:
+Examples:
 
-- Quy trình xử lý đơn theo chính sách riêng của doanh nghiệp.
-- Quản lý danh mục sản phẩm nội bộ.
-- Điều phối chăm sóc khách hàng.
-- Quy trình onboarding nhà cung cấp.
+- Order processing workflows following the company's specific policies.
+- Internal product catalog management.
+- Coordinating customer care.
+- Supplier onboarding workflows.
 
-Supporting có thể cần phát triển riêng vì quy trình đặc thù, nhưng thường không cần đầu tư mô hình sâu như Core. Có thể đơn giản hóa, dùng nền tảng sẵn có hoặc thích ứng giải pháp có sẵn.
+Supporting may need custom development because of bespoke processes, yet usually does not need as deep a modeling investment as Core. It can be simplified, built on existing platforms, or adapted from off-the-shelf solutions.
 
 ### 9.3. Generic Subdomain
 
-Generic Subdomain là năng lực phổ biến, không tạo khác biệt đáng kể và thường có giải pháp tiêu chuẩn trên thị trường.
+A Generic Subdomain is a common capability that provides no significant differentiation and usually has standard solutions available on the market.
 
-Ví dụ có thể gồm:
+Examples may include:
 
-- Xác thực danh tính phổ biến.
-- Gửi email/SMS thông báo cơ bản.
-- Lưu trữ file.
-- Thanh toán qua cổng tiêu chuẩn.
-- Quản lý quyền truy cập phổ biến.
+- Standard identity authentication.
+- Basic email/SMS notifications.
+- File storage.
+- Payments via a standard gateway.
+- Standard access control management.
 
-Các ví dụ này phụ thuộc chiến lược tổ chức. Với một công ty thanh toán, Payment Processing có thể là Core. Với một nhà bán lẻ dùng cổng thanh toán bên ngoài, tích hợp thanh toán có thể là Generic.
+These examples depend on organizational strategy. For a payments company, Payment Processing may be Core. For a retailer using an external payment gateway, payment integration may be Generic.
 
-### 9.4. Bảng so sánh
+### 9.4. Comparison Table
 
-| Tiêu chí | Core | Supporting | Generic |
+| Criterion | Core | Supporting | Generic |
 | --- | --- | --- | --- |
-| Giá trị chiến lược | Tạo khác biệt quan trọng | Hỗ trợ năng lực chính | Hàng hóa/dịch vụ phổ biến |
-| Cần đầu tư domain expertise | Cao | Vừa phải theo nhu cầu | Thường thấp hơn |
-| Cách triển khai | Ưu tiên năng lực riêng và mô hình sâu | Tùy biến vừa đủ | Mua, thuê hoặc tích hợp giải pháp có sẵn |
-| Rủi ro khi làm kém | Mất lợi thế cạnh tranh | Giảm hiệu quả vận hành | Tăng chi phí hoặc giảm chất lượng dịch vụ |
-| Ví dụ minh họa | Recommendation độc đáo | Quy trình onboarding đặc thù | Email delivery tiêu chuẩn |
+| Strategic value | Creates key differentiation | Supports core capabilities | Common commodity/service |
+| Domain expertise investment | High | Moderate as needed | Usually lower |
+| Implementation approach | Prioritize in-house capability & deep modeling | Customize just enough | Buy, rent, or integrate off-the-shelf |
+| Risk if done poorly | Loss of competitive advantage | Reduced operational efficiency | Higher cost or lower service quality |
+| Illustrative example | Unique recommendation engine | Custom onboarding workflow | Standard email delivery |
 
-## 10. Cách đánh giá subdomain có thực sự là Core?
+## 10. How to Evaluate Whether a Subdomain Is Truly Core
 
-Không nên phân loại chỉ dựa trên cảm giác “phần này quan trọng”. Hãy đánh giá theo một số câu hỏi:
+Do not classify based solely on a gut feeling that “this part is important”. Evaluate with several questions:
 
-1. Khách hàng có chọn chúng ta vì năng lực này không?
-2. Năng lực này có khác biệt đáng kể so với đối thủ không?
-3. Nó có đóng góp trực tiếp vào doanh thu, biên lợi nhuận, giữ chân khách hàng hoặc giảm rủi ro chiến lược không?
-4. Tổ chức có bí quyết, dữ liệu hoặc quy trình riêng khó sao chép không?
-5. Nếu mua một sản phẩm tiêu chuẩn, tổ chức có mất lợi thế hoặc phải thay đổi cách kinh doanh quan trọng không?
-6. Có đội ngũ và chuyên gia đủ khả năng duy trì năng lực này không?
-7. Mức đầu tư có tương xứng với giá trị tạo ra không?
+1. Do customers choose us because of this capability?
+2. Is this capability significantly different from competitors?
+3. Does it directly contribute to revenue, profit margin, customer retention, or strategic risk reduction?
+4. Does the organization hold proprietary know-how, data, or processes that are hard to copy?
+5. If we bought a standard product, would the organization lose advantage or have to change key business practices?
+6. Do we have the team and experts capable of sustaining this capability?
+7. Is the investment proportional to the value created?
 
-### 10.1. Dùng ma trận đánh giá để hỗ trợ thảo luận
+### 10.1. Use an Evaluation Matrix to Support Discussion
 
-Có thể chấm điểm định tính hoặc thang điểm 1–5 cho các chiều:
+You can score qualitatively or on a 1–5 scale across dimensions:
 
-| Chiều đánh giá | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| Differentiation | Năng lực có khác biệt với thị trường không? |
-| Strategic impact | Nó ảnh hưởng đến mục tiêu dài hạn đến mức nào? |
-| Customer value | Khách hàng có nhận ra và đánh giá cao không? |
-| Proprietary knowledge | Tổ chức có kiến thức/dữ liệu/quy trình riêng không? |
-| Market availability | Có giải pháp tiêu chuẩn phù hợp không? |
-| Change frequency | Quy tắc có cần thay đổi thường xuyên để cạnh tranh không? |
+| Differentiation | Does the capability stand out in the market? |
+| Strategic impact | How strongly does it affect long-term goals? |
+| Customer value | Do customers recognize and value it? |
+| Proprietary knowledge | Does the organization have unique knowledge/data/processes? |
+| Market availability | Are suitable standard solutions available? |
+| Change frequency | Do rules need to change frequently to stay competitive? |
 
-Điểm số chỉ giúp so sánh và làm rõ giả định. Không nên cộng điểm máy móc rồi kết luận Core mà không có lập luận chiến lược.
+Scores only help compare and clarify assumptions. Do not mechanically sum points and declare Core without strategic reasoning.
 
-### 10.2. Complexity không đồng nghĩa với Core
+### 10.2. Complexity Does Not Equal Core
 
-Một hệ thống legacy rất phức tạp có thể chỉ là Supporting hoặc Generic. Độ phức tạp có thể đến từ nợ kỹ thuật, quy trình lỗi thời hoặc tích hợp khó. Core là câu hỏi về lợi thế và chiến lược, không phải về số dòng code.
+A very complex legacy system may merely be Supporting or Generic. Complexity can come from technical debt, outdated workflows, or difficult integrations. Core is a question of advantage and strategy, not lines of code.
 
-### 10.3. Phân loại có thể thay đổi theo thời gian
+### 10.3. Classification Can Change Over Time
 
-Khi thị trường, chiến lược hoặc mô hình kinh doanh thay đổi, subdomain có thể chuyển loại. Một năng lực từng là Generic có thể trở thành Core khi tổ chức đầu tư tạo ra khác biệt. Một năng lực từng quan trọng có thể trở thành hàng hóa phổ biến khi thị trường chuẩn hóa.
+As the market, strategy, or business model changes, subdomains can shift categories. A capability that was once Generic can become Core when the organization invests to differentiate. A once-critical capability can become a commodity when the market standardizes.
 
-Vì vậy, cần ghi ngày đánh giá, giả định và người xác nhận, rồi xem lại khi chiến lược thay đổi.
+Therefore, record the evaluation date, assumptions, and confirmer, and review whenever strategy changes.
 
-## 11. Case study: nền tảng thương mại điện tử
+## 11. Case Study: E-Commerce Platform
 
-Giả sử một doanh nghiệp bán lẻ trực tuyến muốn tăng tỷ lệ chuyển đổi và giữ chân khách hàng. Họ cạnh tranh bằng khả năng đề xuất đúng sản phẩm, giá/ưu đãi phù hợp và giao hàng đáng tin cậy.
+Suppose an online retail business wants to increase conversion rates and customer retention. They compete on recommending the right products, offering suitable prices/promotions, and reliable delivery.
 
-### 11.1. Xác định mục tiêu
+### 11.1. Define Goals
 
-- Giúp khách tìm sản phẩm phù hợp nhanh hơn.
-- Tăng tỷ lệ mua hàng và giá trị đơn.
-- Giữ trải nghiệm giá minh bạch.
-- Giảm đơn bị hủy do thiếu hàng.
-- Giao hàng đúng cam kết.
-- Giải quyết khiếu nại và hoàn tiền rõ ràng.
+- Help customers find suitable products faster.
+- Increase purchase rate and order value.
+- Keep pricing experience transparent.
+- Reduce order cancellations due to stockouts.
+- Deliver on time as committed.
+- Resolve complaints and refunds clearly.
 
-### 11.2. Phân rã thành subdomain
+### 11.2. Decompose into Subdomains
 
-| Subdomain | Mục tiêu | Quy tắc/chuyên môn chính |
+| Subdomain | Goal | Key Rules / Expertise |
 | --- | --- | --- |
-| Product Discovery | Giúp khách tìm sản phẩm phù hợp | Search relevance, ranking, personalization |
-| Merchandising | Tổ chức danh mục và trưng bày | Campaign, placement, assortment |
-| Pricing & Promotion | Xác định giá và ưu đãi | Price rules, eligibility, stacking |
-| Order Management | Quản lý cam kết mua bán | Place, confirm, amend, cancel |
-| Inventory Management | Quản lý lượng hàng khả dụng | Reservation, allocation, release |
-| Payment Management | Quản lý nghĩa vụ thanh toán | Authorize, capture, void, refund |
-| Fulfillment & Delivery | Chuẩn bị và giao hàng | Pick, pack, handoff, delivery |
-| Customer Support | Hỗ trợ và giải quyết vấn đề | Case, complaint, return coordination |
-| Reporting & Reconciliation | Theo dõi và đối soát | Revenue, settlement, operational metrics |
+| Product Discovery | Help customers find suitable products | Search relevance, ranking, personalization |
+| Merchandising | Organize catalog and display | Campaigns, placement, assortment |
+| Pricing & Promotion | Determine prices and promotions | Price rules, eligibility, stacking |
+| Order Management | Manage purchase commitments | Place, confirm, amend, cancel |
+| Inventory Management | Manage available stock | Reservation, allocation, release |
+| Payment Management | Manage payment obligations | Authorize, capture, void, refund |
+| Fulfillment & Delivery | Prepare and deliver goods | Pick, pack, handoff, delivery |
+| Customer Support | Support and resolve issues | Cases, complaints, return coordination |
+| Reporting & Reconciliation | Track and reconcile | Revenue, settlement, operational metrics |
 
-### 11.3. Phân loại chiến lược
+### 11.3. Strategic Classification
 
-Giả định doanh nghiệp cạnh tranh chủ yếu bằng cá nhân hóa, tối ưu khuyến mại và trải nghiệm khám phá sản phẩm:
+Assuming the business competes primarily on personalization, promotion optimization, and product discovery experience:
 
-| Subdomain | Phân loại giả định | Lý do |
+| Subdomain | Hypothetical Classification | Rationale |
 | --- | --- | --- |
-| Product Discovery | Core | Năng lực đề xuất và xếp hạng tạo khác biệt |
-| Pricing & Promotion | Core | Chính sách giá linh hoạt hỗ trợ chuyển đổi và biên lợi nhuận |
-| Merchandising | Supporting | Cần thiết cho vận hành danh mục và chiến dịch |
-| Order Management | Supporting | Cần thiết để thực hiện giao dịch nhưng có thể theo quy trình phổ biến |
-| Inventory Management | Supporting | Quan trọng để tránh oversell; chưa phải lợi thế chính trong giả định này |
-| Payment Management | Generic | Dùng provider tiêu chuẩn, tích hợp qua contract |
-| Fulfillment & Delivery | Supporting | Có quy trình riêng nhưng có thể dựa vào đối tác logistics |
-| Customer Support | Supporting | Hỗ trợ trải nghiệm và giữ chân khách |
-| Reporting & Reconciliation | Supporting/Generic | Phụ thuộc mức độ khác biệt của analytics và quy định tài chính |
+| Product Discovery | Core | Recommendation and ranking capabilities differentiate |
+| Pricing & Promotion | Core | Flexible pricing policies drive conversion and margins |
+| Merchandising | Supporting | Required for catalog and campaign operations |
+| Order Management | Supporting | Necessary to execute transactions but can follow standard workflows |
+| Inventory Management | Supporting | Important to prevent overselling; not primary differentiator in this assumption |
+| Payment Management | Generic | Uses standard providers integrated via contracts |
+| Fulfillment & Delivery | Supporting | Has specific workflows but can rely on logistics partners |
+| Customer Support | Supporting | Supports customer experience and retention |
+| Reporting & Reconciliation | Supporting/Generic | Depends on differentiation of analytics and financial regulations |
 
-Phân loại này không phải kết luận chung cho mọi doanh nghiệp thương mại điện tử. Nếu doanh nghiệp sở hữu mạng lưới logistics vượt trội, Fulfillment có thể là Core. Nếu doanh nghiệp cung cấp dịch vụ thanh toán, Payment Management có thể là Core. Nhóm phải dựa trên chiến lược thật.
+This classification is not a universal conclusion for every e-commerce business. If a company owns a superior logistics network, Fulfillment may be Core. If a company provides payment services, Payment Management may be Core. Teams must base decisions on actual strategy.
 
-## 12. Từ Subdomain đến Bounded Context
+## 12. From Subdomains to Bounded Contexts
 
-Sau khi phân loại subdomain, nhóm xác định ranh giới model phù hợp. Bounded Context không phải cách đặt tên khác cho subdomain; nó là quyết định thiết kế về nơi một model có hiệu lực.
+After classifying subdomains, the team identifies suitable model boundaries. A Bounded Context is not just another name for a subdomain; it is a design decision about where a model holds true.
 
-Một mapping minh họa:
+An illustrative mapping:
 
-| Subdomain | Bounded Context đề xuất | Ghi chú |
+| Subdomain | Proposed Bounded Context | Notes |
 | --- | --- | --- |
-| Product Discovery | Discovery Context | Có model ranking và recommendation riêng |
-| Merchandising | Catalog/Merchandising Context | Có thể tách Catalog nếu ownership khác |
-| Pricing & Promotion | Pricing Context | Sở hữu price quote và promotion eligibility |
-| Order Management | Sales Context | Sở hữu Order aggregate và trạng thái thương mại |
-| Inventory Management | Inventory Context | Sở hữu Stock và Reservation |
-| Payment Management | Billing Context | Sở hữu payment lifecycle |
-| Fulfillment & Delivery | Shipping Context | Sở hữu Shipment và Delivery |
-| Customer Support | Support Context | Tham chiếu các ID và snapshot từ context khác |
-| Reporting & Reconciliation | Reporting Context hoặc data platform | Tiêu thụ event/projection từ các owner |
+| Product Discovery | Discovery Context | Has its own ranking and recommendation models |
+| Merchandising | Catalog/Merchandising Context | Can separate Catalog if ownership differs |
+| Pricing & Promotion | Pricing Context | Owns price quotes and promotion eligibility |
+| Order Management | Sales Context | Owns Order aggregate and commercial state |
+| Inventory Management | Inventory Context | Owns Stock and Reservation |
+| Payment Management | Billing Context | Owns payment lifecycle |
+| Fulfillment & Delivery | Shipping Context | Owns Shipment and Delivery |
+| Customer Support | Support Context | References IDs and snapshots from other contexts |
+| Reporting & Reconciliation | Reporting Context or data platform | Consumes events/projections from owners |
 
-### 12.1. Một subdomain có thể cần nhiều context
+### 12.1. One Subdomain May Need Multiple Contexts
 
-Fulfillment & Delivery có thể được chia thành Inventory Context và Shipping Context vì quản lý tồn kho và điều phối giao nhận có invariant, dữ liệu và nhịp thay đổi khác nhau.
+Fulfillment & Delivery can be split into Inventory Context and Shipping Context because stock management and delivery coordination have different invariants, data, and rates of change.
 
-### 12.2. Một context có thể hỗ trợ nhiều capability gần nhau
+### 12.2. One Context May Support Multiple Closely Related Capabilities
 
-Sales Context có thể sở hữu cả đặt hàng và một số quy tắc thương mại gắn chặt với Order. Nếu Pricing có mô hình và chính sách thay đổi độc lập, tách Pricing Context có thể hợp lý hơn.
+Sales Context can own both ordering and certain commercial rules tightly coupled to Order. If Pricing has an independent model and policies that change separately, splitting out Pricing Context may make more sense.
 
-### 12.3. Bounded Context cần được xác nhận bằng ranh giới mô hình
+### 12.3. Bounded Contexts Must Be Validated by Model Boundaries
 
-Hãy kiểm tra:
+Verify:
 
-- Thuật ngữ trong context có nhất quán không?
-- Aggregate có bảo vệ invariant rõ không?
-- Context có owner và lifecycle dữ liệu riêng không?
-- Thay đổi nội bộ có thể diễn ra mà ít ảnh hưởng context khác không?
-- Contract giữa context có đủ nhỏ và rõ không?
-- Có nhiều định nghĩa khác nhau đang bị ép dùng chung không?
+- Is terminology within the context consistent?
+- Do Aggregates protect clear invariants?
+- Does the context have its own owner and data lifecycle?
+- Can internal changes happen with minimal impact on other contexts?
+- Are contracts between contexts sufficiently small and clear?
+- Are different definitions being forced together?
 
-## 13. Xây dựng Context Map từ các quan hệ thực tế
+## 13. Building a Context Map from Real Relationships
 
-Sau khi xác định các context, nhóm mô tả cách chúng hợp tác. Context Map không chỉ là sơ đồ hộp nối bằng mũi tên; nó ghi nhận quan hệ, hướng phụ thuộc và cách bảo vệ model.
+After identifying contexts, the team describes how they collaborate. A Context Map is not merely boxes connected by arrows; it records relationships, dependency directions, and how models are protected.
 
 ~~~mermaid
 flowchart LR
@@ -480,335 +480,335 @@ flowchart LR
     SUPPORT -->|Query contracts / projections| SHIP
 ~~~
 
-Đây là sơ đồ minh họa. Trong triển khai thực tế, cần xác định chính xác ai phát command, ai phát event, event nào là fact và luồng nào được điều phối bằng Process Manager.
+This diagram is illustrative. In actual implementation, you must specify exactly who issues commands, who publishes events, which events are facts, and which flows are coordinated by a Process Manager.
 
-### 13.1. Upstream và downstream
+### 13.1. Upstream and Downstream
 
-Upstream là context cung cấp mô hình hoặc thông tin cho context khác. Downstream là context tiêu thụ thông tin đó. Quan hệ này giúp xác định bên nào chịu trách nhiệm công bố contract và bên nào cần bảo vệ model nội bộ.
+Upstream is the context providing models or information to another context. Downstream is the context consuming that information. This relationship clarifies which side is responsible for publishing contracts and which side must protect its internal model.
 
 ### 13.2. Anti-Corruption Layer
 
-Nếu consumer phải tiếp nhận mô hình bên ngoài có semantics khác, ACL chuyển đổi dữ liệu sang ngôn ngữ nội bộ. Ví dụ, Billing nhận OrderPlaced từ Sales nhưng chỉ lưu InvoiceRequest với các trường cần cho hóa đơn, không dùng Sales Order aggregate làm model của mình.
+If a consumer must ingest an external model with different semantics, an ACL translates the data into internal language. For example, Billing receives `OrderPlaced` from Sales but stores only an `InvoiceRequest` with fields needed for invoicing, without using Sales's `Order` aggregate as its own model.
 
 ### 13.3. Published Language
 
-Published Language là ngôn ngữ/contract được công bố để context khác tích hợp, ví dụ event schema hoặc API contract. Nó có thể dựa trên Ubiquitous Language của producer nhưng cần được thiết kế cho giao tiếp ổn định, có version và semantics rõ.
+Published Language is a documented language/contract published for other contexts to integrate against, such as event schemas or API contracts. It can be based on the producer's Ubiquitous Language but should be designed for stable, versioned communication with clear semantics.
 
-## 14. Kết nối Subdomain với chiến lược phát triển phần mềm
+## 14. Connecting Subdomains to Software Development Strategy
 
-Phân loại subdomain giúp quyết định nên đầu tư loại năng lực nào:
+Subdomain classification helps decide what kind of capability to invest in:
 
-| Loại subdomain | Hướng đầu tư thường gặp | Câu hỏi kiến trúc |
+| Subdomain Type | Common Investment Direction | Architectural Question |
 | --- | --- | --- |
-| Core | Đầu tư domain expert, modeler, kỹ sư; mô hình hóa sâu và kiểm thử kỹ | Làm thế nào tạo và bảo vệ khác biệt? |
-| Supporting | Xây vừa đủ theo quy trình riêng; cân nhắc cấu hình hoặc giải pháp sẵn có | Phần nào thực sự cần tùy biến? |
-| Generic | Mua, thuê, dùng dịch vụ hoặc package chuẩn | Tích hợp và quản lý rủi ro phụ thuộc ra sao? |
+| Core | Invest domain experts, modelers, engineers; deep modeling and thorough testing | How to create and protect differentiation? |
+| Supporting | Build just enough for custom workflows; consider configuration or off-the-shelf tools | Which parts truly need customization? |
+| Generic | Buy, rent, or use standard services or packages | How to integrate and manage dependency risks? |
 
-### 14.1. Core không có nghĩa phải tự xây mọi thứ
+### 14.1. Core Does Not Mean Building Everything from Scratch
 
-Một subdomain Core có thể sử dụng thư viện, cloud service hoặc hạ tầng tiêu chuẩn. Điều cần sở hữu là logic và năng lực tạo khác biệt. Ví dụ, doanh nghiệp có thể dùng database và message broker phổ biến nhưng tự phát triển thuật toán ranking.
+A Core subdomain can use standard libraries, cloud services, or infrastructure. What must be owned is the logic and capability that creates differentiation. For example, a company may use standard databases and message brokers while building its ranking algorithms in-house.
 
-### 14.2. Generic không có nghĩa là không quan trọng
+### 14.2. Generic Does Not Mean Unimportant
 
-Xác thực hoặc thanh toán có thể không tạo khác biệt nhưng lỗi ở đó vẫn gây hậu quả lớn. Generic thường cần độ tin cậy, bảo mật và kiểm soát tích hợp tốt; chỉ là tổ chức không nhất thiết tự phát minh lại năng lực phổ biến.
+Authentication or payments may not create differentiation, yet failures there still cause major consequences. Generic capabilities often require high reliability, security, and strong integration control; it simply means the organization does not need to reinvent common capabilities.
 
-### 14.3. Supporting không có nghĩa làm qua loa
+### 14.3. Supporting Does Not Mean Sloppy Work
 
-Supporting có thể chứa quy trình rất đặc thù. Nhóm cần đầu tư đủ để đáp ứng vận hành và bảo vệ rủi ro, nhưng không nên tiêu tốn nguồn lực Core vào việc xây một nền tảng tùy biến quá mức cho năng lực không tạo lợi thế.
+Supporting subdomains can contain highly specific workflows. The team must invest enough to meet operational needs and protect against risk, without draining Core resources to build an over-engineered custom platform for non-differentiating capabilities.
 
-## 15. Quy trình workshop xây dựng Ubiquitous Language
+## 15. Workshop Procedure for Building Ubiquitous Language
 
-Một workshop ban đầu có thể kéo dài từ 90 phút đến nửa ngày tùy phạm vi. Cần mời ít nhất một domain expert có kinh nghiệm thực tế, một người điều phối và các developer/analyst sẽ xây model.
+An initial workshop can last from 90 minutes to half a day depending on scope. Invite at least one domain expert with practical experience, a facilitator, and the developers/analysts who will build the model.
 
-### Chuẩn bị
+### Preparation
 
-- Chọn một quy trình hoặc capability cụ thể.
-- Chuẩn bị ví dụ thực tế và các tình huống lỗi.
-- Mời đúng người có quyền giải thích quy tắc.
-- Chuẩn bị bảng/board để ghi thuật ngữ, event, command, state và câu hỏi.
-- Thống nhất rằng glossary ban đầu là giả thuyết cần xác nhận.
+- Choose a specific process or capability.
+- Prepare real examples and error scenarios.
+- Invite the right people authorized to explain rules.
+- Prepare a board to record terms, events, commands, states, and questions.
+- Agree that the initial glossary is a hypothesis to be validated.
 
-### Phần 1: Kể lại quy trình
+### Part 1: Walk Through the Process
 
-Để chuyên gia mô tả một trường hợp thành công và một trường hợp thất bại. Người điều phối ghi các sự kiện đã xảy ra, hành động và trạng thái.
+Have the expert describe a successful scenario and a failure scenario. The facilitator records events that occurred, actions, and states.
 
-### Phần 2: Thu thập thuật ngữ
+### Part 2: Collect Terms
 
-Ghi lại danh từ, động từ, vai trò, trạng thái và quy tắc. Chưa vội tranh luận tên class.
+Record nouns, verbs, roles, states, and rules. Do not debate class names yet.
 
-### Phần 3: Làm rõ nghĩa
+### Part 3: Clarify Meanings
 
-Với từng thuật ngữ, hỏi định nghĩa, ví dụ, điều kiện và từ dễ nhầm. Đánh dấu thuật ngữ chưa thống nhất.
+For each term, ask for its definition, examples, conditions, and easily confused terms. Flag unaligned terms.
 
-### Phần 4: Chuẩn hóa ngôn ngữ
+### Part 4: Standardize the Language
 
-Chọn thuật ngữ chuẩn trong phạm vi context. Ghi alias và thuật ngữ không nên dùng.
+Choose the canonical term within the context scope. Record aliases and terms to avoid.
 
-### Phần 5: Kiểm tra bằng tình huống
+### Part 5: Test Against Scenarios
 
-Đưa các case biên để xem định nghĩa có đủ rõ không. Nếu hai người hiểu khác nhau, cần bổ sung semantics hoặc chia khái niệm.
+Introduce boundary cases to see if definitions are clear enough. If two people interpret differently, add semantics or split concepts.
 
-### Phần 6: Chuyển vào model và test
+### Part 6: Translate into Model and Tests
 
-Chọn một vài hành vi có giá trị để mô hình hóa. Viết test thể hiện quy tắc đã thống nhất và liên kết đến glossary.
+Pick a few high-value behaviors to model. Write tests expressing the agreed rules and link them to the glossary.
 
-### Đầu ra workshop
+### Workshop Outputs
 
-- Glossary theo context.
-- Danh sách câu hỏi còn mở.
-- Ví dụ và quy tắc được xác nhận.
-- Các domain event/command quan trọng.
-- Danh sách khái niệm cần model hóa.
-- Người chịu trách nhiệm cập nhật.
+- Context-scoped glossary.
+- List of open questions.
+- Confirmed examples and rules.
+- Key domain events/commands.
+- List of concepts to model.
+- Designated maintainers responsible for updates.
 
-## 16. Quy trình workshop phân loại Subdomain
+## 16. Workshop Procedure for Classifying Subdomains
 
-Workshop này tập trung vào bài toán và chiến lược, không bắt đầu từ class hoặc database.
+This workshop focuses on problems and strategy, not starting from classes or databases.
 
-### Bước 1: Ghi mục tiêu kinh doanh
+### Step 1: Record Business Goals
 
-Viết các kết quả tổ chức cần đạt, chẳng hạn tăng chuyển đổi, giảm thời gian giao hàng hoặc giảm rủi ro gian lận.
+Write down outcomes the organization needs to achieve, such as increasing conversion, reducing delivery time, or lowering fraud risk.
 
-### Bước 2: Liệt kê business capability
+### Step 2: List Business Capabilities
 
-Nhóm liệt kê các năng lực cần có để đạt mục tiêu. Có thể dùng value stream hoặc quy trình end-to-end để tránh bỏ sót capability hỗ trợ.
+The team lists capabilities needed to achieve those goals. A value stream or end-to-end flow can be used to avoid missing supporting capabilities.
 
-### Bước 3: Gom thành subdomain
+### Step 3: Group into Subdomains
 
-Nhóm các capability có mục tiêu, quy tắc và chuyên môn liên quan. Đặt tên theo ngôn ngữ nghiệp vụ.
+Group capabilities with related goals, rules, and expertise. Name them in business language.
 
-### Bước 4: Xác định sự khác biệt chiến lược
+### Step 4: Determine Strategic Differentiation
 
-Với mỗi subdomain, hỏi nó có tạo lợi thế, có bí quyết riêng, có tác động đến khách hàng và có giải pháp tiêu chuẩn phù hợp không.
+For each subdomain, ask whether it creates advantage, holds proprietary know-how, impacts customers, and has suitable standard solutions.
 
-### Bước 5: Phân loại Core/Supporting/Generic
+### Step 5: Classify Core/Supporting/Generic
 
-Ghi loại, lý do, giả định và độ tin cậy. Nếu chưa đủ thông tin, đánh dấu “chưa xác định” thay vì ép phân loại.
+Record the category, rationale, assumptions, and confidence level. If information is insufficient, mark “undetermined” rather than forcing a classification.
 
-### Bước 6: Xác định hướng đầu tư
+### Step 6: Define Investment Direction
 
-Quyết định phần nào cần đội chuyên môn và mô hình sâu; phần nào dùng giải pháp tiêu chuẩn; phần nào cần quy trình riêng nhưng giữ đơn giản.
+Decide which parts need specialized teams and deep models, which parts use standard solutions, and which parts need custom workflows kept simple.
 
-### Bước 7: Xác định owner và bounded context sơ bộ
+### Step 7: Identify Owners and Preliminary Bounded Contexts
 
-Chỉ định nhóm chịu trách nhiệm và đề xuất ranh giới model. Kiểm tra lại bằng ngôn ngữ, invariant, data ownership và quan hệ tích hợp.
+Assign responsible teams and propose model boundaries. Validate against language, invariants, data ownership, and integration relationships.
 
-### Bước 8: Review theo chiến lược
+### Step 8: Review Against Strategy
 
-Domain owner/product leadership xác nhận rằng phân loại phản ánh chiến lược thật, không phải sở thích kỹ thuật.
+Domain owners/product leadership confirm that classifications reflect real strategy, not technical preferences.
 
-## 17. Bộ tài liệu đầu ra tích hợp
+## 17. Integrated Output Documentation Set
 
-Sau hai workshop, nhóm nên có một bộ tài liệu ngắn, liên kết với nhau:
+After both workshops, the team should have a concise, interconnected set of documents:
 
-| Artifact | Nội dung | Owner gợi ý |
+| Artifact | Content | Suggested Owner |
 | --- | --- | --- |
-| Domain overview | Mục tiêu, khách hàng, phạm vi | Product/domain owner |
-| Subdomain map | Các phần bài toán và quan hệ | Domain analyst + experts |
-| Subdomain classification | Core/Supporting/Generic và lý do | Business/domain leadership |
-| Context map | Bounded Context và quan hệ tích hợp | Architecture/domain teams |
-| Ubiquitous Language glossary | Thuật ngữ và định nghĩa theo context | Owning team + domain expert |
-| Open questions | Giả định chưa được xác nhận | Người điều phối/owner |
-| Decision log/ADR | Quyết định và trade-off | Người có quyền quyết định |
-| Example/test catalog | Tình huống minh họa và quy tắc | Developer + domain expert |
+| Domain overview | Goals, customers, scope | Product/domain owner |
+| Subdomain map | Problem areas and relationships | Domain analyst + experts |
+| Subdomain classification | Core/Supporting/Generic and rationale | Business/domain leadership |
+| Context map | Bounded Contexts and integration relationships | Architecture/domain teams |
+| Ubiquitous Language glossary | Terms and definitions by context | Owning team + domain expert |
+| Open questions | Unconfirmed assumptions | Facilitator/owner |
+| Decision log/ADR | Decisions and trade-offs | Authorized decision-maker |
+| Example/test catalog | Illustrative scenarios and rules | Developer + domain expert |
 
-### 17.1. Liên kết thay vì sao chép
+### 17.1. Link Instead of Duplicate
 
-Glossary, context map và ADR có thể nằm ở những tài liệu khác nhau, nhưng nên liên kết đến nhau. Tránh copy cùng một định nghĩa vào nhiều nơi rồi để chúng lệch nhau.
+The glossary, context map, and ADRs can live in separate documents, but they should link to one another. Avoid copying the same definition into multiple places and letting them drift apart.
 
-### 17.2. Tài liệu phải phản ánh model hiện tại
+### 17.2. Documentation Must Reflect the Current Model
 
-Khi một thuật ngữ hoặc ranh giới thay đổi, cần cập nhật code, test, glossary và contract liên quan. Tài liệu không nên chỉ là kết quả workshop cũ.
+When a term or boundary changes, update the related code, tests, glossary, and contracts. Documentation must not remain merely an artifact of an old workshop.
 
-## 18. Ví dụ chuyển từ ngôn ngữ mơ hồ sang ngôn ngữ chính xác
+## 18. Examples of Moving from Ambiguous to Precise Language
 
-Các câu dưới đây thường xuất hiện trong trao đổi nhưng chưa đủ chính xác:
+The phrases below frequently appear in discussions yet lack precision:
 
-| Câu mơ hồ | Câu hỏi cần làm rõ | Cách diễn đạt có thể chính xác hơn |
+| Ambiguous Phrase | Clarifying Question | Potentially More Precise Expression |
 | --- | --- | --- |
-| Đơn đã thanh toán | Đã authorization hay capture? | PaymentAuthorized hoặc PaymentCaptured |
-| Hàng đã trừ | Đã reserve, pick hay ship? | StockReserved, ItemsPicked hoặc ShipmentDispatched |
-| Đơn đã xong | Sales hoàn tất, thanh toán hoàn tất hay giao hàng hoàn tất? | OrderConfirmed, PaymentCaptured, DeliveryCompleted |
-| Khách hợp lệ | Hợp lệ để đăng nhập, mua chịu hay nhận khuyến mại? | AccountVerified, EligibleForCredit, PromotionEligible |
-| Đơn bị hủy | Hủy trước hay sau khi thu tiền/giao hàng? | OrderCancelled, PaymentRefundRequested, ReturnInitiated |
-| Giá cuối cùng | Giá niêm yết, giá sau khuyến mại hay số tiền đã thu? | ListPrice, QuotedPrice, OrderTotal, CapturedAmount |
+| Order is paid | Authorized or captured? | `PaymentAuthorized` or `PaymentCaptured` |
+| Stock deducted | Reserved, picked, or shipped? | `StockReserved`, `ItemsPicked`, or `ShipmentDispatched` |
+| Order done | Sales finished, payment finished, or delivery finished? | `OrderConfirmed`, `PaymentCaptured`, `DeliveryCompleted` |
+| Valid customer | Valid to log in, buy on credit, or receive promotion? | `AccountVerified`, `EligibleForCredit`, `PromotionEligible` |
+| Order cancelled | Cancelled before or after capture/delivery? | `OrderCancelled`, `PaymentRefundRequested`, `ReturnInitiated` |
+| Final price | List price, post-promotion price, or collected amount? | `ListPrice`, `QuotedPrice`, `OrderTotal`, `CapturedAmount` |
 
-Không nhất thiết dùng tên tiếng Anh trong mọi tổ chức. Điều quan trọng là thuật ngữ được chọn có nghĩa rõ và được dùng nhất quán trong context. Tên code có thể dùng tiếng Anh theo convention dự án, nhưng glossary nên giải thích chính xác bằng ngôn ngữ mà domain expert hiểu.
+English names are not mandatory in every organization. What matters is that chosen terms have clear meanings and are used consistently within the context. Code names may use English per project convention, while the glossary should explain them precisely in the language domain experts understand.
 
-## 19. Kiểm chứng ngôn ngữ và phân loại bằng tình huống
+## 19. Validating Language and Classification with Scenarios
 
-Một glossary chỉ có định nghĩa chưa chắc đủ. Hãy kiểm tra bằng ví dụ:
+A glossary with definitions alone may not be enough. Test it with examples:
 
-### Tình huống A: Thanh toán được authorization nhưng chưa capture
+### Scenario A: Payment Is Authorized but Not Yet Captured
 
-Hỏi:
+Ask:
 
-- Sales có coi đơn đã thanh toán không?
-- Billing đang ở trạng thái nào?
-- Shipping có được tạo shipment không?
-- Khi đơn bị hủy, cần void hay refund?
+- Does Sales consider the order paid?
+- What state is Billing in?
+- Can Shipping create a shipment?
+- When the order is cancelled, do we void or refund?
 
-Nếu các nhóm trả lời khác nhau, cần làm rõ semantics và contract.
+If teams give different answers, clarify semantics and contracts.
 
-### Tình huống B: Hàng đã được reserve nhưng khách hủy đơn
+### Scenario B: Stock Is Reserved, Then Customer Cancels Order
 
-Hỏi:
+Ask:
 
-- Ai phát lệnh release reservation?
-- Reservation có thể hết hạn tự động không?
-- Inventory ghi nhận event nào?
-- Sales đổi trạng thái Order khi nào?
+- Who issues the release reservation command?
+- Can a reservation expire automatically?
+- Which event does Inventory record?
+- When does Sales change Order status?
 
-Tình huống giúp kiểm tra ranh giới giữa Order và Reservation.
+This scenario checks the boundary between Order and Reservation.
 
-### Tình huống C: Doanh nghiệp thay đổi chiến lược
+### Scenario C: Business Strategy Changes
 
-Nếu tổ chức chuyển từ bán lẻ thông thường sang cạnh tranh bằng giao hàng siêu nhanh, Inventory allocation hoặc Delivery optimization có thể trở thành Core. Nhóm cần xem lại classification thay vì giữ nhãn cũ theo thói quen.
+If the organization shifts from general retail to competing on ultra-fast delivery, Inventory allocation or Delivery optimization may become Core. The team must revisit the classification rather than keeping old labels out of habit.
 
-## 20. Đánh giá chất lượng Ubiquitous Language
+## 20. Evaluating Ubiquitous Language Quality
 
-Ngôn ngữ chung có chất lượng khi:
+A Ubiquitous Language has high quality when:
 
-- Domain expert và developer hiểu cùng một nghĩa khi dùng thuật ngữ.
-- Một thuật ngữ có định nghĩa và ví dụ trong đúng context.
-- Các từ gần nghĩa được phân biệt.
-- Tên hành vi thể hiện ý định nghiệp vụ.
-- Event diễn đạt fact đã xảy ra.
-- State có ý nghĩa và transition rõ.
-- Code, test, API và tài liệu không mâu thuẫn.
-- Thuật ngữ có thể được thay đổi khi hiểu biết mới xuất hiện.
+- Domain experts and developers understand the exact same meaning when using a term.
+- A term has a definition and examples in the right context.
+- Closely related terms are clearly distinguished.
+- Behavior names express business intent.
+- Events express facts that have happened.
+- States have clear meanings and transitions.
+- Code, tests, APIs, and documentation do not contradict each other.
+- Terms can evolve when new insights emerge.
 
-Có thể dùng một số câu hỏi kiểm tra:
+You can use several check questions:
 
-1. Khi đọc tên method, domain expert có hiểu hành động không?
-2. Khi đọc event, consumer có biết fact nào đã xảy ra không?
-3. Có field/status nào mà hai team diễn giải khác nhau không?
-4. Có từ nào được dùng cho nhiều khái niệm không?
-5. Một người mới có thể tìm định nghĩa và owner ở đâu?
+1. When reading a method name, does the domain expert understand the action?
+2. When reading an event, does the consumer know which fact occurred?
+3. Are there any fields/statuses that two teams interpret differently?
+4. Is any word used for multiple distinct concepts?
+5. Where can a newcomer find definitions and owners?
 
-## 21. Đánh giá chất lượng Subdomain Classification
+## 21. Evaluating Subdomain Classification Quality
 
-Phân loại subdomain có chất lượng khi:
+Subdomain classification has high quality when:
 
-- Các subdomain mô tả bài toán/năng lực có ý nghĩa.
-- Mỗi subdomain có mục tiêu và phạm vi tương đối rõ.
-- Core được chứng minh bằng lợi thế chiến lược, không chỉ độ khó kỹ thuật.
-- Supporting và Generic không bị xem nhẹ về độ tin cậy/rủi ro.
-- Lý do phân loại được ghi lại.
-- Có owner và hướng đầu tư.
-- Các giả định chưa chắc chắn được đánh dấu.
-- Có thời điểm review khi chiến lược thay đổi.
+- Subdomains describe meaningful problems/capabilities.
+- Each subdomain has a relatively clear goal and scope.
+- Core is justified by strategic advantage, not merely technical difficulty.
+- Supporting and Generic are not neglected regarding reliability/risk.
+- Classification rationales are documented.
+- Owners and investment directions exist.
+- Uncertain assumptions are flagged.
+- Review triggers exist when strategy changes.
 
-Nếu tất cả subdomain đều được đánh dấu Core, nhóm chưa thực sự ưu tiên. Nếu Generic được chọn chỉ vì có vendor, cần xem giải pháp có đáp ứng quy định, tích hợp và rủi ro không.
+If every subdomain is marked Core, the team has not truly prioritized. If Generic is chosen only because a vendor exists, check whether the solution meets regulatory, integration, and risk requirements.
 
-## 22. Những sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Dùng một glossary toàn cục cho mọi context | Ép các khái niệm khác nghĩa thành một định nghĩa | Duy trì Ubiquitous Language theo bounded context |
-| Để developer tự đặt tên mà không xác nhận với chuyên gia | Code dùng thuật ngữ không đúng nghiệp vụ | Workshop và kiểm chứng bằng ví dụ |
-| Chỉ thu thập danh từ | Bỏ sót hành vi, event và quy tắc | Ghi cả động từ, trạng thái, event và policy |
-| Dùng command và event thay thế nhau | Không phân biệt yêu cầu với fact đã xảy ra | Dùng tên command ở dạng ý định, event ở dạng fact |
-| Coi Domain, Subdomain và Bounded Context là một | Chia sai ranh giới problem/solution space | Xác định riêng domain, phần bài toán và ranh giới model |
-| Chia subdomain theo màn hình hoặc bảng | Phân rã theo UI/storage thay vì năng lực | Bắt đầu từ business capability và quy tắc |
-| Phân loại Core theo độ phức tạp code | Đầu tư sai chỗ | Đánh giá lợi thế, giá trị khách hàng và chiến lược |
-| Gọi mọi thứ quan trọng là Core | Không còn khả năng ưu tiên | So sánh differentiation và market availability |
-| Coi Generic là không quan trọng | Bỏ qua security, reliability và compliance | Dùng giải pháp chuẩn nhưng quản lý rủi ro nghiêm túc |
-| Ép quan hệ subdomain–context là một-một | Bỏ qua ownership và mô hình thực tế | Xác nhận bằng language, invariant và integration |
-| Không ghi giả định và độ tin cậy | Phân loại tạm thời bị xem là sự thật | Ghi lý do, owner và ngày review |
-| Tạo glossary rồi không cập nhật | Code và tài liệu dần lệch nhau | Gắn cập nhật language với thay đổi model/contract |
-| Dùng tên trạng thái chung như DONE/PAID | Consumer hiểu sai fact nghiệp vụ | Đặt tên theo semantics cụ thể |
+| Using one global glossary for all contexts | Forces distinct concepts into one definition | Maintain Ubiquitous Language per bounded context |
+| Letting developers invent names without expert confirmation | Code uses inaccurate business terminology | Run workshops and validate with examples |
+| Collecting only nouns | Misses behaviors, events, and rules | Record verbs, states, events, and policies too |
+| Using commands and events interchangeably | Blurs requests with facts that occurred | Name commands as intent, events as facts |
+| Treating Domain, Subdomain, and Bounded Context as identical | Wrong problem/solution space boundaries | Define domain, problem areas, and model boundaries separately |
+| Splitting subdomains by screen or table | Decomposes by UI/storage instead of capability | Start from business capabilities and rules |
+| Classifying Core by code complexity | Misallocated investment | Evaluate advantage, customer value, and strategy |
+| Calling everything important Core | Loses ability to prioritize | Compare differentiation and market availability |
+| Treating Generic as unimportant | Neglects security, reliability, and compliance | Use standard solutions while managing risk seriously |
+| Forcing 1-to-1 subdomain–context mapping | Ignores ownership and real models | Validate via language, invariants, and integration |
+| Failing to record assumptions and confidence | Temporary classifications treated as facts | Document rationale, owner, and review date |
+| Creating a glossary and never updating it | Code and docs gradually drift apart | Tie language updates to model/contract changes |
+| Using generic status names like DONE/PAID | Consumers misread business facts | Name according to specific semantics |
 
-## 23. Quy trình thực hành tổng hợp
+## 23. Integrated Practice Workflow
 
-Một nhóm có thể thực hiện theo trình tự sau để đi từ domain overview đến ngôn ngữ chung và phân loại subdomain.
+A team can follow this sequence to go from domain overview to Ubiquitous Language and subdomain classification.
 
-### Bước 1: Chọn domain và mục tiêu
+### Step 1: Choose Domain and Goals
 
-Viết ngắn gọn tổ chức phục vụ ai, tạo giá trị gì và phạm vi nào đang được xem xét.
+Briefly state who the organization serves, what value it creates, and what scope is under review.
 
-### Bước 2: Mời domain expert và người vận hành
+### Step 2: Invite Domain Experts and Operations Staff
 
-Chọn người hiểu cả quy tắc thường ngày lẫn ngoại lệ. Xác định người điều phối và người ghi nhận kết quả.
+Select people who understand both routine rules and exceptions. Designate a facilitator and a scribe.
 
-### Bước 3: Kể lại một số quy trình thực tế
+### Step 3: Walk Through Real Processes
 
-Chọn trường hợp thành công, thất bại và ngoại lệ. Ghi event, command, state, actor và decision.
+Pick success, failure, and exception cases. Record events, commands, states, actors, and decisions.
 
-### Bước 4: Thu thập và làm rõ thuật ngữ
+### Step 4: Collect and Clarify Terminology
 
-Ghi danh từ, động từ, trạng thái, policy và rule. Tìm synonyms, homonyms và từ mơ hồ.
+Record nouns, verbs, states, policies, and rules. Look for synonyms, homonyms, and ambiguous words.
 
-### Bước 5: Tạo glossary theo context sơ bộ
+### Step 5: Draft Context-Scoped Glossary
 
-Định nghĩa thuật ngữ, ví dụ, từ dễ nhầm và owner. Đánh dấu các điểm chưa thống nhất.
+Define terms, examples, easily confused terms, and owners. Mark unresolved points.
 
-### Bước 6: Liệt kê business capabilities
+### Step 6: List Business Capabilities
 
-Xác định các năng lực cần thiết để tạo giá trị cho khách hàng và vận hành tổ chức.
+Identify capabilities required to create customer value and run operations.
 
-### Bước 7: Gom thành subdomain
+### Step 7: Group into Subdomains
 
-Nhóm capability có mục tiêu và chuyên môn liên quan. Kiểm tra ranh giới bằng quy tắc và quy trình thực tế.
+Group capabilities with related goals and expertise. Check boundaries against real rules and processes.
 
-### Bước 8: Phân loại Core/Supporting/Generic
+### Step 8: Classify Core/Supporting/Generic
 
-Đánh giá lợi thế cạnh tranh, giá trị khách hàng, bí quyết riêng, market availability và mức đầu tư.
+Assess competitive advantage, customer value, proprietary know-how, market availability, and investment level.
 
-### Bước 9: Xác định bounded context và owner
+### Step 9: Define Bounded Contexts and Owners
 
-Đề xuất model boundary, nhóm chịu trách nhiệm, public contract và các context liên quan.
+Propose model boundaries, responsible teams, public contracts, and related contexts.
 
-### Bước 10: Vẽ Context Map
+### Step 10: Draw the Context Map
 
-Ghi upstream/downstream, Published Language, ACL và quan hệ điều phối/choreography nếu cần.
+Document upstream/downstream, Published Language, ACLs, and orchestration/choreography relationships if needed.
 
-### Bước 11: Kiểm chứng bằng tình huống và test
+### Step 11: Validate with Scenarios and Tests
 
-Dùng ví dụ thực tế để kiểm tra glossary, policy, state transition và event semantics. Chuyển các quy tắc quan trọng thành test.
+Use real examples to test the glossary, policies, state transitions, and event semantics. Turn critical rules into tests.
 
-### Bước 12: Ghi quyết định và kế hoạch đầu tư
+### Step 12: Record Decisions and Investment Plan
 
-Lưu lý do phân loại, giả định, owner, hướng build/buy/integrate và thời điểm review.
+Store classification rationales, assumptions, owners, build/buy/integrate directions, and review dates.
 
-### Bước 13: Duy trì và xem xét lại
+### Step 13: Maintain and Revisit
 
-Khi chiến lược, thị trường hoặc quy trình thay đổi, cập nhật subdomain map, glossary, context map và model.
+When strategy, markets, or processes change, update the subdomain map, glossary, context map, and model.
 
-## 24. Nguyên tắc thực hành
+## 24. Practice Principles
 
-Khi xây dựng ngôn ngữ chung và phân loại các miền con, nhóm nên nhớ:
+When building Ubiquitous Language and classifying subdomains, remember:
 
-- **Bắt đầu từ mục tiêu kinh doanh.** Domain được hiểu qua vấn đề và giá trị tổ chức tạo ra.
-- **Khám phá bằng tình huống thật.** Ngoại lệ và quyết định làm lộ ra quy tắc ẩn.
-- **Duy trì Ubiquitous Language theo context.** Không ép một từ có cùng nghĩa ở mọi nơi.
-- **Ghi cả danh từ, động từ, event và state.** Mô hình cần diễn đạt hành vi chứ không chỉ dữ liệu.
-- **Phân biệt command với event.** Một bên yêu cầu hành động, bên kia ghi nhận fact.
-- **Phân biệt domain, subdomain và bounded context.** Problem space và model boundary là hai góc nhìn khác nhau.
-- **Phân rã theo năng lực và quy tắc.** Không chia chỉ theo màn hình, bảng hoặc team.
-- **Phân loại Core theo lợi thế chiến lược.** Complexity kỹ thuật không đủ để kết luận.
-- **Đầu tư phù hợp cho Supporting và Generic.** Không cần tự xây mọi thứ nhưng vẫn phải quản lý rủi ro.
-- **Không ép mapping một-một.** Xác định context dựa trên language, invariant, ownership và cách thay đổi.
-- **Ghi lý do và giả định.** Phân loại cần có căn cứ và thời điểm xem xét lại.
-- **Đưa ngôn ngữ vào code, test và contract.** Glossary không thể thay thế mô hình thực thi.
-- **Liên kết artifact.** Subdomain map, context map, glossary, ADR và test phải hỗ trợ lẫn nhau.
-- **Cập nhật khi hiểu biết thay đổi.** DDD là quá trình học hỏi liên tục.
+- **Start from business goals.** Domains are understood through the problems and value an organization creates.
+- **Discover through real scenarios.** Exceptions and decisions expose hidden rules.
+- **Maintain Ubiquitous Language per context.** Do not force one word to mean the same thing everywhere.
+- **Capture nouns, verbs, events, and states.** Models must express behavior, not just data.
+- **Distinguish commands from events.** One requests action; the other records a fact.
+- **Distinguish domain, subdomain, and bounded context.** Problem space and model boundary are two different lenses.
+- **Decompose by capability and rules.** Do not split solely by screens, tables, or teams.
+- **Classify Core by strategic advantage.** Technical complexity is not enough to conclude Core.
+- **Invest appropriately in Supporting and Generic.** You do not have to build everything yourself, yet risk still requires management.
+- **Do not force one-to-one mappings.** Determine contexts from language, invariants, ownership, and change patterns.
+- **Record rationales and assumptions.** Classifications need justification and review dates.
+- **Embed language into code, tests, and contracts.** A glossary cannot replace an executable model.
+- **Link artifacts together.** Subdomain maps, context maps, glossaries, ADRs, and tests must reinforce each other.
+- **Update as understanding evolves.** DDD is a continuous learning process.
 
-Ubiquitous Language giúp các thành viên nói cùng một nghĩa trong từng bounded context; subdomain classification giúp tổ chức biết phần năng lực nào tạo khác biệt và cần đầu tư sâu. Khi nhóm khám phá cả hai cùng domain expert, phân biệt rõ problem space với model boundary và kiểm chứng bằng ví dụ thực tế, kết quả không chỉ là tài liệu. Nó trở thành cơ sở để thiết kế context, phân quyền ownership, chọn giải pháp build/buy và tập trung nguồn lực vào những năng lực có giá trị chiến lược.
+Ubiquitous Language helps members speak the same meaning within each bounded context; subdomain classification helps the organization see which capabilities differentiate and warrant deep investment. When a team explores both alongside domain experts, clearly separates problem space from model boundaries, and validates with concrete examples, the result is more than documentation. It becomes the foundation for designing contexts, assigning ownership, choosing build/buy options, and focusing resources on strategically valuable capabilities.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Ubiquitous Language là gì và vì sao nó cần được duy trì trong một bounded context?
-2. Phân biệt Domain, Subdomain và Bounded Context bằng một ví dụ bạn biết.
-3. Vì sao một từ như Customer hoặc Order có thể có nghĩa khác giữa các context?
-4. Những kỹ thuật nào giúp khám phá thuật ngữ, hành vi, event và invariant từ domain expert?
-5. Phân biệt command, event và state bằng ví dụ đặt hàng.
-6. Core, Supporting và Generic Subdomain khác nhau ở vai trò chiến lược nào?
-7. Vì sao độ phức tạp kỹ thuật không đủ để kết luận một subdomain là Core?
-8. Một subdomain có thể được triển khai qua nhiều bounded context trong trường hợp nào?
-9. Làm thế nào để xác định một subdomain có thể dùng giải pháp tiêu chuẩn thay vì tự phát triển?
-10. Published Language và Anti-Corruption Layer hỗ trợ quan hệ giữa các context ra sao?
-11. Những artifact nào nên được tạo sau workshop ngôn ngữ chung và phân loại subdomain?
-12. Làm thế nào để kiểm chứng glossary bằng tình huống và test?
-13. Khi chiến lược kinh doanh thay đổi, việc phân loại subdomain cần được xem xét lại như thế nào?
-14. Hãy chọn một domain thực tế, xây glossary cho ít nhất một context, phân rã domain thành subdomain, phân loại Core/Supporting/Generic và đề xuất bounded context cùng context map.
+1. What is Ubiquitous Language, and why must it be maintained within a bounded context?
+2. Distinguish Domain, Subdomain, and Bounded Context using an example you know.
+3. Why can a word like Customer or Order have different meanings across contexts?
+4. What techniques help elicit terms, behaviors, events, and invariants from domain experts?
+5. Distinguish command, event, and state using an ordering example.
+6. How do Core, Supporting, and Generic Subdomains differ in strategic role?
+7. Why is technical complexity insufficient to conclude a subdomain is Core?
+8. In what situations can one subdomain be implemented across multiple bounded contexts?
+9. How do you determine when a subdomain can use a standard solution instead of custom development?
+10. How do Published Language and Anti-Corruption Layers support relationships between contexts?
+11. Which artifacts should be produced after workshops on Ubiquitous Language and subdomain classification?
+12. How do you validate a glossary using scenarios and tests?
+13. When business strategy changes, how should subdomain classifications be revisited?
+14. Choose a real domain, build a glossary for at least one context, decompose the domain into subdomains, classify Core/Supporting/Generic, and propose bounded contexts along with a context map.

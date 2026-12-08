@@ -1,68 +1,68 @@
-# Quy hoạch động trên đoạn và lựa chọn điểm tách
+# Interval Dynamic Programming and Split-Point Selection
 
-Trong **quy hoạch động cấu trúc (structural dynamic programming)**, nhiều bài toán không chọn từng phần tử độc lập mà cần tìm **cách tổ chức một đoạn**: nên đặt dấu ngoặc ở đâu, cắt một vật thể tại đâu, ghép hai phần nào trước hoặc chọn phần tử nào làm gốc. Khi một lựa chọn đầu tiên chia đoạn hiện tại thành hai đoạn nhỏ, ta có thể dùng **quy hoạch động trên đoạn (interval DP)** để tránh giải lặp lại vô số bài toán con.
+In **structural dynamic programming**, many problems do not pick individual elements independently; instead, they seek **how to organize an interval**: where to place parentheses, where to cut an object, which two parts to merge first, or which element to pick as root. When an initial choice splits the current interval into two smaller intervals, **interval dynamic programming (interval DP)** avoids solving overlapping subproblems repeatedly.
 
-Mô hình điển hình: đặt dp[l][r] là giá trị tối ưu khi giải một đoạn từ l tới r. Thử các điểm tách k hợp lệ, kết hợp kết quả tối ưu của các đoạn con, chọn phương án tốt nhất. Phần khó nhất không nằm ở việc viết ba vòng for, mà là xác định rõ **ý nghĩa trạng thái, điều kiện cơ sở, miền điểm tách, chi phí khi kết hợp và thứ tự tính**.
+Typical model: define `dp[l][r]` as the optimal value for solving the interval from `l` to `r`. Try all valid split points `k`, combine the optimal results of the two subintervals, and pick the best choice. The hardest part is not writing three nested loops, but precisely defining **state semantics, base cases, valid split ranges, combination cost, and evaluation order**.
 
-Bài học thuộc nhóm **Quy hoạch động cấu trúc** của Computer Science Algorithms, với trọng tâm **“Quy hoạch động trên đoạn và lựa chọn điểm tách”**. Hai ví dụ xuyên suốt là **nhân chuỗi ma trận (Matrix Chain Multiplication)** và **cắt một thanh với chi phí tối thiểu**. Chúng có công thức gần giống nhau nhưng **điểm tách mang ý nghĩa khác nhau**; học đúng sự khác biệt sẽ giúp tránh áp dụng máy móc một mẫu code cho mọi đề.
+This lesson belongs to **Structural Dynamic Programming** in Computer Science Algorithms, focusing on **"Interval Dynamic Programming and Split-Point Selection"**. Two running examples are **Matrix Chain Multiplication** and **Minimum-Cost Stick Cutting**. They have similar-looking recurrences, yet **their split points carry different meanings**; understanding that distinction prevents mechanically applying one code template to every problem.
 
-## 1. Khi nào một bài toán có cấu trúc đoạn?
+## 1. When Does a Problem Have Interval Structure?
 
-Các dấu hiệu hữu ích:
+Helpful indicators:
 
-- Đầu vào là một **dãy có thứ tự cố định**, ví dụ chuỗi ma trận A1, A2, ..., An hoặc danh sách các vị trí cắt trên một thanh.
-- Cần tối ưu cách **đặt dấu ngoặc, chia một khoảng, chọn điểm cắt hoặc xác định phần tử làm gốc**.
-- Sau khi chọn một điểm tách, phần công việc còn lại phân rã thành hai bài toán con nằm trong **những đoạn nhỏ hơn**.
-- Lời giải của nhiều bài toán lớn cùng dùng lại chi phí tối ưu của một đoạn con giống nhau.
-- Giá trị tối ưu của đoạn cha có thể tính từ **giá trị của hai con và chi phí ghép/tách**.
+- The input is a **sequence with a fixed order**, such as a chain of matrices A1, A2, ..., An or a list of cut positions along a stick.
+- You need to optimize **parenthesization, interval partitioning, cut ordering, or root selection**.
+- After fixing one split choice, the remaining work decomposes into two subproblems over **smaller intervals**.
+- Solutions to many larger subproblems reuse the optimal cost of the same subinterval.
+- The parent interval's optimal value can be computed from **the two child values plus a merge/split cost**.
 
-Không phải cứ có một dãy và hai chỉ số là dùng interval DP. Nếu kết quả chỉ phụ thuộc vài phần tử kề trước, DP một chiều có thể đủ. Nếu việc chọn điểm tách khiến hai nửa vẫn tương tác qua thông tin chưa lưu, trạng thái dp[l][r] **chưa đủ** và cần thêm tham số hoặc đổi cách mô hình hóa.
+Merely having a sequence and two indices does not imply interval DP. If the result depends only on a few preceding elements, 1D DP may suffice. If choosing a split leaves the two halves interacting through untracked information, `dp[l][r]` **is insufficient**, requiring extra parameters or a different model.
 
-**Tư duy thiết kế:** sau khi cố định một lựa chọn k, hãy thử hỏi “hai đoạn con có thật sự độc lập nếu chỉ biết l, r và k không?”. Nếu có, tính tối ưu con là ứng viên tốt cho DP; nếu không, đừng vội viết dp hai chiều.
+**Design check:** after fixing a choice `k`, ask "are the two subintervals truly independent given only `l`, `r`, and `k`?" If yes, optimal substructure makes it a good DP candidate; if not, do not rush into writing a 2D `dp` table.
 
-## 2. Quy ước đoạn đóng và đoạn nửa mở
+## 2. Closed and Half-Open Interval Conventions
 
-Hai cách ký hiệu phổ biến:
+Common notations:
 
-| Quy ước | Các phần tử được xét | Độ dài | Trường hợp cơ sở thường gặp |
+| Convention | Elements included | Length | Typical base case |
 | --- | --- | --- | --- |
-| Đoạn **đóng [l,r]** | l, l+1, ..., r | r−l+1 | l=r: một phần tử |
-| Đoạn **nửa mở [l,r)** | l, l+1, ..., r−1 | r−l | r−l bằng 0 hoặc 1 tùy bài |
-| Đoạn giữa **hai mốc biên** (l,r) | Các mốc tách ở chỉ số l+1..r−1 | r−l−1 mốc nội bộ | r=l+1: không còn điểm tách |
+| **Closed** interval `[l,r]` | l, l+1, ..., r | r−l+1 | l=r: single element |
+| **Half-open** interval `[l,r)` | l, l+1, ..., r−1 | r−l | r−l equals 0 or 1 depending on problem |
+| Interval between **boundary markers** `(l,r)` | Split markers at indices l+1..r−1 | r−l−1 interior markers | r=l+1: no splits left |
 
-Bài **nhân chuỗi ma trận** ở phần dưới dùng [l,r] với l và r là **chỉ số ma trận** từ 0 tới n−1. Một điểm tách k chia thành [l,k] và [k+1,r] với l ≤ k < r.
+The **Matrix Chain Multiplication** problem below uses `[l,r]` where `l` and `r` are **matrix indices** from 0 to n−1. A split `k` divides into `[l,k]` and `[k+1,r]` with `l ≤ k < r`.
 
-Bài **cắt thanh** dùng hai biên l,r là **chỉ số trong mảng tọa độ đã sắp xếp**; chỉ những mốc k nằm giữa l và r mới là điểm cắt được phép chọn. Hai bài toán có bảng hai chiều nhưng **khác định nghĩa trạng thái và phạm vi k**.
+The **stick-cutting** problem uses boundary indices `l, r` **into a sorted coordinate array**; only markers `k` strictly between `l` and `r` are valid cuts. Both problems use a 2D table, yet **differ in state definition and `k` bounds**.
 
-Đây là nguồn lỗi off-by-one rất thường gặp: đoạn nửa mở và đoạn đóng không được thay qua lại mà giữ nguyên công thức split. Mọi khi triển khai nên viết ra bằng lời “đoạn này chứa phần tử nào” và kiểm tra với đoạn có đúng 1 hoặc 2 phần tử.
+This is one of the most frequent sources of off-by-one bugs: closed and half-open intervals cannot be swapped while keeping the same split formula. Always state explicitly in words "which elements this interval represents" and verify on intervals of size 1 or 2.
 
-## 3. Khuôn cơ bản của interval DP
+## 3. Basic Skeleton of Interval DP
 
-Với dạng tối thiểu hóa chi phí tách đoạn đóng, công thức minh họa là:
+For minimizing split cost on closed intervals, an illustrative recurrence is:
 
 ~~~text
-dp[l][r] = min theo k hợp lệ của:
+dp[l][r] = min over valid k of:
            dp[l][k] + dp[k+1][r] + combineCost(l,k,r).
 ~~~
 
-Cách đọc:
+How to read it:
 
-1. **Trạng thái:** dp[l][r] là giá trị tối ưu cho bài toán con bao gồm các phần tử l..r.
-2. **Base case:** đoạn một phần tử có lời giải trực tiếp, ví dụ 0 phép nhân để “nhân” một ma trận.
-3. **Ứng viên:** với mỗi k trong [l,r−1], tạo hai đoạn con [l,k] và [k+1,r].
-4. **Phép ghép:** cộng chi phí giải hai đoạn con và chi phí phát sinh khi kết hợp.
-5. **Lấy tối ưu:** min nếu mục tiêu là ít chi phí nhất, max nếu mục tiêu là giá trị lớn nhất.
-6. **Khôi phục:** lưu k tối ưu tại choice[l][r] nếu cần in cấu trúc thực tế.
+1. **State:** `dp[l][r]` is the optimal value for the subproblem covering elements `l..r`.
+2. **Base case:** a single-element interval has a direct solution, e.g., 0 multiplications to "multiply" one matrix.
+3. **Candidates:** each `k` in `[l,r−1]` forms two subintervals `[l,k]` and `[k+1,r]`.
+4. **Combination:** add the costs of both subintervals and the cost incurred when combining them.
+5. **Optimization:** `min` when minimizing cost, `max` when maximizing value.
+6. **Reconstruction:** store the optimal `k` in `choice[l][r]` if the actual structure must be printed.
 
-**Tại sao chỉ lấy lời giải tối ưu của hai con?** Khi đã chọn k, nếu một con đang dùng lời giải tốn nhiều chi phí hơn một lời giải khác trên **chính cùng đoạn con** mà không ảnh hưởng đến phép ghép, ta có thể thay nó bằng lời giải tốt hơn. Vì vậy có thể giả sử hai con đều tối ưu.
+**Why take only the optimal solutions of the two children?** Once `k` is fixed, if one child used a costlier solution than another valid solution on **the exact same subinterval** without affecting the combination cost, we could swap in the cheaper solution. Hence we may assume both children are optimal.
 
-Điều kiện cuối là yếu tố quan trọng: một số bài toán có chi phí kết hợp phụ thuộc vào chi tiết nội bộ của con, chứ không chỉ vào l,k,r. Khi đó việc chỉ lưu một số dp[l][r] có thể mất thông tin; cần làm rõ đặc tính cấu trúc tối ưu trước.
+That last condition is vital: some problems have a combination cost depending on internal details of the children rather than solely on `l, k, r`. In that case, storing only a scalar `dp[l][r]` loses information; optimal substructure must be established first.
 
-## 4. Vì sao phải duyệt theo độ dài đoạn tăng dần?
+## 4. Why Must We Iterate by Increasing Interval Length?
 
-Một trạng thái dp[l][r] dùng hai đoạn con có độ dài **nhỏ hơn** đoạn cha. Vậy khi tính bottom-up, ta cần tính hết những đoạn ngắn hơn trước.
+A state `dp[l][r]` reads two subintervals of **strictly smaller length** than the parent interval. Thus, in bottom-up computation, all shorter intervals must be computed first.
 
-Ví dụ với n ma trận đánh số 0..n−1:
+Example with n matrices indexed `0..n−1`:
 
 ~~~text
 for len = 2 .. n:
@@ -70,51 +70,51 @@ for len = 2 .. n:
         r = l + len - 1
         dp[l][r] = +infinity
         for k = l .. r-1:
-            xét dp[l][k] và dp[k+1][r]
+            consider dp[l][k] and dp[k+1][r]
 ~~~
 
-Trước vòng len=2, mọi dp[i][i] đã được khởi tạo bằng 0. Với len=2, hai con có độ dài 1. Với len=3, con dài nhất có độ dài 2, đã được tính. Theo quy nạp trên len, mọi trạng thái cần dùng đều sẵn sàng.
+Before `len=2`, every `dp[i][i]` is initialized to 0. At `len=2`, both children have length 1. At `len=3`, the longest child has length 2, already computed. By induction on `len`, all required states are ready.
 
-**Không được mặc định duyệt l tăng rồi r tăng là đủ:** một trạng thái có thể cần dp[l+1][r], khi l+1 chưa được tính nếu thứ tự duyệt chưa hợp lý. Duyệt theo độ dài là cách dễ giải thích và dễ chứng minh với những bài toán mà cả hai chiều biên đều thay đổi.
+**Never assume increasing `l` then increasing `r` suffices:** a state can depend on `dp[l+1][r]`, where `l+1` has not yet been computed under naive row-by-row order. Iterating by interval length is easy to explain and prove when both endpoints vary.
 
-Với **top-down memoization**, thứ tự được tạo bởi đệ quy; phải có base case, lời gọi con nhỏ hơn và bộ nhớ kết quả. Dù top-down và bottom-up có thể cùng O(n³), top-down còn dùng stack theo độ sâu gọi.
+With **top-down memoization**, evaluation order is handled by recursion; you still need base cases, smaller recursive calls, and a memo table. Although top-down and bottom-up share the same O(n³) bound, top-down also uses call-stack space up to the recursion depth.
 
-## 5. Bài toán nhân chuỗi ma trận: cấu trúc và mục tiêu
+## 5. Matrix Chain Multiplication: Structure and Objective
 
-Cho n ma trận A1,...,An, tất cả đều phải được nhân theo **thứ tự ban đầu**:
+Given n matrices A1,...,An, all must be multiplied in their **original order**:
 
 ~~~text
 A1 x A2 x ... x An
 ~~~
 
-Phép nhân ma trận có tính kết hợp, nghĩa là (A1×A2)×A3 và A1×(A2×A3) cho cùng kết quả số học khi kích thước hợp lệ, nhưng số phép nhân vô hướng cần thực hiện **có thể khác nhau rất lớn**.
+Matrix multiplication is associative, meaning `(A1×A2)×A3` and `A1×(A2×A3)` yield the same mathematical product when dimensions match, yet the number of scalar multiplications required **can vary dramatically**.
 
-Đặt mảng dims có n+1 số nguyên dương:
+Let array `dims` have n+1 positive integers:
 
 ~~~text
-A1 có kích thước dims[0] x dims[1]
-A2 có kích thước dims[1] x dims[2]
+A1 has dimensions dims[0] x dims[1]
+A2 has dimensions dims[1] x dims[2]
 ...
-An có kích thước dims[n-1] x dims[n].
+An has dimensions dims[n-1] x dims[n].
 ~~~
 
-Nhân một ma trận kích thước a×b với ma trận b×c theo thuật toán cơ bản mất **a×b×c phép nhân vô hướng**, và tạo ma trận kết quả kích thước a×c.
+Multiplying an `a×b` matrix by a `b×c` matrix using the standard algorithm takes **`a×b×c` scalar multiplications**, producing an `a×c` result matrix.
 
-**Mục tiêu:** chọn cách **đặt dấu ngoặc** để tổng phép nhân vô hướng nhỏ nhất. Không được đổi thứ tự các ma trận. Bài toán là **tối ưu cấu trúc tính toán**, không phải thực hiện phép nhân ma trận thực tế.
+**Objective:** choose a **parenthesization** minimizing total scalar multiplications. Reordering the matrices is forbidden. The problem **optimizes the computation tree**, without actually multiplying matrices.
 
-Trường hợp n=1, chỉ có một ma trận nên chi phí nhân hai ma trận là **0** và biểu thức là A1. Mảng dims phải có ít nhất hai số dương; kích thước 0 hoặc âm không thuộc hợp đồng.
+For `n=1`, there is a single matrix so the multiplication cost is **0** and the expression is `A1`. The `dims` array must contain at least two positive integers; zero or negative dimensions are outside the contract.
 
-## 6. Trạng thái và công thức chuyển của Matrix Chain Multiplication
+## 6. States and Recurrence for Matrix Chain Multiplication
 
-Đánh chỉ số ma trận từ 0 tới n−1 trong code Java. Định nghĩa:
+Number matrices `0` to `n−1` in Java code. Define:
 
 ~~~text
-dp[l][r] = số phép nhân vô hướng tối thiểu để tính
-           tích Al ... Ar (chỉ số ma trận trong code là 0-based).
+dp[l][r] = minimum scalar multiplications to compute
+           product Al ... Ar (0-based matrix indices in code).
 
 dp[l][l] = 0.
 
-Nếu l < r:
+If l < r:
 dp[l][r] = min_{l <= k < r} {
               dp[l][k]
             + dp[k+1][r]
@@ -122,161 +122,161 @@ dp[l][r] = min_{l <= k < r} {
            }.
 ~~~
 
-Vì sao số hạng nhân cuối là dims[l] × dims[k+1] × dims[r+1]?
+Why is the final multiplication term `dims[l] × dims[k+1] × dims[r+1]`?
 
-- Tích nhóm **bên trái** từ l tới k có kích thước dims[l] × dims[k+1].
-- Tích nhóm **bên phải** từ k+1 tới r có kích thước dims[k+1] × dims[r+1].
-- Nhân hai kết quả đó tốn dims[l] × dims[k+1] × dims[r+1] phép nhân vô hướng.
+- The **left** group product from `l` to `k` has dimensions `dims[l] × dims[k+1]`.
+- The **right** group product from `k+1` to `r` has dimensions `dims[k+1] × dims[r+1]`.
+- Multiplying those two results takes `dims[l] × dims[k+1] × dims[r+1]` scalar multiplications.
 
-Các ma trận bên trong từng nhóm có thể được nhân theo những cách khác nhau, nhưng **kích thước của kết quả nhóm là cố định**, chỉ phụ thuộc hai đầu của nhóm. Điều này làm cho chi phí kết hợp chỉ cần l,k,r, không cần lưu thêm hình dạng cây tính toán của từng con khi tính chi phí.
+Matrices inside each group may be parenthesized in various ways, yet **the resulting dimensions of each group are fixed**, depending only on the group's endpoints. That makes the combination cost depend solely on `l, k, r`, with no need to store child tree shapes when computing costs.
 
-**Bộ nhớ:** một bảng dp[n][n] lưu chi phí, và một bảng split[n][n] lưu k tối ưu nếu cần in dấu ngoặc. Mỗi bảng có O(n²) ô.
+**Space:** one `dp[n][n]` table for costs, and one `split[n][n]` table for optimal `k` if parenthesization output is required. Each table has O(n²) entries.
 
-## 7. Ví dụ ba ma trận: phép tách quyết định chi phí
+## 7. Three-Matrix Example: How the Split Decides Cost
 
-Cho dims = [10,30,5,60], tương ứng:
+Let `dims = [10,30,5,60]`, corresponding to:
 
-- A1 kích thước 10×30.
-- A2 kích thước 30×5.
-- A3 kích thước 5×60.
+- A1 of size 10×30.
+- A2 of size 30×5.
+- A3 of size 5×60.
 
-Có hai cách đặt dấu ngoặc:
+There are two parenthesizations:
 
 ~~~text
-Cách 1: (A1 x A2) x A3
+Option 1: (A1 x A2) x A3
   A1 x A2: 10 × 30 × 5 = 1,500
   (A1 x A2) x A3: 10 × 5 × 60 = 3,000
-  Tổng = 4,500.
+  Total = 4,500.
 
-Cách 2: A1 x (A2 x A3)
+Option 2: A1 x (A2 x A3)
   A2 x A3: 30 × 5 × 60 = 9,000
   A1 x (A2 x A3): 10 × 30 × 60 = 18,000
-  Tổng = 27,000.
+  Total = 27,000.
 ~~~
 
-**Đáp án tối ưu là 4.500**, nhỏ hơn 27.000 tới sáu lần. Thứ tự **A1,A2,A3 không đổi**; chỉ có thứ tự thực hiện phép nhân phụ thuộc vào dấu ngoặc.
+**The optimal cost is 4,500**, six times smaller than 27,000. The matrix order **A1, A2, A3 is unchanged**; only the grouping order changes via parentheses.
 
-Bảng các trạng thái (0-based):
+State table (0-based):
 
-| Trạng thái | Giá trị tối ưu | Diễn giải |
+| State | Optimal value | Interpretation |
 | --- | ---: | --- |
-| dp[0][0], dp[1][1], dp[2][2] | 0 | Một ma trận chưa cần nhân |
-| dp[0][1] | 1.500 | Nhân A1 với A2 |
-| dp[1][2] | 9.000 | Nhân A2 với A3 |
-| dp[0][2] | 4.500 | Chọn k=1, sau khi xét cả k=0 và k=1 |
+| dp[0][0], dp[1][1], dp[2][2] | 0 | Single matrix needs no multiplication |
+| dp[0][1] | 1,500 | Multiply A1 and A2 |
+| dp[1][2] | 9,000 | Multiply A2 and A3 |
+| dp[0][2] | 4,500 | Pick k=1, after testing both k=0 and k=1 |
 
-Trong code Java, k=1 nghĩa là đoạn trái [0,1] chứa A1,A2 và đoạn phải [2,2] chứa A3; k=0 tương ứng A1 kết hợp với (A2×A3).
+In the Java code, `k=1` means the left interval `[0,1]` contains A1, A2 and the right interval `[2,2]` contains A3; `k=0` pairs A1 with `(A2×A3)`.
 
-## 8. Chứng minh đúng đắn của MCM bằng quy nạp theo độ dài
+## 8. Proving MCM Correctness by Induction on Length
 
-**Cơ sở:** với một ma trận, không có phép nhân cần thực hiện nên dp[l][l]=0 đúng.
+**Base case:** for a single matrix, no multiplications are needed, so `dp[l][l]=0` is exact.
 
-**Giả thiết:** với mọi đoạn có ít hơn len ma trận, dp đã lưu chi phí nhỏ nhất.
+**Inductive hypothesis:** for all intervals shorter than `len` matrices, `dp` already holds the minimum cost.
 
-**Bước quy nạp:** xét đoạn [l,r] dài len≥2. Một cách đặt dấu ngoặc hợp lệ luôn có **phép nhân cuối cùng**, kết hợp tích của hai nhóm liên tiếp [l,k] và [k+1,r] với một k thỏa l≤k<r. Điều này đúng vì không được thay đổi thứ tự các ma trận.
+**Inductive step:** consider `[l,r]` of length `len≥2`. Any valid parenthesization has a **final multiplication** combining two contiguous groups `[l,k]` and `[k+1,r]` for some `k` with `l≤k<r`. This holds because matrix order cannot change.
 
-Chi phí của bất kỳ cách đặt dấu ngoặc có phép nhân cuối tại k bằng:
+The cost of any parenthesization whose final multiplication splits at `k` equals:
 
 ~~~text
-chi phí nhóm trái + chi phí nhóm phải
+left group cost + right group cost
 + dims[l] * dims[k+1] * dims[r+1].
 ~~~
 
-Theo giả thiết quy nạp, không nhóm nào có thể rẻ hơn dp của đoạn tương ứng. Ngược lại, chọn lời giải tối ưu của hai con rồi nhân kết quả lại tạo **một cách đặt dấu ngoặc hợp lệ** có đúng chi phí ứng viên đó. Vậy chi phí tốt nhất đối với k đúng bằng công thức ứng viên.
+By the inductive hypothesis, neither group can be cheaper than its corresponding `dp` value. Conversely, taking optimal solutions for both children and multiplying their products yields **a valid parenthesization** achieving that exact candidate cost. Hence the best cost for fixed `k` equals that candidate expression.
 
-Mọi biểu thức hợp lệ có một k cuối cùng nào đó; lấy min trên tất cả k sẽ cho tối ưu toàn đoạn. Do đó dp[l][r] đúng với mọi len, đặc biệt dp[0][n−1].
+Every valid expression has some final split `k`; taking the minimum over all `k` gives the interval's optimal cost. Thus `dp[l][r]` is exact for every `len`, in particular `dp[0][n−1]`.
 
-**Đây không phải chứng minh “tham lam”**: không chọn ngay điểm tách có chi phí phép nhân hiện tại thấp nhất. Ta thử **tất cả k hợp lệ** và lấy kết quả dựa trên lời giải tối ưu của hai con.
+**This is not a "greedy" proof:** we do not immediately pick the split with the lowest current multiplication cost. We test **all valid `k`** and combine using optimal subinterval solutions.
 
-## 9. Lưu điểm tách để khôi phục thứ tự nhân
+## 9. Storing Split Points to Reconstruct Multiplication Order
 
-Nếu chỉ cần chi phí tối thiểu, bảng dp là đủ. Nếu cần **cấu trúc phép nhân**, cần lưu lại điểm tách:
+If only the minimum cost is needed, the `dp` table suffices. To output the **parenthesization structure**, record the split point:
 
 ~~~text
-split[l][r] = chỉ số k mang đến chi phí nhỏ nhất cho [l,r].
+split[l][r] = index k yielding minimum cost for [l,r].
 ~~~
 
-Khi có nhiều k hòa về chi phí, có thể chọn k đầu tiên khi duyệt từ trái qua phải; không có yêu cầu mặc định phải trả dấu ngoặc “đẹp nhất” theo một thứ tự riêng.
+When multiple `k` tie in cost, we can pick the first `k` encountered left-to-right; there is no default requirement to return a particular "nicest" parenthesization.
 
-Để in cách đặt ngoặc, dùng một hàm đệ quy:
+To print the parenthesization, use a recursive function:
 
 ~~~text
 print(l,r):
-    nếu l=r: in tên ma trận Al
-    nếu không:
+    if l=r: print matrix name Al
+    else:
         k = split[l][r]
-        in "("
+        print "("
         print(l,k)
-        in " x "
+        print " x "
         print(k+1,r)
-        in ")"
+        print ")"
 ~~~
 
-Ví dụ split[0][2]=1, split[0][1]=0 thì nhận **((A1 x A2) x A3)**. Số ma trận giữ nguyên, mỗi ma trận xuất hiện đúng một lần và theo thứ tự cũ.
+For example, `split[0][2]=1` and `split[0][1]=0` produces **`((A1 x A2) x A3)`**. Matrix count is preserved, and each matrix appears once in its original order.
 
-Hàm dựng chuỗi trong bài mẫu dùng nối String để ngắn gọn. Một chuỗi ngoặc kết quả có độ dài O(n) ký tự nếu nhãn ma trận được coi có độ dài hằng số, hoặc O(n log n) khi tính số chữ số của các chỉ số. Dùng StringBuilder nếu muốn tránh tạo nhiều chuỗi trung gian khi n lớn; tổng thời gian DP O(n³) vẫn là khoản chi phối trong ví dụ.
+The string builder in the sample below uses `String` concatenation for brevity. A resulting parenthesized string has O(n) characters if matrix labels are treated as constant length, or O(n log n) counting digit lengths of indices. Use `StringBuilder` if you want to avoid intermediate string allocations for large n; the O(n³) DP step still dominates in the example.
 
-## 10. Bài toán thứ hai: cắt một thanh với tổng chi phí nhỏ nhất
+## 10. Second Problem: Cutting a Stick with Minimum Total Cost
 
-Cho một thanh dài **L > 0** và m vị trí cắt phân biệt, mỗi vị trí là một tọa độ nguyên c thỏa 0<c<L. Ta phải thực hiện **tất cả** vết cắt. Khi cắt một đoạn thanh hiện tại dài x, chi phí lần cắt đó bằng **x**, bất kể tọa độ vết cắt bên trong.
+Given a stick of length **L > 0** and `m` distinct cut positions, each an integer coordinate `c` satisfying `0<c<L`. We must perform **all** cuts. When cutting a current stick segment of length `x`, the cost of that cut is **`x`**, regardless of where inside the segment the cut lies.
 
-Điểm quyết định là **thứ tự thực hiện vết cắt**. Cắt toàn thanh ở một mốc đầu tiên tạo ra hai đoạn nhỏ; các lần cắt tiếp theo trên hai đoạn có thể thực hiện độc lập.
+The decision is the **order of performing the cuts**. Cutting the whole stick at an initial point produces two smaller segments; subsequent cuts on the two segments proceed independently.
 
-Ví dụ L=7, cuts={1,3,4,5}. Chọn thứ tự cắt:
+Example `L=7, cuts={1,3,4,5}`. Choose cut order:
 
 ~~~text
-Cắt tại 3 trên thanh (0,7): chi phí 7.
-Cắt tại 1 trên đoạn (0,3): chi phí 3.
-Cắt tại 5 trên đoạn (3,7): chi phí 4.
-Cắt tại 4 trên đoạn (3,5): chi phí 2.
+Cut at 3 on segment (0,7): cost 7.
+Cut at 1 on segment (0,3): cost 3.
+Cut at 5 on segment (3,7): cost 4.
+Cut at 4 on segment (3,5): cost 2.
 
-Tổng chi phí = 7 + 3 + 4 + 2 = 16.
+Total cost = 7 + 3 + 4 + 2 = 16.
 ~~~
 
-Mục tiêu là tìm **tổng chi phí nhỏ nhất** qua mọi thứ tự thực hiện các vết cắt. Không đủ nếu chỉ sắp các tọa độ cắt theo thứ tự tăng/giảm; mỗi quyết định làm thay đổi **độ dài đoạn được cắt** trong tương lai.
+The goal is the **minimum total cost** over all possible cut orderings. Simply sorting cuts in ascending or descending order is not enough; every choice changes **the lengths of segments cut later**.
 
-**Khác biệt quan trọng so với MCM:** trong nhân ma trận, điểm tách k biểu thị **phép nhân cuối**; trong cắt thanh, điểm tách k biểu thị **vết cắt đầu tiên** của đoạn hiện tại. Công thức hai con giống về hình dạng, nhưng thứ tự diễn giải và khôi phục không giống.
+**Crucial difference from MCM:** in matrix chain multiplication, split `k` represents the **last multiplication**; in stick cutting, split `k` represents the **first cut** on the current segment. The two-child formulas look alike in shape, yet their interpretation and reconstruction order differ.
 
-## 11. Chuẩn hóa tọa độ: thêm hai biên 0 và L
+## 11. Normalizing Coordinates: Adding Endpoints 0 and L
 
-Bài cắt thanh sử dụng **vị trí trên trục độ dài**, không phải trực tiếp chỉ số đầu vào. Đầu tiên:
+Stick cutting works on **positions along the length axis**, not directly on unsorted input indices. First:
 
-1. Clone danh sách cuts để không sửa mảng người gọi.
-2. Sắp xếp các tọa độ vết cắt tăng dần.
-3. Kiểm tra không có vết cắt trùng, không có tọa độ ≤0 hoặc ≥L.
-4. Tạo mảng position = [0, các cuts đã sắp, L], có m+2 tọa độ.
+1. Clone the `cuts` array so the caller's array is never mutated.
+2. Sort the cut coordinates in ascending order.
+3. Validate no duplicate cuts and no coordinates `≤0` or `≥L`.
+4. Build `position = [0, sorted cuts, L]`, containing `m+2` coordinates.
 
-Ví dụ:
+Example:
 
 ~~~text
 L = 7
-cuts đầu vào = [5,1,4,3]
-cuts sau sắp = [1,3,4,5]
-position = [0,1,3,4,5,7]
-chỉ số =    0 1 2 3 4 5
+input cuts  = [5,1,4,3]
+sorted cuts = [1,3,4,5]
+position    = [0,1,3,4,5,7]
+indices     =  0 1 2 3 4 5
 ~~~
 
-Đặt dp[l][r] là **chi phí nhỏ nhất để thực hiện tất cả các vết cắt nằm giữa position[l] và position[r]**, khi ta đang có một đoạn thanh với hai đầu đó.
+Define `dp[l][r]` as the **minimum cost to perform all cuts strictly between `position[l]` and `position[r]`**, given a stick segment bounded by those two endpoints.
 
-Các mốc l,r chính là **biên đã có** của đoạn xét; một vết cắt cần làm tiếp phải có chỉ số k sao cho **l<k<r**.
+Indices `l, r` are the **existing boundaries** of the segment under consideration; the next cut must have an index `k` with **`l<k<r`**.
 
-Nếu r=l+1, không còn mốc cắt ở giữa, do đó **dp[l][r]=0**. Đây là trường hợp cơ sở riêng của bài cắt thanh, khác với dp[i][i]=0 của nhân chuỗi ma trận.
+If `r=l+1`, there are no cuts left between them, so **`dp[l][r]=0`**. This is the stick-cutting base case, unlike `dp[i][i]=0` in matrix chain multiplication.
 
-## 12. Công thức chọn vết cắt đầu tiên
+## 12. Recurrence for Choosing the First Cut
 
-Khi r≥l+2, đoạn còn ít nhất một vết cắt nội bộ. Chọn một mốc position[k] đầu tiên, l<k<r. Lần cắt đầu tiên trên đoạn dài position[r]−position[l] có chi phí bằng đúng độ dài đó.
+When `r≥l+2`, the segment has at least one interior cut. Choose a first cut `position[k]`, `l<k<r`. This first cut on the segment of length `position[r]−position[l]` costs exactly that length.
 
-Sau khi cắt, hai đoạn mới sẽ chứa các vết cắt còn lại độc lập:
+After cutting, the two resulting segments contain the remaining cuts independently:
 
-- Bên trái: từ position[l] đến position[k].
-- Bên phải: từ position[k] đến position[r].
+- Left segment: from `position[l]` to `position[k]`.
+- Right segment: from `position[k]` to `position[r]`.
 
-Do đó:
+Hence:
 
 ~~~text
-dp[l][r] = 0, nếu r=l+1.
+dp[l][r] = 0, if r=l+1.
 
-Nếu r>=l+2:
+If r>=l+2:
 dp[l][r] = min_{l < k < r} {
       (position[r] - position[l])
     + dp[l][k]
@@ -284,112 +284,112 @@ dp[l][r] = min_{l < k < r} {
 }.
 ~~~
 
-**Vì sao không dùng dp[l][k−1] và dp[k+1][r]?** Trong bài này l,k,r biểu thị **tọa độ hai biên của đoạn sau cắt**. Vết cắt tại k trở thành biên cho **cả hai đoạn mới**, nên hai trạng thái con dùng [l,k] và [k,r] theo chỉ số biên. Nó không được tính là một vết cắt nội bộ ở con nữa.
+**Why not `dp[l][k−1]` and `dp[k+1][r]`?** Here `l, k, r` represent **boundary coordinates of segments after cutting**. The cut at `k` becomes a boundary for **both new segments**, so the two child states use `[l,k]` and `[k,r]` in boundary-index coordinates. It is no longer an interior cut in either child.
 
-**Chọn k là vết cắt đầu tiên, không phải “vết cắt cuối”**: chi phí position[r]−position[l] được trả ngay khi tách đoạn cha, trước khi xử lý hai nửa. Điều này làm cho phép truy vết thứ tự cắt có thể thực hiện bằng preorder (k trước, trái sau, phải sau).
+**Choosing `k` as the first cut, not the "last cut"**: the cost `position[r]−position[l]` is paid right when splitting the parent segment, before processing the two halves. This allows reconstructing a valid cut order via preorder traversal (`k` first, then left, then right).
 
-## 13. Thứ tự tính DP cho bài cắt thanh
+## 13. DP Evaluation Order for Stick Cutting
 
-Với m vết cắt, position có m+2 điểm. Một trạng thái [l,r] chỉ phụ thuộc vào [l,k] và [k,r], có **khoảng cách chỉ số nhỏ hơn r−l**. Vì vậy có thể duyệt khoảng cách gap=r−l tăng dần.
+With `m` cuts, `position` has `m+2` points. A state `[l,r]` depends only on `[l,k]` and `[k,r]`, which have **strictly smaller index spans than `r−l`**. Thus we can iterate by increasing `gap=r−l`.
 
 ~~~text
 for gap = 2 .. m+1:
-    for l sao cho l+gap <= m+1:
+    for l such that l+gap <= m+1:
         r = l+gap
         dp[l][r] = +infinity
         for k = l+1 .. r-1:
-            cập nhật chi phí chọn k đầu tiên
+            update cost for choosing k first
 ~~~
 
-Các trạng thái gap=1 (hai biên kề nhau, không có vết cắt) được khởi tạo bằng 0. Với gap=2, có đúng một vết cắt nội bộ và hai bài toán con cơ sở. Với gap lớn hơn, mọi con đã được tính ở một khoảng cách nhỏ hơn.
+States with `gap=1` (adjacent boundaries, no interior cuts) start at 0. At `gap=2`, there is exactly one interior cut and two base subproblems. For larger gaps, all subproblems have already been computed at smaller gaps.
 
-Đáp án là dp[0][m+1], vì hai biên ngoài cùng là 0 và L. Nếu m=0, position chỉ gồm [0,L], dp[0][1]=0 và kết quả là 0: **không cắt thì không tốn chi phí**.
+The answer is `dp[0][m+1]`, since the outermost boundaries are 0 and L. If `m=0`, `position` is just `[0,L]`, `dp[0][1]=0`, and the result is 0: **no cuts cost nothing**.
 
-## 14. Khôi phục thứ tự cắt và kiểm tra tính hợp lệ
+## 14. Reconstructing Cut Order and Validating Solutions
 
-Lưu choice[l][r] là chỉ số k tối ưu của đoạn [l,r]. Để tạo một thứ tự cắt thật:
+Store `choice[l][r]` as the optimal index `k` for segment `[l,r]`. To produce an actual cut order:
 
 ~~~text
 reconstruct(l,r):
-    nếu không có k nằm giữa l và r: return
+    if no k exists between l and r: return
     k = choice[l][r]
-    thêm position[k] vào danh sách kết quả
+    append position[k] to result list
     reconstruct(l,k)
     reconstruct(k,r)
 ~~~
 
-Vết cắt cha phải diễn ra **trước** mọi vết cắt thuộc hai đoạn con. Một trình tự khác có thể vẫn tối ưu, nhưng preorder là cách dựng đơn giản, trực tiếp từ ý nghĩa “k đầu tiên”.
+A parent cut must happen **before** all cuts in its two child segments. Another sequence might also be optimal, but preorder construction follows directly from the "first cut `k`" semantics.
 
-Trong ví dụ L=7, position=[0,1,3,4,5,7], một lời giải được code trả về là **[3,1,5,4]**. Kiểm lại bằng mô phỏng chi phí các đoạn hiện hành:
+In the example `L=7, position=[0,1,3,4,5,7]`, one solution returned by the code is **`[3,1,5,4]`**. Checking by simulating current segment costs:
 
-| Bước | Vết cắt | Hai biên của đoạn được cắt | Chi phí |
+| Step | Cut | Boundaries of cut segment | Cost |
 | ---: | ---: | --- | ---: |
-| 1 | 3 | 0 và 7 | 7 |
-| 2 | 1 | 0 và 3 | 3 |
-| 3 | 5 | 3 và 7 | 4 |
-| 4 | 4 | 3 và 5 | 2 |
-| **Tổng** | | | **16** |
+| 1 | 3 | 0 and 7 | 7 |
+| 2 | 1 | 0 and 3 | 3 |
+| 3 | 5 | 3 and 7 | 4 |
+| 4 | 4 | 3 and 5 | 2 |
+| **Total** | | | **16** |
 
-Khi kiểm tra một danh sách cutOrder, không chỉ so độ dài mảng. Cần xác nhận mọi vị trí cắt đầu vào xuất hiện **đúng một lần**, nằm giữa hai biên hiện hành và tổng chi phí mô phỏng bằng dp[0][m+1].
+When validating a `cutOrder`, checking array length alone is insufficient. You must verify every input cut appears **exactly once**, lies between current segment boundaries, and that the simulated total cost equals `dp[0][m+1]`.
 
-Code Java có hàm validateCutOrder làm đúng việc đó bằng cách xét các vết cắt đã thực hiện. Nó được dùng trong bộ kiểm thử, không cần gọi lại để tính giá trị tối ưu trong phiên bản sản xuất.
+The Java code includes `validateCutOrder` to perform exactly this simulation. It is used in the test harness and is not needed to compute the optimal value in production.
 
-## 15. Chứng minh công thức cắt thanh đúng
+## 15. Proof of Correctness for Stick Cutting
 
-Ta quy nạp theo **số vết cắt nằm giữa hai biên**:
+We induct on **the number of cuts strictly between the two boundaries**:
 
-**Cơ sở:** không có vết cắt nội bộ nên chi phí tối ưu bằng 0.
+**Base case:** no interior cuts, so optimal cost is 0.
 
-**Bước quy nạp:** xét một đoạn có ít nhất một vết cắt. Trong bất kỳ thứ tự thực hiện hợp lệ nào, sẽ có một **vết cắt đầu tiên** tại một mốc k nằm giữa hai biên. Vì chưa cắt đoạn này lần nào, chi phí của bước đầu là **position[r]−position[l]**.
+**Inductive step:** consider a segment containing at least one cut. In any valid cut ordering, there is a **first cut** at some marker `k` between the two boundaries. Because this segment has not been cut yet, that first step costs **`position[r]−position[l]`**.
 
-Sau bước đầu tiên, các vết cắt còn lại thuộc một trong hai đoạn con, và chi phí thực hiện các vết cắt trong một nửa **không phụ thuộc vào thứ tự thao tác ở nửa kia**. Theo giả thiết quy nạp, chi phí còn lại tối thiểu của hai nửa là dp[l][k] và dp[k][r].
+After that first step, remaining cuts fall into one of the two child segments, and the cost of executing cuts in one half **does not depend on the order of operations in the other half**. By the inductive hypothesis, the minimum remaining costs for the two halves are `dp[l][k]` and `dp[k][r]`.
 
-Vậy mọi thứ tự có vết cắt đầu k tốn ít nhất:
+Hence any ordering starting with cut `k` costs at least:
 
 ~~~text
 position[r]-position[l] + dp[l][k] + dp[k][r].
 ~~~
 
-Ngược lại, chọn k rồi thực hiện hai thứ tự tối ưu của hai nửa là một lịch cắt hợp lệ đạt đúng chi phí đó. Mỗi lời giải có một vết cắt đầu k nào đó, nên lấy min trên tất cả k là tối ưu. Từ đó suy ra dp[0][m+1] đúng.
+Conversely, picking `k` first and then executing optimal orderings on both halves is a valid cut schedule achieving that exact cost. Every valid solution has some first cut `k`, so taking the minimum over all `k` is optimal. Thus `dp[0][m+1]` is exact.
 
-Chứng minh giống MCM ở **optimal substructure**, nhưng khác ở “thao tác đầu hay cuối” và cách chia biên. Chính mô hình chi phí của đề quyết định công thức, không phải hình thức hai chỉ số của bảng.
+The proof resembles MCM in **optimal substructure**, yet differs in "first vs. last operation" and boundary partitioning. The problem's cost model determines the recurrence, not the 2D shape of the table.
 
-## 16. So sánh hai mẫu interval DP
+## 16. Comparing the Two Interval DP Patterns
 
-| Đặc trưng | Nhân chuỗi ma trận | Cắt thanh tối thiểu |
+| Aspect | Matrix Chain Multiplication | Minimum Stick Cutting |
 | --- | --- | --- |
-| Một trạng thái dp[l][r] | Chi phí nhân nhóm ma trận l..r | Chi phí xử lý các vết cắt giữa hai biên l,r |
-| Các chỉ số l,r | Chỉ số ma trận | Chỉ số của mốc trong position |
+| State `dp[l][r]` | Cost to multiply matrices `l..r` | Cost for cuts between boundaries `l,r` |
+| Indices `l,r` | Matrix indices | Marker indices in `position` |
 | Base case | l=r → 0 | r=l+1 → 0 |
-| Điểm tách k | l≤k<r | l<k<r |
-| Con trái | [l,k] | (l,k) theo hai mốc biên |
-| Con phải | [k+1,r] | (k,r) theo hai mốc biên |
-| Ý nghĩa k | Phép nhân **cuối cùng** | Vết cắt **đầu tiên** |
-| Chi phí kết hợp | dims[l]×dims[k+1]×dims[r+1] | position[r]−position[l] |
-| Dữ liệu cần lưu để dựng lời giải | split[l][r] | choice[l][r] |
-| Trả về | Cách đặt ngoặc / chi phí | Thứ tự cắt / chi phí |
-| Thời gian | O(n³) với n ma trận | O(m³) với m vết cắt, cộng sắp xếp O(m log m) |
-| Bộ nhớ phụ | O(n²) cho bảng | O(m²) cho bảng |
+| Split point `k` | l≤k<r | l<k<r |
+| Left child | `[l,k]` | `(l,k)` by boundary markers |
+| Right child | `[k+1,r]` | `(k,r)` by boundary markers |
+| Meaning of `k` | **Last** multiplication | **First** cut |
+| Combination cost | `dims[l]×dims[k+1]×dims[r+1]` | `position[r]−position[l]` |
+| Stored choice | `split[l][r]` | `choice[l][r]` |
+| Output | Parenthesization / cost | Cut order / cost |
+| Time | O(n³) for n matrices | O(m³) for m cuts, plus O(m log m) sort |
+| Auxiliary space | O(n²) for tables | O(m²) for tables |
 
-Điểm tương đồng là mỗi đoạn cha tối ưu qua các cách tách hợp lệ, có hai đoạn con nhỏ hơn và có thể memoize. Điểm khác biệt là **ngữ nghĩa của trạng thái**. Không được sao chép máy móc k+1 sang bài cắt thanh vì sẽ bỏ mất mốc biên cần có trong cả hai đoạn.
+The similarity is that each parent interval optimizes over valid splits into two smaller subintervals and uses memoization. The difference is **state semantics**. Never blindly copy `k+1` into stick cutting, because that drops the shared boundary marker needed by both halves.
 
-## 17. Phân tích thời gian bằng tổng số điểm tách
+## 17. Time Complexity via Total Split Candidates
 
-Với n ma trận, mỗi đoạn độ dài len≥2 có n−len+1 vị trí bắt đầu. Mỗi đoạn đó thử len−1 điểm tách:
+With n matrices, each interval of length `len≥2` has `n−len+1` start positions, and each tests `len−1` splits:
 
 ~~~text
-T(n) theo số ứng viên:
+T(n) in candidate count:
 sum_{len=2..n} (n-len+1) × (len-1).
 
-Đổi biến t=len-1:
+Substitute t=len-1:
 sum_{t=1..n-1} (n-t) × t
 = n(n-1)(n+1) / 6
 = (n^3 - n) / 6.
 ~~~
 
-Vì mỗi ứng viên cần O(1) phép tính số học (trong mô hình đơn vị chi phí cho kiểu số cố định), thời gian tính DP là **Θ(n³)** với n≥2 và bộ nhớ **Θ(n²)** cho hai bảng khi n lớn. Tiền xử lý/kiểm tra dims tốn O(n), còn truy vết có n lá và n−1 nút phép nhân.
+Since each candidate uses O(1) arithmetic operations (in the unit-cost model for fixed-width integers), DP time is **Θ(n³)** for `n≥2` and space is **Θ(n²)** for the two tables as `n` grows. Validating `dims` takes O(n), and reconstruction visits n leaves and n−1 multiplication nodes.
 
-Với m vết cắt, position có m+2 mốc; mỗi cặp biên cách nhau gap≥2 thử gap−1 điểm cắt. Tổng số ứng viên là:
+With `m` cuts, `position` has `m+2` markers; each boundary pair separated by `gap≥2` tests `gap−1` interior cuts. Total candidates:
 
 ~~~text
 sum_{gap=2..m+1} (m+2-gap) × (gap-1)
@@ -397,63 +397,63 @@ sum_{gap=2..m+1} (m+2-gap) × (gap-1)
 = Θ(m^3).
 ~~~
 
-Như vậy:
+Summary:
 
-- **Nhân ma trận:** O(n³) thời gian, O(n²) bộ nhớ.
-- **Cắt thanh:** O(m log m) sắp xếp + O(m³) DP, O(m²) bộ nhớ.
-- **Khôi phục:** O(n) nút cấu trúc ở MCM (không tính chi phí nối chuỗi) hoặc O(m) lần cắt với mảng kết quả.
-- **Top-down:** cùng số đoạn và ứng viên trong trường hợp xấu nhất, cộng thêm call stack chiều sâu O(n) hoặc O(m).
+- **Matrix chain:** O(n³) time, O(n²) space.
+- **Stick cutting:** O(m log m) sort + O(m³) DP, O(m²) space.
+- **Reconstruction:** O(n) tree nodes in MCM (excluding string concatenation) or O(m) cuts for the result array.
+- **Top-down:** same worst-case intervals and candidates, plus O(n) or O(m) call-stack depth.
 
-Lưu ý rằng bộ nhớ O(n²) là **bộ nhớ phụ của bảng**, không phải số bộ tham số chỉ số đã cấp phát vật lý khi dùng HashMap memo. Nếu sử dụng mảng vuông, cả những ô ngoài miền l≤r cũng được cấp chỗ, nhưng vẫn cùng bậc O(n²).
+Note that O(n²) space is the **auxiliary table space**, not necessarily the number of allocated entries in a sparse `HashMap` memo. With square arrays, entries outside `l≤r` are also allocated, keeping the same O(n²) bound.
 
-## 18. Vì sao điểm tách tốt nhất không đơn giản là điểm giữa?
+## 18. Why Isn't the Best Split Simply the Midpoint?
 
-Một dự đoán tham lam phổ biến: “cắt ở giữa để cân bằng”, “nhân nhóm có số hàng nhỏ nhất trước”, hoặc “chọn k làm chi phí ghép trước mắt nhỏ nhất”. Những quy tắc này **không có bảo đảm tối ưu tổng thể** cho bài toán tổng quát.
+Common greedy guesses: "split at the midpoint for balance", "multiply the group with fewest rows first", or "pick `k` minimizing the immediate merge cost". None of these rules **guarantees global optimality** in general.
 
-Trong MCM, điểm tách quyết định **chi phí các phép nhân bên trong hai nhóm**; một phép nhân có vẻ rẻ ở bước hiện tại có thể làm xuất hiện kích thước ma trận trung gian bất lợi về sau. Ví dụ dims=[10,30,5,60] cho thấy hai vị trí k tạo chênh lệch lớn 4.500 so với 27.000; chỉ nhìn số phép nhân của bước cuối mà bỏ dp của hai con sẽ không đủ để chọn tối ưu.
+In MCM, the split determines **multiplication costs inside both groups**; a multiplication that looks cheap now can produce awkward intermediate dimensions later. Example `dims=[10,30,5,60]` shows two `k` choices differing by 4,500 vs. 27,000; inspecting only the last multiplication cost while ignoring child `dp` values fails to find the optimum.
 
-Trong cắt thanh, chọn vết cắt gần giữa thường có ích ở những trường hợp đối xứng, nhưng chi phí tổng phụ thuộc **phân bố toàn bộ các vết cắt còn lại** trong từng nửa, không chỉ độ dài đoạn ngay sau cắt. Chính vì thế phải xét mọi k khi không có điều kiện cấu trúc bổ sung được chứng minh.
+In stick cutting, cutting near the middle often helps in symmetric inputs, yet total cost depends on the **distribution of all remaining cuts** in both halves, not merely the segment lengths right after the cut. Hence all `k` must be checked unless an additional structural theorem has been proven.
 
-**Interval DP không đồng nghĩa “chia đôi”.** Phép chia của bài toán có thể rất lệch; chỉ yêu cầu hai bài toán con nhỏ hơn đoạn cha để có thứ tự phụ thuộc hợp lệ. Việc tối ưu k dựa trên chứng minh phụ thuộc cấu trúc, không phải trực giác hình học.
+**Interval DP does not mean "halving".** Optimal splits can be heavily skewed; the only requirement is that both subproblems be smaller than the parent so dependencies form a valid order. Optimizing `k` relies on proven substructure, not geometric intuition.
 
-## 19. Khái quát sang các bài toán khác
+## 19. Generalizing to Other Problems
 
-Các mẫu liên quan:
+Related patterns:
 
-1. **Minimum cost polygon triangulation:** chọn một đỉnh trung gian k để chia đa giác con thành hai phần và cộng chi phí của tam giác kết hợp. Trạng thái và base case phụ thuộc cách đánh chỉ số đỉnh.
-2. **Optimal binary search tree:** chọn một khóa làm gốc cho đoạn khóa; hai đoạn con tương ứng cây trái và cây phải, chi phí thêm phụ thuộc tần suất tìm kiếm và độ sâu. Không lấy nguyên chi phí của MCM.
-3. **Palindrome partitioning:** tách một chuỗi thành các đoạn palindrome; nếu chỉ cần số đoạn ít nhất và đã biết palindrome[l][r], có thể dùng DP theo tiền tố, không bắt buộc hai chiều điểm tách.
-4. **Burst balloons:** chọn quả bóng **nổ cuối cùng** trong một đoạn để làm độc lập hai nửa; cần thêm hai phần tử biên giả và công thức cộng tích phụ thuộc các biên còn tồn tại. Chọn “nổ đầu tiên” thường làm hai nửa phụ thuộc lẫn nhau hơn.
-5. **Minimum score triangulation:** các đoạn con có thể được kết hợp qua đỉnh k, chi phí theo ba đỉnh l,k,r.
-6. **Parsing theo ngữ pháp phi ngữ cảnh:** trạng thái thường gồm khoảng l,r và ký hiệu ngữ pháp, thử điểm tách k; do có thêm ký hiệu, không thể chỉ lưu một số dp[l][r].
+1. **Minimum cost polygon triangulation:** pick an intermediate vertex `k` splitting a sub-polygon into two parts and add the connecting triangle's cost. States and base cases depend on vertex indexing.
+2. **Optimal binary search tree:** pick a key as root for a key interval; two subintervals become left and right subtrees, with extra cost depending on search frequencies and depth. Do not copy MCM's cost directly.
+3. **Palindrome partitioning:** split a string into palindromic substrings; if only minimum partition count is needed and `palindrome[l][r]` is precomputed, 1D prefix DP suffices without 2D split loops.
+4. **Burst balloons:** pick the **last balloon to burst** in an interval so the two halves become independent; add two sentinel boundary elements and multiply remaining boundary values. Picking the "first to burst" couples the two halves.
+5. **Minimum score triangulation:** combine subintervals through vertex `k`, with cost determined by three vertices `l, k, r`.
+6. **Context-free grammar parsing:** states typically pair interval `[l,r]` with a grammar symbol and try splits `k`; because of the symbol dimension, a single `dp[l][r]` number is not enough.
 
-Trong các bài này, hai nguyên tắc không đổi là **nghĩa của trạng thái** và **tính độc lập sau khi chọn k**. Không phải đề nào cũng cho phép rút về đúng công thức cộng hai chi phí con; đôi khi phép ghép dùng min/max với trọng số hoặc bảng nhiều chiều.
+Across these problems, the two constants are **state semantics** and **post-split independence**. Not every problem reduces to simply adding two child costs; combinations can involve weighted min/max or higher-dimensional tables.
 
-## 20. Về các tối ưu O(n³) thành O(n²): phải có điều kiện riêng
+## 20. Reducing O(n³) to O(n²): Special Conditions Required
 
-Một số interval DP có thể tận dụng tính chất đặc biệt của chi phí để rút số điểm tách cần kiểm tra:
+Certain interval DPs can exploit special properties of their cost function to shrink the range of split points checked:
 
-- **Knuth optimization** khai thác những điều kiện nhất định về bất đẳng thức tứ giác và tính đơn điệu của chỉ số điểm tách tối ưu, cho phép giới hạn miền k của một đoạn bằng các điểm tách tối ưu của đoạn lân cận.
-- **Divide-and-conquer optimization** cho các công thức DP phù hợp có tính đơn điệu của vị trí tối ưu; nó không áp dụng tự động chỉ vì công thức chứa min.
-- **Monge/convexity** và những giả thiết khác đôi khi dẫn tới thuật toán nhanh hơn, nhưng cần chứng minh đối với **hàm cost cụ thể**.
+- **Knuth optimization** leverages quadrangle-inequality conditions and monotonicity of optimal split indices, bounding an interval's `k` range by the optimal splits of neighboring intervals.
+- **Divide-and-conquer optimization** applies to recurrences with monotonic optimal split positions; it does not apply automatically just because a recurrence uses `min`.
+- **Monge/convexity** and related assumptions can yield faster algorithms, but require proof for the **specific cost function**.
 
-Không được suy luận rằng **mọi** bài MCM hoặc cắt thanh có thể rút từ O(n³) xuống O(n²) bằng “Knuth” chỉ vì đều là interval DP. Những điều kiện tối ưu hóa không đúng tổng quát cho chi phí dims[l]×dims[k+1]×dims[r+1] của MCM.
+Never infer that **every** MCM or stick-cutting variant reduces from O(n³) to O(n²) via "Knuth" merely because it is interval DP. Those optimization conditions do not hold in general for MCM's `dims[l]×dims[k+1]×dims[r+1]` cost.
 
-Bắt đầu bằng bản DP O(n³) đúng, giải thích rõ trạng thái và phép chuyển, dùng một oracle nhỏ để thử, rồi mới tìm cách giảm điểm tách theo **đặc tính đã được chứng minh**. Một tối ưu sai có thể cho kết quả đúng trên ví dụ nhỏ mà sai khi cấu trúc chi phí phức tạp.
+Start with a correct O(n³) DP, state the definitions and transitions clearly, validate against a small brute-force oracle, and only then apply split pruning based on **proven properties**. A false optimization can pass small tests while failing on subtler cost structures.
 
-## 21. Java 17+: hai bài toán, có khôi phục phương án
+## 21. Java 17+: Both Problems with Solution Reconstruction
 
-Chương trình bên dưới chứa hai lời giải đầy đủ:
+The program below provides two complete solvers:
 
-- **matrixChain(dims):** trả số phép nhân vô hướng tối thiểu và cách đặt ngoặc. Kiểm tra dims khác null, có ít nhất hai số nguyên dương; dùng dp, split và truy vết.
-- **minCostToCut(length,cuts):** trả chi phí tối thiểu và một thứ tự cắt hợp lệ. Kiểm tra length>0, cuts không null và mọi vết cắt là tọa độ nội bộ không trùng; clone/sort đầu vào trước khi xây bảng.
-- **verify():** đối chiếu với các lời giải vét cạn nhỏ và mô phỏng lại thứ tự cắt để phát hiện sai lệch giữa bảng DP với hành động thực tế.
+- **`matrixChain(dims)`:** returns minimum scalar multiplications and parenthesization. Validates non-null `dims` with at least two positive integers; computes `dp`, `split`, and string expression.
+- **`minCostToCut(length,cuts)`:** returns minimum cut cost and a valid cut order. Validates `length>0`, non-null `cuts`, and distinct interior coordinates; clones/sorts input before filling tables.
+- **`verify()`:** cross-checks against small brute-force solutions and simulates the returned cut order to catch mismatches between the DP table and actual cut costs.
 
-Để tránh im lặng tràn số nguyên ở chi phí ma trận, Java dùng **long** kết hợp Math.multiplyExact/Math.addExact. Khi gặp một phép nhân/cộng trung gian vượt long, hàm sẽ ném ArithmeticException thay vì trả số âm do wrap. Điều này cũng có nghĩa **một ứng viên chuyển không biểu diễn được có thể khiến hàm từ chối bài toán**, kể cả khi một thứ tự khác có tổng chi phí còn nằm trong long. Nếu đề cho phép kích thước/cost cực lớn và vẫn phải tìm nghiệm trong mọi trường hợp, cần cân nhắc BigInteger hoặc xử lý miền số khác, không xem việc ném exception là lời giải tối ưu.
+To avoid silent integer overflow in matrix costs, the Java code uses **`long`** with `Math.multiplyExact`/`Math.addExact`. If any intermediate product or sum overflows `long`, the method throws `ArithmeticException` instead of wrapping negative. Note that this also means **an unrepresentable candidate split can make the method reject an input**, even if some other ordering stays within `long`. If arbitrarily large dimensions/costs must be handled in all cases, consider `BigInteger` or wider numeric handling rather than treating an exception as an optimal answer.
 
-Hàm record trong ví dụ trả về mảng int[] cho thứ tự cắt. Vì accessor của record trả tham chiếu mảng, người gọi có thể sửa mảng kết quả; trong API sản xuất cần bản sao phòng vệ hoặc cấu trúc bất biến nếu hợp đồng yêu cầu. Bài minh họa không thay đổi mảng dims hay cuts của người gọi.
+The record accessor in the example returns the `int[]` array for cut order. Because a record accessor exposes the array reference, callers can mutate the returned array; a production API should defensively copy or use an immutable list if required by contract. The demo never mutates the caller's `dims` or `cuts` arrays.
 
-Lưu file **IntervalSplitDp.java**:
+Save as **`IntervalSplitDp.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -749,14 +749,14 @@ public final class IntervalSplitDp {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac IntervalSplitDp.java
 java IntervalSplitDp
 ~~~
 
-Đầu ra chuẩn của chương trình:
+Expected output:
 
 ~~~text
 Matrix minimum cost: 4500
@@ -770,102 +770,102 @@ Verified 127 stick-cut instances: PASS
 Boundary and overflow checks: PASS
 ~~~
 
-Dòng Matrix order cho thấy cách đặt ngoặc tối ưu; dòng Stick cut order cho thấy một thứ tự thực hiện cắt được khôi phục từ lựa chọn k của từng đoạn. Với các bài toán có nhiều lời giải hòa chi phí, biểu thức hoặc thứ tự trả về có thể khác mà vẫn đúng.
+The `Matrix order` line shows the optimal parenthesization; the `Stick cut order` line shows one cut sequence reconstructed from each segment's chosen `k`. When problems have multiple tied optimal solutions, the expression or order returned may differ while remaining equally valid.
 
-## 22. Kiểm thử so với lời giải tham chiếu độc lập
+## 22. Testing Against Independent Reference Solvers
 
-**MCM:** bộ kiểm thử sinh tất cả dãy dims có độ dài n+1 với n=1..5 ma trận và mỗi kích thước thuộc {1,2,4}. Số trường hợp:
+**MCM:** the test suite generates all `dims` sequences of length `n+1` for `n=1..5` matrices with each dimension in `{1,2,4}`. Total cases:
 
 ~~~text
 3^2 + 3^3 + 3^4 + 3^5 + 3^6
 = 9 + 27 + 81 + 243 + 729
-= 1089 chuỗi ma trận.
+= 1089 matrix chains.
 ~~~
 
-Hàm bruteMatrix dùng đệ quy **không memo**, xét mọi phép tách cho từng đoạn, nên vét cạn tất cả cấu trúc đặt ngoặc hợp lệ (các nhánh bị tính lại). Nó dùng cùng mô hình chi phí toán học nhưng không đọc bảng dp. Chương trình so kết quả tối ưu của brute với matrixChain, đồng thời kiểm tra mảng dims ban đầu không bị sửa.
+`bruteMatrix` uses **unmemoized** recursion testing every split per interval, exhaustively evaluating all valid parenthesization trees (recomputing overlapping branches). It uses the same mathematical cost model without reading the DP table. The suite compares `bruteMatrix` against `matrixChain` and verifies the input `dims` array is untouched.
 
-**Cắt thanh:** với mỗi L=1..7, bộ kiểm thử duyệt mọi tập con của các tọa độ nguyên bên trong thanh. Thanh dài L có L−1 mốc nội bộ, nên số bộ dữ liệu tổng cộng:
+**Stick cutting:** for each `L=1..7`, the test suite enumerates every subset of interior integer coordinates. A stick of length `L` has `L−1` interior markers, giving:
 
 ~~~text
 2^0 + 2^1 + 2^2 + 2^3 + 2^4 + 2^5 + 2^6
 = 1 + 2 + 4 + 8 + 16 + 32 + 64
-= 127 bộ dữ liệu.
+= 127 test instances.
 ~~~
 
-Oracle bruteCutOrders **liệt kê mọi thứ tự vết cắt** bằng backtracking: mỗi lần chọn một vết cắt chưa làm, tìm hai biên của đoạn hiện tại từ các vết cắt đã thực hiện, cộng chi phí đoạn và đệ quy cho các vết còn lại. Đây là một đường kiểm thử khác cách tính bảng DP.
+Oracle `bruteCutOrders` **enumerates all cut permutations** via backtracking: at each step pick an unused cut, locate the current segment boundaries from cuts already performed, add segment cost, and recurse on remaining cuts. This tests a completely independent execution model from the DP table.
 
-Ngoài so chi phí, validateCutOrder mô phỏng **đúng thứ tự cắt được trả về** và kiểm tra mọi vết cắt xuất hiện đúng một lần, tổng chi phí mô phỏng bằng giá trị đã công bố. Bộ kiểm thử còn xác nhận không làm thay đổi input cuts. Một số ca biên gồm không có vết cắt, một ma trận, vị trí cắt đầu vào không sắp và từ chối vị trí cắt trùng.
+Beyond cost comparison, `validateCutOrder` simulates **the exact returned cut order**, verifying every cut appears once and simulated total cost matches the reported value. Tests also confirm `cuts` is never mutated. Edge cases include no cuts, single matrix, unsorted input cuts, and rejection of duplicate cuts.
 
-**Kiểm tra số học:** phép nhân kích thước Integer.MAX_VALUE ba lần vượt phạm vi long và bị Math.multiplyExact từ chối. Mục tiêu thử này là bảo đảm chương trình không âm thầm trả kết quả sai khi vượt miền biểu diễn, không phải chứng minh một kết quả tối ưu số lớn.
+**Arithmetic check:** multiplying `Integer.MAX_VALUE` three times overflows `long` and is rejected by `Math.multiplyExact`. This verifies the program does not silently wrap to wrong answers on overflow, rather than computing arbitrary-precision optima.
 
-Vét cạn có chi phí rất cao khi n hoặc m tăng (số cách đặt ngoặc tăng theo Catalan; số thứ tự cắt là m!), nên chỉ dùng cho **đầu vào nhỏ**. Kết quả PASS không thay thế chứng minh cấu trúc tối ưu và quy nạp ở trên.
+Exhaustive checks grow rapidly with `n` or `m` (parenthesizations grow as Catalan numbers; cut permutations grow as `m!`), so use them only for **small inputs**. Passing brute-force tests complements, rather than replaces, the induction and optimal-substructure proofs above.
 
-## 23. Sai lầm phổ biến và trường hợp biên
+## 23. Common Mistakes and Edge Cases
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Không chốt [l,r] hay [l,r) | Lệch chỉ số, mất phần tử | Ghi chính xác định nghĩa đoạn |
-| MCM thử k=r | Một đoạn con không nhỏ hơn cha hoặc out-of-range | Dùng l≤k<r |
-| Cắt thanh thử k=l hoặc k=r | Tách tại biên, không thực hiện vết cắt nội bộ | Dùng l<k<r |
-| Nhầm k đầu/cuối | Khôi phục thứ tự cắt sai | MCM k là phép nhân cuối; thanh k là cắt đầu |
-| Quên base case | Giá trị vô cực lan khắp bảng | dp[l][l]=0 hoặc dp[l][l+1]=0 theo bài |
-| Duyệt sai thứ tự | Đọc trạng thái chưa tính | Duyệt theo độ dài hoặc khoảng cách biên tăng |
-| Dùng chi phí của một đoạn sai | Có thể tối ưu một bài toán khác | Chứng minh công thức combine từ đề |
-| Chọn điểm giữa theo cảm tính | Có thể bỏ nghiệm tối ưu | Duyệt mọi k nếu không có định lý tối ưu mạnh hơn |
-| Không lưu choice | Chỉ có giá trị, không dựng được phương án | Lưu k mỗi khi cập nhật tối ưu |
-| Dùng chỉ số mốc thay vì tọa độ thật | Tính sai chi phí cắt thanh | Dùng position[r]−position[l] |
-| Không sort các tọa độ cắt | Hai đoạn con không còn đúng thứ tự tọa độ | Clone rồi sort và kiểm tra |
-| Cho phép cắt trùng/ngoài thanh | Đặc tả vô hiệu | Từ chối 0, L, trùng và tọa độ ngoài |
-| Chỉ tính với int | Chi phí MCM có thể tràn | Dùng long với phép toán kiểm tra overflow |
-| Nêu O(n²) do bảng n² ô | Quên vòng thử k | Đếm tổng số điểm tách, thường O(n³) |
-| Lấy max thay vì min | Tối ưu sai mục tiêu | Xác định min/max và giá trị khởi tạo |
-| Kiểm tra chỉ cost, không kiểm tra cấu trúc | Có thể trả biểu thức hoặc thứ tự không hợp lệ | Dùng truy vết và mô phỏng lời giải |
-| Không xét n=1 hoặc m=0 | Tạo vòng sai hoặc kết quả sai | Base case và khởi tạo rõ ràng |
+| Mixing `[l,r]` and `[l,r)` | Off-by-one bugs, dropped elements | Document exact interval definition |
+| MCM trying `k=r` | Subinterval not smaller than parent or out-of-range | Use `l≤k<r` |
+| Stick cutting trying `k=l` or `k=r` | Splits at boundary, makes no interior cut | Use `l<k<r` |
+| Mixing first vs. last `k` | Reconstructs wrong cut order | MCM `k` is last multiplication; stick `k` is first cut |
+| Forgetting base cases | Infinity propagates through table | `dp[l][l]=0` or `dp[l][l+1]=0` per problem |
+| Wrong evaluation order | Reads uncomputed states | Iterate by increasing length or boundary span |
+| Using wrong segment cost | Solves a different problem | Derive combine formula from specification |
+| Heuristically splitting at midpoint | Can miss optimal solutions | Test all `k` unless stronger theorem holds |
+| Not storing `choice` | Have cost but cannot build structure | Save `k` whenever updating best |
+| Using marker indices instead of coordinates | Wrong stick-cutting cost | Use `position[r]−position[l]` |
+| Not sorting cut coordinates | Subsegments lose coordinate order | Clone, sort, and validate |
+| Allowing duplicate/out-of-bounds cuts | Invalidates specification | Reject `0`, `L`, duplicates, out-of-range |
+| Computing MCM in `int` | Costs overflow silently | Use `long` with overflow checks |
+| Claiming O(n²) because table has n² cells | Forgot loop over `k` | Count total split candidates, usually O(n³) |
+| Taking max instead of min | Optimizes wrong objective | Match min/max and initial sentinel |
+| Checking cost only, not structure | Might emit invalid expression or order | Reconstruct and simulate solution |
+| Ignoring `n=1` or `m=0` | Bad loop bounds or wrong result | Handle base cases and initialization cleanly |
 
-Một số lỗi có thể xuất hiện ngay ở đoạn rất nhỏ:
+Some bugs surface even on tiny inputs:
 
-- Hai ma trận: chỉ có một k, nên dễ xác minh phép nhân.
-- Ba ma trận: có hai k, đủ để lộ sai công thức chi phí kết hợp.
-- Thanh không có cuts: đáp án 0, không được cố đọc choice chưa tồn tại.
-- Thanh có đúng một vết cắt: chi phí phải bằng L, vì lần cắt đầu diễn ra trên toàn bộ thanh.
-- Thanh có nhiều vết cắt trùng nhau: không thuộc hợp đồng của ví dụ, phải báo lỗi chứ không tính chi phí lặp.
+- Two matrices: only one `k`, making multiplication formula errors easy to spot.
+- Three matrices: two `k` values, enough to expose wrong combination costs.
+- Stick with no cuts: answer 0; never read an uninitialized `choice`.
+- Stick with one cut: cost must equal `L`, since the first cut spans the whole stick.
+- Stick with duplicate cuts: outside this example's contract; reject rather than double-counting.
 
-## 24. Quy trình thiết kế interval DP trong một bài mới
+## 24. Designing Interval DP for a New Problem
 
-Trước khi code:
+Before coding:
 
-1. **Viết đặc tả:** lựa chọn cấu trúc nào, mục tiêu min/max, có cần in phương án hay chỉ giá trị?
-2. **Định nghĩa đoạn:** [l,r], [l,r) hay cặp biên đã chuẩn hóa. L và R là chỉ số phần tử hay chỉ số tọa độ?
-3. **Đặt ý nghĩa trạng thái:** dp[l][r] là chi phí tối ưu của đúng **đơn vị công việc nào** trong đoạn đó?
-4. **Chọn thao tác quyết định:** k là phép ghép cuối, vết cắt đầu, gốc của cây hay điểm chia?
-5. **Xác định con sau khi chọn k:** [l,k], [k+1,r] hay [l,k], [k,r] theo mốc biên? Có độc lập thật không?
-6. **Tính chi phí của quyết định:** biểu thức combineCost đến từ đâu, có phụ thuộc lời giải chi tiết bên trong con không?
-7. **Viết base case:** đoạn nhỏ nhất có chi phí/giá trị gì, mảng rỗng được chấp nhận không?
-8. **Chứng minh có tiến độ:** mọi con nhỏ hơn cha để đệ quy dừng và bottom-up duyệt theo độ dài.
-9. **Chứng minh đúng:** mỗi nghiệm có một k phân rã, và ghép hai nghiệm con tối ưu với k tạo nghiệm hợp lệ.
-10. **Phân tích:** đếm số đoạn, tổng điểm tách, chi phí mỗi ứng viên, tiền xử lý và bộ nhớ.
-11. **Thiết kế truy vết:** nếu cần in đáp án, lưu choice và viết thứ tự dựng đúng với ngữ nghĩa k.
-12. **Tạo oracle:** vét cạn cấu trúc/hoán vị nhỏ, so giá trị và mô phỏng phương án, kiểm tra đầu vào biên.
-13. **Chỉ tối ưu sau khi đúng:** nếu tìm cách giảm O(n³), chứng minh tính đơn điệu hoặc dạng bất đẳng thức cần thiết.
+1. **Write the spec:** what structure is being chosen, min or max, value only or solution reconstruction too?
+2. **Define the interval:** `[l,r]`, `[l,r)`, or normalized boundary pairs. Are `l` and `r` element indices or coordinate markers?
+3. **State the meaning of `dp[l][r]`:** what exact unit of work inside that interval does it optimize?
+4. **Identify the decision:** is `k` the final merge, first cut, subtree root, or partition point?
+5. **Determine the subproblems after `k`:** `[l,k], [k+1,r]` or `[l,k], [k,r]` by boundary markers? Are they truly independent?
+6. **Derive decision cost:** where does `combineCost` come from, and does it depend on internal details of the children?
+7. **Specify base cases:** what is the cost/value of the smallest interval; is an empty input allowed?
+8. **Verify progress:** every child must be strictly smaller than the parent so recursion terminates and bottom-up length order works.
+9. **Prove correctness:** every valid solution decomposes at some `k`, and combining optimal child solutions with `k` yields a valid solution.
+10. **Analyze complexity:** count intervals, total splits, per-candidate cost, preprocessing, and space.
+11. **Design reconstruction:** if structure is needed, save `choice` and reconstruct in an order matching `k`'s semantics.
+12. **Build an oracle:** brute-force structures/permutations on small inputs, compare costs, simulate solutions, and test boundary inputs.
+13. **Optimize only after correctness:** if reducing O(n³), prove the required monotonicity or inequality conditions.
 
-Checklist này giúp phân biệt bài toán có **optimal substructure thực sự** với bài chỉ trông giống DP vì có khoảng l,r và vài vòng lặp.
+This checklist separates problems with **genuine optimal substructure** from problems that merely look like DP because they have `l, r` and nested loops.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-**Bài 1 — MCM bốn ma trận:** cho dims=[40,20,30,10,30]. Lập bảng dp theo độ dài 1..4, ghi split ứng với mỗi đoạn và dựng dấu ngoặc có chi phí nhỏ nhất. So với việc nhân hoàn toàn từ trái sang phải. Chú ý công thức kích thước hai nhóm khi chọn k.
+**Exercise 1 — Four-matrix MCM:** given `dims=[40,20,30,10,30]`, fill `dp` for lengths `1..4`, record `split` for each interval, and build the optimal parenthesization. Compare against multiplying strictly left-to-right. Pay attention to the dimension formula for both groups at each `k`.
 
-**Bài 2 — Đếm điểm tách:** với n=5 ma trận, liệt kê mọi đoạn dài 2,3,4,5 và số k mỗi đoạn. Kiểm chứng tổng phép thử đúng bằng (n³−n)/6; phân biệt số trạng thái O(n²) với số ứng viên O(n³).
+**Exercise 2 — Counting splits:** for `n=5` matrices, list every interval of length 2, 3, 4, 5 and the number of `k` choices per interval. Verify the total candidates equal `(n³−n)/6`; distinguish the O(n²) state count from the O(n³) candidate evaluations.
 
-**Bài 3 — Cắt thanh:** cho L=9 và các điểm cắt [2,4,6,7]. Tạo position, dp, choice. Thử ít nhất hai điểm k cho đoạn [0,L], giải thích vì sao một điểm cắt ở giữa chưa chắc luôn tối ưu khi phân bố điểm cắt không đều.
+**Exercise 3 — Stick cutting:** given `L=9` and cuts `[2,4,6,7]`, build `position`, `dp`, and `choice`. Evaluate at least two `k` values for `[0,L]` and explain why cutting near the middle is not always optimal when cuts are unevenly spaced.
 
-**Bài 4 — Thay đổi chi phí cắt:** giả sử chi phí cắt một đoạn dài x không còn là x mà là x². Sửa biểu thức combineCost và phân tích liệu chứng minh quy hoạch động còn giữ được hay không. Nếu tính x² với x lớn, cần xử lý tràn số như thế nào?
+**Exercise 4 — Changing cut cost:** suppose cutting a segment of length `x` costs `x²` instead of `x`. Update `combineCost` and analyze whether the DP proof still holds. If `x²` can be large for large `x`, how should overflow be handled?
 
-**Bài 5 — Đếm số cấu trúc tối ưu:** mở rộng MCM để lưu số cách đặt ngoặc có chi phí nhỏ nhất bên cạnh cost. Khi hai k khác nhau cho cùng chi phí, cần cộng số cách của hai con như thế nào? Phân biệt **số cây phép nhân** với **một biểu thức minh họa**.
+**Exercise 5 — Counting optimal structures:** extend MCM to count how many parenthesizations achieve the minimum cost alongside `cost`. When two `k` values tie in cost, how should child counts be combined? Distinguish **number of multiplication trees** from **a single representative string**.
 
-**Bài 6 — So sánh top-down và bottom-up:** triển khai MCM với memoization, thử tất cả k và so với bảng theo độ dài. Đếm số trạng thái thực sự được tính và độ sâu recursion; giải thích vì sao bộ nhớ stack cần xét riêng.
+**Exercise 6 — Comparing top-down and bottom-up:** implement MCM with memoization testing all `k`, and compare against the length-ordered table. Count states actually evaluated and recursion depth; explain why call-stack space must be accounted for separately.
 
-**Bài 7 — Phân tích mô hình:** cho bài tối ưu thứ tự ghép nhiều tệp, chi phí ghép hai nhóm bằng tổng kích thước của hai nhóm. Hãy kiểm tra bài toán có cho phép **đổi thứ tự các tệp** hay phải giữ nguyên thứ tự; nếu được đổi tự do, mô hình interval DP trên thứ tự ban đầu có thể là một hạn chế không đúng của đề.
+**Exercise 7 — Model analysis:** consider merging files where merging two groups costs the sum of their sizes. Check whether the problem allows **reordering files** or requires preserving the original order; if free reordering is allowed, an interval DP over the initial order imposes an unintended restriction.
 
-**Câu hỏi tự kiểm tra:** Tại sao MCM chọn phép nhân cuối trong khi cắt thanh chọn vết cắt đầu? Tại sao dp[l][r] của thanh dùng hai *mốc biên* chứ không phải hai chỉ số phần tử được xử lý? Vì sao O(n²) bảng không đồng nghĩa O(n²) thời gian? Khi nào cần thêm tham số ngoài l,r để giữ tính độc lập sau khi chọn k?
+**Self-check questions:** Why does MCM pick the final multiplication while stick cutting picks the first cut? Why does stick cutting's `dp[l][r]` index *boundary markers* rather than element indices? Why does an O(n²) table not imply O(n²) time? When must extra parameters beyond `l, r` be added to keep subproblems independent after choosing `k`?
 
-**Kết luận:** quy hoạch động trên đoạn mạnh nhất khi mỗi lựa chọn k **chia bài toán cha thành các bài toán con độc lập và nhỏ hơn**, đồng thời chi phí ghép/tách được xác định đúng theo đặc tả. Hãy bắt đầu từ **nghĩa của dp[l][r] → trường hợp cơ sở → miền k → công thức combine → thứ tự theo độ dài → truy vết**. Công thức chỉ là hình thức; chính chứng minh cấu trúc tối ưu và khả năng khôi phục một lời giải hợp lệ mới quyết định thuật toán có đúng hay không.
+**Conclusion:** interval DP works best when each choice `k` **splits the parent problem into smaller, independent subproblems**, and the merge/split cost is accurately determined by the specification. Follow the sequence: **meaning of `dp[l][r]` → base cases → `k` range → combine formula → length order → reconstruction**. Formulas are only notation; proving optimal substructure and reconstructing valid solutions are what make the algorithm sound.

@@ -1,116 +1,116 @@
-# Tách mô-đun giao diện khỏi mô-đun nghiệp vụ
+# Separating the UI Module from the Business Module
 
-Trong ứng dụng MVC, giao diện tiếp nhận thao tác và trình bày kết quả; nghiệp vụ quyết định dữ liệu nào hợp lệ và hành động nào được phép. Khi hai trách nhiệm này bị trộn trong cùng một mô-đun, thay đổi giao diện có thể làm ảnh hưởng quy tắc nghiệp vụ, còn một nghiệp vụ mới dễ bị sao chép vào nhiều Controller.
+In an MVC application, the UI receives interactions and presents results; the business layer decides which data is valid and which actions are permitted. When these two responsibilities are mixed in the same module, UI changes can affect business rules, while new business logic easily gets duplicated across multiple Controllers.
 
-Tách mô-đun giao diện khỏi mô-đun nghiệp vụ tạo ra ranh giới rõ ràng: phần giao diện biết cách tiếp nhận và trình bày dữ liệu; phần nghiệp vụ biết cách thực hiện một mục tiêu của ứng dụng. Hai phần trao đổi qua các hợp đồng có chủ đích, chẳng hạn command, query và DTO. Nhờ vậy, cùng một nghiệp vụ có thể được gọi từ trang HTML, API, tác vụ nền hoặc một kênh giao tiếp khác.
+Separating the UI module from the business module establishes a clear boundary: the UI part knows how to accept and present data; the business part knows how to fulfill an application goal. The two parts communicate through intentional contracts such as commands, queries, and DTOs. Consequently, the same business logic can be invoked from an HTML page, an API, a background job, or another communication channel.
 
-Bài học này trình bày cách xác định ranh giới mô-đun, tổ chức phụ thuộc, thiết kế hợp đồng giữa các phần và triển khai bằng Java trong ứng dụng MVC web.
+This lesson explains how to define module boundaries, organize dependencies, design contracts between parts, and implement them in Java within a web MVC application.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích lý do cần tách mô-đun giao diện khỏi mô-đun nghiệp vụ.
-- Phân biệt trách nhiệm của presentation, application, domain và infrastructure.
-- Thiết kế chiều phụ thuộc để quy tắc nghiệp vụ không phụ thuộc framework giao diện.
-- Định nghĩa hợp đồng đầu vào và đầu ra giữa Controller và ca sử dụng.
-- Tổ chức package hoặc module Java theo trách nhiệm và theo tính năng.
-- Nhận biết các dấu hiệu của phụ thuộc ngược và sự trộn lẫn trách nhiệm.
-- Kiểm thử riêng giao diện, ca sử dụng và quy tắc nghiệp vụ.
+- Explain why the UI module needs to be separated from the business module.
+- Distinguish the responsibilities of presentation, application, domain, and infrastructure.
+- Design dependency directions so that business rules do not depend on UI frameworks.
+- Define input and output contracts between Controllers and use cases.
+- Organize Java packages or modules by responsibility and by feature.
+- Recognize signs of inverted dependencies and mixed responsibilities.
+- Independently test the UI, use cases, and business rules.
 
-## 2. Vì sao cần tách giao diện khỏi nghiệp vụ?
+## 2. Why Separate the UI from Business Logic?
 
-Hãy xem xét một hệ thống quản lý đơn hàng. Khách hàng có thể tạo đơn qua trang web, ứng dụng di động hoặc API dành cho đối tác. Dù điểm vào khác nhau, các quy tắc vẫn cần được áp dụng thống nhất:
+Consider an order management system. Customers can create orders through a web page, a mobile app, or a partner API. Despite the different entry points, the rules must be applied consistently:
 
-- Đơn hàng phải có ít nhất một dòng trước khi xác nhận.
-- Số lượng của mỗi dòng phải là số dương.
-- Giá được lấy từ nguồn dữ liệu đáng tin cậy.
-- Người dùng chỉ được thao tác trên đơn hàng mà họ có quyền truy cập.
-- Đơn đã xác nhận không được sửa theo cách làm sai lệch lịch sử giao dịch.
+- An order must have at least one line before confirmation.
+- The quantity of each line must be positive.
+- Prices are retrieved from a trusted data source.
+- Users may only act on orders they are authorized to access.
+- Confirmed orders cannot be modified in ways that corrupt transaction history.
 
-Nếu các quy tắc này được viết trực tiếp trong Controller của trang web, API mới có thể phải sao chép chúng. Một thay đổi trong cách trình bày hoặc framework cũng có thể buộc phải sửa logic đặt hàng dù nghiệp vụ không thay đổi.
+If these rules are written directly inside the web page Controller, a new API may have to duplicate them. A change in presentation or framework might also force changes to ordering logic even though the business rules have not changed.
 
-Tách mô-đun giúp giải quyết các vấn đề đó:
+Separating modules solves those issues:
 
-1. **Giảm lan truyền thay đổi.** Sửa template hoặc route không làm thay đổi quy tắc đặt hàng.
-2. **Tái sử dụng nghiệp vụ.** Nhiều điểm vào có thể gọi cùng một ca sử dụng.
-3. **Kiểm thử tập trung.** Quy tắc nghiệp vụ có thể được kiểm thử mà không dựng web server hoặc giao diện.
-4. **Kiểm soát hợp đồng.** Chỉ dữ liệu cần thiết được phép đi qua ranh giới.
-5. **Quản lý phụ thuộc.** Framework web và ORM nằm ở phần ngoài, không chi phối mô hình nghiệp vụ.
-6. **Dễ phân chia công việc.** Nhóm giao diện và nhóm nghiệp vụ có thể phát triển theo hợp đồng đã thống nhất.
+1. **Reduces change propagation.** Editing a template or route does not alter ordering rules.
+2. **Reuses business logic.** Multiple entry points can call the same use case.
+3. **Focused testing.** Business rules can be tested without starting a web server or UI.
+4. **Controls contracts.** Only necessary data is allowed across the boundary.
+5. **Manages dependencies.** Web frameworks and ORMs sit on the outside, without dictating the business model.
+6. **Facilitates task division.** UI and business teams can develop against an agreed contract.
 
-Tách mô-đun không có nghĩa là mọi lớp phải nằm trong một dự án riêng. Một mô-đun có thể là package trong cùng ứng dụng, Gradle subproject, Maven module hoặc một dịch vụ độc lập. Mức tách cần phù hợp với quy mô, vòng đời phát hành và nhu cầu triển khai.
+Separating modules does not mean every class must live in a separate project. A module can be a package within the same application, a Gradle subproject, a Maven module, or an independent service. The degree of separation should match scale, release lifecycle, and deployment needs.
 
-## 3. Phân biệt các trách nhiệm trong ứng dụng MVC
+## 3. Distinguishing Responsibilities in an MVC Application
 
-Một ứng dụng MVC có thể được tổ chức thành nhiều lớp hoặc mô-đun. Cách chia phổ biến gồm presentation, application, domain và infrastructure.
+An MVC application can be organized into multiple layers or modules. A common breakdown consists of presentation, application, domain, and infrastructure.
 
-| Phần | Trách nhiệm | Ví dụ |
+| Part | Responsibility | Examples |
 |---|---|---|
-| Presentation / Web | Tiếp nhận request, binding, validation giao tiếp, trình bày và tạo response | Controller, request DTO, View Model, template |
-| Application | Điều phối mục tiêu người dùng và các bước nghiệp vụ ở cấp ứng dụng | CreateOrderUseCase, command, query |
-| Domain | Biểu diễn khái niệm, trạng thái và quy tắc cốt lõi | Order, OrderLine, Money, OrderPolicy |
-| Infrastructure | Kết nối hệ thống bên ngoài và triển khai các cổng truy cập | JPA repository adapter, email gateway, HTTP client |
+| Presentation / Web | Receive requests, binding, communication validation, presentation, and response creation | Controller, request DTO, View Model, template |
+| Application | Orchestrate user goals and application-level business steps | CreateOrderUseCase, command, query |
+| Domain | Represent core concepts, state, and rules | Order, OrderLine, Money, OrderPolicy |
+| Infrastructure | Connect external systems and implement access ports | JPA repository adapter, email gateway, HTTP client |
 
-### 3.1. Mô-đun giao diện (Presentation)
+### 3.1. Presentation Module
 
-Mô-đun giao diện chịu trách nhiệm giao tiếp với người dùng hoặc client. Trong ứng dụng web server-rendered, nó thường chứa:
+The presentation module is responsible for communicating with users or clients. In a server-rendered web application, it typically contains:
 
-- Controller và cấu hình route.
-- Request DTO hoặc form model.
-- Binding và validation cấu trúc đầu vào.
-- Mapper từ request sang command hoặc query.
-- View Model và response DTO.
-- Template HTML, tài nguyên CSS và JavaScript.
-- Cách chuyển lỗi ứng dụng thành phản hồi HTTP hoặc thông báo trên View.
+- Controllers and route configurations.
+- Request DTOs or form models.
+- Binding and structural input validation.
+- Mappers from requests to commands or queries.
+- View Models and response DTOs.
+- HTML templates, CSS resources, and JavaScript.
+- Logic converting application errors into HTTP responses or View messages.
 
-Presentation cần biết HTTP, HTML, JSON và framework web vì đó là trách nhiệm của nó. Tuy nhiên, nó không nên tự quyết định các quy tắc cốt lõi như giá bán, điều kiện xác nhận đơn hoặc cách chuyển trạng thái nghiệp vụ.
+Presentation needs to know HTTP, HTML, JSON, and the web framework because that is its responsibility. However, it should not independently decide core rules such as selling prices, order confirmation conditions, or business state transitions.
 
-Trong Spring MVC, tham số org.springframework.ui.Model của Controller là nơi đặt thuộc tính để template sử dụng. Nó là đối tượng phục vụ View, không phải Domain Model chứa quy tắc nghiệp vụ. Cần phân biệt hai ý nghĩa này khi đặt tên package và kiểu dữ liệu.
+In Spring MVC, the Controller's org.springframework.ui.Model parameter is where attributes are placed for template use. It is an object serving the View, not the Domain Model holding business rules. Distinguish these two meanings when naming packages and data types.
 
-### 3.2. Mô-đun ứng dụng (Application)
+### 3.2. Application Module
 
-Mô-đun application biểu diễn các mục tiêu mà hệ thống hỗ trợ, thường gọi là use case hoặc application service. Ví dụ:
+The application module represents the goals supported by the system, often called use cases or application services. Examples:
 
-- Tạo đơn hàng.
-- Hủy đơn hàng.
-- Đăng ký khách hàng.
-- Tính báo cáo doanh thu.
-- Tra cứu chi tiết đơn hàng.
+- Create an order.
+- Cancel an order.
+- Register a customer.
+- Calculate a revenue report.
+- Look up order details.
 
-Ca sử dụng điều phối các bước cần thiết: nhận command, kiểm tra quyền hoặc chính sách, lấy dữ liệu cần thiết, gọi Domain Model, lưu thay đổi và trả kết quả.
+A use case orchestrates the necessary steps: receiving a command, checking permissions or policies, fetching required data, invoking the Domain Model, saving changes, and returning a result.
 
-Application không cần biết yêu cầu đến từ biểu mẫu HTML hay JSON. Nó nhận dữ liệu đã được chuẩn hóa qua một hợp đồng ổn định.
+Application does not need to know whether the request came from an HTML form or JSON. It receives normalized data through a stable contract.
 
-### 3.3. Mô-đun nghiệp vụ (Domain)
+### 3.3. Business Module (Domain)
 
-Domain chứa các khái niệm và quy tắc có ý nghĩa độc lập với giao diện. Ví dụ:
+Domain contains concepts and rules that have meaning independent of the UI. Examples:
 
-- Entity như Order và Customer.
-- Value object như Money và Address.
-- Quy tắc chuyển trạng thái.
-- Domain service hoặc policy khi quy tắc không thuộc riêng một entity.
-- Domain event khi cần biểu đạt một sự kiện nghiệp vụ đã xảy ra.
+- Entities such as Order and Customer.
+- Value objects such as Money and Address.
+- State transition rules.
+- Domain services or policies when a rule does not belong to a single entity.
+- Domain events when expressing that a business occurrence has happened.
 
-Domain không nên import Controller, Servlet API, Thymeleaf, Jackson hoặc annotation ORM chỉ để biểu diễn nghiệp vụ. Khi Domain bị phụ thuộc vào các chi tiết này, thay đổi framework có thể lan vào phần cần ổn định nhất.
+Domain should not import Controllers, Servlet API, Thymeleaf, Jackson, or ORM annotations merely to express business logic. When Domain depends on such details, framework changes can ripple into the part that needs to be most stable.
 
-### 3.4. Mô-đun hạ tầng (Infrastructure)
+### 3.4. Infrastructure Module
 
-Infrastructure triển khai những kết nối cụ thể mà application hoặc domain cần. Ví dụ:
+Infrastructure implements the concrete connections needed by application or domain. Examples:
 
-- Đọc và ghi dữ liệu bằng JPA hoặc JDBC.
-- Gửi email qua nhà cung cấp bên ngoài.
-- Gọi dịch vụ thanh toán.
-- Đọc tệp hoặc lưu đối tượng vào storage.
-- Nhận thông điệp từ message broker.
+- Reading and writing data using JPA or JDBC.
+- Sending emails through an external provider.
+- Calling a payment service.
+- Reading files or storing objects in storage.
+- Receiving messages from a message broker.
 
-Application có thể định nghĩa interface mô tả điều nó cần, còn Infrastructure cung cấp implementation. Nhờ đó, ca sử dụng không phụ thuộc trực tiếp vào một thư viện hoặc nhà cung cấp cụ thể.
+Application can define interfaces describing what it needs, and Infrastructure provides implementations. As a result, use cases do not depend directly on a specific library or vendor.
 
-## 4. Chiều phụ thuộc giữa các mô-đun
+## 4. Dependency Direction Between Modules
 
-Điểm cốt lõi của việc tách mô-đun là kiểm soát chiều phụ thuộc. Mô-đun giao diện có thể phụ thuộc vào hợp đồng application để gọi nghiệp vụ; application có thể phụ thuộc vào Domain; infrastructure triển khai các interface mà application hoặc domain yêu cầu.
+The essence of module separation is controlling dependency direction. The UI module may depend on application contracts to invoke business logic; application may depend on Domain; infrastructure implements interfaces required by application or domain.
 
-Một sơ đồ khái quát:
+A high-level diagram:
 
 ~~~mermaid
 flowchart TB
@@ -119,31 +119,31 @@ flowchart TB
     Domain["Domain Model"]
     Infra["Infrastructure Adapters"]
     DB[("Database")]
-    External["Dịch vụ bên ngoài"]
+    External["External Services"]
 
     Web -->|"Command / Query / Result"| App
-    App -->|"Quy tắc và mô hình"| Domain
-    Infra -->|"Triển khai port"| App
+    App -->|"Rules and models"| Domain
+    Infra -->|"Implements port"| App
     Infra --> DB
     Infra --> External
 ~~~
 
-Trong cách tổ chức này:
+In this organization:
 
-- Web gọi application qua command hoặc query.
-- Application điều phối domain và các port mà nó cần.
-- Infrastructure phụ thuộc vào các interface ở phía trong để triển khai adapter.
-- Domain không phụ thuộc vào web, template, database driver hoặc framework hạ tầng.
+- Web calls application via commands or queries.
+- Application orchestrates domain and the ports it requires.
+- Infrastructure depends on inner interfaces to implement adapters.
+- Domain does not depend on web, templates, database drivers, or infrastructure frameworks.
 
-Mũi tên trong sơ đồ biểu diễn phụ thuộc mã nguồn hoặc lời gọi theo hợp đồng, không nhất thiết là hướng dữ liệu chạy trong mọi trường hợp. Ví dụ, application gọi một interface repository; implementation nằm trong infrastructure được framework hoặc composition root kết nối vào lúc chạy.
+Arrows in the diagram represent source code dependencies or contract calls, not necessarily runtime data flow in every case. For example, application calls a repository interface; the implementation resides in infrastructure and is wired at runtime by the framework or composition root.
 
 ### 4.1. Dependency Inversion
 
-Dependency Inversion Principle (DIP) khuyến khích phần chính sách cấp cao không phụ thuộc trực tiếp vào chi tiết cấp thấp. Cả hai nên phụ thuộc vào abstraction phù hợp.
+The Dependency Inversion Principle (DIP) encourages high-level policies not to depend directly on low-level details. Both should depend on appropriate abstractions.
 
-Ví dụ, ca sử dụng đặt hàng cần lưu đơn. Nếu nó trực tiếp tạo JPA EntityManager hoặc gọi lớp repository cụ thể của framework, logic ứng dụng đã bị gắn với hạ tầng. Thay vào đó, application định nghĩa một port:
+For example, the order placement use case needs to save an order. If it directly creates a JPA EntityManager or calls a framework-specific repository class, application logic is tied to infrastructure. Instead, application defines a port:
 
-Các đoạn Java trong bài là trích đoạn minh họa; import và những kiểu phụ trợ không liên quan trực tiếp đến ranh giới đang giải thích có thể được lược bỏ.
+Java snippets in this article are illustrative excerpts; imports and auxiliary types not directly relevant to the boundary being explained may be omitted.
 
 ~~~java
 public interface OrderRepository {
@@ -152,7 +152,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Infrastructure triển khai port đó bằng JPA:
+Infrastructure implements that port with JPA:
 
 ~~~java
 @Repository
@@ -180,13 +180,13 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Tên interface và kiểu domain ở đây là ví dụ minh họa. Điều cần giữ là interface được đặt ở phía sở hữu nhu cầu, còn adapter cụ thể nằm ở phía hạ tầng.
+Interface and domain type names here are illustrative examples. What must be preserved is that the interface resides on the side owning the need, while the concrete adapter resides on the infrastructure side.
 
-### 4.2. Composition root kết nối các mô-đun
+### 4.2. Composition Root Wires Modules Together
 
-Các thành phần cần được kết nối khi ứng dụng khởi động. Composition root là nơi cấu hình object graph: implementation repository nào được đưa vào use case, service nào được cung cấp cho Controller, và các adapter nào được sử dụng.
+Components must be wired together when the application starts. The composition root is where the object graph is configured: which repository implementation is passed into a use case, which service is provided to a Controller, and which adapters are used.
 
-Trong ứng dụng Spring, dependency injection container thường thực hiện việc kết nối thông qua constructor injection và cấu hình bean. Controller không cần tự khởi tạo repository hoặc tạo một JPA adapter.
+In a Spring application, the dependency injection container typically performs wiring via constructor injection and bean configuration. The Controller does not need to instantiate repositories itself or create a JPA adapter.
 
 ~~~java
 public class CreateOrderService implements CreateOrderUseCase {
@@ -203,13 +203,13 @@ public class CreateOrderService implements CreateOrderUseCase {
         this.ids = ids;
     }
 
-    // Triển khai ca sử dụng.
+    // Use case implementation.
 }
 ~~~
 
-Constructor injection làm rõ phụ thuộc bắt buộc và giúp thay thế implementation trong kiểm thử. Lớp application không cần annotation Spring; mô-đun khởi động có thể đăng ký nó bằng cấu hình bean. Nếu đặt @Service trực tiếp ở đây, mô-đun application sẽ phải phụ thuộc Spring Context.
+Constructor injection makes required dependencies explicit and allows swapping implementations in tests. The application class does not need Spring annotations; the startup module can register it via bean configuration. Placing @Service directly here would force the application module to depend on Spring Context.
 
-Ví dụ cấu hình ở composition root:
+Example configuration at the composition root:
 
 ~~~java
 @Configuration
@@ -224,13 +224,13 @@ public class ApplicationConfiguration {
 }
 ~~~
 
-## 5. Thiết kế hợp đồng giữa giao diện và nghiệp vụ
+## 5. Designing Contracts Between UI and Business Logic
 
-Mô-đun giao diện và mô-đun nghiệp vụ cần trao đổi dữ liệu, nhưng không nên chia sẻ mọi đối tượng nội bộ. Hợp đồng rõ ràng giúp hai bên thay đổi độc lập hơn.
+The UI module and the business module need to exchange data, yet should not share every internal object. Clear contracts help both sides evolve more independently.
 
-### 5.1. Request DTO và Form Model thuộc ranh giới giao tiếp
+### 5.1. Request DTOs and Form Models Belong to the Communication Boundary
 
-Request DTO mô tả dữ liệu client được phép gửi. Form Model có thể bổ sung các quy tắc binding và validation phục vụ biểu mẫu. Ví dụ:
+A Request DTO describes the data clients are permitted to send. A Form Model can add binding and validation rules serving forms. For example:
 
 ~~~java
 public record CreateOrderRequest(
@@ -239,7 +239,7 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Mô-đun web có thể kiểm tra dữ liệu cấu trúc bằng Bean Validation:
+The web module can validate structural data using Bean Validation:
 
 ~~~java
 public record CreateOrderForm(
@@ -248,13 +248,13 @@ public record CreateOrderForm(
 ) {}
 ~~~
 
-Các kiểu này phản ánh hợp đồng giao tiếp. Nếu API đổi tên trường hoặc form có thêm thông tin trợ giúp, không nhất thiết phải đổi Domain Model.
+These types reflect the communication contract. If an API renames a field or a form adds helper info, the Domain Model does not necessarily have to change.
 
-Không nên nhận trực tiếp Domain Entity từ request. Client có thể gửi thêm trường không được phép như ownerId, status, unitPrice hoặc approvedBy. Một DTO chuyên biệt giới hạn dữ liệu có thể được binding và giảm nguy cơ mass assignment.
+Do not accept Domain Entities directly from requests. Clients could submit unauthorized fields such as ownerId, status, unitPrice, or approvedBy. A dedicated DTO restricts bindable data and reduces mass assignment risks.
 
-### 5.2. Command và Query thuộc hợp đồng application
+### 5.2. Commands and Queries Belong to Application Contracts
 
-Sau khi kiểm tra cấu trúc và chuẩn hóa dữ liệu, Controller chuyển request thành command hoặc query mà application hiểu.
+After checking structure and normalizing data, the Controller converts the request into a command or query understood by application.
 
 ~~~java
 public record CreateOrderCommand(
@@ -264,13 +264,13 @@ public record CreateOrderCommand(
 ) {}
 ~~~
 
-Command biểu đạt ý định thay đổi trạng thái, chẳng hạn tạo hoặc hủy đơn. Query biểu đạt nhu cầu đọc dữ liệu mà không yêu cầu thay đổi trạng thái.
+A Command expresses an intent to change state, such as creating or canceling an order. A Query expresses a need to read data without requesting state changes.
 
-Hợp đồng application không nên chứa HttpServletRequest, HttpSession, ResponseEntity, Model của Spring MVC hoặc kiểu giao diện. Nếu command cần danh tính người gọi, hãy truyền một định danh hoặc ngữ cảnh đã được xác thực theo hợp đồng application phù hợp.
+Application contracts should not contain HttpServletRequest, HttpSession, ResponseEntity, Spring MVC's Model, or UI types. If a command requires the caller's identity, pass an authenticated identifier or context according to an appropriate application contract.
 
-### 5.3. Kết quả trả về không nhất thiết là Domain Entity
+### 5.3. Return Values Do Not Have to Be Domain Entities
 
-Ca sử dụng có thể trả về một kết quả gọn:
+A use case can return a concise result:
 
 ~~~java
 public record CreateOrderResult(
@@ -279,30 +279,30 @@ public record CreateOrderResult(
 ) {}
 ~~~
 
-Controller ánh xạ kết quả này thành response DTO hoặc View Model. Không cần trả toàn bộ Domain Entity ra ngoài chỉ để hiển thị một vài trường.
+The Controller maps this result into a response DTO or View Model. There is no need to expose an entire Domain Entity just to display a few fields.
 
-Với trang chi tiết, application có thể cung cấp một query result riêng, chứa các trường mà màn hình cần. Với API, response DTO có thể được version hóa theo hợp đồng công khai. Hai loại kết quả có thể giống nhau một phần nhưng không bắt buộc phải dùng chung.
+For a details page, application can provide a separate query result containing the fields the screen needs. For an API, response DTOs can be versioned according to public contracts. The two result types may partially overlap without being forced to be shared.
 
-### 5.4. Lỗi qua ranh giới
+### 5.4. Errors Across Boundaries
 
-Domain và application nên biểu đạt lỗi theo ngôn ngữ nghiệp vụ hoặc kiểu kết quả có cấu trúc. Ví dụ:
+Domain and application should express errors in business terms or structured result types. Examples:
 
-- Sản phẩm không tồn tại.
-- Số lượng không hợp lệ.
-- Đơn hàng không thể hủy ở trạng thái hiện tại.
-- Người dùng không có quyền thực hiện hành động.
+- Product does not exist.
+- Invalid quantity.
+- Order cannot be canceled in its current state.
+- User does not have permission to perform the action.
 
-Controller hoặc lớp trình bày ánh xạ lỗi sang phản hồi thích hợp: hiển thị lỗi cạnh trường, thông báo chung, trang 404, HTTP 409 hoặc mã lỗi API theo hợp đồng.
+The Controller or presentation layer maps errors into appropriate responses: displaying field-level errors, general notices, a 404 page, HTTP 409, or API error codes per contract.
 
-Không để Domain Model quyết định mã HTTP hoặc tạo HTML. Cùng một lỗi nghiệp vụ có thể được trình bày khác nhau trên trang web, API và tác vụ nền.
+Do not let the Domain Model decide HTTP status codes or generate HTML. The same business error can be presented differently on a web page, an API, and a background job.
 
-## 6. Ví dụ: tách luồng tạo đơn hàng
+## 6. Example: Separating the Order Creation Flow
 
-Giả sử khách hàng gửi biểu mẫu tạo đơn. Luồng có thể được tổ chức như sau:
+Suppose a customer submits an order creation form. The flow can be organized as follows:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Web as Web Controller
     participant App as CreateOrderUseCase
     participant Domain as Domain Model
@@ -311,20 +311,20 @@ sequenceDiagram
     participant DB as Database
 
     User->>Web: POST /orders
-    Web->>Web: Binding và validation request
+    Web->>Web: Request binding and validation
     Web->>App: CreateOrderCommand
-    App->>Domain: Tạo và xác nhận Order
-    Domain-->>App: Order hợp lệ
+    App->>Domain: Create and confirm Order
+    Domain-->>App: Valid Order
     App->>Port: save(order)
-    Port->>Adapter: Gọi implementation
+    Port->>Adapter: Call implementation
     Adapter->>DB: Persist entity
-    DB-->>Adapter: Hoàn tất
-    Adapter-->>App: Kết quả lưu
+    DB-->>Adapter: Done
+    Adapter-->>App: Save result
     App-->>Web: CreateOrderResult
     Web-->>User: Redirect / response
 ~~~
 
-### 6.1. Domain Model bảo vệ quy tắc
+### 6.1. Domain Model Protects Rules
 
 ~~~java
 public final class Order {
@@ -377,9 +377,9 @@ public final class Order {
 }
 ~~~
 
-Domain Model không cần biết đơn hàng được tạo từ trang HTML hay API. Nó chỉ bảo vệ các quy tắc của đơn hàng.
+The Domain Model does not need to know whether the order was created from an HTML page or an API. It only protects order rules.
 
-### 6.2. Application điều phối ca sử dụng
+### 6.2. Application Orchestrates the Use Case
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -387,7 +387,7 @@ public interface CreateOrderUseCase {
 }
 ~~~
 
-Implementation có thể lấy giá sản phẩm từ một port, tạo Domain Model và lưu đơn:
+The implementation can retrieve product prices from a port, create the Domain Model, and save the order:
 
 ~~~java
 public class CreateOrderService implements CreateOrderUseCase {
@@ -427,7 +427,7 @@ public class CreateOrderService implements CreateOrderUseCase {
 }
 ~~~
 
-Các port mà use case cần có thể được khai báo trong mô-đun application:
+Ports required by the use case can be declared in the application module:
 
 ~~~java
 public interface ProductCatalog {
@@ -439,11 +439,11 @@ public interface OrderIdGenerator {
 }
 ~~~
 
-Trong ví dụ, các kiểu CustomerId, ProductCode, Product, OrderLine, OrderIdGenerator và exception được lược bỏ phần khai báo. Các đoạn code là trích đoạn nên import và một số kiểu phụ trợ cũng được lược bỏ. Kiểu dữ liệu và chính sách thực tế cần phù hợp với miền nghiệp vụ của ứng dụng. Lớp CreateOrderService không mang annotation Spring; composition root đăng ký implementation này như đã minh họa ở trên.
+In the example, declarations for CustomerId, ProductCode, Product, OrderLine, OrderIdGenerator, and exceptions are omitted. Code snippets are excerpts so imports and some auxiliary types are omitted as well. Actual data types and policies must fit the application's business domain. The CreateOrderService class carries no Spring annotations; the composition root registers this implementation as illustrated above.
 
-Application không biết giá sản phẩm được lấy từ JPA, REST API hay một dịch vụ khác. Nó chỉ phụ thuộc vào port ProductCatalog.
+Application does not know whether product prices are fetched from JPA, a REST API, or another service. It only depends on the ProductCatalog port.
 
-### 6.3. Controller chỉ chuyển đổi và điều phối
+### 6.3. Controller Only Converts and Orchestrates
 
 ~~~java
 @Controller
@@ -477,13 +477,13 @@ public class OrderController {
 }
 ~~~
 
-Controller không tự tính tổng tiền hoặc cập nhật trạng thái đơn. Nó nhận dữ liệu, kiểm tra hợp đồng đầu vào, lấy danh tính từ ngữ cảnh xác thực, tạo command và gọi use case.
+The Controller does not calculate totals or update order status itself. It accepts data, checks input contracts, retrieves identity from the authentication context, creates a command, and invokes the use case.
 
-Trong ứng dụng hoàn chỉnh, Controller cần nạp lại dữ liệu phụ trợ cho form khi có lỗi validation, xử lý lỗi nghiệp vụ có thể trình bày và ánh xạ sang View hoặc response phù hợp.
+In a complete application, the Controller needs to reload auxiliary form data on validation errors, handle presentable business errors, and map to the appropriate View or response.
 
-### 6.4. Infrastructure triển khai các port
+### 6.4. Infrastructure Implements Ports
 
-Ví dụ JPA adapter:
+Example JPA adapter:
 
 ~~~java
 @Repository
@@ -511,15 +511,15 @@ public class JpaOrderRepository implements OrderRepository {
 }
 ~~~
 
-Adapter chịu trách nhiệm chuyển đổi giữa Domain Model và cấu trúc lưu trữ. Domain không cần biết tên bảng, annotation JPA hoặc kiểu entity của Spring Data.
+The adapter is responsible for converting between the Domain Model and storage structures. Domain does not need to know table names, JPA annotations, or Spring Data entity types.
 
-## 7. Tổ chức package và module Java
+## 7. Organizing Java Packages and Modules
 
-Có nhiều cách tổ chức source code. Điều quan trọng là cấu trúc thư mục thể hiện được ranh giới và giúp người đọc tìm đúng trách nhiệm.
+There are multiple ways to organize source code. What matters is that the directory structure expresses boundaries and helps readers find the right responsibility.
 
-### 7.1. Tổ chức theo tầng trong một ứng dụng
+### 7.1. Organizing by Layer Within One Application
 
-Một ứng dụng nhỏ có thể dùng một module Gradle hoặc Maven và phân chia package:
+A small application can use a single Gradle or Maven module and divide packages:
 
 ~~~text
 src/main/java/com/example/shop/
@@ -554,11 +554,11 @@ src/main/java/com/example/shop/
         └── HttpProductCatalog.java
 ~~~
 
-Cấu trúc này dễ bắt đầu và phù hợp với ứng dụng vừa hoặc nhỏ. Tuy nhiên, package chỉ tạo ranh giới về tổ chức. Java không tự ngăn một lớp trong package web import trực tiếp lớp JPA nếu không có quy tắc hoặc công cụ kiểm tra phụ thuộc.
+This structure is easy to start with and suits small or medium applications. However, packages only create organizational boundaries. Java does not automatically prevent a class in the web package from directly importing a JPA class without dependency checking rules or tools.
 
-### 7.2. Tổ chức theo tính năng và giữ ranh giới bên trong
+### 7.2. Organizing by Feature While Keeping Internal Boundaries
 
-Khi ứng dụng có nhiều nghiệp vụ, có thể gom các thành phần liên quan theo feature:
+When an application has many business capabilities, related components can be grouped by feature:
 
 ~~~text
 com/example/shop/
@@ -587,13 +587,13 @@ com/example/shop/
     └── ...
 ~~~
 
-Package-by-feature giúp mã của một nghiệp vụ nằm gần nhau và giảm việc phải di chuyển qua nhiều thư mục tầng. Bên trong mỗi feature vẫn cần giữ chiều phụ thuộc hợp lý.
+Package-by-feature keeps code for a business capability close together and reduces navigating across multiple layer directories. Within each feature, sensible dependency directions still need to be maintained.
 
-Không nên tạo một package shared khổng lồ rồi chuyển mọi lớp khó phân loại vào đó. Chỉ chia sẻ kiểu hoặc dịch vụ khi chúng có ý nghĩa thực sự chung; nếu không, hãy để chúng thuộc feature sở hữu khái niệm đó.
+Do not create a giant shared package and move every hard-to-categorize class into it. Only share types or services when they have genuinely shared meaning; otherwise, keep them inside the feature owning that concept.
 
-### 7.3. Tách thành nhiều module build
+### 7.3. Splitting into Multiple Build Modules
 
-Khi cần ranh giới mạnh hơn, có thể dùng nhiều module Gradle hoặc Maven:
+When stronger boundaries are needed, multiple Gradle or Maven modules can be used:
 
 ~~~text
 shop/
@@ -604,7 +604,7 @@ shop/
 └── shop-boot/
 ~~~
 
-Một sơ đồ phụ thuộc build điển hình:
+A typical build dependency diagram:
 
 ~~~mermaid
 flowchart TD
@@ -622,34 +622,34 @@ flowchart TD
     Infra --> Domain
 ~~~
 
-Trong cấu trúc này, module khởi động ứng dụng kết nối các thành phần. Module web gọi application; application dùng domain; infrastructure triển khai port mà application hoặc domain công bố.
+In this structure, the application startup module wires components together. The web module calls application; application uses domain; infrastructure implements ports published by application or domain.
 
-Mô-đun build giúp compiler kiểm tra một phần ranh giới phụ thuộc. Nếu shop-domain không khai báo dependency đến Spring Web, lớp domain sẽ không thể vô tình import Controller hoặc annotation web từ dependency đó.
+Build modules allow the compiler to enforce part of the dependency boundaries. If shop-domain does not declare a dependency on Spring Web, domain classes cannot accidentally import Controllers or web annotations from that dependency.
 
-Tách module cũng làm tăng cấu hình build, quản lý version và thời gian biên dịch. Chỉ nên tạo nhiều module khi lợi ích về ranh giới, tái sử dụng hoặc phát hành độc lập đủ rõ.
+Splitting modules also increases build configuration, version management, and compile time. Only create multiple modules when the benefits of boundaries, reuse, or independent release are sufficiently clear.
 
-## 8. Package-by-layer và package-by-feature
+## 8. Package-by-Layer and Package-by-Feature
 
-Hai cách tổ chức thường gặp có ưu và nhược điểm khác nhau.
+The two common organization styles have different strengths and weaknesses.
 
-| Tiêu chí | Package-by-layer | Package-by-feature |
+| Criterion | Package-by-layer | Package-by-feature |
 |---|---|---|
-| Cách nhóm | Gom Controller, service, repository theo tầng | Gom các thành phần theo nghiệp vụ |
-| Dễ thấy kiến trúc tổng thể | Thường dễ nhìn các tầng | Cần xem cấu trúc bên trong từng feature |
-| Tìm toàn bộ mã một tính năng | Có thể phải đi qua nhiều package | Thường tập trung hơn |
-| Phù hợp | Ứng dụng nhỏ, nhóm quen tổ chức theo tầng | Ứng dụng có nhiều nghiệp vụ và nhóm phát triển theo feature |
-| Rủi ro | Package service hoặc controller quá lớn | Lặp lại cấu trúc hoặc chia feature thiếu ranh giới |
-| Kiểm soát phụ thuộc | Cần quy ước hoặc công cụ bổ sung | Vẫn cần quy ước hoặc công cụ bổ sung |
+| Grouping approach | Groups Controllers, services, repositories by layer | Groups components by business capability |
+| Visibility of overall architecture | Usually easy to see layers | Requires looking at internal structure per feature |
+| Finding all code for a feature | May require traversing multiple packages | Usually more localized |
+| Fit | Small applications, teams used to layer-based organization | Applications with many business capabilities and feature-oriented teams |
+| Risk | Service or controller packages grow too large | Repeating structure or dividing features without clear boundaries |
+| Dependency control | Requires conventions or additional tools | Still requires conventions or additional tools |
 
-Có thể kết hợp hai cách: nhóm theo feature ở mức cao, rồi chia web, application, domain và infrastructure bên trong từng feature. Cách chọn nên dựa vào cách nhóm làm việc và độ phức tạp của nghiệp vụ.
+Both approaches can be combined: group by feature at the high level, then split web, application, domain, and infrastructure inside each feature. The choice should be based on how the team works and the complexity of the business logic.
 
-## 9. Những điều không nên đưa qua ranh giới
+## 9. Things That Should Not Cross the Boundary
 
-Tách mô-đun chỉ có ích khi hợp đồng giữa các phần được kiểm soát.
+Module separation is only useful when contracts between parts are controlled.
 
-### 9.1. Không đưa kiểu framework web vào application
+### 9.1. Do Not Pass Web Framework Types into Application
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ~~~java
 public interface CreateOrderUseCase {
@@ -657,79 +657,79 @@ public interface CreateOrderUseCase {
 }
 ~~~
 
-Application giờ phụ thuộc vào Spring MVC và Servlet API. Nó khó được gọi từ tác vụ nền hoặc một adapter khác. Hãy để Controller chuyển request thành command và ánh xạ kết quả thành response.
+Application now depends on Spring MVC and the Servlet API. It becomes difficult to invoke from a background job or another adapter. Let the Controller convert the request into a command and map the result into a response.
 
-### 9.2. Không trả Domain Entity trực tiếp cho View hoặc API
+### 9.2. Do Not Return Domain Entities Directly to Views or APIs
 
-Trả entity trực tiếp có thể làm lộ trường nội bộ, khiến cấu trúc API phụ thuộc vào mô hình lưu trữ và tạo vòng tham chiếu khi serialization. Dùng View Model hoặc Response DTO để công bố đúng dữ liệu cần thiết.
+Returning entities directly can expose internal fields, tie API structure to the storage model, and cause circular references during serialization. Use View Models or Response DTOs to expose only the necessary data.
 
-### 9.3. Không để template thực hiện nghiệp vụ
+### 9.3. Do Not Let Templates Execute Business Logic
 
-Template nên tập trung trình bày. Không tính giá, kiểm tra quyền hoặc quyết định trạng thái đơn trong biểu thức template. Những quy tắc đó cần được thực thi ở application hoặc domain; View chỉ nhận dữ liệu đã chuẩn bị.
+Templates should focus on presentation. Do not compute prices, check permissions, or decide order statuses inside template expressions. Those rules need to be enforced in application or domain; the View only receives prepared data.
 
-### 9.4. Không để application phụ thuộc vào implementation repository
+### 9.4. Do Not Let Application Depend on Repository Implementations
 
-Nếu use case gọi trực tiếp JpaOrderRepository, phần nghiệp vụ bị gắn với JPA. Định nghĩa port phù hợp ở phía application hoặc domain, sau đó đặt implementation trong infrastructure.
+If a use case directly calls JpaOrderRepository, business logic becomes coupled to JPA. Define an appropriate port on the application or domain side, then place the implementation in infrastructure.
 
-### 9.5. Không dùng DTO làm Domain Model chỉ vì các trường giống nhau
+### 9.5. Do Not Use a DTO as a Domain Model Just Because Fields Match
 
-DTO mô tả hợp đồng giao tiếp, còn Domain Model bảo vệ quy tắc và trạng thái. Một thay đổi trong API có thể không nên làm thay đổi entity nghiệp vụ. Việc trùng tên hoặc trùng trường không có nghĩa là hai lớp có cùng trách nhiệm.
+DTOs describe communication contracts, whereas Domain Models protect rules and state. An API change should probably not alter a business entity. Matching names or matching fields does not mean two classes share the same responsibility.
 
-### 9.6. Không tạo interface cho mọi lớp
+### 9.6. Do Not Create Interfaces for Every Class
 
-Tách mô-đun không yêu cầu mọi service đều có interface. Interface có giá trị khi nó thể hiện một ranh giới, một port, một hợp đồng được nhiều implementation sử dụng hoặc một điểm thay thế có ý nghĩa. Nếu interface chỉ lặp lại một implementation và không tạo ra ranh giới hữu ích, nó có thể làm mã phức tạp hơn.
+Module separation does not require every service to have an interface. An interface is valuable when it represents a boundary, a port, a contract used by multiple implementations, or a meaningful substitution point. If an interface merely mirrors a single implementation without creating a useful boundary, it can make the code more complex.
 
-## 10. Kiểm thử theo ranh giới mô-đun
+## 10. Testing Along Module Boundaries
 
-Khi mô-đun giao diện và nghiệp vụ được tách rõ, mỗi phần có thể được kiểm thử với phạm vi phù hợp.
+When the UI module and business module are clearly separated, each part can be tested at an appropriate scope.
 
-### 10.1. Kiểm thử Domain
+### 10.1. Testing Domain
 
-Domain test tập trung vào hành vi và bất biến:
+Domain tests focus on behavior and invariants:
 
-- Không tạo được đơn rỗng nếu nghiệp vụ cấm.
-- Không xác nhận đơn ở trạng thái không hợp lệ.
-- Tổng tiền được tính từ các dòng hợp lệ.
-- Không cho phép phép toán tiền tệ không tương thích.
+- Empty orders cannot be created if business rules forbid it.
+- Orders cannot be confirmed in an invalid state.
+- Total amount is calculated from valid lines.
+- Incompatible currency operations are disallowed.
 
-Các test này không cần Spring context, HTTP server hoặc cơ sở dữ liệu.
+These tests do not require a Spring context, HTTP server, or database.
 
-### 10.2. Kiểm thử Application
+### 10.2. Testing Application
 
-Dùng fake hoặc mock cho các port như OrderRepository và ProductCatalog. Kiểm tra:
+Use fakes or mocks for ports such as OrderRepository and ProductCatalog. Verify:
 
-- Use case gọi đúng port.
-- Dữ liệu được lấy từ nguồn tin cậy.
-- Quy tắc được thực hiện theo đúng trình tự.
-- Không lưu đơn khi bước nghiệp vụ thất bại.
-- Kết quả trả về đúng hợp đồng.
+- The use case calls the right ports.
+- Data is retrieved from trusted sources.
+- Rules are executed in the proper sequence.
+- Orders are not saved when a business step fails.
+- Return results conform to the contract.
 
-Không nên mock Domain Model đến mức test chỉ xác nhận các lời gọi đã lập trình sẵn. Domain nên được kiểm thử bằng hành vi thực của nó.
+Do not mock the Domain Model to the extent that tests only verify pre-programmed calls. Domain should be tested through its actual behavior.
 
-### 10.3. Kiểm thử Presentation
+### 10.3. Testing Presentation
 
-Controller test tập trung vào giao tiếp:
+Controller tests focus on communication:
 
-- Route và HTTP method được ánh xạ đúng.
-- Request DTO được binding và validation đúng.
-- Request hợp lệ tạo command phù hợp.
-- Lỗi được chuyển thành View hoặc response đúng.
-- Response không làm lộ trường nội bộ.
-- Danh tính và quyền truy cập được xử lý theo chính sách.
+- Routes and HTTP methods are mapped accurately.
+- Request DTOs are bound and validated properly.
+- Valid requests produce appropriate commands.
+- Errors are translated into the right Views or responses.
+- Responses do not leak internal fields.
+- Identity and access permissions are handled according to policy.
 
-Với Spring MVC, MockMvc có thể kiểm tra request mapping và response mà không cần chạy server HTTP thật.
+With Spring MVC, MockMvc can verify request mappings and responses without running a real HTTP server.
 
-### 10.4. Kiểm thử Infrastructure và tích hợp
+### 10.4. Testing Infrastructure and Integration
 
-Adapter test kiểm tra việc ánh xạ và giao tiếp thực tế với cơ sở dữ liệu hoặc dịch vụ ngoài. Integration test xác nhận dependency injection kết nối đúng implementation và giao dịch hoạt động theo kỳ vọng.
+Adapter tests verify mapping and real communication with databases or external services. Integration tests verify that dependency injection wires the right implementations and transactions behave as expected.
 
-Không cần mọi unit test đều khởi tạo toàn bộ ứng dụng. Tách ranh giới giúp chọn đúng mức kiểm thử, giảm thời gian chạy và làm lỗi dễ định vị hơn.
+Not every unit test needs to boot the entire application. Separating boundaries helps pick the right test level, reduces execution time, and makes failures easier to localize.
 
-### 10.5. Kiểm tra quy tắc phụ thuộc
+### 10.5. Checking Dependency Rules
 
-Khi dự án lớn, có thể dùng ArchUnit hoặc module system của Java để kiểm tra quy tắc kiến trúc. Ví dụ, package domain không được phụ thuộc vào package web hoặc infrastructure; application không được import Spring Web.
+When a project grows, ArchUnit or Java's module system can check architectural rules. For example, the domain package must not depend on web or infrastructure packages; application must not import Spring Web.
 
-Một quy tắc kiến trúc có thể được kiểm tra tự động:
+An architectural rule can be checked automatically:
 
 ~~~java
 @AnalyzeClasses(packages = "com.example.shop")
@@ -743,60 +743,59 @@ class ArchitectureTest {
 }
 ~~~
 
-Đây là ví dụ theo cú pháp ArchUnit; dự án cần khai báo dependency test tương ứng. Quy tắc thực tế nên phản ánh cấu trúc package và các ngoại lệ đã được thống nhất.
+This is an example using ArchUnit syntax; the project needs to declare the corresponding test dependency. Actual rules should reflect the agreed package structure and exceptions.
 
-## 11. Lộ trình tách mô-đun từ ứng dụng hiện có
+## 11. Roadmap for Separating Modules from an Existing Application
 
-Không nhất thiết phải viết lại toàn bộ ứng dụng để có ranh giới tốt hơn. Có thể tách dần theo một feature hoặc một luồng nghiệp vụ.
+Rewriting the entire application is not required to achieve better boundaries. Separation can proceed gradually by feature or business flow.
 
-1. **Chọn một luồng có phạm vi rõ.** Ví dụ tạo đơn hàng hoặc cập nhật hồ sơ.
-2. **Đánh dấu quy tắc nghiệp vụ hiện nằm trong Controller.** Xác định phần nào là binding, phần nào là điều phối, phần nào là quy tắc domain.
-3. **Tạo form model hoặc request DTO.** Chỉ nhận những trường mà client được phép gửi.
-4. **Tạo command và use case.** Đưa trình tự nghiệp vụ ra khỏi Controller.
-5. **Di chuyển quy tắc vào Domain Model hoặc policy.** Bảo đảm mọi điểm gọi đều đi qua cùng quy tắc.
-6. **Định nghĩa port cho phụ thuộc bên ngoài.** Ví dụ repository hoặc product catalog.
-7. **Chuyển implementation sang infrastructure.** Controller và application không tạo trực tiếp adapter.
-8. **Giữ Controller mỏng.** Controller binding, kiểm tra cấu trúc, gọi use case và ánh xạ kết quả.
-9. **Viết test theo ranh giới.** Domain, application, controller và adapter có test phù hợp.
-10. **Thêm kiểm tra kiến trúc.** Ngăn phụ thuộc ngược quay trở lại trong các thay đổi sau.
+1. **Choose a flow with a clear scope.** For example, order creation or profile updates.
+2. **Mark business rules currently sitting in the Controller.** Identify which part is binding, which is orchestration, and which is domain rule.
+3. **Create a form model or request DTO.** Accept only fields that clients are permitted to send.
+4. **Create a command and use case.** Move the business sequence out of the Controller.
+5. **Move rules into the Domain Model or policy.** Ensure every call path goes through the same rules.
+6. **Define ports for external dependencies.** For example, repository or product catalog.
+7. **Move implementations into infrastructure.** Controllers and application do not instantiate adapters directly.
+8. **Keep the Controller thin.** The Controller performs binding, structural checks, calls the use case, and maps results.
+9. **Write tests along boundaries.** Domain, application, controller, and adapters each have appropriate tests.
+10. **Add architectural checks.** Prevent inverted dependencies from creeping back in subsequent changes.
 
-Khi tách dần, có thể giữ nguyên URL, response và hành vi bên ngoài để tránh làm gián đoạn client. Sau mỗi bước, chạy các test phù hợp với phần đã thay đổi.
+When separating incrementally, external URLs, responses, and behaviors can remain unchanged to avoid disrupting clients. After each step, run tests relevant to the modified area.
 
-## 12. Khi nào nên tách thành module riêng?
+## 12. When to Split into Separate Modules?
 
-Không phải ứng dụng nào cũng cần bốn module build riêng biệt. Có thể bắt đầu bằng package rõ ràng trong một ứng dụng và tách mạnh hơn khi xuất hiện các nhu cầu cụ thể.
+Not every application needs four separate build modules. You can start with clear packages within one application and split more strictly when concrete needs arise.
 
-Nên cân nhắc module riêng khi:
+Consider separate modules when:
 
-- Nhiều nhóm cùng phát triển và cần ranh giới compile-time.
-- Domain cần được tái sử dụng ở nhiều adapter hoặc ứng dụng.
-- Một phần có vòng đời build hoặc phát hành riêng.
-- Framework web hoặc persistence thay đổi độc lập với nghiệp vụ.
-- Số lượng phụ thuộc tăng và package convention không đủ ngăn vi phạm.
-- Muốn áp dụng quy tắc kiến trúc bằng module dependency thay vì chỉ dựa vào review.
+- Multiple teams develop concurrently and need compile-time boundaries.
+- Domain needs to be reused across multiple adapters or applications.
+- One part has a separate build or release lifecycle.
+- Web or persistence frameworks change independently of business logic.
+- Dependencies increase and package conventions are insufficient to prevent violations.
+- You want to enforce architectural rules via module dependencies rather than relying solely on reviews.
 
-Giữ chung module có thể phù hợp khi ứng dụng còn nhỏ, nhóm ít người, nghiệp vụ đơn giản và chưa có nhu cầu tái sử dụng. Ranh giới package, hợp đồng và chiều phụ thuộc vẫn cần được duy trì ngay cả khi chưa tách build module.
+Keeping a single module can be appropriate when the application is small, the team is small, business logic is simple, and there is no reuse need yet. Package boundaries, contracts, and dependency directions must still be maintained even before splitting build modules.
 
-Tách thành microservice là quyết định lớn hơn nhiều so với tách module trong một codebase. Microservice thêm giao tiếp qua mạng, triển khai độc lập, xử lý lỗi phân tán, quan sát hệ thống và quản lý dữ liệu riêng. Không nên chuyển một package thành dịch vụ riêng chỉ để đạt mục tiêu phân tách giao diện và nghiệp vụ.
+Splitting into microservices is a much larger decision than splitting modules within one codebase. Microservices add network communication, independent deployment, distributed error handling, observability, and separate data management. Do not turn a package into a separate service solely to achieve UI and business separation.
 
-## 13. Checklist thiết kế
+## 13. Design Checklist
 
-Trước khi hoàn thành một feature MVC, hãy kiểm tra:
+Before completing an MVC feature, verify:
 
-- Controller có tập trung vào HTTP, binding và điều phối không?
-- Request DTO có chỉ chứa trường client được phép gửi không?
-- Application có thể được gọi mà không cần khởi tạo web framework không?
-- Domain có phụ thuộc vào template, HTTP hoặc ORM không?
-- Các port có nằm ở phía sở hữu nhu cầu sử dụng chúng không?
-- Infrastructure có triển khai port qua adapter rõ ràng không?
-- View Model và Response DTO có công bố đúng dữ liệu cần thiết không?
-- Lỗi nghiệp vụ có được ánh xạ ở ranh giới giao tiếp không?
-- Có test độc lập cho domain và application không?
-- Có cách ngăn phụ thuộc ngược quay trở lại không?
+- Does the Controller focus on HTTP, binding, and orchestration?
+- Does the Request DTO contain only fields the client is allowed to send?
+- Can application be invoked without initializing a web framework?
+- Does domain avoid depending on templates, HTTP, or ORMs?
+- Are ports located on the side owning the need to use them?
+- Does infrastructure implement ports through clear adapters?
+- Do View Models and Response DTOs expose only the necessary data?
+- Are business errors mapped at the communication boundary?
+- Are there independent tests for domain and application?
+- Is there a way to prevent inverted dependencies from returning?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Tách mô-đun giao diện khỏi mô-đun nghiệp vụ giúp ứng dụng MVC giữ được ranh giới trách nhiệm khi giao diện, giao thức hoặc framework thay đổi. Presentation tiếp nhận và trình bày dữ liệu; application điều phối ca sử dụng; domain bảo vệ quy tắc nghiệp vụ; infrastructure kết nối các hệ thống bên ngoài qua adapter.
+Separating the UI module from the business module helps an MVC application preserve responsibility boundaries when UI, protocols, or frameworks change. Presentation receives and presents data; application orchestrates use cases; domain protects business rules; infrastructure connects external systems through adapters.
 
-Các mô-đun nên trao đổi qua command, query, result và port có ý nghĩa rõ ràng. Khi chiều phụ thuộc hướng về chính sách nghiệp vụ, cùng một ca sử dụng có thể được gọi từ nhiều điểm vào và kiểm thử độc lập với giao diện. Mức độ tách package hay build module nên theo nhu cầu thực tế, nhưng hợp đồng và chiều phụ thuộc cần được giữ nhất quán từ đầu.
-
+Modules should exchange data through commands, queries, results, and ports with clear meanings. When dependency direction points toward business policies, the same use case can be invoked from multiple entry points and tested independently of the UI. The granularity of package or build module separation should follow practical needs, while contracts and dependency directions should be kept consistent from the start.

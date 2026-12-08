@@ -1,26 +1,26 @@
-# PERSIST và các thao tác làm thay đổi thời hạn khóa
+# PERSIST and Operations That Modify Key Expiration
 
-Một khóa Redis có thể tồn tại vô thời hạn hoặc mang **thời điểm hết hạn (expiration)**. Khi học TTL, nhiều người chỉ nhớ `EXPIRE` để đặt hạn và `TTL` để đọc số giây còn lại. Nhưng trong ứng dụng thực tế, **một lệnh cập nhật dữ liệu có thể giữ, xóa, thay thế hoặc chuyển theo thời hạn của khóa**. Hiểu sự khác nhau giữa những hành vi đó giúp tránh cache sống mãi ngoài ý muốn, session hết hạn quá sớm, bộ đếm không được dọn hoặc khóa bị xóa sau một thao tác đổi tên.
+A Redis key can exist indefinitely or carry an **expiration timestamp**. When learning TTL, many people only remember `EXPIRE` to set a lifetime and `TTL` to read remaining seconds. In real-world applications, however, **a data update command can preserve, remove, replace, or transfer a key's expiration**. Understanding the difference between these behaviors prevents caches from living forever unexpectedly, sessions from expiring too early, counters from never being cleaned up, or keys from being overwritten after a rename operation.
 
-Redis là kho dữ liệu khóa–giá trị hỗ trợ String, Hash, Set, Sorted Set, Streams và các cấu trúc khác. Các quy tắc trong bài chủ yếu áp dụng cho **TTL ở cấp khóa**, bất kể giá trị thuộc kiểu nào. Đây là phần **Thời hạn dữ liệu** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`, chuẩn bị cho thiết kế key, cache, giao dịch, replication, clustering, Java client và chẩn đoán hiệu năng.
+Redis is a key–value store supporting String, Hash, Set, Sorted Set, Streams, and other structures. The rules in this lesson mainly apply to **key-level TTL**, regardless of the value's type. This belongs to the **Data Expiration** section of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, preparing for key design, caching, transactions, replication, clustering, Java clients, and performance diagnostics.
 
-Sau bài học, bạn cần giải thích được khi nào `PERSIST` nên được gọi, lệnh nào giữ TTL hiện có, lệnh nào làm mất TTL, cách bảo toàn TTL bằng `KEEPTTL`, cách kéo dài hoặc rút ngắn hạn bằng `GETEX`/`EXPIRE` và cách kiểm chứng trạng thái bằng `TTL`/`PTTL`.
+After this lesson, you should be able to explain when `PERSIST` should be called, which commands preserve existing TTLs, which commands clear TTLs, how to preserve TTL with `KEEPTTL`, how to extend or shorten lifetimes using `GETEX`/`EXPIRE`, and how to verify state with `TTL`/`PTTL`.
 
-## 1. Trạng thái thời hạn của một khóa
+## 1. Expiration State of a Key
 
-Redis duy trì dữ liệu của khóa và, nếu có, metadata về **thời điểm khóa sẽ hết hạn**. TTL (*time to live*) là khoảng thời gian **còn lại** tính tới thời điểm đó. Khi thời gian hết, Redis coi khóa là không tồn tại đối với lệnh truy cập; việc dọn bộ nhớ vật lý có thể diễn ra qua cơ chế hết hạn chủ động hoặc khi khóa được truy cập.
+Redis maintains a key's data and, if set, metadata about **when the key will expire**. TTL (*time to live*) is the **remaining** duration until that time. Once the time has passed, Redis treats the key as non-existent for access commands; physical memory cleanup may occur via active expiration or when the key is accessed.
 
 ```mermaid
 flowchart LR
-    A[Khóa không tồn tại] -->|SET key value| B[Khóa tồn tại, không TTL]
-    B -->|EXPIRE key seconds| C[Khóa tồn tại, có TTL]
+    A[Key does not exist] -->|SET key value| B[Key exists, no TTL]
+    B -->|EXPIRE key seconds| C[Key exists, has TTL]
     C -->|PERSIST key| B
-    C -->|Hết hạn hoặc DEL| A
+    C -->|Expires or DEL| A
     B -->|DEL| A
-    C -->|SET key value không tùy chọn hạn| B
+    C -->|SET key value without expiration option| B
 ```
 
-Để biết khóa đang ở trạng thái nào, dùng:
+To inspect which state a key is in, use:
 
 ```redis
 TTL lab:expire:example
@@ -28,36 +28,36 @@ PTTL lab:expire:example
 EXISTS lab:expire:example
 ```
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `TTL key` trả `-2` | Khóa không tồn tại (bao gồm trường hợp đã hết hạn) |
-| `TTL key` trả `-1` | Khóa tồn tại nhưng không đặt hạn |
-| `TTL key` trả số nguyên không âm | Số giây còn lại, làm tròn xuống; có thể là `0` khi còn dưới một giây |
-| `PTTL key` trả số nguyên không âm | Số mili giây còn lại; cũng dùng `-1`/`-2` với ý nghĩa tương ứng |
-| `EXISTS key` trả `1` hoặc `0` | Khóa tồn tại hoặc không; không cho biết khóa có TTL hay không |
+| `TTL key` returns `-2` | Key does not exist (including when already expired) |
+| `TTL key` returns `-1` | Key exists but has no expiration set |
+| `TTL key` returns a non-negative integer | Remaining seconds, rounded down; can be `0` when under one second remains |
+| `PTTL key` returns a non-negative integer | Remaining milliseconds; also uses `-1`/`-2` with the same meanings |
+| `EXISTS key` returns `1` or `0` | Key exists or not; does not tell whether the key has a TTL |
 
-Lệnh `TTL` trả **thời gian còn lại**, không phải số giây được đặt ban đầu. Giá trị có thể thay đổi giữa hai lần gọi; không nên viết bài kiểm thử yêu cầu nó luôn đúng bằng 60 ngay sau `EXPIRE 60`. Redis cũng hỗ trợ `EXPIRETIME`/`PEXPIRETIME` để hỏi **mốc thời gian hết hạn tuyệt đối**, khi phiên bản Redis hỗ trợ các lệnh đó.
+`TTL` returns the **remaining time**, not the number of seconds initially configured. The value can change between two calls; do not write tests expecting it to always equal 60 immediately after `EXPIRE 60`. Redis also supports `EXPIRETIME`/`PEXPIRETIME` to query the **absolute expiration timestamp**, on Redis versions that support those commands.
 
-**Phân biệt expiration và eviction:** hết hạn xuất phát từ thời điểm đã đặt cho khóa; eviction xuất phát từ chính sách bộ nhớ như `allkeys-lru` khi Redis cần giải phóng RAM. Một khóa còn TTL vẫn có thể bị eviction nếu chính sách cho phép. Cũng đừng coi TTL như backup hoặc cơ chế bảo đảm lưu bền: persistence và replication giải quyết những nhu cầu khác.
+**Distinguish expiration from eviction:** expiration comes from a timestamp configured for the key; eviction comes from a memory policy such as `allkeys-lru` when Redis needs to free RAM. A key with a remaining TTL can still be evicted if the policy allows it. Also, never treat TTL as a backup or durability guarantee: persistence and replication address different requirements.
 
-## 2. PERSIST: xóa thời hạn, giữ nguyên khóa và giá trị
+## 2. PERSIST: Removing Expiration While Keeping the Key and Value
 
-`PERSIST` là lệnh **loại bỏ metadata hết hạn** của một khóa đang tồn tại. Nó **không xóa khóa, không thay đổi kiểu hay giá trị** và không đặt hạn mới.
+`PERSIST` is a command that **removes expiration metadata** from an existing key. It **does not delete the key, does not change its type or value**, and does not set a new expiration.
 
-Cú pháp:
+Syntax:
 
 ```redis
 PERSIST key
 ```
 
-Giá trị trả về:
+Return value:
 
-| Giá trị | Diễn giải |
+| Value | Interpretation |
 | --- | --- |
-| `1` | Đã xóa thời hạn của khóa thành công |
-| `0` | Không có thời hạn nào để xóa: khóa không tồn tại hoặc đang không có TTL |
+| `1` | Successfully removed the key's expiration |
+| `0` | No expiration to remove: the key does not exist or currently has no TTL |
 
-Thực hành:
+Practice:
 
 ```redis
 SET lab:expire:profile:7 "An" EX 120
@@ -68,35 +68,35 @@ GET lab:expire:profile:7
 PERSIST lab:expire:profile:7
 ```
 
-Kết quả dự kiến: `TTL` đầu tiên là số dương gần 120; `PERSIST` lần đầu trả `1`; `TTL` tiếp theo trả `-1`; `GET` vẫn trả `An`; `PERSIST` lần thứ hai trả `0`. Nếu chờ quá lâu làm khóa hết hạn trước khi gọi `PERSIST`, lần đầu cũng có thể trả `0`.
+Expected output: the first `TTL` is a positive number near 120; the first `PERSIST` returns `1`; the next `TTL` returns `-1`; `GET` still returns `An`; the second `PERSIST` returns `0`. If you wait too long and let the key expire before calling `PERSIST`, the first call can also return `0`.
 
-`PERSIST` áp dụng cho **toàn bộ khóa**: nếu `lab:expire:profile:7` là Hash, Set hoặc Sorted Set, nó cũng gỡ TTL của khóa đó. Không nhầm với các tính năng TTL ở cấp trường Hash có thể có ở những phiên bản Redis mới hơn: `PERSIST` ở đây là thao tác cấp khóa.
+`PERSIST` applies to the **entire key**: if `lab:expire:profile:7` is a Hash, Set, or Sorted Set, it removes that key's TTL as well. Do not confuse this with Hash field-level TTL features that may exist in newer Redis versions: `PERSIST` here is a key-level operation.
 
-### Khi nào PERSIST hữu ích?
+### When Is PERSIST Useful?
 
-- Chuyển một bản ghi tạm thành bản ghi cần giữ lại lâu hơn, **khi đó là quyết định nghiệp vụ có chủ đích**.
-- Khôi phục trạng thái một khóa bị đặt TTL nhầm, sau khi xác nhận nó phải được giữ.
-- Thực hành phân biệt “khóa hiện có không TTL” với “khóa đã hết hạn”.
+- Promoting a temporary record into one that should be kept longer, **when that is an intentional business decision**.
+- Restoring the state of a key that had a TTL attached by mistake, after confirming it should be retained.
+- Practicing the distinction between "existing key with no TTL" and "expired key".
 
-Đặc biệt cẩn thận với cache và session: gọi `PERSIST` cho khóa cache có thể khiến dữ liệu cũ không bao giờ tự hết hạn; gỡ TTL của session có thể phá vỡ chính sách hết hạn phiên. Việc giữ khóa lâu dài cũng không đồng nghĩa Redis sẽ không bao giờ mất khóa vì eviction, reset, sự cố hoặc chính sách lưu bền.
+Be especially careful with caches and sessions: calling `PERSIST` on a cache key can keep stale data from ever expiring automatically; stripping TTL from a session can violate session expiration policy. Keeping a key indefinitely also does not guarantee Redis will never lose it due to eviction, restarts, crashes, or persistence settings.
 
-## 3. Những lệnh cập nhật giá trị nhưng thường giữ TTL
+## 3. Commands That Update Values While Usually Keeping TTL
 
-**Nguyên tắc:** các thao tác chỉ **sửa nội dung của khóa hiện có**, mà không thay thế toàn bộ khóa, thường giữ lại thời điểm hết hạn đã gán. Ví dụ:
+**Rule of thumb:** operations that only **modify the contents of an existing key**, without replacing the entire key, generally preserve the assigned expiration timestamp. For example:
 
-| Kiểu dữ liệu | Lệnh thường giữ TTL hiện có | Vì sao cần chú ý? |
+| Data type | Commands that usually keep existing TTL | Why pay attention? |
 | --- | --- | --- |
-| String số nguyên | `INCR`, `INCRBY`, `DECR` | Bộ đếm vẫn hết hạn dù giá trị được tăng nhiều lần |
-| String | `APPEND`, `SETRANGE` | Chỉnh sửa nội dung hiện có, không phải `SET` thay thế toàn bộ giá trị |
-| Hash | `HSET`, `HDEL`, `HINCRBY` | Cập nhật field không tự xóa TTL của Hash |
-| List | `LPUSH`, `RPUSH`, `LPOP` | Thao tác trên List vẫn giữ TTL **nếu khóa còn tồn tại** |
-| Set | `SADD`, `SREM` | Chỉnh sửa thành viên của Set |
-| Sorted Set | `ZADD`, `ZINCRBY`, `ZREM` | Cập nhật score/member không tự làm mới hạn |
-| Stream | `XADD`, `XTRIM` | Thêm/cắt bản ghi không tự đặt lại TTL của khóa Stream |
+| Integer String | `INCR`, `INCRBY`, `DECR` | Counters still expire even after being incremented many times |
+| String | `APPEND`, `SETRANGE` | Modifies existing content rather than `SET` replacing the whole value |
+| Hash | `HSET`, `HDEL`, `HINCRBY` | Updating a field does not automatically clear the Hash's TTL |
+| List | `LPUSH`, `RPUSH`, `LPOP` | List operations preserve TTL **if the key still exists** |
+| Set | `SADD`, `SREM` | Modifies Set membership |
+| Sorted Set | `ZADD`, `ZINCRBY`, `ZREM` | Updating scores/members does not automatically refresh expiration |
+| Stream | `XADD`, `XTRIM` | Adding/trimming entries does not automatically reset the Stream key's TTL |
 
-**Ngoại lệ quan trọng:** một lệnh xóa phần tử cuối cùng có thể khiến **toàn bộ khóa bị xóa**; khi đó TTL cũng biến mất vì khóa không còn. Nếu dùng một lệnh trên khóa chưa tồn tại và lệnh đó tạo khóa mới (ví dụ `INCR` hoặc `SADD`), khóa mới thường không tự có TTL. Phải đặt hạn riêng nếu muốn nó tự hết hạn.
+**Important exception:** a command that removes the last remaining element can cause the **entire key to be deleted**; in that case the TTL also vanishes because the key is gone. If a command runs on a non-existent key and creates a new key (such as `INCR` or `SADD`), the new key does not automatically get a TTL. You must set an expiration separately if it should expire.
 
-Ví dụ:
+Example:
 
 ```redis
 SET lab:expire:views 10 EX 90
@@ -114,11 +114,11 @@ SADD lab:expire:members learner:8
 TTL lab:expire:members
 ```
 
-Các lần gọi `TTL` tiếp theo sẽ còn thời hạn gần 90 giây, chứ không trở về `-1`. Quan trọng hơn, `INCR`, `HSET`, `SADD` **không tự gia hạn** TTL trở lại 90 giây; đồng hồ vẫn tiếp tục đếm từ lần đặt `EXPIRE` hoặc `SET ... EX`.
+Subsequent `TTL` calls will still show time remaining near 90 seconds, not `-1`. More importantly, `INCR`, `HSET`, and `SADD` **do not automatically extend** the TTL back to 90 seconds; the clock keeps counting down from when `EXPIRE` or `SET ... EX` was set.
 
-## 4. Ghi đè toàn bộ khóa có thể loại bỏ TTL cũ
+## 4. Overwriting the Whole Key Can Remove the Old TTL
 
-Lệnh `SET key value` thông thường **thay thế giá trị của khóa** và **xóa TTL đang có**. Đây là một lỗi phổ biến của cache: ứng dụng gọi `SET` để cập nhật payload nhưng quên đặt lại hạn, khiến khóa trở thành vĩnh viễn theo cơ chế expiration.
+A plain `SET key value` command **replaces the key's value** and **clears its existing TTL**. This is a common cache bug: an application calls `SET` to refresh a payload but forgets to reapply the expiration, turning the key persistent under expiration rules.
 
 ```redis
 SET lab:expire:cache:42 "version-1" EX 120
@@ -128,11 +128,11 @@ TTL lab:expire:cache:42
 GET lab:expire:cache:42
 ```
 
-Kết quả: sau `SET` thứ hai, `TTL` trả `-1` và giá trị là `version-2`. Tương tự, những lệnh thay thế toàn bộ giá trị String như `GETSET` hoặc ghi đè bằng `MSET` có thể làm mất hạn cũ của những khóa được ghi lại. Trong ví dụ dùng `MSET`, các khóa không nằm trong danh sách được ghi không bị thay đổi.
+Result: after the second `SET`, `TTL` returns `-1` and the value is `version-2`. Similarly, commands that replace the entire String value such as `GETSET` or overwriting via `MSET` can clear the old expiration on the rewritten keys. In an `MSET` example, keys not included in the write list remain unchanged.
 
-Ngược lại, nếu khóa đã có TTL mà bạn dùng `HSET` để thêm một field hoặc `ZADD` để cập nhật score, hạn được giữ lại theo quy tắc ở phần 3. Không nên áp dụng quy tắc của `SET` cho mọi lệnh ghi, cũng không nên giả định mọi lệnh ghi đều giữ TTL.
+By contrast, if a key already has a TTL and you use `HSET` to add a field or `ZADD` to update a score, the expiration is preserved per Section 3. Do not apply `SET`'s rule to every write command, nor assume every write command preserves TTL.
 
-Một số lệnh tạo lại giá trị cùng với hạn xác định:
+Some commands recreate a value together with a defined expiration:
 
 ```redis
 SET lab:expire:cache:42 "version-3" EX 60
@@ -141,11 +141,11 @@ SET lab:expire:cache:42 "version-4" PX 15000
 PTTL lab:expire:cache:42
 ```
 
-`EX 60` đặt hạn mới theo giây; `PX 15000` đặt hạn mới 15.000 mili giây. Hai thao tác đều **thay thế** hạn trước đó. Các lệnh chuyên biệt như `SETEX` và `PSETEX` cũng ghi giá trị kèm hạn, nhưng với mã mới, `SET` cùng tùy chọn hạn thường giúp gom cú pháp rõ ràng.
+`EX 60` sets a new expiration in seconds; `PX 15000` sets a new expiration of 15,000 milliseconds. Both operations **replace** the previous expiration. Dedicated commands like `SETEX` and `PSETEX` also write a value with an expiration, though for new code, `SET` with expiration options keeps syntax unified and clear.
 
-## 5. SET KEEPTTL: cập nhật String mà không xóa hạn
+## 5. SET KEEPTTL: Updating a String Without Clearing Expiration
 
-Khi muốn ghi đè giá trị String nhưng **giữ nguyên thời điểm hết hạn trước đó**, dùng tùy chọn `KEEPTTL`:
+When you want to overwrite a String value while **keeping the previous expiration timestamp**, use the `KEEPTTL` option:
 
 ```redis
 SET lab:expire:cache:42 "payload-a" EX 120
@@ -155,28 +155,28 @@ TTL lab:expire:cache:42
 GET lab:expire:cache:42
 ```
 
-`TTL` sau `KEEPTTL` tiếp tục đếm từ thời điểm đã đặt ban đầu, chứ không tự trở về 120 giây. Tùy chọn `KEEPTTL` khác với `EX`, `PX`, `EXAT` và `PXAT`: một bên **giữ** hạn cũ, một bên **thiết lập** hạn mới. Không kết hợp `KEEPTTL` cùng một tùy chọn đặt hạn mới trong cùng lệnh `SET`.
+`TTL` after `KEEPTTL` continues counting down from the original timestamp rather than resetting to 120 seconds. `KEEPTTL` differs from `EX`, `PX`, `EXAT`, and `PXAT`: one **keeps** the old expiration while the others **set** a new one. Do not combine `KEEPTTL` with a new-expiration option in the same `SET` command.
 
-Các tùy chọn hay gặp:
+Commonly used options:
 
-| Cú pháp | Tác động lên TTL |
+| Syntax | Effect on TTL |
 | --- | --- |
-| `SET k v` | Thay giá trị, xóa hạn cũ |
-| `SET k v KEEPTTL` | Thay giá trị, giữ hạn cũ nếu khóa đã có |
-| `SET k v EX 60` | Thay giá trị, đặt hạn 60 giây |
-| `SET k v PX 1500` | Thay giá trị, đặt hạn 1.500 mili giây |
-| `SET k v EXAT 1893456000` | Đặt **mốc hết hạn tuyệt đối** theo giây Unix |
-| `SET k v PXAT 1893456000000` | Đặt **mốc hết hạn tuyệt đối** theo mili giây Unix |
-| `SET k v NX EX 60` | Chỉ tạo khi khóa chưa tồn tại; đặt TTL nếu tạo thành công |
-| `SET k v XX KEEPTTL` | Chỉ ghi khi khóa đang tồn tại; giữ hạn cũ |
+| `SET k v` | Replaces value, clears old expiration |
+| `SET k v KEEPTTL` | Replaces value, preserves old expiration if the key already had one |
+| `SET k v EX 60` | Replaces value, sets 60-second expiration |
+| `SET k v PX 1500` | Replaces value, sets 1,500-millisecond expiration |
+| `SET k v EXAT 1893456000` | Sets **absolute expiration timestamp** in Unix seconds |
+| `SET k v PXAT 1893456000000` | Sets **absolute expiration timestamp** in Unix milliseconds |
+| `SET k v NX EX 60` | Creates only if key does not exist; sets TTL if creation succeeds |
+| `SET k v XX KEEPTTL` | Writes only if key already exists; keeps old expiration |
 
-Các timestamp ở bảng chỉ minh họa cú pháp, không phải mốc khuyến nghị cho dữ liệu đang chạy. Nếu truyền mốc thời gian đã qua, khóa có thể bị coi là hết hạn ngay. `NX` và `XX` là các điều kiện ghi loại trừ nhau, không dùng đồng thời. Khi điều kiện ghi không thỏa mãn, Redis không thay đổi giá trị lẫn TTL của khóa.
+The timestamps in the table illustrate syntax only, not recommended deadlines for live data. If a timestamp in the past is passed, the key may be treated as immediately expired. `NX` and `XX` are mutually exclusive write conditions and cannot be used together. When the write condition is not met, Redis changes neither the key's value nor its TTL.
 
-**Chú ý khi dùng Java client:** API cho `SET` có thể đặt tên tùy chọn thành `SetParams`, `SetArgs` hoặc cấu trúc tương tự tùy Jedis, Lettuce hay phiên bản thư viện. Cần kiểm tra lệnh thực sự được gửi đến Redis; một lời gọi `set(key, value)` đơn giản thường làm mất TTL dù trước đó khóa được tạo bằng `setex`.
+**Note when using a Java client:** APIs for `SET` may name options `SetParams`, `SetArgs`, or similar structures depending on Jedis, Lettuce, or library version. Inspect the actual command sent to Redis; a simple `set(key, value)` call typically strips TTL even if the key was previously created with `setex`.
 
-## 6. EXPIRE, PEXPIRE và các điều kiện gia hạn/rút hạn
+## 6. EXPIRE, PEXPIRE, and Conditions for Extending/Shortening
 
-`EXPIRE` đặt thời hạn tương đối tính bằng **giây**, `PEXPIRE` tính bằng **mili giây**. `EXPIREAT`/`PEXPIREAT` nhận mốc thời gian tuyệt đối theo giây/mili giây Unix.
+`EXPIRE` sets a relative expiration in **seconds**, while `PEXPIRE` uses **milliseconds**. `EXPIREAT`/`PEXPIREAT` take absolute timestamps in Unix seconds/milliseconds.
 
 ```redis
 SET lab:expire:job "pending"
@@ -186,20 +186,20 @@ PEXPIRE lab:expire:job 15000
 PTTL lab:expire:job
 ```
 
-Đặt `EXPIRE` lần nữa sẽ **thay thời điểm hết hạn** hiện tại, không cộng thêm số giây vào TTL cũ. Lệnh trả `1` khi đặt hạn thành công và `0` khi không thể đặt hạn (ví dụ khóa không tồn tại hoặc điều kiện không thỏa mãn). Giá trị hạn tương đối bằng 0 hoặc âm, hoặc mốc hết hạn tuyệt đối trong quá khứ, sẽ làm khóa bị xóa ngay thay vì giữ khóa với một “TTL âm”.
+Calling `EXPIRE` again **replaces the current expiration timestamp**; it does not add seconds onto the old TTL. The command returns `1` when the expiration is set and `0` when it cannot be set (for example, the key does not exist or the condition is not satisfied). A relative duration of 0 or negative, or an absolute timestamp in the past, causes the key to be deleted immediately rather than keeping the key with a "negative TTL".
 
-Từ Redis 7, `EXPIRE`/`PEXPIRE`/`EXPIREAT`/`PEXPIREAT` hỗ trợ một số **tùy chọn điều kiện**:
+Starting in Redis 7, `EXPIRE`/`PEXPIRE`/`EXPIREAT`/`PEXPIREAT` support several **conditional options**:
 
-| Tùy chọn | Ý nghĩa | Ví dụ mục đích |
+| Option | Meaning | Example purpose |
 | --- | --- | --- |
-| `NX` | Chỉ đặt hạn khi khóa **chưa có** hạn | Gắn TTL lần đầu, tránh làm mới hạn sẵn có |
-| `XX` | Chỉ đặt hạn khi khóa **đã có** hạn | Không vô tình làm một khóa vĩnh viễn thành tạm |
-| `GT` | Chỉ đặt khi hạn mới **muộn hơn** hạn hiện tại | Gia hạn nhưng không rút ngắn |
-| `LT` | Chỉ đặt khi hạn mới **sớm hơn** hạn hiện tại | Rút ngắn nhưng không gia hạn |
+| `NX` | Set expiration only when the key **has no** expiration yet | Attach TTL for the first time; avoid refreshing an existing expiration |
+| `XX` | Set expiration only when the key **already has** an expiration | Avoid accidentally making a persistent key temporary |
+| `GT` | Set only when the new expiration is **later than** the current one | Extend without shortening |
+| `LT` | Set only when the new expiration is **earlier than** the current one | Shorten without extending |
 
-`GT` và `LT` xem khóa không có TTL như có hạn **vô hạn**. Do đó `EXPIRE key 60 GT` không đặt TTL lên một khóa vĩnh viễn, còn `EXPIRE key 60 LT` có thể đặt hạn cho nó. Không kết hợp `NX` với `XX`, `GT` hoặc `LT`; `GT` và `LT` cũng loại trừ nhau.
+`GT` and `LT` treat a key with no TTL as having an **infinite** expiration. Consequently, `EXPIRE key 60 GT` will not attach a TTL to a persistent key, whereas `EXPIRE key 60 LT` can. Do not combine `NX` with `XX`, `GT`, or `LT`; `GT` and `LT` are also mutually exclusive.
 
-Thí nghiệm nhỏ trên một khóa:
+Small experiment on one key:
 
 ```redis
 SET lab:expire:conditional "value"
@@ -210,17 +210,17 @@ EXPIRE lab:expire:conditional 30 LT
 TTL lab:expire:conditional
 ```
 
-Trong điều kiện thao tác nhanh, các lệnh `EXPIRE` lần lượt trả `1`, `0`, `1`, `1`. TTL cuối gần 30 giây. Thử `PERSIST` trước rồi gọi `EXPIRE ... GT` để kiểm chứng quy tắc hạn vô hạn.
+Under rapid execution, the `EXPIRE` commands return `1`, `0`, `1`, and `1` respectively. The final TTL is close to 30 seconds. Try running `PERSIST` first and then `EXPIRE ... GT` to verify the infinite-expiration rule.
 
-## 7. GETEX: đọc đồng thời điều chỉnh thời hạn
+## 7. GETEX: Reading While Adjusting Expiration
 
-`GETEX` đọc **giá trị String** và có thể **thay đổi hạn trong cùng một lệnh**. Cú pháp:
+`GETEX` reads a **String value** and can **modify its expiration in the same command**. Syntax:
 
 ```text
 GETEX key [EX seconds | PX milliseconds | EXAT unix-seconds | PXAT unix-milliseconds | PERSIST]
 ```
 
-Ví dụ gia hạn session ở mỗi lần được truy cập:
+Example extending a session on each access:
 
 ```redis
 SET lab:expire:session:7 "active" EX 60
@@ -229,35 +229,35 @@ GETEX lab:expire:session:7 EX 60
 TTL lab:expire:session:7
 ```
 
-`GETEX ... EX 60` đọc giá trị rồi đặt lại hạn **60 giây kể từ lệnh GETEX**, nên có thể làm mới thời gian hết hạn khi có hoạt động. Không nhầm với `GET` thường: `GET` chỉ đọc và **không thay đổi** thời gian hết hạn. Redis còn có:
+`GETEX ... EX 60` reads the value and resets the expiration to **60 seconds from the GETEX command**, refreshing the expiration on activity. Do not confuse this with plain `GET`: `GET` is read-only and **does not change** the expiration time. Redis also supports:
 
 ```redis
 GETEX lab:expire:session:7 PERSIST
 TTL lab:expire:session:7
 ```
 
-Trong ví dụ, `GETEX ... PERSIST` vừa trả về `active` vừa **gỡ TTL**: `TTL` trở thành `-1`. Đây là hành vi dễ bị bỏ sót nếu mục tiêu là session phải có thời hạn. `GETEX` đòi hỏi khóa kiểu String (hoặc khóa chưa tồn tại); nếu khóa là Hash/List, lệnh sẽ báo `WRONGTYPE`.
+In this example, `GETEX ... PERSIST` both returns `active` and **removes the TTL**: `TTL` becomes `-1`. This behavior is easy to overlook when sessions are required to have an expiration. `GETEX` requires a String key (or a non-existent key); if the key is a Hash/List, the command returns `WRONGTYPE`.
 
-### Gia hạn phiên có thật sự phù hợp?
+### Is Extending Sessions Always Appropriate?
 
-Một phiên đăng nhập có thể có hai giới hạn: **idle timeout** (hết hạn nếu không hoạt động) và **absolute lifetime** (hết hạn bắt buộc sau một thời điểm). Nếu cứ gọi `GETEX ... EX 60` mỗi request, khóa có thể tồn tại rất lâu miễn người dùng liên tục truy cập. Khi nghiệp vụ yêu cầu hạn tuyệt đối, ứng dụng phải giữ và kiểm tra hạn đó riêng rồi không gia hạn vượt quá ngưỡng được phép.
+A login session may have two bounds: **idle timeout** (expires after inactivity) and **absolute lifetime** (mandatory expiration after a point in time). If `GETEX ... EX 60` is called on every request, the key can survive indefinitely as long as the user keeps accessing it. When business rules require an absolute limit, the application must store and check that limit separately and refuse to extend past the allowed cutoff.
 
-Tương tự, tự động gia hạn TTL của cache sau **mỗi lần đọc** có thể khiến dữ liệu ít được làm mới nhưng thường được truy cập luôn giữ giá trị cũ. Cache cần chính sách **độ tươi** và invalidation, không chỉ TTL trượt (*sliding expiration*).
+Similarly, automatically extending cache TTL after **every read** can keep rarely refreshed but frequently accessed data stale indefinitely. Caches need **freshness** and invalidation policies, not just sliding expiration.
 
-## 8. Đổi tên, sao chép và khôi phục khóa ảnh hưởng TTL thế nào?
+## 8. How Renaming, Copying, and Restoring Keys Affect TTL
 
-Không chỉ lệnh ghi giá trị mới thay đổi vòng đời. Một số thao tác **chuyển khóa** còn chuyển hoặc thay thế thời hạn:
+Write commands are not the only ones that change a key's lifecycle. Several **key transfer** operations also move or replace expirations:
 
-| Lệnh | Hành vi TTL chính |
+| Command | Main TTL behavior |
 | --- | --- |
-| `RENAME source destination` | Chuyển cả giá trị và TTL của `source` sang `destination`; nếu đích đã tồn tại, trạng thái đích bị thay bởi nguồn |
-| `RENAMENX source destination` | Chỉ đổi tên khi đích chưa tồn tại; nếu không đổi, TTL của hai khóa giữ nguyên |
-| `COPY source destination [REPLACE]` | Sao chép giá trị và metadata TTL sang khóa đích; nguồn vẫn còn |
-| `MOVE key db` | Nếu chuyển thành công sang database khác, khóa mang theo TTL; lệnh không dùng để chuyển tùy ý giữa các node Cluster |
-| `DEL`/`UNLINK` | Xóa khóa (hoặc gỡ khỏi keyspace), do đó cũng mất TTL |
-| `DUMP` kết hợp `RESTORE` | Payload từ `DUMP` không chứa thời hạn; `RESTORE` nhận TTL riêng tính bằng mili giây hoặc tùy chọn `ABSTTL` |
+| `RENAME source destination` | Transfers both value and TTL from `source` to `destination`; if destination already exists, its state is replaced by source's |
+| `RENAMENX source destination` | Renames only when destination does not exist; if not renamed, both keys' TTLs remain unchanged |
+| `COPY source destination [REPLACE]` | Copies value and TTL metadata to the destination key; source remains |
+| `MOVE key db` | If successfully moved to another database, the key carries its TTL; not used to move keys arbitrarily across Cluster nodes |
+| `DEL`/`UNLINK` | Deletes the key (or unlinks it from the keyspace), thereby removing its TTL too |
+| `DUMP` combined with `RESTORE` | Payload from `DUMP` does not include expiration; `RESTORE` takes a separate TTL in milliseconds or the `ABSTTL` option |
 
-Thử nghiệm đổi tên và sao chép trên hai nhóm khóa riêng:
+Test renaming and copying on two separate key groups:
 
 ```redis
 SET lab:expire:rename:source "old-value" EX 90
@@ -272,26 +272,26 @@ TTL lab:expire:copy:source
 TTL lab:expire:copy:dest
 ```
 
-Sau `RENAME`, TTL đích gần 90 giây, còn tên nguồn không tồn tại (`-2`). TTL đích cũ 300 giây đã bị thay thế theo khóa nguồn. Sau `COPY`, cả nguồn lẫn đích tồn tại và có TTL còn lại gần 120 giây (không nhất thiết bằng nhau từng giây).
+After `RENAME`, destination TTL is near 90 seconds, while the source key no longer exists (`-2`). The destination's old 300-second TTL was replaced by the source key's TTL. After `COPY`, both source and destination exist and have remaining TTLs near 120 seconds (not necessarily identical to the exact second).
 
-Trong Redis Cluster, các thao tác đa khóa như `RENAME`/`COPY` còn chịu ràng buộc về hash slot. Đừng thiết kế quy trình chuyển khóa giữa các shard tùy ý chỉ dựa vào hành vi của Redis đơn node.
+In Redis Cluster, multi-key operations like `RENAME`/`COPY` are also subject to hash slot constraints. Do not design cross-shard key movement flows based solely on single-node Redis behavior.
 
-## 9. Tranh chấp đồng thời: INCR rồi EXPIRE có thực sự an toàn?
+## 9. Concurrency Races: Is INCR Followed by EXPIRE Truly Safe?
 
-Một mẫu thiết kế phổ biến là đếm số request của người dùng trong một cửa sổ:
+A common pattern is counting a user's requests within a window:
 
 ```text
 INCR rate:user:7
 EXPIRE rate:user:7 60
 ```
 
-Nếu `EXPIRE` được gọi **ở mọi request**, thời hạn lại trở về 60 giây sau mỗi lần tăng, khiến cửa sổ bị kéo dài liên tục. Nếu chỉ gọi `EXPIRE` khi `INCR` trả `1`, vẫn tồn tại khoảng trống giữa hai lệnh: tiến trình có thể lỗi sau `INCR` mà chưa kịp đặt TTL. Khi đó bộ đếm có thể sống vô thời hạn. Hai lời gọi độc lập cũng không phải giao dịch nguyên tử.
+If `EXPIRE` is called **on every request**, the lifetime resets to 60 seconds after every increment, continually sliding the window forward. If `EXPIRE` is called only when `INCR` returns `1`, a gap still exists between the two commands: the process could crash after `INCR` before setting the TTL. The counter would then live indefinitely. Two independent calls are not an atomic transaction either.
 
-Một ví dụ **Lua script chạy trong Redis** để tăng bộ đếm và đặt hạn lần đầu trong cùng thao tác:
+An example **Lua script running in Redis** to increment the counter and set the initial expiration in the same operation:
 
 ```lua
--- KEYS[1]: key bộ đếm, ví dụ lab:expire:rate:user:7
--- ARGV[1]: TTL giây, ví dụ 60
+-- KEYS[1]: counter key, e.g. lab:expire:rate:user:7
+-- ARGV[1]: TTL in seconds, e.g. 60
 local count = redis.call('INCR', KEYS[1])
 if count == 1 then
     redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
@@ -299,22 +299,22 @@ end
 return count
 ```
 
-Ví dụ thực hiện trực tiếp từ **redis-cli tương tác**:
+Example executed directly from **interactive redis-cli**:
 
 ```redis
 EVAL "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])); end; return n" 1 lab:expire:rate:user:7 60
 TTL lab:expire:rate:user:7
 ```
 
-Vì script hoạt động nguyên tử trên server, lệnh từ client khác không chen vào giữa `INCR` và `EXPIRE` của script. Trong Redis Cluster, script thao tác nhiều khóa cần tuân thủ quy tắc hash slot; ví dụ này chỉ dùng một khóa.
+Because the script runs atomically on the server, commands from other clients cannot interleave between the script's `INCR` and `EXPIRE`. In Redis Cluster, scripts touching multiple keys must satisfy hash slot rules; this example uses only a single key.
 
-Script minh họa **cửa sổ cố định bắt đầu khi bộ đếm được tạo**. Nó chưa xử lý đầy đủ giới hạn tần suất production, như burst ở ranh giới cửa sổ, request retry, clock, chiến lược khi Redis không sẵn sàng hoặc trường hợp khóa có dữ liệu sai/TTL bị gỡ trước đó. Nên dùng test đồng thời và các metric khi đưa vào hệ thống thật.
+The script demonstrates a **fixed window starting when the counter is created**. It does not cover all production rate-limiting concerns, such as boundary bursts, request retries, clocks, fallback behavior when Redis is unavailable, or cases where the key previously held wrong data or had its TTL stripped. Use concurrency tests and metrics before deploying to production.
 
-## 10. Bài lab tổng hợp về vòng đời khóa
+## 10. Comprehensive Lab on Key Lifecycle
 
-Chạy các nhóm lệnh dưới đây trên **Redis dành riêng cho thực hành**, bằng `redis-cli`. Để dễ quan sát, dùng các khóa thuộc namespace `lab:expire:`. Các lệnh có thể chạy lại sau khi xóa những khóa này; không dùng `FLUSHDB`/`FLUSHALL` trên Redis dùng chung.
+Run the following command groups on a **dedicated practice Redis instance**, using `redis-cli`. For clarity, use keys under the `lab:expire:` namespace. Commands can be rerun after deleting these keys; never run `FLUSHDB`/`FLUSHALL` on shared Redis instances.
 
-### A. Phân biệt PERSIST, SET và KEEPTTL
+### A. Distinguishing PERSIST, SET, and KEEPTTL
 
 ```redis
 SET lab:expire:demo:a "v1" EX 180
@@ -329,9 +329,9 @@ SET lab:expire:demo:a "v3" KEEPTTL
 TTL lab:expire:demo:a
 ```
 
-Kết quả cần giải thích: `PERSIST` xóa hạn; `SET ... "v2"` không kèm tùy chọn hạn cũng xóa TTL; `SET ... KEEPTTL` giữ hạn mà `EXPIRE 90` vừa đặt.
+Results to explain: `PERSIST` clears the expiration; `SET ... "v2"` without an expiration option also clears the TTL; `SET ... KEEPTTL` preserves the expiration just set by `EXPIRE 90`.
 
-### B. So sánh cập nhật field và đọc gia hạn hạn
+### B. Comparing Field Updates and Read-with-Extension
 
 ```redis
 HSET lab:expire:demo:hash field1 one
@@ -348,9 +348,9 @@ GETEX lab:expire:demo:session PERSIST
 TTL lab:expire:demo:session
 ```
 
-Hãy chỉ ra: `HSET` giữ TTL của Hash; `GET` không gia hạn; `GETEX ... EX 60` gia hạn; `GETEX ... PERSIST` gỡ hạn của String session.
+Point out: `HSET` preserves the Hash's TTL; `GET` does not extend; `GETEX ... EX 60` extends; `GETEX ... PERSIST` removes the String session's expiration.
 
-### C. Kiểm tra điều kiện và việc hết hạn ngay
+### C. Testing Conditional Options and Immediate Expiration
 
 ```redis
 SET lab:expire:demo:condition "x"
@@ -363,42 +363,42 @@ EXISTS lab:expire:demo:condition
 TTL lab:expire:demo:condition
 ```
 
-Trong ví dụ này `EXPIRE ... 0` khiến khóa biến mất ngay; hai lệnh cuối trả `0` và `-2`. Cần phân biệt việc khóa **đã bị xóa** với khóa đang tồn tại và **không có hạn** (TTL = `-1`).
+In this example, `EXPIRE ... 0` makes the key disappear immediately; the last two commands return `0` and `-2`. Distinguish a key that **has been deleted** from one that exists **with no expiration** (`TTL = -1`).
 
-### D. Dọn đúng dữ liệu của bài
+### D. Cleaning Up Only the Lesson's Data
 
 ```redis
 UNLINK lab:expire:profile:7 lab:expire:views lab:expire:user:7 lab:expire:members lab:expire:cache:42 lab:expire:job lab:expire:conditional lab:expire:session:7 lab:expire:rename:source lab:expire:rename:dest lab:expire:copy:source lab:expire:copy:dest lab:expire:rate:user:7 lab:expire:demo:a lab:expire:demo:hash lab:expire:demo:session lab:expire:demo:condition
 ```
 
-`UNLINK` gỡ các khóa được chỉ định và giải phóng bộ nhớ theo cơ chế phù hợp; giá trị trả về là số khóa thực sự được gỡ, có thể nhỏ hơn danh sách vì một số khóa đã hết hạn. Việc đưa tất cả tên khóa lab vào một danh sách giúp tránh xóa nhầm dữ liệu khác trên Redis. Nếu thực hành mở rộng tạo thêm khóa mới, phải xác nhận các khóa đó thuộc mình trước khi dọn.
+`UNLINK` detaches the specified keys and frees memory via the appropriate mechanism; the return value is the number of keys actually removed, which can be less than the list length if some already expired. Listing all lab key names explicitly avoids deleting other Redis data by mistake. If extended practice creates additional keys, confirm they belong to you before cleaning them up.
 
-## 11. Lỗi thường gặp trong ứng dụng Java và cách kiểm chứng
+## 11. Common Mistakes in Java Applications and How to Verify
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Cache không bao giờ hết hạn sau lần cập nhật | `SET` mới ghi đè nhưng không có `EX`/`PX`/`KEEPTTL` | Thiết kế một policy TTL rõ ràng cho mỗi đường ghi; kiểm tra `TTL` sau cập nhật |
-| Session sống mãi dù đã cấu hình idle timeout | `PERSIST` hoặc `GETEX ... PERSIST` được gọi nhầm | Kiểm tra điểm gọi Redis và chính sách hết hạn phiên |
-| Hash hết hạn giữa lúc ứng dụng đang bổ sung field | `HSET` giữ nguyên TTL cũ, không tự gia hạn | Xác định có cần `EXPIRE` khi cập nhật hay chỉ giữ hạn ban đầu |
-| Bộ đếm mới tạo không có TTL | `INCR` tạo khóa rồi ứng dụng lỗi trước `EXPIRE` | Dùng script/function hoặc chiến lược nguyên tử phù hợp |
-| Khóa bị xóa sau lệnh đặt TTL | `EXPIRE 0`, `PEXPIRE 0` hoặc mốc `EXPIREAT` đã qua | Kiểm tra giá trị thời gian và đơn vị giây/mili giây |
-| Sau `RENAME`, hạn ở đích khác dự kiến | TTL của nguồn chuyển sang đích, thay TTL của đích cũ | Kiểm tra TTL trước/sau thao tác và mục đích đổi tên |
-| TTL ở client khác nhau đôi chút | Có thời gian trôi qua giữa các lần gọi hoặc độ trễ mạng | Kiểm tra theo **khoảng hợp lý**, dùng `PTTL` khi cần độ phân giải nhỏ |
-| Khóa biến mất trước hạn | Eviction, xóa thủ công, reset hoặc cơ chế ứng dụng khác | Kiểm tra memory policy, metric eviction và log đường ghi |
+| Cache never expires after an update | New `SET` overwrote it without `EX`/`PX`/`KEEPTTL` | Define a clear TTL policy per write path; inspect `TTL` after updates |
+| Session lives forever despite configured idle timeout | `PERSIST` or `GETEX ... PERSIST` was called by mistake | Audit Redis call sites and session expiration policy |
+| Hash expires while application is still adding fields | `HSET` keeps the old TTL and does not auto-extend | Decide whether `EXPIRE` is needed on updates or only the initial deadline applies |
+| Newly created counter lacks a TTL | `INCR` created the key and app crashed before `EXPIRE` | Use a Lua script/function or appropriate atomic strategy |
+| Key deleted right after TTL command | `EXPIRE 0`, `PEXPIRE 0`, or past `EXPIREAT` timestamp | Check time values and seconds/milliseconds units |
+| After `RENAME`, destination TTL differs from expected | Source's TTL transferred to destination, replacing destination's old TTL | Check TTL before/after and intent of renaming |
+| Client-observed TTL varies slightly | Time elapsed between calls or network latency | Assert within a **reasonable range**; use `PTTL` for fine resolution |
+| Key disappears early | Eviction, manual deletion, reset, or another app path | Inspect memory policy, eviction metrics, and write-path logs |
 
-Một ứng dụng Java thường có nhiều điểm ghi cùng khóa: API tạo mới dùng `SET ... EX`, job đồng bộ dùng `SET`, request đọc dùng `GETEX` và tác vụ dọn dùng `PERSIST` hoặc `DEL`. Chỉ cần một điểm ghi không tuân theo chính sách TTL, vòng đời khóa sẽ khác với thiết kế. Nên tập trung cách tạo/cập nhật key trong một lớp truy cập Redis có quy tắc rõ ràng, kiểm tra sau từng thao tác quan trọng và giám sát các trường hợp `TTL = -1` bất thường cho nhóm khóa bắt buộc có hạn.
+A Java application often has multiple write paths to the same key: a creation API uses `SET ... EX`, a sync job uses `SET`, a read request uses `GETEX`, and a cleanup task uses `PERSIST` or `DEL`. If even one write path breaks the TTL policy, the key's lifecycle diverges from the design. Centralize key creation/updates in a Redis access layer with explicit rules, verify after critical operations, and monitor anomalous `TTL = -1` cases for key groups that must expire.
 
-**Lưu ý về persistence:** Redis có thể lưu metadata thời điểm hết hạn vào dữ liệu bền theo cơ chế phù hợp; restart không đồng nghĩa TTL được bắt đầu lại từ giá trị ban đầu. Khóa đã qua thời điểm hết hạn khi tải lại sẽ không được coi là dữ liệu còn hợp lệ. Do đó khi kiểm thử phục hồi RDB/AOF, phải phân biệt lỗi lưu bền với việc khóa đã hết hạn đúng thiết kế.
+**Note on persistence:** Redis can save expiration timestamp metadata to durable storage via the appropriate mechanism; a restart does not mean TTL resets to its initial value. Keys already past their expiration timestamp upon reload will not be treated as valid data. Therefore, when testing RDB/AOF recovery, distinguish persistence bugs from keys expiring as designed.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Sau `SET k v EX 60`, gọi `PERSIST k` hai lần liên tiếp sẽ nhận những kết quả nào? Vì sao `GET k` vẫn đọc được giá trị?
-2. Một ứng dụng gọi `SET k "new"` để làm mới cache đang có TTL. TTL sẽ thay đổi thế nào? Có thể dùng những cú pháp `SET` nào để **giữ** hoặc **thay hạn**?
-3. Vì sao `HSET` có thể cập nhật Hash mà không xóa TTL, trong khi `SET` thông thường có thể xóa TTL?
-4. `GET k`, `GETEX k EX 60` và `GETEX k PERSIST` khác nhau như thế nào với vòng đời session?
-5. Khi nào `EXPIRE key 120 GT` thất bại dù khóa vẫn tồn tại? Khác biệt giữa `NX`, `XX`, `GT` và `LT`?
-6. Tại sao `RENAME source dest` có thể làm đổi TTL của `dest` mà ứng dụng không gọi `EXPIRE dest`?
-7. Nếu nhiều Java instance cùng gọi `INCR` rồi `EXPIRE`, những vấn đề nào có thể xảy ra? Đặt logic trong một script giúp giải quyết điểm nào?
-8. Khi `TTL` trả `-2`, có thể khẳng định khóa đã bị eviction không? Cần kiểm tra những nguyên nhân nào khác?
+1. After `SET k v EX 60`, what results do two consecutive calls to `PERSIST k` return? Why can `GET k` still read the value?
+2. An application calls `SET k "new"` to refresh a cache key that currently has a TTL. How does the TTL change? Which `SET` syntaxes can **keep** or **replace** the expiration?
+3. Why does `HSET` update a Hash without clearing its TTL, whereas a plain `SET` can clear TTL?
+4. How do `GET k`, `GETEX k EX 60`, and `GETEX k PERSIST` differ regarding session lifecycle?
+5. When does `EXPIRE key 120 GT` fail even though the key still exists? What is the difference between `NX`, `XX`, `GT`, and `LT`?
+6. Why can `RENAME source dest` alter `dest`'s TTL without the application calling `EXPIRE dest`?
+7. If multiple Java instances call `INCR` then `EXPIRE`, what problems can arise? What does putting the logic in a single script solve?
+8. When `TTL` returns `-2`, can you conclude for certain that the key was evicted? What other causes must be checked?
 
-**Ghi nhớ:** `PERSIST` chỉ **gỡ thời hạn**, không xóa dữ liệu. Những lệnh sửa nội dung như `INCR`, `HSET` hoặc `SADD` thường **giữ hạn hiện có**; `SET` thông thường **xóa hạn cũ**, còn `SET ... KEEPTTL` **giữ** và `SET ... EX/PX` **thay** hạn. `GETEX` vừa đọc vừa điều chỉnh hạn, `EXPIRE` có thể đặt điều kiện `NX`/`XX`/`GT`/`LT`, còn `RENAME`/`COPY` mang theo metadata TTL theo quy tắc của lệnh. Hiểu vòng đời của khóa qua từng thao tác là nền tảng để thiết kế cache, session, bộ đếm và hệ thống Redis đáng tin cậy.
+**Remember:** `PERSIST` only **removes the expiration** without deleting data. In-place modification commands like `INCR`, `HSET`, or `SADD` usually **preserve existing expiration**; plain `SET` **clears the old expiration**, while `SET ... KEEPTTL` **keeps** it and `SET ... EX/PX` **replaces** it. `GETEX` both reads and adjusts expiration, `EXPIRE` accepts `NX`/`XX`/`GT`/`LT` conditions, and `RENAME`/`COPY` carry TTL metadata according to each command's rules. Understanding a key's lifecycle across every operation is foundational to designing reliable caches, sessions, counters, and Redis systems.

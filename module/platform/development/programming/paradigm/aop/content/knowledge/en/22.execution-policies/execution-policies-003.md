@@ -1,125 +1,125 @@
-# Thử lại và yêu cầu tính lặp an toàn của thao tác trong Aspect (AOP)
+# Retries and Idempotency Requirements for Operations in Aspects (AOP)
 
-## 1. Mục tiêu và bài toán
+## 1. Objectives and the core problem
 
-**Retry (thử lại)** là một chính sách thực thi gọi lại một thao tác khi có lỗi được đánh giá là tạm thời. Với **Aspect-Oriented Programming (AOP)**, có thể đặt chính sách tại một `around advice` để nhiều phương thức cùng sử dụng các quy tắc về phân loại lỗi, số lần thử, thời gian chờ và ngân sách thời gian.
+**Retry** is an execution policy that re-invokes an operation when an error assessed as transient occurs. With **Aspect-Oriented Programming (AOP)**, the policy can be placed in an `around advice` so multiple methods share rules for error classification, attempt counts, wait intervals, and time budgets.
 
-Tuy nhiên, tự động chạy lại một lời gọi mang rủi ro nghiêm trọng: lần trước **có thể đã thực hiện thành công hiệu ứng nghiệp vụ**, dù bên gọi vẫn nhận timeout, mất phản hồi hoặc ngoại lệ. Nếu lần gọi tiếp theo tạo thêm giao dịch, gửi thêm email hoặc trừ tiền thêm lần nữa, cơ chế retry đã thay đổi ý nghĩa nghiệp vụ.
+However, automatically re-running a call carries serious risk: the previous attempt **may already have completed the business effect**, even though the caller received a timeout, lost response, or exception. If the next call creates another transaction, sends another email, or debits funds again, the retry mechanism has altered business semantics.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Phân biệt **retry**, **idempotency (tính lặp an toàn)**, **duplicate suppression** và bảo đảm **at-most-once / at-least-once / effectively-once**.
-- Xác định lỗi nào có thể thử lại, lỗi nào cần dừng, và giới hạn retry bằng `maxAttempts`, backoff, jitter và deadline.
-- Thiết kế advice bao quanh `proceed()` mà không làm mất nguyên nhân lỗi, không gọi lại tác vụ không an toàn và không nhân bội retry giữa các tầng.
-- Thiết kế **idempotency key** và nơi lưu trạng thái để chịu được lời gọi trùng, request đồng thời, crash và kết quả không rõ ràng.
-- Hiểu quan hệ của retry với giao dịch, API ngoài, message handler, luồng bất đồng bộ và observability.
-- Viết và kiểm thử một interceptor AOP bằng Java 17.
+- Distinguish **retry**, **idempotency**, **duplicate suppression**, and guarantees of **at-most-once / at-least-once / effectively-once**.
+- Determine which errors may be retried, which must stop, and bound retries with `maxAttempts`, backoff, jitter, and deadlines.
+- Design advice wrapping `proceed()` without losing the error cause, re-calling unsafe tasks, or multiplying retries across layers.
+- Design **idempotency keys** and state storage to withstand duplicate calls, concurrent requests, crashes, and ambiguous outcomes.
+- Understand how retry relates to transactions, external APIs, message handlers, asynchronous flows, and observability.
+- Write and test an AOP interceptor in Java 17.
 
-Phạm vi là **AOP nói chung**: join point, pointcut, around advice, weaving hoặc proxy interception, không phụ thuộc một thư viện AOP cụ thể. Chi tiết API dùng để cài đặt advice có thể khác nhau, nhưng nguyên tắc về side effect và ranh giới trách nhiệm không đổi.
+The scope is **general AOP**: join points, pointcuts, around advice, weaving or proxy interception, independent of a specific AOP library. API details for implementing advice may vary, but principles around side effects and responsibility boundaries remain constant.
 
-## 2. Ba khái niệm phải tách biệt
+## 2. Three concepts that must be separated
 
-### 2.1. Retry không có nghĩa thao tác an toàn
+### 2.1. Retry does not mean the operation is safe
 
-Retry chỉ điều khiển việc **gọi lại**:
+Retry only controls **calling again**:
 
 ```text
 caller -> advice -> operation
-                  <- lỗi tạm thời
-                  -> operation (lần nữa)
-                  <- thành công / lỗi
+                  <- transient error
+                  -> operation (again)
+                  <- success / error
 ```
 
-Với tác vụ đọc dữ liệu hoặc tính toán thuần túy, thử lại thường dễ kiểm soát hơn. Với một lệnh ghi dữ liệu, tính an toàn của lần thử sau tùy vào **hợp đồng nghiệp vụ và thiết kế trạng thái**, không được suy ra chỉ từ kiểu ngoại lệ.
+For read-only or pure computations, retrying is usually easier to reason about. For a write operation, whether a subsequent attempt is safe depends on the **business contract and state design**, and must not be inferred solely from an exception type.
 
-### 2.2. Idempotency là tính chất của kết quả tác động
+### 2.2. Idempotency is a property of effect outcomes
 
-Một thao tác `f` được gọi là **idempotent** khi áp dụng lặp lại có cùng hiệu quả quan sát được trên trạng thái mục tiêu như áp dụng một lần, với cùng dữ liệu/hợp đồng:
+An operation `f` is **idempotent** when applying it repeatedly produces the same observable effect on the target state as applying it once, given the same data/contract:
 
 ```text
 f(f(state, command), command) = f(state, command)
 ```
 
-Đây là mô hình khái niệm; phép so sánh cụ thể phải xác định cái gì được xem là **hiệu quả nghiệp vụ**. Ví dụ:
+This is a conceptual model; concrete comparison must define what counts as the **business effect**. Examples:
 
-| Thao tác | Có an toàn khi gọi lại không? | Giải thích |
+| Operation | Safe to call again? | Explanation |
 |---|---|---|
-| Gán trạng thái tài khoản thành `ACTIVE` | Thường có, nếu hợp đồng và điều kiện ổn định | Gán cùng giá trị nhiều lần có thể không đổi trạng thái cuối |
-| Tăng số dư thêm 100 | Không theo mặc định | Hai lần tăng tạo kết quả khác một lần |
-| Tạo đơn hàng với ID mới mỗi lần | Không | Có thể tạo hai đơn |
-| Tạo đơn với khóa nghiệp vụ duy nhất, trả lại kết quả cũ cho yêu cầu trùng | Có thể có | Cần kiểm soát cạnh tranh, payload, transaction và kho khóa |
-| Đọc bản ghi | Thường an toàn về side effect | Nhưng kết quả có thể đổi giữa hai lần do cập nhật đồng thời |
-| Gửi email | Không mặc định | Retry sau timeout có thể gửi hai email |
+| Set account status to `ACTIVE` | Usually yes, if contract and conditions are stable | Setting the same value multiple times may not change final state |
+| Increment balance by 100 | Not by default | Two increments produce a different result than one |
+| Create order with a new ID each time | No | Can create two orders |
+| Create order with unique business key, returning prior result on duplicate request | Potentially yes | Requires concurrency control, payload verification, transaction, and key store |
+| Read record | Usually safe regarding side effects | Yet results may differ between reads due to concurrent updates |
+| Send email | Not by default | Retrying after timeout may send two emails |
 
-**Idempotent không đồng nghĩa trả về cùng mọi byte trong mọi lần gọi.** Ví dụ việc gán cùng trạng thái có thể trả timestamp khác nhau. Nếu API cam kết replay **cùng một kết quả** cho khóa cũ, phải quy định cụ thể cách lưu và trả kết quả trước.
+**Idempotent does not mean returning identical bytes on every call.** For instance, setting the same status might return different timestamps. If an API promises to replay the **exact same result** for an old key, you must explicitly specify how results are stored and returned.
 
-Ngoài ra, một thao tác có trạng thái cuối giống nhau có thể vẫn phát hai event, hai email hoặc hai phí xử lý. Khi nói “lặp an toàn”, hãy xác định cả **side effect ngoài cơ sở dữ liệu**.
+Also, an operation leaving the same final database state might still emit two events, two emails, or two processing fees. When saying “safe to repeat”, account for **side effects outside the database** as well.
 
-### 2.3. Các ngữ nghĩa giao hàng và “exactly once”
+### 2.3. Delivery semantics and “exactly once”
 
-- **At-most-once:** một yêu cầu không bị thực thi quá một lần nhưng có thể bị mất, không có thử lại; không bảo đảm thành công.
-- **At-least-once:** có thể lặp lại để tăng cơ hội hoàn tất; bên xử lý phải sẵn sàng tiếp nhận trùng.
-- **Effectively-once:** nhiều lần tiếp nhận có thể xảy ra, nhưng cơ chế idempotency/deduplication khiến *hiệu ứng nghiệp vụ được bảo vệ* như thực thi một lần, trong phạm vi các giả định đã xác định.
-- **Exactly-once:** cam kết mạnh, phụ thuộc hệ thống, giao thức, định nghĩa hiệu ứng và miền lỗi; một advice retry đơn thuần **không thể** đảm bảo điều đó với mọi cơ sở dữ liệu và dịch vụ bên ngoài.
+- **At-most-once:** a request is never executed more than once but may be lost, with no retry; does not guarantee success.
+- **At-least-once:** may be repeated to increase the chance of completion; the handler must be ready to receive duplicates.
+- **Effectively-once:** multiple deliveries may occur, but idempotency/deduplication ensures *protected business effects* behave as if executed once, within stated assumptions.
+- **Exactly-once:** a strong commitment depending on system, protocol, effect definition, and failure domain; a simple retry advice **cannot** guarantee this across arbitrary databases and external services.
 
-Không suy diễn: “gọi lại cùng tham số” ⇒ “chỉ xử lý một lần”; “đã nhận HTTP thành công” ⇒ “không bao giờ có duplicate”; “có unique key” ⇒ “mọi side effect bên ngoài đều đúng một lần”.
+Do not infer: “retrying with the same arguments” ⇒ “processed only once”; “received HTTP success” ⇒ “never duplicated”; “has a unique key” ⇒ “every external side effect happens exactly once”.
 
-## 3. Lỗi nào đáng để thử lại?
+## 3. Which errors are worth retrying?
 
-Khi một lời gọi thất bại, advice cần **phân loại nguyên nhân** và trạng thái hoàn tất. Một số nhóm:
+When a call fails, advice must **classify the cause** and completion state. Categories:
 
-| Nhóm lỗi | Ví dụ | Quyết định mặc định |
+| Error category | Examples | Default decision |
 |---|---|---|
-| Có khả năng tạm thời | Kết nối bị reset, dịch vụ báo quá tải, tranh chấp khóa có thể thử lại | Có thể retry **nếu** hợp đồng thao tác an toàn và còn ngân sách |
-| Có yêu cầu retry sau khoảng cụ thể | Thông báo rate limit cùng thời điểm `Retry-After` hợp lệ | Cân nhắc chờ theo yêu cầu, trong deadline còn lại |
-| Vĩnh viễn | Input không hợp lệ, thiếu quyền, trạng thái nghiệp vụ không cho phép | Không retry |
-| Lỗi lập trình | `NullPointerException`, lỗi invariant, loại dữ liệu sai | Không retry mặc định; sửa nguyên nhân |
-| Không rõ đã commit hay chưa | Timeout sau khi gửi lệnh ghi, mất phản hồi sau commit | **Chỉ retry khi có idempotency protocol** hoặc bước truy vấn trạng thái đáng tin |
-| Hủy/gián đoạn | Caller cancel, deadline hết, thread interrupt | Dừng theo hợp đồng, giữ nguyên tín hiệu hủy |
-| Thiếu tài nguyên kéo dài | Hệ thống quá tải hàng loạt | Có thể dùng backpressure/circuit-breaker; retry vô hạn làm nặng thêm tình hình |
+| Likely transient | Connection reset, service overloaded, retryable lock contention | May retry **if** operation contract is safe and budget remains |
+| Retry requested after specific interval | Rate-limit response with valid `Retry-After` | Consider waiting as requested, within remaining deadline |
+| Permanent | Invalid input, missing permissions, disallowed business state | Do not retry |
+| Programming error | `NullPointerException`, invariant bug, wrong data type | Do not retry by default; fix root cause |
+| Unknown commit state | Timeout after sending write, lost response after commit | **Retry only with an idempotency protocol** or reliable state-query step |
+| Cancellation/interruption | Caller cancel, deadline expired, thread interrupted | Stop per contract, preserve cancel signal |
+| Prolonged resource exhaustion | Widespread system overload | Consider backpressure/circuit-breaker; unbounded retry worsens the situation |
 
-Không nên bắt mọi `Exception` hoặc `Throwable` và retry vô điều kiện. `Error` nghiêm trọng như lỗi tài nguyên JVM không nên bị che bằng vòng lặp. Tương tự, không nên retry chỉ dựa vào câu chữ của `getMessage()`; dùng loại lỗi, trạng thái đã chuẩn hóa hoặc predicate được kiểm thử.
+Do not catch every `Exception` or `Throwable` and retry unconditionally. Serious `Error`s like JVM resource errors should not be masked by a loop. Likewise, do not retry based solely on `getMessage()` wording; use error types, normalized statuses, or tested predicates.
 
-**Một lỗi timeout có ý nghĩa mơ hồ:** client ngừng chờ không chứng minh server chưa xử lý xong. Đây chính là lý do các lệnh ghi có side effect cần khóa idempotency hoặc cơ chế hỏi lại trạng thái có định danh.
+**A timeout error is ambiguous:** the client stopping its wait does not prove the server did not finish processing. This is precisely why writes with side effects need an idempotency key or identifiable status-query mechanism.
 
-## 4. Bốn giới hạn của chính sách retry
+## 4. Four bounds of a retry policy
 
-### 4.1. Số lần thử tối đa
+### 4.1. Maximum attempts
 
-`maxAttempts = 3` thường nghĩa là **1 lần ban đầu + tối đa 2 lần gọi lại**, không phải 3 lần retry sau lần đầu. Đặt tên rõ trong cấu hình và test off-by-one. Có thể thêm giới hạn số lần retry theo loại lỗi.
+`maxAttempts = 3` usually means **1 initial attempt + at most 2 retries**, not 3 retries after the first attempt. Name configuration properties clearly and test off-by-one cases. Per-error-type retry caps can also be added.
 
-### 4.2. Exponential backoff có giới hạn trên
+### 4.2. Capped exponential backoff
 
-Lịch chờ đơn giản:
+A simple wait schedule:
 
 ```text
 delay(attempt) = min(maxDelay, initialDelay * 2^(attempt - 1))
 ```
 
-Với `initialDelay = 100 ms` và `maxDelay = 2 s`, những khoảng chờ sau lần thất bại thứ 1, 2, 3 lần lượt là 100 ms, 200 ms, 400 ms (trước khi chạm trần). Triển khai cần chống overflow khi nhân/lũy thừa và chống cấu hình âm.
+With `initialDelay = 100 ms` and `maxDelay = 2 s`, the waits after failures 1, 2, and 3 are 100 ms, 200 ms, and 400 ms (before hitting the cap). Implementations must guard against overflow when multiplying/exponentiating and against negative configuration values.
 
-### 4.3. Jitter để tránh retry đồng loạt
+### 4.3. Jitter to prevent synchronized retries
 
-Nếu hàng nghìn client cùng lỗi rồi cùng đợi chính xác 100 ms, chúng có thể đồng loạt gọi lại, tạo **thundering herd**. Jitter phân tán thời điểm thử:
+If thousands of clients fail together and wait exactly 100 ms, they can retry simultaneously, causing a **thundering herd**. Jitter spreads retry times:
 
 ```text
 cappedDelay = min(maxDelay, initialDelay * 2^retryIndex)
 sleepTime  = random(0, cappedDelay)  // full jitter
 ```
 
-Một số hệ thống dùng equal jitter hoặc decorrelated jitter. Chọn công thức theo workload và quan sát hiệu quả; không nhầm giá trị ngẫu nhiên với cam kết retry luôn diễn ra sau đúng một khoảng cố định.
+Some systems use equal jitter or decorrelated jitter. Pick a formula suited to the workload and observe its effect; do not mistake random values for a guarantee that retries always occur at fixed intervals.
 
-### 4.4. Deadline và retry budget
+### 4.4. Deadlines and retry budgets
 
-Ngoài số lần, dùng một deadline **end-to-end**. Trước mỗi lần thử và trước khi ngủ, kiểm tra thời gian còn lại. Cần tính cả thời gian của từng attempt, DNS, network, xử lý và backoff. Chỉ kiểm tra deadline trước lần đầu nhưng không hủy request đang chạy có thể khiến tổng thời gian vượt rất xa giới hạn.
+In addition to attempt counts, enforce an **end-to-end** deadline. Before each attempt and before sleeping, check remaining time. Account for each attempt's duration, DNS, network, processing, and backoff. Checking the deadline only before the first attempt without cancelling in-flight requests can let total time exceed the limit dramatically.
 
-Với đồng hồ trong JVM, dùng `System.nanoTime()` cho khoảng thời gian trôi qua (không dùng đồng hồ lịch để đo duration). Một timeout cấu hình trên client I/O hoặc cancellation riêng vẫn cần thiết để attempt đơn lẻ không chặn quá lâu.
+For clocks inside the JVM, use `System.nanoTime()` for elapsed duration (never wall-clock time to measure duration). Per-attempt client I/O timeouts or separate cancellation are still needed so a single attempt does not block too long.
 
-**Budget cấp hệ thống:** hạn chế phần trăm truy cập dành cho retry, số retry đồng thời và kích thước queue để tránh khuếch đại một sự cố chung.
+**System-wide budget:** limit the fraction of traffic devoted to retries, concurrent retries, and queue sizes to avoid amplifying a systemic outage.
 
-## 5. Advice triển khai retry như thế nào?
+## 5. How does advice implement retry?
 
-Một `around advice` lý tưởng bao quanh **đơn vị thực thi có thể lặp lại**, tức có thể gọi lại `proceed()` nếu cơ chế interception cho phép. Mỗi lần gọi lại là một attempt, nhưng lời gọi nghiệp vụ ở ngoài vẫn là **một logical operation**.
+An `around advice` ideally wraps a **repeatable execution unit**, meaning it can call `proceed()` again if the interception mechanism allows. Each re-call is an attempt, while the outer business call remains **one logical operation**.
 
 ```text
 Client
@@ -133,7 +133,7 @@ Client
 Result to client
 ```
 
-Pseudocode độc lập công cụ:
+Tool-independent pseudocode:
 
 ```text
 around(call):
@@ -145,7 +145,7 @@ around(call):
         ensureNotCancelledOrInterrupted()
         ensureWithinDeadline()
         try:
-            return proceed()                    // gọi tác vụ gốc
+            return proceed()                    // invoke target task
         catch error:
             if !isRetryable(error) or attempt == maxAttempts:
                 throw error
@@ -157,102 +157,102 @@ around(call):
     unreachable
 ```
 
-Đây là **pseudocode**, không phải Java biên dịch được. Những điểm phải quy định:
+This is **pseudocode**, not compilable Java. Points that must be specified:
 
-- `proceed()` có được gọi lại nhiều lần trong công cụ AOP đang dùng hay không? Một số API/interceptor không cho phép replay lời gọi tùy ý, hoặc chỉ cho phép gọi một lần.
-- **Các đối số có thể dùng lại được không?** Một `InputStream` đã đọc, iterator, publisher một lần hoặc request body không còn replay được sẽ làm attempt sau khác attempt đầu.
-- **Định danh logic** và idempotency key phải giữ nguyên giữa các attempt; không tạo khóa mới mỗi lần.
-- Nếu `proceed()` có thể thay đổi args, cần xác định có tạo bản sao an toàn hay không và không làm mất identity/correlation.
-- Việc bắt lỗi để retry không được nuốt exception gốc, biến lỗi nghiệp vụ thành thành công giả hoặc vô tình gọi handler lỗi nhiều lần.
-- Không nên sleep trên luồng event loop; lựa chọn scheduler bất đồng bộ với continuation thích hợp.
+- Can `proceed()` be invoked multiple times in the AOP tool being used? Some interceptor APIs do not allow arbitrary replay, or allow invoking only once.
+- **Are the arguments reusable?** An already-read `InputStream`, single-use iterator, one-shot publisher, or non-replayable request body will make later attempts differ from the first.
+- **Logical identity** and the idempotency key must stay identical across attempts; never generate a new key on each attempt.
+- If `proceed()` can mutate args, decide whether to make safe copies and preserve identity/correlation.
+- Catching errors for retry must not swallow the original exception, turn a business failure into false success, or unintentionally invoke error handlers multiple times.
+- Never sleep on an event-loop thread; choose an async scheduler with appropriate continuations.
 
-Với logging/tracing, ghi rõ **logical operation** và **attempt**. Ví dụ một span logic chứa các event `attempt=1,2`; nếu hệ thống dùng span con cho từng attempt, quan hệ giữa chúng cần giữ nhất quán. Không đếm hai attempt thành hai giao dịch người dùng đã hoàn thành.
+For logging/tracing, clearly distinguish **logical operation** and **attempt**. For example, one logical span containing events `attempt=1,2`; if the system uses child spans per attempt, keep their relationship consistent. Do not count two attempts as two completed user transactions.
 
-## 6. Khi nào yêu cầu idempotency key?
+## 6. When is an idempotency key required?
 
-Một **idempotency key** là danh tính ổn định của một yêu cầu nghiệp vụ logic, dùng để nhận ra các lần gửi lại. Khóa thường do client tạo trước lần gửi đầu và dùng lại *chính xác* cho những attempt/retry cùng một yêu cầu.
+An **idempotency key** is the stable identity of a logical business request, used to recognize re-submissions. The key is usually generated by the client before the first send and reused *identically* across all attempts/retries of that same request.
 
-Một hợp đồng chặt phải trả lời:
+A strict contract must answer:
 
-1. **Phạm vi khóa:** key có duy nhất theo tenant, người dùng, operation, namespace và khoảng thời gian nào? Cùng key của hai tenant khác nhau không được vô tình va nhau.
-2. **Ràng buộc payload:** cùng key nhưng tham số khác là một lỗi xung đột, không được trả nhầm kết quả của một yêu cầu khác. Có thể lưu fingerprint/canonical representation an toàn theo schema đã quy định.
-3. **Thời gian giữ:** lưu khóa bao lâu? TTL phải phù hợp thời gian retry, delay queue và thời gian xử lý; nếu hết hạn quá sớm, retry muộn có thể gây side effect mới.
-4. **Trạng thái:** đang thực hiện, đã thành công, thất bại đã quyết định, hay không rõ commit. Mỗi trạng thái có chính sách replay khác nhau.
-5. **Kết quả trả lại:** trả cùng response, redirect đến trạng thái đã có hay trả tín hiệu `IN_PROGRESS`? Điều này thuộc hợp đồng API, không thể suy ra chung.
-6. **Tương tranh:** hai request cùng key tới cùng lúc phải được khóa hoặc phân xử **nguyên tử** để không cùng thực hiện hiệu ứng.
+1. **Key scope:** is the key unique per tenant, user, operation, namespace, and time window? Identical keys from two different tenants must never collide.
+2. **Payload binding:** same key with different parameters is a conflict error and must never return another request's result. Store a safe fingerprint/canonical representation per defined schema.
+3. **Retention time:** how long is the key stored? TTL must cover retry windows, delayed queues, and processing time; if it expires too early, late retries can cause new side effects.
+4. **State:** in progress, succeeded, definitively failed, or unknown commit. Each state has a different replay policy.
+5. **Returned result:** return the same response, redirect to existing state, or signal `IN_PROGRESS`? This belongs to the API contract and cannot be guessed generically.
+6. **Concurrency:** two simultaneous requests with the same key must be locked or arbitrated **atomically** so both do not execute the effect.
 
-Một bảng trạng thái minh họa:
+Illustrative state table:
 
-| Trạng thái lưu theo key | Yêu cầu trùng đúng fingerprint | Ý nghĩa |
+| Stored state for key | Duplicate request with matching fingerprint | Meaning |
 |---|---|---|
-| `ABSENT` | Có thể giành quyền xử lý | Chưa thấy yêu cầu hoặc bản ghi đã hết hạn |
-| `IN_PROGRESS` | Trả đang xử lý hoặc chờ có deadline | Tránh hai worker đồng thời tạo side effect |
-| `SUCCEEDED` | Replay kết quả/định danh đã lưu | Không gọi lại phần tạo hiệu ứng |
-| `FAILED_FINAL` | Replay lỗi cuối theo hợp đồng | Không tái thực thi lỗi vĩnh viễn |
-| `UNKNOWN` | Đối soát trước khi quyết định | Chưa biết external side effect đã commit hay chưa |
+| `ABSENT` | Can acquire processing right | Request not seen yet or record expired |
+| `IN_PROGRESS` | Return in-progress or wait bounded by deadline | Prevent two workers from creating side effects simultaneously |
+| `SUCCEEDED` | Replay stored result/identifier | Do not re-run the effect-creating part |
+| `FAILED_FINAL` | Replay final error per contract | Do not re-execute permanent failure |
+| `UNKNOWN` | Reconcile before deciding | Unknown whether external side effect committed |
 
-Nếu lưu fingerprint, cần tránh đưa payload nhạy cảm vào kho key/log. Việc hash có bảo vệ quyền riêng tư hay không phụ thuộc miền dữ liệu và cách sử dụng; chọn thuật toán/phương án lưu phù hợp với loại dữ liệu. Khóa cũng cần giới hạn độ dài, xác thực cú pháp và không đưa dữ liệu bí mật thô vào metric label.
+If storing fingerprints, avoid putting sensitive payloads into key stores or logs. Whether hashing protects privacy depends on the data domain and usage; choose algorithms and storage appropriate to the data type. Keys also need length limits, syntax validation, and exclusion of raw secrets from metric labels.
 
-## 7. Lưu idempotency bền vững và xử lý chạy đồng thời
+## 7. Persisting idempotency state and handling concurrency
 
-Một bộ nhớ `ConcurrentHashMap` có thể minh họa duplicate suppression trong **một tiến trình đang chạy**, nhưng sẽ mất nội dung khi restart và không phối hợp giữa nhiều instance. Để bảo vệ thao tác có giá trị cao, nơi lưu khóa phải có tính bền vững và ràng buộc nguyên tử phù hợp: unique constraint trong database, record trạng thái transactional, hoặc dịch vụ chuyên trách đáp ứng cùng bảo đảm.
+An in-memory `ConcurrentHashMap` can illustrate duplicate suppression within **one running process**, but loses state on restart and does not coordinate across multiple instances. To protect high-value operations, the key store needs durability and appropriate atomic constraints: database unique constraints, transactional state records, or a dedicated service providing equivalent guarantees.
 
-Mô hình thường gặp khi **side effect nằm cùng cơ sở dữ liệu**:
+A common pattern when **side effects live in the same database**:
 
 ```text
 BEGIN TRANSACTION
   INSERT (tenant, operation, idempotency_key, payload_fingerprint, status)
-  với UNIQUE(tenant, operation, idempotency_key)
+  with UNIQUE(tenant, operation, idempotency_key)
 
-  nếu key đã tồn tại:
-      xác minh fingerprint
-      lấy trạng thái / kết quả
-      không thực thi thêm side effect
+  if key already exists:
+      verify fingerprint
+      fetch status / result
+      do not execute additional side effects
 
-  nếu giành được key:
-      ghi hiệu ứng nghiệp vụ
-      lưu kết quả / trạng thái hoàn tất
+  if key acquired:
+      write business effect
+      save result / completion status
 COMMIT
 ```
 
-Đây là kiến trúc khái niệm; transaction và unique constraint cần được thiết kế đúng mức cô lập của DB. Khi lưu key và effect **cùng một transaction**, sự kiện commit của hai thành phần có thể gắn với nhau. Nếu dùng hai kho lưu khác nhau hoặc gọi một hệ thống ngoài transaction, mô hình này không tự tạo nguyên tử xuyên biên.
+This is a conceptual architecture; transactions and unique constraints must be designed for the DB's actual isolation level. When storing the key and effect **in the same transaction**, commit of both parts can be tied together. If using two separate stores or calling an external system outside the transaction, this pattern does not automatically create cross-boundary atomicity.
 
-Để giải quyết hai request cùng key, một mẫu phổ biến là **insert với unique constraint**, rồi xử lý xung đột bằng cách tra trạng thái và kiểm tra fingerprint; hoặc đặt row lock/lease có fencing token nếu công việc kéo dài. Cẩn trọng với trạng thái `IN_PROGRESS` bị bỏ lại sau crash: cần quy trình recovery, không đơn thuần xóa và chạy lại nếu có thể đã commit.
+To resolve two simultaneous requests with the same key, a common pattern is **insert with unique constraint**, handling conflicts by reading status and checking the fingerprint; or acquiring a row lock/lease with a fencing token for long-running work. Be careful with `IN_PROGRESS` states left behind after a crash: you need a recovery procedure, not simply deleting and re-running if it might already have committed.
 
-**Không coi cache là nguồn đúng duy nhất** khi sự cố mất cache có thể tạo giao dịch lặp. Nếu yêu cầu kinh doanh chỉ chịu được “best effort”, tài liệu phải nói rõ giới hạn này.
+**Do not treat a cache as the sole source of truth** when cache loss could cause duplicate transactions. If business requirements only tolerate “best effort”, documentation must state this limitation explicitly.
 
-### 7.1. Commit đã xảy ra nhưng phản hồi mất
+### 7.1. Commit happened, but response was lost
 
 ```text
 Caller                   Service                   Database
   | ---- request(key=K) ---> |                         |
   |                          | ---- COMMIT order ----> |
-  |          X mất phản hồi  |                         |
+  |          X response lost |                         |
   | -- retry (key=K) ------> |                         |
-  | <-- replay receipt ----- | (không tạo order lần nữa)|
+  | <-- replay receipt ----- | (no second order created)|
 ```
 
-Đây là tình huống điển hình mà retry “thành công” nếu có idempotency nhưng gây duplicate nếu không có. Nếu client tự sinh khóa **mới** mỗi attempt, server không biết hai request tương ứng cùng một logical operation.
+This is the classic scenario where retry “succeeds” with idempotency but causes duplicates without it. If the client generates a **new** key per attempt, the server cannot tell that both requests correspond to the same logical operation.
 
-### 7.2. Hiệu ứng bên ngoài cơ sở dữ liệu
+### 7.2. Effects outside the database
 
-Một transaction DB không thể rollback email đã gửi hoặc lệnh thanh toán mà nhà cung cấp đã chấp nhận. Cần phối hợp thêm một hoặc nhiều kỹ thuật tùy hệ thống:
+A DB transaction cannot roll back an email already sent or a payment command already accepted by a provider. Combine one or more techniques depending on the system:
 
-- **Idempotency ở đích:** truyền cùng khóa cho dịch vụ bên ngoài nếu dịch vụ đó hỗ trợ và có hợp đồng xác định.
-- **Transactional outbox:** ghi bản ghi tác vụ gửi đi cùng transaction nghiệp vụ; dispatcher có thể gửi lại, còn consumer/đích phải chống xử lý trùng.
-- **Inbox/deduplication của consumer:** ghi định danh message đã xử lý và effect với ranh giới transaction phù hợp.
-- **Đối soát trạng thái:** khi timeout sau khi gửi, tra cứu bằng reference duy nhất trước khi quyết định gửi lại.
-- **Compensation:** nếu không thể bảo đảm hiệu ứng một lần, thiết kế nghiệp vụ bù trừ có kiểm soát; bù trừ không đồng nghĩa rollback nguyên tử.
+- **Idempotency at destination:** pass the same key to the external service if it supports it with a well-defined contract.
+- **Transactional outbox:** write the outbound task record in the same business transaction; the dispatcher may resend, while the consumer/destination must deduplicate.
+- **Consumer inbox/deduplication:** record processed message IDs and effects with proper transaction boundaries.
+- **State reconciliation:** after a timeout post-send, query by unique reference before deciding to resend.
+- **Compensation:** if single-execution cannot be guaranteed, design controlled compensating actions; compensation is not equivalent to atomic rollback.
 
-Các kỹ thuật này thường tạo bảo đảm “hiệu ứng một lần” **trong phạm vi cụ thể**, không phải đúng một lần tuyệt đối trên mọi hệ thống.
+These techniques typically provide “single-effect” guarantees **within a defined scope**, not absolute exactly-once across every system.
 
-## 8. Ví dụ Java 17: AOP retry và khóa idempotency
+## 8. Java 17 example: AOP retry and idempotency key
 
-Chương trình sau dùng **JDK dynamic proxy** để tạo around interceptor cho lời gọi thông qua interface. Annotation `@Retryable` cấu hình tổng số attempts; interceptor chỉ retry loại lỗi `TemporaryFailure`. Một `Store` mô phỏng ghi kết quả với idempotency key, cố tình ném lỗi **sau khi đã ghi** ở lần gọi đầu để mô phỏng phản hồi bị mất.
+The following program uses a **JDK dynamic proxy** to build an around interceptor for calls through an interface. The `@Retryable` annotation configures total attempts; the interceptor only retries `TemporaryFailure`. A `Store` simulates recording results by idempotency key, deliberately throwing an error **after recording** on the first call to simulate a lost acknowledgment.
 
-Để output dễ kiểm chứng, `Sleeper` được tiêm vào và trong `main` chỉ **in thời gian backoff**, không ngủ thật. Đó là lựa chọn của demo, không phải cách quản lý thời gian khi vận hành production.
+To make output deterministic and verifiable, a `Sleeper` is injected and `main` only **prints backoff durations** instead of actually sleeping. That is a demo choice, not how production manages wait times.
 
-Lưu toàn bộ chương trình trong **RetryAspectDemo.java**:
+Save the complete program in **RetryAspectDemo.java**:
 
 ```java
 import java.lang.annotation.Retention;
@@ -343,14 +343,14 @@ public class RetryAspectDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 RetryAspectDemo.java
 java RetryAspectDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 attempt=1 transient
@@ -364,137 +364,137 @@ same_key=receipt-1
 side_effects_after_same_key=1
 ```
 
-Giải thích theo thứ tự:
+Step-by-step explanation:
 
-1. `execute("request-42")` lần đầu dùng `computeIfAbsent` để ghi `receipt-1` và tăng số hiệu ứng lên 1, sau đó cố tình ném `TemporaryFailure`.
-2. Advice bắt được lỗi thuộc loại cho phép retry; vì còn lượt, nó tính backoff 10 ms và gọi lại cùng `args`, trong đó khóa vẫn là `request-42`.
-3. Lần thứ hai trả lại `receipt-1` đã tồn tại. Tổng lượt gọi là 2 nhưng số lần tạo hiệu ứng chỉ là 1.
-4. Khi client gọi lại cùng khóa lần nữa, interceptor bắt đầu một logical invocation mới và có một attempt thành công; bộ lưu giữ khóa vẫn trả receipt cũ. Số hiệu ứng không tăng.
+1. The first `execute("request-42")` uses `computeIfAbsent` to write `receipt-1` and increment `effects` to 1, then deliberately throws `TemporaryFailure`.
+2. Advice catches the retryable error; because attempts remain, it computes a 10 ms backoff and invokes again with the same `args`, preserving the key `request-42`.
+3. The second invocation returns the existing `receipt-1`. Total invocations are 2, while effects created remain 1.
+4. When the client calls again with the same key, the interceptor starts a new logical invocation and succeeds on attempt 1; the key store still returns the old receipt. Side effects do not increase.
 
-**Giới hạn bắt buộc của ví dụ:** bộ `ConcurrentHashMap` chỉ ở trong một JVM, không bền vững, chưa kiểm tra fingerprint khi cùng key nhưng khác payload, chưa xét trạng thái đang xử lý kéo dài, crash hoặc giao dịch ngoài. `computeIfAbsent` minh họa đồng bộ hóa việc tạo value trong map cho cùng key ở tình huống thành công, **không** thay thế transaction với database và dịch vụ ngoài. `TemporaryFailure` được tạo có chủ ý; trong thực tế một số timeout không có dấu hiệu chắc chắn về việc commit. Việc tiêm `Sleeper` fake có nghĩa demo kiểm tra luồng retry và phép tính delay, không kiểm tra đồng hồ thực hay hủy task.
+**Required limitations of this example:** `ConcurrentHashMap` lives in a single JVM, is not durable, does not check payload fingerprints when the same key has a different payload, and does not handle long-running in-progress states, crashes, or external transactions. `computeIfAbsent` illustrates synchronizing map value creation for the same key on the success path, **not** a replacement for database transactions and external services. `TemporaryFailure` was created intentionally; in reality, some timeouts give no definitive signal of commit. Injecting a fake `Sleeper` means the demo tests retry flow and delay math, not real wall-clock timing or task cancellation.
 
-Ngoài ra, handler minh họa chỉ áp dụng cho method annotation đặt trên interface `Command`; proxy không tự intercept lời gọi nội bộ bên trong đối tượng `Store`. `Method.invoke` có thể gói ngoại lệ nghiệp vụ bằng `InvocationTargetException` và hàm `invoke` đã tháo lớp này để policy kiểm tra đúng loại lỗi gốc.
+Additionally, the illustrative handler applies only to methods annotated on the `Command` interface; the proxy does not automatically intercept internal calls within `Store`. `Method.invoke` wraps business exceptions in `InvocationTargetException`, and `invoke` unwraps it so the policy checks the true underlying error type.
 
-## 9. Thứ tự advice và phạm vi giao dịch
+## 9. Advice ordering and transaction scope
 
-Khi kết hợp retry với authorization, transaction, timeout, circuit breaker, tracing và audit, **thứ tự bọc** quyết định điều gì thực sự được chạy lại.
+When combining retry with authorization, transaction, timeout, circuit breaker, tracing, and audit, **wrapping order** determines what actually gets re-executed.
 
-Hai cách đặt retry với transaction:
+Two ways to order retry with transaction:
 
 ```text
-A. Retry ngoài transaction (thường phù hợp nếu cần transaction mới mỗi attempt)
+A. Retry outside transaction (usually suitable if a new transaction is needed per attempt)
    Retry
       -> Begin Transaction
           -> Business Operation
       -> Commit/Rollback
-   (khi lỗi được phép: attempt kế tiếp bắt đầu transaction mới)
+   (on eligible error: next attempt starts a new transaction)
 
-B. Transaction ngoài retry
+B. Transaction outside retry
    Begin Transaction
       -> Retry
-          -> Business Operation (nhiều lần trong cùng transaction)
+          -> Business Operation (multiple times within same transaction)
    Commit/Rollback
 ```
 
-Ở phương án B, một lỗi có thể khiến transaction hiện tại bị đánh dấu rollback-only hoặc mất khả năng tiếp tục; retry ngay trong cùng transaction có thể vô nghĩa hoặc nguy hiểm. Trong phương án A, cần chắc rằng sau rollback mọi resource/connection/lock của attempt cũ đã được giải phóng và thao tác thực sự có thể chạy lại. **Không có thứ tự nào đúng cho mọi môi trường**: hợp đồng transaction, loại lỗi và khả năng quan sát commit quyết định.
+In approach B, an error can cause the current transaction to be marked rollback-only or become unusable; retrying inside the same transaction can be pointless or dangerous. In approach A, ensure that after rollback all resources/connections/locks from the old attempt are released and the operation can genuinely re-run. **No single ordering fits every environment**: the transaction contract, error types, and commit visibility decide.
 
-Các khía cạnh phối hợp khác:
+Other coordination aspects:
 
-- **Authorization:** mỗi attempt cần tuân thủ ngữ cảnh quyền hợp lệ; không cho retry để né kiểm tra quyền. Nếu auth context hết hạn, chính sách làm mới hoặc dừng phải rõ.
-- **Rate limit:** quyết định giới hạn theo logical request hay từng attempt; mỗi attempt vẫn tiêu thụ tài nguyên thật.
-- **Circuit breaker:** có thể đặt ngoài để bảo vệ logical call hoặc trong để chặn từng attempt, tùy mục đích đo/cắt. Tránh circuit bị đánh giá sai vì đếm mọi lần lặp thành request độc lập.
-- **Timeout:** tổng deadline nằm ngoài retry; timeout từng attempt nằm phía trong. Nếu chỉ có timeout mỗi attempt, thời gian end-to-end có thể quá lớn.
-- **Tracing/logging:** giữ một correlation/idempotency key cố định, thêm attempt index; không ghi secret của request như idempotency key vào nhãn metric có cardinality cao.
-- **Audit:** “yêu cầu đã được tiếp nhận” khác “attempt đã thử” và “hiệu ứng đã commit”. Cần phân biệt để không nhân đôi audit nghiệp vụ.
+- **Authorization:** each attempt must obey valid permission context; never allow retries to bypass permission checks. If auth context expires, policies for refresh or stopping must be explicit.
+- **Rate limit:** decide whether limits apply per logical request or per attempt; every attempt still consumes real resources.
+- **Circuit breaker:** can sit outside to protect the logical call or inside to block individual attempts, depending on measurement/tripping goals. Avoid distorting circuit stats by counting retries as independent requests.
+- **Timeout:** overall deadline goes outside retry; per-attempt timeout goes inside. Having only per-attempt timeouts can make end-to-end duration excessive.
+- **Tracing/logging:** keep a constant correlation/idempotency key, adding attempt index; never put request secrets like idempotency keys into high-cardinality metric labels.
+- **Audit:** “request accepted” differs from “attempt tried” and “effect committed.” Distinguish them so business audits are not duplicated.
 
-Tránh hiện tượng **retry amplification**: tầng HTTP client retry 3 lần, tầng domain retry 3 lần và message worker retry 3 lần có thể dẫn tới tới 27 nỗ lực phía dưới cho một yêu cầu ban đầu. Cần thiết kế quyền sở hữu retry theo tầng, hoặc truyền deadline và retry budget dùng chung.
+Avoid **retry amplification**: an HTTP client retrying 3 times, a domain layer retrying 3 times, and a message worker retrying 3 times can cause up to 27 downstream attempts for a single initial request. Design retry ownership per layer, or propagate shared deadlines and retry budgets.
 
-## 10. Bất đồng bộ, hủy và scheduling
+## 10. Asynchrony, cancellation, and scheduling
 
-Một around advice đồng bộ có thể nhận về `CompletableFuture<T>` **ngay lập tức** trước khi công việc thật hoàn tất. Nếu nó chỉ catch ngoại lệ từ `proceed()` thì sẽ không bắt được một future hoàn thành exceptionally sau đó.
+A synchronous around advice can receive a `CompletableFuture<T>` **immediately** before actual work finishes. If it only catches exceptions from `proceed()`, it will miss a future that completes exceptionally later.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Retry quá trình tạo future:** `proceed()` ném lỗi ngay trước khi trả handle; có thể áp dụng vòng lặp đồng bộ theo chính sách.
-2. **Retry công việc trong future:** future hoàn tất với lỗi; muốn retry phải có **factory** tạo attempt mới hoặc khả năng gọi lại thao tác theo đúng hợp đồng, gắn callback xử lý lỗi và lập lịch lần sau.
-3. **Retry của publisher/stream lười:** công việc có thể bắt đầu lúc subscribe, retry có thể là resubscribe; stream có side effect hoặc đã phát một phần dữ liệu nên không đương nhiên lặp an toàn.
-4. **Retry message handler:** phải xét cơ chế acknowledge/nack, visibility timeout, redelivery và idempotency ở consumer.
+1. **Retrying future creation:** `proceed()` throws right before returning a handle; a synchronous loop can apply per policy.
+2. **Retrying work inside the future:** the future completes with an error; retrying requires a **factory** creating a new attempt or re-invoking the operation per contract, attaching completion error handlers and scheduling the next attempt.
+3. **Retrying a lazy publisher/stream:** work may begin at subscription, retry may mean resubscribe; streams with side effects or partial emissions are not automatically safe to repeat.
+4. **Retrying message handlers:** consider ack/nack mechanics, visibility timeouts, redelivery, and consumer idempotency.
 
-Trong thực thi bất đồng bộ, không dùng `Thread.sleep` trên event loop. Dùng scheduler với timer không chặn, kiểm soát deadline và hủy. Nếu caller cancel, cần quyết định có cancel attempt đang chạy không, có ngăn task đã lên lịch kế tiếp không, và side effect đã commit được đối soát thế nào.
+In asynchronous execution, never call `Thread.sleep` on an event loop. Use a scheduler with non-blocking timers, tracking deadlines and cancellation. If the caller cancels, decide whether to cancel the running attempt, prevent scheduling the next task, and how to reconcile potentially committed side effects.
 
-**Tác vụ bị hủy không có nghĩa side effect đã rollback.** Cancellation thường chỉ là yêu cầu hủy; một lời gọi network hoặc bước commit có thể đang tiếp diễn. Vẫn cần idempotency/reconciliation khi kết quả không rõ.
+**A cancelled task does not mean side effects rolled back.** Cancellation is usually only a request to cancel; an in-flight network call or commit step may still proceed. Idempotency/reconciliation is still needed when outcomes are unclear.
 
-Khi truyền trace/security context qua scheduler hoặc executor, phải chụp đúng ngữ cảnh cho từng attempt và khôi phục tại luồng chạy. Chuyển sang luồng khác không tự sao chép mọi `ThreadLocal`. Không giữ context của request cũ trong pool sau khi attempt kết thúc.
+When propagating trace/security context through schedulers or executors, capture the right context per attempt and restore it on the execution thread. Switching threads does not automatically copy all `ThreadLocal`s. Never leave an old request's context on a pool thread after the attempt finishes.
 
-## 11. Tiêu chuẩn retry trước lời gọi có side effect
+## 11. Retry criteria before calls with side effects
 
-Để đánh giá một join point có thể gắn retry hay không, hãy lần lượt trả lời:
+To evaluate whether a join point may have retry attached, answer in turn:
 
-**Một: đây là loại thao tác gì?** Tính toán thuần, đọc, cập nhật cùng giá trị, tăng số lượng, tạo tài nguyên, gửi thông báo hay kết hợp nhiều bước? Có file/stream/iterator tiêu thụ một lần hay input không replay được không?
+**One: what kind of operation is this?** Pure computation, read, idempotent overwrite, increment, resource creation, notification, or multi-step? Is there a single-use file/stream/iterator or non-replayable input?
 
-**Hai: khi lỗi, có thể đã xảy ra hiệu ứng chưa?** Phân biệt thất bại trước khi gửi request, thất bại có phản hồi rõ ràng chưa xử lý, thất bại sau commit, và timeout không rõ. Chỉ thông tin phía caller không đủ thì yêu cầu khóa idempotency hoặc đối soát.
+**Two: on error, could an effect already have occurred?** Distinguish failure before sending the request, failure with an explicit un-processed response, failure after commit, and ambiguous timeout. When caller-side info is insufficient, require an idempotency key or reconciliation.
 
-**Ba: ai tạo và giữ khóa?** Khóa phải tồn tại xuyên attempt, retry qua network/queue và process restart khi hợp đồng đòi hỏi; không sinh key mới trong retry advice. Nếu key có nguồn từ dữ liệu người dùng, kiểm tra namespace/ownership để tránh va chạm giữa các principal.
+**Three: who creates and holds the key?** The key must survive across attempts, retries over network/queues, and process restarts when required by contract; never generate a new key inside retry advice. If the key originates from user input, enforce namespace/ownership checks to prevent cross-principal collisions.
 
-**Bốn: bên nhận có deduplicate thực sự không?** Unique constraint, bản ghi kết quả, kiểm tra fingerprint và xử lý đồng thời phải có hành vi rõ. Nếu đích không hỗ trợ, retry write không được tự mặc định an toàn.
+**Four: does the receiver actually deduplicate?** Unique constraints, stored result records, fingerprint checks, and concurrency handling must have well-defined behavior. If the target lacks support, write retries must not be assumed safe.
 
-**Năm: ngân sách và cách dừng?** Số attempt, deadline, điều kiện lỗi, jitter, quota và cancellation được test cụ thể. Không “cứ thử đến khi thành công”.
+**Five: what are the budget and stopping rules?** Attempt counts, deadline, error conditions, jitter, quotas, and cancellation must be explicitly tested. Never “just retry until it succeeds.”
 
-**Sáu: trạng thái kết thúc nào được báo?** Phải phân biệt success, failed-final, cancelled và outcome-unknown. Không nên phát “thành công” chỉ vì một advice đã gửi lại request.
+**Six: what terminal state is reported?** Distinguish success, failed-final, cancelled, and outcome-unknown. Never report “success” just because an advice re-sent a request.
 
-## 12. Các lỗi thiết kế phổ biến
+## 12. Common design mistakes
 
-| Dấu hiệu | Nguyên nhân sâu | Cách xử lý |
+| Symptom | Root cause | Fix |
 |---|---|---|
-| Đơn hàng bị tạo đôi | Retry sau timeout với key khác hoặc không có key | Khóa logic ổn định, dedup bền vững ở nơi tạo effect |
-| Trừ tiền hai lần | Thao tác tăng/chuyển tiền không idempotent | Idempotency contract phía dịch vụ thanh toán, tra cứu trạng thái |
-| Cùng key nhưng nội dung khác nhận kết quả cũ | Không lưu/kiểm tra fingerprint | Trả lỗi xung đột, bắt buộc cùng request logic |
-| Hai worker cùng xử lý một key | Chỉ check-then-insert thiếu tính nguyên tử | Unique constraint/locking và state transition có kiểm soát |
-| Retry vô hạn và tạo tải đột biến | Không giới hạn attempt, deadline và backoff | Budget + capped backoff + jitter + breaker/rate limit |
-| Không retry dù future lỗi | Advice chỉ catch lỗi khi tạo handle | Quan sát completion và tạo attempt mới theo hợp đồng |
-| Retry một giao dịch đã hỏng | Transaction bao ngoài mọi attempt | Cân nhắc transaction riêng từng attempt |
-| Retry che lỗi nghiệp vụ | Catch-all và phân loại sai | Chỉ retry whitelist transient, propagate nguyên nhân cuối |
-| Chặn thread event loop | Backoff bằng sleep đồng bộ | Scheduler bất đồng bộ/cancellable |
-| Mỗi lần thử tạo một trace logic riêng | Interceptor không giữ correlation | Giữ logical operation ID, thêm attempt metadata |
-| Lỗi không thể tái hiện | Random jitter không kiểm soát trong test | Tiêm clock/sleeper/random, dùng lịch giả xác định |
-| Đã retry nhưng không thể replay input | Stream/file/iterator dùng một lần | Tạo nguồn có thể phát lại hoặc dừng retry |
+| Duplicate orders created | Retried after timeout with a different key or no key | Stable logical key, durable dedup where effect is created |
+| Charged twice | Increment/transfer operation not idempotent | Payment-side idempotency contract, status lookup |
+| Same key with different payload gets old result | Fingerprint not stored or checked | Return conflict error, require identical logical request |
+| Two workers process the same key | Check-then-insert without atomicity | Unique constraint/locking and controlled state transitions |
+| Infinite retries and traffic spikes | Unbounded attempts, deadlines, and backoff | Budget + capped backoff + jitter + breaker/rate limit |
+| Future error not retried | Advice only caught handle-creation errors | Observe completion and issue new attempts per contract |
+| Retrying an already-broken transaction | Transaction wrapped all attempts | Consider separate transaction per attempt |
+| Retries hide business errors | Catch-all and misclassified exceptions | Whitelist transient errors only, propagate final cause |
+| Event-loop thread blocked | Backoff using synchronous sleep | Asynchronous/cancellable scheduler |
+| Each attempt creates a new logical trace | Interceptor fails to preserve correlation | Preserve logical operation ID, attach attempt metadata |
+| Non-reproducible failures | Uncontrolled random jitter in tests | Inject clock/sleeper/random, use deterministic fake schedule |
+| Retried with un-replayable input | Single-use stream/file/iterator | Provide replayable source or forbid retry |
 
-## 13. Kiểm thử trước khi đưa vào hệ thống
+## 13. Testing before shipping to production
 
-Các test quan trọng cần mô phỏng **ranh giới thất bại thực tế**:
+Important tests must simulate **real failure boundaries**:
 
-1. **Transient trước side effect:** lần 1 thất bại, lần 2 thành công; assert số attempts, delay và kết quả.
-2. **Lỗi vĩnh viễn:** dữ liệu không hợp lệ/không có quyền; assert chỉ một attempt, bảo toàn exception.
-3. **Hết maxAttempts:** mọi lần đều lỗi được phép; assert dừng đúng mốc và trả lỗi cuối theo hợp đồng.
-4. **Timeout sau commit:** ghi hiệu ứng thành công rồi mất response; gửi lại **cùng key**; assert không tăng số hiệu ứng.
-5. **Cùng key nhưng payload khác:** phải trả lỗi xung đột, không tái sử dụng kết quả sai.
-6. **Cạnh tranh:** hai hoặc nhiều worker gửi cùng key đồng thời; assert chỉ một worker thắng quyền tạo effect.
-7. **Crash/restart:** mất process sau commit nhưng trước trả response; storage bền vững vẫn replay/đối soát được.
-8. **TTL và retry trễ:** xác minh chính sách hết hạn và cửa sổ bảo vệ; không để việc dọn khóa âm thầm tạo duplicate trong khoảng cần bảo đảm.
-9. **Tổng deadline:** attempt lâu + backoff không vượt budget được hứa ở lớp caller; timeout từng attempt có hiệu lực.
-10. **Cancel/interrupt:** không phát thêm attempt sau hủy; thread interrupt không bị nuốt.
-11. **Nested retries:** mô phỏng nhiều tầng, assert tải tối đa không bùng nổ.
-12. **Async future:** exception xảy ra *sau* khi trả handle; wrapper thật sự quan sát completion, không báo thành công sớm.
-13. **Nhiều side effect:** DB, outbox, message và API ngoài đều có thử nghiệm duplicate phù hợp.
-14. **Metrics và audit:** thử lại tạo metric attempt, nhưng số logical operation hoặc business effect không bị đếm sai.
+1. **Transient before side effect:** attempt 1 fails, attempt 2 succeeds; assert attempt count, delays, and result.
+2. **Permanent error:** invalid data/unauthorized; assert only one attempt and preserved exception.
+3. **Exhausted maxAttempts:** all attempts fail with eligible error; assert stopping at exact bound and returning final error per contract.
+4. **Timeout after commit:** write effect succeeds then response is lost; resend **same key**; assert effect count does not increase.
+5. **Same key, different payload:** must return conflict error, not reuse the wrong result.
+6. **Contention:** two or more workers send the same key concurrently; assert only one worker wins the right to create the effect.
+7. **Crash/restart:** process dies after commit before returning response; durable storage still replays/reconciles properly.
+8. **TTL and late retry:** verify expiration policy and protection window; prevent key cleanup from silently enabling duplicates within the guaranteed window.
+9. **Total deadline:** slow attempts + backoff do not exceed the caller-promised budget; per-attempt timeouts take effect.
+10. **Cancel/interrupt:** no further attempts issued after cancellation; thread interrupt is not swallowed.
+11. **Nested retries:** simulate multiple layers, assert maximum downstream load does not explode.
+12. **Async future:** exception occurs *after* returning the handle; wrapper genuinely observes completion instead of reporting early success.
+13. **Multiple side effects:** DB, outbox, messages, and external APIs all have appropriate duplicate tests.
+14. **Metrics and audits:** retries produce attempt metrics, without miscounting logical operations or business effects.
 
-Đối với Java, dùng clock/scheduler/sleeper giả để test điều kiện dừng mà không cần chờ thực tế. Với concurrency test, dùng `CountDownLatch` hoặc barrier để tạo cuộc đua ổn định thay vì trông chờ `Thread.sleep`. Phân biệt test chứng minh đúng trong một JVM với test hệ thống nhiều instance, crash recovery hoặc network uncertainty.
+In Java, use fake clocks/schedulers/sleepers to test stopping conditions without real waiting. For concurrency tests, use `CountDownLatch` or barriers to create deterministic races instead of relying on `Thread.sleep`. Distinguish tests proving correctness inside one JVM from system tests covering multiple instances, crash recovery, or network uncertainty.
 
-## 14. Danh sách quyết định cho một retry advice
+## 14. Decision checklist for a retry advice
 
-- [ ] Xác định rõ tập pointcut và kiểu phương thức mà advice thực sự intercept.
-- [ ] Chỉ bật retry cho phương thức có hợp đồng replay rõ, hoặc có idempotency/đối soát đáng tin.
-- [ ] Khóa idempotency được giữ nguyên giữa mọi attempt của cùng logical operation.
-- [ ] Phân loại transient/permanent/unknown outcome bằng tiêu chí rõ và có test.
-- [ ] `maxAttempts` (gồm lần đầu), delay, jitter, tổng deadline, timeout mỗi attempt và cancellation có giới hạn.
-- [ ] Không retry tự động stream một lần, non-repeatable input hoặc lỗi nghiệp vụ vĩnh viễn.
-- [ ] Nơi dedup kiểm tra fingerprint và xử lý hai request cùng key nguyên tử.
-- [ ] Idempotency record và hiệu ứng nghiệp vụ ở ranh giới transaction phù hợp; hiệu ứng ngoài phải có cơ chế riêng.
-- [ ] Thứ tự retry/transaction/timeout/tracing được kiểm thử theo từng attempt.
-- [ ] Future, publisher và message handler dùng đúng tín hiệu hoàn tất và mô hình scheduling.
-- [ ] Không biến log retry thành log chứa token, dữ liệu riêng tư hoặc metric có cardinality vô hạn.
-- [ ] Có test kết quả **không rõ sau commit**, crash, concurrency và hủy.
+- [ ] Clearly define the pointcut and method types the advice actually intercepts.
+- [ ] Enable retry only for methods with a clear replay contract, or reliable idempotency/reconciliation.
+- [ ] Idempotency key remains identical across all attempts of the same logical operation.
+- [ ] Classify transient/permanent/unknown outcomes with clear criteria and tests.
+- [ ] `maxAttempts` (including initial attempt), delay, jitter, total deadline, per-attempt timeout, and cancellation are bounded.
+- [ ] Do not automatically retry single-use streams, non-repeatable inputs, or permanent business errors.
+- [ ] Dedup store verifies payload fingerprints and handles concurrent requests with the same key atomically.
+- [ ] Idempotency records and business effects sit in matching transaction boundaries; external effects have dedicated mechanisms.
+- [ ] Ordering of retry/transaction/timeout/tracing is tested per attempt.
+- [ ] Futures, publishers, and message handlers use proper completion signals and scheduling models.
+- [ ] Avoid turning retry logs into leaks of tokens, private data, or unbounded-cardinality metrics.
+- [ ] Include tests for **unknown post-commit outcomes**, crashes, concurrency, and cancellation.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**Retry là chính sách lặp lại việc thực thi; idempotency là hợp đồng bảo vệ hiệu ứng của việc lặp đó.** Một AOP advice có thể tổ chức attempts, xử lý transient error, backoff, jitter và deadline rất tốt, nhưng không thể tự làm mọi thao tác ghi trở nên an toàn. Khi thao tác có side effect, tính đúng đắn nằm ở **khóa yêu cầu logic ổn định, kiểm soát trùng nguyên tử, ranh giới transaction, cơ chế đối soát và hợp đồng phía hệ thống đích**. Thiết kế hai phần này cùng nhau trước khi bật retry rộng rãi.
+**Retry is a policy for repeating execution; idempotency is the contract protecting the effects of that repetition.** An AOP advice can organize attempts, handle transient errors, backoff, jitter, and deadlines very well, but cannot by itself make write operations safe. When an operation has side effects, correctness rests on **a stable logical request key, atomic duplicate control, transaction boundaries, reconciliation mechanisms, and target-system contracts**. Design both halves together before enabling retry broadly.

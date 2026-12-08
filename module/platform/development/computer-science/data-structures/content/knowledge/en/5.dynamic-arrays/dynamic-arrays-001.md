@@ -1,56 +1,56 @@
-# Phân biệt số phần tử đang dùng với dung lượng đã cấp phát
+# Distinguishing Used Elements from Allocated Capacity
 
-> **Chương:** Mảng động  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Dynamic Arrays  
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một mảng động (*dynamic array*) có thể đang chứa **3 phần tử** nhưng đã dành sẵn bộ nhớ cho **8 phần tử**. Hai con số này phản ánh hai khía cạnh khác nhau: dữ liệu mà người dùng thực sự có thể truy cập và lượng chỗ trống mà cấu trúc đã chuẩn bị cho các lần thêm tiếp theo. Nhầm lẫn chúng dễ dẫn đến truy cập vượt giới hạn, kết quả tính toán sai hoặc cấp phát bộ nhớ không cần thiết.
+A dynamic array may currently hold **3 elements** while having memory reserved for **8 elements**. These two numbers reflect two different aspects: the data that the user can actually access and the amount of space the structure has prepared for future insertions. Confusing them easily leads to out-of-bounds access, incorrect calculation results, or unnecessary memory allocations.
 
-Bài học tập trung vào sự khác biệt giữa **`size` (số phần tử đang dùng)** và **`capacity` (dung lượng đã cấp phát)**, cách chúng thay đổi sau mỗi thao tác, những bất biến cần giữ, và ảnh hưởng tới thời gian, bộ nhớ. Đây cũng là cơ sở để dùng mảng động trong stack, queue, heap, bảng băm và danh sách kề của đồ thị khi học về cấu trúc dữ liệu.
+This lesson focuses on the difference between **`size` (the number of elements in use)** and **`capacity` (the allocated capacity)**, how they change after each operation, the invariants that must be maintained, and the impact on time and memory. This is also the foundation for using dynamic arrays in stacks, queues, heaps, hash tables, and graph adjacency lists when studying data structures.
 
-## 1. Một mảng động có hai giới hạn
+## 1. A dynamic array has two bounds
 
-Xét một mảng động lưu dãy giá trị logic `[10, 20, 30]`. Cách biểu diễn thường có một bộ đệm và hai số:
+Consider a dynamic array storing the logical sequence of values `[10, 20, 30]`. The representation typically has a buffer and two numbers:
 
-- **`size`**: số phần tử đang thuộc dãy logic, bằng `3`.
-- **`capacity`**: số slot bộ đệm có thể chứa trước khi cần cấp phát thêm, bằng `8`.
-- **Số slot dự trữ còn trống**: `capacity - size = 8 - 3 = 5`.
+- **`size`**: the number of elements currently belonging to the logical sequence, equal to `3`.
+- **`capacity`**: the number of slots the buffer can hold before needing to allocate more, equal to `8`.
+- **Remaining reserved free slots**: `capacity - size = 8 - 3 = 5`.
 
 ```text
-Chỉ số slot:     0     1     2     3     4     5     6     7
-Bộ đệm:       [ 10 | 20 | 30 |  · |  · |  · |  · |  · ]
-               └─ phần tử logic ─┘ └─ dung lượng dự trữ ───┘
+Slot index:      0     1     2     3     4     5     6     7
+Buffer:       [ 10 | 20 | 30 |  · |  · |  · |  · |  · ]
+               └─ logical elements ┘ └─ reserved capacity ──┘
 
 size = 3
 capacity = 8
-Chỉ số được đọc/ghi theo hợp đồng mảng: 0, 1, 2
+Indices readable/writable by array contract: 0, 1, 2
 ```
 
-Ký hiệu `·` trong sơ đồ chỉ **slot chưa thuộc dãy logic**, không nhất thiết là một giá trị thật đang được lưu hoặc một đối tượng đã được khởi tạo. Ngay cả khi bộ đệm vật lý đã đủ chỗ, người dùng **không được** xem `A[3]` là một phần tử đã tồn tại.
+The symbol `·` in the diagram indicates a **slot not yet part of the logical sequence**, not necessarily a real stored value or an initialized object. Even if the physical buffer already has enough space, the user **must not** treat `A[3]` as an existing element.
 
-Trong mô hình đánh số từ `0`, miền chỉ số logic là:
+In a `0`-based indexing model, the logical index domain is:
 
 ```text
 I = {0, 1, ..., size - 1}
 ```
 
-Nếu `size = 0`, miền này rỗng. Nếu `capacity = 8` nhưng `size = 0`, mảng **vẫn rỗng**; tám slot chỉ là khả năng chứa phần tử về sau.
+If `size = 0`, this domain is empty. If `capacity = 8` yet `size = 0`, the array is **still empty**; the eight slots only represent future capacity to hold elements.
 
-### 1.1. Bất biến cốt lõi
+### 1.1. Core invariant
 
-Đối với mảng động thông thường, hai số phải thỏa:
+For a typical dynamic array, the two numbers must satisfy:
 
 ```text
 0 ≤ size ≤ capacity
 capacity ≥ 0
 ```
 
-Ngoài ra, bộ đệm phải có đủ không gian cho `capacity` slot; các vị trí `0..size-1` phải biểu diễn những phần tử logic hợp lệ theo kiểu dữ liệu và hợp đồng API.
+In addition, the buffer must have enough space for `capacity` slots; positions `0..size-1` must represent valid logical elements according to the data type and API contract.
 
-Nếu `size > capacity`, số phần tử khai báo nhiều hơn số slot có sẵn: trạng thái biểu diễn **không hợp lệ**. Ngược lại, `size < capacity` là trạng thái bình thường của mảng động, không phải dữ liệu bị thiếu.
+If `size > capacity`, the declared number of elements exceeds the available slots: the representation state is **invalid**. Conversely, `size < capacity` is a normal state of a dynamic array, not missing data.
 
-### 1.2. Độ dài không phải số byte đang chiếm
+### 1.2. Length is not the number of occupied bytes
 
-`size` và `capacity` thường tính bằng **số phần tử hoặc số slot**, không trực tiếp bằng byte. Giả sử mỗi slot có kích thước `w` byte, riêng vùng lưu slot có thể cần xấp xỉ:
+`size` and `capacity` are typically measured in **number of elements or slots**, not directly in bytes. Assuming each slot has size `w` bytes, the slot storage region alone may require approximately:
 
 ```text
 allocated_slot_bytes = capacity × w
@@ -58,37 +58,37 @@ logical_slot_bytes   = size × w
 reserved_slot_bytes  = (capacity - size) × w
 ```
 
-Đây là mô hình đơn giản. Bộ nhớ thực tế còn có metadata, căn chỉnh, overhead của bộ cấp phát; với mảng chứa **tham chiếu**, kích thước các đối tượng được tham chiếu còn là câu chuyện riêng. Một con số `capacity = 100` không có nghĩa quá trình đã cấp đúng `100 byte`.
+This is a simplified model. Actual memory also includes metadata, alignment, and allocator overhead; for arrays storing **references**, the size of the referenced objects is a separate matter. A figure of `capacity = 100` does not mean the process allocated exactly `100 bytes`.
 
-## 2. Nhìn qua từng thao tác
+## 2. Tracing operation by operation
 
-Hãy theo dõi một mảng động bắt đầu với `size = 0`, `capacity = 4`; bộ đệm đã được chuẩn bị bốn slot:
+Let us trace a dynamic array starting with `size = 0`, `capacity = 4`; the buffer has been prepared with four slots:
 
-| Thời điểm | Dãy phần tử logic | `size` | `capacity` | Slot trống |
+| Step | Logical element sequence | `size` | `capacity` | Free slots |
 |---|---|---:|---:|---:|
-| Khởi tạo | `[]` | 0 | 4 | 4 |
-| Thêm `A` | `[A]` | 1 | 4 | 3 |
-| Thêm `B` | `[A, B]` | 2 | 4 | 2 |
-| Thêm `C` | `[A, B, C]` | 3 | 4 | 1 |
-| Thêm `D` | `[A, B, C, D]` | 4 | 4 | 0 |
-| Thêm `E` và mở rộng lên 8 | `[A, B, C, D, E]` | 5 | 8 | 3 |
-| Bỏ phần tử cuối | `[A, B, C, D]` | 4 | 8 | 4 |
+| Initialize | `[]` | 0 | 4 | 4 |
+| Append `A` | `[A]` | 1 | 4 | 3 |
+| Append `B` | `[A, B]` | 2 | 4 | 2 |
+| Append `C` | `[A, B, C]` | 3 | 4 | 1 |
+| Append `D` | `[A, B, C, D]` | 4 | 4 | 0 |
+| Append `E` and expand to 8 | `[A, B, C, D, E]` | 5 | 8 | 3 |
+| Remove last element | `[A, B, C, D]` | 4 | 8 | 4 |
 
-Các giá trị `capacity` ở đây đến từ **một chính sách tăng dung lượng minh họa**: khi đầy, tăng gấp đôi. Mọi thư viện không bắt buộc tăng đúng gấp đôi; điều cần giữ là `capacity ≥ size` sau khi thao tác thành công.
+The `capacity` values here come from **an illustrative capacity-growth policy**: when full, double it. Not every library is required to double; what must be preserved is `capacity ≥ size` after a successful operation.
 
-Từ bảng trên có ba quy tắc dễ ghi nhớ:
+From the table above, there are three easy-to-remember rules:
 
-1. **Thêm phần tử làm `size` tăng 1** nếu thao tác thành công; `capacity` có thể giữ nguyên nếu còn chỗ hoặc tăng khi phải mở rộng.
-2. **Xóa phần tử làm `size` giảm 1**, nhưng `capacity` không bắt buộc giảm theo. Giữ lại bộ đệm giúp lần thêm sau tránh cấp phát.
-3. **Dự trữ thêm bộ nhớ có thể làm `capacity` tăng mà `size` vẫn giữ nguyên**. Việc này không tự tạo thêm phần tử logic.
+1. **Appending an element increases `size` by 1** if the operation succeeds; `capacity` may stay unchanged if room remains or increase when expansion is needed.
+2. **Removing an element decreases `size` by 1**, though `capacity` is not required to decrease accordingly. Keeping the buffer helps subsequent appends avoid allocation.
+3. **Reserving additional memory can increase `capacity` while `size` stays the same**. This does not automatically create additional logical elements.
 
-## 3. Ba thao tác thường bị nhầm: `append`, `reserve`, `resize`
+## 3. Three commonly confused operations: `append`, `reserve`, `resize`
 
-Để tách ý nghĩa, ta xét các tên thao tác phổ biến, theo mô hình gần với `std::vector` trong C++. Những thư viện khác có thể dùng tên khác hoặc không hỗ trợ toàn bộ thao tác.
+To separate their meanings, let us examine common operation names following a model close to `std::vector` in C++. Other libraries may use different names or not support all operations.
 
-### 3.1. `append(x)` / `push_back(x)`: thêm một phần tử
+### 3.1. `append(x)` / `push_back(x)`: add one element
 
-Giả sử trước khi gọi có `size = n`, dãy logic `[a0, a1, ..., a(n-1)]`. Nếu thêm `x` thành công, kết quả phải là:
+Suppose before calling we have `size = n` and logical sequence `[a0, a1, ..., a(n-1)]`. If appending `x` succeeds, the result must be:
 
 ```text
 size' = n + 1
@@ -96,69 +96,69 @@ A'    = [a0, a1, ..., a(n-1), x]
 capacity' ≥ size'
 ```
 
-Khi `n < capacity`, mảng thường chỉ ghi vào slot `n`, không cần cấp lại. Khi `n = capacity`, phải bảo đảm chỗ cho phần tử mới: cấp lại bộ đệm lớn hơn hoặc dùng cơ chế mở rộng phù hợp của hệ thống. Hợp đồng về **nội dung dãy** không phụ thuộc vào địa chỉ vật lý của bộ đệm.
+When `n < capacity`, the array typically only writes to slot `n` without needing to reallocate. When `n = capacity`, space must be ensured for the new element: reallocate a larger buffer or use the system's appropriate expansion mechanism. The contract regarding **sequence contents** does not depend on the physical address of the buffer.
 
-### 3.2. `reserve(k)`: yêu cầu đủ chỗ, không thêm phần tử
+### 3.2. `reserve(k)`: request enough space, do not add elements
 
-Ý nghĩa của `reserve(k)` đối với `std::vector`: bảo đảm dung lượng sau thao tác thành công **ít nhất** bằng `k`, trong khi giữ nguyên `size` và thứ tự/giá trị các phần tử hiện có.
+The meaning of `reserve(k)` for `std::vector`: guarantee that capacity after a successful operation is **at least** `k`, while keeping `size` and the order/values of existing elements unchanged.
 
 ```text
-Trước reserve(8):
+Before reserve(8):
 size = 3, capacity = 3
 [ A | B | C ]
 
-Sau reserve(8):
+After reserve(8):
 size = 3, capacity ≥ 8
 [ A | B | C | · | · | · | · | · | ... ]
 ```
 
-`reserve(8)` **không có nghĩa** `size = 8`, và cũng không bảo đảm capacity bằng **đúng** `8`: thư viện có thể cấp nhiều hơn. Nếu `k ≤ capacity`, `std::vector::reserve(k)` không giảm dung lượng.
+`reserve(8)` **does not mean** `size = 8`, nor does it guarantee capacity is **exactly** `8`: the library may allocate more. If `k ≤ capacity`, `std::vector::reserve(k)` does not shrink capacity.
 
-Việc dự trữ trước hữu ích khi biết gần đúng số lượng phần tử sẽ thêm, vì có thể giảm số lần cấp lại bộ đệm. Nhưng dự trữ quá lớn sẽ giữ nhiều bộ nhớ chưa sử dụng.
+Pre-reserving is useful when the approximate number of elements to be added is known, as it can reduce buffer reallocations. However, over-reserving retains a lot of unused memory.
 
-### 3.3. `resize(k)`: thay đổi số phần tử logic
+### 3.3. `resize(k)`: change the number of logical elements
 
-`resize(k)` thay đổi **`size` thành `k`** theo hợp đồng container:
+`resize(k)` changes **`size` to `k`** according to the container contract:
 
-- Nếu `k < size`, các phần tử logic phía cuối bị loại bỏ.
-- Nếu `k > size`, cấu trúc tạo thêm `k - size` phần tử theo quy tắc khởi tạo của kiểu dữ liệu/container; capacity phải đủ cho `k` phần tử.
-- Nếu `k = size`, tập phần tử logic không đổi.
+- If `k < size`, the trailing logical elements are discarded.
+- If `k > size`, the structure creates `k - size` additional elements according to the data type/container's initialization rules; capacity must be sufficient for `k` elements.
+- If `k = size`, the set of logical elements does not change.
 
-Với `std::vector<int>`, gọi `resize(5)` từ dãy `[10, 20]` tạo thêm ba giá trị `int` khởi tạo bằng `0`:
+With `std::vector<int>`, calling `resize(5)` on the sequence `[10, 20]` creates three additional `int` values initialized to `0`:
 
 ```text
-Trước: size = 2, giá trị [10, 20]
-Sau:   size = 5, giá trị [10, 20, 0, 0, 0]
+Before: size = 2, values [10, 20]
+After:  size = 5, values [10, 20, 0, 0, 0]
 ```
 
-Chính sự khác nhau giữa **dự trữ chỗ** và **tạo phần tử** là lý do `reserve` và `resize` không thể dùng thay nhau.
+Precisely this difference between **reserving space** and **creating elements** is why `reserve` and `resize` cannot be used interchangeably.
 
-### 3.4. `pop_back`, `clear` và thu hồi dung lượng
+### 3.4. `pop_back`, `clear`, and reclaiming capacity
 
-Với `std::vector`:
+With `std::vector`:
 
-- `pop_back()` bỏ một phần tử cuối khi mảng không rỗng; `size` giảm 1, còn `capacity` giữ nguyên.
-- `clear()` loại bỏ tất cả phần tử logic, đưa `size` về 0; `capacity` vẫn giữ nguyên.
-- `shrink_to_fit()` là **yêu cầu** giảm dung lượng đã dự trữ, có thể không được thực hiện. Không được dựa vào nó để bảo đảm một giá trị capacity cụ thể.
+- `pop_back()` removes one element from the end when the array is non-empty; `size` decreases by 1, while `capacity` stays the same.
+- `clear()` removes all logical elements, setting `size` to 0; `capacity` still stays the same.
+- `shrink_to_fit()` is a **request** to reduce reserved capacity, which may not be honored. It must not be relied upon to guarantee a specific capacity value.
 
-Trong cấu trúc mảng động khác, chính sách tự thu nhỏ sau xóa có thể khác. Nếu muốn phân tích chi phí, phải nêu rõ chính sách cấp phát/thu hồi đang giả định.
+In other dynamic array structures, the policy for shrinking automatically after deletion may differ. If analyzing cost, the assumed allocation/reclamation policy must be stated explicitly.
 
-### 3.5. Bảng đối chiếu hợp đồng
+### 3.5. Contract comparison table
 
-| Thao tác | `size` sau thành công | `capacity` sau thành công | Nội dung logic |
+| Operation | `size` after success | `capacity` after success | Logical contents |
 |---|---|---|---|
-| `append(x)` | Tăng 1 | Giữ nguyên nếu còn chỗ, nếu đầy cần tăng | Thêm `x` vào cuối. |
-| `reserve(k)` | Giữ nguyên | Ít nhất `max(k, capacity_old)` theo `std::vector` | Không thêm/xóa phần tử. |
-| `resize(k)` | Bằng `k` | Đủ chứa `k`; thường không giảm khi thu nhỏ | Thêm phần tử mới hoặc bỏ phần tử cuối. |
-| `set(i, x)` | Giữ nguyên | Giữ nguyên | Chỉ đổi phần tử tại `i`. |
-| `pop_back()` | Giảm 1 | Giữ nguyên theo `std::vector` | Bỏ phần tử cuối. |
-| `clear()` | Về 0 | Giữ nguyên theo `std::vector` | Trở thành dãy rỗng. |
+| `append(x)` | Increases by 1 | Unchanged if room remains; must grow if full | Appends `x` at the end. |
+| `reserve(k)` | Unchanged | At least `max(k, capacity_old)` per `std::vector` | No elements added/removed. |
+| `resize(k)` | Equal to `k` | Enough for `k`; usually does not shrink when reducing | Adds new elements or drops trailing elements. |
+| `set(i, x)` | Unchanged | Unchanged | Only modifies the element at `i`. |
+| `pop_back()` | Decreases by 1 | Unchanged per `std::vector` | Removes the last element. |
+| `clear()` | Becomes 0 | Unchanged per `std::vector` | Becomes an empty sequence. |
 
-Các hợp đồng trên giả định thao tác hoàn tất bình thường. Ngoại lệ do cấp phát thất bại, giá trị đầu vào không hợp lệ hoặc lỗi khác phải được xử lý theo cam kết của API cụ thể.
+The contracts above assume the operation completes normally. Exceptions from failed allocations, invalid input values, or other errors must be handled according to the specific API's guarantees.
 
-## 4. Ví dụ C++: đọc đúng `size()` và `capacity()`
+## 4. C++ example: reading `size()` and `capacity()` correctly
 
-`std::vector` cho phép quan sát trực tiếp sự khác nhau giữa hai giá trị:
+`std::vector` allows directly observing the difference between the two values:
 
 ```cpp
 #include <cassert>
@@ -169,8 +169,8 @@ int main() {
     assert(numbers.size() == 0);
 
     numbers.reserve(8);
-    assert(numbers.size() == 0);       // chưa thêm phần tử nào
-    assert(numbers.capacity() >= 8);   // đã dự trữ ít nhất 8 slot
+    assert(numbers.size() == 0);       // no elements added yet
+    assert(numbers.capacity() >= 8);   // at least 8 slots reserved
 
     numbers.push_back(10);
     numbers.push_back(20);
@@ -178,8 +178,8 @@ int main() {
     assert(numbers[0] == 10);
     assert(numbers[1] == 20);
 
-    // Sai: numbers[2] không hợp lệ vì size() vẫn là 2.
-    // Dù capacity() >= 8, không được truy cập slot dự trữ bằng operator[].
+    // Wrong: numbers[2] is invalid because size() is still 2.
+    // Even though capacity() >= 8, do not access reserved slots via operator[].
 
     numbers.resize(4);
     assert(numbers.size() == 4);
@@ -193,13 +193,13 @@ int main() {
 }
 ```
 
-Trong C++, dùng `numbers[2]` khi `size()==2` là truy cập ngoài phạm vi hợp lệ và dẫn tới **hành vi không xác định** (*undefined behavior*). Bộ nhớ đã được dự trữ không biến slot ở đó thành phần tử đã được xây dựng của `vector`. Nếu muốn API kiểm tra cận và ném `std::out_of_range`, có thể sử dụng `numbers.at(i)` thay vì `operator[]`.
+In C++, using `numbers[2]` when `size()==2` is an out-of-bounds access and leads to **undefined behavior**. Reserved memory does not turn a slot there into a constructed element of the `vector`. If you want an API that checks bounds and throws `std::out_of_range`, you can use `numbers.at(i)` instead of `operator[]`.
 
-Với `std::vector`, `capacity()` mô tả dung lượng vùng lưu dành cho các phần tử, còn `size()` đếm các đối tượng đang thuộc vector. Chi tiết này đặc biệt quan trọng đối với những kiểu đối tượng có constructor/destructor: `reserve` không xây dựng thêm `k - size` đối tượng, còn `resize` khi tăng size sẽ tạo các phần tử mới theo quy tắc của container.
+With `std::vector`, `capacity()` describes the capacity of the storage region reserved for elements, whereas `size()` counts the objects currently belonging to the vector. This detail is especially important for object types with constructors/destructors: `reserve` does not construct `k - size` additional objects, whereas `resize` when increasing size creates new elements according to the container's rules.
 
-## 5. Ví dụ Python: tự mô phỏng một mảng động
+## 5. Python example: simulating a dynamic array
 
-Python `list` tự quản lý bộ đệm, nhưng **không có API công khai `capacity()`** như `std::vector`. Hàm `len(a)` trả về số phần tử logic, còn việc cấp phát dư bao nhiêu là chi tiết cài đặt. Để nhìn rõ hai con số và các bước thay đổi, ta xây dựng một mô hình nhỏ có trường `_size` và mảng slot nội bộ:
+Python `list` manages its buffer automatically, but **does not expose a public `capacity()` API** like `std::vector`. The `len(a)` function returns the number of logical elements, while how much extra space is allocated is an implementation detail. To clearly see the two numbers and the state transitions, let us build a small model with a `_size` field and an internal slot array:
 
 ```python
 class DynamicIntArray:
@@ -235,7 +235,7 @@ class DynamicIntArray:
         if not 0 <= index < self._size:
             raise IndexError("index outside logical size")
         result = self._slots[index]
-        assert result is not None  # bất biến: các slot logic chứa int
+        assert result is not None  # invariant: logical slots hold int
         return result
 
     def pop(self) -> int:
@@ -266,12 +266,12 @@ assert a.pop() == 30
 assert (a.size, a.capacity) == (2, 8)
 ```
 
-Trong ví dụ này, `_slots` là một **Python list gồm cả các giá trị `None` đại diện cho slot trống**, nên `len(_slots)` đóng vai trò capacity của **mô hình tự cài đặt**. Điều này không có nghĩa `list` thông thường của Python bộc lộ capacity theo cách ấy. Hơn nữa, `_slots` chứa các **tham chiếu Python**, không phải bộ đệm số nguyên thô.
+In this example, `_slots` is a **Python list including `None` values representing empty slots**, so `len(_slots)` acts as the capacity of the **custom model**. This does not mean a regular Python `list` exposes capacity in that way. Moreover, `_slots` holds **Python references**, not a raw integer buffer.
 
-Đường thực thi minh họa:
+Illustrative execution trace:
 
 ```text
-Tạo a với capacity 2:
+Create a with capacity 2:
 size = 0, capacity = 2  → [ ·  | ·  ]
 
 append(10), append(20):
@@ -287,11 +287,11 @@ pop():
 size = 2, capacity = 8  → [ 10 | 20 | · | · | · | · | · | · ]
 ```
 
-**Tại sao phải đặt `_slots[self._size] = None` sau `pop`?** Trong mô hình Python, slot chứa tham chiếu đến đối tượng. Xóa tham chiếu ở phần không còn thuộc dãy logic giúp đối tượng không bị giữ lại chỉ vì vẫn nằm trong bộ đệm dự trữ. Đồng thời `_size` mới quyết định chỉ số nào được truy cập; giá trị `None` chỉ là cách biểu diễn slot trống trong ví dụ.
+**Why set `_slots[self._size] = None` after `pop`?** In the Python model, a slot holds a reference to an object. Clearing the reference in the region no longer belonging to the logical sequence prevents the object from being retained just because it remains in the reserved buffer. At the same time, the new `_size` determines which indices can be accessed; the `None` value is merely how an empty slot is represented in the example.
 
-## 6. Khi nào `capacity` thực sự tăng?
+## 6. When does `capacity` actually increase?
 
-Một mảng động có thể phát triển theo nhiều chính sách. Tại thời điểm thêm phần tử khi `size == capacity`, cần có **ít nhất một slot mới** trước khi hoàn thành. Một chính sách điển hình là:
+A dynamic array can grow according to various policies. At the moment an element is appended when `size == capacity`, **at least one new slot** is needed before completing. A typical policy is:
 
 ```text
 if size == capacity:
@@ -304,165 +304,165 @@ store new element at index size
 size += 1
 ```
 
-Với quy tắc minh họa này, một chuỗi các lần thêm bắt đầu từ mảng rỗng có thể làm capacity đi qua các mức:
+With this illustrative rule, a sequence of appends starting from an empty array can make capacity step through the levels:
 
 ```text
 0 → 1 → 2 → 4 → 8 → 16 → 32 → ...
 ```
 
-Trong những lần `size < capacity`, `append` không cần thay đổi capacity. **Chỉ khi đã đầy** mới có thể phát sinh việc cấp lại bộ đệm. Bởi vậy capacity tăng theo từng đợt, còn size tăng một đơn vị sau mỗi lần append thành công.
+During operations where `size < capacity`, `append` does not need to change capacity. **Only when already full** can a buffer reallocation occur. Thus capacity increases in bursts, whereas size increases by one after each successful append.
 
-### 6.1. Vì sao không mở rộng thêm đúng một slot mỗi lần?
+### 6.1. Why not expand by exactly one slot each time?
 
-Giả sử bắt đầu từ mảng rỗng và luôn tăng capacity từ `k` lên `k+1` khi đầy. Để thêm `n` phần tử, các lần mở rộng có thể phải sao chép lần lượt `0, 1, 2, ..., n-1` phần tử:
+Suppose we start from an empty array and always increase capacity from `k` to `k+1` when full. To add `n` elements, the expansions may have to copy `0, 1, 2, ..., n-1` elements respectively:
 
 ```text
-Tổng số phần tử được sao chép ≈ 0 + 1 + ... + (n - 1)
-                                  = n(n - 1)/2
-                                  = Θ(n²)
+Total elements copied ≈ 0 + 1 + ... + (n - 1)
+                      = n(n - 1)/2
+                      = Θ(n²)
 ```
 
-Nếu tăng theo cấp số nhân, chẳng hạn nhân đôi, tổng số phần tử được sao chép qua các lần mở rộng trước khi đạt `n` phần tử bị chặn bởi tổng hình học:
+If growing exponentially, such as doubling, the total number of elements copied across expansions before reaching `n` elements is bounded by a geometric sum:
 
 ```text
 1 + 2 + 4 + 8 + ... < 2n
 ```
 
-Nên tổng công cho `n` lần thêm (không tính xử lý đặc biệt của giá trị) là `O(n)`, dẫn tới **chi phí khấu hao `O(1)` cho một lần append**. Tuy vậy, một lần append đúng lúc đầy vẫn có thể tốn **`O(n)`** vì phải sao chép/chuyển các phần tử cũ.
+So the total work for `n` appends (excluding special value handling) is `O(n)`, leading to an **amortized cost of `O(1)` per append**. Still, a single append right when full can take **`O(n)`** because old elements must be copied/moved.
 
-Đây là lý do capacity dư không hoàn toàn là lãng phí: nó thường được đánh đổi để giảm số lần mở rộng.
+This is why spare capacity is not purely waste: it is typically traded off to reduce the number of expansions.
 
-### 6.2. Thời gian và bộ nhớ cần tính riêng
+### 6.2. Time and memory must be accounted for separately
 
-| Hành động | Thời gian theo số phần tử `n` | Ảnh hưởng bộ nhớ |
+| Action | Time in terms of element count `n` | Memory impact |
 |---|---|---|
-| Đọc `size` hoặc `capacity` đã lưu | `O(1)` | `O(1)` |
-| Đọc/ghi phần tử tại chỉ số `i < size` | `O(1)` | `O(1)` phụ trợ |
-| Thêm cuối khi còn chỗ | `O(1)` | Không cần cấp lại bộ đệm |
-| Thêm cuối khi đầy | `O(n)` tại lần cấp lại | Phải tạo vùng mới đủ lớn; đỉnh bộ nhớ tạm thời có thể cao hơn |
-| `reserve(k)` khi `k > capacity` | `O(n)` nếu cần chuyển `n` phần tử cũ | Tăng dung lượng lưu |
-| Xóa cuối không thu nhỏ bộ đệm | `O(1)` | `capacity` vẫn giữ nguyên |
-| Duyệt đủ `size` phần tử | `O(n)` | `O(1)` nếu không tạo thêm dãy |
+| Read stored `size` or `capacity` | `O(1)` | `O(1)` |
+| Read/write element at index `i < size` | `O(1)` | `O(1)` auxiliary |
+| Append at end when space remains | `O(1)` | No buffer reallocation needed |
+| Append at end when full | `O(n)` at reallocation | Must create a sufficiently large new region; temporary peak memory may be higher |
+| `reserve(k)` when `k > capacity` | `O(n)` if `n` old elements must be moved | Increases storage capacity |
+| Remove from end without shrinking buffer | `O(1)` | `capacity` remains unchanged |
+| Traverse all `size` elements | `O(n)` | `O(1)` if not creating another sequence |
 
-Bộ nhớ bộ đệm tỉ lệ với **`capacity`**, thường được mô tả là `O(capacity)` slot. Khi thuật toán sử dụng chính sách mở rộng theo cấp số nhân và không dự trữ quá mức, capacity thường cùng bậc với size tại các thời điểm có phần tử, nên có thể mô tả bộ nhớ là `O(n)` theo số phần tử. Nhưng nếu gọi `reserve(1_000_000)` cho mảng chỉ có 3 phần tử thì lượng bộ nhớ dự trữ **không còn phản ánh chỉ riêng `n=3`**; cần ghi rõ tham số capacity trong phân tích.
+Buffer memory is proportional to **`capacity`**, often described as `O(capacity)` slots. When an algorithm uses an exponential growth policy without excessive pre-reservation, capacity is usually of the same order as size whenever elements are present, so memory can be described as `O(n)` in the number of elements. However, if `reserve(1_000_000)` is called on an array with only 3 elements, the reserved memory **no longer reflects only `n=3`**; the `capacity` parameter must be stated explicitly in the analysis.
 
-## 7. Các tình huống biên và lỗi thiết kế thường gặp
+## 7. Edge cases and common design bugs
 
-### 7.1. Mảng rỗng vẫn có thể đã cấp bộ đệm
+### 7.1. An empty array can still have an allocated buffer
 
 ```text
-Trường hợp A: size = 0, capacity = 0
-Trường hợp B: size = 0, capacity = 16
+Case A: size = 0, capacity = 0
+Case B: size = 0, capacity = 16
 ```
 
-Cả hai đều biểu diễn **dãy rỗng**. Trường hợp B khác ở chỗ có thể thêm tới 16 phần tử mà chưa cần mở rộng bộ đệm. Do đó điều kiện “mảng rỗng” phải dựa vào **`size == 0`**, không phải `capacity == 0`.
+Both represent **an empty sequence**. Case B differs in that up to 16 elements can be appended without needing to expand the buffer. Therefore, the "array is empty" condition must be based on **`size == 0`**, not `capacity == 0`.
 
-### 7.2. Có chỗ trống vật lý không có nghĩa có phần tử logic
+### 7.2. Physical free space does not mean logical elements exist
 
-Nếu `size=3`, `capacity=10`, các chỉ số `3..9` thuộc **vùng dự trữ**, nhưng không thuộc miền hợp lệ của thao tác đọc/ghi phần tử. Muốn ghi phần tử mới tại cuối, phải thông qua thao tác tăng size và bảo toàn bất biến, chẳng hạn `append` hoặc `resize`.
+If `size=3`, `capacity=10`, indices `3..9` belong to the **reserved region**, not the valid domain for element read/write operations. To write a new element at the end, it must go through an operation that increments size and preserves invariants, such as `append` or `resize`.
 
-Đây là nguyên nhân phổ biến của lỗi:
+This is a common source of bugs:
 
 ```cpp
 std::vector<int> v;
 v.reserve(10);
-// v[0] = 42;    // SAI: size() vẫn bằng 0, truy cập ngoài phạm vi
-v.push_back(42); // ĐÚNG: size() trở thành 1
+// v[0] = 42;    // WRONG: size() is still 0, out-of-bounds access
+v.push_back(42); // RIGHT: size() becomes 1
 ```
 
-### 7.3. Sau khi bộ đệm được cấp lại, vị trí vật lý có thể thay đổi
+### 7.3. After buffer reallocation, physical locations may change
 
-Khi `std::vector` cấp lại dung lượng, các con trỏ, tham chiếu hoặc iterator tới phần tử trong vùng bộ đệm cũ **có thể trở nên không hợp lệ** theo quy tắc của container. Nếu `reserve(k)` dẫn tới cấp lại, các iterator và tham chiếu tới phần tử đều bị vô hiệu hóa. Vì vậy:
+When `std::vector` reallocates capacity, pointers, references, or iterators to elements in the old buffer **may become invalid** according to container rules. If `reserve(k)` triggers a reallocation, all iterators and references to elements are invalidated. Therefore:
 
-- Giá trị logic và thứ tự có thể vẫn giữ nguyên sau `reserve`.
-- Nhưng **địa chỉ vật lý** của các phần tử có thể thay đổi.
-- Không nên tiếp tục dùng con trỏ hoặc iterator cũ khi quy tắc vô hiệu hóa của API cho biết chúng đã hết hiệu lực.
+- Logical values and order may remain the same after `reserve`.
+- However, the **physical addresses** of the elements may change.
+- Old pointers or iterators should not continue to be used when the API's invalidation rules indicate they have expired.
 
-Một ví dụ dễ nhớ: số phần tử `size` không đổi sau `reserve`, nhưng điều đó **không chứng minh** các con trỏ tới phần tử vẫn hợp lệ.
+An easy-to-remember example: the element count `size` does not change after `reserve`, yet that **does not prove** pointers to elements remain valid.
 
-### 7.4. Xóa phần tử không nhất thiết trả bộ nhớ cho hệ thống ngay
+### 7.4. Removing elements does not necessarily return memory to the system immediately
 
-Nếu xóa nhiều phần tử rồi `size` giảm mạnh trong khi `capacity` vẫn lớn, chương trình có thể giữ bộ đệm để tái sử dụng. Đây là lựa chọn hữu ích khi số phần tử liên tục tăng rồi giảm; ngược lại có thể không phù hợp khi dữ liệu vĩnh viễn ít đi và bộ nhớ đang bị giới hạn.
+If many elements are removed and `size` drops sharply while `capacity` stays large, the program may keep the buffer for reuse. This is a useful choice when element count repeatedly rises and falls; conversely, it may be unsuitable when data permanently shrinks and memory is constrained.
 
-Việc thu nhỏ có thể đòi cấp lại và chuyển phần tử, nên không nên thu nhỏ bộ đệm sau **mỗi** lần xóa: trong một số cách cài đặt, việc liên tục tăng–giảm gần ngưỡng có thể gây cấp phát lặp lại (*thrashing*). Các cấu trúc có hỗ trợ tự thu nhỏ thường cần chính sách ngưỡng riêng.
+Shrinking may require reallocation and moving elements, so the buffer should not be shrunk after **every** removal: in some implementations, repeatedly growing and shrinking near a threshold can cause repeated reallocations (*thrashing*). Structures supporting automatic shrinking typically need a dedicated threshold policy.
 
-### 7.5. Phân biệt giới hạn số phần tử với khả năng cấp phát thành công
+### 7.5. Distinguishing element limits from allocation success
 
-`capacity` mô tả chỗ đã cấp **hiện tại**. Nó không bảo đảm bộ nhớ hệ thống sẽ luôn đủ cho lần mở rộng sau, cũng không nhất thiết bằng kích thước lớn nhất container có thể hỗ trợ. Ví dụ, `std::vector::max_size()` là một giới hạn liên quan tới số phần tử có thể biểu diễn/cấp phát về mặt API, khác với capacity hiện tại. Vẫn có thể gặp lỗi cấp phát khi yêu cầu dung lượng lớn.
+`capacity` describes the space **currently** allocated. It does not guarantee system memory will always suffice for the next expansion, nor does it necessarily equal the maximum size the container can support. For example, `std::vector::max_size()` is a limit related to the number of elements that can be represented/allocated at the API level, distinct from current capacity. Allocation failures can still occur when requesting large capacities.
 
-## 8. Ứng dụng trong các cấu trúc dữ liệu khác
+## 8. Applications in other data structures
 
-| Cấu trúc / bài toán | `size` có ý nghĩa gì? | `capacity` giúp gì? |
+| Structure / problem | What does `size` mean? | How does `capacity` help? |
 |---|---|---|
-| **Stack dùng mảng động** | Số phần tử đang ở stack; đỉnh tại `size-1` khi không rỗng | Cho nhiều lần `push` mà không phải cấp lại. |
-| **Queue dạng mảng vòng** | Số phần tử đang xếp hàng | Số slot trong vòng; thêm khi `size < capacity`, tính slot theo modulo. |
-| **Binary heap bằng mảng** | Số nút thực sự thuộc heap | Chỗ cho nút mới; các công thức cha/con chỉ áp dụng cho chỉ số nhỏ hơn `size`. |
-| **Bảng băm địa chỉ mở** | Số mục đang hoạt động (có thể còn phải theo dõi slot đã xóa) | Số slot/bucket hiện có, ảnh hưởng hệ số tải và chính sách rehash. |
-| **Danh sách kề của đồ thị** | Số láng giềng hiện có của một đỉnh | Số slot trong mảng chứa láng giềng đã cấp sẵn. |
-| **Dữ liệu log / chuỗi mẫu** | Số bản ghi đã thu thập | Giảm số lần cấp lại khi có nhiều bản ghi mới. |
+| **Stack using a dynamic array** | Number of elements on the stack; top at `size-1` when non-empty | Allows many `push` calls without reallocating. |
+| **Circular-array queue** | Number of queued elements | Number of slots in the ring; enqueue when `size < capacity`, computing slots via modulo. |
+| **Array-based binary heap** | Number of nodes actually in the heap | Room for new nodes; parent/child formulas apply only to indices smaller than `size`. |
+| **Open-addressing hash table** | Number of active entries (deleted slots may also need tracking) | Number of available slots/buckets, affecting load factor and rehash policy. |
+| **Graph adjacency list** | Current number of neighbors of a vertex | Number of pre-allocated slots in the neighbor array. |
+| **Log data / sample stream** | Number of collected records | Reduces reallocations as many new records arrive. |
 
-**Lưu ý về bảng băm:** `size` và `capacity` có thể có định nghĩa riêng ở từng thư viện, đặc biệt khi bucket, slot đã xóa hoặc hệ số tải tham gia vào quyết định mở rộng. Bảng trên chỉ nói đến ý tưởng chung “số mục logic so với nguồn lực lưu trữ được cấp”, không khẳng định mọi API bảng băm dùng đúng các tên đó.
+**Note on hash tables:** `size` and `capacity` may have specific definitions in each library, especially when buckets, deleted slots, or load factors participate in expansion decisions. The table above only refers to the general idea of "logical items versus allocated storage resources", and does not claim every hash table API uses those exact names.
 
-Với cây và danh sách liên kết dựa trên nút, số nút logic cũng có thể được lưu thành `size`, nhưng thường không có **một bộ đệm liên tiếp** với capacity chung như mảng động. Đây là một khác biệt về biểu diễn cần cân nhắc khi lựa chọn cấu trúc theo bài toán.
+For node-based trees and linked lists, the logical node count may also be stored as `size`, though there is usually no **single contiguous buffer** with a shared capacity like a dynamic array. This is a representation difference to weigh when selecting a structure for a problem.
 
-## 9. Quy trình suy luận khi đọc hoặc tự cài đặt mảng động
+## 9. Reasoning workflow when reading or implementing a dynamic array
 
-Trước mỗi thay đổi, hãy xác định:
+Before each change, determine:
 
-1. **Miền phần tử hợp lệ:** `0 ≤ index < size`. Một slot được cấp nhưng chưa thuộc miền này không được xem là phần tử.
-2. **Bất biến bộ đệm:** `0 ≤ size ≤ capacity`; các phần tử trong miền logic đã được khởi tạo hợp lệ.
-3. **Hợp đồng thao tác:** thao tác sẽ đổi `size`, `capacity`, hay cả hai? Những phần tử cũ nào phải giữ nguyên?
-4. **Điểm phát sinh cấp phát:** nếu `size == capacity` trước `append`, cách nào bảo đảm có chỗ để thêm?
-5. **Chi phí:** thao tác chỉ ghi một slot hay cần cấp lại/sao chép nhiều phần tử? Có tăng đỉnh bộ nhớ tạm thời không?
-6. **Quy tắc lỗi và tham chiếu:** nếu cấp phát thất bại, mảng phải xử lý ra sao theo API? Con trỏ/iterator cũ còn hợp lệ không?
+1. **Valid element domain:** `0 ≤ index < size`. An allocated slot outside this domain must not be treated as an element.
+2. **Buffer invariant:** `0 ≤ size ≤ capacity`; elements in the logical domain are validly initialized.
+3. **Operation contract:** will the operation change `size`, `capacity`, or both? Which old elements must be preserved?
+4. **Allocation point:** if `size == capacity` before `append`, how is room ensured for adding?
+5. **Cost:** does the operation just write one slot or require reallocating/copying many elements? Does it raise temporary peak memory?
+6. **Error and reference rules:** if allocation fails, how must the array handle it per the API? Are old pointers/iterators still valid?
 
-Ví dụ, khi hệ thống biết sẽ thu thập khoảng `50_000` bản ghi, có thể chủ động `reserve(50_000)` trước khi thêm để giảm cấp phát trong quá trình thu thập. Nhưng `reserve` không thay đổi số bản ghi, vì vậy vòng lặp đọc dữ liệu vẫn phải chạy tới `size`, không chạy tới `capacity`.
+For example, when a system knows it will collect about `50_000` records, it can proactively call `reserve(50_000)` before adding to reduce allocations during collection. Yet `reserve` does not change the number of records, so a loop reading data must still run up to `size`, not `capacity`.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “`size = 3, capacity = 8` nghĩa là có 8 phần tử, 5 phần tử còn rỗng.” | Chỉ có **3 phần tử logic**; 5 slot còn lại là dung lượng dự trữ. |
-| “Mảng rỗng thì `capacity` phải bằng 0.” | Mảng rỗng khi `size = 0`, capacity có thể lớn hơn 0. |
-| “Gọi `reserve(100)` sẽ tạo 100 phần tử.” | Nó dành chỗ cho ít nhất 100 phần tử ở `std::vector`; `size` không đổi. |
-| “Gọi `resize(100)` chỉ đặt trước bộ nhớ.” | Nó đổi số phần tử logic thành 100 và có thể xây dựng thêm phần tử mới. |
-| “Có slot được cấp thì có thể đọc bằng chỉ số.” | Chỉ các chỉ số `0..size-1` mới hợp lệ theo hợp đồng. |
-| “`pop_back` luôn trả bộ nhớ cho hệ thống.” | Với `std::vector`, capacity được giữ nguyên sau `pop_back`. |
-| “`capacity` là số byte đã cấp.” | Thông thường là **số slot phần tử**; số byte còn phụ thuộc kích thước slot và overhead. |
-| “`append` luôn mất `O(1)`.” | `O(1)` **khấu hao** với chính sách tăng theo cấp số nhân; riêng lần cấp lại có thể `O(n)`. |
-| “`size` không đổi thì địa chỉ phần tử không đổi.” | `reserve` có thể cấp lại và làm mất hiệu lực tham chiếu/iterator cũ. |
-| “Python `list` có `capacity()` giống `std::vector`.” | Python `list` chỉ cung cấp `len` cho số phần tử; capacity không phải API công khai. |
+| "`size = 3, capacity = 8` means there are 8 elements, 5 of which are empty." | There are only **3 logical elements**; the remaining 5 slots are reserved capacity. |
+| "An empty array must have `capacity` equal to 0." | An array is empty when `size = 0`; capacity can be greater than 0. |
+| "Calling `reserve(100)` creates 100 elements." | It reserves room for at least 100 elements in `std::vector`; `size` does not change. |
+| "Calling `resize(100)` only pre-allocates memory." | It changes the logical element count to 100 and may construct additional new elements. |
+| "If a slot is allocated, it can be read by index." | Only indices `0..size-1` are valid according to the contract. |
+| "`pop_back` always returns memory to the system." | In `std::vector`, capacity is preserved after `pop_back`. |
+| "`capacity` is the number of allocated bytes." | Typically it is the **number of element slots**; byte count also depends on slot size and overhead. |
+| "`append` always takes `O(1)`." | `O(1)` **amortized** under exponential growth; individual reallocations can be `O(n)`. |
+| "If `size` does not change, element addresses do not change." | `reserve` can reallocate and invalidate old references/iterators. |
+| "Python `list` has `capacity()` like `std::vector`." | Python `list` only provides `len` for the element count; capacity is not a public API. |
 
-## 11. Câu hỏi tự luyện
+## 11. Practice questions
 
-**Bài 1 — Đọc trạng thái.** Mảng động có `size = 5`, `capacity = 12`. Có bao nhiêu phần tử logic, bao nhiêu slot dự trữ? Chỉ số hợp lệ nếu đánh số từ 0 là gì?
+**Exercise 1 — Reading state.** A dynamic array has `size = 5`, `capacity = 12`. How many logical elements are there, and how many reserved slots? What are the valid indices if 0-based?
 
-*Gợi ý:* Có 5 phần tử và 7 slot còn trống; chỉ số hợp lệ là `0..4`, không phải `0..11`.
+*Hint:* There are 5 elements and 7 free slots; valid indices are `0..4`, not `0..11`.
 
-**Bài 2 — Các bước thay đổi.** Bắt đầu với `size=2`, `capacity=4`, dãy `[A,B]`. Gọi `append(C)`, `append(D)`, `append(E)` theo chính sách nhân đôi khi đầy. Nêu `size`/`capacity` sau mỗi lời gọi.
+**Exercise 2 — Tracing transitions.** Start with `size=2`, `capacity=4`, sequence `[A,B]`. Call `append(C)`, `append(D)`, `append(E)` under a doubling-when-full policy. State `size`/`capacity` after each call.
 
-*Gợi ý:* `(3,4)` → `(4,4)` → `(5,8)`; chỉ lần cuối cần mở rộng.
+*Hint:* `(3,4)` → `(4,4)` → `(5,8)`; only the last call requires expansion.
 
-**Bài 3 — `reserve` hay `resize`?** Trong C++ có `std::vector<int> v = {1,2}`. So sánh `v.reserve(5)` với `v.resize(5)` về `size`, `capacity` và phần tử ở chỉ số `4`.
+**Exercise 3 — `reserve` or `resize`?** In C++, given `std::vector<int> v = {1,2}`. Compare `v.reserve(5)` with `v.resize(5)` regarding `size`, `capacity`, and the element at index `4`.
 
-*Gợi ý:* `reserve` giữ `size=2`, nên `v[4]` không hợp lệ; `resize` đặt `size=5`, tạo các `int` mới với giá trị `0` và bảo đảm capacity đủ lớn.
+*Hint:* `reserve` keeps `size=2`, so `v[4]` is invalid; `resize` sets `size=5`, creates new `int`s with value `0`, and ensures sufficient capacity.
 
-**Bài 4 — Bất biến.** Một hàm tự cài đặt tăng `size` từ `capacity` lên `capacity+1` trước khi bảo đảm có bộ đệm đủ lớn. Tại thời điểm đó nó vi phạm điều kiện nào? Cần sửa thứ tự thao tác ra sao?
+**Exercise 4 — Invariant.** A custom function increments `size` from `capacity` to `capacity+1` before ensuring a large enough buffer exists. At that moment, what condition does it violate? How should the order of operations be fixed?
 
-*Gợi ý:* Vi phạm `size ≤ capacity`; cần bảo đảm `capacity ≥ size+1` và chuẩn bị thành công slot mới trước khi hoàn tất cập nhật `size`.
+*Hint:* It violates `size ≤ capacity`; ensure `capacity ≥ size+1` and successfully prepare the new slot before finalizing the `size` update.
 
-**Bài 5 — Tính chi phí.** Vì sao tăng capacity thêm đúng một slot khi đầy có thể gây tổng `Θ(n²)` công sao chép sau `n` lần thêm, trong khi nhân đôi có tổng `O(n)`?
+**Exercise 5 — Cost calculation.** Why can increasing capacity by exactly one slot when full cause `Θ(n²)` total copying work after `n` appends, whereas doubling takes `O(n)` total?
 
-*Gợi ý:* Cộng các số phần tử sao chép theo cấp số cộng `0+1+...+(n-1)` so với cấp số nhân `1+2+4+...`.
+*Hint:* Sum the copied element counts as an arithmetic series `0+1+...+(n-1)` versus a geometric series `1+2+4+...`.
 
-**Bài 6 — Bộ nhớ.** Một mảng có `size=10`, `capacity=1000`, mỗi slot tham chiếu giả định chiếm 8 byte. Ước tính bộ nhớ **riêng các slot tham chiếu**; vì sao không được kết luận đây là toàn bộ bộ nhớ ứng dụng dùng?
+**Exercise 6 — Memory.** An array has `size=10`, `capacity=1000`, where each reference slot is assumed to take 8 bytes. Estimate the memory **for the reference slots alone**; why must we not conclude this is the entire memory used by the application?
 
-*Gợi ý:* `1000×8=8000` byte cho vùng slot theo giả định; còn metadata, allocator, các đối tượng được tham chiếu và phần bộ nhớ khác.
+*Hint:* `1000×8=8000` bytes for the slot region as assumed; there are also metadata, allocator overhead, referenced objects, and other memory.
 
-**Bài 7 — Chọn cấu trúc.** Bạn viết một heap nhị phân bằng mảng động, có `size=6` và `capacity=16`. Công thức hai nút con của chỉ số `i=3` cho ra `7` và `8`. Có được xem chúng là nút của heap không?
+**Exercise 7 — Choosing a structure.** You implement a binary heap using a dynamic array with `size=6` and `capacity=16`. The child-node formulas for index `i=3` yield `7` and `8`. May they be treated as heap nodes?
 
-*Gợi ý:* Không. Chỉ số nút heap phải nhỏ hơn `size=6`; capacity chỉ cho biết bộ đệm còn chỗ, không tạo ra nút logic.
+*Hint:* No. Heap node indices must be less than `size=6`; capacity only indicates the buffer has room, and does not create logical nodes.
 
 ---
 
-**Điểm cần nắm:** `size` cho biết **bao nhiêu phần tử thực sự thuộc mảng**, còn `capacity` cho biết **bộ đệm đã chuẩn bị chỗ cho tối đa bao nhiêu phần tử trước lần mở rộng tiếp theo**. Luôn duy trì `0 ≤ size ≤ capacity`, kiểm tra chỉ số bằng `size`, phân biệt `reserve` với `resize`, và tính chi phí cấp phát theo `capacity` khi phân tích hiệu năng, bộ nhớ.
+**Key takeaway:** `size` tells **how many elements actually belong to the array**, while `capacity` tells **how many elements the buffer has prepared room for before the next expansion**. Always maintain `0 ≤ size ≤ capacity`, bounds-check indices using `size`, distinguish `reserve` from `resize`, and account for allocation costs in terms of `capacity` when analyzing performance and memory.

@@ -1,36 +1,36 @@
-# Cấu hình khai báo và cấu hình theo mệnh lệnh
+# Declarative Configuration and Imperative Configuration
 
-Khi viết cấu hình build, ta có thể mô tả **điều mình muốn build đạt được** hoặc viết ra **từng thao tác để tạo ra kết quả đó**. Hai cách tiếp cận này thường được gọi là cấu hình khai báo (declarative configuration) và cấu hình theo mệnh lệnh (imperative configuration).
+When writing build configuration, we can describe **what we want the build to achieve** or write out **each operation to produce that result**. These two approaches are commonly called declarative configuration and imperative configuration.
 
-Trong Gradle, cả hai phong cách đều có thể xuất hiện trong cùng một build script. Khối `plugins` khai báo plugin cần dùng; khối `dependencies` mô tả các thư viện mà project cần; task graph mô tả quan hệ giữa các công việc. Ở chiều khác, Groovy DSL và Kotlin DSL là ngôn ngữ có thể thực thi logic như điều kiện, vòng lặp, gọi hàm và tạo task action. Một task cũng có thể chứa các lệnh cụ thể trong `doLast` hoặc trong lớp task riêng.
+In Gradle, both styles can appear in the same build script. The `plugins` block declares the plugins to use; the `dependencies` block describes the libraries the project needs; the task graph describes the relationships between units of work. On the other hand, the Groovy DSL and Kotlin DSL are languages capable of executing logic such as conditionals, loops, function calls, and creating task actions. A task can also contain specific commands in `doLast` or in a custom task class.
 
-Hiểu sự khác nhau giữa hai phong cách giúp build script dễ đọc, dễ bảo trì và để Gradle quản lý công việc hiệu quả. Phần lớn cấu hình nên mô tả rõ mô hình, dependency và đầu vào/đầu ra. Các thao tác thực sự cần xử lý theo từng bước có thể được viết thành task action phù hợp.
+Understanding the difference between the two styles helps make build scripts easier to read, easier to maintain, and allows Gradle to manage work effectively. Most configuration should clearly describe the model, dependencies, and inputs/outputs. Operations that truly need step-by-step processing can be written as appropriate task actions.
 
-## 1. Cấu hình khai báo là gì?
+## 1. What Is Declarative Configuration?
 
-Cấu hình khai báo tập trung mô tả trạng thái mong muốn, thành phần cần có hoặc quan hệ cần được duy trì. Người viết khai báo mục tiêu và các thuộc tính; công cụ build sử dụng mô hình đó để xác định cách thực hiện.
+Declarative configuration focuses on describing the desired state, required components, or relationships to be maintained. The author declares goals and properties; the build tool uses that model to determine how to carry them out.
 
-Ví dụ ngoài Gradle:
+Examples outside Gradle:
 
-- Trong SQL, câu lệnh `SELECT` mô tả dữ liệu cần truy vấn; cơ sở dữ liệu lựa chọn kế hoạch thực thi.
-- Trong một manifest Kubernetes, người vận hành mô tả số replica và image mong muốn; Kubernetes controller liên tục điều chỉnh trạng thái thực tế theo mô tả.
-- Trong cấu hình dependency của Gradle, build khai báo thư viện và phiên bản cần dùng; Gradle phân giải dependency graph.
+- In SQL, a `SELECT` statement describes the data to query; the database chooses the execution plan.
+- In a Kubernetes manifest, the operator describes the desired number of replicas and image; the Kubernetes controller continuously reconciles the actual state with the description.
+- In Gradle's dependency configuration, the build declares the libraries and versions needed; Gradle resolves the dependency graph.
 
-Một cấu hình khai báo thường có các đặc điểm:
+A declarative configuration typically has the following characteristics:
 
-- Nêu **cái gì cần có** hoặc **quan hệ nào cần tồn tại**.
-- Tách mục tiêu khỏi các bước thực thi chi tiết.
-- Dễ đọc như một mô hình hoặc danh sách thuộc tính.
-- Cho phép công cụ phân tích quan hệ và lựa chọn cách thực hiện phù hợp.
-- Thường dễ kiểm tra, so sánh và tái sử dụng hơn khi mô hình được thiết kế tốt.
+- States **what needs to exist** or **what relationships must hold**.
+- Separates the goal from detailed execution steps.
+- Reads like a model or a list of properties.
+- Allows the tool to analyze relationships and choose an appropriate way to execute.
+- Is often easier to inspect, compare, and reuse when the model is well designed.
 
-Khai báo không có nghĩa là không có xử lý bên dưới. Công cụ vẫn phải thực hiện công việc, nhưng người viết cấu hình không cần tự điều khiển từng bước của thuật toán.
+Declarative does not mean there is no processing underneath. The tool still has to perform the work, but the configuration author does not need to manually control every step of the algorithm.
 
-## 2. Cấu hình theo mệnh lệnh là gì?
+## 2. What Is Imperative Configuration?
 
-Cấu hình theo mệnh lệnh mô tả các thao tác cần thực hiện theo trình tự hoặc theo điều kiện cụ thể. Thay vì chỉ khai báo trạng thái mong muốn, người viết chỉ dẫn chương trình làm việc như thế nào.
+Imperative configuration describes the operations to execute in a specific sequence or under specific conditions. Instead of only declaring the desired state, the author instructs the program on how to do the work.
 
-Ví dụ, giả sử cần thực hiện một chuỗi thao tác build theo thứ tự. Cách viết theo mệnh lệnh có thể mô tả trực tiếp các bước:
+For example, suppose a sequence of build operations needs to run in order. An imperative style can describe the steps directly:
 
 ```groovy
 tasks.register('showBuildSteps') {
@@ -48,21 +48,21 @@ tasks.register('showBuildSteps') {
 }
 ```
 
-Trong task action trên, chương trình lần lượt:
+In the task action above, the program sequentially:
 
-1. Tạo danh sách các bước cần thực hiện.
-2. Duyệt qua từng phần tử.
-3. In từng bước theo thứ tự.
+1. Creates a list of steps to perform.
+2. Iterates over each element.
+3. Prints each step in order.
 
-Người viết kiểm soát trực tiếp các thao tác và thứ tự của chúng. Cách này linh hoạt, nhưng nếu nhiều task cùng tự xử lý file, dependency và trạng thái theo những cách khác nhau, build có thể khó hiểu và khó tối ưu.
+The author directly controls the operations and their order. This approach is flexible, but if multiple tasks each handle files, dependencies, and state in their own ways, the build can become hard to understand and hard to optimize.
 
-Cấu hình theo mệnh lệnh phù hợp khi thực sự cần một thuật toán hoặc một quy trình thao tác riêng. Nó trở nên khó bảo trì khi được dùng để tự làm lại những khả năng mà Gradle đã cung cấp dưới dạng task hoặc model có sẵn.
+Imperative configuration is appropriate when a custom algorithm or operational workflow is genuinely needed. It becomes difficult to maintain when used to reimplement capabilities that Gradle already provides as built-in tasks or models.
 
-## 3. Gradle sử dụng kết hợp hai phong cách
+## 3. Gradle Uses a Combination of Both Styles
 
-Gradle không phải hệ thống cấu hình thuần khai báo. Build script viết bằng Groovy DSL hoặc Kotlin DSL là code được Gradle đánh giá trong quá trình cấu hình. DSL cung cấp các khối và API có ý nghĩa với build, nhưng bên trong vẫn có thể thực thi logic lập trình.
+Gradle is not a purely declarative configuration system. Build scripts written in Groovy DSL or Kotlin DSL are code evaluated by Gradle during configuration. The DSL provides blocks and APIs meaningful to a build, while still allowing programmatic logic inside.
 
-Ví dụ một build script:
+Example of a build script:
 
 ```groovy
 plugins {
@@ -86,17 +86,17 @@ tasks.named('test') {
 }
 ```
 
-Các phần trên chủ yếu khai báo:
+The parts above mainly declare:
 
-- Plugin Java cần được áp dụng.
-- Group và version của project.
-- Repository dùng để phân giải dependency.
-- Dependency nào cần có trong các configuration.
-- Test task sử dụng JUnit Platform.
+- The Java plugin to apply.
+- The project's group and version.
+- The repository used to resolve dependencies.
+- Which dependencies are needed in which configurations.
+- That the test task uses JUnit Platform.
 
-Gradle đọc các khai báo đó để tạo mô hình project, cấu hình classpath và chuẩn bị task. Người viết không tự tải từng JAR, giải nén, sắp xếp classpath hay gọi JUnit bằng từng lệnh thủ công.
+Gradle reads those declarations to construct the project model, configure classpaths, and prepare tasks. The author does not manually download each JAR, unpack it, assemble the classpath, or invoke JUnit with individual manual commands.
 
-Ở cấp task, ta cũng có thể khai báo mục tiêu và quan hệ:
+At the task level, we can also declare goals and relationships:
 
 ```groovy
 tasks.register('releaseCandidate') {
@@ -107,9 +107,9 @@ tasks.register('releaseCandidate') {
 }
 ```
 
-Đoạn này mô tả một mục tiêu `releaseCandidate` phụ thuộc vào `check` và `jar`. Gradle xây dựng task graph từ quan hệ đó. Task lifecycle không cần tự viết code để biên dịch, kiểm thử hay tạo JAR.
+This snippet describes a `releaseCandidate` goal that depends on `check` and `jar`. Gradle builds the task graph from that relationship. The lifecycle task does not need to write code to compile, test, or create a JAR itself.
 
-Khi cần một thao tác riêng, task có thể có action:
+When a custom operation is needed, a task can have an action:
 
 ```groovy
 tasks.register('printReleaseMessage') {
@@ -121,38 +121,38 @@ tasks.register('printReleaseMessage') {
 }
 ```
 
-Ở đây có cả hai phong cách:
+Here both styles are present:
 
-- `dependsOn` khai báo quan hệ cần thiết trong task graph.
-- `doLast` chứa hành động cụ thể được thực hiện khi task chạy.
+- `dependsOn` declares the required relationship in the task graph.
+- `doLast` contains the concrete action executed when the task runs.
 
-Sự kết hợp này là bình thường. Điều quan trọng là đặt mỗi phần vào đúng vai trò.
+This combination is normal. The important part is putting each piece in its proper role.
 
-## 4. So sánh hai phong cách trong Gradle
+## 4. Comparing the Two Styles in Gradle
 
-| Tiêu chí | Khai báo (declarative) | Theo mệnh lệnh (imperative) |
+| Criterion | Declarative | Imperative |
 |---|---|---|
-| Trọng tâm | Mô tả trạng thái, thành phần hoặc quan hệ mong muốn | Mô tả các bước phải thực hiện |
-| Cách đọc | Đọc như mô hình cấu hình | Đọc như một chương trình hoặc thuật toán |
-| Kiểm soát thứ tự | Thông qua dependency và ordering trong task graph | Thường điều khiển thứ tự ngay trong code action |
-| Khả năng phân tích | Gradle hiểu model, task dependency và một số input/output được khai báo | Gradle chỉ biết những gì task và action mô tả; logic ẩn có thể khó theo dõi |
-| Tái sử dụng | Dễ chia sẻ model, convention plugin và cấu hình chung | Có thể tái sử dụng bằng hàm, lớp hoặc plugin nhưng cần quản lý logic |
-| Rủi ro thường gặp | Mô hình khai báo thiếu hoặc cấu hình mâu thuẫn | Side effect ẩn, trạng thái ngầm, input/output không được khai báo |
-| Ví dụ | `dependencies`, `sourceSets`, `dependsOn`, task properties | `if`, `for`, ghi file, gọi process trong task action |
+| Focus | Describes the desired state, components, or relationships | Describes the steps that must be executed |
+| Readability | Reads like a configuration model | Reads like a program or algorithm |
+| Ordering control | Through dependencies and ordering in the task graph | Often controls order directly inside action code |
+| Analyzability | Gradle understands the model, task dependencies, and declared inputs/outputs | Gradle only knows what tasks and actions describe; hidden logic can be hard to track |
+| Reusability | Easy to share models, convention plugins, and common configuration | Reusable via functions, classes, or plugins, but requires managing logic |
+| Common risks | Incomplete declarative model or conflicting configuration | Hidden side effects, implicit state, undeclared inputs/outputs |
+| Examples | `dependencies`, `sourceSets`, `dependsOn`, task properties | `if`, `for`, writing files, invoking processes inside a task action |
 
-Không có quy tắc rằng khai báo luôn đúng hoặc mệnh lệnh luôn sai. Một task xử lý dữ liệu phức tạp có thể cần code mệnh lệnh. Ngược lại, dependency và cấu hình plugin nên được biểu diễn bằng model của Gradle thay vì tự thực hiện thủ công.
+There is no rule that declarative is always right or imperative is always wrong. A task that processes complex data may need imperative code. Conversely, dependencies and plugin configuration should be expressed using Gradle's model rather than implemented manually.
 
-## 5. Phân biệt cấu hình build với thực thi task
+## 5. Distinguishing Build Configuration from Task Execution
 
-Một điểm quan trọng khi đọc Gradle DSL là phân biệt **configuration phase** và **execution phase**.
+An important point when reading Gradle DSL is distinguishing the **configuration phase** from the **execution phase**.
 
-Gradle thường xử lý build theo ba giai đoạn lớn:
+Gradle generally processes a build in three major phases:
 
-1. **Initialization:** xác định build và project nào tham gia.
-2. **Configuration:** đánh giá settings và build scripts, áp dụng plugin, cấu hình project và task, xây dựng task graph cần thiết.
-3. **Execution:** thực hiện các task action theo task graph.
+1. **Initialization:** determines which builds and projects participate.
+2. **Configuration:** evaluates settings and build scripts, applies plugins, configures projects and tasks, and constructs the required task graph.
+3. **Execution:** executes task actions according to the task graph.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.register('showMessage') {
@@ -164,15 +164,15 @@ tasks.register('showMessage') {
 }
 ```
 
-Dòng `println` trực tiếp trong closure cấu hình task chạy trong giai đoạn cấu hình khi closure được đánh giá. Nội dung bên trong `doLast` là task action và chỉ chạy khi task được thực thi.
+The `println` directly inside the task configuration closure runs during the configuration phase when the closure is evaluated. The content inside `doLast` is a task action and only runs when the task is executed.
 
-Nếu đặt thao tác đọc file, gọi mạng hoặc tạo thư mục trực tiếp trong phần cấu hình, các side effect đó có thể xảy ra ngay cả khi người dùng chỉ muốn xem task hoặc chạy một task không liên quan. Chúng cũng có thể làm tăng thời gian cấu hình và gây khó khăn cho configuration cache.
+If file reads, network calls, or directory creation are placed directly in configuration, those side effects may happen even when the user only wants to list tasks or run an unrelated task. They can also increase configuration time and hinder the configuration cache.
 
-Thông thường, phần cấu hình nên mô tả task, input, output, dependency và điều kiện. Công việc thực sự nên được đặt trong task action hoặc được giao cho task type phù hợp.
+Typically, the configuration section should describe tasks, inputs, outputs, dependencies, and conditions. Actual work should be placed in a task action or delegated to an appropriate task type.
 
-### Điều kiện tại thời điểm cấu hình và thời điểm thực thi
+### Conditionals at Configuration Time vs. Execution Time
 
-Một `if` trong build script được đánh giá khi đoạn code đó chạy, thường là trong configuration phase:
+An `if` in a build script is evaluated when that code runs, usually during the configuration phase:
 
 ```groovy
 if (project.hasProperty('includePreview')) {
@@ -184,9 +184,9 @@ if (project.hasProperty('includePreview')) {
 }
 ```
 
-Nếu property không có khi cấu hình build, task có thể không được đăng ký trong lần build đó.
+If the property is absent when configuring the build, the task might not be registered in that build invocation.
 
-Nếu muốn task đã được đăng ký nhưng chỉ thực thi khi một điều kiện đúng, có thể dùng `onlyIf`:
+If you want a task to be registered but only execute when a condition holds, you can use `onlyIf`:
 
 ```groovy
 def shouldPublishPreview = providers.gradleProperty('publishPreview')
@@ -204,13 +204,13 @@ tasks.register('publishPreview') {
 }
 ```
 
-Ở ví dụ này, task được đăng ký trong configuration phase; điều kiện `onlyIf` được kiểm tra trước khi task action thực hiện. Nếu điều kiện không thỏa, task bị skip.
+In this example, the task is registered during the configuration phase; the `onlyIf` condition is checked before the task action runs. If the condition is not met, the task is skipped.
 
-Chọn đúng thời điểm đánh giá giúp task graph dễ dự đoán và tránh thực hiện side effect trong lúc cấu hình.
+Choosing the right evaluation time keeps the task graph predictable and avoids performing side effects during configuration.
 
-## 6. Ví dụ: khai báo dependency thay vì tự tải thư viện
+## 6. Example: Declaring Dependencies Instead of Downloading Libraries Manually
 
-Giả sử ứng dụng cần Apache Commons Lang. Cách khai báo với Gradle:
+Suppose an application needs Apache Commons Lang. The declarative way in Gradle:
 
 ```groovy
 repositories {
@@ -222,23 +222,23 @@ dependencies {
 }
 ```
 
-Gradle phân giải dependency graph, tải artifact cần thiết và tạo classpath tương ứng. Người viết build không cần tự viết code tải URL, giải nén JAR và thêm từng đường dẫn vào compiler.
+Gradle resolves the dependency graph, downloads the required artifacts, and builds the corresponding classpath. The build author does not need to write code to fetch URLs, unpack JARs, and manually add each path to the compiler.
 
-Một cách theo mệnh lệnh để tự làm những thao tác đó có thể gồm:
+An imperative way to perform those operations manually might involve:
 
-1. Gọi HTTP tới Maven repository.
-2. Tải file JAR.
-3. Tạo thư mục lưu trữ.
-4. Giải nén hoặc đặt file vào thư mục.
-5. Tự cập nhật classpath.
+1. Making an HTTP call to a Maven repository.
+2. Downloading the JAR file.
+3. Creating a storage directory.
+4. Extracting or placing the file into the directory.
+5. Manually updating the classpath.
 
-Cách tự làm vừa phải xử lý nhiều trường hợp lỗi, xác minh checksum, dependency transitive, cache và phiên bản. Nó cũng bỏ qua mô hình dependency mà Gradle đã cung cấp. Vì vậy, dependency nên được khai báo qua `dependencies` và repository.
+A manual approach has to handle many error cases, checksum verification, transitive dependencies, caching, and versions. It also bypasses the dependency model Gradle already provides. Therefore, dependencies should be declared through `dependencies` and repositories.
 
-Ví dụ này cho thấy một nguyên tắc: nếu Gradle có một model chuyên biệt cho một loại thông tin, hãy dùng model đó thay vì tự viết thủ tục thao tác ở cấp thấp.
+This example illustrates a principle: if Gradle has a dedicated model for a type of information, use that model instead of writing low-level procedural code yourself.
 
-## 7. Ví dụ: dùng task type khai báo thay vì tự sao chép file
+## 7. Example: Using a Declarative Task Type Instead of Manually Copying Files
 
-Giả sử cần sao chép cấu hình mẫu vào thư mục phân phối. Có thể viết action mệnh lệnh bằng các thao tác file trực tiếp:
+Suppose a sample configuration needs to be copied into a distribution directory. An imperative action can be written using direct file operations:
 
 ```groovy
 abstract class CopyConfigTask extends DefaultTask {
@@ -267,7 +267,7 @@ tasks.register('copyDefaultConfigImperatively', CopyConfigTask) {
 }
 ```
 
-Trong task action, code trực tiếp tạo thư mục và gọi API file để sao chép. Tuy nhiên, task vẫn khai báo `@InputFile` và `@OutputFile`, nên Gradle có thể theo dõi dữ liệu nguồn và kết quả. Gradle còn có task type `Copy`, mô tả rõ nguồn và đích bằng cấu hình chuyên biệt:
+In the task action, the code directly creates directories and calls file APIs to copy. However, the task still declares `@InputFile` and `@OutputFile`, so Gradle can track the source data and the result. Gradle also has the `Copy` task type, which clearly describes the source and destination through a dedicated configuration API:
 
 ```groovy
 tasks.register('copyDefaultConfig', Copy) {
@@ -276,13 +276,13 @@ tasks.register('copyDefaultConfig', Copy) {
 }
 ```
 
-Với task type `Copy`, nguồn và đích được khai báo thông qua API task. Gradle có thể hiểu rõ hơn input/output của công việc và quản lý trạng thái task theo implementation có sẵn. Đây là cách nên ưu tiên cho một thao tác copy tiêu chuẩn.
+With the `Copy` task type, source and destination are declared through the task API. Gradle can better understand the task's inputs/outputs and manage task state using the built-in implementation. This should be preferred for a standard copy operation.
 
-Khi cần lọc nội dung, đổi tên tệp hoặc xử lý dữ liệu đặc thù, vẫn có thể cấu hình thêm các thuộc tính của `Copy` hoặc viết task riêng. Hãy bắt đầu từ khả năng có sẵn rồi chỉ bổ sung code mệnh lệnh khi yêu cầu thực sự cần.
+When content filtering, file renaming, or custom data processing is needed, you can still configure additional properties on `Copy` or write a custom task. Start from built-in capabilities and only add imperative code when requirements genuinely call for it.
 
-## 8. Ví dụ: task graph khai báo và task action thực hiện
+## 8. Example: Declarative Task Graph and Imperative Task Action
 
-Một pipeline build nhỏ có thể được tổ chức như sau:
+A small build pipeline can be organized as follows:
 
 ```groovy
 plugins {
@@ -309,15 +309,15 @@ tasks.register('announcePackageVerified') {
 }
 ```
 
-Phần khai báo mô tả:
+The declarative part describes:
 
-- Plugin Java được áp dụng.
-- `verifyPackage` phụ thuộc vào `check` và `jar`.
-- `announcePackageVerified` phụ thuộc vào `verifyPackage`.
+- The Java plugin is applied.
+- `verifyPackage` depends on `check` and `jar`.
+- `announcePackageVerified` depends on `verifyPackage`.
 
-Phần mệnh lệnh trong `doLast` in thông báo sau khi các prerequisite hoàn thành. Đây là ví dụ đơn giản để minh họa hai vai trò. Trong build sản xuất, nếu cần ghi marker thành tệp output được Gradle theo dõi chính xác, nên định nghĩa task type có `@OutputFile` và input tương ứng thay vì chỉ ghi file qua một closure không mô tả đầy đủ metadata.
+The imperative part in `doLast` prints a message after prerequisites finish. This is a simple example to illustrate the two roles. In production builds, if a marker needs to be written as an output file accurately tracked by Gradle, you should define a task type with `@OutputFile` and corresponding inputs rather than writing a file inside a closure that does not fully describe metadata.
 
-Sơ đồ task graph khái niệm:
+Conceptual task graph diagram:
 
 ```mermaid
 flowchart TD
@@ -328,49 +328,49 @@ flowchart TD
     E --> F[announcePackageVerified action]
 ```
 
-Task graph biểu diễn công việc và quan hệ. Task action chứa cách thực hiện một công việc cụ thể. Tách hai lớp này làm cho build script dễ hiểu hơn.
+The task graph represents units of work and relationships. Task actions contain how a specific unit of work is executed. Separating these two layers makes build scripts easier to understand.
 
-## 9. Khi nào nên chọn phong cách khai báo?
+## 9. When to Choose the Declarative Style?
 
-Ưu tiên khai báo khi cấu hình thuộc những nhóm Gradle đã có model rõ ràng:
+Prefer the declarative style when configuration belongs to areas where Gradle already has a clear model:
 
-- Plugin cần áp dụng qua `plugins`.
-- Dependency và repository qua `dependencies` và `repositories`.
-- Source set, toolchain và compiler options qua API tương ứng.
-- Quan hệ giữa task qua `dependsOn`, `mustRunAfter`, `shouldRunAfter` hoặc `finalizedBy`.
-- Input/output của task qua property và annotation phù hợp.
-- Task type có sẵn như `Copy`, `Zip`, `Jar`, `Test`, `JavaCompile`.
+- Plugins to apply via `plugins`.
+- Dependencies and repositories via `dependencies` and `repositories`.
+- Source sets, toolchains, and compiler options via their corresponding APIs.
+- Relationships between tasks via `dependsOn`, `mustRunAfter`, `shouldRunAfter`, or `finalizedBy`.
+- Task inputs/outputs via appropriate properties and annotations.
+- Built-in task types such as `Copy`, `Zip`, `Jar`, `Test`, `JavaCompile`.
 
-Các khai báo này giúp người đọc hiểu build đang mô tả điều gì. Gradle cũng có cơ hội phân tích model và quản lý task theo cơ chế sẵn có.
+These declarations help readers understand what the build is describing. They also give Gradle the opportunity to analyze the model and manage tasks using its built-in mechanisms.
 
-Khai báo đặc biệt hữu ích khi nhiều project dùng chung quy tắc. Có thể đưa cấu hình lặp lại vào convention plugin hoặc plugin nội bộ để các module áp dụng cùng một model, thay vì sao chép nhiều đoạn logic điều kiện vào từng build script.
+Declarative style is especially useful when multiple projects share rules. Repeated configuration can be placed into a convention plugin or internal plugin so modules apply the same model, instead of copying conditional logic snippets into each build script.
 
-## 10. Khi nào cần phong cách theo mệnh lệnh?
+## 10. When Is the Imperative Style Needed?
 
-Phong cách theo mệnh lệnh phù hợp khi công việc thực sự là một chuỗi thao tác hoặc thuật toán riêng mà model có sẵn chưa mô tả được, ví dụ:
+The imperative style is suitable when the work is genuinely a sequence of operations or a custom algorithm that existing models cannot describe, for example:
 
-- Đọc một định dạng dữ liệu đặc thù và chuyển đổi nó.
-- Tạo chỉ mục hoặc báo cáo từ nhiều nguồn dữ liệu.
-- Gọi một công cụ ngoài với tham số được tính toán.
-- Thực hiện bước kiểm tra nội dung có logic riêng.
-- Điều phối một quy trình nội bộ có các nhánh điều kiện.
+- Reading a custom data format and transforming it.
+- Generating an index or report from multiple data sources.
+- Invoking an external tool with computed arguments.
+- Performing a content validation step with custom logic.
+- Coordinating an internal workflow with conditional branches.
 
-Trong các trường hợp này, hãy đóng gói logic vào task type hoặc task action có trách nhiệm rõ ràng. Khai báo input/output, dependency và điều kiện chạy để Gradle hiểu tác động của công việc.
+In these cases, encapsulate the logic in a task type or task action with clear responsibilities. Declare inputs/outputs, dependencies, and execution conditions so Gradle understands the impact of the work.
 
-Tránh những cách làm sau:
+Avoid the following practices:
 
-- Đọc và ghi file trực tiếp ở configuration phase khi chỉ cần làm việc đó lúc task chạy.
-- Tự tải dependency bằng HTTP thay vì dùng dependency management.
-- Tự gọi compiler bằng shell trong khi Gradle đã có `JavaCompile`.
-- Dùng vòng lặp thay đổi task graph theo trạng thái máy cá nhân không được mô tả.
-- Đặt mọi thao tác vào một task lớn khiến khó tái sử dụng và xác định nguyên nhân lỗi.
-- Đọc biến môi trường hoặc thời gian hệ thống trong action nhưng không khai báo giá trị đó là input khi nó ảnh hưởng output.
+- Reading and writing files directly during the configuration phase when it only needs to happen when the task runs.
+- Manually downloading dependencies over HTTP instead of using dependency management.
+- Invoking the compiler via shell when Gradle already provides `JavaCompile`.
+- Using loops that alter the task graph based on undescribed local machine state.
+- Putting all operations into one giant task, making it hard to reuse and diagnose failures.
+- Reading environment variables or system time in an action without declaring those values as inputs when they affect outputs.
 
-## 11. Ảnh hưởng đến incremental build và build cache
+## 11. Impact on Incremental Builds and the Build Cache
 
-Phong cách khai báo có thể giúp Gradle hiểu cấu trúc công việc tốt hơn, nhưng chỉ viết theo phong cách khai báo không tự động làm task có thể incremental hoặc cache được. Gradle cần metadata input/output chính xác và task action đáp ứng các điều kiện tương ứng.
+A declarative style can help Gradle understand the work structure better, but simply writing in a declarative style does not automatically make a task incremental or cacheable. Gradle needs accurate input/output metadata, and the task action must satisfy the corresponding requirements.
 
-Ví dụ custom task khai báo input/output:
+Example of a custom task declaring inputs/outputs:
 
 ```groovy
 abstract class GenerateVersionFile extends DefaultTask {
@@ -394,21 +394,21 @@ tasks.register('generateVersionFile', GenerateVersionFile) {
 }
 ```
 
-Task này khai báo rõ:
+This task explicitly declares:
 
-- `versionName` là input ảnh hưởng nội dung.
-- `outputFile` là output do task tạo.
-- `@TaskAction` thực hiện thao tác ghi file.
+- `versionName` as an input affecting the content.
+- `outputFile` as the output produced by the task.
+- `@TaskAction` performs the file write operation.
 
-Khi version không đổi và output hợp lệ, Gradle có thể đánh dấu task `UP-TO-DATE`. Nếu version đổi, input thay đổi và task cần thực hiện lại. Để sử dụng build cache, task còn cần đáp ứng yêu cầu cacheability và tạo output xác định theo input đã khai báo.
+When the version has not changed and the output is valid, Gradle can mark the task `UP-TO-DATE`. If the version changes, the input changes and the task needs to run again. To use the build cache, the task also needs to meet cacheability requirements and produce deterministic outputs from the declared inputs.
 
-Ngược lại, một `doLast` đọc thêm file hoặc biến môi trường không khai báo có thể tạo output khác nhau mà Gradle không nhận biết đúng. Vì vậy, task action mệnh lệnh cần được bao quanh bởi một contract input/output khai báo rõ ràng.
+Conversely, a `doLast` block that reads extra undeclared files or environment variables may produce different outputs without Gradle properly detecting it. Therefore, an imperative task action should be wrapped in a clearly declared input/output contract.
 
-## 12. Cấu hình theo mệnh lệnh không đồng nghĩa với cấu hình động tùy tiện
+## 12. Imperative Configuration Is Not the Same as Arbitrary Dynamic Configuration
 
-Một số build script dùng `if`, `for` hoặc function để tránh lặp. Điều đó không tự động khiến build trở nên xấu. Code lập trình có thể cần thiết để tạo cấu hình có hệ thống.
+Some build scripts use `if`, `for`, or functions to avoid repetition. That does not automatically make a build bad. Programmatic code may be necessary to generate configuration systematically.
 
-Ví dụ lặp qua danh sách module để áp dụng cùng một quy tắc:
+Example of iterating over modules to apply the same rule:
 
 ```groovy
 subprojects {
@@ -416,43 +416,43 @@ subprojects {
 }
 ```
 
-Đây là code thực thi trong configuration phase, nhưng nó áp dụng một quy tắc cấu hình có chủ đích cho các project con. Cần xem xét scope và tác động của nó, không đánh giá chỉ dựa vào việc có vòng lặp hoặc closure.
+This is code executed during the configuration phase, but it applies an intentional configuration rule to subprojects. Evaluate its scope and impact rather than judging solely on the presence of a loop or closure.
 
-Điều nên tránh là logic cấu hình phụ thuộc vào trạng thái ngẫu nhiên của máy hoặc thực hiện side effect khó kiểm soát. Ví dụ, gọi mạng để quyết định task nào được đăng ký, đọc file cá nhân không commit hoặc thay đổi cấu hình dựa trên thời điểm hiện tại có thể làm build khó tái lập.
+What should be avoided is configuration logic that depends on arbitrary machine state or performs hard-to-control side effects. For example, making network calls to decide which tasks are registered, reading uncommitted personal files, or changing configuration based on the current timestamp can make builds hard to reproduce.
 
-Nếu cấu hình có nhiều điều kiện và được dùng ở nhiều project, hãy cân nhắc đưa logic vào convention plugin hoặc plugin build nội bộ. Cách đó tạo một nơi quản lý quy tắc, có thể kiểm soát phiên bản và tái sử dụng.
+If configuration has many conditionals and is used across multiple projects, consider moving that logic into a convention plugin or internal build plugin. That creates a single place to manage rules, version-control them, and reuse them.
 
-## 13. Một số nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| Gradle DSL là khai báo thuần túy | Build script là code được đánh giá; DSL cung cấp API và model có ý nghĩa với Gradle. |
-| Có `doLast` là build script sai | `doLast` phù hợp cho task action nhỏ; cần quản lý input/output và trách nhiệm của task. |
-| Có `if` hoặc vòng lặp là không được dùng | Logic có thể cần thiết; điều quan trọng là thời điểm chạy, tính xác định và tác động tới build model. |
-| Khai báo dependency chỉ là viết danh sách thư viện | Gradle dùng dependency declaration để phân giải graph, version, configuration và classpath. |
-| `dependsOn` là một lệnh chạy task trước | Đây là quan hệ dependency đưa task vào graph và yêu cầu prerequisite hoàn tất trước task phụ thuộc. |
-| Viết task action là đủ để Gradle tối ưu | Task cần khai báo input/output chính xác và đáp ứng điều kiện incremental/cache. |
-| Declarative luôn tốt hơn imperative | Nên dùng model khai báo khi có; dùng code mệnh lệnh cho thuật toán hoặc thao tác đặc thù. |
+| Gradle DSL is purely declarative | A build script is evaluated code; the DSL provides APIs and models meaningful to Gradle. |
+| Having `doLast` means the build script is wrong | `doLast` is suitable for small task actions; inputs/outputs and task responsibilities must be managed. |
+| `if` or loops must never be used | Logic can be necessary; what matters is evaluation timing, determinism, and impact on the build model. |
+| Declaring dependencies is just listing libraries | Gradle uses dependency declarations to resolve the graph, versions, configurations, and classpaths. |
+| `dependsOn` is a command to run a task first | It is a dependency relationship that brings a task into the graph and requires prerequisites to complete before the dependent task. |
+| Writing a task action is enough for Gradle to optimize | A task must declare accurate inputs/outputs and satisfy incremental/cache conditions. |
+| Declarative is always better than imperative | Use declarative models where available; use imperative code for custom algorithms or operations. |
 
-## 14. Cách tổ chức build script dễ đọc
+## 14. Organizing a Build Script for Readability
 
-Một build script có thể được tổ chức theo thứ tự giúp người đọc hiểu mô hình trước, sau đó mới xem các thao tác riêng:
+A build script can be organized in an order that helps readers understand the model first, followed by custom operations:
 
-1. Khai báo plugin và phiên bản plugin.
-2. Khai báo thông tin project như group và version.
-3. Khai báo repository và dependency.
-4. Cấu hình source set, toolchain và compiler options.
-5. Cấu hình task có sẵn bằng `tasks.named(...)`.
-6. Đăng ký lifecycle task và khai báo quan hệ dependency/order.
-7. Đăng ký custom task type hoặc task action cho công việc riêng.
-8. Tập trung logic dùng chung vào convention plugin khi nhiều project cần cùng quy tắc.
+1. Declare plugins and plugin versions.
+2. Declare project information such as group and version.
+3. Declare repositories and dependencies.
+4. Configure source sets, toolchains, and compiler options.
+5. Configure existing tasks using `tasks.named(...)`.
+6. Register lifecycle tasks and declare dependency/ordering relationships.
+7. Register custom task types or task actions for specialized work.
+8. Centralize shared logic in convention plugins when multiple projects need the same rules.
 
-Với task mới, ưu tiên `tasks.register(...)` và cấu hình lazy thay vì tạo task sớm khi chưa cần. Khi tham chiếu task đã tồn tại, dùng `tasks.named(...)` để tránh buộc Gradle cấu hình task ngay lập tức.
+For new tasks, prefer `tasks.register(...)` and lazy configuration instead of creating tasks eagerly when not yet needed. When referencing existing tasks, use `tasks.named(...)` to avoid forcing Gradle to configure the task immediately.
 
-Build script nên cho thấy project cần plugin nào, dependency nào, task nào và các task liên hệ với nhau ra sao. Người đọc không nên phải chạy từng đoạn script trong đầu để phát hiện một side effect ẩn trước khi hiểu được mô hình build.
+A build script should show which plugins, dependencies, and tasks the project needs and how tasks relate to one another. Readers should not have to mentally execute every snippet of script to uncover a hidden side effect before understanding the build model.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Cấu hình khai báo mô tả thành phần, thuộc tính và quan hệ mà build cần có. Cấu hình theo mệnh lệnh mô tả những thao tác hoặc thuật toán cụ thể để tạo ra kết quả. Gradle kết hợp cả hai: DSL giúp khai báo plugin, dependency, source set và task graph; task action thực hiện các công việc cần code.
+Declarative configuration describes the components, properties, and relationships a build requires. Imperative configuration describes specific operations or algorithms to produce a result. Gradle combines both: the DSL enables declaring plugins, dependencies, source sets, and the task graph; task actions perform work that requires code.
 
-Khi viết build, hãy dùng model và task type có sẵn cho những nhu cầu phổ biến. Đưa logic riêng vào task action hoặc task type có input/output rõ ràng. Giữ side effect trong execution phase, khai báo dependency theo nhu cầu dữ liệu và tránh để cấu hình phụ thuộc vào trạng thái máy không được kiểm soát. Cách tổ chức này giúp build dễ hiểu, dễ tái lập và tận dụng được cơ chế quản lý task của Gradle.
+When writing builds, use built-in models and task types for common needs. Put custom logic into task actions or task types with clear inputs/outputs. Keep side effects in the execution phase, declare dependencies based on data needs, and avoid letting configuration depend on uncontrolled machine state. This organization keeps builds understandable, reproducible, and able to leverage Gradle's task management mechanisms.

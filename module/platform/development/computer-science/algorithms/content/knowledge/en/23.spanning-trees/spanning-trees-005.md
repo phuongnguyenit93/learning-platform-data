@@ -1,119 +1,119 @@
-# Thuật toán Prim với các cách chọn cạnh
+# Prim's Algorithm with Edge Selection Variants
 
-**Prim** là thuật toán tham lam tìm **cây khung nhỏ nhất** (*minimum spanning tree – MST*) của **đồ thị vô hướng, có trọng số, liên thông**. Thay vì xét tất cả cây có thể tạo, Prim bắt đầu từ một đỉnh, duy trì tập S gồm các đỉnh đã nằm trong cây, rồi liên tục chọn **cạnh nhẹ nhất nối từ S ra một đỉnh chưa thuộc S**. Mỗi lần chọn, cây tăng thêm đúng một đỉnh và một cạnh. Khi S chứa tất cả V đỉnh, kết quả có V−1 cạnh, liên thông và tổng trọng số nhỏ nhất.
+**Prim** is a greedy algorithm for finding a **minimum spanning tree (MST)** of a **connected, weighted, undirected graph**. Rather than inspecting all possible trees, Prim starts from one vertex, maintains a set `S` of vertices already in the tree, and repeatedly selects the **lightest edge connecting `S` to a vertex outside `S`**. Each step adds exactly one vertex and one edge to the tree. Once `S` contains all `V` vertices, the result has `V−1` edges, is connected, and has the minimum total weight.
 
-Có nhiều cách thực hiện đúng cùng quy tắc chọn cạnh này:
+There are several ways to implement this exact same edge-selection rule:
 
-1. **Quét ma trận/khóa đỉnh**: tìm ứng viên nhỏ nhất bằng một vòng quét các đỉnh, đơn giản, thích hợp với đồ thị dày.
-2. **Prim lazy với hàng đợi ưu tiên chứa cạnh**: đưa các cạnh ứng viên vào min-heap; khi lấy ra phải **bỏ cạnh cũ** nếu đầu đích đã nằm trong cây.
-3. **Prim eager với khóa tốt nhất của từng đỉnh**: với mỗi v chưa chọn, duy trì trọng số nhỏ nhất của cạnh nối v tới tập S và một đỉnh cha tương ứng; dùng indexed min-heap hoặc min-heap thường với bản ghi cũ (*lazy decrease-key*).
+1. **Matrix / vertex-key scan**: find the smallest candidate by scanning vertices in a loop; simple and suited to dense graphs.
+2. **Lazy Prim with a priority queue of edges**: push candidate edges into a min-heap; upon popping, **skip stale edges** whose destination vertex is already in the tree.
+3. **Eager Prim with the best key per vertex**: for each unselected vertex `v`, maintain the minimum weight of an edge connecting `v` to `S` and its corresponding parent vertex; use an indexed min-heap or a standard min-heap with stale entries (*lazy decrease-key*).
 
-Ba cách đều dựa trên **tính chất đường cắt** (*cut property*) và đều đúng nếu xử lý trạng thái, chiều cạnh, điều kiện chọn, cùng trường hợp hòa trọng số một cách nhất quán. Chúng có **chi phí thời gian/bộ nhớ khác nhau**, nhưng không làm đổi định nghĩa MST.
+All three rely on the **cut property** and are all correct provided state, edge direction, selection conditions, and weight ties are handled consistently. They have **different time and memory costs**, without changing the MST definition.
 
-Bài học trình bày chứng minh tính đúng, mô phỏng chọn cạnh, xử lý đồ thị không liên thông thành **rừng khung nhỏ nhất** (*minimum spanning forest – MSF*), so sánh ba cách chọn cạnh và một chương trình **Java 17+** hoàn chỉnh. Ví dụ có cạnh âm, cạnh song song, self-loop và đỉnh cô lập để làm rõ điểm dễ sai.
+This lesson covers the correctness proof, edge-selection trace, handling disconnected graphs as a **minimum spanning forest (MSF)**, comparing the three selection variants, and a complete **Java 17+** program. Examples include negative weights, parallel edges, self-loops, and isolated vertices to highlight common pitfalls.
 
-## 1. Cây khung và tổng trọng số
+## 1. Spanning Tree and Total Weight
 
-Cho đồ thị vô hướng có trọng số \(G=(V,E,w)\). Một **cây khung** là tập cạnh:
+Given a weighted undirected graph \(G=(V,E,w)\). A **spanning tree** is an edge set:
 
-- Chứa tất cả các đỉnh V.
-- Liên thông: từ mỗi đỉnh tới được mọi đỉnh khác.
-- Không có chu trình.
-- Có đúng \(V-1\) cạnh nếu \(V\ge1\).
+- Containing all `V` vertices.
+- Connected: every vertex is reachable from every other vertex.
+- Acyclic.
+- Having exactly \(V-1\) edges when \(V\ge1\).
 
-**MST** là cây khung có tổng trọng số cạnh nhỏ nhất:
+An **MST** is a spanning tree with minimum total edge weight:
 
 \[
 w(T)=\sum_{e\in T}w(e),\qquad
-T_{\min}\in\arg\min_{\text{cây khung }T} w(T).
+T_{\min}\in\arg\min_{\text{spanning tree }T} w(T).
 \]
 
-MST tối ưu **tổng trọng số của cả cây**, không nhất thiết làm cho đường đi từ một gốc tới từng đỉnh ngắn nhất. Đừng nhầm MST với **shortest-path tree** của Dijkstra hoặc Bellman–Ford.
+An MST optimizes **the total weight of the whole tree**, not necessarily minimizing the path length from a root to each vertex. Do not confuse an MST with a **shortest-path tree** from Dijkstra or Bellman–Ford.
 
-Nếu graph **không liên thông**, không tồn tại một cây khung của **toàn đồ thị**. Ta có thể thay mục tiêu bằng **rừng khung nhỏ nhất** (*MSF*): với mỗi thành phần liên thông, chọn MST của thành phần đó; hợp các cây là MSF.
+If the graph is **disconnected**, no spanning tree exists for **the entire graph**. We can change the goal to a **minimum spanning forest (MSF)**: for each connected component, choose an MST of that component; the union of those trees is the MSF.
 
-Cạnh có trọng số **âm** hoàn toàn được phép trong MST. Prim chỉ so sánh trọng số cạnh cắt, không yêu cầu trọng số không âm. Điều kiện “không có cạnh âm” của **Dijkstra** không được chuyển sang Prim.
+Edges with **negative** weights are completely allowed in an MST. Prim only compares crossing-edge weights and does not require non-negative weights. Dijkstra's "no negative edges" restriction does not transfer to Prim.
 
-### Đồ thị được xét phải vô hướng
+### The Graph Must Be Undirected
 
-Nếu có cạnh \(\{u,v\}\), đi từ u sang v hoặc ngược lại đều được. Một danh sách kề thực tế thường lưu **hai cung** để biểu diễn cùng **một cạnh vô hướng**: u→v và v→u. Điều này không biến bài toán thành MST có hướng.
+If edge \(\{u,v\}\) exists, traversing from `u` to `v` or vice versa is allowed. A practical adjacency list typically stores **two arcs** to represent **one undirected edge**: `u→v` and `v→u`. This does not turn the problem into a directed MST.
 
-Bài toán chọn cây có hướng gốc và cung đi vào mỗi đỉnh (minimum arborescence) là một bài **khác**; không thể chạy nguyên Prim rồi khẳng định đáp án tối ưu cho graph có hướng.
+Choosing a rooted directed tree with incoming arcs to each vertex (minimum arborescence) is a **different** problem; you cannot run standard Prim and claim the output is optimal for a directed graph.
 
-## 2. Tính chất đường cắt: cơ sở để chọn cạnh tham lam
+## 2. The Cut Property: Basis for Greedy Edge Selection
 
-Một **đường cắt** (*cut*) chia tập đỉnh thành hai phần S và \(V\setminus S\). Một cạnh **băng qua đường cắt** khi có đúng một đầu mút ở S, đầu còn lại ở ngoài S.
+A **cut** partitions the vertex set into two parts `S` and \(V\setminus S\). An edge **crosses the cut** when it has exactly one endpoint in `S` and the other outside `S`.
 
-Khi Prim đang xây cây, S chính là tập các đỉnh **đã được chọn**. Ứng viên hợp lệ phải:
+While Prim builds a tree, `S` is the set of vertices **already selected**. A valid candidate must satisfy:
 
 \[
 u\in S,\quad v\notin S,\quad e=\{u,v\}\in E.
 \]
 
-Prim chọn:
+Prim picks:
 
 \[
-e^*\in\arg\min\{w(e):e\text{ băng qua }(S,V\setminus S)\}.
+e^*\in\arg\min\{w(e):e\text{ crosses }(S,V\setminus S)\}.
 \]
 
-**Không phải chọn cạnh nhẹ nhất toàn đồ thị** và cũng không phải chọn cạnh nhẹ nhất kề đỉnh vừa thêm. Cạnh phải đi từ **bất kỳ đỉnh đã chọn nào** ra ngoài tập S.
+**It does not pick the globally lightest edge in the graph**, nor does it only pick the lightest edge incident to the most recently added vertex. The edge can leave **any already-selected vertex** toward outside `S`.
 
-### Chứng minh bằng phép đổi cạnh (exchange argument)
+### Proof by Exchange Argument
 
-Giả sử A là tập cạnh Prim đã chọn, A nằm trong ít nhất một MST T. Xét cạnh e có trọng số nhỏ nhất qua đường cắt S–bên ngoài, với S chứa các đỉnh hiện có của cây A.
+Suppose `A` is the edge set Prim has selected so far, and `A` lies inside at least one MST `T`. Consider an edge `e` of minimum weight crossing the cut between `S` and the outside, where `S` contains the current vertices of tree `A`.
 
-- Nếu \(e\in T\), thêm e vẫn tương thích với MST T.
-- Nếu \(e\notin T\), thêm e vào T tạo đúng một chu trình.
-- Vì e băng qua đường cắt S–\(V\setminus S\), chu trình phải có ít nhất một cạnh khác f cũng băng qua đường cắt.
-- Do e là cạnh nhẹ nhất qua đường cắt, \(w(e)\le w(f)\).
-- Thay f bằng e được cây khung \(T'=T-f+e\) có \(w(T')\le w(T)\). Vì T là MST, T' cũng là MST.
-- Chọn f không thuộc A (những cạnh trong A nối bên trong S), nên T' vẫn chứa A và chứa thêm e.
+- If \(e\in T\), adding `e` remains compatible with MST `T`.
+- If \(e\notin T\), adding `e` to `T` creates exactly one cycle.
+- Since `e` crosses the cut `S–`\(V\setminus S\), the cycle must contain at least one other edge `f` that also crosses the cut.
+- Since `e` is a lightest edge crossing the cut, \(w(e)\le w(f)\).
+- Replacing `f` with `e` yields spanning tree \(T'=T-f+e\) with \(w(T')\le w(T)\). Since `T` is an MST, `T'` is also an MST.
+- Because `f` is not in `A` (edges in `A` connect inside `S`), `T'` still contains `A` as well as `e`.
 
-Vậy sau mỗi bước Prim, **tập cạnh đã chọn vẫn có thể mở rộng thành một MST**. Khi đủ V−1 cạnh, chính tập cạnh ấy là một MST.
+Thus after every Prim step, **the selected edge set can still be extended to an MST**. Once `V−1` edges are chosen, that edge set itself is an MST.
 
-Lập luận vẫn đúng nếu có **trọng số âm hoặc nhiều cạnh bằng nhau**. Nếu hai cạnh cùng nhẹ nhất qua đường cắt, cả hai đều có thể là lựa chọn an toàn; đồ thị có thể có **nhiều MST khác nhau nhưng cùng tổng trọng số tối ưu**.
+The argument holds even with **negative weights or tied edges**. If two edges tie for lightest across the cut, either is a safe choice; a graph can have **multiple distinct MSTs with the same optimal total weight**.
 
-### Vì sao không chọn cạnh nội bộ?
+### Why Not Select Internal Edges?
 
-Nếu cả hai đầu u,v đã ở S, cạnh u–v **không thêm đỉnh mới**. Thêm nó vào cây đang liên thông trên S sẽ tạo chu trình. Dù cạnh rất nhẹ hoặc âm, nó **không phải ứng viên cắt hợp lệ** tại thời điểm ấy.
+If both endpoints `u,v` are already in `S`, edge `u–v` **adds no new vertex**. Adding it to the connected tree on `S` would create a cycle. Even if very light or negative, it is **not a valid crossing candidate** at that time.
 
-Vì vậy tiêu chí “đang có cạnh trọng số nhỏ nhất trong heap” mới chỉ là **một nửa**: trước khi thêm phải kiểm tra cạnh đó **thực sự nối tập đã chọn với một đỉnh chưa chọn**.
+Therefore, "having the smallest weight currently in the heap" is only **half** the rule: before accepting an edge, verify it **actually connects the selected set to an unselected vertex**.
 
-## 3. Ví dụ xuyên suốt: ba thành phần và trọng số đặc biệt
+## 3. Running Example: Three Components and Special Weights
 
-Xét graph vô hướng có **9 đỉnh** `0..8`. Các cạnh theo thứ tự đầu vào:
+Consider an undirected graph with **9 vertices** `0..8`. Edges in input order:
 
-| Cạnh | Trọng số | Ghi chú |
+| Edge | Weight | Notes |
 |---|---:|---|
-| 0–1 | 4 | Liên kết đầu tiên từ 0 |
-| 0–2 | 3 | Nhẹ hơn 0–1 |
-| 1–2 | 1 | Cạnh rất nhẹ giữa 1 và 2 |
-| 1–3 | 2 | Mở rộng sang 3 |
-| 2–3 | 4 | Cạnh thay thế |
-| 2–4 | 5 | Cạnh thay thế |
-| 3–4 | 2 | Mở rộng sang 4 |
-| 3–5 | 3 | Một ứng viên để đến 5 |
-| 4–5 | 3 | Hòa trọng số cho đường tới 5 |
-| 6–7 | **−2** | Thành phần thứ hai, cạnh âm |
-| 1–1 | **−20** | **Self-loop:** không thể thuộc cây |
-| 0–2 | 6 | **Cạnh song song:** kém hơn cạnh 0–2 trọng số 3 |
-| Đỉnh 8 | — | Cô lập |
+| 0–1 | 4 | First link from 0 |
+| 0–2 | 3 | Lighter than 0–1 |
+| 1–2 | 1 | Very light edge between 1 and 2 |
+| 1–3 | 2 | Expands to 3 |
+| 2–3 | 4 | Alternative edge |
+| 2–4 | 5 | Alternative edge |
+| 3–4 | 2 | Expands to 4 |
+| 3–5 | 3 | One candidate to reach 5 |
+| 4–5 | 3 | Tied weight for path to 5 |
+| 6–7 | **−2** | Second component, negative edge |
+| 1–1 | **−20** | **Self-loop:** cannot belong to a tree |
+| 0–2 | 6 | **Parallel edge:** worse than edge 0–2 of weight 3 |
+| Vertex 8 | — | Isolated |
 
-Đồ thị có ba **thành phần liên thông**:
+The graph has three **connected components**:
 
 ~~~text
-Thành phần A: {0,1,2,3,4,5}
-Thành phần B: {6,7}
-Thành phần C: {8}
+Component A: {0,1,2,3,4,5}
+Component B: {6,7}
+Component C: {8}
 ~~~
 
-Không có **một MST toàn graph 9 đỉnh**, vì không có cạnh nối A với B và C. Nhưng có **MSF**, gồm một MST của A, cạnh 6–7, và cây đơn đỉnh 8.
+There is no **single MST for the whole 9-vertex graph**, because no edges connect A to B and C. However, an **MSF** exists, consisting of an MST of A, edge `6–7`, and single-vertex tree `8`.
 
-### Mô phỏng Prim từ đỉnh 0
+### Tracing Prim from Vertex 0
 
-Ban đầu \(S=\{0\}\), tập cạnh được chọn rỗng.
+Initially \(S=\{0\}\), selected edge set empty.
 
-| Bước | S trước khi chọn | Cạnh nhẹ nhất **qua đường cắt** | S sau khi chọn | Tổng phần A |
+| Step | `S` before selection | Lightest edge **crossing cut** | `S` after selection | Component A total |
 |---:|---|---|---|---:|
 | 1 | {0} | 0–2 (3) | {0,2} | 3 |
 | 2 | {0,2} | 1–2 (1) | {0,1,2} | 4 |
@@ -121,78 +121,78 @@ Ban đầu \(S=\{0\}\), tập cạnh được chọn rỗng.
 | 4 | {0,1,2,3} | 3–4 (2) | {0,1,2,3,4} | 8 |
 | 5 | {0,1,2,3,4} | 3–5 (3) | {0,1,2,3,4,5} | **11** |
 
-Tổng MST của thành phần A là \(3+1+2+2+3=11\).
+The MST sum of component A is \(3+1+2+2+3=11\).
 
-Tại bước 2, cạnh 1–2 (1) được xét **dù đỉnh mới nhất là 2**. Prim nhìn mọi cạnh qua S: cạnh từ 0 hoặc 2 ra ngoài đều là ứng viên.
+At step 2, edge `1–2 (1)` is chosen **even though the newest vertex is 2**. Prim inspects all edges crossing `S`: edges leaving 0 or 2 are both candidates.
 
-Sau khi chọn 1–2, cạnh này trở thành **cạnh nội bộ của S**. Nó không được chọn lại dù vẫn có trọng số 1. Ở bước 5, 3–5 và 4–5 cùng có trọng số 3; ví dụ chọn **3–5** theo quy tắc ưu tiên đã công bố, nhưng chọn 4–5 cũng có thể cho một MST hợp lệ cùng tổng.
+After choosing `1–2`, that edge becomes an **internal edge of `S`**. It cannot be selected again despite weighing 1. At step 5, `3–5` and `4–5` both have weight 3; the example picks **`3–5`** under the stated tie-breaking rule, though picking `4–5` also gives a valid MST with the same sum.
 
-Thành phần B có đúng một cạnh 6–7 trọng số −2. Thành phần C chỉ có đỉnh 8, nên không cần cạnh. Tổng MSF:
+Component B has just edge `6–7` of weight −2. Component C has only vertex 8, needing no edges. MSF total:
 
 \[
 \boxed{11+(-2)+0=9},
 \]
 
-số cạnh được chọn là \(5+1+0=6=9-3\), đúng bằng **V − số thành phần**.
+and the number of selected edges is \(5+1+0=6=9-3\), matching **`V − component count`**.
 
-**Self-loop 1–1 trọng số −20 không được chọn** dù rất âm, vì nó không nối hai đỉnh phân biệt và tạo chu trình độ dài 1. Cạnh song song 0–2 trọng số 6 cũng không giúp cải thiện MST.
+**Self-loop `1–1` of weight −20 is not selected** despite being very negative, because it connects no two distinct vertices and forms a length-1 cycle. Parallel edge `0–2` of weight 6 also cannot improve the MST.
 
-## 4. Bất biến của Prim
+## 4. Prim's Invariant
 
-Trong một thành phần liên thông đang xử lý, duy trì:
+Within a connected component being processed, maintain:
 
-1. **S** chứa chính các đỉnh đã được đưa vào cây.
-2. Tập cạnh A đã chọn tạo thành **một cây** trên S: không chu trình, liên thông và có \(|S|-1\) cạnh khi S không rỗng.
-3. A là một **tập cạnh an toàn**: tồn tại ít nhất một MST của thành phần đang xét chứa toàn bộ A.
-4. Ứng viên tiếp theo được xét từ các cạnh **băng qua đường cắt** S–các đỉnh chưa chọn.
-5. Khi không còn cạnh băng qua đường cắt, ta đã hoàn thành **toàn bộ thành phần liên thông** chứa gốc đó.
+1. **`S`** contains exactly the vertices already added to the tree.
+2. The selected edge set `A` forms **a tree** on `S`: acyclic, connected, and having \(|S|-1\) edges when `S` is non-empty.
+3. `A` is a **safe edge set**: at least one MST of the current component contains all of `A`.
+4. Next candidates come from edges **crossing the cut** between `S` and unselected vertices.
+5. Once no edges cross the cut, the **entire connected component** containing that root is complete.
 
-**Cơ sở:** bắt đầu bằng một đỉnh gốc, A rỗng. Một đỉnh là cây hợp lệ và A nằm trong mọi MST của thành phần.
+**Base case:** starting with a single root vertex, `A` is empty. One vertex is a valid tree and `A` lies in every MST of the component.
 
-**Bước quy nạp:** chọn cạnh nhẹ nhất qua đường cắt, nối một đỉnh mới vào S. Không thể tạo chu trình vì đỉnh mới chưa thuộc S. Tính chất đường cắt bảo toàn tính an toàn của A.
+**Inductive step:** picking a lightest edge crossing the cut connects a new vertex into `S`. It cannot create a cycle because the new vertex was not in `S`. The cut property preserves the safety of `A`.
 
-**Kết thúc:** nếu thành phần liên thông có k đỉnh, sau k−1 bước S chứa cả k đỉnh, A có k−1 cạnh. Vì A an toàn và đã là cây khung của thành phần, A là MST.
+**Termination:** if the connected component has `k` vertices, after `k−1` steps `S` holds all `k` vertices and `A` has `k−1` edges. Since `A` is safe and is already a spanning tree of the component, `A` is an MST.
 
-**Không liên thông:** khi hết cạnh cắt nhưng vẫn còn đỉnh khác chưa chọn, thuật toán **không được giả định toàn graph đã có MST**; nó có thể bắt đầu một cây mới và trả về **MSF**.
+**Disconnected:** when crossing edges run out while other vertices remain unselected, the algorithm **must not assume the whole graph has an MST**; it can start a new tree and return an **MSF**.
 
-## 5. Cách thứ nhất: Prim quét khóa đỉnh trong ma trận
+## 5. Variant 1: Prim Scanning Vertex Keys in a Matrix
 
-Với ma trận trọng số `weight[u][v]`, ta có thể duy trì:
+Given weight matrix `weight[u][v]`, we can maintain:
 
 ~~~text
-inTree[v] = đã thuộc S?
-key[v] = trọng số nhẹ nhất đã biết để nối v từ S
-parent[v] = đầu mút trong S của cạnh có trọng số key[v]
+inTree[v] = already in S?
+key[v] = lightest known weight to connect v from S
+parent[v] = endpoint in S of the edge with weight key[v]
 ~~~
 
-Khởi động một thành phần bằng gốc r; đánh dấu r đã thuộc S và cập nhật khóa cho các neighbor chưa chọn. Sau đó lặp:
+Start a component at root `r`; mark `r` as in `S` and update keys for unselected neighbors. Then repeat:
 
-1. **Quét tất cả đỉnh chưa vào cây**, chọn v có `key[v]` nhỏ nhất.
-2. Thêm cạnh `parent[v]–v`, đưa v vào S.
-3. Quét hàng `weight[v][*]`; nếu cạnh v–u nhẹ hơn `key[u]` đang có, cập nhật `key[u]` và `parent[u]=v`.
-4. Nếu không còn đỉnh chưa chọn nào có khóa hữu hạn, thành phần hiện tại đã xong; nếu làm MSF thì chuyển sang gốc chưa chọn khác.
+1. **Scan all vertices not yet in the tree**, pick `v` with minimum `key[v]`.
+2. Add edge `parent[v]–v`, bringing `v` into `S`.
+3. Scan row `weight[v][*]`; if edge `v–u` is lighter than current `key[u]`, update `key[u]` and `parent[u]=v`.
+4. If no unselected vertex has a finite key, the current component is done; for an MSF, move to another unselected root.
 
-**Điểm quan trọng:** `key[v]` là **trọng số của một cạnh nối v vào S**, không phải tổng đường đi từ gốc tới v. Tính tổng đường đi thay vì trọng số một cạnh sẽ biến bài toán sang ý nghĩa khác, làm sai Prim.
+**Crucial point:** `key[v]` is **the weight of a single edge connecting `v` to `S`**, not the total path length from the root to `v`. Accumulating path length instead of a single edge weight changes the objective and breaks Prim.
 
-### Đỉnh có cạnh trọng số rất lớn
+### Edges with Very Large Weights
 
-Trong cài đặt đơn giản, nhiều người khởi tạo `key[v]=INF`. Nếu `INF` là một số hữu hạn như `Long.MAX_VALUE`, một cạnh có trọng số đúng bằng giá trị đó có thể bị nhầm là “không có cạnh”. Ví dụ Java phía dưới dùng **`Long[][]` với `null` nghĩa là không có cạnh** và mảng `Long[] best` với `null` nghĩa là chưa tìm được cạnh nối, nên không nhầm các giá trị trọng số hợp lệ với sentinel.
+In simple implementations, many people initialize `key[v]=INF`. If `INF` is a finite number like `Long.MAX_VALUE`, an edge whose weight literally equals that value could be mistaken for "no edge." The Java example below uses **`Long[][]` with `null` meaning no edge** and `Long[] best` with `null` meaning no connecting edge found yet, avoiding sentinel collisions with valid weights.
 
-### Độ phức tạp
+### Complexity
 
-Xây ma trận từ danh sách cạnh tốn O(V²+E) thời gian để cấp phát/điền và O(V²) bộ nhớ. Mỗi lần chọn đỉnh bằng cách quét V đỉnh, tối đa V lần; mỗi lần chọn có thể quét cả hàng ma trận V ô. Tổng thời gian của phần Prim là:
+Building the matrix from an edge list takes `O(V²+E)` time to allocate/fill and `O(V²)` memory. Each vertex selection scans `V` vertices, at most `V` times; each selection may scan an entire matrix row of `V` entries. Total time for Prim is:
 
 \[
 \boxed{O(V^2)}.
 \]
 
-Cách này dễ hiểu, không cần priority queue và phù hợp khi graph **dày** (\(E\) gần \(V^2\)) hoặc khi ma trận kề đã có sẵn. Với graph thưa rất lớn, bộ nhớ O(V²) có thể không phù hợp.
+This variant is easy to follow, needs no priority queue, and fits **dense** graphs (\(E\) near \(V^2\)) or when an adjacency matrix is already provided. For very large sparse graphs, `O(V²)` memory may be impractical.
 
-## 6. Cách thứ hai: Prim lazy – min-heap chứa cạnh
+## 6. Variant 2: Lazy Prim — Min-Heap Storing Edges
 
-Thay vì giữ một khóa tốt nhất cho từng đỉnh, **lazy Prim** đưa **các cạnh ứng viên** vào một min-heap theo trọng số.
+Instead of keeping one best key per vertex, **lazy Prim** pushes **candidate edges** into a min-heap ordered by weight.
 
-Mã giả cho một thành phần:
+Pseudocode for one component:
 
 ~~~text
 mark root as inTree
@@ -212,39 +212,39 @@ while heap not empty:
             heap.push(edge.to, next, weight)
 ~~~
 
-Mọi cạnh được đưa vào heap đều có **đầu from đã thuộc S tại thời điểm thêm**, còn đầu to ở ngoài S lúc ấy. Về sau to có thể đã thuộc S qua một đường khác, làm bản ghi trở thành **stale** (*lỗi thời*); phải kiểm tra lại khi pop.
+Every edge pushed into the heap had **`from` already in `S` at push time**, while `to` was outside `S` then. Later `to` might enter `S` via another path, making the entry **stale**; we must recheck upon popping.
 
-### Tại sao phải bỏ bản ghi cũ?
+### Why Must Stale Entries Be Skipped?
 
-Từ đỉnh 0 có thể đưa vào heap cạnh 0–1(4) và 0–2(3). Sau khi chọn 0–2(3), ta khám phá thêm 1–2(1). Khi 1–2(1) được chọn, đỉnh 1 đã vào cây; bản ghi 0–1(4) còn trong heap nhưng bây giờ **cả hai đầu đã ở S**. Nếu vẫn thêm 0–1(4), ta tạo chu trình 0–2–1–0 và không còn MST.
+From vertex 0 we might push edges `0–1(4)` and `0–2(3)`. After picking `0–2(3)`, we discover `1–2(1)`. Once `1–2(1)` is picked, vertex 1 enters the tree; `0–1(4)` remains in the heap, yet now **both endpoints are in `S`**. Adding `0–1(4)` would form cycle `0–2–1–0`, violating the MST property.
 
-Do đó trong bản lazy, **popMin không đồng nghĩa cạnh được chọn**. Điều kiện chọn là: cạnh pop ra thật sự đưa một **đỉnh mới** vào cây.
+Hence in the lazy variant, **`popMin` does not automatically mean the edge is selected**. The acceptance rule is: the popped edge genuinely brings a **new vertex** into the tree.
 
-### Hệ quả về độ phức tạp
+### Complexity Implications
 
-Mỗi cạnh vô hướng được xem từ hai đầu qua danh sách kề, nhưng với cách chỉ push tới đỉnh chưa chọn, mỗi cạnh được push tối đa một lần ở thời điểm một đầu mới vào S. Với graph nhiều cạnh song song, số bản ghi trong heap có thể đạt O(E).
+Each undirected edge is seen from both endpoints via the adjacency list, yet when pushing only toward unselected vertices, each edge is pushed at most once when an endpoint first enters `S`. On graphs with many parallel edges, heap entries can reach `O(E)`.
 
-Thời gian:
+Time:
 
 \[
 O((V+E)\log(E+1))
 \]
 
-là một cận dễ hiểu khi dùng binary heap, cộng chi phí xây adjacency list. Với graph đơn \(E\le O(V^2)\), thường viết **O(E log V)** cho phần có cạnh khi E không quá nhỏ. Bộ nhớ phụ cho heap là **O(E)**, ngoài visited O(V) và graph O(V+E).
+is a clean upper bound with a binary heap, including building the adjacency list. For simple graphs \(E\le O(V^2)\), this is often written **`O(E log V)`** for the edge part when `E` is not tiny. Auxiliary space for the heap is **`O(E)`**, plus `O(V)` for `visited` and `O(V+E)` for the graph.
 
-Lazy Prim thường dễ triển khai, nhưng có thể dùng **nhiều bộ nhớ hơn** eager Prim nếu có vô số ứng viên lỗi thời trong heap.
+Lazy Prim is usually simple to implement, though it can use **more memory than** eager Prim if heaps accumulate many stale candidates.
 
-## 7. Cách thứ ba: Prim eager – khóa nhỏ nhất của mỗi đỉnh
+## 7. Variant 3: Eager Prim — Minimum Key per Vertex
 
-**Eager Prim** nhìn bài toán từ phía **đỉnh chưa chọn**:
+**Eager Prim** views the problem from the perspective of **unselected vertices**:
 
 \[
 key[v]=\min\{w(u,v): u\in S,\{u,v\}\in E\}.
 \]
 
-Khi thêm một đỉnh u vào S, ta kiểm tra các neighbor v ở ngoài S và **cải thiện khóa** nếu cạnh u–v nhẹ hơn.
+When adding vertex `u` to `S`, inspect neighbors `v` outside `S` and **improve their key** if edge `u–v` is lighter.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 for each v:
@@ -265,85 +265,85 @@ while exists outside vertex with defined best:
             parent[x] = v
 ~~~
 
-Khác với lazy chứa nhiều **cạnh** tới cùng một đỉnh v, eager về mặt logic chỉ cần **một ứng viên tốt nhất cho v**.
+Unlike lazy Prim, which stores many **edges** to the same vertex `v`, eager Prim logically needs only **one best candidate for `v`**.
 
-### Hai kiểu priority queue
+### Two Types of Priority Queue
 
-**Indexed min-heap có decrease-key:** mỗi đỉnh chưa chọn có tối đa một entry. Khi khóa giảm, cập nhật vị trí của v trong heap. Với binary heap có index-map, thời gian thường **O((V+E)log V)** và heap O(V), đồ thị O(V+E).
+**Indexed min-heap with decrease-key:** each unselected vertex has at most one entry. When a key decreases, update `v`'s position in the heap. With an index-mapped binary heap, time is typically **`O((V+E)log V)`** with `O(V)` heap space and `O(V+E)` graph space.
 
-**PriorityQueue Java thông thường:** không có thao tác decrease-key theo chỉ số. Ta có thể **đẩy bản ghi khóa mới** mỗi khi tìm được một cạnh tốt hơn; bản ghi cũ được bỏ khi pop nếu không còn khớp với `best[v]`/parent. Đây là cách **eager theo khóa** nhưng **lazy trong việc loại heap entry**.
+**Standard Java `PriorityQueue`:** lacks an indexed decrease-key operation. We can **push a new key entry** whenever a better edge is found; old entries are skipped upon popping if they no longer match `best[v]`/`parent`. This is **eager in tracking keys** yet **lazy in discarding stale heap entries**.
 
-Mã Java dưới đây dùng cách thứ hai để giữ mã đơn giản. Bảng `best[v]` chỉ giữ **một cạnh tốt nhất về mặt logic**, nhưng hàng đợi có thể chứa O(E) bản ghi, nên **không được tuyên bố O(V) bộ nhớ heap cho chính phiên bản này**. Chi phí heap trong bản này gần dạng O(E log(E+1)); muốn heap thật sự O(V), cần indexed heap hoặc cấu trúc decrease-key thích hợp.
+The Java code below uses this second approach to stay concise. The `best[v]` array logically maintains **one best edge**, yet the queue can contain `O(E)` entries, so **do not claim `O(V)` heap memory for this specific version**. Heap cost here is closer to `O(E log(E+1))`; to get true `O(V)` heap space, use an indexed heap or proper decrease-key structure.
 
-### Khác biệt “chọn cạnh” giữa lazy và eager
+### Edge-Selection Difference Between Lazy and Eager
 
-- **Lazy:** chọn **bản ghi cạnh nhẹ nhất** đang hợp lệ qua đường cắt.
-- **Eager:** chọn **đỉnh chưa vào cây có khóa tốt nhất**, tương ứng cạnh nhẹ nhất hiện nối đỉnh đó với S.
-- Cả hai giải cùng phép tối thiểu hóa trên tập cạnh cắt, vì:
+- **Lazy:** picks the **lightest valid edge entry** crossing the cut.
+- **Eager:** picks the **out-of-tree vertex with the best key**, corresponding to the lightest edge currently joining that vertex to `S`.
+- Both solve the exact same minimization over crossing edges, since:
   \[
-  \min_{e\text{ qua cắt}}w(e)
-  =\min_{v\notin S,\;key[v]\text{ đã có}}key[v].
+  \min_{e\text{ crossing cut}}w(e)
+  =\min_{v\notin S,\;key[v]\text{ defined}}key[v].
   \]
-- Nếu có nhiều cạnh bằng trọng số, **quy tắc tie-break** có thể khiến hai cài đặt chọn những cạnh khác nhau nhưng vẫn cùng tổng MST tối ưu.
+- Under equal-weight edges, **tie-breaking rules** may cause the two implementations to pick different edges while achieving the same optimal MST total.
 
-## 8. Quy tắc hòa trọng số và kết quả có nhiều MST
+## 8. Tie-Breaking Rules and Multiple MSTs
 
-Khi nhiều cạnh băng qua đường cắt cùng có trọng số thấp nhất, tính chất đường cắt nói rằng **mọi lựa chọn nhẹ nhất đều an toàn**. Vì thế Prim không nhất thiết trả **một danh sách cạnh duy nhất** nếu graph có trọng số bằng nhau.
+When multiple edges crossing the cut share the same minimum weight, the cut property guarantees **any lightest choice is safe**. Thus Prim need not return **a single unique edge list** when the graph has equal weights.
 
-Để bài kiểm tra và stdout tái lập, có thể quy định thứ tự phụ:
+For reproducible tests and stdout, secondary ordering can be defined:
 
-- Với **lazy cạnh**, so sánh theo `(weight, min(u,v), max(u,v), edgeId)`.
-- Với **eager khóa đỉnh**, so sánh theo `(key, vertexId)`, và khi v nhận hai cạnh có cùng trọng số thì ưu tiên parent có ID nhỏ hơn, sau đó edgeId.
-- Với **quét ma trận**, khi khóa bằng nhau chọn vertex ID nhỏ hơn; khi cập nhật khóa bằng nhau ưu tiên parent ID nhỏ hơn.
+- For **lazy edge**, compare by `(weight, min(u,v), max(u,v), edgeId)`.
+- For **eager vertex key**, compare by `(key, vertexId)`, and when `v` sees two edges of equal weight, prefer the smaller `parent` ID, then `edgeId`.
+- For **matrix scan**, on equal keys pick the smaller `vertex` ID; on equal key updates prefer the smaller `parent` ID.
 
-Các quy tắc phụ này **không phải điều kiện để MST đúng**; chúng chỉ tạo đầu ra ổn định.
+These secondary rules are **not required for MST correctness**; they merely produce stable output.
 
-Trong ví dụ, cạnh **3–5(3)** và **4–5(3)** có cùng trọng số. Ta dùng quy tắc ưu tiên parent nhỏ hơn để chọn **3–5(3)**. Nếu một cách cài đặt chọn 4–5(3), kết quả vẫn có thể hoàn toàn đúng. Khi so sánh các cài đặt MST trên graph có cạnh hòa, nên kiểm **tổng trọng số**, **số cạnh**, **liên thông**, **không chu trình**, và tính khả thi, thay vì luôn yêu cầu danh sách cạnh giống nhau từng phần tử.
+In the running example, edges **`3–5(3)`** and **`4–5(3)`** tie in weight. We prefer the smaller parent ID and pick **`3–5(3)`**. If another implementation picks `4–5(3)`, the result is still completely valid. When comparing MST implementations on graphs with ties, verify **total weight**, **edge count**, **connectivity**, **acyclicity**, and validity, rather than demanding element-by-element identical edge lists.
 
-## 9. Graph không liên thông: MST khác MSF
+## 9. Disconnected Graphs: MST vs. MSF
 
-Trong đồ thị có nhiều thành phần, ở một thời điểm heap/khóa của thành phần hiện tại không còn cạnh nối ra ngoài. Đây không phải lỗi thuật toán; nó chỉ nói **thành phần liên thông đang duyệt đã hoàn tất**.
+In a multi-component graph, at some point the heap/keys for the current component have no remaining edges leading outside. This is not an algorithm bug; it simply means **the current connected component is complete**.
 
-Nếu đặc tả yêu cầu **MST của toàn bộ graph** và graph không liên thông, phải báo **không tồn tại**. Nếu đặc tả cho phép **MSF**, lặp qua mọi đỉnh chưa chọn và dùng nó làm **gốc của cây tiếp theo**.
+If the specification demands an **MST of the whole graph** and the graph is disconnected, report **does not exist**. If the specification allows an **MSF**, loop over all remaining unselected vertices and use each as the **root of the next tree**.
 
-Với V đỉnh và c thành phần liên thông, MSF có:
+With `V` vertices and `c` connected components, an MSF has:
 
 \[
-\boxed{V-c\text{ cạnh}}
+\boxed{V-c\text{ edges}}
 \]
 
-và gồm đúng c cây. Một đỉnh cô lập đóng góp **một cây đơn đỉnh, không có cạnh**, không phải bị quên khỏi kết quả.
+and consists of exactly `c` trees. An isolated vertex contributes **a single-vertex tree with zero edges**, rather than being omitted from the result.
 
-Mã Java trong bài trả về **MSF**, kèm **`components`**, nên người gọi có thể phân biệt:
+The Java code below returns an **MSF** along with **`components`**, enabling callers to distinguish:
 
-- `components==1` với `V>=1`: có MST của toàn graph.
-- `components>1`: graph không liên thông; kết quả là MSF.
-- `V==0`: rừng rỗng, `components=0`, tổng trọng số 0 theo quy ước của demo.
+- `components==1` with `V>=1`: a graph-wide MST exists.
+- `components>1`: graph is disconnected; the result is an MSF.
+- `V==0`: empty forest, `components=0`, total weight 0 per demo convention.
 
-### Có cần chạy Prim từ đỉnh 0?
+### Must Prim Start at Vertex 0?
 
-Không. Trong một thành phần liên thông, Prim có thể bắt đầu từ **bất kỳ đỉnh nào**; tất cả lần chạy đúng đều trả tổng trọng số MST tối ưu. **Danh sách cạnh cụ thể** có thể khác khi có nhiều MST. Mã dùng thứ tự gốc tăng `0..V-1` để kết quả tái lập, không phải vì đỉnh 0 đặc biệt về mặt toán học.
+No. Within a connected component, Prim can start at **any vertex**; all valid runs return the optimal MST total weight. The **specific edge list** may vary when multiple MSTs exist. The code scans roots in ascending order `0..V-1` for reproducibility, not because vertex 0 is mathematically special.
 
-## 10. Java 17+: ba cách chọn cạnh trong cùng một chương trình
+## 10. Java 17+: Three Selection Variants in One Program
 
-Chương trình minh họa ba bộ giải:
+The program demonstrates three solvers:
 
-- **`primLazy`**: adjacency list + min-heap các cạnh; kiểm tra `inTree[to]` trước khi chọn.
-- **`primEager`**: adjacency list + bảng `best[v]` và parent + heap bản ghi cập nhật; bỏ entry lỗi thời.
-- **`primDense`**: ma trận trọng số tối thiểu giữa mỗi cặp đỉnh; quét toàn bộ đỉnh để chọn khóa nhỏ nhất, rồi quét hàng ma trận để cập nhật.
+- **`primLazy`**: adjacency list + min-heap of edges; checks `inTree[to]` before accepting.
+- **`primEager`**: adjacency list + `best[v]`/parent arrays + heap of update entries; skips stale entries.
+- **`primDense`**: minimum-weight matrix between vertex pairs; scans all vertices for the min key, then scans the matrix row to update.
 
-Cả ba đều trả **MSF** để xử lý đồ thị không liên thông thống nhất. Cạnh kết quả được chuẩn hóa hai đầu `u<v` khi in, nhưng thuật toán vẫn biết **đầu trong S** và **đầu mới** khi chọn.
+All three return an **MSF** to handle disconnected graphs uniformly. Output edges are normalized `u<v` for printing, while each algorithm still knows the **endpoint in `S`** and **new endpoint** during selection.
 
-**Đầu vào:**
+**Input:**
 
-- `InputEdge(u,v,weight)` là **cạnh vô hướng**. Graph builder tự thêm hai cung vào danh sách kề, trừ self-loop.
-- Cho phép **trọng số âm**, **cạnh song song**, **cạnh bằng trọng số** và **đỉnh cô lập**.
-- **Bỏ self-loop** vì nó không thể thuộc cây.
-- Dùng `Math.addExact` khi cộng tổng trọng số để không im lặng trả kết quả tràn `long`.
-- Dùng `Long` nullable cho khóa chưa tồn tại và cạnh ma trận chưa có, tránh sentinel đụng với một trọng số hợp lệ.
-- Không dùng phép trừ trọng số để làm comparator vì hiệu của hai `long` có thể overflow; dùng `Comparator.comparingLong`.
+- `InputEdge(u,v,weight)` is an **undirected edge**. The graph builder inserts both arcs into the adjacency list, excluding self-loops.
+- Allows **negative weights**, **parallel edges**, **equal weights**, and **isolated vertices**.
+- **Skips self-loops** since they cannot belong to a tree.
+- Uses `Math.addExact` when summing weights so `long` overflow fails loudly instead of silently wrapping.
+- Uses nullable `Long` for missing keys and missing matrix edges, preventing sentinel collisions with valid weights.
+- Avoids subtracting weights in comparators because the difference of two `long`s can overflow; uses `Comparator.comparingLong`.
 
-Lưu tệp **PrimEdgeSelectionDemo.java**:
+Save as **`PrimEdgeSelectionDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -640,14 +640,14 @@ public class PrimEdgeSelectionDemo {
 }
 ~~~
 
-Biên dịch/chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac PrimEdgeSelectionDemo.java
 java PrimEdgeSelectionDemo
 ~~~
 
-**Stdout chính xác của chương trình:**
+**Exact stdout of the program:**
 
 ~~~text
 Lazy weight: 9
@@ -665,176 +665,176 @@ Only isolated vertices: 3
 Invalid edge rejected: invalid edge endpoint
 ~~~
 
-### Cách đọc kết quả
+### How to Read the Output
 
-Mỗi cách thêm một đỉnh mới qua cạnh cắt nhẹ nhất. Cả ba dùng cùng đồ thị mẫu và quy tắc tie ổn định, nên ở đây trả **cùng sáu cạnh**, tổng 9. Đây chỉ là tính chất của ví dụ và tie-break đã chọn; trên graph khác, hai MST hợp lệ có thể khác cạnh nhưng vẫn cùng tổng.
+Each variant adds one new vertex via a lightest crossing edge. All three use the same sample graph and stable tie-breaking rules, so here they return **the exact same six edges**, total 9. This is just a property of the example and chosen tie-breakers; on other graphs, two valid MSTs may select different edges with the same total.
 
-**Vì sao total không bị self-loop âm chi phối?** Cạnh 1–1 (−20) không đưa một đỉnh mới vào S nên builder bỏ qua. Một thuật toán cứ lấy cạnh nhẹ nhất toàn graph sẽ chọn sai self-loop này.
+**Why isn't the total dominated by the negative self-loop?** Edge `1–1 (−20)` brings no new vertex into `S`, so the builder skips it. A naive algorithm that just picks the globally lightest edge would wrongly select this self-loop.
 
-**Vì sao 0–2(6) không được chọn?** 0–2(3) nối cùng cặp đỉnh với trọng số nhỏ hơn, nên cạnh 6 không bao giờ có ích để tạo MST tối ưu. Bản lazy/eager vẫn đọc được cạnh song song; bản dense giữ trọng số nhỏ nhất theo cặp khi xây ma trận.
+**Why isn't `0–2(6)` selected?** `0–2(3)` connects the same vertex pair with smaller weight, so the weight-6 edge can never help form an optimal MST. Lazy/eager still read the parallel edge; dense keeps the minimum weight per pair when constructing the matrix.
 
-**Vì sao có 3 components nhưng chỉ 6 edges?** Thành phần đầu có 6 đỉnh và 5 cạnh cây, thành phần 6–7 có 2 đỉnh và 1 cạnh, đỉnh 8 cô lập có 0 cạnh. Tổng cạnh đúng bằng \(V-c=9-3=6\).
+**Why 3 components yet only 6 edges?** The first component has 6 vertices and 5 tree edges, `6–7` has 2 vertices and 1 edge, and isolated vertex 8 has 0 edges. Total edges equal \(V-c=9-3=6\).
 
-### Hai điểm an toàn trong code
+### Two Safety Points in the Code
 
-**Không dùng sentinel số nguyên cho cạnh chưa có.** `Long[] best` và `Long[][] weight` phân biệt `null` với một trọng số thật, kể cả `Long.MAX_VALUE`. Tổng cạnh chọn dùng `Math.addExact`, do đó một tổng vượt phạm vi long gây lỗi rõ ràng thay vì im lặng quay vòng dấu.
+**Never use an integer sentinel for missing edges.** `Long[] best` and `Long[][] weight` distinguish `null` from a real weight, even `Long.MAX_VALUE`. The sum uses `Math.addExact`, so an overflow throws clearly instead of wrapping silently.
 
-**Không dùng heap entry cũ để gắn nhầm cha.** Bản eager lưu cùng lúc `best[v]`, `parent[v]`, `edgeId[v]`. Khi pop, nó so sánh các trường của entry với trạng thái hiện tại; entry cũ bị bỏ. Nếu chỉ so sánh trọng số mà không xử lý tie/parent, kết quả có thể khó dự đoán và dễ mất tính nhất quán của bản ghi khi có cạnh bằng nhau.
+**Never use stale heap entries to attach the wrong parent.** The eager variant tracks `best[v]`, `parent[v]`, and `edgeId[v]` together. When popping, it compares the entry's fields against current state; stale entries are skipped. Comparing only weight without checking tie/parent can produce unpredictable results and inconsistent records under ties.
 
-## 11. Chứng minh ba cách chọn đều tối ưu
+## 11. Proving All Three Variants Are Optimal
 
-Bản chất của Prim không phụ thuộc heap hay ma trận. Với mỗi cách, chứng minh hai điều:
+Prim's essence does not depend on heaps or matrices. For each variant, prove two things:
 
-**Tính hợp lệ:** trước khi thêm cạnh, một đầu của cạnh đã nằm trong S và đầu còn lại chưa nằm trong S. Thêm cạnh đó không thể tạo chu trình; sau k lần chọn, cây có k+1 đỉnh và k cạnh. Mỗi thành phần được hoàn tất khi không còn cạnh cắt.
+**Validity:** before adding an edge, one endpoint is already in `S` and the other is not. Adding it cannot create a cycle; after `k` steps, the tree has `k+1` vertices and `k` edges. Each component finishes when no crossing edges remain.
 
-**Tính tối ưu:** cạnh chọn có trọng số **nhỏ nhất trên toàn bộ đường cắt**. Theo tính chất đường cắt, cạnh đó là an toàn, giữ khả năng mở rộng thành MST. Khi không còn đỉnh trong thành phần chưa chọn, cây kết quả là MST của thành phần ấy.
+**Optimality:** the selected edge has the **minimum weight across the entire cut**. By the cut property, that edge is safe, preserving extensibility to an MST. When no unselected vertices remain in the component, the resulting tree is an MST of that component.
 
-Ta cần chứng minh cụ thể rằng mỗi cấu trúc lựa chọn thật sự trả đúng min qua cắt.
+We specifically need to confirm each selection structure returns the true minimum across the cut.
 
-### 11.1. Quét ma trận/khóa
+### 11.1. Matrix / Key Scan
 
-Với mọi v ngoài S, `key[v]` luôn bằng trọng số nhỏ nhất đã thấy của các cạnh từ **một đỉnh trong S** tới v (và parent chỉ đúng đầu u trong S của cạnh đó).
+For every `v` outside `S`, `key[v]` always equals the minimum weight seen so far among edges from **some vertex in `S`** to `v` (and `parent` points to that endpoint `u` in `S`).
 
-Tất cả cạnh cắt đều có một đầu trong S, nên khi S vừa mở rộng, quét hàng của đỉnh mới u sẽ xét hết các cạnh cắt mới xuất hiện. Mỗi lần quét toàn bộ v ngoài S để lấy min key chính là lấy min của **mọi cạnh cắt**.
+All crossing edges have one endpoint in `S`, so whenever `S` expands, scanning the newly added vertex `u`'s row examines all newly appearing crossing edges. Scanning all `v` outside `S` for the minimum key finds the minimum over **all crossing edges**.
 
-### 11.2. Lazy edge heap
+### 11.2. Lazy Edge Heap
 
-Khi một đỉnh u mới vào S, mọi cạnh u–v có v chưa ở S được đưa vào heap. Vì mỗi đầu u được xử lý lúc vào S, mỗi cạnh cắt hiện thời hoặc đã có entry phù hợp trong heap, hoặc vừa được thêm khi đầu bên trong S gia nhập.
+Whenever a vertex `u` enters `S`, all edges `u–v` with `v` not in `S` are pushed to the heap. Since each endpoint `u` is processed upon entering `S`, every current crossing edge either already has a valid entry in the heap or was just pushed when its inside endpoint entered `S`.
 
-Heap có thể chứa thêm **entry lỗi thời**, nhưng vòng pop bỏ những entry có đích đã ở S. Entry đầu tiên còn hợp lệ có trọng số nhỏ nhất trong những ứng viên cắt thật sự, nên là cạnh an toàn.
+The heap may also contain **stale entries**, yet the pop loop skips entries whose destination is already in `S`. The first still-valid entry has the minimum weight among true crossing candidates, hence is safe.
 
-### 11.3. Eager key heap
+### 11.3. Eager Key Heap
 
-Với mỗi v chưa vào S, `best[v]` là min trọng số của một cạnh nối v tới S. Khi S mở rộng qua đỉnh u, relax mọi cạnh u–v để duy trì bất biến.
+For each `v` not yet in `S`, `best[v]` is the minimum weight of an edge joining `v` to `S`. When `S` expands via `u`, relaxing all edges `u–v` preserves this invariant.
 
-Priority queue trả một entry có `best[v]` nhỏ nhất trong các ứng viên hiện thời sau khi bỏ stale records. Đó là min cạnh cắt toàn cục. Parent được lưu từ một đỉnh đã ở S, nên cạnh chọn thật sự nối một đỉnh mới vào cây.
+The priority queue returns an entry with minimum `best[v]` among current candidates after discarding stale records. That is the global minimum crossing edge. The stored `parent` is already in `S`, so the chosen edge genuinely connects a new vertex into the tree.
 
-**Nếu hai cạnh cùng trọng số:** chọn một trong những min vẫn an toàn. Bản mã có tie-break để thuận tiện đối chiếu, không thay đổi lập luận toán học.
+**When two edges have equal weight:** picking either minimum remains safe. The code adds tie-breaking for convenient comparison without altering the mathematical argument.
 
-## 12. Phân tích độ phức tạp theo cách chọn cạnh
+## 12. Complexity Analysis by Edge-Selection Variant
 
-Ký hiệu V là số đỉnh, E là số cạnh vô hướng gốc, tính cả cạnh song song trong dữ liệu đầu vào.
+Let `V` be the number of vertices and `E` be the number of original undirected edges, including parallel edges in the input.
 
-| Cách thực hiện | Thời gian | Bộ nhớ phụ ngoài đầu vào | Phù hợp |
+| Variant | Time | Auxiliary space beyond input | Best suited for |
 |---|---|---|---|
-| Ma trận + quét min key | **O(V²+E)** gồm xây ma trận | **O(V²)** | Graph dày, V vừa phải |
-| Lazy edge min-heap | **O((V+E)log(E+1))** | **O(V+E)** gồm adjacency và heap O(E) | Graph thưa, dễ code |
-| Eager key + indexed binary heap | **O((V+E)log V)** khi V≥2 | **O(V+E)** gồm graph, heap O(V) | Muốn quản lý một entry mỗi đỉnh |
-| Eager key + Java PriorityQueue push bản ghi mới | **O((V+E)log(E+1))** | **O(V+E)**, heap có thể O(E) | Dễ code, không có decrease-key |
+| Matrix + min-key scan | **`O(V²+E)`** including matrix build | **`O(V²)`** | Dense graphs, moderate `V` |
+| Lazy edge min-heap | **`O((V+E)log(E+1))`** | **`O(V+E)`** incl. adjacency and `O(E)` heap | Sparse graphs, easy to code |
+| Eager key + indexed binary heap | **`O((V+E)log V)`** for `V≥2` | **`O(V+E)`** incl. graph, `O(V)` heap | Keeping one entry per vertex |
+| Eager key + Java `PriorityQueue` pushing new entries | **`O((V+E)log(E+1))`** | **`O(V+E)`**, heap can be `O(E)` | Simple code without decrease-key |
 
-Với **đồ thị đơn**, \(E=O(V^2)\), nên nhiều sách viết heap Prim dưới dạng **O(E log V)** trong trường hợp connected graph có E≥V−1. Nếu có rất nhiều **cạnh song song**, E có thể lớn hơn \(V^2\); viết **log(E+1)** phản ánh đúng kích thước heap lazy hơn. Khi E=0 và V lớn, các thành phần đơn đỉnh vẫn cần vòng lặp qua V đỉnh, nên luôn giữ thêm chi phí **O(V)**.
+For **simple graphs**, \(E=O(V^2)\), so many textbooks write heap Prim as **`O(E log V)`** for connected graphs with `E≥V−1`. When there are many **parallel edges**, `E` can exceed \(V^2\); writing **`log(E+1)`** better reflects the lazy heap size. When `E=0` and `V` is large, singleton components still loop over all `V` vertices, so keep the **`O(V)`** term.
 
-**MST/MSF đầu ra** có tối đa \(V-c\) cạnh, cần O(V) chỗ lưu kết quả. Với bản ma trận, bộ nhớ O(V²) thường là yếu tố quyết định. Với hai bản danh sách kề, cả graph và heap có thể O(V+E).
+The **output MST/MSF** has at most \(V-c\) edges, needing `O(V)` output storage. For the matrix version, `O(V²)` memory is usually the limiting factor. For both adjacency-list versions, graph and heap fit in `O(V+E)`.
 
-### Có thể cải thiện cách chọn cạnh mà vẫn là Prim không?
+### Can We Improve Edge Selection and Still Have Prim?
 
-Có. Có thể chọn cấu trúc dữ liệu nhanh hơn hoặc điều chỉnh cách tìm min qua cut:
+Yes. Faster data structures or ways to find the min crossing the cut can be chosen:
 
-- **Quét tuyến tính** với ma trận: không cần heap, O(V²).
-- **Binary heap** với indexed decrease-key: O((V+E)log V).
-- **Fibonacci heap** (mô hình lý thuyết): O(E+V log V) cho Prim với decrease-key amortized thích hợp.
-- Các cấu trúc heap khác có ưu/nhược về hằng số, bộ nhớ và độ phức tạp triển khai.
+- **Linear scan** with matrix: no heap needed, `O(V²)`.
+- **Binary heap** with indexed decrease-key: `O((V+E)log V)`.
+- **Fibonacci heap** (theoretical model): `O(E+V log V)` for Prim with amortized decrease-key.
+- Other heap structures trade off constants, memory, and implementation complexity.
 
-Điều không thay đổi là **nguyên tắc chọn cạnh nhẹ nhất băng qua đường cắt**, chứ không phải tên cấu trúc dữ liệu. Chọn cách nào cần cân nhắc V, E, số cạnh trùng, bộ nhớ và yêu cầu đầu ra.
+What never changes is **the rule of picking a lightest edge crossing the cut**, not the data structure name. Choosing a variant requires weighing `V`, `E`, duplicate edges, memory, and output requirements.
 
-## 13. So sánh Prim với Kruskal và các thuật toán khác
+## 13. Comparing Prim with Kruskal and Other Algorithms
 
-**Prim:** duy trì một cây đang lớn dần theo đỉnh từ gốc, mỗi lần lấy cạnh nhẹ nhất **qua đường cắt tập S**. Trên graph không liên thông, cần khởi động lại cho từng thành phần để tạo MSF.
+**Prim:** grows a tree vertex by vertex from a root, always taking a lightest edge **crossing the cut of set `S`**. On disconnected graphs, it must restart for each component to form an MSF.
 
-**Kruskal:** sắp các cạnh toàn graph theo trọng số tăng dần, xét từng cạnh và chọn nếu nó nối **hai thành phần DSU khác nhau**. Kruskal có thể chọn một cạnh ở bất kỳ thành phần nào trước, không phụ thuộc gốc. Dùng DSU giúp tránh chu trình.
+**Kruskal:** sorts all graph edges ascending by weight, examines each edge, and picks it if it joins **two distinct DSU components**. Kruskal can pick an edge in any component first, needing no root. DSU prevents cycles.
 
-Cả hai có thể tạo MST/MSF tối ưu nhưng **thứ tự chọn cạnh khác nhau**; nếu trọng số hòa nhau, danh sách cạnh kết quả có thể khác nhau.
+Both produce optimal MST/MSFs yet **choose edges in different orders**; under tied weights, the resulting edge lists may differ.
 
-**Dijkstra:** cũng dùng `key` và priority queue, nhưng `dist[v]` là **tổng trọng số đường đi từ nguồn**. Trong Prim, `key[v]` chỉ là **trọng số một cạnh nối v vào cây**. Nhầm hai phép cập nhật:
+**Dijkstra:** also uses `key` and a priority queue, yet `dist[v]` is **total path weight from the source**. In Prim, `key[v]` is merely **the weight of a single edge joining `v` to the tree**. Confusing the two updates:
 
 ~~~text
 Prim:     key[v] = min(key[v], weight(u,v))
 Dijkstra: dist[v] = min(dist[v], dist[u] + weight(u,v))
 ~~~
 
-sẽ làm sai mục tiêu. Dijkstra thông thường cần trọng số không âm; Prim **không cần**.
+solves the wrong problem. Standard Dijkstra requires non-negative weights; Prim **does not**.
 
-**Borůvka:** cũng là thuật toán MST dựa trên cạnh nhẹ nhất qua các đường cắt, nhưng mỗi pha có thể chọn cạnh nhẹ nhất đi ra **mỗi thành phần**, rồi hợp nhất nhiều thành phần cùng lúc. Không được nhầm một bước của Prim đang có một tập S với việc Borůvka cùng lúc mở rộng nhiều thành phần.
+**Borůvka:** also an MST algorithm based on lightest crossing edges, yet each phase picks a lightest outgoing edge for **every component** and merges multiple components simultaneously. Do not confuse a single Prim step on one set `S` with Borůvka expanding multiple components concurrently.
 
-## 14. Trường hợp biên và kiểm tra dữ liệu
+## 14. Edge Cases and Data Validation
 
-| Trường hợp | Xử lý đúng |
+| Case | Correct handling |
 |---|---|
-| V=0 | Theo demo: forest rỗng, `components=0`, total=0 |
-| V=1, không cạnh | Một cây một đỉnh, `components=1`, total=0 |
-| Nhiều đỉnh cô lập | Mỗi đỉnh là một cây của MSF |
-| Một cạnh âm u–v | Có thể được chọn; Prim không cần trọng số không âm |
-| Self-loop âm | Không thuộc MST/MSF vì tạo chu trình, không thêm đỉnh |
-| Hai cạnh song song khác trọng số | Cạnh nhẹ hơn là ứng viên tốt hơn; có thể giữ hai cạnh hoặc gộp min nếu không cần ID |
-| Hai cạnh cùng trọng số | Có thể có nhiều MST; tie-break chỉ để kết quả ổn định |
-| Graph có chu trình | Hoàn toàn bình thường; chỉ cây kết quả không được có chu trình |
-| Graph không liên thông | Không có một MST toàn graph; trả MSF hoặc báo không thể tạo MST theo yêu cầu |
-| Graph có hướng | Không chạy trực tiếp Prim MST vô hướng; bài cây có hướng có thuật toán khác |
-| Cạnh có trọng số `Long.MAX_VALUE` | Không nên dùng chính số này làm INF sentinel cho cạnh chưa tồn tại |
-| Tổng trọng số vượt `long` | Báo overflow hoặc dùng số học lớn hơn; không tin kết quả tràn |
-| Trọng số bằng nhau và parent khác nhau | Phải thống nhất cách chọn tie nếu muốn stdout ổn định |
-| Nguồn khác 0 | Vẫn tìm MST tối ưu trên thành phần; các cạnh cụ thể có thể khác |
-| Dữ liệu cạnh chỉ số ngoài `0..V-1` | Từ chối hoặc ánh xạ nhãn trước khi tạo graph |
+| `V=0` | Per demo: empty forest, `components=0`, `total=0` |
+| `V=1`, no edges | One single-vertex tree, `components=1`, `total=0` |
+| Multiple isolated vertices | Each vertex is one tree in the MSF |
+| Negative edge `u–v` | Can be selected; Prim does not require non-negative weights |
+| Negative self-loop | Not in MST/MSF because it creates a cycle and adds no vertex |
+| Two parallel edges with different weights | Lighter edge is a better candidate; keep both or min-collapse if IDs aren't needed |
+| Two equal-weight edges | Multiple MSTs may exist; tie-breaking is just for stability |
+| Graph with cycles | Completely normal; only the resulting tree must be acyclic |
+| Disconnected graph | No graph-wide MST; return MSF or report impossible per contract |
+| Directed graph | Do not run undirected Prim directly; directed spanning trees have other algorithms |
+| Edge weighing `Long.MAX_VALUE` | Never use this number as an `INF` sentinel for missing edges |
+| Total weight exceeding `long` | Throw overflow or use wider arithmetic; never trust wrapped sums |
+| Equal weights and distinct parents | Apply consistent tie-breaking for stable stdout |
+| Root other than 0 | Still finds an optimal MST on the component; specific edges may differ |
+| Edge indices outside `0..V-1` | Reject or remap labels before building the graph |
 
-### Trọng số cực âm không phải là “chu trình âm” theo nghĩa đường đi ngắn nhất
+### Very Negative Weights Are Not "Negative Cycles" in the Shortest-Path Sense
 
-Trong MST, một cạnh âm vẫn có thể được chọn hoàn toàn hợp lệ. Ví dụ cạnh 6–7 trọng số -2 xuất hiện trong MSF và làm tổng nhỏ đi. Không cần chạy Bellman–Ford để kiểm tra chu trình âm cho Prim.
+In an MST, a negative edge can be selected completely legally. For instance, edge `6–7` of weight `-2` appears in the MSF and lowers the total. There is no need to run Bellman–Ford to check for negative cycles in Prim.
 
-Bài toán shortest paths với chu trình âm là vấn đề khác: việc đi lặp quanh chu trình có thể làm tổng đường đi giảm vô hạn. Cây khung **không có chu trình**, nên tình huống “lặp chu trình âm vô hạn” không xảy ra trong tập phương án cây khung.
+Shortest paths with negative cycles are a different issue: traversing a cycle repeatedly can reduce path sum indefinitely. Spanning trees **have no cycles**, so "looping a negative cycle infinitely" cannot happen in spanning-tree solutions.
 
-## 15. Lỗi thường gặp khi chọn cạnh trong Prim
+## 15. Common Pitfalls When Selecting Edges in Prim
 
-1. Chọn **cạnh nhẹ nhất toàn graph** mà không xét có băng qua đường cắt S hay không.
-2. Chỉ xem cạnh kề **đỉnh mới nhất**, bỏ cạnh tốt hơn đi ra từ một đỉnh S cũ.
-3. Với lazy heap, pop một cạnh có cả hai đầu đã trong S rồi **vẫn thêm**, tạo chu trình.
-4. Với eager, lưu `key[v]` bằng **tổng đường từ gốc tới v**, nhầm với Dijkstra.
-5. Với eager, cập nhật key nhưng **không cập nhật parent** tương ứng.
-6. Dùng parent của bản ghi heap **đã stale** sau khi key giảm, dẫn tới cạnh kết quả không khớp trọng số.
-7. Giả định Java `PriorityQueue` tự có `decreaseKey(v)` và chỉ lưu một entry dù code thực tế push nhiều entry.
-8. Đặt `INF=Long.MAX_VALUE` rồi không xử lý trường hợp cạnh có đúng trọng số đó.
-9. So sánh trọng số bằng `(int)(a.weight-b.weight)`, có thể overflow.
-10. Bỏ kiểm tra overflow ở tổng các cạnh, nhất là khi có trọng số âm/dương lớn.
-11. Cho rằng Prim không chấp nhận cạnh âm vì nhớ điều kiện của Dijkstra.
-12. Chọn self-loop cực nhẹ làm cạnh MST, dù nó **không mở rộng tập đỉnh**.
-13. Không xét đỉnh cô lập, rồi báo số thành phần nhỏ hơn thực tế.
-14. Cố trả một **MST toàn graph** dù graph không liên thông mà không thông báo đã chuyển sang MSF.
-15. Dùng adjacency list vô hướng mà chỉ thêm cạnh `u→v`, làm mất chiều ngược của cạnh.
-16. Chạy Prim trực tiếp cho đồ thị có hướng và gọi kết quả là minimum arborescence.
-17. Không nhất quán tie-break khi test yêu cầu thứ tự cạnh xác định.
-18. Gán `visited[v]=true` **ngay khi chỉ nhìn thấy cạnh vào heap**, làm chặn một cạnh tốt hơn trước khi v thật sự được chọn.
-19. Trong lazy, để ứng viên có from không còn thuộc S do quản lý trạng thái sai; phải chỉ push từ đỉnh đã vào cây.
-20. Quên cập nhật các khóa của neighbor sau khi thêm một đỉnh mới.
-21. Dùng một key cũ của thành phần đã hoàn thành khi bắt đầu một thành phần mới mà không có bất biến bảo đảm sạch dữ liệu.
-22. Tính O(V²) cho heap version mà không xét số thao tác heap, hoặc gán heap O(V) cho bản Java push duplicate.
-23. Cho rằng MST đảm bảo **đường đi ngắn nhất từ gốc**, nhầm MST với shortest-path tree.
-24. Kiểm tra chỉ tổng trọng số mà không xác minh tập cạnh kết quả **không chu trình và đủ thành phần**, có thể chấp nhận một kết quả tình cờ cùng tổng nhưng sai cấu trúc.
-25. Sắp cạnh theo `int` cast khi trọng số `long`, mất độ chính xác thứ tự.
-26. Dùng số lượng cạnh đúng V−1 làm bằng chứng duy nhất của MST mà không kiểm tra **liên thông, không chu trình và tối ưu**.
+1. Selecting the **globally lightest edge in the graph** without checking whether it crosses the cut of `S`.
+2. Looking only at edges adjacent to the **most recently added vertex**, missing a better edge leaving an older vertex in `S`.
+3. With lazy heap, popping an edge with both endpoints already in `S` and **still adding it**, creating a cycle.
+4. With eager Prim, storing `key[v]` as the **path sum from root to `v`**, confusing with Dijkstra.
+5. With eager Prim, updating `key` yet **forgetting to update `parent`** accordingly.
+6. Using `parent` from a **stale** heap entry after a key decreased, causing mismatched edges and weights.
+7. Assuming Java's `PriorityQueue` has built-in `decreaseKey(v)` and holds one entry per vertex while pushing duplicates.
+8. Setting `INF=Long.MAX_VALUE` without handling edges whose weight literally equals `Long.MAX_VALUE`.
+9. Comparing weights via `(int)(a.weight-b.weight)`, risking overflow.
+10. Skipping overflow checks on the edge sum, especially with large positive/negative weights.
+11. Believing Prim forbids negative edges due to remembering Dijkstra's condition.
+12. Selecting a very cheap self-loop as an MST edge even though it **expands the vertex set by zero**.
+13. Ignoring isolated vertices and reporting fewer components than actually exist.
+14. Trying to return a **graph-wide MST** when disconnected without signaling MSF.
+15. Building an undirected adjacency list with only `u→v`, missing the reverse direction.
+16. Running Prim directly on a directed graph and calling the result a minimum arborescence.
+17. Inconsistent tie-breaking when tests expect deterministic edge ordering.
+18. Setting `visited[v]=true` **immediately upon pushing a candidate edge to `v`**, blocking a better edge before `v` is actually picked.
+19. In lazy Prim, letting candidates have `from` outside `S` via sloppy state management; push only from vertices already in the tree.
+20. Forgetting to relax neighbors' keys after adding a new vertex.
+21. Reusing stale keys from an already-finished component when starting a new component without ensuring clean state invariants.
+22. Claiming `O(V²)` for a heap version while ignoring heap operations, or claiming `O(V)` heap size for Java duplicate-push code.
+23. Assuming an MST guarantees **shortest paths from the root**, confusing MST with shortest-path tree.
+24. Checking only total weight without verifying the resulting edges are **acyclic and span all components**, potentially accepting a structurally invalid set with the same sum.
+25. Sorting edges by casting `long` weights to `int`, losing ordering accuracy.
+26. Treating edge count `V−1` alone as proof of an MST without checking **connectivity, acyclicity, and optimality**.
 
-## 16. Kiểm thử và đối chiếu bằng oracle
+## 16. Testing and Cross-Checking with an Oracle
 
-Với graph nhỏ, có thể dùng **Kruskal + DSU** làm oracle độc lập:
+On small graphs, **Kruskal + DSU** can serve as an independent oracle:
 
-1. Sắp các cạnh gốc theo trọng số tăng dần.
-2. Bỏ self-loop.
-3. Chọn cạnh nếu hai đầu thuộc **hai thành phần DSU khác nhau**, hợp nhất chúng.
-4. Tổng trọng số Kruskal phải bằng tổng Prim nếu cùng graph vô hướng và cùng quy ước MSF.
+1. Sort original edges ascending by weight.
+2. Skip self-loops.
+3. Select an edge if its endpoints lie in **two distinct DSU components**, then union them.
+4. Kruskal's total weight must equal Prim's total on the same undirected graph under the same MSF convention.
 
-Khi có nhiều MST do hòa trọng số, **không ép danh sách cạnh giống nhau**. Kiểm thêm:
+When multiple MSTs exist due to ties, **do not demand identical edge lists**. Also check:
 
-- Mọi cạnh được chọn phải tồn tại trong đầu vào với đúng trọng số.
-- Mỗi cạnh được chọn nối hai đỉnh khác nhau.
-- Không có chu trình trong kết quả (có thể kiểm tra bằng DSU).
-- Trong mỗi thành phần graph gốc, tất cả đỉnh liên thông nhờ cạnh kết quả.
-- Số cạnh bằng \(V-c\), với c là số thành phần graph gốc.
-- Tổng trọng số khớp oracle Kruskal, kể cả cạnh âm.
-- Trên dữ liệu đúng như ví dụ, ba cách in cùng cạnh/tổng theo quy tắc tie đã công bố.
+- Every selected edge exists in the input with matching weight.
+- Every selected edge joins two distinct vertices.
+- No cycles appear in the result (verifiable via DSU).
+- Within each original graph component, all vertices are connected by the chosen edges.
+- Edge count equals \(V-c\), where `c` is the original component count.
+- Total weight matches the Kruskal oracle, including negative edges.
+- On the exact lesson example, all three variants print the same edges/sum per the stated tie-breaking rules.
 
-Các bài đặc biệt cần test: graph không cạnh, chỉ một đỉnh, tất cả trọng số bằng nhau, cạnh âm, self-loop âm, hai cạnh song song, đỉnh cô lập, chu trình nhiều cạnh, các thành phần có kích thước khác nhau, trọng số vượt miền số nguyên 32-bit và tổng có nguy cơ vượt 64-bit.
+Special test cases: edgeless graphs, single vertex, all weights equal, negative weights, negative self-loops, parallel edges, isolated vertices, multi-edge cycles, unequal component sizes, weights beyond 32-bit integers, and totals risking 64-bit overflow.
 
-### Một phản ví dụ hữu ích để thử code lazy
+### A Useful Counterexample for Testing Lazy Code
 
-Graph tam giác:
+Triangle graph:
 
 ~~~text
 0 --(2)-- 1
@@ -844,72 +844,72 @@ Graph tam giác:
 2 ----
 ~~~
 
-Nếu Prim bắt đầu ở 0, chọn 0–2(1), rồi 2–1(1). Trong heap vẫn có cạnh 0–1(2) từ lúc xử lý đỉnh 0. Thuật toán **phải bỏ cạnh 0–1(2)** khi pop vì 1 đã thuộc S; nếu không, nó trả 3 cạnh cho graph 3 đỉnh và tạo chu trình.
+If Prim starts at 0, it picks `0–2(1)` then `2–1(1)`. Edge `0–1(2)` remains in the heap from processing vertex 0. The algorithm **must skip `0–1(2)`** upon popping because `1` is already in `S`; otherwise it returns 3 edges on a 3-vertex graph and creates a cycle.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — Định nghĩa ứng viên.** Khi S={0,2} và các cạnh `0–1(4)`, `2–1(1)`, `0–2(3)`, cạnh nào hợp lệ để Prim chọn tiếp và vì sao?
+**Exercise 1 — Candidate definition.** When `S={0,2}` and edges are `0–1(4)`, `2–1(1)`, `0–2(3)`, which edge should Prim select next and why?
 
-*Đáp án:* **2–1(1)**. Nó băng qua cắt S–bên ngoài và nhẹ hơn 0–1(4). Cạnh 0–2(3) nằm hoàn toàn trong S, không phải ứng viên mở rộng.
+*Answer:* **`2–1(1)`**. It crosses the cut between `S` and outside and is lighter than `0–1(4)`. Edge `0–2(3)` lies wholly inside `S`, so it is not an expansion candidate.
 
-**Bài 2 — Cạnh âm.** Có thể chọn cạnh 6–7 trọng số -2 vào MST thành phần {6,7} không?
+**Exercise 2 — Negative edge.** Can edge `6–7` of weight `-2` be chosen for the MST of component `{6,7}`?
 
-*Đáp án:* **Có**. Cạnh âm hợp lệ trong MST, và đó là cạnh duy nhất nối hai đỉnh của thành phần này.
+*Answer:* **Yes**. Negative edges are valid in an MST, and it is the only edge connecting the two vertices of this component.
 
-**Bài 3 — Self-loop âm.** Vì sao không chọn self-loop 1–1 trọng số -20?
+**Exercise 3 — Negative self-loop.** Why is self-loop `1–1` of weight `-20` not selected?
 
-*Đáp án:* Vì không thêm đỉnh mới, và chính nó là chu trình độ dài 1. Tập cạnh của một cây khung không thể chứa self-loop.
+*Answer:* Because it adds no new vertex and itself forms a cycle of length 1. A spanning tree's edge set cannot contain self-loops.
 
-**Bài 4 — MSF.** Graph ví dụ có V=9 và 3 thành phần. MSF phải có bao nhiêu cạnh?
+**Exercise 4 — MSF.** The sample graph has `V=9` and 3 components. How many edges must the MSF have?
 
-*Đáp án:* **\(9-3=6\)** cạnh, gồm 5 cạnh ở thành phần A, 1 cạnh ở B và 0 cạnh ở đỉnh cô lập 8.
+*Answer:* **\(9-3=6\)** edges: 5 in component A, 1 in B, and 0 for isolated vertex 8.
 
-**Bài 5 — Tổng trọng số.** Năm cạnh của MST thành phần A có trọng số 3,1,2,2,3. Tổng là bao nhiêu? Thêm cạnh 6–7(-2) được gì?
+**Exercise 5 — Total weight.** The five edges of component A's MST have weights `3,1,2,2,3`. What is the sum? What happens after adding edge `6–7(-2)`?
 
-*Đáp án:* Thành phần A có tổng **11**, toàn MSF có tổng **9**.
+*Answer:* Component A sums to **11**; the entire MSF sums to **9**.
 
-**Bài 6 — Hòa trọng số.** Hai cạnh 3–5 và 4–5 đều nặng 3. Prim có buộc chọn cùng một cạnh trong mọi lần chạy không?
+**Exercise 6 — Tied weights.** Both `3–5` and `4–5` have weight 3. Is Prim forced to pick the same one on every run?
 
-*Đáp án:* **Không.** Nếu đều là cạnh nhỏ nhất qua cắt tại thời điểm phù hợp, chọn một trong hai vẫn có thể tạo MST tối ưu. Tie-break quyết định đầu ra cụ thể.
+*Answer:* **No.** When both are lightest crossing the cut at the relevant moment, picking either yields an optimal MST. Tie-breaking decides the specific output.
 
-**Bài 7 — Lazy heap.** Vì sao một cạnh pop ra từ heap cần được kiểm tra đích `inTree[to]` lần nữa?
+**Exercise 7 — Lazy heap.** Why must an edge popped from the heap recheck destination `inTree[to]`?
 
-*Đáp án:* Vì trong thời gian cạnh chờ heap, đỉnh đích có thể đã vào cây qua cạnh nhẹ hơn. Cạnh cũ trở thành nội bộ và thêm nó sẽ tạo chu trình.
+*Answer:* Because while waiting in the heap, the destination vertex may have entered the tree via a lighter edge. The old edge becomes internal and adding it would create a cycle.
 
-**Bài 8 — Eager key.** Trong Prim, `key[v]` biểu diễn tổng đường đi từ gốc tới v hay trọng số cạnh nhẹ nhất nối v vào S?
+**Exercise 8 — Eager key.** In Prim, does `key[v]` represent total path distance from root to `v` or the lightest edge weight joining `v` to `S`?
 
-*Đáp án:* **Trọng số một cạnh nhẹ nhất từ S tới v**. Không cộng thêm key[u] khi relax; cộng như Dijkstra sẽ làm sai bài.
+*Answer:* **The weight of a single lightest edge from `S` to `v`**. Do not add `key[u]` when relaxing; adding like Dijkstra breaks the problem.
 
-**Bài 9 — Ba cấu trúc.** Nếu graph dày với V vừa phải, cách nào dễ cài và thường đáng cân nhắc?
+**Exercise 9 — Three structures.** If a graph is dense with moderate `V`, which variant is simple to implement and often worth considering?
 
-*Đáp án:* **Quét ma trận** O(V²) có thể hợp lý và đơn giản. Với graph thưa, ưu tiên adjacency list và heap.
+*Answer:* **Matrix scan** `O(V²)` can be sensible and straightforward. For sparse graphs, prefer an adjacency list and heap.
 
-**Bài 10 — PriorityQueue Java.** Nếu eager cập nhật key bằng cách push một `KeyEntry` mới vào `PriorityQueue` mà không xóa entry cũ, heap có chắc O(V) không?
+**Exercise 10 — Java `PriorityQueue`.** If eager Prim updates keys by pushing a new `KeyEntry` into `PriorityQueue` without removing old entries, is the heap guaranteed `O(V)` size?
 
-*Đáp án:* **Không.** Có thể có nhiều bản ghi cùng đỉnh, tổng O(E) bản ghi. Muốn heap O(V), cần indexed decrease-key hoặc cấu trúc tương đương.
+*Answer:* **No.** Multiple entries may exist for the same vertex, totaling `O(E)` entries. For an `O(V)` heap, an indexed decrease-key or equivalent structure is required.
 
-**Bài 11 — Tie và tính đúng.** Nếu lazy và dense chọn các bộ cạnh khác nhau trên graph có nhiều trọng số bằng nhau, tiêu chí nào là chính để xác minh cả hai đúng?
+**Exercise 11 — Ties and correctness.** If lazy and dense pick different edge sets on a graph with many equal weights, what is the primary criterion to verify both are right?
 
-*Đáp án:* Kiểm tính hợp lệ của cây/rừng, số cạnh \(V-c\), không chu trình, nối đúng các thành phần và **tổng trọng số tối ưu**. Danh sách cạnh không nhất thiết giống nhau.
+*Answer:* Verify tree/forest validity, edge count \(V-c\), acyclicity, proper spanning of components, and **optimal total weight**. Edge lists need not match.
 
-**Bài 12 — Tính chất đường cắt.** Vì sao cạnh nhẹ nhất từ S sang bên ngoài là an toàn?
+**Exercise 12 — Cut property.** Why is a lightest edge from `S` to outside safe?
 
-*Đáp án:* Dùng phép đổi cạnh: trong một MST bất kỳ đang chứa các cạnh đã chọn, nếu cạnh nhẹ nhất e chưa có, thêm e tạo chu trình; thay một cạnh f khác qua cắt bằng e không làm tổng tăng, vẫn thu MST chứa e.
+*Answer:* By the exchange argument: in any MST already containing the chosen edges, if lightest edge `e` is absent, adding `e` forms a cycle; replacing another crossing edge `f` with `e` does not increase the total, yielding an MST containing `e`.
 
-**Bài 13 — So với Kruskal.** Prim và Kruskal chọn cạnh theo cùng thứ tự toàn graph không?
+**Exercise 13 — Comparison with Kruskal.** Do Prim and Kruskal select edges in the same global graph order?
 
-*Đáp án:* **Không.** Prim chỉ chọn cạnh nhẹ nhất qua đường cắt **cây đang tăng**, Kruskal xét cạnh toàn graph theo thứ tự trọng số và dùng DSU để tránh chu trình.
+*Answer:* **No.** Prim only chooses a lightest edge crossing the cut of **the growing tree**, whereas Kruskal inspects edges globally by weight and uses DSU to avoid cycles.
 
-**Bài 14 — Vô hướng/hướng.** Có thể thêm cạnh vào adjacency list một chiều rồi coi kết quả Prim là MST vô hướng không?
+**Exercise 14 — Undirected vs. directed.** Can you insert edges in one direction into an adjacency list and treat Prim's output as an undirected MST?
 
-*Đáp án:* **Không** nếu đồ thị đầu vào thực sự vô hướng mà thiếu chiều ngược. MST vô hướng cần biểu diễn cạnh nối cả hai đầu. Bài cây khung có hướng có định nghĩa và thuật toán khác.
+*Answer:* **No**, if the input graph is truly undirected and the reverse direction is missing. Undirected MST requires representing connectivity in both directions. Directed spanning trees have different definitions and algorithms.
 
-**Bài 15 — Đồ thị rỗng.** Theo chính sách ví dụ Java, graph 0 đỉnh có mấy thành phần và tổng trọng số bao nhiêu?
+**Exercise 15 — Empty graph.** Per the Java example's convention, how many components and what total weight does a 0-vertex graph have?
 
-*Đáp án:* **0 thành phần**, tổng **0**, không có cạnh.
+*Answer:* **0 components**, total **0**, and no edges.
 
-**Bài 16 — Nhiều đỉnh cô lập.** Graph 3 đỉnh không có cạnh có bao nhiêu thành phần và cạnh trong MSF?
+**Exercise 16 — Multiple isolated vertices.** How many components and edges are in the MSF of a 3-vertex edgeless graph?
 
-*Đáp án:* **3 cây một đỉnh**, 0 cạnh, tổng 0.
+*Answer:* **3 single-vertex trees**, 0 edges, total 0.
 
-**Tổng kết:** Prim xây MST bằng cách mở rộng một tập đỉnh S, **mỗi lần chọn cạnh có trọng số nhỏ nhất băng qua đường cắt S–bên ngoài**. Chọn cạnh bằng **quét ma trận**, **min-heap cạnh lazy**, hoặc **khóa đỉnh eager** đều đúng nếu duy trì bất biến này. Cạnh cũ trong heap phải bị bỏ khi không còn nối tới đỉnh mới; khóa Prim là **trọng số một cạnh**, không phải khoảng cách từ gốc như Dijkstra. Cạnh âm được phép, self-loop bị loại, hòa trọng số có thể tạo nhiều MST; với graph không liên thông, lặp từ các gốc chưa chọn để có **MSF** và công bố rõ rằng không tồn tại một MST chung cho toàn graph.
+**Summary:** Prim builds an MST by growing a vertex set `S`, **each time choosing a minimum-weight edge crossing the cut between `S` and the outside**. Selecting via **matrix scan**, **lazy edge min-heap**, or **eager vertex keys** are all valid provided this invariant holds. Stale heap entries must be discarded once they no longer reach a new vertex; Prim's key is **a single edge's weight**, not root distance as in Dijkstra. Negative edges are permitted, self-loops are excluded, and equal weights may produce multiple MSTs; for disconnected graphs, repeat from unselected roots to obtain an **MSF** and report clearly that no single graph-wide MST exists.

@@ -1,14 +1,14 @@
-# Không tin kết quả resolve một lần duy nhất
+# Never Trust a Single DNS Resolution Result
 
-Trong chương **SSRF qua API** của module `SECURITY_API_SECURITY`, việc phân giải DNS phải được xem là một bước trong quá trình xác định đích mạng, không phải bằng chứng đủ để kết luận một URL an toàn. Một endpoint có thể kiểm tra hostname và nhận được địa chỉ IP công khai, sau đó HTTP client tự phân giải hostname lần nữa và kết nối tới địa chỉ nội bộ. Khoảng cách giữa lần kiểm tra và lần kết nối tạo ra lỗi time-of-check to time-of-use (TOCTOU), thường được khai thác bằng DNS rebinding.
+Within the **SSRF via API** chapter of the `SECURITY_API_SECURITY` module, DNS resolution must be treated as one step in determining a network destination, not sufficient proof that a URL is safe. An endpoint can inspect a hostname and receive a public IP address, after which the HTTP client resolves the hostname a second time and connects to an internal address. The gap between check and connection creates a time-of-check to time-of-use (TOCTOU) flaw, commonly exploited via DNS rebinding.
 
-Nguyên tắc thiết kế là: **địa chỉ IP được kiểm tra phải là địa chỉ thực sự được dùng để mở kết nối**. Nếu HTTP client, proxy, redirect handler hoặc connection pool tự chọn một đích khác, kiểm tra trước đó không còn bảo đảm điều gì. Với API nhận URL do client cung cấp, cần kiểm soát cả quá trình parse URL, resolve hostname, đánh giá mọi địa chỉ trả về, chọn địa chỉ, mở socket, xác minh TLS và xử lý các lần chuyển hướng.
+The design rule is: **the validated IP address must be the exact address used to open the connection**. If the HTTP client, proxy, redirect handler, or connection pool picks another target on its own, prior validation guarantees nothing. For APIs accepting client-supplied URLs, you must control URL parsing, hostname resolution, evaluation of every returned address, address selection, socket opening, TLS verification, and redirect handling.
 
-## 1. Vì sao một lần DNS resolve không đủ?
+## 1. Why Is One DNS Resolution Not Enough?
 
-DNS là hệ thống phân giải tên thành địa chỉ. Một hostname có thể trả về nhiều địa chỉ A (IPv4), AAAA (IPv6), CNAME hoặc kết quả khác nhau theo thời điểm, resolver, vị trí mạng và chính sách DNS. Kết quả có thể thay đổi sau TTL hoặc được trả khác nhau giữa hai lần truy vấn.
+DNS translates names into addresses. A hostname can return multiple A (IPv4) or AAAA (IPv6) addresses, CNAMEs, or results that vary by time, resolver, network location, and DNS policy. Results can change after TTL expiration or differ between two consecutive queries.
 
-Ví dụ một API có tính năng tải ảnh từ URL:
+Consider an API with a feature that fetches an image from a URL:
 
 ```text
 POST /v1/preview
@@ -17,7 +17,7 @@ POST /v1/preview
 }
 ```
 
-Server kiểm tra hostname bằng cách resolve DNS và thấy địa chỉ công khai `8.8.8.8` (địa chỉ minh họa). Sau đó server truyền URL gốc cho HTTP client. HTTP client tự resolve lại hostname; lần này DNS trả về `127.0.0.1` hoặc một địa chỉ private như `10.0.0.8`. Server đã kiểm tra một địa chỉ nhưng kết nối tới địa chỉ khác.
+The server validates the hostname via DNS resolution and sees the public address `8.8.8.8` (illustrative address). Then the server passes the original URL to the HTTP client. The HTTP client resolves the hostname again; this time DNS returns `127.0.0.1` or a private address such as `10.0.0.8`. The server validated one address but connected to another.
 
 ```mermaid
 sequenceDiagram
@@ -38,138 +38,138 @@ sequenceDiagram
     H-->>S: Response received
 ```
 
-Đây là DNS rebinding: chủ thể kiểm soát DNS thay đổi câu trả lời để hostname ban đầu trỏ tới đích công khai khi bị kiểm tra, rồi trỏ tới đích nhạy cảm khi service thực hiện kết nối. Một biến thể khác không cần đổi câu trả lời theo thời gian: DNS trả đồng thời nhiều địa chỉ, trong đó có cả IP công khai và IP private; validator chỉ kiểm tra địa chỉ đầu tiên nhưng HTTP client có thể chọn địa chỉ khác.
+This is DNS rebinding: whoever controls DNS alters answers so the hostname initially points to a public target during validation, then points to a sensitive target when the service connects. Another variant does not even require changing answers over time: DNS returns multiple addresses simultaneously, including both a public IP and a private IP; the validator checks only the first address while the HTTP client picks a different one.
 
-### 1.1. TOCTOU trong kiểm tra URL
+### 1.1. TOCTOU in URL Validation
 
-TOCTOU xảy ra khi trạng thái được kiểm tra khác với trạng thái tại thời điểm sử dụng. Trong SSRF, các bước dễ bị tách rời gồm:
+TOCTOU occurs when the state checked differs from the state at time of use. In SSRF, steps prone to decoupling include:
 
-1. Parse URL và lấy hostname.
-2. Resolve hostname để kiểm tra IP.
-3. Trả kết quả “an toàn” về cho tầng nghiệp vụ.
-4. HTTP client resolve hostname lại.
-5. Client kết nối tới một IP có thể khác kết quả ở bước 2.
+1. Parse the URL and extract the hostname.
+2. Resolve the hostname to check the IP.
+3. Return a "safe" verdict to the business layer.
+4. HTTP client resolves the hostname again.
+5. Client connects to an IP that may differ from step 2's result.
 
-Nếu bước 2 và bước 5 không dùng cùng một kết quả đã xác minh, việc kiểm tra IP không gắn với kết nối. Kiểm tra hostname bằng allowlist cũng chưa đủ nếu hostname được phép có thể bị cấu hình DNS sai, bị chiếm quyền hoặc trả về địa chỉ nội bộ.
+If step 2 and step 5 do not use the exact same verified result, IP validation is detached from the connection. Hostname allowlisting alone is also insufficient if an allowed hostname can suffer DNS misconfiguration, takeover, or return an internal address.
 
-### 1.2. DNS cache và TTL không phải biện pháp chống SSRF
+### 1.2. DNS Cache and TTL Are Not SSRF Defenses
 
-TTL cho biết thời gian một câu trả lời DNS có thể được cache theo semantics của DNS. TTL ngắn không làm cho câu trả lời đáng tin; TTL dài cũng không chứng minh IP sẽ an toàn. DNS cache của JVM, operating system, resolver, proxy và HTTP client có thể có hành vi khác nhau.
+TTL defines how long a DNS answer may be cached under DNS semantics. A short TTL does not make an answer reliable; a long TTL does not prove the IP is safe. DNS caches in the JVM, OS, resolver, proxy, and HTTP client can behave differently.
 
-Không dựa vào việc “đã resolve rồi nên client chắc sẽ dùng cache đó”. Cache có thể không dùng chung giữa validator và transport, có thể hết hạn giữa hai bước, hoặc HTTP client có resolver riêng. Tắt cache DNS cũng không giải quyết TOCTOU; nó có thể làm client resolve thường xuyên hơn và tạo thêm cơ hội nhận câu trả lời khác.
+Do not rely on "we already resolved it, so the client will surely use that cache." Caches may not be shared between validator and transport, may expire between steps, or the HTTP client may use its own resolver. Disabling DNS caching does not solve TOCTOU either; it can make the client resolve more often and create more chances to receive a different answer.
 
-DNSSEC có thể xác thực tính toàn vẹn và nguồn gốc của dữ liệu DNS trong một chuỗi tin cậy, nhưng không ngăn chủ sở hữu hợp lệ của một domain thay đổi record sang địa chỉ private. Vì vậy, DNSSEC không thay thế việc phân loại IP, pin địa chỉ và kiểm soát egress.
+DNSSEC can verify the integrity and origin of DNS data along a trust chain, yet it does not stop a legitimate domain owner from changing records to a private address. Thus, DNSSEC does not replace IP classification, address pinning, and egress controls.
 
-## 2. Các tình huống DNS cần xem xét
+## 2. DNS Scenarios to Account For
 
-### 2.1. DNS rebinding theo thời gian
+### 2.1. Time-Based DNS Rebinding
 
-Attacker thay đổi record sau lần kiểm tra hoặc sử dụng DNS response có TTL rất thấp để tạo ra câu trả lời khác nhau giữa validator và HTTP client. Một lần resolve an toàn không chứng minh lần kết nối tiếp theo an toàn.
+Attackers alter records after validation or serve DNS responses with ultra-low TTLs so the validator and HTTP client receive different answers. One safe lookup does not prove the subsequent connection is safe.
 
-### 2.2. Nhiều bản ghi A và AAAA
+### 2.2. Multiple A and AAAA Records
 
-Hostname có thể trả nhiều IPv4 hoặc IPv6. Nếu validator chỉ kiểm tra địa chỉ đầu tiên, client có thể chọn địa chỉ thứ hai. Nếu chỉ kiểm tra A mà bỏ qua AAAA, client có thể kết nối qua IPv6 tới một địa chỉ loopback, link-local hoặc unique-local.
+A hostname can return multiple IPv4 or IPv6 addresses. If the validator checks only the first address, the client may pick the second. If only A is checked and AAAA is skipped, the client may connect over IPv6 to a loopback, link-local, or unique-local address.
 
-Phải thu thập tất cả địa chỉ mà resolver sử dụng cho hostname và đánh giá từng địa chỉ. Chính sách an toàn mặc định là từ chối hostname nếu bất kỳ địa chỉ ứng viên nào không được phép, trừ khi hệ thống có một cơ chế transport bảo đảm chỉ chọn một địa chỉ cụ thể đã được xác minh và không thể fallback sang địa chỉ chưa kiểm tra.
+Collect all addresses the resolver uses for the hostname and evaluate every one. The safe default policy is to reject the hostname if any candidate address is disallowed, unless the system has a transport mechanism guaranteeing only a specific verified address is chosen with zero fallback to unchecked addresses.
 
-### 2.3. CNAME và chuỗi phân giải
+### 2.3. CNAMEs and Resolution Chains
 
-Một hostname có thể trỏ tới CNAME, rồi tiếp tục tới hostname khác. Không chỉ kiểm tra chuỗi hostname ban đầu; cần đánh giá địa chỉ cuối cùng mà resolver trả về. Nếu resolver trả cả alias và địa chỉ, quyết định kết nối vẫn phải dựa trên IP thực tế được chọn.
+A hostname can point to a CNAME, which points to another hostname. Do not inspect only the initial hostname string; evaluate the final addresses returned by the resolver. Even when a resolver returns both aliases and addresses, connection decisions must still rest on the actual chosen IP.
 
-Không tự triển khai DNS resolver bằng cách truy vấn từng record thủ công rồi ghép kết quả thiếu nhất quán. Dùng resolver được quản lý, có hỗ trợ A/AAAA và tuân thủ chính sách mạng. Nếu cần kiểm soát CNAME chain, hãy dùng API resolver cung cấp kết quả phân giải cuối cùng và ghi lại chain phục vụ audit.
+Do not build a custom DNS resolver by querying records piecemeal and stitching them together inconsistently. Use a managed resolver supporting A/AAAA and enforcing network policies. When CNAME chains must be controlled, use resolver APIs providing the final resolution result and record the chain for auditing.
 
-### 2.4. Split-horizon DNS và resolver khác nhau
+### 2.4. Split-Horizon DNS and Differing Resolvers
 
-Một hostname có thể phân giải khác nhau trong mạng nội bộ và Internet. Validator chạy ở một resolver, còn HTTP client hoặc egress proxy chạy ở resolver khác. Kết quả của validator không phản ánh nhất thiết đích mà thành phần thực sự mở socket.
+A hostname may resolve differently on the internal network versus the internet. The validator might query one resolver, while the HTTP client or egress proxy queries another. The validator's result does not necessarily reflect where the socket-opening component actually connects.
 
-Đặc biệt chú ý môi trường container, service mesh, VPN, corporate DNS, proxy HTTP và DNS resolver được cấu hình qua biến môi trường. Phải xác định rõ thành phần nào thực hiện DNS lookup cuối cùng.
+Pay special attention to container environments, service meshes, VPNs, corporate DNS, HTTP proxies, and DNS resolvers configured via environment variables. Identify explicitly which component performs the final DNS lookup.
 
-### 2.5. DNS rebinding qua redirect
+### 2.5. DNS Rebinding via Redirects
 
-Một URL ban đầu có thể trỏ tới IP công khai và trả về `302 Location: http://internal.example/`. Nếu client tự theo redirect, request thứ hai có thể đi tới hostname hoặc IP khác mà chưa được kiểm tra. Redirect có thể thay đổi scheme, hostname, port và đường dẫn; mỗi hop là một đích mạng mới cần đánh giá.
+An initial URL may point to a public IP and return `302 Location: http://internal.example/`. If the client follows redirects automatically, the second request can go to a different, unvalidated hostname or IP. Redirects can alter scheme, hostname, port, and path; every hop is a new network target requiring evaluation.
 
-### 2.6. Connection pool và HTTP/2 connection reuse
+### 2.6. Connection Pools and HTTP/2 Connection Reuse
 
-Ngay cả khi DNS đã được kiểm tra, connection pool có thể tái sử dụng socket được tạo dưới một quyết định cũ. Ngược lại, client có thể mở kết nối mới sau khi DNS thay đổi. Một số transport còn hỗ trợ HTTP/2 connection coalescing, cho phép nhiều authority dùng chung kết nối trong điều kiện nhất định.
+Even when DNS has been validated, a connection pool can reuse a socket created under an older decision. Conversely, the client may open a new socket after DNS changes. Some transports also support HTTP/2 connection coalescing, allowing multiple authorities to share a connection under certain conditions.
 
-Chính sách SSRF phải được gắn với kết nối và authority thực tế, không chỉ với URL ở tầng ứng dụng. Cần xác định pool key, thời hạn kết nối, quy tắc tái sử dụng và hành vi khi redirect hoặc thay đổi hostname.
+SSRF policies must bind to actual connections and authorities, not merely application-layer URLs. Define pool keys, connection lifetimes, reuse rules, and behavior when redirects or hostname changes occur.
 
-## 3. Chuẩn hóa URL và hostname trước khi resolve
+## 3. Normalizing URLs and Hostnames Before Resolving
 
-Trước khi gọi DNS, parse URL bằng thư viện URI chuẩn. Không dùng regex để tách hostname hoặc tự cắt chuỗi theo `://`, `/` hay `:` vì URL có thể chứa userinfo, IPv6 literal, port, percent encoding và các dạng authority khác nhau.
+Before calling DNS, parse URLs with a standard URI library. Never extract hostnames with regex or split strings on `://`, `/`, or `:`, as URLs can contain userinfo, IPv6 literals, ports, percent-encoding, and varying authority forms.
 
-### 3.1. Chỉ chấp nhận scheme và port cần thiết
+### 3.1. Accept Only Required Schemes and Ports
 
-Nếu nghiệp vụ chỉ cần tải nội dung web, thường chỉ cho phép `https`. Chỉ bật `http` khi có yêu cầu rõ và có kiểm soát bổ sung. Từ chối các scheme không cần thiết như `file`, `ftp`, `gopher`, `jar`, `data` hoặc scheme đặc thù mà HTTP client/handler có thể diễn giải.
+If business logic only loads web content, usually allow only `https`. Enable `http` only with an explicit requirement and additional controls. Reject unnecessary schemes like `file`, `ftp`, `gopher`, `jar`, `data`, or special schemes that HTTP clients/handlers might interpret.
 
-Port nên nằm trong allowlist của nghiệp vụ. Không mặc định cho phép mọi port vì service có thể bị dùng để dò dịch vụ nội bộ qua các cổng quản trị, database hoặc metadata. Nếu nghiệp vụ chỉ truy cập HTTPS công khai, giới hạn port 443 là lựa chọn dễ kiểm soát.
+Ports should belong to a business allowlist. Never allow all ports by default, since the service can be abused to scan internal admin, database, or metadata services. If business logic only accesses public HTTPS, restricting to port 443 is easy to manage.
 
-### 3.2. Chuẩn hóa hostname
+### 3.2. Hostname Normalization
 
-Hostname cần được chuyển về dạng canonical trước khi so sánh allowlist hoặc tra cứu DNS:
+Hostnames must be converted to canonical form before allowlist comparisons or DNS lookups:
 
-- Chuẩn hóa IDN theo quy tắc IDNA phù hợp và so sánh trên dạng ASCII canonical (A-label).
-- Chuẩn hóa chữ hoa/chữ thường vì DNS hostname không phân biệt hoa thường.
-- Xử lý dấu chấm cuối hostname một cách nhất quán.
-- Từ chối hostname rỗng, label rỗng bất thường hoặc tên có ký tự không hợp lệ.
-- Phân biệt hostname với IP literal và parse IP bằng thư viện địa chỉ IP chuẩn.
-- Không bỏ qua userinfo; tốt nhất từ chối URL có username/password nếu use case không cần.
+- Normalize IDNs under appropriate IDNA rules and compare on the canonical ASCII form (A-label).
+- Normalize casing since DNS hostnames are case-insensitive.
+- Handle trailing dots on hostnames consistently.
+- Reject empty hostnames, abnormal empty labels, or names with invalid characters.
+- Distinguish hostnames from IP literals and parse IPs with a standard IP address library.
+- Never ignore userinfo; ideally reject URLs containing username/password unless required by the use case.
 
-Ví dụ `trusted.example@127.0.0.1` có authority chứa userinfo `trusted.example` và host thực là `127.0.0.1`. Chỉ tìm chuỗi `trusted.example` trong URL sẽ đưa ra kết luận sai. Các dạng IPv4 không chuẩn, IPv4 dạng số nguyên, octal/hex hoặc IPv4-mapped IPv6 cũng cần được xử lý bởi parser IP chuẩn; không tự chuyển đổi bằng regex.
+For example, `trusted.example@127.0.0.1` has an authority containing userinfo `trusted.example` and an actual host of `127.0.0.1`. Simply searching for `trusted.example` in the URL yields the wrong conclusion. Non-standard IPv4 forms, integer IPv4, octal/hex, or IPv4-mapped IPv6 must also be handled by a standard IP parser; never convert them manually with regex.
 
-### 3.3. Kiểm tra IP literal
+### 3.3. Checking IP Literals
 
-Nếu URL chứa IP literal, không cần DNS lookup nhưng vẫn phải kiểm tra chính địa chỉ đó theo policy. Không chấp nhận loopback, private, link-local, multicast, unspecified, reserved hoặc dải đặc biệt không phù hợp với ứng dụng.
+If a URL contains an IP literal, no DNS lookup is needed, yet that exact address must still be validated against policy. Reject loopback, private, link-local, multicast, unspecified, reserved, or special ranges inappropriate for the application.
 
-Nếu nghiệp vụ không cần IP literal, có thể từ chối tất cả URL dùng IP trực tiếp và chỉ cho phép hostname đã được kiểm soát. Điều này giúp giảm sự khác nhau giữa các cách biểu diễn IPv4/IPv6 và đơn giản hóa allowlist.
+If the business case does not require IP literals, reject all URLs using direct IPs and permit only controlled hostnames. This minimizes differences across IPv4/IPv6 notations and simplifies allowlisting.
 
-### 3.4. Không dùng substring hoặc suffix check ngây thơ
+### 3.4. Avoid Naive Substring or Suffix Checks
 
-Kiểm tra `host.endsWith("example.com")` có thể chấp nhận `evil-example.com`. Nếu cần allowlist subdomain, so sánh hostname canonical bằng điều kiện chính xác:
+Checking `host.endsWith("example.com")` can accept `evil-example.com`. If subdomain allowlisting is needed, compare canonical hostnames with exact boundary conditions:
 
 ```text
 host == "example.com"
 OR host ends with ".example.com"
 ```
 
-Không cho phép hostname có dấu chấm hoặc ký tự phân cách bất thường làm sai semantics. Nếu có thể, dùng allowlist hostname đầy đủ thay vì allowlist suffix rộng.
+Disallow hostnames with unusual dots or delimiters that distort semantics. Whenever possible, use full-hostname allowlists rather than broad suffix allowlists.
 
-## 4. Resolve và đánh giá tất cả địa chỉ
+## 4. Resolving and Evaluating All Addresses
 
-Sau khi parse và chuẩn hóa hostname, resolver phải trả về tập địa chỉ ứng viên mà transport có thể sử dụng. Mọi địa chỉ cần được phân loại trước khi mở kết nối.
+After parsing and normalizing the hostname, the resolver must return the candidate address set usable by the transport. Every address must be classified before opening a connection.
 
-### 4.1. Lấy cả IPv4 và IPv6
+### 4.1. Fetch Both IPv4 and IPv6
 
-Resolve cả A và AAAA theo đúng resolver mà transport sẽ dùng. Không chỉ gọi một API chỉ trả IPv4. Đánh giá toàn bộ địa chỉ sau khi xử lý CNAME. Nếu một hostname có một IP công khai và một IP private, từ chối toàn bộ hostname là mặc định an toàn, vì transport có thể thử địa chỉ private khi địa chỉ công khai lỗi.
+Resolve both A and AAAA using the same resolver the transport will use. Never invoke an API returning only IPv4. Evaluate all addresses after CNAME resolution. If a hostname has one public IP and one private IP, rejecting the entire hostname is the safe default, because the transport might try the private address if the public one fails.
 
-Nếu thiết kế cần chọn một địa chỉ trong tập, hãy chọn sau khi kiểm tra tất cả ứng viên và truyền đúng địa chỉ đã chọn tới transport. Khi thử fallback sang địa chỉ thứ hai, địa chỉ đó cũng phải nằm trong tập đã xác minh. Không cho transport tự resolve lại hoặc tự thêm địa chỉ mới.
+If the design must pick one address from the set, select it after checking all candidates and pass that exact chosen address to the transport. When falling back to a second address, that address must also belong to the verified set. Never let the transport re-resolve or add new addresses itself.
 
-### 4.2. Phân loại địa chỉ theo policy mạng
+### 4.2. Classify Addresses Against Network Policy
 
-Không chỉ chặn `127.0.0.1` và `10.0.0.0/8`. Cần xem xét ít nhất:
+Do not block only `127.0.0.1` and `10.0.0.0/8`. Account for at least:
 
-| Nhóm địa chỉ | Ví dụ | Lý do cần chặn trong luồng SSRF công khai |
+| Address Group | Examples | Reason to Block in Public SSRF Flows |
 |---|---|---|
-| IPv4 loopback | `127.0.0.0/8` | Truy cập chính host/container |
-| IPv4 private | `10/8`, `172.16/12`, `192.168/16` | Mạng nội bộ |
-| IPv4 link-local | `169.254.0.0/16` | Có thể chứa metadata hoặc dịch vụ link-local |
-| Shared address space | `100.64.0.0/10` | Dải CGNAT, không phải đích Internet công khai thông thường |
-| Unspecified/current network | `0.0.0.0/8` và địa chỉ unspecified | Không phải đích public hợp lệ cho use case thông thường |
-| Multicast/reserved | `224.0.0.0/4`, `240.0.0.0/4` và dải đặc biệt | Không phải đích unicast public thông thường |
-| IPv6 loopback | `::1/128` | Truy cập loopback |
-| IPv6 unique-local | `fc00::/7` | Mạng riêng IPv6 |
-| IPv6 link-local | `fe80::/10` | Mạng link-local |
-| IPv6 multicast | `ff00::/8` | Không phải đích unicast phù hợp |
-| IPv4-mapped IPv6 | `::ffff:0:0/96` | Có thể che địa chỉ IPv4 bên trong dạng IPv6 |
-| IPv4-embedded transition | NAT64 như `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32` | Có thể mang địa chỉ IPv4 đích bên trong IPv6; cần giải mã và áp dụng policy IPv4 hoặc từ chối |
+| IPv4 loopback | `127.0.0.0/8` | Accesses the host/container itself |
+| IPv4 private | `10/8`, `172.16/12`, `192.168/16` | Internal network |
+| IPv4 link-local | `169.254.0.0/16` | May contain metadata or link-local services |
+| Shared address space | `100.64.0.0/10` | CGNAT range, not a normal public internet target |
+| Unspecified/current network | `0.0.0.0/8` and unspecified addresses | Not a valid public target for normal use cases |
+| Multicast/reserved | `224.0.0.0/4`, `240.0.0.0/4`, and special ranges | Not normal public unicast targets |
+| IPv6 loopback | `::1/128` | Loopback access |
+| IPv6 unique-local | `fc00::/7` | IPv6 private network |
+| IPv6 link-local | `fe80::/10` | Link-local network |
+| IPv6 multicast | `ff00::/8` | Not suitable unicast targets |
+| IPv4-mapped IPv6 | `::ffff:0:0/96` | Can mask IPv4 addresses inside IPv6 notation |
+| IPv4-embedded transition | NAT64 like `64:ff9b::/96`, 6to4 `2002::/16`, Teredo `2001::/32` | Can carry target IPv4 inside IPv6; decode and apply IPv4 policy or reject |
 
-Đây là các ví dụ quan trọng, không phải danh sách đầy đủ mọi dải special-purpose. Dải dành riêng, documentation, benchmarking, transition, NAT64 và các dải có thể được route đặc biệt phụ thuộc môi trường. Dùng thư viện phân loại IP/CIDR được duy trì và policy dựa trên IANA special-purpose address registries cùng các dải nội bộ thực tế của tổ chức. Kiểm tra IPv4-mapped IPv6 sau khi chuyển về địa chỉ IPv4 tương ứng; với NAT64/transition prefix, từ chối mặc định hoặc giải mã địa chỉ IPv4 nhúng và áp dụng cùng policy trước khi cho phép kết nối.
+These are key examples, not a complete list of every special-purpose range. Reserved, documentation, benchmarking, transition, NAT64, and specially routed ranges depend on the environment. Use a maintained IP/CIDR classification library and policies aligned with IANA special-purpose address registries plus your organization's actual internal ranges. Check IPv4-mapped IPv6 after converting to the corresponding IPv4 address; for NAT64/transition prefixes, reject by default or extract the embedded IPv4 address and enforce the same policy before permitting connections.
 
-Một policy đơn giản cho luồng tải nội dung Internet là chỉ cho phép địa chỉ unicast global có thể route theo policy của môi trường, sau khi loại trừ các dải đặc biệt. Tuy nhiên, “global” trong registry không phải lúc nào cũng đồng nghĩa dịch vụ mong muốn có thể hoặc nên truy cập; allowlist hostname/đích nghiệp vụ và egress firewall vẫn cần thiết.
+A simple policy for internet content fetching is permitting only global unicast addresses routable under environment policy, after excluding special ranges. However, "global" in a registry does not always imply the target service can or should be reached; business hostname/destination allowlists and egress firewalls remain necessary.
 
-### 4.3. Không chỉ kiểm tra địa chỉ đầu tiên
+### 4.3. Do Not Check Only the First Address
 
-Đoạn logic sau là không an toàn:
+The following logic is unsafe:
 
 ```java
 InetAddress address = InetAddress.getAllByName(host)[0];
@@ -178,7 +178,7 @@ if (isPublic(address)) {
 }
 ```
 
-Nó chỉ kiểm tra phần tử đầu tiên. Transport có thể chọn phần tử khác, và thứ tự địa chỉ có thể thay đổi. Cần kiểm tra toàn bộ tập:
+It inspects only the first element. The transport may pick another element, and address ordering can change. Inspect the entire set:
 
 ```java
 List<InetAddress> addresses = resolver.resolveAll(canonicalHost);
@@ -194,19 +194,19 @@ for (InetAddress address : addresses) {
 }
 ```
 
-Đây mới là bước đánh giá tập địa chỉ. Nó chưa giải quyết TOCTOU nếu HTTP client tự resolve hostname lại sau đó. Kết quả phải được giữ thành một đối tượng validated target và dùng trực tiếp khi kết nối.
+This only evaluates the address set. It does not solve TOCTOU if the HTTP client re-resolves the hostname afterward. Results must be retained in a validated target object and used directly at connection time.
 
-`InetAddress.getAllByName()` trong Java có thể hữu ích để lấy địa chỉ, nhưng API này không cung cấp đầy đủ metadata TTL/CNAME chain theo cách một policy nghiêm ngặt có thể cần. Ví dụ resolver ở trên là abstraction có chủ đích; trong triển khai, dùng resolver được quản lý có thể trả cả record chain, TTL và A/AAAA result, rồi gắn kết quả đã duyệt với transport.
+`InetAddress.getAllByName()` in Java can help fetch addresses, yet it does not expose full TTL/CNAME chain metadata that strict policies may need. The resolver above is an intentional abstraction; in implementation, use a managed resolver returning the record chain, TTL, and A/AAAA results, then bind the approved result to the transport.
 
-### 4.4. Xử lý DNS error và kết quả không đầy đủ
+### 4.4. Handling DNS Errors and Incomplete Results
 
-Nếu resolver timeout, trả NXDOMAIN, SERVFAIL hoặc kết quả không đầy đủ, không chuyển sang chế độ “bỏ qua kiểm tra” hay dùng một resolver khác không có cùng policy. Từ chối request hoặc trả lỗi tạm thời theo contract.
+If the resolver times out, returns NXDOMAIN, SERVFAIL, or incomplete results, never switch to a "skip checks" mode or fall back to another resolver lacking the same policy. Reject the request or return a transient error per contract.
 
-Không fallback sang DNS public tùy ý khi resolver nội bộ lỗi; điều đó có thể làm thay đổi split-horizon semantics và bypass policy. Ghi nhận lỗi resolver, nhưng không log URL chứa token hoặc userinfo.
+Never fall back arbitrarily to public DNS when internal resolvers fail; that can alter split-horizon semantics and bypass policy. Record resolver errors, but do not log URLs containing tokens or userinfo.
 
-## 5. Gắn IP đã xác minh với kết nối thực tế
+## 5. Binding Validated IPs to Actual Connections
 
-Đây là điểm quan trọng nhất: validator và HTTP transport phải dùng cùng một địa chỉ đã được xác minh. Một đối tượng validated target nên chứa URL đã chuẩn hóa, hostname canonical, port, tập IP được phép, scheme và thông tin policy cần thiết.
+This is the most critical point: the validator and HTTP transport must use the exact same verified address. A validated target object should hold the normalized URL, canonical hostname, port, allowed IP set, scheme, and required policy metadata.
 
 ```text
 ValidatedTarget
@@ -218,139 +218,139 @@ ValidatedTarget
   expiresAt
 ```
 
-Khi mở socket, transport nhận tập `validatedAddresses` và chỉ được kết nối tới một địa chỉ trong tập đó. Nó không được gọi resolver độc lập để tìm IP mới. Nếu địa chỉ đầu tiên không kết nối được, fallback chỉ được phép tới địa chỉ khác đã được kiểm tra trong cùng tập và còn hiệu lực theo policy.
+When opening a socket, the transport receives `validatedAddresses` and may connect only to an address in that set. It must never invoke an independent resolver to find a new IP. If the first address fails to connect, fallback is permitted only to another checked address within the same set while still valid under policy.
 
-### 5.1. Pin địa chỉ cho mỗi lần kết nối
+### 5.1. Pinning Addresses per Connection Attempt
 
-Pinning ở đây có nghĩa là gắn quyết định địa chỉ đã kiểm tra với thao tác kết nối. Không phải certificate pinning. Có thể triển khai bằng:
+Pinning here means binding the checked address decision to the connection operation—not certificate pinning. It can be implemented via:
 
-- HTTP client cho phép inject DNS resolver hoặc route planner theo request, trả về đúng tập IP đã xác minh.
-- Transport tùy chỉnh mở socket tới IP đã xác minh nhưng vẫn giữ hostname gốc cho TLS và HTTP.
-- Egress proxy tin cậy nhận yêu cầu theo hostname, tự resolve, kiểm tra policy và kết nối tới IP đã kiểm tra trong cùng thành phần.
+- An HTTP client allowing per-request DNS resolver or route planner injection that returns the exact verified IP set.
+- A custom transport opening sockets to verified IPs while keeping the original hostname for TLS and HTTP.
+- A trusted egress proxy receiving hostname requests, resolving, checking policy, and connecting to the validated IP inside the same component.
 
-Không lưu IP đã xác minh trong một biến global theo hostname rồi để nhiều request dùng chung nếu chưa ràng buộc tenant, thời hạn, port, policy version và vòng đời kết nối. Một target được validate cho request này không mặc nhiên được dùng cho request khác sau khi DNS hoặc policy thay đổi.
+Do not store verified IPs in a global hostname map shared across requests without binding tenant, expiration, port, policy version, and connection lifecycle. A target validated for one request is not automatically valid for another request after DNS or policy changes.
 
-### 5.2. Giữ hostname cho TLS SNI và certificate verification
+### 5.2. Preserve Hostname for TLS SNI and Certificate Verification
 
-Khi socket kết nối trực tiếp tới IP đã pin, HTTPS vẫn phải xác minh certificate cho hostname ban đầu. TLS SNI và hostname verification cần dùng canonical hostname của URL, không phải IP được pin, trừ trường hợp URL thực sự dùng IP literal và certificate được cấp cho IP đó.
+When a socket connects directly to a pinned IP, HTTPS must still verify the certificate for the original hostname. TLS SNI and hostname verification must use the URL's canonical hostname, not the pinned IP, unless the URL genuinely uses an IP literal and the certificate is issued for that IP.
 
-Không tắt certificate validation, không dùng trust-all manager và không bỏ qua hostname verification để “khắc phục” việc kết nối bằng IP. Nếu transport không hỗ trợ vừa connect tới IP cố định vừa giữ TLS identity theo hostname, không nên tự thay URL hostname bằng IP rồi gửi request; cần dùng transport hoặc egress proxy hỗ trợ đúng semantics.
+Never disable certificate validation, use a trust-all manager, or skip hostname verification to "fix" IP-based connections. If the transport cannot connect to a fixed IP while preserving hostname-based TLS identity, do not swap the URL hostname for the IP yourself; use a transport or egress proxy that supports the proper semantics.
 
-HTTP `Host` header (hoặc `:authority` với HTTP/2) cũng phải phản ánh authority hợp lệ của URL. Không để client tùy ý ghi đè header này, vì sai lệch giữa địa chỉ kết nối, TLS SNI và HTTP authority có thể dẫn tới request smuggling ở tầng routing hoặc truy cập sai virtual host.
+The HTTP `Host` header (or `:authority` in HTTP/2) must also reflect the valid URL authority. Never let clients arbitrarily override this header, as mismatches among connected IP, TLS SNI, and HTTP authority can cause routing-layer request smuggling or reach the wrong virtual host.
 
-### 5.3. Retry chỉ trong tập IP đã xác minh
+### 5.3. Retry Only Within the Verified IP Set
 
-Nếu một IP đã xác minh không phản hồi, có thể thử IP khác trong cùng tập đã xác minh theo giới hạn retry. Không resolve lại hostname rồi kết nối tới kết quả mới mà không chạy lại toàn bộ validation và pinning. Retry cũng cần timeout, số lần tối đa và giới hạn tổng thời gian để tránh tạo tải hoặc biến thành DoS.
+If one verified IP fails to respond, you may try another IP in the same verified set within retry limits. Never re-resolve the hostname and connect to a new result without re-running full validation and pinning. Retries also need timeouts, maximum counts, and overall time caps to prevent load amplification or DoS.
 
-Nếu cần resolve lại vì TTL hết hạn hoặc connection mới, bắt đầu một chu kỳ validate mới: resolve, kiểm tra tất cả địa chỉ, tạo target mới và chỉ sau đó mở kết nối. Không dùng địa chỉ cũ vô thời hạn.
+If re-resolution is needed due to TTL expiration or a new connection, start a fresh validation cycle: resolve, check all addresses, build a new target, and only then open a connection. Never reuse stale addresses indefinitely.
 
-### 5.4. Ràng buộc vòng đời và cache
+### 5.4. Lifecycle and Cache Constraints
 
-Validated target nên có thời hạn không dài hơn TTL nhỏ nhất của các record CNAME và địa chỉ cuối cùng liên quan tới kết quả được dùng, cũng như thời hạn tối đa do ứng dụng đặt; policy có thể yêu cầu thời hạn ngắn hơn hoặc resolve lại mỗi lần tạo kết nối. TTL DNS không phải bằng chứng địa chỉ an toàn, nó chỉ là một yếu tố trong vòng đời của kết quả đã kiểm tra.
+A validated target should expire no later than the shortest TTL among relevant CNAME records and final addresses, as well as an application-enforced maximum lifetime; policy may mandate shorter lifetimes or re-resolution on every new connection. DNS TTL is not proof an address is safe; it is merely one bound on the lifetime of a checked result.
 
-Nếu địa chỉ bị thu hồi khỏi allowlist hoặc chuyển sang dải không được phép, connection pool cũ có thể vẫn giữ socket đang mở. Với đích có rủi ro cao, cần giới hạn connection lifetime, đóng kết nối khi policy version thay đổi và không cho connection cũ phục vụ request mới sau khi hết hạn phê duyệt.
+If an address is removed from an allowlist or moves into a disallowed range, an existing connection pool might still hold an open socket. For high-risk targets, cap connection lifetimes, close connections when `policyVersion` changes, and block stale connections from serving new requests after approval expires.
 
-## 6. Redirect là một đích mới cần xác minh
+## 6. Redirects Are New Destinations Requiring Verification
 
-Tắt automatic redirect là lựa chọn an toàn và dễ kiểm soát nhất cho URL fetcher. Nếu nghiệp vụ cần redirect, xử lý thủ công từng hop:
+Disabling automatic redirects is the safest and easiest-to-govern option for URL fetchers. If business logic requires redirects, process each hop manually:
 
-1. Nhận status redirect và đọc `Location` với giới hạn độ dài.
-2. Resolve relative URL theo URL hiện tại bằng thư viện URI chuẩn.
-3. Parse, chuẩn hóa scheme/host/port và kiểm tra allowlist.
-4. Resolve DNS mới và đánh giá toàn bộ A/AAAA/CNAME result.
-5. Tạo validated target mới và pin IP đã xác minh.
-6. Giới hạn số hop, phát hiện vòng lặp và tổng thời gian.
-7. Không chuyển tiếp Authorization, Cookie hoặc header nhạy cảm sang authority khác.
+1. Receive the redirect status and read `Location` with a length limit.
+2. Resolve relative URLs against the current URL using a standard URI library.
+3. Parse, normalize scheme/host/port, and check the allowlist.
+4. Perform fresh DNS resolution and evaluate all A/AAAA/CNAME results.
+5. Build a new validated target and pin the verified IP.
+6. Enforce hop limits, loop detection, and total duration limits.
+7. Never forward Authorization, Cookie, or sensitive headers to a different authority.
 
-Không giả định redirect cùng hostname là an toàn: hostname có thể resolve khác ở lần kết nối mới. Redirect cùng hostname nhưng thay port hoặc scheme cũng cần kiểm tra lại. Redirect tới hostname khác phải được xử lý như một request hoàn toàn mới.
+Do not assume a redirect to the same hostname is safe: the hostname can resolve differently on the new connection. A redirect to the same hostname that changes port or scheme also requires revalidation. Redirects to another hostname must be treated as completely new requests.
 
-Nếu redirect chuyển từ HTTPS sang HTTP, mặc định từ chối trừ khi use case cho phép rõ ràng. Nếu redirect trỏ về IP literal, áp dụng IP policy tương tự. Mỗi hop phải dùng transport được kiểm soát; không để thư viện tự theo redirect sau khi validator đã chạy.
+If a redirect downgrades from HTTPS to HTTP, reject by default unless explicitly permitted by the use case. If a redirect points to an IP literal, apply the same IP policy. Every hop must use the controlled transport; never let the library auto-follow redirects after the validator runs.
 
-## 7. Proxy, service mesh và egress gateway
+## 7. Proxies, Service Meshes, and Egress Gateways
 
-Một proxy có thể làm thay đổi nơi DNS được thực hiện. Với HTTP forward proxy, client có thể gửi `CONNECT hostname:port`; proxy sẽ resolve hostname và mở kết nối. Khi đó việc API service resolve hostname cục bộ rồi kiểm tra IP không đảm bảo proxy sẽ kết nối tới cùng IP.
+A proxy can change where DNS resolution happens. With an HTTP forward proxy, the client may send `CONNECT hostname:port`; the proxy resolves the hostname and opens the connection. In that setup, having the API service resolve the hostname locally and check the IP does not guarantee the proxy connects to the same IP.
 
-### 7.1. Xác định resolver cuối cùng
+### 7.1. Identify the Final Resolver
 
-Trước khi chọn biện pháp, xác định:
+Before selecting a control, determine:
 
-- DNS lookup diễn ra trong ứng dụng, HTTP client, sidecar hay proxy?
-- Proxy nhận hostname hay IP đã pin?
-- Proxy có resolve lại hostname không?
-- Proxy có kiểm tra địa chỉ private/link-local và port không?
-- Service mesh có thể route hostname tới service nội bộ theo cấu hình riêng không?
-- Biến môi trường `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` hoặc cấu hình runtime có thể thay đổi đường đi không?
+- Does DNS lookup happen in the application, HTTP client, sidecar, or proxy?
+- Does the proxy receive a hostname or a pinned IP?
+- Does the proxy re-resolve the hostname?
+- Does the proxy validate private/link-local addresses and ports?
+- Can the service mesh route a hostname to an internal service via its own rules?
+- Can environment variables `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, or runtime settings alter the path?
 
-Không dựa vào cấu hình proxy do request hoặc người dùng kiểm soát. Proxy outbound phải là cấu hình tin cậy, được quản lý và có policy riêng.
+Never rely on proxy settings controlled by the request or user. Outbound proxies must be trusted, managed configurations with dedicated policies.
 
-### 7.2. Egress proxy có kiểm tra đích
+### 7.2. Destination-Validating Egress Proxies
 
-Với hệ thống có nhiều service, egress proxy tập trung thường dễ kiểm soát hơn việc mỗi ứng dụng tự triển khai socket pinning. Proxy cần:
+In multi-service systems, a centralized egress proxy is often easier to govern than having every application implement socket pinning. The proxy should:
 
-- Parse URL và xác định authority thực tế.
-- Resolve hostname bằng resolver được quản lý.
-- Kiểm tra toàn bộ địa chỉ A/AAAA và CNAME result.
-- Kết nối tới IP đã kiểm tra mà không resolve lại.
-- Chặn private, loopback, link-local, metadata và các dải nội bộ của tổ chức.
-- Kiểm tra lại redirect nếu proxy hỗ trợ fetch thay cho tunnel.
-- Ghi log đích và policy decision, không ghi secret hoặc query nhạy cảm.
+- Parse the URL and determine the actual authority.
+- Resolve hostnames via a managed resolver.
+- Check all A/AAAA addresses and CNAME results.
+- Connect to the validated IP without re-resolving.
+- Block private, loopback, link-local, metadata, and organizational internal ranges.
+- Revalidate redirects if the proxy fetches rather than merely tunneling.
+- Log destinations and policy decisions without recording secrets or sensitive queries.
 
-Nếu proxy chỉ tạo tunnel TCP tới hostname và để DNS được xử lý ở nơi khác, cần xác minh policy tại điểm mở socket. Tường lửa egress nên là lớp phòng thủ cuối cùng, chỉ cho phép các mạng/port thực sự cần.
+If the proxy only creates TCP tunnels to hostnames and delegates DNS elsewhere, verify policy enforcement at the socket-opening point. Egress firewalls should act as the final defense layer, permitting only genuinely needed networks and ports.
 
-### 7.3. Network policy không thay thế kiểm tra ứng dụng
+### 7.3. Network Policies Do Not Replace Application Validation
 
-Egress firewall hoặc network policy có thể chặn kết nối tới subnet nội bộ, metadata service và port quản trị ngay cả khi validator có lỗi. Đây là defense in depth. Ứng dụng vẫn cần kiểm tra URL và IP để trả lỗi đúng, giới hạn destination và không cho phép truy cập các dịch vụ public không thuộc nghiệp vụ.
+Egress firewalls or network policies can block connections to internal subnets, metadata services, and admin ports even when a validator has a bug. This is defense in depth. Applications still must validate URLs and IPs to return proper errors, restrict destinations, and disallow access to out-of-scope public services.
 
-Không cho rằng container network tự động cô lập khỏi metadata hoặc các service trong cluster. Xác minh routing thực tế, IPv4/IPv6, NAT, service mesh, DNS search domain và các đường egress.
+Do not assume container networks automatically isolate workloads from metadata or cluster services. Verify actual routing, IPv4/IPv6, NAT, service meshes, DNS search domains, and egress paths.
 
-## 8. Connection pool và HTTP protocol
+## 8. Connection Pools and HTTP Protocols
 
-Connection pooling cải thiện hiệu năng nhưng làm vòng đời kết nối phức tạp hơn. Cần đảm bảo một socket được mở tới địa chỉ đã xác minh và không bị sử dụng cho một authority hoặc policy khác.
+Connection pooling improves performance but complicates connection lifecycles. Ensure a socket opened to a verified address is never reused for a different authority or policy.
 
-### 8.1. Pool key và authority
+### 8.1. Pool Keys and Authorities
 
-Pool key cần phân biệt ít nhất scheme, hostname, port, TLS identity và route/proxy. Không chia sẻ socket tùy tiện giữa các hostname chỉ vì chúng cùng trỏ tới một IP. Nếu dùng HTTP/2 connection coalescing, xác minh transport có thể áp dụng SSRF policy cho authority mới trước khi tái sử dụng connection; nếu không thể chứng minh, tắt coalescing cho URL fetcher.
+Pool keys must distinguish at least scheme, hostname, port, TLS identity, and route/proxy. Never share sockets carelessly across hostnames merely because they share an IP. When using HTTP/2 connection coalescing, verify the transport can enforce SSRF policy for the new authority before reusing a connection; if this cannot be proven, disable coalescing for URL fetchers.
 
-### 8.2. Không để DNS rebinding đổi đích của request mới
+### 8.2. Prevent DNS Rebinding from Changing New Request Targets
 
-Kết nối đã mở không tự đổi IP chỉ vì DNS thay đổi, nhưng request mới có thể mở socket khác khi pool tạo connection mới. Vì vậy, mỗi lần mở socket mới phải đi qua resolver và IP policy. Nếu request được gửi trên socket đã tồn tại, cần bảo đảm socket đó vẫn gắn với cùng validated authority và còn hiệu lực theo policy.
+An open connection does not switch IPs if DNS changes, yet new requests can open different sockets when the pool creates new connections. Therefore, every new socket creation must go through the resolver and IP policy. When sending a request over an existing socket, ensure that socket remains bound to the same validated authority and is still valid under policy.
 
-### 8.3. Giới hạn thời gian và số kết nối
+### 8.3. Time and Connection Limits
 
-Đặt connect timeout, response timeout, tổng deadline, giới hạn số connection mỗi host và tổng concurrency. Một hostname attacker kiểm soát có thể trả nhiều địa chỉ hoặc không phản hồi để giữ connection slot. Quota và bulkhead giúp một request fetch không chiếm tài nguyên của toàn service.
+Configure connect timeouts, response timeouts, total deadlines, per-host connection caps, and overall concurrency limits. An attacker-controlled hostname can return many addresses or hang to tie up connection slots. Quotas and bulkheads prevent one fetch request from exhausting resources for the entire service.
 
-### 8.4. Giới hạn response
+### 8.4. Response Limits
 
-SSRF không chỉ là nơi kết nối mà còn là dữ liệu nhận về. Giới hạn response body bytes, decompressed bytes, redirect count và thời gian đọc. Không tự động tải file vô hạn hoặc giải nén response không giới hạn. Validate content type và magic bytes nếu downstream xử lý file; không tin `Content-Type` do server ngoài trả về.
+SSRF concerns not only where connections go, but also the data returned. Cap response body bytes, decompressed bytes, redirect counts, and read durations. Never download unbounded files or decompress responses without limits. Validate content types and magic bytes if downstream components process files; never trust `Content-Type` returned by external servers.
 
-## 9. Thiết kế một URL fetcher an toàn
+## 9. Designing a Safe URL Fetcher
 
-Một luồng an toàn có thể chia thành các bước rõ ràng:
+A safe flow can be broken into clear steps:
 
 ```mermaid
 flowchart TD
-    A[URL từ client] --> B[Parse bằng URI chuẩn]
+    A[URL from client] --> B[Parse with standard URI parser]
     B --> C[Canonicalize scheme / host / port]
-    C --> D{Scheme, port và host được phép?}
-    D -->|Không| X[Từ chối]
-    D -->|Có| E[Resolve A + AAAA + CNAME]
-    E --> F{Mọi IP đều được phép?}
-    F -->|Không| X
-    F -->|Có| G[Tạo ValidatedTarget có IP đã pin]
-    G --> H[Connect chỉ tới IP đã xác minh]
-    H --> I[TLS SNI và hostname verification theo host gốc]
-    I --> J[Đọc response có giới hạn]
-    J --> K{Có redirect?}
-    K -->|Không| L[Trả kết quả đã lọc]
-    K -->|Có| M[Resolve và validate hop mới]
+    C --> D{Scheme, port, and host allowed?}
+    D -->|No| X[Reject]
+    D -->|Yes| E[Resolve A + AAAA + CNAME]
+    E --> F{All IPs permitted?}
+    F -->|No| X
+    F -->|Yes| G[Build ValidatedTarget with pinned IPs]
+    G --> H[Connect only to verified IP]
+    H --> I[TLS SNI and hostname verification per original host]
+    I --> J[Read response with limits]
+    J --> K{Redirect?}
+    K -->|No| L[Return filtered result]
+    K -->|Yes| M[Resolve and validate new hop]
     M --> H
 ```
 
-Các bước nên nằm trong một module hoặc adapter duy nhất để mọi tính năng tải URL dùng cùng policy. Không để controller tự kiểm tra URL, service khác tự gọi `RestTemplate`, còn worker lại dùng HTTP client mặc định.
+Steps should live in a single module or adapter so every URL-fetching feature enforces the same policy. Do not let one controller validate URLs manually, another service call `RestTemplate`, and a worker use a default HTTP client.
 
-### 9.1. Pseudocode cho quy trình validate và connect
+### 9.1. Pseudocode for the Validate-and-Connect Flow
 
-Đoạn Java dưới đây mô tả ranh giới thiết kế, không phải API cụ thể của một HTTP client. `PinnedTransport` phải được triển khai bằng HTTP client có khả năng dùng đúng địa chỉ IP đã cung cấp cho socket và giữ hostname gốc cho TLS SNI/hostname verification. Nếu thư viện không hỗ trợ điều này, hãy dùng egress proxy được kiểm soát thay vì truyền URL gốc cho client mặc định.
+The Java snippet below illustrates design boundaries rather than a specific HTTP client API. `PinnedTransport` must be implemented with an HTTP client capable of opening sockets to the supplied IP while retaining the original hostname for TLS SNI/hostname verification. If the library does not support this, use a controlled egress proxy instead of passing raw URLs to a default client.
 
 ```java
 public record ValidatedTarget(
@@ -371,8 +371,8 @@ public final class SafeUrlFetcher {
     public FetchResult fetch(URI input) {
         ValidatedTarget target = validateAndPin(input);
 
-        // Transport chỉ được kết nối tới approvedAddresses của target.
-        // TLS SNI và hostname verification vẫn dùng canonicalHost.
+        // Transport may connect only to target.approvedAddresses.
+        // TLS SNI and hostname verification still use canonicalHost.
         return transport.execute(target, RedirectPolicy.DISABLED,
                 ResponseLimits.DEFAULT);
     }
@@ -405,139 +405,139 @@ public final class SafeUrlFetcher {
 }
 ```
 
-`30` giây chỉ là giá trị minh họa cho thời hạn target; hệ thống phải chọn theo TTL nhỏ nhất nhận được và policy của ứng dụng. Ngay tại thời điểm mở socket, `PinnedTransport` phải từ chối target đã hết hạn hoặc có `policyVersion` cũ, chỉ kết nối tới `approvedAddresses`, không resolve lại, và giữ TLS SNI/hostname verification theo `canonicalHost`. `DestinationResolver` cần trả kết quả A/AAAA cuối cùng sau CNAME; `AddressPolicy` dùng danh sách CIDR được duy trì. Đoạn code chưa thể hiện redirect thủ công, retry trong tập IP đã xác minh, proxy policy, connection pool hoặc cancellation; các thành phần đó phải tuân theo cùng nguyên tắc.
+`30` seconds is only an illustrative target lifetime; the system must choose based on the shortest received TTL and application policy. Right at socket open, `PinnedTransport` must reject expired targets or stale `policyVersion`s, connect strictly to `approvedAddresses` without re-resolving, and preserve TLS SNI/hostname verification for `canonicalHost`. `DestinationResolver` must return final A/AAAA results after CNAMEs; `AddressPolicy` uses a maintained CIDR list. The code omits manual redirects, retries within verified IPs, proxy policies, connection pools, and cancellation; those components must follow the same principles.
 
-### 9.2. Vì sao không thể chỉ thay hostname bằng IP trong URL?
+### 9.2. Why Can't You Just Replace the Hostname with the IP in the URL?
 
-Nếu đổi `https://example.com/path` thành `https://8.8.8.8/path`, TLS client có thể kiểm tra certificate theo IP thay vì hostname và gửi SNI sai. Nếu tự thêm `Host: example.com` nhưng không giữ TLS identity, request vẫn có thể thất bại hoặc bị xử lý sai ở virtual host. Cách đúng là transport kết nối socket tới IP đã pin trong khi TLS và HTTP authority vẫn dùng hostname hợp lệ ban đầu.
+If you rewrite `https://example.com/path` to `https://8.8.8.8/path`, the TLS client may validate the certificate against the IP instead of the hostname and send the wrong SNI. Even if you manually add `Host: example.com` without preserving TLS identity, the request can still fail or hit the wrong virtual host. The right approach is for the transport to open the socket to the pinned IP while TLS and HTTP authority keep using the original valid hostname.
 
-Không dùng `Host` header do client gửi để thay thế hostname đã parse từ URL. Authority của URL là nguồn xác định host; header cần được transport tạo nhất quán.
+Never use a client-supplied `Host` header in place of the hostname parsed from the URL. The URL authority is the source of truth for the host; headers must be generated consistently by the transport.
 
-## 10. Kiểm thử DNS rebinding và TOCTOU
+## 10. Testing DNS Rebinding and TOCTOU
 
-Unit test cho hàm `isPublicIp()` là cần thiết nhưng chưa đủ. Lỗi DNS rebinding nằm giữa resolver và transport, nên cần integration test có DNS có thể điều khiển và server đích giả lập.
+Unit tests for `isPublicIp()` are necessary but insufficient. DNS rebinding occurs between the resolver and transport, requiring integration tests with a controllable DNS server and mock target servers.
 
-### 10.1. Test resolver trả public rồi private
+### 10.1. Testing a Resolver Returning Public Then Private
 
-Tạo authoritative DNS test server cho hostname kiểm thử. Lần resolve đầu trả IP public test được phép; lần tiếp theo trả loopback/private. Gọi URL fetcher và xác minh transport chỉ dùng địa chỉ trong tập đã pin hoặc từ chối trước khi mở socket. Không được có request tới internal test server.
+Set up a test authoritative DNS server for a test hostname. The first lookup returns an allowed public test IP; the next lookup returns loopback/private. Invoke the URL fetcher and verify the transport uses only addresses in the pinned set or rejects before opening a socket. Zero requests may reach the internal test server.
 
-Test cần phân biệt:
+Tests should distinguish:
 
-- Validator và transport dùng chung một kết quả đã xác minh.
-- Transport tự resolve lại hostname: test phải phát hiện và fail.
-- Resolver cache hết TTL giữa kiểm tra và connect.
-- Nhiều request đồng thời nhận kết quả DNS khác nhau.
+- Validator and transport share the same verified result.
+- Transport re-resolves the hostname independently: the test must detect and fail this.
+- Resolver cache TTL expires between validation and connect.
+- Concurrent requests receive differing DNS answers.
 
-### 10.2. Test nhiều bản ghi và dual stack
+### 10.2. Testing Multiple Records and Dual Stack
 
-Tạo DNS response có:
+Craft DNS responses with:
 
-- Một IPv4 public và một IPv4 private.
-- Một IPv4 public và một IPv6 loopback/link-local.
-- Nhiều địa chỉ public nhưng một địa chỉ bị chặn.
-- CNAME chain kết thúc ở private IP.
-- Chỉ có AAAA record hoặc chỉ có A record.
-- IPv4-mapped IPv6 chứa IPv4 private.
+- One public IPv4 and one private IPv4.
+- One public IPv4 and one loopback/link-local IPv6.
+- Multiple public addresses where one is blocked.
+- CNAME chain ending at a private IP.
+- Only AAAA records or only A records.
+- IPv4-mapped IPv6 containing a private IPv4.
 
-Theo policy default-deny, hostname có một địa chỉ không được phép phải bị từ chối. Nếu implementation chỉ chọn một địa chỉ, test cần chứng minh transport không thể tự fallback sang địa chỉ chưa được duyệt.
+Under default-deny policy, a hostname with any disallowed address must be rejected. If the implementation selects a single address, tests must prove the transport cannot silently fall back to an unapproved address.
 
-### 10.3. Test redirect
+### 10.3. Testing Redirects
 
-Tạo server public giả lập trả `302` tới loopback, private IP, hostname khác hoặc port không được phép. Xác minh redirect tự động bị tắt; nếu hỗ trợ redirect thủ công, mỗi hop phải chạy lại parse, resolve, IP policy và pinning. Test redirect loop, relative URL, redirect vượt số hop và chuyển HTTPS sang HTTP.
+Set up a mock public server returning `302` to loopback, private IP, another hostname, or a disallowed port. Verify automatic redirects are disabled; if manual redirects are supported, each hop must rerun parsing, resolution, IP policy, and pinning. Test redirect loops, relative URLs, exceeding hop limits, and HTTPS-to-HTTP downgrades.
 
-### 10.4. Test proxy và connection pool
+### 10.4. Testing Proxies and Connection Pools
 
-Nếu production dùng proxy/sidecar, test trong môi trường có cùng đường egress hoặc proxy tương đương. Kiểm tra proxy không tự resolve lại hostname sang private IP sau khi ứng dụng đã validate. Với pool, kiểm tra:
+If production uses a proxy/sidecar, test in an environment with the same egress path or an equivalent proxy. Verify the proxy does not re-resolve hostnames to private IPs after application validation. For pools, verify:
 
-- Connection mới luôn dùng địa chỉ đã xác minh.
-- Không tái sử dụng connection của authority khác.
-- Policy version hoặc target hết hạn làm connection không còn được sử dụng cho request mới.
-- HTTP/2 coalescing không bypass policy.
-- Proxy configuration không thể bị request ghi đè.
+- New connections always use validated addresses.
+- Connections are never reused across different authorities.
+- Policy version changes or target expiration stop connections from serving new requests.
+- HTTP/2 coalescing cannot bypass policy.
+- Proxy settings cannot be overridden by requests.
 
-### 10.5. Kiểm tra cả IPv4 và IPv6 trong môi trường thật
+### 10.5. Testing Both IPv4 and IPv6 in Real Environments
 
-Một test chỉ chạy trên máy developer không chứng minh được egress policy ở production. Pipeline và staging cần kiểm tra routing IPv4/IPv6, NAT64 nếu có, service mesh, DNS search domain và metadata endpoint. Kiểm thử network policy nên xác minh kết nối bị chặn ở lớp mạng ngay cả khi ứng dụng có lỗi.
+Tests running only on a developer laptop do not prove production egress policies. Pipelines and staging must test IPv4/IPv6 routing, NAT64 if present, service meshes, DNS search domains, and metadata endpoints. Network policy tests should confirm connections are blocked at the network layer even when the application has a bug.
 
-### 10.6. Ma trận kiểm thử đề xuất
+### 10.6. Recommended Test Matrix
 
-| Trường hợp | Đầu vào/kịch bản | Kết quả mong đợi |
+| Case | Input/Scenario | Expected Result |
 |---|---|---|
-| Rebinding | Resolve lần 1 public, lần 2 private | Transport không resolve lại hoặc từ chối |
-| Mixed A records | Public + private trong cùng answer | Từ chối hostname theo default-deny |
-| Mixed A/AAAA | A public, AAAA loopback | Từ chối hostname |
-| CNAME | Alias kết thúc ở private IP | Từ chối sau phân giải cuối |
-| DNS error | Timeout, NXDOMAIN, SERVFAIL | Fail closed, không fallback không kiểm soát |
-| IP literal | Loopback/private/link-local | Từ chối |
-| Redirect | Public URL redirect tới internal | Từ chối hop mới |
-| Redirect chain | Nhiều hop hoặc vòng lặp | Giới hạn số hop và tổng deadline |
-| Proxy | Proxy resolve lại hostname | Proxy phải áp dụng destination policy; không bypass |
-| Pool | DNS/policy thay đổi, cần connection mới | Kết nối mới phải qua validate và pinning mới |
-| IPv4-mapped IPv6 | Mapped address chứa private IPv4 | Từ chối sau canonicalization |
-| Response size | Server trả body hoặc gzip quá lớn | Dừng đọc và giải phóng tài nguyên |
+| Rebinding | 1st resolve public, 2nd resolve private | Transport does not re-resolve or rejects |
+| Mixed A records | Public + private in same answer | Hostname rejected per default-deny |
+| Mixed A/AAAA | Public A, loopback AAAA | Hostname rejected |
+| CNAME | Alias ending at private IP | Rejected after final resolution |
+| DNS error | Timeout, NXDOMAIN, SERVFAIL | Fail closed, no uncontrolled fallback |
+| IP literal | Loopback/private/link-local | Rejected |
+| Redirect | Public URL redirects to internal | New hop rejected |
+| Redirect chain | Multiple hops or loops | Bounded hop count and total deadline |
+| Proxy | Proxy re-resolves hostname | Proxy enforces destination policy; no bypass |
+| Pool | DNS/policy changes, new connection needed | New connection goes through fresh validation and pinning |
+| IPv4-mapped IPv6 | Mapped address containing private IPv4 | Rejected after canonicalization |
+| Response size | Server returns oversized body or gzip | Reading aborted and resources freed |
 
-## 11. Giám sát và xử lý sự cố
+## 11. Monitoring and Incident Response
 
-URL fetcher nên ghi nhận quyết định an ninh ở mức đủ để điều tra:
+URL fetchers should log security decisions with enough detail for investigation:
 
-- Hostname canonical và port đã được đánh giá.
-- Resolver hoặc egress proxy được sử dụng.
-- Số lượng A/AAAA address trả về và policy decision cho từng địa chỉ.
-- Lý do từ chối như private range, link-local, unsupported scheme, redirect target hoặc DNS error.
-- Redirect count, connect outcome, timeout và response size.
-- Policy version và correlation ID.
+- Canonical hostname and port evaluated.
+- Resolver or egress proxy used.
+- Count of returned A/AAAA addresses and per-address policy decisions.
+- Rejection reasons such as private range, link-local, unsupported scheme, redirect target, or DNS error.
+- Redirect count, connection outcome, timeouts, and response size.
+- Policy version and correlation ID.
 
-Không ghi nguyên URL nếu query string có thể chứa token, signed URL, email hoặc dữ liệu cá nhân. Không log Authorization, Cookie, proxy credential hoặc response body nhạy cảm. Có thể log hostname đã canonicalize và hash/định danh request theo chính sách dữ liệu.
+Do not log raw URLs if query strings may contain tokens, signed URLs, emails, or personal data. Never log Authorization, Cookie, proxy credentials, or sensitive response bodies. You may log the canonicalized hostname and a request hash/identifier per data policies.
 
-Theo dõi các tín hiệu bất thường: một hostname trả nhiều IP khác nhau trong thời gian ngắn, tỷ lệ DNS answer bị chặn tăng, nhiều redirect, nhiều lần kết nối timeout, request tới port bất thường hoặc lượng response lớn. Đây có thể là dấu hiệu dò SSRF hoặc cấu hình DNS sai.
+Watch for anomalous signals: one hostname returning many different IPs in a short span, rising blocked DNS answer rates, high redirect counts, frequent connection timeouts, requests to unusual ports, or large responses. These can indicate SSRF probing or DNS misconfiguration.
 
-Khi phát hiện kết nối tới mạng nội bộ ngoài ý muốn:
+When an unintended internal network connection is detected:
 
-1. Chặn egress tới dải/port liên quan ở network layer.
-2. Tạm dừng hoặc giới hạn chức năng URL fetch nếu chưa thể xác định phạm vi.
-3. Giữ log DNS, policy decision, connection metadata và correlation ID cần thiết.
-4. Xác định service, principal, tenant và tài nguyên có thể bị truy cập.
-5. Kiểm tra credential hoặc metadata endpoint có khả năng bị lộ và xoay vòng nếu cần.
-6. Vá resolver/transport/redirect/pool policy, sau đó chạy lại bộ test rebinding và staging egress.
+1. Block egress to the affected ranges/ports at the network layer.
+2. Pause or restrict the URL-fetching feature until scope is determined.
+3. Preserve DNS logs, policy decisions, connection metadata, and correlation IDs.
+4. Identify the service, principal, tenant, and resources potentially accessed.
+5. Check credentials or metadata endpoints for possible exposure and rotate if needed.
+6. Patch resolver/transport/redirect/pool policies, then rerun rebinding and staging egress tests.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Resolve một lần rồi truyền URL gốc cho HTTP client | Client có thể resolve lại sang IP khác | Pin địa chỉ đã kiểm tra vào kết nối |
-| Chỉ kiểm tra IP đầu tiên | Client có thể chọn IP còn lại | Kiểm tra toàn bộ A/AAAA answer |
-| Chỉ kiểm tra IPv4 | Bỏ sót IPv6 private/loopback | Resolve và đánh giá cả A lẫn AAAA |
-| Bỏ qua CNAME | Đích cuối có thể là private IP | Đánh giá địa chỉ cuối cùng sau CNAME |
-| Tin TTL hoặc DNS cache | Cache không nhất thiết dùng chung với transport | Gắn kết quả đã xác minh với socket thực tế |
-| Tự theo redirect | Hop mới chưa được kiểm tra | Tắt redirect hoặc validate từng hop |
-| Connect bằng IP và tắt TLS verification | Mở đường MITM | Giữ SNI/hostname verification theo hostname gốc |
-| Chỉ kiểm tra ở ứng dụng khi dùng proxy | Proxy có thể resolve sang địa chỉ khác | Policy tại egress proxy/điểm mở socket |
-| Dùng connection pool không xét authority | Reuse/coalescing có thể vượt policy | Ràng buộc pool và kiểm tra mỗi connection mới |
-| Dùng regex để phân tích URL/IP | Bỏ sót dạng biểu diễn đặc biệt | URI/IP parser chuẩn và canonicalization |
-| Chỉ chặn RFC1918 | Bỏ sót loopback, link-local, CGNAT, IPv6 và special ranges | IP policy đầy đủ kết hợp egress firewall |
-| DNS lỗi thì bỏ qua validation | Fail-open tới đích không rõ | Fail closed và ghi nhận lỗi resolver |
+| Resolving once then passing original URL to HTTP client | Client may re-resolve to a different IP | Pin validated addresses to the connection |
+| Checking only the first IP | Client may pick a remaining IP | Validate all A/AAAA answers |
+| Checking only IPv4 | Misses private/loopback IPv6 | Resolve and evaluate both A and AAAA |
+| Ignoring CNAMEs | Final target can be a private IP | Evaluate final addresses after CNAMEs |
+| Trusting TTL or DNS caching | Caches are not necessarily shared with transport | Bind verified results to the actual socket |
+| Auto-following redirects | New hops remain unvalidated | Disable redirects or validate every hop |
+| Connecting by IP while disabling TLS verification | Opens path to MITM | Keep SNI/hostname verification against original host |
+| Validating only in the app when using a proxy | Proxy may resolve to another address | Enforce policy at egress proxy/socket-opening point |
+| Pooling connections without authority binding | Reuse/coalescing can bypass policy | Key pools strictly and check every new connection |
+| Using regex to parse URLs/IPs | Misses special representations | Standard URI/IP parser and canonicalization |
+| Blocking only RFC1918 | Misses loopback, link-local, CGNAT, IPv6, and special ranges | Comprehensive IP policy plus egress firewall |
+| Skipping validation on DNS errors | Fails open to unknown targets | Fail closed and log resolver errors |
 
-## 13. Checklist review trước khi phát hành
+## 13. Pre-Release Review Checklist
 
-- [ ] URL được parse bằng thư viện chuẩn; không tách host bằng regex.
-- [ ] Scheme và port được allowlist theo use case.
-- [ ] Hostname được canonicalize, xử lý IDN và dấu chấm cuối nhất quán.
-- [ ] Userinfo và IP literal được xử lý theo policy rõ ràng.
-- [ ] DNS resolver được xác định; biết thành phần nào thực hiện lookup cuối cùng.
-- [ ] Resolve cả A và AAAA, đánh giá địa chỉ cuối sau CNAME.
-- [ ] Mọi IP ứng viên đều được kiểm tra; mixed public/private bị từ chối theo default-deny.
-- [ ] IP policy bao gồm loopback, private, link-local, CGNAT, multicast, reserved, IPv6 và mapped IPv4.
-- [ ] DNS error hoặc kết quả không đầy đủ dẫn tới fail closed.
-- [ ] IP đã xác minh được pin vào socket; transport không resolve lại hostname.
-- [ ] TLS SNI và hostname verification vẫn dùng hostname gốc.
-- [ ] Redirect bị tắt hoặc từng hop được validate và pin lại.
-- [ ] Proxy/sidecar/egress gateway thực thi policy tại nơi mở kết nối.
-- [ ] Connection pool, HTTP/2 coalescing và connection lifetime không bypass policy.
-- [ ] Connect/read timeout, concurrency, retry, response size và decompression size có giới hạn.
-- [ ] Egress firewall chặn subnet nội bộ, metadata và port không cần thiết.
-- [ ] Có test rebinding, mixed A/AAAA, CNAME, redirect, proxy, pool và IPv6.
-- [ ] Log đủ điều tra nhưng không lưu URL secret, token hoặc response body nhạy cảm.
+- [ ] URLs parsed with standard libraries; no regex host extraction.
+- [ ] Schemes and ports allowlisted per use case.
+- [ ] Hostnames canonicalized, handling IDN and trailing dots consistently.
+- [ ] Userinfo and IP literals governed by explicit policy.
+- [ ] DNS resolver identified; clear which component performs the final lookup.
+- [ ] Both A and AAAA resolved; final addresses evaluated after CNAMEs.
+- [ ] All candidate IPs checked; mixed public/private rejected per default-deny.
+- [ ] IP policy covers loopback, private, link-local, CGNAT, multicast, reserved, IPv6, and mapped IPv4.
+- [ ] DNS errors or incomplete results fail closed.
+- [ ] Verified IPs pinned to sockets; transport does not re-resolve hostnames.
+- [ ] TLS SNI and hostname verification still use the original hostname.
+- [ ] Redirects disabled or each hop revalidated and re-pinned.
+- [ ] Proxies/sidecars/egress gateways enforce policy where connections open.
+- [ ] Connection pools, HTTP/2 coalescing, and connection lifetimes cannot bypass policy.
+- [ ] Connect/read timeouts, concurrency, retries, response sizes, and decompression sizes are bounded.
+- [ ] Egress firewall blocks internal subnets, metadata, and unnecessary ports.
+- [ ] Tests cover rebinding, mixed A/AAAA, CNAMEs, redirects, proxies, pools, and IPv6.
+- [ ] Logs support investigation without storing secret URLs, tokens, or sensitive response bodies.
 
-## Kết luận
+## Conclusion
 
-Một kết quả DNS hợp lệ tại thời điểm kiểm tra không bảo đảm kết nối sau đó đi tới cùng địa chỉ. DNS rebinding, nhiều bản ghi A/AAAA, CNAME, redirect, proxy và connection pool đều có thể làm thay đổi đích thực tế. Cần đánh giá toàn bộ địa chỉ, pin IP đã xác minh vào kết nối, giữ hostname cho TLS, kiểm tra lại từng redirect và thực thi policy tại điểm mở socket. Kết hợp kiểm thử DNS biến đổi với egress firewall giúp giảm nguy cơ SSRF ngay cả khi một lớp kiểm soát bị cấu hình sai.
+A valid DNS result at check time does not guarantee subsequent connections go to the same address. DNS rebinding, multiple A/AAAA records, CNAMEs, redirects, proxies, and connection pools can all alter the actual destination. Evaluate all addresses, pin verified IPs to connections, preserve hostnames for TLS, revalidate every redirect, and enforce policy where sockets open. Combining varying-DNS tests with egress firewalls mitigates SSRF risk even if one control layer is misconfigured.

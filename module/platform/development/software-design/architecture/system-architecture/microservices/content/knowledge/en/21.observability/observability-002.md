@@ -1,12 +1,12 @@
-# Nhật ký có cấu trúc và định danh yêu cầu nhất quán
+# Structured Logging and Consistent Request Identity
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Quan sát hệ thống. Nội dung hướng dẫn thiết kế structured logging và cơ chế correlation ID/request ID để truy vết một yêu cầu đi qua nhiều dịch vụ, luồng bất đồng bộ và message broker; đồng thời liên kết log với distributed trace, bảo vệ dữ liệu nhạy cảm và giữ chi phí quan sát ở mức hợp lý.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Observability. This guide covers designing structured logging and correlation ID / request ID mechanisms to trace a request across multiple services, asynchronous flows, and message brokers; linking logs with distributed traces; protecting sensitive data; and keeping observability costs reasonable.
 
-## 1. Vì sao log thông thường không đủ cho microservices?
+## 1. Why Ordinary Logs Are Not Enough for Microservices
 
-Trong ứng dụng đơn khối, một lỗi có thể được nhìn thấy trong cùng một log file. Trong microservices, một thao tác “đặt hàng” có thể lần lượt đi qua API Gateway, Order Service, Inventory Service, Payment Service, Kafka và Notification Service. Mỗi service có nhiều replica, xử lý đồng thời hàng nghìn request, triển khai độc lập và có thể phát log vào các hệ thống khác nhau.
+In a monolithic application, an error can often be found in a single log file. In microservices, an "order placement" operation may travel sequentially through an API Gateway, Order Service, Inventory Service, Payment Service, Kafka, and Notification Service. Each service runs multiple replicas, handles thousands of concurrent requests, deploys independently, and may emit logs to different systems.
 
-Ví dụ các dòng log rời rạc:
+Example of disconnected log lines:
 
 ~~~text
 12:00:01 request received
@@ -16,59 +16,59 @@ Ví dụ các dòng log rời rạc:
 12:00:03 request completed
 ~~~
 
-Những dòng trên không cho biết retry thuộc request nào, replica nào phát sinh lỗi, có cùng transaction với “request completed” hay không, và log ở service kế tiếp có liên quan hay không. Việc ghép log theo timestamp đơn thuần rất dễ sai khi có concurrency, clock skew, queue và retry.
+These lines do not tell you which request the retry belonged to, which replica produced the error, whether it belonged to the same transaction as "request completed," or whether logs in the next service are related. Stitching logs purely by timestamp breaks down quickly under concurrency, clock skew, queues, and retries.
 
-Hai khả năng cần phối hợp:
+Two capabilities must work together:
 
-1. **Structured logging:** mỗi sự kiện log được ghi bằng schema thống nhất, thường dạng một JSON object trên một dòng. Các trường timestamp, severity, service, event, request_id, trace_id, outcome… có kiểu dữ liệu và ý nghĩa rõ ràng, giúp lọc và tổng hợp tự động.
-2. **Consistent request/correlation identity:** một định danh được tạo hoặc chấp nhận theo quy tắc tại điểm nhận tải, sau đó được truyền qua các hop thuộc cùng request. Người vận hành có thể lọc các log bằng cùng ID để dựng lại hành trình xử lý.
+1. **Structured logging:** every log event is written under a consistent schema, usually one JSON object per line. Fields such as `timestamp`, `severity`, `service`, `event`, `request_id`, `trace_id`, and `outcome` have explicit data types and meanings, enabling automated filtering and aggregation.
+2. **Consistent request/correlation identity:** an identifier generated or accepted under policy at ingress, then propagated across hops belonging to the same request. Operators can filter logs by the same ID to reconstruct the execution path.
 
-Đây là hai khả năng khác nhau nhưng bổ trợ nhau. Có JSON log mà thiếu ID thì vẫn khó nối các dịch vụ; có request ID nhưng mỗi service đặt tên field khác nhau hoặc log là text tự do thì vẫn khó tìm kiếm.
+These are distinct but complementary capabilities. Having JSON logs without IDs still makes cross-service correlation hard; having a request ID while each service names the field differently or emits free-form text still makes searching difficult.
 
-**Mục tiêu:** Khi có một request lỗi, đội vận hành có thể bắt đầu từ một mã được trả về cho client hoặc từ trace_id, tìm đúng các sự kiện liên quan, xác định điểm nghẽn và loại lỗi, kiểm tra kết quả nghiệp vụ, mà không phải truy cập tất cả container hay suy đoán bằng giờ phút.
+**Goal:** When a request fails, operations teams can start from an ID returned to the client or from `trace_id`, locate the exact related events, identify the bottleneck and error type, and verify the business outcome—without logging into every container or guessing by minute and second.
 
-## 2. Ba tín hiệu quan sát và vai trò của log
+## 2. The Three Observability Signals and the Role of Logs
 
-Observability thường sử dụng ba loại tín hiệu:
+Observability typically uses three signal types:
 
-| Tín hiệu | Câu hỏi trả lời tốt | Ví dụ |
+| Signal | Questions It Answers Best | Examples |
 | --- | --- | --- |
-| Metrics | Có bao nhiêu lỗi, độ trễ và tỷ lệ tăng ra sao? | HTTP 5xx rate, p99 latency, queue depth |
-| Logs | Chính xác sự kiện gì xảy ra, trong ngữ cảnh nào? | payment authorization failed, provider error code |
-| Traces | Request đi qua các span/service nào, chậm ở đâu? | Gateway 15 ms → Order 120 ms → Payment 450 ms |
+| Metrics | How many errors, and how are latency and rates trending? | HTTP 5xx rate, p99 latency, queue depth |
+| Logs | Exactly what event occurred, and in what context? | `payment authorization failed`, provider error code |
+| Traces | Which spans/services did the request traverse, and where was it slow? | Gateway 15 ms → Order 120 ms → Payment 450 ms |
 
-Một hệ thống tốt cho phép đi từ metric cảnh báo → exemplar/trace → log liên quan. Ví dụ metric cho thấy p99 của POST /orders tăng; trace cho biết Payment Service chậm; log tại span đó chứa reason code đã được chuẩn hóa và thông tin retry đã được kiểm soát.
+A well-designed system lets you pivot from an alert metric → exemplar/trace → related logs. For instance, metrics show p99 for `POST /orders` rising; traces show Payment Service is slow; logs on that span contain the standardized reason code and controlled retry details.
 
-**Không dùng log để thay thế mọi metric:** mỗi request tạo nhiều log sẽ khiến việc đếm tần suất đắt và chậm. **Không dùng trace để thay thế mọi audit event:** sampling có thể làm mất trace của một giao dịch cần lưu vết bắt buộc. Và **audit log** có yêu cầu tính toàn vẹn, quyền truy cập và retention riêng, không nên trộn với debug log thông thường.
+**Do not use logs to replace all metrics:** emitting multiple logs per request makes frequency counting expensive and slow. **Do not use traces to replace all audit events:** sampling can drop traces of transactions that must be recorded. And **audit logs** have distinct integrity, access control, and retention requirements—never mix them with routine debug logs.
 
-## 3. Định nghĩa rõ các loại định danh
+## 3. Defining Each Identifier Clearly
 
-| Định danh | Ý nghĩa | Vòng đời thường gặp |
+| Identifier | Meaning | Typical Lifecycle |
 | --- | --- | --- |
-| request_id | Nhận diện một request được xử lý qua các hop, có thể hiển thị cho client | Từ edge đến khi request kết thúc |
-| correlation_id | Gom các hoạt động thuộc một quy trình logic; có thể trải qua nhiều request/message | Một workflow, job, saga hoặc phiên xử lý |
-| trace_id | Định danh một distributed trace theo hệ tracing | Nhiều span trong một trace |
-| span_id | Định danh một đơn vị thao tác trong trace | Một span của service |
-| parent_span_id | Quan hệ cha-con giữa các span | Từng đoạn trace |
-| message_id | Định danh một message/envelope cụ thể | Một message tại broker |
-| causation_id | Sự kiện hoặc message trực tiếp gây ra sự kiện hiện tại | Mỗi bước trong chuỗi event |
-| job_id | Định danh job bất đồng bộ đã được chấp nhận | Đến khi job hoàn tất/hết hạn lưu |
-| business_id | Order ID, payment ID, shipment ID… | Theo vòng đời entity nghiệp vụ |
+| `request_id` | Identifies a single request processed across hops; may be shown to the client | From edge until the request completes |
+| `correlation_id` | Groups activities belonging to one logical process; may span multiple requests/messages | A workflow, job, saga, or processing session |
+| `trace_id` | Identifies a distributed trace in the tracing system | Multiple spans within one trace |
+| `span_id` | Identifies a unit of work within a trace | One span in a service |
+| `parent_span_id` | Parent–child relationship between spans | Individual trace segments |
+| `message_id` | Identifies a specific message/envelope | One message in a broker |
+| `causation_id` | The event or message that directly triggered the current event | Each step in an event chain |
+| `job_id` | Identifies an accepted asynchronous job | Until job completion/expiration |
+| `business_id` | Order ID, payment ID, shipment ID, etc. | Lifecycle of the business entity |
 
-**Không đồng nhất tất cả ID.** Một đơn hàng có thể phát nhiều request và nhiều trace; một HTTP request có thể khởi tạo nhiều message; một message được delivery lại có thể dẫn đến nhiều execution span. Nếu hệ thống chỉ có một field tên “id”, người đọc rất dễ ghép sai các sự kiện.
+**Do not conflate all IDs.** One order may trigger multiple requests and multiple traces; one HTTP request may produce multiple messages; a redelivered message may produce multiple execution spans. If a system has only a single field named `"id"`, readers will easily miscorrelate events.
 
-Quy tắc thông dụng:
+Common conventions:
 
-- **request_id:** bảo toàn qua các service xử lý cùng request, để hỗ trợ support và truy vấn log.
-- **trace_id:** để hệ tracing sinh/lan truyền theo tiêu chuẩn; giữ riêng với request_id. Khi có trace_id, mỗi log có thể đính kèm trace_id và span_id hiện tại.
-- **correlation_id:** theo workflow nghiệp vụ kéo dài, được thiết kế rõ khi request ban đầu phát sinh job hoặc event. Nếu không có workflow riêng, hệ thống có thể sử dụng request_id làm giá trị khởi tạo nhưng phải giải thích lúc nào tách nhánh/tạo request mới.
-- **business_id:** dùng như trường bổ sung khi được phép; không dựa vào nó để thay thế request ID vì một order có thể có nhiều lần thao tác và retry.
+- **`request_id`:** preserved across services handling the same request, for support and log queries.
+- **`trace_id`:** generated/propagated by the tracing system per standard; kept separate from `request_id`. When `trace_id` exists, each log can attach the current `trace_id` and `span_id`.
+- **`correlation_id`:** follows a long-running business workflow, explicitly designed when an initial request spawns jobs or events. If no separate workflow exists, a system may initialize it from `request_id` as long as it defines when branches split or new requests are created.
+- **`business_id`:** used as an auxiliary field where permitted; do not rely on it instead of a request ID because one order can undergo many operations and retries.
 
-**Request ID không phải token xác thực.** Không cấp đặc quyền, không xác minh danh tính client và không cho phép xem dữ liệu chỉ vì người gửi biết request_id. Mã hỗ trợ hiển thị cho khách hàng cần không chứa PII và có thể bị lộ mà không gây lộ tài nguyên.
+**A request ID is not an authentication token.** It grants no privileges, does not verify client identity, and does not authorize viewing data merely because a caller knows `request_id`. Support IDs exposed to customers must contain no PII and be safe if disclosed without leaking resources.
 
-## 4. Thiết kế schema log thống nhất
+## 4. Designing a Unified Log Schema
 
-Một log event lý tưởng là một JSON object trên một dòng, có trường cơ bản nhất quán:
+An ideal log event is a single JSON object per line with consistent baseline fields:
 
 ~~~json
 {
@@ -90,45 +90,45 @@ Một log event lý tưởng là một JSON object trên một dòng, có trư�
 }
 ~~~
 
-Giá trị trên chỉ là dữ liệu minh họa. Trường **http.route** nên là mẫu route ổn định thay vì URL thực tế chứa ID người dùng. Ví dụ trace_id theo W3C/OTel thường biểu diễn bằng 32 ký tự hex, span_id bằng 16 ký tự hex. Trường nào chưa có thông tin thì nên bỏ qua hoặc sử dụng null theo schema, **không tự tạo trace_id giả**.
+Values above are illustrative only. The **`http.route`** field should be a stable route template rather than an actual URL containing user IDs. Under W3C/OTel, `trace_id` is typically represented as 32 hex characters and `span_id` as 16 hex characters. When a field has no value yet, omit it or use `null` per schema—**never fabricate fake `trace_id` values**.
 
-### 4.1. Trường nền tảng đề xuất
+### 4.1. Recommended Baseline Fields
 
-| Trường | Kiểu | Mục đích |
+| Field | Type | Purpose |
 | --- | --- | --- |
-| timestamp | ISO 8601 UTC string hoặc timestamp chuẩn của collector | Sắp thứ tự và so sánh sự kiện |
-| severity | Enum DEBUG/INFO/WARN/ERROR | Chọn mức quan trọng |
-| service.name | String ổn định | Xác định service phát log |
-| service.version | String hoặc digest được định nghĩa | Đối chiếu với release |
-| deployment.environment | String | Phân biệt staging, production |
-| event.name | String có cấu trúc, ít thay đổi | Phân loại sự kiện độc lập với câu chữ |
-| message | String ngắn | Diễn giải cho người đọc |
-| request_id | String hợp lệ | Gom log theo request |
-| trace_id, span_id | String theo định dạng tracer | Liên kết distributed tracing |
-| http.route / messaging.destination.name | String | Tìm endpoint hoặc topic liên quan |
-| outcome | Enum accepted/succeeded/failed/rejected… | Tra cứu kết quả nhất quán |
-| duration_ms | Number không âm | Phân tích độ trễ |
-| error.type / error.code | String ổn định | Nhóm lỗi mà không phụ thuộc message |
+| `timestamp` | ISO 8601 UTC string or standard collector timestamp | Ordering and comparing events |
+| `severity` | Enum DEBUG/INFO/WARN/ERROR | Selecting importance level |
+| `service.name` | Stable string | Identifying the emitting service |
+| `service.version` | Defined string or digest | Correlating with releases |
+| `deployment.environment` | String | Separating staging, production |
+| `event.name` | Structured, low-churn string | Categorizing events independently of wording |
+| `message` | Short string | Human-readable explanation |
+| `request_id` | Validated string | Grouping logs by request |
+| `trace_id`, `span_id` | String in tracer format | Linking to distributed tracing |
+| `http.route` / `messaging.destination.name` | String | Finding the relevant endpoint or topic |
+| `outcome` | Enum accepted/succeeded/failed/rejected… | Consistent result queries |
+| `duration_ms` | Non-negative number | Latency analysis |
+| `error.type` / `error.code` | Stable string | Grouping errors independently of message text |
 
-Các trường optional khác: region, k8s.namespace.name, k8s.pod.name, instance ID, retry_attempt, dependency.name, queue_wait_ms, message_id, job_id, correlation_id, causation_id, payload_size_bytes. Chỉ thêm khi thực sự hỗ trợ điều tra hoặc vận hành.
+Optional fields include `region`, `k8s.namespace.name`, `k8s.pod.name`, instance ID, `retry_attempt`, `dependency.name`, `queue_wait_ms`, `message_id`, `job_id`, `correlation_id`, `causation_id`, and `payload_size_bytes`. Add them only when they genuinely aid investigation or operations.
 
-Dùng **kiểu dữ liệu thật**: status code là số, duration là số hoặc histogram ở metrics, retry_attempt là số, outcome là chuỗi enum; không lưu mọi giá trị dưới dạng string chỉ vì thuận tiện cho logger.
+Use **real data types**: status codes as numbers, durations as numbers (or histograms in metrics), `retry_attempt` as a number, `outcome` as an enum string; do not store every value as a string merely for logger convenience.
 
-### 4.2. Quy ước tên và version schema
+### 4.2. Naming Conventions and Schema Versioning
 
-Có thể dùng các thuộc tính được chuẩn hóa bởi **OpenTelemetry Semantic Conventions** khi phù hợp, ví dụ service.name, http.request.method, http.route. Nếu hệ thống muốn dùng camelCase hoặc snake_case cho field nghiệp vụ, hãy chọn một quy ước và viết mapping ở collector. Không để Order Service gọi requestId, Payment Service gọi correlationId và Gateway gọi req_id nếu cùng ý nghĩa.
+Adopt standardized attributes from **OpenTelemetry Semantic Conventions** where appropriate, such as `service.name`, `http.request.method`, and `http.route`. If your system uses `camelCase` or `snake_case` for business fields, pick one convention and enforce mapping at the collector. Do not let Order Service emit `requestId`, Payment Service emit `correlationId`, and Gateway emit `req_id` for the same concept.
 
-Khi thay tên field hoặc đổi kiểu, cần tính tới dashboard, alert, detector, query và pipeline cũ. Có thể bổ sung **schema_version** nếu nhiều hệ thống cùng tiêu thụ log như dữ liệu hợp đồng. Trong giai đoạn migration, emit cả field cũ/mới có thời hạn, cập nhật consumer và sau đó loại bỏ dần.
+When renaming fields or changing types, account for existing dashboards, alerts, detectors, queries, and pipelines. You can add **`schema_version`** if multiple systems consume logs as a data contract. During migration, emit both old and new fields for a bounded period, update consumers, and then phase out the old ones.
 
-## 5. Log event như dữ liệu, không phải một câu văn để parse
+## 5. Log Events as Data, Not Sentences to Parse
 
-So sánh:
+Compare:
 
 ~~~text
 INFO Payment failed for order 8381, error 502 from gateway after 3 retries
 ~~~
 
-Với event structured:
+With a structured event:
 
 ~~~json
 {
@@ -145,67 +145,67 @@ Với event structured:
 }
 ~~~
 
-Event name là loại sự kiện **có số lượng hữu hạn**, thay vì chuỗi chứa ID hoặc nội dung ngẫu nhiên. Ví dụ dùng payment.authorization.failed, order.created, inventory.reservation.rejected, http.server.request.completed. **Không dùng ID người dùng hay order ID trong event.name**, vì làm nổ số loại event và khó tổng hợp.
+An event name is a **bounded category**, not a string containing IDs or arbitrary text. Examples: `payment.authorization.failed`, `order.created`, `inventory.reservation.rejected`, `http.server.request.completed`. **Never embed user IDs or order IDs in `event.name`**, as that explodes the number of event types and breaks aggregation.
 
-Thông điệp message nên ngắn, không phụ thuộc dấu câu hay ngôn ngữ để parse. Khi cần tìm nguyên nhân, query theo event.name, error.code, outcome, service.name, trace_id/request_id, thay vì regex trên chuỗi tự do. Dùng level nhất quán, chẳng hạn:
+Keep `message` short and avoid relying on punctuation or wording for parsing. To find root causes, query by `event.name`, `error.code`, `outcome`, `service.name`, and `trace_id`/`request_id`, rather than regexes on free-form text. Apply log levels consistently, for example:
 
-- **ERROR:** tác vụ/transaction lỗi hoặc service không hoàn thành nghĩa vụ; chứa error.type/code và một nguyên nhân xử lý hữu ích.
-- **WARN:** điều kiện bất thường có thể phục hồi: retry gần hết budget, dependency degraded, queue quá ngưỡng; tránh WARN liên tục cho mỗi kết nối tạm thời.
-- **INFO:** sự kiện vận hành quan trọng, lifecycle, request summary khi đã sampling và quyết định theo SLO.
-- **DEBUG:** thông tin điều tra chi tiết, chỉ bật trong thời gian có kiểm soát, không chứa dữ liệu nhạy cảm.
-- **TRACE:** mức kỹ thuật rất chi tiết, không bật rộng rãi ở production trừ khi có quota/thời hạn.
+- **ERROR:** an operation/transaction failed or the service failed its obligation; include `error.type`/`code` and an actionable reason.
+- **WARN:** a recoverable abnormal condition: retries nearing budget, degraded dependency, queue above threshold; avoid emitting WARN continuously for every transient connection blip.
+- **INFO:** significant operational events, lifecycle milestones, sampled request summaries, and SLO-relevant decisions.
+- **DEBUG:** detailed investigative info, enabled only for controlled windows, containing no sensitive data.
+- **TRACE:** very granular technical detail, never broadly enabled in production without strict quotas and TTLs.
 
-Đừng log ERROR ở mọi hop cho một exception rồi đồng thời ở Gateway, Order và Payment khiến một lỗi gốc xuất hiện thành 10 lỗi. Mỗi tầng log **ngữ cảnh mới có giá trị**; tầng chịu trách nhiệm cuối cùng ghi outcome, còn tracing giữ đường đi.
+Do not log ERROR at every hop for the same exception across Gateway, Order, and Payment so that one root failure looks like 10 errors. Each layer should log **only valuable new context**; the layer ultimately responsible records the outcome, while tracing preserves the path.
 
-## 6. Vòng đời request ID và trách nhiệm của gateway
+## 6. Request ID Lifecycle and Gateway Responsibility
 
-Một quy trình đơn giản, có tính nhất quán:
+A simple, consistent flow:
 
 ~~~text
 Client
    |
    |  HTTP request
    v
-Gateway / edge  -- tạo request_id mới (hoặc nhận theo policy)
+Gateway / edge  -- generates new request_id (or accepts per policy)
    |
    |  X-Request-Id: req-...
    v
-Order Service   -- giữ nguyên request_id đáng tin cậy
+Order Service   -- preserves trusted request_id
    |
-   +--> Inventory Service -- giữ nguyên request_id
+   +--> Inventory Service -- preserves request_id
    |
-   +--> Payment Service   -- giữ nguyên request_id
+   +--> Payment Service   -- preserves request_id
    |
    v
-Gateway         -- trả X-Request-Id cho client
+Gateway         -- returns X-Request-Id to client
 ~~~
 
-**Phải xác định trust boundary.** Header X-Request-Id là quy ước phổ biến nhưng không phải một chuẩn có bảo đảm về danh tính hoặc tính duy nhất. Client internet có thể tự gửi chuỗi tuỳ ý, trùng ID, ký tự control, newline hoặc hàng trăm KB. Vì vậy:
+**Define the trust boundary.** The `X-Request-Id` header is a common convention, not a standard with guarantees of authenticity or uniqueness. Internet clients can send arbitrary strings, duplicate IDs, control characters, newlines, or hundreds of KB. Therefore:
 
-1. Gateway public nên **tạo canonical request ID** riêng, hoặc có quy tắc validate/normalize rõ ràng cho giá trị client gửi. Cách an toàn dễ vận hành là không tin inbound public ID và ghi mã client vào field riêng nếu thực sự cần.
-2. Xóa/ghi đè header nội bộ khi traffic vào từ vùng không tin cậy. Service phía sau chỉ tiếp nhận request ID do gateway/mTLS-authenticated upstream cung cấp.
-3. Giới hạn định dạng và độ dài trước khi đưa ID vào log, response header hay trace attribute.
-4. Truyền **cùng giá trị canonical** qua các hop xử lý cùng request; không tạo mới ở mỗi service.
-5. Trả request_id trong response header để support có điểm bắt đầu điều tra; có thể đưa vào error body có schema phù hợp.
-6. Nếu request không đi qua gateway, entrypoint service phải có fallback tạo ID mới.
+1. A public gateway should **generate its own canonical request ID**, or enforce strict validation/normalization on client-supplied values. A safe and simple operational approach is not to trust inbound public IDs and to record the client-supplied value in a separate field if truly needed.
+2. Strip or overwrite internal headers when traffic enters from untrusted zones. Downstream services only accept request IDs provided by the gateway or mTLS-authenticated upstream callers.
+3. Enforce format and length limits before placing an ID into logs, response headers, or trace attributes.
+4. Propagate **the same canonical value** across all hops handling that request; do not regenerate it at each service.
+5. Return `request_id` in the response header so support has an investigation starting point; optionally include it in schema-compliant error bodies.
+6. If a request bypasses the gateway, the entrypoint service must have a fallback to generate a new ID.
 
-Dạng UUID ngẫu nhiên là một lựa chọn thực dụng (UUID v4); ID được sinh theo chuẩn khác cũng có thể sử dụng nếu đáp ứng entropy, độ dài và tính an toàn. Không dùng timestamp đơn lẻ, địa chỉ IP hoặc email để tạo request ID vì có thể trùng và lộ dữ liệu.
+Random UUIDs (UUID v4) are a practical choice; other standard ID generators also work if they meet entropy, length, and safety requirements. Never derive request IDs solely from timestamps, IP addresses, or emails, as they can collide and leak data.
 
-**Phân biệt ID truy vết với idempotency key.** Idempotency-Key giúp xử lý lại một thao tác mà không lặp tác động nghiệp vụ, còn request_id mô tả một lần đi qua hệ thống. Nhiều HTTP retry có thể dùng **cùng idempotency key nhưng các request_id khác nhau**, và đó là hành vi đúng.
+**Distinguish tracing IDs from idempotency keys.** An `Idempotency-Key` ensures retrying an operation does not duplicate business side effects, whereas `request_id` describes one pass through the system. Multiple HTTP retries can carry **the same idempotency key with different `request_id` values**, which is the expected behavior.
 
-## 7. HTTP propagation contract đề xuất
+## 7. Recommended HTTP Propagation Contract
 
-Tài liệu hóa hợp đồng giữa service:
+Document the inter-service contract:
 
-| Thành phần | Header/field | Quy tắc |
+| Component | Header/Field | Rule |
 | --- | --- | --- |
-| Correlation nội bộ | X-Request-Id | Dùng một key nhất quán, validation, giới hạn độ dài |
-| Distributed tracing | traceparent, tracestate | Theo W3C Trace Context, do tracing library quản lý |
-| Business workflow | X-Correlation-Id nếu cần | Chỉ khi có hợp đồng và trust policy riêng |
-| User-facing support | X-Request-Id trong response | Khách hàng cung cấp khi báo lỗi |
-| Queue/message | Envelope headers | Giữ request_id, trace context và causation theo chính sách |
+| Internal correlation | `X-Request-Id` | Single consistent key, validated, length-bounded |
+| Distributed tracing | `traceparent`, `tracestate` | Per W3C Trace Context, managed by tracing library |
+| Business workflow | `X-Correlation-Id` if needed | Only with an explicit contract and trust policy |
+| User-facing support | `X-Request-Id` in response | Provided by customer when reporting errors |
+| Queue/message | Envelope headers | Preserve `request_id`, trace context, and causation per policy |
 
-Một request minh họa:
+An illustrative request:
 
 ~~~http
 POST /orders/ord_823/pay HTTP/1.1
@@ -217,13 +217,13 @@ Content-Type: application/json
 {"paymentMethodRef":"pm_test_ref"}
 ~~~
 
-Khi Order Service gọi Payment Service, nó truyền request_id từ context đang xử lý và để tracing instrumentation inject traceparent hợp lệ với span hiện tại. Đừng copy một span_id cố định cho mọi outbound call; instrumentation tạo span con theo mỗi operation. Nếu ứng dụng không tham gia distributed tracing, chỉ truyền X-Request-Id thì vẫn truy vấn log được theo request, nhưng không có cây span hoặc phân tích critical path.
+When Order Service calls Payment Service, it forwards `request_id` from the active context and lets tracing instrumentation inject a valid `traceparent` for the current span. Do not copy a fixed `span_id` to every outbound call; instrumentation creates a child span per operation. If an application does not participate in distributed tracing, propagating `X-Request-Id` still enables per-request log queries, though without a span tree or critical path analysis.
 
-**Không nên tự sửa từng byte của traceparent bằng cách nối chuỗi.** Dùng SDK/instrumentation OpenTelemetry hoặc thư viện tracing tương thích, tuân thủ quy tắc trace context, sampled flag và trust boundary.
+**Do not manually construct `traceparent` byte-by-byte via string concatenation.** Use the OpenTelemetry SDK/instrumentation or a compatible tracing library, adhering to trace context rules, sampled flags, and trust boundaries.
 
-## 8. Ví dụ Java Spring Boot Servlet: tạo/giữ request_id và dọn MDC
+## 8. Java Spring Boot Servlet Example: Creating/Preserving `request_id` and Cleaning MDC
 
-Trong các ứng dụng Spring MVC/Servlet, **MDC (Mapped Diagnostic Context)** của SLF4J cho phép logger đọc giá trị ngữ cảnh theo luồng xử lý. Filter dưới đây giữ một request ID hợp lệ do upstream tin cậy chuyển tới, hoặc tạo UUID nếu không có/hỏng.
+In Spring MVC/Servlet applications, SLF4J's **MDC (Mapped Diagnostic Context)** lets loggers read context values bound to the execution thread. The filter below preserves a valid request ID forwarded from a trusted upstream, or generates a UUID if missing or malformed.
 
 ~~~java
 package example.observability;
@@ -275,15 +275,15 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-**Điều kiện quan trọng:** Ví dụ trên tin một giá trị inbound đúng định dạng. Vì vậy nó phù hợp khi traffic đã qua gateway tin cậy có chính sách **ghi đè inbound client ID**. Nếu service trực tiếp public, không được xem một chuỗi “đúng regex” là trusted; tại edge tạo ID server-side và chỉ lưu client-supplied ID riêng nếu cần. Với service-to-service có nhiều đường vào, có thể dùng middleware thống nhất ở mesh/gateway, identity và chính sách riêng cho từng trust zone.
+**Critical condition:** The example above trusts a well-formed inbound value. Therefore it is appropriate when traffic arrives through a trusted gateway configured to **overwrite inbound client IDs**. If a service is directly public, never treat a "regex-matching" string as trusted; generate the ID server-side at the edge and store any client-supplied ID separately if needed. For service-to-service traffic with multiple entrypoints, use uniform mesh/gateway middleware, identity verification, and per-trust-zone policies.
 
-Không dùng request ID như bằng chứng rằng request là hợp lệ hoặc có quyền. Trong môi trường có proxy, load balancer và service mesh, thống nhất layer nào tạo ID, layer nào chỉ propagate và layer nào phản hồi header. Nếu có nhiều header khác nhau (X-Correlation-ID, X-Request-ID, request-id), mapping phải được khai báo, tránh việc mỗi service chọn một key.
+Never treat a request ID as proof that a request is valid or authorized. In environments with proxies, load balancers, and service meshes, agree on which layer generates the ID, which layers only propagate it, and which layer echoes the header. If multiple header names exist (`X-Correlation-ID`, `X-Request-ID`, `request-id`), declare explicit mappings rather than letting each service pick its own key.
 
-**Dọn MDC là bắt buộc.** Servlet thread được thread pool tái sử dụng; nếu không cleanup trong finally/try-with-resources, ID cũ có thể xuất hiện trong log của request tiếp theo, làm sai toàn bộ truy vấn. Với async servlet dispatch, context cần được khôi phục ở luồng continuation; filter trên chỉ minh họa một luồng xử lý đồng bộ.
+**Cleaning MDC is mandatory.** Servlet threads are reused by thread pools; without cleanup in `finally`/try-with-resources, stale IDs can leak into logs of subsequent requests and corrupt queries. With async servlet dispatch, context must be restored on continuation threads; the filter above only illustrates a synchronous execution flow.
 
-## 9. Ghi structured event bằng Java và SLF4J
+## 9. Emitting Structured Events with Java and SLF4J
 
-SLF4J 2 cung cấp fluent API có thể đính kèm key-value khi logging backend hỗ trợ structured fields:
+SLF4J 2 provides a fluent API that attaches key–value pairs when the logging backend supports structured fields:
 
 ~~~java
 import org.slf4j.Logger;
@@ -309,9 +309,9 @@ public final class OrderController {
 }
 ~~~
 
-**Lưu ý:** Việc dùng addKeyValue không tự đảm bảo stdout là JSON. Cần cấu hình **logging backend/encoder** thực sự serialize structured fields và MDC thành JSON. Tùy version Spring Boot/Logback/Log4j2, encoder, config và tên option khác nhau; kiểm tra phiên bản framework đang sử dụng trước khi viết cấu hình. Một pattern text có thể render các key-value ra chuỗi nhưng vẫn không phải JSON hợp lệ.
+**Note:** Calling `addKeyValue` alone does not guarantee stdout is JSON. You must configure the **logging backend/encoder** to actually serialize structured fields and MDC into JSON. Encoders, configuration formats, and option names vary across Spring Boot/Logback/Log4j2 versions; check the exact framework version in use before writing configuration. A plain text pattern may render key–value pairs into a string without producing valid JSON.
 
-Ví dụ minh họa một JSON output mong muốn:
+Illustrative desired JSON output:
 
 ~~~json
 {
@@ -328,11 +328,11 @@ Ví dụ minh họa một JSON output mong muốn:
 }
 ~~~
 
-Ở deployment, tất cả service nên dùng thư viện cấu hình logger hoặc starter observability chung có version, bộ field thống nhất và test contract. Không bắt buộc mọi service cùng ngôn ngữ; một service Go/Node.js cũng có thể xuất đúng schema JSON mà aggregator hiểu.
+In deployments, all services should share a versioned logging configuration library or observability starter with a unified field set and contract tests. Services do not have to share the same language; a Go or Node.js service can emit the exact same JSON schema understood by the aggregator.
 
-### 9.1. Xử lý exception
+### 9.1. Handling Exceptions
 
-Ưu tiên log structured error tại nơi có quyết định xử lý và outcome:
+Prefer logging structured errors where the handling decision and outcome occur:
 
 ~~~java
 try {
@@ -348,17 +348,17 @@ try {
 }
 ~~~
 
-Nếu exception được ném tiếp, tầng trên chỉ nên log lại khi có thông tin mới (ví dụ request kết thúc 503), tránh ghi lặp stack trace y hệt. Với lỗi không mong đợi, ghi stack trace ở điểm chịu trách nhiệm phù hợp nhưng phải redaction các giá trị nhạy cảm từ exception và messages. Tránh log raw HTTP body, Authorization header, cookie hoặc dữ liệu card.
+If an exception is rethrown, upper layers should only log again if they add new information (e.g., request ended with 503), avoiding duplicate stack traces. For unexpected errors, log stack traces at the appropriate responsible boundary while redacting sensitive values from exceptions and messages. Avoid logging raw HTTP bodies, `Authorization` headers, cookies, or card data.
 
-### 9.2. Event completion và lifecycle
+### 9.2. Completion Events and Lifecycle
 
-Có thể log một **request summary** cuối request (method, route template, status, duration, request_id, trace_id), và thêm domain event quan trọng. Không cần log INFO mỗi khi bắt đầu vào từng class và kết thúc mọi private method. Với request lớn, tần suất log start + finish + mỗi downstream call có thể nhân lượng log lên hàng chục lần.
+You can log a **request summary** at the end of a request (method, route template, status, duration, `request_id`, `trace_id`) along with important domain events. Avoid logging INFO on entry to every class and exit of every private method. On high-volume requests, logging start + finish + every downstream call can multiply log volume tenfold or more.
 
-**Trường duration:** đo bằng đồng hồ đơn điệu (monotonic time) như System.nanoTime() để tính elapsed, rồi xuất milliseconds; không trừ hai timestamp wall-clock có thể bị NTP điều chỉnh. Timestamp log vẫn dùng UTC wall-clock để sắp sự kiện.
+**Duration fields:** measure elapsed time with a monotonic clock such as `System.nanoTime()` and convert to milliseconds; never subtract two wall-clock timestamps that NTP adjustments may shift. Log timestamps themselves still use UTC wall-clock time for ordering events.
 
-## 10. Distributed tracing: nối log với trace ID và span ID
+## 10. Distributed Tracing: Linking Logs with `trace_id` and `span_id`
 
-Structured logging giải thích từng event; distributed tracing cho thấy quan hệ cha-con và critical path qua microservices. Nên dùng chuẩn **W3C Trace Context** với các header traceparent/tracestate và SDK/instrumentation tương thích.
+Structured logging explains individual events; distributed tracing reveals parent–child relationships and the critical path across microservices. Use the **W3C Trace Context** standard (`traceparent`/`tracestate` headers) and compatible SDKs/instrumentation.
 
 ~~~text
 trace_id = T
@@ -374,31 +374,31 @@ trace_id = T
                     +-- Database span D
 ~~~
 
-Mỗi span có **span_id riêng**, còn các span trong cùng trace chia sẻ trace_id. Khi ghi log ở trong span đang hoạt động, instrumentation có thể bổ sung trace_id và span_id. Trong log viewer, người vận hành lọc theo trace_id; từ tracing UI, có thể mở những log tương ứng với span cụ thể.
+Each span has its **own `span_id`**, while spans in the same trace share `trace_id`. When logging inside an active span, instrumentation can inject `trace_id` and `span_id`. In the log viewer, operators filter by `trace_id`; from the tracing UI, they can jump to logs matching a specific span.
 
-**Request ID và trace ID có thể khác nhau và nên giữ rõ hai trường.** Một public request có request_id do gateway tạo, trace_id do tracing SDK tạo hoặc tiếp nhận theo trace context policy. Nếu hệ thống chọn sử dụng trace_id làm correlation ID, cần đánh giá trường hợp trace không được tạo, trace sampling, retry và workflow bất đồng bộ; đừng ép hai ID thành một mà không có hợp đồng.
+**Request ID and trace ID may differ and should remain distinct fields.** A public request has a gateway-generated `request_id` and a `trace_id` created or accepted by the tracing SDK under trace context policy. If a system chooses to use `trace_id` as its correlation ID, it must evaluate cases where no trace is created, trace sampling, client retries, and async workflows; do not merge the two IDs without an explicit contract.
 
-### 10.1. Sampling không đồng nghĩa bỏ log
+### 10.1. Sampling Does Not Mean Dropping Logs
 
-Một hệ thống sampling 10% trace không có nghĩa 90% request mất request_id trong logs. Có thể tạo request_id cho mọi request, log summary theo ngân sách, giữ error logs và tracing sampling theo chính sách. Quy tắc logging và trace sampling cần độc lập nhưng tương thích để người điều tra không nhìn thấy ID mà không có khả năng tìm liên kết.
+A system sampling 10% of traces does not mean 90% of requests lose `request_id` in logs. You can generate `request_id` for every request, log summaries within budget, retain error logs, and sample traces by policy. Logging and trace sampling rules should be independent yet compatible so investigators do not see IDs with no way to locate linked context.
 
-### 10.2. Baggage không phải chỗ truyền dữ liệu tùy ý
+### 10.2. Baggage Is Not a Dump for Arbitrary Data
 
-OpenTelemetry Baggage cho phép truyền key-value ngữ cảnh xuyên dịch vụ, nhưng baggage có thể được inject ra hệ thống ngoài, làm tăng header size, thậm chí lộ dữ liệu. Không đưa access token, email, địa chỉ, thông tin y tế, thanh toán hoặc toàn bộ user profile vào baggage. Với workflow ID cần truyền, quyết định dùng header riêng hay baggage theo trust policy rõ ràng; không dùng nó làm authorization context.
+OpenTelemetry Baggage lets you propagate contextual key–value pairs across services, but baggage can leak to external systems, bloat header sizes, and expose data. Never put access tokens, emails, physical addresses, medical data, payment details, or full user profiles into baggage. For workflow IDs that must propagate, decide between dedicated headers or baggage under a clear trust policy; never use baggage as an authorization context.
 
-## 11. Propagation qua nhiều loại communication
+## 11. Propagation Across Multiple Communication Patterns
 
 ### 11.1. HTTP REST
 
-Tại outbound client, lấy request_id từ request context đã thiết lập; chèn X-Request-Id và để tracer inject trace context. Với retry cùng request đang xử lý, giữ request_id. Ở inbound service, validate header, đưa vào context của request, rồi clear khi hoàn tất. Không trông chờ vào thread-local cũ tồn tại khi request chuyển thread.
+In outbound clients, read `request_id` from the established request context; inject `X-Request-Id` and let the tracer inject trace context. Keep the same `request_id` across retries within the same request execution. On inbound services, validate the header, bind it to the request context, and clear it upon completion. Do not rely on an old thread-local surviving thread switches.
 
 ### 11.2. gRPC
 
-gRPC hỗ trợ metadata. Tạo interceptor phía server/client để đọc, validate và inject request ID; tracing có interceptor/instrumentation tương ứng. Dùng key metadata hợp lệ, thường dạng chữ thường như x-request-id. Với streaming RPC, một stream có thể tồn tại lâu; có thể cần ID cho stream cùng message ID cho từng phần tử, tránh xem mọi message trong stream là cùng một thao tác nghiệp vụ.
+gRPC supports metadata. Create server/client interceptors to read, validate, and inject request IDs; tracing has corresponding interceptors/instrumentation. Use valid lowercase metadata keys such as `x-request-id`. For streaming RPCs, a stream may live for a long time; you may need a stream-level ID plus per-item message IDs rather than treating every message on the stream as one business operation.
 
-### 11.3. Kafka, RabbitMQ và async messaging
+### 11.3. Kafka, RabbitMQ, and Async Messaging
 
-Trong message broker, không còn HTTP request xuyên suốt theo nghĩa đồng bộ. Khi publish event, chọn các field metadata thích hợp:
+With message brokers, there is no longer a synchronous end-to-end HTTP request. When publishing an event, choose appropriate metadata fields:
 
 ~~~json
 {
@@ -412,38 +412,38 @@ Trong message broker, không còn HTTP request xuyên suốt theo nghĩa đồng
 }
 ~~~
 
-Thông thường nên đặt traceparent, correlation_id, causation_id và message_id trong **message headers/envelope** theo contract, để payload nghiệp vụ không phụ thuộc cơ chế quan sát. Các ví dụ JSON trên là biểu diễn khái niệm; trace context thực tế được inject vào header broker bằng propagator chuẩn, thay vì chuỗi placeholder.
+Typically, place `traceparent`, `correlation_id`, `causation_id`, and `message_id` in **message headers/envelopes** per contract so business payloads do not depend on observability mechanisms. The JSON example above is conceptual; actual trace context is injected into broker headers by a standard propagator rather than a placeholder string.
 
-Khi consumer nhận message:
+When a consumer receives a message:
 
-1. Đọc và validate metadata, không tin mù quáng message từ nguồn ngoài.
-2. Truy xuất message_id/correlation_id/origin_request_id; thiết lập context cho lần xử lý hiện tại.
-3. Tạo hoặc tiếp tục span theo ngữ nghĩa messaging. Với nhiều producer/link, dùng span links khi phù hợp để tránh tạo quan hệ parent-child sai.
-4. Ghi event nhận/xử lý/hoàn thành hoặc thất bại với cùng correlation_id và message_id.
-5. Dọn context sau mỗi message, nhất là khi một worker xử lý lần lượt nhiều message.
-6. Nếu sinh message mới, tạo **message_id mới** và giữ **causation_id** trỏ về event/message đã kích hoạt nó.
+1. Read and validate metadata; do not blindly trust messages from external sources.
+2. Extract `message_id`/`correlation_id`/`origin_request_id`; set up context for the current execution.
+3. Create or continue spans per messaging semantics. With multiple producers or links, use span links where appropriate to avoid false parent–child hierarchies.
+4. Log received/processing/completed or failed events with the same `correlation_id` and `message_id`.
+5. Clear context after each message, especially when a worker processes messages sequentially.
+6. If emitting a new message, generate a **new `message_id`** and point **`causation_id`** to the triggering event/message.
 
-Một message được xử lý lại sau crash có thể giữ message_id và correlation_id nhưng có **retry_attempt**, consumer execution ID và span mới. Tránh gán mỗi lần retry một message_id khác nếu thực tế chỉ là redelivery của cùng envelope; nếu broker/retry topic tạo bản sao mới, ghi rõ original_message_id để nối hai phiên bản.
+A message reprocessed after a crash may keep `message_id` and `correlation_id` while receiving a new **`retry_attempt`**, consumer execution ID, and span. Avoid assigning a different `message_id` on every retry if it is merely redelivery of the same envelope; if a broker or retry topic creates a copy, record `original_message_id` to link the two.
 
-### 11.4. Scheduled jobs và batch
+### 11.4. Scheduled Jobs and Batch Processing
 
-Scheduled task có thể không có HTTP request cha. Worker tự tạo **job_id** và **execution_id** cho mỗi lần chạy; giữ correlation_id theo workflow nếu phát message. Không dùng ID của “request gần nhất” từ MDC bị rò rỉ. Khi batch xử lý 10.000 record, một job_id bao quát toàn batch, còn record-level operation có ID riêng để tránh quá nhiều log không thể phân biệt.
+Scheduled tasks may have no parent HTTP request. Workers generate a **`job_id`** and **`execution_id`** per run and preserve `correlation_id` per workflow when emitting messages. Never reuse a leaked "most recent request" ID from MDC. When a batch processes 10,000 records, one `job_id` covers the batch while record-level operations get distinct identifiers to avoid indistinguishable log floods.
 
-## 12. MDC và lỗi mất context trong xử lý bất đồng bộ
+## 12. MDC and Context Loss in Asynchronous Processing
 
-**MDC là thread-local trong nhiều logging implementation.** Khi dùng CompletableFuture, ExecutorService, @Async, Reactor, coroutine hoặc callback, việc chuyển sang thread khác có thể làm request_id và trace_id biến mất hoặc bị trộn.
+**MDC is thread-local in many logging implementations.** When using `CompletableFuture`, `ExecutorService`, `@Async`, Reactor, coroutines, or callbacks, switching threads can cause `request_id` and `trace_id` to vanish or cross-contaminate.
 
-Ví dụ vấn đề:
+Example of the problem:
 
 ~~~java
 MDC.put("request_id", requestId);
 CompletableFuture.runAsync(() -> {
-    // Không được giả định MDC ở thread gốc còn ở đây.
+    // Do not assume MDC from the caller thread is still present here.
     log.info("Async work started");
 });
 ~~~
 
-Có thể sử dụng một wrapper rõ ràng cho Executor ở ứng dụng dựa trên thread:
+In thread-based applications, you can wrap an `Executor` explicitly:
 
 ~~~java
 import org.slf4j.MDC;
@@ -477,23 +477,23 @@ public final class MdcContextExecutor implements Executor {
 }
 ~~~
 
-Wrapper minh họa **copy MDC map**, không tự propagate OpenTelemetry tracing context, security context hay transaction context. Với hệ thống dùng tracing, nên ưu tiên cơ chế context propagation được framework/instrumentation hỗ trợ, như context propagation library/task decorator tương ứng; tránh nhiều wrapper riêng độc lập xung đột nhau.
+This wrapper demonstrates **copying the MDC map**; it does not automatically propagate OpenTelemetry tracing context, security context, or transaction context. In systems with tracing, prefer framework/instrumentation-supported context propagation mechanisms (such as context propagation libraries or task decorators), avoiding conflicting ad-hoc wrappers.
 
-**Không sao chép credential hoặc dữ liệu cá nhân vào MDC.** MDC map cũng có thể được capture và giữ trong queue lâu hơn request; chỉ chứa ID/metadata tối thiểu.
+**Never copy credentials or personal data into MDC.** An MDC map may be captured and held in a queue longer than the request itself; keep only minimal IDs and metadata.
 
-Trong Spring WebFlux/Reactor, luồng thực thi có thể chuyển thread thường xuyên. Dùng **Reactor Context** hoặc cơ chế context propagation tích hợp framework thay vì phụ thuộc một ThreadLocal cố định. Phải test qua publishOn/subscribeOn, retry, timeout, merge/flatMap và kết thúc request để bảo đảm ID không mất hoặc lẫn giữa hai request đồng thời.
+In Spring WebFlux/Reactor, execution frequently switches threads. Use **Reactor Context** or framework-integrated context propagation rather than relying on a fixed `ThreadLocal`. Test across `publishOn`/`subscribeOn`, retries, timeouts, `merge`/`flatMap`, and request completion to ensure IDs are neither lost nor mixed between concurrent requests.
 
-## 13. Retry, timeout, fan-out và quan hệ nhân quả
+## 13. Retries, Timeouts, Fan-Out, and Causality
 
-Một request có thể được retry bởi client, gateway hoặc service. Khi đó:
+A request may be retried by the client, gateway, or service. In these cases:
 
-- **Retry trong cùng một inbound request:** giữ request_id, thêm retry_attempt; tracing có thể tạo span mới cho mỗi attempt.
-- **Client gửi HTTP request mới sau timeout:** thông thường tạo request_id mới cho lần nhận mới. Để nối các lần thử cùng thao tác nghiệp vụ, dùng idempotency key và business_id phù hợp, hoặc correlation_id có quy tắc riêng.
-- **Fan-out tới nhiều downstream:** mỗi branch giữ request_id; mỗi outbound call có span riêng. Nếu hai branch cùng ghi log một event, trace/span giúp phân biệt.
-- **Fan-in từ nhiều message:** không ép hai trace độc lập thành một parent duy nhất; có thể dùng span links, job/workflow correlation_id và causation metadata.
-- **Timeout:** việc client ngừng chờ không có nghĩa downstream đã dừng xử lý. Log cần phân biệt caller timeout, downstream completion và kết quả nghiệp vụ sau timeout.
+- **Retry within the same inbound request:** preserve `request_id`, add `retry_attempt`; tracing can create a new span per attempt.
+- **Client sends a new HTTP request after timeout:** usually generates a new `request_id` for the new arrival. To correlate attempts of the same business action, use an idempotency key and appropriate `business_id`, or a rule-governed `correlation_id`.
+- **Fan-out to multiple downstreams:** each branch keeps `request_id`; each outbound call gets its own span. If two branches log the same event type, trace/span IDs distinguish them.
+- **Fan-in from multiple messages:** do not force two independent traces under a single parent; use span links, job/workflow `correlation_id`, and causation metadata.
+- **Timeouts:** a client stopping its wait does not mean the downstream stopped processing. Logs should distinguish caller timeout, downstream completion, and post-timeout business outcome.
 
-Ví dụ log các lần thử:
+Example log of retry attempts:
 
 ~~~json
 {
@@ -508,32 +508,32 @@ Ví dụ log các lần thử:
 }
 ~~~
 
-Việc log retry_attempt hỗ trợ xác định retry storm, nhưng đừng đặt attempt number trong event.name. Nếu message đi qua retry topic, giữ original_message_id và correlation_id để điều tra không đứt đoạn; tránh xem một bản phát lại là giao dịch nghiệp vụ mới khi idempotency chưa rõ.
+Logging `retry_attempt` helps detect retry storms, but never put the attempt number inside `event.name`. If a message moves through a retry topic, preserve `original_message_id` and `correlation_id` so investigations stay intact; avoid treating a redelivery as a new business transaction before idempotency is verified.
 
-## 14. Quyền riêng tư và bảo mật trong log
+## 14. Privacy and Security in Logs
 
-Log thường được sao chép ra collector, object storage, SIEM và các dashboard có nhiều người sử dụng. Vì vậy nguyên tắc **không đưa dữ liệu nhạy cảm vào log ngay từ đầu** an toàn hơn chỉ redaction ở backend.
+Logs are frequently copied to collectors, object storage, SIEMs, and broadly accessible dashboards. Therefore, **never putting sensitive data into logs in the first place** is safer than relying solely on backend redaction.
 
-Không ghi:
+Never log:
 
-- Password, access token, refresh token, API key, Authorization, Cookie, Set-Cookie.
-- Full request/response body của thanh toán, giấy tờ định danh, dữ liệu sức khỏe, dữ liệu tài khoản.
-- Thông tin thẻ thanh toán, CVV, private key, certificate private material.
-- Connection URL chứa password, query string có token, DSN hoặc exception message có credential.
-- Email, số điện thoại, địa chỉ, IP nếu không có nhu cầu và cơ sở lưu trữ rõ theo chính sách riêng tư.
-- Session nội bộ hoặc ID có thể dùng làm bearer credential.
+- Passwords, access tokens, refresh tokens, API keys, `Authorization`, `Cookie`, `Set-Cookie`.
+- Full request/response bodies for payments, identity documents, health records, or account details.
+- Payment card details, CVVs, private keys, or certificate private material.
+- Connection URLs containing passwords, query strings with tokens, DSNs, or exception messages containing credentials.
+- Emails, phone numbers, physical addresses, or IP addresses unless required and backed by clear privacy policy basis.
+- Internal sessions or IDs that can serve as bearer credentials.
 
-**Allowlist thay vì blacklist:** định nghĩa rõ từng event được phép chứa trường nào. Chẳng hạn payment.authorization.failed chỉ cần error.code, provider.name, attempt, duration và order reference được chấp thuận; không log body giao dịch.
+**Allowlist over denylist:** explicitly define which fields each event is allowed to contain. For instance, `payment.authorization.failed` only needs `error.code`, `provider.name`, `attempt`, `duration`, and an approved order reference; never log transaction bodies.
 
-**Redaction đa tầng:** mã ứng dụng lọc trước; logging encoder/collector áp dụng policy bổ sung để giảm thiểu lỗi; storage có access control, encryption, retention, audit. Không trông chờ regex duy nhất che mọi secret trong exception hoặc multiline stack trace.
+**Defense-in-depth redaction:** application code filters first; logging encoders/collectors apply additional policies to catch mistakes; storage enforces access control, encryption, retention, and auditing. Never rely on a single regex to catch every secret inside exceptions or multiline stack traces.
 
-**Header injection:** nếu request_id từ nguồn không tin cậy chứa newline/control character, nó có thể phá dòng log, tạo field giả hoặc làm hỏng JSON. Hãy validate theo allowlist ký tự, giới hạn length và bảo đảm JSON escaping qua serializer. Việc copy nguyên header vào log còn khiến attacker tạo key cardinality cực lớn.
+**Header injection:** if an untrusted `request_id` contains newlines or control characters, it can break log lines, forge fields, or corrupt JSON. Validate against a character allowlist, bound length, and ensure proper JSON escaping via the serializer. Copying raw headers verbatim into logs also lets attackers create unbounded key cardinality.
 
-**Correlation ID có thể là dữ liệu nhạy cảm gián tiếp:** dù bản thân không chứa PII, việc tra cứu nó có thể dẫn tới hành trình sử dụng của người dùng. Hạn chế quyền truy vấn log, xác định retention, và không cấp quyền xem log chỉ dựa vào ID.
+**Correlation IDs can be indirectly sensitive:** even without PII, looking up a correlation ID can reconstruct a user's journey. Restrict log query permissions, enforce retention, and never grant log access based solely on possessing an ID.
 
-## 15. Log pipeline từ application đến nơi tìm kiếm
+## 15. The Log Pipeline from Application to Search
 
-Một kiến trúc phổ biến trên Kubernetes:
+A common Kubernetes architecture:
 
 ~~~text
 Application replicas
@@ -550,53 +550,53 @@ Log backend / SIEM / data lake
    +-- Dashboards / alerts / incident investigation
 ~~~
 
-**Ứng dụng:** tạo log structured trên stdout/stderr, tránh mỗi Pod tự ghi log file local không có chiến lược thu thập. **Collector:** thêm service/namespace/pod metadata, parse JSON, chuẩn hóa timestamp/schema, lọc dữ liệu nhạy cảm, định tuyến. **Backend:** lưu trữ, index có chọn lọc, retention, quyền truy cập, truy vấn và nối với traces.
+**Application:** emits structured logs to stdout/stderr rather than having each Pod write local files without a collection strategy. **Collector:** enriches service/namespace/pod metadata, parses JSON, normalizes timestamps/schemas, redacts sensitive data, and routes events. **Backend:** handles storage, selective indexing, retention, access control, querying, and trace linking.
 
-Không nên đồng thời vừa ứng dụng gửi trực tiếp ra backend vừa node agent thu thập stdout nếu không có cơ chế dedup; sẽ nhân đôi log. Nếu log quan trọng cần tính toàn vẹn, định nghĩa delivery guarantee rõ; pipeline observability thông thường có thể làm mất log khi network partition hoặc buffer đầy, không mặc nhiên đạt exactly-once.
+Avoid having applications ship logs directly to the backend while a node agent also scrapes stdout unless deduplication is configured; otherwise every log is duplicated. When integrity-critical logs require delivery guarantees, define those guarantees explicitly; standard observability pipelines may drop logs during network partitions or full buffers and do not provide exactly-once delivery by default.
 
-Các điểm cần quan sát ngay trong log pipeline:
+Key signals to monitor within the log pipeline itself:
 
-- **Dropped logs:** collector/input queue bị quá tải hoặc storage từ chối.
-- **Parse errors:** application phát multiline hoặc JSON không hợp lệ.
-- **Ingest lag:** timestamp event cách xa thời điểm ingest.
-- **Queue/buffer usage:** collector sắp hết disk/memory.
-- **Redaction failures:** phát hiện pattern credential hoặc field không có trong allowlist.
-- **Indexing failures:** mapping conflict do cùng field lúc là số, lúc là string.
-- **Clock sync:** NTP/UTC consistency để sắp sự kiện giữa các nút.
+- **Dropped logs:** collector/input queues overloaded or storage rejecting records.
+- **Parse errors:** applications emitting multiline output or invalid JSON.
+- **Ingest lag:** event timestamps lagging far behind ingestion timestamps.
+- **Queue/buffer usage:** collectors running low on disk or memory.
+- **Redaction failures:** credential patterns or non-allowlisted fields detected.
+- **Indexing failures:** mapping conflicts when the same field is emitted as a number in one place and a string in another.
+- **Clock sync:** NTP/UTC consistency for ordering events across nodes.
 
-## 16. Giới hạn lượng log, sampling và chi phí
+## 16. Bounding Log Volume, Sampling, and Cost
 
-Một request có 12 service hop, mỗi service ghi 5 dòng INFO, ở 3.000 request/giây có thể tạo **180.000 log record/giây**, chưa kể retry và message processing. Với payload 1 KB/record, lượng thô xấp xỉ 180 MB/giây trước nén và replication. Một logging design tốt phải định nghĩa budget, không mặc định “càng nhiều càng tốt”.
+A request spanning 12 service hops where each service logs 5 INFO lines at 3,000 requests/second generates **180,000 log records/second**, excluding retries and async messages. At 1 KB/record, raw volume is roughly 180 MB/second before compression and replication. Good logging design establishes a budget rather than assuming "more is always better."
 
-Các biện pháp:
+Practical controls:
 
-1. Ưu tiên **một log summary hữu ích cho request** ở biên; thêm domain event ở những quyết định quan trọng, bỏ log “đã vào hàm X” lặp lại.
-2. INFO/DEBUG sampling theo route hoặc theo request đối với traffic thành công rất lớn, nhưng giữ metrics đầy đủ và một chính sách phù hợp với lỗi hiếm.
-3. Ghi WARN/ERROR có chọn lọc, tránh một lỗi sinh stack trace ở mọi hop.
-4. Rate-limit event lặp lại như dependency connection failure; ghi tổng hợp occurrence_count khi phù hợp.
-5. Giới hạn field length và event size; không serialize body lớn, stack trace vô hạn hay object graph.
-6. Giữ trace sampling và log sampling riêng; bảo đảm hệ thống vẫn điều tra được các request có lỗi theo retention và policy.
-7. Thiết lập retention theo sensitivity, yêu cầu điều tra và chi phí; audit/security log thường có chính sách khác debug log.
-8. Thử tình huống log backend không sẵn sàng; ứng dụng không được tự treo mọi request vì một logger/network sink chậm.
+1. Prefer **one useful request summary log** at boundaries; add domain events at key decisions and omit repetitive "entered method X" logs.
+2. Apply INFO/DEBUG sampling by route or request for high-volume successful traffic, while keeping full metrics and an appropriate policy for rare errors.
+3. Log WARN/ERROR selectively so a single failure does not emit full stack traces at every hop.
+4. Rate-limit repetitive events such as dependency connection failures; record an aggregated `occurrence_count` where useful.
+5. Cap field lengths and event sizes; never serialize large bodies, unbounded stack traces, or deep object graphs.
+6. Keep trace sampling and log sampling independent while ensuring failing requests remain investigable within retention and policy.
+7. Set retention by sensitivity, investigative value, and cost; audit/security logs typically follow different policies than debug logs.
+8. Test log backend unavailability; applications must never hang requests because a logger or network sink is slow.
 
-**Đừng biến log thành metrics bằng labels có cardinality cao.** request_id, trace_id, user_id và order_id phù hợp cho log search/tracing, nhưng **không dùng trực tiếp làm label của metric**. Metric nên dùng service, route template, outcome/error.code hữu hạn để tránh nổ số time series.
+**Do not turn logs into metrics via high-cardinality labels.** `request_id`, `trace_id`, `user_id`, and `order_id` belong in log search and tracing, **never directly as metric labels**. Metrics should use bounded dimensions like `service`, `route template`, and finite `outcome`/`error.code` values to prevent time-series explosion.
 
-## 17. Các loại timestamp và thứ tự sự kiện
+## 17. Timestamps and Event Ordering
 
-Khi trace một request qua nhiều máy, thứ tự timestamp có thể không tuyệt đối vì clock drift, asynchronous buffering và delayed ingestion. Nên:
+When tracing a request across multiple machines, timestamp ordering may not be exact due to clock drift, asynchronous buffering, and delayed ingestion. Follow these practices:
 
-- Dùng UTC và ISO 8601 với độ chính xác nhất quán; bật đồng bộ thời gian của host.
-- Phân biệt event timestamp (lúc ứng dụng tạo log) và ingestion timestamp (lúc backend nhận log).
-- Dùng duration tính bằng monotonic clock trong process, không lấy wall-clock subtraction cho latency.
-- Dùng **trace relationships** và causation_id để diễn giải quan hệ nhân quả khi sự kiện gần nhau theo thời gian.
-- Ghi retry_attempt, sequence number hoặc message offset nếu cần phân biệt thứ tự trong một partition.
-- Không giả định Kafka offsets cho các partition khác nhau có thứ tự toàn cục.
+- Use UTC and ISO 8601 with consistent precision; enable host time synchronization.
+- Distinguish event timestamp (when the application emitted the log) from ingestion timestamp (when the backend received it).
+- Compute durations using a monotonic clock within the process rather than subtracting wall-clock timestamps for latency.
+- Use **trace relationships** and `causation_id` to determine causality when events occur close together in time.
+- Record `retry_attempt`, sequence numbers, or message offsets when ordering within a partition matters.
+- Never assume Kafka offsets across different partitions imply a global order.
 
-Khi log được gửi theo batch, một event timestamp 12:00:01 có thể chỉ xuất hiện ở backend lúc 12:00:15; đây có thể là độ trễ pipeline, không phải hệ thống xử lý nghiệp vụ 14 giây.
+When logs are batched, an event with timestamp `12:00:01` might arrive at the backend at `12:00:15`; that can reflect pipeline delay rather than a 14-second business operation.
 
-## 18. Ví dụ điều tra sự cố end-to-end
+## 18. End-to-End Incident Investigation Example
 
-Giả sử khách hàng nhận lỗi HTTP 503 khi thanh toán. API trả về:
+Suppose a customer receives HTTP 503 during payment. The API returns:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -611,18 +611,18 @@ X-Request-Id: 146ef21d-dc7a-41e4-8d65-25fbb7d5c1c9
 }
 ~~~
 
-Mẫu URL error và ID chỉ để minh họa, không phải endpoint thật. Một luồng điều tra:
+The error URL and ID above are illustrative only, not a real endpoint. An investigation flow:
 
-1. Từ request_id do client cung cấp, truy vấn tất cả log thuộc khoảng thời gian hợp lý và các service liên quan. Kiểm tra service.name, service.version, region, deployment và event.name.
-2. Tìm entrypoint summary để xác định route template, status 503 và duration.
-3. Lọc các event payment.provider.call.failed, retry_attempt, error.code để tìm nguyên nhân, không cần đọc payload nhạy cảm.
-4. Lấy trace_id của request và mở distributed trace. Xác nhận bottleneck nằm ở network, payment provider, queue hay pool.
-5. Đối chiếu metric của dependency: p99 latency, failure rate, connection saturation, circuit breaker state, retries.
-6. Kiểm tra sự kiện release/config change cùng thời điểm: có đổi endpoint hoặc timeout không?
-7. Xác minh tình trạng nghiệp vụ qua system-of-record bằng business_id và quyền phù hợp, vì HTTP 503 không chứng minh giao dịch đã thất bại hoàn toàn.
-8. Ghi incident timeline bằng thời gian, error code, request_id/trace_id và kết luận; không copy secret hoặc dữ liệu cá nhân vào ticket.
+1. Using the client-supplied `request_id`, query all logs across a reasonable time window and relevant services. Inspect `service.name`, `service.version`, `region`, `deployment`, and `event.name`.
+2. Find the entrypoint summary to verify the route template, status 503, and duration.
+3. Filter `payment.provider.call.failed`, `retry_attempt`, and `error.code` events to determine the cause without reading sensitive payloads.
+4. Retrieve the request's `trace_id` and open the distributed trace. Confirm whether the bottleneck is network, payment provider, queue, or pool.
+5. Cross-check dependency metrics: p99 latency, failure rate, connection saturation, circuit breaker state, and retries.
+6. Check release/config change events around the same time: did an endpoint or timeout change?
+7. Verify the business status in the system of record using `business_id` and proper authorization, since HTTP 503 does not prove the transaction failed completely.
+8. Record the incident timeline using timestamps, error codes, `request_id`/`trace_id`, and conclusions; never copy secrets or personal data into tickets.
 
-Một truy vấn mang tính khái niệm:
+A conceptual query:
 
 ~~~text
 service.name IN ("gateway", "order-service", "payment-service")
@@ -630,26 +630,26 @@ AND request_id = "146ef21d-dc7a-41e4-8d65-25fbb7d5c1c9"
 ORDER BY timestamp ASC
 ~~~
 
-Cú pháp cụ thể phụ thuộc Elasticsearch/OpenSearch, Loki, Datadog, Splunk hay backend khác. Không nên dùng ví dụ trên làm cú pháp chuẩn cho mọi hệ thống.
+Exact syntax depends on Elasticsearch/OpenSearch, Loki, Datadog, Splunk, or your chosen backend. Do not treat the snippet above as universal syntax across systems.
 
-## 19. Kiểm thử tính nhất quán của request ID
+## 19. Testing Request ID Consistency
 
-### 19.1. Test API entrypoint
+### 19.1. API Entrypoint Tests
 
-Các kịch bản nên thực hiện:
+Scenarios to verify:
 
-- Request không có X-Request-Id → gateway tạo canonical ID; response trả đúng ID đó.
-- Request có header hợp lệ từ upstream tin cậy → service giữ ID và log cùng ID.
-- Request public tự gửi ID bất kỳ → gateway ghi đè hoặc xử lý theo trust policy đã công bố.
-- Header quá dài, chứa newline/control hoặc ký tự lạ → không được đưa nguyên vẹn vào log/response.
-- Nhiều request chạy song song → không có trường hợp log request A mang ID của request B.
-- Request ném exception/timeout → MDC được dọn trong finally; request tiếp theo không nhiễm ID cũ.
-- Async task chuyển thread → ID được propagate rõ ràng, không biến mất và không lẫn context.
-- Kết quả 4xx/5xx cũng trả request_id để support có thể truy vết.
+- Request without `X-Request-Id` → gateway generates a canonical ID; response returns that exact ID.
+- Request with a valid header from a trusted upstream → service preserves and logs the same ID.
+- Public request supplying an arbitrary ID → gateway overwrites or handles it per published trust policy.
+- Oversized header or one with newlines/control or invalid characters → never passed verbatim into logs/responses.
+- Concurrent requests → logs for request A never carry request B's ID.
+- Request throws an exception or times out → MDC is cleared in `finally`; subsequent requests are not contaminated.
+- Async task switches threads → ID propagates explicitly, neither disappearing nor mixing contexts.
+- 4xx/5xx responses also return `request_id` so support can trace failures.
 
-### 19.2. Integration test qua nhiều service
+### 19.2. Multi-Service Integration Tests
 
-Ví dụ một test gọi Gateway → Order → Payment và ghi lại event vào collector test:
+Example test calling Gateway → Order → Payment and capturing events in a test collector:
 
 ~~~text
 Given: POST /orders/{id}/pay
@@ -663,11 +663,11 @@ Then:
   all log lines parse as JSON using agreed schema
 ~~~
 
-Với Kafka: sau khi Order tạo event, header/envelope chứa origin_request_id và correlation_id theo hợp đồng; consumer log giữ các ID đó. Khi replay event, message_id/correlation_id vẫn hỗ trợ nối lại lần xử lý, còn attempt/span có thể thay đổi.
+With Kafka: after Order emits an event, headers/envelopes carry `origin_request_id` and `correlation_id` per contract; consumer logs preserve those IDs. On event replay, `message_id`/`correlation_id` still link the reprocessing while attempt/span may change.
 
-### 19.3. Kiểm thử schema
+### 19.3. Schema Tests
 
-Có thể kiểm tra log event bằng JSON Schema hoặc contract test cho các trường bắt buộc:
+Validate log events using JSON Schema or contract tests for required fields:
 
 ~~~json
 {
@@ -687,137 +687,137 @@ Có thể kiểm tra log event bằng JSON Schema hoặc contract test cho các 
 }
 ~~~
 
-Schema minh họa không áp dụng cho mọi loại log. Ví dụ startup log có thể chưa có request_id, trong khi event HTTP completion nên bắt buộc có. Có thể định nghĩa schema nền chung và schema theo event.name hoặc category để kiểm tra đúng những field liên quan.
+This illustrative schema does not apply identically to every log type. Startup logs may lack `request_id`, whereas HTTP completion events should require it. Define a shared base schema plus per-`event.name` or category schemas to validate the relevant fields.
 
-### 19.4. Kiểm thử bảo mật và vận hành
+### 19.4. Security and Operational Tests
 
-1. Chèn giá trị giả có dạng secret/test token vào inbound header/body, kiểm tra không xuất hiện trong logs hoặc collector output.
-2. Gây exception chứa credential giả, xác minh redaction ở source và collector.
-3. Tạo burst traffic lớn; đo application latency khi log pipeline bị chậm, queue drop và backpressure.
-4. Kiểm tra quyền người dùng ở log backend; request ID không mở quyền truy cập dữ liệu.
-5. Thử deployment đa replica và release rolling; các instance giữ schema, service version và correlation contract.
-6. Thử log decoder sau khi đổi encoder/framework version; không phát multiline JSON không parse được.
+1. Inject fake secret/test token values into inbound headers/bodies and verify they never appear in logs or collector output.
+2. Trigger exceptions containing fake credentials and verify redaction at both source and collector.
+3. Generate traffic bursts; measure application latency when the log pipeline slows down, plus queue drops and backpressure.
+4. Verify user permissions in the log backend; possessing a request ID must not grant data access.
+5. Test multi-replica deployments and rolling releases; instances must preserve schema, service version, and correlation contracts.
+6. Test log decoding after upgrading encoders/framework versions; ensure no unparseable multiline JSON is emitted.
 
-## 20. Runbook khi ID không xuất hiện hoặc không khớp
+## 20. Runbook When IDs Are Missing or Mismatched
 
-**Triệu chứng: log Order có request_id nhưng Payment không có.**
+**Symptom: Order logs have `request_id`, but Payment logs do not.**
 
-Kiểm tra outbound client có inject header không; service mesh/proxy có strip header không; Filter/interceptor ở Payment có chạy trước logger không; async callback có mất MDC không; và Payment có tự ghi đè ID không.
+Check whether the outbound client injects the header; whether a service mesh/proxy strips it; whether Payment's filter/interceptor runs before logging; whether async callbacks lose MDC; and whether Payment overwrites the ID.
 
-**Triệu chứng: hai request đồng thời cùng request_id trong log.**
+**Symptom: Two concurrent requests share the same `request_id` in logs.**
 
-Kiểm tra gateway có vô tình dùng ID từ một singleton hay ThreadLocal không clear; client có gửi cố định request ID và gateway tin vào không; worker thread có rò MDC không; có dùng global variable cho context không.
+Check whether the gateway accidentally reads an ID from a singleton or uncleared `ThreadLocal`; whether clients send a fixed request ID that the gateway trusts; whether worker threads leak MDC; or whether a global variable holds context.
 
-**Triệu chứng: có trace_id nhưng không tìm được log.**
+**Symptom: A `trace_id` exists, yet no logs are found.**
 
-Kiểm tra logger có inject trace_id/span_id vào JSON thật không; filter của collector có drop field không; span chưa active tại thời điểm log không; trace đã sampled nhưng log event khác policy không; hoặc query sai time window/environment.
+Check whether the logger actually injects `trace_id`/`span_id` into JSON; whether a collector filter drops fields; whether no span was active at log time; whether the trace was sampled under a different policy than logs; or whether the query targets the wrong time window/environment.
 
-**Triệu chứng: log có request ID nhưng response không trả mã.**
+**Symptom: Logs contain the request ID, but the response does not return it.**
 
-Kiểm tra proxy có xóa response header, exception handler có trả response khác trước filter không, và error path có chạy qua middleware không. Với streaming response, header có thể đã được commit; phải set ID trước khi write body.
+Check whether a proxy strips response headers, whether an exception handler writes a response before the filter, and whether error paths bypass middleware. For streaming responses, headers may already be committed; set the ID before writing the body.
 
-**Triệu chứng: log order theo timestamp bị đảo.**
+**Symptom: Log order by timestamp appears inverted.**
 
-Kiểm tra clock synchronization, event timestamp với ingestion timestamp, delayed batch, async queue và retry. Dùng span/causation_id để xác minh quan hệ trước khi kết luận điều kiện race.
+Check clock synchronization, event timestamp vs. ingestion timestamp, delayed batches, async queues, and retries. Use spans/`causation_id` to verify causality before assuming a race condition.
 
-**Triệu chứng: backend log tăng chi phí đột biến.**
+**Symptom: Log backend cost spikes unexpectedly.**
 
-Xem thay đổi log level, release mới ghi từng item/batch, stack trace lặp lại, collector retry, JSON payload dài và high-cardinality index. Giảm log quá chi tiết, deduplicate, sampling và đặt quota hợp lý, không xóa các audit event bắt buộc.
+Check log level changes, new releases logging per-item/per-batch, repeated stack traces, collector retries, large JSON payloads, and high-cardinality indexing. Trim verbose logs, deduplicate, sample, and apply sensible quotas without dropping mandatory audit events.
 
-## 21. Hướng dẫn triển khai theo giai đoạn
+## 21. Phased Rollout Guide
 
-**Giai đoạn 1 — Đặt contract:** chốt canonical header X-Request-Id, quy tắc trust boundary, định dạng/độ dài, cách trả response, schema field, service identity và event naming.
+**Phase 1 — Define the contract:** finalize canonical `X-Request-Id` header, trust boundary rules, format/length limits, response echoing, field schema, service identity, and event naming.
 
-**Giai đoạn 2 — Instrument edge và một luồng trọng yếu:** gateway tạo canonical ID, Order/Payment giữ và propagate qua outbound HTTP. Logging encoder xuất JSON lên stdout; các event chính có request_id.
+**Phase 2 — Instrument the edge and one critical flow:** gateway generates canonical IDs; Order/Payment preserve and propagate them across outbound HTTP. Logging encoders emit JSON to stdout; key events include `request_id`.
 
-**Giai đoạn 3 — Bật distributed tracing:** triển khai W3C Trace Context và OpenTelemetry instrumentation cho HTTP/DB; ghi trace_id và span_id vào log context để nối log với trace.
+**Phase 3 — Enable distributed tracing:** roll out W3C Trace Context and OpenTelemetry instrumentation for HTTP/DB; inject `trace_id` and `span_id` into log context to connect logs and traces.
 
-**Giai đoạn 4 — Bao phủ async:** tạo hợp đồng header/envelope cho Kafka/RabbitMQ/job, quy tắc correlation_id/causation_id/message_id; xử lý MDC hoặc context propagation qua worker pools.
+**Phase 4 — Cover async paths:** define header/envelope contracts for Kafka/RabbitMQ/jobs and rules for `correlation_id`/`causation_id`/`message_id`; handle MDC or context propagation across worker pools.
 
-**Giai đoạn 5 — Chính sách bảo mật và chi phí:** event allowlist, redaction, index mapping, retention, RBAC, sampling, ingest budget; diễn tập khi backend log không sẵn sàng.
+**Phase 5 — Security and cost policies:** event allowlists, redaction, index mapping, retention, RBAC, sampling, ingest budgets; drill scenarios where the log backend is unavailable.
 
-**Giai đoạn 6 — Kiểm thử và vận hành:** contract tests, concurrent request tests, async tests, dashboard, cảnh báo collector dropped logs, runbook tìm kiếm request_id và trace_id.
+**Phase 6 — Testing and operations:** contract tests, concurrency tests, async tests, dashboards, alerts for collector dropped logs, and runbooks for querying by `request_id` and `trace_id`.
 
-**Giai đoạn 7 — Chuẩn hóa liên service:** cung cấp starter/library/instrumentation được version hóa, onboarding các service còn lại, thống nhất event.name, schema_version và hướng dẫn migration field.
+**Phase 7 — Cross-service standardization:** publish a versioned starter/library/instrumentation bundle, onboard remaining services, align `event.name` and `schema_version`, and document field migration guides.
 
-Một service dùng JSON nhưng không giữ ID không được coi là hoàn thành propagation; tương tự, có header ID nhưng logger không tự động đưa ID vào event thì quá trình điều tra vẫn đứt.
+A service emitting JSON without preserving IDs has not completed propagation; likewise, having header IDs without loggers automatically attaching them to events still leaves investigations broken.
 
-## 22. Những sai lầm phổ biến
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Phương án phù hợp |
+| Mistake | Consequence | Better Approach |
 | --- | --- | --- |
-| Mỗi service tự tạo request_id mới | Không ghép được request xuyên dịch vụ | Chỉ tạo tại entrypoint; downstream bảo toàn ID trusted |
-| Tin nguyên X-Request-Id từ internet | Spoof, collisions, log injection | Gateway chuẩn hóa/ghi đè; validate length/charset |
-| Dùng order_id làm request_id | Nhiều request trong cùng order khó phân biệt | Tách business_id với request_id |
-| Dùng cùng một ID cho request, span, message | Sai quan hệ khi fan-out và retry | Phân biệt request/correlation/trace/span/message |
-| Ghi log text tự do rồi parse bằng regex | Query mong manh khi message đổi | JSON fields có schema và event.name |
-| Quên clear MDC | Log của request khác mang ID cũ | Try/finally hoặc putCloseable; test concurrency |
-| Tin MDC tự lan qua @Async/Reactor | Mất ID hoặc context chéo | Context propagation có quản lý lifecycle |
-| Tự nối chuỗi traceparent | Trace sai định dạng và quan hệ | Dùng tracing SDK/propagator |
-| Log toàn bộ HTTP request/response | Rò secret/PII, payload và chi phí lớn | Allowlist field, redaction, event nhỏ |
-| Đưa request_id vào metric label | Nổ cardinality và chi phí metric | Truy vấn ID ở logs/traces, metric dùng labels hữu hạn |
-| Ghi ERROR ở tất cả tầng cho cùng một lỗi | Incident count nhiễu, log trùng | Ghi lỗi ở owner và ngữ cảnh mới khi cần |
-| Dùng INFO cho mọi method call | Log volume cao, ít giá trị | Request summary + domain event có ý nghĩa |
-| Coi timestamp là quan hệ nhân quả | Ghép nhầm log khi concurrent/async | Trace, message_id, causation_id |
-| Không ghi service.version | Khó phân biệt lỗi trước/sau deploy | Enrich service/version/digest ở logger/collector |
-| Bỏ qua log pipeline health | Mất log trong lúc sự cố | Theo dõi drop, parse errors, ingest lag |
-| Dùng ID như bearer credential | Lộ quyền truy cập khi biết ID | Authorization độc lập với correlation ID |
+| Every service generates a new `request_id` | Cannot stitch a request across services | Generate only at entrypoint; downstream preserves trusted ID |
+| Blindly trusting `X-Request-Id` from the Internet | Spoofing, collisions, log injection | Gateway normalizes/overwrites; validate length/charset |
+| Using `order_id` as `request_id` | Cannot distinguish multiple requests on the same order | Keep `business_id` separate from `request_id` |
+| Using one ID for request, span, and message | Broken relationships on fan-out and retry | Distinguish request/correlation/trace/span/message |
+| Logging free-form text and parsing with regex | Brittle queries whenever wording changes | JSON fields with schema and `event.name` |
+| Forgetting to clear MDC | Subsequent request logs carry stale IDs | `try`/`finally` or `putCloseable`; test concurrency |
+| Assuming MDC automatically crosses `@Async`/Reactor | Lost IDs or cross-request contamination | Managed lifecycle context propagation |
+| Concatenating `traceparent` strings manually | Malformed traces and broken parent links | Use tracing SDK/propagator |
+| Logging full HTTP requests/responses | Secret/PII leaks, bloat, high cost | Field allowlists, redaction, compact events |
+| Putting `request_id` in metric labels | Metric cardinality and cost explosion | Query IDs in logs/traces; keep metric labels bounded |
+| Logging ERROR at every layer for one failure | Noisy incident counts, duplicate logs | Log at owner layer and add only new context elsewhere |
+| Logging INFO on every method call | High log volume, low value | Request summary + meaningful domain events |
+| Treating timestamps as causality | Misaligned logs under concurrency/async | Traces, `message_id`, `causation_id` |
+| Omitting `service.version` | Hard to distinguish pre/post-deploy errors | Enrich service/version/digest in logger/collector |
+| Ignoring log pipeline health | Blind spots during incidents | Monitor drops, parse errors, ingest lag |
+| Treating IDs as bearer credentials | Unauthorized data access via ID knowledge | Keep authorization independent of correlation IDs |
 
-## 23. Checklist áp dụng cho microservice
+## 23. Microservice Adoption Checklist
 
-- [ ] Gateway có trách nhiệm rõ ràng để tạo/chuẩn hóa request_id ở trust boundary.
-- [ ] Mọi request vào có ID hợp lệ; response có thể trả ID để hỗ trợ khách hàng.
-- [ ] Outbound HTTP/gRPC giữ ID nhất quán; W3C trace context do instrumentation quản lý.
-- [ ] Log có timestamp UTC, severity, service.name, event.name, message và các field ngữ cảnh có kiểu thống nhất.
-- [ ] trace_id/span_id được bổ sung vào log khi có active span; không tạo giá trị giả.
-- [ ] Có convention riêng cho correlation_id, message_id, causation_id, business_id và job_id.
-- [ ] Các event quan trọng có outcome, error.code, dependency và duration phù hợp.
-- [ ] Logger xuất JSON một dòng, collector parse đúng; không phải chỉ có key-value trong chuỗi text.
-- [ ] MDC/context được clear sau mỗi request/message, truyền đúng qua async/worker pool/Reactor.
-- [ ] Request ID từ client không được xem là trusted; validation chống log/header injection.
-- [ ] Không log credential, token, body nhạy cảm hoặc payload lớn; redaction và RBAC đã cấu hình.
-- [ ] request_id/trace_id dùng để search log/trace, không dùng làm metric labels.
-- [ ] Chính sách severity, sampling, retention và log volume đã có owner và ngân sách.
-- [ ] Collector có metric dropped records, parse errors, queue saturation và ingest lag.
-- [ ] Contract/integration tests đi qua ít nhất hai service và một luồng async quan trọng.
-- [ ] Runbook hỗ trợ truy vấn theo request_id → trace_id → service/span → error.code.
-- [ ] Thay đổi schema log hoặc header có chiến lược tương thích/rollout liên service.
-- [ ] Cơ chế authorization hoạt động độc lập với mọi identifier dùng để quan sát.
+- [ ] Gateway has explicit responsibility for generating/normalizing `request_id` at the trust boundary.
+- [ ] Every inbound request has a valid ID; responses return it where helpful for customer support.
+- [ ] Outbound HTTP/gRPC calls propagate IDs consistently; W3C trace context is managed by instrumentation.
+- [ ] Logs include UTC timestamps, severity, `service.name`, `event.name`, message, and typed context fields.
+- [ ] `trace_id`/`span_id` are added to logs when a span is active; no fabricated values.
+- [ ] Clear conventions exist for `correlation_id`, `message_id`, `causation_id`, `business_id`, and `job_id`.
+- [ ] Key events include appropriate `outcome`, `error.code`, dependency, and duration.
+- [ ] Loggers emit single-line JSON parsed cleanly by collectors—not key–value strings inside plain text.
+- [ ] MDC/context is cleared after each request/message and propagated properly across async/worker pools/Reactor.
+- [ ] Client-supplied request IDs are never treated as trusted; validation prevents log/header injection.
+- [ ] Credentials, tokens, sensitive bodies, and large payloads are never logged; redaction and RBAC are configured.
+- [ ] `request_id`/`trace_id` are used for searching logs/traces, never as metric labels.
+- [ ] Policies for severity, sampling, retention, and log volume have clear owners and budgets.
+- [ ] Collectors expose metrics for dropped records, parse errors, queue saturation, and ingest lag.
+- [ ] Contract/integration tests span at least two services and one critical async flow.
+- [ ] Runbooks support pivoting via `request_id` → `trace_id` → service/span → `error.code`.
+- [ ] Log schema or header changes follow a cross-service compatibility/rollout strategy.
+- [ ] Authorization operates independently of all observability identifiers.
 
-## 24. Câu hỏi thường gặp
+## 24. Frequently Asked Questions
 
-**Có thể dùng trace_id thay request_id không?**
+**Can `trace_id` replace `request_id`?**
 
-Có thể trong một kiến trúc tracing toàn diện, nhưng phải xác định rõ hành vi khi không có trace context, khi sampling, retry từ client và workflow bất đồng bộ. Nhiều tổ chức giữ cả request_id dễ cung cấp cho khách hàng và trace_id dành cho hệ tracing. Hai field rõ nghĩa thường giúp điều tra hơn một field bị dùng cho nhiều mục đích.
+Yes in a comprehensive tracing architecture, provided behavior is clearly defined when trace context is absent, during sampling, on client retries, and in async workflows. Many organizations keep both a customer-friendly `request_id` and a tracing-system `trace_id`. Two clearly defined fields usually make investigations smoother than overloading one field for multiple purposes.
 
-**MDC có tự lan truyền qua CompletableFuture hoặc WebFlux không?**
+**Does MDC automatically propagate across `CompletableFuture` or WebFlux?**
 
-Không nên giả định. MDC thường là thread-local, trong khi CompletableFuture và reactive pipeline có thể chạy ở thread khác. Dùng context propagation được framework hỗ trợ hoặc wrapper bảo toàn ngữ cảnh; kiểm thử kỹ việc dọn context và hành vi khi đổi thread.
+Do not assume so. MDC is typically thread-local, whereas `CompletableFuture` and reactive pipelines can switch threads. Use framework-supported context propagation or context-preserving wrappers, and thoroughly test cleanup and thread-switching behavior.
 
-**Chỉ cần log JSON có phải đã đạt distributed tracing?**
+**Is JSON logging alone equivalent to distributed tracing?**
 
-Chưa. JSON là cấu trúc record, còn tracing cung cấp trace/span và mối quan hệ giữa chúng. Có thể search log theo request_id với JSON mà chưa có trace; khi cần phân tích critical path và downstream latency, nên thêm instrumentation.
+No. JSON structures individual records, whereas tracing provides traces, spans, and causal relationships among them. You can search JSON logs by `request_id` without traces; when analyzing critical paths and downstream latency, add tracing instrumentation.
 
-**Có nên log mọi request ở INFO không?**
+**Should every request be logged at INFO?**
 
-Tùy traffic, SLO, chi phí và yêu cầu điều tra. Với API lưu lượng cao, mỗi request nhiều log INFO có thể quá đắt; thường ưu tiên một request summary có kiểm soát, sampling cho thành công, sự kiện lỗi quan trọng và metrics đầy đủ. Audit bắt buộc có retention và guarantee riêng.
+It depends on traffic, SLOs, cost, and investigative needs. For high-traffic APIs, multiple INFO logs per request can be prohibitively expensive; teams typically favor a controlled request summary, sampling for successes, full capture of important errors, and complete metrics. Mandatory audit events have separate retention and durability guarantees.
 
-**Nếu client cung cấp X-Request-Id hợp lệ, có nên giữ lại?**
+**If a client sends a valid `X-Request-Id`, should we keep it?**
 
-Không tự động. Hợp lệ về charset không có nghĩa đáng tin. Gateway internet có thể tạo ID mới và lưu client-provided ID ở field khác sau validation nếu cần. Service chỉ nên bảo toàn giá trị từ upstream trong trust boundary đã được quy định rõ.
+Not automatically. Valid character syntax does not imply trustworthiness. Internet gateways may generate a new ID and record the validated client-provided ID in a separate field if needed. Services should only preserve values from upstream callers within a clearly defined trust boundary.
 
-**Một message Kafka được xử lý lại thì request_id có giữ nguyên không?**
+**When a Kafka message is reprocessed, does `request_id` stay the same?**
 
-Nếu metadata của message mang origin_request_id và correlation_id, consumer thường giữ chúng để truy vết nguồn. Mỗi execution retry có thể có span/attempt mới. message_id dùng để phân biệt cùng message được phát lại với message mới; idempotency và commit offset là bài toán riêng, không được giải quyết chỉ bằng log ID.
+If message metadata carries `origin_request_id` and `correlation_id`, consumers usually preserve them to trace back to the source. Each retry execution can have a new span/attempt. `message_id` distinguishes a redelivered message from a new one; idempotency and offset commits are separate concerns not solved by log IDs alone.
 
-**Làm sao log được mà không rò dữ liệu?**
+**How do we log without leaking sensitive data?**
 
-Thiết kế allowlist field theo event; không log body/header nhạy cảm; sử dụng encoder có JSON escaping, redaction ở code và collector, RBAC/encryption/retention ở backend, test bằng dữ liệu secret giả. ID dùng quan sát không được trở thành quyền truy cập.
+Design per-event field allowlists; never log sensitive bodies or headers; use JSON-escaping encoders, source and collector redaction, backend RBAC/encryption/retention, and test with synthetic secrets. Observability IDs must never act as access credentials.
 
-**Làm sao biết correlation thật sự đúng?**
+**How do we verify correlation really works?**
 
-Test một request đi qua nhiều hop, kiểm tra ID trong response và log từng service; test nhiều request đồng thời; test async, retry, exception và message redelivery. Readiness của hệ thống quan sát cũng phải kiểm tra collector và tracing pipeline, không chỉ logic trong service.
+Test a multi-hop request, checking IDs in responses and each service's logs; test concurrent requests; test async execution, retries, exceptions, and message redelivery. Observability readiness must verify the collector and tracing pipeline as well, not just application logic.
 
 ---
 
-**Nguyên lý quan trọng:** *Mỗi sự kiện log phải có cấu trúc để máy tìm được; mỗi lần xử lý phải có định danh rõ nghĩa; các định danh phải được lan truyền qua đúng ranh giới và dọn sau vòng đời xử lý. Nhờ vậy, một request trong hệ thống phân tán trở thành chuỗi sự kiện có thể tái dựng và kiểm chứng mà không đánh đổi quyền riêng tư hay tính ổn định của dịch vụ.*
+**Core principle:** *Every log event must be structured for machine search; every execution must carry well-defined identifiers; identifiers must propagate across the right boundaries and be cleaned up after the execution lifecycle. That turns a distributed-system request into a reconstructible, verifiable sequence of events without compromising privacy or service stability.*

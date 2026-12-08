@@ -1,14 +1,14 @@
-# Chia sẻ phiên bản, cấu hình và quy ước một cách có kiểm soát
+# Sharing Versions, Configuration, and Conventions in a Controlled Manner
 
-Khi một ứng dụng Java phát triển thành nhiều mô-đun, mỗi mô-đun thường có build script, dependency và nhiệm vụ riêng. Nếu mọi mô-đun tự chọn phiên bản thư viện, tự khai báo repository và tự cấu hình compiler, test hoặc đóng gói, build sẽ nhanh chóng trở nên khó quản lý. Ngược lại, nếu dồn mọi thứ vào một cấu hình toàn cục, các mô-đun có thể nhận những dependency hoặc quy tắc mà chúng không cần.
+When a Java application grows into multiple modules, each module typically has its own build script, dependencies, and responsibilities. If every module picks its own library versions, declares its own repositories, and configures compilers, tests, or packaging independently, the build quickly becomes difficult to manage. Conversely, dumping everything into a single global configuration can force modules to receive dependencies or rules they do not need.
 
-Mục tiêu của build nhiều mô-đun là **chia sẻ đúng những chính sách cần thống nhất, đồng thời giữ trách nhiệm của từng mô-đun rõ ràng**. Trong Gradle, có thể dùng Settings để quản lý cấu trúc build và repository, Version Catalog hoặc platform để quản lý version, convention plugin để đóng gói quy ước, và project dependency để thể hiện quan hệ giữa các mô-đun. Maven có parent POM, `dependencyManagement`, `pluginManagement`, properties và BOM để tổ chức cấu hình tương tự.
+The goal of a multi-module build is **to share only the policies that must be standardized while keeping each module's responsibilities clear**. In Gradle, you can use Settings to manage build structure and repositories, a Version Catalog or platform to manage versions, convention plugins to package conventions, and project dependencies to express inter-module relationships. Maven provides parent POMs, `dependencyManagement`, `pluginManagement`, properties, and BOMs to organize configuration in a similar way.
 
-Không có một cơ chế duy nhất phù hợp cho mọi loại cấu hình. Cần xác định thông tin nào thuộc toàn build, thông tin nào thuộc một nhóm mô-đun và thông tin nào chỉ thuộc một mô-đun cụ thể. Bài học này trình bày cách xác định ranh giới đó và áp dụng nó trong dự án nhiều mô-đun.
+There is no single mechanism suited for every kind of configuration. You must determine what belongs to the entire build, what belongs to a group of modules, and what belongs only to a specific module. This lesson explains how to define those boundaries and apply them in a multi-module project.
 
-## 1. Vì sao cần chia sẻ cấu hình có kiểm soát?
+## 1. Why Share Configuration in a Controlled Manner?
 
-Giả sử một hệ thống có các mô-đun:
+Suppose a system has the following modules:
 
 ```text
 order-platform/
@@ -21,43 +21,43 @@ order-platform/
 └── reporting/
 ```
 
-Các mô-đun có thể cần những quy ước chung:
+The modules may need shared conventions:
 
-- Cùng một phiên bản Java toolchain.
-- Cùng nguồn repository dependency.
-- Cùng phiên bản JUnit hoặc thư viện logging.
-- Cùng cách chạy test và tạo báo cáo.
-- Cùng quy tắc kiểm tra chất lượng và định dạng mã.
-- Cùng quy ước đặt `group`, `version` và metadata artifact.
+- The same Java toolchain version.
+- The same dependency repository sources.
+- The same JUnit or logging library version.
+- The same way of running tests and generating reports.
+- The same quality checks and code formatting rules.
+- The same conventions for `group`, `version`, and artifact metadata.
 
-Nhưng không phải mô-đun nào cũng cần mọi thư viện. `domain` có thể chỉ cần Java Library plugin và một số thư viện nhỏ; `application` cần plugin chạy ứng dụng; `persistence` cần driver database; `reporting` có thể cần thư viện xuất báo cáo. Nếu root project thêm mọi dependency vào tất cả mô-đun, build sẽ tạo classpath thừa và làm ranh giới module mờ đi.
+However, not every module needs every library. `domain` might only need the Java Library plugin and a few small libraries; `application` needs the plugin to run the application; `persistence` needs a database driver; `reporting` might need a reporting library. If the root project adds every dependency to all modules, the build creates bloated classpaths and blurs module boundaries.
 
-Chia sẻ có kiểm soát giải quyết hai vấn đề đồng thời:
+Controlled sharing solves two problems simultaneously:
 
-1. **Tính nhất quán:** các mô-đun tuân theo cùng chính sách về version, toolchain, repository và chất lượng build.
-2. **Tính độc lập:** mỗi mô-đun chỉ áp dụng plugin, dependency và task phù hợp với vai trò của nó.
+1. **Consistency:** modules follow the same policies for versions, toolchains, repositories, and build quality.
+2. **Independence:** each module applies only the plugins, dependencies, and tasks suited to its role.
 
-## 2. Phân loại phạm vi cấu hình trước khi chia sẻ
+## 2. Classifying Configuration Scope Before Sharing
 
-Trước khi quyết định đặt cấu hình ở đâu, hãy phân loại nó theo phạm vi:
+Before deciding where to place configuration, classify it by scope:
 
-| Phạm vi | Ví dụ | Nơi thường phù hợp trong Gradle |
+| Scope | Examples | Typically appropriate location in Gradle |
 |---|---|---|
-| Toàn build | Tên root project, danh sách project, plugin repository, dependency repository, quy tắc repository | `settings.gradle(.kts)` |
-| Toàn tổ chức hoặc nhiều repository | Danh mục version chuẩn, convention plugin dùng chung, platform được phát hành | Version Catalog, plugin build logic hoặc artifact platform riêng |
-| Nhóm mô-đun cùng vai trò | Toolchain, test framework, kiểm tra chất lượng cho các Java library | Convention plugin |
-| Một mô-đun | Dependency riêng, task riêng, cấu hình database adapter | `build.gradle(.kts)` của mô-đun |
-| Một task | File input/output, tùy chọn thực thi, cache và incremental behavior | Task type hoặc task configuration tương ứng |
+| Entire build | Root project name, project list, plugin repositories, dependency repositories, repository rules | `settings.gradle(.kts)` |
+| Organization-wide or multi-repo | Standard version catalog, shared convention plugins, published platform | Version Catalog, build logic plugins, or separate platform artifact |
+| Group of modules with same role | Toolchain, test framework, quality checks for Java libraries | Convention plugin |
+| Single module | Module-specific dependencies, custom tasks, database adapter config | Module's `build.gradle(.kts)` |
+| Single task | Input/output files, execution options, cache and incremental behavior | Corresponding task type or task configuration |
 
-Ví dụ, repository Maven Central thường là chính sách của toàn build. Phiên bản Jackson có thể được quản lý tập trung, nhưng chỉ mô-đun thực sự sử dụng Jackson mới khai báo nó. Java library convention có thể đặt toolchain và cấu hình test chung cho nhóm thư viện. Một task sinh mã chỉ thuộc mô-đun cần sinh mã đó.
+For example, the Maven Central repository is usually a build-wide policy. Jackson's version can be managed centrally, while only modules that actually use Jackson declare it. A Java library convention can set the toolchain and shared test configuration for library modules. A code generation task belongs only to the module that needs to generate code.
 
-Đặt cấu hình đúng phạm vi giúp người đọc hiểu vì sao một mô-đun nhận được một plugin hoặc dependency. Cấu hình toàn cục nên dành cho những điều thực sự áp dụng cho toàn build; cấu hình theo vai trò nên được đóng gói thành quy ước có tên.
+Placing configuration at the right scope helps readers see why a module receives a plugin or dependency. Global configuration should be reserved for things that genuinely apply to the entire build; role-based configuration should be encapsulated into named conventions.
 
-## 3. Settings quản lý cấu trúc và chính sách toàn build
+## 3. Settings Manages Build Structure and Build-Wide Policy
 
-### 3.1. Khai báo các mô-đun một lần
+### 3.1. Declaring Modules Once
 
-Trong Gradle, `settings.gradle` hoặc `settings.gradle.kts` xác định build gồm những project nào:
+In Gradle, `settings.gradle` or `settings.gradle.kts` defines which projects make up the build:
 
 ```kotlin
 // settings.gradle.kts
@@ -72,20 +72,20 @@ include(
 )
 ```
 
-Mỗi project có một path riêng như `:domain` hoặc `:persistence`. Gradle dùng path này để nhận diện project trong build. Việc include một project không tự động áp dụng Java plugin, thêm dependency hay làm cho project khác phụ thuộc vào nó. Các quan hệ đó được khai báo riêng.
+Each project has its own path such as `:domain` or `:persistence`. Gradle uses this path to identify projects in the build. Including a project does not automatically apply the Java plugin, add dependencies, or make other projects depend on it. Those relationships are declared separately.
 
-Nếu thư mục vật lý khác path project, có thể ánh xạ rõ ràng:
+If a physical directory differs from the project path, it can be mapped explicitly:
 
 ```kotlin
 include("application")
 project(":application").projectDir = file("apps/order-service")
 ```
 
-Project path vẫn là `:application`, dù nội dung nằm trong `apps/order-service`.
+The project path remains `:application`, even though the contents reside in `apps/order-service`.
 
-### 3.2. Quản lý repository dependency ở Settings
+### 3.2. Managing Dependency Repositories in Settings
 
-Nếu mọi mô-đun đều dùng cùng repository, có thể khai báo ở cấp build:
+If all modules use the same repositories, declare them at the build level:
 
 ```kotlin
 // settings.gradle.kts
@@ -99,7 +99,7 @@ dependencyResolutionManagement {
 }
 ```
 
-Các project trong build có thể dùng repository đã được quản lý tại Settings. Để ngăn mô-đun tự thêm repository ngoài chính sách, có thể chọn chế độ:
+Projects in the build can use repositories managed in Settings. To prevent modules from adding off-policy repositories on their own, you can choose this mode:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -110,13 +110,13 @@ dependencyResolutionManagement {
 }
 ```
 
-Với `FAIL_ON_PROJECT_REPOS`, build sẽ báo lỗi nếu một project tự khai báo repository. Đây là cách thực thi chính sách tập trung rõ ràng. Nếu tổ chức cần cho phép project bổ sung repository riêng, hãy chọn `repositoriesMode` phù hợp và quy định trường hợp nào được phép.
+With `FAIL_ON_PROJECT_REPOS`, the build fails if any project declares its own repositories. This enforces a clear centralized policy. If the organization needs to allow specific projects to add extra repositories, choose the appropriate `repositoriesMode` and document when exceptions are allowed.
 
-Không nên thêm repository nội bộ vào mọi mô-đun chỉ để tránh lỗi phân giải. Hãy xác định repository nào được tin cậy, repository nào chứa release/snapshot và chính sách xác thực tương ứng. Credentials nên được lấy từ môi trường hoặc secret store; không commit mật khẩu hoặc token vào build script.
+Do not add internal repositories to every module just to work around resolution errors. Define which repositories are trusted, which host releases/snapshots, and their authentication policies. Credentials should come from environment variables or a secret store; never commit passwords or tokens into build scripts.
 
-### 3.3. Phân biệt repository plugin và repository dependency
+### 3.3. Distinguishing Plugin Repositories from Dependency Repositories
 
-Gradle có hai nhóm repository khác nhau:
+Gradle has two distinct repository groups:
 
 ```kotlin
 // settings.gradle.kts
@@ -134,11 +134,11 @@ dependencyResolutionManagement {
 }
 ```
 
-`pluginManagement.repositories` được dùng để phân giải plugin được yêu cầu trong khối `plugins`. `dependencyResolutionManagement.repositories` được dùng để phân giải thư viện của project. Cấu hình một nhóm không tự động thay thế nhóm còn lại.
+`pluginManagement.repositories` is used to resolve plugins requested in `plugins` blocks. `dependencyResolutionManagement.repositories` is used to resolve project libraries. Configuring one group does not automatically configure the other.
 
-### 3.4. Đặt quy tắc version plugin ở cấp build
+### 3.4. Setting Plugin Version Rules at the Build Level
 
-Settings cũng có thể cung cấp version mặc định cho plugin:
+Settings can also provide default versions for plugins:
 
 ```kotlin
 pluginManagement {
@@ -154,7 +154,7 @@ pluginManagement {
 }
 ```
 
-Các mô-đun có thể yêu cầu plugin theo ID mà không lặp version:
+Modules can request a plugin by ID without repeating the version:
 
 ```kotlin
 plugins {
@@ -162,15 +162,15 @@ plugins {
 }
 ```
 
-Version mặc định trong `pluginManagement.plugins` được áp dụng cho plugin request không chỉ định version riêng. Cách này hữu ích khi nhiều mô-đun cần cùng phiên bản plugin. Với plugin chỉ dùng ở một mô-đun, vẫn có thể cân nhắc khai báo riêng nếu điều đó làm cấu hình dễ hiểu hơn.
+Default versions in `pluginManagement.plugins` apply to plugin requests that do not specify their own version. This is useful when multiple modules need the same plugin version. For a plugin used in only one module, declaring it locally may still be worth considering if that makes the configuration easier to follow.
 
-## 4. Tập trung khai báo version bằng Version Catalog
+## 4. Centralizing Version Declarations with a Version Catalog
 
-### 4.1. Một nguồn tên và version chung
+### 4.1. A Single Source of Names and Versions
 
-Gradle Version Catalog mặc định nằm ở `gradle/libs.versions.toml`. Các project trong cùng build có thể dùng catalog `libs` để tham chiếu dependency và plugin alias.
+The default Gradle Version Catalog lives at `gradle/libs.versions.toml`. Projects within the same build can use the `libs` catalog to reference dependency and plugin aliases.
 
-Ví dụ:
+For example:
 
 ```toml
 [versions]
@@ -188,7 +188,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
 ```
 
-Mô-đun sử dụng alias:
+Modules use aliases:
 
 ```kotlin
 dependencies {
@@ -198,11 +198,11 @@ dependencies {
 }
 ```
 
-Khi cần nâng Jackson, người bảo trì thay version trong catalog. Các mô-đun tham chiếu alias sẽ nhận định nghĩa mới mà không phải sửa tọa độ ở từng build script.
+When Jackson needs to be upgraded, maintainers update the version in the catalog. Modules referencing the alias receive the updated definition without editing coordinates in every build script.
 
-### 4.2. Catalog không tự thêm dependency cho mọi project
+### 4.2. A Catalog Does Not Automatically Add Dependencies to Every Project
 
-Catalog chỉ định nghĩa alias và version. Nó không tự thêm dependency vào classpath của mọi mô-đun. Mỗi mô-đun vẫn khai báo những thư viện nó thực sự cần:
+A catalog only defines aliases and versions. It does not automatically add dependencies to every module's classpath. Each module still declares the libraries it actually needs:
 
 ```kotlin
 // domain/build.gradle.kts
@@ -218,11 +218,11 @@ dependencies {
 }
 ```
 
-Nếu `domain` không dùng Jackson, không cần thêm `libs.jackson.databind` vào module đó chỉ vì alias đã tồn tại. Cách làm này giữ dependency graph nhỏ và thể hiện đúng trách nhiệm của từng mô-đun.
+If `domain` does not use Jackson, do not add `libs.jackson.databind` to that module just because the alias exists. This keeps the dependency graph small and accurately reflects each module's responsibilities.
 
-### 4.3. Tập trung plugin alias
+### 4.3. Centralizing Plugin Aliases
 
-Catalog có thể khai báo plugin:
+A catalog can also declare plugins:
 
 ```toml
 [versions]
@@ -232,16 +232,16 @@ spring-boot = "3.3.5"
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }
 ```
 
-Ở root project, có thể khai báo plugin nhưng không áp dụng:
+In the root project, you can declare the plugin without applying it:
 
 ```kotlin
-// build.gradle.kts ở root
+// root build.gradle.kts
 plugins {
     alias(libs.plugins.spring.boot) apply false
 }
 ```
 
-Mô-đun cần plugin sẽ áp dụng alias:
+Modules that need the plugin apply the alias:
 
 ```kotlin
 // application/build.gradle.kts
@@ -250,13 +250,13 @@ plugins {
 }
 ```
 
-`apply false` giúp root quản lý yêu cầu plugin và version mà không áp dụng plugin đó lên root project. Các mô-đun con có thể dùng cùng alias. Cần chọn một cơ chế quản lý version plugin nhất quán giữa Version Catalog, `pluginManagement` và root `plugins` để tránh nhiều nguồn khai báo khó theo dõi.
+`apply false` lets the root manage the plugin request and version without applying that plugin to the root project. Child modules can then use the same alias. Choose one consistent plugin version management mechanism across Version Catalog, `pluginManagement`, and root `plugins` to avoid scattered, hard-to-trace declarations.
 
-### 4.4. Catalog và platform/BOM có vai trò khác nhau
+### 4.4. Catalogs and Platforms/BOMs Serve Different Roles
 
-Version Catalog giảm lặp tọa độ và version trong build script. Platform hoặc BOM căn chỉnh version của một nhóm thư viện có quan hệ tương thích.
+A Version Catalog reduces repetition of coordinates and versions in build scripts. A platform or BOM aligns the versions of a compatible group of libraries.
 
-Ví dụ:
+For example:
 
 ```kotlin
 dependencies {
@@ -265,23 +265,23 @@ dependencies {
 }
 ```
 
-Platform cung cấp version constraints; project vẫn khai báo starter mà nó thực sự sử dụng. Có thể khai báo tọa độ BOM trong catalog rồi dùng `platform(libs.spring.boot.bom)` để tập trung version BOM. Catalog và platform phối hợp với nhau nhưng không thay thế nhau.
+A platform supplies version constraints; the project still declares the starters it actually uses. You can declare BOM coordinates in the catalog and use `platform(libs.spring.boot.bom)` to centralize the BOM version. Catalogs and platforms complement each other rather than replacing one another.
 
-Khi nhiều mô-đun cần dùng cùng bộ thư viện Spring, một mô-đun platform riêng hoặc BOM do framework phát hành giúp giữ version đồng bộ. Không nên cố giải quyết mọi xung đột bằng cách ghi cùng một version vào nhiều alias độc lập mà không có chính sách căn chỉnh.
+When multiple modules use the same Spring library suite, a dedicated platform module or framework-published BOM keeps versions synchronized. Do not try to solve every conflict by repeating the same version across many independent aliases without an alignment policy.
 
-## 5. Convention plugin: chia sẻ cách cấu hình theo vai trò
+## 5. Convention Plugins: Sharing Configuration by Role
 
-### 5.1. Vì sao không chỉ dùng root build script?
+### 5.1. Why Not Just Use the Root Build Script?
 
-Một số cấu hình lặp lại không chỉ là version. Nhiều Java library có thể cần cùng toolchain, test framework, compiler options và kiểm tra chất lượng. Nếu copy cùng một khối vào từng `build.gradle`, mỗi thay đổi sẽ phải sửa nhiều file.
+Some repeated configuration goes beyond versions. Many Java libraries may need the same toolchain, test framework, compiler options, and quality checks. Copying the same block into every `build.gradle` forces edits across many files for every change.
 
-Có thể viết cấu hình trong `subprojects { ... }`, nhưng cách đó dễ áp dụng nhầm cho những mô-đun không cùng vai trò. Ví dụ, một project chỉ dùng để quản lý version hoặc một project đóng gói ứng dụng có thể không cần toàn bộ cấu hình Java library.
+You could put configuration inside `subprojects { ... }`, but that easily applies settings to modules that do not share the same role. For instance, a project solely for managing versions or an application packaging project may not need full Java library configuration.
 
-Convention plugin đóng gói một bộ quy tắc có tên và chỉ được áp dụng ở mô-đun cần nó. Tên plugin thể hiện vai trò như `company.java-library` hoặc `company.spring-service`.
+A convention plugin packages a named set of rules and is applied only to modules that need it. Plugin names express roles such as `company.java-library` or `company.spring-service`.
 
-### 5.2. Cấu trúc build logic
+### 5.2. Build Logic Structure
 
-Một cách tổ chức phổ biến là đặt convention plugin trong included build tên `build-logic`:
+A common pattern is placing convention plugins in an included build named `build-logic`:
 
 ```text
 order-platform/
@@ -299,7 +299,7 @@ order-platform/
 └── application/
 ```
 
-Trong Settings chính:
+In main Settings:
 
 ```kotlin
 // settings.gradle.kts
@@ -322,11 +322,11 @@ rootProject.name = "order-platform"
 include("domain", "persistence", "application")
 ```
 
-`includeBuild("build-logic")` đưa build chứa plugin vào quá trình phân giải plugin. Build logic được biên dịch như một build riêng và cung cấp plugin cho build chính.
+`includeBuild("build-logic")` brings the plugin build into plugin resolution. Build logic is compiled as a separate build and supplies plugins to the main build.
 
-### 5.3. Định nghĩa convention plugin
+### 5.3. Defining a Convention Plugin
 
-`build-logic/build.gradle.kts` có thể dùng Kotlin DSL plugin để biên dịch build logic:
+`build-logic/build.gradle.kts` can use the Kotlin DSL plugin to compile build logic:
 
 ```kotlin
 plugins {
@@ -348,7 +348,7 @@ gradlePlugin {
 }
 ```
 
-Implementation plugin có thể cấu hình Java library:
+The plugin implementation can configure a Java library:
 
 ```kotlin
 package com.example.build
@@ -375,13 +375,13 @@ class JavaLibraryConventionPlugin : Plugin<Project> {
 }
 ```
 
-Plugin này áp dụng `java-library`, chọn Java toolchain 21 và cấu hình các task `Test` dùng JUnit Platform. Các module áp dụng plugin sẽ nhận cùng quy ước.
+This plugin applies `java-library`, selects Java toolchain 21, and configures `Test` tasks to use JUnit Platform. Modules applying the plugin receive the same conventions.
 
-Trong build logic thực tế, cần khai báo các plugin và thư viện mà implementation cần trong build của `build-logic`. Không nên giả định Version Catalog của build chính tự động xuất hiện trong included build; included build có cấu hình Settings và dependency resolution riêng. Nếu muốn chia sẻ catalog, phải import hoặc cấu hình nó một cách rõ ràng.
+In real build logic, declare the plugins and libraries needed by the implementation inside `build-logic`'s own build. Do not assume the main build's Version Catalog automatically appears inside an included build; an included build has its own Settings and dependency resolution configuration. If you want to share a catalog, import or configure it explicitly.
 
-### 5.4. Áp dụng theo vai trò mô-đun
+### 5.4. Applying Conventions by Module Role
 
-Mô-đun domain:
+The `domain` module:
 
 ```kotlin
 // domain/build.gradle.kts
@@ -390,11 +390,11 @@ plugins {
 }
 
 dependencies {
-    // Chỉ dependency domain thực sự cần
+    // Only dependencies domain truly needs
 }
 ```
 
-Mô-đun persistence:
+The `persistence` module:
 
 ```kotlin
 // persistence/build.gradle.kts
@@ -404,11 +404,11 @@ plugins {
 
 dependencies {
     implementation(project(":domain"))
-    // Thêm driver và thư viện persistence riêng tại đây
+    // Add persistence-specific drivers and libraries here
 }
 ```
 
-Mô-đun application có thể dùng plugin khác:
+The `application` module can use a different plugin:
 
 ```kotlin
 // application/build.gradle.kts
@@ -426,24 +426,24 @@ dependencies {
 }
 ```
 
-Hai module library dùng chung convention. Application có cấu hình riêng phù hợp vai trò chạy ứng dụng. Nếu application cũng cần một số quy tắc chung, có thể tạo convention plugin `company.application` riêng thay vì ép nó áp dụng Java library convention.
+The two library modules share the convention. `application` has its own configuration suited to running an application. If `application` also needs shared rules, create a separate `company.application` convention plugin rather than forcing it to apply the Java library convention.
 
-### 5.5. Convention plugin nên chứa điều gì?
+### 5.5. What Should a Convention Plugin Contain?
 
-Một convention plugin tốt thường chứa các quy tắc ổn định và có ý nghĩa cho một nhóm project:
+A good convention plugin typically contains stable, meaningful rules for a group of projects:
 
-- Áp dụng plugin nền tảng cần thiết.
-- Cấu hình Java toolchain và compiler options.
-- Cấu hình test framework và test logging.
-- Đăng ký task kiểm tra chất lượng dùng chung.
-- Đặt quy tắc đóng gói hoặc publishing phù hợp với vai trò module.
-- Cấu hình dependency constraint hoặc dependency dùng chung thực sự bắt buộc.
+- Applying necessary foundational plugins.
+- Configuring Java toolchain and compiler options.
+- Configuring test frameworks and test logging.
+- Registering shared quality check tasks.
+- Setting packaging or publishing rules suited to the module's role.
+- Configuring dependency constraints or genuinely mandatory shared dependencies.
 
-Không nên đưa mọi dependency tùy chọn vào convention plugin. Ví dụ, driver PostgreSQL chỉ nên được khai báo ở module persistence nếu module khác không cần. Một convention plugin dành cho mọi Java library không nên âm thầm thêm thư viện HTTP client, JSON hoặc database vào tất cả mô-đun.
+Do not put optional dependencies into a convention plugin. For example, a PostgreSQL driver should be declared only in the `persistence` module if other modules do not need it. A convention plugin for all Java libraries should not silently add HTTP client, JSON, or database libraries to every module.
 
-## 6. Chia sẻ cấu hình bằng `allprojects` và `subprojects`
+## 6. Sharing Configuration with `allprojects` and `subprojects`
 
-Gradle cung cấp các block tiện dụng ở root project:
+Gradle provides convenience blocks in the root project:
 
 ```groovy
 allprojects {
@@ -458,26 +458,26 @@ subprojects {
 }
 ```
 
-- `allprojects` cấu hình root project và các project con.
-- `subprojects` chỉ cấu hình các project con.
+- `allprojects` configures the root project and child projects.
+- `subprojects` configures only child projects.
 
-Các block này có thể phù hợp cho thuộc tính đơn giản hoặc quy tắc thực sự áp dụng rộng. Tuy nhiên, nếu chứa nhiều logic plugin, dependency, task hoặc callback, root build script sẽ trở thành nơi có quá nhiều tác động ẩn.
+These blocks can work for simple properties or rules that genuinely apply broadly. However, if they contain extensive plugin logic, dependencies, tasks, or callbacks, the root build script becomes a source of hidden side effects.
 
-Những rủi ro thường gặp:
+Common risks:
 
-- Một mô-đun không cần Java plugin nhưng bị áp dụng cấu hình Java chung.
-- Mô-đun mới tự động nhận dependency hoặc task không liên quan.
-- Khó hiểu cấu hình đến từ file root hay build script riêng của module.
-- Logic cấu hình khó tái sử dụng ngoài build hiện tại.
-- Cấu hình chéo project có thể làm tăng phụ thuộc giữa các project và gây khó khăn khi tối ưu configuration cache.
+- A module that does not need the Java plugin gets general Java configuration applied to it.
+- New modules automatically inherit unrelated dependencies or tasks.
+- It becomes hard to tell whether configuration comes from the root file or the module's own build script.
+- Configuration logic is hard to reuse outside the current build.
+- Cross-project configuration can increase coupling between projects and hinder configuration cache optimization.
 
-Với build lớn, convention plugin thường làm rõ ý định hơn: module nào cần Java library convention thì chủ động áp dụng plugin đó. `allprojects`/`subprojects` vẫn hữu ích khi phạm vi thật sự đồng nhất, nhưng nên giữ nội dung ngắn và dễ dự đoán.
+For large builds, convention plugins usually make intent clearer: whichever module needs the Java library convention actively applies that plugin. `allprojects`/`subprojects` remain useful when the scope is genuinely uniform, provided their contents are kept short and predictable.
 
-## 7. Chia sẻ dependency mà vẫn giữ ranh giới mô-đun
+## 7. Sharing Dependencies While Preserving Module Boundaries
 
-### 7.1. Project dependency thể hiện quan hệ sử dụng
+### 7.1. Project Dependencies Express Usage Relationships
 
-Nếu `persistence` sử dụng API của `domain`, hãy khai báo quan hệ đó:
+If `persistence` uses `domain`'s API, declare that relationship:
 
 ```kotlin
 // persistence/build.gradle.kts
@@ -486,11 +486,11 @@ dependencies {
 }
 ```
 
-Không nên chỉ thêm output của `domain` bằng đường dẫn file hoặc copy class vào `persistence`. Project dependency giúp Gradle hiểu quan hệ giữa các project, phân giải variant và sắp xếp task cần thiết.
+Do not add `domain`'s outputs via a raw file path or copy classes into `persistence`. A project dependency helps Gradle understand project relationships, resolve variants, and schedule required tasks.
 
-### 7.2. Chọn `api` hay `implementation`
+### 7.2. Choosing `api` vs. `implementation`
 
-Với `java-library`, `api` dùng cho dependency có kiểu hoặc API được lộ ra qua API công khai của thư viện; `implementation` dùng cho dependency nội bộ.
+With `java-library`, `api` is used for dependencies whose types or APIs are exposed through the library's public API; `implementation` is used for internal dependencies.
 
 ```kotlin
 plugins {
@@ -503,13 +503,13 @@ dependencies {
 }
 ```
 
-Nếu public method của thư viện trả về kiểu thuộc `domain-api`, consumer cần nhìn thấy dependency đó trên compile classpath, nên `api` có thể phù hợp. Nếu SLF4J chỉ được dùng bên trong implementation, `implementation` thường là lựa chọn đúng.
+If a public method of the library returns a type from `domain-api`, consumers need to see that dependency on their compile classpath, so `api` may be appropriate. If SLF4J is only used inside the implementation, `implementation` is usually the right choice.
 
-Đừng dùng `api` cho mọi dependency chỉ để tránh lỗi compile. Làm vậy khiến dependency nội bộ bị lộ cho consumer và tăng phạm vi compile classpath. Ngược lại, dùng `implementation` cho kiểu xuất hiện trong public API có thể khiến consumer không biên dịch được.
+Do not use `api` for every dependency just to avoid compile errors. Doing so leaks internal dependencies to consumers and widens the compile classpath. Conversely, using `implementation` for a type that appears in the public API can prevent consumers from compiling.
 
-### 7.3. Tránh vòng phụ thuộc giữa các project
+### 7.3. Avoiding Circular Dependencies Between Projects
 
-Ví dụ không mong muốn:
+An undesirable example:
 
 ```text
 domain  ---> persistence
@@ -518,9 +518,9 @@ domain  ---> persistence
    +----------- application
 ```
 
-Nếu `domain` cần `persistence` trong khi `persistence` cũng cần `domain`, hai mô-đun tạo quan hệ vòng. Điều này thường là dấu hiệu ranh giới kiến trúc chưa rõ. Có thể tách interface/port vào một module trung gian hoặc đảo chiều dependency để implementation phụ thuộc vào abstraction.
+If `domain` needs `persistence` while `persistence` also needs `domain`, the two modules form a circular relationship. This usually signals unclear architectural boundaries. You can extract interfaces/ports into an intermediate module or invert dependencies so implementations depend on abstractions.
 
-Một cấu trúc thường dễ kiểm soát hơn:
+A structure that is usually easier to control:
 
 ```text
 application ---> persistence ---> domain-api
@@ -528,11 +528,11 @@ application ---> persistence ---> domain-api
       +------------------------------+
 ```
 
-Sơ đồ chỉ minh họa một lựa chọn. Kiến trúc thực tế có thể khác, nhưng dependency graph nên thể hiện hướng phụ thuộc có chủ đích và tránh chu trình không cần thiết.
+This diagram illustrates one option. Actual architecture may differ, but the dependency graph should express deliberate dependency directions and avoid unnecessary cycles.
 
-## 8. Chia sẻ task và quy tắc thực thi theo cách lazy
+## 8. Sharing Tasks and Execution Rules Lazily
 
-Khi nhiều project cần cấu hình task cùng loại, dùng API cấu hình lazy:
+When multiple projects need to configure tasks of the same type, use lazy configuration APIs:
 
 ```kotlin
 tasks.withType<Test>().configureEach {
@@ -543,7 +543,7 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Trong convention plugin, có thể dùng `configureEach` để cấu hình task khi nó được tạo/được yêu cầu. Với task mới, ưu tiên `tasks.register` thay vì tạo task eagerly:
+In a convention plugin, you can use `configureEach` to configure tasks as they are created or requested. For new tasks, prefer `tasks.register` over eager task creation:
 
 ```kotlin
 tasks.register("printModuleName") {
@@ -556,22 +556,22 @@ tasks.register("printModuleName") {
 }
 ```
 
-Task registration lazy giúp Gradle không phải tạo và cấu hình mọi task ngay lập tức nếu chúng không được dùng. Trong build nhiều mô-đun, điều này có thể cải thiện thời gian cấu hình và hỗ trợ configuration cache.
+Lazy task registration saves Gradle from creating and configuring every task upfront when not used. In multi-module builds, this can improve configuration time and support the configuration cache.
 
-Hạn chế truy cập task của project khác bằng cách dò container hoặc dùng `afterEvaluate` để chờ cấu hình. Khi một project cần output từ project khác, hãy mô hình hóa dependency qua project dependency hoặc task input/output phù hợp. Build tool có thể từ đó thiết lập thứ tự và truyền dữ liệu rõ ràng.
+Avoid accessing another project's tasks by probing containers or using `afterEvaluate` to wait for configuration. When one project needs outputs from another, model the dependency via project dependencies or proper task inputs/outputs. From there, the build tool can establish ordering and pass data cleanly.
 
-## 9. Không nhầm multi-project build với composite build
+## 9. Do Not Confuse Multi-Project Builds with Composite Builds
 
-Gradle có hai cách tổ chức nhiều phần build thường bị nhầm lẫn:
+Gradle has two ways of organizing multiple build parts that are often confused:
 
-| Khái niệm | Đặc điểm | Ví dụ sử dụng |
+| Concept | Characteristics | Example Use Case |
 |---|---|---|
-| Multi-project build | Nhiều project cùng thuộc một build, được khai báo trong Settings bằng `include` | Một ứng dụng gồm domain, persistence, API và application |
-| Composite build | Nhiều build độc lập được kết hợp bằng `includeBuild` | Dùng build plugin nội bộ hoặc thay dependency repository bằng source build trong quá trình phát triển |
+| Multi-project build | Multiple projects belong to a single build, declared in Settings with `include` | An application consisting of `domain`, `persistence`, `api`, and `application` |
+| Composite build | Multiple independent builds combined using `includeBuild` | Consuming internal build plugins or replacing a repository dependency with a source build during development |
 
-Multi-project build có một Settings chính và các project path như `:domain`, `:api`. Composite build có thể gồm nhiều build độc lập, mỗi build có Settings và lifecycle riêng.
+A multi-project build has one main Settings file and project paths such as `:domain` and `:api`. A composite build can combine multiple independent builds, each with its own Settings and lifecycle.
 
-Ví dụ included build cho build logic:
+Example included build for build logic:
 
 ```kotlin
 pluginManagement {
@@ -579,17 +579,17 @@ pluginManagement {
 }
 ```
 
-Ở đây `build-logic` là một build riêng được đưa vào quá trình phân giải plugin. Nó không phải một subproject thông thường của root project. Điều này hữu ích để phát triển convention plugin, nhưng cũng có nghĩa nó có dependency resolution và cấu hình riêng.
+Here `build-logic` is a separate build brought into plugin resolution. It is not an ordinary subproject of the root project. This is useful for developing convention plugins, while also meaning it has its own dependency resolution and configuration.
 
-Nếu một thư viện source được phát triển trong repository khác, composite build cũng có thể thay thế module dependency đã publish bằng project từ included build thông qua dependency substitution. Cần dùng cơ chế đó có chủ đích để local build phản ánh đúng dependency mà CI hoặc production sẽ dùng.
+If a library's source is developed in another repository, a composite build can also substitute a published module dependency with a project from an included build via dependency substitution. Use that mechanism deliberately so local builds reflect the dependencies that CI or production will actually use.
 
-## 10. Maven: chia sẻ qua parent POM, dependencyManagement và pluginManagement
+## 10. Maven: Sharing via Parent POM, dependencyManagement, and pluginManagement
 
-Maven tổ chức cấu hình nhiều mô-đun chủ yếu qua POM cha và cơ chế kế thừa.
+Maven organizes multi-module configuration primarily through a parent POM and inheritance.
 
-### 10.1. Parent POM và aggregator
+### 10.1. Parent POM and Aggregator
 
-Một POM có thể vừa là parent cho các module con, vừa là aggregator liệt kê các module trong reactor build:
+A POM can serve both as a parent for child modules and as an aggregator listing modules in a reactor build:
 
 ```xml
 <project>
@@ -607,11 +607,11 @@ Một POM có thể vừa là parent cho các module con, vừa là aggregator l
 </project>
 ```
 
-`<modules>` xác định những project tham gia reactor build. `<parent>` trong POM con xác định POM mà module kế thừa. Hai khái niệm thường được dùng cùng nhau nhưng có ý nghĩa riêng: aggregator tổ chức build nhiều module; parent cung cấp cấu hình kế thừa.
+`<modules>` defines which projects participate in the reactor build. `<parent>` in a child POM defines which POM the module inherits from. The two concepts are often used together but have distinct meanings: an aggregator orchestrates building multiple modules; a parent supplies inherited configuration.
 
-### 10.2. Quản lý dependency version
+### 10.2. Managing Dependency Versions
 
-Parent POM có thể đặt properties và `dependencyManagement`:
+A parent POM can set properties and `dependencyManagement`:
 
 ```xml
 <properties>
@@ -635,7 +635,7 @@ Parent POM có thể đặt properties và `dependencyManagement`:
 </dependencyManagement>
 ```
 
-Module con khai báo dependency cần dùng nhưng không lặp version:
+Child modules declare the dependencies they need without repeating versions:
 
 ```xml
 <dependencies>
@@ -646,11 +646,11 @@ Module con khai báo dependency cần dùng nhưng không lặp version:
 </dependencies>
 ```
 
-`dependencyManagement` quản lý version và một số thuộc tính dependency khi module khai báo nó. Nó không tự thêm mọi dependency được liệt kê vào classpath của tất cả module.
+`dependencyManagement` manages versions and certain dependency attributes when a module declares the dependency. It does not automatically add every listed dependency onto every module's classpath.
 
-### 10.3. Import BOM
+### 10.3. Importing a BOM
 
-Parent POM có thể import BOM để quản lý một nhóm thư viện tương thích:
+A parent POM can import a BOM to manage a compatible group of libraries:
 
 ```xml
 <dependencyManagement>
@@ -666,11 +666,11 @@ Parent POM có thể import BOM để quản lý một nhóm thư viện tương
 </dependencyManagement>
 ```
 
-Module con có thể khai báo starter mà không lặp version. BOM tập trung version của framework; parent POM tập trung chính sách cho các module thuộc hệ thống. Không nên tự ghi version cho từng starter nếu BOM đã quản lý và dự án không có lý do ghi đè.
+Child modules can declare starters without repeating versions. The BOM centralizes framework versions; the parent POM centralizes policies for modules in the system. Do not manually specify versions on individual starters when the BOM already manages them and the project has no reason to override them.
 
-### 10.4. Quản lý plugin version bằng pluginManagement
+### 10.4. Managing Plugin Versions with pluginManagement
 
-Parent POM cũng có thể quản lý version và cấu hình plugin:
+A parent POM can also manage plugin versions and configuration:
 
 ```xml
 <build>
@@ -694,17 +694,17 @@ Parent POM cũng có thể quản lý version và cấu hình plugin:
 </build>
 ```
 
-`pluginManagement` quản lý version và cấu hình mặc định của plugin khi plugin được kích hoạt trong build phù hợp. Nó không có nghĩa mọi plugin liệt kê trong đó đều tự động được thực thi. Phần `<build><plugins>` được dùng để đưa plugin vào build của project.
+`pluginManagement` manages default versions and configuration of plugins when those plugins are activated in an appropriate build. It does not mean every plugin listed there executes automatically. The `<build><plugins>` section is what binds plugins into a project's build.
 
-### 10.5. Giới hạn của kế thừa Maven
+### 10.5. Limits of Maven Inheritance
 
-Parent POM giúp giảm lặp, nhưng parent quá lớn có thể làm mọi module nhận nhiều cấu hình khó hiểu. Một số module có thể cần cấu hình riêng hoặc cần một parent khác. Hãy giữ parent tập trung vào những quy tắc thực sự dùng chung và dùng profile/plugin riêng khi có khác biệt theo môi trường hoặc vai trò.
+A parent POM helps reduce repetition, but an oversized parent can saddle every module with hard-to-understand configuration. Some modules may need custom configuration or a different parent. Keep the parent focused on truly shared rules and use separate profiles/plugins when needs diverge by environment or role.
 
-## 11. Ví dụ tổng thể: tổ chức một Gradle multi-project build
+## 11. End-to-End Example: Organizing a Gradle Multi-Project Build
 
-Giả sử hệ thống gồm domain library, persistence library và application. Mục tiêu là thống nhất Java 21, JUnit Platform, repository và version dependency; mỗi module vẫn khai báo thư viện riêng.
+Suppose a system consists of a `domain` library, a `persistence` library, and an `application`. The goal is to standardize Java 21, JUnit Platform, repositories, and dependency versions while letting each module declare its own libraries.
 
-### 11.1. Cấu trúc thư mục
+### 11.1. Directory Structure
 
 ```text
 order-platform/
@@ -760,7 +760,7 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 ```
 
-### 11.4. Convention plugin cho Java library
+### 11.4. Convention Plugin for Java Libraries
 
 ```kotlin
 // build-logic/src/main/kotlin/company.java-library.gradle.kts
@@ -779,9 +779,9 @@ tasks.withType<Test>().configureEach {
 }
 ```
 
-Để convention plugin có ID `company.java-library`, build logic cần đăng ký plugin với ID và implementation tương ứng hoặc dùng cơ chế precompiled script plugin theo quy ước Gradle. File precompiled script plugin trên có tên tạo ra ID theo tên file, nếu build logic đã bật Kotlin DSL plugin.
+For the convention plugin to have ID `company.java-library`, build logic needs to register the plugin with the corresponding ID and implementation or use Gradle's precompiled script plugin mechanism. The precompiled script file above derives its ID from its filename if build logic enables the Kotlin DSL plugin.
 
-### 11.5. Module domain
+### 11.5. The domain Module
 
 ```kotlin
 plugins {
@@ -793,7 +793,7 @@ dependencies {
 }
 ```
 
-### 11.6. Module persistence
+### 11.6. The persistence Module
 
 ```kotlin
 plugins {
@@ -807,7 +807,7 @@ dependencies {
 }
 ```
 
-### 11.7. Module application
+### 11.7. The application Module
 
 ```kotlin
 plugins {
@@ -831,36 +831,36 @@ dependencies {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Settings quản lý project, plugin repository và dependency repository.
-- Version Catalog quản lý version alias.
-- Convention plugin áp dụng Java library quy ước cho `domain` và `persistence`.
-- Mỗi module khai báo dependency đúng vai trò.
-- `application` dùng Application plugin để chạy và phân phối ứng dụng.
-- Project dependency thể hiện quan hệ giữa các mô-đun.
+- Settings manages projects, plugin repositories, and dependency repositories.
+- The Version Catalog manages version aliases.
+- The convention plugin applies Java library conventions to `domain` and `persistence`.
+- Each module declares dependencies matching its role.
+- `application` uses the Application plugin to run and distribute the application.
+- Project dependencies express relationships between modules.
 
-Root build không phải nơi khai báo tất cả dependency cho tất cả module. Mỗi phần cấu hình có một phạm vi và trách nhiệm rõ ràng.
+The root build is not the place to declare every dependency for every module. Each piece of configuration has a clear scope and responsibility.
 
-## 12. Chia sẻ cấu hình giữa nhiều repository
+## 12. Sharing Configuration Across Multiple Repositories
 
-Một tổ chức có thể có nhiều repository độc lập nhưng muốn dùng cùng quy ước build. Trong trường hợp đó, chỉ đặt `build-logic` trong một multi-project build không đủ, vì included build chỉ thuộc build đang include nó.
+An organization may have multiple independent repositories that still want to share build conventions. In that case, placing `build-logic` inside one multi-project build is not enough, because an included build belongs only to the build that includes it.
 
-Có thể chọn một trong các hướng:
+You can choose one of these approaches:
 
-1. **Phát hành convention plugin:** đóng gói build logic thành plugin và publish lên plugin repository nội bộ. Các repository khác khai báo plugin ID/version và áp dụng.
-2. **Dùng included build từ repository riêng:** phù hợp khi đang phát triển plugin hoặc cần thay đổi đồng thời build logic và project tiêu thụ. Cần quản lý source checkout và version trong CI.
-3. **Chia sẻ Version Catalog:** publish hoặc import catalog dùng chung để thống nhất alias/version; mỗi build vẫn quyết định dependency nào cần dùng.
-4. **Phát hành platform/BOM:** cung cấp bộ dependency constraints để nhiều project căn chỉnh version thư viện.
-5. **Dùng parent POM hoặc Maven BOM:** với hệ sinh thái Maven, phát hành parent POM hoặc BOM cho các repository kế thừa/import.
+1. **Publish convention plugins:** package build logic as plugins and publish them to an internal plugin repository. Other repositories declare the plugin ID/version and apply it.
+2. **Use an included build from a separate repository:** suitable while actively developing plugins or when build logic and consuming projects need simultaneous changes. Manage source checkouts and versions in CI.
+3. **Share a Version Catalog:** publish or import a shared catalog to standardize aliases/versions; each build still decides which dependencies to use.
+4. **Publish a platform/BOM:** provide a set of dependency constraints so multiple projects align library versions.
+5. **Use a parent POM or Maven BOM:** in the Maven ecosystem, publish a parent POM or BOM for repositories to inherit/import.
 
-Khi chia sẻ qua repository, cần quản lý version của chính convention plugin và platform. Build logic là một sản phẩm cần được phát hành, kiểm thử và nâng cấp có chủ đích. Không nên để mọi repository tự tham chiếu một nhánh source đang thay đổi mà không có quy trình kiểm soát.
+When sharing across repositories, version the convention plugins and platforms themselves. Build logic is a product that must be released, tested, and upgraded intentionally. Do not have every repository point directly at a mutable source branch without change control.
 
-## 13. Chia sẻ theo môi trường mà không nhân đôi build script
+## 13. Sharing Across Environments Without Duplicating Build Scripts
 
-Một số cấu hình thay đổi theo local, CI, staging hoặc production. Không nên tạo một bản build script riêng cho mỗi môi trường nếu khác biệt chỉ là giá trị cấu hình.
+Some configuration varies between local, CI, staging, or production. Do not create separate build scripts for each environment if only configuration values differ.
 
-Có thể dùng Gradle project property hoặc environment variable:
+You can use a Gradle project property or environment variable:
 
 ```kotlin
 val targetEnvironment = providers.gradleProperty("targetEnvironment")
@@ -873,169 +873,169 @@ tasks.register("printTargetEnvironment") {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew printTargetEnvironment -PtargetEnvironment=staging
 ```
 
-Hoặc dùng biến môi trường theo quy ước Gradle:
+Or use an environment variable following Gradle conventions:
 
 ```text
 ORG_GRADLE_PROJECT_targetEnvironment=production
 ```
 
-Với cấu hình nhạy cảm như token hoặc password, dùng secret store của CI và chỉ truyền cho bước cần thiết. Không đặt bí mật vào Version Catalog, build script hoặc file cấu hình được commit.
+For sensitive values such as tokens or passwords, use your CI secret store and pass them only to steps that need them. Do not place secrets in a Version Catalog, build scripts, or committed config files.
 
-Nếu property ảnh hưởng đến output của task, cần khai báo nó như task input để Gradle biết khi nào task phải chạy lại. Không nên đọc trực tiếp một biến môi trường ẩn trong task action rồi kỳ vọng incremental build hoặc build cache luôn nhận ra thay đổi.
+If a property affects a task's output, declare it as a task input so Gradle knows when the task must re-run. Do not read an implicit environment variable directly inside a task action and expect incremental builds or the build cache to always detect changes.
 
-## 14. Những cách chia sẻ dễ gây vấn đề
+## 14. Sharing Patterns That Easily Cause Problems
 
-### 14.1. Đưa mọi dependency vào root và áp dụng cho tất cả mô-đun
+### 14.1. Putting Every Dependency in Root and Applying It to All Modules
 
-Điều này khiến các mô-đun nhận dependency không cần thiết, làm compile/runtime classpath lớn và che giấu module nào thực sự sử dụng thư viện. Hãy tập trung version bằng catalog/platform, còn dependency declaration giữ tại mô-đun tiêu thụ.
+This gives modules unnecessary dependencies, bloats compile/runtime classpaths, and obscures which module actually uses a library. Centralize versions via catalogs/platforms while keeping dependency declarations in consuming modules.
 
-### 14.2. Lặp cùng một khối cấu hình trong nhiều build script
+### 14.2. Repeating the Same Configuration Block Across Many Build Scripts
 
-Sao chép toolchain, test logging, compiler options và task registration tạo ra nhiều nguồn cần sửa. Nếu các mô-đun cùng vai trò, hãy tạo convention plugin có tên rõ ràng.
+Copying toolchains, test logging, compiler options, and task registrations creates multiple places to maintain. When modules share a role, create a clearly named convention plugin.
 
-### 14.3. Dùng `subprojects` để áp dụng plugin không phân biệt vai trò
+### 14.3. Using `subprojects` to Apply Plugins Regardless of Role
 
-Không phải mọi project con đều là Java library. Một project platform, build logic, application hoặc documentation có thể cần cấu hình khác. Hãy áp dụng convention plugin theo vai trò thay vì áp dụng một cấu hình rộng cho mọi project.
+Not every subproject is a Java library. A platform, build-logic, application, or documentation project may need different configuration. Apply convention plugins by role rather than pushing one broad configuration onto every project.
 
-### 14.4. Đặt quá nhiều logic trong root build script
+### 14.4. Putting Too Much Logic in the Root Build Script
 
-Root script có thể trở thành nơi chứa task của module khác, `afterEvaluate`, truy cập project chéo và điều kiện phức tạp. Điều này làm build khó hiểu và có thể cản trở configuration cache. Tách logic ổn định vào convention plugin hoặc task type.
+The root script can turn into a home for other modules' tasks, `afterEvaluate`, cross-project access, and complex conditionals. This makes builds hard to understand and can impede the configuration cache. Extract stable logic into convention plugins or task types.
 
-### 14.5. Chia sẻ version nhưng không kiểm tra compatibility
+### 14.5. Sharing Versions Without Checking Compatibility
 
-Một catalog có thể giúp mọi mô-đun dùng cùng version, nhưng không tự đảm bảo các thư viện tương thích. Dùng BOM/platform khi nhà phát hành cung cấp bộ version tương thích; đọc release notes và chạy kiểm thử sau khi nâng cấp.
+A catalog ensures modules use the same version, but it does not automatically guarantee libraries are compatible with each other. Use a BOM/platform when publishers provide compatible version sets; read release notes and run tests after upgrading.
 
-### 14.6. Dùng một convention plugin cho những vai trò khác nhau
+### 14.6. Using One Convention Plugin for Different Roles
 
-Nếu application, library và platform project có nhu cầu khác nhau, một plugin khổng lồ với nhiều điều kiện theo tên project sẽ khó bảo trì. Tách convention theo vai trò để mỗi plugin có một mục đích rõ ràng.
+If application, library, and platform projects have different needs, one giant plugin full of conditionals on project names becomes hard to maintain. Split conventions by role so each plugin has one clear purpose.
 
-### 14.7. Dùng đường dẫn file thay cho project dependency
+### 14.7. Using File Paths Instead of Project Dependencies
 
-Thêm output của project khác bằng file path khiến Gradle không hiểu đầy đủ quan hệ project và variant. Hãy dùng `implementation(project(":domain"))` hoặc `api(project(...))` tùy cách API được công bố.
+Adding another project's output via a file path prevents Gradle from understanding project relationships and variants. Use `implementation(project(":domain"))` or `api(project(...))` depending on how the API is exposed.
 
-## 15. Kiểm tra cấu hình dùng chung có hiệu lực
+## 15. Verifying That Shared Configuration Takes Effect
 
-Sau khi tổ chức cấu hình, hãy quan sát mô hình build thực tế.
+After organizing configuration, inspect the resulting build model.
 
-### 15.1. Xem cấu trúc project và task
+### 15.1. Viewing Project Structure and Tasks
 
 ```bash
-# Xem các project trong build
+# View projects in the build
 ./gradlew projects
 
-# Xem task có sẵn
+# View available tasks
 ./gradlew tasks --all
 
-# Xem chi tiết một task
+# View details for a specific task
 ./gradlew help --task test
 ```
 
-`projects` xác nhận Settings đã include đúng mô-đun. `tasks --all` cho biết plugin và convention đã tạo task nào. `help --task` hiển thị thông tin task cụ thể.
+`projects` confirms Settings included the right modules. `tasks --all` shows which tasks plugins and conventions created. `help --task` displays details of a specific task.
 
-### 15.2. Xem dependency graph theo mô-đun
+### 15.2. Viewing the Dependency Graph per Module
 
 ```bash
-# Dependency của domain
+# Dependencies of domain
 ./gradlew :domain:dependencies
 
-# Runtime classpath của application
+# Runtime classpath of application
 ./gradlew :application:dependencies --configuration runtimeClasspath
 
-# Tìm lý do version được chọn
+# Trace why a version was selected
 ./gradlew :application:dependencyInsight \
     --dependency jackson-databind \
     --configuration runtimeClasspath
 ```
 
-Kiểm tra từng module giúp phát hiện dependency bị áp dụng nhầm hoặc version khác dự kiến. Nếu một thư viện chỉ cần trong test, xác nhận nó không xuất hiện trong runtime classpath chính của ứng dụng.
+Inspecting each module helps catch misapplied dependencies or unexpected versions. If a library is only needed for tests, verify it does not appear on the application's main runtime classpath.
 
-### 15.3. Chạy các task phù hợp
+### 15.3. Running the Right Tasks
 
 ```bash
-# Chạy test cho một module
+# Run tests for one module
 ./gradlew :domain:test
 
-# Chạy build của một module
+# Run build for one module
 ./gradlew :persistence:build
 
-# Chạy toàn bộ build
+# Run the entire build
 ./gradlew build
 ```
 
-Gradle chỉ thực thi task được yêu cầu và các task tiền đề cần thiết. Khi chạy `:application:build`, Gradle có thể thực hiện task của project dependency như `domain` hoặc `persistence` theo task graph.
+Gradle executes only the requested task and its required prerequisite tasks. When running `:application:build`, Gradle can execute tasks for project dependencies such as `domain` or `persistence` according to the task graph.
 
-### 15.4. Maven tương ứng
+### 15.4. Maven Equivalents
 
 ```bash
-# Xem reactor modules
+# View reactor modules
 ./mvnw -pl :order-platform help:evaluate -Dexpression=project.artifactId -q -DforceStdout
 
-# Xem dependency tree
+# View dependency tree
 ./mvnw -pl application dependency:tree
 
-# Chạy build reactor
+# Run reactor build
 ./mvnw verify
 ```
 
-Với Maven, có thể dùng `-pl` để chọn project trong reactor, `-am` để build thêm project mà project được chọn phụ thuộc vào. Ví dụ:
+With Maven, you can use `-pl` to select a project in the reactor and `-am` to also build projects that the selected project depends on. For example:
 
 ```bash
 ./mvnw -pl application -am verify
 ```
 
-`-am` (also make) yêu cầu Maven xây dựng các project trong reactor mà project được chọn phụ thuộc vào. Điều này hữu ích khi kiểm tra một mô-đun trong build nhiều mô-đun.
+`-am` (also make) instructs Maven to build the projects in the reactor that the selected project depends on. This is useful when checking a single module in a multi-module build.
 
-## 16. Quy trình thiết kế chia sẻ cấu hình
+## 16. Workflow for Designing Shared Configuration
 
-Khi bắt đầu một build nhiều mô-đun hoặc tái cấu trúc build hiện tại, có thể thực hiện theo trình tự:
+When starting a multi-module build or refactoring an existing one, follow this sequence:
 
-1. **Liệt kê vai trò mô-đun.** Xác định library, application, platform, adapter, test fixture và build logic.
-2. **Xác định chính sách toàn build.** Chọn project nào tham gia build, repository nào được phép và plugin version được phân giải ở đâu.
-3. **Tập trung version.** Dùng Version Catalog cho alias/version và BOM/platform cho nhóm thư viện cần căn chỉnh.
-4. **Nhóm quy ước theo vai trò.** Tạo convention plugin cho Java library, application hoặc module có yêu cầu riêng.
-5. **Giữ dependency tại nơi sử dụng.** Mỗi module khai báo dependency và project dependency phản ánh nhu cầu thực tế.
-6. **Giữ task lazy và ranh giới rõ.** Dùng task registration/configuration phù hợp, tránh logic chéo project không cần thiết.
-7. **Quản lý cấu hình môi trường.** Truyền giá trị qua property hoặc environment; giữ bí mật trong secret store.
-8. **Kiểm tra mô hình thực tế.** Xem project, task và dependency graph theo từng module.
-9. **Nâng cấp có kiểm soát.** Thay version tập trung, đọc compatibility notes và chạy test/build cho các mô-đun bị ảnh hưởng.
-10. **Tài liệu hóa quy ước.** Giải thích convention plugin nào dành cho vai trò nào và cách module áp dụng nó.
+1. **List module roles.** Identify libraries, applications, platforms, adapters, test fixtures, and build logic.
+2. **Define build-wide policies.** Decide which projects belong to the build, which repositories are permitted, and where plugin versions are resolved.
+3. **Centralize versions.** Use a Version Catalog for aliases/versions and a BOM/platform for library groups needing alignment.
+4. **Group conventions by role.** Create convention plugins for Java libraries, applications, or modules with special requirements.
+5. **Keep dependencies where they are used.** Each module declares dependencies and project dependencies reflecting actual needs.
+6. **Keep tasks lazy and boundaries clear.** Use proper task registration/configuration and avoid unnecessary cross-project logic.
+7. **Manage environment configuration.** Pass values via properties or environment variables; keep secrets in a secret store.
+8. **Inspect the actual model.** Review projects, tasks, and dependency graphs module by module.
+9. **Upgrade under control.** Change versions centrally, read compatibility notes, and run tests/builds for affected modules.
+10. **Document conventions.** Explain which convention plugin serves which role and how modules apply it.
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercise
 
-Một hệ thống có năm mô-đun: `domain`, `persistence`, `api`, `worker` và `application`. Tất cả mô-đun Java cần dùng Java 21. Tất cả dùng JUnit Platform để chạy test. Chỉ `api` và `application` dùng Jackson; chỉ `persistence` dùng JDBC driver; `application` phụ thuộc `api`, `worker` phụ thuộc `domain` và `persistence`.
+A system has five modules: `domain`, `persistence`, `api`, `worker`, and `application`. All Java modules must use Java 21. All use JUnit Platform to run tests. Only `api` and `application` use Jackson; only `persistence` uses a JDBC driver; `application` depends on `api`, and `worker` depends on `domain` and `persistence`.
 
-Hãy thiết kế cách chia sẻ cấu hình:
+Design how to share configuration:
 
-1. Những thông tin nào nên đặt trong `settings.gradle.kts`?
-2. Nên khai báo version Jackson, JUnit và JDBC driver ở đâu?
-3. Có nên thêm Jackson vào dependency của tất cả project để thống nhất version không? Vì sao?
-4. Convention plugin nào có thể được tạo cho các Java library? Mô-đun nào nên áp dụng?
-5. Application plugin nên được áp dụng ở đâu?
-6. Quan hệ project dependency giữa các module nên được khai báo như thế nào?
-7. Nếu public API của `api` sử dụng kiểu từ `domain`, cần cân nhắc `api` hay `implementation`?
-8. Nếu muốn dùng chung cấu hình cho một repository khác, nên publish convention plugin, catalog hay platform trong tình huống nào?
-9. Dùng lệnh nào để xác nhận runtime classpath của `application` chỉ chứa dependency cần thiết?
-10. Nếu CI dùng môi trường `staging`, truyền property như thế nào mà không tạo build script riêng?
+1. Which settings should be placed in `settings.gradle.kts`?
+2. Where should the versions of Jackson, JUnit, and the JDBC driver be declared?
+3. Should Jackson be added as a dependency to all projects to unify its version? Why or why not?
+4. What convention plugin could be created for the Java libraries? Which modules should apply it?
+5. Where should the Application plugin be applied?
+6. How should project dependencies between modules be declared?
+7. If the public API of `api` uses types from `domain`, should you consider `api` or `implementation`?
+8. If you want to share configuration with another repository, when should you publish a convention plugin, a catalog, or a platform?
+9. Which command verifies that `application`'s runtime classpath contains only necessary dependencies?
+10. If CI uses a `staging` environment, how do you pass the property without creating a separate build script?
 
-Có thể thực hành bằng một Gradle multi-project nhỏ: khai báo Settings, tạo Version Catalog, thêm convention plugin trong included build và áp dụng plugin cho hai Java library. Sau đó chạy `./gradlew projects`, `./gradlew tasks --all`, `./gradlew :application:dependencies --configuration runtimeClasspath` và `./gradlew build` để quan sát tác động của từng lớp cấu hình.
+You can practice with a small Gradle multi-project build: declare Settings, create a Version Catalog, add a convention plugin in an included build, and apply the plugin to two Java libraries. Then run `./gradlew projects`, `./gradlew tasks --all`, `./gradlew :application:dependencies --configuration runtimeClasspath`, and `./gradlew build` to observe the effect of each configuration layer.
 
-## 18. Nguyên tắc duy trì lâu dài
+## 18. Principles for Long-Term Maintenance
 
-- **Chia sẻ chính sách, không chia sẻ dependency một cách mù quáng.** Version có thể tập trung; dependency vẫn thuộc mô-đun sử dụng nó.
-- **Dùng Settings cho quyết định toàn build.** Cấu trúc project và repository nên có một nguồn quản lý rõ ràng.
-- **Dùng Version Catalog cho tên và version.** Dùng platform/BOM khi cần căn chỉnh một nhóm thư viện tương thích.
-- **Dùng convention plugin cho quy tắc theo vai trò.** Tên plugin nên cho biết loại project và hành vi được áp dụng.
-- **Giữ project dependency tường minh.** Quan hệ giữa mô-đun cần thể hiện bằng dependency declaration, không dựa vào file path hoặc thứ tự build thủ công.
-- **Tránh cấu hình toàn cục quá rộng.** `allprojects` và `subprojects` nên giữ ngắn; logic theo vai trò nên nằm trong convention plugin.
-- **Giữ task lazy và input/output rõ ràng.** Điều này giúp build dễ tối ưu và ít phụ thuộc chéo.
-- **Quản lý build logic như mã nguồn sản phẩm.** Convention plugin cần version, kiểm thử và tài liệu.
-- **Không để cấu hình môi trường và bí mật bị trộn lẫn.** Dùng project property, environment variable và secret store theo đúng mục đích.
-- **Kiểm tra từng mô-đun sau thay đổi.** Xem dependency graph, task graph và chạy test/build phù hợp.
+- **Share policies, not dependencies blindly.** Versions can be centralized; dependencies still belong to the modules that use them.
+- **Use Settings for build-wide decisions.** Project structure and repositories should have one clear source of control.
+- **Use a Version Catalog for names and versions.** Use a platform/BOM when aligning a group of compatible libraries.
+- **Use convention plugins for role-based rules.** Plugin names should communicate the project type and applied behavior.
+- **Keep project dependencies explicit.** Inter-module relationships must be expressed with dependency declarations rather than file paths or manual build order.
+- **Avoid overly broad global configuration.** Keep `allprojects` and `subprojects` short; role-based logic belongs in convention plugins.
+- **Keep tasks lazy with explicit inputs/outputs.** This makes builds easier to optimize and reduces cross-project coupling.
+- **Treat build logic like production source code.** Convention plugins need versioning, testing, and documentation.
+- **Do not mix environment configuration and secrets.** Use project properties, environment variables, and secret stores for their intended purposes.
+- **Verify module by module after changes.** Inspect the dependency graph and task graph, and run appropriate tests/builds.
 
-Khi dự án có nhiều mô-đun, một cấu hình tốt không phải là cấu hình gom được nhiều dòng nhất vào root project. Cấu hình tốt là cấu hình cho thấy chính sách nào được chia sẻ, mô-đun nào áp dụng quy ước nào và dependency nào thực sự thuộc về mô-đun đó. Ranh giới rõ ràng giúp nhóm nâng cấp, mở rộng và bảo trì build mà không làm các mô-đun phụ thuộc vào những quy tắc ngoài trách nhiệm của chúng.
+In a multi-module project, good configuration is not the one that crams the most lines into the root project. Good configuration makes clear which policies are shared, which modules apply which conventions, and which dependencies truly belong to each module. Clear boundaries allow the team to upgrade, scale, and maintain the build without coupling modules to rules outside their responsibility.

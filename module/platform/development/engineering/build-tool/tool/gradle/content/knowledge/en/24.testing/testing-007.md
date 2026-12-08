@@ -1,38 +1,38 @@
-# Cấu hình heap, JVM args, system properties và test logging trong Gradle
+# Configuring Heap, JVM Args, System Properties, and Test Logging in Gradle
 
-## 1. Bối cảnh: tại sao bài test chạy khác ứng dụng hoặc khác CI?
+## 1. Context: Why Do Tests Behave Differently from the Application or CI?
 
-Một bộ kiểm thử Java có thể chạy ổn trên laptop nhưng thất bại trong CI vì bộ nhớ, Java runtime, JVM arguments, system properties hoặc cách ghi log. Những triệu chứng quen thuộc:
+A Java test suite may run smoothly on a laptop yet fail in CI due to memory, Java runtime, JVM arguments, system properties, or logging configuration. Familiar symptoms include:
 
-- `java.lang.OutOfMemoryError: Java heap space` khi bộ test tạo nhiều object.
-- Một test đọc `System.getProperty("app.profile")` thấy `null` dù developer đã truyền `-Dapp.profile=ci` cho Gradle.
-- Test có `System.out.println(...)` nhưng output không hiện ở console.
-- Test chạy lại thấy `UP-TO-DATE` nên không có log mới.
-- Các test chạy song song gây tranh chấp database/file/port.
-- Stacktrace trong CI bị rút gọn, khó xác định nguyên nhân gốc.
-- Java process của test bị hệ điều hành kill vì tổng memory vượt giới hạn container, dù `maxHeapSize` tưởng như hợp lý.
+- `java.lang.OutOfMemoryError: Java heap space` when the test suite allocates many objects.
+- A test reading `System.getProperty("app.profile")` sees `null` even though the developer passed `-Dapp.profile=ci` to Gradle.
+- A test contains `System.out.println(...)`, yet no output appears in the console.
+- Re-running tests shows `UP-TO-DATE`, so no new logs appear.
+- Parallel tests contend over databases, files, or ports.
+- Stack traces in CI are truncated, making root-cause diagnosis difficult.
+- The test Java process is killed by the OS because total memory exceeds the container limit, even though `maxHeapSize` seemed reasonable.
 
-Các tình huống trên cần giải quyết ở **task `Test` của Gradle**. Plugin `java` hoặc `java-library` tạo source set `test` và task `test` kiểu `org.gradle.api.tasks.testing.Test`; plugin `application` cũng tích hợp Java support. Test task thực thi tests trong **một hoặc nhiều JVM process riêng** với JVM chạy Gradle daemon.
+These scenarios must be addressed on **Gradle's `Test` task**. The `java` or `java-library` plugin creates the `test` source set and the `test` task of type `org.gradle.api.tasks.testing.Test`; the `application` plugin also integrates Java support. The `Test` task executes tests inside **one or more separate JVM processes** distinct from the JVM running the Gradle daemon.
 
-Bài này thuộc chủ đề cha **Kiểm thử** của module **Build Tool Gradle**. Trọng tâm là bốn nhóm cài đặt:
+This lesson belongs to the **Testing** topic of the **Gradle Build Tool** module. It focuses on four groups of settings:
 
-1. **Heap:** `minHeapSize`, `maxHeapSize` và tổng ngân sách bộ nhớ.
-2. **JVM args:** `jvmArgs(...)` và các JVM flags của **test worker process**.
-3. **System properties:** `systemProperty(...)`/`systemProperties(...)` và sự khác biệt giữa `-P` với `-D`.
-4. **Test logging:** `testLogging`, `events(...)`, `showStandardStreams`, `exceptionFormat` và test reports.
+1. **Heap:** `minHeapSize`, `maxHeapSize`, and total memory budgeting.
+2. **JVM args:** `jvmArgs(...)` and JVM flags of the **test worker process**.
+3. **System properties:** `systemProperty(...)`/`systemProperties(...)` and the difference between `-P` and `-D`.
+4. **Test logging:** `testLogging`, `events(...)`, `showStandardStreams`, `exceptionFormat`, and test reports.
 
-Sau bài học, bạn có thể cấu hình một project Java 17 + JUnit Jupiter chạy được, kiểm tra stdout, tái hiện lỗi property/logging và chọn cấu hình CI phù hợp mà không che lỗi thực sự.
+After this lesson, you will be able to configure a working Java 17 + JUnit Jupiter project, verify stdout, reproduce property/logging issues, and choose an appropriate CI configuration without masking real failures.
 
-## 2. Trước tiên, phân biệt ba tầng JVM
+## 2. First, Distinguish the Three JVM Layers
 
-Một build Java có thể liên quan nhiều tiến trình:
+A Java build can involve multiple processes:
 
 ~~~text
-Terminal hoặc IDE
+Terminal or IDE
        |
        v
 Gradle client / Gradle daemon JVM
-       |  cấu hình bằng Gradle runtime/JVM settings
+       |  configured via Gradle runtime/JVM settings
        |
        +--------------------> JavaCompile task
        |                      JDK compiler/toolchain (javac)
@@ -45,13 +45,13 @@ Gradle client / Gradle daemon JVM
                                  |     -Dsystem.properties
                                  |     JUnit Platform / JUnit Jupiter
                                  |
-                                 +--> Test worker JVM #2 (nếu cho song song)
-                                       cùng cấu hình task nhưng process riêng
+                                 +--> Test worker JVM #2 (if parallelized)
+                                       same task config, separate process
 ~~~
 
-**Mấu chốt:** `org.gradle.jvmargs=-Xmx2g` trong `gradle.properties` chủ yếu cấu hình **JVM chạy Gradle daemon**, không phải tự động cấp heap 2 GiB cho các test worker JVM.
+**Key point:** `org.gradle.jvmargs=-Xmx2g` in `gradle.properties` primarily configures the **JVM running the Gradle daemon**; it does not automatically grant a 2 GiB heap to test worker JVMs.
 
-Ngược lại, cấu hình:
+Conversely, configuring:
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -59,33 +59,33 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-đặt giới hạn heap cho **mỗi JVM test worker** mà task tạo ra, không thay giới hạn heap của Gradle daemon và không tự đổi heap của ứng dụng chạy production.
+sets the heap limit for **each JVM test worker** launched by the task, without changing the Gradle daemon's heap limit or the production application's heap.
 
-### 2.1. Bảng phân biệt nhanh
+### 2.1. Quick Comparison Table
 
-| Điều muốn cấu hình | API/nơi phù hợp | Không nên nhầm với |
+| What you want to configure | Appropriate API / Place | Do not confuse with |
 | --- | --- | --- |
-| Heap của Gradle daemon | `org.gradle.jvmargs`, daemon JVM options | Heap của test worker |
-| Heap của test JVM | `Test.minHeapSize`, `Test.maxHeapSize` | `JavaCompile` heap hoặc Gradle daemon |
-| JVM flags của test worker | `Test.jvmArgs(...)` | `gradle --info`, `gradle --stacktrace` |
-| Properties mà test đọc qua `System.getProperty` | `Test.systemProperty(...)` | Gradle `-P` nếu chưa forward |
-| Toolchain/JDK chạy tests | `Test.javaLauncher`, Java toolchain | `System.getProperty("java.version")` của daemon |
-| Log các test cases | `Test.testLogging` | Gradle build logging chung |
-| Test result files | `Test.reports`, `build/test-results` | Chỉ những dòng console |
-| Parallel test processes | `Test.maxParallelForks` | Gradle `--parallel` ở cấp projects |
+| Gradle daemon heap | `org.gradle.jvmargs`, daemon JVM options | Test worker heap |
+| Test JVM heap | `Test.minHeapSize`, `Test.maxHeapSize` | `JavaCompile` heap or Gradle daemon |
+| Test worker JVM flags | `Test.jvmArgs(...)` | `gradle --info`, `gradle --stacktrace` |
+| Properties tests read via `System.getProperty` | `Test.systemProperty(...)` | Gradle `-P` unless forwarded |
+| Toolchain/JDK running tests | `Test.javaLauncher`, Java toolchain | `System.getProperty("java.version")` of the daemon |
+| Logging of test cases | `Test.testLogging` | General Gradle build logging |
+| Test result files | `Test.reports`, `build/test-results` | Console lines alone |
+| Parallel test processes | `Test.maxParallelForks` | Gradle `--parallel` across projects |
 
-Nếu muốn điều tra lỗi memory, log và version, cần xác định **process nào thật sự thất bại** trước khi chỉnh.
+To investigate memory, logging, and version errors, first identify **which process actually failed** before changing settings.
 
-## 3. Cấu hình heap: minHeapSize và maxHeapSize
+## 3. Configuring Heap: `minHeapSize` and `maxHeapSize`
 
-### 3.1. Heap là gì?
+### 3.1. What Is the Heap?
 
-Java heap là vùng nhớ để JVM cấp phát phần lớn Java objects. Hai flags thông dụng:
+The Java heap is the memory area where the JVM allocates most Java objects. Two common flags:
 
-- `-Xms`: kích thước heap **ban đầu**.
-- `-Xmx`: giới hạn heap **tối đa**.
+- `-Xms`: **initial** heap size.
+- `-Xmx`: **maximum** heap limit.
 
-Gradle Test API cung cấp hai properties tương ứng:
+The Gradle `Test` API exposes two matching properties:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -94,15 +94,15 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Tương đương về ý định:
+Equivalent intent:
 
 ~~~text
 Test worker JVM: -Xms128m -Xmx512m
 ~~~
 
-Cú pháp `"128m"`, `"512m"` là chuỗi kích thước được JVM/Gradle chấp nhận. Chọn con số dựa trên nhu cầu thật và giới hạn máy/container, không có “một con số đúng” cho mọi test suite.
+`"128m"` and `"512m"` are size strings accepted by the JVM/Gradle. Choose numbers based on actual workload needs and machine/container limits; there is no “one right number” for every test suite.
 
-### 3.2. Kotlin DSL vs Groovy DSL
+### 3.2. Kotlin DSL vs. Groovy DSL
 
 Kotlin DSL (`build.gradle.kts`):
 
@@ -122,38 +122,38 @@ tasks.withType(Test).configureEach {
 }
 ~~~
 
-`tasks.withType<Test>().configureEach` áp dụng cho **mọi Test task** trong **project hiện tại**, kể cả test tasks được đăng ký sau đó. `tasks.named<Test>("test")` chỉ cấu hình task có tên `test`. Nếu một project có `integrationTest`, `functionalTest`... có thể muốn cài đặt chung hoặc riêng tùy nhu cầu.
+`tasks.withType<Test>().configureEach` applies to **all `Test` tasks** in the **current project**, including test tasks registered later. `tasks.named<Test>("test")` configures only the task named `test`. If a project has `integrationTest`, `functionalTest`, etc., you may want shared or per-task settings depending on requirements.
 
-### 3.3. minHeapSize không có nghĩa “JVM chỉ được dùng 128 MiB”
+### 3.3. `minHeapSize` Does Not Mean “The JVM Can Only Use 128 MiB”
 
-`minHeapSize` tác động kích thước heap ban đầu; `maxHeapSize` đặt tối đa heap. JVM có thể dùng bộ nhớ **ngoài heap**:
+`minHeapSize` affects the initial heap size; `maxHeapSize` sets the maximum heap. The JVM also uses **off-heap memory**:
 
-- Metaspace chứa metadata của classes.
+- Metaspace holding class metadata.
 - Thread stacks.
 - JIT/code cache.
 - Native/direct buffers.
 - JVM native allocations.
-- Memory của process và native libraries.
-- Dữ liệu I/O được OS page cache giữ, không phải tất cả thuộc RSS của test JVM.
+- Process memory and native libraries.
+- I/O data held by the OS page cache (not all of which belongs to the test JVM's RSS).
 
-Vì vậy test process có `-Xmx512m` **không có nghĩa tổng RSS ≤512 MiB**. Khi bị Linux OOM-killer/container kill, tăng `-Xmx` có thể làm tình trạng tệ hơn.
+Thus, a test process with `-Xmx512m` **does not guarantee total RSS ≤ 512 MiB**. When killed by the Linux OOM-killer or container runtime, raising `-Xmx` can actually make things worse.
 
-### 3.4. Không trộn flags heap trùng nhau
+### 3.4. Do Not Mix Overlapping Heap Flags
 
-Mẫu nên tránh:
+Pattern to avoid:
 
 ~~~kotlin
 tasks.named<Test>("test") {
     maxHeapSize = "512m"
-    jvmArgs("-Xmx2g") // Hai nơi cùng cấu hình Xmx, gây khó hiểu.
+    jvmArgs("-Xmx2g") // Two places configuring Xmx, causing confusion.
 }
 ~~~
 
-Dù launcher có cơ chế xây command line, **không nên dựa vào thứ tự flags** để đoán cái nào thắng. Hãy chọn một cách chính: `maxHeapSize`/`minHeapSize` cho heap; dành `jvmArgs(...)` cho những JVM flags khác.
+Even though the launcher builds a command line in some order, **do not rely on flag ordering** to guess which one wins. Pick one primary mechanism: `maxHeapSize`/`minHeapSize` for heap, and reserve `jvmArgs(...)` for other JVM flags.
 
-### 3.5. Giới hạn ngân sách bộ nhớ khi có nhiều worker
+### 3.5. Total Memory Budget When Multiple Workers Run
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -162,23 +162,23 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Nếu cả 4 test workers chạy đồng thời, **chỉ riêng các upper bounds của heap** đã là khoảng 4 × 512 MiB = 2 GiB; cộng Gradle daemon, compiler, Metaspace, native memory, OS/process overhead còn lớn hơn.
+If 4 test workers run concurrently, **just the heap upper bounds alone** sum to around 4 × 512 MiB = 2 GiB; add the Gradle daemon, compiler, Metaspace, native memory, and OS/process overhead and total usage is even higher.
 
-Với CI container 2 GiB, cấu hình trên rất dễ bị OOM-killer, nhất là khi còn tasks khác chạy song song. Giải pháp có thể là:
+In a 2 GiB CI container, that configuration is very likely to be OOM-killed, especially if other tasks run concurrently. Possible remedies:
 
-- Hạ `maxParallelForks` xuống 1 hoặc 2.
-- Tăng memory limit của runner khi có cơ sở.
-- Giảm memory use của test fixture, chia test suite hoặc dọn resources.
-- Thu hẹp task concurrency ở project level.
-- Giám sát memory thật và chỉ tăng heap khi lỗi thực sự là `Java heap space`.
+- Lower `maxParallelForks` to 1 or 2.
+- Increase the runner's memory limit when justified.
+- Reduce memory consumption in test fixtures, split test suites, or clean up resources.
+- Constrain task concurrency at the project level.
+- Monitor real memory usage and increase heap only when the actual error is `Java heap space`.
 
-**Không lấy số core CPU để tự suy ra số parallel workers an toàn về memory.**
+**Do not use CPU core count alone to deduce a memory-safe parallel worker count.**
 
-## 4. JVM args: jvmArgs(...) có tác dụng gì?
+## 4. JVM Args: What Does `jvmArgs(...)` Do?
 
-`jvmArgs(...)` truyền những **JVM options** bổ sung khi Gradle khởi chạy **test worker JVM**.
+`jvmArgs(...)` passes extra **JVM options** when Gradle launches the **test worker JVM**.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -187,11 +187,11 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-- `-ea` bật Java assertions trong JVM (Gradle thường bật assertions cho tests; ví dụ này làm ý định rõ).
-- `-Ddemo.jvm.flag=enabled` thiết lập một JVM system property.
-- Những flags `-XX:...` có thể điều khiển GC, heap dump, JIT, v.v. nhưng phụ thuộc Java version và môi trường.
+- `-ea` enables Java assertions in the JVM (Gradle normally enables assertions for tests; this makes the intent explicit).
+- `-Ddemo.jvm.flag=enabled` sets a JVM system property.
+- `-XX:...` flags control GC, heap dumps, JIT, etc., depending on Java version and environment.
 
-### 4.1. Một cách cấu hình cụ thể, dễ review
+### 4.1. A Concrete, Review-Friendly Configuration
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -205,25 +205,25 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Nếu chỉ muốn truyền system property, `systemProperty("demo.jvm.flag", "enabled")` thường diễn đạt ý định **rõ hơn** là một chuỗi `-D` trong `jvmArgs`.
+If your only goal is passing a system property, `systemProperty("demo.jvm.flag", "enabled")` usually expresses the intent **more clearly** than a `-D` string inside `jvmArgs`.
 
-### 4.2. jvmArgs không phải program args
+### 4.2. `jvmArgs` Are Not Program Args
 
-Lệnh Java:
+Java command:
 
 ~~~bash
 java -Xmx512m -Ddemo.jvm.flag=enabled -cp out demo.HeapProbe one two
 ~~~
 
-Trong đó:
+Here:
 
-- `-Xmx512m` và `-Ddemo.jvm.flag=enabled` là **JVM options**, nằm **trước** main class.
-- `one two` là **program arguments** mà phương thức `main(String[] args)` đọc.
-- Test task khởi chạy framework tests, không phải ứng dụng Java tùy ý; muốn cấp tham số cho test thường qua framework config, system properties hoặc fixture thay vì giả định `jvmArgs` sẽ trở thành `String[] args` của application.
+- `-Xmx512m` and `-Ddemo.jvm.flag=enabled` are **JVM options**, placed **before** the main class.
+- `one two` are **program arguments** read by `main(String[] args)`.
+- The `Test` task launches a test framework worker, not an arbitrary Java application; parameters for tests are passed via framework configuration, system properties, or fixtures rather than expecting `jvmArgs` to become `String[] args`.
 
-Trong Gradle, `JavaExec`/`application:run` có API `args(...)` cho program arguments; `Test` không phải task `JavaExec` và có mô hình test launcher riêng.
+In Gradle, `JavaExec`/`application:run` has `args(...)` for program arguments; `Test` is not a `JavaExec` task and has its own test launcher model.
 
-### 4.3. Ví dụ flags chẩn đoán memory
+### 4.3. Example Memory Diagnostic Flags
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -233,9 +233,9 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Flag HotSpot này yêu cầu ghi heap dump khi có lỗi OOM phù hợp. **Lưu ý:** Heap dump có thể rất lớn và chứa dữ liệu nhạy cảm từ test fixtures/credentials. Trong CI cần chọn đường lưu riêng, quyền truy cập, retention và không công bố dump tự động.
+This HotSpot flag requests writing a heap dump upon eligible OOM errors. **Note:** heap dumps can be huge and contain sensitive data from test fixtures or credentials. In CI, specify a dedicated output path, access permissions, retention, and never publish dumps automatically.
 
-Nếu cần chỉ định path:
+To specify a path:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -246,11 +246,11 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Đây là cấu hình minh họa; phải bảo đảm thư mục output tồn tại và có quyền ghi. Với nhiều workers chạy song song, hãy tránh để nhiều processes cố ghi trùng một tên file; quản lý artifacts và đường dẫn theo worker hoặc điều kiện CI.
+This is an illustrative configuration; ensure the output directory exists and is writable. With multiple concurrent workers, prevent processes from writing to the same filename; manage artifacts and paths per worker or CI conditions.
 
-### 4.4. --add-opens và Java 17+
+### 4.4. `--add-opens` and Java 17+
 
-Một số libraries cũ truy cập nội bộ JDK bằng reflection, dẫn tới `InaccessibleObjectException`. Có thể thấy workaround như:
+Some older libraries access JDK internals via reflection, causing `InaccessibleObjectException`. You may see workarounds like:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -260,21 +260,21 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Đây **không phải** cấu hình mặc định nên áp dụng mọi nơi. Nó mở quyền reflection ở một package cụ thể, có tác động encapsulation. Chỉ thêm khi stacktrace chứng minh nhu cầu, ưu tiên nâng dependency/plugin để dùng public APIs và giữ phạm vi tại test worker cần thiết.
+This is **not** a default configuration to apply everywhere. It opens reflection access to a specific package, weakening encapsulation. Add it only when stack traces prove it is necessary, prefer upgrading dependencies/plugins to use public APIs, and keep it scoped to the affected test workers.
 
-### 4.5. Cảnh báo với JVM flags lỗi thời
+### 4.5. Warning About Obsolete JVM Flags
 
-Không copy một flag `-XX` từ blog cũ nếu chưa kiểm tra JDK. Chẳng hạn `-XX:MaxPermSize` đã lỗi thời/không còn hợp lệ trên JVM hiện đại. Java 17 khác Java 8 ở GC defaults, metadata và module access. Một `Unrecognized VM option` khiến test worker **không khởi động được**, dù Java source/test code hoàn toàn đúng.
+Never copy `-XX` flags from old blog posts without checking your JDK. For instance, `-XX:MaxPermSize` is obsolete and invalid on modern JVMs. Java 17 differs from Java 8 in GC defaults, metadata, and module access. An `Unrecognized VM option` prevents the test worker from **starting at all**, even if Java source and test code are completely valid.
 
-## 5. systemProperty và systemProperties
+## 5. `systemProperty` and `systemProperties`
 
-Một system property là cặp **key-value trong JVM process**, có thể đọc bằng:
+A system property is a **key-value pair inside a JVM process**, readable via:
 
 ~~~java
 String value = System.getProperty("demo.test.profile");
 ~~~
 
-Trong Gradle Kotlin DSL:
+In Gradle Kotlin DSL:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -282,7 +282,7 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Hoặc nhiều giá trị:
+Or multiple values:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -307,23 +307,23 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Đặt property trên task `Test` giúp Gradle truyền nó cho **forked test JVM**. Đây là cách đọc được bằng `System.getProperty(...)` trong JUnit test.
+Setting properties on the `Test` task causes Gradle to pass them to the **forked test JVM**. This is how `System.getProperty(...)` reads them inside JUnit tests.
 
-### 5.1. Phân biệt -P và -D
+### 5.1. Distinguishing `-P` and `-D`
 
-Hai CLI options nhìn giống nhưng khác namespace:
+Two similar-looking CLI options with different namespaces:
 
 ~~~bash
 ./gradlew test -PtestProfile=ci
 ./gradlew test -Ddemo.test.profile=ci
 ~~~
 
-- `-PtestProfile=ci` thiết lập **Gradle project property**: truy cập bằng `providers.gradleProperty("testProfile")`.
-- `-Ddemo.test.profile=ci` thiết lập **system property của Gradle process**, truy cập bằng `providers.systemProperty("demo.test.profile")` ở Gradle build logic.
-- **Không mặc định** suy ra rằng `-D...` trên command line sẽ tự forward thành system property của test worker JVM.
-- Cách chắc chắn: map giá trị mong muốn từ Gradle configuration sang `Test.systemProperty(...)`.
+- `-PtestProfile=ci` sets a **Gradle project property**, accessed via `providers.gradleProperty("testProfile")`.
+- `-Ddemo.test.profile=ci` sets a **system property of the Gradle process**, accessed via `providers.systemProperty("demo.test.profile")` in Gradle build logic.
+- **Do not assume by default** that `-D...` on the command line is automatically forwarded as a system property of the test worker JVM.
+- Reliable approach: explicitly map the desired value from Gradle configuration into `Test.systemProperty(...)`.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 val testProfile = providers.gradleProperty("testProfile")
@@ -340,17 +340,17 @@ CLI:
 ./gradlew test -PtestProfile=ci
 ~~~
 
-Test đọc:
+Test reads:
 
 ~~~java
 System.getProperty("demo.test.profile") // "ci"
 ~~~
 
-Đoạn comment trên thể hiện **giá trị dự kiến**, không phải một program hoàn chỉnh. `Provider.get()` trong cấu hình task được Gradle theo dõi như configuration input khi dùng API phù hợp; với nhiều custom tasks hoặc nhu cầu Configuration Cache nâng cao, nên xem cách wiring providers và inputs của task riêng.
+The comment above shows the **expected value**, not a complete program. `Provider.get()` during task configuration is tracked by Gradle as a configuration input when using appropriate APIs; for complex custom tasks or advanced Configuration Cache requirements, review dedicated task input/provider wiring.
 
-### 5.2. Nếu team muốn dùng -D trên CLI
+### 5.2. If the Team Wants to Use `-D` on the CLI
 
-Có thể chủ động forward:
+You can forward it explicitly:
 
 ~~~kotlin
 val profileFromGradleSystemProperty =
@@ -364,15 +364,15 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./gradlew test -Ddemo.test.profile=ci
 ~~~
 
-JUnit test worker nhận `demo.test.profile=ci`. Không viết đồng thời hai cơ chế forward `-P` và `-D` cho cùng key rồi đoán thứ tự ưu tiên; nếu cần hỗ trợ cả hai, định nghĩa **precedence policy** rõ ràng trong build logic.
+the JUnit test worker receives `demo.test.profile=ci`. Do not write two mechanisms forwarding both `-P` and `-D` for the same key and guess which takes precedence; if both must be supported, define an explicit **precedence policy** in build logic.
 
-### 5.3. Environment variable không phải system property
+### 5.3. Environment Variables Are Not System Properties
 
 ~~~kotlin
 val apiMode = providers.environmentVariable("TEST_MODE")
@@ -383,34 +383,34 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-`TEST_MODE` là biến môi trường; `demo.test.profile` là Java system property. Gradle thực hiện **mapping có chủ đích**. Ứng dụng/test có thể đọc env trực tiếp bằng `System.getenv("TEST_MODE")`, nhưng khi muốn test đáng tái lập và không phụ thuộc máy, tốt hơn là đưa cấu hình rõ thành task inputs/properties.
+`TEST_MODE` is an environment variable; `demo.test.profile` is a Java system property. Gradle performs an **intentional mapping**. Application/test code can read env vars directly with `System.getenv("TEST_MODE")`, yet for reproducible, machine-independent tests, it is better to model configuration explicitly as task inputs/properties.
 
-Không ghi secrets từ environment vào test logs hoặc JUnit XML. Có thể khiến CI công khai password/token dù log đã được filter ở một số nơi.
+Never write secrets from environment variables into test logs or JUnit XML. Doing so can cause CI to expose passwords or tokens even if logs are filtered elsewhere.
 
-### 5.4. System property có thể ảnh hưởng JVM trước khi code chạy
+### 5.4. System Properties Can Affect the JVM Before Code Runs
 
-Ví dụ `user.timezone` hoặc `java.io.tmpdir` có thể được JVM/framework xử lý sớm. Nếu mục tiêu là cấu hình lúc startup, set bằng `Test.systemProperty(...)` để nó có mặt khi JVM test worker được khởi động. Không tự giả định rằng gọi `System.setProperty(...)` ở giữa test có tác dụng như một JVM startup flag cho mọi component.
+For example, `user.timezone` or `java.io.tmpdir` may be read early by the JVM or frameworks. If the goal is startup configuration, set it with `Test.systemProperty(...)` so it is present when the test worker JVM boots. Do not assume calling `System.setProperty(...)` midway through a test has the same effect as a JVM startup flag for every component.
 
-### 5.5. Tránh test thay đổi shared system properties không hoàn nguyên
+### 5.5. Avoid Tests Modifying Shared System Properties Without Restoring Them
 
-Nếu một test làm:
+If one test runs:
 
 ~~~java
 System.setProperty("demo.test.profile", "override");
 ~~~
 
-test khác trong cùng **worker JVM** có thể quan sát trạng thái đó, gây flaky tests hoặc phụ thuộc thứ tự chạy. Nếu cần thay đổi:
+another test in the same **worker JVM** can observe that state, causing flaky tests or order dependence. If modification is unavoidable:
 
-- Lưu giá trị cũ, khôi phục trong `@AfterEach`/`finally`.
-- Hạn chế test chạy song song trong cùng JVM khi đụng state toàn cục.
-- Ưu tiên dependency injection của configuration vào class đang test.
-- Tách test fork khi không thể tránh shared global state.
+- Save the previous value and restore it in `@AfterEach`/`finally`.
+- Disable parallel execution within the same JVM when mutating global state.
+- Prefer dependency injection of configuration into the class under test.
+- Isolate into a separate fork when shared global state cannot be avoided.
 
-`systemProperty` của Gradle được đặt ở thời điểm khởi động test worker, không tự reset sau từng test method.
+Gradle's `systemProperty` is applied at test worker startup and does not automatically reset after each test method.
 
-## 6. testLogging: xem đúng mức chi tiết
+## 6. `testLogging`: Seeing the Right Level of Detail
 
-Gradle có nhiều cấp log: `QUIET`, `WARNING`, `LIFECYCLE`, `INFO`, `DEBUG`. `Test.testLogging` điều khiển **test events** được in ở console; nó khác **Gradle build log level** tổng thể.
+Gradle has multiple log levels: `QUIET`, `WARNING`, `LIFECYCLE`, `INFO`, and `DEBUG`. `Test.testLogging` controls **test events** printed to the console; it differs from the overall **Gradle build log level**.
 
 Kotlin DSL:
 
@@ -429,29 +429,29 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Tác dụng:
+Effects:
 
-- `passed`: có thể hiện test methods đã pass.
-- `skipped`: in event tests bị skipped/disabled.
-- `failed`: in test failures.
-- `showStandardStreams = true`: hiển thị stdout và stderr từ test JVM theo cơ chế test logging.
-- `exceptionFormat = FULL`: in stacktrace đầy đủ hơn kiểu `SHORT` khi exception được log.
-- `showExceptions/showCauses/showStackTraces`: điều khiển thành phần exception được hiển thị.
+- `passed`: logs test methods that passed.
+- `skipped`: logs events for skipped/disabled tests.
+- `failed`: logs test failures.
+- `showStandardStreams = true`: displays stdout and stderr from the test JVM via test logging.
+- `exceptionFormat = FULL`: prints fuller stack traces than `SHORT` when exceptions are logged.
+- `showExceptions/showCauses/showStackTraces`: controls which parts of an exception are shown.
 
-### 6.1. TestLogEvent có những sự kiện gì?
+### 6.1. What Events Does `TestLogEvent` Offer?
 
-Các event phổ biến:
+Common events:
 
-| Event | Khi nào? |
+| Event | When? |
 | --- | --- |
-| `STARTED` | Một test/suite bắt đầu |
-| `PASSED` | Test hoàn thành thành công |
-| `FAILED` | Test thất bại |
-| `SKIPPED` | Test bị skip |
-| `STANDARD_OUT` | Test ghi vào `System.out` |
-| `STANDARD_ERROR` | Test ghi vào `System.err` |
+| `STARTED` | A test or suite begins |
+| `PASSED` | A test completes successfully |
+| `FAILED` | A test fails |
+| `SKIPPED` | A test is skipped |
+| `STANDARD_OUT` | A test writes to `System.out` |
+| `STANDARD_ERROR` | A test writes to `System.err` |
 
-Có thể dùng enum thay cho strings:
+You can use the enum instead of strings:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.logging.TestLogEvent
@@ -468,29 +468,29 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Dùng enum giúp IDE có autocomplete. Ở mức đơn giản, `events("passed", "skipped", "failed")` là cú pháp được Gradle hỗ trợ.
+Using the enum gives IDE autocomplete. For simple scripts, `events("passed", "skipped", "failed")` is supported by Gradle.
 
-### 6.2. showStandardStreams khác events("passed")
+### 6.2. `showStandardStreams` Differs from `events("passed")`
 
-Một test có:
+A test containing:
 
 ~~~java
 System.out.println("READY");
 System.err.println("DIAGNOSTIC");
 ~~~
 
-không tự buộc Gradle phải in hai dòng ấy ở console theo mọi log level. Khi `showStandardStreams=true`, Gradle có thể đưa output từ stdout/stderr của test worker vào event logging với heading theo test class/method.
+does not automatically force Gradle to print those two lines at every log level. With `showStandardStreams=true`, Gradle emits stdout/stderr from the test worker into event logging under headings for the test class/method.
 
-**Không nhầm** output của test JVM với `println(...)` trong Gradle build script. Hai dòng xuất hiện ở hai nguồn khác nhau và bị áp dụng logging filters khác nhau.
+**Do not confuse** output from the test JVM with `println(...)` inside the Gradle build script. They originate from two different processes and are governed by different logging filters.
 
-### 6.3. ExceptionFormat và stacktrace
+### 6.3. `ExceptionFormat` and Stack Traces
 
-Có hai dạng cơ bản:
+Two primary formats:
 
-- `TestExceptionFormat.SHORT`: output rút gọn, phù hợp khi CI log nhiều.
-- `TestExceptionFormat.FULL`: stacktrace nhiều thông tin hơn để debug.
+- `TestExceptionFormat.SHORT`: concise output, suitable when CI logs are large.
+- `TestExceptionFormat.FULL`: fuller stack traces for debugging.
 
-Ví dụ đổi sang ngắn:
+Example switching to short format:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
@@ -503,22 +503,22 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Nếu đang điều tra một exception có nested causes, dùng FULL và `showCauses=true`. Nếu cần xem stacktrace của **lỗi Gradle build** (không phải test assertion failure), thêm `--stacktrace` ở CLI là công cụ riêng; hai setting không thay thế nhau.
+When investigating an exception with nested causes, use `FULL` and `showCauses=true`. To see stack traces of a **Gradle build error** (rather than a test assertion failure), `--stacktrace` on the CLI is a separate tool; the two settings do not replace each other.
 
-### 6.4. Mặc định phụ thuộc log level
+### 6.4. Defaults Depend on the Log Level
 
-Theo tài liệu Gradle, test events mặc định khác nhau theo cấp log:
+According to Gradle docs, default test events vary by build log level:
 
-| Gradle log level | Các test events thường được ghi mặc định |
+| Gradle log level | Test events typically logged by default |
 | --- | --- |
-| `QUIET`/`WARNING`/`ERROR` | Không in test events thường lệ |
-| `LIFECYCLE` | Test failures, stacktrace thường ở dạng ngắn |
-| `INFO` | Failures, skipped và standard output/error |
-| `DEBUG` | Thông tin events chi tiết hơn, stacktraces đầy đủ |
+| `QUIET`/`WARNING`/`ERROR` | Routine test events are not printed |
+| `LIFECYCLE` | Test failures, usually with short stack traces |
+| `INFO` | Failures, skipped, and standard output/error |
+| `DEBUG` | More detailed events and full stack traces |
 
-`testLogging` có thể thay đổi hành vi mặc định, nhưng **Gradle log level vẫn là bộ lọc chung**. Đừng chạy `-q` rồi kết luận `showStandardStreams` “không hoạt động” chỉ vì không có những dòng ở lifecycle level.
+`testLogging` can customize the defaults, yet the **Gradle log level remains the overarching filter**. Do not run with `-q` and conclude `showStandardStreams` is “broken” simply because lifecycle-level lines are suppressed.
 
-### 6.5. --info, --debug và --stacktrace khác nhau
+### 6.5. `--info`, `--debug`, and `--stacktrace` Differ
 
 ~~~bash
 ./gradlew test --info
@@ -526,16 +526,16 @@ Theo tài liệu Gradle, test events mặc định khác nhau theo cấp log:
 ./gradlew test --stacktrace
 ~~~
 
-- `--info`: tăng độ chi tiết chung của build và test logging theo INFO configuration.
-- `--debug`: rất nhiều output (dễ chứa thông tin nhạy cảm), không nên để bật mặc định CI.
-- `--stacktrace`: thêm stacktrace cho Gradle build failures; không phải là cấu hình riêng cho mỗi JUnit assertion.
-- `testLogging { exceptionFormat = FULL }`: định dạng exception **trong test event log**.
+- `--info`: increases overall build verbosity and test logging per the `INFO` configuration.
+- `--debug`: produces massive output (and easily leaks sensitive data); should not be enabled by default in CI.
+- `--stacktrace`: adds stack traces for Gradle build failures; not a per-JUnit-assertion setting.
+- `testLogging { exceptionFormat = FULL }`: formats exceptions **in test event logs**.
 
-Nếu mục tiêu chỉ là xem `System.out` của một test cụ thể, tốt hơn là cấu hình `showStandardStreams=true` và lọc test thay vì bật global `--debug`.
+If you only want to see `System.out` of a specific test, prefer `showStandardStreams=true` combined with test filtering rather than global `--debug`.
 
-### 6.6. Giảm “ngập log” trong CI
+### 6.6. Avoiding “Log Flooding” in CI
 
-Một team có hàng chục nghìn test methods có thể không muốn log mọi `PASSED`, nhất là khi tests chạy parallel. Cấu hình CI có thể chỉ log failures:
+A team with tens of thousands of test methods may not want every `PASSED` event logged, especially with parallel tests. CI configuration can log only failures:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -547,20 +547,20 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Vẫn giữ **JUnit XML/HTML reports** để truy vết pass counts và exceptions. Đừng tắt logs bằng cách bỏ tests hoặc làm test task báo `SUCCESS` khi vẫn có failures.
+Still retain **JUnit XML/HTML reports** to trace pass counts and exceptions. Never silence logs by skipping tests or making the test task report `SUCCESS` when failures exist.
 
-## 7. Một project Java 17 + JUnit Jupiter chạy được
+## 7. A Runnable Java 17 + JUnit Jupiter Project
 
-Project thực hành sẽ chứng minh bốn chủ đề cùng lúc:
+This hands-on project demonstrates all four topics together:
 
-- `Test.minHeapSize` và `Test.maxHeapSize` đặt memory cho forked JVM.
-- `jvmArgs("-Ddemo.jvm.flag=enabled")` đặt JVM flag minh họa.
-- `systemProperty("demo.test.profile", ...)` truyền Gradle `-PtestProfile` cho tests.
-- `testLogging.events(...)` và `showStandardStreams` làm các dòng stdout/stderr của một test xuất hiện trong log.
+- `Test.minHeapSize` and `Test.maxHeapSize` set memory for the forked JVM.
+- `jvmArgs("-Ddemo.jvm.flag=enabled")` sets an illustrative JVM flag.
+- `systemProperty("demo.test.profile", ...)` passes Gradle's `-PtestProfile` to tests.
+- `testLogging.events(...)` and `showStandardStreams` display a test's stdout/stderr in the log.
 
-Phiên bản JUnit được pin để bài học có tính tái lập. Cần JDK 17, một bản Gradle tương thích, và mạng hoặc cache Maven Central ở lần resolve dependencies đầu.
+JUnit versions are pinned for reproducibility. You need JDK 17, a compatible Gradle version, and network access or a Maven Central cache for initial dependency resolution.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ~~~text
 gradle-test-config-lab/
@@ -578,15 +578,15 @@ gradle-test-config-lab/
                 └── CalculatorTest.java
 ~~~
 
-Không bắt buộc root project có application entry point. Plugin `java` tạo sẵn `test` task. `HeapProbe` là class Java chạy độc lập bằng `javac`/`java` để bạn tự thấy tác động của JVM options.
+The root project does not require an application entry point. The `java` plugin provides the `test` task. `HeapProbe` is a standalone Java class runnable with `javac`/`java` so you can observe JVM option behavior directly.
 
-### 7.2. settings.gradle.kts
+### 7.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "gradle-test-config-lab"
 ~~~
 
-### 7.3. build.gradle.kts hoàn chỉnh
+### 7.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -608,7 +608,7 @@ java {
 }
 
 dependencies {
-    // BOM điều phối version của các JUnit 5 modules.
+    // BOM aligns versions across JUnit 5 modules.
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -620,14 +620,14 @@ val testProfile = providers.gradleProperty("testProfile")
 tasks.named<Test>("test") {
     useJUnitPlatform()
 
-    // Heap của MỖI test worker JVM, không phải Gradle daemon.
+    // Heap of EACH test worker JVM, not the Gradle daemon.
     minHeapSize = "128m"
     maxHeapSize = "512m"
 
-    // Dùng -D trong jvmArgs để minh họa cơ chế JVM options.
+    // Use -D in jvmArgs to illustrate the JVM options mechanism.
     jvmArgs("-Ddemo.jvm.flag=enabled")
 
-    // Từ Gradle project property sang test worker system property.
+    // From Gradle project property to test worker system property.
     systemProperty("demo.test.profile", testProfile.get())
 
     testLogging {
@@ -645,24 +645,24 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Đây là **toàn bộ build script**, không phải một snippet cần thêm plugin bên ngoài. Giải thích:
+This is the **entire build script**, not a snippet needing extra plugins. Explanation:
 
-1. `id("java")` tạo compile/test tasks và test source set.
-2. `mavenCentral()` giúp tải JUnit artifacts; project dùng Java 17 toolchain.
-3. JUnit BOM `5.11.4` align các JUnit Jupiter/Platform modules; `testRuntimeOnly("junit-platform-launcher")` làm launcher explicit.
-4. `useJUnitPlatform()` cho Gradle chạy JUnit Jupiter tests qua JUnit Platform.
-5. `minHeapSize`/`maxHeapSize` áp dụng cho forked test JVMs.
-6. `jvmArgs("-Ddemo.jvm.flag=enabled")` tạo property trong test worker; trong production nên ưu tiên `systemProperty` khi mục đích chỉ là một `-D` property.
-7. `testProfile` lấy giá trị từ `-PtestProfile` hoặc fallback `local`.
-8. `testLogging` ghi pass/fail/skip và test standard streams; exception trace đầy đủ khi test fail.
-9. Không dùng `org.gradle.jvmargs` để cấu hình test heap; đây là hai process khác nhau.
-10. Không cần tạo `tasks.register("test")` vì Java plugin đã tạo task `test`.
+1. `id("java")` creates compile/test tasks and the test source set.
+2. `mavenCentral()` resolves JUnit artifacts; the project uses a Java 17 toolchain.
+3. JUnit BOM `5.11.4` aligns JUnit Jupiter/Platform modules; `testRuntimeOnly("junit-platform-launcher")` declares the launcher explicitly.
+4. `useJUnitPlatform()` tells Gradle to run JUnit Jupiter tests via JUnit Platform.
+5. `minHeapSize`/`maxHeapSize` apply to forked test JVMs.
+6. `jvmArgs("-Ddemo.jvm.flag=enabled")` sets a property in the test worker; in production prefer `systemProperty` when the intent is just a `-D` property.
+7. `testProfile` reads `-PtestProfile` or falls back to `local`.
+8. `testLogging` logs pass/fail/skip and test standard streams, with full exception traces on failure.
+9. Do not use `org.gradle.jvmargs` to configure test heap; they are separate processes.
+10. Do not call `tasks.register("test")` because the Java plugin already creates `test`.
 
-**Phiên bản phụ thuộc:** Ví dụ pin JUnit 5.11.4 để dễ học; với dự án thực tế, chọn BOM/launcher được project kiểm chứng và cập nhật theo chính sách riêng. Java 17 đáp ứng baseline của bộ ví dụ này.
+**Dependency versions:** the example pins JUnit 5.11.4 for ease of learning; in real projects, select a verified BOM/launcher and update per project policy. Java 17 meets the baseline for this example set.
 
-### 7.4. Calculator.java
+### 7.4. `Calculator.java`
 
-Tạo `src/main/java/demo/Calculator.java`:
+Create `src/main/java/demo/Calculator.java`:
 
 ~~~java
 package demo;
@@ -677,11 +677,11 @@ public final class Calculator {
 }
 ~~~
 
-Đây là class Java 17 hợp lệ, không có dependency ngoài.
+Valid Java 17 class with no external dependencies.
 
-### 7.5. HeapProbe.java
+### 7.5. `HeapProbe.java`
 
-Tạo `src/main/java/demo/HeapProbe.java`:
+Create `src/main/java/demo/HeapProbe.java`:
 
 ~~~java
 package demo;
@@ -701,11 +701,11 @@ public final class HeapProbe {
 }
 ~~~
 
-Class này dùng để minh họa rằng JVM flags và properties được nạp **trước khi main chạy**, và `-ea` ảnh hưởng assertion status. Nó không tham gia JUnit tests trừ khi bạn chủ đích gọi nó.
+This class illustrates that JVM flags and properties are loaded **before `main` starts**, and that `-ea` controls assertion status. It does not participate in JUnit tests unless invoked intentionally.
 
-### 7.6. CalculatorTest.java
+### 7.6. `CalculatorTest.java`
 
-Tạo `src/test/java/demo/CalculatorTest.java`:
+Create `src/test/java/demo/CalculatorTest.java`:
 
 ~~~java
 package demo;
@@ -738,90 +738,90 @@ public final class CalculatorTest {
 }
 ~~~
 
-Hai test methods đúng cú pháp **JUnit Jupiter 5** và dùng Java 17. Không cần `public` cho các test methods Jupiter; JUnit Platform nhận diện `@Test`.
+Both test methods use valid **JUnit Jupiter 5** syntax and Java 17. `public` is optional for Jupiter test methods; JUnit Platform discovers `@Test`.
 
-### 7.7. Chạy lần đầu với profile mặc định
+### 7.7. First Run with the Default Profile
 
-Từ root `gradle-test-config-lab`:
+From the `gradle-test-config-lab` root:
 
 ~~~bash
 gradle clean test
 ~~~
 
-Nếu project đã có Wrapper, thay `gradle` bằng `./gradlew` (macOS/Linux) hoặc `gradlew.bat` (Windows). Trong project tạo mới **chưa có Wrapper**, `./gradlew` không tự tồn tại; cần một bản Gradle tương thích đã cài để tạo Wrapper khi cần.
+If the project already has a Wrapper, replace `gradle` with `./gradlew` (macOS/Linux) or `gradlew.bat` (Windows). In a brand-new project **without a Wrapper**, `./gradlew` does not exist yet; a compatible local Gradle installation is needed to generate the Wrapper when desired.
 
 **Expected behavior:**
 
-- Gradle compile `Calculator.java`/`HeapProbe.java`.
-- Gradle compile `CalculatorTest.java` với JUnit Jupiter dependency.
-- `Test` tạo JVM riêng với heap giới hạn, JVM flag và system property.
-- Hai tests **pass**.
-- Console có thể hiện headings/tên test method theo Gradle version, `PASSED` events và các dòng stdout/stderr.
+- Gradle compiles `Calculator.java` and `HeapProbe.java`.
+- Gradle compiles `CalculatorTest.java` with the JUnit Jupiter dependency.
+- `Test` spawns a separate JVM with heap bounds, the JVM flag, and the system property.
+- Both tests **pass**.
+- Console displays headings/test method names per Gradle version, `PASSED` events, and stdout/stderr lines.
 
-Trong log, hãy tìm **hai dòng do test method phát ra**:
+In the log, look for the **two lines emitted by the test method**:
 
 ~~~text
 TEST_PROFILE=local
 JVM_FLAG=enabled
 ~~~
 
-Hai dòng trên là **payload thật của test stdout/stderr**, không phải cam kết toàn bộ Gradle console output hoặc thứ tự của các test methods. `JVM_FLAG` được ghi qua `System.err`, Gradle có thể bao nó trong event `STANDARD_ERROR`.
+These two lines are the **actual test stdout/stderr payload**, not a promise of the entire Gradle console output or test method execution order. `JVM_FLAG` is written via `System.err`, which Gradle may wrap under a `STANDARD_ERROR` event.
 
-### 7.8. Thay profile bằng Gradle -P
+### 7.8. Changing the Profile with Gradle `-P`
 
 ~~~bash
 gradle test --rerun-tasks -PtestProfile=ci
 ~~~
 
-Test method sẽ ghi:
+The test method emits:
 
 ~~~text
 TEST_PROFILE=ci
 JVM_FLAG=enabled
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `-PtestProfile=ci` là project property được build script đọc.
-- `systemProperty("demo.test.profile", testProfile.get())` forward vào worker.
-- `jvmArgs("-Ddemo.jvm.flag=enabled")` vẫn tạo property `demo.jvm.flag`.
-- `--rerun-tasks` giúp test chạy lại dù trước đó Gradle có thể đánh dấu `UP-TO-DATE`.
+- `-PtestProfile=ci` is the project property read by the build script.
+- `systemProperty("demo.test.profile", testProfile.get())` forwards it to the worker.
+- `jvmArgs("-Ddemo.jvm.flag=enabled")` still sets `demo.jvm.flag`.
+- `--rerun-tasks` forces the test to re-run even when Gradle would otherwise mark it `UP-TO-DATE`.
 
-**Không nhầm:** Test log có thể in thêm `BUILD SUCCESSFUL`, số tests, task messages và timing; những dòng đó không có một stdout cố định trong bài.
+**Do not confuse:** the test log also includes `BUILD SUCCESSFUL`, test counts, task messages, and timing; those lines do not have a single fixed stdout format in this lesson.
 
-### 7.9. Chỉ chạy một test method
+### 7.9. Running Only One Test Method
 
 ~~~bash
 gradle test --tests "demo.CalculatorTest.propertyAndJvmArgReachTestWorker" --rerun-tasks
 ~~~
 
-Gradle lọc test method được chỉ định. Nếu giữ profile mặc định, log payload vẫn là:
+Gradle filters the specified test method. With the default profile, the log payload remains:
 
 ~~~text
 TEST_PROFILE=local
 JVM_FLAG=enabled
 ~~~
 
-Nếu `--tests` báo “No tests found”, hãy kiểm tra fully qualified class/method, `useJUnitPlatform()`, test runtime engine và source path. Không dùng test filtering để che những tests khác đang fail trong CI.
+If `--tests` reports “No tests found”, check the fully qualified class/method, `useJUnitPlatform()`, test runtime engine, and source path. Do not use test filtering to hide other failing tests in CI.
 
-### 7.10. Xem test reports dù console đã bị rút gọn
+### 7.10. Reading Test Reports Even When Console Output Is Trimmed
 
-Sau `gradle test`, Java plugin thường tạo:
+After `gradle test`, the Java plugin typically produces:
 
 ~~~text
 build/reports/tests/test/index.html
 build/test-results/test/TEST-demo.CalculatorTest.xml
 ~~~
 
-- **HTML:** mở `build/reports/tests/test/index.html` để xem suites, tests, outcomes, failures và output theo thiết kế report.
-- **JUnit XML:** phù hợp với CI reporters và test result parsers.
-- **Console logging:** giúp xem nhanh trong terminal, nhưng không thay thế files báo cáo.
+- **HTML:** open `build/reports/tests/test/index.html` to view suites, tests, outcomes, failures, and output per report design.
+- **JUnit XML:** suited for CI reporters and test result parsers.
+- **Console logging:** handy for quick terminal inspection, not a replacement for report files.
 
-Các đường dẫn áp dụng cho task mặc định `test` của Java plugin, khi reports được bật và không đổi output location. Custom Test tasks có tên/report location tương ứng.
+These paths apply to the Java plugin's default `test` task when reports are enabled and output locations are unchanged. Custom `Test` tasks have corresponding names and report locations.
 
-## 8. Kiểm chứng riêng JVM flags bằng javac/java (không cần JUnit)
+## 8. Verifying JVM Flags Independently with `javac`/`java` (Without JUnit)
 
-Để tách bạch vấn đề Gradle/JUnit khỏi JVM, bạn có thể compile Java class `HeapProbe` độc lập.
+To isolate Gradle/JUnit issues from JVM flags, you can compile `HeapProbe` standalone.
 
 ### 8.1. macOS/Linux
 
@@ -834,7 +834,7 @@ java -Xms128m -Xmx512m -ea \
   -cp out demo.HeapProbe
 ~~~
 
-**Stdout chính xác của Java program:**
+**Exact stdout of the Java program:**
 
 ~~~text
 mode=ci
@@ -842,7 +842,7 @@ flag=enabled
 assertions=true
 ~~~
 
-Dòng `assertions=true` do `-ea` bật assertions cho class; dòng mode và flag từ `-D`. Chương trình **không in giới hạn heap chính xác** vì giới hạn mà JVM báo có thể được điều chỉnh/round theo GC và flags.
+`assertions=true` comes from `-ea` enabling assertions for the class; `mode` and `flag` come from `-D`. The program **does not print the exact heap limit** because the value reported by the JVM can be adjusted/rounded by GC and flags.
 
 ### 8.2. Windows PowerShell
 
@@ -852,41 +852,41 @@ javac -d out src\main\java\demo\HeapProbe.java
 java -Xms128m -Xmx512m -ea -Ddemo.test.profile=ci -Ddemo.jvm.flag=enabled -cp out demo.HeapProbe
 ~~~
 
-Stdout giống mục 8.1. Lệnh PowerShell trên chỉ dùng JVM flags không có khoảng trắng; với các giá trị có dấu cách, dùng cách quote phù hợp với shell.
+Stdout matches Section 8.1. The PowerShell command above uses JVM flags without spaces; for values containing spaces, quote appropriately for the shell.
 
-### 8.3. Không truyền JVM args sau class name
+### 8.3. Do Not Pass JVM Args After the Class Name
 
-Sai:
+Wrong:
 
 ~~~bash
 java -cp out demo.HeapProbe -Ddemo.jvm.flag=enabled
 ~~~
 
-Phần `-Ddemo.jvm.flag=enabled` **sau** class name là **program argument** trong `String[] args`, không phải VM option. `HeapProbe` không đọc `args`, nên sẽ in `flag=missing` nếu không có nguồn khác đặt property đó.
+`-Ddemo.jvm.flag=enabled` **after** the class name is a **program argument** inside `String[] args`, not a VM option. `HeapProbe` does not read `args`, so it prints `flag=missing` unless another source sets that property.
 
-Đúng:
+Right:
 
 ~~~bash
 java -Ddemo.jvm.flag=enabled -cp out demo.HeapProbe
 ~~~
 
-Phép thử này giúp tách lỗi lệnh Java khỏi lỗi Gradle Test API. Nó không tự kiểm chứng Gradle launcher tạo đúng flags; để kiểm chứng Gradle hãy chạy bài JUnit ở mục 7.
+This experiment isolates Java command syntax from Gradle's `Test` API. It does not prove Gradle's launcher generates the right flags; run the JUnit lab in Section 7 to verify Gradle.
 
-## 9. Gradle daemon JVM khác test worker JVM
+## 9. Gradle Daemon JVM vs. Test Worker JVM
 
-Có ba kiểu cấu hình thường bị trộn:
+Three configuration scopes are frequently mixed up:
 
-### 9.1. gradle.properties: org.gradle.jvmargs
+### 9.1. `gradle.properties`: `org.gradle.jvmargs`
 
 ~~~properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
 ~~~
 
-Lệnh này nhắm tới **Gradle JVM/daemon**, hữu ích khi chính Gradle configuration/task graph/annotation processing gặp áp lực bộ nhớ. Nó **không** tự set `-Xmx2g` cho test worker.
+This targets the **Gradle JVM/daemon**, helpful when Gradle configuration, the task graph, or annotation processing faces memory pressure. It **does not** set `-Xmx2g` for test workers.
 
-Đừng đặt password/token trực tiếp trong gradle.properties được commit. Và lưu ý `file.encoding` không thể thay thế việc code chủ động dùng UTF-8 khi serializing data.
+Never store passwords or tokens directly in a committed `gradle.properties`. Also note that `file.encoding` cannot replace explicitly specifying UTF-8 in code when serializing data.
 
-### 9.2. build.gradle.kts: Test.maxHeapSize
+### 9.2. `build.gradle.kts`: `Test.maxHeapSize`
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -894,9 +894,9 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Chỉ task `test`, mỗi forked worker JVM. Nếu CI có nhiều worker hoặc nhiều Gradle projects cùng test, tổng memory có thể cao hơn rất nhiều 768 MiB.
+Applies only to the `test` task, per forked worker JVM. If CI runs multiple workers or multiple Gradle projects concurrently, total memory can far exceed 768 MiB.
 
-### 9.3. java.toolchain: JDK dùng bởi test launcher
+### 9.3. `java.toolchain`: JDK Used by the Test Launcher
 
 ~~~kotlin
 java {
@@ -906,7 +906,7 @@ java {
 }
 ~~~
 
-Chọn Java toolchain cho các JVM tasks được hỗ trợ. Nếu bạn muốn chỉ định rõ Test launcher:
+Selects the Java toolchain for supported JVM tasks. To specify a `Test` launcher explicitly:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -916,11 +916,11 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Khi tests được compile target Java 21 nhưng chạy bằng Java 17, JVM test worker có thể gặp `UnsupportedClassVersionError`. Tăng heap **không chữa được** bytecode mismatch; cần kiểm tra Java compiler target và runtime.
+When tests are compiled targeting Java 21 yet executed on Java 17, the test worker JVM can fail with `UnsupportedClassVersionError`. Increasing heap **cannot fix** a bytecode mismatch; check the Java compiler target and runtime.
 
-## 10. Parallel forks, forkEvery và bộ nhớ
+## 10. Parallel Forks, `forkEvery`, and Memory
 
-### 10.1. maxParallelForks
+### 10.1. `maxParallelForks`
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -929,9 +929,9 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Có thể có tối đa hai test worker processes song song **trong task này**, tùy số tests, Gradle worker resources và build scheduling. Tăng `maxParallelForks` không bảo đảm giảm runtime vì tests có thể tranh CPU, disk, ports, database hoặc memory.
+Up to two parallel test worker processes can run **within this task**, depending on test count, Gradle worker resources, and build scheduling. Increasing `maxParallelForks` does not guarantee shorter runtimes because tests may contend over CPU, disk, ports, databases, or memory.
 
-### 10.2. forkEvery
+### 10.2. `forkEvery`
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -939,36 +939,36 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Thiết lập này yêu cầu một test process được tái tạo sau một số lượng **test classes** đã xử lý (cơ chế Gradle tính theo class), giúp giới hạn tích lũy trạng thái trong worker lâu sống. Giá trị `0` là mặc định, nghĩa không buộc fork theo ngưỡng class.
+This instructs Gradle to restart a test process after a certain number of **test classes** processed (Gradle counts by class), helping limit state accumulation in long-lived workers. `0` is the default, meaning no forced fork at a class threshold.
 
-**Đừng nhầm** `forkEvery = 1` với “mỗi @Test method là một JVM”. Nó gần với việc fork sau mỗi **test class**, nên rất tốn thời gian startup và có thể làm test suite chậm.
+**Do not confuse** `forkEvery = 1` with “one JVM per `@Test` method”. It corresponds to forking after each **test class**, which incurs heavy startup overhead and can slow down the test suite.
 
-### 10.3. Trường hợp test rò rỉ state
+### 10.3. When Tests Leak State
 
-Nếu các tests thay `System.setProperty`, static caches, thread-local hoặc global singleton không hoàn nguyên, chạy nhiều test classes trong một JVM có thể gây flaky results. Cách sửa ưu tiên là:
+If tests mutate `System.setProperty`, static caches, thread-locals, or global singletons without restoring them, running multiple test classes in one JVM causes flaky results. Preferred fixes:
 
-1. Sửa test setup/teardown và đóng tài nguyên.
-2. Tách fixtures, test data và file paths theo worker.
-3. Dùng `@TempDir`/test framework isolation.
-4. Nếu bất khả kháng, thử giảm `forkEvery` để giới hạn state leakage.
-5. Chỉ tăng parallelism sau khi chứng minh tests không cạnh tranh shared state.
+1. Fix test setup/teardown and close resources.
+2. Separate fixtures, test data, and file paths per worker.
+3. Use `@TempDir` and test framework isolation.
+4. As a last resort, try lowering `forkEvery` to bound state leakage.
+5. Increase parallelism only after proving tests do not contend on shared state.
 
-`forkEvery` là **biện pháp quản lý isolation/resource reuse**, không chữa nguyên nhân gốc của một test thay shared global state.
+`forkEvery` is an **isolation/resource-reuse management lever**, not a root-cause fix for a test mutating shared global state.
 
-### 10.4. Lập ngân sách memory cho CI
+### 10.4. Budgeting Memory for CI
 
-Ví dụ CI runner có 4 GiB RAM; build sử dụng:
+Suppose a CI runner has 4 GiB RAM; the build consumes:
 
-- Gradle daemon heap: 1 GiB (chưa tính native).
-- Hai Test workers: tối đa 512 MiB heap mỗi worker.
-- Java compiler, Kotlin daemon (nếu có), Metaspace và OS.
-- Database/Testcontainers/Docker sidecars nếu integration tests dùng chúng.
+- Gradle daemon heap: 1 GiB (excluding native).
+- Two test workers: up to 512 MiB heap each.
+- Java compiler, Kotlin daemon (if present), Metaspace, and OS.
+- Databases, Testcontainers, or Docker sidecars if used by integration tests.
 
-Tổng này có thể chạm memory limit dù mỗi `maxHeapSize` riêng lẻ rất “nhỏ”. Khi thấy exit code 137 hoặc process bị kill, kiểm tra **OOM killer/container memory event**, không chỉ tăng Java heap.
+The sum can hit the memory limit even though each individual `maxHeapSize` looks “small”. When seeing exit code 137 or killed processes, check **OOM killer / container memory events**, not just increasing Java heap.
 
-## 11. Logging khi test fail, skip hoặc in stdout/stderr
+## 11. Logging When Tests Fail, Skip, or Print Stdout/Stderr
 
-### 11.1. Log pass events
+### 11.1. Logging Pass Events
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -978,9 +978,9 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Thích hợp khi học hoặc test suite nhỏ. Với hàng chục nghìn tests, log mọi pass có thể lớn và khó đọc hơn các failures.
+Suitable when learning or for small test suites. With tens of thousands of tests, logging every pass makes output huge and harder to scan for failures.
 
-### 11.2. Chỉ xem failures + full exception
+### 11.2. Showing Only Failures + Full Exceptions
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
@@ -997,21 +997,21 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Thích hợp CI bình thường; khi có case khó, bật streams/filter test cụ thể.
+Suitable for normal CI; when investigating a tricky failure, enable streams or filter the specific test.
 
-### 11.3. Log console vs report XML/HTML
+### 11.3. Console Logging vs. XML/HTML Reports
 
-Nếu `testLogging.events` không in PASSED methods, **không có nghĩa chúng chưa chạy**. Test task vẫn thu kết quả; HTML/XML reports chứa details tương ứng. Trái lại, bật `showStandardStreams` không tự bật JUnit XML nếu bạn đã tắt report trong cấu hình khác.
+If `testLogging.events` does not print `PASSED` methods, **that does not mean they didn't run**. The `Test` task still collects results; HTML/XML reports contain the corresponding details. Conversely, enabling `showStandardStreams` does not automatically enable JUnit XML if reports were disabled elsewhere.
 
-### 11.4. testLogging.events không phải listener sửa kết quả
+### 11.4. `testLogging.events` Is Not a Listener That Alters Outcomes
 
-`testLogging` điều khiển **presentation của test events**. Nó không thay thế assertions, không chuyển failed test thành passed và không quyết định framework discovery. Muốn thay test selection, dùng `--tests`, `filter` hoặc JUnit tags; muốn điều khiển execution, dùng các API `Test`/JUnit phù hợp.
+`testLogging` controls **presentation of test events**. It does not replace assertions, turn a failing test into passing, or decide framework discovery. To change test selection, use `--tests`, `filter`, or JUnit tags; to control execution, use the appropriate `Test`/JUnit APIs.
 
-### 11.5. Test logging granularity
+### 11.5. Test Logging Granularity
 
-Gradle có `minGranularity`, `maxGranularity` và `displayGranularity` để điều chỉnh cấp suite/class/method được in. Các mốc có thể khác với parameterized/dynamic tests.
+Gradle provides `minGranularity`, `maxGranularity`, and `displayGranularity` to adjust which suite/class/method level is printed. Levels may differ with parameterized or dynamic tests.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1024,11 +1024,11 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Ý định: ưu tiên hiển thị test class/method thay vì mọi synthetic suite. **Không coi các số 2 và 3 là một chuẩn bất biến** khi JUnit dynamic tests thay đổi hierarchy; kiểm tra report thật trên Gradle version đang dùng.
+Intent: prefer displaying test classes/methods rather than every synthetic suite wrapper. **Do not treat numbers 2 and 3 as immutable constants** when JUnit dynamic tests alter the hierarchy; verify against real output on your Gradle version.
 
-### 11.6. Log level cho test events khác logging của plugin
+### 11.6. Log Levels for Test Events vs. Plugin Logging
 
-Một task plugin có:
+A plugin task has:
 
 ~~~kotlin
 tasks.register("diagnose") {
@@ -1038,13 +1038,13 @@ tasks.register("diagnose") {
 }
 ~~~
 
-`logger.lifecycle` thuộc Gradle logging; không liên quan `Test.testLogging.events("failed")`. Các system out/err từ test worker được Gradle thu riêng và gắn với test descriptors khi có thể.
+`logger.lifecycle` belongs to Gradle's build logger; it is unrelated to `Test.testLogging.events("failed")`. Stdout/stderr from the test worker is captured separately by Gradle and associated with test descriptors where possible.
 
-## 12. Chiến lược cấu hình local và CI có chủ đích
+## 12. Intentional Local and CI Configuration Strategy
 
-Thay vì bật tất cả flags đắt tiền trên mọi lần chạy, có thể tạo profile CI được điều khiển bằng Gradle project property.
+Instead of enabling every expensive flag on every run, you can create a CI profile controlled by a Gradle project property.
 
-Kotlin DSL snippet (giả định Java plugin đã áp dụng):
+Kotlin DSL snippet (assuming the Java plugin is already applied):
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -1067,25 +1067,25 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Chạy local:
+Local run:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-Chạy CI:
+CI run:
 
 ~~~bash
 ./gradlew test -Pci=true
 ~~~
 
-Đây là **configuration fragment**, không phải một build script độc lập và không phải cấu hình bắt buộc cho mọi dự án. Nếu cần thay đổi parallelism theo CI CPU/memory, dùng provider hoặc chính sách CI rõ ràng thay vì tự động lấy toàn bộ availableProcessors rồi cấp fork quá nhiều.
+This is a **configuration fragment**, not a standalone build script or mandatory setup for all projects. If parallelism needs to adapt to CI CPU/memory, use a provider or explicit CI policy instead of blindly reading `availableProcessors` and over-allocating forks.
 
-Khi build logic dùng `ciMode.get()` lúc cấu hình, Gradle sẽ thấy project property theo cơ chế configuration inputs; nhưng thiết kế cacheable custom tasks nâng cao vẫn cần khai báo những inputs có ảnh hưởng output. Không dùng một biến `CI` tùy tiện làm nguồn bí mật cho test result.
+When build logic calls `ciMode.get()` at configuration time, Gradle tracks the project property as a configuration input; however, advanced cacheable custom tasks still need explicit input declarations for anything affecting outputs. Never use an arbitrary `CI` variable as a secret backdoor for test results.
 
-## 13. Groovy DSL tương đương đầy đủ cho test task
+## 13. Complete Groovy DSL Equivalent for the Test Task
 
-Trong `build.gradle` với plugin Java:
+In `build.gradle` with the Java plugin:
 
 ~~~groovy
 plugins {
@@ -1130,21 +1130,21 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Với `settings.gradle`:
+With `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'gradle-test-config-lab'
 ~~~
 
-Ba file Java của mục 7 không đổi. Đây là **phương án Groovy DSL thay thế** cho Kotlin DSL, không nên giữ đồng thời `build.gradle` và `build.gradle.kts` làm hai cấu hình cạnh tranh khi bạn chỉ muốn một script.
+The three Java files from Section 7 remain unchanged. This is an **alternative Groovy DSL version** to the Kotlin DSL; do not keep both `build.gradle` and `build.gradle.kts` competing when you only want one script.
 
-Trong Groovy, `events 'passed', 'skipped', 'failed'` và `exceptionFormat = 'full'` là Groovy DSL notation; Kotlin dùng `events(...)` và enum `TestExceptionFormat.FULL` để rõ kiểu.
+In Groovy, `events 'passed', 'skipped', 'failed'` and `exceptionFormat = 'full'` are Groovy DSL notation; Kotlin uses `events(...)` and the `TestExceptionFormat.FULL` enum for type safety.
 
-## 14. Khi có nhiều Test tasks trong project
+## 14. When a Project Has Multiple Test Tasks
 
-Nhiều project có unit tests, integration tests, functional tests hoặc test suites tùy plugin.
+Many projects have unit tests, integration tests, functional tests, or suites from various plugins.
 
-### 14.1. Cấu hình chung mọi Test task
+### 14.1. Common Configuration Across All `Test` Tasks
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -1156,9 +1156,9 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-`TestExceptionFormat` cần import tương ứng ở đầu script. Với `configureEach`, một Test task được đăng ký sau cũng nhận cấu hình. Nó **không tự tạo** `integrationTest` source set hay Test task mới.
+`TestExceptionFormat` must be imported at the top of the script. With `configureEach`, `Test` tasks registered later also receive this configuration. It **does not create** an `integrationTest` source set or a new `Test` task.
 
-### 14.2. Override riêng integrationTest
+### 14.2. Overriding `integrationTest` Separately
 
 ~~~kotlin
 tasks.named<Test>("integrationTest") {
@@ -1168,40 +1168,40 @@ tasks.named<Test>("integrationTest") {
 }
 ~~~
 
-Đoạn này **chỉ hợp lệ khi task tên `integrationTest` đã được một plugin hoặc build logic đăng ký trước**. Nếu project mẫu ở mục 7 chỉ có Java plugin, lệnh `tasks.named<Test>("integrationTest")` sẽ fail vì không có task đó. Không chép snippet như một project runnable độc lập.
+This snippet is **valid only when a task named `integrationTest` has already been registered by a plugin or build logic**. In the sample project of Section 7 with only the Java plugin, `tasks.named<Test>("integrationTest")` will fail because no such task exists. Do not copy this snippet as a standalone runnable project.
 
-### 14.3. Multi-project build
+### 14.3. Multi-Project Builds
 
-`tasks.withType<Test>().configureEach` trong một `build.gradle.kts` chỉ điều khiển **Test tasks thuộc project đó**. Nếu app có `:app:test` và library có `:library:test`, cấu hình tại app không tự thay đổi library.
+`tasks.withType<Test>().configureEach` inside a single `build.gradle.kts` configures **only `Test` tasks belonging to that project**. If `:app` has `:app:test` and `:library` has `:library:test`, configuring `app` does not automatically alter `library`.
 
-Có thể chia sẻ cấu hình bằng convention plugin hoặc build logic mà các subprojects áp dụng. Không nên đặt `allprojects { ... }` tùy tiện nếu team dùng isolation/configuration cache và convention plugins hiện đại.
+Share configuration via convention plugins or build logic applied by subprojects. Avoid arbitrary `allprojects { ... }` blocks when the team uses project isolation, Configuration Cache, and modern convention plugins.
 
-## 15. Test properties và tính tái lập của kết quả
+## 15. Test Properties and Reproducibility of Results
 
-### 15.1. Một config sai có thể khiến test “pass giả”
+### 15.1. Misconfiguration Can Cause a “False Pass”
 
-Ví dụ test đọc:
+Suppose a test reads:
 
 ~~~java
 String mode = System.getProperty("demo.test.profile", "local");
 ~~~
 
-Nếu CI quên forward `-PtestProfile=ci`, test âm thầm chạy bằng `local`. Vì thế trong các integration tests quan trọng, nên **assert expected mode** hoặc bắt buộc khai báo property nếu không có default hợp lệ.
+If CI forgets to pass `-PtestProfile=ci`, the test silently runs under `local`. Therefore, in critical integration tests, **assert the expected mode** or require the property when no safe default exists.
 
-Ví dụ assertion tường minh khi environment phải là CI:
+Example explicit assertion when the environment must be CI:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-// Bên trong một @Test method trong test class đã khai báo:
+// Inside a @Test method in an existing test class:
 assertEquals("ci", System.getProperty("demo.test.profile"));
 ~~~
 
-Đây là fragment minh họa, không phải Java program độc lập. Chỉ dùng khi pipeline đã cố định input profile là CI.
+This is an illustrative fragment, not a standalone Java program. Use it only when the pipeline fixes the input profile to `ci`.
 
-### 15.2. Dùng system properties quá rộng có thể tạo test coupling
+### 15.2. Forwarding System Properties Too Broadly Causes Test Coupling
 
-Một configuration như:
+A configuration like:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1211,9 +1211,9 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-là **anti-pattern**: nó có thể forward vô số properties của Gradle daemon sang test worker, làm test phụ thuộc hidden state, vô tình đưa secret vào process, gây collision với Java runtime properties và làm test khó tái lập.
+is an **anti-pattern**: it forwards every Gradle daemon property into the test worker, coupling tests to hidden state, risking secret leakage into the process, colliding with Java runtime properties, and hurting reproducibility.
 
-Ưu tiên **allowlist những keys cụ thể**:
+Prefer **allowlisting specific keys**:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1222,61 +1222,61 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Không chuyển nguyên `System.getenv()` sang `systemProperties(...)` trong production CI vì cùng lý do.
+Do not forward the entire `System.getenv()` into `systemProperties(...)` in production CI for the same reason.
 
-### 15.3. Không in secrets
+### 15.3. Never Print Secrets
 
-Nếu token được cấp qua property để test external service, đừng dùng:
+If a token is passed via a property to test an external service, never do:
 
 ~~~java
 System.out.println(System.getProperty("api.token"));
 ~~~
 
-`showStandardStreams=true` và JUnit XML có thể lưu token trong CI artifacts. Thay bằng kiểm tra **có/không**, redact nếu cần, hoặc dùng secret handling của CI và các fixtures cô lập. System properties không phải secret store an toàn.
+`showStandardStreams=true` and JUnit XML can persist that token inside CI artifacts. Check **presence/absence** instead, redact if needed, or use CI secret handling and isolated fixtures. System properties are not a secure secret store.
 
-## 16. Test logging không liên quan trực tiếp tới Java assertions
+## 16. Test Logging Is Not Directly Tied to Java Language Assertions
 
-Java có assertion statement:
+Java has the `assert` statement:
 
 ~~~java
 assert 2 + 2 == 4;
 ~~~
 
-Khi JVM bật `-ea`, assertion được kiểm tra; nếu tắt, statement có thể không chạy. **JUnit assertions** như `assertEquals(4, 2 + 2)` là phương thức framework và được thực hiện khi test method chạy, không phụ thuộc `-ea`.
+When `-ea` is enabled on the JVM, the assertion is checked; when disabled, the statement is skipped. **JUnit assertions** such as `assertEquals(4, 2 + 2)` are framework methods and execute whenever the test method runs, regardless of `-ea`.
 
-Vì vậy:
+Therefore:
 
-- `jvmArgs("-ea")` điều khiển **Java language assertions**.
-- `useJUnitPlatform()` điều khiển **JUnit test framework discovery/execution**.
-- `testLogging.events(...)` điều khiển **cách ghi test events ra console**.
-- `assertEquals(...)` thực sự kiểm tra logic trong test.
+- `jvmArgs("-ea")` controls **Java language assertions**.
+- `useJUnitPlatform()` controls **JUnit test framework discovery/execution**.
+- `testLogging.events(...)` controls **how test events are printed to the console**.
+- `assertEquals(...)` actually checks logic inside tests.
 
-Đừng dùng `jvmArgs("-ea")` làm biện pháp thay thế JUnit dependency hoặc `useJUnitPlatform()`.
+Never use `jvmArgs("-ea")` as a substitute for JUnit dependencies or `useJUnitPlatform()`.
 
-## 17. Kiểm tra JVM configuration thực sự đã có tác dụng
+## 17. Verifying That JVM Configuration Actually Took Effect
 
-### 17.1. Test worker nhận -D property chưa?
+### 17.1. Did the Test Worker Receive the `-D` Property?
 
-Trong JUnit test:
+In a JUnit test:
 
 ~~~java
 assertEquals("enabled", System.getProperty("demo.jvm.flag"));
 ~~~
 
-Nếu assertion này pass, property có mặt trong JVM chứa test method. Đó là bằng chứng thực tế mạnh hơn việc chỉ đọc một dòng `jvmArgs`.
+If this assertion passes, the property is present in the JVM running the test method. That is stronger real-world proof than merely reading a `jvmArgs` line.
 
-### 17.2. Runtime maxMemory không nhất thiết đúng chính xác số Xmx
+### 17.2. Runtime `maxMemory` Does Not Necessarily Equal the Exact `Xmx` Number
 
 ~~~java
 long maxBytes = Runtime.getRuntime().maxMemory();
 System.out.println("MAX_HEAP_BYTES=" + maxBytes);
 ~~~
 
-`maxBytes` phụ thuộc JVM/GC và có thể không bằng đúng 512 × 1024²; không nên khẳng định stdout cố định. Nếu cần test giới hạn, sử dụng **một khoảng hợp lý có tolerance**, xem JVM flags thực tế và giám sát memory.
+`maxBytes` depends on the JVM/GC and may not equal exactly 512 × 1024²; do not assert a fixed stdout value. If testing memory bounds, use a **reasonable range with tolerance**, inspect actual JVM flags, and monitor memory.
 
-### 17.3. Dùng jcmd để kiểm tra flags khi cần
+### 17.3. Using `jcmd` to Inspect Flags When Needed
 
-Nếu JDK có `jcmd` và policy cho phép attach vào process:
+If the JDK includes `jcmd` and policy permits attaching to the process:
 
 ~~~bash
 jcmd
@@ -1284,13 +1284,13 @@ jcmd <PID> VM.flags
 jcmd <PID> VM.system_properties
 ~~~
 
-Trong lệnh trên, `<PID>` là placeholder phải thay bằng process ID thật, **không** phải literal cần chạy. `jcmd` có thể cần quyền OS và cùng user; test worker chạy nhanh nên có thể kết thúc trước khi attach.
+Here `<PID>` is a placeholder to replace with the actual process ID, **not** a literal to run. `jcmd` may require OS permissions and the same user; fast test workers may exit before you attach.
 
-**Bảo mật:** `VM.system_properties` có thể chứa secret values. Không paste nguyên output vào ticket/public logs nếu chưa kiểm tra. Nếu dùng CI, cân nhắc lấy thông tin cấu hình bằng assertions thay vì attach.
+**Security:** `VM.system_properties` can contain secret values. Never paste the raw output into tickets or public logs without inspection. In CI, prefer verifying configuration via test assertions rather than process attach.
 
-### 17.4. JVM startup failure có thể đến trước mọi JUnit logs
+### 17.4. JVM Startup Failures Happen Before Any JUnit Logs
 
-Nếu thêm một flag sai:
+If an invalid flag is added:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1298,13 +1298,13 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-test worker có thể fail ngay khi launch với `Unrecognized VM option`. Khi đó `testLogging { events("failed") }` không giúp vì **JUnit test methods chưa được chạy**. Đọc output process startup và Gradle stacktrace; loại bỏ flag sai.
+the test worker fails immediately at launch with `Unrecognized VM option`. In that case, `testLogging { events("failed") }` does not help because **no JUnit test methods ran**. Read the process startup output and Gradle stack trace, and remove the invalid flag.
 
-Đây là **cấu hình cố ý sai** để hiểu triệu chứng; không đưa vào project runnable ở mục 7.
+This is an **intentionally broken configuration** to recognize the symptom; do not add it to the runnable project in Section 7.
 
-## 18. Debug một test failure có mục tiêu
+## 18. Targeted Debugging of a Test Failure
 
-### 18.1. Lọc test rồi tăng log
+### 18.1. Filter the Test and Increase Logging
 
 ~~~bash
 ./gradlew test \
@@ -1312,28 +1312,28 @@ test worker có thể fail ngay khi launch với `Unrecognized VM option`. Khi �
   --rerun-tasks --info
 ~~~
 
-Ở Windows Command Prompt dùng một dòng:
+In Windows Command Prompt, use a single line:
 
 ~~~bat
 gradlew.bat test --tests "demo.CalculatorTest.propertyAndJvmArgReachTestWorker" --rerun-tasks --info
 ~~~
 
-`--rerun-tasks` buộc tasks thực thi lại thay vì chỉ thấy `UP-TO-DATE`. `--tests` lọc đúng test method; `--info` hiển thị nhiều thông tin build và test.
+`--rerun-tasks` forces tasks to execute again instead of showing `UP-TO-DATE`. `--tests` filters the exact test method; `--info` shows detailed build and test logs.
 
-### 18.2. Debug test JVM bằng debugger
+### 18.2. Debugging the Test JVM with a Debugger
 
 ~~~bash
 ./gradlew test --debug-jvm
 ~~~
 
-Lệnh thường khởi chạy test worker trong chế độ debug và **chờ debugger attach** ở port được Gradle thông báo (thường 5005 cho worker). Nếu không có debugger kết nối, test có thể trông như “treo”.
+This typically launches the test worker in debug mode and **waits for a debugger to attach** on the port announced by Gradle (often 5005 for the worker). Without an attached debugger, the test run appears to “hang”.
 
-- Không dùng `--debug-jvm` trên CI thông thường.
-- Tránh public network exposure của debug port.
-- Hạn chế parallel forks khi debug để tránh tranh port.
-- Đây là **debug JVM process** chứ không phải `--debug` logging flag.
+- Do not use `--debug-jvm` in routine CI.
+- Avoid exposing the debug port on public networks.
+- Limit parallel forks while debugging to avoid port contention.
+- This is **debugging the JVM process**, not the `--debug` logging flag.
 
-### 18.3. Fail fast
+### 18.3. Fail Fast
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1341,11 +1341,11 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Khi một failure xảy ra, Gradle cố dừng execution những tests còn lại của task sớm nhất có thể. Nhưng tests đang chạy song song có thể vẫn hoàn tất; không xem `failFast` là cách bảo đảm “chỉ có đúng một test thất bại được chạy”.
+When a failure occurs, Gradle attempts to stop executing remaining tests in the task as early as possible. Tests already running in parallel may still finish; do not assume `failFast` guarantees “exactly one failing test ran”.
 
-Trong CI muốn thu thập **đầy đủ failures**, để `failFast=false` thường hữu ích hơn.
+In CI where collecting **all failures** is desired, keeping `failFast=false` is usually more helpful.
 
-### 18.4. Dry run không kiểm thử logic
+### 18.4. Dry Run Does Not Test Logic
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1353,27 +1353,27 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Có thể giúp kiểm tra discovery/selection theo framework, nhưng test bodies **không thực thi thực sự**. Do đó `BUILD SUCCESSFUL` ở chế độ này không chứng minh code được kiểm thử. Không dùng `dryRun=true` để “fix” test failures.
+This helps check framework discovery/selection, yet test bodies **do not execute**. Thus `BUILD SUCCESSFUL` in this mode does not prove code is tested. Never use `dryRun=true` to “fix” test failures.
 
-## 19. Chẩn đoán lỗi memory và process exit
+## 19. Diagnosing Memory and Process Exit Errors
 
-### 19.1. OutOfMemoryError: Java heap space
+### 19.1. `OutOfMemoryError: Java heap space`
 
-Triệu chứng:
+Symptom:
 
 ~~~text
 java.lang.OutOfMemoryError: Java heap space
 ~~~
 
-Nếu lỗi ném từ **test JVM**, xem:
+If thrown from the **test JVM**, check:
 
-1. `Test.maxHeapSize` hiện tại.
-2. Input data/test fixture có bất thường không.
-3. Có memory leak hoặc collection giữ dữ liệu quá lâu không.
-4. Test workers có chạy cùng lúc và tranh RAM không.
-5. Có thể chia nhỏ test class, giải phóng resources hoặc thêm memory hợp lý không.
+1. Current `Test.maxHeapSize`.
+2. Whether input data or test fixtures are unusually large.
+3. Whether there is a memory leak or a collection retaining data too long.
+4. Whether multiple test workers are running simultaneously and competing for RAM.
+5. Whether test classes can be split, resources freed, or memory raised reasonably.
 
-Tăng heap từ 256m lên 512m có thể giúp với workload thật sự cần memory, nhưng không chữa memory leak vô hạn.
+Raising heap from `256m` to `512m` helps workloads that genuinely need more memory, but cannot cure an unbounded memory leak.
 
 ### 19.2. Metaspace OOM
 
@@ -1381,127 +1381,127 @@ Tăng heap từ 256m lên 512m có thể giúp với workload thật sự cần 
 java.lang.OutOfMemoryError: Metaspace
 ~~~
 
-Metaspace là vùng chứa metadata class, **khác Java heap**. Nâng `maxHeapSize` không bảo đảm khắc phục. Cần xem classloading, dynamic proxies, test frameworks và JVM Metaspace flags nếu có cấu hình giới hạn.
+Metaspace stores class metadata and is **separate from the Java heap**. Raising `maxHeapSize` is not guaranteed to fix it. Inspect classloading, dynamic proxies, test frameworks, and JVM Metaspace flags if limits are configured.
 
-### 19.3. Unable to create native thread
+### 19.3. Unable to Create Native Thread
 
 ~~~text
 java.lang.OutOfMemoryError: unable to create native thread
 ~~~
 
-Có thể liên quan OS thread/process limits, native memory, số lượng workers/threads quá lớn. Giảm `maxParallelForks`, thread pools, kiểm tra container ulimits và tài nguyên thật; đơn thuần tăng `-Xmx` có thể làm còn ít native memory hơn.
+This can relate to OS thread/process limits, native memory, or too many workers/threads. Reduce `maxParallelForks` and thread pools, check container `ulimits` and real resources; simply increasing `-Xmx` can leave even less native memory available.
 
-### 19.4. Process finished with non-zero exit value 137
+### 19.4. `Process finished with non-zero exit value 137`
 
-Exit 137 thường gợi ý process bị SIGKILL (ví dụ OOM-killer trong container), nhưng **không đủ bằng chứng một mình**. Kiểm tra logs của CI/container, `dmesg`/events theo quyền có sẵn, memory/CPU limits và process tree. Test worker có thể bị kill **trước khi JVM ném OutOfMemoryError**, nên không có JUnit stacktrace.
+Exit 137 often suggests the process received `SIGKILL` (e.g., container OOM-killer), though **that alone is not conclusive proof**. Check CI/container logs, `dmesg`/events where permitted, memory/CPU limits, and process trees. A test worker can be killed **before the JVM throws `OutOfMemoryError`**, leaving no JUnit stack trace.
 
-### 19.5. Gradle daemon OOM khác test worker OOM
+### 19.5. Gradle Daemon OOM vs. Test Worker OOM
 
-Nếu stacktrace chỉ Gradle daemon heap, cân nhắc `org.gradle.jvmargs` và build logic/tasks. Nếu `Gradle Test Executor` hoặc test worker JVM OOM, sửa `Test.maxHeapSize`, forks và test code. Không đổi cả hai mù quáng.
+If the stack trace points to Gradle daemon heap, review `org.gradle.jvmargs` and build logic/tasks. If `Gradle Test Executor` or the test worker JVM hits OOM, adjust `Test.maxHeapSize`, forks, and test code. Never blindly change both.
 
-### 19.6. Forking nhiều workers có thể khiến test chậm hơn
+### 19.6. Forking Too Many Workers Can Slow Tests Down
 
-Bộ test có quá ít classes, disk/DB bottleneck hoặc dùng shared locks không được hưởng lợi từ `maxParallelForks=8`. Benchmark ở cùng runner và xem wall time, peak RSS, CPU utilization, stability, failure rate. Quyết định dựa trên phép đo.
+Suites with too few classes, disk/DB bottlenecks, or shared locks do not benefit from `maxParallelForks=8`. Benchmark on the same runner and examine wall time, peak RSS, CPU utilization, stability, and failure rate. Decide based on measurements.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common Misconceptions
 
-### Hiểu lầm 1: “org.gradle.jvmargs=-Xmx2g thì test cũng có 2 GiB”
+### Misconception 1: “`org.gradle.jvmargs=-Xmx2g` gives tests 2 GiB too”
 
-Sai. Gradle daemon JVM và Test worker JVM là hai tầng khác nhau.
+False. The Gradle daemon JVM and test worker JVM are two separate layers.
 
-### Hiểu lầm 2: “maxHeapSize=512m thì cả process luôn dưới 512 MiB”
+### Misconception 2: “`maxHeapSize=512m` keeps the entire process under 512 MiB”
 
-Sai. JVM còn Metaspace, stacks, code cache, native/direct memory; có thể nhiều workers song song.
+False. The JVM also uses Metaspace, stacks, code cache, native/direct memory, and multiple parallel workers may run.
 
-### Hiểu lầm 3: “maxParallelForks=4 thì chỉ có một heap 512m được chia bốn”
+### Misconception 3: “`maxParallelForks=4` shares a single 512m heap across four workers”
 
-Sai. Mỗi test worker là một JVM process có giới hạn heap riêng.
+False. Each test worker is a separate JVM process with its own heap limit.
 
-### Hiểu lầm 4: “-PtestProfile=ci tự xuất hiện trong System.getProperty”
+### Misconception 4: “`-PtestProfile=ci` automatically appears in `System.getProperty`”
 
-Sai. `-P` là Gradle project property; dùng `systemProperty(...)` để forward.
+False. `-P` is a Gradle project property; use `systemProperty(...)` to forward it.
 
-### Hiểu lầm 5: “-Dapp.profile=ci cho Gradle chắc chắn được forward vào test”
+### Misconception 5: “`-Dapp.profile=ci` passed to Gradle is guaranteed to forward to tests”
 
-Không nên giả định. Cấu hình `Test.systemProperty(...)` tường minh.
+Do not assume it. Configure `Test.systemProperty(...)` explicitly.
 
-### Hiểu lầm 6: “System.getenv và System.getProperty là một”
+### Misconception 6: “`System.getenv` and `System.getProperty` are the same”
 
-Sai. Environment variables và Java system properties là hai namespace khác nhau.
+False. Environment variables and Java system properties are two different namespaces.
 
-### Hiểu lầm 7: “jvmArgs là program args”
+### Misconception 7: “`jvmArgs` are program arguments”
 
-Sai. JVM options đứng trước main class; program args là thứ khác, `Test` chạy framework worker.
+False. JVM options precede the main class; program arguments are separate, and `Test` launches a framework worker.
 
-### Hiểu lầm 8: “showStandardStreams = true sẽ in mọi pass event”
+### Misconception 8: “`showStandardStreams = true` prints every pass event”
 
-Sai. Standard streams và PASSED event là những loại event khác nhau. Có thể bật streams nhưng chỉ log failures cho outcomes.
+False. Standard streams and `PASSED` events are different event types. You can enable streams while logging only failures for outcomes.
 
-### Hiểu lầm 9: “events('passed') khiến test chắc chắn chạy lại”
+### Misconception 9: “`events('passed')` forces tests to re-run”
 
-Sai. Gradle có thể đánh dấu task `UP-TO-DATE`; dùng `--rerun-tasks`/clean test khi cần thực thi lại.
+False. Gradle can still mark the task `UP-TO-DATE`; use `--rerun-tasks` or `clean test` to force re-execution.
 
-### Hiểu lầm 10: “--stacktrace in mọi stacktrace JUnit đầy đủ”
+### Misconception 10: “`--stacktrace` prints every full JUnit stack trace”
 
-Không. `--stacktrace` cho Gradle failures; `TestExceptionFormat.FULL` cho test exceptions.
+No. `--stacktrace` is for Gradle build failures; `TestExceptionFormat.FULL` is for test exceptions.
 
-### Hiểu lầm 11: “Bật --debug là cách tốt nhất xem một System.out”
+### Misconception 11: “Enabling `--debug` is the best way to see one `System.out`”
 
-Không cần. `showStandardStreams=true` và `--tests` thường chính xác, ít nhiễu, ít rủi ro lộ thông tin hơn.
+Unnecessary. `showStandardStreams=true` and `--tests` are targeted, far less noisy, and carry lower risk of leaking secrets.
 
-### Hiểu lầm 12: “Test task thành công thì HTML report tự động hiển thị console streams”
+### Misconception 12: “If `Test` succeeds, the HTML report automatically shows console streams”
 
-Report có cấu trúc/điều kiện riêng; đọc `build/reports/tests/test/index.html` và XML, không nhầm report với console output hoặc version settings.
+Reports have their own structure and settings; inspect `build/reports/tests/test/index.html` and XML, without confusing reports with console output or version settings.
 
-### Hiểu lầm 13: “forkEvery=1 nghĩa một process mới cho mỗi test method”
+### Misconception 13: “`forkEvery=1` means a new process per test method”
 
-Không. Ngưỡng tính theo **test classes**; khác JUnit per-method lifecycle.
+No. The threshold counts **test classes**, unlike JUnit's per-method instance lifecycle.
 
-### Hiểu lầm 14: “Java 17 plugin chạy trên Gradle JDK 21 thì tests chắc chắn chạy JDK 21”
+### Misconception 14: “Java 17 plugin running on a Gradle JDK 21 daemon definitely runs tests on JDK 21”
 
-Không. Java toolchain/Test.javaLauncher có thể chỉ định JDK khác.
+No. The Java toolchain or `Test.javaLauncher` can specify a different JDK.
 
-### Hiểu lầm 15: “JUnit 5 test có @Test là đủ cho Gradle”
+### Misconception 15: “A JUnit 5 test with `@Test` is enough for Gradle”
 
-Cần `useJUnitPlatform()` và JUnit Jupiter engine/launcher trên runtime classpath. Gradle 9 đặc biệt không nên dựa vào JUnit libraries leak từ Gradle nội bộ.
+You need `useJUnitPlatform()` plus the JUnit Jupiter engine and launcher on the runtime classpath. Gradle 9 especially should not rely on JUnit libraries leaking from Gradle internals.
 
-### Hiểu lầm 16: “Thêm -XX:HeapDumpOnOutOfMemoryError an toàn để CI tự upload”
+### Misconception 16: “Adding `-XX:HeapDumpOnOutOfMemoryError` is safe to auto-upload in CI”
 
-Heap dumps có thể lớn và chứa secrets; phải quản trị lưu trữ/retention/quyền truy cập.
+Heap dumps can be massive and contain secrets; govern storage, retention, and access permissions.
 
-### Hiểu lầm 17: “Cứ bật failFast để tăng độ tin cậy”
+### Misconception 17: “Always enable `failFast` to improve reliability”
 
-Fail-fast giảm thời gian khi failure đầu tiên nhưng có thể ẩn số lượng failures còn lại trong một lần chạy. Chọn theo mục đích CI.
+Fail-fast saves time on the first failure, yet hides remaining failures in the run. Choose according to CI goals.
 
-### Hiểu lầm 18: “Set system property trong test method không ảnh hưởng test khác”
+### Misconception 18: “Setting a system property in a test method does not affect other tests”
 
-Trong cùng JVM, system properties là **process-global mutable state**. Tests có thể phụ thuộc thứ tự nếu không reset.
+Within the same JVM, system properties are **process-global mutable state**. Tests become order-dependent unless reset.
 
-## 21. Quy trình chọn cấu hình thực tế
+## 21. Practical Configuration Selection Workflow
 
-### Bước 1. Xác nhận test framework và runtime
+### Step 1. Confirm the Test Framework and Runtime
 
-- Kiểm tra `plugins` đã áp dụng `java`/`java-library`/`application` phù hợp.
-- Kiểm tra `testImplementation` và `testRuntimeOnly`, JUnit Platform/Jupiter.
-- Xác nhận Java toolchain version, Gradle Wrapper và Java compiler.
-- Chạy một test tối thiểu trên JDK target.
+- Check that `plugins` applies `java`/`java-library`/`application` appropriately.
+- Check `testImplementation` and `testRuntimeOnly`, JUnit Platform/Jupiter.
+- Confirm the Java toolchain version, Gradle Wrapper, and Java compiler.
+- Run a minimal test on the target JDK.
 
-### Bước 2. Phân loại lỗi
+### Step 2. Classify the Error
 
-| Dấu hiệu | Cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Java heap space | `Test.maxHeapSize`, test fixture, leaks |
-| Test executor bị kill | CI container limit, forks/native memory |
-| JVM flag unrecognized | Java version và `jvmArgs` |
-| System property null | `Test.systemProperty`, Gradle `-P`/`-D` mapping |
-| stdout không xuất hiện | `showStandardStreams`, Gradle log level, task có chạy? |
-| Chỉ hiện stacktrace ngắn | `TestExceptionFormat`, `showStackTraces` |
-| Không tìm thấy tests | `useJUnitPlatform`, engine/launcher, `--tests` filters |
-| Test flaky khi parallel | Shared files/ports/properties, `maxParallelForks`/JUnit concurrency |
+| Java heap space | `Test.maxHeapSize`, test fixtures, leaks |
+| Test executor killed | CI container limit, forks/native memory |
+| Unrecognized JVM flag | Java version and `jvmArgs` |
+| System property is null | `Test.systemProperty`, Gradle `-P`/`-D` mapping |
+| Stdout does not appear | `showStandardStreams`, Gradle log level, did the task run? |
+| Only short stack trace shown | `TestExceptionFormat`, `showStackTraces` |
+| No tests found | `useJUnitPlatform`, engine/launcher, `--tests` filters |
+| Flaky tests under parallelism | Shared files/ports/properties, `maxParallelForks`/JUnit concurrency |
 
-### Bước 3. Cấu hình tối thiểu trước
+### Step 3. Start with a Minimal Configuration
 
-Một bộ mặc định tương đối thận trọng:
+A relatively conservative baseline:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1516,27 +1516,27 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Import `Test`/`TestExceptionFormat` hoặc tận dụng Kotlin DSL generated accessors theo plugin. Đây là fragment dùng trong project **đã khai báo JUnit runtime dependencies**.
+Import `Test`/`TestExceptionFormat` or rely on Kotlin DSL generated accessors from the plugin. This fragment is for a project that **already declares JUnit runtime dependencies**.
 
-### Bước 4. Quan sát và đo
+### Step 4. Observe and Measure
 
-- Chạy test trên CI runner thật.
-- Ghi số tests, wall time, memory use/peak RSS, OOM/killed logs.
-- Kiểm tra các properties đã tới đúng test JVM bằng assertions.
-- Tăng số forks từ 1 lên 2/4 **nếu** runners có đủ RAM và tests cô lập.
-- Điều chỉnh heap theo bằng chứng, không chạy theo cảm giác.
+- Run tests on a real CI runner.
+- Record test counts, wall time, memory usage/peak RSS, and OOM/killed logs.
+- Verify properties reached the test JVM using assertions.
+- Increase forks from 1 to 2 or 4 **only if** runners have enough RAM and tests are isolated.
+- Tune heap based on evidence rather than guesswork.
 
-### Bước 5. Chốt chính sách logging
+### Step 5. Lock Down Logging Policy
 
-- Developer debug: có thể in pass/stdout cho suite nhỏ.
-- CI thường xuyên: log failures/skips, giữ JUnit XML và HTML reports.
-- CI failure triage: tạm bật full traces/streams và filter test.
-- Không in secrets, không public debug port.
-- Chạy test thật, không dùng `dryRun` để giả vờ kiểm thử thành công.
+- Developer debugging: printing passes/stdout can help on small suites.
+- Routine CI: log failures/skips, retain JUnit XML and HTML reports.
+- CI failure triage: temporarily enable full traces/streams and filter the failing test.
+- Never print secrets; never expose public debug ports.
+- Run real tests; never use `dryRun` to simulate passing verification.
 
-## 22. Bài tập có đáp án
+## 22. Exercises with Answers
 
-### Bài 1. JVM nào được tăng heap?
+### Exercise 1. Which JVM Gets More Heap?
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -1544,89 +1544,89 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-**Đáp án:** Heap tối đa của **mỗi JVM test worker** trong task `test`, không phải heap của Gradle daemon.
+**Answer:** Maximum heap of **each JVM test worker** in the `test` task, not the Gradle daemon's heap.
 
-### Bài 2. 4 workers có bao nhiêu heap tối đa cộng dồn?
+### Exercise 2. Total Cumulative Max Heap for 4 Workers?
 
-`maxParallelForks=4` và `maxHeapSize="512m"`.
+`maxParallelForks=4` and `maxHeapSize="512m"`.
 
-**Đáp án:** Có thể tới khoảng 2 GiB **heap caps cộng dồn**, chưa tính daemon/native/OS. Không mặc định container 2 GiB là đủ.
+**Answer:** Up to roughly 2 GiB in **cumulative heap caps**, excluding daemon, native memory, and OS. Do not assume a 2 GiB container is enough.
 
-### Bài 3. System property null
+### Exercise 3. Null System Property
 
-CLI dùng `./gradlew test -PtestProfile=ci` nhưng `System.getProperty("demo.test.profile")` vẫn null.
+The CLI passes `./gradlew test -PtestProfile=ci`, yet `System.getProperty("demo.test.profile")` is still null.
 
-**Đáp án:** `-P` chỉ tạo project property; cần `Test.systemProperty("demo.test.profile", providers.gradleProperty("testProfile").get())` hoặc mapping tương đương.
+**Answer:** `-P` only creates a project property; add `Test.systemProperty("demo.test.profile", providers.gradleProperty("testProfile").get())` or an equivalent mapping.
 
-### Bài 4. Sự khác biệt của -D
+### Exercise 4. The Difference with `-D`
 
-Bạn chạy `./gradlew test -Ddemo.mode=ci`. Có thể mặc định giả định test worker nhận `demo.mode`?
+You run `./gradlew test -Ddemo.mode=ci`. Can you assume by default that the test worker receives `demo.mode`?
 
-**Đáp án:** Không. Forward bằng `providers.systemProperty("demo.mode")` và `Test.systemProperty("demo.mode", ...)`.
+**Answer:** No. Forward it with `providers.systemProperty("demo.mode")` and `Test.systemProperty("demo.mode", ...)`.
 
-### Bài 5. Cấu hình in stdout
+### Exercise 5. Configuring Stdout Printing
 
-JUnit test gọi `System.out.println("hello")` nhưng console không hiện. Cần cấu hình gì?
+A JUnit test calls `System.out.println("hello")`, yet nothing appears in the console. What needs to be configured?
 
-**Đáp án:** `testLogging.showStandardStreams = true` hoặc events cho STANDARD_OUT, đồng thời bảo đảm task thực sự chạy và Gradle log level không lọc event.
+**Answer:** `testLogging.showStandardStreams = true` or events for `STANDARD_OUT`, while ensuring the task actually runs and the Gradle log level does not suppress the event.
 
-### Bài 6. Failure stacktrace rút gọn
+### Exercise 6. Truncated Failure Stack Trace
 
-Test fail nhưng chỉ thấy vài frame. Điều chỉnh gì?
+A test fails, yet only a few frames appear. What should you adjust?
 
-**Đáp án:** `testLogging.exceptionFormat = TestExceptionFormat.FULL`, kết hợp `showStackTraces=true` và `showCauses=true`.
+**Answer:** `testLogging.exceptionFormat = TestExceptionFormat.FULL`, along with `showStackTraces=true` and `showCauses=true`.
 
-### Bài 7. --stacktrace và exceptionFormat
+### Exercise 7. `--stacktrace` vs. `exceptionFormat`
 
-Lệnh `gradle test --stacktrace` có tự thay `TestExceptionFormat.SHORT` thành FULL?
+Does `gradle test --stacktrace` automatically switch `TestExceptionFormat.SHORT` to `FULL`?
 
-**Đáp án:** Không nhất thiết; hai cơ chế khác nhau: build failures vs test event exception formatting.
+**Answer:** Not necessarily; they are two different mechanisms: build failures vs. test event exception formatting.
 
-### Bài 8. Lệnh chạy lại đúng test
+### Exercise 8. Command to Re-run a Specific Test
 
-Test đã `UP-TO-DATE` nhưng cần xem một method.
+Tests are `UP-TO-DATE`, yet you need to observe one method.
 
-**Đáp án:**
+**Answer:**
 
 ~~~bash
 gradle test --tests "demo.CalculatorTest.propertyAndJvmArgReachTestWorker" --rerun-tasks
 ~~~
 
-### Bài 9. jvmArgs vs systemProperty
+### Exercise 9. `jvmArgs` vs. `systemProperty`
 
-Mục tiêu là đặt `demo.mode=ci` để Java test gọi `System.getProperty`. Cách nào rõ nhất?
+The goal is setting `demo.mode=ci` so Java tests can read `System.getProperty`. Which is clearest?
 
-**Đáp án:** `systemProperty("demo.mode", "ci")`. `jvmArgs("-Ddemo.mode=ci")` cũng biểu đạt JVM option nhưng kém rõ ý định hơn khi đây chỉ là một property.
+**Answer:** `systemProperty("demo.mode", "ci")`. `jvmArgs("-Ddemo.mode=ci")` also sets the JVM option, but expresses intent less clearly when it is simply a property.
 
-### Bài 10. maxHeapSize và -Xmx
+### Exercise 10. `maxHeapSize` and `-Xmx`
 
-Cùng task đặt `maxHeapSize="512m"` và `jvmArgs("-Xmx2g")`. Có nên không?
+The same task sets `maxHeapSize="512m"` and `jvmArgs("-Xmx2g")`. Should you do this?
 
-**Đáp án:** Không. Hai nơi điều khiển cùng giới hạn, gây khó đoán precedence và khó debug. Dùng `maxHeapSize` nhất quán.
+**Answer:** No. Controlling the same limit in two places makes precedence unpredictable and debugging harder. Use `maxHeapSize` consistently.
 
-### Bài 11. Thay System.setProperty trong test
+### Exercise 11. Mutating `System.setProperty` in a Test
 
-Test A gọi `System.setProperty("feature", "on")` rồi không reset. Test B có thể thấy không?
+Test A calls `System.setProperty("feature", "on")` and does not reset it. Can Test B see it?
 
-**Đáp án:** Có nếu chạy chung JVM. Dùng teardown hoặc thiết kế test không phụ thuộc global mutable state.
+**Answer:** Yes, if running in the same JVM. Use teardown cleanup or design tests without global mutable state.
 
-### Bài 12. forkEvery=1
+### Exercise 12. `forkEvery=1`
 
-Nghĩa là fork một JVM mới cho **mỗi method**?
+Does this mean forking a new JVM for **each method**?
 
-**Đáp án:** Không. Gradle tính theo số **test classes** xử lý trong worker. Dùng ngưỡng thấp sẽ tăng process startup overhead.
+**Answer:** No. Gradle counts the number of **test classes** processed per worker. Setting a low threshold increases process startup overhead.
 
-### Bài 13. Test Java 17 độc lập
+### Exercise 13. Standalone Java 17 Test
 
-Lệnh:
+Command:
 
 ~~~bash
 java -Xms128m -Xmx512m -ea -Ddemo.test.profile=ci -Ddemo.jvm.flag=enabled -cp out demo.HeapProbe
 ~~~
 
-Với class `HeapProbe` ở mục 7, stdout là gì?
+With `HeapProbe` from Section 7, what is the stdout?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 mode=ci
@@ -1634,77 +1634,77 @@ flag=enabled
 assertions=true
 ~~~
 
-### Bài 14. App property từ CLI
+### Exercise 14. App Property from CLI
 
-Chạy project lab `gradle test -PtestProfile=ci --rerun-tasks`. Payload stdout/stderr trong logs là gì?
+Run the lab project with `gradle test -PtestProfile=ci --rerun-tasks`. What is the stdout/stderr payload in logs?
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 TEST_PROFILE=ci
 JVM_FLAG=enabled
 ~~~
 
-Đây là hai dòng do test method in, không phải toàn bộ Gradle console output.
+These are the two lines printed by the test method, not the entire Gradle console output.
 
-### Bài 15. OutOfMemoryError: Metaspace
+### Exercise 15. `OutOfMemoryError: Metaspace`
 
-Tăng `maxHeapSize` có bảo đảm sửa lỗi?
+Does increasing `maxHeapSize` guarantee fixing this error?
 
-**Đáp án:** Không. Metaspace nằm ngoài Java heap; kiểm tra classloading, Metaspace caps và memory configuration phù hợp.
+**Answer:** No. Metaspace lives outside the Java heap; check classloading, Metaspace caps, and relevant memory configurations.
 
-### Bài 16. Exit 137 trong CI
+### Exercise 16. Exit 137 in CI
 
-Test process bị kill với exit code 137, không có Java `OutOfMemoryError`. Kết luận gì?
+The test process is killed with exit code 137, without a Java `OutOfMemoryError`. What do you conclude?
 
-**Đáp án:** Nghi OOM-killer/SIGKILL hoặc external kill, nhưng cần xác minh container/system events; kiểm tra total memory, forks, daemon và native overhead.
+**Answer:** Suspect OOM-killer/`SIGKILL` or an external kill, though check container/system events to confirm; inspect total memory, forks, daemon, and native overhead.
 
-### Bài 17. Lỗi JUnit 5 discovery
+### Exercise 17. JUnit 5 Discovery Error
 
-Có `@Test` Jupiter nhưng Gradle không chạy tests. Hai nhóm cấu hình cần kiểm tra?
+Tests have Jupiter `@Test`, yet Gradle runs zero tests. Which two groups of settings should you check?
 
-**Đáp án:** `useJUnitPlatform()` của `Test` và đúng JUnit Jupiter engine/Platform launcher trên test runtime classpath; thêm kiểm tra source set và `--tests` filters.
+**Answer:** `useJUnitPlatform()` on `Test` and the right JUnit Jupiter engine/Platform launcher on the test runtime classpath; also check source sets and `--tests` filters.
 
-### Bài 18. Thay đổi test logging có làm test pass không?
+### Exercise 18. Does Changing Test Logging Make Tests Pass?
 
-**Đáp án:** Không. Test logging chỉ thay console presentation. Test outcome đến từ framework execution/assertions và Gradle reports.
+**Answer:** No. Test logging only changes console presentation. Test outcomes come from framework execution/assertions and Gradle reports.
 
-## 23. Tờ ghi nhớ
+## 23. Cheat Sheet
 
-| Cần làm | Cấu hình/lệnh |
+| Goal | Configuration / Command |
 | --- | --- |
-| Heap ban đầu của test JVM | `minHeapSize = "128m"` |
-| Heap tối đa của test JVM | `maxHeapSize = "512m"` |
-| JVM option riêng của worker | `jvmArgs("-ea")` |
-| Property chỉ định cho test JVM | `systemProperty("demo.test.profile", "ci")` |
-| Nhiều properties | `systemProperties(mapOf(...))` |
-| Lấy Gradle project property | `providers.gradleProperty("testProfile")` |
-| Lấy Gradle JVM system property | `providers.systemProperty("demo.mode")` |
-| Lấy OS environment variable | `providers.environmentVariable("TEST_MODE")` |
-| Chạy JUnit Jupiter | `useJUnitPlatform()` + đúng dependencies |
-| In pass/skip/fail | `testLogging.events("passed", "skipped", "failed")` |
-| In System.out/err của tests | `testLogging.showStandardStreams = true` |
-| In full test exception stacktrace | `exceptionFormat = TestExceptionFormat.FULL` |
-| Chạy một method | `gradle test --tests "demo.CalculatorTest.propertyAndJvmArgReachTestWorker"` |
-| Buộc chạy lại khi UP-TO-DATE | `--rerun-tasks` |
-| Tăng build verbosity | `--info`, `--debug` (cân nhắc secrets) |
+| Initial heap of test JVM | `minHeapSize = "128m"` |
+| Maximum heap of test JVM | `maxHeapSize = "512m"` |
+| Worker-specific JVM option | `jvmArgs("-ea")` |
+| Explicit property for test JVM | `systemProperty("demo.test.profile", "ci")` |
+| Multiple properties | `systemProperties(mapOf(...))` |
+| Read Gradle project property | `providers.gradleProperty("testProfile")` |
+| Read Gradle JVM system property | `providers.systemProperty("demo.mode")` |
+| Read OS environment variable | `providers.environmentVariable("TEST_MODE")` |
+| Run JUnit Jupiter | `useJUnitPlatform()` + proper dependencies |
+| Log pass/skip/fail | `testLogging.events("passed", "skipped", "failed")` |
+| Print test `System.out`/`err` | `testLogging.showStandardStreams = true` |
+| Print full test exception stack traces | `exceptionFormat = TestExceptionFormat.FULL` |
+| Run one method | `gradle test --tests "demo.CalculatorTest.propertyAndJvmArgReachTestWorker"` |
+| Force re-run when `UP-TO-DATE` | `--rerun-tasks` |
+| Increase build verbosity | `--info`, `--debug` (mind secrets) |
 | Debug test worker | `gradle test --debug-jvm` |
-| Giới hạn forks song song | `maxParallelForks = 2` |
-| Fork lại sau N test classes | `forkEvery = N` |
-| Heap của Gradle daemon | `org.gradle.jvmargs`, **không** phải Test.maxHeapSize |
+| Limit parallel forks | `maxParallelForks = 2` |
+| Restart fork after N test classes | `forkEvery = N` |
+| Gradle daemon heap | `org.gradle.jvmargs`, **not** `Test.maxHeapSize` |
 | HTML test report | `build/reports/tests/test/index.html` |
 | JUnit XML test results | `build/test-results/test/TEST-*.xml` |
 
-**Kết luận:** Cấu hình bộ kiểm thử Gradle đúng bắt đầu từ việc nhận diện **JVM riêng của task `Test`**. Sử dụng `minHeapSize`/`maxHeapSize` cho heap, `jvmArgs` cho JVM flags, `systemProperty` cho cấu hình ứng dụng mà tests đọc, và `testLogging` cho console events/stacktraces. Sau đó điều chỉnh `maxParallelForks` theo memory budget, giữ reports cho CI và kiểm chứng properties/outputs bằng tests chạy thật. **Heap, JVM args, system properties và logging là bốn trách nhiệm khác nhau; điều chỉnh đúng chỗ giúp debug nhanh và tránh test pass giả.**
+**Conclusion:** Configuring a Gradle test suite properly starts by recognizing the **separate JVM of the `Test` task**. Use `minHeapSize`/`maxHeapSize` for heap, `jvmArgs` for JVM flags, `systemProperty` for application settings read by tests, and `testLogging` for console events/stack traces. Then adjust `maxParallelForks` to fit your memory budget, keep reports for CI, and verify properties/outputs with real test runs. **Heap, JVM args, system properties, and logging are four separate responsibilities; adjusting the right layer speeds up debugging and prevents false-passing tests.**
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html) — `Test` execution, forked JVMs, JUnit Platform, logging, reports và filters.
+- [Gradle — Testing in Java & JVM projects](https://docs.gradle.org/current/userguide/java_testing.html) — `Test` execution, forked JVMs, JUnit Platform, logging, reports, and filters.
 - [Gradle — Test task API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.tasks.testing/-test/index.html) — `minHeapSize`, `maxHeapSize`, `jvmArgs`, `systemProperty`, `maxParallelForks`, `forkEvery`.
-- [Gradle — TestLogging API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/logging/TestLogging.html) — events, exception format, stdout/stderr và granularity.
-- [Gradle — TestLoggingContainer](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.logging.TestLoggingContainer.html) — logging theo levels và event granularity.
-- [Gradle — Logging and Output](https://docs.gradle.org/current/userguide/logging.html) — `--info`, `--debug`, `--stacktrace` và build log levels.
-- [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html) — Gradle JVM, project/system properties và `org.gradle.jvmargs`.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — Java toolchain và `Test.javaLauncher`.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — test source set, `testImplementation`, `testRuntimeOnly`, `test` task.
-- [JUnit 5 User Guide](https://docs.junit.org/5.11.4/user-guide/) — Jupiter tests, lifecycle, assertions và JUnit Platform.
+- [Gradle — TestLogging API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/testing/logging/TestLogging.html) — events, exception format, stdout/stderr, and granularity.
+- [Gradle — TestLoggingContainer](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.logging.TestLoggingContainer.html) — logging by level and event granularity.
+- [Gradle — Logging and Output](https://docs.gradle.org/current/userguide/logging.html) — `--info`, `--debug`, `--stacktrace`, and build log levels.
+- [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html) — Gradle JVM, project/system properties, and `org.gradle.jvmargs`.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html) — Java toolchains and `Test.javaLauncher`.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — `test` source set, `testImplementation`, `testRuntimeOnly`, `test` task.
+- [JUnit 5 User Guide](https://docs.junit.org/5.11.4/user-guide/) — Jupiter tests, lifecycle, assertions, and JUnit Platform.

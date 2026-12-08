@@ -1,22 +1,22 @@
-# Cảnh báo biên dịch và chính sách coi cảnh báo là lỗi
+# Compiler Warnings and Treating Warnings as Errors
 
-Trình biên dịch Java không chỉ báo lỗi khiến mã nguồn không thể tạo bytecode. Nó còn có thể phát hiện những cách viết hợp lệ nhưng dễ gây lỗi, khó bảo trì hoặc có khả năng không tương thích trong tương lai. Những thông tin đó được gọi là **compiler warnings** (cảnh báo biên dịch).
+The Java compiler does not only report errors that prevent source code from producing bytecode. It can also detect constructs that are valid yet error-prone, hard to maintain, or potentially incompatible in the future. These messages are called **compiler warnings**.
 
-Ví dụ, chương trình có thể gọi một API đã bị đánh dấu deprecated, dùng kiểu generic thô (*raw type*), ép kiểu không an toàn hoặc khai báo một lớp `Serializable` mà không có `serialVersionUID`. Trong nhiều trường hợp, compiler vẫn tạo được file `.class`, nhưng cảnh báo cho biết mã nguồn cần được xem xét.
+For example, a program might call an API marked as deprecated, use a *raw type* generic, perform an unchecked cast, or declare a `Serializable` class without a `serialVersionUID`. In many cases, the compiler still produces `.class` files, yet the warning signals that the source code warrants review.
 
-Một dự án có thể thiết lập chính sách nghiêm ngặt: mọi cảnh báo biên dịch được xem là lỗi và build phải thất bại cho đến khi cảnh báo được xử lý. Cách này giúp ngăn cảnh báo mới tích lũy theo thời gian. Tuy nhiên, để áp dụng hiệu quả, nhóm cần hiểu nguồn phát cảnh báo, phạm vi cấu hình và cách xử lý cảnh báo có chủ đích.
+A project can establish a strict policy: every compiler warning is treated as an error, and the build must fail until the warning is resolved. This prevents new warnings from accumulating over time. However, to apply it effectively, a team must understand warning sources, configuration scopes, and how to handle warnings intentionally.
 
-## 1. Phân biệt lỗi biên dịch, cảnh báo và thông tin
+## 1. Distinguishing Compile Errors, Warnings, and Notes
 
-Compiler phát ra các chẩn đoán (*diagnostics*) khi phân tích mã nguồn. Có thể phân biệt khái quát:
+The compiler emits *diagnostics* when analyzing source code. Broadly, they can be distinguished as follows:
 
-| Loại thông báo | Ý nghĩa | Kết quả biên dịch thường gặp |
+| Message type | Meaning | Typical compilation outcome |
 |---|---|---|
-| Error | Mã nguồn vi phạm quy tắc khiến compiler không thể biên dịch thành công | Không tạo được đầu ra hợp lệ cho lần biên dịch đó |
-| Warning | Mã nguồn vẫn có thể hợp lệ nhưng có rủi ro hoặc cách dùng đáng xem xét | Thường vẫn tạo được bytecode nếu chưa bật chính sách fail-on-warning |
-| Note/Information | Thông tin bổ sung, ví dụ ghi chú về annotation processor hoặc thao tác compiler | Thường không làm build thất bại |
+| Error | Source code violates rules such that the compiler cannot compile successfully | No valid output produced for that compilation run |
+| Warning | Source code may still be valid but carries a risk or usage worth reviewing | Usually still produces bytecode unless a fail-on-warning policy is enabled |
+| Note/Information | Supplementary information, such as notes on annotation processors or compiler actions | Usually does not fail the build |
 
-Ví dụ lỗi biên dịch:
+Compile error example:
 
 ```java
 public class Example {
@@ -26,9 +26,9 @@ public class Example {
 }
 ```
 
-Compiler không thể gán một `String` cho biến `int`, nên đây là lỗi.
+The compiler cannot assign a `String` to an `int` variable, so this is an error.
 
-Ví dụ cảnh báo khi dùng API deprecated:
+Warning example when using a deprecated API:
 
 ```java
 @Deprecated
@@ -45,40 +45,40 @@ class Example {
 }
 ```
 
-Nếu compiler được yêu cầu phát cảnh báo deprecation, nó có thể cảnh báo khi mã sử dụng `OldFormatter`. Mã vẫn có thể biên dịch vì API chưa bị loại bỏ.
+If the compiler is instructed to emit deprecation warnings, it may warn when code uses `OldFormatter`. The code can still compile because the API has not been removed.
 
-Một cảnh báo không khẳng định chương trình chắc chắn sai. Nó chỉ ra một điểm có rủi ro, một quy ước nên tuân thủ hoặc một thay đổi API cần được theo dõi. Người phát triển cần đọc nội dung và quyết định cách xử lý.
+A warning does not assert that the program is definitely wrong. It points out a risky spot, a convention that should be followed, or an API change that should be tracked. Developers must read the message and decide how to address it.
 
-## 2. Vì sao nên quan tâm đến compiler warnings?
+## 2. Why Care About Compiler Warnings?
 
-Cảnh báo thường xuất hiện trước khi một vấn đề trở thành lỗi nghiêm trọng. Xử lý sớm giúp giảm chi phí sửa chữa và làm cho codebase dễ nâng cấp hơn.
+Warnings often appear before an issue becomes a serious bug. Addressing them early reduces fix costs and makes the codebase easier to upgrade.
 
-**Phát hiện lỗi tiềm ẩn.** Cảnh báo unchecked hoặc raw type có thể che giấu lỗi kiểu dữ liệu mà compiler không thể xác minh đầy đủ.
+**Catching latent bugs.** Unchecked or raw type warnings can hide type errors that the compiler cannot fully verify.
 
-**Theo dõi API sắp thay đổi.** Cảnh báo deprecated cho biết API không còn được khuyến nghị và có thể bị loại bỏ trong phiên bản tương lai.
+**Tracking upcoming API changes.** Deprecation warnings indicate an API is no longer recommended and may be removed in a future version.
 
-**Giữ mã nguồn rõ ràng.** Cảnh báo về tài nguyên, serialization hoặc cấu trúc điều khiển có thể giúp tránh lỗi khó phát hiện trong runtime.
+**Keeping code clean.** Warnings about resources, serialization, or control flow can help prevent hard-to-detect runtime bugs.
 
-**Ngăn nợ kỹ thuật tăng dần.** Nếu mỗi thay đổi mới đều thêm vài cảnh báo mà không được xử lý, sau một thời gian nhóm khó biết cảnh báo nào quan trọng và cảnh báo nào đã tồn tại từ lâu.
+**Preventing technical debt accumulation.** If every new change adds a few warnings left unresolved, over time the team loses track of which warnings matter and which have lingered for years.
 
-**Chuẩn bị cho nâng cấp JDK.** JDK mới có thể bổ sung cảnh báo hoặc thay đổi mức cảnh báo. Xử lý cảnh báo thường xuyên giúp việc nâng cấp compiler ít bất ngờ hơn.
+**Preparing for JDK upgrades.** Newer JDKs may add warnings or adjust warning levels. Addressing warnings regularly makes compiler upgrades less surprising.
 
-## 3. Các nhóm cảnh báo thường gặp của javac
+## 3. Common javac Warning Categories
 
-`javac` hỗ trợ các nhóm lint để kiểm tra những vấn đề cụ thể. Tùy phiên bản JDK, danh sách và chi tiết cảnh báo có thể khác nhau.
+`javac` supports lint categories to check specific issues. Depending on the JDK version, the list and details of warnings may differ.
 
-| Nhóm | Tình huống thường gặp | Điều cần xem xét |
+| Category | Common situation | What to consider |
 |---|---|---|
-| `deprecation` | Sử dụng API được đánh dấu `@Deprecated` | Tìm API thay thế hoặc xác nhận lý do tiếp tục dùng |
-| `unchecked` | Thao tác generic mà compiler không thể kiểm tra an toàn | Bổ sung kiểu, kiểm tra dữ liệu hoặc giới hạn cast |
-| `rawtypes` | Dùng kiểu generic mà bỏ tham số kiểu, ví dụ `List` thay vì `List<String>` | Khai báo type parameter rõ ràng |
-| `serial` | Lớp serializable thiếu `serialVersionUID` hoặc có vấn đề serialization liên quan | Xác định chính sách tương thích dữ liệu đã serialize |
-| `fallthrough` | Một `case` trong switch có thể rơi xuống `case` tiếp theo | Thêm `break`, `return` hoặc chú thích chủ đích |
-| `cast` | Cast dư thừa hoặc có dấu hiệu không cần thiết | Loại bỏ cast hoặc kiểm tra kiểu thực tế |
-| `try` | Tài nguyên hoặc cấu trúc try-with-resources có vấn đề | Đóng tài nguyên đúng cách và xem xét cấu trúc xử lý |
-| `rawtypes`/`unchecked` | Dùng collection không có kiểu cụ thể hoặc cast không được kiểm tra | Dùng generic và API có kiểu an toàn |
+| `deprecation` | Using an API marked `@Deprecated` | Find a replacement API or confirm reasons for continued use |
+| `unchecked` | Generic operations the compiler cannot safely verify | Add type parameters, validate data, or narrow casts |
+| `rawtypes` | Using generic types without type arguments, e.g., `List` instead of `List<String>` | Declare type parameters explicitly |
+| `serial` | Serializable class missing `serialVersionUID` or related serialization issues | Determine serialized data compatibility policy |
+| `fallthrough` | A `case` in a switch may fall through to the next `case` | Add `break`, `return`, or intentional annotation/comment |
+| `cast` | Redundant cast or signs of an unnecessary cast | Remove cast or verify actual type |
+| `try` | Resource or try-with-resources structure issues | Close resources properly and review handling structure |
+| `rawtypes`/`unchecked` | Using untyped collections or unchecked casts | Use generics and type-safe APIs |
 
-Ví dụ raw type:
+Raw type example:
 
 ```java
 import java.util.ArrayList;
@@ -93,9 +93,9 @@ class Names {
 }
 ```
 
-Danh sách không chỉ rõ kiểu phần tử. Một đoạn mã khác có thể thêm đối tượng không phải `String`, sau đó việc ép kiểu khi đọc sẽ gây lỗi runtime.
+The list does not specify an element type. Another piece of code could add a non-`String` object, causing a runtime error when casting on read.
 
-Nên viết:
+Prefer writing:
 
 ```java
 import java.util.ArrayList;
@@ -110,78 +110,78 @@ class Names {
 }
 ```
 
-Khai báo generic giúp compiler kiểm tra kiểu phần tử và làm rõ ý định của mã nguồn.
+Declaring generics lets the compiler check element types and clarifies the code's intent.
 
-## 4. Bật cảnh báo với javac
+## 4. Enabling Warnings with javac
 
-`javac` cung cấp tùy chọn `-Xlint` để bật các nhóm cảnh báo bổ sung.
+`javac` provides the `-Xlint` option to enable additional warning categories.
 
-### Bật tất cả cảnh báo lint
+### Enabling All Lint Warnings
 
 ```bash
 javac -Xlint:all -d out/classes src/com/example/Main.java
 ```
 
-`-Xlint:all` yêu cầu compiler phát các cảnh báo lint thuộc những nhóm được phiên bản compiler hỗ trợ. Đây là cách hữu ích để xem codebase đang có những vấn đề nào trước khi áp dụng chính sách fail-on-warning.
+`-Xlint:all` instructs the compiler to emit lint warnings across all categories supported by the compiler version. This is useful for surveying what issues exist in a codebase before enforcing a fail-on-warning policy.
 
-### Chỉ bật một số nhóm
+### Enabling Only Selected Categories
 
 ```bash
 javac -Xlint:deprecation,unchecked,rawtypes -d out/classes src/com/example/Main.java
 ```
 
-Lệnh trên tập trung vào việc sử dụng API deprecated, thao tác unchecked và raw type. Cách này phù hợp khi nhóm muốn áp dụng từng bước hoặc chỉ quan tâm một số nhóm cảnh báo.
+The command above focuses on deprecated API usage, unchecked operations, and raw types. This fits teams wanting incremental adoption or focusing on specific warning categories.
 
-### Tắt một nhóm cụ thể
+### Disabling a Specific Category
 
-Có thể kết hợp các nhóm được bật và tắt:
+Enabled and disabled categories can be combined:
 
 ```bash
 javac -Xlint:all,-serial -d out/classes src/com/example/Main.java
 ```
 
-Ví dụ này bật các nhóm lint rồi tắt riêng nhóm `serial`. Việc tắt nhóm nên có lý do và phạm vi rõ ràng. Không nên tắt hàng loạt chỉ để build không còn hiển thị cảnh báo.
+This example enables lint categories and specifically disables the `serial` category. Disabling a category should have a clear reason and narrow scope. Do not disable categories wholesale just to stop the build from displaying warnings.
 
-### Xem chi tiết cảnh báo
+### Viewing Detailed Warnings
 
-Một số cảnh báo mặc định chỉ hiển thị vị trí và thông điệp ngắn. Có thể dùng:
+Some warnings display only a location and brief message by default. You can use:
 
 ```bash
 javac -Xlint:deprecation -Xdiags:verbose -d out/classes src/com/example/Main.java
 ```
 
-`-Xdiags:verbose` yêu cầu định dạng chẩn đoán chi tiết hơn. Tùy phiên bản JDK, thông tin cụ thể có thể khác.
+`-Xdiags:verbose` requests more verbose diagnostic formatting. Specific output varies by JDK version.
 
-## 5. Coi cảnh báo là lỗi với javac
+## 5. Treating Warnings as Errors with javac
 
-Tùy chọn `-Werror` yêu cầu compiler thất bại nếu phát sinh cảnh báo:
+The `-Werror` option tells the compiler to fail if any warnings are emitted:
 
 ```bash
 javac -Xlint:all -Werror -d out/classes src/com/example/Main.java
 ```
 
-Với cấu hình này, cảnh báo lint cũng có thể khiến lần biên dịch thất bại. Nhóm có thể dùng nó để thiết lập quy tắc: code mới không được đưa thêm cảnh báo vào build.
+With this configuration, lint warnings also cause compilation to fail. Teams can use it to enforce a rule: new code must not introduce warnings into the build.
 
-Không nên bật `-Werror` một cách bất ngờ trên một codebase đang có nhiều cảnh báo cũ. Trước tiên, hãy chạy với `-Xlint:all`, thu thập danh sách cảnh báo, xử lý hoặc lập kế hoạch cho phần nợ kỹ thuật hiện hữu, rồi mới bật fail-on-warning.
+Do not enable `-Werror` abruptly on a codebase with many existing warnings. First run with `-Xlint:all`, collect the warning list, fix or plan for existing technical debt, and only then turn on fail-on-warning.
 
-### `-nowarn` không phải cách xử lý cảnh báo tốt
+### `-nowarn` Is Not a Good Way to Handle Warnings
 
-`-nowarn` yêu cầu compiler không phát thông báo cảnh báo. Nó có thể làm log sạch hơn nhưng cũng che khuất vấn đề. Khi nhóm muốn giữ cảnh báo hữu ích và chỉ ngăn một số nhóm cụ thể, hãy cấu hình `-Xlint` có chọn lọc hoặc sửa mã nguồn.
+`-nowarn` tells the compiler not to emit warning messages. It may make logs look cleaner, yet it hides issues. When a team wants to keep useful warnings and suppress only specific categories, configure `-Xlint` selectively or fix the source code.
 
-## 6. Xử lý cảnh báo trong mã nguồn
+## 6. Handling Warnings in Source Code
 
-Thứ tự ưu tiên nên là:
+The order of priority should be:
 
-1. Sửa nguyên nhân để mã nguồn không còn cảnh báo.
-2. Dùng API thay thế nếu API cũ đã deprecated.
-3. Bổ sung kiểu dữ liệu hoặc kiểm tra an toàn nếu cảnh báo liên quan đến generic/cast.
-4. Chỉ suppress khi có lý do kỹ thuật rõ ràng và phạm vi suppress nhỏ nhất.
+1. Fix the underlying cause so the source code no longer emits warnings.
+2. Use a replacement API if the old API is deprecated.
+3. Add type parameters or safety checks if the warning relates to generics/casts.
+4. Suppress only when there is a clear technical justification and with the smallest possible scope.
 
-Ví dụ, nếu dùng API deprecated, hãy tìm API thay thế được tài liệu đề xuất. Nếu vẫn phải tương thích với thư viện cũ, có thể cô lập việc gọi API cũ trong một adapter thay vì để cảnh báo lan khắp codebase.
+For example, if using a deprecated API, look for the replacement recommended in documentation. If compatibility with an older library is still required, isolate calls to the old API inside an adapter rather than letting warnings spread across the codebase.
 
-### Dùng `@SuppressWarnings` có phạm vi hẹp
+### Using Narrowly Scoped `@SuppressWarnings`
 
-Java cho phép suppress một số cảnh báo tại declaration:
+Java allows suppressing certain warnings on declarations:
 
 ```java
 @SuppressWarnings("deprecation")
@@ -190,9 +190,9 @@ String legacyFormat(String value) {
 }
 ```
 
-Chỉ method gọi API cũ bị suppress. Các method khác vẫn chịu chính sách cảnh báo bình thường.
+Only the method calling the old API is suppressed. Other methods remain subject to normal warning rules.
 
-Với unchecked cast, cần giải thích vì sao cast an toàn:
+For unchecked casts, explain why the cast is safe:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -201,13 +201,13 @@ static <T> T readValue(Object value) {
 }
 ```
 
-Đoạn code này chỉ minh họa cú pháp. Trong thực tế, nếu không có kiểm tra hoặc hợp đồng kiểu dữ liệu đáng tin cậy, suppress không làm cast trở nên an toàn. Nên cân nhắc thiết kế API có kiểu rõ ràng hoặc kiểm tra kiểu trước khi cast.
+This snippet only illustrates syntax. In practice, without reliable runtime checks or type contracts, suppressing does not make a cast safe. Consider designing type-safe APIs or checking types before casting.
 
-Không nên đặt `@SuppressWarnings("all")` ở cấp package, class hoặc module chỉ để làm mất cảnh báo. Cách đó làm giảm khả năng phát hiện vấn đề mới.
+Do not put `@SuppressWarnings("all")` at the package, class, or module level just to silence warnings. Doing so reduces the ability to catch new issues.
 
-## 7. Cấu hình cảnh báo trong Gradle
+## 7. Configuring Warnings in Gradle
 
-Với dự án dùng plugin Java, Gradle tạo các task kiểu `JavaCompile`. Có thể cấu hình compiler options cho tất cả task biên dịch Java.
+For projects using the Java plugin, Gradle creates tasks of type `JavaCompile`. Compiler options can be configured for all Java compilation tasks.
 
 ### Groovy DSL
 
@@ -217,9 +217,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-`withType(JavaCompile)` chọn các task biên dịch Java. `configureEach` cấu hình theo cơ chế lazy, phù hợp với Gradle task configuration. Hai đối số được chuyển cho `javac` khi task biên dịch thực thi.
+`withType(JavaCompile)` selects Java compilation tasks. `configureEach` configures them lazily, aligning with Gradle task configuration practices. Both arguments are passed to `javac` when the compilation task executes.
 
-Nếu muốn chỉ bật cảnh báo mà chưa fail build:
+To enable warnings without failing the build yet:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -227,11 +227,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Sau khi xử lý cảnh báo hiện có, thêm `-Werror` để nâng chính sách lên mức nghiêm ngặt.
+After resolving existing warnings, add `-Werror` to elevate the policy to strict mode.
 
 ### Kotlin DSL
 
-Trong `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -241,11 +241,11 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Kotlin DSL dùng cú pháp generic của Kotlin, còn compiler arguments vẫn là tùy chọn của `javac`.
+Kotlin DSL uses Kotlin generic syntax, while the compiler arguments remain `javac` options.
 
-### Cấu hình theo task hoặc module
+### Configuring Per Task or Module
 
-Không phải lúc nào cũng nên áp dụng chính sách giống nhau cho mọi source set. Ví dụ, dự án có mã nguồn chính, mã kiểm thử và mã được sinh tự động. Có thể cấu hình riêng:
+It is not always right to apply the exact same policy to every source set. For instance, a project has main code, test code, and automatically generated code. They can be configured separately:
 
 ```groovy
 tasks.named('compileJava', JavaCompile) {
@@ -257,13 +257,13 @@ tasks.named('compileTestJava', JavaCompile) {
 }
 ```
 
-Ví dụ này áp dụng `-Werror` cho mã chính nhưng chỉ bật lint cho mã kiểm thử. Cần dùng chính sách nhất quán theo mục tiêu của tổ chức; việc cấu hình khác nhau chỉ nên phản ánh lý do thực tế như mã legacy hoặc generator chưa thể sửa.
+This example applies `-Werror` to main code while only enabling lint for test code. Apply a consistent policy according to organizational goals; differing configurations should only reflect real constraints such as legacy code or generators that cannot yet be fixed.
 
-Trong build nhiều project, cấu hình ở root không tự động áp dụng cho mọi subproject trừ khi logic được đặt trong convention plugin hoặc được cấu hình rõ cho từng project. Nên tránh giả định rằng một đoạn `tasks.withType` ở root đã điều khiển tất cả project con.
+In multi-project builds, configuration at the root does not automatically apply to every subproject unless the logic is placed in a convention plugin or configured explicitly for each project. Avoid assuming a `tasks.withType` block in the root controls all subprojects.
 
-## 8. Cấu hình cảnh báo trong Maven
+## 8. Configuring Warnings in Maven
 
-Maven Compiler Plugin cung cấp các tham số cấu hình compiler. Ví dụ:
+The Maven Compiler Plugin provides compiler configuration parameters. For example:
 
 ```xml
 <build>
@@ -285,14 +285,14 @@ Maven Compiler Plugin cung cấp các tham số cấu hình compiler. Ví dụ:
 </build>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `release`: chọn phiên bản Java API và bytecode đích.
-- `showWarnings`: yêu cầu Maven Compiler Plugin hiển thị cảnh báo compiler.
-- `failOnWarning`: làm build thất bại khi compiler phát cảnh báo.
-- `compilerArgs`: truyền thêm tùy chọn trực tiếp cho compiler, ở đây là `-Xlint:all`.
+- `release`: selects the target Java API and bytecode version.
+- `showWarnings`: instructs the Maven Compiler Plugin to display compiler warnings.
+- `failOnWarning`: fails the build when the compiler emits warnings.
+- `compilerArgs`: passes additional options directly to the compiler, here `-Xlint:all`.
 
-`failOnWarning` là tùy chọn của Maven Compiler Plugin. Có thể dùng nó để thể hiện chính sách ở cấp plugin. Một cách khác là truyền `-Werror` trực tiếp cho `javac` qua `compilerArgs`:
+`failOnWarning` is a Maven Compiler Plugin option. It can be used to express the policy at the plugin level. Alternatively, `-Werror` can be passed directly to `javac` via `compilerArgs`:
 
 ```xml
 <compilerArgs>
@@ -301,13 +301,13 @@ Maven Compiler Plugin cung cấp các tham số cấu hình compiler. Ví dụ:
 </compilerArgs>
 ```
 
-Nên chọn một cách thể hiện chính sách fail-on-warning phù hợp với phiên bản plugin và compiler của dự án, tránh cấu hình trùng lặp không cần thiết. Khi dùng compiler không phải `javac`, cần kiểm tra tùy chọn tương ứng có được hỗ trợ hay không.
+Choose one way to express the fail-on-warning policy suited to the project's plugin and compiler versions, avoiding redundant duplicate settings. When using a compiler other than `javac`, check whether the corresponding options are supported.
 
-### Quản lý cấu hình Maven ở POM cha
+### Managing Maven Configuration in the Parent POM
 
-Với Maven multi-module, có thể đặt cấu hình plugin trong `pluginManagement` của parent POM để các module con kế thừa phiên bản và cấu hình. Tuy nhiên, `pluginManagement` chủ yếu cung cấp cấu hình quản lý; plugin chỉ được thực thi trong module khi được khai báo/áp dụng theo cấu trúc build tương ứng.
+In multi-module Maven builds, plugin configuration can be placed in the parent POM's `pluginManagement` so child modules inherit the version and configuration. However, `pluginManagement` mainly provides managed configuration; a plugin is only executed in a module when declared/applied according to the corresponding build structure.
 
-Ví dụ:
+For example:
 
 ```xml
 <build>
@@ -331,138 +331,138 @@ Ví dụ:
 </build>
 ```
 
-Các module có thể khai báo plugin trong `<build><plugins>` để sử dụng cấu hình được quản lý. Cách tổ chức này giúp giữ version và warning policy nhất quán trong reactor.
+Modules can declare the plugin in `<build><plugins>` to use the managed configuration. This organization keeps versions and warning policies consistent across the reactor.
 
-## 9. Phân biệt cảnh báo javac với cảnh báo của Gradle
+## 9. Distinguishing javac Warnings from Gradle Warnings
 
-Gradle có hệ thống cảnh báo riêng. Ví dụ, Gradle có thể cảnh báo một API build script sắp bị loại bỏ, một plugin dùng API deprecated hoặc một tính năng build không còn được khuyến nghị.
+Gradle has its own warning system. For example, Gradle may warn about a build script API about to be removed, a plugin using deprecated APIs, or a build feature no longer recommended.
 
-Đây là cảnh báo của build tool, không phải compiler warning do `javac` phát ra.
+These are build tool warnings, not compiler warnings emitted by `javac`.
 
-Có thể điều khiển mức hiển thị cảnh báo Gradle bằng:
+Gradle warning visibility can be controlled via:
 
 ```bash
 ./gradlew build --warning-mode=all
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew build --warning-mode=fail
 ```
 
-Các chế độ phổ biến:
+Common modes:
 
-| Warning mode | Hành vi |
+| Warning mode | Behavior |
 |---|---|
-| `all` | Hiển thị tất cả cảnh báo Gradle |
-| `summary` | Tổng hợp cảnh báo theo mặc định thông thường |
-| `none` | Không hiển thị cảnh báo Gradle |
-| `fail` | Hiển thị cảnh báo và làm build thất bại nếu Gradle phát cảnh báo thuộc hệ thống warning của nó |
+| `all` | Displays all Gradle warnings |
+| `summary` | Summarizes warnings as the typical default |
+| `none` | Hides Gradle warnings |
+| `fail` | Displays warnings and fails the build if Gradle emits warnings from its warning system |
 
-Có thể cấu hình trong `gradle.properties`:
+It can be configured in `gradle.properties`:
 
 ```properties
 org.gradle.warning.mode=all
 ```
 
-`--warning-mode=fail` không thay thế `-Werror` cho compiler. Ngược lại, `-Werror` không tự làm build thất bại vì mọi cảnh báo deprecation do Gradle hoặc plugin Gradle phát ra. Nếu tổ chức muốn kiểm soát cả hai, cần cấu hình riêng cho compiler và Gradle.
+`--warning-mode=fail` does not replace `-Werror` for the compiler. Conversely, `-Werror` does not fail the build for deprecation warnings emitted by Gradle or Gradle plugins. If an organization wants to enforce both, configure the compiler and Gradle separately.
 
-## 10. Cảnh báo từ annotation processor và mã được sinh
+## 10. Warnings from Annotation Processors and Generated Code
 
-Một số dự án dùng annotation processor để sinh mã hoặc kiểm tra source, ví dụ processor tạo metamodel, mapper hoặc mã serialization. Compiler có thể phát cảnh báo từ:
+Some projects use annotation processors to generate code or validate sources, such as processors creating metamodels, mappers, or serialization code. The compiler may emit warnings from:
 
-- Mã nguồn do lập trình viên viết.
-- Annotation processor.
-- Mã nguồn được sinh tự động.
-- Tùy chọn compiler hoặc cấu hình processing.
+- Source code written by developers.
+- Annotation processors.
+- Automatically generated source code.
+- Compiler options or processing configuration.
 
-Khi bật `-Werror`, một cảnh báo từ processor cũng có thể làm compilation thất bại nếu nó được báo như compiler warning. Vì vậy, khi build bắt đầu fail sau khi bật chính sách, hãy xác định warning đến từ file nào và thành phần nào phát ra.
+When `-Werror` is enabled, a warning from a processor can also cause compilation to fail if reported as a compiler warning. Therefore, when a build starts failing after enabling the policy, determine which file and which component emitted the warning.
 
-Nếu mã được sinh có cảnh báo, nên xem có thể nâng cấp hoặc cấu hình generator để tạo mã sạch hơn không. Nếu chưa thể sửa ngay, có thể tách source set hoặc task để áp dụng chính sách phù hợp, nhưng cần tránh làm cho mã ứng dụng do con người viết mất kiểm soát cảnh báo.
+If generated code has warnings, check whether the generator can be upgraded or configured to emit cleaner code. If it cannot be fixed immediately, source sets or tasks can be separated to apply appropriate policies, while avoiding letting human-written application code lose warning enforcement.
 
-Không nên dùng một cấu hình suppress toàn cục để che mọi cảnh báo từ generated source nếu việc đó cũng che cảnh báo của mã nguồn chính.
+Do not use a global suppression setting to hide all warnings from generated sources if doing so also hides warnings in main source code.
 
-## 11. Chính sách fail-on-warning nên được triển khai theo giai đoạn
+## 11. Fail-on-Warning Policy Should Be Rolled Out in Phases
 
-Một codebase lâu năm có thể có hàng trăm cảnh báo. Nếu bật `-Werror` ngay, build có thể thất bại trên diện rộng và nhóm khó phân biệt cảnh báo mới với nợ kỹ thuật cũ.
+A long-lived codebase may have hundreds of warnings. Turning on `-Werror` immediately can break builds broadly and make it hard to separate new warnings from old technical debt.
 
-Một lộ trình thực tế:
+A practical roadmap:
 
-### Giai đoạn 1: quan sát
+### Phase 1: Observe
 
-Bật `-Xlint:all` hoặc các nhóm cảnh báo phù hợp nhưng chưa bật `-Werror`. Thu thập log trên máy phát triển và CI để biết loại cảnh báo nào xuất hiện, module nào phát ra và tần suất ra sao.
+Enable `-Xlint:all` or appropriate warning categories without `-Werror`. Collect logs on developer machines and CI to see which warning types appear, which modules emit them, and how frequently.
 
-### Giai đoạn 2: lập baseline
+### Phase 2: Establish a Baseline
 
-Ghi nhận các cảnh báo hiện hữu. Có thể xử lý theo nhóm hoặc module, ưu tiên cảnh báo có nguy cơ runtime cao, API bị loại bỏ và cảnh báo liên quan đến kiểu không an toàn.
+Record existing warnings. Address them by category or module, prioritizing warnings with high runtime risk, removed APIs, and unsafe type warnings.
 
-### Giai đoạn 3: ngăn cảnh báo mới
+### Phase 3: Prevent New Warnings
 
-Đặt chính sách cho phần mã mới hoặc module đã được làm sạch. CI phải thất bại khi thay đổi mới đưa thêm cảnh báo vào phạm vi kiểm soát. Nếu công cụ không hỗ trợ baseline trực tiếp theo cách nhóm cần, có thể chia phạm vi compiler task hoặc dùng quy trình kiểm tra riêng.
+Enforce the policy on new code or already-cleaned modules. CI must fail when a new change introduces warnings into the enforced scope. If the tool does not directly support a baseline the way the team needs, split compiler task scopes or use a separate verification step.
 
-### Giai đoạn 4: mở rộng
+### Phase 4: Expand
 
-Khi các module đã sạch, áp dụng `-Werror` rộng hơn và thống nhất policy trong convention plugin hoặc parent POM.
+Once modules are clean, apply `-Werror` more broadly and unify the policy in a convention plugin or parent POM.
 
-### Giai đoạn 5: duy trì
+### Phase 5: Maintain
 
-Khi nâng JDK hoặc plugin, xem xét cảnh báo mới, xử lý thay đổi API và cập nhật baseline có kiểm soát. Không nên hạ warning policy chỉ vì một lần nâng cấp tạo ra cảnh báo mới mà chưa phân tích nguyên nhân.
+When upgrading JDKs or plugins, review new warnings, address API changes, and update the baseline in a controlled manner. Do not weaken the warning policy simply because an upgrade surfaced new warnings without analyzing their cause.
 
-## 12. Nên xử lý cảnh báo mới hay suppress?
+## 12. Fix New Warnings or Suppress Them?
 
-Hãy phân loại cảnh báo trước khi quyết định:
+Classify the warning before deciding:
 
-| Tình huống | Hướng xử lý ưu tiên |
+| Situation | Preferred approach |
 |---|---|
-| API deprecated có API thay thế | Chuyển sang API mới |
-| Raw type hoặc unchecked cast do code tự viết | Bổ sung generic, kiểm tra kiểu hoặc thay đổi API |
-| Thiếu `serialVersionUID` | Xác định nhu cầu serialization và khai báo version phù hợp |
-| Cảnh báo từ thư viện bên ngoài | Nâng phiên bản hoặc kiểm tra cách gọi API; không sửa code thư viện trong dependency cache |
-| Cảnh báo từ generated source | Cập nhật generator hoặc cô lập source set nếu cần |
-| Cảnh báo là chủ đích và không thể loại bỏ | Suppress ở phạm vi hẹp, kèm giải thích và kiểm thử |
+| Deprecated API has a replacement | Switch to the new API |
+| Raw type or unchecked cast in self-written code | Add generics, type checks, or revise the API |
+| Missing `serialVersionUID` | Determine serialization needs and declare an appropriate version |
+| Warning from an external library | Upgrade version or inspect API call site; do not edit library code in dependency cache |
+| Warning from generated sources | Update generator or isolate source set if necessary |
+| Warning is intentional and cannot be eliminated | Suppress with a narrow scope, accompanied by explanation and tests |
 
-Một suppress hợp lý nên giúp người đọc hiểu vì sao cảnh báo được chấp nhận. Ví dụ:
+A justifiable suppression should help readers understand why the warning is accepted. For example:
 
 ```java
-@SuppressWarnings("unchecked") // Kiểu được kiểm tra tại boundary khi đọc dữ liệu.
+@SuppressWarnings("unchecked") // Type is validated at the boundary when reading data.
 Map<String, Object> asMap(Object value) {
     return (Map<String, Object>) value;
 }
 ```
 
-Comment không thay thế kiểm tra thực tế. Nếu dữ liệu không được xác thực trước, cast vẫn có thể sai. Nên đặt suppress càng gần thao tác gây cảnh báo càng tốt và bảo đảm có test cho điều kiện an toàn.
+A comment does not replace actual validation. If the data is not validated beforehand, the cast can still fail. Place suppressions as close as possible to the warning-producing operation and ensure tests cover the safety condition.
 
-## 13. Không nhầm warning policy với static analysis
+## 13. Do Not Confuse Warning Policy with Static Analysis
 
-Compiler warnings là một lớp kiểm tra. Dự án có thể cần thêm công cụ static analysis như Checkstyle, PMD, SpotBugs hoặc Error Prone để kiểm tra quy tắc phong cách, lỗi logic tiềm ẩn và mẫu code nguy hiểm.
+Compiler warnings are one layer of verification. A project may also need static analysis tools such as Checkstyle, PMD, SpotBugs, or Error Prone to check style rules, potential logic bugs, and dangerous code patterns.
 
-| Công cụ/cơ chế | Phạm vi chính |
+| Tool/mechanism | Primary scope |
 |---|---|
-| `javac -Xlint` | Các cảnh báo do Java compiler hỗ trợ |
-| `javac -Werror` | Nâng compiler warnings thành lỗi biên dịch |
-| Gradle warning mode | Cảnh báo do Gradle/build logic phát ra |
-| Maven Compiler Plugin `failOnWarning` | Chính sách fail khi compiler phát cảnh báo trong plugin |
-| Checkstyle | Quy tắc định dạng, naming và style |
-| PMD | Mẫu code và một số vấn đề thiết kế/logic |
-| SpotBugs | Phân tích bytecode để tìm lỗi tiềm ẩn |
-| Error Prone | Kiểm tra bổ sung trong quá trình biên dịch Java |
+| `javac -Xlint` | Warnings supported by the Java compiler |
+| `javac -Werror` | Elevates compiler warnings to compile errors |
+| Gradle warning mode | Warnings emitted by Gradle/build logic |
+| Maven Compiler Plugin `failOnWarning` | Policy failing the build when the compiler emits warnings in the plugin |
+| Checkstyle | Formatting, naming, and style rules |
+| PMD | Code patterns and certain design/logic issues |
+| SpotBugs | Bytecode analysis to find potential bugs |
+| Error Prone | Additional checks during Java compilation |
 
-Một build có thể sạch compiler warnings nhưng vẫn có lỗi mà static analysis phát hiện. Ngược lại, bật nhiều công cụ cùng lúc không có nghĩa tất cả cảnh báo đều có cùng mức độ nghiêm trọng. Mỗi công cụ nên có policy và cách xử lý riêng.
+A build can be clean of compiler warnings yet still contain bugs detected by static analysis. Conversely, enabling multiple tools at once does not mean all warnings carry the same severity. Each tool should have its own policy and handling workflow.
 
-## 14. Tác động của JDK và compiler version
+## 14. Impact of JDK and Compiler Version
 
-Danh sách cảnh báo phụ thuộc vào compiler đang được dùng. Nếu máy phát triển dùng JDK 17 nhưng CI dùng JDK 21, hai môi trường có thể phát ra tập cảnh báo khác nhau.
+The set of emitted warnings depends on the compiler in use. If developer machines run JDK 17 while CI runs JDK 21, the two environments may emit different sets of warnings.
 
-Với Gradle, cần phân biệt JVM chạy Gradle với Java toolchain dùng để biên dịch. Một Gradle daemon có thể chạy trên JDK khác với JDK compiler được toolchain chọn. Vì vậy, hãy xác định toolchain của task `JavaCompile` khi điều tra warning khác nhau.
+With Gradle, distinguish the JVM running Gradle from the Java toolchain used to compile. A Gradle daemon may run on a different JDK from the compiler JDK selected by the toolchain. Therefore, inspect the toolchain of the `JavaCompile` task when investigating differing warnings.
 
-Với Maven, kiểm tra Java home chạy Maven và cấu hình compiler/toolchain nếu dự án sử dụng Maven Toolchains. `mvn -version` cho biết JVM chạy Maven; cấu hình compiler có thể chọn một JDK khác.
+With Maven, inspect the Java home running Maven and compiler/toolchain settings if the project uses Maven Toolchains. `mvn -version` shows the JVM running Maven; compiler configuration may select another JDK.
 
-Để build ổn định, nên thống nhất JDK/compiler version trong IDE, local script và CI. Dùng `--release` hoặc cấu hình `<release>` để xác định Java API và bytecode đích; lựa chọn này không tự đảm bảo mọi máy dùng cùng compiler version, vì vậy vẫn cần toolchain hoặc môi trường JDK được quản lý.
+For build stability, standardize JDK/compiler versions across IDEs, local scripts, and CI. Use `--release` or `<release>` configuration to pin target Java APIs and bytecode; this option does not by itself guarantee every machine uses the same compiler version, so a toolchain or managed JDK environment is still needed.
 
-## 15. Ví dụ một lỗi xuất hiện sau khi bật `-Werror`
+## 15. Example Error After Enabling `-Werror`
 
-Giả sử trước đây build chạy thành công. Sau khi thêm:
+Suppose a build previously succeeded. After adding:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -470,14 +470,14 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-build thất bại với cảnh báo unchecked:
+the build fails with an unchecked warning:
 
 ```text
 warning: [unchecked] unchecked conversion
 error: warnings found and -Werror specified
 ```
 
-Nguyên nhân có thể là một method trả về collection raw type:
+The cause might be a method returning a raw type collection:
 
 ```java
 List values() {
@@ -485,7 +485,7 @@ List values() {
 }
 ```
 
-Sửa bằng cách khai báo kiểu rõ ràng:
+Fix by declaring explicit types:
 
 ```java
 List<String> values() {
@@ -493,71 +493,71 @@ List<String> values() {
 }
 ```
 
-Nếu method phải giữ API cũ vì tương thích, hãy cô lập phần chuyển đổi và thêm kiểm tra. Chỉ suppress khi có cơ sở chứng minh thao tác an toàn.
+If the method must preserve an old API for compatibility, isolate the conversion and add validation. Suppress only when there is a sound basis proving the operation is safe.
 
-Khi sửa xong, chạy lại đúng task biên dịch. Nếu warning vẫn còn, xem file và dòng mà compiler chỉ ra; có thể warning đến từ một source khác hoặc annotation processor.
+After fixing, re-run the exact compilation task. If the warning remains, check the file and line indicated by the compiler; the warning might originate from another source or an annotation processor.
 
-## 16. Cách điều tra warning trong Gradle
+## 16. How to Investigate Warnings in Gradle
 
-Khi build fail vì compiler warning:
+When a build fails due to compiler warnings:
 
-1. Xác định task thất bại, ví dụ `:app:compileJava` hoặc `:domain:compileTestJava`.
-2. Đọc dòng cảnh báo đầu tiên, xác định category trong dấu ngoặc vuông nếu có.
-3. Xác định compiler arguments đang được truyền vào task.
-4. Kiểm tra JDK/toolchain thực tế.
-5. Xác định warning đến từ source, generated source hay processor.
-6. Sửa mã hoặc suppress có chủ đích.
-7. Chạy lại task và kiểm tra các task liên quan.
+1. Identify the failing task, e.g., `:app:compileJava` or `:domain:compileTestJava`.
+2. Read the first warning line and note the category in square brackets if present.
+3. Inspect the compiler arguments passed to the task.
+4. Check the actual JDK/toolchain.
+5. Determine whether the warning comes from sources, generated sources, or a processor.
+6. Fix the code or suppress intentionally.
+7. Re-run the task and check related tasks.
 
-Có thể dùng:
+You can use:
 
 ```bash
 ./gradlew :app:compileJava --info
 ```
 
-Log `--info` có thể cung cấp thêm thông tin về task và quá trình thực thi. Với cấu hình compiler, xem `options.compilerArgs` trong build logic hoặc convention plugin áp dụng cho module.
+`--info` logs can provide additional details about the task and execution. For compiler configuration, inspect `options.compilerArgs` in build logic or convention plugins applied to the module.
 
-Nếu warning xuất hiện ở nhiều module, hãy kiểm tra cấu hình tập trung trong root build hoặc convention plugin để xác định policy được áp dụng từ đâu.
+If warnings appear across multiple modules, inspect centralized configuration in the root build or convention plugin to see where the policy is applied.
 
-## 17. Cách điều tra warning trong Maven
+## 17. How to Investigate Warnings in Maven
 
-Với Maven, xác định module và goal compiler bị lỗi. Có thể chạy:
+With Maven, identify the failing module and compiler goal. You can run:
 
 ```bash
 mvn -pl app -am -DskipTests compile
 ```
 
-Lệnh trên yêu cầu Maven build module `app` cùng các module cần thiết trong reactor, dừng ở giai đoạn compile. `-DskipTests` bỏ qua thực thi test nhưng không nhất thiết bỏ qua test compilation trong mọi cấu hình; nếu chỉ cần compile mã chính, gọi goal `compile` như ví dụ.
+This command tells Maven to build module `app` and its required reactor dependencies, stopping at the compile phase. `-DskipTests` skips test execution but does not necessarily skip test compilation in every configuration; if you only need to compile main code, invoke the `compile` goal as shown.
 
-Kiểm tra cấu hình compiler hiệu lực bằng:
+Check the effective compiler configuration with:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Để xác nhận compiler version và Java home của Maven:
+To confirm the compiler version and Maven's Java home:
 
 ```bash
 mvn -version
 ```
 
-Đọc log compiler để phân biệt cảnh báo do `javac`, cảnh báo do plugin Maven hoặc cảnh báo từ plugin khác trong lifecycle. Không nên suppress một cảnh báo compiler bằng cách tắt warning của toàn Maven build.
+Read compiler logs to distinguish `javac` warnings from Maven plugin warnings or warnings from other lifecycle plugins. Do not suppress a compiler warning by silencing warnings across the entire Maven build.
 
-## 18. Chính sách cảnh báo trong dự án nhiều module
+## 18. Warning Policy in Multi-Module Projects
 
-Với build nhiều module, nên xác định policy ở cấp tổ chức hoặc convention plugin thay vì để mỗi module tùy ý cấu hình.
+In multi-module builds, define the policy at the organization or convention plugin level instead of letting each module configure arbitrarily.
 
-Một chính sách có thể gồm:
+A policy may cover:
 
-- JDK/toolchain được hỗ trợ.
-- Nhóm `-Xlint` được bật.
-- Module nào bắt buộc `-Werror`.
-- Cách xử lý source code được sinh.
-- Quy tắc suppress và yêu cầu giải thích.
-- Cách cập nhật baseline khi nâng JDK.
-- Cách CI thực thi policy.
+- Supported JDK/toolchain.
+- Enabled `-Xlint` categories.
+- Which modules mandate `-Werror`.
+- How generated source code is handled.
+- Suppression rules and justification requirements.
+- How the baseline is updated when upgrading JDKs.
+- How CI enforces the policy.
 
-Ví dụ convention plugin Gradle có thể áp dụng:
+Example Gradle convention plugin that can be applied:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -565,35 +565,35 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Các module áp dụng convention plugin sẽ nhận cùng cấu hình. Nếu module legacy chưa sẵn sàng, có thể tạo lộ trình riêng và ghi rõ phạm vi ngoại lệ, sau đó loại bỏ ngoại lệ khi codebase được làm sạch.
+Modules applying the convention plugin receive the same configuration. If legacy modules are not ready, establish a separate roadmap and clearly document exception scopes, then remove exceptions once the codebase is cleaned up.
 
-Không nên có nhiều cấu hình compiler rời rạc khiến cùng một source set nhận đối số mâu thuẫn. Hãy có một nơi sở hữu warning policy và kiểm tra các plugin/convention khác có đang bổ sung hoặc loại bỏ compiler argument hay không.
+Avoid having scattered compiler configurations that feed conflicting arguments to the same source set. Have one owner for the warning policy and check whether other plugins/conventions add or remove compiler arguments.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Mọi warning đều chứng minh chương trình sai | Warning chỉ ra rủi ro hoặc cách dùng cần xem xét; cần đọc ngữ cảnh. |
-| `-Werror` bật tất cả nhóm lint | `-Werror` nâng warning thành lỗi; `-Xlint` quyết định các nhóm lint cần phát. |
-| `-Xlint:all` và `-Werror` là một tùy chọn | Một tùy chọn bật lint; tùy chọn còn lại làm build thất bại khi có warning. |
-| `@SuppressWarnings` sửa nguyên nhân | Nó chỉ ẩn cảnh báo ở phạm vi được đánh dấu, không làm code an toàn hơn. |
-| Gradle `--warning-mode=fail` giống javac `-Werror` | Một cái kiểm soát cảnh báo của Gradle; cái kia kiểm soát compiler warnings. |
-| Build fail vì warning có nghĩa dependency library phát warning | Warning có thể đến từ source của dự án, generated source hoặc annotation processor. |
-| JDK mới luôn phát đúng tập warning cũ | Compiler mới có thể bổ sung hoặc thay đổi cảnh báo. |
-| Bật fail-on-warning ngay là cách tốt nhất cho mọi codebase | Nên xử lý baseline và triển khai theo giai đoạn để không chặn toàn bộ phát triển. |
+| Every warning proves the program is broken | Warnings point out risks or usage worth reviewing; read the context. |
+| `-Werror` enables all lint categories | `-Werror` elevates warnings to errors; `-Xlint` decides which lint categories are emitted. |
+| `-Xlint:all` and `-Werror` are the same option | One enables lint checks; the other fails the build when warnings occur. |
+| `@SuppressWarnings` fixes the root cause | It only hides warnings in the annotated scope; it does not make code safer. |
+| Gradle `--warning-mode=fail` is the same as javac `-Werror` | One controls Gradle's warnings; the other controls compiler warnings. |
+| Build failing on a warning means a dependency library emitted it | Warnings can come from project sources, generated sources, or annotation processors. |
+| Newer JDKs always emit the exact same set of old warnings | Newer compilers may add or change warnings. |
+| Turning on fail-on-warning immediately is best for every codebase | Establish a baseline and roll out in phases so development is not blocked outright. |
 
-## 20. Checklist áp dụng warning policy
+## 20. Warning Policy Adoption Checklist
 
-Khi thiết lập hoặc thay đổi chính sách cảnh báo, hãy xác định:
+When establishing or changing a warning policy, determine:
 
-1. Compiler và JDK nào thực sự biên dịch mã nguồn?
-2. Những nhóm lint nào được bật?
-3. Cảnh báo nào được coi là lỗi?
-4. Cấu hình áp dụng cho main source, test source và generated source ra sao?
-5. Có cảnh báo cũ nào cần baseline hoặc xử lý theo lộ trình không?
-6. Suppress có phạm vi hẹp và có lý do kỹ thuật không?
-7. IDE, local build và CI có dùng cùng compiler/toolchain không?
-8. Cảnh báo Gradle/Maven có được phân biệt với compiler warnings không?
-9. Khi nâng JDK, nhóm sẽ xem xét cảnh báo mới như thế nào?
+1. Which compiler and JDK actually compile the source code?
+2. Which lint categories are enabled?
+3. Which warnings are treated as errors?
+4. How does configuration apply to main sources, test sources, and generated sources?
+5. Are there legacy warnings needing a baseline or phased cleanup?
+6. Are suppressions narrowly scoped with technical justifications?
+7. Do IDE, local builds, and CI use the same compiler/toolchain?
+8. Are Gradle/Maven warnings distinguished from compiler warnings?
+9. When upgrading the JDK, how will the team review new warnings?
 
-Chính sách coi cảnh báo là lỗi giúp giữ chất lượng mã nguồn khi được áp dụng nhất quán và có lộ trình. `-Xlint` giúp compiler phát hiện thêm vấn đề; `-Werror` biến cảnh báo thành điều kiện thất bại của biên dịch; Gradle và Maven cung cấp nơi cấu hình các tùy chọn đó cho toàn bộ build. Điều quan trọng là xử lý cảnh báo ở đúng nguồn, giữ ngoại lệ nhỏ và bảo đảm mọi môi trường build dùng cùng một chính sách.
+Treating warnings as errors helps maintain code quality when applied consistently and in phases. `-Xlint` helps the compiler catch more issues; `-Werror` turns warnings into compilation failures; Gradle and Maven provide places to configure those options across the build. What matters is fixing warnings at their true source, keeping exceptions small, and ensuring every build environment follows the same policy.

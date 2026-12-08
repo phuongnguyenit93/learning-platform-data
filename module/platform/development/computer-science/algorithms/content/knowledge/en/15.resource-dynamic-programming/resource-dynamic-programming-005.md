@@ -1,42 +1,42 @@
-# Đếm tổ hợp và đếm thứ tự chọn tiền
+# Counting Combinations vs. Ordered Coin Sequences
 
-Trong bài toán **đổi tiền (coin change)**, cùng một tập mệnh giá và cùng một tổng đích có thể dẫn tới **hai bài toán đếm hoàn toàn khác nhau**:
+In the **coin change** problem, the exact same set of denominations and target sum can give rise to **two completely different counting problems**:
 
-1. **Đếm tổ hợp (combinations):** Chỉ quan tâm **mỗi mệnh giá được lấy bao nhiêu đồng**, không quan tâm trình tự chọn. Hai cách `1+2` và `2+1` là **một** tổ hợp.
-2. **Đếm cách chọn có thứ tự (ordered sequences):** Mỗi **chuỗi các lần chọn mệnh giá** là một cách. `1+2` và `2+1` là **hai** cách.
+1. **Counting combinations:** Only **how many coins of each denomination are taken** matters, regardless of selection order. `1+2` and `2+1` count as **one** combination.
+2. **Counting ordered sequences:** Every **sequence of denomination choices** is a distinct way. `1+2` and `2+1` count as **two** ways.
 
-Cả hai thường dùng quy hoạch động (dynamic programming, DP), nhưng **trạng thái, cách tách trường hợp và thứ tự vòng lặp** phải phù hợp với ngữ nghĩa đếm. Việc đổi chỗ hai vòng `for` tưởng chừng nhỏ có thể làm đáp án thay đổi hoàn toàn mà chương trình vẫn biên dịch và chạy bình thường.
+Both typically use dynamic programming (DP), yet the **state definition, case partitioning, and loop order** must match the counting semantics. Swapping two `for` loops—a seemingly minor change—can completely alter the answer while the program still compiles and runs cleanly.
 
-Bài học thuộc nhóm **Quy hoạch động tài nguyên**. Ta sẽ đi từ đặc tả chính xác đến công thức, bất biến, truy vết bảng, phiên bản **đồng xu không giới hạn** và **có giới hạn**, xử lý mệnh giá trùng, tràn số, kiểm thử độc lập và một chương trình Java 17+ có thể biên dịch/chạy trực tiếp.
+This lesson belongs to **Resource-Based Dynamic Programming**. We progress from exact specifications to recurrences, invariants, table traces, **unlimited** and **bounded** coin versions, handling duplicate denominations, overflow, independent testing, and a runnable Java 17+ program.
 
-## 1. Trước tiên phải chốt “một cách” nghĩa là gì
+## 1. First, Clarify What "One Way" Means
 
-Giả sử có các mệnh giá **1, 2** và cần tạo tổng **3**. Mỗi mệnh giá được dùng số lần tùy ý.
+Suppose denominations are **1, 2** and we want target sum **3**, with unlimited uses of each denomination.
 
-**Nếu không quan tâm thứ tự:**
+**If order does not matter:**
 
 ```text
 1 + 1 + 1
 1 + 2
 
-=> 2 tổ hợp.
+=> 2 combinations.
 ```
 
-**Nếu quan tâm thứ tự:**
+**If order matters:**
 
 ```text
 1 + 1 + 1
 1 + 2
 2 + 1
 
-=> 3 chuỗi lựa chọn.
+=> 3 ordered sequences.
 ```
 
-Tập kết quả không khác ở **tổng giá trị**, nhưng khác ở **đối tượng được tính là riêng biệt**. Đừng tự chọn một trong hai cách hiểu chỉ vì đề dùng từ “số cách”; phải xem đề có nói “không phân biệt thứ tự”, “mọi thứ tự”, “cách xếp”, “chuỗi thao tác”, hay đưa ví dụ xác định rõ.
+The result sets do not differ in **total value**, but in **which objects are considered distinct**. Never pick one interpretation merely because a problem says "number of ways"; check whether it states "order does not matter", "all orderings", "arrangements", "action sequences", or gives an example clarifying the rule.
 
-### Với mệnh giá [1, 2, 5] và tổng 5
+### With Denominations [1, 2, 5] and Target 5
 
-Các **tổ hợp** gồm:
+The **combinations** are:
 
 ```text
 1+1+1+1+1
@@ -45,41 +45,41 @@ Các **tổ hợp** gồm:
 5
 ```
 
-Vậy có **4 tổ hợp**.
+So there are **4 combinations**.
 
-Đếm **chuỗi lựa chọn**:
+Counting **ordered sequences**:
 
-- Năm đồng 1: **1** chuỗi.
-- Ba đồng 1 và một đồng 2: vị trí đồng 2 có **4** lựa chọn.
-- Một đồng 1 và hai đồng 2: vị trí đồng 1 có **3** lựa chọn.
-- Một đồng 5: **1** chuỗi.
+- Five 1-coins: **1** sequence.
+- Three 1-coins and one 2-coin: **4** positions for the 2-coin.
+- One 1-coin and two 2-coins: **3** positions for the 1-coin.
+- One 5-coin: **1** sequence.
 
-Tổng cộng **1+4+3+1=9** chuỗi có thứ tự.
+Total: **1+4+3+1=9** ordered sequences.
 
-Ví dụ này sẽ được chương trình Java ở mục 10 tính ra đúng **4** và **9**. Hai con số đều chính xác vì giải **hai đặc tả khác nhau**.
+This example will be computed as **4** and **9** by the Java program in Section 10. Both numbers are right because they solve **two different specifications**.
 
-### Nên phân biệt thêm ba khía cạnh
+### Three Additional Axes to Distinguish
 
-| Câu hỏi | Ví dụ/ý nghĩa | Điều cần chốt |
+| Question | Example / Meaning | Decision to Lock Down |
 | --- | --- | --- |
-| Có phân biệt thứ tự chọn? | `1+2` với `2+1` | Combination hay ordered sequence |
-| Đồng xu được dùng bao nhiêu lần? | Loại 2 chỉ còn hai đồng hay được dùng vô hạn? | Không giới hạn, có tồn kho, hay từng đồng dùng một lần |
-| Có phân biệt hai đồng cùng mệnh giá? | Hai đồng vật lý 1 đồng có nhãn A, B | Theo **mệnh giá** hay theo **đồng xu/đối tượng** |
+| Does selection order matter? | `1+2` vs. `2+1` | Combination vs. ordered sequence |
+| How many times can a coin be used? | Only two 2-coins left, or unlimited? | Unlimited, bounded stock, or once per physical coin |
+| Are two coins of equal value distinct? | Two physical 1-coins labeled A, B | By **denomination** vs. by **physical coin/object** |
 
-Ba trục này **độc lập**. Một bài “đếm tổ hợp” với số lượng mỗi mệnh giá bị giới hạn khác với bài dùng mệnh giá vô hạn. Một bài đếm tập con của các đồng xu vật lý khác với bài đếm số **vector số lượng** cho từng mệnh giá.
+These three axes are **independent**. Counting "combinations" with bounded stock per denomination differs from unlimited denominations. Counting subsets of physical coins differs from counting **frequency vectors** over denominations.
 
-## 2. Đặc tả chuẩn: mệnh giá không giới hạn, mỗi mệnh giá là một loại
+## 2. Standard Specification: Unlimited Denominations, Each Value One Type
 
-Trong các mục 3–6, ta dùng hợp đồng sau:
+In Sections 3–6, we use this contract:
 
-- Tập mệnh giá `coins=[c_1,c_2,...,c_k]`, với **`c_i>0`**.
-- Các `c_i` được xem là **những loại mệnh giá phân biệt**; nếu input chứa `[1,2,2,5]`, chương trình chuẩn hóa thành `[1,2,5]` để tránh vô tình nhân đôi cách đếm.
-- Mỗi loại mệnh giá được phép chọn **không giới hạn số lần**.
-- Tổng đích `A≥0` là số nguyên.
-- Trả **số cách chính xác**, nên chương trình Java dùng `BigInteger` thay vì `int`/`long` có thể tràn.
-- Dữ liệu đầu vào không bị sửa; trong quá trình tính có thể sắp xếp **bản sao** của các mệnh giá.
+- Denomination list `coins=[c_1,c_2,...,c_k]`, with **`c_i>0`**.
+- Each `c_i` represents a **distinct denomination type**; if input contains `[1,2,2,5]`, the program normalizes it to `[1,2,5]` to avoid double-counting.
+- Each denomination can be picked an **unlimited number of times**.
+- Target sum `A≥0` is an integer.
+- Return the **exact number of ways**, so the Java program uses `BigInteger` instead of `int`/`long` which may overflow.
+- Input data is not mutated; a copy of denominations may be sorted during computation.
 
-Một **tổ hợp** là vector số nguyên không âm:
+A **combination** is a nonnegative integer vector:
 
 ```text
 (x_1, x_2, ..., x_k)
@@ -88,64 +88,64 @@ x_i >= 0
 x_1*c_1 + x_2*c_2 + ... + x_k*c_k = A
 ```
 
-Mỗi vector hợp lệ được tính **một lần**. Thứ tự liệt kê các loại mệnh giá trong vector chỉ là quy ước, không đại diện cho thứ tự chọn.
+Each valid vector is counted **once**. The listing order of denominations inside the vector is merely a convention, not selection order.
 
-Một **chuỗi lựa chọn** là dãy hữu hạn `(d_1,d_2,...,d_r)`, trong đó mỗi `d_j` thuộc tập mệnh giá, và:
+An **ordered sequence** is a finite sequence `(d_1,d_2,...,d_r)`, where each `d_j` is a denomination and:
 
 ```text
 d_1 + d_2 + ... + d_r = A
 ```
 
-Hai dãy có cùng số phần tử của mỗi loại nhưng **khác thứ tự** là hai kết quả khác nhau.
+Two sequences with the same counts per denomination but **different orders** are two distinct outcomes.
 
-**Với `A=0`, cả hai bài đều có đúng 1 cách:** **không chọn đồng nào**, gọi là *tổ hợp rỗng* hoặc *dãy rỗng*. Nếu không có mệnh giá (`coins=[]`), số cách tạo tổng dương là **0**, còn tổng 0 vẫn có **1** cách. Quy ước này là nền tảng của mọi công thức DP ở dưới.
+**For `A=0`, both problems have exactly 1 way:** **choosing nothing**, called the *empty combination* or *empty sequence*. If there are no denominations (`coins=[]`), the number of ways for positive sums is **0**, while sum 0 still has **1** way. This convention underpins all DP formulas below.
 
-## 3. Đếm tổ hợp bằng DP hai chiều: hiểu đúng công thức trước
+## 3. Counting Combinations via 2D DP: Understand the Formula First
 
-Gọi `C(i,t)` là số tổ hợp tạo tổng `t` khi **chỉ dùng `i` mệnh giá đầu tiên** trong danh sách mệnh giá phân biệt `c_1..c_i`; mỗi loại được dùng vô hạn.
+Let `C(i,t)` be the number of combinations summing to `t` when **using only the first `i` denominations** from the distinct denomination list `c_1..c_i`, each available infinitely.
 
-### Trường hợp cơ sở
+### Base Cases
 
 ```text
 C(0, 0) = 1
-C(0, t) = 0, với t > 0
-C(i, 0) = 1, với mọi i >= 0
-C(i, t) = 0, với t < 0
+C(0, t) = 0, for t > 0
+C(i, 0) = 1, for all i >= 0
+C(i, t) = 0, for t < 0
 ```
 
-Không có loại mệnh giá nào thì tổng 0 có một tổ hợp rỗng, còn tổng dương không thể tạo. Khi có mệnh giá nhưng tổng 0, tổ hợp rỗng vẫn là cách duy nhất vì mọi `c_i` dương.
+With no denomination types, sum 0 has one empty combination and positive sums have none. With denominations and target 0, the empty combination remains the sole way since every `c_i` is positive.
 
-### Công thức chuyển trạng thái
+### Transition Recurrence
 
-Xét mệnh giá thứ `i` là `c=c_i`. Mọi tổ hợp tạo `t` thuộc **chính xác một** trong hai nhóm:
+Consider the `i`-th denomination `c=c_i`. Every combination summing to `t` belongs to **exactly one** of two disjoint groups:
 
-- **Không dùng đồng loại `c`:** có `C(i−1,t)` tổ hợp.
-- **Dùng ít nhất một đồng loại `c`:** bỏ ra **một** đồng `c`, phần còn lại là một tổ hợp tạo `t−c` vẫn được dùng các loại `1..i`, có `C(i,t−c)` tổ hợp.
+- **Using zero coins of type `c`:** there are `C(i−1,t)` combinations.
+- **Using at least one coin of type `c`:** remove **one** `c`-coin; the remainder is a combination summing to `t−c` still allowed to use types `1..i`, giving `C(i,t−c)` combinations.
 
-Hai nhóm không giao nhau và bao phủ mọi tổ hợp:
+The two groups are disjoint and cover all combinations:
 
 ```text
-C(i,t) = C(i-1,t) + C(i,t-c)    nếu t >= c
-C(i,t) = C(i-1,t)               nếu t < c
+C(i,t) = C(i-1,t) + C(i,t-c)    if t >= c
+C(i,t) = C(i-1,t)               if t < c
 ```
 
-**Vì sao vế thứ hai là `C(i,t−c)`, không phải `C(i−1,t−c)`?** Vì mệnh giá `c` còn được sử dụng **nhiều lần**. Sau khi bỏ ra một đồng `c`, phần còn lại vẫn có thể chứa thêm đồng `c`.
+**Why is the second term `C(i,t−c)`, not `C(i−1,t−c)`?** Because denomination `c` can be used **multiple times**. After removing one `c`-coin, the remainder may still contain more `c`-coins.
 
-Nếu thay vế đó bằng `C(i−1,t−c)`, mỗi loại chỉ được dùng tối đa một lần; đó là bài toán **0/1**, không phải đổi tiền vô hạn.
+Replacing that term with `C(i−1,t−c)` restricts each type to at most once, turning it into a **0/1** problem rather than unlimited coin change.
 
-### Rút xuống mảng một chiều
+### Reducing to a One-Dimensional Array
 
-Ta có thể dùng `ways[t]` cho một hàng DP. Ban đầu:
+We can maintain `ways[t]` as a single DP row. Initially:
 
 ```text
 ways[0] = 1
-ways[t] = 0, với t > 0
+ways[t] = 0, for t > 0
 ```
 
-Sau đó xử lý **mỗi loại mệnh giá ở vòng ngoài**, và tổng `t` **tăng dần** ở vòng trong:
+Then process **each denomination in the outer loop**, and sum `t` **ascending** in the inner loop:
 
 ```java
-// Lõi ý tưởng: coins là các mệnh giá dương, không trùng.
+// Core idea: coins contains positive, distinct denominations.
 for (int coin : coins) {
     for (int t = coin; t <= amount; t++) {
         ways[t] = ways[t].add(ways[t - coin]);
@@ -153,61 +153,61 @@ for (int coin : coins) {
 }
 ```
 
-Đoạn này chưa phải chương trình độc lập: `ways` cần được khởi tạo bằng các đối tượng `BigInteger.ZERO` và `ways[0]=BigInteger.ONE`. Mã Java hoàn chỉnh ở mục 10.
+This snippet is not a standalone program: `ways` must be initialized with `BigInteger.ZERO` and `ways[0]=BigInteger.ONE`. Complete Java code is in Section 10.
 
-**Giải thích chiều tăng dần:** Ở cùng một vòng xử lý mệnh giá `coin`, ô `ways[t−coin]` đã phản ánh cách dùng **bất kỳ số lượng đồng coin đó**. Vì vậy `ways[t]` nhận thêm đúng các tổ hợp có ít nhất một đồng đang xét, bao gồm trường hợp dùng nhiều lần.
+**Explaining ascending order:** During the pass for denomination `coin`, cell `ways[t−coin]` already incorporates **any quantity of that coin**. Thus `ways[t]` adds precisely those combinations containing at least one copy of the current coin, including multi-copy combinations.
 
-Quan trọng hơn, vì vòng ngoài chỉ chuyển sang mệnh giá tiếp theo **sau khi xử lý xong một loại**, mỗi vector số lượng được xây theo **thứ tự chuẩn của các loại**. Nó không bị đếm lặp khi thứ tự chọn các đồng trong cùng một vector thay đổi.
+More importantly, because the outer loop advances to the next denomination **only after finishing the current type**, each count vector is built in a **canonical type order**. It cannot be double-counted when coins within the same vector are listed in different orders.
 
-## 4. Vết tính tổ hợp: mệnh giá [1,2,5], tổng 5
+## 4. Combination Trace: Denominations [1,2,5], Target 5
 
-Khởi tạo `ways` có 6 ô, chỉ `ways[0]=1`:
-
-```text
-Chưa xét loại nào: [1, 0, 0, 0, 0, 0]
-
-Sau mệnh giá 1:  [1, 1, 1, 1, 1, 1]
-
-Sau mệnh giá 2:  [1, 1, 2, 2, 3, 3]
-
-Sau mệnh giá 5:  [1, 1, 2, 2, 3, 4]
-```
-
-Diễn giải từng hàng:
-
-- Với **chỉ đồng 1**, mỗi tổng `t` có đúng 1 tổ hợp: lấy `t` đồng mệnh giá 1.
-- Khi thêm **loại 2**, tổng 4 có 3 tổ hợp: `1+1+1+1`, `1+1+2`, `2+2`.
-- Khi thêm **loại 5**, tổng 5 có thêm một tổ hợp dùng đồng 5: `5`, nên tăng từ 3 lên **4**.
-
-Tại mọi thời điểm sau khi xử lý loại thứ `i`:
-
-> **Bất biến:** `ways[t]` bằng số tổ hợp tạo tổng `t` chỉ sử dụng các loại mệnh giá đã xử lý; mỗi vector số lượng được đếm đúng một lần.
-
-Đây không chỉ là kinh nghiệm về thứ tự vòng lặp, mà là lý do thuật toán đúng.
-
-## 5. Đếm thứ tự chọn tiền: thay cách chia trường hợp
-
-Giờ ta muốn đếm số **chuỗi có thứ tự**. Đặt `P(t)` là số dãy mệnh giá có tổng bằng `t`, mỗi mệnh giá có thể xuất hiện vô hạn.
-
-### Trường hợp cơ sở
+Initialize `ways` with 6 cells, only `ways[0]=1`:
 
 ```text
-P(0) = 1       // Dãy rỗng
-P(t) = 0       // Khi t < 0
+No types yet:         [1, 0, 0, 0, 0, 0]
+
+After coin 1:         [1, 1, 1, 1, 1, 1]
+
+After coin 2:         [1, 1, 2, 2, 3, 3]
+
+After coin 5:         [1, 1, 2, 2, 3, 4]
 ```
 
-Với `t>0`, phân loại **theo đồng xu cuối cùng** trong dãy. Nếu đồng cuối có mệnh giá `c`, phần phía trước là một dãy hợp lệ tạo tổng `t−c`. Các nhóm với đồng cuối khác nhau **không giao nhau**:
+Interpreting each row:
+
+- With **only 1-coins**, each sum `t` has 1 combination: taking `t` coins of value 1.
+- Adding **type 2**, sum 4 has 3 combinations: `1+1+1+1`, `1+1+2`, `2+2`.
+- Adding **type 5**, sum 5 gains one new combination using a 5-coin: `5`, increasing from 3 to **4**.
+
+At every stage after processing the `i`-th type:
+
+> **Invariant:** `ways[t]` equals the number of combinations summing to `t` using only the processed denomination types; each count vector is counted exactly once.
+
+This is not just a loop-order trick—it is the reason the algorithm is correct.
+
+## 5. Counting Ordered Sequences: Changing the Case Split
+
+Now we want to count **ordered sequences**. Let `P(t)` be the number of denomination sequences summing to `t`, with each denomination available infinitely.
+
+### Base Cases
 
 ```text
-P(t) = sum(P(t-c)) với mọi c thuộc coins và c <= t
+P(0) = 1       // Empty sequence
+P(t) = 0       // When t < 0
 ```
 
-Khác với công thức tổ hợp, ở đây trạng thái chỉ cần `t`, vì mỗi lần chọn **một đồng cuối** tạo ra một dãy mới có thứ tự. Tại mỗi tổng, ta phải xét **tất cả mệnh giá có thể đứng cuối**.
+For `t>0`, partition **by the last coin** in the sequence. If the last coin has denomination `c`, the prefix is any valid sequence summing to `t−c`. Groups with different last coins are **disjoint**:
 
-### Vòng lặp tương ứng
+```text
+P(t) = sum(P(t-c)) over all c in coins with c <= t
+```
+
+Unlike the combination formula, the state only needs `t`, because appending **one last coin** creates a new ordered sequence. At each sum, we must try **all denominations that could appear last**.
+
+### Corresponding Loops
 
 ```java
-// Lõi ý tưởng: coins là danh sách loại mệnh giá dương, không trùng.
+// Core idea: coins is a list of positive, distinct denominations.
 ways[0] = BigInteger.ONE;
 
 for (int t = 1; t <= amount; t++) {
@@ -219,14 +219,14 @@ for (int t = 1; t <= amount; t++) {
 }
 ```
 
-Đoạn này cũng là **lõi minh họa**; mảng `ways` cần khởi tạo đầy đủ. Thứ tự quyết định là:
+This snippet is also an **illustrative core**; `ways` must be fully initialized. The key ordering is:
 
-- **Vòng ngoài: tổng `t` từ nhỏ lên lớn.**
-- **Vòng trong: thử mọi loại mệnh giá làm bước cuối cùng.**
+- **Outer loop: sum `t` from small to large.**
+- **Inner loop: try every denomination as the final step.**
 
-Khi tính `P(t)`, mọi `P(t−c)` đã được tính ở tổng nhỏ hơn vì `c>0`. Do vậy không có phụ thuộc vòng và không đếm trùng cùng một chuỗi: đồng cuối xác định đúng một nhóm, phần trước đó xác định một chuỗi ngắn hơn.
+When computing `P(t)`, every `P(t−c)` is already finalized at a smaller sum since `c>0`. Thus there are no circular dependencies and no duplicate sequence counts: the last coin identifies the group uniquely, and the prefix identifies a shorter sequence.
 
-### Vết tính chuỗi có thứ tự cho [1,2,5]
+### Ordered Sequence Trace for [1,2,5]
 
 ```text
 P(0) = 1
@@ -236,88 +236,88 @@ P(3) = P(2) + P(1)                  = 3
 P(4) = P(3) + P(2)                  = 5
 P(5) = P(4) + P(3) + P(0)           = 9
 
-Mảng P: [1, 1, 2, 3, 5, 9]
+Array P: [1, 1, 2, 3, 5, 9]
 ```
 
-Với `t=3`, ba chuỗi là `[1,1,1]`, `[1,2]` và `[2,1]`. Hai chuỗi cuối có cùng tổ hợp nhưng được phân biệt bởi thứ tự.
+For `t=3`, the three sequences are `[1,1,1]`, `[1,2]`, and `[2,1]`. The last two share the same combination but are distinguished by order.
 
-**Lưu ý:** Nếu chỉ thay vòng lặp trong thuật toán tổ hợp thành tổng ngoài, đồng trong, thì đã **đổi bài toán**. Không thể gọi đó là “tối ưu” chỉ vì hai cách đều dùng một mảng `ways[]`.
+**Note:** Simply swapping the loops in the combination algorithm to sum outer, coin inner **changes the problem being solved**. You cannot call that an "optimization" merely because both use a `ways[]` array.
 
-## 6. So sánh trực diện hai mẫu DP một chiều
+## 6. Direct Comparison of the Two 1D DP Patterns
 
-| Câu hỏi | Đếm tổ hợp không thứ tự | Đếm chuỗi chọn có thứ tự |
+| Question | Unordered Combinations | Ordered Selection Sequences |
 | --- | --- | --- |
-| Đối tượng đếm | Vector số lượng theo mệnh giá | Dãy các lần chọn mệnh giá |
-| Trạng thái tư duy | `C(i,t)`: xét `i` loại đầu | `P(t)`: tất cả dãy có tổng `t` |
-| Vòng ngoài khi tối ưu 1D | **Mệnh giá** | **Tổng từ 1 lên A** |
-| Vòng trong | **Tổng tăng từ coin lên A** | **Mọi mệnh giá hợp lệ** |
-| Vì sao không đếm sai? | Xử lý loại theo thứ tự chuẩn, không đếm hoán vị | Chia dãy theo **đồng cuối cùng**, các nhóm rời nhau |
+| Counted object | Frequency vector over denominations | Sequence of denomination choices |
+| Conceptual state | `C(i,t)`: using first `i` types | `P(t)`: all sequences summing to `t` |
+| Outer loop in 1D DP | **Denominations** | **Sum from 1 to A** |
+| Inner loop | **Sum ascending from coin to A** | **Every fitting denomination** |
+| Why no miscounting? | Processes types in canonical order; ignores permutations | Partitions sequences by **last coin**; groups are disjoint |
 | `coins=[1,2]`, `A=3` | **2** | **3** |
 | `coins=[1,2,5]`, `A=5` | **4** | **9** |
-| Trường hợp `A=0` | **1** tổ hợp rỗng | **1** dãy rỗng |
-| Thời gian số phép cộng | `O(kA)` | `O(kA)` |
-| Bộ nhớ bảng số cách | `O(A)` | `O(A)` |
+| `A=0` case | **1** empty combination | **1** empty sequence |
+| Addition count | `O(kA)` | `O(kA)` |
+| Way-count array space | `O(A)` | `O(A)` |
 
-Hai cách có cùng **bậc độ phức tạp số phép chuyển tiếp** nhưng kết quả khác nhau vì **ngữ nghĩa và bất biến** khác nhau.
+Both have the same **asymptotic transition count**, yet produce different answers because their **semantics and invariants** differ.
 
-### Một ví dụ đối chiếu không có đồng 1
+### A Comparison Example Without a 1-Coin
 
-Với mệnh giá `[2,3]`, tổng `7`:
+With denominations `[2,3]`, sum `7`:
 
-- Tổ hợp: chỉ `2+2+3`, nên **1**.
-- Có thứ tự: `[2,2,3]`, `[2,3,2]`, `[3,2,2]`, nên **3**.
+- Combinations: only `2+2+3`, so **1**.
+- Ordered: `[2,2,3]`, `[2,3,2]`, `[3,2,2]`, so **3**.
 
-Với mệnh giá `[2,4]`, tổng `7`, cả hai đáp án là **0**, do mọi tổng tạo được đều chẵn. Không nên cho rằng kết quả 0 nghĩa là chưa tính xong trạng thái DP.
+With denominations `[2,4]`, sum `7`, both answers are **0**, since every formable sum is even. Never assume a result of 0 means DP states were left uncomputed.
 
-## 7. Vì sao thuật toán đúng? Chứng minh bằng bất biến
+## 7. Why Are the Algorithms Correct? Proof by Invariant
 
-### 7.1. Tổ hợp: quy nạp theo mệnh giá
+### 7.1. Combinations: Induction on Denominations
 
-**Cơ sở:** Chưa có loại tiền nào, `ways[0]=1` và các tổng dương có `0` cách. Điều này khớp hoàn toàn với định nghĩa tổ hợp.
+**Base case:** With zero coin types, `ways[0]=1` and positive sums have `0` ways. This matches the definition of combinations exactly.
 
-**Bước quy nạp:** Giả sử trước khi xử lý loại `c`, `ways[t]` là số tổ hợp chỉ dùng các loại trước đó. Với `t` tăng từ `c` đến `A`, thêm `ways[t−c]`:
+**Inductive step:** Assume before processing type `c`, `ways[t]` holds the number of combinations using only earlier types. As `t` ascends from `c` to `A`, adding `ways[t−c]`:
 
-- Các tổ hợp **không dùng** loại `c` đã nằm trong giá trị cũ `ways[t]`.
-- Các tổ hợp **dùng ít nhất một** đồng `c` tương ứng duy nhất với các tổ hợp tạo `t−c` trong hệ đã gồm loại `c`.
-- Do `t−c<t`, ô `ways[t−c]` đã cập nhật ở **chính vòng loại `c`**, nên chứa mọi khả năng dùng nhiều đồng `c`.
-- Hai nhóm không giao nhau; không có tổ hợp nào bị bỏ sót hoặc đếm hai lần.
+- Combinations **not using** type `c` are already in the old `ways[t]`.
+- Combinations **using at least one** `c`-coin correspond one-to-one with combinations summing to `t−c` using types including `c`.
+- Because `t−c<t`, `ways[t−c]` was already updated during the **current `c` pass**, so it includes all multi-copy possibilities of `c`.
+- The two groups are disjoint; no combination is missed or counted twice.
 
-Vì vậy sau khi cập nhật `ways[t]`, giá trị đúng với các loại đã xử lý. Kết thúc tất cả loại, `ways[A]` là số tổ hợp cần tìm.
+Thus after updating `ways[t]`, the count is exact for all processed types. After all types finish, `ways[A]` is the desired combination count.
 
-### 7.2. Có thứ tự: quy nạp theo tổng
+### 7.2. Ordered Sequences: Induction on Sum
 
-**Cơ sở:** `ways[0]=1` ứng với dãy rỗng; với tổng âm có 0 dãy.
+**Base case:** `ways[0]=1` for the empty sequence; negative sums have 0 sequences.
 
-**Bước quy nạp:** Giả sử `ways[t']` đúng với mọi `t'<t`. Mọi dãy có tổng `t>0` đều có **một mệnh giá cuối cùng `c`**. Bỏ đồng cuối cho một dãy có tổng `t−c`, thuộc tập đã đếm bởi `ways[t−c]`. Ngược lại, nối đồng `c` vào cuối bất kỳ dãy tạo `t−c` sinh một dãy hợp lệ tổng `t`.
+**Inductive step:** Assume `ways[t']` is exact for all `t'<t`. Any sequence summing to `t>0` has a **last denomination `c`**. Removing the last coin leaves a sequence summing to `t−c`, counted in `ways[t−c]`. Conversely, appending `c` to any sequence summing to `t−c` yields a valid sequence summing to `t`.
 
-Nếu hai dãy có đồng cuối khác nhau, chúng là hai dãy khác nhau; nếu cùng đồng cuối, phần tiền tố phải khác thì chúng mới khác. Do đó tổng `Σ_c ways[t−c]` đếm mỗi dãy chính xác một lần.
+Sequences with different last coins are distinct; sequences with the same last coin differ if and only if their prefixes differ. Thus `Σ_c ways[t−c]` counts every sequence exactly once.
 
-### 7.3. Tại sao mọi phép chuyển tiếp kết thúc?
+### 7.3. Why Do All Transitions Terminate?
 
-Các mệnh giá **dương** nên `t−c<t`. Với ordered DP, trạng thái phụ thuộc tổng nhỏ hơn. Với combinations 1D, tổng `t` tăng và giá trị cần đọc đã tồn tại. Cả hai đều dùng vòng lặp hữu hạn trên `k` và `A`.
+Denominations are **positive**, so `t−c<t`. In ordered DP, states depend strictly on smaller sums. In 1D combinations, `t` increases and the read cell already holds its updated value. Both use finite loops over `k` and `A`.
 
-Nếu cho phép mệnh giá **0** với số lần dùng vô hạn, có thể thêm bao nhiêu đồng 0 tùy thích vào một cách tạo tổng có sẵn, dẫn tới **vô hạn cách** (theo mô hình đếm số lần chọn). Nếu cho phép mệnh giá âm, đệ quy có thể tạo chu trình hoặc vô hạn cách. Vì vậy mã minh họa từ chối mọi `c≤0` thay vì âm thầm cho kết quả không có nghĩa theo đặc tả đã chọn.
+If denomination **0** were allowed with unlimited uses, arbitrarily many 0-coins could be added to any valid plan, yielding **infinitely many ways** (under choice-count semantics). If negative denominations were allowed, dependencies could form cycles or infinite ways. Thus the demo code rejects any `c≤0` instead of silently returning meaningless counts under this specification.
 
-## 8. Dữ liệu trùng, nhiều loại đồng xu và giới hạn tồn kho
+## 8. Duplicates, Multiple Coin Types, and Bounded Stock
 
-### 8.1. Mệnh giá trùng có được xem là hai loại?
+### 8.1. Should Duplicate Denominations Count as Two Types?
 
-Giả sử input nhập `[1,2,2,5]`. Nếu hai số `2` là cùng **mệnh giá**, danh sách đó phải được chuẩn hóa thành `[1,2,5]` trước khi đếm. Nếu lặp qua hai mục `2` như hai **loại riêng** trong bài không giới hạn, cùng một cách lấy đồng 2 bị xem như có hai “màu” khác nhau, dẫn đến **đếm thừa** so với yêu cầu chỉ phân biệt mệnh giá.
+Suppose input is `[1,2,2,5]`. If both `2`s represent the same **denomination**, the list must be normalized to `[1,2,5]` before counting. Iterating over both `2` entries as two **separate types** in the unlimited problem treats the same 2-coin as having two different "colors", causing **overcounting** when only denominations are distinguished.
 
-Ví dụ `coins=[1,1]`, `A=1`:
+Example `coins=[1,1]`, `A=1`:
 
-- Nếu hai mục cùng biểu thị **mệnh giá 1**, cả tổ hợp lẫn chuỗi theo mệnh giá chỉ có **1** cách.
-- Nếu chúng biểu thị **hai loại tiền có nhãn A và B khác nhau**, có thể có **2** cách chọn một đồng 1; đó là **một bài toán khác** vì danh tính loại tiền có nghĩa.
+- If both entries denote **denomination 1**, both combinations and denomination-sequences have **1** way.
+- If they denote **two distinct coin types labeled A and B**, there are **2** ways to pick a 1-coin; that is a **different problem** where type identity matters.
 
-Chương trình Java trong bài nhận input là **danh sách mệnh giá**, tạo bản sao, sắp tăng rồi **loại mệnh giá trùng**; mọi phương pháp unbounded dùng danh sách đã chuẩn hóa.
+The Java program accepts an input **denomination list**, clones it, sorts ascending, and **removes duplicate denominations**; all unlimited methods run on the normalized list.
 
-### 8.2. Nếu mỗi loại có số lượng tồn kho hữu hạn
+### 8.2. When Each Type Has Finite Stock
 
-Giả sử mệnh giá `c_i` chỉ có tối đa `s_i` đồng. Với **tổ hợp không thứ tự**, trạng thái hai chiều có thể viết:
+Suppose denomination `c_i` has at most `s_i` coins. For **unordered combinations**, the 2D state can be written as:
 
 ```text
-B(i,t) = số tổ hợp tạo t chỉ dùng i loại đầu,
-         mỗi loại j không quá s_j đồng.
+B(i,t) = number of combinations summing to t using only the first i types,
+         each type j using at most s_j coins.
 
 B(0,0) = 1, B(0,t>0) = 0
 
@@ -325,30 +325,30 @@ B(i,t) = sum_{u=0..min(s_i, floor(t/c_i))}
            B(i-1, t-u*c_i)
 ```
 
-Ta xét **tất cả số lượng `u` của loại hiện tại**, không đếm thứ tự. Có thể dùng hai hàng `previous` và `next`, vì mỗi loại chỉ đọc hàng loại trước. Cách cài đặt ba vòng trực tiếp có chi phí theo số lượng hợp lệ của `u`, về tổng quát:
+We iterate over **all valid quantities `u`** of the current type without counting order. Two rows `previous` and `next` suffice because each type reads only the previous type's row. The direct three-loop implementation runs in time bounded by:
 
 ```text
 O(A * sum_i (min(s_i, floor(A/c_i)) + 1))
 ```
 
-với `A` là tổng đích. Có các tối ưu bằng tổng trượt trên những lớp đồng dư để giảm chi phí, nhưng cần chứng minh riêng; không áp dụng máy móc vòng unbounded khi còn giới hạn tồn kho.
+where `A` is the target sum. Sliding-sum optimizations over residue classes can reduce this cost, though they need separate proof; never blindly apply the unlimited loop when stock limits exist.
 
-Ví dụ `coins=[1,2]`, `stock=[2,1]`, `A=4`:
+Example `coins=[1,2]`, `stock=[2,1]`, `A=4`:
 
 ```text
 1+1+2 = 4
 
-=> đúng 1 tổ hợp hợp lệ.
+=> exactly 1 valid combination.
 ```
 
-Không thể lấy `2+2` vì chỉ có **một** đồng 2; không thể lấy bốn đồng 1 vì chỉ có hai đồng 1.
+We cannot pick `2+2` because only **one** 2-coin exists; we cannot pick four 1-coins because only two 1-coins exist.
 
-### 8.3. Nếu mỗi **đồng vật lý** được dùng tối đa một lần (0/1)
+### 8.3. When Each **Physical Coin** Can Be Used At Most Once (0/1)
 
-Với các **đồng có danh tính riêng**, một cách chọn là một tập con các vật thể. Mảng `ways[t]` được cập nhật **giảm dần**:
+For **individually identified coins**, a selection is a subset of physical objects. `ways[t]` is updated in **descending** order:
 
 ```java
-// Mỗi phần tử coins là một đồng vật lý dương, chỉ dùng 0 hoặc 1 lần.
+// Each element of coins is a positive physical coin, used 0 or 1 time.
 for (int coin : coins) {
     for (int t = amount; t >= coin; t--) {
         ways[t] = ways[t].add(ways[t - coin]);
@@ -356,43 +356,43 @@ for (int coin : coins) {
 }
 ```
 
-Vì `t` giảm, `ways[t−coin]` **chưa được cập nhật bởi chính đồng đang xét**, nên một đồng không bị dùng lại hai lần trong cùng vòng. Đây là ý nghĩa **0/1**.
+Because `t` decreases, `ways[t−coin]` **has not been updated by the current coin**, so a coin cannot be reused in the same pass. That enforces **0/1** semantics.
 
-Nhưng nếu hai đồng vật lý có cùng giá trị, chúng vẫn là **hai đối tượng**. Ví dụ các đồng `[1_A,1_B,2_C]`, tổng `2`:
+However, if two physical coins have the same face value, they remain **two distinct objects**. For coins `[1_A,1_B,2_C]` and sum `2`:
 
-- Tập con `{2_C}`;
-- Tập con `{1_A,1_B}`.
+- Subset `{2_C}`;
+- Subset `{1_A,1_B}`.
 
-Có **2 tập con**, đúng với bản 0/1. Nếu lại có một đồng `2_D` riêng biệt, tập `{2_D}` là **một tập con khác**, mặc dù hai tập `{2_C}` và `{2_D}` có cùng vector số lượng theo mệnh giá. Vì thế kết quả “đếm tập con các đồng vật lý” không đồng nghĩa “đếm số tổ hợp mệnh giá” khi có các đồng trùng giá trị.
+There are **2 subsets**, matching 0/1. If another separate `2_D` coin existed, `{2_D}` would be **another subset**, even though `{2_C}` and `{2_D}` share the same denomination frequency vector. Thus "counting subsets of physical coins" differs from "counting denomination combinations" when identical values appear.
 
-### 8.4. Nếu vừa giới hạn tồn kho vừa quan tâm thứ tự
+### 8.4. When Both Stock Is Bounded and Order Matters
 
-Đây là bài **đếm chuỗi chọn tiền dưới ràng buộc số lượng**. Không thể dùng `P(t)=ΣP(t−c)` một chiều nếu còn phụ thuộc số đồng mỗi loại đã dùng. Một trạng thái tự nhiên là **vector tồn kho còn lại** hoặc số đồng đã dùng theo từng loại; thêm một đồng làm thay đổi vector đó. Số trạng thái có thể lớn cỡ tích `∏(s_i+1)` (trước khi loại các trạng thái không đạt được), nên cần đánh giá kỹ.
+This is **counting ordered coin-selection sequences under quantity limits**. One-dimensional `P(t)=ΣP(t−c)` cannot be used directly because transitions depend on how many coins of each type were already used. A natural state is the **remaining stock vector** (or used-count vector per type); adding a coin updates that vector. The number of states can grow as `∏(s_i+1)` (before pruning unreachable states), requiring careful evaluation.
 
-Một số bài toán có thể đếm bằng cách chọn vector số lượng trước rồi tính số thứ tự:
+Some problems can be counted by choosing a valid frequency vector first and then counting its permutations:
 
 ```text
-Với vector (x_1,...,x_k) có tổng r = sum(x_i),
-số chuỗi phân biệt theo mệnh giá =
+For vector (x_1,...,x_k) with sum r = sum(x_i),
+distinct sequences by denomination =
 r! / (x_1! * x_2! * ... * x_k!)
 ```
 
-Đây là hệ số đa thức (*multinomial coefficient*). Tổng hệ số trên mọi vector thỏa điều kiện tổng `A` và giới hạn tồn kho sẽ cho số chuỗi chọn theo **mệnh giá**. Không nhân thêm hoán vị nếu bài chỉ hỏi **tổ hợp**.
+This is the *multinomial coefficient*. Summing this coefficient over all vectors meeting target `A` and stock limits gives the number of ordered sequences by **denomination**. Do not multiply by permutations if the problem asks only for **combinations**.
 
-## 9. Kết quả lớn, kiểm soát phạm vi và lựa chọn kiểu dữ liệu
+## 9. Large Results, Range Control, and Data-Type Choices
 
-Số cách có thể tăng rất nhanh. Kể cả khi tổng đích không lớn theo cảm nhận thông thường, số **chuỗi có thứ tự** có thể vượt `Integer.MAX_VALUE` hoặc `Long.MAX_VALUE`.
+Way counts grow rapidly. Even for targets that feel modest, the number of **ordered sequences** can exceed `Integer.MAX_VALUE` or `Long.MAX_VALUE`.
 
-Các lựa chọn:
+Options:
 
-- **`BigInteger`:** Trả kết quả chính xác, nhưng phép cộng trên các số lớn không còn có chi phí hằng theo số bit; tốn thêm bộ nhớ và thời gian. Đây là lựa chọn của chương trình chính.
-- **Modulo `M`:** Nếu đề yêu cầu “số cách modulo `1_000_000_007`”, có thể lưu số nguyên dư và cộng modulo ở từng bước. Kết quả **không phải số cách đầy đủ**, mà là số dư theo `M`. Không dùng modulo nếu người dùng cần giá trị chính xác.
-- **`long`:** Chỉ dùng nếu có chứng minh hoặc ràng buộc đảm bảo đáp án không vượt phạm vi. Không được giả định mọi bài đếm tiền nhỏ đều an toàn.
-- **Ngưỡng chặn/bão hòa:** Nếu bài chỉ cần biết “ít nhất `K` cách”, có thể dùng đếm bão hòa và cập nhật `min(K,ways)`, nhưng phải nêu rõ đáp án không chính xác khi vượt ngưỡng.
+- **`BigInteger`:** Returns exact counts, though additions are no longer constant-time bit operations and consume extra memory and CPU. This is the main program's choice.
+- **Modulo `M`:** If a problem asks for "number of ways modulo `1_000_000_007`", store remainders and reduce modulo `M` at each step. The result is **not the full count**, just its residue modulo `M`. Never apply modulo if the user needs the exact count.
+- **`long`:** Use only with a proof or constraint ensuring the answer fits. Never assume small coin-counting inputs are safe from overflow.
+- **Capped / saturated counting:** If only "at least `K` ways" is needed, saturate updates with `min(K,ways)`, clearly noting exact counts above `K` are discarded.
 
-### Một số trường hợp biên
+### Selected Edge Cases
 
-| Input | Số tổ hợp | Số chuỗi có thứ tự |
+| Input | Combinations | Ordered Sequences |
 | --- | ---: | ---: |
 | `coins=[]`, `A=0` | 1 | 1 |
 | `coins=[]`, `A=5` | 0 | 0 |
@@ -401,33 +401,33 @@ Các lựa chọn:
 | `coins=[2,4]`, `A=7` | 0 | 0 |
 | `coins=[1,2]`, `A=3` | 2 | 3 |
 | `coins=[1,2,5]`, `A=5` | 4 | 9 |
-| `coins=[1,2,2,5]`, `A=5`, **chuẩn hóa trùng** | 4 | 9 |
+| `coins=[1,2,2,5]`, `A=5`, **deduplicated** | 4 | 9 |
 | `coins=[1,2,5]`, `A=0` | 1 | 1 |
 
-**Cận nhanh bằng ước chung lớn nhất:** Nếu tất cả mệnh giá dương có `g=gcd(c_1,...,c_k)`, mọi tổng tạo được đều là bội của `g`. Vì thế nếu `A%g!=0` thì số cách chắc chắn **0**. Điều ngược lại **không luôn đúng**: `A` chia hết cho `g` chưa đảm bảo có cách, ví dụ `coins=[4,6]` có `g=2` nhưng tổng `2` vẫn không tạo được. Có thể dùng điều kiện này để bỏ sớm bài toán bất khả thi khi các mệnh giá rất lớn, nhưng không nhất thiết cần trong mã minh họa.
+**Quick GCD pruning:** If all positive denominations have `g=gcd(c_1,...,c_k)`, every formable sum is a multiple of `g`. Thus if `A%g!=0`, the count is guaranteed to be **0**. The converse **is not always true**: `A` being divisible by `g` does not guarantee a solution, e.g., `coins=[4,6]` has `g=2` yet sum `2` cannot be formed. This check can short-circuit impossible large-denomination cases, though it is not strictly needed in the demo code.
 
-**Mệnh giá lớn hơn tổng:** Một loại `c>A` không thể góp vào cách tạo tổng `A` nên có thể bỏ qua khi cập nhật DP; chương trình unbounded tự làm điều đó qua điều kiện vòng lặp/break. Việc có một đồng lớn không làm các cách đếm trước đó sai.
+**Denominations larger than target:** A type `c>A` cannot contribute to forming `A` and can be skipped in DP; the unlimited loops handle this naturally via bounds/breaks. Having a large coin does not corrupt smaller sums.
 
-**Chọn số tiền âm:** Tổng đích `A<0` nằm ngoài mô hình mệnh giá dương này; chương trình báo lỗi rõ thay vì cấp phát mảng kích thước âm.
+**Negative target amount:** `A<0` lies outside this positive-coin model; the program fails explicitly instead of allocating a negative-sized array.
 
-**Bài ít đồng xu nhất khác với bài đếm số cách.** Nếu cần **tối thiểu số đồng**, dùng `min` trên các phương án khả thi. Nếu cần **số cách**, dùng phép cộng `+` trên những lớp phương án rời nhau. Thay `+` bằng `min` hoặc ngược lại sẽ đổi bài toán, dù dạng bảng có vẻ tương tự.
+**Minimum coins vs. counting ways:** To **minimize coin count**, apply `min` across feasible choices. To **count ways**, apply `+` across disjoint case partitions. Replacing `+` with `min` or vice versa changes the problem completely, even though the table shapes look similar.
 
-## 10. Java 17+ — các công thức đếm và kiểm thử độc lập
+## 10. Java 17+ — Counting Formulas and Independent Verification
 
-Chương trình **CoinWaysDemo.java** có bốn cách đếm:
+The program **CoinWaysDemo.java** provides four counting methods:
 
-1. `countCombinations`: mệnh giá **không giới hạn**, **không phân biệt thứ tự**; vòng ngoài theo mệnh giá, vòng trong theo tổng tăng dần.
-2. `countOrdered`: mệnh giá **không giới hạn**, **phân biệt thứ tự**; vòng ngoài theo tổng, vòng trong theo loại mệnh giá.
-3. `countBoundedCombinations`: tồn kho `stock[i]` theo từng **mệnh giá phân biệt**, không phân biệt thứ tự; chuyển tiếp duyệt số lượng được chọn của mỗi loại.
-4. `countPhysicalSubsetsOnce`: mỗi mục trong mảng là **một đồng vật lý riêng** được lấy 0 hoặc 1 lần; vòng tổng giảm dần.
+1. `countCombinations`: **unlimited** supply, **order ignored**; denomination outer, ascending sum inner.
+2. `countOrdered`: **unlimited** supply, **order distinguished**; sum outer, denomination inner.
+3. `countBoundedCombinations`: stock `stock[i]` per **distinct denomination**, order ignored; transitions iterate over chosen quantities per type.
+4. `countPhysicalSubsetsOnce`: each array element is a **separate physical coin** used 0 or 1 time; descending sum loop.
 
-Tất cả trả `BigInteger` để tránh tràn kiểu số trong kết quả. Hai phương pháp unbounded loại **mệnh giá trùng** vì đối tượng đếm là chuỗi/tổ hợp **theo mệnh giá**. Phương pháp theo đồng vật lý **không loại trùng**, vì các vật thể có cùng giá trị vẫn phân biệt.
+All return `BigInteger` to prevent numeric overflow. Both unlimited methods **deduplicate denominations** because counted objects are combinations/sequences **by denomination**. The physical-coin method **does not deduplicate**, because equal-value objects remain distinct.
 
-Mã còn có hai phương pháp brute force độc lập dùng cho input nhỏ: **liệt kê vector số lượng** để đếm tổ hợp và **liệt kê từng chuỗi** để đếm thứ tự, sau đó đối chiếu mọi tập con của các mệnh giá `{1,2,3,4,5}` ở các tổng `0..12`.
+The code also includes two independent brute-force oracles for small inputs: **enumerating count vectors** for combinations and **enumerating sequences** for ordered ways, cross-checking every subset of `{1,2,3,4,5}` across targets `0..12`.
 
-### Toàn bộ mã nguồn
+### Complete Source Code
 
-Lưu thành tệp **CoinWaysDemo.java**:
+Save as **CoinWaysDemo.java**:
 
 ```java
 import java.math.BigInteger;
@@ -441,8 +441,8 @@ public class CoinWaysDemo {
         }
     }
 
-    // Mỗi giá trị dương chỉ đại diện cho một loại mệnh giá.
-    // Không sửa mảng input; bản sao được sắp rồi khử trùng.
+    // Each positive value represents a single denomination type.
+    // Does not mutate input; a clone is sorted and deduplicated.
     static int[] distinctDenominations(int[] input) {
         Objects.requireNonNull(input, "input");
         int[] sorted = input.clone();
@@ -468,7 +468,7 @@ public class CoinWaysDemo {
         return ways;
     }
 
-    // UNBOUNDED + không phân biệt thứ tự.
+    // UNBOUNDED + order ignored.
     static BigInteger countCombinations(int[] input, int amount) {
         checkAmount(amount);
         int[] coins = distinctDenominations(input);
@@ -482,7 +482,7 @@ public class CoinWaysDemo {
         return ways[amount];
     }
 
-    // UNBOUNDED + phân biệt thứ tự chọn các mệnh giá.
+    // UNBOUNDED + selection order distinguished.
     static BigInteger countOrdered(int[] input, int amount) {
         checkAmount(amount);
         int[] coins = distinctDenominations(input);
@@ -491,7 +491,7 @@ public class CoinWaysDemo {
         for (int t = 1; t <= amount; t++) {
             for (int coin : coins) {
                 if (coin > t) {
-                    break; // coins đã tăng dần.
+                    break; // coins are sorted ascending.
                 }
                 ways[t] = ways[t].add(ways[t - coin]);
             }
@@ -499,8 +499,8 @@ public class CoinWaysDemo {
         return ways[amount];
     }
 
-    // BOUNDED theo loại mệnh giá. coins phải dương, duy nhất,
-    // tăng nghiêm ngặt; stock[i] >= 0 và là tồn kho của coins[i].
+    // BOUNDED by denomination type. coins must be positive, distinct,
+    // strictly increasing; stock[i] >= 0 is available stock of coins[i].
     static BigInteger countBoundedCombinations(
             int[] coins, int[] stock, int amount) {
         checkAmount(amount);
@@ -538,8 +538,8 @@ public class CoinWaysDemo {
         return ways[amount];
     }
 
-    // Mỗi phần tử là một đồng vật lý riêng, dùng tối đa một lần.
-    // Hai đồng cùng giá trị vẫn phân biệt bằng vị trí trong input.
+    // Each element is a distinct physical coin, used at most once.
+    // Equal-value coins remain distinct by input position.
     static BigInteger countPhysicalSubsetsOnce(
             int[] physicalCoins, int amount) {
         checkAmount(amount);
@@ -558,8 +558,8 @@ public class CoinWaysDemo {
         return ways[amount];
     }
 
-    // Oracle độc lập: liệt kê mọi vector số lượng (không có thứ tự).
-    // Chỉ dùng với danh sách mệnh giá dương đã phân biệt và tổng nhỏ.
+    // Independent oracle: enumerate all count vectors (unordered).
+    // Only for distinct positive denominations and small targets.
     static long bruteCombinations(int[] coins, int index, int amount) {
         if (index == coins.length) {
             return amount == 0 ? 1L : 0L;
@@ -573,8 +573,8 @@ public class CoinWaysDemo {
         return result;
     }
 
-    // Oracle độc lập: liệt kê tất cả chuỗi mệnh giá.
-    // Không có cache; chỉ dùng với tổng rất nhỏ.
+    // Independent oracle: enumerate all denomination sequences.
+    // Uncached; only for very small targets.
     static long bruteOrdered(int[] coins, int amount) {
         if (amount == 0) {
             return 1L;
@@ -591,7 +591,7 @@ public class CoinWaysDemo {
     static int exhaustiveCheck() {
         int cases = 0;
 
-        // 2^5 = 32 tập con mệnh giá của {1,2,3,4,5}.
+        // 2^5 = 32 subsets of denominations from {1,2,3,4,5}.
         for (int mask = 0; mask < 32; mask++) {
             int[] coins = new int[Integer.bitCount(mask)];
             int index = 0;
@@ -601,7 +601,7 @@ public class CoinWaysDemo {
                 }
             }
 
-            // 13 tổng: 0..12.
+            // 13 targets: 0..12.
             for (int target = 0; target <= 12; target++) {
                 BigInteger comb = countCombinations(coins, target);
                 BigInteger ordered = countOrdered(coins, target);
@@ -678,14 +678,14 @@ public class CoinWaysDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ```bash
 javac -encoding UTF-8 CoinWaysDemo.java
 java CoinWaysDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Raw coins: [5, 1, 2, 2]
@@ -708,126 +708,126 @@ Input unchanged: true
 Exhaustive: 416 cases (32 sets x 13 targets) OK
 ```
 
-### Phân tích chi tiết các hàm Java
+### Detailed Analysis of the Java Methods
 
-**`distinctDenominations`:** Dùng `input.clone()` trước khi sort để không thay đổi dữ liệu của caller. Duyệt mảng đã tăng dần, giữ lại đúng một bản sao cho mỗi giá trị dương. Bài unbounded theo mệnh giá không được xem hai mục bằng nhau là hai loại độc lập.
+**`distinctDenominations`:** Uses `input.clone()` before sorting so caller data is untouched. Scans the sorted array, keeping one copy per positive value. Unbounded counting by denomination must not treat equal values as two independent types.
 
-**`initialWays`:** Khởi tạo `BigInteger.ZERO` cho toàn bộ tổng dương và `BigInteger.ONE` cho tổng 0. Không dùng `null` như số cách 0 và không dùng `0` làm chỉ dấu “chưa tính”: đây là tabulation, các giá trị được cập nhật theo đúng vòng lặp.
+**`initialWays`:** Initializes positive sums to `BigInteger.ZERO` and sum 0 to `BigInteger.ONE`. Neither `null` nor `0` is used as an "uncomputed" sentinel: this is bottom-up tabulation where entries update cleanly in loop order.
 
-**`countCombinations`:** Mỗi loại chỉ có một vòng ngoài. Tổng chạy tăng từ `coin` lên `A`; bởi vậy có thể dùng thêm **nhiều đồng cùng loại** trong một tổ hợp, nhưng không tạo nhiều bản sao do các cách xếp lại thứ tự.
+**`countCombinations`:** Each type gets one outer iteration. Sum runs ascending from `coin` to `A`; hence **multiple copies of the same type** can join a combination without creating duplicates from reordering.
 
-**`countOrdered`:** Tổng chạy từ `1` lên `A`. Với mỗi tổng, lần lượt thử các mệnh giá có thể đứng cuối; mọi `ways[t−coin]` đã hoàn tất vì `coin>0`. Danh sách được sort giúp dừng vòng thử khi `coin>t`.
+**`countOrdered`:** Sum runs from `1` to `A`. At each sum, it tries every denomination that can appear last; all `ways[t−coin]` are finalized since `coin>0`. Sorting lets the inner loop break early when `coin>t`.
 
-**`countBoundedCombinations`:** Input mệnh giá phải tăng nghiêm ngặt và tồn kho không âm, để mỗi tọa độ là một loại riêng. Mỗi hàng mới thử số đồng `taken` từ `0` đến giới hạn và chỉ **đọc hàng trước**, nên không vượt tồn kho. Hai hàng dùng `O(A)` tham chiếu BigInteger ngoài mảng đầu vào.
+**`countBoundedCombinations`:** Input denominations must be strictly increasing and stock nonnegative so each index is a distinct type. Each new row tries counts `taken` from `0` up to the cap while **reading only the previous row**, never exceeding stock. Two rows use `O(A)` `BigInteger` references excluding input arrays.
 
-**`countPhysicalSubsetsOnce`:** Ở mỗi đồng vật lý, vòng tổng giảm ngăn dùng lại đồng vừa xét. Hai đồng vật lý cùng mệnh giá được xem là hai đối tượng, phù hợp với bài đếm **tập con vật thể**.
+**`countPhysicalSubsetsOnce`:** For each physical coin, descending sums prevent reusing the coin just processed. Equal-value physical coins remain distinct objects, matching **object-subset** counting.
 
-**`bruteCombinations` và `bruteOrdered`:** Đây là oracle độc lập trên input nhỏ: hàm đầu thử trực tiếp số lượng của từng loại, hàm sau sinh mọi thứ tự chọn có thể. Chúng không lấy đáp án DP làm nguồn expected. Với mục đích kiểm thử, hàm brute không dùng memo và có thể tăng thời gian rất nhanh khi tổng lớn.
+**`bruteCombinations` and `bruteOrdered`:** Independent small-input oracles: the first tries counts per type directly, the second generates every possible selection order. They never rely on DP outputs as ground truth. For testing only, the brute functions are unmemoized and grow rapidly with target size.
 
-**`exhaustiveCheck`:** Duyệt tất cả **32 tập con** (bao gồm tập rỗng) của `{1,2,3,4,5}`, với **13 tổng từ 0 đến 12**, thành **416 ca**. Trên mỗi ca, đối chiếu hai phương pháp DP với hai bộ đếm brute độc lập. Kiểm thử này hữu ích để phát hiện sai chiều vòng lặp và lỗi base case; không thay thế chứng minh bất biến tổng quát.
+**`exhaustiveCheck`:** Iterates over all **32 subsets** (including empty) of `{1,2,3,4,5}` across **13 targets 0..12**, totaling **416 cases**. On each case, both DP methods are checked against both independent brute counters. This catches wrong loop directions and base-case bugs, though it does not replace a general invariant proof.
 
-### Bộ nhớ, số bit và độ phức tạp thật
+### Memory, Bit-Width, and True Complexity
 
-Với `k` mệnh giá phân biệt và tổng `A`:
+With `k` distinct denominations and target `A`:
 
-- Chuẩn hóa đầu vào gồm clone + sort + dedup: **`O(k log k)` thời gian**, **`O(k)` bộ nhớ phụ** cho bản sao, không tính chi phí runtime sort trên mảng nguyên thủy.
-- Unbounded combinations và ordered: **`O(kA)` phép chuyển tiếp/cộng BigInteger**, **`O(A+k)` vị trí lưu tham chiếu** ngoài input. Với `BigInteger`, phép cộng có chi phí theo số bit của các số hạng và mỗi kết quả có thể cần cấp phát đối tượng mới.
-- Bounded combinations theo stock: số phép cộng bị chặn bởi **`O(A·Σ_i(min(s_i,⌊A/c_i⌋)+1))`** và bộ nhớ bảng hai hàng **`O(A)`**; còn chi phí BigInteger phụ thuộc độ lớn đáp án.
-- Physical subset 0/1: **`O(kA)` phép cộng**, **`O(A)` bộ nhớ bảng**; các đồng trùng mệnh giá vẫn tính riêng.
-- Phương pháp brute chỉ thích hợp cho trường hợp nhỏ. Đếm toàn bộ mọi chuỗi có thể tốn thời gian theo số lượng chuỗi, vốn có thể tăng theo hàm mũ.
+- Input normalization (clone + sort + deduplicate): **`O(k log k)` time**, **`O(k)` auxiliary space** for the clone, excluding any runtime sort stack on primitives.
+- Unbounded combinations and ordered: **`O(kA)` BigInteger transitions/additions**, **`O(A+k)` reference slots** excluding input. With `BigInteger`, addition cost depends on operand bit-lengths and each result may allocate a new object.
+- Bounded combinations with stock: additions bounded by **`O(A·Σ_i(min(s_i,⌊A/c_i⌋)+1))`** and two-row table space **`O(A)`**; `BigInteger` cost depends on answer magnitude.
+- Physical subset 0/1: **`O(kA)` additions**, **`O(A)` table space**; duplicate-value coins remain distinct.
+- Brute force suits only small cases. Enumerating all sequences takes time proportional to sequence count, which can grow exponentially.
 
-**Đừng nhầm “`O(kA)`” với chi phí đa thức theo độ dài input nhị phân:** Nếu `A` rất lớn được biểu diễn bằng vài chục bit, mảng dài `A+1` vẫn khổng lồ. Đây là thuật toán **giả đa thức (pseudo-polynomial)** theo giá trị tổng đích, không hẳn là đa thức theo số bit biểu diễn tổng.
+**Do not confuse "`O(kA)`" with polynomial cost in binary input length:** If a huge `A` is encoded in a few dozen bits, an array of length `A+1` is still massive. This is **pseudo-polynomial** time in the target sum's numeric value, not polynomial in the target's bit-length.
 
-Khi `A` quá lớn, cần xem lại bộ nhớ, có thể dùng toán tổ hợp, hàm sinh, ma trận chuyển tiếp hoặc thuật toán chuyên biệt phù hợp với giới hạn đề. Không cấp phát `BigInteger[A+1]` mù quáng khi không đủ RAM.
+When `A` is too large, reconsider memory usage—possibly via combinatorics, generating functions, transition matrices, or problem-specific algorithms matching the constraints. Never blindly allocate `BigInteger[A+1]` without checking RAM.
 
-## 11. Liên hệ với các bài DP tài nguyên khác
+## 11. Connections to Other Resource DP Problems
 
-**Khả năng tạo được tổng (subset/coin feasibility):** Chỉ cần một giá trị boolean cho mỗi tổng. Công thức dùng `OR` thay vì cộng số cách. Có thể lưu bằng bitset để tăng hiệu quả, nhưng đáp án chỉ là **có/không**, không nói có bao nhiêu cách.
+**Subset/coin sum feasibility:** Only one boolean per sum is needed. Transitions use `OR` instead of adding counts. Bitsets can accelerate this, though the answer is only **yes/no**, not how many ways exist.
 
-**Số đồng xu ít nhất:** Dùng `min` trên số đồng; các trạng thái không thể cần sentinel `INF`. Kết quả không liên quan trực tiếp đến số tổ hợp/hoán vị. Một tổng có thể có nhiều cách nhưng chỉ một số ít cách đạt tối ưu.
+**Minimum coin count:** Uses `min` over coin counts; unreachable states require sentinel `INF`. The result does not map directly to combination or permutation counts. A sum may have many ways while only a few achieve the minimum coin count.
 
-**Ba lô 0/1:** Khi mỗi đồ vật được chọn tối đa một lần, dùng vòng tổng giảm trong nhiều bài DP một chiều. Khi mục tiêu là tối đa giá trị, cập nhật `max`; khi mục tiêu đếm tập con, cập nhật `+`. Chiều vòng lặp giữ đúng ràng buộc 0/1, còn toán tử kết hợp xác định bài tối ưu hay bài đếm.
+**0/1 Knapsack:** When each object can be picked at most once, many 1D DP implementations scan sum descending. When maximizing value, update with `max`; when counting subsets, update with `+`. Loop direction enforces the 0/1 constraint, while the combining operator separates optimization from counting.
 
-**Bài phân phối tiền theo người/nhóm:** Nếu có nhiều người nhận và mỗi đồng có thể được phân cho người khác nhau, đối tượng đếm bao gồm **phân bổ** chứ không chỉ vector mệnh giá, nên phải bổ sung trạng thái và xác định có phân biệt người hay không. Không lấy công thức đổi tiền chuẩn rồi thay tên biến.
+**Distributing coins to people/groups:** If there are multiple recipients and each coin goes to a specific person, counted objects include the **assignment**, not just a denomination vector, requiring extra state and deciding whether recipients are distinguishable. Do not reuse the standard coin-change formula merely by renaming variables.
 
-**Đếm đường đi:** Nếu bước có độ dài thuộc các tập `coins`, số cách đi **theo thứ tự các bước** đến vị trí `A` dùng truy hồi `P(A)=ΣP(A−c)`. Đây là cùng công thức với ordered coin sequences. Nếu chỉ đếm số lượng mỗi loại bước mà không quan tâm thứ tự, bài toán khác đi.
+**Path counting:** If step lengths come from `coins`, the number of **ordered step sequences** reaching position `A` obeys `P(A)=ΣP(A−c)`. This is identical to ordered coin sequences. If only step-type counts matter without order, the problem changes.
 
-**Đếm cách phân hoạch số nguyên:** Nếu cho phép mọi mệnh giá từ `1` đến `A` và không phân biệt thứ tự, số cách biểu diễn `A` thành tổng các số nguyên dương chính là **số phân hoạch nguyên**. Nếu phân biệt thứ tự và cho mọi số nguyên dương làm bước, với `A≥1` sẽ có **`2^(A−1)` chuỗi**: mỗi một trong `A−1` khe giữa các đơn vị có thể chọn ngắt hay không ngắt. Hai bài tăng trưởng rất khác nhau dù đều dựa vào cộng các số dương.
+**Integer partitions:** Allowing every denomination from `1` to `A` without order makes the number of ways to write `A` as a sum of positive integers the **integer partition function**. With order distinguished and all positive integer steps allowed, `A≥1` has **`2^(A−1)` sequences**: each of the `A−1` gaps between units can independently have a cut or not. These two growth rates differ dramatically despite both summing positive integers.
 
-**Truy vấn nhiều tổng trên cùng danh sách mệnh giá:** Có thể tính toàn bộ `ways[0..Amax]` một lần rồi trả nhiều truy vấn tổng trong miền đó, miễn là **tập mệnh giá và quy tắc đếm không đổi**. Nếu thêm, xóa hoặc đổi mệnh giá, bảng DP cũ không còn diễn giải đúng và phải được cập nhật hợp lệ hoặc xây lại. Một bảng combinations đã xây cho loại coin mới không thể tái sử dụng nguyên xi làm bảng ordered chỉ bằng cách đổi tên.
+**Multiple sum queries on the same denomination list:** You can compute `ways[0..Amax]` once and answer multiple sum queries within that range, provided **denominations and counting rules stay fixed**. Adding, removing, or changing denominations invalidates the old DP table unless updated properly or rebuilt. A combination table built for a coin set cannot simply be relabeled as an ordered table.
 
-## 12. Các lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-**1. Không hỏi rõ “có phân biệt thứ tự không”.** Hai bài cùng mệnh giá và tổng có thể cho kết quả 4 hoặc 9. Viết ví dụ rất nhỏ `[1,2], A=3` trước khi chọn công thức.
+**1. Failing to clarify whether order matters.** The same coins and target can yield 4 or 9. Test a tiny example `[1,2], A=3` before choosing a formula.
 
-**2. Đổi vị trí vòng `for` mà không đổi diễn giải.** Coin ngoài, tổng tăng → **combinations**. Tổng ngoài, coin trong → **ordered**. Không chọn vòng theo sở thích.
+**2. Swapping `for` loops without updating the interpretation.** Coin outer, sum ascending → **combinations**. Sum outer, coin inner → **ordered**. Never pick loop order arbitrarily.
 
-**3. Dùng vòng tổng giảm cho coin unbounded.** Tổng giảm chỉ lấy mỗi loại tối đa một lần trong vòng cập nhật; nếu đề cho dùng vô hạn, kết quả bị thiếu. Với unbounded combinations, tổng phải **tăng**.
+**3. Using descending sums for unbounded coins.** Descending sums allow each type at most once per pass; if unlimited reuse is allowed, counts will be too small. For unbounded combinations, sums must go **ascending**.
 
-**4. Dùng vòng tổng tăng cho mỗi đồng vật lý 0/1.** Một đồng đang xét có thể bị dùng lại ngay trong vòng, khiến code đếm trường hợp vi phạm ràng buộc “mỗi đồng một lần”.
+**4. Using ascending sums for 0/1 physical coins.** The current coin can be reused immediately in the same pass, counting plans that violate the once-per-coin rule.
 
-**5. Không khởi tạo `ways[0]=1`.** Không có tổ hợp/dãy rỗng làm cơ sở, mọi phép cộng thường sẽ cho 0, dù rõ ràng có phương án.
+**5. Forgetting `ways[0]=1`.** Without the empty combination/sequence base case, additions usually yield 0 even when solutions clearly exist.
 
-**6. Hiểu sai tổng bằng 0.** Với mệnh giá dương và có thể chọn 0 đồng, tổng 0 có **1 cách rỗng**, không phải 0 cách. Nếu đề có quy ước phải chọn ít nhất một đồng, phải viết lại hợp đồng, đặc biệt với coin 0 hoặc âm.
+**6. Misinterpreting sum 0.** With positive denominations and choosing 0 coins allowed, sum 0 has **1 empty way**, not 0 ways. If at least one coin is mandatory, rewrite the contract, especially around zero or negative coins.
 
-**7. Cho phép mệnh giá 0 hoặc âm trong bài unbounded.** Có thể tạo vô hạn cách hoặc phụ thuộc chu trình; mã ví dụ chủ động từ chối để bài toán hữu hạn và chuyển tiếp giảm tổng.
+**7. Allowing 0 or negative denominations in unbounded counting.** That can create infinitely many ways or cyclic dependencies; the demo rejects them so the problem stays finite and transitions strictly decrease sums.
 
-**8. Không khử mệnh giá trùng.** `[1,1]` không nên tạo hai loại 1 nếu chỉ đếm theo mệnh giá. Nếu chúng là hai vật thể khác nhau, phải dùng một mô hình **theo danh tính vật thể**, không tự xóa trùng.
+**8. Failing to deduplicate denominations.** `[1,1]` should not produce two types of 1 when counting solely by denomination. If they are two distinct physical objects, use an **object-identity** model instead of deduplicating.
 
-**9. Dùng `int` mà quên overflow.** Số cách có thể rất lớn; chọn `BigInteger` hoặc modulo theo đặc tả. Một số âm do overflow không phải số cách hợp lệ.
+**9. Using `int` and forgetting overflow.** Way counts grow fast; choose `BigInteger` or modulo per specification. A negative number from overflow is never a valid count.
 
-**10. Đồng nhất tổ hợp với tập con đồng xu vật lý.** Hai đồng cùng mệnh giá có thể được xem là hai vật thể riêng trong bài tập con, nhưng không là hai mệnh giá riêng trong bài tổ hợp.
+**10. Equating combinations with physical coin subsets.** Two equal-value coins may be distinct objects in subset counting, yet are not distinct denominations in combination counting.
 
-**11. Nhầm giới hạn tồn kho.** Với stock hữu hạn, không thể dùng thuật toán unbounded rồi hy vọng kết quả tự tuân theo `s_i`. Cần biến số lượng `taken` hoặc một chiến lược bounded tương đương.
+**11. Mishandling bounded stock.** With finite stock, never run the unbounded algorithm hoping counts stay within `s_i`. Use a `taken` count loop or an equivalent bounded strategy.
 
-**12. Cho rằng tất cả mệnh giá có `gcd=1` thì mọi tổng dương đều tạo được.** Với `[4,7]`, `gcd=1` nhưng tổng `1`, `2`, `3` đều bất khả thi; gcd chỉ là điều kiện cần cho các tổng đạt được.
+**12. Assuming `gcd=1` implies every positive sum is formable.** With `[4,7]`, `gcd=1` yet sums `1`, `2`, and `3` are impossible; gcd is only a necessary condition for reachable sums.
 
-**13. Dùng công thức đếm số cách để tìm ít đồng xu nhất.** Mục tiêu đếm dùng phép cộng số cách ở các trường hợp rời nhau; tối ưu số đồng dùng `min` và trạng thái không thể.
+**13. Using the way-counting formula to find minimum coins.** Counting adds counts across disjoint cases; minimizing coins takes `min` with an impossible sentinel.
 
-**14. Không kiểm tra bộ nhớ với tổng lớn.** Mảng dài `A+1` có thể không vừa heap, và các đối tượng BigInteger lớn tốn thêm dung lượng. `O(A)` vẫn rất lớn khi `A` lớn.
+**14. Ignoring memory for large targets.** An array of length `A+1` may not fit on the heap, and large `BigInteger` instances consume extra memory. `O(A)` is still huge when `A` is large.
 
-**15. Chỉ test các mảng có đồng 1.** Khi không có đồng 1, nhiều tổng không thể tạo; test `[2,4],A=7` hoặc mảng mệnh giá rỗng giúp phát hiện lỗi khởi tạo và unreachable states.
+**15. Testing only arrays containing a 1-coin.** Without a 1-coin, many sums are unreachable; testing `[2,4],A=7` or empty arrays exposes base-case and unreachable-state bugs.
 
-**16. Quên tính cả cấu hình vào khóa cache.** Nếu có memoization giữa nhiều lần gọi với các bộ mệnh giá khác nhau, chỉ cache theo tổng `t` là không đủ. Mã ví dụ tạo bảng mới trong mỗi lời gọi, tránh tái sử dụng dữ liệu cũ sai ngữ nghĩa.
+**16. Omitting configuration keys when caching.** If memoizing across calls with different coin sets, keying only on sum `t` is insufficient. The demo builds fresh tables per call to avoid stale semantic reuse.
 
-## 13. Bài tập tự luyện
+## 13. Practice Exercises
 
-**Bài 1 — Tổ hợp và thứ tự:** Với `coins=[1,2,3]`, `A=4`, liệt kê đầy đủ các tổ hợp và các chuỗi có thứ tự. So sánh kết quả (**4 tổ hợp**, **7 chuỗi**) với hai công thức DP.
+**Exercise 1 — Combinations vs. order:** With `coins=[1,2,3]`, `A=4`, list all combinations and all ordered sequences. Compare (**4 combinations**, **7 sequences**) with the two DP recurrences.
 
-**Bài 2 — Bảng một chiều:** Dùng `coins=[1,2,5]`, `A=5`. Ghi toàn bộ `ways[0..5]` sau khi xử lý từng loại coin ở thuật toán combinations; rồi tính dãy `P(0..5)` cho ordered. Giải thích tại sao `ways[5]` lần lượt là 4 và 9.
+**Exercise 2 — 1D tables:** Use `coins=[1,2,5]`, `A=5`. Write out the entire `ways[0..5]` array after each coin in the combination algorithm; then compute `P(0..5)` for ordered sequences. Explain why `ways[5]` equals 4 and 9 respectively.
 
-**Bài 3 — Đảo thứ tự vòng lặp:** Chạy hai dạng vòng lặp trên `[1,2]`, `A=3` và viết hai bất biến khác nhau. Vì sao thuật toán ordered không bị đếm trùng khi xét các đồng cuối?
+**Exercise 3 — Swapping loops:** Trace both loop forms on `[1,2]`, `A=3` and state the two different invariants. Why doesn't the ordered algorithm double-count when trying last coins?
 
-**Bài 4 — Loại mệnh giá trùng:** Với `input=[1,1,2]` và `A=3`, tính theo **mệnh giá phân biệt**. Sau đó giả sử hai đồng 1 có nhãn khác nhau và chỉ dùng mỗi vật thể một lần: có còn cùng một tập cách không?
+**Exercise 4 — Deduplicating denominations:** With `input=[1,1,2]` and `A=3`, compute counts by **distinct denomination**. Then suppose the two 1-coins have distinct labels and each object can be used at most once: is the set of ways the same?
 
-**Bài 5 — Tồn kho hữu hạn:** Với `coins=[1,2]`, `stock=[2,1]`, `A=4`, lập bảng `B(i,t)`; liệt kê các vector số lượng hợp lệ và thử thay `stock` thành `[4,2]`. So sánh với unbounded.
+**Exercise 5 — Bounded stock:** With `coins=[1,2]`, `stock=[2,1]`, `A=4`, build table `B(i,t)`; list valid count vectors and try changing `stock` to `[4,2]`. Compare with unbounded.
 
-**Bài 6 — Tổng bất khả thi:** Với `[2,4]` và `A=7`, giải thích vì sao cả hai đáp án bằng 0. Với `[4,6]`, `A=2`, phân tích tại sao `A%gcd==0` vẫn chưa đủ để bảo đảm có cách.
+**Exercise 6 — Impossible sums:** For `[2,4]` and `A=7`, explain why both answers are 0. For `[4,6]`, `A=2`, explain why `A%gcd==0` still does not guarantee a way exists.
 
-**Bài 7 — Bài 0/1 theo vật thể:** Với các đồng vật lý `[1_A,1_B,2_C]` và `A=2`, đếm các tập con. Vẽ mảng DP sau từng đồng khi tổng duyệt giảm; vì sao duyệt tăng là sai?
+**Exercise 7 — Object-based 0/1:** With physical coins `[1_A,1_B,2_C]` and `A=2`, count subsets. Show the DP array after each coin when sum runs descending; why is ascending wrong?
 
-**Bài 8 — Chứng minh:** Viết chứng minh quy nạp của `C(i,t)=C(i−1,t)+C(i,t−c_i)`. Nêu hai tập trường hợp rời nhau và ánh xạ từ tổ hợp có ít nhất một đồng `c_i` về bài toán con.
+**Exercise 8 — Proof:** Write the inductive proof for `C(i,t)=C(i−1,t)+C(i,t−c_i)`. State the two disjoint cases and the bijection from combinations containing at least one `c_i` to the subproblem.
 
-**Bài 9 — Số cách lớn:** Với `coins=[1,2,3,4,5]` và `A` tăng dần, hãy so sánh khi dùng `int`, `long`, `BigInteger` và modulo `1_000_000_007`. Vì sao modulo không thích hợp nếu đề cần số cách đầy đủ?
+**Exercise 9 — Large counts:** With `coins=[1,2,3,4,5]` and increasing `A`, compare `int`, `long`, `BigInteger`, and modulo `1_000_000_007`. Why is modulo unsuitable if the full exact count is required?
 
-**Bài 10 — Chọn thuật toán:** Đề A yêu cầu “số cách tạo 10 nghìn đồng bằng mệnh giá [1,2,5], thứ tự không tính”; đề B yêu cầu “số dãy thao tác cộng 1/2/5 tới tổng 10”; đề C có mỗi mệnh giá tồn kho hữu hạn; đề D là tập các đồng vật lý khác nhau. Hãy chỉ rõ trạng thái, vòng lặp và ý nghĩa một cách của từng đề.
+**Exercise 10 — Choosing the algorithm:** Problem A asks for "ways to make 10k using `[1,2,5]`, order ignored"; Problem B asks for "sequences of adding 1/2/5 to reach 10"; Problem C has finite stock per denomination; Problem D has distinct physical coins. Specify the state, loops, and meaning of one way for each.
 
-**Bài 11 — Bổ sung trường hợp biên:** Kiểm thử mệnh giá rỗng, tổng 0, đồng lớn hơn tổng, không có cách tạo, input trùng, tổng âm, mệnh giá 0 hoặc âm. Phân biệt input bị từ chối với trường hợp hợp lệ nhưng có 0 cách.
+**Exercise 11 — Additional edge cases:** Test empty denominations, sum 0, coins larger than sum, impossible sums, duplicate input, negative target, and zero or negative coins. Distinguish rejected inputs from valid inputs with 0 ways.
 
-**Bài 12 — Khôi phục một cách tạo tiền:** DP trong bài chỉ đếm số cách, không lưu cụ thể từng vector hay dãy. Hãy thiết kế backtracking có giới hạn số kết quả in ra và so sánh với cách chỉ tính số cách. Vì sao không nên cố liệt kê tất cả khi số cách cực lớn?
+**Exercise 12 — Reconstructing ways:** This lesson's DP only counts ways without storing individual vectors or sequences. Design bounded-output backtracking and compare it with counting only. Why should you avoid trying to list all ways when counts are huge?
 
-## 14. Checklist trước khi nộp lời giải
+## 14. Pre-Submission Checklist
 
-1. **Đếm đối tượng gì?** Vector số lượng mệnh giá, chuỗi lựa chọn, tập con vật thể hay một dạng phân bổ khác?
-2. **Thứ tự có ý nghĩa?** Có phân biệt `1+2` và `2+1` không? Ví dụ nhỏ có đáp án kỳ vọng rõ không?
-3. **Giới hạn dùng đồng:** Vô hạn, `s_i` đồng theo loại, hay mỗi vật thể tối đa một lần?
-4. **Trùng mệnh giá:** Là input trùng vô ý cần khử hay các loại/vật thể có nhãn phân biệt?
-5. **Trạng thái và cơ sở:** Tổng 0 có đúng một cách rỗng không? Tổng âm/không tạo được xử lý thế nào?
-6. **Vòng lặp:** Combination unbounded → coin ngoài, tổng tăng. Ordered unbounded → tổng ngoài, coin trong. Physical 0/1 → mỗi vật thể ngoài, tổng giảm.
-7. **Chứng minh không trùng/không thiếu:** Bài combination chia theo số loại đang xét; bài ordered chia theo đồng cuối; các nhóm có rời nhau và bao phủ không?
-8. **Giá trị lớn:** Dùng `BigInteger` hay modulo? Đã tính cả số bit, RAM và nguy cơ cấp phát mảng quá lớn chưa?
-9. **Dữ liệu hợp lệ:** Mọi coin dương? Tổng đích không âm? Có cần báo lỗi cho tồn kho âm hoặc mảng `null`?
-10. **Tối ưu phù hợp:** Nếu có nhiều truy vấn tổng trên cùng mệnh giá, có thể tiền xử lý bảng; nếu mệnh giá đổi, phải tạo lại hoặc cập nhật đúng.
-11. **Kiểm thử độc lập:** Dùng brute force đếm vector tổ hợp và liệt kê dãy thứ tự với tập mệnh giá/tổng nhỏ, không chỉ so hai bản DP với nhau.
+1. **What object is counted?** Denomination count vector, selection sequence, object subset, or another assignment?
+2. **Does order matter?** Are `1+2` and `2+1` distinct? Does a tiny example confirm the expected count?
+3. **Coin usage limits:** Unlimited, `s_i` per type, or at most once per physical object?
+4. **Duplicate denominations:** Accidental duplicates to deduplicate, or labeled distinct types/objects?
+5. **State and base cases:** Does sum 0 have one empty way? How are negative/unreachable targets handled?
+6. **Loops:** Unbounded combinations → coin outer, sum ascending. Unbounded ordered → sum outer, coin inner. Physical 0/1 → object outer, sum descending.
+7. **No double-counting / no omissions:** Combinations split by considered types; ordered splits by last coin; are the groups disjoint and exhaustive?
+8. **Large values:** `BigInteger` or modulo? Have bit-width, RAM, and large-array allocation risks been checked?
+9. **Input validation:** All coins positive? Target nonnegative? Reject negative stocks or `null` arrays?
+10. **Appropriate optimizations:** For multiple queries on the same coins, precompute the table; if coins change, rebuild or update properly.
+11. **Independent testing:** Use brute force counting combination vectors and enumerating ordered sequences on small coin sets/targets, rather than only comparing two DP variants with each other.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích bằng ví dụ vì sao **tổ hợp** khác **chuỗi có thứ tự**, tự suy ra đúng hai công thức đếm, chọn chiều vòng lặp đúng cho unbounded/0-1, xử lý mệnh giá trùng và tổng 0, viết Java 17+ trả số cách chính xác bằng BigInteger, rồi chứng minh và kiểm thử độc lập rằng mọi cách hợp lệ được đếm đúng một lần.
+**Completion criteria:** You can explain with examples why **combinations** differ from **ordered sequences**, derive both counting formulas independently, pick the right loop direction for unbounded/0-1, handle duplicate denominations and target 0, write Java 17+ returning exact counts via `BigInteger`, and both prove and independently test that every valid way is counted once.

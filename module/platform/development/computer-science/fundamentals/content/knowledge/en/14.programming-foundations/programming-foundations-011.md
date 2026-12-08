@@ -1,115 +1,115 @@
-# Phong cách viết mã rõ ràng: đặt tên, độ dài hàm và mức lồng nhau
+# Writing Clear Code: Naming, Function Length, and Nesting Depth
 
-Một chương trình có thể chạy đúng hôm nay nhưng vẫn khó bảo trì ngày mai. Khi quay lại một hàm dài 180 dòng, có nhiều biến tên một chữ cái và năm tầng điều kiện lồng nhau, người đọc phải giữ quá nhiều chi tiết trong đầu để hiểu một quyết định nhỏ. Những thay đổi tưởng như đơn giản — thêm một điều kiện nghiệp vụ, xử lý dữ liệu thiếu hoặc sửa một lỗi phân quyền — vì vậy trở nên tốn thời gian và dễ tạo lỗi mới.
+A program can run right today and still be painful to maintain tomorrow. Returning to a 180-line function full of single-letter variables and five nested levels of conditionals forces readers to hold too many details in their heads just to understand one small decision. Seemingly simple changes—adding a business rule, handling missing data, or fixing an authorization bug—thus become slow and prone to introducing new defects.
 
-**Mã rõ ràng (clear code)** là mã giúp người đọc suy ra được **ý định**, **dữ liệu đang biểu diễn điều gì**, **luồng điều khiển đi đâu** và **những điều kiện nào phải luôn đúng** mà không phải đoán. Ba đòn bẩy rất hữu ích là **đặt tên có nghĩa**, **giữ hàm có một trọng tâm dễ mô tả** và **giảm độ lồng nhau không cần thiết**. Chúng bổ trợ cho thiết kế hợp đồng hàm, tổ chức mô-đun, kiểm thử và lựa chọn cấu trúc dữ liệu.
+**Clear code** helps readers deduce **intent**, **what data represents**, **where control flow goes**, and **which invariants must always hold** without guessing. Three effective levers are **meaningful naming**, **keeping each function focused on one easily described responsibility**, and **reducing unnecessary nesting**. They complement function contracts, modular organization, testing, and data-structure selection.
 
-Bài thuộc chương **Nền tảng lập trình** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối cách viết chương trình với tư duy tính toán, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời xem xét tác động của phong cách mã tới cơ sở dữ liệu, hệ điều hành, mạng, việc xử lý lỗi và những bài toán thực tế.
+This lesson belongs to the **Programming Foundations** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. It connects coding style with computational thinking, logic, algorithms, data structures, and complexity, while examining how code style impacts databases, operating systems, networking, error handling, and practical engineering problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Đặt tên biến, hàm, lớp và hằng số theo **vai trò, miền nghiệp vụ, đơn vị và phạm vi**.
-2. Nhận diện những tên mơ hồ, tên gây hiểu sai hoặc tên chứa quá nhiều chi tiết triển khai.
-3. Đánh giá độ dài hàm bằng **mức độ kết dính (cohesion)**, số trách nhiệm và độ khó suy luận thay vì chỉ đếm dòng.
-4. Phân biệt việc **tách hàm để làm rõ ý định** với việc tách máy móc tạo ra quá nhiều hàm vô nghĩa.
-5. Giảm mức lồng nhau bằng **guard clause, early return, continue, helper function** và cách tổ chức điều kiện hợp lý.
-6. Đọc được tác động của các nhánh điều kiện lên **đường thực thi, bất biến, ngoại lệ và kiểu dữ liệu**.
-7. Thực hiện refactor giữ nguyên hành vi với **kiểm thử đặc trưng (characterization test)** và kiểm thử biên.
-8. Nhận diện đánh đổi giữa độ dễ đọc, hiệu năng, khả năng kiểm thử và ngữ nghĩa nghiệp vụ.
-9. Thực hiện code review có căn cứ, tránh áp đặt số dòng hoặc số tầng lồng nhau như một quy luật tuyệt đối.
+1. Name variables, functions, classes, and constants by **role, domain meaning, units, and scope**.
+2. Spot vague names, misleading names, or names leaking unnecessary implementation details.
+3. Evaluate function length using **cohesion**, number of responsibilities, and reasoning difficulty rather than line count alone.
+4. Distinguish **extracting functions to clarify intent** from mechanical splitting that creates pointless wrappers.
+5. Flatten nesting using **guard clauses, early returns, continue, helper functions**, and well-structured conditions.
+6. Trace how conditional branches affect **execution paths, invariants, exceptions, and data types**.
+7. Refactor while preserving behavior using **characterization tests** and boundary tests.
+8. Identify trade-offs among readability, performance, testability, and business semantics.
+9. Conduct evidence-based code reviews without enforcing line counts or nesting limits as rigid absolutes.
 
-## 2. “Rõ ràng” nghĩa là gì?
+## 2. What Does "Clear" Mean?
 
-Có thể xem một đoạn mã rõ ràng khi người bảo trì trả lời được năm câu hỏi:
+Code can be considered clear when a maintainer can answer five questions:
 
-1. **Dữ liệu này là gì?** Nó có kiểu, đơn vị, giới hạn và ý nghĩa nghiệp vụ nào?
-2. **Hàm này làm gì?** Có thể mô tả bằng một câu ngắn, chính xác không?
-3. **Vì sao nó làm như vậy?** Điều kiện có gắn với quy tắc nghiệp vụ hay ràng buộc kỹ thuật nào?
-4. **Điều gì xảy ra khi đầu vào bất thường?** Trả về giá trị, phát sinh lỗi, bỏ qua hay thử lại?
-5. **Điều gì phải đúng sau khi chạy?** Đầu ra, trạng thái bị thay đổi và các bất biến nào được bảo đảm?
+1. **What is this data?** What type, unit, bounds, and domain meaning does it carry?
+2. **What does this function do?** Can it be summarized in one short, accurate sentence?
+3. **Why does it do that?** Which business rule or technical constraint drives the condition?
+4. **What happens on abnormal input?** Return a value, raise an error, skip, or retry?
+5. **What must hold afterward?** What outputs, mutated states, and invariants are guaranteed?
 
-“Rõ ràng” không đồng nghĩa với **mã ngắn nhất**. Một biểu thức một dòng có thể khó hiểu hơn năm dòng diễn giải các bước. Ngược lại, một hàm nhỏ, thẳng và có tên tốt có thể rõ ràng hơn việc chia nó thành mười hàm một dòng rồi buộc người đọc nhảy qua nhiều tệp.
+"Clear" does not mean **shortest code**. A clever one-line expression can be harder to read than five lines spelling out steps. Conversely, a small, straight, well-named function can be clearer than splitting it into ten one-line functions that force readers to jump across files.
 
-### 2.1. Chi phí nhận thức
+### 2.1. Cognitive Load
 
-Khi đọc mã, người đọc phải theo dõi:
+When reading code, a reader must track:
 
-- Những biến nào còn hiệu lực trong phạm vi hiện tại.
-- Những điều kiện nào đã được kiểm tra.
-- Những nhánh nào vẫn có thể chạy.
-- Những giá trị nào đã được biến đổi.
-- Những trạng thái hoặc tác dụng phụ nào có thể thay đổi.
+- Which variables are live in the current scope.
+- Which conditions have already been checked.
+- Which branches can still execute.
+- Which values have been transformed.
+- Which states or side effects may change.
 
-Nếu mỗi nhánh lồng thêm yêu cầu ghi nhớ một điều kiện, **gánh nặng nhận thức** thường tăng. Tên tốt và cấu trúc hàm hợp lý giúp người đọc bớt phải tự tái tạo ý nghĩa.
+When every nested branch adds another condition to remember, **cognitive load** rises. Good names and clean function structure relieve readers from reconstructing intent from scratch.
 
-### 2.2. Mã rõ ràng là một phần của tính đúng
+### 2.2. Clear Code Is Part of Correctness
 
-Một hàm kiểm tra quyền truy cập có điều kiện lồng sâu, tên phủ định kép và xử lý ngoại lệ mơ hồ không chỉ “xấu về phong cách”. Nó khiến việc kiểm tra liệu **người dùng bị chặn có thể vượt qua kiểm tra quyền không** trở nên khó khăn.
+An authorization check with deep nesting, double negations, and ambiguous exception handling is not merely "ugly style." It makes verifying whether **a blocked user can slip past the permission check** difficult.
 
-Tương tự, đặt tên thời gian không có đơn vị có thể dẫn tới nhân hoặc chia sai; dùng tên **is_valid** cho một kiểm tra chỉ xác nhận “không rỗng” có thể khiến nơi gọi hiểu nhầm rằng toàn bộ dữ liệu đã hợp lệ.
+Similarly, naming a timeout without units leads to scaling off by a factor of a thousand; calling a check **is_valid** when it only tests "non-empty" misleads callers into assuming full validation already happened.
 
-**Mục tiêu của phong cách rõ ràng là giảm khả năng hiểu sai và sửa sai**, chứ không phải làm cho mã đẹp theo một bộ quy tắc thẩm mỹ độc lập.
+**The goal of clear style is reducing misunderstanding and wrong edits**, not satisfying an isolated aesthetic checklist.
 
-## 3. Đặt tên: biến mã nguồn thành một ngôn ngữ nhỏ
+## 3. Naming: Turning Source Code into a Mini-Language
 
-Tên là một phần của **giao diện giao tiếp** giữa người viết mã và người đọc. Tên không chỉ để trình biên dịch định vị dữ liệu.
+Names are part of the **communication interface** between writer and reader, not just labels for the compiler to locate data.
 
-So sánh:
+Compare:
 
 ~~~python
 def f(a, b):
     return a * b
 ~~~
 
-và:
+and:
 
 ~~~python
 def calculate_line_total(unit_price, quantity):
     return unit_price * quantity
 ~~~
 
-Hai hàm thực hiện cùng phép nhân, nhưng hàm thứ hai giúp người đọc suy ra **đơn giá**, **số lượng** và **thành tiền**. Nó cũng đặt ra câu hỏi nghiệp vụ có ích: đơn giá đã gồm thuế chưa, dùng tiền tệ nào và có cần làm tròn không?
+Both perform the same multiplication, yet the second lets readers infer **unit price**, **quantity**, and **line total**. It also prompts useful domain questions: does unit price include tax, which currency applies, and is rounding needed?
 
-Một tên tốt không thay thế hợp đồng dữ liệu đầy đủ, nhưng **đưa đúng ý định lên bề mặt**.
+A good name does not replace a full data contract, yet **brings intent to the surface**.
 
-### 3.1. Mục tiêu của tên
+### 3.1. Goals of Naming
 
-Tên nên:
+Names should:
 
-- **Phân biệt được** đối tượng này với đối tượng khác.
-- **Chỉ ra vai trò** khi người đọc chưa biết chi tiết bên trong.
-- **Dùng thuật ngữ thống nhất** trong cùng miền nghiệp vụ.
-- **Tránh đánh lừa** về kiểu, đơn vị, tính thuần hoặc tác dụng phụ.
-- **Phù hợp phạm vi:** tên cho biến đếm cục bộ khác tên cho trường dữ liệu công khai.
+- **Distinguish** one entity from another.
+- **Indicate role** without the reader inspecting implementation details.
+- **Use consistent terminology** within the same domain.
+- **Avoid misleading** readers about type, units, purity, or side effects.
+- **Match scope:** local loop counters differ from public data fields.
 
-### 3.2. Đừng dùng tên quá tổng quát cho dữ liệu quan trọng
+### 3.2. Avoid Overly Generic Names for Important Data
 
-| Tên mơ hồ | Vấn đề | Tên có nghĩa hơn |
+| Vague name | Problem | More meaningful name |
 | --- | --- | --- |
-| data | Không nói dữ liệu gì | enrollment_rows, course_catalog |
-| item | Không rõ đối tượng | current_course, invoice_line |
-| tmp | Không rõ mục đích lưu tạm | normalized_email, cached_total |
-| value | Không cho biết đơn vị hoặc vai trò | duration_ms, capacity_limit |
-| flag | Không biết đang kiểm tra điều gì | is_archived, has_consent |
-| process | Không rõ kết quả | validate_submission, send_report |
-| handle | Không rõ tình huống | retry_failed_upload, record_login_attempt |
-| result | Đôi khi quá mơ hồ trong hàm dài | eligible_recipients, shortest_path |
+| data | Does not say what data | enrollment_rows, course_catalog |
+| item | Unclear object | current_course, invoice_line |
+| tmp | Unclear temporary purpose | normalized_email, cached_total |
+| value | No unit or role | duration_ms, capacity_limit |
+| flag | Unclear what is being checked | is_archived, has_consent |
+| process | Unclear outcome | validate_submission, send_report |
+| handle | Unclear scenario | retry_failed_upload, record_login_attempt |
+| result | Too vague in long functions | eligible_recipients, shortest_path |
 
-Không phải từ **result** hay **data** luôn sai. Trong một hàm ba dòng, tên **result** có thể không gây hiểu lầm. Cần xét **phạm vi và thông tin sẵn có** tại vị trí đọc.
+Words like **result** or **data** are not always wrong. In a three-line function, **result** can be completely unambiguous. Judge by **scope and context available** at the read site.
 
-## 4. Đặt tên theo vai trò: danh từ, động từ và điều kiện
+## 4. Naming by Role: Nouns, Verbs, and Predicates
 
-Một quy ước hữu ích:
+A helpful convention:
 
-- **Biến và đối tượng:** dùng danh từ hoặc cụm danh từ.
-- **Hàm thực hiện hành động:** dùng động từ hoặc cụm động từ.
-- **Hàm kiểm tra điều kiện:** dùng tên phản ánh câu hỏi đúng/sai.
-- **Kiểu và lớp:** dùng danh từ đại diện một khái niệm.
-- **Hằng số:** dùng tên thể hiện quy tắc bất biến trong phạm vi áp dụng.
+- **Variables and objects:** nouns or noun phrases.
+- **Action functions:** verbs or verb phrases.
+- **Predicate functions:** names reflecting a true/false question.
+- **Types and classes:** nouns representing a concept.
+- **Constants:** names expressing an invariant rule within their scope.
 
-Ví dụ:
+Example:
 
 ~~~python
 MAX_ACTIVE_ENROLLMENTS = 5
@@ -121,62 +121,62 @@ def can_enroll(active_count, enrollment_limit):
     return active_count < enrollment_limit
 ~~~
 
-Hàm **count_active_enrollments** cho biết nó **đếm**. Hàm **can_enroll** hỏi về **khả năng/cho phép**. Hằng **MAX_ACTIVE_ENROLLMENTS** biểu thị một ngưỡng, khác một số ngẫu nhiên trong dữ liệu.
+**count_active_enrollments** tells you it **counts**. **can_enroll** asks about **eligibility/permission**. **MAX_ACTIVE_ENROLLMENTS** states a threshold, unlike an arbitrary magic number in data.
 
-### 4.1. Tên điều kiện nên biểu diễn mệnh đề
+### 4.1. Condition Names Should Express Propositions
 
-So sánh:
+Compare:
 
 ~~~python
 if user:
     ...
 ~~~
 
-và:
+and:
 
 ~~~python
 if user is not None:
     ...
 ~~~
 
-Câu đầu có thể bỏ qua những giá trị **falsy** như dictionary rỗng, trong khi câu sau kiểm tra đúng “đã có đối tượng hay chưa”.
+The first skips **falsy** values like empty dictionaries, whereas the second accurately tests "was an object provided or not."
 
-Tương tự:
+Likewise:
 
 ~~~python
 if is_authenticated and has_course_access:
     ...
 ~~~
 
-dễ đọc hơn:
+reads better than:
 
 ~~~python
 if a and b:
     ...
 ~~~
 
-và thường ít gây nhầm hơn khi điều kiện có nhiều phủ định.
+and causes fewer mistakes when conditions contain multiple negations.
 
-### 4.2. Đặt tên hàm theo mức bảo đảm thật
+### 4.2. Name Functions After What They Actually Guarantee
 
-Một hàm tên **validate_email** có thể bị hiểu là kiểm tra đầy đủ cú pháp, chính sách và tính sở hữu địa chỉ email. Nếu nó chỉ bỏ khoảng trắng và kiểm tra không rỗng, tên như **normalize_nonempty_email** hoặc **nonempty_email_or_none** chính xác hơn.
+A function named **validate_email** may be assumed to validate syntax, policy, and mailbox ownership. If it only trims whitespace and checks non-empty, **normalize_nonempty_email** or **nonempty_email_or_none** is much more accurate.
 
-Không nên chọn tên mạnh hơn **điều hàm thực sự chứng minh**.
+Never choose a name stronger than **what the function actually proves**.
 
-## 5. Bối cảnh quyết định độ dài tên
+## 5. Context Determines Name Length
 
-Tên dài không tự động tốt; tên ngắn không tự động xấu.
+Long names are not automatically good; short names are not automatically bad.
 
-Trong vòng lặp nhỏ:
+In a small loop:
 
 ~~~python
 for i in range(len(scores)):
     print(i, scores[i])
 ~~~
 
-**i** dễ hiểu vì phạm vi hẹp và vai trò chỉ số rõ. Nhưng nếu một hàm dài dùng đồng thời i, j, k, x, y cho nhiều mục đích khác nhau, người đọc khó theo dõi.
+**i** is clear because its scope is tiny and its index role is obvious. Yet if a long function simultaneously uses i, j, k, x, and y for unrelated purposes, readers struggle to follow.
 
-So sánh:
+Compare:
 
 ~~~python
 for student_id, completed_lessons in progress_by_student.items():
@@ -184,16 +184,16 @@ for student_id, completed_lessons in progress_by_student.items():
         eligible_student_ids.append(student_id)
 ~~~
 
-Tên dài hơn giúp người đọc hiểu mỗi biến đang mô tả gì.
+Longer names tell readers immediately what each variable represents.
 
-### 5.1. Phạm vi càng rộng, tên càng nên rõ
+### 5.1. Wider Scope Calls for Clearer Names
 
-- Biến tạm trong hai dòng: có thể ngắn nếu không mơ hồ.
-- Tham số được dùng trong nhiều nhánh: nên bộc lộ vai trò.
-- Thuộc tính công khai hoặc tên hàm API: phải ổn định và được hiểu đúng bởi nhiều nơi gọi.
-- Tên dùng xuyên mô-đun: cần thống nhất từ vựng nghiệp vụ.
+- Temporary variable spanning two lines: can be short if unambiguous.
+- Parameter used across many branches: should state its role.
+- Public attributes or API functions: must be stable and clear to all callers.
+- Cross-module names: align with shared domain vocabulary.
 
-### 5.2. Tránh nhắc lại thông tin đã có
+### 5.2. Avoid Repeating Already-Known Context
 
 ~~~python
 class Course:
@@ -201,45 +201,45 @@ class Course:
         ...
 ~~~
 
-Trong ngữ cảnh của lớp Course, tên **title** hoặc **get_title** có thể đã đủ nếu hợp đồng thật sự chỉ lấy tiêu đề. Ngược lại, nếu phương thức trả **tiêu đề đã bản địa hóa**, tên **localized_title** hoặc **title_for_locale** mang thông tin bổ sung hữu ích.
+Inside `Course`, **title** or **get_title** suffices if it simply retrieves the title. Conversely, if it returns a **localized title**, **localized_title** or **title_for_locale** adds useful information.
 
-Nguyên tắc là **tăng tín hiệu, giảm nhiễu**, không phải “càng dài càng tốt”.
+The goal is **increasing signal, reducing noise**, not "longer is always better."
 
-## 6. Từ vựng nghiệp vụ và tính nhất quán
+## 6. Domain Vocabulary and Consistency
 
-Trong một hệ thống, có thể tồn tại các khái niệm khác nhau:
+A system may distinguish separate concepts:
 
-- **Course:** khóa học.
-- **Lesson:** bài học.
-- **Enrollment:** bản ghi đăng ký.
-- **Submission:** bài nộp.
-- **Attempt:** một lượt thử.
-- **Completion:** trạng thái hoặc sự kiện hoàn tất.
+- **Course:** a course.
+- **Lesson:** a lesson.
+- **Enrollment:** an enrollment record.
+- **Submission:** a submitted assignment.
+- **Attempt:** one try/attempt.
+- **Completion:** completion status or event.
 
-Đừng sử dụng các từ này thay thế nhau nếu chúng biểu diễn những đối tượng khác nhau.
+Never use these words interchangeably if they denote distinct objects.
 
-Ví dụ, **active_enrollment_count** không giống **active_student_count** nếu một học viên có thể đăng ký nhiều khóa. Việc trộn hai tên có thể dẫn tới lỗi hạn mức.
+For example, **active_enrollment_count** is not **active_student_count** if a learner can enroll in multiple courses. Mixing those names causes quota bugs.
 
-### 6.1. Dùng một thuật ngữ cho một khái niệm
+### 6.1. One Term per Concept
 
-Nếu đã dùng **student_id**, không nên đổi sang **learner_code**, **student_key** và **user_ref** trong cùng một quy trình nếu chúng thực sự là cùng một loại định danh. Điều này chỉ khiến người đọc đoán xem liệu có phép chuyển đổi nào đang diễn ra không.
+If you already use **student_id**, do not switch to **learner_code**, **student_key**, and **user_ref** in the same workflow if they refer to the same identifier kind. Switching names forces readers to wonder whether a conversion happened.
 
-Ngược lại, **account_id** và **student_id** có thể là hai định danh khác nhau; không nên ép chúng thành một tên chỉ để “đồng nhất”.
+Conversely, **account_id** and **student_id** may truly be distinct identifiers; do not force them into one name just for superficial "uniformity."
 
-### 6.2. Không đặt tên theo chi tiết triển khai không cần thiết
+### 6.2. Avoid Naming After Unnecessary Implementation Details
 
-Một hàm **get_courses_from_mysql** có thể phù hợp ở lớp adapter MySQL, nhưng nếu nó là cổng truy cập dữ liệu của miền nghiệp vụ, tên **list_available_courses** ít ràng buộc vào công nghệ hơn.
+A function **get_courses_from_mysql** fits a MySQL adapter layer, yet if it serves as the domain data port, **list_available_courses** avoids coupling to one storage technology.
 
-Phân biệt:
+Distinguish:
 
-- **Lớp miền nghiệp vụ:** tên mô tả quy tắc/khái niệm.
-- **Lớp hạ tầng:** tên có thể mô tả giao thức, cache, truy vấn hoặc công nghệ.
+- **Domain layer:** names express business rules/concepts.
+- **Infrastructure layer:** names can mention protocols, caches, queries, or technologies.
 
-Không giấu công nghệ nếu người dùng của hàm cần biết tính chất quan trọng của nó, ví dụ **fetch_remote_courses** nhắc rằng hàm có thể truy cập mạng.
+Do not hide technology when callers need to know key operational traits—for instance, **fetch_remote_courses** warns that the call crosses a network.
 
-## 7. Đơn vị và miền giá trị phải hiện rõ
+## 7. Units and Value Domains Must Be Explicit
 
-Tên **timeout** không cho biết thời gian tính bằng giây, mili giây hay micro giây. Nếu hai phần của hệ thống dùng đơn vị khác nhau, lỗi có thể lớn gấp hàng nghìn lần.
+The name **timeout** leaves unclear whether it is in seconds, milliseconds, or microseconds. If two parts of a system use different units, errors can be off by a factor of a thousand.
 
 ~~~python
 request_timeout_ms = 2500
@@ -249,7 +249,7 @@ completion_ratio = 0.75
 completion_percent = 75
 ~~~
 
-Cần phân biệt **ratio 0–1** và **percent 0–100**. Cũng nên phân biệt thời gian **deadline tuyệt đối** với **duration**:
+Distinguish **0–1 ratios** from **0–100 percentages**. Also distinguish **absolute deadlines** from **durations**:
 
 ~~~python
 from datetime import datetime, timedelta, timezone
@@ -259,9 +259,9 @@ timeout_duration = timedelta(seconds=30)
 deadline_at = started_at + timeout_duration
 ~~~
 
-### 7.1. Kiểu có thể giúp bảo vệ đơn vị
+### 7.1. Types Can Help Enforce Units
 
-Trong một hệ thống lớn, có thể dùng kiểu dữ liệu dành riêng cho thời lượng, tiền tệ hoặc dung lượng thay vì truyền mọi thứ bằng số nguyên thuần.
+In larger systems, dedicated value types can represent durations, currencies, or byte sizes instead of passing raw integers everywhere.
 
 ~~~python
 from dataclasses import dataclass
@@ -272,37 +272,37 @@ class DurationMs:
 
 def configure_timeout(timeout: DurationMs):
     if timeout.value < 0:
-        raise ValueError("Timeout phai khong am")
+        raise ValueError("Timeout must be non-negative")
     return timeout.value
 ~~~
 
-Đây là ví dụ minh họa khả năng làm rõ miền dữ liệu; trong hệ thống thật, cần quyết định kiểu được xác minh ở đâu và có thể chuyển sang thư viện thời gian chuẩn.
+This illustrates clarifying data domains; in real systems, decide where types are validated and consider standard time libraries.
 
-**Tên rõ ràng và kiểu phù hợp hỗ trợ nhau.** Không nên dựa hoàn toàn vào chú thích văn bản để ngăn lỗi đơn vị.
+**Clear names and strong types reinforce each other.** Never rely solely on comments to prevent unit errors.
 
-## 8. Tên Boolean: đừng tạo phủ định kép
+## 8. Boolean Names: Avoid Double Negations
 
-Ví dụ:
+Example:
 
 ~~~python
 if not is_not_verified:
     allow_submission()
 ~~~
 
-Người đọc phải thực hiện hai lần phủ định trong đầu. Nếu trạng thái thật là **đã xác minh**, dùng:
+Readers have to resolve two negations mentally. When the true state is **verified**, use:
 
 ~~~python
 if is_verified:
     allow_submission()
 ~~~
 
-Tuy nhiên, đổi tên không được làm đổi nghĩa. **is_verified**, **is_valid** và **can_submit** không tự động tương đương:
+However, renaming must preserve meaning. **is_verified**, **is_valid**, and **can_submit** are not automatically equivalent:
 
-- is_verified: đã qua một bước xác minh nhất định.
-- is_valid: thỏa một tập quy tắc hợp lệ.
-- can_submit: có quyền hoặc khả năng nộp tại thời điểm hiện tại.
+- is_verified: passed a specific verification step.
+- is_valid: satisfies a set of validation rules.
+- can_submit: currently has permission or ability to submit.
 
-### 8.1. Đặt câu hỏi đúng/sai thành biến có ý nghĩa
+### 8.1. Turn True/False Questions into Meaningful Variables
 
 ~~~python
 has_remaining_attempts = attempts_used < max_attempts
@@ -312,47 +312,47 @@ if has_remaining_attempts and is_submission_open:
     accept_submission()
 ~~~
 
-Hai tên diễn tả **quy tắc nghiệp vụ**, giảm việc người đọc phải giải mã phép so sánh mỗi lần xuất hiện.
+Both names express **business rules**, sparing readers from decoding comparisons at every use.
 
-### 8.2. Không nhét quá nhiều cờ vào một hàm
+### 8.2. Do Not Pack Too Many Flags into One Function
 
 ~~~python
 def generate_report(data, fast=False, compact=False, cached=False, strict=True):
     ...
 ~~~
 
-Người gọi **generate_report(data, True, False, True, False)** khó hiểu. Nếu các cờ tạo ra những chế độ có ngữ nghĩa khác nhau, cân nhắc:
+A call **generate_report(data, True, False, True, False)** is opaque. If flags trigger meaningfully distinct modes, consider:
 
-- Dùng tham số có tên tại nơi gọi.
-- Dùng một cấu hình có kiểu rõ.
-- Tách những hành vi thực sự khác nhau thành các hàm có tên.
-- Đảm bảo những kết hợp cờ không hợp lệ bị từ chối.
+- Requiring keyword arguments at call sites.
+- Using a typed configuration object.
+- Splitting genuinely distinct behaviors into separate named functions.
+- Rejecting invalid flag combinations.
 
-Không nên tạo thêm lớp cấu hình phức tạp cho một hàm nhỏ chỉ có một tùy chọn hiển nhiên.
+Avoid building heavy configuration classes for a small function with one obvious option.
 
-## 9. Quy ước đặt tên và phong cách thống nhất
+## 9. Consistent Naming Conventions and Style
 
-Quy ước giúp mã dễ quét hơn vì người đọc không phải đoán dạng đối tượng.
+Conventions make code easier to scan because readers immediately recognize symbol kinds.
 
-Trong Python, các quy ước phổ biến gồm:
+In Python, common conventions include:
 
-| Loại | Dạng thường dùng | Ví dụ |
+| Kind | Typical form | Example |
 | --- | --- | --- |
-| Biến, hàm | snake_case | active_course_count, load_student |
-| Lớp/kiểu | PascalCase | EnrollmentRecord, CourseCatalog |
-| Hằng số ở cấp mô-đun | UPPER_SNAKE_CASE | MAX_RETRIES |
-| Thuộc tính nội bộ theo quy ước | Dấu gạch dưới đầu | _cached_tokens |
-| Tham số kiểu (nếu cần) | Theo quy tắc dự án | StudentId, T |
+| Variables, functions | snake_case | active_course_count, load_student |
+| Classes/types | PascalCase | EnrollmentRecord, CourseCatalog |
+| Module-level constants | UPPER_SNAKE_CASE | MAX_RETRIES |
+| Convention-internal attributes | Leading underscore | _cached_tokens |
+| Type parameters (if needed) | Per project style | StudentId, T |
 
-Trong Java, JavaScript hoặc Go, quy ước thường khác. **Không sao chép máy móc quy tắc của Python sang mọi ngôn ngữ.** Hãy theo tiêu chuẩn của ngôn ngữ và codebase hiện tại.
+In Java, JavaScript, or Go, conventions differ. **Never copy Python conventions mechanically into other languages.** Follow the conventions of the target language and existing codebase.
 
-### 9.1. Viết tắt
+### 9.1. Abbreviations
 
-Viết tắt phổ biến như **id**, **url**, **http** đôi khi rất rõ trong ngữ cảnh. Nhưng viết tắt tự tạo, ví dụ **usrEnrCnt**, có thể không rõ với người mới tiếp nhận dự án.
+Universal abbreviations like **id**, **url**, **http** are clear in context. Yet ad-hoc abbreviations like **usrEnrCnt** confuse newcomers.
 
-Nên ưu tiên tên **student_enrollment_count** khi ý nghĩa quan trọng và phạm vi không quá hẹp.
+Prefer **student_enrollment_count** when meaning matters and scope is not tiny.
 
-### 9.2. Đừng gắn số thứ tự vô nghĩa
+### 9.2. Do Not Append Meaningless Numbers
 
 ~~~python
 user1 = ...
@@ -360,7 +360,7 @@ user2 = ...
 value3 = ...
 ~~~
 
-Nếu hai đối tượng có vai trò khác nhau, hãy thể hiện vai trò:
+If two objects play different roles, name their roles:
 
 ~~~python
 requesting_user = ...
@@ -368,13 +368,13 @@ resource_owner = ...
 previous_total = ...
 ~~~
 
-Nếu thực sự là một chuỗi phần tử cùng loại, danh sách hoặc iterator thường phù hợp hơn nhiều biến đặt tên theo số.
+If you genuinely have a collection of homogeneous items, a list or iterator beats numbered variables.
 
-## 10. Hàm là một đơn vị ý định
+## 10. A Function Is a Unit of Intent
 
-Một hàm tốt giúp người đọc trả lời: **“Để đạt được mục đích gì, hệ thống gọi hàm này?”**
+A good function lets readers answer: **"To achieve what goal does the system call this function?"**
 
-Ví dụ:
+Example:
 
 ~~~python
 def eligible_students(progress_by_student, min_completed_lessons):
@@ -385,93 +385,93 @@ def eligible_students(progress_by_student, min_completed_lessons):
     ]
 ~~~
 
-Tên mô tả kết quả, tham số mô tả ngưỡng và dữ liệu đầu vào, kết quả cũng dễ dự đoán.
+The name states the result, parameters state threshold and input data, and behavior is predictable.
 
-Trong khi đó:
+By contrast:
 
 ~~~python
 def run(x):
     ...
 ~~~
 
-không truyền đạt đủ ý định, nhất là nếu hàm còn ghi database, gọi API và gửi email.
+communicates almost no intent, especially if the function also writes to a database, calls APIs, and sends emails.
 
-### 10.1. Đầu vào, đầu ra và tác dụng phụ
+### 10.1. Inputs, Outputs, and Side Effects
 
-Khi đánh giá một hàm, hãy hỏi:
+When evaluating a function, ask:
 
-- Tham số nào là **dữ liệu bắt buộc**?
-- Hàm **trả giá trị** hay **thay đổi trạng thái**?
-- Có thể **phát sinh ngoại lệ** nào?
-- Có thể gọi lại nhiều lần mà giữ cùng kết quả không?
-- Có truy cập hệ thống bên ngoài (mạng, tệp, database) không?
+- Which parameters are **required inputs**?
+- Does it **return a value** or **mutate state**?
+- Which **exceptions** can it raise?
+- Can it be called repeatedly with the same result?
+- Does it access external systems (network, files, database)?
 
-Ví dụ tên **get_user** thường gợi ý truy xuất, nhưng có thể không nói nó thực hiện truy vấn mạng, truy vấn database hay dùng cache. Trong những chỗ tính chất I/O ảnh hưởng đến quyết định của người gọi, tên hoặc giao diện và tài liệu cần làm rõ.
+For instance, **get_user** implies retrieval, yet does not say whether it hits the network, queries a database, or reads a cache. Where I/O affects caller decisions, names, interfaces, and docs should make it clear.
 
-### 10.2. Hàm thuần và hàm có tác dụng phụ
+### 10.2. Pure Functions vs. Functions with Side Effects
 
-Hàm thuần tạo đầu ra từ đầu vào mà không thay đổi trạng thái có thể quan sát được bên ngoài, trong những giả định thích hợp. Chúng thường dễ kiểm thử.
+Pure functions derive outputs from inputs without modifying externally observable state under suitable assumptions. They are easy to test.
 
 ~~~python
 def calculate_discounted_price(price, discount_ratio):
     return price * (1 - discount_ratio)
 ~~~
 
-Hàm sau có tác dụng phụ:
+This function has a side effect:
 
 ~~~python
 def save_discounted_price(repository, product_id, new_price):
     repository.update_price(product_id, new_price)
 ~~~
 
-Không nhất thiết mọi chương trình phải chỉ có hàm thuần. Nhưng **tách tính toán khỏi I/O khi phù hợp** giúp giảm số phụ thuộc mà kiểm thử phải mô phỏng.
+Programs do not need to consist solely of pure functions. However, **separating computation from I/O where appropriate** reduces dependencies tests must fake.
 
-## 11. Độ dài hàm: không có ngưỡng dòng tuyệt đối
+## 11. Function Length: No Absolute Line Threshold
 
-Người mới học thường hỏi “một hàm nên dài tối đa bao nhiêu dòng?”. Không có con số luôn đúng cho mọi ngôn ngữ và bài toán.
+Beginners often ask "what is the max number of lines a function should have?" No single number fits every language and problem.
 
-Một hàm 12 dòng với nhiều cờ, nhiều nhánh và tác dụng phụ khó đoán có thể khó hiểu hơn một hàm 35 dòng gồm các bước tuần tự, được đặt tên rõ ràng và chỉ giải quyết một trách nhiệm.
+A 12-line function packed with flags, branches, and hidden side effects can be harder to understand than a 35-line function of clear sequential steps serving one responsibility.
 
-Thay vì chỉ đếm dòng, hãy xem:
+Instead of just counting lines, examine:
 
-1. Hàm có **một mục tiêu được diễn đạt bằng một câu** không?
-2. Những bước trong hàm có cùng **mức trừu tượng** không?
-3. Có nhiều **lý do độc lập khiến hàm phải thay đổi** không?
-4. Có nhiều nhánh khó theo dõi, nhiều biến tồn tại lâu hoặc nhiều trạng thái ẩn không?
-5. Có thể kiểm thử từng quy tắc quan trọng mà không cần mô phỏng nhiều hệ thống không?
-6. Người đọc có hiểu luồng chính bằng cách xem phần đầu mà không phải đọc hết mọi chi tiết hạ tầng không?
+1. Does the function have **one goal expressible in a single sentence**?
+2. Are steps inside at a consistent **level of abstraction**?
+3. Are there multiple **independent reasons for the function to change**?
+4. Are there many hard-to-follow branches, long-lived variables, or hidden states?
+5. Can important rules be tested without mocking multiple systems?
+6. Can readers grasp the main flow from the top without reading every infrastructure detail?
 
-### 11.1. Dấu hiệu hàm quá tải trách nhiệm
+### 11.1. Signs a Function Has Too Many Responsibilities
 
 ~~~python
 def process_submission(submission, database, email_client):
-    # Kiểm tra định dạng, quyền nộp, chấm điểm, lưu điểm,
-    # cập nhật tiến độ, gửi email, ghi audit, retry...
+    # Validate format, submission permissions, grading, saving grade,
+    # updating progress, sending email, writing audit log, retrying...
     ...
 ~~~
 
-Hàm này có thể đang trộn:
+This function may be mixing:
 
 - **Validation**.
 - **Authorization**.
 - **Business rules**.
 - **Persistence**.
 - **Notification**.
-- **Retry và logging**.
+- **Retry and logging**.
 
-Những quy tắc này có thể thay đổi vì các lý do khác nhau. Chúng cũng có nhu cầu kiểm thử khác nhau. Việc tách một số bước thành các hàm có tên tốt sẽ giúp người đọc thấy rõ điều gì xảy ra.
+Each concern can change for different reasons and has different testing needs. Extracting well-named steps clarifies what happens.
 
-### 11.2. Khi hàm dài vẫn có thể hợp lý
+### 11.2. When a Longer Function Is Reasonable
 
-Một thuật toán có nhiều bước tuần tự nhưng cùng giải quyết một bất biến duy nhất, ít nhánh và có dữ liệu cục bộ rõ ràng có thể dễ đọc khi giữ chung. Nếu việc tách buộc truyền hàng chục tham số hoặc tạo ra nhiều lớp trung gian, ta cần xem lại điểm chia.
+An algorithm with sequential steps maintaining one cohesive invariant, minimal branching, and clean local data may read better together. If splitting forces passing dozens of parameters or creating convoluted intermediate layers, reconsider the split point.
 
-**Mục tiêu là giảm độ khó suy luận, không phải đạt một chỉ tiêu số dòng.**
+**The goal is reducing reasoning effort, not hitting a line-count quota.**
 
-## 12. Cohesion: các dòng có cùng phục vụ một nhiệm vụ?
+## 12. Cohesion: Do the Lines Serve One Purpose Together?
 
-**Kết dính (cohesion)** diễn tả mức độ các thành phần trong cùng một đơn vị cùng phục vụ một mục đích.
+**Cohesion** measures how closely parts of a unit work together toward a single purpose.
 
-Ví dụ:
+Example:
 
 ~~~python
 def normalize_course_code(raw_code):
@@ -480,16 +480,16 @@ def normalize_course_code(raw_code):
     return code.replace(" ", "-")
 ~~~
 
-Các bước liên quan chặt chẽ: đều biến đổi một mã khóa học theo quy tắc được định nghĩa.
+The steps belong tightly together: all normalize a course code per defined rules.
 
-Ngược lại:
+By contrast:
 
 ~~~python
 def normalize_and_save_and_notify(raw_code, repository, email_client):
     ...
 ~~~
 
-Tên đã gợi ý ba trách nhiệm. Có thể tách:
+The name reveals three responsibilities. It can split into:
 
 ~~~python
 def normalize_course_code(raw_code):
@@ -502,33 +502,33 @@ def notify_course_change(email_client, course_id):
     ...
 ~~~
 
-Rồi dùng một hàm điều phối cấp cao. Tuy nhiên, tách quá sớm hoặc áp dụng “một chức năng” theo nghĩa **mỗi phép toán một hàm** sẽ gây khó theo dõi.
+coordinated by a higher-level orchestrator. Still, splitting prematurely or interpreting "single responsibility" as **one line per function** harms readability.
 
-### 12.1. Một lý do thay đổi không phải một dòng code
+### 12.1. One Reason to Change Is Not One Line of Code
 
-Một hàm có thể cần:
+A function may need to:
 
-- Kiểm tra dữ liệu.
-- Tính toán.
-- Tạo kết quả.
+- Validate inputs.
+- Compute.
+- Build the return value.
 
-Nếu ba bước đều là một phần không thể tách rời của **một quy tắc nghiệp vụ đơn giản**, nó vẫn có thể có tính kết dính tốt.
+If those three steps form one cohesive **simple business rule**, keeping them together can still have high cohesion.
 
-### 12.2. Đặt tên trước khi tách
+### 12.2. Name Before Extracting
 
-Nếu không thể đặt tên cho một nhóm dòng bằng một **ý định có nghĩa**, có thể nhóm ấy chưa thực sự là một đơn vị trừu tượng. Những tên như **step_1**, **helper_2** hoặc **do_part** thường làm người đọc khó hiểu hơn.
+If you cannot name a block of lines with a **meaningful intent**, it may not yet be a real abstraction. Names like **step_1**, **helper_2**, or **do_part** usually confuse readers.
 
-Trước khi tạo hàm mới, hãy viết một câu:
+Before creating a new function, write one sentence:
 
-> Hàm này trả lời câu hỏi nào hoặc hoàn thành hành động nào?
+> Which question does this function answer, or which action does it complete?
 
-Nếu không trả lời được, hãy xét lại ranh giới trách nhiệm.
+If you cannot answer, rethink the responsibility boundary.
 
-## 13. Mức trừu tượng: đừng trộn “việc gì” với “làm bằng cách nào”
+## 13. Abstraction Levels: Do Not Mix "What" with "How"
 
-Một hàm điều phối cấp cao nên thể hiện **quy trình nghiệp vụ**, thay vì trộn liên tiếp các thao tác rất thấp cấp.
+A high-level orchestration function should read like a **business workflow**, rather than interleaving low-level details.
 
-Ví dụ một quy trình:
+Workflow example:
 
 ~~~python
 def publish_course(course_id, repository, notifier):
@@ -538,30 +538,30 @@ def publish_course(course_id, repository, notifier):
     notifier.notify_subscribers(course_id)
 ~~~
 
-Nhìn vào hàm, ta hiểu các bước:
+Reading this function reveals the steps at a glance:
 
-1. Lấy khóa học.
-2. Kiểm tra điều kiện.
-3. Đánh dấu đã công bố.
-4. Gửi thông báo.
+1. Fetch the course.
+2. Verify preconditions.
+3. Mark it published.
+4. Notify subscribers.
 
-Chi tiết “kiểm tra điều kiện” có thể được chứa trong hàm mang tên nghiệp vụ:
+Details of checking conditions live in a domain-named helper:
 
 ~~~python
 def ensure_course_can_be_published(course):
     if not course["title"].strip():
-        raise ValueError("Thieu tieu de")
+        raise ValueError("Missing title")
     if not course["lessons"]:
-        raise ValueError("Khoa hoc chua co bai hoc")
+        raise ValueError("Course has no lessons yet")
 ~~~
 
-### 13.1. Nhưng vẫn cần xem tính nhất quán hệ thống
+### 13.1. Still Consider System Consistency
 
-Ví dụ trên **chỉ minh họa cách chia trách nhiệm**, chưa phải một giao dịch xuất bản hoàn chỉnh. Nếu database ghi thành công nhưng gửi thông báo thất bại, cần xác định chính sách retry, outbox hoặc trạng thái công bố. Việc tách hàm không tự bảo đảm tính nguyên tử của các tác dụng phụ.
+The snippet above **only illustrates splitting responsibilities**, not a complete atomic publishing transaction. If the DB write succeeds and notification fails, you still need retry policies, outboxes, or publishing states. Splitting functions does not automatically make side effects atomic.
 
-Trong lập trình thực tế, ta vừa muốn **mã dễ đọc** vừa muốn **hành vi hệ thống đúng**. Tên đẹp không thay thế thiết kế giao dịch.
+In real engineering, we want both **readable code** and **correct system behavior**. Good names never substitute for transaction design.
 
-### 13.2. Hạn chế nhảy qua nhiều hàm không mang giá trị
+### 13.2. Avoid Passing Through Trivial Wrapper Functions
 
 ~~~python
 def publish_course(course_id):
@@ -571,27 +571,27 @@ def do_publish(course_id):
     return execute_publish(course_id)
 ~~~
 
-Nếu các lớp trung gian không thêm một hợp đồng, chính sách hoặc mức trừu tượng có ích, việc đi qua nhiều hàm chỉ làm tăng số nơi người đọc phải tra cứu.
+When intermediate layers add no new contract, policy, or useful abstraction, extra hops only force readers to trace through more files.
 
-**Hãy trừu tượng hóa những ý định có ý nghĩa, không trừu tượng hóa chỉ để giảm số dòng.**
+**Abstract meaningful intent, not just to shrink line count.**
 
-## 14. Tham số và giá trị trả về cũng ảnh hưởng độ rõ
+## 14. Parameters and Return Values Also Affect Clarity
 
-Một hàm có quá nhiều tham số cùng kiểu dễ bị gọi nhầm:
+A function with too many same-typed parameters is easily miscalled:
 
 ~~~python
 def allocate_quota(user_id, course_id, max_count, current_count, allow_override):
     ...
 ~~~
 
-Nếu **max_count** và **current_count** đảo chỗ, chương trình có thể không phát hiện ngay vì cả hai là số nguyên. Có thể cải thiện bằng:
+If **max_count** and **current_count** are swapped, nothing immediately catches it because both are integers. Improve by:
 
-- Đặt tên rõ và dùng **keyword arguments** tại nơi gọi.
-- Gói nhóm tham số thực sự cùng một khái niệm vào một kiểu.
-- Tránh truyền những trường không dùng.
-- Đặt điều kiện miền dữ liệu vào kiểu hoặc validation phù hợp.
+- Naming clearly and using **keyword arguments** at call sites.
+- Grouping parameters belonging to one concept into a type.
+- Removing unused fields.
+- Encoding domain constraints in types or validation.
 
-Ví dụ:
+Example:
 
 ~~~python
 from dataclasses import dataclass
@@ -605,17 +605,17 @@ def can_enroll(quota: QuotaState) -> bool:
     return quota.active_enrollments < quota.enrollment_limit
 ~~~
 
-### 14.1. Trả kết quả có nghĩa thay vì nhiều biến mơ hồ
+### 14.1. Return Meaningful Results Instead of Ambiguous Tuples
 
 ~~~python
 def check_submission(submission):
-    # Ví dụ minh họa: trả kết quả kèm lý do.
+    # Illustrative example: return outcome with reason.
     if not submission["content"]:
         return False, "empty_content"
     return True, None
 ~~~
 
-Với nhiều trạng thái, có thể dùng một kiểu kết quả:
+For richer statuses, define a result type:
 
 ~~~python
 from dataclasses import dataclass
@@ -626,23 +626,23 @@ class ValidationResult:
     reason: str | None
 ~~~
 
-Cần lưu ý cú pháp **str | None** yêu cầu phiên bản Python hỗ trợ union type bằng dấu |, chẳng hạn Python 3.10 trở lên. Trong môi trường khác phải dùng cách ghi kiểu tương thích.
+Note that **str | None** union syntax requires Python 3.10+. In older environments, use compatible typing annotations.
 
-### 14.2. Không trả về nhiều nghĩa bằng cùng một giá trị
+### 14.2. Do Not Overload One Return Value with Multiple Meanings
 
-Nếu hàm trả **None** khi “không tìm thấy” nhưng cũng trả None khi “lỗi mạng”, người gọi không thể phân biệt. Hãy định nghĩa hợp đồng:
+If a function returns **None** for "not found" and also returns None on "network timeout," callers cannot tell them apart. Define a clear contract:
 
-- Không tìm thấy: None hoặc một kết quả cụ thể.
-- Lỗi đầu vào: ValueError hoặc lỗi validation.
-- Lỗi hạ tầng: ngoại lệ hoặc trạng thái lỗi riêng.
+- Not found: None or an explicit result variant.
+- Input error: ValueError or validation result.
+- Infrastructure error: dedicated exception or error state.
 
-Chọn một giao diện nhất quán; không phải mọi lỗi đều nên bị gom thành None.
+Keep the interface consistent; not every failure belongs in None.
 
-## 15. Mức lồng nhau là gì và vì sao nên quan tâm?
+## 15. What Is Nesting Depth and Why Care?
 
-**Độ lồng nhau** là số tầng điều khiển mà người đọc đang phải theo dõi: if trong for, if trong if, try trong while...
+**Nesting depth** is the number of nested control-flow levels a reader must track: `if` inside `for`, `if` inside `if`, `try` inside `while`...
 
-Ví dụ:
+Example:
 
 ~~~python
 def has_access(user, course):
@@ -655,13 +655,13 @@ def has_access(user, course):
     return False
 ~~~
 
-Điều kiện này không quá dài về số dòng, nhưng để hiểu dòng **return True**, ta phải nhớ đồng thời nhiều điều kiện.
+Though short in line count, understanding **return True** requires mentally holding five nested conditions at once.
 
-### 15.1. Vì sao sâu hơn thường khó đọc hơn?
+### 15.1. Why Is Deeper Usually Harder to Read?
 
-Cấu trúc trên đặt **đường thành công** tận tầng sâu nhất, còn các trường hợp từ chối được phân tán theo nhánh bên ngoài.
+The structure buries the **success path** at the deepest level, scattering rejection outcomes along outer branches.
 
-Một cách tương đương trong miền đầu vào đã định nghĩa là **trả về sớm ở trường hợp không đáp ứng**:
+An equivalent implementation on the defined input domain **returns early on unmet conditions**:
 
 ~~~python
 def has_access(user, course):
@@ -677,59 +677,59 @@ def has_access(user, course):
     return course["id"] in user["enrolled_course_ids"]
 ~~~
 
-Hàm mới vẫn kiểm tra đủ quy tắc, nhưng luồng chính ở cùng một mức lề.
+The new function still checks every rule while keeping the main flow at one indentation level.
 
-### 15.2. Không phải mọi nesting đều xấu
+### 15.2. Not All Nesting Is Bad
 
-Một vòng for bên trong một vòng for có thể đúng bản chất của bài toán xét cặp phần tử. Một try bên trong vòng lặp xử lý từng bản ghi có thể phản ánh yêu cầu “một bản ghi lỗi không làm hỏng cả lô”.
+A `for` loop inside a `for` loop may naturally match a pairwise problem. A `try` inside a loop processing records may reflect "one failing record must not abort the batch."
 
-Không nên xóa tất cả cấu trúc lồng nếu việc làm phẳng **thay đổi ý nghĩa** hoặc che khuất một ranh giới xử lý lỗi quan trọng.
+Never flatten nesting if flattening **changes semantics** or obscures an important error-handling boundary.
 
-**Câu hỏi cần đặt:** Có thể giảm số điều kiện người đọc phải nhớ cùng lúc mà vẫn giữ nguyên ngữ nghĩa không?
+**Question to ask:** Can we reduce how many conditions readers must remember simultaneously while keeping semantics identical?
 
-## 16. Guard clause và early return
+## 16. Guard Clauses and Early Returns
 
-**Guard clause** kiểm tra điều kiện loại trừ ở đầu hàm hoặc đầu một bước, rồi dừng nhanh khi điều kiện không đạt.
+A **guard clause** checks an exclusionary condition at the top of a function or step, exiting quickly when unmet.
 
 ~~~python
 def calculate_completion_ratio(completed_lessons, total_lessons):
     if total_lessons <= 0:
-        raise ValueError("total_lessons phai duong")
+        raise ValueError("total_lessons must be positive")
 
     if completed_lessons < 0 or completed_lessons > total_lessons:
-        raise ValueError("completed_lessons ngoai mien hop le")
+        raise ValueError("completed_lessons out of valid range")
 
     return completed_lessons / total_lessons
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Điều kiện bất thường xuất hiện sớm.
-- Đường xử lý chính ít lồng hơn.
-- Có thể thấy rõ hợp đồng đầu vào.
-- Dễ đặt kiểm thử cho từng trường hợp biên.
+- Abnormal conditions appear up front.
+- Main logic sits at shallow indentation.
+- Input contracts stand out immediately.
+- Boundary test cases map cleanly to each guard.
 
-### 16.1. Return, raise và continue khác nhau
+### 16.1. `return`, `raise`, and `continue` Differ
 
-| Cách xử lý | Hiệu ứng |
+| Construct | Effect |
 | --- | --- |
-| **return** | Thoát khỏi hàm hiện tại, có thể trả giá trị |
-| **raise** | Phát sinh ngoại lệ; việc xử lý phụ thuộc nơi bắt |
-| **continue** | Bỏ phần còn lại của lượt lặp hiện tại, sang lượt kế |
-| **break** | Thoát khỏi vòng lặp gần nhất |
-| **pass** | Không làm gì ở vị trí đó; không thoát luồng |
+| **return** | Exits the current function, optionally returning a value |
+| **raise** | Raises an exception; handling depends on callers |
+| **continue** | Skips the rest of the current loop iteration, advances to next |
+| **break** | Exits the nearest enclosing loop |
+| **pass** | No-op placeholder; does not alter control flow |
 
-Không nên đổi **raise** thành **return None** chỉ để làm hàm ngắn hơn: đó là thay đổi hợp đồng lỗi và có thể che giấu dữ liệu không hợp lệ.
+Never replace **raise** with **return None** just to shorten a function: that alters the error contract and hides invalid data.
 
-### 16.2. Early return có nhiều nhánh không?
+### 16.2. Do Early Returns Cause Too Many Branches?
 
-Có, và đó không phải vấn đề tự thân. Một hàm có ba guard clause rõ ràng đôi khi dễ hiểu hơn một hàm giữ biến **result** rồi gán lại nhiều lần đến cuối.
+They add exit points, which is not inherently bad. Three clear guard clauses often beat a mutable **result** variable reassigned across nested blocks down to the end.
 
-Nhưng nếu có hàng chục return phân tán, nhiều tác dụng phụ trước từng return và công việc dọn dẹp phức tạp, cần xem lại. Quy tắc quan trọng là **mọi đường thoát phải giữ đúng bất biến và dọn tài nguyên**.
+However, dozens of scattered returns with interleaved side effects and complex cleanup deserve rethinking. The golden rule is **every exit path must preserve invariants and release resources**.
 
-## 17. Làm phẳng vòng lặp bằng continue
+## 17. Flattening Loops with `continue`
 
-Một mẫu thường gặp:
+A common pattern:
 
 ~~~python
 def active_student_ids(students):
@@ -744,7 +744,7 @@ def active_student_ids(students):
     return result
 ~~~
 
-Có thể viết:
+Can be written as:
 
 ~~~python
 def active_student_ids(students):
@@ -763,18 +763,18 @@ def active_student_ids(students):
     return result
 ~~~
 
-Mỗi guard clause loại một trường hợp không đủ điều kiện. Dòng xử lý chính trở nên dễ nhìn.
+Each guard filters out one ineligible case. The main action stands clearly at the bottom.
 
-### 17.1. Nhưng không được thay đổi thứ tự kiểm tra tùy tiện
+### 17.1. Never Reorder Checks Arbitrarily
 
-Thứ tự đôi khi quan trọng do:
+Order sometimes matters because:
 
-- Một trường có thể không tồn tại nếu trường khác chưa hợp lệ.
-- Một phép kiểm tra có tác dụng phụ, truy cập mạng hoặc database.
-- Một điều kiện rẻ nên kiểm tra trước điều kiện đắt.
-- Có điều kiện bắt buộc phải đánh giá trước để bảo vệ dữ liệu.
+- One field may not exist unless an earlier check passed.
+- A check may have side effects, network calls, or DB queries.
+- A cheap check belongs before an expensive one.
+- A security/validation prerequisite must run first.
 
-Ví dụ:
+For example:
 
 ~~~python
 if user is None:
@@ -784,20 +784,20 @@ if user["is_active"]:
     ...
 ~~~
 
-khác với việc truy cập **user["is_active"]** trước khi kiểm tra user có tồn tại.
+differs sharply from accessing **user["is_active"]** before checking whether user exists.
 
-Trong Python, **and** và **or** đánh giá ngắn mạch từ trái sang phải; thay đổi cách gom điều kiện có thể làm khác hành vi nếu điều kiện bên phải có ngoại lệ hoặc tác dụng phụ.
+In Python, **and** and **or** short-circuit left-to-right; regrouping conditions can alter behavior if the right-hand side raises exceptions or has side effects.
 
-## 18. Điều kiện phức tạp: đặt tên cho chính sách
+## 18. Complex Conditions: Name the Policy
 
-Xét:
+Consider:
 
 ~~~python
 if (is_owner or is_admin) and not is_suspended and resource_is_visible:
     grant_access()
 ~~~
 
-Khi luật truy cập phát triển, biểu thức có thể trở nên dài. Ta có thể đặt tên cho các phần có ý nghĩa:
+As access rules grow, expressions lengthen. Extract meaningful parts into named variables:
 
 ~~~python
 has_management_role = is_owner or is_admin
@@ -807,7 +807,7 @@ if has_management_role and account_can_act and resource_is_visible:
     grant_access()
 ~~~
 
-Hoặc đưa quy tắc vào hàm:
+Or move the rule into a function:
 
 ~~~python
 def can_manage_resource(is_owner, is_admin, is_suspended, is_visible):
@@ -815,39 +815,39 @@ def can_manage_resource(is_owner, is_admin, is_suspended, is_visible):
     return has_management_role and not is_suspended and is_visible
 ~~~
 
-### 18.1. Thứ tự ưu tiên toán tử
+### 18.1. Operator Precedence
 
-Trong Python, **not**, **and** và **or** có thứ tự ưu tiên khác nhau. Không nên dựa vào trí nhớ của người đọc khi biểu thức liên quan tới chính sách quan trọng.
+In Python, **not**, **and**, and **or** have distinct precedence levels. Never rely on readers' memory for critical policy expressions.
 
 ~~~python
-# Khác nhau:
+# Different:
 can_edit = is_admin or (is_owner and not is_blocked)
 can_edit = (is_admin or is_owner) and not is_blocked
 ~~~
 
-Ở dòng đầu, **admin có thể vượt qua điều kiện not is_blocked**. Ở dòng thứ hai, người dùng bị chặn không được chỉnh sửa dù là admin. Đây là **khác biệt nghiệp vụ và an toàn**, không chỉ khác biệt phong cách.
+In the first line, **admins bypass the `not is_blocked` check**. In the second, blocked accounts cannot edit even if admin. This is a **business and security difference**, not merely formatting.
 
-### 18.2. Bảng quyết định khi có nhiều quy tắc
+### 18.2. Decision Tables for Multi-Rule Logic
 
-| Admin | Chủ sở hữu | Bị chặn | Có quyền sửa theo quy tắc “bị chặn luôn từ chối”? |
+| Admin | Owner | Blocked | Can edit under "blocked always denied"? |
 | --- | --- | --- | --- |
-| Không | Không | Không | Không |
-| Không | Có | Không | Có |
-| Có | Không | Không | Có |
-| Có | Có | Không | Có |
-| Không | Có | Có | Không |
-| Có | Có | Có | Không |
+| No | No | No | No |
+| No | Yes | No | Yes |
+| Yes | No | No | Yes |
+| Yes | Yes | No | Yes |
+| No | Yes | Yes | No |
+| Yes | Yes | Yes | No |
 
-Bảng giúp kiểm tra những tổ hợp quan trọng và là cơ sở viết test. Khi nhiều điều kiện có độ ưu tiên, **decision table** hoặc một tập quy tắc rõ ràng đôi khi tốt hơn biểu thức if dài.
+Tables make key combinations visible and drive test cases. With priority-ordered rules, a **decision table** or explicit rule sequence often beats a long `if` expression.
 
-### 18.3. Đừng ẩn I/O trong một điều kiện Boolean
+### 18.3. Do Not Hide I/O Inside a Boolean Condition
 
 ~~~python
 if is_active and fetch_permission_from_remote_service(user_id):
     ...
 ~~~
 
-Hàm kiểm tra có thể tốn mạng hoặc phát sinh timeout. Nên cân nhắc tách rõ:
+The helper might incur network latency or timeouts. Separate explicitly:
 
 ~~~python
 if not is_active:
@@ -857,11 +857,11 @@ permission = permission_service.fetch(user_id)
 return permission.can_view
 ~~~
 
-Trong một hợp đồng phù hợp, cách tách cho thấy rõ **điểm truy cập hạ tầng** và cho phép xử lý lỗi có chủ đích.
+Under an appropriate contract, separating makes **infrastructure calls explicit** and enables targeted error handling.
 
-## 19. Rút gọn lồng nhau bằng hàm phụ: chọn ranh giới có nghĩa
+## 19. Reducing Nesting with Helper Functions: Choosing Meaningful Boundaries
 
-Ví dụ xử lý nhiều bài nộp:
+Example filtering submissions:
 
 ~~~python
 def collect_accepted_submissions(submissions):
@@ -877,7 +877,7 @@ def collect_accepted_submissions(submissions):
     return accepted
 ~~~
 
-Có thể gom các quy tắc thành một hàm:
+Group the eligibility rules into a predicate:
 
 ~~~python
 def is_eligible_submission(submission):
@@ -898,13 +898,13 @@ def collect_accepted_submissions(submissions):
     ]
 ~~~
 
-Điểm lợi là nơi gọi bộc lộ **ý định lựa chọn bản ghi**, còn quy tắc kiểm tra có thể được thử riêng.
+The caller shows **filtering intent**, and the eligibility rules can be unit-tested separately.
 
-Tuy nhiên, **is_eligible_submission** ở đây chỉ dùng những cờ đã được tính trước; nó **không xác minh lại** rằng các cờ ấy thật sự đúng. Trong hệ thống thật, cần xác định nguồn tin cậy của những trường này, nhất là nếu chúng đến từ client hoặc dữ liệu không tin cậy.
+Note that **is_eligible_submission** here relies on precomputed flags; it **does not re-verify** their truthfulness. Real systems must verify authoritative sources for these fields, especially if coming from clients or untrusted inputs.
 
-### 19.1. Tách theo tính kết dính, không tách mỗi if
+### 19.1. Split by Cohesion, Not Every `if`
 
-Không nên tạo:
+Avoid creating:
 
 ~~~python
 def is_active(x):
@@ -917,11 +917,11 @@ def has_fields(x):
     return x["has_required_fields"]
 ~~~
 
-chỉ để giảm số dòng trong một hàm, nếu các wrapper này không thêm ngữ nghĩa, kiểm tra hoặc khả năng tái sử dụng. Một hàm **is_eligible_submission** mô tả một quy tắc đầy đủ thường hữu ích hơn một mạng lưới hàm nhỏ chỉ đọc một trường.
+just to shorten one function, if these wrappers add no domain check, contract, or reuse. One **is_eligible_submission** capturing a complete rule beats a web of one-field getters.
 
-## 20. Vòng lặp lồng: khi nào dùng any, all hoặc cấu trúc dữ liệu khác?
+## 20. Nested Loops: When to Use `any`, `all`, or a Better Data Structure
 
-Giả sử cần kiểm tra một người học có đăng ký một khóa hay không:
+Suppose we check whether a student is enrolled in a course:
 
 ~~~python
 def has_enrollment(enrollments, student_id, course_id):
@@ -932,7 +932,7 @@ def has_enrollment(enrollments, student_id, course_id):
     return False
 ~~~
 
-Có thể gộp điều kiện:
+Combine the condition:
 
 ~~~python
 def has_enrollment(enrollments, student_id, course_id):
@@ -943,14 +943,14 @@ def has_enrollment(enrollments, student_id, course_id):
     )
 ~~~
 
-**any** dừng ngay khi thấy phần tử đúng. Biểu thức này gọn và rõ nếu người đọc quen Python và logic ngắn mạch.
+**any** stops as soon as a match is found. This is concise and clear for readers familiar with Python and short-circuiting.
 
-### 20.1. Đừng lạm dụng biểu thức nén
+### 20.1. Avoid Overusing Comprehensions
 
-Một comprehension có nhiều tầng if và for, phép biến đổi phức tạp hoặc tác dụng phụ có thể khó đọc hơn vòng for bình thường.
+A comprehension with multiple `if` and `for` clauses, complex transforms, or side effects is harder to read than a regular loop.
 
 ~~~python
-# Khi quy tắc có nhiều bước, vòng lặp rõ ràng đôi khi tốt hơn:
+# When rules involve multiple steps, an explicit loop is often clearer:
 normalized_ids = []
 for raw_id in ids:
     if raw_id is None:
@@ -963,11 +963,11 @@ for raw_id in ids:
     normalized_ids.append(normalized)
 ~~~
 
-Chọn cách diễn đạt giúp **luồng dữ liệu và quy tắc lỗi** rõ hơn, không phải cách có ít dòng nhất.
+Choose the form that clarifies **data flow and error rules**, not the fewest lines.
 
-### 20.2. Cấu trúc dữ liệu thay đổi độ phức tạp
+### 20.2. Data Structures Change Complexity
 
-Nếu phải kiểm tra tồn tại nhiều lần trên hàng trăm nghìn đăng ký, lặp quét O(n) cho mỗi truy vấn có thể tốn kém. Có thể xây một set:
+If checking membership repeatedly across hundreds of thousands of enrollments, scanning O(n) per lookup gets slow. Build a set:
 
 ~~~python
 enrollment_keys = {
@@ -978,36 +978,36 @@ enrollment_keys = {
 is_enrolled = (student_id, course_id) in enrollment_keys
 ~~~
 
-Tra cứu set trung bình O(1) nhưng tốn O(n) bộ nhớ bổ sung để xây; cần tính cả cập nhật dữ liệu và chi phí dựng chỉ mục.
+Set lookup averages O(1) at the cost of O(n) extra memory to build; also factor in data updates and index construction cost.
 
-**Mã rõ ràng không chỉ là trình bày vòng lặp, mà còn cần cấu trúc dữ liệu phù hợp với công việc.**
+**Clear code is not only formatting loops—it also means choosing data structures suited to the task.**
 
-## 21. Ca refactor xuyên suốt: chọn người nhận thông báo khóa học
+## 21. End-to-End Refactoring Case: Selecting Course Notification Recipients
 
-Xét chức năng chọn người nhận thông báo khi một khóa học đã được công bố.
+Consider selecting recipients when a course is published.
 
-### 21.1. Đặc tả trước khi sửa mã
+### 21.1. Specification Before Editing Code
 
-Đầu vào:
+Inputs:
 
-- **users**: danh sách người dùng, mỗi bản ghi có **id**, **active**, **wants_updates**, **email**.
-- **published_course_ids**: tập ID khóa học đã công bố.
-- **enrollments**: tập cặp **(user_id, course_id)** thể hiện đăng ký.
-- **course_id**: khóa học cần gửi thông báo.
+- **users**: list of users, each with **id**, **active**, **wants_updates**, **email**.
+- **published_course_ids**: set of published course IDs.
+- **enrollments**: set of **(user_id, course_id)** pairs representing enrollments.
+- **course_id**: target course to notify.
 
-Chỉ chọn người dùng khi:
+Select a user only when:
 
-1. Khóa học đã công bố.
-2. Người dùng đang hoạt động.
-3. Người dùng đồng ý nhận cập nhật.
-4. Email không phải None và không chỉ gồm khoảng trắng.
-5. Người dùng đã đăng ký khóa học.
+1. The course is published.
+2. The user is active.
+3. The user opted into updates.
+4. Email is not None and not whitespace-only.
+5. The user is enrolled in the course.
 
-Đầu ra là danh sách **(user_id, normalized_email)** giữ **thứ tự người dùng trong đầu vào**. Email chỉ được **strip khoảng trắng đầu/cuối**; không tuyên bố đã xác thực địa chỉ email hay quyền sở hữu hộp thư.
+Output is a list of **(user_id, normalized_email)** preserving **input user order**. Email is **stripped of leading/trailing whitespace only**; no claim is made of full RFC validation or mailbox ownership.
 
-Giả định miền dữ liệu để so sánh hành vi: mỗi user có đủ khóa cần thiết; email thuộc loại **str hoặc None**; các tập tra cứu hợp lệ; không có yêu cầu tự loại bản ghi người dùng trùng nhau.
+Domain assumptions for behavior comparison: every user has required keys; email is **str or None**; lookup sets are valid; no requirement to deduplicate repeated user records automatically.
 
-### 21.2. Phiên bản lồng sâu
+### 21.2. Deeply Nested Version
 
 ~~~python
 def select_recipients_nested(users, published_course_ids, enrollments, course_id):
@@ -1027,16 +1027,16 @@ def select_recipients_nested(users, published_course_ids, enrollments, course_id
     return recipients
 ~~~
 
-Hàm đúng trong miền dữ liệu đã nêu nhưng có nhiều tầng:
+Correct within the stated domain, yet heavily nested:
 
-- Nhánh công bố bao quanh toàn bộ vòng lặp.
-- Các điều kiện từ chối bị thể hiện dưới dạng bao bọc.
-- Đường thêm người nhận nằm rất sâu.
-- Phép **strip** xuất hiện hai lần trên cùng email khi bản ghi hợp lệ.
+- Published check wraps the entire loop.
+- Rejection conditions appear as nested wrappers.
+- Append sits deep inside.
+- **strip** executes twice on valid records.
 
-Không có nghĩa đây là mã “không thể bảo trì”, nhưng có cơ hội trình bày rõ hơn.
+Not "unmaintainable," yet clearly improvable.
 
-### 21.3. Phiên bản làm phẳng bằng guard và helper có nghĩa
+### 21.3. Flattened Version Using Guards and Meaningful Helpers
 
 ~~~python
 def nonempty_email_or_none(email):
@@ -1073,36 +1073,36 @@ def select_recipients(users, published_course_ids, enrollments, course_id):
     return recipients
 ~~~
 
-Khác biệt quan trọng:
+Key differences:
 
-- **Guard công bố** ở đầu hàm; phần còn lại chỉ chạy khi khóa học hợp lệ.
-- Các trường hợp không đủ điều kiện đều đi qua **continue**, không cần lồng sâu.
-- **nonempty_email_or_none** nói rõ việc chuẩn hóa chỉ kiểm tra không rỗng.
-- **enrollment_key** chỉ rõ ý nghĩa của tuple dùng tra cứu.
-- Mỗi email được strip một lần nếu người dùng thỏa hai điều kiện đầu.
+- **Published guard** at the top; the rest runs only for published courses.
+- Ineligible cases exit via **continue**, eliminating deep nesting.
+- **nonempty_email_or_none** clarifies that normalization only trims and checks non-empty.
+- **enrollment_key** explains the lookup tuple.
+- Each email is stripped once if the user passes the first two checks.
 
-### 21.4. Hai phiên bản có giữ nguyên hành vi không?
+### 21.4. Do Both Versions Preserve Identical Behavior?
 
-Trong **miền đầu vào đã đặc tả**, cả hai:
+Within **the specified input domain**, both:
 
-- Trả [] nếu course_id không nằm trong published_course_ids.
-- Loại user inactive, không muốn nhận thông báo, email None/rỗng.
-- Loại user chưa đăng ký.
-- Trả cặp (user_id, email đã strip).
-- Giữ thứ tự của danh sách users.
-- Giữ cả những bản ghi người dùng lặp lại nếu đầu vào chứa lặp — **không tự deduplicate**.
+- Return [] if course_id is not in published_course_ids.
+- Exclude inactive users, users opting out, and None/blank emails.
+- Exclude unenrolled users.
+- Return (user_id, stripped email) pairs.
+- Preserve the order of `users`.
+- Preserve repeated user records if input repeats them—**no silent deduplication**.
 
-Phần refactor **không tự sửa chính sách nghiệp vụ**.
+The refactoring **does not silently change business policy**.
 
-Ngoài miền đầu vào, chẳng hạn email có kiểu int, cả hai đều có thể phát sinh lỗi khi gọi strip ở nhánh tương ứng. Nếu muốn thay đổi để xử lý kiểu sai một cách có chủ đích, đó là một **thay đổi hợp đồng cần kiểm thử và xem xét riêng**, không nên âm thầm gộp vào “dọn code”.
+Outside the specified domain—such as an integer email—both raise errors when calling `strip` in their respective branch. If you want to handle wrong types intentionally, that is a **contract change requiring separate review and tests**, not something to sneak into "code cleanup."
 
-## 22. Kiểm thử trước và sau refactor
+## 22. Testing Before and After Refactoring
 
-**Refactor** là thay đổi cấu trúc bên trong mà **không chủ ý thay đổi hành vi quan sát được** trong phạm vi hợp đồng đã định.
+**Refactoring** means restructuring internals without **intentionally changing observable behavior** within the defined contract.
 
-Một bước an toàn là viết **characterization tests** cho chức năng hiện tại trước khi sửa.
+A safe first step is writing **characterization tests** for current behavior before editing.
 
-### 22.1. Kiểm thử tình huống chính
+### 22.1. Testing Main Scenarios
 
 ~~~python
 def test_select_recipients():
@@ -1139,38 +1139,38 @@ def test_select_recipients():
     ) == []
 ~~~
 
-Mã kiểm thử này minh họa các hàm đã định nghĩa ở Mục 21; cần để chúng trong cùng phạm vi chạy hoặc import phù hợp. Không cần gọi mạng hoặc gửi email thật để kiểm tra logic chọn người nhận.
+These tests exercise the functions defined in Section 21; place them in the same runnable scope or import appropriately. No network or real email server is needed to test recipient-selection logic.
 
-### 22.2. Bộ trường hợp cần bổ sung
+### 22.2. Additional Cases to Cover
 
-| Trường hợp | Kết quả cần xác định |
+| Case | Outcome to specify |
 | --- | --- |
-| Không có users | Trả [] |
-| Khóa chưa công bố | Trả [] |
-| User inactive | Không chọn |
-| User không muốn cập nhật | Không chọn |
-| Email None / chỉ có khoảng trắng | Không chọn |
-| Email có khoảng trắng hai đầu | Chọn và strip nếu hợp lệ |
-| Không đăng ký khóa học | Không chọn |
-| Nhiều user hợp lệ | Giữ đúng thứ tự đầu vào |
-| Một user lặp lại trong users | Giữ hoặc bỏ trùng theo hợp đồng, không tự thay |
-| User thiếu khóa | Lỗi hoặc cơ chế validation đã quy định |
-| Hệ thống gửi email thất bại | Quy tắc lỗi ở bước gửi, khác bước chọn người nhận |
+| Empty users | Returns [] |
+| Unpublished course | Returns [] |
+| Inactive user | Excluded |
+| User opted out | Excluded |
+| None / whitespace-only email | Excluded |
+| Email with leading/trailing spaces | Selected and stripped if valid |
+| Not enrolled | Excluded |
+| Multiple valid users | Preserves input order |
+| Duplicate user in input | Kept or deduplicated per contract, never silently changed |
+| User missing keys | Error or validation mechanism per contract |
+| Email sending fails | Error handling belongs in sending step, separate from selection |
 
-### 22.3. Đừng lẫn refactor và sửa lỗi
+### 22.3. Do Not Mix Refactoring and Bug Fixes
 
-Nếu phát hiện phiên bản cũ không kiểm tra email đúng chuẩn RFC, không nên tự mở rộng kiểm tra trong cùng commit rồi gọi toàn bộ thay đổi là refactor. Hãy phân biệt:
+If you notice the old code lacks full RFC email validation, do not add it in the same commit and label the whole change a refactoring. Separate:
 
-1. **Refactor không đổi hành vi**.
-2. **Sửa lỗi hoặc thay đổi chính sách** với test mới và yêu cầu được xác nhận.
+1. **Behavior-preserving refactoring**.
+2. **Bug fix or policy change** with new tests and confirmed requirements.
 
-Sự phân biệt giúp review đánh giá được **rủi ro** và **phạm vi thay đổi**.
+Separating them helps reviewers assess **risk** and **change scope**.
 
-## 23. Nhiều nhánh lỗi: chọn cách tổ chức có cấu trúc
+## 23. Multiple Error Branches: Structuring Them Cleanly
 
-Khi hàm vừa xử lý ngoại lệ vừa có nhiều bước nghiệp vụ, lồng nhau có thể tăng vì các khối try/except.
+When a function handles both exceptions and business steps, nesting can grow from `try/except` blocks.
 
-Ví dụ:
+Example:
 
 ~~~python
 def fetch_score(client, student_id):
@@ -1185,9 +1185,9 @@ def fetch_score(client, student_id):
         return None
 ~~~
 
-Ở đây **None** có thể nghĩa “không tìm thấy”, “thiếu score” hoặc “timeout”. Mã ngắn và ít lồng nhưng **hợp đồng lỗi mơ hồ**.
+Here **None** can mean "not found," "missing score," or "timeout." The code is short and shallow, yet **its error contract is ambiguous**.
 
-Một phương án rõ hơn trong hệ thống cần phân biệt lỗi:
+A clearer alternative when callers must distinguish failures:
 
 ~~~python
 class MissingScoreError(Exception):
@@ -1202,9 +1202,9 @@ def fetch_score(client, student_id):
     return response["score"]
 ~~~
 
-TimeoutError nếu xảy ra sẽ được chuyển lên tầng gọi để áp dụng chính sách retry riêng, thay vì bị đồng nhất với dữ liệu thiếu.
+`TimeoutError` propagates to callers to apply retry policies rather than being disguised as missing data.
 
-### 23.1. Đừng nuốt ngoại lệ quá rộng
+### 23.1. Never Swallow Broad Exceptions
 
 ~~~python
 try:
@@ -1213,16 +1213,16 @@ except Exception:
     return None
 ~~~
 
-Cách này có thể che lỗi lập trình, mất dữ liệu hoặc khiến hệ thống lầm tưởng thao tác đã thất bại “bình thường”. Hãy:
+This hides programming bugs, causes data loss, or tricks systems into treating crashes as "normal failures." Instead:
 
-- Bắt **loại lỗi biết cách xử lý**.
-- Bảo toàn thông tin đủ để tìm nguyên nhân.
-- Không tiết lộ dữ liệu nhạy cảm qua thông báo lỗi.
-- Để lỗi chưa xử lý được lan tới tầng có chính sách phù hợp.
+- Catch **specific errors you know how to handle**.
+- Preserve enough context to diagnose root causes.
+- Never leak sensitive data in error messages.
+- Let unhandled errors reach layers with an appropriate policy.
 
-### 23.2. Early return và dọn tài nguyên
+### 23.2. Early Returns and Resource Cleanup
 
-Với file hoặc kết nối, nên sử dụng cơ chế quản lý tài nguyên:
+For files or connections, use resource-management constructs:
 
 ~~~python
 def read_first_line(path):
@@ -1233,75 +1233,75 @@ def read_first_line(path):
         return line.rstrip("\n")
 ~~~
 
-Khối **with** đóng file theo cơ chế context manager ngay cả khi hàm return từ bên trong. Đây là ví dụ giúp early return **không bỏ quên bước dọn tài nguyên**.
+The **with** block closes the file via the context manager even on early returns inside it. This ensures early returns **do not skip cleanup**.
 
-Với giao dịch database, cần ranh giới transaction rõ ràng và chính sách rollback khi có lỗi. Việc trích hàm không tự bảo đảm giao dịch được quản lý đúng.
+For database transactions, define clear transaction boundaries and rollback policies on error. Extracting functions alone does not guarantee transactions are managed properly.
 
-## 24. Bình luận, docstring và tài liệu hợp đồng
+## 24. Comments, Docstrings, and Contract Documentation
 
-Tên rõ giúp giảm nhu cầu giải thích **“dòng này đang làm gì”**, nhưng bình luận vẫn rất quan trọng để ghi **“vì sao phải làm vậy”**.
+Clear names reduce the need to explain **"what this line does,"** while comments remain vital for explaining **"why it must do this."**
 
-### 24.1. Bình luận thừa
+### 24.1. Redundant Comments
 
 ~~~python
-# Tang count len 1
+# Increment count by 1
 count += 1
 ~~~
 
-Bình luận lặp lại y nguyên thao tác và có thể nhanh chóng trở nên lỗi thời.
+Comments that merely repeat the code add noise and go stale quickly.
 
-### 24.2. Bình luận hữu ích
+### 24.2. Useful Comments
 
 ~~~python
-# Hệ thống nhận sự kiện trễ tối đa 2 phút; chỉ đóng cửa sổ
-# sau khoảng đệm này để tránh bỏ sót các bản ghi đến muộn.
+# System accepts events delayed up to 2 minutes; close the window
+# only after this grace period to avoid dropping late arrivals.
 window_close_at = window_end_at + lateness_allowance
 ~~~
 
-Bình luận giải thích **lý do nghiệp vụ và giả định**, thứ không nhất thiết thể hiện đầy đủ ở một phép cộng.
+This comment explains **the business reason and assumptions** that an addition expression alone cannot convey.
 
-### 24.3. Docstring cho giao diện công khai
+### 24.3. Docstrings for Public Interfaces
 
 ~~~python
 def completion_ratio(completed_lessons: int, total_lessons: int) -> float:
     """
-    Trả tỷ lệ hoàn tất trong [0, 1].
+    Return completion ratio in [0, 1].
 
-    Điều kiện:
-    - total_lessons phải > 0.
+    Preconditions:
+    - total_lessons must be > 0.
     - 0 <= completed_lessons <= total_lessons.
 
-    Phát sinh ValueError nếu các điều kiện trên không thỏa.
+    Raises ValueError if preconditions are violated.
     """
     if total_lessons <= 0:
-        raise ValueError("total_lessons phai > 0")
+        raise ValueError("total_lessons must be > 0")
     if not 0 <= completed_lessons <= total_lessons:
-        raise ValueError("completed_lessons khong hop le")
+        raise ValueError("invalid completed_lessons")
 
     return completed_lessons / total_lessons
 ~~~
 
-Docstring có giá trị khi người dùng của hàm cần biết:
+Docstrings are valuable when callers need to know:
 
-- Ý nghĩa và phạm vi kết quả.
-- Miền hợp lệ của tham số.
-- Ngoại lệ.
-- Tác dụng phụ.
-- Đơn vị dữ liệu.
-- Tính nhất quán hoặc yêu cầu về thời gian/phiên bản nếu có.
+- Meaning and range of return values.
+- Valid parameter domains.
+- Raised exceptions.
+- Side effects.
+- Data units.
+- Consistency, timing, or version requirements if applicable.
 
-Không nhất thiết viết một trang tài liệu cho mọi helper nội bộ ba dòng.
+You do not need a full page of documentation for every three-line internal helper.
 
-## 25. Kiểu dữ liệu, bất biến và cách đặt tên
+## 25. Data Types, Invariants, and Naming
 
-Tên nên nhất quán với kiểu và miền giá trị:
+Names should align with types and domains:
 
-- **student_ids** thường gợi ý một tập hợp ID.
-- **student_id** gợi ý một ID đơn.
-- **students_by_id** gợi ý một ánh xạ ID → đối tượng.
-- **is_active** gợi ý Boolean.
-- **deadline_at** gợi ý thời điểm.
-- **timeout_duration** gợi ý khoảng thời gian.
+- **student_ids** suggests a collection of IDs.
+- **student_id** suggests a single ID.
+- **students_by_id** suggests an ID → object mapping.
+- **is_active** suggests a Boolean.
+- **deadline_at** suggests a point in time.
+- **timeout_duration** suggests a time span.
 
 ~~~python
 students_by_id = {
@@ -1313,83 +1313,83 @@ student_ids = list(students_by_id)
 student_id = "u1"
 ~~~
 
-### 25.1. Tên không thể thay thế validation
+### 25.1. Names Cannot Replace Validation
 
-Một biến tên **validated_payload** không chứng minh nó đã được kiểm tra ở mọi đường đi. Nếu dữ liệu đến từ API, database hoặc file, vẫn cần:
+A variable named **validated_payload** does not prove it was checked on every code path. When data comes from APIs, databases, or files, you still need:
 
-- Xác minh kiểu và trường bắt buộc.
-- Kiểm tra miền giá trị.
-- Bảo vệ quy tắc quyền truy cập.
-- Xác định dữ liệu có thể thiếu hoặc null.
-- Giới hạn độ lớn đầu vào.
+- Type and required-field checks.
+- Value-range checks.
+- Access-control checks.
+- Handling missing or null values.
+- Input size caps.
 
-Đây là điểm kết nối trực tiếp với **logic vị từ**, **hợp đồng chương trình** và **an toàn hệ thống**.
+This connects directly to **predicate logic**, **program contracts**, and **system security**.
 
-### 25.2. Xác định bất biến của một hàm
+### 25.2. Identifying a Function's Invariants
 
-Ví dụ hàm ghi danh học viên có thể phải bảo đảm:
+For example, a student enrollment function may need to guarantee:
 
-> Sau khi thành công, học viên không có hơn một bản ghi đăng ký hoạt động cho cùng khóa và số lượng đăng ký không vượt hạn mức.
+> After succeeding, the student has at most one active enrollment record for the same course and total enrollments do not exceed capacity.
 
-Một tên đẹp như **enroll_student** không tự bảo đảm điều đó khi có hai yêu cầu đồng thời. Có thể cần **unique constraint**, transaction, kiểm tra điều kiện cạnh tranh hoặc khóa ở tầng dữ liệu.
+A nice name like **enroll_student** does not enforce that under concurrent requests. You may need **unique constraints**, transactions, race-condition checks, or locks at the data layer.
 
-**Phong cách mã giúp thấy bất biến, còn kiến trúc và cơ sở dữ liệu giúp bảo vệ nó trong hệ thống thực.**
+**Code style makes invariants visible; architecture and databases enforce them in real systems.**
 
-## 26. Code review: nhận xét có căn cứ, không áp đặt máy móc
+## 26. Code Review: Evidence-Based Feedback, Not Mechanical Dogma
 
-Một review hiệu quả mô tả **rủi ro cụ thể** thay vì chỉ nói “hàm quá dài” hoặc “tên chưa clean”.
+An effective review describes **concrete risks** rather than merely saying "function too long" or "name not clean."
 
-Ví dụ phản hồi hữu ích:
+Example of helpful feedback:
 
-> Hàm này vừa tính điểm vừa gửi email. Nếu email thất bại, người gọi có thể không biết điểm đã lưu thành công. Có thể tách phần tính điểm và phần điều phối gửi thông báo để ranh giới lỗi rõ hơn không?
+> This function both saves grades and sends email. If sending email fails, callers may not know the grade was already persisted. Can we separate grade saving from notification dispatch so error boundaries are clear?
 
-Hoặc:
+Or:
 
-> Biến timeout không ghi đơn vị; phía cấu hình dùng mili giây nhưng thư viện HTTP nhận giây. Đề xuất đổi thành timeout_seconds tại điểm gọi và chuyển đổi có kiểm tra.
+> The `timeout` variable has no unit; config supplies milliseconds while the HTTP library expects seconds. Suggest naming it `timeout_seconds` at the call site and converting explicitly with validation.
 
-Những phản hồi này chỉ ra **vì sao** cần sửa và **hành vi nào đang có nguy cơ sai**.
+These comments pinpoint **why** to change and **which behavior is at risk**.
 
-### 26.1. Checklist review đặt tên
+### 26.1. Naming Review Checklist
 
-- Tên có phản ánh đúng dữ liệu và đơn vị?
-- Có tên nào mơ hồ hoặc gây hiểu sai?
-- Tên Boolean biểu diễn đúng câu hỏi?
-- Có hai thuật ngữ cho cùng khái niệm hoặc một thuật ngữ cho hai khái niệm khác?
-- Tên hàm có che giấu tác dụng phụ quan trọng?
-- Các giá trị rỗng, null và lỗi được phân biệt?
+- Do names reflect actual data and units?
+- Are any names vague or misleading?
+- Do Boolean names state clear questions?
+- Are two terms used for one concept, or one term for two different concepts?
+- Do function names hide important side effects?
+- Are empty, null, and error values distinguished?
 
-### 26.2. Checklist review hàm và lồng nhau
+### 26.2. Function and Nesting Review Checklist
 
-- Hàm có mục tiêu chính rõ?
-- Có trộn I/O, quy tắc nghiệp vụ và điều phối mà không có lý do?
-- Có thể giảm lồng sâu bằng guard/continue mà không đổi hành vi?
-- Đã xác định thứ tự đánh giá điều kiện và short-circuit?
-- Có nhiều biến trạng thái sống quá lâu?
-- Đã chọn cách tách hàm thật sự cải thiện khả năng đọc và kiểm thử?
-- Có cần ranh giới transaction, khóa hoặc quản lý tài nguyên?
+- Does the function have a clear primary goal?
+- Does it mix I/O, business rules, and orchestration without good reason?
+- Can nesting be flattened with guards/`continue` without altering behavior?
+- Are condition evaluation order and short-circuiting preserved?
+- Do state variables stay alive longer than needed?
+- Do extracted helpers genuinely aid reading and testing?
+- Are transaction, locking, or resource-cleanup boundaries needed?
 
-### 26.3. Quy tắc đội nhóm nên là điểm khởi đầu
+### 26.3. Team Guidelines Should Be Starting Points
 
-Một nhóm có thể dùng cảnh báo “hàm vượt một ngưỡng dòng” hoặc “mức lồng quá sâu” như **tín hiệu xem xét**, không phải quy tắc tự động cho rằng mã sai.
+A team can use warnings like "function exceeds N lines" or "nesting deeper than M levels" as **review triggers**, not automatic proof code is defective.
 
-Chỉ số như số dòng, cyclomatic complexity hoặc cognitive complexity cung cấp góc nhìn có ích, nhưng không thay thế việc đọc **ngữ nghĩa, bất biến và giao diện**. Một hàm có độ phức tạp tính toán cao có thể cần trình bày đặc biệt; ngược lại một biểu thức rất ngắn vẫn có thể che rủi ro nghiêm trọng.
+Metrics like line count, cyclomatic complexity, or cognitive complexity offer useful signals, yet never replace reading **semantics, invariants, and interfaces**. A complex mathematical algorithm may warrant a longer single block, while a one-line expression can conceal severe risk.
 
-## 27. Refactor theo các bước nhỏ, có thể kiểm chứng
+## 27. Refactoring in Small, Verifiable Steps
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Xác định hành vi hiện tại** từ đặc tả, người dùng và kiểm thử.
-2. **Viết hoặc bổ sung test** cho đường chính, biên, lỗi và thứ tự kết quả.
-3. **Đổi tên** biến/hàm có nghĩa rõ hơn, kiểm tra mọi chỗ gọi.
-4. **Làm phẳng điều kiện** bằng guard hoặc continue khi giữ nguyên thứ tự đánh giá và tác dụng phụ.
-5. **Trích hàm theo ý định** nếu giúp phân tách trách nhiệm hoặc quy tắc.
-6. **Kiểm tra lại kết quả** sau từng thay đổi nhỏ.
-7. **Xem lại thời gian và bộ nhớ** nếu cấu trúc dữ liệu hoặc số lần gọi hạ tầng bị thay đổi.
-8. **Review phạm vi thay đổi** trước khi đưa vào hệ thống.
+1. **Document current behavior** from specs, users, and tests.
+2. **Add or verify tests** for main paths, boundaries, errors, and output order.
+3. **Rename** variables/functions for clarity, checking all call sites.
+4. **Flatten conditions** with guards or `continue` while preserving evaluation order and side effects.
+5. **Extract intent-revealing functions** where it separates responsibilities or rules.
+6. **Re-run checks** after every small change.
+7. **Reassess time and space** if data structures or infrastructure call counts changed.
+8. **Review change scope** before merging.
 
-### 27.1. Tối ưu code rõ ràng không đồng nghĩa tối ưu Big-O
+### 27.1. Optimizing for Clarity Does Not Automatically Optimize Big-O
 
-Việc tách điều kiện thành một hàm nhỏ thường không thay đổi bậc tăng trưởng theo n. Nhưng có thể vô tình tạo thao tác đắt:
+Extracting a condition into a helper usually does not change growth rate in n. Yet it can accidentally introduce expensive operations:
 
 ~~~python
 def is_enrolled(repository, student_id, course_id):
@@ -1403,74 +1403,74 @@ def eligible_students(repository, students, course_id):
     ]
 ~~~
 
-Nếu mỗi **repository.exists** truy vấn database một lần, danh sách n người có thể tạo **n lượt truy vấn**. Mã nhìn gọn nhưng hiệu năng I/O kém.
+If each **repository.exists** executes a database query, a list of n students issues **n queries**. The code looks tidy yet suffers poor I/O performance.
 
-Có thể cần **batch query** hoặc xây set đăng ký trước; lúc đó thêm bước chuẩn bị nhưng giảm số lượt round-trip. Phải giữ đúng quyền truy cập và snapshot dữ liệu khi thay đổi cách truy vấn.
+A **batch query** or prebuilt enrollment set may be needed; that adds a preparation step while slashing network round-trips. Keep access controls and snapshot consistency intact when changing query patterns.
 
-### 27.2. Đo lại sau refactor có liên quan tới cấu trúc dữ liệu
+### 27.2. Re-Measure When Refactoring Alters Data Structures
 
-Không nên hứa “refactor luôn làm chương trình nhanh hơn”. Tên tốt và giảm nesting chủ yếu cải thiện **khả năng hiểu và bảo trì**.
+Never promise "refactoring always makes code faster." Better names and shallower nesting mainly improve **comprehension and maintainability**.
 
-Nếu đổi từ vòng quét sang set, từ truy vấn từng dòng sang batch, hoặc từ đệ quy sang lặp, đó còn là một thay đổi **thuật toán/cấu trúc dữ liệu** cần phân tích Big-O, bộ nhớ và hành vi.
+Switching from linear scans to sets, per-row queries to batch queries, or recursion to iteration is an **algorithm/data-structure change** requiring Big-O, memory, and behavioral analysis.
 
-## 28. Những lỗi thường gặp khi cố viết mã “sạch”
+## 28. Common Pitfalls When Trying to Write "Clean" Code
 
-| Sai lầm | Hậu quả | Cách tiếp cận tốt hơn |
+| Pitfall | Consequence | Better approach |
 | --- | --- | --- |
-| Tên dài nhưng không có ý nghĩa | Người đọc vẫn phải đoán | Dùng từ nghiệp vụ chính xác |
-| Đặt tên không nhất quán | Nhầm giữa các khái niệm | Xây dựng từ vựng dùng chung |
-| Hàm rất ngắn nhưng làm nhiều việc | Trách nhiệm khó thấy | Xét cohesion, không chỉ số dòng |
-| Tách mọi câu lệnh thành helper | Người đọc phải nhảy qua nhiều nơi | Tách theo ý định có nghĩa |
-| Tránh mọi early return | Điều kiện lồng sâu, biến result thay đổi liên tục | Dùng guard phù hợp |
-| Dùng early return tùy tiện | Bỏ qua dọn tài nguyên hoặc ghi trạng thái | Quản lý tài nguyên và bất biến |
-| Gộp mọi điều kiện vào một dòng | Khó thấy quy tắc và thứ tự ưu tiên | Đặt tên cho chính sách, dùng ngoặc |
-| Đổi thứ tự kiểm tra khi refactor | Thay đổi ngoại lệ, I/O hoặc quyền | Giữ short-circuit và thứ tự bắt buộc |
-| Dùng try/except quá rộng | Nuốt lỗi và che bug | Bắt ngoại lệ cụ thể |
-| Dùng None cho mọi thất bại | Không phân biệt dữ liệu thiếu và lỗi hạ tầng | Định nghĩa hợp đồng lỗi |
-| Bình luận lặp lại code | Nhiễu và có thể lỗi thời | Giải thích vì sao, không chỉ làm gì |
-| Đổi tên hàm nhưng không sửa hành vi | Tên hứa quá mức | Đặt tên theo bảo đảm thật |
-| Refactor đồng thời đổi nghiệp vụ | Khó biết lỗi do đâu | Tách commit/thay đổi |
-| Chỉ kiểm thử happy path | Bỏ sót dữ liệu thiếu, quyền, lỗi mạng | Kiểm thử nhánh và trường hợp biên |
-| Làm code gọn nhưng thêm N+1 queries | Tăng độ trễ và tải DB | Đo end-to-end, batch khi phù hợp |
-| Xem lint là bằng chứng mã đúng | Có thể qua lint nhưng sai chính sách | Kết hợp test, review, type check |
-| Dùng một ngưỡng dòng cho mọi hàm | Đưa ra refactor vô nghĩa | Dùng số dòng như tín hiệu |
+| Long names with no real meaning | Readers still have to guess | Use precise domain terms |
+| Inconsistent terminology | Confuses distinct concepts | Maintain a shared glossary |
+| Tiny functions doing multiple jobs | Hidden responsibilities | Judge by cohesion, not line count |
+| Extracting every statement into a helper | Forces jumping across files | Extract by meaningful intent |
+| Avoiding all early returns | Deep nesting, mutable `result` tracking | Use guard clauses appropriately |
+| Using early returns recklessly | Skips resource cleanup or state writes | Enforce resource management and invariants |
+| Cramming all conditions on one line | Obscures rules and precedence | Name policy parts, use parentheses |
+| Reordering checks during refactoring | Changes exceptions, I/O, or security | Preserve short-circuiting and required order |
+| Overly broad `try/except` | Swallows errors and hides bugs | Catch specific exceptions |
+| Returning `None` for all failures | Conflates missing data with infra faults | Define explicit error contracts |
+| Comments repeating code | Clutter that goes stale | Explain *why*, not just *what* |
+| Renaming a function without updating behavior | Name promises too much | Match name to actual guarantees |
+| Mixing refactoring and policy edits | Hard to isolate regressions | Separate commits/changes |
+| Testing only the happy path | Misses missing data, permissions, network errors | Test error branches and edge cases |
+| Tidy code introducing N+1 queries | Higher latency and DB load | Measure end-to-end, batch when suitable |
+| Treating linter passes as proof of correctness | Lint-clean code can violate policy | Combine tests, reviews, and type checks |
+| Enforcing one line limit on all functions | Pointless forced splits | Use line count as a review signal |
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài 1 — Đổi tên
+### Exercise 1 — Renaming
 
-Đề xuất tên rõ hơn cho những biến sau trong chức năng ghi danh:
+Propose clearer names for these enrollment variables:
 
 ~~~python
-a = 5       # Hạn mức đăng ký đang hoạt động
-b = 3       # Số đăng ký đang hoạt động
-c = b < a   # Có thể đăng ký thêm hay không
+a = 5       # Active enrollment quota limit
+b = 3       # Current active enrollment count
+c = b < a   # Whether another enrollment is allowed
 ~~~
 
-Giải thích vì sao tên mới giúp tránh nhầm.
+Explain why the new names prevent bugs.
 
-### Bài 2 — Đơn vị
+### Exercise 2 — Units
 
-Một hàm nhận tham số **timeout=5000**, trong khi thư viện được gọi nhận thời gian bằng giây. Hãy đề xuất tên tham số và bước chuyển đổi an toàn.
+A function accepts **timeout=5000**, while the underlying library expects seconds. Propose a parameter name and safe conversion step.
 
-### Bài 3 — Boolean
+### Exercise 3 — Booleans
 
-Hai biểu thức sau có tương đương không?
+Are these two expressions equivalent?
 
 ~~~python
 a = is_admin or (is_owner and not is_blocked)
 b = (is_admin or is_owner) and not is_blocked
 ~~~
 
-Nêu một tổ hợp giá trị làm kết quả khác nhau.
+Give one combination of values where they differ.
 
-### Bài 4 — Độ dài hàm
+### Exercise 4 — Function Length
 
-Một hàm 12 dòng vừa kiểm tra thanh toán, ghi database, gửi email và bắt mọi ngoại lệ bằng **except Exception**. Một hàm 40 dòng khác thực hiện một thuật toán duyệt đồ thị có tên biến rõ, không I/O và có một bất biến nhất quán. Hàm nào đáng xem xét refactor trước? Vì sao không thể trả lời chỉ bằng số dòng?
+A 12-line function checks payment, writes to the database, sends email, and catches all exceptions with **except Exception**. A 40-line function implements a graph traversal with clear variable names, no I/O, and one consistent invariant. Which deserves refactoring first? Why can't line count alone answer this?
 
-### Bài 5 — Giảm nesting
+### Exercise 5 — Reducing Nesting
 
-Viết lại hàm dưới bằng guard clauses:
+Rewrite using guard clauses:
 
 ~~~python
 def can_access(user, document):
@@ -1482,33 +1482,33 @@ def can_access(user, document):
     return False
 ~~~
 
-### Bài 6 — Continue
+### Exercise 6 — `continue`
 
-Viết hàm trả danh sách ID người dùng đang hoạt động, đồng ý nhận email và không bị chặn. Dùng vòng for cùng continue để giữ phần xử lý chính chỉ một mức lề.
+Write a function returning IDs of users who are active, opted into emails, and not blocked. Use a `for` loop with `continue` to keep the main logic at one indentation level.
 
-### Bài 7 — Hợp đồng lỗi
+### Exercise 7 — Error Contracts
 
-Một hàm truy vấn trả None khi không tìm thấy, khi timeout và khi server trả dữ liệu sai. Nêu ít nhất hai vấn đề của thiết kế và đề xuất hợp đồng rõ hơn.
+A query function returns `None` when not found, on timeout, and on malformed server data. State at least two flaws in this design and propose a clearer contract.
 
-### Bài 8 — Refactor không đổi hành vi
+### Exercise 8 — Behavior-Preserving Refactoring
 
-Trong ca thông báo ở Mục 21, nếu dữ liệu users có hai bản ghi cùng ID và cùng email, việc tự thêm **set** để deduplicate kết quả có còn là refactor không? Vì sao?
+In the notification example in Section 21, if `users` contains two entries with the same ID and email, is adding a **set** to deduplicate results still a pure refactoring? Why or why not?
 
-### Bài 9 — Chi phí ẩn
+### Exercise 9 — Hidden Costs
 
-Một hàm lọc n học viên gọi API kiểm tra quyền từng học viên. Dù chỉ có một vòng for, vì sao có thể chậm? Cần những thông tin nào để đánh giá thực tế?
+A function filtering n students calls a permission-check API per student. Despite having only one `for` loop, why can it be slow? What details are needed to evaluate real performance?
 
-### Bài 10 — Đặt tên theo miền
+### Exercise 10 — Domain Naming
 
-Hệ thống có **course_id**, **lesson_id** và **student_id**. Một tham số đặt tên **id** dùng trong hàm truy vấn quan hệ giữa hai loại đối tượng. Đề xuất tên rõ hơn và giải thích rủi ro khi truyền nhầm.
+A system has **course_id**, **lesson_id**, and **student_id**. A parameter named **id** appears in a function querying relationships between two object types. Suggest clearer names and explain the risk of swapping arguments.
 
-### Bài 11 — Kiểm thử biên
+### Exercise 11 — Boundary Testing
 
-Hãy liệt kê ít nhất sáu ca kiểm thử cần có trước khi refactor hàm chọn người nhận thông báo ở Mục 21.
+List at least six test cases needed before refactoring `select_recipients` in Section 21.
 
-### Bài 12 — Độ lồng nhau và điều kiện ngắn mạch
+### Exercise 12 — Nesting and Short-Circuiting
 
-Vì sao đoạn sau có thể gây lỗi?
+Why can this snippet fail?
 
 ~~~python
 def is_active_user(user):
@@ -1517,15 +1517,15 @@ def is_active_user(user):
     return False
 ~~~
 
-Viết phiên bản rõ và đúng hơn.
+Write a clearer, correct version.
 
-### Bài 13 — Tài liệu
+### Exercise 13 — Documentation
 
-Một bình luận ghi “cộng 1 vào biến count” ngay trước **count += 1**. Hãy thay bằng một bình luận chỉ thực sự có ích khi quy tắc nghiệp vụ khác thường, hoặc giải thích vì sao nên xóa.
+A comment says "add 1 to variable count" right before **count += 1**. Replace it with a comment that is only worthwhile when a business rule is non-obvious, or explain why it should be deleted.
 
-### Bài 14 — Gợi ý code review
+### Exercise 14 — Code Review Feedback
 
-Viết một nhận xét review ngắn, có lý do kỹ thuật, cho đoạn:
+Write a short, technically grounded review comment for:
 
 ~~~python
 def update_user(user_id, db, mailer):
@@ -1535,23 +1535,23 @@ def update_user(user_id, db, mailer):
     mailer.send_activation(user)
 ~~~
 
-Giả sử có thể xảy ra lỗi gửi mail sau khi database đã ghi.
+Assume sending email may fail after the database write succeeds.
 
-### Bài 15 — Quy tắc đội nhóm
+### Exercise 15 — Team Rules
 
-Một nhóm muốn đặt luật: “Mọi hàm phải không quá 15 dòng; mọi if chỉ tối đa hai tầng.” Nêu lợi ích của việc có ngưỡng cảnh báo, hạn chế nếu áp dụng tuyệt đối và cách thiết kế tiêu chuẩn review linh hoạt hơn.
+A team wants a rule: "Every function must be under 15 lines; every `if` at most two levels deep." State the benefits of thresholds as warnings, the drawbacks of enforcing them rigidly, and how to design a more flexible review standard.
 
-## 30. Gợi ý lời giải
+## 30. Suggested Solutions
 
-**Bài 1.** Có thể dùng **max_active_enrollments**, **active_enrollment_count**, **can_enroll**. Hai số nguyên có vai trò rõ: hạn mức và số hiện tại; Boolean phản ánh câu hỏi “còn được đăng ký không?”.
+**Exercise 1.** Use **max_active_enrollments**, **active_enrollment_count**, **can_enroll**. Both integers have clear roles (limit vs. current count); the Boolean answers "is enrollment still allowed?".
 
-**Bài 2.** Dùng **timeout_ms** hoặc **request_timeout_ms** ở nơi nhận dữ liệu, sau đó đổi sang giây bằng **timeout_seconds = timeout_ms / 1000** và kiểm tra miền không âm/các giới hạn liên quan trước khi gọi thư viện. Không đổi tên đơn thuần mà quên phép chuyển đổi.
+**Exercise 2.** Use **timeout_ms** or **request_timeout_ms** at input, convert via **timeout_seconds = timeout_ms / 1000**, and validate non-negative/bounds before calling the library. Do not rename alone without converting.
 
-**Bài 3.** Không tương đương. Nếu is_admin=True, is_owner=False, is_blocked=True thì **a=True**, **b=False**. Biểu thức thứ hai từ chối mọi tài khoản bị chặn; biểu thức đầu cho admin vượt kiểm tra block.
+**Exercise 3.** Not equivalent. If `is_admin=True`, `is_owner=False`, `is_blocked=True`, then **a=True**, **b=False**. The second denies all blocked accounts; the first lets admins bypass the block check.
 
-**Bài 4.** Hàm 12 dòng đáng xem kỹ vì trộn nhiều tác dụng phụ và nuốt ngoại lệ; độ dài ngắn không làm nó rõ hơn. Hàm 40 dòng có thể hợp lý nếu có một trách nhiệm và bất biến dễ chứng minh. Cần đọc nội dung thật để quyết định.
+**Exercise 4.** The 12-line function needs close attention because it mixes side effects and swallows exceptions; short length does not make it clear. The 40-line function can be sound if it has high cohesion and an easy-to-prove invariant. Read the actual code to decide.
 
-**Bài 5.** Một phiên bản:
+**Exercise 5.** One version:
 
 ~~~python
 def can_access(user, document):
@@ -1564,7 +1564,7 @@ def can_access(user, document):
     return document["id"] in user["allowed_document_ids"]
 ~~~
 
-**Bài 6.** Ví dụ:
+**Exercise 6.** Example:
 
 ~~~python
 def eligible_user_ids(users):
@@ -1580,76 +1580,75 @@ def eligible_user_ids(users):
     return result
 ~~~
 
-**Bài 7.** Người gọi không biết nên hiển thị “không tìm thấy”, retry hay cảnh báo lỗi dữ liệu. Có thể định nghĩa **None chỉ nghĩa không tìm thấy**, **TimeoutError** cho timeout, **DataFormatError** hoặc một kiểu lỗi phù hợp cho dữ liệu không hợp lệ; tầng gọi xử lý từng trường hợp theo chính sách.
+**Exercise 7.** Callers cannot tell whether to show "not found," retry, or alert on corrupted data. Define **None solely for not found**, **TimeoutError** for timeouts, and **DataFormatError** (or similar) for invalid payloads so callers respond per policy.
 
-**Bài 8.** Không, nếu hợp đồng cũ giữ cả các dòng trùng. Deduplicate thay đổi độ dài/thứ tự hoặc nội dung kết quả quan sát được, nên là một thay đổi chính sách riêng cần được quyết định và kiểm thử.
+**Exercise 8.** No, if the old contract preserved duplicates. Deduplicating alters the length/order or contents of observable output, making it a separate policy change requiring approval and tests.
 
-**Bài 9.** Vì có thể có **n lượt gọi mạng**, mỗi lượt tốn độ trễ đáng kể; tổng thời gian có thể lớn ngay cả khi số vòng là O(n). Cần biết độ trễ API, có được batching/concurrency không, rate limit, dữ liệu trả về, chính sách lỗi, cache và n thực tế.
+**Exercise 9.** It can trigger **n network calls**, each adding significant latency; total time can be huge even for O(n) iterations. You need API latency, batching/concurrency support, rate limits, payload size, error policy, caching, and realistic n.
 
-**Bài 10.** Dùng **course_id** và **lesson_id** cho từng tham số riêng thay vì **id**. Nếu hai ID cùng kiểu chuỗi, trình kiểm tra kiểu có thể không phát hiện việc đảo chúng; tên có nghĩa và kiểu định danh riêng có thể giúp giảm lỗi.
+**Exercise 10.** Use **course_id** and **lesson_id** for the respective parameters instead of **id**. If both IDs are strings, type checkers may not catch swapped arguments; meaningful names and distinct identifier types reduce errors.
 
-**Bài 11.** Các ca tối thiểu: course chưa công bố; danh sách users rỗng; user inactive; không đồng ý nhận cập nhật; email None; email chỉ có khoảng trắng; chưa đăng ký; email cần strip; nhiều người hợp lệ và thứ tự; ID trùng; dữ liệu thiếu khóa theo hợp đồng.
+**Exercise 11.** Minimum cases: unpublished course; empty users list; inactive user; opted-out user; None email; whitespace-only email; not enrolled; email needing trimming; multiple valid users and ordering; duplicate IDs; users missing required keys per contract.
 
-**Bài 12.** Phép truy cập **user["active"]** diễn ra trước khi kiểm tra **user is not None**, nên với user=None sẽ gây TypeError. Phiên bản đúng:
+**Exercise 12.** **user["active"]** runs before **user is not None**, raising `TypeError` when `user=None`. Fixed:
 
 ~~~python
 def is_active_user(user):
     return user is not None and bool(user["active"])
 ~~~
 
-Trong phiên bản này, **bool(...)** nêu rõ kết quả Boolean. Nếu hợp đồng đòi trường **active** chính xác là bool, cần validation phù hợp thay vì tự chuyển mọi giá trị truthy.
+Here **bool(...)** makes the Boolean return explicit. If the contract demands **active** strictly be a `bool`, validate explicitly rather than coercing arbitrary truthy values.
 
-**Bài 13.** Nếu không có lý do đặc biệt, xóa bình luận lặp lại phép toán. Nếu biến đếm cần cộng ở một thời điểm không hiển nhiên, bình luận nên ghi **lý do**, ví dụ “Chỉ tăng bộ đếm sau khi giao dịch xác nhận thành công để không tính bản ghi thất bại”.
+**Exercise 13.** Unless there is a special reason, delete comments that merely restate the operation. If incrementing happens at a non-obvious moment, explain **why**, e.g., "Increment counter only after transaction commit succeeds so failed records are excluded."
 
-**Bài 14.** Ví dụ: “Hàm đã lưu status=active trước khi gửi mail. Nếu mailer.send_activation thất bại, người dùng vẫn active nhưng người gọi có thể hiểu toàn tác vụ thất bại. Nên định nghĩa ranh giới trạng thái và cơ chế retry/outbox hoặc trạng thái gửi mail riêng, rồi kiểm thử tình huống lỗi gửi.”
+**Exercise 14.** Example: "The function persists `status=active` before sending mail. If `mailer.send_activation` fails, the user is already active while the caller thinks the whole task failed. Define state boundaries and a retry/outbox mechanism or separate mail-status state, then test the mail-failure path."
 
-**Bài 15.** Ngưỡng số dòng và mức lồng giúp phát hiện nơi cần xem xét, nhưng nếu áp dụng tuyệt đối có thể ép tách những thuật toán dễ hiểu thành nhiều helper gây phân mảnh hoặc đổi luồng kiểm soát không an toàn. Nên dùng ngưỡng làm **cảnh báo**, kết hợp đánh giá **cohesion, ý nghĩa tên, độ phức tạp nhận thức, hợp đồng, test và số lần truy cập I/O**.
+**Exercise 15.** Line and nesting thresholds flag places to inspect, yet enforcing them as hard rules forces splitting clear algorithms into fragmented helpers or altering control flow unsafely. Use thresholds as **warnings**, paired with evaluating **cohesion, naming clarity, cognitive load, contracts, tests, and I/O calls**.
 
-## 31. Danh sách tự kiểm tra trước khi hoàn tất một thay đổi
+## 31. Pre-Completion Self-Check List
 
-### Đặt tên
+### Naming
 
-- [ ] Tên biến có chỉ ra **vai trò và loại dữ liệu**?
-- [ ] Thuật ngữ nghiệp vụ có nhất quán trong cùng mô-đun?
-- [ ] Thời gian, tiền, dung lượng và tỷ lệ có **đơn vị rõ ràng**?
-- [ ] Tên Boolean có phản ánh câu hỏi cụ thể và tránh phủ định kép?
-- [ ] Tên hàm có phản ánh đúng **bảo đảm** và **tác dụng phụ**?
-- [ ] Có tên nào chỉ khác nhau bằng số hoặc những chữ viết tắt khó hiểu?
-- [ ] Có tên quá dài nhưng lặp lại thông tin đã có ở phạm vi lớp/mô-đun?
+- [ ] Do variable names indicate **role and data kind**?
+- [ ] Is domain terminology consistent within the module?
+- [ ] Do time, currency, size, and ratios have **explicit units**?
+- [ ] Do Boolean names pose concrete questions and avoid double negations?
+- [ ] Do function names accurately reflect **guarantees** and **side effects**?
+- [ ] Are any names distinguished only by numbers or obscure abbreviations?
+- [ ] Are any names overly verbose, repeating context already obvious from class/module?
 
-### Hàm
+### Functions
 
-- [ ] Hàm có **một mục đích chính** và ranh giới trách nhiệm hợp lý?
-- [ ] Người đọc có thể hiểu luồng chính ở cùng mức trừu tượng?
-- [ ] Có trộn quy tắc nghiệp vụ với I/O mà không có lý do?
-- [ ] Đầu vào, đầu ra, lỗi và bất biến đã rõ?
-- [ ] Việc tách helper có tăng khả năng đọc/kiểm thử thay vì tạo quá nhiều lần nhảy?
-- [ ] Có tham số cờ hoặc tham số cùng kiểu dễ bị đảo thứ tự?
-- [ ] Có sinh cấu trúc dữ liệu/copy không cần thiết?
+- [ ] Does the function have **one primary purpose** and sensible responsibility boundaries?
+- [ ] Can readers follow the main flow at one consistent abstraction level?
+- [ ] Are business rules mixed with I/O without good reason?
+- [ ] Are inputs, outputs, errors, and invariants clear?
+- [ ] Do extracted helpers improve readability/testing rather than adding pointless hops?
+- [ ] Are there flag parameters or same-typed parameters easily swapped?
+- [ ] Are unnecessary data structures or copies allocated?
 
-### Mức lồng nhau
+### Nesting Depth
 
-- [ ] Các điều kiện từ chối có thể dùng **guard/continue**?
-- [ ] Thứ tự kiểm tra có bảo vệ dữ liệu thiếu và giữ short-circuit?
-- [ ] Biểu thức Boolean quan trọng có ngoặc hoặc tên chính sách rõ?
-- [ ] Có đường return nào bỏ qua dọn tài nguyên hoặc ranh giới transaction?
-- [ ] Có vòng lặp lồng thể hiện đúng bản chất bài toán hay có cấu trúc dữ liệu tốt hơn?
-- [ ] Có lạm dụng try/except hoặc gom mọi lỗi thành None?
+- [ ] Can rejection conditions use **guards/`continue`**?
+- [ ] Does check order guard against missing data and preserve short-circuiting?
+- [ ] Do key Boolean expressions use parentheses or named policy variables?
+- [ ] Do any early returns bypass resource cleanup or transaction boundaries?
+- [ ] Do nested loops reflect the problem naturally, or would a better data structure help?
+- [ ] Are `try/except` blocks narrow instead of collapsing all errors into None?
 
-### Xác minh
+### Verification
 
-- [ ] Có test đường chính, biên và lỗi?
-- [ ] Đã phân biệt **refactor** với **thay đổi hành vi**?
-- [ ] Đã kiểm tra output order, giá trị rỗng, dữ liệu trùng và ngoại lệ?
-- [ ] Nếu số lần truy vấn hoặc thao tác dữ liệu thay đổi, đã đánh giá **Big-O/I/O**?
-- [ ] Mọi thay đổi liên quan quyền và cập nhật đồng thời đã được xem xét?
-- [ ] Code review chỉ ra **rủi ro cụ thể**, không chỉ phán xét phong cách?
+- [ ] Are main paths, boundaries, and error cases tested?
+- [ ] Are **refactorings** kept distinct from **behavioral changes**?
+- [ ] Are output order, empty inputs, duplicates, and exceptions checked?
+- [ ] If query or data-operation counts changed, was **Big-O/I/O** re-evaluated?
+- [ ] Were permission and concurrency implications reviewed?
+- [ ] Does code review point out **concrete risks**, not merely stylistic preference?
 
-## 32. Tổng kết
+## 32. Summary
 
-**Đặt tên** làm rõ ý nghĩa dữ liệu, quy tắc nghiệp vụ, đơn vị và phạm vi. **Độ dài hàm** chỉ là một tín hiệu; điều quan trọng hơn là mỗi hàm có mục tiêu rõ, tính kết dính tốt, hợp đồng dễ hiểu và mức trừu tượng nhất quán. **Mức lồng nhau** tác động tới gánh nặng nhận thức; guard clause, early return, continue và các helper có ý nghĩa có thể đưa đường xử lý chính ra khỏi nhiều tầng điều kiện.
+**Naming** clarifies data meaning, business rules, units, and scope. **Function length** is only a signal; far more important is that each function has a clear purpose, strong cohesion, understandable contracts, and consistent abstraction. **Nesting depth** shapes cognitive load; guard clauses, early returns, `continue`, and meaningful helpers bring main logic out from deep conditionals.
 
-Mã rõ ràng không được đánh đổi với tính đúng. Khi refactor cần bảo vệ **thứ tự đánh giá**, **ngoại lệ**, **tác dụng phụ**, **thứ tự kết quả** và **bất biến dữ liệu** bằng kiểm thử. Mã dễ đọc cũng phải được xem xét cùng cấu trúc dữ liệu, độ phức tạp, RAM, I/O, mạng và tính nhất quán database.
+Clear code must never trade off correctness. When refactoring, protect **evaluation order**, **exceptions**, **side effects**, **output ordering**, and **data invariants** with tests. Readable code must also be weighed alongside data structures, complexity, RAM, I/O, networks, and database consistency.
 
-Thay vì áp đặt “mọi hàm ngắn hơn X dòng” hay “mọi if không quá Y tầng”, hãy đặt câu hỏi: **“Người đọc có hiểu đúng ý định và điều kiện của mã này không, có thể kiểm chứng hành vi của nó không, và thay đổi tiếp theo có làm tăng rủi ro hiểu sai hay không?”** Đó là nền tảng của một phong cách viết mã rõ ràng, có thể bảo trì và phù hợp với hệ thống thực tế.
-
+Instead of enforcing "every function under X lines" or "every `if` at most Y levels," ask: **"Will a reader understand the intent and conditions of this code accurately, can its behavior be verified, and does the next change carry low risk of misinterpretation?"** That is the foundation of clear, maintainable code suited to real-world systems.

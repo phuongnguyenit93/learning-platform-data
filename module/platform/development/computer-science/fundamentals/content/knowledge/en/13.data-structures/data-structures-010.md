@@ -1,87 +1,87 @@
-# Biểu diễn đồ thị bằng danh sách kề hoặc ma trận kề
+# Representing Graphs Using Adjacency Lists or Adjacency Matrices
 
-Một mạng máy tính có các thiết bị nối với nhau; một ứng dụng mạng xã hội lưu quan hệ theo dõi; một công cụ xây dựng phần mềm quản lý các gói phụ thuộc; hệ thống dẫn đường xem đường giao thông như những kết nối giữa địa điểm. Dù dữ liệu khác nhau, chúng thường có chung một mô hình: **đồ thị (graph)**, gồm các **đỉnh** và **cạnh**.
+A computer network links devices together; a social app stores follower relationships; a software build tool manages package dependencies; a navigation system models roads connecting locations. Despite differing data, they share a common model: a **graph**, consisting of **vertices** and **edges**.
 
-Hiểu đồ thị chưa đủ để viết chương trình hiệu quả. Cùng một đồ thị có thể được lưu bằng **danh sách kề (adjacency list)** hoặc **ma trận kề (adjacency matrix)**. Hai biểu diễn có thể giữ nguyên các đỉnh và cạnh, nhưng khác về bộ nhớ, thời gian kiểm tra cạnh, thời gian duyệt hàng xóm, khả năng thêm/xóa cạnh và cách triển khai thuật toán.
+Understanding graphs is not enough to write efficient programs. The same graph can be stored as an **adjacency list** or an **adjacency matrix**. Both representations encode the exact same vertices and edges, yet differ in memory usage, edge-check speed, neighbor-iteration speed, edge/vertex updates, and algorithm implementation.
 
-Bài thuộc chương **Cấu trúc dữ liệu** của nền tảng khoa học máy tính. Ta sẽ đi từ ký hiệu toán học đến biểu diễn trong bộ nhớ, chương trình Python, chứng minh tính nhất quán, độ phức tạp và ứng dụng ở mạng, hệ điều hành và cơ sở dữ liệu. Mục tiêu là **chọn biểu diễn phù hợp với thao tác cần làm**, không chỉ ghi nhớ rằng một kiểu dùng \(O(V+E)\), kiểu kia dùng \(O(V^2)\).
+This lesson belongs to the **Data Structures** chapter of computer science fundamentals. We move from mathematical notation to in-memory representations, Python implementations, consistency proofs, complexity, and applications across networks, operating systems, and databases. The goal is **choosing the representation matching the required operations**, rather than merely memorizing that one uses \(O(V+E)\) and the other \(O(V^2)\).
 
-## 1. Mô hình đồ thị trước khi chọn cấu trúc lưu trữ
+## 1. Modeling the Graph Before Choosing a Storage Structure
 
-### 1.1. Đỉnh, cạnh và kiểu đồ thị
+### 1.1. Vertices, Edges, and Graph Types
 
-Một đồ thị có thể viết:
+A graph can be written:
 
 \[
 G=(V,E),
 \]
 
-trong đó:
+where:
 
-- \(V\): tập các **đỉnh** (*vertices/nodes*), biểu thị thực thể.
-- \(E\): tập các **cạnh** (*edges*), biểu thị quan hệ hoặc kết nối.
+- \(V\): set of **vertices** (or *nodes*), representing entities.
+- \(E\): set of **edges**, representing relationships or connections.
 
-Với **đồ thị vô hướng đơn** (undirected simple graph), một cạnh nối \(u,v\) thường ký hiệu \(\{u,v\}\). Thứ tự không quan trọng: \(\{u,v\}=\{v,u\}\). Theo quy ước “đơn” trong bài này, không có cạnh trùng giữa cùng một cặp đỉnh và không có khuyên (cạnh từ một đỉnh tới chính nó).
+In an **undirected simple graph**, an edge connecting \(u,v\) is written \(\{u,v\}\). Order does not matter: \(\{u,v\}=\{v,u\}\). Under our "simple" convention here, there are no parallel duplicate edges between the same pair of vertices and no self-loops (edges from a vertex to itself).
 
-Với **đồ thị có hướng** (directed graph/digraph), một cung là cặp có thứ tự \((u,v)\) hoặc \(u\to v\). Cung \(u\to v\) không suy ra \(v\to u\); hai cung có thể tồn tại độc lập. Ví dụ A theo dõi B chưa chắc B theo dõi A.
+In a **directed graph** (digraph), an arc is an ordered pair \((u,v)\) or \(u\to v\). Arc \(u\to v\) does not imply \(v\to u\); each direction can exist independently. For instance, A following B does not mean B follows A.
 
-Ngoài hai loại trên còn có:
+Beyond these two basic types, there are also:
 
-- **Đồ thị có trọng số:** mỗi cạnh có giá trị như khoảng cách, phí, thời gian hoặc dung lượng.
-- **Đa đồ thị (multigraph):** có thể có nhiều cạnh giữa cùng cặp đỉnh.
-- **Đồ thị cho phép khuyên (self-loop):** có cạnh \(u\to u\) hoặc \(\{u,u\}\), tùy loại đồ thị.
-- **Đồ thị hai phía, DAG, đồ thị liên thông:** các thuộc tính ảnh hưởng thuật toán nhưng không bắt buộc chỉ dùng một kiểu biểu diễn.
+- **Weighted graphs:** each edge carries a value such as distance, fee, duration, or capacity.
+- **Multigraphs:** multiple edges may exist between the same pair of vertices.
+- **Graphs allowing self-loops:** edges \(u\to u\) or \(\{u,u\}\), depending on graph type.
+- **Bipartite graphs, DAGs, connected graphs:** properties affecting algorithms without dictating a single storage structure.
 
-**Trước khi cấp phát dữ liệu**, hãy trả lời đồ thị có hướng không, cạnh trùng và khuyên có được phép không, trọng số thuộc kiểu gì, đỉnh được định danh ra sao và một cạnh có cần lưu metadata hay không. Không làm rõ những câu hỏi ấy có thể dẫn tới cấu trúc lưu trữ **đánh mất thông tin**.
+**Before allocating data**, clarify whether the graph is directed, whether parallel edges and self-loops are permitted, what type weights have, how vertices are identified, and whether edges carry metadata. Skipping these questions risks choosing a representation that **loses information**.
 
-### 1.2. Các ký hiệu về kích thước
+### 1.2. Size Notation
 
-Đặt:
+Let:
 
 \[
 n=|V|,\qquad m=|E|.
 \]
 
-Ta cũng có thể dùng \(V\) và \(E\) để chỉ **số lượng** đỉnh và cạnh trong các biểu thức độ phức tạp, ví dụ \(O(V+E)\); phải nhận ra ngữ cảnh đang nói về tập hay lực lượng.
+We may also use \(V\) and \(E\) to denote the **counts** of vertices and edges inside complexity expressions such as \(O(V+E)\); context indicates whether sets or cardinalities are meant.
 
-Với đồ thị vô hướng đơn, không có khuyên:
+For an undirected simple graph without self-loops:
 
 \[
 0\leq m\leq\binom n2=\frac{n(n-1)}2.
 \]
 
-Với đồ thị có hướng đơn, không có khuyên:
+For a directed simple graph without self-loops:
 
 \[
 0\leq m\leq n(n-1).
 \]
 
-Đồ thị **thưa (sparse)** có tương đối ít cạnh so với số cặp đỉnh có thể nối; đồ thị **dày (dense)** có nhiều cạnh, thường xét trường hợp \(m=\Theta(n^2)\). “Thưa/dày” là mô tả mật độ; không có ngưỡng phần trăm duy nhất khiến một biểu diễn luôn tốt hơn biểu diễn kia.
+A **sparse** graph has relatively few edges compared to the maximum possible pairs; a **dense** graph has many edges, often modeled as \(m=\Theta(n^2)\). "Sparse/dense" describes density; there is no single universal percentage threshold where one representation always beats the other.
 
-### 1.3. Hàng xóm và bậc đỉnh
+### 1.3. Neighbors and Vertex Degree
 
-Đối với đồ thị vô hướng, tập hàng xóm của \(u\) là:
+For an undirected graph, the neighborhood of \(u\) is:
 
 \[
 N(u)=\{v\in V\mid\{u,v\}\in E\}.
 \]
 
-Bậc \(\deg(u)=|N(u)|\) đối với đồ thị vô hướng đơn không có khuyên. **Định lý bắt tay**:
+The degree \(\deg(u)=|N(u)|\) for an undirected simple graph without self-loops. **Handshaking lemma**:
 
 \[
 \sum_{u\in V}\deg(u)=2m.
 \]
 
-Mỗi cạnh vô hướng giữa hai đỉnh khác nhau đóng góp một lần vào bậc ở mỗi đầu. Với đồ thị có hướng, cần phân biệt:
+Each undirected edge between two distinct vertices contributes once to the degree at each endpoint. For directed graphs, distinguish:
 
-- **Bậc ra** \(\deg^+(u)\): số cung rời khỏi u.
-- **Bậc vào** \(\deg^-(u)\): số cung đi vào u.
+- **Out-degree** \(\deg^+(u)\): number of arcs leaving u.
+- **In-degree** \(\deg^-(u)\): number of arcs entering u.
 
-Khi không có cạnh trùng, bậc ra cũng là số hàng xóm theo chiều đi ra. Với đồ thị có khuyên và đa đồ thị, quy ước đếm bậc cần được ghi rõ; một khuyên vô hướng đóng góp **2** vào bậc theo định nghĩa chuẩn.
+Without duplicate arcs, out-degree also equals the count of outgoing neighbors. With self-loops or multigraphs, state degree conventions explicitly; under the standard definition, an undirected self-loop contributes **2** to degree.
 
-## 2. Ví dụ xuyên suốt: năm đỉnh và bốn cạnh
+## 2. Running Example: Five Vertices and Four Edges
 
-Ta dùng đồ thị **vô hướng, đơn, không trọng số**:
+We use an **undirected, simple, unweighted** graph:
 
 \[
 V=\{A,B,C,D,E\},
@@ -91,11 +91,11 @@ V=\{A,B,C,D,E\},
 E=\bigl\{\{A,B\},\{A,C\},\{B,C\},\{C,D\}\bigr\}.
 \]
 
-Một sơ đồ:
+Diagram:
 
 ~~~text
      A -------- B          E
-      \        /            (cô lập)
+      \        /           (isolated)
        \      /
           C
           |
@@ -103,11 +103,11 @@ Một sơ đồ:
           D
 ~~~
 
-Đỉnh E **cô lập**: không có cạnh nối với đỉnh nào. D vẫn thuộc đồ thị dù chỉ có một hàng xóm C. Sơ đồ là công cụ trực quan; khi lưu trữ phải bảo đảm E không bị mất chỉ vì nó không xuất hiện trong danh sách cạnh.
+Vertex E is **isolated**: it has no incident edges. D still belongs to the graph even with only one neighbor C. Diagrams are visual aids; when storing the graph, ensure E is not dropped merely because it never appears in an edge list.
 
-Tập hàng xóm:
+Neighborhoods:
 
-| Đỉnh u | N(u) | Bậc |
+| Vertex u | N(u) | Degree |
 | --- | --- | ---: |
 | A | {B, C} | 2 |
 | B | {A, C} | 2 |
@@ -115,21 +115,21 @@ Tập hàng xóm:
 | D | {C} | 1 |
 | E | {} | 0 |
 
-Tổng bậc bằng \(2+2+3+1+0=8=2\cdot4\), phù hợp với \(m=4\).
+Sum of degrees equals \(2+2+3+1+0=8=2\cdot4\), matching \(m=4\).
 
-**Đường đi** A → C → D gồm hai cạnh. E không có đường đi tới A trong đồ thị này. Sau đây, cả danh sách kề và ma trận kề đều phải lưu **đúng đồ thị này**, không tự thêm hay bỏ cạnh.
+The **path** A → C → D has two edges. E has no path to A in this graph. Below, both the adjacency list and adjacency matrix must encode **this exact graph**, adding or omitting nothing.
 
-## 3. Danh sách kề: lưu hàng xóm của từng đỉnh
+## 3. Adjacency List: Storing Each Vertex's Neighbors
 
-### 3.1. Ý tưởng
+### 3.1. Idea
 
-**Danh sách kề** (*adjacency list*) lưu, với mỗi đỉnh u, tập hoặc chuỗi các đỉnh kề u. Ký hiệu trừu tượng:
+An **adjacency list** stores, for each vertex u, the set or sequence of vertices adjacent to u. Abstract notation:
 
 \[
-Adj[u]=\text{danh sách các }v\text{ mà u kề với v}.
+Adj[u]=\text{list of }v\text{ adjacent to }u.
 \]
 
-Đối với ví dụ ở mục 2:
+For the example in Section 2:
 
 ~~~text
 A: [B, C]
@@ -139,19 +139,19 @@ D: [C]
 E: []
 ~~~
 
-Mỗi đỉnh có một danh sách, **kể cả E có danh sách rỗng**. Đối với cạnh vô hướng \(\{A,B\}\), có một mục B trong Adj[A] và một mục A trong Adj[B]. Với cạnh có hướng A → B, thông thường chỉ lưu B trong Adj[A] nếu đây là **danh sách kề đi ra**.
+Every vertex gets an entry, **including E with an empty list**. For an undirected edge \(\{A,B\}\), B appears in `Adj[A]` and A appears in `Adj[B]`. For a directed arc A → B, B normally appears only in `Adj[A]` when maintaining an **outgoing adjacency list**.
 
-Không nên nhầm *adjacency list* với một *edge list* chỉ chứa các cặp cạnh:
+Do not confuse an *adjacency list* with an *edge list* containing just edge pairs:
 
 ~~~text
 Edge list: (A,B), (A,C), (B,C), (C,D)
 ~~~
 
-Edge list trực quan nhưng nếu muốn hỏi “những đỉnh nào kề C?”, ta có thể phải quét các cạnh, trừ khi xây dựng thêm chỉ mục. Danh sách kề đã nhóm sẵn cạnh theo đỉnh xuất phát.
+An edge list is straightforward, yet asking "which vertices border C?" may require scanning all edges unless an auxiliary index is built. An adjacency list groups edges by source vertex upfront.
 
-### 3.2. Biểu diễn bằng Python
+### 3.2. Python Representations
 
-Với nhãn đỉnh là chuỗi:
+With string vertex labels:
 
 ~~~python
 adj = {
@@ -167,23 +167,23 @@ assert adj["E"] == []
 assert "B" in adj["A"]
 ~~~
 
-Đây là **dictionary ánh xạ đỉnh đến list hàng xóm**. Trong Python, các nhãn là khóa dict; tính đúng của code không phụ thuộc nhãn phải là chữ cái. Với hệ khác, có thể dùng số nguyên 0 đến n−1 làm ID đỉnh và dùng một **mảng các danh sách**:
+This is a **dictionary mapping each vertex to its neighbor list**. In Python, labels serve as dict keys; correctness does not require single-letter names. Elsewhere, integers 0 through n−1 can serve as vertex IDs using an **array of lists**:
 
 ~~~python
 adj_indexed = [
-    [1, 2],     # 0 (A) kề 1,2
-    [0, 2],     # 1 (B) kề 0,2
-    [0, 1, 3],  # 2 (C) kề 0,1,3
-    [2],        # 3 (D) kề 2
-    [],         # 4 (E) cô lập
+    [1, 2],     # 0 (A) neighbors 1,2
+    [0, 2],     # 1 (B) neighbors 0,2
+    [0, 1, 3],  # 2 (C) neighbors 0,1,3
+    [2],        # 3 (D) neighbors 2
+    [],         # 4 (E) isolated
 ]
 ~~~
 
-Cách lưu bằng mảng các danh sách phù hợp khi đỉnh được đánh số liên tiếp. Nếu ID thưa như 1001, 9002, 500000, việc dùng một mảng đến ID lớn nhất có thể **lãng phí bộ nhớ**; nên tạo ánh xạ từ ID ngoài sang chỉ số liên tiếp hoặc dùng cấu trúc ánh xạ phù hợp.
+An array of lists works well when vertices are numbered densely. If IDs are sparse like 1001, 9002, 500000, sizing an array up to the largest ID **wastes memory**; map external IDs to dense indices or use a dictionary/map structure instead.
 
-### 3.3. List, set và dictionary là các biến thể
+### 3.3. Lists, Sets, and Dictionaries as Variants
 
-Thuật ngữ “danh sách kề” mô tả **cách tổ chức theo đỉnh**, không buộc phải dùng đúng kiểu dữ liệu list trong một ngôn ngữ cụ thể:
+The term "adjacency list" describes **per-vertex grouping**, without forcing the exact `list` type of any language:
 
 ~~~python
 adj_as_sets = {
@@ -195,9 +195,9 @@ adj_as_sets = {
 }
 ~~~
 
-Một set hàng xóm giúp kiểm tra một cạnh có tồn tại hay không với chi phí **kỳ vọng** gần \(O(1)\) trong mô hình hash thích hợp, so với \(O(\deg(u))\) khi tìm tuyến tính trong list không có chỉ mục. Tuy nhiên set không giữ thứ tự hàng xóm cố định theo quy ước thuật toán, không lưu được cạnh song song trùng đỉnh theo cách đơn giản và có chi phí bộ nhớ cho cấu trúc hash.
+A neighbor set checks edge existence in **expected** near-\(O(1)\) time under suitable hashing, versus \(O(\deg(u))\) for linear scans in an unindexed list. However, sets do not keep a fixed algorithmic neighbor order, cannot trivially hold parallel duplicate edges, and incur hash-table memory overhead.
 
-Với đồ thị có trọng số, dictionary hàng xóm tới trọng số có thể thuận tiện:
+For weighted graphs, a dictionary mapping neighbors to weights can be convenient:
 
 ~~~python
 weighted_adj = {
@@ -207,64 +207,64 @@ weighted_adj = {
 }
 ~~~
 
-Ví dụ trên là đồ thị vô hướng có hai cạnh AB trọng số 5 và AC trọng số **0**. Giá trị 0 **là trọng số hợp lệ**, không phải dấu hiệu “không có cạnh”. Một dictionary một giá trị trên mỗi cặp đỉnh không thể biểu diễn **nhiều cạnh song song khác trọng số** nếu không mở rộng cấu trúc dữ liệu.
+This represents an undirected graph with edges AB of weight 5 and AC of weight **0**. Weight 0 **is a valid weight**, not a "no edge" marker. A single-value dictionary per vertex pair cannot represent **parallel edges with distinct weights** without expanding the value structure.
 
-### 3.4. Bộ nhớ của danh sách kề
+### 3.4. Memory of an Adjacency List
 
-Với đồ thị vô hướng đơn có n đỉnh và m cạnh, ta lưu:
+For an undirected simple graph with n vertices and m edges, we store:
 
-- n mục cho các đỉnh (hoặc n danh sách, kể cả rỗng);
-- 2m mục hàng xóm (mỗi cạnh xuất hiện ở hai đầu).
+- n entries for the vertices (or n lists, including empty ones);
+- 2m neighbor entries (each edge appears at both endpoints).
 
-Số mục lưu chính tỷ lệ với:
+The primary storage entries scale as:
 
 \[
 n+2m\in\Theta(n+m).
 \]
 
-Với đồ thị có hướng, nếu chỉ lưu danh sách cạnh đi ra, có đúng m mục hàng xóm, nên vẫn là \(\Theta(n+m)\).
+For a directed graph storing only outgoing lists, there are exactly m neighbor entries, still \(\Theta(n+m)\).
 
-**Đây là bộ nhớ theo số mục ở mức trừu tượng.** Trong Python, dict, list, set, đối tượng chuỗi, con trỏ và phần dung lượng dự phòng có hằng số bộ nhớ đáng kể. Với nhãn đỉnh lớn hoặc metadata phức tạp, kích thước byte thực có thể khác rất nhiều so với \(n+2m\).
+**This counts logical entries at an abstract level.** In Python, dicts, lists, sets, string objects, pointers, and spare capacity carry substantial constant overhead. With large vertex labels or rich edge metadata, actual byte usage can differ greatly from \(n+2m\).
 
-### 3.5. Ưu điểm và hạn chế
+### 3.5. Advantages and Limitations
 
-**Ưu điểm:** tiết kiệm bộ nhớ khi đồ thị thưa, duyệt các hàng xóm thực có nhanh theo bậc của đỉnh, thích hợp cho BFS/DFS và nhiều thuật toán cần duyệt cạnh.
+**Advantages:** saves memory on sparse graphs, iterates actual neighbors quickly proportional to degree, and fits BFS/DFS and edge-scanning algorithms well.
 
-**Hạn chế:** nếu dùng list tuyến tính, kiểm tra có cạnh u–v cần duyệt hàng xóm của u; thứ tự hàng xóm phụ thuộc thứ tự chèn nếu không chuẩn hóa; cần xử lý trùng cạnh, đỉnh cô lập và đảm bảo hai chiều nhất quán cho đồ thị vô hướng.
+**Limitations:** with plain lists, checking edge u–v scans u's neighbors; neighbor order depends on insertion order unless normalized; and one must manage duplicate edges, isolated vertices, and bidirectional consistency for undirected graphs.
 
-Một danh sách kề có thể chứa nhiều thông tin hơn chỉ tên hàng xóm, ví dụ cạnh gồm (đích, trọng số, loại quan hệ, ID cạnh), nhưng thiết kế đó phải tuân theo đặc tả kiểu đồ thị.
+An adjacency list can store richer entries than bare neighbor names—such as `(target, weight, relation_type, edge_id)`—subject to the graph specification.
 
-## 4. Ma trận kề: lưu thông tin cho mọi cặp đỉnh
+## 4. Adjacency Matrix: Storing Information for Every Pair of Vertices
 
-### 4.1. Ý tưởng và thứ tự đánh số
+### 4.1. Idea and Index Ordering
 
-Với n đỉnh có thứ tự cố định \(v_0,\ldots,v_{n-1}\), **ma trận kề** (*adjacency matrix*) là một bảng \(n\times n\). Đối với đồ thị đơn không trọng số:
+Given n vertices in a fixed order \(v_0,\ldots,v_{n-1}\), an **adjacency matrix** is an \(n\times n\) table. For an unweighted simple graph:
 
 \[
 M[i][j]=
 \begin{cases}
-1,&\text{nếu có cạnh từ }v_i\text{ tới }v_j,\\
-0,&\text{nếu không có cạnh đó}.
+1,&\text{if there is an edge from }v_i\text{ to }v_j,\\
+0,&\text{if there is no such edge}.
 \end{cases}
 \]
 
-Trong đồ thị vô hướng, cạnh giữa hai đỉnh khác nhau tồn tại theo cả hai chiều nên:
+In an undirected graph, an edge between distinct vertices goes both ways, so:
 
 \[
 M[i][j]=M[j][i].
 \]
 
-Ma trận vô hướng không trọng số là **đối xứng**. Nếu không có khuyên, các phần tử đường chéo \(M[i][i]\) bằng 0. Với đồ thị có hướng, ma trận **không bắt buộc đối xứng**.
+An undirected unweighted matrix is **symmetric**. Without self-loops, diagonal entries \(M[i][i]\) are 0. For directed graphs, the matrix **need not be symmetric**.
 
-### 4.2. Ma trận của ví dụ năm đỉnh
+### 4.2. Matrix for the Five-Vertex Example
 
-Chọn thứ tự chỉ số:
+Choose index ordering:
 
 ~~~text
 0=A, 1=B, 2=C, 3=D, 4=E
 ~~~
 
-Ma trận:
+Matrix:
 
 |     | A | B | C | D | E |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -274,7 +274,7 @@ Ma trận:
 | **D** | 0 | 0 | 1 | 0 | 0 |
 | **E** | 0 | 0 | 0 | 0 | 0 |
 
-Trong Python:
+In Python:
 
 ~~~python
 vertices = ["A", "B", "C", "D", "E"]
@@ -293,50 +293,50 @@ assert matrix[index["B"]][index["D"]] == 0
 assert matrix[index["E"]] == [0, 0, 0, 0, 0]
 ~~~
 
-**Ma trận không tự giữ tên A, B, C, D, E.** Chương trình phải giữ **thứ tự đỉnh** hoặc ánh xạ nhãn → chỉ số. Nếu thay đổi thứ tự đỉnh mà không hoán vị các hàng và cột tương ứng, nội dung ma trận sẽ bị gán cho sai thực thể.
+**A matrix does not retain names A, B, C, D, E on its own.** The program must maintain the **vertex order** or label → index mapping. Reordering `vertices` without permuting corresponding rows and columns misassigns matrix entries to the wrong entities.
 
-### 4.3. Bậc và số cạnh từ ma trận
+### 4.3. Degrees and Edge Count from a Matrix
 
-Với đồ thị vô hướng đơn không khuyên:
+For an undirected simple graph without self-loops:
 
 \[
 \deg(v_i)=\sum_{j=0}^{n-1}M[i][j].
 \]
 
-Và:
+And:
 
 \[
 m=\frac12\sum_{i=0}^{n-1}\sum_{j=0}^{n-1}M[i][j].
 \]
 
-Với ví dụ, tổng mọi ô là 8, nên có 4 cạnh. Chia hai là cần thiết vì mỗi cạnh vô hướng khác khuyên được tính hai lần. Với đồ thị có hướng đơn, tổng mọi ô bằng **m**, không chia hai:
+In our example, the sum of all cells is 8, giving 4 edges. Dividing by two is necessary because each non-loop undirected edge is counted twice. For a directed simple graph, the sum of all cells equals **m**, without dividing by two:
 
 \[
 \deg^+(v_i)=\sum_jM[i][j],\qquad
 \deg^-(v_j)=\sum_iM[i][j].
 \]
 
-Các công thức này là cho ma trận nhị phân thể hiện **sự có mặt của cung**; ma trận trọng số không thể cộng các trọng số để suy ra bậc theo cách ấy.
+These formulas apply to binary matrices indicating **arc presence**; weighted matrices cannot sum weights to compute degrees this way.
 
-### 4.4. Bộ nhớ và truy cập
+### 4.4. Memory and Access
 
-Ma trận đầy đủ có n hàng, mỗi hàng n ô:
+A full matrix has n rows of n slots each:
 
 \[
-\Theta(n^2)\text{ ô lưu trữ}.
+\Theta(n^2)\text{ storage slots}.
 \]
 
-Điều này đúng kể cả khi m=0; mọi cặp đỉnh vẫn có ô riêng. Với m lớn gần \(n^2\), bộ nhớ có thể hợp lý; với đồ thị thưa và n lớn, ma trận có thể tốn rất nhiều ô chứa “không có cạnh”.
+This holds even when m=0; every vertex pair gets a cell. When m is near \(n^2\), the footprint may be reasonable; for sparse graphs with large n, the matrix wastes vast cells marking "no edge."
 
-Khi đã có chỉ số i,j hợp lệ, kiểm tra M[i][j] là truy cập trực tiếp \(O(1)\) theo mô hình mảng. Nhưng để **liệt kê tất cả hàng xóm của v_i**, cần quét cả hàng gồm n ô, tốn \(O(n)\), kể cả khi đỉnh chỉ có một hàng xóm.
+Given valid indices i, j, checking `M[i][j]` is direct \(O(1)\) access in the array model. Yet to **list all neighbors of `v_i`**, one must scan an entire row of n slots, costing \(O(n)\), even if the vertex has only one neighbor.
 
-Thêm hoặc xóa **một cạnh** trong ma trận có kích thước n cố định có thể được thực hiện bằng một hoặc hai phép gán, tức \(O(1)\). Nhưng thêm một **đỉnh mới** có thể đòi mở rộng nhiều hàng/cột, tốn \(\Theta(n)\) lượt ghi ô nếu cấu trúc hỗ trợ mở rộng từng hàng; có thể còn tốn hơn do cấp phát/sao chép tùy bản triển khai. Nếu ma trận là một khối bộ nhớ \(n\times n\) liên tục và cần cấp khối mới \((n+1)\times(n+1)\), có thể phải sao chép \(\Theta(n^2)\) ô. Vì vậy cần phân biệt **chi phí trừu tượng** và **cách bố trí bộ nhớ cụ thể**.
+Adding or removing **one edge** in a fixed-size n matrix takes one or two assignments, \(O(1)\). Adding a **new vertex**, however, requires extending rows and adding a column, taking \(\Theta(n)\) writes if rows grow individually, or \(\Theta(n^2)\) copies if the matrix lives in one contiguous \(n\times n\) block reallocated to \((n+1)\times(n+1)\). Distinguish **abstract cost** from **concrete memory layout**.
 
-### 4.5. Ma trận số không luôn phù hợp với trọng số
+### 4.5. Numeric Matrices Do Not Always Suit Weights
 
-Trong ma trận không trọng số, 0 thường nghĩa **không có cạnh**. Với đồ thị có trọng số, **cạnh trọng số 0 là hợp lệ** (ví dụ một đoạn chuyển tiếp miễn phí). Không thể dùng cùng một số 0 vừa biểu thị “không có cạnh” vừa là “có cạnh trọng số 0” nếu không có thông tin bổ sung.
+In an unweighted matrix, 0 usually means **no edge**. In a weighted graph, **a weight-0 edge is valid** (e.g., a free transition). You cannot reuse `0` for both "no edge" and "edge of weight 0" without extra information.
 
-Một biểu diễn rõ ràng trong Python dùng None khi không có cạnh:
+A clear Python representation uses `None` when no edge exists:
 
 ~~~python
 weighted_vertices = ["A", "B", "C"]
@@ -346,17 +346,17 @@ weighted_matrix = [
     [0,    None, None],
 ]
 
-assert weighted_matrix[0][2] == 0      # Có cạnh AC trọng số 0.
-assert weighted_matrix[1][2] is None  # Không có cạnh BC.
+assert weighted_matrix[0][2] == 0      # Edge AC has weight 0.
+assert weighted_matrix[1][2] is None  # No edge BC.
 ~~~
 
-Có thể dùng \(+\infty\) làm dấu “không có cạnh” trong một số thuật toán đường đi ngắn nhất, nhưng phải cân nhắc ngữ nghĩa, kiểu dữ liệu, phép toán trên vô cực và trường hợp đầu vào chứa giá trị đặc biệt. **Không nên dùng một sentinel tùy tiện có thể trùng với trọng số hợp lệ.**
+Some shortest-path algorithms use \(+\infty\) for "no edge," though one must handle numeric types, arithmetic on infinity, and special inputs. **Never pick an arbitrary sentinel that could collide with valid weights.**
 
-## 5. Chuyển đổi giữa danh sách kề và ma trận kề
+## 5. Converting Between Adjacency Lists and Adjacency Matrices
 
-Để so sánh hai biểu diễn một cách công bằng, ta phải bảo đảm chúng mô tả **cùng tập đỉnh và tập cạnh**. Dưới đây là chương trình Python cho **đồ thị vô hướng đơn, không khuyên, không trọng số**. Ta giữ đỉnh cô lập và từ chối cạnh có đỉnh không tồn tại.
+To compare both representations fairly, they must encode the **exact same vertex and edge sets**. Below is Python code for **undirected, simple, loopless, unweighted graphs**, preserving isolated vertices and rejecting edges referencing missing vertices.
 
-### 5.1. Xây dựng danh sách kề từ danh sách cạnh
+### 5.1. Building an Adjacency List from an Edge List
 
 ~~~python
 def build_adjacency_list(
@@ -364,17 +364,17 @@ def build_adjacency_list(
     edges: list[tuple[str, str]],
 ) -> dict[str, set[str]]:
     if len(vertices) != len(set(vertices)):
-        raise ValueError("Nhãn đỉnh phải duy nhất")
+        raise ValueError("Vertex labels must be unique")
 
     adj = {vertex: set() for vertex in vertices}
 
     for u, v in edges:
         if u not in adj or v not in adj:
-            raise ValueError("Cạnh tham chiếu đỉnh không tồn tại")
+            raise ValueError("Edge references non-existent vertex")
         if u == v:
-            raise ValueError("Đồ thị đơn ví dụ không cho khuyên")
+            raise ValueError("Example simple graph forbids self-loops")
 
-        # Set tự loại cạnh trùng nếu danh sách nguồn có bản ghi lặp.
+        # Set deduplicates edges if source list contains repeats.
         adj[u].add(v)
         adj[v].add(u)
 
@@ -395,9 +395,9 @@ assert adj["C"] == {"A", "B", "D"}
 assert adj["E"] == set()
 ~~~
 
-Set làm cấu trúc hàng xóm phù hợp cho đồ thị đơn vì không lưu nhiều lần cùng một hàng xóm. **Nhưng nó chủ động làm mất cạnh song song** nếu dữ liệu nguồn thực sự là đa đồ thị. Nếu các cạnh trùng là lỗi dữ liệu cần báo, thay vì bỏ trùng, phải kiểm tra trước khi thêm vào set.
+Using a set for neighbors suits simple graphs by preventing duplicate neighbors. **However, it silently drops parallel edges** if source data is actually a multigraph. If duplicate edges indicate dirty data that must error, check membership before adding to the set.
 
-### 5.2. Tạo ma trận từ danh sách kề
+### 5.2. Creating a Matrix from an Adjacency List
 
 ~~~python
 def adjacency_list_to_matrix(
@@ -405,9 +405,9 @@ def adjacency_list_to_matrix(
     adj: dict[str, set[str]],
 ) -> list[list[bool]]:
     if len(vertices) != len(set(vertices)):
-        raise ValueError("Nhãn đỉnh phải duy nhất")
+        raise ValueError("Vertex labels must be unique")
     if set(adj) != set(vertices):
-        raise ValueError("Danh sách kề thiếu hoặc thừa đỉnh")
+        raise ValueError("Adjacency list is missing or has extra vertices")
 
     index = {v: i for i, v in enumerate(vertices)}
     n = len(vertices)
@@ -416,16 +416,16 @@ def adjacency_list_to_matrix(
     for u in vertices:
         for v in adj[u]:
             if v not in index:
-                raise ValueError("Hàng xóm không thuộc V")
+                raise ValueError("Neighbor not in V")
             if u == v:
-                raise ValueError("Không cho khuyên")
+                raise ValueError("Self-loops not allowed")
 
             matrix[index[u]][index[v]] = True
 
     for i in range(n):
         for j in range(n):
             if matrix[i][j] != matrix[j][i]:
-                raise ValueError("Đồ thị vô hướng phải đối xứng")
+                raise ValueError("Undirected graph must be symmetric")
 
     return matrix
 
@@ -435,9 +435,9 @@ assert matrix[0] == [False, True, True, False, False]
 assert matrix[4] == [False, False, False, False, False]
 ~~~
 
-Code dùng **mỗi hàng là một list riêng biệt** nhờ list comprehension. Một lỗi Python phổ biến là viết [[False] * n] * n, khiến các hàng cùng tham chiếu đến **một list**; sửa một ô có thể làm đổi nhiều hàng ngoài ý định.
+This creates **each row as an independent list** via list comprehension. A common Python bug is writing `[[False] * n] * n`, causing all rows to reference **one list** so editing one cell unintentionally alters every row.
 
-### 5.3. Chuyển ma trận về danh sách kề
+### 5.3. Converting a Matrix Back to an Adjacency List
 
 ~~~python
 def adjacency_matrix_to_list(
@@ -447,20 +447,20 @@ def adjacency_matrix_to_list(
     n = len(vertices)
 
     if len(vertices) != len(set(vertices)):
-        raise ValueError("Nhãn đỉnh phải duy nhất")
+        raise ValueError("Vertex labels must be unique")
     if len(matrix) != n or any(len(row) != n for row in matrix):
-        raise ValueError("Ma trận phải có kích thước n x n")
+        raise ValueError("Matrix must have size n x n")
     if any(type(value) is not bool for row in matrix for value in row):
-        raise ValueError("Ma trận ví dụ yêu cầu giá trị bool")
+        raise ValueError("Example matrix requires bool values")
 
     result = {v: set() for v in vertices}
 
     for i in range(n):
         if matrix[i][i]:
-            raise ValueError("Không cho khuyên")
+            raise ValueError("Self-loops not allowed")
         for j in range(n):
             if matrix[i][j] != matrix[j][i]:
-                raise ValueError("Ma trận vô hướng không đối xứng")
+                raise ValueError("Undirected matrix is not symmetric")
             if matrix[i][j]:
                 result[vertices[i]].add(vertices[j])
 
@@ -472,21 +472,21 @@ assert recovered == adj
 assert recovered["E"] == set()
 ~~~
 
-Việc kiểm tra tính đối xứng trong ví dụ ở trên quét \(n^2\) ô và có thể thực hiện theo cách tránh kiểm tra cặp hai lần bằng cách chỉ xét \(i<j\); cả hai đều là \(O(n^2)\).
+Symmetry checking above scans \(n^2\) cells; checking only \(i<j\) avoids checking each pair twice, though both are \(O(n^2)\).
 
-Các hàm dùng nhãn **str** vì tiện minh họa. Một hệ thống có thể dùng ID số hoặc những đối tượng hashable khác, nhưng phải đảm bảo quan hệ định danh và ánh xạ chỉ số là nhất quán.
+These functions use **str** labels for readability. A system can use numeric IDs or other hashable objects, provided identity and index mapping stay consistent.
 
-### 5.4. Phân tích chi phí chuyển đổi
+### 5.4. Conversion Cost Analysis
 
-Với danh sách kề dạng set hoặc list có đúng n đỉnh, tổng số mục hàng xóm là \(O(m)\) đối với đồ thị đơn. Để tạo **ma trận đầy đủ**, phải khởi tạo \(n^2\) ô, rồi đi qua các mục hàng xóm:
+For an adjacency list (sets or lists) with n vertices, total neighbor entries are \(O(m)\) for simple graphs. Building a **full matrix** initializes \(n^2\) cells and visits all neighbor entries:
 
 \[
 T_{\text{list}\to\text{matrix}}=\Theta(n^2+m)=\Theta(n^2)
 \]
 
-vì với đồ thị đơn \(m=O(n^2)\). Bộ nhớ cho ma trận mới là \(\Theta(n^2)\).
+since \(m=O(n^2)\) for simple graphs. Space for the new matrix is \(\Theta(n^2)\).
 
-Để tạo danh sách kề từ ma trận, ta phải xem các ô để biết cạnh nào tồn tại:
+Building an adjacency list from a matrix scans all cells to find present edges:
 
 \[
 T_{\text{matrix}\to\text{list}}=\Theta(n^2),
@@ -494,15 +494,15 @@ T_{\text{matrix}\to\text{list}}=\Theta(n^2),
 S_{\text{result}}=\Theta(n+m).
 \]
 
-Độ phức tạp này không có nghĩa thuật toán chỉ duyệt n² cạnh: phần lớn ô trong đồ thị thưa có thể là **không có cạnh**.
+This complexity does not mean the algorithm visits n² edges: in a sparse graph, most cells indicate **no edge**.
 
-## 6. Tính đúng của biểu diễn: những bất biến phải giữ
+## 6. Representation Correctness: Invariants to Preserve
 
-Biểu diễn dữ liệu cũng có **bất biến (invariants)**. Hai cấu trúc khác nhau đúng nếu chúng mã hóa cùng ý nghĩa theo một quy tắc chuyển đổi đã chọn.
+Data representations also have **invariants**. Two structures are faithfully equivalent if they encode the same graph under the chosen conversion rule.
 
-### 6.1. Điều kiện tương ứng
+### 6.1. Equivalence Condition
 
-Với thứ tự đỉnh \(v_0,\ldots,v_{n-1}\) và đồ thị vô hướng đơn, điều kiện chính là:
+For vertex ordering \(v_0,\ldots,v_{n-1}\) and an undirected simple graph, the core condition is:
 
 \[
 M[i][j]=1
@@ -512,44 +512,44 @@ v_j\in Adj[v_i]
 \{v_i,v_j\}\in E.
 \]
 
-Ngoài ra, cần giữ:
+In addition, preserve:
 
-- Mọi đỉnh trong \(V\) có mục trong danh sách kề, kể cả đỉnh cô lập.
-- Mỗi hàng và mỗi cột ma trận tương ứng đúng một đỉnh; thứ tự phải ổn định.
-- Với mọi cạnh vô hướng giữa hai đỉnh khác nhau, quan hệ kề tồn tại **cả hai chiều**.
-- Không có hàng xóm ngoài \(V\).
-- Với đồ thị đơn, mỗi cặp cạnh được hiểu là có mặt hoặc không; không có cạnh trùng.
-- Nếu cấm khuyên, \(M[i][i]=0\) và \(v_i\notin Adj[v_i]\).
+- Every vertex in \(V\) has an entry in the adjacency list, including isolated vertices.
+- Each matrix row and column corresponds to one vertex; vertex ordering stays stable.
+- For every undirected edge between distinct vertices, adjacency holds in **both directions**.
+- No neighbor lies outside \(V\).
+- For simple graphs, each pair has an edge or not; no parallel duplicates.
+- If self-loops are forbidden, \(M[i][i]=0\) and \(v_i\notin Adj[v_i]\).
 
-### 6.2. Vì sao ma trận của đồ thị vô hướng đối xứng?
+### 6.2. Why Is an Undirected Graph's Matrix Symmetric?
 
-Nếu \(\{u,v\}\in E\), theo định nghĩa cạnh vô hướng, u kề v và v kề u. Do đó:
+If \(\{u,v\}\in E\), by definition of an undirected edge, u is adjacent to v and v is adjacent to u. Hence:
 
 \[
 u\in Adj[v]\iff v\in Adj[u].
 \]
 
-Suy ra \(M[i][j]=M[j][i]\). Ngược lại, khi một ma trận nhị phân đối xứng với đường chéo 0, ta có thể xây dựng một đồ thị vô hướng đơn bằng cách lấy một cạnh \(\{v_i,v_j\}\) cho mỗi ô \(M[i][j]=1\) với \(i<j\).
+Thus \(M[i][j]=M[j][i]\). Conversely, any symmetric binary matrix with zero diagonal defines a simple undirected graph by taking edge \(\{v_i,v_j\}\) for each cell \(M[i][j]=1\) with \(i<j\).
 
-Đây là lập luận toán học chứng minh có thể chuyển đổi **không mất thông tin** giữa hai biểu diễn đối với kiểu đồ thị đang xét.
+This proves **lossless round-trip conversion** between both representations for this class of graphs.
 
-### 6.3. Kiểm tra tính nhất quán bằng tính chất đồ thị
+### 6.3. Consistency Checks via Graph Properties
 
-Với ví dụ ở mục 2:
+For Section 2's example:
 
 \[
 \sum_{u\in V}|Adj[u]|=8=2m,
 \]
 
-và:
+and:
 
 \[
 \sum_{i,j}M[i][j]=8=2m.
 \]
 
-Nếu danh sách kề có tổng độ dài là 7, có thể một chiều của cạnh vô hướng đã bị bỏ sót. Tuy nhiên, tổng bằng 8 **chưa chứng minh hoàn toàn đúng**: có thể một cạnh sai thay cho cạnh đúng nhưng tổng vẫn giữ nguyên.
+If an adjacency list's total length is 7, one direction of an undirected edge was likely omitted. Still, summing to 8 **does not prove complete correctness**: one wrong edge could replace one right edge with the same sum.
 
-Một kiểm thử mạnh hơn là đối chiếu **tất cả các cặp đỉnh**:
+A stronger check compares **every vertex pair**:
 
 ~~~python
 for i, u in enumerate(vertices):
@@ -557,64 +557,64 @@ for i, u in enumerate(vertices):
         assert matrix[i][j] == (v in adj[u])
 ~~~
 
-Với n đỉnh, phép kiểm tra toàn cặp cần \(O(n^2)\) lần kiểm tra; membership của set có chi phí kỳ vọng gần hằng số theo giả định hash thông dụng. Kiểm tra này hữu ích trong kiểm thử chuyển đổi, không nhất thiết nên thực hiện sau mỗi thao tác trên đồ thị rất lớn.
+With n vertices, checking all pairs takes \(O(n^2)\) checks; set membership is expected near-constant under standard hashing. This check is great for conversion tests, not necessarily after every edit on huge graphs.
 
-### 6.4. Những chi tiết không được bảo toàn nếu chưa quy ước
+### 6.4. Details Not Preserved Without Convention
 
-Danh sách hàng xóm bằng list có **thứ tự duyệt**; ma trận có thứ tự đỉnh theo chỉ số. Khi chuyển list → matrix → list, ta thường chỉ bảo toàn **tập cạnh**, không bảo toàn thứ tự chèn hàng xóm.
+A list-based adjacency list has **neighbor order**; a matrix has index-based vertex order. Converting list → matrix → list usually preserves only the **edge set**, not neighbor insertion order.
 
-Một số thuật toán như BFS sẽ thăm các đỉnh theo **thứ tự khác** nếu thứ tự hàng xóm đổi. Điều đó không có nghĩa thuật toán tính sai **khả đạt** hay **khoảng cách ngắn nhất theo số cạnh**. Nhưng nếu API cam kết một thứ tự trả về ổn định, cần chuẩn hóa thứ tự hoặc đưa thứ tự vào đặc tả cần bảo toàn.
+Algorithms like BFS may visit vertices in a **different order** if neighbor order changes. That does not make **reachability** or **shortest edge-count distances** wrong. Yet if an API promises deterministic output order, sort/normalize neighbor order or include it in the specification.
 
-## 7. So sánh thời gian thao tác và bộ nhớ
+## 7. Comparing Operation Time and Memory
 
-Xét đồ thị vô hướng đơn, n đỉnh, m cạnh, không khuyên; hàng xóm dạng list không sắp xếp hoặc set. Ta giả định truy cập theo chỉ số của ma trận là \(O(1)\), các thao tác dict/set có **chi phí trung bình kỳ vọng** \(O(1)\) trong điều kiện hash phù hợp.
+Consider an undirected simple graph with n vertices, m edges, no self-loops, using unsorted lists or sets for neighbors. Assume matrix index access is \(O(1)\) and dict/set operations have **expected average \(O(1)\)** cost under suitable hashing.
 
-| Thao tác | Danh sách kề với list | Danh sách kề với set | Ma trận kề đầy đủ |
+| Operation | Adjacency list (list) | Adjacency list (set) | Full adjacency matrix |
 | --- | --- | --- | --- |
-| Bộ nhớ | \(\Theta(n+m)\) mục | \(O(n+m)\) mục, hằng số bộ nhớ hash cao hơn | \(\Theta(n^2)\) ô |
-| Liệt kê hàng xóm của u | \(O(\deg(u))\) | \(O(\deg(u))\) | \(O(n)\) |
-| Kiểm tra có cạnh u–v | \(O(\deg(u))\) | \(O(1)\) kỳ vọng | \(O(1)\) |
-| Thêm cạnh đã biết chưa có | \(O(1)\) khấu hao khi append | \(O(1)\) kỳ vọng | \(O(1)\) |
-| Thêm cạnh nhưng phải tránh trùng | \(O(\deg(u)+\deg(v))\) để kiểm tra cả hai đầu | \(O(1)\) kỳ vọng cho hai phép add | \(O(1)\) |
-| Xóa cạnh u–v | \(O(\deg(u)+\deg(v))\) | \(O(1)\) kỳ vọng | \(O(1)\) |
-| Duyệt BFS/DFS toàn đồ thị | \(O(n+m)\) | \(O(n+m)\) kỳ vọng dưới giả định hash | \(O(n^2)\) |
-| Liệt kê **toàn bộ** cạnh | \(O(n+m)\) | \(O(n+m)\) | \(O(n^2)\) |
-| Thêm đỉnh mới | Thường \(O(1)\) khấu hao để tạo mục | Thường \(O(1)\) kỳ vọng để tạo mục | Ít nhất \(O(n)\) ô mở rộng, có thể \(O(n^2)\) khi cấp lại khối |
-| Xóa đỉnh và cạnh liên quan | Phụ thuộc cấu trúc, có thể \(O(n+m)\) | Phụ thuộc cấu trúc, có thể \(O(n+m)\) | Thường phải xử lý hàng/cột, có thể \(O(n^2)\) để xây lại |
+| Memory | \(\Theta(n+m)\) entries | \(O(n+m)\) entries, higher hash constant | \(\Theta(n^2)\) cells |
+| List neighbors of u | \(O(\deg(u))\) | \(O(\deg(u))\) | \(O(n)\) |
+| Check edge u–v | \(O(\deg(u))\) | \(O(1)\) expected | \(O(1)\) |
+| Add known-new edge | \(O(1)\) amortized on append | \(O(1)\) expected | \(O(1)\) |
+| Add edge avoiding duplicate | \(O(\deg(u)+\deg(v))\) checking both ends | \(O(1)\) expected for two adds | \(O(1)\) |
+| Remove edge u–v | \(O(\deg(u)+\deg(v))\) | \(O(1)\) expected | \(O(1)\) |
+| Full-graph BFS / DFS | \(O(n+m)\) | \(O(n+m)\) expected under hashing | \(O(n^2)\) |
+| List **all** edges | \(O(n+m)\) | \(O(n+m)\) | \(O(n^2)\) |
+| Add new vertex | Usually \(O(1)\) amortized to add entry | Usually \(O(1)\) expected to add entry | At least \(O(n)\) cells extended, up to \(O(n^2)\) on block realloc |
+| Delete vertex & incident edges | Structure-dependent, can be \(O(n+m)\) | Structure-dependent, can be \(O(n+m)\) | Usually updates rows/cols, up to \(O(n^2)\) to rebuild |
 
-**Chú ý các điều kiện của bảng:**
+**Notes on table conditions:**
 
-1. Nếu danh sách kề **đã sắp xếp**, kiểm tra cạnh có thể dùng tìm kiếm nhị phân \(O(\log\deg(u))\), nhưng chèn/xóa để giữ thứ tự có thể cần dịch phần tử.
-2. Với Python list, append một mục là \(O(1)\) **khấu hao**, không phải bất cứ lượt append nào cũng tuyệt đối hằng số do cấp phát lại.
-3. Với đồ thị vô hướng, cần cập nhật **cả hai đầu** nếu không có khuyên. Với đồ thị có hướng, mỗi cung đi ra chỉ thêm vào một danh sách nếu không lưu thêm chỉ mục bậc vào.
-4. Với ma trận bằng **bitset nén**, tổng bit có thể gần \(n^2\) bit, thay vì \(n^2\) đối tượng Python; thời gian thao tác trên một hàng bitset có thể hưởng lợi từ xử lý từ máy song song. Bảng trên xét **ma trận đầy đủ truy cập từng ô**.
-5. Với đồ thị đã có các đỉnh mang nhãn tùy ý, thao tác ánh xạ nhãn → chỉ số của ma trận cần một cấu trúc phụ. Kiểm tra cạnh \(O(1)\) giả định ánh xạ ấy có chi phí phù hợp.
-6. Những chi phí thêm/xóa đỉnh tùy mạnh vào cách đánh số lại, ổn định ID, bố trí bộ nhớ và cách xử lý cạnh liên quan. Không thể tuyên bố một cận duy nhất cho mọi triển khai.
+1. If neighbor lists are **sorted**, edge checks can use binary search in \(O(\log\deg(u))\), though sorted insert/remove shifts elements.
+2. In Python `list`, appending is \(O(1)\) **amortized**, not strictly constant on every call due to resizing.
+3. For undirected graphs, update **both endpoints** when non-loop. For directed graphs, each outgoing arc enters only one list unless reverse in-edge lists are also kept.
+4. For **bitset-compressed** matrices, total bits can be near \(n^2\) bits rather than \(n^2\) Python objects; row operations can use word-level bit parallelism. The table covers **full per-cell matrices**.
+5. For graphs with arbitrary vertex labels, matrix label → index mapping needs an auxiliary structure; \(O(1)\) edge checks assume that mapping has matching cost.
+6. Vertex add/delete costs depend heavily on renumbering, ID stability, memory layout, and incident edge cleanup; no single bound covers all designs.
 
-### 7.1. Ưu tiên theo loại truy vấn
+### 7.1. Choosing by Dominant Query Pattern
 
-Nếu bài toán cần duyệt **các hàng xóm hiện có** rất thường xuyên và m nhỏ hơn nhiều so với \(n^2\), danh sách kề thường có lợi. Nếu cần hỏi **liên tục có cạnh u–v hay không** và n không quá lớn, ma trận có lợi thế truy cập trực tiếp. Tuy nhiên danh sách kề dạng set cũng có tra cứu cạnh \(O(1)\) kỳ vọng, nên ma trận không phải lựa chọn duy nhất cho truy vấn thành viên nhanh.
+If the problem frequently iterates **existing neighbors** and m is much smaller than \(n^2\), adjacency lists excel. If it continually asks **whether edge u–v exists** and n is modest, matrices offer direct access. Note that set-based adjacency lists also provide \(O(1)\) expected edge queries, so matrices are not the sole option for fast membership checks.
 
-Cần phân tích cả **mẫu truy vấn** và **kiểu đồ thị**, không chỉ đếm đỉnh và cạnh.
+Analyze both **query mix** and **graph type**, not just vertex and edge counts.
 
-### 7.2. Một ví dụ chênh lệch quy mô
+### 7.2. A Scale Difference Example
 
-Giả sử n=10.000 đỉnh và m=20.000 cạnh vô hướng, không khuyên.
+Suppose n=10,000 vertices and m=20,000 undirected loopless edges.
 
-- Danh sách kề lưu khoảng n mục đỉnh và 2m=40.000 mục hàng xóm, tức số mục chính tỷ lệ khoảng 50.000.
-- Ma trận đầy đủ cần \(n^2=100.000.000\) ô, dù chỉ có 40.000 ô đánh dấu có cạnh đối với ma trận đối xứng.
-- Nếu lý tưởng mỗi ô chỉ cần 1 bit, ma trận bit nén có khoảng 100 triệu bit, tương đương khoảng 12,5 MB **chỉ cho bit** (không kể cấu trúc phụ).
-- Nếu mỗi ô là một byte, riêng dữ liệu ô đã khoảng 100 MB; nếu là các đối tượng/khung list Python, bộ nhớ thực có thể lớn hơn đáng kể.
+- An adjacency list stores ~n vertex entries and 2m=40,000 neighbor entries—roughly 50,000 primary entries.
+- A full matrix needs \(n^2=100,000,000\) cells, even though only 40,000 entries mark edges in the symmetric matrix.
+- Ideally at 1 bit per cell, a bitset matrix needs ~100 million bits, about 12.5 MB **just for bits** (excluding auxiliary data).
+- At 1 byte per cell, cell data alone is ~100 MB; with Python objects/list-of-lists, actual memory is vastly larger.
 
-Không nên suy kích thước RAM chính xác của một ma trận Python list-of-lists từ \(n^2\) rồi nhân một giá trị tùy ý. Cách lưu bit nén, mảng số hoặc đối tượng động có hằng số bộ nhớ rất khác nhau.
+Never estimate exact RAM of a Python list-of-lists matrix by multiplying \(n^2\) by an arbitrary constant. Bitsets, typed arrays, and dynamic objects have vastly different memory constants.
 
-## 8. BFS: cùng phép duyệt, chi phí khác do biểu diễn
+## 8. BFS: Same Traversal, Different Cost by Representation
 
-**BFS (Breadth-First Search, duyệt theo chiều rộng)** khám phá các đỉnh theo số cạnh từ điểm bắt đầu. Trong đồ thị không trọng số, BFS có thể tính **khoảng cách ngắn nhất theo số cạnh** từ một đỉnh nguồn đến mọi đỉnh đạt tới được.
+**BFS (Breadth-First Search)** explores vertices by increasing edge count from a starting vertex. In unweighted graphs, BFS computes **shortest distances by edge count** from a source to all reachable vertices.
 
-BFS dùng một **hàng đợi (queue)**, một tập đánh dấu đã thăm và cách lấy hàng xóm.
+BFS uses a **queue**, a visited set, and a way to fetch neighbors.
 
-### 8.1. BFS trên danh sách kề
+### 8.1. BFS on an Adjacency List
 
 ~~~python
 from collections import deque
@@ -624,7 +624,7 @@ def bfs_adjacency_list(
     adj: dict[str, list[str]], start: str
 ) -> list[str]:
     if start not in adj:
-        raise ValueError("Đỉnh bắt đầu không tồn tại")
+        raise ValueError("Start vertex does not exist")
 
     visited = {start}
     queue = deque([start])
@@ -654,17 +654,17 @@ assert bfs_adjacency_list(example_adj, "A") == ["A", "B", "C", "D"]
 assert bfs_adjacency_list(example_adj, "E") == ["E"]
 ~~~
 
-Ở đây, danh sách hàng xóm được **cho trước theo thứ tự cố định**, nên kết quả duyệt có thứ tự xác định. Nếu thay bằng set, thứ tự duyệt có thể khác. BFS từ A không đi tới E vì E là đỉnh cô lập; điều đó không có nghĩa E bị bỏ khỏi tập đỉnh.
+Here neighbor lists are **given in fixed order**, so traversal order is deterministic. With sets, visit order could vary. BFS from A never visits E because E is isolated; that does not mean E was dropped from the vertex set.
 
-**Phân tích:** Mỗi đỉnh đạt tới được được đưa vào queue đúng một lần, nhờ đánh dấu ngay lúc enqueue. Mỗi mục hàng xóm của đỉnh đã lấy khỏi queue được duyệt một lần. Nếu chạy BFS từ từng đỉnh chưa thăm để duyệt toàn đồ thị, chi phí:
+**Analysis:** Each reachable vertex enters the queue once because it is marked upon enqueue. Each neighbor list entry of a dequeued vertex is scanned once. Running BFS across all unvisited vertices to cover the whole graph costs:
 
 \[
 T_{\mathrm{BFS,list}}\in O(n+m).
 \]
 
-Với đồ thị vô hướng, mỗi cạnh hiện hai lần trong các danh sách nhưng \(2m\) vẫn là \(O(m)\). Bộ nhớ bổ sung của queue và visited là \(O(n)\) trong trường hợp xấu nhất, chưa tính đầu ra dài tối đa n phần tử.
+For undirected graphs, each edge appears twice across lists, yet \(2m\) remains \(O(m)\). Auxiliary space for queue and visited is \(O(n)\) worst case, excluding the output list of up to n elements.
 
-### 8.2. BFS trên ma trận kề
+### 8.2. BFS on an Adjacency Matrix
 
 ~~~python
 from collections import deque
@@ -675,9 +675,9 @@ def bfs_adjacency_matrix(
 ) -> list[int]:
     n = len(matrix)
     if not 0 <= start < n:
-        raise ValueError("Chỉ số bắt đầu không hợp lệ")
+        raise ValueError("Invalid start index")
     if any(len(row) != n for row in matrix):
-        raise ValueError("Ma trận không vuông")
+        raise ValueError("Matrix is not square")
 
     visited = {start}
     queue = deque([start])
@@ -687,8 +687,8 @@ def bfs_adjacency_matrix(
         u = queue.popleft()
         order.append(u)
 
-        # Không có danh sách hàng xóm trực tiếp:
-        # phải xét tất cả n cột ở hàng u.
+        # No direct neighbor list:
+        # must inspect all n columns in row u.
         for v in range(n):
             if matrix[u][v] and v not in visited:
                 visited.add(v)
@@ -703,44 +703,44 @@ assert [vertices[i] for i in indices] == ["A", "B", "C", "D"]
 assert bfs_adjacency_matrix(matrix_bool, 4) == [4]
 ~~~
 
-Để khám phá một đỉnh u, code phải quét toàn bộ n ô của hàng u kể cả khi u có bậc 1. Nếu r đỉnh đạt tới được từ start, chi phí quét hàng là \(O(rn)\); trong trường hợp xấu nhất r=n, chi phí \(O(n^2)\).
+To expand one vertex u, the code scans all n cells of row u even if u has degree 1. If r vertices are reachable from start, row scans cost \(O(rn)\); worst case r=n yields \(O(n^2)\).
 
-Với duyệt **toàn đồ thị**, ma trận có thời gian \(O(n^2)\) trong mô hình một phép kiểm tra ô có chi phí hằng số. BFS vẫn đúng về tập đỉnh đạt tới và khoảng cách theo số cạnh; **chỉ chi phí duyệt hàng xóm khác**.
+For **full-graph** traversal, the matrix takes \(O(n^2)\) time assuming constant-cost cell checks. BFS still computes exact reachable sets and edge-count distances; **only the cost of iterating neighbors changes**.
 
-### 8.3. Khoảng cách ngắn nhất của BFS
+### 8.3. BFS Shortest Distances
 
-Nếu cần khoảng cách, khi phát hiện v lần đầu từ u, đặt:
+To track distances, when discovering v for the first time from u, set:
 
 \[
 dist[v]=dist[u]+1.
 \]
 
-Với đồ thị ví dụ, tính từ A:
+For our example starting from A:
 
-| Đỉnh | dist từ A |
+| Vertex | dist from A |
 | --- | ---: |
 | A | 0 |
 | B | 1 |
 | C | 1 |
 | D | 2 |
-| E | Không đạt tới |
+| E | Unreachable |
 
-Có thể dùng giá trị None hoặc một sentinel được quy định rõ cho E thay vì tự gán khoảng cách 0. Trong bài toán **có trọng số không đồng đều**, BFS thông thường không còn đảm bảo tìm đường có **tổng trọng số nhỏ nhất**, vì BFS chỉ tối ưu số cạnh. Khi đó cần thuật toán phù hợp như Dijkstra cho trọng số không âm hoặc phương pháp khác theo điều kiện bài toán.
+Use `None` or an explicit sentinel for E rather than defaulting distance to 0. With **unequal edge weights**, standard BFS no longer guarantees **minimum total-weight paths**, because BFS minimizes edge count only. Use an appropriate algorithm such as Dijkstra for non-negative weights or another suited method.
 
-## 9. DFS và bài toán thành phần liên thông
+## 9. DFS and Connected Components
 
-**DFS (Depth-First Search, duyệt theo chiều sâu)** đi sâu theo một nhánh trước khi quay lại. Tương tự BFS, DFS chỉ cần biết **các hàng xóm của đỉnh hiện tại**, nên cả hai biểu diễn đều sử dụng được.
+**DFS (Depth-First Search)** explores deeply along one branch before backtracking. Like BFS, DFS only needs **the neighbors of the current vertex**, so both representations work.
 
-### 9.1. DFS với danh sách kề
+### 9.1. DFS with an Adjacency List
 
-Một bản lặp dùng ngăn xếp:
+An iterative stack-based implementation:
 
 ~~~python
 def dfs_adjacency_list(
     adj: dict[str, list[str]], start: str
 ) -> list[str]:
     if start not in adj:
-        raise ValueError("Đỉnh bắt đầu không tồn tại")
+        raise ValueError("Start vertex does not exist")
 
     visited = set()
     stack = [start]
@@ -754,8 +754,8 @@ def dfs_adjacency_list(
         visited.add(u)
         order.append(u)
 
-        # Đẩy ngược thứ tự để đỉnh đứng trước trong
-        # danh sách được duyệt trước khi dùng stack LIFO.
+        # Push in reverse order so earlier neighbors in the
+        # list are popped first under LIFO.
         for v in reversed(adj[u]):
             if v not in visited:
                 stack.append(v)
@@ -767,21 +767,21 @@ assert dfs_adjacency_list(example_adj, "A") == ["A", "B", "C", "D"]
 assert dfs_adjacency_list(example_adj, "E") == ["E"]
 ~~~
 
-Mỗi đỉnh được xử lý khi **lấy ra lần đầu chưa thăm**; mỗi danh sách hàng xóm được duyệt một lần khi đỉnh được xử lý. Vì một đỉnh có thể được đẩy vào stack nhiều lần trước khi đánh dấu lúc pop, stack có thể chứa tới \(O(m)\) mục trong trường hợp xấu; tổng thời gian vẫn \(O(n+m)\) với đồ thị biểu diễn bằng các danh sách kề và các thao tác set có chi phí trung bình phù hợp.
+Each vertex is processed the **first time it is popped unvisited**; each neighbor list is scanned once when processed. Since a vertex can be pushed multiple times before being marked upon pop, the stack can hold up to \(O(m)\) items worst case; total time remains \(O(n+m)\) with adjacency lists and expected-constant set operations.
 
-Một bản DFS đệ quy có thể có stack lời gọi sâu tới \(O(n)\), và trong Python có giới hạn độ sâu đệ quy thực tế. **Không nên kết luận DFS luôn dùng \(O(1)\) bộ nhớ** chỉ vì chương trình có ít biến điều khiển.
+Recursive DFS can reach \(O(n)\) call-stack depth, hitting Python's recursion limit. **Do not claim DFS always uses \(O(1)\) memory** merely because it uses few local variables.
 
-### 9.2. Thành phần liên thông và đỉnh cô lập
+### 9.2. Connected Components and Isolated Vertices
 
-Trong đồ thị **vô hướng**, một **thành phần liên thông** là một tập đỉnh tối đại trong đó mọi cặp đỉnh đều có đường đi nối với nhau. Với ví dụ:
+In an **undirected** graph, a **connected component** is a maximal vertex set in which every pair has a connecting path. In our example:
 
 \[
 \{\{A,B,C,D\},\{E\}\}.
 \]
 
-Có hai thành phần: nhóm A-B-C-D và đỉnh E tự nó tạo một thành phần một đỉnh.
+There are two components: A-B-C-D and E alone as a single-vertex component.
 
-Ta có thể chạy BFS từ mỗi đỉnh chưa thăm:
+We can run BFS from each unvisited vertex:
 
 ~~~python
 from collections import deque
@@ -821,27 +821,27 @@ assert connected_components(example_adj) == [
 ]
 ~~~
 
-Với danh sách kề, duyệt toàn bộ n đỉnh và 2m mục hàng xóm tốn \(O(n+m)\). Với ma trận kề đầy đủ, nếu quét n ô cho mỗi đỉnh, độ phức tạp \(O(n^2)\). Nếu thiếu mục đỉnh E trong danh sách kề, thuật toán có thể **âm thầm mất một thành phần** — lỗi mô hình dữ liệu, không phải lỗi logic BFS.
+With adjacency lists, visiting all n vertices and 2m neighbor entries costs \(O(n+m)\). With a full matrix scanning n cells per vertex, complexity is \(O(n^2)\). Omitting vertex E from the adjacency list **silently drops a component**—a data-model bug, not a BFS logic bug.
 
-**Lưu ý:** Với đồ thị có hướng, “thành phần liên thông” cần được xác định theo nghĩa **liên thông yếu** hay **liên thông mạnh**. Hàm trên được thiết kế cho đồ thị vô hướng; không được áp nó nguyên dạng để tính thành phần liên thông mạnh của một đồ thị có hướng.
+**Note:** for directed graphs, "connected components" must specify **weakly connected** vs. **strongly connected**. The function above is for undirected graphs; never apply it unchanged to compute strongly connected components of a directed graph.
 
-### 9.3. Khi nào hai thứ tự duyệt khác nhau vẫn đúng?
+### 9.3. When Are Two Different Visit Orders Both Correct?
 
-Tùy thứ tự hàng xóm, BFS từ A có thể trả A, C, B, D thay vì A, B, C, D. DFS cũng có thể trả A, C, D, B hoặc một thứ tự khác. Đối với mục tiêu tìm **tập đỉnh đạt tới**, các thứ tự này đều hợp lệ.
+Depending on neighbor order, BFS from A might output A, C, B, D instead of A, B, C, D. DFS might output A, C, D, B or another order. When finding **reachable vertices**, all of these are valid.
 
-Nếu yêu cầu đầu ra là **thứ tự duyệt xác định**, chẳng hạn để tạo kết quả kiểm thử ổn định, phải chỉ rõ quy tắc sắp xếp hàng xóm hoặc thứ tự đỉnh. Việc sắp xếp hàng xóm có **chi phí bổ sung**, không nên vô tình đưa vào thuật toán rồi vẫn giữ nguyên công thức thời gian mà không giải thích.
+If output requires a **deterministic traversal order**, such as for stable test snapshots, specify how neighbors or vertices are sorted. Sorting neighbors carries **additional cost**; never add it to an algorithm while leaving the unadjusted time formula unexplained.
 
-## 10. Đồ thị có hướng: hàng xóm đi ra và đi vào
+## 10. Directed Graphs: Outgoing vs. Incoming Neighbors
 
-Đối với một đồ thị có hướng:
+Consider a directed graph:
 
 \[
 E=\{(A,B),(B,A),(B,C),(C,C)\}
 \]
 
-trên tập đỉnh \(\{A,B,C,D\}\), ta có cung A→B, B→A, B→C và **khuyên C→C**. D là đỉnh cô lập.
+on \(\{A,B,C,D\}\), with arcs A→B, B→A, B→C, and **self-loop C→C**. D is isolated.
 
-Danh sách kề **đi ra**:
+**Outgoing** adjacency list:
 
 ~~~text
 A: [B]
@@ -850,7 +850,7 @@ C: [C]
 D: []
 ~~~
 
-Ma trận theo thứ tự A, B, C, D:
+Matrix ordered A, B, C, D:
 
 |     | A | B | C | D |
 | --- | ---: | ---: | ---: | ---: |
@@ -859,29 +859,29 @@ Ma trận theo thứ tự A, B, C, D:
 | **C** | 0 | 0 | 1 | 0 |
 | **D** | 0 | 0 | 0 | 0 |
 
-Điểm khác với đồ thị vô hướng:
+Differences from undirected graphs:
 
-- Có cung A→B **không bắt buộc** B→A; ở ví dụ này cả hai cùng có là do tập cạnh đã liệt kê riêng.
-- Mỗi cung được lưu **một lần** trong danh sách đi ra thông thường, nên tổng mục hàng xóm là m.
-- Đường chéo M[C][C] bằng 1 do khuyên C→C.
-- Một ma trận có hướng **có thể tình cờ đối xứng**, nếu mọi cung đều có cung ngược chiều; tính đối xứng không tự đổi ngữ nghĩa “có hướng” thành “vô hướng”.
+- Having arc A→B **does not require** B→A; both exist here only because both were listed.
+- Each arc is stored **once** in a standard outgoing list, so total neighbor entries equal m.
+- Diagonal M[C][C] is 1 due to self-loop C→C.
+- A directed matrix **may happen to be symmetric** if every arc has its reverse; symmetry does not change "directed" semantics into "undirected."
 
-### 10.1. Bậc vào khác bậc ra
+### 10.1. In-Degree Differs from Out-Degree
 
-Bậc ra tương ứng với số phần tử trong danh sách đi ra, còn bậc vào cần đếm những cung có đích là u.
+Out-degree equals the length of the outgoing list, whereas in-degree counts arcs targeting u.
 
-| Đỉnh | Bậc ra | Bậc vào |
+| Vertex | Out-degree | In-degree |
 | --- | ---: | ---: |
 | A | 1 | 1 |
 | B | 2 | 1 |
 | C | 1 | 2 |
 | D | 0 | 0 |
 
-Cung C→C đóng góp **1 cho bậc ra và 1 cho bậc vào** của C. Tổng bậc ra = tổng bậc vào = 4 = m.
+Arc C→C contributes **1 to out-degree and 1 to in-degree** of C. Total out-degree = total in-degree = 4 = m.
 
-Với ma trận, tính bậc ra bằng tổng hàng và bậc vào bằng tổng cột mất \(O(n)\) cho một đỉnh nếu không lưu trước thống kê. Với danh sách kề chỉ lưu cạnh đi ra, tính bậc ra là kích thước danh sách; muốn liệt kê **tất cả nguồn có cung đi vào u** thường phải duyệt các danh sách khác, có thể tốn \(O(n+m)\). Nếu thao tác theo chiều đi vào được dùng nhiều, có thể lưu thêm **danh sách kề ngược (reverse adjacency)**.
+With a matrix, summing a row gives out-degree and summing a column gives in-degree in \(O(n)\) unless cached. With outgoing-only adjacency lists, out-degree is list size, while listing **all sources with arcs into u** requires scanning other lists, potentially \(O(n+m)\). If incoming queries are frequent, also maintain a **reverse adjacency list**.
 
-### 10.2. Danh sách kề ngược
+### 10.2. Reverse Adjacency Lists
 
 ~~~python
 out_adj = {
@@ -900,19 +900,19 @@ assert set(in_adj["C"]) == {"B", "C"}
 assert in_adj["D"] == []
 ~~~
 
-Lưu cả hướng đi ra và hướng đi vào cần **thêm bộ nhớ \(O(n+m)\)** và phải giữ hai cấu trúc đồng bộ khi thêm/xóa cung. Đây là đánh đổi giữa bộ nhớ và hiệu năng truy vấn, tương tự việc cơ sở dữ liệu tạo thêm chỉ mục cho những chiều truy vấn khác nhau.
+Storing both outgoing and incoming lists uses **an extra \(O(n+m)\) memory** and requires keeping both synchronized when adding/removing arcs. This is a space–time trade-off, akin to adding secondary database indices for reverse lookups.
 
-### 10.3. Đồ thị có hướng và duyệt
+### 10.3. Directed Graphs and Traversal
 
-BFS/DFS trên danh sách kề đi ra chỉ đi theo **chiều cung**. Từ C trong ví dụ trên, không thể đi ngược C→B vì không có cung C→B; từ B có thể tới C. Nếu muốn kiểm tra **liên thông yếu**, cần coi mỗi cung như một cạnh vô hướng hoặc dùng cấu trúc thích hợp. Nếu muốn tìm **thành phần liên thông mạnh**, có thể dùng các thuật toán chuyên biệt như Kosaraju hoặc Tarjan.
+BFS/DFS on an outgoing adjacency list follows **arc direction**. From C in the example above, one cannot travel backward C→B because no such arc exists; from B one can reach C. To check **weak connectivity**, treat arcs as undirected or use an undirected view. To find **strongly connected components**, use specialized algorithms like Kosaraju's or Tarjan's.
 
-**Đổi hướng đồ thị là thay bài toán**, không chỉ thay cấu trúc lưu trữ.
+**Changing graph direction changes the problem**, not just the storage layout.
 
-## 11. Đồ thị có trọng số và quy tắc biểu diễn cạnh vắng mặt
+## 11. Weighted Graphs and Conventions for Missing Edges
 
-### 11.1. Danh sách kề có trọng số
+### 11.1. Weighted Adjacency Lists
 
-Ví dụ một mạng ba địa điểm A, B, C, với cạnh vô hướng A–B trọng số 5 và A–C trọng số 0:
+Consider a three-node network A, B, C with undirected edges A–B of weight 5 and A–C of weight 0:
 
 ~~~python
 weighted_adj = {
@@ -924,9 +924,9 @@ weighted_adj = {
 assert ("C", 0) in weighted_adj["A"]
 ~~~
 
-Mỗi mục gồm **đỉnh đích và trọng số**. Nếu đồ thị đơn, có thể dùng dictionary như Adj[A] = {B: 5, C: 0}; nếu có thể có nhiều cạnh A–B với trọng số khác nhau, dictionary một giá trị sẽ không đủ.
+Each entry holds **target vertex and weight**. For simple graphs, a dictionary like `Adj[A] = {B: 5, C: 0}` works; if parallel A–B edges with distinct weights exist, a single-value dict is insufficient.
 
-### 11.2. Ma trận trọng số dùng None cho cạnh vắng mặt
+### 11.2. Weighted Matrix Using `None` for Missing Edges
 
 ~~~python
 weighted_matrix = [
@@ -935,123 +935,123 @@ weighted_matrix = [
     [0,    None, None],
 ]
 
-assert weighted_matrix[0][2] == 0      # Cạnh AC trọng số 0.
-assert weighted_matrix[1][2] is None  # Không có cạnh BC.
+assert weighted_matrix[0][2] == 0      # Edge AC has weight 0.
+assert weighted_matrix[1][2] is None  # No edge BC.
 ~~~
 
-Một phép kiểm tra cạnh đúng là **weighted_matrix[i][j] is not None**, không phải dựa trên truthiness của ô. Nếu viết điều kiện “if weighted_matrix[i][j]” trong Python, cạnh trọng số 0 có thể bị bỏ qua, làm sai kết quả thuật toán đường đi.
+The proper check is **`weighted_matrix[i][j] is not None`**, not truthiness. Writing `if weighted_matrix[i][j]` in Python skips weight-0 edges and breaks path algorithms.
 
-### 11.3. Trọng số âm và các thuật toán đường đi
+### 11.3. Negative Weights and Path Algorithms
 
-Biểu diễn dữ liệu không tự cấm trọng số âm; ta có thể lưu -3 trong danh sách hoặc ma trận. Nhưng **Dijkstra chuẩn yêu cầu trọng số cạnh không âm** để bảo đảm tính đúng. Nếu có trọng số âm, cần xem xét thuật toán khác như Bellman–Ford khi những điều kiện tương ứng được đáp ứng; chu trình âm còn đặt ra các vấn đề khác về việc có tồn tại khoảng cách ngắn nhất hữu hạn hay không.
+Data representations do not forbid negative weights; `-3` fits in a list or matrix just fine. However, **standard Dijkstra requires non-negative edge weights** for correctness. With negative weights, consider algorithms like Bellman–Ford when conditions hold; negative cycles raise further questions on whether finite shortest paths even exist.
 
-Không nên xử lý vấn đề trọng số âm bằng cách “đổi số âm thành 0” hoặc “bỏ cạnh” để dùng Dijkstra, trừ khi đó là một biến đổi được đặc tả và chứng minh bảo toàn kết quả cần tìm.
+Never "fix" negative weights by "clamping negatives to 0" or "dropping edges" to run Dijkstra, unless that transformation is explicitly specified and proven to preserve the desired answer.
 
-### 11.4. Giá trị vô cực trong ma trận khoảng cách
+### 11.4. Infinity in Distance Matrices
 
-Trong nhiều thuật toán, ma trận khoảng cách \(D[i][j]\) có thể bắt đầu bằng:
+In many algorithms, a distance matrix \(D[i][j]\) starts with:
 
-- \(D[i][i]=0\), vì đường đi rỗng từ một đỉnh về chính nó có tổng trọng số 0.
-- \(D[i][j]=w(i,j)\) nếu có cạnh trực tiếp thích hợp.
-- \(D[i][j]=+\infty\) nếu chưa biết đường đi nào.
+- \(D[i][i]=0\), as the empty path from a vertex to itself has total weight 0.
+- \(D[i][j]=w(i,j)\) if a direct edge exists.
+- \(D[i][j]=+\infty\) if no path is known yet.
 
-**Ma trận khoảng cách không đồng nhất với ma trận kề.** Đường chéo 0 trong \(D\) không có nghĩa tồn tại khuyên trọng số 0 trong đồ thị, và \(D[i][j]=5\) có thể xuất phát từ một đường đi nhiều cạnh sau khi chạy thuật toán.
+**A distance matrix is not an adjacency matrix.** Zeroes on \(D\)'s diagonal do not mean weight-0 self-loops exist in the graph, and \(D[i][j]=5\) after running an algorithm may come from a multi-edge path.
 
-Khi dùng vô cực làm sentinel, phải xét kiểu số và phép so sánh; ví dụ phép cộng với vô cực và các giá trị NaN có quy tắc khác nhau trong từng ngôn ngữ.
+When using infinity as a sentinel, watch numeric types and comparisons; arithmetic on infinity and `NaN` behave differently across languages.
 
-## 12. Đa đồ thị, cạnh song song và khuyên
+## 12. Multigraphs, Parallel Edges, and Self-Loops
 
-Một **đa đồ thị** có thể chứa nhiều cạnh giữa cùng hai đỉnh. Ví dụ A và B nối bằng hai tuyến cáp vật lý khác nhau:
+A **multigraph** allows multiple edges between the same two vertices—for instance, A and B linked by two distinct physical cables:
 
 ~~~text
-A === đường 1 === B
-A === đường 2 === B
+A === line 1 === B
+A === line 2 === B
 ~~~
 
-Nếu dùng danh sách kề thông thường:
+With a list-based adjacency list:
 
 ~~~text
 A: [B, B]
 B: [A, A]
 ~~~
 
-hai mục B ở Adj[A] có thể biểu thị **hai cạnh khác nhau**, nhưng cần thêm ID cạnh nếu muốn phân biệt độ trễ, nhà cung cấp hoặc trạng thái từng tuyến. Nếu chuyển sang **ma trận nhị phân** M[A][B]=1 thì thông tin “có hai cạnh” bị mất.
+two B entries in `Adj[A]` represent **two distinct edges**, though edge IDs are needed to distinguish per-line latency, vendor, or status. Converting to a **binary matrix** `M[A][B]=1` loses the information that two edges exist.
 
-### 12.1. Ma trận số lượng cạnh
+### 12.1. Edge-Count Matrix
 
-Một cách biểu diễn đa đồ thị là:
+One way to represent a multigraph is:
 
 \[
-C[i][j]=\text{số cạnh từ }v_i\text{ tới }v_j.
+C[i][j]=\text{number of edges from }v_i\text{ to }v_j.
 \]
 
-Với hai cạnh vô hướng A–B, ta có C[A][B]=C[B][A]=2. Nhưng ma trận số lượng **không giữ trọng số và ID riêng của từng cạnh**. Nếu cần nhiều thuộc tính độc lập, ô ma trận có thể phải lưu một tập/list các bản ghi cạnh; đây không còn là ma trận số đơn giản.
+For two undirected A–B edges, `C[A][B]=C[B][A]=2`. However, a count matrix **loses individual edge weights and IDs**. To store independent attributes, each matrix cell would have to hold a list/set of edge records—no longer a simple numeric matrix.
 
-### 12.2. Khuyên và quy ước bậc
+### 12.2. Self-Loops and Degree Conventions
 
-Với đồ thị vô hướng có khuyên u–u, bậc \(\deg(u)\) theo quy ước chuẩn tăng **2** cho mỗi khuyên. Nếu danh sách kề lưu một khuyên bằng một mục u, lấy len(Adj[u]) làm bậc sẽ **không đúng** theo quy ước ấy; có thể phải lưu hai incidences hoặc tính bậc theo quy tắc riêng.
+In an undirected graph with self-loop u–u, standard degree \(\deg(u)\) increases by **2** per self-loop. If the adjacency list stores one u entry for the loop, taking `len(Adj[u])` gives the **wrong** degree under that convention; store two incidences or compute degree with a loop-aware rule.
 
-Với ma trận nhị phân có M[u][u]=1, tổng hàng không tự cho bậc vô hướng chuẩn khi có khuyên. Một công thức cần điều chỉnh theo cách mã hóa khuyên; ví dụ nếu mỗi khuyên chỉ biểu diễn bằng 1 trên đường chéo:
+In a binary matrix with `M[u][u]=1`, row sum does not automatically equal standard undirected degree when loops exist. Adjust the formula to match how loops are encoded; e.g., when each loop is marked by 1 on the diagonal:
 
 \[
 \deg(u)=\sum_{v\ne u}M[u][v]+2M[u][u]
 \]
 
-trong đồ thị vô hướng không có cạnh song song.
+for an undirected graph without parallel edges.
 
-**Bài học:** Phải nói rõ ma trận/danh sách đang mã hóa **quan hệ kề**, **số cạnh**, hay **các lần cạnh chạm đỉnh (incidences)**. Những biểu diễn này không tương đương trong mọi kiểu đồ thị.
+**Lesson:** state explicitly whether a matrix/list encodes **adjacency**, **edge counts**, or **incidences**. These are not equivalent across all graph classes.
 
-## 13. Thưa và dày: khi nào ma trận đáng giá?
+## 13. Sparse vs. Dense: When Is a Matrix Worth It?
 
-Với đồ thị vô hướng đơn không khuyên, định nghĩa mật độ:
+For an undirected, simple, loopless graph, define density:
 
 \[
 \rho=\frac{2m}{n(n-1)},\qquad n\geq2.
 \]
 
-Khi \(\rho\) gần 0, đồ thị thưa; khi gần 1, đồ thị gần đầy đủ. Với đồ thị có hướng đơn không khuyên, mẫu số là \(n(n-1)\) và tử số là m. Với n<2, công thức mật độ trên không xác định vì mẫu số bằng 0; ứng dụng cần quy ước riêng cho trường hợp này.
+When \(\rho\) is near 0, the graph is sparse; near 1, nearly complete. For directed simple loopless graphs, denominator is \(n(n-1)\) and numerator is m. For n<2, this density formula is undefined due to division by zero; applications need a dedicated convention.
 
-### 13.1. So sánh theo số ô/mục lưu
+### 13.1. Comparing by Storage Slots/Entries
 
-Với ma trận vô hướng đầy đủ, ta lưu \(n^2\) ô dù có bao nhiêu cạnh. Với danh sách kề, ta lưu n mục đỉnh và khoảng 2m mục hàng xóm.
+A full undirected matrix stores \(n^2\) cells regardless of edge count. An adjacency list stores n vertex entries and ~2m neighbor entries.
 
-Nếu \(m=\Theta(n)\), danh sách kề có bộ nhớ \(\Theta(n)\), còn ma trận vẫn \(\Theta(n^2)\).
+If \(m=\Theta(n)\), the adjacency list takes \(\Theta(n)\) space, while the matrix still takes \(\Theta(n^2)\).
 
-Nếu \(m=\Theta(n^2)\), **cả hai** có thể cần \(\Theta(n^2)\) đơn vị lưu trữ theo bậc tiệm cận. Nhưng điều đó không chứng minh chúng chiếm đúng số byte như nhau; list, set, ma trận bit, mảng số và các bản ghi cạnh có hằng số rất khác.
+If \(m=\Theta(n^2)\), **both** take \(\Theta(n^2)\) asymptotic storage units. Yet that does not prove equal byte footprints; lists, sets, bit matrices, typed arrays, and edge records have vastly different constants.
 
-### 13.2. Không có ngưỡng lựa chọn cố định
+### 13.2. No Fixed Switching Threshold
 
-Có người dùng quy tắc “mật độ trên 50% thì chuyển sang ma trận”, nhưng đây không phải định lý phổ quát. Điểm giao bộ nhớ phụ thuộc:
+Some cite a rule like "switch to a matrix above 50% density," which is no universal theorem. The memory crossover depends on:
 
-- Một mục hàng xóm lưu bao nhiêu byte và có metadata không?
-- Ma trận dùng bit, byte, int, float hay đối tượng?
-- Có cần thêm ma trận trọng số, chỉ mục đỉnh, bảng nhãn hoặc cấu trúc dự phòng?
-- Ứng dụng chủ yếu **liệt kê hàng xóm** hay **hỏi có cạnh**?
-- Đồ thị có thêm/xóa đỉnh liên tục không?
-- Dữ liệu có vừa trong RAM/cache/GPU hay phải xử lý theo khối?
+- Bytes and metadata per neighbor entry.
+- Whether the matrix stores bits, bytes, ints, floats, or objects.
+- Whether extra weight matrices, vertex indices, label maps, or spare capacity are needed.
+- Whether the app primarily **lists neighbors** or **tests edge existence**.
+- Whether vertices are frequently added/removed.
+- Whether data fits in RAM/cache/GPU or must be chunked.
 
-Có thể dùng n, m và số byte đo thực tế để ước lượng; sau đó benchmark trên **cùng loại truy vấn và cùng môi trường**.
+Estimate using n, m, and measured byte sizes, then benchmark on **the exact query types and target environment**.
 
-### 13.3. Ma trận kề dạng bitset
+### 13.3. Bitset Adjacency Matrices
 
-Một biến thể lưu mỗi hàng thành một **bitset**; phần tử 1 chỉ cạnh có mặt. Khi xử lý những thao tác như giao của tập hàng xóm \(N(u)\cap N(v)\), có thể dùng phép AND bitset trên nhiều bit cùng lúc, giúp tăng tốc một số thuật toán đồ thị dày.
+One variant stores each row as a **bitset**; bit 1 marks edge presence. Operations like intersecting neighborhoods \(N(u)\cap N(v)\) can use bitwise AND across many bits in parallel, accelerating certain dense-graph algorithms.
 
-Tuy nhiên, với n rất lớn và m rất nhỏ, bitset vẫn cần khoảng \(n^2\) bit. Danh sách kề thường tiết kiệm hơn trong bài toán đồ thị thưa.
+Still, for huge n and tiny m, bitsets still allocate ~\(n^2\) bits. Adjacency lists remain far more economical for sparse problems.
 
-## 14. Thêm, xóa và cập nhật đồ thị động
+## 14. Adding, Removing, and Updating Dynamic Graphs
 
-Đồ thị động là đồ thị có thể thay đổi đỉnh hoặc cạnh khi chương trình chạy. Lựa chọn biểu diễn cần tính tới **tần suất và loại cập nhật**.
+A dynamic graph can modify vertices or edges at runtime. Representation choice must factor in **update frequency and type**.
 
-### 14.1. Cập nhật cạnh vô hướng bằng set
+### 14.1. Updating Undirected Edges Using Sets
 
 ~~~python
 def add_undirected_edge(
     adj: dict[str, set[str]], u: str, v: str
 ) -> None:
     if u not in adj or v not in adj:
-        raise ValueError("Đỉnh không tồn tại")
+        raise ValueError("Vertex does not exist")
     if u == v:
-        raise ValueError("Không cho khuyên")
+        raise ValueError("Self-loops not allowed")
 
     adj[u].add(v)
     adj[v].add(u)
@@ -1061,11 +1061,11 @@ def remove_undirected_edge(
     adj: dict[str, set[str]], u: str, v: str
 ) -> None:
     if u not in adj or v not in adj:
-        raise ValueError("Đỉnh không tồn tại")
+        raise ValueError("Vertex does not exist")
     if u == v:
-        raise ValueError("Không cho khuyên")
+        raise ValueError("Self-loops not allowed")
 
-    # discard không báo lỗi nếu cạnh không có.
+    # discard does not raise if edge is absent.
     adj[u].discard(v)
     adj[v].discard(u)
 
@@ -1079,67 +1079,67 @@ assert small["A"] == set()
 assert small["B"] == set()
 ~~~
 
-Trong mô hình thao tác hash kỳ vọng \(O(1)\), mỗi lần add/discard cho set có chi phí kỳ vọng hằng số. Code kiểm tra hai đỉnh trước khi cập nhật, nhưng trong hệ thống **đa luồng**, vẫn phải có cơ chế đồng bộ hoặc giao dịch nếu cần bảo đảm không có trạng thái trung gian bất đối xứng bị quan sát.
+Under expected \(O(1)\) hashing, each set add/discard has expected constant cost. The code checks both vertices before updating, yet in **multi-threaded** systems synchronization or transactions are still required to prevent asymmetric intermediate states from being observed.
 
-### 14.2. Thêm và xóa đỉnh
+### 14.2. Adding and Removing Vertices
 
-Với danh sách kề, thêm đỉnh cô lập bằng cách tạo một mục với danh sách/set rỗng thường đơn giản. Xóa một đỉnh u cần xóa **các cạnh liên quan** trong những danh sách khác, có thể đòi quét nhiều mục và bảo đảm đỉnh không còn được tham chiếu.
+In an adjacency list, adding an isolated vertex simply inserts an empty list/set entry. Removing vertex u requires deleting **incident edges** across other lists, potentially scanning many entries and ensuring u is no longer referenced.
 
-Với ma trận, thêm đỉnh đòi thêm một hàng và một cột; xóa đỉnh đòi bỏ hàng/cột hoặc dùng **tombstone** đánh dấu đỉnh không hoạt động. Tombstone tránh dịch chỉ số ngay lập tức nhưng làm ma trận còn chứa các hàng/cột không sử dụng, nên cần chính sách dọn dẹp và phân biệt ID logic với vị trí vật lý.
+In a matrix, adding a vertex appends a row and column; deleting a vertex removes a row/column or marks a **tombstone** for inactive vertices. Tombstones avoid immediate index shifting yet leave unused rows/columns, requiring periodic cleanup and separating logical IDs from physical indices.
 
-### 14.3. Những lỗi khi cập nhật
+### 14.3. Common Update Bugs
 
-- Thêm cạnh vô hướng ở Adj[u] nhưng quên Adj[v].
-- Xóa đỉnh khỏi danh sách khóa nhưng không xóa nó khỏi danh sách hàng xóm.
-- Đổi thứ tự vertices nhưng không đổi hàng/cột matrix.
-- Thêm cạnh trùng vào list dù đặc tả là đồ thị đơn.
-- Dùng cùng một list hàng cho nhiều đỉnh do tham chiếu được chia sẻ.
-- Cho phép cập nhật dữ liệu đồ thị trong lúc BFS đang chạy mà không xác định **tính nhất quán của snapshot**.
+- Adding an undirected edge to `Adj[u]` while forgetting `Adj[v]`.
+- Deleting a vertex from the key map while leaving it inside neighbor lists.
+- Reordering `vertices` without reordering matrix rows/columns.
+- Appending duplicate edges to lists when the spec requires a simple graph.
+- Sharing one row list across multiple vertices via list multiplication.
+- Allowing graph mutations during a running BFS without defining **snapshot consistency**.
 
-Nếu đồ thị được cập nhật liên tục, phải xác định mỗi thuật toán đọc một snapshot cố định hay chấp nhận cấu trúc thay đổi trong lúc duyệt. Một phép duyệt trên dữ liệu không nhất quán có thể không biểu diễn bất kỳ đồ thị hợp lệ nào.
+If the graph mutates concurrently, specify whether each algorithm reads a fixed snapshot or tolerates live mutations. Traversing an inconsistent state may correspond to no valid graph at all.
 
-## 15. Chọn biểu diễn cho các thuật toán đồ thị
+## 15. Choosing Representations for Graph Algorithms
 
-Nhiều thuật toán chỉ yêu cầu các thao tác trừu tượng: “lấy hàng xóm của u”, “kiểm tra cạnh u–v”, “lấy trọng số”, “duyệt các đỉnh”. Cùng thuật toán có thể hiện thực trên hai biểu diễn, nhưng **chi phí của từng thao tác phụ thuộc biểu diễn**.
+Many algorithms rely on abstract primitives: "iterate neighbors of u," "check edge u–v," "get weight," "iterate all vertices." The same algorithm runs on either representation, yet **each primitive's cost depends on the representation**.
 
-### 15.1. Bảng định hướng theo bài toán
+### 15.1. Problem-Oriented Guide Table
 
-| Bài toán hoặc thuật toán | Cấu trúc thường thuận lợi | Lý do |
+| Problem or algorithm | Typically favorable structure | Reason |
 | --- | --- | --- |
-| BFS/DFS trên đồ thị thưa | Danh sách kề | Chỉ duyệt các cạnh thực có; \(O(n+m)\) |
-| Thành phần liên thông vô hướng | Danh sách kề | Quét toàn bộ đỉnh/cạnh \(O(n+m)\) |
-| Sắp xếp tô pô của DAG | Danh sách kề | Duyệt cung và cập nhật bậc vào \(O(n+m)\) |
-| Dijkstra với heap và trọng số không âm | Danh sách kề có trọng số | Thích hợp khi m không quá lớn; thường \(O((n+m)\log n)\) |
-| Dijkstra chọn đỉnh min bằng quét mảng | Ma trận hoặc danh sách phù hợp | Có thể đạt \(O(n^2)\), hữu ích ở một số đồ thị dày |
-| Floyd–Warshall cho mọi cặp đường đi ngắn nhất | Ma trận khoảng cách | Quy hoạch động trên cặp đỉnh, \(O(n^3)\) thời gian, \(O(n^2)\) bộ nhớ |
-| Kiểm tra có cạnh giữa nhiều cặp | Ma trận hoặc danh sách kề dạng set | Ma trận \(O(1)\) trực tiếp; set \(O(1)\) kỳ vọng |
-| Giao của nhiều tập hàng xóm trên đồ thị dày | Ma trận bitset | Phép AND bitset xử lý nhiều bit song song |
-| Thêm/xóa cạnh thường xuyên trên đồ thị thưa | Danh sách kề dạng set/dict | Không phải cấp ma trận \(n^2\) |
-| Có nhiều đỉnh nhưng rất ít cạnh | Danh sách kề hoặc cấu trúc thưa chuyên dụng | Tránh lưu các cặp không có cạnh |
+| BFS/DFS on sparse graphs | Adjacency list | Visits only existing edges; \(O(n+m)\) |
+| Undirected connected components | Adjacency list | Full vertex/edge pass \(O(n+m)\) |
+| Topological sort of a DAG | Adjacency list | Scans arcs and updates in-degrees \(O(n+m)\) |
+| Dijkstra with heap and non-negative weights | Weighted adjacency list | Fits when m is modest; typically \(O((n+m)\log n)\) |
+| Dijkstra selecting min via array scan | Matrix or dense-friendly structure | Achieves \(O(n^2)\), helpful on dense graphs |
+| Floyd–Warshall all-pairs shortest paths | Distance matrix | DP over vertex pairs, \(O(n^3)\) time, \(O(n^2)\) space |
+| Frequent edge-existence checks across pairs | Matrix or set-based adjacency list | Matrix \(O(1)\) direct; set \(O(1)\) expected |
+| Neighborhood intersections on dense graphs | Bitset matrix | Bitwise AND processes many bits in parallel |
+| Frequent edge add/remove on sparse graphs | Set/dict-based adjacency list | Avoids allocating \(n^2\) matrix |
+| Many vertices, very few edges | Adjacency list or specialized sparse format | Avoids storing absent pairs |
 
-Những cận trên dựa trên **mô hình RAM** và các thuật toán/kiểu dữ liệu được nêu; việc chọn chính xác còn phụ thuộc loại truy vấn, kiểu nhãn, độ dài trọng số, bố trí dữ liệu và yêu cầu hệ thống.
+These bounds assume the **RAM model** and the stated algorithms/types; exact choices also depend on query patterns, label types, weight precision, memory layout, and system requirements.
 
-### 15.2. Dijkstra: hiệu năng đến từ cấu trúc hỗ trợ
+### 15.2. Dijkstra: Performance Comes from Supporting Structures
 
-Với trọng số không âm, Dijkstra có thể dùng **hàng đợi ưu tiên (min-heap)** và danh sách kề:
+With non-negative weights, Dijkstra can pair a **min-heap** with an adjacency list:
 
-- Lấy đỉnh có khoảng cách tạm thời nhỏ nhất từ heap.
-- Duyệt các cạnh đi ra từ đỉnh đó.
-- Thử cập nhật khoảng cách các hàng xóm.
+- Extract the vertex with smallest tentative distance from the heap.
+- Scan outgoing edges from that vertex.
+- Relax neighbors' distances.
 
-Một cận trên thông dụng khi dùng binary heap với danh sách kề cho đồ thị có n đỉnh, m cung là:
+A common upper bound using a binary heap and adjacency list for n vertices and m arcs is:
 
 \[
 O((n+m)\log(n+1)).
 \]
 
-Ở bản đơn giản dùng **mảng** để chọn đỉnh có khoảng cách nhỏ nhất, mỗi lượt tìm min cần quét n giá trị; tổng n lượt có thể tốn \(O(n^2)\). Khi đồ thị dày với \(m=\Theta(n^2)\), cách \(O(n^2)\) có thể cạnh tranh tốt về bậc với một bản heap dùng \(O(m\log n)\).
+In a simple variant using an **array** to scan for the minimum-distance vertex, each scan checks n values; n rounds cost \(O(n^2)\). On dense graphs with \(m=\Theta(n^2)\), the \(O(n^2)\) array approach can compete favorably with a heap variant's \(O(m\log n)\).
 
-**Không nhầm**: chỉ đổi danh sách kề thành ma trận không tự tạo ra thuật toán Dijkstra tốt hơn. Chi phí phụ thuộc **cả cách lấy đỉnh min, cách duyệt cạnh và biểu diễn đồ thị**.
+**Do not confuse:** switching an adjacency list to a matrix alone does not automatically improve Dijkstra. Cost depends on **both min-selection, edge iteration, and graph representation**.
 
-### 15.3. Floyd–Warshall và ma trận khoảng cách
+### 15.3. Floyd–Warshall and Distance Matrices
 
-Floyd–Warshall dùng quy hoạch động:
+Floyd–Warshall uses dynamic programming:
 
 \[
 D^{(k)}[i][j]
@@ -1147,39 +1147,39 @@ D^{(k)}[i][j]
 D^{(k-1)}[i][k]+D^{(k-1)}[k][j]\right).
 \]
 
-Thuật toán xét mọi cặp i,j qua các đỉnh trung gian và có thời gian \(O(n^3)\) với ba vòng lặp theo đỉnh. **Ma trận khoảng cách** là cách biểu diễn trực tiếp các trạng thái trung gian. Ngay cả khi đồ thị gốc là danh sách kề, thuật toán vẫn có thể tạo ma trận khoảng cách để chạy.
+It considers all pairs i,j via intermediate vertices in \(O(n^3)\) time across three vertex loops. A **distance matrix** directly represents intermediate states. Even if input starts as an adjacency list, the algorithm builds a distance matrix to run.
 
-Nếu tồn tại chu trình trọng số âm đạt tới theo phạm vi thích hợp, khái niệm khoảng cách ngắn nhất có thể không hữu hạn; cần phát hiện/xử lý theo mục tiêu bài toán, không chỉ lấy kết quả ma trận như những khoảng cách hợp lệ.
+If reachable negative-weight cycles exist, shortest distances may not be finite; detect and handle them per requirements rather than treating matrix values as valid distances.
 
-### 15.4. Ma trận kề và đếm số lối đi
+### 15.4. Adjacency Matrices and Counting Walks
 
-Với ma trận kề nhị phân của đồ thị, khi xem 0/1 là các số nguyên thông thường:
+For a binary adjacency matrix viewed as ordinary 0/1 integers:
 
 \[
 (M^2)[i][j]=\sum_kM[i][k]M[k][j]
 \]
 
-đếm số **walk** dài đúng 2 cạnh từ đỉnh i đến đỉnh j trong mô hình đồ thị đơn. Tổng quát, \((M^k)[i][j]\) đếm số walk dài k cạnh; một walk có thể đi qua lại đỉnh hoặc cạnh. **Walk** không nhất thiết là **đường đi đơn (simple path)**.
+counts **walks** of length 2 edges from i to j in simple graphs. In general, \((M^k)[i][j]\) counts walks of length k; a walk may revisit vertices or edges. A **walk** is not necessarily a **simple path**.
 
-Trong đồ thị vô hướng đơn không khuyên, số tam giác có thể tính:
+In an undirected simple loopless graph, the number of triangles can be computed as:
 
 \[
 \#\text{triangles}=\frac{\operatorname{tr}(M^3)}6.
 \]
 
-Mỗi tam giác được đếm 6 lần trong tổng đường chéo của \(M^3\): 3 lựa chọn đỉnh bắt đầu và 2 hướng đi. Với ví dụ A–B–C là tam giác duy nhất nên số tam giác bằng 1.
+Each triangle is counted 6 times in the trace of \(M^3\): 3 choices of starting vertex and 2 traversal directions. In our example, A–B–C is the sole triangle, giving count 1.
 
-Công thức này hữu ích để hiểu **phép nhân ma trận liên hệ cấu trúc đồ thị thế nào**. Không nhất thiết dùng phép nhân ma trận thông thường là cách nhanh nhất để đếm tam giác trên đồ thị thưa; chọn thuật toán còn phụ thuộc m, n, kiểu dữ liệu và phần cứng.
+This formula illuminates **how matrix multiplication relates to graph structure**. Standard matrix multiplication is not necessarily the fastest way to count triangles on sparse graphs; algorithm choice depends on m, n, data types, and hardware.
 
-### 15.5. Dữ liệu lớn: CSR và CSC
+### 15.5. Large Graphs: CSR and CSC
 
-Với đồ thị thưa có hàng triệu đỉnh/cạnh, một cấu trúc hiệu quả hơn dictionary chứa nhiều đối tượng có thể là **CSR (Compressed Sparse Row)**:
+For sparse graphs with millions of vertices/edges, a more compact structure than dictionaries of objects is **CSR (Compressed Sparse Row)**:
 
-- Mảng **offsets** dài n+1: bắt đầu và kết thúc vùng hàng xóm của từng đỉnh.
-- Mảng **neighbors** dài m với đồ thị có hướng, hoặc khoảng 2m với đồ thị vô hướng lưu hai chiều.
-- Có thể có mảng **weights** tương ứng.
+- **`offsets`** array of length n+1: start and end bounds of each vertex's neighbor slice.
+- **`neighbors`** array of length m (directed) or ~2m (undirected stored both ways).
+- Optional matching **`weights`** array.
 
-Ví dụ với một đồ thị có hướng:
+Directed graph example:
 
 ~~~text
 0 -> [1, 2]
@@ -1187,59 +1187,59 @@ Ví dụ với một đồ thị có hướng:
 2 -> []
 3 -> [0]
 
-offsets: [0, 2, 3, 3, 4]
+offsets:   [0, 2, 3, 3, 4]
 neighbors: [1, 2, 2, 0]
 ~~~
 
-Hàng xóm của đỉnh i nằm trong đoạn:
+Neighbors of vertex i reside in slice:
 
 \[
 neighbors[offsets[i]:offsets[i+1]].
 \]
 
-CSR vẫn là biểu diễn **theo danh sách cạnh kề**, nhưng dữ liệu được đóng gói thành các mảng liên tục thay vì nhiều đối tượng danh sách. Nó phù hợp cho đồ thị thưa **ít thay đổi**, duyệt cạnh hàng loạt và một số ứng dụng tính toán số/GPU.
+CSR is still an **adjacency-list representation**, packed into contiguous arrays rather than many separate list objects. It fits **mostly static** sparse graphs, bulk edge scans, and numerical/GPU computing.
 
-Nhược điểm: chèn một cạnh mới vào giữa mảng neighbors có thể phải dịch nhiều phần tử và cập nhật offsets. **CSC (Compressed Sparse Column)** tổ chức theo cột, thuận tiện cho một số thao tác trên cạnh đi vào. Cần phân biệt **ma trận thưa lưu theo CSR/CSC** với **ma trận kề đầy đủ n×n**: chúng có mô hình lưu trữ và chi phí khác nhau.
+Drawback: inserting an edge mid-array requires shifting elements and updating offsets. **CSC (Compressed Sparse Column)** organizes by column, aiding incoming-edge operations. Distinguish **sparse matrices stored in CSR/CSC** from **full \(n\times n\) adjacency matrices**: their storage models and costs differ completely.
 
-## 16. Liên hệ với hệ điều hành, mạng, cơ sở dữ liệu và ứng dụng thực tế
+## 16. Connections to Operating Systems, Networks, Databases, and Applications
 
-### 16.1. Quản lý phụ thuộc gói phần mềm
+### 16.1. Software Package Dependency Management
 
-Giả sử có các tác vụ BuildCore, BuildUI, TestUI và Deploy. Một quy ước hướng cung là:
+Suppose tasks BuildCore, BuildUI, TestUI, and Deploy follow arc convention:
 
 ~~~text
 BuildCore --> BuildUI --> TestUI --> Deploy
        \-----------------> TestUI
 ~~~
 
-Nếu cung \(u\to v\) nghĩa là **u phải hoàn tất trước v**, các thuật toán sắp xếp tô pô giúp tìm thứ tự thực thi hợp lệ khi đồ thị là DAG (đồ thị có hướng không chu trình).
+If arc \(u\to v\) means **u must finish before v**, topological sorting finds a valid execution order when the graph is a DAG (directed acyclic graph).
 
-Trong ứng dụng build, số phụ thuộc thường nhỏ so với mọi cặp tác vụ có thể tồn tại, nên danh sách kề thuận lợi. Hơn nữa, hệ thống cần duyệt “tác vụ nào được mở khóa sau khi u xong?” — chính là duyệt cạnh đi ra.
+In build systems, direct dependencies per task are few compared to all task pairs, favoring adjacency lists. Moreover, the system asks "which tasks unlock once u finishes?"—precisely scanning outgoing arcs.
 
-**Đặc biệt:** nếu quy ước cung là “u phụ thuộc vào v” thì hướng cung ngược lại. Thuật toán chỉ đúng khi định nghĩa hướng được nhất quán trong dữ liệu và lúc giải thích kết quả.
+**Watch out:** if arc direction instead means "u depends on v," arrows point the opposite way. Algorithms only stay correct when direction semantics are consistent across data and interpretation.
 
-### 16.2. Sơ đồ mạng và định tuyến
+### 16.2. Network Topologies and Routing
 
-Trong mạng, đỉnh có thể là router hoặc thiết bị; cạnh có thể là liên kết vật lý hoặc logic. Trọng số có thể là độ trễ, chi phí định tuyến hoặc một chỉ số riêng. Nhiều tuyến cáp song song giữa hai router có thể yêu cầu **đa đồ thị kèm ID liên kết**, thay vì ma trận nhị phân chỉ nói “có kết nối”.
+In networks, vertices are routers/devices and edges are physical or logical links. Weights may be latency, routing cost, or custom metrics. Multiple parallel cables between two routers require a **multigraph with link IDs**, not a binary matrix saying only "connected."
 
-Các thao tác thường gặp:
+Common tasks:
 
-- Lấy hàng xóm trực tiếp của router để xem tuyến ra.
-- Kiểm tra khả đạt khi một kết nối mất.
-- Tính đường đi ít cạnh hoặc đường đi theo chi phí.
-- Cập nhật cạnh khi topology thay đổi.
+- Fetch direct neighbors of a router for outgoing routes.
+- Check reachability after a link outage.
+- Compute min-hop or min-cost paths.
+- Update edges as topology changes.
 
-Với mạng lớn và thưa, danh sách kề/CSR thường thuận lợi cho duyệt, trong khi một ma trận bitset có thể hợp lý cho một vùng nhỏ cần kiểm tra kết nối dày. Không được đồng nhất “có cạnh trong đồ thị” với “thực tế có thể gửi được thông điệp ngay”: chính sách firewall, trạng thái đường truyền và giao thức có thể cần mô hình thêm.
+For large sparse networks, adjacency lists/CSR suit traversals, while a bitset matrix may help small regions needing dense connectivity checks. Never equate "edge exists in graph" with "packets can actually be delivered immediately": firewalls, link states, and protocols may impose additional constraints.
 
-### 16.3. Quan hệ theo dõi trên mạng xã hội
+### 16.3. Social Network Follow Graphs
 
-Một quan hệ A theo dõi B là cung có hướng A→B. Việc xem “A đang theo dõi ai?” tương ứng với danh sách đi ra; “ai theo dõi B?” là truy vấn cạnh đi vào. Nếu cả hai truy vấn phổ biến, hệ thống có thể duy trì **hai chỉ mục** hoặc hai hướng ánh xạ.
+"A follows B" is a directed arc A→B. Querying "who does A follow?" reads outgoing lists; "who follows B?" queries incoming arcs. If both queries are frequent, systems often maintain **two indices** or bidirectional maps.
 
-Với hàng triệu người dùng, hầu hết người dùng không theo dõi tất cả những người khác. Một ma trận n×n đầy đủ sẽ có rất nhiều ô 0. Cấu trúc thưa hoặc chỉ mục DB thường thích hợp hơn. Tuy vậy, dữ liệu quyền riêng tư và trạng thái tài khoản còn đặt ra các quy tắc truy cập không được suy chỉ từ hình học của đồ thị.
+With millions of users, most users follow only a tiny fraction of others. A full \(n\times n\) matrix would be overwhelmingly zeros. Sparse structures or DB indices fit better. Privacy rules and account status also govern access beyond graph topology alone.
 
-### 16.4. Cơ sở dữ liệu quan hệ và bảng cạnh
+### 16.4. Relational Databases and Edge Tables
 
-Một cách lưu đồ thị có hướng trong cơ sở dữ liệu quan hệ là bảng:
+One way to store a directed graph in a relational database is an edge table:
 
 ~~~sql
 CREATE TABLE graph_edges (
@@ -1250,46 +1250,46 @@ CREATE TABLE graph_edges (
 );
 ~~~
 
-Cấu trúc này mô tả **một cung cho mỗi cặp source_id,target_id** trong ví dụ, nên PRIMARY KEY trên cặp không cho phép cạnh song song. Nếu cần đa đồ thị, có thể dùng **edge_id** riêng và thay ràng buộc khóa theo đặc tả. Nếu bảng đỉnh tồn tại, nên dùng ràng buộc khóa ngoại phù hợp để ngăn cạnh trỏ tới đỉnh không tồn tại.
+This enforces **at most one arc per `(source_id, target_id)` pair** via the primary key, disallowing parallel edges. For multigraphs, use a dedicated **edge_id** and adjust key constraints per spec. If a vertices table exists, add foreign keys to prevent dangling endpoints.
 
-Chỉ mục theo source_id giúp tìm các cung đi ra nhanh hơn so với quét toàn bảng trong nhiều hệ CSDL; để tìm cung đi vào nhanh, có thể cần chỉ mục theo target_id. **Bảng cạnh trong DB không bắt buộc được lưu vật lý như một danh sách kề**; các chỉ mục và kế hoạch truy vấn mới quyết định cách dữ liệu được truy cập.
+Indexing `source_id` speeds outgoing arc queries over full table scans; querying incoming arcs quickly may warrant indexing `target_id`. **A DB edge table is not physically stored as an in-RAM adjacency list**; indices and query plans dictate physical access.
 
-### 16.5. Đồ thị chờ tài nguyên trong hệ điều hành
+### 16.5. OS Resource Wait-For Graphs
 
-Một mô hình **wait-for graph** có thể đặt các tiến trình làm đỉnh; cung P→Q biểu thị P đang đợi tài nguyên do Q giữ. Trong những mô hình tài nguyên phù hợp, chu trình chờ có thể chỉ ra bế tắc cần điều tra. Tuy nhiên, khi có nhiều loại tài nguyên, nhiều bản sao hoặc quy tắc cấp phát phức tạp, việc phát hiện deadlock cần mô hình đầy đủ hơn, không thể khẳng định mọi chu trình của mọi đồ thị quan hệ đều là deadlock thật.
+A **wait-for graph** models processes as vertices; arc P→Q indicates P waits for a resource held by Q. In single-instance resource models, a cycle indicates a deadlock worth investigating. Yet with multiple resource types, multiple instances, or complex allocation rules, deadlock detection requires richer models; not every cycle in every relation graph implies a real deadlock.
 
-Đồ thị chờ có thể thay đổi liên tục khi hệ điều hành cấp/thu hồi tài nguyên. Danh sách kề động thuận tiện cho thay đổi cạnh; một ma trận kề nhỏ có thể thuận tiện cho phân tích một snapshot với số tiến trình đã được giới hạn.
+Wait-for graphs mutate rapidly as the OS grants/releases resources. Dynamic adjacency lists handle edge churn easily; a small matrix may suit analyzing a bounded-process snapshot.
 
-### 16.6. Lưới, bản đồ và đường đi
+### 16.6. Grids, Maps, and Pathfinding
 
-Một lưới n ô có mỗi ô kề tối đa bốn ô theo quy tắc đi lên/xuống/trái/phải. Tổng số cạnh chỉ tỷ lệ với số ô, nên đồ thị thường thưa dù n có thể rất lớn.
+An n-cell grid gives each cell at most four neighbors (up/down/left/right). Total edges scale linearly with cell count, so the graph is sparse even for huge n.
 
-Đôi khi không cần lưu **bất kỳ danh sách kề hoặc ma trận kề nào**: có thể tính hàng xóm từ tọa độ ô theo quy tắc khi cần. Đây là **biểu diễn đồ thị ngầm (implicit graph)**. Nó có thể tiết kiệm bộ nhớ nếu quan hệ kề được sinh nhanh, nhưng chi phí lấy hàng xóm tùy phép tính và chướng ngại vật.
+Often no **explicit adjacency list or matrix** is stored at all: neighbors are computed on demand from grid coordinates. This is an **implicit graph representation**. It saves memory when adjacency rules are cheap to evaluate, though neighbor cost depends on calculation and obstacle checks.
 
-Tình huống này cho thấy danh sách kề và ma trận kề là hai lựa chọn phổ biến, **không phải toàn bộ các cách biểu diễn đồ thị**.
+This shows adjacency lists and matrices are two common choices, **not the only ways to represent graphs**.
 
-## 17. Kiểm tra chất lượng dữ liệu đồ thị và kiểm thử
+## 17. Graph Data Quality Checks and Testing
 
-Khi một ứng dụng đọc đồ thị từ JSON, CSV, cơ sở dữ liệu hoặc một dịch vụ mạng, cần xác minh dữ liệu trước khi chạy thuật toán.
+When an app ingests a graph from JSON, CSV, a database, or a network service, validate the data before running algorithms.
 
-### 17.1. Bộ điều kiện kiểm tra
+### 17.1. Validation Checklist
 
-Với đồ thị vô hướng đơn không khuyên và các nhãn đã cho:
+For an undirected, simple, loopless graph with given labels:
 
-1. **Danh sách đỉnh không trùng** và các ID được giải mã nhất quán.
-2. **Cạnh chỉ tham chiếu đỉnh tồn tại**; không có đầu mút “mồ côi”.
-3. **Không có khuyên** nếu kiểu đồ thị cấm.
-4. **Không có cạnh trùng** hoặc có chính sách hợp lệ để loại trùng.
-5. **Quan hệ kề đối xứng** trong đồ thị vô hướng.
-6. **Đỉnh cô lập vẫn được lưu**, dù không có cạnh.
-7. **Ma trận vuông n×n**, đúng thứ tự đỉnh, đúng kiểu ô.
-8. Nếu có trọng số, **không đánh đồng 0 và cạnh vắng mặt**.
-9. Nếu dữ liệu đổi liên tục, mỗi lần duyệt phải có **hợp đồng nhất quán** rõ.
-10. Nếu có metadata cạnh, chuyển đổi phải giữ thông tin nào và có làm mất thuộc tính nào?
+1. **Unique vertex labels** and consistent ID decoding.
+2. **Edges reference existing vertices only**; no "orphan" endpoints.
+3. **No self-loops** if forbidden by graph type.
+4. **No duplicate edges** or an explicit deduplication policy.
+5. **Symmetric adjacency** for undirected graphs.
+6. **Isolated vertices retained**, even with zero edges.
+7. **Square n×n matrix**, matching vertex order and cell types.
+8. For weighted graphs, **never conflate weight 0 with absent edge**.
+9. Under concurrent updates, each traversal has an explicit **consistency contract**.
+10. With edge metadata, verify conversions preserve required attributes without silent loss.
 
-### 17.2. Kiểm thử chuyển đổi hai chiều
+### 17.2. Round-Trip Conversion Testing
 
-Một tính chất kiểm thử hữu ích: với mọi đồ thị đầu vào hợp lệ thuộc kiểu **vô hướng đơn, không khuyên**, chuyển từ danh sách kề sang ma trận rồi chuyển ngược phải trả về **cùng tập hàng xóm**:
+A useful property test: for any valid **undirected simple loopless** input graph, converting adjacency list → matrix → adjacency list must recover **the exact same neighbor sets**:
 
 ~~~python
 vertices = ["A", "B", "C", "D", "E"]
@@ -1304,90 +1304,90 @@ assert len(decoded) == len(vertices)
 assert sum(map(len, decoded.values())) == 2 * len(edges)
 ~~~
 
-Đẳng thức về tổng bậc áp dụng vì ví dụ không có cạnh trùng và không có khuyên. Đối với một bộ dữ liệu khác, nếu danh sách cạnh nguồn có bản ghi trùng nhưng build đã dùng set để gộp trùng, thì **len(edges) không còn là số cạnh phân biệt**; phải so sánh với số cạnh sau chuẩn hóa.
+The degree-sum equality holds because the example has no duplicate edges and no self-loops. If another dataset has duplicate edges merged by `build`, then `len(edges)` is no longer distinct edge count; compare against normalized distinct edges.
 
-### 17.3. Bộ ca biên tối thiểu
+### 17.3. Minimal Edge-Case Suite
 
-| Trường hợp | Danh sách kề đúng | Ma trận kề đúng |
+| Case | Valid adjacency list | Valid adjacency matrix |
 | --- | --- | --- |
-| Không có đỉnh | {} hoặc [] | Ma trận 0×0 |
-| Một đỉnh cô lập | A: [] | [0] |
-| Hai đỉnh không nối | A: [], B: [] | 2×2 toàn 0 |
-| Hai đỉnh có một cạnh vô hướng | A:[B], B:[A] | M[A][B]=M[B][A]=1 |
-| Một cung A→B | A:[B], B:[] | M[A][B]=1, M[B][A]=0 |
-| Một khuyên A→A được phép | A:[A] | M[A][A]=1 |
-| Hai cạnh song song A–B | Hai mục hoặc hai bản ghi có ID | Ma trận nhị phân **không đủ** để giữ số cạnh |
-| Một cạnh trọng số 0 | Mục hàng xóm có weight=0 | Ô có giá trị 0 và sentinel khác cho cạnh vắng mặt |
+| Zero vertices | `{}` or `[]` | 0×0 matrix |
+| One isolated vertex | `A: []` | `[0]` |
+| Two disconnected vertices | `A: [], B: []` | 2×2 all zeros |
+| Two vertices with one undirected edge | `A:[B], B:[A]` | `M[A][B]=M[B][A]=1` |
+| One directed arc A→B | `A:[B], B:[]` | `M[A][B]=1, M[B][A]=0` |
+| One permitted self-loop A→A | `A:[A]` | `M[A][A]=1` |
+| Two parallel edges A–B | Two entries or ID-tagged records | Binary matrix is **insufficient** to preserve count |
+| One weight-0 edge | Neighbor entry with weight=0 | Cell value 0 and distinct sentinel for absent |
 
-Những trường hợp này giúp phát hiện lỗi **mất đỉnh cô lập**, **quên cạnh ngược**, **bỏ cạnh trọng số 0** và **làm mất cạnh trùng**.
+These cases catch bugs like **dropping isolated vertices**, **forgetting reverse edges**, **ignoring weight-0 edges**, and **dropping parallel edges**.
 
-### 17.4. Lỗi phổ biến trong chương trình
+### 17.4. Common Programming Bugs
 
-Một lỗi đáng chú ý ở Python:
+A notable Python pitfall:
 
 ~~~python
 n = 3
 wrong = [[0] * n] * n
 wrong[0][1] = 1
-assert wrong[1][1] == 1  # Bị sửa ngoài ý muốn!
+assert wrong[1][1] == 1  # Mutated unintentionally!
 
 correct = [[0] * n for _ in range(n)]
 correct[0][1] = 1
 assert correct[1][1] == 0
 ~~~
 
-Các hàng trong wrong đều tham chiếu cùng một list. Đây là lỗi của **cách cấp phát dữ liệu**, không liên quan đến lý thuyết đồ thị nhưng có thể phá hỏng mọi kết quả phân tích tiếp theo.
+Rows in `wrong` share references to the same list. This is an **allocation bug**, unrelated to graph theory, that corrupts every subsequent analysis.
 
-Một lỗi khác là ghi đè biến nhãn đỉnh bằng chỉ số, rồi dùng nhầm nhãn như vị trí mảng; nên giữ ánh xạ **index** và **vertices** rõ ràng. Với đồ thị có hướng, cần tránh tự động thêm cung ngược; với đồ thị vô hướng, cần tránh chỉ thêm một chiều.
+Another bug is overwriting a vertex label variable with its integer index, then mixing labels and array positions; keep `index` and `vertices` mappings distinct. For directed graphs, avoid accidentally adding reverse arcs; for undirected graphs, avoid adding only one direction.
 
-### 17.5. Không chạy benchmark trên một loại đồ thị duy nhất
+### 17.5. Do Not Benchmark on One Graph Class Alone
 
-Khi so sánh tốc độ hai biểu diễn, nên dùng nhiều lớp dữ liệu:
+When comparing speed across representations, test multiple graph families:
 
-- Đồ thị rỗng, cây, chuỗi dài, lưới, sao, các thành phần tách biệt.
-- Đồ thị thưa và dày ở cùng n.
-- Đồ thị có một số đỉnh bậc rất lớn và nhiều đỉnh bậc thấp.
-- Đồ thị có hướng, có trọng số hoặc có cạnh trùng nếu ứng dụng hỗ trợ.
-- Workload thiên về kiểm tra cạnh, duyệt hàng xóm, BFS/DFS hoặc cập nhật.
-- Nhiều quy mô n và m; đo bộ nhớ thật cùng thời gian sau khi kiểm tra kết quả đúng.
+- Empty graphs, trees, long chains, grids, stars, disconnected components.
+- Sparse and dense graphs at identical n.
+- Graphs with a few high-degree hubs and many low-degree vertices.
+- Directed, weighted, or multigraph inputs if supported.
+- Workloads emphasizing edge checks, neighbor scans, BFS/DFS, or updates.
+- Varying scales of n and m; measure real memory alongside time after verifying correctness.
 
-Mục tiêu là đánh giá cấu trúc theo **mẫu dữ liệu và thao tác dự kiến**, không chỉ theo một ví dụ tình cờ thuận lợi.
+Evaluate structures against **expected data patterns and operations**, not one accidentally favorable sample.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-| Ngộ nhận | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why inaccurate | Correct understanding |
 | --- | --- | --- |
-| “Danh sách kề lúc nào cũng là list” | Có thể tổ chức theo set, dict, mảng nén hoặc CSR | Khái niệm là lưu hàng xóm theo từng đỉnh |
-| “Một cạnh vô hướng chỉ được ghi một lần trong danh sách kề” | Nếu lưu danh sách hàng xóm ở mỗi đầu, cạnh u–v xuất hiện ở Adj[u] và Adj[v] | Phân biệt edge list với adjacency list; chuẩn hóa cách đếm |
-| “Ma trận kề luôn đối xứng” | Đồ thị có hướng không đòi cung ngược lại | Đối xứng là tính chất của ma trận đồ thị vô hướng |
-| “Đường chéo phải luôn bằng 0” | Nếu đồ thị cho phép khuyên, ô đường chéo có thể là 1 hoặc thông tin cạnh | Nêu rõ có cho phép khuyên không |
-| “M[i][j]=0 luôn nghĩa không có cạnh” | Trọng số 0 có thể là một cạnh hợp lệ | Tách sự hiện diện cạnh khỏi giá trị trọng số |
-| “Ma trận dùng ít bộ nhớ vì chỉ có số 0 và 1” | Ma trận đầy đủ cần \(n^2\) ô dù chỉ có vài cạnh | Xét số đỉnh, độ thưa và kiểu lưu bit/byte/object |
-| “Danh sách kề luôn kiểm tra cạnh chậm” | Set/dict có tra cứu thành viên trung bình nhanh theo hash | Phân biệt list tuyến tính với set/dict |
-| “Duyệt BFS luôn \(O(n+m)\)” | Với ma trận đầy đủ, lấy hàng xóm thường quét n cột mỗi đỉnh | Nêu biểu diễn: \(O(n+m)\) với danh sách kề, \(O(n^2)\) worst-case với ma trận |
-| “Ma trận và danh sách kề có thứ tự BFS như nhau” | Thứ tự hàng xóm có thể khác nhau | So sánh tính chất đầu ra cần bảo toàn, không chỉ thứ tự |
-| “Một đỉnh không có cạnh có thể bỏ qua” | Đỉnh cô lập vẫn thuộc V và là một thành phần riêng | Lưu tất cả đỉnh, kể cả danh sách hàng xóm rỗng |
-| “Thêm cạnh vào set không bao giờ mất thông tin” | Set gộp các mục trùng nhau | Không dùng set đơn giản nếu cạnh song song có ý nghĩa |
-| “Một ma trận Boolean mã hóa mọi đa đồ thị” | Ô 0/1 chỉ cho biết có cạnh, không lưu số lượng/ID cạnh | Dùng edge records hoặc ma trận chứa danh sách/count theo yêu cầu |
-| “Ma trận luôn thích hợp với đồ thị dày” | Còn phụ thuộc workload, metadata và bố trí bộ nhớ | Đánh giá truy vấn, độ dày, bộ nhớ và phép đo thực tế |
-| “Mảng 2D Python tạo bằng nhân list là an toàn” | Nhân list ngoài có thể chia sẻ tham chiếu hàng | Dùng list comprehension tạo mỗi hàng riêng |
-| “Mọi ma trận có thể lưu bằng cùng một kiểu ô” | Ma trận Boolean, ma trận trọng số, ma trận số cạnh và ma trận khoảng cách có nghĩa khác nhau | Xác định loại ma trận và sentinel phù hợp |
-| “Có cạnh thì chắc chắn có thể liên lạc” | Mô hình đồ thị có thể bỏ qua trạng thái mạng, quyền và lỗi | Xác định ý nghĩa cạnh theo nghiệp vụ |
-| “Cứ lưu CSR là có thể thêm cạnh nhanh” | CSR nén liền mạch, chèn có thể phải dịch mảng | CSR tốt cho dữ liệu ít thay đổi; đồ thị động có thể cần cấu trúc khác |
+| "An adjacency list is always a `list`." | Can use sets, dicts, packed arrays, or CSR | Concept means grouping neighbors per vertex |
+| "An undirected edge appears only once in an adjacency list." | Per-endpoint neighbor lists store u–v in both `Adj[u]` and `Adj[v]` | Distinguish edge list from adjacency list; count cleanly |
+| "Adjacency matrices are always symmetric." | Directed graphs need not have reverse arcs | Symmetry is a property of undirected matrices |
+| "The diagonal must always be 0." | Self-loops place 1 or edge info on the diagonal | State explicitly whether self-loops are allowed |
+| "`M[i][j]=0` always means no edge." | Weight 0 can be a valid edge | Separate edge presence from numeric weight |
+| "A matrix uses little memory because it holds only 0s and 1s." | Full matrices require \(n^2\) cells even with few edges | Account for vertex count, sparsity, and bit/byte/object storage |
+| "Adjacency lists always check edges slowly." | Set/dict neighbors give fast average membership | Distinguish linear lists from sets/dicts |
+| "BFS is always \(O(n+m)\)." | Full matrices scan n columns per vertex | State representation: \(O(n+m)\) list vs. \(O(n^2)\) worst-case matrix |
+| "Matrix and adjacency list yield identical BFS orders." | Neighbor ordering may differ | Compare invariants required, not arbitrary tie orders |
+| "A vertex with no edges can be omitted." | Isolated vertices still belong to V as components | Store every vertex, including empty neighbor lists |
+| "Adding edges to a set never loses data." | Sets merge duplicates | Avoid plain sets if parallel edges carry meaning |
+| "A Boolean matrix encodes any multigraph." | 0/1 flags presence only, losing multiplicity/IDs | Use edge records or list/count cells as needed |
+| "Matrices are always best for dense graphs." | Depends on workload, metadata, and layout | Weigh query mix, density, memory, and benchmarks |
+| "Creating a 2D Python matrix by list multiplication is safe." | Outer multiplication shares row references | Use list comprehension per row |
+| "Every matrix uses the same cell semantics." | Boolean, weight, edge-count, and distance matrices differ | Define matrix kind and sentinels explicitly |
+| "Having an edge guarantees communication works." | Graph topology ignores firewalls, link state, and rules | Define domain semantics of edges |
+| "CSR supports fast edge insertions." | CSR is tightly packed; insertions shift arrays | CSR suits static data; dynamic graphs need other structures |
 
-## 19. Bài tập tự luyện và hướng giải
+## 19. Self-Practice Exercises and Guided Solutions
 
-### Bài tập 1 — Chuyển đồ thị vô hướng sang hai biểu diễn
+### Exercise 1 — Converting an Undirected Graph to Both Representations
 
-Cho \(V=\{P,Q,R,S\}\) và:
+Given \(V=\{P,Q,R,S\}\) and:
 
 \[
 E=\{\{P,Q\},\{Q,R\},\{R,S\}\}.
 \]
 
-Hãy viết danh sách kề và ma trận kề theo thứ tự P, Q, R, S.
+Write the adjacency list and adjacency matrix ordered P, Q, R, S.
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 P: [Q]
@@ -1403,19 +1403,19 @@ S: [R]
 | **R** | 0 | 1 | 0 | 1 |
 | **S** | 0 | 0 | 1 | 0 |
 
-Tổng bậc \(1+2+2+1=6=2m\) với m=3. Ma trận đối xứng và đường chéo bằng 0.
+Degree sum \(1+2+2+1=6=2m\) for m=3. Matrix is symmetric with 0s on the diagonal.
 
-### Bài tập 2 — Vì sao không bỏ đỉnh cô lập?
+### Exercise 2 — Why Not Drop Isolated Vertices?
 
-Thêm đỉnh T vào đồ thị bài 1, nhưng không thêm cạnh. Danh sách kề và ma trận thay đổi thế nào?
+Add vertex T to Exercise 1's graph with no edges. How do the adjacency list and matrix change?
 
-**Đáp án:** Danh sách kề phải có mục **T: []**. Ma trận phải thêm một hàng và một cột toàn 0 theo thứ tự mới P,Q,R,S,T. Nếu bỏ T khỏi cấu trúc vì không có cạnh, số đỉnh và kết quả đếm thành phần liên thông sẽ sai. Đồ thị mới có hai thành phần: \(\{P,Q,R,S\}\) và \(\{T\}\).
+**Answer:** The adjacency list must include **T: []**. The matrix must add an all-zero row and column for P,Q,R,S,T order. Omitting T because it has no edges breaks vertex counts and connected-component counts. The new graph has two components: \(\{P,Q,R,S\}\) and \(\{T\}\).
 
-### Bài tập 3 — Đồ thị có hướng
+### Exercise 3 — Directed Graph
 
-Cho các cung \(P\to Q\), \(P\to R\), \(R\to P\) trên bốn đỉnh P,Q,R,S. Hãy viết danh sách đi ra, ma trận và bậc vào/bậc ra của P.
+Given arcs \(P\to Q\), \(P\to R\), \(R\to P\) on P,Q,R,S, write the outgoing list, matrix, and P's in-degree/out-degree.
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 P: [Q, R]
@@ -1431,11 +1431,11 @@ S: []
 | **R** | 1 | 0 | 0 | 0 |
 | **S** | 0 | 0 | 0 | 0 |
 
-P có bậc ra 2 và bậc vào 1. Không tự thêm cung Q→P vì đó là đồ thị có hướng.
+P has out-degree 2 and in-degree 1. Do not add Q→P because the graph is directed.
 
-### Bài tập 4 — BFS trên cùng đồ thị có thể có nhiều thứ tự
+### Exercise 4 — BFS on the Same Graph Can Yield Multiple Orders
 
-Với đồ thị A-B-C-D-E ở mục 2, hãy thực hiện BFS từ C với danh sách hàng xóm đã cho theo thứ tự:
+For Section 2's graph A-B-C-D-E, run BFS from C using these neighbor orders:
 
 ~~~text
 A: [B,C]
@@ -1445,19 +1445,19 @@ D: [C]
 E: []
 ~~~
 
-**Đáp án:** BFS từ C theo thứ tự hàng xóm đó cho **C, A, B, D**; E không đạt tới được. Khoảng cách từ C là 0 cho C; 1 cho A,B,D; không xác định đường đi tới E. Nếu đổi thứ tự hàng xóm của C, thứ tự của A/B/D có thể đổi nhưng khoảng cách và tập đạt tới không đổi.
+**Answer:** BFS from C yields **C, A, B, D**; E is unreachable. Distances from C are 0 for C; 1 for A,B,D; undefined to E. Changing C's neighbor order may permute A/B/D, while distances and reachable vertices stay unchanged.
 
-### Bài tập 5 — Độ phức tạp trên đồ thị hình sao
+### Exercise 5 — Complexity on a Star Graph
 
-Một đồ thị hình sao có n≥2 đỉnh, một đỉnh trung tâm nối với n−1 đỉnh lá. Hãy so sánh bộ nhớ và thời gian lấy hàng xóm cho trung tâm/lá.
+A star graph has n≥2 vertices: one center connected to n−1 leaves. Compare memory and neighbor-listing time for center vs. leaf.
 
-**Hướng giải:** Có m=n−1 cạnh. Danh sách kề có \(\Theta(n+m)=\Theta(n)\) mục; ma trận đầy đủ có \(\Theta(n^2)\) ô. Với danh sách kề, liệt kê hàng xóm trung tâm tốn \(\Theta(n)\), liệt kê hàng xóm của một lá tốn \(\Theta(1)\). Với ma trận thường, quét hàng ở cả hai loại đỉnh tốn \(\Theta(n)\). Cả hai biểu diễn đều cho phép tìm đúng hàng xóm; chi phí đọc dữ liệu khác nhau.
+**Hint:** There are m=n−1 edges. Adjacency list uses \(\Theta(n+m)=\Theta(n)\) entries; full matrix uses \(\Theta(n^2)\) cells. With adjacency lists, listing the center's neighbors takes \(\Theta(n)\), while listing a leaf's neighbor takes \(\Theta(1)\). With a standard matrix, scanning a row takes \(\Theta(n)\) for both. Both yield the exact same neighbors; read costs differ.
 
-### Bài tập 6 — Cạnh trọng số bằng 0
+### Exercise 6 — Weight-0 Edges
 
-Một đồ thị có cạnh A–B trọng số 0, A–C trọng số 7 và **không có** cạnh B–C. Vì sao ma trận dùng số 0 cho cạnh vắng mặt là không đủ? Hãy đề xuất biểu diễn.
+A graph has edge A–B weight 0, A–C weight 7, and **no** B–C edge. Why is using 0 for missing edges in a matrix insufficient? Propose a representation.
 
-**Đáp án:** Nếu dùng 0 cho cả “không cạnh” lẫn “cạnh trọng số 0”, ô AB không phân biệt được với BC. Có thể dùng **None** cho cạnh vắng mặt và lưu trọng số số học trực tiếp:
+**Answer:** Using 0 for both "no edge" and "weight 0" makes cell AB indistinguishable from BC. Use **`None`** for absent edges and store numeric weights directly:
 
 ~~~text
           A      B      C
@@ -1466,17 +1466,17 @@ B         0    None   None
 C         7    None   None
 ~~~
 
-Nếu các khuyên trọng số 0 được phép, đường chéo cũng cần được mô tả rõ thay vì tự hiểu 0 là khoảng cách tới chính nó.
+If weight-0 self-loops are permitted, explicitly define the diagonal rather than assuming 0 means distance to self.
 
-### Bài tập 7 — Cạnh song song
+### Exercise 7 — Parallel Edges
 
-Có hai tuyến cáp khác nhau nối A và B, mang ID line_1 và line_2. Hãy so sánh danh sách kề dạng set, ma trận Boolean, ma trận đếm và danh sách bản ghi cạnh.
+Two distinct cables link A and B, carrying IDs `line_1` and `line_2`. Compare a set adjacency list, Boolean matrix, count matrix, and edge-record list.
 
-**Đáp án:** Set {B} và ma trận Boolean M[A][B]=1 chỉ giữ **sự tồn tại kết nối**, mất số lượng và ID. Ma trận đếm có thể lưu 2 nhưng vẫn mất từng ID. Danh sách bản ghi cạnh như (A,B,line_1), (A,B,line_2) hoặc danh sách kề chứa các bản ghi có ID giữ được cả hai tuyến. Chọn theo yêu cầu thao tác trên từng cáp.
+**Answer:** Set `{B}` and Boolean matrix `M[A][B]=1` record only **connectivity**, losing multiplicity and IDs. A count matrix stores 2 yet still loses individual IDs. Edge records like `(A,B,line_1), (A,B,line_2)` or adjacency lists of ID-tagged records preserve both lines. Pick based on per-line operations needed.
 
-### Bài tập 8 — Đếm số cạnh từ ma trận
+### Exercise 8 — Counting Edges from a Matrix
 
-Cho ma trận vô hướng nhị phân:
+Given an undirected binary matrix:
 
 ~~~text
 0 1 1 0
@@ -1485,19 +1485,19 @@ Cho ma trận vô hướng nhị phân:
 0 0 1 0
 ~~~
 
-Có bao nhiêu cạnh và bậc của mỗi đỉnh?
+How many edges exist, and what is each vertex's degree?
 
-**Đáp án:** Tổng từng hàng là 2,2,3,1; tổng các ô bằng 8. Mỗi cạnh được đếm hai lần trong ma trận đối xứng, nên m=8/2=4. Bậc từng đỉnh lần lượt là 2,2,3,1. Công thức chia hai áp dụng cho đồ thị vô hướng đơn không khuyên như ví dụ này.
+**Answer:** Row sums are 2, 2, 3, 1; total cell sum is 8. Each edge is counted twice in the symmetric matrix, so m=8/2=4. Vertex degrees are 2, 2, 3, 1. Dividing by two applies to simple loopless undirected graphs like this.
 
-### Bài tập 9 — Độ phức tạp của BFS
+### Exercise 9 — BFS Complexity
 
-Có n=5.000 đỉnh và m=8.000 cạnh vô hướng. Hãy nêu cận thời gian BFS để duyệt toàn bộ đồ thị nếu dùng danh sách kề và ma trận đầy đủ, theo mô hình mỗi mục hàng xóm hoặc ô ma trận được kiểm tra với chi phí hằng số.
+Given n=5,000 vertices and m=8,000 undirected edges, state BFS time bounds for traversing the entire graph using an adjacency list vs. a full matrix, assuming constant cost per neighbor entry or matrix cell check.
 
-**Đáp án:** Danh sách kề có cận \(O(n+m)\). Với số liệu đã cho, thuật toán đi qua 5.000 đỉnh và 16.000 mục hàng xóm (mỗi cạnh vô hướng được lưu hai chiều), tức khoảng 21.000 lượt xử lý cơ bản theo cách đếm này. Ma trận đầy đủ có cận \(O(n^2)\); khi duyệt toàn bộ đồ thị, các hàng chứa tổng cộng \(5.000^2=25.000.000\) ô cần kiểm tra. Những số cụ thể chỉ biểu thị quy mô công việc theo mô hình, **không phải thời gian mili giây**. Ký hiệu Big-O mô tả tốc độ tăng khi kích thước thay đổi, không nên viết \(O(13.000)\) thay cho số thao tác của một đầu vào cố định. Cần xét hằng số, kiểu lưu và phần cứng để dự đoán thời gian thật.
+**Answer:** Adjacency list has bound \(O(n+m)\). With these counts, the algorithm processes 5,000 vertices and 16,000 neighbor entries (each undirected edge stored twice), totaling ~21,000 basic inspections under this count. Full matrix has bound \(O(n^2)\); traversing the whole graph scans \(5,000^2=25,000,000\) cells. Concrete counts reflect modeled work, **not milliseconds**. Big-O describes growth rates as sizes scale; never write \(O(13,000)\) for fixed-input operation counts. Constants, storage format, and hardware govern actual wall time.
 
-### Bài tập 10 — Sửa lỗi tạo ma trận Python
+### Exercise 10 — Fixing Python Matrix Creation Bug
 
-Một người viết:
+Someone writes:
 
 ~~~python
 n = 4
@@ -1505,9 +1505,9 @@ matrix = [[False] * n] * n
 matrix[0][1] = True
 ~~~
 
-Tại sao tất cả các hàng có thể có ô cột 1 bằng True, và sửa thế nào?
+Why can column 1 become `True` across every row, and how do we fix it?
 
-**Đáp án:** Phép nhân list ngoài sao chép **tham chiếu tới cùng list hàng**, không tạo n list độc lập. Sửa:
+**Answer:** Outer list multiplication copies **references to the same row list**, not n independent lists. Fix:
 
 ~~~python
 matrix = [[False] * n for _ in range(n)]
@@ -1515,17 +1515,17 @@ matrix[0][1] = True
 assert matrix[1][1] is False
 ~~~
 
-Khi biểu diễn đồ thị vô hướng, thêm một phép gán khác cho matrix[1][0] nếu cạnh 0–1 là vô hướng, để giữ tính đối xứng.
+When modeling undirected graphs, also set `matrix[1][0]` for undirected edge 0–1 to preserve symmetry.
 
-### Bài tập 11 — Chọn biểu diễn cho hệ phụ thuộc
+### Exercise 11 — Choosing a Representation for a Dependency System
 
-Một hệ build có 100.000 tác vụ nhưng mỗi tác vụ phụ thuộc trực tiếp vào khoảng vài tác vụ khác. Hệ thường xuyên cần tìm “những tác vụ nào được mở khóa khi tác vụ u hoàn thành?” và chạy sắp xếp tô pô. Nên ưu tiên biểu diễn nào?
+A build system has 100,000 tasks, each directly depending on only a few others. It frequently checks "which tasks unlock when task u finishes?" and runs topological sort. Which representation should be preferred?
 
-**Gợi ý:** Danh sách kề đi ra theo quy ước “u phải chạy trước v” phù hợp vì đồ thị thưa, cần duyệt các cung thực có và thuật toán tô pô theo Kahn có độ phức tạp \(O(n+m)\) với danh sách kề. Nếu dùng ma trận n×n đầy đủ sẽ cần khoảng \(10^{10}\) ô, dù rất ít cạnh. Nếu cần tra bậc vào nhanh, có thể lưu indegree trong một mảng riêng và cập nhật khi thêm/xóa cung.
+**Hint:** Outgoing adjacency lists under "u must run before v" fit because the graph is sparse, needs to scan actual outgoing arcs, and Kahn's topological sort runs in \(O(n+m)\) with adjacency lists. A full \(n\times n\) matrix would require ~\(10^{10}\) cells despite very few edges. To check in-degrees quickly, store `indegree` in a separate array updated on arc additions/deletions.
 
-### Bài tập 12 — Một ma trận không nhất thiết là ma trận kề
+### Exercise 12 — A Matrix Is Not Necessarily an Adjacency Matrix
 
-Một người thấy ma trận:
+Someone sees the matrix:
 
 ~~~text
 0  5  7
@@ -1533,28 +1533,28 @@ Một người thấy ma trận:
 7  2  0
 ~~~
 
-và kết luận đây là “ma trận kề” của ba đỉnh nối với nhau, cạnh có trọng số đúng như các số. Nhận định chắc chắn đúng không?
+and concludes it is the "adjacency matrix" of three interconnected vertices with edge weights equal to those numbers. Is this claim definitely true?
 
-**Đáp án:** Không thể kết luận chỉ từ con số. Nó có thể là **ma trận khoảng cách ngắn nhất** của một đồ thị khác, ma trận chi phí, ma trận trọng số cạnh trực tiếp hoặc một bảng số liệu bất kỳ. Ngay cả khi xác định đó là ma trận trọng số kề, phải nêu rõ **0 trên đường chéo** nghĩa không có khuyên, có khuyên trọng số 0 hay được gán theo quy tắc riêng. Ngữ nghĩa phải đến từ hợp đồng dữ liệu.
+**Answer:** Cannot conclude from numbers alone. It could be a **shortest-path distance matrix** of another graph, a cost matrix, direct edge weights, or an arbitrary table. Even if confirmed as a weighted adjacency matrix, one must specify whether **0 on the diagonal** means no self-loops, weight-0 self-loops, or a special convention. Semantics come from the data contract.
 
-### Bài tập 13 — Chứng minh tính tương đương của hai biểu diễn
+### Exercise 13 — Proving Equivalence of Both Representations
 
-Cho một đồ thị vô hướng đơn không khuyên. Hãy phát biểu và chứng minh điều kiện để chuyển từ danh sách kề sang ma trận kề và trở lại không làm thay đổi đồ thị.
+For an undirected simple loopless graph, state and prove the condition ensuring converting adjacency list → matrix → adjacency list leaves the graph unchanged.
 
-**Gợi ý:** Cố định ánh xạ song ánh giữa đỉnh và chỉ số. Đặt \(M[i][j]=1\) khi và chỉ khi \(v_j\in Adj[v_i]\). Do quan hệ kề đối xứng, ma trận đối xứng; đường chéo 0 do không có khuyên. Chuyển ngược bằng cách lấy tất cả \(v_j\) tại ô M[i][j]=1. Hai chiều xây dựng bảo toàn từng cặp đỉnh có cạnh, đồng thời giữ tập V gồm cả đỉnh cô lập. Thứ tự trong các list hàng xóm không nhất thiết được bảo toàn.
+**Hint:** Fix a bijection between vertices and indices. Set \(M[i][j]=1\) iff \(v_j\in Adj[v_i]\). By symmetric adjacency, the matrix is symmetric; diagonal is 0 since there are no self-loops. Reverse conversion collects all \(v_j\) where `M[i][j]=1`. Both directions preserve every edge pair and the full vertex set \(V\) including isolated vertices. Order inside neighbor lists is not necessarily preserved.
 
-## 20. Tổng kết
+## 20. Summary
 
-Một đồ thị gồm **đỉnh** và **cạnh**; danh sách kề và ma trận kề là hai cách mã hóa thông tin ấy:
+A graph consists of **vertices** and **edges**; adjacency lists and adjacency matrices are two ways to encode that information:
 
-- **Danh sách kề:** Với mỗi đỉnh, lưu các hàng xóm; trong đồ thị đơn thưa, tổng số mục tỷ lệ \(\Theta(n+m)\). Duyệt BFS/DFS toàn đồ thị có thể đạt \(O(n+m)\); kiểm tra một cạnh phụ thuộc cách lưu hàng xóm bằng list, set hay dạng khác.
-- **Ma trận kề:** Lưu một ô cho từng cặp đỉnh, dùng \(\Theta(n^2)\) ô. Kiểm tra cạnh trực tiếp theo chỉ số có thể đạt \(O(1)\), nhưng liệt kê hàng xóm một đỉnh bằng cách quét một hàng thường tốn \(O(n)\); BFS/DFS toàn đồ thị theo biểu diễn đầy đủ thường \(O(n^2)\).
-- **Đồ thị có hướng:** Không tự nhân đôi cung theo chiều ngược; phân biệt danh sách đi ra và đi vào, bậc ra và bậc vào.
-- **Đồ thị có trọng số:** Tách **không có cạnh** khỏi **cạnh trọng số 0**. Chọn kiểu dữ liệu và thuật toán theo điều kiện về trọng số.
-- **Đa đồ thị và khuyên:** Ma trận Boolean hoặc set hàng xóm có thể không giữ đủ số lượng, ID cạnh và quy tắc đếm bậc; cần cấu trúc giàu thông tin hơn.
-- **Đồ thị lớn, thưa, ít thay đổi:** CSR/CSC và những cách lưu thưa có thể tiết kiệm bộ nhớ và tăng hiệu quả duyệt theo khối.
-- **Đồ thị động:** Xem xét chi phí cập nhật, tính nhất quán, thứ tự chỉ số và các cạnh liên quan trước khi chọn biểu diễn.
+- **Adjacency lists:** store each vertex's neighbors; for sparse simple graphs, total entries scale as \(\Theta(n+m)\). Full-graph BFS/DFS reaches \(O(n+m)\); single-edge checks depend on whether neighbors use lists, sets, or another structure.
+- **Adjacency matrices:** allocate one cell per vertex pair, taking \(\Theta(n^2)\) slots. Direct indexed edge checks take \(O(1)\), while listing a vertex's neighbors scans a row in \(O(n)\); full-graph BFS/DFS on a full matrix typically costs \(O(n^2)\).
+- **Directed graphs:** do not duplicate arcs in reverse; separate outgoing and incoming lists, out-degrees and in-degrees.
+- **Weighted graphs:** separate **missing edges** from **weight-0 edges**. Choose data types and algorithms matching weight constraints.
+- **Multigraphs and self-loops:** Boolean matrices or plain neighbor sets can drop multiplicity, edge IDs, and degree counts; richer structures are required.
+- **Large, sparse, mostly static graphs:** CSR/CSC and sparse formats save memory and accelerate bulk scans.
+- **Dynamic graphs:** weigh update cost, consistency, index stability, and incident edges before choosing a representation.
 
-Không có biểu diễn **tốt nhất cho mọi đồ thị và mọi thuật toán**. Cần trả lời bốn câu hỏi: **đồ thị thuộc loại nào, có bao nhiêu đỉnh/cạnh, thao tác nào được gọi thường xuyên và tài nguyên nào bị giới hạn?** Từ đó mới chọn danh sách kề, ma trận kề hoặc một cấu trúc chuyên dụng khác.
+No single representation is **best for every graph and every algorithm**. Answer four questions: **what kind of graph is it, how many vertices/edges exist, which operations run most frequently, and which resources are constrained?** Only then select an adjacency list, adjacency matrix, or specialized structure.
 
-Thói quen quan trọng nhất là giữ **ngữ nghĩa của đồ thị không đổi** qua mọi bước biểu diễn: bảo toàn đỉnh cô lập, hướng cung, cạnh có trọng số 0, cạnh song song nếu được phép và các bất biến về tính đối xứng hoặc thứ tự chỉ số. Khi dữ liệu mô hình đúng, thuật toán và phân tích độ phức tạp mới có một nền tảng đáng tin cậy.
+The most important habit is keeping **graph semantics invariant** across every representation step: preserve isolated vertices, arc direction, weight-0 edges, permitted parallel edges, and symmetry or index-ordering invariants. When the data model is sound, algorithms and complexity analyses rest on a trustworthy foundation.

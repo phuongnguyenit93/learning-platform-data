@@ -1,103 +1,103 @@
 # Import duplicate handling
 
-## 1. Bản ghi trùng có thể trở thành lỗ hổng nghiệp vụ như thế nào?
+## 1. How can duplicate records become a business logic vulnerability?
 
-Trong chương **Import Security** của module bảo vệ logic nghiệp vụ, xử lý trùng khi import không chỉ là loại bớt các dòng giống nhau. Mục tiêu là bảo đảm việc gửi lại, chia nhỏ hoặc chạy đồng thời một tập dữ liệu không tạo ra hiệu ứng mà nghiệp vụ không cho phép.
+In the **Import Security** chapter of the business logic security module, duplicate handling during import is not merely removing identical rows. The goal is to ensure that resubmitting, splitting, or concurrently running a dataset does not produce effects that business rules forbid.
 
-Ví dụ, một đối tác gửi tệp ghi nhận điểm thưởng. Dòng có mã sự kiện `reward-204` cộng 500 điểm cho khách hàng. Đối tác gửi lại tệp vì không nhận được kết quả. Nếu hệ thống coi mỗi lần import là một lần cộng mới, cùng sự kiện được áp dụng hai lần. Một người có quyền import cũng có thể cố ý đổi tên tệp, đổi thứ tự dòng hoặc tạo hai job đồng thời để khai thác lỗi này.
+For example, a partner submits a file recording loyalty reward points. A row with event code `reward-204` adds 500 points to a customer. The partner resends the file because they did not receive a response. If the system treats every import as a fresh credit, the same event is applied twice. An authorized importer could also intentionally rename the file, reorder rows, or spawn two concurrent jobs to exploit this flaw.
 
-Ngược lại, loại trùng quá rộng cũng gây mất dữ liệu. Hai giao dịch hợp lệ cùng số tiền, cùng khách hàng và cùng ngày không nhất thiết là một giao dịch. Cần xác định **định danh đối tượng**, **định danh thao tác** và **chính sách xung đột** trước khi viết thuật toán loại trùng.
+Conversely, overly broad deduplication causes data loss. Two legitimate transactions with the same amount, customer, and date are not necessarily the same transaction. You must define **object identifiers**, **operation identifiers**, and **conflict policies** before writing deduplication logic.
 
-Bài học tập trung vào business invariants, quyền theo đối tượng, tính nguyên tử và idempotency trong xử lý trùng. Kiểm tra định dạng tệp là điều kiện đầu vào; nó không giải quyết việc một thao tác hợp lệ về cú pháp bị áp dụng nhiều lần.
+This lesson focuses on business invariants, object-level authorization, atomicity, and idempotency in duplicate handling. File format validation is an input precondition; it does not stop a syntactically valid operation from being applied multiple times.
 
-## 2. Có nhiều loại trùng khác nhau
+## 2. There are multiple kinds of duplicates
 
-| Lớp trùng | Ví dụ | Câu hỏi cần trả lời |
+| Duplicate layer | Example | Question to answer |
 |---|---|---|
-| Request | Người dùng nhấn nút hai lần hoặc client retry | Đây có phải cùng yêu cầu tạo job không? |
-| Tệp | Cùng nội dung được gửi lại với tên khác | Có được chạy lại tệp đó cho mục đích khác không? |
-| Dòng trong một tệp | Hai dòng có cùng mã khách hàng | Bỏ qua, gộp, cập nhật hay từ chối? |
-| Đối tượng nghiệp vụ | Khách hàng đã tồn tại trong tenant | Người import được tạo mới hay được cập nhật đối tượng đó? |
-| Sự kiện/thao tác | Cùng mã cộng điểm xuất hiện ở hai tệp | Hiệu ứng này đã được commit chưa? |
-| Công việc đồng thời | Hai worker xử lý cùng một khóa | Cơ chế nào phân xử và bảo vệ invariant? |
+| Request | User clicks twice or client retries | Is this the same job-creation request? |
+| File | Same content resubmitted under a different name | Is running that file again allowed for a different purpose? |
+| Rows within a file | Two rows have the same customer code | Ignore, merge, update, or reject? |
+| Business object | Customer already exists in the tenant | Is the importer allowed to create new or update that object? |
+| Event/operation | Same point-award code appears in two files | Has this effect already been committed? |
+| Concurrent work | Two workers process the same key | Which mechanism arbitrates and protects invariants? |
 
-Không nên dùng một cờ `deduplicate=true` để che tất cả các khác biệt trên.
+Do not use a single `deduplicate=true` flag to gloss over all the distinctions above.
 
-### 2.1. Trùng dữ liệu không đồng nghĩa trùng hiệu ứng
+### 2.1. Duplicate data does not equal duplicate effect
 
-Hai dòng cùng `customerCode` có thể là hai cập nhật liên tiếp cho cùng một khách hàng. Hai dòng có payload khác nhau nhưng cùng `eventId` có thể là xung đột nguy hiểm: một sự kiện đã được dùng để cộng 500 điểm, sau đó được gửi lại thành 5.000 điểm.
+Two rows with the same `customerCode` can be two consecutive updates to the same customer. Two rows with different payloads sharing the same `eventId` can be a dangerous conflict: an event once used to add 500 points is resubmitted to add 5,000 points.
 
-Vì vậy, một kết quả “đã tồn tại” chưa đủ. Hệ thống phải phân biệt:
+Therefore, an “already exists” result is insufficient. The system must distinguish:
 
 ```text
-Cùng khóa + cùng ý nghĩa thao tác   → có thể là replay hợp lệ.
-Cùng khóa + khác ý nghĩa thao tác  → xung đột, không tự ghi đè.
-Khác khóa + payload giống nhau     → có thể là hai thao tác hợp lệ.
+Same key + same operation semantics      → may be a valid replay.
+Same key + different operation semantics → conflict, do not overwrite silently.
+Different key + identical payload        → may be two valid operations.
 ```
 
-### 2.2. Trùng tên tệp không phải định danh nghiệp vụ
+### 2.2. Duplicate filenames are not business identifiers
 
-Tên tệp, đường dẫn upload, số dòng và thời gian gửi không đủ ổn định để nhận diện một thao tác. Người gửi có thể đổi chúng dễ dàng. Số dòng hữu ích để chỉ vị trí lỗi, nhưng không phải định danh bền vững khi một sự kiện được gửi lại trong tệp khác.
+Filename, upload path, row number, and submission timestamp are not stable enough to identify an operation. Senders can change them easily. Row numbers are helpful for pinpointing errors, but they are not durable identifiers when an event is resent in a different file.
 
-## 3. Viết invariant trước khi chọn cách xử lý
+## 3. Write invariants before choosing a handling strategy
 
-Giả sử hệ thống import các lệnh cộng điểm do đối tác phát hành. Một tập invariant có thể là:
+Suppose the system imports partner-issued point-credit commands. A set of invariants might be:
 
-| Mã | Invariant |
+| Code | Invariant |
 |---|---|
-| D1 | Một khóa đối tượng chỉ duy nhất trong đúng phạm vi tenant và nguồn dữ liệu đã định nghĩa |
-| D2 | Một sự kiện nghiệp vụ chỉ tạo tối đa một hiệu ứng đã commit trong phạm vi định danh của nó |
-| D3 | Cùng định danh thao tác nhưng payload khác phải thành xung đột, không phải cập nhật ngầm |
-| D4 | Replay không được bỏ qua kiểm tra quyền hiện tại hoặc tiết lộ kết quả ngoài phạm vi được phép |
-| D5 | Việc trùng khóa không tự cấp quyền cập nhật đối tượng đã tồn tại |
-| D6 | Bản ghi chống lặp và thay đổi nghiệp vụ phải commit cùng nhau trong cùng ranh giới nguyên tử |
-| D7 | Hai worker đồng thời không được cùng thắng quyền áp dụng một thao tác |
-| D8 | Chính sách xử lý dòng trùng phải rõ ràng và không phụ thuộc ngẫu nhiên vào lịch chạy worker |
+| D1 | An object key is unique only within the defined tenant and data source scope |
+| D2 | A business event produces at most one committed effect within its identifier scope |
+| D3 | Same operation identifier with different payload must conflict, not silently update |
+| D4 | Replay must not bypass current permission checks or disclose out-of-scope results |
+| D5 | Key collision does not automatically grant permission to update an existing object |
+| D6 | Deduplication record and business change must commit together within the same atomic boundary |
+| D7 | Two concurrent workers must not both win the right to apply the same operation |
+| D8 | Duplicate-row handling policy must be deterministic and not depend arbitrarily on worker scheduling |
 
-Ví dụ D2 không có nghĩa “mỗi khách hàng chỉ được cộng điểm một lần”. Phạm vi đúng là một sự kiện được định danh rõ ràng. Khách hàng vẫn có thể nhận điểm từ nhiều sự kiện hợp lệ khác nhau.
+For instance, D2 does not mean “each customer can receive points only once.” The right scope is an explicitly identified event. A customer can still receive points from multiple distinct valid events.
 
-Nếu nghiệp vụ là tạo khách hàng thay vì cộng điểm, invariant có thể là “mỗi `externalCustomerId` của một nguồn chỉ ánh xạ tới một khách hàng trong tenant”. Đó là invariant về đối tượng, khác với invariant về số lần áp dụng sự kiện.
+If the business operation is creating customers rather than crediting points, an invariant might be “each `externalCustomerId` from a source maps to at most one customer within the tenant.” That is an object invariant, distinct from an operation-application-count invariant.
 
-## 4. Thiết kế khóa định danh và chuẩn hóa
+## 4. Designing identifier keys and normalization
 
-### 4.1. Khóa phải có phạm vi đúng
+### 4.1. Keys must have the right scope
 
-Một khóa thường cần nhiều thành phần:
+A key typically needs multiple components:
 
 ```text
-Khóa đối tượng:
+Object key:
   (tenantId, sourceSystem, externalCustomerId)
 
-Khóa thao tác:
+Operation key:
   (tenantId, sourceSystem, operationType, sourceEventId)
 
-Khóa idempotency của API:
+API idempotency key:
   (tenantId, subjectId, endpointOrAction, idempotencyKey)
 ```
 
-`tenantId` và `sourceSystem` phải được ràng buộc từ ngữ cảnh mà server đã xác minh. Không cho người gửi tự đổi nguồn dữ liệu để né bản ghi chống lặp, trừ khi họ có quyền sử dụng nguồn đó và nghiệp vụ thực sự coi đó là một miền định danh khác.
+`tenantId` and `sourceSystem` must be bound from server-verified context. Do not allow senders to change the source system freely to bypass the deduplication ledger unless they are authorized to use that source and the business genuinely treats it as a separate namespace.
 
-Định danh sự kiện cũng phải ổn định ở phía tạo sự kiện. Nếu người gọi được tự tạo một `sourceEventId` mới cho mọi lần gửi, ledger chỉ chống lặp cùng ID; nó không tự ngăn một người cố tình tạo nhiều sự kiện giả khác ID. Nghiệp vụ vẫn cần nguồn phát đáng tin cậy, đối soát, hạn mức và kiểm tra tính hợp lệ của sự kiện.
+Event identifiers must also be stable on the event producer side. If a caller can generate a fresh `sourceEventId` on every submission, the ledger only deduplicates matching IDs; it does not stop someone from fabricating multiple distinct event IDs. Business logic still needs trusted origins, reconciliation, quotas, and event validity checks.
 
-### 4.2. Chuẩn hóa phải dựa trên hợp đồng dữ liệu
+### 4.2. Normalization must follow the data contract
 
-Ví dụ:
+For example:
 
 ```text
-" KH-001 " và "KH-001" có cùng khóa nếu quy tắc cho phép bỏ khoảng trắng ngoài.
-"kh-001" và "KH-001" chỉ cùng khóa nếu mã không phân biệt hoa thường.
-"00123" và "123" có thể là hai mã khác nhau nếu số 0 đầu có ý nghĩa.
+" KH-001 " and "KH-001" share the same key if rules permit trimming outer whitespace.
+"kh-001" and "KH-001" share a key only if codes are case-insensitive.
+"00123" and "123" may be two distinct codes if leading zeros are significant.
 ```
 
-Không tự áp dụng chuyển chữ thường, bỏ dấu hoặc đổi kiểu số cho mọi cột. Những biến đổi đó có thể gộp hai đối tượng khác nhau. Với Unicode, chọn quy tắc chuẩn hóa rõ ràng nếu miền dữ liệu cần; tên người hoặc tên doanh nghiệp thường không đủ làm khóa duy nhất.
+Do not blindly apply lowercasing, diacritic stripping, or numeric casting across all columns. Those transformations can merge two distinct objects. For Unicode, pick explicit normalization rules if the domain requires it; person or company names are usually insufficient as unique keys.
 
-Quy tắc chuẩn hóa trong parser, bộ kiểm tra trùng trong tệp và ràng buộc cơ sở dữ liệu phải nhất quán. Nếu ứng dụng so sánh phân biệt hoa thường còn database không phân biệt, kết quả import có thể phụ thuộc vào thời điểm chạm ràng buộc.
+Normalization rules in the parser, in-file duplicate checker, and database constraints must be consistent. If the application compares case-sensitively while the database compares case-insensitively, import outcomes can depend on when constraints are hit.
 
-Khóa bắt buộc không nên để trống. Không trông đợi một unique constraint trên các cột có thể `NULL` sẽ tự thực thi invariant theo đúng ý nghiệp vụ; cần xác định quy tắc giá trị thiếu và hành vi của database đang dùng.
+Required keys should not be left blank. Do not expect a unique constraint over nullable columns to enforce business invariants as intended; define missing-value rules and account for the behavior of the database in use.
 
-### 4.3. Dấu vân tay payload dùng để phát hiện xung đột
+### 4.3. Payload fingerprints for conflict detection
 
-Với mỗi thao tác đã áp dụng, lưu dấu vân tay của payload theo dạng chuẩn:
+For each applied operation, store a fingerprint of the canonicalized payload:
 
 ```text
 canonicalPayload = {
@@ -111,26 +111,26 @@ canonicalPayload = {
 payloadFingerprint = hash(canonicalPayload)
 ```
 
-Dạng chuẩn phải giữ mọi trường làm thay đổi ý nghĩa nghiệp vụ, kể cả đơn vị tiền, loại thao tác, đối tượng đích hoặc các tùy chọn mapping liên quan. Không chỉ hash các trường “quan trọng nhất” rồi bỏ qua một trường có thể đổi hiệu ứng.
+The canonical form must retain every field that changes business semantics, including currency, operation type, target object, or relevant mapping options. Do not hash only the “most important” fields and omit a field that can alter the effect.
 
-Các thuộc tính vận chuyển như tên tệp hoặc số dòng thường không nên quyết định hai thao tác có cùng ý nghĩa hay không. Nhưng tùy chọn xử lý như `CREATE_ONLY` và `UPSERT` có thể làm thay đổi ý nghĩa, nên cần đưa vào định danh yêu cầu hoặc fingerprint thích hợp.
+Transport attributes like filename or row number generally should not dictate whether two operations mean the same thing. However, processing options like `CREATE_ONLY` vs. `UPSERT` can alter semantics, so include them in the request identifier or appropriate fingerprint.
 
-Hash hỗ trợ đối chiếu, không xác thực nguồn gửi và không thay thế kiểm tra quyền. Với dữ liệu rủi ro cao, có thể cần lưu thêm nội dung chuẩn hoặc bằng chứng đủ để đối soát thay vì chỉ giữ một digest không giải thích được.
+Hashes assist with comparison; they do not authenticate the sender and do not replace authorization checks. For high-risk data, store canonical content or sufficient reconciliation evidence rather than keeping only an opaque digest.
 
-## 5. Chọn chính sách xử lý trùng một cách tường minh
+## 5. Choosing duplicate-handling policies explicitly
 
-| Chính sách | Hành vi | Điều kiện cần kiểm soát |
+| Policy | Behavior | Conditions to control |
 |---|---|---|
-| `REJECT` | Từ chối dòng hoặc nhóm có khóa trùng | Phải chỉ ra phạm vi bị từ chối và kết quả có được commit phần khác không |
-| `SKIP_IDENTICAL` | Bỏ qua replay có cùng ý nghĩa | Phải so sánh payload, không chỉ thấy khóa đã tồn tại |
-| `CREATE_ONLY` | Chỉ tạo khi đối tượng chưa tồn tại | Không âm thầm chuyển sang cập nhật khi gặp trùng |
-| `UPDATE_EXISTING` | Chỉ cập nhật đối tượng đã có | Phải kiểm tra quyền trên đối tượng và các trường được sửa |
-| `UPSERT` | Tạo hoặc cập nhật theo khóa | Hai nhánh có thể cần hai quyền và invariant khác nhau |
-| `MERGE` | Gộp theo quy tắc nghiệp vụ | Cần quy tắc xác định, có kiểm thử; không mặc định cộng dồn mọi trường |
+| `REJECT` | Reject duplicate-key rows or groups | Must specify rejected scope and whether other parts can commit |
+| `SKIP_IDENTICAL` | Skip replays with identical semantics | Must compare payloads, not merely check key existence |
+| `CREATE_ONLY` | Create only when object does not exist | Must not silently switch to update on collision |
+| `UPDATE_EXISTING` | Update only existing objects | Must check permissions on target object and editable fields |
+| `UPSERT` | Create or update by key | Both branches may require distinct permissions and invariants |
+| `MERGE` | Merge per business rules | Requires deterministic, tested rules; never sum all fields by default |
 
-### 5.1. “Dòng cuối thắng” có thể biến thành thao túng
+### 5.1. “Last row wins” can turn into manipulation
 
-Tệp gồm hai dòng:
+A file contains two rows:
 
 ```csv
 externalCustomerId,creditLimit
@@ -138,69 +138,69 @@ C-17,1000000
 C-17,900000000
 ```
 
-Nếu màn hình preview hiển thị dòng đầu nhưng worker dùng dòng cuối, người duyệt có thể phê duyệt một giá trị khác với giá trị thực sự áp dụng. Chạy song song còn khiến “dòng cuối” phụ thuộc vào thứ tự hoàn thành, không phải thứ tự trong tệp.
+If the preview screen shows the first row while the worker applies the last row, an approver may approve a different value than what is actually applied. Parallel execution also makes “last row” depend on completion order rather than file order.
 
-Với trường nhạy cảm, lựa chọn dễ giải thích là từ chối cả nhóm khóa trùng có payload khác nhau và yêu cầu người gửi làm rõ. Nếu chấp nhận một quy tắc ưu tiên, cần tính kết quả xác định trước khi duyệt và bind phê duyệt với đúng tập dữ liệu chuẩn hóa đó.
+For sensitive fields, the easily defensible choice is to reject the entire duplicate-key group with conflicting payloads and require the sender to clarify. If a precedence rule is accepted, compute the deterministic outcome before approval and bind approval to that exact normalized dataset.
 
-### 5.2. Gộp không có nghĩa là cộng dồn
+### 5.2. Merging does not mean accumulating
 
-`balance`, `inventory` hoặc `rewardPoints` có thể biểu diễn giá trị tuyệt đối hoặc một thay đổi. `SET points = 500` và `ADD points = 500` có hành vi replay rất khác nhau.
+`balance`, `inventory`, or `rewardPoints` can represent either an absolute value or a delta. `SET points = 500` and `ADD points = 500` behave very differently under replay.
 
-Không suy ra phép toán từ tên cột. Ghi rõ loại thao tác. Với thay đổi cộng dồn, dùng định danh sự kiện và ledger để ngăn áp dụng lặp. Với cập nhật giá trị tuyệt đối, vẫn cần kiểm tra phiên bản hoặc thứ tự để một bản import cũ không ghi đè trạng thái mới.
+Do not infer the operation from column names. State the operation type explicitly. For additive changes, use event identifiers and a ledger to prevent duplicate application. For absolute updates, still check versions or ordering so an old import does not overwrite newer state.
 
-## 6. Quyền theo đối tượng phải được kiểm tra ở cả hai nhánh
+## 6. Object-level authorization must be checked on both branches
 
-Một người có quyền tạo khách hàng chưa chắc được cập nhật mọi khách hàng đã tồn tại. Đây là lỗi thường gặp khi thêm `UPSERT` để import thuận tiện hơn:
-
-```text
-Nếu chưa tồn tại → kiểm tra CREATE → tạo.
-Nếu đã tồn tại  → cập nhật ngay vì coi là xử lý trùng.
-```
-
-Nhánh thứ hai đã trở thành đường vòng authorization.
-
-Luồng đúng cần xác minh tenant, quyền với nguồn dữ liệu, quyền thao tác và quyền với đối tượng đích. Với cập nhật, còn phải kiểm tra trường được phép sửa, trạng thái nghiệp vụ và điều kiện phê duyệt.
-
-Khi gặp trùng với một đối tượng người gửi không được phép biết, không trả chi tiết như tên chủ sở hữu, email hoặc ID nội bộ. Có thể trả mã lỗi hạn chế thông tin như `ROW_NOT_APPLICABLE` theo quy ước API. Báo cáo lỗi cũng phải có quyền xem tương ứng.
-
-Replay của thao tác cũ không được làm sống lại quyền đã bị thu hồi. Có thể ghi nhận nội bộ rằng sự kiện đã áp dụng, nhưng việc cho người gọi xem kết quả, tải báo cáo hoặc tiếp tục thao tác phải tuân theo quyền hiện tại.
-
-## 7. Chống trùng ở nhiều tầng
-
-### 7.1. Tầng API: chống tạo job lặp
-
-Client có thể gửi `Idempotency-Key` khi tạo job. Server lưu khóa trong phạm vi tenant, subject và hành động, kèm fingerprint của yêu cầu.
+Someone permitted to create customers is not necessarily permitted to update every existing customer. This is a common bug when adding `UPSERT` for import convenience:
 
 ```text
-Cùng khóa + cùng yêu cầu → trả về job đã tạo nếu người gọi còn được phép xem.
-Cùng khóa + yêu cầu khác → báo xung đột.
-Khác khóa              → có thể tạo job khác, nhưng không được bỏ qua chống lặp nghiệp vụ.
+If not exists → check CREATE → create.
+If exists     → update immediately because it's treated as duplicate handling.
 ```
 
-Định nghĩa fingerprint cần bao gồm upload bất biến hoặc digest tệp, mapping, chế độ xử lý và các tùy chọn ảnh hưởng kết quả. Không dùng riêng tên tệp để nhận diện request.
+The second branch has become an authorization bypass.
 
-### 7.2. Tầng tệp: nhận diện gửi lại cùng nội dung
+The proper flow verifies tenant, data source permission, operation permission, and target object permission. For updates, it must also verify editable fields, business state, and approval conditions.
 
-Digest tệp hữu ích để thông báo “tệp này đã được xử lý” hoặc giảm công việc lặp. Nhưng:
+When colliding with an object the sender is not allowed to know about, do not return details such as owner name, email, or internal ID. Return a limited-disclosure error code such as `ROW_NOT_APPLICABLE` per API conventions. Error reports must also enforce corresponding read permissions.
 
-- Cùng dữ liệu đổi thứ tự dòng có thể tạo digest khác.
-- Đổi encoding hoặc xuống dòng có thể thay đổi byte mà không thay đổi ý nghĩa.
-- Cùng byte với mapping khác có thể dẫn đến hiệu ứng khác.
-- Cùng nội dung đôi khi được phép import lại cho một kỳ hoặc ngữ cảnh nghiệp vụ mới.
+Replaying an old operation must never resurrect revoked permissions. The system can note internally that the event was already applied, while allowing the caller to view results, download reports, or proceed must obey current permissions.
 
-Vì vậy, digest tệp là tín hiệu ở tầng điều phối. Nó không thay thế khóa thao tác và ràng buộc ở tầng dữ liệu.
+## 7. Multi-layered duplicate protection
 
-### 7.3. Tầng staging: gom nhóm và phát hiện xung đột trong tệp
+### 7.1. API layer: preventing duplicate job creation
 
-Sau parse và chuẩn hóa, nhóm theo khóa nghiệp vụ. Đối chiếu các dòng có cùng khóa, lưu nguồn gốc dòng và kết quả quyết định.
+Clients can send an `Idempotency-Key` when creating a job. The server stores the key scoped to tenant, subject, and action, along with a request fingerprint.
 
-Nếu tệp được chia chunk, kiểm tra trong từng chunk là chưa đủ. Hai dòng trùng có thể nằm ở hai chunk khác nhau. Có thể dùng bảng staging có chỉ mục theo khóa chuẩn, phân vùng xử lý theo khóa hoặc một bước gom nhóm toàn bộ trước khi apply. Chọn cách phù hợp quy mô nhưng phải bảo vệ cùng invariant.
+```text
+Same key + same request      → return created job if caller is still allowed to view it.
+Same key + different request → report conflict.
+Different key                → may create another job, but must not bypass business deduplication.
+```
 
-### 7.4. Tầng database: điểm phân xử đồng thời
+The fingerprint definition must include the immutable upload or file digest, mapping, processing mode, and options affecting outcomes. Do not use filename alone to identify requests.
 
-Kiểm tra trước bằng `SELECT` chỉ giúp phản hồi sớm; unique constraint hoặc cơ chế tương đương mới phân xử được hai transaction cùng ghi.
+### 7.2. File layer: detecting resubmission of identical content
 
-SQL minh họa ràng buộc, cần điều chỉnh kiểu và cú pháp cho database thực tế:
+File digests are useful to notify “this file was already processed” or reduce redundant work. However:
+
+- Same data with reordered rows produces a different digest.
+- Changing encoding or line endings alters bytes without changing meaning.
+- Same bytes with a different mapping can yield different effects.
+- Identical content is sometimes legitimately re-imported for a new period or business context.
+
+Thus, a file digest is an orchestration-layer signal. It does not replace operation keys and data-layer constraints.
+
+### 7.3. Staging layer: grouping and detecting in-file conflicts
+
+After parsing and normalization, group by business key. Reconcile rows sharing the same key, preserving row origin and decision outcomes.
+
+If files are chunked, checking within each chunk is insufficient. Two duplicate rows can sit in different chunks. Use a staging table indexed by canonical key, partition processing by key, or run a whole-file grouping pass before apply. Choose an approach suited to scale while upholding the same invariant.
+
+### 7.4. Database layer: concurrency arbitration point
+
+Pre-checking with `SELECT` only provides early feedback; a unique constraint or equivalent mechanism arbitrates two concurrently writing transactions.
+
+Illustrative constraint SQL—adapt types and syntax for your target database:
 
 ```sql
 CREATE TABLE imported_operation (
@@ -215,27 +215,27 @@ CREATE TABLE imported_operation (
 );
 ```
 
-Unique constraint bảo vệ tính duy nhất của khóa; nó chưa kiểm tra payload, quyền hoặc tính hợp lệ của hiệu ứng. Không dùng `ON CONFLICT DO NOTHING` như một cách biến mọi xung đột thành thành công mà không đối chiếu ý nghĩa.
+The unique constraint protects key uniqueness; it does not check payloads, permissions, or effect validity. Never use `ON CONFLICT DO NOTHING` to turn every conflict into a silent success without comparing semantics.
 
-## 8. Transaction: ledger và hiệu ứng phải đi cùng nhau
+## 8. Transactions: ledger and effect must move together
 
-### 8.1. Hai thứ tự ghi riêng lẻ đều có lỗi
+### 8.1. Both separated write orders are flawed
 
 ```text
-Cộng điểm commit → ghi ledger lỗi
-  → retry không thấy ledger, có thể cộng lần nữa.
+Point credit commits → ledger write fails
+  → retry sees no ledger entry, may credit points again.
 
-Ghi ledger commit → cộng điểm lỗi
-  → retry thấy ledger, có thể bỏ qua một hiệu ứng chưa từng xảy ra.
+Ledger write commits → point credit fails
+  → retry sees ledger entry, may skip an effect that never happened.
 ```
 
-Trong một cơ sở dữ liệu giao dịch, đặt thay đổi nghiệp vụ, ledger và kết quả dòng trong cùng transaction của đơn vị apply. Nếu có phát sự kiện ra ngoài, ghi outbox trong transaction đó; việc gửi thực tế do bước sau thực hiện.
+Within a transactional database, place the business change, ledger entry, and row outcome inside the same apply-unit transaction. If emitting external events, write to an outbox inside that transaction; actual dispatch occurs afterward.
 
-Một row lock, unique constraint hoặc thao tác claim phải bảo đảm chỉ một transaction giành quyền áp dụng cùng khóa. Đừng bắt lỗi unique rồi tiếp tục truy vấn ngay trong một transaction đã bị database đánh dấu thất bại; cần dùng cơ chế xung đột phù hợp hoặc rollback và đọc lại bằng transaction hợp lệ.
+A row lock, unique constraint, or claim operation must ensure only one transaction wins the right to apply the same key. Never catch a unique error and continue querying within a transaction already marked failed by the database; use proper conflict handling or roll back and re-read in a valid transaction.
 
-### 8.2. Mã giả Java minh họa
+### 8.2. Illustrative Java pseudocode
 
-Ví dụ sau mô tả import sự kiện cộng điểm. Đây là mã giả, không phải implementation hoàn chỉnh. Giả định thay đổi điểm, ledger và outbox ở cùng database; quyền hiện hành được kiểm chứng trong ranh giới nhất quán của quyết định apply.
+The following example describes importing point-credit events. This is pseudocode, not a complete implementation. It assumes point updates, the ledger, and the outbox reside in the same database; current permissions are verified within the consistency boundary of the apply decision.
 
 ```java
 ApplyResult applyReward(ImportContext context, CanonicalReward row) {
@@ -248,8 +248,8 @@ ApplyResult applyReward(ImportContext context, CanonicalReward row) {
             "ADD_REWARD_POINTS",
             row.sourceEventId());
 
-        // Repository phải phân xử đồng thời, không phải SELECT rồi INSERT tự do.
-        // Trạng thái claim chưa hoàn tất không được commit độc lập với hiệu ứng.
+        // Repository must arbitrate concurrency, not unrestricted SELECT then INSERT.
+        // An incomplete claim state must not commit independently of the effect.
         OperationClaim claim = ledger.claimOrLoadWithinTransaction(key);
 
         Customer customer = customers.lockByTenantAndExternalId(
@@ -280,19 +280,19 @@ ApplyResult applyReward(ImportContext context, CanonicalReward row) {
 }
 ```
 
-`claimOrLoadWithinTransaction` cần có thiết kế cụ thể cho database: khóa bản ghi đã tồn tại, insert có ràng buộc duy nhất hoặc một hình thức phân xử tương đương. Nếu thua tranh chấp, luồng phải đọc kết quả đã commit của bên thắng bằng transaction hợp lệ rồi so sánh payload; không được coi một claim chưa commit là bằng chứng hiệu ứng đã hoàn tất.
+`claimOrLoadWithinTransaction` requires a concrete database design: locking an existing row, inserting with a unique constraint, or an equivalent arbitration mechanism. On losing contention, the flow must read the winner's committed result in a valid transaction and compare payloads; never treat an uncommitted claim as proof that the effect completed.
 
-Mã giả không tự giải quyết mọi kiểu deadlock. Toàn hệ thống phải dùng thứ tự khóa nhất quán và retry transaction khi phù hợp. Fingerprint cũng cần ràng buộc đúng mapping đối tượng để việc đổi ánh xạ external ID không biến replay thành thao tác lên đối tượng khác.
+Pseudocode does not automatically solve all deadlocks. The entire system must follow consistent lock ordering and retry transactions when appropriate. Fingerprints must also bind the exact object mapping so changing external ID mappings does not turn a replay into an operation on a different object.
 
-### 8.3. Với hệ thống bên ngoài
+### 8.3. External systems
 
-Outbox giúp không mất ý định gửi thông điệp sau commit, nhưng thông điệp có thể được gửi lại. Hệ thống nhận cần idempotency theo định danh sự kiện, hoặc hợp đồng xử lý tương đương.
+An outbox prevents losing the intent to send a message after commit, though the message itself can be delivered multiple times. Receiving systems need idempotency keyed by event identifier or an equivalent processing contract.
 
-Không thể suy từ “ledger nội bộ không trùng” rằng một cổng thanh toán, dịch vụ kho hoặc dịch vụ gửi thư chỉ thực hiện đúng một lần. Ranh giới chống lặp phải theo hiệu ứng thực tế và giao thức giữa các bên.
+Do not conclude from “the internal ledger has no duplicates” that a payment gateway, inventory service, or email service executed only once. Deduplication boundaries must align with actual effects and inter-party protocols.
 
-## 9. State machine, retry và dữ liệu đến muộn
+## 9. State machines, retries, and late-arriving data
 
-Kết quả dòng nên phân biệt rõ:
+Row outcomes should clearly distinguish:
 
 ```text
 PENDING → APPLIED
@@ -303,114 +303,114 @@ PENDING → APPLIED
         → RETRYABLE_FAILURE
 ```
 
-`REPLAYED_IDENTICAL` nghĩa là hiệu ứng tương ứng đã được xác nhận commit trước đó; không phải “gặp bất kỳ lỗi unique nào”. Không dùng trạng thái này cho một dòng chưa biết hiệu ứng trước đã xảy ra hay chưa.
+`REPLAYED_IDENTICAL` means the corresponding effect was confirmed committed earlier; it does not mean “encountered any unique error.” Never use this state for a row where it is unknown whether a previous effect occurred.
 
-### 9.1. Retry không tạo định danh mới cho thao tác cũ
+### 9.1. Retries do not generate new identifiers for old operations
 
-Nếu retry dùng `sourceEventId` mới, hệ thống sẽ coi đó là sự kiện khác. Job retry có thể có ID mới để quản lý vận hành, nhưng phải giữ định danh nghiệp vụ gốc và bằng chứng liên hệ với lần trước.
+If a retry generates a new `sourceEventId`, the system treats it as a different event. A retry job may have a new ID for operational management, but it must preserve the original business identifier and evidence linking it to the prior attempt.
 
-Với kết quả commit chưa rõ do mất kết nối, tra ledger bằng khóa ổn định trước khi quyết định áp dụng lại. Không suy rằng timeout nghĩa là transaction đã rollback.
+When a commit outcome is unknown due to a lost connection, query the ledger by the stable key before deciding to reapply. Never assume a timeout means the transaction rolled back.
 
-### 9.2. Bản cập nhật cũ không được thắng chỉ vì đến sau
+### 9.2. Old updates must not win merely by arriving later
 
-Giả sử hai bản cập nhật cùng khách hàng có phiên bản nguồn 10 và 11. Phiên bản 11 được import trước, rồi phiên bản 10 đến muộn. Chống trùng theo `eventId` không tự ngăn phiên bản 10 ghi đè dữ liệu mới.
+Suppose two updates for the same customer have source versions 10 and 11. Version 11 is imported first, and version 10 arrives late. Deduplicating by `eventId` alone does not prevent version 10 from overwriting newer data.
 
-Cần invariant bổ sung về thứ tự hoặc phiên bản đối tượng, chẳng hạn chỉ chấp nhận cập nhật khi phiên bản nguồn lớn hơn phiên bản đã áp dụng và đáp ứng điều kiện đồng thời. Hai payload khác nhau cùng phiên bản phải là xung đột để đối soát, không chọn bản đến sau ngẫu nhiên.
+An additional invariant for ordering or object version is needed, such as only accepting updates when the source version exceeds the applied version and meets concurrency conditions. Two differing payloads with the same version must conflict for reconciliation, rather than arbitrarily choosing whichever arrived last.
 
-### 9.3. Không sửa dữ liệu nguồn dưới phê duyệt cũ
+### 9.3. Do not alter source data under an old approval
 
-Nếu preview đã được duyệt, tệp, mapping, chính sách trùng và dạng dữ liệu chuẩn phải được cố định bằng phiên bản hoặc digest phù hợp. Thay đổi một dòng trùng, sửa chế độ từ `CREATE_ONLY` sang `UPSERT` hoặc thay quy tắc ưu tiên có thể thay đổi hiệu ứng; cần duyệt lại khi policy yêu cầu.
+If a preview was approved, the file, mapping, duplicate policy, and canonical data form must be frozen via appropriate versions or digests. Changing a duplicate row, switching mode from `CREATE_ONLY` to `UPSERT`, or altering precedence rules can change effects; require re-approval when policy demands.
 
-## 10. Tấn công logic thường gặp
+## 10. Common logic attacks
 
-### 10.1. Gửi lại với tên tệp hoặc thứ tự khác
+### 10.1. Resubmitting with a different filename or row order
 
-Kẻ lạm dụng đổi tên tệp hoặc đảo thứ tự dòng để vượt kiểm tra digest tệp. Nếu chỉ chống trùng ở tầng upload, sự kiện có thể được áp dụng lại.
+An abuser renames the file or shuffles row order to bypass file-digest checks. If deduplication exists only at upload time, the event can be reapplied.
 
-Biện pháp là định danh thao tác ổn định ở tầng nghiệp vụ, không phụ thuộc vị trí trong tệp.
+Mitigation is stable operation identifiers at the business layer, independent of position in the file.
 
-### 10.2. Khai thác nhánh upsert để sửa đối tượng ngoài quyền
+### 10.2. Exploiting the upsert branch to edit out-of-scope objects
 
-Người dùng chỉ có quyền tạo mới nhưng import mã khách hàng đã tồn tại. Server chuyển sang nhánh update và ghi đè hạn mức hoặc chủ sở hữu.
+A user with only create permissions imports an existing customer code. The server falls into the update branch and overwrites credit limits or owners.
 
-Biện pháp là tách quyền tạo và cập nhật, kiểm tra theo đối tượng và trường, không coi trùng khóa là một ngoại lệ authorization.
+Mitigation is separating create and update permissions, checking object and field rights, and never treating key collisions as an authorization exception.
 
-### 10.3. Gửi cùng ID nhưng tăng giá trị
+### 10.3. Resubmitting the same ID with an inflated value
 
-Một sự kiện cộng 500 điểm đã áp dụng được gửi lại thành 5.000 điểm với cùng mã. Nếu `UPSERT` trên ledger hoặc bảng nghiệp vụ tự ghi đè, lịch sử và hiệu ứng không còn nhất quán.
+An already-applied 500-point credit event is resent as 5,000 points under the same code. If `UPSERT` on the ledger or business table blindly overwrites, history and effects fall out of sync.
 
-Biện pháp là giữ thao tác đã commit bất biến theo định danh, so sánh payload và tạo nghiệp vụ điều chỉnh riêng nếu thật sự cần sửa.
+Mitigation is keeping committed operations immutable per identifier, comparing payloads, and creating a dedicated adjustment operation if correction is genuinely needed.
 
-### 10.4. Chạy song song để qua kiểm tra tồn tại
+### 10.4. Running concurrently to bypass existence checks
 
-Hai job cùng kiểm tra chưa thấy bản ghi rồi cùng tạo hoặc cộng điểm. Unique constraint bảo vệ đối tượng, còn ledger và transaction bảo vệ hiệu ứng.
+Two jobs concurrently check that no record exists, then both create or credit points. Unique constraints protect objects, while the ledger and transactions protect effects.
 
-Không dùng khóa trong bộ nhớ một process như bảo đảm duy nhất nếu hệ thống có nhiều instance hoặc worker.
+Never use in-memory locks within a single process as a uniqueness guarantee if the system has multiple instances or workers.
 
-### 10.5. Trộn tenant hoặc nguồn dữ liệu
+### 10.5. Mixing tenants or data sources
 
-Nếu tenant không nằm trong khóa và điều kiện truy vấn, một bản ghi có thể bị gộp sai với tenant khác. Nếu nguồn dữ liệu do client tùy ý khai báo, họ có thể đổi nguồn để tránh ledger.
+If tenant is omitted from keys and query predicates, a record can be merged wrongly with another tenant. If the data source can be declared arbitrarily by the client, they can change the source to evade the ledger.
 
-Biện pháp là phạm vi định danh rõ ràng, ngữ cảnh đã xác minh và kiểm tra quyền sử dụng nguồn.
+Mitigation is explicit identifier scoping, verified context, and authorization checks on source usage.
 
-## 11. Ma trận kiểm thử
+## 11. Test matrix
 
-Chuẩn bị hai tenant, nhiều người dùng có quyền tạo/cập nhật khác nhau, hai nguồn dữ liệu và một sự kiện cộng điểm đã được áp dụng. Với bài toán cộng điểm, kiểm tra số dư cuối cùng và số bút toán, không chỉ số dòng import báo thành công.
+Prepare two tenants, multiple users with different create/update permissions, two data sources, and an already-applied point-credit event. For point-credit scenarios, verify final balances and journal entries, not just the reported successful row count.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 |---|---|
-| Cùng dòng xuất hiện hai lần trong một tệp | Kết quả theo chính sách đã định; không cộng hiệu ứng hai lần |
-| Cùng event ở hai chunk khác nhau | Cơ chế chống trùng vẫn có hiệu lực toàn job |
-| Cùng event ở hai job khác nhau | Chỉ một hiệu ứng commit; lần sau nhận replay phù hợp |
-| Cùng khóa, payload khác | Báo xung đột; không ghi đè hiệu ứng cũ |
-| Hai event khác ID, cùng số tiền/điểm | Không loại nhầm nếu cả hai là sự kiện hợp lệ |
-| Cùng mã đối tượng ở hai tenant | Không gộp nhầm hoặc tiết lộ dữ liệu tenant khác |
-| Giả mạo source system | Từ chối nếu người gửi không được dùng nguồn đó |
-| Khác biểu diễn được coi là cùng khóa | Parser, staging và database đưa ra cùng quyết định |
-| Mã có số 0 đầu | Không gộp sai nếu hợp đồng coi là hai mã khác nhau |
-| Người có quyền create gặp đối tượng đã tồn tại | Không được update nếu thiếu quyền tương ứng |
-| Replay sau khi bị thu hồi quyền | Không áp dụng mới, không trả kết quả vượt quyền |
-| Cùng Idempotency-Key nhưng khác mapping | Phát hiện xung đột yêu cầu |
-| Hai worker cùng sự kiện | Chỉ một bên tạo hiệu ứng; bên còn lại đọc kết quả commit |
-| Crash sau thay đổi nghiệp vụ nhưng trước ledger trong transaction | Cả hai rollback hoặc cùng commit; không có trạng thái lệch |
-| Mất kết nối sau commit | Retry đối soát được ledger và không tạo hiệu ứng thứ hai |
-| Cập nhật nguồn cũ đến sau bản mới | Không ghi đè trái quy tắc phiên bản |
-| Outbox gửi lại cùng sự kiện | Hệ thống nhận không tạo hiệu ứng ngoài hợp đồng chống lặp |
+| Same row appears twice in one file | Outcome obeys defined policy; effect not applied twice |
+| Same event across two different chunks | Deduplication remains effective across the entire job |
+| Same event across two different jobs | Only one effect commits; second receives appropriate replay result |
+| Same key, different payload | Reports conflict; does not overwrite old effect |
+| Two events with different IDs, same amount/points | Not mistakenly deduplicated if both are valid events |
+| Same object code in two tenants | Not mistakenly merged or disclosed across tenants |
+| Spoofed source system | Rejected if sender is unauthorized to use that source |
+| Different representations treated as same key | Parser, staging, and database reach the same decision |
+| Code with leading zeros | Not mistakenly merged if contract treats them as distinct codes |
+| User with create permission encounters existing object | Not allowed to update without update permission |
+| Replay after permission revocation | No new effect applied, no unauthorized result returned |
+| Same Idempotency-Key with different mapping | Request conflict detected |
+| Two workers process the same event | Only one creates the effect; the other reads the committed result |
+| Crash after business change but before ledger inside transaction | Both roll back or both commit; no diverged state |
+| Connection lost after commit | Retry reconciles ledger and creates no second effect |
+| Old source update arrives after newer version | Does not overwrite contrary to version rules |
+| Outbox re-delivers same event | Receiving system creates no duplicate effects beyond contract |
 
-Kiểm thử đồng thời nên dùng barrier hoặc điểm dừng điều khiển được để hai transaction cùng tiến vào vùng tranh chấp. Xác nhận ledger, bản ghi nghiệp vụ, kết quả dòng và outbox cùng nhất quán. Một test chỉ gửi tuần tự không phát hiện được lỗi `SELECT` rồi `INSERT`.
+Concurrency tests should use barriers or controllable pauses so two transactions enter the contention region simultaneously. Verify that ledger, business records, row results, and outbox all remain consistent. A sequential test will never catch a `SELECT`-then-`INSERT` bug.
 
-Kiểm thử lỗi nên đặt điểm thất bại trước commit, sau commit nhưng trước khi ghi nhận response, và khi gửi thông điệp ra ngoài. Các điểm này có ý nghĩa khác nhau đối với quyết định retry.
+Failure tests should inject faults before commit, after commit but before recording response, and during external message dispatch. These fault points have different implications for retry decisions.
 
-## 12. Kết quả import và audit phải giải thích được
+## 12. Import results and audits must be explainable
 
-Không gộp các kết quả sau thành một con số “thành công”:
+Do not merge the following counts into a single “success” number:
 
 ```text
-appliedCount                 → hiệu ứng mới đã commit
-replayedIdenticalCount       → thao tác trước đã commit, không áp dụng lại
-duplicateConflictCount       → cùng khóa nhưng ý nghĩa khác
-rejectedCount                → từ chối theo quyền hoặc invariant khác
-retryableFailureCount        → chưa hoàn tất, có thể thử lại theo quy trình
+appliedCount                 → new committed effects
+replayedIdenticalCount       → previously committed operations, not reapplied
+duplicateConflictCount       → same key with different semantics
+rejectedCount                → rejected by authorization or other invariants
+retryableFailureCount        → incomplete, retryable per workflow
 ```
 
-Các nhóm đếm phải có định nghĩa không chồng lấn đối với đơn vị xử lý đã chọn. Khi một nhóm khóa chứa nhiều dòng đầu vào, báo rõ số dòng và số thao tác chuẩn hóa để người dùng không nhầm hai đại lượng.
+Count buckets must be mutually exclusive for the chosen processing unit. When a key group spans multiple input rows, report both row counts and normalized operation counts clearly so users do not confuse the two quantities.
 
-Audit nên có tenant, subject, nguồn dữ liệu, job ID, dòng hoặc nhóm dòng, khóa thao tác, fingerprint/phiên bản quy tắc, quyết định và tham chiếu kết quả. Không ghi toàn bộ dữ liệu cá nhân chỉ để giải thích trùng. Báo cáo lỗi cũng là dữ liệu cần kiểm soát quyền và thời hạn lưu.
+Audits should record tenant, subject, data source, job ID, row or row group, operation key, rule fingerprint/version, decision, and result reference. Do not log full personal data merely to explain duplicates. Error reports are also data requiring access control and retention limits.
 
-Ledger chống lặp không nên bị xóa tùy tiện cùng tệp upload. Nếu ledger hết hạn trước thời gian một sự kiện có thể được gửi lại, replay cũ có thể tạo hiệu ứng mới. Cần chính sách retention hoặc dấu vết thay thế phù hợp vòng đời nghiệp vụ, khả năng đối soát và yêu cầu bảo vệ dữ liệu.
+Deduplication ledgers should not be arbitrarily deleted alongside uploaded files. If the ledger expires before the window during which an event can be resent, old replays can produce new effects. Retention policies or replacement markers must align with business lifecycles, reconciliation needs, and data protection requirements.
 
-## 13. Bài tập thiết kế
+## 13. Design exercise
 
-Một hệ thống import điều chỉnh tồn kho có ba cột `warehouseCode`, `eventId`, `quantityDelta`. Mỗi tệp được chia thành nhiều chunk. Hiện tại server dùng digest tệp để chống gửi lại và thực hiện `stock = stock + quantityDelta` cho mọi dòng hợp lệ.
+An inventory adjustment import system has three columns: `warehouseCode`, `eventId`, `quantityDelta`. Each file is split into multiple chunks. Currently, the server uses a file digest to prevent resubmission and executes `stock = stock + quantityDelta` for every valid row.
 
-Hãy thiết kế lại để đáp ứng:
+Redesign the system to satisfy:
 
-1. Cùng sự kiện không được tăng tồn kho lần thứ hai dù đổi tên tệp, đổi thứ tự hoặc gửi từ job khác.
-2. Cùng event ID nhưng thay đổi kho hoặc số lượng phải thành xung đột.
-3. Người dùng chỉ được điều chỉnh kho trong phạm vi hiện tại được cấp quyền.
-4. Hai worker đồng thời và retry sau timeout không phá invariant.
-5. Nếu thay đổi số lượng của một sự kiện đã áp dụng, phải có nghiệp vụ điều chỉnh mới được kiểm soát.
+1. The same event must not increase stock a second time, even if the file is renamed, reordered, or sent from another job.
+2. Same event ID with changed warehouse or quantity must result in a conflict.
+3. Users may only adjust warehouses within their currently granted scope.
+4. Two concurrent workers and retries after timeout must not break invariants.
+5. Modifying the quantity of an already-applied event must go through a new controlled adjustment workflow.
 
-Một hướng giải hợp lý là xác định phạm vi event ID theo tenant và nguồn đã xác minh; lưu fingerprint gồm kho, loại thao tác và số lượng; phân xử bằng ràng buộc duy nhất; commit ledger, thay đổi tồn kho và outbox cùng nhau; đồng thời kiểm tra quyền trên kho tại thời điểm apply.
+A sound solution scopes event IDs by verified tenant and source; stores a fingerprint covering warehouse, operation type, and quantity; arbitrates via a unique constraint; commits ledger, stock change, and outbox together; and checks warehouse permissions at apply time.
 
-Thiết kế đạt yêu cầu cần giải thích được: **“Đây là thao tác mới hay một lần gửi lại, và bằng chứng nào bảo đảm cùng thao tác không tạo thêm hiệu ứng?”** Câu trả lời phải tồn tại trong dữ liệu, transaction và policy thực sự được thực thi.
+An acceptable design must answer: **“Is this a new operation or a resubmission, and what evidence guarantees the same operation cannot create additional effects?”** The answer must live in the persisted data, transactions, and actually enforced policies.

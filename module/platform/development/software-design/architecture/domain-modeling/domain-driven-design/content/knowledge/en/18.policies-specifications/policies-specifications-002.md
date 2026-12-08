@@ -1,68 +1,68 @@
-# Specification: biểu diễn tiêu chí và kiểm tra điều kiện nghiệp vụ
+# Specification: Expressing Criteria and Evaluating Business Conditions
 
-Trong Domain-Driven Design (DDD), nhiều quyết định nghiệp vụ được diễn đạt dưới dạng tiêu chí: khách hàng nào đủ điều kiện nhận ưu đãi, sản phẩm nào được phép bán ở một thị trường, đơn hàng nào có thể xác nhận, hay khoản thanh toán nào cần được rà soát. Những tiêu chí này thường xuất hiện ở nhiều use case và có thể thay đổi theo chính sách của doanh nghiệp.
+In Domain-Driven Design (DDD), many business decisions are expressed as criteria: which customers are eligible for an offer, which products are allowed for sale in a market, which orders can be confirmed, or which payments require review. These criteria often appear across multiple use cases and may change as business policies evolve.
 
-**Specification (đặc tả)** là một mẫu thiết kế dùng để đóng gói một tiêu chí nghiệp vụ thành một đối tượng có thể kiểm tra. Thay vì rải cùng một nhóm điều kiện trong nhiều application service hoặc controller, đội ngũ biểu diễn tiêu chí tại một nơi có tên gọi rõ ràng, có thể kiểm thử, tái sử dụng và kết hợp với các tiêu chí khác.
+A **Specification** is a design pattern used to encapsulate a business criterion into an evaluable object. Rather than scattering the same group of conditions across multiple application services or controllers, the team expresses the criterion in a single place with a clear name that can be tested, reused, and combined with other criteria.
 
-Specification giúp domain model diễn đạt những câu hỏi như “khách hàng này có đủ điều kiện không?” hoặc “đơn hàng này có đáp ứng chính sách giao nhanh không?”. Nó đặc biệt hữu ích khi điều kiện có ý nghĩa nghiệp vụ độc lập, có thể được đặt tên và cần kết hợp với nhau. Tuy nhiên, Specification không thay thế mọi câu lệnh if, không thay thế invariant của Aggregate và cũng không mặc nhiên là một query builder cho database.
+Specifications help the domain model answer questions like "is this customer eligible?" or "does this order satisfy the express shipping policy?". They are especially useful when a condition has independent business meaning, deserves a name, and needs to be combined with other conditions. However, Specification does not replace every `if` statement, does not replace Aggregate invariants, and is not automatically a database query builder.
 
-## 1. Specification là gì?
+## 1. What Is a Specification?
 
-Specification biểu diễn một tiêu chí có thể đánh giá trên một đối tượng hoặc một tập dữ liệu. Cách dùng cơ bản là đưa một candidate vào và nhận kết quả cho biết candidate có thỏa tiêu chí hay không.
+A Specification represents a criterion that can be evaluated against an object or a dataset. The basic usage passes a candidate in and returns a result indicating whether the candidate satisfies the criterion.
 
-Ví dụ:
+Examples:
 
-- Khách hàng có đủ điều kiện tham gia chương trình thành viên không?
-- Sản phẩm có được phép bán tại thị trường đang xét không?
-- Đơn hàng có đủ điều kiện giao miễn phí không?
-- Hợp đồng có đang trong thời hạn hiệu lực không?
-- Khoản thanh toán có cần kiểm tra thủ công không?
+- Is the customer eligible to join the membership program?
+- Is the product permitted for sale in the target market?
+- Does the order qualify for free shipping?
+- Is the contract currently within its effective period?
+- Does the payment require manual review?
 
-Một Specification thường có tên diễn đạt ngôn ngữ nghiệp vụ và một phép đánh giá:
+A Specification typically carries a name from the domain language and an evaluation operation:
 
     isSatisfiedBy(candidate)
 
-Tên của specification nên trả lời được tiêu chí đang mô tả. Ví dụ, EligibleForFreeShippingSpecification rõ nghĩa hơn một hàm chung chung như checkCondition.
+The specification's name should communicate the criterion being described. For example, `EligibleForFreeShippingSpecification` is clearer than a generic function like `checkCondition`.
 
-### Ví dụ đơn giản
+### Simple Example
 
-Giả sử doanh nghiệp có chính sách miễn phí giao hàng khi tổng giá trị hàng hóa đạt ngưỡng và địa chỉ giao thuộc khu vực được hỗ trợ.
+Suppose a business has a free shipping policy when merchandise total reaches a threshold and the shipping address is in a supported region.
 
     FreeShippingSpecification
         = order total >= minimum amount
           AND destination is supported
 
-Application có thể hỏi specification:
+The application can ask the specification:
 
     if (freeShippingSpecification.isSatisfiedBy(order)) {
-        // Áp dụng phương án giao hàng miễn phí
+        // Apply free shipping option
     }
 
-Điều kiện được đóng gói và đặt tên theo nghiệp vụ. Khi ngưỡng giá trị hoặc danh sách khu vực thay đổi, nhóm có một nơi rõ ràng để điều chỉnh và kiểm thử.
+The condition is encapsulated and named in business terms. When the value threshold or list of supported regions changes, the team has one clear place to update and test.
 
-## 2. Khi nào nên dùng Specification?
+## 2. When Should You Use a Specification?
 
-Không phải mọi điều kiện đều cần một class riêng. Một điều kiện đơn giản, chỉ xuất hiện một lần và không mang ý nghĩa nghiệp vụ độc lập có thể nằm ngay trong phương thức đang sử dụng nó.
+Not every condition needs its own class. A simple condition that appears only once and carries no independent business meaning can live directly in the method that uses it.
 
-Specification đáng cân nhắc khi có một hoặc nhiều dấu hiệu:
+A Specification is worth considering when one or more of these signs appear:
 
-- Tiêu chí có tên nghiệp vụ rõ ràng và chuyên gia thường nhắc đến nó.
-- Cùng một điều kiện được dùng ở nhiều use case.
-- Tiêu chí gồm nhiều điều kiện nhỏ cần kết hợp.
-- Quy tắc có khả năng thay đổi theo thời gian hoặc theo chính sách.
-- Cần kiểm thử riêng tiêu chí mà không phải chạy toàn bộ use case.
-- Cần dùng cùng tiêu chí để đánh giá một đối tượng hoặc tìm các đối tượng thỏa điều kiện.
-- Muốn diễn đạt điều kiện phức tạp thành những thành phần có thể đọc và trao đổi.
+- The criterion has a clear business name that domain experts frequently mention.
+- The same condition is used across multiple use cases.
+- The criterion consists of multiple smaller conditions that need to be combined.
+- The rule is likely to change over time or by policy.
+- You need to test the criterion in isolation without running the entire use case.
+- You need to use the same criterion both to evaluate an object and to find objects satisfying it.
+- You want to express a complex condition as readable, discussable components.
 
-Ví dụ, điều kiện “số lượng lớn hơn 0” thường có thể được kiểm tra trực tiếp trong Quantity Value Object. Nhưng “khách hàng đủ điều kiện tham gia chương trình khách hàng thân thiết” có thể gồm hạng thành viên, thời gian hoạt động, số điểm và trạng thái tài khoản; đây là một khái niệm phù hợp hơn với Specification.
+For example, "quantity greater than 0" can usually be checked directly inside a `Quantity` Value Object. By contrast, "customer is eligible for the loyalty program" may involve membership tier, active duration, point balance, and account status; that is a concept better suited to a Specification.
 
-### Không tạo Specification cho mọi phép so sánh
+### Do Not Create a Specification for Every Comparison
 
-Nếu mỗi biểu thức như age > 18 hoặc quantity > 0 đều được biến thành một class riêng, mô hình sẽ có quá nhiều abstraction và khó theo dõi. Hãy ưu tiên tiêu chí có ý nghĩa nghiệp vụ, có thể tái sử dụng hoặc có độ phức tạp đủ để cần được đặt tên.
+If every expression such as `age > 18` or `quantity > 0` becomes a separate class, the model accumulates excessive abstractions and becomes harder to follow. Prioritize criteria that carry business meaning, are reusable, or have enough complexity to warrant naming.
 
-## 3. Cấu trúc cơ bản của Specification
+## 3. Basic Structure of a Specification
 
-Một abstraction đơn giản trong Java có thể như sau:
+A simple abstraction in Java can look like this:
 
 ```java
 public interface Specification<T> {
@@ -86,17 +86,17 @@ public interface Specification<T> {
 }
 ```
 
-Interface trên thể hiện ba khả năng cơ bản:
+This interface provides three core capabilities:
 
-- Đánh giá một candidate bằng isSatisfiedBy.
-- Kết hợp hai tiêu chí bằng AND hoặc OR.
-- Phủ định một tiêu chí bằng NOT.
+- Evaluating a candidate with `isSatisfiedBy`.
+- Combining two criteria with `AND` or `OR`.
+- Negating a criterion with `NOT`.
 
-Đây là một cách triển khai nhỏ của Specification Pattern. Trong hệ thống thực tế, có thể cần thêm cách trả lý do không đạt, hỗ trợ query translation hoặc xử lý lỗi dữ liệu. Không nên bổ sung các khả năng đó nếu bài toán chưa cần.
+This is a minimal implementation of the Specification Pattern. In a production system, you may also need failure reasons, query translation support, or missing-data handling. Do not add those capabilities until the problem actually requires them.
 
-### Kết hợp tiêu chí
+### Combining Criteria
 
-Giả sử khách hàng được nhận ưu đãi nếu tài khoản đang hoạt động, có hạng Gold hoặc Platinum và không bị khóa.
+Suppose a customer receives an offer if their account is active, their tier is Gold or Platinum, and they are not blocked.
 
     ActiveCustomerSpecification
         AND
@@ -104,15 +104,15 @@ Giả sử khách hàng được nhận ưu đãi nếu tài khoản đang hoạ
         AND
     NotBlockedCustomerSpecification
 
-Cách kết hợp này cho thấy một tiêu chí lớn được tạo từ các tiêu chí nhỏ, có tên riêng và có thể kiểm thử độc lập.
+This composition shows how a larger criterion is built from smaller, independently named and testable criteria.
 
-Cần chú ý thứ tự và short-circuit của AND/OR. Với phép AND, nếu điều kiện đầu sai thì điều kiện sau có thể không được đánh giá. Vì vậy, Specification nên tránh side effect và không nên phụ thuộc vào việc một tiêu chí khác đã chạy trước.
+Pay attention to evaluation order and short-circuiting of AND/OR. With AND, if the first condition is false, the second condition might not be evaluated. Therefore, Specifications should avoid side effects and must not depend on another criterion having executed beforehand.
 
-## 4. Ví dụ: khách hàng đủ điều kiện nhận ưu đãi
+## 4. Example: Customer Eligible for an Offer
 
-Giả sử chương trình ưu đãi dành cho khách hàng có tài khoản hoạt động, thuộc hạng Gold hoặc Platinum, và không có trạng thái bị khóa.
+Suppose a promotional campaign targets customers with an active account, in the Gold or Platinum tier, and not in a blocked state.
 
-Một domain model đơn giản:
+A simple domain model:
 
 ```java
 public enum MembershipTier {
@@ -158,7 +158,7 @@ public final class Customer {
 }
 ```
 
-Các specification có thể được biểu diễn riêng:
+The individual specifications can be expressed separately:
 
 ```java
 public final class ActiveCustomer
@@ -190,7 +190,7 @@ public final class NotBlockedCustomer
 }
 ```
 
-Application hoặc domain service có thể kết hợp:
+An application or domain service can combine them:
 
 ```java
 Specification<Customer> eligibleForCampaign =
@@ -202,7 +202,7 @@ boolean eligible =
         eligibleForCampaign.isSatisfiedBy(customer);
 ```
 
-Tên specification tổng hợp có thể được tạo thành một class riêng nếu chương trình ưu đãi là một khái niệm nghiệp vụ quan trọng:
+The composite specification can be given its own class if the campaign represents an important business concept:
 
 ```java
 public final class EligibleForPremiumCampaign
@@ -220,87 +220,87 @@ public final class EligibleForPremiumCampaign
 }
 ```
 
-Cách làm này giúp use case diễn đạt trực tiếp ý định nghiệp vụ:
+This approach lets the use case express business intent directly:
 
     if (eligibleForPremiumCampaign.isSatisfiedBy(customer)) {
         campaign.applyTo(customer);
     }
 
-Nếu chương trình thay đổi để bổ sung điều kiện về ngày tham gia hoặc giới hạn khu vực, nhóm có thể thay đổi specification tổng hợp và các thành phần liên quan mà không phải tìm kiếm nhiều biểu thức điều kiện rải rác.
+If the campaign changes to add a join-date requirement or regional restriction, the team can update the composite specification and its related parts without searching for scattered conditional expressions.
 
-## 5. Specification và Invariant của Aggregate
+## 5. Specification and Aggregate Invariants
 
-Specification và invariant đều liên quan đến điều kiện, nhưng chúng có vai trò khác nhau.
+Specifications and invariants both deal with conditions, but they serve different roles.
 
-**Invariant** là quy tắc phải luôn đúng trong phạm vi một Entity hoặc Aggregate. Aggregate Root chịu trách nhiệm bảo vệ invariant khi trạng thái thay đổi.
+An **Invariant** is a rule that must always hold true within the boundary of an Entity or Aggregate. The Aggregate Root is responsible for protecting invariants whenever state changes.
 
-**Specification** đóng gói một tiêu chí có thể đánh giá. Nó có thể mô tả điều kiện đủ tư cách, điều kiện tìm kiếm hoặc một quy tắc có tên. Specification không tự động trở thành nơi duy nhất bảo vệ invariant.
+A **Specification** encapsulates an evaluable criterion. It can describe eligibility, search criteria, or a named rule. A Specification does not automatically become the sole guardian of invariants.
 
-Ví dụ:
+Examples:
 
-- Invariant: số lượng của OrderLine luôn lớn hơn 0.
-- Specification: đơn hàng đủ điều kiện giao miễn phí.
-- Invariant: đơn đã đóng không thể thêm dòng hàng.
-- Specification: đơn hàng thuộc nhóm cần kiểm tra thủ công.
+- Invariant: an `OrderLine` quantity is always greater than 0.
+- Specification: an order is eligible for free shipping.
+- Invariant: a closed order cannot have new line items added.
+- Specification: an order belongs to the group requiring manual review.
 
-Nếu một quy tắc phải đúng sau mọi hành vi làm thay đổi Aggregate, hãy bảo vệ nó trong Aggregate hoặc Value Object. Không nên chỉ gọi một Specification ở một controller rồi cho rằng invariant đã được bảo đảm.
+If a rule must hold true after every behavior that mutates an Aggregate, protect it inside the Aggregate or Value Object. Do not merely call a Specification in a controller and assume the invariant is guaranteed.
 
-| Câu hỏi | Invariant | Specification |
+| Question | Invariant | Specification |
 |---|---|---|
-| Mục tiêu | Bảo vệ tính hợp lệ của state | Đánh giá một tiêu chí có tên |
-| Phạm vi | Entity/Aggregate và các thay đổi của nó | Candidate hoặc tập đối tượng được đánh giá |
-| Khi nào chạy | Mỗi khi có hành vi có thể ảnh hưởng invariant | Khi use case cần hỏi tiêu chí |
-| Kết quả | State không hợp lệ bị ngăn chặn | Đạt/không đạt, hoặc kết quả đánh giá chi tiết |
-| Ví dụ | Tổng số lượng trong Order không âm | Order đủ điều kiện giao nhanh |
+| Goal | Protect state validity | Evaluate a named criterion |
+| Scope | Entity/Aggregate and its transitions | Candidate or set of objects under evaluation |
+| When executed | Whenever a behavior may affect the invariant | When a use case needs to check a criterion |
+| Result | Invalid state is prevented | Satisfied/not satisfied, or detailed evaluation result |
+| Example | Total quantity in Order is non-negative | Order qualifies for express shipping |
 
-Một Specification có thể hỗ trợ kiểm tra invariant, nhưng Aggregate vẫn cần kiểm soát các đường thay đổi để không ai bỏ qua bước đánh giá.
+A Specification can assist in checking an invariant, but the Aggregate must still control all mutation paths so no caller can skip the check.
 
-## 6. Specification và Policy khác nhau thế nào?
+## 6. How Do Specification and Policy Differ?
 
-Specification thường trả lời một câu hỏi điều kiện: “đối tượng này có thỏa tiêu chí không?”. Policy thường mô tả cách quyết định hoặc hành động khi có một bối cảnh cụ thể.
+A Specification typically answers a conditional question: "does this object satisfy the criterion?". A Policy usually describes how to decide or act given a specific context.
 
-Ví dụ trong chương trình khuyến mại:
+Example in a promotional campaign:
 
-- Specification: khách hàng có đủ điều kiện tham gia chiến dịch không?
-- Policy: nếu đủ điều kiện, mức giảm giá được tính như thế nào?
-- Strategy: thuật toán tính ưu đãi nào được chọn theo loại chiến dịch?
+- Specification: is the customer eligible to participate in the campaign?
+- Policy: if eligible, how is the discount calculated?
+- Strategy: which calculation algorithm is selected based on campaign type?
 
-Một policy có thể dùng một hoặc nhiều specification làm đầu vào, nhưng hai khái niệm không đồng nhất.
+A policy may use one or more specifications as inputs, but the two concepts are not identical.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Specification | Đánh giá một tiêu chí | Khách hàng có đủ điều kiện nhận ưu đãi không? |
-| Policy | Quy định cách xử lý hoặc ra quyết định | Khách hàng đủ điều kiện được giảm 10% hay 15%? |
-| Strategy | Cung cấp một thuật toán có thể thay thế | Tính phí vận chuyển theo khoảng cách hay theo trọng lượng? |
-| Invariant | Bảo vệ state luôn hợp lệ | Tổng tiền không âm; đơn đã đóng không thể sửa |
+| Specification | Evaluates a criterion | Is the customer eligible for the offer? |
+| Policy | Defines how to handle or decide | Does an eligible customer get 10% or 15% off? |
+| Strategy | Provides an interchangeable algorithm | Calculate shipping by distance or by weight? |
+| Invariant | Keeps state always valid | Total amount is non-negative; closed orders cannot be edited |
 
-Nếu Specification bắt đầu tính toán kết quả phức tạp, gọi nhiều dịch vụ và thay đổi state, có thể nó đang gánh trách nhiệm của policy hoặc application service.
+If a Specification starts computing complex outputs, calling multiple services, and mutating state, it is likely taking on the responsibility of a policy or application service.
 
-## 7. Specification dùng để kiểm tra hay dùng để truy vấn?
+## 7. Using Specifications for Checking vs. Querying
 
-Có hai tình huống thường gặp:
+Two common scenarios arise:
 
-1. Đã có một đối tượng và cần hỏi nó có thỏa điều kiện không.
-2. Cần tìm các đối tượng trong kho dữ liệu thỏa điều kiện.
+1. You already have an object and need to ask whether it satisfies a condition.
+2. You need to find objects in a data store that satisfy the condition.
 
-Cả hai có thể dùng cùng một khái niệm nghiệp vụ, nhưng cách thực thi khác nhau.
+Both can rely on the same business concept, but their execution mechanisms differ.
 
-### Kiểm tra một candidate
+### Checking a Single Candidate
 
-Khi candidate đã có trong bộ nhớ, Specification có thể đánh giá trực tiếp:
+When the candidate is already in memory, the Specification can evaluate it directly:
 
     boolean eligible =
             specification.isSatisfiedBy(customer);
 
-Đây là cách dùng đơn giản và phù hợp cho logic domain có dữ liệu cần thiết sẵn có.
+This is simple and well suited to domain logic where the necessary data is already available.
 
-### Tìm nhiều candidate
+### Finding Many Candidates
 
-Nếu cần tìm tất cả khách hàng đủ điều kiện trong database, không nên tải hàng triệu khách hàng về bộ nhớ rồi gọi isSatisfiedBy từng object.
+If you need to find all eligible customers in a database, do not load millions of customers into memory and call `isSatisfiedBy` on each object.
 
-Thay vào đó, query layer cần chuyển tiêu chí sang SQL, Criteria API, query DSL hoặc cơ chế truy vấn tương ứng.
+Instead, the query layer should translate the criterion into SQL, Criteria API, a query DSL, or the corresponding query mechanism.
 
-Ví dụ:
+Example:
 
     SELECT *
     FROM customer
@@ -308,11 +308,11 @@ Ví dụ:
       AND blocked = false
       AND tier IN ('GOLD', 'PLATINUM');
 
-Một số hệ thống xây dựng Query Specification hoặc Criteria Object để biểu diễn điều kiện có thể dịch sang database. Đây là phần query/persistence, không nên tự động đồng nhất với Domain Specification chỉ có isSatisfiedBy.
+Some systems build a Query Specification or Criteria Object to represent conditions translatable to a database. This belongs to querying/persistence and should not be automatically equated with a Domain Specification that only implements `isSatisfiedBy`.
 
-### Hai abstraction có thể cùng tồn tại
+### Both Abstractions Can Coexist
 
-Một thiết kế có thể có:
+A design might include:
 
     Domain Specification
         -> isSatisfiedBy(Customer)
@@ -320,15 +320,15 @@ Một thiết kế có thể có:
     Query Specification
         -> toPredicate(CriteriaBuilder, Root<Customer>)
 
-Domain Specification diễn đạt ý nghĩa nghiệp vụ. Query Specification biểu diễn cách truy vấn dữ liệu trong công nghệ cụ thể. Nếu hai phần cùng phản ánh một tiêu chí, cần có kiểm thử để bảo đảm chúng không lệch nhau khi chính sách thay đổi.
+The Domain Specification expresses business semantics. The Query Specification expresses how to query data in a specific persistence technology. If both reflect the same criterion, tests are needed to ensure they do not drift apart when policies change.
 
-Không nên đưa CriteriaBuilder, SQL string hoặc ORM entity vào domain specification nếu mục tiêu là giữ domain độc lập với persistence.
+Do not place `CriteriaBuilder`, SQL strings, or ORM entities inside a domain specification if the goal is to keep the domain independent of persistence.
 
-## 8. Tránh truy vấn repository bên trong Specification
+## 8. Avoid Querying Repositories Inside a Specification
 
-Một Specification lý tưởng đánh giá dữ liệu đã được cung cấp, thay vì âm thầm gọi repository hoặc HTTP service.
+An ideal Specification evaluates data already provided to it rather than silently calling repositories or HTTP services.
 
-Ví dụ thiết kế khó kiểm soát:
+Example of a hard-to-control design:
 
 ```java
 public final class EligibleCustomer
@@ -347,23 +347,23 @@ public final class EligibleCustomer
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Mỗi lần đánh giá có thể phát sinh nhiều truy vấn.
-- Khó dự đoán độ trễ và số lần gọi.
-- Specification không còn là phép đánh giá thuần.
-- Unit test cần mock nhiều phụ thuộc.
-- Kết quả có thể thay đổi giữa các lần đánh giá do dữ liệu bên ngoài thay đổi.
-- Khi kết hợp AND/OR, short-circuit có thể làm số lần gọi dịch vụ khó đoán.
+- Each evaluation can trigger multiple queries.
+- Latency and call counts become unpredictable.
+- The Specification is no longer a pure evaluation.
+- Unit tests require mocking multiple dependencies.
+- Results can change between evaluations as external data changes.
+- With AND/OR composition, short-circuiting makes service call counts unpredictable.
 
-Có thể tách việc thu thập dữ liệu khỏi việc đánh giá:
+You can separate data gathering from evaluation:
 
-1. Application service lấy các dữ kiện cần thiết qua repository hoặc port.
-2. Application tạo một candidate hoặc context chứa dữ liệu.
-3. Specification đánh giá candidate đó.
-4. Application quyết định bước tiếp theo.
+1. The application service fetches the required facts through repositories or ports.
+2. The application constructs a candidate or context holding the data.
+3. The Specification evaluates that candidate.
+4. The application decides the next step.
 
-Ví dụ:
+Example:
 
     public record CustomerEligibilityContext(
             Customer customer,
@@ -384,20 +384,20 @@ Ví dụ:
         }
     }
 
-Cách này làm rõ dữ liệu nào được dùng để đánh giá và giúp kiểm thử tiêu chí độc lập. Nếu thông tin cần lấy phải nhất quán tại một thời điểm, application cũng cần xác định transaction hoặc snapshot phù hợp.
+This approach makes explicit which data is used for evaluation and allows testing the criterion independently. If fetched facts must be consistent at a point in time, the application also needs to establish the appropriate transaction or snapshot.
 
-## 9. Trả lý do không đạt thay vì chỉ boolean
+## 9. Returning Failure Reasons Instead of Just a Boolean
 
-Boolean phù hợp khi chỉ cần biết đạt hay không. Nhưng nhiều use case cần giải thích vì sao candidate không thỏa điều kiện.
+A boolean works when you only need to know pass or fail. However, many use cases need to explain why a candidate did not satisfy the condition.
 
-Ví dụ, khách hàng không đủ điều kiện vì:
+For example, a customer is ineligible because:
 
-- Tài khoản đã bị khóa.
-- Hạng thành viên chưa đạt.
-- Có khoản nợ quá hạn.
-- Chương trình đã hết hạn.
+- The account is blocked.
+- The membership tier is insufficient.
+- There is overdue debt.
+- The campaign has expired.
 
-Có thể dùng kết quả đánh giá chi tiết:
+A detailed evaluation result can be used:
 
 ```java
 public record SpecificationResult(
@@ -418,7 +418,7 @@ public record SpecificationResult(
 }
 ```
 
-Một specification có thể trả về nhiều lỗi để hỗ trợ form hoặc quy trình kiểm tra:
+A specification can return multiple failures to support forms or review workflows:
 
 ```java
 public interface ExplainableSpecification<T> {
@@ -426,29 +426,29 @@ public interface ExplainableSpecification<T> {
 }
 ```
 
-Cần phân biệt lý do không đạt tiêu chí với lỗi kỹ thuật. “Khách hàng không đủ hạng thành viên” là kết quả nghiệp vụ. “Database timeout” là lỗi hạ tầng và không nên được biến thành một lý do từ chối nghiệp vụ.
+Distinguish criterion failure reasons from technical errors. "Customer membership tier is insufficient" is a business outcome. "Database timeout" is an infrastructure failure and must not be turned into a business rejection reason.
 
-Cũng cần thống nhất cách kết hợp kết quả:
+Also agree on how results combine:
 
-- Với AND, có thể dừng ở lỗi đầu tiên hoặc thu thập mọi lý do.
-- Với OR, chỉ cần một nhánh đạt có thể đủ để specification tổng hợp đạt.
-- Với NOT, lý do cần được diễn đạt sao cho người dùng hiểu điều kiện bị phủ định.
+- For AND, you may stop at the first failure or collect all reasons.
+- For OR, one satisfied branch may suffice for the composite specification to pass.
+- For NOT, the reason needs to be phrased so users understand the negated condition.
 
-Không nên tạo một framework validation quá phức tạp nếu use case chỉ cần boolean.
+Do not build an overly complex validation framework if the use case only needs a boolean.
 
-## 10. Tiêu chí phụ thuộc thời gian
+## 10. Time-Dependent Criteria
 
-Nhiều specification phụ thuộc vào thời gian:
+Many specifications depend on time:
 
-- Hợp đồng còn hiệu lực tại thời điểm đánh giá.
-- Khuyến mại nằm trong khoảng ngày áp dụng.
-- Khách hàng đã hoạt động đủ 12 tháng.
-- Đơn hàng còn trong cửa sổ cho phép hủy.
-- Hồ sơ đã quá hạn cần rà soát.
+- The contract is active at the time of evaluation.
+- The promotion falls within its effective date range.
+- The customer has been active for at least 12 months.
+- The order is still within the cancellation window.
+- The application is overdue for review.
 
-Không nên gọi trực tiếp system clock rải rác trong specification vì khó kiểm thử và có thể làm cùng một use case nhận các thời điểm đánh giá khác nhau.
+Do not call the system clock directly across specifications, because that makes testing hard and can cause the same use case to evaluate against slightly different timestamps.
 
-Hãy truyền thời điểm đánh giá rõ ràng:
+Pass the evaluation timestamp explicitly:
 
     public record EvaluationContext(Instant evaluatedAt) {}
 
@@ -466,15 +466,15 @@ Hãy truyền thời điểm đánh giá rõ ràng:
         }
     }
 
-Quy tắc về biên thời gian phải được xác định rõ. Ví dụ, endsAt có được tính là thời điểm hết hiệu lực hay thời điểm cuối cùng còn hiệu lực? Nên dùng một quy ước nhất quán và kiểm thử chính xác thời điểm biên.
+Time boundary rules must be explicitly defined. For instance, is `endsAt` treated as the instant effectiveness expires or the last instant it remains active? Use a consistent convention and test the exact boundary timestamps.
 
-Nếu command mang một thời điểm hiệu lực do nghiệp vụ quy định, hãy giữ thời điểm đó xuyên suốt use case. Nếu chính sách yêu cầu đánh giá theo thời gian hiện tại, application cần cấp một giá trị thời gian nhất quán cho lần đánh giá.
+If a command carries a business-defined effective timestamp, preserve that timestamp throughout the use case. If the policy requires evaluating against the current time, the application must provide one consistent timestamp for the evaluation.
 
-## 11. Specification thay đổi theo chính sách
+## 11. Policy-Driven Specifications
 
-Một số tiêu chí phụ thuộc vào cấu hình hoặc phiên bản chính sách. Ví dụ, mức chi tiêu tối thiểu để được miễn phí giao hàng có thể khác theo thị trường hoặc thời gian.
+Some criteria depend on configuration or policy versions. For instance, the minimum spend threshold for free shipping may differ by market or time period.
 
-Không nên hard-code các giá trị thay đổi thường xuyên vào nhiều specification. Có thể truyền policy data bất biến vào constructor:
+Do not hard-code frequently changing values inside multiple specifications. You can pass immutable policy data via constructor:
 
     public final class MinimumOrderValue
             implements Specification<Order> {
@@ -491,15 +491,15 @@ Không nên hard-code các giá trị thay đổi thường xuyên vào nhiều 
         }
     }
 
-Application hoặc domain policy provider chọn threshold phù hợp với thị trường và thời điểm áp dụng rồi tạo specification.
+The application or a domain policy provider selects the threshold matching the market and effective timestamp, then constructs the specification.
 
-Nếu tiêu chí phụ thuộc vào một policy version, cần ghi lại version hoặc thông tin chính sách đã dùng khi ra quyết định quan trọng. Ví dụ, đơn hàng được miễn phí vận chuyển theo chính sách tháng 11 cần có khả năng giải thích tại sao nó được miễn ở thời điểm đó, ngay cả khi ngưỡng hiện tại đã thay đổi.
+If a criterion depends on a policy version, record the version or policy details used when making important decisions. For example, an order granted free shipping under November's policy must remain explainable later even if the current threshold has changed.
 
-## 12. Kết hợp Specification có kiểm soát
+## 12. Controlled Specification Composition
 
-AND, OR và NOT cho phép tạo tiêu chí tổng hợp. Tuy nhiên, việc kết hợp cần giữ ý nghĩa nghiệp vụ rõ ràng.
+AND, OR, and NOT allow building composite criteria. However, composition must preserve clear business meaning.
 
-Ví dụ:
+Example:
 
     EligibleForExpressDelivery
         = OrderIsConfirmed
@@ -507,42 +507,42 @@ Ví dụ:
           AND OrderMeetsExpressValue
           AND NOT ContainsRestrictedItem
 
-Một số lưu ý:
+Notes to keep in mind:
 
-- Dùng tên tổng hợp phản ánh mục tiêu nghiệp vụ.
-- Không để một biểu thức ghép dài đến mức không ai hiểu được.
-- Các tiêu chí nhỏ cần có trách nhiệm và ngữ nghĩa rõ.
-- Tránh tạo specification có side effect vì thứ tự đánh giá có thể thay đổi.
-- Xác định cách thu thập lý do khi một hoặc nhiều tiêu chí không đạt.
-- Cẩn thận với NOT trên dữ liệu thiếu hoặc không xác định; không phải mọi giá trị null đều tương đương false.
+- Use a composite name that reflects the business goal.
+- Do not let a composed expression grow so long that no one can understand it.
+- Leaf criteria should have clear responsibilities and semantics.
+- Avoid specifications with side effects because evaluation order may vary.
+- Define how reasons are collected when one or more criteria fail.
+- Be careful with NOT on missing or undetermined data; not every null value is equivalent to false.
 
-### Tính chất logic
+### Logical Properties
 
-Với các specification thuần, các phép kết hợp có những tính chất quen thuộc:
+For pure specifications, combinators satisfy familiar properties:
 
-- A AND B chỉ đúng khi cả A và B đúng.
-- A OR B đúng khi ít nhất một trong hai đúng.
-- NOT A đúng khi A sai.
-- A AND A tương đương A.
-- A OR A tương đương A.
+- `A AND B` is true only when both A and B are true.
+- `A OR B` is true when at least one of them is true.
+- `NOT A` is true when A is false.
+- `A AND A` is equivalent to `A`.
+- `A OR A` is equivalent to `A`.
 
-Những tính chất này hữu ích khi viết test cho composition. Nhưng nếu specification có side effect hoặc phụ thuộc trạng thái bên ngoài, việc biến đổi thứ tự có thể làm thay đổi hành vi. Đó là một lý do khác để giữ phép đánh giá thuần và xác định rõ input.
+These properties are helpful when testing compositions. However, if a specification has side effects or relies on external state, reordering can alter behavior—another reason to keep evaluations pure with explicit inputs.
 
-## 13. Specification trong luồng application
+## 13. Specifications in the Application Flow
 
-Application layer thường điều phối dữ liệu và use case, còn specification mô tả tiêu chí nghiệp vụ.
+The application layer typically orchestrates data and use cases, while specifications describe business criteria.
 
-Một luồng điển hình:
+A typical flow:
 
-1. Nhận command hoặc yêu cầu đánh giá.
-2. Tải các dữ liệu cần thiết qua repository/port.
-3. Tạo evaluation context nếu tiêu chí cần thời gian, thị trường hoặc thông tin bên ngoài.
-4. Gọi specification.
-5. Nếu đạt, tiếp tục use case hoặc gọi hành vi Aggregate.
-6. Nếu không đạt, trả kết quả nghiệp vụ phù hợp.
-7. Lưu thay đổi và phát event sau commit nếu use case có thay đổi state.
+1. Receive a command or evaluation request.
+2. Load required data via repositories/ports.
+3. Build an evaluation context if the criterion needs time, market, or external facts.
+4. Invoke the specification.
+5. If satisfied, proceed with the use case or invoke Aggregate behavior.
+6. If not satisfied, return the appropriate business outcome.
+7. Persist changes and publish post-commit events if the use case modified state.
 
-Ví dụ:
+Example:
 
 ```java
 public final class ApplyCampaignHandler {
@@ -582,43 +582,43 @@ public final class ApplyCampaignHandler {
 }
 ```
 
-Đây là ví dụ rút gọn. Nếu việc áp dụng chiến dịch cần bảo vệ invariant của một Aggregate khác, hành vi ghi phải đi qua Aggregate Root tương ứng. Specification chỉ đánh giá tiêu chí; nó không tự cấp quyền sửa mọi đối tượng.
+This is a simplified example. If applying the campaign must protect invariants of another Aggregate, the write operation must go through the corresponding Aggregate Root. A Specification only evaluates criteria; it does not grant permission to mutate arbitrary objects.
 
-## 14. Specification và concurrency
+## 14. Specifications and Concurrency
 
-Một tiêu chí có thể đúng tại thời điểm kiểm tra nhưng không còn đúng khi ghi dữ liệu.
+A criterion may be true at check time yet no longer true when writing data.
 
-Ví dụ, một khách hàng còn đủ hạn mức khi application đánh giá, nhưng một transaction khác tiêu thụ hạn mức trước khi use case commit.
+For example, a customer has sufficient credit limit when the application evaluates eligibility, but another transaction consumes that limit before the use case commits.
 
-Vì vậy:
+Therefore:
 
-- Specification hỗ trợ đánh giá eligibility tại một thời điểm.
-- Aggregate invariant bảo vệ state khi thay đổi.
-- Transaction và optimistic concurrency phát hiện cập nhật cạnh tranh.
-- Khi có conflict, application có thể cần nạp lại state và đánh giá lại tiêu chí.
-- Side effect chỉ được thực hiện theo một quy trình an toàn sau khi thay đổi được commit.
+- Specifications assist in evaluating eligibility at a point in time.
+- Aggregate invariants protect state during mutation.
+- Transactions and optimistic concurrency detect competing updates.
+- When a conflict occurs, the application may need to reload state and re-evaluate the criterion.
+- Side effects should execute safely only after state changes have committed.
 
-Không nên xem kết quả Specification như một giấy phép vĩnh viễn. Nếu tiêu chí phụ thuộc state có thể thay đổi đồng thời, cần xác định cách bảo đảm tính đúng tại thời điểm commit.
+Do not treat a Specification result as a permanent permit. If a criterion depends on concurrently mutable state, establish how correctness is guaranteed at commit time.
 
-Ví dụ, specification xác định đơn đủ điều kiện sử dụng coupon có thể trả true khi kiểm tra. Nhưng Aggregate Coupon hoặc Promotion vẫn cần bảo vệ giới hạn số lượt sử dụng khi ghi nhận việc áp dụng. Nếu nhiều request cùng dùng lượt cuối, chỉ kiểm tra trước đó là chưa đủ.
+For example, a specification determining whether an order qualifies for a coupon may return true during check time. Still, the `Coupon` or `Promotion` Aggregate must enforce usage limits when recording redemption. If multiple requests contend for the final redemption, checking beforehand alone is not enough.
 
-## 15. Specification trong kiểm thử
+## 15. Specifications in Testing
 
-Specification có thể được kiểm thử độc lập bằng các candidate đại diện cho trường hợp đạt, không đạt và biên.
+Specifications can be tested independently using candidates representing satisfied, unsatisfied, and boundary cases.
 
-Ví dụ bảng test cho miễn phí giao hàng:
+Example test table for free shipping:
 
-| Candidate | Tổng tiền | Khu vực | Kết quả |
+| Candidate | Order Total | Region | Outcome |
 |---|---:|---|---|
-| A | 500.000 | Được hỗ trợ | Đạt nếu ngưỡng là 500.000 |
-| B | 499.999 | Được hỗ trợ | Không đạt |
-| C | 600.000 | Không hỗ trợ | Không đạt |
-| D | 600.000 | Được hỗ trợ | Đạt |
-| E | 0 | Được hỗ trợ | Không đạt |
+| A | 500,000 | Supported | Satisfied if threshold is 500,000 |
+| B | 499,999 | Supported | Not satisfied |
+| C | 600,000 | Unsupported | Not satisfied |
+| D | 600,000 | Supported | Satisfied |
+| E | 0 | Supported | Not satisfied |
 
-Cần kiểm thử cả điều kiện biên, đặc biệt là dấu lớn hơn hay lớn hơn hoặc bằng.
+Always test boundary conditions, especially greater-than versus greater-than-or-equal-to.
 
-Ví dụ:
+Example:
 
 ```java
 class MinimumOrderValueTest {
@@ -642,91 +642,91 @@ class MinimumOrderValueTest {
 }
 ```
 
-Ngoài test từng specification, nên kiểm thử phép kết hợp:
+Beyond testing individual specifications, test their combinations:
 
-- AND phải từ chối khi một nhánh không đạt.
-- OR phải đạt khi có ít nhất một nhánh đạt.
-- NOT đảo kết quả.
-- Specification tổng hợp phản ánh đúng chính sách nghiệp vụ.
-- Các giá trị null hoặc thiếu được xử lý theo hợp đồng rõ ràng.
+- AND must reject when any branch fails.
+- OR must pass when at least one branch passes.
+- NOT inverts the result.
+- The composite specification accurately reflects the business policy.
+- Null or missing values are handled according to an explicit contract.
 
-Nếu cùng tiêu chí có cả Domain Specification và Query Specification, nên có integration test hoặc contract test xác nhận kết quả truy vấn tương đương với phép đánh giá trên candidate trong các trường hợp đại diện.
+If the same criterion has both a Domain Specification and a Query Specification, add integration tests or contract tests confirming that query results match in-memory candidate evaluation across representative cases.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-### Biến mọi điều kiện thành Specification
+### Turning Every Condition into a Specification
 
-Tạo class cho mọi phép so sánh nhỏ làm code phân mảnh và tăng chi phí điều hướng. Chỉ tách khi điều kiện có tên, có ý nghĩa nghiệp vụ, được dùng lại hoặc đủ phức tạp.
+Creating a class for every small comparison fragments code and increases navigation cost. Extract only when the condition has a name, carries business meaning, is reused, or is sufficiently complex.
 
-### Dùng Specification để thay thế invariant
+### Using Specifications to Replace Invariants
 
-Một use case gọi specification trước khi sửa Aggregate không đảm bảo mọi đường thay đổi đều tuân thủ quy tắc. Invariant cần được bảo vệ tại Aggregate hoặc Value Object.
+Calling a specification in a use case before modifying an Aggregate does not guarantee every mutation path obeys the rule. Invariants must be enforced inside the Aggregate or Value Object.
 
-### Specification truy cập repository và dịch vụ ngoài
+### Accessing Repositories and External Services Inside Specifications
 
-Điều này làm phép đánh giá khó đoán, khó kiểm thử và có thể gây nhiều truy vấn. Hãy thu thập dữ liệu trước rồi truyền candidate/context vào specification.
+This makes evaluation unpredictable, hard to test, and prone to extra queries. Gather data first and pass a candidate/context into the specification.
 
-### Trộn domain criteria với SQL/ORM
+### Mixing Domain Criteria with SQL/ORM
 
-Đưa CriteriaBuilder, EntityManager hoặc SQL vào domain specification làm domain phụ thuộc persistence. Hãy tách query translation ở Infrastructure hoặc query layer.
+Putting `CriteriaBuilder`, `EntityManager`, or SQL inside a domain specification couples the domain to persistence. Keep query translation in Infrastructure or the query layer.
 
-### Specification có side effect
+### Specifications with Side Effects
 
-Một phép kiểm tra không nên tự gửi email, cập nhật database hoặc phát event. Side effect thuộc hành vi/use case có điều phối rõ ràng.
+An evaluation check must not send emails, update the database, or publish events. Side effects belong to explicitly orchestrated behaviors or use cases.
 
-### Specification quá lớn
+### Overly Large Specifications
 
-Một specification tổng hợp chứa hàng chục điều kiện không tên khiến việc hiểu và thay đổi khó khăn. Hãy chia thành các tiêu chí có tên và kiểm thử độc lập.
+A composite specification containing dozens of unnamed conditions becomes hard to understand and modify. Split it into named, independently testable criteria.
 
-### Nhầm tiêu chí với policy
+### Confusing Criteria with Policies
 
-Specification trả lời có thỏa điều kiện không. Policy có thể quyết định hành động, mức giá hoặc cách xử lý. Hãy giữ trách nhiệm rõ.
+A Specification answers whether a condition is met. A Policy can decide actions, pricing, or handling steps. Keep responsibilities distinct.
 
-### Dùng kết quả cũ sau khi state thay đổi
+### Acting on Stale Results After State Changes
 
-Eligibility được đánh giá trước transaction không nhất thiết còn đúng khi commit. Cần kiểm tra lại hoặc bảo vệ invariant tại nơi ghi.
+Eligibility evaluated before a transaction is not guaranteed to remain valid at commit time. Re-evaluate or enforce invariants at write time.
 
-### Trả boolean khi cần lý do
+### Returning Boolean When Reasons Are Needed
 
-Một số use case cần giải thích cho người dùng hoặc audit. Khi đó hãy cân nhắc kết quả đánh giá có danh sách lý do thay vì boolean đơn giản.
+Some use cases require explanations for users or audits. In those cases, consider an evaluation result carrying a list of reasons instead of a plain boolean.
 
-## 17. Quy trình thiết kế một Specification
+## 17. Process for Designing a Specification
 
-Có thể áp dụng quy trình sau:
+You can follow this process:
 
-1. **Thu thập ngôn ngữ nghiệp vụ:** ghi lại câu hỏi mà chuyên gia muốn trả lời.
-2. **Xác định candidate:** đối tượng hoặc context nào được đánh giá?
-3. **Xác định dữ liệu cần thiết:** field, trạng thái, thời gian hoặc dữ kiện bên ngoài nào cần có?
-4. **Viết tiêu chí rõ ràng:** diễn đạt điều kiện bằng ngôn ngữ nghiệp vụ, xác định cả biên và trường hợp thiếu dữ liệu.
-5. **Quyết định vị trí:** domain specification, application policy hay query specification?
-6. **Tách tiêu chí con:** chỉ khi chúng có ý nghĩa riêng hoặc cần tái sử dụng.
-7. **Xác định kết quả:** boolean hay kết quả có lý do?
-8. **Kiểm thử:** trường hợp đạt, không đạt, biên và composition.
-9. **Xác định tính nhất quán:** tiêu chí có thể thay đổi đồng thời không, có cần re-evaluate khi commit không?
-10. **Theo dõi thay đổi chính sách:** ghi version hoặc thời điểm hiệu lực nếu quyết định cần giải thích về sau.
+1. **Capture domain language:** write down the question domain experts want answered.
+2. **Identify the candidate:** which object or context is being evaluated?
+3. **Identify required data:** which fields, states, timestamps, or external facts are needed?
+4. **Write clear criteria:** express the condition in domain terms, specifying boundaries and missing-data behavior.
+5. **Decide placement:** domain specification, application policy, or query specification?
+6. **Extract sub-criteria:** only when they have independent meaning or need reuse.
+7. **Determine the result type:** boolean or result with reasons?
+8. **Write tests:** satisfied, unsatisfied, boundary, and composition cases.
+9. **Check consistency needs:** can the criterion change concurrently, and does it need re-evaluation at commit time?
+10. **Track policy changes:** record version or effective timestamp if decisions need future explanation.
 
-## 18. Checklist sử dụng Specification
+## 18. Checklist for Using Specifications
 
-Trước khi đưa một Specification vào domain model, hãy kiểm tra:
+Before introducing a Specification into the domain model, verify:
 
-- Tiêu chí có tên và ý nghĩa nghiệp vụ rõ ràng không?
-- Candidate được đánh giá đã xác định đúng chưa?
-- Dữ liệu cần thiết có được cung cấp tường minh không?
-- Specification có thể đánh giá mà không gọi repository hoặc dịch vụ ngoài không?
-- Nó có đang thay thế một invariant cần đặt trong Aggregate không?
-- Có cần kết hợp AND, OR hoặc NOT không?
-- Các tiêu chí con có tên đủ rõ và được kiểm thử riêng không?
-- Kết quả boolean đã đủ hay cần lý do không đạt?
-- Tiêu chí có phụ thuộc thời gian hoặc phiên bản chính sách không?
-- Domain specification có bị trộn với SQL/ORM query không?
-- Query layer có thể thực thi tiêu chí hiệu quả mà không tải toàn bộ dữ liệu không?
-- Kết quả đánh giá có thể hết hiệu lực do concurrency không?
-- Có kiểm thử trường hợp biên và phép kết hợp không?
+- [ ] Does the criterion have a clear business name and meaning?
+- [ ] Is the evaluated candidate properly defined?
+- [ ] Is all required data supplied explicitly?
+- [ ] Can the Specification evaluate without calling repositories or external services?
+- [ ] Is it inadvertently replacing an invariant that belongs in an Aggregate?
+- [ ] Are AND, OR, or NOT combinations actually needed?
+- [ ] Are sub-criteria clearly named and tested individually?
+- [ ] Is a boolean result sufficient, or are failure reasons needed?
+- [ ] Does the criterion depend on time or a policy version?
+- [ ] Is the domain specification free of SQL/ORM queries?
+- [ ] Can the query layer execute the criterion efficiently without loading all records?
+- [ ] Could concurrency invalidate the evaluation result?
+- [ ] Are boundary cases and combinations tested?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Specification giúp chuyển một tiêu chí nghiệp vụ thành một thành phần có tên, có thể đánh giá, kết hợp và kiểm thử. Nó làm rõ các câu hỏi về eligibility, điều kiện áp dụng và việc chọn những đối tượng phù hợp với một chính sách.
+Specifications turn business criteria into named components that can be evaluated, combined, and tested. They clarify questions around eligibility, applicability conditions, and selecting objects matching a policy.
 
-Specification phát huy hiệu quả khi được dùng đúng phạm vi: tiêu chí được đánh giá trên dữ liệu rõ ràng, không tự thực hiện side effect và không thay thế invariant của Aggregate. Khi cần truy vấn số lượng lớn, query layer có thể chuyển tiêu chí sang database bằng một abstraction phù hợp; domain model vẫn giữ ngữ nghĩa nghiệp vụ độc lập với công nghệ lưu trữ.
+A Specification works best when used within its proper scope: criteria evaluated on explicit data, without side effects, and without replacing Aggregate invariants. When large-scale querying is required, the query layer can translate criteria to the database through an appropriate abstraction while the domain model keeps business semantics independent of storage technology.
 
-Kết hợp Specification với Aggregate, Policy, Repository và Application Service đúng trách nhiệm giúp quy tắc dễ đọc, dễ kiểm thử và dễ thay đổi khi chính sách kinh doanh phát triển.
+Combining Specifications with Aggregates, Policies, Repositories, and Application Services with proper responsibilities keeps rules readable, testable, and adaptable as business policies evolve.

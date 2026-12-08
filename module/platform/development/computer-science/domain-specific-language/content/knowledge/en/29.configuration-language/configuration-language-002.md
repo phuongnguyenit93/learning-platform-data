@@ -1,10 +1,10 @@
-# Giá trị mặc định môi trường trong DSL cấu hình
+# Environment Defaults in Configuration DSLs
 
-Một DSL (*Domain-Specific Language*) dùng để cấu hình hệ thống thường cần chạy trong nhiều môi trường như development, test, staging và production. Các môi trường có thể dùng cùng một cấu trúc cấu hình nhưng khác endpoint, số lượng tài nguyên, mức log, timeout hoặc tính năng được bật. Nếu người viết phải khai báo lại mọi giá trị ở từng môi trường, cấu hình sẽ dài, khó bảo trì và dễ lệch nhau.
+A DSL (*Domain-Specific Language*) used to configure systems typically needs to run across multiple environments such as development, test, staging, and production. These environments may share the same configuration structure while differing in endpoints, resource counts, log levels, timeouts, or enabled features. If authors had to redeclare every value for each environment, configurations would become verbose, hard to maintain, and prone to divergence.
 
-**Giá trị mặc định môi trường** (*environment defaults*) là các giá trị được hệ thống sử dụng khi cấu hình không cung cấp giá trị cụ thể cho một thuộc tính trong một môi trường. Chúng giúp cấu hình ngắn gọn hơn, cung cấp lựa chọn hợp lý khi thiếu khai báo và cho phép áp dụng chính sách khác nhau theo môi trường.
+**Environment defaults** are values used by the system when a configuration does not specify a concrete value for an attribute in a given environment. They keep configurations concise, provide sensible choices when declarations are omitted, and enable different policies per environment.
 
-Ví dụ, một DSL khai báo dịch vụ có thể cho phép:
+For example, a service declaration DSL might allow:
 
 ```text
 service "catalog" {
@@ -12,89 +12,89 @@ service "catalog" {
 }
 ```
 
-Nếu schema quy định replicas mặc định là 1 trong development và 3 trong production, hệ thống có thể hoàn thiện cấu hình sau khi xác định môi trường. Người viết không cần lặp lại giá trị nếu muốn dùng default.
+If the schema specifies that `replicas` defaults to `1` in development and `3` in production, the system can complete the configuration once the environment is determined. The author does not need to repeat the value to use the default.
 
-Giá trị mặc định cần được thiết kế rõ ràng. Người dùng phải biết giá trị nào được áp dụng, đến từ đâu, khi nào một giá trị khác ghi đè nó và làm thế nào để xem cấu hình hiệu lực trước khi triển khai.
+Default values must be designed clearly. Users must know which value is applied, where it comes from, when another value overrides it, and how to inspect the effective configuration before deployment.
 
-## 1. Vì sao cần giá trị mặc định theo môi trường?
+## 1. Why Are Environment Defaults Needed?
 
-Một cấu hình thường chứa cả những giá trị dùng chung và những giá trị phụ thuộc môi trường.
+A configuration typically contains both shared values and environment-dependent values.
 
-Ví dụ:
+For example:
 
-- Development có thể bật debug logging và dùng một dịch vụ giả lập.
-- Test có thể dùng database tạm, timeout ngắn và dữ liệu fixture.
-- Staging có thể gần production nhưng dùng tài nguyên nhỏ hơn.
-- Production có thể bật bảo mật nghiêm ngặt, giới hạn quyền và cấu hình dự phòng.
+- Development might enable debug logging and use a mock service.
+- Test might use a temporary database, short timeouts, and fixture data.
+- Staging might resemble production while using smaller resource allocations.
+- Production might enforce strict security, restricted permissions, and redundancy settings.
 
-Nếu mọi giá trị đều bắt buộc phải khai báo, người dùng phải lặp lại nhiều trường không thực sự khác nhau. Nếu một cấu hình không có default hợp lý, người dùng có thể vô tình chạy với giá trị rỗng hoặc giá trị không an toàn.
+If every value had to be declared explicitly, users would have to repeat many fields that do not genuinely differ. If a configuration lacks sensible defaults, users might accidentally run with empty or unsafe values.
 
-Environment defaults giúp:
+Environment defaults help:
 
-1. Giảm cấu hình lặp lại.
-2. Cung cấp giá trị ban đầu hợp lý cho từng môi trường.
-3. Tạo sự nhất quán giữa các dự án.
-4. Giữ cấu hình ngắn gọn và dễ đọc.
-5. Tách giá trị chung khỏi khác biệt theo môi trường.
-6. Làm rõ chính sách khi thuộc tính không được khai báo.
-7. Hỗ trợ kiểm tra và hiển thị cấu hình hiệu lực.
+1. Reduce repetitive configuration.
+2. Provide sensible initial values for each environment.
+3. Establish consistency across projects.
+4. Keep configurations concise and readable.
+5. Separate shared values from per-environment differences.
+6. Clarify policy when an attribute is undeclared.
+7. Support checking and displaying effective configuration.
 
-Default không thay thế việc xác định rõ những giá trị quan trọng. Với các trường có ảnh hưởng lớn như endpoint production, credential, quyền truy cập hoặc chính sách xóa dữ liệu, hệ thống có thể yêu cầu khai báo tường minh thay vì tự chọn một giá trị mặc định.
+Defaults do not replace explicitly specifying critical values. For high-impact fields such as production endpoints, credentials, access permissions, or data deletion policies, the system may require explicit declaration rather than automatically choosing a default.
 
-## 2. Phân biệt environment, profile và default
+## 2. Distinguishing Environment, Profile, and Default
 
-Ba khái niệm thường được dùng cùng nhau nhưng có ý nghĩa khác nhau.
+These three concepts are often used together, yet they have distinct meanings.
 
-**Environment** là môi trường triển khai hoặc thực thi, chẳng hạn development, test, staging và production. Nó thường xác định những dịch vụ, tài nguyên và chính sách nào đang được sử dụng.
+An **Environment** is the deployment or execution target, such as `development`, `test`, `staging`, or `production`. It typically determines which services, resources, and policies are in use.
 
-**Profile** là một nhóm cấu hình có thể bật để thay đổi hành vi. Ví dụ, profile debug có thể tăng mức log; profile performance có thể bật cache hoặc thay đổi giới hạn.
+A **Profile** is a named group of settings that can be enabled to alter behavior. For example, a `debug` profile may raise log verbosity; a `performance` profile may enable caching or adjust limits.
 
-**Default** là giá trị được chọn khi không có khai báo cụ thể hơn theo quy tắc phân giải cấu hình.
+A **Default** is the value chosen when no more specific declaration exists according to configuration resolution rules.
 
-Một environment có thể sử dụng nhiều profile. Ví dụ, staging có thể bật profile observability và profile performance. Default có thể đến từ schema chung, environment hoặc profile.
+An environment may activate multiple profiles. For example, `staging` may enable both the `observability` and `performance` profiles. Defaults may originate from the shared schema, an environment, or a profile.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Environment | Cấu hình đang chạy ở đâu? | staging |
-| Profile | Nhóm hành vi nào đang được bật? | debug, performance |
-| Default | Giá trị nào được dùng khi chưa khai báo? | timeout = 30s |
+| Environment | Where is the configuration running? | staging |
+| Profile | Which group of behaviors is enabled? | debug, performance |
+| Default | Which value is used when undeclared? | timeout = 30s |
 
-Không nên dùng tên profile thay thế hoàn toàn cho environment nếu hai khái niệm có vòng đời và quyền quản lý khác nhau. Tách chúng giúp cấu hình dễ mở rộng.
+Profile names should not completely replace environments if the two concepts have different lifecycles and ownership permissions. Separating them keeps configuration extensible.
 
-## 3. Các nguồn cung cấp giá trị mặc định
+## 3. Sources of Default Values
 
-Default có thể đến từ nhiều nơi. DSL cần xác định nguồn nào được phép cung cấp giá trị và cách kết hợp chúng.
+Defaults can come from multiple places. The DSL must define which sources are allowed to supply values and how they are combined.
 
-Các nguồn phổ biến:
+Common sources:
 
-1. **Language built-in defaults:** giá trị mặc định được định nghĩa trực tiếp trong ngôn ngữ hoặc runtime.
-2. **Schema defaults:** giá trị do schema của một resource hoặc thuộc tính quy định.
-3. **Project defaults:** cấu hình chung của repository hoặc dự án.
-4. **Environment defaults:** giá trị dành riêng cho development, test, staging hoặc production.
-5. **Profile defaults:** giá trị được cung cấp khi một profile được bật.
-6. **User defaults:** tùy chọn của người dùng hoặc workspace.
-7. **Command-line overrides:** giá trị truyền khi chạy công cụ.
-8. **Environment variables:** giá trị được inject từ môi trường tiến trình.
-9. **External configuration:** cấu hình lấy từ service hoặc configuration store.
+1. **Language built-in defaults:** default values defined directly in the language or runtime.
+2. **Schema defaults:** values specified by a resource's or attribute's schema.
+3. **Project defaults:** shared configuration for the repository or project.
+4. **Environment defaults:** values specific to development, test, staging, or production.
+5. **Profile defaults:** values supplied when a profile is activated.
+6. **User defaults:** user or workspace preferences.
+7. **Command-line overrides:** values passed when invoking the tool.
+8. **Environment variables:** values injected from the process environment.
+9. **External configuration:** configuration fetched from a service or configuration store.
 
-Không phải DSL nào cũng cần tất cả nguồn. Càng nhiều nguồn thì càng cần quy tắc precedence rõ và công cụ giải thích giá trị hiệu lực.
+Not every DSL needs all of these sources. The more sources there are, the stronger the need for clear precedence rules and tooling to explain effective values.
 
-### Default thuộc về schema hay deployment?
+### Do Defaults Belong to Schema or Deployment?
 
-Schema có thể định nghĩa giá trị mặc định về mặt ngôn ngữ, ví dụ một thuộc tính retryCount mặc định là 0. Deployment configuration có thể định nghĩa giá trị theo môi trường, ví dụ timeout production là 45 giây.
+A schema may define language-level defaults, such as an attribute `retryCount` defaulting to `0`. Deployment configuration may define environment-specific values, such as a production timeout of `45` seconds.
 
-Cần phân biệt hai loại:
+The two categories should be distinguished:
 
-- Default mang ý nghĩa của thuộc tính trong DSL.
-- Default phụ thuộc môi trường triển khai.
+- Defaults representing the inherent meaning of an attribute in the DSL.
+- Defaults depending on the deployment environment.
 
-Nếu gộp chúng mà không có quy tắc, một thay đổi deployment có thể vô tình làm thay đổi semantics của chương trình DSL ở mọi môi trường.
+If they are merged without clear rules, a deployment change could inadvertently alter the semantics of a DSL program across all environments.
 
-## 4. Quy tắc precedence – nguồn nào được ưu tiên?
+## 4. Precedence Rules – Which Source Wins?
 
-Khi cùng một thuộc tính được khai báo ở nhiều nguồn, hệ thống cần biết giá trị nào thắng.
+When the same attribute is declared in multiple sources, the system must know which value takes precedence.
 
-Một thứ tự ví dụ từ ưu tiên thấp tới cao:
+An example order from lowest to highest priority:
 
 ```text
 Built-in default
@@ -106,35 +106,35 @@ Built-in default
     < Command-line override
 ```
 
-Thứ tự trên chỉ là một lựa chọn thiết kế, không phải quy tắc bắt buộc cho mọi DSL. Một hệ thống có thể đặt profile ở trước environment hoặc cấm một số nguồn ghi đè nguồn khác. Điều quan trọng là thứ tự phải được tài liệu hóa và nhất quán giữa CLI, editor, CI và runtime.
+The order above is only one design choice, not a mandatory rule for all DSLs. Another system might place profiles before environments or forbid certain sources from overriding others. What matters is that the ordering is documented and consistent across the CLI, editor, CI, and runtime.
 
-Ví dụ, nếu schema quy định timeout mặc định 20s, environment staging quy định 40s và cấu hình cụ thể của service quy định 60s, giá trị cuối cùng phụ thuộc precedence.
+For example, if the schema specifies a default `timeout` of `20s`, the `staging` environment specifies `40s`, and the service-specific configuration specifies `60s`, the final value depends on precedence.
 
-| Nguồn | timeout |
+| Source | timeout |
 |---|---:|
 | Schema default | 20s |
 | Staging default | 40s |
 | Service config | 60s |
-| Giá trị hiệu lực theo thứ tự ví dụ | 60s |
+| Effective value under example order | 60s |
 
-### Không nên dựa vào thứ tự đọc file
+### Do Not Rely on File Read Order
 
-Nếu hai file cấu hình cùng khai báo một thuộc tính, kết quả không nên phụ thuộc vào thứ tự filesystem hoặc thứ tự ngẫu nhiên của collection. Nguồn và precedence cần được biểu diễn rõ trong mô hình cấu hình.
+If two configuration files both declare an attribute, the outcome should not depend on filesystem traversal order or arbitrary collection order. Sources and precedence must be explicitly represented in the configuration model.
 
-### Xung đột cần được phát hiện
+### Conflicts Must Be Detected
 
-Một số hệ thống không cho phép ghi đè giữa các nguồn nhất định. Ví dụ, policy bảo mật có thể bắt buộc TLS và không cho project config tắt đi. Trong trường hợp này, giá trị không chỉ được chọn theo thứ tự; validator phải báo rằng override vi phạm policy.
+Some systems prohibit overrides between specific sources. For example, a security policy may mandate TLS and prevent project config from disabling it. In this case, a value is not merely selected by order; the validator must report that the override violates policy.
 
-## 5. Giá trị không khai báo, null và chuỗi rỗng
+## 5. Undeclared, Null, and Empty Values
 
-Một trong những quyết định quan trọng nhất của DSL cấu hình là phân biệt các trạng thái của một thuộc tính.
+One of the most important decisions in a configuration DSL is distinguishing the states of an attribute.
 
-- **Absent:** thuộc tính không xuất hiện.
-- **Null:** thuộc tính được khai báo nhưng có giá trị null.
-- **Empty:** thuộc tính có giá trị rỗng, chẳng hạn chuỗi rỗng hoặc danh sách rỗng.
-- **Explicit value:** thuộc tính có giá trị cụ thể.
+- **Absent:** the attribute does not appear.
+- **Null:** the attribute is declared with the value `null`.
+- **Empty:** the attribute has an empty value, such as an empty string or empty list.
+- **Explicit value:** the attribute has a concrete value.
 
-Ví dụ:
+For example:
 
 ```text
 service "catalog" {
@@ -154,24 +154,24 @@ service "api" {
 }
 ```
 
-Các trạng thái này không nhất thiết tương đương.
+These states are not necessarily equivalent.
 
-Một quy tắc phổ biến:
+A common rule set:
 
-- Absent: dùng default.
-- Null: xóa giá trị kế thừa hoặc biểu thị không có giá trị, nếu schema cho phép.
-- Empty: giữ giá trị rỗng có chủ đích.
-- Explicit value: dùng giá trị đã khai báo.
+- Absent: use default.
+- Null: clear an inherited value or indicate absence of a value, if allowed by schema.
+- Empty: preserve an intentional empty value.
+- Explicit value: use the declared value.
 
-Nếu DSL xem null giống absent, người dùng không thể chủ động xóa một giá trị được kế thừa. Nếu xem empty giống absent, người dùng không thể khai báo danh sách rỗng để tắt một nhóm tùy chọn.
+If the DSL treats `null` the same as `absent`, users cannot intentionally clear an inherited value. If it treats `empty` the same as `absent`, users cannot declare an empty list to disable a group of options.
 
-Schema cần định nghĩa rõ nullability và cách xử lý absent/empty cho từng thuộc tính.
+The schema must clearly define nullability and absent/empty handling for each attribute.
 
-## 6. Default chung và default theo environment
+## 6. Shared Defaults vs. Environment-Specific Defaults
 
-Một cấu hình thường có giá trị chung, sau đó một số môi trường ghi đè.
+A configuration often defines shared values first, which specific environments then override.
 
-Ví dụ dạng minh họa:
+Illustrative example:
 
 ```text
 defaults {
@@ -192,21 +192,21 @@ environment "production" {
 }
 ```
 
-Khi chọn development, hệ thống kết hợp default chung với phần ghi đè development. Khi chọn production, nó kết hợp default chung với phần ghi đè production.
+When `development` is selected, the system combines the shared defaults with the `development` overrides. When `production` is selected, it combines the shared defaults with the `production` overrides.
 
-| Thuộc tính | Default chung | Development | Production |
+| Attribute | Shared Default | Development | Production |
 |---|---|---|---|
 | logLevel | info | debug | warn |
 | replicas | 1 | 1 | 4 |
 | timeout | 30s | 30s | 60s |
 
-Cách tổ chức này giúp các môi trường chỉ khai báo khác biệt. Tuy nhiên, không nên để default chung chứa endpoint hoặc credential cụ thể của production. Giá trị nhạy cảm nên được cấp từ secret manager hoặc hệ thống triển khai.
+This organization lets environments declare only differences. However, shared defaults should not contain production-specific endpoints or credentials. Sensitive values should be supplied by a secret manager or deployment system.
 
-## 7. Kế thừa cấu hình và merge semantics
+## 7. Configuration Inheritance and Merge Semantics
 
-Một DSL có thể cho phép cấu hình môi trường kế thừa từ cấu hình chung hoặc từ environment khác.
+A DSL may allow an environment configuration to inherit from shared configuration or another environment.
 
-Ví dụ:
+For example:
 
 ```text
 environment "staging" extends "production" {
@@ -215,55 +215,55 @@ environment "staging" extends "production" {
 }
 ```
 
-Nếu staging kế thừa production, nó nhận các giá trị production rồi ghi đè replicas và logLevel.
+If `staging` inherits from `production`, it receives production's values and overrides `replicas` and `logLevel`.
 
-Kế thừa cần có quy tắc merge cho từng loại dữ liệu.
+Inheritance requires merge rules for each data type.
 
-### Scalar values
+### Scalar Values
 
-Với số, boolean, string hoặc enum, cách phổ biến là giá trị ở lớp ưu tiên cao thay thế giá trị thấp hơn.
+For numbers, booleans, strings, or enums, the common approach is that the value in the higher-priority layer replaces the lower-priority one.
 
-### Nested objects
+### Nested Objects
 
-Với object lồng nhau, có hai lựa chọn thường gặp:
+For nested objects, there are two common options:
 
-- Replace toàn bộ object.
-- Deep merge từng thuộc tính con.
+- Replace the entire object.
+- Deep merge each child attribute.
 
-Ví dụ, nếu parent khai báo resource limits gồm cpu và memory, child chỉ ghi cpu, deep merge giữ memory từ parent. Replace toàn bộ object có thể làm memory trở thành absent hoặc quay về default khác.
+For example, if the parent declares `resources` containing `cpu` and `memory`, and the child specifies only `cpu`, deep merge retains `memory` from the parent. Replacing the entire object could leave `memory` absent or cause it to fall back to a different default.
 
-DSL phải chọn và tài liệu hóa một semantics nhất quán.
+The DSL must choose and document consistent semantics.
 
 ### Lists
 
-Danh sách có thể:
+Lists can be:
 
-- Replace toàn bộ.
-- Append phần tử.
-- Merge theo key.
-- Deduplicate theo quy tắc.
-- Xóa phần tử bằng cú pháp riêng.
+- Replaced completely.
+- Appended to.
+- Merged by key.
+- Deduplicated by rule.
+- Modified to remove items via dedicated syntax.
 
-Không nên mặc định append chỉ vì dữ liệu là list. Với allowlist hoặc firewall rules, append có thể làm quyền rộng hơn ngoài ý muốn.
+Do not default to appending merely because the data is a list. For allowlists or firewall rules, appending can inadvertently widen permissions.
 
-### Merge theo loại field
+### Merge Strategy per Field Type
 
-Một schema có thể khai báo merge strategy riêng cho từng thuộc tính:
+A schema can declare a specific merge strategy for each attribute:
 
-| Kiểu thuộc tính | Strategy ví dụ |
+| Attribute Type | Example Strategy |
 |---|---|
 | String/number/boolean | Replace |
 | Nested object | Deep merge |
-| Ordered list | Replace hoặc append theo khai báo |
-| Set | Union hoặc replace |
-| Map | Merge theo key |
-| Security policy | Restrict-only hoặc explicit approval |
+| Ordered list | Replace or append as declared |
+| Set | Union or replace |
+| Map | Merge by key |
+| Security policy | Restrict-only or explicit approval |
 
-## 8. Phát hiện vòng lặp kế thừa
+## 8. Detecting Inheritance Cycles
 
-Nếu environment A kế thừa B và B lại kế thừa A, quá trình resolve sẽ không kết thúc.
+If environment A inherits from B and B inherits from A, resolution will never terminate.
 
-Ví dụ:
+For example:
 
 ```text
 environment "development" extends "test" {}
@@ -271,15 +271,15 @@ environment "test" extends "staging" {}
 environment "staging" extends "development" {}
 ```
 
-Resolver cần phát hiện cycle trong đồ thị kế thừa và trả diagnostic chỉ ra chuỗi gây vòng lặp. Không nên tiếp tục merge một phần rồi trả cấu hình không xác định.
+The resolver must detect cycles in the inheritance graph and return a diagnostic identifying the cycle chain. It should never continue with a partial merge and return an indeterminate configuration.
 
-Nếu cho phép nhiều parent, cần quy định thứ tự hợp nhất và phát hiện cycle trên toàn đồ thị, không chỉ theo một nhánh.
+If multiple parents are permitted, the merge order must be defined and cycle detection must cover the entire graph rather than a single branch.
 
-## 9. Profile và tổ hợp cấu hình
+## 9. Profiles and Configuration Composition
 
-Profile cho phép bật một nhóm cấu hình theo mục đích sử dụng.
+Profiles enable toggling a group of settings based on intended usage.
 
-Ví dụ:
+For example:
 
 ```text
 profile "observability" {
@@ -294,23 +294,23 @@ profile "performance" {
 }
 ```
 
-Một environment có thể bật cả hai profile. Nếu hai profile ghi đè cùng một thuộc tính, hệ thống cần quy định thứ tự hoặc báo xung đột.
+An environment can enable both profiles. If two profiles override the same attribute, the system must define an ordering or report a conflict.
 
-Có thể áp dụng các quy tắc:
+Rules that can be applied include:
 
-- Profile được sắp xếp rõ ràng.
-- Profile không được ghi đè thuộc tính protected.
-- Hai profile xung đột tạo diagnostic.
-- Một profile có thể yêu cầu profile khác.
-- Profile chỉ được dùng ở environment được phép.
+- Profiles are explicitly ordered.
+- Profiles cannot override protected attributes.
+- Conflicting profiles produce a diagnostic.
+- A profile may require another profile.
+- Profiles are only allowed in permitted environments.
 
-Tránh để thứ tự profile phụ thuộc vào thứ tự không xác định của set hoặc map.
+Avoid letting profile order depend on non-deterministic set or map iteration order.
 
-## 10. Environment variables và external overrides
+## 10. Environment Variables and External Overrides
 
-Nhiều hệ thống dùng environment variables để truyền cấu hình từ nền tảng triển khai vào runtime.
+Many systems use environment variables to pass configuration from the deployment platform into the runtime.
 
-Ví dụ:
+For example:
 
 ```text
 APP_LOG_LEVEL=warn
@@ -318,27 +318,27 @@ APP_TIMEOUT=45s
 APP_REGION=ap-southeast
 ```
 
-DSL có thể hỗ trợ ánh xạ biến môi trường vào thuộc tính. Tuy nhiên, việc đọc trực tiếp biến môi trường từ mọi vị trí khiến chương trình khó tái lập và khó kiểm thử.
+A DSL can support mapping environment variables to attributes. However, reading environment variables directly from arbitrary places makes programs hard to reproduce and hard to test.
 
-Một thiết kế rõ hơn là có bước configuration resolver đọc environment variables theo schema và chuyển chúng thành typed values trước khi thực thi DSL.
+A cleaner design uses a configuration resolver step that reads environment variables according to the schema and converts them into typed values before DSL execution.
 
-### Quy tắc đặt tên
+### Naming Conventions
 
-Có thể dùng prefix riêng để tránh va chạm với biến của host. Ví dụ, APP_TIMEOUT được ánh xạ tới service.timeout.
+Dedicated prefixes can prevent collisions with host variables. For example, `APP_TIMEOUT` maps to `service.timeout`.
 
-### Kiểm soát nguồn ghi đè
+### Controlling Override Sources
 
-Không phải biến môi trường nào cũng được phép ghi đè mọi thuộc tính. Schema có thể đánh dấu một số field chỉ được thiết lập bởi deployment controller hoặc secret provider.
+Not every environment variable should be allowed to override every attribute. Schemas can mark certain fields as configurable only by the deployment controller or secret provider.
 
-### External configuration store
+### External Configuration Stores
 
-Nếu cấu hình đến từ service bên ngoài, cần ghi nhận version hoặc revision của nguồn. Nếu store thay đổi giữa lúc resolve và lúc chạy, execution có thể dùng một tổ hợp giá trị không nhất quán.
+If configuration comes from an external service, its version or revision must be recorded. If the store changes between resolution and execution, execution could end up with an inconsistent combination of values.
 
-## 11. Type checking và chuyển đổi giá trị default
+## 11. Type Checking and Converting Default Values
 
-Default phải phù hợp với kiểu dữ liệu của thuộc tính.
+Defaults must match the data type of the attribute.
 
-Ví dụ:
+For example:
 
 ```text
 schema Service {
@@ -349,82 +349,82 @@ schema Service {
 }
 ```
 
-Nếu environment default gán replicas = "three", resolver cần báo type error. Không nên âm thầm chuyển một chuỗi bất kỳ thành số.
+If an environment default assigns `replicas = "three"`, the resolver must report a type error. Arbitrary strings should never be silently coerced into numbers.
 
-### Typed defaults
+### Typed Defaults
 
-Giá trị nên được parse thành kiểu nội bộ của schema trước khi merge. Điều này tránh so sánh chuỗi với số hoặc xử lý đơn vị không nhất quán.
+Values should be parsed into the schema's internal types before merging. This prevents comparing strings with numbers or handling units inconsistently.
 
-Ví dụ, 30s và 30000ms có thể cùng biểu diễn một Duration nếu DSL định nghĩa conversion đó. Resolver nên chuẩn hóa về một representation thống nhất.
+For example, `30s` and `30000ms` may both represent the same Duration if the DSL defines that equivalence. The resolver should normalize them into a unified representation.
 
-### Conversion rules
+### Conversion Rules
 
-Chỉ thực hiện conversion được đặc tả rõ. Không nên tự đoán rằng một số là giây hay mili giây, hoặc chuỗi "false" luôn được hiểu là Boolean false trong mọi ngữ cảnh.
+Only perform explicitly specified conversions. Do not guess whether a raw number represents seconds or milliseconds, or assume the string `"false"` always means Boolean `false` in every context.
 
-### Validation sau khi resolve
+### Post-Merge Validation
 
-Ngay cả khi từng nguồn riêng lẻ hợp lệ, kết quả merge có thể vi phạm constraint. Ví dụ, replicas trong development là 1, production là 4, nhưng policy chung yêu cầu giá trị tối đa 3. Cần validate cấu hình hiệu lực sau khi áp dụng toàn bộ default và override.
+Even if each individual source is valid, the merged result can violate constraints. For instance, `replicas` in development is `1`, in production is `4`, while a global policy requires a maximum of `3`. Effective configuration must be validated after all defaults and overrides are applied.
 
-## 12. Default an toàn và security-sensitive settings
+## 12. Safe Defaults and Security-Sensitive Settings
 
-Một default thuận tiện có thể gây rủi ro nếu nó mở quyền quá rộng.
+A convenient default can introduce risk if it grants overly broad permissions.
 
-Ví dụ:
+Examples:
 
-- TLS bị tắt mặc định.
-- Public access được bật.
-- Logging chứa dữ liệu nhạy cảm.
-- Retry quá nhiều gây tải hệ thống.
-- Timeout vô hạn.
-- CORS cho phép mọi origin.
-- Tài khoản chạy có quyền quản trị.
+- TLS disabled by default.
+- Public access enabled.
+- Logging containing sensitive data.
+- Excessive retries overloading systems.
+- Infinite timeouts.
+- CORS allowing all origins.
+- Service account running with administrative privileges.
 
-Với thuộc tính bảo mật, nên ưu tiên default an toàn hoặc yêu cầu khai báo rõ.
+For security-sensitive attributes, prefer safe defaults or require explicit declarations.
 
-### Fail closed
+### Fail Closed
 
-**Fail closed** nghĩa là khi thiếu thông tin hoặc không thể xác minh, hệ thống từ chối thao tác thay vì mở quyền.
+**Fail closed** means that when information is missing or cannot be verified, the system denies the operation rather than granting access.
 
-Ví dụ, nếu không xác định được policy truy cập resource, runtime nên từ chối truy cập. Không nên mặc định cho phép chỉ để cấu hình chạy được.
+For example, if a resource access policy cannot be determined, the runtime should deny access. It should not default to allowing access just so the configuration can run.
 
-### Không dùng default cho secret
+### No Defaults for Secrets
 
-Password, API token và private key không nên có giá trị mặc định được lưu trong DSL hoặc source repository. Chúng cần được cấp từ secret manager hoặc cơ chế credential an toàn.
+Passwords, API tokens, and private keys should never have default values stored in the DSL or source repository. They must be supplied from a secret manager or secure credential mechanism.
 
-### Default theo môi trường không làm giảm kiểm tra quyền
+### Environment Defaults Do Not Relax Authorization Checks
 
-Development có thể cho phép debug endpoint hoặc mock service, nhưng điều đó không có nghĩa production được bỏ qua authorization hoặc TLS.
+Development may permit debug endpoints or mock services, but that does not mean production may bypass authorization or TLS.
 
-## 13. Phân giải cấu hình thành effective configuration
+## 13. Resolving Configuration into Effective Configuration
 
-Runtime thường cần một bước **configuration resolution** để kết hợp các nguồn thành một cấu hình cuối cùng.
+Runtimes typically require a **configuration resolution** step to combine sources into a final configuration.
 
-Quy trình có thể gồm:
+The process may include:
 
-1. Đọc cấu hình DSL và schema.
-2. Xác định environment đang được chọn.
-3. Nạp project defaults.
-4. Nạp environment defaults.
-5. Nạp các profile được bật theo thứ tự.
-6. Áp dụng explicit values trong cấu hình.
-7. Áp dụng override được phép từ CLI hoặc deployment.
-8. Parse và chuẩn hóa kiểu dữ liệu.
-9. Kiểm tra policy và constraints.
-10. Tạo immutable effective configuration cho execution.
+1. Reading the DSL configuration and schema.
+2. Identifying the selected environment.
+3. Loading project defaults.
+4. Loading environment defaults.
+5. Loading enabled profiles in order.
+6. Applying explicit values from the configuration.
+7. Applying permitted overrides from CLI or deployment.
+8. Parsing and normalizing data types.
+9. Checking policies and constraints.
+10. Creating an immutable effective configuration for execution.
 
-Kết quả này thường được gọi là **effective configuration** hoặc resolved configuration.
+This result is commonly called the **effective configuration** or resolved configuration.
 
-### Vì sao cần một bước resolve riêng?
+### Why a Separate Resolution Step Is Needed
 
-Nếu mỗi thành phần tự tìm default khi đọc thuộc tính, các phần của runtime có thể dùng những giá trị khác nhau. Một thành phần có thể đọc environment variable, thành phần khác lại dùng schema default.
+If each component looked up defaults on its own when reading an attribute, different parts of the runtime might use different values. One component might read an environment variable while another uses a schema default.
 
-Một resolver tập trung giúp mọi consumer dùng cùng một kết quả, cùng precedence và cùng metadata nguồn gốc.
+A centralized resolver ensures all consumers receive the same result, the same precedence, and the same source metadata.
 
-## 14. Giải thích giá trị hiệu lực đến từ đâu
+## 14. Explaining Where Effective Values Originate
 
-Khi người dùng thấy timeout = 60s, họ có thể cần biết vì sao giá trị này được chọn.
+When users see `timeout = 60s`, they may need to know why that value was chosen.
 
-Resolver nên giữ provenance hoặc source metadata cho từng field:
+The resolver should retain provenance or source metadata for each field:
 
 ```text
 Effective value:
@@ -436,35 +436,35 @@ Resolved from:
   schema default: 30s
 ```
 
-Thông tin nguồn gốc giúp:
+Provenance information helps:
 
-- Giải thích vì sao giá trị khác với default chung.
-- Tìm override ngoài ý muốn.
-- Điều tra cấu hình giữa các môi trường.
-- Hỗ trợ review và audit.
-- Phát hiện giá trị bị ghi đè mà người dùng không biết.
+- Explain why a value differs from shared defaults.
+- Track down unintended overrides.
+- Investigate configurations across environments.
+- Support reviews and audits.
+- Detect values overridden without the user's knowledge.
 
-Một CLI có thể cung cấp lệnh tương tự:
+A CLI can provide a command similar to:
 
 ```bash
 dslc config explain service.timeout --environment production
 ```
 
-Tên lệnh chỉ minh họa. Công cụ thực tế cần hiển thị cả giá trị cuối, nguồn, precedence và các override đã bị thay thế.
+The command name is illustrative. Real tooling should display the final value, source, precedence, and superseded overrides.
 
-## 15. Kiểm tra cấu hình trước khi chạy
+## 15. Validating Configuration Before Execution
 
-Không nên đợi tới lúc runtime sử dụng một field mới phát hiện giá trị default sai.
+Do not wait until runtime accesses a field to discover an invalid default value.
 
-Có thể cung cấp các chế độ:
+Supported modes can include:
 
-- **Parse:** kiểm tra cú pháp.
-- **Validate:** kiểm tra schema, kiểu và constraints.
-- **Resolve:** tính effective configuration.
-- **Explain:** giải thích nguồn của từng giá trị.
-- **Plan/Dry run:** hiển thị thay đổi dự kiến mà không thực hiện tác dụng phụ.
+- **Parse:** syntax checking.
+- **Validate:** schema, type, and constraint checking.
+- **Resolve:** computing the effective configuration.
+- **Explain:** explaining the origin of each value.
+- **Plan/Dry run:** displaying projected changes without executing side effects.
 
-Ví dụ:
+For example:
 
 ```text
 dslc validate config.dsl --environment staging
@@ -472,51 +472,51 @@ dslc config resolve config.dsl --environment staging
 dslc config explain replicas --environment staging
 ```
 
-CI có thể chạy validate và resolve cho mọi environment được hỗ trợ. Điều này phát hiện sớm trường hợp một default chỉ hợp lệ trong development nhưng sai trong production.
+CI can run `validate` and `resolve` across every supported environment. This catches cases early where a default is valid in development but invalid in production.
 
-## 16. Tính nhất quán và reproducibility
+## 16. Consistency and Reproducibility
 
-Một lần chạy DSL có thể cho kết quả khác nhau nếu default thay đổi theo thời gian, môi trường host hoặc phiên bản schema.
+Two DSL runs can produce different results if defaults change over time, by host environment, or by schema version.
 
-Để tái lập execution, cần ghi nhận:
+To reproduce an execution, record:
 
 - Environment name.
 - Schema version.
 - DSL version.
 - Runtime version.
-- Profile list và thứ tự.
-- Nguồn configuration và revision.
-- Các explicit overrides.
-- Giá trị effective đã resolve hoặc hash của nó.
-- Locale, timezone và các yếu tố ảnh hưởng khác nếu có.
+- Profile list and order.
+- Configuration sources and revisions.
+- Explicit overrides.
+- Resolved effective values or their hash.
+- Locale, timezone, and other influencing factors if applicable.
 
-### Snapshot cấu hình
+### Configuration Snapshots
 
-Một cách là tạo snapshot immutable khi bắt đầu execution. Các thành phần trong lần chạy đều đọc cùng snapshot, không tự nạp lại default giữa chừng.
+One approach is creating an immutable snapshot when execution starts. Components within that run all read from the same snapshot instead of reloading defaults mid-run.
 
-Nếu external configuration store cập nhật trong lúc execution đang chạy, lần chạy hiện tại vẫn dùng revision đã chụp. Lần chạy sau có thể nhận revision mới.
+If an external configuration store updates while execution is running, the current run still uses the captured snapshot. Subsequent runs can pick up the new revision.
 
-### Tránh phụ thuộc máy host
+### Avoid Host Machine Dependencies
 
-Không nên dùng hostname, user profile hoặc biến môi trường bất kỳ của máy chạy làm default ngầm. Nếu giá trị đó có ảnh hưởng tới kết quả, cần đưa nó vào execution context và ghi nhận rõ.
+Do not use the running machine's hostname, user profile, or arbitrary environment variables as implicit defaults. If such a value affects the outcome, bring it into the execution context and record it explicitly.
 
-## 17. Default và cấu hình bất biến
+## 17. Defaults and Immutable Configuration
 
-Sau khi resolve và validate, effective configuration thường nên được đóng băng hoặc coi là immutable trong suốt execution.
+After resolution and validation, the effective configuration should generally be frozen or treated as immutable throughout execution.
 
-Điều này giúp:
+This ensures:
 
-- Mọi thành phần đọc cùng một giá trị.
-- Không có thread thay đổi cấu hình trong khi thread khác đang sử dụng.
-- Dễ tái hiện lỗi.
-- Dễ ghi nhận audit.
-- Tránh việc default được tính lại khác nhau ở từng thời điểm.
+- All components read the exact same values.
+- No thread mutates configuration while another thread uses it.
+- Bugs are easier to reproduce.
+- Auditing is straightforward.
+- Defaults are not recalculated differently at different points in time.
 
-Nếu ứng dụng hỗ trợ reload cấu hình, nên tạo snapshot mới và chuyển execution mới sang snapshot đó. Không nên âm thầm thay đổi giá trị giữa một transaction hoặc workflow đang chạy trừ khi semantics cho phép.
+If the application supports configuration reloading, create a new snapshot and route new executions to it. Never silently change values mid-transaction or mid-workflow unless semantics explicitly allow it.
 
-## 18. Ví dụ đầy đủ: cấu hình dịch vụ theo môi trường
+## 18. Full Example: Configuring a Service by Environment
 
-Giả sử DSL có schema:
+Suppose the DSL has the schema:
 
 ```text
 schema Service {
@@ -527,7 +527,7 @@ schema Service {
 }
 ```
 
-Cấu hình chung và môi trường:
+Shared and environment configurations:
 
 ```text
 defaults {
@@ -549,7 +549,7 @@ environment "production" {
 }
 ```
 
-Service khai báo:
+Service declaration:
 
 ```text
 service "catalog" {
@@ -558,150 +558,149 @@ service "catalog" {
 }
 ```
 
-Nếu precedence cho phép service block ghi đè environment defaults, kết quả có thể là:
+If precedence allows the `service` block to override environment defaults, the result might be:
 
-| Thuộc tính | Giá trị development | Giá trị production |
+| Attribute | Development Value | Production Value |
 |---|---|---|
 | replicas | 1 | 6 |
 | logLevel | debug | warn |
 | timeout | 10s | 60s |
 | tlsEnabled | true | true |
 
-Trong ví dụ này, service block ghi đè replicas = 1 hoặc replicas = 4 bằng 6. Nếu policy production giới hạn replicas tối đa 5, bước validation phải từ chối cấu hình hiệu lực. Precedence xác định giá trị được chọn; policy xác định giá trị đó có được phép hay không.
+In this example, the `service` block overrides `replicas = 1` or `replicas = 4` with `6`. If production policy caps `replicas` at `5`, the validation step must reject the effective configuration. Precedence determines which value is chosen; policy determines whether that value is allowed.
 
-## 19. Migration khi thay đổi default
+## 19. Migration When Changing Defaults
 
-Thay đổi default có thể làm hành vi chương trình thay đổi dù người dùng không sửa DSL.
+Changing a default can alter program behavior even when users do not modify their DSL files.
 
-Ví dụ, schema version trước có timeout mặc định 30s, phiên bản mới đổi thành 60s. Những cấu hình không khai báo timeout sẽ tự động nhận giá trị mới.
+For instance, a previous schema version had a default `timeout` of `30s`, and the new version changes it to `60s`. Configurations that omit `timeout` automatically receive the new value.
 
-Đây là một thay đổi có thể ảnh hưởng tới production.
+This change can affect production.
 
-Khi thay default:
+When changing defaults:
 
-1. Xác định những cấu hình đang dựa vào giá trị ngầm.
-2. Đánh giá tác động lên latency, chi phí và semantics.
-3. Ghi rõ thay đổi trong release notes.
-4. Cân nhắc warning cho default sắp thay đổi.
-5. Có thể yêu cầu người dùng khai báo explicit value nếu hành vi cần giữ nguyên.
-6. Version hóa schema hoặc configuration contract khi cần.
-7. Cung cấp công cụ giải thích giá trị trước và sau migration.
+1. Identify configurations relying on implicit values.
+2. Assess impacts on latency, cost, and semantics.
+3. Clearly document the change in release notes.
+4. Consider issuing deprecation warnings for upcoming default changes.
+5. Potentially require users to declare an explicit value if existing behavior must be preserved.
+6. Version the schema or configuration contract when needed.
+7. Provide tooling to explain values before and after migration.
 
-### Default và backward compatibility
+### Defaults and Backward Compatibility
 
-Nếu chương trình cũ không khai báo một field, thay default có thể làm chương trình thay đổi hành vi. Vì vậy, backward compatibility cần xét cả giá trị tường minh và giá trị ngầm được áp dụng.
+If older programs omit a field, changing its default can alter their behavior. Therefore, backward compatibility must account for both explicit values and implicitly applied defaults.
 
-## 20. Test environment defaults
+## 20. Testing Environment Defaults
 
-CI và test suite nên kiểm tra default theo từng environment, không chỉ kiểm tra cấu hình có giá trị tường minh.
+CI and test suites should verify defaults for each environment, not only configurations with explicit values.
 
-Các loại test hữu ích:
+Useful test categories:
 
-- Không khai báo field: default đúng được áp dụng.
-- Field được khai báo: explicit value thắng theo precedence.
-- Environment override: giá trị đúng theo environment.
-- Profile override: thứ tự và xung đột được xử lý.
-- Null, absent và empty: phân biệt đúng.
-- Kế thừa: merge scalar, object và list theo schema.
-- Cycle: phát hiện vòng lặp kế thừa.
-- Type mismatch: trả diagnostic.
-- Policy violation: từ chối giá trị không an toàn.
-- External override: chỉ áp dụng nguồn được cho phép.
-- Snapshot: cùng execution dùng cùng resolved configuration.
+- Field omitted: correct default is applied.
+- Field declared: explicit value wins per precedence.
+- Environment override: correct value per environment.
+- Profile override: ordering and conflicts are handled.
+- Null, absent, and empty: properly distinguished.
+- Inheritance: scalars, objects, and lists merge per schema.
+- Cycles: inheritance cycles are detected.
+- Type mismatch: diagnostic is returned.
+- Policy violation: unsafe values are rejected.
+- External overrides: only permitted sources apply.
+- Snapshot: a single execution uses a consistent resolved configuration.
 
-Ví dụ test bảng:
+Example test table:
 
-| Input | Environment | Expected effective value |
+| Input | Environment | Expected Effective Value |
 |---|---|---|
-| Không khai báo replicas | development | 1 |
-| Không khai báo replicas | production | 4 |
-| replicas = 2 | production | 2 nếu policy cho phép |
-| replicas = 8 | production | Validation error nếu max là 5 |
+| replicas omitted | development | 1 |
+| replicas omitted | production | 4 |
+| replicas = 2 | production | 2 if allowed by policy |
+| replicas = 8 | production | Validation error if max is 5 |
 
-Test cần kiểm tra cả giá trị hiệu lực và nguồn gốc của giá trị khi provenance là một phần của contract.
+Tests should verify both the effective value and its provenance when provenance is part of the contract.
 
-## 21. Quan sát và quản lý cấu hình hiệu lực
+## 21. Observing and Managing Effective Configuration
 
-Một hệ thống vận hành tốt nên cung cấp cách xem cấu hình sau khi resolve mà không làm lộ secret.
+A well-operated system should provide a way to inspect resolved configuration without exposing secrets.
 
-Có thể hiển thị:
+Displayable details include:
 
-- Giá trị cuối cùng.
-- Nguồn default hoặc override.
-- Environment và profile được chọn.
+- Final values.
+- Source of defaults or overrides.
+- Selected environment and profiles.
 - Schema version.
-- Các field bị bỏ qua hoặc deprecated.
-- Cảnh báo về override không cần thiết.
-- Hash hoặc revision của snapshot.
+- Ignored or deprecated fields.
+- Warnings about redundant overrides.
+- Snapshot hash or revision.
 
-Với secret, chỉ hiển thị trạng thái như “được cấp từ secret provider” hoặc tên reference đã được phép, không hiển thị nội dung.
+For secrets, display only status such as "provided by secret provider" or an allowed reference name, never the raw content.
 
-Audit có thể ghi nhận ai thay đổi default, thay đổi ở nguồn nào, thời điểm và revision. Điều này hữu ích khi cấu hình production thay đổi ngoài dự kiến.
+Auditing can record who changed a default, in which source, at what time, and at which revision. This is useful when production configuration changes unexpectedly.
 
-## 22. Những lỗi thường gặp
+## 22. Common Pitfalls
 
-**Không định nghĩa precedence.** Người dùng không biết nguồn nào thắng khi nhiều file cùng khai báo một field. Cần công bố thứ tự và phát hiện xung đột.
+**Undefined precedence.** Users do not know which source wins when multiple files declare the same field. Publish the ordering and detect conflicts.
 
-**Coi absent, null và empty là giống nhau.** Người dùng không thể chủ động xóa giá trị kế thừa hoặc đặt danh sách rỗng. Cần định nghĩa semantics riêng.
+**Treating absent, null, and empty identically.** Users cannot intentionally clear inherited values or set an empty list. Define distinct semantics.
 
-**Merge mọi object và list theo cùng một cách.** Append list có thể mở rộng quyền ngoài dự kiến; replace object có thể làm mất thuộc tính khác. Merge strategy cần gắn với schema.
+**Merging all objects and lists the same way.** Appending lists can unexpectedly widen permissions; replacing objects can drop other attributes. Tie merge strategies to the schema.
 
-**Dùng default bảo mật không an toàn.** Ví dụ tắt TLS hoặc cho phép public access để cấu hình dễ chạy. Sensitive fields nên fail closed hoặc yêu cầu explicit value.
+**Using unsafe security defaults.** For example, disabling TLS or enabling public access just to get a configuration running. Sensitive fields should fail closed or require explicit values.
 
-**Đưa secret vào default trong source.** Secret có thể bị commit, log hoặc hiển thị trong resolved config. Dùng secret provider và credential có scope.
+**Putting secrets in source defaults.** Secrets can be committed, logged, or exposed in resolved configs. Use a secret provider and scoped credentials.
 
-**Đọc environment variable ở nhiều nơi.** Các thành phần có thể thấy giá trị khác nhau. Dùng resolver tập trung và snapshot.
+**Reading environment variables in scattered places.** Components may observe different values. Use a centralized resolver and snapshots.
 
-**Không validate sau khi merge.** Từng nguồn hợp lệ nhưng kết quả cuối có thể vi phạm constraint. Validate effective configuration.
+**Skipping post-merge validation.** Individual sources may be valid while the merged result violates constraints. Validate the effective configuration.
 
-**Kế thừa không phát hiện cycle.** Resolver có thể chạy vô hạn hoặc trả kết quả không xác định. Kiểm tra đồ thị trước khi merge.
+**Inheritance without cycle detection.** The resolver may loop infinitely or return indeterminate results. Check the graph before merging.
 
-**Thay default mà không xem xét tương thích.** Cấu hình cũ có thể đổi hành vi dù không sửa source. Version hóa và thông báo migration.
+**Changing defaults without compatibility review.** Legacy configurations can change behavior without modifying source. Version schemas and communicate migrations.
 
-**Không ghi nhận nguồn của giá trị.** Khó điều tra vì sao production dùng giá trị khác với schema. Lưu provenance và cung cấp explain command.
+**Not recording value provenance.** Hard to investigate why production uses a value different from the schema. Store provenance and provide an `explain` command.
 
-**Tính lại default giữa execution.** Các thành phần có thể dùng snapshot khác nhau. Resolve một lần và dùng cấu hình immutable.
+**Recomputing defaults mid-execution.** Components may read different snapshots. Resolve once and use immutable configuration.
 
-## 23. Quy trình thiết kế environment defaults
+## 23. Process for Designing Environment Defaults
 
-Khi xây dựng DSL cấu hình, có thể thực hiện theo trình tự:
+When building a configuration DSL, you can proceed in this sequence:
 
-1. Liệt kê thuộc tính và kiểu dữ liệu trong schema.
-2. Phân loại field nào có default, field nào bắt buộc khai báo.
-3. Xác định nguồn default: schema, project, environment, profile hoặc deployment.
-4. Định nghĩa precedence và các nguồn không được phép ghi đè.
-5. Quy định semantics của absent, null, empty và explicit value.
-6. Định nghĩa merge strategy cho scalar, object, map và list.
-7. Phát hiện cycle trong inheritance và profile dependencies.
-8. Parse và chuẩn hóa typed values trước khi merge.
-9. Resolve cấu hình thành một effective configuration.
-10. Validate constraints và security policy sau khi merge.
-11. Ghi nhận provenance cho từng giá trị.
-12. Tạo snapshot immutable cho execution.
-13. Cung cấp lệnh validate, resolve và explain.
-14. Viết test cho từng environment và trường hợp override.
-15. Quản lý migration khi default hoặc schema thay đổi.
+1. List attributes and data types in the schema.
+2. Classify which fields have defaults and which require explicit declaration.
+3. Identify default sources: schema, project, environment, profile, or deployment.
+4. Define precedence and non-overridable sources.
+5. Specify semantics for `absent`, `null`, `empty`, and `explicit value`.
+6. Define merge strategies for scalars, objects, maps, and lists.
+7. Detect cycles in inheritance and profile dependencies.
+8. Parse and normalize typed values before merging.
+9. Resolve configuration into an effective configuration.
+10. Validate constraints and security policies after merging.
+11. Record provenance for each value.
+12. Create an immutable snapshot for execution.
+13. Provide `validate`, `resolve`, and `explain` commands.
+14. Write tests for each environment and override scenario.
+15. Manage migrations when defaults or schemas change.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Giá trị mặc định môi trường là gì và vì sao DSL cấu hình cần nó?
-2. Environment khác profile như thế nào?
-3. Default có thể đến từ những nguồn nào?
-4. Precedence giải quyết vấn đề gì khi nhiều nguồn khai báo cùng một field?
-5. Phân biệt absent, null, empty và explicit value.
-6. Vì sao merge strategy cần khác nhau giữa scalar, object và list?
-7. Làm thế nào để phát hiện vòng lặp trong environment inheritance?
-8. Profile xung đột có thể được xử lý theo những cách nào?
-9. Vì sao nên resolve environment variables qua schema thay vì đọc tùy ý ở mọi nơi?
-10. Typed defaults và validation sau merge có vai trò gì?
-11. Vì sao security-sensitive settings cần default an toàn hoặc explicit declaration?
-12. Secret nên được cấp cho runtime theo cách nào?
-13. Effective configuration và provenance giúp điều tra sự cố ra sao?
-14. Snapshot immutable hỗ trợ reproducibility như thế nào?
-15. Thay đổi default có thể ảnh hưởng backward compatibility ra sao?
-16. Những test nào cần có cho environment defaults?
-17. Vì sao không nên tính lại default ở nhiều thành phần trong cùng một execution?
-18. Hãy thiết kế default cho development, staging và production của một service DSL, nêu precedence, merge strategy, validation và cách explain giá trị hiệu lực.
+1. What are environment defaults and why do configuration DSLs need them?
+2. How does an environment differ from a profile?
+3. What sources can defaults come from?
+4. What problem does precedence solve when multiple sources declare the same field?
+5. Distinguish `absent`, `null`, `empty`, and `explicit value`.
+6. Why should merge strategies differ across scalars, objects, and lists?
+7. How do you detect cycles in environment inheritance?
+8. In what ways can conflicting profiles be handled?
+9. Why should environment variables be resolved through a schema instead of read ad hoc everywhere?
+10. What roles do typed defaults and post-merge validation play?
+11. Why do security-sensitive settings need safe defaults or explicit declarations?
+12. How should secrets be supplied to the runtime?
+13. How do effective configuration and provenance assist incident investigation?
+14. How do immutable snapshots support reproducibility?
+15. How can changing a default affect backward compatibility?
+16. What tests should be written for environment defaults?
+17. Why should defaults not be recomputed across multiple components during the same execution?
+18. Design defaults for `development`, `staging`, and `production` of a service DSL, specifying precedence, merge strategies, validation, and how to explain effective values.
 
-Giá trị mặc định môi trường giúp DSL cấu hình tái sử dụng được giữa các môi trường mà vẫn thể hiện rõ khác biệt cần thiết. Khi precedence, inheritance, kiểu dữ liệu, validation, security và provenance được định nghĩa nhất quán, người dùng có thể hiểu chính xác cấu hình nào sẽ được áp dụng trước khi thực thi hoặc triển khai.
-
+Environment defaults allow a configuration DSL to be reused across environments while still expressing necessary differences clearly. When precedence, inheritance, data types, validation, security, and provenance are defined consistently, users can understand exactly which configuration will apply before execution or deployment.

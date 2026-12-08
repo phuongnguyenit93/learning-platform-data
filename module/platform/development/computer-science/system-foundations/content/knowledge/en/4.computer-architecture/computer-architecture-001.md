@@ -1,257 +1,256 @@
-# Mô hình chương trình lưu trong bộ nhớ và kiến trúc von Neumann
+# The Stored-Program Model and von Neumann Architecture
 
-## Vì sao máy tính cần mô hình chương trình lưu trong bộ nhớ?
+## Why Does a Computer Need the Stored-Program Model?
 
-Máy tính là hệ thống thực thi các chỉ thị để biến đổi dữ liệu. Để làm được việc đó, phần cứng cần một cách biểu diễn chương trình, một nơi lưu chương trình và dữ liệu, cùng một cơ chế để bộ xử lý lấy từng chỉ thị và thực hiện chúng. **Mô hình chương trình lưu trong bộ nhớ** (*stored-program model*) giải quyết bài toán này bằng cách lưu các chỉ thị của chương trình trong bộ nhớ, dưới dạng những giá trị nhị phân giống như dữ liệu.
+A computer is a system that executes instructions to transform data. To do that, the hardware needs a way to represent a program, a place to store both the program and data, and a mechanism for the processor to fetch each instruction and carry it out. The **stored-program model** solves this problem by storing program instructions in memory as binary values just like data.
 
-Ý tưởng này tạo nên nền tảng của kiến trúc von Neumann. Thay vì phải thiết kế mạch điện riêng cho từng chương trình, máy tính có thể nạp một chương trình khác vào bộ nhớ rồi dùng cùng một bộ xử lý để thực thi. Phần cứng cung cấp các thao tác cơ bản; chương trình quyết định tổ hợp thao tác nào sẽ được thực hiện và theo thứ tự nào.
+This idea forms the foundation of the von Neumann architecture. Instead of designing separate circuitry for every program, a computer can load a different program into memory and use the same processor to execute it. The hardware provides basic operations; the program determines which combination of operations is performed and in what order.
 
-Trong phạm vi kiến thức nền tảng về hệ thống máy tính, mô hình này giúp giải thích mối liên hệ giữa biểu diễn nhị phân, CPU, bộ nhớ, thiết bị vào/ra và cách hệ điều hành nạp cũng như quản lý chương trình. Đây cũng là điểm xuất phát để hiểu hiệu năng bộ nhớ, bộ nhớ đệm và những biến thể kiến trúc trong máy tính hiện đại.
+Within computer system foundations, this model helps explain the relationship between binary representation, the CPU, memory, I/O devices, and how the operating system loads and manages programs. It is also the starting point for understanding memory performance, caches, and architectural variants in modern computers.
 
-## Mô hình chương trình lưu trong bộ nhớ
+## The Stored-Program Model
 
-Trong mô hình chương trình lưu trong bộ nhớ, **chỉ thị và dữ liệu đều được biểu diễn bằng bit và được lưu trong hệ thống bộ nhớ**. CPU đọc chỉ thị từ bộ nhớ, giải mã ý nghĩa của chỉ thị, lấy các toán hạng cần thiết, thực hiện phép toán rồi ghi kết quả về thanh ghi hoặc bộ nhớ.
+In the stored-program model, **both instructions and data are represented as bits and stored in the memory system**. The CPU reads an instruction from memory, decodes its meaning, fetches the required operands, performs the operation, and writes the result back to registers or memory.
 
-Một chương trình vì vậy không phải là một thực thể trừu tượng nằm ngoài máy tính khi chạy. Sau khi được nạp, chương trình có biểu diễn cụ thể trong bộ nhớ. CPU sử dụng một thanh ghi đặc biệt, thường gọi là **bộ đếm chương trình** (*Program Counter – PC*), để xác định địa chỉ của chỉ thị sẽ được lấy tiếp theo.
+A program is therefore not an abstract entity outside the computer when it runs. Once loaded, the program has a concrete representation in memory. The CPU uses a special register, commonly called the **Program Counter (PC)**, to determine the address of the next instruction to fetch.
 
-Các đặc điểm cốt lõi của mô hình gồm:
+Core characteristics of the model include:
 
-- **Chỉ thị được lưu trong bộ nhớ:** mã máy của chương trình chiếm các vị trí bộ nhớ có địa chỉ.
-- **Dữ liệu cũng được lưu trong bộ nhớ:** hằng số, biến, vùng đệm và cấu trúc dữ liệu được biểu diễn bằng các bit trong bộ nhớ.
-- **CPU thực thi theo chu trình:** CPU lấy chỉ thị, giải mã, thực hiện và chuyển sang chỉ thị tiếp theo, trừ khi có lệnh rẽ nhánh, gọi hàm, ngắt hoặc sự kiện làm thay đổi luồng điều khiển.
-- **Chương trình có thể được thay thế mà không thay CPU:** nạp một chuỗi chỉ thị khác sẽ khiến cùng phần cứng thực hiện một công việc khác.
-- **Địa chỉ cho phép truy cập có tổ chức:** CPU và các thành phần liên quan dùng địa chỉ để xác định vị trí chỉ thị hoặc dữ liệu cần đọc, ghi.
+- **Instructions are stored in memory:** the program's machine code occupies addressable memory locations.
+- **Data is also stored in memory:** constants, variables, buffers, and data structures are represented by bits in memory.
+- **The CPU executes in a cycle:** the CPU fetches an instruction, decodes it, executes it, and moves to the next instruction, unless a branch, function call, interrupt, or event alters control flow.
+- **Programs can be replaced without changing the CPU:** loading a different sequence of instructions causes the same hardware to perform a different task.
+- **Addresses enable organized access:** the CPU and related components use addresses to specify the location of instructions or data to read or write.
 
-Việc chỉ thị và dữ liệu cùng được biểu diễn bằng bit không có nghĩa CPU nhầm lẫn chúng. CPU diễn giải một vùng bit là chỉ thị khi lấy nó qua đường thực thi chỉ thị; nó diễn giải bit là dữ liệu khi một chỉ thị yêu cầu đọc hoặc xử lý giá trị đó. Ngữ cảnh sử dụng và tập lệnh quyết định cách diễn giải.
+The fact that instructions and data are both represented as bits does not mean the CPU confuses them. The CPU interprets a region of bits as an instruction when fetching it through the instruction execution path; it interprets bits as data when an instruction requests reading or processing that value. The usage context and instruction set determine the interpretation.
 
-## Các thành phần trong kiến trúc von Neumann
+## Components in the von Neumann Architecture
 
-Kiến trúc von Neumann cổ điển mô tả một hệ thống gồm CPU, bộ nhớ, thiết bị vào/ra và hệ thống kết nối giữa chúng. Trong mô hình cơ bản, chỉ thị và dữ liệu cùng nằm trong một không gian bộ nhớ và dùng chung đường truyền để trao đổi với CPU.
+The classical von Neumann architecture describes a system consisting of a CPU, memory, input/output devices, and the interconnection system between them. In the basic model, instructions and data reside in the same memory space and share a communication path to exchange information with the CPU.
 
 ~~~mermaid
 flowchart LR
-    CPU["CPU<br/>Bộ điều khiển · ALU · Thanh ghi"]
-    MEM["Bộ nhớ<br/>Chỉ thị và dữ liệu"]
-    IO["Thiết bị vào/ra<br/>Bàn phím · Màn hình · Lưu trữ"]
-    BUS["Hệ thống kết nối<br/>Địa chỉ · Dữ liệu · Điều khiển"]
+    CPU["CPU<br/>Control Unit · ALU · Registers"]
+    MEM["Memory<br/>Instructions and data"]
+    IO["I/O Devices<br/>Keyboard · Display · Storage"]
+    BUS["Interconnection System<br/>Address · Data · Control"]
     CPU <--> BUS
     BUS <--> MEM
     BUS <--> IO
 ~~~
 
-Sơ đồ trên là mô hình logic để hiểu luồng trao đổi. Máy tính thực tế có thể dùng nhiều bus, bộ điều khiển bộ nhớ, liên kết điểm-điểm hoặc mạng kết nối trên chip thay cho một bus vật lý duy nhất.
+The diagram above is a logical model for understanding data exchange flows. Real computers may use multiple buses, memory controllers, point-to-point links, or on-chip interconnection networks instead of a single physical bus.
 
-| Thành phần | Vai trò | Ví dụ hoặc chi tiết |
+| Component | Role | Examples or details |
 |---|---|---|
-| CPU | Thực thi chỉ thị và điều phối hoạt động xử lý | Bộ điều khiển, ALU, các thanh ghi |
-| Bộ điều khiển (Control Unit – CU) | Giải mã chỉ thị và phát tín hiệu điều khiển | Chọn phép toán, điều khiển đọc/ghi, điều phối các bước thực thi |
-| Đơn vị số học và logic (ALU) | Thực hiện phép toán số học và logic | Cộng, trừ, AND, OR, so sánh, dịch bit |
-| Thanh ghi (register) | Lưu tạm giá trị CPU cần truy cập nhanh | PC, IR, thanh ghi đa dụng, thanh ghi trạng thái |
-| Bộ nhớ chính | Lưu chương trình và dữ liệu đang được sử dụng | RAM; nội dung thường mất khi mất điện |
-| Thiết bị vào/ra (I/O) | Trao đổi dữ liệu với môi trường bên ngoài | Bàn phím, màn hình, ổ lưu trữ, card mạng |
-| Hệ thống kết nối | Chuyển địa chỉ, dữ liệu và tín hiệu điều khiển | Bus hoặc các liên kết tốc độ cao |
+| CPU | Executes instructions and coordinates processing | Control Unit, ALU, registers |
+| Control Unit (CU) | Decodes instructions and issues control signals | Selects operations, controls read/write, coordinates execution steps |
+| Arithmetic Logic Unit (ALU) | Performs arithmetic and logic operations | Add, subtract, AND, OR, compare, bit shift |
+| Registers | Temporarily hold values the CPU needs to access quickly | PC, IR, general-purpose registers, status register |
+| Main memory | Stores programs and data currently in use | RAM; contents are typically lost when power is off |
+| Input/Output (I/O) devices | Exchange data with the external environment | Keyboard, display, storage drives, network interface card |
+| Interconnection system | Transfers addresses, data, and control signals | Buses or high-speed interconnects |
 
-### CPU: nơi chỉ thị được diễn giải và thực thi
+### CPU: Where Instructions Are Interpreted and Executed
 
-CPU có thể được nhìn qua ba nhóm thành phần chính:
+The CPU can be viewed through three main component groups:
 
-1. **Bộ điều khiển** đọc và giải mã mã lệnh, sau đó điều phối các thành phần cần thiết để thực hiện lệnh.
-2. **ALU** xử lý các phép toán số học và logic. Một số CPU còn có các đơn vị chuyên dụng như đơn vị dấu phẩy động hoặc đơn vị vector.
-3. **Các thanh ghi** giữ toán hạng, địa chỉ, kết quả trung gian và trạng thái thực thi. Truy cập thanh ghi thường nhanh hơn truy cập RAM.
+1. **Control Unit** reads and decodes opcodes, then coordinates the necessary components to execute the instruction.
+2. **ALU** handles arithmetic and logic operations. Some CPUs also include specialized units such as a floating-point unit or vector unit.
+3. **Registers** hold operands, addresses, intermediate results, and execution status. Register access is typically faster than RAM access.
 
-Một số thanh ghi quan trọng trong mô hình giảng dạy:
+Several important registers in the instructional model:
 
-- **PC (Program Counter):** chứa địa chỉ chỉ thị tiếp theo cần lấy. Tên và cách cập nhật PC phụ thuộc kiến trúc tập lệnh.
-- **IR (Instruction Register):** biểu diễn chỉ thị đang được giải mã hoặc thực thi trong mô hình CPU cơ bản.
-- **Thanh ghi đa dụng:** giữ toán hạng và kết quả trung gian để CPU xử lý.
-- **Thanh ghi trạng thái (flags/status):** lưu các điều kiện như kết quả bằng không, phép toán có nhớ hoặc tràn số, tùy kiến trúc.
-- **SP (Stack Pointer):** trỏ đến vị trí đỉnh ngăn xếp theo quy ước của kiến trúc.
+- **PC (Program Counter):** holds the address of the next instruction to fetch. Its name and update behavior depend on the instruction set architecture.
+- **IR (Instruction Register):** represents the instruction currently being decoded or executed in the basic CPU model.
+- **General-purpose registers:** hold operands and intermediate results for CPU processing.
+- **Status register (flags/status):** stores conditions such as zero result, carry, or overflow, depending on the architecture.
+- **SP (Stack Pointer):** points to the top of the stack according to the architecture's convention.
 
-Trong sơ đồ CPU cổ điển còn có thể gặp MAR (*Memory Address Register*) và MDR/MBR (*Memory Data Register/Memory Buffer Register*). MAR giữ địa chỉ đang truy cập; MDR giữ dữ liệu đang trao đổi với bộ nhớ. Đây là cách mô tả hữu ích cho nguyên lý hoạt động, nhưng không nhất thiết là tên các thanh ghi phần mềm có thể nhìn thấy trên CPU hiện đại.
+In classical CPU diagrams, one may also encounter MAR (*Memory Address Register*) and MDR/MBR (*Memory Data Register/Memory Buffer Register*). MAR holds the address being accessed; MDR holds the data being exchanged with memory. This is a useful way to describe operating principles, though they are not necessarily software-visible register names on modern CPUs.
 
-### Bộ nhớ và hệ thống kết nối
+### Memory and the Interconnection System
 
-Bộ nhớ được tổ chức thành các vị trí có địa chỉ. Với bộ nhớ định địa chỉ theo byte (*byte-addressable memory*), mỗi địa chỉ thường xác định một byte. Một giá trị nhiều byte chiếm nhiều địa chỉ liên tiếp; cách ghép các byte thành một số phụ thuộc quy ước thứ tự byte (*endianness*).
+Memory is organized into addressable locations. With **byte-addressable memory**, each address typically identifies one byte. A multi-byte value occupies multiple consecutive addresses; how bytes are combined into a number depends on the byte-ordering convention (*endianness*).
 
-Trong mô hình bus truyền thống, có thể phân biệt ba nhóm tín hiệu:
+In the traditional bus model, three signal groups can be distinguished:
 
-- **Bus địa chỉ:** chỉ ra vị trí bộ nhớ hoặc thiết bị mà CPU muốn truy cập. Trong mô hình đơn giản, CPU phát địa chỉ ra ngoài.
-- **Bus dữ liệu:** chuyển nội dung được đọc hoặc ghi; thường hỗ trợ trao đổi theo cả hai chiều.
-- **Bus điều khiển:** truyền tín hiệu như đọc, ghi, xác nhận hoàn tất, yêu cầu ngắt hoặc trạng thái sẵn sàng.
+- **Address bus:** indicates the memory location or device the CPU wants to access. In the simple model, the CPU drives the address outward.
+- **Data bus:** carries the content being read or written; usually supports bidirectional exchange.
+- **Control bus:** carries signals such as read, write, completion acknowledgment, interrupt request, or ready status.
 
-Độ rộng bus địa chỉ ảnh hưởng đến số vị trí có thể đánh địa chỉ trong một không gian nhất định. Độ rộng bus dữ liệu ảnh hưởng đến lượng dữ liệu có thể truyền trong mỗi lần trao đổi. Tuy nhiên, dung lượng bộ nhớ thực tế còn phụ thuộc thiết kế địa chỉ, giới hạn của bộ điều khiển, cách ánh xạ và cấu hình phần cứng.
+Address bus width affects how many locations can be addressed within a given space. Data bus width affects how much data can be transferred per exchange. However, actual memory capacity also depends on addressing design, controller limits, mapping schemes, and hardware configuration.
 
-Thiết bị vào/ra có thể được truy cập theo cơ chế **memory-mapped I/O**: thanh ghi điều khiển thiết bị xuất hiện trong không gian địa chỉ mà CPU có thể đọc hoặc ghi bằng các thao tác bộ nhớ. Một số kiến trúc còn có không gian cổng I/O riêng. Vì thế, không nên giả định mọi thiết bị đều được truy cập bằng cùng một lệnh đọc/ghi RAM.
+I/O devices can be accessed via **memory-mapped I/O**: device control registers appear within an address space that the CPU can read or write using memory operations. Some architectures also have a separate I/O port space. Therefore, one should not assume every device is accessed with the same RAM read/write instruction.
 
-## Chu trình lấy – giải mã – thực thi
+## The Fetch–Decode–Execute Cycle
 
-CPU thực thi chương trình qua chu trình thường gọi là **fetch–decode–execute** (lấy chỉ thị – giải mã – thực thi). Mô hình này giúp hình dung cách một chuỗi bit trong bộ nhớ trở thành hành động của phần cứng.
+The CPU executes programs through a cycle commonly called **fetch–decode–execute**. This model helps visualize how a sequence of bits in memory becomes hardware action.
 
 ~~~mermaid
 flowchart TD
-    A["PC xác định địa chỉ chỉ thị"] --> B["Fetch: lấy chỉ thị từ bộ nhớ"]
-    B --> C["Đưa chỉ thị vào đường giải mã"]
-    C --> D["Decode: xác định phép toán và toán hạng"]
-    D --> E["Lấy toán hạng nếu cần"]
-    E --> F["Execute: thực hiện phép toán"]
-    F --> G["Write-back: ghi kết quả nếu cần"]
-    G --> H["Cập nhật PC hoặc xử lý luồng điều khiển"]
+    A["PC determines instruction address"] --> B["Fetch: read instruction from memory"]
+    B --> C["Send instruction to decode path"]
+    C --> D["Decode: identify operation and operands"]
+    D --> E["Fetch operands if needed"]
+    E --> F["Execute: perform operation"]
+    F --> G["Write-back: write result if needed"]
+    G --> H["Update PC or handle control flow"]
     H --> A
 ~~~
 
-Một lần thực thi chỉ thị có thể được mô tả theo các bước sau:
+A single instruction execution can be described by the following steps:
 
-1. **Lấy chỉ thị (fetch):** CPU dùng địa chỉ trong PC để yêu cầu bộ nhớ cung cấp nội dung chỉ thị. Chỉ thị được đưa vào phần giải mã hoặc thanh ghi chỉ thị trong mô hình đơn giản.
-2. **Cập nhật PC:** CPU thường cập nhật PC để trỏ đến chỉ thị kế tiếp theo thứ tự. Với chỉ thị có độ dài cố định, việc cập nhật có thể là cộng một lượng cố định; với chỉ thị có độ dài thay đổi, CPU phải xác định độ dài phù hợp. Một lệnh rẽ nhánh có thể thay PC bằng địa chỉ đích.
-3. **Giải mã (decode):** bộ điều khiển xác định mã thao tác (*opcode*), loại toán hạng và cách truy cập toán hạng.
-4. **Lấy toán hạng:** nếu chỉ thị cần dữ liệu từ thanh ghi, bộ nhớ hoặc thiết bị, CPU thực hiện các thao tác tương ứng. Không phải chỉ thị nào cũng cần đọc RAM.
-5. **Thực thi (execute):** ALU hoặc đơn vị chức năng phù hợp thực hiện phép toán, tính địa chỉ, kiểm tra điều kiện hoặc xử lý điều khiển.
-6. **Ghi kết quả (write-back):** kết quả được ghi vào thanh ghi hoặc bộ nhớ theo quy định của chỉ thị.
-7. **Chuyển sang bước tiếp theo:** CPU tiếp tục lấy chỉ thị tại PC mới. Nếu có ngắt hoặc ngoại lệ, CPU có thể chuyển sang trình xử lý tương ứng theo cơ chế của kiến trúc.
+1. **Fetch:** the CPU uses the address in PC to request the instruction contents from memory. The instruction is placed into the decode stage or instruction register in the simple model.
+2. **Update PC:** the CPU usually updates PC to point to the next sequential instruction. For fixed-length instructions, the update may add a fixed amount; for variable-length instructions, the CPU must determine the appropriate length. A branch instruction can replace PC with the target address.
+3. **Decode:** the control unit identifies the opcode, operand types, and how to access operands.
+4. **Fetch operands:** if the instruction needs data from registers, memory, or a device, the CPU performs the corresponding operations. Not every instruction needs to read RAM.
+5. **Execute:** the ALU or appropriate functional unit performs the operation, computes an address, checks a condition, or handles control.
+6. **Write-back:** the result is written to a register or memory as specified by the instruction.
+7. **Move to the next step:** the CPU continues fetching the instruction at the new PC. If an interrupt or exception occurs, the CPU may transfer to the corresponding handler according to the architecture's mechanism.
 
-Đây là chu trình khái niệm. CPU hiện đại thường chia công việc thành nhiều giai đoạn và chồng lấp việc thực hiện các chỉ thị (*pipelining*). Một số CPU còn phát hành hoặc hoàn tất nhiều chỉ thị trong một chu kỳ, thực hiện suy đoán và đổi thứ tự thực thi nội bộ. Dù vậy, kết quả quan sát được vẫn phải tuân theo các quy tắc kiến trúc mà chương trình dựa vào.
+This is a conceptual cycle. Modern CPUs often divide work into multiple stages and overlap instruction execution (*pipelining*). Some CPUs also issue or complete multiple instructions per cycle, perform speculation, and reorder execution internally. Even so, observable results must still obey the architectural rules that programs rely on.
 
-### Ví dụ: tăng một giá trị trong bộ nhớ
+### Example: Incrementing a Value in Memory
 
-Giả sử một CPU giả định có chỉ thị dài 4 byte và hỗ trợ các lệnh sau. Đây là mã giả theo một tập lệnh minh họa, không phải cú pháp của một bộ xử lý cụ thể.
+Suppose a hypothetical CPU has 4-byte instructions and supports the following instructions. This is pseudocode for an illustrative instruction set, not the syntax of a specific processor.
 
 ~~~asm
-0x1000: LOAD  R1, [0x2000]   ; đọc giá trị tại địa chỉ 0x2000 vào R1
-0x1004: ADD   R1, R1, #1     ; tăng R1 lên 1
-0x1008: STORE [0x2000], R1   ; ghi R1 trở lại địa chỉ 0x2000
-0x100C: HALT                ; dừng chương trình minh họa
+0x1000: LOAD  R1, [0x2000]   ; read value at address 0x2000 into R1
+0x1004: ADD   R1, R1, #1     ; increment R1 by 1
+0x1008: STORE [0x2000], R1   ; write R1 back to address 0x2000
+0x100C: HALT                ; stop the illustrative program
 ~~~
 
-Giả sử ban đầu **PC = 0x1000**, ô nhớ **0x2000** chứa số **41** và các chỉ thị có độ dài cố định 4 byte. Diễn biến chính:
+Assume initially **PC = 0x1000**, memory location **0x2000** holds **41**, and instructions have a fixed length of 4 bytes. Main progression:
 
-| Chỉ thị | Hành động | Trạng thái sau khi thực hiện |
+| Instruction | Action | State after execution |
 |---|---|---|
-| LOAD R1, [0x2000] | CPU đọc dữ liệu tại 0x2000 | R1 = 41, PC = 0x1004 |
-| ADD R1, R1, #1 | ALU cộng 41 + 1 | R1 = 42, PC = 0x1008 |
-| STORE [0x2000], R1 | CPU ghi giá trị trong R1 ra bộ nhớ | M[0x2000] = 42, PC = 0x100C |
-| HALT | CPU dừng luồng thực thi minh họa | Chương trình kết thúc |
+| LOAD R1, [0x2000] | CPU reads data at 0x2000 | R1 = 41, PC = 0x1004 |
+| ADD R1, R1, #1 | ALU adds 41 + 1 | R1 = 42, PC = 0x1008 |
+| STORE [0x2000], R1 | CPU writes value in R1 to memory | M[0x2000] = 42, PC = 0x100C |
+| HALT | CPU stops illustrative execution flow | Program terminates |
 
-Ví dụ cho thấy CPU lấy chỉ thị ở vùng địa chỉ 0x1000 trở đi, còn dữ liệu được truy cập tại 0x2000. Cả hai đều là nội dung bộ nhớ được định địa chỉ. Chỉ thị LOAD và STORE mô tả cách chương trình yêu cầu CPU trao đổi dữ liệu; bản thân CPU vẫn dùng chu trình lấy và giải mã để biết phải làm gì.
+The example shows that the CPU fetches instructions starting from address region 0x1000 onward, while data is accessed at 0x2000. Both are addressable memory contents. The LOAD and STORE instructions describe how the program asks the CPU to exchange data; the CPU itself still uses the fetch-and-decode cycle to know what to do.
 
-## Địa chỉ, biểu diễn chỉ thị và dữ liệu
+## Addresses, Instruction Representation, and Data
 
-CPU không lưu chương trình dưới dạng câu lệnh tiếng Việt hay mã nguồn C. Trình biên dịch hoặc hợp dịch chuyển chương trình thành **mã máy** phù hợp với tập lệnh của kiến trúc đích. Mỗi chỉ thị mã máy có một cách mã hóa, thường gồm mã thao tác và thông tin về toán hạng hoặc cách định địa chỉ.
+CPUs do not store programs as Vietnamese statements or C source code. A compiler or assembler translates the program into **machine code** matching the target architecture's instruction set. Each machine instruction has an encoding, usually consisting of an opcode and information about operands or addressing.
 
-Ví dụ về các dạng thông tin mà một chỉ thị có thể mã hóa:
+Examples of information types an instruction may encode:
 
-- phép toán cần thực hiện, chẳng hạn cộng hoặc tải dữ liệu;
-- thanh ghi nguồn và thanh ghi đích;
-- giá trị tức thời (*immediate value*);
-- địa chỉ hoặc độ lệch tương đối;
-- phương thức định địa chỉ, chẳng hạn trực tiếp, gián tiếp qua thanh ghi hoặc tương đối với PC.
+- the operation to perform, such as addition or loading data;
+- source and destination registers;
+- an immediate value;
+- an address or relative offset;
+- the addressing mode, such as direct, register-indirect, or PC-relative.
 
-Các kiến trúc khác nhau có thể dùng chỉ thị có độ dài cố định hoặc thay đổi, số lượng thanh ghi khác nhau và cách định địa chỉ khác nhau. Vì vậy, một tệp thực thi được biên dịch cho một kiến trúc CPU không mặc nhiên chạy trực tiếp trên kiến trúc khác. Cần có chương trình được biên dịch phù hợp, lớp tương thích hoặc cơ chế mô phỏng/chuyển dịch thích hợp.
+Different architectures may use fixed-length or variable-length instructions, different numbers of registers, and different addressing modes. Therefore, an executable compiled for one CPU architecture does not run directly on another by default. A suitably compiled program, compatibility layer, or appropriate emulation/translation mechanism is required.
 
-### Không gian địa chỉ và thứ tự byte
+### Address Space and Byte Order
 
-Địa chỉ là tên số mà CPU dùng để xác định vị trí cần truy cập. Một địa chỉ không nhất thiết tương ứng với một ô RAM độc lập có thể nhìn thấy trực tiếp: trong hệ thống hiện đại, địa chỉ ảo có thể được ánh xạ qua đơn vị quản lý bộ nhớ (*Memory Management Unit – MMU*) sang địa chỉ vật lý.
+An address is a numeric identifier the CPU uses to specify a location to access. An address does not necessarily correspond directly to a directly visible standalone RAM cell: in modern systems, virtual addresses can be mapped through a **Memory Management Unit (MMU)** to physical addresses.
 
-Khi lưu số nhiều byte, hai quy ước thường gặp là:
+When storing multi-byte numbers, two common conventions are:
 
-- **Little-endian:** byte có trọng số thấp nhất được đặt tại địa chỉ nhỏ nhất.
-- **Big-endian:** byte có trọng số cao nhất được đặt tại địa chỉ nhỏ nhất.
+- **Little-endian:** the least significant byte is placed at the lowest address.
+- **Big-endian:** the most significant byte is placed at the lowest address.
 
-Ví dụ, xét số 32 bit **0x12345678** được lưu bắt đầu tại địa chỉ **0x1000**:
+For example, consider the 32-bit number **0x12345678** stored starting at address **0x1000**:
 
-| Địa chỉ | Little-endian | Big-endian |
+| Address | Little-endian | Big-endian |
 |---|---:|---:|
 | 0x1000 | 0x78 | 0x12 |
 | 0x1001 | 0x56 | 0x34 |
 | 0x1002 | 0x34 | 0x56 |
 | 0x1003 | 0x12 | 0x78 |
 
-Thứ tự byte ảnh hưởng đến cách diễn giải dữ liệu nhiều byte khi trao đổi giữa các hệ thống hoặc đọc tệp nhị phân. Nó không thay đổi ý nghĩa của mô hình chương trình lưu trong bộ nhớ: cả chỉ thị lẫn dữ liệu vẫn được mã hóa thành bit, còn quy tắc của kiến trúc quyết định cách diễn giải các bit đó.
+Byte order affects how multi-byte data is interpreted when exchanged between systems or reading binary files. It does not change the meaning of the stored-program model: both instructions and data remain encoded as bits, and the architecture's rules determine how those bits are interpreted.
 
-## Kiến trúc von Neumann và kiến trúc Harvard
+## von Neumann Architecture vs. Harvard Architecture
 
-Kiến trúc von Neumann và kiến trúc Harvard đều mô tả cách tổ chức bộ xử lý và bộ nhớ, nhưng khác nhau ở cách tổ chức bộ nhớ dành cho chỉ thị và dữ liệu.
+Both the von Neumann architecture and the Harvard architecture describe how processors and memory are organized, but they differ in how memory for instructions and data is arranged.
 
-| Tiêu chí | von Neumann | Harvard |
+| Criterion | von Neumann | Harvard |
 |---|---|---|
-| Bộ nhớ chỉ thị và dữ liệu | Dùng chung không gian bộ nhớ theo mô hình cổ điển | Có không gian hoặc bộ nhớ chỉ thị và dữ liệu tách biệt |
-| Đường truy cập | Chỉ thị và dữ liệu có thể tranh chấp đường truyền dùng chung | Có thể truy cập chỉ thị và dữ liệu đồng thời qua các đường riêng |
-| Tổ chức địa chỉ | Có thể dùng chung không gian địa chỉ | Có thể có không gian địa chỉ và cách truy cập riêng |
-| Ưu điểm tiêu biểu | Linh hoạt, mô hình lập trình và tổ chức bộ nhớ tương đối thống nhất | Tăng khả năng truy cập song song; có thể tối ưu riêng cho từng loại bộ nhớ |
-| Đánh đổi tiêu biểu | Truy cập chỉ thị và dữ liệu có thể cạnh tranh tài nguyên | Phần cứng và mô hình truy cập có thể phức tạp hơn |
+| Instruction and data memory | Share a single memory space in the classical model | Have separate instruction and data memory or spaces |
+| Access paths | Instructions and data can contend for the shared path | Instructions and data can be accessed simultaneously via separate paths |
+| Address organization | Can share a common address space | Can have separate address spaces and access methods |
+| Typical advantage | Flexible; relatively unified programming model and memory organization | Increases parallel access capability; each memory type can be optimized separately |
+| Typical trade-off | Instruction and data accesses can compete for resources | Hardware and access model can be more complex |
 
-Trong kiến trúc Harvard thuần túy, chỉ thị và dữ liệu nằm ở các không gian riêng. Một số vi điều khiển dùng bộ nhớ chương trình và bộ nhớ dữ liệu tách biệt rõ ràng. Điều này hữu ích khi cần đọc chỉ thị và dữ liệu đồng thời hoặc khi hai loại bộ nhớ có đặc tính khác nhau.
+In a pure Harvard architecture, instructions and data reside in separate spaces. Some microcontrollers use clearly separated program memory and data memory. This is useful when instructions and data must be read simultaneously or when the two memory types have different characteristics.
 
-Nhiều CPU hiện đại được mô tả chính xác hơn là **Harvard sửa đổi** (*modified Harvard*). Ở cấp mô hình lập trình, chương trình thường thấy một không gian địa chỉ thống nhất. Nhưng bên trong CPU, cache chỉ thị (I-cache) và cache dữ liệu (D-cache) ở tầng gần lõi có thể tách biệt để hỗ trợ truy cập song song. Các tầng cache thấp hơn hoặc bộ nhớ chính có thể được tổ chức dùng chung. Do đó, không nên kết luận rằng một CPU hiện đại phải có toàn bộ chỉ thị và dữ liệu nằm trên cùng một chip RAM, hoặc rằng việc tách I-cache và D-cache làm nó không còn dùng mô hình chương trình lưu trong bộ nhớ.
+Many modern CPUs are more accurately described as **modified Harvard**. At the programming-model level, programs usually see a unified address space. Inside the CPU, however, the instruction cache (I-cache) and data cache (D-cache) near the core may be separated to support concurrent access. Lower-level caches or main memory may be organized as shared. Consequently, one should not conclude that a modern CPU must keep all instructions and data on a single RAM chip, or that separating I-cache and D-cache means it no longer uses the stored-program model.
 
-## Nút thắt von Neumann và ảnh hưởng đến hiệu năng
+## The von Neumann Bottleneck and Its Performance Impact
 
-Trong mô hình cổ điển, CPU dùng chung đường trao đổi với bộ nhớ cho cả việc lấy chỉ thị và đọc/ghi dữ liệu. Nếu CPU có thể xử lý nhanh hơn tốc độ bộ nhớ cung cấp chỉ thị và dữ liệu, CPU phải chờ. Sự giới hạn này thường được gọi là **nút thắt von Neumann** (*von Neumann bottleneck*).
+In the classical model, the CPU shares the communication path to memory for both fetching instructions and reading/writing data. If the CPU can process faster than memory can supply instructions and data, the CPU must wait. This limitation is commonly called the **von Neumann bottleneck**.
 
-Nút thắt này không chỉ là vấn đề độ rộng bus. Hiệu năng còn phụ thuộc độ trễ truy cập, băng thông, khả năng song song của bộ nhớ, cách bố trí dữ liệu, tỷ lệ cache hit và mức độ CPU có thể che giấu thời gian chờ. Một chương trình có nhiều lần truy cập bộ nhớ ngẫu nhiên có thể chậm dù số phép tính số học không lớn.
+This bottleneck is not solely a bus-width issue. Performance also depends on access latency, bandwidth, memory parallelism, data layout, cache hit rate, and how well the CPU can hide waiting time. A program with many random memory accesses can be slow even if it performs few arithmetic operations.
 
-Các kỹ thuật thường dùng để giảm thời gian CPU phải chờ gồm:
+Common techniques used to reduce CPU wait time include:
 
-- **Phân cấp bộ nhớ:** đặt các tầng lưu trữ có tốc độ, dung lượng và chi phí khác nhau theo khoảng cách đến CPU, chẳng hạn thanh ghi, cache L1/L2/L3, RAM và lưu trữ thứ cấp.
-- **Cache:** giữ bản sao của chỉ thị hoặc dữ liệu được dùng gần đây hoặc có khả năng sớm được dùng lại. Khi truy cập trúng cache (*cache hit*), CPU tránh được một lần truy cập xuống tầng bộ nhớ chậm hơn.
-- **Tách I-cache và D-cache:** cho phép CPU lấy chỉ thị và truy cập dữ liệu đồng thời ở tầng cache gần lõi.
-- **Prefetch:** dự đoán vùng dữ liệu hoặc chỉ thị sắp cần và nạp trước để giảm thời gian chờ.
-- **Pipeline và thực thi song song:** chồng lấp các giai đoạn xử lý hoặc khai thác nhiều đơn vị thực thi để tăng số chỉ thị hoàn tất trong một khoảng thời gian.
-- **Tổ chức truy cập dữ liệu hợp lý:** cải thiện tính cục bộ không gian và thời gian, ví dụ xử lý tuần tự các phần tử liên tiếp thay vì truy cập rời rạc không cần thiết.
+- **Memory hierarchy:** placing storage tiers with different speeds, capacities, and costs according to distance from the CPU, such as registers, L1/L2/L3 caches, RAM, and secondary storage.
+- **Caches:** holding copies of recently used or likely-to-be-reused instructions or data. On a *cache hit*, the CPU avoids an access to a slower memory tier.
+- **Splitting I-cache and D-cache:** allowing the CPU to fetch instructions and access data simultaneously at the core-adjacent cache level.
+- **Prefetching:** predicting regions of data or instructions needed soon and loading them in advance to reduce wait time.
+- **Pipelining and parallel execution:** overlapping processing stages or exploiting multiple execution units to increase the number of instructions completed per unit time.
+- **Data-access-friendly layout:** improving spatial and temporal locality, such as sequentially processing contiguous elements instead of unnecessary scattered accesses.
 
-Cache không làm RAM biến mất và cũng không bảo đảm mọi truy cập đều nhanh. Nếu dữ liệu cần thiết không có trong cache, CPU vẫn phải lấy dữ liệu từ tầng thấp hơn. Vì vậy, khi phân tích hiệu năng, cần xem xét cả lượng tính toán lẫn cách chương trình truy cập bộ nhớ.
+Caches do not eliminate RAM, nor do they guarantee every access is fast. If required data is not in cache, the CPU must still fetch it from a lower tier. Therefore, performance analysis must consider both the amount of computation and how the program accesses memory.
 
 ~~~mermaid
 flowchart TD
-    R["Thanh ghi CPU<br/>Nhanh nhất · dung lượng nhỏ"] --> L1["Cache L1"]
-    L1 --> L2["Cache L2"]
-    L2 --> L3["Cache L3 nếu có"]
-    L3 --> RAM["Bộ nhớ chính RAM"]
-    RAM --> SSD["Lưu trữ thứ cấp<br/>SSD hoặc HDD"]
+    R["CPU Registers<br/>Fastest · small capacity"] --> L1["L1 Cache"]
+    L1 --> L2["L2 Cache"]
+    L2 --> L3["L3 Cache if present"]
+    L3 --> RAM["Main Memory (RAM)"]
+    RAM --> SSD["Secondary Storage<br/>SSD or HDD"]
 ~~~
 
-Sơ đồ biểu diễn một thứ tự phân cấp phổ biến, không phải cấu hình bắt buộc của mọi máy tính. Cache có thể được chia sẻ giữa các lõi hoặc được tổ chức theo những cách khác nhau.
+The diagram illustrates a common hierarchy order, not a mandatory configuration for every computer. Caches may be shared across cores or organized in different ways.
 
-## Mô hình này xuất hiện trong hệ điều hành như thế nào?
+## How Does This Model Appear in the Operating System?
 
-Khi người dùng khởi chạy một chương trình, hệ điều hành và bộ nạp chương trình (*loader*) chuẩn bị môi trường để CPU thực thi mã máy. Tùy hệ thống, các bước thường bao gồm:
+When a user launches a program, the operating system and program *loader* prepare the environment for the CPU to execute machine code. Depending on the system, the steps typically include:
 
-1. Đọc thông tin tệp thực thi và kiểm tra định dạng, kiến trúc đích.
-2. Tạo không gian địa chỉ cho tiến trình và ánh xạ các vùng mã, dữ liệu, heap, stack cùng thư viện cần thiết.
-3. Nạp nội dung cần thiết từ tệp vào bộ nhớ vật lý hoặc thiết lập ánh xạ để nội dung được nạp khi truy cập.
-4. Thiết lập trạng thái ban đầu, bao gồm điểm bắt đầu thực thi và ngăn xếp.
-5. Chuyển quyền điều khiển cho CPU tại điểm vào của chương trình.
+1. Reading the executable file metadata and verifying its format and target architecture.
+2. Creating an address space for the process and mapping code, data, heap, stack regions, and required libraries.
+3. Loading needed contents from the file into physical memory or setting up mappings so contents are loaded on access.
+4. Initializing state, including the execution entry point and stack.
+5. Transferring control to the CPU at the program's entry point.
 
-CPU tiếp tục làm việc theo các quy tắc của tập lệnh. Hệ điều hành có thể tạm dừng một tiến trình và chuyển sang tiến trình khác. Khi chuyển ngữ cảnh (*context switch*), hệ điều hành lưu trạng thái CPU cần thiết của tiến trình hiện tại, chẳng hạn PC, thanh ghi và thông tin quản lý, rồi khôi phục trạng thái của tiến trình tiếp theo. Nhờ vậy, nhiều tiến trình có thể luân phiên sử dụng CPU dù tại một thời điểm mỗi lõi chỉ thực thi một luồng lệnh theo cách nhìn kiến trúc thông thường.
+The CPU continues operating according to the instruction set rules. The operating system can pause one process and switch to another. During a *context switch*, the operating system saves the necessary CPU state of the current process—such as PC, registers, and management metadata—and restores the state of the next process. Thus, multiple processes can take turns using the CPU even though at any given moment each core executes one instruction stream in the standard architectural view.
 
-Không gian địa chỉ ảo giúp các tiến trình có vùng địa chỉ riêng và hỗ trợ bảo vệ bộ nhớ. MMU cùng bảng trang chuyển địa chỉ ảo thành địa chỉ vật lý và áp dụng quyền truy cập. Chẳng hạn, vùng mã có thể được đặt quyền chỉ đọc và thực thi, trong khi vùng dữ liệu có quyền đọc/ghi. Cách tổ chức này hỗ trợ cô lập tiến trình và giảm nguy cơ một chương trình vô tình ghi đè bộ nhớ của chương trình khác.
+Virtual address spaces give processes isolated address regions and support memory protection. The MMU and page tables translate virtual addresses into physical addresses and enforce access permissions. For instance, a code region can be marked read-only and executable, while a data region has read/write permissions. This organization supports process isolation and reduces the risk of one program accidentally overwriting another program's memory.
 
-Như vậy, mô hình chương trình lưu trong bộ nhớ giải thích cách CPU lấy và thực thi chỉ thị; hệ điều hành bổ sung cơ chế nạp chương trình, ánh xạ địa chỉ, bảo vệ bộ nhớ và chia sẻ thời gian CPU giữa các tiến trình.
+Thus, the stored-program model explains how the CPU fetches and executes instructions; the operating system adds program loading, address mapping, memory protection, and CPU time-sharing across processes.
 
-## Những hiểu lầm thường gặp
+## Common Misconceptions
 
-- **“Chỉ thị và dữ liệu giống nhau trong mọi tình huống.”** Cả hai đều là bit trong bộ nhớ, nhưng CPU diễn giải chúng theo ngữ cảnh và quy tắc của tập lệnh. Một chuỗi bit không tự nói lên nó là mã lệnh hay dữ liệu.
-- **“CPU luôn đọc RAM cho mỗi chỉ thị.”** CPU thường lấy dữ liệu qua các tầng cache. Nhiều toán hạng nằm sẵn trong thanh ghi; chỉ khi cần mới phải truy cập tầng bộ nhớ phù hợp.
-- **“von Neumann nghĩa là chỉ có một chip bộ nhớ.”** Đây là mô hình tổ chức logic. Hệ thống thực tế có thể có nhiều mô-đun RAM, cache, bộ điều khiển và thiết bị lưu trữ.
-- **“Mọi chỉ thị mất một chu kỳ CPU.”** Thời gian thực thi phụ thuộc chỉ thị, vi kiến trúc, cache, pipeline, phụ thuộc dữ liệu và nhiều yếu tố khác.
-- **“Máy tính hiện đại đã bỏ kiến trúc von Neumann vì có I-cache và D-cache riêng.”** Nhiều hệ thống vẫn giữ mô hình lập trình với không gian địa chỉ thống nhất, đồng thời dùng cấu trúc Harvard sửa đổi bên trong CPU.
-- **“PC luôn tăng đúng một đơn vị.”** PC được cập nhật theo độ dài chỉ thị và quy tắc của kiến trúc; lệnh rẽ nhánh, gọi hàm, ngắt hoặc ngoại lệ có thể thay đổi luồng điều khiển.
+- **"Instructions and data are identical in every situation."** Both are bits in memory, but the CPU interprets them according to context and instruction set rules. A bit sequence does not self-identify as opcode or data.
+- **"The CPU always reads RAM for every instruction."** The CPU usually fetches data through cache levels. Many operands are already in registers; lower memory tiers are accessed only when needed.
+- **"von Neumann means there is only one memory chip."** It is a logical organization model. Real systems can have multiple RAM modules, caches, controllers, and storage devices.
+- **"Every instruction takes one CPU cycle."** Execution time depends on the instruction, microarchitecture, caches, pipeline, data dependencies, and many other factors.
+- **"Modern computers abandoned the von Neumann architecture because they have separate I-cache and D-cache."** Many systems still preserve a programming model with a unified address space while using a modified Harvard structure inside the CPU.
+- **"PC always increments by exactly one unit."** PC is updated according to instruction length and architectural rules; branches, function calls, interrupts, or exceptions can alter control flow.
 
-## Cách vận dụng khi phân tích một hệ thống
+## How to Apply This When Analyzing a System
 
-Khi cần giải thích một chương trình đang chạy, có thể lần lượt đặt các câu hỏi:
+When explaining a running program, you can sequentially ask:
 
-1. Mã máy của chương trình nằm ở vùng địa chỉ nào và được nạp bằng cách nào?
-2. PC đang trỏ đến chỉ thị nào? Chỉ thị tiếp theo sẽ được xác định ra sao?
-3. Chỉ thị cần toán hạng từ thanh ghi, cache, RAM hay thiết bị vào/ra?
-4. CPU sẽ thực hiện phép toán nào và ghi kết quả ở đâu?
-5. Truy cập bộ nhớ có thể bị giới hạn bởi độ trễ, băng thông hay cache miss không?
-6. Hệ điều hành và MMU áp dụng quyền truy cập nào cho vùng nhớ đó?
+1. Where is the program's machine code located in the address space, and how was it loaded?
+2. Which instruction is PC currently pointing to? How will the next instruction be determined?
+3. Does the instruction need operands from registers, cache, RAM, or an I/O device?
+4. Which operation will the CPU perform, and where will it write the result?
+5. Could memory access be limited by latency, bandwidth, or cache misses?
+6. What access permissions do the OS and MMU enforce on that memory region?
 
-Các câu hỏi này kết nối kiến trúc máy tính với những chủ đề rộng hơn của khoa học máy tính: trình biên dịch tạo mã máy, hệ điều hành nạp và lập lịch tiến trình, hệ thống bộ nhớ quyết định hiệu năng, còn thiết bị vào/ra đưa dữ liệu giữa máy tính và môi trường bên ngoài.
+These questions connect computer architecture to broader computer science topics: compilers generate machine code, operating systems load and schedule processes, memory systems govern performance, and I/O devices move data between the computer and the external environment.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mô hình chương trình lưu trong bộ nhớ đặt chương trình và dữ liệu vào bộ nhớ dưới dạng bit, để CPU có thể lấy chỉ thị, giải mã và thực thi chúng. Kiến trúc von Neumann mô tả cách tổ chức cổ điển trong đó chỉ thị và dữ liệu dùng chung hệ thống bộ nhớ và đường trao đổi. Mô hình này làm máy tính trở nên linh hoạt vì cùng một phần cứng có thể chạy nhiều chương trình khác nhau.
+The stored-program model places programs and data in memory as bits so the CPU can fetch, decode, and execute instructions. The von Neumann architecture describes the classical organization in which instructions and data share a memory system and communication path. This model makes computers flexible because the same hardware can run many different programs.
 
-Khi CPU phát triển nhanh, việc cung cấp chỉ thị và dữ liệu trở thành một yếu tố giới hạn hiệu năng. Cache, phân cấp bộ nhớ, pipeline và các kỹ thuật dự đoán giúp giảm thời gian chờ. Máy tính hiện đại thường kết hợp mô hình lập trình von Neumann với những đặc điểm Harvard sửa đổi ở cấp vi kiến trúc. Nắm được sự phân biệt này giúp giải thích chính xác hơn cách một chương trình được lưu, thực thi và tối ưu trên hệ thống thực tế.
-
+As CPUs grew faster, supplying instructions and data became a performance-limiting factor. Caches, the memory hierarchy, pipelining, and prediction techniques help reduce wait times. Modern computers typically combine a von Neumann programming model with modified Harvard characteristics at the microarchitectural level. Understanding this distinction helps explain more accurately how a program is stored, executed, and optimized on real systems.

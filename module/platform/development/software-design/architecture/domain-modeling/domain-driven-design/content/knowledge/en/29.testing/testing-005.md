@@ -1,137 +1,137 @@
-# Kiểm thử chính sách và dịch vụ miền bằng các trường hợp biên
+# Testing Domain Policies and Domain Services with Boundary Cases
 
-Trong Domain-Driven Design (DDD), chính sách (Policy) và dịch vụ miền (Domain Service) thường diễn đạt những quyết định nghiệp vụ không thuộc tự nhiên về một Entity hoặc Value Object riêng lẻ. Chúng có thể tính giá, xác định điều kiện đủ tư cách, lựa chọn phương án áp dụng hoặc phối hợp dữ liệu thuộc nhiều khái niệm miền. Vì những quyết định này ảnh hưởng trực tiếp đến kết quả nghiệp vụ, kiểm thử cần chứng minh chúng hoạt động đúng ở cả trường hợp thông thường lẫn ranh giới khó.
+In Domain-Driven Design (DDD), Policies and Domain Services typically express business decisions that do not naturally belong to a single Entity or Value Object. They may calculate prices, determine eligibility, select an applicable option, or coordinate data across multiple domain concepts. Because these decisions directly determine business outcomes, tests must prove they work accurately in both normal cases and tricky edge cases.
 
-Một bài test tốt không chỉ xác nhận rằng phương thức trả về một con số. Nó làm rõ điều kiện nào được chấp nhận, điều kiện nào bị từ chối, cách xử lý khi giá trị nằm đúng tại ngưỡng, và kết quả khi nhiều quy tắc cùng áp dụng. Với chính sách chiết khấu, các trường hợp đáng chú ý có thể là tổng tiền thấp hơn ngưỡng một đơn vị nhỏ, bằng đúng ngưỡng, cao hơn ngưỡng, khách hàng không đủ hạng, hai ưu đãi xung đột, mức giảm vượt trần hoặc hai khoản tiền khác tiền tệ.
+A good test does not merely verify that a method returns a number. It clarifies which conditions are accepted, which are rejected, how values lying exactly at thresholds are handled, and what happens when multiple rules apply simultaneously. For a discount policy, noteworthy cases might include a subtotal one minor unit below the threshold, exactly at the threshold, above the threshold, an ineligible customer tier, two conflicting promotions, a discount exceeding the cap, or two monetary amounts in different currencies.
 
-Bài học này trình bày cách kiểm thử Policy và Domain Service theo ngôn ngữ nghiệp vụ; cách tìm trường hợp biên bằng bảng quyết định và phân tích giá trị biên; cách kiểm thử Value Object, Aggregate và Domain Event; cùng cách chọn unit test, integration test và contract test phù hợp.
+This lesson explains how to test Policies and Domain Services in the domain language; how to find edge cases via decision tables and boundary value analysis; how to test Value Objects, Aggregates, and Domain Events; and how to choose appropriate unit tests, integration tests, and contract tests.
 
-## 1. Kiểm thử miền phải trả lời câu hỏi nghiệp vụ
+## 1. Domain Tests Must Answer Business Questions
 
-Kiểm thử miền (domain test) xác nhận mô hình có thực hiện đúng quy tắc và hành vi mà chuyên gia nghiệp vụ mong đợi hay không. Test nên mô tả được:
+Domain testing verifies whether the model implements the rules and behaviors expected by domain experts. Tests should clearly describe:
 
-- Ai hoặc đối tượng nào đang thực hiện hành động?
-- Điều kiện ban đầu là gì?
-- Quy tắc nào quyết định kết quả?
-- Kết quả nghiệp vụ được chấp nhận hoặc từ chối ra sao?
-- Trạng thái nào và sự kiện nào được tạo ra?
+- Who or what object is performing the action?
+- What are the initial conditions?
+- Which rule determines the outcome?
+- How is the business outcome accepted or rejected?
+- What state and events are produced?
 
-Ví dụ, câu hỏi “khách hạng Gold có được giảm 10% không?” chưa đủ rõ. Cần làm rõ thêm:
+For instance, the question "do Gold customers receive a 10% discount?" is not clear enough. Further clarification is needed:
 
-- Tổng tiền được tính trước hay sau thuế và phí vận chuyển?
-- Ngưỡng tối thiểu có được tính là đủ điều kiện không?
-- Mức giảm có giới hạn tối đa không?
-- Có được cộng dồn với coupon khác không?
-- Hạng khách hàng được xác định ở thời điểm tạo giỏ hay lúc đặt đơn?
-- Nếu đơn bị hủy, ưu đãi có được khôi phục không?
+- Is the total calculated before or after taxes and shipping fees?
+- Is the minimum threshold inclusive for eligibility?
+- Is there a maximum discount cap?
+- Can it stack with other coupons?
+- Is customer tier determined when creating the cart or when placing the order?
+- If an order is cancelled, is the promotion restored?
 
-Các câu trả lời xác định chính sách và các trường hợp test. Nếu quy tắc còn mơ hồ, hãy hỏi chuyên gia nghiệp vụ trước khi khẳng định một kết quả mong đợi. Test không nên biến giả định của lập trình viên thành quy tắc chính thức.
+The answers define the policy and the test cases. If a rule remains ambiguous, ask domain experts before asserting an expected outcome. Tests should not turn developer assumptions into official business rules.
 
-### 1.1. Test hành vi, không kiểm tra cấu trúc nội bộ
+### 1.1. Test Behavior, Not Internal Structure
 
-Giả sử Policy trả về khoản giảm giá. Test nên xác nhận số tiền giảm và lý do đủ điều kiện. Nó không cần xác nhận Policy gọi một private helper bao nhiêu lần, sử dụng vòng lặp nào hoặc tạo bao nhiêu object tạm.
+Suppose a Policy returns a discount amount. Tests should verify the discount amount and eligibility reason. They do not need to verify how many times the Policy calls a private helper, which loop construct it uses, or how many temporary objects it allocates.
 
-| Nên kiểm tra | Tránh kiểm tra nếu không phải hợp đồng |
+| Should Verify | Avoid Checking Unless Part of Contract |
 |---|---|
-| Đơn đạt ngưỡng thì được giảm theo chính sách | Tên private method tính phần trăm |
-| Không được cộng hai ưu đãi loại trừ nhau | Số lần gọi một helper nội bộ |
-| Tổng tiền không âm | Thứ tự các phép gán biến cục bộ |
-| Đơn đã giao không thể hủy theo quy tắc hiện hành | Số lần gọi getter của Entity |
-| Event nghiệp vụ đúng được ghi nhận sau hành động hợp lệ | Cách lưu event trong collection nội bộ |
+| Order meeting threshold receives policy discount | Private percentage calculation method name |
+| Mutually exclusive promotions cannot stack | Call count of an internal helper |
+| Total amount is non-negative | Order of local variable assignments |
+| Delivered order cannot be cancelled under current rules | Number of Entity getter invocations |
+| Correct business event recorded after valid action | How events are stored in internal collections |
 
-Kiểm thử theo hành vi giúp mô hình có thể được refactor mà không phải viết lại toàn bộ test mỗi khi đổi cấu trúc.
+Testing by behavior allows the model to be refactored without rewriting the entire test suite every time internal structure changes.
 
-### 1.2. Tách test miền khỏi test hạ tầng
+### 1.2. Separate Domain Tests from Infrastructure Tests
 
-Policy thuần hoặc Domain Service thuần thường có thể kiểm thử bằng unit test nhanh, không cần khởi động Spring, ORM, database hoặc message broker. Repository, mapping và transaction cần integration test riêng. Tích hợp với nhà cung cấp cần contract test hoặc adapter test.
+Pure Policies or pure Domain Services can usually be verified with fast unit tests, without starting Spring, an ORM, a database, or a message broker. Repositories, mappings, and transactions require separate integration tests. External provider integrations require contract tests or adapter tests.
 
-Không cần đưa mọi test vào cùng một loại. Chọn phạm vi nhỏ nhất đủ để kiểm chứng hợp đồng đang xét.
+Do not put every test into the same category. Choose the smallest scope sufficient to verify the contract under consideration.
 
-## 2. Phân biệt Policy, Domain Service và Application Service
+## 2. Distinguishing Policy, Domain Service, and Application Service
 
-Trước khi viết test, cần xác định đúng trách nhiệm của đối tượng.
+Before writing tests, identify the component's exact responsibility.
 
-| Thành phần | Trách nhiệm | Câu hỏi kiểm thử |
+| Component | Responsibility | Testing Question |
 |---|---|---|
-| Policy | Biểu diễn một quy tắc hoặc chiến lược quyết định | Với điều kiện đầu vào này, chính sách chọn kết quả nào? |
-| Domain Service | Thực hiện phép tính hoặc hành vi miền không thuộc tự nhiên một Entity/Value Object cụ thể | Kết quả miền có đúng với dữ liệu và quy tắc được cung cấp không? |
-| Aggregate Root | Bảo vệ invariant và kiểm soát thay đổi trạng thái của Aggregate | Hành động hợp lệ được chấp nhận, hành động sai bị từ chối thế nào? |
-| Value Object | Bảo vệ ý nghĩa, equality và quy tắc của một giá trị | Giá trị biên hoặc không hợp lệ được xử lý ra sao? |
-| Application Service | Điều phối use case, transaction, repository và cổng tích hợp | Các bước của use case được phối hợp đúng không? |
+| Policy | Represents a decision rule or strategy | Given these inputs, which outcome does the policy choose? |
+| Domain Service | Performs domain calculations or behaviors not naturally belonging to a specific Entity/Value Object | Is the domain outcome accurate for the supplied data and rules? |
+| Aggregate Root | Protects invariants and controls Aggregate state changes | Are valid actions accepted and invalid actions rejected properly? |
+| Value Object | Protects meaning, equality, and rules of a value | How are boundary or invalid values handled? |
+| Application Service | Orchestrates use cases, transactions, repositories, and integration ports | Are the use case steps coordinated properly? |
 
-Policy có thể là interface với nhiều implementation, hoặc chỉ là một class cụ thể nếu chưa có nhu cầu thay thế. Domain Service không phải nơi gom mọi logic còn sót lại. Nếu hành vi tự nhiên thuộc Order, Money hoặc một Aggregate Root, hãy đặt nó ở đó.
+A Policy can be an interface with multiple implementations, or simply a concrete class if there is no need for substitution yet. A Domain Service is not a dumping ground for leftover logic. If behavior naturally belongs to `Order`, `Money`, or an Aggregate Root, place it there.
 
-Application Service thường không nên chứa toàn bộ điều kiện chiết khấu, tính thuế hoặc invariant của đơn. Nó có thể tải dữ liệu cần thiết, gọi Policy hoặc Domain Service, yêu cầu Aggregate thực hiện hành vi và lưu kết quả.
+An Application Service should generally not contain full discount conditions, tax calculations, or order invariants. It may load required data, call a Policy or Domain Service, ask the Aggregate to execute behavior, and persist the result.
 
-## 3. Bắt đầu bằng bảng quyết định
+## 3. Start with a Decision Table
 
-Bảng quyết định (decision table) liệt kê các điều kiện ảnh hưởng đến một quyết định và kết quả tương ứng. Nó giúp tìm trường hợp bị bỏ sót khi có nhiều điều kiện kết hợp.
+A decision table lists conditions affecting a decision alongside corresponding outcomes. It helps uncover missed cases when multiple conditions combine.
 
-Giả sử chính sách minh họa:
+Suppose an illustrative policy states:
 
-- Chỉ khách hạng Gold được hưởng ưu đãi.
-- Subtotal phải lớn hơn hoặc bằng 1.000.000 VND.
-- Mức giảm là 10%.
-- Khoản giảm tối đa là 300.000 VND.
-- Coupon loại trừ nhau không được cộng dồn với ưu đãi Loyalty.
+- Only Gold customers receive the loyalty discount.
+- Subtotal must be greater than or equal to 1,000,000 VND.
+- The discount rate is 10%.
+- The maximum discount is 300,000 VND.
+- Mutually exclusive coupons cannot stack with the Loyalty discount.
 
-| Khách Gold? | Subtotal đạt ngưỡng? | Có coupon xung đột? | Kết quả |
+| Gold Customer? | Subtotal Meets Threshold? | Conflicting Coupon? | Outcome |
 |---|---|---|---|
-| Không | Không | Không | Không giảm Loyalty |
-| Không | Có | Không | Không giảm Loyalty |
-| Có | Không | Không | Không giảm Loyalty |
-| Có | Có | Có | Áp dụng quy tắc ưu tiên đã được xác nhận; không tự cộng dồn |
-| Có | Có | Không | Giảm 10%, không vượt 300.000 VND |
+| No | No | No | No Loyalty discount |
+| No | Yes | No | No Loyalty discount |
+| Yes | No | No | No Loyalty discount |
+| Yes | Yes | Yes | Apply confirmed precedence rule; do not stack |
+| Yes | Yes | No | 10% discount, capped at 300,000 VND |
 
-Bảng này còn một điểm cần xác nhận: khi coupon xung đột, ưu đãi nào được ưu tiên? Có thể ưu tiên coupon, ưu đãi Loyalty hoặc chọn mức có lợi nhất cho khách. Không nên tự chọn một cách rồi coi đó là sự thật nghiệp vụ.
+This table reveals one point needing confirmation: when a coupon conflicts, which promotion takes precedence? It could prioritize the coupon, the Loyalty discount, or whichever gives the customer the greater benefit. Do not pick one arbitrarily and treat it as business truth.
 
-### 3.1. Từ bảng quyết định thành bộ test
+### 3.1. From Decision Table to Test Suite
 
-Mỗi hàng đại diện cho một nhóm điều kiện cần có ít nhất một test. Nếu nhiều hàng có cùng kết quả, vẫn cần xác nhận rằng những điều kiện dẫn đến kết quả đó không bị bỏ qua.
+Each row representing a condition group needs at least one test. Even if multiple rows yield the same outcome, verify that the conditions leading to that outcome are not bypassed.
 
-Một bộ test cơ bản có thể gồm:
+A baseline test suite might include:
 
-1. Khách không phải Gold, subtotal cao hơn ngưỡng.
-2. Khách Gold, subtotal thấp hơn ngưỡng.
-3. Khách Gold, subtotal bằng ngưỡng.
-4. Khách Gold, subtotal cao hơn ngưỡng.
-5. Khoản giảm tính ra nhỏ hơn mức trần.
-6. Khoản giảm tính ra đúng mức trần.
-7. Khoản giảm tính ra lớn hơn mức trần.
-8. Có coupon loại trừ nhau.
-9. Hai đầu vào khác tiền tệ.
-10. Dữ liệu đầu vào không hợp lệ.
+1. Non-Gold customer, subtotal above threshold.
+2. Gold customer, subtotal below threshold.
+3. Gold customer, subtotal equal to threshold.
+4. Gold customer, subtotal above threshold.
+5. Calculated discount below cap.
+6. Calculated discount exactly at cap.
+7. Calculated discount exceeding cap.
+8. Mutually exclusive coupon present.
+9. Two inputs with different currencies.
+10. Invalid input data.
 
-### 3.2. Đừng kiểm thử mọi tổ hợp một cách máy móc
+### 3.2. Do Not Mechanically Test Every Combination
 
-Nếu có 10 điều kiện boolean, toàn bộ tổ hợp có thể lên tới 1.024 trường hợp. Không phải mọi tổ hợp đều hợp lệ hoặc có ý nghĩa. Hãy dùng bảng quyết định, phân tích rủi ro và hiểu biết nghiệp vụ để chọn trường hợp đại diện, trường hợp biên và các tương tác quan trọng.
+With 10 boolean conditions, total combinations reach 1,024 cases. Not every combination is valid or meaningful. Use decision tables, risk analysis, and domain knowledge to choose representative cases, boundary cases, and important interactions.
 
-Khi rủi ro cao hoặc nhiều điều kiện tương tác phức tạp, có thể dùng pairwise testing, combinatorial testing hoặc property-based testing để mở rộng độ bao phủ.
+When risk is high or many conditions interact complexly, pairwise testing, combinatorial testing, or property-based testing can expand coverage.
 
-## 4. Phân tích giá trị biên
+## 4. Boundary Value Analysis
 
-Lỗi thường xuất hiện tại ranh giới: bằng ngưỡng hay chưa, ngày kết thúc có được tính không, số lượng tối đa có bao gồm giá trị cuối, hoặc số tiền được làm tròn trước hay sau khi áp dụng tỷ lệ.
+Bugs frequently occur at boundaries: whether equal to the threshold qualifies, whether the end date is inclusive, whether maximum quantity includes the final value, or whether amounts are rounded before or after applying a rate.
 
-Với một ngưỡng T, hãy xem xét tối thiểu:
+For a threshold T, examine at least:
 
-- T - ε: ngay dưới ngưỡng.
-- T: đúng bằng ngưỡng.
-- T + ε: ngay trên ngưỡng.
+- T - ε: immediately below threshold.
+- T: exactly at threshold.
+- T + ε: immediately above threshold.
 
-ε là đơn vị nhỏ nhất có ý nghĩa theo miền. Với số tiền có scale hai chữ số, ε có thể là 0,01 đơn vị tiền. Với số lượng nguyên, ε thường là 1. Với thời gian, ε phụ thuộc độ chính xác mà nghiệp vụ và hệ thống sử dụng.
+ε is the smallest meaningful unit in the domain. For monetary amounts with two decimal places, ε might be 0.01 currency units. For integer quantities, ε is usually 1. For time, ε depends on the precision used by the business and system.
 
-| Quy tắc | Dưới biên | Đúng biên | Trên biên |
+| Rule | Below Boundary | At Boundary | Above Boundary |
 |---|---|---|---|
-| Subtotal tối thiểu 1.000.000 VND | 999.999,99: không đạt | 1.000.000,00: đạt nếu dùng điều kiện >= | 1.000.000,01: đạt |
-| Số lượng tối đa 10 | 9: hợp lệ | 10: hợp lệ | 11: từ chối |
-| Điểm tối thiểu 500 | 499: không đạt | 500: đạt nếu ngưỡng bao gồm | 501: đạt |
-| Thời điểm hết hạn | Trước hạn: còn hiệu lực | Đúng thời điểm hết hạn: theo quy tắc biên đã định | Sau hạn: hết hiệu lực |
+| Minimum subtotal 1,000,000 VND | 999,999.99: not met | 1,000,000.00: met if using >= | 1,000,000.01: met |
+| Maximum quantity 10 | 9: valid | 10: valid | 11: rejected |
+| Minimum points 500 | 499: not met | 500: met if threshold inclusive | 501: met |
+| Expiration instant | Before expiry: still valid | At exact expiry: per defined boundary rule | After expiry: expired |
 
-### 4.1. Phân biệt >= với >
+### 4.1. Distinguishing >= from >
 
-Một lỗi phổ biến là code dùng dấu lớn hơn trong khi chính sách yêu cầu “từ ... trở lên”. Test đúng tại ngưỡng sẽ phát hiện khác biệt này.
+A common mistake is using greater-than in code when policy states "at least ...". Testing right at the threshold catches this discrepancy.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -144,33 +144,33 @@ void goldCustomerQualifiesAtExactMinimumSpend() {
 }
 ~~~
 
-Test này diễn đạt rõ quy tắc ngưỡng bao gồm. Nếu nghiệp vụ định nghĩa “lớn hơn 1.000.000”, expected result phải khác.
+This test explicitly expresses an inclusive threshold rule. If the business defines "strictly greater than 1,000,000", the expected result must differ.
 
-### 4.2. Kiểm thử biên kép
+### 4.2. Testing Double Boundaries
 
-Một số quy tắc có cả giới hạn dưới và giới hạn trên. Ví dụ mức giảm phải từ 0 đến 300.000 VND. Cần kiểm tra:
+Some rules have both lower and upper bounds. For instance, a discount must be between 0 and 300,000 VND. Verify:
 
-- Giá trị âm nhỏ nhất có thể nhận.
+- Smallest receivable negative value.
 - 0.
-- Giá trị dương nhỏ.
-- Mức trần trừ một đơn vị nhỏ.
-- Đúng mức trần.
-- Mức trần cộng một đơn vị nhỏ.
+- Small positive value.
+- Cap minus one minor unit.
+- Exact cap.
+- Cap plus one minor unit.
 
-Nếu đầu vào có thể vượt giới hạn do dữ liệu ngoài hoặc lỗi tích hợp, test cần xác định hệ thống từ chối, giới hạn (clamp) hay chuyển sang lỗi miền. Không tự chọn cách xử lý nếu nghiệp vụ chưa quy định.
+If external data or integration bugs could cause inputs to exceed bounds, tests must specify whether the system rejects, clamps, or raises a domain error. Do not invent a handling strategy if the business has not specified one.
 
-## 5. Kiểm thử Value Object trước khi kiểm thử Policy
+## 5. Testing Value Objects Before Testing Policies
 
-Policy và Domain Service thường dựa trên Value Object. Nếu Money, Quantity, DateRange hoặc Percentage có hành vi sai, test Policy có thể thất bại vì nguyên nhân ở lớp giá trị.
+Policies and Domain Services typically rely on Value Objects. If `Money`, `Quantity`, `DateRange`, or `Percentage` behaves wrongly, Policy tests can fail due to bugs at the value layer.
 
-Ví dụ các điều cần kiểm thử cho Money:
+Examples of things to test for `Money`:
 
-- Không chấp nhận amount hoặc currency null.
-- Phép cộng/trừ yêu cầu cùng tiền tệ.
-- Equality phản ánh quy tắc số học mà miền mong muốn.
-- Quy tắc scale và rounding được áp dụng đúng.
-- Giá trị âm được phép hay bị từ chối tùy khái niệm.
-- Không có phép so sánh giữa hai loại tiền mà không có quy tắc chuyển đổi.
+- Rejects null amount or currency.
+- Addition/subtraction requires matching currencies.
+- Equality reflects domain arithmetic rules.
+- Scale and rounding rules apply properly.
+- Negative values are allowed or rejected depending on the concept.
+- No comparison between two currencies without a conversion rule.
 
 ~~~java
 import java.math.BigDecimal;
@@ -214,7 +214,7 @@ record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Test:
+Tests:
 
 ~~~java
 @Test
@@ -235,11 +235,11 @@ void moneyEqualityUsesNormalizedNumericValue() {
 }
 ~~~
 
-Ví dụ giả định Money chuẩn hóa scale khi tạo. Một hệ thống có thể chọn quy tắc khác, nhưng equality và hash code phải nhất quán với định nghĩa miền. Với tiền tệ, đừng mặc định số chữ số thập phân luôn giống nhau cho mọi currency; cần xác định độ chính xác và quy tắc làm tròn theo nghiệp vụ.
+This example assumes Money normalizes scale upon creation. A system might choose a different rule, yet equality and hash code must remain consistent with the domain definition. For currencies, do not assume every currency has the same number of decimal digits; precision and rounding rules must be confirmed with the business.
 
-## 6. Kiểm thử Policy bằng các trường hợp biên
+## 6. Testing Policies with Boundary Cases
 
-Policy nên có đầu vào và kết quả đủ rõ để test trực tiếp. Ví dụ, LoyaltyDiscountPolicy nhận hạng khách hàng và subtotal, rồi trả về quyết định chiết khấu.
+A Policy should have clear enough inputs and outputs to be tested directly. For example, `LoyaltyDiscountPolicy` takes a customer tier and subtotal, returning a discount decision.
 
 ~~~java
 import java.math.BigDecimal;
@@ -291,9 +291,9 @@ final class LoyaltyDiscountPolicy {
 }
 ~~~
 
-Đây là ví dụ rút gọn; implementation Money cần định nghĩa rõ phép nhân, scale và rounding. Constructor thực tế cũng nên xác thực minimumSpend, maximumDiscount và rate cùng currency/miền giá trị phù hợp.
+This is a simplified example; the `Money` implementation must clearly define multiplication, scale, and rounding. A production constructor should also validate that `minimumSpend`, `maximumDiscount`, and `rate` share compatible currencies/value ranges.
 
-### 6.1. Kiểm thử khách không đủ điều kiện
+### 6.1. Testing Ineligible Customers
 
 ~~~java
 @Test
@@ -308,7 +308,7 @@ void regularCustomerReceivesNoGoldDiscount() {
 }
 ~~~
 
-### 6.2. Kiểm thử ngay dưới và đúng ngưỡng
+### 6.2. Testing Immediately Below and At Threshold
 
 ~~~java
 @Test
@@ -332,7 +332,7 @@ void goldCustomerAtMinimumSpendReceivesDiscount() {
 }
 ~~~
 
-### 6.3. Kiểm thử mức giảm tối đa
+### 6.3. Testing Maximum Discount Cap
 
 ~~~java
 @Test
@@ -346,27 +346,27 @@ void discountDoesNotExceedConfiguredCap() {
 }
 ~~~
 
-Test này xác nhận mức trần nghiệp vụ, không kiểm tra cách Policy triển khai phép min. Nếu mức giảm tối đa thay đổi, expected value và cấu hình test phải phản ánh quy tắc đã được xác nhận.
+This test verifies the business cap, not how the Policy implements `min`. If the maximum discount changes, the expected value and test configuration must reflect the confirmed rule.
 
-### 6.4. Kiểm thử thứ tự ưu tiên và cộng dồn
+### 6.4. Testing Precedence and Stacking
 
-Nếu có nhiều chính sách, hãy kiểm tra cả trường hợp một chính sách đủ điều kiện và trường hợp nhiều chính sách cùng đủ điều kiện. Ví dụ:
+When multiple policies exist, test both single-policy eligibility and cases where multiple policies qualify together. Example:
 
-| Loyalty | Coupon | Quy tắc đã thống nhất | Kết quả cần kiểm tra |
+| Loyalty | Coupon | Agreed Rule | Outcome to Verify |
 |---|---|---|---|
-| Không đủ điều kiện | Hợp lệ | Coupon áp dụng độc lập | Coupon được dùng |
-| Hợp lệ | Không có | Loyalty áp dụng | Giảm Loyalty |
-| Hợp lệ | Hợp lệ, loại trừ nhau | Coupon ưu tiên | Chỉ Coupon được dùng |
-| Hợp lệ | Hợp lệ, được cộng dồn | Cộng theo thứ tự đã định | Tổng giảm đúng, không vượt trần |
-| Hợp lệ | Hợp lệ, không rõ ưu tiên | Chưa có chính sách | Cần làm rõ trước khi chốt test |
+| Ineligible | Valid | Coupon applies independently | Coupon is used |
+| Eligible | None | Loyalty applies | Loyalty discount applied |
+| Eligible | Valid, mutually exclusive | Coupon takes precedence | Only Coupon is used |
+| Eligible | Valid, stackable | Apply in defined order | Total discount accurate, within cap |
+| Eligible | Valid, unclear precedence | No policy yet | Clarify before locking tests |
 
-Không nên chỉ test từng policy riêng lẻ nếu nghiệp vụ có quy tắc tương tác giữa chúng. Có thể test từng policy độc lập, sau đó test bộ chọn/chính sách phối hợp ở một phạm vi riêng.
+Do not test each policy solely in isolation if the business has interaction rules among them. Test individual policies independently, then test the selector/coordinator policy in a dedicated scope.
 
-## 7. Kiểm thử Domain Service với dữ liệu biên
+## 7. Testing Domain Services with Boundary Data
 
-Domain Service phù hợp khi một hành vi miền cần nhiều dữ liệu hoặc không thuộc tự nhiên về một Entity/Value Object cụ thể. Nó có thể là phép tính giá, xác định tuyến vận chuyển, phân bổ phí hoặc đánh giá điều kiện bảo hiểm.
+A Domain Service fits when a domain behavior requires multiple data sources or does not naturally belong to a specific Entity/Value Object. It may involve pricing calculations, shipping route selection, fee allocation, or insurance eligibility evaluation.
 
-Ví dụ, dịch vụ tính phí giao hàng dựa trên vùng và khối lượng:
+For example, a service calculating shipping cost based on zone and weight:
 
 ~~~java
 import java.math.BigDecimal;
@@ -403,19 +403,19 @@ final class ShippingCostCalculator {
 }
 ~~~
 
-Test có thể dùng một rate table giả (fake) với dữ liệu xác định. Mục tiêu là xác nhận công thức nghiệp vụ và các biên của khối lượng/vùng, không cần gọi dịch vụ vận chuyển thật trong unit test.
+Tests can use a fake rate table with deterministic data. The goal is to confirm the business formula and weight/zone boundaries without calling a real shipping provider in unit tests.
 
-Các trường hợp cần xem xét:
+Cases to consider:
 
-- Khối lượng bằng 0 có hợp lệ không?
-- Khối lượng tối đa của một kiện là bao nhiêu?
-- Ngưỡng chuyển bậc tính theo lớn hơn hay lớn hơn/bằng?
-- Vùng không được hỗ trợ được từ chối hay dùng tuyến thay thế?
-- Phụ phí được tính theo kg nguyên hay làm tròn lên mỗi phần kg?
-- Phí cơ bản và phụ phí có cùng tiền tệ không?
-- Tổng phí có mức tối thiểu hoặc tối đa không?
+- Is a weight of 0 valid?
+- What is the maximum weight for a package?
+- Are tier thresholds evaluated with greater-than or greater-than-or-equal?
+- Are unsupported zones rejected or routed via fallback?
+- Are surcharges computed by whole kg or rounded up per started kg?
+- Do base rate and surcharge share the same currency?
+- Does total fee have a minimum or maximum?
 
-Một test về làm tròn có thể phân biệt 1,01 kg với 2 kg nếu chính sách tính mỗi kg lẻ thành một kg phí:
+A rounding test can distinguish 1.01 kg from 2 kg if policy charges each partial kilogram as a full kilogram:
 
 ~~~java
 @Test
@@ -428,26 +428,26 @@ void partialKilogramRoundsUpWhenPolicyChargesPerStartedKilogram() {
 }
 ~~~
 
-Expected value ở đây phụ thuộc chính sách minh họa: phí cơ bản 10.000 VND và phụ phí 10.000 VND cho mỗi kg bắt đầu, nên 1,01 kg tính thành hai kg phụ phí. Nếu nghiệp vụ tính theo trọng lượng thực, kết quả phải khác. Test phải phản ánh quy tắc đã thống nhất, không phải một cách làm tròn tùy ý.
+The expected value here depends on the illustrative policy: 10,000 VND base rate and 10,000 VND surcharge per started kg, so 1.01 kg incurs two kg of surcharge. If the business charges by exact weight, the result must differ. Tests must reflect the agreed rule, not an arbitrary rounding choice.
 
-## 8. Kiểm thử thời gian, ngày hiệu lực và múi giờ
+## 8. Testing Time, Effective Dates, and Timezones
 
-Chính sách thường phụ thuộc ngày bắt đầu, ngày kết thúc hoặc thời điểm hết hạn. Các lỗi biên có thể xuất hiện khi:
+Policies often depend on start dates, end dates, or expiration instants. Boundary bugs can appear when:
 
-- Ngày bắt đầu có được tính hay không.
-- Ngày kết thúc có được tính trọn ngày hay không.
-- Thời điểm bắt đầu/kết thúc dùng timezone nào.
-- Giờ chuyển mùa (DST) làm một thời điểm địa phương bị lặp hoặc không tồn tại.
-- Hệ thống dùng clock thực khiến test lúc chạy được, lúc thất bại.
+- Whether the start date is inclusive.
+- Whether the end date covers the full day.
+- Which timezone start/end timestamps use.
+- Daylight saving time (DST) makes a local time ambiguous or non-existent.
+- The system uses the real clock, making tests intermittently pass or fail.
 
-### 8.1. Dùng khoảng thời gian nửa mở
+### 8.1. Using Half-Open Intervals
 
-Một quy ước dễ kết hợp là khoảng nửa mở [start, end): bao gồm thời điểm bắt đầu và không bao gồm thời điểm kết thúc. Hai khoảng liên tiếp có thể nối nhau mà không chồng lấn:
+A composable convention is the half-open interval `[start, end)`: inclusive of the start instant and exclusive of the end instant. Two consecutive intervals can join seamlessly without overlap:
 
-- Ưu đãi A: từ 1/6 00:00 đến 1/7 00:00.
-- Ưu đãi B: từ 1/7 00:00 đến 1/8 00:00.
+- Promotion A: from June 1 00:00 to July 1 00:00.
+- Promotion B: from July 1 00:00 to August 1 00:00.
 
-Tại đúng 1/7 00:00, A đã hết hiệu lực và B bắt đầu có hiệu lực.
+At exactly July 1 00:00, A has expired and B takes effect.
 
 ~~~java
 import java.time.Instant;
@@ -465,7 +465,7 @@ record TimeWindow(Instant startsAt, Instant endsAt) {
 }
 ~~~
 
-Test:
+Tests:
 
 ~~~java
 @Test
@@ -481,11 +481,11 @@ void timeWindowIncludesStartAndExcludesEnd() {
 }
 ~~~
 
-Nếu nghiệp vụ nói “đến hết ngày 30/6 theo giờ Việt Nam”, cần chuyển ngày địa phương sang khoảng Instant theo ZoneId được xác định, không gắn cứng UTC mà không giải thích.
+If the business says "through the end of June 30 in Vietnam time", convert the local date into an `Instant` interval using the explicit `ZoneId` rather than hardcoding UTC without explanation.
 
-### 8.2. Inject Clock thay vì đọc giờ hệ thống trực tiếp
+### 8.2. Inject Clock Instead of Reading System Time Directly
 
-Nếu Policy gọi Instant.now() trực tiếp, test khó kiểm soát thời điểm. Hãy truyền Clock hoặc thời điểm hiện tại vào:
+If a Policy calls `Instant.now()` directly, tests struggle to control time. Pass in a `Clock` or the current instant:
 
 ~~~java
 import java.time.Clock;
@@ -506,7 +506,7 @@ final class PromotionPolicy {
 }
 ~~~
 
-Test dùng Clock cố định:
+Test using a fixed Clock:
 
 ~~~java
 import java.time.Instant;
@@ -528,23 +528,23 @@ void promotionIsInactiveAtExclusiveEndInstant() {
 }
 ~~~
 
-Clock cố định giúp test xác định và có thể chạy lại. Test thêm các trường hợp trước thời điểm bắt đầu, đúng thời điểm bắt đầu, ngay trước thời điểm kết thúc và đúng thời điểm kết thúc.
+A fixed Clock makes tests deterministic and repeatable. Also test before the start instant, at the start instant, immediately before the end instant, and at the end instant.
 
-## 9. Kiểm thử Aggregate và chuyển trạng thái
+## 9. Testing Aggregates and State Transitions
 
-Policy có thể đúng riêng lẻ nhưng Aggregate vẫn có thể dùng sai kết quả hoặc cho phép một chuyển trạng thái không hợp lệ. Vì vậy cần test hành vi tại Aggregate Root.
+A Policy can be individually right yet the Aggregate might misuse its result or permit an invalid state transition. Therefore, behavior must be tested at the Aggregate Root.
 
-Ví dụ quy tắc:
+Example rules:
 
-- Chỉ đơn nháp mới được thêm dòng.
-- Không thể đặt đơn rỗng.
-- Đơn đã đặt không được sửa dòng.
-- Chỉ đơn đã đặt mới được xác nhận.
-- Đơn đã giao không thể hủy theo chính sách hiện hành.
+- Only draft orders can add lines.
+- Empty orders cannot be placed.
+- Placed orders cannot edit lines.
+- Only placed orders can be confirmed.
+- Delivered orders cannot be cancelled under current policy.
 
-Test nên bao gồm cả hành vi hợp lệ và hành vi bị từ chối:
+Tests should cover both valid and rejected behaviors:
 
-Các tên như newDraftOrder(), customerTier(), discountPolicy(), EmptyOrderCannotBePlaced và OrderIsNotEditable là fixture/kiểu lỗi minh họa. Trong ứng dụng thật, chúng cần khớp với API và ngôn ngữ của Aggregate đang được kiểm thử.
+Names like `newDraftOrder()`, `customerTier()`, `discountPolicy()`, `EmptyOrderCannotBePlaced`, and `OrderIsNotEditable` are illustrative fixtures/error types. In a real application, they must match the API and language of the Aggregate under test.
 
 ~~~java
 @Test
@@ -570,45 +570,45 @@ void cannotAddLineAfterOrderHasBeenPlaced() {
 }
 ~~~
 
-Điểm cần kiểm tra là khi hành vi thất bại, trạng thái Aggregate vẫn hợp lệ. Không chỉ assert rằng có exception; hãy xác nhận không có thay đổi một phần nếu quy tắc yêu cầu thao tác nguyên tử.
+The key check is that when a behavior fails, Aggregate state remains valid. Do not merely assert an exception; verify no partial mutation occurred if the rule requires an atomic operation.
 
-### 9.1. Kiểm thử invariant bằng nhiều đường gọi
+### 9.1. Testing Invariants Across Multiple Call Paths
 
-Nếu một invariant chỉ được kiểm tra ở Application Service, một đường gọi khác có thể bỏ qua. Test Aggregate trực tiếp giúp chứng minh Aggregate Root tự bảo vệ quy tắc.
+If an invariant is checked only in an Application Service, another call path might bypass it. Testing the Aggregate directly proves the Aggregate Root protects rules itself.
 
-Ví dụ, không thể chỉ kiểm tra dòng hàng trong controller. Hãy gọi trực tiếp Order.place() với Aggregate rỗng và xác nhận nó từ chối.
+For example, do not validate line items only in the controller. Call `Order.place()` directly with an empty Aggregate and verify it rejects.
 
-### 9.2. Không kiểm tra setter thay cho hành vi
+### 9.2. Do Not Test Setters Instead of Behavior
 
-Test gọi setStatus("PLACED") rồi xác nhận giá trị mới chỉ kiểm tra cấu trúc dữ liệu. Test nên gọi place() và xác nhận các điều kiện để đơn được đặt, trạng thái kết quả và event tương ứng.
+A test calling `setStatus("PLACED")` and asserting the new value only tests data structure. Tests should invoke `place()` and verify the preconditions for placing, the resulting status, and the corresponding event.
 
-## 10. Kiểm thử Domain Event
+## 10. Testing Domain Events
 
-Domain Event diễn đạt sự thật nghiệp vụ đã xảy ra. Khi một hành vi thành công, test có thể xác nhận event đúng được tạo; khi hành vi bị từ chối, event thành công không được phát ra.
+Domain Events express business facts that have occurred. When a behavior succeeds, tests verify the right event is created; when a behavior is rejected, no success event is emitted.
 
-Ví dụ:
+Examples:
 
-| Hành vi | Event mong đợi |
+| Behavior | Expected Event |
 |---|---|
-| Đặt đơn hợp lệ | OrderPlaced |
-| Đặt đơn rỗng | Không có OrderPlaced |
-| Hủy đơn hợp lệ | OrderCancelled |
-| Hủy đơn đã giao và bị cấm | Không có OrderCancelled |
-| Áp dụng ưu đãi thành công | DiscountApplied nếu domain cần ghi nhận sự thật đó |
+| Place valid order | OrderPlaced |
+| Place empty order | No OrderPlaced |
+| Cancel eligible order | OrderCancelled |
+| Cancel delivered order when prohibited | No OrderCancelled |
+| Apply promotion successfully | DiscountApplied if domain needs to record that fact |
 
-Test event nên xác nhận nội dung có ý nghĩa, như orderId, giá đã chốt, discount và thời điểm nghiệp vụ. Không nên phụ thuộc vào class serializer hoặc message broker trong unit test Aggregate.
+Event tests should verify meaningful content, such as `orderId`, locked-in price, `discount`, and business timestamp. Do not depend on serializer classes or message brokers in Aggregate unit tests.
 
-### 10.1. Phân biệt Domain Event với Integration Event
+### 10.1. Distinguish Domain Events from Integration Events
 
-Domain Event nội bộ mô tả sự thật trong một bounded context. Integration Event là hợp đồng được công bố qua ranh giới tích hợp. Unit test domain kiểm tra event nội bộ. Contract test kiểm tra payload, version và tương thích của integration event.
+Internal Domain Events describe facts within a bounded context. Integration Events are contracts published across integration boundaries. Domain unit tests check internal events. Contract tests check payload, version, and compatibility of integration events.
 
-Không nên dùng một test unit để cố kiểm tra toàn bộ broker, serialization và consumer. Những mối quan tâm đó cần test ở phạm vi tích hợp phù hợp.
+Do not use a single unit test to try verifying the entire broker, serialization, and consumer. Those concerns belong in tests at the appropriate integration scope.
 
-## 11. Kiểm thử Domain Service với dependency bên ngoài
+## 11. Testing Domain Services with External Dependencies
 
-Domain Service đôi khi cần dữ liệu từ một cổng (port) như bảng giá, lịch làm việc hoặc tỷ giá đã được xác định. Unit test nên thay dependency đó bằng fake có dữ liệu xác định.
+A Domain Service sometimes needs data from a port such as a rate table, business calendar, or established exchange rate. Unit tests should replace that dependency with a fake providing deterministic data.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class FixedShippingRateTable implements ShippingRateTable {
@@ -624,73 +624,73 @@ final class FixedShippingRateTable implements ShippingRateTable {
 }
 ~~~
 
-Fake là một implementation nhỏ, có hành vi xác định và phục vụ test. Nó thường dễ hiểu hơn một mock phức tạp phải cấu hình nhiều lời gọi.
+A fake is a small, deterministic implementation dedicated to testing. It is often easier to understand than a complex mock requiring multiple call stubbings.
 
-Nếu dịch vụ miền cần tỷ giá ngoại tệ, hãy quyết định tỷ giá thuộc dữ liệu đầu vào hay được lấy qua port. Test cần dùng một tỷ giá cố định và xác nhận kết quả. Không gọi dịch vụ tỷ giá thật trong unit test vì kết quả thay đổi theo thời gian và mạng.
+If a domain service needs currency exchange rates, decide whether the rate belongs in the input data or is fetched via a port. Tests must use a fixed rate and verify the outcome. Never call a live exchange rate service in unit tests because results vary over time and network conditions.
 
-### 11.1. Khi nào dùng mock?
+### 11.1. When to Use Mocks
 
-Mock có ích khi cần xác nhận một tương tác là hợp đồng quan trọng, ví dụ application handler yêu cầu một port lưu Aggregate hoặc gửi command sau commit. Nhưng không nên mock mọi collaborator nội bộ của Policy rồi xác nhận chuỗi lời gọi; cách đó khiến test gắn chặt implementation.
+Mocks are useful when needing to verify an interaction that is an important contract—for instance, an application handler asking a port to save an Aggregate or send a command post-commit. However, do not mock every internal collaborator of a Policy and assert call sequences; doing so tightly couples tests to implementation.
 
-### 11.2. Không dùng mock để giả lập chính quy tắc cần kiểm thử
+### 11.2. Never Mock the Rule Under Test
 
-Nếu mục tiêu là kiểm tra DiscountPolicy, hãy dùng implementation thật của DiscountPolicy. Mock chính Policy rồi assert nó trả về một số tiền đã định sẽ không kiểm tra quy tắc nào.
+If the goal is testing `DiscountPolicy`, use the real implementation of `DiscountPolicy`. Mocking the Policy itself and asserting it returns a canned amount tests no rule at all.
 
-## 12. Các nhóm trường hợp biên cần rà soát
+## 12. Boundary Case Categories to Review
 
-Khi kiểm thử chính sách và dịch vụ miền, hãy xem xét các nhóm sau. Không phải nhóm nào cũng áp dụng cho mọi domain; hãy chọn theo quy tắc thực tế.
+When testing policies and domain services, review these categories. Not every category applies to every domain; select based on actual rules.
 
-| Nhóm | Câu hỏi biên | Ví dụ |
+| Category | Boundary Question | Example |
 |---|---|---|
-| Ngưỡng số | Ngay dưới, đúng bằng, ngay trên? | Subtotal tối thiểu |
-| Giới hạn | Giá trị tối đa có được bao gồm? | Số lượng tối đa mỗi đơn |
-| Giá trị rỗng | Không có phần tử thì sao? | Đơn không có dòng hàng |
-| Giá trị null | Có được phép vắng mặt? | Địa chỉ giao hàng chưa nhập |
-| Số âm | Có ý nghĩa hay phải từ chối? | Quantity, discount, weight |
-| Độ chính xác | Làm tròn ở bước nào? | Thuế, phí, chiết khấu |
-| Đơn vị | Có thể so sánh trực tiếp? | kg và lb |
-| Tiền tệ | Có cùng currency không? | VND và USD |
-| Thời gian | Biên bắt đầu/kết thúc? | Promotion validity |
-| Múi giờ | Thời gian địa phương được hiểu theo vùng nào? | Hạn thanh toán |
-| Trạng thái | Chuyển đổi nào bị cấm? | Cancelled sang Confirmed |
-| Trùng lặp | Cùng ID hoặc SKU xuất hiện hai lần? | Dòng hàng, coupon |
-| Ưu tiên | Nhiều policy cùng đủ điều kiện? | Loyalty và coupon |
-| Dữ liệu ngoài | Mã chưa biết hoặc dữ liệu thiếu? | Supplier status |
-| Đồng thời | Hai command cùng tranh một giới hạn? | Giữ tồn kho |
+| Numeric thresholds | Just below, exactly at, just above? | Minimum subtotal |
+| Limits | Is the maximum value inclusive? | Maximum quantity per order |
+| Empty values | What if there are zero elements? | Order with no lines |
+| Null values | Is absence permitted? | Shipping address not yet entered |
+| Negative numbers | Meaningful or must be rejected? | Quantity, discount, weight |
+| Precision | At which step is rounding applied? | Tax, fees, discounts |
+| Units | Directly comparable? | kg and lb |
+| Currency | Matching currencies? | VND and USD |
+| Time | Start/end boundaries? | Promotion validity |
+| Timezone | Which region governs local time? | Payment deadline |
+| Status | Which transitions are forbidden? | Cancelled to Confirmed |
+| Duplicates | Same ID or SKU appearing twice? | Order lines, coupons |
+| Precedence | Multiple policies qualifying together? | Loyalty and coupon |
+| External data | Unknown codes or missing data? | Supplier status |
+| Concurrency | Two commands competing for one limit? | Stock reservation |
 
-### 12.1. Giá trị rỗng và null
+### 12.1. Empty Values vs. Null
 
-Phân biệt collection rỗng với null. Collection rỗng có thể là một giá trị hợp lệ nhưng không chứa phần tử; null có thể biểu thị chưa biết hoặc chưa cung cấp. Domain model nên định nghĩa rõ.
+Distinguish empty collections from null. An empty collection can be a valid value containing zero items; null may signify unknown or not provided. The domain model should define this clearly.
 
-Ví dụ, đơn nháp có thể chưa có dòng hàng, nhưng hành vi place() phải từ chối đơn rỗng. Một Policy tính phí giao hàng có thể từ chối địa chỉ null hoặc trả kết quả yêu cầu bổ sung địa chỉ, tùy use case.
+For example, a draft order may have zero lines yet, while `place()` must reject an empty order. A Policy calculating shipping fees may reject a null address or return a result asking for an address, depending on the use case.
 
-### 12.2. Giá trị âm và zero
+### 12.2. Negative Values and Zero
 
-Zero không luôn giống âm. Số lượng bằng 0 có thể không hợp lệ; phí vận chuyển bằng 0 có thể hợp lệ trong chiến dịch miễn phí; discount bằng 0 có thể là kết quả hợp lệ khi không đủ điều kiện. Test cần phân biệt các trường hợp đó.
+Zero is not always the same as negative. A quantity of 0 may be invalid; a shipping fee of 0 may be valid in a free-shipping campaign; a discount of 0 may be a valid result when ineligible. Tests must distinguish these cases.
 
-### 12.3. Độ chính xác và làm tròn
+### 12.3. Precision and Rounding
 
-Với số tiền, cần xác định:
+For monetary amounts, determine:
 
-- Precision/scale của dữ liệu.
+- Data precision/scale.
 - Rounding mode.
-- Làm tròn từng dòng hay tổng đơn.
-- Làm tròn trước hay sau khi cộng thuế/chiết khấu.
-- Sự khác biệt giữa phần trăm hiển thị và tỷ lệ tính toán.
+- Rounding per line or on the order total.
+- Rounding before or after adding tax/discounts.
+- Difference between display percentage and calculation rate.
 
-Một test tổng tiền có thể kiểm tra trường hợp nhiều dòng có phần thập phân để phát hiện sai lệch do làm tròn từng dòng so với làm tròn tổng.
+A total amount test can check multi-line cases with fractional amounts to catch discrepancies between line-level rounding and order-level rounding.
 
-## 13. Test Domain Service theo tính chất (Property-Based Testing)
+## 13. Property-Based Testing for Domain Services
 
-Example-based testing xác nhận một số ví dụ cụ thể. Property-based testing kiểm tra các tính chất phải luôn đúng trên nhiều bộ dữ liệu được sinh tự động.
+Example-based testing verifies specific concrete examples. Property-based testing checks properties that must always hold across many automatically generated datasets.
 
-Ví dụ với một chính sách giảm giá:
+Example for a discount policy:
 
-- Discount không âm.
-- Discount không vượt subtotal.
-- Total bằng subtotal trừ discount.
-- Khách không đủ điều kiện không được giảm.
-- Cùng đầu vào và cùng policy cho cùng kết quả.
+- Discount is non-negative.
+- Discount never exceeds subtotal.
+- Total equals subtotal minus discount.
+- Ineligible customers receive no discount.
+- Same inputs and same policy yield identical outcomes.
 
 Pseudo-test:
 
@@ -708,26 +708,26 @@ void discountNeverExceedsSubtotal(
 }
 ~~~
 
-Đoạn code minh họa phong cách property-based testing; annotation và provider phụ thuộc thư viện được chọn, chẳng hạn jqwik. Generator phải tạo dữ liệu hợp lệ theo miền, đồng thời có generator riêng cho dữ liệu biên và không hợp lệ.
+This snippet illustrates property-based testing style; annotations and providers depend on the chosen library, such as jqwik. Generators must produce domain-valid data, alongside separate generators for boundary and invalid data.
 
-Property-based testing không thay thế ví dụ nghiệp vụ. Nó bổ sung khả năng khám phá tổ hợp và giá trị mà người viết test có thể bỏ sót.
+Property-based testing does not replace business examples. It complements them by uncovering combinations and values test authors might overlook.
 
-### 13.1. Invariant có thể biểu diễn thành property
+### 13.1. Invariants Expressed as Properties
 
-Ví dụ:
+Examples:
 
-- Tổng tiền không âm nếu mọi dòng và chính sách đều không âm.
-- Tổng số lượng bằng tổng số lượng các dòng sau khi chuẩn hóa SKU.
-- Một khoảng thời gian hợp lệ luôn có start trước end.
-- Sau khi hủy, Aggregate không thể quay lại trạng thái đã đặt nếu không có hành vi khôi phục được nghiệp vụ cho phép.
+- Total amount is non-negative if all lines and policies are non-negative.
+- Total quantity equals the sum of line quantities after SKU normalization.
+- A valid time interval always has start before end.
+- After cancellation, an Aggregate cannot revert to placed status unless a business-permitted restoration behavior exists.
 
-Property cần được viết dựa trên quy tắc đã xác nhận. Không nên áp đặt property toán học sai với nghiệp vụ, chẳng hạn giả định cộng tiền luôn giao hoán khi hai loại tiền khác nhau.
+Properties must be written based on confirmed rules. Do not impose mathematical properties invalid for the business, such as assuming money addition is always commutative across different currencies.
 
-## 14. Kiểm thử bảng quyết định và tổ hợp điều kiện
+## 14. Testing Decision Tables and Condition Combinations
 
-Với Policy có nhiều điều kiện, có thể lưu test case dưới dạng bảng dữ liệu để tránh bỏ sót và giảm code lặp.
+For Policies with many conditions, test cases can be stored as data tables to prevent omissions and reduce duplicated code.
 
-Ví dụ JUnit parameterized test:
+JUnit parameterized test example:
 
 ~~~java
 @ParameterizedTest
@@ -757,100 +757,100 @@ static Stream<Arguments> discountCases() {
 }
 ~~~
 
-Các case được đặt tên hoặc ghi chú theo quy tắc để người đọc biết vì sao mỗi hàng tồn tại. Tránh biến bảng test thành một danh sách số khó hiểu không có liên kết với nghiệp vụ.
+Name or annotate cases by rule so readers understand why each row exists. Avoid turning test tables into cryptic lists of numbers disconnected from business rules.
 
-## 15. Kiểm thử tính xác định và phụ thuộc thời gian
+## 15. Testing Determinism and Time Dependencies
 
-Policy và Domain Service nên cho kết quả xác định với cùng đầu vào và cùng phiên bản chính sách. Nếu phụ thuộc thời gian, timezone, tỷ giá hoặc cấu hình, các phụ thuộc đó cần được truyền vào hoặc được kiểm soát trong test.
+Policies and Domain Services should return deterministic results given identical inputs and policy versions. If they depend on time, timezones, exchange rates, or configuration, those dependencies must be passed in or controlled in tests.
 
-Nên:
+Do:
 
-- Truyền Clock thay vì gọi thời gian hệ thống rải rác.
-- Dùng tỷ giá hoặc bảng giá cố định trong unit test.
-- Đưa rounding mode và scale thành quy tắc rõ ràng.
-- Cố định locale nếu chuẩn hóa chữ hoặc định dạng có liên quan.
-- Không phụ thuộc thứ tự iteration của collection không có thứ tự.
-- Không đọc dữ liệu môi trường hoặc remote service trong test miền.
+- Pass `Clock` instead of calling system time throughout the code.
+- Use fixed exchange rates or rate tables in unit tests.
+- Make rounding modes and scales explicit rules.
+- Fix locale if string normalization or formatting is involved.
+- Avoid depending on iteration order of unordered collections.
+- Avoid reading environment variables or remote services in domain tests.
 
-Nếu một chính sách thay đổi theo ngày, test cần kiểm tra đúng thời điểm hiệu lực và đúng phiên bản policy. Không nên dùng ngày hiện tại của máy chạy test làm đầu vào ngầm.
+If a policy changes by date, tests must verify exact effective timestamps and policy versions. Never use the test runner's current machine date as an implicit input.
 
-## 16. Kiểm thử các mức tích hợp liên quan
+## 16. Testing Related Integration Levels
 
-Unit test không đủ để chứng minh Repository, transaction hoặc integration adapter hoạt động đúng. Hãy phân chia theo ranh giới:
+Unit tests are insufficient to prove Repositories, transactions, or integration adapters work properly. Partition by boundary:
 
-| Loại test | Phạm vi | Ví dụ |
+| Test Type | Scope | Example |
 |---|---|---|
-| Unit test miền | Value Object, Aggregate, Policy, Domain Service | Ngưỡng chiết khấu, điều kiện hủy đơn |
-| Application test | Điều phối use case và transaction boundary | Handler tải Aggregate, gọi policy, lưu kết quả |
-| Repository integration test | ORM, mapping, query và transaction với database | Lưu và tải lại Money/Order, optimistic locking |
-| Contract test | Hợp đồng API/event với bên ngoài | Mã trạng thái, payload, schema version |
-| Component/integration test | Nhiều thành phần chạy cùng nhau | Outbox, event handler, projection |
-| End-to-end test | Một hành trình người dùng xuyên hệ thống | Đặt đơn, thanh toán và xem trạng thái |
+| Domain unit test | Value Object, Aggregate, Policy, Domain Service | Discount thresholds, order cancellation rules |
+| Application test | Use case orchestration and transaction boundaries | Handler loads Aggregate, invokes policy, saves outcome |
+| Repository integration test | ORM, mapping, queries, and database transactions | Save and load Money/Order, optimistic locking |
+| Contract test | External API/event contracts | Status codes, payload, schema version |
+| Component/integration test | Multiple components running together | Outbox, event handlers, projections |
+| End-to-end test | User journey across the system | Place order, pay, and view status |
 
-### 16.1. Repository integration test
+### 16.1. Repository Integration Tests
 
-Repository test nên dùng database thật hoặc môi trường gần production khi mapping, locking, constraint hoặc SQL có ảnh hưởng. Một fake repository trong unit test không thể chứng minh ORM mapping hoặc transaction isolation đúng.
+Repository tests should use a real database or production-like environment when mapping, locking, constraints, or SQL matter. A fake repository in a unit test cannot prove ORM mapping or transaction isolation is right.
 
-Các trường hợp đáng kiểm tra:
+Cases worth checking:
 
-- Aggregate được lưu và tải lại giữ nguyên giá trị miền.
-- Unique constraint ngăn dữ liệu trùng theo quy tắc.
-- Optimistic locking phát hiện hai lần cập nhật cạnh tranh.
-- Transaction rollback khi invariant hoặc persistence constraint thất bại.
-- Query trả đúng dữ liệu và không làm mất precision.
+- Saved Aggregates reload preserving domain values.
+- Unique constraints prevent duplicate data per rules.
+- Optimistic locking detects two competing updates.
+- Transactions roll back when invariants or persistence constraints fail.
+- Queries return right data without losing precision.
 
-### 16.2. Application Service test
+### 16.2. Application Service Tests
 
-Application test kiểm tra điều phối, ví dụ:
+Application tests verify orchestration, for example:
 
-- Không tìm thấy Aggregate thì use case trả lỗi phù hợp.
-- Policy được gọi với snapshot/đầu vào đã xác định.
-- Aggregate được lưu khi hành vi hợp lệ.
-- Event được ghi nhận theo transaction boundary.
-- Khi hành vi miền từ chối, không lưu trạng thái thành công.
+- When Aggregate is not found, use case returns the right error.
+- Policy is called with defined snapshots/inputs.
+- Aggregate is saved when behavior is valid.
+- Events are recorded per transaction boundary.
+- When domain behavior rejects, successful state is not persisted.
 
-Không nên kiểm tra lại mọi quy tắc chiết khấu ở Application Service test nếu đã có unit test chuyên biệt cho Policy.
+Do not re-test every discount rule in Application Service tests if dedicated unit tests already cover the Policy.
 
-### 16.3. Contract test cho ACL và dịch vụ ngoài
+### 16.3. Contract Tests for ACL and External Services
 
-Nếu Domain Service phụ thuộc một port được adapter triển khai, contract test có thể xác nhận dữ liệu từ nhà cung cấp được dịch thành kiểu miền đúng. Ví dụ:
+If a Domain Service relies on an adapter-implemented port, contract tests can verify provider data translates into proper domain types. For example:
 
-- Mã trạng thái hợp lệ được ánh xạ đúng.
-- Mã chưa biết được xử lý theo chính sách.
-- Lỗi timeout không bị biến thành “không tìm thấy”.
-- Tiền tệ và đơn vị được giữ nguyên hoặc quy đổi theo quy tắc.
+- Valid status codes map accurately.
+- Unknown codes are handled per policy.
+- Timeout errors are not turned into "not found".
+- Currencies and units are preserved or converted per rules.
 
-Unit test miền nên dùng fake port. Contract test mới kiểm tra adapter và hợp đồng ngoài.
+Domain unit tests should use fake ports. Contract tests verify adapters and external agreements.
 
-## 17. Kiểm thử Domain Event Handler và tính lặp an toàn
+## 17. Testing Domain Event Handlers and Safe Idempotency
 
-Event handler có thể được gọi nhiều lần do cơ chế giao nhận message. Nếu handler thực hiện một hành động nghiệp vụ như cộng điểm hoặc tạo reservation, cần kiểm thử tính idempotent.
+Event handlers may be invoked multiple times due to message delivery semantics. If a handler performs a business action like awarding points or creating reservations, test idempotency.
 
-Ví dụ:
+Examples:
 
-- Cùng một event ID chỉ được cộng điểm một lần.
-- Event cũ không ghi đè trạng thái mới hơn.
-- Handler retry sau lỗi tạm thời không tạo giao dịch trùng.
-- Event sai schema hoặc thiếu dữ liệu được cách ly và quan sát được.
+- The same event ID awards points only once.
+- Outdated events do not overwrite newer state.
+- Handler retries after transient failures do not create duplicate transactions.
+- Schema-invalid or incomplete events are quarantined and observable.
 
-Đây là test ở ranh giới handler/integration, không phải unit test của Policy thuần. Hãy tách rõ test logic quyết định khỏi test delivery, persistence và deduplication.
+These are tests at the handler/integration boundary, not pure Policy unit tests. Keep decision logic tests separate from delivery, persistence, and deduplication tests.
 
-## 18. Kiểm thử đồng thời khi chính sách phụ thuộc giới hạn dùng chung
+## 18. Testing Concurrency When Policies Depend on Shared Limits
 
-Một Policy có thể kiểm tra “còn tối đa 100 voucher” hoặc “mỗi khách chỉ dùng một lần”. Unit test Policy có thể xác nhận logic điều kiện, nhưng không thể chứng minh hai request đồng thời không cùng vượt giới hạn nếu dữ liệu được cập nhật trong database.
+A Policy might check "maximum 100 vouchers remaining" or "one use per customer". Policy unit tests can verify condition logic, but cannot prove two concurrent requests will not exceed the limit when data is updated in the database.
 
-Phân biệt:
+Distinguish:
 
-- **Quy tắc quyết định:** voucher còn hiệu lực và khách đủ điều kiện không? Kiểm thử Policy.
-- **Tính nhất quán khi ghi:** hai request cùng dùng voucher có được ghi nhận trùng không? Kiểm thử integration/concurrency với transaction và constraint.
+- **Decision rule:** is the voucher valid and customer eligible? Test in Policy.
+- **Write consistency:** can two concurrent requests claim the same voucher? Test in integration/concurrency with transactions and constraints.
 
-Nếu giới hạn thuộc một Aggregate hoặc context, thao tác kiểm tra và tiêu thụ quyền sử dụng cần được bảo vệ trong transaction của nơi sở hữu dữ liệu. Không dựa vào một query read model có thể trễ.
+If the limit belongs to an Aggregate or context, checking and consuming usage rights must be protected within the owning data store's transaction. Do not rely on a potentially stale read model query.
 
-## 19. Test fixture, builder và dữ liệu dễ đọc
+## 19. Test Fixtures, Builders, and Readable Data
 
-Test miền thường cần tạo nhiều object hợp lệ. Fixture tốt giúp người đọc tập trung vào quy tắc thay vì boilerplate.
+Domain tests often need multiple valid objects. Good fixtures help readers focus on rules instead of boilerplate.
 
-Ví dụ:
+Example:
 
 ~~~java
 Order order = anOrder()
@@ -859,137 +859,137 @@ Order order = anOrder()
     .build();
 ~~~
 
-Builder nên có giá trị mặc định hợp lệ và cho phép thay đổi những thuộc tính liên quan tới scenario. Tránh builder có hàng chục field tùy chọn không rõ ý nghĩa.
+Builders should provide valid defaults and allow overriding attributes relevant to the scenario. Avoid builders with dozens of unclear optional fields.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Tên fixture phản ánh vai trò nghiệp vụ.
-- Giá trị mặc định không che giấu điều kiện của test.
-- Dữ liệu trong test nên ngắn và dễ tính nhẩm.
-- Không dùng factory ngẫu nhiên không seed khi kết quả ảnh hưởng assertion.
-- Dùng object mother khi có một vài mẫu miền phổ biến; dùng builder khi test cần tùy chỉnh.
-- Tránh chia sẻ object mutable giữa nhiều test.
+- Fixture names reflect business roles.
+- Default values do not obscure test preconditions.
+- Test data should be concise and easy to calculate mentally.
+- Avoid unseeded random factories when values affect assertions.
+- Use object mothers for common domain templates; use builders when tests need customization.
+- Avoid sharing mutable objects across multiple tests.
 
-## 20. Đặt tên test theo Given–When–Then
+## 20. Naming Tests Using Given–When–Then
 
-Tên test tốt mô tả điều kiện và kết quả:
+Good test names describe preconditions and outcomes:
 
-- goldCustomerAtMinimumSpendReceivesDiscount
-- regularCustomerDoesNotReceiveLoyaltyDiscount
-- discountIsCappedAtMaximumAllowedAmount
-- promotionIsInactiveAtExclusiveEndInstant
-- orderCannotBePlacedWithoutLines
-- shippedOrderCannotBeCancelled
+- `goldCustomerAtMinimumSpendReceivesDiscount`
+- `regularCustomerDoesNotReceiveLoyaltyDiscount`
+- `discountIsCappedAtMaximumAllowedAmount`
+- `promotionIsInactiveAtExclusiveEndInstant`
+- `orderCannotBePlacedWithoutLines`
+- `shippedOrderCannotBeCancelled`
 
-Có thể tổ chức test theo Given–When–Then:
+Tests can be structured with Given–When–Then:
 
-1. **Given:** khách Gold có subtotal đúng ngưỡng.
-2. **When:** chính sách chiết khấu được đánh giá.
-3. **Then:** khoản giảm 10% được trả về.
+1. **Given:** a Gold customer with subtotal right at threshold.
+2. **When:** the discount policy is evaluated.
+3. **Then:** a 10% discount is returned.
 
-Không nhất thiết phải dùng framework BDD riêng. Điều quan trọng là test có cấu trúc và ngôn ngữ dễ đọc.
+A dedicated BDD framework is not required. Readable structure and ubiquitous language are what matter.
 
-## 21. Mutation Testing giúp đánh giá chất lượng test
+## 21. Mutation Testing to Evaluate Test Quality
 
-Mutation testing tạo ra những thay đổi nhỏ có chủ đích trong code, ví dụ:
+Mutation testing introduces deliberate small changes into code, such as:
 
-- Đổi điều kiện subtotal >= threshold thành subtotal > threshold.
-- Bỏ giới hạn discount tối đa.
-- Đổi rounding mode.
-- Bỏ kiểm tra currency mismatch.
-- Cho phép hủy đơn sau khi giao.
+- Changing `subtotal >= threshold` to `subtotal > threshold`.
+- Removing the maximum discount cap.
+- Changing the rounding mode.
+- Removing the currency mismatch check.
+- Allowing order cancellation after delivery.
 
-Nếu test vẫn pass sau mutation, có thể test chưa kiểm tra đúng quy tắc hoặc scenario biên còn thiếu.
+If tests still pass after a mutation, tests may fail to verify the right rule or miss boundary scenarios.
 
-Mutation testing không thay thế review nghiệp vụ và không phải lúc nào cũng cần chạy cho mọi module. Nó hữu ích với Policy quan trọng, nhiều nhánh và có hậu quả tài chính hoặc vận hành lớn.
+Mutation testing does not replace business reviews and does not always need to run on every module. It is valuable for critical, heavily branched Policies with major financial or operational impact.
 
-## 22. Những anti-pattern khi kiểm thử chính sách và dịch vụ miền
+## 22. Anti-Patterns When Testing Domain Policies and Services
 
-- **Chỉ test happy path:** bỏ qua ngưỡng, giới hạn, dữ liệu thiếu và xung đột chính sách.
-- **Test một giá trị ở xa biên:** không phát hiện lỗi dùng > thay vì >=.
-- **Assert chi tiết implementation:** refactor nhỏ làm test hỏng dù hành vi không đổi.
-- **Mock chính đối tượng cần kiểm thử:** test chỉ xác nhận mock trả về dữ liệu đã cấu hình.
-- **Khởi động toàn bộ Spring cho mọi unit test:** test chậm và lỗi hạ tầng che lấp lỗi miền.
-- **Dùng thời gian thực:** test phụ thuộc giờ chạy và timezone của máy.
-- **So sánh tiền tệ bằng BigDecimal không nhất quán:** test có thể sai do scale hoặc thiếu currency.
-- **Không xác định rounding:** các test tiền có kết quả khác nhau giữa các implementation.
-- **Test quy tắc ở nhiều tầng giống hệt nhau:** suite dài nhưng không tăng độ tin cậy.
-- **Dùng fixture quá thông minh:** người đọc không biết dữ liệu thực tế của scenario.
-- **Bỏ qua tương tác giữa các Policy:** từng policy đúng nhưng khi phối hợp lại sai.
-- **Không test lỗi:** lỗi kỹ thuật bị ánh xạ thành kết quả nghiệp vụ sai.
-- **Chỉ kiểm tra exception:** không xác nhận trạng thái Aggregate không bị thay đổi một phần.
-- **Dùng fake để chứng minh database behavior:** fake không mô phỏng transaction, constraint hoặc locking thật.
-- **Test theo code thay vì quy tắc:** test lặp lại logic implementation và không bắt được hiểu sai nghiệp vụ.
+- **Testing only the happy path:** ignores thresholds, caps, missing data, and policy conflicts.
+- **Testing values far from boundaries:** fails to catch `>` vs. `>=` bugs.
+- **Asserting implementation details:** minor refactors break tests even though behavior did not change.
+- **Mocking the object under test:** tests merely verify the mock returns configured values.
+- **Starting all of Spring for every unit test:** slow tests where infrastructure failures obscure domain bugs.
+- **Using real time:** tests depend on run clock and machine timezone.
+- **Comparing money with inconsistent BigDecimal:** tests fail due to scale or missing currency checks.
+- **Omitting rounding definitions:** monetary tests yield conflicting results across implementations.
+- **Testing the exact same rules identically across layers:** bloated suites without extra confidence.
+- **Using overly clever fixtures:** readers cannot tell the scenario's actual data.
+- **Ignoring Policy interactions:** individual policies pass while their combination fails.
+- **Not testing failures:** technical errors map to wrong business outcomes.
+- **Checking only exceptions:** fails to confirm Aggregate state was not partially mutated.
+- **Using fakes to prove database behavior:** fakes do not simulate real transactions, constraints, or locking.
+- **Writing tests to mirror code instead of rules:** tests duplicate implementation logic and miss business misunderstandings.
 
-## 23. Quy trình xây bộ test cho một Policy hoặc Domain Service
+## 23. Process for Building a Policy or Domain Service Test Suite
 
-Có thể thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Xác nhận quy tắc với chuyên gia:** làm rõ điều kiện, ngoại lệ, thứ tự ưu tiên và thời điểm áp dụng.
-2. **Định nghĩa đầu vào/đầu ra:** dùng kiểu miền có ý nghĩa, xác định nullability và đơn vị.
-3. **Lập decision table:** liệt kê tổ hợp điều kiện và kết quả.
-4. **Tìm giá trị biên:** dưới, đúng và trên từng ngưỡng; ngày bắt đầu/kết thúc; min/max.
-5. **Kiểm thử Value Object:** bảo đảm dữ liệu nền hợp lệ và phép toán đúng.
-6. **Viết unit test Policy/Domain Service:** test quyết định, kết quả và lý do.
-7. **Kiểm thử Aggregate:** xác nhận invariant, chuyển trạng thái và event.
-8. **Kiểm thử tích hợp ở ranh giới:** repository, transaction, adapter và event handler.
-9. **Kiểm thử tính chất hoặc mutation khi phù hợp:** tìm trường hợp mà ví dụ cụ thể chưa bao phủ.
-10. **Đọc lại test cùng ngôn ngữ miền:** chuyên gia có thể hiểu scenario và expected result không?
+1. **Confirm rules with experts:** clarify conditions, exceptions, precedence, and effective timing.
+2. **Define inputs/outputs:** use meaningful domain types, define nullability and units.
+3. **Build a decision table:** list condition combinations and outcomes.
+4. **Find boundary values:** below, at, and above each threshold; start/end dates; min/max.
+5. **Test Value Objects:** ensure underlying data is valid and operations are accurate.
+6. **Write Policy/Domain Service unit tests:** test decisions, outcomes, and reasons.
+7. **Test Aggregates:** verify invariants, state transitions, and events.
+8. **Test integration at boundaries:** repositories, transactions, adapters, and event handlers.
+9. **Add property or mutation testing where suitable:** uncover cases concrete examples missed.
+10. **Review tests in domain language:** can experts understand scenarios and expected results?
 
 ~~~mermaid
 flowchart TD
-    A[Quy tắc nghiệp vụ] --> B[Trao đổi và làm rõ]
+    A[Business rule] --> B[Discuss and clarify]
     B --> C[Decision table]
     C --> D[Boundary cases]
-    D --> E[Unit tests cho VO / Policy / Domain Service]
+    D --> E[Unit tests for VO / Policy / Domain Service]
     E --> F[Aggregate behavior tests]
     F --> G[Integration / Contract tests]
-    G --> H{Quy tắc và ranh giới đã được kiểm chứng?}
-    H -->|Chưa| B
-    H -->|Rồi| I[Review và duy trì bộ test]
+    G --> H{Rules and boundaries verified?}
+    H -->|No| B
+    H -->|Yes| I[Review and maintain test suite]
 ~~~
 
-## 24. Checklist kiểm thử chính sách và dịch vụ miền
+## 24. Checklist for Testing Domain Policies and Services
 
-Trước khi hoàn thiện bộ test, hãy kiểm tra:
+Before completing the test suite, verify:
 
-- [ ] Quy tắc đã được xác nhận bằng ngôn ngữ nghiệp vụ.
-- [ ] Đầu vào, đầu ra, đơn vị và nullability được xác định rõ.
-- [ ] Có test cho trường hợp bình thường và trường hợp không đủ điều kiện.
-- [ ] Mỗi ngưỡng quan trọng có test dưới, đúng và trên biên.
-- [ ] Giới hạn tối đa/tối thiểu được kiểm tra.
-- [ ] Đã xem xét zero, negative, null, empty và duplicate khi có ý nghĩa.
-- [ ] Currency, precision, scale và rounding được kiểm thử.
-- [ ] Ngày hiệu lực, timezone và thời điểm kết thúc được kiểm thử bằng Clock cố định.
-- [ ] Tương tác giữa nhiều Policy có test riêng.
-- [ ] Domain Service dùng fake hoặc dữ liệu xác định cho dependency.
-- [ ] Aggregate tự bảo vệ invariant và không đổi trạng thái khi hành vi bị từ chối.
-- [ ] Domain Event đúng chỉ xuất hiện sau hành vi hợp lệ.
-- [ ] Repository và concurrency được kiểm thử bằng integration test phù hợp.
-- [ ] Contract và adapter xử lý dữ liệu/lỗi ngoài đúng ý nghĩa.
-- [ ] Test không phụ thuộc implementation detail không phải hợp đồng.
-- [ ] Fixture rõ ràng, có giá trị dễ đọc và không chia sẻ mutable state.
-- [ ] Có property-based hoặc mutation testing khi rủi ro và độ phức tạp phù hợp.
+- [ ] Rules have been confirmed in business language.
+- [ ] Inputs, outputs, units, and nullability are clearly defined.
+- [ ] Tests cover both normal and ineligible cases.
+- [ ] Every key threshold has below, at, and above boundary tests.
+- [ ] Maximum/minimum limits are verified.
+- [ ] Zero, negative, null, empty, and duplicates are considered where meaningful.
+- [ ] Currency, precision, scale, and rounding are tested.
+- [ ] Effective dates, timezones, and end instants are tested with a fixed Clock.
+- [ ] Interactions between multiple Policies have dedicated tests.
+- [ ] Domain Services use fakes or deterministic data for dependencies.
+- [ ] Aggregates protect invariants and do not mutate state when behaviors reject.
+- [ ] Accurate Domain Events appear only after valid behaviors.
+- [ ] Repositories and concurrency are verified with appropriate integration tests.
+- [ ] Contracts and adapters handle external data/errors meaningfully.
+- [ ] Tests do not depend on non-contract implementation details.
+- [ ] Fixtures are clear, readable, and do not share mutable state.
+- [ ] Property-based or mutation testing is included when risk and complexity warrant it.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Policy và Domain Service khác nhau như thế nào về trách nhiệm?
-2. Vì sao test chính sách phải dựa trên quyết định nghiệp vụ thay vì chi tiết implementation?
-3. Decision table giúp tìm trường hợp thiếu như thế nào?
-4. Với ngưỡng tối thiểu T, vì sao cần kiểm tra T - ε, T và T + ε?
-5. Làm thế nào phân biệt zero, null và collection rỗng trong một quy tắc?
-6. Vì sao Money cần kiểm tra currency, precision và rounding?
-7. Khoảng thời gian nửa mở [start, end) giúp tránh lỗi biên nào?
-8. Vì sao nên truyền Clock vào Policy phụ thuộc thời gian?
-9. Aggregate test cần kiểm tra điều gì khi hành vi bị từ chối?
-10. Khi nào dùng fake, khi nào dùng mock và khi nào cần integration test?
-11. Property-based testing bổ sung gì cho example-based testing?
-12. Mutation testing giúp phát hiện bộ test yếu như thế nào?
-13. Vì sao một unit test không thể chứng minh optimistic locking hoặc transaction của database?
-14. Làm thế nào kiểm thử tương tác giữa nhiều Policy có thể cùng đủ điều kiện?
+1. How do Policy and Domain Service differ in responsibility?
+2. Why should policy tests rely on business decisions rather than implementation details?
+3. How do decision tables help discover missing cases?
+4. For a minimum threshold T, why test T - ε, T, and T + ε?
+5. How do you distinguish zero, null, and an empty collection within a rule?
+6. Why does Money require testing currency, precision, and rounding?
+7. What boundary bugs does a half-open time interval `[start, end)` prevent?
+8. Why pass a `Clock` into time-dependent Policies?
+9. What must Aggregate tests check when a behavior is rejected?
+10. When to use a fake, when to use a mock, and when are integration tests needed?
+11. What does property-based testing add to example-based testing?
+12. How does mutation testing expose weak test suites?
+13. Why can a unit test not prove database optimistic locking or transactions?
+14. How do you test interactions among multiple Policies that may qualify simultaneously?
 
-## Kết luận
+## Conclusion
 
-Kiểm thử chính sách và dịch vụ miền cần bắt đầu từ ngôn ngữ, điều kiện và quyết định nghiệp vụ. Bảng quyết định giúp nhìn thấy tổ hợp điều kiện; phân tích giá trị biên phát hiện lỗi tại ngưỡng; test Value Object, Policy, Domain Service và Aggregate xác nhận quy tắc được bảo vệ đúng nơi. Integration và contract test kiểm tra các bảo đảm phụ thuộc database hoặc hệ thống bên ngoài.
+Testing domain policies and domain services must start from business language, conditions, and decisions. Decision tables expose condition combinations; boundary value analysis catches threshold bugs; testing Value Objects, Policies, Domain Services, and Aggregates confirms rules are protected in the right places. Integration and contract tests verify guarantees dependent on databases or external systems.
 
-Hãy chọn test case theo rủi ro và ý nghĩa miền, kiểm tra dưới/đúng/trên biên, kiểm soát thời gian và tiền tệ, đồng thời xác nhận trạng thái không thay đổi khi hành vi bị từ chối. Một bộ test tốt giúp chuyên gia và đội phát triển cùng nhìn thấy chính sách đang được thực thi, hỗ trợ thay đổi mô hình mà vẫn giữ được các cam kết nghiệp vụ.
+Select test cases based on risk and domain significance, verify below/at/above boundaries, control time and currency, and confirm state remains unchanged upon rejection. A strong test suite enables experts and developers alike to see policies in action, supporting model evolution while preserving business commitments.

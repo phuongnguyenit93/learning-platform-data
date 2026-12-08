@@ -1,111 +1,111 @@
-# Chọn chiến lược dựa trên cấu trúc bài toán và ràng buộc đầu vào
+# Choosing a Strategy Based on Problem Structure and Input Constraints
 
-Một vấn đề có thể được giải bằng nhiều thuật toán, nhưng **không phải cách giải nào cũng đúng hoặc phù hợp với dữ liệu và môi trường thực thi**. Ví dụ, muốn tìm hai số có tổng bằng một giá trị cho trước, ta có thể thử mọi cặp, dùng bảng băm hoặc sắp xếp rồi dùng hai con trỏ. Muốn chọn nhiều cuộc họp không trùng thời gian nhất, thuật toán tham lam theo thời điểm kết thúc có thể tối ưu; nhưng nếu đổi mục tiêu thành tối đa **tổng giá trị** của cuộc họp, phương pháp đó không còn được bảo đảm đúng.
+A problem can often be solved by multiple algorithms, yet **not every solution is correct or suitable for the data and runtime environment**. For example, to find two numbers summing to a given target, we can check every pair, use a hash map, or sort and use two pointers. To schedule as many non-overlapping meetings as possible, greedy by earliest finish time is optimal; yet changing the objective to maximizing **total value** breaks that greedy guarantee.
 
-Thiết kế thuật toán không chỉ là ghi nhớ tên những kỹ thuật. Đó là quá trình **đọc đặc tả → nhận diện cấu trúc bài toán → kiểm tra giả định → chọn chiến lược → chứng minh tính đúng → đánh giá tài nguyên → kiểm thử**.
+Algorithm design is not memorizing technique names. It is a process of **reading the specification → identifying problem structure → verifying assumptions → choosing a strategy → proving correctness → evaluating resources → testing**.
 
-Bài thuộc chương **Thiết kế thuật toán** của **COMPUTER_SCIENCE_FUNDAMENTALS**, kết nối tư duy tính toán, logic, biểu diễn dữ liệu, cấu trúc dữ liệu và độ phức tạp với chương trình thực tế, hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson belongs to the **Algorithm Design** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, connecting computational thinking, logic, data representation, data structures, and complexity with real programs, operating systems, networks, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Tách yêu cầu bài toán thành **đầu vào, đầu ra, điều kiện hợp lệ, mục tiêu tối ưu và giới hạn tài nguyên**.
-2. Nhận diện các đặc điểm gợi ý **vét cạn, tham lam, quy hoạch động, chia để trị, tìm kiếm nhị phân, hai con trỏ, cửa sổ trượt, bảng băm** hoặc thuật toán đồ thị.
-3. Giải thích vì sao một lựa chọn tham lam đúng trong bài toán này nhưng sai ở bài toán khác.
-4. Xác định trạng thái và chuyển tiếp của quy hoạch động, cũng như chi phí thời gian/bộ nhớ của thuật toán.
-5. Kiểm tra những giả định bắt buộc như dãy đã sắp, phần tử không âm, trọng số cạnh không âm hoặc đồ thị không có chu trình.
-6. Chọn thuật toán theo kích thước và loại thao tác thực tế, kể cả số lần truy vấn và cập nhật.
-7. Viết lập luận tính đúng bằng bất biến, quy nạp, trao đổi lựa chọn hoặc phản ví dụ.
-8. Thiết kế kiểm thử và đo hiệu năng để đánh giá một lựa chọn trong hệ thống thật.
+1. Decompose a problem requirement into **inputs, outputs, feasibility conditions, optimization goals, and resource limits**.
+2. Spot structural clues suggesting **brute force, greedy, dynamic programming, divide and conquer, binary search, two pointers, sliding window, hash maps**, or graph algorithms.
+3. Explain why a greedy choice succeeds in one problem yet fails in another.
+4. Identify DP states and transitions, along with time and memory costs.
+5. Verify mandatory assumptions such as sortedness, non-negative elements, non-negative edge weights, or acyclicity.
+6. Select algorithms based on scale and actual workload, including query and update counts.
+7. Write correctness arguments using invariants, induction, exchange arguments, or counterexamples.
+8. Design tests and benchmarks to evaluate a choice in real systems.
 
-## 2. Viết đúng bài toán trước khi chọn kỹ thuật
+## 2. Specify the Exact Problem Before Picking a Technique
 
-Một yêu cầu như “tìm cặp số có tổng bằng S” vẫn còn nhiều thông tin chưa xác định:
+A request like “find a pair summing to S” leaves many details unspecified:
 
-- **Chọn hai phần tử ở hai chỉ số khác nhau**, hay có thể dùng một phần tử hai lần?
-- Trả **một cặp**, **tất cả các cặp**, hay **số lượng cặp**?
-- Các giá trị có thể âm và trùng lặp không?
-- Mảng đã sắp xếp chưa? Có được thay đổi thứ tự gốc không?
-- Cần trả về giá trị hay chỉ số của phần tử?
-- Đầu vào có bao nhiêu phần tử và có bao nhiêu truy vấn S?
-- RAM, thời gian xử lý và chi phí đọc dữ liệu có giới hạn gì?
+- **Two elements at distinct indices**, or can one element be used twice?
+- Return **one pair**, **all pairs**, or the **count of pairs**?
+- Can values be negative or duplicated?
+- Is the array already sorted? Can its original order be modified?
+- Should we return values or element indices?
+- How many elements are in the input, and how many queries S arrive?
+- What limits apply to RAM, latency, and data loading cost?
 
-Một thuật toán đúng để tìm **một cặp chỉ số khác nhau** không nhất thiết giải đúng yêu cầu **đếm mọi cặp có thể trùng giá trị**.
+An algorithm that correctly finds **one pair of distinct indices** does not automatically satisfy **counting all pairs with possible duplicate values**.
 
-### 2.1. Đặc tả mẫu
+### 2.1. Sample Specification
 
-> **Đầu vào:** Mảng A gồm n số nguyên, có thể âm hoặc trùng; số nguyên mục tiêu S.  
-> **Đầu ra:** Một cặp chỉ số \((i,j)\) với \(0\le i<j<n\) và \(A[i]+A[j]=S\), hoặc kết quả không tồn tại.  
-> **Ràng buộc:** Không sửa A; chỉ cần một cặp; không dùng một chỉ số hai lần.  
-> **Giới hạn:** n có thể lớn, phải cân nhắc bộ nhớ phụ.  
-> **Tiêu chí đúng:** Cặp trả về phải hợp lệ; nếu báo không tồn tại thì không có cặp thỏa yêu cầu.
+> **Input:** Array A of n integers, possibly negative or duplicated; integer target S.  
+> **Output:** An index pair \((i,j)\) with \(0\le i<j<n\) and \(A[i]+A[j]=S\), or an explicit not-found result.  
+> **Constraints:** Do not mutate A; only one pair needed; never reuse the same index twice.  
+> **Limits:** n can be large; consider auxiliary memory.  
+> **Correctness criterion:** Returned pair must be valid; if reporting none, no valid pair exists.
 
-Đặc tả này đã đủ để so sánh một số chiến lược phổ biến. Nếu yêu cầu thay đổi thành “trả mọi cặp”, chi phí tạo **đầu ra** có thể đạt \(\Theta(n^2)\) trong trường hợp có rất nhiều cặp hợp lệ, bất kể thời gian phát hiện một cặp nhanh đến đâu.
+This specification suffices to compare common strategies. If the requirement changes to “return all pairs,” **output generation** alone can cost \(\Theta(n^2)\) when many valid pairs exist, regardless of how fast a single pair can be detected.
 
-### 2.2. Cấu trúc và ràng buộc là hai nhóm thông tin khác nhau
+### 2.2. Structure and Constraints Are Two Different Sets of Facts
 
-**Cấu trúc bài toán** cho biết một phép biến đổi có an toàn không: thứ tự đơn điệu, bài toán con chồng lặp, lựa chọn cục bộ có thể trao đổi, đồ thị không trọng số, hoặc dữ liệu nằm trong miền hữu hạn.
+**Problem structure** determines whether a transformation is safe: monotonic order, overlapping subproblems, exchangeable local choices, unweighted graphs, or bounded value domains.
 
-**Ràng buộc thực thi** cho biết giải pháp có chạy được không: n, số cạnh E, sức chứa W, số truy vấn q, dung lượng RAM, thời gian đáp ứng, chi phí I/O và cách dữ liệu được cập nhật.
+**Execution constraints** determine whether a solution can actually run: n, edge count E, capacity W, query count q, available RAM, latency budget, I/O cost, and update patterns.
 
-Ví dụ, binary search đúng trên dãy đã sắp, nhưng sắp O(n log n) chỉ để tìm một lần thường không đáng nếu quét tuyến tính O(n) đủ tốt. Nếu phải tìm hàng triệu lần trên cùng dãy, khoản tiền xử lý sắp xếp lại có thể đáng giá.
+For instance, binary search works on sorted arrays, yet sorting in O(n log n) just for a single lookup rarely beats an O(n) linear scan. If millions of lookups hit the same static array, upfront sorting pays off handsomely.
 
-## 3. Đánh giá kích thước và độ phức tạp
+## 3. Evaluating Scale and Complexity
 
-Không nên mặc định một chữ n mô tả mọi chi phí. Ta có thể cần:
+Never assume one letter n describes every cost. You may need:
 
-| Biến | Nghĩa điển hình |
+| Variable | Typical Meaning |
 | --- | --- |
-| **n** | Số phần tử mảng hoặc số công việc |
-| **V, E** | Số đỉnh và cạnh của đồ thị |
-| **W** | Sức chứa nguyên của bài toán balo |
-| **K** | Số giá trị khóa khác nhau hoặc kích thước miền khóa |
-| **q** | Số truy vấn |
-| **d** | Độ sâu cấu trúc lồng nhau |
-| **m** | Kích thước kết quả trung gian hoặc tập đích |
+| **n** | Array length or number of tasks |
+| **V, E** | Graph vertices and edges |
+| **W** | Integer capacity in knapsack |
+| **K** | Distinct key count or key domain size |
+| **q** | Query count |
+| **d** | Nesting or tree depth |
+| **m** | Intermediate output or target set size |
 
-### 3.1. Bậc tăng trưởng
+### 3.1. Growth Orders
 
-| Độ phức tạp | Ý nghĩa trực giác | Ví dụ |
+| Complexity | Intuitive Meaning | Example |
 | --- | --- | --- |
-| O(1) | Chi phí bị chặn khi kích thước đầu vào tăng | Truy cập một vị trí mảng hợp lệ |
-| O(log n) | Mỗi bước giảm miền tìm kiếm theo một tỷ lệ | Binary search |
-| O(n) | Duyệt tất cả phần tử một lần | Tìm phần tử lớn nhất |
-| O(n log n) | Chia/gộp hoặc sắp bằng so sánh hiệu quả | Merge sort |
-| O(n²) | Xét nhiều cặp phần tử | Two-sum vét cạn |
-| O(n³) | Xét nhiều bộ ba hoặc cập nhật ba chiều | Một số thuật toán ma trận/đồ thị |
-| O(2ⁿ) | Xem xét mọi tập con | Vét cạn chọn/bỏ n mục |
-| O(n!) | Xem xét mọi hoán vị | Thử mọi thứ tự các công việc |
+| O(1) | Cost bounded as input grows | Array lookup by valid index |
+| O(log n) | Shrinks search space by a factor each step | Binary search |
+| O(n) | Inspects every element roughly once | Finding maximum element |
+| O(n log n) | Balanced splitting/merging or comparison sorting | Merge sort |
+| O(n²) | Checks many pairs of elements | Brute-force two-sum |
+| O(n³) | Checks triples or 3D table updates | Some matrix / all-pairs graph algorithms |
+| O(2ⁿ) | Inspects all subsets | Brute-force include/skip over n items |
+| O(n!) | Inspects all permutations | Trying every task ordering |
 
-Khi n tăng từ 1.000 lên 100.000, số thao tác có bậc n² tăng xấp xỉ **10.000 lần**, trong khi O(n log n) tăng chậm hơn nhiều. Tuy nhiên, Big-O chỉ mô tả xu hướng tăng trưởng: nó **không trực tiếp cho số mili giây**, không phản ánh hết truy cập bộ nhớ, cấp phát, đĩa hay mạng.
+When n grows from 1,000 to 100,000, n² operations grow roughly **10,000×**, whereas O(n log n) grows far more gently. Still, Big-O captures asymptotic scaling only: it **does not directly tell milliseconds**, nor reflect memory access patterns, allocations, disk, or network overhead.
 
-### 3.2. Thời gian chưa đủ: phải xét bộ nhớ
+### 3.2. Time Alone Is Not Enough: Check Memory
 
-Một bảng băm lưu n khóa thường dùng O(n) bộ nhớ. Một bảng DP hai chiều n × W có thể dùng O(nW) bộ nhớ. Một thuật toán đệ quy sâu có thể tiêu thụ nhiều khung lời gọi. Một bộ xử lý stream không thể giữ toàn bộ dữ liệu vô hạn trong RAM.
+A hash map storing n keys typically takes O(n) memory. A 2D DP table of size n × W takes O(nW) memory. Deep recursion consumes stack frames. A stream processor cannot hold an unbounded stream in RAM.
 
-Nếu một kỹ thuật đúng nhưng vượt bộ nhớ, cần tìm cách nén trạng thái, xử lý theo luồng, chia dữ liệu ra đĩa hoặc chọn chiến lược khác. **Tính khả thi là một phần của thiết kế**, không phải bước xử lý sau cùng.
+If a strategy is right yet exceeds memory, compress state, stream data, spill to disk, or change strategies. **Feasibility is part of design**, not an afterthought.
 
-## 4. Bản đồ lựa chọn chiến lược
+## 4. Strategy Selection Map
 
-| Chiến lược | Dấu hiệu gợi ý | Lợi ích chính | Câu hỏi cần trả lời |
+| Strategy | Clues / Indicators | Key Benefit | Question to Answer |
 | --- | --- | --- | --- |
-| **Vét cạn** | Miền đáp án nhỏ; cần lời giải tham chiếu | Đơn giản, dễ kiểm tra | Có liệt kê đủ các phương án và kịp thời gian không? |
-| **Tham lam** | Có lựa chọn cục bộ an toàn và cấu trúc tối ưu phù hợp | Thường nhanh, ít trạng thái | Có chứng minh lựa chọn cục bộ dẫn tới tối ưu toàn cục? |
-| **Chia để trị** | Chia thành phần nhỏ rồi kết hợp được | Khai thác cấu trúc đệ quy | Các phần có cân bằng, chi phí kết hợp bao nhiêu? |
-| **Quy hoạch động** | Bài toán con chồng lặp; trạng thái đủ nhỏ | Tránh tính lại, tìm kết quả tối ưu | Trạng thái và chuyển tiếp có đầy đủ không? |
-| **Tìm kiếm nhị phân** | Dữ liệu đã sắp hoặc tính khả thi đơn điệu | Thu hẹp miền tìm kiếm nhanh | Điều kiện đơn điệu có thực sự đúng? |
-| **Hai con trỏ** | Dãy có thứ tự cho phép loại ứng viên | Một lượt sau tiền xử lý | Vì sao dịch con trỏ không bỏ sót đáp án? |
-| **Cửa sổ trượt** | Đoạn liên tiếp và có cách cập nhật trạng thái | Tránh tính tổng đoạn lặp lại | Điều kiện thu/mở cửa sổ có giữ đúng không? |
-| **Tổng tiền tố** | Nhiều truy vấn tổng đoạn trên dữ liệu ít đổi | O(1) mỗi truy vấn sau tiền xử lý | Có cập nhật xen kẽ hay vấn đề chỉ số không? |
-| **Bảng băm** | Tra cứu tồn tại, tần suất, ánh xạ khóa | O(1) trung bình mỗi thao tác | RAM, trùng khóa, chi phí hàm băm? |
-| **Đồ thị** | Đỉnh–cạnh, đường đi, quan hệ phụ thuộc | Khai thác kết nối và cấu trúc | Có hướng, trọng số, chu trình, âm/dương? |
+| **Brute force** | Small domain; reference oracle needed | Simple, easy to verify | Can it cover all candidates within budget? |
+| **Greedy** | Safe local choice and matching optimal structure | Fast, minimal state | Is there a proof local choices reach global optimum? |
+| **Divide and conquer** | Splits into subproblems that combine cleanly | Exploits recursive structure | Are parts balanced, and how costly is combining? |
+| **Dynamic programming** | Overlapping subproblems; compact states | Avoids recomputation, finds optima | Are states and transitions complete? |
+| **Binary search** | Sorted data or monotonic feasibility | Shrinks search space rapidly | Does monotonicity genuinely hold? |
+| **Two pointers** | Ordered sequence allows ruling out candidates | Single pass after preprocessing | Why does shifting pointers never miss answers? |
+| **Sliding window** | Contiguous segment with incremental state updates | Avoids recomputing segment totals | Do expand/shrink rules stay valid? |
+| **Prefix sums** | Many range-sum queries on static data | O(1) per query after setup | Are there interleaved updates or indexing traps? |
+| **Hash map** | Membership, frequencies, key-value lookup | O(1) average per operation | RAM budget, collisions, hash cost? |
+| **Graphs** | Vertices–edges, paths, dependencies | Exploits connectivity and structure | Directed, weighted, cycles, negative weights? |
 
-**Không có chiến lược “tốt nhất mọi lúc”.** Một bài toán cũng có thể kết hợp nhiều kỹ thuật, như sắp xếp + binary search + DP, hoặc hash map + heap + cửa sổ thời gian.
+**There is no “universally best” strategy.** One problem often combines techniques, such as sorting + binary search + DP, or hash map + heap + time window.
 
-## 5. Vét cạn: điểm xuất phát và công cụ kiểm chứng
+## 5. Brute Force: Starting Point and Verification Tool
 
-Với two-sum, một lời giải đơn giản là xét từng cặp chỉ số:
+For two-sum, a simple solution checks every pair of indices:
 
 ~~~python
 def two_sum_brute_force(a, target):
@@ -118,27 +118,27 @@ def two_sum_brute_force(a, target):
 print(two_sum_brute_force([4, 1, 7, 2], 9))  # (2, 3)
 ~~~
 
-Số cặp cần xem trong trường hợp xấu:
+Worst-case pairs examined:
 
 \[
 \binom{n}{2}=\frac{n(n-1)}{2}.
 \]
 
-Thời gian là O(n²), bộ nhớ phụ O(1). Phương pháp này có thể hoàn toàn phù hợp khi n nhỏ, khi cần mã dễ chứng minh hoặc để **làm đáp án tham chiếu** kiểm tra thuật toán nhanh hơn bằng dữ liệu ngẫu nhiên nhỏ.
+Time is O(n²), auxiliary memory O(1). This fits well when n is small, when easily provable code is prized, or as a **reference oracle** verifying faster algorithms on small random tests.
 
-Một phương pháp có Big-O xấu hơn vẫn có thể nhanh hơn trong một khoảng dữ liệu nhỏ nhờ chi phí hằng số thấp. Đừng bỏ qua thông tin về **quy mô thực tế**.
+An algorithm with worse Big-O can still run faster on small data due to tiny constants. Never ignore **actual input scale**.
 
-## 6. Tham lam: chọn tốt nhất hiện tại cần có chứng minh
+## 6. Greedy: Picking the Current Best Requires Proof
 
-**Greedy** xây dựng lời giải theo nhiều bước bằng cách chọn phương án tốt nhất cục bộ theo một tiêu chí, thường không quay lại sửa các bước trước.
+**Greedy** builds a solution incrementally by picking the locally best option under some criterion without revisiting earlier picks.
 
-Greedy đúng nếu tồn tại một lời giải tối ưu chứa lựa chọn mà greedy thực hiện đầu tiên và sau lựa chọn đó phần còn lại tiếp tục có cấu trúc phù hợp. Tính chất ấy phải được **chứng minh**, không được suy ra từ cảm giác rằng lựa chọn cục bộ “hợp lý”.
+Greedy succeeds when an optimal solution exists containing the first greedy choice and the remaining subproblem keeps the matching structure. That property must be **proved**, never guessed because a local rule “sounds reasonable.”
 
-### 6.1. Ví dụ: chọn nhiều khoảng thời gian không chồng nhau nhất
+### 6.1. Example: Maximum Non-Overlapping Intervals
 
-Cho các công việc \([start,end)\): bao gồm thời điểm bắt đầu nhưng không bao gồm thời điểm kết thúc. Hai công việc tương thích khi công việc sau bắt đầu không trước lúc công việc trước kết thúc.
+Given tasks \([start,end)\): inclusive start, exclusive end. Two tasks are compatible if the later starts no earlier than the earlier ends.
 
-| Mã | Bắt đầu | Kết thúc |
+| ID | Start | End |
 | --- | ---: | ---: |
 | A | 1 | 3 |
 | B | 2 | 5 |
@@ -147,16 +147,16 @@ Cho các công việc \([start,end)\): bao gồm thời điểm bắt đầu nh�
 | E | 5 | 6 |
 | F | 6 | 8 |
 
-Mục tiêu: chọn **nhiều công việc nhất**, mọi công việc đều có giá trị ngang nhau.
+Goal: pick **as many tasks as possible**, all valued equally.
 
-Chiến lược đúng là **chọn công việc kết thúc sớm nhất**, rồi tiếp tục chọn công việc kết thúc sớm nhất trong số những công việc có thể bắt đầu sau khi công việc trước kết thúc.
+The sound strategy **picks the task finishing earliest**, then repeats among remaining tasks starting at or after the last finish time.
 
 ~~~python
 def chon_lich_khong_trung(cong_viec):
-    # Mỗi phần tử là (mã, bắt đầu, kết thúc).
+    # Each item is (id, start, end).
     for ma, bat_dau, ket_thuc in cong_viec:
         if bat_dau >= ket_thuc:
-            raise ValueError(f"Khoang khong hop le: {ma}")
+            raise ValueError(f"Invalid interval: {ma}")
 
     da_sap = sorted(cong_viec, key=lambda x: (x[2], x[1], x[0]))
     ket_qua = []
@@ -178,45 +178,45 @@ print([x[0] for x in chon_lich_khong_trung(lich)])
 # ['A', 'C', 'E', 'F']
 ~~~
 
-### 6.2. Chứng minh bằng lập luận trao đổi
+### 6.2. Exchange Argument Proof
 
-Gọi a là công việc kết thúc sớm nhất. Trong một lời giải tối ưu bất kỳ có ít nhất một công việc, gọi b là công việc đầu tiên.
+Let a finish earliest. In any non-empty optimal schedule, let b be its first task.
 
-1. Vì a kết thúc không muộn hơn b, thay b bằng a không tạo xung đột với những công việc phía sau b.
-2. Vậy luôn tồn tại một lời giải tối ưu **chứa a làm công việc đầu**.
-3. Sau khi chọn a, phần còn lại là một bài toán cùng dạng trên các công việc bắt đầu từ lúc a kết thúc.
-4. Lặp lại lập luận cho phần còn lại.
+1. Since a finishes no later than b, replacing b with a creates no conflicts with tasks after b.
+2. Hence an optimal schedule exists **starting with a**.
+3. After picking a, the remainder is an identical subproblem over tasks starting at or after a's finish time.
+4. Repeat inductively for the remainder.
 
-Đây là lý do greedy tối ưu cho **số lượng công việc**, không phải một mẹo chọn lựa ngẫu nhiên.
+That proves greedy maximizes **task count**, rather than being an ad-hoc trick.
 
-Sắp xếp mất O(n log n), duyệt mất O(n). Bộ nhớ bổ sung của mã gồm danh sách được sắp và kết quả, có thể O(n).
+Sorting takes O(n log n), scanning takes O(n). Auxiliary space covers the sorted copy and output, up to O(n).
 
-### 6.3. Đổi mục tiêu có thể làm greedy sai
+### 6.3. Changing the Objective Can Break Greedy
 
-Nếu các cuộc họp có **giá trị khác nhau**, mục tiêu trở thành tối đa tổng giá trị của những cuộc họp tương thích. Một công việc dài có giá trị 100 có thể tốt hơn hai công việc ngắn mỗi công việc giá trị 1.
+If meetings have **different values**, the goal becomes maximizing total value of compatible meetings. One long meeting worth 100 can beat two short meetings worth 1 each.
 
-Greedy theo thời gian kết thúc sớm nhất **không có bảo đảm tối ưu** cho biến thể có trọng số. Khi đó có thể dùng **weighted interval scheduling** bằng DP kết hợp sắp xếp và tìm công việc tương thích.
+Earliest-finish greedy carries **no optimality guarantee** for the weighted variant. Instead use **weighted interval scheduling** via DP with sorting and compatibility lookup.
 
-## 7. Phản ví dụ: greedy đổi tiền
+## 7. Counterexample: Greedy Coin Change
 
-Bài toán: có các mệnh giá \(\{1,3,4\}\), được dùng mỗi mệnh giá không giới hạn; cần đổi tổng **6** bằng **ít đồng nhất**.
+Problem: given denominations \(\{1,3,4\}\) with unlimited supply, make total **6** using the **fewest coins**.
 
-Greedy “luôn lấy đồng lớn nhất không vượt tổng còn lại” cho:
+Greedy “always pick the largest coin not exceeding the remainder” gives:
 
 ~~~text
-Còn 6 -> lấy 4 -> còn 2
-Còn 2 -> lấy 1 -> còn 1
-Còn 1 -> lấy 1 -> còn 0
-Kết quả: 4 + 1 + 1 = 6, dùng 3 đồng.
+Left 6 -> take 4 -> left 2
+Left 2 -> take 1 -> left 1
+Left 1 -> take 1 -> left 0
+Result: 4 + 1 + 1 = 6, using 3 coins.
 ~~~
 
-Nhưng phương án \(3+3=6\) chỉ dùng **2 đồng**. Vì vậy greedy vừa nêu **không đúng cho mọi hệ tiền**.
+Yet \(3+3=6\) uses only **2 coins**. Hence that greedy rule **fails on general coin systems**.
 
-Điều này không có nghĩa greedy luôn sai. Nó cho thấy cần xem **hệ mệnh giá và giả định** trước khi áp dụng, và cần chứng minh đúng nếu mục tiêu là tối ưu chắc chắn.
+This does not mean greedy is always wrong. It shows you must verify **coin systems and assumptions**, proving optimality whenever exact answers are required.
 
-### 7.1. Quy hoạch động cho bài toán đổi tiền
+### 7.1. Dynamic Programming for Coin Change
 
-Đặt \(dp[x]\) là số đồng ít nhất để tạo tổng x, hoặc vô cực nếu không thể tạo.
+Let \(dp[x]\) be the fewest coins making sum x, or infinity if impossible.
 
 \[
 dp[0]=0,
@@ -226,14 +226,14 @@ dp[0]=0,
 dp[x]=1+\min_{\substack{c\in D\\c\le x}}dp[x-c].
 \]
 
-Với mọi lời giải tạo tổng x, tồn tại một đồng cuối cùng có mệnh giá c. Nếu phần trước đồng cuối không tối ưu cho x−c, ta có thể thay nó bằng lời giải tốt hơn, mâu thuẫn với tối ưu toàn cục.
+Every plan summing to x uses some last coin c. If the prefix for x−c were suboptimal, replacing it would yield a better solution for x, contradicting optimality.
 
 ~~~python
 def min_coins(coins, amount):
     if type(amount) is not int or amount < 0:
-        raise ValueError("amount phai la so nguyen khong am")
+        raise ValueError("amount must be a non-negative integer")
     if not coins or any(type(c) is not int or c <= 0 for c in coins):
-        raise ValueError("coins phai gom cac so nguyen duong")
+        raise ValueError("coins must consist of positive integers")
 
     inf = amount + 1
     dp = [inf] * (amount + 1)
@@ -251,28 +251,28 @@ print(min_coins([1, 3, 4], 6))  # 2
 print(min_coins([4, 6], 7))     # None
 ~~~
 
-Giá trị **amount + 1** là lính canh đủ lớn: với các mệnh giá nguyên dương, mọi cách tạo tổng amount đều dùng không quá amount đồng, vì mỗi đồng góp ít nhất một đơn vị.
+**amount + 1** is a safe sentinel: with positive integer coins, any way to make amount uses at most amount coins because each coin adds at least one unit.
 
-Độ phức tạp: **O(amount × số mệnh giá)** thời gian, **O(amount)** bộ nhớ.
+Complexity: **O(amount × coin_count)** time, **O(amount)** memory.
 
-**Cảnh báo:** Đây là độ phức tạp **giả đa thức (pseudo-polynomial)**. Nếu amount là \(10^{12}\), việc xây hơn một nghìn tỷ trạng thái không khả thi trên RAM thông thường dù số bit biểu diễn amount nhỏ.
+**Warning:** This complexity is **pseudo-polynomial**. If amount is \(10^{12}\), building over a trillion states overflows ordinary RAM even though amount's binary representation is tiny.
 
-## 8. Quy hoạch động: chọn khi bài toán con chồng lặp
+## 8. Dynamic Programming: Pick When Subproblems Overlap
 
-**Dynamic programming (DP)** hữu ích khi có:
+**Dynamic programming (DP)** works well when you have:
 
-1. **Cấu trúc tối ưu con:** lời giải tối ưu có thể xây từ lời giải tối ưu của các trạng thái nhỏ hơn thích hợp.
-2. **Bài toán con chồng lặp:** nhiều nhánh tính đến cùng một trạng thái.
-3. **Trạng thái đủ thông tin:** có thể diễn tả mọi yếu tố ảnh hưởng các quyết định tiếp theo.
-4. **Thứ tự tính hợp lệ:** các trạng thái cần thiết đã sẵn sàng trước khi tính trạng thái phụ thuộc.
+1. **Optimal substructure:** optimal solutions build from optimal solutions to smaller states.
+2. **Overlapping subproblems:** multiple branches reach the same state.
+3. **Sufficient state information:** captures every factor affecting future choices.
+4. **Valid computation order:** dependencies are ready before computing dependent states.
 
-DP có thể triển khai bằng **memoization** (đệ quy lưu kết quả) hoặc **tabulation** (tính bảng theo thứ tự).
+DP runs via **memoization** (cached recursion) or **tabulation** (ordered table filling).
 
-### 8.1. Ví dụ: balo 0/1
+### 8.1. Example: 0/1 Knapsack
 
-Có n món; món i có trọng lượng \(w_i>0\), giá trị \(v_i\); sức chứa nguyên W; **mỗi món tối đa một lần**. Mục tiêu tối đa tổng giá trị, không vượt trọng lượng W.
+Given n items; item i has weight \(w_i>0\) and value \(v_i\); integer capacity W; **each item at most once**. Maximize total value without exceeding weight W.
 
-Đặt \(dp[i][c]\) là giá trị lớn nhất khi xét i món đầu với sức chứa c:
+Let \(dp[i][c]\) be the maximum value using the first i items within capacity c:
 
 \[
 dp[i][c]=
@@ -282,22 +282,22 @@ dp[i-1][c],&w_i>c,\\
 \end{cases}
 \]
 
-Mỗi món có hai lựa chọn: **không lấy** hoặc **lấy**. Quan trọng: cả hai nhánh đều dựa trên i−1 món trước, không dùng món hiện tại nhiều lần.
+Each item has two choices: **skip** or **take**. Crucially, both branches read from i−1 items, preventing multiple uses of the current item.
 
-### 8.2. Nén bảng xuống một chiều
+### 8.2. Compressing to a 1D Array
 
 ~~~python
 def knapsack_01(items, capacity):
     if type(capacity) is not int or capacity < 0:
-        raise ValueError("capacity phai la so nguyen khong am")
+        raise ValueError("capacity must be a non-negative integer")
 
     dp = [0] * (capacity + 1)
 
     for weight, value in items:
         if type(weight) is not int or weight <= 0:
-            raise ValueError("weight phai la so nguyen duong")
+            raise ValueError("weight must be a positive integer")
 
-        # Duyệt giảm dần để mỗi món chỉ được dùng một lần.
+        # Iterate downward so each item is used at most once.
         for cap in range(capacity, weight - 1, -1):
             dp[cap] = max(dp[cap], dp[cap - weight] + value)
 
@@ -305,50 +305,50 @@ def knapsack_01(items, capacity):
 
 
 print(knapsack_01([(2, 3), (3, 4), (4, 5)], 5))
-# 7: chọn món có trọng lượng 2 và 3.
+# 7: choose items of weight 2 and 3.
 ~~~
 
-Nếu duyệt sức chứa **tăng dần**, một trạng thái vừa được cập nhật bằng món hiện tại có thể lại được dùng để tính trạng thái lớn hơn, dẫn tới **dùng lặp món**. Đó không phải điều bài toán 0/1 cho phép.
+Iterating capacity **upward** lets a state just updated with the current item feed larger capacities, causing **item reuse**. That violates the 0/1 rule.
 
-Chi phí của phiên bản trên là **O(nW)** thời gian, **O(W)** bộ nhớ. Việc nén bộ nhớ không làm mất tính đúng vì ta đã chọn thứ tự cập nhật thích hợp.
+Cost of this version is **O(nW)** time and **O(W)** memory. Space compression preserves correctness thanks to the chosen update order.
 
-### 8.3. Trạng thái thiếu thông tin là lỗi thuật toán
+### 8.3. Under-Specified State Is an Algorithm Bug
 
-Nếu chỉ lưu “đã xét tới món nào” mà bỏ “sức chứa còn lại”, ta không phân biệt được hai tình huống có cùng i nhưng không gian lựa chọn khác nhau. Trạng thái phải **đủ thông tin để quyết định tương lai**, không phải chỉ là một chỉ số tiện cho việc cài đặt.
+Storing only “which item index” while dropping “remaining capacity” fails to distinguish states at the same i that have different remaining capacities. A state must hold **all information governing future choices**, not just a convenient loop counter.
 
-Nếu W rất lớn, một DP O(nW) có thể không phù hợp. Khi đó có thể cân nhắc cấu trúc giá trị nhỏ, meet-in-the-middle nếu n vừa phải, hoặc một giải pháp gần đúng có bảo đảm khi yêu cầu cho phép. Việc chọn phụ thuộc **các giới hạn cụ thể**, không có công thức chung cho mọi biến thể balo.
+If W is huge, O(nW) DP becomes infeasible. Consider value-indexed DP if values are small, meet-in-the-middle for moderate n, or a guaranteed approximation if acceptable. Choice depends on **concrete bounds**, with no single recipe fitting all knapsack variants.
 
-## 9. Chia để trị: tách thành phần nhỏ rồi kết hợp
+## 9. Divide and Conquer: Split into Smaller Parts Then Combine
 
-**Divide and conquer** thường có ba bước:
+**Divide and conquer** typically involves three steps:
 
-1. Chia bài toán thành các bài toán con.
-2. Giải các bài toán con.
-3. Kết hợp kết quả thành lời giải toàn phần.
+1. Split the problem into subproblems.
+2. Solve the subproblems.
+3. Combine results into the global solution.
 
-Ví dụ **merge sort** chia dãy thành hai nửa, sắp mỗi nửa rồi gộp trong O(n). Phương trình truy hồi:
+For example, **merge sort** splits a sequence in two, sorts each half, and merges in O(n). Recurrence:
 
 \[
 T(n)=2T(n/2)+O(n)=O(n\log n).
 \]
 
-### 9.1. Khác với DP ở đâu?
+### 9.1. How Does It Differ from DP?
 
-Chia để trị thường hiệu quả khi các bài toán con **không trùng nhiều**. DP đặc biệt hữu ích khi cùng một bài toán con bị tính lại ở nhiều nhánh.
+Divide and conquer excels when subproblems **barely overlap**. DP shines when the exact same subproblem gets recomputed across many branches.
 
-Ví dụ tính Fibonacci bằng đệ quy thuần tính lặp nhiều giá trị \(F(k)\); memoization có thể giảm số trạng thái được tính xuống O(n).
+Naive recursive Fibonacci recomputes many \(F(k)\) values; memoization cuts distinct evaluated states to O(n).
 
-Tuy nhiên, không được mặc định “có đệ quy nghĩa là O(n log n)”. Nếu phân chia mất cân bằng hoặc bước kết hợp tốn kém, độ phức tạp có thể khác. Quicksort với cách chọn pivot không phù hợp có thể có trường hợp xấu O(n²).
+However, never assume “recursion means O(n log n).” Skewed splits or costly combining change complexity. Quicksort with bad pivot choices degrades to O(n²) worst case.
 
-## 10. Binary search: cần thứ tự hoặc tính đơn điệu
+## 10. Binary Search: Needs Order or Monotonicity
 
-**Tìm kiếm nhị phân** loại một phần không gian tìm kiếm sau mỗi bước dựa trên thông tin thứ tự.
+**Binary search** discards part of the search space at each step using ordering information.
 
-Với A = [1, 2, 2, 2, 5, 7] đã sắp không giảm, tìm vị trí đầu tiên có giá trị **≥ target**:
+Given A = [1, 2, 2, 2, 5, 7] sorted non-decreasingly, find the first index with value **≥ target**:
 
 ~~~python
 def lower_bound(a, target):
-    left, right = 0, len(a)  # Khoảng nửa mở [left, right).
+    left, right = 0, len(a)  # Half-open interval [left, right).
 
     while left < right:
         mid = left + (right - left) // 2
@@ -363,42 +363,42 @@ def lower_bound(a, target):
 a = [1, 2, 2, 2, 5, 7]
 print(lower_bound(a, 2))  # 1
 print(lower_bound(a, 6))  # 5
-print(lower_bound(a, 9))  # 6 (vị trí chèn cuối)
+print(lower_bound(a, 9))  # 6 (end insertion index)
 ~~~
 
-### 10.1. Bất biến
+### 10.1. Invariant
 
-- Mọi vị trí trước left có giá trị nhỏ hơn target.
-- Mọi vị trí từ right trở đi có giá trị lớn hơn hoặc bằng target.
-- Miền có thể chứa **vị trí chuyển đổi** tiếp tục được thu hẹp.
+- Every position before left holds a value strictly less than target.
+- Every position from right onward holds a value greater than or equal to target.
+- The interval that can contain the **transition point** continually shrinks.
 
-Khi left = right, ta tìm được vị trí đầu tiên không nhỏ hơn target. Nếu vị trí bằng n, **không có phần tử hợp lệ** tại đó; phải kiểm tra trước khi truy cập A[n].
+When left = right, we obtain the first index ≥ target. If that index equals n, **no valid element** exists there; check bounds before indexing A[n].
 
-Với mảng hỗ trợ truy cập ngẫu nhiên O(1), thời gian O(log n), bộ nhớ O(1).
+With O(1) random array access, time is O(log n) and memory is O(1).
 
-### 10.2. Tìm kiếm nhị phân trên đáp án
+### 10.2. Binary Search on the Answer
 
-Một dạng mở rộng là có phép kiểm tra \(P(x)\): “có phương án đáp ứng ngưỡng x hay không?”. Nếu trên miền ứng viên đã có thứ tự, P chuyển một chiều:
+A broader pattern tests a predicate \(P(x)\): “does a valid solution exist meeting threshold x?”. If candidates are ordered and P flips monotonically once:
 
 ~~~text
 False False False True True True
 ~~~
 
-ta có thể tìm ngưỡng True đầu tiên bằng binary search.
+binary search finds the first True threshold.
 
-Nếu P dao động False–True–False, chiến lược này không được bảo đảm đúng. Do đó phải **chứng minh tính đơn điệu** trước.
+If P oscillates False–True–False, this fails. Always **prove monotonicity** first.
 
-Tổng chi phí thường là:
+Total cost is typically:
 
 \[
 O(C(n)\log R),
 \]
 
-với C(n) là chi phí kiểm tra một ngưỡng, R là số ứng viên trong miền tìm kiếm rời rạc. Không được bỏ qua C(n) khi đánh giá tốc độ.
+where C(n) is the cost of checking one threshold and R is the discrete candidate range size. Never ignore C(n) when estimating runtime.
 
-## 11. Hai con trỏ: khai thác dữ liệu đã sắp
+## 11. Two Pointers: Exploiting Sorted Data
 
-Với dãy số tăng dần, ta có thể tìm một cặp tổng S bằng con trỏ trái ở đầu và con trỏ phải ở cuối.
+On an ascending array, find a pair summing to S using a left pointer at the start and a right pointer at the end.
 
 ~~~python
 def two_sum_sorted(a, target):
@@ -418,27 +418,27 @@ def two_sum_sorted(a, target):
 
 
 print(two_sum_sorted([-4, 1, 2, 7, 10], 9))
-# (2, 3), vì 2 + 7 = 9.
+# (2, 3), because 2 + 7 = 9.
 ~~~
 
-### 11.1. Tại sao không bỏ sót đáp án?
+### 11.1. Why Are No Answers Missed?
 
-Nếu \(a[left]+a[right]<S\), vì dãy tăng dần nên mọi phần tử nằm trước right đều không lớn hơn a[right]. Không phần tử nào còn lại có thể ghép với a[left] để tạo S. Do đó **loại left là an toàn**.
+If \(a[left]+a[right]<S\), sortedness guarantees every element before right is no larger than a[right]. No remaining element can pair with a[left] to reach S. Thus **advancing left is safe**.
 
-Nếu tổng > S, lập luận đối xứng cho phép giảm right.
+If sum > S, a symmetric argument justifies decrementing right.
 
-Hai con trỏ tiến vào trong, mỗi con tối đa n bước; thời gian O(n), bộ nhớ O(1) **khi dãy đã sắp**.
+Both pointers move inward at most n steps total; time is O(n) and auxiliary space O(1) **when already sorted**.
 
-Nếu cần sắp dữ liệu đầu tiên, chi phí tổng thường O(n log n). Nếu phải trả chỉ số **ban đầu**, cần giữ thêm ánh xạ giữa giá trị và vị trí gốc.
+If sorting is needed first, total time is typically O(n log n). If **original indices** must be returned, preserve a mapping from values to original positions.
 
-## 12. Cửa sổ trượt: cần tính chất để dịch biên an toàn
+## 12. Sliding Window: Needs a Property to Advance Boundaries Safely
 
-Giả sử một mảng chỉ chứa **số nguyên không âm** và cần tìm đoạn liên tiếp ngắn nhất có tổng **ít nhất S**, với \(S>0\).
+Suppose an array holds only **non-negative integers** and we want the shortest contiguous subarray with sum **at least S**, where \(S>0\).
 
 ~~~python
 def min_len_subarray_nonnegative(a, target):
     if target <= 0 or any(x < 0 for x in a):
-        raise ValueError("Can target > 0 va moi phan tu >= 0")
+        raise ValueError("Require target > 0 and all elements >= 0")
 
     left = 0
     current = 0
@@ -456,27 +456,27 @@ def min_len_subarray_nonnegative(a, target):
 
 
 print(min_len_subarray_nonnegative([2, 3, 1, 2, 4, 3], 7))
-# 2, ứng với [4, 3].
+# 2, corresponding to [4, 3].
 ~~~
 
-Đầu vào **không âm** là giả định chủ chốt:
+**Non-negative** inputs are the pivotal assumption:
 
-- Mở rộng cửa sổ không làm tổng giảm.
-- Thu hẹp cửa sổ không làm tổng tăng.
+- Expanding the window never decreases the sum.
+- Shrinking the window never increases the sum.
 
-Mỗi vị trí được con trỏ phải và trái đi qua không quá một lần, nên thời gian O(n), bộ nhớ phụ O(1).
+Each position is crossed at most once by right and left, giving O(n) time and O(1) auxiliary space.
 
-**Nếu có số âm**, tổng có thể tăng khi bỏ phần tử bên trái; bất biến vừa dùng không còn đúng. Bài toán tương tự với số âm có thể cần **prefix sum và deque đơn điệu**, tức một chiến lược khác. Không được áp dụng mẫu cửa sổ trượt một cách máy móc chỉ vì yêu cầu nhắc tới “đoạn con”.
+**With negative numbers**, dropping the left element can increase the sum; that invariant fails. Similar problems with negatives often require **prefix sums plus a monotonic deque**, a distinct strategy. Never force a sliding window merely because a problem mentions “subarray.”
 
-## 13. Prefix sum: trả lời nhiều truy vấn đoạn
+## 13. Prefix Sums: Answering Many Range Queries
 
-Với dãy \(A=[a_0,\dots,a_{n-1}]\), định nghĩa:
+For sequence \(A=[a_0,\dots,a_{n-1}]\), define:
 
 \[
 P[0]=0,\qquad P[i+1]=P[i]+a_i.
 \]
 
-Tổng đoạn nửa mở \([l,r)\):
+Sum over half-open range \([l,r)\):
 
 \[
 \operatorname{sum}(l,r)=P[r]-P[l].
@@ -495,22 +495,22 @@ print(p)            # [0, 3, 2, 7, 9]
 print(p[4] - p[1])  # 6
 ~~~
 
-Tiền xử lý O(n) thời gian và bộ nhớ; một truy vấn có thể xử lý O(1). Với q truy vấn, tổng là **O(n + q)**, so với tối đa O(nq) khi quét từng đoạn.
+Preprocessing takes O(n) time and memory; each query takes O(1). Across q queries, total cost is **O(n + q)** vs. up to O(nq) when scanning ranges directly.
 
-### 13.1. Khi có cập nhật thì sao?
+### 13.1. What About Updates?
 
-Nếu một phần tử thay đổi, nhiều giá trị tổng tiền tố phía sau có thể phải cập nhật. Khi có **nhiều cập nhật xen kẽ truy vấn**, cân nhắc:
+When an element changes, all subsequent prefix sums may need updating. Under **interleaved updates and queries**, consider:
 
 - **Fenwick tree (Binary Indexed Tree)**.
 - **Segment tree**.
 
-Đây là các cấu trúc dữ liệu hỗ trợ những tổ hợp cập nhật/truy vấn thường gặp trong O(log n), với bộ nhớ phụ và độ phức tạp triển khai cao hơn prefix sum.
+These structures support standard update/query combinations in O(log n) at higher memory and implementation complexity than prefix sums.
 
-Bài toán chỉ đọc và bài toán thường xuyên cập nhật **nên được nhìn nhận khác nhau**, dù cùng hỏi tổng một đoạn.
+Read-only workloads and update-heavy workloads **must be treated differently**, even when both ask range sums.
 
-## 14. Hash map: thêm bộ nhớ để giảm chi phí tra cứu
+## 14. Hash Map: Trading Memory to Cut Lookup Cost
 
-Với mảng chưa sắp, bài toán two-sum có thể dùng bảng băm lưu giá trị đã gặp và chỉ số của nó.
+On an unsorted array, two-sum can use a hash map tracking seen values and their indices.
 
 ~~~python
 def two_sum_hash(a, target):
@@ -521,7 +521,7 @@ def two_sum_hash(a, target):
         if need in seen:
             return (seen[need], i)
 
-        # Kiểm tra trước khi lưu để không dùng cùng chỉ số hai lần.
+        # Check before storing so the same index is never used twice.
         if value not in seen:
             seen[value] = i
 
@@ -533,48 +533,48 @@ print(two_sum_hash([3, 3], 6))        # (0, 1)
 print(two_sum_hash([3], 6))           # None
 ~~~
 
-Với giả định tra cứu/chèn bảng băm có chi phí trung bình O(1), thời gian O(n) trung bình, bộ nhớ phụ O(n).
+Assuming O(1) average hash lookup/insert, runtime is O(n) average with O(n) auxiliary space.
 
-**Ưu điểm:** Không cần sắp, giữ được chỉ số gốc, xử lý được giá trị âm và trùng.
+**Pros:** no sorting needed, preserves original indices, handles negatives and duplicates.
 
-**Giới hạn:** Tốn bộ nhớ. Trường hợp va chạm băm hoặc tính hash đắt có thể khiến thời gian khác với kỳ vọng trung bình. Hành vi thực tế phụ thuộc ngôn ngữ, kiểu khóa và cách hiện thực bảng băm.
+**Limits:** uses memory. Hash collisions or expensive key hashing can degrade performance away from average expectations. Actual behavior depends on language, key types, and hash-table implementation.
 
-### 14.1. Chọn giữa three two-sum strategies
+### 14.1. Choosing Among Two-Sum Strategies
 
-| Chiến lược | Thời gian | Bộ nhớ phụ | Điều kiện phù hợp |
+| Strategy | Time | Auxiliary Space | Best Fit |
 | --- | --- | --- | --- |
-| Vét cạn | O(n²) | O(1) | n nhỏ, cần lời giải tham chiếu |
-| Hash map | O(n) trung bình | O(n) | n lớn, chưa sắp, cần chỉ số gốc |
-| Hai con trỏ | O(n) khi đã sắp | O(1) khi đã sắp | Dữ liệu đã có thứ tự, hạn chế RAM |
-| Sắp rồi hai con trỏ | Thường O(n log n) | Tùy cách sắp và giữ chỉ số | Cho phép tiền xử lý hoặc cần trả nhiều truy vấn |
+| Brute force | O(n²) | O(1) | Small n, reference oracle |
+| Hash map | O(n) average | O(n) | Large n, unsorted, original indices needed |
+| Two pointers | O(n) if sorted | O(1) if sorted | Already ordered, tight RAM |
+| Sort then two pointers | Usually O(n log n) | Depends on sorting and index tracking | Preprocessing allowed or multiple queries |
 
-Không có lựa chọn đúng tuyệt đối. Ví dụ, nếu phải xử lý nhiều S khác nhau trên cùng dữ liệu, tiền xử lý có thể giúp, nhưng không được cộng/trừ chi phí sai khi so sánh.
+No single winner exists. If handling many distinct S queries on the same data, preprocessing can help, provided costs are tallied consistently.
 
-## 15. Đồ thị: cấu trúc cạnh quyết định thuật toán
+## 15. Graphs: Edge Structure Dictates the Algorithm
 
-Trong đồ thị, các **đỉnh** biểu diễn đối tượng, còn **cạnh** biểu diễn quan hệ. Những bài toán điển hình:
+In graphs, **vertices** model objects and **edges** model relationships. Typical tasks:
 
-- Tìm đường từ máy chủ A đến B qua mạng.
-- Kiểm tra hai người có kết nối không.
-- Xếp thứ tự xây dựng mô-đun phụ thuộc.
-- Tìm chi phí đường đi thấp nhất.
-- Tìm thành phần liên thông sau nhiều thao tác thêm cạnh.
+- Find a route from server A to server B across a network.
+- Check whether two users are connected.
+- Order dependent build modules.
+- Minimize total path cost.
+- Track connected components across edge additions.
 
-### 15.1. Bảng chọn cho đường đi ngắn nhất
+### 15.1. Shortest-Path Selection Table
 
-| Trọng số hoặc cấu trúc đồ thị | Cách thường phù hợp | Điều kiện |
+| Graph Weights or Structure | Typical Algorithm | Condition |
 | --- | --- | --- |
-| Không trọng số hoặc mọi cạnh cùng trọng số dương | **BFS** | Tối thiểu số cạnh tương ứng tối thiểu chi phí |
-| Trọng số không âm | **Dijkstra** | Không có cạnh âm |
-| Có cạnh trọng số âm | **Bellman–Ford** | Xử lý và phát hiện chu trình âm tới được |
-| Đồ thị có hướng không chu trình (DAG) | **DP theo thứ tự topo** | Không có chu trình, cho phép cả cạnh âm |
-| Cần đường đi giữa mọi cặp, V không quá lớn | **Floyd–Warshall** | Thời gian O(V³), bộ nhớ O(V²) |
+| Unweighted or equal positive weights | **BFS** | Minimizing hops equals minimizing cost |
+| Non-negative weights | **Dijkstra** | No negative edges |
+| Negative edge weights | **Bellman–Ford** | Handles and detects reachable negative cycles |
+| Directed acyclic graph (DAG) | **Topological-order DP** | Acyclic; allows negative weights too |
+| All-pairs paths, moderate V | **Floyd–Warshall** | O(V³) time, O(V²) memory |
 
-**Không dùng Dijkstra một cách máy móc khi có trọng số âm.** Giả định trọng số không âm là cơ sở để kết luận một khoảng cách tạm thời nhỏ nhất đã được chốt không cần cải thiện về sau.
+**Never run Dijkstra blindly when negative weights exist.** Non-negativity justifies locking in the minimum tentative vertex distance permanently.
 
-Nếu có **chu trình âm** tới được từ nguồn và có thể đi từ chu trình đó đến đích, chi phí đường đi tới đích có thể bị giảm không giới hạn bằng cách lặp chu trình; không tồn tại đường đi ngắn nhất hữu hạn theo cách hiểu cho phép đi qua các đỉnh nhiều lần.
+If a **negative cycle** is reachable from source and can reach destination, cycling indefinitely lowers cost without bound; no finite shortest walk exists.
 
-### 15.2. BFS trên đồ thị không trọng số
+### 15.2. BFS on an Unweighted Graph
 
 ~~~python
 from collections import deque
@@ -604,288 +604,287 @@ print(bfs_distances(graph, "A"))
 # {'A': 0, 'B': 1, 'C': 1, 'D': 2, 'E': 2}
 ~~~
 
-BFS duyệt theo **tầng khoảng cách số cạnh**. Mỗi đỉnh được gán khoảng cách khi lần đầu được phát hiện, do mọi đỉnh ở tầng k được xử lý trước khi khám phá tầng k+1.
+BFS explores in **hop-distance layers**. Each vertex gets its distance on first discovery because all layer-k vertices finish before layer k+1 opens.
 
-Với danh sách kề: **O(V + E)** thời gian, **O(V)** bộ nhớ bổ sung trong phạm vi đồ thị được duyệt. Với ma trận kề, chi phí quét hàng xóm có thể khác.
+With adjacency lists: **O(V + E)** time, **O(V)** extra memory across the traversed graph. With adjacency matrices, scanning neighbors costs differently.
 
-### 15.3. Bài toán phụ thuộc: sắp xếp topo
+### 15.3. Dependency Tasks: Topological Sort
 
-Nếu mô-đun A phải hoàn tất trước B, và B trước C, ta có cạnh A → B → C. Với **DAG**, sắp xếp topo cho thứ tự mà mọi điều kiện tiên quyết đứng trước phần phụ thuộc.
+If module A must finish before B, and B before C, we have edges A → B → C. On a **DAG**, topological sorting orders every prerequisite ahead of its dependents.
 
-Nếu đồ thị có chu trình, không tồn tại một thứ tự topo đáp ứng mọi cạnh. Khi đó cần xử lý vòng phụ thuộc hoặc thay đổi đặc tả, chứ không chỉ đổi thuật toán sắp xếp.
+If a cycle exists, no topological order satisfies all edges. Resolve the dependency cycle or revise requirements instead of tweaking the sort.
 
-### 15.4. Nhiều câu hỏi liên thông
+### 15.4. Dynamic Connectivity Queries
 
-Nếu đồ thị vô hướng được cập nhật **bằng thêm cạnh**, và liên tục hỏi hai đỉnh có ở cùng thành phần liên thông không, **Disjoint Set Union (Union-Find)** thường thích hợp. Cấu trúc này khác BFS/Dijkstra vì bài toán hỏi **quan hệ kết nối** chứ không hỏi đường đi ngắn nhất.
+If an undirected graph grows via **edge additions** and receives repeated same-component queries, **Disjoint Set Union (Union-Find)** excels. It differs from BFS/Dijkstra because it answers **connectivity**, not shortest paths.
 
-## 16. Khi chiến lược chính xác không khả thi
+## 16. When Exact Strategies Are Infeasible
 
-Một số bài toán tối ưu tổ hợp có không gian nghiệm tăng rất nhanh. Tùy bài toán và ràng buộc, cách giải chính xác tổng quát có thể đòi hỏi thời gian vượt giới hạn.
+Many combinatorial optimization problems have exponentially growing spaces. Depending on constraints, general exact algorithms may exceed time budgets.
 
-Có thể cân nhắc:
+Options to consider:
 
-- **Khai thác cấu trúc đặc biệt:** đồ thị dạng cây, miền khóa nhỏ, W nhỏ, số nhóm ít.
-- **Cắt nhánh (branch and bound):** loại nhánh không thể cải thiện phương án tốt nhất, nhưng vẫn có thể rất chậm trong trường hợp xấu.
-- **Meet-in-the-middle:** chia tập lựa chọn để giảm độ phức tạp trong một số bài toán với n vừa phải.
-- **Xấp xỉ có bảo đảm:** chấp nhận sai lệch nhưng có chứng minh giới hạn cho một lớp bài toán.
-- **Heuristic:** tìm phương án tốt nhanh, nhưng không được tuyên bố tối ưu nếu chưa có chứng minh.
-- **Điều chỉnh yêu cầu:** giới hạn n, chỉ cần top-k, cho phép trả kết quả tốt nhất trong thời gian cố định.
+- **Exploit special structure:** trees, small key domains, small W, few groups.
+- **Branch and bound:** prune branches unable to beat the incumbent optimum, though worst case remains slow.
+- **Meet-in-the-middle:** split choices in half to cut exponential complexity for moderate n.
+- **Guaranteed approximation:** accept bounded suboptimality with proved quality ratios.
+- **Heuristics:** find good solutions fast, never claiming optimality without proof.
+- **Adjust requirements:** cap n, ask for top-k, or return best solution within a time budget.
 
-Phải ghi rõ **chính xác hay gần đúng**, **tiêu chí chất lượng**, **thời gian xử lý**, và **phạm vi bảo đảm**. Một heuristic có kết quả đẹp trong vài bộ thử không tự động chứng minh nó luôn tốt.
+State explicitly **exact vs. approximate**, **quality metric**, **runtime budget**, and **guarantee scope**. A heuristic looking sharp on a few test sets proves nothing about general cases.
 
-## 17. Dữ liệu luồng, ngoài RAM và giới hạn hệ thống
+## 17. Streams, External Memory, and System Limits
 
-### 17.1. Luồng dữ liệu liên tục
+### 17.1. Continuous Data Streams
 
-Nếu dữ liệu đến không ngừng, “đọc hết rồi sắp” không khả thi. Ta có thể cần:
+When data arrives endlessly, “load everything and sort” fails. You may need:
 
-- **Cửa sổ thời gian** hữu hạn.
-- **Thống kê cập nhật** theo dòng.
-- **Heap** duy trì top-k.
-- **Hash map** đếm hoặc quản lý trạng thái theo khóa.
-- **Cấu trúc xấp xỉ** khi RAM không đủ, với sai số được quy định.
+- Bounded **time windows**.
+- Incremental **streaming aggregates**.
+- A **heap** tracking top-k items.
+- A **hash map** for counts or keyed state.
+- **Approximate sketches** when RAM cannot fit exact counts, with documented error bounds.
 
-**Event time** (lúc sự kiện xảy ra) khác **processing time** (lúc hệ thống nhận/xử lý). Dữ liệu đến muộn có thể thay đổi kết quả một cửa sổ; cần quy định có cập nhật kết quả đã xuất, chờ thêm hay bỏ dữ liệu trễ.
+**Event time** (when an event occurred) differs from **processing time** (when the system receives it). Late events can alter closed windows; specify whether to emit corrections, wait longer, or drop late records.
 
-### 17.2. Dữ liệu vượt RAM
+### 17.2. Data Exceeding RAM
 
-Nếu có hàng tỷ bản ghi và RAM không đủ:
+With billions of records exceeding RAM:
 
-- Dùng **external merge sort** để sắp từng khối rồi gộp.
-- Xử lý **streaming** nếu mục tiêu cho phép.
-- Lưu trạng thái gọn, phân vùng dữ liệu hoặc xử lý theo lô.
-- Đánh giá chi phí **đọc/ghi đĩa** và **truyền mạng**, không chỉ số phép so sánh.
+- Use **external merge sort** to sort chunks and merge runs.
+- Process in a **streaming** pass where possible.
+- Compact state, partition data, or batch operations.
+- Count **disk I/O** and **network transfers**, not just CPU comparisons.
 
-Trong hệ thống phân tán, còn có tính nhất quán, lỗi một phần, retry và thứ tự xử lý giữa các máy.
+In distributed systems, also account for consistency, partial failures, retries, and ordering across nodes.
 
-### 17.3. Dữ liệu không tin cậy
+### 17.3. Untrusted Inputs
 
-Đối với API công khai, cần xét dữ liệu quá lớn, sai kiểu, giá trị cực biên, số âm ngoài dự kiến, chu trình trong cấu trúc, va chạm hash, lặp lại quá nhiều và trường hợp xấu có chủ ý.
+On public APIs, guard against oversized inputs, wrong types, boundary extremes, unexpected negatives, cyclic structures, hash collisions, heavy duplicates, and adversarial worst-case inputs.
 
-Một thuật toán O(n) trung bình vẫn có thể gặp rủi ro vận hành nếu bộ nhớ tỷ lệ n vượt RAM hoặc cách xử lý đầu vào xấu quá tốn thời gian.
+An O(n) average algorithm can still crash production if O(n) memory blows RAM or adversarial inputs trigger worst-case runtime.
 
-## 18. Ví dụ hệ thống: lựa chọn theo dạng tác vụ
+## 18. System Examples: Choosing by Workload Shape
 
-### 18.1. Xếp hạng người học
+### 18.1. Learner Leaderboard
 
-Yêu cầu: hiển thị 100 người có điểm cao nhất trong một danh sách nhiều triệu bản ghi.
+Requirement: display the top 100 scores across millions of records.
 
-Nếu chỉ cần top-100 trong **một lần quét**, có thể dùng **min-heap kích thước k = 100**, giữ các ứng viên tốt nhất và loại ứng viên kém nhất khi có bản ghi tốt hơn. Chi phí có thể khoảng **O(n log k)** và **O(k)** bộ nhớ.
+If you only need top-100 in **one scan**, a **min-heap of size k = 100** retains the top candidates and evicts weaker ones in roughly **O(n log k)** time and **O(k)** memory.
 
-Nhưng cần làm rõ **đồng hạng**: trả đúng 100 theo ID phá hòa hay trả tất cả người bằng điểm ở hạng 100? Nếu bắt buộc trả toàn bộ đồng hạng, kích thước đầu ra có thể lớn hơn k và cần chính sách dữ liệu khác.
+Clarify **ties**: return strictly 100 breaking ties by ID, or include everyone tied at rank 100? Including all ties can make output exceed k and alter data policies.
 
-### 18.2. Truy vấn sự kiện
+### 18.2. Event Range Queries
 
-Yêu cầu: hàng trăm nghìn lần truy vấn tổng lượt truy cập theo đoạn thời gian trên dữ liệu ít thay đổi.
+Requirement: hundreds of thousands of visit-sum queries over time ranges on mostly static data.
 
-Có thể dùng **prefix sum** sau khi gộp dữ liệu theo mốc phù hợp; nếu cập nhật liên tục, dùng Fenwick/segment tree hoặc một cơ chế lưu trữ dữ liệu thời gian phù hợp.
+Aggregate into suitable time buckets and use **prefix sums**; if updates arrive continuously, use Fenwick/segment trees or a time-series store.
 
-Nếu dữ liệu được đọc từ cơ sở dữ liệu, phải cân nhắc **index, nhóm theo thời gian, tính nhất quán của snapshot** và số lần truyền dữ liệu. Không nên tải toàn bộ bảng về ứng dụng chỉ vì biết một thuật toán trong RAM.
+When data lives in a database, consider **indexes, time rollups, snapshot consistency**, and network transfer. Never pull an entire table into app RAM just because you know an in-memory algorithm.
 
-### 18.3. Lập lịch triển khai mô-đun
+### 18.3. Module Deployment Scheduling
 
-Các mô-đun có quan hệ phụ thuộc tạo thành **đồ thị có hướng**. Nếu không có chu trình, sắp topo giúp tìm thứ tự build hợp lệ. Nếu cần tối thiểu **tổng thời gian triển khai với tài nguyên song song hữu hạn**, chỉ có thứ tự topo chưa giải quyết hết bài toán; cần thêm ràng buộc lịch và tài nguyên.
+Dependent modules form a **directed graph**. When acyclic, topological sort finds a valid build sequence. To minimize **total deployment time under finite parallel workers**, topological order alone is insufficient; schedule and resource constraints must be added.
 
-**Cùng một cấu trúc đồ thị có thể dẫn tới các bài toán khác nhau tùy đầu ra yêu cầu.**
+**The same graph structure spawns different problems depending on the requested output.**
 
-## 19. Chứng minh tính đúng: bốn công cụ quan trọng
+## 19. Proving Correctness: Four Essential Tools
 
-### 19.1. Bất biến vòng lặp
+### 19.1. Loop Invariants
 
-Dùng cho binary search, two pointers và nhiều thuật toán duyệt. Một chứng minh có ba phần:
+Used for binary search, two pointers, and scans. A proof has three parts:
 
-1. Bất biến đúng ban đầu.
-2. Mỗi bước giữ bất biến và có tiến triển.
-3. Khi dừng, bất biến bảo đảm kết quả đúng.
+1. Invariant holds initially.
+2. Each step preserves the invariant and makes progress.
+3. At termination, the invariant implies the correct result.
 
-### 19.2. Lập luận trao đổi
+### 19.2. Exchange Arguments
 
-Dùng cho greedy khi có thể chứng minh một lời giải tối ưu luôn có thể được sửa để chứa lựa chọn cục bộ mà không giảm chất lượng. Ví dụ chọn công việc kết thúc sớm nhất.
+Used for greedy algorithms to show any optimal solution can be modified to include the greedy choice without hurting objective quality—as in earliest-finish interval scheduling.
 
-### 19.3. Quy nạp trên trạng thái
+### 19.3. Induction on States
 
-Dùng cho DP: chứng minh các trạng thái cơ sở đúng; giả sử trạng thái nhỏ hơn đúng, chuyển tiếp xem xét đầy đủ các lựa chọn và cho giá trị đúng của trạng thái hiện tại.
+Used for DP: prove base states correct; assume smaller states are right, and show transitions cover all choices accurately to yield the current state's value.
 
-### 19.4. Phản ví dụ
+### 19.4. Counterexamples
 
-Muốn bác bỏ “greedy lớn nhất luôn tốt nhất”, chỉ cần một ví dụ đổi 6 bằng các đồng \(\{1,3,4\}\) cho kết quả kém phương án \(3+3\).
+To refute “largest coin greedy always minimizes coins,” one example—making 6 with \(\{1,3,4\}\) vs. \(3+3\)—suffices.
 
-Phản ví dụ cũng giúp thử những giả định về số âm, dữ liệu chưa sắp, trạng thái trùng lặp và hành vi khi thiếu dữ liệu.
+Counterexamples also stress-test assumptions about negatives, unsorted inputs, duplicate states, and missing data.
 
-## 20. Kiểm thử và đo hiệu năng
+## 20. Testing and Benchmarking
 
-Một thuật toán đúng trên vài ví dụ chưa chắc đúng mọi đầu vào.
+An algorithm passing a few examples is not proved for all inputs.
 
-### 20.1. Danh sách ca kiểm thử
+### 20.1. Test Case Checklist
 
-| Loại | Ví dụ |
+| Category | Examples |
 | --- | --- |
-| Rỗng / nhỏ nhất | Mảng rỗng, một phần tử, đồ thị một đỉnh |
-| Điểm biên | W = 0, ngưỡng bằng 0, đoạn dài 1 |
-| Không có nghiệm | Không có cặp tổng S, không tồn tại đường đi |
-| Nhiều nghiệm | Nhiều cặp cùng tổng, nhiều lịch có cùng số cuộc họp |
-| Trùng lặp | Các giá trị bằng nhau, ID lặp, cạnh trùng |
-| Dấu và miền | Số âm, số 0, cạnh trọng số âm |
-| Phá giả định | Mảng chưa sắp cho binary search, số âm cho cửa sổ trượt cơ bản |
-| Trường hợp xấu | Số phần tử lớn, cấu trúc sâu, trạng thái DP lớn |
-| Hệ thống | Timeout, dữ liệu cập nhật, retry và giới hạn RAM |
+| Empty / minimal | Empty array, single element, one-vertex graph |
+| Boundaries | W = 0, threshold 0, length-1 segment |
+| No solution | No pair summing to S, no path exists |
+| Multiple solutions | Multiple pairs summing to S, tied optimal schedules |
+| Duplicates | Equal values, duplicate IDs, parallel edges |
+| Signs and domains | Negative numbers, 0, negative edge weights |
+| Broken assumptions | Unsorted array for binary search, negatives for basic sliding window |
+| Worst cases | Huge element counts, deep trees, huge DP tables |
+| System behavior | Timeouts, concurrent updates, retries, RAM limits |
 
-### 20.2. Differential testing
+### 20.2. Differential Testing
 
-Với n nhỏ:
+For small n:
 
-1. Viết lời giải vét cạn dễ xác minh.
-2. Sinh nhiều bộ đầu vào hợp lệ.
-3. Chạy cả lời giải vét cạn và thuật toán tối ưu.
-4. So sánh **giá trị bài toán hoặc tính hợp lệ**, không nhất thiết so cặp kết quả giống hệt nhau nếu có nhiều đáp án đúng.
+1. Write an easily verified brute-force solver.
+2. Generate many valid test inputs.
+3. Run both brute force and the optimized algorithm.
+4. Compare **objective value or validity**, rather than requiring identical tuples when multiple answers are valid.
 
-Ví dụ two-sum chỉ cần cùng kết luận **có/không có cặp hợp lệ**, hoặc bảo đảm cặp thuật toán trả về thỏa điều kiện. Với bài toán tối ưu, so sánh **giá trị tối ưu**.
+For two-sum, verify matching **existence of a pair** and validity of any returned pair. For optimization, compare **optimal values**.
 
-### 20.3. Benchmark đúng ngữ cảnh
+### 20.3. Context-Aware Benchmarking
 
-Đo thời gian thực tế cần ghi:
+When timing real executions, record:
 
-- n và phân bố dữ liệu.
-- Chi phí tiền xử lý: sắp xếp, xây chỉ mục, xây bảng.
-- Số truy vấn hoặc số lần lặp.
-- Bộ nhớ tiêu thụ và chi phí cấp phát.
-- Môi trường CPU, bộ nhớ đệm, hệ điều hành, tải nền.
-- Đọc/ghi đĩa, truyền mạng và thời gian chờ.
-- Phân vị độ trễ, điều kiện warm-up và cách tổng hợp mẫu.
+- n and input distribution.
+- Preprocessing costs: sorting, indexing, table setup.
+- Query or iteration counts.
+- Memory footprint and allocation overhead.
+- CPU, cache, OS, and background load.
+- Disk I/O, network latency, and waiting time.
+- Latency percentiles, warm-up conditions, and aggregation method.
 
-**Big-O trả lời cách chi phí tăng theo quy mô; benchmark trả lời chi phí trong một môi trường cụ thể.** Cả hai bổ sung cho nhau.
+**Big-O tells how cost scales with size; benchmarks tell real cost in a specific environment.** Both complement each other.
 
-## 21. Những lỗi lựa chọn chiến lược hay gặp
+## 21. Common Strategy-Selection Mistakes
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chọn theo tên bài | “Bài tối ưu nên dùng greedy” dù không có chứng minh | Phân tích cấu trúc tối ưu |
-| Bỏ qua tiền điều kiện | Binary search trên dãy chưa sắp | Kiểm tra thứ tự hoặc chọn quét |
-| Bỏ qua số âm | Cửa sổ trượt tổng đoạn sai | Xét lại tính đơn điệu |
-| Bỏ qua trọng số âm | Dijkstra có thể trả sai | Dùng thuật toán phù hợp cấu trúc đồ thị |
-| Chỉ nhìn n | DP O(nW) với W khổng lồ | Đánh giá đầy đủ mọi biến kích thước |
-| Không tính tiền xử lý | Sắp mảng chỉ để tìm một lần | So sánh tổng chi phí |
-| Nhầm chi phí của mã | Tạo bản sao nhưng báo O(1) RAM | Tính bộ nhớ thực tế |
-| Giả định hash luôn O(1) | Bỏ qua trường hợp xấu và kiểu khóa | Phân biệt trung bình và bảo đảm |
-| Tối ưu trước khi có đặc tả | Thay đổi ngữ nghĩa đầu ra | Xác minh hợp đồng dữ liệu trước |
-| Không xét tác dụng phụ | Đọc dữ liệu rồi ghi khi trạng thái đã đổi | Dùng cơ chế đồng bộ/giao dịch phù hợp |
-| Nhầm gần đúng với tối ưu | Hứa kết quả tốt nhất dù chỉ dùng heuristic | Ghi giới hạn chất lượng chính xác |
-| Chỉ chạy test bình thường | Bỏ qua trùng, biên, lỗi và dữ liệu lớn | Kiểm thử có hệ thống và đối chiếu |
+| Choosing by problem label | “Optimization means greedy” with no proof | Analyze optimal structure |
+| Ignoring preconditions | Binary search on unsorted array | Verify ordering or scan linearly |
+| Ignoring negative numbers | Sliding-window range sum fails | Re-check monotonicity |
+| Ignoring negative weights | Dijkstra returns wrong distances | Pick algorithm fitting graph weights |
+| Looking only at n | O(nW) DP with massive W | Evaluate every scaling parameter |
+| Ignoring preprocessing cost | Sorting an array for one single search | Compare total lifecycle cost |
+| Miscounting code cost | Slicing arrays while claiming O(1) RAM | Account for real allocations |
+| Assuming hashes are always O(1) | Ignores collisions and key hashing cost | Separate average expectations from guarantees |
+| Optimizing before locking spec | Silently changes output semantics | Verify data contract first |
+| Ignoring side effects | Read-then-write race on stale data | Use proper synchronization/transactions |
+| Confusing approximation with optimal | Promises best answer from a heuristic | State exact quality guarantees |
+| Running only happy-path tests | Misses duplicates, boundaries, errors, scale | Test systematically and differentially |
 
-## 22. Sơ đồ ra quyết định
+## 22. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Đặc tả: đầu vào, đầu ra và ràng buộc"] --> B["Kích thước, số truy vấn, RAM, I/O"]
-    B --> C{"Cấu trúc nổi bật?"}
-    C -->|Đã sắp / đơn điệu| D["Binary search hoặc two pointers"]
-    C -->|Bài toán con chồng lặp| E["Quy hoạch động"]
-    C -->|Có lựa chọn cục bộ an toàn| F["Greedy + chứng minh"]
-    C -->|Đỉnh, cạnh, quan hệ phụ thuộc| G["Thuật toán đồ thị"]
-    C -->|Chưa rõ| H["Vét cạn / lời giải tham chiếu"]
-    D --> I["Bất biến và chứng minh đúng"]
+    A["Spec: inputs, outputs, and constraints"] --> B["Scale, query count, RAM, I/O"]
+    B --> C{"Dominant structure?"}
+    C -->|Sorted / monotonic| D["Binary search or two pointers"]
+    C -->|Overlapping subproblems| E["Dynamic programming"]
+    C -->|Safe local choice| F["Greedy + proof"]
+    C -->|Vertices, edges, dependencies| G["Graph algorithms"]
+    C -->|Unclear| H["Brute force / baseline reference"]
+    D --> I["Invariants and correctness proof"]
     E --> I
     F --> I
     G --> I
     H --> I
-    I --> J["Thời gian, bộ nhớ, I/O, lỗi"]
-    J --> K{"Đáp ứng ràng buộc?"}
-    K -->|Có| L["Triển khai, kiểm thử và benchmark"]
-    K -->|Không| M["Khai thác cấu trúc khác hoặc xem lại yêu cầu"]
+    I --> J["Time, memory, I/O, failure modes"]
+    J --> K{"Meets constraints?"}
+    K -->|Yes| L["Implement, test, and benchmark"]
+    K -->|No| M["Exploit other structure or revisit requirements"]
     M --> C
 ~~~
 
-Sơ đồ là công cụ **đặt câu hỏi**, không phải một trình tự cố định. Một giải pháp có thể đồng thời dùng sắp xếp, DP và tìm kiếm nhị phân.
+This flowchart is a **questioning tool**, not a rigid sequence. One solution may combine sorting, DP, and binary search together.
 
-## 23. Bài tập vận dụng
+## 23. Applied Exercises
 
-### Bài 1 — Two-sum trên mảng lớn
+### Exercise 1 — Two-Sum on a Large Array
 
-Có n = 500.000 số nguyên chưa sắp; cần một cặp chỉ số khác nhau có tổng S; có đủ RAM cho O(n) khóa. So sánh vét cạn, hash map và sắp + hai con trỏ. Đề xuất lựa chọn và nêu một trường hợp có thể đổi lựa chọn.
+Given n = 500,000 unsorted integers; find one pair of distinct indices summing to S; enough RAM exists for O(n) keys. Compare brute force, hash map, and sort + two pointers. Recommend one choice and state a scenario where you would switch.
 
-### Bài 2 — Greedy và phản ví dụ
+### Exercise 2 — Greedy and Counterexample
 
-Đổi tổng 6 bằng mệnh giá \(\{1,3,4\}\). Greedy lấy đồng lớn nhất dùng bao nhiêu đồng? Tối ưu là gì? Phản ví dụ này chứng minh điều gì và không chứng minh điều gì?
+Make sum 6 using denominations \(\{1,3,4\}\). How many coins does largest-first greedy use? What is optimal? What does this counterexample prove, and what does it not prove?
 
-### Bài 3 — Lịch không trùng
+### Exercise 3 — Non-Overlapping Intervals
 
-Có các khoảng nửa mở A=[1,3), B=[2,5), C=[3,4), D=[4,7), E=[5,6), F=[6,8). Chọn nhiều công việc nhất; nêu chiến lược và một lựa chọn tối ưu. Điều gì thay đổi nếu mỗi công việc có giá trị khác nhau?
+Given half-open intervals A=[1,3), B=[2,5), C=[3,4), D=[4,7), E=[5,6), F=[6,8). Pick the maximum number of tasks; state the strategy and one optimal selection. What changes if tasks have distinct values?
 
-### Bài 4 — DP 0/1 knapsack
+### Exercise 4 — 0/1 Knapsack DP
 
-Ba món (trọng lượng, giá trị) là (2,3), (3,4), (4,5), với W=5. Tìm giá trị tối ưu. Vì sao khi nén DP xuống một chiều phải duyệt sức chứa giảm dần? Độ phức tạp phụ thuộc vào những biến nào?
+Three items `(weight, value)` are (2,3), (3,4), (4,5) with W=5. Find the maximum value. Why must 1D space-optimized DP iterate capacity downward? Which variables determine complexity?
 
-### Bài 5 — Binary search
+### Exercise 5 — Binary Search
 
-Với A=[1,2,2,2,5,7], tìm lower_bound của 2, 6 và 9. Vì sao phải kiểm tra kết quả bằng n trước khi truy cập? Điều gì xảy ra nếu A chưa sắp?
+Given A=[1,2,2,2,5,7], find `lower_bound` of 2, 6, and 9. Why must you check whether the returned index equals n before indexing? What happens if A is unsorted?
 
-### Bài 6 — Cửa sổ trượt
+### Exercise 6 — Sliding Window
 
-Tìm đoạn liên tiếp ngắn nhất có tổng ≥7 trong [2,3,1,2,4,3]. Nêu đáp án, điều kiện đầu vào quan trọng và lý do không áp dụng máy móc khi có số âm.
+Find the shortest contiguous subarray with sum ≥7 in [2,3,1,2,4,3]. Give the answer, key input assumption, and why you cannot apply this blindly with negative numbers.
 
-### Bài 7 — Nhiều truy vấn tổng đoạn
+### Exercise 7 — Many Range-Sum Queries
 
-Có n=1.000.000 phần tử, q=100.000 truy vấn tổng đoạn, dữ liệu không thay đổi. Chọn quét từng đoạn hay prefix sum? Nếu có nhiều cập nhật xen kẽ, xét cấu trúc gì?
+Given n=1,000,000 static elements and q=100,000 range-sum queries. Choose between per-query scans and prefix sums. If many updates interleave with queries, which structures fit?
 
-### Bài 8 — Đồ thị
+### Exercise 8 — Graphs
 
-Chọn thuật toán thích hợp: (a) ít cạnh nhất trong đồ thị không trọng số; (b) đường đi ngắn nhất với trọng số không âm; (c) đường đi ngắn nhất có cạnh âm và cần phát hiện chu trình âm tới được; (d) thứ tự build mô-đun có quan hệ phụ thuộc; (e) nhiều truy vấn liên thông khi thêm cạnh trong đồ thị vô hướng.
+Pick the right algorithm: (a) fewest edges in an unweighted graph; (b) shortest path with non-negative weights; (c) shortest path with negative edges and reachable negative-cycle detection; (d) build order for dependent modules; (e) repeated connectivity queries as edges are added to an undirected graph.
 
-### Bài 9 — Phân tích tiền xử lý
+### Exercise 9 — Preprocessing Analysis
 
-Cách A tìm kiếm tuyến tính O(n) cho mỗi truy vấn. Cách B sắp O(n log n) rồi tìm nhị phân O(log n) mỗi lần. Với q truy vấn, tổng chi phí hai cách là gì? Khi nào B có thể tốt hơn?
+Method A runs O(n) linear search per query. Method B sorts in O(n log n) then runs O(log n) binary search per query. Across q queries, what are the total costs? When does B beat A?
 
-### Bài 10 — Luồng sự kiện
+### Exercise 10 — Event Streams
 
-Một API cần trả **100 sự kiện có độ trễ cao nhất trong 10 phút gần đây**, dữ liệu tới từ nhiều máy chủ. Hãy nêu ít nhất sáu thông tin cần hỏi trước khi chọn thuật toán. Vì sao một heap chỉ giữ đúng top-100 nhưng không lưu ứng viên khác **không tự đủ** để xử lý sự kiện top-100 hết hạn khỏi cửa sổ?
+An API must return the **100 highest-latency events in the last 10 minutes**, arriving from multiple servers. List at least six clarifying questions before picking an algorithm. Why is a heap holding only the top-100 without tracking other candidates **insufficient** when a top-100 event expires from the window?
 
-## 24. Gợi ý lời giải
+## 24. Solution Hints
 
-**Bài 1.** Vét cạn O(n²) không phù hợp quy mô lớn. Hash map O(n) trung bình và O(n) RAM giúp giữ chỉ số gốc nên thường phù hợp. Nếu RAM rất hạn chế, có thể lưu cặp (giá trị, chỉ số gốc), sắp rồi dùng hai con trỏ; chi phí và RAM phụ thuộc cách sắp.
+**Exercise 1.** O(n²) brute force is too slow at this scale. A hash map gives O(n) average time and O(n) RAM while keeping original indices, making it the primary choice. If RAM is very tight, storing `(value, index)` pairs, sorting, and using two pointers avoids a hash table depending on sort/RAM constraints.
 
-**Bài 2.** Greedy: \(4+1+1\), ba đồng. Tối ưu: \(3+3\), hai đồng. Phản ví dụ bác bỏ quy tắc “lấy đồng lớn nhất luôn tối ưu” trên mọi hệ mệnh giá, không bác bỏ mọi greedy có chứng minh phù hợp.
+**Exercise 2.** Greedy: \(4+1+1\), three coins. Optimal: \(3+3\), two coins. The counterexample refutes “largest coin greedy is optimal for all coin systems,” without refuting greedy algorithms that have valid proofs.
 
-**Bài 3.** Có thể chọn **4** công việc A, C, E, F. Sắp theo thời điểm kết thúc sớm nhất, chọn việc tương thích. Với giá trị khác nhau cần xét weighted interval scheduling, thường bằng DP.
+**Exercise 3.** Up to **4** tasks: A, C, E, F. Sort by earliest finish time and pick compatible tasks. Distinct values require weighted interval scheduling, typically solved via DP.
 
-**Bài 4.** Tối ưu là **7** từ hai món trọng lượng 2 và 3. Duyệt giảm dần để không dùng lại món hiện tại. Thời gian O(nW), bộ nhớ O(W).
+**Exercise 4.** Optimum is **7** from items of weight 2 and 3. Iterate downward so the current item is not reused. Time is O(nW), memory O(W).
 
-**Bài 5.** lower_bound(2)=1, lower_bound(6)=5, lower_bound(9)=6. Chỉ số 6 bằng n nên không phải phần tử hợp lệ. Nếu chưa sắp, bất biến binary search không bảo đảm.
+**Exercise 5.** `lower_bound(2)=1`, `lower_bound(6)=5`, `lower_bound(9)=6`. Index 6 equals n, not a valid array index. If unsorted, binary search's invariant fails.
 
-**Bài 6.** Độ dài ngắn nhất **2**, đoạn [4,3]. Tính không âm giúp mở rộng không giảm tổng và thu nhỏ không tăng tổng; số âm phá tính đơn điệu này.
+**Exercise 6.** Shortest length is **2**, subarray `[4,3]`. Non-negativity guarantees expanding never decreases sum and shrinking never increases sum; negative values break that monotonicity.
 
-**Bài 7.** Prefix sum dùng O(n+q) thời gian, O(n) RAM. Với nhiều cập nhật, cân nhắc Fenwick tree hoặc segment tree; phải thống nhất đoạn \([l,r)\) hay \([l,r]\).
+**Exercise 7.** Prefix sums take O(n+q) time and O(n) RAM. With frequent updates, consider a Fenwick tree or segment tree; keep `[l,r)` vs. `[l,r]` conventions consistent.
 
-**Bài 8.** (a) BFS; (b) Dijkstra; (c) Bellman–Ford; (d) sắp topo nếu không có chu trình, đồng thời phát hiện chu trình; (e) DSU/Union-Find.
+**Exercise 8.** (a) BFS; (b) Dijkstra; (c) Bellman–Ford; (d) topological sort when acyclic, while detecting cycles; (e) DSU / Union-Find.
 
-**Bài 9.** A: O(nq). B: O(n log n + q log n), chưa tính chi phí dữ liệu/hệ thống cụ thể. Với q lớn và dữ liệu ít đổi, B thường đáng cân nhắc; nếu q rất nhỏ, tiền xử lý sắp có thể không có lợi.
+**Exercise 9.** A: O(nq). B: O(n log n + q log n), excluding system-specific data costs. When q is large and data is mostly static, B pays off; when q is tiny, sorting upfront can cost more.
 
-**Bài 10.** Cần xác định event time hay processing time; cửa sổ cập nhật theo bước nào; độ trễ sự kiện được chấp nhận; có cần đúng 100 hay thêm đồng hạng; tie-breaker và ID; kích thước luồng, RAM, SLA; sự kiện có sửa/hủy không; dữ liệu đến trễ xử lý thế nào; có cần kết quả chính xác hay xấp xỉ. Một heap chỉ lưu top-100 có thể làm mất các ứng viên vốn xếp dưới 100; khi phần tử top hết hạn, cần biết phần tử dự bị tiếp theo. Vì vậy phải dùng thêm dữ liệu/chiến lược duy trì ứng viên hoặc tính lại hợp lý.
+**Exercise 10.** Clarify event time vs. processing time; window slide granularity; acceptable late-event lag; strict 100 vs. ties; tie-breaker and IDs; stream rate, RAM, SLA; event edits/cancellations; late data policy; exact vs. approximate results. A heap holding only top-100 drops runners-up ranked below 100; once a top item expires, you lose track of the next highest candidate, requiring extra structures/candidates or re-evaluation.
 
-## 25. Danh sách tự kiểm tra
+## 25. Self-Check Checklist
 
-Trước khi chốt thuật toán:
+Before locking in an algorithm:
 
-- [ ] Đã xác định **đầu vào, đầu ra, bất biến và trường hợp không có nghiệm**?
-- [ ] Có bao nhiêu bản ghi, truy vấn, cạnh, trạng thái hoặc giá trị sức chứa?
-- [ ] Đã biết dữ liệu có **thứ tự, tính đơn điệu, không âm, DAG** hoặc điều kiện đặc biệt nào?
-- [ ] Chiến lược đang dùng **tính chất nào** để loại phương án?
-- [ ] Nếu dùng greedy, có chứng minh lựa chọn cục bộ an toàn?
-- [ ] Nếu dùng DP, trạng thái và chuyển tiếp có đủ thông tin, đúng thứ tự cập nhật?
-- [ ] Nếu dùng binary search, miền đầu vào có thứ tự hoặc vị từ đơn điệu?
-- [ ] Nếu dùng cửa sổ trượt, có điều kiện để dịch biên mà không bỏ nghiệm?
-- [ ] Nếu dùng bảng băm, có đủ RAM và chính sách xử lý trùng?
-- [ ] Nếu dùng đồ thị, có biết hướng, trọng số và chu trình?
-- [ ] Đã tính chi phí **tiền xử lý, dữ liệu trung gian, I/O và mạng**?
-- [ ] Nếu cần top-k hoặc dữ liệu luồng, có tránh sắp toàn bộ không cần thiết?
-- [ ] Đã kiểm tra đầu vào ngoài miền, số âm, số lớn và dữ liệu lỗi?
-- [ ] Có lời giải tham chiếu hoặc bất biến để kiểm tra tính đúng?
-- [ ] Đã thử dữ liệu gần giới hạn thời gian và RAM trong môi trường phù hợp?
+- [ ] Are **inputs, outputs, invariants, and no-solution cases** defined?
+- [ ] How many records, queries, edges, states, or capacity units exist?
+- [ ] Have we checked for **sortedness, monotonicity, non-negativity, DAG** or special structure?
+- [ ] Which **property** lets the chosen strategy safely eliminate candidates?
+- [ ] If using greedy, is local choice safety proved?
+- [ ] If using DP, do states and transitions hold full information in valid order?
+- [ ] If using binary search, is the domain ordered or predicate monotonic?
+- [ ] If using sliding window, do boundary shifts preserve all valid solutions?
+- [ ] If using a hash map, do RAM and collision/duplicate policies hold?
+- [ ] If using graphs, are edge directions, weights, and cycles known?
+- [ ] Are **preprocessing, intermediate data, I/O, and network** costs included?
+- [ ] For top-k or streams, did we avoid unnecessary full sorting?
+- [ ] Were out-of-domain, negative, huge, and malformed inputs tested?
+- [ ] Do we have a reference baseline or invariants to verify correctness?
+- [ ] Was it tested near time and RAM limits in a realistic environment?
 
-## 26. Tổng kết
+## 26. Summary
 
-Chọn chiến lược thuật toán là quá trình **suy luận dựa trên cấu trúc và ràng buộc**, không phải tìm một tên thuật toán quen thuộc rồi áp dụng. Một dãy đã sắp cho phép binary search hoặc hai con trỏ; bài toán con chồng lặp có thể phù hợp DP; một lựa chọn tham lam phải có lập luận tối ưu; đồ thị có trọng số và chu trình đòi hỏi những thuật toán khác nhau.
+Choosing an algorithm strategy means **reasoning from structure and constraints**, not grabbing a famous algorithm name off the shelf. Sorted sequences unlock binary search or two pointers; overlapping subproblems suggest DP; greedy choices demand optimality proofs; weighted and cyclic graphs demand distinct algorithms.
 
-Lời giải tốt phải **đúng theo đặc tả**, có **lập luận chứng minh**, có **chi phí phù hợp** và vận hành được trong **môi trường thực tế**. Kiến thức về cấu trúc dữ liệu, logic, hệ điều hành, mạng, cơ sở dữ liệu và độ phức tạp giúp nhận diện chi phí ẩn và giả định dễ bị bỏ qua.
+A solid solution must be **faithful to the specification**, backed by **correctness reasoning**, **cost-effective**, and viable in its **real runtime environment**. Knowledge of data structures, logic, operating systems, networks, databases, and complexity exposes hidden costs and overlooked assumptions.
 
-Câu hỏi quan trọng nhất không phải “thuật toán nào nổi tiếng nhất?”, mà là **“bài toán có cấu trúc nào, đầu vào có giới hạn gì, vì sao lựa chọn của mình đúng và có chạy được trong những giới hạn đó không?”**
-
+The most important question is never “which algorithm is most famous?”, but **“what structure does this problem have, what limits bind the inputs, why is my choice correct, and will it run within those limits?”**

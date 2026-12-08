@@ -1,248 +1,248 @@
-# Gắn vSwitch, Security Group và RAM role cho ECS trên Alibaba Cloud
+# Attaching vSwitch, Security Group, and RAM Role to ECS on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Spring Boot chạy trên **Elastic Compute Service (ECS)** cần ít nhất ba quyết định quan trọng: đặt máy ảo vào mạng nào, cho phép những kết nối nào và ứng dụng được gọi API Alibaba Cloud với quyền gì. Trên Alibaba Cloud, ba quyết định này thường gắn với:
+A Spring Boot application running on **Elastic Compute Service (ECS)** requires at least three critical decisions: which network to place the VM in, which connections to allow, and which permissions the application uses when calling Alibaba Cloud APIs. On Alibaba Cloud, these three decisions typically correspond to:
 
-- **vSwitch:** xác định subnet thuộc VPC và availability zone, nơi giao diện mạng của ECS nhận địa chỉ IP riêng.
-- **Security Group:** kiểm soát lưu lượng vào/ra ECS hoặc elastic network interface (ENI) ở tầng mạng.
-- **RAM role:** cho ứng dụng trên ECS nhận quyền Alibaba Cloud thông qua credentials tạm thời, tránh nhúng AccessKey dài hạn.
+- **vSwitch:** defines the subnet within a VPC and availability zone where the ECS network interface receives a private IP address.
+- **Security Group:** controls inbound/outbound traffic to the ECS or elastic network interface (ENI) at the network layer.
+- **RAM role:** allows applications on ECS to obtain Alibaba Cloud permissions via temporary credentials, avoiding hardcoded long-term AccessKeys.
 
-Trong chương **Máy chủ ảo ECS** của module **CLOUD_PROVIDERS_ALIBABA**, đây là kỹ năng nền tảng để đưa ứng dụng lên hạ tầng an toàn, dễ mở rộng, có thể giám sát và kiểm soát chi phí. Nó kết nối trực tiếp với VPC, OSS, cơ sở dữ liệu, container, serverless và các dịch vụ sự kiện.
+In the **ECS Virtual Machines** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this is a foundational skill for deploying applications onto secure, scalable, monitorable, and cost-controlled infrastructure. It connects directly with VPC, OSS, databases, containers, serverless, and event services.
 
-Sau bài học, người học có thể xác định vSwitch phù hợp trước khi tạo ECS; thiết kế Security Group theo nguyên tắc quyền tối thiểu; tạo, gắn và kiểm chứng instance RAM role; phân biệt lỗi mạng với lỗi phân quyền API; đồng thời xử lý an toàn khi cần đổi các cấu hình của ECS đã chạy.
+After this lesson, learners can select an appropriate vSwitch before creating an ECS; design Security Groups under the principle of least privilege; create, attach, and verify an instance RAM role; distinguish network errors from API authorization errors; and safely handle configuration changes on running ECS instances.
 
-### 1.1. Ba câu hỏi độc lập
+### 1.1. Three Independent Questions
 
-| Câu hỏi | Thành phần | Ví dụ |
+| Question | Component | Example |
 | --- | --- | --- |
-| ECS nằm ở subnet và zone nào, có IP riêng gì? | VPC + vSwitch + primary ENI | API chạy trong vSwitch ứng dụng, nhận IP 10.20.10.15 |
-| Kết nối TCP/UDP đến/từ ECS có được phép? | Security Group, Network ACL và định tuyến | Chỉ cho ALB gọi TCP 8080 vào API |
-| Ứng dụng có được phép đọc object từ OSS? | RAM role + permission policy + tài nguyên đích | Cho phép `oss:GetObject` trên một prefix |
+| Which subnet and zone is the ECS in, and what is its private IP? | VPC + vSwitch + primary ENI | API runs in the application vSwitch, receiving IP 10.20.10.15 |
+| Are TCP/UDP connections to/from the ECS permitted? | Security Group, Network ACL, and routing | Only allow ALB to call TCP 8080 on the API |
+| Is the application authorized to read objects from OSS? | RAM role + permission policy + target resource | Allow `oss:GetObject` on a specific prefix |
 
-**Không thể lấy thành phần này thay cho thành phần khác.** RAM role có quyền đọc OSS không tự tạo đường mạng tới OSS. Security Group cho phép TCP 443 không tự cấp quyền OSS. Đặt ECS vào một vSwitch riêng cũng không có nghĩa mọi lưu lượng trong đó đã được chặn.
+**One component cannot substitute for another.** A RAM role with OSS read permissions does not create a network route to OSS. A Security Group allowing TCP 443 does not grant OSS authorization. Placing an ECS in a private vSwitch does not automatically block all traffic within it.
 
-## 2. Cách ba thành phần phối hợp trên ECS
+## 2. How the Three Components Work Together on ECS
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng HTTPS"] --> LB["Load Balancer"]
+    USER["HTTPS Users"] --> LB["Load Balancer"]
     subgraph VPC["Alibaba Cloud VPC - 10.20.0.0/16"]
-      subgraph SUBNET["vSwitch ứng dụng - Zone A<br/>10.20.10.0/24"]
-        ECS["ECS: Spring Boot<br/>Primary ENI / IP riêng"]
+      subgraph SUBNET["App vSwitch - Zone A<br/>10.20.10.0/24"]
+        ECS["ECS: Spring Boot<br/>Primary ENI / Private IP"]
       end
-      LB -->|"TCP 8080 được phép"| ECS
-      SG["Security Group<br/>Ingress / Egress"] -. "Lọc lưu lượng ENI" .-> ECS
+      LB -->|"TCP 8080 allowed"| ECS
+      SG["Security Group<br/>Ingress / Egress"] -. "Filter ENI traffic" .-> ECS
     end
-    ECS -->|"Credentials tạm thời"| STS["Instance RAM role / IMDS / STS"]
-    ECS -->|"HTTPS, quyền GetObject"| OSS["OSS bucket"]
+    ECS -->|"Temporary credentials"| STS["Instance RAM role / IMDS / STS"]
+    ECS -->|"HTTPS, GetObject permission"| OSS["OSS bucket"]
     STS -. "IAM authorization" .-> OSS
-    MON["CloudMonitor / ActionTrail / Logs"] -. "Quan sát" .-> ECS
+    MON["CloudMonitor / ActionTrail / Logs"] -. "Observability" .-> ECS
 ~~~
 
-*Sơ đồ là mô hình logic. Hướng truy cập mạng tới OSS, cách cân bằng tải và khả năng sử dụng endpoint riêng tùy region, cấu hình VPC và dịch vụ; các kết nối thực tế phải được kiểm thử.*
+*This diagram is a logical model. Network paths to OSS, load balancing modes, and private endpoint availability depend on the region, VPC configuration, and services; actual connectivity must be tested.*
 
-Hãy phân biệt hai con đường:
+Distinguish two paths:
 
-1. **Data plane:** request HTTPS đi từ người dùng đến load balancer, tiếp tục qua địa chỉ IP riêng của ECS. VPC, route table, security group và chính sách subnet quyết định khả năng kết nối.
-2. **Control plane / cloud API:** ứng dụng cần gọi OSS hoặc API Alibaba Cloud khác. IAM/RAM kiểm tra principal, action và resource; nếu dùng instance RAM role, ứng dụng lấy credentials ngắn hạn qua cơ chế ECS cung cấp.
+1. **Data plane:** HTTPS requests travel from users to the load balancer, then to the ECS private IP. VPC, route tables, security groups, and subnet policies govern connectivity.
+2. **Control plane / cloud API:** the application needs to call OSS or other Alibaba Cloud APIs. IAM/RAM evaluates principal, action, and resource; if using an instance RAM role, the app retrieves short-lived credentials via the mechanism provided by ECS.
 
-Chúng cùng cần thiết nhưng vận hành ở những tầng khác nhau.
+Both are required, yet they operate at different layers.
 
-## 3. Gắn vSwitch: đặt ECS vào đúng mạng và zone
+## 3. Attaching a vSwitch: Placing ECS in the Right Network and Zone
 
-### 3.1. VPC, vSwitch, zone và ENI
+### 3.1. VPC, vSwitch, Zone, and ENI
 
-**VPC (Virtual Private Cloud)** là mạng ảo có không gian địa chỉ, định tuyến và các chính sách riêng. **vSwitch** là subnet thuộc một VPC và một availability zone. Khi tạo ECS loại VPC, người quản trị chọn region, zone (trực tiếp hoặc thông qua lựa chọn tạo máy) và vSwitch tương thích.
+A **VPC (Virtual Private Cloud)** is a virtual network with its own address space, routing, and policies. A **vSwitch** is a subnet belonging to one VPC and one availability zone. When creating a VPC-type ECS, the administrator selects the region, zone (directly or via creation choices), and a compatible vSwitch.
 
-ECS có **primary ENI** gắn với mạng chính. ENI nhận địa chỉ IP riêng nằm trong CIDR của vSwitch, cùng các cấu hình mạng hỗ trợ. Địa chỉ IP riêng là cách các tài nguyên trong phạm vi có kết nối phù hợp liên lạc với ECS.
+An ECS has a **primary ENI** attached to its main network. The ENI receives a private IP within the vSwitch CIDR along with supported network settings. The private IP is how resources with valid connectivity communicate with the ECS.
 
-| Khái niệm | Phạm vi | Quyết định chính |
+| Concept | Scope | Key Decisions |
 | --- | --- | --- |
-| Region | Vùng địa lý | Vị trí tổng thể của ECS, giới hạn sản phẩm/giá và ràng buộc dữ liệu |
-| Availability zone | Miền khả dụng trong region | Vị trí của instance; liên quan HA và vị trí vSwitch |
-| VPC | Mạng ảo theo region | CIDR, route table, kết nối với mạng khác |
-| vSwitch | Subnet trong một zone | Dải IP dành cho ENI của ECS |
-| Primary ENI | Giao diện mạng chính của ECS | IP riêng, mạng và các Security Group gắn tương ứng |
-| Secondary ENI (nếu hỗ trợ) | Giao diện mạng bổ sung | Tách luồng theo ứng dụng, vùng bảo mật, IP và Security Group |
-| Security Group | Kiểm soát kết nối theo ENI/ECS | Lọc traffic vào/ra, không thay thế VPC/vSwitch |
+| Region | Geographic region | Overall ECS location, product/pricing limits, and data residency |
+| Availability zone | Fault-isolated zone within a region | Instance placement; related to HA and vSwitch location |
+| VPC | Region-scoped virtual network | CIDR, route tables, interconnections with other networks |
+| vSwitch | Subnet within one zone | IP range allocated for ECS ENIs |
+| Primary ENI | Main network interface of ECS | Private IP, subnet, and bound Security Groups |
+| Secondary ENI (if supported) | Additional network interface | Separating traffic by application, security zone, IP, and Security Group |
+| Security Group | Connection control per ENI/ECS | Filtering inbound/outbound traffic; does not replace VPC/vSwitch |
 
-Một **vSwitch không phải là một Security Group**: cùng một vSwitch có thể chứa nhiều ECS thuộc những Security Group khác nhau. Ngược lại, Security Group trong VPC có thể áp dụng cho nhiều ECS thuộc những vSwitch khác nhau của cùng VPC, khi cấu hình cho phép.
+A **vSwitch is not a Security Group**: the same vSwitch can host multiple ECS instances belonging to different Security Groups. Conversely, a Security Group in a VPC can apply to ECS instances across different vSwitches in that same VPC when configuration permits.
 
-### 3.2. Quy hoạch CIDR và IP
+### 3.2. CIDR and IP Planning
 
-Ví dụ mô hình hạ tầng học tập:
+Example learning infrastructure layout:
 
-| Thành phần | CIDR minh họa | Vùng / mục đích |
+| Component | Illustrative CIDR | Zone / Purpose |
 | --- | --- | --- |
-| VPC `vpc-learning-prod` | 10.20.0.0/16 | Mạng production |
-| `vsw-app-a` | 10.20.10.0/24 | Zone A, ECS ứng dụng |
-| `vsw-app-b` | 10.20.20.0/24 | Zone B, ECS ứng dụng |
-| `vsw-data-a` | 10.20.30.0/24 | Zone A, hạ tầng dữ liệu hoặc kết nối tương ứng |
-| `vsw-data-b` | 10.20.40.0/24 | Zone B, hạ tầng dữ liệu hoặc kết nối tương ứng |
+| VPC `vpc-learning-prod` | 10.20.0.0/16 | Production network |
+| `vsw-app-a` | 10.20.10.0/24 | Zone A, application ECS |
+| `vsw-app-b` | 10.20.20.0/24 | Zone B, application ECS |
+| `vsw-data-a` | 10.20.30.0/24 | Zone A, data layer or corresponding connectivity |
+| `vsw-data-b` | 10.20.40.0/24 | Zone B, data layer or corresponding connectivity |
 
-Các dải chỉ là ví dụ và phải được điều chỉnh theo VPC hiện có. Khi chọn CIDR cần:
+These ranges are examples and must be adjusted to fit existing VPCs. When choosing CIDRs:
 
-- Bảo đảm subnet nằm trong không gian VPC và **không chồng lấn** với vSwitch khác.
-- Dự trù đủ địa chỉ IP cho **ECS, secondary ENI, khả năng mở rộng và các IP dành riêng của nền tảng**; không giả định toàn bộ số IP của `/24` đều cấp được cho ECS.
-- Chú ý mạng on-premises, VPC khác, CEN, VPN và địa chỉ mạng container để tránh xung đột khi mở rộng.
-- Chọn zone có instance type, disk, load balancer và dịch vụ liên quan đáp ứng yêu cầu.
-- Phân bố ứng dụng qua hai zone khi có mục tiêu chịu lỗi mức zone, đồng thời thiết kế load balancer/backend và cơ sở dữ liệu phù hợp.
+- Ensure subnets fall inside the VPC address space and **do not overlap** with other vSwitches.
+- Reserve sufficient IP addresses for **ECS instances, secondary ENIs, scaling headroom, and platform-reserved IPs**; do not assume all addresses in a `/24` can be assigned to ECS.
+- Account for on-premises networks, peered VPCs, CEN, VPNs, and container network CIDRs to prevent expansion conflicts.
+- Choose zones where required instance types, disks, load balancers, and related services are available.
+- Distribute the application across two zones for zone-level fault tolerance, while designing load balancers/backends and databases accordingly.
 
-**Không có khái niệm “vSwitch public” tuyệt đối chỉ nhờ tên gọi.** Một ECS trong vSwitch có thể có hoặc không có public IP/EIP và đường đi Internet tùy cấu hình network/route/NAT. Không nên suy luận chỉ từ tên `vsw-public` hay `vsw-private`.
+**There is no absolute "public vSwitch" solely by name.** An ECS in a vSwitch may or may not have a public IP/EIP and Internet routing depending on network/route/NAT settings. Never infer behavior solely from names like `vsw-public` or `vsw-private`.
 
-### 3.3. Chọn vSwitch lúc tạo ECS
+### 3.3. Selecting a vSwitch During ECS Creation
 
-Trong ECS console, quy trình điển hình:
+In the ECS console, the typical workflow is:
 
-1. Chọn **region**, loại ECS, image và cấu hình disk.
-2. Ở phần **Network and Security Group**, chọn VPC dự kiến.
-3. Chọn **zone và vSwitch** tương thích, kiểm tra CIDR và IP còn đủ.
-4. Chọn Security Group trong cùng VPC, hoặc tạo mới theo thiết kế.
-5. Cân nhắc không cấp public IP trực tiếp cho ECS ứng dụng nội bộ; dùng load balancer, NAT, đường quản trị phù hợp khi cần.
-6. Chọn **instance RAM role** theo nhu cầu ứng dụng ở phần Advanced Options / Instance Settings nếu tính năng hiển thị.
-7. Hoàn tất cấu hình, tạo máy và kiểm tra lại IP riêng, vSwitch ID, SG và role trên trang chi tiết.
+1. Select the **region**, ECS type, image, and disk configuration.
+2. Under **Network and Security Group**, select the target VPC.
+3. Select a compatible **zone and vSwitch**, verifying CIDR and available IP count.
+4. Select a Security Group in the same VPC, or create one per design.
+5. Consider omitting direct public IPs for internal application ECS instances; use a load balancer, NAT, or approved admin path when needed.
+6. Select the **instance RAM role** under Advanced Options / Instance Settings if displayed.
+7. Complete configuration, create the machine, and verify private IP, vSwitch ID, SG, and role on the instance details page.
 
-Đường dẫn console có thể thay đổi theo giao diện; tên các đối tượng, region/zone, tài khoản và quyền cần đối chiếu tại thời điểm thao tác. Không dùng tài khoản Alibaba Cloud chính để vận hành thường ngày.
+Console navigation paths may change across UI updates; verify resource names, regions/zones, accounts, and permissions at operation time. Do not use the main Alibaba Cloud root account for routine operations.
 
-### 3.4. Thay vSwitch của ECS đã tồn tại
+### 3.4. Changing the vSwitch of an Existing ECS
 
-Đây là thay đổi có rủi ro về mạng. Theo tài liệu Alibaba Cloud cập nhật năm 2026, có cơ chế **chuyển primary ENI sang vSwitch khác trong cùng VPC và cùng zone** khi các điều kiện instance được đáp ứng. Điều này **yêu cầu dừng ECS** và có thể đổi private IP.
+This is a network-impacting change. According to Alibaba Cloud documentation updated in 2026, a mechanism exists to **switch the primary ENI to another vSwitch within the same VPC and same zone** when instance prerequisites are met. This **requires stopping the ECS** and may change the private IP.
 
-Quy trình ở mức vận hành:
+Operational workflow:
 
-1. Ghi nhận instance ID, zone, VPC, vSwitch cũ, primary private IP, EIP/public IP, SG, route phụ thuộc và DNS.
-2. Kiểm tra điều kiện hỗ trợ cho kiểu ECS/image/trạng thái hiện có; xác nhận vSwitch đích **cùng VPC, cùng zone** và còn IP.
-3. Chuẩn bị phương án backup/snapshot, cửa sổ bảo trì, health check và rollback.
-4. Dừng ứng dụng có kiểm soát, **stop ECS** theo yêu cầu công cụ.
-5. Thực hiện **Change vSwitch** hoặc API tương ứng; chọn vSwitch đích và IP mới nếu cần.
-6. Khởi động lại ECS; kiểm tra IP riêng, default gateway, route, SG, DNS, load balancer targets và đường kết nối tới database.
-7. Cập nhật những hệ thống phụ thuộc IP cũ: allowlist, cấu hình ứng dụng, DNS nội bộ, giám sát, firewall và script.
-8. Chạy kiểm thử end-to-end; chỉ hoàn thành khi đã xác nhận các dependency.
+1. Record instance ID, zone, VPC, old vSwitch, primary private IP, EIP/public IP, SG, dependent routes, and DNS.
+2. Check support conditions for the current ECS type/image/state; confirm the target vSwitch is in the **same VPC, same zone**, and has available IPs.
+3. Prepare backup/snapshot, maintenance window, health checks, and rollback plan.
+4. Gracefully stop the application, then **stop the ECS** as required by the tool.
+5. Perform **Change vSwitch** or the corresponding API; choose the target vSwitch and new IP if needed.
+6. Start the ECS; verify private IP, default gateway, routes, SG, DNS, load balancer targets, and database connectivity.
+7. Update systems depending on the old IP: allowlists, application configs, internal DNS, monitoring, firewalls, and scripts.
+8. Run end-to-end tests; mark complete only after verifying all dependencies.
 
-Nếu máy dùng **static IP cấu hình thủ công bên trong OS**, network settings có thể không còn đúng sau khi chuyển subnet. Không mặc định đổi vSwitch là thao tác trực tuyến không gián đoạn.
+If the machine uses a **manually configured static IP inside the OS**, network settings may become invalid after changing subnets. Do not assume changing a vSwitch is an online, zero-downtime operation.
 
-**Chuyển sang zone khác hoặc region khác** là bài toán di chuyển/khôi phục ECS và dữ liệu với điều kiện riêng; không thể coi là một thao tác đổi vSwitch đơn giản. Nếu phải đổi VPC, quy trình khác còn có nhiều giới hạn hơn và cũng yêu cầu dừng máy trong những trường hợp được hỗ trợ.
+**Moving to a different zone or region** is an ECS and data migration/recovery problem with distinct requirements; it cannot be treated as a simple vSwitch change. Changing VPCs has even stricter limitations and also requires stopping the instance in supported scenarios.
 
-## 4. Gắn Security Group: kiểm soát traffic của ECS
+## 4. Attaching a Security Group: Controlling ECS Traffic
 
-### 4.1. Security Group hoạt động ra sao?
+### 4.1. How Does a Security Group Work?
 
-**Security Group** là tường lửa ảo kiểm soát các kết nối **inbound** và **outbound** của ECS/ENI, gồm lưu lượng nội bộ VPC và lưu lượng có đường đi công cộng. Một rule thường xác định:
+A **Security Group** is a virtual firewall controlling **inbound** and **outbound** connections for an ECS/ENI, covering both VPC-internal traffic and traffic over public paths. A rule typically defines:
 
-- **Direction:** Inbound hoặc Outbound.
-- **Protocol:** TCP, UDP, ICMP hoặc kiểu được dịch vụ hỗ trợ.
-- **Port range:** ví dụ TCP 443 hoặc TCP 8080.
-- **Source / Destination:** CIDR hoặc đối tượng được hỗ trợ.
-- **Action:** Allow hoặc Deny.
-- **Priority:** thứ tự ưu tiên khi đánh giá rule, tùy loại SG.
+- **Direction:** Inbound or Outbound.
+- **Protocol:** TCP, UDP, ICMP, or service-supported protocols.
+- **Port range:** e.g., TCP 443 or TCP 8080.
+- **Source / Destination:** CIDR or supported authorization object.
+- **Action:** Allow or Deny.
+- **Priority:** evaluation order of rules, depending on SG type.
 
-Security Group là cơ chế **stateful**: khi một flow được cho phép, lưu lượng phản hồi thuộc phiên đó thường được chấp nhận mà không phải tự viết rule ngược cho từng gói. Nó khác **Network ACL** ở cấp vSwitch, vốn là cơ chế **stateless** và cần xét chiều đi, chiều về độc lập.
+Security Groups are **stateful**: when a flow is permitted, return traffic belonging to that session is normally allowed without writing reverse rules for every packet. This differs from a vSwitch-level **Network ACL**, which is **stateless** and requires explicit rules for both outbound and return directions.
 
-| Đặc điểm | Security Group | Network ACL |
+| Characteristic | Security Group | Network ACL |
 | --- | --- | --- |
-| Điểm áp dụng | ECS/ENI | vSwitch được gắn NACL |
-| Trạng thái kết nối | Stateful | Stateless |
-| Mục đích | Quyền mạng theo vai trò workload | Bộ lọc subnet chung |
-| Phản hồi trên phiên hợp lệ | Được xử lý theo trạng thái phiên | Cần rule phù hợp ở chiều phản hồi |
-| Thay thế RAM policy? | Không | Không |
+| Attachment point | ECS/ENI | Associated vSwitch |
+| Connection tracking | Stateful | Stateless |
+| Purpose | Workload-role network permissions | Coarse subnet-level filter |
+| Return traffic on valid sessions | Handled automatically by session state | Requires explicit rules for return direction |
+| Replaces RAM policy? | No | No |
 
-**Security Group không thay thế firewall trong OS, khả năng xác thực của ứng dụng, TLS hoặc policy quản lý dữ liệu.**
+**Security Groups do not replace OS firewalls, application authentication, TLS, or data access policies.**
 
-### 4.2. Basic và Enterprise Security Group
+### 4.2. Basic and Enterprise Security Groups
 
-Alibaba Cloud có **Basic Security Group** và **Enterprise Security Group** với các quy tắc mặc định/khả năng khác nhau. Khi thiết kế phải xác nhận loại đang sử dụng:
+Alibaba Cloud provides **Basic Security Groups** and **Enterprise Security Groups** with different default rules and capabilities. Confirm which type you are using during design:
 
-- Basic SG có chính sách liên lạc nội bộ cùng group và một số rule mặc định thuận tiện; nếu để nguyên, quyền có thể rộng hơn mong đợi.
-- Enterprise SG thiên về cô lập chặt hơn và có quy tắc mặc định khác; không giả định mọi kết nối outbound đều được phép.
-- Khi gắn nhiều Security Group vào cùng resource/ENI, các group phải **tương thích về loại**; không thể trộn Basic và Enterprise tùy ý.
-- Hành vi đánh giá nhiều rule và Deny/Allow phải theo ưu tiên chính thức; **đừng cộng các Allow bằng trực giác rồi bỏ qua Deny**.
-- Số SG có thể gắn cho một ENI, số rule và các quota thay đổi theo giới hạn sản phẩm. Kiểm tra **Quota Center** trước khi thiết kế lớn.
+- Basic SGs have internal intra-group communication policies and certain convenience defaults; left unchanged, permissions may be broader than intended.
+- Enterprise SGs lean toward stricter isolation with different default rules; do not assume all outbound traffic is allowed.
+- When attaching multiple Security Groups to the same resource/ENI, the groups must be **type-compatible**; Basic and Enterprise groups cannot be mixed arbitrarily.
+- Evaluation of multiple rules and Deny/Allow precedence must follow official priority rules; **do not intuitively sum Allow rules and overlook Deny rules**.
+- Limits on SGs per ENI, rules per SG, and quotas depend on product limits. Check **Quota Center** before large-scale designs.
 
-Một ECS phải có **ít nhất một Security Group**; không thể tạo một ECS hoàn toàn không thuộc SG để “thử cho nhanh”.
+An ECS must belong to **at least one Security Group**; you cannot launch an ECS completely outside any SG to "test quickly."
 
-### 4.3. Thiết kế nhóm cho hệ thống học tập
+### 4.3. Designing Groups for the Learning System
 
-Giả sử một dịch vụ Java/Spring Boot sử dụng HTTP nội bộ **8080** sau một load balancer, database là RDS và tài liệu đặt ở OSS.
+Suppose a Java/Spring Boot service uses internal HTTP **8080** behind a load balancer, with RDS as the database and documents stored in OSS.
 
-| SG / thành phần | Inbound cần thiết | Outbound cần thiết | Ý nghĩa |
+| SG / Component | Required Inbound | Required Outbound | Meaning |
 | --- | --- | --- | --- |
-| SG cho ALB/LB nếu mô hình hỗ trợ liên kết SG | HTTPS 443 từ client được phép | Gọi backend TCP 8080 | Điểm vào ứng dụng |
-| `sg-learning-app` của ECS | TCP 8080 từ nguồn LB được xác định | HTTPS 443 tới endpoint OSS/API, TCP DB tới RDS nếu cần | Không mở trực tiếp 8080 cho Internet |
-| SG quản trị/bastion nếu có | SSH 22 chỉ từ nguồn quản trị phù hợp | SSH tới ECS trong phạm vi được cho phép | Tách đường quản trị |
-| RDS | Áp dụng **IP whitelist/kiểm soát truy cập RDS** phù hợp | Theo sản phẩm | RDS không nhất thiết được quản lý như ECS SG |
+| ALB/LB SG if model supports SG binding | HTTPS 443 from permitted clients | Call backend TCP 8080 | Application entry point |
+| `sg-learning-app` for ECS | TCP 8080 from identified LB sources | HTTPS 443 to OSS/API endpoints, DB TCP to RDS if needed | Do not expose 8080 directly to the Internet |
+| Admin/bastion SG if present | SSH 22 only from approved admin sources | SSH to permitted ECS targets | Separates management plane |
+| RDS | Apply appropriate **RDS IP whitelist/access control** | Per product | RDS is not necessarily governed like an ECS SG |
 
-**Điểm kỹ thuật:** cách xác định “nguồn LB” phụ thuộc sản phẩm load balancer, mode và thiết kế network. Với Basic SG, có thể sử dụng rule tham chiếu SG nếu trường hợp được hỗ trợ; một số loại Enterprise SG không hỗ trợ SG làm authorization object. Khi dùng CIDR, phải xác định **đúng địa chỉ nguồn thực sự** của traffic tới ECS, không mặc định luôn là IP người dùng cuối hay của load balancer.
+**Technical note:** how "LB sources" are identified depends on the load balancer product, mode, and network design. With Basic SGs, SG-referencing rules may be used where supported; some Enterprise SG types do not support SGs as authorization objects. When using CIDRs, identify the **actual source addresses** of traffic reaching the ECS rather than assuming it is always the end-user IP or a single load balancer IP.
 
-### 4.4. Ví dụ rule network tối thiểu
+### 4.4. Example Minimal Network Rules
 
-Giả sử application node phải nhận TCP 8080 chỉ từ subnet chứa các địa chỉ nguồn LB phù hợp, có CIDR **10.20.1.0/24** (minh họa). Quy tắc logic:
+Suppose application nodes must accept TCP 8080 only from the subnet containing appropriate LB source addresses, with CIDR **10.20.1.0/24** (illustrative). Logical policy:
 
 ~~~text
 SG sg-learning-app
   INBOUND:
-    ALLOW TCP 8080 from 10.20.1.0/24    # Chỉ khi đây là CIDR nguồn LB thực tế
-    ALLOW TCP 22   from 10.20.99.10/32  # Chỉ khi quản trị SSH thực sự cần
+    ALLOW TCP 8080 from 10.20.1.0/24    # Only if this is the real LB source CIDR
+    ALLOW TCP 22   from 10.20.99.10/32  # Only if SSH admin access is genuinely required
   OUTBOUND:
-    ALLOW TCP 443  to OSS/service endpoint cần thiết
-    ALLOW TCP 3306 to RDS private address (nếu ứng dụng dùng MySQL)
+    ALLOW TCP 443  to required OSS/service endpoints
+    ALLOW TCP 3306 to RDS private address (if app uses MySQL)
   DEFAULT / OTHER:
     Deny or baseline as configured by SG type; verify explicitly
 ~~~
 
-Đây là **bảng ý định chính sách**, không phải cú pháp CLI hay JSON rule có thể gửi thẳng lên Alibaba Cloud. Port 3306 chỉ là ví dụ MySQL; giao thức database thực tế có thể khác.
+This is a **policy intent table**, not CLI syntax or JSON rules to submit directly to Alibaba Cloud. Port 3306 is just a MySQL example; the actual database port may differ.
 
-Cẩn trọng với inbound `0.0.0.0/0` cho SSH 22, RDP 3389, Redis 6379 hoặc database. Nếu web API phải public, thường đặt ALB hoặc điểm vào phù hợp ở phía trước; cân nhắc TLS, WAF và rate limit theo mức rủi ro.
+Be cautious with `0.0.0.0/0` inbound for SSH 22, RDP 3389, Redis 6379, or databases. If a web API must be public, place an ALB or appropriate entry point in front; consider TLS, WAF, and rate limiting based on risk.
 
-### 4.5. Gắn Security Group trong console
+### 4.5. Attaching a Security Group in the Console
 
-**Lúc tạo ECS:** chọn SG có sẵn cùng VPC hoặc tạo mới ở mục **Network and Security Group**. Đánh giá các rule được console đề xuất trước khi xác nhận; các “quick enable ports” có thể rộng hơn nhu cầu.
+**During ECS creation:** choose an existing SG in the same VPC or create a new one under **Network and Security Group**. Review console-suggested rules before confirming; "quick enable ports" may be broader than required.
 
-**Với ECS đã tạo:**
+**For an existing ECS:**
 
-1. Mở **ECS → Instances**, chọn đúng region/resource group và instance.
-2. Xem phần Security Groups/Networking của instance hoặc trang quản trị SG.
-3. Chọn thêm SG hoặc thay đổi danh sách SG phù hợp với VPC và giới hạn.
-4. Xác nhận **đường quản trị** vẫn hoạt động trước khi bỏ SG cũ.
-5. Thử request hợp lệ và request không được phép; kiểm tra log/network reachability.
-6. Ghi lại thay đổi để có thể audit và rollback.
+1. Open **ECS → Instances**, select the right region/resource group and instance.
+2. Open the instance's Security Groups/Networking tab or the SG management page.
+3. Add an SG or update the SG list within VPC and quota limits.
+4. Confirm **management access** still works before removing the old SG.
+5. Test valid requests and unauthorized requests; check logs and network reachability.
+6. Record the change for auditing and rollback.
 
-Khi thay SG trên instance đang phục vụ, thứ tự an toàn thường là **thêm group mới, kiểm thử, sau đó gỡ group cũ**, nếu điều kiện cho phép. Thay SG/rule có thể làm gián đoạn phiên và đường quản trị; cần đánh giá trước.
+When replacing an SG on a live instance, the safe order is usually **add the new group, test, then remove the old group**, if conditions allow. Changing SGs/rules can interrupt active sessions and management access; evaluate beforehand.
 
-### 4.6. Đường đi của lưu lượng phải được thiết kế ngoài SG
+### 4.6. Traffic Routing Must Be Designed Beyond the SG
 
-Giả sử ECS được phép outbound TCP 443 tới OSS nhưng không có endpoint riêng, NAT/EIP hoặc đường mạng phù hợp. Kết nối vẫn thất bại. Để truy cập dịch vụ cần đồng thời:
+Suppose an ECS allows outbound TCP 443 to OSS, yet lacks a private endpoint, NAT/EIP, or proper network route. The connection will still fail. Accessing a service requires all of the following simultaneously:
 
-- **Route** đến đích (trong VPC, qua NAT, private endpoint hoặc cơ chế mạng được hỗ trợ).
-- **Security Group/NACL** không chặn flow.
-- **DNS** phân giải endpoint thành địa chỉ đúng với đường mạng.
-- **TLS** và protocol tương thích.
-- **RAM policy** và policy tài nguyên cấp quyền với API OSS.
+- **Route** to the destination (within VPC, via NAT, private endpoint, or supported network path).
+- **Security Group/NACL** permitting the flow.
+- **DNS** resolving the endpoint to an address matching that network path.
+- **TLS** and compatible protocol.
+- **RAM policy** and resource policy authorizing the OSS API call.
 
-Ngược lại, instance có EIP không có nghĩa mọi port public đều mở; security group và firewall trong OS vẫn quyết định kết nối.
+Conversely, an instance having an EIP does not mean every public port is open; security groups and OS firewalls still control connectivity.
 
-## 5. Gắn RAM role: cấp quyền cho ứng dụng ECS
+## 5. Attaching a RAM Role: Granting Permissions to the ECS Application
 
-### 5.1. RAM role không phải Security Group
+### 5.1. A RAM Role Is Not a Security Group
 
-**Resource Access Management (RAM)** quản lý danh tính và quyền của các lời gọi Alibaba Cloud API. Với ECS, **instance RAM role** giúp chương trình chạy bên trong máy lấy **Security Token Service (STS) credentials tạm thời** qua **Instance Metadata Service (IMDS)**.
+**Resource Access Management (RAM)** manages identities and permissions for Alibaba Cloud API calls. On ECS, an **instance RAM role** enables programs running inside the machine to obtain **temporary Security Token Service (STS) credentials** via the **Instance Metadata Service (IMDS)**.
 
-Thay vì lưu AccessKey ID/Secret dài hạn trong `application.yml`, file môi trường hoặc Git, ứng dụng dùng credential provider của Alibaba Cloud SDK để lấy credentials từ role đã gắn. Credentials được làm mới theo thời hạn bởi provider phù hợp.
+Instead of storing long-term AccessKey IDs/Secrets in `application.yml`, environment files, or Git, the application uses the Alibaba Cloud SDK's credential provider to fetch credentials from the attached role. Credentials are automatically refreshed before expiration by an appropriate provider.
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| **Trust policy** của role | Quy định principal dịch vụ nào được phép assume role; với instance RAM role dành cho ECS là dịch vụ ECS được tin cậy |
-| **Permission policy** của role | Cho phép/không cho phép hành động đối với tài nguyên Alibaba Cloud, chẳng hạn OSS GetObject |
-| **Attach role to ECS** | Liên kết role với instance để workload trên ECS có thể sử dụng credentials |
-| **IMDS** | Cấp dữ liệu metadata/credentials của instance theo cơ chế bảo vệ được hỗ trợ |
-| **STS credentials** | AccessKey ID/Secret tạm thời và Security Token có thời hạn |
-| **SDK credential provider** | Tự yêu cầu/làm mới credentials, tránh hard-code khóa vào mã |
+| Role **Trust policy** | Specifies which service principal may assume the role; for an ECS instance RAM role, the trusted service is ECS |
+| Role **Permission policy** | Allows/denies actions on Alibaba Cloud resources, such as OSS GetObject |
+| **Attach role to ECS** | Binds the role to the instance so workloads on ECS can use its credentials |
+| **IMDS** | Serves instance metadata/credentials under supported protection modes |
+| **STS credentials** | Temporary AccessKey ID/Secret and Security Token with an expiration time |
+| **SDK credential provider** | Automatically requests/refreshes credentials, avoiding hardcoded keys in code |
 
-Một ECS chỉ có thể gắn **một instance RAM role** tại một thời điểm theo tài liệu hiện hành. Nếu có nhiều nhu cầu API, thiết kế permission policy phù hợp trên role đó; nếu nhiều workload cần mức quyền rất khác nhau, nên cân nhắc tách instance hoặc dùng cơ chế định danh workload chuyên biệt phù hợp với nền tảng.
+An ECS can only have **one instance RAM role** attached at a time per current documentation. If an instance has multiple API requirements, design appropriate permission policies on that role; if multiple workloads need vastly different permissions, consider separating instances or using a platform-supported workload identity mechanism.
 
-### 5.2. Trust policy cho ECS
+### 5.2. Trust Policy for ECS
 
-Role tin cậy Alibaba Cloud service **ECS** có thể dùng trust policy kiểu sau:
+A role trusting the Alibaba Cloud **ECS** service can use a trust policy like:
 
 ~~~json
 {
@@ -259,11 +259,11 @@ Role tin cậy Alibaba Cloud service **ECS** có thể dùng trust policy kiểu
 }
 ~~~
 
-Đây là **chính sách tin cậy**. Nó trả lời **ai được assume role**, chứ không cấp quyền đọc OSS. Để service thực hiện hành động trên OSS, phải gắn permission policy riêng cho role.
+This is a **trust policy**. It answers **who may assume the role**, not whether OSS reads are permitted. To allow the service to act on OSS, attach a separate permission policy to the role.
 
-### 5.3. Permission policy: chỉ đọc một prefix OSS
+### 5.3. Permission Policy: Read-Only Access to One OSS Prefix
 
-Ví dụ bucket OSS riêng tư `learning-files-prod` chứa bài giảng công khai cho backend trong prefix `lessons/`. Role của ứng dụng chỉ cần lấy object:
+Suppose private OSS bucket `learning-files-prod` stores public course materials for the backend under prefix `lessons/`. The application role only needs to retrieve objects:
 
 ~~~json
 {
@@ -280,44 +280,44 @@ Ví dụ bucket OSS riêng tư `learning-files-prod` chứa bài giảng công k
 }
 ~~~
 
-Với policy này, role **không tự có** quyền xóa object, ghi object hoặc quản lý bucket. Nếu ứng dụng cần `ListObjects` hoặc hành động khác, phải xác định API cụ thể và mở thêm đúng quyền/tài nguyên. Khi triển khai thật, cần đối chiếu ARN bucket/prefix, bucket policy, mã hóa KMS và các điều kiện liên quan.
+With this policy, the role **does not** gain permissions to delete objects, write objects, or manage the bucket. If the application needs `ListObjects` or other actions, identify the exact API and grant only the required permissions/resources. In real deployments, verify bucket/prefix ARNs, bucket policies, KMS encryption, and related conditions.
 
-**Ví dụ này không cấp quyền truy cập vào URL cho người học ở tầng nghiệp vụ.** Spring Boot vẫn phải kiểm tra học viên có quyền đối với tài liệu trước khi trả file hoặc cấp link được bảo vệ.
+**This example does not grant URL access to learners at the business layer.** Spring Boot must still verify whether a student is authorized for a document before returning the file or issuing a protected link.
 
-### 5.4. Quy trình tạo và gắn instance RAM role
+### 5.4. Workflow to Create and Attach an Instance RAM Role
 
-**Bước 1 — Tạo role.** Vào **RAM console → Identities → Roles → Create Role**. Chọn trusted principal là **Alibaba Cloud Service**, chọn **ECS** và đặt tên dễ nhận diện, ví dụ `LearningApiEcsRole`.
+**Step 1 — Create the role.** Open **RAM console → Identities → Roles → Create Role**. Choose **Alibaba Cloud Service** as trusted principal, select **ECS**, and give a clear name such as `LearningApiEcsRole`.
 
-**Bước 2 — Gắn policy.** Tạo custom policy đọc OSS theo prefix, gắn vào role. Tránh dùng policy `AdministratorAccess` hoặc `AliyunOSSFullAccess` khi chỉ cần `GetObject`.
+**Step 2 — Attach the policy.** Create a custom policy for reading the OSS prefix and attach it to the role. Avoid `AdministratorAccess` or `AliyunOSSFullAccess` when only `GetObject` is needed.
 
-**Bước 3 — Phân quyền người thao tác.** Quản trị viên gắn role vào ECS cần có quyền ECS phù hợp (chẳng hạn `ecs:AttachInstanceRamRole`) và quyền **`ram:PassRole`** khi áp dụng. Quyền tạo/sửa role/policy cũng phải được kiểm soát riêng; không cấp wildcard nếu không có nhu cầu.
+**Step 3 — Authorize the operator.** An administrator attaching a role to ECS needs appropriate ECS permissions (such as `ecs:AttachInstanceRamRole`) and **`ram:PassRole`** where applicable. Permissions to create/edit roles/policies must also be separately restricted; do not grant wildcards without need.
 
-**Bước 4 — Gắn role vào ECS.** Trong ECS console, chọn instance → **Instance Settings → Attach/Detach RAM Role**, chọn role và xác nhận. Nếu tạo ECS mới, có thể chọn instance RAM role ở phần cấu hình nâng cao.
+**Step 4 — Attach the role to ECS.** In the ECS console, select the instance → **Instance Settings → Attach/Detach RAM Role**, select the role, and confirm. When creating a new ECS, the instance RAM role can be selected under advanced settings.
 
-**Bước 5 — Xác minh.** Kiểm tra ECS details hiển thị role đúng. Trong ECS, dùng SDK/CLI phù hợp để xác minh chương trình nhận credentials tạm thời và gọi được `oss:GetObject` với object đã được cấp quyền.
+**Step 5 — Verify.** Confirm ECS details show the expected role. Inside ECS, use a supported SDK/CLI to verify the program obtains temporary credentials and can call `oss:GetObject` on an authorized object.
 
-**Bước 6 — Thử từ chối.** Dùng API đọc object ngoài prefix hoặc thử một thao tác không được cấp quyền trong môi trường test. Kết quả mong đợi là AccessDenied. Không sử dụng tài nguyên thật của học viên để thử xóa object.
+**Step 6 — Test denial.** Try reading an object outside the prefix or performing an unauthorized action in a test environment. The expected outcome is `AccessDenied`. Never use real student resources to test object deletion.
 
-**Bước 7 — Theo dõi và rà soát.** Kiểm tra ActionTrail/API audit, ứng dụng log mã lỗi/request ID, metadata access và quyền role định kỳ.
+**Step 7 — Monitor and review.** Audit ActionTrail/API logs, application error codes/request IDs, metadata access, and role permissions periodically.
 
-### 5.5. Security hardening mode của instance metadata
+### 5.5. Security Hardening Mode for Instance Metadata
 
-Mặc dù IMDS cung cấp temporary credentials, **SSRF** hoặc lỗi ứng dụng có thể khiến attacker truy cập metadata từ môi trường ECS. Alibaba Cloud hỗ trợ **Security Hardening Mode** cho IMDS, yêu cầu metadata token trước khi đọc thông tin nhạy cảm.
+Although IMDS issues temporary credentials, **SSRF** or application bugs can allow attackers to query metadata from inside the ECS environment. Alibaba Cloud supports **Security Hardening Mode** for IMDS, requiring a metadata token before reading sensitive data.
 
-Với ECS mới, chọn **Metadata Access Mode → Security Hardening Mode** khi image và runtime hỗ trợ. Với ECS đang chạy, cần xác nhận SDK/agent/cloud-init tương thích trước khi thay đổi mode; một số script cũ dùng metadata không token có thể bị lỗi sau khi chuyển.
+For new ECS instances, select **Metadata Access Mode → Security Hardening Mode** when supported by the image and runtime. For running ECS instances, confirm SDK/agent/cloud-init compatibility before switching modes; older scripts using tokenless metadata requests may break after switching.
 
-Khi gọi API, ưu tiên **credential provider hỗ trợ chế độ metadata tăng cường**. Không tự động dump response metadata ra stdout hoặc log. STS credentials vẫn chứa bí mật có khả năng sử dụng cho đến khi hết hạn; cần bảo vệ, không đưa lên dashboard hay ticket.
+When calling APIs, prefer **credential providers supporting hardened metadata mode**. Never dump metadata responses to stdout or logs. STS credentials remain valid secrets until expiration; protect them and keep them out of dashboards and tickets.
 
-### 5.6. Java/Spring Boot dùng credentials của ECS role
+### 5.6. Using ECS Role Credentials in Java/Spring Boot
 
-Trong tài liệu Alibaba Cloud SDK Java, **Credentials library** có kiểu `ecs_ram_role` để nhận credentials từ IMDS. Ví dụ rút gọn phần cấu hình provider:
+In Alibaba Cloud Java SDK documentation, the **Credentials library** supports type `ecs_ram_role` to fetch credentials from IMDS. Abbreviated provider configuration example:
 
 ~~~java
 import com.aliyun.credentials.Client;
 import com.aliyun.credentials.models.Config;
 
-// Minh họa cấu hình credentials; yêu cầu phiên bản thư viện có hỗ trợ
-// chế độ metadata được chọn và API SDK đích phải nhận provider phù hợp.
+// Illustrates credentials configuration; requires a library version supporting
+// the chosen metadata mode, and the target SDK API must accept a compatible provider.
 Config credentialsConfig = new Config();
 credentialsConfig.setType("ecs_ram_role");
 credentialsConfig.setRoleName("LearningApiEcsRole");
@@ -325,46 +325,46 @@ credentialsConfig.setDisableIMDSv1(true);
 
 Client credentialsClient = new Client(credentialsConfig);
 
-// Truyền provider/credentialsClient qua adapter được SDK OSS/OpenAPI
-// đang dùng hỗ trợ. Không gọi getAccessKeySecret() để ghi ra log.
+// Pass provider/credentialsClient via an adapter supported by the active OSS/OpenAPI SDK.
+// Never call getAccessKeySecret() to log it.
 ~~~
 
-Đây là đoạn **minh họa cách tạo credentials client**, chưa phải chương trình tải OSS có thể biên dịch/triển khai độc lập. Dependency, version và cách kết nối credentials provider với OSS SDK có thể khác giữa thế hệ SDK. Tham khảo tài liệu chính thức và tích hợp provider phù hợp phiên bản thực tế.
+This snippet **illustrates creating a credentials client** and is not a standalone compilable/deployable OSS download program. Dependencies, versions, and how the credentials provider integrates with the OSS SDK vary across SDK generations. Consult official documentation and integrate the provider matching your actual version.
 
-Với **Alibaba Cloud CLI** chạy trên ECS, một cách cấu hình role thay AccessKey dài hạn (theo phiên bản CLI hỗ trợ) là:
+With the **Alibaba Cloud CLI** running inside an ECS, one way to configure role-based auth instead of long-term AccessKeys (per supported CLI version) is:
 
 ~~~bash
-# Thực hiện bên trong ECS đã gắn RAM role và đã cài CLI phù hợp.
+# Run inside an ECS with an attached RAM role and compatible CLI installed.
 aliyun configure --profile learning-ecs-role --mode EcsRamRole
 
-# Chọn profile khi sử dụng API đọc được cấp quyền.
-# Không đưa AccessKey hoặc STS token vào dòng lệnh hay nhật ký.
+# Select the profile when calling authorized read APIs.
+# Never pass AccessKeys or STS tokens on the command line or in logs.
 ~~~
 
-Không chạy cơ chế `EcsRamRole` trên laptop không có metadata ECS rồi kết luận role lỗi. Máy cục bộ cần một cơ chế đăng nhập phát triển phù hợp, ví dụ SSO/STS theo chính sách tổ chức.
+Do not run `EcsRamRole` on a laptop lacking ECS metadata and conclude the role is broken. Local development machines require an appropriate local authentication method, such as SSO/STS per organizational policy.
 
-### 5.7. Không nhầm role cho workload với role cho người quản trị
+### 5.7. Do Not Confuse Workload Roles with Administrator Roles
 
-Role gắn ECS được dùng cho **ứng dụng chạy trong ECS gọi Alibaba Cloud API**. Việc một kỹ sư được phép truy cập console, tạo ECS, sửa SG hoặc SSH vào máy là **một cơ chế danh tính/quyền riêng**. Cấp role cho ECS không tự cấp quyền console cho kỹ sư, cũng không tự mở SSH vào máy.
+A role attached to an ECS is for **applications inside the ECS calling Alibaba Cloud APIs**. An engineer's permission to access the console, create ECS instances, edit SGs, or SSH into machines is **a separate identity/permission mechanism**. Attaching a role to an ECS does not grant console rights to engineers, nor does it open SSH into the server.
 
-## 6. Thực hành tổng hợp: triển khai API Spring Boot có OSS
+## 6. Integrated Practice: Deploying a Spring Boot API with OSS
 
-### 6.1. Đề bài
+### 6.1. Problem Statement
 
-Nhóm xây dựng API phục vụ nội dung học tập:
+A team builds an API serving learning content:
 
-- Application chạy trên hai ECS ở **Zone A** và **Zone B** của cùng region.
-- Người dùng truy cập HTTPS qua load balancer; backend dùng TCP 8080.
-- API cần đọc các file trong **OSS prefix `lessons/`** và kết nối cơ sở dữ liệu quản lý ở địa chỉ riêng.
-- ECS không được mở SSH, RDP hoặc cổng Spring Boot trực tiếp cho toàn Internet.
-- Ứng dụng dùng **RAM role** thay AccessKey lưu trong file.
-- Có giám sát kết nối, quyền và tài nguyên để kiểm soát chi phí khi mở rộng.
+- The application runs on two ECS instances in **Zone A** and **Zone B** of the same region.
+- Users connect over HTTPS through a load balancer; the backend listens on TCP 8080.
+- The API needs to read files in **OSS prefix `lessons/`** and connect to a managed database at a private address.
+- ECS instances must not expose SSH, RDP, or the Spring Boot port directly to the entire Internet.
+- The application uses a **RAM role** instead of AccessKeys saved in files.
+- Connectivity, permissions, and resources are monitored to control scaling costs.
 
-### 6.2. Sơ đồ mục tiêu
+### 6.2. Target Architecture Diagram
 
 ~~~mermaid
 flowchart TB
-    USER["Học viên"] -->|"HTTPS 443"| ALB["ALB / Entry HTTPS"]
+    USER["Learners"] -->|"HTTPS 443"| ALB["ALB / HTTPS Entry"]
     subgraph VPC["VPC 10.20.0.0/16"]
       subgraph A["Zone A / vsw-app-a 10.20.10.0/24"]
         ECS1["ECS app-a<br/>SG sg-learning-app"]
@@ -372,158 +372,158 @@ flowchart TB
       subgraph B["Zone B / vsw-app-b 10.20.20.0/24"]
         ECS2["ECS app-b<br/>SG sg-learning-app"]
       end
-      ALB -->|"HTTP 8080, nguồn được phép"| ECS1
-      ALB -->|"HTTP 8080, nguồn được phép"| ECS2
+      ALB -->|"HTTP 8080, authorized source"| ECS1
+      ALB -->|"HTTP 8080, authorized source"| ECS2
       ECS1 -->|"Private DB traffic"| DB[("RDS private address")]
       ECS2 -->|"Private DB traffic"| DB
     end
     ECS1 -->|"HTTPS / SDK"| OSS[("OSS lessons/*")]
     ECS2 -->|"HTTPS / SDK"| OSS
-    ROLE["RAM role: LearningApiEcsRole<br/>oss:GetObject lessons/*"] -. "Gắn vào từng ECS" .-> ECS1
-    ROLE -. "Gắn vào từng ECS" .-> ECS2
+    ROLE["RAM role: LearningApiEcsRole<br/>oss:GetObject lessons/*"] -. "Attach to each ECS" .-> ECS1
+    ROLE -. "Attach to each ECS" .-> ECS2
     AUDIT["Monitoring / audit"] -.-> ECS1
     AUDIT -.-> ECS2
 ~~~
 
-**Hai ECS dùng cùng role** chỉ hợp lý khi chúng thực hiện cùng loại công việc và cần cùng tập quyền. Nếu một ECS chỉ phục vụ web còn ECS khác xử lý dữ liệu nhạy cảm, cân nhắc dùng role riêng và tách workload/instance theo ranh giới bảo mật.
+**Two ECS instances sharing the same role** makes sense only when they perform the same type of work and need the exact same permission set. If one ECS serves web traffic while another processes sensitive data, consider separate roles and isolate workloads/instances along security boundaries.
 
-### 6.3. Bảng cấu hình mẫu
+### 6.3. Sample Configuration Table
 
-| Thuộc tính | Giá trị ví dụ | Kiểm tra |
+| Attribute | Example Value | Verification |
 | --- | --- | --- |
-| Region | Một region phù hợp người dùng và dịch vụ | ECS/OSS/RDS hỗ trợ đúng region |
-| VPC | `10.20.0.0/16` | Không xung đột với mạng kết nối khác |
-| ECS A | Zone A, `vsw-app-a` | Nhận IP `10.20.10.x` |
-| ECS B | Zone B, `vsw-app-b` | Nhận IP `10.20.20.x` |
-| ECS SG | `sg-learning-app` | Cùng VPC, rule không phơi cổng quản trị |
-| Inbound API | TCP 8080 từ nguồn LB phù hợp | Không mở 0.0.0.0/0 |
-| Outbound OSS | TCP 443 tới endpoint hợp lệ | Có đường mạng, DNS và quyền RAM |
-| Outbound DB | Port DB chỉ tới private endpoint | RDS whitelist và TLS khi cần |
-| RAM role | `LearningApiEcsRole` | Trust ECS và policy GetObject |
-| Metadata mode | Security Hardening Mode khi tương thích | SDK nhận token/credentials |
-| Observability | CloudMonitor, application logs, ActionTrail | Theo dõi latency, lỗi và thay đổi policy |
+| Region | A region matching users and services | ECS/OSS/RDS supported in the region |
+| VPC | `10.20.0.0/16` | Non-overlapping with connected networks |
+| ECS A | Zone A, `vsw-app-a` | Receives IP `10.20.10.x` |
+| ECS B | Zone B, `vsw-app-b` | Receives IP `10.20.20.x` |
+| ECS SG | `sg-learning-app` | Same VPC; rules do not expose admin ports |
+| Inbound API | TCP 8080 from valid LB source | Do not open `0.0.0.0/0` |
+| Outbound OSS | TCP 443 to valid endpoint | Valid network path, DNS, and RAM permissions |
+| Outbound DB | DB port only to private endpoint | RDS whitelist and TLS when needed |
+| RAM role | `LearningApiEcsRole` | Trusts ECS with `GetObject` policy |
+| Metadata mode | Security Hardening Mode when compatible | SDK accepts tokens/credentials |
+| Observability | CloudMonitor, application logs, ActionTrail | Track latency, errors, and policy changes |
 
-Tất cả tên tài nguyên, địa chỉ và mục tiêu chỉ là **dữ liệu thực hành**, không phải tài nguyên hiện có.
+All resource names, addresses, and targets are **practice data**, not existing live resources.
 
-### 6.4. Thực hiện từng bước
+### 6.4. Step-by-Step Execution
 
-**Bước 1 — Tạo hoặc chọn VPC/vSwitch.** Tạo VPC theo CIDR dự kiến nếu chưa có. Tạo `vsw-app-a`, `vsw-app-b` ở hai zone có đủ IP và dịch vụ liên quan.
+**Step 1 — Create or select VPC/vSwitches.** Create the VPC per planned CIDR if not yet present. Create `vsw-app-a` and `vsw-app-b` in two zones with sufficient IPs and supported services.
 
-**Bước 2 — Tạo Security Group.** Tạo SG cùng VPC, gắn nhãn owner/environment. Thêm inbound TCP 8080 từ địa chỉ nguồn LB thực tế và outbound cần thiết. Nếu phải có SSH, cho từ Bastion/VPN/Workbench theo mô hình được cấp phép, không từ toàn Internet.
+**Step 2 — Create the Security Group.** Create the SG in the same VPC with owner/environment tags. Add inbound TCP 8080 from the actual LB source addresses and required outbound rules. If SSH is required, allow only from Bastion/VPN/Workbench per approved model, never from the entire Internet.
 
-**Bước 3 — Tạo RAM role.** RAM console tạo role tin cậy ECS; gắn custom policy chỉ cho phép đọc prefix OSS cần thiết. Người triển khai có quyền `ram:PassRole` tương ứng.
+**Step 3 — Create the RAM role.** In RAM console, create a role trusting ECS; attach a custom policy allowing reads only on the required OSS prefix. The deployer requires corresponding `ram:PassRole` permission.
 
-**Bước 4 — Tạo hai ECS.** Chọn vSwitch đúng zone, Security Group đúng VPC và gắn role. Bật chế độ bảo vệ metadata khi tương thích. Chọn image, CPU/RAM và disk theo tải; không cần EIP nếu máy chỉ phục vụ traffic qua đường nội bộ và có đường cần thiết cho update/OSS.
+**Step 4 — Create two ECS instances.** Select zone-appropriate vSwitches, VPC-matched Security Group, and attach the role. Enable metadata protection mode when compatible. Choose image, CPU/RAM, and disks per load; omit EIPs if instances only serve internal traffic and have required paths for updates/OSS.
 
-**Bước 5 — Triển khai Spring Boot.** Chạy service trên `0.0.0.0:8080` hoặc interface phù hợp, nhưng chỉ sau SG/OS firewall và đường LB được thiết kế. Cấu hình readiness/health endpoint chỉ cho các nguồn kiểm tra đã cấp quyền. Không nhúng Alibaba Cloud AccessKey vào `application.yml`.
+**Step 5 — Deploy Spring Boot.** Bind the service on `0.0.0.0:8080` or an appropriate interface, protected behind the designed SG/OS firewall and LB path. Restrict readiness/health endpoints to authorized probes. Do not embed Alibaba Cloud AccessKeys in `application.yml`.
 
-**Bước 6 — Kết nối database/OSS.** Dùng private endpoint RDS và whitelist tương ứng; với OSS dùng SDK và credential provider của RAM role. Nếu không có EIP, bảo đảm đường mạng tới các endpoint cần dùng (ví dụ network route, NAT hoặc endpoint riêng phù hợp).
+**Step 6 — Connect database/OSS.** Use the RDS private endpoint and matching whitelist; for OSS, use the SDK with the RAM role credentials provider. Without an EIP, ensure proper network paths to needed endpoints (such as routes, NAT, or private endpoints).
 
-**Bước 7 — Đăng ký ECS vào load balancer.** Chọn server group, backend port và health check. Đo đường request qua LB ở cả hai zone, bật HTTPS ở điểm kết thúc TLS thích hợp.
+**Step 7 — Register ECS in the load balancer.** Select server group, backend port, and health checks. Test request routing through the LB across both zones, terminating HTTPS at the appropriate TLS endpoint.
 
-**Bước 8 — Xác minh được phép/bị từ chối.** Kiểm tra request hợp lệ tới ECS từ LB, thử truy cập backend từ nguồn không có quyền, thử OSS GetObject đúng prefix và một hành động OSS ngoài phạm vi.
+**Step 8 — Verify Allow/Deny behavior.** Test valid requests to ECS via LB, attempt backend access from an unauthorized source, test `oss:GetObject` on the permitted prefix, and test an out-of-scope OSS action.
 
-**Bước 9 — Quan sát và kiểm soát chi phí.** Thu chỉ số ECS CPU/memory/disk/network, log Spring Boot, LB 4xx/5xx/health, audit thay SG/role, đồng thời rà soát hóa đơn ECS/disk/EIP/NAT/data transfer/monitoring.
+**Step 9 — Observe and control costs.** Collect ECS CPU/memory/disk/network metrics, Spring Boot logs, LB 4xx/5xx/health, audit SG/role edits, and review ECS/disk/EIP/NAT/data transfer/monitoring bills.
 
-### 6.5. Ví dụ kiểm tra từ một ECS kiểm thử
+### 6.5. Example Check from a Test ECS
 
-Khi có một **máy kiểm thử được cấp quyền trong VPC** và service đã chạy:
+From an **authorized test machine inside the VPC** once the service is running:
 
 ~~~bash
-# Dùng IP riêng của ECS backend đúng với môi trường bài thực hành.
-# Test này chỉ thích hợp từ nguồn đã được SG cho phép.
+# Use the actual backend ECS private IP from your lab environment.
+# This test is only valid from a source allowed by the SG.
 curl --fail --silent --show-error --connect-timeout 3 --max-time 10 \
   http://10.20.10.15:8080/actuator/health/readiness
 
-# Kiểm tra phân giải DNS của endpoint cần truy cập.
-# Tên sau là ví dụ; thay bằng endpoint thật được cấp.
+# Check DNS resolution for the target endpoint.
+# The name below is an example; replace with your provisioned endpoint.
 nslookup oss-endpoint.example.com
 ~~~
 
-**Lưu ý:** Endpoint `/actuator/health/readiness` cần được bật và giới hạn quyền truy cập trong Spring Boot. Một kết quả 200 chứng minh ứng dụng có phản hồi từ đường kiểm thử, không chứng minh mọi lớp bảo mật đã đúng.
+**Note:** `/actuator/health/readiness` must be enabled and access-controlled in Spring Boot. A `200` result proves the app responds over the test path, not that every security layer is correct.
 
-Từ một ECS **không được SG cho phép**, kiểm tra cùng cổng trong môi trường thử nghiệm. Không dùng lỗi timeout riêng lẻ để kết luận SG là nguyên nhân, vì route, NACL, OS firewall hoặc service chưa chạy có thể tạo triệu chứng tương tự.
+From an ECS **not permitted by the SG**, test the same port in the test environment. Do not rely on a timeout alone to conclude the SG blocked it, because routing, NACLs, OS firewalls, or a stopped service can produce similar symptoms.
 
-## 7. Kiểm thử quyền và kết nối có hệ thống
+## 7. Systematic Permission and Connectivity Testing
 
-### 7.1. Ma trận kiểm thử
+### 7.1. Test Matrix
 
-| Tình huống | Điều kiện | Kết quả kỳ vọng | Lớp xác minh |
+| Scenario | Condition | Expected Result | Layer Verified |
 | --- | --- | --- | --- |
-| Client gọi API qua LB | HTTPS 443, token hợp lệ | Thành công | TLS, LB, app |
-| LB gọi ECS app-a/app-b | Port 8080 từ nguồn LB đúng | Backend healthy | SG, OS, app |
-| Máy lạ gọi trực tiếp backend | Nguồn ngoài phạm vi SG | Bị chặn | SG/NACL/OS |
-| ECS đọc OSS `lessons/chapter-01.pdf` | Role và policy đúng | Thành công | Network + RAM + OSS |
-| ECS đọc OSS ngoài prefix | Role chỉ có policy ví dụ | AccessDenied | RAM/resource policy |
-| ECS thử xóa object | Role không có DeleteObject | AccessDenied | RAM |
-| ECS kết nối RDS private | Route, SG egress, RDS whitelist đúng | Thành công | Network + DB |
-| ECS không có route tới OSS | Role vẫn có GetObject | Network timeout/unreachable | Network |
-| Role không gắn hoặc provider không nhận token | Đường mạng vẫn bình thường | Lỗi credentials/authentication | IMDS/STS |
-| Thay vSwitch khi stopped | IP riêng có thể thay đổi | Sau khởi động kiểm tra lại kết nối | Network/config |
-| Gỡ SG cũ nhưng không giữ đường quản trị | SSH/health có thể mất | Phải có rollback/recovery | Vận hành |
+| Client calls API via LB | HTTPS 443, valid token | Succeeds | TLS, LB, app |
+| LB calls ECS app-a/app-b | Port 8080 from valid LB source | Backend healthy | SG, OS, app |
+| Unknown host calls backend directly | Source outside SG scope | Blocked | SG/NACL/OS |
+| ECS reads OSS `lessons/chapter-01.pdf` | Valid role and policy | Succeeds | Network + RAM + OSS |
+| ECS reads OSS outside prefix | Role has only example policy | `AccessDenied` | RAM/resource policy |
+| ECS attempts object deletion | Role lacks `DeleteObject` | `AccessDenied` | RAM |
+| ECS connects to private RDS | Route, SG egress, RDS whitelist valid | Succeeds | Network + DB |
+| ECS lacks route to OSS | Role still has `GetObject` | Network timeout/unreachable | Network |
+| Role unattached or provider fails token | Network path still works | Credentials/authentication error | IMDS/STS |
+| Change vSwitch while stopped | Private IP may change | Re-verify connectivity after startup | Network/config |
+| Remove old SG without keeping admin path | SSH/health may break | Must have rollback/recovery | Operations |
 
-Mỗi bài kiểm thử cần ghi **nguồn, đích, port, protocol, thời điểm, tài nguyên, action và kết quả**. Với phép thử API, không ghi token hoặc AccessKey Secret vào log.
+Every test should log **source, destination, port, protocol, timestamp, resource, action, and result**. Never log tokens or AccessKey Secrets during API tests.
 
-### 7.2. Tách lỗi theo tầng
+### 7.2. Isolating Errors by Layer
 
-**Triệu chứng: HTTP request đến Spring Boot timeout.**
+**Symptom: HTTP requests to Spring Boot time out.**
 
-Kiểm tra theo thứ tự: instance Running, địa chỉ private IP đúng, ứng dụng đang listen port 8080, health check, route, security group ingress/egress, NACL và firewall trong hệ điều hành, cuối cùng load balancer target health.
+Check in order: instance Running, correct private IP, app listening on port 8080, health checks, routes, security group ingress/egress, NACLs, OS firewall, and finally load balancer target health.
 
-**Triệu chứng: Spring Boot gọi OSS trả `AccessDenied`.**
+**Symptom: Spring Boot calls to OSS return `AccessDenied`.**
 
-Đường mạng có thể thông. Kiểm tra role được gắn chưa, SDK đang dùng principal nào, policy `oss:GetObject` có đúng resource, bucket policy và điều kiện khác không. Đừng cấp quyền admin chỉ để thử sửa lỗi.
+The network path is likely open. Check whether the role is attached, which principal the SDK uses, whether the `oss:GetObject` policy specifies the right resource, bucket policies, and conditions. Do not attach admin permissions just to troubleshoot.
 
-**Triệu chứng: SDK báo thiếu credentials.**
+**Symptom: SDK reports missing credentials.**
 
-Kiểm tra instance role, metadata access mode, Credentials library/SDK tương thích IMDS hardening, biến môi trường hoặc cấu hình khác có đang ưu tiên AccessKey cũ không. Không in STS token trong log để “debug”.
+Check instance role, metadata access mode, Credentials library/SDK compatibility with IMDS hardening, and whether environment variables or other configs take precedence with an old AccessKey. Never print STS tokens in logs to "debug."
 
-**Triệu chứng: RDS kết nối không được.**
+**Symptom: Cannot connect to RDS.**
 
-Kiểm tra private endpoint, port, DNS, SG outbound, NACL, RDS whitelist và tình trạng DB. **RAM role cho OSS không mở cổng DB.**
+Check private endpoint, port, DNS, SG outbound, NACLs, RDS whitelist, and DB health. **A RAM role for OSS does not open database ports.**
 
-### 7.3. Dùng công cụ kiểm tra đường mạng
+### 7.3. Using Network Path Analysis Tools
 
-Nếu Alibaba Cloud **Network Intelligence Service (NIS) Reachability Analyzer** được hỗ trợ trong cấu hình, có thể phân tích route, SG và NACL để tìm thành phần chặn. Đây là công cụ phân tích cấu hình, **không phải phép đo data plane**. Vẫn cần gửi request TCP/HTTPS thực tế và xem service logs.
+If **Alibaba Cloud Network Intelligence Service (NIS) Reachability Analyzer** is supported in your configuration, it can analyze routes, SGs, and NACLs to locate blocking components. This is a configuration analysis tool, **not a data-plane measurement**. You still need to send real TCP/HTTPS requests and inspect service logs.
 
-Với CloudMonitor, ứng dụng Java có thể ghi p95/p99 HTTP latency, error rate, CPU, disk, network throughput và số lần truy cập OSS thất bại. Dùng ActionTrail để theo dõi các thay đổi quyền SG, role và những thao tác quản trị được hỗ trợ.
+With CloudMonitor, the Java app can track p95/p99 HTTP latency, error rate, CPU, disk, network throughput, and failed OSS call counts. Use ActionTrail to track changes to SGs, roles, and supported administrative actions.
 
-## 8. Thay đổi cấu hình trên ECS đã chạy và rollback
+## 8. Changing Configuration on a Running ECS and Rollback
 
-### 8.1. Bảng mức độ thay đổi
+### 8.1. Impact Matrix of Changes
 
-| Thao tác | Thay đổi gì? | Mức ảnh hưởng cần dự tính |
+| Operation | What Changes? | Impact to Anticipate |
 | --- | --- | --- |
-| Thêm/sửa rule Security Group | Quyền traffic vào/ra | Có hiệu lực trên đường mạng; có thể làm mất kết nối nếu sai |
-| Gắn thêm/bỏ Security Group | Tập rule áp dụng cho ECS/ENI | Có nguy cơ chặn luồng đang dùng, đặc biệt SSH và health |
-| Gắn/thay instance RAM role | Danh tính cloud API của workload | Credential provider và các phiên token có thể chịu ảnh hưởng |
-| Sửa permission policy của role | Quyền thực hiện API | API có thể bị từ chối; kiểm tra propagation, credential/phiên |
-| Thay vSwitch cùng VPC/zone | Primary ENI và private IP | Yêu cầu stop, có gián đoạn và thay đổi phụ thuộc IP |
-| Thay VPC | Ranh giới mạng của ECS | Yêu cầu stop và điều kiện giới hạn riêng; phải lập kế hoạch di chuyển |
-| Thay Security Hardening Mode | Cách truy cập IMDS | SDK/script cũ có thể lỗi metadata nếu chưa tương thích |
+| Add/modify Security Group rule | Inbound/outbound traffic rules | Takes effect on the network path; mistakes can sever connections |
+| Attach/detach Security Group | Set of rules applied to ECS/ENI | Risk of blocking active flows, especially SSH and health checks |
+| Attach/replace instance RAM role | Cloud API identity of workload | Credential provider and active token sessions may be affected |
+| Edit role permission policy | API action permissions | APIs may be denied; check propagation and credential/session behavior |
+| Change vSwitch (same VPC/zone) | Primary ENI and private IP | Requires stop, causes downtime, and breaks IP dependencies |
+| Change VPC | Network boundary of ECS | Requires stop and strict limitations; requires migration planning |
+| Change Security Hardening Mode | How IMDS is accessed | Legacy SDKs/scripts may fail metadata calls if incompatible |
 
-### 8.2. Ví dụ quy trình thay Security Group an toàn
+### 8.2. Example Safe Security Group Replacement Workflow
 
-Một instance đang ở `sg-old` và cần sang `sg-learning-app`:
+An instance currently uses `sg-old` and needs to move to `sg-learning-app`:
 
-1. Kiểm kê toàn bộ lưu lượng đang được cho phép, gồm SSH/Workbench/VPN, LB health check, RDS, OSS và các agent giám sát.
-2. Tạo rule của SG mới, kiểm tra type, VPC, priority, Deny và baseline defaults.
-3. **Thêm SG mới trước**, nếu số lượng group và loại phù hợp; quan sát các kết nối cần thiết.
-4. Thực hiện phép thử từ nguồn được phép và bị chặn; bảo đảm không có quyền public ngoài dự kiến.
-5. Gỡ SG cũ sau khi xác nhận luồng chính và đường quản trị được bảo toàn.
-6. Theo dõi lỗi mới, ghi audit và rollback bằng cách gắn lại SG trước nếu có thể.
+1. Inventory all currently permitted traffic, including SSH/Workbench/VPN, LB health checks, RDS, OSS, and monitoring agents.
+2. Author the new SG rules; verify type, VPC, priority, Deny rules, and baseline defaults.
+3. **Add the new SG first**, if group count and type compatibility allow; observe required connections.
+4. Test from both permitted and blocked sources; confirm no unintended public access exists.
+5. Detach the old SG after confirming main traffic flows and management paths remain intact.
+6. Monitor for new errors, record audit logs, and roll back by re-attaching the prior SG if possible.
 
-Lưu ý trạng thái phiên đang mở có thể tồn tại một thời gian; muốn chứng minh rule mới hiệu lực cần thử **kết nối mới**, không chỉ dùng lại một TCP session cũ.
+Note that existing open session states may linger briefly; to prove a new rule works, test a **new connection**, not just a previously open TCP session.
 
-### 8.3. Ví dụ thu hồi quyền RAM role
+### 8.3. Example Revoking RAM Role Permissions
 
-Nếu ứng dụng không cần đọc OSS nữa, hãy gỡ hoặc thu hẹp `oss:GetObject` trên role sau khi xác định consumer và kiểm thử. Nếu chuyển sang role khác, gỡ/đổi role theo quy trình ECS, cập nhật/refresh credential provider và giám sát lỗi.
+If an application no longer needs to read OSS, remove or narrow `oss:GetObject` on the role after identifying consumers and testing. When switching roles, detach/replace per ECS workflow, update/refresh the credential provider, and monitor for errors.
 
-**Không mặc định** thay trust policy hoặc detach role sẽ lập tức làm vô hiệu mọi temporary credential đã cấp. Hãy tính tới thời hạn phiên, quyền còn hiệu lực và các biện pháp giới hạn khác theo cơ chế dịch vụ.
+**Do not assume** modifying a trust policy or detaching a role immediately invalidates every previously issued temporary credential. Account for session lifetimes, lingering permissions, and additional service-level controls.
 
-### 8.4. Ví dụ migration vSwitch và danh mục phụ thuộc
+### 8.4. Example vSwitch Migration and Dependency Checklist
 
-Trước một lần đổi vSwitch của ECS đã chạy, lưu checklist:
+Before changing the vSwitch of a running ECS, record a checklist:
 
 ~~~yaml
 migrationPlan:
@@ -549,130 +549,130 @@ migrationPlan:
     - "API SLO within target"
 ~~~
 
-Đây là mẫu **kế hoạch kiểm soát thay đổi**, không phải đầu vào API ECS có thể chạy trực tiếp. Khi di chuyển cần đối chiếu các điều kiện sản phẩm về primary ENI, public IP và ràng buộc với load balancer/dịch vụ khác.
+This is a **change-control plan template**, not a directly executable ECS API input. During migration, verify product conditions regarding primary ENI, public IP, and constraints with load balancers/other services.
 
-## 9. Mở rộng, bảo mật và vận hành lâu dài
+## 9. Scaling, Security, and Long-Term Operations
 
-### 9.1. Hai zone chỉ hiệu quả khi đầy đủ các lớp
+### 9.1. Dual-Zone Works Only When All Layers Are Covered
 
-Hai ECS ở hai vSwitch thuộc hai zone giúp giảm phụ thuộc vào một zone, nhưng hệ thống vẫn có thể ngừng nếu:
+Two ECS instances in two vSwitches across two zones reduce single-zone dependency, yet the system can still fail if:
 
-- Load balancer chỉ chuyển traffic tới một backend.
-- Database phụ thuộc một instance/zone không có HA phù hợp.
-- Cả hai ECS đều dùng một cấu hình sai, image lỗi hoặc RAM role thiếu quyền.
-- DNS, chứng chỉ hoặc đường tới OSS bị hỏng.
-- Auto Scaling không có đủ IP vSwitch hoặc quota ECS cho peak traffic.
+- The load balancer sends traffic to only one backend.
+- The database depends on a single non-HA instance/zone.
+- Both ECS instances share a misconfiguration, broken image, or under-privileged RAM role.
+- DNS, certificates, or paths to OSS fail.
+- Auto Scaling lacks sufficient vSwitch IPs or ECS quota at peak traffic.
 
-Cần thiết kế **Auto Scaling group** hoặc quy trình mở rộng với đúng danh sách vSwitch, Security Group và instance RAM role trong launch template/cấu hình tạo instance. Kiểm tra quota IP, instance family, disk và năng lực theo zone trước khi dựa vào scale-out.
+Design the **Auto Scaling group** or scaling workflow with the exact list of vSwitches, Security Groups, and instance RAM role in the launch template/scaling configuration. Verify IP quotas, instance families, disks, and zone capacity before relying on scale-out.
 
-### 9.2. Quyền tối thiểu cho từng tầng
+### 9.2. Least Privilege Across Every Layer
 
-- **ECS operator:** chỉ được xem/sửa những instance, vSwitch, SG hoặc role trong phạm vi công việc. Quyền gắn role cần được kiểm soát vì có thể trở thành đường leo thang quyền.
-- **ECS workload:** role chỉ có API permissions cần thiết, ví dụ đọc một prefix OSS; dùng STS credentials.
-- **Network security:** SG/NACL và đường LB cho đúng service, không mở SSH hoặc API backend công khai không cần thiết.
-- **Application security:** TLS và xác thực/ủy quyền nghiệp vụ; một máy ở cùng VPC chưa đủ để được xem dữ liệu học viên.
-- **Data security:** RDS private access, whitelist, mã hóa dữ liệu, backup/restore và chính sách phân quyền DB.
-- **Audit:** kiểm tra sự kiện thay đổi network/role, đăng nhập quản trị và lưu trữ log theo quyền.
+- **ECS operator:** allowed to view/modify only scoped instances, vSwitches, SGs, or roles. Role attachment permissions must be tightly controlled since they can become privilege escalation paths.
+- **ECS workload:** role holds only required API permissions, e.g., reading a single OSS prefix; uses STS credentials.
+- **Network security:** SGs/NACLs and LB paths scoped per service; no unnecessary public SSH or backend APIs.
+- **Application security:** TLS and business authentication/authorization; being in the same VPC does not entitle a machine to read student data.
+- **Data security:** RDS private access, whitelists, data encryption, backups/restores, and DB authorization policies.
+- **Audit:** monitor network/role change events, admin logins, and retain logs per access policy.
 
-### 9.3. Giám sát và chi phí
+### 9.3. Monitoring and Cost
 
-| Thành phần | Metric / chi phí liên quan | Mục tiêu |
+| Component | Related Metrics / Costs | Goal |
 | --- | --- | --- |
-| ECS | CPU, RAM, disk IOPS, network, instance hours | Tránh chọn instance quá lớn hoặc thiếu năng lực |
-| vSwitch | IP còn lại, zone availability | Tránh mở rộng thất bại vì hết IP |
-| Security Group | Rule change audit, kết nối bị chặn, lỗi health | Phát hiện sai cấu hình và thay đổi không dự kiến |
-| RAM role | STS credential errors, AccessDenied, thao tác policy | Phát hiện quyền quá rộng hoặc thiếu quyền |
-| OSS | API request, storage, transfer, error rate | Theo dõi nhu cầu đọc tài liệu |
-| RDS | Connections, latency, CPU, data transfer | Đảm bảo tính ổn định của tầng dữ liệu |
-| EIP/NAT/LB | Băng thông, lưu lượng, giờ hoạt động | Kiểm soát phí mạng và khả năng chịu tải |
-| Logs/metrics | Dung lượng lưu trữ, retention, query | Cân bằng giám sát với chi phí |
+| ECS | CPU, RAM, disk IOPS, network, instance hours | Avoid oversized instances or capacity shortfalls |
+| vSwitch | Remaining IPs, zone availability | Prevent scale-out failures due to IP exhaustion |
+| Security Group | Rule change audits, blocked connections, health failures | Catch misconfigurations and unexpected edits |
+| RAM role | STS credential errors, AccessDenied, policy edits | Detect overly broad or missing permissions |
+| OSS | API requests, storage, transfer, error rate | Track document read demand |
+| RDS | Connections, latency, CPU, data transfer | Maintain data tier stability |
+| EIP/NAT/LB | Bandwidth, traffic, operating hours | Control network fees and load capacity |
+| Logs/metrics | Storage volume, retention, queries | Balance observability with cost |
 
-**Security Group và RAM role không phải hai “máy chủ bảo mật” cần cấp CPU riêng**, nhưng thay đổi cấu hình có thể ảnh hưởng mạnh đến truy cập, vận hành và rủi ro. Tổng chi phí của một thiết kế nhiều zone phải cộng chi phí ECS, disk, load balancer, database, lưu lượng liên zone/Internet theo chính sách phí và telemetry.
+**Security Groups and RAM roles are not two "security servers" requiring dedicated CPUs**, yet configuration changes strongly impact access, operations, and risk. Total cost of a multi-zone design must add ECS, disks, load balancers, databases, cross-zone/Internet traffic per billing policy, and telemetry.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“VPC và vSwitch là một.”** VPC là mạng ảo theo region, vSwitch là subnet trong một zone của VPC.
+**"VPC and vSwitch are the same."** A VPC is a regional virtual network; a vSwitch is a subnet inside one zone of that VPC.
 
-**“vSwitch ở đâu thì Security Group chỉ có hiệu lực ở đó.”** Security Group gắn vào ECS/ENI và là tài nguyên theo VPC/region, không phải ACL dành riêng cho một vSwitch.
+**"A Security Group only applies to the vSwitch where it lives."** Security Groups bind to ECS/ENIs and are VPC/region-scoped resources, not ACLs tied to a single vSwitch.
 
-**“Gắn RAM role thì ECS tự vào được OSS.”** Chưa đủ: cần đường mạng, DNS, TLS và chính sách OSS/RAM cho phép.
+**"Attaching a RAM role automatically lets ECS reach OSS."** Not enough: you also need a network path, DNS, TLS, and permitting OSS/RAM policies.
 
-**“Mở outbound 443 trên SG thì mọi endpoint đều kết nối được.”** Route, NAT/endpoint, NACL, OS firewall và chính sách dịch vụ vẫn có thể ngăn.
+**"Opening outbound 443 in SG lets you connect to every endpoint."** Routes, NAT/endpoints, NACLs, OS firewalls, and service policies can still block traffic.
 
-**“Security Group là stateless.”** SG là stateful; NACL vSwitch mới là stateless.
+**"Security Groups are stateless."** SGs are stateful; vSwitch NACLs are stateless.
 
-**“Role giúp người quản trị đăng nhập SSH.”** Role gắn ECS cấp danh tính cloud API cho workload, không thay thế SSH key, Workbench, OS user hoặc quyền console.
+**"A role lets administrators log in over SSH."** An ECS-attached role gives cloud API identity to workloads; it does not replace SSH keys, Workbench, OS users, or console permissions.
 
-**“Vào cùng Basic SG là luôn cô lập.”** Basic SG có quy tắc giao tiếp nội bộ/baseline riêng; cần kiểm tra chính sách nội bộ và khả năng cho phép giữa các instance trong nhóm.
+**"Being in the same Basic SG always means isolated."** Basic SGs have specific intra-group communication/baseline rules; check internal policies and inter-instance permissions.
 
-**“Có hai Security Group thì mọi Allow được cộng tự do.”** Hệ thống đánh giá rule theo ưu tiên, loại SG, Deny và default rules; kết luận phải dựa trên policy hiệu lực.
+**"With two Security Groups, all Allow rules simply combine freely."** Rules are evaluated by priority, SG type, Deny rules, and defaults; conclusions must rest on effective policy.
 
-**“Đổi vSwitch ECS bất kỳ lúc nào không ảnh hưởng IP.”** Đổi primary vSwitch có thể yêu cầu stop và đổi private IP, gây downtime, cần cập nhật phụ thuộc.
+**"Changing an ECS vSwitch anytime never affects IPs."** Changing the primary vSwitch may require stopping the instance and changing its private IP, causing downtime and requiring dependency updates.
 
-**“STS token là thông tin không bí mật vì nó sẽ hết hạn.”** STS credentials vẫn có thể được lạm dụng trong thời hạn hiệu lực, phải bảo vệ và tránh lộ qua IMDS/SSRF.
+**"STS tokens are not secret because they expire."** STS credentials can still be abused while valid and must be protected against exposure via IMDS/SSRF.
 
-**“Dùng một role Admin cho tất cả ECS để khỏi bị AccessDenied.”** Cấp quyền rộng làm tăng bán kính ảnh hưởng khi ứng dụng bị khai thác; cần tách workload hoặc giảm quyền.
+**"Give one Admin role to all ECS instances to avoid AccessDenied."** Broad permissions increase the blast radius if an app is exploited; separate workloads or narrow permissions.
 
-## 11. Checklist triển khai và bài tập
+## 11. Deployment Checklist and Exercises
 
-### 11.1. Checklist trước khi đưa ECS vào production
+### 11.1. Pre-Production ECS Checklist
 
-- [ ] Đã chọn region/zone theo latency, nhu cầu HA, instance family và sản phẩm hỗ trợ.
-- [ ] VPC và vSwitch CIDR không chồng lấn, còn đủ IP cho scale-out.
-- [ ] Primary ENI/IP riêng đúng như thiết kế; DNS/service discovery không hard-code IP khi có thể.
-- [ ] ECS ứng dụng không có public IP/EIP nếu không có nhu cầu hợp lệ.
-- [ ] Security Group đúng VPC, đúng loại, quyền inbound/outbound tối thiểu.
-- [ ] Cổng quản trị SSH/RDP không mở `0.0.0.0/0`; có đường quản trị được phép.
-- [ ] Đã rà soát Basic/Enterprise SG defaults, intra-group traffic và rule priorities.
-- [ ] Đã kiểm tra NACL, route table và firewall OS bên cạnh SG.
-- [ ] Có RAM role dành riêng cho workload, trust policy ECS và permission policy đúng Action/Resource.
-- [ ] Role được gắn vào đúng ECS; SDK dùng credentials tạm thời thay AccessKey dài hạn.
-- [ ] IMDS Security Hardening Mode được cấu hình khi tương thích và đã kiểm chứng SDK/agent.
-- [ ] Đã thử một thao tác OSS được cấp quyền và một thao tác phải bị từ chối.
-- [ ] Đã kiểm tra đường LB → ECS → RDS/OSS và đường phản hồi.
-- [ ] Có health check, logs, CloudMonitor, ActionTrail và người chịu trách nhiệm cảnh báo.
-- [ ] Thiết kế hai zone có dự phòng backend/database, không chỉ có hai vSwitch.
-- [ ] Có kế hoạch backup, rollback và bảo trì khi cần đổi vSwitch hoặc network.
-- [ ] Đã tính tổng chi phí ECS, disks, NAT/EIP, LB, OSS, database và quan sát.
+- [ ] Region/zones selected for latency, HA needs, instance families, and product support.
+- [ ] VPC and vSwitch CIDRs do not overlap and have sufficient IPs for scale-out.
+- [ ] Primary ENI/private IPs match design; avoid hardcoding IPs in DNS/service discovery when possible.
+- [ ] Application ECS instances have no public IP/EIP unless genuinely required.
+- [ ] Security Group is in the right VPC, right type, with least-privilege inbound/outbound rules.
+- [ ] Management ports SSH/RDP are not open to `0.0.0.0/0`; approved admin path exists.
+- [ ] Reviewed Basic/Enterprise SG defaults, intra-group traffic, and rule priorities.
+- [ ] Checked NACLs, route tables, and OS firewalls alongside SGs.
+- [ ] Dedicated workload RAM role exists, trusting ECS with exact Action/Resource permissions.
+- [ ] Role is attached to the target ECS; SDK uses temporary credentials instead of long-term AccessKeys.
+- [ ] IMDS Security Hardening Mode configured where compatible and validated with SDK/agents.
+- [ ] Tested one permitted OSS operation and one operation expected to be denied.
+- [ ] Verified LB → ECS → RDS/OSS path and return traffic.
+- [ ] Health checks, logs, CloudMonitor, ActionTrail, and alert owners are configured.
+- [ ] Dual-zone design includes backend/database redundancy, not merely two vSwitches.
+- [ ] Backup, rollback, and maintenance plans exist for vSwitch or network changes.
+- [ ] Total cost estimated for ECS, disks, NAT/EIP, LB, OSS, database, and observability.
 
-### 11.2. Bài tập lựa chọn cấu hình
+### 11.2. Configuration Choice Exercises
 
-Bạn có ba yêu cầu:
+You have three requirements:
 
-**A.** Spring Boot backend chỉ được LB gọi TCP 8080, không public SSH; đọc PDF từ OSS prefix `lessons/`.
+**A.** A Spring Boot backend receives TCP 8080 only from the LB, with no public SSH; it reads PDFs from OSS prefix `lessons/`.
 
-**B.** Một job xử lý thanh toán có quyền ghi dữ liệu vào OSS prefix `reports/`, nhưng không được đọc tài liệu bài giảng.
+**B.** A payment-processing job has permissions to write data to OSS prefix `reports/`, but must not read lesson materials.
 
-**C.** Kỹ sư quản trị cần thay Security Group của ECS sản xuất trong cửa sổ bảo trì và kiểm tra kết quả.
+**C.** An administrator engineer needs to replace the Security Group of a production ECS during a maintenance window and verify results.
 
-Hãy trả lời:
+Answer the following:
 
-1. A và B có nên dùng chung instance RAM role không? Vì sao?
-2. Security Group của A cần những inbound rule nào? Cần xem những network controls nào khác?
-3. Nếu ECS A không có EIP, có chắc không gọi được OSS không? Cần kiểm tra gì?
-4. C muốn gắn role vào ECS, tại sao quyền `ram:PassRole` phải được xét riêng?
-5. Nếu C chuyển ECS A sang vSwitch khác cùng VPC nhưng khác zone, có thể dùng thao tác “Change vSwitch” thông thường không?
-6. Khi API Spring Boot trên ECS timeout, vì sao không nên kết luận ngay RAM role sai?
-7. Khi OSS trả AccessDenied, vì sao không nên kết luận ngay Security Group sai?
-8. Kiểm thử nào chứng minh được một nguồn lạ không được gọi API backend?
-9. Nếu ECS B được thêm vào cùng Security Group với A, có mặc nhiên được phép kết nối tới tất cả port của A không?
-10. Khi scale-out thêm ECS ở zone B, phải sao chép những thuộc tính nào để node mới có cùng chức năng và ranh giới an toàn?
+1. Should A and B share the same instance RAM role? Why or why not?
+2. Which inbound rules does A's Security Group need? Which other network controls should be checked?
+3. If ECS A has no EIP, is it guaranteed unable to call OSS? What should be checked?
+4. When C wants to attach a role to ECS, why must `ram:PassRole` be reviewed separately?
+5. If C moves ECS A to another vSwitch in the same VPC but a different zone, can the standard "Change vSwitch" operation be used?
+6. When the Spring Boot API on ECS times out, why shouldn't you immediately blame a wrong RAM role?
+7. When OSS returns `AccessDenied`, why shouldn't you immediately blame a wrong Security Group?
+8. What test proves an unknown source cannot reach the backend API?
+9. If ECS B is placed in the same Security Group as A, is it automatically permitted to connect to all ports on A?
+10. When scaling out additional ECS instances in Zone B, which attributes must be replicated so new nodes have identical functionality and security boundaries?
 
-**Gợi ý:** (1) Nên tách role và/hoặc instance khi nhu cầu quyền khác hẳn nhau. (2) Chỉ TCP 8080 từ nguồn LB thực tế; xét outbound, NACL, OS firewall, route. (3) Không; có thể dùng endpoint riêng hoặc NAT/đường phù hợp, phải kiểm tra DNS và IAM. (4) Gắn role đặc quyền có thể làm workload sở hữu quyền rộng hơn, cần quản trị riêng. (5) Không; thay vSwitch thông thường yêu cầu cùng zone theo điều kiện sản phẩm. (6) Timeout thường là network, OS, LB hoặc ứng dụng; IAM chỉ là một khả năng đối với API cloud. (7) AccessDenied thường là authorization, bucket policy/role; network có thể vẫn thông. (8) Kết nối mới từ nguồn test không có quyền, ghi nhận route/policy và response. (9) Phụ thuộc loại SG, intra-group policy và rule hiện hành. (10) vSwitch/zone phù hợp, SG, RAM role, image, user data, bootstrap, disk, health check, monitoring, autoscaling và policy cần thiết.
+**Hints:** (1) Separate roles and/or instances when permission needs differ sharply. (2) Only TCP 8080 from real LB sources; check outbound, NACLs, OS firewall, routes. (3) No; it may use private endpoints or NAT/valid paths—check DNS and IAM. (4) Attaching a privileged role can grant the workload broader permissions, requiring separate governance. (5) No; standard vSwitch changes require the same zone per product rules. (6) Timeouts usually stem from networking, OS, LB, or the app; IAM only affects cloud APIs. (7) `AccessDenied` is typically authorization or bucket policy/role; networking may be fine. (8) A fresh connection from an unauthorized test host, recording route/policy and response. (9) Depends on SG type, intra-group policy, and active rules. (10) Appropriate vSwitch/zone, SG, RAM role, image, user data, bootstrap, disks, health checks, monitoring, autoscaling, and policies.
 
-## 12. Tài liệu chính thức để đối chiếu khi triển khai
+## 12. Official Documentation for Deployment Reference
 
-Các thao tác, giới hạn sản phẩm và giao diện console có thể thay đổi theo thời gian. Nên kiểm tra tài liệu tại đúng region và loại ECS:
+Operations, product limits, and console layouts may change over time. Verify documentation for your exact region and ECS type:
 
-- [ECS: Create an instance by using the wizard](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-instance-by-using-the-wizard) — chọn VPC, vSwitch, Security Group và Advanced Options.
-- [ECS: Change the vSwitch of an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-switch-of-an-ecs-instance) — điều kiện cùng VPC/zone, dừng máy và nguy cơ đổi private IP.
-- [ECS: Change the VPC for an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-vpc-of-an-ecs-instance) — giới hạn và ảnh hưởng của việc di chuyển mạng.
-- [ECS: Security Group overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-44) — nguyên tắc lọc traffic, Basic/Enterprise SG.
-- [ECS: Security Group rules](https://www.alibabacloud.com/help/en/ecs/user-guide/security-group-rules) — stateful, priority, baseline và thứ tự đổi group.
-- [VPC: Access control](https://www.alibabacloud.com/help/en/vpc/access-control) — so sánh Security Group với Network ACL.
-- [ECS: Attach an instance RAM role](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) — trust/permission policy, gắn role và credentials tạm thời.
-- [ECS: Enforce security hardening mode for metadata](https://www.alibabacloud.com/help/en/ecs/user-guide/access-instance-metadata-using-hardened-only-mode) — bảo vệ IMDS bằng metadata token.
-- [ECS: Limits and quotas](https://www.alibabacloud.com/help/en/ecs/user-guide/limitations) — kiểm tra hạn mức SG, ENI, instance type và zone.
-- [Alibaba Cloud CLI: ECS RAM role credentials](https://www.alibabacloud.com/help/en/cli/ecs-ram-role) — cấu hình CLI sử dụng role trên instance.
+- [ECS: Create an instance by using the wizard](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-instance-by-using-the-wizard) — selecting VPC, vSwitch, Security Group, and Advanced Options.
+- [ECS: Change the vSwitch of an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/replace-the-switch-of-an-ecs-instance) — same-VPC/zone constraints, stopping the instance, and private IP change risks.
+- [ECS: Change the VPC for an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/change-the-vpc-of-an-ecs-instance) — limits and impact of network migration.
+- [ECS: Security Group overview](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-44) — traffic filtering principles, Basic/Enterprise SGs.
+- [ECS: Security Group rules](https://www.alibabacloud.com/help/en/ecs/user-guide/security-group-rules) — stateful behavior, priorities, baselines, and group swap order.
+- [VPC: Access control](https://www.alibabacloud.com/help/en/vpc/access-control) — comparing Security Groups with Network ACLs.
+- [ECS: Attach an instance RAM role](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) — trust/permission policies, attaching roles, and temporary credentials.
+- [ECS: Enforce security hardening mode for metadata](https://www.alibabacloud.com/help/en/ecs/user-guide/access-instance-metadata-using-hardened-only-mode) — protecting IMDS with metadata tokens.
+- [ECS: Limits and quotas](https://www.alibabacloud.com/help/en/ecs/user-guide/limitations) — checking SG, ENI, instance type, and zone quotas.
+- [Alibaba Cloud CLI: ECS RAM role credentials](https://www.alibabacloud.com/help/en/cli/ecs-ram-role) — configuring CLI to use an instance role.
 
-**Gắn đúng vSwitch, Security Group và RAM role** giúp ECS có địa chỉ và đường kết nối phù hợp, đồng thời ứng dụng chỉ nhận những quyền Alibaba Cloud thật sự cần. Khi kết hợp thiết kế đa zone, giám sát, kiểm thử quyền và kế hoạch thay đổi mạng, nhóm có thể triển khai Spring Boot và dịch vụ dữ liệu trên Alibaba Cloud một cách an toàn, có khả năng mở rộng và kiểm soát được chi phí.
+**Properly binding vSwitch, Security Group, and RAM role** gives an ECS the right address and network paths while ensuring the application receives only the Alibaba Cloud permissions it genuinely needs. Combined with multi-zone design, monitoring, permission testing, and network change planning, teams can deploy Spring Boot and data services on Alibaba Cloud securely, scalably, and cost-effectively.

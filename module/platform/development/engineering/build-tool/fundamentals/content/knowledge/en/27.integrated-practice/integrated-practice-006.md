@@ -1,37 +1,37 @@
-# Đóng gói và chạy artifact độc lập với IDE
+# Packaging and Running Artifacts Independently of the IDE
 
-Một ứng dụng Java chạy được trong IntelliJ IDEA, Eclipse hoặc VS Code chưa chắc đã chạy được khi đưa sang máy khác. IDE có thể tự chọn main class, bổ sung thư viện vào classpath, đặt working directory, truyền VM options, nạp biến môi trường và dùng JDK đã cấu hình riêng. Khi đóng gói để phân phối, các thông tin đó phải được thể hiện trong artifact, distribution hoặc lệnh khởi chạy.
+A Java application that runs inside IntelliJ IDEA, Eclipse, or VS Code will not necessarily run when moved to another machine. An IDE may automatically pick the main class, add libraries to the classpath, set the working directory, pass VM options, load environment variables, and use a privately configured JDK. When packaging for distribution, that information must be expressed in the artifact, distribution, or launch command.
 
-Mục tiêu của bài thực hành này là tạo artifact từ Maven hoặc Gradle, xác định cách artifact mang theo dependency, rồi chạy bằng lệnh Java trên terminal mà không phụ thuộc IDE. Các lựa chọn phổ biến gồm JAR thông thường, executable JAR có manifest, fat/uber JAR gộp dependency và distribution chứa JAR cùng thư viện, script khởi chạy. Mỗi kiểu có ưu điểm và giới hạn riêng.
+The goal of this exercise is to build an artifact with Maven or Gradle, determine how the artifact carries its dependencies, and then run it using a Java command in the terminal without relying on an IDE. Common options include a plain JAR, an executable JAR with a manifest, a fat/uber JAR bundling dependencies, and a distribution containing the JAR, libraries, and launch scripts. Each type has its own advantages and limitations.
 
-## 1. Artifact là gì và vì sao cần kiểm tra ngoài IDE?
+## 1. What Is an Artifact and Why Verify Outside the IDE?
 
-Artifact là đầu ra được build tạo ra để sử dụng hoặc phân phối. Với ứng dụng Java, artifact thường là:
+An artifact is an output produced by a build for use or distribution. For Java applications, artifacts are typically:
 
-- File JAR chứa class và resource của ứng dụng.
-- Fat JAR hoặc uber JAR chứa cả class của dependency.
-- ZIP/TAR distribution chứa JAR, thư viện, script và file cấu hình mẫu.
-- WAR hoặc EAR dành cho môi trường application server.
-- Native package hoặc installer được tạo bằng công cụ đóng gói phù hợp.
-- Container image chứa runtime và ứng dụng.
+- A JAR file containing the application's classes and resources.
+- A fat JAR or uber JAR containing dependency classes as well.
+- A ZIP/TAR distribution containing the JAR, libraries, scripts, and sample config files.
+- A WAR or EAR for an application server environment.
+- A native package or installer created by an appropriate packaging tool.
+- A container image containing the runtime and application.
 
-Trong bài này, trọng tâm là ứng dụng Java có điểm vào main và có thể chạy từ terminal.
+In this lesson, the focus is a Java application with a `main` entry point that can be run from a terminal.
 
-Khi chạy từ IDE, IDE thường làm nhiều việc thay người phát triển:
+When running from an IDE, the IDE often performs many tasks on behalf of the developer:
 
-1. Biên dịch source thành class.
-2. Tìm main class đã chọn trong Run Configuration.
-3. Tạo classpath từ module và dependency.
-4. Truyền VM options và application arguments.
-5. Đặt working directory.
-6. Cung cấp environment variables.
-7. Chọn JDK để chạy.
+1. Compiles sources into classes.
+2. Finds the selected main class in the Run Configuration.
+3. Constructs the classpath from modules and dependencies.
+4. Passes VM options and application arguments.
+5. Sets the working directory.
+6. Supplies environment variables.
+7. Selects the JDK to run with.
 
-Khi chạy artifact độc lập, các thông tin cần thiết phải được đóng gói hoặc truyền vào một cách tường minh. Nếu chỉ kiểm tra bằng nút Run của IDE, ta chưa chứng minh artifact đã được đóng gói đúng.
+When running an artifact independently, the necessary information must be packaged or explicitly passed in. Testing solely via the IDE's Run button does not prove the artifact is packaged properly.
 
-## 2. Chương trình Java tối thiểu có thể chạy
+## 2. Minimal Runnable Java Program
 
-Một ứng dụng Java cần một phương thức main phù hợp để JVM bắt đầu thực thi:
+A Java application needs a suitable `main` method for the JVM to start execution:
 
 ~~~java
 package com.example.app;
@@ -47,9 +47,9 @@ public class Main {
 }
 ~~~
 
-Tên lớp đầy đủ là com.example.app.Main. Tên này sẽ được ghi vào manifest hoặc dùng trong lệnh java với classpath.
+The fully qualified class name is `com.example.app.Main`. This name will be written into the manifest or used in the `java` command with a classpath.
 
-Với Maven theo cấu trúc mặc định:
+With Maven using the default layout:
 
 ~~~text
 my-app/
@@ -63,7 +63,7 @@ my-app/
       java/
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~text
 my-app/
@@ -78,11 +78,11 @@ my-app/
       java/
 ~~~
 
-Source trong src/main/java được compile; resource trong src/main/resources được đưa vào output theo cấu hình mặc định. Khi đóng gói JAR, class và resource thường nằm ở root của archive theo package path.
+Sources in `src/main/java` are compiled; resources in `src/main/resources` are placed into outputs per default configuration. When packaging a JAR, classes and resources typically reside at the root of the archive following package paths.
 
-## 3. JAR thông thường chứa những gì?
+## 3. What Does a Standard JAR Contain?
 
-JAR là một file ZIP có quy ước dành cho Java. Một JAR ứng dụng thông thường thường chứa:
+A JAR is a ZIP file with Java conventions. A standard application JAR typically contains:
 
 ~~~text
 my-app.jar
@@ -97,63 +97,63 @@ my-app.jar
     welcome.html
 ~~~
 
-JAR thường chứa class/resource của chính project. Nó không mặc nhiên chứa các dependency bên ngoài. Nếu ứng dụng dùng thư viện như Jackson hoặc PostgreSQL JDBC driver, các JAR đó có thể nằm riêng trong dependency cache hoặc thư mục lib.
+A JAR normally contains the project's own classes/resources. It does not automatically contain external dependencies. If the application uses libraries like Jackson or a PostgreSQL JDBC driver, those JARs may reside separately in the dependency cache or a `lib` directory.
 
-Vì thế, cần phân biệt:
+Therefore, distinguish:
 
-- JAR thông thường: chứa output của project.
-- Executable JAR: có thông tin điểm vào để JVM biết main class.
-- Fat/uber JAR: gộp dependency vào cùng một JAR.
-- Distribution: chứa JAR ứng dụng, dependency riêng và script khởi chạy.
+- Standard JAR: contains project outputs.
+- Executable JAR: has entry-point information so the JVM knows the main class.
+- Fat/uber JAR: bundles dependencies into a single JAR.
+- Distribution: contains the application JAR, separate dependencies, and launch scripts.
 
-Executable JAR không đồng nghĩa với fat JAR. Một JAR có Main-Class vẫn có thể thiếu dependency runtime.
+An executable JAR is not synonymous with a fat JAR. A JAR with `Main-Class` can still lack runtime dependencies.
 
-## 4. Manifest và thuộc tính Main-Class
+## 4. Manifest and the Main-Class Attribute
 
-JAR có thể chứa file META-INF/MANIFEST.MF. Manifest là metadata cho archive. Để chạy bằng lệnh java -jar, manifest thường cần thuộc tính Main-Class:
+A JAR can contain `META-INF/MANIFEST.MF`. The manifest is metadata for the archive. To run with `java -jar`, the manifest normally needs the `Main-Class` attribute:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: com.example.app.Main
 ~~~
 
-Tên main class phải là fully qualified class name, không có phần mở rộng .class và không dùng dấu slash thay dấu chấm.
+The main class name must be the fully qualified class name, without the `.class` extension and without using slashes instead of dots.
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar my-app.jar
 ~~~
 
-JVM đọc Main-Class và gọi phương thức main. Nếu truyền đối số:
+The JVM reads `Main-Class` and invokes the `main` method. If passing arguments:
 
 ~~~bash
 java -jar my-app.jar --mode report input.csv
 ~~~
 
-Các đối số sau tên JAR được chuyển vào mảng args của main.
+Arguments after the JAR name are passed into `main`'s `args` array.
 
-### 4.1. Lệnh java -jar và classpath
+### 4.1. java -jar and the Classpath
 
-Lệnh java -jar dùng manifest của JAR làm điểm vào. Không nên kỳ vọng thêm -cp hoặc -classpath vào cùng lệnh sẽ bổ sung classpath như cách chạy main class trực tiếp; khi dùng -jar, classpath người dùng bị bỏ qua theo quy tắc launcher.
+The `java -jar` command uses the JAR's manifest as the entry point. Do not expect adding `-cp` or `-classpath` to the same command to append to the classpath as when running a main class directly; when using `-jar`, user classpaths are ignored per launcher rules.
 
-Nếu cần chỉ định classpath ở command line, chạy main class trực tiếp:
+If needing to specify the classpath on the command line, run the main class directly:
 
 ~~~bash
 java -cp "app.jar:lib/*" com.example.app.Main
 ~~~
 
-Trên Windows, dấu phân cách các mục classpath là dấu chấm phẩy:
+On Windows, the separator between classpath entries is a semicolon:
 
 ~~~powershell
 java -cp "app.jar;lib/*" com.example.app.Main
 ~~~
 
-Trên Linux/macOS, dấu phân cách classpath là dấu hai chấm. Wildcard lib/* có thể giúp nạp các JAR trực tiếp trong thư mục lib; không nên giả định nó quét đệ quy các thư mục con.
+On Linux/macOS, the classpath separator is a colon. The wildcard `lib/*` helps load JARs directly inside the `lib` directory; do not assume it recursively scans subdirectories.
 
-### 4.2. Manifest Class-Path cho thin JAR
+### 4.2. Manifest Class-Path for Thin JARs
 
-Manifest có thuộc tính Class-Path để chỉ các JAR phụ trợ:
+The manifest has a `Class-Path` attribute to point to supporting JARs:
 
 ~~~text
 Manifest-Version: 1.0
@@ -161,41 +161,41 @@ Main-Class: com.example.app.Main
 Class-Path: lib/jackson-databind.jar lib/jackson-core.jar
 ~~~
 
-Các đường dẫn trong Class-Path được phân giải tương đối với vị trí JAR chứa manifest. Chúng phải trỏ đến file thực sự tồn tại và có thể truy cập. Với ứng dụng phân phối, cần giữ nguyên cấu trúc thư mục dự kiến.
+Paths in `Class-Path` are resolved relative to the location of the JAR containing the manifest. They must point to files that actually exist and are accessible. For distributed applications, preserve the expected directory structure.
 
-Class-Path trong manifest hữu ích cho thin JAR nhưng cần cập nhật khi dependency thay đổi. Công cụ build có thể tạo danh sách này từ runtime dependencies.
+Manifest `Class-Path` is useful for thin JARs, though it must be updated when dependencies change. Build tools can generate this list from runtime dependencies.
 
-## 5. Chọn kiểu đóng gói phù hợp
+## 5. Choosing the Right Packaging Type
 
-| Kiểu | Nội dung | Cách chạy | Điểm cần chú ý |
+| Type | Contents | How to Run | Key Considerations |
 |---|---|---|---|
-| JAR thường | Class/resource của project | Cần classpath và main class | Không tự có dependency |
-| Executable thin JAR | JAR project và Main-Class; dependency nằm riêng | java -jar nếu manifest Class-Path đúng | Cần giữ cấu trúc lib |
-| Fat/uber JAR | Class/resource project và dependency được gộp | java -jar | Có thể xung đột resource, service và chữ ký |
-| Application distribution | JAR, lib, script và cấu trúc thư mục | Chạy script trong bin | Có nhiều file nhưng dễ vận hành |
-| Container image | Ứng dụng cùng runtime và cấu hình image | Chạy container | Cần quản lý image, runtime và môi trường |
+| Standard JAR | Project classes/resources | Needs classpath and main class | Does not include dependencies |
+| Executable thin JAR | Project JAR and `Main-Class`; dependencies separate | `java -jar` if manifest `Class-Path` is right | Must preserve `lib` structure |
+| Fat/uber JAR | Project and dependency classes/resources merged | `java -jar` | Possible resource, service, and signature conflicts |
+| Application distribution | JAR, `lib`, scripts, and directory layout | Run script in `bin` | Multiple files, yet easy to operate |
+| Container image | Application plus runtime and image config | Run container | Must manage image, runtime, and environment |
 
-Không có một lựa chọn tối ưu cho mọi ứng dụng. Fat JAR thuận tiện khi cần một file để chuyển giao. Distribution phù hợp hơn khi cần script khởi chạy, nhiều dependency, cấu hình JVM hoặc thư mục làm việc rõ ràng.
+No single option is optimal for every application. A fat JAR is convenient when needing a single file to hand over. A distribution fits better when launch scripts, many dependencies, JVM settings, or explicit working directories are needed.
 
-## 6. Chuẩn bị môi trường Java để chạy artifact
+## 6. Preparing the Java Environment to Run Artifacts
 
-Máy chạy artifact cần có Java runtime tương thích với bytecode và thư viện mà ứng dụng sử dụng.
+The machine running the artifact needs a Java runtime compatible with the bytecode and libraries the application uses.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 java -version
 ~~~
 
-Kiểm tra compiler nếu cần build tại máy:
+Check the compiler if building on that machine is needed:
 
 ~~~bash
 javac -version
 ~~~
 
-Ứng dụng được compile với JDK mới hơn có thể không chạy trên runtime cũ hơn. Ví dụ class file được tạo cho Java 21 không thể chạy trên Java 17. Có thể xuất hiện lỗi UnsupportedClassVersionError.
+An application compiled with a newer JDK may fail to run on an older runtime. For example, class files built for Java 21 cannot run on Java 17. `UnsupportedClassVersionError` may appear.
 
-Với Maven Compiler Plugin, dùng release để xác định API/bytecode mục tiêu:
+With the Maven Compiler Plugin, use `release` to specify the target API/bytecode:
 
 ~~~xml
 <properties>
@@ -203,7 +203,7 @@ Với Maven Compiler Plugin, dùng release để xác định API/bytecode mục
 </properties>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -211,15 +211,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Giá trị 17 chỉ là ví dụ. Hãy chọn version phù hợp với runtime mà người dùng cuối có thể cài. Compile với --release giúp giới hạn API Java theo phiên bản mục tiêu; nó không bảo đảm dependency bên ngoài cũng tương thích.
+The value `17` is only an example. Choose a version matching the runtime end users can install. Compiling with `--release` constrains Java APIs to the target version; it does not guarantee external dependencies are also compatible.
 
-JAR không chứa JVM. Nếu máy đích không có runtime phù hợp, cần yêu cầu cài Java, đóng gói runtime riêng hoặc tạo ứng dụng native/package bằng công cụ phù hợp.
+A JAR does not contain a JVM. If the target machine lacks a suitable runtime, you must require installing Java, package a dedicated runtime, or build a native application/package with an appropriate tool.
 
-## 7. Đóng gói executable JAR bằng Maven
+## 7. Packaging an Executable JAR with Maven
 
-Maven mặc định tạo JAR trong thư mục target khi project có packaging jar. Có thể cấu hình Maven JAR Plugin để ghi Main-Class vào manifest.
+Maven creates a JAR in `target` by default when the project has `jar` packaging. You can configure the Maven JAR Plugin to write `Main-Class` into the manifest.
 
-Ví dụ POM:
+Example POM:
 
 ~~~xml
 <project>
@@ -259,29 +259,29 @@ Build:
 ./mvnw clean package
 ~~~
 
-Trên Windows nếu project không có Maven Wrapper dạng shell, dùng mvnw.cmd:
+On Windows if the project lacks a shell Maven Wrapper, use `mvnw.cmd`:
 
 ~~~powershell
 .\mvnw.cmd clean package
 ~~~
 
-Artifact thường nằm tại:
+The artifact normally resides at:
 
 ~~~text
 target/my-app-1.0.0.jar
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar target/my-app-1.0.0.jar
 ~~~
 
-Ví dụ này tạo executable JAR có Main-Class. Nếu ứng dụng có dependency bên ngoài, JAR vẫn có thể không chạy được cho đến khi dependency được đưa vào classpath hoặc được đóng gói cùng.
+This example creates an executable JAR with `Main-Class`. If the application has external dependencies, the JAR still cannot run until dependencies are added to the classpath or packaged together.
 
-### 7.1. Thin JAR với dependency riêng
+### 7.1. Thin JAR with Separate Dependencies
 
-Một cấu trúc phân phối có thể là:
+A distribution layout might be:
 
 ~~~text
 app/
@@ -292,7 +292,7 @@ app/
     jackson-annotations.jar
 ~~~
 
-JAR ứng dụng có thể ghi Class-Path trỏ đến các file trong lib. Maven JAR Plugin hỗ trợ tạo manifest classpath dựa trên dependency:
+The application JAR can record `Class-Path` pointing to files in `lib`. The Maven JAR Plugin supports generating a manifest classpath from dependencies:
 
 ~~~xml
 <plugin>
@@ -311,31 +311,31 @@ JAR ứng dụng có thể ghi Class-Path trỏ đến các file trong lib. Mave
 </plugin>
 ~~~
 
-Cấu hình trên tạo manifest Class-Path với prefix lib/. Nó không tự đảm bảo thư viện đã được copy vào thư mục lib; cần thêm bước copy runtime dependencies hoặc tạo distribution archive. Nếu manifest trỏ đến lib nhưng thư mục đó thiếu file, ứng dụng sẽ lỗi khi nạp class.
+The configuration above creates a manifest `Class-Path` with the `lib/` prefix. It does not automatically ensure libraries were copied into `lib`; an additional step copying runtime dependencies or creating a distribution archive is needed. If the manifest points to `lib` yet that directory lacks files, the application will error when loading classes.
 
-Một cách khác là chạy main class với classpath rõ ràng:
+Another approach is running the main class with an explicit classpath:
 
 ~~~bash
 java -cp "my-app.jar:lib/*" com.example.app.Main
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 java -cp "my-app.jar;lib/*" com.example.app.Main
 ~~~
 
-Với ứng dụng phân phối cho người dùng, script khởi chạy thường dễ quản lý hơn việc yêu cầu người dùng tự viết classpath.
+For applications distributed to users, a launch script is usually easier to manage than asking users to write classpaths manually.
 
-## 8. Tạo fat JAR bằng Maven Shade Plugin
+## 8. Creating a Fat JAR with the Maven Shade Plugin
 
-Fat JAR hoặc uber JAR gộp class và resource của ứng dụng cùng dependency vào một archive. Khi cấu hình đúng, người dùng chỉ cần một file:
+A fat JAR or uber JAR merges the application's classes and resources along with dependencies into one archive. When properly configured, users only need one file:
 
 ~~~bash
 java -jar target/my-app-1.0.0-all.jar
 ~~~
 
-Maven Shade Plugin là một lựa chọn phổ biến:
+The Maven Shade Plugin is a common choice:
 
 ~~~xml
 <plugin>
@@ -363,53 +363,53 @@ Maven Shade Plugin là một lựa chọn phổ biến:
 </plugin>
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 ./mvnw clean package
 ~~~
 
-Plugin tạo artifact được gắn classifier all theo cấu hình trên. Tên file cụ thể phụ thuộc finalName và project coordinates; kiểm tra thư mục target thay vì đoán tên.
+The plugin produces an artifact attached with the `all` classifier per the configuration above. The exact filename depends on `finalName` and project coordinates; inspect the `target` directory rather than guessing names.
 
-### 8.1. Vì sao cần xử lý resource khi gộp JAR?
+### 8.1. Why Do Resources Need Handling When Merging JARs?
 
-Gộp file JAR không đơn giản là giải nén tất cả vào một thư mục. Hai dependency có thể chứa cùng đường dẫn resource. Một số resource cần được hợp nhất theo định dạng, ví dụ:
+Merging JAR files is not as simple as extracting everything into one directory. Two dependencies may contain the same resource path. Some resources need format-aware merging, such as:
 
-- META-INF/services: khai báo provider cho Java ServiceLoader.
-- File cấu hình framework.
-- License/NOTICE.
-- Metadata module.
-- Manifest.
+- `META-INF/services`: provider declarations for Java ServiceLoader.
+- Framework configuration files.
+- License/NOTICE files.
+- Module metadata.
+- Manifests.
 
-Nếu chỉ giữ một file khi có nhiều file trùng tên, provider hoặc cấu hình của dependency khác có thể bị mất. ServicesResourceTransformer của Shade Plugin giúp hợp nhất nội dung service descriptor thay vì chỉ giữ một bản.
+If only keeping one file when multiple files share a name, providers or configurations of another dependency may be lost. The Shade Plugin's `ServicesResourceTransformer` merges service descriptor contents rather than keeping only one copy.
 
-Các framework hoặc thư viện đặc thù có thể cần transformer/filter bổ sung. Hãy đọc tài liệu của dependency và plugin khi fat JAR chạy khác với ứng dụng trong IDE.
+Specific frameworks or libraries may need additional transformers/filters. Read dependency and plugin documentation when a fat JAR behaves differently from running inside an IDE.
 
-### 8.2. Chữ ký của dependency khi shading
+### 8.2. Dependency Signatures When Shading
 
-Khi gộp và thay đổi nội dung JAR, chữ ký số của dependency gốc không còn đại diện chính xác cho nội dung sau khi gộp. Không sao chép nguyên các file chữ ký cũ rồi cho rằng fat JAR vẫn được ký hợp lệ.
+When merging and altering JAR contents, original dependency digital signatures no longer accurately represent the merged contents. Do not copy old signature files verbatim and assume the fat JAR remains validly signed.
 
-Nếu phát hành artifact đã shading, hãy dùng quy trình ký cho artifact cuối cùng sau khi hoàn tất việc đóng gói. Giữ lại metadata license/NOTICE theo nghĩa vụ của dependency và kiểm tra policy phân phối.
+If releasing a shaded artifact, run a signing process on the final artifact after packaging finishes. Retain license/NOTICE metadata per dependency obligations and check distribution policies.
 
-### 8.3. Xung đột class và resource
+### 8.3. Class and Resource Conflicts
 
-Hai dependency có thể chứa cùng một class hoặc resource. Khi đó, thứ tự và cách gộp có thể làm thay đổi class được nạp hoặc file cấu hình được sử dụng.
+Two dependencies can contain the same class or resource. In that case, merge order and strategy can alter which class is loaded or which configuration file is used.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Loại bỏ dependency không cần thiết.
-- Exclude module bắc cầu không mong muốn.
-- Relocate package khi thật sự cần tránh xung đột và đã kiểm tra tác động.
-- Cấu hình transformer cho resource cần hợp nhất.
-- Kiểm tra nội dung archive sau khi shading.
+- Remove unnecessary dependencies.
+- Exclude unwanted transitive modules.
+- Relocate packages when genuinely needed to avoid conflicts and after testing the impact.
+- Configure transformers for resources needing merging.
+- Inspect archive contents after shading.
 
-Không nên dùng fat JAR như cách che giấu dependency graph. Vẫn cần biết thư viện nào được đưa vào artifact.
+Do not use a fat JAR to hide the dependency graph. You still need to know which libraries enter the artifact.
 
-## 9. Đóng gói bằng Gradle Application Plugin
+## 9. Packaging with the Gradle Application Plugin
 
-Gradle Application Plugin phù hợp khi muốn phân phối ứng dụng cùng dependency và script chạy. Nó tạo distribution với thư mục bin và lib, đồng thời cung cấp task run để chạy ứng dụng trong quá trình phát triển.
+The Gradle Application Plugin fits when wanting to distribute an application together with dependencies and launch scripts. It creates a distribution with `bin` and `lib` directories, and provides a `run` task for running the application during development.
 
-Ví dụ build.gradle.kts:
+Example `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -439,7 +439,7 @@ Build distribution:
 ./gradlew clean installDist
 ~~~
 
-Gradle tạo cấu trúc tương tự:
+Gradle creates a structure similar to:
 
 ~~~text
 build/install/my-app/
@@ -453,45 +453,45 @@ build/install/my-app/
     ...
 ~~~
 
-Chạy trên Linux/macOS:
+Run on Linux/macOS:
 
 ~~~bash
 ./build/install/my-app/bin/my-app
 ~~~
 
-Chạy trên Windows:
+Run on Windows:
 
 ~~~powershell
 .\build\install\my-app\bin\my-app.bat
 ~~~
 
-Application Plugin tạo script với classpath cần thiết và sử dụng main class đã cấu hình. Distribution ZIP có thể được tạo bằng:
+The Application Plugin generates scripts with the required classpath and uses the configured main class. A distribution ZIP can be created with:
 
 ~~~bash
 ./gradlew distZip
 ~~~
 
-Artifact ZIP thường nằm trong build/distributions. Có thể chuyển ZIP sang máy khác, giải nén và chạy script trong bin.
+The ZIP artifact normally resides in `build/distributions`. You can move the ZIP to another machine, extract it, and run the script inside `bin`.
 
-### 9.1. Task run khác với chạy JAR đã đóng gói
+### 9.1. The run Task Differs from Running the Packaged JAR
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Task run chạy ứng dụng từ runtime classpath do Gradle quản lý. Nó hữu ích khi phát triển, nhưng không thay thế kiểm tra distribution. Muốn xác minh artifact độc lập, hãy chạy script từ installDist hoặc giải nén ZIP được tạo.
+The `run` task runs the application from a Gradle-managed runtime classpath. It is helpful during development, but does not replace verifying the distribution. To verify the standalone artifact, run the script from `installDist` or extract the generated ZIP.
 
-### 9.2. Cấu hình JVM mặc định
+### 9.2. Default JVM Configuration
 
-Application Plugin hỗ trợ applicationDefaultJvmArgs để truyền JVM arguments cho script khởi chạy. Có thể dùng cho system property hoặc thiết lập runtime không nhạy cảm.
+The Application Plugin supports `applicationDefaultJvmArgs` to pass JVM arguments to launch scripts. This can be used for system properties or non-sensitive runtime settings.
 
-Không đặt secret trực tiếp vào build script hoặc script distribution. Credential nên được cấp qua môi trường triển khai hoặc secret manager.
+Do not embed secrets directly into build scripts or distribution scripts. Credentials should come from the deployment environment or a secret manager.
 
-## 10. Tạo fat JAR với Gradle
+## 10. Creating a Fat JAR with Gradle
 
-Gradle core không tự biến mọi JAR thành fat JAR chỉ bằng cách thêm Main-Class. Một plugin chuyên dụng như Shadow Plugin thường được dùng để đóng gói dependency.
+Gradle core does not turn every JAR into a fat JAR merely by adding `Main-Class`. A specialized plugin like the Shadow Plugin is commonly used to bundle dependencies.
 
-Ví dụ Kotlin DSL với Shadow Plugin:
+Kotlin DSL example with Shadow Plugin:
 
 ~~~kotlin
 plugins {
@@ -529,17 +529,17 @@ Build:
 ./gradlew clean shadowJar
 ~~~
 
-Shadow Plugin tạo archive có dependency được gộp theo cấu hình của plugin. Tên task và tên file có thể thay đổi theo plugin version/configuration; xem task output để xác nhận artifact.
+The Shadow Plugin creates an archive with bundled dependencies per plugin configuration. Task names and filenames may vary by plugin version/configuration; inspect task output to confirm the artifact.
 
-Nếu ứng dụng sử dụng ServiceLoader, resource trùng nhau hoặc framework có metadata riêng, cần cấu hình merge/transform tương ứng. Đọc tài liệu version plugin đang dùng và test artifact thực tế.
+If the application uses ServiceLoader, overlapping resources, or frameworks with special metadata, configure matching merge/transform rules. Read the documentation for the plugin version in use and test the actual artifact.
 
-Đối với nhiều ứng dụng, Application Plugin tạo distribution rõ ràng và dễ debug hơn. Fat JAR thuận tiện khi cần một file, nhưng phải xử lý xung đột class/resource và kiểm tra archive kỹ hơn.
+For many applications, the Application Plugin produces a cleaner and easier-to-debug distribution. Fat JARs are convenient when a single file is required, but require handling class/resource conflicts and inspecting the archive more carefully.
 
-## 11. Chạy JAR bằng classpath khi không dùng fat JAR
+## 11. Running a JAR via Classpath Without a Fat JAR
 
-Một JAR thường có thể chạy nếu tất cả dependency runtime được cung cấp qua classpath.
+A standard JAR can run if all runtime dependencies are provided on the classpath.
 
-Ví dụ thư mục:
+Example directory:
 
 ~~~text
 release/
@@ -561,31 +561,31 @@ Windows PowerShell:
 java -cp "app.jar;lib/*" com.example.app.Main
 ~~~
 
-Nếu dùng module path thay vì classpath, cách khởi chạy và quy tắc module resolution sẽ khác. Không trộn lẫn classpath và module path khi chưa hiểu module descriptor và dependency module.
+If using the module path instead of the classpath, launch commands and module resolution rules differ. Do not mix classpath and module path without understanding module descriptors and module dependencies.
 
-### 11.1. Thứ tự classpath
+### 11.1. Classpath Order
 
-Khi có nhiều phiên bản cùng một class trên classpath, thứ tự tìm kiếm có thể ảnh hưởng class được nạp. Đây là nguyên nhân khó debug khi ứng dụng chạy trong IDE nhưng chạy khác ở máy khác.
+When multiple versions of the same class exist on the classpath, search order can influence which class gets loaded. This is a hard-to-debug cause when an application runs in the IDE yet behaves differently on another machine.
 
-Hãy kiểm soát dependency graph và tránh đặt nhiều version trùng lặp trong lib. Maven dependency tree hoặc Gradle dependencyInsight giúp xem version nào được chọn.
+Control the dependency graph and avoid placing duplicate versions inside `lib`. Maven dependency tree or Gradle `dependencyInsight` helps see which version was selected.
 
-### 11.2. Không dựa vào wildcard ngoài ý muốn
+### 11.2. Do Not Rely on Accidental Wildcards
 
-Wildcard trong classpath như lib/* giúp nạp các JAR trực tiếp trong thư mục lib. Tuy nhiên, không nên dùng thư mục lib chứa nhiều file không liên quan hoặc nhiều version khác nhau. Distribution cần có danh sách dependency được build tạo ra, không phải thư mục tùy tiện do người dùng tự thêm file.
+Classpath wildcards like `lib/*` load JARs directly inside `lib`. However, do not let `lib` contain unrelated files or multiple differing versions. The distribution must contain a build-produced dependency list, not an arbitrary folder where users manually drop files.
 
-## 12. Resource và đường dẫn khi chạy ngoài IDE
+## 12. Resources and Paths When Running Outside the IDE
 
-Một lỗi thường gặp là code đọc file bằng đường dẫn tương đối:
+A common mistake is code reading files via relative paths:
 
 ~~~java
 Path config = Path.of("config/application.properties");
 ~~~
 
-Đường dẫn này được tính từ working directory của process. IDE có thể đặt working directory về project root, còn khi chạy JAR từ thư mục khác, đường dẫn sẽ trỏ sang nơi khác.
+This path is resolved from the process's working directory. The IDE may set the working directory to the project root, whereas running the JAR from another folder points the path elsewhere.
 
-### 12.1. Resource đóng gói trong JAR
+### 12.1. Resources Packaged Inside the JAR
 
-Nếu file là resource bất biến được đóng gói cùng ứng dụng, hãy đọc qua classpath:
+If a file is an immutable resource packaged with the application, read it via the classpath:
 
 ~~~java
 try (InputStream input = Main.class.getResourceAsStream("/defaults.properties")) {
@@ -597,66 +597,66 @@ try (InputStream input = Main.class.getResourceAsStream("/defaults.properties"))
 }
 ~~~
 
-ClassLoader resource có thể đọc file nằm trong JAR mà không cần biến nó thành filesystem path. Không giả định URL resource luôn có thể chuyển thành File; khi chạy trong JAR, resource không nhất thiết là file độc lập.
+ClassLoader resources can read files inside a JAR without turning them into filesystem paths. Do not assume a resource URL can always be converted to a `File`; when running inside a JAR, resources are not necessarily standalone files.
 
-### 12.2. File cấu hình bên ngoài
+### 12.2. External Configuration Files
 
-File cần được người vận hành chỉnh sửa nên đặt ngoài JAR, ví dụ trong thư mục config của distribution hoặc đường dẫn được truyền qua tham số. Có thể dùng system property:
+Files that operators need to edit should live outside the JAR, such as in the distribution's `config` directory or a path passed via parameters. You can use a system property:
 
 ~~~bash
 java -Dapp.config=/etc/my-app/application.properties -jar my-app.jar
 ~~~
 
-Hoặc truyền application argument:
+Or pass an application argument:
 
 ~~~bash
 java -jar my-app.jar --config ./config/application.properties
 ~~~
 
-Ứng dụng cần đọc và xử lý tham số tương ứng. Không ghi file cấu hình vận hành vào trong JAR rồi kỳ vọng người dùng có thể chỉnh trực tiếp mà không rebuild.
+The application must read and handle the corresponding argument. Do not embed operational config files inside the JAR and expect users to edit them directly without rebuilding.
 
-## 13. JVM arguments và application arguments
+## 13. JVM Arguments and Application Arguments
 
-Hai loại đối số thường bị nhầm:
+Two kinds of arguments are often confused:
 
-- JVM arguments cấu hình máy ảo, ví dụ heap, system property, garbage collector.
-- Application arguments được chuyển vào phương thức main.
+- JVM arguments configure the virtual machine, such as heap, system properties, or garbage collector.
+- Application arguments are passed into the `main` method.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xms256m -Xmx1g -Dapp.env=production -jar my-app.jar --port 8080
 ~~~
 
-Trong lệnh trên:
+In the command above:
 
-- -Xms256m và -Xmx1g là JVM options.
-- -Dapp.env=production là system property.
-- --port 8080 là application arguments.
+- `-Xms256m` and `-Xmx1g` are JVM options.
+- `-Dapp.env=production` is a system property.
+- `--port 8080` are application arguments.
 
-Với java -jar, JVM options phải đặt trước -jar và tên file JAR. Các đối số sau tên JAR được chuyển vào ứng dụng.
+With `java -jar`, JVM options must come before `-jar` and the JAR filename. Arguments after the JAR name are passed to the application.
 
-Có thể đọc system property:
+You can read system properties:
 
 ~~~java
 String environment = System.getProperty("app.env", "local");
 ~~~
 
-Và đọc application arguments qua mảng args. Cần định nghĩa rõ thứ tự và cách parse để script khởi chạy có thể truyền giá trị.
+And read application arguments via the `args` array. Clearly define ordering and parsing rules so launch scripts can pass values reliably.
 
-## 14. Working directory, environment và file ghi ra
+## 14. Working Directory, Environment, and Output Files
 
-Ứng dụng độc lập cần xác định nơi đọc/ghi file. Không nên dựa vào working directory tình cờ do IDE hoặc shell đặt.
+A standalone application must explicitly determine where to read/write files. Do not rely on an accidental working directory set by an IDE or shell.
 
-Các lựa chọn:
+Options:
 
-- Yêu cầu người vận hành chạy từ thư mục distribution root.
-- Nhận đường dẫn cấu hình qua tham số.
-- Nhận output directory qua system property/environment.
-- Dùng user home hoặc thư mục dữ liệu ứng dụng theo OS khi phù hợp.
-- Tạo thư mục output nếu được phép và báo lỗi rõ nếu không có quyền.
+- Require operators to run from the distribution root directory.
+- Accept configuration paths via arguments.
+- Accept output directories via system properties/environment variables.
+- Use the user home or OS-appropriate application data directory when suitable.
+- Create output directories if permitted and report clear errors if permission is denied.
 
-Ví dụ lấy thư mục từ system property:
+Example getting a directory from a system property:
 
 ~~~java
 Path outputDirectory = Path.of(
@@ -666,135 +666,135 @@ Path outputDirectory = Path.of(
 Files.createDirectories(outputDirectory);
 ~~~
 
-Với môi trường production, nên cấu hình đường dẫn rõ và kiểm soát quyền truy cập. Không ghi log, database hoặc dữ liệu người dùng vào thư mục cài đặt nếu thư mục đó có thể read-only.
+For production environments, configure explicit paths and control access permissions. Do not write logs, databases, or user data into the installation directory if that directory may be read-only.
 
-## 15. Native library và phụ thuộc theo hệ điều hành
+## 15. Native Libraries and OS Dependencies
 
-Một JAR có thể chứa Java bytecode chạy trên nhiều hệ điều hành, nhưng dependency có native library thì không nhất thiết portable.
+A JAR can hold Java bytecode that runs across operating systems, but dependencies with native libraries are not necessarily portable.
 
-Ví dụ:
+Examples:
 
-- JNI/JNA library.
-- Native image hoặc executable được gọi từ Java.
-- Driver cần binary riêng theo OS/architecture.
-- Script launch phụ thuộc shell.
+- JNI/JNA libraries.
+- Native images or executables invoked from Java.
+- Drivers requiring OS/architecture-specific binaries.
+- Shell-dependent launch scripts.
 
-Nếu artifact chứa native library, cần kiểm tra:
+If an artifact contains native libraries, verify:
 
-- OS và CPU architecture.
-- Native binary tương thích runtime/ABI.
-- Cách thư viện tìm và extract native resource.
-- Quyền thực thi file nếu chạy executable.
-- Đường dẫn và thư viện hệ thống cần thiết.
+- OS and CPU architecture.
+- Native binary compatibility with runtime/ABI.
+- How the library locates and extracts native resources.
+- File execute permissions if running executables.
+- Required system paths and system libraries.
 
-Không giả định một fat JAR luôn portable giữa Windows, Linux và macOS nếu dependency có native component.
+Do not assume a fat JAR is always portable across Windows, Linux, and macOS if dependencies contain native components.
 
-## 16. Kiểm tra nội dung artifact
+## 16. Inspecting Artifact Contents
 
-Trước khi gửi artifact, hãy xem archive có chứa file dự kiến.
+Before shipping an artifact, inspect whether the archive contains the expected files.
 
-Liệt kê nội dung JAR:
+List JAR contents:
 
 ~~~bash
 jar --list --file target/my-app.jar
 ~~~
 
-Xem manifest:
+Inspect manifest:
 
 ~~~bash
 unzip -p target/my-app.jar META-INF/MANIFEST.MF
 ~~~
 
-Trên Windows, có thể dùng công cụ jar để liệt kê nội dung. Có thể mở JAR bằng công cụ ZIP hoặc dùng lệnh tương đương của môi trường.
+On Windows, you can use the `jar` tool to list contents. You can open the JAR with a ZIP tool or use an environment-equivalent command.
 
-Kiểm tra:
+Verify:
 
-- Main class có tồn tại đúng package/path không?
-- Manifest có Main-Class đúng không?
-- Resource cần thiết đã được đóng gói chưa?
-- Dependency có được kèm theo hoặc trỏ đúng thư mục lib không?
-- Không có file secret, local config hoặc debug output ngoài ý muốn?
-- Fat JAR có service descriptor/metadata cần thiết không?
+- Does the main class exist at the right package/path?
+- Does the manifest have the right `Main-Class`?
+- Were required resources packaged?
+- Are dependencies included or pointing to the right `lib` directory?
+- Are there any unintended secret files, local configs, or debug outputs?
+- Does a fat JAR contain required service descriptors/metadata?
 
-Không chỉ nhìn tên file JAR để kết luận nội dung đã đúng.
+Do not judge solely by the JAR filename to conclude the contents are correct.
 
-## 17. Chạy artifact trong môi trường sạch
+## 17. Running the Artifact in a Clean Environment
 
-Một quy trình xác minh tốt là chạy artifact sau khi build từ một thư mục hoặc runner không phụ thuộc IDE.
+A good verification step is running the artifact after building from a directory or runner independent of the IDE.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./mvnw clean package
 java -jar target/my-app-1.0.0.jar
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 ./gradlew clean installDist
 ./build/install/my-app/bin/my-app
 ~~~
 
-Để kiểm tra distribution ZIP:
+To test a distribution ZIP:
 
-1. Tạo distZip.
-2. Copy ZIP sang thư mục tạm hoặc runner sạch.
-3. Giải nén.
-4. Kiểm tra Java runtime.
-5. Chạy script trong bin.
-6. Thử tham số, config và resource cần thiết.
+1. Build `distZip`.
+2. Copy the ZIP to a temporary directory or clean runner.
+3. Extract it.
+4. Check the Java runtime.
+5. Run the script inside `bin`.
+6. Test required arguments, configs, and resources.
 
-Khi có thể, test bằng JRE/runtime đúng với môi trường triển khai. Không nên dựa vào IDE đã cấu hình JDK mới nhất nếu production dùng runtime cũ hơn.
+When possible, test with the exact JRE/runtime of the deployment environment. Do not rely on an IDE configured with the newest JDK if production uses an older runtime.
 
-### 17.1. Vì sao không chỉ dùng Maven exec hoặc Gradle run?
+### 17.1. Why Not Use Only Maven exec or Gradle run?
 
-Các lệnh như Maven Exec Plugin hoặc Gradle run thường chạy main class với classpath do build tool quản lý. Chúng hữu ích để phát triển và debug, nhưng không chứng minh JAR/distribution đã chứa đủ file và metadata.
+Commands like Maven Exec Plugin or Gradle `run` typically launch the main class with a build-tool-managed classpath. They are useful for development and debugging, yet do not prove the JAR/distribution contains all needed files and metadata.
 
-Kiểm tra artifact cần chạy chính file đã tạo ra, bằng lệnh java -jar, classpath distribution hoặc script được đóng gói.
+Verifying the artifact requires running the exact generated file using `java -jar`, a distribution classpath, or the packaged script.
 
-## 18. Những lỗi thường gặp khi chạy artifact
+## 18. Common Errors When Running Artifacts
 
-| Thông báo/dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Message/Symptom | Possible Cause | Resolution |
 |---|---|---|
-| no main manifest attribute | Manifest thiếu Main-Class | Cấu hình main class trong JAR plugin/shading |
-| Could not find or load main class | Sai tên lớp hoặc classpath | Kiểm tra fully qualified name và vị trí class |
-| NoClassDefFoundError | Thiếu dependency runtime | Tạo fat JAR hoặc cung cấp lib/classpath |
-| ClassNotFoundException | Classpath thiếu JAR/class | Kiểm tra đường dẫn và classpath separator |
-| UnsupportedClassVersionError | Runtime cũ hơn bytecode | Dùng JDK tương thích hoặc compile với release thấp hơn |
-| FileNotFoundException | Working directory hoặc config path sai | Truyền đường dẫn rõ hoặc đọc resource qua classpath |
-| Resource không tìm thấy | Resource chưa đóng gói hoặc dùng sai path | Kiểm tra JAR và ClassLoader resource path |
-| Service provider không hoạt động | META-INF/services bị mất khi gộp JAR | Cấu hình service resource transformer |
-| Chạy khác giữa Windows và Linux | Path, line ending, native library hoặc script | Kiểm tra OS-specific assumptions |
-| Permission denied | Script/file không có quyền thực thi hoặc output không có quyền ghi | Sửa permission phù hợp và output path |
-| Could not find or load main class khi dùng wildcard | Classpath separator hoặc thư mục sai | Dùng ; trên Windows, : trên Unix-like |
-| Heap space | Heap runtime không đủ | Điều chỉnh JVM memory theo workload |
+| no main manifest attribute | Manifest missing `Main-Class` | Configure main class in JAR plugin/shading |
+| Could not find or load main class | Wrong class name or classpath | Check fully qualified name and class location |
+| NoClassDefFoundError | Missing runtime dependency | Build fat JAR or supply `lib`/classpath |
+| ClassNotFoundException | Classpath missing JAR/class | Check paths and classpath separator |
+| UnsupportedClassVersionError | Runtime older than bytecode | Use compatible JDK or compile with lower release |
+| FileNotFoundException | Wrong working directory or config path | Pass explicit path or read resource via classpath |
+| Resource not found | Resource not packaged or wrong path | Check JAR and ClassLoader resource path |
+| Service provider not working | `META-INF/services` lost when merging JARs | Configure service resource transformer |
+| Runs differently on Windows vs. Linux | Paths, line endings, native libraries, or scripts | Check OS-specific assumptions |
+| Permission denied | Script/file lacks execute permission or output lacks write permission | Fix appropriate permissions and output paths |
+| Could not find or load main class with wildcard | Wrong classpath separator or directory | Use `;` on Windows, `:` on Unix-like |
+| Heap space | Insufficient runtime heap | Tune JVM memory for workload |
 
-## 19. Chẩn đoán theo thứ tự
+## 19. Diagnosing in Order
 
-Khi artifact chạy trong IDE nhưng thất bại ở terminal:
+When an artifact runs in the IDE but fails in the terminal:
 
-**Bước 1 — Xác nhận runtime.** Chạy java -version và xác định JDK/JRE mà terminal thực sự sử dụng.
+**Step 1 — Verify runtime.** Run `java -version` and identify the JDK/JRE the terminal actually uses.
 
-**Bước 2 — Xác nhận artifact.** Kiểm tra đúng file được tạo từ build mới nhất, không chạy nhầm JAR cũ.
+**Step 2 — Verify artifact.** Confirm the exact file built by the latest build, not running a stale JAR by mistake.
 
-**Bước 3 — Xem manifest.** Kiểm tra Main-Class và Class-Path nếu dùng executable thin JAR.
+**Step 3 — Inspect manifest.** Check `Main-Class` and `Class-Path` if using an executable thin JAR.
 
-**Bước 4 — Xem nội dung archive.** Xác nhận class, resource và thư viện đã được đóng gói hoặc có mặt trong lib.
+**Step 4 — Inspect archive contents.** Confirm classes, resources, and libraries are packaged or present in `lib`.
 
-**Bước 5 — Kiểm tra classpath.** Xác nhận đường dẫn, wildcard và separator theo OS.
+**Step 5 — Check classpath.** Verify paths, wildcards, and OS-appropriate separators.
 
-**Bước 6 — Kiểm tra working directory/config.** Xác định file được đọc tương đối hay qua classpath, tham số và system property nào được yêu cầu.
+**Step 6 — Check working directory/config.** Determine whether files are read relatively or via classpath, and which arguments and system properties are required.
 
-**Bước 7 — Kiểm tra runtime compatibility.** Xem bytecode target, API Java và native dependencies.
+**Step 7 — Check runtime compatibility.** Inspect bytecode target, Java APIs, and native dependencies.
 
-**Bước 8 — Chạy từ thư mục sạch.** Giải nén distribution hoặc copy artifact sang vị trí khác để loại bỏ phụ thuộc IDE/workspace.
+**Step 8 — Run from a clean directory.** Extract the distribution or copy the artifact elsewhere to eliminate IDE/workspace dependencies.
 
-## 20. Đóng gói ứng dụng cùng script khởi chạy
+## 20. Packaging Applications with Launch Scripts
 
-Script khởi chạy giúp người dùng không phải nhớ classpath, main class và JVM options.
+Launch scripts keep users from having to remember classpaths, main classes, and JVM options.
 
-Ví dụ shell đơn giản cho thin JAR:
+Simple shell example for a thin JAR:
 
 ~~~bash
 #!/usr/bin/env sh
@@ -802,17 +802,17 @@ APP_HOME=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 exec java -cp "$APP_HOME/app.jar:$APP_HOME/lib/*" com.example.app.Main "$@"
 ~~~
 
-Script này minh họa cách tìm distribution root tương đối với vị trí script, rồi chuyển tiếp mọi argument. Cần điều chỉnh separator và cách xử lý path cho Windows nếu hỗ trợ đa nền tảng. Với dự án thực tế, Gradle Application Plugin hoặc công cụ distribution tương ứng có thể sinh script chuẩn hơn.
+This script illustrates finding the distribution root relative to the script's location and forwarding all arguments. Adjust separators and path handling for Windows if supporting cross-platform use. In real projects, the Gradle Application Plugin or an equivalent distribution tool can generate more standard scripts.
 
-Trên Windows, script .bat có thể đặt classpath bằng dấu chấm phẩy và gọi main class. Nên test cả hai script nếu distribution hỗ trợ Windows và Unix-like.
+On Windows, a `.bat` script can set the classpath using semicolons and invoke the main class. Test both scripts if the distribution supports Windows and Unix-like systems.
 
-Không nhúng secret vào script. Script chỉ nên thiết lập đường dẫn, JVM options không nhạy cảm và gọi ứng dụng; secret phải đến từ môi trường triển khai an toàn.
+Do not embed secrets in scripts. Scripts should only set paths, non-sensitive JVM options, and invoke the application; secrets must come from a secure deployment environment.
 
-## 21. Java modules và module path
+## 21. Java Modules and Module Path
 
-Ứng dụng có module-info.java có thể được chạy trên module path. Khi đó, module resolution, readability và exports tuân theo Java Platform Module System.
+Applications with `module-info.java` can be run on the module path. Then, module resolution, readability, and exports follow the Java Platform Module System.
 
-Classpath truyền thống:
+Traditional classpath:
 
 ~~~bash
 java -cp "app.jar:lib/*" com.example.app.Main
@@ -824,127 +824,127 @@ Module path:
 java --module-path mods -m com.example.app/com.example.app.Main
 ~~~
 
-Đây là hai mô hình khởi chạy khác nhau. Nếu ứng dụng/module có descriptor, hãy đóng gói module dependency đúng cách và xác định module name. Không chuyển tùy tiện một lệnh classpath thành module path mà không kiểm tra module metadata.
+These are two different launch models. If the application/module has a descriptor, package module dependencies properly and identify the module name. Do not arbitrarily convert a classpath command into a module path command without checking module metadata.
 
-Với ứng dụng modular, có thể xem module descriptor trong JAR:
+For modular applications, you can inspect the module descriptor inside a JAR:
 
 ~~~bash
 jar --describe-module --file app.jar
 ~~~
 
-## 22. Runtime riêng, jlink và jpackage
+## 22. Custom Runtime, jlink, and jpackage
 
-JAR không chứa Java runtime. Nếu muốn phân phối một ứng dụng mà người dùng không phải cài JDK đầy đủ, có thể cân nhắc:
+A JAR does not contain a Java runtime. If wanting to distribute an application so users do not have to install a full JDK, consider:
 
-- Yêu cầu cài một JRE tương thích và ghi rõ version.
-- Dùng jlink để tạo runtime image tối giản cho các module cần thiết.
-- Dùng jpackage để tạo application image hoặc installer theo nền tảng.
-- Đóng gói ứng dụng vào container image nếu môi trường triển khai phù hợp.
+- Requiring a compatible JRE installation and documenting the version.
+- Using `jlink` to create a minimal runtime image for required modules.
+- Using `jpackage` to create a platform-specific application image or installer.
+- Packaging the application into a container image if the deployment environment suits it.
 
 ### 22.1. jlink
 
-jlink tạo runtime image từ các Java modules cần thiết. Nó phù hợp khi ứng dụng modular và xác định được module dependency. Runtime image gắn với nền tảng/architecture mục tiêu; cần tạo riêng cho từng nền tảng cần hỗ trợ.
+`jlink` creates a runtime image from required Java modules. It fits when the application is modular and module dependencies are determined. Runtime images are tied to target platform/architecture; separate builds are needed per supported platform.
 
 ### 22.2. jpackage
 
-jpackage có thể tạo application image hoặc installer phù hợp nền tảng. Nó có thể đóng gói runtime và application content theo cấu hình. Quá trình tạo package cần thực hiện trên nền tảng tương ứng hoặc theo giới hạn hỗ trợ của toolchain.
+`jpackage` can produce platform-appropriate application images or installers. It can bundle the runtime and application contents per configuration. Packaging must occur on the corresponding platform or within toolchain support constraints.
 
-Các công cụ này nâng cấp mức độ phân phối so với JAR thuần, nhưng cần kiểm tra license, kích thước runtime, update strategy, code signing và cách cài đặt trên OS đích.
+These tools elevate distribution beyond plain JARs, though licensing, runtime size, update strategy, code signing, and installation behavior on the target OS must be checked.
 
-## 23. Artifact trong CI và quy trình phát hành
+## 23. Artifacts in CI and Release Workflows
 
-CI nên tạo artifact từ source commit xác định, sau đó lưu file cùng metadata:
+CI should produce artifacts from a specific source commit, then store the file along with metadata:
 
 - Commit hash/tag.
-- Version ứng dụng.
+- Application version.
 - JDK/build tool version.
-- Tên artifact và loại package.
-- Checksum SHA-256.
-- SBOM hoặc dependency report nếu quy trình yêu cầu.
-- Test/build result.
+- Artifact name and package type.
+- SHA-256 checksum.
+- SBOM or dependency report if process requires.
+- Test/build results.
 
-Không publish artifact chỉ dựa trên tên file. Hãy xác nhận file được tạo từ job đúng, digest được ghi nhận và artifact đã được test theo cách chạy độc lập.
+Do not publish artifacts based solely on filename. Confirm the file came from the right job, record its digest, and verify the artifact was tested via standalone execution.
 
-Một pipeline đơn giản:
+A simple pipeline:
 
 ~~~text
 Checkout commit
       |
       v
-Build và test
+Build and test
       |
       v
 Package JAR/distribution
       |
       v
-Chạy smoke test ngoài IDE
+Run smoke test outside IDE
       |
       v
-Tạo checksum và metadata
+Generate checksum and metadata
       |
       v
-Lưu artifact / publish release
+Store artifact / publish release
 ~~~
 
-Nếu artifact được ký, hãy ký bản cuối cùng sau khi hoàn tất shading hoặc packaging. Thay đổi archive sau khi ký sẽ làm chữ ký không còn hợp lệ.
+If the artifact is signed, sign the final build after finishing shading or packaging. Modifying an archive after signing invalidates the signature.
 
-## 24. Bài thực hành tổng hợp
+## 24. Integrated Practice Exercise
 
-Thực hiện theo các bước sau với một ứng dụng Java có main class và ít nhất một dependency runtime.
+Follow these steps with a Java application having a `main` class and at least one runtime dependency.
 
-### Phần A — Build executable JAR bằng Maven
+### Part A — Build an Executable JAR with Maven
 
-1. Khai báo Main-Class trong Maven JAR Plugin.
-2. Chạy clean package.
-3. Liệt kê nội dung JAR.
-4. Đọc manifest và xác nhận Main-Class.
-5. Chạy bằng java -jar.
-6. Nếu có dependency, xác định JAR thường đã chứa dependency hay chưa.
+1. Declare `Main-Class` in the Maven JAR Plugin.
+2. Run `clean package`.
+3. List JAR contents.
+4. Read the manifest and confirm `Main-Class`.
+5. Run with `java -jar`.
+6. If dependencies exist, check whether the standard JAR already contains them.
 
-### Phần B — Build fat JAR hoặc distribution
+### Part B — Build a Fat JAR or Distribution
 
-Chọn một trong hai:
+Choose one of the two:
 
-- Maven Shade Plugin để tạo fat JAR.
-- Gradle Application Plugin để tạo distribution chứa lib và script.
+- Maven Shade Plugin to build a fat JAR.
+- Gradle Application Plugin to build a distribution containing `lib` and scripts.
 
-Sau khi build, kiểm tra cấu trúc archive/thư mục và xác định tất cả runtime dependencies.
+After building, inspect the archive/directory structure and identify all runtime dependencies.
 
-### Phần C — Chạy ngoài IDE
+### Part C — Run Outside the IDE
 
-1. Copy artifact hoặc ZIP sang thư mục tạm.
-2. Không chạy từ nút Run của IDE.
-3. Mở terminal tại vị trí distribution.
-4. Kiểm tra java -version.
-5. Chạy artifact hoặc script.
-6. Truyền một application argument và một JVM system property.
-7. Kiểm tra resource, config và output directory.
+1. Copy the artifact or ZIP to a temporary directory.
+2. Do not run from the IDE's Run button.
+3. Open a terminal at the distribution location.
+4. Check `java -version`.
+5. Run the artifact or script.
+6. Pass one application argument and one JVM system property.
+7. Inspect resources, configs, and output directories.
 
-### Phần D — Kiểm tra tính độc lập
+### Part D — Verify Independence
 
-Thử chạy với:
+Test running with:
 
-- Working directory khác project root.
-- User không có quyền ghi vào thư mục cài đặt.
-- Runtime Java đúng version mục tiêu.
-- Thư mục config bên ngoài.
-- Một máy/runner không có IDE.
+- A working directory different from the project root.
+- A user without write permission to the installation directory.
+- A Java runtime matching the target version.
+- An external `config` directory.
+- A machine/runner without an IDE.
 
-Ghi lại các file và thiết lập runtime mà ứng dụng cần. Nếu artifact chỉ chạy khi có một file nằm trong project workspace, hãy xác định file đó là resource cần đóng gói hay config cần cung cấp bên ngoài.
+Record the files and runtime settings the application needs. If the artifact only runs when a file resides inside the project workspace, determine whether that file is a resource that needs packaging or a config that must be supplied externally.
 
-## 25. Những điều cần ghi nhớ
+## 25. Key Takeaways
 
-- IDE có thể tự tạo classpath, chọn main class, đặt working directory và truyền JVM options; artifact độc lập phải thể hiện các yêu cầu này rõ ràng.
-- JAR thường không tự chứa dependency runtime.
-- Main-Class trong manifest cho phép chạy bằng java -jar, nhưng không biến JAR thành fat JAR.
-- Thin JAR cần dependency riêng và classpath/manifest Class-Path đúng.
-- Fat JAR thuận tiện nhưng cần xử lý resource trùng, ServiceLoader, chữ ký và license metadata.
-- Gradle Application Plugin tạo distribution với lib và script khởi chạy.
-- Maven JAR Plugin cấu hình manifest; Maven Shade Plugin có thể gộp dependency.
-- java -jar và java -cp là hai cách khởi chạy khác nhau; separator classpath là dấu hai chấm trên Unix-like và dấu chấm phẩy trên Windows.
-- Resource trong JAR nên được đọc qua classpath; file cấu hình vận hành thường nên đặt bên ngoài artifact.
-- JVM arguments đặt trước -jar; application arguments đặt sau tên JAR.
-- JAR không mang theo JVM; runtime phải tương thích với bytecode, API và native dependency.
-- Hãy kiểm tra manifest, archive contents và chạy artifact trong thư mục sạch ngoài IDE trước khi phát hành.
+- IDEs may automatically build classpaths, select main classes, set working directories, and pass JVM options; standalone artifacts must make these requirements explicit.
+- Standard JARs do not automatically include runtime dependencies.
+- `Main-Class` in the manifest enables running via `java -jar`, but does not turn a JAR into a fat JAR.
+- Thin JARs need separate dependencies and an accurate classpath or manifest `Class-Path`.
+- Fat JARs are convenient yet require handling duplicate resources, ServiceLoader, signatures, and license metadata.
+- The Gradle Application Plugin creates a distribution with `lib` and launch scripts.
+- Maven JAR Plugin configures the manifest; Maven Shade Plugin can bundle dependencies.
+- `java -jar` and `java -cp` are two distinct launch methods; classpath separators are colons on Unix-like systems and semicolons on Windows.
+- Resources inside a JAR should be read via the classpath; operational config files should usually stay outside the artifact.
+- JVM arguments go before `-jar`; application arguments go after the JAR name.
+- A JAR does not carry a JVM; the runtime must be compatible with bytecode, APIs, and native dependencies.
+- Always inspect the manifest, archive contents, and run the artifact in a clean directory outside the IDE before releasing.
 
-Đóng gói hoàn tất khi người dùng có thể lấy artifact hoặc distribution, cài runtime phù hợp, cung cấp cấu hình cần thiết và khởi chạy bằng lệnh hoặc script đã xác định. Chạy được trong IDE chỉ chứng minh source có thể chạy trong môi trường phát triển; chạy được artifact từ terminal trong môi trường sạch mới xác nhận quy trình packaging đã mang theo đúng class, resource, dependency và thông tin khởi chạy.
+Packaging is complete when users can take the artifact or distribution, install a suitable runtime, provide necessary configuration, and launch it with a defined command or script. Running inside an IDE only proves sources can run in a development environment; running the artifact from a terminal in a clean environment confirms the packaging process carried the right classes, resources, dependencies, and launch metadata.

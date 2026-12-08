@@ -1,16 +1,16 @@
-# Đăng ký task lười và kết nối extension với đầu vào task trong Gradle Plugin
+# Lazy Task Registration and Wiring Extensions to Task Inputs in a Gradle Plugin
 
-## 1. Bài toán của người phát triển plugin
+## 1. The plugin developer's problem
 
-Khi một dự án Java cần thêm khả năng riêng cho build — sinh resource, tạo file cấu hình mẫu, đóng gói metadata, chạy bộ kiểm tra, tạo báo cáo hoặc chuẩn hóa compiler options — cách ban đầu thường là viết một task trong `build.gradle.kts`. Khi nhiều dự án phải dùng cùng hành vi, logic ấy nên được đóng gói thành **Gradle plugin**.
+When a Java project needs custom build capabilities — generating resources, producing template config files, packaging metadata, running check suites, generating reports, or standardizing compiler options — the initial approach is often writing a task in `build.gradle.kts`. When multiple projects must share the same behavior, that logic should be packaged into a **Gradle plugin**.
 
-Một plugin tốt không chỉ đăng ký được task. Nó cần trả lời ba câu hỏi:
+A good plugin does more than register a task. It must answer three questions:
 
-1. **Khi nào Gradle cần tạo/cấu hình task?** Nếu project chỉ gọi `help`, plugin không nên tự mở file, resolve configurations hoặc tạo outputs không liên quan.
-2. **Người dùng cấu hình plugin qua đâu?** Các giá trị như tên ứng dụng, thông điệp, đường dẫn output, tool version nên có một **extension typed** thay vì hardcode.
-3. **Giá trị từ extension đi vào task ra sao?** Cần dùng `Property<T>`, `Provider<T>` và `RegularFileProperty` để giữ lazy evaluation, tracking input/output và Configuration Cache compatibility.
+1. **When does Gradle need to create/configure the task?** If a project only runs `help`, the plugin should not open files, resolve configurations, or create unrelated outputs.
+2. **Where do users configure the plugin?** Values such as application name, message, output path, or tool version should belong to a **typed extension** instead of being hardcoded.
+3. **How do values flow from the extension into the task?** `Property<T>`, `Provider<T>`, and `RegularFileProperty` are needed to preserve lazy evaluation, input/output tracking, and Configuration Cache compatibility.
 
-Mô hình đúng:
+The right model:
 
 ~~~text
 plugins { id("org.example.greeting") }
@@ -34,111 +34,111 @@ plugins { id("org.example.greeting") }
                          |
                          +--> @InputFile <- generateGreeting.outputFile
                                   |
-                                  +--> Gradle suy ra dependency đến producer
+                                  +--> Gradle infers dependency on producer
 ~~~
 
-Đây là **data flow**. Task consumer cần producer output; Gradle có thể tự lên lịch producer trước. Plugin không phải đọc extension giá trị sớm, cũng không cần chạy generator trong `apply`.
+This is **data flow**. The consumer task needs the producer's output; Gradle can automatically schedule the producer beforehand. The plugin neither has to read extension values early nor run the generator inside `apply`.
 
-**Kết quả mong đợi:** gọi `./gradlew -q printGreeting` trên ví dụ Java 17 bên dưới in `Greeting file: Hello, Ada!`, tự sinh file `build/generated/greetings/greeting.txt`. Người dùng có thể đổi `greeting.recipient`, Gradle sẽ cập nhật đúng input cho task, không phải sửa mã plugin.
+**Expected outcome:** running `./gradlew -q printGreeting` on the Java 17 example below prints `Greeting file: Hello, Ada!`, automatically generating `build/generated/greetings/greeting.txt`. Users can change `greeting.recipient`, and Gradle updates the task's input without modifying plugin code.
 
-## 2. Phân biệt task registration, configuration và execution
+## 2. Distinguishing task registration, configuration, and execution
 
-Gradle có ba giai đoạn khái niệm: initialization, configuration và execution. Khi plugin được áp dụng trong configuration phase, phương thức `apply(Project)` thường chạy để **đăng ký mô hình build**. Nó **không nên thực hiện công việc của task**.
+Gradle has three conceptual phases: initialization, configuration, and execution. When a plugin is applied during the configuration phase, `apply(Project)` normally runs to **register the build model**. It **should not execute task work**.
 
-| Việc | Thời điểm hợp lý | Ví dụ |
+| Action | Appropriate phase | Example |
 | --- | --- | --- |
-| Tạo extension | Configuration | `extensions.create("greeting", ...)` |
-| Khai báo giá trị mặc định | Configuration, qua lazy property | `recipient.convention("Gradle")` |
-| Đăng ký task | Configuration với lazy API | `tasks.register("generateGreeting", ...)` |
-| Nối extension vào task properties | Lazy task configuration action | `task.getRecipient().set(extension.getRecipient())` |
-| Nối output producer vào input consumer | Lazy task configuration | `consumer.getInputFile().set(generator.flatMap(...))` |
-| Đọc/ghi file thật | Task execution | Method có `@TaskAction` |
-| Đọc input property cụ thể | Khi task cần thực thi | `getRecipient().get()` trong `@TaskAction` |
-| Kiểm tra task up-to-date | Gradle task execution engine | `@Input` + `@OutputFile` |
-| Lưu/reuse task graph | Configuration Cache khi bật và tương thích | `--configuration-cache` |
+| Create extension | Configuration | `extensions.create("greeting", ...)` |
+| Declare default values | Configuration, via lazy property | `recipient.convention("Gradle")` |
+| Register task | Configuration with lazy API | `tasks.register("generateGreeting", ...)` |
+| Wire extension to task properties | Lazy task configuration action | `task.getRecipient().set(extension.getRecipient())` |
+| Wire producer output to consumer input | Lazy task configuration | `consumer.getInputFile().set(generator.flatMap(...))` |
+| Actual file read/write | Task execution | Method annotated with `@TaskAction` |
+| Read concrete input property | When task needs to execute | `getRecipient().get()` inside `@TaskAction` |
+| Up-to-date check | Gradle task execution engine | `@Input` + `@OutputFile` |
+| Store/reuse task graph | Configuration Cache when enabled & compatible | `--configuration-cache` |
 
-### 2.1. register khác create
+### 2.1. register vs. create
 
-**Ưu tiên:**
+**Prefer:**
 
 ~~~kotlin
 val taskProvider = tasks.register("hello")
 ~~~
 
-`register` trả về `TaskProvider`; Gradle chỉ cần realize/configure task khi có lý do phù hợp, như task được chọn vào graph hoặc một API cần nó. Không phải mọi task được đăng ký đều bị cấu hình ngay.
+`register` returns a `TaskProvider`; Gradle only needs to realize/configure the task when there is a reason, such as the task being selected into the graph or accessed by another API. Not every registered task is configured immediately.
 
-**Tránh khi không cần:**
+**Avoid when unnecessary:**
 
 ~~~kotlin
 val task = tasks.create("hello")
 ~~~
 
-`create` tạo/cấu hình task eagerly ngay lúc gọi. Trong build có hàng trăm modules và nhiều plugins, các task không được gọi cũng góp thêm chi phí cấu hình. Không giả định một lệnh `./gradlew help` phải tạo mọi task của mọi plugin.
+`create` eagerly creates and configures the task at the call site. In builds with hundreds of modules and many plugins, uninvoked tasks still add configuration overhead. Do not assume `./gradlew help` must instantiate every task of every plugin.
 
-### 2.2. Không dùng task graph thứ tự như data flow
+### 2.2. Do not use task graph ordering in place of data flow
 
-Một plugin có producer viết file và consumer đọc file phải mô hình hóa quan hệ qua **đầu ra và đầu vào**. Nếu chỉ viết `consumer.mustRunAfter(generator)`, Gradle **không tự đưa generator vào graph** nếu nó chưa được yêu cầu bởi dependency khác. Nếu consumer nhận `Provider<RegularFile>` của producer output, Gradle có cả dữ liệu và thông tin task tạo ra dữ liệu ấy.
+A plugin with a file-writing producer and file-reading consumer must model the relationship via **outputs and inputs**. Writing only `consumer.mustRunAfter(generator)` does **not automatically add generator to the graph** if it is not already requested by another dependency. When the consumer receives a `Provider<RegularFile>` from the producer's output, Gradle receives both the data and the task that produces it.
 
-## 3. TaskProvider, Property và Provider có vai trò gì?
+## 3. What roles do TaskProvider, Property, and Provider play?
 
-| API | Kiểu | Đặc điểm |
+| API | Kind | Characteristics |
 | --- | --- | --- |
-| `TaskProvider<T>` | Tham chiếu đến task | Task có thể chưa được realize; dùng `configure`, `map`, `flatMap` |
+| `TaskProvider<T>` | Reference to a task | Task may not be realized yet; supports `configure`, `map`, `flatMap` |
 | `Property<T>` | Mutable lazy property | `set(T)`, `set(Provider<T>)`, `convention(...)` |
-| `Provider<T>` | Read-only value provider | `map`/`flatMap`/`zip` và `get` khi thật sự cần |
-| `RegularFileProperty` | Lazy file property | Giữ path file và producer metadata |
-| `DirectoryProperty` | Lazy directory property | Output/input directory typed |
-| `ListProperty<T>` | Lazy list property | Reusable lists, có thể `add`/`addAll` |
+| `Provider<T>` | Read-only value provider | `map`/`flatMap`/`zip` and `get` only when truly needed |
+| `RegularFileProperty` | Lazy file property | Holds file path and producer metadata |
+| `DirectoryProperty` | Lazy directory property | Typed output/input directory |
+| `ListProperty<T>` | Lazy list property | Reusable lists, supports `add`/`addAll` |
 | `MapProperty<K,V>` | Lazy map property | Typed key-value configuration |
-| `ConfigurableFileCollection` | File collection | Classpath, many inputs, built-by provenance |
-| `ProviderFactory` | Factory cho nguồn values | `gradleProperty`, `environmentVariable`, `systemProperty`, `provider` |
-| `ProjectLayout` | Layout directories/files | `layout.buildDirectory.file(...)` |
+| `ConfigurableFileCollection` | File collection | Classpaths, multiple inputs, built-by provenance |
+| `ProviderFactory` | Factory for value sources | `gradleProperty`, `environmentVariable`, `systemProperty`, `provider` |
+| `ProjectLayout` | Directory/file layout | `layout.buildDirectory.file(...)` |
 
-**`Property<T>` là mutable provider**: người dùng có thể set, plugin có thể đặt convention, task có thể nhận provider của property. `Provider<T>` cho consumer đọc giá trị về sau nhưng không cho chỉnh trực tiếp. Tránh đọc giá trị với `get()` quá sớm chỉ để chép vào một String.
+**`Property<T>` is a mutable provider**: users can `set` it, plugins can set a `convention`, and tasks can accept a provider of the property. `Provider<T>` lets consumers read the value later without mutating it directly. Avoid calling `get()` early just to copy into a String.
 
-### 3.1. Vì sao String thông thường là chưa đủ?
+### 3.1. Why is a plain String not enough?
 
-Sai kiểu:
+Poor style:
 
 ~~~java
 String name = extension.getRecipient().get();
 task.getRecipient().set(name);
 ~~~
 
-Nếu thực hiện khi `apply`/task configuration, biểu thức đã **chốt giá trị sớm**. Người dùng có thể định nghĩa `greeting { recipient.set("Ada") }` sau khi plugin được apply; code trên có thể đọc default trước khi build script cấu hình xong. Nó cũng biến provider relationship thành String thường, khó truy vết input nguồn.
+If executed during `apply`/task configuration, the expression **locks in the value prematurely**. Users may define `greeting { recipient.set("Ada") }` after the plugin is applied; the code above can read the default before the build script finishes configuring. It also flattens a provider relationship into a plain String, obscuring input provenance.
 
-Tốt hơn:
+Better:
 
 ~~~java
 task.getRecipient().set(extension.getRecipient());
 ~~~
 
-Dòng này không đọc nội dung hiện tại mà **nối hai properties**. Khi task chạy, nó nhận giá trị đã được người dùng cấu hình. Gradle có thể track input qua `@Input`.
+This line does not read the current value; it **links the two properties**. When the task runs, it receives the user-configured value. Gradle can track the input via `@Input`.
 
-### 3.2. Ưu tiên typed properties
+### 3.2. Prefer typed properties
 
-Một file output không nên được cấu hình bằng arbitrary String rồi cộng đường dẫn thủ công, ví dụ `project.getBuildDir() + "/..."`. Dùng `RegularFileProperty` nối với `ProjectLayout` để giữ build-directory relocation và provenance tốt hơn.
+An output file should not be configured via an arbitrary String with manual path concatenation, e.g., `project.getBuildDir() + "/..."`. Use `RegularFileProperty` wired to `ProjectLayout` to preserve build-directory relocation and provenance.
 
-## 4. Thiết kế plugin: extension là cấu hình, task là hành vi
+## 4. Plugin design: extension is configuration, task is behavior
 
-Một thiết kế nhỏ có ba thành phần:
+A small design has three parts:
 
-1. **GreetingExtension**: nơi người dùng khai báo `prefix`, `recipient` và `outputFile`.
-2. **GenerateGreetingTask**: task có `@Input`/`@OutputFile`; thực hiện tạo file trong `@TaskAction`.
-3. **GreetingPlugin**: được Gradle gọi khi áp dụng plugin; tạo extension, đặt conventions, đăng ký tasks và nối properties.
+1. **GreetingExtension**: where users declare `prefix`, `recipient`, and `outputFile`.
+2. **GenerateGreetingTask**: task with `@Input`/`@OutputFile`; performs file creation in `@TaskAction`.
+3. **GreetingPlugin**: invoked by Gradle upon plugin application; creates the extension, sets conventions, registers tasks, and wires properties.
 
-Thêm một consumer task **PrintGreetingTask** để minh họa cách nối output file producer thành input file consumer, không cần `dependsOn` thủ công.
+Adding a consumer task **PrintGreetingTask** illustrates wiring a producer's output file as a consumer's input file without manual `dependsOn`.
 
-**Phân biệt rõ:**
+**Clear separation:**
 
-- Extension **không phải task**. Người dùng cấu hình qua `greeting { ... }`; nó không chứa work action.
-- Task **không nên hỏi Project hoặc extension container** trong `@TaskAction`. Mọi dữ liệu cần thiết phải nằm trong annotated task properties.
-- Plugin `apply` **không được tạo file** hoặc khởi chạy external process. Nó chỉ thiết lập build model.
-- Một task có thể có các defaults riêng, nhưng trong ví dụ defaults được đặt ở extension để người dùng có một DSL thống nhất.
+- An extension **is not a task**. Users configure `greeting { ... }`; it contains no work action.
+- A task **should not query `Project` or the extension container** inside `@TaskAction`. All required data must live in annotated task properties.
+- Plugin `apply` **must not create files** or launch external processes. It only sets up the build model.
+- A task can carry its own defaults, though in this example defaults live on the extension so users have a single consistent DSL.
 
-## 5. Cấu trúc demo hoàn chỉnh Java 17+
+## 5. Complete Java 17+ demo structure
 
-Ta dùng một **included build `build-logic`** để phát triển binary plugin viết bằng Java; root build là project tiêu thụ plugin. Đây là cách tổ chức giúp build logic có ranh giới riêng. Không cần publish plugin lên Plugin Portal để chạy demo.
+We use an **included build `build-logic`** to develop a binary plugin written in Java; the root build is the consuming project. This layout gives build logic a clean boundary. No publishing to the Plugin Portal is needed to run the demo.
 
 ~~~text
 lazy-plugin-demo/
@@ -176,15 +176,15 @@ lazy-plugin-demo/
                             └── GreetingPluginFunctionalTest.java
 ~~~
 
-Các file `src/test` được thêm ở phần kiểm thử TestKit; muốn chạy các task chính trước, chưa nhất thiết phải tạo file test. Cần **Gradle Wrapper thật** đã được tạo bằng Gradle version tương thích Java 17 và `java-gradle-plugin`, không thể chỉ tạo một script tên `gradlew` rỗng.
+The `src/test` files are added in the TestKit testing section; to run the main tasks first, creating the test file is not yet mandatory. A **real Gradle Wrapper** generated by a Gradle version compatible with Java 17 and `java-gradle-plugin` is required—you cannot just create an empty script named `gradlew`.
 
-### 5.1. Lựa chọn bản Gradle/JDK
+### 5.1. Gradle/JDK version selection
 
-Ví dụ dùng Java language level 17 và public Gradle APIs như `Plugin<Project>`, `TaskProvider`, `Property`, `RegularFileProperty`, `DefaultTask` và `@TaskAction`. Dùng Gradle Wrapper hiện hành tương thích JDK 17 và các APIs này. Gradle 9.x yêu cầu JVM chạy Gradle phù hợp với compatibility matrix; không suy chỉ từ “có JDK 17” rằng mọi plugin trong một build cũ đều tương thích.
+The example uses Java language level 17 and public Gradle APIs such as `Plugin<Project>`, `TaskProvider`, `Property`, `RegularFileProperty`, `DefaultTask`, and `@TaskAction`. Use a current Gradle Wrapper compatible with JDK 17 and these APIs. Gradle 9.x requires the JVM running Gradle to match the compatibility matrix; do not assume merely "having JDK 17" makes every plugin in an old build compatible.
 
-Plugin code có thể **biên dịch bằng Gradle Java toolchain 17**, nhưng nó dùng Gradle API nên **không thể chỉ biên dịch toàn bộ plugin bằng `javac` độc lập mà không có Gradle API trên classpath**. Phần 14 có một chương trình Java 17 đọc output file để bạn kiểm tra bằng `javac`/`java` thuần JDK.
+Plugin code can be **compiled with Gradle's Java 17 toolchain**, yet because it uses the Gradle API, you **cannot compile the entire plugin using standalone `javac` without the Gradle API on the classpath**. Section 14 provides a Java 17 program that reads the output file so you can test with pure-JDK `javac`/`java`.
 
-## 6. Root settings.gradle.kts: đăng ký plugin build
+## 6. Root settings.gradle.kts: registering the plugin build
 
 **File `settings.gradle.kts`:**
 
@@ -196,9 +196,9 @@ pluginManagement {
 rootProject.name = "lazy-plugin-demo"
 ~~~
 
-`pluginManagement.includeBuild` đưa plugin build vào **plugin resolution** đủ sớm cho root `plugins { id("org.example.greeting") }`. Nó khác với `include(":build-logic")`: cái sau sẽ biến thư mục thành một subproject của root và **không tự đăng ký plugin marker/implementation theo cùng cơ chế**.
+`pluginManagement.includeBuild` brings the plugin build into **plugin resolution** early enough for root `plugins { id("org.example.greeting") }`. It differs from `include(":build-logic")`: the latter turns the directory into a root subproject and **does not automatically register plugin markers/implementations via the same mechanism**.
 
-Ở demo, plugin nằm local nên không cần external plugin repository. Nếu dự án thật dùng plugins được publish từ plugin portal hoặc internal registry, đặt `pluginManagement.repositories` tương ứng trong root settings. Included `build-logic` vẫn có settings riêng.
+In the demo, the plugin is local so no external plugin repository is needed. If a real project uses plugins published from the plugin portal or an internal registry, declare `pluginManagement.repositories` accordingly in root settings. Included `build-logic` still keeps its own settings.
 
 ## 7. Included build-logic/settings.gradle.kts
 
@@ -208,9 +208,9 @@ rootProject.name = "lazy-plugin-demo"
 rootProject.name = "greeting-build-logic"
 ~~~
 
-Đây là Gradle build riêng, không phải Java application module. Nó giữ plugin implementation/test và có thể được Gradle build khi root cần resolve local plugin.
+This is a separate Gradle build, not a Java application module. It holds plugin implementations/tests and can be built by Gradle whenever root needs to resolve the local plugin.
 
-Không đặt `includeBuild("build-logic")` bên trong settings của chính `build-logic`; làm vậy có thể tạo recursion/cycle. Cũng không phải root `gradle/libs.versions.toml` được tự động chia sẻ cho included build; nếu cần catalog, khai báo/import một cách chủ đích trong settings của build-logic.
+Do not place `includeBuild("build-logic")` inside `build-logic`'s own settings; doing so creates recursion/cycles. Nor is root `gradle/libs.versions.toml` automatically shared with included builds; if a catalog is needed, declare/import it intentionally in `build-logic`'s settings.
 
 ## 8. Included build-logic/build.gradle.kts
 
@@ -239,17 +239,17 @@ gradlePlugin {
 
 `java-gradle-plugin`:
 
-- Áp dụng phần Java cần để compile plugin implementation.
-- Cung cấp Gradle API dependency cần cho Java plugin class.
-- Hỗ trợ khai báo plugin ID và implementation class.
-- Sinh plugin descriptors để Gradle resolve plugin bằng ID, không cần viết thủ công file `META-INF/gradle-plugins/...properties` trong demo.
-- Tích hợp công cụ kiểm thử plugin/TestKit khi được cấu hình.
+- Applies the Java support needed to compile the plugin implementation.
+- Supplies the Gradle API dependency required by Java plugin classes.
+- Supports declaring the plugin ID and implementation class.
+- Generates plugin descriptors so Gradle resolves the plugin by ID, avoiding manual `META-INF/gradle-plugins/...properties` files in the demo.
+- Integrates plugin testing/TestKit tooling when configured.
 
-`gradlePlugin.plugins.create("greetingPlugin")` là **định danh nội bộ trong build logic DSL**; người dùng apply **plugin ID** `org.example.greeting`, không dùng tên `greetingPlugin`.
+`gradlePlugin.plugins.create("greetingPlugin")` is an **internal identifier inside the build logic DSL**; users apply the **plugin ID** `org.example.greeting`, not the name `greetingPlugin`.
 
-**Không có third-party dependency runtime** cho plugin demo, nên không cần Maven repository để compile các classes chính. Nếu thêm JUnit để test plugin ở phần sau, build-logic sẽ cần `repositories { mavenCentral() }` hoặc mirror được phê duyệt.
+**No third-party runtime dependencies** are needed for the demo plugin, so no Maven repository is required to compile the main classes. When adding JUnit later to test the plugin, `build-logic` will need `repositories { mavenCentral() }` or an approved mirror.
 
-## 9. GreetingExtension.java: managed extension có typed properties
+## 9. GreetingExtension.java: managed extension with typed properties
 
 **File `build-logic/src/main/java/org/example/gradle/GreetingExtension.java`:**
 
@@ -268,9 +268,9 @@ public interface GreetingExtension {
 }
 ~~~
 
-Đây là một **Gradle-managed extension interface**. Khi `project.getExtensions().create("greeting", GreetingExtension.class)` được gọi, Gradle tạo implementation phù hợp cho managed getters. Không tự viết fields `String` và boilerplate setters chỉ để có typed DSL.
+This is a **Gradle-managed extension interface**. When `project.getExtensions().create("greeting", GreetingExtension.class)` is called, Gradle creates a suitable implementation for the managed getters. Do not write `String` fields and boilerplate setters yourself just to get a typed DSL.
 
-Điều thú vị: interface không có constructor, không khởi tạo `Property` bằng `new`. Gradle cung cấp implementations cho những getters thuộc managed properties model. Người dùng có thể viết Kotlin DSL:
+Notably, the interface has no constructor and never instantiates `Property` with `new`. Gradle supplies implementations for getters belonging to the managed properties model. Users can write Kotlin DSL:
 
 ~~~kotlin
 greeting {
@@ -280,15 +280,15 @@ greeting {
 }
 ~~~
 
-Đây là snippet cấu hình **trong root consumer `build.gradle.kts`**, sau khi plugin được apply. Các values sẽ được nối tới task inputs bằng provider, không bị đọc sớm.
+This is a configuration snippet **in the root consumer `build.gradle.kts`**, after the plugin is applied. Values are wired to task inputs via providers rather than read eagerly.
 
-### 9.1. Extension có cần @Input không?
+### 9.1. Does an extension need @Input?
 
-**Không.** Annotated inputs/outputs dùng cho **task Gradle sẽ thực thi**. Extension là nơi người dùng cấu hình. Task mới là nơi `@Input`, `@InputFile` và `@OutputFile` giúp Gradle thực hiện up-to-date checks và caching.
+**No.** Input/output annotations apply to **tasks Gradle executes**. The extension is where users configure values. The task is where `@Input`, `@InputFile`, and `@OutputFile` enable Gradle to perform up-to-date checks and caching.
 
-Extension có thể có validation/conventions; nhưng nếu task đọc extension trực tiếp ở execution phase, Gradle không tự hiểu đó là một task input hợp lệ. Phải nối extension property vào task property đã annotate.
+Extensions may have conventions/validation; however, if a task reads the extension directly during the execution phase, Gradle does not automatically treat that as a valid task input. You must wire the extension property into an annotated task property.
 
-## 10. GenerateGreetingTask.java: task tạo file có hợp đồng I/O
+## 10. GenerateGreetingTask.java: file-generating task with an I/O contract
 
 **File `build-logic/src/main/java/org/example/gradle/GenerateGreetingTask.java`:**
 
@@ -331,45 +331,45 @@ public abstract class GenerateGreetingTask extends DefaultTask {
 }
 ~~~
 
-Đây là **task type Java hoàn chỉnh**, được compile trong plugin build. Chưa có task instance cho đến khi plugin đăng ký. Gradle có thể tạo managed implementations cho abstract getters trong task class.
+This is a **complete Java task type**, compiled inside the plugin build. No task instance exists until the plugin registers it. Gradle automatically generates managed implementations for abstract getters on the task class.
 
-Giải thích chi tiết:
+Detailed breakdown:
 
-- `extends DefaultTask`: task thuộc Gradle model.
-- `@Input Property<String> getPrefix()`: giá trị prefix ảnh hưởng nội dung file.
-- `@Input Property<String> getRecipient()`: tên người nhận cũng ảnh hưởng output.
-- `@OutputFile RegularFileProperty getOutputFile()`: Gradle biết file chính xác mà task tạo.
-- `@TaskAction`: method thực hiện I/O **chỉ khi Gradle execute task**.
-- `getPrefix().get()` và `getRecipient().get()` nằm **trong task action**, khi property đã được Gradle cấu hình đầy đủ. Đây là thời điểm đọc hợp lý.
-- `Files.createDirectories(...)` tạo parent directory dưới build; không đòi directory phải tồn tại trong configuration phase.
-- `Files.writeString(..., UTF_8)` ghi file deterministic và newline tường minh `\n`, nên output không phụ thuộc default charset/line separator.
-- `@CacheableTask` phù hợp **cho ví dụ này** vì output là hàm xác định của declared inputs và implementation, không đọc clock, random, network hay hidden files.
+- `extends DefaultTask`: task belongs to the Gradle model.
+- `@Input Property<String> getPrefix()`: prefix value affects file content.
+- `@Input Property<String> getRecipient()`: recipient name also affects output.
+- `@OutputFile RegularFileProperty getOutputFile()`: tells Gradle the exact file created by the task.
+- `@TaskAction`: method performing I/O **only when Gradle executes the task**.
+- `getPrefix().get()` and `getRecipient().get()` are **inside the task action**, when Gradle has fully configured the properties. This is the right time to read them.
+- `Files.createDirectories(...)` creates the parent directory under `build`; no need for the directory to exist during the configuration phase.
+- `Files.writeString(..., UTF_8)` writes a deterministic file with an explicit `\n` newline, so output does not depend on system default charset/line separator.
+- `@CacheableTask` is appropriate **for this example** because the output is a deterministic function of declared inputs and implementation, reading no clock, random generator, network, or hidden files.
 
-**Rất quan trọng:** `@CacheableTask` không phải bùa phép. Nếu generator thực tế đọc file schema, template, Git revision, tool version hoặc environment variable, bạn phải khai báo chúng thành inputs phù hợp; nếu không Build Cache có thể trả nội dung stale.
+**Very important:** `@CacheableTask` is not magic. If a real generator reads a schema file, template, Git revision, tool version, or environment variable, you must declare them as appropriate inputs; otherwise the Build Cache can return stale content.
 
-### 10.1. Vì sao không hardcode output path trong action?
+### 10.1. Why not hardcode the output path in the action?
 
-Sai:
+Wrong:
 
 ~~~java
-// ANTI-PATTERN: khong khai bao output va doc Project trong task action.
+// ANTI-PATTERN: undeclared output and reading Project inside task action.
 Path out = getProject().getRootDir().toPath()
         .resolve("generated/message.txt");
 ~~~
 
-Task action truy cập `Project` là một vấn đề với Configuration Cache, và output file không được khai báo khiến Gradle khó theo dõi tính đúng của task. Dùng `@OutputFile`/`RegularFileProperty` như demo.
+A task action accessing `Project` causes Configuration Cache problems, and an undeclared output file prevents Gradle from accurately tracking task correctness. Use `@OutputFile`/`RegularFileProperty` as shown in the demo.
 
-### 10.2. Vì sao không dùng String field?
+### 10.2. Why not use a String field?
 
-Sai:
+Wrong:
 
 ~~~java
 private String recipient = "Gradle";
 ~~~
 
-và task action đọc field này mà không có `@Input`. Gradle có thể không biết khi tên thay đổi. Dùng managed `Property<String>` và annotated getters để value tham gia input snapshots.
+with the task action reading this field without `@Input`. Gradle may not notice when the name changes. Use managed `Property<String>` and annotated getters so the value participates in input snapshots.
 
-## 11. PrintGreetingTask.java: task nhận output của producer
+## 11. PrintGreetingTask.java: task receiving the producer's output
 
 **File `build-logic/src/main/java/org/example/gradle/PrintGreetingTask.java`:**
 
@@ -404,13 +404,13 @@ public abstract class PrintGreetingTask extends DefaultTask {
 }
 ~~~
 
-Đây là **consumer task**, có `@InputFile` để Gradle biết nó đọc file nào. `@PathSensitive(PathSensitivity.NONE)` có nghĩa nội dung file quan trọng, còn path file không cần góp vào fingerprint nếu task chỉ đọc bytes/text. Nếu logic sử dụng tên/đường dẫn file để tạo output, cần chọn normalization khác phù hợp.
+This is the **consumer task**, with `@InputFile` so Gradle knows which file it reads. `@PathSensitive(PathSensitivity.NONE)` means file contents matter while the file path does not contribute to the fingerprint when the task only reads bytes/text. If logic uses the filename/path to produce output, choose another normalization accordingly.
 
-Task này chỉ in thông tin ra log, **không khai báo một output artifact**. Vì thế không gắn `@CacheableTask`: không thể coi việc đã in ở lần trước là một output file còn trên disk. Khi task được chạy, hành động in thường thực thi mỗi lượt, còn producer có thể `UP-TO-DATE`/`FROM-CACHE`.
+This task only prints to the log and **declares no output artifact**. Therefore do not attach `@CacheableTask`: printing in a previous run cannot be treated as an output file remaining on disk. When this task runs, its print action typically executes every time, while the producer may be `UP-TO-DATE`/`FROM-CACHE`.
 
-**Vì sao dùng logger `quiet`?** Khi chạy `./gradlew -q printGreeting`, mức log QUIET vẫn hiển thị dòng quan trọng từ action. Nếu dùng `logger.lifecycle` thì `-q` thường ẩn dòng đó. Đừng lạm dụng println cho dữ liệu nhạy cảm; task này chỉ in một lời chào mẫu.
+**Why use `quiet` logger?** When running `./gradlew -q printGreeting`, the QUIET log level still displays the key line from the action. With `logger.lifecycle`, `-q` normally hides that line. Do not abuse printing for sensitive data; this task only prints a sample greeting.
 
-## 12. GreetingPlugin.java: đăng ký hai task bằng register và nối properties
+## 12. GreetingPlugin.java: registering two tasks with register and wiring properties
 
 **File `build-logic/src/main/java/org/example/gradle/GreetingPlugin.java`:**
 
@@ -480,20 +480,20 @@ public final class GreetingPlugin implements Plugin<Project> {
 }
 ~~~
 
-Đây là phần trung tâm của bài. Phân tích từng bước:
+This is the core of the lesson. Step-by-step analysis:
 
-1. `project.getExtensions().create("greeting", ...)` thêm DSL extension được người dùng cấu hình.
-2. `convention("Hello")` đặt default prefix; `convention(gradleProperty(...).orElse("Gradle"))` đọc giá trị project property **lazily** nếu người dùng không set một value khác.
-3. `outputFile.convention(layout.buildDirectory.file(...))` chọn file output dưới build directory theo Provider.
-4. `tasks.register(..., GenerateGreetingTask.class, task -> ...)` đăng ký generator mà không bắt buộc tạo/execute task ngay lập tức.
-5. `task.getPrefix().set(greeting.getPrefix())` giữ provider chain từ extension tới annotated task input; cùng nguyên tắc với recipient và outputFile.
-6. `TaskProvider<GenerateGreetingTask> generator` là handle mà producer chưa cần được realize.
-7. `tasks.register("printGreeting", ...)` đăng ký consumer lazily.
-8. `generator.flatMap(GenerateGreetingTask::getOutputFile)` lấy output provider từ producer task, không gọi `generator.get()`.
-9. `consumer.getInputFile().set(outputProvider)` chuyển **cả giá trị file và producer metadata** đến input consumer; Gradle có thể suy ra quan hệ producer–consumer.
-10. **Không có `get()` trên extension values trong `apply`** và không đọc file trong task registration action.
+1. `project.getExtensions().create("greeting", ...)` adds the user-configurable DSL extension.
+2. `convention("Hello")` sets the default prefix; `convention(gradleProperty(...).orElse("Gradle"))` reads the project property **lazily** if the user does not set another value.
+3. `outputFile.convention(layout.buildDirectory.file(...))` selects the output file under the build directory as a Provider.
+4. `tasks.register(..., GenerateGreetingTask.class, task -> ...)` registers the generator without forcing immediate task creation/execution.
+5. `task.getPrefix().set(greeting.getPrefix())` preserves the provider chain from extension to annotated task input; same principle for `recipient` and `outputFile`.
+6. `TaskProvider<GenerateGreetingTask> generator` is a handle that does not yet force realization of the producer.
+7. `tasks.register("printGreeting", ...)` registers the consumer lazily.
+8. `generator.flatMap(GenerateGreetingTask::getOutputFile)` obtains the output provider from the producer task without calling `generator.get()`.
+9. `consumer.getInputFile().set(outputProvider)` passes **both the file value and producer metadata** into the consumer's input; Gradle infers the producer–consumer relationship.
+10. **No `get()` on extension values inside `apply`** and no file reads inside the task registration action.
 
-**Đồ thị được tạo khi yêu cầu `printGreeting`:**
+**Task graph built when requesting `printGreeting`:**
 
 ~~~text
 extension.greeting.prefix --------+
@@ -510,11 +510,11 @@ extension.greeting.outputFile --> @OutputFile       |
                                         logger.quiet(...)
 ~~~
 
-Khi gọi `generateGreeting`, chỉ producer cần thực thi. Khi gọi `printGreeting`, consumer có dependency ngầm vào producer vì input nối từ output provider. Khi gọi `help`, không task action nào được chạy chỉ vì plugin đã apply.
+When invoking `generateGreeting`, only the producer must run. When invoking `printGreeting`, the consumer implicitly depends on the producer because its input is wired from the output provider. When invoking `help`, no task action runs just because the plugin was applied.
 
-## 13. Root build.gradle.kts: người dùng cấu hình extension
+## 13. Root build.gradle.kts: user configures the extension
 
-**File `build.gradle.kts` ở root `lazy-plugin-demo`:**
+**File `build.gradle.kts` in root `lazy-plugin-demo`:**
 
 ~~~kotlin
 plugins {
@@ -527,13 +527,13 @@ greeting {
 }
 ~~~
 
-**Không cần khai báo task bằng tay**. Plugin tạo `generateGreeting` và `printGreeting`. Root consumer cũng không cần apply `java` nếu chỉ sử dụng các task tạo/đọc file của plugin.
+**No manual task declarations needed.** The plugin creates `generateGreeting` and `printGreeting`. Nor does the root consumer need to apply `java` just to run the plugin's file-generating/reading tasks.
 
-`prefix.set("Hello")` trùng default để giúp người học nhìn rõ cơ chế. `recipient.set("Ada")` **ghi đè convention** vốn đọc `-PgreetingRecipient` hoặc mặc định `Gradle`. Sau khi người dùng đã explicit set recipient, `-PgreetingRecipient=X` không tự thắng explicit configuration này.
+`prefix.set("Hello")` matches the default to help learners see the mechanism clearly. `recipient.set("Ada")` **overrides the convention** that otherwise reads `-PgreetingRecipient` or defaults to `Gradle`. Once the user explicitly sets `recipient`, `-PgreetingRecipient=X` does not override this explicit configuration.
 
-### 13.1. Đổi output path bằng extension
+### 13.1. Changing the output path via the extension
 
-Nếu muốn output ở nơi khác, thêm vào cùng block:
+To write output elsewhere, add to the same block:
 
 ~~~kotlin
 greeting {
@@ -545,9 +545,9 @@ greeting {
 }
 ~~~
 
-Đây là **phương án thay thế**, không phải một block thứ hai cần copy cùng lúc. Task `generateGreeting` và `printGreeting` đều sẽ nhận đường dẫn mới qua provider chain. Không phải sửa Java plugin class.
+This is an **alternative option**, not a second block to paste alongside the first. Both `generateGreeting` and `printGreeting` will automatically receive the new path through the provider chain. No Java plugin class edits needed.
 
-### 13.2. Đổi prefix
+### 13.2. Changing prefix
 
 ~~~kotlin
 greeting {
@@ -556,17 +556,17 @@ greeting {
 }
 ~~~
 
-Nếu chọn snippet thay thế này, output file sẽ là:
+If this alternative snippet is chosen, the output file becomes:
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-và `printGreeting` sẽ in `Greeting file: Xin chào, Lan!`. Không có network, locale hoặc randomness trong thuật toán, nên kết quả xác định theo values.
+and `printGreeting` prints `Greeting file: Xin chào, Lan!`. There is no network, locale, or randomness in the algorithm, so the result is deterministic from the values.
 
-## 14. Chạy demo và kiểm tra kết quả bằng Java 17+
+## 14. Running the demo and verifying results with Java 17+
 
-### 14.1. Chạy tasks qua Gradle Wrapper
+### 14.1. Running tasks via the Gradle Wrapper
 
 Linux/macOS:
 
@@ -580,39 +580,39 @@ Windows PowerShell:
 .\gradlew.bat -q printGreeting
 ~~~
 
-**Dòng từ task action:**
+**Line from the task action:**
 
 ~~~text
 Greeting file: Hello, Ada!
 ~~~
 
-Khi build thành công, file dự kiến được tạo tại:
+When the build succeeds, the expected file is created at:
 
 ~~~text
 build/generated/greetings/greeting.txt
 ~~~
 
-**Nội dung chính xác của file, bao gồm newline cuối:**
+**Exact file content, including trailing newline:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Đoạn `text` block phía trên hiển thị một dòng nội dung; implementation ghi thêm một ký tự xuống dòng `\n`. Các warning JVM/Gradle tùy môi trường có thể xuất hiện dù bật `-q`; dòng trên là output quan trọng từ plugin.
+The `text` block above displays one line of content; the implementation appends a newline character `\n`. Environment-dependent JVM/Gradle warnings may appear despite `-q`; the line above is the key output from the plugin.
 
-### 14.2. Kiểm tra trực tiếp producer
+### 14.2. Checking the producer directly
 
 ~~~bash
 ./gradlew generateGreeting --console=plain
 ~~~
 
-Lệnh này chỉ yêu cầu producer, không cần consumer `printGreeting`. Nếu inputs/outputs không đổi ở lượt chạy tiếp theo, Gradle có thể đánh dấu `generateGreeting` là `UP-TO-DATE` hoặc `FROM-CACHE` theo cấu hình Build Cache.
+This command requests only the producer, without the `printGreeting` consumer. If inputs/outputs remain unchanged on the next run, Gradle can mark `generateGreeting` as `UP-TO-DATE` or `FROM-CACHE` depending on Build Cache configuration.
 
-### 14.3. Java helper đọc chính output đã sinh
+### 14.3. Java helper reading the generated output
 
-Vì mã **plugin** dùng Gradle API, nếu cần một lệnh `javac/java` thuần JDK để kiểm chứng file, tạo helper sau.
+Because **plugin** code uses the Gradle API, if you want a pure-JDK `javac`/`java` command to verify the file, create the following helper.
 
-**File `src/main/java/demo/GreetingReader.java` ở root consumer:**
+**File `src/main/java/demo/GreetingReader.java` in the consumer root:**
 
 ~~~java
 package demo;
@@ -641,7 +641,7 @@ public final class GreetingReader {
 }
 ~~~
 
-Helper này không cần Gradle API. Đầu tiên tạo file bằng `generateGreeting`, sau đó biên dịch/run Java:
+This helper requires no Gradle API. First generate the file with `generateGreeting`, then compile/run Java:
 
 Linux/macOS:
 
@@ -662,25 +662,25 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\GreetingReader.java
 java -cp out demo.GreetingReader build\generated\greetings\greeting.txt
 ~~~
 
-**Stdout chính xác của Java helper với default consumer config `Ada`:**
+**Exact stdout of the Java helper with default consumer config `Ada`:**
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Đây là **một chương trình Java 17 độc lập** đọc kết quả plugin đã sinh; nó không phải Java implementation của plugin và không tự đăng ký Gradle task nào. `out/` do lệnh `javac` tạo là output local, khác `build/generated` do Gradle task quản lý.
+This is a **standalone Java 17 program** reading the file generated by the plugin; it is not the Java implementation of the plugin and registers no Gradle task. `out/` created by `javac` is local output, distinct from `build/generated` managed by the Gradle task.
 
-### 14.4. Vì sao không tự gọi javac cho plugin code?
+### 14.4. Why not run javac directly on the plugin code?
 
-Các Java classes `GreetingPlugin`, `GenerateGreetingTask` và `GreetingExtension` import `org.gradle.api.*`. Nếu chạy `javac` không có Gradle API trên classpath sẽ báo `package org.gradle.api does not exist`. Đúng quy trình của plugin là `./gradlew :build-logic:build` hoặc build root áp dụng plugin, để `java-gradle-plugin` cung cấp Gradle API classpath. Dùng `javac` thuần cho helper không nhập nhằng hai loại mã nguồn này.
+The Java classes `GreetingPlugin`, `GenerateGreetingTask`, and `GreetingExtension` import `org.gradle.api.*`. Running `javac` without the Gradle API on the classpath fails with `package org.gradle.api does not exist`. The right workflow for the plugin is `./gradlew :build-logic:build` or building the root that applies the plugin, letting `java-gradle-plugin` provide the Gradle API classpath. Use plain `javac` for the helper without confusing the two kinds of source code.
 
-## 15. Phân tích lazy chain theo thời gian
+## 15. Analyzing the lazy chain over time
 
-Bốn thời điểm quan trọng:
+Four key moments:
 
-**T1 — Gradle bắt đầu configuration:** plugin được apply; extension và task registration được khai báo.
+**T1 — Gradle begins configuration:** the plugin is applied; the extension and task registrations are declared.
 
-**T2 — Build script của người dùng cấu hình:**
+**T2 — User build script configures:**
 
 ~~~kotlin
 greeting {
@@ -688,13 +688,13 @@ greeting {
 }
 ~~~
 
-Lúc này `GenerateGreetingTask` có thể vẫn chưa được realize. Extension property nhớ value mới.
+At this moment `GenerateGreetingTask` may still be unrealized. The extension property records the new value.
 
-**T3 — Gradle chọn task graph:** với `printGreeting`, Gradle cần resolve task inputs/dependencies; `generator.flatMap(...)` mang provenance tới producer output. Generator được scheduled trước consumer.
+**T3 — Gradle builds the task graph:** for `printGreeting`, Gradle needs to resolve task inputs/dependencies; `generator.flatMap(...)` carries provenance to the producer output. The generator is scheduled before the consumer.
 
-**T4 — Task execution:** Gradle snapshot declared inputs/outputs, so sánh up-to-date/cache, rồi gọi `@TaskAction` khi cần. Producer dùng `recipient.get()` lúc này và ghi file. Consumer đọc output file đã tồn tại.
+**T4 — Task execution:** Gradle snapshots declared inputs/outputs, evaluates up-to-date/cache status, and invokes `@TaskAction` when needed. The producer calls `recipient.get()` now and writes the file. The consumer reads the existing output file.
 
-Sơ đồ khác:
+Another diagram:
 
 ~~~text
 Project configuration
@@ -714,17 +714,17 @@ Task execution
   |-- printGreeting reads greeting.txt
 ~~~
 
-**Không được hiểu sai:** lazy registration **không có nghĩa** Gradle không bao giờ cấu hình task. Nó có nghĩa task chỉ được realize/configure khi cần cho requested graph hoặc một API khác có lý do truy cập nó. Nếu một plugin khác dùng eager collection APIs, task vẫn có thể bị realize sớm.
+**Do not misunderstand:** lazy registration **does not mean** Gradle never configures the task. It means the task is realized/configured only when needed for the requested graph or when another API accesses it. If another plugin uses eager collection APIs, the task can still be realized early.
 
-## 16. convention, set, map và flatMap
+## 16. convention, set, map, and flatMap
 
-### 16.1. convention là giá trị mặc định, set là giá trị được chọn tường minh
+### 16.1. convention is the default; set is the explicitly chosen value
 
 ~~~java
 greeting.getRecipient().convention("Gradle");
 ~~~
 
-Nếu người dùng không set, giá trị sẽ là `Gradle`.
+If the user does not set a value, it will be `Gradle`.
 
 ~~~kotlin
 greeting {
@@ -732,7 +732,7 @@ greeting {
 }
 ~~~
 
-`set` chọn giá trị mới. Một extension property có thể nhận một `Provider<String>` thay vì String cứng:
+`set` chooses a new value. An extension property can also accept a `Provider<String>` instead of a hard-coded String:
 
 ~~~kotlin
 greeting {
@@ -742,16 +742,16 @@ greeting {
 }
 ~~~
 
-Khi đó `./gradlew -PrecipientName=Lan printGreeting` khiến output dự kiến là `Hello, Lan!`. Đây là **cấu hình thay thế** cho block root mục 13; nếu vẫn còn một `recipient.set("Ada")` sau nó, giá trị explicit cuối sẽ thắng. Với tasks có nhiều người/plug-in cấu hình, nên thống nhất ai có quyền set.
+Then `./gradlew -PrecipientName=Lan printGreeting` produces expected output `Hello, Lan!`. This is an **alternative configuration** for the root block in section 13; if an explicit `recipient.set("Ada")` remains after it, the last explicit value wins. When multiple plugins/scripts configure tasks, agree on who owns `set`.
 
-### 16.2. map: biến đổi giá trị, không ép lấy ngay
+### 16.2. map: transforming a value without forcing immediate evaluation
 
 ~~~kotlin
 val upperRecipient: Provider<String> =
     greeting.recipient.map { it.uppercase() }
 ~~~
 
-Đây là snippet tùy chọn trong `build.gradle.kts` có typed accessor. Nó tạo một Provider mới, chỉ cần tính khi consumer yêu cầu. Nếu muốn truyền tới một task property:
+This is an optional snippet in `build.gradle.kts` with typed accessors. It creates a new Provider, evaluated only when a consumer requests it. To pass it to a task property:
 
 ~~~kotlin
 tasks.named("generateGreeting", org.example.gradle.GenerateGreetingTask::class.java) {
@@ -759,23 +759,23 @@ tasks.named("generateGreeting", org.example.gradle.GenerateGreetingTask::class.j
 }
 ~~~
 
-**Cảnh báo:** với plugin Java trong included build, việc tham chiếu trực tiếp implementation class `org.example.gradle.GenerateGreetingTask` từ consumer Kotlin DSL có thể yêu cầu classpath/API design thích hợp. Đây là **snippet khái niệm**; để giữ plugin API bền vững, người dùng nên cấu hình extension thay vì phụ thuộc public task implementation class. Ví dụ cơ bản không cần đoạn này.
+**Warning:** with a Java plugin inside an included build, referencing implementation class `org.example.gradle.GenerateGreetingTask` directly from consumer Kotlin DSL may require appropriate classpath/API design. This is a **conceptual snippet**; to keep the plugin API stable, users should configure the extension rather than depending on public task implementation classes. The basic example does not need this block.
 
-### 16.3. flatMap: lấy provider từ provider của object
+### 16.3. flatMap: obtaining a provider from a provider of an object
 
-Trong plugin:
+Inside the plugin:
 
 ~~~java
 generator.flatMap(GenerateGreetingTask::getOutputFile)
 ~~~
 
-`generator` là `TaskProvider<GenerateGreetingTask>`. Phần method reference trả về `RegularFileProperty`, vốn cũng là Provider của file. `flatMap` nối hai cấp laziness thành `Provider<RegularFile>`, đồng thời bảo toàn thông tin task đã tạo output.
+`generator` is `TaskProvider<GenerateGreetingTask>`. The method reference returns a `RegularFileProperty`, which is itself a file Provider. `flatMap` flattens the two levels of laziness into `Provider<RegularFile>` while preserving the metadata of the task that produces the output.
 
-Nếu dùng `generator.map(task -> task.getOutputFile().get())`, đoạn `get()` bên trong có thể ép lấy file value trong lúc provider được truy vấn và làm mất một phần lợi ích provenance/provider composition. Ưu tiên `flatMap` khi callback trả về một Provider.
+Using `generator.map(task -> task.getOutputFile().get())` forces evaluating the file inside the lambda when the provider is queried and loses some benefits of provenance/provider composition. Prefer `flatMap` when the callback returns a Provider.
 
-### 16.4. zip: kết hợp hai providers
+### 16.4. zip: combining two providers
 
-Nếu một task API cần một chuỗi tổng hợp, có thể dùng:
+If a task API expects a single combined string, you can use:
 
 ~~~kotlin
 val combined: Provider<String> =
@@ -784,15 +784,15 @@ val combined: Provider<String> =
     }
 ~~~
 
-Đây là **snippet độc lập về ý tưởng**, không thay thế hai `@Input` properties của producer demo. Nếu dùng `combined` làm task input, phải annotate input property tương ứng; tránh bỏ sót các inputs gốc ảnh hưởng kết quả.
+This is a **standalone conceptual snippet**, not a replacement for the demo producer's two `@Input` properties. If `combined` is used as a task input, annotate that input property appropriately; avoid dropping original inputs that affect the result.
 
-### 16.5. orElse và optional inputs
+### 16.5. orElse and optional inputs
 
-`providers.gradleProperty("greetingRecipient").orElse("Gradle")` cho value mặc định khi CLI/file property vắng. Với input bắt buộc, có thể không đặt convention để Gradle báo lỗi khi task được yêu cầu mà chưa được cấu hình. Không dùng `getOrElse("...")` trong `apply` để biến lazy provider thành String sớm.
+`providers.gradleProperty("greetingRecipient").orElse("Gradle")` gives a default when the CLI/file property is absent. For a required input, omit `convention` so Gradle reports an error if the task is requested without being configured. Never use `getOrElse("...")` inside `apply` to turn a lazy provider into an eager String.
 
-## 17. Nối output producer với input consumer thay cho dependsOn cứng
+## 17. Wiring producer output to consumer input instead of hard dependsOn
 
-Mối quan hệ chuẩn của demo:
+The standard relationship in the demo:
 
 ~~~java
 task.getInputFile().set(
@@ -800,39 +800,39 @@ task.getInputFile().set(
 );
 ~~~
 
-Gradle nhận một provider biết **file output thuộc producer nào**. Vì consumer input gắn trực tiếp vào output provider, task dependency có thể được suy ra. Khi output path đổi, consumer cũng tự nhận path mới.
+Gradle receives a provider knowing **which producer owns the output file**. Because the consumer input is wired directly to the output provider, the task dependency is inferred automatically. When the output path changes, the consumer automatically gets the new path too.
 
-### 17.1. Anti-pattern: chỉ truyền đường dẫn giống nhau
+### 17.1. Anti-pattern: passing only the same path
 
 ~~~java
-// ANTI-PATTERN: chi giong chuoi path, khong noi producer provenance.
+// ANTI-PATTERN: only matches path string, carries no producer provenance.
 consumer.getInputFile().set(
     project.getLayout().getBuildDirectory()
             .file("generated/greetings/greeting.txt")
 );
 ~~~
 
-Nếu không có task dependency khác, Gradle không chắc generator được scheduled trước consumer. Build có thể PASS trên laptop vì file cũ còn đó, nhưng FAIL ở clean CI. Đừng chỉ dùng `mustRunAfter`: nó không tự schedule generator.
+Without another task dependency, Gradle is not guaranteed to schedule the generator before the consumer. A build might PASS on a laptop because a stale file happens to exist, yet FAIL on clean CI. Never rely on `mustRunAfter` alone: it does not schedule the generator.
 
-### 17.2. dependsOn vẫn có trường hợp phù hợp
+### 17.2. dependsOn still has valid cases
 
-Khi consumer có prerequisite không thể biểu diễn qua task output, có thể dùng:
+When a consumer has a prerequisite that cannot be expressed via a task output, you can use:
 
 ~~~java
 task.dependsOn(generator);
 ~~~
 
-trong task configuration action. Tuy nhiên, nếu consumer cần file thì **vẫn nên biểu diễn file như `@InputFile`/`RegularFileProperty`**, không chỉ phụ thuộc vào task. Data-driven wiring thường rõ và ít sai hơn explicit task ordering.
+inside the task configuration action. However, if the consumer needs a file, **still model the file via `@InputFile`/`RegularFileProperty`**, not solely via task dependency. Data-driven wiring is clearer and less error-prone than explicit task ordering.
 
 ### 17.3. Task-produced directories
 
-Khi một generator tạo **nhiều files**, `@OutputDirectory DirectoryProperty` là hợp đồng phù hợp. Nếu Java plugin cần compile generated Java sources, có thể nối task provider với `SourceDirectorySet.srcDir(TaskProvider)` trong source set. Cách này giúp Gradle vừa nhận generated source root vừa suy ra producer task.
+When a generator produces **multiple files**, `@OutputDirectory DirectoryProperty` is the right contract. If the Java plugin needs to compile generated Java sources, you can wire the task provider to `SourceDirectorySet.srcDir(TaskProvider)` on the source set. This lets Gradle both recognize the generated source root and infer the producer task.
 
-Đây là **mở rộng khái niệm**, không thuộc demo greeting.txt. Không đưa file Java source vào `resources` rồi mong `compileJava` tự xử lý.
+This is a **conceptual extension**, not part of the `greeting.txt` demo. Do not put generated Java source files into `resources` expecting `compileJava` to compile them automatically.
 
-## 18. Inputs/outputs quyết định incremental build và cache
+## 18. Inputs/outputs drive incremental builds and caching
 
-Gradle nhìn vào inputs và outputs để biết task có thể skip hay lấy kết quả từ cache. Với producer:
+Gradle inspects inputs and outputs to decide whether a task can be skipped or restored from cache. For the producer:
 
 ~~~java
 @Input Property<String> getPrefix()
@@ -840,48 +840,48 @@ Gradle nhìn vào inputs và outputs để biết task có thể skip hay lấy 
 @OutputFile RegularFileProperty getOutputFile()
 ~~~
 
-Nếu `prefix`/`recipient` và implementation không đổi, file vẫn có nội dung đúng, `generateGreeting` có thể được báo `UP-TO-DATE`. Với Build Cache bật và cacheable task hợp lệ, Gradle có thể lấy output từ cache.
+If `prefix`/`recipient` and the implementation are unchanged and the file still matches, `generateGreeting` can report `UP-TO-DATE`. With Build Cache enabled and a valid cacheable task, Gradle can fetch the output from cache.
 
-### 18.1. Thí nghiệm
+### 18.1. Experiment
 
-Lượt đầu:
+First run:
 
 ~~~bash
 ./gradlew clean generateGreeting --no-build-cache --console=plain
 ~~~
 
-**Lưu ý:** root demo chỉ áp dụng greeting plugin, không áp dụng Java/Base plugin nên **không tự có task `clean`**. Nếu muốn chạy nguyên câu lệnh trên, cần apply plugin `base` ở root build; hoặc đơn giản **không gọi clean** và xóa file output thủ công trong workspace demo khi cần. Lệnh phù hợp với demo nguyên bản:
+**Note:** the demo root only applies the greeting plugin, not Java/Base, so **it does not automatically have a `clean` task**. To run that exact command, apply the `base` plugin on the root build; or simply **omit `clean`** and delete the output file manually in the demo workspace when needed. Commands matching the original demo:
 
 ~~~bash
 ./gradlew generateGreeting --no-build-cache --console=plain
 ./gradlew generateGreeting --no-build-cache --info --console=plain
 ~~~
 
-Lượt sau, producer có thể `UP-TO-DATE` nếu file/inputs không đổi. Khi người dùng thay `greeting.recipient` từ `Ada` sang `Lan`, Gradle thấy `@Input` khác; task phải tạo nội dung mới và cache key thay đổi.
+On the next run, the producer can report `UP-TO-DATE` if the file/inputs have not changed. When the user changes `greeting.recipient` from `Ada` to `Lan`, Gradle detects the changed `@Input`; the task must produce new content and the cache key changes.
 
-### 18.2. Không nên gắn cache annotation cho mọi task
+### 18.2. Do not attach cache annotations to every task
 
-`PrintGreetingTask` chỉ in console, không có file output. Vì vậy **không dùng `@CacheableTask`** cho consumer này. Producer tạo file có deterministic content và declared inputs nên có cơ sở để cache.
+`PrintGreetingTask` only logs to the console and produces no output file. Thus **do not put `@CacheableTask`** on this consumer. The producer creates a file with deterministic content and declared inputs, so caching makes sense there.
 
-Nếu generator thực tế đọc `src/main/schema/api.yaml` thì phải khai báo thêm `@InputFile` và path normalization. Nếu nó gọi external code generator, classpath/tool version và non-file arguments có thể là inputs. Bỏ sót một input dễ tạo cache bị lỗi.
+If a real generator reads `src/main/schema/api.yaml`, it must also declare `@InputFile` and path normalization. If it invokes an external code generator, the classpath/tool version and non-file arguments can be inputs. Missing any input risks a corrupted cache hit.
 
-### 18.3. Không ghi nhiều task vào cùng output file
+### 18.3. Do not let multiple tasks write to the same output file
 
-Nếu hai tasks khác nhau cùng ghi `build/generated/greetings/greeting.txt`, Gradle có overlapping outputs; up-to-date/cache và parallel execution có thể sai. Mỗi generated file/directory cần một task owner hoặc pipeline staging rõ.
+If two different tasks write to `build/generated/greetings/greeting.txt`, Gradle encounters overlapping outputs; up-to-date/cache checks and parallel execution can break. Each generated file/directory needs a single task owner or clear pipeline staging.
 
-### 18.4. Build Cache khác Configuration Cache
+### 18.4. Build Cache vs. Configuration Cache
 
-- Build Cache quản lý **outputs của task**; phụ thuộc declared inputs/implementation.
-- Configuration Cache quản lý **cấu hình/task graph**; phụ thuộc configuration inputs và task state serializability.
-- Dependency cache quản lý artifacts/metadata từ repositories.
+- Build Cache manages **task outputs**; depends on declared inputs/implementation.
+- Configuration Cache manages **configuration/task graph**; depends on configuration inputs and task state serializability.
+- Dependency cache manages artifacts/metadata from repositories.
 
-Một build có thể dùng Configuration Cache nhưng task producer vẫn rerun do input changed. Hoặc task `UP-TO-DATE` trong khi Configuration Cache vừa miss vì một setting thay đổi. Đừng dùng một loại cache để chứng minh loại khác đúng.
+A build can hit the Configuration Cache while the producer task still reruns due to a changed input. Or a task can be `UP-TO-DATE` while the Configuration Cache misses because a setting changed. Never use one cache type to prove the other works.
 
-## 19. Configuration Cache: task action chỉ làm việc với chính task properties
+## 19. Configuration Cache: task actions work only with their own task properties
 
-Đây là một tiêu chí quyết định chất lượng plugin.
+This is a decisive criterion of plugin quality.
 
-**Đúng trong demo:**
+**Correct in the demo:**
 
 ~~~java
 @TaskAction
@@ -894,35 +894,35 @@ public void generate() throws IOException {
 }
 ~~~
 
-Task action chỉ dùng properties của chính task và Java filesystem API.
+The task action uses only the task's own properties and the Java filesystem API.
 
-**Không nên:**
+**Avoid:**
 
 ~~~java
 @TaskAction
 public void generate() {
-    // KHONG NEN: execution-time Project/Extension access.
+    // AVOID: execution-time Project/Extension access.
     Object recipient = getProject().getExtensions()
             .getByName("greeting");
 }
 ~~~
 
-Ngoài việc đọc sai type, việc lấy Project/extension lúc execution khiến task khó tương thích Configuration Cache và Gradle không biết extension value nào là `@Input` thực. **Không dùng `getProject()` trong task action** để lấy DSL extension; nối properties lúc plugin configuration.
+Beyond reading the wrong type, fetching Project/extensions at execution time breaks Configuration Cache compatibility and hides which extension values are real `@Input`s. **Do not call `getProject()` inside a task action** to look up DSL extensions; wire properties during plugin configuration.
 
-### 19.1. Thử Configuration Cache
+### 19.1. Testing Configuration Cache
 
 ~~~bash
 ./gradlew printGreeting --configuration-cache --console=plain
 ./gradlew printGreeting --configuration-cache --console=plain
 ~~~
 
-Ở lượt đầu Gradle có thể lưu configuration state; lượt sau có thể reuse nếu inputs không đổi và môi trường tương thích. Console có thể ghi thông điệp về cache; không tuyên bố một chuỗi log tuyệt đối vì Gradle versions/machine khác nhau.
+On the first run Gradle can store configuration state; on the second run it can reuse it if inputs are unchanged and the environment is compatible. The console prints cache messages; do not expect a rigid log string since Gradle versions/machines vary.
 
-Gradle có thể phát hiện thêm những plugin khác trong project không hỗ trợ Configuration Cache; điều đó không chứng minh demo plugin sai. Xem Configuration Cache report để xác định task/type và lý do thực tế.
+Gradle may also report other plugins in a project that do not support the Configuration Cache; that does not mean the demo plugin itself is broken. Inspect the Configuration Cache report to pinpoint the actual task/type and reason.
 
-### 19.2. Không capture Project trong task action closures
+### 19.2. Do not capture Project inside task action closures
 
-Ví dụ anti-pattern Groovy/Kotlin:
+Groovy/Kotlin anti-pattern example:
 
 ~~~kotlin
 tasks.register("badTask") {
@@ -932,11 +932,11 @@ tasks.register("badTask") {
 }
 ~~~
 
-`project` được truy cập trong execution phase. Với Configuration Cache, có thể phát sinh lỗi hoặc deprecated behavior tùy Gradle version. Nếu thật sự muốn task in project name, tạo typed `@Input Property<String>` và set `project.name` trong task configuration, rồi task action đọc property.
+`project` is accessed during the execution phase. Under the Configuration Cache, this triggers errors or deprecated behavior depending on the Gradle version. If a task genuinely needs to print the project name, declare a typed `@Input Property<String>`, set `project.name` during task configuration, and have the task action read that property.
 
 ### 19.3. External environment inputs
 
-Khi plugin cần lấy biến môi trường:
+When a plugin needs an environment variable:
 
 ~~~java
 task.getRecipient().set(
@@ -946,32 +946,32 @@ task.getRecipient().set(
 );
 ~~~
 
-Đây là **snippet tùy chọn** để thay wiring recipient. Nó giữ provider lazy, giúp input changes gắn với task. Không gọi `System.getenv("GREETING_RECIPIENT")` rồi chép sớm nếu bạn muốn giảm configuration invalidation; cũng không dùng environment để vô tình đưa secrets vào output/log của một task.
+This is an **optional snippet** to replace recipient wiring. It keeps the provider lazy, tying input changes to the task. Do not call `System.getenv("GREETING_RECIPIENT")` and copy it eagerly if you want to minimize configuration invalidation; nor use environment variables to accidentally leak secrets into a task's output or logs.
 
-## 20. Task configuration avoidance trong plugin code
+## 20. Task configuration avoidance in plugin code
 
-Ngoài `register`, những API quan trọng:
+Beyond `register`, key APIs include:
 
-- `tasks.named("taskName", Type.class)`: lấy TaskProvider cho task đã đăng ký.
-- `TaskProvider.configure(action)`: bổ sung cấu hình lazy.
-- `tasks.withType(SomeTask.class).configureEach(action)`: cấu hình task type mà không eagerly realize mọi task.
-- `project.getPluginManager().withPlugin("java", callback)`: chạy cấu hình khi plugin kia đã/được áp dụng, không dựa vào apply order.
-- `Provider.map(...)` và `flatMap(...)`: biến đổi/nối dữ liệu không gọi `get()` sớm.
-- `ProjectLayout.getBuildDirectory()`: lazy output layout thay hardcode path.
-- `Property.convention(...)`: default có thể bị user override.
+- `tasks.named("taskName", Type.class)`: gets a `TaskProvider` for an already-registered task.
+- `TaskProvider.configure(action)`: adds lazy configuration.
+- `tasks.withType(SomeTask.class).configureEach(action)`: configures a task type without eagerly realizing every task.
+- `project.getPluginManager().withPlugin("java", callback)`: runs configuration when the other plugin is/becomes applied, independent of apply order.
+- `Provider.map(...)` and `flatMap(...)`: transform/chain data without calling `get()` early.
+- `ProjectLayout.getBuildDirectory()`: lazy output layout instead of hardcoded paths.
+- `Property.convention(...)`: default overridable by users.
 
-Tránh những API eager khi không cần:
+Avoid eager APIs when unnecessary:
 
 - `tasks.create(...)`;
 - `tasks.getByName(...)`;
-- `tasks.withType(...).all(...)` trong trường hợp nó realize mọi existing tasks;
-- `TaskProvider.get()` trong `apply`;
-- `configuration.resolve()` hoặc `files(...)` rồi duyệt file sớm;
-- `afterEvaluate(...)` như phương án mặc định để đọc extension values.
+- `tasks.withType(...).all(...)` when it realizes all existing tasks;
+- `TaskProvider.get()` inside `apply`;
+- `configuration.resolve()` or `files(...)` iterated early;
+- `afterEvaluate(...)` as the default way to read extension values.
 
-### 20.1. withPlugin tốt hơn afterEvaluate cho plugin-order integration
+### 20.1. withPlugin is better than afterEvaluate for plugin-order integration
 
-Khi plugin của bạn muốn tác động đến JavaCompile chỉ **nếu Java plugin hiện diện**, ưu tiên callback plugin lifecycle:
+When your plugin wants to configure `JavaCompile` only **if the Java plugin is present**, prefer the plugin lifecycle callback:
 
 ~~~java
 project.getPluginManager().withPlugin("java", applied -> {
@@ -983,11 +983,11 @@ project.getPluginManager().withPlugin("java", applied -> {
 });
 ~~~
 
-Đây là **snippet mở rộng** và không cần cho greeting plugin demo. `withPlugin` xử lý trường hợp Java plugin đã được áp dụng trước hoặc sẽ được áp dụng sau. Không apply Java plugin bừa bãi chỉ để đăng ký custom greeting text task.
+This is an **extension snippet** and is not needed for the greeting plugin demo. `withPlugin` handles both cases—whether the Java plugin was applied beforehand or is applied later. Do not apply the Java plugin indiscriminately just to register a custom greeting text task.
 
-### 20.2. afterEvaluate không phải bắt buộc để lấy extension value cuối
+### 20.2. afterEvaluate is not required to get final extension values
 
-Sai kiểu:
+Poor style:
 
 ~~~java
 project.afterEvaluate(p -> {
@@ -996,21 +996,21 @@ project.afterEvaluate(p -> {
 });
 ~~~
 
-Dùng `afterEvaluate` có thể phụ thuộc thứ tự callback, làm plugins kết hợp khó đoán và tạo unnecessary configuration read. Với managed properties, hãy đặt:
+Using `afterEvaluate` creates callback-order dependencies, makes plugin composition unpredictable, and triggers unnecessary configuration reads. With managed properties, write:
 
 ~~~java
 task.getRecipient().set(greeting.getRecipient());
 ~~~
 
-và để task engine resolve input khi cần. Trường hợp thật sự cần afterEvaluate cho legacy APIs là ngoại lệ có lý do rõ, không phải mặc định.
+and let the task engine resolve inputs when needed. Genuinely needing `afterEvaluate` for legacy APIs is a justified exception, not the default.
 
-### 20.3. Đừng dùng eager task queries để “xác nhận plugin đã đăng ký”
+### 20.3. Do not use eager task queries to "verify the plugin registered"
 
-Một plugin không cần `project.getTasks().getByName("generateGreeting")` ngay sau `register` để xác nhận sự tồn tại của task. TaskProvider chính là handle trả về; nếu registration thất bại, Gradle đã có exception thích hợp. Realize task để “test” có thể vô hiệu hóa lazy configuration.
+A plugin should not call `project.getTasks().getByName("generateGreeting")` right after `register` just to verify the task exists. `TaskProvider` is already the returned handle; if registration fails, Gradle throws an appropriate exception. Realizing the task as a "check" defeats lazy configuration.
 
-## 21. Groovy DSL consumer tương đương
+## 21. Groovy DSL consumer equivalent
 
-Nếu root sử dụng `build.gradle` thay vì `build.gradle.kts`, một consumer block:
+If root uses `build.gradle` instead of `build.gradle.kts`, a consumer block looks like:
 
 ~~~groovy
 plugins {
@@ -1023,13 +1023,13 @@ greeting {
 }
 ~~~
 
-Đây là **cú pháp Groovy DSL thay thế**, vẫn dùng plugin implementation Java 17 ở `build-logic`. `Property.set(...)` hoạt động trong Groovy vì extension expose Gradle `Property`. Trong một số build scripts có dynamic property syntax, có thể viết assignment, nhưng dùng `set(...)` giúp người mới nhìn rõ property API.
+This is **alternative Groovy DSL syntax**, still backed by the Java 17 plugin implementation in `build-logic`. `Property.set(...)` works in Groovy because the extension exposes Gradle `Property` objects. Some build scripts support dynamic property assignment syntax, yet `set(...)` shows beginners the property API clearly.
 
-**Đừng** copy Groovy `id '...'` vào Kotlin DSL. Với Kotlin, dùng `id("org.example.greeting")` và `recipient.set("Ada")`.
+**Do not** copy Groovy `id '...'` into Kotlin DSL. In Kotlin, use `id("org.example.greeting")` and `recipient.set("Ada")`.
 
-### 21.1. Kotlin plugin implementation cũng theo nguyên tắc tương tự
+### 21.1. Kotlin plugin implementation follows the same principles
 
-Nếu plugin được viết bằng Kotlin:
+If the plugin is written in Kotlin:
 
 ~~~kotlin
 abstract class GenerateGreetingTask : DefaultTask() {
@@ -1050,38 +1050,38 @@ abstract class GenerateGreetingTask : DefaultTask() {
 }
 ~~~
 
-**Đây là snippet task type Kotlin riêng, không phải phần của Java plugin demo**; cần các imports Gradle API và Kotlin Gradle Plugin Development classpath phù hợp. Điểm khác cú pháp là `@get:Input` trên Kotlin property getter, còn Java dùng `@Input` trên getter method.
+**This is a standalone Kotlin task type snippet, not part of the Java plugin demo**; it requires Gradle API imports and the Kotlin Gradle Plugin Development classpath. The syntactic difference is `@get:Input` on Kotlin property getters, whereas Java uses `@Input` on getter methods.
 
-Nguyên tắc không đổi: typed managed properties, `tasks.register`, task action chỉ đọc own properties và provider wiring.
+The principles remain identical: typed managed properties, `tasks.register`, task actions reading only their own properties, and provider wiring.
 
-## 22. Phân biệt extension property và task property khi debug
+## 22. Distinguishing extension properties and task properties when debugging
 
-Một lỗi phổ biến: user đã đặt extension `greeting.recipient = "Ada"`, nhưng output vẫn `Gradle`.
+A common mistake: the user sets `greeting.recipient = "Ada"`, yet output remains `Gradle`.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Plugin đã apply đúng ID `org.example.greeting` chưa?
-2. Extension name đúng `greeting` chưa?
-3. Có một build script khác ghi đè `recipient.set(...)` sau đó không?
-4. Plugin có dùng `task.getRecipient().set(greeting.getRecipient())` hay đã gọi `get()` sớm?
-5. Task name đang chạy có thật sự là `generateGreeting`/`printGreeting` của plugin này không?
-6. Property default đặt qua `convention` hay plugin đã dùng `set` không cho user override?
-7. File output thực tế có trùng đường dẫn consumer đang đọc không?
-8. Task producer có `@Input` cho recipient không?
-9. Plugin task action có đọc `task.getRecipient()` hay đọc một field/extension khác?
-10. Có một output file stale từ build cũ, hoặc Gradle đang đọc từ workspace khác không?
-11. Nếu muốn override bằng `-P`, root build còn `recipient.set("Ada")` explicit không?
-12. Configuration Cache/Build Cache reports có giải thích vì sao task được skip/cache hay không?
+1. Did the plugin apply with the right ID `org.example.greeting`?
+2. Is the extension name exactly `greeting`?
+3. Did another build script overwrite `recipient.set(...)` afterward?
+4. Did the plugin use `task.getRecipient().set(greeting.getRecipient())` or call `get()` prematurely?
+5. Is the task being run truly `generateGreeting`/`printGreeting` from this plugin?
+6. Was the default set via `convention` or locked with `set` preventing user override?
+7. Does the actual output file match the path the consumer reads?
+8. Does the producer task declare `@Input` on `recipient`?
+9. Does the plugin task action read `task.getRecipient()` or read a different field/extension?
+10. Is there a stale output file from an old build, or is Gradle reading from a different workspace?
+11. If overriding via `-P`, does root still have an explicit `recipient.set("Ada")`?
+12. Do Configuration Cache/Build Cache reports explain why the task was skipped/cached?
 
-**Không sửa bằng cách vô hiệu hóa mọi cache trước.** Cache chỉ che lộ sai input modelling; khi sửa đúng contract, Gradle sẽ rerun task do input thay đổi.
+**Do not start debugging by disabling all caches.** Caches merely expose broken input modeling; once the contract is fixed, Gradle reruns tasks whenever inputs change.
 
-## 23. Kiểm thử plugin bằng Gradle TestKit
+## 23. Testing the plugin with Gradle TestKit
 
-Một plugin có thể hoạt động đúng trong một sample project nhưng fail khi áp dụng ở project thực, khi output được đổi, hoặc dưới Configuration Cache. **Gradle TestKit** giúp tạo một test project tạm rồi chạy Gradle như consumer thật.
+A plugin may work in one sample project yet fail when applied to a real project, when output paths change, or under the Configuration Cache. **Gradle TestKit** creates a temporary test project and runs Gradle like a real consumer.
 
-### 23.1. Bổ sung dependencies cho build-logic
+### 23.1. Adding dependencies to build-logic
 
-Thêm vào **`build-logic/build.gradle.kts`** (giữ phần `plugins/java/gradlePlugin` đã có):
+Add to **`build-logic/build.gradle.kts`** (keeping the existing `plugins/java/gradlePlugin` blocks):
 
 ~~~kotlin
 repositories {
@@ -1099,9 +1099,9 @@ tasks.test {
 }
 ~~~
 
-Đây là **snippet bổ sung**, không phải build script thay thế hoàn chỉnh. Gradle `java-gradle-plugin` tích hợp metadata giúp `GradleRunner.withPluginClasspath()` đưa plugin đang test vào test build. `junit-jupiter:5.11.4` được pin để demo; không khẳng định đây là bản mới nhất hiện tại.
+This is an **additive snippet**, not a full replacement build script. Gradle's `java-gradle-plugin` wires metadata so `GradleRunner.withPluginClasspath()` puts the plugin under test into the test build. `junit-jupiter:5.11.4` is pinned for the demo; do not assume it is the latest version today.
 
-### 23.2. Functional test Java 17
+### 23.2. Java 17 functional test
 
 **File `build-logic/src/test/java/org/example/gradle/GreetingPluginFunctionalTest.java`:**
 
@@ -1170,41 +1170,41 @@ class GreetingPluginFunctionalTest {
 }
 ~~~
 
-**Đây là functional test hoàn chỉnh** cho plugin demo (khi các files trước đã có). Nó kiểm tra cả console lẫn file output. Nếu generator chưa được scheduled từ output provider của consumer, một clean temp directory sẽ giúp phát hiện lỗi.
+**This is a complete functional test** for the demo plugin (once the earlier files exist). It checks both console output and the generated file. If the generator were not scheduled via the consumer's output provider, a clean temporary directory would catch the bug.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :build-logic:test --console=plain
 ~~~
 
-Tùy cách included build được khai báo trong `pluginManagement` và Gradle version, CLI task path có thể là `:build-logic:test` hoặc included build identity khác. Cách không nhập nhằng là mở folder `build-logic` và chạy Gradle ở đó bằng Wrapper tương thích:
+Depending on how the included build is declared in `pluginManagement` and the Gradle version, the CLI task path may be `:build-logic:test` or another included build identity. An unambiguous way is entering the `build-logic` folder and running Gradle there using a compatible Wrapper:
 
 ~~~bash
 cd build-logic
 ../gradlew test --console=plain
 ~~~
 
-Nếu test dependencies không resolve, xem repositories cho **build-logic**, không chỉ root app. Đừng giả định root `repositories { ... }` áp sang included build.
+If test dependencies fail to resolve, check repositories in **`build-logic`**, not just the root app. Do not assume root `repositories { ... }` propagates to included builds.
 
-### 23.3. Kiểm tra thay đổi extension và output path
+### 23.3. Testing extension and output path changes
 
-Có thể bổ sung tests riêng để kiểm tra:
+You can add separate tests to verify:
 
-- Người dùng chọn `recipient.set("Lan")` thì file thành `Hello, Lan!\n`.
-- Người dùng chọn `outputFile.set(layout.buildDirectory.file("custom/hello.txt"))`, cả producer/consumer đều dùng đường dẫn mới.
-- Không có customization thì output mặc định `Hello, Gradle!\n`.
-- Chạy `printGreeting` trên clean temp project tự gọi producer.
-- Chạy producer hai lần liên tiếp có thể `UP-TO-DATE`.
-- Task action không đọc `Project` và tương thích `--configuration-cache`.
-- User `-PgreetingRecipient=...` chỉ tác động khi extension recipient không bị explicit override.
-- Task names/extension name không xung đột với plugins khác.
+- User sets `recipient.set("Lan")` → file becomes `Hello, Lan!\n`.
+- User sets `outputFile.set(layout.buildDirectory.file("custom/hello.txt"))` → both producer and consumer use the new path.
+- Without customization → default output is `Hello, Gradle!\n`.
+- Running `printGreeting` in a clean temp project automatically invokes the producer.
+- Running the producer twice consecutively can be `UP-TO-DATE`.
+- Task action does not read `Project` and is compatible with `--configuration-cache`.
+- User `-PgreetingRecipient=...` only takes effect when extension `recipient` is not explicitly overridden.
+- Task names/extension name do not collide with other plugins.
 
-Với output có credentials hoặc dữ liệu nhạy cảm, đừng đưa raw secrets vào TestKit log. Demo chỉ có lời chào công khai.
+For outputs involving credentials or sensitive data, never print raw secrets in TestKit logs. The demo uses only a public greeting.
 
-## 24. Kiểm tra lazy behavior và task graph
+## 24. Inspecting lazy behavior and the task graph
 
-Một vài lệnh hữu ích:
+Several useful commands:
 
 ~~~bash
 ./gradlew help --console=plain
@@ -1214,33 +1214,33 @@ Một vài lệnh hữu ích:
 ./gradlew printGreeting --configuration-cache --console=plain
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `help`: không được tạo file chỉ do plugin được apply.
-- `tasks --group greeting`: liệt kê hai tasks được plugin đăng ký; task discovery có thể realize tasks tùy Gradle/version/plugin interactions, nên không dùng nó như bằng chứng tuyệt đối về số task đã được configure.
-- `printGreeting --dry-run`: hiển thị producer và consumer dự kiến (thường báo SKIPPED); **không tạo file output**.
-- `generateGreeting --info`: xem lý do task UP-TO-DATE/rerun, nhớ cẩn trọng với logs có secrets.
-- `--configuration-cache`: thử lưu/reuse task graph, xem diagnostics nếu có lỗi.
-- `--rerun-tasks`: buộc Gradle chạy lại tasks, không phải chữa sai wiring input/output.
+- `help`: must not create files merely because the plugin was applied.
+- `tasks --group greeting`: lists the two tasks registered by the plugin; task discovery may realize tasks depending on Gradle/version/plugin interactions, so do not use it as absolute proof of how many tasks were configured.
+- `printGreeting --dry-run`: shows the planned producer and consumer (usually marked SKIPPED); **creates no output file**.
+- `generateGreeting --info`: inspects why a task was UP-TO-DATE/rerun; be cautious with logs if secrets exist.
+- `--configuration-cache`: tests storing/reusing the task graph and reveals diagnostics if errors occur.
+- `--rerun-tasks`: forces Gradle to re-execute tasks, not a fix for broken input/output wiring.
 
-### 24.1. Chẩn đoán task được realize sớm
+### 24.1. Diagnosing prematurely realized tasks
 
-Nếu plugin apply tăng thời gian của mọi lệnh, tìm:
+If applying the plugin slows down every command, look for:
 
-- `tasks.create` hoặc `tasks.getByName` trong `apply`.
-- `tasks.all { ... }` hoặc `withType(...).all` gọi quá rộng.
-- `TaskProvider.get()` trong configuration.
-- `files(...).getFiles()` khiến inputs bị snapshot/resolve sớm.
-- `Configuration.resolve()` trong configuration.
-- `provider.get()` hoặc `outputFile.get()` trước khi người dùng set value.
-- Đăng ký listener/`afterEvaluate` để đọc extension.
-- Plugin áp dụng quá nhiều plugins phụ cho mọi projects.
+- `tasks.create` or `tasks.getByName` inside `apply`.
+- Overly broad `tasks.all { ... }` or `withType(...).all`.
+- `TaskProvider.get()` during configuration.
+- `files(...).getFiles()` causing premature input snapshotting/resolution.
+- `Configuration.resolve()` during configuration.
+- `provider.get()` or `outputFile.get()` before the user sets a value.
+- Listeners/`afterEvaluate` registered to read extensions.
+- Plugin applying too many heavyweight plugins to every project.
 
-Dùng Build Scan/Profiler khi cần đo thực tế; không suy một plugin tốt hay xấu chỉ từ số tasks được in bởi `tasks`.
+Use Build Scans/Profiler when measuring in practice; do not judge a plugin solely by the task count printed by `tasks`.
 
-## 25. Trường hợp extension cung cấp file input thay vì String
+## 25. When an extension supplies an input file instead of a String
 
-Một code generator thực tế có thể đọc template/schema và viết output. Khi đó extension có thể có:
+A real code generator may read a template/schema and write outputs. In that case the extension might expose:
 
 ~~~java
 public interface CodegenExtension {
@@ -1249,7 +1249,7 @@ public interface CodegenExtension {
 }
 ~~~
 
-**Đây là snippet interface minh họa**, cần imports `RegularFileProperty` và `DirectoryProperty`, và task type khác thực hiện code generation. Task nên có:
+**This is an illustrative interface snippet**, requiring `RegularFileProperty` and `DirectoryProperty` imports and a separate task type performing code generation. The task should have:
 
 ~~~java
 @InputFile
@@ -1260,247 +1260,247 @@ public abstract RegularFileProperty getSchemaFile();
 public abstract DirectoryProperty getOutputDirectory();
 ~~~
 
-Khi plugin đăng ký task:
+When the plugin registers the task:
 
 ~~~java
 task.getSchemaFile().set(extension.getSchemaFile());
 task.getOutputDirectory().set(extension.getOutputDirectory());
 ~~~
 
-Gradle sẽ theo dõi schema file và output directory theo contracts. Với input file đơn mà chỉ contents quan trọng, `PathSensitivity.NONE` cũng có thể phù hợp; chọn `RELATIVE` khi relative path tham gia vào output semantics. Nếu schema đổi, task có cơ sở chạy lại.
+Gradle tracks the schema file and output directory per contract. For a single input file where only contents matter, `PathSensitivity.NONE` can also fit; choose `RELATIVE` when the relative path participates in output semantics. If the schema changes, the task properly re-runs.
 
-### 25.1. Khi task cần classpath
+### 25.1. When the task needs a classpath
 
-Nếu generator dùng external Java tools, model tool classpath với `@Classpath ConfigurableFileCollection` hoặc API phù hợp; executable/tool version cũng ảnh hưởng output. Không chỉ khai báo schema và output rồi chạy một chương trình bên ngoài có version thay đổi không được track.
+If the generator runs external Java tools, model the tool classpath with `@Classpath ConfigurableFileCollection` or an appropriate API; executable/tool versions can also affect output. Do not declare only schema and output and then invoke an external program whose version changes go untracked.
 
-### 25.2. Generated Java source và SourceSet
+### 25.2. Generated Java sources and SourceSet
 
-Nếu generator tạo `.java` files, output thường nằm ở:
+If a generator creates `.java` files, output normally lives under:
 
 ~~~text
 build/generated/sources/<generator>/main
 ~~~
 
-Nối task output vào `sourceSets.main.java.srcDir(taskProvider)` khi Java plugin đã có, thay vì chỉ thêm path String. Khi consumer nhận TaskProvider với `@OutputDirectory`, Gradle giữ thông tin producer, compile task biết cần generator trước.
+Wire the task output into `sourceSets.main.java.srcDir(taskProvider)` when the Java plugin is present, instead of adding a raw path String. When a consumer receives a `TaskProvider` with `@OutputDirectory`, Gradle retains producer information so the compile task knows to run the generator first.
 
-**Không coi generated file trong `build/` là source do developer quản lý** và không ghi vào `src/main/java` từ task action. Có một task owner cho mỗi directory.
+**Do not treat generated files in `build/` as developer-managed sources** and never write into `src/main/java` from a task action. Keep one exclusive task owner per directory.
 
-## 26. An toàn và chính sách khi phát triển plugin
+## 26. Safety and policy in plugin development
 
-Một plugin là code được thực thi **trong quá trình build**, có thể chạm filesystem, network, process environment và credentials. Vì vậy:
+A plugin is code executed **during the build**, able to touch the filesystem, network, process environment, and credentials. Therefore:
 
-- Chỉ apply plugin từ trusted source/repository.
-- Pin plugin versions, dùng dependency verification và policy kiểm soát khi phù hợp.
-- Không chạy `Exec`, network requests hoặc ghi file ngay trong `Plugin.apply`.
-- Không dùng plugin để đọc secrets nếu task không thật sự cần.
-- Không in API keys/passwords qua logger/console.
-- Không đặt credentials vào generated resources/JARs hoặc cacheable outputs.
-- Sử dụng `providers.environmentVariable`/Gradle credentials APIs và task properties có scope phù hợp.
-- Tránh custom task ghi/chỉnh sửa files ngoài build directory trừ khi có yêu cầu rõ.
-- Không cho nhiều producer tasks ghi cùng output path.
-- Không đánh dấu tasks phụ thuộc clock/random/network nhưng thiếu input annotations là `@CacheableTask`.
-- Không dùng privileged build agent cho plugin untrusted trong CI.
-- Tách publish/deploy tasks khỏi build/check lifecycle nếu chúng có external side effects.
-- Test plugin trên một sample consumer project với clean directory và Configuration Cache.
+- Apply plugins only from trusted sources/repositories.
+- Pin plugin versions, use dependency verification, and enforce governance where appropriate.
+- Never run `Exec`, network requests, or file writes directly inside `Plugin.apply`.
+- Never let a plugin read secrets unless the task genuinely needs them.
+- Never print API keys/passwords to loggers or the console.
+- Never place credentials inside generated resources/JARs or cacheable outputs.
+- Use `providers.environmentVariable`/Gradle credentials APIs and properly scoped task properties.
+- Avoid custom tasks writing/modifying files outside the build directory unless explicitly required.
+- Never let multiple producer tasks write to the same output path.
+- Never mark tasks depending on clocks/randomness/network without input annotations as `@CacheableTask`.
+- Do not run untrusted plugin sources on privileged CI build agents.
+- Separate publish/deploy tasks from the `build`/`check` lifecycle when they have external side effects.
+- Test the plugin on a sample consumer project with a clean directory and Configuration Cache.
 
-**Lưu ý bảo mật với Configuration Cache:** các task properties có thể được serialize khi lưu task graph; không coi cache directory là nơi lưu mật khẩu an toàn. Dùng provider/secret scopes và tuyệt đối không log values bí mật.
+**Security note on Configuration Cache:** task properties may be serialized when saving the task graph; do not treat the cache directory as secure password storage. Use appropriate provider/secret scopes and never log secret values.
 
-## 27. Bảng lỗi thường gặp
+## 27. Common troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Plugin [id: 'org.example.greeting'] was not found` | Chưa có `pluginManagement.includeBuild("build-logic")` hoặc descriptor sai | Xem root settings/`gradlePlugin` |
-| `ClassNotFoundException: GreetingPlugin` | `implementationClass` không khớp package/class | Kiểm tra Java file và plugin DSL |
-| `Extension with name 'greeting' does not exist` | Plugin chưa apply hoặc extension name khác | Dùng đúng plugin ID và `create("greeting", ...)` |
-| `Unresolved reference: greeting` trong Kotlin DSL | Plugin chưa có typed accessor ở script compile | Kiểm tra plugins block/plugin resolution |
-| `Could not create an instance of GreetingExtension` | Managed property interface không hợp lệ | Dùng typed getters Gradle supports |
-| Task `generateGreeting` không xuất hiện | Plugin không register/khác project | Kiểm tra `tasks` trong đúng project |
-| Output vẫn là `Gradle` dù set `Ada` | Plugin đọc `get()` sớm hoặc override sau | Nối provider bằng `set(extension.property)` |
-| Input property has no value | Task thiếu `set`/`convention` | Đặt required input/default có chủ đích |
-| File không xuất hiện khi chạy `printGreeting` | Consumer input path không mang producer dependency | `flatMap` từ task output provider |
-| `File not found` trên clean build | Hardcoded path, generator không scheduled | Dùng provider provenance, xem `--dry-run` |
-| Gradle báo implicit dependency validation | Task consumer đọc output khác nhưng không declare dependency | Nối `@InputFile` tới `@OutputFile` provider |
-| Task luôn chạy lại | `@Input`/`@OutputFile` thiếu hoặc output bị đổi ngoài task | Khai báo đầy đủ inputs/outputs |
-| Task UP-TO-DATE dù input thực đổi | Input ẩn hoặc đọc extension ngoài contract | Thêm annotated task property |
-| Build Cache trả file sai | Generator non-deterministic hoặc overlapping outputs | Sửa task contracts, kiểm tra hidden inputs |
-| Configuration Cache báo lỗi execution-time Project access | Task action gọi `getProject()` hoặc extension container | Chuyển data sang typed task properties |
-| `No task 'clean'` | Root chỉ áp greeting plugin, không có Base/Java | Dùng producer trực tiếp hoặc apply `base` |
-| `javac` báo package org.gradle.api không tồn tại | Compile plugin source bằng JDK thuần thiếu Gradle API | Dùng `java-gradle-plugin` trong Gradle |
-| TestKit không resolve JUnit | build-logic thiếu repository | Khai báo Maven Central/mirror trong build-logic |
-| `-PgreetingRecipient=Lan` không có tác dụng | Root `recipient.set("Ada")` đã explicit override convention | Đổi consumer wiring hoặc bỏ explicit set |
-| Task consumer in file cũ | Two tasks ghi chung path hoặc cache/dir sai | Xác định producer owner/outputs |
-| `--dry-run` không tạo output | Đó là semantics của dry-run | Chạy task thật sau khi xem graph |
-| Gradle task group không hiện | Chưa set group hoặc task chưa registered | Đặt `task.setGroup("greeting")` |
-| Task `printGreeting` vẫn execute khi generator UP-TO-DATE | Consumer chỉ in console, không có file output | Đây là hành vi mong đợi |
-| Test thay path output nhưng consumer không theo | Consumer hardcode path thay vì provider | Nối `generator.flatMap(...getOutputFile)` |
+| `Plugin [id: 'org.example.greeting'] was not found` | Missing `pluginManagement.includeBuild("build-logic")` or wrong descriptor | Check root settings/`gradlePlugin` |
+| `ClassNotFoundException: GreetingPlugin` | `implementationClass` mismatches package/class | Check Java file and plugin DSL |
+| `Extension with name 'greeting' does not exist` | Plugin not applied or different extension name | Use right plugin ID and `create("greeting", ...)` |
+| `Unresolved reference: greeting` in Kotlin DSL | Plugin lacks typed accessor at script compile | Check `plugins` block/plugin resolution |
+| `Could not create an instance of GreetingExtension` | Invalid managed property interface | Use typed getters supported by Gradle |
+| Task `generateGreeting` does not appear | Plugin did not register it or wrong project | Check `tasks` in the right project |
+| Output remains `Gradle` despite setting `Ada` | Plugin read `get()` early or overridden later | Wire provider via `set(extension.property)` |
+| Input property has no value | Task missing `set`/`convention` | Set required input/default deliberately |
+| File missing when running `printGreeting` | Consumer input path carries no producer dependency | `flatMap` from task output provider |
+| `File not found` on clean build | Hardcoded path, generator not scheduled | Use provider provenance, inspect `--dry-run` |
+| Gradle reports implicit dependency validation | Consumer task reads another output without declaring dependency | Wire `@InputFile` to `@OutputFile` provider |
+| Task always re-runs | Missing `@Input`/`@OutputFile` or output mutated externally | Declare complete inputs/outputs |
+| Task `UP-TO-DATE` even though real input changed | Hidden input or reading extension outside contract | Add annotated task property |
+| Build Cache returns wrong file | Non-deterministic generator or overlapping outputs | Fix task contracts, check hidden inputs |
+| Configuration Cache reports execution-time `Project` access | Task action calls `getProject()` or extension container | Move data into typed task properties |
+| `No task 'clean'` | Root applies only greeting plugin, no Base/Java | Call producer directly or apply `base` |
+| `javac` reports `package org.gradle.api does not exist` | Compiling plugin source with plain JDK without Gradle API | Use `java-gradle-plugin` in Gradle |
+| TestKit cannot resolve JUnit | `build-logic` missing repository | Declare Maven Central/mirror in `build-logic` |
+| `-PgreetingRecipient=Lan` has no effect | Root's explicit `recipient.set("Ada")` overrode convention | Adjust consumer wiring or remove explicit `set` |
+| Consumer task prints stale file | Two tasks share path or wrong cache/dir | Identify exclusive producer owner/outputs |
+| `--dry-run` creates no output | That is dry-run semantics | Run the actual task after inspecting the graph |
+| Gradle task group missing | Group not set or task not registered | Set `task.setGroup("greeting")` |
+| Task `printGreeting` still runs when generator is `UP-TO-DATE` | Consumer only prints to console with no file output | Expected behavior |
+| Test changes output path yet consumer does not follow | Consumer hardcoded path instead of provider | Wire `generator.flatMap(...getOutputFile)` |
 
-### 27.1. Quy trình debug sáu bước
+### 27.1. Six-step debugging workflow
 
-1. **Plugin resolution:** kiểm tra `pluginManagement.includeBuild` và Gradle plugin ID.
-2. **Extension:** đúng tên, đúng property getters, đúng convention và explicit values?
-3. **Task registration:** plugin có dùng `tasks.register` và task class đúng?
-4. **Property wiring:** task input có nhận provider từ extension, không phải String snapshot sớm?
-5. **Producer/consumer wiring:** consumer input có lấy provider từ output của producer?
-6. **Execution/caching:** task action chỉ đọc declared task inputs, output được tạo đúng file, Gradle reporting giải thích skip/cache?
+1. **Plugin resolution:** check `pluginManagement.includeBuild` and the Gradle plugin ID.
+2. **Extension:** right name, right property getters, right conventions and explicit values?
+3. **Task registration:** does the plugin use `tasks.register` and the right task class?
+4. **Property wiring:** does the task input receive a provider from the extension rather than an early String snapshot?
+5. **Producer/consumer wiring:** does the consumer input receive a provider from the producer's output?
+6. **Execution/caching:** does the task action read only declared task inputs, write to the right file, and does Gradle reporting explain skips/caching?
 
-## 28. Bài tập thực hành có đáp án
+## 28. Practice exercises with answers
 
-**Câu 1.** `tasks.register` khác `tasks.create` thế nào?  
-**Đáp án:** `register` cung cấp lazy TaskProvider, `create` eagerly creates/configures task.
+**Q1.** How does `tasks.register` differ from `tasks.create`?  
+**Answer:** `register` returns a lazy `TaskProvider`, whereas `create` eagerly creates/configures the task.
 
-**Câu 2.** Plugin `apply` có nên viết file `greeting.txt` ngay khi được apply không?  
-**Đáp án:** không; I/O thuộc `@TaskAction` khi task được execute.
+**Q2.** Should plugin `apply` write `greeting.txt` immediately when applied?  
+**Answer:** no; I/O belongs in `@TaskAction` when the task executes.
 
-**Câu 3.** Plugin muốn user cấu hình tên người nhận, tạo API nào?  
-**Đáp án:** typed extension với `Property<String> getRecipient()`.
+**Q3.** The plugin wants users to configure the recipient name; which API do you create?  
+**Answer:** a typed extension with `Property<String> getRecipient()`.
 
-**Câu 4.** Task cần tên người nhận, annotation nào?  
-**Đáp án:** `@Input` trên getter của task property.
+**Q4.** The task needs the recipient name; which annotation?  
+**Answer:** `@Input` on the task property getter.
 
-**Câu 5.** Task tạo một file cụ thể, annotation/property nào?  
-**Đáp án:** `@OutputFile RegularFileProperty`.
+**Q5.** The task creates a specific file; which annotation/property?  
+**Answer:** `@OutputFile RegularFileProperty`.
 
-**Câu 6.** Vì sao không `task.getRecipient().set(extension.getRecipient().get())`?  
-**Đáp án:** `get()` lấy value sớm, bỏ provider chain và có thể đọc default trước user config.
+**Q6.** Why not `task.getRecipient().set(extension.getRecipient().get())`?  
+**Answer:** `get()` evaluates early, drops the provider chain, and can read the default before user configuration.
 
-**Câu 7.** Dòng wiring đúng extension→task?  
-**Đáp án:** `task.getRecipient().set(greeting.getRecipient())`.
+**Q7.** What is the right wiring line from extension → task?  
+**Answer:** `task.getRecipient().set(greeting.getRecipient())`.
 
-**Câu 8.** Vì sao `convention("Gradle")` khác `set("Gradle")`?  
-**Đáp án:** convention là default; explicit set trong consumer có quyền override.
+**Q8.** Why does `convention("Gradle")` differ from `set("Gradle")`?  
+**Answer:** `convention` is a default; an explicit `set` in the consumer can override it.
 
-**Câu 9.** Demo root user set `recipient="Ada"`; `printGreeting` in gì?  
-**Đáp án:** `Greeting file: Hello, Ada!`.
+**Q9.** Root consumer sets `recipient="Ada"`; what does `printGreeting` print?  
+**Answer:** `Greeting file: Hello, Ada!`.
 
-**Câu 10.** File producer tạo ở đâu theo default?  
-**Đáp án:** `build/generated/greetings/greeting.txt`.
+**Q10.** Where does the producer create the file by default?  
+**Answer:** `build/generated/greetings/greeting.txt`.
 
-**Câu 11.** File chứa newline cuối không?  
-**Đáp án:** có, Java generator nối `\n` sau dấu `!`.
+**Q11.** Does the file contain a trailing newline?  
+**Answer:** yes, the Java generator appends `\n` after `!`.
 
-**Câu 12.** Đổi recipient thành Lan, task nào được yêu cầu chạy lại khi output stale?  
-**Đáp án:** `generateGreeting` vì `@Input` đã đổi; `printGreeting` đọc file mới khi được yêu cầu.
+**Q12.** Change `recipient` to `Lan`; which task must re-run when output is stale?  
+**Answer:** `generateGreeting` because `@Input` changed; `printGreeting` reads the new file when requested.
 
-**Câu 13.** Consumer cần output producer, API nối gì?  
-**Đáp án:** `generator.flatMap(GenerateGreetingTask::getOutputFile)` rồi set vào `@InputFile`.
+**Q13.** Consumer needs producer's output; which wiring API?  
+**Answer:** `generator.flatMap(GenerateGreetingTask::getOutputFile)` passed into `@InputFile`.
 
-**Câu 14.** `mustRunAfter` có tự schedule generator không?  
-**Đáp án:** không; chỉ ordering khi cả hai tasks đã ở graph.
+**Q14.** Does `mustRunAfter` automatically schedule the generator?  
+**Answer:** no; it only constrains ordering when both tasks are already in the graph.
 
-**Câu 15.** Vì sao `PrintGreetingTask` không nên `@CacheableTask`?  
-**Đáp án:** nó chỉ in console, không tạo output artifact để cache/skip có ý nghĩa.
+**Q15.** Why shouldn't `PrintGreetingTask` have `@CacheableTask`?  
+**Answer:** it only logs to the console and produces no output artifact for caching/skipping to make sense.
 
-**Câu 16.** `@CacheableTask` của generator có hợp lý không?  
-**Đáp án:** có cho ví dụ deterministic với declared inputs; không đúng nếu có hidden time/network state.
+**Q16.** Is `@CacheableTask` on the generator reasonable?  
+**Answer:** yes for this deterministic example with declared inputs; no if hidden time/network state is involved.
 
-**Câu 17.** Task action có nên gọi `getProject().getExtensions().getByName("greeting")`?  
-**Đáp án:** không; đọc extension lúc execution phá separation/input tracking và Configuration Cache compatibility.
+**Q17.** Should a task action call `getProject().getExtensions().getByName("greeting")`?  
+**Answer:** no; reading extensions at execution breaks separation/input tracking and Configuration Cache compatibility.
 
-**Câu 18.** `TaskProvider.get()` trong plugin `apply` có lợi ích gì?  
-**Đáp án:** thường không; realize task sớm, nên giữ TaskProvider và `configure`/`flatMap`.
+**Q18.** What benefit does calling `TaskProvider.get()` inside plugin `apply` offer?  
+**Answer:** usually none; it realizes the task early. Keep `TaskProvider` and use `configure`/`flatMap`.
 
-**Câu 19.** Plugin chỉ nên tùy chỉnh `JavaCompile` khi có plugin Java; API nào phù hợp?  
-**Đáp án:** `pluginManager.withPlugin("java", callback)` và `withType(JavaCompile).configureEach`.
+**Q19.** A plugin should only customize `JavaCompile` when the Java plugin is present; which API fits?  
+**Answer:** `pluginManager.withPlugin("java", callback)` and `withType(JavaCompile).configureEach`.
 
-**Câu 20.** `afterEvaluate` có cần để extension recipient nhận value cuối?  
-**Đáp án:** không; nối lazy property provider từ extension tới task.
+**Q20.** Is `afterEvaluate` needed for the extension's `recipient` to receive its final value?  
+**Answer:** no; wire the lazy property provider from extension to task.
 
-**Câu 21.** Ưu điểm của `layout.buildDirectory.file(...)`?  
-**Đáp án:** lazy file provider, tôn trọng build directory nếu được thay đổi.
+**Q21.** Advantage of `layout.buildDirectory.file(...)`?  
+**Answer:** lazy file provider that respects build directory relocation.
 
-**Câu 22.** `-PgreetingRecipient=Lan` không override `recipient.set("Ada")` trong demo, tại sao?  
-**Đáp án:** project property chỉ là convention; explicit set của consumer thắng.
+**Q22.** `-PgreetingRecipient=Lan` does not override `recipient.set("Ada")` in the demo—why?  
+**Answer:** the project property is only the convention; the consumer's explicit `set` wins.
 
-**Câu 23.** Muốn dùng `-PrecipientName=Lan` làm input thật, cấu hình ra sao?  
-**Đáp án:** `recipient.set(providers.gradleProperty("recipientName").orElse("Ada"))` trong consumer DSL.
+**Q23.** To use `-PrecipientName=Lan` as a real input, how do you configure it?  
+**Answer:** `recipient.set(providers.gradleProperty("recipientName").orElse("Ada"))` in consumer DSL.
 
-**Câu 24.** `@InputFile` cần normalization trong build cache?  
-**Đáp án:** nên có `@PathSensitive` phù hợp; `NONE` nếu chỉ contents quyết định behavior, `RELATIVE` khi relative path quan trọng.
+**Q24.** Does `@InputFile` need normalization in the build cache?  
+**Answer:** it should have an appropriate `@PathSensitive`; `NONE` if only contents govern behavior, `RELATIVE` when relative paths matter.
 
-**Câu 25.** Một generator tạo nhiều Java files, nên dùng output gì?  
-**Đáp án:** `@OutputDirectory DirectoryProperty` và nối source set bằng task provider.
+**Q25.** A generator produces multiple Java files; what output should it use?  
+**Answer:** `@OutputDirectory DirectoryProperty` wired to the source set via task provider.
 
-**Câu 26.** Task producer có thể `UP-TO-DATE` trong khi consumer print vẫn chạy không?  
-**Đáp án:** có; consumer không có output file để skip/cache.
+**Q26.** Can the producer task be `UP-TO-DATE` while the print consumer still executes?  
+**Answer:** yes; the consumer has no output file to skip/cache.
 
-**Câu 27.** Plugin compiled Java 17 có thể chạy `javac` trực tiếp không kèm Gradle API không?  
-**Đáp án:** không; plugin import `org.gradle.api.*` nên cần Gradle API classpath.
+**Q27.** Can a Java 17 plugin be compiled directly with `javac` without the Gradle API?  
+**Answer:** no; the plugin imports `org.gradle.api.*` and requires the Gradle API classpath.
 
-**Câu 28.** Lệnh `javac` ở mục 14 kiểm tra điều gì?  
-**Đáp án:** helper Java 17 đọc file do plugin sinh; không compile plugin implementation.
+**Q28.** What does the `javac` command in section 14 verify?  
+**Answer:** the Java 17 helper reading the plugin-generated file; it does not compile the plugin implementation.
 
-**Câu 29.** TestKit `withPluginClasspath` phục vụ việc gì?  
-**Đáp án:** cung cấp plugin-under-test cho temporary Gradle test build.
+**Q29.** What is TestKit `withPluginClasspath` for?  
+**Answer:** supplying the plugin-under-test to the temporary Gradle test build.
 
-**Câu 30.** Demo muốn đổi output path và để consumer tự theo, phải sửa gì?  
-**Đáp án:** thay extension `outputFile`, không hardcode input path ở Print task.
+**Q30.** In the demo, to change the output path and have the consumer follow automatically, what must be edited?  
+**Answer:** change the extension's `outputFile`, without hardcoding the input path in the Print task.
 
-**Câu 31.** `-q` có hiện `logger.quiet` không?  
-**Đáp án:** có; mức QUIET được hiển thị, trái với nhiều lifecycle logs.
+**Q31.** Does `-q` show `logger.quiet`?  
+**Answer:** yes; QUIET level stays visible, unlike many lifecycle logs.
 
-**Câu 32.** Root chỉ apply greeting plugin, gọi `./gradlew clean` luôn có task này không?  
-**Đáp án:** không; cần Base/Java plugin hoặc task clean riêng.
+**Q32.** If root applies only the greeting plugin, does `./gradlew clean` always exist?  
+**Answer:** no; it requires the Base/Java plugin or a custom `clean` task.
 
-**Câu 33.** Vì sao `TaskProvider.flatMap` hợp lý hơn hardcode file path?  
-**Đáp án:** giữ lazy value, producer provenance và implicit task dependency.
+**Q33.** Why is `TaskProvider.flatMap` better than hardcoding the file path?  
+**Answer:** preserves lazy values, producer provenance, and implicit task dependencies.
 
-**Câu 34.** Có cần thêm `dependsOn(generator)` bên cạnh `inputFile.set(generator.flatMap(...))` trong demo?  
-**Đáp án:** không; provider wiring đã biểu diễn data dependency.
+**Q34.** Is `dependsOn(generator)` needed alongside `inputFile.set(generator.flatMap(...))` in the demo?  
+**Answer:** no; provider wiring already expresses the data dependency.
 
-**Câu 35.** Khi nào cần `@OutputDirectory` thay `@OutputFile`?  
-**Đáp án:** khi task sở hữu một thư mục chứa tập files generated, không phải một file đơn.
+**Q35.** When is `@OutputDirectory` needed instead of `@OutputFile`?  
+**Answer:** when a task owns a directory containing a set of generated files rather than a single file.
 
-**Câu 36.** Một custom task cần API key bí mật: nên ghi key vào generated output cho dễ kiểm thử không?  
-**Đáp án:** không; dùng secret management phù hợp, không log/cache secrets không cần thiết.
+**Q36.** A custom task needs a secret API key: should it write the key into the generated output for easier testing?  
+**Answer:** no; use proper secret management and avoid logging/caching secrets unnecessarily.
 
-## 29. Checklist dành cho plugin author
+## 29. Plugin author checklist
 
-- [ ] Plugin chỉ đăng ký build model trong `apply`, không chạy I/O/task action?
-- [ ] Sử dụng `tasks.register` thay vì eager `create`?
-- [ ] Dùng `TaskProvider`, `tasks.named` và `configureEach` khi cần?
-- [ ] Extension có typed `Property`/file properties thay raw mutable fields?
-- [ ] Mặc định dùng `convention`, không ghi đè explicit user configuration?
-- [ ] Task có `@Input`/`@InputFile`/`@OutputFile`/`@OutputDirectory` đầy đủ?
-- [ ] Extension→task được nối bằng `set(provider)`, không đọc `get()` sớm?
-- [ ] Producer→consumer được nối bằng `flatMap` output provider?
-- [ ] Không dùng `mustRunAfter` để thay actual task dependency?
-- [ ] Task action chỉ đọc own annotated task properties?
-- [ ] Không gọi `getProject()` hoặc extension container trong task execution?
-- [ ] Output đặt dưới `layout.buildDirectory` với task owner duy nhất?
-- [ ] Generator deterministic trước khi dùng `@CacheableTask`?
-- [ ] Các input file paths dùng `@PathSensitive` hợp lý?
-- [ ] Không cache console-only/side-effect-only task như file producer?
-- [ ] Không lộ secrets trong output, cache hoặc task logs?
-- [ ] Không resolve configurations hoặc traverse files trong plugin `apply`?
-- [ ] Tích hợp plugin khác qua `withPlugin`, không phụ thuộc apply order?
-- [ ] Không lạm dụng `afterEvaluate` để đọc DSL extension?
-- [ ] Plugin ID/implementationClass khớp file class/package?
-- [ ] Build logic có Gradle Wrapper/JDK/Gradle API compatibility rõ?
-- [ ] Included `build-logic` có settings và plugin resolution riêng?
-- [ ] Có TestKit functional test trong clean temporary directory?
-- [ ] Test xác nhận cả content file và consumer task dependency?
-- [ ] Chạy thử `--configuration-cache` ít nhất hai lượt?
-- [ ] Kiểm tra output đổi khi extension input đổi?
-- [ ] Kiểm tra consumer theo được khi extension output path đổi?
-- [ ] Có phân biệt `-P` convention và user explicit `set`?
-- [ ] Docs giải thích CLI tasks, expected output và failure diagnostics?
-- [ ] Plugin scope chỉ apply vào projects cần thiết, không bắt mọi subproject dùng vô điều kiện?
+- [ ] Plugin only registers the build model inside `apply`, running no I/O or task actions?
+- [ ] Uses `tasks.register` instead of eager `create`?
+- [ ] Uses `TaskProvider`, `tasks.named`, and `configureEach` when needed?
+- [ ] Extension exposes typed `Property`/file properties rather than raw mutable fields?
+- [ ] Defaults use `convention`, not overriding explicit user configuration?
+- [ ] Tasks have complete `@Input`/`@InputFile`/`@OutputFile`/`@OutputDirectory` annotations?
+- [ ] Extension→task is wired with `set(provider)`, never calling `get()` early?
+- [ ] Producer→consumer is wired via `flatMap` on the output provider?
+- [ ] Does not use `mustRunAfter` to substitute for actual task dependencies?
+- [ ] Task actions read only their own annotated task properties?
+- [ ] Never calls `getProject()` or the extension container during task execution?
+- [ ] Outputs placed under `layout.buildDirectory` with a single task owner?
+- [ ] Generator is deterministic before applying `@CacheableTask`?
+- [ ] Input file paths use sensible `@PathSensitive` settings?
+- [ ] Does not cache console-only/side-effect-only tasks like file producers?
+- [ ] Never leaks secrets in outputs, cache, or task logs?
+- [ ] Never resolves configurations or traverses files inside plugin `apply`?
+- [ ] Integrates with other plugins via `withPlugin`, independent of apply order?
+- [ ] Does not abuse `afterEvaluate` to read DSL extensions?
+- [ ] Plugin ID/`implementationClass` matches the class file/package?
+- [ ] Build logic specifies clear Gradle Wrapper/JDK/Gradle API compatibility?
+- [ ] Included `build-logic` has its own settings and plugin resolution?
+- [ ] Includes TestKit functional tests in a clean temporary directory?
+- [ ] Tests verify both file content and consumer task dependencies?
+- [ ] Tested `--configuration-cache` for at least two runs?
+- [ ] Verified output changes when extension input changes?
+- [ ] Verified consumer follows when extension output path changes?
+- [ ] Distinguishes `-P` conventions from explicit user `set`?
+- [ ] Docs explain CLI tasks, expected outputs, and failure diagnostics?
+- [ ] Plugin scope applies only to needed projects, not forcing every subproject unconditionally?
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official references
 
-- [Gradle — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `Plugin<Project>`, extension, task registration và `java-gradle-plugin`.
-- [Gradle — Writing Plugins](https://docs.gradle.org/current/userguide/writing_plugins.html): plugin development trong build logic hoặc standalone plugin.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `TaskProvider`, `tasks.named` và lazy configuration.
-- [Gradle — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): property defaults, task registration và deferred configuration.
+- [Gradle — Binary Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_binary.html): `Plugin<Project>`, extension, task registration, and `java-gradle-plugin`.
+- [Gradle — Writing Plugins](https://docs.gradle.org/current/userguide/writing_plugins.html): plugin development in build logic or standalone plugins.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `TaskProvider`, `tasks.named`, and lazy configuration.
+- [Gradle — Configuring Tasks Lazily](https://docs.gradle.org/current/userguide/lazy_configuration.html): property defaults, task registration, and deferred configuration.
 - [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): `Property`, `Provider`, `convention`, `map`/`flatMap`/`zip`.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): `DefaultTask`, input/output annotations, managed properties và `@TaskAction`.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): producer/consumer wiring, lazy output, cacheable work và tránh eager `get()`.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): không đọc Project/extension trong task execution, provider-backed inputs.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): task graph caching và compatibility.
-- [Gradle — Testing Binary Plugins](https://docs.gradle.org/current/userguide/test_kit.html): GradleRunner, `withPluginClasspath` và functional testing.
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): `build-logic` included build và plugin ownership.
-- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): task output providers, file collections và task dependencies.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): `DefaultTask`, input/output annotations, managed properties, and `@TaskAction`.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): producer/consumer wiring, lazy outputs, cacheable work, and avoiding eager `get()`.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): avoiding Project/extension reads during task execution, provider-backed inputs.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): task graph caching and compatibility.
+- [Gradle — Testing Binary Plugins](https://docs.gradle.org/current/userguide/test_kit.html): GradleRunner, `withPluginClasspath`, and functional testing.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): `build-logic` included builds and plugin ownership.
+- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): task output providers, file collections, and task dependencies.
 - [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): declared inputs/outputs, `UP-TO-DATE`.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable task outputs và input fingerprints.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cacheable task outputs and input fingerprints.
 
-**Kết luận:** Plugin Gradle có thiết kế tốt cần tạo **extension typed để nhận cấu hình**, **task typed có annotated inputs/outputs**, rồi nối chúng bằng **Provider APIs** thay vì đọc giá trị sớm. `tasks.register` và `TaskProvider` cho phép lazy task creation; `extension.property → task.input` giữ cấu hình cuối của người dùng, còn `producer.output → consumer.input` qua `flatMap` giúp Gradle tự suy ra task dependency. `@TaskAction` chỉ thực hiện I/O khi task chạy. Khi kết hợp `convention`, `Property.set(Provider)`, `RegularFileProperty`, Configuration Cache và TestKit, plugin trở nên dễ dùng, incremental/cache đúng và bền vững với build nhiều module.
+**Conclusion:** A well-designed Gradle plugin creates a **typed extension to receive configuration**, **typed tasks with annotated inputs/outputs**, and connects them with **Provider APIs** rather than reading values eagerly. `tasks.register` and `TaskProvider` enable lazy task creation; `extension.property → task.input` preserves final user configuration, while `producer.output → consumer.input` via `flatMap` lets Gradle infer task dependencies automatically. `@TaskAction` performs I/O only when the task runs. Combining `convention`, `Property.set(Provider)`, `RegularFileProperty`, the Configuration Cache, and TestKit makes plugins ergonomic, properly incremental/cacheable, and resilient across multi-module builds.

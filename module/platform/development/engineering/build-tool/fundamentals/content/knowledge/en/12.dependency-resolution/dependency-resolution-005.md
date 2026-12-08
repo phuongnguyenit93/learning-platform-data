@@ -1,19 +1,19 @@
-# Khác biệt nguyên tắc giải quyết xung đột giữa Maven và Gradle
+# Differences in Conflict Resolution Principles Between Maven and Gradle
 
-Một ứng dụng Java thường sử dụng nhiều thư viện, và mỗi thư viện lại có thể phụ thuộc vào những thư viện khác. Khi hai nhánh dependency yêu cầu các phiên bản khác nhau của cùng một thư viện, build tool phải quyết định phiên bản nào được đưa vào classpath. Tình huống đó được gọi là **dependency version conflict**.
+A Java application typically uses many libraries, and each library can depend on other libraries. When two dependency branches request different versions of the same library, the build tool must decide which version is placed on the classpath. That situation is called a **dependency version conflict**.
 
-Maven và Gradle đều giải quyết xung đột dependency, nhưng nguyên tắc mặc định của chúng khác nhau. Maven dùng cơ chế *nearest definition*: ưu tiên phiên bản được khai báo ở đường đi ngắn nhất từ project hiện tại; nếu nhiều phiên bản nằm ở cùng độ sâu, thứ tự khai báo quyết định. Gradle mặc định chọn phiên bản cao nhất trong các phiên bản được yêu cầu cho cùng một module, sau khi áp dụng các constraint và rule có hiệu lực.
+Both Maven and Gradle resolve dependency conflicts, but their default principles differ. Maven uses the *nearest definition* mechanism: prioritizing the version declared on the shortest path from the current project; if multiple versions sit at the same depth, declaration order decides. Gradle defaults to selecting the highest version among requested versions for the same module, after applying active constraints and rules.
 
-Khác biệt này có thể làm cùng một dependency tree tạo ra classpath khác nhau khi chuyển build tool. Muốn kiểm soát kết quả, cần hiểu cách mỗi công cụ chọn phiên bản, cách khai báo quy tắc quản lý phiên bản và cách đọc báo cáo dependency để tìm nguyên nhân.
+This difference can cause the same dependency tree to produce different classpaths when switching build tools. To control the outcome, you need to understand how each tool selects versions, how to declare version management rules, and how to read dependency reports to trace causes.
 
-## 1. Xung đột phiên bản dependency là gì?
+## 1. What is a dependency version conflict?
 
-Giả sử ứng dụng `shop-app` sử dụng hai thư viện:
+Suppose the `shop-app` application uses two libraries:
 
-- `reporting-library` phụ thuộc `json-core:2.0`.
-- `storage-library` phụ thuộc `json-core:3.0`.
+- `reporting-library` depends on `json-core:2.0`.
+- `storage-library` depends on `json-core:3.0`.
 
-Ứng dụng cũng có thể khai báo trực tiếp một phiên bản khác của `json-core`. Khi build tool resolve runtime classpath, nó phải xác định phiên bản nào được sử dụng cho module đó.
+The application may also directly declare another version of `json-core`. When the build tool resolves the runtime classpath, it must determine which version is used for that module.
 
 ```mermaid
 flowchart TD
@@ -24,44 +24,44 @@ flowchart TD
     C --> F["json-core:3.0"]
 ```
 
-Đồ thị trên cho thấy ba nhánh cùng yêu cầu các phiên bản khác nhau của một thư viện. Build tool cần áp dụng quy tắc của nó để tạo ra một kết quả dependency graph có thể sử dụng.
+The graph above shows three branches simultaneously requesting different versions of a single library. The build tool must apply its rules to produce a usable dependency graph result.
 
-### 1.1. Vì sao cùng một thư viện có nhiều phiên bản?
+### 1.1. Why can the same library have multiple versions?
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Hai thư viện độc lập được phát triển với các phiên bản dependency khác nhau.
-- Một thư viện được nâng cấp nhưng dependency bắc cầu của nó chưa được nâng đồng bộ.
-- Ứng dụng khai báo trực tiếp một phiên bản cũ trong khi thư viện khác cần phiên bản mới hơn.
-- Một BOM hoặc dependency constraint quản lý phiên bản ở một phạm vi, còn module khác khai báo phiên bản riêng.
-- Dependency graph thay đổi khi thêm plugin, module hoặc thư viện mới.
+- Two independent libraries were developed against different dependency versions.
+- One library was upgraded, while another's transitive dependency was not upgraded in sync.
+- The application directly declares an older version while another library needs a newer version.
+- A BOM or dependency constraint manages a version in one scope, while another module declares its own version.
+- The dependency graph shifts when adding a new plugin, module, or library.
 
-Dependency bắc cầu (transitive dependency) là dependency được kéo vào thông qua một dependency khác. Người phát triển có thể chỉ khai báo hai thư viện cấp cao, nhưng classpath cuối cùng còn chứa hàng chục thư viện bắc cầu.
+A transitive dependency is a dependency pulled in through another dependency. A developer might declare only two high-level libraries, yet the final classpath contains dozens of transitive libraries.
 
-### 1.2. Xung đột phiên bản khác với lỗi thiếu dependency
+### 1.2. Version conflicts differ from missing dependency errors
 
-Hai tình huống cần được phân biệt:
+Two situations must be distinguished:
 
-- **Thiếu dependency:** thư viện cần thiết không có trong configuration/classpath, dẫn đến lỗi resolve hoặc lỗi biên dịch/runtime không tìm thấy class.
-- **Xung đột phiên bản:** nhiều dependency yêu cầu các phiên bản khác nhau của cùng một module/artifact; build tool phải chọn hoặc từ chối một phiên bản theo quy tắc.
+- **Missing dependency:** a required library is absent from the configuration/classpath, causing resolution failure or compile/runtime class-not-found errors.
+- **Version conflict:** multiple dependencies request different versions of the same module/artifact; the build tool must select or reject a version according to its rules.
 
-Việc chọn được một phiên bản không bảo đảm tương thích nhị phân hoặc tương thích hành vi. Ví dụ, một thư viện có thể đã xóa method mà dependency cũ đang gọi. Build vẫn resolve thành công, nhưng ứng dụng có thể lỗi `NoSuchMethodError` khi chạy. Vì vậy, giải quyết xung đột là bước quản lý classpath; kiểm tra tương thích vẫn cần test phù hợp.
+Successfully selecting one version does not guarantee binary or behavioral compatibility. For instance, a library may have removed a method called by an older dependency. The build still resolves successfully, yet the application may fail with `NoSuchMethodError` at runtime. Therefore, conflict resolution is a classpath management step; verifying compatibility still requires appropriate tests.
 
-## 2. Maven: nguyên tắc Nearest Definition
+## 2. Maven: the Nearest Definition principle
 
-Maven dùng cơ chế dependency mediation để chọn phiên bản khi cùng một artifact xuất hiện nhiều lần trong dependency tree. Quy tắc mặc định được biết đến là **nearest definition** — phiên bản có đường đi ngắn nhất từ project hiện tại được chọn.
+Maven uses dependency mediation to pick a version when the same artifact appears multiple times in the dependency tree. The default rule is known as **nearest definition** — the version with the shortest path from the current project is chosen.
 
-Độ sâu được tính từ project đang build:
+Depth is measured from the project being built:
 
-- Dependency được project khai báo trực tiếp nằm ở độ sâu 1.
-- Dependency của một dependency trực tiếp nằm ở độ sâu 2.
-- Dependency của dependency bắc cầu tiếp theo nằm ở độ sâu 3, v.v.
+- Dependencies declared directly by the project are at depth 1.
+- Dependencies of a direct dependency are at depth 2.
+- Dependencies of that transitive dependency are at depth 3, and so on.
 
-Nếu hai phiên bản cùng nằm ở độ sâu, Maven chọn phiên bản xuất hiện trước theo thứ tự khai báo dependency trong POM/nhánh tương ứng.
+If two versions are at the same depth, Maven picks the version encountered first in declaration order within the POM/respective branch.
 
-### 2.1. Ví dụ: phiên bản trực tiếp thắng phiên bản bắc cầu
+### 2.1. Example: a direct version beats a transitive version
 
-Giả sử `shop-app` khai báo:
+Suppose `shop-app` declares:
 
 ```xml
 <dependencies>
@@ -79,7 +79,7 @@ Giả sử `shop-app` khai báo:
 </dependencies>
 ```
 
-Giả sử `reporting-library:2.0` có dependency bắc cầu:
+Suppose `reporting-library:2.0` has a transitive dependency:
 
 ```xml
 <dependency>
@@ -89,7 +89,7 @@ Giả sử `reporting-library:2.0` có dependency bắc cầu:
 </dependency>
 ```
 
-Dependency tree được rút gọn:
+Abbreviated dependency tree:
 
 ```text
 shop-app
@@ -98,13 +98,13 @@ shop-app
     └── json-core:3.0                     (depth 2)
 ```
 
-Maven chọn `json-core:1.0` vì nó gần project hơn. Phiên bản `3.0` nằm sâu hơn nên bị loại khỏi classpath đã mediation.
+Maven selects `json-core:1.0` because it is closer to the project. Version `3.0` is deeper and is therefore omitted from the mediated classpath.
 
-Điều này có thể gây bất ngờ: phiên bản được chọn không nhất thiết là phiên bản lớn nhất. Nếu `reporting-library` thực sự cần API chỉ có từ `json-core:3.0`, ứng dụng có thể compile hoặc chạy lỗi. Khi ấy nhóm cần quản lý phiên bản có chủ đích, kiểm tra tương thích và xác minh dependency tree.
+This can be surprising: the selected version is not necessarily the highest version. If `reporting-library` actually requires an API available only in `json-core:3.0`, the application may fail to compile or run. In that case, the team must manage versions intentionally, check compatibility, and inspect the dependency tree.
 
-### 2.2. Ví dụ: hai phiên bản cùng độ sâu
+### 2.2. Example: two versions at the same depth
 
-Giả sử ứng dụng khai báo hai thư viện trực tiếp:
+Suppose the application declares two direct libraries:
 
 ```xml
 <dependencies>
@@ -121,7 +121,7 @@ Giả sử ứng dụng khai báo hai thư viện trực tiếp:
 </dependencies>
 ```
 
-Giả sử mỗi thư viện đều phụ thuộc `json-core`, nhưng một nhánh yêu cầu `2.0`, nhánh còn lại yêu cầu `3.0`:
+Suppose each library depends on `json-core`, with one branch requesting `2.0` and the other requesting `3.0`:
 
 ```text
 shop-app
@@ -131,15 +131,15 @@ shop-app
     └── json-core:3.0                 (depth 2)
 ```
 
-Hai phiên bản nằm cùng độ sâu. Maven chọn phiên bản gặp trước theo thứ tự khai báo dependency. Nếu đổi thứ tự hai dependency cấp cao trong POM, kết quả mediation ở trường hợp cùng độ sâu có thể thay đổi.
+Both versions are at the same depth. Maven selects the version encountered first in dependency declaration order. If you swap the order of those two top-level dependencies in the POM, the mediation result in an equal-depth tie can change.
 
-Đây là lý do không nên dựa vào thứ tự khai báo tình cờ để quản lý phiên bản thư viện dùng chung. Khi phiên bản cần được thống nhất, hãy khai báo quy tắc rõ ràng bằng `dependencyManagement` hoặc BOM.
+This is why you should not rely on incidental declaration order to manage shared library versions. When a version needs to be standardized, declare an explicit rule using `dependencyManagement` or a BOM.
 
-### 2.3. `dependencyManagement` kiểm soát phiên bản
+### 2.3. `dependencyManagement` controls versions
 
-`dependencyManagement` cho phép POM quản lý phiên bản, scope, type và một số thuộc tính của dependency khi dependency được khai báo trong project hoặc xuất hiện bắc cầu. Bản thân một entry trong `dependencyManagement` **không tự thêm thư viện vào classpath**.
+`dependencyManagement` lets a POM manage the version, scope, type, and certain attributes of dependencies when they are declared in the project or appear transitively. An entry in `dependencyManagement` **does not by itself add the library to the classpath**.
 
-Ví dụ:
+For example:
 
 ```xml
 <dependencyManagement>
@@ -161,13 +161,13 @@ Ví dụ:
 </dependencies>
 ```
 
-Trong ví dụ này, `reporting-library` vẫn là dependency được khai báo trực tiếp. Phiên bản `json-core:3.0` được quản lý cho dependency bắc cầu phù hợp với entry trong dependency management. Nếu muốn dùng `json-core` trực tiếp trong mã nguồn, project vẫn cần khai báo nó trong `<dependencies>`.
+In this example, `reporting-library` remains the directly declared dependency. Version `json-core:3.0` is managed for the transitive dependency matching the entry in dependency management. If you want to use `json-core` directly in source code, the project still needs to declare it under `<dependencies>`.
 
-Nếu một dependency được khai báo trực tiếp với version riêng, version tường minh trong khai báo đó có thể được sử dụng thay cho version được quản lý. Vì thế cần tránh để module con khai báo phiên bản tùy ý khi parent POM đã có quy tắc quản lý chung.
+If a dependency is declared directly with its own version, that explicit version in the declaration may be used instead of the managed version. Therefore, avoid letting child modules declare arbitrary versions when a parent POM already provides shared management rules.
 
-### 2.4. Parent POM và BOM
+### 2.4. Parent POMs and BOMs
 
-Parent POM có thể quản lý phiên bản cho các module con bằng `dependencyManagement`. BOM (Bill of Materials) là một POM tập trung danh sách phiên bản dependency tương thích. Project có thể import BOM bằng `type` là `pom` và `scope` là `import`:
+A parent POM can manage versions for child modules using `dependencyManagement`. A BOM (Bill of Materials) is a POM that centralizes a list of compatible dependency versions. A project can import a BOM using `type` as `pom` and `scope` as `import`:
 
 ```xml
 <dependencyManagement>
@@ -183,7 +183,7 @@ Parent POM có thể quản lý phiên bản cho các module con bằng `depende
 </dependencyManagement>
 ```
 
-Sau khi import BOM, project có thể khai báo dependency được BOM quản lý mà không cần lặp lại version ở từng entry:
+After importing the BOM, the project can declare dependencies managed by the BOM without repeating the version on each entry:
 
 ```xml
 <dependencies>
@@ -194,11 +194,11 @@ Sau khi import BOM, project có thể khai báo dependency được BOM quản l
 </dependencies>
 ```
 
-BOM giúp các module trong cùng hệ thống dùng một bộ phiên bản đã được phối hợp. Nó không tự thêm toàn bộ thư viện trong BOM vào classpath; project chỉ nhận dependency mà nó thực sự khai báo hoặc được kéo vào qua dependency graph.
+A BOM helps modules across the same system use a coordinated set of versions. It does not automatically add every library in the BOM to the classpath; a project receives only the dependencies it actually declares or pulls in through the dependency graph.
 
-### 2.5. Exclusion và scope ảnh hưởng dependency tree
+### 2.5. Exclusions and scopes affect the dependency tree
 
-Maven cho phép loại một dependency bắc cầu trên một nhánh bằng `<exclusions>`:
+Maven allows removing a transitive dependency on a branch using `<exclusions>`:
 
 ```xml
 <dependency>
@@ -214,19 +214,19 @@ Maven cho phép loại một dependency bắc cầu trên một nhánh bằng `<
 </dependency>
 ```
 
-Exclusion áp dụng cho nhánh dependency được khai báo, không phải một lệnh xóa artifact trên toàn project bất kể nó được đưa vào từ đâu. Nếu một nhánh khác vẫn kéo `json-core` vào, dependency đó vẫn có thể xuất hiện trong graph.
+An exclusion applies to the declared dependency branch, rather than deleting an artifact across the entire project regardless of where it was introduced. If another branch still pulls `json-core` in, that dependency can still appear in the graph.
 
-Scope như `compile`, `provided`, `runtime` và `test` ảnh hưởng việc dependency được truyền tiếp và xuất hiện trong các classpath khác nhau. Khi so sánh xung đột, phải xem đúng dependency tree và scope đang quan tâm, đặc biệt khi lỗi chỉ xảy ra lúc chạy ứng dụng hoặc khi chạy test.
+Scopes such as `compile`, `provided`, `runtime`, and `test` affect whether a dependency is propagated transitively and whether it appears on different classpaths. When comparing conflicts, inspect the exact dependency tree and scope of interest, especially when errors occur only at application runtime or during testing.
 
-## 3. Gradle: mặc định chọn phiên bản cao nhất
+## 3. Gradle: selecting the highest version by default
 
-Gradle giải quyết xung đột phiên bản theo module. Khi nhiều dependency yêu cầu các phiên bản khác nhau của cùng module, quy tắc mặc định là chọn phiên bản cao nhất trong các phiên bản có thể được sử dụng, sau khi xét các constraint và resolution rule áp dụng cho configuration đó.
+Gradle resolves version conflicts by module. When multiple dependencies request different versions of the same module, the default rule is to select the highest usable version, after taking into account constraints and resolution rules applicable to that configuration.
 
-Trong Gradle, module thường được định danh bởi `group` và `name`; version là thuộc tính phiên bản của module. Metadata đến từ Maven POM, Gradle Module Metadata hoặc repository khác có thể cung cấp thêm thông tin về dependency và variant.
+In Gradle, a module is typically identified by `group` and `name`; `version` is the module's version attribute. Metadata from Maven POMs, Gradle Module Metadata, or other repositories can provide additional information about dependencies and variants.
 
-### 3.1. Ví dụ: dependency bắc cầu phiên bản cao hơn được chọn
+### 3.1. Example: higher transitive dependency version is selected
 
-Giả sử `shop-app` có `build.gradle`:
+Suppose `shop-app` has `build.gradle`:
 
 ```groovy
 dependencies {
@@ -235,7 +235,7 @@ dependencies {
 }
 ```
 
-Giả sử `reporting-library:2.0` yêu cầu `com.example:json-core:3.0`. Khi Gradle resolve `runtimeClasspath`, các yêu cầu là:
+Suppose `reporting-library:2.0` requests `com.example:json-core:3.0`. When Gradle resolves `runtimeClasspath`, the requests are:
 
 ```text
 shop-app
@@ -244,13 +244,13 @@ shop-app
     └── json-core:3.0
 ```
 
-Gradle mặc định chọn `json-core:3.0`, vì đây là phiên bản cao hơn trong các yêu cầu cho cùng module. Độ sâu của dependency không làm cho phiên bản trực tiếp `1.0` tự động thắng như quy tắc nearest definition của Maven.
+Gradle defaults to selecting `json-core:3.0`, because it is the higher version among requests for the same module. Dependency depth does not cause the direct version `1.0` to win automatically as under Maven's nearest definition rule.
 
-Điều này có thể giúp ứng dụng nhận được bản sửa lỗi hoặc API mới hơn, nhưng cũng có thể gây thay đổi hành vi. “Cao nhất” không đồng nghĩa với “tương thích nhất”. Nếu thư viện cấp cao chưa tương thích với phiên bản mới, cần điều chỉnh dependency hoặc giới hạn phiên bản bằng constraint có chủ đích.
+This can help the application receive bug fixes or newer APIs, yet it can also introduce behavioral changes. "Highest" does not mean "most compatible". If a higher-level library is not yet compatible with the newer version, adjust the dependency or deliberately restrict the version using constraints.
 
-### 3.2. Constraint kiểm soát khoảng phiên bản
+### 3.2. Constraints control version ranges
 
-Gradle hỗ trợ dependency constraints để quy định phiên bản cho module mà không nhất thiết thêm module đó vào dependency graph:
+Gradle supports dependency constraints to specify a version for a module without necessarily adding that module to the dependency graph:
 
 ```groovy
 dependencies {
@@ -267,13 +267,13 @@ dependencies {
 }
 ```
 
-Constraint `strictly '2.5'` yêu cầu phiên bản phù hợp nghiêm ngặt với 2.5. Nếu dependency khác đòi một phiên bản không tương thích với constraint, Gradle có thể báo lỗi resolve thay vì âm thầm chọn phiên bản không đáp ứng yêu cầu.
+The `strictly '2.5'` constraint requires a version strictly matching `2.5`. If another dependency requires a version incompatible with the constraint, Gradle can fail resolution instead of silently picking a version that violates the requirement.
 
-Một constraint không phải dependency khai báo thông thường. Nếu không có dependency nào kéo `json-core` vào graph, constraint đơn lẻ không làm thư viện xuất hiện trên classpath.
+A constraint is not an ordinary dependency declaration. If no dependency pulls `json-core` into the graph, a standalone constraint does not cause the library to appear on the classpath.
 
-### 3.3. Phân biệt `require`, `prefer`, `strictly` và `reject`
+### 3.3. Distinguishing `require`, `prefer`, `strictly`, and `reject`
 
-Gradle rich version constraints cho phép diễn tả ý định rõ hơn:
+Gradle rich version constraints allow expressing intent more clearly:
 
 ```groovy
 dependencies {
@@ -289,18 +289,18 @@ dependencies {
 }
 ```
 
-Ý nghĩa khái quát:
+General meanings:
 
-- `require`: xác định phiên bản hoặc khoảng phiên bản tối thiểu/được chấp nhận theo quy tắc version constraint.
-- `prefer`: đưa ra phiên bản ưu tiên khi các yêu cầu khác cho phép.
-- `strictly`: giới hạn nghiêm ngặt các phiên bản được phép; nếu không thể thỏa mãn, resolution thất bại.
-- `reject`: loại những phiên bản không được chấp nhận.
+- `require`: defines the minimum or acceptable version or range under version constraint rules.
+- `prefer`: states a preferred version when other requirements permit.
+- `strictly`: strictly limits allowed versions; if unsatisfiable, resolution fails.
+- `reject`: excludes unacceptable versions.
 
-Ví dụ trên chỉ minh họa cú pháp và ý định. Khi nhiều constraint cùng tác động, Gradle kết hợp chúng để tìm phiên bản đáp ứng các điều kiện; `prefer` không thể làm mất hiệu lực một constraint nghiêm ngặt xung đột với nó.
+The example above illustrates syntax and intent. When multiple constraints interact, Gradle combines them to find a version satisfying the conditions; `prefer` cannot override a conflicting strict constraint.
 
-### 3.4. Platform và BOM trong Gradle
+### 3.4. Platforms and BOMs in Gradle
 
-Gradle có thể sử dụng Maven BOM như một platform để quản lý phiên bản liên quan:
+Gradle can consume a Maven BOM as a platform to manage related versions:
 
 ```groovy
 dependencies {
@@ -311,13 +311,13 @@ dependencies {
 }
 ```
 
-`platform(...)` đưa các dependency constraints từ BOM vào graph để điều phối phiên bản. Nếu cần áp dụng constraint theo chế độ bắt buộc mạnh hơn, Gradle cung cấp `enforcedPlatform(...)`; cách dùng này có thể ép phiên bản cho các dependency liên quan và ảnh hưởng đến consumer khi module được xuất bản. Chỉ dùng khi thật sự muốn áp đặt phiên bản như một chính sách.
+`platform(...)` introduces dependency constraints from the BOM into the graph to coordinate versions. If constraints must be applied in a stronger enforced mode, Gradle provides `enforcedPlatform(...)`; this usage can force versions for related dependencies and affect consumers when a module is published. Use it only when you genuinely want to impose versions as a policy.
 
-Một platform Gradle có thể được tạo riêng để quản lý dependency nội bộ. Cách này giúp nhiều module dùng chung bộ phiên bản thay vì khai báo các version rải rác.
+A dedicated Gradle platform can be created to manage internal dependencies. This helps multiple modules share a version set instead of declaring scattered versions.
 
-### 3.5. `force` và resolution strategy
+### 3.5. `force` and resolution strategy
 
-Gradle cho phép ép phiên bản qua resolution strategy:
+Gradle allows forcing a version via resolution strategy:
 
 ```groovy
 configurations.configureEach {
@@ -327,13 +327,13 @@ configurations.configureEach {
 }
 ```
 
-`force` là biện pháp mạnh, áp dụng trực tiếp vào resolution của configuration. Nó có thể giải quyết nhanh một xung đột, nhưng cũng có thể ghi đè yêu cầu từ dependency khác mà không thể hiện rõ hợp đồng tương thích trong metadata của module.
+`force` is a blunt measure applied directly to a configuration's resolution. It can quickly resolve a conflict, yet it can also override requirements from other dependencies without clearly expressing the compatibility contract in module metadata.
 
-Trong dự án dài hạn, ưu tiên dependency constraints hoặc platform/BOM để thể hiện chính sách phiên bản có thể chia sẻ và giải thích được. Dùng `force` cho trường hợp ngoại lệ có chủ đích, ghi rõ lý do và có test xác minh.
+In long-lived projects, prefer dependency constraints or platforms/BOMs to express shareable and explainable version policies. Reserve `force` for deliberate exceptions with documented reasons and verification tests.
 
-### 3.6. Version catalog không tự giải quyết xung đột
+### 3.6. A version catalog does not resolve conflicts by itself
 
-Gradle Version Catalog (`libs.versions.toml`) tập trung tên alias và phiên bản dùng trong khai báo:
+A Gradle Version Catalog (`libs.versions.toml`) centralizes aliases and versions used in declarations:
 
 ```toml
 [versions]
@@ -343,25 +343,25 @@ jsonCore = "3.1.0"
 json-core = { module = "com.example:json-core", version.ref = "jsonCore" }
 ```
 
-Build script có thể tham chiếu alias tương ứng. Version catalog giúp tránh lặp chuỗi tọa độ và giữ khai báo nhất quán giữa module. Tuy nhiên, catalog không phải cơ chế khóa toàn bộ dependency graph. Dependency bắc cầu vẫn có thể yêu cầu phiên bản khác và Gradle vẫn áp dụng quy tắc conflict resolution cùng các constraint/rule có hiệu lực.
+Build scripts can reference the corresponding aliases. A version catalog helps avoid repeating coordinate strings and keeps declarations consistent across modules. However, a catalog is not a mechanism that locks the entire dependency graph. Transitive dependencies can still request other versions, and Gradle still applies conflict resolution rules alongside active constraints and rules.
 
-## 4. So sánh trực tiếp Maven và Gradle
+## 4. Direct comparison of Maven and Gradle
 
-| Nội dung | Maven | Gradle mặc định |
+| Aspect | Maven | Default Gradle |
 |---|---|---|
-| Nguyên tắc mediation | Nearest definition | Chọn phiên bản cao nhất trong các yêu cầu phù hợp |
-| Ưu tiên dependency trực tiếp phiên bản thấp | Thường thắng dependency bắc cầu sâu hơn | Không tự thắng chỉ vì được khai báo trực tiếp |
-| Cùng độ sâu | Dependency khai báo trước thắng | Chọn theo quy tắc phiên bản và constraints, không theo vị trí gần nhất |
-| Quản lý phiên bản tập trung | `dependencyManagement`, parent POM, BOM | Dependency constraints, platform/BOM, version catalog cho khai báo |
-| Loại dependency bắc cầu | `<exclusions>` trên nhánh | `exclude` trên dependency/configuration phù hợp |
-| Kiểm tra kết quả | `dependency:tree`, effective POM | `dependencies`, `dependencyInsight` |
-| Khóa kết quả | Thường quản lý version trong POM/BOM và kiểm tra hội tụ bằng plugin | Dependency locking ghi nhận phiên bản đã chọn cho configuration |
+| Mediation principle | Nearest definition | Selects highest version among matching requests |
+| Priority of lower-version direct dependency | Typically beats deeper transitive dependencies | Does not win solely because it is directly declared |
+| Equal depth | First declared dependency wins | Chosen by version rules and constraints, not shortest path |
+| Centralized version management | `dependencyManagement`, parent POM, BOM | Dependency constraints, platform/BOM, version catalog for declarations |
+| Removing transitive dependencies | `<exclusions>` on the branch | `exclude` on the appropriate dependency/configuration |
+| Inspecting results | `dependency:tree`, effective POM | `dependencies`, `dependencyInsight` |
+| Locking results | Typically manages versions in POM/BOM and checks convergence with plugins | Dependency locking records selected versions per configuration |
 
-Hai công cụ đều cho phép tùy chỉnh kết quả. Bảng so sánh mô tả hành vi mặc định phổ biến; khi dự án dùng plugin, rule, constraint, BOM hoặc metadata đặc biệt, kết quả thực tế phải được xác nhận bằng báo cáo của chính build.
+Both tools allow customizing outcomes. The comparison table describes common default behavior; when a project uses plugins, rules, constraints, BOMs, or special metadata, actual outcomes must be verified through the build's own reports.
 
-### 4.1. Cùng một dependency tree, kết quả khác nhau
+### 4.1. Same dependency tree, different results
 
-Xét lại tình huống:
+Revisit this scenario:
 
 ```text
 app
@@ -370,44 +370,44 @@ app
     └── core:3.0
 ```
 
-| Công cụ | Lý do | Phiên bản được chọn |
+| Tool | Reason | Selected version |
 |---|---|---|
-| Maven | `core:1.0` ở depth 1, gần hơn `core:3.0` ở depth 2 | `1.0` |
-| Gradle | `3.0` là phiên bản cao hơn trong các yêu cầu mặc định có thể thỏa mãn | `3.0` |
+| Maven | `core:1.0` at depth 1 is closer than `core:3.0` at depth 2 | `1.0` |
+| Gradle | `3.0` is the higher version among satisfiable default requests | `3.0` |
 
-Khi chuyển một dự án từ Maven sang Gradle, không nên giả định classpath runtime sẽ giữ nguyên chỉ vì các dependency khai báo trong file build có cùng tọa độ và version. Cần kiểm tra dependency tree sau khi migrate, đặc biệt với các thư viện nền tảng như logging, JSON, HTTP client, database driver và framework.
+When migrating a project from Maven to Gradle, do not assume the runtime classpath will stay the same merely because declared dependencies in the build files share identical coordinates and versions. Inspect the dependency tree after migrating, especially for foundational libraries such as logging, JSON, HTTP clients, database drivers, and frameworks.
 
-### 4.2. Khác biệt về danh tính module/artifact
+### 4.2. Differences in module/artifact identity
 
-Maven thường xác định artifact bằng `groupId`, `artifactId`, `type` và `classifier` (với `version` xác định phiên bản). Gradle dùng module coordinates như `group:name:version`, đồng thời có mô hình variant/capability phong phú hơn khi metadata hỗ trợ.
+Maven typically identifies an artifact by `groupId`, `artifactId`, `type`, and `classifier` (with `version` specifying the version). Gradle uses module coordinates such as `group:name:version`, alongside a richer variant/capability model when metadata supports it.
 
-Vì vậy, không phải mọi xung đột đều là hai version của cùng một tọa độ đơn giản. Hai module khác tên có thể cung cấp cùng capability trong Gradle; khi đó Gradle có thể báo capability conflict. Đây là tình huống khác với version conflict của cùng module và cần giải quyết bằng cách chọn implementation/capability phù hợp.
+Therefore, not every conflict is two versions of the same simple coordinates. Two differently named modules can provide the same capability in Gradle, in which case Gradle may report a capability conflict. That is a different situation from a version conflict on the same module and must be resolved by choosing the appropriate implementation/capability.
 
-## 5. Cách kiểm tra Maven đã chọn phiên bản nào
+## 5. How to check which version Maven selected
 
-Không nên đoán phiên bản được chọn chỉ bằng cách đọc một dòng dependency trong POM. Hãy xem dependency tree sau khi Maven đã áp dụng mediation.
+Do not guess the selected version by reading a single dependency line in a POM. Inspect the dependency tree after Maven has applied mediation.
 
 ### 5.1. `dependency:tree`
 
-Chạy:
+Run:
 
 ```bash
 mvn dependency:tree
 ```
 
-Để lọc một dependency cụ thể:
+To filter for a specific dependency:
 
 ```bash
 mvn dependency:tree -Dincludes=com.example:json-core
 ```
 
-Có thể dùng `-Dverbose` để hiển thị thêm các node bị loại bởi mediation:
+You can use `-Dverbose` to also show nodes omitted by mediation:
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=com.example:json-core
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 com.example:shop-app:jar:1.0
@@ -416,23 +416,23 @@ com.example:shop-app:jar:1.0
    \- (com.example:json-core:jar:3.0:compile - omitted for conflict with 1.0)
 ```
 
-Trong ví dụ này, dependency trực tiếp `1.0` được giữ lại; `3.0` bị loại vì xung đột với phiên bản đã được mediation.
+In this example, the direct dependency `1.0` is kept; `3.0` is omitted because it conflicted with the mediated version.
 
-### 5.2. Xem effective POM
+### 5.2. Viewing the effective POM
 
-POM hiệu lực bao gồm cấu hình kế thừa từ parent, profile và dependency management sau khi Maven hợp nhất:
+The effective POM includes configurations inherited from parents, profiles, and dependency management after Maven merges them:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Khi nghi ngờ parent POM hoặc BOM đang quản lý version, hãy xem effective POM để xác định version thực sự được áp dụng. Effective POM cho biết cấu hình đã hợp nhất; dependency tree vẫn là nơi phù hợp để xem đường đi và kết quả mediation của dependency graph.
+When you suspect a parent POM or BOM is managing a version, view the effective POM to determine the version actually applied. The effective POM shows merged configuration; the dependency tree remains the right place to inspect paths and mediation outcomes of the dependency graph.
 
-### 5.3. Kiểm tra dependency convergence
+### 5.3. Checking dependency convergence
 
-Maven Enforcer Plugin có rule `dependencyConvergence` để phát hiện khi dependency tree chứa các đường đi yêu cầu các phiên bản khác nhau của cùng artifact. Rule này hữu ích để nhóm chủ động xử lý sự khác biệt thay vì chỉ chấp nhận phiên bản nearest một cách tình cờ.
+The Maven Enforcer Plugin has a `dependencyConvergence` rule to detect when the dependency tree contains paths requesting different versions of the same artifact. This rule helps teams proactively handle discrepancies rather than accepting an accidental nearest version.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```xml
 <build>
@@ -459,37 +459,37 @@ Ví dụ cấu hình minh họa:
 </build>
 ```
 
-Rule có thể khiến build thất bại khi phát hiện nhiều version, kể cả khi Maven vẫn có thể mediation để tạo classpath. Mục tiêu là buộc nhóm quyết định phiên bản rõ ràng. Tùy dự án, có thể cần cấu hình exclusions hoặc phạm vi rule phù hợp.
+The rule can fail the build when multiple versions are detected, even though Maven could still mediate a classpath. The goal is to compel the team to make explicit version decisions. Depending on the project, you may need to configure exclusions or scope the rule appropriately.
 
-## 6. Cách kiểm tra Gradle đã chọn phiên bản nào
+## 6. How to check which version Gradle selected
 
-Gradle cung cấp task `dependencies` để xem dependency tree theo configuration và `dependencyInsight` để giải thích vì sao một version được chọn.
+Gradle provides the `dependencies` task to inspect the dependency tree per configuration and `dependencyInsight` to explain why a version was selected.
 
-### 6.1. Xem dependency tree theo configuration
+### 6.1. Viewing the dependency tree per configuration
 
-Ví dụ xem runtime classpath:
+For example, viewing the runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem compile classpath:
+Viewing the compile classpath:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ```
 
-Trong project nhiều module, có thể chỉ định project path:
+In a multi-module project, you can specify the project path:
 
 ```bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ```
 
-Các configuration khác nhau có thể resolve dependency graph khác nhau. Nếu lỗi xảy ra khi chạy ứng dụng, hãy xem `runtimeClasspath`; nếu lỗi biên dịch, xem `compileClasspath`; nếu lỗi test, xem configuration test tương ứng như `testRuntimeClasspath`.
+Different configurations can resolve different dependency graphs. If an error occurs when running the application, inspect `runtimeClasspath`; if a compile error occurs, inspect `compileClasspath`; if a test error occurs, inspect the relevant test configuration such as `testRuntimeClasspath`.
 
-### 6.2. Dùng `dependencyInsight`
+### 6.2. Using `dependencyInsight`
 
-Lệnh này tập trung vào một module và giải thích lý do version được chọn:
+This command focuses on a single module and explains why its version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -497,46 +497,46 @@ Lệnh này tập trung vào một module và giải thích lý do version đư�
     --configuration runtimeClasspath
 ```
 
-Trên PowerShell, có thể viết trên một dòng:
+On PowerShell, you can write it on one line:
 
 ```powershell
 .\gradlew.bat dependencyInsight --dependency json-core --configuration runtimeClasspath
 ```
 
-Output có thể cho biết version được chọn bởi conflict resolution, constraint, forced rule hoặc dependency path nào yêu cầu version đó. Đây thường là công cụ đầu tiên nên dùng khi một dependency bất ngờ được nâng lên hoặc hạ xuống.
+The output can tell you whether the version was selected by conflict resolution, a constraint, a forced rule, or which dependency paths requested that version. This is typically the first tool to run when a dependency is unexpectedly upgraded or downgraded.
 
-### 6.3. Hiểu các selection reason
+### 6.3. Understanding selection reasons
 
-Gradle có thể hiển thị các lý do lựa chọn như:
+Gradle can display selection reasons such as:
 
-- `By conflict resolution`: có nhiều version được yêu cầu và Gradle chọn version theo quy tắc conflict resolution.
-- `By constraint`: một dependency constraint ảnh hưởng kết quả.
-- `Forced`: version bị ép bởi resolution strategy.
-- `Selected by rule`: một resolution rule hoặc component selection rule tham gia lựa chọn.
-- `By ancestor`: một dependency constraint/selection từ ancestor trong graph có ảnh hưởng.
+- `By conflict resolution`: multiple versions were requested and Gradle chose a version by conflict resolution rules.
+- `By constraint`: a dependency constraint influenced the outcome.
+- `Forced`: the version was forced by a resolution strategy.
+- `Selected by rule`: a resolution rule or component selection rule participated in selection.
+- `By ancestor`: a dependency constraint/selection from an ancestor in the graph had an effect.
 
-Thông tin cụ thể phụ thuộc phiên bản Gradle và loại metadata. Đọc cả phần requested và selected để biết dependency nào yêu cầu version nào, thay vì chỉ nhìn dòng version cuối cùng.
+Exact details depend on the Gradle version and metadata type. Read both the requested and selected sections to see which dependency requested which version, rather than looking only at the final version line.
 
-### 6.4. Xem dependency graph trên build scan
+### 6.4. Viewing the dependency graph in a build scan
 
-Nếu tổ chức cho phép sử dụng Gradle Build Scan, báo cáo có thể cung cấp góc nhìn trực quan hơn về dependency graph và lý do lựa chọn. Scan có thể gửi dữ liệu build đến dịch vụ bên ngoài tùy cấu hình; hãy tuân thủ chính sách dữ liệu của tổ chức trước khi publish scan, nhất là với repository riêng tư hoặc thông tin nhạy cảm.
+If your organization permits Gradle Build Scans, the report can provide a more visual view of the dependency graph and selection reasons. Depending on configuration, scans may send build data to an external service; follow your organization's data policies before publishing scans, especially for private repositories or sensitive information.
 
-## 7. Các cơ chế quản lý phiên bản tương ứng
+## 7. Corresponding version management mechanisms
 
-Maven và Gradle đều có cách quản lý phiên bản tập trung, nhưng cấu trúc và ý nghĩa không hoàn toàn giống nhau.
+Maven and Gradle both have ways to manage versions centrally, though their structures and semantics are not identical.
 
-| Nhu cầu | Maven | Gradle |
+| Need | Maven | Gradle |
 |---|---|---|
-| Quản lý version cho nhiều module | Parent POM và `dependencyManagement` | Convention plugin, platform, dependency constraints |
-| Nhập bộ version từ BOM | Import BOM trong `dependencyManagement` | `platform(...)` hoặc `enforcedPlatform(...)` |
-| Không thêm dependency chỉ để đặt version | Entry `dependencyManagement` | Dependency constraint |
-| Loại dependency bắc cầu trên một nhánh | `<exclusions>` | `exclude group/module` trong dependency declaration |
-| Phát hiện nhiều version không hội tụ | Maven Enforcer `dependencyConvergence` | Dependency insight, constraints và policy/plugin phù hợp |
-| Ghi nhận version đã resolve | Version tường minh/BOM và cơ chế quản lý build | Dependency locking |
+| Managing versions across modules | Parent POM and `dependencyManagement` | Convention plugins, platforms, dependency constraints |
+| Importing a version set from a BOM | Importing a BOM inside `dependencyManagement` | `platform(...)` or `enforcedPlatform(...)` |
+| Setting a version without adding a dependency | `dependencyManagement` entry | Dependency constraint |
+| Removing a transitive dependency on a branch | `<exclusions>` | `exclude group/module` in the dependency declaration |
+| Detecting non-convergent versions | Maven Enforcer `dependencyConvergence` | Dependency insight, constraints, and appropriate policies/plugins |
+| Recording resolved versions | Explicit versions/BOMs and build management mechanisms | Dependency locking |
 
-### 7.1. Maven: parent POM quản lý version cho module con
+### 7.1. Maven: parent POM manages versions for child modules
 
-Parent POM có thể định nghĩa:
+A parent POM can define:
 
 ```xml
 <dependencyManagement>
@@ -550,7 +550,7 @@ Parent POM có thể định nghĩa:
 </dependencyManagement>
 ```
 
-Module con kế thừa parent có thể khai báo:
+A child module inheriting from the parent can declare:
 
 ```xml
 <dependencies>
@@ -561,11 +561,11 @@ Module con kế thừa parent có thể khai báo:
 </dependencies>
 ```
 
-Version được lấy từ dependency management. Nếu nhiều module cùng kế thừa parent, nhóm có một nơi để cập nhật version và review tác động.
+The version is taken from `dependencyManagement`. When multiple modules inherit from the parent, the team has one place to update versions and review impact.
 
-### 7.2. Gradle: platform hoặc constraints quản lý version
+### 7.2. Gradle: platforms or constraints manage versions
 
-Với Gradle, một module platform có thể công bố constraints:
+In Gradle, a platform module can publish constraints:
 
 ```groovy
 plugins {
@@ -580,7 +580,7 @@ dependencies {
 }
 ```
 
-Project sử dụng platform:
+A project consuming the platform:
 
 ```groovy
 dependencies {
@@ -590,13 +590,13 @@ dependencies {
 }
 ```
 
-Platform mô tả một bộ version/constraint dùng chung. Các module ứng dụng có thể khai báo dependency mà không lặp lại version. Platform nên tập trung vào những dependency cần phối hợp, có chính sách nâng cấp và kiểm thử tương thích.
+The platform describes a shared set of versions/constraints. Application modules can declare dependencies without repeating versions. A platform should focus on dependencies that need coordination, backed by an upgrade policy and compatibility testing.
 
-### 7.3. Dependency locking trong Gradle
+### 7.3. Dependency locking in Gradle
 
-Dependency locking giúp ghi nhận phiên bản đã resolve cho những configuration được bật locking. Khi graph thay đổi, build có thể phát hiện lock state không còn khớp và yêu cầu cập nhật lockfile theo quy trình.
+Dependency locking records resolved versions for configurations where locking is enabled. When the graph changes, the build can detect that the lock state no longer matches and require updating the lockfile according to workflow.
 
-Ví dụ bật locking cho configuration:
+Example enabling locking for configurations:
 
 ```groovy
 dependencyLocking {
@@ -604,17 +604,17 @@ dependencyLocking {
 }
 ```
 
-Sau đó tạo/cập nhật lock state bằng lệnh phù hợp với project, ví dụ:
+Then create/update lock state using a command suited to the project, such as:
 
 ```bash
 ./gradlew build --write-locks
 ```
 
-Locking giúp các lần build dùng kết quả version đã ghi nhận, nhưng không thay thế việc quản lý constraint hoặc kiểm tra tương thích. Khi nâng dependency, cần review thay đổi lockfile cùng với thay đổi mã nguồn và test.
+Locking makes builds use the recorded version results, yet does not replace constraint management or compatibility checks. When upgrading dependencies, review lockfile changes alongside source code and test changes.
 
-## 8. Exclusion và thay thế dependency: sử dụng có chủ đích
+## 8. Exclusions and dependency substitution: intentional use
 
-Khi một thư viện kéo theo dependency không mong muốn, có thể loại nó khỏi nhánh và khai báo phiên bản thay thế ở cấp ứng dụng. Nhưng exclusion không nên là thao tác đầu tiên nếu chưa biết thư viện cấp cao có thực sự cần dependency đó không.
+When a library pulls in an unwanted dependency, you can remove it from that branch and declare a replacement version at the application level. However, exclusion should not be your first action before knowing whether the higher-level library actually needs that dependency.
 
 ### 8.1. Maven exclusion
 
@@ -632,7 +632,7 @@ Khi một thư viện kéo theo dependency không mong muốn, có thể loại 
 </dependency>
 ```
 
-Sau đó nếu ứng dụng cần dependency này, hãy khai báo version đã được xác minh trong dependency management hoặc dependency trực tiếp.
+Then, if the application needs this dependency, declare a verified version in `dependencyManagement` or as a direct dependency.
 
 ### 8.2. Gradle exclusion
 
@@ -646,135 +646,135 @@ dependencies {
 }
 ```
 
-Exclusion trên dependency declaration tác động đến nhánh đó. Nếu module được kéo vào từ nhánh khác, nó vẫn có thể xuất hiện. Hãy kiểm tra lại `dependencyInsight` sau khi sửa.
+An exclusion on a dependency declaration affects that branch. If the module is pulled in via another branch, it can still appear. Re-check `dependencyInsight` after making the change.
 
-### 8.3. Khi nào cần substitution hoặc rule?
+### 8.3. When are substitutions or rules needed?
 
-Gradle có dependency substitution và component metadata rules để thay thế module hoặc điều chỉnh metadata khi cần. Đây là công cụ mạnh, hữu ích trong các trường hợp module cũ được thay bằng module mới hoặc metadata repository không mô tả đúng quan hệ. Tuy nhiên, rule toàn cục có thể ảnh hưởng nhiều configuration/project; hãy giới hạn phạm vi, ghi rõ lý do và kiểm thử graph sau khi áp dụng.
+Gradle provides dependency substitution and component metadata rules to replace modules or adjust metadata when needed. These are powerful tools useful when an old module is replaced by a new module or when repository metadata fails to describe relationships accurately. However, global rules can affect many configurations/projects; restrict their scope, document the reason, and test the graph after applying them.
 
-Maven có các cơ chế khác như dependency management, exclusions, relocation metadata và plugin hỗ trợ quản lý dependency. Không nên cố ép hai build tool có cùng cú pháp; hãy chuyển ý định quản lý dependency sang cơ chế tương ứng của công cụ đích.
+Maven has different mechanisms such as `dependencyManagement`, exclusions, relocation metadata, and dependency management plugins. Do not try to force both build tools into identical syntax; translate the dependency management intent into the corresponding mechanism of the target tool.
 
-## 9. Khi nào chọn phiên bản cao nhất chưa đủ?
+## 9. When is selecting the highest version not enough?
 
-Gradle mặc định chọn version cao hơn để giải quyết conflict, nhưng phiên bản cao hơn có thể chứa breaking change. Maven nearest definition cũng có thể giữ một version cũ không đáp ứng yêu cầu của thư viện cấp cao. Cả hai trường hợp đều cần quyết định tương thích dựa trên hợp đồng thư viện.
+Gradle defaults to selecting the higher version to resolve conflicts, yet a higher version may contain breaking changes. Maven's nearest definition can also keep an old version that fails to meet a higher-level library's requirements. Both cases require compatibility decisions based on library contracts.
 
-Các yếu tố cần xem:
+Factors to examine:
 
-- **Binary compatibility:** các class và method mà consumer đã biên dịch có còn tồn tại với chữ ký tương thích không?
-- **Source compatibility:** mã nguồn có còn biên dịch với API mới không?
-- **Behavioral compatibility:** hành vi, mặc định, serialization hoặc xử lý lỗi có thay đổi không?
-- **Runtime compatibility:** thư viện có yêu cầu JDK hoặc dependency nền khác không?
-- **Security fixes:** phiên bản cũ có lỗ hổng đã được khắc phục ở bản mới không?
-- **Framework alignment:** phiên bản có nằm trong bộ đã được framework/BOM kiểm thử không?
+- **Binary compatibility:** do classes and methods compiled against by consumers still exist with compatible signatures?
+- **Source compatibility:** does source code still compile against the new API?
+- **Behavioral compatibility:** have behavior, defaults, serialization, or error handling changed?
+- **Runtime compatibility:** does the library require a different JDK or foundational dependency?
+- **Security fixes:** does the older version have vulnerabilities fixed in the newer release?
+- **Framework alignment:** is the version part of a set tested together by the framework/BOM?
 
-Không nên chọn phiên bản chỉ dựa vào số lớn hơn hoặc nhỏ hơn. Hãy đọc release notes/changelog, kiểm tra yêu cầu của dependency sử dụng nó và chạy test ở classpath cuối cùng.
+Do not pick versions based solely on whether a number is larger or smaller. Read release notes/changelogs, verify requirements of consuming dependencies, and run tests against the final classpath.
 
-### 9.1. Ví dụ lỗi runtime dù build resolve thành công
+### 9.1. Example of a runtime error despite successful build resolution
 
-Giả sử `reporting-library` được biên dịch với `json-core:2.x` và gọi method `JsonParser.parseLegacy(...)`. Gradle chọn `json-core:3.x` do version cao hơn. Nếu `3.x` đã xóa method này, ứng dụng có thể compile được trong một số cấu hình nhưng gặp lỗi khi đường gọi được thực thi:
+Suppose `reporting-library` was compiled against `json-core:2.x` and calls the method `JsonParser.parseLegacy(...)`. Gradle selects `json-core:3.x` due to the higher version. If `3.x` removed this method, the application might compile in some setups yet fail when that call path executes:
 
 ```text
 java.lang.NoSuchMethodError:
     com.example.json.JsonParser.parseLegacy(...)
 ```
 
-Lỗi này không có nghĩa Gradle chọn sai theo quy tắc của nó. Nó cho thấy dependency graph được resolve không tương thích với kỳ vọng của thư viện consumer. Cần chọn một bộ version tương thích, nâng `reporting-library`, hoặc điều chỉnh constraint/platform sau khi xác minh.
+This error does not mean Gradle chose wrongly under its rules. It indicates that the resolved dependency graph is incompatible with the consuming library's expectations. You must choose a compatible version set, upgrade `reporting-library`, or adjust constraints/platforms after verification.
 
-### 9.2. Nâng dependency theo nhóm
+### 9.2. Upgrading dependencies as a group
 
-Khi nâng một thư viện nền tảng, nên:
+When upgrading a foundational library, you should:
 
-1. Xác định mọi module sử dụng nó và các dependency bắc cầu liên quan.
-2. Kiểm tra release notes, yêu cầu JDK và breaking changes.
-3. Cập nhật BOM/platform hoặc dependency management tại nơi quản lý chung.
-4. Resolve lại graph ở compile, runtime và test configurations.
-5. Chạy unit test, integration test và các kiểm tra tương thích liên quan.
-6. Review lockfile/effective POM và báo cáo dependency trước khi phát hành.
+1. Identify every module using it and related transitive dependencies.
+2. Check release notes, JDK requirements, and breaking changes.
+3. Update the BOM/platform or `dependencyManagement` at the shared management point.
+4. Re-resolve the graph across compile, runtime, and test configurations.
+5. Run unit tests, integration tests, and relevant compatibility checks.
+6. Review lockfiles/effective POMs and dependency reports before releasing.
 
-## 10. Chuyển dự án từ Maven sang Gradle hoặc ngược lại
+## 10. Migrating a project from Maven to Gradle or vice versa
 
-Khi migrate build tool, cần coi dependency graph là một phần của hành vi build. Sao chép các dependency declaration chưa đủ để bảo đảm classpath giống nhau.
+When migrating build tools, treat the dependency graph as part of build behavior. Copying dependency declarations is not enough to guarantee an identical classpath.
 
-### 10.1. Lập danh sách dependency đã resolve ở build cũ
+### 10.1. List resolved dependencies in the old build
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dverbose
 ```
 
-Lưu lại các dependency trực tiếp, transitive, version được chọn, version bị loại và scope. Xem effective POM để nhận biết parent/BOM đang quản lý version.
+Save direct dependencies, transitive dependencies, selected versions, omitted versions, and scopes. Inspect the effective POM to identify parents/BOMs managing versions.
 
-### 10.2. Resolve graph ở build mới
+### 10.2. Resolve the graph in the new build
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Sau đó dùng `dependencyInsight` cho các thư viện quan trọng. So sánh theo module/artifact và configuration tương ứng, không chỉ so sánh tổng số JAR.
+Then run `dependencyInsight` for critical libraries. Compare by module/artifact and corresponding configuration, not merely by total JAR count.
 
-### 10.3. Xử lý các version khác nhau có chủ đích
+### 10.3. Handle differing versions deliberately
 
-Nếu Maven chọn version gần hơn nhưng Gradle chọn version cao hơn, hãy quyết định version nào phù hợp dựa trên tương thích và chính sách của dự án. Dùng platform/constraint/locking ở Gradle hoặc dependency management/BOM ở Maven để ghi lại quyết định. Không thêm `force` hoặc exclusion hàng loạt chỉ để làm hai báo cáo trông giống nhau.
+If Maven selected a closer version while Gradle selected a higher version, decide which version is appropriate based on compatibility and project policy. Use platforms/constraints/locking in Gradle or `dependencyManagement`/BOMs in Maven to record the decision. Do not add `force` or blanket exclusions merely to make two reports look identical.
 
-### 10.4. Kiểm tra runtime classpath và test
+### 10.4. Verify runtime classpath and tests
 
-Compile classpath giống nhau không bảo đảm runtime classpath giống nhau. Scope/configuration mapping giữa Maven và Gradle có thể khác. Kiểm tra cả dependency dùng lúc chạy ứng dụng, lúc chạy test và các plugin/runtime integration. Chạy test từ Wrapper của build mới trong môi trường sạch trước khi coi migration hoàn tất.
+An identical compile classpath does not guarantee an identical runtime classpath. Scope/configuration mappings between Maven and Gradle can differ. Verify dependencies used when running the application, running tests, and in plugin/runtime integrations. Run tests using the new build's wrapper in a clean environment before considering the migration complete.
 
-## 11. Quy trình điều tra một xung đột phiên bản
+## 11. Workflow for investigating a version conflict
 
-Khi gặp lỗi do dependency conflict, hãy làm theo trình tự:
+When encountering an error caused by a dependency conflict, follow this sequence:
 
-1. Xác định module/artifact bị xung đột bằng group/name hoặc groupId/artifactId.
-2. Xác định configuration/classpath bị ảnh hưởng: compile, runtime hay test.
-3. In dependency tree của configuration đó.
-4. Ghi lại tất cả version được yêu cầu và dependency path kéo chúng vào.
-5. Xác định quy tắc mặc định hoặc rule tùy chỉnh đã chọn version hiện tại.
-6. Kiểm tra yêu cầu tương thích của các thư viện consumer.
-7. Chọn chính sách tập trung: Maven dependency management/BOM hoặc Gradle constraint/platform.
-8. Chỉ dùng exclusion, force hoặc substitution khi có lý do rõ ràng.
-9. Resolve lại graph và kiểm tra version được chọn.
-10. Chạy test liên quan để xác nhận classpath mới tương thích.
+1. Identify the conflicting module/artifact by `group`/`name` or `groupId`/`artifactId`.
+2. Identify the affected configuration/classpath: compile, runtime, or test.
+3. Print the dependency tree of that configuration.
+4. Record all requested versions and the dependency paths pulling them in.
+5. Identify which default rule or custom rule selected the current version.
+6. Check compatibility requirements of consuming libraries.
+7. Choose a centralized policy: Maven `dependencyManagement`/BOM or Gradle constraint/platform.
+8. Use exclusions, `force`, or substitution only when there is a clear reason.
+9. Re-resolve the graph and verify the selected version.
+10. Run relevant tests to confirm the new classpath is compatible.
 
-### 11.1. Ví dụ tình huống Maven
+### 11.1. Maven scenario example
 
-Ứng dụng có dependency trực tiếp `json-core:1.0`, trong khi `reporting-library` yêu cầu `json-core:3.0`. Maven tree cho thấy `1.0` được chọn vì ở độ sâu gần hơn. Nếu ứng dụng cần version `3.0` và đã xác minh tương thích, hãy quản lý version bằng `dependencyManagement` hoặc khai báo version trực tiếp có chủ đích, sau đó kiểm tra lại `dependency:tree -Dverbose`. Nếu thư viện cũ không tương thích với `3.0`, nâng thư viện consumer hoặc chọn bộ version tương thích thay vì chỉ ép version.
+The application has a direct dependency `json-core:1.0`, while `reporting-library` requests `json-core:3.0`. The Maven tree shows `1.0` was selected because it sits at a shallower depth. If the application needs version `3.0` and compatibility has been verified, manage the version with `dependencyManagement` or declare the version intentionally directly, then re-verify with `dependency:tree -Dverbose`. If the older library is incompatible with `3.0`, upgrade the consuming library or select a compatible version set rather than merely forcing a version.
 
-### 11.2. Ví dụ tình huống Gradle
+### 11.2. Gradle scenario example
 
-Ứng dụng khai báo `json-core:1.0`, nhưng `reporting-library` yêu cầu `3.0`. `dependencyInsight` cho biết `3.0` được chọn bởi conflict resolution. Nếu muốn cố định ở `2.5`, thêm constraint `strictly '2.5'` chỉ sau khi xác minh tất cả consumer tương thích. Chạy lại `dependencyInsight` để xác nhận constraint có hiệu lực; nếu yêu cầu của dependency khác không thể thỏa mãn, hãy xử lý xung đột thay vì nới lỏng tùy tiện.
+The application declares `json-core:1.0`, yet `reporting-library` requests `3.0`. `dependencyInsight` reports `3.0` was selected by conflict resolution. If you want to fix it at `2.5`, add a `strictly '2.5'` constraint only after verifying all consumers are compatible. Re-run `dependencyInsight` to confirm the constraint took effect; if another dependency's requirement cannot be satisfied, resolve the conflict rather than loosening constraints arbitrarily.
 
-## 12. Những hiểu nhầm phổ biến
+## 12. Common misunderstandings
 
-| Hiểu nhầm | Thực tế |
+| Misunderstanding | Reality |
 |---|---|
-| Maven luôn chọn version lớn nhất | Maven mặc định chọn nearest definition; cùng độ sâu thì dependency khai báo trước thắng |
-| Gradle luôn chọn dependency trực tiếp | Gradle mặc định chọn version cao nhất theo module và constraints, không ưu tiên đường đi ngắn hơn |
-| `dependencyManagement` tự thêm mọi thư viện vào classpath | Nó quản lý thuộc tính dependency; project vẫn phải khai báo dependency hoặc nhận nó qua graph |
-| Gradle Version Catalog khóa toàn bộ graph | Catalog tập trung alias/version khai báo; transitive graph vẫn cần constraints/locking và resolution |
-| Chọn được version nghĩa là thư viện tương thích | Resolve thành công chỉ cho biết graph có thể được chọn; API/runtime compatibility cần được kiểm tra |
-| Exclusion xóa artifact khỏi mọi nhánh | Exclusion thường áp dụng trên dependency path được cấu hình; nhánh khác vẫn có thể đưa artifact vào |
-| `force` là cách quản lý version tốt nhất | `force` có thể ghi đè yêu cầu; platform/constraint thường thể hiện chính sách rõ hơn |
-| Compile classpath và runtime classpath luôn giống nhau | Scope/configuration có thể khiến graph khác nhau; cần kiểm tra đúng classpath gây lỗi |
-| Hai build tool tạo cùng dependency declaration thì kết quả giống nhau | Quy tắc mediation khác nhau nên version được chọn có thể khác |
+| Maven always picks the largest version | Maven defaults to nearest definition; at equal depth, the first declared dependency wins |
+| Gradle always picks the direct dependency | Gradle defaults to the highest version per module and constraints, without prioritizing shorter paths |
+| `dependencyManagement` automatically adds every library to the classpath | It manages dependency attributes; the project must still declare dependencies or receive them through the graph |
+| A Gradle Version Catalog locks the entire graph | A catalog centralizes declared aliases/versions; the transitive graph still needs constraints/locking and resolution |
+| Selecting a version means the library is compatible | Successful resolution only shows a graph could be chosen; API/runtime compatibility must be tested |
+| An exclusion deletes the artifact from every branch | An exclusion typically applies to the configured dependency path; other branches can still bring the artifact in |
+| `force` is the best way to manage versions | `force` can override requirements; platforms/constraints generally express policy more clearly |
+| Compile classpath and runtime classpath are always identical | Scopes/configurations can produce different graphs; inspect the exact classpath causing the error |
+| Identical dependency declarations in both build tools yield identical results | Mediation rules differ, so selected versions may differ |
 
-## 13. Ghi nhận chính sách dependency cho dự án
+## 13. Documenting a project's dependency policy
 
-Một dự án nhiều module nên có một nơi dễ tìm để quản lý các dependency quan trọng. Với Maven, đó thường là parent POM/BOM và các rule Enforcer. Với Gradle, đó có thể là version catalog kết hợp platform, constraints và dependency locking.
+A multi-module project should have an easy-to-find place to manage key dependencies. In Maven, this is typically a parent POM/BOM and Enforcer rules. In Gradle, this can be a version catalog combined with platforms, constraints, and dependency locking.
 
-Tài liệu dự án nên nêu:
+Project documentation should state:
 
-- Những thư viện nền tảng nào được quản lý tập trung.
-- BOM/platform nào là nguồn version chuẩn.
-- Cách thêm dependency mới và khi nào được khai báo version riêng.
-- Cách kiểm tra dependency tree và giải thích version được chọn.
-- Quy trình xử lý khi có version conflict hoặc breaking change.
-- Cách cập nhật lockfile/effective POM và review thay đổi.
-- Những exception như `force`, exclusion hoặc substitution cùng lý do tồn tại.
+- Which foundational libraries are managed centrally.
+- Which BOM/platform is the canonical version source.
+- How to add new dependencies and when declaring a standalone version is permitted.
+- How to inspect the dependency tree and explain selected versions.
+- The workflow for handling version conflicts or breaking changes.
+- How to update lockfiles/effective POMs and review changes.
+- Any exceptions such as `force`, exclusions, or substitutions along with why they exist.
 
-Không cần ép mọi dependency về một version duy nhất nếu các module/configuration có yêu cầu khác nhau và build tool hỗ trợ chúng một cách hợp lệ. Điều quan trọng là các khác biệt phải được chủ động thiết kế, kiểm tra và giải thích.
+You do not need to force every dependency to a single version if modules or configurations have different requirements and the build tool supports them validly. What matters is that differences are intentionally designed, verified, and explainable.
 
-Maven và Gradle đều giải quyết dependency conflict để tạo classpath có thể sử dụng, nhưng cách ưu tiên mặc định khác nhau: Maven dựa trên độ gần của dependency trong tree, còn Gradle mặc định chọn version cao nhất trong các yêu cầu có thể thỏa mãn. Khi hiểu sự khác biệt này, người phát triển có thể dự đoán kết quả khi thêm thư viện, đọc đúng dependency report, quản lý version bằng BOM/platform/constraints và tránh những lỗi runtime do chọn được một version nhưng không tương thích với consumer.
+Both Maven and Gradle resolve dependency conflicts to build a usable classpath, yet their default priorities differ: Maven relies on dependency proximity in the tree, whereas Gradle defaults to picking the highest version among satisfiable requests. Understanding this difference enables developers to predict outcomes when adding libraries, read the right dependency reports, manage versions with BOMs/platforms/constraints, and avoid runtime errors caused by selecting a version that is incompatible with its consumers.

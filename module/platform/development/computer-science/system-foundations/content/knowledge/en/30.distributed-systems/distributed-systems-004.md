@@ -1,58 +1,58 @@
-# Giao tiếp đồng bộ, bất đồng bộ và các giả định về thời gian
+# Synchronous and Asynchronous Communication and Timing Assumptions
 
-## 1. Vì sao cách giao tiếp quan trọng trong hệ phân tán?
+## 1. Why Does Communication Style Matter in Distributed Systems?
 
-Một hệ thống phân tán gồm nhiều tiến trình hoặc dịch vụ chạy trên các máy khác nhau. Chúng phối hợp bằng cách gửi dữ liệu qua mạng, hàng đợi hoặc các kênh truyền thông điệp. Khác với lời gọi hàm trong cùng một tiến trình, giao tiếp qua mạng chịu ảnh hưởng của độ trễ, mất gói, kết nối bị ngắt, máy chủ quá tải và sự cố xảy ra ở một phía trong khi phía còn lại chưa biết.
+A distributed system consists of multiple processes or services running on different machines. They coordinate by sending data over networks, queues, or message-passing channels. Unlike function calls within the same process, network communication is affected by latency, packet loss, dropped connections, overloaded servers, and failures occurring on one side before the other side knows.
 
-Hai kiểu giao tiếp phổ biến là:
+Two common communication styles are:
 
-- **Đồng bộ (synchronous communication)**: bên gọi chờ một phản hồi hoặc chờ một điều kiện hoàn tất trước khi tiếp tục luồng xử lý hiện tại.
-- **Bất đồng bộ (asynchronous communication)**: bên gửi có thể tiếp tục sau khi gửi hoặc bàn giao thông điệp; việc xử lý và phản hồi diễn ra sau đó, có thể trong một tiến trình khác.
+- **Synchronous communication**: the caller waits for a response or waits for a completion condition before continuing the current execution flow.
+- **Asynchronous communication**: the sender can continue after sending or handing off a message; processing and any response happen later, potentially in another process.
 
-Lựa chọn này ảnh hưởng đến độ trễ mà người dùng nhìn thấy, mức độ phụ thuộc giữa dịch vụ, cách xử lý lỗi, khả năng chịu tải và độ phức tạp vận hành. Giao tiếp đồng bộ thường đơn giản khi cần kết quả ngay, còn giao tiếp bất đồng bộ giúp tách rời các thành phần và hấp thụ tải theo thời gian.
+This choice affects user-perceived latency, coupling between services, failure handling, load resilience, and operational complexity. Synchronous communication is often simpler when an immediate result is needed, while asynchronous communication decouples components and absorbs load over time.
 
-Chủ đề này thuộc chương Nền tảng phân tán của Computer Science System Foundations. Nó kết nối mạng máy tính, tiến trình, hàng đợi, đồng bộ hóa, độ tin cậy và khả năng quan sát để giải thích cách các thành phần phối hợp khi không có một đồng hồ hay trạng thái toàn cục hoàn hảo.
+This topic belongs to the Distributed Foundations chapter of Computer Science System Foundations. It connects computer networking, processes, queues, synchronization, reliability, and observability to explain how components coordinate when there is no perfect global clock or global state.
 
-## 2. Phân biệt đồng bộ, bất đồng bộ, blocking và non-blocking
+## 2. Distinguishing Synchronous, Asynchronous, Blocking, and Non-Blocking
 
-Các thuật ngữ này thường bị dùng lẫn nhau. Cần tách hai câu hỏi:
+These terms are often used interchangeably. Two questions should be separated:
 
-1. **Kiểu phối hợp giữa các thành phần**: bên gửi có chờ bên nhận xử lý hoặc trả kết quả không?
-2. **Hành vi của lời gọi trong một luồng**: luồng hiện tại có bị chặn cho đến khi thao tác hoàn tất không?
+1. **Coordination style between components**: does the sender wait for the receiver to process or return a result?
+2. **Behavior of a call within a thread**: is the current thread blocked until the operation finishes?
 
-**Blocking** mô tả lời gọi giữ luồng hiện tại chờ một điều kiện, chẳng hạn dữ liệu sẵn sàng hoặc thao tác I/O hoàn tất. **Non-blocking** mô tả lời gọi trả quyền điều khiển sớm nếu chưa thể hoàn tất, để luồng tiếp tục làm việc khác hoặc kiểm tra lại sau.
+**Blocking** describes a call that holds the current thread waiting for a condition, such as data readiness or I/O completion. **Non-blocking** describes a call that returns control early if it cannot finish immediately, allowing the thread to do other work or check back later.
 
-Một API non-blocking có thể vẫn thực hiện một giao thức request-response đồng bộ ở cấp ứng dụng: client gửi yêu cầu, tiếp tục xử lý công việc khác, rồi chờ future/promise trước khi dùng kết quả. Ngược lại, một thao tác giao tiếp bất đồng bộ có thể được gọi bằng API blocking nếu luồng gọi chờ đến khi message được đưa vào hàng đợi.
+A non-blocking API can still execute an application-level synchronous request-response protocol: the client sends a request, continues other work, and then awaits a future/promise before using the result. Conversely, an asynchronous communication operation can be invoked using a blocking API if the calling thread waits until the message is placed into a queue.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Examples |
 |---|---|---|
-| Giao tiếp đồng bộ | Bên gọi có cần kết quả trước khi hoàn tất thao tác nghiệp vụ không? | HTTP request-response, RPC |
-| Giao tiếp bất đồng bộ | Bên gửi có thể tiếp tục trước khi công việc ở bên nhận hoàn tất không? | Gửi job vào queue, publish event |
-| Blocking I/O | Luồng có ngủ/chờ trong lời gọi I/O không? | Đọc socket blocking |
-| Non-blocking I/O | Lời gọi trả về nếu dữ liệu chưa sẵn sàng không? | Socket non-blocking, event loop |
+| Synchronous communication | Does the caller need the result before completing the business operation? | HTTP request-response, RPC |
+| Asynchronous communication | Can the sender proceed before work at the receiver completes? | Enqueueing a job, publishing an event |
+| Blocking I/O | Does the thread sleep/wait during the I/O call? | Blocking socket read |
+| Non-blocking I/O | Does the call return if data is not yet ready? | Non-blocking socket, event loop |
 
-Vì vậy, không nên kết luận rằng “đồng bộ luôn blocking” hoặc “bất đồng bộ luôn non-blocking”. Cần nói rõ đang mô tả giao thức phối hợp hay cách API sử dụng luồng.
+Therefore, one should not conclude that "synchronous is always blocking" or "asynchronous is always non-blocking." Be explicit about whether you are describing protocol coordination or how an API uses threads.
 
-## 3. Giao tiếp đồng bộ: request-response
+## 3. Synchronous Communication: Request-Response
 
-Mô hình đồng bộ phổ biến là **request-response**. Client gửi yêu cầu đến server và chờ phản hồi để quyết định bước tiếp theo.
+A common synchronous pattern is **request-response**. The client sends a request to the server and waits for a response to decide the next step.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: Request
-    Note over C: Chờ kết quả
-    S->>S: Xử lý yêu cầu
+    Note over C: Wait for result
+    S->>S: Process request
     S-->>C: Response
-    Note over C: Tiếp tục xử lý
+    Note over C: Continue processing
 ~~~
 
-Ví dụ: một ứng dụng đặt vé gọi dịch vụ kiểm tra chỗ trống. Client cần biết kết quả trước khi hiển thị bước xác nhận. Giao tiếp request-response phù hợp vì phản hồi là một phần của luồng tương tác.
+Example: a ticketing app calls a seat-availability service. The client needs the result before showing the confirmation step. Request-response fits because the response is part of the interactive flow.
 
-### 3.1. RPC và lời gọi hàm từ xa
+### 3.1. RPC and Remote Procedure Calls
 
-**Remote Procedure Call (RPC)** cho phép một tiến trình gọi thao tác ở tiến trình khác bằng giao diện giống lời gọi hàm. Framework RPC thường xử lý serialization, truyền thông điệp, định tuyến, timeout và chuyển kết quả hoặc lỗi về client.
+**Remote Procedure Call (RPC)** allows one process to invoke an operation in another process with an interface resembling a function call. An RPC framework typically handles serialization, message transport, routing, timeouts, and returning results or errors to the client.
 
 ~~~text
 Client code
@@ -73,28 +73,28 @@ Server stub -> application handler
 Serialize response -> network -> client
 ~~~
 
-RPC giúp che bớt chi tiết mạng nhưng không làm lời gọi từ xa giống hệt lời gọi hàm cục bộ. Lời gọi từ xa có thể chậm hàng nghìn lần, timeout, trả kết quả không rõ trạng thái hoặc thất bại do một thành phần trung gian. Mã client cần xem RPC là một thao tác có lỗi và độ trễ.
+RPC hides network details, but does not make a remote call identical to a local function call. A remote call can be thousands of times slower, time out, return an ambiguous status, or fail due to an intermediate component. Client code must treat RPC as an operation with failures and latency.
 
-### 3.2. Ưu điểm của request-response
+### 3.2. Advantages of Request-Response
 
-- Dễ diễn đạt luồng nghiệp vụ cần kết quả ngay.
-- Client nhận kết quả hoặc lỗi trong cùng một tương tác.
-- Luồng điều khiển dễ theo dõi và debug trong trường hợp đơn giản.
-- Có thể dùng status code và response body để diễn đạt kết quả.
+- Easy to express business flows that need an immediate result.
+- Client receives the result or error within the same interaction.
+- Control flow is easy to follow and debug in simple cases.
+- Status codes and response bodies can express outcomes.
 
-### 3.3. Chi phí và giới hạn
+### 3.3. Costs and Limitations
 
-- Client bị phụ thuộc vào thời gian phản hồi của server và các dịch vụ phía sau.
-- Một chuỗi lời gọi tuần tự làm tổng độ trễ tăng theo từng bước.
-- Nếu server chậm, client có thể giữ connection, worker hoặc tài nguyên trong lúc chờ.
-- Khi nhiều request cùng chờ, số lượng request đồng thời có thể tăng và làm cạn connection pool hoặc thread pool.
-- Sự cố của dependency có thể lan ngược thành lỗi ở nhiều dịch vụ gọi nó.
+- The client depends on the response time of the server and downstream services.
+- A chain of sequential calls increases total latency step by step.
+- If the server is slow, the client may hold connections, workers, or resources while waiting.
+- When many requests wait simultaneously, concurrency increases and can exhaust connection pools or thread pools.
+- A failure in a dependency can propagate upstream as failures across many calling services.
 
-Ví dụ, một request gọi lần lượt ba dịch vụ với độ trễ 80 ms, 120 ms và 100 ms. Chưa tính xử lý nội bộ và mạng, thời gian tuần tự đã khoảng 300 ms. Nếu các lời gọi độc lập và được thực hiện song song, phần chờ có thể gần với lời gọi chậm nhất, nhưng việc song song hóa chỉ hợp lệ khi nghiệp vụ và dữ liệu không phụ thuộc kết quả của bước trước.
+For example, a request sequentially calls three services with latencies of 80 ms, 120 ms, and 100 ms. Excluding internal processing and network overhead, the sequential time is already around 300 ms. If the calls are independent and executed in parallel, the wait time can approach the slowest call, though parallelization is only valid when business logic and data do not depend on the previous step's result.
 
-## 4. Giao tiếp bất đồng bộ: gửi và xử lý sau
+## 4. Asynchronous Communication: Send and Process Later
 
-Trong giao tiếp bất đồng bộ, bên gửi chuyển thông điệp hoặc công việc cho một thành phần trung gian hay bên nhận rồi tiếp tục mà không cần chờ công việc hoàn tất.
+In asynchronous communication, the sender hands a message or task to an intermediary or receiver and proceeds without waiting for the work to finish.
 
 ~~~mermaid
 sequenceDiagram
@@ -103,31 +103,31 @@ sequenceDiagram
     participant W as Worker
     P->>Q: Publish message
     Q-->>P: Acknowledge accepted
-    Note over P: Tiếp tục công việc
+    Note over P: Continue work
     Q->>W: Deliver message
     W->>W: Process message
     W->>Q: Ack processed
 ~~~
 
-Ví dụ: sau khi khách hàng tạo đơn hàng, dịch vụ đơn hàng phát sự kiện `OrderCreated`. Các worker khác xử lý gửi email, cập nhật chỉ số, đồng bộ kho hoặc tạo hóa đơn. Dịch vụ đơn hàng có thể xác nhận yêu cầu tạo đơn sau khi trạng thái đơn hàng đã được lưu bền vững và sự kiện được ghi nhận theo hợp đồng của hệ thống.
+Example: after a customer creates an order, the order service emits an `OrderCreated` event. Other workers send emails, update metrics, sync inventory, or generate invoices. The order service can confirm the order-creation request once the order state is durably saved and the event is recorded according to the system's contract.
 
-### 4.1. Message queue
+### 4.1. Message Queues
 
-**Message queue** là hàng đợi trung gian lưu thông điệp để producer và consumer làm việc độc lập về thời gian. Producer gửi message; broker hoặc queue nhận và giữ message; consumer lấy message để xử lý.
+A **message queue** is an intermediary buffer storing messages so producers and consumers can operate independently in time. Producers send messages; a broker or queue receives and holds them; consumers fetch messages to process.
 
-Queue có thể hỗ trợ:
+Queues can support:
 
-- Buffering: hấp thụ các đợt tải tăng đột biến.
-- Delivery retry: giao lại message khi consumer lỗi hoặc không ack.
-- Consumer group: phân chia công việc cho nhiều worker.
-- Persistence: lưu message bền vững tùy cấu hình.
-- Backpressure: giới hạn hoặc điều tiết tốc độ gửi khi consumer xử lý không kịp.
+- Buffering: absorbing sudden load spikes.
+- Delivery retry: redelivering messages when a consumer fails or does not acknowledge.
+- Consumer groups: distributing work across multiple workers.
+- Persistence: durably storing messages depending on configuration.
+- Backpressure: limiting or throttling send rates when consumers fall behind.
 
-Không phải mọi queue đều bảo đảm cùng một mức độ bền vững, thứ tự hoặc giao nhận. Cần đọc rõ hợp đồng của broker về replication, acknowledgment, visibility timeout, retention và delivery semantics.
+Not all queues guarantee the same durability, ordering, or delivery semantics. Read the broker's contract carefully regarding replication, acknowledgment, visibility timeouts, retention, and delivery semantics.
 
-### 4.2. Publish-subscribe và event-driven architecture
+### 4.2. Publish-Subscribe and Event-Driven Architecture
 
-Trong mô hình **publish-subscribe (pub/sub)**, publisher phát sự kiện đến một topic hoặc kênh; nhiều subscriber có thể nhận cùng sự kiện theo subscription của họ.
+In the **publish-subscribe (pub/sub)** model, a publisher emits an event to a topic or channel; multiple subscribers can receive the same event according to their subscriptions.
 
 ~~~mermaid
 flowchart LR
@@ -137,55 +137,55 @@ flowchart LR
     T --> D["Analytics Consumer"]
 ~~~
 
-Publisher không cần biết danh sách subscriber cụ thể. Điều này giảm phụ thuộc trực tiếp giữa các dịch vụ và giúp thêm consumer mới mà ít phải sửa publisher.
+The publisher does not need to know the exact list of subscribers. This reduces direct coupling between services and makes adding new consumers easier with minimal changes to the publisher.
 
-Sự kiện nên mô tả một điều đã xảy ra, ví dụ `OrderCreated` hoặc `PaymentSettled`. Command thường mô tả yêu cầu thực hiện điều gì, ví dụ `ReserveInventory`. Phân biệt event và command giúp xác định ai sở hữu quyết định nghiệp vụ và ai chịu trách nhiệm xử lý.
+An event should describe something that has happened, such as `OrderCreated` or `PaymentSettled`. A command typically describes a request to perform something, such as `ReserveInventory`. Distinguishing events from commands clarifies who owns the business decision and who is responsible for handling it.
 
-### 4.3. Ưu điểm và chi phí
+### 4.3. Advantages and Costs
 
-Ưu điểm:
+Advantages:
 
-- Producer không cần chờ toàn bộ consumer xử lý.
-- Queue hấp thụ tải và giúp điều tiết tốc độ.
-- Các thành phần có thể mở rộng hoặc triển khai độc lập.
-- Một sự kiện có thể được nhiều consumer xử lý cho các mục đích khác nhau.
+- Producers do not wait for all consumers to finish processing.
+- Queues absorb load and help smooth out traffic rates.
+- Components can scale or deploy independently.
+- One event can be processed by multiple consumers for different purposes.
 
-Chi phí:
+Costs:
 
-- Kết quả không có ngay trong luồng gửi; người dùng có thể phải xem trạng thái đang xử lý.
-- Cần quản lý retry, message trùng lặp, thứ tự và dead-letter queue.
-- Debug xuyên nhiều dịch vụ khó hơn; cần correlation ID và distributed tracing.
-- Hệ thống phải xử lý trạng thái trung gian, eventual consistency và quy trình bù trừ khi nhiều bước không cùng một giao dịch.
+- Results are not immediately available in the sending flow; users may need to view a processing status.
+- Requires managing retries, duplicate messages, ordering, and dead-letter queues.
+- Cross-service debugging is harder; requires correlation IDs and distributed tracing.
+- The system must handle intermediate states, eventual consistency, and compensating workflows when steps do not share a transaction.
 
-## 5. Các kiểu giao tiếp thường gặp
+## 5. Common Communication Patterns
 
-| Kiểu | Mô tả | Tình huống phù hợp |
+| Pattern | Description | Suitable Scenarios |
 |---|---|---|
-| Request-response | Gửi yêu cầu và chờ phản hồi tương ứng | Tra cứu, xác nhận một thao tác cần kết quả ngay |
-| One-way message | Gửi thông điệp mà không chờ kết quả nghiệp vụ | Ghi log, phát sự kiện, yêu cầu xử lý nền |
-| Queue / work queue | Một message được giao cho một worker trong nhóm | Xử lý tác vụ nền, tạo thumbnail, gửi email |
-| Pub/sub | Một sự kiện có thể được nhiều subscriber nhận | Tích hợp dịch vụ, analytics, thông báo |
-| Streaming | Dòng dữ liệu liên tục hoặc nhiều message theo thời gian | Telemetry, log, dữ liệu cảm biến, sự kiện thời gian thực |
-| Callback / webhook | Bên nhận gọi ngược URL khi có kết quả hoặc sự kiện | Thanh toán, thông báo trạng thái, tích hợp bên ngoài |
+| Request-response | Send a request and wait for the corresponding response | Lookups, confirming an operation needing an immediate result |
+| One-way message | Send a message without waiting for a business result | Logging, emitting events, requesting background processing |
+| Queue / work queue | A message is delivered to one worker in a group | Background tasks, thumbnail generation, sending emails |
+| Pub/sub | One event can be received by multiple subscribers | Service integration, analytics, notifications |
+| Streaming | Continuous stream of data or multiple messages over time | Telemetry, logs, sensor data, real-time events |
+| Callback / webhook | Receiver calls back a URL when a result or event is ready | Payments, status notifications, external integrations |
 
-Một hệ thống thực tế thường kết hợp nhiều kiểu. Ví dụ, API đồng bộ nhận lệnh tạo báo cáo, lưu job và trả về `job_id`; worker xử lý bất đồng bộ; client truy vấn trạng thái hoặc nhận webhook khi hoàn tất.
+Real-world systems often combine multiple patterns. For example, a synchronous API receives a report-generation command, saves the job, and returns a `job_id`; a worker processes it asynchronously; the client polls status or receives a webhook upon completion.
 
-## 6. Gửi đồng bộ và gửi bất đồng bộ ở mức thông điệp
+## 6. Synchronous Send and Asynchronous Send at the Message Level
 
-Trong một số tài liệu về truyền thông điệp, “synchronous send” còn mang nghĩa hẹp hơn: thao tác gửi chỉ hoàn tất khi message đã được phía nhận tiếp nhận hoặc khi một điều kiện bắt tay (rendezvous) xảy ra. “Asynchronous send” có thể trả về ngay sau khi message được chép vào buffer cục bộ hoặc được bàn giao cho runtime.
+In some message-passing literature, "synchronous send" has a narrower meaning: the send operation completes only when the receiver has accepted the message or when a handshake (rendezvous) occurs. "Asynchronous send" may return immediately after the message is copied into a local buffer or handed off to the runtime.
 
-Các API message passing có thể phân biệt:
+Message-passing APIs may distinguish:
 
-- **Synchronous send**: sender có thể phải chờ receiver sẵn sàng hoặc chờ xác nhận tiếp nhận.
-- **Asynchronous/buffered send**: sender đặt message vào buffer và tiếp tục; receiver lấy message sau.
-- **Blocking receive**: receiver chờ đến khi message có mặt.
-- **Non-blocking receive**: receiver kiểm tra và trả về ngay nếu chưa có message.
+- **Synchronous send**: the sender may wait until the receiver is ready or confirms receipt.
+- **Asynchronous/buffered send**: the sender puts the message into a buffer and continues; the receiver retrieves it later.
+- **Blocking receive**: the receiver waits until a message is present.
+- **Non-blocking receive**: the receiver checks and returns immediately if no message is available.
 
-Đây là ngữ nghĩa của thao tác gửi/nhận. Nó khác với câu hỏi nghiệp vụ liệu client có chờ kết quả xử lý cuối cùng hay không. Một message có thể được gửi bằng buffered asynchronous send nhưng hệ thống vẫn cung cấp một response riêng sau khi công việc hoàn tất.
+These are send/receive operation semantics. They differ from the business question of whether the client waits for the final processing outcome. A message can be sent via buffered asynchronous send while the system still provides a separate response once the work completes.
 
-### 6.1. Buffering và rendezvous
+### 6.1. Buffering and Rendezvous
 
-Nếu có buffer, sender có thể gửi trước khi receiver gọi nhận, miễn buffer còn chỗ. Nếu buffer đầy, sender có thể bị block hoặc nhận lỗi tùy API. Trong rendezvous, sender và receiver cần gặp nhau tại cùng thời điểm; thao tác gửi có thể chờ receiver tham gia.
+With a buffer, the sender can send before the receiver calls receive, as long as the buffer has space. If the buffer is full, the sender may block or receive an error depending on the API. In a rendezvous, sender and receiver must meet at the same point in time; the send operation may wait for the receiver to participate.
 
 ~~~text
 Buffered:
@@ -193,80 +193,80 @@ Sender ---- message ----> [Buffer] ---- later ----> Receiver
 
 Rendezvous:
 Sender ---- send waits ---- Receiver
-             gặp nhau
+             meet
 ~~~
 
-Buffer làm giảm phụ thuộc thời điểm giữa hai tiến trình nhưng tiêu tốn bộ nhớ và cần chính sách khi đầy. Rendezvous cung cấp đồng bộ trực tiếp giữa hai phía nhưng làm sender phụ thuộc thời gian sẵn sàng của receiver.
+Buffering reduces temporal coupling between two processes, but consumes memory and requires a full-buffer policy. Rendezvous provides direct synchronization between both sides, but makes the sender depend on the receiver's availability.
 
-## 7. Độ trễ trong giao tiếp phân tán
+## 7. Latency in Distributed Communication
 
-Một lần giao tiếp qua mạng không chỉ gồm thời gian xử lý ở server. Độ trễ end-to-end có thể bao gồm:
+A network communication call involves more than server processing time. End-to-end latency can include:
 
 ~~~text
-Tổng thời gian =
-    thời gian xếp hàng
-  + thời gian serialize/deserialize
-  + thời gian truyền mạng
-  + thời gian xử lý ở server
-  + thời gian chờ dịch vụ phụ thuộc
-  + thời gian tạo và truyền response
+Total time =
+    queueing time
+  + serialize/deserialize time
+  + network transmission time
+  + server processing time
+  + dependency wait time
+  + response creation and transmission time
 ~~~
 
-Thời gian truyền mạng chịu ảnh hưởng bởi khoảng cách địa lý, định tuyến, số hop, tắc nghẽn, retransmission và chất lượng kết nối. Server cũng có thể phải chờ CPU, disk, database, lock hoặc worker pool.
+Network transmission time is influenced by geographic distance, routing, hop count, congestion, retransmissions, and connection quality. The server may also wait for CPU, disk, databases, locks, or worker pools.
 
-### 7.1. Latency và round-trip time
+### 7.1. Latency and Round-Trip Time
 
-**Latency** là thời gian để một thao tác hoặc thông điệp đi qua một đường xử lý. **Round-trip time (RTT)** là thời gian để một thông điệp đi từ nguồn đến đích và phản hồi quay lại nguồn.
+**Latency** is the time for an operation or message to traverse a processing path. **Round-trip time (RTT)** is the time for a message to travel from source to destination and for a response to return to the source.
 
-Với request-response, client thường quan sát gần với RTT cộng thời gian xử lý server và các tầng trung gian. Với one-way message, sender có thể chỉ quan sát thời gian bàn giao message, còn thời gian xử lý cuối cùng phải đo ở consumer hoặc qua trạng thái công việc.
+With request-response, the client usually observes roughly RTT plus server and intermediary processing time. With one-way messages, the sender may observe only the handoff time, while final processing time must be measured at the consumer or via job state.
 
-Không nên đồng nhất RTT với thời gian xử lý nghiệp vụ. Một server có thể xử lý rất nhanh nhưng RTT vẫn lớn do mạng; ngược lại, RTT thấp không đảm bảo database hoặc tác vụ nền hoàn tất nhanh.
+Do not equate RTT with business processing time. A server can process very quickly yet RTT remains large due to the network; conversely, low RTT does not guarantee the database or background tasks finish quickly.
 
-### 7.2. Độ trễ biến thiên và tail latency
+### 7.2. Variable Latency and Tail Latency
 
-Độ trễ không cố định. Hai request giống nhau có thể mất thời gian khác nhau do queueing, cache miss, garbage collection, lịch CPU, tắc nghẽn mạng hoặc tải ở dependency.
+Latency is not constant. Two identical requests can take different amounts of time due to queueing, cache misses, garbage collection, CPU scheduling, network congestion, or dependency load.
 
-Khi đo hiệu năng, cần xem các phân vị:
+When measuring performance, look at percentiles:
 
-- **p50**: một nửa yêu cầu hoàn tất trong thời gian này hoặc nhanh hơn.
-- **p95**: 95% yêu cầu hoàn tất trong thời gian này hoặc nhanh hơn.
-- **p99**: 99% yêu cầu hoàn tất trong thời gian này hoặc nhanh hơn.
+- **p50**: half of requests finish in this time or faster.
+- **p95**: 95% of requests finish in this time or faster.
+- **p99**: 99% of requests finish in this time or faster.
 
-Một dịch vụ có p50 là 40 ms nhưng p99 là 2 giây vẫn có thể tạo trải nghiệm kém cho một phần người dùng. Đây là **tail latency**: phần đuôi chậm của phân phối độ trễ.
+A service with a p50 of 40 ms yet a p99 of 2 seconds can still create a poor experience for a subset of users. This is **tail latency**: the slow tail of the latency distribution.
 
-Nếu một request đồng bộ gọi nhiều dependency song song và phải chờ tất cả, xác suất ít nhất một dependency chậm sẽ tăng theo số dependency. Chẳng hạn, nếu mỗi dependency có xác suất 1% vượt một ngưỡng thời gian, việc chờ 20 dependency độc lập có thể làm xác suất có ít nhất một dependency vượt ngưỡng lớn hơn nhiều 1%. Vì vậy, fan-out request có thể làm p99 của request tổng thể xấu đi.
+If a synchronous request calls multiple dependencies in parallel and must wait for all of them, the probability that at least one dependency is slow increases with the number of dependencies. For instance, if each dependency has a 1% chance of exceeding a threshold, waiting on 20 independent dependencies can make the probability of at least one exceeding the threshold much greater than 1%. Thus, fan-out requests can worsen the p99 of the overall request.
 
-### 7.3. Queueing và tải
+### 7.3. Queueing and Load
 
-Khi tốc độ message đến cao hơn tốc độ consumer xử lý trong một khoảng thời gian, độ dài hàng đợi tăng. Queue giúp hấp thụ đợt tải ngắn, nhưng không thể giải quyết tình trạng quá tải kéo dài nếu năng lực xử lý luôn thấp hơn tốc độ đến.
+When message arrival rate exceeds consumer processing rate over a period, queue length grows. A queue absorbs short bursts, but cannot solve sustained overload if processing capacity remains permanently below arrival rate.
 
-Độ dài queue và tuổi của message cũ nhất là chỉ báo quan trọng. Nếu queue tăng liên tục, cần tăng consumer capacity, giảm tốc producer, tối ưu xử lý hoặc từ chối tải có kiểm soát. Chỉ tăng kích thước queue có thể trì hoãn sự cố và làm thời gian chờ ngày càng dài.
+Queue depth and the age of the oldest message are critical indicators. If a queue grows continuously, one must increase consumer capacity, throttle producers, optimize processing, or shed load cleanly. Merely increasing queue size postpones failure and makes wait times grow steadily longer.
 
-## 8. Vì sao không thể giả định thời gian toàn cục hoàn hảo?
+## 8. Why Cannot Perfect Global Time Be Assumed?
 
-Trong một máy tính, các luồng có thể dùng đồng hồ hoặc primitive đồng bộ trong cùng hệ điều hành. Trong hệ phân tán, mỗi máy có bộ dao động và đồng hồ riêng. Đồng hồ có thể chạy nhanh hoặc chậm khác nhau, được đồng bộ lại theo mạng, và không có bảo đảm mọi máy nhìn thấy cùng một thời điểm chính xác.
+On a single computer, threads can use clocks or synchronization primitives within the same OS. In a distributed system, each machine has its own oscillator and clock. Clocks can run faster or slower than one another, get resynchronized over the network, and have no guarantee that all machines observe the exact same point in time.
 
-Các giả định nguy hiểm thường gặp:
+Common dangerous assumptions:
 
-- Đồng hồ của hai máy luôn giống nhau.
-- Message gửi trước chắc chắn được nhận trước.
-- Nếu không nhận phản hồi trong một giây thì server đã chết.
-- Một thao tác có thời gian thực thi cố định.
-- Timestamp lớn hơn luôn có nghĩa sự kiện xảy ra sau.
+- Two machines' clocks are always identical.
+- A message sent earlier is guaranteed to arrive earlier.
+- If no response arrives in one second, the server is dead.
+- An operation has a fixed execution time.
+- A larger timestamp always means the event happened later.
 
-Hệ phân tán phải thiết kế để chịu được sai lệch đồng hồ, độ trễ biến thiên, message đến muộn và sự cố một phần.
+Distributed systems must be designed to tolerate clock skew, variable latency, late messages, and partial failures.
 
-## 9. Đồng hồ vật lý: wall clock, monotonic clock, skew và drift
+## 9. Physical Clocks: Wall Clock, Monotonic Clock, Skew, and Drift
 
-### 9.1. Wall clock
+### 9.1. Wall Clock
 
-**Wall clock** (đồng hồ lịch) biểu diễn ngày giờ theo một mốc thời gian như UTC. Nó hữu ích cho log, lịch, timestamp nghiệp vụ và hiển thị thời điểm cho con người.
+A **wall clock** (calendar clock) represents date and time relative to a reference such as UTC. It is useful for logs, schedules, business timestamps, and displaying times to humans.
 
-Wall clock có thể được điều chỉnh bởi dịch vụ đồng bộ thời gian, quản trị viên hoặc hệ thống ảo hóa. Thời gian có thể nhảy tiến hoặc lùi khi đồng hồ được sửa mạnh. Vì vậy, không nên dùng wall clock để đo khoảng thời gian ngắn hoặc tính timeout trong tiến trình nếu đồng hồ có thể thay đổi.
+Wall clocks can be adjusted by time synchronization services, administrators, or virtualization hosts. Time can jump forward or backward when a clock is stepped aggressively. Therefore, do not use a wall clock to measure short durations or compute in-process timeouts if the clock can change.
 
-### 9.2. Monotonic clock
+### 9.2. Monotonic Clock
 
-**Monotonic clock** là đồng hồ dùng để đo thời lượng, với giá trị không đi lùi trong phạm vi hợp đồng của nền tảng. Nó phù hợp để đo timeout, deadline và thời gian thực thi:
+A **monotonic clock** is a clock used to measure elapsed time, whose value does not move backward within the platform's contract. It is suitable for measuring timeouts, deadlines, and execution durations:
 
 ~~~text
 start = monotonic_now()
@@ -274,246 +274,246 @@ perform_operation()
 elapsed = monotonic_now() - start
 ~~~
 
-Monotonic clock của hai máy khác nhau không nhất thiết cùng mốc và không thể so sánh trực tiếp timestamp của chúng. Hãy dùng monotonic clock trong từng tiến trình để tính thời gian đã trôi qua; dùng UTC/wall clock cho timestamp cần trao đổi hoặc hiển thị.
+Monotonic clocks on two different machines do not necessarily share an epoch and their timestamps cannot be compared directly. Use a monotonic clock within each process to measure elapsed time; use UTC/wall clock for timestamps that need to be exchanged or displayed.
 
-### 9.3. Clock skew và clock drift
+### 9.3. Clock Skew and Clock Drift
 
-**Clock skew** là độ lệch giữa giá trị đồng hồ của hai máy tại cùng một thời điểm thực. Nếu máy A hiển thị 10:00:00.100 còn máy B hiển thị 10:00:00.350, skew tại thời điểm đó là khoảng 250 ms.
+**Clock skew** is the offset between the clock values of two machines at the same instant in real time. If machine A shows 10:00:00.100 while machine B shows 10:00:00.350, the skew at that instant is about 250 ms.
 
-**Clock drift** mô tả tốc độ đồng hồ chạy nhanh hoặc chậm so với thời gian tham chiếu. Hai đồng hồ có thể ban đầu gần nhau nhưng dần lệch vì dao động, nhiệt độ, phần cứng hoặc môi trường ảo hóa.
+**Clock drift** describes the rate at which a clock runs faster or slower relative to a reference time. Two clocks may initially match closely, but gradually diverge due to oscillator variance, temperature, hardware, or virtualization environments.
 
-Skew là độ lệch tức thời; drift là sự khác biệt về tốc độ tích lũy theo thời gian. Đồng bộ thời gian định kỳ giúp giảm sai lệch nhưng không loại bỏ hoàn toàn nó.
+Skew is an instantaneous difference; drift is a difference in rate that accumulates over time. Periodic time synchronization reduces deviation, but does not eliminate it completely.
 
-### 9.4. NTP và PTP
+### 9.4. NTP and PTP
 
-**Network Time Protocol (NTP)** đồng bộ đồng hồ qua mạng và được dùng rộng rãi trong máy chủ, máy trạm và hạ tầng Internet. Độ chính xác phụ thuộc cấu hình, chất lượng đường mạng, nguồn thời gian và tải hệ thống.
+**Network Time Protocol (NTP)** synchronizes clocks over a network and is widely used across servers, workstations, and Internet infrastructure. Accuracy depends on configuration, network path quality, time sources, and system load.
 
-**Precision Time Protocol (PTP, IEEE 1588)** có thể đạt độ chính xác cao hơn trong môi trường mạng và phần cứng được hỗ trợ, thường dùng trong công nghiệp, viễn thông hoặc hệ thống đo lường. PTP cần hạ tầng tương thích và cấu hình phù hợp.
+**Precision Time Protocol (PTP, IEEE 1588)** can achieve higher accuracy in supported network and hardware environments, often used in industrial, telecom, or measurement systems. PTP requires compatible infrastructure and appropriate configuration.
 
-NTP/PTP giúp các máy gần nhau hơn về thời gian vật lý, nhưng không tạo ra một đồng hồ toàn cục hoàn hảo. Hệ thống vẫn cần dung sai (uncertainty), xử lý timestamp đến muộn và không dựa vào timestamp đơn lẻ để chứng minh thứ tự nhân quả.
+NTP/PTP bring machines closer in physical time, but do not produce a perfect global clock. Systems still need uncertainty bounds, handling for out-of-order timestamps, and must not rely on a single timestamp to prove causal order.
 
-## 10. Các mô hình giả định về thời gian
+## 10. Timing Assumption Models
 
-Một hệ phân tán có thể được phân tích theo mức giả định về thời gian:
+A distributed system can be analyzed by its level of timing assumptions:
 
-### 10.1. Mô hình đồng bộ (synchronous system model)
+### 10.1. Synchronous System Model
 
-Trong mô hình đồng bộ lý thuyết, hệ thống có các giới hạn đã biết:
+In the theoretical synchronous model, the system has known bounds:
 
-- Thời gian xử lý của mỗi bước có giới hạn trên.
-- Thời gian truyền message có giới hạn trên.
-- Tốc độ trôi đồng hồ có giới hạn đã biết.
+- Processing time per step has a known upper bound.
+- Message transmission time has a known upper bound.
+- Clock drift rate has a known bound.
 
-Nếu vượt quá giới hạn, thuật toán có thể kết luận một điều kiện cụ thể đã xảy ra theo mô hình. Đây là giả định hữu ích để chứng minh thuật toán, nhưng Internet và hạ tầng cloud thực tế thường không bảo đảm một giới hạn độ trễ mạng cứng cho mọi tình huống.
+If a bound is exceeded, the algorithm can conclude a specific condition occurred under the model. This is a useful assumption for proving algorithms, but real-world Internet and cloud infrastructure rarely guarantee a strict upper bound on network latency in every scenario.
 
-### 10.2. Mô hình bất đồng bộ (asynchronous system model)
+### 10.2. Asynchronous System Model
 
-Trong mô hình bất đồng bộ thuần túy, không có giới hạn trên đã biết cho thời gian xử lý hoặc truyền message. Một tiến trình có thể bị lập lịch chậm; message có thể bị trì hoãn tùy ý. Nếu kênh truyền không bảo đảm giao nhận tin cậy, message cũng có thể bị mất.
+In the pure asynchronous model, there is no known upper bound on processing or message transmission time. A process may be scheduled slowly; a message may be delayed arbitrarily. If the channel does not guarantee reliable delivery, messages may also be lost.
 
-Khi một tiến trình không phản hồi, các tiến trình khác không thể chỉ dựa vào thời gian chờ để phân biệt chắc chắn:
+When a process does not respond, other processes cannot rely solely on wait duration to reliably distinguish:
 
-- Tiến trình đã hỏng.
-- Tiến trình còn sống nhưng bị tạm dừng.
-- Mạng bị phân vùng hoặc message đang bị trì hoãn.
+- The process has crashed.
+- The process is alive but paused.
+- The network is partitioned or messages are delayed.
 
-Đây là vấn đề quan trọng của hệ phân tán: **im lặng không đủ để chứng minh một tiến trình đã chết**.
+This is a fundamental problem in distributed systems: **silence is not sufficient to prove a process is dead**.
 
-### 10.3. Mô hình đồng bộ từng phần (partially synchronous)
+### 10.3. Partially Synchronous Model
 
-Nhiều hệ thống thực tế được mô tả gần với mô hình **đồng bộ từng phần**. Trong thời gian bình thường, độ trễ và tốc độ xử lý thường nằm trong khoảng có thể dự đoán; khi có sự cố, độ trễ có thể tăng rất lớn. Sau một khoảng thời gian hoặc khi mạng ổn định lại, hệ thống có thể trở về trạng thái gần đồng bộ.
+Many practical systems are modeled closer to **partial synchrony**. During normal operation, latency and processing speeds generally fall within a predictable range; during disruptions, latency can spike dramatically. After some period or once the network stabilizes, the system returns to a nearly synchronous state.
 
-Thuật toán thực tế thường dùng timeout để phát hiện nghi ngờ, retry và cơ chế phục hồi, nhưng phải chấp nhận có thể nghi ngờ nhầm một tiến trình chậm là tiến trình hỏng.
+Practical algorithms often use timeouts to raise suspicions, retries, and recovery mechanisms, while accepting that a slow process may occasionally be falsely suspected as failed.
 
-## 11. Timeout và phát hiện lỗi
+## 11. Timeouts and Failure Detection
 
-**Timeout** là giới hạn thời gian chờ cho một thao tác. Nếu hết thời gian mà chưa có kết quả, phía gọi ngừng chờ hoặc hủy phần công việc mà nó còn kiểm soát được.
+A **timeout** is a wait time limit for an operation. If time runs out without a result, the caller stops waiting or cancels the parts of the work it still controls.
 
-Timeout rất cần thiết vì nếu không có giới hạn, một luồng có thể chờ vô hạn và giữ connection, worker hoặc tài nguyên. Tuy nhiên, timeout chỉ cho biết kết quả chưa đến trong khoảng thời gian đã định; nó không chứng minh server đã chết hay thao tác chưa được thực hiện.
+Timeouts are essential because without limits, a thread could wait indefinitely and hold connections, workers, or resources. However, a timeout only indicates that a result did not arrive within the specified interval; it does not prove the server is dead or that the operation was not performed.
 
-### 11.1. Timeout tạo ra nghi ngờ, không phải sự thật tuyệt đối
+### 11.1. Timeouts Produce Suspicion, Not Absolute Truth
 
-Giả sử client gửi request và đặt timeout 1 giây. Sau 1 giây, không có response. Có nhiều khả năng:
+Suppose a client sends a request and sets a 1-second timeout. After 1 second, no response arrives. Several possibilities exist:
 
-- Request chưa đến server.
-- Request đã đến nhưng đang nằm trong hàng đợi.
-- Server đang xử lý lâu.
-- Server đã xử lý xong nhưng response bị mất.
-- Server đã dừng hoặc mạng đang bị phân vùng.
+- The request did not reach the server.
+- The request arrived and is waiting in a queue.
+- The server is taking a long time to process.
+- The server finished processing, but the response was lost.
+- The server stopped or the network is partitioned.
 
-Client không thể phân biệt chắc chắn các trường hợp này chỉ bằng timeout. Trong hệ phân tán, một **failure detector** (bộ phát hiện lỗi) thường cung cấp kết quả nghi ngờ rằng một tiến trình hoặc node không còn phản hồi. Kết quả đó có thể sai khi hệ thống chậm bất thường.
+The client cannot reliably distinguish these cases using only a timeout. In distributed systems, a **failure detector** typically outputs a suspicion that a process or node is unresponsive. That output can be wrong when the system is unusually slow.
 
-### 11.2. Chọn timeout
+### 11.2. Choosing Timeouts
 
-Timeout nên dựa trên phân phối độ trễ quan sát được, mục tiêu trải nghiệm và thời gian xử lý còn lại ở các tầng phía sau. Có thể chọn một phân vị như p99 của latency làm điểm bắt đầu rồi cộng biên an toàn, nhưng phải kiểm tra trong tải thực tế và điều kiện lỗi.
+Timeouts should be based on observed latency distributions, user experience goals, and remaining processing time in downstream layers. One can choose a percentile like p99 latency as a starting point and add a safety margin, while testing under real load and failure conditions.
 
-Timeout quá ngắn:
+Too short a timeout:
 
-- Tạo nhiều timeout giả khi hệ thống chỉ chậm nhẹ.
-- Làm retry tăng và khuếch đại tải.
-- Hủy công việc đã gần hoàn tất.
+- Causes many false timeouts when the system is only slightly slow.
+- Increases retries and amplifies load.
+- Aborts work that was nearly complete.
 
-Timeout quá dài:
+Too long a timeout:
 
-- Giữ worker và connection lâu.
-- Làm người dùng chờ lâu mới nhận lỗi.
-- Khiến hàng đợi yêu cầu bị dồn lại.
+- Holds workers and connections for a long time.
+- Makes users wait long before receiving an error.
+- Causes request queues to back up.
 
-Nên phân biệt timeout kết nối, timeout đọc/ghi, timeout mỗi attempt và deadline tổng. Các timeout ở từng tầng phải phù hợp với deadline end-to-end.
+Distinguish connection timeouts, read/write timeouts, per-attempt timeouts, and overall deadlines. Per-layer timeouts must align with the end-to-end deadline.
 
-### 11.3. Timeout và hủy công việc
+### 11.3. Timeouts and Work Cancellation
 
-Khi client timeout, client có thể ngừng chờ nhưng server vẫn tiếp tục xử lý. Hủy một future ở client không tự động hủy transaction hoặc công việc ở server trừ khi giao thức hỗ trợ cancellation và server thực thi yêu cầu đó.
+When a client times out, the client may stop waiting while the server continues processing. Canceling a future on the client does not automatically cancel a transaction or job on the server unless the protocol supports cancellation and the server honors it.
 
-Với tác vụ dài, API có thể cung cấp job ID và thao tác hủy riêng. Server cần kiểm tra trạng thái hủy ở các điểm an toàn; một số công việc đã commit không thể đảo ngược và cần quy trình bù trừ thay vì hủy cưỡng bức.
+For long-running tasks, APIs can provide a job ID and a separate cancel operation. The server must check cancellation status at safe points; some already-committed work cannot be reversed and requires a compensating workflow instead of forced cancellation.
 
-## 12. Deadline và truyền thời gian còn lại
+## 12. Deadlines and Propagating Remaining Time
 
-**Deadline** là thời điểm cuối cùng mà một thao tác còn có giá trị tiếp tục. Khác với timeout riêng lẻ, deadline áp dụng cho toàn bộ luồng công việc, kể cả các lần gọi dependency, thời gian xếp hàng và backoff.
+A **deadline** is the final point in time at which an operation remains worth continuing. Unlike individual timeouts, a deadline applies to the entire workflow, including dependency calls, queueing time, and backoff.
 
-Ví dụ, request có ngân sách 1,5 giây. Gateway đã dùng 200 ms, service A dùng 300 ms và service B cần gọi C. Service B chỉ còn khoảng 1 giây cho phần còn lại, thay vì bắt đầu một timeout 1,5 giây mới.
+For example, a request has a 1.5-second budget. The gateway spent 200 ms, service A spent 300 ms, and service B needs to call C. Service B only has about 1 second left for the remainder, rather than starting a fresh 1.5-second timeout.
 
 ~~~text
-Deadline tổng: 1.500 ms
+Total deadline: 1,500 ms
 
 Gateway       200 ms
 Service A     300 ms
 Service B     200 ms
-Dependency C  còn tối đa 800 ms
+Dependency C  at most 800 ms remaining
 ~~~
 
-Khi truyền qua mạng, thường nên truyền deadline hoặc thời gian còn lại (remaining timeout) theo giao thức, thay vì truyền trực tiếp một timestamp monotonic của máy gửi. Monotonic clock của máy khác không có cùng mốc để so sánh. Nếu dùng wall-clock deadline UTC, cần tính đến clock skew và dành biên an toàn.
+When propagating over a network, protocols usually pass the deadline or remaining timeout rather than directly sending the sender's monotonic timestamp. Monotonic clocks on different machines do not share a reference epoch for comparison. If using a UTC wall-clock deadline, clock skew must be accounted for with a safety margin.
 
-Một cách triển khai là:
+One implementation approach:
 
-1. Tại ingress, tạo deadline nội bộ bằng monotonic clock.
-2. Trước khi gọi dependency, tính thời gian còn lại.
-3. Gửi thời gian còn lại qua metadata hoặc context của request.
-4. Bên nhận giới hạn thời gian xử lý theo giá trị nhận được và chính sách cục bộ.
-5. Khi không còn đủ thời gian, từ chối sớm thay vì tạo thêm công việc chắc chắn không kịp deadline.
+1. At ingress, create an internal deadline using a monotonic clock.
+2. Before calling a dependency, compute the remaining time.
+3. Pass the remaining time via request metadata or context.
+4. The receiver bounds its processing time by the received value and local policy.
+5. When insufficient time remains, reject early instead of creating work guaranteed to miss the deadline.
 
-Thời gian còn lại gửi qua mạng cũng có thể bị trễ trước khi đến bên nhận. Bên nhận nên trừ thêm thời gian đã trôi qua theo giao thức hoặc dùng deadline UTC với biên sai lệch; không nên coi con số truyền đến vẫn còn nguyên vẹn.
+Remaining time sent over the network may also be delayed in transit before reaching the receiver. The receiver should subtract estimated transit/elapsed time per protocol or use a UTC deadline with skew tolerance; the transmitted number should not be assumed intact.
 
-## 13. Đồng hồ vật lý không đủ để xác định thứ tự sự kiện
+## 13. Physical Clocks Are Insufficient to Determine Event Ordering
 
-Một timestamp lớn hơn không luôn chứng minh sự kiện xảy ra sau một sự kiện khác. Nếu hai máy lệch đồng hồ, máy có đồng hồ chạy nhanh có thể ghi timestamp lớn cho một sự kiện xảy ra trước về mặt nhân quả.
+A larger timestamp does not always prove an event happened after another event. If two machines have clock skew, the machine with a fast clock may record a larger timestamp for an event that happened earlier causally.
 
-Ví dụ:
+For example:
 
-- Máy A gửi message M lúc đồng hồ A ghi 10:00:00.200.
-- Máy B nhận M, sau đó xử lý sự kiện N lúc đồng hồ B ghi 10:00:00.150.
+- Machine A sends message M when A's clock reads 10:00:00.200.
+- Machine B receives M, then processes event N when B's clock reads 10:00:00.150.
 
-Timestamp của N nhỏ hơn M dù N xảy ra sau khi B nhận M. Sai lệch đồng hồ khiến thứ tự timestamp không phản ánh đúng quan hệ nhân quả.
+N's timestamp is smaller than M's even though N occurred after B received M. Clock skew causes timestamp order to misrepresent causal relationships.
 
-### 13.1. Quan hệ happens-before
+### 13.1. The Happens-Before Relation
 
-Trong hệ phân tán, quan hệ **happens-before** (xảy ra trước về mặt nhân quả), thường ký hiệu mũi tên A đến B, biểu diễn thứ tự có thể suy ra từ quan hệ chương trình và truyền thông điệp:
+In distributed systems, the **happens-before** relation (causally precedes), often denoted by an arrow from A to B, represents ordering deducible from program execution and message passing:
 
-- Nếu hai sự kiện A và B xảy ra trong cùng tiến trình và A đứng trước B, thì A xảy ra trước B.
-- Nếu A là gửi message và B là nhận chính message đó, thì A xảy ra trước B.
-- Nếu A xảy ra trước B và B xảy ra trước C, thì A xảy ra trước C (tính bắc cầu).
-- Nếu không thể suy ra A xảy ra trước B hoặc B xảy ra trước A, hai sự kiện có thể đồng thời (concurrent) theo quan hệ nhân quả.
+- If two events A and B occur in the same process and A precedes B, then A happens before B.
+- If A is sending a message and B is receiving that same message, then A happens before B.
+- If A happens before B and B happens before C, then A happens before C (transitivity).
+- If neither A happens before B nor B happens before A can be inferred, the two events may be causally concurrent.
 
-Happens-before không yêu cầu đồng hồ vật lý của mọi máy phải đồng bộ hoàn hảo.
+Happens-before does not require physical clocks on all machines to be perfectly synchronized.
 
-### 13.2. Lamport logical clock
+### 13.2. Lamport Logical Clocks
 
-**Đồng hồ logic Lamport** gán một bộ đếm cho sự kiện để bảo toàn thứ tự happens-before:
+A **Lamport logical clock** assigns a counter to events to preserve happens-before ordering:
 
-1. Mỗi tiến trình giữ bộ đếm logic riêng.
-2. Trước mỗi sự kiện cục bộ, tăng bộ đếm.
-3. Khi gửi message, đính kèm giá trị bộ đếm hiện tại.
-4. Khi nhận message có timestamp T, cập nhật bộ đếm thành giá trị lớn hơn giữa bộ đếm cục bộ và T, rồi cộng 1.
+1. Each process keeps its own logical counter.
+2. Before each local event, increment the counter.
+3. When sending a message, attach the current counter value.
+4. When receiving a message with timestamp T, update the counter to the maximum of the local counter and T, then add 1.
 
-Nếu A xảy ra trước B, timestamp Lamport của A nhỏ hơn timestamp của B. Chiều ngược lại không luôn đúng: timestamp nhỏ hơn không chứng minh hai sự kiện có quan hệ nhân quả. Muốn tạo thứ tự toàn phần, có thể kết hợp timestamp Lamport với định danh tiến trình, nhưng thứ tự đó chỉ là quy tắc sắp xếp và không biến các sự kiện đồng thời thành quan hệ nhân quả thực.
+If A happens before B, A's Lamport timestamp is less than B's timestamp. The converse does not always hold: a smaller timestamp does not prove two events are causally related. To form a total order, Lamport timestamps can be paired with process identifiers, though that order is merely a tie-breaking rule and does not turn concurrent events into real causal relationships.
 
-### 13.3. Vector clock
+### 13.3. Vector Clocks
 
-**Vector clock** dùng một vector bộ đếm theo tiến trình để theo dõi quan hệ nhân quả chi tiết hơn. Khi tiến trình cục bộ có sự kiện, nó tăng phần tử của mình; khi gửi message, nó gửi kèm vector; khi nhận, nó hợp nhất từng phần tử theo giá trị lớn nhất rồi tăng phần tử cục bộ.
+**Vector clocks** use a vector of per-process counters to track causal relationships more precisely. When a local process has an event, it increments its own element; when sending a message, it includes the vector; when receiving, it merges each element by taking the maximum and then increments its local element.
 
-So sánh hai vector:
+Comparing two vectors:
 
-- Nếu mọi thành phần của V đều nhỏ hơn hoặc bằng thành phần tương ứng của W và có ít nhất một thành phần nhỏ hơn, V xảy ra trước W.
-- Nếu mỗi vector có ít nhất một thành phần lớn hơn vector kia, hai sự kiện có thể đồng thời.
+- If every component of V is less than or equal to the corresponding component of W and at least one component is strictly smaller, V happens before W.
+- If each vector has at least one component larger than the other vector, the two events may be concurrent.
 
-Vector clock có thể phát hiện một số xung đột nhân quả trong hệ thống phân tán, nhưng kích thước metadata tăng theo số tiến trình hoặc cách nhóm tiến trình. Các hệ thống lớn thường dùng biến thể hoặc cơ chế versioning phù hợp với phạm vi cần theo dõi.
+Vector clocks can detect certain causal conflicts in distributed systems, but metadata size grows with the number of processes or tracked groups. Large systems typically use variants or versioning schemes suited to their tracking scope.
 
-## 14. Timestamp, thứ tự message và đồng bộ dữ liệu
+## 14. Timestamps, Message Ordering, and Data Synchronization
 
-Mạng không bảo đảm mọi message đến theo thứ tự gửi nếu có nhiều kết nối, retry hoặc đường truyền khác nhau. Một message gửi sau có thể đến trước message gửi trước. Giao thức cần xác định rõ thứ tự có ý nghĩa ở phạm vi nào.
+Networks do not guarantee that all messages arrive in send order across multiple connections, retries, or varying paths. A message sent later can arrive before an earlier message. Protocols must define the scope in which ordering is meaningful.
 
-Các cách xử lý thường gặp:
+Common approaches:
 
-- **Sequence number**: gắn số thứ tự theo producer, partition hoặc stream.
-- **Partition ordering**: bảo đảm thứ tự trong một partition hoặc một khóa, nhưng không nhất thiết giữa các partition.
-- **Version number**: chỉ chấp nhận cập nhật có phiên bản phù hợp.
-- **Causal metadata**: lưu quan hệ nhân quả khi cần phát hiện cập nhật đồng thời.
-- **Reordering buffer**: giữ message đến sớm cho đến khi nhận được số thứ tự còn thiếu hoặc hết timeout.
+- **Sequence numbers**: attach sequence numbers per producer, partition, or stream.
+- **Partition ordering**: guarantee ordering within a partition or key, though not necessarily across partitions.
+- **Version numbers**: accept updates only with matching expected versions.
+- **Causal metadata**: store causal relationships when concurrent updates must be detected.
+- **Reordering buffers**: hold early-arriving messages until missing sequence numbers arrive or a timeout expires.
 
-Không nên sắp xếp mọi sự kiện chỉ theo timestamp wall clock nếu yêu cầu nghiệp vụ cần đúng thứ tự nhân quả. Với các cập nhật cùng một thực thể, sequence number do nơi sở hữu dữ liệu cấp thường đáng tin cậy hơn timestamp từ nhiều máy.
+Events should not be sorted solely by wall-clock timestamps when business logic requires true causal order. For updates to the same entity, sequence numbers issued by the data owner are generally more reliable than timestamps from multiple machines.
 
-## 15. Lease và các giới hạn khi dựa vào thời gian
+## 15. Leases and the Limits of Relying on Time
 
-**Lease** là quyền sử dụng tài nguyên trong một khoảng thời gian có hạn. Ví dụ, một node được cấp lease để tạm thời làm leader hoặc giữ quyền ghi. Khi lease hết hạn, quyền đó không còn hiệu lực theo quy tắc của hệ thống.
+A **lease** is a right to use a resource for a bounded duration. For example, a node is granted a lease to act temporarily as leader or hold write authority. When the lease expires, that authority ceases to be valid under the system's rules.
 
-Lease hữu ích vì quyền sở hữu có thể tự hết hạn nếu node giữ quyền bị mất kết nối. Tuy nhiên, lease phụ thuộc giả định về đồng hồ, độ trễ mạng và thời điểm gia hạn. Nếu node A nghĩ lease vẫn còn trong khi các node khác đã xem lease hết hạn và cấp quyền cho node B, cả hai có thể cùng hành động nếu không có cơ chế bảo vệ bổ sung.
+Leases are useful because ownership can expire automatically if the holding node loses connectivity. However, leases depend on assumptions about clocks, network latency, and renewal timing. If node A thinks its lease is still valid while other nodes consider it expired and grant authority to node B, both may act simultaneously unless extra safeguards exist.
 
-### 15.1. Fencing token
+### 15.1. Fencing Tokens
 
-Một cách bảo vệ tài nguyên là dùng **fencing token**: mỗi lần cấp quyền mới, hệ thống tăng một số phiên bản đơn điệu. Tài nguyên đích ghi nhớ token lớn nhất đã chấp nhận và từ chối thao tác có token cũ hơn.
+One way to protect resources is using a **fencing token**: each time authority is granted anew, the system increments a monotonic version number. The target resource remembers the highest token accepted and rejects operations with older tokens.
 
-Ví dụ:
+Example:
 
-| Chủ thể | Token | Kết quả tại storage |
+| Actor | Token | Result at Storage |
 |---|---:|---|
-| Node A giữ lease cũ | 41 | Được chấp nhận ban đầu |
-| Node B nhận lease mới | 42 | Được chấp nhận và thay thế token 41 |
-| Node A hoạt động trở lại | 41 | Bị từ chối vì token đã cũ |
+| Node A holds old lease | 41 | Accepted initially |
+| Node B gets new lease | 42 | Accepted and replaces token 41 |
+| Node A resumes activity | 41 | Rejected because token is stale |
 
-Fencing token giúp ngăn một node cũ tiếp tục ghi sau khi quyền đã được chuyển giao. Token phải được cấp theo thứ tự đơn điệu bởi một cơ chế đáng tin cậy và được kiểm tra tại chính tài nguyên cần bảo vệ. Chỉ kiểm tra thời gian lease ở client là chưa đủ.
+Fencing tokens prevent an old node from continuing to write after authority has transferred. Tokens must be issued in strictly monotonic order by a reliable mechanism and checked at the protected resource itself. Checking lease expiration only on the client is insufficient.
 
-## 16. Giao nhận message và kết quả xử lý
+## 16. Message Delivery and Processing Outcomes
 
-Giao tiếp bất đồng bộ cần phân biệt việc broker nhận message với việc consumer xử lý xong nghiệp vụ. Một acknowledgment có thể chỉ xác nhận broker đã nhận hoặc consumer đã xử lý, tùy giao thức.
+Asynchronous communication must distinguish between the broker receiving a message and the consumer finishing business processing. An acknowledgment may confirm only broker receipt or consumer completion, depending on the protocol.
 
-Các ngữ nghĩa giao nhận phổ biến:
+Common delivery semantics:
 
-| Ngữ nghĩa | Ý nghĩa | Hệ quả |
+| Semantics | Meaning | Implications |
 |---|---|---|
-| At-most-once | Message được giao không quá một lần | Có thể mất message nếu lỗi xảy ra ở thời điểm không thuận lợi |
-| At-least-once | Message được giao ít nhất một lần cho đến khi ack hoặc hết chính sách | Có thể nhận trùng; consumer cần idempotency/deduplication |
-| Exactly-once effect | Hiệu ứng nghiệp vụ được bảo đảm không lặp trong một phạm vi xác định | Cần phối hợp transaction, idempotency, broker và storage; không nên hiểu là mạng tự giao đúng một lần |
+| At-most-once | Message is delivered no more than once | Messages may be lost if failures happen at an inconvenient time |
+| At-least-once | Message is delivered at least once until ACKed or policy expires | Duplicates can occur; consumers need idempotency/deduplication |
+| Exactly-once effect | Business effect is guaranteed not to repeat within a defined scope | Requires coordinating transactions, idempotency, broker, and storage; should not be interpreted as the network magically delivering once |
 
-Một consumer có thể commit thay đổi cơ sở dữ liệu rồi bị dừng trước khi ack. Broker giao lại message và consumer thấy cùng message lần nữa. Nếu không có deduplication, hiệu ứng có thể bị áp dụng hai lần.
+A consumer might commit a database change and then crash before ACKing. The broker redelivers the message and the consumer sees the same message again. Without deduplication, the effect may be applied twice.
 
-Để giảm rủi ro, hệ thống có thể lưu message ID đã xử lý cùng thay đổi nghiệp vụ trong một transaction, hoặc dùng idempotency key ở thao tác đích. Khi dùng **transactional outbox**, dịch vụ ghi trạng thái nghiệp vụ và bản ghi sự kiện vào cùng transaction; tiến trình relay phát sự kiện từ outbox sau đó. Cơ chế này giảm nguy cơ dữ liệu đã commit nhưng sự kiện bị mất giữa hai hệ thống.
+To reduce risk, systems can store the processed message ID alongside the business change in one transaction, or use idempotency keys on target operations. With a **transactional outbox**, the service writes business state and an event record in the same transaction; a relay process publishes events from the outbox afterward. This reduces the risk of committed data with lost events across systems.
 
-## 17. Chọn giao tiếp theo yêu cầu nghiệp vụ
+## 17. Choosing Communication Patterns by Business Requirements
 
-Không có một kiểu giao tiếp phù hợp cho mọi trường hợp. Hãy bắt đầu từ yêu cầu về kết quả, độ trễ, độ bền và quan hệ phụ thuộc:
+No single communication style fits every case. Start from requirements for outcomes, latency, durability, and dependencies:
 
-| Yêu cầu | Hướng lựa chọn | Điều cần thiết kế |
+| Requirement | Candidate Approach | What Must Be Designed |
 |---|---|---|
-| Người dùng cần câu trả lời ngay | Request-response / RPC | Timeout, deadline, lỗi và tải đồng thời |
-| Công việc có thể hoàn tất sau | Queue hoặc job bất đồng bộ | Job ID, trạng thái, retry, DLQ |
-| Nhiều hệ thống cần biết một sự kiện | Pub/sub | Schema, version, subscription, duplicate handling |
-| Dữ liệu liên tục theo thời gian | Streaming | Partition, offset, ordering, retention, backpressure |
-| Tài nguyên chỉ được một node giữ trong thời gian nhất định | Lease có fencing token | Clock uncertainty, gia hạn và kiểm tra token |
-| Các cập nhật cần thứ tự nhân quả | Sequence/version hoặc causal metadata | Phạm vi thứ tự và cách giải quyết conflict |
+| User needs an immediate answer | Request-response / RPC | Timeouts, deadlines, error handling, concurrent load |
+| Work can finish later | Queue or async job | Job ID, status, retries, DLQ |
+| Multiple systems need to know an event occurred | Pub/sub | Schemas, versioning, subscriptions, duplicate handling |
+| Continuous data over time | Streaming | Partitions, offsets, ordering, retention, backpressure |
+| Resource held by one node for a bounded time | Lease with fencing token | Clock uncertainty, renewal, and token validation |
+| Updates require causal order | Sequence/version or causal metadata | Ordering scope and conflict resolution |
 
-Một thiết kế thường dùng request-response ở biên để nhận lệnh và trả mã công việc, sau đó dùng queue để xử lý dài. Client có thể truy vấn trạng thái theo job ID hoặc đăng ký webhook. Cách này giúp API trả lời nhanh mà không giả định toàn bộ công việc nền đã hoàn tất.
+A common design uses request-response at the edge to accept a command and return a job ID, followed by a queue for long-running work. The client can poll status by job ID or register a webhook. This keeps the API responsive without assuming background work has already finished.
 
-## 18. Ví dụ tổng hợp: tạo và xử lý đơn hàng
+## 18. Integrated Example: Creating and Processing an Order
 
-Giả sử một cửa hàng trực tuyến nhận yêu cầu đặt hàng. Quy trình có thể kết hợp giao tiếp đồng bộ và bất đồng bộ:
+Suppose an online store receives an order request. The flow can combine synchronous and asynchronous communication:
 
-1. Client gửi request tạo đơn hàng đến Order API.
-2. Order API xác thực dữ liệu, kiểm tra các điều kiện cần thiết và ghi đơn hàng ở trạng thái Pending.
-3. Trong cùng transaction, dịch vụ ghi một bản ghi sự kiện vào transactional outbox.
-4. API trả về mã đơn hàng và trạng thái đang xử lý.
-5. Outbox relay phát sự kiện OrderCreated lên broker.
-6. Inventory consumer xử lý giữ hàng; Payment consumer xử lý thanh toán; Notification consumer gửi thông báo.
-7. Các consumer cập nhật trạng thái theo kết quả và phát các sự kiện tiếp theo.
-8. Client truy vấn trạng thái đơn hàng hoặc nhận webhook khi quy trình hoàn tất.
+1. The client sends an order-creation request to Order API.
+2. Order API validates input, checks prerequisites, and writes the order in Pending status.
+3. In the same transaction, the service writes an event record to the transactional outbox.
+4. The API returns the order ID and processing status.
+5. An outbox relay publishes the OrderCreated event to the broker.
+6. The Inventory consumer reserves stock; the Payment consumer processes payment; the Notification consumer sends alerts.
+7. Consumers update state based on results and emit follow-up events.
+8. The client queries order status or receives a webhook when the workflow completes.
 
 ~~~mermaid
 sequenceDiagram
@@ -532,109 +532,109 @@ sequenceDiagram
     B->>P: Deliver event
     I->>B: InventoryReserved / Rejected
     P->>B: PaymentSettled / Failed
-    Note over O,I,P: Order service cập nhật trạng thái theo các sự kiện
+    Note over O,I,P: Order service updates status from events
     U->>O: Query order status
     O-->>U: Current status
 ~~~
 
-Trong thiết kế này, request-response ở biên giúp client nhận mã đơn hàng nhanh. Các công việc nền được xử lý bất đồng bộ để không buộc API phải chờ mọi dependency. Đổi lại, đơn hàng có trạng thái trung gian và dữ liệu giữa các dịch vụ có thể nhất quán sau một khoảng thời gian.
+In this design, request-response at the edge lets the client get an order ID quickly. Background work runs asynchronously so the API does not block on all dependencies. In return, the order has intermediate states and data across services becomes consistent after a delay.
 
-### 18.1. Các giả định phải làm rõ
+### 18.1. Assumptions That Must Be Explicit
 
-- API chỉ trả thành công sau khi đơn hàng và outbox event được commit theo cùng transaction.
-- Broker có chính sách durability và acknowledgment phù hợp với yêu cầu nghiệp vụ.
-- Consumer có thể nhận sự kiện trùng và phải idempotent.
-- Thứ tự sự kiện của cùng một đơn hàng được kiểm soát bằng key, version hoặc sequence.
-- Client không giả định trạng thái Pending đã có nghĩa thanh toán và giữ hàng hoàn tất.
-- Deadline của request tạo đơn không nhất thiết là deadline của toàn bộ quy trình nền; hai khoảng thời gian có hợp đồng riêng.
+- The API returns success only after the order and outbox event commit in the same transaction.
+- The broker has durability and acknowledgment policies matching business requirements.
+- Consumers can receive duplicate events and must be idempotent.
+- Event ordering for the same order is controlled via keys, versions, or sequence numbers.
+- The client does not assume Pending means payment and reservation are already complete.
+- The order-creation request deadline is not necessarily the deadline for the entire background workflow; the two intervals have separate contracts.
 
-### 18.2. Xử lý kết quả một phần
+### 18.2. Handling Partial Outcomes
 
-Nếu giữ hàng thành công nhưng thanh toán thất bại, hệ thống không thể chỉ retry mãi. Nó cần quy trình nghiệp vụ như hủy giữ hàng, đánh dấu đơn thất bại hoặc yêu cầu xử lý thủ công. Đây là **saga/compensation** ở mức khái niệm: mỗi bước có hiệu ứng riêng và có hành động bù trừ khi quy trình không thể hoàn tất.
+If inventory reservation succeeds but payment fails, the system cannot simply retry forever. It needs business workflows such as releasing reserved stock, marking the order failed, or requiring manual intervention. This is **saga/compensation** at the conceptual level: each step has its own effect and a compensating action when the workflow cannot complete.
 
-Giao tiếp bất đồng bộ khiến các trạng thái trung gian trở nên rõ ràng. API và giao diện cần diễn đạt các trạng thái này thay vì chỉ có thành công/thất bại tức thời.
+Asynchronous communication makes intermediate states explicit. APIs and UIs must represent these states rather than only immediate success/failure.
 
-## 19. Quan sát giao tiếp và thời gian
+## 19. Observing Communication and Timing
 
-Để vận hành hệ phân tán, cần quan sát cả thời gian chờ lẫn thời điểm công việc hoàn tất.
+To operate a distributed system, observe both wait times and completion times.
 
-Metric hữu ích cho request-response:
+Useful metrics for request-response:
 
-- Request rate, error rate và latency p50/p95/p99.
-- Timeout theo dependency và loại timeout.
-- Số request đang chờ, số connection đang dùng và độ dài thread/worker pool.
-- Số lần retry, circuit breaker open và request bị từ chối sớm.
+- Request rate, error rate, and p50/p95/p99 latency.
+- Timeouts by dependency and timeout type.
+- In-flight requests, active connections, and thread/worker pool utilization.
+- Retry counts, open circuit breakers, and early-rejected requests.
 
-Metric hữu ích cho giao tiếp bất đồng bộ:
+Useful metrics for asynchronous communication:
 
-- Số message được publish, delivered, ack và redelivered.
-- Queue depth, tuổi message cũ nhất và consumer lag.
-- Thời gian từ lúc publish đến lần xử lý đầu tiên.
-- Thời gian xử lý consumer và thời gian từ lúc nhận đến lúc hoàn tất nghiệp vụ.
-- Số message vào dead-letter queue, số lần retry và tỷ lệ xử lý trùng.
+- Messages published, delivered, ACKed, and redelivered.
+- Queue depth, oldest message age, and consumer lag.
+- Time from publish to first processing attempt.
+- Consumer processing duration and time from receipt to business completion.
+- Dead-letter queue counts, retry counts, and duplicate processing rate.
 
-Metric về thời gian:
+Timing-related metrics:
 
-- Clock offset và trạng thái đồng bộ NTP/PTP.
-- Sự kiện clock step hoặc thay đổi thời gian hệ thống.
-- Sai lệch timestamp giữa các thành phần nếu có thể đo đáng tin cậy.
-- Thời lượng request end-to-end so với thời gian từng span.
+- Clock offset and NTP/PTP synchronization status.
+- Clock step events or system time changes.
+- Timestamp skew across components when reliably measurable.
+- End-to-end request duration compared to individual span durations.
 
-Log nên có request ID, correlation ID, message ID, producer/consumer, attempt và timestamp kèm múi giờ hoặc chuẩn UTC. Trace nên nối các span qua dịch vụ và truyền trace context trong metadata message. Không dùng timestamp log đơn lẻ để kết luận quan hệ nhân quả nếu các máy có thể lệch đồng hồ.
+Logs should include request ID, correlation ID, message ID, producer/consumer, attempt count, and timestamps with time zone or UTC format. Traces should link spans across services and propagate trace context in message metadata. Do not use standalone log timestamps to prove causal relationships if machine clocks can skew.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Cách làm sai | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Xem RPC như lời gọi hàm cục bộ | Bỏ qua timeout, lỗi mạng và kết quả không rõ trạng thái | Thiết kế lỗi và deadline như một phần của API |
-| Đồng nhất synchronous với blocking | Chọn sai mô hình luồng và giao tiếp | Phân biệt ngữ nghĩa giao thức với hành vi API |
-| Dùng request-response cho chuỗi công việc rất dài | Giữ kết nối và worker trong thời gian dài | Trả job ID rồi xử lý nền khi phù hợp |
-| Gửi message và coi broker ack là nghiệp vụ đã hoàn tất | Client hiểu nhầm message đã được xử lý | Phân biệt accepted, delivered và processed |
-| Giả định message chỉ đến một lần | Hiệu ứng bị áp dụng trùng khi redelivery | Idempotency, deduplication và transaction phù hợp |
-| Tăng queue vô hạn khi consumer chậm | Độ trễ và bộ nhớ tăng liên tục | Backpressure, giới hạn queue và điều tiết tải |
-| Dùng wall clock để đo timeout | Đồng hồ nhảy có thể làm thời gian đo sai | Dùng monotonic clock trong tiến trình |
-| Dựa vào timestamp để chứng minh thứ tự nhân quả | Clock skew làm đảo thứ tự | Sequence number, Lamport/vector clock hoặc causal metadata |
-| Coi timeout là bằng chứng server đã chết | Có thể loại bỏ nhầm node chỉ đang chậm | Xem timeout là suspicion và dùng cơ chế membership/failure detection phù hợp |
-| Dùng lease mà không có fencing | Node giữ quyền cũ có thể tiếp tục ghi | Kiểm tra fencing token tại tài nguyên đích |
-| Đặt timeout độc lập ở mọi tầng | Tổng thời gian vượt deadline gốc | Truyền deadline hoặc remaining timeout |
-| Không quan sát queue age và tail latency | Không thấy backlog hoặc phần đuôi chậm | Theo dõi p95/p99, consumer lag và tuổi message |
+| Treating RPC like a local function call | Ignores timeouts, network errors, and ambiguous outcomes | Design errors and deadlines as part of the API |
+| Equating synchronous with blocking | Chooses the wrong threading and communication model | Separate protocol semantics from API behavior |
+| Using request-response for very long workflows | Holds connections and workers for extended periods | Return a job ID and process in the background when appropriate |
+| Treating broker ACK as business completion | Clients mistakenly assume the message was processed | Distinguish accepted, delivered, and processed |
+| Assuming messages arrive only once | Effects are duplicated upon redelivery | Use idempotency, deduplication, and appropriate transactions |
+| Growing queues unboundedly when consumers are slow | Latency and memory grow continuously | Use backpressure, bounded queues, and load shedding |
+| Using wall clock to measure timeouts | Clock jumps corrupt measured durations | Use a monotonic clock inside processes |
+| Relying on timestamps to prove causal order | Clock skew reverses apparent order | Use sequence numbers, Lamport/vector clocks, or causal metadata |
+| Treating timeouts as proof of server death | May wrongly remove nodes that are merely slow | Treat timeouts as suspicion and use proper membership/failure detection |
+| Using leases without fencing | Old authority holder can keep writing | Validate fencing tokens at the target resource |
+| Setting independent timeouts at every layer | Total duration exceeds the original deadline | Propagate deadlines or remaining timeouts |
+| Failing to monitor queue age and tail latency | Misses backlogs or slow tails | Monitor p95/p99, consumer lag, and message age |
 
-## 21. Quy trình thiết kế giao tiếp
+## 21. Communication Design Process
 
-Khi thiết kế một luồng giữa các dịch vụ, hãy trả lời:
+When designing an inter-service flow, answer:
 
-1. Bên gửi cần kết quả nghiệp vụ ngay hay chỉ cần xác nhận đã nhận yêu cầu?
-2. Giao tiếp là request-response, one-way, queue, pub/sub hay streaming?
-3. API gửi/nhận có blocking hay non-blocking? Luồng nào sẽ chờ?
-4. Message được lưu bền vững ở đâu và acknowledgment xác nhận giai đoạn nào?
-5. Hệ thống xử lý message trùng, mất, đến muộn và sai thứ tự ra sao?
-6. Deadline end-to-end là bao nhiêu và được truyền qua các tầng thế nào?
-7. Timeout chỉ dừng chờ ở client hay có cơ chế cancellation ở server?
-8. Thời gian nào cần wall clock, thời gian nào cần monotonic clock?
-9. Yêu cầu thứ tự là thứ tự nhận, thứ tự theo khóa hay thứ tự nhân quả?
-10. Metric, log và trace nào cho biết hệ thống đang chậm ở mạng, queue hay xử lý?
+1. Does the sender need the business result immediately or only acknowledgment of receipt?
+2. Is the communication request-response, one-way, queue, pub/sub, or streaming?
+3. Are the send/receive APIs blocking or non-blocking? Which threads will wait?
+4. Where are messages durably stored and which stage does an acknowledgment confirm?
+5. How does the system handle duplicate, lost, late, and out-of-order messages?
+6. What is the end-to-end deadline and how is it propagated across layers?
+7. Does a timeout only stop waiting on the client or trigger server-side cancellation?
+8. Which times require a wall clock and which require a monotonic clock?
+9. Are ordering requirements per arrival, per key, or causal?
+10. Which metrics, logs, and traces reveal whether slowness is in the network, queue, or processing?
 
-Các câu trả lời cần phù hợp với hợp đồng nghiệp vụ. Một API có thể đồng bộ ở bước tiếp nhận nhưng bất đồng bộ ở bước hoàn tất; một hệ thống có thể cần thứ tự theo từng đơn hàng nhưng không cần thứ tự toàn cục giữa mọi đơn hàng.
+Answers should align with the business contract. An API may be synchronous at intake yet asynchronous for completion; a system may require per-order ordering without needing global ordering across all orders.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-1. Giao tiếp đồng bộ và bất đồng bộ khác nhau thế nào về thời điểm bên gửi nhận kết quả?
-2. Blocking/non-blocking khác synchronous/asynchronous ở điểm nào?
-3. Vì sao RPC không có các bảo đảm giống lời gọi hàm cục bộ?
-4. Queue giúp hấp thụ tải như thế nào và vì sao queue không giải quyết quá tải kéo dài?
-5. Broker nhận message khác gì consumer xử lý xong message?
-6. Vì sao timeout không chứng minh server đã hỏng?
-7. Wall clock và monotonic clock nên được dùng cho mục đích nào?
-8. Clock skew khác clock drift như thế nào?
-9. Vì sao timestamp vật lý không đủ để chứng minh thứ tự nhân quả?
-10. Lamport clock bảo toàn thuộc tính nào và không cho biết điều gì?
-11. Lease có thể gặp vấn đề gì khi đồng hồ hoặc mạng chậm?
-12. Fencing token giúp ngăn node cũ ghi dữ liệu như thế nào?
-13. At-least-once delivery yêu cầu consumer thiết kế ra sao?
-14. Vì sao deadline end-to-end cần được truyền qua các tầng?
+1. How do synchronous and asynchronous communication differ regarding when the sender receives the result?
+2. How does blocking/non-blocking differ from synchronous/asynchronous?
+3. Why does RPC lack the same guarantees as a local function call?
+4. How do queues absorb load, and why do queues not solve sustained overload?
+5. How does broker message receipt differ from consumer processing completion?
+6. Why does a timeout not prove a server has failed?
+7. What purposes should wall clocks and monotonic clocks each be used for?
+8. How does clock skew differ from clock drift?
+9. Why are physical timestamps insufficient to prove causal order?
+10. Which property does a Lamport clock preserve, and what does it not indicate?
+11. What issues can leases face when clocks or networks are slow?
+12. How do fencing tokens prevent an old node from writing data?
+13. How does at-least-once delivery require consumers to be designed?
+14. Why must end-to-end deadlines be propagated across layers?
 
-**Gợi ý trả lời:** Đồng bộ thường chờ kết quả còn bất đồng bộ cho phép tiếp tục sau khi bàn giao; blocking/non-blocking nói về việc luồng có bị chặn trong lời gọi hay không; RPC chịu lỗi và độ trễ mạng; queue hấp thụ tải ngắn nhưng backlog vẫn tăng nếu tốc độ đến lâu dài vượt năng lực xử lý; broker ack có thể chỉ xác nhận đã nhận; timeout chỉ tạo nghi ngờ; wall clock dùng cho thời điểm lịch còn monotonic dùng đo thời lượng; skew là độ lệch còn drift là khác biệt tốc độ đồng hồ; timestamp không bảo toàn nhân quả; Lamport bảo toàn happens-before nhưng không chứng minh chiều ngược lại; lease có thể tạo hai node cùng nghĩ mình còn quyền; fencing token tăng đơn điệu và được kiểm tra tại storage; at-least-once cần idempotency/deduplication; deadline truyền qua các tầng ngăn mỗi tầng đặt lại ngân sách thời gian.
+**Answer hints:** Synchronous typically waits for the result while asynchronous allows continuing after handoff; blocking/non-blocking refers to whether the thread is suspended during the call; RPC suffers from network errors and latency; queues absorb short bursts yet backlogs still grow if arrival rate persistently exceeds capacity; broker ACK may confirm only receipt; timeouts only produce suspicion; wall clocks are for calendar timestamps while monotonic clocks measure durations; skew is offset while drift is clock rate difference; timestamps do not preserve causality; Lamport preserves happens-before but not the converse; leases can leave two nodes believing they hold authority; fencing tokens increase monotonically and are checked at storage; at-least-once requires idempotency/deduplication; propagating deadlines prevents each layer from resetting the time budget.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Giao tiếp đồng bộ phù hợp khi bên gọi cần kết quả trong cùng luồng nghiệp vụ; giao tiếp bất đồng bộ phù hợp khi công việc có thể được bàn giao và xử lý sau. Blocking và non-blocking mô tả hành vi của lời gọi, không đồng nghĩa hoàn toàn với hai kiểu giao tiếp trên. Trong hệ phân tán, độ trễ biến thiên, timeout và sự cố một phần khiến các giả định về thời gian phải được nêu rõ. Wall clock hữu ích cho timestamp, monotonic clock phù hợp để đo thời lượng, còn Lamport clock và vector clock giúp mô tả quan hệ nhân quả mà timestamp vật lý không thể bảo đảm. Thiết kế tốt cần xác định hợp đồng giao tiếp, deadline, thứ tự, acknowledgment, xử lý trùng lặp và telemetry để các thành phần phối hợp đáng tin cậy ngay cả khi mạng và máy chủ không phản hồi đúng thời điểm dự kiến.
+Synchronous communication fits when the caller needs a result within the same business flow; asynchronous communication fits when work can be handed off and processed later. Blocking and non-blocking describe call behavior and are not synonymous with the two communication styles above. In distributed systems, variable latency, timeouts, and partial failures require timing assumptions to be made explicit. Wall clocks are useful for timestamps, monotonic clocks are suited for measuring durations, and Lamport clocks and vector clocks help describe causal relationships that physical timestamps cannot guarantee. Sound designs specify communication contracts, deadlines, ordering, acknowledgments, duplicate handling, and telemetry so components coordinate reliably even when networks and servers fail to respond on schedule.

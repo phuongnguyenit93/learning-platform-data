@@ -1,77 +1,77 @@
-# Tách chính sách, cơ chế, dịch vụ và tác dụng phụ của task khi phát triển Gradle plugin
+# Separating Policy, Mechanism, Services, and Task Side Effects in Gradle Plugin Development
 
-Một Gradle plugin có thể bắt đầu bằng vài dòng `tasks.register("generateReport") { doLast { ... } }`. Nhưng khi task phải đọc file, áp quy tắc của tổ chức, dùng một công cụ bên ngoài, tạo output, tương thích build cache và chạy được trong CI, cách dồn mọi thứ vào một closure trở nên khó kiểm thử và khó bảo trì. Lỗi thường gặp là xử lý cả bốn việc trong cùng một chỗ: quyết định policy, tính dữ liệu, gọi hạ tầng và ghi trạng thái bên ngoài.
+A Gradle plugin might start with a few lines like `tasks.register("generateReport") { doLast { ... } }`. However, once the task must read files, enforce organizational rules, invoke an external tool, produce outputs, stay compatible with the build cache, and run reliably in CI, cramming everything into one closure becomes hard to test and maintain. A common mistake is handling all four concerns in the same place: deciding policy, computing data, invoking infrastructure, and mutating external state.
 
-Bài Knowledge này thuộc nhóm **Phát triển plugin** của **Build Tool Gradle**, với đề mục **“Tách chính sách, cơ chế, dịch vụ và tác dụng phụ của task”**. Mục tiêu là thiết kế một plugin theo các ranh giới trách nhiệm có thể kiểm chứng, không chỉ thay một `doLast` dài bằng một class dài.
+This Knowledge article belongs to the **Plugin Development** group of **Build Tool Gradle**, under the topic **"Separating Policy, Mechanism, Services, and Task Side Effects"**. The goal is to design a plugin along testable responsibility boundaries, rather than merely turning one long `doLast` into one long class.
 
-Bốn khái niệm cốt lõi:
+Four core concepts:
 
-1. **Chính sách (policy):** Điều tổ chức hoặc người dùng muốn — prefix, target Java, tiêu chuẩn định dạng, nguồn input, output convention, giá trị nào được override.
-2. **Cơ chế (mechanism):** Quy tắc biến input thành kết quả. Một hàm thuần như `render("Policy", "delta")` trả `"Policy: delta"` không cần Gradle, filesystem hay network.
-3. **Dịch vụ (services):** Năng lực hạ tầng do Gradle quản lý, ví dụ `FileSystemOperations`, `ExecOperations`, `WorkerExecutor`, `ProviderFactory`, `ObjectFactory` và `BuildService`.
-4. **Tác dụng phụ (side effects):** Đọc/ghi file, spawn process, gửi network request, publish artifact, cập nhật trạng thái bên ngoài. Với task tạo file, công việc thực tế diễn ra trong **execution phase**, thường qua `@TaskAction`, dựa trên input/output properties đã khai báo.
+1. **Policy:** What the organization or user wants — prefix, Java target, formatting standard, input source, output convention, and which values can be overridden.
+2. **Mechanism:** The rules transforming inputs into results. A pure function like `render("Policy", "delta")` returning `"Policy: delta"` needs no Gradle, filesystem, or network.
+3. **Services:** Infrastructure capabilities managed by Gradle, such as `FileSystemOperations`, `ExecOperations`, `WorkerExecutor`, `ProviderFactory`, `ObjectFactory`, and `BuildService`.
+4. **Side effects:** Reading/writing files, spawning processes, sending network requests, publishing artifacts, updating external state. For a file-producing task, actual work happens during the **execution phase**, typically inside `@TaskAction`, based on declared input/output properties.
 
-Kết quả thực hành là một **binary Gradle plugin viết bằng Java 17**, được build trong included build `build-logic`. Plugin tạo báo cáo từ một file text. Chính sách nằm trong typed extension; mechanism là Java 17 record; task inject `FileSystemOperations` và ghi output duy nhất trong action; plugin `apply(Project)` chỉ đăng ký và nối các Provider. Bài có Groovy/Kotlin DSL, cách chạy `javac`/`java`, stdout, bài kiểm tra cache và cách tránh side effects nguy hiểm.
+The hands-on deliverable is a **binary Gradle plugin written in Java 17**, built inside an included build `build-logic`. The plugin generates a report from a text file. Policy lives in a typed extension; mechanism is a Java 17 record; the task injects `FileSystemOperations` and writes the single output inside its action; `Plugin.apply(Project)` only registers and wires Providers. The article covers Groovy/Kotlin DSL, running `javac`/`java`, stdout, cache verification, and avoiding dangerous side effects.
 
-## 1. Phân biệt bốn phần bằng trách nhiệm
+## 1. Distinguishing the four parts by responsibility
 
-| Phần | Câu hỏi chính | Nơi thường đặt | Có được gây tác dụng phụ khi cấu hình? |
+| Part | Core question | Where it normally lives | Allowed to cause side effects during configuration? |
 | --- | --- | --- | --- |
-| **Policy** | Muốn điều gì? Giới hạn/ngoại lệ nào? | Extension, conventions, settings policy | Không |
-| **Mechanism** | Dữ liệu biến đổi theo thuật toán nào? | Hàm/class thuần, parser, formatter | Không |
-| **Services** | Năng lực filesystem/process/worker đến từ đâu? | Gradle-injected services | Chỉ inject chưa tạo side effect |
-| **Side effects** | Khi nào đọc/ghi/call/publish? | Typed task action, worker action hoặc task chuyên trách | Có, đúng lifecycle và scope |
+| **Policy** | What is desired? What limits/exceptions apply? | Extensions, conventions, settings policies | No |
+| **Mechanism** | By what algorithm is data transformed? | Pure functions/classes, parsers, formatters | No |
+| **Services** | Where do filesystem/process/worker capabilities come from? | Gradle-injected services | Injection alone causes no side effect |
+| **Side effects** | When to read/write/call/publish? | Typed task actions, worker actions, or dedicated tasks | Yes, in the right lifecycle and scope |
 
-Luồng thiết kế:
+Design flow:
 
 ```mermaid
 flowchart TD
-    U["Consumer build.gradle: chọn policy"] --> P["Plugin.apply: tạo extension, khai báo defaults"]
-    P --> W["Nối Providers vào typed task inputs"]
-    W --> X["@TaskAction được Gradle lên lịch"]
-    X --> M["Mechanism: xử lý dữ liệu thuần"]
-    X --> S["Injected service: thao tác filesystem/process"]
-    M --> O["Generated output có đường dẫn được khai báo"]
+    U["Consumer build.gradle: chooses policy"] --> P["Plugin.apply: creates extension, declares defaults"]
+    P --> W["Wires Providers into typed task inputs"]
+    W --> X["@TaskAction scheduled by Gradle"]
+    X --> M["Mechanism: pure data processing"]
+    X --> S["Injected service: filesystem/process operations"]
+    M --> O["Generated output at declared path"]
     S --> O
 ```
 
-**Không bắt buộc một task phải có đúng bốn class.** Đây là bốn mối quan tâm, không phải khuôn tạo file. Với task chỉ in chuỗi chào, một `tasks.register` là đủ; với plugin dùng trong hàng chục modules hoặc có custom task phức tạp, việc tách sẽ đem lại lợi ích rõ rệt.
+**A task does not strictly have to consist of four separate classes.** These are four concerns, not a rigid file template. For a task that only prints a greeting string, a single `tasks.register` suffices; for plugins shared across dozens of modules or containing complex custom tasks, separating them yields clear benefits.
 
-### Định nghĩa tốt hơn bằng sự thay đổi
+### Defining quality by ease of change
 
-- Nếu đổi **prefix** từ `Policy` sang `Audit` mà không sửa thuật toán đọc/ghi: policy đã tách.
-- Nếu đổi dấu phân cách `:` sang ` - ` mà không sửa Gradle extension: mechanism đã tách.
-- Nếu chuyển từ copy file sang gọi một CLI mà không bắt code thuần hiểu đường dẫn executable: service boundary đã rõ.
-- Nếu chạy `./gradlew help` không tạo report vì task chưa được yêu cầu: side effect đã đặt đúng execution boundary.
+- If changing the **prefix** from `Policy` to `Audit` requires no edits to read/write logic: policy is separated.
+- If changing the separator from `:` to ` - ` requires no edits to the Gradle extension: mechanism is separated.
+- If switching from copying a file to invoking a CLI requires no pure code to know the executable path: the service boundary is clean.
+- If running `./gradlew help` generates no report because the task was not requested: side effects sit at the proper execution boundary.
 
-## 2. Configuration phase khác execution phase
+## 2. Configuration phase vs. execution phase
 
-Gradle khởi động build, đánh giá settings rồi cấu hình project/task model trước khi thực thi task graph. Trong **configuration phase**, plugin nên đăng ký tasks, khai báo inputs/outputs, đặt defaults và nối Providers. Trong **execution phase**, Gradle quyết định task actions có chạy hay bị bỏ qua do UP-TO-DATE/FROM-CACHE hoặc điều kiện khác.
+Gradle starts a build, evaluates settings, and configures the project/task model before executing the task graph. During the **configuration phase**, plugins should register tasks, declare inputs/outputs, set defaults, and wire Providers. During the **execution phase**, Gradle decides whether task actions execute or are skipped via `UP-TO-DATE`/`FROM-CACHE` or other conditions.
 
-Ví dụ sai, đặt trong `build.gradle`:
+Bad example placed directly in `build.gradle`:
 
 ```groovy
-// Anti-pattern: thao tác file ngay khi evaluate build script.
+// Anti-pattern: mutating files while evaluating the build script.
 def source = file('src/report/input.txt').text
 def rendered = 'Policy: ' + source.trim()
 file('build/generated/report/report.txt').text = rendered
 ```
 
-Đoạn đó có thể đọc/ghi file ngay cả khi chỉ chạy:
+That snippet reads/writes files even when running only:
 
 ```bash
 ./gradlew help
 ```
 
-Những vấn đề:
+Problems:
 
-- Không có một task với `@InputFile`/`@OutputFile` để Gradle fingerprint I/O.
-- Configuration cache khó tái sử dụng an toàn khi configuration code gây side effects.
-- IDE sync có thể làm thay files trong workspace ngoài ý muốn.
-- Build fail vì input file thiếu dù task đó không hề được yêu cầu.
-- Không thể phân biệt task UP-TO-DATE với việc script đã bí mật chạy trước task graph.
+- No task with `@InputFile`/`@OutputFile` for Gradle to fingerprint I/O.
+- Configuration cache cannot safely be reused when configuration code causes side effects.
+- IDE sync can unintentionally mutate workspace files.
+- Build fails if the input file is missing even when that task was never requested.
+- Impossible to distinguish an `UP-TO-DATE` task from a script secretly executing ahead of the task graph.
 
-Mô hình tốt hơn:
+Better model:
 
 ```text
 CONFIGURATION
@@ -94,11 +94,11 @@ EXECUTION
         write report.txt
 ```
 
-`@TaskAction` không có nghĩa action **chắc chắn chạy mỗi invocation**. Nếu Gradle đánh giá task UP-TO-DATE hoặc phục hồi output từ cache, action có thể không chạy; đây là behavior mong muốn của một deterministic file generator.
+`@TaskAction` does not mean the action **definitely runs on every invocation**. If Gradle evaluates the task as `UP-TO-DATE` or restores outputs from cache, the action is skipped; that is the desired behavior of a deterministic file generator.
 
-## 3. Chính sách: cấu hình cái gì, không tự làm việc đó
+## 3. Policy: configuring what should happen, not doing it itself
 
-Trong plugin, một policy có thể gồm:
+In a plugin, a policy might include:
 
 ```text
 reportPolicy.prefix       = "Policy"
@@ -108,7 +108,7 @@ output encoding          = UTF-8
 report line ending       = LF
 ```
 
-Những dòng này mô tả **hợp đồng** chứ không yêu cầu mở file ngay. Một plugin có thể cung cấp extension với managed properties:
+These lines describe a **contract**, not a request to open files immediately. A plugin can expose an extension with managed properties:
 
 ```java
 public abstract class ReportPolicyExtension {
@@ -117,7 +117,7 @@ public abstract class ReportPolicyExtension {
 }
 ```
 
-Đây là snippet về ý tưởng; bản Java đầy đủ có package/import ở lab. Một module consumer chọn:
+This is a conceptual snippet; the full Java source with package/imports is in the lab. A consumer module chooses:
 
 ```groovy
 reportPolicy {
@@ -126,36 +126,36 @@ reportPolicy {
 }
 ```
 
-Ở đó chưa có việc ghi output. Thay `prefix` chỉ là thay **giá trị input** đi tới task.
+Nothing is written to disk here. Changing `prefix` merely changes the **input value** flowing to the task.
 
-### Convention không tự là enforcement
+### Convention alone is not enforcement
 
-- `property.convention(valueOrProvider)`: cung cấp default nếu consumer chưa set explicit value.
-- `property.set(valueOrProvider)`: thiết lập value hoặc Provider cụ thể.
-- `property.get()`: lấy giá trị, tốt nhất thực hiện khi thật sự cần, không đọc tất cả quá sớm.
-- `finalizeValue()`/`disallowChanges()`: quản lý vòng đời và khả năng đổi property trong những policy yêu cầu, nhưng không nên khóa mọi API vô cớ.
+- `property.convention(valueOrProvider)`: supplies a default when the consumer has not set an explicit value.
+- `property.set(valueOrProvider)`: sets a concrete value or Provider.
+- `property.get()`: retrieves the value, best done only when genuinely needed rather than reading everything prematurely.
+- `finalizeValue()`/`disallowChanges()`: manages lifecycle and mutability of properties under policies that demand it, though APIs should not be locked needlessly.
 
-Nếu tổ chức có quy định bắt buộc Java 17, việc plugin đặt convention Java 17 **không tự bảo đảm** mọi module không thể override. Enforcement cần tests/validation và cách xét ngoại lệ. Policy có chủ sở hữu, phạm vi áp dụng và điều kiện thay đổi; không chỉ là một string default.
+If an organization mandates Java 17, having a plugin set a Java 17 convention **does not guarantee** modules cannot override it. Enforcement requires tests/validation and an exception-handling process. Policy has an owner, an application scope, and conditions for change—not just a default string.
 
-### Chính sách ở đúng scope
+### Policy in the right scope
 
-- Project-specific report settings: extension của `Plugin<Project>`.
-- Plugin resolution repositories: `pluginManagement` trong settings.
-- External dependency repositories: `dependencyResolutionManagement` trong settings.
+- Project-specific report settings: extension on `Plugin<Project>`.
+- Plugin resolution repositories: `pluginManagement` in settings.
+- External dependency repositories: `dependencyResolutionManagement` in settings.
 - Gradle distribution: Wrapper.
-- Java compiler version của Java modules: Java toolchain/compile task conventions.
+- Java compiler version for Java modules: Java toolchain/compile task conventions.
 
-Đừng mang settings-level policy vào một Project plugin rồi mong sửa được settings đã được evaluate.
+Do not put settings-level policy inside a Project plugin expecting to modify settings that have already been evaluated.
 
-## 4. Cơ chế: thuần để dễ kiểm thử và tái sử dụng
+## 4. Mechanism: pure for easy testing and reuse
 
-Một mechanism phù hợp bài lab nhận **hai chuỗi**:
+A suitable mechanism for this lab takes **two strings**:
 
 ```text
 render(prefix, input) -> output String
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public record ReportText(String prefix, String content) {
@@ -165,42 +165,42 @@ public record ReportText(String prefix, String content) {
 }
 ```
 
-Đây là snippet cơ chế, chưa có validation/package; mã hoàn chỉnh được đưa ở mục 11. `record` là Java feature phù hợp Java 17.
+This is a mechanism snippet without validation/package; complete code is given in section 11. `record` is a Java feature valid in Java 17.
 
-Một mechanism tốt:
+A good mechanism:
 
-1. Nhận mọi dữ liệu có ảnh hưởng tới kết quả qua parameters.
-2. Không gọi `project.getExtensions()` hoặc Gradle task model.
-3. Không đọc `System.getenv()`, current clock hoặc static global state nếu chúng không được chuyển thành inputs rõ.
-4. Không ghi filesystem, không mở network, không tự spawn process.
-5. Kết quả ổn định với cùng inputs.
-6. Ném exception có ý nghĩa khi input sai.
-7. Được test bằng JUnit hoặc Java main độc lập với Gradle.
+1. Receives all data affecting the result via parameters.
+2. Never calls `project.getExtensions()` or the Gradle task model.
+3. Never reads `System.getenv()`, current clock, or static global state unless passed explicitly as inputs.
+4. Never writes to the filesystem, opens network connections, or spawns processes.
+5. Produces stable results for identical inputs.
+6. Throws meaningful exceptions on invalid inputs.
+7. Can be tested with JUnit or a standalone Java `main` independently of Gradle.
 
-**Không nhất thiết mọi helper đều thuần.** Parser cần streaming input, compiler phải đọc source files và generator rất lớn có thể viết trực tiếp để tránh dùng hàng GB RAM. Khi đó vẫn nên tách một phần thuật toán/validation thuần khỏi adapter I/O khi có giá trị, thay vì gọi một helper gây side effect là “pure”.
+**Not every helper can be pure.** Parsers needing streaming input, compilers reading source files, and very large generators may write directly to avoid consuming gigabytes of RAM. Even then, extract pure algorithm/validation parts from the I/O adapter where valuable, rather than labeling a side-effecting helper "pure".
 
-## 5. Dịch vụ: sử dụng Gradle-managed capability
+## 5. Services: using Gradle-managed capabilities
 
-| Service/API | Vai trò | Chú ý |
+| Service/API | Role | Notes |
 | --- | --- | --- |
-| `FileSystemOperations` | Copy, sync, delete files và directories | Chỉ thao tác trong phạm vi task sở hữu, đặc biệt với sync/delete. |
-| `ExecOperations` | Chạy executable/process ngoài, kể cả Java process | Cần policy executable/version/args/env/exit code. |
-| `WorkerExecutor` | WorkAction có isolation/parallelism | WorkerParameters phải mô hình hóa input độc lập, không capture Project. |
-| `ObjectFactory` | Tạo managed types/properties/objects | Dùng cho extension/task model. |
-| `ProviderFactory` | Lazy Gradle/environment/system properties | Input tracking/lazy values theo lifecycle. |
-| `ArchiveOperations` | Đọc/extract ZIP/TAR archives | Không thay một archive task producer. |
-| `BuildService` | Quản lý tài nguyên/state chia sẻ có giới hạn | Cần thread safety, registration và lifecycle thích hợp. |
+| `FileSystemOperations` | Copy, sync, delete files and directories | Operate only within task-owned scopes, especially for `sync`/`delete`. |
+| `ExecOperations` | Run external executables/processes, including Java processes | Needs executable/version/args/env/exit-code policies. |
+| `WorkerExecutor` | Isolated/parallel `WorkAction` execution | `WorkerParameters` must model inputs independently without capturing `Project`. |
+| `ObjectFactory` | Create managed types/properties/objects | Used for extension/task models. |
+| `ProviderFactory` | Lazy Gradle/environment/system properties | Lifecycle-safe input tracking/lazy values. |
+| `ArchiveOperations` | Read/extract ZIP/TAR archives | Does not replace an archive-producing task. |
+| `BuildService` | Manage bounded shared resources/state | Needs thread safety, registration, and proper lifecycle. |
 
-Gradle hỗ trợ **service injection**:
+Gradle supports **service injection**:
 
 ```java
 @Inject
 protected abstract FileSystemOperations getFileSystemOperations();
 ```
 
-Đây là một getter có annotation `javax.inject.Inject` trong abstract task do Gradle khởi tạo. **Bạn không tự `new FileSystemOperations()`** và không nên dùng static singleton giữ `Project` để các task chia sẻ state.
+This is an abstract task getter annotated with `javax.inject.Inject`, instantiated by Gradle. **You never call `new FileSystemOperations()`** and should not use static singletons holding `Project` to share state across tasks.
 
-Chỉ khi task action thực sự gọi:
+Only when the task action actually calls:
 
 ```java
 getFileSystemOperations().sync(spec -> {
@@ -209,32 +209,32 @@ getFileSystemOperations().sync(spec -> {
 });
 ```
 
-thì việc đồng bộ file mới diễn ra. **Inject service khác với gây side effect.**
+does file synchronization occur. **Injecting a service is different from causing a side effect.**
 
-Một service có thể giúp I/O đúng lifecycle, nhưng **không thay thế annotations**. Nếu task không khai báo input/output file, Gradle vẫn không có contract đầy đủ để đánh giá caching.
+Services help put I/O in the right lifecycle, yet **do not replace annotations**. If a task omits declaring input/output files, Gradle still lacks the full contract needed for caching.
 
-## 6. Side effects: hoạt động thực tế phải có ownership
+## 6. Side effects: real work must have clear ownership
 
-Một task có thể đọc/ghi file, gọi process, gửi HTTP, publish artifact hoặc cập nhật trạng thái bên ngoài. Cần phân biệt:
+A task may read/write files, spawn processes, send HTTP requests, publish artifacts, or update external state. Distinguish:
 
-| Tác vụ | Side effect | Có nên cache theo output file không? |
+| Task | Side effect | Should it be cached by output files? |
 | --- | --- | --- |
-| Sinh report deterministic | Ghi files dưới `build/generated` | Có thể, nếu mọi inputs/outputs được khai báo. |
-| Chạy code generator | Ghi generated sources | Có thể, nếu tool/version/inputs ổn định. |
-| Chạy scanner | Đọc source, tạo report và status | Tùy semantics; cần theo dõi inputs và outputs đúng. |
-| Publish Maven artifact | Đẩy file tới repository | Không gắn `@CacheableTask` theo phản xạ; side effect ngoài build. |
-| Deploy | Đổi trạng thái server | Cần idempotency/retry/credentials riêng. |
-| Gửi notification | HTTP request | Không thể coi việc gửi đã xảy ra chỉ vì output từ cache. |
+| Generate deterministic report | Writes files under `build/generated` | Yes, if all inputs/outputs are declared. |
+| Run code generator | Writes generated sources | Yes, if tool/version/inputs are stable. |
+| Run scanner | Reads sources, creates report and status | Depends on semantics; must track inputs and outputs properly. |
+| Publish Maven artifact | Pushes files to repository | Do not attach `@CacheableTask` reflexively; external side effect. |
+| Deploy | Mutates server state | Needs dedicated idempotency/retry/credentials handling. |
+| Send notification | HTTP request | Cannot treat sending as having happened just from a cached output. |
 
-**Tác dụng phụ không phải lúc nào cũng xấu.** Build tool tồn tại để biến inputs thành outputs. Vấn đề là side effect không được khai báo, chạy sai giai đoạn, ghi ngoài phạm vi cho phép hoặc bị vô hiệu hóa không chủ đích bởi cache.
+**Side effects are not inherently bad.** Build tools exist to transform inputs into outputs. Problems arise when side effects go undeclared, run in the wrong phase, write outside permitted bounds, or get unintentionally skipped by caching.
 
-### Vì sao `sync` cần đặc biệt cẩn thận?
+### Why does `sync` require special care?
 
-`FileSystemOperations.sync` đồng bộ destination theo tập files nguồn và có thể **xóa entries đích không nằm trong nguồn**. Chỉ dùng nó cho **directory output riêng do task sở hữu**, ví dụ `build/generated/report`. Không sync vào `src/`, root repository, home directory hoặc một output folder dùng chung của nhiều task.
+`FileSystemOperations.sync` synchronizes the destination to match the source files and can **delete destination entries not present in the source**. Use it only for **an exclusive output directory owned by the task**, such as `build/generated/report`. Never `sync` into `src/`, the repository root, the home directory, or an output folder shared across multiple tasks.
 
-## 7. Thiết kế task contract trước khi viết @TaskAction
+## 7. Designing the task contract before writing @TaskAction
 
-Task của lab sẽ có:
+The lab's task will have:
 
 ```text
 INPUTS
@@ -250,21 +250,21 @@ INFRASTRUCTURE
   FileSystemOperations                   @Inject
 ```
 
-Annotations quan trọng:
+Key annotations:
 
-- `@Input` cho giá trị đơn giản như `String`/`boolean`.
-- `@InputFile` cho một file đầu vào, snapshot được nội dung.
-- `@InputFiles`/`@InputDirectory` cho tập file hoặc directory input.
-- `@OutputFile`/`@OutputDirectory` cho outputs thực sự do task tạo.
-- `@PathSensitive` để xác định cách path của file input ảnh hưởng cache key.
-- `@CacheableTask` đánh dấu task type **cho phép cache outputs** khi behavior phù hợp.
-- `@TaskAction` đánh dấu phương thức thực thi.
+- `@Input` for simple values like `String`/`boolean`.
+- `@InputFile` for a single input file whose contents are snapshotted.
+- `@InputFiles`/`@InputDirectory` for collections of files or input directories.
+- `@OutputFile`/`@OutputDirectory` for actual outputs produced by the task.
+- `@PathSensitive` to specify how an input file's path affects the cache key.
+- `@CacheableTask` marks a task type as **eligible for output caching** when its behavior fits.
+- `@TaskAction` marks the execution method.
 
-**Đừng chỉ khai báo `@Input String` chứa đường dẫn file** nếu nội dung file mới là dữ liệu ảnh hưởng output; Gradle có thể chỉ thấy path string không đổi khi file content đổi.
+**Do not declare `@Input String` holding a file path** when file contents actually determine the output; Gradle would see an unchanged path string even when the file contents changed.
 
-### PathSensitivity được chọn theo behavior
+### Choosing PathSensitivity based on behavior
 
-Ở lab, task luôn đổi tên file input thành `source.txt` trong output và mechanism không biết tên file gốc. Vì vậy có thể dùng:
+In the lab, the task always renames the input file to `source.txt` in the output, and the mechanism does not inspect the original filename. Hence we can use:
 
 ```java
 @InputFile
@@ -272,22 +272,22 @@ Annotations quan trọng:
 public abstract RegularFileProperty getSourceFile();
 ```
 
-`NONE` để Gradle tập trung vào nội dung file, không dùng đường dẫn làm fingerprint. Nếu đổi task để copy file với **tên gốc** hoặc nhúng tên file vào report, `NONE` có thể không còn đúng — dùng `NAME_ONLY` hoặc khai báo tên như `@Input`. Với directory trees, `RELATIVE` thường là lựa chọn hợp lý vì các paths con có thể ảnh hưởng generated layout.
+`NONE` tells Gradle to focus on file contents without putting the path into the fingerprint. If you changed the task to copy the file under its **original name** or embed the filename in the report, `NONE` would no longer be accurate—use `NAME_ONLY` or declare the name as an `@Input`. For directory trees, `RELATIVE` is usually suitable because relative subpaths can affect generated layout.
 
-Một task có đủ annotations vẫn phải **có đầu ra deterministic** mới đáng cache. Hidden network responses, current time hoặc OS locale vẫn làm kết quả sai nếu không được mô hình hóa.
+Even with full annotations, a task must still **produce deterministic outputs** to be safely cacheable. Hidden network calls, current timestamps, or OS locale can still corrupt results if unmodeled.
 
-## 8. Phân vai giữa extension, task type, mechanism và plugin
+## 8. Dividing roles across extension, task type, mechanism, and plugin
 
-Ta sẽ có bốn Java classes:
+We will have four Java classes:
 
-| File | Mục tiêu | Gradle-aware? | Có I/O? |
+| File | Purpose | Gradle-aware? | Performs I/O? |
 | --- | --- | --- | --- |
-| `ReportPolicyExtension.java` | API cấu hình policy: prefix/sourceFile | Có, Property APIs | Không |
-| `ReportText.java` | Thuần: render text | Không | Không |
-| `GenerateReportTask.java` | Typed inputs/outputs, inject service, task action | Có | Có, trong action |
-| `ReportPlugin.java` | Compose: create extension/register task/wire Providers | Có | Không ghi file |
+| `ReportPolicyExtension.java` | Policy config API: `prefix`/`sourceFile` | Yes, Property APIs | No |
+| `ReportText.java` | Pure: text rendering | No | No |
+| `GenerateReportTask.java` | Typed inputs/outputs, injected service, task action | Yes | Yes, inside action |
+| `ReportPlugin.java` | Composition: create extension/register task/wire Providers | Yes | Writes no files |
 
-Sơ đồ data flow:
+Data flow diagram:
 
 ```mermaid
 flowchart LR
@@ -299,19 +299,19 @@ flowchart LR
     S --> O["source.txt"]
 ```
 
-Phạm vi tách biệt có thể được kiểm chứng: `ReportText` chạy được bằng `javac`/`java` không cần Gradle, trong khi plugin/task classes phải được biên dịch với Gradle API.
+Separation can be verified directly: `ReportText` runs via `javac`/`java` without Gradle, while plugin/task classes must be compiled against the Gradle API.
 
-## 9. Lab: Java 17 binary plugin trong included build
+## 9. Lab: Java 17 binary plugin in an included build
 
-### Điều kiện
+### Prerequisites
 
-- Gradle Wrapper **8.10.2** hoặc bản tương thích.
-- JDK **17** sẵn có cho Gradle daemon và Java compiler/toolchain. Vì plugin code chứa Java 17 record, Gradle phải chạy trên JVM đủ mới để load plugin class.
-- Không cần Maven Central hay thư viện ngoài: `java-gradle-plugin` là core Gradle plugin.
-- Filesystem writable ở thư mục build outputs.
-- Dùng Wrapper đã commit trên CI; không tạo `gradle-wrapper.jar` bằng tay.
+- Gradle Wrapper **8.10.2** or a compatible version.
+- JDK **17** available for the Gradle daemon and Java compiler/toolchain. Because the plugin code uses a Java 17 `record`, Gradle must run on a new enough JVM to load the plugin class.
+- No Maven Central or external libraries needed: `java-gradle-plugin` is a core Gradle plugin.
+- Writable filesystem for build outputs.
+- Use the committed Wrapper on CI; never hand-craft `gradle-wrapper.jar`.
 
-### Cây thư mục
+### Directory tree
 
 ```text
 policy-mechanism-lab/
@@ -340,7 +340,7 @@ policy-mechanism-lab/
                         └── ReportPlugin.java
 ```
 
-`build-logic` là **independent included build**, không phải subproject thường `:build-logic`. Nó có settings, compilation và plugin registration riêng.
+`build-logic` is an **independent included build**, not a regular subproject `:build-logic`. It has its own settings, compilation, and plugin registration.
 
 ### 9.1. Root settings.gradle
 
@@ -352,7 +352,7 @@ pluginManagement {
 rootProject.name = 'policy-mechanism-lab'
 ```
 
-`pluginManagement.includeBuild` cho root `plugins {}` resolve plugin ID từ included build. Đừng khai báo `include ':build-logic'` rồi nghĩ đó là cùng một cơ chế.
+`pluginManagement.includeBuild` lets root `plugins {}` resolve the plugin ID from the included build. Do not write `include ':build-logic'` thinking it is the same mechanism.
 
 ### 9.2. Root build.gradle
 
@@ -369,7 +369,7 @@ reportPolicy {
 }
 ```
 
-Chỉ có **cấu hình policy**. Không đọc input hay ghi output trong script. `ReportPlugin` sẽ tạo task `generateReport`.
+Contains **policy configuration only**. Does not read inputs or write outputs in the script. `ReportPlugin` creates the `generateReport` task.
 
 ### 9.3. src/report/input.txt
 
@@ -377,7 +377,7 @@ Chỉ có **cấu hình policy**. Không đọc input hay ghi output trong scrip
 delta
 ```
 
-Lưu bằng UTF-8; newline cuối file không ảnh hưởng nội dung report vì mechanism dùng `strip()`. Bản copy `source.txt` giữ nguyên bytes của input.
+Save as UTF-8; trailing newlines do not alter report content because the mechanism calls `strip()`. The `source.txt` copy preserves the input's exact bytes.
 
 ### 9.4. build-logic/settings.gradle
 
@@ -413,11 +413,11 @@ gradlePlugin {
 }
 ```
 
-`java-gradle-plugin` giúp build binary plugin, cung cấp Gradle API classpath/descriptor registration và DSL `gradlePlugin`. `implementationClass` cần khớp Java package. Nếu plugin dùng thư viện ngoài, thêm repositories/dependencies tại **build-logic**, vì included build không tự kế thừa repository/catal​og của root.
+`java-gradle-plugin` builds the binary plugin and provides the Gradle API classpath/descriptor registration and `gradlePlugin` DSL. `implementationClass` must match the Java package. If the plugin uses external libraries, add repositories/dependencies in **`build-logic`**, since an included build does not automatically inherit root's repositories/catalog.
 
-### 9.6. Chính sách: ReportPolicyExtension.java
+### 9.6. Policy: ReportPolicyExtension.java
 
-Đường dẫn: `build-logic/src/main/java/demo/buildlogic/ReportPolicyExtension.java`.
+Path: `build-logic/src/main/java/demo/buildlogic/ReportPolicyExtension.java`.
 
 ```java
 package demo.buildlogic;
@@ -431,11 +431,11 @@ public abstract class ReportPolicyExtension {
 }
 ```
 
-Gradle có thể tạo managed abstract extension qua `extensions.create`. Extension này không tự làm filesystem I/O, không biết `build/generated/report` và không quyết định lúc nào task chạy. Nó mô tả **điểm tùy biến** cho consumer.
+Gradle creates a managed abstract extension via `extensions.create`. This extension performs no filesystem I/O, knows nothing about `build/generated/report`, and does not decide when the task runs. It describes the **customization points** for consumers.
 
-### 9.7. Cơ chế: ReportText.java
+### 9.7. Mechanism: ReportText.java
 
-Đường dẫn: `build-logic/src/main/java/demo/buildlogic/ReportText.java`.
+Path: `build-logic/src/main/java/demo/buildlogic/ReportText.java`.
 
 ```java
 package demo.buildlogic;
@@ -467,19 +467,19 @@ public record ReportText(String prefix, String content) {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `record` chứng minh đây là Java 17+ source.
-- `render()` không import `org.gradle.*`.
-- Không đọc `Project`, `Task`, `System.getenv()`, filesystem, clock hoặc network.
-- Logic validation cho null/blank values ở core.
-- `main` chỉ là entry point minh họa để chạy Java độc lập; khi production có thể thay bằng JUnit tests.
+- `record` demonstrates Java 17+ source.
+- `render()` does not import `org.gradle.*`.
+- Does not read `Project`, `Task`, `System.getenv()`, filesystem, clock, or network.
+- Validation logic for null/blank values lives in the core.
+- `main` is only an illustrative entry point for standalone Java execution; in production this can be replaced by JUnit tests.
 
-Nếu đổi dấu phân cách từ `": "` thành `" - "`, chỉ sửa `ReportText.render()`, không thay interface của Gradle service.
+To change the separator from `": "` to `" - "`, edit only `ReportText.render()`, without changing any Gradle service interface.
 
 ### 9.8. Typed task: GenerateReportTask.java
 
-Đường dẫn: `build-logic/src/main/java/demo/buildlogic/GenerateReportTask.java`.
+Path: `build-logic/src/main/java/demo/buildlogic/GenerateReportTask.java`.
 
 ```java
 package demo.buildlogic;
@@ -535,8 +535,8 @@ public abstract class GenerateReportTask extends DefaultTask {
 
         Files.createDirectories(output);
 
-        // Destination chỉ là output riêng của task.
-        // Input filename được chuẩn hóa thành source.txt.
+        // Destination is solely this task's exclusive output.
+        // Input filename is normalized to source.txt.
         getFileSystemOperations().sync(spec -> {
             spec.from(source);
             spec.into(output.toFile());
@@ -552,44 +552,44 @@ public abstract class GenerateReportTask extends DefaultTask {
 }
 ```
 
-Hãy phân tích theo lớp:
+Let us examine it layer by layer:
 
 **Task model:**
 
-- `@Input Property<String> prefix`: policy value được Gradle theo dõi.
-- `@InputFile RegularFileProperty sourceFile`: nội dung file được snapshot.
-- `@PathSensitive(NONE)`: tên/đường dẫn nguồn không được đưa vào output semantics vì bản sao luôn đổi tên thành `source.txt` và report chỉ đọc content.
-- `@OutputDirectory outputDirectory`: task sở hữu toàn bộ directory output.
-- `@CacheableTask`: cho phép tham gia build cache khi full contract deterministic.
+- `@Input Property<String> prefix`: policy value tracked by Gradle.
+- `@InputFile RegularFileProperty sourceFile`: file contents are snapshotted.
+- `@PathSensitive(NONE)`: source filename/path is excluded from output semantics since the copy is always renamed to `source.txt` and the report reads only contents.
+- `@OutputDirectory outputDirectory`: the task owns the entire output directory.
+- `@CacheableTask`: allows participation in the build cache when the full contract is deterministic.
 
 **Services:**
 
-- `@Inject FileSystemOperations` cho thao tác copy/sync do Gradle quản lý.
-- Không tạo service bằng `new`.
-- Service getter chỉ được gọi từ action.
+- `@Inject FileSystemOperations` for Gradle-managed copy/sync operations.
+- Never instantiate the service with `new`.
+- The service getter is called only from the action.
 
 **Mechanism:**
 
-- `new ReportText(prefix, content).render()` xử lý chuỗi, không biết Gradle.
+- `new ReportText(prefix, content).render()` handles string formatting without knowing Gradle.
 
 **Side effects:**
 
-- `Files.readString` đọc declared input khi action chạy.
-- `FileSystemOperations.sync` đồng bộ output directory.
-- `Files.writeString` tạo `report.txt` bằng UTF-8, LF cố định.
-- Không có lời gọi `project.getExtensions()` hoặc mutable Gradle Project model trong execution.
+- `Files.readString` reads the declared input when the action runs.
+- `FileSystemOperations.sync` synchronizes the output directory.
+- `Files.writeString` creates `report.txt` using UTF-8 and fixed LF.
+- No calls to `project.getExtensions()` or the mutable Gradle Project model during execution.
 
-### Vì sao sync trước writeString?
+### Why run sync before writeString?
 
-`sync` làm output directory chỉ còn bản `source.txt`, xóa những file dư từ lần tạo trước khi action được chạy; sau đó `report.txt` được ghi. Cách này phù hợp vì **toàn bộ `build/generated/report` thuộc về đúng task này**. Nếu nhiều task cùng dùng output folder, `sync` có thể xóa file của task khác; cần chia output ownership rõ ràng thay vì copy mẫu mà không xét scope.
+`sync` leaves only the `source.txt` copy inside the output directory, removing leftover files from previous runs before the action writes new ones; then `report.txt` is written. This works because **the entire `build/generated/report` directory belongs exclusively to this task**. If multiple tasks shared an output folder, `sync` could delete another task's files; define clear output ownership instead of copying patterns without considering scope.
 
-### Một điều kiện để dùng @CacheableTask
+### A prerequisite for using @CacheableTask
 
-Nếu task thêm lệnh in current time, đọc biến môi trường không khai báo hoặc lấy nội dung HTTP chưa được model hóa thành input, `@CacheableTask` sẽ nguy hiểm vì Gradle có thể xem hai lần chạy là cùng inputs nhưng output thật khác. Annotation là một **cam kết về deterministic output**, không phải phép màu làm code deterministic.
+If the task adds code printing the current timestamp, reading an undeclared environment variable, or fetching HTTP content not modeled as an input, `@CacheableTask` becomes dangerous because Gradle treats two runs as having identical inputs even though real outputs differ. The annotation is a **promise of deterministic output**, not magic that makes code deterministic.
 
 ### 9.9. Orchestration: ReportPlugin.java
 
-Đường dẫn: `build-logic/src/main/java/demo/buildlogic/ReportPlugin.java`.
+Path: `build-logic/src/main/java/demo/buildlogic/ReportPlugin.java`.
 
 ```java
 package demo.buildlogic;
@@ -632,13 +632,13 @@ public final class ReportPlugin implements Plugin<Project> {
 }
 ```
 
-`Plugin.apply(Project)` được chạy trong quá trình cấu hình plugin. Nó **có thể dùng Project API ở configuration phase** để tạo extension và register task; vấn đề là **không mang Project model vào task action**. Task nhận giá trị qua Gradle Providers đã nối sẵn, nên không cần quay lại extension lúc thực thi.
+`Plugin.apply(Project)` executes during plugin configuration. It **may use the Project API during the configuration phase** to create extensions and register tasks; the rule is **never carrying the Project model into task actions**. The task receives values via already-wired Gradle Providers, so it never goes back to the extension at execution time.
 
-`tasks.register` là lazy task registration, khác với việc gọi `task.generate()` hoặc tạo output ngay trong `apply`. `layout.buildDirectory.dir("generated/report")` là Provider-based path theo project consumer, không là absolute path gắn với máy riêng.
+`tasks.register` performs lazy task registration, distinct from calling `task.generate()` or writing outputs inside `apply`. `layout.buildDirectory.dir("generated/report")` is a Provider-based path scoped to the consumer project, not an absolute path tied to a specific machine.
 
-### 9.10. Vì sao tên plugin ID phải khai báo?
+### 9.10. Why must the plugin ID be declared?
 
-`java-gradle-plugin` sinh thông tin plugin marker/descriptor theo `gradlePlugin { plugins { ... } }`. Root build áp dụng:
+`java-gradle-plugin` generates plugin marker/descriptor information from `gradlePlugin { plugins { ... } }`. The root build applies:
 
 ```groovy
 plugins {
@@ -646,19 +646,19 @@ plugins {
 }
 ```
 
-Nếu typo ID, khác `implementationClass` hoặc root settings quên `pluginManagement.includeBuild`, Gradle có thể báo plugin not found hoặc class load error. Kiểm tra registration/build logic trước khi thêm một repository ngẫu nhiên vào root.
+With a typo in the ID, mismatched `implementationClass`, or missing `pluginManagement.includeBuild` in root settings, Gradle reports plugin not found or a class loading error. Inspect registration/build logic before adding random repositories to root.
 
-## 10. Chạy lab bằng Gradle Wrapper
+## 10. Running the lab with the Gradle Wrapper
 
-### 10.1. Khởi tạo Wrapper nếu chưa có
+### 10.1. Initialize the Wrapper if not present yet
 
-Máy có Gradle tương thích có thể tạo Wrapper một lần:
+A machine with a compatible Gradle installed can generate the Wrapper once:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Sau đó commit các file Wrapper thật và luôn chạy `./gradlew` hoặc `gradlew.bat`. Không tạo `gradle-wrapper.jar` giả và không tùy tiện nâng version giữa hai lần kiểm chứng.
+Then commit the real Wrapper files and always run `./gradlew` or `gradlew.bat`. Never fabricate a fake `gradle-wrapper.jar` or arbitrarily bump versions between verification runs.
 
 ### 10.2. Linux/macOS
 
@@ -669,19 +669,19 @@ cat build/generated/report/source.txt
 cat build/generated/report/report.txt
 ```
 
-Nội dung `source.txt`:
+Contents of `source.txt`:
 
 ```text
 delta
 ```
 
-Nội dung `report.txt`:
+Contents of `report.txt`:
 
 ```text
 Policy: delta
 ```
 
-Chú ý hai dòng trên là **nội dung các files khi đọc bằng cat**, **không phải stdout do Gradle task in trực tiếp**. `GenerateReportTask.generate()` không có lệnh `println` nào; log Gradle còn có task status/summary tùy môi trường.
+Note that those two lines are **file contents read by `cat`**, **not stdout printed directly by the Gradle task**. `GenerateReportTask.generate()` has no `println` calls; Gradle logs also include task status/summary depending on environment.
 
 ### 10.3. Windows PowerShell
 
@@ -692,11 +692,11 @@ Get-Content build/generated/report/source.txt
 Get-Content build/generated/report/report.txt
 ```
 
-Đầu ra hiển thị từ hai lệnh `Get-Content` vẫn là `delta` và `Policy: delta`. Nội dung file `report.txt` có newline LF do `"\n"` trong Java, dù PowerShell có cách hiển thị newline khác.
+Output shown by the two `Get-Content` commands is still `delta` and `Policy: delta`. `report.txt` contains an LF newline from `"\n"` in Java, even though PowerShell displays newlines differently.
 
-### 10.4. Đổi chính sách mà không đổi mechanism
+### 10.4. Changing policy without changing mechanism
 
-Thay **giá trị prefix** trong root `build.gradle`:
+Change the **prefix value** in root `build.gradle`:
 
 ```groovy
 reportPolicy {
@@ -705,37 +705,37 @@ reportPolicy {
 }
 ```
 
-Chạy lại `./gradlew generateReport`, nội dung `report.txt` kỳ vọng:
+Re-run `./gradlew generateReport`; expected `report.txt` content:
 
 ```text
 Audit: delta
 ```
 
-Vì `prefix` được task khai báo `@Input`, Gradle có thể nhận biết giá trị mới và cập nhật output. Đây là **thay thế** block cũ, không thêm một block cùng mục đích rồi phụ thuộc vào thứ tự override.
+Because `prefix` is declared `@Input` on the task, Gradle detects the new value and updates the output. This **replaces** the old block; do not append a second block with the same purpose and rely on override order.
 
-### 10.5. Thay sourceFile
+### 10.5. Changing sourceFile
 
-Nếu nội dung `src/report/input.txt` thành:
+If `src/report/input.txt` changes to:
 
 ```text
 omega
 ```
 
-và prefix vẫn là `Audit`, nội dung report tiếp theo:
+with `prefix` still `Audit`, the next report content is:
 
 ```text
 Audit: omega
 ```
 
-Bản sao `source.txt` sẽ chứa input mới. Không phải thay đường dẫn hay Java source để chuyển từ delta sang omega: đó là **input data**.
+The `source.txt` copy contains the new input. You do not need to change paths or Java sources to switch from `delta` to `omega`: that is **input data**.
 
-### 10.6. Trường hợp input không hợp lệ
+### 10.6. Invalid input cases
 
-Nếu input file thiếu, Gradle có thể báo validation error cho required `@InputFile`. Nếu file có nội dung toàn khoảng trắng hoặc prefix blank, `ReportText.render()` ném `IllegalArgumentException`. Đây là lỗi có chủ đích, không phải lý do để trả về report rỗng rồi đánh dấu task successful.
+If the input file is missing, Gradle reports a validation error for the required `@InputFile`. If the file contains only whitespace or the prefix is blank, `ReportText.render()` throws `IllegalArgumentException`. This failure is intentional, not a reason to return an empty report and mark the task successful.
 
-## 11. Chạy mechanism bằng javac/java, không cần Gradle
+## 11. Running the mechanism via javac/java without Gradle
 
-`ReportText.java` không chứa Gradle API, nên có thể biên dịch độc lập với JDK 17 trên PATH:
+`ReportText.java` imports no Gradle API, so it can be compiled standalone with JDK 17 on PATH:
 
 Linux/macOS:
 
@@ -754,19 +754,19 @@ javac --release 17 -encoding UTF-8 -d manual-classes build-logic/src/main/java/d
 java -cp manual-classes demo.buildlogic.ReportText Policy delta
 ```
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ```text
 Policy: delta
 ```
 
-Đây là bằng chứng mechanism thuần chạy được, nhưng **chưa chứng minh Gradle plugin/task wiring đúng**. Muốn test service injection, task execution và build cache, phải chạy Wrapper build hoặc Gradle TestKit.
+This proves the pure mechanism runs, yet **does not prove Gradle plugin/task wiring works**. To test service injection, task execution, and the build cache, run the Wrapper build or Gradle TestKit.
 
-Đừng lấy riêng `GenerateReportTask.java` đưa vào `javac` với classpath chỉ có Java Standard Library rồi kỳ vọng compile: class này dùng `org.gradle.api.*`, phải có Gradle API classpath do `java-gradle-plugin` cung cấp.
+Do not pass `GenerateReportTask.java` alone to `javac` with only the Java Standard Library on the classpath expecting it to compile: that class uses `org.gradle.api.*` and requires the Gradle API classpath provided by `java-gradle-plugin`.
 
-## 12. Kotlin DSL cũng dùng được cùng Java binary plugin
+## 12. Kotlin DSL also works with the same Java binary plugin
 
-Giữ nguyên bốn Java source files. Nếu project dùng Kotlin DSL, thay script files tương ứng:
+Keep the four Java source files unchanged. If the project uses Kotlin DSL, swap the script files accordingly:
 
 Root `settings.gradle.kts`:
 
@@ -827,13 +827,13 @@ gradlePlugin {
 }
 ```
 
-Giữ `src/report/input.txt` và source Java không đổi. Bản Groovy hay Kotlin DSL đều phải cho report chứa `Policy: delta` nếu plugin được resolve, JDK 17 có sẵn và task chạy thành công.
+Keep `src/report/input.txt` and the Java sources unchanged. Both Groovy and Kotlin DSL versions must produce a report containing `Policy: delta` once the plugin resolves, JDK 17 is available, and the task runs cleanly.
 
-**Không giữ đồng thời cả `settings.gradle` lẫn `settings.gradle.kts` rồi mong Gradle trộn cấu hình**; chọn một nguồn sự thật cho mỗi build. Java binary plugin có thể được consumer dùng từ Groovy hoặc Kotlin DSL mà không cần nhân đôi mechanism.
+**Do not keep both `settings.gradle` and `settings.gradle.kts` simultaneously** expecting Gradle to merge configurations; keep one source of truth per build. A Java binary plugin can be consumed from either Groovy or Kotlin DSL without duplicating the mechanism.
 
-## 13. Provider wiring thay vì đọc Project từ @TaskAction
+## 13. Provider wiring instead of reading Project from @TaskAction
 
-Một data path tốt:
+A clean data path:
 
 ```text
 Consumer:
@@ -851,73 +851,73 @@ Task:
 ReportText.render(...)
 ```
 
-`Property.set(Provider)` nối giá trị theo Gradle Provider API. Plugin không cần gọi `extension.getPrefix().get()` quá sớm rồi giữ một mutable static field.
+`Property.set(Provider)` links values via the Gradle Provider API. The plugin does not call `extension.getPrefix().get()` early and store it in a mutable static field.
 
-Anti-pattern minh họa:
+Illustrative anti-pattern:
 
 ```java
 @TaskAction
 public void runBadly() {
-    // Không dùng trong lab: lấy mutable Project model ở execution.
+    // Do not use in lab: fetches mutable Project model during execution.
     var extension = getProject()
         .getExtensions()
         .getByType(ReportPolicyExtension.class);
 }
 ```
 
-Đây là snippet, không phải class độc lập. Configuration cache có thể không hỗ trợ loại Project model access này trong task action. Đúng hơn là tạo input property ở task và cấu hình nó **trong `Plugin.apply`**.
+This is a snippet, not a standalone class. The Configuration Cache may reject this kind of Project model access inside task actions. Instead, declare an input property on the task and configure it **inside `Plugin.apply`**.
 
-### Project được sử dụng khi nào?
+### When is Project valid to use?
 
-`Project` hoàn toàn hợp lệ trong `Plugin.apply(Project)` để đăng ký extension/tasks và lấy `layout`. Vấn đề không phải “không bao giờ được dùng Project”, mà là **không mang mutable Project model vào task execution/worker action**. Context của phase quyết định API nào nên dùng.
+`Project` is completely valid inside `Plugin.apply(Project)` to register extensions/tasks and obtain `layout`. The rule is not "never use `Project`," but rather **"never carry the mutable Project model into task execution/worker actions"**. The phase context determines which APIs belong.
 
-## 14. Configuration cache và build cache là hai thứ khác
+## 14. Configuration cache and build cache are two distinct things
 
-| Cơ chế | Cache gì? | Mục tiêu |
+| Mechanism | What it caches | Goal |
 | --- | --- | --- |
-| **Configuration cache** | Kết quả cấu hình build model phù hợp | Giảm chi phí settings/build-script configuration ở các invocation sau. |
-| **Task output build cache** | Output của task cacheable cho một input/implementation fingerprint | Không phải chạy lại action khi có output tương đương. |
-| **UP-TO-DATE** | So snapshot inputs/outputs ở execution history | Bỏ qua action khi không cần tái tạo trên workspace. |
+| **Configuration cache** | Serialized compatible build model configuration | Cuts settings/build-script configuration cost on subsequent invocations. |
+| **Task output build cache** | Outputs of a cacheable task for an input/implementation fingerprint | Avoids re-running the action when equivalent outputs exist. |
+| **UP-TO-DATE** | Compares input/output snapshots against execution history | Skips the action when workspace outputs need no regeneration. |
 
-Thử configuration cache:
+Testing the configuration cache:
 
 ```bash
 ./gradlew generateReport --configuration-cache --console=plain
 ./gradlew generateReport --configuration-cache --console=plain
 ```
 
-Nếu configuration cache được hỗ trợ và configuration inputs không đổi, Gradle có thể tái sử dụng cached configuration. Không hard-code log summary cố định: phụ thuộc Gradle version, cache validity và plugins khác.
+If the configuration cache is supported and configuration inputs are unchanged, Gradle can reuse the cached configuration. Do not hardcode fixed summary log strings: they depend on Gradle version, cache validity, and other plugins.
 
-Thử build cache:
+Testing the build cache:
 
 ```bash
 ./gradlew clean generateReport --build-cache --console=plain
 ./gradlew clean generateReport --build-cache --info --console=plain
 ```
 
-Lần thứ hai **có thể** `FROM-CACHE` nếu cache entry hợp lệ có sẵn; nếu không, task có thể thực thi. Quan sát report file để bảo đảm artifact đúng, đừng lấy một dòng `FROM-CACHE` làm bằng chứng rằng code không có hidden inputs.
+The second run **can** report `FROM-CACHE` if a valid cache entry exists; otherwise the task executes. Inspect the report file to ensure the artifact is accurate rather than treating a `FROM-CACHE` line as proof that code has no hidden inputs.
 
-### Vì sao @CacheableTask hợp lý trong lab?
+### Why is @CacheableTask appropriate in the lab?
 
-- Prefix là `@Input`.
-- Source content là `@InputFile`.
-- Output directory được khai báo.
-- Mechanism deterministic, không đọc network/clock/random.
-- Output file sử dụng UTF-8, LF cố định.
-- Service thao tác trong output directory mà task sở hữu.
+- `prefix` is `@Input`.
+- Source content is `@InputFile`.
+- Output directory is declared.
+- Mechanism is deterministic, reading no network/clock/randomness.
+- Output file uses UTF-8 and fixed LF.
+- The service operates inside the task's exclusively owned output directory.
 
-Nhưng `@CacheableTask` **không phù hợp** với task gửi email, deploy hoặc publish chỉ vì chúng có `@Input`. Những tác vụ này mutate state bên ngoài, nếu bị skip vì cache có thể gây sai behavior.
+However, `@CacheableTask` is **not suitable** for tasks sending emails, deploying, or publishing merely because they declare `@Input`. Those operations mutate external state; skipping them via cache causes wrong behavior.
 
-## 15. Tránh hidden inputs và overlapping outputs
+## 15. Avoiding hidden inputs and overlapping outputs
 
-Một hidden input là thứ làm output thay đổi nhưng Gradle không biết, ví dụ:
+A hidden input is anything that alters output without Gradle knowing, e.g.:
 
 ```java
 String stamp = java.time.Instant.now().toString();
 String env = System.getenv("REPORT_MODE");
 ```
 
-Nếu task nhúng chúng vào report mà không khai báo, cùng Gradle task inputs có thể tạo output khác. Muốn output reproducible, hãy tránh hoặc mô hình hóa chúng thành Provider/task inputs rõ ràng. Nếu data lấy từ network và luôn thay đổi, đó không còn là deterministic file task đơn giản.
+If the task embeds these in the report without declaring them, identical Gradle task inputs can yield different outputs. To keep outputs reproducible, avoid them or model them as explicit Providers/task inputs. If data comes from a changing network source, it is no longer a simple deterministic file task.
 
 Overlapping outputs:
 
@@ -926,32 +926,32 @@ task A -> build/generated/report/
 task B -> build/generated/report/
 ```
 
-Nếu cả hai đều khai báo `@OutputDirectory` trùng và task A dùng `sync`, A có thể xóa outputs của B. Cần tách:
+If both declare the same `@OutputDirectory` and task A uses `sync`, A can wipe out B's outputs. Separate them:
 
 ```text
 task A -> build/generated/report-a/
 task B -> build/generated/report-b/
 ```
 
-Rồi wiring downstream consumer qua Providers của producer, không hard-code đường dẫn được tạo chưa chắc tồn tại.
+Then wire downstream consumers via the producer's Providers rather than hardcoding paths that might not exist yet.
 
-## 16. Khi input do một task khác tạo
+## 16. When an input is generated by another task
 
-Trong pipeline thực, report có thể đọc schema do `generateSchema` sinh. Về kiến trúc:
+In a real pipeline, a report may read a schema generated by `generateSchema`. Architecturally:
 
 ```text
 generateSchemaTask
   @OutputFile -> Provider<RegularFile> schema.json
                           ↓
 generateReportTask
-  @InputFile <- provider của schema.json
+  @InputFile <- provider of schema.json
                           ↓
   @OutputDirectory report/
 ```
 
-Khi task input kết nối với output Provider có metadata producer, Gradle có thể suy luận task dependencies thích hợp. Nếu biến Provider thành một absolute-path string quá sớm, có thể làm mất thông tin producer–consumer.
+When a task input is wired to an output Provider carrying producer metadata, Gradle infers the appropriate task dependency. Turning a Provider into an absolute-path string too early can strip away producer–consumer metadata.
 
-Một snippet tường minh:
+An explicit snippet:
 
 ```groovy
 tasks.named('generateReport') {
@@ -959,18 +959,18 @@ tasks.named('generateReport') {
 }
 ```
 
-Chỉ dùng khi task `prepareReportInput` thật sự tồn tại. `dependsOn` thêm task vào graph; `mustRunAfter` chỉ ràng buộc thứ tự khi cả hai tasks đã có trong graph và không thay thế producer dependency.
+Use only when `prepareReportInput` actually exists. `dependsOn` adds the task to the graph; `mustRunAfter` only constrains ordering if both tasks are already in the graph and does not replace a producer dependency.
 
-## 17. ExecOperations khi side effect là process
+## 17. ExecOperations when the side effect is a process
 
-Nếu task cần chạy một tool ngoài thay vì thao tác file thuần, có thể inject:
+If a task must invoke an external tool rather than doing pure file manipulation, inject:
 
 ```java
 @Inject
 protected abstract org.gradle.process.ExecOperations getExecOperations();
 ```
 
-Ví dụ gọi từ một `@TaskAction` phù hợp:
+Example call inside an appropriate `@TaskAction`:
 
 ```java
 getExecOperations().exec(spec -> {
@@ -979,44 +979,44 @@ getExecOperations().exec(spec -> {
 });
 ```
 
-Đây là **snippet**, chỉ chạy khi Git có trên PATH. Stdout version thay đổi theo môi trường; không được ghi một version cố định. Một task production còn cần working directory, tool version/provisioning, args validation, stdout/stderr handling và exit status.
+This is a **snippet** that runs only when Git is on PATH. Version stdout varies by environment; never assert a fixed version string. A production task also needs working directory, tool version/provisioning, argument validation, stdout/stderr handling, and exit status checks.
 
-Không gọi external tool ngay trong `Plugin.apply(Project)` để lấy version rồi ghi static global field; làm như vậy khiến `./gradlew help` cũng có thể spawn process.
+Never invoke an external tool directly inside `Plugin.apply(Project)` to grab a version and save it in a static global field; doing so forces even `./gradlew help` to spawn processes.
 
-### Chọn JavaExec khi chạy Java main class
+### Choosing JavaExec when running a Java main class
 
-Nếu plugin muốn chạy Java main class đã có classpath/toolchain, dùng `JavaExec` task type hoặc `ExecOperations.javaexec` từ custom task action. Đừng xây một câu lệnh shell dài từ chuỗi không tin cậy. CLI arguments nên là danh sách, không phải ghép tùy ý rồi gửi vào `sh -c`/`cmd /c`.
+If a plugin needs to run a Java main class with an existing classpath/toolchain, use the `JavaExec` task type or `ExecOperations.javaexec` inside a custom task action. Never assemble a long shell command string from untrusted inputs. Pass CLI arguments as a list instead of concatenating strings into `sh -c`/`cmd /c`.
 
-## 18. WorkerExecutor cho công việc lớn và BuildService cho tài nguyên chung
+## 18. WorkerExecutor for heavy work and BuildService for shared resources
 
-`WorkerExecutor` hữu ích khi task xử lý hàng nghìn file có work items độc lập, muốn Gradle quản lý isolation/parallel execution. Mỗi WorkerAction nhận `WorkParameters` có typed values/file properties phù hợp; **không** chuyển cả mutable `Project` object hoặc `Configuration` vào WorkerParameters.
+`WorkerExecutor` is helpful when a task processes thousands of independent work items and wants Gradle to manage isolation/parallel execution. Each `WorkerAction` receives `WorkParameters` with typed values/file properties; **never** pass a mutable `Project` object or `Configuration` into `WorkerParameters`.
 
-`BuildService` phù hợp khi nhiều tasks cần chia sẻ pool kết nối, giới hạn parallel usage hoặc tài nguyên có lifecycle quản lý. Nhưng:
+`BuildService` fits when multiple tasks need to share a connection pool, throttle parallel usage, or manage a lifecycle-bound resource. However:
 
-- Shared state phải thread-safe.
-- Task vẫn cần input/output contract.
-- Service không tự làm external state deterministic.
-- Đừng dùng static singleton để thay Gradle-managed service chỉ vì dễ tham chiếu trong nhiều tasks.
+- Shared state must be thread-safe.
+- Tasks still need proper input/output contracts.
+- A service does not automatically make external state deterministic.
+- Never use static singletons to replace Gradle-managed services just for convenience across tasks.
 
-Với report một file như lab, **không cần WorkerExecutor hay BuildService**. Đây là một lựa chọn thiết kế: sử dụng khả năng vừa đủ, tránh phức tạp hóa plugin chỉ để minh họa mọi API.
+For a single-file report like the lab, **neither WorkerExecutor nor BuildService is needed**. This is an intentional design choice: use just enough capability, avoiding over-engineering the plugin merely to showcase every API.
 
-## 19. Testing theo ranh giới
+## 19. Testing along boundaries
 
-| Cấp test | Mục tiêu | Gợi ý |
+| Test level | Target | Recommendation |
 | --- | --- | --- |
-| Pure unit | `ReportText.render()` từ `Policy` + `delta` cho `Policy: delta` | JUnit hoặc `javac`/`java`. |
-| Extension/provider | Default policy và override truyền đúng | Gradle TestKit fixture. |
-| Task output | Có `source.txt`, `report.txt` đúng directory/nội dung | TestKit/Gradle command + file assertions. |
-| Configuration cache | Không truy cập mutable Project model trong action | Chạy `--configuration-cache` hai lần. |
-| Build cache | Task output có thể restore đúng khi inputs unchanged | `--build-cache` và clean rebuild. |
-| Security | Không xóa ngoài output dir, không log secret | Fixture với đường dẫn kiểm soát. |
-| Cross-platform | Đường dẫn, Java 17, UTF-8/LF, permissions | CI Linux/Windows nếu dự án yêu cầu. |
+| Pure unit | `ReportText.render()` from `Policy` + `delta` gives `Policy: delta` | JUnit or `javac`/`java`. |
+| Extension/provider | Default policy and overrides propagate accurately | Gradle TestKit fixture. |
+| Task output | `source.txt`, `report.txt` exist in right directory with right content | TestKit/Gradle command + file assertions. |
+| Configuration cache | No mutable `Project` model access inside action | Run `--configuration-cache` twice. |
+| Build cache | Task output restores cleanly when inputs are unchanged | `--build-cache` and clean rebuild. |
+| Security | Does not delete outside output dir, logs no secrets | Fixture with controlled paths. |
+| Cross-platform | Paths, Java 17, UTF-8/LF, permissions | Linux/Windows CI if required by project. |
 
-**Gradle TestKit** cho phép test plugin bằng GradleRunner với project fixture: tạo settings/build scripts tạm, apply plugin, chạy task rồi assert filesystem outputs. Đây là bước phù hợp khi plugin được share qua nhiều projects.
+**Gradle TestKit** lets you test plugins with `GradleRunner` using a project fixture: write temporary settings/build scripts, apply the plugin, run tasks, and assert filesystem outputs. This is essential when sharing a plugin across multiple projects.
 
-Đừng chỉ unit-test mechanism rồi tuyên bố plugin hoàn chỉnh: plugin registration sai ID, Provider wiring sai hoặc task annotation thiếu vẫn có thể fail khi chạy thực tế.
+Do not unit-test the mechanism alone and declare the plugin complete: wrong plugin ID registration, broken Provider wiring, or missing task annotations will still fail in real execution.
 
-### Một bộ lệnh smoke test
+### A set of smoke test commands
 
 ```bash
 ./gradlew --version
@@ -1026,34 +1026,34 @@ Với report một file như lab, **không cần WorkerExecutor hay BuildService
 ./gradlew clean generateReport --build-cache
 ```
 
-Với input `delta` và prefix `Policy`, phải kiểm tra nội dung file đầu ra là `Policy: delta`. Task log có thể khác giữa các lần theo UP-TO-DATE/cache, không nên hard-code tất cả task statuses.
+With input `delta` and prefix `Policy`, verify the output file content is `Policy: delta`. Task logs can vary across runs due to UP-TO-DATE/caching, so do not hardcode all task statuses.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Ghi file trong `apply(Project)` | `help`/IDE sync cũng gây side effect | Chuyển I/O sang task action. |
-| `@TaskAction` đọc `getProject().getExtensions()` | Phụ thuộc Project model trong execution, rủi ro configuration cache | Nối extension Provider vào typed `@Input`. |
-| Dùng `new FileSystemOperations()` | Service là Gradle-managed, không tự tạo | Inject service qua `@Inject`. |
-| Ghi output bên ngoài `@OutputFile/Directory` | Gradle không biết file cần theo dõi | Khai báo đúng output property. |
-| Đọc file source nhưng khai báo path string `@Input` | Input content thay đổi mà cache key không đúng | Dùng `RegularFileProperty` + `@InputFile`. |
-| Dùng `PathSensitivity.NONE` dù output giữ filename | Cache key bỏ qua input ảnh hưởng output | Đổi sensitivity hoặc chuẩn hóa output name. |
-| Hai tasks share một output directory | Xung đột files, sync có thể xóa output task khác | Chia ownership rõ. |
-| Gắn `@CacheableTask` cho deploy | External state không được cập nhật khi task skip | Thiết kế execution/idempotency policy riêng. |
-| Hidden `Instant.now()` hoặc env read trong action | Output thay đổi mà Gradle không có input | Tránh hoặc khai báo input. |
-| Plugin ID không được resolve | Included build/registration/package sai | Kiểm tra `pluginManagement.includeBuild` và `gradlePlugin`. |
-| `javac` thuần báo thiếu `org.gradle.*` | Chưa có Gradle API classpath | Compile plugin bằng Gradle `java-gradle-plugin`. |
-| Task code Java 17 trên daemon Java 11 | Plugin class version không tương thích | Dùng Gradle/JDK tương thích. |
-| Test chỉ kiểm tra task in một message | Không chứng minh file output đúng | Assert file contents và task behavior. |
-| Gọi `project.exec` trong task action | API cũ/mutable Project access, vấn đề cache | Inject `ExecOperations`. |
-| Tạo task eager trong plugin | Chậm configuration, realize task không cần | `tasks.register` và `configureEach`. |
-| Sync vào root/src | Có thể xóa source/data | Chỉ sync output do task sở hữu. |
-| Dùng global static state | Race/cross-build contamination | Provider/BuildService có lifecycle đúng. |
-| Plugin chung quá lớn | Khó cô lập policy và test | Chia extension/capabilities theo role, không chia máy móc. |
+| Writing files inside `apply(Project)` | `help`/IDE sync causes side effects | Move I/O to task action. |
+| `@TaskAction` reads `getProject().getExtensions()` | Depends on Project model at execution, breaks configuration cache | Wire extension Provider to typed `@Input`. |
+| Calling `new FileSystemOperations()` | Service is Gradle-managed, not user-instantiated | Inject service via `@Inject`. |
+| Writing output outside `@OutputFile/Directory` | Gradle cannot track the file | Declare proper output property. |
+| Reading source file yet declaring path string `@Input` | Input contents change without invalidating cache key | Use `RegularFileProperty` + `@InputFile`. |
+| Using `PathSensitivity.NONE` even when output keeps filename | Cache key ignores input affecting output | Adjust sensitivity or normalize output name. |
+| Two tasks share an output directory | File conflicts; `sync` can delete the other task's outputs | Assign exclusive ownership. |
+| Putting `@CacheableTask` on a deploy task | External state is not updated when task is skipped | Design separate execution/idempotency policy. |
+| Hidden `Instant.now()` or env read inside action | Output changes without Gradle seeing an input change | Avoid or declare as input. |
+| Plugin ID fails to resolve | Wrong included build/registration/package | Check `pluginManagement.includeBuild` and `gradlePlugin`. |
+| Plain `javac` reports missing `org.gradle.*` | Missing Gradle API classpath | Compile plugin with Gradle `java-gradle-plugin`. |
+| Java 17 task code on Java 11 daemon | Incompatible plugin class version | Use compatible Gradle/JDK. |
+| Test only checks that task printed a message | Does not prove output file is right | Assert file contents and task behavior. |
+| Calling `project.exec` inside task action | Legacy API/mutable `Project` access, caching issues | Inject `ExecOperations`. |
+| Eager task creation in plugin | Slow configuration, realizes unneeded tasks | Use `tasks.register` and `configureEach`. |
+| Syncing into root/`src` | Can wipe out sources/data | Sync only task-owned output directory. |
+| Using global static state | Races/cross-build contamination | Use Providers/properly lifecycle-scoped `BuildService`. |
+| Monolithic giant plugin | Hard to isolate policies and test | Split extensions/capabilities by role, not mechanically. |
 
-## 21. Quy trình refactor một task lẫn nhiều trách nhiệm
+## 21. Workflow for refactoring a task mixing multiple responsibilities
 
-Giả sử một task cũ:
+Suppose a legacy task looks like:
 
 ```groovy
 tasks.register('legacyReport') {
@@ -1065,9 +1065,9 @@ tasks.register('legacyReport') {
 }
 ```
 
-Đây là **anti-pattern minh họa**, không nên sử dụng làm lab chính vì trong action nó đọc Project model, input file không được annotate và output không theo Gradle property APIs.
+This is an **illustrative anti-pattern**, not to be used as the main lab because inside the action it reads the `Project` model, lacks input file annotations, and does not use Gradle output property APIs.
 
-### Bước 1 — vẽ hợp đồng
+### Step 1 — sketch the contract
 
 ```text
 policy: reportPrefix
@@ -1077,167 +1077,167 @@ mechanism: normalize + concat
 side effect: read source + write result
 ```
 
-### Bước 2 — đưa policy ra extension
+### Step 2 — extract policy into an extension
 
-Tạo managed property `prefix` với default và làm rõ nơi consumer override. Không viết logic ghi file trong extension.
+Create a managed `prefix` property with a default and clarify where consumers override it. Put no file-writing logic inside the extension.
 
-### Bước 3 — trích pure mechanism
+### Step 3 — extract the pure mechanism
 
-Viết hàm nhận `String prefix` và `String input`, trả về `String report`. Có unit test cho empty/null inputs.
+Write a function taking `String prefix` and `String input` and returning `String report`. Add unit tests for empty/null inputs.
 
-### Bước 4 — xây typed task
+### Step 4 — build the typed task
 
-Tạo `@Input`, `@InputFile` và `@OutputFile/Directory`. Task action chỉ đọc getters đã khai báo, gọi pure mechanism, thao tác output trong phạm vi sở hữu.
+Add `@Input`, `@InputFile`, and `@OutputFile/Directory`. The task action reads only declared getters, calls the pure mechanism, and writes outputs within its owned boundary.
 
-### Bước 5 — inject infrastructure
+### Step 5 — inject infrastructure
 
-Nếu chỉ tạo text file, Java `Files.writeString` có thể đủ; nếu cần sync/copy/delete, inject `FileSystemOperations`. Nếu gọi CLI, inject `ExecOperations`. Không inject mọi service chỉ vì plugin lớn.
+If only creating a text file, Java `Files.writeString` may suffice; if needing `sync`/copy/delete, inject `FileSystemOperations`. If invoking a CLI, inject `ExecOperations`. Do not inject every service just because a plugin is large.
 
-### Bước 6 — wire Providers trong plugin
+### Step 6 — wire Providers in the plugin
 
-`Plugin.apply` tạo extension, đặt conventions và `tasks.register`. Không gọi `.get()` sớm để capture mọi value thành static constant hoặc đọc file.
+`Plugin.apply` creates the extension, sets conventions, and calls `tasks.register`. Never call `.get()` early to freeze values into static constants or read files.
 
-### Bước 7 — test behavior trước và sau
+### Step 7 — test behavior before and after
 
-So content, output paths, task dependencies, UP-TO-DATE/cache/configuration cache, không chỉ số dòng code. Đảm bảo không có file bị ghi khi chỉ chạy `help`.
+Compare contents, output paths, task dependencies, UP-TO-DATE/cache/configuration cache behavior—not just line counts. Ensure no files are written when running only `help`.
 
-## 22. Rủi ro bảo mật trong side effects
+## 22. Security risks in side effects
 
-Một Gradle plugin có quyền chạy code với tài khoản developer hoặc CI. Vì vậy:
+A Gradle plugin runs with the privileges of the developer or CI account. Therefore:
 
-- Không đưa secrets vào CLI arguments hoặc log.
-- Không tải và chạy executable từ URL không xác thực.
-- Không chạy shell command ghép từ input người dùng nếu chưa được validate/escape.
-- Không dùng `FileSystemOperations.delete` hoặc `sync` trên đường dẫn không thuộc output owner.
-- Không ghi secrets ra output của task cacheable, vì chúng có thể đi vào local/remote build cache.
-- Không lén publish/deploy trong task được dự kiến là file generator.
-- Không mở network lúc configuration chỉ để “kiểm tra version”.
-- Khi cần process, kiểm soát executable path, args, environment, exit status và stderr.
-- Khi cần remote API, thiết kế idempotency key, timeout, retry, audit và access control.
-- Khi dùng shared services/Worker API, tránh static mutable state và data races.
+- Never pass secrets in CLI arguments or print them to logs.
+- Never download and execute binaries from unverified URLs.
+- Never run shell commands built from unvalidated/unescaped user input.
+- Never call `FileSystemOperations.delete` or `sync` on paths outside the task's owned output.
+- Never write secrets into outputs of cacheable tasks, as they can enter local/remote build caches.
+- Never sneak publish/deploy operations into a task expected to be a file generator.
+- Never open network connections during configuration just to "check version."
+- When spawning processes, control executable path, args, environment, exit status, and stderr.
+- When calling remote APIs, design idempotency keys, timeouts, retries, auditing, and access control.
+- When using shared services/Worker API, avoid static mutable state and data races.
 
-Tách cơ chế thuần khỏi side effects còn giúp security review dễ hơn: code thuần không thể bất ngờ xóa file hoặc gọi network; các hành động hạ tầng tập trung vào task/worker boundaries có thể kiểm thử.
+Separating pure mechanisms from side effects also makes security reviews easier: pure code cannot unexpectedly delete files or open network connections, while infrastructure actions stay concentrated at testable task/worker boundaries.
 
-## 23. Checklist review trước khi merge
+## 23. Pre-merge review checklist
 
-1. **Policy** có owner/scope rõ, defaults/overrides được document?
-2. Extension có dùng `Property`/file properties thay vì mutable fields khó track?
-3. Mechanism có được test độc lập, không cần Gradle Project?
-4. Dữ liệu từ environment/clock/network ảnh hưởng output có được kiểm soát?
-5. Task có `@Input`/`@InputFile`/`@OutputFile` hoặc `@OutputDirectory` đúng?
-6. PathSensitivity có phản ánh việc filename/path ảnh hưởng output?
-7. Từng output directory có task owner duy nhất?
-8. Dịch vụ dùng Gradle `@Inject` đúng lifecycle?
-9. `Plugin.apply` chỉ configure/register, không chạy I/O ngoài ý muốn?
-10. `@TaskAction` tránh mutable Project model access?
-11. `@CacheableTask` có đúng với semantics và determinism của task?
-12. Task dependencies có được nối qua Providers hoặc `dependsOn` cần thiết?
-13. Đã kiểm tra `--configuration-cache` và `--build-cache`?
-14. Java bytecode/toolchain tương thích Gradle JVM và plugin consumers?
-15. Có TestKit/CI clean build và kiểm tra artifact content?
-16. Tác vụ có thể vô tình xóa source hoặc lộ secrets không?
-17. Có tài liệu phân biệt file output content với Gradle stdout không?
+1. Is **Policy** clearly scoped and owned, with defaults/overrides documented?
+2. Does the extension use `Property`/file properties instead of hard-to-track mutable fields?
+3. Is the mechanism tested independently without needing a Gradle `Project`?
+4. Is any output-affecting data from environment/clock/network controlled?
+5. Does the task have accurate `@Input`/`@InputFile`/`@OutputFile` or `@OutputDirectory` annotations?
+6. Does `PathSensitivity` reflect whether filenames/paths affect outputs?
+7. Does each output directory have a single exclusive task owner?
+8. Are services injected via Gradle `@Inject` with the proper lifecycle?
+9. Does `Plugin.apply` only configure/register without causing unintended I/O?
+10. Does `@TaskAction` avoid accessing the mutable `Project` model?
+11. Does `@CacheableTask` match the task's semantics and determinism?
+12. Are task dependencies wired via Providers or `dependsOn` where needed?
+13. Have `--configuration-cache` and `--build-cache` been verified?
+14. Are Java bytecode/toolchains compatible with the Gradle JVM and plugin consumers?
+15. Are there TestKit/CI clean-build checks verifying artifact contents?
+16. Could the operation accidentally delete sources or expose secrets?
+17. Does documentation distinguish file output contents from Gradle stdout?
 
-## 24. Bài tập tự kiểm tra có đáp án
+## 24. Self-check exercises with answers
 
-**Câu 1.** Policy khác mechanism ở điểm nào?
+**Q1.** How does policy differ from mechanism?
 
-**Đáp án:** Policy mô tả giá trị/quy tắc cần áp dụng; mechanism biến dữ liệu đầu vào thành kết quả mà không cần quyết định lại policy.
+**Answer:** Policy specifies what values/rules to apply; mechanism transforms inputs into outputs without re-deciding policy.
 
-**Câu 2.** Vì sao không nên tạo report trong `Plugin.apply(Project)`?
+**Q2.** Why shouldn't the report be generated inside `Plugin.apply(Project)`?
 
-**Đáp án:** `apply` chạy trong configuration phase; việc ghi file có thể xảy ra cả khi chỉ chạy `help`, không theo task inputs/outputs.
+**Answer:** `apply` runs in the configuration phase; writing files there executes even during `help`, bypassing task input/output tracking.
 
-**Câu 3.** Annotation nào mô tả prefix là task input?
+**Q3.** Which annotation marks `prefix` as a task input?
 
-**Đáp án:** `@Input` trên getter `Property<String>`.
+**Answer:** `@Input` on the `Property<String>` getter.
 
-**Câu 4.** File nguồn nên dùng loại property nào?
+**Q4.** Which property type should a source file use?
 
-**Đáp án:** `RegularFileProperty` với `@InputFile` và PathSensitivity phù hợp.
+**Answer:** `RegularFileProperty` with `@InputFile` and appropriate `PathSensitivity`.
 
-**Câu 5.** Khi dùng `@Inject FileSystemOperations`, file đã được copy chưa?
+**Q5.** When using `@Inject FileSystemOperations`, has the file been copied yet?
 
-**Đáp án:** Chưa. Injection cung cấp service; side effect xảy ra khi `@TaskAction` gọi `sync`/`copy`.
+**Answer:** No. Injection supplies the service; side effects happen when `@TaskAction` invokes `sync`/`copy`.
 
-**Câu 6.** Tại sao `ReportText.java` chạy được bằng javac thuần?
+**Q6.** Why can `ReportText.java` run via plain `javac`?
 
-**Đáp án:** Nó chỉ dùng Java Standard Library và record, không import Gradle APIs.
+**Answer:** It uses only the Java Standard Library and `record`, importing no Gradle APIs.
 
-**Câu 7.** Stdout lệnh `java -cp manual-classes demo.buildlogic.ReportText Policy delta`?
+**Q7.** Exact stdout of `java -cp manual-classes demo.buildlogic.ReportText Policy delta`?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 Policy: delta
 ```
 
-**Câu 8.** `generateReport` có in `Policy: delta` trực tiếp không?
+**Q8.** Does `generateReport` print `Policy: delta` directly?
 
-**Đáp án:** Không. Task ghi vào `report.txt`; `cat`/`Get-Content` mới hiển thị nội dung file.
+**Answer:** No. The task writes to `report.txt`; `cat`/`Get-Content` displays the file's contents.
 
-**Câu 9.** Vì sao `sync` phải dùng output directory riêng?
+**Q9.** Why must `sync` target an exclusive output directory?
 
-**Đáp án:** `sync` có thể xóa entries không thuộc nguồn copy; nếu destination là `src/` hoặc folder chung sẽ làm mất file ngoài ý muốn.
+**Answer:** `sync` can delete entries not present in the copy source; targeting `src/` or a shared folder deletes unrelated files unintentionally.
 
-**Câu 10.** `@CacheableTask` có bảo đảm luôn `FROM-CACHE`?
+**Q10.** Does `@CacheableTask` guarantee always getting `FROM-CACHE`?
 
-**Đáp án:** Không. Cache phải bật, có entry phù hợp và mọi inputs/implementation fingerprints hợp lệ.
+**Answer:** No. Caching must be enabled, a matching entry must exist, and all input/implementation fingerprints must align.
 
-**Câu 11.** Configuration cache có lưu output file như build cache không?
+**Q11.** Does the Configuration Cache store output files like the Build Cache?
 
-**Đáp án:** Không. Configuration cache lưu model cấu hình; build cache lưu outputs của cacheable tasks.
+**Answer:** No. The Configuration Cache stores the configuration model; the Build Cache stores outputs of cacheable tasks.
 
-**Câu 12.** Vì sao không đọc extension qua `getProject()` trong `@TaskAction`?
+**Q12.** Why not read the extension via `getProject()` inside `@TaskAction`?
 
-**Đáp án:** Nó phụ thuộc mutable Project model ở execution, dễ không tương thích configuration cache; nên dùng typed task properties.
+**Answer:** It depends on the mutable `Project` model at execution time, risking Configuration Cache incompatibility; use typed task properties instead.
 
-**Câu 13.** Dùng `PathSensitivity.NONE` khi output chứa source filename có chắc đúng?
+**Q13.** Is `PathSensitivity.NONE` always right when output contains the source filename?
 
-**Đáp án:** Không. Filename ảnh hưởng output nên phải được tính vào task input semantics.
+**Answer:** No. The filename affects output, so it must contribute to task input semantics.
 
-**Câu 14.** File input được sinh bởi task khác nên nối thế nào?
+**Q14.** How should an input file generated by another task be wired?
 
-**Đáp án:** Qua output Provider của producer hoặc task dependency tường minh khi phù hợp, không dựa vào file cũ còn trên disk.
+**Answer:** Through the producer's output Provider or explicit task dependency when appropriate, never relying on stale files left on disk.
 
-**Câu 15.** `ReportPlugin` cần khai báo gì trong Gradle plugin build?
+**Q15.** What must `ReportPlugin` declare in the Gradle plugin build?
 
-**Đáp án:** Plugin ID và implementation class qua `gradlePlugin { plugins { ... } }` của `java-gradle-plugin`.
+**Answer:** Plugin ID and implementation class via `gradlePlugin { plugins { ... } }` from `java-gradle-plugin`.
 
-**Câu 16.** Root resolve plugin từ build-logic như thế nào?
+**Q16.** How does root resolve the plugin from `build-logic`?
 
-**Đáp án:** `pluginManagement { includeBuild('build-logic') }` trong settings.
+**Answer:** `pluginManagement { includeBuild('build-logic') }` in settings.
 
-**Câu 17.** Khi cần chạy executable ngoài, dịch vụ nào phù hợp?
+**Q17.** When an external executable must run, which service fits?
 
-**Đáp án:** `ExecOperations`, hoặc dùng task `Exec`/`JavaExec` tùy trường hợp.
+**Answer:** `ExecOperations`, or using an `Exec`/`JavaExec` task depending on the case.
 
-**Câu 18.** Một task report 1 KB có nhất thiết cần WorkerExecutor không?
+**Q18.** Does a 1 KB report task necessarily need `WorkerExecutor`?
 
-**Đáp án:** Không. WorkerExecutor hữu ích khi có nhiều work items hoặc cần isolation/parallelism.
+**Answer:** No. `WorkerExecutor` helps when handling many work items or requiring isolation/parallelism.
 
-**Câu 19.** Tại sao task deploy không nên gắn `@CacheableTask` chỉ vì có input?
+**Q19.** Why shouldn't a deploy task have `@CacheableTask` just because it has inputs?
 
-**Đáp án:** Deploy thay đổi external state; việc action bị bỏ qua vì cache có thể bỏ lỡ hành động nghiệp vụ.
+**Answer:** Deployment mutates external state; skipping the action on a cache hit would skip the business operation.
 
-**Câu 20.** Dấu hiệu đã tách bốn mối quan tâm tốt nhất là gì?
+**Q20.** What is the best sign the four concerns are cleanly separated?
 
-**Đáp án:** Đổi policy không cần sửa mechanism, pure mechanism test bằng Java, injected service có trách nhiệm hạ tầng và side effects chỉ trong execution có inputs/outputs rõ.
+**Answer:** Changing policy needs no mechanism edits, pure mechanism is tested in plain Java, injected services handle infrastructure, and side effects occur only in execution with explicit inputs/outputs.
 
-## 25. Tài liệu tham khảo chính thức
+## 25. Official references
 
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): configuration vs execution, typed task và `@TaskAction`.
-- [Gradle — Services and Service Injection](https://docs.gradle.org/current/userguide/service_injection.html): `FileSystemOperations`, `ExecOperations`, `WorkerExecutor` và `@Inject`.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date checks và producer/consumer.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): configuration vs. execution, typed tasks, and `@TaskAction`.
+- [Gradle — Services and Service Injection](https://docs.gradle.org/current/userguide/service_injection.html): `FileSystemOperations`, `ExecOperations`, `WorkerExecutor`, and `@Inject`.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date checks, and producer/consumer.
 - [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): file sensitivity, task modeling, deterministic tasks.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): `@CacheableTask`, cache key và output caching.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): tránh Project model access trong task action.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): `@CacheableTask`, cache keys, and output caching.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): avoiding `Project` model access in task actions.
 - [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): managed properties, lazy values, Provider wiring.
 - [Gradle — Implementing Gradle Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): binary plugin lifecycle.
-- [Gradle — Java Gradle Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin` và registration.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): plugin resolution từ included build.
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): tổ chức `build-logic`.
-- [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): functional tests cho custom plugins.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pin distribution ở local/CI.
+- [Gradle — Java Gradle Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin` and registration.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): plugin resolution from included builds.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): organizing `build-logic`.
+- [Gradle — TestKit](https://docs.gradle.org/current/userguide/test_kit.html): functional tests for custom plugins.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): pinning distributions locally and in CI.
 
-**Kết luận:** Trong Gradle plugin, **extension/conventions thể hiện chính sách**, **class/hàm thuần thực hiện cơ chế**, **dịch vụ do Gradle inject cung cấp năng lực**, còn **task action thực hiện tác dụng phụ** trong phạm vi input/output đã khai báo. Plugin `apply` nên tập trung tạo model và nối Provider, không làm filesystem/network I/O. Tách đúng trách nhiệm giúp task được kiểm thử độc lập, tương thích hơn với configuration cache, build cache và CI, giảm rủi ro chạy process/xóa file sai scope, và làm rõ nguyên nhân khi policy hoặc behavior thay đổi.
+**Conclusion:** In a Gradle plugin, **extensions/conventions express policy**, **pure classes/functions implement mechanism**, **Gradle-injected services supply capabilities**, and **task actions perform side effects** within declared input/output boundaries. `Plugin.apply` should focus on building the model and wiring Providers rather than doing filesystem/network I/O. Separating these responsibilities makes tasks independently testable, more compatible with the configuration cache, build cache, and CI, reduces the risk of spawning processes or deleting files out of scope, and clarifies root causes whenever policy or behavior changes.

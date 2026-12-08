@@ -1,67 +1,67 @@
-# Hoàn thiện bài giải với chứng minh, phân tích chi phí và kiểm thử
+# Completing a Solution with Proof, Cost Analysis, and Testing
 
-Một lời giải thuật toán hoàn chỉnh phải trả lời bốn câu hỏi: **bài toán được hiểu chính xác ra sao, vì sao thuật toán luôn đúng, nó tốn bao nhiêu tài nguyên, và bằng chứng nào cho thấy chương trình thực thi đúng hợp đồng?** Chỉ có mã chạy được chưa đủ. Một lời giải tốt nối đặc tả, ý tưởng, chứng minh, độ phức tạp, cài đặt và kiểm thử thành một lập luận thống nhất.
+A complete algorithmic solution must answer four questions: **how is the problem defined precisely, why is the algorithm always correct, how many resources does it consume, and what evidence shows the program obeys the contract?** Working code alone is not enough. A solid solution unifies specification, idea, proof, complexity, implementation, and testing into a single coherent argument.
 
-Bài thuộc nhóm **Thực hành tổng hợp** trong Computer Science Algorithms, với đề bài **“Hoàn thiện bài giải với chứng minh, phân tích chi phí và kiểm thử”**. Tài liệu đưa ra quy trình giải bài toán từ đầu đến cuối, cách xác định miền đầu vào và kết quả, xây dựng thuật toán vét cạn làm mốc, chọn cấu trúc dữ liệu, chứng minh bằng bất biến và quy nạp, đếm thời gian và bộ nhớ, thiết kế API Java, kiểm thử bằng oracle độc lập và kiểm tra trường hợp đối kháng. Ví dụ xuyên suốt là **tổng lớn nhất của một dãy con liên tiếp không rỗng (maximum subarray sum)** với thuật toán Kadane, chứng minh O(n), cài đặt Java 17+, oracle O(n²), kiểm thử ngẫu nhiên và đầu ra xác định.
+This lesson belongs to **Integrated Practice** in Computer Science Algorithms, titled **"Completing a Solution with Proof, Cost Analysis, and Testing"**. It presents an end-to-end solving workflow: defining input and output domains, building a brute-force baseline, selecting data structures, proving via invariants and induction, counting time and space, designing a Java API, testing against an independent oracle, and checking adversarial cases. The running example is **maximum non-empty contiguous subarray sum** using Kadane's algorithm, with an O(n) proof, Java 17+ implementation, O(n²) oracle, randomized testing, and deterministic output.
 
-## 1. Một bài giải hoàn chỉnh gồm những gì?
+## 1. What Makes a Complete Solution?
 
-Một lời giải có thể được trình bày theo thứ tự sau:
+A solution can be structured in the following order:
 
-1. **Đặc tả:** viết lại input, output, giới hạn, trường hợp biên và điều gì được xem là hợp lệ.
-2. **Mô hình:** chọn kiểu dữ liệu, chỉ số, cấu trúc dữ liệu và định nghĩa kết quả.
-3. **Ý tưởng:** mô tả vì sao hướng tiếp cận có thể giải bài toán.
-4. **Thuật toán:** viết các bước hoặc giả mã không nhập nhằng.
-5. **Chứng minh:** nêu bất biến, cơ sở, bước quy nạp và kết luận đúng.
-6. **Phân tích chi phí:** đếm work/thời gian, bộ nhớ phụ và các chi phí đáng kể.
-7. **Cài đặt:** chuyển giả mã thành API có hợp đồng, xử lý lỗi và tránh overflow.
-8. **Kiểm thử:** so với oracle độc lập, kiểm biên, random, property và adversarial input.
-9. **Đánh giá:** phân biệt bằng chứng đúng đắn, số đo benchmark và giới hạn của từng loại bằng chứng.
-10. **Báo cáo:** ghi rõ giả định, kết quả, độ phức tạp và lệnh chạy để người khác tái lập.
+1. **Specification:** restate inputs, outputs, constraints, edge cases, and what counts as valid.
+2. **Model:** pick data types, indexing, data structures, and result definitions.
+3. **Idea:** explain why the approach solves the problem.
+4. **Algorithm:** write unambiguous steps or pseudocode.
+5. **Proof:** state invariants, base case, inductive step, and correctness conclusion.
+6. **Cost analysis:** count work/time, auxiliary memory, and significant overheads.
+7. **Implementation:** turn pseudocode into a contracted API with error handling and overflow protection.
+8. **Testing:** compare against an independent oracle, boundary, random, property, and adversarial tests.
+9. **Evaluation:** distinguish correctness evidence, benchmark measurements, and the limits of each form of evidence.
+10. **Report:** document assumptions, results, complexity, and run commands so others can reproduce them.
 
-Các phần phải **khớp nhau**. Nếu chứng minh nói dãy con không rỗng nhưng code cho phép trả tổng 0 từ dãy rỗng, lời giải sai đặc tả. Nếu phân tích tuyên bố O(n) nhưng code gọi sort O(n log n), phân tích sai cài đặt. Nếu test chỉ kiểm một ví dụ, nó chưa kiểm được hậu điều kiện tổng quát.
+Every section must **align**. If the proof states non-empty subarrays while code returns 0 for an empty array, the solution violates the spec. If the analysis claims O(n) while code calls O(n log n) sorting, the analysis mismatches the implementation. If tests check only one sample, they fail to verify general postconditions.
 
-## 2. Chốt đặc tả trước khi chọn thuật toán
+## 2. Finalize the Specification Before Choosing an Algorithm
 
-Đọc đề và ghi ra các câu hỏi:
+Read the prompt and list these questions:
 
-- Input gồm kiểu gì, kích thước tối đa bao nhiêu?
-- Có giá trị âm, 0, trùng nhau hoặc cực trị không?
-- Output là một giá trị, một vị trí, một dãy, hay có thể không tồn tại?
-- Thứ tự có quan trọng không? Dữ liệu có được sửa không?
-- “Liên tiếp”, “khác nhau”, “ngắn nhất”, “lớn nhất” có nghĩa chính xác nào?
-- Khi nhiều đáp án cùng tối ưu, quy tắc phá hòa là gì?
-- Input rỗng có hợp lệ không?
-- Giới hạn thời gian/bộ nhớ là gì?
-- Có yêu cầu kết quả chính xác tuyệt đối hay chấp nhận sai số?
-- Những input nào bị coi là lỗi thay vì một trường hợp không có kết quả?
+- What are the input types and maximum sizes?
+- Can values be negative, zero, duplicate, or extreme?
+- Is output a value, a position, a sequence, or possibly absent?
+- Does order matter? May inputs be mutated?
+- What do "contiguous", "distinct", "shortest", and "largest" mean precisely?
+- When multiple answers tie for optimal, what is the tie-breaking rule?
+- Is empty input valid?
+- What are the time and memory limits?
+- Is an exact result required, or is approximation acceptable?
+- Which inputs count as errors rather than "no result"?
 
-**Không để những điều này ẩn trong code.** Đặc tả rõ giúp chọn kiểu trả về và tạo test có chủ đích.
+**Never leave these answers hidden in code.** A clear spec determines return types and guides targeted testing.
 
-### Ví dụ đặc tả maximum subarray
+### Example Specification: Maximum Subarray
 
-Cho mảng số nguyên `a[0..n)`. Tìm một đoạn **liên tiếp, không rỗng** [l,r) sao cho:
+Given integer array `a[0..n)`. Find a **contiguous, non-empty** slice `[l,r)` such that:
 
 - 0 ≤ l < r ≤ n.
-- Tổng S(l,r) = tổng a[i] với l ≤ i < r là lớn nhất trong tất cả đoạn hợp lệ.
+- Sum S(l,r) = sum of `a[i]` for l ≤ i < r is maximized across all valid slices.
 
-Quy tắc phá hòa:
+Tie-breaking rules:
 
-1. Ưu tiên **tổng lớn hơn**.
-2. Nếu tổng bằng nhau, chọn **đoạn ngắn hơn**.
-3. Nếu tổng và độ dài bằng nhau, chọn **đoạn có l nhỏ hơn**.
+1. Prefer **larger sum**.
+2. On equal sum, pick **shorter slice**.
+3. On equal sum and length, pick **smaller starting index l**.
 
-Nếu n=0, không tồn tại đoạn không rỗng, vì vậy hàm trả kết quả vắng mặt. Nếu n>0, luôn có ít nhất một đoạn hợp lệ.
+If n=0, no non-empty slice exists, so the function returns an absent result. If n>0, at least one valid slice always exists.
 
-Ví dụ `a=[-2,1,-3,4,-1,2,1,-5,4]` có đáp án [3,7), chứa [4,−1,2,1], tổng 6.
+Example `a=[-2,1,-3,4,-1,2,1,-5,4]` has answer `[3,7)`, containing `[4,−1,2,1]`, sum 6.
 
-**Phân biệt subarray và subsequence:** subarray giữ các phần tử liền nhau; subsequence có thể bỏ qua vị trí ở giữa. Với [4,−100,5], maximum subarray sum là 5, còn maximum subsequence sum có thể là 9 nếu chọn 4 và 5. Không được đổi khái niệm giữa lời giải.
+**Distinguish subarray from subsequence:** a subarray keeps elements contiguous; a subsequence may skip intermediate positions. For `[4,−100,5]`, maximum subarray sum is 5, whereas maximum subsequence sum is 9 by picking 4 and 5. Never swap concepts mid-solution.
 
-## 3. Bắt đầu bằng thuật toán vét cạn
+## 3. Start with a Brute-Force Algorithm
 
-Trước khi tối ưu, hãy xây một lời giải đơn giản để làm **định nghĩa thực thi** của bài toán.
+Before optimizing, write a simple baseline serving as an **executable definition** of the problem.
 
-Với mỗi vị trí bắt đầu l, thử mọi điểm kết thúc r>l, tính tổng tăng dần và giữ đoạn tốt nhất:
+For each start l, try every end r>l, accumulate the sum incrementally, and keep the best slice:
 
 ~~~text
 best = no result
@@ -75,37 +75,37 @@ for l = 0 .. n-1:
 return best
 ~~~
 
-Số đoạn không rỗng của mảng n phần tử là n+(n−1)+...+1 = n(n+1)/2. Mỗi đoạn được xét đúng một lần; vì vậy thời gian O(n²), bộ nhớ phụ O(1) nếu chỉ giữ tổng hiện tại và đáp án.
+The number of non-empty slices in an n-element array is `n+(n−1)+...+1 = n(n+1)/2`. Each slice is examined once; hence time is O(n²), auxiliary space is O(1) keeping only running sum and best.
 
-Vét cạn có ba vai trò: mô hình dễ kiểm tra của đặc tả, oracle độc lập cho input nhỏ và mốc để hiểu phần tối ưu đã loại bỏ công việc lặp nào. Oracle không nhất thiết chạy được trên dữ liệu production; nó cần đơn giản, rõ ràng và đủ nhỏ để test. Không chép nguyên thuật toán Kadane rồi gọi nó là đối chứng.
+Brute force plays three roles: an easy-to-audit model of the spec, an independent oracle for small inputs, and a reference showing what repeated work the optimization eliminates. An oracle need not run on production-scale data; it needs to be simple, clear, and fast enough on small tests. Never copy Kadane's algorithm verbatim and call it an independent check.
 
-## 4. Nhận ra cấu trúc để tối ưu: Kadane
+## 4. Spot Structure to Optimize: Kadane's Algorithm
 
-Xét một đoạn tối ưu kết thúc tại vị trí i. Đoạn đó phải thuộc một trong hai dạng:
+Consider an optimal slice ending at index i. It must have one of two forms:
 
-- Chỉ chứa phần tử a[i].
-- Là một đoạn tối ưu kết thúc tại i−1, nối thêm a[i].
+- Just the single element `a[i]`.
+- An optimal slice ending at i−1, extended by `a[i]`.
 
-Gọi `ending[i]` là tổng lớn nhất của một đoạn **không rỗng kết thúc đúng tại i**. Khi đó:
+Let `ending[i]` be the maximum sum of a **non-empty slice ending exactly at i**. Then:
 
 `ending[i] = max(a[i], ending[i−1] + a[i])`.
 
-Ta không cần lưu cả mảng ending. Chỉ cần giá trị tốt nhất ở vị trí trước, nên cập nhật bằng một biến. Đáp án toàn cục là giá trị lớn nhất của best trước đó và ending hiện tại.
+We do not need to store the full `ending` array. Only the previous position's best value is needed, so a single variable suffices. The global answer is the better of the previous global `best` and the current `ending` candidate.
 
-Đây là ý tưởng Kadane. Mỗi phần tử chỉ được đọc và xử lý một lần.
+This is Kadane's idea. Each element is read and processed once.
 
-### Quy tắc phá hòa
+### Tie-Breaking Rule
 
-Khi mở rộng đoạn cũ và bắt đầu đoạn mới cho cùng tổng, đoạn bắt đầu mới ngắn hơn và được ưu tiên.
+When extending the old slice and starting a new slice yield the same sum, starting fresh produces a strictly shorter slice and wins the tie.
 
-- Nếu `currentSum + a[i] > a[i]`, giữ đoạn hiện tại và nối a[i].
-- Nếu `currentSum + a[i] <= a[i]`, bắt đầu đoạn mới tại i. Trường hợp bằng nhau cũng bắt đầu mới vì tổng bằng nhưng đoạn mới ngắn hơn.
+- If `currentSum + a[i] > a[i]`, keep the current slice and append `a[i]`.
+- If `currentSum + a[i] <= a[i]`, start a new slice at i. Equality also restarts because sums match while the new slice is shorter.
 
-Sau đó so ứng viên vừa kết thúc với đáp án toàn cục theo thứ tự: tổng giảm dần, độ dài tăng dần, chỉ số bắt đầu tăng dần.
+Then compare the candidate ending here against the global `best` by: larger sum, shorter length, smaller start index.
 
-**Điều kiện bằng nhau rất quan trọng:** nếu code chỉ dùng < thay cho <=, tổng lớn nhất vẫn đúng, nhưng quy tắc tie “đoạn ngắn nhất” có thể sai.
+**The equality condition is critical:** using `<` instead of `<=` still finds the maximum sum, yet breaks the "shortest slice" tie-breaking rule.
 
-## 5. Giả mã hoàn chỉnh
+## 5. Complete Pseudocode
 
 ~~~text
 MAXIMUM_SUBARRAY(a):
@@ -137,160 +137,160 @@ MAXIMUM_SUBARRAY(a):
     return best
 ~~~
 
-Mảng rỗng được xử lý riêng vì không có phần tử đầu tiên để khởi tạo. Với mảng không rỗng, khởi tạo từ a[0] bảo đảm thuật toán luôn xét **đoạn không rỗng**, kể cả khi mọi số đều âm.
+Empty arrays are handled explicitly because no first element exists for initialization. For non-empty arrays, initializing from `a[0]` ensures the algorithm considers **only non-empty slices**, even when all elements are negative.
 
-## 6. Chứng minh tính đúng bằng bất biến
+## 6. Proof of Correctness via Invariants
 
-Để chứng minh Kadane, tách hai mệnh đề:
+To prove Kadane's algorithm, separate two statements:
 
-1. Sau khi xử lý i, `currentSum` là tổng lớn nhất của mọi đoạn không rỗng **kết thúc tại i**; trong số đoạn cùng tổng, nó có độ dài ngắn nhất.
-2. `best` là đoạn tốt nhất theo thứ tự ưu tiên đã định trong toàn bộ các đoạn kết thúc ở vị trí 0..i.
+1. After processing i, `currentSum` is the maximum sum among all non-empty slices **ending at i**; among slices of that sum, it has the shortest length.
+2. `best` is the optimal slice under the defined priority order across all slices ending at positions 0..i.
 
-### Cơ sở quy nạp
+### Base Case
 
-Tại i=0, chỉ có một đoạn không rỗng kết thúc tại 0: [0,1). Ta khởi tạo current và best bằng đoạn đó, nên cả hai mệnh đề đúng.
+At i=0, only one non-empty slice ends at 0: `[0,1)`. We initialize `current` and `best` to `[0,1)`, so both statements hold.
 
-### Bước quy nạp: chứng minh current
+### Inductive Step: Proving `current`
 
-Xét một đoạn bất kỳ không rỗng kết thúc tại i.
+Consider any non-empty slice ending at i.
 
-- Nếu đoạn chỉ có a[i], tổng là a[i].
-- Nếu đoạn dài hơn một phần tử, bỏ phần tử cuối a[i] sẽ còn một đoạn không rỗng kết thúc tại i−1. Theo giả thiết quy nạp, tổng tốt nhất của phần tiền tố đó là currentSum cũ. Nối a[i] cho tổng currentSum+a[i].
+- If it contains only `a[i]`, its sum is `a[i]`.
+- If its length exceeds one, dropping the last element `a[i]` leaves a non-empty slice ending at i−1. By the inductive hypothesis, the best sum of such a prefix slice is the old `currentSum`. Appending `a[i]` yields `currentSum + a[i]`.
 
-Vậy tổng lớn nhất kết thúc tại i là max(a[i], currentSum_old+a[i]).
+Thus the maximum sum ending at i is `max(a[i], currentSum_old + a[i])`.
 
-Nếu hai lựa chọn có cùng tổng, đoạn bắt đầu mới là đoạn ngắn hơn. Nếu nối đoạn cũ cho tổng lớn hơn, ta phải giữ đoạn cũ. Do đó điều kiện `extended <= a[i]` chọn đúng đoạn tốt nhất và ngắn nhất kết thúc tại i.
+When both choices tie in sum, starting fresh is shorter. When extending yields a strictly larger sum, extending wins. Hence `extended <= a[i]` selects the optimal and shortest slice ending at i.
 
-### Bước quy nạp: chứng minh best
+### Inductive Step: Proving `best`
 
-Mọi đoạn trong prefix [0,i+1) hoặc đã kết thúc trước i, hoặc kết thúc đúng i.
+Every slice in prefix `[0,i+1)` either ended before i or ends exactly at i.
 
-- Theo giả thiết quy nạp, best cũ là đoạn tốt nhất trong nhóm đầu.
-- Theo mệnh đề current vừa chứng minh, candidate là đoạn tốt nhất trong nhóm kết thúc tại i.
+- By the inductive hypothesis, the old `best` is the optimal slice in the first group.
+- By the `current` invariant just proved, `candidate` is the optimal slice ending at i.
 
-So sánh hai đoạn theo cùng một thứ tự ưu tiên (tổng lớn hơn, ngắn hơn, trái hơn) trả về đoạn tốt nhất của hợp hai nhóm. Vì thế best vẫn đúng.
+Comparing the two under the exact same total ordering (larger sum, shorter, further left) returns the optimal slice across their union. Therefore `best` remains valid.
 
-### Kết luận
+### Conclusion
 
-Theo quy nạp, sau vòng lặp cuối, best là đoạn không rỗng có tổng lớn nhất trong toàn mảng, đồng thời tuân thủ hai quy tắc phá hòa. Với mảng rỗng, hàm trả không kết quả theo đặc tả. Vậy thuật toán đúng cho mọi mảng int hợp lệ.
+By induction, after the final iteration, `best` is the maximum-sum non-empty slice across the entire array, honoring both tie-breakers. On empty arrays, the function returns no result per specification. Thus the algorithm is correct for all valid `int` arrays.
 
-**Một chứng minh đầy đủ cần cả hai phần:** current đúng cho từng điểm kết thúc và best đúng trên toàn prefix. Chỉ chứng minh recurrence của current chưa đủ để khẳng định kết quả cuối toàn mảng.
+**A complete proof needs both parts:** `current` accurate per endpoint and `best` accurate across the prefix. Proving only the `current` recurrence does not establish the final global result.
 
-## 7. Phân tích chi phí từ chính mã
+## 7. Cost Analysis Directly from the Code
 
-Với n=0, hàm kiểm độ dài rồi trả về, chi phí O(1). Với n≥1:
+For n=0, the function checks length and returns in O(1). For n≥1:
 
-- Khởi tạo current và best: O(1).
-- Vòng lặp chạy đúng n−1 lần.
-- Mỗi vòng thực hiện một phép cộng, một nhánh chọn, tạo/so sánh một ứng viên với số trường cố định.
-- Không có vòng lặp phụ thuộc n trong mỗi vòng.
+- Initializing `current` and `best`: O(1).
+- The loop runs exactly n−1 times.
+- Each iteration performs one addition, one branch selection, and builds/compares a fixed-field candidate.
+- No inner loop depends on n.
 
-Do đó T(n)=c0+c1(n−1)=Θ(n) với n≥1.
+Hence T(n)=c0+c1(n−1)=Θ(n) for n≥1.
 
-**Best, worst và mọi input:** bản cài Kadane quét toàn bộ n−1 phần tử còn lại, nên số lượt lặp luôn n−1. Giá trị phần tử có thể làm thay đổi nhánh, nhưng không làm giảm số vòng.
+**Best, worst, and all inputs:** this Kadane implementation scans all n−1 remaining elements, so iteration count is always n−1. Element values affect branch outcomes, not iteration count.
 
-**Bộ nhớ phụ:** chỉ dùng một số hằng biến (current sum, current start, best sum/start/end, candidate), nên O(1). Record kết quả chỉ có ba primitive fields; không copy đoạn con trong vòng lặp.
+**Auxiliary space:** only a constant number of variables (`currentSum`, `currentStart`, `best`, `candidate`), hence O(1). The result record holds three primitive fields; no subarray copies occur in the loop.
 
-| Phương pháp | Thời gian | Bộ nhớ phụ | Vai trò |
+| Method | Time | Auxiliary space | Role |
 | --- | --- | --- | --- |
-| Vét cạn mọi đoạn | O(n²) | O(1) | Oracle dễ hiểu |
-| Kadane | O(n) | O(1) | Lời giải production |
+| Brute force over all slices | O(n²) | O(1) | Understandable oracle |
+| Kadane | O(n) | O(1) | Production solution |
 
-Nếu n tăng gấp đôi, số đoạn vét cạn tăng gần 4 lần còn số vòng Kadane tăng gần 2 lần. Đây là dự đoán theo mô hình tiệm cận, không phải cam kết thời gian thực tế do cache, JIT và chi phí cố định.
+Doubling n roughly quadruples brute-force slices while roughly doubling Kadane iterations. This is an asymptotic model prediction, not a wall-clock runtime guarantee due to caching, JIT, and constant overheads.
 
-## 8. Chọn kiểu số và kiểm soát overflow
+## 8. Choosing Numeric Types and Controlling Overflow
 
-Input là `int[]` nhưng tổng có thể lớn hơn miền int. Ví dụ `[2147483647,2147483647]` có tổng 4.294.967.294, vượt `Integer.MAX_VALUE`.
+Input is `int[]`, yet sums can exceed `int`. For instance, `[2147483647,2147483647]` sums to 4,294,967,294, exceeding `Integer.MAX_VALUE`.
 
-Dùng `long currentSum` và ép giá trị phần tử sang long khi cộng:
+Use `long currentSum` and widen elements to `long` when adding:
 
 ~~~java
 long extended = currentSum + (long) values[i];
 ~~~
 
-Trong Java, int được mở rộng sang long trước phép cộng ở biểu thức này. Nếu chỉ gán kết quả một phép nhân int sang long sau khi đã nhân, overflow vẫn có thể xảy ra trước khi gán.
+In Java, `int` widens to `long` before addition in this expression. Assigning the result of an `int` multiplication to a `long` after multiplying still overflows beforehand.
 
-Với `int[]` có kích thước tối đa biểu diễn bằng int, tổng trị tuyệt đối lớn nhất về mặt giới hạn lý thuyết nằm dưới `Long.MAX_VALUE`, vì mỗi phần tử có trị tuyệt đối không quá 2^31 và số phần tử không vượt 2^31−1. Vì vậy long đủ cho tổng của mọi mảng int có thể biểu diễn trong Java. Nếu đổi API sang `long[]`, cộng nhiều mảng hoặc tích lũy không giới hạn, cần kiểm tra overflow bằng `Math.addExact` hoặc dùng `BigInteger`.
+For an `int[]` whose length itself fits in `int`, the theoretical maximum absolute sum stays below `Long.MAX_VALUE`, because each element has magnitude at most 2^31 and length is at most 2^31−1. Thus `long` suffices for the sum of any Java `int[]`. If changing the API to `long[]`, summing across multiple arrays, or accumulating unboundedly, guard overflow with `Math.addExact` or use `BigInteger`.
 
-**Không dùng 0 làm giá trị khởi tạo đáp án** cho bài toán đoạn không rỗng: với mảng [-8,-3,-6], đáp án phải là −3, không phải 0.
+**Never initialize the answer to 0** for non-empty subarrays: for `[-8,-3,-6]`, the answer must be −3, not 0.
 
-## 9. Hợp đồng API và kết quả
+## 9. API Contract and Return Type
 
-Dùng kiểu kết quả có tên trường rõ:
+Use a result type with clear field names:
 
 `record Subarray(long sum,int fromInclusive,int toExclusive)`.
 
-Ý nghĩa: `sum` là tổng, `fromInclusive` là chỉ số đầu được lấy, `toExclusive` là biên cuối không lấy. Đoạn luôn không rỗng: `0≤fromInclusive<toExclusive≤n`. `length()` trả `toExclusive−fromInclusive`.
+Meaning: `sum` is the slice sum, `fromInclusive` is the included start index, `toExclusive` is the excluded end boundary. Slices are always non-empty: `0<=fromInclusive<toExclusive<=n`. `length()` returns `toExclusive−fromInclusive`.
 
-Chữ ký:
+Signature:
 
 `static Optional<Subarray> maximumSubarray(int[] values)`.
 
-**Tiền điều kiện:** `values != null`.
+**Precondition:** `values != null`.
 
-**Hậu điều kiện:**
+**Postconditions:**
 
-- Nếu values rỗng, trả `Optional.empty()`.
-- Nếu không rỗng, trả một đoạn hợp lệ và không rỗng.
-- Tổng của đoạn bằng trường sum.
-- Không có đoạn không rỗng nào có tổng lớn hơn.
-- Nếu nhiều đoạn có cùng tổng tối đa, kết quả là đoạn ngắn nhất; nếu vẫn hòa, lấy điểm bắt đầu nhỏ nhất.
-- Input không bị sửa.
+- If `values` is empty, return `Optional.empty()`.
+- If non-empty, return a valid non-empty slice.
+- The sum of the slice equals `sum`.
+- No non-empty slice has a larger sum.
+- If multiple slices tie for maximum sum, return the shortest; if still tied, return the smallest starting index.
+- Input is not mutated.
 
-Null vi phạm hợp đồng và bị từ chối bằng `Objects.requireNonNull`. Mảng rỗng là input hợp lệ, chỉ không có đoạn để trả.
+`null` violates the contract and is rejected with `Objects.requireNonNull`. Empty array is a valid input with no slice to return.
 
-## 10. Oracle vét cạn phải dùng tiêu chí phá hòa độc lập
+## 10. Brute-Force Oracle Must Use Independent Tie-Breaking
 
-Để kiểm Kadane, viết hàm O(n²) thử mọi đoạn. Mỗi đoạn được cộng tăng dần; tạo kết quả rồi so theo tiêu chí: tổng lớn hơn; nếu bằng, độ dài nhỏ hơn; nếu vẫn bằng, chỉ số đầu nhỏ hơn.
+To verify Kadane, write an O(n²) function testing every slice. Each slice accumulates incrementally; build a candidate and compare: larger sum; on tie, shorter length; on tie, smaller start index.
 
-Trong test, oracle nên có logic so sánh được viết riêng. Nếu dùng chính helper `better()` của Kadane cho cả oracle, một lỗi trong tie-breaking có thể xuất hiện ở cả hai và không bị phát hiện.
+In tests, the oracle should have its own separate comparison logic. Reusing Kadane's `better()` helper in the oracle allows a shared tie-breaking bug to go undetected in both.
 
-Với n nhỏ, số đoạn chỉ là n(n+1)/2 nên oracle có thể chạy hàng nghìn test nhanh. Đối với n lớn, không dùng oracle O(n²) làm benchmark của thuật toán tối ưu.
+For small n, slice count is `n(n+1)/2`, so the oracle runs thousands of tests quickly. For large n, never use the O(n²) oracle to benchmark the optimal algorithm.
 
-## 11. Bộ kiểm thử cần bao phủ những gì?
+## 11. What Should the Test Suite Cover?
 
-| Input | Tổng tối đa | Đoạn theo tie-break |
+| Input | Max sum | Slice by tie-break |
 | --- | ---: | --- |
 | [-2,1,-3,4,-1,2,1,-5,4] | 6 | [3,7) |
 | [-8,-3,-6] | −3 | [1,2) |
 | [0,0,0] | 0 | [0,1) |
 | [1,-1,1] | 1 | [0,1) |
-| [] | Không có | Optional.empty |
+| [] | None | Optional.empty |
 | [Integer.MIN_VALUE] | −2147483648 | [0,1) |
 | [MAX,MAX] | 4294967294 | [0,2) |
 
-**Trường hợp biên:** mảng rỗng; một phần tử âm/0/dương; toàn âm; toàn 0; toàn dương; prefix âm rồi suffix dương; nhiều đoạn cùng tổng; giá trị int cực trị; mảng tăng/giảm, xen kẽ âm dương, phần tử lặp.
+**Boundary cases:** empty array; single negative/zero/positive element; all negative; all zero; all positive; negative prefix then positive suffix; multiple tied slices; `int` extremes; increasing/decreasing, alternating signs, duplicates.
 
-**Đối kháng:** `[-5,-1,-9]` phát hiện khởi tạo best=0; `[0,0,0]` phát hiện tie-break và đoạn rỗng; `[1,-1,1]` phát hiện quy tắc trái nhất; `[Integer.MAX_VALUE,Integer.MAX_VALUE]` phát hiện accumulator int; `[5,-5,5,-5,5]` tạo nhiều đoạn tối ưu cùng tổng.
+**Adversarial cases:** `[-5,-1,-9]` catches `best=0` initialization; `[0,0,0]` catches tie-breaking and empty slices; `[1,-1,1]` catches leftmost rule; `[Integer.MAX_VALUE,Integer.MAX_VALUE]` catches `int` accumulator overflow; `[5,-5,5,-5,5]` creates many tied optimal slices.
 
-Sinh mảng nhỏ có cả số âm, 0, dương, duplicates và cực trị; so toàn bộ kết quả Kadane với oracle vét cạn. Dùng seed cố định để lỗi có thể tái lập.
+Generate small arrays mixing negatives, zeros, positives, duplicates, and extremes; compare all Kadane outputs against the brute-force oracle. Fix the random seed so failures reproduce.
 
-**Random testing không thay chứng minh:** nó giúp tìm bug trong code và trong việc dịch chứng minh thành implementation, nhưng hữu hạn test không chứng minh mọi mảng đúng.
+**Random testing does not replace a proof:** it catches implementation bugs and gaps when translating proofs to code, yet finitely many tests cannot prove correctness over all arrays.
 
-## 12. Property-based và metamorphic testing
+## 12. Property-Based and Metamorphic Testing
 
-Ngoài so oracle, có thể kiểm các thuộc tính phải đúng trên mọi kết quả:
+Beyond oracle checks, test properties that must hold on every result:
 
-1. Nếu input rỗng thì không có result.
-2. Nếu input không rỗng thì result tồn tại.
-3. `0≤l<r≤n`.
-4. Tổng được tính lại từ `a[l..r)` đúng bằng result.sum.
-5. Không có đoạn nào có tổng lớn hơn result.sum (oracle kiểm trên input nhỏ).
-6. Mọi input giữ nguyên sau lời gọi.
+1. If input is empty, result is absent.
+2. If input is non-empty, result is present.
+3. `0<=l<r<=n`.
+4. Recomputed sum over `a[l..r)` equals `result.sum`.
+5. No slice has sum greater than `result.sum` (oracle check on small inputs).
+6. Input remains unchanged after the call.
 
-Một số biến đổi metamorphic hữu ích:
+Useful metamorphic transformations:
 
-- **Nhân toàn bộ phần tử với hằng số dương k** sẽ nhân tổng tối đa với k và giữ thứ tự các tổng; tie-break về độ dài/vị trí giữ nguyên. Cần tránh overflow.
-- **Nối một phần tử âm** chỉ giữ đáp án cũ nếu chứng minh mọi đoạn chứa phần tử mới đều kém best cũ; không dùng như property vô điều kiện.
-- **Cộng một hằng số c cho mọi phần tử** không giữ nguyên đoạn tối ưu nói chung vì tổng một đoạn thay đổi thêm c×độ dài.
+- **Multiplying all elements by a positive constant k** scales maximum sum by k while preserving sum order; length/position tie-breakers stay identical. Guard against overflow.
+- **Appending a negative element** preserves the old answer only if every slice ending at the new element is worse than the old best; do not assert unconditionally.
+- **Adding a constant c to all elements** does not preserve the optimal slice in general because slice sums shift by `c * length`.
 
-Metamorphic testing chỉ đáng tin khi quan hệ trước/sau được chứng minh, không nên tạo property bằng trực giác.
+Metamorphic testing is trustworthy only when the before/after relationship is proved, never guessed intuitively.
 
-## 13. Java 17+ — chương trình hoàn chỉnh
+## 13. Java 17+ — Complete Program
 
-Tên file: **`MaximumSubarraySolution.java`**. Chương trình cung cấp record `Subarray`, Kadane O(n) không mutate input, quy tắc tie-break tổng lớn hơn/đoạn ngắn hơn/điểm đầu nhỏ hơn, oracle O(n²) có logic so sánh riêng, ví dụ biên và 2.000 mảng ngẫu nhiên được đối chiếu.
+Filename: **`MaximumSubarraySolution.java`**. The program provides `Subarray` record, non-mutating O(n) Kadane, larger-sum / shorter-slice / smaller-start tie-breaking, independent O(n²) oracle comparison, boundary examples, and 2,000 cross-checked random arrays.
 
-### Mã nguồn
+### Source Code
 
 ~~~java
 import java.util.Arrays;
@@ -496,14 +496,14 @@ public class MaximumSubarraySolution {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 MaximumSubarraySolution.java
 java MaximumSubarraySolution
 ~~~
 
-### Đầu ra dự kiến
+### Expected Output
 
 ~~~text
 canonical sum=6 range=[3,7) values=[4, -1, 2, 1]
@@ -518,278 +518,278 @@ immutability=PASS
 invalidInput=rejected
 ~~~
 
-### Giải thích output
+### Output Explanation
 
-- **canonical:** đoạn [3,7) chứa [4,−1,2,1], tổng 6.
-- **allNegative:** không có đoạn rỗng được phép; phần tử lớn nhất −3 là đáp án.
-- **allZero:** mọi đoạn có tổng 0, nên chọn đoạn ngắn nhất và trái nhất [0,1).
-- **tie:** hai singleton ở index0 và index2 đều có tổng 1; chọn index0.
-- **empty:** không có đoạn không rỗng, trả Optional.empty.
-- **singletonMin:** long biểu diễn chính xác Integer.MIN_VALUE.
-- **wideSum:** hai Integer.MAX_VALUE được cộng bằng long, tổng 4.294.967.294.
-- **randomizedOracle:** 2.000 mảng nhỏ gồm cả rỗng, duplicate, số âm/dương và int cực trị; Kadane phải giống oracle vét cạn về cả sum lẫn vị trí.
-- **immutability:** input giữ nguyên sau khi gọi.
-- **invalidInput:** null bị từ chối theo hợp đồng.
+- **canonical:** slice `[3,7)` holds `[4,−1,2,1]`, sum 6.
+- **allNegative:** no empty slice permitted; largest element −3 is the answer.
+- **allZero:** every slice sums to 0, so shortest and leftmost `[0,1)` wins.
+- **tie:** two singletons at index 0 and index 2 both sum to 1; index 0 wins.
+- **empty:** no non-empty slice exists, returns `Optional.empty`.
+- **singletonMin:** `long` represents `Integer.MIN_VALUE` exactly.
+- **wideSum:** two `Integer.MAX_VALUE` elements summed in `long`, totaling 4,294,967,294.
+- **randomizedOracle:** 2,000 small arrays including empty, duplicates, negative/positive values, and `int` extremes; Kadane matches the brute-force oracle on both sum and range.
+- **immutability:** input stays unchanged after invocation.
+- **invalidInput:** `null` rejected per contract.
 
-## 14. Đánh giá tính đúng và hiệu năng là hai phép kiểm khác nhau
+## 14. Correctness and Performance Are Separate Checks
 
-Một chương trình có thể cho đúng mọi test đã chạy nhưng chưa chắc đáp ứng giới hạn thời gian. Ngược lại, một chương trình chạy rất nhanh vẫn có thể trả sai trên input biên.
+A program can pass all test runs yet miss its time budget. Conversely, a blazing-fast program can still fail on boundary inputs.
 
-**Correctness validation** kiểm tra kết quả đúng đặc tả, đoạn có biên hợp lệ, tổng khớp dữ liệu, tie-break đúng, input không bị sửa và empty/null được phân biệt đúng.
+**Correctness validation** verifies adherence to the specification, valid slice bounds, sum matching elements, correct tie-breaking, unmutated input, and proper separation of empty vs. null.
 
-**Complexity validation** kiểm tra mã có thực sự chỉ quét tuyến tính, có vòng lặp lồng nhau hoặc copy ẩn không, có cấp phát object theo mỗi phần tử không, có tính lại tổng từ đầu không, và có dùng kiểu số khiến overflow làm sai kết quả.
+**Complexity validation** checks whether code truly scans linearly without hidden nested loops or copies, per-element object allocations, repeated prefix recomputation, or overflow-prone numeric types.
 
-**Benchmark** đo thời gian trên môi trường thực:
+**Benchmarking** measures timing in a real environment:
 
-- Dùng nhiều kích thước n và nhiều kiểu dữ liệu (toàn dương, toàn âm, random, xen kẽ).
-- Warmup JVM và dùng JMH nếu cần số liệu nghiêm túc.
-- Lặp nhiều lần, báo median/percentile thay vì chỉ một lần đo.
-- Giữ seed và input để tái lập.
-- Tránh in console trong vùng được đo.
-- So thuật toán trên cùng input và cùng cách tính kết quả.
-- Ghi CPU/JDK/heap/GC khi số đo dùng cho quyết định kỹ thuật.
+- Vary sizes n and input patterns (all positive, all negative, random, alternating).
+- Warm up the JVM and use JMH for rigorous measurements.
+- Repeat many times and report median/percentiles rather than a single sample.
+- Keep seeds and inputs for reproducibility.
+- Avoid console I/O inside timed sections.
+- Compare algorithms on identical inputs and identical outputs.
+- Record CPU/JDK/heap/GC when numbers drive engineering decisions.
 
-Không lấy benchmark vài mảng nhỏ để tuyên bố một cận toán học. Với Kadane, chứng minh vòng lặp chạy n−1 lần là bằng chứng O(n); benchmark chỉ trả lời nó chạy nhanh đến đâu trên môi trường cụ thể.
+Do not cite benchmarks on a few small arrays to claim an asymptotic bound. For Kadane, proving the loop executes n−1 iterations establishes O(n); benchmarking answers how fast it runs on specific hardware.
 
-## 15. Chọn kỹ thuật chứng minh theo cấu trúc thuật toán
+## 15. Choosing Proof Techniques by Algorithm Structure
 
-| Dạng thuật toán | Kỹ thuật chứng minh thường dùng | Điều cần chỉ ra |
+| Algorithm pattern | Common proof technique | What to show |
 | --- | --- | --- |
-| Vòng lặp | Loop invariant | Khởi tạo, duy trì, kết thúc |
-| Đệ quy/chia để trị | Quy nạp theo kích thước | Cơ sở và bước quy nạp |
-| Greedy | Exchange argument / cut property | Có thể biến nghiệm tối ưu thành nghiệm do greedy chọn |
-| BFS/DFS | Frontier, invariant thăm | Mọi đỉnh được thăm/độ sâu đúng theo quy tắc |
-| Dynamic programming | Quy nạp trên trạng thái | Recurrence bao phủ mọi lựa chọn hợp lệ |
-| Binary search | Khoảng ứng viên | Đáp án không bị loại và khoảng giảm |
-| Minimum spanning tree | Cut/cycle property | Cạnh được chọn có thể thuộc một MST |
-| Dijkstra | Thứ tự khoảng cách không giảm | Khi chốt đỉnh, không có đường đi tốt hơn qua đỉnh chưa chốt |
-| Hashing | Xác suất collision và invariant bảng | Các khóa vẫn được tìm thấy theo quy tắc probe |
+| Loops | Loop invariant | Initialization, maintenance, termination |
+| Recursion / divide-and-conquer | Induction on size | Base case and inductive step |
+| Greedy | Exchange argument / cut property | Optimal solution can be transformed to include greedy choice |
+| BFS/DFS | Frontier / visit invariant | Every reachable vertex visited / depth matches rule |
+| Dynamic programming | Induction on states | Recurrence covers all valid choices |
+| Binary search | Candidate interval | Answer never discarded and interval shrinks |
+| Minimum spanning tree | Cut/cycle property | Chosen edge belongs to some MST |
+| Dijkstra | Non-decreasing distance order | Once settled, no shorter path exists through unsettled vertices |
+| Hashing | Collision probability & table invariant | Keys remain findable per probe rule |
 
-**Ví dụ Kadane:** bất biến theo vị trí kết thúc giúp chứng minh recurrence; best toàn cục được duy trì bằng phép so sánh ứng viên.
+**Kadane example:** an endpoint invariant proves the recurrence; global `best` is maintained by comparing candidates.
 
-**Ví dụ binary search:** bất biến thường là đáp án luôn nằm trong [lo,hi], mỗi vòng giảm khoảng và điều kiện dừng trả đúng vị trí.
+**Binary search example:** invariant keeps answer inside `[lo,hi]`, each step shrinks the range, and termination returns the exact target position.
 
-**Ví dụ greedy:** việc code chọn một lựa chọn “có vẻ tốt nhất ngay lúc này” không phải chứng minh. Cần lập luận rằng có một nghiệm tối ưu chứa lựa chọn đó hoặc có thể biến đổi nghiệm tối ưu để chứa nó mà không làm xấu mục tiêu.
+**Greedy example:** picking what "looks best right now" in code is not a proof. You must argue an optimal solution exists containing that choice, or can be transformed to contain it without worsening the objective.
 
-## 16. Phân tích recurrence và tổng chi phí
+## 16. Analyzing Recurrences and Total Cost
 
-Với thuật toán đệ quy, viết recurrence từ **công việc thực sự**:
+For recursive algorithms, derive recurrences from **actual work performed**:
 
 `T(n)=aT(n/b)+f(n)`
 
-nếu mỗi lời gọi tạo a bài toán con kích thước xấp xỉ n/b và làm f(n) việc ngoài đệ quy.
+when each call spawns `a` subproblems of size roughly `n/b` and does `f(n)` non-recursive work.
 
-Ví dụ merge sort:
+Merge sort example:
 
 `T(n)=2T(n/2)+Θ(n)=Θ(n log n)`.
 
-Ví dụ binary search:
+Binary search example:
 
 `T(n)=T(n/2)+Θ(1)=Θ(log n)`.
 
-Ví dụ Kadane không cần recurrence đệ quy: có n−1 vòng lặp, mỗi vòng O(1), nên Θ(n).
+Kadane needs no recursive recurrence: n−1 iterations, O(1) each, hence Θ(n).
 
-Nếu vòng ngoài chạy n lần và vòng trong chạy i lần ở bước i, tổng công việc là n(n+1)/2=Θ(n²). Nếu vòng trong chia đôi kích thước, có thể sinh tổng hình học 1+1/2+1/4+...<2. Phải cộng công việc thực sự, không suy độ phức tạp chỉ từ số vòng lặp nhìn thấy.
+If an outer loop runs n times and an inner loop runs i times at step i, total work is `n(n+1)/2=Θ(n²)`. If the inner loop halves problem size, work may form a geometric series `1+1/2+1/4+...<2`. Sum the actual work rather than counting visible loop depth.
 
-### Best, worst và average
+### Best, Worst, and Average
 
-Phải nêu phân phối nếu tính average. Một vòng lặp Kadane chạy đủ n−1 lần cho mọi dữ liệu, nên best/worst/average theo **số vòng** đều Θ(n). Với thuật toán dừng sớm, số vòng có thể phụ thuộc input; lúc đó mới phân tích từng trường hợp.
+State the input distribution whenever analyzing average case. Kadane's loop runs all n−1 iterations on every input, so best/worst/average **iteration counts** are all Θ(n). For early-exit algorithms, iteration count depends on input, requiring separate case analysis.
 
-## 17. Phân tích bộ nhớ không chỉ đếm biến
+## 17. Memory Analysis Beyond Counting Variables
 
-Phân biệt input space, auxiliary space, output space, call stack và allocation/GC pressure.
+Distinguish input space, auxiliary space, output space, call stack, and allocation/GC pressure.
 
-Kadane chỉ dùng O(1) auxiliary space: không cần mảng DP n phần tử. Kết quả là ba trường primitive; không sao chép đoạn con trong quá trình tính. Vét cạn cũng có thể O(1) auxiliary space nếu chỉ giữ accumulator và best, dù thời gian O(n²).
+Kadane uses O(1) auxiliary space: no n-element DP array is needed. Output is three primitive fields; no subarrays are copied during execution. Brute force can also use O(1) auxiliary space using just an accumulator and best, despite O(n²) time.
 
-Merge sort thường cần O(n) bộ nhớ phụ để merge. Quicksort in-place thường dùng mảng tại chỗ nhưng vẫn có stack đệ quy; worst-case stack có thể O(n) nếu partition lệch.
+Merge sort typically needs O(n) auxiliary space for merging. In-place Quicksort modifies the array in place yet uses recursion stack; worst-case stack can hit O(n) on skewed partitions.
 
-**Không ghi “space O(1)” mà quên copy mảng** trong implementation. Nếu hàm tạo một bản sao n phần tử, API tổng thể cần O(n) bộ nhớ bổ sung dù thuật toán lõi chỉ O(1).
+**Never claim "O(1) space" while hiding an array copy** inside the implementation. Copying an n-element input makes the overall API use O(n) extra space even if the core loop uses O(1).
 
-## 18. Khi nào dùng kiểm thử thuộc tính, fuzzing và benchmark?
+## 18. When to Use Property Testing, Fuzzing, and Benchmarking
 
-- **Unit tests:** ví dụ cố định cho hợp đồng và trường hợp biên.
-- **Property-based tests:** sinh nhiều input và kiểm invariant/hậu điều kiện.
-- **Differential tests:** so hai implementation độc lập, ví dụ Kadane với brute force.
-- **Fuzzing:** sinh input đa dạng, đôi khi malformed, để tìm crash và bug parsing.
-- **Metamorphic tests:** biến đổi input theo một quy luật đã chứng minh và kiểm mối quan hệ output.
-- **Stress tests:** input lớn để quan sát bộ nhớ và hiệu năng.
-- **Benchmark:** đo hiệu năng trên môi trường được kiểm soát.
+- **Unit tests:** fixed examples for contracts and boundary cases.
+- **Property-based tests:** generate many inputs and assert invariants/postconditions.
+- **Differential tests:** compare two independent implementations, e.g., Kadane vs. brute force.
+- **Fuzzing:** generate diverse, sometimes malformed inputs to uncover crashes and parsing bugs.
+- **Metamorphic tests:** transform inputs by proven laws and check output relations.
+- **Stress tests:** large inputs to observe memory and performance.
+- **Benchmarks:** measure performance in controlled environments.
 
-Mỗi loại trả lời câu hỏi khác nhau. Fuzzing tìm lỗi nhưng không tự chứng minh thuật toán; benchmark đo tốc độ nhưng không chứng minh hậu điều kiện; brute-force oracle kiểm output nhưng không tự chứng minh O(n).
+Each answers a different question. Fuzzing finds bugs without proving correctness; benchmarking measures speed without checking postconditions; brute-force oracles check outputs without proving O(n).
 
-Khi một mảng random làm Kadane khác oracle, lưu seed và input. Sau đó thử loại bỏ nửa mảng, bỏ từng phần tử hoặc giảm trị tuyệt đối để tìm **phản ví dụ nhỏ nhất**. Một input như [0,0] thường dễ hiểu và sửa hơn một mảng 40 phần tử.
+When a random array reveals a discrepancy between Kadane and the oracle, save the seed and input. Then drop half the array, drop individual elements, or shrink magnitudes to find a **minimal counterexample**. A tiny input like `[0,0]` is far easier to understand and fix than a 40-element array.
 
-## 19. Cách viết lời giải để reviewer có thể kiểm chứng
+## 19. Writing a Solution So Reviewers Can Verify It
 
-Một báo cáo kỹ thuật nên có:
+A technical write-up should contain:
 
-**Problem:** mô tả input/output và các giả định.
+**Problem:** describe inputs/outputs and assumptions.
 
-**Approach:** một đoạn giải thích ý tưởng và vì sao giảm được công việc.
+**Approach:** one paragraph explaining the idea and why it eliminates redundant work.
 
-**Algorithm:** pseudocode hoặc bước thực hiện rõ ràng.
+**Algorithm:** clear pseudocode or execution steps.
 
-**Correctness:** định lý và chứng minh; tránh câu “dễ thấy” ở chỗ cần lập luận.
+**Correctness:** theorem and proof; avoid saying "obvious" where reasoning is needed.
 
-**Complexity:** time/space với n và mô hình chi phí.
+**Complexity:** time/space in n and the cost model.
 
-**Implementation:** ngôn ngữ, phiên bản, chữ ký API và cách xử lý lỗi.
+**Implementation:** language, version, API signature, and error handling.
 
-**Validation:** test ví dụ, biên, oracle, random/property và lệnh chạy.
+**Validation:** example, boundary, oracle, random/property tests, and run commands.
 
-**Limitations:** giả định phân phối, giới hạn số, kích thước input, tie-breaking và phạm vi benchmark.
+**Limitations:** distribution assumptions, numeric bounds, input sizes, tie-breaking, and benchmark scope.
 
-Một reviewer nên có thể trả lời: “Tôi biết vì sao thuật toán đúng, vì sao nó nằm trong giới hạn, và cách tái lập kiểm thử” mà không cần đoán các giả định ẩn.
+A reviewer should be able to say: "I understand why the algorithm is correct, why it fits within resource bounds, and how to reproduce the tests" without guessing hidden assumptions.
 
-## 20. Những lỗi làm một bài giải chưa hoàn chỉnh
+## 20. Mistakes That Leave a Solution Incomplete
 
-1. Chưa định nghĩa rõ input/output và trường hợp rỗng.
-2. Lẫn subarray liên tiếp với subsequence.
-3. Không nói cách phá hòa khi có nhiều đáp án tối ưu.
-4. Chỉ trình bày ý tưởng nhưng không đưa thuật toán có thể cài.
-5. Đưa recurrence mà không giải thích mỗi hạng biểu diễn công việc gì.
-6. Chứng minh một biến trung gian nhưng quên nối nó với output cuối.
-7. Viết “greedy luôn tối ưu” mà không có exchange argument.
-8. Dùng công thức average mà không nêu phân phối.
-9. Dùng Big-O nhưng không nêu best/worst/expected đang xét.
-10. Chỉ phân tích thời gian mà quên auxiliary space và stack.
-11. Không kiểm overflow của accumulator.
-12. Khởi tạo maximum sum bằng 0 dù bài yêu cầu đoạn không rỗng.
-13. Đếm số vòng lặp sai vì quên lần kiểm điều kiện cuối.
-14. Viết code khác giả mã ở điều kiện biên.
-15. Test chỉ một ví dụ trong đề.
-16. Dùng cùng implementation để sinh expected output.
-17. Test random không lưu seed, không thể tái lập.
-18. Ép parent/path duy nhất dù bài có nhiều đáp án hợp lệ.
-19. Benchmark khi JVM chưa warmup hoặc có console I/O.
-20. Kết luận hiệu năng từ một lần đo.
-21. Dùng mảng copy trong code nhưng báo space O(1).
-22. Không ghi phiên bản JDK hoặc lệnh build.
-23. Bỏ qua empty/null và nhầm hai trạng thái.
-24. Để code block không có ngôn ngữ hoặc stdout không khớp.
-25. Đưa placeholder vào một lời giải được coi là hoàn tất.
+1. Failing to define inputs, outputs, and empty cases clearly.
+2. Confusing contiguous subarray with subsequence.
+3. Omitting tie-breaking rules when multiple optimal answers exist.
+4. Presenting an idea without concrete implementable steps.
+5. Writing a recurrence without explaining what work each term represents.
+6. Proving an intermediate variable without linking it to the final output.
+7. Claiming "greedy is always optimal" without an exchange argument.
+8. Using an average-case formula without stating the distribution.
+9. Writing Big-O without stating best/worst/expected case.
+10. Analyzing time while forgetting auxiliary space and call stack.
+11. Failing to check accumulator overflow.
+12. Initializing maximum sum to 0 when non-empty slices are required.
+13. Miscounting loop iterations by forgetting the final condition check.
+14. Writing code whose boundary behavior diverges from pseudocode.
+15. Testing only one sample from the problem statement.
+16. Reusing the same implementation to generate expected outputs.
+17. Running random tests without saving seeds, making failures unreproducible.
+18. Enforcing a unique parent/path even when the problem allows any optimal witness.
+19. Benchmarking cold JVM or with console I/O inside the loop.
+20. Drawing performance conclusions from a single measurement.
+21. Copying arrays in code while claiming O(1) space.
+22. Omitting JDK version or build/run commands.
+23. Conflating empty and null inputs.
+24. Leaving code blocks unlabeled or mismatched with stdout.
+25. Leaving placeholders in a supposedly finished solution.
 
-## 21. Bài tập có lời giải
+## 21. Exercises with Solutions
 
-**Bài 1.** Bốn phần chính của một lời giải hoàn chỉnh? **Đáp án:** đặc tả, chứng minh, phân tích chi phí và kiểm thử; cài đặt phải giữ đúng các phần này.
+**Ex 1.** What are the four main components of a complete solution? **Answer:** specification, proof, cost analysis, and testing; the implementation must align with all of them.
 
-**Bài 2.** Vì sao cần đặc tả trước khi code? **Đáp án:** để thống nhất input, output, biên và ngữ nghĩa, tránh code tự tạo giả định.
+**Ex 2.** Why finalize the specification before coding? **Answer:** to lock down inputs, outputs, boundaries, and semantics so code does not invent silent assumptions.
 
-**Bài 3.** Subarray khác subsequence? **Đáp án:** subarray liên tiếp; subsequence giữ thứ tự nhưng được phép bỏ phần tử giữa.
+**Ex 3.** How does subarray differ from subsequence? **Answer:** subarray is contiguous; subsequence keeps order while allowed to skip intermediate elements.
 
-**Bài 4.** Với [-2,1,-3,4,-1,2,1,-5,4], maximum subarray sum? **Đáp án:** 6 từ [3,7), đoạn [4,−1,2,1].
+**Ex 4.** For `[-2,1,-3,4,-1,2,1,-5,4]`, what is the maximum subarray sum? **Answer:** 6 from `[3,7)`, slice `[4,−1,2,1]`.
 
-**Bài 5.** Vì sao không khởi tạo best=0 khi đoạn phải không rỗng? **Đáp án:** mảng toàn âm có đáp án âm; 0 sẽ biểu diễn đoạn rỗng không hợp lệ.
+**Ex 5.** Why not initialize `best=0` when slices must be non-empty? **Answer:** all-negative arrays have negative answers; 0 would represent an invalid empty slice.
 
-**Bài 6.** Số đoạn không rỗng của mảng n phần tử? **Đáp án:** n(n+1)/2.
+**Ex 6.** How many non-empty slices does an n-element array have? **Answer:** `n(n+1)/2`.
 
-**Bài 7.** Vét cạn maximum subarray mất thời gian cấp nào? **Đáp án:** Θ(n²).
+**Ex 7.** What is the time complexity of brute-force maximum subarray? **Answer:** Θ(n²).
 
-**Bài 8.** Kadane giữ thông tin nào cho mỗi vị trí? **Đáp án:** tổng tốt nhất của đoạn không rỗng kết thúc đúng tại vị trí đó.
+**Ex 8.** What does Kadane track for each position? **Answer:** the best sum of a non-empty slice ending exactly at that position.
 
-**Bài 9.** Recurrence của ending sum? **Đáp án:** max(a[i],ending[i−1]+a[i]).
+**Ex 9.** Recurrence for ending sum? **Answer:** `max(a[i], ending[i−1]+a[i])`.
 
-**Bài 10.** Vì sao cần best toàn cục? **Đáp án:** đoạn tối ưu có thể kết thúc ở bất kỳ vị trí nào.
+**Ex 10.** Why is a global `best` needed? **Answer:** the optimal slice can end at any position.
 
-**Bài 11.** Trong tie-break ngắn hơn, vì sao dùng extended<=a[i]? **Đáp án:** khi bằng nhau, đoạn singleton có cùng tổng nhưng ngắn hơn.
+**Ex 11.** For shorter-slice tie-breaking, why use `extended<=a[i]`? **Answer:** on a tie, the singleton slice has the same sum and is shorter.
 
-**Bài 12.** Với [-8,-3,-6], đáp án? **Đáp án:** −3, đoạn [1,2).
+**Ex 12.** For `[-8,-3,-6]`, what is the answer? **Answer:** −3, slice `[1,2)`.
 
-**Bài 13.** Với [0,0,0], tie-break cho đáp án nào? **Đáp án:** [0,1), tổng 0.
+**Ex 13.** For `[0,0,0]`, which slice wins tie-breaking? **Answer:** `[0,1)`, sum 0.
 
-**Bài 14.** Với [1,−1,1], tie-break trái nhất cho đoạn nào? **Đáp án:** [0,1).
+**Ex 14.** For `[1,−1,1]`, which slice wins leftmost tie-breaking? **Answer:** `[0,1)`.
 
-**Bài 15.** Kadane có cần sort mảng không? **Đáp án:** không.
+**Ex 15.** Does Kadane require sorting the array? **Answer:** no.
 
-**Bài 16.** Kadane chạy bao nhiêu vòng sau khởi tạo? **Đáp án:** n−1 nếu n≥1.
+**Ex 16.** How many loop iterations does Kadane run after initialization? **Answer:** n−1 when n≥1.
 
-**Bài 17.** Best/worst theo số vòng lặp của bản Kadane này? **Đáp án:** đều Θ(n), vì luôn quét hết.
+**Ex 17.** Best/worst iteration counts of this Kadane implementation? **Answer:** both Θ(n), since it always scans the whole array.
 
-**Bài 18.** Auxiliary space của Kadane? **Đáp án:** O(1).
+**Ex 18.** Auxiliary space of Kadane? **Answer:** O(1).
 
-**Bài 19.** Vì sao dùng long cho int[]? **Đáp án:** tổng nhiều phần tử int có thể vượt int.
+**Ex 19.** Why use `long` for `int[]`? **Answer:** summing multiple `int` elements can overflow `int`.
 
-**Bài 20.** Hai Integer.MAX_VALUE cộng bằng bao nhiêu? **Đáp án:** 4.294.967.294.
+**Ex 20.** What is the sum of two `Integer.MAX_VALUE`s? **Answer:** 4,294,967,294.
 
-**Bài 21.** Oracle maximum subarray nên dùng cách nào? **Đáp án:** thử mọi đoạn O(n²), cộng tăng dần.
+**Ex 21.** How should the maximum-subarray oracle work? **Answer:** try every slice in O(n²), accumulating sums incrementally.
 
-**Bài 22.** Vì sao oracle cần độc lập? **Đáp án:** tránh cùng lỗi logic với implementation nhanh.
+**Ex 22.** Why must the oracle be independent? **Answer:** avoids sharing the same logic bugs with the fast implementation.
 
-**Bài 23.** Một oracle sai có thể làm gì? **Đáp án:** báo false failure hoặc cùng bug khiến lỗi không bị phát hiện.
+**Ex 23.** What harm can a buggy oracle do? **Answer:** report false failures or share the same bug so defects slip through.
 
-**Bài 24.** Randomized test chứng minh mọi input đúng không? **Đáp án:** không; nó bổ trợ chứng minh và tìm phản ví dụ.
+**Ex 24.** Do randomized tests prove correctness for all inputs? **Answer:** no; they complement proofs and uncover counterexamples.
 
-**Bài 25.** Property nào kiểm đoạn trả về? **Đáp án:** 0≤l<r≤n và tổng tính lại khớp sum.
+**Ex 25.** Which property verifies the returned slice? **Answer:** `0<=l<r<=n` and the recomputed sum equals `sum`.
 
-**Bài 26.** Vì sao phải test toàn số âm? **Đáp án:** phát hiện khởi tạo sai và xử lý empty-subarray.
+**Ex 26.** Why test all-negative arrays? **Answer:** catches wrong initialization and empty-slice handling.
 
-**Bài 27.** Vì sao phải test toàn số 0? **Đáp án:** phát hiện tie-break và lựa chọn đoạn rỗng/đoạn dài.
+**Ex 27.** Why test all-zero arrays? **Answer:** catches tie-breaking and empty/overlong slice bugs.
 
-**Bài 28.** Kiểm input không bị sửa bằng cách nào? **Đáp án:** clone trước lời gọi và so lại sau.
+**Ex 28.** How do you verify input is unmutated? **Answer:** clone before the call and compare afterward.
 
-**Bài 29.** Null khác empty không? **Đáp án:** null vi phạm hợp đồng, empty là input hợp lệ nhưng không có đoạn.
+**Ex 29.** Does null differ from empty? **Answer:** null violates the contract; empty is valid input with no slice.
 
-**Bài 30.** Best-case input của Kadane có làm vòng lặp dừng sớm không? **Đáp án:** không, bản cài này quét đủ mảng.
+**Ex 30.** Does a best-case input make Kadane exit early? **Answer:** no, this implementation scans the full array.
 
-**Bài 31.** Chứng minh current đúng cần hai trường hợp nào? **Đáp án:** đoạn chỉ có a[i] hoặc nối một đoạn kết thúc tại i−1.
+**Ex 31.** Which two cases prove `current` correct? **Answer:** a slice containing only `a[i]` or extending a slice ending at `i−1`.
 
-**Bài 32.** Chứng minh best toàn cục cần so nhóm nào? **Đáp án:** các đoạn kết thúc trước i và các đoạn kết thúc đúng i.
+**Ex 32.** Which two groups are compared to prove global `best`? **Answer:** slices ending before i and slices ending at i.
 
-**Bài 33.** Nếu code copy toàn bộ input, space tổng thể? **Đáp án:** O(n), dù lõi Kadane O(1).
+**Ex 33.** If code copies the entire input, what is overall space? **Answer:** O(n), even if core Kadane uses O(1).
 
-**Bài 34.** Benchmark có thay chứng minh O(n) không? **Đáp án:** không.
+**Ex 34.** Does a benchmark replace an O(n) proof? **Answer:** no.
 
-**Bài 35.** JMH giải quyết điều gì? **Đáp án:** hỗ trợ đo JVM có warmup, JIT và tránh một số sai lệch benchmark.
+**Ex 35.** What does JMH address? **Answer:** supports JVM benchmarking with warm-up, JIT handling, and avoiding common measurement pitfalls.
 
-**Bài 36.** Khi nào cần recurrence? **Đáp án:** khi thuật toán đệ quy/chia để trị hoặc có cấu trúc phụ thuộc theo kích thước.
+**Ex 36.** When is a recurrence needed? **Answer:** when an algorithm is recursive/divide-and-conquer or has size-dependent dependencies.
 
-**Bài 37.** Merge sort recurrence? **Đáp án:** 2T(n/2)+Θ(n)=Θ(n log n).
+**Ex 37.** Merge sort recurrence? **Answer:** `2T(n/2)+Θ(n)=Θ(n log n)`.
 
-**Bài 38.** Binary search recurrence? **Đáp án:** T(n/2)+Θ(1)=Θ(log n).
+**Ex 38.** Binary search recurrence? **Answer:** `T(n/2)+Θ(1)=Θ(log n)`.
 
-**Bài 39.** Auxiliary space có tính input không? **Đáp án:** thường không; cần nói rõ quy ước và tách input/output/stack.
+**Ex 39.** Does auxiliary space include input? **Answer:** typically no; state the convention explicitly and separate input/output/stack.
 
-**Bài 40.** Một bài giải có thể đúng nhưng chậm không? **Đáp án:** có; correctness và complexity/performance là hai tiêu chí riêng.
+**Ex 40.** Can a solution be correct yet slow? **Answer:** yes; correctness and complexity/performance are distinct criteria.
 
-**Bài 41.** Một bài giải có thể nhanh nhưng sai không? **Đáp án:** có; benchmark không chứng minh correctness.
+**Ex 41.** Can a solution be fast yet wrong? **Answer:** yes; benchmarks do not prove correctness.
 
-**Bài 42.** Nếu nhiều đáp án tối ưu thì cần gì? **Đáp án:** định nghĩa quy tắc phá hòa hoặc cho phép mọi đáp án tối ưu hợp lệ.
+**Ex 42.** If multiple optimal answers exist, what is needed? **Answer:** define a tie-breaking rule or accept any valid optimal answer.
 
-**Bài 43.** Khi random test fail nên lưu gì? **Đáp án:** seed, input, cấu hình và thông tin lỗi để tái lập.
+**Ex 43.** When a random test fails, what should be saved? **Answer:** seed, input, configuration, and failure details for reproduction.
 
-**Bài 44.** Metamorphic test dùng khi nào? **Đáp án:** khi có biến đổi input với quan hệ output đã được chứng minh.
+**Ex 44.** When is metamorphic testing useful? **Answer:** when input transformations have a proved output relationship.
 
-**Bài 45.** Có thể dùng max-subarray brute force trên n rất lớn không? **Đáp án:** thường không, vì O(n²); dùng làm oracle cho n nhỏ.
+**Ex 45.** Can maximum-subarray brute force run on huge n? **Answer:** typically no, because it is O(n²); use it as an oracle for small n.
 
-**Bài 46.** Vì sao báo cáo phải ghi giả định? **Đáp án:** để reviewer biết phạm vi mà chứng minh và số liệu áp dụng.
+**Ex 46.** Why must reports state assumptions? **Answer:** so reviewers know the exact scope where proofs and metrics apply.
 
-## 22. Checklist trước khi nộp lời giải
+## 22. Pre-Submission Solution Checklist
 
-1. Đã viết lại input/output bằng ngôn ngữ chính xác?
-2. Đã ghi giới hạn và miền giá trị?
-3. Đã định nghĩa empty, null, duplicates và tie-break?
-4. Đã phân biệt subarray, subsequence hoặc khái niệm tương tự?
-5. Đã có một lời giải đơn giản làm mốc/oracle?
-6. Ý tưởng tối ưu loại bỏ công việc lặp nào?
-7. Giả mã có xử lý tất cả nhánh và biên?
-8. Có chứng minh bất biến/định lý đủ cơ sở và bước duy trì?
-9. Kết luận chứng minh có nối trực tiếp tới output?
-10. Có chứng minh vòng lặp/đệ quy kết thúc?
-11. Phân tích thời gian có đếm số lần lặp/thao tác?
-12. Có phân biệt best/worst/average/expected khi cần?
-13. Có nêu phân phối nếu nói average?
-14. Có phân tích bộ nhớ phụ, stack và copy?
-15. Kiểu số có đủ miền và không overflow?
-16. Code có giữ đúng tie-break và empty semantics?
-17. Input có bị mutate ngoài ý muốn?
-18. Có oracle độc lập cho input nhỏ?
-19. Có test ví dụ, biên, duplicates, cực trị và adversarial?
-20. Có test random với seed tái lập?
-21. Có property/hậu điều kiện kiểm tra trực tiếp?
-22. Có phân biệt correctness test với benchmark?
-23. Có đo hiệu năng trong điều kiện JVM phù hợp?
-24. Lệnh compile/run có đầy đủ?
-25. Output dự kiến có thể tái lập chính xác?
-26. Báo cáo có nói rõ giới hạn của test và benchmark?
+1. Restated input/output in precise terms?
+2. Recorded size limits and value domains?
+3. Defined empty, null, duplicates, and tie-breaking?
+4. Distinguished subarray, subsequence, or similar concepts?
+5. Built a simple baseline/oracle?
+6. Identified what repeated work the optimization eliminates?
+7. Does pseudocode cover all branches and edge cases?
+8. Does the invariant/induction proof cover base case and maintenance step?
+9. Does the proof conclusion connect directly to the returned output?
+10. Proved loop/recursion termination?
+11. Does time analysis count actual iterations/operations?
+12. Distinguished best/worst/average/expected where applicable?
+13. Stated input distribution if analyzing average case?
+14. Analyzed auxiliary space, stack depth, and copies?
+15. Are numeric types wide enough without overflow?
+16. Does code preserve exact tie-breaking and empty semantics?
+17. Kept input safe from unintended mutation?
+18. Built an independent oracle for small inputs?
+19. Tested examples, boundaries, duplicates, extremes, and adversarial cases?
+20. Used reproducible random tests with a fixed seed?
+21. Verified properties/postconditions directly?
+22. Separated correctness tests from benchmarks?
+23. Measured performance under proper JVM benchmark conditions?
+24. Included complete compile/run commands?
+25. Is expected output exactly reproducible?
+26. Documented test and benchmark limitations?
 
-**Kết luận:** một bài giải hoàn chỉnh là một chuỗi lập luận khép kín: **đặc tả xác định điều phải tính; thuật toán biến đặc tả thành các bước; chứng minh bảo đảm bước đó đúng; phân tích chi phí xác định khả năng mở rộng; cài đặt giữ nguyên hợp đồng; kiểm thử độc lập tìm lỗi dịch từ lý thuyết sang code**. Với maximum subarray, Kadane đạt Θ(n) thời gian và O(1) bộ nhớ nhờ chỉ lưu đoạn tốt nhất kết thúc tại vị trí hiện tại và đáp án toàn cục. Chứng minh bất biến, oracle vét cạn, test tie/âm/empty/overflow và benchmark đúng cách làm cho lời giải có thể kiểm chứng và tái lập.
+**Conclusion:** A complete solution forms a closed chain of reasoning: **specification defines what to compute; algorithm turns specification into steps; proof guarantees those steps are right; cost analysis establishes scalability; implementation honors the contract; independent testing catches translation bugs from theory to code**. For maximum subarray, Kadane achieves Θ(n) time and O(1) space by tracking only the best slice ending at the current position and the global optimum. Invariant proofs, a brute-force oracle, tie/negative/empty/overflow tests, and proper benchmarking make the solution verifiable and reproducible.

@@ -1,466 +1,466 @@
-# Chọn ma trận cho sản phẩm web hoặc di động có nhiều môi trường sử dụng
+# Selecting a Matrix for Web or Mobile Products Across Diverse Usage Environments
 
-## 1. Vì sao sản phẩm web và di động cần ma trận kiểm thử?
+## 1. Why do web and mobile products need a test matrix?
 
-Một sản phẩm web hoặc di động có thể được sử dụng trên nhiều thiết bị, hệ điều hành, trình duyệt, kích thước màn hình, phiên bản ứng dụng, loại mạng, ngôn ngữ, múi giờ, vai trò người dùng và cấu hình dịch vụ. Mỗi tổ hợp tạo ra một điều kiện sử dụng khác nhau. Một luồng hoạt động tốt trên máy tính dùng Chrome và mạng ổn định có thể gặp lỗi trên Safari, màn hình nhỏ, thiết bị cũ, mạng chập chờn hoặc khi ứng dụng chuyển từ nền trở lại.
+A web or mobile product may be used across many devices, operating systems, browsers, screen sizes, app versions, network types, languages, timezones, user roles, and service configurations. Each combination produces distinct operating conditions. A flow that works smoothly on a desktop Chrome browser over stable Wi-Fi can fail on Safari, small screens, older hardware, flaky networks, or when an app resumes from background.
 
-Kiểm thử mọi tổ hợp là không khả thi. Nếu có 5 trình duyệt, 6 hệ điều hành/phiên bản, 8 kích thước thiết bị, 3 loại mạng, 4 ngôn ngữ và 3 vai trò người dùng, số tổ hợp lý thuyết đã lên tới 8.640 trước khi tính các yếu tố khác. Một ma trận đầy đủ như vậy thường vượt quá thời gian, thiết bị, môi trường và chi phí có sẵn.
+Testing every permutation is infeasible. With 5 browsers, 6 OS/versions, 8 device sizes, 3 network profiles, 4 languages, and 3 user roles, theoretical combinations already reach 8,640 before accounting for other factors. Exhaustive matrices routinely exceed available time, device inventory, environments, and budget.
 
-**Ma trận kiểm thử (test matrix)** là cách mô tả có cấu trúc các chiều môi trường sử dụng, các giá trị của từng chiều, những tổ hợp được chọn, lý do lựa chọn và bằng chứng cần thu thập. Ma trận giúp nhóm biết:
+A **test matrix** is a structured way to describe usage environment dimensions, values within each dimension, selected combinations, rationale for selection, and required evidence. A matrix clarifies:
 
-- Người dùng thực tế sử dụng sản phẩm trong những điều kiện nào.
-- Tổ hợp nào cần kiểm thử bắt buộc, tổ hợp nào có thể lấy mẫu.
-- Rủi ro nào được bao phủ bởi từng tổ hợp.
-- Test chạy trên thiết bị thật, simulator, emulator hay môi trường ảo nào.
-- Khi nào cần chạy lại ma trận do thay đổi nền tảng hoặc dữ liệu sử dụng.
-- Phần nào chưa được kiểm tra và rủi ro còn lại là gì.
+- Under which conditions real users run the product.
+- Which combinations require mandatory testing versus sampling.
+- Which risks each combination covers.
+- Whether tests run on real devices, simulators, emulators, or virtualized environments.
+- When platform changes or usage shifts require re-running the matrix.
+- What remains untested and what residual risks exist.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, ma trận cho sản phẩm web hoặc di động phải phản ánh cả kiến trúc sản phẩm lẫn điều kiện sử dụng thực tế. Mục tiêu là chọn tập tổ hợp có giá trị phát hiện lỗi cao, có thể duy trì và truy vết được, thay vì tạo một danh sách thiết bị dài nhưng không biết vì sao cần kiểm tra.
+Within **VALIDATION_TESTING_STRATEGY**, a matrix for web or mobile products must reflect both product architecture and real-world usage conditions. The aim is selecting a high-value defect-finding combination set that stays maintainable and traceable, rather than compiling an aimless list of devices.
 
-## 2. Phân biệt các loại môi trường và chiều ma trận
+## 2. Distinguishing environment types and matrix dimensions
 
-Từ “môi trường” có thể chỉ nhiều khái niệm khác nhau. Trước khi lập ma trận, cần phân biệt:
+The word “environment” can refer to multiple distinct concepts. Before building a matrix, separate them:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Examples |
 |---|---|---|
-| Deployment environment | Nơi phiên bản dịch vụ được triển khai | Development, staging, production |
-| Client platform | Nền tảng chạy giao diện hoặc ứng dụng | Web browser, Android, iOS |
-| Device profile | Đặc tính thiết bị | Điện thoại màn hình nhỏ, tablet, laptop |
-| Runtime version | Phiên bản runtime hoặc nền tảng | Android 15, iOS 18, browser version |
-| Network profile | Điều kiện kết nối | Wi-Fi ổn định, 4G yếu, latency cao, offline |
-| User context | Vai trò, quyền và trạng thái người dùng | Guest, member, admin, tài khoản bị khóa |
-| Data/locale context | Ngôn ngữ, múi giờ, định dạng và dữ liệu | Tiếng Việt, timezone UTC+7, số thập phân |
-| Service/dependency version | Phiên bản backend hoặc dịch vụ tích hợp | API v2, payment sandbox, identity provider |
+| Deployment environment | Where service versions are deployed | Development, staging, production |
+| Client platform | Platform running the UI or client app | Web browser, Android, iOS |
+| Device profile | Hardware/device characteristics | Small-screen phone, tablet, laptop |
+| Runtime version | Platform or runtime release | Android 15, iOS 18, browser version |
+| Network profile | Connectivity conditions | Stable Wi-Fi, weak 4G, high latency, offline |
+| User context | Roles, permissions, and user states | Guest, member, admin, locked account |
+| Data/locale context | Language, timezone, formats, and data | Vietnamese, UTC+7 timezone, decimals |
+| Service/dependency version | Backend or integrated service version | API v2, payment sandbox, identity provider |
 
-Một test có thể chạy trong staging nhưng cần nhiều client platform và network profile. Ngược lại, cùng một thiết bị có thể kết nối tới nhiều deployment environment. Không gộp các chiều này thành một trường “environment” duy nhất vì sẽ khó phân tích phạm vi và nguyên nhân lỗi.
+A test can run against staging while needing multiple client platforms and network profiles. Conversely, the same device can point at multiple deployment environments. Never collapse these dimensions into one generic “environment” field, or isolating defect scope and root causes becomes difficult.
 
-### 2.1. Các chiều thường dùng cho sản phẩm web
+### 2.1. Common dimensions for web products
 
-- Trình duyệt và phiên bản: Chrome, Edge, Firefox, Safari.
-- Browser engine: Chromium/Blink, WebKit, Gecko.
-- Hệ điều hành: Windows, macOS, Linux, ChromeOS.
-- Thiết bị: desktop, laptop, tablet, điện thoại.
-- Viewport: chiều rộng/chiều cao, mật độ điểm ảnh và zoom.
-- Input: chuột, bàn phím, touch, bút.
-- Hỗ trợ: screen reader, keyboard-only, high contrast, reduced motion.
-- Ngôn ngữ, locale, timezone và định dạng vùng.
-- Network: latency, bandwidth, packet loss, offline.
-- Trạng thái người dùng: guest, đăng nhập, quyền khác nhau, session hết hạn.
-- Backend/API version, feature flag và cấu hình tenant.
+- Browsers and versions: Chrome, Edge, Firefox, Safari.
+- Browser engines: Chromium/Blink, WebKit, Gecko.
+- Operating systems: Windows, macOS, Linux, ChromeOS.
+- Form factors/devices: desktop, laptop, tablet, phone.
+- Viewports: width/height, pixel density, and zoom.
+- Input methods: mouse, keyboard, touch, stylus.
+- Accessibility: screen readers, keyboard-only, high contrast, reduced motion.
+- Languages, locales, timezones, and regional formats.
+- Networks: latency, bandwidth, packet loss, offline.
+- User states: guest, logged in, varied roles, expired session.
+- Backend/API versions, feature flags, and tenant configs.
 
-### 2.2. Các chiều thường dùng cho sản phẩm di động
+### 2.2. Common dimensions for mobile products
 
-- Nền tảng và phiên bản: Android/iOS cùng phiên bản hỗ trợ.
-- Thiết bị và nhà sản xuất: model, chipset, bộ nhớ, kích thước màn hình.
-- Form factor: phone, tablet, foldable, thiết bị có màn hình ngoài.
-- Kiến trúc CPU và khả năng phần cứng: camera, GPS, biometric, NFC.
-- App version, build variant và trạng thái cài đặt/nâng cấp.
-- Permission: granted, denied, denied permanently, limited access.
+- Platforms and versions: Android/iOS and supported OS versions.
+- Devices and OEMs: model, chipset, memory, screen size.
+- Form factors: phone, tablet, foldable, dual-screen devices.
+- CPU architectures and hardware capabilities: camera, GPS, biometrics, NFC.
+- App versions, build variants, and install/upgrade state.
+- Permissions: granted, denied, permanently denied, limited access.
 - Lifecycle: foreground, background, process killed, resume.
-- Network: Wi-Fi, cellular, roaming, chuyển mạng, offline.
-- Battery saver, low memory, storage pressure và nhiệt độ.
-- Locale, timezone, font scale, orientation và accessibility settings.
-- Push notification, deep link, app link và tích hợp hệ điều hành.
+- Networks: Wi-Fi, cellular, roaming, network switching, offline.
+- Battery saver, low memory, storage pressure, and thermal state.
+- Locales, timezones, font scale, orientation, and accessibility settings.
+- Push notifications, deep links, app links, and OS integrations.
 
-### 2.3. Các chiều dùng chung
+### 2.3. Shared dimensions
 
-Một số chiều ảnh hưởng cả web và mobile:
+Several dimensions affect both web and mobile:
 
-- Vai trò và quyền người dùng.
-- Tenant, subscription, account state và feature flag.
-- Backend/API version và trạng thái dependency.
-- Dataset, dữ liệu biên và dữ liệu có lịch sử.
-- Ngôn ngữ, timezone, định dạng ngày/tiền tệ.
-- Network latency, timeout, retry và mất kết nối.
-- Tích hợp thanh toán, identity, analytics hoặc notification.
-- Điều kiện bảo mật, session, token và thiết bị đáng tin cậy.
+- User roles and permissions.
+- Tenants, subscriptions, account states, and feature flags.
+- Backend/API versions and dependency states.
+- Datasets, boundary data, and historical data.
+- Languages, timezones, date/currency formatting.
+- Network latency, timeouts, retries, and disconnects.
+- Payment, identity, analytics, or notification integrations.
+- Security posture, sessions, tokens, and trusted devices.
 
-Không phải chiều nào cũng cần nhân với tất cả chiều khác. Chỉ đưa một chiều vào ma trận nếu nó có khả năng làm thay đổi hành vi, độ tương thích hoặc rủi ro cần xác nhận.
+Not every dimension must multiply against every other. Include a dimension in the matrix only if it can alter behavior, compatibility, or risk requiring confirmation.
 
-## 3. Xác định mục tiêu và phạm vi hỗ trợ
+## 3. Defining objectives and support scope
 
-### 3.1. Bắt đầu từ chính sách hỗ trợ sản phẩm
+### 3.1. Starting from the product support policy
 
-Ma trận phải dựa trên phạm vi nền tảng mà sản phẩm cam kết hỗ trợ. Thu thập:
+The matrix must rest on the platform scope the product commits to support. Gather:
 
-- Danh sách browser/OS/device version được hỗ trợ.
-- Phiên bản tối thiểu và phiên bản khuyến nghị.
-- Thời gian hỗ trợ sau khi nền tảng phát hành phiên bản mới.
-- Thiết bị hoặc browser đã ngừng hỗ trợ.
-- Yêu cầu hợp đồng, pháp lý, accessibility và bảo mật.
-- Hành trình quan trọng và nhóm người dùng mục tiêu.
+- List of supported browser/OS/device versions.
+- Minimum and recommended versions.
+- Support window following new platform releases.
+- Deprecated or unsupported devices/browsers.
+- Contractual, legal, accessibility, and security requirements.
+- Critical journeys and target user segments.
 
-Không suy ra phạm vi hỗ trợ chỉ từ các thiết bị hiện có trong phòng lab. Một thiết bị chưa được nhóm mua có thể chiếm tỷ trọng lớn trong người dùng; ngược lại, một thiết bị có trong lab chưa chắc còn nằm trong chính sách hỗ trợ.
+Never infer support scope solely from whatever hardware sits in the lab. An unpurchased device may hold large user share, while a lab device might already be outside support policy.
 
-### 3.2. Phân biệt supported, compatible và best-effort
+### 3.2. Distinguishing supported, compatible, and best-effort
 
-Có thể phân loại:
+Classify platforms as:
 
-- **Supported:** nền tảng được cam kết hỗ trợ và cần có bằng chứng kiểm thử theo policy.
-- **Compatible:** sản phẩm dự kiến hoạt động nhưng có thể dùng tập kiểm tra giới hạn hoặc theo mức ưu tiên thấp hơn.
-- **Best-effort:** không cam kết đầy đủ; vấn đề được xử lý theo năng lực và tác động.
-- **Unsupported:** không nằm trong phạm vi hỗ trợ; cần thông báo rõ và không dùng kết quả test ở nền tảng khác để tuyên bố tương thích.
+- **Supported:** officially backed platforms requiring test evidence per policy.
+- **Compatible:** expected to work, potentially verified with a narrower suite or lower priority.
+- **Best-effort:** not fully guaranteed; issues addressed by capacity and impact.
+- **Unsupported:** outside support scope; communicate clearly and never extrapolate test results from other platforms to claim compatibility.
 
-Các nhãn phải được công bố nhất quán trong tài liệu sản phẩm và support policy. Không dùng “best-effort” để né yêu cầu bảo mật, an toàn hoặc nghĩa vụ hợp đồng.
+Publish these labels consistently across product docs and support policies. Never use “best-effort” to bypass security, safety, or contractual obligations.
 
-### 3.3. Xác định hành trình và rủi ro trọng yếu
+### 3.3. Identifying critical journeys and risks
 
-Chọn hành trình cần bảo vệ, ví dụ:
+Select journeys to protect, such as:
 
-- Đăng ký, đăng nhập, xác thực nhiều yếu tố và khôi phục tài khoản.
-- Tìm kiếm, xem nội dung và lọc dữ liệu.
-- Tạo đơn, thanh toán, hoàn tiền hoặc đặt lịch.
-- Tải lên/tải xuống tệp và đồng bộ dữ liệu.
-- Nhận push notification, email hoặc deep link.
-- Thực hiện thao tác có quyền cao hoặc truy cập dữ liệu nhạy cảm.
-- Khôi phục sau mất mạng, app bị đóng hoặc session hết hạn.
+- Registration, login, multi-factor auth, and account recovery.
+- Search, content viewing, and data filtering.
+- Order placement, payment, refunds, or scheduling.
+- File upload/download and data sync.
+- Receiving push notifications, emails, or deep links.
+- Privileged actions or accessing sensitive data.
+- Recovery from network loss, app kill, or session expiration.
 
-Một ma trận chỉ có danh sách thiết bị nhưng không liên kết với hành trình và rủi ro sẽ khó ưu tiên. Ví dụ, biometric cần kiểm tra trên thiết bị có phần cứng phù hợp; camera upload cần kiểm tra permission, định dạng và lifecycle; thanh toán cần kiểm tra cả client lẫn trạng thái backend.
+A matrix listing devices without linking to journeys and risks is hard to prioritize. For example, biometrics need testing on capable hardware; camera uploads need testing across permissions, formats, and lifecycles; payments need testing across both client UI and backend state.
 
-## 4. Xây dựng các chiều và giá trị của ma trận
+## 4. Defining matrix dimensions and values
 
-### 4.1. Tạo danh sách chiều có kiểm soát
+### 4.1. Creating a controlled dimension list
 
-Với mỗi chiều, ghi:
+For each dimension, document:
 
-- Tên và định nghĩa.
-- Các giá trị được hỗ trợ.
-- Nguồn dữ liệu hoặc chính sách xác định giá trị.
-- Giá trị bắt buộc, phổ biến, biên và ít gặp.
-- Quan hệ hoặc ràng buộc với chiều khác.
-- Owner cập nhật khi nền tảng thay đổi.
+- Name and definition.
+- Supported values.
+- Data source or policy governing values.
+- Mandatory, common, boundary, and rare values.
+- Relationships or constraints with other dimensions.
+- Owner responsible for updates as platforms evolve.
 
-Ví dụ, chiều “browser” không chỉ là tên Chrome mà cần ghi major version, engine và hệ điều hành chạy browser. Chiều “màn hình” nên dùng viewport và pixel density khi chúng ảnh hưởng layout, thay vì chỉ ghi tên model thiết bị.
+For instance, the “browser” dimension should capture major version, engine, and host OS rather than just “Chrome.” The “screen” dimension should use viewport dimensions and pixel density where layout is impacted, rather than device marketing names alone.
 
-### 4.2. Tránh tạo giá trị trùng nghĩa
+### 4.2. Avoiding overlapping or ambiguous values
 
-Không tạo các mục như “mobile”, “phone”, “small screen” trong cùng một chiều nếu chúng mô tả các khái niệm khác nhau. Hãy tách form factor, viewport và thiết bị. Chuẩn hóa cách ghi version để có thể lọc và so sánh.
+Do not mix items like “mobile,” “phone,” and “small screen” inside one dimension when they describe separate concepts. Separate form factor, viewport, and device. Standardize version notation so entries can be filtered and compared.
 
-### 4.3. Ghi các ràng buộc thực tế
+### 4.3. Recording real-world constraints
 
-Không phải tổ hợp nào cũng hợp lệ:
+Not every combination is valid:
 
-- Safari chỉ chạy trên các nền tảng tương ứng.
-- Một API phần cứng chỉ có trên một số thiết bị.
-- Một permission state có thể khác giữa Android và iOS.
-- Một app build có thể yêu cầu phiên bản OS tối thiểu.
-- Một browser version có thể không hỗ trợ một API mới.
-- Một số tính năng chỉ bật cho tenant hoặc subscription nhất định.
+- Safari runs only on corresponding Apple platforms.
+- Certain hardware APIs exist only on specific devices.
+- Permission states differ between Android and iOS.
+- An app build may enforce a minimum OS version.
+- Older browsers may lack support for newer web APIs.
+- Certain features activate only for specific tenants or subscriptions.
 
-Ghi constraint để không lãng phí lượt chạy trên tổ hợp không thể tồn tại. Đồng thời, constraint cần được xác minh khi nền tảng hoặc chính sách thay đổi.
+Document constraints to avoid wasting runs on impossible pairs, and re-verify constraints whenever platforms or policies change.
 
-## 5. Chọn tổ hợp kiểm thử theo rủi ro
+## 5. Selecting combinations by risk
 
-### 5.1. Không kiểm thử Cartesian product một cách máy móc
+### 5.1. Avoid mechanical Cartesian products
 
-Nếu nhân mọi giá trị của mọi chiều, số tổ hợp tăng rất nhanh. Nhiều tổ hợp không hợp lệ hoặc không mang thêm bằng chứng. Cần chọn tập tổ hợp dựa trên:
+Multiplying every value across every dimension explodes combination counts. Many pairs are invalid or yield redundant evidence. Select combinations using:
 
-- Tỷ lệ người dùng hoặc traffic thực tế.
-- Hành trình và chức năng quan trọng.
-- Severity nếu lỗi xảy ra.
-- Khả năng thay đổi của code và dependency.
-- Lịch sử defect theo browser/device/version.
-- Khác biệt kỹ thuật giữa các platform.
-- Yêu cầu bảo mật, accessibility và tuân thủ.
-- Chi phí và khả năng thực thi.
+- Real user share or traffic distribution.
+- Critical journeys and functions.
+- Failure severity.
+- Code and dependency churn.
+- Defect history by browser/device/version.
+- Technical divergence across platforms.
+- Security, accessibility, and compliance needs.
+- Execution cost and feasibility.
 
-### 5.2. Nhóm mức ưu tiên
+### 5.2. Priority tiers
 
-Một mô hình thực tế có thể chia:
+A practical model divides combinations into:
 
-| Mức | Tiêu chí chọn | Cách kiểm thử |
+| Tier | Selection criteria | Testing approach |
 |---|---|---|
-| P0 – Bắt buộc | Nền tảng chiếm phần lớn người dùng, hành trình cốt lõi, yêu cầu hợp đồng hoặc rủi ro cao | Chạy đầy đủ smoke và regression trọng yếu trên mỗi release cần thiết |
-| P1 – Quan trọng | Nền tảng được hỗ trợ, nhóm người dùng đáng kể hoặc có khác biệt runtime đáng kể | Chạy regression chọn lọc và kiểm tra các hành trình liên quan |
-| P2 – Mở rộng | Nền tảng ít phổ biến hơn nhưng vẫn được hỗ trợ hoặc có rủi ro đặc thù | Chạy theo lịch, trước release lớn hoặc khi thay đổi liên quan |
-| P3 – Thăm dò | Nền tảng mới, phiên bản preview hoặc cấu hình chưa đủ dữ liệu | Exploratory/compatibility check, ghi rõ trạng thái hỗ trợ |
+| P0 – Mandatory | Dominant user platforms, core journeys, contractual mandates, or high risk | Run full smoke and critical regression per needed release |
+| P1 – Important | Supported platforms, sizable user cohorts, or notable runtime differences | Run targeted regression and related journeys |
+| P2 – Extended | Less common yet supported platforms or specialized risks | Run on schedule, before major releases, or on related changes |
+| P3 – Exploratory | Emerging platforms, preview releases, or low-data configs | Exploratory/compatibility checks with explicit support status |
 
-P0–P3 là ví dụ. Tổ chức cần đặt tiêu chí cụ thể theo dữ liệu người dùng và policy. Một nền tảng ít người dùng vẫn có thể P0 nếu phục vụ nhóm có yêu cầu pháp lý hoặc nghiệp vụ đặc biệt.
+P0–P3 are illustrative. Organizations should establish concrete criteria grounded in usage data and policy. A low-volume platform can still be P0 if serving users with legal or mission-critical needs.
 
-### 5.3. Bao phủ các giá trị biên
+### 5.3. Covering boundary values
 
-Ngoài tổ hợp phổ biến, cần chọn các giá trị biên:
+Beyond common combinations, include boundary conditions:
 
-- OS/browser ở phiên bản tối thiểu được hỗ trợ.
-- Màn hình nhỏ nhất và lớn nhất trong phạm vi.
-- Font scale lớn, zoom cao và orientation thay đổi.
-- Network chậm, mất gói, timeout và offline.
-- Thiết bị bộ nhớ thấp hoặc storage gần đầy.
-- Permission bị từ chối hoặc chỉ cấp một phần.
-- Session hết hạn, token refresh và clock lệch.
-- Locale có định dạng ngày, số và tiền tệ khác biệt.
+- Minimum supported OS/browser versions.
+- Smallest and largest supported screen sizes.
+- Large font scales, high zoom, and orientation switches.
+- Slow networks, packet loss, timeouts, and offline mode.
+- Low-memory devices or near-full storage.
+- Denied or partially granted permissions.
+- Expired sessions, token refreshes, and clock skew.
+- Locales with distinct date, number, and currency formats.
 
-Lỗi thường xuất hiện ở ranh giới phiên bản hoặc điều kiện tài nguyên, vì vậy không nên chỉ chọn cấu hình mới nhất và mạnh nhất.
+Defects cluster around version boundaries and resource pressure, so do not test solely on the latest flagship hardware.
 
-## 6. Kỹ thuật giảm số tổ hợp
+## 6. Techniques for reducing combinations
 
 ### 6.1. Pairwise testing
 
-Pairwise testing chọn một tập tổ hợp sao cho mọi cặp giá trị của hai chiều được bao phủ ít nhất một lần, trong phạm vi các ràng buộc đã khai báo. Cách tiếp cận này hữu ích vì nhiều lỗi tương tác xuất hiện do hai yếu tố kết hợp, ví dụ browser và OS, permission và lifecycle hoặc network và app version.
+Pairwise testing chooses combinations so every pair of values between any two dimensions appears at least once within declared constraints. This works because many bugs arise from two-way interactions—such as browser × OS, permission × lifecycle, or network × app version.
 
-Pairwise không bảo đảm phát hiện mọi lỗi. Lỗi cần tương tác ba hoặc nhiều chiều, lỗi đặc thù thiết bị hoặc yêu cầu bao phủ một tổ hợp bắt buộc vẫn cần test riêng.
+Pairwise does not guarantee finding all bugs. Defects triggered by three-way interactions, hardware quirks, or mandatory compliance combinations still need explicit tests.
 
 ### 6.2. T-way testing
 
-Với khu vực có rủi ro cao, có thể chọn 3-way hoặc mức tương tác lớn hơn cho một tập chiều cụ thể. Ví dụ, một lỗi có thể chỉ xảy ra khi iOS version mới, app resume sau background và mạng chuyển từ Wi-Fi sang cellular. Pairwise có thể không chứa đúng tổ hợp ba chiều này.
+For high-risk areas, apply 3-way or higher interaction coverage across targeted dimensions. For instance, a bug might occur only when a new iOS version, background resume, and Wi-Fi-to-cellular switch coincide—a triple pairwise might skip.
 
-Không cần áp dụng t-way cao cho toàn bộ ma trận. Dùng nó có mục tiêu ở những rủi ro có căn cứ.
+Higher t-way coverage is unnecessary across the whole matrix; apply it selectively where risk justifies it.
 
-### 6.3. Equivalence partitioning và representative selection
+### 6.3. Equivalence partitioning and representative selection
 
-Chia các giá trị có hành vi tương đương thành nhóm rồi chọn đại diện. Ví dụ, một số viewport có thể cùng kích hoạt breakpoint layout; một nhóm browser version có cùng engine và mức hỗ trợ API. Đại diện cần được chọn theo khác biệt kỹ thuật và dữ liệu sử dụng.
+Group values with equivalent behavior and pick representatives. For example, viewports falling within the same layout breakpoint, or browser versions sharing an engine and API baseline. Pick representatives based on technical divergence and usage data.
 
-Không gom các phiên bản chỉ vì tên gần nhau. Nếu có thay đổi engine, permission model hoặc rendering behavior, cần cân nhắc tách nhóm.
+Do not lump versions together simply by adjacent numbers. If an engine, permission model, or rendering behavior changed, split the group.
 
-### 6.4. Risk-based combination
+### 6.4. Risk-based combinations
 
-Ưu tiên các tổ hợp có:
+Prioritize combinations exhibiting:
 
-- Hành trình quan trọng và người dùng phơi nhiễm cao.
-- Khác biệt kỹ thuật lớn.
-- Lịch sử defect hoặc incident.
-- Tương tác giữa nhiều chiều.
-- Khả năng phát hiện lỗi thấp trong vận hành.
-- Hậu quả cao nếu lỗi lọt.
+- Critical journeys and high user exposure.
+- Major technical differences.
+- History of defects or incidents.
+- Multi-dimensional interactions.
+- Low detectability in production.
+- Severe impact if bugs escape.
 
-### 6.5. Giữ lại các tổ hợp bắt buộc
+### 6.5. Preserving mandatory combinations
 
-Pairwise hoặc thuật toán sinh ma trận không được loại các tổ hợp bắt buộc do policy, hợp đồng, security hoặc support commitment. Có thể thêm các tổ hợp này vào tập pairwise như fixed rows rồi sinh phần còn lại quanh chúng.
+Matrix-generation algorithms like pairwise must never drop combinations required by policy, contracts, security, or support commitments. Seed these mandatory entries as fixed rows, then generate remaining pairs around them.
 
-## 7. Ví dụ ma trận cho sản phẩm web
+## 7. Example matrix for a web product
 
-Giả sử sản phẩm web hỗ trợ người dùng desktop và mobile browser. Các chiều được chọn:
+Suppose a web product serves desktop and mobile browser users. Selected dimensions:
 
-| Chiều | Giá trị ví dụ | Lý do |
+| Dimension | Example values | Rationale |
 |---|---|---|
-| Browser | Chrome, Edge, Firefox, Safari | Khác biệt engine và hành vi |
-| OS | Windows, macOS, Android, iOS | Runtime và API nền tảng |
+| Browser | Chrome, Edge, Firefox, Safari | Engine and behavior differences |
+| OS | Windows, macOS, Android, iOS | Runtime and host API differences |
 | Viewport | Desktop wide, laptop, tablet, phone narrow | Responsive layout |
-| Input | Mouse/keyboard, touch, keyboard-only | Tương tác và accessibility |
-| Locale | vi-VN, en-US, ar-SA | Nội dung, định dạng và RTL |
-| Network | Stable, high latency, intermittent | Timeout và tải nội dung |
-| User role | Guest, member, admin | Quyền và luồng chức năng |
+| Input | Mouse/keyboard, touch, keyboard-only | Interaction and accessibility |
+| Locale | vi-VN, en-US, ar-SA | Content, formatting, and RTL |
+| Network | Stable, high latency, intermittent | Timeouts and asset loading |
+| User role | Guest, member, admin | Permissions and functional flows |
 
-### 7.1. Tập tổ hợp đại diện minh họa
+### 7.1. Illustrative representative set
 
-| Case | Browser/OS | Viewport/input | Locale/network | Role | Trọng tâm |
+| Case | Browser/OS | Viewport/input | Locale/network | Role | Focus |
 |---|---|---|---|---|---|
-| WEB-01 | Chrome/Windows | Desktop wide, mouse+keyboard | vi-VN/stable | Member | Luồng chính và baseline |
-| WEB-02 | Edge/Windows | Laptop, keyboard-only | en-US/stable | Admin | Quyền và accessibility |
-| WEB-03 | Firefox/Windows | Laptop, mouse+keyboard | vi-VN/high latency | Guest | Rendering và tải chậm |
+| WEB-01 | Chrome/Windows | Desktop wide, mouse+keyboard | vi-VN/stable | Member | Main flow and baseline |
+| WEB-02 | Edge/Windows | Laptop, keyboard-only | en-US/stable | Admin | Permissions and accessibility |
+| WEB-03 | Firefox/Windows | Laptop, mouse+keyboard | vi-VN/high latency | Guest | Rendering and slow loads |
 | WEB-04 | Safari/macOS | Desktop wide, keyboard | en-US/stable | Member | WebKit compatibility |
-| WEB-05 | Safari/iOS | Phone narrow, touch | vi-VN/intermittent | Member | Responsive và session |
-| WEB-06 | Chrome/Android | Phone narrow, touch | en-US/high latency | Guest | Mobile browser và network |
-| WEB-07 | Safari/iOS | Tablet, touch + keyboard | ar-SA/stable | Admin | RTL, quyền và layout |
+| WEB-05 | Safari/iOS | Phone narrow, touch | vi-VN/intermittent | Member | Responsive UI and sessions |
+| WEB-06 | Chrome/Android | Phone narrow, touch | en-US/high latency | Guest | Mobile browser and network |
+| WEB-07 | Safari/iOS | Tablet, touch + keyboard | ar-SA/stable | Admin | RTL, permissions, and layout |
 
-Đây là tập đại diện để minh họa cách ghi ma trận, không phải danh sách đủ cho mọi sản phẩm. Tập thực tế cần được sinh hoặc review theo browser support policy, analytics và rủi ro. Các tổ hợp bắt buộc như browser tối thiểu hoặc accessibility target cần được bổ sung dù pairwise không tự chọn.
+This representative set illustrates matrix formatting rather than a complete list for every product. Real matrices must be generated or reviewed against browser support policies, analytics, and risk. Mandatory targets such as minimum supported browsers or accessibility targets must be included even if pairwise omits them.
 
-### 7.2. Kiểm tra responsive và accessibility
+### 7.2. Testing responsiveness and accessibility
 
-Với web, không nên chỉ kiểm tra một viewport cho mỗi thiết bị. Cần kiểm tra breakpoint, zoom, font scaling, reflow, keyboard navigation, focus order, contrast và screen reader theo mức hỗ trợ cam kết.
+On the web, test more than a single viewport per device category. Check breakpoints, zoom, font scaling, reflow, keyboard navigation, focus order, contrast, and screen readers per committed support levels.
 
-Một số lỗi chỉ xuất hiện ở chiều rộng nằm ngay trước/sau breakpoint. Vì vậy, thêm các viewport sát ngưỡng CSS quan trọng, không chỉ dùng preset phổ biến như desktop/tablet/phone.
+Layout bugs often appear at widths immediately above or below CSS breakpoints. Add viewports near critical breakpoints rather than relying exclusively on generic desktop/tablet/phone presets.
 
-## 8. Ví dụ ma trận cho ứng dụng di động
+## 8. Example matrix for a mobile application
 
-Giả sử một ứng dụng mobile hỗ trợ Android và iOS. Các chiều quan trọng:
+Suppose a mobile app supports Android and iOS. Key dimensions:
 
-| Chiều | Giá trị ví dụ | Rủi ro cần xem xét |
+| Dimension | Example values | Risks to watch |
 |---|---|---|
-| OS/version | Android tối thiểu, phiên bản phổ biến, mới nhất; iOS tối thiểu, phổ biến, mới nhất | API, permission và lifecycle thay đổi |
-| Device tier | Low, mid, high | Memory, CPU và hiệu năng |
-| Form factor | Phone, tablet, foldable | Layout và state continuity |
-| App state | Fresh install, upgrade, foreground, background, killed | Migration, session và resume |
-| Permission | Granted, denied, limited, revoked | Quyền truy cập phần cứng/dữ liệu |
-| Network | Wi-Fi, cellular, switching, offline | Retry, cache và đồng bộ |
-| Hardware | Camera, GPS, biometric, push | Tích hợp phần cứng |
-| Locale | vi-VN, en-US, timezone khác nhau | Định dạng và nội dung |
+| OS/version | Android minimum, popular, latest; iOS minimum, popular, latest | API, permission, and lifecycle changes |
+| Device tier | Low, mid, high | Memory, CPU, and performance |
+| Form factor | Phone, tablet, foldable | Layout and state continuity |
+| App state | Fresh install, upgrade, foreground, background, killed | Migration, sessions, and resume |
+| Permission | Granted, denied, limited, revoked | Hardware/data access permissions |
+| Network | Wi-Fi, cellular, switching, offline | Retries, caching, and sync |
+| Hardware | Camera, GPS, biometrics, push | Hardware integration |
+| Locale | vi-VN, en-US, varied timezones | Formatting and content |
 
-### 8.1. Tập tổ hợp đại diện minh họa
+### 8.1. Illustrative representative set
 
-| Case | Platform/device | App state/permission | Network | Trọng tâm |
+| Case | Platform/device | App state/permission | Network | Focus |
 |---|---|---|---|---|
-| MOB-01 | Android phổ biến, mid-tier phone | Fresh install, permission granted | Wi-Fi | Onboarding và luồng chính |
-| MOB-02 | Android tối thiểu, low-tier phone | Upgrade, permission denied | Cellular chậm | Tương thích và tài nguyên |
-| MOB-03 | Android mới, foldable | Background/resume, permission limited | Network switching | Lifecycle và layout |
-| MOB-04 | iOS tối thiểu, phone | Fresh install, notification denied | Wi-Fi | Hỗ trợ OS và notification |
-| MOB-05 | iOS phổ biến, phone | App killed rồi resume, biometric enabled | Intermittent | Session và biometric |
-| MOB-06 | iOS mới, tablet | Upgrade, camera permission revoked | Offline rồi online | Migration và đồng bộ |
+| MOB-01 | Popular Android, mid-tier phone | Fresh install, permission granted | Wi-Fi | Onboarding and core flow |
+| MOB-02 | Minimum Android, low-tier phone | Upgrade, permission denied | Slow cellular | Compatibility and resources |
+| MOB-03 | Latest Android, foldable | Background/resume, permission limited | Network switching | Lifecycle and layout |
+| MOB-04 | Minimum iOS, phone | Fresh install, notification denied | Wi-Fi | OS support and notifications |
+| MOB-05 | Popular iOS, phone | App killed then resumed, biometrics enabled | Intermittent | Sessions and biometrics |
+| MOB-06 | Latest iOS, tablet | Upgrade, camera permission revoked | Offline then online | Migration and sync |
 
-Ma trận thực tế cần dùng model/version cụ thể theo support policy. “Android phổ biến” hoặc “iOS mới” chỉ là nhãn mô tả trong ví dụ; registry vận hành cần ghi version, model, build và cách tái tạo.
+Real matrices must specify concrete models/versions per support policy. Labels like “popular Android” or “latest iOS” are illustrative placeholders; operational registries must record exact versions, models, builds, and reproduction steps.
 
-### 8.2. Kiểm tra lifecycle
+### 8.2. Testing lifecycle transitions
 
-Ứng dụng di động cần kiểm tra các chuyển trạng thái:
+Mobile apps must be tested across state transitions:
 
-- App chuyển background khi đang nhập dữ liệu.
-- OS thu hồi process vì thiếu bộ nhớ.
-- Người dùng quay lại sau thời gian dài.
-- Token hết hạn khi app ở nền.
-- Notification mở app qua deep link.
-- Mạng đổi từ Wi-Fi sang cellular trong request.
-- Permission bị thu hồi trong Settings.
-- Thiết bị khởi động lại hoặc ứng dụng được nâng cấp.
+- Moving to background mid-form input.
+- OS killing the process under memory pressure.
+- User returning after a long idle period.
+- Token expiration while backgrounded.
+- Notification opening the app via deep link.
+- Network switching between Wi-Fi and cellular mid-request.
+- Permissions revoked externally in Settings.
+- Device reboot or app version upgrade.
 
-Các tình huống này thường khó bao phủ bằng một lần chạy smoke test đơn giản. Cần xác định kịch bản theo rủi ro và sử dụng automation hoặc thiết bị thật phù hợp.
+These cases are rarely covered by simple smoke runs. Define risk-driven scenarios using appropriate automation or real devices.
 
-## 9. Chọn thiết bị thật, emulator, simulator và browser automation
+## 9. Choosing real devices, emulators, simulators, and browser automation
 
-### 9.1. Thiết bị thật
+### 9.1. Real devices
 
-Thiết bị thật phù hợp để xác nhận:
+Real devices are suited for verifying:
 
-- Phần cứng và driver thực tế.
-- Camera, GPS, biometric, NFC, push và sensor.
-- Hiệu năng, pin, nhiệt độ và bộ nhớ.
-- Hành vi mạng di động và chuyển mạng.
-- Khác biệt OEM hoặc cấu hình hệ điều hành.
+- Actual hardware and drivers.
+- Cameras, GPS, biometrics, NFC, push, and sensors.
+- Performance, battery, thermal throttling, and memory.
+- Cellular network behavior and handoffs.
+- OEM customizations and OS variants.
 
-Hạn chế gồm chi phí, số lượng thiết bị, khả năng tự động hóa và thời gian bảo trì lab.
+Drawbacks include procurement cost, lab size, automation complexity, and device maintenance overhead.
 
-### 9.2. Emulator và simulator
+### 9.2. Emulators and simulators
 
-Emulator/simulator hữu ích để:
+Emulators/simulators help to:
 
-- Bao phủ nhiều OS version và cấu hình.
-- Chạy regression tự động với khả năng tái lập tốt.
-- Kiểm tra viewport, locale, permission và lifecycle ở mức mô phỏng.
-- Mở rộng song song với chi phí thấp hơn thiết bị thật.
+- Cover broad OS versions and configurations.
+- Run automated regressions with high repeatability.
+- Check viewports, locales, simulated permissions, and lifecycles.
+- Scale parallel execution cheaper than physical device labs.
 
-Chúng không mô phỏng hoàn hảo phần cứng, modem, driver, hiệu năng hoặc hành vi OEM. Không dùng kết quả simulator để tuyên bố đã xác nhận một tính năng phụ thuộc phần cứng nếu chưa có bằng chứng trên thiết bị thật.
+They do not accurately model hardware, modems, drivers, raw performance, or OEM behavior. Never use simulator passes alone to claim verification of hardware-dependent capabilities without real-device evidence.
 
 ### 9.3. Browser automation
 
-Browser automation phù hợp cho regression web trên browser/version đã chọn. Cần kiểm tra browser thực thi, headless/headed mode, viewport, font, locale, permission và cách cài extension. Một test chạy trên Chromium không tự động đại diện cho mọi browser dùng engine khác.
+Browser automation suits web regressions across chosen browsers/versions. Track exact browser binaries, headless/headed modes, viewports, fonts, locales, permissions, and extensions. A test passing on Chromium does not automatically represent non-Chromium engines.
 
-### 9.4. Chiến lược kết hợp
+### 9.4. Combined strategy
 
-Một cách phân bổ thường dùng:
+A typical distribution:
 
-- Automation trên emulator/simulator cho nhiều tổ hợp và hồi quy thường xuyên.
-- Thiết bị thật cho P0, phần cứng, network và rủi ro đặc thù.
-- Exploratory testing trên thiết bị mới hoặc tổ hợp ít dữ liệu.
-- Browser automation cho regression web.
-- Kiểm tra thủ công có cấu trúc cho accessibility hoặc hành vi khó tự động hóa.
+- Automation on emulators/simulators for broad combinations and frequent regression.
+- Real devices for P0, hardware features, cellular networks, and OEM-specific risks.
+- Exploratory testing on newly released devices or low-telemetry setups.
+- Browser automation for web regression.
+- Structured manual checks for accessibility or hard-to-automate interactions.
 
-Ghi rõ loại môi trường đã dùng trong report để người đọc hiểu giới hạn bằng chứng.
+Document the exact execution environment in reports so readers understand evidence limits.
 
-## 10. Phân bổ ma trận vào các giai đoạn kiểm thử
+## 10. Distributing the matrix across testing stages
 
-Không cần chạy toàn bộ ma trận ở mọi pull request. Có thể chia tầng:
+Do not run the entire matrix on every pull request. Tier execution:
 
-| Giai đoạn | Phạm vi ma trận | Mục tiêu |
+| Stage | Matrix scope | Objective |
 |---|---|---|
-| Pull request | Một vài cấu hình đại diện ổn định, test nhanh | Phản hồi sớm cho thay đổi |
-| Nightly/integration | Pairwise hoặc tập rộng hơn trên browser/device phổ biến | Phát hiện tương tác và regression |
-| Pre-release | P0, P1, tổ hợp bắt buộc, giá trị biên và test chuyên biệt | Bằng chứng readiness |
-| Release candidate | Tổ hợp gắn với thay đổi và platform trọng yếu | Xác nhận đúng artifact |
-| Production canary | Synthetic/smoke an toàn trên cohort nhỏ | Kiểm tra cấu hình thật và rollout |
-| Exploratory/periodic | Thiết bị mới, platform ít gặp, preview version | Khám phá rủi ro mới |
+| Pull request | A few stable representative configs, fast tests | Early change feedback |
+| Nightly/integration | Pairwise or broader set on common browsers/devices | Catch interactions and regressions |
+| Pre-release | P0, P1, mandatory combinations, boundaries, and specialized tests | Release readiness evidence |
+| Release candidate | Change-linked combinations and key platforms | Verify exact candidate artifact |
+| Production canary | Safe synthetic/smoke checks on small cohort | Verify live config and rollout |
+| Exploratory/periodic | New devices, rare platforms, preview versions | Discover emerging risks |
 
-Quy tắc phải bảo đảm mọi tổ hợp bắt buộc hoàn tất trước gate tương ứng. Việc chuyển một test từ PR sang nightly không có nghĩa có thể bỏ test trước release.
+Rules must guarantee all mandatory combinations complete before their respective gates. Shifting a test from PR to nightly never justifies skipping it before release.
 
-## 11. Thiết kế dữ liệu và điều kiện cho từng tổ hợp
+## 11. Designing data and conditions per combination
 
-Một tổ hợp platform chỉ hữu ích khi dữ liệu và trạng thái đầu vào phù hợp. Với mỗi case, ghi:
+A platform combination is meaningful only when paired with appropriate input data and preconditions. For each case, record:
 
-- Account/role và permission.
-- Dataset, locale và timezone.
-- Feature flag và tenant configuration.
+- Account/role and permissions.
+- Dataset, locale, and timezone.
+- Feature flags and tenant configuration.
 - Backend/API version.
-- App/browser build và cache state.
-- Network profile và timeout.
-- Trạng thái trước khi chạy.
-- Expected result và cleanup.
+- App/browser build and cache state.
+- Network profile and timeouts.
+- Pre-execution state.
+- Expected outcome and cleanup.
 
-Ví dụ, test đổi timezone cần dữ liệu có mốc thời gian gần nửa đêm hoặc thời điểm chuyển ngày. Test locale RTL cần nội dung đủ dài và component có căn chỉnh. Test offline cần xác định dữ liệu nào được phép đọc, ghi và đồng bộ lại.
+For instance, timezone tests need timestamps near midnight or date rollovers. RTL locale tests need sufficiently long strings and aligned UI components. Offline tests must specify which data remains readable, writable, and syncable.
 
-Không tái sử dụng cùng một tài khoản hoặc dữ liệu mutable giữa nhiều test song song nếu có thể gây race condition. Dùng dữ liệu cô lập hoặc quy tắc cleanup rõ ràng.
+Never share mutable accounts or test data across parallel runs if race conditions could arise. Use isolated data or explicit cleanup rules.
 
-## 12. Quản lý phiên bản và cập nhật ma trận
+## 12. Versioning and maintaining the matrix
 
-### 12.1. Theo dõi thay đổi nền tảng
+### 12.1. Tracking platform changes
 
-Ma trận cần được review khi:
+Review the matrix whenever:
 
-- Browser hoặc OS phát hành phiên bản mới.
-- Nhà sản xuất thay đổi permission/lifecycle/API.
-- Sản phẩm đổi framework hoặc rendering engine.
-- Support policy thêm/bỏ nền tảng.
-- Analytics cho thấy cơ cấu thiết bị thay đổi.
-- Incident hoặc defect mới xuất hiện trên một tổ hợp.
-- Thay đổi phần cứng, network hoặc dependency.
+- Browsers or OSes ship major updates.
+- Vendors change permissions/lifecycles/APIs.
+- The product swaps frameworks or rendering engines.
+- Support policies add or drop platforms.
+- Analytics show shifting device usage mix.
+- Incidents or defects surface on specific combinations.
+- Hardware, network, or dependency changes occur.
 
-### 12.2. Chính sách version window
+### 12.2. Version window policy
 
-Có thể quy định hỗ trợ phiên bản hiện tại và một số phiên bản trước, nhưng phải phù hợp dữ liệu người dùng, vòng đời OS/browser và cam kết sản phẩm. Ghi rõ:
+Support windows may cover current versions plus N prior versions, provided they align with user telemetry, OS/browser lifecycles, and product commitments. Specify:
 
-- Phiên bản tối thiểu được hỗ trợ.
-- Phiên bản mới nhất được kiểm thử.
-- Phiên bản nằm trong best-effort.
-- Ngày ngừng hỗ trợ hoặc thời gian chuyển tiếp.
-- Điều kiện nâng mức ưu tiên khi người dùng còn sử dụng phiên bản cũ.
+- Minimum supported version.
+- Latest tested version.
+- Best-effort versions.
+- End-of-support dates or transition periods.
+- Criteria to escalate priority while users remain on older versions.
 
-Không cập nhật ma trận theo cảm tính hoặc chỉ theo phiên bản mới nhất của nhà cung cấp. Cần đánh giá người dùng bị ảnh hưởng và rủi ro tương thích.
+Never update the matrix on gut feel or purely around vendor flagship releases. Evaluate impacted users and compatibility risks.
 
-### 12.3. Deprecate tổ hợp cũ
+### 12.3. Deprecating old combinations
 
-Trước khi bỏ một tổ hợp, kiểm tra analytics, support ticket, hợp đồng, người dùng đặc biệt và dependency. Thông báo thay đổi theo quy trình sản phẩm. Giữ lịch sử ma trận để giải thích tại sao một phiên bản được hoặc không được hỗ trợ ở release cũ.
+Before retiring a combination, inspect analytics, support tickets, contracts, special user cohorts, and dependencies. Announce changes via product processes. Retain matrix history to explain why a version was or was not supported in older releases.
 
-### 12.4. Quản lý ma trận như tài sản có owner
+### 12.4. Managing the matrix as an owned asset
 
-Chỉ định owner cho:
+Assign owners for:
 
-- Support policy và danh sách platform.
+- Support policies and platform lists.
 - Browser/device inventory.
-- Test selection và pairwise generation.
-- Device lab, emulator/simulator và automation.
-- Dữ liệu, account và network profile.
-- Báo cáo kết quả và risk acceptance.
+- Test selection and pairwise generation.
+- Device labs, emulators/simulators, and automation.
+- Data, accounts, and network profiles.
+- Result reporting and risk acceptance.
 
-Khi owner thay đổi, cần bàn giao cách cập nhật version, thiết bị và nguồn dữ liệu sử dụng.
+When ownership changes, hand over instructions for updating versions, devices, and telemetry sources.
 
-## 13. Theo dõi hiệu quả của ma trận
+## 13. Measuring matrix effectiveness
 
-Không đánh giá ma trận chỉ bằng số lượng tổ hợp hoặc thiết bị đã chạy. Các chỉ số có thể gồm:
+Do not judge a matrix purely by combination or device counts. Useful metrics include:
 
-| Chỉ số | Ý nghĩa | Giới hạn cần lưu ý |
+| Metric | Meaning | Limitations to note |
 |---|---|---|
-| Supported platform coverage | Tỷ lệ nền tảng hỗ trợ có bằng chứng trong kỳ | Không phản ánh độ sâu của test |
-| Risk coverage | Tỷ lệ rủi ro quan trọng được liên kết với tổ hợp/test | Phụ thuộc chất lượng risk mapping |
-| Pairwise coverage | Mức bao phủ các cặp giá trị trong phạm vi | Không chứng minh bao phủ tương tác 3-way trở lên |
-| Real-device coverage | Tỷ lệ nhóm thiết bị trọng yếu được kiểm tra trên phần cứng thật | Không đồng nghĩa mọi model đã được xác nhận |
-| Defect distribution | Lỗi theo browser, OS, device, locale hoặc network | Phụ thuộc cách gắn nhãn và báo cáo |
-| Matrix execution time | Thời gian chạy các tổ hợp | Cần đọc cùng số test và giá trị bằng chứng |
-| Flaky rate by platform | Độ ổn định theo nền tảng | Phải phân biệt test flaky và môi trường lỗi |
-| User exposure | Tỷ lệ người dùng/traffic nằm trong các tổ hợp đã kiểm tra | Dữ liệu analytics có thể thiếu hoặc thiên lệch |
-| Unsupported usage | Mức sử dụng nền tảng ngoài phạm vi hỗ trợ | Không tự động là lý do mở rộng support |
+| Supported platform coverage | Share of supported platforms with evidence in period | Does not reflect test depth |
+| Risk coverage | Share of critical risks linked to combinations/tests | Depends on risk mapping quality |
+| Pairwise coverage | Coverage of in-scope value pairs | Does not verify 3-way+ interactions |
+| Real-device coverage | Share of key device groups tested on real hardware | Does not prove every model verified |
+| Defect distribution | Bugs grouped by browser, OS, device, locale, or network | Depends on accurate labeling and reporting |
+| Matrix execution time | Duration to execute combinations | Must be read alongside test count and evidence value |
+| Flaky rate by platform | Stability broken down by platform | Must separate flaky tests from broken environments |
+| User exposure | Share of users/traffic represented by tested combinations | Analytics may have gaps or bias |
+| Unsupported usage | Usage volume on unsupported platforms | Not automatically a reason to expand support |
 
-Các chỉ số cần có định nghĩa, mẫu số, cửa sổ thời gian và nguồn dữ liệu. Pairwise coverage cao không chứng minh sản phẩm không có lỗi; nó chỉ cho biết các cặp giá trị trong mô hình đã được bao phủ theo quy tắc sinh.
+Metrics require clear definitions, denominators, time windows, and data sources. High pairwise coverage does not prove zero bugs; it only confirms modeled pairs were covered per generation rules.
 
-## 14. Ví dụ quy trình chọn ma trận
+## 14. Example matrix selection workflow
 
-Giả sử một ứng dụng đặt lịch có web và mobile, hỗ trợ nhiều vai trò và gửi thông báo.
+Suppose a scheduling application has web and mobile clients, supports multiple roles, and sends notifications.
 
-**Bước 1 – Xác định hành trình:** đăng nhập, tìm lịch, đặt lịch, hủy lịch và nhận notification.
+**Step 1 – Identify journeys:** login, search schedules, book appointment, cancel appointment, and receive notifications.
 
-**Bước 2 – Xác định chiều:** browser/OS, device tier, viewport, app version, permission, network, locale, role và backend version.
+**Step 2 – Identify dimensions:** browser/OS, device tier, viewport, app version, permissions, network, locale, role, and backend version.
 
-**Bước 3 – Thu thập dữ liệu sử dụng:** analytics cho thấy phần lớn người dùng web dùng Chrome/Edge trên desktop, người dùng mobile chia giữa Android và iOS; một nhóm dùng thiết bị cấu hình thấp.
+**Step 3 – Gather usage data:** analytics show most web users use desktop Chrome/Edge, mobile users split between Android and iOS, and a segment runs low-tier hardware.
 
-**Bước 4 – Xác định rủi ro:** đặt lịch trùng, timezone sai, notification không đến, session hết hạn và layout vỡ trên màn hình nhỏ.
+**Step 4 – Identify risks:** double booking, wrong timezone conversion, missed notifications, expired sessions, and broken layout on small screens.
 
-**Bước 5 – Chọn P0:** browser phổ biến, OS tối thiểu và mới nhất, Android/iOS phổ biến, luồng đặt/hủy lịch, timezone chính, permission notification và network ổn định.
+**Step 5 – Select P0:** popular browsers, minimum and latest OS versions, popular Android/iOS, booking/cancellation flows, primary timezones, notification permissions, and stable network.
 
-**Bước 6 – Chọn tổ hợp bổ sung:** pairwise giữa platform, locale, network và role; thêm test riêng cho timezone, notification permission và app resume vì các rủi ro này có tương tác đặc thù.
+**Step 6 – Select supplemental combinations:** pairwise across platform, locale, network, and role; add targeted tests for timezones, notification permissions, and app resume due to specific risk interactions.
 
-**Bước 7 – Chọn phương tiện:** browser automation cho web, emulator cho regression mobile rộng, thiết bị thật cho notification, lifecycle và thiết bị cấu hình thấp.
+**Step 7 – Choose execution vehicles:** browser automation for web, emulators for broad mobile regression, real devices for notifications, lifecycle, and low-tier hardware.
 
-**Bước 8 – Phân bổ thời điểm:** smoke trên P0 ở PR/release candidate; pairwise nightly; full P0/P1 trước release lớn; canary và monitoring sau deploy.
+**Step 8 – Schedule across stages:** P0 smoke at PR/release candidate; nightly pairwise; full P0/P1 ahead of major releases; canary and monitoring post-deploy.
 
-**Bước 9 – Review:** sau incident hoặc thay đổi OS/browser, cập nhật risk register, ma trận và test selection.
+**Step 9 – Review:** after incidents or OS/browser updates, update the risk register, matrix, and test selection.
 
-## 15. Mẫu đặc tả ma trận
+## 15. Matrix specification template
 
 ~~~yaml
 test_matrix:
@@ -538,64 +538,64 @@ evidence:
     - result_and_artifact
 ~~~
 
-Đây là mẫu cấu trúc. Danh sách version, tổ hợp, priority và lịch chạy phải được thay bằng support policy và dữ liệu của sản phẩm. Không dùng các nhãn ví dụ như “current” thay cho version cụ thể trong báo cáo thực thi.
+This is a structural template. Version lists, combinations, priorities, and schedules must be populated from the product's actual support policy and telemetry. Never record placeholder labels like “current” in place of exact versions in execution reports.
 
-## 16. Những sai lầm thường gặp
+## 16. Common pitfalls
 
-- **Nhân tất cả chiều thành Cartesian product:** tạo số tổ hợp lớn nhưng nhiều tổ hợp không hợp lệ hoặc ít giá trị.
-- **Chọn chỉ thiết bị mới nhất:** bỏ sót phiên bản tối thiểu, thiết bị cũ và điều kiện tài nguyên thấp.
-- **Dựa vào thị phần tổng thể:** bỏ qua nhóm người dùng nhỏ nhưng có rủi ro hoặc nghĩa vụ đặc biệt.
-- **Coi pairwise là đủ:** bỏ sót lỗi cần tương tác ba chiều hoặc điều kiện đặc thù.
-- **Không ghi constraint:** sinh test cho tổ hợp không thể xảy ra hoặc bỏ qua tổ hợp hợp lệ.
-- **Dùng emulator thay cho mọi thiết bị thật:** không phát hiện được lỗi phần cứng, driver, modem hoặc OEM.
-- **Chỉ ghi tên model:** không biết OS version, build, cấu hình và điều kiện thực thi.
-- **Gộp deployment environment với client platform:** khó phân tích lỗi đến từ server hay client.
-- **Không kiểm tra viewport sát breakpoint:** bỏ sót lỗi responsive.
-- **Bỏ qua permission và lifecycle trên mobile:** không kiểm tra trạng thái thực tế của ứng dụng.
-- **Không đưa locale/timezone vào ma trận:** lỗi ngày, tiền tệ, RTL hoặc chuyển ngày bị bỏ qua.
-- **Không liên kết tổ hợp với risk:** ma trận trở thành danh sách thiết bị không có mục tiêu.
-- **Không cập nhật khi support policy đổi:** test trên nền tảng không còn dùng hoặc thiếu nền tảng mới.
-- **Không lưu evidence theo tổ hợp:** không thể tái hiện lỗi và xác định phạm vi đã kiểm tra.
-- **Chạy toàn bộ ma trận ở mọi commit:** feedback chậm và tốn tài nguyên.
+- **Cartesian-multiplying every dimension:** explodes combinations with invalid or low-value cases.
+- **Testing only flagship devices:** misses minimum versions, legacy hardware, and low-resource conditions.
+- **Relying solely on overall market share:** overlooks small user segments carrying high risk or obligations.
+- **Treating pairwise as complete:** misses bugs requiring three-way interactions or special conditions.
+- **Omitting constraints:** generates impossible combinations or drops valid ones.
+- **Substituting emulators for all real devices:** fails to catch hardware, driver, modem, or OEM defects.
+- **Recording only model names:** loses OS version, build, configuration, and execution details.
+- **Conflating deployment environment with client platform:** obscures whether failures originate on server or client.
+- **Skipping breakpoint-adjacent viewports:** misses responsive layout flaws.
+- **Ignoring mobile permissions and lifecycle:** misses real runtime app states.
+- **Excluding locale/timezone from the matrix:** misses date, currency, RTL, or day-rollover defects.
+- **Unlinked combinations and risks:** turns the matrix into an aimless hardware inventory.
+- **Letting the matrix go stale when support policy shifts:** wastes runs on retired platforms or misses new ones.
+- **Failing to store per-combination evidence:** prevents reproducing bugs and confirming tested scope.
+- **Running the whole matrix on every commit:** slows feedback and wastes compute.
 
-## 17. Checklist lựa chọn và duy trì ma trận
+## 17. Matrix selection and maintenance checklist
 
-### Trước khi lập ma trận
+### Before building the matrix
 
-- [ ] Support policy và phiên bản tối thiểu/tối đa được xác định.
-- [ ] Hành trình nghiệp vụ và rủi ro trọng yếu được liệt kê.
-- [ ] Deployment environment được phân biệt với client platform và device profile.
-- [ ] Các chiều có ảnh hưởng thực sự đến hành vi được chọn.
-- [ ] Giá trị, version, constraint và owner của từng chiều được ghi.
-- [ ] Analytics, support data và lịch sử defect được dùng để xác định mức phổ biến.
+- [ ] Support policy and minimum/maximum versions are defined.
+- [ ] Business journeys and critical risks are listed.
+- [ ] Deployment environments are separated from client platforms and device profiles.
+- [ ] Dimensions genuinely influencing behavior are selected.
+- [ ] Values, versions, constraints, and owners are documented per dimension.
+- [ ] Analytics, support data, and defect history inform prevalence.
 
-### Khi chọn tổ hợp
+### When selecting combinations
 
-- [ ] Tổ hợp P0/P1 và tổ hợp bắt buộc được xác định.
-- [ ] Giá trị biên và phiên bản tối thiểu được bao phủ.
-- [ ] Pairwise/t-way được dùng phù hợp với rủi ro và constraint.
-- [ ] Các tương tác đặc thù có test riêng khi cần.
-- [ ] Có phân biệt tổ hợp chạy trên thiết bị thật và môi trường mô phỏng.
-- [ ] Mỗi tổ hợp được liên kết với hành trình, risk hoặc mục tiêu kiểm thử.
+- [ ] P0/P1 and mandatory combinations are identified.
+- [ ] Boundary values and minimum versions are covered.
+- [ ] Pairwise/t-way is applied alongside risk and constraints.
+- [ ] Special interactions have dedicated tests where needed.
+- [ ] Real-device versus simulated execution is explicitly distinguished.
+- [ ] Every combination maps to a journey, risk, or test objective.
 
-### Khi thực thi
+### During execution
 
-- [ ] Browser/OS/device/app version và build được ghi chính xác.
-- [ ] Viewport, locale, timezone, permission và network profile được xác định.
-- [ ] Dữ liệu, tài khoản, feature flag và backend version phù hợp.
-- [ ] Expected result, timeout, cleanup và artifact được định nghĩa.
-- [ ] Test bắt buộc hoàn tất trước gate tương ứng.
-- [ ] Blocked, skipped và not run được ghi riêng, không coi là pass.
+- [ ] Browser/OS/device/app versions and builds are recorded accurately.
+- [ ] Viewports, locales, timezones, permissions, and network profiles are set.
+- [ ] Data, accounts, feature flags, and backend versions are aligned.
+- [ ] Expected outcomes, timeouts, cleanup, and artifacts are defined.
+- [ ] Mandatory tests complete prior to corresponding gates.
+- [ ] Blocked, skipped, and not-run entries are recorded separately, never counted as pass.
 
-### Khi duy trì
+### During maintenance
 
-- [ ] Ma trận được review khi OS/browser/device hoặc support policy thay đổi.
-- [ ] Defect và incident được phân tích theo platform/dimension.
-- [ ] Tổ hợp cũ chỉ được retire sau impact analysis và review consumer.
-- [ ] Pairwise coverage, risk coverage và execution cost được theo dõi.
-- [ ] Registry có owner, version và lịch review.
-- [ ] Khoảng trống và rủi ro còn lại được công khai.
+- [ ] Matrix is reviewed when OS/browser/device or support policies change.
+- [ ] Defects and incidents are analyzed by platform/dimension.
+- [ ] Old combinations retire only after impact analysis and consumer review.
+- [ ] Pairwise coverage, risk coverage, and execution cost are tracked.
+- [ ] Registry has an owner, version, and review schedule.
+- [ ] Untested gaps and residual risks are disclosed openly.
 
-## Kết luận
+## Conclusion
 
-Ma trận kiểm thử cho sản phẩm web hoặc di động giúp lựa chọn có căn cứ giữa nhiều browser, OS, thiết bị, viewport, network, locale, quyền và trạng thái ứng dụng. Bắt đầu từ support policy, hành trình và rủi ro; định nghĩa các chiều cùng constraint; chọn tổ hợp theo mức sử dụng, giá trị biên và mức rủi ro; dùng pairwise hoặc t-way để giảm số lượt chạy nhưng vẫn giữ các tổ hợp bắt buộc. Kết hợp browser automation, emulator/simulator, thiết bị thật và exploratory testing theo đúng giới hạn của từng phương tiện. Khi mỗi tổ hợp có owner, mục tiêu, bằng chứng và chu kỳ review, ma trận sẽ giúp kiểm thử hiệu quả mà vẫn minh bạch về phạm vi chưa được xác nhận.
+A test matrix for web or mobile products enables justified selection across diverse browsers, OSes, devices, viewports, networks, locales, permissions, and app states. Start from support policies, journeys, and risks; define dimensions alongside constraints; choose combinations by usage, boundaries, and risk; apply pairwise or t-way reduction while retaining mandatory rows. Combine browser automation, emulators/simulators, real devices, and exploratory testing within each medium's limits. When each combination has an owner, objective, evidence, and review cadence, the matrix delivers efficient validation while keeping unverified scope transparent.

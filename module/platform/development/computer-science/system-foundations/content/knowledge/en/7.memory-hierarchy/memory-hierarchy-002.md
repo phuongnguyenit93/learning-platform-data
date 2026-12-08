@@ -1,42 +1,42 @@
-# Tính cục bộ theo thời gian, theo không gian và tập dữ liệu đang dùng
+# Temporal Locality, Spatial Locality, and the Working Set
 
-Một chương trình có thể thực hiện cùng một số phép tính nhưng chạy nhanh hoặc chậm khác nhau tùy cách nó truy cập bộ nhớ. CPU xử lý phép toán rất nhanh, trong khi dữ liệu có thể nằm ở nhiều tầng lưu trữ với độ trễ khác nhau: thanh ghi, cache, RAM và thiết bị lưu trữ. Nếu chương trình thường xuyên dùng lại dữ liệu vừa truy cập hoặc đọc các vùng địa chỉ gần nhau, phần lớn yêu cầu có cơ hội được phục vụ từ tầng bộ nhớ nhanh hơn.
+A program can perform the exact same number of computations yet run faster or slower depending on how it accesses memory. The CPU executes arithmetic very quickly, while data can reside across multiple storage tiers with different latencies: registers, cache, RAM, and storage devices. If a program frequently reuses recently accessed data or reads nearby address regions, most requests have a chance of being served from a faster memory tier.
 
-Hai nguyên lý giải thích hành vi đó là **tính cục bộ theo thời gian** (*temporal locality*) và **tính cục bộ theo không gian** (*spatial locality*). Tập dữ liệu được truy cập thường xuyên trong một khoảng thời gian được gọi là **working set** (tập làm việc). Ba khái niệm này giúp giải thích vì sao một vòng lặp duyệt mảng tuần tự thường hiệu quả, vì sao dữ liệu vừa dùng có thể vẫn nằm trong cache và vì sao một tập dữ liệu vượt quá dung lượng cache có thể làm hiệu năng giảm.
+Two principles explaining this behavior are **temporal locality** and **spatial locality**. The set of data frequently accessed over a period of time is called the **working set**. These three concepts help explain why a sequential array traversal loop is typically efficient, why recently used data can remain in cache, and why a dataset exceeding cache capacity can degrade performance.
 
-Bài này thuộc chương **Phân cấp bộ nhớ** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ liên hệ mẫu truy cập của chương trình với cache line, trang bộ nhớ, TLB, dung lượng cache và hành vi của hệ điều hành để suy luận hiệu năng.
+This lesson belongs to the **Memory Hierarchy** chapter in the Computer Science System Foundations track. Learners will relate program access patterns to cache lines, memory pages, the TLB, cache capacity, and operating system behavior to reason about performance.
 
-## 1. Vì sao vị trí dữ liệu ảnh hưởng tới tốc độ?
+## 1. Why Does Data Location Affect Speed?
 
-CPU thường không lấy từng byte từ RAM cho mỗi lệnh. Phần cứng tổ chức bộ nhớ thành nhiều tầng. Dữ liệu được tìm ở tầng gần CPU trước; nếu chưa có, hệ thống tiếp tục tìm ở tầng xa hơn.
+The CPU typically does not fetch individual bytes from RAM for each instruction. Hardware organizes memory into multiple tiers. Data is searched for in the tier closest to the CPU first; if not found, the system continues searching in farther tiers.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~mermaid
 flowchart TB
-    CPU["CPU: thanh ghi"]
-    L1["Cache L1"]
-    L2["Cache L2"]
-    L3["Cache L3"]
+    CPU["CPU: registers"]
+    L1["L1 Cache"]
+    L2["L2 Cache"]
+    L3["L3 Cache"]
     RAM["RAM"]
-    SSD["SSD / lưu trữ"]
+    SSD["SSD / Storage"]
     CPU --> L1 --> L2 --> L3 --> RAM --> SSD
 ~~~
 
-Tầng càng gần CPU thường có độ trễ thấp hơn, nhưng dung lượng nhỏ hơn và chi phí trên mỗi byte cao hơn. Khi dữ liệu cần dùng đã có ở cache, CPU tránh được một lần truy cập tầng bộ nhớ chậm hơn. Nếu dữ liệu liên tục bị đẩy khỏi cache trước khi được dùng lại, CPU phải chờ nhiều hơn.
+Tiers closer to the CPU generally have lower latency, but smaller capacity and higher cost per byte. When needed data is already in cache, the CPU avoids an access to a slower memory tier. If data is repeatedly evicted from cache before being reused, the CPU must wait more.
 
-**Tính cục bộ** mô tả xu hướng truy cập bộ nhớ của chương trình. Nó không phải một cơ chế cache cụ thể; cache, TLB, bộ đệm của hệ thống tệp và nhiều cơ chế khác tận dụng tính cục bộ để tăng hiệu năng.
+**Locality** describes a program's memory access tendencies. It is not a specific cache mechanism; caches, TLBs, file system buffers, and many other mechanisms exploit locality to improve performance.
 
-## 2. Tính cục bộ theo thời gian (temporal locality)
+## 2. Temporal Locality
 
-**Tính cục bộ theo thời gian** là xu hướng một địa chỉ hoặc một vùng dữ liệu đã được truy cập gần đây có khả năng được truy cập lại trong tương lai gần.
+**Temporal locality** is the tendency for an address or region of data that was accessed recently to be accessed again in the near future.
 
-Ví dụ:
+Examples:
 
-- Một biến đếm được cập nhật liên tục trong vòng lặp.
-- Một phần tử của cấu trúc dữ liệu được đọc nhiều lần trong một phép tính.
-- Một hàm hoặc đoạn mã trong vòng lặp được thực thi lặp lại.
-- Một bảng tra cứu nhỏ được nhiều yêu cầu cùng sử dụng.
+- A loop counter updated repeatedly inside a loop.
+- An element of a data structure read multiple times during a computation.
+- A function or code block inside a loop executed repeatedly.
+- A small lookup table shared across many requests.
 
 ~~~c
 long sum = 0;
@@ -45,22 +45,22 @@ for (int i = 0; i < n; ++i) {
 }
 ~~~
 
-Trong ví dụ, biến sum được đọc và ghi qua từng vòng lặp. Giá trị của nó thường được giữ trong thanh ghi khi trình biên dịch tối ưu, nhưng ví dụ vẫn minh họa việc một dữ liệu được sử dụng lặp lại trong khoảng thời gian ngắn. Nếu một vùng dữ liệu được truy cập lại khi bản sao của nó còn nằm trong cache, lần truy cập sau có thể nhanh hơn.
+In this example, the variable `sum` is read and written on every iteration. Its value is often kept in a register when the compiler optimizes, yet the example still illustrates a piece of data being used repeatedly within a short span of time. If a memory region is accessed again while its copy is still in cache, the subsequent access can be faster.
 
-Một ví dụ khác là phép nhân ma trận: mỗi phần tử của ma trận A có thể được dùng trong nhiều phép nhân với các phần tử của ma trận B. Nếu thứ tự vòng lặp khiến dữ liệu A được dùng nhiều lần trước khi bị thay thế khỏi cache, chương trình tận dụng được temporal locality.
+Another example is matrix multiplication: each element of matrix A may be used in multiple multiplications with elements of matrix B. If loop ordering causes A's data to be reused many times before being evicted from cache, the program exploits temporal locality.
 
-**Điểm quan trọng:** temporal locality nói về khả năng dùng lại dữ liệu hoặc lệnh gần đây. Nó không bảo đảm lần truy cập tiếp theo sẽ là cache hit. Nếu giữa hai lần truy cập có quá nhiều dữ liệu khác, cache line cũ có thể đã bị thay thế.
+**Key point:** temporal locality describes the likelihood of reusing recent data or instructions. It does not guarantee that the next access will be a cache hit. If too much other data is accessed between two uses, the old cache line may already have been evicted.
 
-## 3. Tính cục bộ theo không gian (spatial locality)
+## 3. Spatial Locality
 
-**Tính cục bộ theo không gian** là xu hướng khi một địa chỉ được truy cập, các địa chỉ ở gần nó cũng có khả năng được truy cập trong tương lai gần.
+**Spatial locality** is the tendency that when an address is accessed, addresses near it are also likely to be accessed in the near future.
 
-Ví dụ:
+Examples:
 
-- Duyệt các phần tử liên tiếp của một mảng.
-- Đọc tuần tự các byte trong một bộ đệm.
-- Thực thi các lệnh nằm gần nhau trong mã máy.
-- Duyệt các trường liên tiếp trong một cấu trúc dữ liệu.
+- Traversing consecutive elements of an array.
+- Sequentially reading bytes in a buffer.
+- Executing instructions located close together in machine code.
+- Traversing consecutive fields within a data structure.
 
 ~~~c
 for (int i = 0; i < n; ++i) {
@@ -68,118 +68,118 @@ for (int i = 0; i < n; ++i) {
 }
 ~~~
 
-Khi values là mảng liên tục trong bộ nhớ, phần tử values[i + 1] thường nằm gần values[i]. Cache thường nạp dữ liệu theo **cache line** (dòng cache), tức một khối byte liên tiếp, chứ không chỉ nạp đúng byte được yêu cầu. Vì vậy, một lần lấy line có thể đưa nhiều phần tử lân cận vào cache để những lần truy cập kế tiếp sử dụng.
+When `values` is a contiguous array in memory, element `values[i + 1]` typically sits right next to `values[i]`. Caches usually load data in **cache lines**, i.e., a block of contiguous bytes, rather than loading only the single requested byte. Thus, fetching a single line can bring multiple neighboring elements into cache for subsequent accesses to use.
 
-Kích thước cache line phụ thuộc kiến trúc; 64 byte là giá trị phổ biến trên nhiều CPU hiện đại nhưng không phải quy tắc chung. Nếu một line dài 64 byte và mỗi phần tử là số nguyên 8 byte, một line có thể chứa 8 phần tử liên tiếp, giả sử mảng được bố trí phù hợp và không có ranh giới đặc biệt.
+Cache line size depends on the architecture; 64 bytes is a common value on many modern CPUs, though not a universal rule. If a line is 64 bytes long and each element is an 8-byte integer, one line can hold 8 consecutive elements, assuming the array is appropriately laid out with no special boundaries.
 
-Spatial locality cũng giúp **instruction cache**: mã máy thường được thực thi theo các vùng lệnh gần nhau, đặc biệt trong các đoạn mã tuần tự và vòng lặp. Rẽ nhánh khó dự đoán hoặc gọi hàm qua nhiều vùng mã có thể làm mẫu truy cập lệnh kém tuần tự hơn.
+Spatial locality also helps the **instruction cache**: machine code is often executed across nearby instruction regions, particularly in sequential code and loops. Unpredictable branches or function calls jumping across many code regions can make the instruction access pattern less sequential.
 
-## 4. So sánh hai loại tính cục bộ
+## 4. Comparing the Two Types of Locality
 
-| Đặc điểm | Temporal locality | Spatial locality |
+| Characteristic | Temporal Locality | Spatial Locality |
 |---|---|---|
-| Ý tưởng | Dùng lại dữ liệu vừa truy cập | Truy cập dữ liệu ở địa chỉ gần nhau |
-| Mẫu truy cập | Lặp lại cùng biến hoặc cùng vùng | Đi tuần tự hoặc theo stride nhỏ |
-| Ví dụ | Đọc lại phần tử, biến tích lũy, bảng tra cứu nóng | Duyệt mảng, đọc buffer, chạy lệnh tuần tự |
-| Cơ chế tận dụng | Giữ dữ liệu vừa dùng trong cache | Nạp cache line chứa các byte lân cận |
-| Khi kém hiệu quả | Dữ liệu bị thay thế trước khi dùng lại | Bước nhảy địa chỉ quá lớn hoặc truy cập ngẫu nhiên |
+| Core idea | Reuse recently accessed data | Access data at nearby addresses |
+| Access pattern | Repeat the same variable or region | Move sequentially or with a small stride |
+| Examples | Re-reading an element, accumulator variable, hot lookup table | Array traversal, buffer reads, sequential instruction execution |
+| Mechanism exploited | Keep recently used data in cache | Load cache line containing neighboring bytes |
+| When ineffective | Data is evicted before reuse | Address stride is too large or accesses are random |
 
-Hai loại tính cục bộ thường cùng xuất hiện. Một chương trình có thể vừa đọc một vùng địa chỉ liên tiếp vừa lặp lại vùng đó nhiều lần. Ngược lại, chương trình có thể có temporal locality tốt nhưng spatial locality kém nếu liên tục truy cập lại các nút rải rác trong một cấu trúc dữ liệu liên kết.
+Both forms of locality often appear together. A program can read a contiguous address region while also repeating that region multiple times. Conversely, a program may have good temporal locality but poor spatial locality if it repeatedly accesses scattered nodes in a linked data structure.
 
-## 5. Cache line và lý do truy cập tuần tự thường có lợi
+## 5. Cache Lines and Why Sequential Access Usually Helps
 
-Cache truyền dữ liệu theo những khối gọi là **cache line**. Khi CPU đọc một địa chỉ chưa có trong cache, phần cứng tìm line chứa địa chỉ đó và nạp line vào cache. Nếu chương trình tiếp tục đọc các byte khác trong cùng line, chúng có thể được phục vụ ngay từ cache.
+Caches transfer data in units called **cache lines**. When the CPU reads an address not present in the cache, hardware locates the line containing that address and loads it into the cache. If the program proceeds to read other bytes in the same line, they can be served directly from the cache.
 
-Ví dụ giả sử:
+Example assumptions:
 
-- Cache line dài 64 byte.
-- Mỗi phần tử mảng là 8 byte.
-- Mảng được căn chỉnh và lưu liên tiếp.
+- A 64-byte cache line.
+- Each array element is 8 bytes.
+- The array is aligned and stored contiguously.
 
-Một line có thể chứa 8 phần tử:
+One line can hold 8 elements:
 
 ~~~text
-Địa chỉ tăng dần  --->
+Increasing addresses  --->
 +--------+--------+--------+--------+--------+--------+--------+--------+
 | item 0 | item 1 | item 2 | item 3 | item 4 | item 5 | item 6 | item 7 |
 +--------+--------+--------+--------+--------+--------+--------+--------+
-       Một cache line gồm 64 byte (ví dụ)
+       One 64-byte cache line (example)
 ~~~
 
-Nếu chương trình đọc lần lượt item 0 đến item 7, lần đọc đầu tiên có thể gây cache miss, còn các lần tiếp theo có thể là cache hit. Đây là cách spatial locality được tận dụng.
+If the program reads `item 0` through `item 7` in order, the first read may cause a cache miss, while subsequent reads can be cache hits. This is how spatial locality is exploited.
 
-Nếu chương trình chỉ đọc item 0, sau đó nhảy tới item 1024, rồi item 2048, mỗi lần truy cập có thể chạm vào một line khác. Khi đó nhiều byte được nạp nhưng không được sử dụng, làm giảm hiệu quả của mỗi lần nạp cache.
+If the program only reads `item 0`, then jumps to `item 1024`, then `item 2048`, each access may touch a different line. Many bytes are fetched without being used, reducing the efficiency of each cache fill.
 
-Cache line cũng là đơn vị quan trọng trong **false sharing**: hai luồng cập nhật hai biến độc lập nhưng hai biến nằm trên cùng một cache line có thể khiến line liên tục chuyển quyền sở hữu giữa các lõi. Về mặt logic, hai biến không chia sẻ; ở mức cache coherence, chúng vẫn tranh chấp cùng một line.
+The cache line is also an important unit in **false sharing**: two threads updating two independent variables that reside on the same cache line can cause the line to repeatedly transfer ownership between cores. Logically, the two variables are not shared; at the cache coherence level, they still contend for the same line.
 
-## 6. Working set là gì?
+## 6. What Is the Working Set?
 
-**Working set** là tập các khối dữ liệu mà một tiến trình hoặc workload đang cần sử dụng trong một khoảng thời gian quan sát. Khái niệm này thường được diễn đạt theo một cửa sổ thời gian \(\Delta\): working set tại thời điểm \(t\) là tập các trang hoặc khối đã được tham chiếu trong khoảng từ \(t-\Delta\) đến \(t\).
+The **working set** is the set of data blocks that a process or workload needs to use during an observation interval. This concept is commonly expressed over a time window \(\Delta\): the working set at time \(t\) is the set of pages or blocks referenced during the interval from \(t-\Delta\) to \(t\).
 
-Có thể mô tả khái niệm bằng ký hiệu:
+It can be expressed notationally as:
 
 \[
-W(t,\Delta)=\{\text{các trang được tham chiếu trong }(t-\Delta,t]\}.
+W(t,\Delta)=\{\text{pages referenced in }(t-\Delta,t]\}.
 \]
 
-Số lượng phần tử của tập này là kích thước working set theo đơn vị trang:
+The cardinality of this set is the working set size in units of pages:
 
 \[
 WS(t,\Delta)=|W(t,\Delta)|.
 \]
 
-Trong thực tế, working set có thể được tính theo trang, cache line, khối dữ liệu hoặc đối tượng tùy mục đích phân tích. Khi nói về quản lý bộ nhớ của hệ điều hành, working set thường được mô tả bằng các trang của tiến trình. Khi nói về cache của chương trình, người ta có thể quan tâm tới tập cache line hoặc byte được tái sử dụng trong một giai đoạn.
+In practice, the working set may be measured in pages, cache lines, data blocks, or objects depending on the purpose of analysis. When discussing operating system memory management, the working set is typically described in terms of process pages. When discussing program caches, one may focus on the set of cache lines or bytes reused during a phase.
 
-### Ví dụ working set theo cửa sổ tham chiếu
+### Reference Window Working Set Example
 
-Giả sử một tiến trình tham chiếu các trang theo chuỗi:
+Suppose a process references pages in the sequence:
 
 ~~~text
 P1, P2, P3, P1, P4, P2, P5, P1
 ~~~
 
-Nếu cửa sổ quan sát chỉ chứa ba lần tham chiếu gần nhất tại thời điểm hiện tại, working set là tập các trang xuất hiện trong ba tham chiếu đó. Tập hợp loại bỏ phần tử lặp, nên số trang khác nhau có thể nhỏ hơn số lần tham chiếu.
+If the observation window includes only the three most recent references at the current time, the working set is the set of pages appearing in those three references. A set deduplicates repeated items, so the number of distinct pages can be smaller than the number of references.
 
-Working set thay đổi theo giai đoạn chạy. Khi chương trình chuyển từ xử lý ảnh sang phân tích dữ liệu, tập trang hoặc cache line được dùng thường xuyên có thể thay đổi đáng kể.
+The working set changes across execution phases. When a program transitions from image processing to data analysis, the set of frequently used pages or cache lines can shift substantially.
 
-## 7. Working set và dung lượng cache
+## 7. Working Set and Cache Capacity
 
-Khi working set nóng của chương trình vừa với dung lượng cache phù hợp, dữ liệu có cơ hội được giữ lại để tái sử dụng. Nếu working set lớn hơn nhiều so với cache, các line có thể liên tục bị thay thế trước khi được truy cập lại. Điều này làm tăng miss rate và số lần phải lấy dữ liệu từ tầng thấp hơn.
+When a program's hot working set fits comfortably within the appropriate cache capacity, data has a chance of being retained for reuse. If the working set is much larger than the cache, lines can be continuously evicted before they are accessed again. This increases the miss rate and the number of fetches from lower tiers.
 
 ~~~mermaid
 flowchart TD
-    W["Working set đang hoạt động"] --> FIT{"Có phù hợp với cache hữu dụng?"}
-    FIT -->|"Tương đối phù hợp"| HIT["Dữ liệu nóng có cơ hội được giữ lại"]
-    FIT -->|"Vượt quá nhiều"| MISS["Thay thế line thường xuyên"]
-    HIT --> FAST["Nhiều lần truy cập có thể là cache hit"]
-    MISS --> SLOW["Tăng cache miss và truy cập tầng thấp hơn"]
+    W["Active working set"] --> FIT{"Fits in effective cache?"}
+    FIT -->|"Fits reasonably well"| HIT["Hot data has a chance of staying resident"]
+    FIT -->|"Exceeds significantly"| MISS["Frequent line eviction"]
+    HIT --> FAST["Many accesses can be cache hits"]
+    MISS --> SLOW["Increased cache misses and lower-tier accesses"]
 ~~~
 
-Không nên hiểu điều kiện này là một phép so sánh dung lượng đơn giản. Cache có nhiều cấp, được chia thành set và way; các line khác nhau có thể xung đột cùng một set. Cache còn bị chia sẻ giữa lõi hoặc luồng tùy thiết kế. Vì thế, một working set có tổng kích thước nhỏ hơn dung lượng cache vẫn có thể có miss rate cao do xung đột hoặc do nhiều workload cùng sử dụng cache.
+Do not interpret this condition as a simplistic capacity comparison. Caches have multiple levels and are divided into sets and ways; different lines can conflict in the same set. Caches can also be shared across cores or threads depending on design. Therefore, a working set whose total size is smaller than the cache capacity can still exhibit a high miss rate due to conflicts or multiple workloads sharing the cache.
 
-Ngược lại, working set lớn hơn cache không có nghĩa tất cả truy cập đều miss. Một chương trình vẫn có thể có locality tốt nếu mỗi giai đoạn chỉ dùng một phần dữ liệu nhỏ, hoặc dữ liệu được tái sử dụng theo từng khối.
+Conversely, a working set larger than the cache does not mean every access misses. A program can still exhibit good locality if each phase uses only a small portion of data, or if data is reused block by block.
 
-### Chia dữ liệu thành khối (blocking/tiling)
+### Blocking / Tiling
 
-Một kỹ thuật phổ biến là chia bài toán lớn thành những khối nhỏ để phần dữ liệu đang xử lý vừa với cache. Ví dụ, thay vì xử lý toàn bộ ma trận theo cách khiến dữ liệu bị nạp lại nhiều lần, thuật toán có thể chia ma trận thành các tile và hoàn tất nhiều phép tính trên một tile trước khi chuyển sang tile khác.
+A common technique is breaking a large problem into smaller blocks so the actively processed portion fits in cache. For example, instead of processing an entire matrix in a way that forces data to be reloaded repeatedly, an algorithm can divide the matrix into tiles and complete many computations on one tile before moving to the next.
 
 ~~~mermaid
 flowchart TB
-    M["Ma trận lớn"] --> T["Chia thành các tile nhỏ"]
-    T --> LOAD["Đưa tile hiện tại vào cache"]
-    LOAD --> COMPUTE["Thực hiện nhiều phép tính trên tile"]
-    COMPUTE --> NEXT{"Còn tile?"}
-    NEXT -->|Có| LOAD
-    NEXT -->|Không| DONE["Hoàn tất"]
+    M["Large matrix"] --> T["Divide into small tiles"]
+    T --> LOAD["Bring current tile into cache"]
+    LOAD --> COMPUTE["Perform many computations on tile"]
+    COMPUTE --> NEXT{"More tiles?"}
+    NEXT -->|Yes| LOAD
+    NEXT -->|No| DONE["Complete"]
 ~~~
 
-Blocking có thể cải thiện temporal locality vì dữ liệu trong tile được dùng lại nhiều lần trước khi bị thay thế. Nó cũng có thể cải thiện spatial locality khi các phần tử trong tile được bố trí và duyệt hợp lý.
+Blocking can improve temporal locality because data within a tile is reused multiple times before eviction. It can also improve spatial locality when elements inside a tile are laid out and traversed appropriately.
 
-## 8. Ví dụ: thứ tự duyệt mảng hai chiều
+## 8. Example: Two-Dimensional Array Traversal Order
 
-Trong C, mảng hai chiều được lưu theo thứ tự hàng (*row-major*): các phần tử liên tiếp của một hàng nằm cạnh nhau trong bộ nhớ. Vì vậy, thứ tự vòng lặp ảnh hưởng đến locality.
+In C, two-dimensional arrays are stored in *row-major* order: consecutive elements of a row lie adjacent in memory. Therefore, loop order affects locality.
 
-Duyệt theo hàng:
+Row-wise traversal:
 
 ~~~c
 for (int i = 0; i < rows; ++i) {
@@ -189,7 +189,7 @@ for (int i = 0; i < rows; ++i) {
 }
 ~~~
 
-Duyệt theo cột:
+Column-wise traversal:
 
 ~~~c
 for (int j = 0; j < cols; ++j) {
@@ -199,143 +199,143 @@ for (int j = 0; j < cols; ++j) {
 }
 ~~~
 
-Ở phiên bản duyệt theo hàng, vòng lặp trong thay đổi j, nên các phần tử liên tiếp của hàng được truy cập liên tiếp. Phiên bản duyệt theo cột thay đổi i, mỗi lần truy cập có thể nhảy một khoảng tương đương một hàng. Với ma trận lớn, cách duyệt theo cột thường tận dụng cache line kém hơn.
+In the row-wise version, the inner loop varies `j`, so consecutive elements of a row are accessed sequentially. The column-wise version varies `i`, and each access may jump by a distance equivalent to an entire row. For large matrices, column-wise traversal typically utilizes cache lines less effectively.
 
-Ví dụ này giả định ma trận thực sự được lưu theo row-major, như mảng hai chiều thông thường trong C. Ngôn ngữ hoặc thư viện khác có thể dùng bố cục column-major, view, stride hoặc dữ liệu không liên tục; cần kiểm tra bố cục thực tế trước khi kết luận.
+This example assumes the matrix is actually stored in row-major order, like a standard two-dimensional array in C. Other languages or libraries may use column-major layouts, views, strides, or non-contiguous data; verify the actual layout before drawing conclusions.
 
-## 9. Ví dụ: danh sách liên kết và mảng
+## 9. Example: Linked Lists vs. Arrays
 
-Một mảng lưu phần tử liên tiếp, còn danh sách liên kết thường lưu mỗi nút ở một vị trí có thể cách xa nút kế tiếp. Khi duyệt mảng, phần cứng có thể tận dụng cache line để nạp nhiều phần tử lân cận. Khi duyệt danh sách liên kết, mỗi nút thường cần đọc con trỏ next rồi mới biết địa chỉ nút tiếp theo.
+An array stores elements contiguously, whereas a linked list typically stores each node at a location that may be far from the next node. When traversing an array, hardware can leverage cache lines to load multiple neighboring elements. When traversing a linked list, each node generally requires reading the `next` pointer before knowing the address of the following node.
 
-| Đặc điểm | Mảng liên tục | Danh sách liên kết |
+| Characteristic | Contiguous Array | Linked List |
 |---|---|---|
-| Bố trí dữ liệu | Phần tử thường liền nhau | Nút có thể nằm rải rác |
-| Spatial locality | Thường tốt khi duyệt tuần tự | Có thể kém do con trỏ nhảy địa chỉ |
-| Truy cập phần tử thứ i | Có thể tính trực tiếp địa chỉ | Thường phải đi qua các nút trước đó |
-| Chèn/xóa | Có thể cần dịch chuyển phần tử | Có thể chỉ cần đổi liên kết nếu đã có vị trí |
-| Chi phí phụ | Ít metadata cho mỗi phần tử | Mỗi nút cần lưu liên kết |
+| Data layout | Elements are typically adjacent | Nodes may be scattered |
+| Spatial locality | Usually good for sequential traversal | Can be poor due to pointer address jumps |
+| Accessing the i-th element | Address can be computed directly | Usually requires traversing preceding nodes |
+| Insertion/deletion | May require shifting elements | May only require updating links if position is known |
+| Overhead | Minimal per-element metadata | Each node must store link pointer(s) |
 
 ~~~mermaid
 flowchart LR
-    subgraph ARRAY["Mảng: vùng liên tục"]
+    subgraph ARRAY["Array: contiguous region"]
         A1["A[0]"] --> A2["A[1]"] --> A3["A[2]"] --> A4["A[3]"]
     end
-    subgraph LIST["Danh sách liên kết: nút rải rác"]
+    subgraph LIST["Linked list: scattered nodes"]
         N1["Node 1"] --> N2["Node 2"]
         N2 --> N3["Node 3"]
         N3 --> N4["Node 4"]
     end
 ~~~
 
-Danh sách liên kết vẫn có thể phù hợp khi thao tác chèn/xóa hoặc cấu trúc truy cập yêu cầu liên kết linh hoạt. Tuy nhiên, với workload duyệt tuần tự lớn, mảng hoặc cấu trúc dữ liệu có bố trí liên tục thường có lợi thế về cache locality. Hiệu năng cuối cùng còn phụ thuộc kích thước phần tử, allocator, truy cập thực tế và chi phí thuật toán.
+Linked lists can still be appropriate when insertions/deletions or access patterns require flexible linking. However, for large sequential traversal workloads, arrays or contiguously laid-out data structures usually hold an advantage in cache locality. Final performance also depends on element size, allocator behavior, actual access patterns, and algorithmic cost.
 
-## 10. Stride, truy cập ngẫu nhiên và reuse distance
+## 10. Stride, Random Access, and Reuse Distance
 
-**Stride** là khoảng cách địa chỉ giữa hai lần truy cập liên tiếp trong một mẫu truy cập. Nếu chương trình duyệt mảng theo bước 1, stride thường bằng kích thước một phần tử. Nếu chỉ đọc mỗi phần tử thứ 16, stride lớn hơn và có thể bỏ qua nhiều byte trong mỗi cache line.
+**Stride** is the address distance between two consecutive accesses in an access pattern. If a program traverses an array with step 1, the stride equals the size of one element. If it reads only every 16th element, the stride is larger and can skip many bytes in each cache line.
 
-| Mẫu truy cập | Đặc điểm | Tác động locality có thể gặp |
+| Access Pattern | Characteristics | Possible Locality Impact |
 |---|---|---|
-| Tuần tự | Địa chỉ tăng đều từng phần tử | Spatial locality tốt |
-| Stride nhỏ | Nhảy một số phần tử cố định | Có thể tận dụng một phần cache line |
-| Stride lớn | Nhảy qua nhiều line | Nhiều byte được nạp nhưng không dùng |
-| Ngẫu nhiên | Địa chỉ khó dự đoán, rải rác | Spatial locality thường kém |
-| Lặp lại một tập nhỏ | Truy cập lại các line gần nhau theo thời gian | Temporal locality có thể tốt |
+| Sequential | Addresses advance steadily one element at a time | Good spatial locality |
+| Small stride | Jumps a fixed small number of elements | Can still use part of a cache line |
+| Large stride | Skips across multiple lines | Many bytes loaded but unused |
+| Random | Unpredictable, scattered addresses | Spatial locality is usually poor |
+| Repeating a small set | Re-accesses nearby lines over time | Temporal locality can be good |
 
-Một khái niệm liên quan là **reuse distance** (khoảng cách tái sử dụng): số lượng khối dữ liệu khác nhau được truy cập giữa hai lần truy cập cùng một khối. Nếu reuse distance nhỏ hơn khả năng chứa hữu dụng của cache và không có xung đột đáng kể, line có cơ hội còn trong cache khi được dùng lại. Đây là mô hình suy luận, không phải bảo đảm tuyệt đối vì cache associativity, chính sách thay thế và các luồng khác cũng ảnh hưởng kết quả.
+A related concept is **reuse distance**: the number of distinct data blocks accessed between two accesses to the same block. If the reuse distance is smaller than the effective capacity of the cache and there are no significant conflicts, the line has a chance of still being in the cache when reused. This is a reasoning model, not an absolute guarantee, because cache associativity, replacement policy, and other threads also affect the outcome.
 
-## 11. Tính cục bộ ở cấp trang và TLB
+## 11. Locality at the Page and TLB Level
 
-Cache thường hoạt động theo cache line, còn bộ nhớ ảo được tổ chức theo **trang** (*page*). Khi chương trình truy cập một địa chỉ ảo, MMU cần dịch địa chỉ đó sang địa chỉ vật lý. **TLB** lưu một số bản dịch gần đây để tránh phải duyệt bảng trang thường xuyên.
+Caches generally operate on cache lines, while virtual memory is organized in **pages**. When a program accesses a virtual address, the MMU needs to translate that address to a physical address. The **TLB** caches a number of recent translations to avoid walking the page table frequently.
 
-Tính cục bộ theo thời gian và không gian cũng có ích cho TLB:
+Temporal and spatial locality also benefit the TLB:
 
-- Nếu chương trình tiếp tục truy cập các địa chỉ trong cùng một trang, bản dịch trang có thể được tái sử dụng.
-- Nếu chương trình truy cập một số ít trang lặp đi lặp lại, các mục TLB tương ứng có cơ hội được giữ lại.
-- Nếu chương trình nhảy ngẫu nhiên qua rất nhiều trang, TLB miss có thể tăng.
+- If a program continues accessing addresses within the same page, the page translation can be reused.
+- If a program repeatedly accesses a small number of pages, the corresponding TLB entries have a chance of staying resident.
+- If a program jumps randomly across very many pages, TLB misses can increase.
 
-Một chương trình có thể có cache locality tương đối tốt nhưng TLB locality kém, hoặc ngược lại. Cache line và trang có kích thước khác nhau, phục vụ các tầng dịch vụ khác nhau. Vì thế, khi hiệu năng kém, cần xem cả cache miss lẫn TLB miss thay vì coi chúng là một chỉ số.
+A program can have relatively good cache locality yet poor TLB locality, or vice versa. Cache lines and pages have different sizes and serve different layers. Therefore, when performance is poor, inspect both cache misses and TLB misses rather than treating them as a single metric.
 
-## 12. Working set của tiến trình và hiện tượng thrashing
+## 12. Process Working Set and Thrashing
 
-Trong quản lý bộ nhớ của hệ điều hành, working set thường được dùng để mô tả các trang mà tiến trình đang cần trong một cửa sổ thời gian. Nếu hệ thống cấp cho tiến trình đủ khung trang để giữ working set hoạt động, tiến trình có thể chạy với số lỗi trang ở mức phù hợp.
+In operating system memory management, the working set is commonly used to describe the pages a process needs within a time window. If the system allocates enough page frames to a process to hold its active working set, the process can run with an acceptable number of page faults.
 
-Nếu tổng working set của các tiến trình đang hoạt động vượt quá lượng RAM có thể cấp cho chúng, hệ điều hành phải liên tục đưa trang ra và nạp trang vào. Khi việc này diễn ra quá thường xuyên, hệ thống có thể rơi vào **thrashing**: phần lớn thời gian dành cho hoạt động phân trang thay vì thực hiện công việc hữu ích.
+If the combined working sets of active processes exceed the amount of RAM available to allocate to them, the operating system must continuously page out and page in pages. When this happens too frequently, the system can fall into **thrashing**: most of its time is spent paging rather than performing useful work.
 
 ~~~mermaid
 flowchart TD
-    WS["Tổng working set của các tiến trình"] --> CMP{"Có vượt RAM khả dụng?"}
-    CMP -->|Không| OK["Có khả năng giữ các trang nóng trong RAM"]
-    CMP -->|Có| PRESS["Áp lực bộ nhớ tăng"]
-    PRESS --> SWAP["Nạp/đưa trang ra liên tục"]
-    SWAP --> THRASH["Thrashing: hiệu năng giảm mạnh"]
+    WS["Combined working set of processes"] --> CMP{"Exceeds available RAM?"}
+    CMP -->|No| OK["Hot pages can remain in RAM"]
+    CMP -->|Yes| PRESS["Memory pressure increases"]
+    PRESS --> SWAP["Continuous page-in / page-out"]
+    SWAP --> THRASH["Thrashing: performance drops sharply"]
 ~~~
 
-Các dấu hiệu có thể gồm page fault tăng, hoạt động swap cao, độ trễ ứng dụng tăng và CPU không đạt hiệu quả mong muốn. Hướng xử lý có thể là giảm số workload đồng thời, giảm working set, tăng RAM, cải thiện locality hoặc điều chỉnh chính sách cấp phát. Không nên chỉ nhìn một chỉ số page fault rồi kết luận thrashing; cần đối chiếu mức độ hoạt động lưu trữ và tiến độ công việc.
+Symptoms can include rising page faults, heavy swap activity, increased application latency, and CPU failing to achieve expected throughput. Mitigations can include reducing concurrent workloads, shrinking the working set, adding RAM, improving locality, or tuning allocation policies. Do not conclude thrashing from a page fault count alone; corroborate it with storage activity levels and work progress.
 
-## 13. Prefetch và giới hạn của dự đoán truy cập
+## 13. Prefetching and the Limits of Access Prediction
 
-CPU có thể dùng **hardware prefetcher** để dự đoán mẫu truy cập tuần tự hoặc theo stride, rồi nạp dữ liệu trước khi lệnh cần tới. Phần mềm cũng có thể gợi ý prefetch trong một số trường hợp.
+CPUs can use a **hardware prefetcher** to predict sequential or strided access patterns and load data before instructions need it. Software can also issue prefetch hints in some cases.
 
-Prefetch hiệu quả khi mẫu truy cập đủ đều và dữ liệu dự đoán thực sự được dùng. Nếu dự đoán sai hoặc nạp quá sớm, dữ liệu có thể chiếm chỗ trong cache và đẩy các line hữu ích ra ngoài. Với truy cập ngẫu nhiên hoặc phụ thuộc con trỏ, phần cứng khó dự đoán địa chỉ tiếp theo hơn.
+Prefetching is effective when the access pattern is regular enough and the predicted data is actually used. If predictions are wrong or fetched too early, data can occupy cache space and evict useful lines. For random or pointer-dependent accesses, hardware has a harder time predicting the next address.
 
-Do đó, prefetch không thay thế việc tổ chức dữ liệu hợp lý. Cần đo trên workload thực tế vì hành vi prefetch và cache phụ thuộc CPU, compiler, kích thước dữ liệu và mức tải đồng thời.
+Therefore, prefetching does not replace sensible data organization. Measure on real workloads because prefetch and cache behavior depend on CPU, compiler, dataset size, and concurrency levels.
 
-## 14. Cách cải thiện locality khi viết chương trình
+## 14. How to Improve Locality When Writing Programs
 
-Một số kỹ thuật thường dùng:
+Common techniques include:
 
-1. **Duyệt tuần tự khi phù hợp:** truy cập phần tử liên tiếp để tận dụng cache line.
-2. **Tái sử dụng dữ liệu gần nhau về thời gian:** hoàn tất nhiều phép tính trên dữ liệu đang nóng trước khi chuyển sang vùng khác.
-3. **Chọn cấu trúc dữ liệu phù hợp:** cân nhắc mảng, vector, cấu trúc dạng phẳng hoặc bố trí theo mảng thay vì nhiều đối tượng rải rác khi workload chủ yếu duyệt tuần tự.
-4. **Dùng blocking/tiling:** chia ma trận hoặc dữ liệu lớn thành các khối có working set nhỏ hơn.
-5. **Giảm truy cập con trỏ phụ thuộc:** cấu trúc nhiều cấp hoặc danh sách liên kết có thể làm CPU khó dự đoán địa chỉ tiếp theo.
-6. **Chú ý false sharing:** tránh để các luồng cập nhật độc lập nhưng liên tục ghi vào các biến chung cache line nếu phép đo cho thấy tranh chấp coherence.
-7. **Đo cache và TLB miss:** dùng profiler hoặc bộ đếm hiệu năng phần cứng để kiểm tra giả thuyết thay vì chỉ suy đoán từ mã nguồn.
+1. **Traverse sequentially when appropriate:** access contiguous elements to exploit cache lines.
+2. **Reuse data close together in time:** finish multiple computations on hot data before moving to another region.
+3. **Choose suitable data structures:** consider arrays, vectors, flat structures, or array-based layouts rather than many scattered objects when the workload primarily traverses sequentially.
+4. **Use blocking/tiling:** split large matrices or datasets into chunks with smaller working sets.
+5. **Reduce pointer-chasing dependencies:** multi-level structures or linked lists can make it hard for the CPU to predict the next address.
+6. **Watch for false sharing:** avoid having threads perform independent updates while continually writing to variables on the same cache line when measurements show coherence contention.
+7. **Measure cache and TLB misses:** use profilers or hardware performance counters to test hypotheses rather than guessing from source code alone.
 
-Không có cấu trúc dữ liệu tốt nhất cho mọi trường hợp. Tối ưu locality có thể làm một thao tác nhanh hơn nhưng khiến thao tác khác tốn kém hơn, ví dụ chèn/xóa, cập nhật hoặc đồng bộ. Cần chọn theo workload chính và yêu cầu của hệ thống.
+No single data structure is best for every case. Optimizing for locality can speed up one operation while making another costlier—for instance, insertion/deletion, updates, or synchronization. Choose according to the primary workload and system requirements.
 
-## 15. Quy trình phân tích một mẫu truy cập bộ nhớ
+## 15. Process for Analyzing a Memory Access Pattern
 
-Khi một chương trình chậm và nghi ngờ nút thắt bộ nhớ, có thể thực hiện:
+When a program is slow and a memory bottleneck is suspected, follow these steps:
 
-1. **Xác định vùng dữ liệu nóng:** tìm mảng, bảng, đối tượng hoặc cấu trúc được truy cập thường xuyên.
-2. **Mô tả mẫu truy cập:** tuần tự, lặp lại, stride, ngẫu nhiên hay phụ thuộc con trỏ.
-3. **Ước lượng working set:** tính số byte, cache line hoặc trang được dùng trong giai đoạn quan tâm.
-4. **Đối chiếu với tầng bộ nhớ:** xem working set có phù hợp cache/TLB/RAM hữu dụng hay có dấu hiệu vượt quá.
-5. **Đo bằng profiler:** kiểm tra cache miss, TLB miss, memory bandwidth, page fault và thời gian CPU.
-6. **Thử thay đổi có kiểm soát:** đổi thứ tự vòng lặp, bố trí dữ liệu hoặc dùng blocking; giữ nguyên đầu vào và đo lại.
-7. **Kiểm tra tác động phụ:** xác nhận kết quả đúng, mức sử dụng bộ nhớ, độ trễ và throughput của workload.
+1. **Identify hot data regions:** find arrays, tables, objects, or structures accessed frequently.
+2. **Characterize the access pattern:** sequential, repeated, strided, random, or pointer-dependent.
+3. **Estimate the working set:** compute how many bytes, cache lines, or pages are used during the phase of interest.
+4. **Compare against memory tiers:** check whether the working set fits within effective cache/TLB/RAM or shows signs of exceeding it.
+5. **Measure with a profiler:** inspect cache misses, TLB misses, memory bandwidth, page faults, and CPU time.
+6. **Test controlled changes:** alter loop order, data layout, or apply blocking; keep inputs constant and re-measure.
+7. **Verify side effects:** confirm output correctness, memory usage, latency, and workload throughput.
 
-## 16. Ví dụ tính kích thước dữ liệu và working set
+## 16. Example: Calculating Data Size and Working Set
 
-Giả sử một chương trình xử lý một mảng gồm \(1.000.000\) phần tử, mỗi phần tử 8 byte:
-
-\[
-S=1.000.000\times8=8.000.000\text{ byte}\approx7,63\text{ MiB}.
-\]
-
-Nếu chương trình trong một giai đoạn chỉ truy cập một vùng 64 KiB của mảng, working set dữ liệu trong giai đoạn đó có thể nhỏ hơn nhiều so với tổng kích thước mảng. Ngược lại, nếu mỗi lần lặp lại chạm vào một phần tử ở một vùng khác nhau trên toàn bộ mảng, tập line hoạt động có thể lớn và khó giữ trong cache nhỏ.
-
-Giả sử cache line 64 byte, một mảng 8 byte mỗi phần tử có khoảng 8 phần tử trên mỗi line. Nếu duyệt tuần tự, số line cần đọc cho toàn bộ mảng xấp xỉ:
+Suppose a program processes an array of \(1{,}000{,}000\) elements, each 8 bytes:
 
 \[
-\frac{8.000.000}{64}=125.000\text{ cache line}.
+S = 1{,}000{,}000 \times 8 = 8{,}000{,}000\text{ bytes} \approx 7.63\text{ MiB}.
 \]
 
-Đây là ước lượng số line khác nhau trong một lần duyệt, giả định căn chỉnh đơn giản và không xét các line dùng chung với dữ liệu khác. Nếu duyệt lại ngay sau đó, hiệu quả phụ thuộc cache có giữ được phần lớn working set hay không và các workload khác có chiếm chỗ hay không.
+If during one phase the program accesses only a 64 KiB region of the array, the data working set in that phase can be much smaller than the total array size. Conversely, if each repetition touches an element in a different region across the entire array, the active set of lines can be large and hard to keep in a small cache.
 
-## 17. Những nhầm lẫn thường gặp
+Assuming a 64-byte cache line, an array with 8-byte elements holds roughly 8 elements per line. If traversed sequentially, the number of lines read for the entire array is approximately:
 
-1. **Cho rằng spatial locality chỉ là đọc byte kế tiếp.** Nó là xu hướng truy cập các địa chỉ gần nhau; bước nhảy có thể lớn hơn một byte và hiệu quả phụ thuộc cache line.
-2. **Cho rằng temporal locality bảo đảm cache hit.** Dữ liệu vừa dùng có thể bị thay thế trước lần dùng lại.
-3. **Cho rằng working set luôn bằng toàn bộ kích thước chương trình.** Working set là tập dữ liệu được tham chiếu trong một cửa sổ thời gian, có thể chỉ là một phần nhỏ của vùng dữ liệu đã cấp phát.
-4. **Đồng nhất working set của cache với working set của hệ điều hành.** Đơn vị phân tích có thể là cache line hoặc trang; mục đích và cửa sổ đo cũng khác nhau.
-5. **Cho rằng working set nhỏ hơn dung lượng cache thì không có miss.** Associativity, xung đột set, cache dùng chung và chính sách thay thế vẫn có thể gây miss.
-6. **Cho rằng duyệt mảng luôn nhanh hơn mọi cấu trúc khác.** Cần xét thao tác chính, kích thước dữ liệu, bố cục và chi phí cập nhật.
-7. **Cho rằng tăng cache hoặc bật prefetch luôn giải quyết được vấn đề.** Nút thắt có thể nằm ở TLB, độ trễ truy cập ngẫu nhiên, băng thông, đồng bộ hoặc thiết bị lưu trữ.
+\[
+\frac{8{,}000{,}000}{64} = 125{,}000\text{ cache lines}.
+\]
 
-## 18. Ghi nhớ
+This is an estimate of distinct lines in one pass, assuming simple alignment and ignoring lines shared with other data. If traversed again immediately afterward, efficiency depends on whether the cache retains most of the working set and whether other workloads displace it.
 
-Temporal locality là xu hướng dùng lại dữ liệu vừa truy cập; spatial locality là xu hướng truy cập các địa chỉ gần nhau. Cache line giúp tận dụng spatial locality, còn việc giữ dữ liệu nóng trong cache giúp tận dụng temporal locality. Working set mô tả tập dữ liệu đang hoạt động trong một cửa sổ thời gian; nếu tập này phù hợp với tầng bộ nhớ nhanh, khả năng tái sử dụng thường tốt hơn.
+## 17. Common Misconceptions
 
-Khi phân tích hiệu năng, hãy xem chương trình truy cập dữ liệu theo mẫu nào, working set có kích thước bao nhiêu, dữ liệu có được tái sử dụng hay không và các lần truy cập có nằm gần nhau hay không. Tổ chức dữ liệu, thứ tự duyệt và kỹ thuật blocking có thể cải thiện locality, nhưng kết quả cần được đo trên workload thực tế và đối chiếu với cache, TLB cùng hành vi phân trang.
+1. **Assuming spatial locality only means reading the very next byte.** It is the tendency to access nearby addresses; the step size can exceed one byte, and effectiveness depends on cache lines.
+2. **Assuming temporal locality guarantees a cache hit.** Recently used data can still be evicted before reuse.
+3. **Assuming the working set always equals the entire program size.** The working set is the data referenced within a time window, which can be only a small fraction of allocated memory.
+4. **Equating the cache working set with the OS working set.** The unit of analysis may be cache lines or pages; goals and measurement windows also differ.
+5. **Assuming a working set smaller than cache capacity produces zero misses.** Associativity, set conflicts, shared caches, and replacement policies can still cause misses.
+6. **Assuming array traversal is always faster than any other structure.** Consider primary operations, data size, layout, and update costs.
+7. **Assuming larger caches or enabling prefetching always solves the problem.** The bottleneck may lie in the TLB, random-access latency, bandwidth, synchronization, or storage devices.
+
+## 18. Key Takeaways
+
+Temporal locality is the tendency to reuse recently accessed data; spatial locality is the tendency to access nearby addresses. Cache lines help exploit spatial locality, while keeping hot data in cache helps exploit temporal locality. The working set describes the actively used dataset over a time window; when it fits in a fast memory tier, reuse is generally better.
+
+When analyzing performance, examine the program's access pattern, working set size, whether data is reused, and whether accesses are close together. Data organization, traversal order, and blocking techniques can improve locality, but results should be measured on realistic workloads and cross-checked against cache, TLB, and paging behavior.

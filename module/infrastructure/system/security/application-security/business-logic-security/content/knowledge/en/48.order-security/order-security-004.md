@@ -1,35 +1,35 @@
-# Chuyển trạng thái đơn hàng an toàn (Order state transitions)
+# Order state transitions
 
-## 1. Vì sao trạng thái đơn hàng là một ranh giới bảo mật?
+## 1. Why is order state a security boundary?
 
-Trong chương **Order Security**, chuyển trạng thái đơn hàng là nơi quy tắc nghiệp vụ gặp trực tiếp dữ liệu do nhiều bên tác động: khách hàng, nhân viên vận hành, cổng thanh toán, kho và đơn vị vận chuyển. Một hệ thống có thể chặn SQL injection, xác thực người dùng đầy đủ nhưng vẫn bị lạm dụng nếu khách hàng gọi thẳng API để đưa đơn chưa thanh toán sang trạng thái giao hàng.
+In the **Order Security** chapter, order state transitions are where business rules directly meet data acted upon by multiple parties: customers, operations staff, payment gateways, warehouses, and shipping carriers. A system can block SQL injection and fully authenticate users yet still be exploited if a customer calls an API directly to move an unpaid order into a shipping state.
 
-Ví dụ, giao diện chỉ hiện nút “Duyệt đơn” cho nhân viên không ngăn được việc khách hàng gửi lại request và đổi `status` thành `APPROVED`. Tương tự, kiểm tra “đơn chưa giao” rồi mới hủy sẽ thiếu an toàn khi một request khác đang đưa cùng đơn sang bước giao hàng.
+For example, showing an "Approve order" button only to staff in the UI does not stop a customer from replaying a request and setting `status` to `APPROVED`. Similarly, checking "order not yet shipped" before canceling is unsafe when another request is concurrently moving the same order to the shipping step.
 
-Bảo vệ chuyển trạng thái nghĩa là máy chủ chỉ chấp nhận một **lệnh nghiệp vụ** khi đồng thời thỏa mãn:
+Protecting state transitions means the server accepts a **business command** only when all of the following hold simultaneously:
 
-- Người thực hiện có quyền đối với đúng đơn hàng trong đúng phạm vi tổ chức.
-- Trạng thái hiện tại cho phép thực hiện lệnh đó.
-- Các điều kiện nghiệp vụ vẫn đúng tại thời điểm cập nhật.
-- Quyết định chuyển trạng thái và những thay đổi dữ liệu cục bộ liên quan được thực hiện nguyên tử.
-- Yêu cầu hoặc sự kiện được gửi lại không tạo thêm tác động nghiệp vụ.
-- Hệ thống lưu đủ bằng chứng để giải thích ai đã làm gì và vì sao lệnh được chấp nhận.
+- The actor is authorized for that exact order within the exact organizational scope.
+- The current state allows that command to execute.
+- Business conditions still hold at the time of the update.
+- The state transition decision and related local data changes execute atomically.
+- Repeated requests or events produce no additional business side effects.
+- The system records sufficient evidence to explain who did what and why the command was accepted.
 
-Bài học tập trung vào những điều kiện này để ngăn bỏ qua phê duyệt, giao hàng khi chưa đủ tiền, hủy đơn sai quyền và tạo tác động trùng.
+This lesson focuses on these conditions to prevent approval bypass, shipping before sufficient payment, unauthorized cancellations, and duplicate side effects.
 
-## 2. Phân biệt trạng thái, lệnh và sự kiện
+## 2. Distinguishing states, commands, and events
 
-Ba khái niệm này có vai trò khác nhau:
+These three concepts serve different roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Trạng thái | Sự thật nghiệp vụ mà hệ thống đang công nhận | `PAID`: đã ghi nhận thanh toán hợp lệ |
-| Lệnh | Yêu cầu thực hiện một hành động, có thể bị từ chối | `approveOrder`, `cancelOrder` |
-| Sự kiện | Ghi nhận một sự việc đã xảy ra, cần kiểm chứng nguồn và chống xử lý trùng | `PaymentCaptured`, `ShipmentCreated` |
+| State | A business fact currently recognized by the system | `PAID`: valid payment recorded |
+| Command | A request to perform an action, which may be rejected | `approveOrder`, `cancelOrder` |
+| Event | A record that an occurrence took place, requiring source verification and deduplication | `PaymentCaptured`, `ShipmentCreated` |
 
-Khách hàng được yêu cầu hủy đơn nhưng không được tự xác nhận rằng đã hoàn tiền. Webhook báo thanh toán thành công là một đầu vào cần kiểm chứng; nó không được tự động cho phép mọi chuyển trạng thái.
+A customer may request to cancel an order, but cannot self-confirm that a refund has been issued. A webhook reporting payment success is an input requiring verification; it must not automatically allow arbitrary state transitions.
 
-Thiết kế dễ bị lạm dụng:
+An easily abused design:
 
 ```http
 PATCH /orders/7b52...
@@ -42,9 +42,9 @@ Content-Type: application/json
 }
 ```
 
-Request này trộn yêu cầu của người gọi với các sự thật chỉ máy chủ mới được quyền xác lập.
+This request mixes caller intent with facts that only the server has authority to establish.
 
-Thiết kế thể hiện ý định nghiệp vụ rõ hơn:
+A design expressing business intent more clearly:
 
 ```http
 POST /orders/7b52.../cancel
@@ -56,25 +56,25 @@ Idempotency-Key: 6ff2b413-...
 }
 ```
 
-Máy chủ tự lấy người thực hiện từ ngữ cảnh xác thực, tải đơn hàng, kiểm tra quyền, kiểm tra trạng thái và quyết định kết quả. Các trường như `paidAmount`, `approvedBy`, `tenantId`, `shipmentId` và trạng thái đích không được gán hàng loạt từ payload.
+The server obtains the actor from the authentication context, loads the order, checks authorization, checks state, and decides the outcome. Fields such as `paidAmount`, `approvedBy`, `tenantId`, `shipmentId`, and the target state are not mass-assigned from the payload.
 
-Endpoint theo hành động giúp làm rõ chính sách, nhưng tên endpoint không tạo ra bảo mật. Một endpoint chung vẫn phải thực thi đầy đủ cùng các quy tắc trên máy chủ.
+Action-based endpoints help clarify policy, but endpoint naming does not create security. A generic endpoint would still have to enforce all the exact same rules on the server.
 
-## 3. Xây dựng state machine trước khi viết điều kiện rời rạc
+## 3. Build the state machine before writing scattered conditionals
 
-### 3.1. Một mô hình đơn hàng minh họa
+### 3.1. An illustrative order model
 
-Giả sử cửa hàng áp dụng quy trình trả trước và bắt buộc duyệt đơn trước khi yêu cầu giao hàng:
+Suppose a store enforces a prepaid flow requiring order approval before requesting shipment:
 
-- `PENDING_PAYMENT`: chờ thanh toán, giá trị đơn đã được máy chủ chốt.
-- `PAID`: đã xác nhận khoản thanh toán phù hợp với đơn.
-- `APPROVED`: đã hoàn tất phê duyệt nghiệp vụ.
-- `SHIPMENT_PENDING`: đã chấp nhận yêu cầu tạo vận đơn; đang chờ kết quả từ hệ thống vận chuyển.
-- `SHIPPED`: đã có bằng chứng hợp lệ rằng hàng được bàn giao theo quy ước của hệ thống.
-- `DELIVERED`: đã xác nhận giao hàng.
-- `CANCELLED`: đã hủy nghĩa vụ thực hiện đơn theo quy trình hủy.
+- `PENDING_PAYMENT`: awaiting payment; order value has been locked by the server.
+- `PAID`: payment matching the order has been confirmed.
+- `APPROVED`: business approval is complete.
+- `SHIPMENT_PENDING`: shipment creation request accepted; awaiting result from the shipping system.
+- `SHIPPED`: valid evidence exists that goods were handed over per system conventions.
+- `DELIVERED`: delivery confirmed.
+- `CANCELLED`: fulfillment obligation cancelled per cancellation workflow.
 
-Đây là mô hình phục vụ bài học. Đơn trả sau, thanh toán nhiều lần, giao từng phần hoặc bán hàng số cần mô hình và điều kiện riêng.
+This is a model for the lesson. Postpaid orders, split payments, partial shipments, or digital goods require dedicated models and conditions.
 
 ```mermaid
 stateDiagram-v2
@@ -89,81 +89,81 @@ stateDiagram-v2
     APPROVED --> CANCELLED: cancelOrder
 ```
 
-Các cạnh không xuất hiện trong mô hình bị từ chối mặc định. Ví dụ, `PENDING_PAYMENT → SHIPPED` và `CANCELLED → APPROVED` không được phép.
+Transitions not appearing in the model are denied by default. For example, `PENDING_PAYMENT → SHIPPED` and `CANCELLED → APPROVED` are disallowed.
 
-Trạng thái `SHIPMENT_PENDING` biểu diễn một mốc quan trọng: hệ thống đã chấp nhận ý định giao hàng, nên không tiếp tục cho phép hủy đơn bằng luồng hủy thông thường. Nếu doanh nghiệp hỗ trợ hủy vận đơn hoặc thu hồi hàng, cần định nghĩa một quy trình riêng có xác nhận từ bên vận chuyển.
+The `SHIPMENT_PENDING` state represents a critical milestone: the system has accepted the intent to ship, so normal cancellation via the standard cancellation flow is no longer allowed. If the business supports voiding waybills or recalling shipments, a separate workflow with carrier confirmation must be defined.
 
-Không nên suy ra trạng thái nghiệp vụ chỉ từ việc “đã tạo nhãn vận chuyển”. Trong ví dụ này, `confirmShipment` phải có bằng chứng bàn giao phù hợp; việc tạo nhãn có thể xảy ra trước đó.
+Business state should not be inferred merely from "a shipping label was created." In this example, `confirmShipment` requires proper handover evidence; label creation may happen earlier.
 
-### 3.2. Bảng chuyển trạng thái là hợp đồng nghiệp vụ
+### 3.2. The state transition table is a business contract
 
-| Lệnh | Từ trạng thái | Đến trạng thái | Chủ thể hợp lệ | Điều kiện bắt buộc |
+| Command | From state | To state | Valid actor | Required conditions |
 | --- | --- | --- | --- | --- |
-| `confirmPayment` | `PENDING_PAYMENT` | `PAID` | Bộ xử lý thanh toán đáng tin cậy | Đúng giao dịch, đơn, tài khoản nhận tiền, số tiền và tiền tệ; chưa xử lý trùng |
-| `approveOrder` | `PAID` | `APPROVED` | Nhân viên có quyền duyệt trong phạm vi đơn | Thanh toán vẫn đáp ứng chính sách; vượt qua kiểm tra rủi ro, tồn kho và phân tách nhiệm vụ nếu áp dụng |
-| `requestShipment` | `APPROVED` | `SHIPMENT_PENDING` | Dịch vụ hoặc nhân viên vận hành có quyền | Giữ hàng hợp lệ, dữ liệu giao hàng đã chốt, thanh toán không có cờ chặn |
-| `confirmShipment` | `SHIPMENT_PENDING` | `SHIPPED` | Tích hợp kho/vận chuyển đã xác thực | Đúng yêu cầu giao hàng, đúng vận đơn và đủ bằng chứng bàn giao |
-| `confirmDelivery` | `SHIPPED` | `DELIVERED` | Nguồn xác nhận giao hàng được tin cậy | Đúng vận đơn; sự kiện không mâu thuẫn hoặc bị phát lại |
-| `cancelOrder` | `PENDING_PAYMENT`, `PAID`, `APPROVED` | `CANCELLED` | Chủ đơn hoặc nhân viên có quyền hủy | Trong thời hạn hủy; chưa chấp nhận yêu cầu giao hàng; ghi nhận nghĩa vụ hoàn tiền nếu đã thu |
+| `confirmPayment` | `PENDING_PAYMENT` | `PAID` | Trusted payment processor | Matching transaction, order, receiving account, amount, and currency; not yet processed |
+| `approveOrder` | `PAID` | `APPROVED` | Staff authorized to approve within order scope | Payment still meets policy; passes risk, inventory, and separation-of-duties checks if applicable |
+| `requestShipment` | `APPROVED` | `SHIPMENT_PENDING` | Authorized service or operations staff | Valid inventory hold, finalized shipping data, no payment hold flags |
+| `confirmShipment` | `SHIPMENT_PENDING` | `SHIPPED` | Authenticated warehouse/carrier integration | Matching shipment request, matching waybill, and sufficient handover evidence |
+| `confirmDelivery` | `SHIPPED` | `DELIVERED` | Trusted delivery confirmation source | Matching waybill; event not conflicting or replayed |
+| `cancelOrder` | `PENDING_PAYMENT`, `PAID`, `APPROVED` | `CANCELLED` | Order owner or staff with cancel permission | Within cancellation window; shipment request not yet accepted; refund obligation recorded if captured |
 
-Trong mô hình này, thanh toán được minh họa bằng một lần thu đủ tiền. Nếu hệ thống hỗ trợ nhiều giao dịch, kiểm tra phải dựa trên tổng các khoản hợp lệ và các khoản hoàn/đảo giao dịch theo chính sách, không dựa vào một cờ `paid = true`.
+In this model, payment is illustrated as a single full capture. If the system supports multiple transactions, checks must evaluate the sum of valid payments and refunds/reversals under policy rather than relying on a `paid = true` flag.
 
-Bảng chuyển trạng thái phải phản ánh quy tắc thực tế. Việc kiểm tra tồn kho nằm ở bước nào phụ thuộc thời điểm doanh nghiệp giữ hàng; không thể thay một reservation có hiệu lực bằng một lần đọc số tồn đã cũ.
+The transition table must reflect actual rules. Which step checks inventory depends on when the business reserves stock; a stale inventory read cannot substitute for a valid reservation.
 
-## 4. Viết business invariants để tránh bỏ sót điều kiện
+## 4. Write business invariants to avoid missing conditions
 
-**Business invariant** là điều kiện phải luôn đúng trong phạm vi nghiệp vụ đã xác định. State machine mô tả đường đi; invariant giải thích vì sao một bước chuyển được phép.
+A **business invariant** is a condition that must always hold within the defined business scope. The state machine describes allowed paths; invariants explain why a transition is permitted.
 
-Các invariant quan trọng trong ví dụ:
+Key invariants in the example:
 
-1. Chỉ đơn đã được phê duyệt mới được chấp nhận yêu cầu giao hàng.
-2. Việc xác nhận thanh toán phải gắn với giá trị đơn do máy chủ chốt; payload của khách không quyết định số tiền cần thu.
-3. Quyền trên một đơn luôn bị giới hạn bởi tổ chức, quan hệ sở hữu hoặc phạm vi vận hành tương ứng.
-4. Khi đã ghi nhận `SHIPMENT_PENDING`, luồng hủy thông thường không được chuyển đơn sang `CANCELLED`.
-5. Một lần hủy chỉ tạo một nghĩa vụ hoàn tiền tương ứng với khoản đã thu trong phạm vi của ví dụ.
-6. Mỗi chuyển trạng thái thành công phải có bản ghi truy vết và sự kiện tích hợp cần thiết được lưu cùng transaction.
-7. Không được đổi các dữ liệu nền tảng theo cách làm mất hiệu lực của một phê duyệt đã có mà vẫn giữ quyền giao hàng.
+1. Only approved orders may accept a shipment request.
+2. Payment confirmation must bind to the server-locked order value; customer payloads do not dictate the collectible amount.
+3. Access to an order is always bounded by organization, ownership, or operational scope.
+4. Once `SHIPMENT_PENDING` is recorded, normal cancellation flows cannot move the order to `CANCELLED`.
+5. One cancellation creates at most one refund obligation corresponding to the captured amount within the example's scope.
+6. Every successful transition must have an audit record and necessary integration events saved in the same transaction.
+7. Foundational data must not be modified in ways that invalidate an existing approval while preserving shipping rights.
 
-Invariant cuối thường bị bỏ quên. Nếu nhân viên đã duyệt một đơn trị giá 1.000.000 VND, rồi khách đổi địa chỉ, mặt hàng hoặc giá trị đơn, phê duyệt cũ có thể không còn phù hợp. Hệ thống cần cấm sửa ở giai đoạn đó hoặc có quy trình sửa đơn và phê duyệt lại được mô hình hóa rõ ràng.
+The last invariant is frequently overlooked. If staff approved an order worth 1,000,000 VND and the customer then changes the address, items, or order value, the old approval may no longer apply. The system must forbid edits at that stage or explicitly model an amend-and-reapprove workflow.
 
-Một điều kiện chuyển trạng thái có thể được diễn đạt như sau:
+A transition condition can be expressed as:
 
 ```text
-Cho phép requestShipment khi:
-    actor có quyền giao đúng đơn
+Allow requestShipment when:
+    actor has permission to ship the exact order
     AND order.state = APPROVED
     AND order.version = expectedVersion
-    AND phê duyệt còn hiệu lực cho phiên bản dữ liệu hiện tại
-    AND thanh toán vẫn đáp ứng chính sách
-    AND reservation còn hiệu lực
-    AND không có cờ chặn giao hàng
+    AND approval remains valid for current data version
+    AND payment still satisfies policy
+    AND reservation remains valid
+    AND no shipping hold flag exists
 ```
 
-Các điều kiện cần nhất quán mạnh phải được kiểm tra cùng cơ chế đồng bộ với dữ liệu mà chúng bảo vệ. Nếu phê duyệt, reservation hoặc thanh toán nằm trong bản ghi khác, khóa hay kiểm tra phiên bản của riêng hàng `orders` chưa chắc bảo vệ được chúng.
+Conditions requiring strong consistency must be verified under the same synchronization mechanism as the data they protect. If approvals, reservations, or payments live in separate records, locking or checking the version of the `orders` row alone may not protect them.
 
-Với dữ liệu thuộc dịch vụ khác, một transaction cơ sở dữ liệu cục bộ không thể bảo đảm nguyên tử cho toàn hệ thống. Cần thỏa thuận reservation, phiên bản, lệnh có định danh và quy trình đối soát tương ứng.
+For data owned by other services, a local database transaction cannot guarantee system-wide atomicity. Matching reservation agreements, versions, identified commands, and reconciliation processes are required.
 
-## 5. Kiểm tra quyền theo đối tượng ở từng bước
+## 5. Object-level authorization at every step
 
-Biết người dùng có role `CUSTOMER` hay `ORDER_OPERATOR` chưa đủ. Cần xác định người đó được làm gì với **đơn hàng cụ thể**.
+Knowing a user has role `CUSTOMER` or `ORDER_OPERATOR` is insufficient. You must determine what that user may do on **that specific order**.
 
-Ví dụ chính sách hủy:
+Example cancellation policy:
 
 ```text
 customer:
-    cùng tenant
-    AND là chủ đơn
-    AND đơn còn được phép hủy
-    AND nằm trong thời hạn hủy
+    same tenant
+    AND is order owner
+    AND order is still cancellable
+    AND within cancellation window
 
 operator:
-    cùng tenant
-    AND có quyền ORDER_CANCEL
-    AND đơn thuộc phạm vi cửa hàng/khu vực được giao
-    AND đáp ứng chính sách hủy dành cho vận hành
+    same tenant
+    AND has ORDER_CANCEL permission
+    AND order belongs to assigned store/region scope
+    AND satisfies operational cancellation policy
 ```
 
-Một truy vấn tải đơn theo phạm vi tổ chức có thể là:
+An organization-scoped order load query might look like:
 
 ```sql
 SELECT id, tenant_id, customer_id, state, version
@@ -172,36 +172,36 @@ WHERE id = :order_id
   AND tenant_id = :authenticated_tenant_id;
 ```
 
-`authenticated_tenant_id` phải được xác lập từ ngữ cảnh đáng tin cậy và kiểm tra quyền thành viên; không lấy trực tiếp từ body để quyết định phạm vi truy cập. Sau khi tải đơn, máy chủ vẫn kiểm tra sở hữu hoặc phạm vi vận hành.
+`authenticated_tenant_id` must be established from a trusted context with verified membership; never take it directly from the body to determine access scope. After loading the order, the server still checks ownership or operational scope.
 
-Các lưu ý thực hành:
+Practical notes:
 
-- UUID khó đoán không thay thế kiểm tra quyền.
-- Webhook phải được ánh xạ từ tài khoản tích hợp đã xác thực sang đúng tổ chức và giao dịch.
-- Nhân viên duyệt không được tự duyệt đơn do chính mình tạo nếu chính sách yêu cầu phân tách nhiệm vụ.
-- Job nền và công cụ quản trị cũng phải đi qua quy tắc chuyển trạng thái.
-- Lần retry phải kiểm tra lại xác thực và quyền trước khi trả kết quả cũ, tránh lộ kết quả của đơn mà người gọi không còn quyền truy cập.
+- Unpredictable UUIDs do not replace authorization checks.
+- Webhooks must map from the authenticated integration account to the right organization and transaction.
+- Approvers must not self-approve orders they created if policy requires separation of duties.
+- Background jobs and admin tools must also go through state transition rules.
+- Retries must re-verify authentication and permissions before returning old results, preventing leaks of orders the caller no longer has access to.
 
-Cách trả `403` hay `404` tùy chính sách che giấu tài nguyên. Phần cốt lõi là không tiết lộ dữ liệu hoặc cho phép thay đổi chỉ vì người gọi biết mã đơn.
+Returning `403` or `404` depends on resource-hiding policy. The core point is never disclosing data or allowing edits merely because the caller knows the order ID.
 
-## 6. Chặn race condition bằng cập nhật nguyên tử
+## 6. Prevent race conditions with atomic updates
 
-### 6.1. Vì sao “đọc rồi kiểm tra rồi cập nhật” chưa đủ?
+### 6.1. Why "read, then check, then update" is not enough
 
-Giả sử đơn đang ở `APPROVED`:
+Suppose an order is in `APPROVED`:
 
 ```text
-Request A: đọc APPROVED, kết luận có thể hủy.
-Request B: đọc APPROVED, kết luận có thể yêu cầu giao hàng.
-Request B: cập nhật SHIPMENT_PENDING.
-Request A: cập nhật CANCELLED.
+Request A: reads APPROVED, concludes it can cancel.
+Request B: reads APPROVED, concludes it can request shipment.
+Request B: updates to SHIPMENT_PENDING.
+Request A: updates to CANCELLED.
 ```
 
-Nếu cả hai request cập nhật mà không ràng buộc trạng thái hoặc phiên bản, hệ thống có thể đã tạo yêu cầu giao hàng nhưng cuối cùng hiển thị đơn bị hủy. Tách riêng hai lệnh `SELECT` và `UPDATE` trong cùng transaction cũng chưa tự động ngăn vấn đề này; cần cơ chế kiểm soát đồng thời phù hợp.
+If both requests update without constraining state or version, the system might emit a shipment request while ending up showing the order as cancelled. Separating `SELECT` and `UPDATE` inside the same transaction does not automatically prevent this either; proper concurrency control is required.
 
-### 6.2. Cập nhật có điều kiện bằng state và version
+### 6.2. Conditional updates using state and version
 
-Một phương án là compare-and-set: chỉ cập nhật khi trạng thái và phiên bản vẫn đúng.
+One approach is compare-and-set: update only if state and version still match.
 
 ```sql
 UPDATE orders
@@ -215,7 +215,7 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Lệnh yêu cầu giao hàng cạnh tranh trên cùng bản ghi:
+Competing shipment request on the same record:
 
 ```sql
 UPDATE orders
@@ -227,15 +227,15 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Ứng dụng chỉ tiếp tục khi đúng **một hàng** được cập nhật. Khi cả hai dùng cùng phiên bản ban đầu, chỉ một chuyển trạng thái có thể thắng theo cơ chế kiểm soát đồng thời của cơ sở dữ liệu; request còn lại phải xử lý xung đột hoặc lỗi đồng thời do hệ quản trị trả về.
+The application proceeds only when **exactly one row** is updated. When both start from the same version, only one transition can win under database concurrency control; the other request must handle the conflict or concurrency error returned by the DBMS.
 
-Nếu không có hàng nào được cập nhật, không được xem đây là thành công mặc định. Có thể trạng thái đã đổi, phiên bản đã cũ hoặc đơn không nằm trong phạm vi được phép truy cập. Việc trả lỗi phải tuân theo chính sách tránh tiết lộ tài nguyên.
+If zero rows are updated, never treat it as default success. The state may have changed, the version may be stale, or the order may lie outside permitted scope. Error responses must follow the policy against leaking resource existence.
 
-SQL trên chỉ minh họa phần bảo vệ trạng thái và phiên bản. Nó không thay thế kiểm tra quyền theo chủ đơn, thời hạn hủy, thanh toán và các invariant khác. Những dữ liệu liên quan phải được đọc và bảo vệ trong cùng ranh giới nhất quán thích hợp.
+The SQL above illustrates only state and version protection. It does not replace ownership checks, cancellation deadlines, payment checks, or other invariants. Related data must be read and protected within the appropriate consistency boundary.
 
-### 6.3. Khóa bi quan và optimistic locking
+### 6.3. Pessimistic locking and optimistic locking
 
-Có thể dùng khóa hàng, chẳng hạn `SELECT ... FOR UPDATE`, khi cần đọc nhiều điều kiện rồi cập nhật:
+Row locking, such as `SELECT ... FOR UPDATE`, can be used when multiple conditions must be read before updating:
 
 ```sql
 SELECT *
@@ -245,24 +245,24 @@ WHERE id = :order_id
 FOR UPDATE;
 ```
 
-Transaction giữ khóa, kiểm tra quyền và invariant, rồi ghi thay đổi. Luồng cập nhật cạnh tranh phải cùng tuân thủ giao thức khóa/cập nhật đã chọn; một đường ghi tùy tiện vẫn có thể phá quy tắc nghiệp vụ.
+The transaction holds the lock, checks permissions and invariants, and writes changes. Competing update paths must follow the same locking/update protocol; an arbitrary write path can still break business rules.
 
-| Cơ chế | Tác dụng | Điểm cần chú ý |
+| Mechanism | Effect | Key considerations |
 | --- | --- | --- |
-| Khóa hàng | Tuần tự hóa những thao tác cạnh tranh trên hàng được khóa | Transaction ngắn; khóa dữ liệu liên quan theo thứ tự nhất quán |
-| Optimistic locking | Phát hiện dữ liệu đã đổi thông qua version | Phải kiểm tra số hàng cập nhật hoặc xử lý ngoại lệ xung đột |
-| Điều kiện state trong `UPDATE` | Không cho phép cập nhật từ trạng thái nguồn sai | Chưa tự bảo vệ invariant nằm ở bản ghi khác |
-| Unique constraint | Ngăn trùng bản ghi theo định danh nghiệp vụ | Không tự xác định một chuyển trạng thái có hợp lệ hay không |
+| Row locking | Serializes competing operations on the locked row | Keep transactions short; lock related records in consistent order |
+| Optimistic locking | Detects changed data via version | Must check affected row count or handle conflict exceptions |
+| State predicate in `UPDATE` | Disallows updating from an invalid source state | Does not by itself protect invariants stored in other records |
+| Unique constraint | Prevents duplicate records per business identifier | Does not by itself determine whether a state transition is valid |
 
-Đặc biệt, điều kiện “không tồn tại yêu cầu giao hàng đang hoạt động” có thể liên quan đến một hàng chưa tồn tại. Khóa một hàng có sẵn chưa chắc chặn được việc chèn hàng mới trong bảng khác. Hãy phối hợp bằng khóa trên đơn, cập nhật phiên bản chung, ràng buộc duy nhất hoặc cơ chế cô lập phù hợp với hệ quản trị.
+In particular, a condition like "no active shipment request exists" may involve a row that does not exist yet. Locking an existing row does not necessarily prevent inserting a new row into another table. Coordinate via parent order locks, shared version updates, unique constraints, or an isolation level suited to the DBMS.
 
-Khi có deadlock hoặc lỗi serialization, chỉ retry có giới hạn đối với thao tác được thiết kế an toàn để chạy lại. Không tự động retry bằng cách đọc phiên bản mới rồi bỏ qua ý định và điều kiện ban đầu của người dùng.
+On deadlocks or serialization failures, perform bounded retries only for operations designed to be safely retried. Never automatically retry by reading a new version and ignoring the user's original intent and preconditions.
 
-## 7. Minh họa một luồng hủy trong Java
+## 7. Illustrating a cancellation flow in Java
 
-Đoạn sau minh họa ranh giới nghiệp vụ, không phải ứng dụng hoàn chỉnh. Các repository và policy là thành phần giả định cần triển khai theo cơ sở dữ liệu và framework sử dụng.
+The snippet below illustrates business boundaries, not a complete application. The repositories and policies are assumed components to be implemented per the database and framework in use.
 
-Giả sử có một khoản thu đủ tiền, refund được xử lý bất đồng bộ và tồn kho nằm trong hệ thống khác:
+Assume a single full capture, asynchronous refund processing, and inventory managed in another system:
 
 ```java
 @Transactional
@@ -272,11 +272,11 @@ public CancelResult cancelOrder(
         long expectedVersion,
         CancelReason reason) {
 
-    // Tải và khóa theo tenant đáng tin cậy.
+    // Load and lock scoped by trusted tenant.
     Order order = orders.findForUpdate(actor.tenantId(), orderId)
             .orElseThrow(OrderNotFoundException::new);
 
-    // Kiểm tra quyền trên đơn, không chỉ kiểm tra role.
+    // Check object-level permission on the order, not just role.
     policy.requireCanCancel(actor, order);
 
     if (order.version() != expectedVersion) {
@@ -292,7 +292,7 @@ public CancelResult cancelOrder(
 
     long previousVersion = order.version();
 
-    // Repository thực hiện UPDATE có điều kiện và kiểm tra affected rows.
+    // Repository runs conditional UPDATE and checks affected rows.
     int changed = orders.markCancelled(
             order.id(),
             actor.tenantId(),
@@ -335,103 +335,103 @@ public CancelResult cancelOrder(
 }
 ```
 
-Hợp đồng triển khai của ví dụ:
+Implementation contracts of the example:
 
-- `markCancelled` vẫn kiểm tra tenant, version và tập trạng thái nguồn như SQL ở phần trước.
-- `orders`, `refundRequests`, `audit` và `outbox` cùng tham gia một transaction cơ sở dữ liệu; lỗi ghi bất kỳ phần bắt buộc nào phải khiến toàn bộ transaction rollback.
-- Các ngoại lệ trong ví dụ được cấu hình để rollback transaction.
-- `createOnceForCancellation` được bảo vệ bởi ràng buộc duy nhất phù hợp, chẳng hạn cặp `(order_id, capture_id)` cho nghĩa vụ hoàn toàn bộ do hủy trong mô hình này.
-- Consumer giải phóng reservation và worker hoàn tiền đều phải xử lý trùng an toàn.
-- Lớp xử lý idempotency của API bao quanh nghiệp vụ này và phối hợp ghi kết quả cục bộ; ví dụ chưa thể hiện lớp đó.
+- `markCancelled` still checks tenant, version, and source state set as in the earlier SQL.
+- `orders`, `refundRequests`, `audit`, and `outbox` participate in the same database transaction; failure to write any required part must roll back the entire transaction.
+- Exceptions in the example are configured to trigger transaction rollback.
+- `createOnceForCancellation` is protected by an appropriate unique constraint, such as `(order_id, capture_id)` for a full cancellation refund obligation in this model.
+- Reservation-release consumers and refund workers must both handle duplicates safely.
+- The API idempotency layer wraps this business logic and coordinates storing local results; the example omits that layer.
 
-Không gọi trực tiếp cổng hoàn tiền hoặc đơn vị vận chuyển trong khi đang giữ khóa cơ sở dữ liệu rồi kỳ vọng rollback sẽ hoàn tác dịch vụ bên ngoài. Một cuộc gọi bên ngoài có thể đã thành công dù transaction cục bộ thất bại hoặc client bị timeout.
+Never call the refund gateway or shipping carrier directly while holding database locks expecting a rollback to undo external services. An external call may have succeeded even if the local transaction fails or the client times out.
 
-Trong ví dụ, đơn chuyển sang `CANCELLED` cùng với việc tạo nghĩa vụ hoàn tiền. Điều này không có nghĩa tiền đã quay về tài khoản khách.
+In the example, the order transitions to `CANCELLED` alongside creating a refund obligation. This does not mean funds have already returned to the customer's account.
 
-## 8. Chống gửi lặp bằng idempotency và ràng buộc nghiệp vụ
+## 8. Preventing duplicate submissions with idempotency and business constraints
 
-### 8.1. Phân biệt ba loại trùng lặp
+### 8.1. Distinguishing three types of duplicates
 
-| Loại | Ví dụ | Cách xử lý |
+| Type | Example | Handling approach |
 | --- | --- | --- |
-| Retry cùng một lệnh | Client timeout rồi gửi lại request hủy | Idempotency key và kết quả đã lưu |
-| Sự kiện được phát lại | Cổng thanh toán gửi webhook nhiều lần | Inbox/deduplication theo định danh sự kiện của nguồn |
-| Cùng ý định nhưng dùng mã mới | Người gọi đổi idempotency key để hủy hoặc hoàn tiền lần nữa | State machine và ràng buộc nghiệp vụ trong cơ sở dữ liệu |
+| Retry of the same command | Client times out and resends cancel request | Idempotency key and stored result |
+| Replayed event | Payment gateway delivers webhook multiple times | Inbox/deduplication by source event identifier |
+| Same intent with a new key | Caller changes idempotency key to cancel or refund again | State machine and business constraints in the database |
 
-Idempotency key không thay thế state machine. Nếu người gọi đổi key, hệ thống vẫn phải ngăn phê duyệt lại sai trạng thái, tạo thêm vận đơn hoặc hoàn tiền quá mức.
+Idempotency keys do not replace the state machine. If the caller changes the key, the system must still prevent re-approving from the wrong state, creating extra shipments, or over-refunding.
 
-### 8.2. Phạm vi key và nội dung lệnh
+### 8.2. Key scope and command identity
 
-Một bản ghi idempotency thường cần:
+An idempotency record typically needs:
 
 ```text
 scope:
     tenant + caller/client scope + operation + idempotency key
 
 request identity:
-    orderId + expectedVersion + nội dung nghiệp vụ đã chuẩn hóa
+    orderId + expectedVersion + normalized business payload
 
 stored result:
-    trạng thái xử lý + kết quả nghiệp vụ + response cần trả lại
+    processing state + business outcome + response to return
 ```
 
-Cần phân biệt hai lớp dữ liệu:
+Distinguish two data layers:
 
-- **Phạm vi key** có ràng buộc duy nhất để ngăn hai request đồng thời cùng chiếm key.
-- **Fingerprint** gắn key đã dùng với đúng tài nguyên và nội dung lệnh.
+- **Key scope** has a unique constraint to prevent two concurrent requests from claiming the same key.
+- **Fingerprint** binds the used key to the exact resource and command contents.
 
-Nếu key đã được dùng để hủy đơn A, request dùng cùng key nhưng chuyển sang đơn B hoặc đổi lý do hủy phải bị từ chối do nội dung không khớp. Không trả nhầm response đã lưu mà chưa kiểm tra xác thực, phạm vi và tài nguyên.
+If a key was used to cancel order A, a request reusing the key for order B or with a changed cancellation reason must be rejected for content mismatch. Never return a stored response without first checking authentication, scope, and resource access.
 
-Luồng xử lý:
+Processing flow:
 
-1. Xác thực, giới hạn phạm vi key và kiểm tra quyền truy cập tài nguyên.
-2. Tính fingerprint ổn định từ lệnh đã chuẩn hóa.
-3. Chiếm key bằng thao tác được bảo vệ bởi unique constraint.
-4. Nếu key tồn tại, kiểm tra fingerprint và trả kết quả cũ hoặc trạng thái đang xử lý theo hợp đồng API.
-5. Nếu là lệnh mới, thực hiện chuyển trạng thái và ghi kết quả idempotency.
-6. Với nghiệp vụ thuần cục bộ, commit trạng thái đơn và kết quả thành công trong cùng transaction.
+1. Authenticate, scope the key, and check resource access permission.
+2. Compute a stable fingerprint from the normalized command.
+3. Claim the key via an operation protected by a unique constraint.
+4. If the key exists, verify the fingerprint and return the prior result or in-progress status per API contract.
+5. If new, execute the state transition and store the idempotency result.
+6. For purely local operations, commit order state and success result in the same transaction.
 
-Hai request cùng key không được đều chạy nghiệp vụ rồi mới lưu response. Nếu dùng bản ghi `PROCESSING` được commit ở transaction riêng, phải có cách phát hiện tiến trình chết và khôi phục an toàn; không được để key kẹt vĩnh viễn hoặc tự chạy lại tác động bên ngoài chưa đối soát.
+Two requests with the same key must never both execute business logic before saving responses. If a `PROCESSING` record is committed in a separate transaction, a mechanism to detect dead workers and recover safely is required; never let keys get stuck forever or automatically re-run unreconciled external effects.
 
-Đối với một lệnh mới gửi vào đơn đã hủy bằng key khác, hợp đồng có thể trả `ORDER_ALREADY_CANCELLED` hoặc trả kết quả “đã hủy” theo quy ước API. Cả hai đều phải bảo đảm không tạo thêm refund, audit chuyển trạng thái hay sự kiện giao hàng. Một bản ghi về lần thử lại bị từ chối có thể được ghi ở luồng nhật ký riêng.
+For a new request sent with a different key to an already-cancelled order, the contract may return `ORDER_ALREADY_CANCELLED` or return a "cancelled" result per API convention. Both must ensure no extra refund, transition audit, or shipping event is created. A record of rejected retry attempts can be written to a separate log stream.
 
-### 8.3. Thời gian lưu key không phải lớp bảo vệ cuối cùng
+### 8.3. Key retention is not the final line of defense
 
-Sau khi bản ghi idempotency hết hạn, trạng thái đơn và định danh nghiệp vụ bền vững vẫn phải ngăn tác động trùng. Với vận đơn, hoàn tiền hoặc thu tiền, dùng mã tác vụ ổn định và quy tắc duy nhất ở nơi sở hữu tác động đó.
+After an idempotency record expires, order state and durable business identifiers must still prevent duplicate effects. For shipments, refunds, or captures, use stable task identifiers and uniqueness rules at the system owning the effect.
 
-Ví dụ, worker retry hoàn tiền luôn dùng cùng `refundRequestId` đã được tạo trong transaction hủy. Khi gọi cổng thanh toán, truyền định danh này theo cơ chế idempotency của cổng nếu được hỗ trợ. Timeout không phải bằng chứng refund chưa xảy ra; cần truy vấn hoặc đối soát trước khi tạo một yêu cầu nghiệp vụ mới.
+For example, a refund retry worker always uses the same `refundRequestId` created during the cancellation transaction. When calling the payment gateway, pass this identifier via the gateway's idempotency mechanism if supported. A timeout is not proof a refund did not occur; query or reconcile before creating a new business request.
 
-## 9. Phối hợp transaction với hệ thống bên ngoài
+## 9. Coordinating transactions with external systems
 
 ### 9.1. Transactional outbox
 
-Một transaction cục bộ có thể đồng thời:
+A local transaction can atomically:
 
 ```text
 APPROVED -> SHIPMENT_PENDING
-+ tạo shipmentRequestId ổn định
-+ ghi outbox RequestShipment
-+ ghi audit chuyển trạng thái
++ create stable shipmentRequestId
++ write RequestShipment outbox
++ write transition audit
 COMMIT
 ```
 
-Sau commit, worker đọc outbox và gửi yêu cầu đến hệ thống vận chuyển. Khi nhận bằng chứng bàn giao hợp lệ, hệ thống mới thực hiện `SHIPMENT_PENDING → SHIPPED`.
+After commit, a worker reads the outbox and sends the request to the shipping system. Only upon receiving valid handover evidence does the system perform `SHIPMENT_PENDING → SHIPPED`.
 
-Outbox giúp tránh tình huống trạng thái đã commit nhưng ý định gửi tích hợp bị mất do tiến trình chết. Nó không bảo đảm bên nhận chỉ nhận đúng một lần. Worker có thể gửi thành công rồi chết trước khi đánh dấu đã gửi, nên lần xử lý tiếp theo vẫn có thể gửi lại.
+Outbox avoids committing state while losing the integration intent due to a process crash. It does not guarantee the receiver receives the message exactly once. A worker may send successfully and crash before marking it sent, so the next run can still resend.
 
-Bên nhận cần deduplication theo `eventId` hoặc định danh tác vụ ổn định. Nếu dịch vụ bên ngoài không hỗ trợ idempotency, cần phương án tra cứu theo mã tham chiếu và đối soát; không thể mặc nhiên cam kết không bao giờ tạo trùng chỉ bằng retry.
+The receiver needs deduplication by `eventId` or stable task identifier. If the external service does not support idempotency, reference-lookup and reconciliation mechanisms are required; never assume retries alone guarantee zero duplicates.
 
-### 9.2. Không quay lùi tùy tiện sau timeout
+### 9.2. Do not arbitrarily roll back after a timeout
 
-Nếu yêu cầu tạo vận đơn timeout, không được lập tức đưa `SHIPMENT_PENDING` về `APPROVED` rồi tạo một yêu cầu mới. Đơn vị vận chuyển có thể đã nhận yêu cầu đầu tiên.
+If a shipment creation request times out, do not immediately revert `SHIPMENT_PENDING` back to `APPROVED` and create a new request. The carrier may have received the first request.
 
-Giữ lại định danh yêu cầu, kiểm tra kết quả và retry cùng tác vụ theo giao thức của bên tích hợp. Nếu doanh nghiệp cho phép thoát khỏi trạng thái chờ sau một lỗi chắc chắn, phải bổ sung cạnh phục hồi với điều kiện rõ ràng, đặc biệt là bằng chứng chưa có giao hàng đang hoạt động.
+Keep the request identifier, check the outcome, and retry the same task per the partner's protocol. If the business allows exiting a waiting state after a definite failure, add a recovery edge with explicit conditions, particularly evidence that no active shipment exists.
 
-Khi phải đảo một tác động đã xảy ra, dùng nghiệp vụ bù trừ như hủy vận đơn, yêu cầu thu hồi hoặc hoàn tiền. Cập nhật một chuỗi trạng thái trong cơ sở dữ liệu không tự hoàn tác thế giới bên ngoài.
+When reversing an effect that already occurred, use compensating operations such as voiding a waybill, requesting a recall, or issuing a refund. Updating a status string in the database does not undo the external world.
 
-### 9.3. Tách vòng đời đơn, thanh toán và fulfillment
+### 9.3. Separating order, payment, and fulfillment lifecycles
 
-Một trường `status` khó biểu diễn đồng thời mọi sự thật:
+A single `status` field struggles to express all facts simultaneously:
 
 ```text
 orderState   = CANCELLED
@@ -439,89 +439,89 @@ refundState  = PENDING
 shipmentState = NOT_REQUESTED
 ```
 
-Đây có thể là tổ hợp hợp lệ: đơn đã được chấp nhận hủy nhưng tiền đang chờ hoàn.
+This can be a valid combination: the order cancellation has been accepted while the refund is pending.
 
-Ngược lại, tổ hợp `orderState = CANCELLED` và một yêu cầu giao hàng mới được tạo sau mốc hủy là dấu hiệu cần điều tra. Hệ thống phải xác định invariant xuyên các vòng đời, thay vì cho rằng tách nhiều trường trạng thái sẽ tự giải quyết tính nhất quán.
+Conversely, `orderState = CANCELLED` combined with a new shipment request created after cancellation is a signal requiring investigation. The system must define cross-lifecycle invariants rather than assuming multiple status fields automatically guarantee consistency.
 
-## 10. Xử lý webhook và sự kiện đến trễ
+## 10. Handling webhooks and late-arriving events
 
-### 10.1. Không tin trang chuyển hướng thanh toán
+### 10.1. Do not trust browser payment redirect pages
 
-URL trả về trình duyệt như `/payment/success?orderId=...` không phải bằng chứng đã thu tiền. Người dùng có thể gọi URL đó trực tiếp hoặc thay tham số.
+A browser return URL like `/payment/success?orderId=...` is not proof that funds were captured. Users can call that URL directly or alter parameters.
 
-Trước khi chấp nhận một sự kiện thanh toán, bộ xử lý phải xác minh theo giao thức của nhà cung cấp:
+Before accepting a payment event, the handler must verify per the provider's protocol:
 
-- Nguồn sự kiện và tính toàn vẹn thông điệp, ví dụ bằng chữ ký trên đúng dữ liệu yêu cầu.
-- Giao dịch thuộc tài khoản merchant và môi trường tích hợp đã cấu hình.
-- Định danh giao dịch khớp với payment attempt được máy chủ tạo cho đúng đơn.
-- Số tiền và tiền tệ đáp ứng giá trị đơn đã chốt.
-- Trạng thái giao dịch đủ điều kiện để công nhận là đã thu theo chính sách.
-- Định danh sự kiện/giao dịch chưa gây ra cùng một tác động nghiệp vụ trước đó.
+- Event origin and message integrity, e.g., via signature over the exact request data.
+- Transaction belongs to the configured merchant account and integration environment.
+- Transaction identifier matches the server-created payment attempt for the exact order.
+- Amount and currency satisfy the locked order value.
+- Transaction state qualifies as captured under policy.
+- Event/transaction identifier has not previously caused the same business effect.
 
-Một webhook có chữ ký hợp lệ vẫn có thể đến muộn, bị gửi lại hoặc không còn phù hợp với trạng thái đơn hiện tại.
+A webhook with a valid signature can still arrive late, be replayed, or no longer match the order's current state.
 
-### 10.2. Thanh toán đến sau khi đã hủy
+### 10.2. Payment arriving after cancellation
 
-Xét hai thứ tự xử lý:
+Consider two processing orders:
 
 ```text
-Trường hợp A:
-    Xác nhận thu tiền trước.
-    Hủy đơn sau.
-    => Luồng hủy nhìn thấy khoản thu và tạo nghĩa vụ hoàn tiền.
+Case A:
+    Payment capture confirmed first.
+    Order cancelled afterward.
+    => Cancellation flow sees the capture and creates a refund obligation.
 
-Trường hợp B:
-    Hủy đơn khi vẫn đang chờ thanh toán.
-    Xác nhận thu tiền đến sau.
-    => Giữ đơn CANCELLED; ghi nhận khoản thu thực tế và xử lý hoàn tiền/đối soát.
+Case B:
+    Order cancelled while still pending payment.
+    Payment capture confirmation arrives later.
+    => Keep order CANCELLED; record the actual capture and process refund/reconciliation.
 ```
 
-Ở trường hợp B, không được chuyển `CANCELLED → PAID` chỉ vì webhook báo thành công. Cũng không được bỏ qua hoàn toàn webhook: tiền có thể đã thực sự bị trừ.
+In Case B, never transition `CANCELLED → PAID` merely because a webhook reports success. Nor should the webhook be completely ignored: funds may actually have been debited.
 
-Một giao thức xử lý có thể là:
+A handling protocol can be:
 
-1. Deduplicate sự kiện và ghi nhận giao dịch theo định danh của nguồn.
-2. Đồng bộ trên đơn bằng cơ chế khóa hoặc phiên bản đã chọn.
-3. Nếu đơn còn `PENDING_PAYMENT` và điều kiện đúng, chuyển sang `PAID`.
-4. Nếu đơn đã `CANCELLED`, giữ nguyên vòng đời đơn và tạo nghĩa vụ hoàn tiền hoặc hồ sơ đối soát theo chính sách.
-5. Lưu kết quả xử lý sự kiện và các tác vụ cục bộ trong cùng transaction.
+1. Deduplicate the event and record the transaction under the source's identifier.
+2. Synchronize on the order using the chosen lock or versioning mechanism.
+3. If the order is still `PENDING_PAYMENT` and conditions match, transition to `PAID`.
+4. If the order is already `CANCELLED`, preserve the order lifecycle and create a refund obligation or reconciliation case per policy.
+5. Store the event handling result and local tasks in the same transaction.
 
-Định danh giao dịch cần ràng buộc duy nhất đúng phạm vi, chẳng hạn tài khoản nhà cung cấp cùng mã giao dịch. Một nguồn có thể phát nhiều loại sự kiện cho cùng giao dịch; chống trùng theo `eventId` và chống tác động trùng theo giao dịch phục vụ hai mục đích khác nhau.
+Transaction identifiers need uniqueness constraints in the proper scope, such as provider account plus transaction ID. One source may emit multiple event types for the same transaction; deduplicating by `eventId` and preventing duplicate effects by transaction serve two distinct purposes.
 
-Luồng hủy và luồng xác nhận thu tiền phải dùng chung giao thức đồng bộ với đơn. Nếu một luồng chỉ ghi bảng thanh toán mà bỏ qua cơ chế này, ví dụ vẫn có thể bỏ sót nghĩa vụ hoàn tiền.
+Cancellation and capture-confirmation flows must share the same synchronization protocol on the order. If one flow writes only to a payment table bypassing this mechanism, the example could still miss a refund obligation.
 
-### 10.3. Sự kiện vận chuyển sai thứ tự
+### 10.3. Out-of-order shipping events
 
-Sự kiện giao thành công có thể đến trước sự kiện bàn giao vì các hệ thống truyền tin độc lập. Không nên áp dụng quy tắc “sự kiện nhận sau ghi đè trạng thái trước”.
+A delivered event can arrive before a handover event because messaging systems operate independently. Never apply a "later-arriving event overwrites earlier state" rule.
 
-Các lựa chọn cần được định nghĩa trong hợp đồng tích hợp:
+Options to define in the integration contract:
 
-- Lưu sự kiện vào inbox và chờ dữ liệu tiền đề.
-- Tra cứu trạng thái có thẩm quyền ở bên vận chuyển.
-- Đưa trường hợp mâu thuẫn vào luồng đối soát.
-- Nếu cần cho phép suy ra một bước trung gian từ bằng chứng giao hàng, phải mô hình hóa quy tắc đó và kiểm thử riêng.
+- Store the event in an inbox and wait for prerequisite data.
+- Query the authoritative status at the carrier.
+- Route conflicting cases into a reconciliation workflow.
+- If an intermediate step may be inferred from delivery evidence, explicitly model that rule and test it separately.
 
-Không lấy timestamp trong payload làm bằng chứng duy nhất để sắp thứ tự. Cần xét nguồn phát, định danh vận đơn, quy tắc của nhà cung cấp và quan hệ nhân quả. Phiên bản nội bộ của đơn cũng không thể so sánh trực tiếp với số thứ tự từ một hệ thống bên ngoài không cùng quy ước.
+Do not use payload timestamps as the sole ordering proof. Consider emitter, waybill ID, provider rules, and causal relationships. Internal order versions also cannot be compared directly with sequence numbers from an external system lacking shared conventions.
 
-## 11. Ràng buộc dữ liệu và dấu vết kiểm toán
+## 11. Data constraints and audit trails
 
-### 11.1. Cơ sở dữ liệu là một lớp phòng vệ
+### 11.1. The database is a defense layer
 
-Các ràng buộc hữu ích tùy mô hình:
+Useful constraints depending on the model:
 
-- `version` không âm và tăng khi dữ liệu cần bảo vệ thay đổi.
-- `state` chỉ nhận những giá trị đã định nghĩa.
-- Mã sự kiện inbox là duy nhất trong phạm vi nguồn phát.
-- Idempotency key là duy nhất trong phạm vi thao tác và người gọi đã xác định.
-- Định danh khoản thu, yêu cầu hoàn tiền và yêu cầu giao hàng có ràng buộc chống trùng phù hợp.
+- `version` is non-negative and increments whenever protected data changes.
+- `state` accepts only defined values.
+- Inbox event IDs are unique per emitter scope.
+- Idempotency keys are unique per defined operation and caller scope.
+- Capture, refund request, and shipment request identifiers have appropriate deduplication constraints.
 
-Ràng buộc `CHECK (state IN (...))` chỉ bảo vệ tập giá trị, không chứng minh cạnh chuyển trạng thái hợp lệ. Giá trị `SHIPPED` nằm trong tập hợp lệ nhưng cập nhật trực tiếp từ `PENDING_PAYMENT` vẫn sai nghiệp vụ.
+A `CHECK (state IN (...))` constraint only protects the set of allowed values; it does not validate transition edges. `SHIPPED` is in the valid set, yet updating directly to it from `PENDING_PAYMENT` violates business rules.
 
-Nếu chọn trigger hoặc stored procedure để kiểm soát chuyển trạng thái, vẫn cần thiết kế cách truyền và kiểm chứng ngữ cảnh quyền. Một trigger kiểm tra trạng thái không tự biết người thao tác có được quyền duyệt đơn của cửa hàng đó hay không.
+If triggers or stored procedures enforce transitions, design how authorization context is passed and verified. A trigger checking state does not automatically know whether the actor is authorized to approve orders for that store.
 
-### 11.2. Audit phải giải thích được quyết định
+### 11.2. Audits must explain decisions
 
-Với một chuyển trạng thái thành công, nên lưu:
+For a successful state transition, record:
 
 ```text
 orderId, tenantId
@@ -531,28 +531,28 @@ orderVersion
 occurredAt
 reasonCode
 correlationId, commandId
-eventId hoặc định danh tích hợp liên quan khi có
+eventId or related integration identifier when present
 ```
 
-Người thực hiện phải lấy từ ngữ cảnh xác thực hoặc danh tính dịch vụ đã kiểm chứng. Không chấp nhận `actorId` do client tự khai là nguồn sự thật.
+The actor must come from the authentication context or verified service identity. Never accept client-declared `actorId` as ground truth.
 
-Bản ghi audit thành công phải đi cùng transaction cập nhật đơn. Những lần thử sai quyền, giả mạo hoặc chuyển trạng thái không hợp lệ cần được ghi ở cơ chế nhật ký bảo mật phù hợp; nếu ghi chúng trong transaction rồi ném ngoại lệ rollback, dấu vết có thể bị mất.
+Success audit records must accompany the order update transaction. Unauthorized attempts, tampering, or invalid transition attempts must be logged via an appropriate security logging mechanism; logging them inside a transaction that then throws and rolls back can lose the trail.
 
-Hạn chế khả năng sửa/xóa audit, phân quyền truy cập và tránh đưa token, khóa bí mật hoặc dữ liệu thanh toán nhạy cảm vào log. Có thể lưu tham chiếu đến bằng chứng thay cho sao chép toàn bộ payload.
+Restrict audit modification/deletion, control read access, and avoid putting tokens, secret keys, or sensitive payment data into logs. Store references to evidence instead of copying entire payloads.
 
-Cảnh báo có thể dựa trên:
+Alerts can be based on:
 
-- Nhiều lần cố chuyển từ trạng thái nguồn không hợp lệ.
-- Một tài khoản thử thao tác trên nhiều đơn ngoài phạm vi.
-- Nhiều xung đột đồng thời bất thường ở cùng đơn.
-- Đơn kẹt ở `SHIPMENT_PENDING` hoặc nghĩa vụ hoàn tiền chờ quá hạn.
-- Sự kiện thanh toán đến sau hủy hoặc vận đơn mâu thuẫn với vòng đời đơn.
+- Repeated attempts to transition from invalid source states.
+- One account attempting actions on multiple out-of-scope orders.
+- Unusually high concurrent conflicts on the same order.
+- Orders stuck in `SHIPMENT_PENDING` or overdue refund obligations.
+- Payment events arriving after cancellation or waybills conflicting with the order lifecycle.
 
-Một xung đột đơn lẻ có thể là thao tác đồng thời bình thường. Phân tích cần kết hợp ngữ cảnh thay vì mặc định mọi lỗi `409` là tấn công.
+A single conflict can be normal concurrent usage. Analysis must incorporate context rather than assuming every `409` is an attack.
 
-## 12. Thiết kế phản hồi API để client xử lý đúng
+## 12. Designing API responses so clients handle outcomes properly
 
-Phản hồi nên phân biệt kết quả nghiệp vụ với trạng thái các tác vụ bất đồng bộ. Ví dụ, sau khi hủy một đơn đã thu tiền:
+Responses should distinguish business outcomes from asynchronous task statuses. For example, after cancelling a captured order:
 
 ```json
 {
@@ -564,82 +564,82 @@ Phản hồi nên phân biệt kết quả nghiệp vụ với trạng thái cá
 }
 ```
 
-Đây là thành công của việc chấp nhận hủy, chưa phải xác nhận đã hoàn tiền.
+This reports success of the cancellation acceptance, not confirmation that funds have been refunded.
 
-Các nhóm lỗi thường gặp:
+Common error categories:
 
-| Trường hợp | Phản hồi minh họa | Hành vi client |
+| Case | Illustrative response | Client behavior |
 | --- | --- | --- |
-| Chưa xác thực | `401` | Xác thực lại |
-| Không có quyền | `403` hoặc `404` theo chính sách | Không tự retry bằng định danh khác |
-| Phiên bản cũ hoặc sai trạng thái nguồn | `409` với mã lỗi nghiệp vụ | Tải lại dữ liệu và đánh giá lại hành động |
-| Payload không hợp lệ | `400` hoặc `422` theo hợp đồng | Sửa dữ liệu yêu cầu |
-| Tác vụ bên ngoài đang xử lý | `202` nếu API trả kết quả chấp nhận bất đồng bộ | Theo dõi trạng thái bằng định danh đã cấp |
+| Unauthenticated | `401` | Re-authenticate |
+| Unauthorized | `403` or `404` per policy | Do not blindly retry with different identifiers |
+| Stale version or invalid source state | `409` with business error code | Reload data and re-evaluate action |
+| Invalid payload | `400` or `422` per contract | Fix request data |
+| External task in progress | `202` if API returns async acceptance | Track status via provided identifier |
 
-API có thể trả `200` nếu việc hủy đã commit và response nêu rõ refund đang chờ; cũng có thể dùng `202` khi hợp đồng chỉ xác nhận đã tiếp nhận tác vụ. Điều quan trọng là mô tả đúng điều đã hoàn tất.
+An API may return `200` if cancellation committed and the response clearly notes the refund is pending; it may also return `202` when the contract only acknowledges task acceptance. What matters is accurately describing what actually completed.
 
-Khi client nhận timeout, nó nên retry cùng idempotency key hoặc tra cứu kết quả lệnh theo quyền được cấp. Tự sinh key mới và gửi lại liên tục có thể tạo nhiều lệnh độc lập.
+When a client experiences a timeout, it should retry with the same idempotency key or look up the command result under granted permissions. Generating a new key and resending repeatedly can create multiple independent commands.
 
-## 13. Kiểm thử theo góc nhìn kẻ lạm dụng
+## 13. Testing from an abuser's perspective
 
-Kiểm thử cần quan sát cả trạng thái đơn, dữ liệu tiền/tồn kho, audit và các sự kiện được tạo. Chỉ kiểm tra HTTP status có thể bỏ sót việc API trả lỗi nhưng vẫn tạo một refund hoặc outbox record.
+Tests must inspect order state, monetary/inventory records, audits, and emitted events. Checking only HTTP status codes can miss an API returning an error while still creating a refund or outbox record.
 
-### 13.1. Ma trận tình huống
+### 13.1. Scenario matrix
 
-| Tình huống | Cách thử | Kết quả bắt buộc |
+| Scenario | Test action | Required outcome |
 | --- | --- | --- |
-| Bỏ qua thanh toán | Gọi lệnh duyệt/giao cho đơn `PENDING_PAYMENT` | Từ chối; không đổi state hoặc tạo tác vụ giao hàng |
-| Bỏ qua phê duyệt | Gọi `requestShipment` khi đơn `PAID` | Từ chối vì thiếu bước `APPROVED` |
-| Sửa giá trị tin cậy | Gửi thêm `paid=true`, `total=1`, `approvedBy` trong payload | Không thay được sự thật máy chủ; lệnh vẫn chịu đầy đủ kiểm tra |
-| Sai chủ đơn | Khách B hủy đơn của khách A | Từ chối; không lộ dữ liệu vượt chính sách |
-| Sai tổ chức | Người dùng tenant A thao tác đơn tenant B | Từ chối dù biết đúng orderId |
-| Sai phạm vi vận hành | Nhân viên cửa hàng A duyệt đơn cửa hàng B | Từ chối theo quyền đối tượng |
-| Tự phê duyệt trái chính sách | Người tạo đơn tự duyệt khi bị cấm | Từ chối |
-| Dùng phê duyệt cũ | Sửa dữ liệu quan trọng sau duyệt rồi yêu cầu giao | Bị chặn sửa hoặc phải hoàn tất quy trình phê duyệt lại |
-| Request cũ | Gửi `expectedVersion` trước một thay đổi vừa commit | Xung đột; không ghi đè thay đổi mới |
-| Retry cùng lệnh | Gửi cùng key và cùng fingerprint | Trả kết quả nhất quán; tác động nghiệp vụ chỉ có một lần |
-| Lạm dụng key | Cùng key nhưng đổi orderId hoặc payload | Từ chối nội dung không khớp |
-| Đổi key để lặp tác động | Hủy lại hoặc yêu cầu giao lại bằng key mới | Không có thêm nghĩa vụ hoàn tiền hoặc yêu cầu giao hàng trái quy tắc |
-| Hủy cạnh tranh với giao | Hai transaction tranh trên đơn `APPROVED` | Chỉ một cạnh được commit; tác vụ phụ tương ứng với bên thắng |
-| Thanh toán sau hủy | Webhook hợp lệ đến khi đơn đã `CANCELLED` | Không hồi sinh đơn; khoản thu được ghi nhận và hoàn/đối soát |
-| Webhook giả hoặc sai giao dịch | Sai chữ ký, merchant, tiền tệ, số tiền hoặc payment attempt | Không công nhận thanh toán cho đơn |
-| Webhook trùng | Gửi cùng sự kiện nhiều lần | Không tăng tiền đã thu hoặc tạo tác vụ lặp |
-| Sự kiện sai thứ tự | Gửi thông báo giao xong trước thông báo bàn giao | Áp dụng quy trình inbox/đối soát; không ghi đè tùy tiện |
-| Lỗi ghi outbox | Gây lỗi khi ghi sự kiện bắt buộc | Chuyển trạng thái cùng transaction bị rollback |
-| Worker chết sau gửi | Gửi tác vụ ra ngoài rồi dừng trước khi đánh dấu hoàn tất | Gửi lại không tạo tác động trùng theo giao thức tích hợp |
-| Refund timeout | Giả lập cổng đã hoàn tiền nhưng mất response | Đối soát/retry cùng định danh; không tạo refund mới tùy tiện |
+| Bypass payment | Call approve/ship command on `PENDING_PAYMENT` order | Rejected; no state change or shipping task created |
+| Bypass approval | Call `requestShipment` when order is `PAID` | Rejected for missing `APPROVED` step |
+| Forge trusted values | Send `paid=true`, `total=1`, `approvedBy` in payload | Server facts unchanged; command still undergoes full checks |
+| Wrong owner | Customer B cancels customer A's order | Rejected; no data leaked beyond policy |
+| Wrong organization | Tenant A user acts on tenant B's order | Rejected even with valid `orderId` |
+| Wrong operational scope | Store A staff approves store B's order | Rejected by object-level authorization |
+| Disallowed self-approval | Order creator self-approves when prohibited | Rejected |
+| Stale approval | Modify key data after approval then request shipment | Edit blocked or re-approval workflow required |
+| Stale request | Send `expectedVersion` predating a just-committed change | Conflict; newer change not overwritten |
+| Retry same command | Send same key and fingerprint | Consistent result returned; business effect occurs once |
+| Key abuse | Same key but different `orderId` or payload | Rejected for content mismatch |
+| Rotate key to repeat effect | Re-cancel or re-request shipment with new key | No duplicate refund obligation or illegal shipment request |
+| Cancel racing with ship | Two transactions contend on `APPROVED` order | Only one edge commits; side effects match the winner |
+| Late payment after cancel | Valid webhook arrives when order is `CANCELLED` | Order not resurrected; capture recorded and refunded/reconciled |
+| Forged or mismatched webhook | Wrong signature, merchant, currency, amount, or attempt | Payment not recognized for the order |
+| Duplicate webhook | Deliver same event multiple times | Captured amount not inflated; no duplicate tasks |
+| Out-of-order events | Send delivered notice before handover notice | Inbox/reconciliation flow applied; no blind overwrite |
+| Outbox write failure | Inject failure writing required event | State transition in same transaction rolls back |
+| Worker crash after send | Send external task then stop before marking complete | Resending creates no duplicate effect per integration protocol |
+| Refund timeout | Simulate gateway refunded but response lost | Reconcile/retry with same identifier; no arbitrary new refund |
 
-### 13.2. Kiểm thử đồng thời có chủ đích
+### 13.2. Intentional concurrency testing
 
-Để kiểm thử hủy cạnh tranh với giao hàng:
+To test cancellation racing with shipment:
 
-1. Tạo đơn `APPROVED` với cùng phiên bản ban đầu.
-2. Mở hai transaction hoặc hai request thực sự độc lập.
-3. Dùng cơ chế đồng bộ trong test để hai luồng cùng sẵn sàng tranh chấp.
-4. Cho một luồng hủy và một luồng yêu cầu giao hàng chạy đồng thời.
-5. Đợi cả hai kết thúc rồi đọc lại dữ liệu sau commit.
+1. Create an `APPROVED` order with a shared initial version.
+2. Open two genuinely independent transactions or requests.
+3. Use a test synchronization mechanism so both threads are ready to contend simultaneously.
+4. Run one cancellation thread and one shipment-request thread concurrently.
+5. Wait for both to finish, then read post-commit data.
 
-Hai kết quả hợp lệ:
+Two valid outcomes:
 
 ```text
-Hủy thắng:
+Cancellation wins:
     order = CANCELLED
-    không tạo yêu cầu giao hàng từ transaction thua
-    có nghĩa vụ hoàn tiền nếu đã thu
+    no shipment request created by the losing transaction
+    refund obligation exists if payment was captured
 
-Yêu cầu giao hàng thắng:
+Shipment request wins:
     order = SHIPMENT_PENDING
-    có đúng tác vụ giao hàng đã chấp nhận
-    luồng hủy bị từ chối; không tạo nghĩa vụ hoàn tiền do lần hủy thất bại
+    exact accepted shipment task exists
+    cancellation flow rejected; no refund obligation created by failed cancellation
 ```
 
-Nếu bên thắng rollback, bên còn lại có thể tiếp tục theo quy tắc đồng thời của hệ thống. Điều cần chứng minh là không có hai kết quả commit mâu thuẫn.
+If the winner rolls back, the other may proceed per the system's concurrency rules. What must be proven is that no two conflicting committed outcomes can coexist.
 
-Test nên chạy với hệ quản trị mục tiêu hoặc môi trường có hành vi khóa và ràng buộc tương ứng. Mock repository không mô phỏng được đầy đủ tranh chấp transaction. Tránh chỉ dùng `sleep` để “hy vọng” tạo race; điều phối điểm chạy giúp tình huống có thể lặp lại.
+Tests should run against the target DBMS or an environment with matching locking and constraint behavior. Mock repositories cannot fully simulate transaction contention. Avoid using `sleep` merely hoping to trigger a race; coordinating execution points makes scenarios reproducible.
 
-### 13.3. Kiểm thử chuỗi lệnh
+### 13.3. Command-sequence testing
 
-Bên cạnh từng case, có thể sinh chuỗi lệnh ngẫu nhiên và kiểm tra invariant sau mỗi bước:
+In addition to individual cases, generate random command sequences and check invariants after each step:
 
 ```text
 confirmPayment -> approve -> cancel -> requestShipment
@@ -647,38 +647,38 @@ cancel -> latePayment -> replayLatePayment
 approve -> requestShipment -> cancel -> confirmShipment
 ```
 
-Một chuỗi không hợp lệ phải bị từ chối ở bước vi phạm mà không phá những sự thật đã commit trước đó. Ví dụ, sau khi hủy thành công, lệnh yêu cầu giao hàng không được tạo outbox; webhook thanh toán đến trễ vẫn phải được xử lý về tài chính.
+An invalid sequence must be rejected at the violating step without corrupting previously committed facts. For instance, after a successful cancellation, a shipment request command must not create an outbox record; a late-arriving payment webhook must still be handled financially.
 
-Các invariant dùng cho kiểm thử cần dựa trên lịch sử và dữ liệu nghiệp vụ, không chỉ so sánh tên trạng thái theo thứ tự số. `CANCELLED` không đơn giản là trạng thái “lớn hơn” hoặc “nhỏ hơn” `SHIPPED`.
+Invariants used for testing should rely on history and business data, not merely comparing state names numerically. `CANCELLED` is not simply "greater than" or "less than" `SHIPPED`.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why it is dangerous | Fix |
 | --- | --- | --- |
-| Cho client gửi trạng thái đích bất kỳ | Có thể bỏ qua tiền đề và phê duyệt | Nhận lệnh nghiệp vụ; máy chủ quyết định cạnh hợp lệ |
-| Chỉ ẩn nút ở giao diện | Người dùng có thể gọi thẳng API | Kiểm tra quyền và invariant ở máy chủ |
-| Kiểm tra role nhưng không kiểm tra đơn | Người có role đúng vẫn thao tác sai tài nguyên | Kiểm tra tenant, sở hữu và phạm vi vận hành |
-| Đọc state rồi cập nhật không có điều kiện | Hai request có thể dựa trên dữ liệu cũ | Khóa hoặc cập nhật theo state/version |
-| Gọi dịch vụ ngoài rồi dựa vào rollback | Transaction cục bộ không hoàn tác tác động bên ngoài | Lưu ý định bền vững, outbox, idempotency và đối soát |
-| Dùng cờ `paid` do client truyền | Có thể tự nhận đã trả tiền | Xác nhận giao dịch với nguồn thanh toán có thẩm quyền |
-| Xem idempotency là đủ | Key mới vẫn tạo lệnh mới | Kết hợp invariant, state machine và ràng buộc nghiệp vụ |
-| Dùng “force update status” để xử lý sự cố | Bỏ qua quy tắc và làm sai các hệ thống liên quan | Tạo lệnh khôi phục có điều kiện, quyền và audit |
-| Coi trạng thái hủy là tiền đã hoàn | Che giấu nghĩa vụ tài chính còn tồn tại | Theo dõi vòng đời refund riêng |
-| Để mỗi endpoint tự viết quy tắc riêng | API, job và admin có thể cho kết quả khác nhau | Dùng chung lớp nghiệp vụ chuyển trạng thái |
+| Letting clients send arbitrary target states | Can bypass prerequisites and approvals | Accept business commands; server decides valid edges |
+| Hiding buttons only in the UI | Users can call APIs directly | Enforce authorization and invariants on the server |
+| Checking role without checking the order | Right role can still act on wrong resources | Check tenant, ownership, and operational scope |
+| Reading state then updating unconditionally | Two requests can act on stale data | Lock or update conditionally by state and version |
+| Calling external services and relying on rollback | Local transaction cannot undo external effects | Persist durable intent, outbox, idempotency, and reconcile |
+| Using a client-passed `paid` flag | Caller can claim payment succeeded | Verify transaction with authoritative payment source |
+| Treating idempotency as sufficient | New keys still create new commands | Combine invariants, state machine, and business constraints |
+| Using "force update status" for incidents | Bypasses rules and desyncs downstream systems | Build recovery commands with conditions, permissions, and audit |
+| Treating cancelled status as refunded | Masks remaining financial obligations | Track refund lifecycle separately |
+| Letting each endpoint write its own rules | APIs, jobs, and admin tools can diverge | Share one state-transition business layer |
 
-Công cụ quản trị không nên có quyền tùy ý “set status” mà không qua chính sách. Nếu cần quyền xử lý ngoại lệ, thiết kế lệnh cụ thể, yêu cầu lý do, kiểm tra bằng chứng và áp dụng phê duyệt bổ sung theo chính sách của doanh nghiệp.
+Admin tools should not have arbitrary "set status" privileges bypassing policy. If exception handling is needed, design specific commands requiring a reason, evidence checks, and additional approval per enterprise policy.
 
-## 15. Tự đánh giá thiết kế
+## 15. Design self-review
 
-Trước khi xem một luồng chuyển trạng thái là đủ an toàn, hãy trả lời:
+Before considering a state transition flow safe enough, answer:
 
-1. Ai có quyền thực hiện lệnh trên đúng đơn này, và quyền đó được xác minh ở đâu?
-2. Cạnh chuyển trạng thái nào được cho phép và điều kiện nào bị cấm bỏ qua?
-3. Dữ liệu dùng để quyết định có còn đúng khi transaction commit không?
-4. Nếu hủy và giao hàng chạy cùng lúc, cơ chế nào ngăn hai kết quả mâu thuẫn?
-5. Nếu request, webhook hoặc worker chạy lại, dữ liệu nào ngăn tác động trùng?
-6. Nếu dịch vụ bên ngoài đã làm xong nhưng phản hồi bị mất, hệ thống đối soát bằng định danh nào?
-7. Nếu thanh toán đến sau khi hủy, ai chịu trách nhiệm ghi nhận và xử lý số tiền?
-8. Audit có giải thích được quyết định mà không dựa vào thông tin client tự khai không?
+1. Who is permitted to execute the command on this exact order, and where is that permission verified?
+2. Which transition edges are permitted, and what prerequisites cannot be bypassed?
+3. Is the data used for the decision guaranteed to still be valid when the transaction commits?
+4. If cancellation and shipment run simultaneously, what mechanism prevents two conflicting outcomes?
+5. If a request, webhook, or worker reruns, what data prevents duplicate effects?
+6. If an external service succeeded but the response was lost, which identifier does the system reconcile by?
+7. If payment arrives after cancellation, what handles recording and resolving the funds?
+8. Can audits explain the decision without relying on client-declared information?
 
-Một state machine an toàn là hợp đồng được thực thi xuyên suốt API, tác vụ nền, webhook và công cụ vận hành. Sơ đồ chỉ có giá trị bảo vệ khi quyền theo đối tượng, invariant, transaction và cơ chế xử lý lặp cùng giữ đúng hợp đồng đó.
+A safe state machine is a contract enforced across APIs, background jobs, webhooks, and operations tools. Diagrams have protective value only when object-level authorization, invariants, transactions, and deduplication all uphold that exact contract.

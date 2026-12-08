@@ -1,27 +1,27 @@
-# Ví dụ yêu cầu và phản hồi trong DSL API và dữ liệu
+# Request and Response Examples in API and Data DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của ví dụ request và response trong thiết kế, mô tả và kiểm thử API DSL.
-- Đọc một API contract và xác định endpoint, method, input, output, status code và schema.
-- Viết ví dụ request/response có cấu trúc JSON rõ ràng, nhất quán và có thể tái sử dụng.
-- Mô tả các thao tác tạo, đọc, cập nhật và xóa dữ liệu bằng ví dụ cụ thể.
-- Phân biệt request hợp lệ, request sai cú pháp, request sai kiểu và request vi phạm quy tắc nghiệp vụ.
-- Thiết kế response thành công, response lỗi, response rỗng và response một phần.
-- Biểu diễn filter, sort, pagination, authentication và concurrency control trong ví dụ API.
-- Mô tả idempotency, thao tác bất đồng bộ, batch request và streaming response.
-- Giữ ví dụ đồng bộ với schema, phiên bản API và hành vi thực tế của server.
-- Dùng ví dụ làm cơ sở cho documentation, contract testing, mock server và client generation.
+- Explain the role of request and response examples in designing, describing, and testing API DSLs.
+- Read an API contract and identify the endpoint, method, input, output, status codes, and schemas.
+- Write clear, consistent, and reusable JSON request/response examples.
+- Describe create, read, update, and delete data operations with concrete examples.
+- Distinguish valid requests, syntactically malformed requests, wrong-type requests, and requests violating business rules.
+- Design success responses, error responses, empty responses, and partial responses.
+- Represent filtering, sorting, pagination, authentication, and concurrency control in API examples.
+- Describe idempotency, asynchronous operations, batch requests, and streaming responses.
+- Keep examples synchronized with schemas, API versions, and actual server behavior.
+- Use examples as a basis for documentation, contract testing, mock servers, and client generation.
 
-## 1. Ví dụ yêu cầu và phản hồi là gì?
+## 1. What Are Request and Response Examples?
 
-Trong một API, request (yêu cầu) là thông điệp client gửi đến server để yêu cầu thực hiện một thao tác hoặc lấy dữ liệu. Response (phản hồi) là thông điệp server gửi lại để mô tả kết quả xử lý, dữ liệu được trả về hoặc lỗi đã xảy ra.
+In an API, a request is a message sent by a client to a server to ask for an operation or retrieve data. A response is a message sent back by the server describing the processing outcome, returned data, or errors that occurred.
 
-Một API DSL có thể mô tả các operation, kiểu dữ liệu, tham số, ràng buộc và cấu trúc kết quả. Ví dụ request và response biến phần mô tả đó thành tình huống cụ thể mà người tích hợp có thể đọc, thử nghiệm và đối chiếu.
+An API DSL can declaratively describe operations, data types, parameters, constraints, and result structures. Request and response examples turn those descriptions into concrete scenarios that integrators can read, test, and cross-check.
 
-Một ví dụ đơn giản:
+A simple example:
 
 **Request**
 
@@ -45,38 +45,38 @@ Content-Type: application/json
 }
 ~~~
 
-Request cho biết client muốn đọc khách hàng có ID CUS-1042. Response cho biết server đã tìm thấy tài nguyên và trả về một biểu diễn JSON.
+The request indicates the client wants to read the customer with ID `CUS-1042`. The response indicates the server found the resource and returned a JSON representation.
 
-Ví dụ không chỉ là phần minh họa trang trí. Chúng giúp làm rõ những chi tiết thường bị bỏ sót trong mô tả trừu tượng, chẳng hạn tên field, kiểu dữ liệu, giá trị mặc định, status code, format ngày giờ và cách biểu diễn lỗi.
+Examples are not mere decorative illustrations. They clarify details often missed in abstract descriptions, such as field names, data types, default values, status codes, date/time formats, and error representations.
 
-## 2. Vì sao API DSL cần ví dụ cụ thể?
+## 2. Why Do API DSLs Need Concrete Examples?
 
-API contract có thể mô tả chính xác schema nhưng vẫn khó hiểu nếu người đọc không thấy dữ liệu thực tế. Ví dụ request/response giúp nhiều nhóm làm việc trên cùng một hợp đồng.
+An API contract may describe a schema accurately yet remain hard to understand if readers cannot see realistic data. Request/response examples help multiple teams work against the same contract.
 
-- **Người tích hợp:** biết cần gửi header, query parameter và body nào.
-- **Người phát triển server:** hiểu dữ liệu đầu vào và đầu ra mà implementation phải tuân thủ.
-- **Người phát triển client:** biết cách parse response và xử lý lỗi.
-- **Người kiểm thử:** có dữ liệu đầu vào và kết quả mong đợi.
-- **Người vận hành:** hiểu status code, correlation ID và thông tin lỗi.
-- **Người thiết kế DSL:** kiểm tra xem cú pháp khai báo có diễn đạt được tình huống thực tế hay không.
+- **Integrators:** know which headers, query parameters, and bodies to send.
+- **Server developers:** understand the inputs and outputs the implementation must conform to.
+- **Client developers:** know how to parse responses and handle errors.
+- **Testers:** have sample inputs and expected outcomes.
+- **Operators:** understand status codes, correlation IDs, and error details.
+- **DSL designers:** verify whether the declarative syntax can express real-world scenarios.
 
-Ví dụ cũng giúp phát hiện mâu thuẫn. Nếu schema khai báo quantity là integer nhưng response mẫu chứa chuỗi "five", contract và ví dụ không nhất quán. Nếu operation được mô tả trả 201 Created nhưng ví dụ lại trả 200 OK mà không giải thích, người tích hợp không biết hành vi nào là chuẩn.
+Examples also help catch contradictions. If the schema declares `quantity` as an integer but a sample response contains the string `"five"`, the contract and example are inconsistent. If an operation is documented to return `201 Created` yet the example returns `200 OK` without explanation, integrators do not know which behavior is standard.
 
-### 2.1. Ví dụ phải phản ánh hành vi được cam kết
+### 2.1. Examples must reflect committed behavior
 
-Ví dụ nên thể hiện dữ liệu và hành vi mà API thực sự hỗ trợ. Không nên đưa một field chỉ có trong ví dụ nhưng không có trong schema, hoặc mô tả một lỗi mà server không bao giờ trả theo contract.
+Examples should demonstrate data and behavior the API actually supports. Do not include a field only in an example without having it in the schema, or illustrate an error the server never returns per contract.
 
-### 2.2. Ví dụ không thay thế schema
+### 2.2. Examples do not replace schemas
 
-Schema mô tả tập giá trị hợp lệ và các ràng buộc tổng quát. Ví dụ chỉ thể hiện một hoặc một số trường hợp cụ thể. Một ví dụ hợp lệ không chứng minh mọi trường hợp khác đều hợp lệ.
+A schema describes the valid set of values and general constraints. An example only shows one or a few concrete cases. One valid example does not prove all other cases are valid.
 
-### 2.3. Ví dụ là một phần của hợp đồng giao tiếp
+### 2.3. Examples are part of the communication contract
 
-Khi ví dụ được dùng trong tài liệu chính thức, người dùng thường xem nó như cách API vận hành. Vì vậy, ví dụ cần được quản lý cùng phiên bản API và được kiểm tra khi contract thay đổi.
+When examples appear in official documentation, users treat them as how the API operates. Therefore, examples must be versioned alongside the API and verified whenever the contract changes.
 
-## 3. Thành phần của một request
+## 3. Components of a Request
 
-Một HTTP request thường gồm method, URL, headers và có thể có body.
+An HTTP request typically includes a method, URL, headers, and optionally a body.
 
 ~~~http
 POST /api/v1/orders?notifyCustomer=true HTTP/1.1
@@ -100,41 +100,41 @@ Idempotency-Key: 8d6f0c20-2d65-4a62-8a0f-82ac7f9d6a15
 
 ### 3.1. Method
 
-Method thể hiện ý định của client. Các method thường gặp:
+The method expresses the client's intent. Common methods:
 
-| Method | Mục đích thường dùng | Ví dụ |
+| Method | Common purpose | Example |
 |---|---|---|
-| GET | Đọc tài nguyên | Lấy thông tin khách hàng |
-| POST | Tạo tài nguyên hoặc thực hiện action | Tạo đơn hàng |
-| PUT | Thay thế toàn bộ biểu diễn tài nguyên | Cập nhật toàn bộ hồ sơ |
-| PATCH | Cập nhật một phần tài nguyên | Đổi email |
-| DELETE | Xóa hoặc yêu cầu xóa tài nguyên | Xóa địa chỉ |
+| GET | Read a resource | Retrieve customer details |
+| POST | Create a resource or perform an action | Create an order |
+| PUT | Replace the entire resource representation | Update complete profile |
+| PATCH | Partially update a resource | Change email |
+| DELETE | Delete or request deletion of a resource | Delete address |
 
-Semantics chính xác cần được định nghĩa trong API. Không nên chọn method chỉ dựa vào tên endpoint.
+Exact semantics must be defined in the API. Do not choose methods solely from endpoint names.
 
-### 3.2. Path parameter
+### 3.2. Path parameters
 
-Path parameter xác định tài nguyên hoặc phạm vi:
+Path parameters identify a resource or scope:
 
 ~~~http
 GET /api/v1/orders/ORD-2048
 ~~~
 
-Trong ví dụ này, ORD-2048 là order ID. Path parameter thường là thành phần bắt buộc của route.
+In this example, `ORD-2048` is the order ID. Path parameters are typically required route components.
 
-### 3.3. Query parameter
+### 3.3. Query parameters
 
-Query parameter thường dùng để lọc, sắp xếp, phân trang hoặc điều chỉnh cách trả kết quả:
+Query parameters are typically used to filter, sort, paginate, or adjust how results are returned:
 
 ~~~http
 GET /api/v1/orders?status=PAID&limit=20&offset=40
 ~~~
 
-Cần mô tả kiểu, giá trị mặc định, giới hạn và hành vi khi parameter lặp hoặc không hợp lệ.
+Describe types, defaults, limits, and behavior when parameters repeat or are invalid.
 
-### 3.4. Header
+### 3.4. Headers
 
-Header mang metadata về nội dung, xác thực, cache, tracing hoặc điều kiện cập nhật:
+Headers carry metadata about content, authentication, caching, tracing, or update preconditions:
 
 ~~~http
 Content-Type: application/json
@@ -144,19 +144,19 @@ If-Match: "version-7"
 X-Correlation-ID: corr-91a2
 ~~~
 
-Header không nên bị dùng thay cho dữ liệu nghiệp vụ thông thường nếu dữ liệu đó thuộc resource representation.
+Headers should not substitute for ordinary business data when that data belongs to the resource representation.
 
 ### 3.5. Request body
 
-Body chứa dữ liệu được gửi đến server. API cần chỉ rõ media type được chấp nhận, schema của body, field bắt buộc và tùy chọn, giới hạn kích thước, quy tắc encoding và hành vi khi body rỗng hoặc thiếu.
+The body holds data sent to the server. The API must specify accepted media types, body schemas, required and optional fields, size limits, encoding rules, and behavior when the body is empty or missing.
 
-### 3.6. Request không có body
+### 3.6. Requests without a body
 
-GET và DELETE thường không cần body. Một API có thể định nghĩa body cho các method này nhưng cần cân nhắc khả năng tương thích giữa proxy, client và công cụ trung gian. Những bộ lọc phức tạp đôi khi phù hợp hơn với endpoint truy vấn chuyên biệt.
+GET and DELETE typically do not need a body. An API can define a body for these methods, though compatibility across proxies, clients, and intermediaries must be considered. Complex filters are sometimes better suited to dedicated query endpoints.
 
-## 4. Thành phần của một response
+## 4. Components of a Response
 
-Một HTTP response thường gồm status code, headers và body nếu có.
+An HTTP response typically consists of a status code, headers, and an optional body.
 
 ~~~http
 HTTP/1.1 201 Created
@@ -171,52 +171,52 @@ ETag: "order-v1"
 }
 ~~~
 
-### 4.1. Status code
+### 4.1. Status codes
 
-Status code cho biết kết quả ở mức giao thức:
+Status codes communicate outcomes at the protocol level:
 
-| Mã | Ý nghĩa thường dùng |
+| Code | Common meaning |
 |---|---|
-| 200 OK | Request thành công, có thể kèm dữ liệu |
-| 201 Created | Tài nguyên mới đã được tạo |
-| 202 Accepted | Đã nhận yêu cầu xử lý bất đồng bộ |
-| 204 No Content | Thành công nhưng không có body |
-| 400 Bad Request | Request sai định dạng hoặc không hợp lệ ở mức request |
-| 401 Unauthorized | Thiếu hoặc không hợp lệ thông tin xác thực |
-| 403 Forbidden | Đã xác thực nhưng không có quyền |
-| 404 Not Found | Không tìm thấy tài nguyên hoặc route |
-| 409 Conflict | Xung đột với trạng thái hiện tại |
-| 412 Precondition Failed | Điều kiện request như If-Match không thỏa |
-| 422 Unprocessable Content | Nội dung đọc được nhưng không đáp ứng quy tắc xử lý |
-| 429 Too Many Requests | Vượt giới hạn tốc độ |
-| 500 Internal Server Error | Lỗi nội bộ không dự kiến |
-| 503 Service Unavailable | Dịch vụ tạm thời không sẵn sàng |
+| 200 OK | Request succeeded, may include data |
+| 201 Created | New resource was created |
+| 202 Accepted | Request accepted for asynchronous processing |
+| 204 No Content | Succeeded without a body |
+| 400 Bad Request | Request malformed or invalid at the request level |
+| 401 Unauthorized | Missing or invalid authentication |
+| 403 Forbidden | Authenticated, but lacking permission |
+| 404 Not Found | Resource or route not found |
+| 409 Conflict | Conflict with current state |
+| 412 Precondition Failed | Request precondition such as `If-Match` failed |
+| 422 Unprocessable Content | Readable content failed processing rules |
+| 429 Too Many Requests | Rate limit exceeded |
+| 500 Internal Server Error | Unexpected internal error |
+| 503 Service Unavailable | Service temporarily unavailable |
 
-Mã cụ thể cần theo semantics operation. Không nên trả 200 cho mọi tình huống chỉ vì server đã nhận được request.
+Specific codes must follow operation semantics. Do not return `200` for every outcome simply because the server received the request.
 
 ### 4.2. Response headers
 
-Một số header hữu ích:
-- Content-Type: kiểu dữ liệu response.
-- Location: URI của tài nguyên mới.
-- ETag: phiên bản hoặc fingerprint biểu diễn tài nguyên.
-- Cache-Control: chính sách cache.
-- Retry-After: thời gian client nên chờ trước khi thử lại.
-- X-Correlation-ID: định danh liên kết request và log.
+Useful headers include:
+- `Content-Type`: response data format.
+- `Location`: URI of a newly created resource.
+- `ETag`: version or fingerprint of the resource representation.
+- `Cache-Control`: caching policy.
+- `Retry-After`: duration the client should wait before retrying.
+- `X-Correlation-ID`: identifier linking requests and logs.
 
 ### 4.3. Response body
 
-Body có thể chứa resource, collection, metadata, error object hoặc trạng thái công việc. API cần phân biệt field luôn có, field có thể null và field có thể vắng mặt.
+The body can contain a resource, collection, metadata, error object, or job status. The API must distinguish always-present fields, nullable fields, and potentially absent fields.
 
-### 4.4. Response không có body
+### 4.4. Responses without a body
 
-204 No Content không nên kèm JSON body. Nếu client cần biết tài nguyên sau khi cập nhật, API có thể trả 200 cùng representation hoặc cung cấp endpoint GET để đọc lại.
+`204 No Content` should not carry a JSON body. If clients need the updated resource, the API can return `200` with the representation or provide a GET endpoint to read it back.
 
-## 5. Khai báo request và response trong API DSL
+## 5. Declaring Requests and Responses in an API DSL
 
-Một DSL API có thể biểu diễn operation, route, request schema và response schema theo cách khai báo.
+An API DSL can declaratively represent operations, routes, request schemas, and response schemas.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 api CustomerApi {
@@ -234,11 +234,11 @@ api CustomerApi {
 }
 ~~~
 
-Một operation đầy đủ có thể khai báo tên định danh, method và path, path/query/header parameter, request body, response theo status code, security requirement và media type.
+A complete operation can declare an identifier, method and path, path/query/header parameters, request body, responses by status code, security requirements, and media types.
 
-### 5.1. Schema riêng cho request và response
+### 5.1. Separate schemas for requests and responses
 
-Không phải lúc nào kiểu dữ liệu dùng khi ghi cũng giống kiểu dữ liệu dùng khi đọc.
+Write data types do not always match read data types.
 
 ~~~text
 type CreateCustomerRequest {
@@ -255,18 +255,18 @@ type CustomerResponse {
 }
 ~~~
 
-Request tạo customer có thể nhận password hoặc invitation code, nhưng response không bao giờ trả password. Tách request và response giúp kiểm soát field nào client được phép gửi và field nào server được phép tiết lộ.
+A customer creation request may accept `password` or an invitation code, whereas the response never returns `password`. Separating requests and responses controls which fields clients may send and which fields the server may expose.
 
-### 5.2. Read-only và write-only field
+### 5.2. Read-only and write-only fields
 
-Một schema có thể đánh dấu:
-- Read-only: server tạo hoặc quản lý, client không được gửi khi tạo/cập nhật.
-- Write-only: client có thể gửi nhưng server không trả lại, ví dụ mật khẩu.
-- Immutable: chỉ được đặt khi tạo, không thay đổi qua update thông thường.
+A schema can mark:
+- Read-only: generated or managed by the server; clients must not send it on create/update.
+- Write-only: clients may send it, but the server never returns it (e.g., passwords).
+- Immutable: set only at creation; cannot change via standard updates.
 
 ### 5.3. Schema composition
 
-Có thể tái sử dụng kiểu chung:
+Shared types can be reused:
 
 ~~~text
 type Address {
@@ -283,11 +283,11 @@ type CustomerResponse {
 }
 ~~~
 
-Composition giúp các operation dùng cùng một định nghĩa địa chỉ thay vì sao chép schema.
+Composition lets operations share a single address definition instead of duplicating schemas.
 
-## 6. Ví dụ tạo tài nguyên (Create)
+## 6. Create Resource Example (Create)
 
-Tạo tài nguyên thường dùng POST tới collection endpoint.
+Creating a resource typically uses POST to a collection endpoint.
 
 **Request**
 
@@ -320,25 +320,25 @@ Location: /api/v1/customers/CUS-1042
 }
 ~~~
 
-### 6.1. Client không tự cấp ID nếu server quản lý ID
+### 6.1. Clients do not supply IDs when server-managed
 
-Nếu ID được server sinh, request không nên yêu cầu client gửi ID. Response trả ID đã cấp để client dùng trong các request sau.
+If the ID is server-generated, the request should not require the client to supply an ID. The response returns the assigned ID for use in subsequent requests.
 
-### 6.2. Giá trị mặc định
+### 6.2. Default values
 
-Ví dụ response có active = true dù request không gửi active. Đây là default do server áp dụng. Contract cần nói rõ giá trị mặc định và thời điểm áp dụng.
+For example, the response has `active = true` even though the request omitted `active`. This is a server-applied default. The contract must clarify default values and when they apply.
 
-### 6.3. Server-generated field
+### 6.3. Server-generated fields
 
-createdAt, updatedAt, version hoặc audit metadata thường do server quản lý. Client không nên có quyền giả mạo các field này qua request thông thường.
+`createdAt`, `updatedAt`, `version`, or audit metadata are typically server-managed. Clients should not be allowed to forge these fields in ordinary requests.
 
-### 6.4. Tạo tài nguyên có quan hệ
+### 6.4. Creating resources with relationships
 
-Nếu request gửi customerId hoặc addressId, API cần xác định server kiểm tra tài nguyên tham chiếu có tồn tại và client có quyền sử dụng hay không.
+If a request supplies `customerId` or `addressId`, the API must specify that the server checks whether the referenced resource exists and whether the client is authorized to use it.
 
-## 7. Ví dụ đọc tài nguyên (Read)
+## 7. Read Resource Example (Read)
 
-Đọc một tài nguyên thường dùng GET với ID.
+Reading a single resource typically uses GET with an ID.
 
 **Request**
 
@@ -365,7 +365,7 @@ ETag: "customer-v3"
 }
 ~~~
 
-### 7.1. Không tìm thấy
+### 7.1. Not found
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -380,11 +380,11 @@ Content-Type: application/problem+json
 }
 ~~~
 
-### 7.2. Tài nguyên bị ẩn bởi chính sách truy cập
+### 7.2. Resources hidden by access policy
 
-Một hệ thống có thể trả 404 thay vì 403 để không tiết lộ sự tồn tại của tài nguyên. Đây là quyết định bảo mật cần được áp dụng nhất quán.
+A system may return `404` instead of `403` to avoid disclosing the existence of a resource. This is a security decision that must be applied consistently.
 
-### 7.3. Đọc collection
+### 7.3. Reading collections
 
 ~~~http
 GET /api/v1/customers?active=true&limit=2 HTTP/1.1
@@ -415,11 +415,11 @@ Content-Type: application/json
 }
 ~~~
 
-Collection response thường cần metadata phân trang thay vì chỉ trả một mảng không có thông tin tiếp tục.
+Collection responses typically need pagination metadata rather than returning a bare array with no continuation info.
 
-## 8. Ví dụ cập nhật toàn bộ và một phần (PUT/PATCH)
+## 8. Full and Partial Update Examples (PUT/PATCH)
 
-PUT thường biểu diễn thay thế toàn bộ tài nguyên theo semantics của API. PATCH biểu diễn thay đổi một phần.
+PUT typically represents full replacement of a resource according to API semantics. PATCH represents partial modification.
 
 ### 8.1. PUT
 
@@ -455,7 +455,7 @@ ETag: "customer-v4"
 }
 ~~~
 
-Với PUT, cần nói rõ field bị bỏ khỏi representation có được xóa, đặt mặc định hay giữ nguyên. Semantics thay thế toàn bộ thường yêu cầu client gửi đầy đủ các field được quản lý trong representation.
+With PUT, clarify whether fields omitted from the representation are cleared, reset to defaults, or preserved. Full replacement semantics typically require clients to send all managed fields in the representation.
 
 ### 8.2. PATCH
 
@@ -487,17 +487,17 @@ ETag: "customer-v4"
 }
 ~~~
 
-### 8.3. Phân biệt bỏ qua field và đặt null
+### 8.3. Distinguishing omitted fields and setting null
 
-Trong một số định dạng PATCH:
-- Field không xuất hiện nghĩa là không thay đổi.
-- Field có giá trị null nghĩa là xóa hoặc đặt null.
+In some PATCH formats:
+- An omitted field means no change.
+- A field with value `null` means delete or set to `null`.
 
-Quy tắc phụ thuộc patch format. Ví dụ JSON Merge Patch và JSON Patch có semantics khác nhau, vì vậy API cần chỉ rõ media type.
+Rules depend on the patch format. For instance, JSON Merge Patch and JSON Patch have different semantics, so the API must specify the exact media type.
 
-### 8.4. PATCH nhiều thao tác
+### 8.4. Multi-operation PATCH
 
-Một API có thể hỗ trợ JSON Patch:
+An API can support JSON Patch:
 
 ~~~json
 [
@@ -513,9 +513,9 @@ Một API có thể hỗ trợ JSON Patch:
 ]
 ~~~
 
-Nếu dùng định dạng này, cần xác định các operation được hỗ trợ và hành vi khi một thao tác trong danh sách thất bại. Có API áp dụng toàn bộ patch theo transaction, có API định nghĩa semantics khác.
+When using this format, specify supported operations and behavior when one operation in the list fails. Some APIs apply the entire patch transactionally, while others define different semantics.
 
-## 9. Ví dụ xóa tài nguyên (DELETE)
+## 9. Delete Resource Example (DELETE)
 
 **Request**
 
@@ -530,21 +530,21 @@ If-Match: "customer-v4"
 HTTP/1.1 204 No Content
 ~~~
 
-Một API khác có thể trả 200 cùng trạng thái xóa hoặc 202 nếu xóa cần xử lý bất đồng bộ.
+Another API may return `200` with the deleted state or `202` if deletion is processed asynchronously.
 
-### 9.1. Xóa mềm
+### 9.1. Soft delete
 
-Nếu tài nguyên chỉ được đánh dấu deleted thay vì xóa vật lý, API cần mô tả semantics. Client có thể nhận 204 nhưng tài nguyên vẫn còn trong hệ thống để audit hoặc phục hồi.
+If a resource is marked deleted rather than physically removed, the API must describe those semantics. The client may receive `204` while the resource remains in the system for auditing or recovery.
 
-### 9.2. Xóa lặp lại
+### 9.2. Repeated deletion
 
-Nếu client gửi DELETE lần thứ hai, API có thể trả 404, 204 hoặc một response khác theo contract. Tính idempotent của DELETE nói về trạng thái cuối cùng, không bắt buộc mọi response phải giống nhau.
+If the client sends a second DELETE, the API can return `404`, `204`, or another response per contract. DELETE idempotency concerns the final state, not necessarily returning identical responses every time.
 
-### 9.3. Ràng buộc tham chiếu
+### 9.3. Referential constraints
 
-Nếu tài nguyên còn được tham chiếu, server có thể từ chối với 409 Conflict, xóa theo cascade nếu được quy định, chuyển trạng thái inactive hoặc yêu cầu xóa các tài nguyên con trước.
+If a resource is still referenced, the server may reject with `409 Conflict`, cascade delete if specified, transition to an inactive state, or require deleting child resources first.
 
-Ví dụ lỗi:
+Error example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -558,11 +558,11 @@ Content-Type: application/problem+json
 }
 ~~~
 
-## 10. Request validation và response lỗi
+## 10. Request Validation and Error Responses
 
-Một request có thể thất bại ở nhiều lớp khác nhau. Ví dụ tốt cần cho thấy lỗi nào được trả và cấu trúc lỗi ra sao.
+A request can fail at multiple layers. Good examples show which errors are returned and what the error structure looks like.
 
-### 10.1. Lỗi cú pháp JSON
+### 10.1. JSON syntax error
 
 ~~~http
 POST /api/v1/customers HTTP/1.1
@@ -573,9 +573,9 @@ Content-Type: application/json
   "email":
 ~~~
 
-Response có thể là 400 Bad Request vì body không parse được.
+The response can be `400 Bad Request` because the body cannot be parsed.
 
-### 10.2. Thiếu field bắt buộc
+### 10.2. Missing required field
 
 Request:
 
@@ -605,7 +605,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-### 10.3. Sai kiểu dữ liệu
+### 10.3. Wrong data type
 
 Request:
 
@@ -616,19 +616,19 @@ Request:
 }
 ~~~
 
-Nếu age được khai báo là integer, server có thể trả lỗi chỉ rõ field và kiểu mong đợi.
+If `age` is declared as an integer, the server can return an error identifying the field and expected type.
 
-### 10.4. Vi phạm constraint
+### 10.4. Constraint violation
 
-Ví dụ email không đúng format, quantity nhỏ hơn 1 hoặc chuỗi vượt giới hạn độ dài. Các constraint cần được mô tả trong schema và phản ánh trong response lỗi.
+Examples include malformed emails, `quantity` less than `1`, or strings exceeding length limits. Constraints should be documented in the schema and reflected in error responses.
 
-### 10.5. Lỗi nghiệp vụ
+### 10.5. Business error
 
-Request có thể đúng schema nhưng không hợp lệ theo trạng thái nghiệp vụ. Ví dụ không thể hủy đơn đã giao. API có thể trả 409 Conflict hoặc 422 tùy semantics đã định.
+A request can satisfy the schema yet be invalid for the current business state—for example, attempting to cancel a shipped order. The API can return `409 Conflict` or `422` per defined semantics.
 
-### 10.6. Một format lỗi nhất quán
+### 10.6. A consistent error format
 
-Problem Details là một cách phổ biến để biểu diễn lỗi HTTP:
+Problem Details is a common way to represent HTTP errors:
 
 ~~~json
 {
@@ -641,30 +641,30 @@ Problem Details là một cách phổ biến để biểu diễn lỗi HTTP:
 }
 ~~~
 
-API có thể bổ sung field như code, errors, traceId hoặc invalidParams. Cần giữ các field chuẩn và định nghĩa extension rõ ràng.
+An API can add fields like `code`, `errors`, `traceId`, or `invalidParams`. Keep standard fields intact and define extensions clearly.
 
-## 11. Ví dụ theo từng lớp lỗi
+## 11. Examples by Error Category
 
-Một bộ ví dụ hoàn chỉnh nên có nhiều trường hợp, không chỉ một response thành công.
+A complete example suite should cover multiple scenarios, not just one success response.
 
-| Tình huống | Status minh họa | Điều cần giải thích |
+| Scenario | Illustrative status | What to explain |
 |---|---:|---|
-| JSON không parse được | 400 | Vị trí hoặc nguyên nhân cú pháp |
-| Thiếu token | 401 | Cách xác thực lại |
-| Không đủ quyền | 403 | Quyền cần thiết |
-| Không tìm thấy resource | 404 | Resource hoặc route không tồn tại |
-| Trùng dữ liệu | 409 | Conflict và cách giải quyết |
-| Version cũ | 412 | Cách đọc lại và retry an toàn |
-| Sai constraint | 422 | Field, code và message |
-| Quá nhiều request | 429 | Retry-After hoặc rate limit metadata |
-| Lỗi server | 500 | Correlation ID, không lộ stack trace |
-| Dịch vụ tạm ngừng | 503 | Retry policy và Retry-After |
+| Unparseable JSON | 400 | Syntax location or cause |
+| Missing token | 401 | How to authenticate |
+| Insufficient permission | 403 | Required permissions |
+| Resource not found | 404 | Non-existent resource or route |
+| Data conflict | 409 | Conflict and resolution |
+| Stale version | 412 | How to re-read and retry safely |
+| Constraint violation | 422 | Field, code, and message |
+| Too many requests | 429 | `Retry-After` or rate-limit metadata |
+| Server error | 500 | Correlation ID, no stack trace leaked |
+| Service unavailable | 503 | Retry policy and `Retry-After` |
 
-Không nên trả thông tin nội bộ như stack trace, câu SQL, secret hoặc tên máy chủ trong response production. Người dùng cần đủ thông tin để sửa request hoặc liên hệ hỗ trợ, còn chi tiết nội bộ thuộc log bảo mật.
+Do not return internal details such as stack traces, SQL statements, secrets, or hostnames in production responses. Users need enough information to fix their request or contact support, while internal details belong in secured logs.
 
-## 12. Ví dụ filter, sort và pagination
+## 12. Filtering, Sorting, and Pagination Examples
 
-API collection thường cần query parameter để chọn tập dữ liệu.
+Collection APIs typically need query parameters to select a subset of data.
 
 **Request**
 
@@ -693,13 +693,13 @@ Accept: application/json
 }
 ~~~
 
-### 12.1. Filter
+### 12.1. Filtering
 
-Filter cần định nghĩa field nào được phép lọc, toán tử được hỗ trợ và cách mã hóa giá trị. Không nên cho phép client tự truyền tên field hoặc biểu thức tùy ý nếu server không có whitelist.
+Filtering must define which fields are filterable, supported operators, and value encoding. Do not allow clients to pass arbitrary field names or expressions unless the server enforces an allowlist.
 
-### 12.2. Sort
+### 12.2. Sorting
 
-Sort cần quy định field được phép sort, hướng tăng hoặc giảm, thứ tự mặc định, tie-breaker để kết quả ổn định và hành vi với null.
+Sorting must specify allowed sort fields, ascending or descending direction, default order, a tie-breaker for stable results, and `null` ordering behavior.
 
 ### 12.3. Offset pagination
 
@@ -707,21 +707,21 @@ Sort cần quy định field được phép sort, hướng tăng hoặc giảm, 
 GET /api/v1/orders?limit=20&offset=40
 ~~~
 
-Offset dễ hiểu nhưng có thể chậm khi offset lớn và dễ thay đổi kết quả giữa các trang khi dữ liệu mới được thêm.
+Offsets are easy to understand, but can be slow at large offsets and produce shifting results across pages when new data is inserted.
 
 ### 12.4. Cursor pagination
 
-Cursor thường dựa trên giá trị của bản ghi cuối cùng ở trang trước. Nó có thể ổn định hơn với dữ liệu lớn nếu sort key phù hợp và có index.
+Cursors are typically based on values from the last record on the previous page. They can be more stable on large datasets if sort keys are suitable and indexed.
 
-### 12.5. Metadata trang
+### 12.5. Page metadata
 
-Response nên nói rõ limit hiện tại, cursor tiếp theo, có còn trang sau không và tổng số phần tử nếu API hỗ trợ và việc đếm có hợp lý về chi phí.
+Responses should clearly indicate current limit, next cursor, whether more pages remain, and total element count if the API supports it and counting is cost-effective.
 
-Không phải API nào cũng cần totalCount. Với dữ liệu lớn, count chính xác có thể tốn kém.
+Not every API needs `totalCount`. On large datasets, exact counts can be expensive.
 
-## 13. Ví dụ authentication và authorization
+## 13. Authentication and Authorization Examples
 
-Authentication xác định client hoặc người dùng là ai. Authorization xác định họ được phép thực hiện thao tác nào.
+Authentication establishes who the client or user is. Authorization determines which operations they are permitted to perform.
 
 **Request**
 
@@ -731,7 +731,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-**Response khi thiếu hoặc token không hợp lệ**
+**Response when token is missing or invalid**
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -746,7 +746,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-**Response khi không có quyền**
+**Response when lacking permission**
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -760,13 +760,13 @@ Content-Type: application/problem+json
 }
 ~~~
 
-### 13.1. Không gửi secret trong body response
+### 13.1. Do not return secrets in response bodies
 
-Access token, password, API key và secret không nên được phản hồi trong representation thông thường.
+Access tokens, passwords, API keys, and secrets should not be echoed in ordinary representations.
 
-### 13.2. Scope và role
+### 13.2. Scopes and roles
 
-API DSL có thể khai báo security requirement theo operation:
+An API DSL can declare per-operation security requirements:
 
 ~~~text
 operation refundOrder {
@@ -776,17 +776,17 @@ operation refundOrder {
 }
 ~~~
 
-Ví dụ request/response nên làm rõ operation cần quyền nào nếu người tích hợp cần biết.
+Request/response examples should make required permissions clear if integrators need to know them.
 
 ### 13.3. Multi-tenant
 
-Nếu API phục vụ nhiều tenant, server phải xác định tenant từ context đáng tin cậy. Không nên chỉ tin tenantId trong body mà không kiểm tra quyền.
+If an API serves multiple tenants, the server must determine the tenant from a trusted context. Never trust a `tenantId` in the body without verifying permissions.
 
-## 14. Ví dụ optimistic concurrency với ETag
+## 14. Optimistic Concurrency Example with ETag
 
-Hai client có thể cùng đọc và cập nhật một tài nguyên. Nếu không kiểm soát version, cập nhật sau có thể ghi đè thay đổi của cập nhật trước.
+Two clients can read and update the same resource concurrently. Without version checks, the later update can overwrite the earlier update's changes.
 
-### 14.1. Đọc version
+### 14.1. Reading version
 
 ~~~http
 GET /api/v1/orders/ORD-2048 HTTP/1.1
@@ -804,7 +804,7 @@ Content-Type: application/json
 }
 ~~~
 
-### 14.2. Cập nhật có điều kiện
+### 14.2. Conditional update
 
 ~~~http
 PATCH /api/v1/orders/ORD-2048 HTTP/1.1
@@ -816,11 +816,11 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Nếu tài nguyên vẫn ở version 7, server cập nhật và trả ETag mới.
+If the resource is still at version 7, the server updates it and returns a new ETag.
 
-### 14.3. Conflict version
+### 14.3. Version conflict
 
-Nếu một client khác đã cập nhật lên version 8, server có thể trả:
+If another client has already updated to version 8, the server can return:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -834,11 +834,11 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Client cần đọc lại dữ liệu và quyết định merge hoặc yêu cầu người dùng giải quyết. Không nên tự retry vô hạn với cùng ETag cũ.
+The client must re-read the data and decide whether to merge or ask the user to resolve it. Do not automatically retry indefinitely with the stale ETag.
 
-## 15. Idempotency và retry request
+## 15. Idempotency and Request Retries
 
-Idempotency mô tả việc gửi lại cùng một yêu cầu có tạo thêm tác dụng phụ hay không. Đây là vấn đề quan trọng với thao tác tạo đơn, thanh toán hoặc gửi lệnh.
+Idempotency describes whether resending the same request produces additional side effects. This is critical for creating orders, processing payments, or submitting commands.
 
 ### 15.1. Idempotency key
 
@@ -854,17 +854,17 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu client không nhận được response do timeout, nó có thể gửi lại cùng key. Server nhận diện đây là cùng một thao tác logic và trả kết quả đã lưu nếu contract hỗ trợ.
+If the client does not receive a response due to a timeout, it can resend with the same key. The server recognizes this as the same logical operation and returns the stored result if the contract supports it.
 
-### 15.2. Phạm vi key
+### 15.2. Key scope
 
-Cần quy định key duy nhất theo client hay theo account, thời gian lưu key, hai request cùng key nhưng body khác nhau được xử lý thế nào, response cũ được phát lại trong bao lâu và key có được tái sử dụng sau expiration không.
+Specify whether keys are unique per client or per account, key retention duration, how two requests with the same key but different bodies are handled, how long old responses are replayed, and whether keys can be reused after expiration.
 
-### 15.3. Không phải mọi request đều cần key
+### 15.3. Not every request needs a key
 
-GET thường không cần idempotency key. POST tạo tài nguyên hoặc thực hiện action có tác dụng phụ có thể cần. Quyết định phụ thuộc semantics operation.
+GET typically does not need an idempotency key. POST creating resources or performing side-effecting actions may need one. The decision depends on operation semantics.
 
-### 15.4. Ví dụ response phát lại
+### 15.4. Replayed response example
 
 ~~~http
 HTTP/1.1 201 Created
@@ -877,11 +877,11 @@ Content-Type: application/json
 }
 ~~~
 
-Header replay chỉ là ví dụ; API cần định nghĩa cách nhận biết response được phát lại nếu client cần phân biệt.
+The replay header is just an example; the API must define how replayed responses are identified if clients need to distinguish them.
 
-## 16. Request và response bất đồng bộ
+## 16. Asynchronous Requests and Responses
 
-Một thao tác có thể mất nhiều thời gian hơn giới hạn kết nối HTTP. API có thể nhận yêu cầu, tạo job và trả về trạng thái xử lý.
+An operation may take longer than HTTP connection limits allow. The API can accept the request, create a job, and return processing status.
 
 **Request**
 
@@ -911,7 +911,7 @@ Retry-After: 3
 }
 ~~~
 
-Client kiểm tra trạng thái:
+Client checks status:
 
 ~~~http
 GET /api/v1/jobs/JOB-7201 HTTP/1.1
@@ -930,27 +930,27 @@ Content-Type: application/json
 }
 ~~~
 
-### 16.1. Trạng thái job
+### 16.1. Job states
 
-Một lifecycle có thể gồm QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED và EXPIRED. Chuyển trạng thái cần được định nghĩa. Ví dụ, job đã SUCCEEDED không nên chuyển lại RUNNING nếu không tạo job mới hoặc có một thao tác retry riêng.
+A lifecycle may include `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED`, and `EXPIRED`. State transitions must be defined. For instance, a `SUCCEEDED` job should not transition back to `RUNNING` without creating a new job or invoking a dedicated retry operation.
 
-### 16.2. Lấy kết quả
+### 16.2. Retrieving results
 
-Result URL có thể trả file, metadata hoặc một tài nguyên report. Cần định nghĩa thời hạn lưu kết quả và quyền truy cập.
+The result URL may return a file, metadata, or a report resource. Result retention duration and access permissions must be specified.
 
-### 16.3. Hủy job
+### 16.3. Cancelling jobs
 
-API có thể cung cấp:
+The API can provide:
 
 ~~~http
 DELETE /api/v1/jobs/JOB-7201
 ~~~
 
-Response có thể là 202 nếu yêu cầu hủy được tiếp nhận nhưng tác vụ chưa dừng hoàn toàn.
+The response may be `202` if the cancellation request was accepted while the task has not yet stopped completely.
 
-## 17. Batch request và response
+## 17. Batch Requests and Responses
 
-Batch API cho phép gửi nhiều thao tác trong một request để giảm số lần round trip.
+Batch APIs allow sending multiple operations in a single request to reduce round-trips.
 
 **Request**
 
@@ -1016,36 +1016,36 @@ Content-Type: application/json
 }
 ~~~
 
-### 17.1. Batch không nhất thiết là transaction
+### 17.1. Batches are not necessarily transactional
 
-Một batch có thể thực hiện từng operation độc lập. Nếu operation thứ hai lỗi, operation thứ nhất có thể vẫn thành công. Không nên giả định toàn bộ batch được rollback trừ khi API cam kết atomic batch.
+A batch can execute each operation independently. If the second operation fails, the first operation may still succeed. Do not assume the whole batch rolls back unless the API guarantees atomic batches.
 
-### 17.2. Liên kết kết quả
+### 17.2. Correlating results
 
-Mỗi operation cần ID để client ghép response với request tương ứng. Không nên chỉ dựa vào thứ tự mảng nếu server có thể xử lý hoặc trả kết quả không theo thứ tự.
+Each operation needs an ID so clients can match responses to their corresponding requests. Do not rely solely on array order if the server can process or return results out of order.
 
-### 17.3. Giới hạn batch
+### 17.3. Batch limits
 
-Cần giới hạn số operation, tổng body size, thời gian xử lý và độ sâu lồng nhau để tránh request quá lớn.
+Cap operation count, total body size, processing time, and nesting depth to prevent oversized requests.
 
-### 17.4. Phụ thuộc giữa operation
+### 17.4. Dependencies between operations
 
-Một số batch API cho phép operation sau tham chiếu kết quả operation trước. Khi đó, cần quy định thứ tự thực thi và cách xử lý nếu operation nguồn thất bại.
+Some batch APIs allow later operations to reference results of earlier operations. Execution ordering and failure handling for source operations must be specified.
 
-## 18. Streaming request và response
+## 18. Streaming Requests and Responses
 
-Với dữ liệu lớn hoặc sự kiện liên tục, response có thể được stream thay vì chờ toàn bộ kết quả.
+For large datasets or continuous events, responses can be streamed instead of waiting for the entire result.
 
 ### 18.1. NDJSON
 
-Mỗi dòng là một JSON object:
+Each line is a JSON object:
 
 ~~~http
 GET /api/v1/events/stream HTTP/1.1
 Accept: application/x-ndjson
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~text
 {"id":"EVT-1","type":"ORDER_CREATED"}
@@ -1055,7 +1055,7 @@ Response minh họa:
 
 ### 18.2. Server-Sent Events
 
-SSE gửi event theo định dạng text/event-stream:
+SSE sends events in `text/event-stream` format:
 
 ~~~text
 event: progress
@@ -1070,19 +1070,19 @@ data: {"jobId":"JOB-7201","resultUrl":"/reports/RPT-2026-10"}
 
 ### 18.3. Streaming semantics
 
-Cần định nghĩa khi nào stream bắt đầu, kiểu từng message, heartbeat, cách báo lỗi sau khi headers đã được gửi, cách client reconnect, event ID và resume cursor, backpressure và giới hạn buffer.
+Define when the stream starts, each message's type, heartbeats, how errors are reported after headers have been sent, how clients reconnect, event IDs and resume cursors, backpressure, and buffer limits.
 
-### 18.4. Lỗi giữa stream
+### 18.4. Mid-stream errors
 
-Sau khi response headers đã gửi, server có thể không còn đổi status code. Lỗi có thể được biểu diễn thành một event hoặc message cuối. Client phải biết cách phân biệt kết thúc bình thường với stream bị ngắt.
+Once response headers are sent, the server can no longer change the status code. Errors can be represented as a final event or message. Clients must be able to distinguish normal completion from a broken stream.
 
-## 19. Content negotiation và serialization
+## 19. Content Negotiation and Serialization
 
-API có thể hỗ trợ nhiều định dạng representation.
+APIs can support multiple representation formats.
 
 ### 19.1. Content-Type
 
-Content-Type mô tả định dạng body được gửi:
+`Content-Type` describes the format of the body being sent:
 
 ~~~http
 Content-Type: application/json
@@ -1090,25 +1090,25 @@ Content-Type: application/json
 
 ### 19.2. Accept
 
-Accept mô tả định dạng client muốn nhận:
+`Accept` describes the format the client wishes to receive:
 
 ~~~http
 Accept: application/json
 ~~~
 
-Nếu server không hỗ trợ định dạng yêu cầu, nó có thể trả 406 Not Acceptable. Nếu request body dùng media type không được hỗ trợ, có thể trả 415 Unsupported Media Type.
+If the server does not support the requested format, it can return `406 Not Acceptable`. If the request body uses an unsupported media type, it can return `415 Unsupported Media Type`.
 
 ### 19.3. JSON serialization
 
-Cần quy định tên field dùng camelCase hay snake_case, cách biểu diễn enum, decimal, ngày giờ, null và field vắng mặt, Unicode escaping và số lớn vượt giới hạn chính xác của một số runtime.
+Specify whether field names use `camelCase` or `snake_case`, how enums, decimals, dates/times, `null`s, and absent fields are represented, Unicode escaping, and large numbers exceeding the precision limits of certain runtimes.
 
-### 19.4. Decimal và tiền tệ
+### 19.4. Decimals and currency
 
-Số tiền có thể được biểu diễn dưới dạng number hoặc string decimal. Chọn dạng nào cần xét độ chính xác của client và contract. Nếu dùng number trong JSON, cần quy định precision và cách làm tròn.
+Monetary amounts can be represented as JSON numbers or decimal strings. Choosing between them depends on client precision and the contract. If JSON numbers are used, specify precision and rounding rules.
 
-### 19.5. Date và time
+### 19.5. Dates and times
 
-Một timestamp có timezone có thể được biểu diễn:
+A timestamp with timezone can be represented as:
 
 ~~~json
 {
@@ -1116,7 +1116,7 @@ Một timestamp có timezone có thể được biểu diễn:
 }
 ~~~
 
-Ngày lịch không có thời gian có thể là:
+A calendar date without time can be:
 
 ~~~json
 {
@@ -1124,21 +1124,21 @@ Ngày lịch không có thời gian có thể là:
 }
 ~~~
 
-Không nên trộn date-only với timestamp hoặc bỏ timezone một cách mơ hồ.
+Do not mix date-only with timestamps or omit timezones ambiguously.
 
-### 19.6. Enum và unknown value
+### 19.6. Enums and unknown values
 
-Khi server thêm enum value mới, client cũ có thể không nhận diện. Contract nên nói client có cần chấp nhận unknown enum, dùng fallback hay báo lỗi.
+When a server adds a new enum value, older clients may not recognize it. The contract should state whether clients must accept unknown enums, fall back, or raise an error.
 
-## 20. Null, field vắng mặt và giá trị mặc định
+## 20. Null, Absent Fields, and Default Values
 
-Ba trạng thái này có thể mang ý nghĩa khác nhau:
+These three states can carry different meanings:
 
-- Field vắng mặt: server không gửi field hoặc client không yêu cầu thay đổi field.
-- Field có null: giá trị được xác định là không có.
-- Field có giá trị mặc định: server hoặc schema gán một giá trị khi không có input.
+- Absent field: the server omits the field or the client does not request changing the field.
+- Field with `null`: the value is explicitly absent/empty.
+- Field with default value: the server or schema assigns a value when no input is provided.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
@@ -1148,25 +1148,25 @@ Ví dụ response:
 }
 ~~~
 
-Nếu field nickname bị bỏ hoàn toàn, client không nên tự giả định nó là null trừ khi contract quy định như vậy.
+If `nickname` is omitted entirely, clients should not assume it is `null` unless the contract specifies so.
 
-### 20.1. PATCH và field vắng mặt
+### 20.1. PATCH and absent fields
 
-Trong PATCH, field bị bỏ qua thường có nghĩa không thay đổi. Gửi null có thể có nghĩa xóa giá trị. Cần thể hiện điều này bằng ví dụ riêng.
+In PATCH, an omitted field typically means leave unchanged. Sending `null` may mean clear the value. Illustrate this with dedicated examples.
 
-### 20.2. Default value
+### 20.2. Default values
 
-Schema có thể quy định default cho một field khi tạo. Response nên thể hiện giá trị thực đã được lưu, không chỉ lặp lại body request.
+Schemas can define defaults for fields at creation. Responses should reflect the actual persisted value rather than merely echoing the request body.
 
-### 20.3. Optional và nullable không giống nhau
+### 20.3. Optional and nullable are not the same
 
-Optional nói field có thể không xuất hiện. Nullable nói field có thể mang giá trị null. Một field có thể optional nhưng không nullable, hoặc required nhưng nullable.
+Optional means the field may not appear. Nullable means the field can carry `null`. A field can be optional without being nullable, or required yet nullable.
 
-## 21. Response collection rỗng và partial response
+## 21. Empty Collection Responses and Partial Responses
 
-### 21.1. Collection rỗng
+### 21.1. Empty collections
 
-Nếu không có tài nguyên phù hợp, API collection thường trả 200 cùng danh sách rỗng:
+When no resources match, collection APIs typically return `200` with an empty list:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1181,67 +1181,67 @@ Content-Type: application/json
 }
 ~~~
 
-Không tìm thấy một collection rỗng khác với GET một tài nguyên cụ thể không tồn tại, thường trả 404.
+Finding an empty collection differs from GET on a specific non-existent resource, which typically returns `404`.
 
-### 21.2. Partial response
+### 21.2. Partial responses
 
-Một API có thể hỗ trợ field selection:
+An API can support field selection:
 
 ~~~http
 GET /api/v1/customers/CUS-1042?fields=id,name,email
 ~~~
 
-Response chỉ gồm field được yêu cầu. Contract cần quy định field bắt buộc nào luôn được trả và client có thể yêu cầu field không được phép hay không.
+The response includes only the requested fields. The contract must specify which mandatory fields are always returned and whether clients can request disallowed fields.
 
 ### 21.3. Partial success
 
-Một batch hoặc operation tổng hợp có thể có kết quả một phần. Response cần chỉ rõ phần nào thành công, phần nào thất bại và có thể retry phần nào.
+A batch or aggregate operation may produce partial results. Responses must clearly identify which parts succeeded, which failed, and which can be retried.
 
-### 21.4. Không dùng null để che giấu lỗi
+### 21.4. Do not use null to hide errors
 
-Nếu server không lấy được một field vì lỗi downstream, trả null có thể làm client tưởng giá trị thực sự rỗng. Nên định nghĩa partial error hoặc trạng thái field nếu API hỗ trợ.
+If the server fails to fetch a field due to a downstream error, returning `null` may mislead clients into thinking the value is genuinely empty. Define partial errors or field statuses if the API supports them.
 
-## 22. Versioning và backward compatibility
+## 22. Versioning and Backward Compatibility
 
-API contract thay đổi theo thời gian. Ví dụ cần được gắn với version phù hợp.
+API contracts change over time. Examples must be tied to the appropriate version.
 
-### 22.1. Version trong path
+### 22.1. Version in path
 
 ~~~http
 GET /api/v1/customers/CUS-1042
 ~~~
 
-Đây là cách dễ nhìn thấy và thường dễ quản lý tài liệu.
+This is visible and usually straightforward to document.
 
-### 22.2. Version trong header
+### 22.2. Version in header
 
-Một API có thể chọn version qua media type hoặc header riêng. Khi đó, tài liệu cần thể hiện rõ request header và cách server chọn schema.
+An API may select versions via media types or custom headers. Documentation must clearly show request headers and how the server selects the schema.
 
-### 22.3. Thay đổi tương thích
+### 22.3. Compatible changes
 
-Các thay đổi thường có thể tương thích nếu thêm field optional trong response, thêm operation mới, thêm query parameter có default an toàn hoặc mở rộng enum theo cách client có thể chịu được.
+Changes can typically remain compatible when adding optional response fields, adding new operations, adding query parameters with safe defaults, or expanding enums in ways clients tolerate.
 
-Các thay đổi có nguy cơ phá vỡ client:
-- Xóa field.
-- Đổi tên field.
-- Đổi kiểu dữ liệu.
-- Thay đổi ý nghĩa null.
-- Thêm field bắt buộc vào request cũ.
-- Đổi status code hoặc error format mà client phụ thuộc.
+Changes risking breaking clients:
+- Removing fields.
+- Renaming fields.
+- Changing data types.
+- Changing `null` semantics.
+- Adding required fields to existing requests.
+- Changing status codes or error formats clients depend on.
 
-### 22.4. Ví dụ phải theo version
+### 22.4. Examples must match versions
 
-Nếu schema v2 đổi amount từ integer sang decimal string, ví dụ v1 không nên bị sửa theo schema mới. Tài liệu cần cho biết mỗi ví dụ thuộc version nào.
+If schema v2 changes `amount` from integer to decimal string, v1 examples must not be rewritten to match the new schema. Documentation must show which version each example belongs to.
 
 ### 22.5. Deprecation
 
-Nếu operation cũ sắp ngừng hỗ trợ, có thể dùng header hoặc metadata deprecation và tài liệu migration. Ví dụ nên hướng người dùng đến operation thay thế.
+If an operation is slated for retirement, deprecation headers or metadata and migration docs can be provided. Examples should guide users toward replacement operations.
 
-## 23. Ví dụ trong OpenAPI hoặc API description
+## 23. Examples in OpenAPI or API Descriptions
 
-Nhiều API description format cho phép gắn example vào schema, parameter hoặc response.
+Many API description formats allow attaching examples to schemas, parameters, or responses.
 
-Ví dụ OpenAPI rút gọn:
+Abbreviated OpenAPI example:
 
 ~~~yaml
 paths:
@@ -1281,141 +1281,141 @@ paths:
                     code: invalid_format
 ~~~
 
-Đây là ví dụ minh họa cách tổ chức; API DSL nội bộ có thể dùng cú pháp khác. Điều quan trọng là schema và example cần liên kết rõ để công cụ có thể kiểm tra tính nhất quán.
+This illustrates how things are organized; an internal API DSL may use different syntax. What matters is linking schemas and examples explicitly so tools can verify consistency.
 
-### 23.1. Example và schema
+### 23.1. Examples and schemas
 
-Schema định nghĩa ràng buộc tổng quát. Example là một giá trị mẫu. Một công cụ có thể validate example theo schema để phát hiện lỗi tài liệu.
+Schemas define general constraints. Examples are sample values. Tooling can validate examples against schemas to detect stale documentation.
 
-### 23.2. Một schema, nhiều example
+### 23.2. One schema, multiple examples
 
-Một operation nên có nhiều ví dụ nếu có nhiều tình huống quan trọng: thành công tối thiểu, thành công với field tùy chọn, request sai, không tìm thấy, conflict, kết quả phân trang và trường hợp bất đồng bộ.
+An operation should have multiple examples when multiple scenarios matter: minimal success, success with optional fields, invalid requests, not found, conflicts, paginated results, and async cases.
 
-### 23.3. Named example
+### 23.3. Named examples
 
-Tên ví dụ nên mô tả tình huống, chẳng hạn **successful-create**, **missing-email** hoặc **version-conflict**, để tài liệu dễ điều hướng.
+Example names should describe scenarios, such as **successful-create**, **missing-email**, or **version-conflict**, so documentation is easy to navigate.
 
-## 24. Viết ví dụ dễ hiểu và an toàn
+## 24. Writing Clear and Safe Examples
 
-Ví dụ tốt cần đủ thực tế để người đọc áp dụng, nhưng không tiết lộ dữ liệu thật.
+Good examples are realistic enough for readers to apply without disclosing real data.
 
-### 24.1. Dùng dữ liệu giả lập
+### 24.1. Use synthetic data
 
-Dùng tên, email, ID và số liệu giả lập. Không sao chép access token, thông tin khách hàng, số tài khoản hoặc dữ liệu production.
+Use synthetic names, emails, IDs, and numbers. Never copy real access tokens, customer details, account numbers, or production data.
 
-### 24.2. Dùng giá trị nhất quán
+### 24.2. Use consistent values
 
-Nếu customer ID trong request là CUS-1042, response và ví dụ tiếp theo nên dùng cùng ID khi mô tả cùng một luồng.
+If the customer ID in a request is `CUS-1042`, the response and follow-up examples should use the same ID when illustrating the same flow.
 
-### 24.3. Tránh dữ liệu gây hiểu lầm
+### 24.3. Avoid misleading data
 
-Nếu field là timestamp UTC, thêm ký hiệu Z. Nếu amount là VND, contract phải nói rõ đơn vị hoặc currency field.
+If a field is a UTC timestamp, include the `Z` suffix. If an amount is in VND, the contract must specify the unit or currency field.
 
-### 24.4. Không đưa secret thật
+### 24.4. Do not include real secrets
 
-Token trong ví dụ nên là placeholder dễ nhận biết như <access-token>. Không dùng token hoạt động hoặc key có thể truy cập hệ thống.
+Tokens in examples should be unmistakable placeholders like `<access-token>`. Never use live tokens or keys capable of accessing systems.
 
-### 24.5. Giải thích phần thay đổi
+### 24.5. Explain what changed
 
-Với ví dụ PATCH, cần nêu field nào được đổi và field nào giữ nguyên. Với response lỗi, cần nêu client nên làm gì tiếp theo.
+For PATCH examples, highlight which fields changed and which stayed intact. For error responses, explain what the client should do next.
 
-### 24.6. Giữ ví dụ ngắn vừa đủ
+### 24.6. Keep examples concise
 
-Một ví dụ nên tập trung vào một mục tiêu. Không cần đưa mọi field vào một response nếu chúng không liên quan đến điều đang giải thích. Có thể có một ví dụ đầy đủ riêng cho toàn bộ resource.
+Each example should focus on one goal. There is no need to include every field in a response if unrelated to what is being explained. A separate full example can show the complete resource.
 
-## 25. Dùng ví dụ để sinh mock server và client
+## 25. Using Examples to Generate Mock Servers and Clients
 
-Ví dụ request/response có thể được dùng để hỗ trợ phát triển song song giữa client và server.
+Request/response examples can support parallel development between clients and servers.
 
-### 25.1. Mock response
+### 25.1. Mock responses
 
-Mock server đọc API contract và trả response mẫu. Frontend có thể phát triển trước khi backend hoàn tất.
+Mock servers read the API contract and return sample responses. Frontend teams can build before the backend is finished.
 
-### 25.2. Mock phải phản ánh trạng thái
+### 25.2. Mocks must reflect state
 
-Nếu request tạo đơn, mock có thể sinh ID và trạng thái giả lập. Nhưng hành vi mock cần nhất quán với schema và semantics thật.
+If a request creates an order, a mock can generate a synthetic ID and state. However, mock behavior must remain consistent with real schemas and semantics.
 
 ### 25.3. Client generation
 
-Từ schema, công cụ có thể sinh request model, response model, API client, enum và validation helper. Ví dụ giúp lập trình viên biết cách gọi operation và xử lý kết quả, nhưng không thay thế type-safe client model.
+From schemas, tools can generate request models, response models, API clients, enums, and validation helpers. Examples show developers how to invoke operations and handle results, though they do not replace type-safe client models.
 
 ### 25.4. Contract testing
 
-Consumer-driven contract test có thể xác nhận server thực hiện đúng những response mà client phụ thuộc. Provider test kiểm tra server có trả đúng status, header và schema hay không.
+Consumer-driven contract tests confirm servers produce the responses clients depend on. Provider tests verify servers return the right statuses, headers, and schemas.
 
-### 25.5. Example-based test
+### 25.5. Example-based testing
 
-Một ví dụ tài liệu có thể được chạy như test:
-1. Gửi request mẫu đến mock hoặc test server.
-2. Kiểm tra status code.
-3. Validate response theo schema.
-4. Kiểm tra các field và giá trị quan trọng.
-5. Lưu kết quả để phát hiện contract drift.
+Documentation examples can be executed as tests:
+1. Send sample requests to a mock or test server.
+2. Check status codes.
+3. Validate responses against schemas.
+4. Check important fields and values.
+5. Record results to detect contract drift.
 
-## 26. Kiểm thử request và response
+## 26. Testing Requests and Responses
 
-Kiểm thử API cần bao gồm nhiều lớp.
+API testing requires multiple layers.
 
 ### 26.1. Schema validation
 
-Kiểm tra request và response theo schema: required field, kiểu dữ liệu, format, enum, min/max, pattern, array item và nested object.
+Check requests and responses against schemas: required fields, data types, formats, enums, min/max, patterns, array items, and nested objects.
 
-### 26.2. Status code
+### 26.2. Status codes
 
-Xác nhận operation trả đúng status cho từng tình huống. Không chỉ kiểm tra body.
+Verify operations return the right status for each scenario, not just the body.
 
-### 26.3. Header
+### 26.3. Headers
 
-Kiểm tra Content-Type, Location, ETag, Retry-After, Cache-Control và correlation ID khi contract yêu cầu.
+Verify `Content-Type`, `Location`, `ETag`, `Retry-After`, `Cache-Control`, and correlation IDs when required by the contract.
 
-### 26.4. Negative test
+### 26.4. Negative tests
 
-Gửi request thiếu field, sai kiểu, sai format, body quá lớn hoặc parameter không hợp lệ. Xác nhận error format ổn định và không lộ thông tin nội bộ.
+Send requests with missing fields, wrong types, invalid formats, oversized bodies, or invalid parameters. Verify stable error formats and no leaked internal details.
 
-### 26.5. Authorization test
+### 26.5. Authorization tests
 
-Kiểm tra không có token, token sai hoặc hết hạn, có token nhưng thiếu scope, truy cập tài nguyên thuộc tenant khác và quyền đọc/ghi khác nhau.
+Test missing tokens, invalid or expired tokens, valid tokens lacking scopes, accessing resources of another tenant, and differing read/write permissions.
 
-### 26.6. Concurrency test
+### 26.6. Concurrency tests
 
-Đọc cùng ETag rồi gửi hai cập nhật. Xác nhận chỉ cập nhật phù hợp với version hiện tại thành công và request cũ nhận conflict/precondition error.
+Read the same `ETag` and send two updates. Confirm only the update matching the current version succeeds while the stale request receives a conflict/precondition error.
 
-### 26.7. Idempotency test
+### 26.7. Idempotency tests
 
-Gửi hai request cùng idempotency key. Xác nhận không tạo hai giao dịch hoặc hai tài nguyên nếu operation cam kết idempotent theo key.
+Send two requests with the same idempotency key. Verify duplicate transactions or resources are not created when the operation promises idempotency by key.
 
-### 26.8. Pagination test
+### 26.8. Pagination tests
 
-Kiểm tra trang đầu, trang cuối, cursor sai, cursor hết hạn, sort tie và dữ liệu thay đổi giữa các lần đọc.
+Test first page, last page, invalid cursors, expired cursors, sort ties, and data changing between reads.
 
-### 26.9. Serialization test
+### 26.9. Serialization tests
 
-Kiểm tra Unicode, decimal, timestamp, null, field vắng mặt và enum không nhận diện.
+Test Unicode, decimals, timestamps, `null`, absent fields, and unrecognized enums.
 
-### 26.10. Compatibility test
+### 26.10. Compatibility tests
 
-Chạy client cũ với server mới và ngược lại trong phạm vi tương thích được cam kết. Kiểm tra thêm field response có làm client cũ lỗi không.
+Run older clients against newer servers and vice versa within the committed compatibility scope. Verify whether adding response fields breaks older clients.
 
-## 27. Quy trình xây dựng bộ ví dụ API
+## 27. Workflow for Building an API Example Suite
 
-Một quy trình có thể thực hiện như sau:
+A workflow can proceed as follows:
 
-1. Liệt kê operation và use case chính.
-2. Xác định method, path, parameter, header và body.
-3. Định nghĩa request schema và response schema riêng khi cần.
-4. Chọn status code cho từng kết quả.
-5. Viết ví dụ thành công tối thiểu.
-6. Viết ví dụ thành công có field tùy chọn hoặc quan hệ lồng.
-7. Viết ví dụ lỗi validation, authentication, authorization, not found và conflict.
-8. Bổ sung ví dụ filter, sort, pagination và concurrency.
-9. Bổ sung idempotency hoặc async flow nếu operation có tác dụng phụ hoặc chạy lâu.
-10. Validate mọi example theo schema.
-11. Chạy example-based và contract tests.
-12. Gắn ví dụ với API version và cập nhật cùng thay đổi contract.
+1. List operations and primary use cases.
+2. Identify methods, paths, parameters, headers, and bodies.
+3. Define separate request and response schemas when needed.
+4. Choose status codes for each outcome.
+5. Write minimal success examples.
+6. Write success examples with optional fields or nested relationships.
+7. Write error examples for validation, authentication, authorization, not found, and conflicts.
+8. Add examples for filtering, sorting, pagination, and concurrency.
+9. Add idempotency or async flows if operations have side effects or are long-running.
+10. Validate all examples against schemas.
+11. Run example-based and contract tests.
+12. Tag examples with API versions and update alongside contract changes.
 
-## 28. Ví dụ tổng hợp: tạo và đọc đơn hàng
+## 28. Comprehensive Example: Creating and Reading an Order
 
-### 28.1. Tạo đơn
+### 28.1. Creating an order
 
 **Request**
 
@@ -1477,9 +1477,9 @@ ETag: "order-v1"
 }
 ~~~
 
-Server trả ID, giá đã áp dụng và tổng tiền. Client không tự quyết định unitPrice nếu giá được quản lý ở server.
+The server returns the ID, applied prices, and totals. Clients do not decide `unitPrice` when pricing is server-managed.
 
-### 28.2. Đọc đơn
+### 28.2. Reading an order
 
 **Request**
 
@@ -1506,7 +1506,7 @@ ETag: "order-v1"
 }
 ~~~
 
-### 28.3. Cập nhật ghi chú
+### 28.3. Updating the note
 
 **Request**
 
@@ -1535,7 +1535,7 @@ ETag: "order-v2"
 }
 ~~~
 
-### 28.4. Lỗi số lượng không hợp lệ
+### 28.4. Invalid quantity error
 
 **Request**
 
@@ -1574,7 +1574,7 @@ Content-Type: application/problem+json
 }
 ~~~
 
-### 28.5. Lỗi cập nhật trên version cũ
+### 28.5. Stale version update error
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -1588,58 +1588,58 @@ Content-Type: application/problem+json
 }
 ~~~
 
-### 28.6. Những gì ví dụ thể hiện
+### 28.6. What the examples demonstrate
 
-- POST tạo resource và trả 201 cùng Location.
-- Server cấp ID và tính giá.
-- GET đọc resource bằng ID.
-- PATCH chỉ thay đổi field được gửi.
-- ETag bảo vệ cập nhật đồng thời.
-- 422 mô tả lỗi validation theo field.
-- 412 cho biết client cần đọc lại version mới.
+- POST creates a resource and returns `201` with `Location`.
+- Server assigns the ID and computes prices.
+- GET reads the resource by ID.
+- PATCH modifies only the sent field.
+- ETag protects concurrent updates.
+- `422` describes validation errors by field.
+- `412` informs the client to fetch the latest version.
 
-## 29. Bài tập tự kiểm tra
+## 29. Self-Check Exercises
 
-### Bài 1: Request anatomy
+### Exercise 1: Request anatomy
 
-Viết request GET một đơn hàng, có path parameter, authorization header và Accept header. Giải thích vai trò từng thành phần.
+Write a GET request for an order with a path parameter, authorization header, and `Accept` header. Explain the role of each component.
 
-### Bài 2: Create response
+### Exercise 2: Create response
 
-Thiết kế request và response cho operation tạo sản phẩm. Xác định field do client gửi và field do server sinh.
+Design a request and response for a product-creation operation. Identify client-sent fields and server-generated fields.
 
-### Bài 3: PUT và PATCH
+### Exercise 3: PUT and PATCH
 
-Một customer có name, email và phone. Viết ví dụ PUT thay thế toàn bộ và PATCH chỉ đổi phone. Giải thích ý nghĩa field bị bỏ qua và field null.
+A customer has `name`, `email`, and `phone`. Write a PUT example replacing the whole resource and a PATCH example changing only `phone`. Explain the meaning of omitted fields and `null` fields.
 
-### Bài 4: Error response
+### Exercise 4: Error responses
 
-Thiết kế response lỗi validation khi email sai format và response lỗi nghiệp vụ khi đơn đã giao không thể hủy.
+Design a validation error response when an email format is invalid and a business error response when a delivered order cannot be cancelled.
 
-### Bài 5: Pagination
+### Exercise 5: Pagination
 
-Viết request lấy trang tiếp theo bằng cursor và response chứa nextCursor, hasMore. Giải thích vì sao sort cần có tie-breaker ổn định.
+Write a request fetching the next page via cursor and a response containing `nextCursor` and `hasMore`. Explain why sorting needs a stable tie-breaker.
 
-### Bài 6: Authentication
+### Exercise 6: Authentication
 
-Phân biệt response 401 và 403 bằng ví dụ. Nêu thông tin nào không nên đưa vào error body.
+Distinguish `401` and `403` responses with examples. State what information must not appear in error bodies.
 
-### Bài 7: Idempotency
+### Exercise 7: Idempotency
 
-Một client tạo thanh toán nhưng bị timeout. Hãy viết request retry cùng Idempotency-Key và giải thích cách server tránh tạo thanh toán trùng.
+A client initiates a payment and experiences a timeout. Write the retry request with the same `Idempotency-Key` and explain how the server avoids creating duplicate payments.
 
-### Bài 8: Async operation
+### Exercise 8: Async operation
 
-Thiết kế request tạo report, response 202 và response GET job khi hoàn tất. Xác định trạng thái và result URL.
+Design a report-creation request, `202` response, and completed job GET response. Identify states and the result URL.
 
-### Bài 9: Batch API
+### Exercise 9: Batch API
 
-Thiết kế batch có ba operation, trong đó một operation lỗi. Nêu cách client liên kết từng kết quả và xác định batch có atomic hay không.
+Design a batch containing three operations where one operation fails. Explain how clients correlate each result and clarify whether the batch is atomic.
 
-### Bài 10: Contract testing
+### Exercise 10: Contract testing
 
-Chọn một operation và lập test cho schema, status, headers, success, validation error, authorization, concurrency và backward compatibility.
+Choose an operation and design tests for schema, status, headers, success, validation errors, authorization, concurrency, and backward compatibility.
 
-## Kết luận
+## Conclusion
 
-Ví dụ request và response biến API contract thành những tình huống cụ thể mà client, server, tester và người tích hợp có thể cùng hiểu. Một bộ ví dụ đầy đủ cần thể hiện method, path, header, body, status code, response schema và các trường hợp lỗi quan trọng. Trong DSL API và dữ liệu, cần phân biệt schema request với schema response, mô tả rõ null và field vắng mặt, đồng thời giữ ví dụ nhất quán với validation, pagination, authentication, idempotency, concurrency và versioning. Khi ví dụ được kiểm tra theo schema và chạy như contract test, chúng trở thành tài liệu có thể kiểm chứng, giúp giảm hiểu nhầm và phát hiện sớm sự lệch nhau giữa API description với implementation.
+Request and response examples turn API contracts into concrete scenarios that clients, servers, testers, and integrators can share. A complete example suite needs to show methods, paths, headers, bodies, status codes, response schemas, and key error cases. In API and data DSLs, distinguish request schemas from response schemas, clearly document `null` and absent fields, and keep examples aligned with validation, pagination, authentication, idempotency, concurrency, and versioning. When examples are validated against schemas and executed as contract tests, they become verifiable documentation, reducing misunderstandings and catching drift between API descriptions and implementations early.

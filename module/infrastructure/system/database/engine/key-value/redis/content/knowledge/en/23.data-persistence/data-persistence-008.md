@@ -1,81 +1,81 @@
-# Phát hiện tệp hỏng và sử dụng công cụ kiểm tra trong Redis
+# Detecting Corrupted Files and Using Inspection Tools in Redis
 
-## 1. Bối cảnh: Redis chạy trong RAM nhưng dữ liệu bền vững nằm trên đĩa
+## 1. Context: Redis Runs in RAM, Yet Durable Data Lives on Disk
 
-Redis phục vụ các cấu trúc dữ liệu như String, Hash, Set, Sorted Set và Streams chủ yếu từ bộ nhớ. Để khôi phục dữ liệu sau khi tiến trình dừng, Redis có các cơ chế **persistence** phổ biến:
+Redis serves data structures such as Strings, Hashes, Sets, Sorted Sets, and Streams primarily from memory. To recover data after a process stops, Redis provides common **persistence** mechanisms:
 
-- **RDB** (*Redis Database snapshot*): chụp trạng thái dữ liệu tại một thời điểm và lưu thành tệp snapshot.
-- **AOF** (*Append Only File*): lưu các thao tác ghi theo cơ chế nhật ký để khôi phục trạng thái khi khởi động lại.
-- **Kết hợp RDB + AOF**: trong một số cấu hình Redis dùng cả hai để cân bằng tốc độ khôi phục và mục tiêu mất dữ liệu.
-- **Không bật persistence**: thường phù hợp với cache có thể tái dựng, nhưng không được coi là kho dữ liệu bền vững.
+- **RDB** (*Redis Database snapshot*): captures data state at a point in time and saves it as a snapshot file.
+- **AOF** (*Append Only File*): records mutating operations in a log format to restore state on restart.
+- **Combined RDB + AOF**: some deployments use both to balance recovery speed and data-loss targets.
+- **Persistence disabled**: typically suits rebuildable caches, and should never be treated as durable storage.
 
-Giả sử hệ thống đăng ký khóa học dùng Redis để lưu:
+Suppose a course-registration system uses Redis to store:
 
 ~~~text
 app:course:redis101:remaining       -> String: 12
-app:course:redis101:participants    -> Set user IDs
+app:course:redis101:participants    -> Set of user IDs
 app:stream:course-events            -> Redis Stream
-app:cache:lesson:101                -> String JSON có TTL
+app:cache:lesson:101                -> JSON String with TTL
 ~~~
 
-Sau sự cố mất điện hoặc lỗi ổ đĩa, Redis có thể **không khởi động được**, khởi động với ít dữ liệu hơn kỳ vọng hoặc phát cảnh báo persistence. Nguyên nhân có thể là tệp RDB/AOF hỏng, tệp bị cắt cụt, thiếu segment trong AOF nhiều phần, lỗi quyền truy cập hoặc trạng thái backup/restore không nhất quán.
+After a power failure or drive error, Redis may **fail to start**, start with less data than expected, or raise persistence warnings. Causes include corrupted RDB/AOF files, truncated files, missing segments in multi-part AOF, access permission errors, or inconsistent backup/restore states.
 
-Khi gặp sự cố, quyết định nguy hiểm nhất là **sửa hoặc xóa tệp gốc ngay để Redis khởi động**. Thao tác này có thể phá hủy chứng cứ, làm mất những write còn có khả năng cứu được và khiến việc đối soát nghiệp vụ khó hơn.
+During an incident, the deadliest mistake is **immediately editing or deleting original files just to make Redis start**. That destroys forensic evidence, sacrifices recoverable writes, and complicates business reconciliation.
 
-Bài thuộc chương **Lưu trữ bền vững** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`: liên hệ persistence với cấu trúc Redis, TTL, replication, Redis Cluster, Java client và vận hành hệ thống.
+This lesson belongs to the **Data Persistence** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, linking persistence to Redis structures, TTL, replication, Redis Cluster, Java clients, and system operations.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt tệp RDB, AOF truyền thống và multipart AOF của Redis hiện đại.
-2. Nhận ra dấu hiệu tệp hỏng và phân biệt với lỗi quyền, thiếu đĩa, sai cấu hình hoặc phiên bản.
-3. Thu thập log, metadata, `INFO persistence`, dấu thời gian và checksum **mà không làm xấu thêm hiện trạng**.
-4. Dùng `redis-check-rdb` và `redis-check-aof` trong chế độ kiểm tra phù hợp trên **bản sao offline**.
-5. Hiểu rủi ro của `redis-check-aof --fix`: sửa cấu trúc bằng cách bỏ phần không thể phục hồi có thể **mất lệnh ghi**.
-6. Xử lý tình huống AOF có đoạn cuối bị cắt, phần thân lỗi, manifest thiếu segment hoặc RDB checksum không hợp lệ.
-7. Lập kế hoạch phục hồi từ backup, replica hoặc nguồn dữ liệu có thẩm quyền theo RPO/RTO.
-8. Thiết kế runbook sự cố, kiểm thử restore, xác minh dữ liệu sau phục hồi và giảm nguy cơ tái diễn.
+1. Distinguish RDB files, legacy AOF, and multi-part AOF in modern Redis.
+2. Spot signs of file corruption and separate them from permission, disk-space, config, or version errors.
+3. Gather logs, metadata, `INFO persistence`, timestamps, and checksums **without worsening the incident**.
+4. Run `redis-check-rdb` and `redis-check-aof` in appropriate inspection modes on **offline copies**.
+5. Understand the risk of `redis-check-aof --fix`: repairing structure by discarding unrecoverable parts can **lose write commands**.
+6. Handle truncated AOF tails, mid-file corruption, manifests missing segments, or invalid RDB checksums.
+7. Plan recovery from backups, replicas, or authoritative sources aligned to RPO/RTO.
+8. Design incident runbooks, restore testing, post-recovery verification, and recurrence prevention.
 
-## 2. Định nghĩa “tệp hỏng” phải gắn với bằng chứng
+## 2. Defining "Corrupted File" Must Be Backed by Evidence
 
-Một tệp persistence được xem là có vấn đề khi Redis hoặc công cụ kiểm tra **không thể đọc/giải mã hợp lệ**, hoặc dữ liệu nhận được không đáp ứng yêu cầu khôi phục. Tuy nhiên, **không phải mọi lỗi khởi động Redis đều là tệp bị hỏng**.
+A persistence file is considered compromised when Redis or a checker tool **cannot validly read/decode it**, or recovered data fails recovery requirements. However, **not every Redis startup failure means a corrupted file**.
 
-| Hiện tượng | Khả năng nguyên nhân | Chưa nên kết luận |
+| Symptom | Possible Causes | Do Not Prematurely Conclude |
 |---|---|---|
-| Redis báo checksum RDB sai | Byte trong snapshot không khớp checksum | Không tự biết nguyên nhân do disk, copy lỗi hay can thiệp |
-| Redis báo unexpected EOF ở AOF | AOF bị cắt, có thể ở phần đuôi sau crash | Không mặc định mọi dữ liệu đều mất |
-| Redis báo cannot open dump file | Quyền, đường dẫn, mount, thiếu file | Không chứng minh nội dung tệp lỗi |
-| Redis không ghi AOF mới được | Disk full, read-only filesystem, permission | Không tự suy AOF cũ đã hỏng |
-| Redis khởi động với dữ liệu cũ | Snapshot/AOF cũ, cấu hình khác, replica lag | Có thể không liên quan corruption |
-| Redis 7+ báo manifest/segment AOF thiếu | Bộ multipart AOF không đủ tệp hoặc đường dẫn sai | Không chỉ “sửa một file appendonly.aof” |
-| `redis-check-rdb` báo lỗi khi mở file | Phiên bản công cụ không tương thích, file sai hoặc byte hỏng | Phải đối chiếu header/version/log |
-| Key mất sau restart | TTL hết hạn, eviction, sai database, failover mất write | Không thể khẳng định RDB/AOF corruption |
-| `BGSAVE` fail | Fork/memory/disk/quyền/IO | Không phải bằng chứng RDB đang load lỗi |
-| Replica có dữ liệu khác primary | Replication lag/failover/config khác | Không thể giải thích chỉ bằng checksum |
+| Redis reports RDB checksum mismatch | Snapshot bytes do not match checksum | Cause unknown yet (disk, bad copy, tampering) |
+| Redis reports unexpected EOF in AOF | AOF truncated, possibly at tail after crash | Do not assume all data is lost |
+| Redis reports cannot open dump file | Permissions, path, mount, missing file | Does not prove file contents are corrupt |
+| Redis cannot write new AOF | Disk full, read-only filesystem, permissions | Does not imply old AOF is corrupt |
+| Redis starts with stale data | Old snapshot/AOF, different config, replica lag | May be unrelated to corruption |
+| Redis 7+ reports missing AOF manifest/segment | Multi-part AOF missing files or wrong path | Not fixed by "editing one appendonly.aof" |
+| `redis-check-rdb` errors opening file | Incompatible tool version, wrong file, or bad bytes | Cross-check headers/version/logs |
+| Keys missing after restart | TTL expired, eviction, wrong DB, failover loss | Cannot automatically assert RDB/AOF corruption |
+| `BGSAVE` fails | Fork/memory/disk/permissions/IO | Not proof the existing loaded RDB is corrupt |
+| Replica differs from primary | Replication lag/failover/different config | Cannot explain via checksums alone |
 
-**Nguyên tắc chẩn đoán:** thu thập **thông báo lỗi chính xác**, tên tệp, mốc thời gian, version, cấu hình và trạng thái filesystem. Chỉ sau đó mới chọn công cụ kiểm tra.
+**Diagnostic principle:** capture **exact error messages**, filenames, timestamps, versions, config, and filesystem state first. Only then pick inspection tools.
 
-### 2.1. RDB và AOF có tính chất sự cố khác nhau
+### 2.1. RDB and AOF Have Different Failure Characteristics
 
-RDB là snapshot một thời điểm: nếu snapshot duy nhất hỏng, có thể phải phục hồi từ snapshot/backup khác hoặc một nguồn có dữ liệu đủ mới.
+RDB is a point-in-time snapshot: if the sole snapshot is corrupted, you may need another snapshot/backup or a sufficiently recent external source.
 
-AOF là chuỗi thay đổi dữ liệu: một phần đuôi bị cắt khi crash có thể được xử lý theo chính sách tải AOF và công cụ kiểm tra, nhưng **mất một đoạn giữa, thiếu segment hoặc lỗi byte nghiêm trọng** có thể ảnh hưởng nhiều lệnh sau đó. Không có bảo đảm rằng một thao tác `--fix` sẽ khôi phục được tất cả lệnh ghi.
+AOF is a sequence of changes: a truncated tail from a crash may be handled per AOF load policies and checker tools, yet **mid-file gaps, missing segments, or severe byte corruption** can break many subsequent commands. There is zero guarantee `--fix` recovers all writes.
 
-### 2.2. Đảm bảo khôi phục khác với đảm bảo đã nhận ghi
+### 2.2. Recovery Assurance Differs from Write Acknowledgement
 
-Một `SET`, `EXEC` hoặc `EVAL` trả thành công xác nhận thao tác ở Redis tại thời điểm xử lý, **không mặc định** cho biết write đã fsync vào đĩa hoặc đã được mọi replica áp dụng.
+A successful `SET`, `EXEC`, or `EVAL` confirms Redis processed the operation at that moment; it **does not automatically** indicate the write fsynced to disk or applied to every replica.
 
-- RDB phụ thuộc lịch snapshot.
-- AOF phụ thuộc `appendfsync` và các cơ chế buffering/fdatasync.
-- Replication thường bất đồng bộ; primary failover có thể có cửa sổ mất write.
-- Backup có thời điểm tạo và retention, có thể cũ hơn dữ liệu vừa phục vụ.
+- RDB depends on snapshot schedules.
+- AOF depends on `appendfsync` and buffering/fdatasync mechanics.
+- Replication is typically async; primary failover carries a write-loss window.
+- Backups have capture times and retention, potentially older than recent traffic.
 
-Do đó trước khi “sửa” file phải biết **RPO** (*Recovery Point Objective*: mức mất dữ liệu theo thời gian chấp nhận) và **RTO** (*Recovery Time Objective*: thời gian khôi phục chấp nhận). Một tệp có thể đọc được sau sửa chưa chắc đáp ứng RPO hay invariant nghiệp vụ.
+Hence before "fixing" files, establish **RPO** (*Recovery Point Objective*: acceptable time window of data loss) and **RTO** (*Recovery Time Objective*: acceptable recovery time). A file readable after repair might still violate RPO or business invariants.
 
-## 3. Nhận diện các loại tệp persistence
+## 3. Identifying Persistence File Types
 
-### 3.1. RDB snapshot
+### 3.1. RDB Snapshot
 
-Một cấu hình điển hình:
+Typical configuration:
 
 ~~~text
 dir /var/lib/redis
@@ -84,25 +84,25 @@ save 900 1
 rdbchecksum yes
 ~~~
 
-Các dòng trên chỉ là **ví dụ cấu hình**, không được sửa vào Redis production khi không có kế hoạch. `dir` xác định thư mục lưu trữ, `dbfilename` là tên tệp snapshot và `rdbchecksum` liên quan tới kiểm tra checksum khi tính năng đó được bật.
+These lines are **example configs**; never edit production Redis without a plan. `dir` sets the storage directory, `dbfilename` names the snapshot file, and `rdbchecksum` enables checksum validation when turned on.
 
-RDB có header/metadata định dạng theo version, nội dung dữ liệu và có thể có checksum. `redis-check-rdb` có thể phân tích định dạng để phát hiện nhiều kiểu lỗi, nhưng **không phải công cụ phục hồi tự động mọi RDB bị hỏng**.
+RDB carries versioned headers/metadata, data contents, and optional checksums. `redis-check-rdb` can parse the format to flag many errors, yet **it is not a magic repair tool for corrupted RDBs**.
 
-### 3.2. AOF truyền thống: một tệp append-only
+### 3.2. Legacy AOF: Single Append-Only File
 
-Trong cách tổ chức AOF cũ, thường thấy tệp như:
+In older AOF layouts, you typically find:
 
 ~~~text
 /var/lib/redis/appendonly.aof
 ~~~
 
-Nội dung AOF mang ngữ nghĩa các lệnh ghi trong định dạng protocol phù hợp. Khi crash xảy ra ở cuối một bản ghi, có thể có **đuôi chưa hoàn chỉnh**. Tùy cấu hình và phiên bản, Redis có thể xử lý/truncate phần đuôi trong lúc nạp hoặc từ chối khởi động.
+AOF encodes mutating commands in a protocol-compatible format. When a crash hits mid-record, an **incomplete tail** can remain. Depending on config and version, Redis may truncate/ignore the tail during load or refuse startup.
 
-Không mở và sửa AOF bằng editor thông thường để “xóa dòng cuối” vì định dạng có **độ dài byte của tham số**, không đơn giản là văn bản mỗi dòng một lệnh.
+Never open and edit AOF in a text editor to "delete the last line", because the format embeds **byte lengths for arguments**, not plain line-per-command text.
 
-### 3.3. Multipart AOF (Redis 7+ và các bản phân phối hỗ trợ)
+### 3.3. Multi-Part AOF (Redis 7+ and Supporting Distributions)
 
-Trong Redis 7 trở lên, AOF có thể được tổ chức thành nhiều tệp trong một thư mục do cấu hình `appenddirname` xác định. Một hình thức thường gặp:
+In Redis 7 and later, AOF can span multiple files inside a directory set by `appenddirname`. Common structure:
 
 ~~~text
 /var/lib/redis/
@@ -110,52 +110,52 @@ Trong Redis 7 trở lên, AOF có thể được tổ chức thành nhiều tệ
     ├── appendonly.aof.manifest
     ├── appendonly.aof.1.base.rdb
     ├── appendonly.aof.1.incr.aof
-    └── ... các segment do Redis quản lý
+    └── ... Redis-managed segments
 ~~~
 
-Tên cụ thể phụ thuộc cấu hình, phiên bản và lịch sử rewrite. **Không suy ra tệp gốc luôn tên giống ví dụ**.
+Exact names depend on config, version, and rewrite history. **Do not assume live files always match the exact example names.**
 
-- **Manifest** mô tả các file AOF thuộc tập dữ liệu hiện tại và vai trò/thứ tự của chúng.
-- **Base file** có thể là RDB preamble hoặc dạng AOF tùy cách rewrite/config.
-- **Incremental file** chứa các thay đổi sau mốc base, có thể có nhiều segment.
-- Rewrite AOF có thể tạo file mới, chuyển manifest và dọn file cũ sau khi hoàn tất.
+- **Manifest** lists AOF files belonging to the current dataset along with roles and order.
+- **Base file** may be an RDB preamble or AOF format depending on rewrite/config.
+- **Incremental file** records mutations since the base checkpoint, potentially across multiple segments.
+- AOF rewrite can create fresh files, swap the manifest, and prune old files upon completion.
 
-Với multipart AOF, **không được chép một segment đơn lẻ rồi coi đó là backup hoàn chỉnh**, không tự đổi tên/xóa file dựa trên số thứ tự và không đưa `redis-check-aof --fix` vào file gốc mà chưa xác minh cách công cụ của phiên bản đó làm việc với manifest/segment.
+With multi-part AOF, **never copy one isolated segment and treat it as a full backup**, never rename/delete files by sequence number, and never run `redis-check-aof --fix` on originals without checking how that version's tool handles manifests/segments.
 
-### 3.4. Khi cùng bật RDB và AOF
+### 3.4. When Both RDB and AOF Are Enabled
 
-Nếu Redis được cấu hình sử dụng AOF, lúc startup Redis thường ưu tiên nạp dữ liệu phục hồi từ AOF theo cơ chế/version thích hợp, thay vì mặc định chọn `dump.rdb` chỉ vì snapshot đó có mặt.
+If Redis is configured to use AOF, on startup Redis typically prioritizes loading recovery data from AOF per version rules, rather than defaulting to `dump.rdb` merely because it exists.
 
-Điều này quan trọng: **một dump.rdb hợp lệ không chứng minh server có thể khởi động khi AOF được bật và hỏng**. Ngược lại, tệp AOF trong thư mục có thể không phải nguồn đang được server cấu hình dùng.
+Crucially: **a healthy `dump.rdb` does not guarantee the server starts if AOF is enabled and corrupt**. Conversely, an AOF file sitting in the directory might not be the source currently configured on the server.
 
-Không “chữa cháy” bằng cách tắt AOF hoặc đổi `appendonly no` rồi start dữ liệu cũ mà chưa xác định **mất bao nhiêu write** và ảnh hưởng invariant.
+Never "band-aid" by disabling AOF (`appendonly no`) to boot old data without quantifying **how many writes are lost** and checking invariant impacts.
 
-## 4. Thu thập chứng cứ trước khi sửa bất cứ tệp nào
+## 4. Gathering Evidence Before Modifying Any File
 
-### 4.1. Thông tin cơ bản cần ghi nhận
+### 4.1. Baseline Details to Record
 
-Một phiếu sự cố nên có:
+An incident ticket should capture:
 
-| Trường | Ví dụ / cách thu thập | Mục đích |
+| Field | Example / Collection Method | Purpose |
 |---|---|---|
-| Incident ID | `redis-persist-incident-2026-001` | Liên kết log, quyết định, bản sao |
-| Redis version/build | `INFO server` hoặc binary/version đã xác minh | Dùng công cụ tương thích |
-| Mode/topology | Standalone/primary/replica/Cluster | Chọn nguồn restore, tránh tác động sai node |
-| Đường dẫn cấu hình | `dir`, `dbfilename`, `appendfilename`, `appenddirname` | Xác định file thật đang được dùng |
-| Persistence mode | RDB, AOF hoặc cả hai | Chọn phương pháp kiểm tra |
-| Log lỗi đầu tiên | Message, timestamp, file/offset nếu có | Khoanh vùng vị trí hỏng |
-| File metadata | Size, modified time, owner, mount | Phân biệt truncation/quyền |
-| Filesystem health | Free space, read-only, I/O error | Tránh sửa file khi hardware vẫn lỗi |
-| Backup gần nhất | Timestamp, integrity và restore test | Lựa chọn khôi phục an toàn |
-| Replica state | Lag, có đủ dữ liệu hay không | Nguồn thay thế tiềm năng |
-| RPO/RTO | Yêu cầu từ vận hành/nghiệp vụ | Quyết định dùng backup hay repair |
-| Bản sao phục vụ điều tra | Vị trí, SHA-256, quyền truy cập | Bảo toàn chứng cứ |
+| Incident ID | `redis-persist-incident-2026-001` | Link logs, decisions, copies |
+| Redis version/build | `INFO server` or verified binary/version | Use compatible tooling |
+| Mode/topology | Standalone/primary/replica/Cluster | Pick restore source, avoid touching wrong node |
+| Config paths | `dir`, `dbfilename`, `appendfilename`, `appenddirname` | Locate exact live files |
+| Persistence mode | RDB, AOF, or both | Choose inspection method |
+| First error log | Message, timestamp, file/offset if shown | Pinpoint corruption location |
+| File metadata | Size, modified time, owner, mount | Separate truncation vs. permissions |
+| Filesystem health | Free space, read-only, I/O errors | Avoid fixing files atop failing hardware |
+| Latest backup | Timestamp, integrity, restore tests | Safe recovery option |
+| Replica state | Lag, whether data is intact | Potential alternative source |
+| RPO/RTO | Ops/business targets | Decide backup restore vs. repair |
+| Investigation copy | Location, SHA-256, access rights | Preserve evidence |
 
-Không dán các giá trị secret, private data hoặc đường dẫn chứa credential vào ticket hay chat công khai.
+Never paste secrets, private user data, or credentialed URLs into public tickets or chats.
 
-### 4.2. Nếu Redis còn chạy
+### 4.2. If Redis Is Still Running
 
-Với tài khoản có quyền và việc đọc không gây tải quá mức, có thể lấy:
+With authorized credentials and ensuring reads won't overload the server, gather:
 
 ~~~redis
 INFO server
@@ -173,143 +173,142 @@ CONFIG GET rdbchecksum
 LASTSAVE
 ~~~
 
-Cần diễn giải:
+Interpretation notes:
 
-- `INFO persistence` có các trường về trạng thái `rdb_last_bgsave_status`, `rdb_last_save_time`, `aof_enabled`, `aof_last_write_status`, `aof_last_bgrewrite_status` hoặc những trường tương ứng theo version.
-- `INFO replication` giúp xác định primary/replica và trạng thái liên kết, **không phải một phép kiểm tra integrity của file**.
-- `LASTSAVE` cho thời điểm snapshot cuối đã hoàn tất theo Redis, **không chứng minh bản backup độc lập đã kiểm tra đọc được**.
-- `CONFIG GET` có thể bị ACL hạn chế; một lỗi `NOPERM` không có nghĩa Redis bị hỏng.
-- Một số option `appenddirname` hoặc field persistence có thể không tồn tại trên Redis cũ; không suy từ đó là corruption.
-- `INFO persistence` báo `ok` ở một lần save/write không bảo đảm mọi byte trên filesystem sẽ đọc được mãi mãi, nên cần verify trên backup.
+- `INFO persistence` reports fields like `rdb_last_bgsave_status`, `rdb_last_save_time`, `aof_enabled`, `aof_last_write_status`, `aof_last_bgrewrite_status`, or version equivalents.
+- `INFO replication` shows primary/replica roles and link health—**not file integrity**.
+- `LASTSAVE` shows when Redis last completed a snapshot—**not that independent backups are readable**.
+- `CONFIG GET` may be restricted by ACLs; `NOPERM` does not mean Redis is broken.
+- Options like `appenddirname` or newer persistence fields may be absent on older Redis; do not mistake absence for corruption.
+- `INFO persistence` showing `ok` once does not guarantee every byte on disk stays readable forever; verify backups separately.
 
-**Không dùng `CONFIG SET`, `BGSAVE` hoặc `BGREWRITEAOF` một cách tự phát để thăm dò** khi disk/full, I/O lỗi hoặc đang cần giữ chứng cứ. Những lệnh đó có thể tạo I/O và thay đổi file trên đĩa.
+**Never run `CONFIG SET`, `BGSAVE`, or `BGREWRITEAOF` speculatively to probe** when disks are full, I/O is failing, or evidence must be frozen. Those commands generate I/O and alter files on disk.
 
-### 4.3. Nếu Redis không khởi động
+### 4.3. If Redis Fails to Start
 
-Khi instance đang down, không thể lấy `INFO` trực tiếp từ chính instance đó. Thu thập qua:
+When the instance is down, `INFO` cannot be queried directly from it. Collect via:
 
-- Log của Redis ở lần startup thất bại.
-- Config file/command-line của tiến trình đã được quản trị.
-- Metadata bản sao volume/container và mount path.
-- Thông tin binary/version từ môi trường triển khai.
-- Lịch backup/monitoring trước thời điểm lỗi.
-- Replica/primary khác **nếu được phép**, không nhầm với node đang lỗi.
+- Redis logs from the failed startup.
+- Managed process config files/CLI arguments.
+- Volume/container metadata and mount paths.
+- Binary/version info from deployment manifests.
+- Backup/monitoring records prior to the incident.
+- Peer replica/primary **if authorized**, never confusing them with the failing node.
 
-Không tự khởi động nhiều instance Redis trên **cùng một thư mục dữ liệu đang được tiến trình khác dùng**. Những tiến trình đó có thể ghi đè, rewrite hoặc làm thay đổi trạng thái file trong lúc điều tra.
+Never start a second Redis instance against **the exact same data directory still used by another process**. Concurrent processes can overwrite, rewrite, or corrupt file state during investigation.
 
-### 4.4. Khung thời gian điều tra
+### 4.4. Investigation Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện startup/persistence error"] --> B["Chặn thao tác có thể thay đổi file gốc"]
-    B --> C["Lưu log, config, metadata và mức ảnh hưởng"]
-    C --> D["Xác định node, RDB/AOF, file set"]
-    D --> E["Sao chép toàn bộ dataset/manifest/segment"]
-    E --> F["Kiểm chứng checksum và bản sao"]
-    F --> G["Chạy công cụ check trên copy offline"]
-    G --> H{"Có backup/replica tốt phù hợp RPO?"}
-    H -- "Có" --> I["Restore vào môi trường cô lập và validate"]
-    H -- "Không" --> J["Xét sửa copy AOF có điều kiện và đối soát"]
-    I --> K["Chạy tiêu chí nghiệm thu dữ liệu/ứng dụng"]
+    A["Detect startup/persistence error"] --> B["Block operations that could alter original files"]
+    B --> C["Preserve logs, config, metadata, and impact scope"]
+    C --> D["Identify node, RDB/AOF, file set"]
+    D --> E["Copy entire dataset/manifest/segments"]
+    E --> F["Verify checksums and copies"]
+    F --> G["Run checker tools on offline copy"]
+    G --> H{"Good backup/replica meets RPO?"}
+    H -- "Yes" --> I["Restore to isolated environment and validate"]
+    H -- "No" --> J["Consider conditional AOF copy repair and reconciliation"]
+    I --> K["Run data/application acceptance criteria"]
     J --> K
-    K --> L["Quyết định cutover theo runbook"]
+    K --> L["Decide cutover per runbook"]
 ~~~
 
-Mục đích là **không sửa tệp gốc trước khi biết nguyên nhân** và luôn có đường rollback. Nếu ổ đĩa đang có I/O errors, cần thực hiện imaging/thu thập bản sao bằng công cụ hạ tầng phù hợp, hạn chế hoạt động trên thiết bị lỗi.
+The goal is **never modifying original files before knowing the root cause** while preserving rollback options. If a disk shows hardware I/O errors, perform block imaging/copying with appropriate infrastructure tools, minimizing reads on failing media.
 
-## 5. Quy trình tạo bản sao offline để kiểm tra
+## 5. Procedure for Creating Offline Inspection Copies
 
-### 5.1. Nguyên tắc bất biến
+### 5.1. Invariant Principles
 
-**Bước 1 — Xác định nguồn:** đường dẫn RDB/AOF thật, bao gồm manifest và mọi segment liên quan đối với multipart AOF.
+**Step 1 — Identify sources:** actual RDB/AOF paths, including the manifest and all related segments for multi-part AOF.
 
-**Bước 2 — Ngừng writer trên nguồn dùng làm bản sao:** dừng tiến trình Redis sau khi đã đánh giá impact, hoặc dùng snapshot storage nhất quán theo công cụ của hạ tầng. Không copy từng tệp multipart AOF rải rác trong lúc Redis đang rewrite rồi coi tập đó là snapshot nguyên tử.
+**Step 2 — Stop writers on the copy source:** shut down the Redis process after assessing impact, or take a consistent storage snapshot using infrastructure tools. Never copy individual multi-part AOF files piecemeal while Redis rewrites and treat the result as an atomic snapshot.
 
-**Bước 3 — Sao chép vào thư mục điều tra riêng:** đặt tên theo incident ID và thời điểm lấy mẫu. Giữ nguyên cấu trúc directory, file name/manifest và metadata phù hợp.
+**Step 3 — Copy to a dedicated investigation directory:** name by incident ID and capture timestamp. Preserve directory structure, filenames/manifests, and metadata.
 
-**Bước 4 — Ghi nhận checksum:** SHA-256 của bản sao và, nếu có thể, nguồn ngay tại thời điểm snapshot. Hash giúp phát hiện bản sao bị thay đổi sau đó; **một checksum mới không tự chứng minh tệp hợp lệ với Redis**.
+**Step 4 — Record checksums:** SHA-256 of the copy and, if possible, the source right at snapshot time. Hashes detect later alterations to the copy; **a fresh checksum does not prove Redis can load the file**.
 
-**Bước 5 — Tách 2 working copy:** một **evidence copy** chỉ đọc, một **repair test copy** dùng để kiểm tra/sửa có kiểm soát.
+**Step 5 — Split into 2 working copies:** one read-only **evidence copy**, and one **repair test copy** for controlled checking/repair experiments.
 
-**Bước 6 — Không đưa working copy vào đường dữ liệu live:** bản sao dùng ở thư mục/hệ thống lab khác; không cho Redis production tự động mount và rewrite nó.
+**Step 6 — Keep working copies out of live data paths:** store them in separate lab directories/hosts; never let production Redis mount and rewrite them.
 
-### 5.2. Ví dụ ghi hash trên Linux và Windows
+### 5.2. Examples Recording Hashes on Linux and Windows
 
-Ví dụ Linux khi đã có file copy và được phép truy cập:
+Linux example once files are copied and accessible:
 
 ~~~bash
 sha256sum /safe/redis-incident/evidence/dump.rdb
 sha256sum /safe/redis-incident/evidence/appendonlydir/appendonly.aof.manifest
 ~~~
 
-Ví dụ PowerShell trên Windows:
+PowerShell example on Windows:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath "D:\redis-incident\evidence\dump.rdb"
 ~~~
 
-Chỉ làm khi đường dẫn thật đã được xác nhận. **Không suy đường dẫn production từ ví dụ**; không chạy thao tác `rm`, `mv` hoặc đổi tên file gốc để “thử nhanh”.
+Run only after verifying real paths. **Never infer production paths from examples**; never run `rm`, `mv`, or rename original files for a "quick test".
 
-Hash của mỗi file trong multipart AOF giúp biết file nào được kiểm tra, nhưng phải bảo toàn **cả tập file và manifest**. Một bộ file lấy từ hai thời điểm khác nhau có thể không khớp dù từng file có hash hợp lệ.
+Per-file hashes in multi-part AOF track which files were inspected, yet you must preserve **the entire file set and manifest**. Files taken at two staggered times may mismatch even when each individual file has a clean hash.
 
-### 5.3. Snapshot storage không có nghĩa mọi database đã đồng bộ
+### 5.3. Storage Snapshot Does Not Guarantee Application Sync
 
-Một filesystem snapshot có thể cung cấp hình ảnh ổ đĩa tại một thời điểm, nhưng tính nhất quán ứng dụng/Redis còn phụ thuộc dữ liệu đã được flush, cấu hình persistence và cách chụp volume. Nếu dataset trải nhiều volume, cần snapshot nhất quán **tất cả volume liên quan**.
+A filesystem snapshot provides a point-in-time disk image, yet Redis/app consistency still depends on flushed buffers, persistence settings, and how volumes were captured. If a dataset spans multiple volumes, take a consistent snapshot across **all related volumes**.
 
-Không coi snapshot VM đang có Redis ghi mạnh vào nhiều file là backup chắc chắn restore được nếu chưa thực hiện **restore test**.
+Never assume a VM snapshot of a busy Redis writing across multiple files is restorable without executing a **restore test**.
 
-## 6. Công cụ redis-check-rdb: kiểm tra snapshot RDB
+## 6. redis-check-rdb: Inspecting RDB Snapshots
 
-### 6.1. Mục đích và điều kiện sử dụng
+### 6.1. Purpose and Usage Conditions
 
-`redis-check-rdb` là công cụ kiểm tra cấu trúc/khả năng đọc của tệp RDB trong những bản Redis có cung cấp utility tương ứng. Nó có thể phát hiện lỗi định dạng, dữ liệu bị cắt và checksum khi RDB có checksum thích hợp.
+`redis-check-rdb` checks structural integrity/readability of RDB files in Redis distributions supplying the utility. It detects format errors, truncated data, and checksum mismatches when RDB includes checksums.
 
-Dùng công cụ **cùng phiên bản Redis hoặc một phiên bản được xác nhận tương thích với file**. Nếu lấy Redis checker quá cũ để đọc RDB format mới, checker có thể từ chối format mặc dù tệp không bị hỏng.
+Use the tool from **the same Redis version or one verified compatible with the file**. Running an overly old checker on a newer RDB format can reject the file even when uncorrupted.
 
-Cách gọi thông dụng:
+Standard invocation:
 
 ~~~bash
 redis-check-rdb /safe/redis-incident/evidence/dump.rdb
 ~~~
 
-Đây là thao tác **kiểm tra**, không phải công cụ bảo đảm có thể sửa mọi dữ liệu hỏng. Trên một số môi trường, `redis-check-rdb` có thể là binary riêng hoặc được phân phối cùng Redis tooling; tên/path cài đặt phụ thuộc gói.
+This is an **inspection** tool, not a utility guaranteeing repairs for corrupted RDBs. Depending on packaging, `redis-check-rdb` may be a standalone binary or bundled with Redis tools; exact names/paths depend on the package.
 
-### 6.2. Diễn giải kết quả
+### 6.2. Interpreting Results
 
-Một kết quả check hợp lệ có thể cho biết checker đọc được cấu trúc RDB đến cuối và không phát hiện lỗi theo các phép kiểm tra được thực hiện. Điều đó **không bảo đảm**:
+A clean check result indicates the checker parsed the RDB structure to the end without finding errors within its checks. That **does not guarantee**:
 
-- Snapshot đủ mới theo RPO.
-- Mọi business invariant còn đúng.
-- Redis application sẽ không gặp lỗi do schema/kiểu dữ liệu.
-- Phần đĩa/volume live vẫn khỏe sau khi kiểm tra bản copy.
-- RDB khôi phục đúng với các module/extension không có trên server đích.
-- Mọi byte là dữ liệu “đúng nghiệp vụ” thay vì đã bị ghi sai trước lúc snapshot.
+- The snapshot is fresh enough for RPO.
+- All business invariants hold.
+- Redis applications won't hit schema/data-type issues.
+- The live disk/volume is healthy after checking the copy.
+- RDB restores cleanly if modules/extensions are absent on the target server.
+- Every byte represents "valid business data" rather than bugs persisted prior to snapshot.
 
-Nếu checker báo lỗi, thu lại **toàn bộ error output và offset** (nếu có), không tự sửa byte bằng editor. So sánh với log Redis và bản backup khác để xác định có phải lỗi file thật hay mismatch phiên bản/tool.
+If the checker reports errors, capture **full error output and offsets** (if shown)—never hand-edit bytes in an editor. Compare against Redis logs and other backups to separate real file corruption from tool/version mismatches.
 
-### 6.3. Khi RDB bị hỏng thì sửa bằng gì?
+### 6.3. How to Recover When RDB Is Corrupt
 
-Thông thường ưu tiên:
+Standard priority order:
 
-1. Tìm **backup/snapshot RDB hợp lệ** và thử restore trong môi trường cô lập.
-2. Nếu có **replica hoặc nguồn dữ liệu khác** đủ mới, đánh giá có thể lấy snapshot an toàn từ đó.
-3. Nếu Redis còn chạy và dataset trong RAM vẫn đúng, cân nhắc phương án tạo snapshot mới theo runbook được phê duyệt sau khi đã bảo toàn chứng cứ và xử lý lỗi storage.
-4. Nếu không có nguồn tốt, thực hiện điều tra phục hồi chuyên sâu và đánh giá mất dữ liệu; **không coi redis-check-rdb là một tùy chọn --fix tương đương redis-check-aof**.
+1. Locate a **valid RDB backup/snapshot** and test restoring it in an isolated environment.
+2. If an eligible **replica or other source** has fresh data, evaluate taking a safe snapshot from it.
+3. If Redis is still running and RAM state is accurate, consider creating a fresh snapshot per approved runbooks after preserving evidence and fixing storage errors.
+4. If no good source exists, perform specialized recovery forensics and assess data loss; **do not assume `redis-check-rdb` has a `--fix` option like `redis-check-aof`**.
 
-Không ghi đè `dump.rdb` trên đĩa lỗi bằng bản mới khi chưa hiểu tại sao lần ghi trước bị hỏng. Sửa hoặc thay hardware/filesystem/permissions trước khi đưa dữ liệu khôi phục vào phục vụ.
+Never overwrite `dump.rdb` on a failing drive without understanding why the previous write corrupted. Fix or replace hardware/filesystems/permissions before serving restored data.
 
-### 6.4. RDB checksum và giới hạn
+### 6.4. RDB Checksum and Limits
 
-RDB có thể dùng checksum (ví dụ theo cấu hình `rdbchecksum yes`) để phát hiện thay đổi byte ngoài dự kiến. Checksum hỗ trợ xác minh toàn vẹn **ở mức file**, nhưng không phải chữ ký số xác thực nguồn hay bằng chứng chống can thiệp có chủ đích.
+RDB can include checksums (e.g., via `rdbchecksum yes`) to catch unexpected byte changes. Checksums verify **file-level** integrity, not cryptographic authenticity or tamper resistance.
 
-Nếu chức năng checksum bị tắt hoặc bản format khác không có trường tương ứng, checker vẫn có các bước kiểm tra định dạng nhưng sẽ không có cùng khả năng phát hiện mọi lỗi bit. Không tắt checksum production chỉ để vượt một lỗi đọc snapshot.
+If checksums are disabled or an older format lacks them, the checker still validates structure yet lacks equal bit-error detection. Never disable production checksums just to bypass a snapshot read failure.
 
+## 7. Inspecting AOF with redis-check-aof
 
-## 7. Kiểm tra AOF bằng redis-check-aof
+### 7.1. Not a Plain Text Log File
 
-### 7.1. Định dạng không phải file log văn bản thông thường
-
-AOF lưu các thao tác ghi theo một định dạng Redis có thể tải lại; trong một số trường hợp nó chứa nội dung kiểu RESP. Ví dụ mô tả dễ đọc của một lệnh:
+AOF stores write operations in a format Redis can reload; in command sections it uses RESP-like encoding. Readable illustration of one command:
 
 ~~~text
 *3
@@ -321,61 +320,61 @@ $5
 hello
 ~~~
 
-File thực dùng CRLF và những trường độ dài byte; không được mở AOF trong editor rồi tùy tiện xóa “một dòng” vì có thể phá định dạng. Ngoài ra, AOF base của Redis hiện đại có thể dùng **RDB preamble** và AOF có thể được tổ chức thành nhiều segment.
+Real files use CRLF and byte-length prefixes; never open AOF in a text editor and delete "a line" casually, as that breaks framing. Furthermore, modern Redis AOF bases may use **RDB preambles** and span multiple segments.
 
-### 7.2. Kiểm tra AOF một file trên bản sao
+### 7.2. Checking Single-File AOF on a Copy
 
 ~~~bash
 redis-check-aof /safe/redis-incident/evidence/appendonly.aof
 ~~~
 
-Cú pháp trên là cách sử dụng phổ biến đối với AOF truyền thống. Trước khi chạy, cần chắc chắn:
+This syntax is standard for legacy single-file AOF. Before running, ensure:
 
-1. File đó là **bản sao offline** tách khỏi Redis đang ghi.
-2. Binary checker tương thích với version/format.
-3. Có đủ quyền đọc, không cần thay permissions tệp gốc.
-4. Lưu stdout, stderr, return code và file path trong incident report.
-5. Không suy “file không lỗi” thành “đã khôi phục đủ data nghiệp vụ”.
+1. The file is an **offline copy** isolated from live Redis writes.
+2. The checker binary matches the version/format.
+3. Read permissions exist without altering original file permissions.
+4. Stdout, stderr, exit code, and file path are saved in the incident report.
+5. Never equate "checker found no syntax errors" with "all business data recovered".
 
-Với **multipart AOF**, phải đối chiếu cách checker phiên bản đó xử lý manifest và file thành phần. Kiểm tra ngẫu nhiên một incremental segment rồi kết luận toàn bộ dataset hợp lệ là sai.
+For **multi-part AOF**, verify how that version's checker handles manifests and component files. Checking one random incremental segment and concluding the whole dataset is valid is wrong.
 
-### 7.3. Tìm cú pháp đúng theo phiên bản
+### 7.3. Finding Exact Syntax by Version
 
-Có thể thử cách xem usage trên môi trường lab/được cấp phép:
+Inspect usage in an authorized/lab environment:
 
 ~~~bash
 redis-check-aof --help
 redis-check-rdb --help
 ~~~
 
-Nếu binary không hỗ trợ tùy chọn help như trên, tham khảo hướng dẫn của đúng build. Cú pháp, những tùy chọn fix, RDB preamble và cách kiểm tra multi-part AOF có thể thay đổi theo phiên bản; không sao chép một ví dụ cũ để dùng lên production.
+If the binary lacks help flags like above, consult documentation for that exact build. Syntax, fix flags, RDB preambles, and multi-part AOF handling vary across versions; never copy an outdated command example straight into production.
 
-### 7.4. Đuôi bị cắt khác corruption phần thân
+### 7.4. Truncated Tail vs. Mid-File Corruption
 
-- **Đuôi AOF chưa hoàn chỉnh:** Redis crash trong lúc append một lệnh. Có thể bỏ phần cuối chưa hoàn chỉnh theo cơ chế được hỗ trợ, nhưng vẫn mất write.
-- **Hỏng ở giữa file:** lỗi byte/định dạng xuất hiện trước nhiều write hợp lệ. Truncate tại vị trí lỗi có thể bỏ **rất nhiều thay đổi sau đó**.
-- **Thiếu segment/manifest:** AOF multipart không thể đọc như một file độc lập dù những segment còn lại không có lỗi parser.
+- **Incomplete AOF tail:** Redis crashed while appending a command. Supported mechanisms can drop the incomplete tail, still losing trailing writes.
+- **Mid-file corruption:** byte/format errors appear ahead of many valid writes. Truncating at the error offset can discard **massive amounts of subsequent changes**.
+- **Missing segment/manifest:** multi-part AOF cannot be read standalone even if surviving segments parse cleanly.
 
-Cần phân biệt ba trường hợp trước khi quyết định can thiệp, vì mức độ dữ liệu có nguy cơ mất khác nhau.
+Distinguish all three cases before intervening, because data-loss exposure differs drastically.
 
-## 8. redis-check-aof --fix: thao tác có khả năng mất write
+## 8. redis-check-aof --fix: An Operation That Can Lose Writes
 
-### 8.1. --fix không tự phục hồi mọi dữ liệu
+### 8.1. --fix Does Not Magically Recover Lost Data
 
-Trong phiên bản hỗ trợ, `redis-check-aof --fix` có thể thay đổi file nhằm tạo dạng AOF có thể đọc lại, ví dụ loại bỏ phần cuối lỗi. Nó **không** tái tạo các lệnh bị mất.
+In supported versions, `redis-check-aof --fix` can alter a file to produce a loadable AOF—for instance, truncating a malformed tail. It **does not** reconstruct missing commands.
 
-Rủi ro:
+Risks:
 
-- Loại bỏ các write sau điểm lỗi.
-- Làm state Redis lệch với database, broker hoặc các replica.
-- Mất bằng chứng forensic nếu chạy trên file gốc.
-- Phá mối quan hệ manifest/segment nếu dùng không đúng cách trên multipart AOF.
+- Discards writes past the error offset.
+- Leaves Redis state out of sync with databases, brokers, or replicas.
+- Destroys forensic evidence if run on the original file.
+- Breaks manifest/segment relationships if misused on multi-part AOF.
 
-**Luôn giữ evidence copy chỉ đọc. Chỉ thử sửa một working copy riêng** sau khi có quyết định theo RPO, phê duyệt vận hành và xác định không có nguồn backup/replica tốt hơn.
+**Always retain a read-only evidence copy. Only test repairs on a separate working copy** after RPO review, operational approval, and confirming no better backup/replica exists.
 
-### 8.2. Quy trình mẫu trên AOF truyền thống
+### 8.2. Sample Workflow on Legacy AOF
 
-Các lệnh chỉ minh họa trên một bản sao đã xác minh đường dẫn; cú pháp chính xác phải đối chiếu binary/version:
+Commands below illustrate steps on a verified copy path; verify exact syntax against your binary/version:
 
 ~~~bash
 redis-check-aof /safe/redis-incident/working/appendonly.aof
@@ -383,45 +382,45 @@ redis-check-aof --fix /safe/redis-incident/working/appendonly.aof
 redis-check-aof /safe/redis-incident/working/appendonly.aof
 ~~~
 
-Không dùng `yes | redis-check-aof --fix` để tự động đồng ý thay đổi dữ liệu. Một công cụ có thể hỏi xác nhận; trước khi trả lời phải biết file nào sẽ thay đổi và phần nội dung nào có thể bị bỏ.
+Never pipe `yes | redis-check-aof --fix` to auto-confirm data loss. The tool may prompt for confirmation; before answering, know which file changes and what content will be dropped.
 
-Trình tự kiểm soát:
+Controlled sequence:
 
-1. Thu thập log/checksum và đóng băng evidence.
-2. Tạo working copy và ghi hash ban đầu.
-3. Chạy check trước khi sửa, ghi offset lỗi.
-4. Ước lượng phần dữ liệu sẽ mất hoặc chưa phục hồi.
-5. Phê duyệt fix, chỉ chạy trên working copy.
-6. Chạy checker lại.
-7. Khởi động Redis **test cô lập** với working copy.
-8. Đối chiếu key, key type, TTL, Streams và dữ liệu bên ngoài.
-9. Chỉ cutover khi restore test và RPO/RTO đạt yêu cầu.
+1. Collect logs/checksums and freeze evidence.
+2. Create a working copy and record initial hash.
+3. Run check before fixing; note error offset.
+4. Estimate data that will be lost or unrecovered.
+5. Approve fix; run strictly on working copy.
+6. Re-run checker.
+7. Start an **isolated test** Redis with the working copy.
+8. Verify keys, key types, TTLs, Streams, and external data.
+9. Cut over only when restore tests and RPO/RTO pass.
 
-### 8.3. Khi file hợp lệ sau sửa nhưng business sai
+### 8.3. When File Parses Cleanly After Fix Yet Business State Is Wrong
 
 ~~~text
 10:00 - SET order:42:status pending
 10:01 - DECR product:9:stock
 10:02 - SET order:42:status paid
 10:03 - XADD stream:order-events ...
-10:04 - Host crash khi append
+10:04 - Host crashes mid-append
 ~~~
 
-Nếu công cụ cắt AOF đến một offset trước các ghi quan trọng, Redis có thể khởi động nhưng thiếu trạng thái đơn hàng hoặc event. Dù parser báo PASS, dữ liệu đã phục hồi **không tự thỏa** bất biến tồn kho và thanh toán.
+If the tool truncates AOF to an offset before critical writes, Redis boots cleanly yet lacks the order status or event. Even with parser PASS, recovered data **violates** inventory and payment invariants.
 
-Cần đối soát orderId/transactionId với nguồn sự thật. Nếu Redis là cache có thể tái dựng, cân nhắc rebuild; nếu Redis đang chứa event/job duy nhất, phải đánh giá mất dữ liệu nghiêm trọng.
+Reconcile `orderId`/`transactionId` against authoritative sources. If Redis is a rebuildable cache, prefer rebuilding; if Redis holds unique events/jobs, treat this as severe data loss.
 
 ### 8.4. aof-load-truncated
 
-`aof-load-truncated` liên quan cách Redis xử lý **AOF bị cắt cụt** khi tải trong những tình huống được hỗ trợ. Tùy version/config, Redis có thể chấp nhận phần AOF hợp lệ và bỏ phần đuôi thay vì từ chối startup.
+`aof-load-truncated` governs how Redis handles **truncated AOFs** during load in supported cases. Depending on version/config, Redis may accept valid leading AOF and drop the incomplete tail instead of failing startup.
 
-Điều đó không có nghĩa “data intact”: các write ở cuối có thể mất. Hơn nữa, không tự coi corruption giữa file hoặc manifest thiếu segment là một tail truncation thông thường.
+That does not mean "data intact": trailing writes can vanish. Furthermore, never treat mid-file corruption or missing manifest segments as ordinary tail truncation.
 
-Không chỉnh tùy chọn này để ép production startup trước khi lưu bản sao và xác định hậu quả dữ liệu. Ngay cả khi Redis tự xử lý đuôi, cần lưu log và reconcile.
+Never toggle this option to force production startup before saving copies and scoping data consequences. Even when Redis auto-handles a truncated tail, keep logs and reconcile.
 
-## 9. Multipart AOF và manifest trong Redis 7+
+## 9. Multi-Part AOF and Manifests in Redis 7+
 
-### 9.1. Nhận diện tập file
+### 9.1. Identifying the File Set
 
 ~~~text
 appendonlydir/
@@ -431,94 +430,94 @@ appendonlydir/
   appendonly.aof.6.incr.aof
 ~~~
 
-Tên chỉ là ví dụ. Manifest mô tả những base/incremental file đang thuộc dataset và thứ tự phù hợp. Không chọn “file số lớn nhất” rồi bỏ phần còn lại.
+Names are examples. The manifest specifies which base/incremental files belong to the dataset and their order. Never pick the "highest-numbered file" and discard the rest.
 
-### 9.2. Những lỗi thường gặp
+### 9.2. Common Errors
 
-| Dấu hiệu | Khả năng nguyên nhân | Bước đầu |
+| Symptom | Possible Cause | First Step |
 |---|---|---|
-| Manifest nhắc file không tồn tại | Copy/backup thiếu hoặc cleanup sai | Tìm lại **cả bộ** nhất quán |
-| Base file `.base.rdb` hỏng | Lỗi RDB hoặc storage | Kiểm tra base với utility phù hợp |
-| `incr.aof` lỗi ở đuôi | Crash lúc append | Phân tích phạm vi dữ liệu có thể mất |
-| File có trên disk nhưng manifest không nhắc | Rewrite, file tạm/cũ | Không tự thêm file vào manifest |
-| Manifest đọc lỗi | Metadata bị cắt hoặc copy giữa lúc rewrite | Giữ evidence, tìm backup |
-| File và manifest khác timestamp | Snapshot không nhất quán | Chụp lại khi có writer quiescence |
+| Manifest references missing file | Incomplete copy/backup or bad cleanup | Locate **the entire consistent set** |
+| `.base.rdb` file corrupt | RDB or storage error | Inspect base with matching utility |
+| `incr.aof` errors at tail | Crash mid-append | Scope potentially lost data |
+| Disk has files absent from manifest | Rewrite, temporary/old files | Do not manually add files to manifest |
+| Manifest unreadable | Truncated metadata or copied mid-rewrite | Preserve evidence, locate backup |
+| Files and manifest have staggered timestamps | Inconsistent snapshot | Re-capture with writer quiescence |
 
-### 9.3. Không sửa manifest tùy tiện
+### 9.3. Do Not Hand-Edit the Manifest
 
-Sửa manifest bằng editor để bỏ một segment thiếu có thể làm Redis replay một lịch sử không đầy đủ. Thêm file khác không nằm trong manifest cũng không tự đúng; thứ tự của những write có thể sai.
+Editing the manifest in an editor to remove a missing segment makes Redis replay an incomplete history. Adding extra files omitted from the manifest is also unsafe; write ordering can break.
 
-Không tự xóa file có hậu tố `old`, `tmp` hoặc số generation nhỏ vì cho rằng không còn dùng. Khi AOF rewrite đang chạy, Redis có thể cần file cũ và mới trong một chu kỳ chuyển đổi.
+Do not delete files suffixed `old`, `tmp`, or having lower generation numbers assuming they are unused. During AOF rewrites, Redis may need both old and new files across the transition cycle.
 
-### 9.4. Khi kiểm tra multi-part AOF
+### 9.4. When Inspecting Multi-Part AOF
 
-Cần ghi rõ:
+Document clearly:
 
-- Phiên bản Redis và checker.
-- `appenddirname`, `appendfilename` và đường dẫn manifest.
-- Tập segment/base của cùng một bản snapshot.
-- Kết quả kiểm tra từng file/tập file theo khả năng utility.
-- Cách Redis cô lập đã load cả bộ từ manifest.
-- Những segment bị mất/không kiểm chứng được và hậu quả RPO.
+- Redis and checker versions.
+- `appenddirname`, `appendfilename`, and manifest path.
+- The set of segments/base from the same snapshot.
+- Inspection results per file/set per utility capabilities.
+- Verification that an isolated Redis loaded the full set via manifest.
+- Missing/unverified segments and RPO consequences.
 
-Không dùng checker một segment như bằng chứng **toàn bộ** multipart AOF tốt.
+Never treat checking one segment as proof the **entire** multi-part AOF is healthy.
 
-## 10. Backup, replica hay sửa copy: lựa chọn khôi phục
+## 10. Backup, Replica, or Copy Repair: Choosing Recovery Paths
 
-| Tình huống | Ưu tiên | Kiểm tra quan trọng |
+| Scenario | Priority | Critical Checks |
 |---|---|---|
-| Backup đủ mới và đã thử restore | Restore backup vào test instance | RPO, integrity, business invariant |
-| Replica còn dữ liệu gần thời điểm lỗi | Đánh giá replica làm nguồn phục hồi | Replication lag, consistency |
-| Redis chỉ là cache hoàn toàn tái dựng được | Rebuild có kiểm soát | Không tồn tại dữ liệu độc nhất |
-| AOF cũ lỗi cuối file | Sửa **working copy** nếu được phê duyệt | Mức mất write và restore test |
-| AOF lỗi giữa file | Tìm backup/replica trước | Truncate có thể mất hàng loạt write |
-| Multipart AOF thiếu segment | Khôi phục nguyên bộ đủ manifest | Không trộn dữ liệu từ hai thời điểm |
-| RDB duy nhất bị hỏng | Backup/dữ liệu từ hệ khác; phục hồi chuyên sâu | `redis-check-rdb` không tự sửa |
-| Không có nguồn tốt và dữ liệu quan trọng | Escalate quyết định phục hồi/mất dữ liệu | Giữ evidence, không overwrite |
+| Fresh restore-tested backup exists | Restore backup into test instance | RPO, integrity, business invariants |
+| Replica holds data near failure time | Evaluate replica as recovery source | Replication lag, consistency |
+| Redis is purely rebuildable cache | Controlled rebuild | Confirm zero unique data resides there |
+| Legacy AOF errors at file tail | Repair **working copy** if approved | Write loss scope and restore test |
+| AOF errors mid-file | Search backups/replicas first | Truncation can drop massive writes |
+| Multi-part AOF missing segment | Restore full set matching manifest | Never mix files from two timestamps |
+| Sole RDB is corrupt | Backups/external sources; specialized forensics | `redis-check-rdb` does not auto-fix |
+| No good source and critical data | Escalate data-loss/recovery decision | Preserve evidence, never overwrite |
 
-### 10.1. Replica không thay thế backup
+### 10.1. Replicas Do Not Replace Backups
 
-Replica có thể nhận update gần đây hơn RDB backup, nhưng cũng có thể:
+A replica may hold fresher updates than an RDB backup, yet can also:
 
-- Chưa nhận write mới do replication bất đồng bộ.
-- Đồng bộ cả lỗi logic/xóa nhầm từ primary.
-- Nằm trong cùng failure domain ổ đĩa/mạng.
-- Không có lịch sử để phục hồi state trước một bug triển khai.
+- Lack newest writes due to async replication.
+- Replicate logic bugs or accidental deletes from primary.
+- Share the same disk/network failure domain.
+- Lack point-in-time history prior to a bad deployment.
 
-Vì vậy cần backup tách biệt, theo phiên bản, kiểm tra định kỳ; không tự promote replica hoặc dùng `REPLICAOF NO ONE` trên production để thử khi chưa có runbook.
+Hence maintain isolated, versioned backups tested periodically; never impulsively promote replicas or run `REPLICAOF NO ONE` in production to test without a runbook.
 
-### 10.2. Cache có thể rebuild nhưng cần kiểm tra phạm vi
+### 10.2. Rebuildable Caches Still Need Scope Checks
 
-Trước khi bỏ persistence hỏng của “Redis cache”, kiểm tra xem Redis có đang giữ **session, counter, Stream, lock, requestId, dữ liệu chưa được ghi vào hệ thống khác** hay không. Đảm bảo nguồn dữ liệu có thẩm quyền còn đủ, hệ thống có thể chịu cold start và có cơ chế warm cache/rate limit.
+Before discarding broken persistence on a "Redis cache", verify Redis does not also store **sessions, counters, Streams, locks, requestIds, or data unpersisted elsewhere**. Confirm authoritative sources are intact, the system tolerates cold starts, and cache warming/rate limits are ready.
 
-Không chạy `FLUSHDB` hoặc `FLUSHALL` chỉ vì tên service có chữ “cache”.
+Never run `FLUSHDB` or `FLUSHALL` merely because the service name includes "cache".
 
-## 11. Restore test trên Redis cô lập
+## 11. Restore Testing on an Isolated Redis
 
-### 11.1. Vì sao check OK chưa phải hoàn tất?
+### 11.1. Why Check OK Is Not the Finish Line
 
-Checker xác minh định dạng theo khả năng. Restore test chứng minh Redis có thể **nạp** dataset và ứng dụng có thể **đọc/diễn giải** các key quan trọng.
+Checkers validate file syntax within their scope. Restore testing proves Redis can **load** the dataset and applications can **read/interpret** critical keys.
 
-Tạo môi trường test với Redis version/module tương thích, RAM/disk đủ, port và volume tách production, ACL/TLS phù hợp, không kết nối nhầm vào cluster live, không chạy side effect (email/payment) khi smoke test.
+Build a test environment with compatible Redis version/modules, sufficient RAM/disk, isolated ports and volumes, proper ACL/TLS, disconnected from live clusters and suppressing external side effects (emails/payments) during smoke tests.
 
-### 11.2. Luồng nghiệm thu
+### 11.2. Acceptance Flow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn backup/copy AOF đã check"] --> B["Khởi động Redis cô lập"]
-    B --> C{"Load thành công?"}
-    C -- "Không" --> D["Giữ log, chọn phương án khác"]
-    C -- "Có" --> E["Smoke test INFO persistence và key"]
-    E --> F["Đối chiếu TTL, Hash/Set/Streams"]
-    F --> G["Đối soát invariant với nguồn sự thật"]
-    G --> H{"Đạt RPO, RTO và business correctness?"}
-    H -- "Không" --> D
-    H -- "Có" --> I["Phê duyệt cutover theo runbook"]
+    A["Select checked backup/AOF copy"] --> B["Start isolated Redis"]
+    B --> C{"Load succeeded?"}
+    C -- "No" --> D["Keep logs, pick alternative path"]
+    C -- "Yes" --> E["Smoke test INFO persistence and keys"]
+    E --> F["Verify TTLs, Hash/Set/Streams"]
+    F --> G["Reconcile invariants with source of truth"]
+    G --> H{"Meets RPO, RTO, and business correctness?"}
+    H -- "No" --> D
+    H -- "Yes" --> I["Approve cutover per runbook"]
 ~~~
 
-### 11.3. Ví dụ kiểm tra dữ liệu
+### 11.3. Sample Data Verification Commands
 
-Chỉ gọi trên **instance test** có key phù hợp:
+Run strictly on an **isolated test instance** holding matching keys:
 
 ~~~redis
 PING
@@ -532,9 +531,9 @@ XLEN app:stream:course-events
 TTL app:cache:lesson:101
 ~~~
 
-`DBSIZE` không chứng minh các key có giá trị đúng. Với Redis Cluster, phải kiểm tra đúng shard/slot, không suy từ một node đơn lẻ.
+`DBSIZE` does not prove key values are accurate. In Redis Cluster, verify every shard/slot rather than extrapolating from a single node.
 
-### 11.4. Invariant ví dụ
+### 11.4. Example Invariant
 
 ~~~text
 capacity = 100
@@ -543,117 +542,116 @@ SCARD(participants) <= capacity
 remaining + SCARD(participants) == capacity
 ~~~
 
-Ngoài kiểm tra key/value cần đối chiếu transaction IDs, các event đã ghi ở Streams, consumer groups, TTL, thời điểm hết hạn và những thay đổi đã commit ở database.
+Beyond checking keys/values, verify transaction IDs, Stream events, consumer groups, TTLs, expiration times, and database commits.
 
-Một AOF parse hợp lệ sau fix vẫn có thể có `remaining=-1` hoặc mất một entry nghiệp vụ.
+An AOF passing syntax checks after `--fix` can still yield `remaining=-1` or missing business entries.
 
-## 12. RPO/RTO và dữ liệu có nguy cơ mất
+## 12. RPO/RTO and Data at Risk
 
 ### 12.1. Timeline
 
 ~~~text
-10:00:00  RDB backup hoàn tất
-10:04:00  AOF tiếp tục nhận ghi
+10:00:00  RDB backup completes
+10:04:00  AOF continues receiving writes
 10:05:20  Crash
-10:06:00  Startup lỗi do AOF
-10:12:00  Có working copy sau khi check
+10:06:00  Startup fails due to AOF
+10:12:00  Working copy ready after inspection
 ~~~
 
-Nếu restore RDB từ 10:00, những write sau đó có thể mất. Nếu restore AOF đã sửa, mốc dữ liệu cuối là những write thực tế còn có thể **replay**, không nhất thiết trùng mốc crash.
+Restoring the 10:00 RDB risks losing writes after 10:00. Restoring a repaired AOF puts the recovery point at whichever writes actually remain **replayable**, not necessarily crash time.
 
-Lưu trong incident report:
+Record in the incident report:
 
-- Mốc backup và latest confirmed state.
-- Request/transaction IDs có nguy cơ mất.
-- State đã commit ở database hoặc dịch vụ ngoài Redis.
-- Các bước đối soát để tái tạo hoặc xử lý bất nhất.
-- RPO và RTO thực tế sau phục hồi.
+- Backup checkpoint and latest confirmed state.
+- Request/transaction IDs potentially lost.
+- States committed in external databases or services.
+- Reconciliation steps to rebuild or resolve inconsistencies.
+- Actual post-recovery RPO and RTO.
 
-### 12.2. Integrity file khác correctness nghiệp vụ
+### 12.2. File Integrity Differs from Business Correctness
 
-| Lớp kiểm chứng | Cách kiểm | Kết luận có thể rút ra |
+| Verification Layer | How Checked | Valid Conclusion |
 |---|---|---|
-| Byte giống baseline | SHA-256 | Copy không thay đổi so với bản gốc ở thời điểm hash |
-| RDB/AOF có cấu trúc hợp lệ | Checker đúng version | Chưa phát hiện lỗi cú pháp trong phạm vi checker |
-| Redis nạp được | Restore test | Dataset có thể được đọc ở Redis test |
-| Key type, TTL, Streams | Smoke test | Một tập thuộc tính đúng |
-| Invariant nghiệp vụ | So với database/event log | Dữ liệu đáp ứng điều kiện ứng dụng |
-| RPO/RTO | Incident metrics | Phục hồi đạt mục tiêu đã định |
+| Bytes match baseline | SHA-256 | Copy matches original at hash capture time |
+| RDB/AOF structurally valid | Version-matching checker | No syntax errors found within checker scope |
+| Redis loads dataset | Restore test | Dataset readable in test Redis |
+| Key types, TTLs, Streams | Smoke test | Subset of properties intact |
+| Business invariants | Compare against DB/event logs | Data satisfies application rules |
+| RPO/RTO | Incident metrics | Recovery meets defined SLOs |
 
-Checksum không chứng minh dữ liệu ghi bởi ứng dụng là đúng: một AOF hợp lệ có thể chứa lỗi nghiệp vụ đã tồn tại trước crash.
+Checksums do not prove application-written data is right: a valid AOF can faithfully preserve business bugs introduced before the crash.
 
-### 12.3. Chờ replica/AOF không loại bỏ mọi rủi ro
+### 12.3. Waiting on Replicas/AOF Does Not Eliminate All Risk
 
-Redis có những cơ chế chờ replica xác nhận và một số version có lệnh theo dõi trạng thái AOF, nhưng không có một lệnh riêng lẻ thay thế backup, transaction có thẩm quyền và đối soát cho mọi kiểu crash/failover. Không hứa “zero data loss” chỉ vì một lời gọi thành công.
+Redis offers commands to wait for replica acknowledgements and AOF status tracking in certain versions, yet no single command replaces backups, authoritative transactions, and reconciliation across all crash/failover modes. Never promise "zero data loss" from one successful command call.
 
+## 13. Runbook for Rescuing Corrupted Persistence Files
 
-## 13. Runbook ứng cứu tệp persistence hỏng
+### 13.1. Phase A — Scope Impact, Preserve Evidence
 
-### 13.1. Pha A — Xác định ảnh hưởng, bảo toàn chứng cứ
+When Redis reports RDB/AOF load errors or persistence write failures:
 
-Khi Redis báo lỗi load RDB/AOF hoặc không thể ghi persistence:
+1. Identify affected **instance, node, shard, role**, and applications.
+2. Gather startup logs, Redis version, failure timestamp, and traffic state.
+3. Check for disk full, read-only filesystem, I/O errors, or permissions.
+4. Per runbook, prevent writers from mutating files under investigation; never boot a second Redis sharing the volume.
+5. Take a consistent snapshot/copy of **all related files**; record checksums.
+6. Note RPO/RTO and critical data before deciding on repairs.
+7. Never restart in tight loops, rewrite AOF, or run fix tools on originals while root cause is unknown.
 
-1. Xác định **instance, node, shard, role** và ứng dụng bị ảnh hưởng.
-2. Thu thập log startup, Redis version, thời điểm lỗi và tình trạng traffic.
-3. Kiểm tra có dấu hiệu disk full, read-only filesystem, I/O error hoặc permission.
-4. Theo runbook, ngăn writer làm biến đổi thêm tệp cần điều tra; không chạy Redis thứ hai dùng chung volume.
-5. Tạo snapshot/bản sao nhất quán của **toàn bộ file liên quan**, lưu checksum.
-6. Ghi nhận RPO/RTO và dữ liệu quan trọng trước khi quyết định sửa.
-7. Không restart lặp vô hạn, rewrite AOF hoặc chạy fix trên source gốc trong lúc chưa rõ nguyên nhân.
+A `MISCONF` or background save failure can stem from disk/permissions, **not necessarily a corrupted RDB**. Never delete snapshots just because Redis rejects writes.
 
-Một lỗi `MISCONF` hoặc background save thất bại có thể bắt nguồn từ disk/quyền, **không nhất thiết từ một RDB đã bị corrupt**. Không xóa snapshot chỉ vì Redis từ chối write.
-
-### 13.2. Pha B — Phân loại nguyên nhân
+### 13.2. Phase B — Classify Root Cause
 
 ~~~mermaid
 flowchart TD
-    A["Persistence/startup failure"] --> B{"Lỗi mở/ghi file, disk, ACL?"}
-    B -- "Có" --> C["Kiểm tra filesystem, bảo toàn evidence"]
-    B -- "Không" --> D{"Lỗi đọc RDB?"}
-    D -- "Có" --> E["redis-check-rdb trên copy"]
-    D -- "Không" --> F{"Lỗi AOF/manifest?"}
-    F -- "Có" --> G["Checker đúng version trên bộ AOF copy"]
-    F -- "Không" --> H["Đối chiếu log, cấu hình, version, module"]
-    E --> I["Chọn backup/replica/repair test"]
+    A["Persistence/startup failure"] --> B{"File open/write, disk, or ACL error?"}
+    B -- "Yes" --> C["Inspect filesystem, preserve evidence"]
+    B -- "No" --> D{"RDB read error?"}
+    D -- "Yes" --> E["redis-check-rdb on copy"]
+    D -- "No" --> F{"AOF/manifest error?"}
+    F -- "Yes" --> G["Version-matching checker on AOF copy set"]
+    F -- "No" --> H["Cross-check logs, config, version, modules"]
+    E --> I["Select backup/replica/repair test"]
     G --> I
     C --> I
     H --> I
-    I --> J["Restore test cô lập + đối soát"]
+    I --> J["Isolated restore test + reconciliation"]
 ~~~
 
-Nếu ổ đĩa có bad blocks/I/O errors, việc tiếp tục đọc đi đọc lại file có thể gây hại. Cần phối hợp đội storage và dùng phương pháp snapshot/imaging phù hợp, thay vì cố chạy utility trực tiếp trên thiết bị lỗi.
+If a disk has bad blocks/I/O errors, repeatedly reading files can worsen damage. Coordinate with storage teams to image/copy safely rather than running utilities directly on failing hardware.
 
-### 13.3. Pha C — Chọn nguồn khôi phục
+### 13.3. Phase C — Choose Recovery Source
 
-Ưu tiên backup đã xác minh nếu đáp ứng RPO. Nếu replica có dữ liệu tốt hơn, đánh giá replication lag và tính nhất quán trước khi lấy làm nguồn. Nếu không có nguồn tốt, chỉ cân nhắc sửa **working copy** khi tổ chức chấp nhận nguy cơ mất write.
+Prioritize verified backups meeting RPO. If a replica holds fresher valid data, assess replication lag and consistency before sourcing from it. Only consider repairing a **working copy** when no better source exists and the business accepts write-loss risk.
 
-Mọi quyết định phải ghi: chọn file/bản sao nào, lý do, phạm vi data có nguy cơ mất, kết quả check/restore và kế hoạch rollback.
+Document every decision: chosen file/copy, rationale, data-loss scope, check/restore results, and rollback plan.
 
-### 13.4. Pha D — Nghiệm thu và cutover
+### 13.4. Phase D — Acceptance and Cutover
 
-Trước khi đưa Redis phục hồi vào phục vụ:
+Before returning restored Redis to service:
 
-- Đã restore trên instance cô lập và không có lỗi load.
-- Key quan trọng, TTL, Set/ZSet/Hash, Streams và invariant đạt kỳ vọng.
-- Cấu hình persistence/volume/permission đã được kiểm tra.
-- Đã xác định nguy cơ mất transaction hoặc event, có kế hoạch reconciliation.
-- Không tạo tình trạng split-brain hai primary cùng nhận write.
-- Đã phê duyệt cutover, điều phối Java clients và theo dõi sau chuyển.
-- RPO/RTO thực tế và những giới hạn của phương án được ghi trong incident report.
+- Restored on an isolated instance with zero load errors.
+- Critical keys, TTLs, Sets/ZSets/Hashes, Streams, and invariants pass.
+- Persistence config, volumes, and permissions verified.
+- Lost transactions/events scoped with reconciliation plan ready.
+- Zero split-brain risk (two primaries accepting writes).
+- Cutover approved, Java clients coordinated, post-cutover monitoring live.
+- Actual RPO/RTO and solution limits recorded in incident report.
 
-Không biến “Redis PING OK” thành tiêu chí nghiệm thu duy nhất.
+Never make "Redis PING OK" the sole acceptance criterion.
 
-### 13.5. Pha E — Hậu kiểm
+### 13.5. Phase E — Postmortem
 
-Sau sự cố, xác định nguyên nhân gốc: disk full, mất điện, permission đổi, container mount sai, backup thiếu segment, copy lúc rewrite, version checker không tương thích, bug ứng dụng hay thiếu restore test.
+Identify root cause: full disk, power loss, changed permissions, wrong container mount, missing backup segments, mid-rewrite copy, mismatched checker version, app bug, or missing restore drills.
 
-Theo dõi hạng mục phòng ngừa cụ thể thay vì chỉ ghi “đã sửa AOF”.
+Track concrete prevention action items instead of merely writing "fixed AOF".
 
-## 14. Đọc INFO persistence và phân biệt lỗi hạ tầng
+## 14. Reading INFO persistence and Separating Infrastructure Faults
 
-### 14.1. Những trường thường dùng
+### 14.1. Commonly Used Fields
 
-Trên Redis còn hoạt động và với quyền đọc phù hợp:
+On a live Redis with read privileges:
 
 ~~~redis
 INFO server
@@ -665,25 +663,25 @@ CONFIG GET appenddirname
 CONFIG GET dbfilename
 ~~~
 
-Trong `INFO persistence`, tùy phiên bản có thể gặp:
+In `INFO persistence`, version-dependent fields include:
 
-| Trường | Ý nghĩa | Điều không được suy |
+| Field | Meaning | Do Not Infer |
 |---|---|---|
-| `loading` | Redis đang nạp data | Không tự khẳng định load thất bại |
-| `rdb_last_save_time` | Mốc save RDB cuối | Không chứng minh bản backup đọc được |
-| `rdb_last_bgsave_status` | Kết quả BGSAVE gần nhất | Không chứng minh đĩa không còn lỗi |
-| `rdb_bgsave_in_progress` | Save đang chạy | Không copy giữa lúc rewrite/snapshot tùy tiện |
-| `aof_enabled` | AOF được bật | Không kết luận file AOF đã hoàn toàn hợp lệ |
-| `aof_last_write_status` | Trạng thái ghi AOF được ghi nhận | Không bảo đảm fsync mọi write đã nhận |
-| `aof_rewrite_in_progress` | AOF rewrite đang tiến hành | Không xóa file tạm/segment |
-| `aof_last_bgrewrite_status` | Rewrite gần nhất thành công hay không | Cần xem log, disk và manifest |
-| `aof_pending_bio_fsync` | Công việc fsync chờ xử lý (khi có) | Không tự là lỗi corrupt |
+| `loading` | Redis loading data | Does not imply load failed |
+| `rdb_last_save_time` | Last RDB save timestamp | Does not prove backup is readable |
+| `rdb_last_bgsave_status` | Latest BGSAVE outcome | Does not prove disk has no errors |
+| `rdb_bgsave_in_progress` | Save currently running | Never copy mid-rewrite/snapshot arbitrarily |
+| `aof_enabled` | AOF enabled | Does not mean AOF files are error-free |
+| `aof_last_write_status` | Recorded AOF write status | Does not guarantee every write fsynced |
+| `aof_rewrite_in_progress` | AOF rewrite active | Never delete temp/segment files |
+| `aof_last_bgrewrite_status` | Latest rewrite outcome | Still check logs, disk, and manifest |
+| `aof_pending_bio_fsync` | Queued background fsyncs (if exposed) | Not itself a corruption error |
 
-Các field có thể không tồn tại trong Redis cũ hoặc có ngữ nghĩa khác theo bản phân phối. Không viết dashboard giả định mọi version có cùng trường.
+Fields may be absent in older Redis or differ by distribution.
 
-### 14.2. Nhóm lỗi qua log
+### 14.2. Grouping Errors from Logs
 
-Ví dụ minh họa, **không phải log lấy từ server thật**:
+Illustrative examples, **not live server logs**:
 
 ~~~text
 [example] RDB checksum mismatch
@@ -694,22 +692,22 @@ Ví dụ minh họa, **không phải log lấy từ server thật**:
 [example] Permission denied
 ~~~
 
-Lưu lại nguyên văn message thật, pathname và offset nếu có. `Permission denied` liên quan quyền filesystem có thể giải quyết mà không sửa byte file. `No space left on device` có thể ngăn AOF/RDB ghi, chưa đủ chứng minh phần file đã ghi trước đó bị lỗi.
+Save verbatim messages, pathnames, and offsets if shown. `Permission denied` involves filesystem rights solvable without touching file bytes. `No space left on device` blocks new AOF/RDB writes without proving prior written files are corrupt.
 
-### 14.3. Lỗi storage thường bị nhầm là file corruption
+### 14.3. Storage Errors Often Mistaken for File Corruption
 
-| Nhóm | Cần xác minh | Tránh làm |
+| Category | What to Verify | Avoid |
 |---|---|---|
-| Disk full | Free bytes, inode, quota | Xóa segment được manifest dùng |
-| Read-only volume | Kernel/storage events | Ghi/sửa lặp vào volume lỗi |
-| Permission | UID/GID, ACL filesystem | Cấp chmod 777 đại trà |
-| Container mount | Đúng PersistentVolume/path | Khởi động Redis với empty dir rồi coi là mất file |
-| I/O errors | Ổ đĩa, controller, filesystem health | Truncate data gốc để thử |
-| Version mismatch | Redis build, module, RDB/AOF format | Dùng checker quá cũ để “sửa” format mới |
+| Disk full | Free bytes, inodes, quotas | Deleting segments used by manifest |
+| Read-only volume | Kernel/storage events | Repeatedly writing/fixing on failing volume |
+| Permissions | UID/GID, filesystem ACLs | Broadly granting `chmod 777` |
+| Container mount | Exact PersistentVolume/path | Booting Redis with empty dir and calling files lost |
+| I/O errors | Drive, controller, filesystem health | Truncating original data to test |
+| Version mismatch | Redis build, modules, RDB/AOF format | Using old checker to "fix" newer format |
 
-Nếu môi trường có Redis Cluster, ghi lại **node identity và hash slot** của dữ liệu bị ảnh hưởng; không trộn file từ những shard khác nhau.
+In Redis Cluster, record **node identity and hash slots** of affected data; never mix files across different shards.
 
-### 14.4. Dữ liệu replication và file health là hai trục riêng
+### 14.4. Replication Data and File Health Are Two Separate Axes
 
 ~~~text
 File integrity:   valid / invalid / unknown
@@ -718,100 +716,99 @@ Data role:        authoritative / cache / mixed
 RPO:              acceptable / violated / unknown
 ~~~
 
-Một replica healthy không chứng minh file của primary hợp lệ. Một file RDB hợp lệ không chứng minh replica đã nhận mọi write. Hai chiều này phải được quan sát độc lập.
+A healthy replica does not prove the primary's file is valid. A valid RDB file does not prove replicas received every write. Observe both dimensions independently.
 
+## 15. Prevention via Backups, Monitoring, and Drills
 
-## 15. Phòng ngừa qua backup, monitor và diễn tập
+### 15.1. Backup Policies Must Preserve Consistent File Sets
 
-### 15.1. Chính sách backup cần bảo toàn file set nhất quán
+A mature backup workflow answers:
 
-Một quy trình backup trưởng thành nên trả lời được:
+1. Which data resides in Redis and whether it is rebuildable?
+2. What RPO/RTO govern caches, sessions, Streams, and critical data?
+3. Is RDB, AOF, or both enabled; which file loads on restart?
+4. How do snapshots capture **the manifest and all AOF segments at one consistent point**?
+5. Do backups sit **outside the live Redis volume's failure domain**?
+6. Are encryption, least-privilege access, audit logs, and retention enforced?
+7. Are file hashes/checksums and copied file lists recorded?
+8. Are Redis version, module, and ACL metadata saved for restores?
+9. Are backups automatically checked with Redis checkers and periodic restore tests?
+10. Are key types, TTLs, and business invariants verified post-restore?
 
-1. Những loại dữ liệu nào nằm trong Redis và có thể tái dựng hay không?
-2. RPO/RTO được quy định cho cache, session, Streams và dữ liệu quan trọng như thế nào?
-3. Đang dùng RDB, AOF hay cả hai; file nào được Redis load khi restart?
-4. Cách snapshot đảm bảo **manifest và tất cả segment AOF được lấy cùng mốc**?
-5. Backup có nằm **ngoài failure domain** của volume Redis live không?
-6. Có mã hóa, giới hạn quyền, audit access và chính sách giữ bản cũ không?
-7. Có hash/checksum cho file và danh sách tên file đã copy không?
-8. Có metadata Redis version, module, ACL cần cho restore không?
-9. Có tự động kiểm tra backup bằng Redis checker và restore test định kỳ không?
-10. Có nghiệm thu key types, TTL và invariant nghiệp vụ sau restore không?
+Copying files in `appendonlydir` one-by-one **while Redis rewrites** risks grabbing segments from staggered moments. Never treat that as consistent without proper snapshot/coordination mechanisms.
 
-Một bản backup tạo bằng cách lần lượt copy các file trong `appendonlydir` **đúng lúc Redis đang rewrite** có thể lấy các tệp từ những mốc khác nhau. Không coi đó là backup nhất quán nếu chưa có cơ chế snapshot/coordination phù hợp.
+### 15.2. Proactive Monitoring
 
-### 15.2. Giám sát chủ động
-
-| Nhóm giám sát | Ví dụ cảnh báo | Mục đích |
+| Monitoring Group | Example Alert | Purpose |
 |---|---|---|
-| RDB save | `rdb_last_bgsave_status != ok` | Phát hiện background save thất bại |
-| AOF write | `aof_last_write_status != ok` | Phát hiện lỗi append |
-| AOF rewrite | Rewrite thất bại/bị kẹt | Nhận diện tải/ổ đĩa |
-| Storage | Free space/inode thấp, I/O errors | Phòng ngừa disk full/hỏng |
-| Mount/permission | Remount read-only, volume khác thường | Tránh ghi sai path |
-| Replication | Replica lag/disconnect | Ước lượng cửa sổ mất write |
-| Backup | Last successful backup quá cũ | Bảo vệ RPO |
-| Restore drill | Restore test không chạy hoặc FAIL | Tránh backup giả tạo |
-| Business | Invariant mismatch hoặc event gap | Phát hiện mất/đảo trạng thái |
-| Java clients | Timeout, retry storm | Tách lỗi client/server |
+| RDB save | `rdb_last_bgsave_status != ok` | Catch background save failures |
+| AOF write | `aof_last_write_status != ok` | Catch append errors |
+| AOF rewrite | Rewrite fails/stalls | Spot load/disk bottlenecks |
+| Storage | Low free space/inodes, I/O errors | Prevent disk full/damage |
+| Mount/permissions | Remount read-only, unexpected volume | Avoid writing to wrong path |
+| Replication | Replica lag/disconnects | Bound write-loss window |
+| Backups | Latest successful backup too stale | Protect RPO |
+| Restore drills | Restore test missed or FAILED | Avoid illusory backups |
+| Business | Invariant mismatch or event gap | Catch state loss/reversal |
+| Java clients | Timeouts, retry storms | Separate client/server issues |
 
-`INFO persistence` thường cung cấp các metric server nhưng không chứng minh backup đã được kiểm tra. Cần **health của backup và restore** như một lớp observability riêng.
+`INFO persistence` supplies server metrics yet never proves backups are verified. Treat **backup and restore health** as a separate observability layer.
 
-### 15.3. Diễn tập với các lỗi có chủ ý trong lab
+### 15.3. Practicing Intentional Faults in the Lab
 
-Để tránh phá hoại dữ liệu thật, tạo dataset nhỏ trong Redis test, rồi chụp bản sao. Có thể mô phỏng:
+To protect real data, populate a small dataset in test Redis and copy it. Simulate:
 
-- RDB copy bị cắt ở phần đuôi và RDB hợp lệ.
-- AOF copy mất vài byte cuối.
-- AOF copy lỗi ở phần thân.
-- Multipart AOF copy bị thiếu một segment.
-- Manifest copy và segment lấy từ hai thời điểm khác nhau.
-- Permission denied trên bản sao.
-- Không đủ disk khi tạo backup test.
-- Redis load OK nhưng invariant sai vì dữ liệu đã bị bỏ.
+- Truncated RDB copy vs. valid RDB.
+- AOF copy missing trailing bytes.
+- AOF copy corrupted mid-body.
+- Multi-part AOF copy missing one segment.
+- Manifest copy and segment captured from two different timestamps.
+- Permission denied on a copy.
+- Insufficient disk space when creating a test backup.
+- Redis loading OK yet business invariants failing due to dropped data.
 
-Mỗi thử nghiệm cần: kỳ vọng checker, log, dữ liệu còn/thiếu, thời gian phục hồi, và sự khác biệt giữa **file valid** với **business valid**. Không thử `--fix` trên file Redis đang phục vụ traffic.
+For each test, record expected checker output, logs, surviving/missing data, recovery time, and the gap between **file valid** and **business valid**. Never test `--fix` on live traffic-serving files.
 
-### 15.4. Nâng cấp Redis cần kiểm tra cả định dạng persistence
+### 15.4. Redis Upgrades Must Check Persistence Formats
 
-Khi nâng cấp server, snapshot/AOF được tạo ở phiên bản mới có thể không còn được đọc bởi checker/server quá cũ. Phải ghi Redis version tương ứng với backup và kiểm tra khả năng restore theo chiều mong muốn.
+When upgrading servers, snapshots/AOFs written by newer builds may become unreadable by older checkers/servers. Record the Redis version tied to each backup and verify restore compatibility in the desired direction.
 
-Không mặc định “downgrade Redis binary rồi mở lại volume” là rollback an toàn. Trước thay đổi lớn, cần backup đã test, tài liệu compatibility và đường khôi phục dữ liệu tương ứng.
+Never assume "downgrade Redis binary and reopen the volume" is a safe rollback. Before major upgrades, prepare tested backups, compatibility docs, and matching data-recovery paths.
 
-## 16. Phía Java: phân biệt kết nối lỗi và mất tính đúng dữ liệu
+## 16. Java Side: Separating Connection Failures from Data Correctness Loss
 
-### 16.1. Client thấy lỗi gì?
+### 16.1. What Errors Do Clients See?
 
-Khi Redis không thể khởi động vì persistence, Java client có thể nhận connection refused hoặc timeout. Khi Redis đang tải file lớn, client có thể gặp trạng thái loading/timeout. Khi ứng dụng vô tình kết nối replica, có thể nhận lỗi đối với lệnh ghi.
+When Redis cannot boot due to persistence errors, Java clients hit connection refused or timeouts. While Redis loads huge files, clients hit loading errors/timeouts. If an app accidentally hits a replica, writes fail with read-only errors.
 
-**Không suy từ một Java exception rằng tệp RDB/AOF hỏng.** Cần bằng chứng server log và checker trên file copy.
+**Never conclude RDB/AOF files are corrupt solely from a Java exception.** Require server logs and checker evidence on file copies.
 
-Ở application nên có:
+Applications should implement:
 
-- Retry/backoff có giới hạn để không gây connection storm.
-- Degradation mode cho cache có thể rebuild.
-- Không tự retry non-idempotent write khi commit status chưa rõ.
-- Circuit breaker/readiness theo dependency.
-- Alert có correlation ID và không log secrets.
-- Resync sau restore cho cache/state nếu Redis là replica của nguồn chính.
+- Bounded retries/backoff to prevent connection storms.
+- Graceful degradation for rebuildable caches.
+- Never auto-retrying non-idempotent writes when commit status is unknown.
+- Dependency circuit breakers/readiness gates.
+- Alerts with correlation IDs and zero leaked secrets.
+- Cache/state resync post-restore if Redis mirrors an authoritative store.
 
-### 16.2. Những loại dữ liệu có thể bị ảnh hưởng sau restore
+### 16.2. Data Types Affected After Restoration
 
-| Dữ liệu | Triệu chứng | Phục hồi thêm |
+| Data | Symptom | Additional Recovery |
 |---|---|---|
-| String cache | Key mất, value cũ | Rebuild từ database và TTL policy |
-| Hash profile | Một số field cũ/thiếu | Đồng bộ từ nguồn có thẩm quyền |
-| Set membership | Thiếu thành viên mới | Reconcile user IDs |
-| Sorted Set ranking | Score lùi mốc backup | Tái tính từ event/DB |
-| Stream | Thiếu entry, pending state không như trước | Kiểm tra consumer group/checkpoint |
-| Session | User bị logout hoặc session cũ | Xác minh session security |
-| Lock/lease | Key còn/hết hạn khác kỳ vọng | Không mặc định lock sau restore còn đúng |
-| Counter | Số đếm nhỏ hơn trước crash | Dedupe/replay event khi có nguồn |
-| TTL | Giá trị `TTL` khác trước incident | Đảm bảo expiration đúng nghiệp vụ |
+| String cache | Missing keys, stale values | Rebuild from DB per TTL policy |
+| Hash profiles | Outdated/missing fields | Sync from authoritative source |
+| Set membership | Missing new members | Reconcile user IDs |
+| Sorted Set rankings | Scores reverted to backup checkpoint | Recompute from events/DB |
+| Stream | Missing entries, outdated pending state | Verify consumer groups/checkpoints |
+| Sessions | Users logged out or stale sessions | Verify session security |
+| Locks/leases | Keys alive/expired unexpectedly | Never assume post-restore locks hold |
+| Counters | Lower counts than pre-crash | Dedupe/replay events if sourced |
+| TTLs | Different `TTL` values than pre-incident | Ensure expiration aligns with business rules |
 
-### 16.3. Ví dụ Java/Jedis smoke test chỉ đọc
+### 16.3. Read-Only Java/Jedis Smoke Test Example
 
-Ví dụ dùng Redis restore test trên cổng lab `6389`, không phải production:
+Example targeting an isolated restore test Redis on lab port `6389`, never production:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -842,112 +839,111 @@ public final class RedisRestoreSmokeTest {
 }
 ~~~
 
-Đây chỉ là một phép kiểm tra ví dụ. Bài test production cần lấy `capacity` từ nguồn thích hợp và xác minh `remaining + SCARD(participants) == capacity`, cùng các key Stream, TTL và transaction IDs. Không chạy một client Java có khả năng write vào Redis restore test nếu chưa được cách ly với môi trường nghiệp vụ.
+This is only an illustrative check. Production tests must fetch `capacity` from an appropriate source and verify `remaining + SCARD(participants) == capacity`, alongside Streams, TTLs, and transaction IDs. Never run a write-capable Java client against a restore test Redis unless isolated from live business systems.
 
-### 16.4. Retry, idempotency và hệ thống ngoài Redis
+### 16.4. Retries, Idempotency, and External Systems
 
-Giả sử một `INCR` hoặc Lua script đã ghi vào Redis, sau đó crash trước fsync hay trước khi Java nhận reply. Sau restore, Redis có thể ở state cũ, trong khi database/email đã thực hiện side effect. Retry mù quáng có thể gây trùng.
+Suppose an `INCR` or Lua script wrote to Redis before crashing prior to fsync or before Java received the reply. After restore, Redis may hold old state while the DB/email already executed side effects. Blind retries cause duplicates.
 
-Dùng `requestId`/`transactionId`, outbox/inbox, unique constraints hoặc durable event log ở **nguồn có thẩm quyền**, rồi đối soát. Một lời xác nhận từ `redis-check-aof` không thể thay thế exactly-once semantics của ứng dụng.
+Use `requestId`/`transactionId`, outbox/inbox tables, unique constraints, or durable event logs at the **authoritative source**, then reconcile. A pass from `redis-check-aof` cannot replace application-level exactly-once semantics.
 
-### 16.5. Hành vi ứng dụng khi restore làm lùi trạng thái
+### 16.5. Application Behavior When Restore Rolls Back State
 
-Khi phục hồi từ snapshot cũ:
+When recovering from an older snapshot:
 
-1. Đặt service ở chế độ kiểm soát traffic trong lúc kiểm tra dữ liệu.
-2. Phân loại key có thể rebuild và key cần reconciliation.
-3. Chặn các quyết định giao dịch dựa trên counter/inventory chưa đối soát.
-4. Nạp lại hoặc tái tạo dữ liệu theo nguồn có thẩm quyền.
-5. Mở traffic dần dần với metrics/feature flags và rollback.
-6. Ghi lại mốc snapshot và những API request cần thông báo/đối soát.
+1. Put the service in traffic-controlled mode while verifying data.
+2. Separate rebuildable keys from keys needing reconciliation.
+3. Halt transactional decisions relying on unreconciled counters/inventories.
+4. Reload or recreate data from authoritative sources.
+5. Ramp traffic gradually with metrics/feature flags and rollback readiness.
+6. Log the snapshot timestamp and API requests needing notification/reconciliation.
 
-Không mặc định mọi key vừa load thành công đều an toàn cho read/write nghiệp vụ.
+Never assume every key loaded cleanly is immediately safe for business reads/writes.
 
+## 17. Real-World Scenarios and Reasoning
 
-## 17. Tình huống thực tế và cách suy luận
+### 17.1. Redis Reports RDB Checksum Mismatch on Startup
 
-### 17.1. Redis báo RDB checksum mismatch khi startup
+**Symptom:** service fails to start; logs cite RDB checksum or dump format error.
 
-**Hiện tượng:** service không khởi động, log nhắc tới RDB checksum hoặc định dạng dump.
+**Do not:** delete `dump.rdb`, let Redis overwrite the file, or disable `rdbchecksum` to bypass checks.
 
-**Không làm:** xóa `dump.rdb`, chạy Redis ghi đè file hoặc tắt `rdbchecksum` để vượt kiểm tra.
+**Handling:**
 
-**Cách xử lý:**
+1. Verify server version and exact RDB path being loaded.
+2. Check disk/permissions and save full logs.
+3. Take an offline evidence copy and hash.
+4. Run matching `redis-check-rdb` on the copy.
+5. Test alternative RDB backups or a healthy replica source in isolation.
+6. Reconcile data/invariants before approving cutover.
 
-1. Xác minh server version và đường dẫn RDB hiện đang load.
-2. Kiểm tra disk/permissions và lưu đầy đủ log.
-3. Lấy evidence copy offline và hash.
-4. Dùng `redis-check-rdb` tương thích trên copy.
-5. Thử backup RDB khác hoặc nguồn replica tốt ở môi trường cô lập.
-6. Đối chiếu data/invariant rồi mới quyết định cutover.
+**Lesson:** a bad checksum proves file trouble or checker mismatch, not an invitation to hand-edit bytes. RDB checker is primarily an inspection utility, not a full data-rescue tool.
 
-**Bài học:** checksum hỏng là bằng chứng file có vấn đề hoặc không tương thích với checker, không phải một lời mời sửa byte thủ công. RDB checker chủ yếu phục vụ kiểm tra, không phải công cụ cứu tất cả dữ liệu.
+### 17.2. Redis 6 AOF Missing Only Part of Trailing Command
 
-### 17.2. Redis 6 AOF chỉ thiếu một phần lệnh ở cuối
+**Symptom:** legacy AOF from a sudden crash fails checker at an incomplete tail.
 
-**Hiện tượng:** AOF legacy được tạo từ instance crash đột ngột, checker báo đoạn cuối chưa hoàn chỉnh.
+**Workflow:** keep original, make working copy, check with `redis-check-aof`, consider authorized `--fix` on copy. Then load into test Redis and reconcile writes near crash time.
 
-**Quy trình:** giữ bản gốc, làm working copy, kiểm tra `redis-check-aof` rồi cân nhắc `--fix` trên copy theo thẩm quyền. Sau đó nạp vào Redis test và đối soát write gần mốc crash.
+**Risk:** un-fsynced or truncated trailing writes can be lost. If financial/order data sat in those writes, a syntactically valid repaired file still breaches RPO.
 
-**Rủi ro:** có thể mất những write chưa được fsync hoặc đoạn cuối bị truncate. Nếu dữ liệu tài chính/đơn hàng nằm trong những write đó, file hợp lệ sau sửa vẫn chưa đáp ứng RPO.
+### 17.3. Redis 7+ Missing One Incremental AOF File
 
-### 17.3. Redis 7+ thiếu một file incremental AOF
+**Symptom:** manifest references a segment absent from the volume.
 
-**Hiện tượng:** manifest nhắc một segment nhưng file không có trên volume.
+**Do not:** delete that manifest line, rename remaining segments, or splice in a segment from a different replica untested.
 
-**Không làm:** tự xóa dòng manifest, đổi tên segment còn lại hoặc lấy segment từ replica khác rồi chắp vá không kiểm chứng.
+**Workflow:** keep manifest and file set intact, inspect backup/volume snapshot history, locate a **consistent multi-part AOF** set, and run restore tests. If backup copied mid-rewrite, fix the backup mechanism rather than patching one file.
 
-**Quy trình:** giữ nguyên manifest và file set, kiểm tra lịch backup/volume snapshot, tìm bản **multipart AOF nhất quán**, chọn restore test. Nếu backup bị copy giữa lúc rewrite, sửa cách chụp backup chứ không chỉ sửa một file.
+### 17.4. Redis Cannot Write RDB Due to Disk Full
 
-### 17.4. Redis không thể ghi RDB vì disk full
+**Symptom:** `BGSAVE` fails, disk hits capacity, apps may get write errors per `stop-writes-on-bgsave-error` and config.
 
-**Hiện tượng:** `BGSAVE` báo fail, disk hết dung lượng, application có thể gặp lỗi write tùy `stop-writes-on-bgsave-error` và cấu hình.
+**Do not:** assume `dump.rdb` is corrupt, wipe all AOF files to free space, or disable safeguards before assessing impact.
 
-**Không làm:** coi ngay `dump.rdb` là corrupt, xóa toàn bộ file AOF để giải phóng dung lượng hoặc disable cơ chế bảo vệ trước khi đánh giá.
+**Workflow:** inspect disk/quotas/mounts, safely reclaim space per policy (leaving unknown data files alone), fix root cause, then verify save and restore capability.
 
-**Quy trình:** xác minh disk/quota/mount, làm sạch không gian theo policy (không chạm file dữ liệu chưa rõ vai trò), xử lý root cause, sau đó kiểm tra khả năng save và restore.
+**Lesson:** persistence *write* errors and persistence *load* errors are two different problems.
 
-**Bài học:** lỗi persistence *write* và lỗi persistence *load* là hai vấn đề khác nhau.
+### 17.5. Valid RDB Backup Restored, Yet Orders Missing
 
-### 17.5. Backup RDB hợp lệ nhưng phục hồi thiếu đơn hàng
+**Symptom:** checker PASSES, test Redis boots, yet orders created after snapshot time are missing.
 
-**Hiện tượng:** checker PASS, Redis test khởi động, nhưng một số đơn hàng tạo sau mốc snapshot không còn.
+**Cause:** RDB snapshots capture one moment and omit subsequent writes.
 
-**Nguyên nhân:** snapshot RDB chỉ phản ánh một thời điểm, không chứa những write đến sau.
+**Handling:** compare timelines, event logs/DB, compute actual RPO, replay/reconcile by request ID. Never label the RDB "corrupt" when snapshotting behaved as designed.
 
-**Cách xử lý:** so sánh timeline, event log/database, xác định RPO thực tế, replay/đối soát theo request ID. Không gắn nhãn “file RDB hỏng” nếu snapshot hoạt động đúng cơ chế.
+### 17.6. Newly Promoted Replica Missing Latest Writes
 
-### 17.6. Replica mới được promote nhưng thiếu write gần nhất
+**Symptom:** old primary returned success, failover happened, new primary holds older data.
 
-**Hiện tượng:** primary cũ trả success, failover xảy ra, primary mới có dữ liệu cũ hơn.
+**Possible cause:** async replication and an un-synced window at failover.
 
-**Nguyên nhân có thể:** replication bất đồng bộ và cửa sổ chưa đồng bộ khi failover.
+**Handling:** inspect replication lag, persistence on both nodes, and requests needing reconciliation. Repairing AOF on the new node cannot conjure writes that never arrived there.
 
-**Cách xử lý:** phân tích replication lag, persistence của cả hai node, các request cần đối soát. Sửa AOF trên node mới không tự tạo những write chưa từng đến node đó.
+### 17.7. New Checker Reports PASS, Yet Java Client Fails Parsing
 
-### 17.7. Checker mới báo PASS nhưng Java client lỗi parse
+**Symptom:** RDB/AOF loads cleanly; Java reads a JSON String failing schema parsing.
 
-**Hiện tượng:** RDB/AOF được load thành công; Java đọc String JSON và gặp dữ liệu không hợp schema.
+**Possibility:** Java code changed schemas, keys hold an older version, or restore reverted prior to a migration. File integrity and app compatibility are separate validation layers.
 
-**Khả năng:** code Java đã đổi schema, key thuộc version cũ hoặc restore về snapshot trước migration. File integrity và compatibility ứng dụng là hai tầng kiểm tra khác nhau.
+**Handling:** verify schema versions, migrations/fallbacks, and source data; never manually patch Redis file bytes.
 
-**Cách xử lý:** kiểm tra schema version, migration/fallback và dữ liệu nguồn; không sửa Redis file bytes bằng tay.
+### 17.8. Copying One AOF File Mid-Rewrite
 
-### 17.8. Copy một file AOF đang rewrite
+**Symptom:** backup contains `base.rdb` and incremental files, yet manifest and segments disagree.
 
-**Hiện tượng:** bản backup xuất hiện `base.rdb` và incremental file, nhưng manifest và các segment không khớp.
+**Cause:** copying files one-by-one at staggered timestamps while rewrite ran.
 
-**Nguyên nhân:** copy từng file tại các mốc khác nhau trong khi rewrite.
+**Handling:** switch to consistent snapshot/coordinated backups capturing files from the same instant, then verify restoration. Never assume the file with the latest modification time is complete.
 
-**Cách xử lý:** thay chiến lược backup bằng snapshot/coordination nhất quán, giữ bộ file của cùng một thời điểm, kiểm tra restore. Không giả định file có modified time mới nhất là nguồn đầy đủ.
+## 18. Practice Exercises and Verification Scenarios
 
-## 18. Bài thực hành và kịch bản kiểm chứng
+**Safety principle:** all data-mutating exercises must run in isolated lab/staging Redis. Never deliberately corrupt production Redis files, edit live files, or run `--fix` on your sole evidence copy.
 
-**Nguyên tắc an toàn:** mọi bài có tác động dữ liệu phải chạy trong Redis lab/staging riêng. Không cố tạo tệp hỏng trên Redis production, không sửa file live và không chạy `--fix` trên bản evidence duy nhất.
+### Exercise 1 — Identify Persistence Mode
 
-### Bài 1 — Nhận diện chế độ persistence
-
-Với Redis lab có quyền phù hợp:
+With an authorized lab Redis:
 
 ~~~redis
 INFO server
@@ -960,39 +956,39 @@ CONFIG GET appenddirname
 LASTSAVE
 ~~~
 
-**Yêu cầu:** xác định server đang dùng RDB, AOF hay cả hai. Giải thích vì sao presence của `dump.rdb` không tự chứng minh startup đang chọn nó khi `appendonly yes`.
+**Task:** identify whether the server uses RDB, AOF, or both. Explain why `dump.rdb` being present does not prove startup selects it when `appendonly yes`.
 
-### Bài 2 — Kiểm tra một RDB copy hợp lệ
+### Exercise 2 — Check a Valid RDB Copy
 
-Từ một backup RDB lab đã được tạo nhất quán, đặt bản sao ở thư mục điều tra và chạy:
+From a consistently captured lab RDB backup, place a copy in an investigation folder and run:
 
 ~~~bash
 redis-check-rdb /safe/redis-incident/evidence/dump.rdb
 ~~~
 
-**Yêu cầu:** ghi version checker, output, file path và SHA-256. Vì sao PASS chưa chứng minh snapshot đủ mới theo RPO?
+**Task:** record checker version, output, file path, and SHA-256. Why doesn't PASS prove the snapshot is fresh enough for RPO?
 
-### Bài 3 — Mô phỏng RDB hỏng trên working copy
+### Exercise 3 — Simulate RDB Corruption on a Working Copy
 
-Tạo một working copy khác của RDB lab, rồi dùng công cụ chuyên biệt trong **môi trường test** để mô phỏng mất byte.
+Create a second working copy of the lab RDB, then use a dedicated tool in a **test environment** to simulate missing bytes.
 
-**Yêu cầu:** chạy `redis-check-rdb` và đối chiếu thông báo lỗi với bản hợp lệ. Không xóa hoặc thay đổi evidence copy. Giải thích vì sao không có một phép `redis-check-rdb --fix` chung có thể bảo đảm cứu mọi RDB.
+**Task:** run `redis-check-rdb` and compare error output against the valid copy. Never delete or alter the evidence copy. Explain why no universal `redis-check-rdb --fix` can guarantee rescuing every RDB.
 
-### Bài 4 — Kiểm tra AOF bị cắt ở đuôi
+### Exercise 4 — Check a Tail-Truncated AOF
 
-Dùng một AOF **legacy/test** và làm bản copy bị cắt trong lab; không truncate file Redis live.
+Use a **legacy/test** AOF and truncate a copy in the lab; never truncate live Redis files.
 
-**Yêu cầu:** kiểm tra bằng `redis-check-aof`; nếu dùng `--fix` hãy chỉ sửa working copy theo cú pháp version tương ứng. Sau sửa, restore vào Redis test và báo những write bị thiếu.
+**Task:** inspect with `redis-check-aof`; if running `--fix`, alter only the working copy using version-matching syntax. Restore into test Redis and report missing writes.
 
-### Bài 5 — So sánh lỗi đuôi với lỗi phần thân
+### Exercise 5 — Compare Tail Error vs. Mid-Body Error
 
-Chuẩn bị hai working copy AOF: một mất byte ở cuối và một có đoạn lỗi ở giữa.
+Prepare two working AOF copies: one missing trailing bytes and one corrupted mid-file.
 
-**Yêu cầu:** so sánh offset lỗi, lượng data có nguy cơ mất nếu cắt và khả năng restore từ backup. Giải thích vì sao không phải lỗi nào cũng phù hợp để truncate.
+**Task:** compare error offsets, data volume risked if truncated, and restore capability from backup. Explain why not every error suits truncation.
 
-### Bài 6 — Multipart AOF manifest
+### Exercise 6 — Multi-Part AOF Manifest
 
-Quan sát một bộ AOF từ Redis 7+ trong môi trường thử nghiệm:
+Observe a Redis 7+ AOF set in a test environment:
 
 ~~~text
 appendonlydir/
@@ -1001,43 +997,43 @@ appendonlydir/
   appendonly.aof.N.incr.aof
 ~~~
 
-**Yêu cầu:** lập bảng từng file và vai trò, xác minh bộ snapshot có đủ file manifest nhắc đến. Tại sao chỉ copy một incremental segment không tạo backup?
+**Task:** tabulate each file and role, verifying the snapshot contains every file referenced by the manifest. Why doesn't copying one incremental segment constitute a backup?
 
-### Bài 7 — Khôi phục từ backup vào Redis cô lập
+### Exercise 7 — Restore Backup into Isolated Redis
 
-Chọn một backup đã check và nạp vào Redis test với phiên bản tương thích. Không cho ứng dụng production kết nối vào.
+Pick a checked backup and load it into a compatible-version test Redis. Prevent production apps from connecting.
 
-**Yêu cầu:** xác minh `INFO persistence`, `TYPE`, `GET`, `TTL`, `SCARD` và `XLEN` cho key lab; đối chiếu một invariant nghiệp vụ. Ghi RTO và nguồn dữ liệu dùng để khôi phục.
+**Task:** verify `INFO persistence`, `TYPE`, `GET`, `TTL`, `SCARD`, and `XLEN` on lab keys; reconcile a business invariant. Record RTO and recovery data source.
 
-### Bài 8 — So sánh hai phương án phục hồi
+### Exercise 8 — Compare Two Recovery Options
 
-Một dự án có:
+A project has:
 
 ~~~text
 RDB backup: 10:00
-AOF latest: 10:05, nhưng hỏng cuối
-Replica:    last confirmed offset không rõ
+AOF latest: 10:05, but tail-corrupted
+Replica:    last confirmed offset unknown
 Crash:      10:06
-RPO:        2 phút
+RPO:        2 minutes
 ~~~
 
-**Yêu cầu:** lập danh sách kiểm tra trước khi chọn RDB/AOF fix/replica. Không suy từ timestamp AOF rằng mọi write tới 10:05 đều bền vững; cần chứng cứ offset, checker, replica lag và đối soát.
+**Task:** create a pre-selection checklist for RDB vs. repaired AOF vs. replica. Never assume from AOF timestamps that all writes up to 10:05 are durable; demand offset, checker, lag, and reconciliation evidence.
 
-### Bài 9 — Lỗi quyền vs file hỏng
+### Exercise 9 — Permission Errors vs. File Corruption
 
-Trên một thư mục test, mô phỏng Redis service account không thể đọc file; ghi message tương ứng.
+On a test directory, simulate the Redis service account lacking file read permissions; capture the message.
 
-**Yêu cầu:** giải thích vì sao `Permission denied` chưa phải corruption và cách xử lý theo quyền tối thiểu. Không tự cấp quyền world-readable cho bản backup có dữ liệu nhạy cảm.
+**Task:** explain why `Permission denied` is not corruption and how to fix it via least privilege. Never grant world-readable permissions to backups holding sensitive data.
 
-### Bài 10 — Mô hình DR cho Redis Streams
+### Exercise 10 — DR Model for Redis Streams
 
-Redis chứa `app:stream:course-events` và consumer group xử lý phát chứng chỉ. Sau restore từ snapshot cũ, có thể thiếu entry hoặc thay đổi pending/consumer progress.
+Redis holds `app:stream:course-events` and a consumer group issuing certificates. Restoring an older snapshot may drop entries or revert pending/consumer progress.
 
-**Yêu cầu:** lập quy trình đối soát nguồn hoàn thành khóa học và chứng chỉ đã phát, dùng idempotency ID và kiểm tra consumer group. Vì sao `XLEN` bằng một số kỳ vọng vẫn chưa đủ chứng minh đúng mọi event?
+**Task:** build a reconciliation workflow matching course completion sources and issued certificates using idempotency IDs and consumer group checks. Why isn't `XLEN` matching an expected number sufficient proof all events are right?
 
-### Bài 11 — Viết runbook có rollback
+### Exercise 11 — Write a Rollbackable Runbook
 
-Viết runbook ứng cứu từ lúc Redis không startup đến khi cutover:
+Write a rescue runbook from Redis failing startup through cutover:
 
 ~~~text
 Detect → Preserve → Classify → Copy → Check
@@ -1046,64 +1042,64 @@ Detect → Preserve → Classify → Copy → Check
        → Cutover → Monitor → Postmortem
 ~~~
 
-**Yêu cầu:** chỉ rõ điểm cần người có thẩm quyền phê duyệt, file nào không được sửa, tiêu chí dừng khi invariant FAIL và cách phục hồi phương án cũ.
+**Task:** specify authorization gates, untouchable files, stop criteria when invariants FAIL, and fallback recovery steps.
 
-### Bài 12 — Thiết kế giám sát chủ động
+### Exercise 12 — Design Proactive Monitoring
 
-Định nghĩa alert cho: BGSAVE lỗi, AOF write error, backup quá cũ, disk/inode thấp, replication lag, restore drill FAIL và Java retry storm.
+Define alerts for: BGSAVE errors, AOF write errors, stale backups, low disk/inodes, replication lag, failed restore drills, and Java retry storms.
 
-**Yêu cầu:** phân biệt alert về **khả năng ghi persistence**, **độ lành file**, **khả năng phục hồi** và **tính đúng nghiệp vụ**.
+**Task:** distinguish alerts covering **persistence write capability**, **file health**, **recoverability**, and **business correctness**.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Redis RDB và AOF khác nhau thế nào về nội dung, thời điểm và cách khôi phục?
-2. Vì sao không thể khẳng định file hỏng chỉ từ lỗi Redis không khởi động?
-3. Redis báo `Permission denied` nên kiểm tra gì trước khi dùng fixer?
-4. `INFO persistence` và `LASTSAVE` cung cấp bằng chứng nào, chưa cung cấp bằng chứng nào?
-5. Vì sao một Redis có cả RDB và AOF có thể vẫn không khởi động được khi AOF bị hỏng?
-6. `redis-check-rdb` dùng để làm gì? Có tự sửa mọi RDB bị corrupt không?
-7. Một RDB checksum hợp lệ có chứng minh dữ liệu business đúng không?
-8. Vì sao công cụ kiểm tra phải tương thích với version/format của file?
-9. `redis-check-aof` khác `redis-check-aof --fix` ra sao?
-10. Khi dùng `--fix` trên AOF hỏng, những thao tác nào có thể bị mất?
-11. Vì sao phải tách evidence copy và working copy?
-12. Vì sao không được chạy fixer trên AOF Redis đang append/rewrite?
-13. Lỗi AOF phần đuôi khác lỗi giữa file như thế nào?
-14. `aof-load-truncated` có thể tác động tới startup và mất write ra sao?
-15. Multipart AOF của Redis 7+ có manifest để làm gì?
-16. Vì sao không thể chỉ copy file `incr.aof` mới nhất làm backup?
-17. Nếu manifest thiếu một segment, có nên xóa dòng đó bằng editor không?
-18. Vì sao cần snapshot nhất quán khi Redis đang AOF rewrite?
-19. RDB base file trong multipart AOF khác gì incremental AOF?
-20. Replica có thay thế backup có lịch sử và tách failure domain được không?
-21. Vì sao file có SHA-256 khớp baseline vẫn có thể sai nghiệp vụ?
-22. Một RDB backup thành công nhưng quá cũ ảnh hưởng RPO như thế nào?
-23. Một Redis test khởi động được đã đủ cho phép cutover chưa?
-24. Invariant `remaining + participants = capacity` giúp phát hiện loại lỗi nào?
-25. Khi Redis chỉ là cache, cần kiểm tra gì trước khi rebuild toàn bộ dữ liệu?
-26. Redis Streams/consumer groups cần được đối soát ra sao sau restore?
-27. Tại sao Java client timeout không chứng minh AOF bị corrupt?
-28. Một primary đã ACK write nhưng failover xảy ra, vì sao replica có thể thiếu write đó?
-29. Những thay đổi nào cần thực hiện sau sự cố disk full để không tái diễn?
-30. Vì sao cần restore drill định kỳ thay vì chỉ giám sát backup file có tồn tại?
+1. How do Redis RDB and AOF differ in contents, timing, and recovery?
+2. Why can't you assume file corruption solely because Redis fails to start?
+3. When Redis reports `Permission denied`, what must you check before running a fixer?
+4. What evidence do `INFO persistence` and `LASTSAVE` provide, and what do they omit?
+5. Why can a Redis instance with both RDB and AOF still fail startup when AOF is corrupt?
+6. What is `redis-check-rdb` for? Does it auto-repair all corrupted RDBs?
+7. Does a valid RDB checksum prove business data is accurate?
+8. Why must checker tools match file version/format?
+9. How does `redis-check-aof` differ from `redis-check-aof --fix`?
+10. When running `--fix` on a corrupted AOF, which operations can be lost?
+11. Why separate an evidence copy from a working copy?
+12. Why must you never run a fixer on an AOF being actively appended/rewritten by Redis?
+13. How do trailing AOF errors differ from mid-file errors?
+14. How can `aof-load-truncated` impact startup and write loss?
+15. What purpose does the manifest serve in Redis 7+ multi-part AOF?
+16. Why can't you back up only the newest `incr.aof` file?
+17. If the manifest lacks a segment, should you delete that line in a text editor?
+18. Why are consistent snapshots necessary while Redis performs an AOF rewrite?
+19. How does an RDB base file in multi-part AOF differ from incremental AOF?
+20. Can replicas replace versioned, off-failure-domain backups?
+21. Why can a file matching its baseline SHA-256 still fail business rules?
+22. How does a successful yet overly old RDB backup impact RPO?
+23. Does a test Redis booting cleanly suffice to approve cutover?
+24. What failure modes does the invariant `remaining + participants = capacity` catch?
+25. When Redis acts only as a cache, what must be checked before wiping and rebuilding?
+26. How should Redis Streams/consumer groups be reconciled after restore?
+27. Why doesn't a Java client timeout prove AOF corruption?
+28. A primary ACKed a write before failover; why might the replica miss it?
+29. What preventive changes follow a disk-full incident to avoid recurrence?
+30. Why run periodic restore drills instead of just monitoring backup file existence?
 
-## 20. Tổng kết và checklist trước khi phục hồi
+## 20. Summary and Pre-Recovery Checklist
 
-| Câu hỏi | Điều kiện cần trước quyết định |
+| Question | Prerequisite Before Deciding |
 |---|---|
-| Có xác định đúng node/volume/file đang được dùng? | Log, config, metadata khớp |
-| Đã phân biệt lỗi đọc file với permission/disk/version? | Evidence được thu đầy đủ |
-| Có bản sao không bị sửa? | Evidence copy + SHA-256 + manifest/segments |
-| Đã dùng checker đúng format? | redis-check-rdb hoặc redis-check-aof theo version |
-| Có cần dùng `--fix`? | Chỉ sau phê duyệt, trên working copy, hiểu nguy cơ mất write |
-| Multipart AOF có đầy đủ không? | Manifest và các segment cùng snapshot |
-| Backup/replica có tốt hơn bản sửa không? | Đã đánh giá RPO và tính đúng |
-| Restore test có khởi động được không? | Redis cô lập, log và INFO được lưu |
-| Key/TTL/Streams có đúng không? | Smoke test và đối soát |
-| Business invariants có đạt? | Có nguồn dữ liệu độc lập để kiểm tra |
-| RPO/RTO có đạt? | Có timeline và số liệu thực tế |
-| Có rollback không? | Không overwrite evidence, giữ đường quay lui |
-| Nguyên nhân gốc đã được xử lý? | Storage, backup, config hoặc bug đã có owner |
-| Có theo dõi sau cutover? | Persistence, clients, latency, data correctness |
+| Exact live node/volume/files identified? | Logs, config, metadata align |
+| File read errors separated from permissions/disk/version? | Evidence fully captured |
+| Unmodified copy preserved? | Evidence copy + SHA-256 + manifest/segments |
+| Version/format-matching checker used? | `redis-check-rdb` or `redis-check-aof` matching version |
+| Is `--fix` truly needed? | Only after approval, on working copy, knowing write-loss risk |
+| Multi-part AOF complete? | Manifest and all segments from same snapshot |
+| Backup/replica better than repaired copy? | RPO and correctness evaluated |
+| Isolated restore test boots cleanly? | Isolated Redis, logs and INFO saved |
+| Keys/TTLs/Streams accurate? | Smoke tests and reconciliation |
+| Business invariants pass? | Checked against independent data sources |
+| RPO/RTO met? | Actual timeline and numbers recorded |
+| Rollback ready? | Evidence untouched, fallback path preserved |
+| Root cause resolved? | Storage, backup, config, or bug assigned an owner |
+| Post-cutover monitoring live? | Persistence, clients, latency, data correctness |
 
-**Ghi nhớ:** phát hiện tệp hỏng trong Redis đòi hỏi phân biệt **RDB, AOF, multipart AOF, lỗi filesystem và cấu hình**. `redis-check-rdb`/`redis-check-aof` giúp kiểm tra định dạng; `redis-check-aof --fix` có thể làm **mất write** và chỉ nên thử trên bản sao có kiểm soát. Với Redis 7+, manifest và các segment AOF phải là một bộ nhất quán. Không thay thế nguyên tắc **bảo toàn chứng cứ → kiểm tra đúng version → chọn nguồn khôi phục → restore cô lập → đối soát dữ liệu → phê duyệt cutover** bằng một lệnh sửa file. Checker báo PASS không đồng nghĩa dữ liệu đã đủ và đúng theo nghiệp vụ, RPO hoặc SLA.
+**Key takeaway:** detecting corrupted Redis files requires distinguishing **RDB, AOF, multi-part AOF, filesystem errors, and config issues**. `redis-check-rdb`/`redis-check-aof` validate format; `redis-check-aof --fix` can **lose writes** and should only be attempted on controlled copies. With Redis 7+, the manifest and AOF segments form an atomic set. Never replace the discipline of **preserving evidence → checking with matching versions → selecting recovery source → isolated restore → reconciling data → approving cutover** with a blind repair command. A checker reporting PASS does not guarantee data completeness or compliance with business rules, RPO, or SLAs.

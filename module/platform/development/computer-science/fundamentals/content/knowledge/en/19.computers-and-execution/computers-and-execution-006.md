@@ -1,58 +1,58 @@
-# Tần số, số lõi, CPI và các giới hạn của việc so sánh CPU
+# Frequency, Core Count, CPI, and the Limits of Comparing CPUs
 
-> **Chương:** Máy tính và thực thi  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Computers and Execution  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs run on operating systems, networks, databases, and real-world problems.
 
-Một máy tính quảng cáo CPU **5 GHz** và **16 lõi**, còn máy khác có CPU **3 GHz** và **8 lõi**. Có thể kết luận máy đầu tiên nhanh hơn \((5/3)\times(16/8)\approx3{,}33\) lần không? **Không.** Con số tần số cho biết số chu kỳ đồng hồ mỗi giây trong một trạng thái hoạt động, còn số lõi cho biết khả năng thực thi nhiều luồng ở mức phần cứng. Chúng **không tự cho biết mỗi lõi hoàn thành bao nhiêu công việc hữu ích trong một chu kỳ**, chương trình có tận dụng được nhiều lõi hay không, hoặc các lõi có thực sự chạy ở tần số công bố trong suốt phép đo.
+One computer advertises a **5 GHz** CPU with **16 cores**, while another has a **3 GHz** CPU with **8 cores**. Can we conclude the first machine is \((5/3)\times(16/8)\approx3.33\) times faster? **No.** Frequency tells you clock cycles per second in a given operating state, and core count tells you hardware capacity to execute multiple streams. They **do not by themselves tell you how much useful work each core completes per cycle**, whether the program can utilize multiple cores, or whether all cores actually sustain the advertised frequency throughout a measurement.
 
-Để suy luận chính xác hơn, khoa học máy tính và kiến trúc máy tính sử dụng nhiều chỉ số: **instruction count (IC — số lệnh được thực thi)**, **cycles per instruction (CPI — số chu kỳ trung bình trên một lệnh)**, **instructions per cycle (IPC — số lệnh trung bình trên một chu kỳ)**, số **lõi vật lý**, số **luồng phần cứng**, hiệu quả song song, băng thông và độ trễ bộ nhớ, cùng thời gian thực thi thực tế. Dù vậy, không chỉ số nào trong số chúng **tự đủ** để xếp hạng CPU cho mọi bài toán.
+To reason more accurately, computer science and computer architecture use multiple metrics: **instruction count (IC)**, **cycles per instruction (CPI)**, **instructions per cycle (IPC)**, **physical core count**, **hardware thread count**, parallel efficiency, memory bandwidth and latency, and actual execution time. Even then, no single metric **is sufficient on its own** to rank CPUs for every problem.
 
-Bài học tập trung vào ba câu hỏi nối tiếp: **CPU làm được bao nhiêu việc trong mỗi chu kỳ?**, **bao nhiêu phần công việc có thể chạy đồng thời?**, và **làm sao so sánh công bằng trên workload cụ thể?** Người học sẽ xây dựng mô hình toán đơn giản, nhìn rõ giả định của mô hình, phân tích các ví dụ phản trực giác và thiết kế phép đo có thể kiểm chứng.
+This lesson centers on three sequential questions: **how much work does a CPU do per cycle?**, **how much of the work can run concurrently?**, and **how do we compare fairly on a specific workload?** Learners will build simple mathematical models, inspect each model's assumptions, analyze counterintuitive examples, and design verifiable measurements.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **tần số xung nhịp**, chu kỳ, đơn vị Hz/GHz và giới hạn của việc dùng GHz làm chỉ số hiệu năng.
-2. Sử dụng công thức \(\displaystyle T_{\mathrm{CPU}}\approx IC\times CPI/f\) **đúng phạm vi giả định**, biết các đại lượng và đơn vị tương ứng.
-3. Phân biệt **IC, CPI, IPC, clock cycles, elapsed time**, tốc độ thông lượng và thời gian phản hồi.
-4. Phân biệt **lõi vật lý**, **luồng phần cứng**, **SMT/Hyper-Threading** và tiến trình/luồng phần mềm.
-5. Phân tích ảnh hưởng của **song song hóa**, định luật Amdahl, phần tuần tự, overhead, tranh chấp tài nguyên và tính cân bằng tải.
-6. Giải thích vai trò của **cache, RAM, branch prediction, pipeline, SIMD, IPC, turbo boost và thermal throttling** đối với phép so sánh CPU.
-7. Nhận diện tác động của **ISA, compiler, ngôn ngữ, cách đếm lệnh, thuật toán và đầu vào** tới IC/CPI và thời gian chạy.
-8. Tính toán, kiểm tra đơn vị và đánh giá các ví dụ so sánh một lõi, nhiều lõi, hiệu năng/điện năng.
-9. Thiết kế benchmark cho **latency, throughput, cold/warm state, tail latency và năng lượng**, tránh các phép so sai ranh giới.
-10. Lựa chọn CPU hoặc cách tối ưu phù hợp với khối lượng công việc thực, thay vì dựa riêng vào GHz, lõi, CPI hay một điểm benchmark tổng hợp.
+1. Explain **clock frequency**, cycles, Hz/GHz units, and the limits of using GHz as a performance metric.
+2. Apply the formula \(\displaystyle T_{\mathrm{CPU}}\approx IC\times CPI/f\) **within its valid assumption scope**, knowing each quantity and unit.
+3. Distinguish **IC, CPI, IPC, clock cycles, elapsed time**, throughput, and response time.
+4. Distinguish **physical cores**, **hardware threads**, **SMT/Hyper-Threading**, and software processes/threads.
+5. Analyze effects of **parallelization**, Amdahl's Law, sequential fractions, overhead, resource contention, and load balance.
+6. Explain the roles of **caches, RAM, branch prediction, pipelines, SIMD, IPC, turbo boost, and thermal throttling** in CPU comparisons.
+7. Recognize the impact of **ISA, compiler, language, instruction counting rules, algorithms, and inputs** on IC/CPI and runtime.
+8. Compute, check units for, and evaluate single-core, multi-core, and performance-per-watt examples.
+9. Design benchmarks covering **latency, throughput, cold/warm states, tail latency, and energy**, avoiding mismatched comparisons.
+10. Choose a CPU or optimization strategy tailored to the real workload rather than relying solely on GHz, core count, CPI, or a single synthetic score.
 
-## 2. Tần số xung nhịp: chu kỳ không phải công việc
+## 2. Clock frequency: cycles are not work
 
-### 2.1. Hz là số chu kỳ mỗi giây
+### 2.1. Hz is cycles per second
 
-**Tần số (frequency)** có đơn vị **hertz (Hz)**, với \(1\ \mathrm{Hz}=1\) chu kỳ/giây. Các bội số thường dùng:
+**Frequency** has unit **hertz (Hz)**, where \(1\ \mathrm{Hz}=1\) cycle/second. Common multiples:
 
 \[
 1\ \mathrm{MHz}=10^6\ \mathrm{Hz},\qquad
 1\ \mathrm{GHz}=10^9\ \mathrm{Hz}.
 \]
 
-Một miền đồng hồ chạy ở **3 GHz** có khoảng **3 tỷ chu kỳ mỗi giây**, trong điều kiện tần số đó được duy trì. Thời gian một chu kỳ:
+A clock domain running at **3 GHz** experiences roughly **3 billion cycles per second**, provided that frequency is sustained. Duration of one cycle:
 
 \[
 t_{\mathrm{cycle}}=\frac{1}{f}.
 \]
 
-Ví dụ tại \(f=3\times10^9\ \mathrm{cycles/s}\):
+For example, at \(f=3\times10^9\ \mathrm{cycles/s}\):
 
 \[
 t_{\mathrm{cycle}}=\frac{1}{3\times10^9}\ \mathrm{s}
-\approx0{,}333\ \mathrm{ns}.
+\approx0.333\ \mathrm{ns}.
 \]
 
-Đây là độ dài **một chu kỳ đồng hồ**, **không phải thời gian hoàn thành một lệnh máy**. Một số lệnh có thể cần nhiều chu kỳ về độ trễ, trong khi CPU có thể cho **nhiều lệnh đang ở các giai đoạn pipeline khác nhau** và hoàn tất trung bình hơn một lệnh mỗi chu kỳ.
+This is the length of **one clock cycle**, **not the time to complete one machine instruction**. Some instructions need multiple cycles of latency, while the CPU can keep **multiple instructions in different pipeline stages** and retire more than one instruction per cycle on average.
 
-### 2.2. Một chu kỳ có thể chứa nhiều hoạt động
+### 2.2. One cycle can contain multiple activities
 
-CPU hiện đại thường có nhiều giai đoạn: nạp lệnh, giải mã, đổi tên thanh ghi, cấp phát tài nguyên, thực thi, truy cập bộ nhớ và retire/commit kết quả. Những giai đoạn có thể **chồng lấp** giữa nhiều lệnh.
+Modern CPUs typically have multiple stages: fetch, decode, register rename, resource allocation, execute, memory access, and retire/commit. These stages can **overlap** across multiple instructions.
 
 ~~~mermaid
 flowchart LR
@@ -62,43 +62,43 @@ flowchart LR
     D --> E["Retire"]
 ~~~
 
-Sơ đồ này chỉ minh họa vai trò; không phải mọi CPU đều có cùng số tầng hay thứ tự vi kiến trúc. Một phép cộng đơn giản có thể được thực thi với độ trễ thấp trong một pipeline, nhưng khi nhiều phép cộng độc lập được phân phối trên nhiều execution unit, **thông lượng có thể cao hơn 1 phép cộng/chu kỳ**. Ngược lại, một cache miss có thể khiến một lệnh chờ dữ liệu nhiều chu kỳ.
+This diagram only illustrates roles; not every CPU has the same stage count or microarchitectural order. A simple addition may execute with low latency inside a pipeline, yet when many independent additions are dispatched across multiple execution units, **throughput can exceed 1 addition per cycle**. Conversely, a cache miss can stall an instruction waiting on data for many cycles.
 
-Vì vậy không đúng khi suy: “CPU 3 GHz = có thể chạy chính xác 3 tỷ lệnh mỗi giây”. Muốn chuyển chu kỳ sang lượng công việc, còn cần biết **số lệnh được hoàn thành trên một chu kỳ**, và bản thân số lệnh chưa chắc là đơn vị công việc tương đương giữa các kiến trúc.
+Thus it is incorrect to deduce: "a 3 GHz CPU = executes exactly 3 billion instructions per second". Converting cycles to work requires knowing **how many instructions complete per cycle**, and instructions themselves are not equivalent work units across architectures.
 
-### 2.3. Các tần số khác nhau trên cùng một CPU
+### 2.3. Different frequencies on the same CPU
 
-Trong vận hành thực tế có thể gặp:
+In real operation, one encounters:
 
-- **Base frequency:** mốc tần số được công bố theo những điều kiện nguồn điện/nhiệt và loại tải nhất định của nhà sản xuất; không nhất thiết là tần số mọi lõi luôn chạy.
-- **Boost/turbo frequency:** tần số có thể đạt trong những điều kiện phù hợp, thường phụ thuộc số lõi hoạt động, nhiệt độ và giới hạn công suất.
-- **Effective/observed frequency:** tần số được phần mềm/counter suy ra trong **khoảng thời gian đo**, có thể thay đổi theo tải.
-- **Các clock domain:** lõi, bộ nhớ, interconnect hoặc accelerator có thể hoạt động ở miền xung nhịp khác nhau.
+- **Base frequency:** an advertised reference clock under specified power/thermal and workload conditions from the manufacturer; not necessarily the clock all cores always run at.
+- **Boost/turbo frequency:** a clock achievable under favorable conditions, typically dependent on active core count, temperature, and power limits.
+- **Effective/observed frequency:** the clock inferred by software/counters over a **measurement window**, which can fluctuate with load.
+- **Separate clock domains:** cores, memory, interconnects, or accelerators may operate in different clock domains.
 
-Những thuật ngữ quảng cáo cụ thể tùy hãng và thế hệ CPU; chỉ có nhãn GHz trên hộp **không cho biết đường cong tần số dưới tải của chương trình**.
+Specific marketing terms vary by vendor and CPU generation; the GHz label on a box alone **does not tell you the frequency curve under your program's load**.
 
-### 2.4. Frequency scaling và mức tải
+### 2.4. Frequency scaling and load levels
 
-Nhiều CPU thay đổi tần số và điện áp để cân bằng hiệu năng, điện năng và nhiệt (**DVFS — Dynamic Voltage and Frequency Scaling**). Có những lúc CPU tăng xung ngắn hạn, rồi giảm khi tải kéo dài làm giới hạn công suất/nhiệt trở nên ràng buộc.
+Many CPUs adjust frequency and voltage to balance performance, power, and heat (**DVFS — Dynamic Voltage and Frequency Scaling**). A CPU may boost briefly, then lower clocks once sustained load hits power or thermal limits.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Trạng thái | Tần số lõi quan sát |
+| State | Observed core frequency |
 | --- | ---: |
-| Một luồng chạy trong thời gian ngắn, điều kiện mát | 4,8 GHz |
-| Nhiều lõi chạy đồng thời, tải lớn liên tục | 3,6 GHz |
-| Thiết bị nóng hoặc bị giới hạn nguồn | 2,5 GHz |
+| One thread running briefly under cool conditions | 4.8 GHz |
+| Many cores running concurrently under sustained heavy load | 3.6 GHz |
+| Device hot or power-limited | 2.5 GHz |
 
-Các số trên **chỉ minh họa**, không đại diện cho sản phẩm thực. Chúng cho thấy không thể lấy **tần số boost một lõi** nhân với **tổng số lõi** rồi mặc định nhận thông lượng liên tục của toàn chip.
+These numbers are **illustrative only**, not representative of any real product. They show why you cannot multiply **single-core boost frequency** by **total core count** and assume sustained chip-wide throughput.
 
-### 2.5. GHz cao có thể thua GHz thấp
+### 2.5. Lower GHz can beat higher GHz
 
-Giả sử hai lõi xử lý **cùng số lệnh IC** cho cùng bài toán:
+Suppose two cores execute **the same instruction count IC** for the same problem:
 
-- Lõi A có \(f_A=4\ \mathrm{GHz}\), \(CPI_A=2\).
-- Lõi B có \(f_B=3\ \mathrm{GHz}\), \(CPI_B=1\).
+- Core A has \(f_A=4\ \mathrm{GHz}\), \(CPI_A=2\).
+- Core B has \(f_B=3\ \mathrm{GHz}\), \(CPI_B=1\).
 
-Với mô hình ở mục tiếp theo, tốc độ xử lý lệnh trung bình:
+Using the model in the next section, average instruction processing rate:
 
 \[
 \frac{f_A}{CPI_A}=2\ \mathrm{Ginstr/s},
@@ -106,22 +106,22 @@ Với mô hình ở mục tiếp theo, tốc độ xử lý lệnh trung bình:
 \frac{f_B}{CPI_B}=3\ \mathrm{Ginstr/s}.
 \]
 
-Trong điều kiện giả định ấy, **lõi B 3 GHz hoàn thành cùng số lệnh nhanh hơn**, do cần ít chu kỳ hơn cho mỗi lệnh. Nhưng so sánh này vẫn giả định **IC và ý nghĩa của mỗi lệnh tương đương**. Ở hai ISA hoặc compiler khác nhau, giả định ấy có thể sai.
+Under those assumptions, **the 3 GHz Core B completes the same instructions faster**, because it takes fewer cycles per instruction. However, this comparison still assumes **IC and the meaning of each instruction are equivalent**. Across different ISAs or compilers, that assumption may fail.
 
-## 3. Công thức thời gian CPU: IC × CPI ÷ tần số
+## 3. The CPU time formula: IC × CPI ÷ frequency
 
-### 3.1. Định nghĩa các đại lượng
+### 3.1. Definitions of quantities
 
-Trong một mô hình phân tích tiêu chuẩn của một **luồng công việc xử lý trên một lõi**, đặt:
+In a standard analytical model of a **workload running on one core**, define:
 
-- \(IC\) (*Instruction Count*): tổng số lệnh máy được hoàn tất theo loại bộ đếm đã định, không phải số dòng mã nguồn.
-- \(C\) (*Clock Cycles*): số chu kỳ của miền đồng hồ phù hợp được tính cho việc thực hiện khối công việc.
-- \(CPI=C/IC\): số chu kỳ trung bình trên mỗi lệnh.
-- \(IPC=IC/C=1/CPI\): số lệnh trung bình hoàn tất trong một chu kỳ, khi dùng đúng cùng phạm vi đếm.
-- \(f\): số chu kỳ mỗi giây, giả sử **ổn định** hoặc được thay bằng một tần số hiệu dụng tương thích với \(C\).
-- \(T_{\mathrm{CPU}}\): thời gian thực thi CPU của phần công việc được mô hình hóa.
+- \(IC\) (*Instruction Count*): total machine instructions completed under the defined counter, not source code line count.
+- \(C\) (*Clock Cycles*): number of cycles in the relevant clock domain attributed to executing that work.
+- \(CPI=C/IC\): average cycles per instruction.
+- \(IPC=IC/C=1/CPI\): average instructions completed per cycle, using the exact same counting scope.
+- \(f\): cycles per second, assumed **constant** or replaced by an effective frequency consistent with \(C\).
+- \(T_{\mathrm{CPU}}\): CPU execution time of the modeled work.
 
-Với \(IC>0\):
+For \(IC>0\):
 
 \[
 \boxed{
@@ -130,9 +130,9 @@ T_{\mathrm{CPU}}\approx
 }
 \]
 
-Nếu \(C=IC\times CPI\) và \(f=C/T\) được định nghĩa nhất quán trên cùng **khoảng thời gian/miền đo**, quan hệ toán \(T=C/f\) là trực tiếp. Dấu \(\approx\) nhấn mạnh việc áp dụng nó cho một **CPU và chương trình thật** có thể cần tần số thay đổi theo thời gian, counter đúng miền, xử lý idle/preemption và định nghĩa CPU time khác nhau.
+If \(C=IC\times CPI\) and \(f=C/T\) are defined consistently over the same **interval and domain**, the mathematical relation \(T=C/f\) is direct. The \(\approx\) symbol emphasizes that applying it to a **real CPU and program** involves time-varying frequencies, domain-matched counters, idle/preemption handling, and differing definitions of CPU time.
 
-### 3.2. Kiểm tra đơn vị
+### 3.2. Unit check
 
 \[
 \frac{
@@ -144,35 +144,35 @@ Nếu \(C=IC\times CPI\) và \(f=C/T\) được định nghĩa nhất quán trê
 =\text{seconds}.
 \]
 
-Kiểm tra đơn vị giúp tránh những lỗi như nhân \(IC\) với GHz thay vì chia, hoặc dùng \(3\) thay vì \(3\times10^9\) khi đầu vào tính bằng Hz.
+Unit checking avoids mistakes like multiplying \(IC\) by GHz instead of dividing, or plugging in \(3\) instead of \(3\times10^9\) when inputs are in Hz.
 
-### 3.3. Ví dụ tính thời gian
+### 3.3. Time calculation example
 
-Giả sử một workload có:
+Suppose a workload has:
 
 \[
 IC=6\times10^9\text{ instructions},
-\quad CPI=1{,}5,
+\quad CPI=1.5,
 \quad f=3\times10^9\text{ cycles/s}.
 \]
 
-Số chu kỳ:
+Cycle count:
 
 \[
-C=6\times10^9\times1{,}5=9\times10^9.
+C=6\times10^9\times1.5=9\times10^9.
 \]
 
-Thời gian:
+Time:
 
 \[
-T_{\mathrm{CPU}}=\frac{9\times10^9}{3\times10^9}=3\text{ giây}.
+T_{\mathrm{CPU}}=\frac{9\times10^9}{3\times10^9}=3\text{ seconds}.
 \]
 
-Đây là bài toán mô hình cho **phần tính toán được đo**, không khẳng định rằng một chương trình chạy thật có wall-clock 3 giây khi nó có I/O, bị hệ điều hành ngắt hoặc sử dụng nhiều lõi.
+This is a model exercise for the **measured compute portion**, not an assertion that a real run takes 3 seconds wall-clock when I/O, OS preemption, or multiple cores are involved.
 
-### 3.4. So sánh tỷ lệ thời gian
+### 3.4. Comparing time ratios
 
-Với hai CPU A/B chạy cùng workload, mô hình:
+For two CPUs A and B running the same workload, the model gives:
 
 \[
 \frac{T_A}{T_B}
@@ -184,119 +184,119 @@ Với hai CPU A/B chạy cùng workload, mô hình:
 \frac{f_B}{f_A}.
 \]
 
-Nếu cùng số lệnh \(IC_A=IC_B\), yếu tố IC triệt tiêu. Nhưng với compiler/ISA/thuật toán khác nhau, **không nên triệt tiêu IC khi chưa có bằng chứng**. Một kiến trúc dùng ít lệnh hơn không tự bảo đảm nhanh hơn nếu mỗi lệnh tốn nhiều chu kỳ hoặc truy cập bộ nhớ theo cách khác.
+If instruction count is equal \(IC_A=IC_B\), the IC factor cancels. Yet across different compilers, ISAs, or algorithms, **do not cancel IC without evidence**. An architecture using fewer instructions is not guaranteed faster if each instruction costs more cycles or accesses memory differently.
 
-### 3.5. Tốc độ và tỷ số speedup
+### 3.5. Speedup ratio
 
-Định nghĩa speedup của B so với A trên cùng công việc:
+Define speedup of B relative to A on the same task:
 
 \[
 S_{B/A}=\frac{T_A}{T_B}.
 \]
 
-Nếu A mất 12 giây và B mất 8 giây, B có speedup \(12/8=1{,}5\) lần, nghĩa là thời gian giảm \(1-8/12=33{,}3\%\). Đừng nhầm “nhanh hơn 50%” theo **tốc độ** với “thời gian giảm 50%”; hai cách diễn đạt cần định nghĩa rõ đại lượng.
+If A takes 12 seconds and B takes 8 seconds, B achieves speedup \(12/8=1.5\times\), meaning runtime dropped by \(1-8/12=33.3\%\). Do not confuse "50% faster" in **speed** with "50% reduction in time"; both expressions require explicitly defining the measured quantity.
 
-**Tỷ số speedup có ý nghĩa khi cùng hoàn thành bài toán theo cùng tiêu chí đúng.** Nếu B bỏ qua một phần dữ liệu, dùng độ chính xác khác hoặc tính sai, không được coi thời gian thấp hơn là cải thiện hiệu năng hợp lệ.
+**Speedup ratios are meaningful only when completing the task under the same correctness criteria.** If B skips part of the data, uses lower precision, or computes wrong answers, lower runtime is not a valid performance improvement.
 
-## 4. CPI và IPC: thông lượng lệnh, không phải độ trễ mỗi lệnh
+## 4. CPI and IPC: instruction throughput, not per-instruction latency
 
-### 4.1. Một lệnh có thể mất nhiều chu kỳ nhưng IPC vẫn lớn hơn 1
+### 4.1. One instruction can take many cycles while IPC exceeds 1
 
-Giả sử một pipeline có thể phát hành nhiều lệnh độc lập mỗi chu kỳ. Một phép nhân có **latency 3 chu kỳ**, nhưng execution unit có thể **nhận một phép nhân mới mỗi chu kỳ**. Nếu đủ phép nhân độc lập và không có giới hạn khác, CPU có thể hoàn tất bình quân một phép nhân/chu kỳ sau khi pipeline đầy.
+Suppose a pipeline can issue multiple independent instructions per cycle. A multiplication has **3-cycle latency**, yet the execution unit can **accept a new multiplication every cycle**. With enough independent multiplications and no other bottlenecks, the CPU can retire an average of one multiplication per cycle once the pipeline fills.
 
-Sự khác biệt:
+Distinction:
 
-- **Latency của lệnh:** khoảng thời gian từ khi bắt đầu thực hiện một lệnh đến khi kết quả sẵn sàng theo định nghĩa vi kiến trúc.
-- **Throughput của execution unit:** số thao tác có thể được bắt đầu/hoàn tất bình quân trong một khoảng chu kỳ khi có đủ công việc độc lập.
-- **CPI của chương trình:** số chu kỳ đo được chia cho tổng số lệnh của **cả luồng lệnh**.
+- **Instruction latency:** time from starting an instruction until its result is ready per microarchitectural definition.
+- **Execution-unit throughput:** operations that can start/finish on average over a cycle interval given sufficient independent work.
+- **Program CPI:** total measured cycles divided by total instructions of the **entire instruction stream**.
 
-Không thể lấy latency của một lệnh nhân rồi gọi nó là CPI của cả ứng dụng.
+One cannot take the latency of a single multiply instruction and call it the CPI of the entire application.
 
-### 4.2. IPC có thể lớn hơn 1
+### 4.2. IPC can be greater than 1
 
-Nếu một luồng về trung bình retire **3 lệnh trên mỗi chu kỳ** trong khoảng đo, \(IPC=3\) và \(CPI=1/3\). Điều này **không có nghĩa có một lệnh chạy trong một phần ba chu kỳ vật lý**. Nó phản ánh **sự chồng lấp và khả năng xử lý nhiều lệnh** trong một CPU superscalar.
+If a thread retires on average **3 instructions per cycle** over a measured window, \(IPC=3\) and \(CPI=1/3\). This **does not mean any instruction runs in one-third of a physical clock cycle**. It reflects **overlapping and multi-issue capability** in a superscalar CPU.
 
-Các số IPC chịu ảnh hưởng bởi:
+IPC numbers are influenced by:
 
-- Độ rộng fetch/decode/dispatch/retire.
-- Số execution units và các phụ thuộc giữa lệnh.
-- Cache hit/miss và độ trễ bộ nhớ.
-- Dự đoán nhánh và chi phí phục hồi khi đoán sai.
-- Các giới hạn cổng thực thi, bộ đệm reorder, thanh ghi và tài nguyên khác.
+- Fetch/decode/dispatch/retire width.
+- Number of execution units and dependencies between instructions.
+- Cache hits/misses and memory latency.
+- Branch prediction and misprediction recovery cost.
+- Execution port, reorder buffer, register, and other resource limits.
 
-Một lõi có tần số cao nhưng IPC thấp trên workload đang xét có thể kém một lõi tần số thấp hơn nhưng IPC cao.
+A high-clock core with low IPC on the target workload can lose to a lower-clock core with higher IPC.
 
-### 4.3. CPI trung bình theo nhóm lệnh
+### 4.3. Weighted average CPI by instruction class
 
-Trong một mô hình lý tưởng với các loại lệnh i, có \(N_i\) lệnh loại i và “chi phí chu kỳ” \(c_i\) được quy định sao cho tổng chu kỳ có thể phân rã:
+In an ideal model with instruction classes i, having \(N_i\) instructions of class i and an assigned "cycle cost" \(c_i\) such that total cycles decompose additively:
 
 \[
 C=\sum_i N_i c_i,\qquad
 IC=\sum_i N_i,
 \]
 
-thì:
+then:
 
 \[
 CPI=\frac{\sum_i N_i c_i}{\sum_i N_i}.
 \]
 
-Đặt \(w_i=N_i/IC\), ta có \(CPI=\sum_i w_i c_i\). Đây là **mô hình trung bình có trọng số**, hữu ích trong bài tập nhập môn nếu đã giả định chi phí các nhóm cộng được.
+Setting \(w_i=N_i/IC\), we obtain \(CPI=\sum_i w_i c_i\). This is a **weighted average model**, helpful in introductory exercises when additive class costs are assumed.
 
-Trên CPU superscalar, out-of-order, memory-level parallelism hoặc SMT, nhiều lệnh **chồng lấp**; rất khó gán một số chu kỳ độc lập cố định cho từng nhóm rồi cộng chính xác. Các counter kiểu *stalls*, *uops*, cache misses giúp **phân tích nguyên nhân**, nhưng không phải mọi stall event đều cộng được trực tiếp thành chu kỳ wall-clock.
+On superscalar, out-of-order, memory-level-parallel, or SMT CPUs, many instructions **overlap**; assigning a fixed independent cycle count to each class and summing accurately is very difficult. Counters such as *stalls*, *uops*, and cache misses help **analyze causes**, yet not every stall event adds directly into wall-clock cycles.
 
-### 4.4. Ví dụ trung bình có trọng số
+### 4.4. Weighted average example
 
-Giả sử một máy đơn giản thực thi 1.000 lệnh:
+Suppose a simple machine executes 1,000 instructions:
 
-| Loại lệnh | Số lượng | Chu kỳ/lệnh trong mô hình |
+| Instruction type | Count | Modeled cycles/instruction |
 | --- | ---: | ---: |
-| Số học | 500 | 1 |
-| Đọc/ghi bộ nhớ | 300 | 2 |
-| Nhánh | 200 | 3 |
+| Arithmetic | 500 | 1 |
+| Memory read/write | 300 | 2 |
+| Branch | 200 | 3 |
 
-Tổng chu kỳ mô hình \(=500\times1+300\times2+200\times3=1.700\). Do đó:
-
-\[
-CPI=\frac{1700}{1000}=1{,}7,\qquad
-IPC\approx0{,}588.
-\]
-
-Đây là **bảng chi phí giả định**, không phải CPI đã đo của một CPU hiện đại. Nếu lệnh được overlap hoặc stall có liên hệ nhau, tổng chu kỳ có thể **khác tổng số nhân đơn giản**.
-
-### 4.5. CPI thấp hơn không luôn đồng nghĩa chương trình nhanh hơn
-
-CPU A chạy \(IC_A=10\) tỷ lệnh, \(CPI_A=0{,}5\), \(f_A=2\) GHz:
+Total modeled cycles \(=500\times1+300\times2+200\times3=1,700\). Hence:
 
 \[
-T_A=\frac{10\times10^9\times0{,}5}{2\times10^9}=2{,}5\ \mathrm{s}.
+CPI=\frac{1700}{1000}=1.7,\qquad
+IPC\approx0.588.
 \]
 
-CPU B chạy \(IC_B=4\) tỷ lệnh, \(CPI_B=1\), \(f_B=2\) GHz:
+This is a **hypothetical cost table**, not measured CPI of a modern CPU. If instructions overlap or stalls interact, real total cycles can **differ from the simple product sum**.
+
+### 4.5. Lower CPI does not always mean a faster program
+
+CPU A runs \(IC_A=10\) billion instructions, \(CPI_A=0.5\), \(f_A=2\) GHz:
+
+\[
+T_A=\frac{10\times10^9\times0.5}{2\times10^9}=2.5\ \mathrm{s}.
+\]
+
+CPU B runs \(IC_B=4\) billion instructions, \(CPI_B=1\), \(f_B=2\) GHz:
 
 \[
 T_B=\frac{4\times10^9\times1}{2\times10^9}=2\ \mathrm{s}.
 \]
 
-Dù CPI của B **cao gấp đôi**, B vẫn hoàn thành công việc nhanh hơn vì cần **ít lệnh hơn**. Bài tập này đặc biệt quan trọng khi so compiler hoặc ISA khác nhau: CPI là chỉ số **chu kỳ trên một lệnh đếm được**, không phải chu kỳ trên **một đơn vị công việc nghiệp vụ**.
+Even though B's CPI is **twice as high**, B finishes faster because it needs **fewer instructions**. This exercise is especially important when comparing compilers or ISAs: CPI measures **cycles per counted instruction**, not cycles per **business unit of work**.
 
-### 4.6. IPC cũng không đo trực tiếp hiệu suất ứng dụng
+### 4.6. IPC does not directly measure application efficiency either
 
-Một CPU có thể retire rất nhiều lệnh liên quan tới **quản lý đối tượng, kiểm tra bounds, scheduling hoặc format dữ liệu**, nhưng vẫn hoàn thành ít đơn hàng hơn mỗi giây so với CPU khác thực hiện cùng kết quả bằng ít lệnh hơn. IPC cao không nói rõ phần nào là **công việc hữu ích**.
+A CPU can retire vast numbers of instructions doing **object management, bounds checking, scheduling, or data formatting**, yet process fewer orders per second than another CPU achieving the same outcome in fewer instructions. High IPC does not tell you which fraction is **useful work**.
 
-Ngược lại, một lệnh SIMD xử lý nhiều phần tử có thể làm lượng công việc hữu ích lớn nhưng instruction count **thấp**, khiến IPC không cao theo cách người dùng mong đợi. Khi đánh giá tối ưu, cần gắn IPC/CPI với **thời gian và output đúng của bài toán**.
+Conversely, a SIMD instruction operating on many elements can do huge useful work with **low** instruction count, yielding a lower IPC than users might expect. When evaluating optimizations, always tie IPC/CPI to **runtime and correct problem outputs**.
 
-## 5. Instruction count: cùng bài toán có thể cần số lệnh khác nhau
+## 5. Instruction count: the same problem can need different instruction counts
 
-### 5.1. Một dòng source không phải một lệnh máy
+### 5.1. One source line is not one machine instruction
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 total = sum(values)
 ~~~
 
-Câu lệnh này không tương ứng một lệnh CPU duy nhất. Nó gọi một hàm thực hiện một quá trình duyệt, có thể gồm hàng nghìn hoặc hàng triệu lệnh máy tùy dữ liệu, runtime và kiểu phần tử. Tương tự, một vòng lặp C:
+This statement does not correspond to a single CPU instruction. It calls a function executing an iteration loop that may comprise thousands or millions of machine instructions depending on data, runtime, and element types. Similarly, a C loop:
 
 ~~~c
 int sum(const int *values, int n) {
@@ -308,111 +308,111 @@ int sum(const int *values, int n) {
 }
 ~~~
 
-có thể được compiler chuyển thành mã máy dùng **nhiều lệnh scalar**, **vector SIMD**, vòng lặp unroll hoặc một tổ hợp tùy mục tiêu tối ưu. Không được suy \(IC\) chỉ bằng cách đếm các dòng mã hoặc số lần chạy vòng lặp trong source.
+can be compiled into machine code using **many scalar instructions**, **SIMD vectors**, unrolled loops, or a combination depending on optimization targets. Never estimate \(IC\) simply by counting source lines or loop trip counts.
 
-### 5.2. ISA và độ phức tạp của mỗi lệnh
+### 5.2. ISA and complexity per instruction
 
-**ISA (Instruction Set Architecture)** định nghĩa tập lệnh và những quy tắc kiến trúc của CPU. Hai ISA có thể biểu diễn cùng một thao tác cấp cao bằng **số và loại lệnh khác nhau**. Ngay trong cùng một ISA, phiên bản compiler hoặc tối ưu hóa có thể thay đổi:
+The **ISA (Instruction Set Architecture)** defines the instruction set and architectural rules of the CPU. Two ISAs can express the same high-level operation using **different counts and types of instructions**. Even within one ISA, compiler versions or optimization levels can change:
 
-- Số lệnh load/store.
-- Tần suất gọi hàm và mức inlining.
-- Số nhánh và cách bố trí nhánh.
-- Số lệnh SIMD, kích thước vector, hoặc biến thể sử dụng FMA.
-- Số lệnh quản lý stack, register spills và kiểm tra runtime.
+- Load/store instruction counts.
+- Function call frequency and inlining.
+- Branch counts and branch layout.
+- SIMD instructions, vector widths, or FMA usage.
+- Stack management, register spills, and runtime checks.
 
-Vì vậy **IC thấp không tự bảo đảm nhanh** nếu mỗi lệnh có latency/throughput khác, cache kém hoặc CPU chạy ở tần số thấp hơn. **IC cao không tự bảo đảm chậm** nếu lệnh đơn giản và được thực thi song song hiệu quả.
+Therefore **low IC does not guarantee speed** if instructions have different latencies/throughputs, poor cache behavior, or lower clock speeds. **High IC does not guarantee slowness** if instructions are simple and execute efficiently in parallel.
 
-### 5.3. Biên dịch và optimization level
+### 5.3. Compilation and optimization levels
 
-Trong môi trường có công cụ C tương ứng, ví dụ tài liệu có thể trông như:
+In an environment with corresponding C tools, documentation examples might look like:
 
 ~~~sh
 cc -O0 -c sum.c -o sum_debug.o
 cc -O2 -c sum.c -o sum_optimized.o
 ~~~
 
-Hai cách compile có thể tạo số lệnh khác nhau cho cùng source. `-O0` và `-O2` là các **cờ thường thấy** trong GCC/Clang và một số toolchain tương thích; chúng **không phải quy định của ngôn ngữ C**. Những lệnh này chỉ là ví dụ, không phải lệnh đã chạy trong bài.
+The two builds can emit different instruction counts for the same source. `-O0` and `-O2` are **common flags** in GCC/Clang and compatible toolchains; they are **not mandated by the C language standard**. These commands are illustrative only, not commands run inside this lesson.
 
-Để so CPU A và CPU B, phải ghi lại **compiler, phiên bản, cờ tối ưu, target ISA và thư viện**. Nếu A dùng bản không tối ưu còn B dùng bản vectorized, kết quả chủ yếu phản ánh khác biệt **toolchain**, không thể quy toàn bộ cho GHz hoặc vi kiến trúc.
+To compare CPU A and CPU B, record **compiler, version, optimization flags, target ISA, and libraries**. If A runs an unoptimized build while B runs a vectorized build, differences reflect primarily the **toolchain**, not GHz or microarchitecture.
 
-### 5.4. “Retired instructions” là số đo theo định nghĩa counter
+### 5.4. "Retired instructions" is a counter-defined metric
 
-Các công cụ performance counter trên CPU có thể báo **số lệnh đã retire** (*retired instructions*) — các lệnh được xem là đã hoàn thành theo định nghĩa kiến trúc/counter. Nhưng những khái niệm khác cần phân biệt:
+CPU performance counters can report **retired instructions** — instructions considered completed under the architectural/counter definition. Distinguish related concepts carefully:
 
-| Khái niệm | Ý nghĩa khái quát |
+| Concept | General meaning |
 | --- | --- |
-| Source statements | Câu lệnh ở ngôn ngữ nguồn |
-| Compiler IR operations | Phép toán trong biểu diễn trung gian |
-| Architectural instructions | Lệnh theo ISA |
-| Retired instructions | Lệnh được counter tính là hoàn tất theo hợp đồng đếm |
-| Micro-operations (*uops*) | Các thao tác vi kiến trúc nội bộ của CPU |
-| Business operations | Truy vấn, bản ghi, request hoặc kết quả nghiệp vụ |
+| Source statements | Statements in source language |
+| Compiler IR operations | Operations in intermediate representation |
+| Architectural instructions | Instructions per the ISA |
+| Retired instructions | Instructions counted as completed under counter contract |
+| Micro-operations (*uops*) | Internal microarchitectural CPU operations |
+| Business operations | Queries, records, requests, or business outcomes |
 
-Một lệnh kiến trúc có thể được thực hiện thông qua một hoặc nhiều micro-operation; đường đi có thể khác giữa CPU, và các công cụ đếm **không có nghĩa tương đương tuyệt đối**. Dùng số `instructions` đo từ một counter khác loại với `cycles` hoặc không cùng phạm vi có thể cho CPI sai.
+One architectural instruction can decompose into one or multiple micro-operations; paths vary across CPUs, and counting tools **are not strictly identical**. Dividing `cycles` from one scope by `instructions` from an unmatched counter or scope produces an invalid CPI.
 
-### 5.5. Ngôn ngữ và runtime tác động IC
+### 5.5. Language and runtime affect IC
 
-Giả sử hai chương trình cùng sắp xếp một triệu số:
+Suppose two programs both sort one million numbers:
 
-- Bản A dùng thư viện tối ưu viết bằng mã native.
-- Bản B lặp thủ công ở ngôn ngữ động, thực hiện nhiều kiểm tra kiểu/đối tượng.
+- Version A uses an optimized library written in native code.
+- Version B loops manually in a dynamic language with heavy type/object checks.
 
-IC và CPI của B có thể khác rất lớn, nhưng nguyên nhân bao gồm **thuật toán, thư viện, cách biểu diễn dữ liệu và runtime**, chứ không chỉ CPU. Nếu người dùng quan tâm thời gian hoàn thành thao tác, nên **đo ứng dụng thực tế**; nếu muốn so vi kiến trúc, cần dùng workload được kiểm soát chặt.
+B's IC and CPI can differ dramatically, yet the causes include **algorithm, libraries, data representation, and runtime**, not just the CPU. If you care about task completion time, **measure the real application**; if comparing microarchitectures, use tightly controlled workloads.
 
-### 5.6. Cùng ISA, cùng IC cũng chưa đủ
+### 5.6. Same ISA and same IC are still not enough
 
-Giả sử một chuỗi lệnh có nhiều phép nhân **độc lập**, còn chuỗi khác có các phép nhân **phụ thuộc liên tiếp**:
+Suppose one sequence has **independent** multiplications, while another has **serially dependent** multiplications:
 
 ~~~text
-Độc lập:       a=a*x; b=b*y; c=c*z; d=d*w
-Phụ thuộc:     a=a*x; a=a*y; a=a*z; a=a*w
+Independent:   a=a*x; b=b*y; c=c*z; d=d*w
+Dependent:     a=a*x; a=a*y; a=a*z; a=a*w
 ~~~
 
-Số phép nhân có thể bằng nhau, nhưng chuỗi phụ thuộc thứ hai hạn chế **instruction-level parallelism**, nên CPI/IPC có thể khác. Cùng số lệnh không đảm bảo cùng chu kỳ, ngay cả ở **chính một CPU**.
+The multiplication count can be identical, yet the second dependent chain restricts **instruction-level parallelism**, altering CPI/IPC. Identical instruction counts do not guarantee identical cycles, even on **the exact same CPU**.
 
-### 5.7. Một đơn vị so sánh tốt hơn: công việc hoàn thành đúng
+### 5.7. A better unit of comparison: correct work completed
 
-Tùy mục tiêu, đơn vị có thể là:
+Depending on the goal, units can be:
 
-- Số **request HTTP hợp lệ** xử lý mỗi giây.
-- Số **bản ghi** được xử lý đúng theo cùng quy tắc.
-- Số **khung hình** render với cùng chất lượng.
-- Thời gian hoàn thành **một build** với cùng source và cấu hình.
-- Thời gian xử lý **một batch** cùng dữ liệu và đáp án.
+- **Valid HTTP requests** handled per second.
+- **Records** processed correctly under the same rules.
+- **Frames** rendered at the same quality.
+- Time to complete **one build** with identical source and config.
+- Time to process **one batch** with identical inputs and outputs.
 
-IC/CPI/IPC hữu ích để **giải thích tại sao** thời gian khác nhau. Chúng không thay thế việc xác minh **đầu ra tương đương** và đo **thời gian thực hiện nhiệm vụ**.
+IC/CPI/IPC help **explain why** runtimes differ. They do not replace verifying **equivalent outputs** and measuring **task execution time**.
 
-## 6. Lõi, luồng phần cứng, tiến trình và khả năng song song
+## 6. Cores, hardware threads, processes, and parallelism
 
-### 6.1. Một lõi vật lý làm gì?
+### 6.1. What does a physical core do?
 
-Một **lõi CPU (CPU core)** chứa các thành phần thực thi lệnh của một hoặc nhiều luồng phần cứng theo thiết kế. Một CPU nhiều lõi có thể xử lý **nhiều chuỗi lệnh độc lập** đồng thời, nhưng hiệu năng tổng còn phụ thuộc vào tài nguyên dùng chung:
+A **CPU core** contains components to execute instructions for one or more hardware threads depending on design. A multi-core CPU can process **multiple independent instruction streams** simultaneously, yet overall performance also depends on shared resources:
 
-- Cache cấp cuối (LLC) và băng thông RAM.
-- Bộ điều khiển bộ nhớ, interconnect và các liên kết trong chip.
-- Giới hạn công suất và nhiệt của toàn package.
-- Băng thông I/O và thiết bị bên ngoài.
-- Lịch thực thi của hệ điều hành.
+- Last-level cache (LLC) and RAM bandwidth.
+- Memory controllers, interconnects, and on-chip links.
+- Package-wide power and thermal limits.
+- I/O bandwidth and external devices.
+- Operating system scheduling.
 
-Không phải mọi lõi trên cùng một CPU đều **giống hệt nhau**: một số thiết kế có lõi hiệu năng cao và lõi tiết kiệm điện với khả năng/tần số khác nhau.
+Not all cores on the same CPU are **identical**: some designs combine high-performance cores and power-efficiency cores with different capabilities/clocks.
 
-### 6.2. Hardware thread khác software thread
+### 6.2. Hardware threads differ from software threads
 
-**Software thread** là một đơn vị thực thi do chương trình/hệ điều hành quản lý. **Hardware thread** hoặc *logical processor* là một ngữ cảnh phần cứng có thể được OS lên lịch. Một lõi có thể hỗ trợ một hoặc nhiều hardware threads.
+A **software thread** is an execution unit managed by a program/OS. A **hardware thread** or *logical processor* is a hardware context schedulable by the OS. A physical core may support one or more hardware threads.
 
-**SMT (Simultaneous Multithreading)** cho phép một lõi thực thi công việc từ nhiều luồng phần cứng, nhằm tận dụng các tài nguyên còn rỗi khi một luồng bị chờ. Tên thương mại thường gặp của một công nghệ SMT trên một số CPU là *Hyper-Threading*, nhưng nguyên lý cụ thể và mức hiệu quả phụ thuộc kiến trúc.
+**SMT (Simultaneous Multithreading)** allows one core to execute work from multiple hardware threads to utilize idle resources when one thread stalls. A common brand name for an SMT technology on certain CPUs is *Hyper-Threading*, though exact mechanics and effectiveness depend on architecture.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| CPU | Lõi vật lý | Hardware threads được báo cho OS |
+| CPU | Physical cores | Hardware threads reported to OS |
 | --- | ---: | ---: |
-| CPU X, một thread/lõi | 8 | 8 |
-| CPU Y, SMT hai thread/lõi | 8 | 16 |
-| CPU Z, nhiều nhóm lõi không đồng nhất | 12 | Tùy số hardware threads mỗi nhóm |
+| CPU X, 1 thread/core | 8 | 8 |
+| CPU Y, 2-thread SMT/core | 8 | 16 |
+| CPU Z, heterogeneous core groups | 12 | Depends on hardware threads per group |
 
-**16 logical processors không đồng nghĩa 16 lõi vật lý độc lập**. Hai hardware threads trên cùng một lõi có thể tranh execution units, cache và băng thông; chúng không nhân đôi mọi tài nguyên của lõi.
+**16 logical processors does not mean 16 independent physical cores.** Two hardware threads on the same core share execution units, caches, and bandwidth; they do not double every resource of the core.
 
-### 6.3. Một chương trình một luồng không tự dùng hết nhiều lõi
+### 6.3. A single-threaded program does not automatically use all cores
 
 ~~~python
 def sum_values(values: list[int]) -> int:
@@ -422,35 +422,35 @@ def sum_values(values: list[int]) -> int:
     return total
 ~~~
 
-Hàm trên, nếu gọi một lần trong một luồng thực thi thông thường, **không tự chia vòng lặp ra nhiều lõi** chỉ vì máy có 32 lõi. Để tận dụng đa lõi, cần một cơ chế tạo nhiều luồng/tiến trình/tác vụ có khả năng chạy song song và chia công việc phù hợp, hoặc một thư viện thực hiện song song hóa.
+The function above, called once in an ordinary execution thread, **does not split the loop across multiple cores** simply because the machine has 32 cores. Utilizing multiple cores requires creating multiple parallel-capable threads/processes/tasks and partitioning work, or using a library that parallelizes internally.
 
-Một thuật toán tuần tự có thể nhanh hơn trên **một lõi mạnh, tần số cao** so với nhiều lõi chậm hơn mà không được sử dụng. Đó là lý do benchmark **single-thread** và **multi-thread** trả lời các câu hỏi khác nhau.
+A sequential algorithm can run faster on **one strong, high-clock core** than on many slower unused cores. That is why **single-thread** and **multi-thread** benchmarks answer different questions.
 
-### 6.4. Concurrency không nhất thiết là parallelism
+### 6.4. Concurrency is not necessarily parallelism
 
-**Concurrency (đồng thời logic)** nghĩa là nhiều tác vụ có tiến trình thực thi chồng lấp theo cách hệ thống quản lý, ví dụ chia sẻ CPU bằng time-slicing hoặc xen kẽ khi chờ I/O. **Parallelism (song song vật lý)** là nhiều phần công việc thực sự chạy cùng lúc trên các tài nguyên thực thi khác nhau.
+**Concurrency** means multiple tasks have overlapping progress under system management, such as CPU time-slicing or interleaving while waiting on I/O. **Parallelism** means multiple pieces of work genuinely execute simultaneously on separate execution hardware.
 
-Một chương trình `async` nhận hàng nghìn kết nối có thể đạt concurrency cao trên ít lõi nhờ không giữ lõi chờ I/O. Nhưng nếu dùng đúng một luồng để thực hiện các phép toán CPU thuần, số lõi nhiều hơn **không tự làm vòng tính toán ấy nhanh hơn**.
+An `async` program handling thousands of connections can achieve high concurrency on few cores by not blocking cores on I/O. Yet if it uses a single thread for pure CPU arithmetic, adding more cores **does not speed up that computation loop**.
 
-### 6.5. Nhiều lõi thường cải thiện throughput hơn latency của một yêu cầu đơn
+### 6.5. More cores improve throughput more often than single-request latency
 
-Giả sử một service cần 100 ms CPU để xử lý mỗi request tuần tự trên một lõi:
+Suppose a service needs 100 ms of CPU time to process each request sequentially on one core:
 
-- Một lõi có thể xử lý khoảng 10 request/giây nếu không có overhead khác.
-- Tám lõi có thể tăng số request xử lý **đồng thời** nếu tám request độc lập và các tài nguyên khác đủ.
-- Nhưng **một request chỉ chạy một luồng** vẫn có thể cần khoảng 100 ms CPU nếu không được song song hóa bên trong.
+- One core can handle about 10 requests/second ignoring other overhead.
+- Eight cores can raise **concurrent** request capacity if 8 requests are independent and other resources suffice.
+- Yet **one single-threaded request** still needs roughly 100 ms of CPU time unless parallelized internally.
 
-Đây là ví dụ đơn giản để phân biệt **throughput** và **latency**. Ở tải cao, hàng đợi có thể khiến latency tệ hơn; ở tải thấp, throughput dư không đồng nghĩa một request nhanh hơn.
+This simple example distinguishes **throughput** from **latency**. Under heavy load, queueing can worsen latency; under light load, spare throughput does not make one request faster.
 
-### 6.6. Các lõi có thể tranh tài nguyên
+### 6.6. Cores can contend for resources
 
-Nếu mỗi lõi xử lý một luồng đọc dữ liệu lớn liên tục từ RAM, tổng băng thông **không tự tăng tuyến tính theo số lõi**. Khi RAM/interconnect đạt trần, thêm luồng chỉ tăng thời gian chờ và contention.
+If every core runs a thread streaming huge data from RAM, total bandwidth **does not scale linearly with core count**. Once RAM/interconnect saturates, adding threads increases wait times and contention.
 
-Tương tự, hai luồng sử dụng nhiều vector execution units trên cùng một lõi SMT có thể tranh tài nguyên mạnh, khiến tổng throughput tăng ít, không tăng hoặc thậm chí giảm do overhead và chính sách lập lịch. **SMT là cơ hội tận dụng phần cứng**, không phải một hệ số speedup cố định.
+Similarly, two threads heavily using vector execution units on the same SMT core can contend fiercely, yielding little throughput gain, none, or even slowdowns due to overhead and scheduling. **SMT is an opportunity to utilize idle hardware**, not a fixed speedup factor.
 
-### 6.7. Đồng bộ có thể giới hạn tốc độ tăng theo lõi
+### 6.7. Synchronization can limit multi-core scaling
 
-Nếu nhiều luồng cần sửa một cấu trúc dữ liệu chung có mutex, chỉ một luồng có thể vào vùng khóa tại một thời điểm. Khi tăng số worker, thời gian **chờ lock** có thể tăng:
+If multiple threads must update a shared data structure protected by a mutex, only one thread can enter the critical section at a time. Adding workers increases **lock wait time**:
 
 ~~~text
 Worker 1: compute ── lock ── compute
@@ -458,109 +458,109 @@ Worker 2: compute ── wait ── lock ── compute
 Worker 3: compute ── wait ── wait ── lock
 ~~~
 
-Độ dài vùng khóa và mức độ contention quyết định khả năng mở rộng. Hơn nữa, nếu thuật toán cần barrier ở mỗi bước, lõi nhanh có thể phải chờ lõi chậm. Số lõi không thể được nhân trực tiếp vào tốc độ **nếu có phụ thuộc, đồng bộ hoặc tài nguyên dùng chung**.
+Critical-section length and contention dictate scalability. Moreover, if an algorithm uses a barrier each step, fast cores wait for the slowest core. Core count cannot simply be multiplied into speed **when dependencies, synchronization, or shared resources exist**.
 
-### 6.8. CPU-bound và I/O-bound
+### 6.8. CPU-bound and I/O-bound
 
-Một workload **CPU-bound** thường bị giới hạn bởi năng lực thực thi tính toán, instruction throughput, cache/memory behavior của CPU. Một workload **I/O-bound** có thể chờ đĩa, mạng hoặc DB, khi đó tăng số lõi có thể ít cải thiện latency nếu nút thắt nằm ở thiết bị khác.
+A **CPU-bound** workload is typically limited by compute capacity, instruction throughput, or CPU cache/memory behavior. An **I/O-bound** workload waits on disk, network, or DB, where adding cores may barely cut latency if the bottleneck lies in external devices.
 
-Nhưng “CPU-bound” cũng cần phân tích sâu hơn: chương trình có thể **memory-bound**, tức CPU chờ dữ liệu RAM/cache, không phải thiếu arithmetic units. Nói CPU utilization gần 100% **không chứng minh** execution units đang được sử dụng hiệu quả.
+Even "CPU-bound" needs deeper analysis: a program may be **memory-bound**, meaning the CPU waits on RAM/cache data rather than lacking arithmetic units. CPU utilization near 100% **does not prove** execution units are working efficiently.
 
-## 7. Định luật Amdahl: thêm lõi không làm biến mất phần tuần tự
+## 7. Amdahl's Law: adding cores does not erase the sequential part
 
-### 7.1. Mô hình chia thời gian thành tuần tự và song song
+### 7.1. Model splitting runtime into serial and parallel parts
 
-Giả sử một chương trình cần thời gian \(T_1\) khi chạy trên một lõi. Trong thời gian ấy:
+Suppose a program takes time \(T_1\) on one core. Within that time:
 
-- Tỷ lệ \(s\) là phần **tuần tự**, không thể chạy nhanh hơn nhờ tăng số worker trong mô hình.
-- Tỷ lệ \(1-s\) là phần **song song hóa hoàn hảo** và có thể chia đều lên p lõi giống nhau.
-- Không có overhead tạo/đồng bộ worker, không có contention và không đổi thuật toán.
+- Fraction \(s\) is **serial**, unable to speed up by adding workers in the model.
+- Fraction \(1-s\) is **perfectly parallelizable** and divides evenly across p identical cores.
+- Zero worker creation/synchronization overhead, zero contention, and unchanged algorithm.
 
-Khi đó:
+Then:
 
 \[
 T_p=T_1\left(s+\frac{1-s}{p}\right).
 \]
 
-Speedup theo định luật **Amdahl**:
+Speedup by **Amdahl's Law**:
 
 \[
 \boxed{S(p)=\frac{T_1}{T_p}
 =\frac{1}{s+(1-s)/p}.}
 \]
 
-Đây là **cận lý tưởng** theo giả định; không nên dùng như phép dự đoán chính xác cho bất kỳ chương trình đa luồng nào.
+This is an **ideal upper bound** under stated assumptions; do not treat it as an exact runtime predictor for arbitrary multi-threaded programs.
 
-### 7.2. Tính ví dụ với 20% tuần tự
+### 7.2. Example with 20% serial fraction
 
-Giả sử \(s=0{,}2\), \(T_1=100\) giây và p = 4:
-
-\[
-T_4=100\left(0{,}2+\frac{0{,}8}{4}\right)
-=40\text{ giây}.
-\]
-
-Speedup là:
+Suppose \(s=0.2\), \(T_1=100\) seconds, and p = 4:
 
 \[
-S(4)=\frac{100}{40}=2{,}5.
+T_4=100\left(0.2+\frac{0.8}{4}\right)
+=40\text{ seconds}.
 \]
 
-Dù có **bốn lõi**, chương trình chỉ nhanh **2,5 lần** trong mô hình. Phần 20 giây tuần tự giữ nguyên, phần 80 giây song song giảm lý tưởng còn 20 giây.
+Speedup is:
 
-### 7.3. Trần speedup khi số lõi rất lớn
+\[
+S(4)=\frac{100}{40}=2.5.
+\]
 
-Khi \(p\to\infty\):
+Even with **four cores**, the program runs only **2.5× faster** in the model. The 20-second serial portion stays unchanged, while the 80-second parallel portion ideally shrinks to 20 seconds.
+
+### 7.3. Speedup ceiling as core count grows huge
+
+As \(p\to\infty\):
 
 \[
 \lim_{p\to\infty}S(p)=\frac{1}{s}
-\quad\text{nếu }s>0.
+\quad\text{if }s>0.
 \]
 
-Nếu 10% thời gian hoàn toàn tuần tự, speedup lý tưởng **không vượt 10 lần** dù tăng từ 1 lên hàng nghìn lõi trong mô hình workload cố định.
+If 10% of runtime is strictly serial, ideal speedup **never exceeds 10×** even when scaling from 1 to thousands of cores in a fixed-workload model.
 
-| Phần tuần tự \(s\) | p = 2 | p = 4 | p = 8 | p = 32 | Trần \(1/s\) |
+| Serial fraction \(s\) | p = 2 | p = 4 | p = 8 | p = 32 | Ceiling \(1/s\) |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50% | 1,33× | 1,60× | 1,78× | 1,94× | 2× |
-| 20% | 1,67× | 2,50× | 3,33× | 4,44× | 5× |
-| 10% | 1,82× | 3,08× | 4,71× | 7,80× | 10× |
-| 5% | 1,90× | 3,48× | 5,93× | 12,55× | 20× |
+| 50% | 1.33× | 1.60× | 1.78× | 1.94× | 2× |
+| 20% | 1.67× | 2.50× | 3.33× | 4.44× | 5× |
+| 10% | 1.82× | 3.08× | 4.71× | 7.80× | 10× |
+| 5% | 1.90× | 3.48× | 5.93× | 12.55× | 20× |
 
-Các giá trị làm tròn 2 chữ số thập phân và chỉ minh họa công thức. Nếu overhead và contention xuất hiện, speedup thực có thể thấp hơn và thậm chí **giảm** khi thêm lõi.
+Values are rounded to 2 decimal places and merely illustrate the formula. With overhead and contention, real speedup can be lower and even **drop** as more cores are added.
 
 ### 7.4. Parallel efficiency
 
-**Hiệu suất song song (parallel efficiency)** với p worker:
+**Parallel efficiency** with p workers:
 
 \[
 E(p)=\frac{S(p)}{p}.
 \]
 
-Nếu speedup trên tám lõi là 5 lần, thì:
+If speedup on eight cores is 5×, then:
 
 \[
-E(8)=\frac{5}{8}=62{,}5\%.
+E(8)=\frac{5}{8}=62.5\%.
 \]
 
-Trong mô hình lý tưởng với lõi đồng nhất, chỉ số này cho biết **mức tăng tốc đạt được so với tăng tốc tuyến tính p lần**. Nó không trực tiếp bằng **CPU utilization**, không có nghĩa “37,5% các bóng bán dẫn không làm việc”, và không dùng nguyên dạng nếu các lõi có hiệu năng khác nhau.
+In an ideal model with identical cores, this metric indicates **speedup achieved relative to linear p-fold scaling**. It does not equal **CPU utilization**, does not mean "37.5% of transistors are idle", and cannot be applied unchanged when cores have heterogeneous performance.
 
-### 7.5. Amdahl trên workload cố định, Gustafson trên bài toán tăng kích thước
+### 7.5. Amdahl for fixed workloads, Gustafson for scaled problem sizes
 
-Amdahl giữ **lượng công việc cơ sở cố định**. Trong một bài toán khoa học hoặc phân tích dữ liệu, khi có thêm CPU, ta có thể muốn **tăng kích thước dữ liệu** trong cùng một ngân sách thời gian, thay vì chỉ chạy nhanh hơn cùng dữ liệu.
+Amdahl holds the **base amount of work fixed**. In scientific computing or data analytics, having more CPUs often lets us **increase dataset size** within the same time budget, rather than just running the same dataset faster.
 
-Một mô hình khác gọi là **Gustafson's law** xem tỷ lệ phần tuần tự trên tổng thời gian thực thi của hệ thống p processor là \(\alpha\), và speedup theo cách scale workload có dạng:
+Another model called **Gustafson's Law** takes the serial fraction of total runtime on a p-processor system as \(\alpha\), yielding scaled-workload speedup:
 
 \[
 S_G(p)=p-\alpha(p-1).
 \]
 
-Ví dụ \(\alpha=0{,}1\), p = 8, thì \(S_G(8)=8-0{,}1\times7=7{,}3\). Kết quả không mâu thuẫn với Amdahl, vì **định nghĩa workload và tỷ lệ thời gian được giữ cố định khác nhau**.
+For example, \(\alpha=0.1\), p = 8 gives \(S_G(8)=8-0.1\times7=7.3\). This does not contradict Amdahl, because **what is held constant — workload size vs. parallel runtime — differs**.
 
-Không nên dùng con số Gustafson để nói rằng mọi workload 10% tuần tự có thể chạy nhanh 7,3 lần trên 8 lõi. Phải nêu **cách định nghĩa và scale dữ liệu**, cách phần tuần tự tăng theo dữ liệu và giả định chi phí.
+Do not quote Gustafson's number to claim every workload with 10% serial code runs 7.3× faster on 8 cores. Always specify **how data scales**, how serial work grows with data, and overhead assumptions.
 
-### 7.6. Overhead làm speedup thực tế giảm
+### 7.6. Overhead lowers real speedup
 
-Thực tế có thể mô hình hóa:
+In practice one can model:
 
 \[
 T_p \approx
@@ -569,213 +569,213 @@ T_{\mathrm{serial}}
 +T_{\mathrm{overhead}}(p).
 \]
 
-Trong đó \(T_{\mathrm{overhead}}(p)\) có thể gồm:
+Where \(T_{\mathrm{overhead}}(p)\) can include:
 
-- Tạo/hủy thread hoặc task.
-- Sao chép/phân phối dữ liệu.
-- Đồng bộ barrier, lock, atomic contention.
+- Creating/destroying threads or tasks.
+- Copying/distributing data.
+- Barrier synchronization, locks, atomic contention.
 - Cache coherence, false sharing.
-- Load imbalance, worker chậm nhất.
-- NUMA remote access, bộ nhớ và I/O tranh chấp.
+- Load imbalance, straggler worker.
+- Remote NUMA accesses, memory and I/O contention.
 
-Với dữ liệu nhỏ, overhead có thể **lớn hơn phần thời gian tiết kiệm** từ song song hóa. Một vòng lặp cộng 100 số không nhất thiết nhanh hơn khi chia cho 32 worker.
+For small datasets, overhead can **exceed the time saved** by parallelizing. A loop summing 100 numbers will not necessarily run faster when split across 32 workers.
 
-### 7.7. Amdahl không phải lý do bỏ qua tối ưu đa lõi
+### 7.7. Amdahl is not an excuse to ignore multi-core optimization
 
-Định luật Amdahl cho thấy nên **tìm phần tuần tự và overhead**, không phải kết luận “đa lõi không có ích”. Các cách cải thiện:
+Amdahl's Law teaches us to **locate serial bottlenecks and overhead**, not to conclude "multi-core is useless". Ways to improve:
 
-1. Tìm nguyên nhân phần tuần tự: I/O, lock, cấu trúc dữ liệu, thuật toán.
-2. Giảm vùng khóa hoặc thiết kế dữ liệu độc lập hơn.
-3. Dùng batch đủ lớn để giảm chi phí điều phối.
-4. Cân bằng số lượng và kích thước tác vụ.
-5. Đo scalability theo số worker thay vì chỉ nhìn p.
-6. Phân biệt throughput của nhiều yêu cầu độc lập với latency của một yêu cầu cần nội bộ song song.
+1. Find the source of serial time: I/O, locks, data structures, algorithms.
+2. Shrink critical sections or design more independent data structures.
+3. Use batches large enough to amortize coordination costs.
+4. Balance task counts and sizes.
+5. Measure scalability against worker count rather than just guessing from p.
+6. Distinguish throughput across many independent requests from latency of one internally parallelized request.
 
-Thậm chí một hệ thống với từng request hoàn toàn tuần tự vẫn có thể tận dụng nhiều lõi để phục vụ **nhiều request đồng thời**, nếu hệ thống không vướng nút thắt khác.
+Even a system where each individual request is completely sequential can still exploit many cores to serve **many concurrent requests**, provided no other bottleneck blocks it.
 
-## 8. Lõi không đồng nhất, SMT, turbo và giới hạn công suất
+## 8. Heterogeneous cores, SMT, turbo, and power limits
 
-### 8.1. Không phải mọi lõi có cùng tốc độ
+### 8.1. Not all cores run at the same speed
 
-Một số CPU có **lõi hiệu năng cao (performance cores)** và **lõi tiết kiệm điện (efficiency cores)**. Các lõi có thể khác ở:
+Some CPUs combine **performance cores** and **efficiency cores**. Cores can differ in:
 
-- Tần số danh nghĩa và giới hạn boost.
-- Pipeline width, instruction throughput và cache.
-- Mục tiêu hiệu năng/điện năng.
-- Hỗ trợ và hiệu quả của SMT.
-- Khả năng chịu tải trong thời gian dài.
+- Nominal clock and boost ceiling.
+- Pipeline width, instruction throughput, and caches.
+- Performance/power efficiency targets.
+- SMT support and effectiveness.
+- Sustained load capability.
 
-Trên CPU không đồng nhất, “12 lõi” không cho biết tổng hiệu năng bằng “12 lần một lõi”. Cần biết loại lõi, **lịch thực thi của OS** và workload được xếp vào những lõi nào.
+On heterogeneous CPUs, "12 cores" does not mean total performance equals "12 times one core". One must know core types, **OS scheduler placement**, and which cores the workload runs on.
 
-### 8.2. Bộ lập lịch có thể chuyển luồng giữa các lõi
+### 8.2. The scheduler can migrate threads between cores
 
-OS scheduler phân phối software threads tới những processor logic sẵn có. Một luồng có thể di chuyển giữa lõi mạnh và lõi yếu tùy chính sách, tải, affinity, mục tiêu tiết kiệm pin và cơ chế của hệ thống.
+The OS scheduler assigns software threads to available logical processors. A thread can move between fast and slow cores depending on policy, load, affinity, battery-saving goals, and system rules.
 
-Điều này làm số liệu benchmark **dao động**: hai lần chạy cùng mã có thể đi qua các lõi, tần số và trạng thái cache khác nhau. Khi phân tích, nên ghi **CPU model, OS, chính sách nguồn điện, affinity/pinning** nếu sử dụng, và tránh khẳng định pinning luôn tốt hơn cho người dùng thật.
+This introduces **variance** in benchmark data: two runs of identical code can traverse different cores, frequencies, and cache states. When analyzing, note **CPU model, OS, power plan, and affinity/pinning** if used, while avoiding claims that pinning is always better for real users.
 
-### 8.3. SMT có lợi khi có khoảng trống tài nguyên
+### 8.3. SMT helps when resource gaps exist
 
-Giả sử một hardware thread thường chờ memory, trong khi execution units còn rỗi. Chạy thêm hardware thread trên cùng lõi có thể **lấp những khoảng trống**, giúp throughput tổng tăng.
+Suppose one hardware thread frequently stalls on memory while execution units sit idle. Running a second hardware thread on the same core can **fill those gaps**, raising total throughput.
 
-Nhưng nếu thread đầu đã sử dụng gần hết execution units, cache và băng thông, thread thứ hai có thể **tranh tài nguyên**. Vì vậy:
+Yet if the first thread already saturates execution units, caches, and bandwidth, the second thread may **contend for resources**. Hence:
 
 \[
-\text{Throughput với SMT}\neq
-\text{Throughput 1 thread}\times
-\text{số hardware threads}
+\text{Throughput with SMT}\neq
+\text{1-thread throughput}\times
+\text{hardware thread count}
 \]
 
-theo một quy tắc cố định. Lợi ích/thiệt hại phụ thuộc workload, vi kiến trúc và cách đo; benchmark phải kiểm tra cả **throughput** lẫn **tail latency** nếu là dịch vụ.
+by any fixed rule. Gains or losses depend on workload, microarchitecture, and measurement; benchmarks must check both **throughput** and **tail latency** for services.
 
-### 8.4. Turbo một lõi không phải turbo toàn lõi
+### 8.4. Single-core turbo is not all-core turbo
 
-Một CPU có thể đạt tần số rất cao khi **một số lõi hoạt động** và còn ngân sách nhiệt/công suất. Khi mọi lõi cùng hoạt động nặng, package có thể phải giảm tần số để không vượt giới hạn.
+A CPU can reach very high clocks when **few cores are active** and thermal/power headroom remains. When all cores run heavy loads together, the package may reduce clocks to stay within limits.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- 1 lõi đang chạy: f = 5,0 GHz.
-- 8 lõi cùng chạy tải lớn: mỗi lõi khoảng 3,5 GHz.
-- 8 lõi, môi trường nóng kéo dài: khoảng 3,0 GHz.
+- 1 active core: f = 5.0 GHz.
+- 8 cores under heavy load: ~3.5 GHz each.
+- 8 cores, sustained hot environment: ~3.0 GHz.
 
-Nhân **5,0 GHz × 8 lõi** để dự đoán hiệu năng multi-core liên tục là sai ngay trong mô hình này. Ngoài ra, CPI có thể thay đổi giữa hai mức tải vì contention, nên không thể chỉ thay f mà vẫn mặc định giữ CPI cũ.
+Multiplying **5.0 GHz × 8 cores** to predict sustained multi-core performance fails even within this model. Furthermore, CPI can change between load levels due to contention, so one cannot swap f while holding old CPI fixed.
 
 ### 8.5. Thermal throttling
 
-Khi nhiệt độ hoặc giới hạn điện bị chạm tới, CPU có thể giảm tần số hoặc thay đổi chính sách thực thi nhằm bảo vệ thiết bị và đáp ứng giới hạn nguồn. Hiệu năng của một phép đo **30 giây đầu** có thể khác sau **30 phút**.
+When temperature or power thresholds are reached, the CPU may lower clocks or change execution policies to protect hardware and obey power budgets. Performance during the **first 30 seconds** can differ from performance after **30 minutes**.
 
-Một hệ thống tản nhiệt tốt có thể duy trì tần số cao lâu hơn dưới tải, dù CPU và con số quảng cáo GHz giống nhau. Đối với laptop, chế độ pin/cắm nguồn và thiết kế tản nhiệt có thể thay đổi kết quả đáng kể.
+Better cooling can sustain higher clocks longer under load, even with the same CPU model and advertised GHz. On laptops, battery vs. AC power and thermal design can alter outcomes markedly.
 
-### 8.6. Công suất, năng lượng và hiệu năng trên mỗi watt
+### 8.6. Power, energy, and performance per watt
 
-**Công suất (power)** có đơn vị watt:
+**Power** is measured in watts:
 
 \[
 P=\frac{E}{t},
 \]
 
-trong đó E là năng lượng (joule) tiêu thụ trong thời gian t. Với công suất gần như hằng số trong khoảng đo:
+where E is energy (joules) consumed over time t. With roughly constant power over the measurement interval:
 
 \[
 E\approx P\times T.
 \]
 
-Giả sử hai cách hoàn thành cùng một công việc:
+Suppose two options finish the same task:
 
-| Phương án | Công suất CPU trung bình *giả định* | Thời gian | Năng lượng |
+| Option | *Hypothetical* average CPU power | Time | Energy |
 | --- | ---: | ---: | ---: |
-| A | 100 W | 10 s | 1.000 J |
+| A | 100 W | 10 s | 1,000 J |
 | B | 60 W | 12 s | 720 J |
 
-A hoàn thành nhanh hơn nhưng **tiêu thụ nhiều năng lượng hơn** trong ví dụ. Nếu tối ưu theo pin hoặc tổng chi phí điện, B có thể phù hợp hơn; nếu deadline dưới 11 giây là bắt buộc, A đáp ứng còn B không.
+A finishes faster yet **consumes more energy** in the example. If optimizing for battery life or electricity cost, B may fit better; if a sub-11-second deadline is strict, A meets it while B misses.
 
-**Không đồng nhất công suất CPU với công suất toàn máy.** Màn hình, RAM, SSD, mạng, quạt và phần cứng khác cũng tiêu thụ năng lượng; công cụ đo power có phạm vi sensor khác nhau. Một con số TDP/TBP được công bố không phải số watt đo thực tế cho mọi workload.
+**Do not equate CPU power with whole-system power.** Display, RAM, SSD, network, fans, and other components also draw power; power measurement tools differ in sensor scope. Published TDP/TBP figures are not actual measured watts for every workload.
 
-### 8.7. Mô hình công suất động và giới hạn của nó
+### 8.7. Dynamic power model and its limits
 
-Một mô hình điện động thường thấy trong CMOS:
+A common CMOS dynamic power model:
 
 \[
 P_{\mathrm{dynamic}}\propto
 \alpha C V^2 f,
 \]
 
-với \(\alpha\) là hệ số hoạt động chuyển mạch, C là điện dung tương đương, V là điện áp và f là tần số. Mô hình cho trực giác: tăng tần số thường cần cân nhắc điện áp, và công suất có thể tăng **không tuyến tính**.
+where \(\alpha\) is switching activity factor, C is effective capacitance, V is voltage, and f is frequency. The model builds intuition: raising frequency often requires considering voltage, and power can grow **non-linearly**.
 
-Đây **không phải công thức đo công suất toàn CPU**: còn có leakage/static power, các miền nguồn, nhiệt độ và cơ chế clock/power gating. Vì vậy “tăng GHz 20% làm chương trình nhanh 20% và công suất chỉ tăng 20%” không phải kết luận có căn cứ.
+This is **not a total CPU power formula**: static/leakage power, multiple power rails, temperature, and clock/power gating also play roles. Thus "raising GHz by 20% makes programs 20% faster and only raises power by 20%" is an unfounded claim.
 
-### 8.8. Số lõi và nhu cầu phần mềm
+### 8.8. Core count and software needs
 
-Khi chọn CPU:
+When choosing a CPU:
 
-- Công việc có một luồng nặng và vài tác vụ nhẹ: ưu tiên **single-thread performance**, latency và nguồn điện.
-- Nhiều job độc lập chạy song song: cân nhắc **throughput đa lõi**, RAM và I/O đủ.
-- Công việc memory-bound: băng thông RAM/cache có thể quan trọng hơn thêm lõi.
-- Laptop di động: hiệu năng duy trì trên pin và nhiệt có thể quyết định trải nghiệm.
-- Server nhiều người dùng: throughput, tail latency, hiệu năng/watt và chi phí vận hành quan trọng.
+- Heavy single-threaded work plus light background tasks: prioritize **single-thread performance**, latency, and power headroom.
+- Many independent parallel jobs: weigh **multi-core throughput**, sufficient RAM, and I/O.
+- Memory-bound work: RAM/cache bandwidth may matter more than extra cores.
+- Mobile laptops: sustained performance on battery and thermals can shape user experience.
+- Multi-user servers: throughput, tail latency, perf/watt, and operating costs matter.
 
-Không nên kết luận lõi nhiều hơn “lãng phí” nếu workload dùng nhiều tiến trình; cũng không nên mua CPU lõi cao nhất mà bỏ qua **tần số duy trì, loại lõi và tài nguyên hệ thống**.
+Do not declare extra cores "wasted" if workloads run many processes; neither buy the highest-core-count CPU while ignoring **sustained clocks, core types, and system resources**.
 
-## 9. Bộ nhớ, cache và băng thông: lý do CPI biến đổi
+## 9. Memory, caches, and bandwidth: why CPI varies
 
-### 9.1. CPU có thể nhanh nhưng chờ dữ liệu
+### 9.1. A CPU can compute fast yet wait on data
 
-Một lệnh tính tổng cần nạp phần tử từ bộ nhớ. Nếu dữ liệu đã nằm trong **L1 cache**, truy cập thường nhanh hơn rất nhiều so với trường hợp cần lấy từ DRAM. Một chương trình đọc dữ liệu ngẫu nhiên trong cấu trúc có nhiều con trỏ có thể bị chi phối bởi **cache misses** hơn là thiếu đơn vị cộng.
+A summation instruction must load elements from memory. If data sits in **L1 cache**, accesses are dramatically faster than fetching from DRAM. A program reading scattered data through pointer-heavy structures can be dominated by **cache misses** rather than lacking adders.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart LR
-    A["Lõi CPU / registers"] --> B["L1 cache"]
+    A["CPU core / registers"] --> B["L1 cache"]
     B --> C["L2 cache"]
-    C --> D["L3 / LLC nếu có"]
+    C --> D["L3 / LLC if present"]
     D --> E["DRAM"]
-    E --> F["Storage / network khi cần dữ liệu ngoài RAM"]
+    E --> F["Storage / network when data is outside RAM"]
 ~~~
 
-Không phải mọi hệ thống có đúng ba cấp cache; cấu trúc cache có thể riêng hoặc chia sẻ giữa lõi. Đây là **thứ bậc truy cập điển hình**, không phải đường đi cứng cho mọi yêu cầu tải.
+Not every system has exactly three cache levels; caches may be private or shared across cores. This is a **typical access hierarchy**, not a rigid path for every load.
 
 ### 9.2. Cache locality
 
-**Spatial locality:** một truy cập có xu hướng gần những địa chỉ sắp được truy cập. Duyệt một mảng liên tiếp thường tận dụng spatial locality và cache-line tốt.
+**Spatial locality:** an access tends to lie near addresses accessed soon after. Scanning a contiguous array exploits spatial locality and cache lines well.
 
-**Temporal locality:** dữ liệu vừa dùng có thể được dùng lại sớm. Một vòng lặp tính toán lặp nhiều lần trên tập dữ liệu nhỏ vừa cache thường hưởng lợi từ temporal locality.
+**Temporal locality:** recently used data is likely reused soon. A tight compute loop working repeatedly on a small cache-resident dataset benefits from temporal locality.
 
-Hai thuật toán cùng \(O(n)\) có thể khác tốc độ rất lớn vì layout:
+Two \(O(n)\) algorithms can differ hugely in speed because of layout:
 
 ~~~python
 def sum_sequential(values: list[int]) -> int:
     return sum(values)
 ~~~
 
-Ví dụ trên đơn giản nhưng cần lưu ý: Python list phổ biến lưu **tham chiếu tới object**, không phải array số nguyên đóng gói giống `int[]` của C. Khi tối ưu dữ liệu số quy mô lớn, typed arrays/NumPy hoặc mảng native có thể có layout và vectorization khác.
+This example is simple yet note: standard Python lists store **object references**, not packed integer arrays like C's `int[]`. When optimizing large-scale numerical data, typed arrays/NumPy or native arrays have different layout and vectorization behavior.
 
-### 9.3. Latency và bandwidth khác nhau
+### 9.3. Latency and bandwidth differ
 
-**Memory latency:** thời gian để hoàn thành một yêu cầu đọc cụ thể, thường tính bằng ns hoặc chu kỳ.
+**Memory latency:** time to complete a specific read request, typically measured in ns or cycles.
 
-**Memory bandwidth:** lượng dữ liệu có thể chuyển mỗi giây khi có nhiều truy cập phù hợp, thường tính bằng GB/s.
+**Memory bandwidth:** data rate transferable per second when sufficient concurrent/streaming accesses exist, typically measured in GB/s.
 
-Một hệ thống có bandwidth lớn chưa chắc có latency đọc ngẫu nhiên thấp. Nếu chương trình liên tục **đuổi theo con trỏ**, mỗi lần đọc phụ thuộc địa chỉ nhận được ở lần trước, khó có nhiều yêu cầu memory song song và dễ bị giới hạn bởi **latency**. Nếu đọc một mảng lớn tuần tự có thể có nhiều yêu cầu độc lập, **bandwidth** lại quan trọng.
+A system with high bandwidth does not necessarily have low random-read latency. If a program continuously **chases pointers**, each load depending on the address returned by the previous load, few concurrent memory requests exist and it easily becomes **latency-bound**. When reading a large contiguous array with many independent requests, **bandwidth** dominates.
 
-### 9.4. Ví dụ trần băng thông bộ nhớ
+### 9.4. Memory bandwidth ceiling example
 
-Giả sử một thuật toán phải đọc tuần tự tối thiểu **80 GB dữ liệu** từ RAM và hệ thống có **băng thông hữu hiệu** 40 GB/s cho workload đó. Chỉ thời gian chuyển dữ liệu đã có cận:
+Suppose an algorithm must read at least **80 GB of data** sequentially from RAM and the system sustains **effective bandwidth** of 40 GB/s for that workload. Data transfer time alone has the lower bound:
 
 \[
 T_{\mathrm{memory}}\ge
 \frac{80\ \mathrm{GB}}{40\ \mathrm{GB/s}}=2\ \mathrm{s}.
 \]
 
-Đây là cận dựa trên giả định dữ liệu thực sự phải đi qua RAM và băng thông đạt được là 40 GB/s, chưa tính chi phí khác. Thêm 16 lõi arithmetic rất nhanh không thể làm việc chuyển **80 GB qua liên kết 40 GB/s** nhanh dưới 2 giây trong cùng mô hình.
+This bound assumes the data truly traverses RAM and achieved bandwidth is 40 GB/s, excluding other costs. Adding 16 ultra-fast arithmetic cores cannot push **80 GB over a 40 GB/s link** under 2 seconds in the same model.
 
 ### 9.5. Memory-level parallelism
 
-CPU có thể giữ **nhiều yêu cầu cache miss đang chờ** và tiếp tục làm việc với lệnh độc lập. Nếu tải cho phép, độ trễ của các lần miss có thể overlap, nên tổng stall không nhất thiết bằng:
+CPUs can keep **multiple cache misses in flight** while executing independent instructions. If the load permits, miss latencies can overlap, so total stall time does not necessarily equal:
 
 \[
-\text{số cache misses}\times
-\text{latency của một miss}.
+\text{cache miss count}\times
+\text{latency of one miss}.
 \]
 
-Ngược lại, khi mọi lần tải phụ thuộc nhau, số yêu cầu đồng thời có thể rất thấp. Đây là lý do hai chương trình có **cùng tỷ lệ cache miss** vẫn có CPI rất khác nhau.
+Conversely, when loads depend serially on each other, concurrency is very low. That is why two programs with the **same cache miss rate** can exhibit very different CPIs.
 
-### 9.6. Branch prediction và pipeline flush
+### 9.6. Branch prediction and pipeline flushes
 
-Các nhánh như `if`, `while` hoặc nhảy điều kiện khiến CPU phải dự đoán luồng thực thi để giữ pipeline bận. Một dự đoán sai có thể làm CPU phải hủy công việc đầu cơ và tiếp tục từ đường đúng.
+Branches such as `if`, `while`, or conditional jumps force the CPU to predict control flow to keep pipelines busy. A misprediction forces the CPU to flush speculative work and resume along the right path.
 
-Một nhánh dễ dự đoán có thể gây chi phí thấp; một nhánh khó dự đoán có thể làm CPI tăng. Tác động còn phụ thuộc depth pipeline, khả năng phục hồi và khả năng overlap với công việc khác.
+Predictable branches cost little; unpredictable branches raise CPI. Impact depends on pipeline depth, recovery speed, and overlap with other work.
 
-Không nên xem “mỗi `if` tốn đúng 15 chu kỳ” như chân lý. Muốn tối ưu, phải đo **branch misses** và xem phần code ấy thực sự chiếm bao nhiêu thời gian.
+Do not treat "every `if` costs exactly 15 cycles" as law. To optimize, measure **branch misses** and verify how much time that code actually takes.
 
-### 9.7. Roofline model: arithmetic intensity và giới hạn tài nguyên
+### 9.7. Roofline model: arithmetic intensity and resource limits
 
-Trong tính toán khoa học, **roofline model** nối:
+In scientific computing, the **roofline model** connects:
 
-- **Peak compute throughput** (ví dụ FLOP/s).
-- **Memory bandwidth** (byte/s).
-- **Arithmetic intensity** \(I\) (số phép tính trên mỗi byte truyền từ cấp bộ nhớ đang xét).
+- **Peak compute throughput** (e.g., FLOP/s).
+- **Memory bandwidth** (bytes/s).
+- **Arithmetic intensity** \(I\) (operations per byte transferred from the analyzed memory tier).
 
-Một cận thông lượng đơn giản:
+A simple throughput bound:
 
 \[
 P_{\mathrm{achievable}}\le
@@ -785,265 +785,265 @@ I\times B_{\mathrm{memory}}
 \right).
 \]
 
-Ví dụ một thuật toán có \(I=2\) FLOP/byte, bandwidth hữu hiệu \(B=40\) GB/s. Trần từ bộ nhớ là khoảng \(80\) GFLOP/s. Nếu peak compute của chip là \(400\) GFLOP/s, tăng năng lực arithmetic mà **không tăng intensity/bandwidth** có thể không tăng throughput tương ứng.
+For instance, an algorithm with \(I=2\) FLOP/byte and effective bandwidth \(B=40\) GB/s has a memory ceiling around \(80\) GFLOP/s. If chip peak compute is \(400\) GFLOP/s, increasing arithmetic hardware **without raising intensity or bandwidth** cannot raise throughput proportionally.
 
-Mô hình này dùng **định nghĩa FLOP và byte chuyển dữ liệu nhất quán**; peak FLOP/s của SIMD/accelerator, loại phép tính, chế độ precision và cache level phải được nói rõ. Không dùng một con số peak quảng cáo để kết luận hiệu năng của một thuật toán dùng chủ yếu số nguyên hoặc nhánh.
+This model requires **consistent definitions of FLOPs and transferred bytes**; SIMD/accelerator peak FLOP/s, operation type, precision mode, and cache level must be stated explicitly. Do not use a single advertised peak FLOP/s figure to estimate performance of branchy integer code.
 
-### 9.8. Cache coherence và false sharing
+### 9.8. Cache coherence and false sharing
 
-Khi nhiều lõi đọc/ghi bộ nhớ được chia sẻ, hệ thống phải duy trì những quy tắc nhất quán cache phù hợp với memory model. Một hiện tượng đáng chú ý:
+When multiple cores read/write shared memory, the system enforces cache coherence rules per the memory model. A notable phenomenon:
 
-**False sharing** xảy ra khi các luồng sửa **những biến logic khác nhau** nhưng chúng nằm trong cùng một cache line, khiến các lõi phải chuyển quyền sở hữu line qua lại hoặc gây traffic coherence.
+**False sharing** happens when threads modify **logically distinct variables** sharing the same cache line, forcing cores to bounce line ownership back and forth or generate coherence traffic.
 
-Ví dụ hai worker độc lập tăng hai bộ đếm được đặt sát nhau. Dù không có alias tới **cùng một biến**, hai bộ đếm vẫn có thể tranh **cùng cache line**. Padding/alignment hoặc phân tách dữ liệu có thể cải thiện hiệu năng, nhưng làm tăng bộ nhớ và cần chứng cứ đo đạc.
+For example, two independent workers increment two counters placed side by side. Even without aliasing **the same variable**, the two counters can contend on **the same cache line**. Padding/alignment or separating data can improve speed, at the cost of extra memory and requiring measurement evidence.
 
-**Aliasing ở tầng ngôn ngữ và false sharing ở tầng cache không phải cùng hiện tượng.** Cả hai đều cho thấy chỉ đếm số lõi hoặc GHz không thể dự đoán hết hiệu năng.
+**Language-level aliasing and cache-level false sharing are not the same phenomenon.** Both illustrate why counting cores or GHz alone cannot predict real performance.
 
-### 9.9. NUMA và đặt dữ liệu
+### 9.9. NUMA and data placement
 
-Trên một số máy chủ nhiều socket/NUMA node, truy cập RAM **gần lõi đang chạy** có thể có độ trễ/băng thông khác với truy cập RAM thuộc node khác. Di chuyển thread giữa node hoặc cấp phát dữ liệu ở node không phù hợp có thể làm tốc độ giảm.
+On multi-socket / multi-NUMA-node servers, accessing RAM **local to the running core** can differ in latency/bandwidth from accessing RAM on another node. Migrating threads across nodes or allocating data on unfavorable nodes can hurt speed.
 
-Benchmark cần cân nhắc **affinity, memory placement, first-touch policy và tính lặp lại của workload**, nhất là ở máy nhiều CPU socket. Một CPU nhiều lõi có thể có throughput rất cao nhưng một chương trình dùng bộ nhớ từ xa vẫn có latency bất lợi.
+Benchmarks must consider **affinity, memory placement, first-touch policy, and workload repeatability**, especially on multi-socket servers. A many-core CPU can offer massive aggregate throughput while a program hitting remote memory still suffers poor latency.
 
-## 10. Hiểu đúng thời gian CPU, thời gian thực và các bộ đếm
+## 10. Properly understanding CPU time, wall-clock time, and counters
 
-### 10.1. Wall-clock time là trải nghiệm người dùng
+### 10.1. Wall-clock time is the user experience
 
-**Elapsed time (wall-clock time)** là khoảng thời gian thực từ khi một thao tác bắt đầu tới khi hoàn thành:
+**Elapsed time (wall-clock time)** is real-world time from when an operation starts until it finishes:
 
 \[
 T_{\mathrm{wall}}=
 t_{\mathrm{end}}-t_{\mathrm{start}}.
 \]
 
-Nó bao gồm thời gian chờ disk, network, scheduling, lock và bất kỳ khoảng dừng nào trong pipeline, tùy điểm đo. Nếu một request HTTP mất 500 ms để trả lời, người dùng thường quan tâm **500 ms wall-clock**, không chỉ số chu kỳ CPU tiêu tốn.
+It includes disk, network, scheduling, lock wait times, and any pauses in the pipeline depending on measurement endpoints. If an HTTP request takes 500 ms to answer, users care about the **500 ms wall-clock**, not just consumed CPU cycles.
 
-### 10.2. CPU time là thời gian được tính cho xử lý CPU
+### 10.2. CPU time is time accounted to CPU execution
 
-Nhiều hệ điều hành/công cụ báo:
+Many operating systems/tools report:
 
-- **User CPU time:** thời gian CPU cho mã ở user mode.
-- **System CPU time:** thời gian CPU trong kernel thay mặt tiến trình/thao tác được đo theo chính sách accounting.
-- **Total process CPU time:** tổng thời gian CPU được tính cho các luồng của tiến trình.
+- **User CPU time:** CPU time spent executing user-mode code.
+- **System CPU time:** CPU time spent in kernel mode on behalf of the measured process/operation per accounting policy.
+- **Total process CPU time:** sum of CPU time billed across the process's threads.
 
-Một chương trình có bốn luồng CPU-bound thực sự chạy trên bốn lõi trong **một giây wall-clock** có thể tích lũy **khoảng bốn giây CPU time**. Điều này **không có nghĩa đồng hồ chạy sai**; CPU time cộng mức tiêu thụ trên nhiều processor logic.
+A program with four CPU-bound threads genuinely running on four cores for **one wall-clock second** can accumulate **roughly four seconds of CPU time**. This **does not mean the clock is broken**; CPU time sums consumption across multiple logical processors.
 
-Ngược lại, một tiến trình chờ network 10 giây có thể dùng rất ít CPU time nhưng wall-clock gần 10 giây.
+Conversely, a process waiting 10 seconds on the network may consume tiny CPU time while wall-clock time is nearly 10 seconds.
 
-### 10.3. CPU utilization không phải IPC
+### 10.3. CPU utilization is not IPC
 
-Một công cụ báo **CPU utilization 100%** có thể có những quy ước:
+A tool reporting **100% CPU utilization** can follow different conventions:
 
-- 100% của **một processor logic**.
-- 100% của **tổng khả năng hệ thống**.
-- 100% là **một luồng được lên lịch chạy liên tục** theo accounting.
+- 100% of **one logical processor**.
+- 100% of **total system capacity**.
+- 100% meaning **one thread scheduled continuously** under accounting rules.
 
-Phải xác định định nghĩa của công cụ. Trên CPU có 16 logical processors, một process dùng 100% **của một core-equivalent** có thể chỉ chiếm khoảng \(1/16\) tổng thời gian processor logic, nếu công cụ chuẩn hóa theo toàn hệ thống.
+Check the tool's definition. On a 16-logical-processor CPU, a process using 100% **of one core-equivalent** occupies roughly \(1/16\) of total logical processor time if normalized across the whole system.
 
-Ngoài ra, một luồng được lên lịch liên tục nhưng chờ DRAM hoặc có nhiều pipeline stalls vẫn có thể hiện **utilization cao** theo accounting trong khi IPC thấp. Đừng suy “CPU 100%” tương đương “execution units đang đạt peak throughput”.
+Moreover, a thread continuously scheduled yet stalled on DRAM or pipeline hazards still shows **high utilization** in OS accounting while having low IPC. Never equate "100% CPU" with "execution units achieving peak throughput".
 
-### 10.4. Clock cycles theo công cụ nào?
+### 10.4. Clock cycles according to which counter?
 
-Các counter phần cứng có thể có loại như **core cycles**, **reference cycles**, **unhalted cycles**, **fixed-function counters** hoặc sự kiện riêng của vi kiến trúc. Tùy CPU:
+Hardware counters can measure **core cycles**, **reference cycles**, **unhalted cycles**, **fixed-function counters**, or microarchitecture-specific events. Depending on the CPU:
 
-- Một counter tăng theo clock thực tế của lõi khi đủ điều kiện.
-- Một counter khác có thể tăng theo reference clock không đổi theo turbo.
-- Một số counter chỉ đếm khi processor ở trạng thái *unhalted*.
-- Bộ đếm có thể áp dụng cho một thread, một lõi hoặc một miền rộng hơn.
+- One counter ticks at the core's actual dynamic clock when eligible.
+- Another counter ticks at a fixed reference clock independent of turbo.
+- Some counters tick only while the processor is *unhalted*.
+- Counters may apply to one thread, one core, or a wider domain.
 
-Vì vậy nếu lấy `cycles` chia `instructions` để tính CPI, phải xác nhận **counter thực sự thuộc cùng chủ thể, cùng khoảng và cùng chính sách đếm**. Không thể lấy reference cycles của toàn socket chia instructions của một process rồi coi là CPI của process.
+Hence when dividing `cycles` by `instructions` to compute CPI, confirm **both counters belong to the exact same entity, interval, and counting policy**. Dividing socket-wide reference cycles by one process's instructions yields a meaningless CPI.
 
-### 10.5. Vì sao công thức \(T=IC\times CPI/f\) có phạm vi giới hạn?
+### 10.5. Why does \(T=IC\times CPI/f\) have limited scope?
 
-Trên một lõi với tần số f ổn định và số chu kỳ C dành cho công việc đang xét, \(T=C/f\) là trực giác đúng. Nhưng trên hệ thống thật:
+On one core at fixed clock f and cycle count C for the task, \(T=C/f\) holds intuitively. On real systems:
 
-1. **Tần số thay đổi** theo thời gian vì DVFS/turbo.
-2. Process có thể bị **preempt** hoặc chuyển lõi.
-3. Multi-thread process có thể cộng **cycles từ nhiều lõi**.
-4. Một workload có thời gian **đợi I/O hoặc lock** mà không tiêu tốn cycles tương ứng.
-5. Core-cycle counter và clock domain có thể khác tần số hiển thị.
+1. **Frequency varies** over time due to DVFS/turbo.
+2. Processes can be **preempted** or migrated across cores.
+3. Multi-threaded processes sum **cycles from multiple cores**.
+4. Workloads spend time **waiting on I/O or locks** without burning corresponding CPU cycles.
+5. Core-cycle counters and clock domains may differ from displayed nominal frequency.
 
-Nếu f biến thiên, mô hình thời gian theo từng khoảng i là:
+When f varies, a piecewise model over intervals i is:
 
 \[
 T\approx\sum_i\frac{C_i}{f_i},
 \]
 
-với điều kiện \(C_i\) và \(f_i\) đo nhất quán trên các khoảng thực thi của **cùng luồng/miền CPU**, và chưa tính thời gian chờ ngoài CPU. Lấy một số **tần số quảng cáo** thay cho mọi \(f_i\) có thể gây sai số lớn.
+provided \(C_i\) and \(f_i\) are measured consistently over execution intervals of the **same thread/CPU domain**, excluding non-CPU wait time. Plugging an **advertised clock** in for every \(f_i\) can introduce large error.
 
-### 10.6. CPU time đa lõi không tính bằng một CPI toàn tiến trình đơn giản
+### 10.6. Multi-core CPU time cannot be modeled by one simple process-wide CPI
 
-Ví dụ hai luồng độc lập:
+Consider two independent threads:
 
-- Luồng A chạy một giây trên lõi thứ nhất.
-- Luồng B chạy một giây trên lõi thứ hai.
+- Thread A runs for one second on core 1.
+- Thread B runs for one second on core 2.
 
-**Wall-clock** của phần chạy song song lý tưởng khoảng **1 giây**, nhưng tổng CPU time khoảng **2 giây**. Nếu cộng \(IC_A+IC_B\) và \(C_A+C_B\) rồi chia cho một f, ta đang mô hình hóa **tổng core-time** chứ không phải tự động tính được **elapsed time**.
+Ideal parallel **wall-clock time** is roughly **1 second**, yet total CPU time is roughly **2 seconds**. Summing \(IC_A+IC_B\) and \(C_A+C_B\) and dividing by one f models **total core-time**, not **elapsed time**.
 
-Để dự đoán wall-clock của một chương trình đa luồng cần hiểu **lịch song song, đường găng (critical path), đồng bộ, contention và overhead**, không chỉ một tổng instruction count.
+Predicting wall-clock time of a multi-threaded program requires understanding **parallel schedules, critical paths, synchronization, contention, and overhead**, not just total instruction count.
 
-### 10.7. Những đại lượng chuẩn khi đọc profiler
+### 10.7. Standard metrics when reading a profiler
 
-| Đại lượng | Diễn giải khái quát | Giới hạn |
+| Metric | General interpretation | Limitation |
 | --- | --- | --- |
-| Wall time | Thời gian người gọi chờ | Bao gồm I/O/scheduling, không chỉ CPU |
-| Process CPU time | Tổng thời gian CPU được accounting cho process | Có thể lớn hơn wall time với nhiều luồng |
-| Cycles | Chu kỳ theo counter và phạm vi đã định | Phụ thuộc clock domain, trạng thái và multiplexing |
-| Instructions retired | Số lệnh đã hoàn tất theo quy tắc counter | Không đo công việc hữu ích tương đương giữa ISA |
-| CPI/IPC | Cycles/instructions hoặc nghịch đảo | Dễ sai nếu counter khác phạm vi |
-| Cache misses | Sự kiện thiếu cache theo cấp/loại | Không suy trực tiếp tổng ns stall |
-| Branch misses | Sự kiện dự đoán nhánh sai | Chỉ là một nguyên nhân của chi phí |
-| Context switches | Số lần chuyển ngữ cảnh được ghi nhận | Số lượng chưa cho biết chi phí của từng lần |
-| Page faults | Một loại sự kiện hệ thống bộ nhớ ảo | Có nhiều loại với độ trễ khác nhau |
-| LLC bandwidth / DRAM bandwidth | Lưu lượng dữ liệu tại cấp bộ nhớ tương ứng | Phải phân biệt đọc/ghi và định nghĩa đo |
+| Wall time | How long the caller waited | Includes I/O/scheduling, not just CPU |
+| Process CPU time | Total CPU time accounted to process | Can exceed wall time with multiple threads |
+| Cycles | Cycles per defined counter and scope | Depends on clock domain, state, and multiplexing |
+| Instructions retired | Instructions completed per counter rule | Does not measure equal useful work across ISAs |
+| CPI/IPC | Cycles/instructions or inverse | Easily distorted if counters mismatch scope |
+| Cache misses | Miss events by tier/type | Cannot directly infer total stall ns |
+| Branch misses | Mispredicted branch events | Only one contributor to cost |
+| Context switches | Recorded task switches | Count alone omits per-switch cost |
+| Page faults | Virtual memory system events | Types vary greatly in latency |
+| LLC / DRAM bandwidth | Data traffic at respective memory tier | Must distinguish read/write and definition |
 
-Các chỉ số chỉ hữu ích khi người phân tích trả lời được **counter nào, phạm vi nào, khoảng thời gian nào và phép đo đó đã được chuẩn hóa hay chưa**.
+Metrics are useful only when the analyst can state **which counter, which scope, which time window, and whether normalization was applied**.
 
-### 10.8. Counter có thể bị multiplex hoặc có sai lệch
+### 10.8. Counters can be multiplexed or biased
 
-Một CPU có số bộ đếm phần cứng giới hạn. Nếu công cụ muốn theo dõi nhiều sự kiện hơn số counter đồng thời hỗ trợ, nó có thể **multiplex**: đo một số sự kiện ở các khoảng khác nhau rồi ngoại suy.
+CPUs have a finite number of hardware counter registers. If a tool monitors more events than available hardware counters, it may **multiplex**: measuring subsets over different slices and scaling results.
 
-Kết quả cần đọc **thời gian thực sự được đo, hệ số scale và độ tin cậy**. Các phép đo lấy mẫu (*sampling*) có thể làm thay đổi kết quả do overhead, bỏ sót các hàm rất ngắn hoặc bị sai lệch theo tần suất ngắt. Một phép đo hoàn hảo về mặt công cụ không tự giải quyết các lỗi **đặc tả workload và điều kiện thí nghiệm**.
+Inspect **actual enabled time, scale factor, and confidence**. Sampling profilers can also introduce overhead, miss very short functions, or suffer bias aligned with interrupt rates. Tool accuracy never fixes flawed **workload specifications or experimental controls**.
 
-## 11. Các số GHz/lõi/CPI dễ bị hiểu sai khi so CPU
+## 11. Why GHz/cores/CPI are easily misread when comparing CPUs
 
-### 11.1. Kịch bản A: một luồng CPU-bound
+### 11.1. Scenario A: one CPU-bound thread
 
-Giả sử ứng dụng chạy một luồng chính duy nhất, không tạo worker song song cho phần nặng nhất.
+Suppose an application runs on a single main thread, spawning no parallel workers for its heaviest work.
 
-| CPU giả định | Lõi | f thực của lõi dùng | IPC trên workload | Tốc độ lệnh mô hình |
+| Hypothetical CPU | Cores | Actual clock on used core | IPC on workload | Modeled instruction rate |
 | --- | ---: | ---: | ---: | ---: |
-| A | 16 | 3,0 GHz | 1,0 | 3,0 G instr/s |
-| B | 8 | 4,0 GHz | 1,5 | 6,0 G instr/s |
+| A | 16 | 3.0 GHz | 1.0 | 3.0 G instr/s |
+| B | 8 | 4.0 GHz | 1.5 | 6.0 G instr/s |
 
-Nếu IC bằng nhau, không có giới hạn khác và IPC đo nhất quán, B có thể **nhanh gấp đôi cho luồng ấy** dù chỉ có nửa số lõi. Nhưng khi chạy **nhiều tác vụ độc lập**, A vẫn có thể có throughput tổng cao hơn hoặc thấp hơn tùy hiệu năng thực của mọi lõi và tài nguyên chung.
+If IC is equal, no other bottleneck intervenes, and IPC is measured consistently, B can run **twice as fast for that thread** despite having half the cores. Yet when running **many independent tasks**, A may achieve higher or lower aggregate throughput depending on all cores' sustained performance and shared resources.
 
-### 11.2. Kịch bản B: mười sáu job độc lập
+### 11.2. Scenario B: sixteen independent jobs
 
-Nếu có mười sáu tác vụ CPU-bound độc lập và CPU có đủ lõi cùng hiệu năng, chạy song song có thể giảm thời gian hoàn thành cả batch. Song số lõi không đủ: nếu mười sáu luồng đều bão hòa RAM hoặc mỗi lõi giảm turbo khi toàn tải, tốc độ thực có thể khác rất nhiều.
+Given sixteen independent CPU-bound tasks and enough capable cores, parallel execution cuts total batch completion time. Still, core count alone is insufficient: if sixteen threads saturate RAM or drop all-core turbo clocks, real speed can differ substantially.
 
-Trong workload mà mỗi job chủ yếu chờ network, CPU có ít lõi vẫn có thể điều phối **rất nhiều I/O đồng thời** mà không cần một lõi riêng cho mỗi job.
+In workloads where each job mostly waits on the network, a CPU with fewer cores can still multiplex **large amounts of concurrent I/O** without needing one core per job.
 
-### 11.3. Kịch bản C: cùng lõi, khác cách biểu diễn dữ liệu
+### 11.3. Scenario C: same cores, different data representations
 
-Thuật toán A dùng mảng dữ liệu liên tiếp, thuật toán B dùng danh sách liên kết phải theo con trỏ. Cả hai có độ phức tạp \(O(n)\), nhưng A thường thuận lợi hơn về spatial locality; B có thể bị latency của mỗi cache miss trên đường phụ thuộc.
+Algorithm A uses a contiguous array; algorithm B uses a pointer-chasing linked list. Both have complexity \(O(n)\), yet A enjoys better spatial locality while B suffers latency on every dependent cache miss.
 
-Do đó hai máy có cache/memory subsystem khác nhau có thể **đổi thứ hạng** tùy thuật toán, dù GHz và số lõi giống nhau.
+Thus two machines with different cache/memory subsystems can **swap rankings** depending on the algorithm, even with identical GHz and core counts.
 
-### 11.4. Kịch bản D: SIMD thay đổi công việc trên mỗi lệnh
+### 11.4. Scenario D: SIMD changes work per instruction
 
-Giả sử CPU A xử lý một phần tử mỗi lệnh scalar, CPU B dùng một vector instruction xử lý nhiều phần tử. B có thể retire **ít lệnh hơn** và đạt throughput dữ liệu cao hơn dù IPC lệnh kiến trúc của nó thấp hơn. Với cùng bài toán số học, số **phần tử/giây** có thể là thước đo thực tế hơn **instructions/giây**.
+Suppose CPU A processes one element per scalar instruction, while CPU B uses a vector instruction processing multiple elements. B may retire **fewer instructions** and achieve higher data throughput even if its architectural instruction IPC is lower. For the same numerical task, **elements/second** can be a truer metric than **instructions/second**.
 
-Việc vectorize được hay không phụ thuộc **loại dữ liệu, căn chỉnh, phụ thuộc vòng lặp, chính sách dấu phẩy động, compiler và hỗ trợ ISA**. Không thể chỉ lấy độ rộng vector danh nghĩa nhân thẳng vào speedup thực.
+Whether code vectorizes depends on **data types, alignment, loop dependencies, floating-point rules, compiler, and ISA support**. You cannot simply multiply nominal vector width straight into real speedup.
 
-### 11.5. Kịch bản E: compiler và thuật toán chi phối hơn CPU
+### 11.5. Scenario E: compiler and algorithm outweigh CPU
 
-Một thuật toán tìm kiếm tuyến tính mất \(O(n)\), còn binary search trên dữ liệu đã sắp xếp mất \(O(\log n)\) lượt so sánh. Với dữ liệu đủ lớn và điều kiện bài toán phù hợp, thay thuật toán có thể đem lại cải thiện lớn hơn đổi CPU.
+Linear search takes \(O(n)\), whereas binary search on sorted data takes \(O(\log n)\) comparisons. For large enough inputs and fitting problem conditions, switching algorithms beats upgrading CPUs.
 
-Tuy vậy binary search yêu cầu **dữ liệu đã sắp xếp**, và việc cập nhật/duy trì thứ tự có chi phí; một chiến lược hash lookup có đánh đổi khác. Không thể gọi một thuật toán nhanh hơn mà bỏ qua tiền điều kiện hoặc công việc chuẩn bị.
+However, binary search requires **sorted data**, and maintaining order has a cost; hash lookup has different trade-offs. Never call an algorithm faster while ignoring preconditions or setup work.
 
-### 11.6. Kịch bản F: server với database ở ngoài
+### 11.6. Scenario F: server with an external database
 
-Một API nhận yêu cầu, gọi DB, chờ mạng, serialize JSON rồi trả dữ liệu. Nếu 80% wall time là **đợi DB/network**, tăng tốc phần CPU còn lại vô hạn vẫn chỉ giảm thời gian tối đa theo Amdahl:
+An API receives requests, queries a DB, waits on the network, serializes JSON, and responds. If 80% of wall time is **waiting on DB/network**, speeding up the remaining CPU portion infinitely yields maximum speedup per Amdahl:
 
 \[
-S_{\max}=\frac{1}{0{,}8}=1{,}25,
+S_{\max}=\frac{1}{0.8}=1.25,
 \]
 
-trong mô hình tách **80% không thể cải thiện bằng CPU** và **20% CPU được tăng tốc vô hạn**. Đây là bài toán Amdahl về một thành phần cải thiện; phần “tuần tự” ở đây được hiểu là **phần thời gian không bị ảnh hưởng bởi tối ưu đang xét**, không phải kết luận DB luôn là code tuần tự.
+in a model splitting **80% unaffected by CPU speedup** and **20% sped up infinitely**. This applies Amdahl to an improved component; the "serial" part here means the **fraction of time unaffected by the considered optimization**, not a claim that the DB is single-threaded code.
 
-Điểm này giải thích vì sao nâng CPU có thể không giải quyết **latency API** nếu nút thắt chủ yếu nằm ở truy vấn hoặc network.
+This explains why upgrading the CPU may fail to reduce **API latency** if the bottleneck is queries or network.
 
-### 11.7. Kịch bản G: CPU cùng tên nhưng điều kiện nguồn điện khác
+### 11.7. Scenario G: same CPU name, different power conditions
 
-Một laptop có thể đạt tần số boost trong phép đo ngắn, rồi giảm vì giới hạn nhiệt hoặc nguồn điện. Một desktop có hệ thống làm mát lớn có thể giữ hiệu năng liên tục khác hẳn dù thông số GHz danh nghĩa gần nhau.
+A laptop can hit boost clocks during a brief measurement, then drop due to thermal or power limits. A desktop with large cooling can sustain entirely different clocks despite similar nominal GHz specs.
 
-So sánh **chạy benchmark 5 giây trên pin** với **30 phút ở nguồn cắm điện** không phải so công bằng CPU thuần nếu không nêu mục đích thực tế.
+Comparing a **5-second run on battery** against a **30-minute run on AC power** is not a fair pure-CPU comparison unless that reflects the real target scenario.
 
-### 11.8. Bảng kết luận nhanh từ các con số
+### 11.8. Quick conclusion guide from specs
 
-| Nhận xét nhìn trên thông số | Có được kết luận điều gì? | Chưa đủ kết luận |
+| Spec observation | What can be concluded? | What cannot yet be concluded? |
 | --- | --- | --- |
-| A có GHz cao hơn B | A có clock cao hơn ở điều kiện được nêu | A xử lý cùng bài toán nhanh hơn |
-| A có nhiều lõi vật lý hơn | Có tiềm năng chạy thêm các luồng song song | A nhanh hơn với một luồng |
-| A có nhiều logical processors hơn | OS có thêm ngữ cảnh phần cứng để lập lịch | Tài nguyên thực thi tăng tỷ lệ 1:1 |
-| A có CPI thấp hơn trong một phép đo | Ít cycles trên mỗi lệnh được đếm trong phép đo đó | IC bằng nhau hoặc thời gian thấp hơn |
-| A có IPC cao hơn | Nhiều lệnh retired trên mỗi cycle theo counter phù hợp | Nhiều kết quả nghiệp vụ hơn |
-| A có bandwidth RAM cao hơn | Có thể chuyển nhiều byte/s hơn trong tình huống đo | Mọi access có latency thấp hơn |
-| A có score benchmark cao hơn | A tốt hơn theo công thức score/workload được dùng | A tốt hơn ở mọi ứng dụng |
-| A có TDP thấp hơn | Một chỉ tiêu thiết kế nhiệt/công suất được công bố | A luôn tiêu thụ ít joule/job hơn |
+| A has higher GHz than B | A has higher clock under stated condition | A solves the same problem faster |
+| A has more physical cores | Potential to run more parallel streams | A is faster on a single thread |
+| A has more logical processors | OS sees more hardware contexts to schedule | Execution resources scale 1:1 |
+| A had lower CPI in one run | Fewer cycles per counted instruction in that run | IC is equal or runtime is lower |
+| A has higher IPC | More retired instructions per cycle per matched counter | More business work completed |
+| A has higher RAM bandwidth | Can transfer more bytes/s in measured scenario | Every access has lower latency |
+| A has higher benchmark score | A scored better under that benchmark's formula/workload | A wins on every application |
+| A has lower TDP | A published thermal/power design spec | A always uses fewer joules/job |
 
-Kết luận có giá trị phải gắn với **cùng đầu ra, cùng điều kiện đo và cùng workload**.
+Valid conclusions require **identical outputs, identical measurement conditions, and identical workloads**.
 
-## 12. Phương pháp benchmark có thể tái lập
+## 12. Reproducible benchmarking methodology
 
-### 12.1. Bắt đầu từ câu hỏi sản phẩm
+### 12.1. Start with the product question
 
-Trước khi đo, xác định người dùng cần cải thiện điều gì:
+Before measuring, define what users need improved:
 
-- **Latency đơn luồng:** thời gian một tác vụ hoàn tất.
-- **Throughput:** số tác vụ chính xác hoàn tất mỗi giây.
-- **Batch completion time:** thời gian xử lý toàn bộ tập dữ liệu.
-- **Tail latency:** P95/P99 dưới mức tải cụ thể.
-- **Performance per watt / energy per job:** công việc mỗi watt hoặc joule cho một nhiệm vụ.
-- **Khả năng mở rộng:** tốc độ khi tăng số worker/lõi và mức hiệu quả song song.
+- **Single-thread latency:** time for one task to finish.
+- **Throughput:** correct tasks completed per second.
+- **Batch completion time:** time to process a whole dataset.
+- **Tail latency:** P95/P99 under a specific load level.
+- **Performance per watt / energy per job:** work per watt or joules per task.
+- **Scalability:** speedup and parallel efficiency as workers/cores increase.
 
-Mỗi mục tiêu cần kịch bản đo khác nhau. Benchmark tổng hợp chỉ hữu ích khi nó **đại diện cho nhu cầu** đang đánh giá.
+Each objective demands a different test setup. Synthetic benchmarks help only insofar as they **represent the needs** being evaluated.
 
-### 12.2. Đặc tả dữ liệu đầu vào và tính đúng
+### 12.2. Specify inputs and verify correctness
 
-Phải đảm bảo hai máy:
+Ensure both machines:
 
-1. Nhận **cùng dữ liệu** hoặc một tập sinh từ quy tắc được công bố với seed rõ.
-2. Thực hiện **cùng thuật toán/ngữ nghĩa**, hoặc nêu khác biệt khi so triển khai.
-3. Sản sinh **kết quả đúng với cùng tiêu chuẩn**.
-4. Không bỏ việc chỉ để giảm thời gian.
-5. Có cùng chính sách xử lý lỗi, dữ liệu thiếu hoặc độ chính xác số học.
+1. Receive **the same inputs** or datasets generated from a published rule and explicit seed.
+2. Execute **the same algorithm/semantics**, or document implementation differences.
+3. Produce **correct outputs under the same criteria**.
+4. Do not skip work just to cut time.
+5. Share error-handling, missing-data, and numeric-precision policies.
 
-Nếu một compiler tối ưu bỏ một phép tính vì kết quả không được dùng, phép đo có thể đánh giá **thời gian không làm việc** thay vì tốc độ thuật toán. Nếu hai chương trình khác độ chính xác float hoặc khác thuật toán nén, cần nói rõ trước khi so.
+If a compiler eliminates a calculation because its result is unused, the benchmark measures **doing nothing** rather than algorithm speed. If two programs differ in float precision or compression algorithms, state it upfront.
 
-### 12.3. Cố định và công bố môi trường
+### 12.3. Fix and document the environment
 
-Một bản báo cáo nên ghi:
+A benchmark report should record:
 
 ~~~text
-CPU model, stepping (nếu cần), kiến trúc và số lõi
-Số physical cores và logical processors
-RAM: dung lượng, cấu hình kênh, tốc độ nếu biết
-OS, kernel/driver, chế độ nguồn điện
-Phiên bản compiler/runtime, build flags, ISA target
-Nhiệt độ môi trường hoặc điều kiện làm mát quan trọng
-Nguồn điện: pin/cắm, power limits nếu có
-Số worker/threads, affinity/NUMA nếu áp dụng
-Workload: input size, dữ liệu, kết quả tham chiếu
-Khoảng đo: cold start/warm-up/steady state
-Thống kê: số lượt chạy, median, spread, P95/P99
-Giới hạn: I/O, RAM, thời gian, các yếu tố không kiểm soát
+CPU model, stepping (if relevant), architecture, and core count
+Physical cores and logical processors
+RAM: capacity, channel layout, speed if known
+OS, kernel/drivers, power profile
+Compiler/runtime versions, build flags, target ISA
+Ambient temperature or critical cooling conditions
+Power source: battery/AC, power limits if known
+Workers/threads, affinity/NUMA if applied
+Workload: input sizes, data, reference output
+Measurement window: cold start / warm-up / steady state
+Statistics: run count, median, spread, P95/P99
+Constraints: I/O, RAM, duration, uncontrolled factors
 ~~~
 
-Không phải mọi bài benchmark nhỏ cần từng thông số chi tiết như một công bố khoa học, nhưng **các điều kiện có thể đổi kết luận** phải được ghi đủ để kiểm tra lại.
+Not every small benchmark needs every detail of a research paper, yet **conditions capable of flipping conclusions** must be recorded for reproducibility.
 
-### 12.4. Warm-up và trạng thái cache
+### 12.4. Warm-up and cache state
 
-Một lần chạy đầu có thể phải:
+An initial run may have to:
 
-- Nạp executable và thư viện.
-- Khởi tạo runtime/JIT, tạo code cache.
-- Đọc dữ liệu từ storage vào page cache.
-- Chạm vào các trang RAM lần đầu.
-- Thiết lập kết nối DB/mạng.
+- Load executable and libraries.
+- Initialize runtime/JIT, populate code caches.
+- Read data from storage into page cache.
+- Touch RAM pages for the first time.
+- Establish DB/network connections.
 
-Những lần sau có thể nhanh hơn nhờ warm cache; hoặc chậm hơn nếu nhiệt làm CPU giảm tần số. **Cần đo cả cold và warm khi cả hai đều quan trọng**, không tùy ý bỏ các lượt chậm chỉ để số đẹp.
+Later runs can be faster thanks to warm caches, or slower if heat lowers CPU clocks. **Measure both cold and warm runs when both matter**, rather than discarding slow runs just to make numbers look pretty.
 
-### 12.5. Số lần lặp và thống kê
+### 12.5. Iteration count and statistics
 
-Với phép đo ngắn, nhiễu từ OS scheduling và timer có thể lớn. Nên đo **nhiều lần**, báo median và khoảng phân tán, có thể kèm P95/P99 nếu có đủ số mẫu phù hợp.
+For short runs, OS scheduling and timer noise can be large. Measure **many runs**, reporting median and dispersion, plus P95/P99 when sample size suffices.
 
-Không nên khẳng định “P99 tốt hơn” từ **năm lần chạy**. P99 yêu cầu đủ mẫu và cách lấy mẫu phù hợp với traffic, đồng thời cần xem những lần lỗi, timeout hoặc bị gián đoạn có được tính hay không.
+Never claim "better P99" from **five runs**. P99 requires ample samples and traffic-appropriate sampling, plus accounting for errors, timeouts, or interrupted runs.
 
-### 12.6. Nên dùng timer nào?
+### 12.6. Which timer should you use?
 
-Để đo **wall-clock elapsed time** trong Python:
+To measure **wall-clock elapsed time** in Python:
 
 ~~~python
 from time import perf_counter
@@ -1061,75 +1061,75 @@ assert result == 49_995_000
 print(f"Elapsed: {seconds:.6f} s")
 ~~~
 
-Đây là **mã minh họa**, chưa chạy trong bài. `perf_counter` được thiết kế để đo khoảng thời gian có độ phân giải cao theo runtime, thích hợp cho elapsed time, nhưng số đo vẫn chứa overhead của Python, timer, OS và công việc khác.
+This is **illustrative code**, not executed inside this lesson. `perf_counter` provides high-resolution elapsed timing per runtime, suitable for wall-clock elapsed time, yet includes Python, timer, OS, and background overhead.
 
-Nếu muốn đo **CPU time** của process trong Python có thể tham khảo `time.process_time()`, nhưng nó có phạm vi khác `perf_counter()`. Không nên dùng chênh lệch CPU time để tuyên bố người dùng đã chờ đúng ngần ấy giây trong chương trình có I/O hoặc đa luồng.
+To measure process **CPU time** in Python, refer to `time.process_time()`, which has a different scope from `perf_counter()`. Never cite CPU time deltas to claim users waited that exact number of seconds in I/O or multi-threaded programs.
 
-### 12.7. Tránh phép đo quá ngắn
+### 12.7. Avoid overly short measurements
 
-Nếu một hàm chỉ tốn vài chục nano giây trong mã native, gọi timer trước/sau từng lượt có thể làm overhead của phép đo áp đảo. Hãy dùng **một vòng lặp đủ lớn hoặc benchmark harness** có cơ chế tránh compiler loại bỏ công việc và hiệu chỉnh overhead.
+If a native function takes tens of nanoseconds, timing every call lets timer overhead dominate. Use a **large enough loop or benchmark harness** that prevents dead-code elimination and calibrates overhead.
 
-Trong C/C++, lặp trên hằng số rồi không sử dụng kết quả có thể bị tối ưu toàn bộ. Vì vậy các thư viện benchmark chuyên dụng thường có cách giữ giá trị **quan sát được** để compiler không loại bỏ phép đo, đồng thời hạn chế I/O trong vùng đo.
+In C/C++, looping over constants with unused results can be completely optimized away. Specialized benchmark libraries keep values **observable** so the compiler cannot delete the work, while avoiding I/O inside the timed loop.
 
-### 12.8. Kiểm soát nguồn gây nhiễu
+### 12.8. Control noise sources
 
-Những biến cần cân nhắc:
+Variables to consider:
 
-- Các tiến trình nền, antivirus, cập nhật và indexing.
-- CPU thermal state và power management.
-- Khác biệt NUMA, affinity và cache warmth.
-- GC/JIT và các tác vụ runtime nền.
-- Ổ đĩa đang bận, network jitter, DB cache.
-- Memory pressure, page faults và paging.
-- Branch/data-dependent performance của đầu vào.
+- Background processes, antivirus, updates, indexing.
+- CPU thermal state and power management.
+- NUMA, affinity, and cache warmth differences.
+- GC/JIT and background runtime tasks.
+- Busy disks, network jitter, DB caches.
+- Memory pressure, page faults, paging.
+- Input-dependent branching/data behavior.
 
-Trong nhiều tình huống không thể loại bỏ hết nhiễu; lúc ấy cần **nhiều mẫu, randomization thứ tự thử nghiệm và mô tả hạn chế**, không tự tuyên bố kết quả hoàn toàn chính xác tới từng phần nghìn giây.
+Often not all noise can be eliminated; use **many samples, randomized trial ordering, and stated limitations**, rather than claiming sub-millisecond certainty.
 
-### 12.9. So nhiều CPU bằng cách chạy lặp xen kẽ
+### 12.9. Compare multiple CPUs via interleaved runs
 
-Nếu phép đo kéo dài, điều kiện môi trường có thể thay đổi theo thời gian. Chỉ chạy CPU A tất cả lượt vào buổi sáng và CPU B vào buổi chiều có thể làm kết quả chịu ảnh hưởng của tải, nhiệt hoặc công suất.
+If benchmarking spans long periods, ambient conditions can drift over time. Running all CPU A trials in the morning and all CPU B trials in the afternoon exposes results to load, thermal, or power drift.
 
-Khi có thể, thiết kế lượt chạy theo nhóm, đảo thứ tự hoặc dùng các mốc đối chứng để phát hiện drift. Tuy nhiên với hai máy vật lý khác nhau, một loạt biến như bo mạch, RAM, tản nhiệt, OS có thể không đồng nhất; phải gọi đó là **so cấu hình hệ thống** nếu không cô lập được CPU.
+When possible, run trials in interleaved batches, alternate order, or include control baselines to detect drift. Still, across two distinct physical machines, motherboards, RAM, cooling, and OS can differ; label that a **system comparison** if the CPU is not isolated.
 
-### 12.10. Đưa kết quả về cùng đơn vị và phân tích nguyên nhân
+### 12.10. Normalize units and analyze root causes
 
-Một báo cáo tốt có thể ghi:
+A good report might record:
 
 ~~~text
-Workload: 5 triệu bản ghi, kết quả tham chiếu đã xác minh
-Thời gian CPU A: median X s; P95 Y s (N lượt)
-Thời gian CPU B: median Z s; P95 W s (N lượt)
-Speedup của B: X/Z (tính từ median theo quy ước nêu rõ)
-Throughput: bản ghi/s hoặc request/s
-Tần số hiệu dụng và số worker:
-Instructions, cycles, IPC (nếu counter đáng tin):
-LLC misses, bandwidth, branch misses (nếu có):
-Peak RAM và năng lượng (nếu có đo):
-Kết luận: workload nào thắng và các giới hạn:
+Workload: 5 million records, verified reference output
+CPU A time: median X s; P95 Y s (N runs)
+CPU B time: median Z s; P95 W s (N runs)
+Speedup of B: X/Z (from medians as explicitly defined)
+Throughput: records/s or requests/s
+Observed effective clock and worker count:
+Instructions, cycles, IPC (if counters trustworthy):
+LLC misses, bandwidth, branch misses (if available):
+Peak RAM and energy (if measured):
+Conclusion: which workload won and stated limits:
 ~~~
 
-Các ký hiệu X/Y/Z/W trên là **chỗ điền phép đo**, không phải số liệu có sẵn. Không nên từ một biểu đồ IPC cao đi đến kết luận “CPU tốt hơn mọi mặt”; luôn kết nối counter với **thời gian và kết quả của workload**.
+The placeholders X/Y/Z/W are **measurement slots**, not pre-existing data. Never leap from a high-IPC chart to "this CPU is better at everything"; always link counters to **workload runtime and outputs**.
 
-## 13. Các công thức thực hành và một bộ tính mô hình
+## 13. Practical formulas and a model calculator
 
-### 13.1. Tóm tắt các mối quan hệ toán học
+### 13.1. Summary of mathematical relationships
 
-| Quan hệ | Công thức | Phạm vi |
+| Relationship | Formula | Scope |
 | --- | --- | --- |
-| Thời gian một chu kỳ | \(t_{\mathrm{cycle}}=1/f\) | Một miền clock có f được xác định |
-| CPI | \(CPI=C/IC\) | Cycles và instructions đếm nhất quán, \(IC>0\) |
-| IPC | \(IPC=IC/C=1/CPI\) | Cycles và instructions cùng phạm vi, \(C>0\) |
-| CPU execution time mô hình | \(T=IC\cdot CPI/f\) | f không đổi hoặc hiệu dụng tương thích |
-| Speedup B so với A | \(S=T_A/T_B\) | Hai bên hoàn thành cùng công việc |
-| Parallel efficiency | \(E(p)=S(p)/p\) | p worker đồng nhất trong định nghĩa |
-| Amdahl | \(S(p)=1/(s+(1-s)/p)\) | Workload cố định, song song hóa lý tưởng |
-| Gustafson | \(S_G(p)=p-\alpha(p-1)\) | Mô hình workload tăng theo khả năng xử lý |
-| Năng lượng trung bình | \(E\approx P_{\mathrm{avg}}T\) | Power trung bình đo cùng ranh giới với T |
-| Cận bandwidth | \(T_{\mathrm{transfer}}\ge D/B_{\mathrm{eff}}\) | D byte thật phải đi qua băng thông hữu hiệu B |
+| Single cycle duration | \(t_{\mathrm{cycle}}=1/f\) | Single clock domain with defined f |
+| CPI | \(CPI=C/IC\) | Cycles and instructions counted consistently, \(IC>0\) |
+| IPC | \(IPC=IC/C=1/CPI\) | Cycles and instructions in same scope, \(C>0\) |
+| Modeled CPU execution time | \(T=IC\cdot CPI/f\) | Constant or matching effective f |
+| Speedup of B over A | \(S=T_A/T_B\) | Both complete the same work |
+| Parallel efficiency | \(E(p)=S(p)/p\) | p identical workers by definition |
+| Amdahl | \(S(p)=1/(s+(1-s)/p)\) | Fixed workload, ideal parallelization |
+| Gustafson | \(S_G(p)=p-\alpha(p-1)\) | Workload scaling with compute capacity |
+| Average energy | \(E\approx P_{\mathrm{avg}}T\) | Average power measured over same boundary as T |
+| Bandwidth bound | \(T_{\mathrm{transfer}}\ge D/B_{\mathrm{eff}}\) | D bytes actually crossing effective bandwidth B |
 
-Không nên nhét tất cả vào một công thức duy nhất. Ví dụ trong chương trình nhiều luồng, **Amdahl mô hình hóa lịch song song** còn \(IC\times CPI/f\) mô hình hóa chi phí thực thi trên một lõi/phạm vi phù hợp. Muốn dự đoán cả hệ thống, phải nối chúng bằng **giả định rõ ràng**, không dùng tổng IC đa lõi để thay thế đường găng.
+Do not cram everything into one equation. For example, in multi-threaded programs, **Amdahl models the parallel schedule** while \(IC\times CPI/f\) models single-core/scoped execution cost. Predicting the whole system requires connecting them with **explicit assumptions**, not plugging total multi-core IC in place of the critical path.
 
-### 13.2. Một bộ tính minh họa không phụ thuộc CPU thực
+### 13.2. An illustrative CPU-independent calculator
 
 ~~~python
 def cpu_seconds(
@@ -1137,25 +1137,25 @@ def cpu_seconds(
     cycles_per_instruction: float,
     frequency_hz: float,
 ) -> float:
-    """Tính thời gian CPU mô hình với tần số ổn định.
+    """Compute modeled CPU time under constant frequency.
 
-    Không dự đoán wall time khi có I/O, preemption hoặc multi-core.
+    Does not predict wall time with I/O, preemption, or multi-core.
     """
     if instruction_count < 0:
-        raise ValueError("IC không được âm")
+        raise ValueError("IC cannot be negative")
     if cycles_per_instruction <= 0:
-        raise ValueError("CPI phải dương")
+        raise ValueError("CPI must be positive")
     if frequency_hz <= 0:
-        raise ValueError("Tần số phải dương")
+        raise ValueError("Frequency must be positive")
     return instruction_count * cycles_per_instruction / frequency_hz
 
 
 def amdahl_speedup(serial_fraction: float, workers: int) -> float:
-    """Cận lý tưởng khi workload và phần tuần tự giữ cố định."""
+    """Ideal upper bound when workload and serial fraction stay fixed."""
     if not (0 <= serial_fraction <= 1):
-        raise ValueError("serial_fraction phải nằm trong [0, 1]")
+        raise ValueError("serial_fraction must lie in [0, 1]")
     if type(workers) is not int or workers < 1:
-        raise ValueError("workers phải là số nguyên dương")
+        raise ValueError("workers must be a positive integer")
     return 1.0 / (
         serial_fraction + (1 - serial_fraction) / workers
     )
@@ -1166,56 +1166,56 @@ assert abs(amdahl_speedup(0.2, 4) - 2.5) < 1e-12
 assert amdahl_speedup(1.0, 100) == 1.0
 ~~~
 
-Đây là **mã ví dụ toán học**, không đo counter hay benchmark phần cứng. Nó giả định đầu vào có nghĩa đúng đơn vị, không xử lý trường hợp `NaN`/`inf` của số thực; nếu dùng trong sản phẩm phải bổ sung validation phù hợp.
+This is **mathematical example code**, not hardware counter measurement or benchmarking. It assumes unit-valid inputs and does not handle floating-point `NaN`/`inf`; production code requires full input validation.
 
-### 13.3. Phân tích độ nhạy khi cải thiện từng yếu tố
+### 13.3. Sensitivity analysis when improving individual factors
 
-Trong mô hình:
+In the model:
 
 \[
 T=\frac{IC\cdot CPI}{f},
 \]
 
-nếu \(IC\) không đổi và CPI giảm từ 2 xuống 1,5, thời gian giảm một tỷ lệ:
+if \(IC\) stays fixed and CPI drops from 2 to 1.5, time decreases by:
 
 \[
 \frac{T_{\mathrm{new}}}{T_{\mathrm{old}}}
-=\frac{1{,}5}{2}=0{,}75,
+=\frac{1.5}{2}=0.75,
 \]
 
-nghĩa là **thời gian giảm 25%**, tốc độ tăng \(2/1{,}5\approx1{,}333\) lần.
+meaning **25% lower time**, a speed increase of \(2/1.5\approx1.333\times\).
 
-Nếu f tăng từ 3 lên 4 GHz và mọi điều kiện khác giữ nguyên:
+If f increases from 3 to 4 GHz with everything else held fixed:
 
 \[
 \frac{T_{\mathrm{new}}}{T_{\mathrm{old}}}
-=\frac{3}{4}=0{,}75.
+=\frac{3}{4}=0.75.
 \]
 
-Nhưng “mọi điều kiện khác giữ nguyên” là **giả định có thể không đúng**: tăng tần số có thể làm nhiệt/power ràng buộc, còn CPI có thể đổi khi memory latency tính theo chu kỳ hoặc IPC thay đổi theo loại tải.
+Yet "everything else held fixed" is an **assumption that can fail**: raising clocks can trigger thermal/power limits, while CPI can shift as memory latency measured in cycles or IPC changes under load.
 
-### 13.4. CPU-bound và giới hạn bởi một thành phần không cải thiện
+### 13.4. CPU-bound vs. bounded by an unimproved component
 
-Nếu một tác vụ dành tỷ lệ r của thời gian cho phần được tối ưu tăng tốc s lần, phần còn lại không đổi, speedup tổng theo một dạng Amdahl:
+If a task spends fraction r of its time in an optimized part sped up s times while the rest stays unchanged, overall speedup follows an Amdahl form:
 
 \[
 S_{\mathrm{total}}=
 \frac{1}{(1-r)+r/s}.
 \]
 
-Ví dụ phần xử lý CPU chiếm 30% wall-clock, CPU mới làm phần ấy nhanh **2 lần**, còn I/O 70% không đổi:
+For instance, CPU work takes 30% of wall time, a new CPU makes that part **2× faster**, and the 70% I/O stays fixed:
 
 \[
 S_{\mathrm{total}}=
-\frac{1}{0{,}7+0{,}3/2}
-=\frac{1}{0{,}85}\approx1{,}176.
+\frac{1}{0.7+0.3/2}
+=\frac{1}{0.85}\approx1.176.
 \]
 
-Thời gian giảm khoảng **15%**, không phải 50%. Dạng công thức này rất hữu ích khi quyết định đầu tư nâng CPU hay tối ưu DB/mạng.
+Time drops by roughly **15%**, not 50%. This formula is highly useful when deciding whether to invest in a faster CPU or optimize DB/network.
 
-### 13.5. Tổng thời gian một pipeline
+### 13.5. Total pipeline time
 
-Một request có thể trải qua:
+A request may go through:
 
 ~~~text
 Receive request
@@ -1226,7 +1226,7 @@ Receive request
   → Send response
 ~~~
 
-Với các bước **tuần tự không overlap** và bỏ qua overhead khác:
+With **non-overlapping sequential** steps and ignoring other overhead:
 
 \[
 T_{\mathrm{request}}=
@@ -1238,55 +1238,55 @@ T_{\mathrm{receive}}
 +T_{\mathrm{send}}.
 \]
 
-Nhưng ở server bất đồng bộ có thể có overlap giữa các yêu cầu, batch/streaming, queueing và nhiều đường găng. Tổng thời gian CPU của tất cả request **không bằng** tổng wall-clock latency theo cách cộng đơn giản. Mô hình là bước đầu để phân rã nút thắt, không thay thế tracing theo đường đi thật.
+Yet on asynchronous servers, steps can overlap across requests, batching/streaming, queueing, and multiple critical paths. Total CPU time across all requests **does not equal** total wall-clock latency by naive summation. The model is a starting point for decomposing bottlenecks, not a substitute for real-path tracing.
 
-### 13.6. So tỷ lệ trên cùng workload, không trộn score
+### 13.6. Compare ratios on the same workload, do not mix raw scores
 
-Nếu có ba workload W1/W2/W3, mỗi workload được đo bằng thời gian, có thể tính speedup riêng:
+Given three workloads W1/W2/W3 measured by time, compute individual speedups:
 
 \[
 S_i=\frac{T_{A,i}}{T_{B,i}}.
 \]
 
-Để có một kết quả tổng hợp, cần công bố **trọng số và cách tổng hợp**. Trung bình cộng của các speedup có thể bị thiên lệch khi tỷ lệ rất lớn hoặc khi một workload được đếm nhiều lần. Một cách tổng hợp tỷ lệ thường gặp là **geometric mean**:
+To form an aggregate result, publish **weights and aggregation rules**. An arithmetic mean of speedup ratios can be skewed by large ratios or double-counted workloads. A common way to aggregate ratios is the **geometric mean**:
 
 \[
 G=\left(\prod_{i=1}^{n}S_i\right)^{1/n}.
 \]
 
-Geometric mean có tính chất **nhân các tỷ số**, phù hợp trong một số bộ benchmark chuẩn, nhưng không tự phản ánh **thời gian người dùng thực trả** nếu các workload có tần suất hoặc thời lượng rất khác nhau. Một hệ thống thật cần trọng số theo **mức sử dụng và mục tiêu**.
+The geometric mean handles **multiplying ratios** cleanly in standardized benchmark suites, yet does not reflect **actual total user time** when workloads vary widely in frequency or duration. Real systems need weights matching **actual usage and objectives**.
 
-## 14. Case study: một đội kỹ thuật chọn CPU cho ba workload
+## 14. Case study: an engineering team chooses a CPU for three workloads
 
-### 14.1. Ba ứng viên giả định
+### 14.1. Three hypothetical candidates
 
-Một đội có ba cấu hình giả định để chọn. **Mọi số sau đây được tạo cho bài học**, không mô tả sản phẩm bán trên thị trường:
+A team has three hypothetical configurations to evaluate. **All numbers below are fabricated for this lesson**, not describing commercial products:
 
-| Cấu hình | Lõi vật lý | Tần số duy trì một luồng trong phép đo giả định | Tần số duy trì toàn lõi giả định | Ghi chú |
+| Config | Physical cores | Hypothetical sustained 1-thread clock | Hypothetical sustained all-core clock | Notes |
 | --- | ---: | ---: | ---: | --- |
-| A | 8 | 4,0 GHz | 3,4 GHz | Lõi nhanh, ít lõi |
-| B | 16 | 3,0 GHz | 2,7 GHz | Nhiều lõi hơn |
-| C | 12 | 3,5 GHz | 3,0 GHz | Trung gian, băng thông RAM giả định tốt hơn |
+| A | 8 | 4.0 GHz | 3.4 GHz | Fast cores, fewer cores |
+| B | 16 | 3.0 GHz | 2.7 GHz | More cores |
+| C | 12 | 3.5 GHz | 3.0 GHz | Balanced, hypothetically higher RAM bandwidth |
 
-Các lõi được giả sử đồng nhất **bên trong từng cấu hình**. Cấu hình thực tế có thể có lõi không đồng nhất, SMT hoặc giới hạn power khác; trường hợp đó cần mô hình riêng.
+Cores are assumed homogeneous **within each configuration**. Real hardware can have heterogeneous cores, SMT, or differing power caps; those require separate modeling.
 
-### 14.2. Workload W1: một luồng tính toán tuần tự
+### 14.2. Workload W1: single-threaded sequential compute
 
-Giả sử cùng chương trình/cùng IC là \(IC=8\) tỷ lệnh, nhưng CPI đo được trên workload giả định:
+Suppose identical program / identical \(IC=8\) billion instructions, with hypothetical measured CPIs:
 
-| Cấu hình | f một lõi | CPI | Thời gian mô hình |
+| Config | 1-core f | CPI | Modeled runtime |
 | --- | ---: | ---: | ---: |
-| A | 4,0 GHz | 1,25 | \(8\times1{,}25/4=2{,}50\) s |
-| B | 3,0 GHz | 0,90 | \(8\times0{,}90/3=2{,}40\) s |
-| C | 3,5 GHz | 1,00 | \(8\times1{,}00/3{,}5\approx2{,}29\) s |
+| A | 4.0 GHz | 1.25 | \(8\times1.25/4=2.50\) s |
+| B | 3.0 GHz | 0.90 | \(8\times0.90/3=2.40\) s |
+| C | 3.5 GHz | 1.00 | \(8\times1.00/3.5\approx2.29\) s |
 
-Trong mô hình W1, **C nhanh nhất**, B thứ hai, A thứ ba. Nếu chỉ nhìn GHz sẽ chọn A, còn nếu chỉ nhìn số lõi sẽ chọn B — cả hai đều sai với **thời gian mô hình W1 đã nêu**.
+In the W1 model, **C is fastest**, B second, A third. Looking only at GHz picks A, while looking only at core count picks B — both miss on **the stated W1 model runtime**.
 
-Đây không phải kết luận CPU nào ngoài đời nhanh hơn; CPI trên workload khác có thể đổi và IC có thể không bằng nhau nếu toolchain khác.
+This is not a claim about real-world CPUs; CPI on other workloads can shift and IC need not stay equal across toolchains.
 
-### 14.3. Workload W2: nhiều tác vụ độc lập
+### 14.3. Workload W2: many independent tasks
 
-Giả sử hệ thống có hàng trăm job độc lập, đủ lớn để mọi lõi bận và **chưa** bão hòa bộ nhớ. Một mô hình throughput cực đơn giản cho các lõi tương tự nhau:
+Suppose hundreds of independent jobs keep every core busy **without** saturating memory. A minimal throughput model for uniform cores:
 
 \[
 Q\propto
@@ -1294,85 +1294,85 @@ N_{\mathrm{cores}}\times
 \frac{f_{\mathrm{all-core}}}{CPI_{\mathrm{all-core}}},
 \]
 
-nếu IC/job như nhau, mỗi job chạy trên một lõi và các tài nguyên chung không tạo trần. Lấy CPI all-core **giả định** A = 1,20; B = 1,10; C = 1,05:
+assuming equal IC/job, one job per core, and no shared resource ceiling. Using **hypothetical** all-core CPIs A = 1.20, B = 1.10, C = 1.05:
 
-| Cấu hình | Lõi | f all-core | CPI giả định | \(Nf/CPI\) (tỷ lệnh/s mô hình) |
+| Config | Cores | All-core f | Hypothetical CPI | \(Nf/CPI\) (modeled G instr/s) |
 | --- | ---: | ---: | ---: | ---: |
-| A | 8 | 3,4 GHz | 1,20 | 22,67 |
-| B | 16 | 2,7 GHz | 1,10 | 39,27 |
-| C | 12 | 3,0 GHz | 1,05 | 34,29 |
+| A | 8 | 3.4 GHz | 1.20 | 22.67 |
+| B | 16 | 2.7 GHz | 1.10 | 39.27 |
+| C | 12 | 3.0 GHz | 1.05 | 34.29 |
 
-Trong mô hình **W2 không contention**, B có throughput lớn nhất. Chỉ số cột cuối không phải “tỷ request/giây”; để đổi sang request/s phải biết **IC/request** và không có overhead khác. Nếu job có thể chạy trên nhiều lõi hoặc chia sẻ bộ nhớ theo cách làm CPI thay đổi, công thức đơn giản cần sửa.
+In the **contention-free W2 model**, B has highest throughput. The last column is not "billion requests/second"; converting to requests/s requires **IC/request** and zero extra overhead. If jobs span multiple cores or share memory in ways changing CPI, this simple formula must be revised.
 
-### 14.4. Workload W3: streaming bị giới hạn bởi RAM
+### 14.4. Workload W3: RAM-limited streaming
 
-Giả sử W3 phải đọc **120 GB** qua một vùng RAM và lượng tính toán trên mỗi byte thấp. Băng thông DRAM **hữu hiệu giả định**:
+Suppose W3 reads **120 GB** across RAM with minimal arithmetic per byte. **Hypothetical effective** DRAM bandwidth:
 
-| Cấu hình | Bandwidth hữu hiệu | Cận thời gian chỉ riêng chuyển 120 GB |
+| Config | Effective bandwidth | Lower bound for transferring 120 GB alone |
 | --- | ---: | ---: |
-| A | 30 GB/s | ≥ 4,0 s |
-| B | 40 GB/s | ≥ 3,0 s |
-| C | 60 GB/s | ≥ 2,0 s |
+| A | 30 GB/s | ≥ 4.0 s |
+| B | 40 GB/s | ≥ 3.0 s |
+| C | 60 GB/s | ≥ 2.0 s |
 
-Trong W3, nếu bottleneck thật là RAM bandwidth và không có khác biệt điều kiện khác, C có lợi thế lớn. Dù B nhiều lõi nhất, thêm lõi không thay băng thông 40 GB/s thành 60 GB/s.
+In W3, if RAM bandwidth is truly the bottleneck with no other differences, C has a major edge. Even though B has the most cores, adding cores does not turn 40 GB/s into 60 GB/s.
 
-**Không được kết luận tổng chương trình W3 chạy đúng 2 giây trên C.** Đây chỉ là **cận chuyển dữ liệu** dựa trên bandwidth hữu hiệu và số byte phải đi qua RAM; còn compute, synchronization, format và I/O.
+**Do not conclude the whole W3 program finishes in exactly 2 seconds on C.** This is only a **data-transfer bound** from effective bandwidth and bytes crossing RAM; compute, synchronization, formatting, and I/O remain.
 
-### 14.5. Tại sao kết luận đổi giữa các workload?
+### 14.5. Why do rankings flip across workloads?
 
-W1 ưu tiên **single-thread latency**, W2 ưu tiên **throughput đa lõi**, W3 ưu tiên **băng thông bộ nhớ**. Ba phần có nút thắt khác nhau, nên thứ hạng có thể khác:
+W1 prioritizes **single-thread latency**, W2 prioritizes **multi-core throughput**, W3 prioritizes **memory bandwidth**. Each stresses a different bottleneck, so rankings change:
 
-| Workload | Cấu hình thuận lợi nhất *theo mô hình giả định* | Chỉ số giải thích |
+| Workload | Best-suited config *under hypothetical model* | Explaining metric |
 | --- | --- | --- |
-| W1: một luồng | C | IC, CPI, f một lõi |
-| W2: nhiều job CPU độc lập | B | Số lõi × hiệu năng mỗi lõi toàn tải |
-| W3: streaming memory-bound | C | DRAM bandwidth hữu hiệu |
+| W1: single-threaded | C | IC, CPI, single-core f |
+| W2: many independent CPU jobs | B | Cores × full-load per-core rate |
+| W3: memory-bound streaming | C | Effective DRAM bandwidth |
 
-Một nhóm có thể chọn B nếu 90% thời gian làm W2 và chấp nhận W1 chậm hơn chút; chọn C nếu W1/W3 quan trọng; hoặc cần nghiên cứu thêm **giá, điện năng, RAM, I/O và yêu cầu vận hành**.
+A team might choose B if 90% of time goes to W2 and slightly slower W1 is acceptable; choose C if W1/W3 matter most; or investigate **price, power, RAM, I/O, and operational constraints** further.
 
-### 14.6. Nếu yêu cầu thêm P99, điện năng và giá
+### 14.6. Adding P99, power, and cost requirements
 
-Khi tối ưu sản phẩm thật, bảng quyết định cần thêm:
+For real production optimization, the decision table must also add:
 
-- Mỗi job có **deadline** không?
-- Có **giá điện/điện năng** và mức tiêu thụ trong tải thực không?
-- P99 request latency tại **mức request/giây mục tiêu** như thế nào?
-- Có cần số worker lớn cho scalability hay một lõi nhanh cho critical path?
-- Hệ thống có giới hạn RAM, số kênh bộ nhớ, storage hay NIC không?
-- Chênh lệch giá mua/vận hành có đáng để đổi CPU?
+- Does each job have a **deadline**?
+- What are **electricity costs/power** and draw under real load?
+- What is P99 request latency at the **target requests/second**?
+- Do we need many workers for scalability or one fast core for the critical path?
+- Does the system face RAM, memory-channel, storage, or NIC limits?
+- Does the purchase/operating price difference justify switching CPUs?
 
-Không nên xếp hạng chỉ bằng **một phép nhân GHz×core** khi những điều kiện này mới quyết định giá trị của máy với người dùng.
+Never rank CPUs merely by **multiplying GHz×cores** when those operational constraints govern user value.
 
-### 14.7. Một checklist ra quyết định cho team
+### 14.7. A team decision checklist
 
-Để có khuyến nghị đáng tin:
+For a defensible recommendation:
 
-1. Liệt kê **top workloads** từ dữ liệu usage/telemetry thực.
-2. Ghi mỗi workload là single-thread, parallel CPU-bound, memory-bound hay I/O-bound.
-3. Xác nhận **cùng kết quả** trên tất cả máy.
-4. Chạy đo **cold/warm**, latency, throughput theo mức tải và RAM.
-5. Dùng counter để giải thích nút thắt thay vì thay thời gian thực bằng counter.
-6. Đo/tính **năng lượng cho mỗi job** nếu quan trọng.
-7. Kết hợp kết quả bằng **trọng số workload** và ràng buộc giá/deadline.
-8. Chọn cấu hình cho **toàn pipeline**, không chỉ thành phần CPU.
+1. List **top workloads** from real usage/telemetry data.
+2. Classify each as single-thread, parallel CPU-bound, memory-bound, or I/O-bound.
+3. Verify **identical outputs** across all candidate machines.
+4. Run **cold/warm**, latency, throughput vs. load, and RAM tests.
+5. Use counters to explain bottlenecks rather than substituting counters for real runtime.
+6. Measure/estimate **energy per job** if relevant.
+7. Aggregate results using **workload weights** and price/deadline constraints.
+8. Size the **entire pipeline**, not just the CPU.
 
-## 15. Kết nối với hệ điều hành, mạng và cơ sở dữ liệu
+## 15. Connecting to operating systems, networks, and databases
 
-### 15.1. OS scheduler làm thay đổi hiệu năng quan sát
+### 15.1. The OS scheduler changes observed performance
 
-Khi một chương trình có nhiều luồng, OS quyết định tác vụ nào được chạy trên lõi nào, khi nào bị preempt và những lõi nào được ưu tiên. Một task có thể bị chuyển lõi, mất lợi thế cache locality hoặc phải cạnh tranh CPU với tiến trình khác.
+When a program has multiple threads, the OS decides which task runs on which core, when to preempt, and which cores are preferred. A task may migrate across cores, lose cache locality, or compete for CPU time with other processes.
 
-Tần số/lõi/CPI là những số cần biết, nhưng **không đủ** để dự đoán wall-clock latency khi máy chạy đồng thời nhiều tiến trình. Đối với dịch vụ đa người dùng, **số request trong hàng đợi** và mức tải hệ thống cũng quan trọng.
+Frequency/cores/CPI are essential numbers, yet **insufficient** to predict wall-clock latency on a busy multi-process machine. For multi-user services, **queue depth** and system load also matter.
 
-### 15.2. Context switch và CPU contention
+### 15.2. Context switches and CPU contention
 
-Nếu có 100 software threads runnable trên máy tám hardware threads, hệ điều hành phải phân chia thời gian chạy theo chính sách. Tăng số thread hơn mức hợp lý có thể tạo overhead **context switching, cache churn, lock contention** mà không tăng throughput.
+If 100 runnable software threads share eight hardware threads, the OS must time-slice them per policy. Spawning excessive threads can add **context-switching, cache-churn, and lock-contention** overhead without raising throughput.
 
-Không nên suy “100 threads × hiệu năng một thread” thành tổng throughput. Mỗi thread phải được cấp thời gian trên một tài nguyên xử lý hữu hạn, và nhiều thread có thể chờ I/O hoặc mutex thay vì thực sự chạy.
+Never multiply "100 threads × single-thread speed" to estimate throughput. Each thread shares finite hardware time, and many threads may block on I/O or mutexes rather than running.
 
-### 15.3. Network latency và xử lý request
+### 15.3. Network latency and request handling
 
-Một request gửi qua mạng có thể trải qua:
+A networked request can traverse:
 
 ~~~mermaid
 flowchart LR
@@ -1383,290 +1383,290 @@ flowchart LR
     E --> F["Serialize + response"]
 ~~~
 
-Ngay cả khi CPU mới làm phần business logic nhanh gấp đôi, tổng latency có thể chỉ giảm ít nếu phần lớn thời gian là **network round-trip hoặc chờ DB**. Cần tracing để biết mỗi bước tốn bao lâu và bước nào nằm trên critical path.
+Even if a new CPU executes business logic twice as fast, total latency may shrink barely at all if most time goes to **network round-trips or DB waits**. Trace each step to see how long it takes and what lies on the critical path.
 
-### 15.4. Cơ sở dữ liệu: CPU không phải yếu tố duy nhất
+### 15.4. Databases: CPU is not the sole factor
 
-Hiệu năng SQL có thể chịu ảnh hưởng của:
+SQL performance can depend on:
 
-- **Query plan** và mức chọn lọc của điều kiện.
-- **Index** hiện có và cách đọc bảng.
-- **Buffer cache** và truy cập storage.
-- **Lock, transaction isolation** và tranh chấp đồng thời.
-- Số **network round trips** giữa ứng dụng và DB.
-- Cách serialize/deserialize hàng dữ liệu.
+- **Query plan** and predicate selectivity.
+- Available **indexes** and table scan methods.
+- **Buffer cache** and storage accesses.
+- **Locks, transaction isolation**, and concurrent contention.
+- Number of **network round-trips** between app and DB.
+- Row serialization/deserialization overhead.
 
-Một CPU nhiều lõi có thể tăng số query song song nếu DB CPU-bound, nhưng nếu query đang đợi I/O hoặc một bảng bị lock, nâng CPU có thể không giải quyết nút thắt. Một **index phù hợp** hoặc giảm số round trips có thể mang lại cải thiện lớn hơn.
+More CPU cores can boost parallel query throughput if the DB is CPU-bound, yet if queries wait on I/O or a table lock, upgrading CPUs may not fix the bottleneck. An **appropriate index** or fewer round-trips can deliver a much bigger win.
 
-### 15.5. Hệ thống lưu trữ và page cache
+### 15.5. Storage systems and page cache
 
-Một chương trình đọc file lớn có thể:
+A program reading a large file can:
 
-- Chạy nhanh khi dữ liệu nằm sẵn trong OS page cache.
-- Chạy chậm khi cần chờ SSD/HDD.
-- Bị ảnh hưởng bởi paging nếu RAM không đủ.
+- Run fast when data sits in the OS page cache.
+- Run slow when waiting on SSD/HDD.
+- Suffer paging if RAM runs short.
 
-Hai lượt chạy cùng code có thể khác nhiều wall-clock dù số lệnh thuật toán không đổi. Muốn so CPU, nên kiểm soát hoặc báo rõ **trạng thái I/O cache**, không gắn mọi khác biệt thời gian vào GHz hay CPI.
+Two runs of the exact same code can differ sharply in wall time even though algorithmic instruction counts match. When comparing CPUs, control or report **I/O cache state**, rather than attributing every timing difference to GHz or CPI.
 
-### 15.6. CPU trong máy ảo và container
+### 15.6. CPUs in virtual machines and containers
 
-Một ứng dụng chạy trong container hoặc VM có thể thấy nhiều logical processors nhưng bị giới hạn bởi **CPU quota, scheduling, vCPU allocation hoặc chia sẻ host**. VCPU không nhất thiết ánh xạ một-một vào lõi vật lý riêng, và CPU quota có thể giới hạn phần thời gian được chạy.
+An application in a container or VM may see many logical processors yet be constrained by **CPU quotas, scheduling, vCPU allocation, or host sharing**. A vCPU does not necessarily map 1:1 to a dedicated physical core, and CPU quotas limit runnable time.
 
-Trong benchmark cloud:
+In cloud benchmarks:
 
-- Kiểm tra cấu hình vCPU, giới hạn và oversubscription nếu được công bố.
-- Nhận diện **steal time** hoặc throttling của scheduler khi có thể.
-- Ghi vùng/instance type và các điều kiện có thể tái lập.
-- Đo **thời gian thực trên instance thuê** thay vì giả định thông số vCPU = một lõi vật lý tương đương.
+- Inspect vCPU specs, limits, and oversubscription if disclosed.
+- Monitor **steal time** or scheduler throttling when exposed.
+- Record region/instance type and reproducible settings.
+- Measure **real runtime on rented instances** instead of assuming vCPU specs equal dedicated physical cores at the same GHz.
 
-Một máy cloud “16 vCPU” không bảo đảm kết quả tương đương một máy on-premise có 16 physical cores và cùng GHz.
+A cloud "16 vCPU" instance does not guarantee parity with an on-premise 16-physical-core machine at the same clock speed.
 
-### 15.7. GPU và accelerators
+### 15.7. GPUs and accelerators
 
-Một CPU có GHz/lõi cao hơn không nhất thiết tăng tốc tốt workload chủ yếu chạy trên **GPU, TPU hoặc accelerator khác**. Trong học máy, đồ họa hoặc mã hóa, nhiều phép toán có thể được offload, còn CPU làm orchestration, chuẩn bị dữ liệu và I/O.
+A CPU with higher GHz/cores does not automatically speed up workloads running mostly on a **GPU, TPU, or accelerator**. In ML, graphics, or cryptography, heavy math is offloaded while the CPU handles orchestration, data preparation, and I/O.
 
-Một chương trình có thể bị nghẽn ở **chuyển dữ liệu CPU↔GPU**, batch size hoặc đồng bộ, chứ không phải raw CPU throughput. Cần đo **toàn hành trình**, xác định phần CPU chiếm bao nhiêu wall time và có nằm trên đường găng không.
+A program can bottleneck on **CPU↔GPU data transfers**, batch sizes, or synchronization rather than raw CPU throughput. Measure the **whole pipeline** to see how much wall time the CPU occupies and whether it lies on the critical path.
 
-### 15.8. Dịch vụ nhiều tầng cần đo end-to-end
+### 15.8. Multi-tier services require end-to-end measurement
 
-Một hệ thống có frontend, API, worker, database và hàng đợi thường có latency dạng:
+A system with frontend, API, workers, database, and queues typically exhibits latency like:
 
 ~~~text
 Client → Network → Gateway → API → Queue → Worker → DB → Response
 ~~~
 
-Mỗi tầng có thể chạy trên CPU khác nhau, và nhiều phần thời gian có thể là **đợi hàng đợi, mạng hoặc khóa**. Cộng GHz của các server với nhau không cho biết thời gian end-to-end.
+Each tier may run on different CPUs, and large portions of time may go to **queues, networks, or locks**. Summing server GHz across tiers reveals nothing about end-to-end latency.
 
-Khi một service chậm, trước hết dùng telemetry/tracing để xác định **stage nào đang chi phối latency hoặc throughput**, sau đó mới kiểm tra CPU counters của stage đó nếu cần.
+When a service is slow, use telemetry/tracing first to identify **which stage dominates latency or throughput**, then examine CPU counters on that stage if needed.
 
-## 16. Những ngộ nhận cần loại bỏ khi đọc thông số CPU
+## 16. Misconceptions to eliminate when reading CPU specs
 
-### 16.1. Bảng ngộ nhận tổng hợp
+### 16.1. Consolidated misconception table
 
-| Ngộ nhận | Vì sao không chính xác? | Cách hiểu hữu ích |
+| Misconception | Why is it inaccurate? | Useful understanding |
 | --- | --- | --- |
-| “GHz càng cao thì CPU càng nhanh trong mọi việc.” | Công việc/chu kỳ, IC, memory và thermal khác nhau. | So **thời gian cùng workload**, xét IPC/CPI và f quan sát. |
-| “Một chu kỳ đồng hồ hoàn tất đúng một lệnh.” | Pipeline có thể chồng lấp, superscalar retire nhiều lệnh/chu kỳ. | IPC có thể lớn hơn 1 hoặc nhỏ hơn 1. |
-| “5 GHz là 5 tỷ lệnh mỗi giây.” | Hz đo chu kỳ/giây, không phải instruction throughput. | Mô hình lệnh/s cần \(f/CPI\). |
-| “CPU 16 lõi nhanh gấp đôi CPU 8 lõi.” | Có phần tuần tự, contention, khác lõi và power. | Dùng Amdahl, đo scalability và all-core throughput. |
-| “16 hardware threads là 16 lõi vật lý.” | SMT có thể chia sẻ execution resources trên mỗi lõi. | Ghi tách physical cores, logical processors, SMT. |
-| “Một chương trình một luồng sẽ nhanh hơn khi số lõi gấp đôi.” | Một luồng không tự chia thành nhiều worker. | Đo single-thread performance và khả năng song song hóa. |
-| “Tần số boost quảng cáo là tần số toàn lõi duy trì.” | Boost phụ thuộc loại tải, nhiệt, power, số lõi active. | Đo effective/sustained frequency trên workload thật. |
-| “CPI là latency của từng lệnh.” | CPI là trung bình cycles/instruction của cả phạm vi đo. | Phân biệt latency, throughput và IPC. |
-| “CPI thấp là CPU nhanh hơn.” | IC, f và ý nghĩa lệnh có thể khác. | Dùng \(T=IC\times CPI/f\) khi đủ điều kiện. |
-| “IPC cao luôn đem lại nhiều request/giây.” | Có lệnh không hữu ích cho nghiệp vụ, I/O và thuật toán khác. | Đo request/s đúng và dùng IPC để chẩn đoán. |
-| “IC có thể đếm từ số dòng code.” | Một dòng source có thể sinh nhiều hoặc không có instruction. | IC phải có định nghĩa compiler/ISA/counter. |
-| “Cùng source chắc chắn có cùng IC trên mọi CPU.” | Compiler, ISA, tối ưu, thư viện có thể khác. | Kiểm tra toolchain và instruction mix. |
-| “Một chỉ số IPC so trực tiếp được giữa các ISA.” | Lệnh có sức biểu đạt và cách đếm khác nhau. | Ưu tiên kết quả workload; counter để giải thích tại từng nền. |
-| “CPU utilization 100% nghĩa là đơn vị tính toán đạt peak.” | CPU có thể đang stall do memory hoặc branch. | Cần counter, profiler và measurement phù hợp. |
-| “Process dùng 4 giây CPU là wall time 4 giây.” | Nhiều thread chạy song song có thể cộng CPU time. | Phân biệt CPU time với elapsed time. |
-| “Nhiều thread luôn giúp chương trình nhanh.” | Thread overhead, lock và memory contention có thể tăng. | Dùng số worker theo workload và đo. |
-| “Async có nghĩa chạy song song trên nhiều lõi.” | Async có thể chỉ xen kẽ khi đợi I/O trên một luồng. | Concurrency khác physical parallelism. |
-| “Chương trình CPU-bound thì chắc chắn arithmetic-bound.” | Có thể bị giới hạn bởi cache miss/DRAM bandwidth. | Xem memory-bound, compute-bound và critical path. |
-| “Bandwidth cao đồng nghĩa latency đọc RAM thấp.” | Byte/s và ns/truy cập là hai đại lượng khác. | Tách sequential throughput và random access latency. |
-| “Tổng stall cycles = số cache miss × một latency.” | Miss có thể overlap, events có thể double-count. | Dùng mô hình và counter đúng phạm vi. |
-| “TDP trên hộp là công suất điện chính xác khi chạy.” | TDP/TBP mang ý nghĩa thiết kế/công bố khác phép đo tải thực. | Đo watts và joules/job khi mục tiêu cần. |
-| “Amdahl nói đa lõi vô ích.” | Nó chỉ giới hạn speedup của workload cố định theo giả định. | Tối ưu phần tuần tự, contention, đồng thời yêu cầu độc lập. |
-| “Hiệu suất song song 60% là CPU chỉ dùng 60% thời gian.” | \(E=S/p\) không bằng OS CPU utilization. | Giữ rõ định nghĩa chỉ số. |
-| “Điểm benchmark tổng hợp cao là thắng mọi tác vụ.” | Trọng số/đặc tả suite không đại diện mọi ứng dụng. | Đo workload mục tiêu hoặc suite có độ liên quan. |
-| “Máy mới chạy benchmark nhanh hơn tức CPU chắc hơn.” | RAM, SSD, cooling, OS, compiler cũng khác. | Phân biệt benchmark **hệ thống** và **CPU cô lập**. |
-| “Chạy năm lượt đủ kết luận P99.” | P99 cần đủ mẫu và cách thu thập phù hợp. | Báo N, phân phối và sai số/giới hạn. |
-| “Đã so hai máy cùng GHz nên CPU có tốc độ tương đương.” | Vi kiến trúc, IPC, cache, memory và f hiệu dụng khác. | So latency/throughput với cùng workload. |
-| “Cùng tên CPU sẽ có hiệu năng giống nhau trên laptop/server.” | Cooling, firmware, power limits và RAM có thể khác. | Đo cấu hình thực ở điều kiện vận hành. |
-| “16 vCPU trên cloud = 16 lõi vật lý riêng.” | VCPU có thể bị quota và chia sẻ host. | Kiểm tra instance và throttling, đo thực tế. |
-| “CPU nâng cấp sẽ làm truy vấn DB chậm nhanh gấp đôi.” | Query plan, lock, I/O, network có thể là nút thắt. | Trace end-to-end và áp dụng Amdahl. |
+| "Higher GHz means faster at everything." | Work/cycle, IC, memory, and thermals vary. | Compare **time on identical workload**, check IPC/CPI and observed f. |
+| "One clock cycle finishes exactly one instruction." | Pipelines overlap; superscalar CPUs retire multiple instructions/cycle. | IPC can be > 1 or < 1. |
+| "5 GHz equals 5 billion instructions per second." | Hz counts cycles/s, not instruction throughput. | Modeled instructions/s requires \(f/CPI\). |
+| "16-core CPU is twice as fast as 8-core CPU." | Serial work, contention, heterogeneous cores, and power apply. | Use Amdahl, measure scaling and all-core throughput. |
+| "16 hardware threads equal 16 physical cores." | SMT shares core execution resources. | Record physical cores, logical processors, and SMT separately. |
+| "A single-threaded program speeds up when cores double." | One thread cannot split itself across workers automatically. | Measure single-thread performance and parallelizability. |
+| "Advertised boost clock is sustained all-core clock." | Boost depends on load type, heat, power, active cores. | Measure effective/sustained frequency on real workloads. |
+| "CPI is per-instruction latency." | CPI is average cycles/instruction over the measured scope. | Distinguish latency, throughput, and IPC. |
+| "Lower CPI means a faster CPU." | IC, f, and instruction meaning may differ. | Use \(T=IC\times CPI/f\) under valid conditions. |
+| "High IPC always yields more requests/second." | Instructions may not do useful business work; I/O and algorithms differ. | Measure valid requests/s and use IPC for diagnosis. |
+| "IC can be counted from source lines." | One source line can emit many or zero instructions. | Define IC via compiler/ISA/counters. |
+| "Same source gives same IC on every CPU." | Compilers, ISAs, optimizations, libraries differ. | Inspect toolchain and instruction mix. |
+| "One IPC figure compares directly across ISAs." | Instructions vary in expressiveness and counting rules. | Compare workload outcomes; use counters per platform. |
+| "100% CPU utilization means execution units are at peak." | CPU may be stalled on memory or branches. | Use appropriate counters, profilers, and measurements. |
+| "Process using 4 s CPU time took 4 s wall time." | Multiple threads running in parallel sum CPU time. | Distinguish CPU time from elapsed time. |
+| "More threads always make programs faster." | Thread overhead, locks, and memory contention can grow. | Tune worker count to workload and measure. |
+| "Async means running in parallel across cores." | Async may simply interleave I/O waits on one thread. | Concurrency differs from physical parallelism. |
+| "CPU-bound always means arithmetic-bound." | Can be limited by cache misses / DRAM bandwidth. | Inspect memory-bound, compute-bound, and critical path. |
+| "High bandwidth means low RAM read latency." | Bytes/s and ns/access are different quantities. | Separate sequential throughput from random-access latency. |
+| "Total stall cycles = cache misses × one miss latency." | Misses overlap; events can double-count. | Use scope-matched models and counters. |
+| "TDP on the box is exact runtime power draw." | TDP/TBP are design/thermal specs, not real load measurements. | Measure watts and joules/job when relevant. |
+| "Amdahl says multi-core is useless." | It only bounds fixed-workload speedup under assumptions. | Cut serial work, contention, and serve independent requests concurrently. |
+| "60% parallel efficiency means 60% CPU utilization." | \(E=S/p\) is not OS CPU utilization. | Keep metric definitions distinct. |
+| "High synthetic benchmark score wins every task." | Suite weights/specs may not match your app. | Measure target workload or relevant suites. |
+| "New machine benchmarks faster so CPU must be better." | RAM, SSD, cooling, OS, compiler also differ. | Distinguish **system** vs. **isolated CPU** benchmarks. |
+| "Five runs suffice to conclude P99." | P99 needs large samples and proper collection. | Report N, distribution, and error/limits. |
+| "Same GHz across two machines means equal CPU speed." | Microarchitecture, IPC, caches, memory, effective f differ. | Compare latency/throughput on the same workload. |
+| "Same CPU model performs identically on laptop and server." | Cooling, firmware, power limits, RAM can differ. | Measure actual hardware under operating conditions. |
+| "16 cloud vCPUs = 16 dedicated physical cores." | vCPUs may face quotas and host sharing. | Check instance specs/throttling and measure directly. |
+| "Upgrading CPU makes slow DB queries twice as fast." | Query plans, locks, I/O, network may dominate. | Trace end-to-end and apply Amdahl. |
 
-### 16.2. Năm câu hỏi phản biện một quảng cáo CPU
+### 16.2. Five critical questions for any CPU claim
 
-**Câu 1 — “Nhanh” theo việc gì?** Một game phụ thuộc main thread, server đa request, build nhiều file và phân tích bảng lớn có bottleneck khác nhau.
+**Question 1 — "Fast" at what?** A main-thread-heavy game, multi-request server, multi-file build, and large table scan face different bottlenecks.
 
-**Câu 2 — GHz nào?** Base hay boost một lõi, xung trung bình thực dưới tải nào, chạy trong bao lâu, điều kiện nhiệt ra sao?
+**Question 2 — Which GHz?** Base or single-core boost, sustained clock under what load, for how long, under what cooling?
 
-**Câu 3 — Bao nhiêu lõi thật và loại lõi nào?** Physical cores, SMT/logical threads, lõi không đồng nhất và power limits toàn tải cần được phân biệt.
+**Question 3 — How many real cores and of what type?** Physical cores, SMT/logical threads, heterogeneous cores, and full-load power caps must be separated.
 
-**Câu 4 — Cùng bài toán và kết quả chưa?** Nếu compiler, đầu vào, số bản ghi hoặc độ chính xác khác nhau, phép đo không thể quy nguyên nhân đơn giản.
+**Question 4 — Same problem and same output?** If compilers, inputs, record counts, or precision differ, simple attribution fails.
 
-**Câu 5 — Có số đo cuối cùng và độ phân tán chưa?** Thời gian, throughput, P95/P99, RAM, joules/job và cách đo mới cho biết cấu hình đáp ứng mục tiêu gì.
+**Question 5 — Final measurements and spread provided?** Runtime, throughput, P95/P99, RAM, joules/job, and methodology reveal what goals a config meets.
 
-### 16.3. Cách diễn giải đúng một câu “CPU A nhanh hơn 30%”
+### 16.3. How to phrase "CPU A is 30% faster" accurately
 
-Một tuyên bố chặt chẽ hơn nên viết:
+A rigorous statement should read:
 
-> Trong benchmark W với dữ liệu D, compiler/runtime R và điều kiện nguồn điện P đã mô tả, CPU A hoàn thành trung vị trong \(T_A\) giây so với \(T_B\) giây của B. Nếu đo đúng cùng công việc, tốc độ của A so với B là \(T_B/T_A\) lần; chúng tôi chưa suy ra thứ hạng ở workload khác.
+> On benchmark W with data D, compiler/runtime R, and stated power condition P, CPU A finished in median \(T_A\) seconds versus \(T_B\) seconds on B. Measuring identical work, A's speed relative to B is \(T_B/T_A\times\); we do not extrapolate rankings to other workloads.
 
-Nếu muốn nói “thời gian thấp hơn 30%”, cần tính:
+To express "30% lower runtime", compute:
 
 \[
-\text{Giảm thời gian}=
+\text{Time reduction}=
 \frac{T_B-T_A}{T_B}\times100\%.
 \]
 
-Nếu nói “throughput cao hơn 30%”, cần có **throughput** hoặc \(T_B/T_A=1{,}30\) trong trường hợp work per operation bằng nhau và không có overlap/queueing khác. **Giảm thời gian 30%** tương ứng speedup \(1/0{,}7\approx1{,}429\), không phải 1,30 lần.
+To say "30% higher throughput", cite **throughput** or \(T_B/T_A=1.30\) where work per operation matches without differing overlap/queueing. A **30% time reduction** corresponds to speedup \(1/0.7\approx1.429\times\), not 1.30×.
 
-### 16.4. Không đếm thời gian không làm việc thành tối ưu CPU
+### 16.4. Do not count skipping work as CPU optimization
 
-Một quy trình được tối ưu bằng cách **bỏ bước xác minh, không commit transaction, làm tròn thiếu chính xác hoặc trả dữ liệu stale** có thể ngắn hơn về wall time nhưng không còn hoàn thành **cùng công việc đúng**.
+A workflow "optimized" by **skipping validation, not committing transactions, truncating precision, or returning stale data** may have shorter wall time yet no longer completes **the same correct work**.
 
-Kiểm thử tính đúng là điều kiện tiền đề cho mọi so sánh hiệu năng. Benchmark không thể bù cho một hậu điều kiện nghiệp vụ bị vi phạm.
+Correctness testing is a prerequisite for any performance comparison. Benchmarks never compensate for a violated business postcondition.
 
-## 17. Bài tập có hướng dẫn và đáp án
+## 17. Exercises with guided solutions and answers
 
-### Bài 1 — Đổi GHz sang thời gian chu kỳ
+### Exercise 1 — Converting GHz to cycle period
 
-**Đề:** Một lõi chạy tại tần số không đổi 2,5 GHz. Một chu kỳ dài bao nhiêu nano giây?
+**Prompt:** A core runs at a constant 2.5 GHz. How many nanoseconds long is one cycle?
 
-**Lời giải:**
+**Solution:**
 
 \[
-t=\frac{1}{2{,}5\times10^9}\ \mathrm{s}
-=0{,}4\ \mathrm{ns}.
+t=\frac{1}{2.5\times10^9}\ \mathrm{s}
+=0.4\ \mathrm{ns}.
 \]
 
-**Giải thích:** 2,5 GHz là 2,5 tỷ chu kỳ/s, **không phải** 2,5 tỷ instruction/s. Thời gian chu kỳ không tự nói độ trễ của một load từ RAM hoặc một lệnh phép chia.
+**Explanation:** 2.5 GHz is 2.5 billion cycles/s, **not** 2.5 billion instructions/s. Cycle time alone does not tell you the latency of a RAM load or a division instruction.
 
-### Bài 2 — Tính CPU time từ IC, CPI, f
+### Exercise 2 — Computing CPU time from IC, CPI, f
 
-**Đề:** Chương trình có \(IC=12\) tỷ lệnh, \(CPI=1{,}25\), tần số không đổi 3 GHz. Tính thời gian mô hình.
+**Prompt:** A program has \(IC=12\) billion instructions, \(CPI=1.25\), constant frequency 3 GHz. Compute modeled time.
 
-**Đáp án:**
+**Answer:**
 
 \[
-C=12\times1{,}25=15\text{ tỷ chu kỳ},
+C=12\times1.25=15\text{ billion cycles},
 \qquad
 T=\frac{15}{3}=5\ \mathrm{s}.
 \]
 
-Nếu chương trình chờ file thêm 2 giây và khoảng chờ không overlap với phần tính toán, **wall-clock** trong mô hình có thể khoảng **7 giây**, không tự vẫn là 5 giây.
+If the program spends an extra 2 seconds waiting on a file without overlapping computation, modeled **wall-clock** time may be around **7 seconds**, not still 5 seconds.
 
-### Bài 3 — Tính CPI và IPC
+### Exercise 3 — Computing CPI and IPC
 
-**Đề:** Trên một lõi, bộ đếm cùng phạm vi ghi nhận 9 tỷ retired instructions và 6 tỷ core cycles. Tính CPI, IPC.
+**Prompt:** On one core, scope-matched counters record 9 billion retired instructions and 6 billion core cycles. Compute CPI and IPC.
 
-**Đáp án:**
+**Answer:**
 
 \[
-CPI=\frac{6}{9}=\frac{2}{3}\approx0{,}667,
+CPI=\frac{6}{9}=\frac{2}{3}\approx0.667,
 \qquad
-IPC=\frac{9}{6}=1{,}5.
+IPC=\frac{9}{6}=1.5.
 \]
 
-IPC = 1,5 không ngụ ý một lệnh “chạy trong 0,667 chu kỳ vật lý”; nó là **tỷ số thông lượng trung bình** trên phạm vi đo.
+IPC = 1.5 does not mean any instruction "runs in 0.667 physical cycles"; it is an **average throughput ratio** over the measured interval.
 
-### Bài 4 — So hai lõi với cùng instruction count
+### Exercise 4 — Comparing two cores with equal instruction count
 
-**Đề:** A có 3,6 GHz và CPI 1,2; B có 3,0 GHz và CPI 0,8. Cả hai chạy 6 tỷ instruction theo cùng định nghĩa. Ai nhanh hơn và speedup?
+**Prompt:** A has 3.6 GHz and CPI 1.2; B has 3.0 GHz and CPI 0.8. Both run 6 billion instructions under the same definition. Which is faster and by what speedup?
 
-**Giải:**
+**Solution:**
 
 \[
-T_A=\frac{6\times1{,}2}{3{,}6}=2\ \mathrm{s},
+T_A=\frac{6\times1.2}{3.6}=2\ \mathrm{s},
 \quad
-T_B=\frac{6\times0{,}8}{3}=1{,}6\ \mathrm{s}.
+T_B=\frac{6\times0.8}{3}=1.6\ \mathrm{s}.
 \]
 
-B nhanh hơn với speedup \(T_A/T_B=2/1{,}6=1{,}25\) lần, dù GHz thấp hơn. Điều kiện **cùng IC** là giả định của đề, không tự đúng khi so CPU/ISA ngoài đời.
+B is faster with speedup \(T_A/T_B=2/1.6=1.25\times\), despite lower GHz. **Equal IC** is a problem assumption, not automatically true across real CPUs/ISAs.
 
-### Bài 5 — CPI thấp vẫn có thể chậm hơn
+### Exercise 5 — Lower CPI can still be slower
 
-**Đề:** A: IC = 10 tỷ, CPI = 0,5, f = 2 GHz. B: IC = 4 tỷ, CPI = 1, f = 2 GHz. Chọn máy nhanh hơn.
+**Prompt:** A: IC = 10 billion, CPI = 0.5, f = 2 GHz. B: IC = 4 billion, CPI = 1, f = 2 GHz. Pick the faster machine.
 
-**Đáp án:** \(T_A=2{,}5\) s; \(T_B=2\) s. **B nhanh hơn 1,25 lần** theo mô hình, dù CPI của B **cao hơn**. Không được đánh giá CPU chỉ bằng CPI mà bỏ IC.
+**Answer:** \(T_A=2.5\) s; \(T_B=2\) s. **B is 1.25× faster** in the model, even though B's CPI is **higher**. Never evaluate CPUs by CPI alone while ignoring IC.
 
-### Bài 6 — CPI trung bình có trọng số
+### Exercise 6 — Weighted average CPI
 
-**Đề:** Trong một CPU lý tưởng dùng mô hình chu kỳ cộng được:
+**Prompt:** On an ideal CPU using an additive cycle model:
 
-| Loại | Số lệnh | Chu kỳ/lệnh |
+| Class | Count | Cycles/instruction |
 | --- | ---: | ---: |
 | ALU | 400 | 1 |
 | Memory | 400 | 3 |
 | Branch | 200 | 2 |
 
-Tính CPI trung bình.
+Compute average CPI.
 
-**Giải:** tổng chu kỳ \(=400+1200+400=2000\), tổng lệnh \(=1000\), nên \(CPI=2000/1000=2\). **Không dùng** công thức cộng chi phí từng lệnh như số đo chính xác của một CPU out-of-order nếu chưa chứng minh overlap không xảy ra.
+**Solution:** total cycles \(=400+1200+400=2000\), total instructions \(=1000\), so \(CPI=2000/1000=2\). **Do not use** additive per-instruction costs as an exact metric for an out-of-order CPU without proving overlap does not happen.
 
-### Bài 7 — Amdahl với tám lõi
+### Exercise 7 — Amdahl with eight cores
 
-**Đề:** 15% thời gian là phần tuần tự, phần còn lại song song hóa lý tưởng. Speedup trên 8 lõi?
+**Prompt:** 15% of time is serial, the rest parallelizes ideally. Speedup on 8 cores?
 
-**Giải:**
-
-\[
-S(8)=\frac{1}{0{,}15+0{,}85/8}
-=\frac{1}{0{,}25625}
-\approx3{,}9024.
-\]
-
-Với \(T_1=100\) giây, \(T_8=25{,}625\) giây trong mô hình. Efficiency \(E=3{,}9024/8\approx48{,}78\%\). **Không kết luận 48,78% CPU utilization.**
-
-### Bài 8 — Trần song song hóa
-
-**Đề:** Phần tuần tự chiếm 4% thời gian. Với số lõi tiến tới vô hạn trong mô hình Amdahl, speedup tối đa là bao nhiêu?
-
-**Đáp án:** \(1/0{,}04=25\) lần. Giới hạn này tồn tại ngay cả trước khi tính chi phí đồng bộ, contention và điều kiện vật lý.
-
-### Bài 9 — Sự khác nhau giữa CPU time và wall time
-
-**Đề:** Bốn luồng CPU-bound trên bốn lõi cùng chạy một giây thực, mỗi luồng dùng trọn một lõi trong giây ấy. Dự đoán CPU time của process và wall time.
-
-**Đáp án:** khoảng **4 giây tổng CPU time** và **1 giây wall-clock**, nếu OS accounting theo cách cộng CPU time của bốn luồng và không có overhead đáng kể. Hai đại lượng đo **những thứ khác nhau**.
-
-### Bài 10 — Từ chối suy luận về số luồng
-
-**Đề:** CPU A có 8 physical cores và 16 hardware threads nhờ SMT. CPU B có 12 physical cores, mỗi lõi một hardware thread. Có đủ dữ liệu để khẳng định A hơn B vì 16 > 12 không?
-
-**Đáp án:** không. SMT không nhân đôi tài nguyên lõi; lõi của A/B có thể khác IPC, frequency, cache, memory bandwidth và power. Cần **benchmark mục tiêu**: latency một luồng, throughput nhiều luồng, mức contention và loại công việc.
-
-### Bài 11 — Giới hạn bởi băng thông RAM
-
-**Đề:** Workload cần chuyển 64 GB từ DRAM theo một luồng streaming; băng thông hữu hiệu là 32 GB/s. Cận lý tưởng từ chuyển dữ liệu là bao nhiêu?
-
-**Giải:** \(T\ge64/32=2\) giây. Nếu thuật toán còn nhiều bước tính toán/đồng bộ, **thời gian tổng có thể lớn hơn**. Nếu dữ liệu thực tế nằm trong cache, phải cập nhật giả định “đọc từ DRAM” trước khi áp dụng cận.
-
-### Bài 12 — CPU tốt hơn chỉ cải thiện 30% đường đi
-
-**Đề:** Một request mất 100 ms; 30 ms là tính toán CPU, 70 ms là I/O chờ và không đổi. CPU mới làm phần 30 ms nhanh gấp 3 lần. Latency mới là bao nhiêu?
-
-**Giải:** \(T_{\mathrm{new}}=70+30/3=80\) ms. Speedup tổng là \(100/80=1{,}25\) lần, thời gian giảm **20%**, không phải 3 lần.
-
-### Bài 13 — Tần số giảm khi all-core
-
-**Đề:** Một CPU 8 lõi đạt 4,8 GHz trên một lõi, nhưng chỉ duy trì 3,2 GHz mỗi lõi khi cả tám lõi cùng tải. Giả định IPC và IC/job không đổi và không có tài nguyên chung bị nghẽn. Tổng thông lượng lệnh all-core so với một lõi ở 4,8 GHz gấp bao nhiêu?
-
-**Giải:** tỷ lệ mô hình:
+**Solution:**
 
 \[
-\frac{8\times3{,}2}{4{,}8}
-=\frac{25{,}6}{4{,}8}
-\approx5{,}33.
+S(8)=\frac{1}{0.15+0.85/8}
+=\frac{1}{0.25625}
+\approx3.9024.
 \]
 
-Không phải 8 lần. Trong thực tế CPI/IPC cũng có thể thay đổi vì contention, nên ngay cả 5,33 cũng chỉ là **kết quả theo giả định**.
+With \(T_1=100\) seconds, \(T_8=25.625\) seconds in the model. Efficiency \(E=3.9024/8\approx48.78\%\). **Do not conclude 48.78% CPU utilization.**
 
-### Bài 14 — Speedup và phần trăm giảm thời gian
+### Exercise 8 — Parallelization ceiling
 
-**Đề:** Máy A mất 20 giây, máy B mất 14 giây cho cùng công việc. Tính speedup của B và tỷ lệ giảm thời gian.
+**Prompt:** Serial fraction occupies 4% of time. As cores approach infinity in Amdahl's model, what is maximum speedup?
 
-**Đáp án:** speedup \(20/14\approx1{,}4286\) lần; thời gian giảm \((20-14)/20=30\%\). Cách nói “B nhanh 42,86% theo tốc độ xử lý công việc” khác câu “thời gian giảm 30%”; phải ghi rõ mẫu số và đại lượng.
+**Answer:** \(1/0.04=25\times\). This bound holds even before counting synchronization, contention, and physical limits.
 
-### Bài 15 — Năng lượng và deadline
+### Exercise 9 — Difference between CPU time and wall time
 
-**Đề:** A tiêu thụ công suất CPU trung bình 90 W trong 8 giây; B 60 W trong 10 giây cho cùng công việc. Deadline là 9 giây. Tính năng lượng và chọn phương án.
+**Prompt:** Four CPU-bound threads on four cores run simultaneously for one real second, each occupying one core throughout that second. Predict process CPU time and wall time.
 
-**Giải:** \(E_A=90\times8=720\) J; \(E_B=60\times10=600\) J. B tiết kiệm **120 J** trong mô hình CPU power nhưng **không đáp ứng deadline 9 giây**; A đáp ứng. Nếu không có deadline, B có thể phù hợp khi ưu tiên năng lượng. Đây là công suất CPU giả định, không phải đo cả hệ thống.
+**Answer:** roughly **4 seconds total CPU time** and **1 second wall-clock**, assuming OS accounting sums CPU time across the four threads with negligible overhead. The two metrics measure **different things**.
 
-### Bài 16 — Kiểm tra một phép so benchmark thiếu điều kiện
+### Exercise 10 — Rejecting naive thread-count inference
 
-**Đề:** Người A đo một chương trình Python đọc 5 GB từ SSD và tổng hợp dữ liệu từ lúc tiến trình khởi động. Người B đo một chương trình C++ chỉ cộng mảng **đã được nạp sẵn vào RAM**. B kết luận “CPU của B có CPI thấp hơn nên nhanh hơn”.
+**Prompt:** CPU A has 8 physical cores and 16 hardware threads via SMT. CPU B has 12 physical cores, 1 hardware thread each. Is there enough data to declare A superior to B because 16 > 12?
 
-**Gợi ý đáp án:** không thể suy kết luận. Hai phép đo khác **I/O, dữ liệu, runtime, thuật toán, startup và phạm vi thời gian**. Trước tiên phải kiểm tra đầu ra tương đương và đo cùng đường xử lý; rồi có thể dùng counter cycles/instructions trong cùng phạm vi để phân tích CPI. CPI không thể suy từ thời gian wall-clock khi phạm vi khác nhau.
+**Answer:** No. SMT does not double core resources; A and B's cores can differ in IPC, frequency, caches, memory bandwidth, and power. Run **target benchmarks**: single-thread latency, multi-thread throughput, contention, and workload behavior.
 
-### Bài 17 — Benchmark multi-core với Amdahl và overhead
+### Exercise 11 — Bounded by RAM bandwidth
 
-**Đề:** Một công việc trên một lõi cần 80 giây, gồm 20 giây tuần tự và 60 giây song song lý tưởng. Khi dùng bốn lõi, hệ thống phát sinh thêm 5 giây overhead. Tính thời gian và speedup.
+**Prompt:** A workload must stream 64 GB from DRAM in one thread; effective bandwidth is 32 GB/s. What is the ideal data-transfer lower bound?
 
-**Giải:**
+**Solution:** \(T\ge64/32=2\) seconds. If the algorithm also performs substantial compute/synchronization, **total time can be longer**. If data actually fits in cache, revise the "read from DRAM" assumption before applying the bound.
+
+### Exercise 12 — Better CPU improves only 30% of the path
+
+**Prompt:** A request takes 100 ms; 30 ms is CPU compute, 70 ms is fixed I/O wait. A new CPU runs the 30 ms part 3× faster. What is the new latency?
+
+**Solution:** \(T_{\mathrm{new}}=70+30/3=80\) ms. Overall speedup is \(100/80=1.25\times\), a **20%** time reduction, not 3×.
+
+### Exercise 13 — All-core frequency drop
+
+**Prompt:** An 8-core CPU reaches 4.8 GHz on one core, yet sustains only 3.2 GHz per core when all eight cores are loaded. Assume constant IPC and IC/job and no shared resource bottlenecks. What is the ratio of all-core instruction throughput to one core at 4.8 GHz?
+
+**Solution:** modeled ratio:
+
+\[
+\frac{8\times3.2}{4.8}
+=\frac{25.6}{4.8}
+\approx5.33.
+\]
+
+Not 8×. In reality CPI/IPC may also change under contention, so even 5.33 is only a **model-assumption result**.
+
+### Exercise 14 — Speedup vs. percent time reduction
+
+**Prompt:** Machine A takes 20 seconds, machine B takes 14 seconds for the same task. Compute B's speedup and percent time reduction.
+
+**Answer:** speedup \(20/14\approx1.4286\times\); time reduction \((20-14)/20=30\%\). Saying "B is 42.86% faster in processing speed" differs from "30% less time"; always clarify the denominator and metric.
+
+### Exercise 15 — Energy and deadlines
+
+**Prompt:** A draws 90 W average CPU power for 8 seconds; B draws 60 W for 10 seconds for the same work. Deadline is 9 seconds. Compute energy and choose an option.
+
+**Solution:** \(E_A=90\times8=720\) J; \(E_B=60\times10=600\) J. B saves **120 J** in modeled CPU energy yet **misses the 9-second deadline**; A meets it. Without a deadline, B may fit when energy is prioritized. These are hypothetical CPU powers, not whole-system measurements.
+
+### Exercise 16 — Auditing an unfair benchmark comparison
+
+**Prompt:** Person A times a Python program reading 5 GB from SSD and aggregating from process launch. Person B times a C++ program summing an array **already loaded in RAM**. B concludes "B's CPU has lower CPI so it's faster".
+
+**Hint:** No valid conclusion can be drawn. The two runs differ in **I/O, data, runtime, algorithm, startup, and measurement scope**. First ensure identical outputs and identical processing paths; then use scope-matched cycles/instructions counters to analyze CPI. CPI cannot be inferred from wall-clock times across unmatched scopes.
+
+### Exercise 17 — Multi-core benchmark with Amdahl and overhead
+
+**Prompt:** A job takes 80 seconds on one core: 20 seconds serial and 60 seconds ideally parallel. On four cores, the system incurs 5 seconds of overhead. Compute runtime and speedup.
+
+**Solution:**
 
 \[
 T_4=20+\frac{60}{4}+5=40\text{ s}.
@@ -1676,129 +1676,129 @@ T_4=20+\frac{60}{4}+5=40\text{ s}.
 S(4)=\frac{80}{40}=2.
 \]
 
-Nếu bỏ overhead, \(T_4=35\) s và speedup khoảng 2,286. Ví dụ cho thấy tăng lõi **không tự loại bỏ chi phí điều phối** và thực tế còn có thể tệ hơn do contention.
+Without overhead, \(T_4=35\) s and speedup is ~2.286. The example shows adding cores **does not erase coordination costs** and real results can worsen further under contention.
 
-### Bài 18 — Thiết kế một bảng benchmark có ý nghĩa
+### Exercise 18 — Designing a meaningful benchmark plan
 
-**Đề:** Một doanh nghiệp có hai CPU ứng viên để chạy dịch vụ API có 80% thời gian phục vụ là chờ DB và 20% là xử lý CPU. Đề xuất một phép đo và các chỉ số tối thiểu.
+**Prompt:** A company has two candidate CPUs for an API service spending 80% of service time waiting on DB and 20% on CPU work. Propose a measurement setup and minimal metrics.
 
-**Gợi ý:** đo **end-to-end latency** và throughput tại cùng mức tải, cùng DB/dữ liệu nếu có thể; phân tích tracing thành CPU compute, DB wait, network. Chạy đủ mẫu để báo median/P95/P99 và lỗi/timeout. Đo thêm CPU cycles, retired instructions, IPC trên phần CPU nặng **nếu counter đáng tin**; ghi cấu hình power/thermal, số worker, RAM, giới hạn CPU/container. Nếu muốn nâng CPU, dùng Amdahl để dự đoán **trần cải thiện** và so với tối ưu DB.
+**Hint:** Measure **end-to-end latency** and throughput at identical loads, with identical DB/data if possible; trace spans into CPU compute, DB wait, and network. Collect enough samples for median/P95/P99 plus errors/timeouts. Also record CPU cycles, retired instructions, and IPC on the CPU-heavy section **if counters are reliable**; document power/thermal settings, worker count, RAM, and CPU/container limits. To evaluate upgrading the CPU, use Amdahl to predict the **improvement ceiling** and compare against optimizing the DB.
 
-### Bài 19 — Điểm tổng hợp và workload ưu tiên
+### Exercise 19 — Composite scores and workload weights
 
-**Đề:** CPU A chạy workload W1 nhanh hơn B gấp 2 lần, nhưng W2 chỉ bằng 0,5 lần tốc độ của B. Nếu 90% yêu cầu của ứng dụng thuộc W2, có thể kết luận A tốt hơn vì \((2+0{,}5)/2=1{,}25\) không?
+**Prompt:** CPU A runs workload W1 twice as fast as B, yet runs W2 at only 0.5× B's speed. If 90% of app requests are W2, can we conclude A is better because \((2+0.5)/2=1.25\)?
 
-**Đáp án:** không. Trung bình cộng các tỷ số không phản ánh **phân phối request và trọng số latency**, chưa kể W1/W2 có thời lượng khác nhau. Cần tính **tổng thời gian hoặc throughput theo tần suất thực**, với ràng buộc queueing, concurrency và SLO. Một phép tổng hợp không công bố trọng số không đủ để chọn CPU.
+**Answer:** No. An unweighted average of ratios ignores **request distribution and latency weights**, plus W1/W2 may differ in duration. Compute **total time or throughput under actual traffic shares**, factoring in queueing, concurrency, and SLOs. A composite without stated weights is insufficient for selecting a CPU.
 
-### Bài 20 — Tìm nút thắt qua một kết quả profiler
+### Exercise 20 — Finding bottlenecks from profiler output
 
-**Đề:** Một chương trình có CPU utilization cao, IPC thấp và rất nhiều LLC misses; chạy nhiều worker không tăng throughput. Nên điều tra điều gì trước?
+**Prompt:** A program shows high CPU utilization, low IPC, and very high LLC misses; adding workers fails to raise throughput. What should be investigated first?
 
-**Gợi ý:** xem **băng thông RAM, random/pointer-chasing access, cache locality, NUMA, memory contention** và cách dữ liệu được bố trí. Có thể dùng profile memory, đo bandwidth và thử một baseline dùng dữ liệu liên tiếp. Nhưng IPC thấp + LLC misses **chưa đủ kết luận chắc chắn** memory-bound: cần xác minh liên hệ giữa miss, stall và thời gian thật, đồng thời kiểm tra branch, lock và I/O khác.
+**Hint:** Check **RAM bandwidth, random/pointer-chasing accesses, cache locality, NUMA, memory contention**, and data layout. Profile memory, measure bandwidth, and test a contiguous-data baseline. Yet low IPC + high LLC misses **is not conclusive proof** of being memory-bound: confirm the link between misses, stalls, and wall time, while also checking branches, locks, and other I/O.
 
-## 18. Tổng kết: từ thông số CPU đến hiệu năng ứng dụng
+## 18. Summary: from CPU specs to application performance
 
-### 18.1. Những nguyên tắc cần ghi nhớ
+### 18.1. Principles to remember
 
-**Một — GHz không phải instruction/s.** Tần số chỉ cho biết chu kỳ/giây. Số lệnh hoàn tất phụ thuộc IPC/CPI, cách CPU tổ chức pipeline và các giới hạn thực thi.
+**One — GHz is not instructions/s.** Frequency gives cycles/second. Completed instructions depend on IPC/CPI, pipeline organization, and execution limits.
 
-**Hai — CPI là tỷ số đo trên một phạm vi cụ thể.** \(\displaystyle CPI=C/IC\), \(\displaystyle IPC=1/CPI\) nếu các counter nhất quán. Một CPI thấp **không đủ** dự đoán thời gian khi IC và f có thể khác.
+**Two — CPI is a ratio over a specific scope.** \(\displaystyle CPI=C/IC\), \(\displaystyle IPC=1/CPI\) when counters match. Low CPI **is insufficient** to predict runtime when IC and f can differ.
 
-**Ba — Công thức thời gian CPU có giả định.** \(\displaystyle T=IC\times CPI/f\) giúp tính đúng đơn vị và phân rã hiệu năng trên một luồng/lõi khi f ổn định hoặc hiệu dụng phù hợp. Với wall time đa luồng và I/O, phải thêm scheduling, waiting, đường găng và phần chạy song song.
+**Three — The CPU time formula carries assumptions.** \(\displaystyle T=IC\times CPI/f\) ensures sound units and decomposes single-thread/core cost when f is steady or properly averaged. For multi-threaded wall time and I/O, add scheduling, waiting, critical path, and parallel fractions.
 
-**Bốn — Lõi vật lý khác luồng phần cứng.** SMT có thể nâng throughput trong một số workload nhưng không nhân đôi tất cả execution units. Số lõi nhiều không tự làm một đoạn chương trình tuần tự nhanh hơn.
+**Four — Physical cores differ from hardware threads.** SMT can boost throughput on certain workloads yet does not double all execution units. More cores do not speed up sequential code.
 
-**Năm — Định luật Amdahl giới hạn speedup.** Khi một phần thời gian không bị ảnh hưởng bởi tối ưu, phần ấy trở thành trần hiệu năng. Tăng lõi phải đi cùng phân tích phần tuần tự, đồng bộ và contention.
+**Five — Amdahl's Law caps speedup.** Whatever fraction of time is unaffected by an optimization becomes the performance ceiling. Adding cores must accompany analyzing serial work, synchronization, and contention.
 
-**Sáu — Bộ nhớ thường là nút thắt.** Cache locality, RAM latency/bandwidth, memory-level parallelism, NUMA và cache coherence có thể làm một CPU nhiều GHz/lõi chạy chậm trên workload cụ thể.
+**Six — Memory is often the bottleneck.** Cache locality, RAM latency/bandwidth, memory-level parallelism, NUMA, and cache coherence can slow down a high-GHz/many-core CPU on specific workloads.
 
-**Bảy — Tần số hoạt động biến đổi.** Turbo, công suất, nhiệt, số lõi đang dùng và cấu hình nguồn điện quyết định f thực; peak boost của một lõi không tương đương all-core sustained frequency.
+**Seven — Operating frequency varies.** Turbo, power, thermals, active core count, and power policies dictate real f; single-core peak boost does not equal all-core sustained frequency.
 
-**Tám — Workload và tính đúng là chuẩn so sánh cuối cùng.** Thuật toán, compiler, ISA, runtime và dữ liệu quyết định IC/CPI cũng như kết quả. Đo thời gian **cùng công việc đúng**, rồi dùng counters để hiểu nguyên nhân.
+**Eight — Workload and correctness are the final benchmark standard.** Algorithms, compilers, ISAs, runtimes, and inputs shape IC/CPI and results. Time **the same correct work**, then use counters to explain why.
 
-### 18.2. Bảng chọn chỉ số theo mục tiêu
+### 18.2. Choosing metrics by objective
 
-| Bạn muốn biết điều gì? | Đo/chỉ số ưu tiên | Không thay bằng |
+| What do you want to know? | Preferred metric/measurement | Do not substitute with |
 | --- | --- | --- |
-| Một hàm tuần tự hoàn thành nhanh hơn không? | Wall time/cpu time của cùng hàm, IC/CPI/f khi cần | Số lõi quảng cáo |
-| Server xử lý nhiều request hơn không? | Throughput tại cùng mức tải và SLA, số worker, P95/P99 | GHz×cores |
-| Một thuật toán đang bị nghẽn do bộ nhớ không? | Cache miss/stall, bandwidth, latency, profiler, thử layout | Chỉ CPU utilization |
-| Nâng CPU có giúp API không? | Trace tỷ lệ CPU/DB/network, Amdahl, end-to-end latency | Benchmark CPU tổng hợp |
-| Một hệ thống đa lõi scale tốt không? | Speedup \(S(p)\), efficiency \(E(p)\), overhead, contention | Chỉ đếm thread |
-| CPU có tốt cho thiết bị dùng pin không? | Joule/job, watts khi tải thật, deadline, nhiệt | Chỉ GHz hoặc TDP |
-| Phiên bản compiler mới có tối ưu thực không? | Cùng đầu vào/đầu ra, thời gian, IC/CPI, bộ nhớ | Chỉ giảm số dòng mã máy |
-| Workload đa người dùng ổn định không? | P50/P95/P99, lỗi, queueing, mức tải, nhiệt | Median ở tải thấp |
-| Hai kiến trúc khác ISA ai đáp ứng tốt hơn? | Công việc đúng/giây, latency, năng lượng | CPI đơn lẻ không chuẩn hóa |
+| Does a sequential function finish faster? | Wall/CPU time of same function, IC/CPI/f as needed | Advertised core count |
+| Does a server handle more requests? | Throughput at equal load and SLA, worker count, P95/P99 | GHz×cores |
+| Is an algorithm memory-bottlenecked? | Cache misses/stalls, bandwidth, latency, profiler, layout tests | CPU utilization alone |
+| Will upgrading CPU help an API? | Trace CPU/DB/network shares, Amdahl, end-to-end latency | Synthetic CPU benchmark |
+| Does a multi-core system scale well? | Speedup \(S(p)\), efficiency \(E(p)\), overhead, contention | Thread count alone |
+| Is a CPU good for battery devices? | Joules/job, watts under real load, deadlines, thermals | GHz or TDP alone |
+| Does a new compiler optimize better? | Same I/O, runtime, IC/CPI, memory footprint | Fewer machine-code lines alone |
+| Is a multi-user workload stable? | P50/P95/P99, errors, queueing, load level, thermals | Low-load median |
+| Which of two different ISAs fits better? | Correct work/s, latency, energy | Unnormalized CPI alone |
 
-### 18.3. Các câu hỏi tự kiểm tra
+### 18.3. Self-check questions
 
-**1. Vì sao CPU 5 GHz không mặc nhiên nhanh hơn CPU 3 GHz?**  
-Vì số công việc hoàn thành mỗi chu kỳ, IC, CPI/IPC và các giới hạn memory/power có thể khác. GHz không đo trực tiếp kết quả nghiệp vụ.
+**1. Why isn't a 5 GHz CPU automatically faster than a 3 GHz CPU?**  
+Work per cycle, IC, CPI/IPC, and memory/power limits can differ. GHz does not measure business output directly.
 
-**2. Trong công thức \(T=IC\times CPI/f\), IC đo điều gì?**  
-Số lệnh máy theo định nghĩa đếm được chọn trong phạm vi đo, không phải số dòng source hay số request.
+**2. In \(T=IC\times CPI/f\), what does IC measure?**  
+Machine instructions per the chosen counting rule within the measured scope, not source lines or request counts.
 
-**3. IPC = 2 có nghĩa mỗi lệnh chỉ mất nửa chu kỳ về latency?**  
-Không. Nó nghĩa trung bình hai lệnh đã được hoàn tất trên một chu kỳ theo phạm vi counter; nhiều lệnh có thể chồng lấp trong pipeline.
+**3. Does IPC = 2 mean each instruction has 0.5-cycle latency?**  
+No. It means an average of two instructions completed per cycle in the counter scope; multiple instructions overlap in pipelines.
 
-**4. CPI thấp hơn 20% có bảo đảm thời gian thấp hơn 20% không?**  
-Không nếu IC, f hoặc các thành phần ngoài CPU khác. Chỉ với IC/f giữ nguyên và trong mô hình CPU time phù hợp, thời gian CPU tỷ lệ với CPI.
+**4. Does 20% lower CPI guarantee 20% lower runtime?**  
+Not if IC, f, or external components change. Only with IC/f constant in an applicable CPU-time model is CPU time proportional to CPI.
 
-**5. 32 logical processors luôn mạnh gấp đôi 16 physical cores không?**  
-Không. Logical processors có thể là SMT hardware threads cùng chia sẻ tài nguyên lõi; physical cores cũng có thể không đồng nhất.
+**5. Are 32 logical processors always twice as fast as 16 physical cores?**  
+No. Logical processors may be SMT hardware threads sharing core resources; physical cores may also be heterogeneous.
 
-**6. Thế nào là phần tuần tự trong Amdahl?**  
-Phần thời gian **không thể được chia đều để tăng tốc nhờ p worker** theo giả định của mô hình workload cố định; hoặc phần không bị ảnh hưởng bởi tối ưu đang xét trong cách áp dụng mở rộng.
+**6. What is the serial fraction in Amdahl's Law?**  
+The portion of time that **cannot be divided evenly for speedup across p workers** in the fixed-workload model; or the portion unaffected by the optimization under study in extended usage.
 
-**7. Công thức Amdahl cho speedup vô hạn khi s = 0 không?**  
-Trong mô hình hoàn hảo, \(S(p)=p\) khi s = 0, nên nó tăng theo p; nhưng tài nguyên vật lý và overhead làm p thực tế hữu hạn và thường giảm hiệu quả.
+**7. Does Amdahl's formula yield infinite speedup when s = 0?**  
+In the ideal model, \(S(p)=p\) when s = 0, growing with p; yet physical resources and overhead keep real p finite and usually diminish efficiency.
 
-**8. Memory bandwidth 80 GB/s có nghĩa một lần đọc 8 byte hết 0,1 ns không?**  
-Không. Bandwidth là byte/giây khi truyền ở mức thích hợp, còn latency của một truy cập riêng là đại lượng khác, chịu nhiều tầng cache/RAM và phụ thuộc địa chỉ.
+**8. Does 80 GB/s memory bandwidth mean an 8-byte read takes 0.1 ns?**  
+No. Bandwidth is bytes/second under suitable transfers, while single-access latency is a distinct quantity governed by cache/RAM tiers and address dependencies.
 
-**9. Tại sao Amdahl không mâu thuẫn với Gustafson?**  
-Hai mô hình giữ cố định những điều khác nhau: lượng công việc cơ sở so với bài toán được scale theo tài nguyên/thời gian song song.
+**9. Why doesn't Amdahl contradict Gustafson?**  
+The two models hold different things fixed: base work volume versus scaled problem size per parallel budget/time.
 
-**10. Tại sao tổng process CPU time có thể lớn hơn wall-clock?**  
-Vì nhiều luồng có thể chạy trên các lõi khác nhau cùng lúc và CPU time được cộng theo các luồng.
+**10. Why can total process CPU time exceed wall-clock time?**  
+Because multiple threads can run simultaneously on separate cores and CPU time sums across threads.
 
-**11. Base clock và boost clock có đủ dự đoán hiệu năng duy trì?**  
-Không. Phải biết workload, số lõi, thermal/power limits và tần số thực được duy trì trong khoảng đo.
+**11. Are base clock and boost clock enough to predict sustained performance?**  
+No. You must know workload, active cores, thermal/power limits, and actual sustained clocks during measurement.
 
-**12. Tại sao một benchmark chỉ báo một số điểm chưa đủ chọn CPU?**  
-Điểm tổng hợp có công thức/trọng số riêng, có thể không phản ánh workload, deadline, RAM, I/O và yêu cầu năng lượng của bạn.
+**12. Why is a single-score benchmark insufficient to pick a CPU?**  
+Composite scores use specific formulas/weights that may not reflect your workload, deadlines, RAM, I/O, or energy requirements.
 
-**13. Cache miss có thể làm CPI tăng nhưng không thay IC không?**  
-Có. Cùng chuỗi lệnh có thể chờ dữ liệu lâu hơn khi cache misses thay đổi, làm chu kỳ tăng; song counter và hành vi compiler/runtime thực tế vẫn cần kiểm chứng.
+**13. Can cache misses raise CPI without changing IC?**  
+Yes. The same instruction sequence can stall longer waiting on data when cache misses increase, raising cycles; still verify counters and runtime/compiler behavior.
 
-**14. Thêm worker có thể làm throughput giảm không?**  
-Có. Overhead, contention, cache thrashing, memory bandwidth và synchronization có thể vượt lợi ích của việc chạy thêm việc song song.
+**14. Can adding workers reduce throughput?**  
+Yes. Overhead, contention, cache thrashing, memory bandwidth saturation, and synchronization can outweigh parallel gains.
 
-**15. Một API 80% thời gian chờ DB có thể giảm latency 50% chỉ bằng tăng tốc CPU phần còn lại không?**  
-Không theo mô hình chờ DB không đổi: dù phần CPU bằng 0, latency còn ít nhất khoảng 80% ban đầu, tức giảm tối đa 20%.
+**15. Can an API spending 80% of time waiting on the DB cut latency by 50% solely by speeding up CPU work?**  
+Not under unchanged DB wait: even if CPU time drops to 0, latency remains at least ~80% of original, a maximum 20% reduction.
 
-**16. Khi nào nên đo joule/job thay vì chỉ wall time?**  
-Khi pin, điện năng, nhiệt hoặc chi phí vận hành là mục tiêu đáng kể, đồng thời vẫn phải xét deadline và tính đúng.
+**16. When should you measure joules/job instead of only wall time?**  
+When battery life, electricity draw, thermals, or operating cost matter significantly, alongside meeting deadlines and correctness.
 
-### 18.4. Checklist trước khi công bố CPU A nhanh hơn CPU B
+### 18.4. Checklist before claiming CPU A is faster than CPU B
 
-1. **Xác định workload** có nghĩa với người dùng và cùng điều kiện đầu vào.
-2. **Kiểm tra kết quả đúng** và cùng mức chất lượng/độ chính xác.
-3. **Ghi toolchain**, ISA target, phiên bản runtime/compiler và cờ tối ưu.
-4. **Ghi cấu hình phần cứng** gồm lõi vật lý, SMT, RAM, storage và cooling quan trọng.
-5. **Ghi môi trường OS**, power mode, thermal limits, pin/plugged-in, VM/container nếu có.
-6. **Xác định ranh giới đo**: build, startup, cold, warm, CPU time, wall time.
-7. **Đo nhiều lần**, báo median/độ phân tán và các phân vị khi đủ dữ liệu.
-8. **Đo hiệu năng một luồng và đa luồng** riêng khi cả hai có ý nghĩa.
-9. **Theo dõi f thực, cycles, retired instructions, IPC/CPI** chỉ khi counter nhất quán.
-10. **Kiểm tra memory/I/O/lock/GC** trước khi quy kết chênh lệch cho lõi CPU.
-11. **Tính speedup đúng mẫu số**, nêu rõ giảm thời gian hay tăng throughput.
-12. **Báo giới hạn và phạm vi áp dụng**: chỉ workload, dữ liệu, điều kiện đã kiểm chứng.
+1. **Define a meaningful workload** for users with identical inputs.
+2. **Verify identical outputs** and equal quality/precision.
+3. **Record toolchain**, target ISA, runtime/compiler versions, and optimization flags.
+4. **Record hardware config** including physical cores, SMT, RAM, storage, and relevant cooling.
+5. **Record OS environment**, power mode, thermal limits, battery/AC, VM/container if any.
+6. **Define measurement boundaries**: build, startup, cold, warm, CPU time, wall time.
+7. **Run repeated trials**, reporting medians/dispersion and percentiles where sample size suffices.
+8. **Measure single-thread and multi-thread** separately when both matter.
+9. **Track actual f, cycles, retired instructions, IPC/CPI** only with consistent counters.
+10. **Check memory/I/O/locks/GC** before attributing differences to CPU cores.
+11. **Compute speedup with the right denominator**, distinguishing time reduction from throughput gain.
+12. **State limits and applicability**: strictly the tested workload, inputs, and conditions.
 
-### 18.5. Kết luận
+### 18.5. Conclusion
 
-**Tần số**, **số lõi** và **CPI** đo ba khía cạnh quan trọng nhưng khác nhau của thực thi CPU. Tần số cho biết **chu kỳ mỗi giây**; CPI cho biết **chu kỳ trung bình trên một lệnh được đếm** trong một phạm vi đo; số lõi cho biết **khả năng phân bổ những chuỗi thực thi song song**. Không một đại lượng nào trong ba đại lượng ấy tự trả lời câu hỏi **một chương trình sẽ hoàn thành đúng công việc nhanh tới mức nào**.
+**Frequency**, **core count**, and **CPI** measure three important yet distinct facets of CPU execution. Frequency indicates **cycles per second**; CPI indicates **average cycles per counted instruction** in a measurement scope; core count indicates **capacity to distribute parallel execution streams**. None of the three alone answers **how fast a program will finish correct work**.
 
-Một phép so sánh có cơ sở cần nối mô hình \(\displaystyle T\approx IC\cdot CPI/f\) với cách chương trình **được biên dịch, sắp lịch, song song hóa và truy cập dữ liệu**. Khi nhiều lõi cùng làm việc, phần tuần tự theo **Amdahl**, chi phí đồng bộ và băng thông bộ nhớ có thể giới hạn speedup. Khi vận hành lâu dài, nhiệt và nguồn điện quyết định tần số thực; khi phục vụ request, database, I/O và queueing có thể quyết định latency hơn cả phần CPU.
+A sound comparison connects \(\displaystyle T\approx IC\cdot CPI/f\) to how a program **is compiled, scheduled, parallelized, and accesses data**. Across many cores, **Amdahl's** serial fraction, synchronization costs, and memory bandwidth can cap speedup. Over sustained runs, thermals and power dictate real clocks; in serving requests, databases, I/O, and queueing can govern latency more than CPU compute.
 
-Thực hành tốt là **đo công việc hữu ích với đầu ra được xác minh**, lấy wall time, throughput, latency phân vị và năng lượng theo nhu cầu, sau đó dùng IC/CPI/IPC, cache counters và profiler để tìm **nguyên nhân**. Tư duy này kết nối trực tiếp **kiến trúc CPU** với **thiết kế thuật toán, cấu trúc dữ liệu, độ phức tạp, tính đúng chương trình, quản lý bộ nhớ, lập lịch hệ điều hành, mạng và cơ sở dữ liệu** — và giúp đưa ra lựa chọn phần cứng dựa trên bằng chứng thay vì chỉ nhìn GHz hoặc số lõi.
+Best practice is to **measure useful work with verified outputs**, collecting wall time, throughput, latency percentiles, and energy as needed, then using IC/CPI/IPC, cache counters, and profilers to find **root causes**. That mindset connects **CPU architecture** directly to **algorithm design, data structures, complexity, program correctness, memory management, OS scheduling, networking, and databases** — enabling evidence-based hardware choices instead of judging by GHz or core count alone.

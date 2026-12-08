@@ -1,53 +1,53 @@
-# distributionManagement và địa chỉ kho nhận bản phát hành trong Maven
+# `distributionManagement` and Release Repository Addresses in Maven
 
-## 1. Vấn đề: build thành công nhưng artifact phải được gửi tới đâu?
+## 1. Problem: build succeeds, but where should the artifact be sent?
 
-Khi chạy `mvn package`, Maven tạo JAR/WAR/POM hoặc artifact khác trong thư mục build. Khi chạy `mvn install`, Maven **cài** artifact vào **local repository** trên máy đang build. Nhưng khi chạy `mvn deploy`, Maven cần biết **kho nhận artifact được xuất bản**, cách kết nối tới kho đó, phiên bản đang là **release hay snapshot**, và nếu cần thì dùng credentials nào.
+When running `mvn package`, Maven creates a JAR/WAR/POM or other artifact in the build directory. When running `mvn install`, Maven **installs** the artifact into the **local repository** on the build machine. But when running `mvn deploy`, Maven needs to know **which repository receives the published artifact**, how to connect to it, whether the version is a **release or snapshot**, and which credentials to use if required.
 
-Trong POM, cấu hình đầu mối để công bố artifact là **`<distributionManagement>`**. Nó mô tả đích phân phối của **artifact do chính project tạo ra** — không phải danh sách kho để tải dependencies.
+In the POM, the central configuration for publishing artifacts is **`<distributionManagement>`**. It describes the distribution destination of **artifacts produced by the project itself**—not the list of repositories for downloading dependencies.
 
-Tình huống điển hình:
+Typical scenario:
 
 ~~~text
-Dự án: vn.example:release-target-demo:1.0.0-SNAPSHOT
+Project: vn.example:release-target-demo:1.0.0-SNAPSHOT
                   |
                   v
            mvn clean verify
                   |
              JAR + POM
                   |
-         Chỉ khi được phép:
+         Only when authorized:
                mvn deploy
                   |
                   v
   distributionManagement.snapshotRepository
                   |
                   v
-  Kho Maven Snapshots của tổ chức
+  Organization's Maven Snapshots Repository
 ~~~
 
-Khi version thành `1.0.0` (không có hậu tố `-SNAPSHOT`), Maven chọn **release repository** khác nếu được cấu hình.
+When the version becomes `1.0.0` (without the `-SNAPSHOT` suffix), Maven selects the different **release repository** if configured.
 
-**Ba câu hỏi chính của bài:**
+**Three core questions of this lesson:**
 
-1. Maven phân biệt **`install`**, **`deploy`**, `<repositories>` và `<distributionManagement>` như thế nào?
-2. Maven Deploy Plugin quyết định **URL nhận release/snapshot**, chọn `<server>` trong `settings.xml` và upload những file nào?
-3. Làm sao **thử nghiệm an toàn trên filesystem**, rồi kiểm chứng repository thật trong CI mà không lộ credentials hoặc ghi nhầm production?
+1. How does Maven distinguish **`install`**, **`deploy`**, `<repositories>`, and `<distributionManagement>`?
+2. How does the Maven Deploy Plugin determine the **release/snapshot target URL**, select `<server>` in `settings.xml`, and which files does it upload?
+3. How do you **test safely on the filesystem**, and then verify a real repository in CI without leaking credentials or accidentally writing to production?
 
-Bài có một dự án **Java 17 + JUnit 5** chạy được; POM cố ý dùng các URL `example.invalid` để không vô tình gửi artifact lên mạng. Phần thực hành dùng **repository kiểu `file:` trong thư mục `target`**. Không cần một Nexus/Artifactory server thật để hiểu lifecycle.
+The lesson includes a runnable **Java 17 + JUnit 5** project; the POM intentionally uses `example.invalid` URLs so it will not accidentally send artifacts over the network. The hands-on exercise uses a **`file:` repository inside the `target` directory**. You do not need a real Nexus/Artifactory server to understand the lifecycle.
 
-## 2. Bốn khái niệm không được đánh đồng
+## 2. Four concepts that must not be conflated
 
-| Khái niệm | Cấu hình/vị trí | Mục đích | Có ghi remote? |
+| Concept | Configuration/location | Purpose | Writes to remote? |
 | --- | --- | --- | --- |
-| **Build/package** | `mvn package` và build plugins | Tạo JAR/WAR/POM cùng files đi kèm. | Không. |
-| **Local install** | `mvn install`, `maven-install-plugin` | Đưa artifact vào local `.m2/repository` hoặc local repo được cấu hình. | Không ghi remote Maven repository. |
-| **Remote deploy** | `mvn deploy`, `maven-deploy-plugin` và `distributionManagement` | Gửi artifact của project lên **kho nhận bản phát hành**. | **Có thể ghi remote**; cần phê duyệt. |
-| **Dependency resolution** | `<repositories>`, `<pluginRepositories>`, settings mirrors | **Tải** dependency/plugin từ repositories để build. | Bình thường là đọc/tải, không phải đích publish. |
+| **Build/package** | `mvn package` and build plugins | Creates JAR/WAR/POM and accompanying files. | No. |
+| **Local install** | `mvn install`, `maven-install-plugin` | Places artifact into local `.m2/repository` or configured local repo. | Does not write to a remote Maven repository. |
+| **Remote deploy** | `mvn deploy`, `maven-deploy-plugin`, and `distributionManagement` | Sends the project's artifact to a **release repository**. | **Can write to remote**; requires approval. |
+| **Dependency resolution** | `<repositories>`, `<pluginRepositories>`, settings mirrors | **Downloads** dependencies/plugins from repositories for building. | Normally read/download, not a publish target. |
 
-**`mvn install` không tương đương `mvn deploy`.** Việc người phát triển thấy file JAR trong `.m2` không có nghĩa đồng nghiệp/CI có thể tải artifact đó từ repository công ty.
+**`mvn install` is not equivalent to `mvn deploy`.** Seeing a JAR file in `.m2` does not mean teammates or CI can download that artifact from the company repository.
 
-**`<repositories>` không phải địa chỉ upload.** Dù POM có:
+**`<repositories>` is not an upload address.** Even if the POM has:
 
 ~~~xml
 <repositories>
@@ -58,11 +58,11 @@ Bài có một dự án **Java 17 + JUnit 5** chạy được; POM cố ý dùng
 </repositories>
 ~~~
 
-Maven vẫn cần một **deployment target** trong `distributionManagement` hoặc một tham số deploy thay thế. Đoạn trên chỉ **minh họa download repository** (URL `.invalid` không dùng được), không phải cấu hình của dự án runnable.
+Maven still needs a **deployment target** in `distributionManagement` or an alternative deploy parameter. The snippet above only **illustrates a download repository** (`.invalid` URLs are non-functional), not a configuration from the runnable project.
 
-## 3. distributionManagement chứa những thành phần nào?
+## 3. What elements does `distributionManagement` contain?
 
-Một POM có thể khai báo:
+A POM can declare:
 
 ~~~xml
 <distributionManagement>
@@ -79,30 +79,30 @@ Một POM có thể khai báo:
 </distributionManagement>
 ~~~
 
-Đây là **đoạn cấu hình minh họa**; `example.invalid` là domain dành cho ví dụ, **không phải kho có thật**. Khi áp dụng dự án thật, thay bằng URLs do người quản trị repository cung cấp và được phê duyệt.
+This is an **illustrative configuration snippet**; `example.invalid` is a domain reserved for examples, **not a real repository**. When applying to a real project, replace it with URLs provided and approved by your repository administrator.
 
-Trong `distributionManagement` còn có thể thấy:
+Inside `distributionManagement` you may also see:
 
-| Phần tử | Vai trò | Có phải nơi upload JAR chính? |
+| Element | Role | Main JAR upload location? |
 | --- | --- | --- |
-| `<repository>` | **Kho phát hành release**; đồng thời là fallback cho snapshot nếu không khai báo snapshotRepository. | **Có**. |
-| `<snapshotRepository>` | Kho nhận snapshot riêng. | **Có**, khi version snapshot. |
-| `<site>` | Địa chỉ xuất bản **website tài liệu Maven Site**. | **Không**, đó là site HTML. |
-| `<downloadUrl>` | URL tải/phân phối mang tính thông tin/metadata của project. | **Không**, không thay deployment repository. |
-| `<relocation>` | Metadata thông báo artifact đã được chuyển GAV. | **Không**. |
-| `<status>` | Trạng thái phân phối mang tính metadata cũ trong POM. | Không dùng làm upload URL. |
+| `<repository>` | **Release repository**; also serves as fallback for snapshots if `snapshotRepository` is not declared. | **Yes**. |
+| `<snapshotRepository>` | Dedicated repository for snapshots. | **Yes**, for snapshot versions. |
+| `<site>` | Publishing address for the **Maven Site documentation website**. | **No**, that is an HTML site. |
+| `<downloadUrl>` | Informational/metadata download/distribution URL for the project. | **No**, does not replace deployment repository. |
+| `<relocation>` | Metadata notifying that the artifact moved to another GAV. | **No**. |
+| `<status>` | Legacy distribution status metadata in the POM. | Not used as an upload URL. |
 
-**Không cần khai báo mọi phần tử.** Thông thường, với một project phát hành JAR, cấu hình `<repository>` và `<snapshotRepository>` là phần quan trọng nhất.
+**You do not need to declare every element.** Usually, for a project publishing a JAR, configuring `<repository>` and `<snapshotRepository>` is the most important part.
 
-### Vì sao cần cả repository và snapshotRepository?
+### Why are both `repository` and `snapshotRepository` needed?
 
-Release và snapshot có chính sách khác nhau: release thường **không được ghi đè**, yêu cầu ký/duyệt/staging; snapshot cho phép nhiều bản build của một version phát triển và cơ chế timestamp metadata. Tách kho giúp enforce policy ở repository manager và giảm nguy cơ CI đẩy snapshot vào kho immutable.
+Releases and snapshots have different policies: releases are normally **non-overwritable** and require signing/approval/staging; snapshots allow multiple builds of a development version and timestamp metadata mechanisms. Separating repositories enforces policy in the repository manager and reduces the risk of CI pushing a snapshot into an immutable repository.
 
-**Nếu thiếu `<snapshotRepository>`**, theo POM reference Maven có thể dùng `<repository>` để nhận snapshot. Đây là **hành vi fallback**, không phải khuyến nghị trộn hai loại artifact trong production. Repo server vẫn có thể từ chối snapshot theo chính sách của nó.
+**If `<snapshotRepository>` is missing**, per the POM reference Maven may use `<repository>` to receive snapshots. This is a **fallback behavior**, not a recommendation to mix both artifact types in production. The repo server can still reject snapshots under its policy.
 
-## 4. Maven nhận diện release và snapshot như thế nào?
+## 4. How does Maven distinguish releases from snapshots?
 
-Ví dụ GAV:
+Example GAV:
 
 ~~~text
 groupId    = vn.example
@@ -111,7 +111,7 @@ version    = 1.0.0-SNAPSHOT
 packaging  = jar
 ~~~
 
-Maven coi project version có hậu tố **`-SNAPSHOT`** là một snapshot version. Khi deploy:
+Maven treats a project version ending in **`-SNAPSHOT`** as a snapshot version. When deploying:
 
 ~~~text
 1.0.0-SNAPSHOT
@@ -121,13 +121,13 @@ Maven coi project version có hậu tố **`-SNAPSHOT`** là một snapshot vers
    -> distributionManagement.repository
 ~~~
 
-Nếu snapshotRepository không có, Maven có thể rơi về repository thông thường. Cần phân biệt **lựa chọn target bởi Maven** với **chính sách chấp nhận upload do repository manager thực thi**: server có thể cấm snapshot trên release repo, cấm redeploy release, yêu cầu token riêng hoặc bảo vệ branch.
+If `snapshotRepository` is absent, Maven may fall back to the regular `repository`. Distinguish **target selection by Maven** from **upload acceptance policies enforced by the repository manager**: the server can forbid snapshots in a release repo, forbid release redeploys, require dedicated tokens, or protect branches.
 
-**Đừng nhầm release với một snapshot đã được build thành công.** Đổi `1.0.0-SNAPSHOT` thành `1.0.0` làm thay tọa độ artifact, nơi deploy và yêu cầu bất biến, nhưng không tự thực hiện tag SCM, release approval, signature hay staging/promotion.
+**Do not confuse a release with a snapshot that happened to build successfully.** Changing `1.0.0-SNAPSHOT` to `1.0.0` changes the artifact coordinates, deploy destination, and immutability expectations, but does not automatically perform SCM tagging, release approval, signing, or staging/promotion.
 
-### GAV trong đường dẫn repository
+### GAV in repository paths
 
-Repository layout kiểu Maven 2 thường có:
+A Maven 2 repository layout usually looks like:
 
 ~~~text
 vn.example:release-target-demo:1.0.0
@@ -138,7 +138,7 @@ vn/example/release-target-demo/1.0.0/
     release-target-demo-1.0.0.pom
 ~~~
 
-Với snapshot:
+For snapshots:
 
 ~~~text
 vn.example:release-target-demo:1.0.0-SNAPSHOT
@@ -150,13 +150,13 @@ vn/example/release-target-demo/1.0.0-SNAPSHOT/
     release-target-demo-1.0.0-<timestamp>-<buildnumber>.pom
 ~~~
 
-`<timestamp>` và `<buildnumber>` là **ký hiệu giải thích**, không phải tên file literal phải có. Tên file thực tế và checksum/metadata do Deploy Plugin/repository manager quyết định. Một snapshot timestamped có thể giữ nhiều phiên bản vật lý trong cùng thư mục version logical.
+`<timestamp>` and `<buildnumber>` are **explanatory placeholders**, not literal filenames that must appear. Exact filenames, checksums, and metadata are determined by the Deploy Plugin/repository manager. A timestamped snapshot can keep multiple physical builds under the same logical version directory.
 
-Không tự tạo hoặc sửa `maven-metadata.xml` bằng tay khi repository manager có cơ chế quản lý metadata; có thể làm hỏng version resolution cho consumers.
+Do not manually create or edit `maven-metadata.xml` when a repository manager manages metadata; doing so can break version resolution for consumers.
 
-## 5. Ba giá trị id, name và url có vai trò khác nhau
+## 5. `id`, `name`, and `url` have different roles
 
-Trong mỗi repository declaration:
+In each repository declaration:
 
 ~~~xml
 <repository>
@@ -166,19 +166,19 @@ Trong mỗi repository declaration:
 </repository>
 ~~~
 
-- **`id`**: định danh logic để Maven phối hợp với các cấu hình khác, đặc biệt **tìm credentials** trong `settings.xml`. Với remote upload cần match chính xác server ID.
-- **`name`**: nhãn để con người đọc log và quản trị cấu hình. Không thay cho id, và không dùng làm URL.
-- **`url`**: nơi repository/transport nhận dữ liệu. Với HTTPS, thường là URL **hosted repository hỗ trợ upload**; không nhất thiết là URL xem artifact trên website hoặc URL group/proxy chỉ dành cho download.
+- **`id`**: logical identifier for Maven to coordinate with other configurations, especially **looking up credentials** in `settings.xml`. Remote uploads require an exact server ID match.
+- **`name`**: human-readable label for logs and configuration management. Does not substitute for `id`, and is not used as a URL.
+- **`url`**: where the repository/transport receives data. With HTTPS, this is typically a **hosted repository URL that supports uploads**; not necessarily the web UI URL for viewing artifacts or a download-only group/proxy URL.
 
-**Lỗi điển hình:** copy URL của repository group dùng để tải dependency vào `<distributionManagement>`, rồi `mvn deploy` bị HTTP 405/403 vì endpoint đó không cho upload. Nhiều repository manager phân biệt **hosted releases**, **hosted snapshots**, **proxy**, **group/virtual**; cần lấy đúng URL publish do admin cấp.
+**Typical error:** copying a group repository URL used for downloading dependencies into `<distributionManagement>`, causing `mvn deploy` to fail with HTTP 405/403 because that endpoint does not allow uploads. Many repository managers separate **hosted releases**, **hosted snapshots**, **proxy**, and **group/virtual**; obtain the exact publish URL provided by the admin.
 
-Định danh `id` có thể khác nhau giữa release và snapshot để tách secrets/permissions; cũng có cấu hình dùng chung ID nếu cùng server credential, nhưng phải tuân thủ chính sách repository.
+The `id` identifier can differ between release and snapshot to separate secrets/permissions; some setups share an ID if using the same server credential, provided repository policies are respected.
 
-## 6. Credentials không thuộc về POM hoặc tài liệu nguồn
+## 6. Credentials do not belong in POMs or source documentation
 
-**POM nên chứa URL và ID, không chứa password/token**. Maven thường tìm secret trong `~/.m2/settings.xml` (Linux/macOS) hoặc `%USERPROFILE%\.m2\settings.xml` (Windows), hay một file settings riêng qua `mvn -s`.
+**POMs should contain URLs and IDs, not passwords/tokens.** Maven usually looks for secrets in `~/.m2/settings.xml` (Linux/macOS) or `%USERPROFILE%\.m2\settings.xml` (Windows), or in a dedicated settings file via `mvn -s`.
 
-Đoạn `settings.xml` **minh họa**, chỉ dùng khi đã có CI secret injection:
+**Illustrative** `settings.xml` snippet, used only with CI secret injection:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -197,9 +197,9 @@ Trong mỗi repository declaration:
 </settings>
 ~~~
 
-**Đây không phải file settings để đưa vào Git**; biến môi trường chưa được cấp sẽ làm authentication thất bại. Maven settings interpolation hỗ trợ tham chiếu biến môi trường trong những trường hợp phù hợp, nhưng tổ chức có thể ưu tiên password encryption, settings do CI runner tạo, workload identity hoặc cơ chế credential provider an toàn hơn.
+**This is not a settings file to commit to Git**; unset environment variables will cause authentication to fail. Maven settings interpolation supports environment variable references in appropriate cases, though organizations may prefer password encryption, runner-generated settings, workload identity, or safer credential providers.
 
-Điều kiện then chốt:
+Key condition:
 
 ~~~text
 distributionManagement.repository.id = company-releases
@@ -208,34 +208,34 @@ distributionManagement.repository.id = company-releases
 settings.servers.server.id            = company-releases
                   |
                   v
-Maven cung cấp credential cho remote transport tương ứng
+Maven supplies credentials to the corresponding remote transport
 ~~~
 
-ID phải **khớp chính xác**; `name` không được dùng để match credentials. **Không cần cấu hình `<server>` với username/password khi thử deploy vào file repository cục bộ**.
+The ID must **match exactly**; `name` is not used to match credentials. **You do not need to configure a `<server>` with username/password when testing deployment to a local file repository.**
 
-### Nguyên tắc giữ an toàn secret
+### Principles for keeping secrets safe
 
-- Không commit `settings.xml` có credentials thật hoặc đưa password vào POM, README hay URL.
-- Dùng token/identity **có quyền deploy hạn chế**, tách snapshots và releases nếu policy yêu cầu.
-- Chỉ cấp secrets cho jobs/branches/tags đã được duyệt; không đưa deploy token vào workflow chạy PR không tin cậy.
-- Không log toàn bộ `settings.xml`, HTTP authorization headers hoặc `System.getenv()`.
-- Nếu URL deploy có thể bị điều khiển bởi input PR hoặc biến CI chưa kiểm soát, có nguy cơ **chuyển credential tới host ngoài ý muốn**. Kiểm tra **cả ID và URL**, không chỉ ID.
-- Dùng TLS certificate chain hợp lệ; không tắt xác minh TLS chỉ để “cho deploy xanh”.
-- Định kỳ rotate/revoke token; nếu đã lộ secret, cần xử lý sự cố và thu hồi.
+- Do not commit `settings.xml` containing real credentials or put passwords into POMs, READMEs, or URLs.
+- Use tokens/identities with **restricted deploy permissions**, separating snapshots and releases if required by policy.
+- Supply secrets only to approved jobs/branches/tags; never expose deploy tokens to untrusted PR workflows.
+- Do not log the entire `settings.xml`, HTTP authorization headers, or `System.getenv()`.
+- If a deploy URL can be controlled by PR input or unchecked CI variables, there is a risk of **sending credentials to an unintended host**. Validate **both ID and URL**, not just ID.
+- Use valid TLS certificate chains; do not disable TLS verification just to “turn deploy green.”
+- Rotate/revoke tokens periodically; if a secret is leaked, run incident response and revoke it.
 
-## 7. Ví dụ Java 17 có thể build được mà không cần server phát hành
+## 7. A Java 17 example buildable without a release server
 
-Dự án mẫu tên `release-target-demo` có:
+The sample project `release-target-demo` includes:
 
-- POM hoàn chỉnh với `distributionManagement` minh họa.
-- Java main class và một JUnit Jupiter test.
-- Maven Compiler Plugin, Surefire, Jar và Deploy Plugin versions cố định.
-- Hai lệnh học an toàn: `mvn clean verify`, `mvn install`.
-- Một **bài tập local deployment** có dùng `-DaltDeploymentRepository` để **không gửi artifact tới URL example.invalid**.
+- A complete POM with illustrative `distributionManagement`.
+- A Java main class and a JUnit Jupiter test.
+- Fixed versions for Maven Compiler Plugin, Surefire, Jar, and Deploy Plugin.
+- Two safe learning commands: `mvn clean verify`, `mvn install`.
+- A **local deployment exercise** using `-DaltDeploymentRepository` so **artifacts are not sent to `example.invalid` URLs**.
 
-Yêu cầu: **Maven 3.9+**, **JDK 17+**, và kết nối Maven repository được phép để tải plugin/JUnit. Các version trong bài được pin phục vụ ví dụ, không khẳng định mới nhất hoặc đã được organization phê duyệt cho mọi môi trường.
+Requirements: **Maven 3.9+**, **JDK 17+**, and access to an authorized Maven repository to download plugins/JUnit. Versions in this lesson are pinned for the example, not claimed to be the latest or organization-approved for every environment.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 release-target-demo/
@@ -245,7 +245,7 @@ release-target-demo/
     └── test/java/vn/example/deploy/ReleaseAppTest.java
 ~~~
 
-### 7.1. pom.xml hoàn chỉnh
+### 7.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -316,19 +316,19 @@ release-target-demo/
 </project>
 ~~~
 
-### Vì sao POM cố ý dùng `.invalid`?
+### Why does the POM intentionally use `.invalid`?
 
-Hai URLs trong `<distributionManagement>` là **địa chỉ minh họa, không tồn tại**. Vì vậy:
+The two URLs in `<distributionManagement>` are **illustrative, nonexistent addresses**. Therefore:
 
-- `mvn clean verify` vẫn có thể build và test bình thường; không cố ghi vào URL đó.
-- `mvn install` cài artifact vào local repository và không cần credentials cho `.invalid`.
-- **Không gọi `mvn deploy` trần** khi còn URL `.invalid` rồi chờ upload thành công.
-- Để học deploy thực tế, dùng **override local file repository** được chỉ dẫn ở mục 10; sau đó đọc tree output.
-- Trong dự án tổ chức, thay URLs bằng hosted repository đã được phê duyệt, không copy nguyên URL demo.
+- `mvn clean verify` still builds and tests normally; it does not try to write to those URLs.
+- `mvn install` installs the artifact into the local repository and needs no credentials for `.invalid`.
+- **Do not run bare `mvn deploy`** while `.invalid` URLs remain and expect a successful upload.
+- To practice actual deployment, use the **local file repository override** instructed in section 10, then inspect the tree output.
+- In an organization's project, replace the URLs with an approved hosted repository—do not copy the demo URLs verbatim.
 
-**Cấu hình xuất bản không làm cho `mvn verify` tự deploy.** Chỉ khi default lifecycle chạy đến phase `deploy` hoặc một goal deploy được gọi có chủ đích, Maven mới gửi artifact đến đích đã chọn.
+**Publication configuration does not make `mvn verify` deploy automatically.** Only when the default lifecycle reaches the `deploy` phase or a deploy goal is intentionally invoked does Maven send the artifact to the selected target.
 
-### 7.2. src/main/java/vn/example/deploy/ReleaseApp.java
+### 7.2. `src/main/java/vn/example/deploy/ReleaseApp.java`
 
 ~~~java
 package vn.example.deploy;
@@ -347,7 +347,7 @@ public final class ReleaseApp {
 }
 ~~~
 
-### 7.3. src/test/java/vn/example/deploy/ReleaseAppTest.java
+### 7.3. `src/test/java/vn/example/deploy/ReleaseAppTest.java`
 
 ~~~java
 package vn.example.deploy;
@@ -364,11 +364,11 @@ class ReleaseAppTest {
 }
 ~~~
 
-JUnit có scope `test`, không được đưa vào runtime dependencies của project artifact. `ReleaseApp` chỉ dùng JDK nên có thể chạy mà không cần copy thêm JAR.
+JUnit has `test` scope and is not included in the runtime dependencies of the project artifact. `ReleaseApp` uses only the JDK, so it can run without copying extra JARs.
 
-## 8. Chạy build, test và local install
+## 8. Running build, test, and local install
 
-Ở thư mục root `release-target-demo`:
+In the `release-target-demo` root directory:
 
 ~~~bash
 mvn --version
@@ -376,44 +376,44 @@ mvn -B -ntp clean verify
 java -cp target/classes vn.example.deploy.ReleaseApp
 ~~~
 
-Khi môi trường phù hợp, Surefire chạy **một unit test** và Maven tạo:
+In a suitable environment, Surefire runs **one unit test** and Maven generates:
 
 ~~~text
 target/release-target-demo-1.0.0-SNAPSHOT.jar
 target/surefire-reports/...
 ~~~
 
-Stdout **chính xác của riêng lệnh Java cuối cùng**:
+The **exact stdout of the final Java command alone**:
 
 ~~~text
 RELEASE DEMO: READY
 ~~~
 
-`mvn verify` không gọi `ReleaseApp.main`; dòng stdout ở trên đến từ lệnh `java -cp` cuối. Dòng log Maven có thể khác nhau theo môi trường.
+`mvn verify` does not invoke `ReleaseApp.main`; the stdout line above comes from the final `java -cp` command. Maven log lines may vary by environment.
 
 ### Local install
 
-Nếu được phép ghi vào local Maven repository của môi trường demo:
+If writing to the demo environment's local Maven repository is permitted:
 
 ~~~bash
 mvn -B -ntp install
 ~~~
 
-Maven tiếp tục default lifecycle tới `install` và lưu artifacts vào local repository. Đường dẫn mặc định trên nhiều hệ thống thường dạng:
+Maven continues the default lifecycle to `install` and saves artifacts into the local repository. The default path on many systems looks like:
 
 ~~~text
 ~/.m2/repository/vn/example/release-target-demo/1.0.0-SNAPSHOT/
 ~~~
 
-Với Windows, local repository thường nằm dưới thư mục `.m2\repository` của người dùng; vị trí có thể **được override trong settings**. Đường dẫn trên là mẫu, không khẳng định mọi máy dùng đúng chỗ đó.
+On Windows, the local repository is usually under the user's `.m2\repository` directory; the location can **be overridden in settings**. The path above is a sample, not a guarantee that every machine uses that exact spot.
 
-`install` **không đọc** `distributionManagement.repository.url` để upload. Do đó URL `.invalid` không cản việc cài artifact vào local repository nếu dependencies/plugins resolve bình thường.
+`install` **does not read** `distributionManagement.repository.url` to upload. Therefore, the `.invalid` URL does not prevent installing the artifact into the local repository as long as dependencies/plugins resolve normally.
 
-## 9. Khi nào Maven dùng Deploy Plugin?
+## 9. When does Maven use the Deploy Plugin?
 
-`maven-deploy-plugin` cung cấp goal **`deploy:deploy`**. Với packaging chuẩn `jar`, Maven binding mặc định đặt goal này ở **phase `deploy`** của default lifecycle.
+`maven-deploy-plugin` provides the **`deploy:deploy`** goal. For standard `jar` packaging, Maven's default binding places this goal in the **`deploy` phase** of the default lifecycle.
 
-Chuỗi rút gọn:
+Simplified sequence:
 
 ~~~text
 validate -> compile -> test -> package -> verify -> install -> deploy
@@ -422,81 +422,81 @@ validate -> compile -> test -> package -> verify -> install -> deploy
                                                 local repo    remote repo
 ~~~
 
-Chạy:
+Running:
 
 ~~~bash
 mvn -B -ntp deploy
 ~~~
 
-là **một thao tác có side effects ngoài máy**, nếu repository URL trỏ tới server thật và credentials/quyền hợp lệ. Nó đi qua các phase trước đó, bao gồm test/package/install, trừ khi POM hoặc flags/profile thay đổi lifecycle.
+is **an operation with external side effects** if the repository URL points to a real server and credentials/permissions are valid. It runs through the preceding phases, including test/package/install, unless the POM or flags/profiles alter the lifecycle.
 
-**Không gọi riêng `mvn deploy:deploy` để thay một release pipeline đầy đủ.** Goal trực tiếp có thể chỉ cố upload các artifact đã được build/sẵn có; không thay cho compile/test/package/verify. Với phát hành, dùng lifecycle và gates thích hợp.
+**Do not invoke `mvn deploy:deploy` alone to replace a full release pipeline.** Calling the goal directly may only attempt to upload already-built/available artifacts; it does not substitute for compile/test/package/verify. For releases, use the lifecycle and appropriate gates.
 
-Deploy Plugin phiên bản demo là **`3.1.4`**. Đây là plugin của Maven 3; syntax option và các tính năng có thể khác ở 2.x/4.x. Luôn kiểm tra plugin version trong effective POM khi chẩn đoán.
+The demo Deploy Plugin version is **`3.1.4`**. This is a Maven 3 plugin; option syntax and features may differ in 2.x/4.x. Always check the plugin version in the effective POM when diagnosing.
 
-### Maven upload những gì?
+### What does Maven upload?
 
-Với project packaging `jar` như demo, một deployment bình thường thường gồm:
+For a project with `jar` packaging like the demo, a normal deployment typically includes:
 
-- **Artifact chính**: `release-target-demo-<version>.jar`.
-- **POM artifact**: thông tin GAV, dependencies, build metadata liên quan.
-- **Repository metadata** như `maven-metadata.xml` khi cần, đặc biệt snapshot/version listing.
-- **Attached artifacts** nếu có, ví dụ `-sources.jar`, `-javadoc.jar`, test JAR hoặc Assembly ZIP có classifier và được gắn vào project trước deploy.
-- **Checksum/signature files** tùy cơ chế, repository manager và plugins/policies được cấu hình.
+- **Main artifact**: `release-target-demo-<version>.jar`.
+- **POM artifact**: GAV information, dependencies, and related build metadata.
+- **Repository metadata** such as `maven-metadata.xml` when needed, especially snapshot/version listings.
+- **Attached artifacts** if present, e.g., `-sources.jar`, `-javadoc.jar`, test JAR, or an Assembly ZIP with a classifier attached to the project before deploy.
+- **Checksum/signature files** depending on the mechanism, repository manager, and configured plugins/policies.
 
-**Không phải mọi file trong `target/` đều được deploy.** Report logs, arbitrary ZIP hoặc file copy vào target không tự động là Maven project artifact. Muốn deploy một artifact phụ, phải được gắn vào project qua plugin phù hợp hoặc dùng một workflow deployment riêng.
+**Not every file in `target/` gets deployed.** Report logs, arbitrary ZIPs, or files copied into `target` are not automatically Maven project artifacts. To deploy a secondary artifact, it must be attached to the project by an appropriate plugin or handled with a separate deployment workflow.
 
-Cũng không nên coi một checksum file tồn tại là bằng chứng artifact được ký số. **Hash/checksum** và **cryptographic signature** có ý nghĩa khác nhau.
+Nor should the existence of a checksum file be taken as proof that the artifact is digitally signed. **Hash/checksum** and **cryptographic signature** have different meanings.
 
-## 10. Thực hành deploy an toàn chỉ tới thư mục local
+## 10. Safe practice: deploying only to a local directory
 
-POM mẫu có remote URLs `.invalid` để tránh upload ngoài ý muốn. Ta **override deployment target** bằng **`altDeploymentRepository`** trỏ tới filesystem trong chính project.
+The sample POM has `.invalid` remote URLs to avoid unintended uploads. We **override the deployment target** using **`altDeploymentRepository`** pointing to the filesystem inside the project itself.
 
-**Chỉ thực hiện trong bản demo đã tạo riêng**, không chạy lệnh này trên repository dự án chưa được duyệt. Từ root:
+**Perform this only in the dedicated demo you created**; do not run this command on an unapproved project repository. From the root:
 
 ~~~bash
 mvn -B -ntp clean deploy "-DaltDeploymentRepository=local-lab::file:./target/lab-repository"
 ~~~
 
-Với Maven Deploy Plugin **3.x**, cú pháp là:
+With Maven Deploy Plugin **3.x**, the syntax is:
 
 ~~~text
 -DaltDeploymentRepository=<id>::<url>
 ~~~
 
-Trong lệnh demo:
+In the demo command:
 
 ~~~text
 id  = local-lab
 url = file:./target/lab-repository
 ~~~
 
-Dấu `::` là một phần cú pháp của plugin. **Không dùng cú pháp cũ `id::default::url` của plugin 2.x** trong Deploy Plugin 3.x; phần `layout` đã bị loại khỏi định dạng tham số.
+The `::` delimiter is part of the plugin syntax. **Do not use the legacy plugin 2.x syntax `id::default::url`** in Deploy Plugin 3.x; the `layout` segment was removed from the parameter format.
 
-`file:./target/lab-repository` là kiểu URL **file repository tương đối** được dùng trong hướng dẫn deployment transport của Apache Maven. Nó chỉ ghi vào filesystem của workspace demo; không sử dụng credentials của `company-releases` hoặc `company-snapshots` vì override dùng ID riêng `local-lab`.
+`file:./target/lab-repository` is a **relative file repository** URL style used in Apache Maven's deployment transport guide. It writes only to the demo workspace filesystem; it does not use credentials from `company-releases` or `company-snapshots` because the override uses a distinct ID `local-lab`.
 
-### Cần hiểu rõ override
+### Understanding the override clearly
 
-- `altDeploymentRepository` **thay đích được định nghĩa trong distributionManagement** cho lần gọi đó.
-- Khi dùng mục tiêu local này, **không thử deploy tới `example.invalid`**.
-- Với local file repository không có authentication, không cần một `<server id="local-lab">` mang credentials.
-- Lệnh **vẫn chạy phase `deploy`**, ghi file và metadata trong `target/lab-repository`, không phải chỉ dry-run; đây là lý do phải giới hạn trong demo.
-- **`mvn clean deploy`** dọn `target` trước rồi mới build/deploy, nên đừng dùng nếu `target` đang chứa dữ liệu cần giữ.
-- Vị trí đường dẫn tương đối và file URL có thể cần điều chỉnh theo môi trường/CI; hãy đọc output để kiểm tra thực tế.
+- `altDeploymentRepository` **replaces the target defined in `distributionManagement`** for that invocation.
+- When using this local target, **it does not attempt to deploy to `example.invalid`**.
+- With an unauthenticated local file repository, no `<server id="local-lab">` with credentials is needed.
+- The command **still runs the `deploy` phase**, writing files and metadata into `target/lab-repository` rather than being just a dry-run; this is why it must be restricted to the demo.
+- **`mvn clean deploy`** cleans `target` first before building/deploying, so do not use `clean` if `target` contains data you need to keep.
+- Relative path locations and file URLs may need adjustment depending on the environment/CI; check the actual output.
 
-### Kiểm tra kết quả trên Linux/macOS
+### Checking results on Linux/macOS
 
 ~~~bash
 find target/lab-repository -type f
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-ChildItem -Recurse -File target\lab-repository
 ~~~
 
-Với project version `1.0.0-SNAPSHOT`, tìm đường dẫn logic:
+With project version `1.0.0-SNAPSHOT`, look for the logical path:
 
 ~~~text
 target/lab-repository/
@@ -506,50 +506,50 @@ target/lab-repository/
     └── release-target-demo-1.0.0-<timestamp>-<buildnumber>.pom
 ~~~
 
-Đây là **cây rút gọn minh họa**; số build/timestamp, tên metadata và checksum files cụ thể do Maven/Wagon/repository quyết định. Không so cứng chính xác timestamp hoặc build number.
+This is an **illustrative simplified tree**; exact build numbers/timestamps, metadata names, and checksum files are determined by Maven/Wagon/repository. Do not hard-compare exact timestamps or build numbers.
 
-Để kiểm tra JAR vừa deploy trong file repository, tìm đúng file `.jar` thực tế và dùng `jar tf <path-to-jar>`; không tự khẳng định nó đã tới remote repository công ty.
+To inspect the newly deployed JAR in the file repository, locate the actual `.jar` file and run `jar tf <path-to-jar>`; do not claim it has reached the company's remote repository.
 
-### Thực hành release tương tự
+### Practicing a similar release
 
-Trong **bản sao riêng của dự án demo**, đổi đúng `<project><version>` thành `1.0.0` (không có SNAPSHOT), build và deploy **vẫn dùng local override**, rồi quan sát đường dẫn `.../1.0.0/release-target-demo-1.0.0.jar`.
+In a **separate copy of the demo project**, change only `<project><version>` to `1.0.0` (without SNAPSHOT), build and deploy **still using the local override**, and observe the path `.../1.0.0/release-target-demo-1.0.0.jar`.
 
-**Không deploy cùng `1.0.0` lặp đi lặp lại tới một hosted release repository thật.** Nhiều repository được cấu hình immutable và từ chối release redeploy; nếu cần sửa lỗi sau phát hành, hãy tạo version mới theo quy trình của tổ chức.
+**Do not repeatedly deploy the same `1.0.0` to a real hosted release repository.** Many repositories are configured as immutable and reject release redeploys; if a post-release fix is needed, create a new version per your organization's workflow.
 
-## 11. Hai tham số override riêng cho release và snapshot
+## 11. Two separate override parameters for release and snapshot
 
-Deploy Plugin 3.x còn có:
+Deploy Plugin 3.x also provides:
 
 ~~~text
 -DaltReleaseDeploymentRepository=id::url
 -DaltSnapshotDeploymentRepository=id::url
 ~~~
 
-- **`altReleaseDeploymentRepository`** dành cho project có **release version**.
-- **`altSnapshotDeploymentRepository`** dành cho project có **snapshot version**.
-- **`altDeploymentRepository`** là override chung cho deployment target.
+- **`altReleaseDeploymentRepository`** applies to projects with a **release version**.
+- **`altSnapshotDeploymentRepository`** applies to projects with a **snapshot version**.
+- **`altDeploymentRepository`** is the general override for the deployment target.
 
-Ví dụ **minh họa dành riêng cho file repository local**; chỉ chạy nếu bạn muốn tạo local release/snapshot directories khác nhau:
+An **illustrative example strictly for a local file repository**; run it only if you want separate local release/snapshot directories:
 
 ~~~bash
 mvn -B -ntp deploy "-DaltSnapshotDeploymentRepository=local-snaps::file:./target/demo-snapshots"
 ~~~
 
-Vì POM demo đang có version **`1.0.0-SNAPSHOT`**, tham số snapshot có hiệu lực cho mục đích thử nghiệm. Nếu chuyển project sang version `1.0.0`, phải dùng tham số `altReleaseDeploymentRepository` phù hợp.
+Because the demo POM currently has version **`1.0.0-SNAPSHOT`**, the snapshot parameter takes effect for testing. If you switch the project to version `1.0.0`, use `altReleaseDeploymentRepository` accordingly.
 
-**Không dùng tham số override để lách security rules của repository manager**. Một override có thể đưa artifact tới host khác; chỉ chấp nhận endpoints có owner/quyền cụ thể. Với CI có deploy credentials, dùng allowlist URL và protected environment variables.
+**Do not use override parameters to bypass repository manager security rules.** An override can send artifacts to a different host; accept only endpoints with explicit ownership and authorization. In CI with deploy credentials, use URL allowlists and protected environment variables.
 
-### Cạm bẫy bảo mật của `id::url`
+### Security pitfall of `id::url`
 
-ID dùng để tìm credentials trong `settings.xml`, còn URL là endpoint đích. Nếu một dòng CLI/biến build trỏ tới **URL không tin cậy** nhưng tái sử dụng **ID có credentials**, token có thể bị gửi sai nơi. Các phiên bản plugin mới hơn có cơ chế kiểm tra bổ sung trong một số tình huống, nhưng **không thay việc review**.
+The ID is used to look up credentials in `settings.xml`, while the URL is the destination endpoint. If a CLI line or build variable points to an **untrusted URL** while reusing an **ID that has credentials**, the token may be sent to the wrong place. Newer plugin versions add extra checks in some cases, but **they do not replace code/config review**.
 
-Vì vậy: khi override, **không chỉ hỏi “ID có đúng không?” mà phải hỏi “URL có đúng repository đã được duyệt không?”**. Đừng dùng token production cho bài tập local.
+Therefore: when overriding, **do not only ask “is the ID right?”—ask “is the URL the approved repository?”**. Do not use production tokens for local exercises.
 
-## 12. Vì sao không đặt URL nhận bản phát hành dưới repositories?
+## 12. Why not put the release upload URL under `<repositories>`?
 
-So sánh hai cấu hình:
+Compare the two configurations:
 
-**Nơi Maven tìm và tải dependency:**
+**Where Maven searches for and downloads dependencies:**
 
 ~~~xml
 <repositories>
@@ -560,7 +560,7 @@ So sánh hai cấu hình:
 </repositories>
 ~~~
 
-**Nơi Maven gửi artifact của chính project:**
+**Where Maven sends the project's own artifact:**
 
 ~~~xml
 <distributionManagement>
@@ -575,19 +575,19 @@ So sánh hai cấu hình:
 </distributionManagement>
 ~~~
 
-Cấu hình download repo có thể nằm trong POM, active settings profiles hoặc settings mirrors. Một repository manager có thể cung cấp **group URL dùng cho đọc**, **hosted URL dùng cho ghi**. Chúng có thể khác domain/path/protocol.
+Download repo configurations can reside in the POM, active settings profiles, or settings mirrors. A repository manager may provide a **group URL for reading** and **hosted URLs for writing**. They may differ in domain, path, or protocol.
 
-**Maven không tự suy distributionManagement từ `<repositories>`**. Khi chạy deploy mà không có upload target và không có alternative target, plugin có thể báo thiếu repository cho deployment.
+**Maven does not infer `distributionManagement` from `<repositories>`.** When running `deploy` without an upload target and without an alternative target, the plugin may report a missing deployment repository.
 
-### Maven Central và upload
+### Maven Central and uploads
 
-Maven Central thường là nguồn tải dependencies. Xuất bản lên một hệ sinh thái release công cộng không phải cứ đặt URL download của Maven Central trong distributionManagement; cần workflow publisher, namespace ownership, signing/staging/validation phù hợp theo nhà cung cấp dịch vụ.
+Maven Central is normally a source for downloading dependencies. Publishing to a public release ecosystem is not simply putting Maven Central's download URL into `distributionManagement`; it requires a publisher workflow, namespace ownership, signing/staging/validation according to the service provider.
 
-Không dùng `https://repo.maven.apache.org/maven2/` làm URL upload chỉ vì Maven tải được artifacts từ đó.
+Do not use `https://repo.maven.apache.org/maven2/` as an upload URL just because Maven downloads artifacts from it.
 
-## 13. `settings.xml` mirrors cũng không phải đích upload
+## 13. `settings.xml` mirrors are not upload targets either
 
-Đoạn settings mirror thường gặp:
+A common settings mirror snippet:
 
 ~~~xml
 <mirrors>
@@ -599,31 +599,31 @@ Không dùng `https://repo.maven.apache.org/maven2/` làm URL upload chỉ vì M
 </mirrors>
 ~~~
 
-**Đây là đoạn cấu hình download mirror minh họa**, không phải cấu hình đầy đủ `settings.xml`. Mirror giúp Maven chuyển các yêu cầu **resolution** tới repository được chỉ định, thường để cache/kiểm soát dependencies.
+**This is an illustrative download mirror snippet**, not a complete `settings.xml` configuration. Mirrors help Maven redirect **resolution** requests to a designated repository, typically to cache/control dependencies.
 
-**Không được suy rằng `mirrorOf=*` làm `mvn deploy` upload lên `company-mirror`.** Upload chọn theo distributionManagement hoặc override của Deploy Plugin; thông tin credentials đọc bằng server ID phù hợp.
+**Do not assume `mirrorOf=*` makes `mvn deploy` upload to `company-mirror`.** Uploads select from `distributionManagement` or Deploy Plugin overrides; credentials are read using the matching server ID.
 
-Một organization có thể yêu cầu mọi dependency downloads đi qua một mirror được duyệt và artifact uploads đi vào hosted releases/snapshots cùng hệ thống quản lý; đó vẫn là **hai vai trò khác nhau**.
+An organization may require all dependency downloads to pass through an approved mirror and artifact uploads to go to hosted releases/snapshots on the same management system; those remain **two different roles**.
 
-## 14. Hosted, proxy và group repository
+## 14. Hosted, proxy, and group repositories
 
-Một repository manager như Nexus hoặc Artifactory thường cung cấp các loại kho chức năng:
+A repository manager such as Nexus or Artifactory typically provides functional repository types:
 
-| Loại kho | Ý tưởng | Phù hợp với `distributionManagement`? |
+| Repository type | Concept | Suitable for `distributionManagement`? |
 | --- | --- | --- |
-| **Hosted releases** | Lưu bản release do tổ chức publish. | **Có**, nếu cho phép upload và account có quyền. |
-| **Hosted snapshots** | Lưu snapshot phát triển. | **Có**, khi được cấu hình cho snapshot. |
-| **Proxy** | Cache artifacts từ Maven Central/nguồn ngoài. | Thường **không phải** nơi upload artifact nội bộ. |
-| **Group/virtual** | Tổng hợp nhiều kho cho download. | Thường là endpoint đọc; chỉ ghi nếu repository manager/documentation xác nhận hỗ trợ. |
-| **Local file repository** | Thư mục filesystem tuân layout Maven. | Phù hợp cho demo/staging có kiểm soát, không tự là remote collaboration repo. |
+| **Hosted releases** | Stores releases published by the organization. | **Yes**, if uploads are enabled and the account has permission. |
+| **Hosted snapshots** | Stores development snapshots. | **Yes**, when configured for snapshots. |
+| **Proxy** | Caches artifacts from Maven Central/external sources. | Usually **not** a place to upload internal artifacts. |
+| **Group/virtual** | Aggregates multiple repositories for download. | Normally a read endpoint; write only if the repository manager/documentation confirms support. |
+| **Local file repository** | Filesystem directory following Maven layout. | Suitable for demos/controlled staging, not inherently a remote collaboration repo. |
 
-Tên loại kho và khả năng upload cụ thể khác nhau giữa repository managers. **Đừng đoán endpoint từ giao diện người dùng**: lấy deployment URL, release/snapshot policy và credentials từ tài liệu/admin đúng hệ thống.
+Exact repository type names and upload capabilities vary across repository managers. **Do not guess endpoints from the web UI**: obtain the deployment URL, release/snapshot policy, and credentials from the system's documentation/admin.
 
-Khi server từ chối redeploy release, **không cố xóa artifact và deploy lại** nếu không có quy trình phục hồi đặc biệt; điều đó phá tính bất biến và có thể ảnh hưởng consumers đã cache.
+When a server rejects a release redeploy, **do not try to delete the artifact and redeploy** without a formal recovery procedure; doing so breaks immutability and can affect consumers that already cached it.
 
-## 15. Maven Site deployment là một mục tiêu riêng
+## 15. Maven Site deployment is a separate target
 
-`distributionManagement` cũng có:
+`distributionManagement` also has:
 
 ~~~xml
 <distributionManagement>
@@ -634,19 +634,19 @@ Khi server từ chối redeploy release, **không cố xóa artifact và deploy 
 </distributionManagement>
 ~~~
 
-Đây là URL **minh họa cho website tĩnh**, không phải URL JAR repository. Maven Site Plugin dùng site target thông qua site lifecycle (như `mvn site-deploy` hoặc site deploy goal), còn Maven Deploy Plugin dùng `repository` hoặc `snapshotRepository`.
+This is an **illustrative URL for a static website**, not a JAR repository URL. The Maven Site Plugin uses the site target via the site lifecycle (such as `mvn site-deploy` or the site deploy goal), whereas the Maven Deploy Plugin uses `repository` or `snapshotRepository`.
 
-| Lệnh | Nội dung chính | Đích |
+| Command | Main content | Destination |
 | --- | --- | --- |
-| `mvn deploy` | JAR/WAR/POM cùng attached artifacts của project. | Distribution repository. |
-| `mvn site` | Sinh website tài liệu dưới `target/site`. | File local. |
-| `mvn site-deploy` | Sinh/đẩy HTML site theo site lifecycle. | `distributionManagement.site` nếu cấu hình phù hợp. |
+| `mvn deploy` | Project's JAR/WAR/POM and attached artifacts. | Distribution repository. |
+| `mvn site` | Generates documentation website under `target/site`. | Local files. |
+| `mvn site-deploy` | Generates/pushes HTML site per the site lifecycle. | `distributionManagement.site` if properly configured. |
 
-**Không thêm `<site>` để sửa lỗi upload JAR**, và không thay `<repository>` bằng địa chỉ website. Hai hệ thống có thể cần secrets khác nhau, với server IDs và protocol khác nhau.
+**Do not add `<site>` to fix JAR upload errors**, and do not replace `<repository>` with a website address. The two systems may require different secrets, with different server IDs and protocols.
 
-## 16. POM inheritance: nơi đặt distributionManagement trong multi-module
+## 16. POM inheritance: where to place `distributionManagement` in multi-module builds
 
-Trong reactor đa module, thường có:
+In a multi-module reactor, there is typically:
 
 ~~~text
 company-parent/                 packaging pom
@@ -657,22 +657,22 @@ company-parent/                 packaging pom
     └── pom.xml                  packaging jar
 ~~~
 
-Nếu cả `api` và `service` cùng publish tới repository company và cùng chính sách, **parent có thể khai báo `distributionManagement`**, các children kế thừa cấu hình qua POM inheritance. Tuy nhiên:
+If both `api` and `service` publish to the company repository under the same policy, **the parent can declare `distributionManagement`**, and children inherit the configuration via POM inheritance. However:
 
-- **Aggregation `<modules>` khác với inheritance `<parent>`**. Child chỉ thừa hưởng khi có parent relationship đúng.
-- Những module **không được phép deploy** (demo, test fixtures, chỉ dùng nội bộ) cần chính sách skip/deploy module phù hợp.
-- Nếu parent POM được publish như artifact, chính parent cũng có thể deploy POM của nó.
-- Module có thể override distributionManagement nếu policy có lý do cụ thể; phải kiểm tra effective POM của từng module.
-- Không copy cùng URLs/credentials vào mọi module nếu parent inheritance đã đáp ứng và organization muốn quản lý tập trung.
-- Với nhiều project độc lập cùng version, cần biết module nào là artifact chính, module nào là aggregator, và files attachments có bị mất không.
+- **Aggregation `<modules>` differs from inheritance `<parent>`.** A child only inherits when it has an actual parent relationship.
+- Modules **not meant to be deployed** (demos, test fixtures, internal-only) need an appropriate module skip/deploy policy.
+- If the parent POM is published as an artifact, the parent itself may also deploy its POM.
+- A module can override `distributionManagement` if policy gives a specific reason; inspect the effective POM of each module.
+- Do not copy identical URLs/credentials into every module when parent inheritance suffices and the organization wants centralized management.
+- With multiple independent projects sharing a version, know which module is the main artifact, which is the aggregator, and whether attached files could be missed.
 
-### Tại sao `<modules>` không quyết định nơi deploy?
+### Why doesn't `<modules>` determine where to deploy?
 
-`<modules>` chỉ cho Maven Reactor biết **project nào tham gia build**. Mỗi project có GAV, POM effective model và artifacts riêng. DistributionManagement quyết định **đích deploy của từng project** (sau inheritance/override), không đơn giản là “lấy URL từ root và upload một lần cho toàn repository”.
+`<modules>` only tells the Maven Reactor **which projects participate in the build**. Each project has its own GAV, effective POM model, and artifacts. `distributionManagement` determines **each project's deploy target** (after inheritance/overrides), rather than simply “taking a URL from the root and uploading once for the whole repository.”
 
-## 17. `deployAtEnd` và tính nhất quán nhiều module
+## 17. `deployAtEnd` and multi-module consistency
 
-Deploy Plugin có tham số:
+The Deploy Plugin has the parameter:
 
 ~~~xml
 <plugin>
@@ -685,92 +685,92 @@ Deploy Plugin có tham số:
 </plugin>
 ~~~
 
-Đây là **đoạn cấu hình plugin minh họa**, không phải POM độc lập. Mục đích: hoãn gửi artifacts của reactor tới **cuối toàn bộ multimodule build** thay vì deploy ngay ở mỗi module. Điều này giảm trường hợp các module đầu đã được publish nhưng module cuối fail lúc compile/test.
+This is an **illustrative plugin configuration snippet**, not a standalone POM. Purpose: defer sending reactor artifacts until **the end of the entire multi-module build** instead of deploying immediately after each module. This reduces cases where early modules are published while the last module fails during compile/test.
 
-**Cảnh báo quan trọng từ tài liệu Deploy Plugin:** `deployAtEnd` **không làm toàn bộ batch trở thành một giao dịch nguyên tử**. Nếu quá trình upload giữa chừng fail, repository có thể đã nhận **một phần** artifacts. Maven không tự rollback những file đã publish trước khi lỗi.
+**Important warning from Deploy Plugin documentation:** `deployAtEnd` **does not make the whole batch an atomic transaction**. If an upload fails partway through, the repository may already have received **a subset** of artifacts. Maven does not automatically roll back files published before the error.
 
-Một chiến lược mạnh hơn cho release quan trọng là **staging repository** trên repository manager: upload vào khu vực staging, kiểm thử/đối chiếu artifacts, rồi **promote/close/release** theo khả năng và chính sách của hệ thống. Cơ chế đó nằm ngoài một `mvn deploy` đơn thuần.
+A stronger strategy for critical releases is a **staging repository** on the repository manager: upload into a staging area, test/verify artifacts, then **promote/close/release** according to the system's capabilities and policies. That mechanism lies outside a plain `mvn deploy`.
 
-### Với reactor chạy song song
+### With a parallel reactor
 
-`mvn -T ... deploy` có thể xử lý modules đồng thời khi graph cho phép; không nên để nhiều modules sửa cùng file/metadata bên ngoài theo assumptions không an toàn. Reactor vẫn dựa trên dependency relationships thật, nhưng repository manager/transport và build plugins phải được đánh giá về concurrency.
+`mvn -T ... deploy` can process modules concurrently when the graph allows; avoid letting multiple modules mutate shared external files/metadata under unsafe assumptions. The reactor still respects true dependency relationships, but the repository manager/transport and build plugins must be evaluated for concurrency.
 
-Cần giám sát kết quả từng module, tập artifact cuối, staged repository và số lượng files; không coi một log upload thành công là dấu hiệu **toàn reactor** đã phát hành đủ.
+Monitor per-module results, the final artifact set, staged repository, and file counts; do not treat a single successful upload log line as proof that **the entire reactor** was published completely.
 
-## 18. Credentials, quyền và chính sách phát hành trong CI
+## 18. Credentials, permissions, and release policy in CI
 
-Một pipeline an toàn thường tách **build/test** và **deploy**:
+A secure pipeline usually separates **build/test** and **deploy**:
 
 ~~~text
-Pull request / branch thường
+Pull request / regular branch
     |
     v
 mvn -B -ntp clean verify
     |
     v
-Reports + artifacts để review
+Reports + artifacts for review
     |
-    +--- Không cấp deploy token cho PR không tin cậy
+    +--- Do not issue deploy tokens to untrusted PRs
 
-Protected tag / release branch đã được duyệt
+Approved protected tag / release branch
     |
     v
-Verify lại source/commit và dependency lock/policy
+Re-verify source/commit and dependency lock/policy
     |
     v
-Cấp credentials có phạm vi tối thiểu
+Supply least-privilege scoped credentials
     |
     v
 mvn -B -ntp deploy
     |
     v
-Kiểm tra repository nhận đúng POM/JAR/GAV/hash
+Verify repository received exact POM/JAR/GAV/hash
     |
     v
-Promotion/release announcement nếu phù hợp
+Promotion/release announcement if appropriate
 ~~~
 
-Điều kiện deploy cần dựa trên **quyền/phê duyệt của CI**, không chỉ dựa vào version có đuôi `-SNAPSHOT` hay một biến boolean dễ bị thay từ PR.
+Deploy conditions should rely on **CI permissions/approvals**, not merely on whether a version ends in `-SNAPSHOT` or a boolean flag easily altered from a PR.
 
-### Nguy cơ từ POM của PR
+### Risks from a PR's POM
 
-POM có thể chứa URL deployment, plugin executions hoặc profiles. Nếu một PR chưa được tin cậy có quyền thay POM và chạy job có deploy credentials, kẻ tấn công có thể **đổi URL/ID hoặc script** để thu thập secrets. Nên:
+A POM can contain deployment URLs, plugin executions, or profiles. If an untrusted PR is allowed to alter the POM and run a job that has deploy credentials, an attacker could **change the URL/ID or scripts** to exfiltrate secrets. Therefore:
 
-1. Chỉ chạy deploy trên protected branch/tag đã review.
-2. Không cấp deploy secrets cho build PR từ fork hoặc nội dung chưa kiểm tra.
-3. Giữ repo URLs và IDs trong allowlist được quản trị, hạn chế overrides qua CI inputs.
-4. Áp môi trường CI có quyền ghi hạn chế, logs được redacted.
-5. Dùng token ngắn hạn, phân tách releases và snapshots.
-6. So khớp commit/GAV/hash trước và sau upload.
+1. Only run deploy on reviewed protected branches/tags.
+2. Never provide deploy secrets to PR builds from forks or unvetted content.
+3. Keep repo URLs and IDs in a managed allowlist; restrict overrides via CI inputs.
+4. Use CI environments with restricted write permissions and redacted logs.
+5. Use short-lived tokens, separating releases and snapshots.
+6. Match commit/GAV/hash before and after upload.
 
-**Không tự dùng personal developer token trong CI** nếu organization có service identity riêng.
+**Do not use a personal developer token in CI** if the organization has dedicated service identities.
 
-## 19. Profile cho môi trường: dùng khi có lý do, không làm đích bí ẩn
+## 19. Environment profiles: use with good reason, not as a hidden target
 
-Một số nhóm cần staging/prod repositories khác nhau. POM có thể dùng profile hoặc CI variables để điều chỉnh distributionManagement, nhưng phải bảo đảm **effective model** rõ và không cho PR tự đổi đích tùy ý.
+Some teams need separate staging/prod repositories. A POM can use profiles or CI variables to adjust `distributionManagement`, but must ensure the **effective model** is clear and PRs cannot arbitrarily change destinations.
 
-Ví dụ một project có **profile được duyệt** tên `publish-staging` định nghĩa deployment URL staging, còn release environment chọn một cấu hình khác. Điều quan trọng không phải tên profile mà là:
+For example, a project has an **approved profile** named `publish-staging` defining a staging deployment URL, while the release environment selects a different configuration. What matters is not the profile name, but:
 
-- Profile nào đang active?
-- URL nào thực sự xuất hiện trong **effective POM**?
-- Server ID nào sẽ được dùng để tìm credentials?
-- Artifacts thuộc version release/snapshot nào?
-- Job CI có quyền publish tới target đó không?
-- Có confirmation/promotion gate không?
+- Which profiles are currently active?
+- Which URL actually appears in the **effective POM**?
+- Which server ID will be used to look up credentials?
+- Which release/snapshot version do the artifacts belong to?
+- Does the CI job have permission to publish to that target?
+- Is there a confirmation/promotion gate?
 
-Để quan sát profiles:
+To observe profiles:
 
 ~~~bash
 mvn -B -ntp help:active-profiles
 ~~~
 
-Để xem effective POM **không ghi gì lên remote**:
+To inspect the effective POM **without writing anything remotely**:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Tìm:
+Look for:
 
 ~~~text
 project/version
@@ -781,68 +781,68 @@ project/distributionManagement/snapshotRepository/url
 build/plugins/plugin[maven-deploy-plugin]
 ~~~
 
-Đây là **sơ đồ vị trí XML**, không phải XPath runnable. File `effective-pom.xml` là **output quan sát**; không cần commit nó vào source control.
+This is an **XML location outline**, not runnable XPath. The `effective-pom.xml` file is an **inspection output**; there is no need to commit it to source control.
 
-**Không dùng `mvn -X` rồi đăng nguyên log công khai** khi build có secret; debug logs có thể chứa URL nội bộ và thông tin nhạy cảm. Redact và giới hạn quyền xem.
+**Do not run `mvn -X` and post the raw log publicly** when the build contains secrets; debug logs may expose internal URLs and sensitive details. Redact and restrict viewing permissions.
 
-## 20. Snapshot metadata và vì sao consumers thấy bản mới
+## 20. Snapshot metadata and why consumers see new builds
 
-Khi deploy snapshot, Maven/repository lưu metadata để consumers biết snapshot timestamped nào tương ứng với logical version, chẳng hạn:
+When deploying a snapshot, Maven/the repository stores metadata so consumers know which timestamped snapshot corresponds to the logical version, for instance:
 
 ~~~text
 1.0.0-SNAPSHOT
    |
-   +-- bản timestamped A
-   +-- bản timestamped B
-   +-- maven-metadata.xml chỉ dẫn resolution
+   +-- timestamped build A
+   +-- timestamped build B
+   +-- maven-metadata.xml guiding resolution
 ~~~
 
-Những bản snapshot có thể được upload nhiều lần, tùy repository policy. Nếu một consumer vẫn thấy mã cũ, nguyên nhân có thể là:
+Snapshots can be uploaded multiple times, depending on repository policy. If a consumer still sees old code, causes may include:
 
-- Dependency repository **chỉ cho đọc release** mà không bật snapshot resolution.
-- Maven local cache/update policy chưa kiểm tra lại metadata.
-- Mirror/CI repository group đang trỏ tới hosted repo khác.
-- Snapshot upload chưa hoàn tất hoặc metadata bị lỗi.
-- Consumer dùng version khác (`1.0.0` thay vì `1.0.0-SNAPSHOT`).
-- CI dùng local `.m2` cache khác với máy của developer.
+- The dependency repository **only enables releases** without snapshot resolution enabled.
+- Maven local cache/update policy has not rechecked metadata yet.
+- A mirror/CI repository group is pointing to a different hosted repo.
+- The snapshot upload is incomplete or metadata is corrupted.
+- The consumer uses a different version (`1.0.0` instead of `1.0.0-SNAPSHOT`).
+- CI uses a different local `.m2` cache than the developer's machine.
 
-Các repository **để tải** snapshot được cấu hình riêng dưới `<repositories>` hoặc settings profiles/mirrors; việc publisher upload thành công **không tự cập nhật POM consumers** để dùng snapshot đó.
+Repositories **for downloading** snapshots are configured separately under `<repositories>` or settings profiles/mirrors; a successful publisher upload **does not automatically update consumer POMs** to use that snapshot.
 
-Trong trường hợp cần refresh snapshot metadata khi phân tích (và tổ chức cho phép), Maven có option:
+If you need to refresh snapshot metadata during analysis (and organization policy allows), Maven has the option:
 
 ~~~bash
 mvn -U -B -ntp dependency:tree
 ~~~
 
-`-U` yêu cầu kiểm tra cập nhật snapshots/releases bị thiếu theo semantics của Maven, nhưng **không sửa sai GAV, credential hoặc repository policy**. Với build reproducibility, cân nhắc khóa release versions thay vì dựa vào snapshots dài hạn.
+`-U` forces checking for updated snapshots/missing releases per Maven semantics, but **does not fix wrong GAVs, credentials, or repository policies**. For build reproducibility, consider locking release versions instead of relying on long-term snapshots.
 
-## 21. Release repository bất biến và vấn đề redeploy
+## 21. Immutable release repositories and the redeploy problem
 
-Một release GAV như `vn.example:release-target-demo:1.0.0` thường được mong đợi đại diện cho **một bộ bytes duy nhất**. Nhiều repository managers chặn việc ghi đè release artifacts.
+A release GAV such as `vn.example:release-target-demo:1.0.0` is expected to represent **a single unique set of bytes**. Many repository managers block overwriting release artifacts.
 
-**Nếu `1.0.0` đã publish mà phát hiện lỗi:**
+**If `1.0.0` has already been published and a bug is discovered:**
 
-- Không đổi nội dung JAR rồi cố upload lại cùng GAV khi policy cấm redeploy.
-- Phát hành **version mới** (`1.0.1` hoặc version phù hợp release policy) và liên kết changelog.
-- Nếu lỗi nghiêm trọng về an ninh, dùng quy trình deprecate/quarantine/revoke artifacts của repository manager và thông báo consumers.
-- Nếu repository manager có promotion/staging, xác định artifact đã thật sự release hay vẫn còn trong staging trước khi xử lý.
-- Đảm bảo tag/commit/build provenance xác định được source của từng release.
+- Do not alter the JAR contents and try to re-upload under the same GAV when policy forbids redeploys.
+- Publish a **new version** (`1.0.1` or a version fitting release policy) and link the changelog.
+- For critical security flaws, use the repository manager's deprecate/quarantine/revoke artifact procedures and notify consumers.
+- If the repository manager supports promotion/staging, verify whether the artifact is truly released or still in staging before acting.
+- Ensure tags/commits/build provenance identify the source of each release.
 
-Snapshot không nên bị coi là bản release immutable; release cũng không nên được dùng như snapshot viết lại nhiều lần.
+Snapshots should not be treated as immutable releases; releases should not be used like snapshots rewritten multiple times.
 
-## 22. Cách kiểm tra repository đã nhận đúng artifact
+## 22. How to verify the repository received the right artifact
 
-Sau deploy được **ủy quyền và xác nhận thành công**, kiểm tra:
+After an **authorized and confirmed successful** deploy, check:
 
-1. **GAV đúng**: groupId/artifactId/version/classifier/packaging đúng với release record.
-2. **Destination đúng**: hosted releases hoặc hosted snapshots, không phải proxy/group read-only.
-3. **Các file đủ**: main JAR/WAR, POM, attached sources/javadoc/distribution nếu có; repository metadata nhất quán.
-4. **Bytes đúng**: so checksum SHA-256 của file local và artifact tải lại (khi backend hỗ trợ), hoặc dùng digest/provenance của pipeline.
-5. **Download thử như consumer**: từ một environment được phép, giải quyết artifact với GAV và repository được tổ chức cấu hình; tránh dùng file trong `.m2` cũ để kiểm chứng.
-6. **Quyền truy cập**: nhóm tiêu thụ hợp lệ đọc được artifact, tài khoản upload không có quyền xóa/overwrite quá phạm vi.
-7. **Chính sách**: release signing, license/SBOM, vulnerabilities, retention và audit log theo yêu cầu của tổ chức.
+1. **Right GAV**: `groupId`/`artifactId`/`version`/`classifier`/`packaging` match the release record.
+2. **Right destination**: hosted releases or hosted snapshots, not read-only proxy/group.
+3. **Complete files**: main JAR/WAR, POM, attached sources/javadoc/distribution if applicable; consistent repository metadata.
+4. **Exact bytes**: compare SHA-256 checksums of the local file and the re-downloaded artifact (when supported by backend), or use pipeline digest/provenance.
+5. **Test download as a consumer**: from an authorized environment, resolve the artifact by GAV and organization-configured repository; avoid relying on old files in `.m2` to verify.
+6. **Access permissions**: authorized consumer groups can read the artifact; the upload account does not have overly broad delete/overwrite permissions.
+7. **Policy**: release signing, license/SBOM, vulnerabilities, retention, and audit logs per organization requirements.
 
-### Tính checksum
+### Computing checksums
 
 **Linux/macOS:**
 
@@ -856,36 +856,36 @@ shasum -a 256 target/release-target-demo-1.0.0-SNAPSHOT.jar
 Get-FileHash target\release-target-demo-1.0.0-SNAPSHOT.jar -Algorithm SHA256
 ~~~
 
-Hash thực tế **không thể dự đoán từ bài viết**: nó phụ thuộc vào bytes của artifact tạo ở mỗi môi trường. Một số build có timestamps hoặc metadata không reproducible. Không coi hai SHA khác nhau là cùng artifact chỉ vì tên GAV giống nhau.
+The actual hash **cannot be predicted from an article**: it depends on the bytes of the artifact produced in each environment. Some builds include non-reproducible timestamps or metadata. Do not assume two different SHAs represent the same artifact just because the GAV name matches.
 
-**Kiểm tra tải lại** phải dùng đúng repository/credential được phép và tránh thay đổi local cache làm che lỗi. Một cách mạnh là dùng local Maven repository tạm trong consumer smoke test để chắc chắn artifact đến từ remote.
+**Re-download verification** must use the proper authorized repository/credentials and avoid letting an existing local cache hide errors. A strong technique is using a temporary local Maven repository in a consumer smoke test to ensure the artifact comes from remote.
 
-## 23. Phân biệt thiếu cấu hình, thiếu quyền và sai endpoint
+## 23. Distinguishing missing config, missing permissions, and wrong endpoints
 
-| Triệu chứng | Nguyên nhân có thể | Hành động kiểm tra |
+| Symptom | Possible cause | Verification action |
 | --- | --- | --- |
-| Maven báo thiếu deployment repository | Không có distributionManagement hợp lệ hoặc `altDeploymentRepository`. | Kiểm tra effective POM và deploy plugin config. |
-| HTTP `401 Unauthorized` | Thiếu token, sai server ID hoặc credential không hợp lệ. | So `<id>` và settings `<server><id>`, secret injection, token validity. |
-| HTTP `403 Forbidden` | Account không có quyền upload hoặc policy server từ chối. | Kiểm tra role/permission ở repository manager. |
-| HTTP `404 Not Found` | Repository path sai, server không có endpoint được yêu cầu. | Xác minh URL hosted repo với admin. |
-| HTTP `405 Method Not Allowed` | Endpoint không hỗ trợ upload, thường nhầm URL đọc/group/proxy. | Dùng đúng deploy URL, không tự đổi HTTP method. |
-| HTTP `409 Conflict` | Release version đã tồn tại, snapshot/release policy hoặc metadata conflict. | Kiểm tra immutable release và version target. |
-| HTTP `413 Payload Too Large` | Giới hạn upload của proxy/server. | Kiểm tra max upload, artifact size, network policy. |
-| `PKIX path building failed` | Certificate chain/truststore có vấn đề. | Xác minh CA/truststore, không tắt TLS verification. |
-| `Connection refused` / timeout | Host/port/network/proxy/VPN sai hoặc outage. | Xem DNS/TLS/network giữa CI runner và repository. |
-| `No connector available` | Protocol không có Wagon/provider tương thích. | Kiểm tra URL scheme, plugin/transport configuration. |
-| Snapshot bị gửi vào releases | Version/override hoặc repository config sai. | Xem project version và cả hai deployment URLs. |
-| Local install OK nhưng deploy fail | Local `.m2` khác remote target và cần auth/policy. | Đừng dùng `install` làm bằng chứng remote deploy. |
-| Artifact deploy rồi nhưng consumer không tải | Repository consumer config, credential hoặc metadata/cache khác. | Kiểm tra download repo và GAV từ consumer sạch. |
-| Some modules missing | Partial multi-module deploy hoặc failed attachment packaging. | Kiểm tra từng module, deployAtEnd/staging và logs. |
+| Maven reports missing deployment repository | No valid `distributionManagement` or `altDeploymentRepository`. | Check effective POM and deploy plugin config. |
+| HTTP `401 Unauthorized` | Missing token, wrong server ID, or invalid credentials. | Compare `<id>` and settings `<server><id>`, secret injection, token validity. |
+| HTTP `403 Forbidden` | Account lacks upload permission or server policy rejects it. | Check role/permissions in the repository manager. |
+| HTTP `404 Not Found` | Wrong repository path; server lacks requested endpoint. | Verify hosted repo URL with admin. |
+| HTTP `405 Method Not Allowed` | Endpoint does not support upload, often confused with read/group/proxy URL. | Use the exact deploy URL; do not alter HTTP methods manually. |
+| HTTP `409 Conflict` | Release version already exists, snapshot/release policy, or metadata conflict. | Check immutable release rules and target version. |
+| HTTP `413 Payload Too Large` | Proxy/server upload limit exceeded. | Check max upload limits, artifact size, network policy. |
+| `PKIX path building failed` | Certificate chain/truststore issue. | Verify CA/truststore; do not disable TLS verification. |
+| `Connection refused` / timeout | Wrong host/port/network/proxy/VPN or outage. | Check DNS/TLS/network between CI runner and repository. |
+| `No connector available` | Protocol lacks a compatible Wagon/provider. | Check URL scheme and plugin/transport configuration. |
+| Snapshot sent to releases | Wrong version/override or repository config. | Inspect project version and both deployment URLs. |
+| Local `install` OK but `deploy` fails | Local `.m2` differs from remote target and requires auth/policy. | Do not use `install` as proof of remote deploy. |
+| Artifact deployed yet consumer cannot download | Different consumer repo config, credentials, or metadata/cache. | Check download repo and GAV from a clean consumer. |
+| Some modules missing | Partial multi-module deploy or failed attachment packaging. | Check each module, `deployAtEnd`/staging, and logs. |
 
-**Lỗi 401 khác 403; 404 không luôn do artifact không tồn tại; 409 không luôn do network.** Xem HTTP response và policy của đúng repository manager trước khi thử lại.
+**401 differs from 403; 404 is not always a missing artifact; 409 is not always a network error.** Inspect the HTTP response and the specific repository manager's policy before retrying.
 
-**Không retry vô điều kiện** đối với `409` release conflict hoặc một deploy timeout mơ hồ: có thể artifact **đã được ghi** dù client không nhận được response. Xác minh remote state trước khi quyết định có cần deploy lại, đặc biệt với release immutable.
+**Do not unconditionally retry** on a `409` release conflict or an ambiguous deploy timeout: the artifact **may already have been written** even though the client did not receive a response. Verify remote state before deciding whether to deploy again, especially with immutable releases.
 
-## 24. `deploy:deploy-file` là trường hợp đặc biệt
+## 24. `deploy:deploy-file` as a special case
 
-Thông thường `mvn deploy` xuất bản artifacts của **project hiện tại** đã được Maven build. Nhưng đôi khi cần công bố một JAR bên thứ ba hoặc file do công cụ khác tạo. Deploy Plugin có goal **`deploy:deploy-file`** cho trường hợp đó, ví dụ khi được **cho phép** và đã chuẩn bị artifact hợp pháp:
+Normally `mvn deploy` publishes artifacts of the **current project** built by Maven. Occasionally, however, you need to publish a third-party JAR or a file created by another tool. The Deploy Plugin provides the **`deploy:deploy-file`** goal for that case, e.g., when **authorized** and the artifact is properly vetted:
 
 ~~~bash
 mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
@@ -898,36 +898,36 @@ mvn org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file \
     -Durl=https://repo.example.invalid/repository/maven-releases/
 ~~~
 
-**Đây là lệnh minh họa**, không thể chạy khi chưa có JAR thật và URL `.invalid`; chỉ dùng trong môi trường đã được phép. Cú pháp shell Bash dùng `\` để xuống dòng; trên PowerShell nên viết lệnh trên **một dòng** hoặc sử dụng cú pháp tiếp dòng PowerShell riêng.
+**This is an illustrative command**, and cannot run without a real JAR and with an `.invalid` URL; use only in authorized environments. Bash shell syntax uses `\` for line continuation; on PowerShell, write the command on **a single line** or use PowerShell's own line-continuation syntax.
 
-Khác biệt:
+Differences:
 
-- `deploy:deploy-file` nhận đường dẫn file/GAV và repositoryId/url bằng parameters riêng; không phải cách phát hành chuẩn của một project có POM/attached artifacts đầy đủ.
-- Có thể dùng `-DpomFile` nếu có POM đã được kiểm chứng, hoặc generate POM tùy cấu hình goal; cần đảm bảo dependency metadata đúng.
-- Không upload một JAR bất kỳ như artifact nội bộ nếu license/provenance/authorization chưa rõ.
-- Không dùng `deploy-file` để “bù” cho việc project build thiếu main artifact/classifier do cấu hình sai; hãy sửa build packaging trước.
+- `deploy:deploy-file` takes the file path/GAV and `repositoryId`/`url` via separate parameters; it is not the standard way to release a project that has a full POM and attached artifacts.
+- You can pass `-DpomFile` if a verified POM exists, or generate a POM depending on goal options; ensure dependency metadata is accurate.
+- Do not upload an arbitrary JAR as an internal artifact if its license/provenance/authorization is unclear.
+- Do not use `deploy-file` to “patch over” a project build missing its main artifact/classifier due to misconfiguration; fix the build packaging first.
 
-Với một Maven project bình thường, **ưu tiên `mvn deploy` trong lifecycle đã kiểm thử**.
+For a normal Maven project, **prefer `mvn deploy` in a tested lifecycle**.
 
-## 25. `maven.deploy.skip`: bỏ qua upload có nghĩa gì?
+## 25. `maven.deploy.skip`: what does skipping upload mean?
 
-Deploy Plugin 3.x có parameter **`maven.deploy.skip`**, với giá trị tùy phiên bản như `true`, `releases`, `snapshots` hoặc `false`.
+Deploy Plugin 3.x has the **`maven.deploy.skip`** parameter, accepting values depending on version such as `true`, `releases`, `snapshots`, or `false`.
 
-Ví dụ nếu mục tiêu chỉ là xác minh default lifecycle đến phase `deploy` nhưng **chủ đích không upload**:
+For instance, if the goal is only to verify the default lifecycle up to the `deploy` phase while **intentionally not uploading**:
 
 ~~~bash
 mvn -B -ntp deploy -Dmaven.deploy.skip=true
 ~~~
 
-Lệnh có thể chạy nhiều phase như compile/test/package/install, **nhưng goal deploy bỏ upload**; vì vậy **không chứng minh remote repository đã nhận artifact**.
+The command can run multiple phases such as compile/test/package/install, **but the deploy goal skips uploading**; therefore, **it does not prove the remote repository received the artifact**.
 
-Trong bài học, lệnh `mvn clean verify` còn rõ ràng hơn nếu không muốn xuất bản. Đừng bật skip trong CI release rồi coi `BUILD SUCCESS` là deploy thành công.
+In this lesson, `mvn clean verify` is even clearer when you do not want to publish. Never enable skip in a release CI job and treat `BUILD SUCCESS` as a successful deploy.
 
-Nếu một parent/profile đã đặt skip, hãy kiểm tra effective POM và logs — một build xanh có thể do deploy goal bị bỏ qua.
+If a parent/profile sets skip, inspect the effective POM and logs—a green build might mean the deploy goal was skipped.
 
-## 26. Không phải tất cả artifacts đều được publish như một JAR duy nhất
+## 26. Not all artifacts are published as a single JAR
 
-Maven có khái niệm **main artifact** và **attached artifacts**. Một project có thể tạo:
+Maven distinguishes **main artifacts** and **attached artifacts**. A project may produce:
 
 ~~~text
 product-2.0.0.jar
@@ -938,72 +938,72 @@ product-2.0.0-all.jar
 product-2.0.0-dist.zip
 ~~~
 
-Tùy plugin settings, không phải file nào trong thư mục `target/` cũng **được attached vào project**. Để Deploy Plugin gửi đúng tất cả:
+Depending on plugin settings, not every file in `target/` is **attached to the project**. For the Deploy Plugin to send all of them properly:
 
-- Maven Source Plugin có thể attach sources JAR.
-- Maven Javadoc Plugin có thể attach Javadoc JAR.
-- Maven Shade Plugin có thể attach shaded JAR dưới classifier như `all`.
-- Maven Assembly Plugin có thể attach distribution artifact dưới classifier như `dist`.
-- Những outputs phải được tạo trước phase deploy, và kiểm tra classifier/type trong repository.
+- Maven Source Plugin can attach the sources JAR.
+- Maven Javadoc Plugin can attach the Javadoc JAR.
+- Maven Shade Plugin can attach a shaded JAR under a classifier such as `all`.
+- Maven Assembly Plugin can attach a distribution artifact under a classifier such as `dist`.
+- Those outputs must be created before the `deploy` phase, and classifier/type verified in the repository.
 
-**Phải phân biệt** `product-2.0.0.jar` (main artifact) với `product-2.0.0-all.jar` (attached shaded variant) và ZIP (distribution). Nếu CI chỉ scan/upload `target/*.jar` bằng shell, có thể lẫn JAR chưa được quản lý Maven metadata hoặc bỏ POM/attached artifacts.
+**Distinguish** `product-2.0.0.jar` (main artifact) from `product-2.0.0-all.jar` (attached shaded variant) and the ZIP (distribution). If CI simply scans/uploads `target/*.jar` via shell, it may mix in JARs not managed by Maven metadata or omit POM/attached artifacts.
 
-Một release tốt công bố **đúng GAV, classifier và type** mà consumer cần, không chỉ là một file JAR bất kỳ.
+A proper release publishes the **exact GAV, classifier, and type** that consumers need, not just any JAR file.
 
-## 27. Dữ liệu nào không nên đưa vào repository?
+## 27. What data should not go into a repository?
 
-Artifact upload là hành động **chia sẻ lâu dài**, kể cả khi repository là “internal”:
+Uploading an artifact is a **long-term sharing** action, even when the repository is “internal”:
 
-- Không nhúng `.env`, API keys, private keys, database password, personal data hoặc credentials vào JAR/ZIP.
-- Không publish test fixtures chứa thông tin nhạy cảm hoặc logs/dumps từ CI.
-- Kiểm tra `src/main/resources`, resource filtering và assembly descriptors trước phát hành.
-- Chạy secret scanning, license/SBOM và vulnerability checks theo policy trước deploy.
-- Tránh publish artifact có manifest chứa token/URL tạm nếu không cần.
-- Dùng reproducible build settings khi tổ chức yêu cầu; xác minh checksum/provenance sau deploy.
-- Với các artifact dùng nhiều teams, lưu changelog, release notes và compatibility constraints.
+- Never embed `.env`, API keys, private keys, database passwords, personal data, or credentials in a JAR/ZIP.
+- Do not publish test fixtures containing sensitive data or CI logs/dumps.
+- Inspect `src/main/resources`, resource filtering, and assembly descriptors before release.
+- Run secret scanning, license/SBOM, and vulnerability checks per policy before deploy.
+- Avoid publishing artifacts whose manifests contain temporary tokens/URLs unnecessarily.
+- Use reproducible build settings when required by the organization; verify checksums/provenance after deploy.
+- For artifacts used by multiple teams, maintain changelogs, release notes, and compatibility constraints.
 
-**Không dùng repository như một thư mục backup tùy tiện**. Repository manager quản lý metadata, access control, retention và chính sách version; chép file trực tiếp vào storage backend mà bỏ qua API của repository manager có thể phá metadata.
+**Do not use a repository like an arbitrary backup directory.** Repository managers handle metadata, access control, retention, and version policies; copying files directly into the storage backend bypassing the repository manager's API can corrupt metadata.
 
-## 28. Khi nào staging/promotion phù hợp hơn direct deploy?
+## 28. When is staging/promotion better than direct deploy?
 
-Với dự án quan trọng, `mvn deploy` trực tiếp tới immutable release repository có thể quá sớm. Một workflow chuyên nghiệp thường là:
+For critical projects, `mvn deploy` directly to an immutable release repository may be premature. A professional workflow is typically:
 
 ~~~text
-1. Build từ protected tag/commit
-2. Verify/test trên source đã chốt
-3. Scan, sign, attach sources/Javadoc/SBOM nếu cần
-4. Upload vào repository staging hoặc release candidate area
-5. Đối chiếu toàn bộ artifacts và POM metadata
-6. Approval/close stage theo repository manager
-7. Promote/release để consumers nhìn thấy bản chính thức
-8. Xác minh download, checksum và audit trail
+1. Build from a protected tag/commit
+2. Verify/test on locked source
+3. Scan, sign, attach sources/Javadoc/SBOM if needed
+4. Upload to a staging repository or release candidate area
+5. Reconcile all artifacts and POM metadata
+6. Approve/close the stage per repository manager
+7. Promote/release so consumers see the official version
+8. Verify download, checksum, and audit trail
 ~~~
 
-**Staging/promote là khả năng của repository manager hoặc release tooling**, không tự được cung cấp chỉ bằng `<distributionManagement>` hay `deployAtEnd=true`. Cần chọn API/workflow đúng nhà cung cấp và kiểm soát rollback.
+**Staging/promoting is a capability of the repository manager or release tooling**, not automatically provided by `<distributionManagement>` or `deployAtEnd=true` alone. Choose the API/workflow appropriate to the vendor and control rollbacks.
 
-Nếu không có staging, có thể dùng một hosted release repository chỉ cho publishing qua CI protected job, nhưng vẫn cần **kiểm tra trước khi deploy** vì nhiều release repositories không cho ghi đè sau này.
+If staging is unavailable, you can use a hosted release repository restricted to publishing via protected CI jobs, yet **pre-deploy checks** remain essential because many release repositories disallow overwriting afterward.
 
-## 29. Kiểm thử cấu hình trước khi có quyền deploy thật
+## 29. Testing configuration before having real deploy permissions
 
-Nhiều lỗi có thể phát hiện **không cần credentials và không ghi remote**.
+Many errors can be caught **without credentials and without writing remotely**.
 
-### Kiểm tra POM model
+### Checking the POM model
 
 ~~~bash
 mvn -B -ntp validate
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Đọc `project.version`, `distributionManagement.repository` và `snapshotRepository`. Nếu dùng parent/profile, kiểm tra đúng effective configuration thay vì chỉ một file root POM.
+Read `project.version`, `distributionManagement.repository`, and `snapshotRepository`. If using a parent/profile, inspect the effective configuration rather than only a single root POM file.
 
-### Kiểm tra build và artifact
+### Checking the build and artifact
 
 ~~~bash
 mvn -B -ntp clean verify
 jar tf target/release-target-demo-1.0.0-SNAPSHOT.jar
 ~~~
 
-`jar tf` chỉ kiểm tra archive entries, không thay runtime smoke test. Với demo:
+`jar tf` only inspects archive entries; it does not replace a runtime smoke test. For the demo:
 
 ~~~bash
 java -cp target/classes vn.example.deploy.ReleaseApp
@@ -1015,64 +1015,64 @@ Stdout:
 RELEASE DEMO: READY
 ~~~
 
-### Kiểm tra upload không ra mạng
+### Testing upload without touching the network
 
-Dùng **local override** đã mô tả ở mục 10, rồi đọc tree của `target/lab-repository`. Điều đó xác minh Deploy Plugin có thể xây Maven repository layout và metadata bằng file transport trong môi trường demo.
+Use the **local override** described in section 10, then inspect the `target/lab-repository` tree. That verifies the Deploy Plugin can build a Maven repository layout and metadata via file transport in the demo environment.
 
-**Local test không chứng minh server thật sẽ nhận artifact.** Authentication, TLS, permissions, content policy, quota, staging và proxy routing vẫn cần test trong môi trường release được phép.
+**A local test does not prove a real server will accept the artifact.** Authentication, TLS, permissions, content policy, quota, staging, and proxy routing still need testing in an authorized release environment.
 
-## 30. Kiểm tra version và đích để tránh phát hành nhầm
+## 30. Checking version and destination to avoid accidental releases
 
-Checklist trước khi chạy remote `mvn deploy`:
+Checklist before running remote `mvn deploy`:
 
-1. **`mvn --version`** có Maven/JDK phù hợp.
-2. `git status --short` không có thay đổi chưa được duyệt.
-3. GAV và project version khớp tag/release plan.
-4. Version là release/snapshot đúng ý định.
-5. `distributionManagement.repository` và `snapshotRepository` có IDs/URLs chính xác.
-6. Đích là **hosted write repository**, không phải group/proxy read-only.
-7. `settings.xml` server IDs khớp và token có quyền tối thiểu.
-8. Không đưa secret vào POM, CLI URL hoặc source.
-9. Các flags `altDeploymentRepository`, `altReleaseDeploymentRepository`, `altSnapshotDeploymentRepository` (nếu có) là các targets đã được duyệt.
-10. CI không cấp secrets cho PR chưa được tin cậy.
-11. `mvn clean verify` đã pass cùng source/commit.
-12. Artifact main và attachments cần publish đã được tạo.
-13. License/SBOM/secret/security checks phù hợp đã pass.
-14. Release repository policy cho phép GAV này (không trùng immutable release).
-15. Multi-module publication đã đánh giá partial failure; nếu dùng `deployAtEnd` hiểu rằng nó **không atomic**.
-16. Có audit trail, khả năng đối chiếu file hash và quy trình rollback/quarantine.
-17. Khi upload timeout, biết cách kiểm tra remote state trước khi retry.
-18. Chỉ chạy remote deploy sau quyền/phê duyệt chính thức.
+1. **`mvn --version`** shows the right Maven/JDK.
+2. `git status --short` shows no unapproved changes.
+3. GAV and project version match the tag/release plan.
+4. Version is intentionally release or snapshot.
+5. `distributionManagement.repository` and `snapshotRepository` have accurate IDs/URLs.
+6. The target is a **hosted write repository**, not a read-only group/proxy.
+7. `settings.xml` server IDs match and the token has least privilege.
+8. No secrets in POM, CLI URL, or source.
+9. Any `altDeploymentRepository`, `altReleaseDeploymentRepository`, `altSnapshotDeploymentRepository` flags (if used) point to approved targets.
+10. CI does not issue secrets to untrusted PRs.
+11. `mvn clean verify` passed on the same source/commit.
+12. Main artifact and required attachments to publish have been produced.
+13. Applicable license/SBOM/secret/security checks passed.
+14. Release repository policy allows this GAV (no collision with an immutable release).
+15. Multi-module publication has evaluated partial failure; if using `deployAtEnd`, understand it is **not atomic**.
+16. Audit trail, file hash comparison capability, and rollback/quarantine procedures are in place.
+17. On upload timeout, know how to inspect remote state before retrying.
+18. Only run remote deploy after official authorization/approval.
 
-## 31. Bài tập tự luyện
+## 31. Self-practice exercises
 
-**Bài 1 — Phân biệt lifecycle.** Chạy `mvn clean verify`, `mvn install` trên demo. Giải thích file nào ở `target`, file nào ở local repo, vì sao không có remote publication.
+**Exercise 1 — Distinguishing lifecycle phases.** Run `mvn clean verify` and `mvn install` on the demo. Explain which files are in `target`, which are in the local repo, and why no remote publication occurred.
 
-**Bài 2 — Snapshot target.** Đọc root POM, chỉ ra `company-snapshots` ID/URL. Nếu version vẫn là `1.0.0-SNAPSHOT`, Maven sẽ chọn entry nào khi không có override?
+**Exercise 2 — Snapshot target.** Read the root POM and point out the `company-snapshots` ID/URL. While the version remains `1.0.0-SNAPSHOT`, which entry will Maven choose when no override is present?
 
-**Bài 3 — Deploy local.** Thực thi lệnh `-DaltDeploymentRepository=local-lab::file:./target/lab-repository` trên project demo. Liệt kê file trong local repository và tìm đường dẫn GAV.
+**Exercise 3 — Local deploy.** Execute `-DaltDeploymentRepository=local-lab::file:./target/lab-repository` on the demo project. List files in the local repository and locate the GAV path.
 
-**Bài 4 — Release path.** Trong bản sao demo, đổi project version từ `1.0.0-SNAPSHOT` thành `1.0.0`, deploy lại vào local file repository. So đường dẫn và filenames; vì sao release thường không timestamp kiểu snapshot?
+**Exercise 4 — Release path.** In a copy of the demo, change the project version from `1.0.0-SNAPSHOT` to `1.0.0`, and deploy again to the local file repository. Compare paths and filenames; why do releases normally not use snapshot-style timestamps?
 
-**Bài 5 — ID và credentials.** Trên giấy, viết một `settings.xml` có `<server><id>company-snapshots</id>...` nhận credentials từ environment. Giải thích vì sao `name` không match auth và không nên commit password.
+**Exercise 5 — ID and credentials.** On paper, write a `settings.xml` with `<server><id>company-snapshots</id>...` receiving credentials from the environment. Explain why `name` does not match auth and why passwords should not be committed.
 
-**Bài 6 — Đọc vs ghi.** So một URL dưới `<repositories>` với `<distributionManagement>`. Vì sao download mirror không tự quyết định đích deploy?
+**Exercise 6 — Read vs. write.** Compare a URL under `<repositories>` with `<distributionManagement>`. Why doesn't a download mirror automatically determine the deploy destination?
 
-**Bài 7 — Site vs artifact.** Thiết kế thêm `<distributionManagement><site>` nhưng không chạy `site-deploy`. Giải thích tại sao nó không sửa lỗi `mvn deploy` của JAR.
+**Exercise 7 — Site vs. artifact.** Design an addition of `<distributionManagement><site>` without running `site-deploy`. Explain why it does not fix a JAR's `mvn deploy` error.
 
-**Bài 8 — CI protection.** Lập pipeline: PR chỉ `verify`; release tag có approval mới cấp deploy token. Nêu rủi ro nếu PR được sửa `distributionManagement` URL trong khi chạy cùng token.
+**Exercise 8 — CI protection.** Outline a pipeline: PRs only run `verify`; release tags require approval before receiving a deploy token. State the risk if a PR is allowed to modify the `distributionManagement` URL while running with that token.
 
-**Bài 9 — Multi-module.** Thiết kế parent và hai JAR modules cùng kế thừa distributionManagement. Nếu bật deployAtEnd, hãy mô tả trường hợp upload module đầu thành công nhưng upload module sau thất bại; làm sao stage/promote để giảm rủi ro?
+**Exercise 9 — Multi-module.** Design a parent and two JAR modules inheriting `distributionManagement`. If `deployAtEnd` is enabled, describe a scenario where uploading the first module succeeds while uploading a later module fails; how do staging/promotion mitigate this risk?
 
-**Bài 10 — Troubleshooting.** Dùng bảng lỗi ở mục 23 để phân loại `401`, `403`, `405`, `409`, TLS error, missing URL và stale snapshot. Đề xuất bước chẩn đoán an toàn cho từng lỗi, tránh retry overwrite mù.
+**Exercise 10 — Troubleshooting.** Use the error table in section 23 to classify `401`, `403`, `405`, `409`, TLS error, missing URL, and stale snapshot. Propose safe diagnostic steps for each error, avoiding blind overwrite retries.
 
-### Tổng kết
+### Summary
 
-**`distributionManagement` là cấu hình của Maven để biết artifact do project tạo sẽ được phân phối đến đâu.** `<repository>` thường nhận release, `<snapshotRepository>` nhận snapshot; nếu không có snapshotRepository, Maven có thể dùng repository làm fallback. `id` phục vụ định danh và tra credentials trong `settings.xml`, `url` chỉ ra nơi upload, còn `name` là nhãn. Đây **không phải** `<repositories>` hay settings mirrors dùng để **tải dependency**.
+**`distributionManagement` is Maven's configuration specifying where artifacts produced by a project are distributed.** `<repository>` normally receives releases and `<snapshotRepository>` receives snapshots; if `snapshotRepository` is absent, Maven may fall back to `repository`. `id` serves identification and credential lookup in `settings.xml`, `url` specifies where to upload, and `name` is a label. This is **not** `<repositories>` or settings mirrors used for **downloading dependencies**.
 
-`mvn install` chỉ lưu artifact vào local repository; `mvn deploy` đi qua default lifecycle đến bước có thể **ghi lên repository được cấu hình**. Maven Deploy Plugin 3.x hỗ trợ các alternative targets dạng **`id::url`** để thử local file repository hoặc chọn đúng môi trường đã được phép. Với release thực tế, cần kiểm tra GAV, repo type, credentials, checksums, attachments, policy và bảo vệ CI; `deployAtEnd` không biến multi-module deploy thành giao dịch nguyên tử.
+`mvn install` only saves artifacts to the local repository; `mvn deploy` progresses through the default lifecycle to a step that can **write to the configured repository**. Maven Deploy Plugin 3.x supports alternative targets of the form **`id::url`** to test a local file repository or target an authorized environment. For real releases, verify GAV, repo type, credentials, checksums, attachments, policies, and CI protections; `deployAtEnd` does not turn multi-module deploy into an atomic transaction.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — POM Reference: Distribution Management](https://maven.apache.org/pom.html#distribution-management)
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)

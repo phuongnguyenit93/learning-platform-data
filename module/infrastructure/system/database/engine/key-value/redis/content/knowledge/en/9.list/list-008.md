@@ -1,40 +1,40 @@
-# Độ phức tạp truy cập theo vị trí và dữ liệu lớn trong Redis List
+# Positional Access Complexity and Large Data in Redis List
 
-## 1. Tại sao List dài có thể chậm dù Redis rất nhanh?
+## 1. Why Can a Long List Be Slow Even Though Redis Is Fast?
 
-Redis là hệ thống dữ liệu khóa–giá trị hỗ trợ String, Hash, Set, Sorted Set, Streams và List, thường được dùng cho cache, hàng đợi đơn giản, dữ liệu phiên và các cấu trúc có thời hạn TTL. Redis **List** là một dãy phần tử có thứ tự, có thể chứa các chuỗi byte và cho phép thêm hoặc lấy ở **hai đầu** rất hiệu quả. Nhưng List không phải mảng cho phép truy cập ngẫu nhiên mọi vị trí với cùng chi phí.
+Redis is a key–value data store supporting String, Hash, Set, Sorted Set, Streams, and List, commonly used for caching, simple queues, session data, and structures with TTL expiration. A Redis **List** is an ordered sequence of elements that can hold byte strings and supports very efficient insertions or removals at **both ends**. However, a List is not an array offering equal-cost random access at every position.
 
-Ví dụ, hai lệnh sau đều trả về một phần tử nhưng có chi phí khác nhau khi List dài:
+For example, the two commands below each return a single element, yet have very different costs when the List is long:
 
 ```redis
 LINDEX activity:42 0
 LINDEX activity:42 500000
 ```
 
-Lệnh đầu đọc phần tử ở đầu List; lệnh sau phải định vị phần tử rất xa đầu (hoặc cuối). Khi dữ liệu tăng từ vài chục lên hàng triệu phần tử, thao tác theo vị trí giữa danh sách có thể trở thành nguyên nhân gây độ trễ. Lệnh `LRANGE key 0 -1` còn nguy hiểm ở khía cạnh khác: nó yêu cầu **trả toàn bộ nội dung** qua mạng.
+The first reads the element at the head of the List; the second must locate an element very far from the head (or tail). As data grows from dozens to millions of elements, operations targeting mid-list positions can become a source of latency. The command `LRANGE key 0 -1` is dangerous in another way: it asks Redis to **return the entire contents** over the network.
 
-Bài học tập trung vào cách Redis tổ chức List, độ phức tạp theo vị trí, hiệu quả của thao tác hai đầu, chi phí truy cập khối dữ liệu lớn và các quyết định thiết kế để ứng dụng Java dùng Redis ổn định.
+This lesson focuses on how Redis organizes Lists, positional complexity, the efficiency of double-ended operations, the cost of accessing large datasets, and design choices so Java applications use Redis reliably.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt chi phí `O(1)` gần hai đầu với `O(N)` khi truy cập sâu trong List.
-- Giải thích các độ phức tạp quan trọng của `LINDEX`, `LSET`, `LRANGE`, `LINSERT`, `LREM`, `LTRIM` và lệnh thêm/lấy phần tử.
-- Hiểu cấu trúc `quicklist` và các cụm phần tử `listpack` trong Redis hiện đại.
-- Tránh chuyển List rất lớn thành một kết quả khổng lồ qua mạng hoặc thực hiện thao tác quét tuyến tính trên đường xử lý nóng.
-- Biết khi nào nên chuyển mô hình sang Sorted Set, Streams, Hash hoặc chia dữ liệu theo nhiều khóa.
+- Distinguish `O(1)` cost near both ends from `O(N)` cost when accessing deep inside a List.
+- Explain key complexities of `LINDEX`, `LSET`, `LRANGE`, `LINSERT`, `LREM`, `LTRIM`, and push/pop commands.
+- Understand `quicklist` and packed `listpack` nodes in modern Redis.
+- Avoid turning a huge List into a massive network reply or running linear scans on hot paths.
+- Know when to switch models to Sorted Set, Streams, Hash, or partitioning data across multiple keys.
 
-## 2. List được đánh chỉ số như thế nào?
+## 2. How Are Lists Indexed?
 
-Trong Redis List, phần tử được sắp theo thứ tự từ **trái (head)** sang **phải (tail)**. Chỉ số bắt đầu từ `0`; chỉ số âm đếm ngược từ phía cuối.
+In a Redis List, elements are arranged from **left (head)** to **right (tail)**. Indexing starts at `0`; negative indices count backward from the end.
 
 ```text
                          LEFT (head)               RIGHT (tail)
 Redis List:               [ A ][ B ][ C ][ D ][ E ]
-Chỉ số từ trái:              0    1    2    3    4
-Chỉ số âm từ phải:          -5   -4   -3   -2   -1
+Index from left:             0    1    2    3    4
+Negative index from right:  -5   -4   -3   -2   -1
 ```
 
-Ví dụ tự thực hành trên Redis thử nghiệm:
+Hands-on example on a test Redis instance:
 
 ```redis
 RPUSH lab:list:position A B C D E
@@ -45,18 +45,18 @@ LINDEX lab:list:position 2
 LRANGE lab:list:position 1 3
 ```
 
-Kết quả dự kiến: `LLEN` trả `5`; `LINDEX 0` trả `A`, `LINDEX -1` trả `E`, `LINDEX 2` trả `C`; `LRANGE 1 3` trả `B C D`. Khoảng của `LRANGE` **bao gồm cả vị trí kết thúc**.
+Expected results: `LLEN` returns `5`; `LINDEX 0` returns `A`, `LINDEX -1` returns `E`, `LINDEX 2` returns `C`; `LRANGE 1 3` returns `B C D`. The `LRANGE` interval **includes the stop position**.
 
-Hai điểm thường gây nhầm:
+Two common sources of confusion:
 
-- `LPUSH key A B C` đẩy lần lượt từng phần tử về **đầu** nên thứ tự thu được là `C B A`. Ngược lại, `RPUSH key A B C` tạo thứ tự `A B C`.
-- `LINDEX` với chỉ số ngoài phạm vi trả `nil`; `LSET` với chỉ số ngoài phạm vi báo lỗi, bởi nó phải cập nhật một phần tử đang có.
+- `LPUSH key A B C` pushes each element sequentially onto the **head**, producing the order `C B A`. Conversely, `RPUSH key A B C` produces `A B C`.
+- `LINDEX` with an out-of-range index returns `nil`; `LSET` with an out-of-range index raises an error, because it must update an existing element.
 
-**Vị trí logic không phải địa chỉ mảng.** Redis phải xác định phần tử ở vị trí được yêu cầu bằng cách đi qua cấu trúc List; chi phí tùy vị trí và số phần tử.
+**Logical position is not an array address.** Redis must locate the requested position by traversing the List structure; cost depends on the position and number of elements.
 
-## 3. Cấu trúc nội bộ: `quicklist` và `listpack`
+## 3. Internal Structure: `quicklist` and `listpack`
 
-Trong các phiên bản Redis hiện đại, List thường được biểu diễn dưới dạng **quicklist**: một chuỗi nút liên kết hai chiều, mỗi nút chứa một nhóm phần tử được mã hóa gọn, thường bằng **listpack** (các bản cũ dùng ziplist). Vì vậy nó không tương đương với một mảng các phần tử có địa chỉ cố định.
+In modern Redis versions, Lists are typically represented internally as a **quicklist**: a doubly linked list of nodes, where each node contains a compactly encoded group of elements, usually via **listpack** (older versions used ziplist). Therefore, it is not equivalent to an array of fixed-address elements.
 
 ```text
 Redis key: activity:42
@@ -69,77 +69,77 @@ HEAD  [node 1] <--> [node 2] <--> [node 3]  TAIL
       listpack       listpack       listpack
       [A B C]        [D E F]        [G H I]
 
-Mỗi node quản lý một nhóm phần tử; kích thước nhóm
-phụ thuộc dữ liệu, phiên bản và cấu hình Redis.
+Each node manages a group of elements; group size
+depends on data, Redis version, and configuration.
 ```
 
-Cách tổ chức này tạo ra sự cân bằng:
+This organization creates a trade-off:
 
-- **Thêm/xóa ở hai đầu** thường chỉ liên quan đến nút đầu/cuối và một phần tử nằm gần mép nút, nhờ vậy rất hiệu quả.
-- **Truy cập theo vị trí** cần đi tới đúng nút rồi tìm phần tử trong nhóm; Redis có thể bắt đầu từ đầu gần vị trí hơn, nhưng không có bảng chỉ số mảng để đến trực tiếp giữa List.
-- **Đóng gói nhiều phần tử trong một node** giảm chi phí con trỏ và cấp phát cho dữ liệu nhỏ, đổi lại có thể phát sinh công việc di chuyển/giải mã phần tử.
+- **Adding/removing at both ends** usually touches only the head or tail node and an element at the edge of that node, making it very efficient.
+- **Positional access** requires walking to the right node and locating the element within the group; Redis can start from whichever end is closer, but there is no array index table to jump straight to the middle of the List.
+- **Packing multiple elements in one node** reduces pointer and allocation overhead for small items, at the expense of element shifting or decoding work.
 
-Kiểm tra trên Redis đang dùng:
+Check on your running Redis instance:
 
 ```redis
 TYPE lab:list:position
 OBJECT ENCODING lab:list:position
 ```
 
-`TYPE` trả `list` nếu khóa là List; `OBJECT ENCODING` trên Redis hỗ trợ quicklist thường trả `quicklist`. Đây là **mã hóa nội bộ**, có thể thay đổi theo phiên bản và không nên trở thành giả định nghiệp vụ trong Java.
+`TYPE` returns `list` if the key is a List; `OBJECT ENCODING` on Redis supporting quicklist typically returns `quicklist`. This is an **internal encoding** that can vary by version and should not become a business assumption in Java.
 
-### Cấu hình kích thước node và nén
+### Node size and compression configuration
 
-Trên các bản Redis hỗ trợ, người quản trị có thể quan sát:
+On supported Redis versions, administrators can inspect:
 
 ```redis
 CONFIG GET list-max-listpack-size
 CONFIG GET list-compress-depth
 ```
 
-`list-max-listpack-size` điều chỉnh mức đóng gói trong node: giá trị dương biểu thị giới hạn số phần tử, còn các giá trị âm được định nghĩa để biểu thị ngưỡng kích thước byte của node (ví dụ `-2` thường tương đương khoảng 8 KiB trong cấu hình hiện đại). `list-compress-depth` kiểm soát số lớp node ở hai đầu không bị nén khi bật nén node bên trong; `0` thường nghĩa là không nén. Giá trị mặc định và chi tiết mã hóa phụ thuộc phiên bản/deployment, vì vậy cần **đọc cấu hình thực tế**.
+`list-max-listpack-size` controls packing per node: positive values specify an element count limit, whereas negative values are defined to specify byte-size thresholds per node (for example, `-2` typically corresponds to roughly 8 KiB in modern defaults). `list-compress-depth` controls how many nodes at each end remain uncompressed when internal node compression is enabled; `0` usually disables compression. Defaults and encoding details depend on version and deployment, so **inspect the actual configuration**.
 
-Tăng mức đóng gói có thể giảm overhead nhưng cũng làm thay đổi chi phí sửa một node, truy cập theo vị trí hoặc giải nén. Đừng chỉnh các tham số chỉ dựa trên cảm giác rằng nhiều phần tử trong một node sẽ nhanh hơn; cần đo workload và độ trễ trước/sau.
+Increasing packing can reduce memory overhead while altering the cost of modifying a node, positional lookups, or decompression. Do not tune these parameters on a hunch that more items per node is always faster; measure workload and latency before and after.
 
-## 4. Bảng độ phức tạp các lệnh List
+## 4. List Command Complexity Table
 
-Ký hiệu: `N` là độ dài List hoặc số phần tử phải duyệt (tùy lệnh), `S` là quãng cần đi để đến phần tử bắt đầu, `M` là số phần tử được trả/xóa. Các biểu thức bên dưới phản ánh mô hình được Redis công bố và xu hướng thực hành; chi phí thực tế còn gồm kích thước value, băng thông, nén và cấp phát bộ nhớ.
+Notation: `N` is List length or elements traversed (depending on command), `S` is distance walked to the starting element, `M` is elements returned/removed. Expressions below reflect Redis's documented model and practical behavior; real cost also includes value sizes, bandwidth, compression, and memory allocation.
 
-| Lệnh | Độ phức tạp điển hình | Ý nghĩa khi List rất dài |
+| Command | Typical complexity | Implication when List is very long |
 | --- | --- | --- |
-| `LLEN key` | `O(1)` | Độ dài được theo dõi sẵn; không cần đếm từng phần tử. |
-| `LPUSH`, `RPUSH` một phần tử | `O(1)` | Thêm ở đầu/cuối; thêm `M` phần tử có chi phí tỷ lệ với `M`. |
-| `LPOP`, `RPOP` một phần tử | `O(1)` | Lấy/xóa ở đầu/cuối. Dạng có `count` phải xử lý số phần tử lấy ra. |
-| `LINDEX key index` | `O(N)` theo số phần tử cần đi tới vị trí | Đầu/cuối rất rẻ; giữa List dài có thể tốn công việc tuyến tính. |
-| `LSET key index value` | `O(N)` theo số phần tử phải đi tới | Cập nhật giữa List cần định vị trước; không giống gán vào mảng. |
-| `LRANGE key start stop` | `O(S+M)` | Tốn chi phí định vị ban đầu và trả `M` giá trị; `0 -1` trả toàn bộ List. |
-| `LTRIM key start stop` | `O(M)` với `M` là số phần tử bị loại bỏ | Giữ lại đoạn cần thiết, chi phí có thể lớn khi bỏ nhiều phần tử. |
-| `LINSERT key BEFORE/AFTER pivot value` | `O(N)` | Phải tìm pivot; không phù hợp chèn liên tục giữa List khổng lồ. |
-| `LREM key count value` | Tuyến tính theo phần danh sách phải kiểm tra | Có thể quét rất nhiều phần tử để tìm/xóa giá trị; đặc biệt đắt ở List dài. |
-| `LPOS key element` | `O(N)` | Tìm theo nội dung bằng cách quét; không có chỉ mục value toàn cục. |
-| `LMOVE source dest LEFT/RIGHT LEFT/RIGHT` | Thao tác ở đầu/cuối, thường `O(1)` | Phù hợp chuyển một phần tử giữa hai đầu danh sách; vẫn cần xét điều kiện Cluster/ACL. |
+| `LLEN key` | `O(1)` | Length is tracked directly; no need to count element by element. |
+| `LPUSH`, `RPUSH` single element | `O(1)` | Inserts at head/tail; pushing `M` elements scales with `M`. |
+| `LPOP`, `RPOP` single element | `O(1)` | Pops at head/tail. The `count` variant scales with elements popped. |
+| `LINDEX key index` | `O(N)` in elements walked to reach index | Cheap at head/tail; mid-List positions can incur linear work. |
+| `LSET key index value` | `O(N)` in elements walked to reach index | Mid-List update requires positioning first; not like array assignment. |
+| `LRANGE key start stop` | `O(S+M)` | Costs initial positioning plus returning `M` values; `0 -1` returns the whole List. |
+| `LTRIM key start stop` | `O(M)` where `M` is elements removed | Keeps the target slice; cost can be high when dropping many elements. |
+| `LINSERT key BEFORE/AFTER pivot value` | `O(N)` | Must search for pivot; unsuitable for frequent mid-List inserts on huge Lists. |
+| `LREM key count value` | Linear in portion of list scanned | May scan many elements to find/delete values; especially costly on long Lists. |
+| `LPOS key element` | `O(N)` | Searches by scanning values; no global value index. |
+| `LMOVE source dest LEFT/RIGHT LEFT/RIGHT` | Head/tail operation, typically `O(1)` | Suitable for moving one item between ends; still check Cluster/ACL rules. |
 
-**`O(1)` là độ phức tạp theo số phần tử trong List**, không có nghĩa độ trễ mạng bằng 0 hay mọi value có kích thước khác nhau đều có cùng chi phí. Với giá trị hàng megabyte, chỉ việc truyền và sao chép payload cũng có thể tốn nhiều thời gian.
+**`O(1)` is complexity in the number of List elements**, not zero network latency or equal cost regardless of value size. With multi-megabyte values, merely transferring and copying payloads can take substantial time.
 
-### Tại sao `LINDEX` ở đầu và cuối lại rẻ?
+### Why is `LINDEX` cheap at the head and tail?
 
-Vì quicklist là chuỗi liên kết hai chiều, Redis có thể đi từ phía gần chỉ số cần lấy. Với List 1.000.000 phần tử, những truy cập `LINDEX key 0`, `LINDEX key 1`, `LINDEX key -1` thường cần ít bước hơn rất nhiều so với `LINDEX key 500000`.
+Because a quicklist is doubly linked, Redis can start from whichever end is closer to the requested index. On a 1,000,000-element List, `LINDEX key 0`, `LINDEX key 1`, and `LINDEX key -1` require far fewer steps than `LINDEX key 500000`.
 
 ```text
-List dài N phần tử:
+Long List of N elements:
 
 0 ----------- 250000 ---------- 500000 ---------- 750000 ---------- N-1
 ^                              ^                                 ^
-gần đầu                        giữa                              gần cuối
+near head                      middle                            near tail
 
-Ít bước duyệt           cần định vị sâu                       ít bước duyệt
+Few steps             requires deep traversal                few steps
 ```
 
-Đọc ngay sát hai đầu có thể gần `O(1)` trong thực tế; về trường hợp tổng quát, `LINDEX` vẫn được mô tả là `O(N)`. Không diễn giải `LINDEX key -1` như `LPOP`: `LINDEX` **chỉ đọc**, còn `LPOP` xóa phần tử.
+Reading right at either end can behave close to `O(1)` in practice; in general, `LINDEX` is still classified as `O(N)`. Do not confuse `LINDEX key -1` with `LPOP`: `LINDEX` is **read-only**, whereas `LPOP` removes the element.
 
-## 5. `LINDEX`, `LSET` và giá phải trả khi truy cập giữa danh sách
+## 5. `LINDEX`, `LSET`, and the Cost of Mid-List Access
 
-Giả sử một List lưu lịch sử thao tác theo thứ tự mới nhất ở đầu:
+Suppose a List stores operation history with newest items at the head:
 
 ```redis
 LPUSH lab:history "event-3" "event-2" "event-1"
@@ -149,76 +149,76 @@ LSET lab:history 1 "event-updated"
 LRANGE lab:history 0 -1
 ```
 
-Kết quả phụ thuộc thứ tự `LPUSH` đã nêu. Tuy nhiên, chi phí quan trọng nhất ở đây là **vị trí được yêu cầu**: sửa một phần tử giữa một danh sách dài phải tìm đúng vị trí trước khi thay.
+The output reflects the `LPUSH` order explained earlier. However, the key cost factor here is the **requested position**: editing an element in the middle of a long list must locate that position before replacing it.
 
-Nếu dữ liệu có khóa định danh như `eventId` và ứng dụng thường xuyên cần sửa sự kiện bất kỳ, List đơn thuần là lựa chọn khó tối ưu: ta thường phải biết chỉ số hiện tại rồi chạy `LSET`, trong khi chỉ số còn có thể thay đổi khi nhiều producer thêm phần tử ở đầu. Có thể cân nhắc:
+If records have identifiers like `eventId` and the application frequently updates arbitrary events, a plain List is hard to optimize: you must know the current index and run `LSET`, while indices can shift as multiple producers push at the head. Consider:
 
-- **Hash**: ánh xạ `eventId -> payload`, thuận tiện đọc/cập nhật trực tiếp theo ID.
-- **Sorted Set**: chứa ID với `score` thời gian/thứ tự, thuận tiện truy vấn theo điểm số và phân trang.
-- **Streams**: phù hợp luồng sự kiện tăng dần, các ID có thứ tự và consumer group khi cần tiến trình xử lý đáng tin cậy.
-- **List chỉ lưu ID**: phần nội dung để ở Hash hoặc khóa String riêng, kết hợp cấu trúc thứ tự được chọn đúng theo nhu cầu.
+- **Hash**: maps `eventId -> payload`, convenient for direct reads/updates by ID.
+- **Sorted Set**: holds IDs with time/sequence `score`, convenient for score queries and pagination.
+- **Streams**: fits append-only event streams with ordered IDs and consumer groups for reliable processing.
+- **List storing only IDs**: payloads live in a Hash or separate String keys, pairing ordering structures appropriately with lookup needs.
 
-Không nhất thiết chuyển mọi List sang kiểu khác: nếu ứng dụng chủ yếu `LPUSH` và `RPOP`/đọc phần đầu thì List vẫn rất phù hợp.
+You do not have to abandon List everywhere: if the application mostly runs `LPUSH` and `RPOP`/head reads, List remains an excellent fit.
 
-## 6. `LRANGE`: chi phí định vị và kích thước phản hồi
+## 6. `LRANGE`: Positioning Cost and Response Size
 
-Cú pháp:
+Syntax:
 
 ```redis
 LRANGE key start stop
 ```
 
-Chi phí `O(S+M)` bao gồm:
+The `O(S+M)` cost comprises:
 
-1. **`S`**: công việc đi từ đầu hoặc cuối để tìm vị trí bắt đầu.
-2. **`M`**: số phần tử được đọc và trả về cho client.
+1. **`S`**: work walking from head or tail to find the start position.
+2. **`M`**: number of elements read and returned to the client.
 
-Với List dài, hai kiểu truy vấn sau rất khác nhau:
+On a long List, these two queries behave very differently:
 
 ```redis
 LRANGE activity:42 0 49
 LRANGE activity:42 500000 500049
 ```
 
-Cả hai cùng trả tối đa 50 phần tử, nhưng truy vấn thứ hai có thể tốn nhiều công việc để đến đúng vị trí bắt đầu. Nếu ứng dụng lặp nhiều lần lấy các trang ở offset rất lớn, tổng chi phí có thể tăng đáng kể.
+Both return at most 50 elements, yet the second query can spend significant work just reaching the start offset. If the application repeatedly fetches pages at very high offsets, total server cost rises substantially.
 
-### Tránh `LRANGE key 0 -1` trên List lớn
+### Avoid `LRANGE key 0 -1` on large Lists
 
 ```redis
 LRANGE activity:42 0 -1
 ```
 
-Lệnh này yêu cầu **mọi phần tử** của List. Nếu có 1.000.000 phần tử với trung bình 200 byte payload, riêng phần nội dung thô đã xấp xỉ 200 MB, chưa tính framing RESP, bộ nhớ phản hồi, overhead đối tượng client, truyền mạng và giải mã trong Java.
+This command asks for **every element** in the List. With 1,000,000 elements averaging 200 bytes of payload, raw content alone is roughly 200 MB, before RESP framing, reply buffers, client object overhead, network transfer, and Java decoding.
 
-Tác động có thể gồm:
+Impacts can include:
 
-- Một lệnh chiếm nhiều thời gian xử lý trên Redis, khiến độ trễ của các request khác tăng.
-- Kết quả lớn tạo áp lực băng thông và output buffer; phía Java có thể cấp phát nhiều String, byte array hoặc đối tượng cùng lúc.
-- Nếu dùng nhiều request đồng thời, bộ nhớ và số kết nối bận có thể tăng nhanh.
+- A single command occupying significant Redis processing time, increasing latency for other requests.
+- Huge responses pressuring bandwidth and output buffers; Java may allocate many Strings, byte arrays, or objects simultaneously.
+- Under concurrent requests, memory usage and busy connections can spike rapidly.
 
-Thay vào đó, giới hạn số phần tử mỗi lần đọc khi List **đủ nhỏ và chỉ cần các trang đầu**:
+Instead, cap how many elements are read per call when the List is **small enough and only leading pages are needed**:
 
 ```redis
 LRANGE activity:42 0 49
 LRANGE activity:42 50 99
 ```
 
-Nhưng **phân trang bằng offset không biến List thành cơ sở dữ liệu có chỉ mục ngẫu nhiên**. Truy vấn trang 10.000 vẫn có thể tốn công việc tuyến tính để xác định offset. Nếu cần phân trang sâu, tìm theo thời gian, nhảy đến ID hoặc duyệt lịch sử dài có cursor ổn định, hãy cân nhắc Sorted Set hoặc Streams.
+Still, **offset pagination does not turn a List into a randomly indexed database**. Fetching page 10,000 can still incur linear work to reach the offset. If you need deep pagination, time lookups, jumping to an ID, or scanning long histories with a stable cursor, consider Sorted Sets or Streams.
 
-### Chỉ số âm và khoảng trống
+### Negative indices and empty slices
 
 ```redis
 LRANGE lab:history -3 -1
 LRANGE lab:history 100 200
 ```
 
-Lệnh đầu yêu cầu ba phần tử cuối (nếu đủ phần tử), thường định vị gần tail; lệnh sau trả mảng rỗng khi `start` vượt độ dài List. Đầu ra `LRANGE` là một danh sách phần tử, không phải `nil` giống `LINDEX` khi không có phần tử tại vị trí.
+The first asks for the last three elements (if enough exist), typically positioning from the tail; the second returns an empty array when `start` exceeds List length. `LRANGE` outputs a list of elements, not `nil` like `LINDEX` when an index does not exist.
 
-## 7. `LTRIM`, `LREM` và giới hạn List
+## 7. `LTRIM`, `LREM`, and Bounding Lists
 
-### Giữ cửa sổ các phần tử mới nhất
+### Keeping a window of newest elements
 
-Một mẫu cache lịch sử thường gặp: thêm sự kiện mới ở bên trái và chỉ giữ tối đa 100 phần tử gần nhất:
+A common history cache pattern: push new events on the left and retain at most the 100 newest elements:
 
 ```redis
 LPUSH lab:recent "event-new"
@@ -226,13 +226,13 @@ LTRIM lab:recent 0 99
 LLEN lab:recent
 ```
 
-`LTRIM key 0 99` giữ các vị trí từ 0 đến 99 và loại phần còn lại. Nếu mỗi lần chỉ thêm một phần tử và List đã giữ gần 100 phần tử, số phần tử phải bỏ trong mỗi lần thường rất nhỏ. Tuy nhiên:
+`LTRIM key 0 99` retains indices 0 through 99 and drops the rest. If each write adds one element and the List is already near 100 items, very few elements are dropped per call. However:
 
-- `LTRIM` có độ phức tạp theo **số phần tử bị xóa**, nên lần đầu cắt một List hàng triệu phần tử có thể tốn nhiều công việc.
-- `LPUSH` và `LTRIM` là **hai lệnh riêng** nếu gửi tuần tự thông thường. Một client khác có thể quan sát chiều dài tạm thời vượt 100, hoặc một lỗi giữa hai lệnh khiến danh sách không được cắt.
-- Nếu cần coi thêm và cắt là một thao tác logic nguyên tử với các client khác, cân nhắc `MULTI`/`EXEC` hoặc Lua script được thiết kế và kiểm thử phù hợp.
+- `LTRIM` scales with **the number of elements removed**, so trimming a multi-million-element List for the first time can be heavy.
+- `LPUSH` and `LTRIM` are **two separate commands** if sent sequentially. Another client can observe length temporarily above 100, or a failure between them leaves the list untrimmed.
+- If push and trim must appear as one atomic logical step to other clients, consider `MULTI`/`EXEC` or a properly designed and tested Lua script.
 
-Ví dụ giao dịch:
+Transaction example:
 
 ```redis
 MULTI
@@ -241,31 +241,31 @@ LTRIM lab:recent 0 99
 EXEC
 ```
 
-Hai lệnh trong transaction được thực thi liên tiếp, không bị các lệnh từ client khác xen vào. Điều này giúp giữ tính nhất quán về việc thêm/cắt trong cùng một lần xử lý, nhưng không thay thế thiết kế retry, xử lý lỗi và độ bền của dữ liệu.
+The two commands inside the transaction execute back-to-back without commands from other clients interleaving. This keeps push/trim consistent within a single update, though it does not replace retry design, error handling, or data durability.
 
-### `LREM`: xóa theo nội dung có thể phải quét
+### `LREM`: deleting by value may require scanning
 
 ```redis
 LREM lab:recent 1 "event-new"
 ```
 
-`LREM` phải tìm giá trị cần xóa trong List. Nếu giá trị nằm sâu hoặc không tồn tại, Redis có thể phải duyệt qua rất nhiều phần tử. Khi nhiều consumer thường xuyên xóa job theo ID giữa một List đang phình to, đây là dấu hiệu cần xem lại cấu trúc dữ liệu hoặc dùng mô hình có chỉ mục/trạng thái xử lý riêng.
+`LREM` must search for the value to remove in the List. If the value sits deep inside or does not exist, Redis may traverse many elements. When multiple consumers frequently delete jobs by ID from the middle of a growing List, that signals a need to revisit the data structure or use an indexed/state-tracked model.
 
-**Giới hạn dung lượng bằng chính sách ứng dụng:** Redis List không có một tùy chọn `MAXLEN` tự động cho mọi lần `LPUSH` như tùy chọn của Redis Streams. Phải xác định chiến lược cắt, thời gian giữ dữ liệu hoặc phân đoạn khóa phù hợp; gắn TTL cho khóa List sẽ hết hạn **toàn bộ List**, không tự làm biến mất từng phần tử theo thời gian.
+**Enforce size caps via application policy:** Redis Lists do not have an automatic `MAXLEN` option on every `LPUSH` like Redis Streams. You must define a trimming strategy, retention window, or key sharding; setting a TTL on the List key expires **the entire List**, rather than aging out individual elements over time.
 
-## 8. Kích thước phần tử, big key và chi phí bộ nhớ
+## 8. Element Size, Big Keys, and Memory Cost
 
-Độ dài `LLEN` chỉ là một phần câu chuyện. Hai List cùng 100.000 phần tử có thể có mức sử dụng bộ nhớ chênh lệch rất lớn nếu kích thước value khác nhau.
+`LLEN` is only part of the picture. Two Lists both holding 100,000 elements can have vastly different memory footprints if value sizes differ.
 
-| Kịch bản | Payload thô ước tính | Rủi ro |
+| Scenario | Estimated raw payload | Risk |
 | --- | --- | --- |
-| 100.000 phần tử x 20 byte | Khoảng 2 MB | Có thể ổn, nhưng quét và trả toàn bộ vẫn tốn công việc. |
-| 100.000 phần tử x 1 KiB | Khoảng 100 MiB | Phản hồi `LRANGE 0 -1` lớn, áp lực băng thông/heap. |
-| 1.000.000 phần tử x 1 KiB | Khoảng 1 GiB | Một key rất lớn, rủi ro sao lưu, replication và các lệnh quét sâu. |
+| 100,000 elements × 20 bytes | About 2 MB | Often fine, though scanning/returning all is still heavy. |
+| 100,000 elements × 1 KiB | About 100 MiB | Huge `LRANGE 0 -1` replies, bandwidth/heap pressure. |
+| 1,000,000 elements × 1 KiB | About 1 GiB | Very large single key; risks for backups, replication, and deep scans. |
 
-Các số trên chỉ là payload. **Bộ nhớ Redis thực tế** còn gồm tên khóa, metadata Redis object, các node quicklist/listpack, phân bổ bộ nhớ và phần vận hành khác. Nén node có thể làm giảm một phần dung lượng nhưng tăng chi phí CPU khi truy cập dữ liệu phải giải nén. Giá trị nhị phân có độ dài lớn còn gây chi phí sao chép và truyền mạng cho một thao tác chỉ cần một phần tử.
+These figures are raw payloads only. **Actual Redis memory** also includes key names, Redis object metadata, quicklist/listpack nodes, allocator overhead, and operational buffers. Node compression can reduce memory somewhat while raising CPU cost when compressed nodes are accessed. Large binary values also incur copy and network overhead even for single-element commands.
 
-Kiểm tra:
+Inspection:
 
 ```redis
 LLEN lab:recent
@@ -274,30 +274,30 @@ MEMORY USAGE lab:recent SAMPLES 0
 INFO memory
 ```
 
-`MEMORY USAGE` trả số byte ước tính cho khóa và giá trị cùng overhead liên quan, hoặc `nil` khi khóa không tồn tại. `SAMPLES 0` yêu cầu đo dựa trên toàn bộ các phần tử lồng nhau theo cách Redis hỗ trợ, nhưng có thể tăng chi phí quan sát; tránh chạy quá thường xuyên trên big key production. `INFO memory` phản ánh số liệu cấp server, không thể coi chênh lệch RSS là chi phí chính xác của riêng List.
+`MEMORY USAGE` returns estimated bytes for the key, value, and associated overhead, or `nil` if missing. `SAMPLES 0` inspects all nested elements as supported by Redis, which increases observation cost; avoid running it too often on production big keys. `INFO memory` shows server-level metrics; do not treat RSS deltas as the exact memory cost of a single List.
 
-### Khi List trở thành hot key
+### When a List becomes a hot key
 
-Trong Redis Cluster, **một tên khóa** được gán vào một hash slot do một primary quản lý. Việc một List có hàng triệu phần tử không tự phân tán những phần tử của nó sang nhiều primary. Nếu mọi request cùng `LPUSH` hoặc `LRANGE` trên một List, primary đó có thể chịu tải rất cao, kể cả khi toàn cluster còn nhiều tài nguyên.
+In Redis Cluster, **one key name** maps to one hash slot managed by one primary. Having millions of elements in a List does not automatically spread its elements across multiple primaries. If all requests run `LPUSH` or `LRANGE` on a single List, that primary can become overloaded even while the rest of the cluster has ample capacity.
 
-Nếu nghiệp vụ cho phép, có thể chia theo:
+If business logic permits, split keys by:
 
-- **Chủ thể:** `events:user:42`, `events:user:43`.
-- **Khoảng thời gian:** `events:2026-11`, `events:2026-12`.
-- **Nhóm công việc:** `queue:emails:0`, `queue:emails:1`, có bộ định tuyến và worker tương ứng.
+- **Subject:** `events:user:42`, `events:user:43`.
+- **Time bucket:** `events:2026-11`, `events:2026-12`.
+- **Work partition:** `queue:emails:0`, `queue:emails:1`, with matching routing and workers.
 
-Phân đoạn chỉ có lợi khi logic đọc/ghi, TTL, thứ tự và sự nhất quán giữa các đoạn được thiết kế rõ ràng. Không chia ngẫu nhiên một hàng đợi cần thứ tự toàn cục nếu ứng dụng không thể chấp nhận thay đổi thứ tự xử lý.
+Partitioning only helps when read/write logic, TTL, ordering, and cross-partition consistency are explicitly designed. Never shard a queue needing global ordering arbitrarily if the application cannot tolerate ordering changes.
 
-## 9. List là cấu trúc phù hợp cho stack/queue hai đầu
+## 9. List Excels at Double-Ended Stacks and Queues
 
-Các thao tác thêm/lấy ở hai đầu là thế mạnh của Redis List.
+Pushing and popping at both ends is where Redis Lists shine.
 
-| Mô hình | Producer | Consumer | Thứ tự tiêu thụ |
+| Pattern | Producer | Consumer | Consumption order |
 | --- | --- | --- | --- |
-| Stack LIFO | `LPUSH key item` | `LPOP key` | Vào sau ra trước. |
-| Queue FIFO | `LPUSH key item` | `RPOP key` | Vào trước ra trước. |
-| Queue FIFO khác | `RPUSH key item` | `LPOP key` | Vào trước ra trước. |
-| Chuyển giữa hai List | `LMOVE src dst RIGHT LEFT` | Xem chính sách bên nhận | Di chuyển phần tử giữa hai key trong một lệnh, cần lưu ý slot khi dùng Cluster. |
+| LIFO Stack | `LPUSH key item` | `LPOP key` | Last in, first out. |
+| FIFO Queue | `LPUSH key item` | `RPOP key` | First in, first out. |
+| Alternative FIFO Queue | `RPUSH key item` | `LPOP key` | First in, first out. |
+| Transfer between two Lists | `LMOVE src dst RIGHT LEFT` | Per receiver policy | Moves an item between two keys in one command; watch slot rules on Cluster. |
 
 ```redis
 RPUSH lab:queue "job-1" "job-2" "job-3"
@@ -305,31 +305,31 @@ LPOP lab:queue
 LPOP lab:queue
 ```
 
-Kết quả lần lượt là `job-1` rồi `job-2`. Độ dài List lớn không khiến việc lấy một phần tử ở đầu có chi phí truy cập giống đọc phần tử ở giữa.
+Returns `job-1` and then `job-2`. Large List length does not make popping an element from the ends as expensive as reading mid-list elements.
 
-Với consumer cần chờ có dữ liệu, các lệnh chặn như `BLPOP`/`BRPOP` giúp giảm việc polling liên tục; nhưng quản lý kết nối chờ, timeout và phân phối nhiều consumer vẫn cần thiết kế cụ thể.
+For consumers waiting on data, blocking commands like `BLPOP`/`BRPOP` avoid continuous polling; however, waiting connections, timeouts, and multi-consumer distribution still need explicit design.
 
-**Giới hạn:** khi một consumer dùng `LPOP` và nhận được job, job đã bị xóa khỏi List. Nếu consumer bị lỗi trước khi xử lý thành công, job có thể bị mất. Có thể dùng danh sách xử lý trung gian và `LMOVE`/`BLMOVE`, nhưng việc xác nhận bằng `LREM` có thể phải quét tuyến tính; cần xử lý retry, job trùng và job bị kẹt. Khi cần **consumer groups, pending entries và acknowledgement**, Redis Streams thường phù hợp hơn List đơn giản.
+**Limitation:** once a consumer receives a job via `LPOP`, the job is already deleted from the List. If the consumer fails before completing successfully, the job can be lost. You can use an intermediate processing list with `LMOVE`/`BLMOVE`, though acknowledging with `LREM` can require linear scans; retries, duplicates, and stuck jobs still need handling. When **consumer groups, pending entries, and acknowledgements** are needed, Redis Streams usually fit better than plain Lists.
 
-## 10. Khi nào không nên chọn List?
+## 10. When Should You Not Choose a List?
 
-| Truy vấn hoặc nhu cầu nghiệp vụ | Điểm yếu của List | Cấu trúc nên cân nhắc |
+| Query or business need | List weakness | Structure to consider |
 | --- | --- | --- |
-| Tìm mục bằng ID bất kỳ | `LPOS` phải quét; List không có chỉ mục ID trực tiếp. | Hash chứa `ID -> payload`. |
-| Sửa phần tử ở vị trí giữa thường xuyên | `LSET` cần định vị tuyến tính; chỉ số có thể đổi khi chèn/xóa. | Hash hoặc mô hình dữ liệu riêng cho thuộc tính cần cập nhật. |
-| Phân trang sâu theo thời gian, chuyển tới timestamp | Offset của `LRANGE` sâu có thể đắt. | Sorted Set với score timestamp hoặc Streams. |
-| Xếp hạng theo điểm số | List chỉ sắp theo vị trí hiện tại. | Sorted Set. |
-| Hàng đợi đáng tin cậy có ack/retry | `LPOP` xóa ngay; tự quản lý trạng thái khó. | Streams và consumer group, hoặc queue chuyên dụng. |
-| Dữ liệu quá lớn cho một hash slot | Toàn List nằm trong một key trên một primary. | Chia key theo chủ thể/thời gian/shard có chủ đích. |
-| Mỗi phần tử cần TTL độc lập | TTL của key List áp dụng cho cả List. | Các key riêng hoặc cấu trúc có cơ chế theo dõi hạn riêng. |
+| Look up item by arbitrary ID | `LPOS` must scan; List has no direct ID index. | Hash mapping `ID -> payload`. |
+| Frequently update elements in the middle | `LSET` needs linear positioning; indices shift on inserts/deletes. | Hash or separate data model for mutable attributes. |
+| Deep time pagination, jump to timestamp | Deep `LRANGE` offsets can be costly. | Sorted Set with timestamp score, or Streams. |
+| Ranking by score | List only orders by current position. | Sorted Set. |
+| Reliable queue with ack/retry | `LPOP` deletes immediately; manual state tracking is hard. | Streams and consumer groups, or dedicated queue. |
+| Data too large for one hash slot | Entire List lives in one key on one primary. | Purposeful key partitioning by subject/time/shard. |
+| Independent TTL per element | List key TTL applies to the whole List. | Separate keys or structures with explicit expiry tracking. |
 
-Một quy tắc thực dụng: **nếu hầu hết request tác động vào đầu hoặc cuối danh sách, List đáng cân nhắc**. Nếu request thường xuyên tìm, sửa, xóa hoặc phân trang sâu theo một tiêu chí khác vị trí đầu/cuối, nên mô hình hóa truy vấn trước rồi mới chọn kiểu Redis.
+A practical rule of thumb: **if most requests touch the head or tail of the list, List is worth considering**. If requests frequently search, update, delete, or deep-paginate by criteria other than head/tail position, model your queries first before choosing a Redis type.
 
-## 11. Đo và chẩn đoán List lớn trên Redis
+## 11. Measuring and Diagnosing Large Lists on Redis
 
-### Kiểm tra kích thước và loại truy cập
+### Checking size and access patterns
 
-Trên một môi trường thử nghiệm có quyền phù hợp:
+In a test environment with appropriate permissions:
 
 ```redis
 TYPE lab:list:position
@@ -340,11 +340,11 @@ INFO commandstats
 INFO memory
 ```
 
-`INFO commandstats` cung cấp số lượt gọi và tổng thời gian xử lý theo từng lệnh ở phạm vi server (tùy phiên bản). Nó không cho biết riêng `LINDEX key 0` hay `LINDEX key 500000` đắt bao nhiêu; cần thêm giám sát độ trễ ở client, phân tích workload và thử nghiệm trên dữ liệu tương đương.
+`INFO commandstats` reports call counts and total server processing time per command (version dependent). It does not break down `LINDEX key 0` versus `LINDEX key 500000`; add client-side latency tracking, workload analysis, and testing with realistic data.
 
-### Lập bài đo có kiểm soát
+### Designing controlled benchmarks
 
-Để so sánh truy cập đầu và giữa List, hãy tạo dữ liệu ở môi trường thử nghiệm với số phần tử gần workload thật, **giữ nguyên kích thước phần tử**, rồi đo riêng các truy vấn:
+To compare head vs. mid-List access, populate a test dataset with element counts close to production, **keeping realistic element sizes**, then measure queries separately:
 
 ```redis
 LINDEX lab:large:list 0
@@ -355,38 +355,38 @@ LRANGE lab:large:list 0 49
 LRANGE lab:large:list 100000 100049
 ```
 
-Các lệnh trên chỉ minh họa cho một List **đã được tạo trước** đủ dài. Không dùng chúng trên dữ liệu sản xuất chưa được kiểm tra kích thước. Muốn đo chính xác, dùng nhiều lần lặp và công cụ benchmark/monitoring phù hợp, ghi lại độ dài, kích thước value, mã hóa, phiên bản Redis, CPU, độ trễ mạng và tải đồng thời.
+These commands assume a **pre-populated** long List. Never run them against production data of unknown size. For accurate measurement, run multiple iterations with appropriate benchmarking/monitoring tools, recording List length, value sizes, encoding, Redis version, CPU, network latency, and concurrency.
 
-Điểm cần rút ra từ kết quả thử nghiệm:
+Key takeaways from testing:
 
-1. `LLEN` không phụ thuộc tuyến tính vào số phần tử.
-2. `LINDEX` ở hai đầu thường ổn định hơn khi List lớn; truy cập sâu có xu hướng tăng chi phí.
-3. `LRANGE` chịu ảnh hưởng của **cả offset bắt đầu lẫn số lượng/value trả về**; giới hạn 50 phần tử không khiến offset sâu trở thành miễn phí.
-4. `MEMORY USAGE` phản ánh bộ nhớ gắn với một key, trong khi sử dụng RAM tổng thể còn chịu ảnh hưởng của allocator và các thành phần khác.
-5. Nếu CPU và độ trễ tăng khi xử lý big key, thay đổi mô hình dữ liệu thường hiệu quả hơn tối ưu riêng một câu lệnh.
+1. `LLEN` does not scale linearly with element count.
+2. `LINDEX` at the ends stays far more stable as the List grows; deep accesses trend more expensive.
+3. `LRANGE` is affected by **both start offset and returned count/value size**; limiting to 50 items does not make deep offsets free.
+4. `MEMORY USAGE` reflects memory tied to one key, while overall RAM also depends on the allocator and other components.
+5. If CPU and latency rise on big keys, changing the data model is usually more effective than micro-optimizing one command.
 
-### Chậm do List, mạng hay phía Java?
+### Is slowness caused by List, network, or Java?
 
-Một request đọc 100.000 phần tử có thể tốn thời gian ở nhiều khâu:
+A request reading 100,000 elements spends time across multiple stages:
 
 ```text
 Java request
    |
    v
-Redis tìm vị trí -> Redis xây phản hồi -> truyền qua mạng
-   |                                   |
-   v                                   v
-Thời gian trên server                 Java decode / heap / GC
-   \___________________________________/
-                    |
-            Độ trễ end-to-end
+Redis finds position -> Redis builds reply -> network transfer
+   |                                           |
+   v                                           v
+Server time                             Java decode / heap / GC
+   \___________________________________________/
+                         |
+                 End-to-end latency
 ```
 
-Đối chiếu số liệu server với đo end-to-end của client. Nếu Redis chỉ mất ít thời gian nhưng Java chậm hoặc GC tăng, vấn đề có thể nằm ở lượng dữ liệu nhận về và cách ứng dụng xử lý thay vì bản thân `LINDEX`. Ngược lại, khi offset sâu hoặc thao tác quét lớn làm chậm nhiều request, cần xem lại truy vấn và cấu trúc dữ liệu.
+Compare server metrics against client end-to-end measurements. If Redis spends very little time while Java stalls or GC spikes, the bottleneck may be response volume and application processing rather than `LINDEX` itself. Conversely, when deep offsets or large scans slow many requests, revisit queries and data structures.
 
-## 12. Ví dụ Java với Lettuce: đọc có giới hạn
+## 12. Java Example with Lettuce: Bounded Reads
 
-Ví dụ sau thao tác trên Redis thử nghiệm, dùng Lettuce đồng bộ. Dữ liệu được thêm ở bên trái nên những mục mới nhất nằm ở đầu; ứng dụng đọc tối đa 20 phần tử đầu, tránh yêu cầu toàn bộ List.
+This example operates on test Redis using synchronous Lettuce. Items are pushed on the left so newest items sit at the head; the application reads at most the first 20 items, avoiding fetching the entire List.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -402,7 +402,7 @@ public class RecentEventsListExample {
 
             redis.lpush(key, "event-001", "event-002", "event-003");
 
-            Long length = redis.llen(key);    // Không duyệt tất cả phần tử.
+            Long length = redis.llen(key);    // Does not traverse all elements.
             String newest = redis.lindex(key, 0);
             List<String> firstPage = redis.lrange(key, 0, 19);
 
@@ -416,72 +416,72 @@ public class RecentEventsListExample {
 }
 ```
 
-Đoạn mã minh họa API; khi dùng thật cần cấu hình TLS, xác thực, quản lý vòng đời client/connection pool, timeout và xử lý lỗi. Với Redis Cluster, client cần hỗ trợ định tuyến hash slot và biết rằng một key List nằm tại một slot. `List<String>` ở phía Java là một tập hợp dữ liệu sau khi tải về, **không** làm biến đổi Redis List thành cấu trúc truy cập ngẫu nhiên `O(1)` ở máy chủ.
+This code illustrates the API; production use requires TLS, authentication, client/connection pool lifecycle management, timeouts, and error handling. With Redis Cluster, clients must support hash-slot routing and account for a List key living in one slot. A Java `List<String>` is a local collection after download; it **does not** turn the server-side Redis List into an `O(1)` random-access array.
 
-Với giao diện cuộn lịch sử nhiều trang, tránh triển khai tải mọi phần tử rồi phân trang trên Java. Nếu dữ liệu dài và cần truy vấn theo thời gian, ưu tiên cấu trúc có chỉ mục tương thích như Sorted Set hoặc Streams ngay từ thiết kế.
+For multi-page history scrolling, avoid fetching all items and paginating in Java. When datasets are large and need time-based queries, prefer indexed structures like Sorted Sets or Streams from the start.
 
-## 13. Các lỗi thường gặp và cách khắc phục
+## 13. Common Pitfalls and Fixes
 
-| Hiện tượng | Nguyên nhân hoặc hiểu lầm | Hướng xử lý |
+| Symptom | Cause or misconception | Remediation |
 | --- | --- | --- |
-| `LINDEX key 0` nhanh nhưng `LINDEX key 500000` chậm. | List không có truy cập ngẫu nhiên `O(1)`; phải định vị sâu. | Dùng cấu trúc tra cứu theo ID hoặc thay truy vấn. |
-| `LRANGE key 0 -1` làm tăng latency và memory của Java. | Phản hồi quá lớn, truyền và giải mã nhiều phần tử. | Giới hạn số phần tử, tránh đọc toàn bộ big key. |
-| Trang 1 nhanh, trang 10.000 chậm dù mỗi trang 50 phần tử. | Offset lớn vẫn có chi phí định vị `S`. | Cân nhắc truy vấn theo score/ID bằng Sorted Set hoặc Streams. |
-| `LLEN` rất nhanh nên cho rằng `LINDEX` cũng luôn nhanh. | Độ dài được giữ sẵn, còn truy cập theo chỉ số phải duyệt. | Chọn và đo lệnh theo đặc trưng truy vấn thật. |
-| `LREM` xóa job rất chậm. | Phải quét List để tìm giá trị, có thể ở rất sâu. | Dùng cấu trúc quản lý job có chỉ mục/ack phù hợp. |
-| `LTRIM` bất ngờ gây tốn CPU. | Đang loại bỏ rất nhiều phần tử trong một lần. | Duy trì giới hạn liên tục, chia việc cleanup khi cần. |
-| `LRANGE` trả mảng rỗng, `LINDEX` trả `nil`. | Hai lệnh có kiểu kết quả khác nhau khi vượt phạm vi. | Xử lý đúng kiểu trả về trong client Java. |
-| List không còn dữ liệu sau khi hết TTL. | TTL đặt cho **toàn key List**, không cho từng phần tử. | Xác định chiến lược hạn theo key/đoạn, hoặc dùng các key riêng. |
-| Redis Cluster vẫn chậm dù có nhiều node. | Một big/hot List thuộc một hash slot và primary. | Phân chia theo subject/partition với quy tắc thứ tự rõ ràng. |
-| Worker lấy job bằng `LPOP` rồi crash làm mất job. | Phần tử đã bị xóa trước khi xử lý thành công. | Cân nhắc Streams/ack hoặc thiết kế pending/retry. |
+| `LINDEX key 0` is fast, `LINDEX key 500000` is slow. | List lacks `O(1)` random access; must traverse deeply. | Use an ID-lookup structure or redesign the query. |
+| `LRANGE key 0 -1` spikes Java latency and memory. | Reply is too big, transferring and decoding too many items. | Bound item count; avoid reading entire big keys. |
+| Page 1 is fast, page 10,000 is slow even at 50 items/page. | High offset still incurs positioning cost `S`. | Query by score/ID using Sorted Set or Streams. |
+| `LLEN` is very fast so `LINDEX` is assumed always fast. | Length is cached, whereas index access traverses. | Choose and benchmark commands for real query patterns. |
+| `LREM` job removal is very slow. | Must scan List to match value, possibly deep inside. | Use indexed/ack-capable job tracking. |
+| `LTRIM` suddenly spikes CPU. | Dropping huge numbers of elements in one call. | Maintain caps continuously; stagger cleanup if needed. |
+| `LRANGE` returns empty array, `LINDEX` returns `nil`. | Commands have different out-of-range return types. | Handle each return type properly in the Java client. |
+| Entire List vanishes after TTL expires. | TTL applies to the **whole List key**, not per item. | Use key/window expiry strategies or separate keys. |
+| Redis Cluster remains slow despite many nodes. | One big/hot List belongs to one hash slot and primary. | Partition by subject/bucket with explicit ordering rules. |
+| Worker pops job via `LPOP`, crashes, and loses job. | Element removed before successful completion. | Consider Streams/ack or pending/retry design. |
 
-## 14. Bài thực hành và câu hỏi tự đánh giá
+## 14. Practice Exercises and Self-Test Questions
 
-### Bài A — Đo khác biệt giữa hai đầu và giữa List
+### Exercise A — Measuring head/tail vs. middle of List
 
-Trên Redis thử nghiệm, tạo một List đủ dài với các value có kích thước gần nhau. Dự đoán rồi đo thời gian của `LINDEX 0`, `LINDEX -1`, `LINDEX N/2`. Giải thích vì sao thời gian không tỷ lệ trực tiếp 1:1 với `N`, dù thao tác giữa List vẫn có xu hướng tuyến tính.
+On test Redis, populate a sufficiently long List with similarly sized values. Predict and measure the latency of `LINDEX 0`, `LINDEX -1`, and `LINDEX N/2`. Explain why latency does not scale strictly 1:1 with `N`, even though mid-List access trends linear.
 
-### Bài B — So sánh hai trang có cùng kích thước
+### Exercise B — Comparing two equal-sized pages
 
-Với List giả định 200.000 phần tử:
+Given a hypothetical 200,000-element List:
 
 ```redis
 LRANGE lab:large:list 0 49
 LRANGE lab:large:list 100000 100049
 ```
 
-Trả lời hai phần của chi phí `O(S+M)`. Nếu mỗi phần tử có payload 2 KiB thay vì 20 byte, yếu tố nào khác tăng lên dù `S` và `M` không đổi?
+Identify the two parts of `O(S+M)` cost. If each element has a 2 KiB payload instead of 20 bytes, what else grows even though `S` and `M` stay unchanged?
 
-### Bài C — Thiết kế danh sách 100 sự kiện gần nhất
+### Exercise C — Designing a list of the 100 latest events
 
-Dùng `LPUSH` và `LTRIM 0 99` để giữ tối đa 100 phần tử. Giải thích khác biệt khi gửi hai lệnh rời rạc với việc gói vào `MULTI`/`EXEC`; nêu hành vi khi ứng dụng lỗi sau `LPUSH` nhưng trước `LTRIM`.
+Use `LPUSH` and `LTRIM 0 99` to keep at most 100 elements. Explain the difference between sending two separate commands versus wrapping them in `MULTI`/`EXEC`; describe what happens if the application fails after `LPUSH` but before `LTRIM`.
 
-### Bài D — Chọn lại cấu trúc dữ liệu
+### Exercise D — Re-selecting data structures
 
-Hệ thống giữ 5 triệu bản ghi hoạt động và cần:
+A system retains 5 million activity records and needs to:
 
-- Xem 30 bản ghi mới nhất.
-- Tìm bản ghi theo ID.
-- Phân trang tới một mốc thời gian bất kỳ.
-- Cho nhiều consumer xử lý bản ghi và ghi nhận trạng thái đã xử lý.
+- View the 30 newest records.
+- Find a record by ID.
+- Paginate to an arbitrary timestamp.
+- Have multiple consumers process records and track processed status.
 
-Hãy xác định phần nào List phù hợp, phần nào nên dùng Hash, Sorted Set hoặc Streams. Giải thích yêu cầu về thứ tự toàn cục, hash slot trên Cluster và khả năng xóa/TTL của dữ liệu.
+Determine which parts fit List and which belong in Hash, Sorted Set, or Streams. Explain global ordering, Cluster hash slots, and deletion/TTL considerations.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao `LLEN` là `O(1)` nhưng `LINDEX` được mô tả tổng quát là `O(N)`?
-2. Với List dài, `LINDEX key -1` khác gì `RPOP key`?
-3. Hai thành phần `S` và `M` trong `LRANGE O(S+M)` tương ứng với gì?
-4. Vì sao `LRANGE 0 -1` nguy hiểm khi value lớn ngay cả khi server có nhiều RAM?
-5. `LTRIM` có chi phí phụ thuộc số phần tử giữ lại hay số phần tử bị loại bỏ?
-6. Vì sao không nên dùng `LREM` như cơ chế xác nhận job cho List vô hạn?
-7. `quicklist` và `listpack` giúp cân bằng những đặc tính nào?
-8. Vì sao một List rất lớn không tự được chia trên nhiều node Redis Cluster?
-9. Trong trường hợp phân trang sâu và tìm theo timestamp, bạn chọn cấu trúc nào thay cho List?
-10. Sự khác nhau giữa một lệnh Redis có độ phức tạp tốt và độ trễ end-to-end tốt là gì?
+1. Why is `LLEN` `O(1)` while `LINDEX` is generally classified as `O(N)`?
+2. On a long List, how does `LINDEX key -1` differ from `RPOP key`?
+3. What do `S` and `M` represent in `LRANGE O(S+M)`?
+4. Why is `LRANGE 0 -1` dangerous with large values even when the server has plenty of RAM?
+5. Does `LTRIM`'s cost depend on the number of kept elements or the number of removed elements?
+6. Why should `LREM` not be used as a job-ack mechanism on an unbounded List?
+7. What characteristics do `quicklist` and `listpack` balance?
+8. Why is a huge List not automatically split across multiple Redis Cluster nodes?
+9. For deep pagination and timestamp lookups, which structure would you pick instead of List?
+10. What is the difference between a Redis command having good algorithmic complexity and achieving good end-to-end latency?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Redis List nổi bật ở các thao tác **thêm và lấy ở hai đầu**, thường có chi phí `O(1)` cho một phần tử. Truy cập theo vị trí như `LINDEX` và `LSET` có thể cần duyệt tuyến tính; `LRANGE` có chi phí theo cả quãng định vị lẫn số phần tử được trả. Cấu trúc quicklist kết hợp các nhóm listpack hỗ trợ hiệu quả bộ nhớ, nhưng không biến List thành mảng truy cập ngẫu nhiên.
+Redis Lists excel at **insertions and removals at both ends**, typically costing `O(1)` for a single element. Positional operations like `LINDEX` and `LSET` may require linear traversal; `LRANGE` costs scale with both positioning distance and returned element count. The quicklist structure combining listpack groups improves memory efficiency, without turning a List into a random-access array.
 
-Với dữ liệu lớn, hãy tránh `LRANGE 0 -1`, giới hạn kích thước phản hồi, không dùng offset sâu trên đường request nóng, đặt giới hạn chiều dài List khi thích hợp và giám sát kích thước key cùng độ trễ server/client. Nếu nhu cầu chủ yếu là tìm theo ID, phân trang theo thời gian hoặc hàng đợi có xác nhận và retry, hãy chọn Hash, Sorted Set hoặc Streams theo đúng truy vấn và yêu cầu của hệ thống Java.
+For large datasets, avoid `LRANGE 0 -1`, bound reply sizes, avoid deep offsets on hot request paths, cap List lengths where appropriate, and monitor key sizes alongside server/client latency. When requirements center on ID lookups, time-based pagination, or acknowledged queues with retries, choose Hash, Sorted Set, or Streams to match the exact queries and requirements of your Java system.

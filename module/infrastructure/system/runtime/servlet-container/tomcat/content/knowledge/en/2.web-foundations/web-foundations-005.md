@@ -1,26 +1,26 @@
-# HTTP/1.1 và ghép kênh của HTTP/2
+# HTTP/1.1 and HTTP/2 Multiplexing
 
-HTTP/1.1 và HTTP/2 đều là phiên bản của giao thức HTTP dùng để trao đổi yêu cầu và phản hồi giữa client với server. Chúng có cùng những khái niệm ở tầng ứng dụng như method, URI, status code, header và nội dung message, nhưng cách truyền các message qua kết nối mạng khác nhau đáng kể.
+HTTP/1.1 and HTTP/2 are both versions of the HTTP protocol used to exchange requests and responses between clients and servers. They share application-layer concepts such as methods, URIs, status codes, headers, and message bodies, yet the way messages are transmitted over a network connection differs significantly.
 
-HTTP/1.1 thường duy trì kết nối TCP để tái sử dụng, nhưng một kết nối không ghép kênh nhiều cặp request/response độc lập theo cách HTTP/2 thực hiện. HTTP/2 chia dữ liệu thành các frame thuộc những stream riêng, nhờ đó nhiều request và response có thể được truyền xen kẽ trên cùng một kết nối. Cơ chế này giảm thời gian chờ do phải xếp hàng ở tầng HTTP và giảm nhu cầu mở nhiều kết nối TCP tới cùng một máy chủ.
+HTTP/1.1 typically keeps a TCP connection open for reuse, but a single connection does not multiplex multiple independent request/response pairs the way HTTP/2 does. HTTP/2 splits data into frames belonging to separate streams, allowing multiple requests and responses to be interleaved over the same connection. This reduces waiting caused by HTTP-layer queuing and reduces the need to open multiple TCP connections to the same server.
 
-Trong Apache Tomcat, khác biệt này chủ yếu nằm ở connector và tầng giao thức truyền tải. Ứng dụng Servlet vẫn xử lý request, response, cookie và session theo mô hình quen thuộc; HTTP/2 thay đổi cách các message được đóng khung và truyền qua kết nối.
+In Apache Tomcat, this difference primarily lives in the connector and transport protocol layer. Servlet applications continue handling requests, responses, cookies, and sessions under the familiar model; HTTP/2 changes how messages are framed and carried across the connection.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cách HTTP/1.1 tái sử dụng kết nối và giới hạn của việc gửi nhiều request trên một kết nối.
-- Giải thích connection, stream, frame và cơ chế ghép kênh của HTTP/2.
-- Phân biệt head-of-line blocking ở tầng HTTP với hiện tượng chặn do TCP.
-- So sánh HTTP/1.1 và HTTP/2 về kết nối, thứ tự message, nén header và điều khiển luồng.
-- Kiểm tra phiên bản HTTP mà client thực sự thương lượng được và nhận biết các điểm cần cấu hình khi chạy Tomcat.
+- Describe how HTTP/1.1 reuses connections and the limitations of sending multiple requests over one connection.
+- Explain HTTP/2 connections, streams, frames, and multiplexing.
+- Distinguish HTTP-layer head-of-line blocking from TCP-induced blocking.
+- Compare HTTP/1.1 and HTTP/2 across connections, message ordering, header compression, and flow control.
+- Check which HTTP version a client actually negotiates and identify configuration points when running Tomcat.
 
-## 1. HTTP/1.1 hoạt động như thế nào?
+## 1. How does HTTP/1.1 work?
 
-### 1.1. Cấu trúc request và response
+### 1.1. Request and response structure
 
-HTTP/1.1 dùng request line hoặc status line và các header dạng văn bản; body (nếu có) chứa dữ liệu theo nội dung và có thể là byte bất kỳ. Một request có request line, các header, một dòng trống phân cách header với phần nội dung và có thể có body:
+HTTP/1.1 uses text-based request or status lines and headers; the body (if present) contains payload data and may be arbitrary bytes. A request consists of a request line, headers, a blank line separating headers from content, and an optional body:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -30,7 +30,7 @@ Cookie: session=abc123
 
 ```
 
-Response cũng có cấu trúc tương tự, bắt đầu bằng status line:
+A response has a similar structure, beginning with a status line:
 
 ```http
 HTTP/1.1 200 OK
@@ -40,20 +40,20 @@ Content-Length: 27
 {"id":42,"name":"Keyboard"}
 ```
 
-Request line chứa method, request target và phiên bản HTTP. Status line chứa phiên bản HTTP, status code và reason phrase. Header truyền metadata như kiểu nội dung, thông tin xác thực, cache hoặc cookie. Body mang dữ liệu ứng dụng nếu message cần gửi nội dung.
+The request line contains the method, request target, and HTTP version. The status line contains the HTTP version, status code, and reason phrase. Headers carry metadata such as content type, authentication credentials, caching directives, or cookies. The body carries application data when the message needs to send content.
 
 ### 1.2. Persistent connection (Keep-Alive)
 
-HTTP/1.1 mặc định cho phép kết nối được duy trì sau khi một response hoàn tất. Client có thể gửi request tiếp theo trên cùng kết nối TCP thay vì thiết lập lại kết nối cho từng request. Header `Connection: close` yêu cầu đóng kết nối sau message hiện tại; trong HTTP/1.1, thông thường không cần gửi `Connection: keep-alive` để bật hành vi mặc định này.
+HTTP/1.1 allows connections to remain open by default after a response completes. The client can send the next request over the same TCP connection instead of establishing a new connection per request. The `Connection: close` header requests closing the connection after the current message; in HTTP/1.1, sending `Connection: keep-alive` is generally unnecessary to enable this default behavior.
 
-Tái sử dụng kết nối giúp giảm chi phí bắt tay TCP và, với HTTPS, giảm số lần bắt tay TLS. Tuy vậy, persistent connection không đồng nghĩa với ghép kênh. Nếu client không dùng pipelining, nó thường phải nhận xong response hiện tại trước khi gửi request tiếp theo trên cùng kết nối. Các request khác có thể được gửi qua những kết nối TCP song song.
+Connection reuse cuts TCP handshake costs and, with HTTPS, reduces TLS handshakes. However, a persistent connection is not the same as multiplexing. Unless the client uses pipelining, it usually must finish receiving the current response before sending the next request on that connection. Additional requests may be sent over parallel TCP connections.
 
-### 1.3. Pipelining và head-of-line blocking ở tầng HTTP
+### 1.3. Pipelining and HTTP-layer head-of-line blocking
 
-HTTP/1.1 định nghĩa pipelining: client có thể gửi nhiều request liên tiếp mà chưa chờ từng response. Server vẫn phải trả response theo đúng thứ tự request đã nhận trên kết nối đó. Vì vậy, nếu request đầu tiên xử lý lâu, các response phía sau phải chờ dù server có thể đã xử lý xong chúng. Đây là một dạng head-of-line blocking (HOL) ở tầng HTTP.
+HTTP/1.1 defines pipelining: a client can send multiple requests back-to-back without waiting for each individual response. The server must still return responses in the exact order requests arrived on that connection. Consequently, if the first request takes a long time to process, subsequent responses must wait even if the server has already finished computing them. This is a form of HTTP-layer head-of-line blocking (HOL).
 
 ```text
-HTTP/1.1 - một kết nối, không pipelining
+HTTP/1.1 - single connection, no pipelining
 
 Client                         Server
   | -------- Request A --------> |
@@ -70,32 +70,32 @@ Client                         Server
   | <------- Response A -------- |
   | <------- Response B -------- |
   | <------- Response C -------- |
-              (response phải theo thứ tự A, B, C)
+              (responses must follow order A, B, C)
 ```
 
-Pipelining ít được triển khai rộng rãi trong trình duyệt do các vấn đề tương thích, xử lý lỗi và HOL. Một cách phổ biến để tăng số request đồng thời với HTTP/1.1 là mở nhiều kết nối TCP tới cùng origin. Cách này có thể cải thiện độ trễ trong một số tình huống, nhưng tiêu tốn thêm socket, tài nguyên server và chi phí thiết lập kết nối; nó cũng không loại bỏ mọi giới hạn về thứ tự và truyền tải.
+Pipelining was rarely deployed broadly in browsers due to compatibility issues, error handling complications, and HOL blocking. A common way to increase concurrent requests with HTTP/1.1 is opening multiple TCP connections to the same origin. This can improve latency in some cases, but consumes extra sockets, server resources, and connection setup overhead; nor does it eliminate all ordering and transport limits.
 
-## 2. HTTP/2: framing và stream
+## 2. HTTP/2: framing and streams
 
-HTTP/2 giữ lại ngữ nghĩa HTTP quen thuộc nhưng thay đổi cách mã hóa message trên đường truyền. Thay vì gửi toàn bộ request/response theo cấu trúc văn bản của HTTP/1.1, HTTP/2 dùng giao thức framing nhị phân. Một kết nối HTTP/2 có thể chứa nhiều stream; mỗi stream là một luồng trao đổi độc lập, được nhận diện bằng stream ID.
+HTTP/2 retains familiar HTTP semantics while changing how messages are encoded on the wire. Instead of sending entire requests/responses in HTTP/1.1's text layout, HTTP/2 uses a binary framing protocol. One HTTP/2 connection can contain multiple streams; each stream is an independent exchange flow identified by a stream ID.
 
-### 2.1. Connection, stream, message và frame
+### 2.1. Connection, stream, message, and frame
 
-- **Connection** là kết nối HTTP/2 giữa hai đầu cuối, thường chạy trên một kết nối TCP. Với HTTPS, hai bên thường thương lượng giao thức `h2` qua TLS ALPN.
-- **Stream** là một chuỗi frame hai chiều có ID riêng. Nhiều stream có thể tồn tại đồng thời trên cùng connection.
-- **Message** là request hoặc response HTTP được truyền trong một stream.
-- **Frame** là đơn vị truyền nhỏ nhất của HTTP/2. Frame có header nhị phân, trong đó có loại frame, độ dài và stream ID; payload chứa dữ liệu tương ứng.
+- **Connection:** the HTTP/2 connection between two endpoints, typically running over one TCP connection. With HTTPS, both sides usually negotiate `h2` via TLS ALPN.
+- **Stream:** a bidirectional sequence of frames with its own ID. Many streams can exist concurrently on the same connection.
+- **Message:** an HTTP request or response transmitted within a stream.
+- **Frame:** the smallest transmission unit in HTTP/2. A frame has a binary header containing frame type, length, and stream ID; its payload carries the corresponding data.
 
-Một request thường được mở bằng frame `HEADERS`, sau đó có thể có một hoặc nhiều frame `DATA`. Response được truyền trên cùng stream theo chiều ngược lại. Cờ `END_STREAM` cho biết một phía đã kết thúc việc gửi dữ liệu trên stream đó. Một số frame như `SETTINGS`, `PING` và `GOAWAY` phục vụ điều khiển connection; `WINDOW_UPDATE` điều chỉnh cửa sổ điều khiển luồng; `RST_STREAM` kết thúc một stream.
+A request is typically opened with a `HEADERS` frame, followed optionally by one or more `DATA` frames. The response travels back on the same stream in the reverse direction. The `END_STREAM` flag indicates that one side has finished sending data on that stream. Frames such as `SETTINGS`, `PING`, and `GOAWAY` manage the connection; `WINDOW_UPDATE` adjusts flow-control windows; `RST_STREAM` terminates a stream.
 
-Các frame thuộc những stream khác nhau có thể xen kẽ nhau trên connection. Tuy nhiên, thứ tự frame trong cùng một stream vẫn được duy trì để bên nhận ghép lại đúng message. HTTP/2 không yêu cầu response của stream A phải hoàn tất trước khi response của stream B được gửi.
+Frames belonging to different streams can be interleaved on the connection. However, frame order within the same stream is preserved so the receiver reassembles the message accurately. HTTP/2 does not require stream A's response to finish before stream B's response is sent.
 
-### 2.2. Ghép kênh (multiplexing)
+### 2.2. Multiplexing
 
-Giả sử trình duyệt cần tải HTML, CSS, JavaScript và một ảnh từ cùng origin. Với HTTP/1.1, trình duyệt thường phải dùng nhiều kết nối hoặc chờ request trước hoàn tất trên một kết nối. Với HTTP/2, các request có thể được đặt trên những stream riêng và frame của chúng được truyền xen kẽ trên một connection:
+Suppose a browser needs to load HTML, CSS, JavaScript, and an image from the same origin. With HTTP/1.1, the browser typically has to use multiple connections or wait for previous requests to finish on one connection. With HTTP/2, the requests can be placed on separate streams and their frames interleaved on a single connection:
 
 ```text
-HTTP/2 - một connection, nhiều stream
+HTTP/2 - one connection, multiple streams
 
 Client                                      Server
   | ---- HEADERS (stream 1: HTML) ----------> |
@@ -110,69 +110,69 @@ Client                                      Server
   | <--- DATA    (stream 1, END_STREAM) ----- |
   | <--- DATA    (stream 3, END_STREAM) ----- |
 
-  Frame của các stream có thể xen kẽ; mỗi stream vẫn được ghép
-  lại theo đúng thứ tự frame của chính stream đó.
+  Frames from different streams may interleave; each stream is still
+  reassembled in the exact order of that stream's own frames.
 ```
 
-Đó là ý nghĩa của multiplexing: nhiều luồng HTTP cùng chia sẻ một connection và tiến triển độc lập ở tầng HTTP. Server có thể xử lý các request đồng thời nếu kiến trúc và tài nguyên ứng dụng cho phép. Multiplexing không đảm bảo mọi request sẽ được thực thi song song, cũng không tự làm cho mã ứng dụng chạy nhanh hơn; nó loại bỏ một số ràng buộc xếp hàng trong cách truyền message.
+That is what multiplexing means: multiple HTTP flows share one connection and make progress independently at the HTTP layer. The server can process the requests concurrently if application architecture and resources allow. Multiplexing does not guarantee every request executes in parallel, nor does it make application code run faster by itself; it removes certain queuing constraints in message transport.
 
-### 2.3. Nén header bằng HPACK
+### 2.3. Header compression with HPACK
 
-Các request web thường lặp lại nhiều header như `:authority`, `user-agent`, `accept` và cookie. HTTP/2 dùng HPACK để mã hóa header hiệu quả hơn bằng cách kết hợp bảng tĩnh, bảng động và mã hóa giá trị. Nhờ đó, các header lặp lại có thể được biểu diễn ngắn hơn sau khi trạng thái bảng được đồng bộ giữa hai đầu.
+Web requests frequently repeat headers such as `:authority`, `user-agent`, `accept`, and cookies. HTTP/2 uses HPACK to encode headers more compactly by combining a static table, a dynamic table, and value encoding. As a result, repeated headers can be represented much more concisely once table state is synchronized between both endpoints.
 
-HPACK chỉ xử lý header. Nó không tự nén body của response. Nếu muốn nén nội dung như JSON, HTML hoặc CSS, ứng dụng và server vẫn sử dụng cơ chế content coding như gzip hoặc Brotli theo khả năng hỗ trợ và cấu hình của hai bên.
+HPACK only processes headers. It does not compress response bodies. To compress payloads such as JSON, HTML, or CSS, applications and servers still rely on content coding mechanisms like gzip or Brotli depending on mutual support and configuration.
 
-### 2.4. Điều khiển luồng và giới hạn stream
+### 2.4. Flow control and stream limits
 
-HTTP/2 có flow control để một bên gửi không làm bên nhận bị tràn bộ đệm. Cơ chế này hoạt động ở hai phạm vi:
+HTTP/2 includes flow control so a sender cannot overwhelm a receiver's buffers. This mechanism operates at two scopes:
 
-- **Stream-level flow control** giới hạn lượng DATA đang chờ trên từng stream.
-- **Connection-level flow control** giới hạn tổng lượng DATA đang chờ trên toàn connection.
+- **Stream-level flow control** limits the amount of `DATA` in flight on each individual stream.
+- **Connection-level flow control** limits the total amount of `DATA` in flight across the entire connection.
 
-Bên nhận có thể gửi `WINDOW_UPDATE` để tăng cửa sổ khi đã xử lý dữ liệu. Hai đầu cũng trao đổi các tham số bằng `SETTINGS`; ví dụ `SETTINGS_MAX_CONCURRENT_STREAMS` công bố số stream đồng thời tối đa mà một đầu sẵn sàng chấp nhận. Giới hạn thực tế còn phụ thuộc client, server, proxy và tài nguyên hệ thống.
+A receiver can send `WINDOW_UPDATE` to enlarge the window once data has been processed. Both endpoints also exchange parameters via `SETTINGS`; for instance, `SETTINGS_MAX_CONCURRENT_STREAMS` advertises the maximum concurrent streams an endpoint is willing to accept. Effective limits also depend on the client, server, proxies, and system resources.
 
-Một số triển khai hỗ trợ thông tin ưu tiên stream để gợi ý cách phân bổ tài nguyên, nhưng cách hỗ trợ và lập lịch có thể khác nhau giữa client, server và proxy. Không nên dựa vào thứ tự stream ID để suy ra thứ tự xử lý hoặc thời điểm response sẽ hoàn tất.
+Some implementations support stream prioritization hints for resource allocation, though support and scheduling behavior vary across clients, servers, and proxies. Do not rely on stream ID ordering to infer processing order or when responses will complete.
 
-## 3. So sánh HTTP/1.1 và HTTP/2
+## 3. Comparing HTTP/1.1 and HTTP/2
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 |
+| Aspect | HTTP/1.1 | HTTP/2 |
 |---|---|---|
-| Biểu diễn trên đường truyền | Start line và header dạng văn bản; body là dữ liệu nội dung | Frame nhị phân |
-| Kết nối | Có thể tái sử dụng bằng persistent connection | Nhiều stream chia sẻ một connection |
-| Nhiều request đồng thời trên một connection | Không có multiplexing; pipelining bị ràng buộc thứ tự response | Các stream có thể truyền frame xen kẽ |
-| Thứ tự response | Pipelining yêu cầu response theo thứ tự request | Các stream độc lập ở tầng HTTP; thứ tự được giữ trong từng stream |
-| Header | Gửi theo định dạng header HTTP/1.1 | HPACK nén header |
-| Điều khiển luồng | Không có flow control theo stream của HTTP/2 | Có flow control theo stream và connection |
-| Head-of-line blocking | Có thể xảy ra do xếp hàng request/response trên một connection | Giảm HOL ở tầng HTTP; vẫn chịu HOL của TCP |
-| Ngữ nghĩa HTTP | Method, status, header, body | Giữ ngữ nghĩa HTTP, thay đổi framing và truyền tải |
+| Wire representation | Text-based start line and headers; body is payload data | Binary frames |
+| Connections | Reusable via persistent connections | Multiple streams share one connection |
+| Multiple concurrent requests on one connection | No multiplexing; pipelining constrained by response ordering | Streams can interleave frames |
+| Response ordering | Pipelining requires responses in request order | Streams are independent at HTTP layer; order preserved within each stream |
+| Headers | Sent in HTTP/1.1 header format | HPACK header compression |
+| Flow control | No HTTP/2-style per-stream flow control | Per-stream and per-connection flow control |
+| Head-of-line blocking | Can occur from request/response queuing on one connection | Reduces HTTP-layer HOL; still subject to TCP HOL |
+| HTTP semantics | Method, status, headers, body | Preserves HTTP semantics; changes framing and transport |
 
-HTTP/2 không làm HTTP/1.1 trở nên vô dụng. Hai phiên bản có thể cùng tồn tại trong hệ thống: client thương lượng giao thức với điểm kết thúc kết nối, còn proxy hoặc load balancer có thể dùng một phiên bản khác ở chặng kết nối tiếp theo.
+HTTP/2 does not render HTTP/1.1 obsolete. Both versions can coexist in a system: the client negotiates a protocol with the connection termination point, while a proxy or load balancer may use a different version on the next connection hop.
 
-## 4. Phân biệt hai dạng head-of-line blocking
+## 4. Distinguishing two forms of head-of-line blocking
 
-Multiplexing giải quyết một vấn đề quan trọng của HTTP/1.1, nhưng cần phân biệt hai tầng:
+Multiplexing solves an important HTTP/1.1 problem, yet two layers must be distinguished:
 
-1. **HOL ở tầng HTTP:** request/response bị xếp hàng do cách HTTP/1.1 xử lý nhiều message trên một connection, đặc biệt khi dùng pipelining và response phải theo thứ tự. HTTP/2 cho phép frame của nhiều stream xen kẽ nên giảm vấn đề này.
-2. **HOL ở tầng truyền tải TCP:** TCP cung cấp một luồng byte có thứ tự. Nếu một segment TCP bị mất, dữ liệu phía sau segment đó chưa thể được chuyển lên HTTP/2 cho đến khi TCP khôi phục phần bị thiếu. Vì mọi stream HTTP/2 cùng đi qua một connection TCP, mất gói có thể tạm thời làm chậm tất cả stream trên connection đó.
+1. **HTTP-layer HOL:** requests/responses queue behind each other due to how HTTP/1.1 handles multiple messages on one connection, especially with pipelining where responses must stay in order. HTTP/2 lets frames from multiple streams interleave, mitigating this issue.
+2. **TCP transport-layer HOL:** TCP provides an ordered byte stream. If a TCP segment is lost, data following that segment cannot be delivered up to HTTP/2 until TCP recovers the missing segment. Because all HTTP/2 streams share one TCP connection, packet loss can temporarily stall every stream on that connection.
 
-HTTP/3 dùng QUIC trên UDP và có luồng truyền tải độc lập ở cấp QUIC stream, nhờ đó mất gói trên một stream không nhất thiết chặn việc giao dữ liệu của các stream khác. HTTP/3 là một giao thức khác; không nên coi nó chỉ là một tùy chọn framing của HTTP/2.
+HTTP/3 runs over QUIC on top of UDP and maintains independent transport streams at the QUIC stream level, so packet loss on one stream does not necessarily block delivery for other streams. HTTP/3 is a distinct protocol; do not treat it merely as a framing option of HTTP/2.
 
-## 5. HTTP/2 trong Apache Tomcat
+## 5. HTTP/2 in Apache Tomcat
 
-### 5.1. Ảnh hưởng tới ứng dụng Servlet
+### 5.1. Impact on Servlet applications
 
-Tomcat nhận kết nối qua connector, giải mã giao thức và chuyển request vào pipeline xử lý của container. Khi HTTP/2 được bật, Tomcat xử lý framing và stream HTTP/2 trước khi request được đưa tới ứng dụng web. Ứng dụng vẫn làm việc với các API Servlet như `HttpServletRequest`, `HttpServletResponse`, filter, listener và session.
+Tomcat accepts connections through a connector, decodes the protocol, and hands requests into the container's processing pipeline. When HTTP/2 is enabled, Tomcat handles HTTP/2 framing and streams before requests reach the web application. The application continues working with Servlet APIs such as `HttpServletRequest`, `HttpServletResponse`, filters, listeners, and sessions.
 
-Điều đó có nghĩa là:
+This means:
 
-- `request.getMethod()`, URI, header và body vẫn thể hiện ngữ nghĩa request của ứng dụng.
-- Cookie và `HttpSession` vẫn được sử dụng theo cách thông thường; HTTP/2 không tự thay đổi mô hình session.
-- Một trình duyệt có thể gửi nhiều request đồng thời trên một connection, nhưng mỗi request vẫn tiêu thụ tài nguyên xử lý, bộ nhớ và có thể cả worker thread tùy cấu hình, phiên bản và đường đi xử lý của Tomcat.
-- Cần đánh giá giới hạn đồng thời, timeout, kích thước header, kích thước request và năng lực ứng dụng khi bật HTTP/2.
+- `request.getMethod()`, URIs, headers, and bodies still reflect application request semantics.
+- Cookies and `HttpSession` are used as usual; HTTP/2 does not alter the session model.
+- A browser can send multiple concurrent requests over one connection, yet each request still consumes processing resources, memory, and potentially worker threads depending on Tomcat's configuration, version, and processing path.
+- Concurrency limits, timeouts, header sizes, request sizes, and application capacity must be evaluated when enabling HTTP/2.
 
-### 5.2. Ví dụ cấu hình connector HTTPS
+### 5.2. HTTPS connector configuration example
 
-Một connector HTTPS của Tomcat có thể khai báo `Http2Protocol` như sau. Đây là ví dụ minh họa; thay cổng, đường dẫn keystore, mật khẩu và chứng thư bằng cấu hình của môi trường triển khai:
+A Tomcat HTTPS connector can declare `Http2Protocol` as follows. This is an illustrative example; replace ports, keystore paths, passwords, and certificates with your deployment environment's settings:
 
 ```xml
 <Connector
@@ -192,68 +192,68 @@ Một connector HTTPS của Tomcat có thể khai báo `Http2Protocol` như sau.
 </Connector>
 ```
 
-Để client trình duyệt sử dụng HTTP/2 qua HTTPS, điểm kết thúc TLS phải hỗ trợ ALPN và quảng bá giao thức `h2`. Khả năng ALPN phụ thuộc phiên bản Tomcat, Java runtime và TLS implementation đang dùng. Hãy đối chiếu tài liệu đúng phiên bản Tomcat và Java của hệ thống trước khi áp dụng cấu hình; không sao chép nguyên ví dụ keystore thử nghiệm vào production.
+For browser clients to use HTTP/2 over HTTPS, the TLS termination point must support ALPN and advertise the `h2` protocol. ALPN support depends on the Tomcat version, Java runtime, and TLS implementation in use. Verify against the documentation for your system's exact Tomcat and Java versions before applying configurations; never copy sample test keystores directly into production.
 
-HTTP/2 cũng có thể được triển khai ở reverse proxy thay vì trực tiếp tại Tomcat. Ví dụ, trình duyệt kết nối HTTP/2 tới Nginx hoặc load balancer, còn proxy chuyển tiếp request tới Tomcat bằng HTTP/1.1. Trong trường hợp đó, trình duyệt vẫn nhìn thấy HTTP/2 nhưng connector phía Tomcat có thể chỉ nhận HTTP/1.1. Khi điều tra sự cố, cần xác định giao thức trên từng chặng thay vì suy ra giao thức backend từ giao thức trình duyệt.
+HTTP/2 can also be terminated at a reverse proxy instead of directly at Tomcat. For example, browsers connect over HTTP/2 to Nginx or a load balancer, while the proxy forwards requests to Tomcat over HTTP/1.1. In that setup, the browser still sees HTTP/2, whereas Tomcat's connector may only receive HTTP/1.1. When troubleshooting, identify the protocol on each hop rather than inferring the backend protocol from what the browser reports.
 
-## 6. Kiểm tra giao thức đang được sử dụng
+## 6. Checking which protocol is in use
 
-### 6.1. Dùng curl
+### 6.1. Using curl
 
-Kiểm tra phiên bản HTTP thực tế mà curl sử dụng:
+Check the actual HTTP version `curl` uses:
 
 ```bash
 curl -sS -o /dev/null -w 'HTTP version: %{http_version}\n' https://example.com/
 ```
 
-Ép thử HTTP/1.1:
+Force HTTP/1.1:
 
 ```bash
 curl -v --http1.1 https://example.com/
 ```
 
-Yêu cầu HTTP/2:
+Request HTTP/2:
 
 ```bash
 curl -v --http2 https://example.com/
 ```
 
-Tùy bản build, curl cần được biên dịch với thư viện hỗ trợ HTTP/2. Nếu curl không hỗ trợ HTTP/2, lệnh có thể báo lỗi hoặc không thực hiện được phép thử như mong muốn. Trong output verbose, chú ý kết quả thương lượng ALPN và dòng mô tả phiên bản HTTP được sử dụng.
+Depending on the build, `curl` must be compiled with a library supporting HTTP/2. If `curl` lacks HTTP/2 support, the command may error or fail to run the intended check. In the verbose output, look closely at the ALPN negotiation result and the line describing the HTTP version used.
 
-### 6.2. Kiểm tra bằng trình duyệt
+### 6.2. Checking with a browser
 
-Trong Chrome hoặc Edge, mở Developer Tools, vào tab Network và bật cột Protocol. Giá trị thường hiển thị `h2` cho HTTP/2 và `http/1.1` cho HTTP/1.1. Nếu có service worker, cache hoặc proxy, hãy kiểm tra request thực tế và đường đi mạng trước khi kết luận server gốc đang dùng phiên bản nào.
+In Chrome or Edge, open Developer Tools, switch to the Network tab, and enable the Protocol column. Values typically show `h2` for HTTP/2 and `http/1.1` for HTTP/1.1. If service workers, caches, or proxies are involved, verify the actual requests and network path before concluding which version the origin server uses.
 
-### 6.3. Đọc kết quả theo từng chặng
+### 6.3. Reading results hop by hop
 
-Khi xác minh một hệ thống Tomcat, hãy trả lời lần lượt:
+When verifying a Tomcat system, answer in sequence:
 
-1. Client đã thương lượng `h2` với điểm kết thúc TLS chưa?
-2. TLS được kết thúc tại Tomcat hay tại reverse proxy/load balancer?
-3. Connector Tomcat đang nhận HTTP/2 hay HTTP/1.1?
-4. Có proxy nào chuyển đổi giao thức giữa frontend và backend không?
-5. Cấu hình giới hạn stream, timeout và tài nguyên có phù hợp với tải thực tế không?
+1. Did the client negotiate `h2` with the TLS endpoint?
+2. Does TLS terminate at Tomcat or at a reverse proxy/load balancer?
+3. Is Tomcat's connector receiving HTTP/2 or HTTP/1.1?
+4. Is any proxy converting protocols between the frontend and backend?
+5. Are stream limits, timeouts, and resource settings appropriate for actual load?
 
-Một kết nối HTTPS thành công chỉ chứng minh TLS hoạt động; nó không chứng minh HTTP/2 đã được thương lượng. Tương tự, cấu hình `Http2Protocol` trong Tomcat không chứng minh client đang sử dụng HTTP/2 nếu ALPN hoặc cấu hình proxy chưa đúng.
+A successful HTTPS connection only proves TLS works; it does not prove HTTP/2 was negotiated. Similarly, configuring `Http2Protocol` in Tomcat does not prove clients are using HTTP/2 if ALPN or proxy configuration is incorrect.
 
-## 7. Lưu ý vận hành và xử lý sự cố
+## 7. Operational and troubleshooting notes
 
-**Client vẫn dùng HTTP/1.1:** kiểm tra khả năng hỗ trợ HTTP/2 của client, ALPN trên TLS endpoint và cấu hình reverse proxy. Kiểm tra cả log khởi động Tomcat để phát hiện connector hoặc HTTP/2 protocol handler không được khởi tạo.
+**Clients still use HTTP/1.1:** check client HTTP/2 support, ALPN on the TLS endpoint, and reverse proxy configuration. Also inspect Tomcat startup logs for connector or HTTP/2 protocol handler initialization failures.
 
-**Frontend dùng HTTP/2 nhưng backend không dùng:** xác định nơi kết thúc TLS và giao thức proxy dùng để kết nối tới Tomcat. Đây có thể là thiết kế bình thường; chỉ cần đảm bảo timeout, header và giới hạn kết nối phù hợp trên từng chặng.
+**Frontend uses HTTP/2 while backend does not:** determine where TLS terminates and which protocol the proxy uses to connect to Tomcat. This can be a normal design; simply ensure timeouts, headers, and connection limits match on each hop.
 
-**Thông lượng không tăng như kỳ vọng:** multiplexing giảm chi phí xếp hàng và số kết nối, nhưng không loại bỏ thời gian xử lý trong Servlet, truy vấn cơ sở dữ liệu, gọi dịch vụ phụ thuộc hoặc nghẽn CPU. Đo độ trễ theo từng request, mức sử dụng CPU, bộ nhớ, thread, connection pool và thời gian chờ I/O trước khi thay đổi giới hạn.
+**Throughput does not increase as expected:** multiplexing reduces queuing overhead and connection counts, but does not eliminate Servlet processing time, database queries, external service calls, or CPU bottlenecks. Measure per-request latency, CPU usage, memory, threads, connection pools, and I/O wait times before changing limits.
 
-**Request bị reset hoặc chậm khi tải cao:** kiểm tra `SETTINGS_MAX_CONCURRENT_STREAMS`, flow control, timeout, giới hạn header và cấu hình tương ứng trên proxy. Đừng tăng giới hạn đồng thời một cách tùy tiện; nhiều stream hơn có thể làm tăng áp lực lên heap, thread pool, database pool và dịch vụ downstream.
+**Requests reset or slow down under high load:** check `SETTINGS_MAX_CONCURRENT_STREAMS`, flow control, timeouts, header limits, and matching proxy settings. Do not raise concurrency limits arbitrarily; more streams can increase pressure on the heap, thread pool, database pool, and downstream services.
 
-**Header không hợp lệ qua proxy:** HTTP/2 không cho phép một số header mang ý nghĩa kết nối riêng của HTTP/1.x như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` và `Upgrade` trong message HTTP/2. `TE` chỉ được dùng với giá trị `trailers`. Proxy phải chuyển đổi header đúng quy tắc khi chuyển giữa HTTP/2 và HTTP/1.1.
+**Invalid headers across proxies:** HTTP/2 disallows HTTP/1.x connection-specific headers such as `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding`, and `Upgrade` inside HTTP/2 messages. `TE` is only allowed with the value `trailers`. Proxies must translate headers according to specification rules when converting between HTTP/2 and HTTP/1.1.
 
-Khi đo hiệu năng, hãy so sánh cùng endpoint, cùng dữ liệu, cùng điều kiện cache và tải đồng thời. Theo dõi cả độ trễ p50/p95/p99, thông lượng, lỗi, số kết nối và tài nguyên server. Một phép đo chỉ dựa trên thời gian tải một file nhỏ không đủ để kết luận HTTP/2 luôn nhanh hơn HTTP/1.1 trong mọi workload.
+When benchmarking performance, compare the same endpoint, payload, cache state, and concurrency level. Track p50/p95/p99 latency, throughput, errors, connection count, and server resources. Measuring the download time of a single small file is not enough to conclude HTTP/2 is always faster than HTTP/1.1 across all workloads.
 
-## 8. Khi nào nên dùng HTTP/1.1 hoặc HTTP/2?
+## 8. When to use HTTP/1.1 or HTTP/2?
 
-HTTP/2 phù hợp khi client và hạ tầng đều hỗ trợ, đặc biệt với trang có nhiều tài nguyên và request tới cùng origin. Nó giảm nhu cầu mở nhiều kết nối và cho phép các response tiến triển xen kẽ. Với ứng dụng mới hoặc hệ thống có thể cấu hình TLS/ALPN đầy đủ, nên đánh giá HTTP/2 ở frontend và kiểm thử dưới tải gần với production.
+HTTP/2 fits well when both clients and infrastructure support it, especially for pages with many assets and requests to the same origin. It reduces the need for multiple connections and lets responses progress interleaved. For new applications or systems able to configure TLS/ALPN properly, evaluate HTTP/2 at the frontend and test under production-like load.
 
-HTTP/1.1 vẫn cần thiết để tương thích với client cũ, proxy cũ hoặc hệ thống nội bộ chưa hỗ trợ HTTP/2. Trong thực tế, một dịch vụ có thể phục vụ đồng thời cả hai phiên bản; client và server chọn giao thức theo khả năng thương lượng trên mỗi kết nối.
+HTTP/1.1 remains necessary for compatibility with legacy clients, older proxies, or internal systems lacking HTTP/2 support. In practice, a service can support both versions simultaneously; client and server choose the protocol per connection based on negotiation capabilities.
 
-Hãy nhớ ba điểm cốt lõi: HTTP/1.1 có persistent connection nhưng không có multiplexing chuẩn như HTTP/2; HTTP/2 ghép nhiều stream bằng cách xen kẽ frame trên một connection; và khi HTTP/2 chạy trên TCP, mất gói vẫn có thể ảnh hưởng tới mọi stream cùng connection. Hiểu rõ ba điểm này giúp cấu hình Tomcat, reverse proxy và công cụ giám sát đúng với đường đi request thực tế.
+Remember three core points: HTTP/1.1 has persistent connections without HTTP/2-style standard multiplexing; HTTP/2 multiplexes multiple streams by interleaving frames on a single connection; and when HTTP/2 runs over TCP, packet loss can still affect all streams on that connection. Keeping these three points clear helps configure Tomcat, reverse proxies, and monitoring tools accurately for the actual request path.

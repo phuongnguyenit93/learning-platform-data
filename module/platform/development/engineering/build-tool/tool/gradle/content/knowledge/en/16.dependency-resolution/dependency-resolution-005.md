@@ -1,63 +1,63 @@
-# Dependency substitution và component selection rules trong Gradle
+# Dependency Substitution and Component Selection Rules in Gradle
 
-## 1. Hai quyết định khác nhau khi Gradle phân giải dependency
+## 1. Two Different Decisions During Gradle Dependency Resolution
 
-Một project Gradle có thể khai báo dependency trực tiếp, ví dụ `implementation 'org.example:lib:1.0'`. Nhưng khi Gradle thực sự lập compile classpath hoặc runtime classpath, nó phải xử lý cả các phụ thuộc bắc cầu, phiên bản, repository, metadata, constraint và variant. Thành phần được sử dụng cuối cùng có thể khác với yêu cầu ban đầu.
+A Gradle project may declare a direct dependency such as `implementation 'org.example:lib:1.0'`. Yet when Gradle actually constructs the compile classpath or runtime classpath, it must process transitive dependencies, versions, repositories, metadata, constraints, and variants. The component ultimately used may differ from the initial request.
 
-Hai cơ chế quan trọng trong `ResolutionStrategy` là:
+Two important mechanisms in `ResolutionStrategy` are:
 
-- **Dependency substitution:** thay **yêu cầu về một component** bằng một component khác. Ví dụ thay module Maven `org.demo:message-lib` bằng project `:message-lib` đang phát triển cục bộ.
-- **Component selection rules:** kiểm tra **những phiên bản ứng viên** của một module và từ chối các ứng viên không đáp ứng điều kiện. Ví dụ khi yêu cầu dải `1.+`, bỏ qua bản `1.5` đã được xác nhận lỗi và chọn bản được chấp nhận khác nếu có.
+- **Dependency substitution:** replaces **a request for one component** with another component. For example, replacing Maven module `org.demo:message-lib` with the locally developed project `:message-lib`.
+- **Component selection rules:** inspect **candidate versions** of a module and reject candidates that fail conditions. For example, when requesting range `1.+`, skipping a confirmed-buggy `1.5` release and picking another acceptable release if available.
 
-Điểm khác nhau nằm ở **đối tượng bị điều chỉnh**:
+The difference lies in **what is being adjusted**:
 
 ```text
 dependency declaration (selector)
              |
              v
 dependency substitution
-  "yêu cầu thành phần nào thay cho thành phần nào?"
+  "which component should be requested instead of which?"
              |
              v
-repository + metadata + các yêu cầu trong graph
+repository + metadata + requests in graph
              |
              v
 component selection rules
-  "ứng viên version này có được chấp nhận không?"
+  "is this candidate version acceptable?"
              |
              v
 version/variant resolution
              |
              v
-component đã resolve -> classpath -> task Java/Gradle
+resolved component -> classpath -> Java/Gradle task
 ```
 
-Sơ đồ mô tả cách tư duy, không cam kết thứ tự mọi bước nội bộ của Gradle. Conflict resolution, dependency constraints, capabilities và cache còn có thể tác động đến kết quả. Cả substitution và selection rules đều là những **quy tắc can thiệp trực tiếp vào bộ giải dependency**; chỉ sử dụng khi declaration/constraint/platform thông thường không biểu đạt được nhu cầu.
+This diagram illustrates the mental model and does not guarantee the order of every internal Gradle step. Conflict resolution, dependency constraints, capabilities, and caches can also affect the outcome. Both substitution and selection rules are **rules that intervene directly in the dependency resolver**; use them only when ordinary declarations, constraints, or platforms cannot express the need.
 
-**Mục tiêu học:** phân biệt hai cơ chế, viết được Groovy DSL và Kotlin DSL, thử một ứng dụng Java 17 hai module, đọc dependency graph trước/sau khi đặt rule, hiểu giới hạn với version cố định và dynamic version, tránh đưa rule debug vào CI/production mà không kiểm soát.
+**Learning goal:** distinguish the two mechanisms, write Groovy DSL and Kotlin DSL, try a two-module Java 17 application, inspect dependency graphs before/after applying rules, understand limitations with fixed vs. dynamic versions, and avoid introducing uncontrolled debug rules into CI/production.
 
-## 2. Thuật ngữ cần biết
+## 2. Essential Terminology
 
-| Thuật ngữ | Giải thích | Ví dụ |
+| Term | Explanation | Example |
 | --- | --- | --- |
-| Requested dependency | Thành phần được yêu cầu trước khi resolution hoàn tất | `org.demo:message-lib:1.0.0` |
-| Selected component | Module hoặc project thực sự được chọn sau resolution | `project :message-lib` |
-| Module selector | Yêu cầu external module bằng group, name, version | `org.apache.commons:commons-lang3:3.14.0` |
-| Project selector | Yêu cầu project thuộc build | `project(':message-lib')` |
-| Candidate version | Một version được xem xét khi chọn module | `3.14.0` trong một version range |
-| Configuration | Tập dependency có mục đích/thuộc tính cụ thể | `compileClasspath`, `runtimeClasspath` |
-| ResolutionStrategy | API cấu hình lựa chọn, force và quy tắc resolution | `configurations.configureEach { resolutionStrategy ... }` |
-| Variant | Biến thể producer đáp ứng mục đích compile/runtime | `apiElements`, `runtimeElements` |
-| Dependency graph | Quan hệ giữa direct/transitive dependencies đã được giải quyết | App → thư viện A → thư viện B |
-| Repository | Nguồn có thể cung cấp metadata và artifact cho module | `mavenCentral()` |
+| Requested dependency | Component requested before resolution finishes | `org.demo:message-lib:1.0.0` |
+| Selected component | Module or project actually chosen after resolution | `project :message-lib` |
+| Module selector | External module request by group, name, version | `org.apache.commons:commons-lang3:3.14.0` |
+| Project selector | Request for a project belonging to the build | `project(':message-lib')` |
+| Candidate version | A version evaluated when choosing a module | `3.14.0` within a version range |
+| Configuration | Set of dependencies with a specific purpose/attributes | `compileClasspath`, `runtimeClasspath` |
+| ResolutionStrategy | API configuring selection, forcing, and resolution rules | `configurations.configureEach { resolutionStrategy ... }` |
+| Variant | Producer variant satisfying compile/runtime purpose | `apiElements`, `runtimeElements` |
+| Dependency graph | Relationships between resolved direct/transitive dependencies | App → library A → library B |
+| Repository | Source capable of providing metadata and artifacts for modules | `mavenCentral()` |
 
-**Project dependency không phải Maven dependency.** `project(':message-lib')` trỏ tới project được `include` trong `settings.gradle`. Nó không tự tìm project cùng tên ở Maven Central. Một yêu cầu module như `org.demo:message-lib:1.0.0` là external module selector; nếu không có substitution, cần repository có artifact tương ứng.
+**A project dependency is not a Maven dependency.** `project(':message-lib')` points to a project `include`d in `settings.gradle`. It does not automatically search Maven Central for a project of the same name. A module request such as `org.demo:message-lib:1.0.0` is an external module selector; without substitution, a repository must contain the corresponding artifact.
 
-Không phải configuration nào cũng có thể được resolve. Trong Java plugin, `implementation` thường là **bucket để khai báo dependency**, còn `compileClasspath` và `runtimeClasspath` là những configuration được resolve để cung cấp classpath cho task.
+Not every configuration is resolvable. In the Java plugin, `implementation` is normally a **bucket for declaring dependencies**, while `compileClasspath` and `runtimeClasspath` are resolvable configurations providing classpaths to tasks.
 
-## 3. Cú pháp dependency substitution: module → project
+## 3. Dependency Substitution Syntax: Module → Project
 
-Ví dụ Groovy DSL trong `app/build.gradle`:
+Groovy DSL example in `app/build.gradle`:
 
 ```groovy
 configurations.configureEach {
@@ -67,23 +67,23 @@ configurations.configureEach {
 }
 ```
 
-Đây là rule: những yêu cầu module `org.demo:message-lib` nằm trong configuration chịu quy tắc sẽ được thay bằng project `:message-lib`. Cú pháp không ghi version cho module đang bị thay có thể dùng để nhắm group/name đó; nếu chỉ cần một version, có thể ghi đủ version.
+This rule means: requests for module `org.demo:message-lib` in configurations subject to the rule will be replaced by project `:message-lib`. Omitting the version for the substituted module targets that group/name broadly; if only one version should be replaced, specify the full version.
 
-Kotlin DSL tương đương:
+Equivalent Kotlin DSL:
 
 ```kotlin
 configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
         substitute(module("org.demo:message-lib"))
             .using(project(":message-lib"))
-            .because("Thu source library trong build hien tai")
+            .because("Test local library source in current build")
     }
 }
 ```
 
-Trong Kotlin, `substitute(...)`, `using(...)` và `because(...)` là method calls. `because` lưu lý do cho người đọc dependency graph; nên nêu lý do kỹ thuật thực, không phải bình luận mơ hồ.
+In Kotlin, `substitute(...)`, `using(...)`, and `because(...)` are method calls. `because` records the rationale for readers of the dependency graph; provide a real technical reason rather than vague comments.
 
-### 3.1. Thay phiên bản chính xác thay vì cả module
+### 3.1. Replacing an Exact Version Instead of the Whole Module
 
 ```groovy
 configurations.configureEach {
@@ -93,30 +93,30 @@ configurations.configureEach {
 }
 ```
 
-Khác với selector không có version, rule này có phạm vi được nhắm tới **yêu cầu cụ thể**. Lựa chọn giữa selector rộng và hẹp phải có chủ đích. Không nên để bản vá dành cho `1.0.0` vô tình đổi cả những dependency mà ứng dụng cần ở bản `2.0.0`.
+Unlike a versionless selector, this rule narrows its scope to a **specific request**. Choosing between a broad or narrow selector must be deliberate. Do not let a patch meant for `1.0.0` accidentally replace dependencies the application needs at `2.0.0`.
 
-### 3.2. Vì sao project phải được include?
+### 3.2. Why Must the Project Be Included?
 
-Trong `settings.gradle`:
+In `settings.gradle`:
 
 ```groovy
 rootProject.name = 'dependency-rules-demo'
 include 'app', 'message-lib'
 ```
 
-Đây là cơ sở để `project(':message-lib')` tồn tại. Rule substitution **không** tạo project, không download source và không tự thêm project vào settings. Nếu thiếu `include`, Gradle có thể báo không tìm thấy project path.
+This is what makes `project(':message-lib')` exist. A substitution rule **does not** create projects, download sources, or automatically add projects to settings. If `include` is missing, Gradle can fail stating the project path was not found.
 
-Với một **build độc lập** nằm bên ngoài project hiện tại, Gradle có composite build `includeBuild(...)`; không đánh đồng cơ chế đó với `project(':...')` của multi-project build.
+For an **independent build** located outside the current project, Gradle offers composite builds via `includeBuild(...)`; do not equate that mechanism with `project(':...')` in a multi-project build.
 
-### 3.3. Tác động đến task graph
+### 3.3. Impact on the Task Graph
 
-Nếu app nhận external Maven module, Gradle thường lấy artifact đã được publish để đưa vào classpath. Nếu app nhận project `:message-lib`, Gradle có thể phải đưa những task tạo classes/artifact của project đó vào kế hoạch trước task tiêu thụ. Gradle sẽ kết nối các task theo mô hình producer–consumer và variant phù hợp.
+If the app consumes an external Maven module, Gradle normally takes the published artifact for the classpath. If the app consumes project `:message-lib`, Gradle may have to schedule the tasks producing classes/artifacts of that project before the consuming task. Gradle wires tasks according to the producer–consumer model and matching variants.
 
-Điều đó cũng có nghĩa substitution có thể **làm configuration được resolve sớm hơn trong lúc xác định task graph**, vì Gradle cần biết liệu một dependency ban đầu là module có được đổi thành project và cần task producer hay không. Đừng mutate configuration sau khi nó đã được resolve. Đây là điểm khác với việc chỉ đổi tên chuỗi trong dependency declaration.
+This also means substitution can **cause configurations to be resolved earlier while computing the task graph**, because Gradle needs to know whether a dependency initially written as a module gets replaced by a project requiring producer tasks. Do not mutate a configuration after it has already been resolved. This differs from simply renaming a string in a dependency declaration.
 
-## 4. Những hình thức substitution khác
+## 4. Other Forms of Substitution
 
-### 4.1. Project → module: dùng bản release thay source
+### 4.1. Project → Module: Using a Release Instead of Source
 
 ```groovy
 configurations.configureEach {
@@ -126,9 +126,9 @@ configurations.configureEach {
 }
 ```
 
-Trong trường hợp này, consumer yêu cầu project local nhưng Gradle chuyển sang external module đã phát hành. **Target module cần có version**, đồng thời repository phải chứa nó. Project local vẫn có trong build nếu được include, nhưng các task tạo output của project ấy không cần được kéo vào **chỉ vì dependency đã thay bằng module external**.
+In this case, the consumer requests a local project, yet Gradle switches to a published external module. **The target module requires a version**, and a repository must host it. The local project remains part of the build if included, but tasks producing its outputs do not need to run **just because the dependency was replaced with an external module**.
 
-Ứng dụng thực tế: khi tập trung làm việc với app, nhóm muốn dùng một release ổn định của thư viện nội bộ thay vì build source hiện tại. Nhưng phải kiểm tra API, bytecode, JVM target, transitive dependencies và metadata của artifact đã publish. Module và project khác nhau không đảm bảo tương thích.
+Practical use case: while focusing on the app, a team wants a stable release of an internal library instead of building current local source. Still, verify API, bytecode, JVM target, transitive dependencies, and published artifact metadata. Different modules and projects are not guaranteed compatible.
 
 Kotlin DSL:
 
@@ -137,12 +137,12 @@ configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
         substitute(project(":message-lib"))
             .using(module("org.demo:message-lib:1.2.0"))
-            .because("Dung ban release de build app")
+            .because("Use release artifact to build app")
     }
 }
 ```
 
-### 4.2. Module → module: chuyển sang tên mới
+### 4.2. Module → Module: Switching to a New Name
 
 ```groovy
 configurations.configureEach {
@@ -152,13 +152,13 @@ configurations.configureEach {
 }
 ```
 
-Điều này thay thành phần được resolve, **không tự đổi import Java, package hoặc method signature**. Nếu hai module không tương thích, code vẫn không biên dịch hoặc chạy lỗi.
+This replaces the resolved component; **it does not rewrite Java imports, packages, or method signatures**. If the two modules are incompatible, code will still fail to compile or run.
 
-Nếu tình huống thật là một module đã đổi tên chính thức, đồng thời module cũ/mới xuất hiện trong dependency graph, hãy cân nhắc cơ chế **module replacement** thích hợp. Không nên dùng substitution cho mọi kiểu thay đổi tên mà không biết ý nghĩa.
+If a module was genuinely renamed officially and both old and new modules appear in the dependency graph, consider the dedicated **module replacement** mechanism. Do not apply substitution blindly to every rename without understanding its semantics.
 
-### 4.3. Giới hạn cấu hình chịu tác động
+### 4.3. Limiting Affected Configurations
 
-`configurations.configureEach` có thể áp dụng tới nhiều configuration trong **project chứa rule**. Nếu chỉ muốn áp dụng cho một configuration:
+`configurations.configureEach` applies across many configurations in the **project containing the rule**. If you want to target a single configuration:
 
 ```groovy
 configurations.named('runtimeClasspath') {
@@ -168,15 +168,15 @@ configurations.named('runtimeClasspath') {
 }
 ```
 
-Cách giới hạn này có rủi ro nếu compile và runtime dùng hai thành phần với API khác nhau. Ví dụ `compileJava` biên dịch với JAR release nhưng `run` dùng source project đã thay đổi method: bạn có thể gặp `NoSuchMethodError`. Khi thử code mới, thường nên giữ compile/runtime resolution nhất quán.
+This restriction is risky if compile and runtime end up using two components with different APIs. For example, `compileJava` compiles against the release JAR while `run` uses local project source with altered methods: you may hit `NoSuchMethodError`. When testing new code, usually keep compile and runtime resolution aligned.
 
-Quy tắc trong `app/build.gradle` không tự áp dụng cho mọi project khác. Nếu muốn chính sách chung, hãy đặt trong convention plugin/build logic được quản lý, tránh rải những đoạn rule mâu thuẫn ở nhiều script.
+Rules in `app/build.gradle` do not automatically apply to other projects. If a shared policy is needed, place it in a managed convention plugin/build logic instead of scattering conflicting rules across multiple scripts.
 
-## 5. Component selection rules: từ chối một phiên bản ứng viên
+## 5. Component Selection Rules: Rejecting a Candidate Version
 
-Một rule `componentSelection` nhận đối tượng `ComponentSelection`. Nó có `candidate` chứa thông tin như `group`, `module`, `version` và phương thức `reject(reason)`.
+A `componentSelection` rule receives a `ComponentSelection` object. It has a `candidate` carrying fields such as `group`, `module`, `version`, and a `reject(reason)` method.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 import org.gradle.api.artifacts.ComponentSelection
@@ -187,18 +187,18 @@ configurations.configureEach {
             if (selection.candidate.group == 'org.demo' &&
                 selection.candidate.module == 'shared-utils' &&
                 selection.candidate.version == '1.5.0') {
-                selection.reject('Ban 1.5.0 co loi da duoc xac nhan')
+                selection.reject('Version 1.5.0 has a confirmed bug')
             }
         }
     }
 }
 ```
 
-Rule có ý nghĩa: nếu candidate đúng module/version, **không chấp nhận** phiên bản này. Nó không nói “hãy dùng 1.4.0”. Nếu selector hoặc constraint không cho phép version khác, resolution có thể thất bại.
+The rule means: if the candidate matches that module/version, **do not accept** this version. It does not say “use 1.4.0 instead.” If selectors or constraints forbid other versions, resolution can fail.
 
-### 5.1. `all` và `withModule`
+### 5.1. `all` vs. `withModule`
 
-`all` kiểm tra rộng, cần tự lọc group/name. `withModule('group:name')` nhắm một module rõ ràng:
+`all` inspects broadly and requires filtering group/name manually. `withModule('group:name')` targets a specific module explicitly:
 
 ```groovy
 import org.gradle.api.artifacts.ComponentSelection
@@ -207,14 +207,14 @@ configurations.configureEach {
     resolutionStrategy.componentSelection {
         withModule('org.demo:shared-utils') { ComponentSelection selection ->
             if (selection.candidate.version == '1.5.0') {
-                selection.reject('Khong dung version 1.5.0')
+                selection.reject('Do not use version 1.5.0')
             }
         }
     }
 }
 ```
 
-**`withModule` nhận `group:module`, không phải `group:module:version`.** Version cụ thể được so sánh bằng `candidate.version`.
+**`withModule` takes `group:module`, not `group:module:version`.** Specific versions are checked via `candidate.version`.
 
 Kotlin DSL:
 
@@ -223,18 +223,18 @@ configurations.configureEach {
     resolutionStrategy.componentSelection {
         withModule("org.demo:shared-utils") {
             if (candidate.version == "1.5.0") {
-                reject("Khong dung version 1.5.0")
+                reject("Do not use version 1.5.0")
             }
         }
     }
 }
 ```
 
-Đoạn Kotlin có receiver `ComponentSelection`, nên dùng `candidate` và `reject(...)` trực tiếp. Không chép cú pháp Groovy `ComponentSelection selection ->` vào Kotlin.
+The Kotlin block has `ComponentSelection` as its receiver, so use `candidate` and `reject(...)` directly. Do not copy Groovy's `ComponentSelection selection ->` syntax into Kotlin.
 
-### 5.2. Dynamic version: còn ứng viên khác để chọn
+### 5.2. Dynamic Versions: Remaining Candidates Can Still Be Chosen
 
-Ví dụ dependency:
+Dependency example:
 
 ```groovy
 dependencies {
@@ -242,22 +242,22 @@ dependencies {
 }
 ```
 
-Nếu metadata của repository chứa `1.3.0`, `1.4.0` và `1.5.0`, Gradle có thể xét các ứng viên theo mức phiên bản thích hợp:
+If repository metadata contains `1.3.0`, `1.4.0`, and `1.5.0`, Gradle evaluates candidates according to appropriate version ordering:
 
 ```text
 Selector: 1.+
-Các ứng viên: 1.3.0, 1.4.0, 1.5.0
+Candidates: 1.3.0, 1.4.0, 1.5.0
 
-1.5.0 -> reject("...")   (không hợp lệ)
-1.4.0 -> được phép         (có thể được chọn)
-1.3.0 -> được phép         (không cần chọn nếu 1.4.0 đã phù hợp)
+1.5.0 -> reject("...")   (invalid)
+1.4.0 -> allowed         (can be selected)
+1.3.0 -> allowed         (no need to pick if 1.4.0 already fits)
 ```
 
-Kết quả minh họa là `1.4.0`, **nếu không có constraint/force/version lock hoặc yêu cầu khác làm thay đổi kết quả**. Component selection là cơ chế lọc trong quá trình resolution, không phải bằng chứng mọi graph luôn chọn phiên bản cao nhất theo thứ tự đơn giản.
+The illustrative result is `1.4.0`, **unless constraints, forces, version locks, or other requests alter the outcome**. Component selection is a filter within resolution, not proof that every graph always chooses the highest version in simple order.
 
-### 5.3. Static version: từ chối có thể làm build thất bại
+### 5.3. Static Version: Rejecting Can Fail the Build
 
-Nếu dependency ghi:
+If the dependency declares:
 
 ```groovy
 dependencies {
@@ -265,15 +265,15 @@ dependencies {
 }
 ```
 
-và rule từ chối `1.5.0`, không nên mong Gradle tự thay bằng `1.4.0` vì selector **chỉ yêu cầu 1.5.0**. Có thể resolution thất bại nếu không có thay đổi yêu cầu hoặc quy tắc khác được thiết kế phù hợp.
+and a rule rejects `1.5.0`, do not expect Gradle to automatically switch to `1.4.0`, because the selector **only requested 1.5.0**. Resolution can fail unless the request changes or another properly designed rule intervenes.
 
-Đây là khác biệt quan trọng giữa **“lọc ứng viên trong một dải”** và **“ép đổi version”**. Muốn dùng `1.4.0` một cách ổn định, cập nhật dependency declaration, constraint hoặc chính sách version là phương án rõ ràng hơn.
+This is the key difference between **“filtering candidates in a range”** and **“forcing a version change”**. To reliably use `1.4.0`, updating the dependency declaration, constraint, or version policy is much clearer.
 
-## 6. Metadata-based component selection
+## 6. Metadata-Based Component Selection
 
-Trong một số trường hợp, rule cần metadata ngoài chuỗi version. `ComponentSelection` có thể cung cấp metadata status hoặc descriptor tùy loại module/repository.
+In some situations, a rule needs metadata beyond the version string. `ComponentSelection` can provide metadata status or descriptors depending on the module/repository type.
 
-Ví dụ minh họa bằng Groovy DSL:
+Illustrative Groovy DSL example:
 
 ```groovy
 import org.gradle.api.artifacts.ComponentSelection
@@ -282,43 +282,43 @@ configurations.configureEach {
     resolutionStrategy.componentSelection {
         withModule('org.demo:shared-utils') { ComponentSelection selection ->
             if (selection.metadata?.status == 'experimental') {
-                selection.reject('Khong chon artifact experimental')
+                selection.reject('Do not select experimental artifacts')
             }
         }
     }
 }
 ```
 
-Dấu `?.` tránh lỗi nếu `metadata` không có. **Không phải mọi module hay Maven repository đều cung cấp status với ý nghĩa giống nhau**. Hãy kiểm tra metadata thực tế, đừng giả định một module có `version` không chứa `-rc` thì status chắc chắn là `release` hoặc an toàn.
+The `?.` operator avoids errors when `metadata` is absent. **Not every module or Maven repository provides status with identical meaning.** Inspect real metadata instead of assuming a `version` lacking `-rc` automatically has status `release` or is safe.
 
-Component selection rule hữu ích khi có chính sách phiên bản đáng tin, nhưng **không thay thế quy trình đánh giá lỗ hổng, dependency verification, dependency locking hoặc phân tích giấy phép**.
+Component selection rules are helpful when backed by trustworthy version policies, but they **do not replace vulnerability assessment, dependency verification, dependency locking, or license analysis**.
 
-## 7. Bảng so sánh theo nhu cầu
+## 7. Comparison Table by Use Case
 
-| Tình huống | Công cụ phù hợp | Vì sao |
+| Scenario | Suitable Tool | Why |
 | --- | --- | --- |
-| Thử module đang phát triển trong source thay vì JAR Maven | `dependencySubstitution` module → project | Thay target component và kết nối task của project |
-| Dùng bản release ngoài thay cho project local | `dependencySubstitution` project → module | Dùng artifact đã publish thay source |
-| Một module đổi tên, cần chuyển yêu cầu sang module khác | Substitution hoặc module replacement, tùy quan hệ | Thay identity, xem xét conflict và metadata |
-| Từ chối version gây lỗi trong dải `1.+` | `componentSelection` + `reject` | Loại ứng viên không được phép |
-| Muốn cố định cùng một version cho nhiều project | Version constraint/platform/locking | Mô tả chính sách version hơn là thay component |
-| Có module conflict theo capability | Capabilities resolution | Điều phối các module cung cấp cùng capability |
-| Cần cập nhật metadata bất thường của module | Component metadata rules | Sửa thông tin producer được đọc bởi resolution |
-| Chỉ muốn đổi version của dependency | Sửa declaration/constraint hoặc giải pháp phù hợp | Không cần substitution module→project |
+| Test a module under local source development instead of Maven JAR | `dependencySubstitution` module → project | Replaces target component and wires project tasks |
+| Use a published external release instead of a local project | `dependencySubstitution` project → module | Uses published artifact instead of source |
+| A module was renamed and requests must redirect | Substitution or module replacement, depending on relationship | Changes identity while considering conflicts and metadata |
+| Reject a buggy version within a `1.+` range | `componentSelection` + `reject` | Excludes disallowed candidates |
+| Pin the same version across multiple projects | Version constraints/platform/locking | Expresses version policy rather than replacing components |
+| Modules conflict by capability | Capabilities resolution | Coordinates modules providing the same capability |
+| Fix abnormal module metadata | Component metadata rules | Modifies producer info read by resolution |
+| Simply want to change a dependency's version | Edit declaration/constraint or appropriate solution | No module→project substitution needed |
 
-Các công cụ này có thể được dùng chung nhưng đòi hỏi hiểu rõ tương tác. Ví dụ nếu một module external đã bị thay bằng project local, **component selection rule nhắm version external không còn đơn giản áp dụng như trước**; đó là một dependency identity khác trong graph.
+These tools can be combined, though doing so requires understanding interactions. For example, once an external module has been substituted with a local project, **component selection rules targeting the external version no longer apply in the same straightforward way**; it is now a different dependency identity in the graph.
 
-## 8. Project thực hành Java 17: dùng cả hai cơ chế
+## 8. Java 17 Hands-On Project: Using Both Mechanisms
 
-Để có bằng chứng thực tế, ta tạo hai project trong cùng build:
+To see real evidence, we create two projects in the same build:
 
-- `:message-lib` chứa Java class `MessageTemplate`.
-- `:app` yêu cầu external module `org.training:message-lib:1.0.0` nhưng được substitution thành `project(':message-lib')`.
-- `:app` đồng thời yêu cầu `org.apache.commons:commons-lang3` trong range `[3.12.0,3.14.0]` và component selection reject `3.14.0`.
+- `:message-lib` contains the Java class `MessageTemplate`.
+- `:app` requests external module `org.training:message-lib:1.0.0`, which gets substituted with `project(':message-lib')`.
+- `:app` also requests `org.apache.commons:commons-lang3` in range `[3.12.0,3.14.0]`, and component selection rejects `3.14.0`.
 
-**Đây là một bài học minh họa, không phải khuyến nghị bảo mật đối với version `3.14.0`.** Mục đích là dùng một module công khai thực sự có các bản `3.12.0`, `3.13.0` và `3.14.0` để quan sát cách reject hoạt động. Muốn chạy từ đầu phải có Internet hoặc đã cache được module, cùng một bản Gradle hỗ trợ Java 17.
+**This is an illustrative lesson, not a security advisory against version `3.14.0`.** The goal is to use a real public module having `3.12.0`, `3.13.0`, and `3.14.0` releases to observe how rejection behaves. Running from scratch requires Internet access or cached modules, plus a Gradle version supporting Java 17.
 
-### 8.1. Cây file
+### 8.1. File Tree
 
 ```text
 dependency-rules-demo/
@@ -387,10 +387,10 @@ repositories {
 }
 
 dependencies {
-    // External module giả định: rule thay thành project local.
+    // Hypothetical external module: rule replaces it with local project.
     implementation 'org.training:message-lib:1.0.0'
 
-    // Version range có nhiều ứng viên.
+    // Version range with multiple candidates.
     implementation 'org.apache.commons:commons-lang3:[3.12.0,3.14.0]'
 }
 
@@ -402,7 +402,7 @@ configurations.configureEach {
     resolutionStrategy.componentSelection {
         withModule('org.apache.commons:commons-lang3') { ComponentSelection selection ->
             if (selection.candidate.version == '3.14.0') {
-                selection.reject('Loai 3.14.0 de minh hoa quy tac')
+                selection.reject('Exclude 3.14.0 to demonstrate selection rule')
             }
         }
     }
@@ -433,47 +433,47 @@ public final class Main {
 }
 ```
 
-Đây là **bộ file đầy đủ** của ví dụ dùng plugin tích hợp `java-library` và `application`. Plugin `application` cung cấp task `run`. Thư viện `commons-lang3` được lấy từ Maven Central, còn `MessageTemplate` được cung cấp bởi project `:message-lib`, không cần artifact `org.training:message-lib:1.0.0` thật trên Maven.
+This is a **complete set of files** for the example using the built-in `java-library` and `application` plugins. The `application` plugin provides the `run` task. `commons-lang3` is fetched from Maven Central, while `MessageTemplate` is supplied by `:message-lib`, requiring no real `org.training:message-lib:1.0.0` artifact on Maven.
 
-### 8.2. Chạy ứng dụng
+### 8.2. Running the Application
 
-Nếu project có Gradle Wrapper, dùng Wrapper. Nếu mới tạo chỉ từ các file ở trên, cần một phiên bản Gradle tương thích đã được cài trên máy để tạo Wrapper một lần:
+If the project already has a Gradle Wrapper, use the Wrapper. If freshly created from only the files above, a compatible installed Gradle version is needed once to generate the Wrapper:
 
 ```bash
 gradle wrapper
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 ./gradlew :app:run --quiet
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat :app:run --quiet
 ```
 
-Nếu giải quyết dependency thành công và có Java 17 toolchain phù hợp, stdout do `Main.main` in là:
+If dependency resolution succeeds and a suitable Java 17 toolchain is available, stdout printed by `Main.main` is:
 
 ```text
 Hello from local project
 ```
 
-`StringUtils.capitalize` viết hoa chữ cái đầu của chuỗi `hello from local project`. Đừng lẫn output của ứng dụng với những dòng log tùy môi trường do Gradle/Wrapper tải distribution hoặc in thông báo.
+`StringUtils.capitalize` capitalizes the first letter of `hello from local project`. Do not confuse the application's output with environment-dependent Gradle/Wrapper logs from downloading distributions or printing status messages.
 
-### 8.3. Hai bằng chứng cần phân tích
+### 8.3. Two Pieces of Evidence to Analyze
 
-**Substitution:** yêu cầu ban đầu của app là module `org.training:message-lib:1.0.0`, nhưng component được chọn là project `:message-lib` vì rule. Nếu bỏ rule, Gradle sẽ thử tìm module external đó ở repository phù hợp và thường thất bại vì tọa độ được dùng trong bài là giả định, không được publish bởi ví dụ.
+**Substitution:** the app's initial request is module `org.training:message-lib:1.0.0`, yet the selected component is project `:message-lib` because of the rule. Removing the rule makes Gradle try looking up that external module in configured repositories, which will normally fail because the coordinate used in this lesson is hypothetical and not published by the example.
 
-**Component selection:** yêu cầu `commons-lang3` theo range cho phép một số version, nhưng rule reject `3.14.0`. Trong điều kiện các phiên bản công khai được tìm thấy và không có constraint khác, version `3.13.0` là ứng viên được phép cao nhất dưới `3.14.0`.
+**Component selection:** the `commons-lang3` range permits several versions, while the rule rejects `3.14.0`. Given the public releases available and no other constraints, `3.13.0` is the highest allowed candidate below `3.14.0`.
 
-Hai kết quả độc lập: substitution tác động thư viện `message-lib`, còn selection rule tác động phiên bản `commons-lang3`. Không có điều kiện nào đòi hỏi chúng phải cùng target một module.
+The two outcomes are independent: substitution affects `message-lib`, while the selection rule affects `commons-lang3`'s version. Nothing requires them to target the same module.
 
-## 9. Đọc dependency graph để kiểm chứng
+## 9. Reading the Dependency Graph to Verify
 
-Chạy trong thư mục gốc:
+Run from the root directory:
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
@@ -482,27 +482,27 @@ Chạy trong thư mục gốc:
 ./gradlew :app:dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-Hãy đọc:
+Inspect:
 
-1. **Requested:** ban đầu project yêu cầu tọa độ gì?
-2. **Selected:** Gradle dùng module/version/project nào?
-3. **Why selected:** do substitution, rule, conflict resolution hay constraint?
-4. **Configuration:** kết quả ở compile classpath có tương ứng runtime classpath hay không?
+1. **Requested:** which coordinates did the project initially request?
+2. **Selected:** which module/version/project did Gradle use?
+3. **Why selected:** due to substitution, rule, conflict resolution, or constraint?
+4. **Configuration:** does the compile classpath result align with runtime classpath?
 
-Với ví dụ trên, graph có thể trình bày dependency module `org.training:message-lib:1.0.0` đổi thành `project :message-lib`. Phần `commons-lang3` có thể hiển thị range và version được chọn. Hình thức log khác nhau giữa các bản Gradle và cache; không nên coi một bản in cụ thể là stdout chuẩn bắt buộc của mọi phiên bản.
+In the example above, the graph can show module dependency `org.training:message-lib:1.0.0` resolved to `project :message-lib`. The `commons-lang3` entry can show the range and selected version. Log formatting varies across Gradle versions and caches; do not assume one specific printout is mandatory verbatim stdout for every version.
 
-Khi cần thêm chi tiết:
+When more detail is needed:
 
 ```bash
 ./gradlew :app:compileJava --info --console=plain
 ./gradlew :app:run --console=plain
 ```
 
-`--info` giúp thấy thêm thông tin resolution, task state và cache khi có. `--console=plain` giúp log dễ so sánh. Đừng chỉ xem `BUILD SUCCESSFUL` để khẳng định substitution đã dùng đúng project; hãy xem graph và hành vi ứng dụng.
+`--info` reveals additional resolution, task state, and cache details when available. `--console=plain` makes logs easier to compare. Do not look only at `BUILD SUCCESSFUL` to claim substitution picked the right project; check the graph and application behavior.
 
-### 9.1. Thử bỏ substitution
+### 9.1. Trying Without Substitution
 
-Trong **bản sao** ví dụ, xóa hoặc comment riêng khối:
+In a **copy** of the example, delete or comment out only the block:
 
 ```groovy
 resolutionStrategy.dependencySubstitution {
@@ -510,39 +510,39 @@ resolutionStrategy.dependencySubstitution {
 }
 ```
 
-Giữ nguyên dependency `org.training:message-lib:1.0.0`, rồi chạy:
+Keep the dependency `org.training:message-lib:1.0.0`, then run:
 
 ```bash
 ./gradlew :app:compileJava --console=plain
 ```
 
-Với repository duy nhất trong bài là Maven Central, module giả định thường không tồn tại, nên resolution thất bại. Điều đó chứng minh rule đang **thay đổi thật component được dùng**, không chỉ sửa tên trong báo cáo.
+With Maven Central as the sole repository in the lesson, the hypothetical module normally does not exist, so resolution fails. That proves the rule **genuinely changed the resolved component**, rather than just renaming a report entry.
 
-Khôi phục rule trước khi thực hành tiếp.
+Restore the rule before continuing.
 
-### 9.2. Thử bỏ component-selection rule
+### 9.2. Trying Without the Component-Selection Rule
 
-Giữ range `[3.12.0,3.14.0]` nhưng bỏ riêng khối `componentSelection`. Nếu không có constraint khác, phiên bản cao nhất trong range có thể được chọn là `3.14.0`. Bật lại rule để xem ứng viên bị loại và version khác được chọn.
+Keep range `[3.12.0,3.14.0]` while removing only the `componentSelection` block. Absent other constraints, the highest version in the range, `3.14.0`, can be selected. Re-enable the rule to observe the candidate being rejected and another version selected.
 
-Không nên hiểu thao tác bỏ/đặt rule là “phá cache” hoàn toàn. Nếu có nghi ngờ metadata dynamic version đã cache không còn phù hợp, đọc `--info` hoặc dùng `--refresh-dependencies` khi cần, thay vì xóa tùy tiện toàn bộ Gradle cache.
+Do not treat adding/removing a rule as requiring you to “wipe the cache.” If you suspect cached dynamic-version metadata is stale, inspect `--info` or use `--refresh-dependencies` when appropriate instead of deleting the entire Gradle cache indiscriminately.
 
-### 9.3. Thử selector phiên bản cố định
+### 9.3. Trying a Fixed-Version Selector
 
-Giữ rule reject `3.14.0`, nhưng thay dependency thành:
+Keep the rule rejecting `3.14.0`, but change the dependency to:
 
 ```groovy
 implementation 'org.apache.commons:commons-lang3:3.14.0'
 ```
 
-Khi chạy `:app:compileJava`, có thể thấy lỗi resolution vì ứng viên duy nhất theo selector cố định bị loại. Gradle không được yêu cầu tự chuyển xuống `3.13.0`.
+When running `:app:compileJava`, a resolution error can appear because the only candidate allowed by the fixed selector was rejected. Gradle was not asked to fall back to `3.13.0`.
 
-Một số task báo cáo như `dependencies` có thể trình bày dependency thất bại trong report mà không luôn kết thúc lỗi cho cả task báo cáo. Vì vậy dùng `compileJava`, vốn thật sự cần classpath, để xác minh kết quả thất bại.
+Some reporting tasks such as `dependencies` can print a failed dependency inside the report without always exiting with a task failure. Therefore use `compileJava`, which genuinely needs the classpath, to confirm the failure.
 
-Sau thử nghiệm, khôi phục version range trước khi chạy lại thành công.
+After the experiment, restore the version range before running successfully again.
 
-## 10. Kotlin DSL: tương đương đầy đủ
+## 10. Kotlin DSL: Complete Equivalent
 
-Các file Java không thay đổi. Nếu chọn Kotlin DSL, hãy dùng những script sau thay cho bản Groovy, không chạy đồng thời hai script có cùng vai trò trong một project.
+The Java files do not change. If choosing Kotlin DSL, use the following scripts instead of the Groovy ones—do not keep both script flavors with the same role active in one project.
 
 **`settings.gradle.kts`:**
 
@@ -587,13 +587,13 @@ configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
         substitute(module("org.training:message-lib"))
             .using(project(":message-lib"))
-            .because("Dung project local thay module minh hoa")
+            .because("Use local project instead of demo module")
     }
 
     resolutionStrategy.componentSelection {
         withModule("org.apache.commons:commons-lang3") {
             if (candidate.version == "3.14.0") {
-                reject("Loai 3.14.0 de minh hoa quy tac")
+                reject("Exclude 3.14.0 to demonstrate rule")
             }
         }
     }
@@ -604,11 +604,11 @@ application {
 }
 ```
 
-Đừng cố viết `using project(':message-lib')` theo cú pháp Groovy vào Kotlin DSL; phải dùng `.using(project(":message-lib"))`. Cũng không cần khai báo kiểu `ComponentSelection` làm tham số lambda Kotlin trong ví dụ trên vì receiver đã được suy ra từ DSL.
+Do not try to write Groovy's `using project(':message-lib')` syntax in Kotlin DSL; use `.using(project(":message-lib"))`. Nor do you need to declare `ComponentSelection` as a Kotlin lambda parameter above, because the receiver is inferred from the DSL.
 
-## 11. Khi cần rule động có điều kiện
+## 11. When Dynamic Conditional Rules Are Needed
 
-Đôi khi một workspace có nhiều project cùng tên với các module công ty. Có thể chỉ substitute các module thuộc một group xác định và **chỉ khi project local tồn tại**. Ví dụ Kotlin DSL minh họa, đặt ở project có đầy đủ model đã được include:
+Sometimes a workspace contains multiple projects matching company module names. You can substitute only modules belonging to a specific group and **only when the local project exists**. Illustrative Kotlin DSL example, placed in a project where the included build model is complete:
 
 ```kotlin
 import org.gradle.api.artifacts.component.ModuleComponentSelector
@@ -628,9 +628,9 @@ configurations.configureEach {
 }
 ```
 
-Điều kiện group tránh đổi nhầm một thư viện của bên khác trùng tên. `findProject` **không tạo project mới**; nó chỉ tìm project đã có trong build. Rule này vẫn có thể thay nhiều dependency bắc cầu nếu tên module khớp. Nếu chỉ cần thay một module, hãy dùng một rule tường minh vì dễ kiểm tra hơn.
+Checking the group avoids accidentally replacing a third-party library with a colliding name. `findProject` **does not create a new project**; it only looks up an existing project in the build. This rule can still replace transitive dependencies if module names match. If only one module needs replacing, an explicit rule is easier to audit.
 
-Một cách khác là bật substitution chỉ khi có tham số phát triển local:
+Another approach is enabling substitution only when a local-development property is passed:
 
 ```groovy
 def useLocal = providers.gradleProperty('useLocalMessage').orNull == 'true'
@@ -644,30 +644,30 @@ if (useLocal) {
 }
 ```
 
-Nhớ rằng **khi tắt rule**, external module phải thật sự tồn tại trong repository hoặc cache phù hợp. Trong bài này, tọa độ `org.training:message-lib` chỉ là ví dụ, không được publish. Đây không phải cấu hình release hoàn chỉnh để bỏ rule rồi chạy CI ngay.
+Remember that **when the rule is turned off**, the external module must genuinely exist in a configured repository or cache. In this lesson, `org.training:message-lib` is purely illustrative and unpublished. This is not a complete release setup where disabling the rule immediately works in CI.
 
-## 12. Component selection và những công cụ resolution khác
+## 12. Component Selection vs. Other Resolution Tools
 
-| API/cơ chế | Mục đích | Không nên nhầm |
+| API / Mechanism | Purpose | Do Not Confuse With |
 | --- | --- | --- |
-| `dependencySubstitution` | Thay identity của yêu cầu module/project | Không phải bộ lọc candidate version đơn thuần |
-| `componentSelection` | Reject phiên bản ứng viên không phù hợp | Không chỉ định một project thay thế |
-| `resolutionStrategy.force` | Ép một version theo chính sách mạnh | Có thể che yêu cầu xung đột của dependency |
-| `eachDependency` | Can thiệp yêu cầu dependency/version lúc resolution | Không giống kiểm tra từng candidate |
-| Dependency constraints | Biểu đạt version yêu cầu hoặc giới hạn được phép | Thường phù hợp hơn rule mạnh khi chỉ quản lý version |
-| Platform/BOM | Quản lý tập phiên bản nhất quán | Không tạo project dependency |
-| Dependency locking | Ghi lại phiên bản resolved để tái lập | Không sửa API library |
-| Component metadata rules | Bổ sung/sửa metadata producer | Không tự thay requested project/module |
-| Capabilities resolution | Giải quyết những module có capability tương đương | Không thay bằng blacklist version tùy tiện |
-| Module replacement | Diễn tả module cũ được thay bởi module khác trong graph | Có ngữ nghĩa khác thay selector đơn giản |
+| `dependencySubstitution` | Replaces the identity of a module/project request | Not a plain candidate version filter |
+| `componentSelection` | Rejects unsuitable candidate versions | Does not specify a replacement project |
+| `resolutionStrategy.force` | Forces a version via strong policy | Can hide conflicting dependency requirements |
+| `eachDependency` | Intercepts dependency/version requests during resolution | Not the same as checking individual candidates |
+| Dependency constraints | Expresses required or allowed versions | Usually preferable to heavy rules when only managing versions |
+| Platform/BOM | Manages a consistent set of versions | Does not create project dependencies |
+| Dependency locking | Records resolved versions for reproducibility | Does not fix library APIs |
+| Component metadata rules | Adds/fixes producer metadata | Does not replace the requested project/module directly |
+| Capabilities resolution | Resolves modules providing equivalent capabilities | Do not substitute with arbitrary version blacklisting |
+| Module replacement | Expresses that an old module was superseded by another in the graph | Different semantics from simple selector substitution |
 
-Ví dụ: nếu team muốn chuyển `org.example:util:1.0` sang `1.1`, việc sửa declaration hoặc constraint thường dễ hiểu hơn một substitution rule. Nếu team muốn thay source module để debug, đó mới là ứng dụng đúng trọng tâm của dependency substitution.
+For example, if a team wants to move `org.example:util:1.0` to `1.1`, editing the declaration or constraint is usually clearer than a substitution rule. If a team wants to swap in a local source module for debugging, that is the core use case for dependency substitution.
 
-Component selection có thể là cách **chặn tạm thời một bản lỗi** trong dải version, nhưng dùng dynamic version lâu dài cần đánh giá tính tái lập và chính sách update. Với release nghiêm ngặt, dependency locking/verification và phiên bản xác định thường dễ kiểm soát hơn.
+Component selection can serve to **temporarily block a buggy release** in a version range, though long-term use of dynamic versions requires evaluating reproducibility and update policies. For strict releases, dependency locking/verification and deterministic versions are usually easier to control.
 
-## 13. Transitive dependency và conflict resolution
+## 13. Transitive Dependencies and Conflict Resolution
 
-Một app có thể có graph:
+An app may have the graph:
 
 ```text
 :app
@@ -677,17 +677,17 @@ Một app có thể có graph:
   \-- org.demo:shared-utils:1.4
 ```
 
-Nếu rule component selection reject `1.5`, kết quả còn phụ thuộc selector/constraint khác. Nếu chỉ cho phép `1.5`, resolution có thể thất bại thay vì chọn `1.4`. Đừng ghi nhớ một quy tắc máy móc “Gradle luôn chọn cao nhất sau khi lọc” cho mọi graph.
+If a component selection rule rejects `1.5`, the outcome still depends on other selectors/constraints. If only `1.5` is permitted, resolution can fail instead of choosing `1.4`. Do not memorize a mechanical rule like “Gradle always picks the highest remaining after filtering” for all graphs.
 
-Substitution có thể tác động cả **dependency bắc cầu** khi selector của nó khớp trong configuration đang resolve. Đặt một rule module → project có thể thay thành phần không được khai báo trực tiếp trong app nhưng được thư viện khác kéo vào. Do đó cần giới hạn group/name/version và quan sát graph toàn cục.
+Substitution can also affect **transitive dependencies** when their selectors match within the resolving configuration. Adding a module → project rule can replace a component not declared directly in the app but pulled in by another library. Therefore, restrict group/name/version and inspect the whole graph.
 
-Khi nhiều rule cùng tác động cùng một selector, việc chúng được áp dụng và thứ tự khai báo có thể ảnh hưởng kết quả. Tránh chồng rule mâu thuẫn ở script project, convention plugin và init script mà không có kiểm thử. Đừng coi `dependencyInsight` sau khi đã sửa graph là bằng chứng đủ để xác nhận mọi runtime behavior; cần chạy test và ứng dụng.
+When multiple rules touch the same selector, their application and declaration order can affect the result. Avoid layering conflicting rules across project scripts, convention plugins, and init scripts without testing. Do not treat `dependencyInsight` after editing the graph as sufficient proof of all runtime behavior; run tests and the application.
 
-## 14. Composite build và substitution tự động
+## 14. Composite Builds and Automatic Substitution
 
-Gradle còn hỗ trợ **composite builds** với `includeBuild(...)` trong settings. Một build có thể dùng component của build khác thay cho module đã phát hành theo cơ chế substitution tự động hoặc rule tường minh.
+Gradle also supports **composite builds** with `includeBuild(...)` in settings. One build can consume components from another build in place of published modules via automatic substitution or explicit rules.
 
-Ví dụ sơ đồ:
+Diagram example:
 
 ```text
 application-build/
@@ -697,132 +697,132 @@ library-build/
   settings.gradle
   build.gradle
 
-app yêu cầu org.example:library:1.0
+app requests org.example:library:1.0
            |
            v
-Gradle có thể tìm project trong included build
-tương ứng với group/name của module
+Gradle can locate a project in the included build
+matching the module's group/name
 ```
 
-Đây là trường hợp **hai build độc lập**, khác với `include 'message-lib'` của multi-project. Không nên tự giả định mọi included build đều match mọi module: group/name, publication, variant và cấu hình còn quyết định kết quả. Nếu cần thay rõ một module có tên artifact khác project name, cấu hình substitution tường minh là lựa chọn đáng xem xét.
+This applies to **two independent builds**, unlike `include 'message-lib'` in a multi-project build. Do not assume every included build matches every module automatically: group/name, publications, variants, and configuration also determine the outcome. If you need to replace a module whose artifact name differs from the project name, explicit substitution configuration is worth considering.
 
-## 15. Rủi ro trong CI và production
+## 15. Risks in CI and Production
 
-### 15.1. API/ABI của project local khác module đã publish
+### 15.1. Local Project API/ABI Differs from Published Module
 
-Một module phát hành có thể chứa method `methodA()` trong khi source project đã đổi thành `methodB()`. Substitution vẫn có thể chọn project thành công nhưng ứng dụng gặp lỗi compile/runtime. Những khác biệt khác gồm:
+A published module might expose `methodA()` while local project source renamed it to `methodB()`. Substitution can still select the project successfully while the application fails at compile or runtime. Other potential differences include:
 
-- JVM target và Java toolchain.
+- JVM target and Java toolchain.
 - Public class/method signatures.
-- Transitive dependencies và variant metadata.
-- Test fixtures hoặc capability do plugin công bố.
-- Phiên bản chưa được review hoặc chưa chạy integration tests.
+- Transitive dependencies and variant metadata.
+- Test fixtures or plugin-published capabilities.
+- Unreviewed changes or skipped integration tests.
 
-Vì thế hãy chạy `compileJava`, `test`, `run` và kiểm thử tích hợp thích hợp sau khi substitution, không chỉ xác nhận graph có tên project.
+Therefore run `compileJava`, `test`, `run`, and appropriate integration tests after substitution rather than only verifying that the graph shows the project name.
 
-### 15.2. Không làm build chỉ hoạt động trên máy một người
+### 15.2. Never Make a Build Work Only on One Person's Machine
 
-Một rule module → project local bật vô điều kiện có thể thất bại khi CI thiếu project tương ứng. Khi dùng override để phát triển, nên có:
+An unconditional module → local project rule can fail on CI when the target checkout is missing. When using overrides for development, ensure:
 
-1. Điều kiện bật rõ ràng.
-2. Project đích có mặt khi rule bật.
-3. Artifact remote chính thức khi rule tắt.
-4. Cấu hình repository/credential chuẩn cho CI.
-5. Kiểm thử cả hai đường chạy.
+1. An explicit activation condition.
+2. Target project present when the rule is enabled.
+3. Official remote artifact available when the rule is disabled.
+4. Standard repository/credential configuration for CI.
+5. Testing of both execution paths.
 
-Không dùng `mavenLocal()` như cách sửa chung cho trường hợp thiếu artifact chính thức; nó có thể khiến CI và laptop dùng nội dung khác nhau dù tọa độ trùng.
+Do not use `mavenLocal()` as a generic fix for missing official artifacts; it can cause CI and laptops to resolve different contents under identical coordinates.
 
-### 15.3. Rule quá rộng hoặc quá cũ
+### 15.3. Overly Broad or Outdated Rules
 
-Rule `all` reject mọi version có suffix `-rc` có thể loại cả những dependency testing cần RC. Rule substitution không giới hạn group có thể thay sai module của tổ chức khác. Một rule “tạm” giữ nhiều năm có thể ẩn sự cố đã được sửa trong release mới.
+An `all` rule rejecting every version with `-rc` can break testing dependencies that need RCs. A substitution rule without a group filter can accidentally replace another organization's module. A “temporary” rule left for years can mask issues already fixed in newer releases.
 
-Hãy ghi lý do, phạm vi, thời điểm/điều kiện gỡ bỏ, owner và có test cho dependency graph. Khi nâng cấp version, rà soát rule thay vì giữ nguyên mặc định.
+Document the rationale, scope, removal condition/timeline, owner, and write tests for the dependency graph. When upgrading versions, review rules instead of leaving them around blindly.
 
-## 16. Caching và khả năng tái lập
+## 16. Caching and Reproducibility
 
-| Tùy chọn/cơ chế | Tác động chính |
+| Option / Mechanism | Primary Effect |
 | --- | --- |
-| `--refresh-dependencies` | Yêu cầu Gradle kiểm tra lại trạng thái dependency/metadata theo cơ chế cache |
-| `--offline` | Không truy cập repository từ xa; cần dữ liệu phù hợp đã có |
-| `--no-build-cache` | Tắt build output cache, không phải version selection |
-| `clean` | Xóa output build project, không xóa toàn bộ dependency cache |
-| Dependency locking | Giữ bản ghi các version đã resolve trong những configuration được quản lý |
-| Dependency verification | Kiểm tra tính toàn vẹn nguồn artifact theo chính sách được cấu hình |
+| `--refresh-dependencies` | Asks Gradle to recheck dependency/metadata state per cache rules |
+| `--offline` | Avoids remote repositories; requires required data to be cached |
+| `--no-build-cache` | Disables build output cache, not version selection |
+| `clean` | Deletes project build outputs, not the entire dependency cache |
+| Dependency locking | Preserves a record of resolved versions in managed configurations |
+| Dependency verification | Checks artifact provenance/integrity per configured policy |
 
-Khi dùng dynamic versions, metadata từ repository có thể được cache trong một khoảng thời gian. Không nên kỳ vọng hai lần build với cùng `1.+` luôn chọn cùng version vào hai thời điểm khác nhau nếu repository có bản mới. Component selection rule cũng không tự đóng băng toàn bộ graph. Dùng locking/constraint/version pinning nếu tính tái lập quan trọng.
+When using dynamic versions, repository metadata can be cached for a period. Do not expect two builds with the same `1.+` at different times to always select the same version if a repository publishes a new release. Component selection rules likewise do not freeze the whole graph by themselves. Use locking/constraints/version pinning when reproducibility matters.
 
-Không xóa toàn bộ `~/.gradle/caches` chỉ vì rule không như dự kiến; trước hết đọc `dependencyInsight`, xác định configuration, requested và selected. Nếu cần kiểm tra metadata mới, sử dụng `--refresh-dependencies` phù hợp.
+Do not delete all of `~/.gradle/caches` just because a rule did not behave as expected; first read `dependencyInsight`, check the configuration, requested, and selected components. If fresh metadata needs checking, use `--refresh-dependencies` appropriately.
 
-## 17. Lỗi thường gặp và chẩn đoán
+## 17. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `Project with path ':message-lib' could not be found` | Project chưa include, path sai | Xem `settings.gradle`, chạy `./gradlew projects` |
-| Module vẫn được tải từ Maven thay vì project | Rule không khớp selector hoặc sai configuration | Đọc `dependencyInsight` và vị trí rule |
-| Một dependency bắc cầu bị thay ngoài ý muốn | Rule module quá rộng | Thu hẹp group/name/version |
-| Code compile nhưng run lỗi `NoSuchMethodError` | Compile/runtime có component khác ABI | Thống nhất resolution, kiểm tra variant/API |
-| Version bị reject nhưng không chọn version cũ hơn | Selector cố định hoặc constraint không cho phép | Chọn range hợp lý hay sửa declaration/constraint |
-| Mọi candidate đều bị reject | Rule quá chặt hoặc không có bản hợp lệ | Thu hẹp rule hoặc cập nhật dependency |
-| `withModule` không chạy | Sai group:name hoặc module đã bị thay thành project | Kiểm tra requested/selected component |
-| Metadata status null | Repository không có thông tin được kỳ vọng | Không dùng status như tín hiệu bắt buộc |
-| CI không tìm thấy project substitution | Local project không có trong checkout | Chỉnh điều kiện bật rule, repo/build setup |
-| Configuration báo lỗi thay đổi sau resolution | Có code mutate quá muộn, substitution ảnh hưởng thời điểm resolution | Cấu hình dependency/rule sớm, không sửa sau resolve |
-| Kotlin DSL lỗi cú pháp ở `using` | Dùng cú pháp Groovy trong Kotlin | Dùng `.using(project("..."))` |
-| `dependencies` báo mục FAILED nhưng command vẫn kết thúc | Task báo cáo có thể hiển thị failure trong graph | Chạy `compileJava` hay task cần classpath |
-| Dynamic version thay đổi kết quả giữa các máy | Repository/metadata cache/lock khác nhau | Pin version, dùng locking và kiểm tra repository |
-| Module thay thế build được nhưng API không hợp | Project local không tương đương artifact phát hành | Chạy compile/test và so sánh public contract |
+| `Project with path ':message-lib' could not be found` | Project not included, wrong path | Check `settings.gradle`, run `./gradlew projects` |
+| Module still downloaded from Maven instead of project | Rule did not match selector or wrong configuration | Inspect `dependencyInsight` and rule placement |
+| A transitive dependency was replaced unexpectedly | Module rule too broad | Narrow group/name/version |
+| Code compiles but runtime throws `NoSuchMethodError` | Compile/runtime resolved components with different ABIs | Unify resolution, inspect variants/APIs |
+| Version rejected yet older version not picked | Fixed selector or constraint disallows it | Choose a valid range or update declaration/constraint |
+| Every candidate rejected | Rule too strict or no valid release exists | Narrow rule or update dependency |
+| `withModule` did not run | Wrong group:name or module was already substituted with a project | Check requested/selected component |
+| Metadata status is null | Repository lacks the expected status info | Do not rely on status as a mandatory signal |
+| CI cannot find substituted project | Local project missing from checkout | Fix rule activation condition, repo/build setup |
+| Error about mutating configuration after resolution | Code mutated too late; substitution affects resolution timing | Configure dependencies/rules early; do not edit after resolve |
+| Kotlin DSL syntax error on `using` | Groovy syntax used in Kotlin | Use `.using(project("..."))` |
+| `dependencies` shows FAILED yet command still exits 0 | Report task may display failures inside the graph | Run `compileJava` or a task actually needing the classpath |
+| Dynamic version yields different results across machines | Different repositories/metadata caches/locks | Pin versions, use locking, check repositories |
+| Substituted module builds yet API mismatches | Local project does not match published artifact | Run compile/tests and compare public contracts |
 
-Quy trình chẩn đoán:
+Diagnostic workflow:
 
-1. Đọc **module/project được yêu cầu** ở dependency declaration.
-2. Kiểm tra `settings.gradle` nếu target là project.
-3. Xác định **configuration đang resolve**: `compileClasspath` hay `runtimeClasspath`?
-4. Xem **rule có áp dụng ở đúng project/configuration** không.
-5. Kiểm tra selector, group/module/version và condition reject.
-6. Dùng `:app:dependencies`, `:app:dependencyInsight`.
-7. Chạy task thật, ví dụ `:app:compileJava` và `:app:run`.
-8. Nếu vẫn khó giải thích, thêm `--info`, đối chiếu constraint/locking/metadata.
-9. Đảm bảo đường build bình thường trên CI không ngầm cần source local.
+1. Read the **requested module/project** in the dependency declaration.
+2. Check `settings.gradle` if the target is a project.
+3. Identify the **resolving configuration**: `compileClasspath` or `runtimeClasspath`?
+4. Check whether the **rule applies to the right project/configuration**.
+5. Inspect the selector, group/module/version, and reject condition.
+6. Run `:app:dependencies`, `:app:dependencyInsight`.
+7. Run real tasks, such as `:app:compileJava` and `:app:run`.
+8. If still unclear, add `--info` and compare constraints/locking/metadata.
+9. Verify that the normal CI build path does not implicitly depend on local sources.
 
-## 18. Bài tập tự luyện
+## 18. Practice Exercises
 
-**Bài tập A — module → project.** Dùng ví dụ mục 8, chạy `dependencyInsight` cho `message-lib`. Ghi lại requested `org.training:message-lib:1.0.0` và selected project. Vì sao không phải publish library lên Maven?
+**Exercise A — module → project.** Using the Section 8 example, run `dependencyInsight` for `message-lib`. Record requested `org.training:message-lib:1.0.0` and the selected project. Why did we not have to publish the library to Maven?
 
-**Bài tập B — bỏ substitution.** Trong bản sao, bỏ rule nhưng giữ external module giả định. Chạy `:app:compileJava`. Dự đoán lỗi, rồi khôi phục rule. Đây là bằng chứng thay component hay chỉ thay tên log?
+**Exercise B — remove substitution.** In a copy, remove the substitution rule while keeping the hypothetical external module. Run `:app:compileJava`. Predict the error, then restore the rule. Is this proof of component replacement or merely renaming a log entry?
 
-**Bài tập C — lọc version.** Giữ range `commons-lang3`, xem `dependencyInsight` trước/sau khi bỏ rule `withModule`. Giải thích ý nghĩa `reject("...")`.
+**Exercise C — version filtering.** Keep the `commons-lang3` range and inspect `dependencyInsight` before and after removing the `withModule` rule. Explain the meaning of `reject("...")`.
 
-**Bài tập D — fixed version.** Đổi từ version range sang `3.14.0` cố định rồi giữ rule reject. Vì sao Gradle không buộc phải chọn `3.13.0`? Cách cấu hình rõ hơn nếu muốn dùng `3.13.0` là gì?
+**Exercise D — fixed version.** Change from a version range to fixed `3.14.0` while keeping the reject rule. Why does Gradle not automatically pick `3.13.0`? What is a clearer way to configure if you want `3.13.0`?
 
-**Bài tập E — `all` so với `withModule`.** Viết rule `all` chỉ reject khi cả group, module và version trùng `org.apache.commons:commons-lang3:3.14.0`. So sánh mức độ dễ đọc với `withModule`.
+**Exercise E — `all` vs. `withModule`.** Write an `all` rule that rejects only when group, module, and version all match `org.apache.commons:commons-lang3:3.14.0`. Compare readability with `withModule`.
 
-**Bài tập F — bật/tắt khi phát triển local.** Dùng project property `useLocalMessage` ở mục 11 để bật substitution. Giải thích vì sao đường tắt cần external artifact thực, trong khi đường bật cần project đã include.
+**Exercise F — toggling for local development.** Use the `useLocalMessage` project property from Section 11 to enable substitution. Explain why the disabled path requires a real external artifact while the enabled path requires an included project.
 
-**Bài tập G — scope của rule.** Chỉ đặt substitution vào `runtimeClasspath`, dự đoán khác biệt với compile classpath. Tại sao code có thể build bằng API khác với API dùng khi chạy? Sau đó phục hồi cấu hình nhất quán.
+**Exercise G — rule scope.** Apply substitution only to `runtimeClasspath` and predict the difference from compile classpath. Why can code compile against a different API than the one used at runtime? Afterward, restore consistent configuration.
 
-**Bài tập H — chọn công cụ.** Với các nhu cầu: dùng source local, loại một bản lỗi trong range, ghim version cho nhiều project, xử lý capability conflict, thay metadata module — hãy chọn lần lượt substitution, selection, constraints/platform/locking, capabilities, metadata rules.
+**Exercise H — choosing the right tool.** For these needs: using local source, excluding a buggy release in a range, pinning versions across multiple projects, handling capability conflicts, modifying module metadata — map them respectively to substitution, selection, constraints/platform/locking, capabilities, and metadata rules.
 
-### Câu hỏi kiểm tra kiến thức
+### Knowledge Check Questions
 
-1. Dependency substitution thay selector hay chỉ lọc candidate version?
-2. `ComponentSelection.reject` có tự chuyển external module thành project không?
-3. Tại sao `project(':message-lib')` cần được include trong settings?
-4. Trong module → project substitution, tại sao task graph có thể cần biết project producer sớm?
-5. `withModule('group:name')` khác `all` như thế nào?
-6. `candidate.version` là version của thành phần nào?
-7. Nếu version `1.5.0` bị reject trong range `1.+` thì Gradle có thể chọn gì?
-8. Nếu version cố định `1.5.0` bị reject thì sao?
-9. Vì sao `org.training:message-lib:1.0.0` không cần tồn tại trên Maven Central trong bài thực hành?
-10. Rule đặt trong `:app` có tự áp dụng cho `:message-lib` không?
-11. Vì sao compile và runtime classpath phải được kiểm tra riêng?
-12. Khi nào nên dùng version constraint thay vì substitution?
-13. Component selection có thay thế dependency verification không?
-14. Tại sao cần đọc dependency graph thay vì chỉ nhìn `BUILD SUCCESSFUL`?
-15. Dynamic version và dependency cache ảnh hưởng tính tái lập như thế nào?
-16. Composite build `includeBuild` và multi-project `include` khác nhau ở đâu?
-17. Vì sao việc thay module bằng project local có thể gây lỗi API/ABI?
-18. Một rule mạnh được giữ quá lâu có thể che giấu vấn đề gì?
+1. Does dependency substitution replace the selector or merely filter candidate versions?
+2. Does `ComponentSelection.reject` automatically turn an external module into a project?
+3. Why must `project(':message-lib')` be included in settings?
+4. In module → project substitution, why might the task graph need to know the producer project early?
+5. How does `withModule('group:name')` differ from `all`?
+6. Whose version is `candidate.version`?
+7. If version `1.5.0` is rejected in range `1.+`, what might Gradle select?
+8. What happens if fixed version `1.5.0` is rejected?
+9. Why did `org.training:message-lib:1.0.0` not need to exist on Maven Central in the lab?
+10. Does a rule placed in `:app` automatically apply to `:message-lib`?
+11. Why must compile and runtime classpaths be verified separately?
+12. When should you use a version constraint instead of substitution?
+13. Does component selection replace dependency verification?
+14. Why should you read the dependency graph instead of relying solely on `BUILD SUCCESSFUL`?
+15. How do dynamic versions and dependency caches affect reproducibility?
+16. How does composite build `includeBuild` differ from multi-project `include`?
+17. Why can substituting a module with a local project cause API/ABI errors?
+18. What problems can a strong rule kept around too long hide?
 
-**Tài liệu chính thức:** [Gradle — Using Resolution Rules](https://docs.gradle.org/current/userguide/resolution_rules.html); [Gradle — ResolutionStrategy API](https://docs.gradle.org/current/dsl/org.gradle.api.artifacts.ResolutionStrategy.html).
+**Official documentation:** [Gradle — Using Resolution Rules](https://docs.gradle.org/current/userguide/resolution_rules.html); [Gradle — ResolutionStrategy API](https://docs.gradle.org/current/dsl/org.gradle.api.artifacts.ResolutionStrategy.html).
 
-**Ghi nhớ:** `dependencySubstitution` thay **thành phần được yêu cầu**, còn `componentSelection` từ chối **những phiên bản ứng viên** không được phép. Chọn đúng configuration, hạn chế phạm vi rule, công bố lý do, kiểm tra graph requested/selected và chạy task Java thực tế để xác minh kết quả.
+**Remember:** `dependencySubstitution` replaces the **requested component**, while `componentSelection` rejects disallowed **candidate versions**. Pick the right configuration, limit rule scope, document reasons, check requested/selected in the graph, and run real Java tasks to verify the result.

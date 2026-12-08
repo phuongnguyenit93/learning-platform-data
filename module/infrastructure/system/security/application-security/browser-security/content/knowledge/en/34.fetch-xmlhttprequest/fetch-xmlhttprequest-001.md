@@ -1,10 +1,10 @@
-# Fetch API: gửi request và xử lý response an toàn
+# Fetch API: Sending Requests and Handling Responses Safely
 
-## 1. Fetch API là gì?
+## 1. What is the Fetch API?
 
-**Fetch API** là giao diện JavaScript hiện đại để gửi HTTP request và nhận response từ tài nguyên trên mạng. API này được dùng để gọi backend, tải JSON, gửi form, tải file, đọc stream và giao tiếp với các endpoint khác. Fetch hoạt động bất đồng bộ và trả về Promise.
+The **Fetch API** is the modern JavaScript interface for sending HTTP requests and receiving responses from network resources. It is used to call backends, load JSON, submit forms, download files, read streams, and communicate with other endpoints. Fetch operates asynchronously and returns a Promise.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~js
 const response = await fetch("/api/profile");
@@ -13,42 +13,42 @@ const profile = await response.json();
 console.log(profile);
 ~~~
 
-Khi chạy trong trang HTTPS, URL tương đối được resolve theo URL của document. Nếu trang ở `https://app.example.test`, request trên thường gọi `https://app.example.test/api/profile`.
+When running in an HTTPS page, a relative URL is resolved against the document's URL. If the page is at `https://app.example.test`, the request above typically calls `https://app.example.test/api/profile`.
 
-Fetch API cung cấp các đối tượng chính:
+The Fetch API provides these primary objects:
 
-- Request: mô tả request gồm URL, method, headers, body và các tùy chọn.
-- Response: biểu diễn response nhận được, gồm status, headers, body và metadata.
-- Headers: quản lý request/response headers.
-- AbortController và AbortSignal: hủy request hoặc nhóm tác vụ bất đồng bộ.
-- ReadableStream: đọc hoặc xử lý dữ liệu theo từng phần khi browser và response hỗ trợ.
+- `Request`: describes a request including URL, method, headers, body, and options.
+- `Response`: represents the received response, including status, headers, body, and metadata.
+- `Headers`: manages request/response headers.
+- `AbortController` and `AbortSignal`: cancels a request or a group of asynchronous tasks.
+- `ReadableStream`: reads or processes data incrementally when supported by the browser and response.
 
-Fetch là API phía client. Nó chịu các chính sách của browser như Same-Origin Policy, CORS, CSP, mixed content, cookie policy và service worker interception. Việc gọi fetch thành công không chứng minh người dùng được phép truy cập dữ liệu; backend vẫn phải xác thực và phân quyền.
+Fetch is a client-side API. It is subject to browser policies such as Same-Origin Policy, CORS, CSP, mixed content, cookie policy, and service worker interception. A successful `fetch` call does not prove the user is authorized to access the data; the backend must still authenticate and authorize requests.
 
-Bài học thuộc chương **Fetch và XMLHttpRequest** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web; nghiên cứu Same-Origin Policy, CORS, XSS, CSRF, clickjacking, CSP, Trusted Types và security headers. Bài này tập trung vào Fetch API: tạo request, xử lý response, quản lý body/headers, credentials, CORS, cache, redirect, hủy request, lỗi mạng và các thực hành an toàn.
+This lesson belongs to the **Fetch and XMLHttpRequest** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The module analyzes security boundaries between the browser, origin, cookies, and web applications, and studies the Same-Origin Policy, CORS, XSS, CSRF, clickjacking, CSP, Trusted Types, and security headers. This lesson focuses on the Fetch API: creating requests, handling responses, managing bodies/headers, credentials, CORS, caching, redirects, cancelling requests, network errors, and secure practices.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Tạo request bằng fetch(), Request và các tùy chọn RequestInit.
-2. Phân biệt lỗi mạng với HTTP error status.
-3. Kiểm tra Response.ok, status, headers và content type.
-4. Đọc JSON, text, Blob, ArrayBuffer, FormData và stream.
-5. Gửi JSON, URLSearchParams, FormData và file.
-6. Hiểu body chỉ đọc một lần và cách dùng clone().
-7. Cấu hình method, headers, credentials, mode và redirect.
-8. Phân biệt CORS, preflight, SOP, CSP và mixed content.
-9. Dùng AbortController để hủy request và quản lý timeout.
-10. Thiết kế retry có giới hạn, tôn trọng idempotency và Retry-After.
-11. Xử lý cache, referrer policy và dữ liệu nhạy cảm.
-12. Debug request bằng DevTools và xây dựng API client có kiểm soát.
+1. Create requests using `fetch()`, `Request`, and `RequestInit` options.
+2. Distinguish network errors from HTTP error statuses.
+3. Inspect `Response.ok`, `status`, `headers`, and content type.
+4. Read JSON, text, `Blob`, `ArrayBuffer`, `FormData`, and streams.
+5. Send JSON, `URLSearchParams`, `FormData`, and files.
+6. Understand that a body can only be read once and how to use `clone()`.
+7. Configure method, headers, credentials, mode, and redirect.
+8. Distinguish CORS, preflight, SOP, CSP, and mixed content.
+9. Use `AbortController` to cancel requests and manage timeouts.
+10. Design bounded retries that respect idempotency and `Retry-After`.
+11. Handle caching, referrer policy, and sensitive data.
+12. Debug requests with DevTools and build a controlled API client.
 
-## 2. Fetch hoạt động theo mô hình Promise
+## 2. Fetch operates on the Promise model
 
-Lời gọi fetch() trả về Promise<Response>. Promise thường resolve khi browser nhận được response headers, ngay cả khi server trả HTTP status như 400, 401, 404 hoặc 500.
+Calling `fetch()` returns a `Promise<Response>`. The Promise typically resolves when the browser receives the response headers, even if the server returns an HTTP status such as 400, 401, 404, or 500.
 
-Ví dụ:
+Example:
 
 ~~~js
 const response = await fetch("/api/not-found");
@@ -57,24 +57,24 @@ console.log(response.status); // 404
 console.log(response.ok);     // false
 ~~~
 
-Đoạn code không nhất thiết đi vào catch chỉ vì server trả 404. Đây là khác biệt quan trọng so với một số HTTP client library.
+The code does not automatically enter `catch` merely because the server returned 404. This is an important difference compared to some HTTP client libraries.
 
-### 2.1. Khi nào Fetch reject?
+### 2.1. When does Fetch reject?
 
-Fetch thường reject khi request không thể hoàn tất ở tầng Fetch/network, ví dụ:
+Fetch typically rejects when the request cannot complete at the Fetch/network layer, for example:
 
-- Lỗi DNS, kết nối hoặc TLS.
-- Request bị browser chặn bởi CORS.
-- Mixed content hoặc CSP chặn request.
-- URL không hợp lệ hoặc có lỗi cấu hình request.
-- Request bị hủy bằng AbortSignal.
-- Một số lỗi nền tảng khiến browser không thể tạo response.
+- DNS, connection, or TLS errors.
+- The request is blocked by the browser due to CORS.
+- Mixed content or CSP blocks the request.
+- An invalid URL or request configuration error.
+- The request is cancelled via an `AbortSignal`.
+- Certain underlying errors that prevent the browser from producing a response.
 
-Browser thường không cho JavaScript biết chi tiết nhạy cảm của lỗi CORS. Ứng dụng có thể chỉ nhận TypeError hoặc lỗi fetch tổng quát. Hãy dùng Console và Network để tìm policy thực sự gây lỗi.
+Browsers typically do not expose sensitive details of CORS errors to JavaScript. The application may only receive a `TypeError` or a generic fetch error. Use Console and Network to find the policy that actually caused the error.
 
-### 2.2. HTTP status không phải network error
+### 2.2. HTTP status is not a network error
 
-Quy tắc xử lý phổ biến:
+Common handling pattern:
 
 ~~~js
 const response = await fetch("/api/orders");
@@ -86,22 +86,22 @@ if (!response.ok) {
 const orders = await response.json();
 ~~~
 
-Response.ok là true với status trong khoảng 200–299. 304 Not Modified là status dùng trong conditional request; HTTP cache của browser thường kết hợp response đã lưu với kết quả revalidation, nên script thường nhận representation có thể sử dụng thay vì phải tự xử lý một response 304 thô.
+`Response.ok` is `true` for statuses in the 200–299 range. `304 Not Modified` is a status used in conditional requests; the browser's HTTP cache usually combines the stored response with the revalidation result, so scripts typically receive a usable representation rather than having to manually handle a raw 304 response.
 
-Không bỏ qua status và gọi response.json() như thể mọi response đều là JSON thành công. API có thể trả 204 No Content, HTML lỗi từ proxy, hoặc JSON error payload với status 4xx/5xx.
+Do not ignore the status and call `response.json()` as if every response were successful JSON. An API may return `204 No Content`, an HTML error page from a proxy, or a JSON error payload with a 4xx/5xx status.
 
-## 3. Tạo request bằng fetch()
+## 3. Creating requests with `fetch()`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~js
 fetch(input, init);
 ~~~
 
-- input là URL string hoặc một Request object.
-- init là đối tượng tùy chọn để thiết lập method, headers, body, mode, credentials, cache, redirect, signal và các thuộc tính khác.
+- `input` is a URL string or a `Request` object.
+- `init` is an options object to configure `method`, `headers`, `body`, `mode`, `credentials`, `cache`, `redirect`, `signal`, and other properties.
 
-Ví dụ:
+Example:
 
 ~~~js
 const response = await fetch("/api/orders?limit=20", {
@@ -113,11 +113,11 @@ const response = await fetch("/api/orders?limit=20", {
 });
 ~~~
 
-Nếu init bỏ qua một thuộc tính, Fetch có thể dùng thuộc tính từ Request đầu vào hoặc giá trị mặc định. Khi cần hành vi rõ ràng, khai báo các tùy chọn quan trọng một cách tường minh.
+If `init` omits a property, Fetch can use the property from the input `Request` or the default value. When explicit behavior is needed, declare important options explicitly.
 
-### 3.1. Dùng URL và URLSearchParams
+### 3.1. Using `URL` and `URLSearchParams`
 
-Không ghép query string bằng nối chuỗi thủ công nếu giá trị có thể chứa dấu cách, dấu &, dấu = hoặc ký tự Unicode.
+Do not build query strings by manual string concatenation if values may contain spaces, `&`, `=`, or Unicode characters.
 
 ~~~js
 const url = new URL("/api/search", window.location.origin);
@@ -130,11 +130,11 @@ url.search = new URLSearchParams({
 const response = await fetch(url);
 ~~~
 
-URLSearchParams encode các giá trị query theo quy tắc URL. Nếu URL hoặc origin lấy từ input không tin cậy, cần kiểm tra protocol và allowlist origin trước khi gửi request.
+`URLSearchParams` encodes query values according to URL rules. If the URL or origin comes from untrusted input, validate the protocol and allowlist the origin before sending the request.
 
-### 3.2. Request object
+### 3.2. The `Request` object
 
-Có thể tạo Request trước rồi truyền vào fetch:
+You can construct a `Request` first and pass it into `fetch`:
 
 ~~~js
 const request = new Request("/api/profile", {
@@ -147,26 +147,26 @@ const request = new Request("/api/profile", {
 const response = await fetch(request);
 ~~~
 
-Request hữu ích khi cần tái sử dụng cấu hình hoặc truyền request giữa các hàm. Body của Request có thể là stream và thường chỉ tiêu thụ được một lần; không giả định cùng một Request có thể fetch lặp tùy ý sau khi body đã dùng.
+`Request` is useful when reusing configuration or passing a request between functions. A `Request`'s body may be a stream and is typically consumable only once; do not assume the same `Request` can be fetched repeatedly after its body has been used.
 
-### 3.3. Thứ tự ưu tiên cấu hình
+### 3.3. Configuration precedence
 
-Khi truyền một Request cùng init, các thuộc tính trong init có thể ghi đè cấu hình tương ứng của Request theo quy tắc constructor/fetch. Hãy tạo request ở một nơi rõ ràng và tránh merge cấu hình tùy tiện làm thay đổi method, credentials hoặc headers ngoài dự kiến.
+When passing a `Request` together with `init`, properties in `init` can override the corresponding configuration on the `Request` according to constructor/fetch rules. Construct requests in one clear place and avoid ad-hoc option merging that unexpectedly alters `method`, `credentials`, or `headers`.
 
-## 4. Method và ngữ nghĩa HTTP
+## 4. Methods and HTTP semantics
 
-Các method thường dùng:
+Common methods:
 
-| Method | Mục đích thường gặp | Ghi chú |
+| Method | Common purpose | Notes |
 | --- | --- | --- |
-| GET | Đọc tài nguyên | Không gửi request body. |
-| HEAD | Đọc headers/metadata | Response không có body. |
-| POST | Tạo hoặc thực hiện hành động | Thường không idempotent; cần kiểm soát retry. |
-| PUT | Tạo/thay thế trạng thái tại URI | Theo ngữ nghĩa HTTP, idempotent nếu server triển khai đúng. |
-| PATCH | Cập nhật một phần | Idempotency phụ thuộc thiết kế operation. |
-| DELETE | Xóa tài nguyên | Method được định nghĩa idempotent, nhưng response/side effect triển khai vẫn cần kiểm tra. |
+| `GET` | Read a resource | Does not send a request body. |
+| `HEAD` | Read headers/metadata | Response has no body. |
+| `POST` | Create or perform an action | Usually not idempotent; retries must be controlled. |
+| `PUT` | Create/replace state at a URI | Per HTTP semantics, idempotent if implemented properly by the server. |
+| `PATCH` | Partial update | Idempotency depends on operation design. |
+| `DELETE` | Delete a resource | The method is defined as idempotent, though implementation responses/side effects still need checking. |
 
-Ví dụ GET:
+`GET` example:
 
 ~~~js
 const response = await fetch("/api/products", {
@@ -174,7 +174,7 @@ const response = await fetch("/api/products", {
 });
 ~~~
 
-Ví dụ DELETE:
+`DELETE` example:
 
 ~~~js
 const response = await fetch("/api/products/42", {
@@ -182,11 +182,11 @@ const response = await fetch("/api/products/42", {
 });
 ~~~
 
-Không đặt body cho GET hoặc HEAD theo thói quen. Browser Fetch không hỗ trợ request body cho các method này. Với thao tác thay đổi trạng thái, backend phải xác thực, phân quyền, validate dữ liệu và bảo vệ CSRF khi dùng cookie-based authentication.
+Do not attach a body to `GET` or `HEAD` out of habit. Browser Fetch does not support request bodies for these methods. For state-changing operations, the backend must authenticate, authorize, validate data, and protect against CSRF when using cookie-based authentication.
 
 ## 5. Request headers
 
-Headers truyền metadata về request như kiểu dữ liệu mong muốn, content type, authorization và các điều kiện cache.
+Headers carry request metadata such as desired data format, content type, authorization, and cache conditions.
 
 ~~~js
 const response = await fetch("/api/profile", {
@@ -197,9 +197,9 @@ const response = await fetch("/api/profile", {
 });
 ~~~
 
-Tên header không phân biệt chữ hoa/chữ thường theo HTTP. Một số header do browser kiểm soát hoặc bị cấm để script tự đặt, ví dụ Host, Cookie, Content-Length và một số header kết nối. Browser tự quản lý các header như Origin và Cookie theo ngữ cảnh request.
+Header names are case-insensitive per HTTP. Certain headers are browser-controlled or forbidden from being set by script, such as `Host`, `Cookie`, `Content-Length`, and certain connection headers. The browser automatically manages headers such as `Origin` and `Cookie` according to request context.
 
-### 5.1. Dùng Headers object
+### 5.1. Using the `Headers` object
 
 ~~~js
 const headers = new Headers();
@@ -210,11 +210,11 @@ headers.set("X-Request-ID", "req-demo-001");
 const response = await fetch("/api/profile", { headers });
 ~~~
 
-Headers API chuẩn hóa và kiểm soát header theo guard tương ứng. Một số header không thể tự đặt từ JavaScript trang; không tìm cách vượt qua giới hạn này bằng cách đổi tên header.
+The `Headers` API normalizes and guards headers according to their corresponding guard. Some headers cannot be set from page JavaScript; do not attempt to bypass this restriction by renaming headers.
 
-### 5.2. Authorization header
+### 5.2. The `Authorization` header
 
-Nếu API dùng bearer token, request có thể có:
+If the API uses bearer tokens, the request may include:
 
 ~~~js
 const response = await fetch("/api/private", {
@@ -224,17 +224,17 @@ const response = await fetch("/api/private", {
 });
 ~~~
 
-Chỉ gửi token tới origin API được tin cậy qua HTTPS. Không đặt token trong URL, không log token và không cho user input tùy ý chọn API origin. Cân nhắc kiến trúc session cookie HttpOnly/Secure/SameSite khi phù hợp; bearer token phía JavaScript có thể bị lấy nếu XSS chạy trong origin.
+Only send tokens to trusted API origins over HTTPS. Do not put tokens in URLs, do not log tokens, and do not allow arbitrary user input to choose the API origin. Consider an `HttpOnly`/`Secure`/`SameSite` session cookie architecture when appropriate; JavaScript-accessible bearer tokens can be stolen if XSS executes in the origin.
 
-### 5.3. Không tự đặt Cookie header
+### 5.3. Do not set the `Cookie` header manually
 
-JavaScript browser không được tùy ý đặt Cookie request header. Browser tự quyết định cookie nào được gửi dựa trên cookie store, domain, path, Secure, SameSite, credentials mode và chính sách privacy.
+Browser JavaScript cannot arbitrarily set the `Cookie` request header. The browser automatically decides which cookies are sent based on the cookie store, domain, path, `Secure`, `SameSite`, credentials mode, and privacy policies.
 
-Nếu cần xác thực cookie, cấu hình server Set-Cookie đúng thuộc tính và fetch credentials phù hợp. Không cố gửi cookie bằng custom header.
+If cookie authentication is needed, configure server `Set-Cookie` attributes properly and set the appropriate `fetch` credentials mode. Do not attempt to send cookies via a custom header.
 
-## 6. Gửi JSON
+## 6. Sending JSON
 
-JSON thường được gửi bằng cách serialize object:
+JSON is commonly sent by serializing an object:
 
 ~~~js
 const payload = {
@@ -252,9 +252,9 @@ const response = await fetch("/api/profile", {
 });
 ~~~
 
-JSON.stringify() tạo string. Content-Type báo cho server biết định dạng request body.
+`JSON.stringify()` produces a string. `Content-Type` tells the server the format of the request body.
 
-### 6.1. Kiểm tra response status và body
+### 6.1. Checking response status and body
 
 ~~~js
 if (!response.ok) {
@@ -265,29 +265,29 @@ if (!response.ok) {
 const result = await response.json();
 ~~~
 
-Trong production, không đưa toàn bộ response lỗi vào UI hoặc log nếu nó có thể chứa stack trace, PII hoặc dữ liệu nội bộ. Chuyển lỗi thành thông báo an toàn và correlation ID phù hợp.
+In production, do not expose the entire error response to the UI or logs if it may contain stack traces, PII, or internal data. Translate errors into safe messages and appropriate correlation IDs.
 
-### 6.2. JSON parse có thể thất bại
+### 6.2. JSON parsing can fail
 
-response.json() đọc body rồi parse JSON. Nó reject nếu body không hợp lệ hoặc không thể đọc.
+`response.json()` reads the body and then parses JSON. It rejects if the body is invalid or cannot be read.
 
-Các trường hợp thường gặp:
-- Server trả HTML trang lỗi.
-- Response rỗng trong khi code vẫn gọi json().
-- Proxy trả trang đăng nhập thay vì API JSON.
-- JSON bị cắt hoặc sai định dạng.
-- Response body đã được tiêu thụ trước đó.
+Common cases:
+- The server returns an HTML error page.
+- The response is empty while the code still calls `json()`.
+- A proxy returns a login page instead of API JSON.
+- The JSON is truncated or malformed.
+- The response body has already been consumed earlier.
 
-Kiểm tra status, content type và quy ước API. Với 204 No Content, không gọi json().
+Check status, content type, and API conventions. For `204 No Content`, do not call `json()`.
 
-## 7. Gửi FormData và file upload
+## 7. Sending `FormData` and file uploads
 
-FormData phù hợp gửi form fields và file theo multipart/form-data:
+`FormData` is suitable for sending form fields and files as `multipart/form-data`:
 
 ~~~js
 const formData = new FormData();
 
-formData.append("title", "Ảnh đại diện");
+formData.append("title", "Avatar");
 formData.append("avatar", fileInput.files[0]);
 
 const response = await fetch("/api/avatar", {
@@ -296,9 +296,9 @@ const response = await fetch("/api/avatar", {
 });
 ~~~
 
-Browser tự tạo multipart boundary và Content-Type tương ứng. **Không tự đặt Content-Type: multipart/form-data** trong request này vì header cần chứa boundary mà browser tạo. Nếu tự ghi đè, server có thể không parse được body.
+The browser automatically generates the multipart boundary and corresponding `Content-Type`. **Do not manually set `Content-Type: multipart/form-data`** on this request because the header must include the browser-generated boundary. Overriding it manually can prevent the server from parsing the body.
 
-### 7.1. FormData từ form HTML
+### 7.1. `FormData` from an HTML form
 
 ~~~js
 const form = document.querySelector("#profile-form");
@@ -310,17 +310,17 @@ const response = await fetch(form.action, {
 });
 ~~~
 
-FormData lấy các control có name và đang được submit theo quy tắc form. Validate dữ liệu ở client để hỗ trợ UX, nhưng server phải kiểm tra loại file, kích thước, nội dung, quyền truy cập và tên file.
+`FormData` collects named, submittable controls according to form rules. Validate data on the client to improve UX, but the server must verify file type, size, content, access permissions, and filename.
 
-### 7.2. File upload và giới hạn
+### 7.2. File uploads and limitations
 
-Client có thể kiểm tra size/type để báo lỗi sớm, nhưng metadata MIME từ client không đáng tin cậy. Server cần xác minh nội dung file, giới hạn dung lượng, lưu trữ an toàn và chống thực thi file upload.
+The client can check size/type to report errors early, but MIME metadata from the client is untrusted. The server must verify file contents, enforce size limits, store files safely, and prevent uploaded file execution.
 
-Fetch API không có sự kiện upload progress tương đương XMLHttpRequest.upload.onprogress phổ biến trong browser. Nếu giao diện cần progress upload chi tiết và tương thích rộng, XMLHttpRequest vẫn là lựa chọn thực tế cho phần upload.
+The Fetch API does not have a widespread browser upload progress event equivalent to `XMLHttpRequest.upload.onprogress`. If the UI requires detailed upload progress with broad compatibility, `XMLHttpRequest` remains a practical option for the upload part.
 
-## 8. URLSearchParams và form-urlencoded
+## 8. `URLSearchParams` and `form-urlencoded`
 
-Để gửi dữ liệu application/x-www-form-urlencoded:
+To send `application/x-www-form-urlencoded` data:
 
 ~~~js
 const body = new URLSearchParams({
@@ -337,27 +337,27 @@ const response = await fetch("/login/preferences", {
 });
 ~~~
 
-URLSearchParams tự encode key/value theo định dạng form URL-encoded. Không nối chuỗi thủ công nếu dữ liệu có ký tự đặc biệt.
+`URLSearchParams` automatically encodes keys/values in form URL-encoded format. Do not concatenate strings manually if data contains special characters.
 
-Định dạng này thường dùng với endpoint form legacy. Authentication và CSRF defense vẫn phải được xử lý theo thiết kế server.
+This format is commonly used with legacy form endpoints. Authentication and CSRF defenses must still be handled according to server design.
 
-## 9. Đọc Response
+## 9. Reading a `Response`
 
-Fetch trả về Response object. Các thuộc tính thường dùng:
+Fetch returns a `Response` object. Commonly used properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| status | HTTP status code. |
-| statusText | Status text do browser cung cấp; có thể rỗng hoặc không hữu ích. |
-| ok | true nếu status thuộc 200–299. |
-| headers | Headers của response mà script được phép đọc. |
-| url | URL cuối cùng của response sau redirect trong các trường hợp thông thường. |
-| redirected | Cho biết request đã được redirect. |
-| type | Loại response như basic, cors, opaque hoặc opaqueredirect. |
-| body | ReadableStream của response body nếu có. |
-| bodyUsed | Cho biết body đã được tiêu thụ hay chưa. |
+| `status` | HTTP status code. |
+| `statusText` | Status text provided by the browser; may be empty or unhelpful. |
+| `ok` | `true` if `status` is in 200–299. |
+| `headers` | Response headers that scripts are allowed to read. |
+| `url` | Final URL of the response after redirects in typical cases. |
+| `redirected` | Indicates whether the request was redirected. |
+| `type` | Response type such as `basic`, `cors`, `opaque`, or `opaqueredirect`. |
+| `body` | `ReadableStream` of the response body if present. |
+| `bodyUsed` | Indicates whether the body has been consumed. |
 
-Ví dụ:
+Example:
 
 ~~~js
 console.log({
@@ -369,35 +369,35 @@ console.log({
 });
 ~~~
 
-Response headers cross-origin bị giới hạn bởi CORS. Server có thể cần Access-Control-Expose-Headers để JavaScript đọc một số response headers không nằm trong safelisted response headers.
+Cross-origin response headers are restricted by CORS. The server may need `Access-Control-Expose-Headers` for JavaScript to read headers outside the safelisted response headers.
 
-## 10. Đọc JSON, text, Blob và ArrayBuffer
+## 10. Reading JSON, text, `Blob`, and `ArrayBuffer`
 
-Response body có các phương thức tiêu thụ phổ biến:
+The response body has common consumption methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 | --- | --- |
-| json() | Parse body thành JavaScript value. |
-| text() | Đọc body thành string. |
-| blob() | Đọc thành Blob. |
-| arrayBuffer() | Đọc thành ArrayBuffer. |
-| formData() | Parse form data khi response phù hợp. |
-| bytes() | Trả Uint8Array trong browser hỗ trợ API mới này. |
+| `json()` | Parses the body into a JavaScript value. |
+| `text()` | Reads the body as a string. |
+| `blob()` | Reads as a `Blob`. |
+| `arrayBuffer()` | Reads as an `ArrayBuffer`. |
+| `formData()` | Parses form data when the response is suitable. |
+| `bytes()` | Returns a `Uint8Array` in browsers supporting this newer API. |
 
-Ví dụ text:
+Text example:
 
 ~~~js
 const response = await fetch("/health");
 const text = await response.text();
 ~~~
 
-Ví dụ tải ảnh:
+Image download example:
 
 ~~~js
 const response = await fetch("/images/banner.png");
 
 if (!response.ok) {
-  throw new Error("Không tải được ảnh");
+  throw new Error("Failed to load image");
 }
 
 const imageBlob = await response.blob();
@@ -406,20 +406,20 @@ const objectUrl = URL.createObjectURL(imageBlob);
 imageElement.src = objectUrl;
 ~~~
 
-Khi không còn cần object URL, gọi URL.revokeObjectURL() để giải phóng tài nguyên. Không tạo object URL liên tục mà không cleanup.
+When the object URL is no longer needed, call `URL.revokeObjectURL()` to release resources. Do not create object URLs repeatedly without cleanup.
 
-### 10.1. Response body chỉ đọc một lần
+### 10.1. A response body can only be read once
 
-Body là stream. Sau khi gọi json(), text(), blob() hoặc reader.read(), body thường được đánh dấu đã dùng. Gọi phương thức tiêu thụ thứ hai trên cùng Response sẽ lỗi.
+The body is a stream. After calling `json()`, `text()`, `blob()`, or `reader.read()`, the body is typically marked as used. Calling a second consumption method on the same `Response` will fail.
 
 ~~~js
 const response = await fetch("/api/profile");
 
 const data = await response.json();
-// Không gọi response.text() sau đó.
+// Do not call response.text() afterward.
 ~~~
 
-Nếu cần đọc cùng response theo hai nhánh, clone trước khi tiêu thụ:
+If you need to read the same response in two branches, clone it before consuming:
 
 ~~~js
 const response = await fetch("/api/profile");
@@ -429,17 +429,17 @@ const data = await response.json();
 const raw = await copy.text();
 ~~~
 
-clone() tạo một bản sao response/stream theo cơ chế tee. Với body lớn, việc đọc cả hai nhánh có thể tăng bộ nhớ và buffering; chỉ clone khi thật sự cần.
+`clone()` creates a duplicate response/stream via the tee mechanism. With large bodies, reading both branches can increase memory and buffering; clone only when truly needed.
 
-## 11. Streaming response
+## 11. Streaming responses
 
-Response.body có thể là ReadableStream. Thay vì chờ tải toàn bộ body rồi mới xử lý, ứng dụng có thể đọc từng chunk.
+`Response.body` can be a `ReadableStream`. Instead of waiting to download the entire body before processing, the application can read chunk by chunk.
 
 ~~~js
 const response = await fetch("/api/export");
 
 if (!response.ok || !response.body) {
-  throw new Error("Response không thể stream");
+  throw new Error("Response cannot be streamed");
 }
 
 const reader = response.body.getReader();
@@ -453,21 +453,21 @@ while (true) {
 }
 ~~~
 
-value thường là Uint8Array. Ứng dụng có thể giải mã text bằng TextDecoder hoặc chuyển dữ liệu cho parser phù hợp.
+`value` is typically a `Uint8Array`. The application can decode text using `TextDecoder` or pass the data to an appropriate parser.
 
-### 11.1. Backpressure và cancel
+### 11.1. Backpressure and cancel
 
-ReadableStream cho phép consumer kiểm soát tốc độ đọc. Nếu không còn cần dữ liệu, có thể cancel reader:
+`ReadableStream` lets the consumer control the reading pace. If the remaining data is no longer needed, you can cancel the reader:
 
 ~~~js
-await reader.cancel("Không cần tải tiếp");
+await reader.cancel("No longer need to download");
 ~~~
 
-Cần xử lý lỗi đọc stream và giải phóng reader khi hoàn tất. Không giữ toàn bộ chunk trong array nếu mục tiêu là xử lý dữ liệu lớn với bộ nhớ giới hạn.
+Handle stream read errors and release the reader when done. Do not keep all chunks in an array if the goal is processing large data within bounded memory.
 
-### 11.2. Giải mã text theo chunk
+### 11.2. Decoding text chunk by chunk
 
-Một chunk không nhất thiết kết thúc đúng ranh giới ký tự UTF-8. Dùng TextDecoder với streaming option để giữ phần byte chưa hoàn chỉnh giữa các chunk:
+A chunk does not necessarily end on a UTF-8 character boundary. Use `TextDecoder` with the streaming option to retain incomplete bytes between chunks:
 
 ~~~js
 const decoder = new TextDecoder();
@@ -485,17 +485,17 @@ while (true) {
 }
 ~~~
 
-Với dữ liệu rất lớn, nên xử lý từng đoạn thay vì nối tất cả thành một string lớn.
+For very large data, process segments incrementally rather than concatenating everything into one huge string.
 
-## 12. Body là tài nguyên có vòng đời
+## 12. Body as a lifecycle-bound resource
 
-Request body có thể là string, Blob, FormData, URLSearchParams, ArrayBuffer, TypedArray, DataView hoặc ReadableStream tùy loại và hỗ trợ browser.
+A request body can be a string, `Blob`, `FormData`, `URLSearchParams`, `ArrayBuffer`, `TypedArray`, `DataView`, or `ReadableStream` depending on type and browser support.
 
-Một số body là stream và chỉ tiêu thụ được một lần. Khi retry request có body, cần tạo lại body hoặc tạo Request mới từ dữ liệu nguồn; không giả định body stream cũ có thể phát lại.
+Some bodies are streams and can only be consumed once. When retrying a request that has a body, recreate the body or construct a new `Request` from the source data; do not assume an old stream body can be replayed.
 
 ### 12.1. Streaming upload
 
-Một số browser hỗ trợ gửi ReadableStream làm request body. Với request streaming, implementation Fetch yêu cầu tùy chọn `duplex: "half"`:
+Some browsers support sending a `ReadableStream` as a request body. For streaming requests, the Fetch implementation requires the `duplex: "half"` option:
 
 ~~~js
 const stream = createUploadStream();
@@ -507,21 +507,21 @@ const response = await fetch("/api/upload-stream", {
 });
 ~~~
 
-Streaming upload còn có giới hạn tương thích và yêu cầu về request mode/redirect. Kiểm tra browser mục tiêu trước khi dùng; với upload thông thường, Blob, File hoặc FormData thường đơn giản hơn. Không giả định stream body có thể replay sau lỗi.
+Streaming uploads also have compatibility limits and restrictions around request mode/redirect. Check target browsers before using; for normal uploads, `Blob`, `File`, or `FormData` is usually simpler. Do not assume a stream body can be replayed after an error.
 
-Đặc biệt với upload file lớn, cân nhắc chunk/resumable upload ở tầng ứng dụng. Fetch không tự cung cấp cơ chế resume một upload đã bị ngắt.
+Especially for large file uploads, consider chunked/resumable uploads at the application layer. Fetch does not automatically provide a mechanism to resume an interrupted upload.
 
-## 13. Credentials và cookie
+## 13. Credentials and cookies
 
-Fetch có tùy chọn credentials để điều khiển việc gửi credential và xử lý Set-Cookie:
+Fetch has a `credentials` option to control sending credentials and handling `Set-Cookie`:
 
-| Giá trị | Hành vi khái quát |
+| Value | General behavior |
 | --- | --- |
-| same-origin | Gửi credential cho request same-origin; đây là mặc định. |
-| include | Cho phép gửi credential cả cross-origin, subject to cookie/browser policy. |
-| omit | Không gửi credential và không xử lý credential theo chế độ thông thường. |
+| `same-origin` | Sends credentials for same-origin requests; this is the default. |
+| `include` | Allows sending credentials even cross-origin, subject to cookie/browser policy. |
+| `omit` | Does not send credentials and does not process credentials in the normal mode. |
 
-Ví dụ same-origin:
+Same-origin example:
 
 ~~~js
 const response = await fetch("/api/account", {
@@ -529,7 +529,7 @@ const response = await fetch("/api/account", {
 });
 ~~~
 
-Ví dụ cross-origin cần cookie:
+Cross-origin example requiring cookies:
 
 ~~~js
 const response = await fetch("https://api.example.test/account", {
@@ -537,44 +537,44 @@ const response = await fetch("https://api.example.test/account", {
 });
 ~~~
 
-credentials: include không bảo đảm cookie chắc chắn được gửi. Cookie còn phụ thuộc Domain, Path, Secure, SameSite, partitioning và chính sách third-party cookie của browser.
+`credentials: "include"` does not guarantee cookies will definitely be sent. Cookies also depend on `Domain`, `Path`, `Secure`, `SameSite`, partitioning, and the browser's third-party cookie policy.
 
-### 13.1. Set-Cookie không đọc được từ JavaScript
+### 13.1. `Set-Cookie` cannot be read from JavaScript
 
-Set-Cookie là forbidden response header name. JavaScript không thể đọc giá trị Set-Cookie qua response.headers.get("Set-Cookie"). Browser xử lý cookie theo cookie policy.
+`Set-Cookie` is a forbidden response header name. JavaScript cannot read the `Set-Cookie` value via `response.headers.get("Set-Cookie")`. The browser handles cookies per cookie policy.
 
-Để tạo cookie session an toàn, server thường dùng:
+To create a secure session cookie, the server typically uses:
 
 ~~~http
 Set-Cookie: session=opaque-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-HttpOnly ngăn JavaScript trang đọc cookie qua document.cookie. Nó không ngăn browser tự gửi cookie trong request phù hợp và không thay thế CSRF defense.
+`HttpOnly` prevents page JavaScript from reading the cookie via `document.cookie`. It does not stop the browser from automatically sending the cookie in eligible requests and does not replace CSRF defense.
 
-### 13.2. Credentials và CORS
+### 13.2. Credentials and CORS
 
-Khi cross-origin request dùng credentials: include, server cần trả:
-- Access-Control-Allow-Origin với origin cụ thể, không phải wildcard *.
-- Access-Control-Allow-Credentials: true.
-- Vary: Origin nếu response thay đổi theo Origin.
+When a cross-origin request uses `credentials: "include"`, the server needs to return:
+- `Access-Control-Allow-Origin` with a specific origin, not wildcard `*`.
+- `Access-Control-Allow-Credentials: true`.
+- `Vary: Origin` if the response varies by `Origin`.
 
-Không phản chiếu Origin tùy tiện mà không kiểm tra allowlist. CORS không phải authorization; server vẫn phải xác minh user và quyền truy cập.
+Do not arbitrarily reflect `Origin` without checking an allowlist. CORS is not authorization; the server must still verify the user and access permissions.
 
-## 14. CORS và preflight
+## 14. CORS and preflight
 
-Same-Origin Policy giới hạn việc script đọc response từ origin khác. CORS là cơ chế server dùng response headers để cho phép browser chia sẻ response cross-origin với script.
+The Same-Origin Policy restricts scripts from reading responses from another origin. CORS is the mechanism where servers use response headers to allow browsers to share cross-origin responses with scripts.
 
-Ví dụ:
+Example:
 - App: `https://app.example.test`
 - API: `https://api.example.test`
 
-Đây là cross-origin vì host khác nhau. Fetch mặc định dùng mode cors cho request thông thường từ script.
+This is cross-origin because the hosts differ. Fetch defaults to `cors` mode for normal script-initiated requests.
 
-### 14.1. Simple request và preflight
+### 14.1. Simple requests and preflight
 
-Một số request CORS có thể được gửi trực tiếp theo điều kiện safelisted method, headers và content type. Các request không đáp ứng điều kiện này có thể cần preflight OPTIONS trước request chính.
+Some CORS requests can be sent directly if they meet safelisted method, header, and content-type conditions. Requests that do not satisfy these conditions may require an `OPTIONS` preflight before the main request.
 
-Ví dụ JSON với custom header thường kích hoạt preflight:
+For example, JSON with a custom header typically triggers a preflight:
 
 ~~~js
 fetch("https://api.example.test/orders", {
@@ -587,40 +587,40 @@ fetch("https://api.example.test/orders", {
 });
 ~~~
 
-Browser có thể gửi OPTIONS và kiểm tra các header như:
-- Access-Control-Request-Method.
-- Access-Control-Request-Headers.
-- Origin.
+The browser may send `OPTIONS` and check headers such as:
+- `Access-Control-Request-Method`.
+- `Access-Control-Request-Headers`.
+- `Origin`.
 
-Server phản hồi bằng Access-Control-Allow-Origin, Access-Control-Allow-Methods và Access-Control-Allow-Headers phù hợp.
+The server responds with appropriate `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, and `Access-Control-Allow-Headers`.
 
-### 14.2. Preflight không phải CSRF defense
+### 14.2. Preflight is not a CSRF defense
 
-Một số request cross-origin có thể được gửi mà không cần preflight. CORS chủ yếu kiểm soát việc script đọc response, không thay thế cơ chế chống CSRF.
+Some cross-origin requests can be sent without preflight. CORS primarily controls whether scripts can read the response, and does not replace CSRF protection mechanisms.
 
-Nếu ứng dụng dùng cookie tự động gửi, endpoint thay đổi trạng thái cần CSRF protection phù hợp như token, kiểm tra Origin/Fetch Metadata, SameSite cookie và thiết kế method đúng. Không dựa vào việc request JSON thường cần preflight để coi API đã an toàn CSRF.
+If the application uses automatically sent cookies, state-changing endpoints need appropriate CSRF protection such as tokens, `Origin`/Fetch Metadata validation, `SameSite` cookies, and proper method design. Do not rely on JSON requests typically triggering preflight to assume an API is safe from CSRF.
 
-### 14.3. Expose response headers
+### 14.3. Exposing response headers
 
-Một số response headers không được script đọc cross-origin theo mặc định. Server có thể khai báo:
+Some response headers are not readable by cross-origin scripts by default. The server can declare:
 
 ~~~http
 Access-Control-Expose-Headers: X-Request-ID, Content-Disposition
 ~~~
 
-Không expose toàn bộ headers nếu không cần. Đặc biệt không đưa credential hoặc metadata nội bộ vào header chỉ để frontend đọc.
+Do not expose all headers unnecessarily. In particular, never put credentials or internal metadata in headers just for the frontend to read.
 
-## 15. mode: cors, same-origin và no-cors
+## 15. `mode`: `cors`, `same-origin`, and `no-cors`
 
-Fetch Request mode kiểm soát cách request xử lý cross-origin:
+Fetch Request `mode` controls how a request handles cross-origin boundaries:
 
-| Mode | Hành vi |
+| Mode | Behavior |
 | --- | --- |
-| cors | Cho phép cross-origin request theo CORS; đây là mode phổ biến cho fetch từ trang. |
-| same-origin | Nếu URL cross-origin, request bị từ chối. |
-| no-cors | Giới hạn request và thường trả opaque response cho cross-origin. |
+| `cors` | Allows cross-origin requests per CORS; this is the common mode for page fetches. |
+| `same-origin` | If the URL is cross-origin, the request is rejected. |
+| `no-cors` | Restricts the request and typically returns an opaque response for cross-origin requests. |
 
-Ví dụ same-origin-only:
+Same-origin-only example:
 
 ~~~js
 const response = await fetch("/api/private", {
@@ -628,43 +628,43 @@ const response = await fetch("/api/private", {
 });
 ~~~
 
-### 15.1. no-cors không vượt CORS hoặc mixed content
+### 15.1. `no-cors` does not bypass CORS or mixed content
 
-no-cors không phải cách để đọc response cross-origin. Opaque response thường có type opaque, status 0, headers bị ẩn và body không đọc được từ JavaScript.
+`no-cors` is not a way to read cross-origin responses. An opaque response typically has type `opaque`, status `0`, hidden headers, and a body unreadable from JavaScript.
 
-Request no-cors cũng bị giới hạn method và headers. Nó không biến endpoint HTTP thành HTTPS và không vượt qua mixed content blocking.
+`no-cors` requests are also restricted in methods and headers. It does not turn an HTTP endpoint into HTTPS and does not bypass mixed content blocking.
 
-Dùng no-cors chỉ cho trường hợp cụ thể cần gửi request mà không cần đọc response và phù hợp với mô hình opaque response, chẳng hạn một số cache/resource use case. Không dùng nó để sửa lỗi CORS của API JSON.
+Use `no-cors` only for specific cases that need to send a request without reading the response and fit the opaque response model, such as certain cache/resource use cases. Do not use it to fix CORS errors on JSON APIs.
 
-## 16. CSP connect-src và mixed content
+## 16. CSP `connect-src` and mixed content
 
-CSP directive connect-src giới hạn nguồn mà document có thể kết nối bằng fetch, XMLHttpRequest, WebSocket, EventSource và Beacon.
+The CSP directive `connect-src` restricts the destinations a document can connect to using `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, and `Beacon`.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; connect-src 'self' https://api.example.test wss://realtime.example.test
 ~~~
 
-Nếu API host không nằm trong allowlist, browser có thể chặn theo CSP ngay cả khi endpoint dùng HTTPS và CORS hợp lệ.
+If the API host is not in the allowlist, the browser may block it under CSP even if the endpoint uses HTTPS and has valid CORS.
 
-Trang HTTPS gọi HTTP API là mixed content và browser hiện đại chặn các request Fetch/XHR insecure. CORS header không biến HTTP thành kết nối an toàn. Dùng HTTPS cho API và kiểm tra redirect chain không downgrade về HTTP.
+An HTTPS page calling an HTTP API is mixed content, and modern browsers block insecure Fetch/XHR requests. CORS headers do not make HTTP a secure connection. Use HTTPS for APIs and ensure redirect chains do not downgrade to HTTP.
 
-CSP connect-src, CORS và mixed content là các lớp khác nhau; một request có thể vượt qua một lớp nhưng bị lớp khác chặn.
+CSP `connect-src`, CORS, and mixed content are different layers; a request may pass one layer and be blocked by another.
 
 ## 17. Redirect behavior
 
-Fetch mặc định dùng redirect: "follow", nghĩa là browser tự theo redirect trong phạm vi quy tắc Fetch/CORS/security.
+Fetch defaults to `redirect: "follow"`, meaning the browser automatically follows redirects within Fetch/CORS/security rules.
 
-Các lựa chọn:
+Options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| follow | Tự theo redirect; mặc định. |
-| error | Reject nếu response là redirect. |
-| manual | Trả response redirect theo chế độ manual; trong browser có thể là opaqueredirect và không cho script đọc Location cross-origin. |
+| `follow` | Automatically follows redirects; default. |
+| `error` | Rejects if the response is a redirect. |
+| `manual` | Returns the redirect response in manual mode; in browsers this may be `opaqueredirect` and prevents scripts from reading cross-origin `Location`. |
 
-Ví dụ từ chối redirect:
+Reject-redirect example:
 
 ~~~js
 const response = await fetch("/api/data", {
@@ -672,30 +672,30 @@ const response = await fetch("/api/data", {
 });
 ~~~
 
-redirect: "manual" không phải cách đọc mọi Location header hoặc né CORS. Browser áp dụng giới hạn để không lộ thông tin redirect cross-origin. Nếu API cần trả kết quả nghiệp vụ, thiết kế response JSON rõ ràng thay vì redirect bất ngờ.
+`redirect: "manual"` is not a way to read every `Location` header or evade CORS. Browsers enforce limits so cross-origin redirect information is not leaked. If an API needs to return a business outcome, design an explicit JSON response rather than unexpected redirects.
 
-### 17.1. Redirect có thể làm thay đổi method
+### 17.1. Redirects can change the method
 
-Các status redirect 301, 302, 303, 307 và 308 có ngữ nghĩa khác nhau về việc giữ hoặc đổi method/body. Browser xử lý theo Fetch/HTTP rules. Với API thay đổi trạng thái, tránh redirect không cần thiết; kiểm tra Network redirect chain và bảo đảm request không bị chuyển tới origin ngoài dự kiến.
+Redirect statuses 301, 302, 303, 307, and 308 have different semantics regarding keeping or changing the method/body. The browser processes them per Fetch/HTTP rules. For state-changing APIs, avoid unnecessary redirects; inspect the Network redirect chain and ensure requests are not redirected to unexpected origins.
 
-### 17.2. Không tin URL redirect tùy ý
+### 17.2. Do not trust arbitrary redirect URLs
 
-Nếu server nhận URL returnTo/next từ người dùng, cần allowlist destination. Open redirect có thể dẫn người dùng tới trang giả mạo và làm rò rỉ dữ liệu trong một số luồng. Client cũng nên kiểm tra URL mà ứng dụng chủ động điều hướng tới.
+If the server accepts a `returnTo`/`next` URL from the user, allowlist the destination. Open redirects can send users to spoofed sites and leak data in some flows. Clients should also validate URLs to which the application explicitly navigates.
 
-## 18. Cache mode và HTTP caching
+## 18. Cache mode and HTTP caching
 
-Fetch có tùy chọn cache điều khiển cách request tương tác với HTTP cache của browser:
+Fetch has a `cache` option controlling how a request interacts with the browser's HTTP cache:
 
-| Giá trị | Ý nghĩa khái quát |
+| Value | General meaning |
 | --- | --- |
-| default | Browser áp dụng HTTP caching rules thông thường. |
-| no-store | Bỏ qua cache và không lưu response vào HTTP cache theo chế độ Fetch này. |
-| reload | Bỏ qua cache khi lấy response nhưng có thể cập nhật cache. |
-| no-cache | Có thể dùng cache nhưng yêu cầu revalidation khi phù hợp; không đồng nghĩa không lưu. |
-| force-cache | Ưu tiên response cache nếu có, kể cả response cũ theo điều kiện cache. |
-| only-if-cached | Chỉ lấy từ cache; Fetch yêu cầu mode là same-origin. |
+| `default` | The browser applies normal HTTP caching rules. |
+| `no-store` | Bypasses the cache and does not store the response in the HTTP cache under this Fetch mode. |
+| `reload` | Bypasses the cache when fetching the response, though it can update the cache. |
+| `no-cache` | May use the cache but requires revalidation when appropriate; not synonymous with not storing. |
+| `force-cache` | Prefers a cached response if available, even a stale one per cache conditions. |
+| `only-if-cached` | Retrieves only from the cache; Fetch requires `mode` to be `same-origin`. |
 
-Ví dụ:
+Example:
 
 ~~~js
 const response = await fetch("/api/catalog", {
@@ -703,24 +703,24 @@ const response = await fetch("/api/catalog", {
 });
 ~~~
 
-### 18.1. no-cache khác no-store
+### 18.1. `no-cache` differs from `no-store`
 
-- no-cache: response có thể được lưu nhưng cần revalidate trước khi tái sử dụng theo HTTP rules.
-- no-store: yêu cầu không lưu response trong HTTP cache theo chế độ tương ứng.
+- `no-cache`: the response may be stored, but must be revalidated before reuse per HTTP rules.
+- `no-store`: instructs not to store the response in the HTTP cache under the corresponding mode.
 
-Tên gọi dễ gây nhầm. Với dữ liệu nhạy cảm, server cần đặt Cache-Control phù hợp; không chỉ dựa vào client fetch option. Các cache khác như Cache Storage và service worker có logic riêng.
+The names are easily confused. For sensitive data, the server must set an appropriate `Cache-Control`; do not rely solely on client fetch options. Other caches such as Cache Storage and service workers have their own logic.
 
-### 18.2. Dữ liệu cá nhân và cache
+### 18.2. Personal data and caching
 
-Response chứa thông tin tài khoản hoặc giao dịch cần policy cache rõ ràng, ví dụ Cache-Control: no-store khi không muốn browser HTTP cache lưu. Không cache response nhạy cảm trong Cache Storage nếu không có lý do offline, kiểm soát user namespace và cleanup.
+Responses containing account or transaction information need an explicit cache policy, such as `Cache-Control: no-store` when you do not want the browser HTTP cache to store them. Do not cache sensitive responses in Cache Storage without an offline reason, and control user namespaces and cleanup.
 
-Logout cần xử lý session server, cookie và các kho client có thể còn dữ liệu cá nhân.
+Logout must handle the server session, cookies, and client stores that may still retain personal data.
 
-## 19. Referrer và referrerPolicy
+## 19. `referrer` and `referrerPolicy`
 
-Fetch có thể kiểm soát referrer behavior bằng referrer và referrerPolicy theo giới hạn của browser.
+Fetch can control referrer behavior using `referrer` and `referrerPolicy` within browser limits.
 
-Ví dụ:
+Example:
 
 ~~~js
 const response = await fetch("https://api.example.test/data", {
@@ -728,20 +728,20 @@ const response = await fetch("https://api.example.test/data", {
 });
 ~~~
 
-Một số policy thường gặp:
+Common policies:
 
-- no-referrer: không gửi Referer.
-- origin: chỉ gửi origin.
-- strict-origin: gửi origin khi không downgrade.
-- strict-origin-when-cross-origin: thường gửi full referrer same-origin và chỉ origin cross-origin khi an toàn.
-- same-origin: chỉ gửi referrer với request same-origin.
-- no-referrer-when-downgrade: policy cũ, không nên mặc định chọn cho ứng dụng mới.
+- `no-referrer`: does not send `Referer`.
+- `origin`: sends only the origin.
+- `strict-origin`: sends the origin when not downgrading.
+- `strict-origin-when-cross-origin`: typically sends the full referrer same-origin and only the origin cross-origin when safe.
+- `same-origin`: sends the referrer only for same-origin requests.
+- `no-referrer-when-downgrade`: legacy policy; should not be chosen by default for new applications.
 
-Referrer có thể chứa path/query nhạy cảm nếu URL được thiết kế không tốt. Không đặt token hoặc secret trong URL; dùng referrer policy ở document/server và request khi có nhu cầu cụ thể.
+Referrers can contain sensitive paths/queries if URLs are poorly designed. Do not put tokens or secrets in URLs; apply referrer policy at the document/server level and on requests when specifically needed.
 
-## 20. AbortController: hủy request
+## 20. `AbortController`: cancelling requests
 
-Fetch không có timeout mặc định. Dùng AbortController để hủy request khi người dùng rời màn hình, đổi truy vấn hoặc request quá lâu.
+Fetch has no default timeout. Use `AbortController` to cancel requests when the user leaves the screen, changes a query, or the request takes too long.
 
 ~~~js
 const controller = new AbortController();
@@ -751,23 +751,23 @@ try {
     signal: controller.signal
   });
 
-  // Mô phỏng hành động hủy từ nút Cancel của giao diện.
+  // Simulate cancellation from a UI Cancel button.
   controller.abort();
   await responsePromise;
 } catch (error) {
   if (error.name === "AbortError") {
-    console.log("Người dùng đã hủy request");
+    console.log("User cancelled the request");
   } else {
     throw error;
   }
 }
 ~~~
 
-Khi signal bị abort, Promise fetch reject với AbortError trong trường hợp thông thường. Nếu response đã nhận headers nhưng body còn đang đọc, abort cũng có thể làm body read bị hủy.
+When the signal is aborted, the `fetch` Promise normally rejects with `AbortError`. If response headers have already been received while the body is still being read, aborting can also cancel the body read.
 
-### 20.1. Timeout bằng AbortSignal.timeout
+### 20.1. Timeouts with `AbortSignal.timeout`
 
-Browser hỗ trợ AbortSignal.timeout() có thể dùng:
+Browsers supporting `AbortSignal.timeout()` can use:
 
 ~~~js
 const response = await fetch("/api/report", {
@@ -775,11 +775,11 @@ const response = await fetch("/api/report", {
 });
 ~~~
 
-API này có thể chưa có ở một số browser/version. Dùng feature detection hoặc AbortController kết hợp timer do ứng dụng quản lý nếu cần compatibility.
+This API may not exist in some browsers/versions. Use feature detection or an `AbortController` combined with an application-managed timer if compatibility is needed.
 
-### 20.2. Kết hợp nhiều tín hiệu hủy
+### 20.2. Combining multiple abort signals
 
-AbortSignal.any() được hỗ trợ có thể kết hợp signal do người dùng hủy và signal timeout:
+Where supported, `AbortSignal.any()` can combine a user-cancellation signal and a timeout signal:
 
 ~~~js
 const controller = new AbortController();
@@ -793,24 +793,24 @@ const signal = AbortSignal.any([
 const response = await fetch("/api/search", { signal });
 ~~~
 
-Kiểm tra hỗ trợ trước khi dùng trong browser mục tiêu. Không nuốt mọi lỗi abort như lỗi server; UI nên phân biệt người dùng chủ động hủy với timeout.
+Check support before using in target browsers. Do not swallow every abort error as a server error; the UI should distinguish intentional user cancellation from timeouts.
 
-### 20.3. Hủy không có nghĩa server chắc chắn chưa xử lý
+### 20.3. Cancelling does not mean the server definitely has not processed the request
 
-Browser hủy việc chờ/đọc request hoặc response không bảo đảm server chưa nhận request hoặc chưa thực hiện side effect. Với POST thanh toán/tạo đơn, server có thể đã xử lý trước khi client abort.
+The browser cancelling waiting/reading of a request or response does not guarantee the server has not received the request or executed side effects. For a payment or order-creation `POST`, the server may already have processed it before the client aborted.
 
-Dùng idempotency key và endpoint status để xác định kết quả giao dịch. Không tự gửi lại một operation không idempotent chỉ vì client nhận AbortError.
+Use idempotency keys and a status endpoint to determine transaction outcomes. Do not automatically resend a non-idempotent operation merely because the client received an `AbortError`.
 
-## 21. Error handling có cấu trúc
+## 21. Structured error handling
 
-Một API client nên phân biệt:
-- Network/CORS/CSP/TLS failure: fetch reject và không có Response đọc được.
-- Abort: request bị hủy hoặc timeout.
-- HTTP error: có Response nhưng status không thành công.
-- Parse error: response body không theo định dạng mong đợi.
-- Application error: JSON hợp lệ nhưng nghiệp vụ trả kết quả lỗi.
+An API client should distinguish:
+- Network/CORS/CSP/TLS failure: `fetch` rejects with no readable `Response`.
+- Abort: the request was cancelled or timed out.
+- HTTP error: a `Response` exists, but the status is unsuccessful.
+- Parse error: the response body does not match the expected format.
+- Application error: valid JSON, but business logic returns an error result.
 
-Ví dụ helper:
+Helper example:
 
 ~~~js
 async function fetchJson(url, options = {}) {
@@ -829,7 +829,7 @@ async function fetchJson(url, options = {}) {
       throw error;
     }
 
-    throw new Error("Không thể kết nối API");
+    throw new Error("Unable to connect to API");
   }
 
   const contentType = response.headers.get("content-type") || "";
@@ -837,7 +837,7 @@ async function fetchJson(url, options = {}) {
   if (!response.ok) {
     const requestId = response.headers.get("x-request-id");
     throw new Error(
-      "API trả HTTP " + response.status +
+      "API returned HTTP " + response.status +
       (requestId ? " (request " + requestId + ")" : "")
     );
   }
@@ -847,43 +847,43 @@ async function fetchJson(url, options = {}) {
   }
 
   if (!contentType.includes("application/json")) {
-    throw new TypeError("API không trả JSON như mong đợi");
+    throw new TypeError("API did not return expected JSON");
   }
 
   return response.json();
 }
 ~~~
 
-Helper này là ví dụ tối giản. Ứng dụng thật cần quản lý header merge, body, credentials, timeout và error schema theo API contract. Không đưa response body thô vào thông báo người dùng hoặc telemetry nếu có thể chứa dữ liệu nhạy cảm.
+This helper is a minimal example. A real application must manage header merging, bodies, credentials, timeouts, and error schemas per API contract. Do not include raw response bodies in user-facing messages or telemetry if they might contain sensitive data.
 
-### 21.1. Đọc lỗi JSON có giới hạn
+### 21.1. Reading JSON errors selectively
 
-Một API có thể trả JSON error body. Nếu cần đọc, giới hạn field được phép và không serialize toàn bộ response:
+An API may return a JSON error body. If reading it is necessary, restrict allowed fields and do not serialize the entire response:
 
 ~~~json
 {
   "code": "INVALID_INPUT",
-  "message": "Dữ liệu không hợp lệ",
+  "message": "Invalid data",
   "requestId": "req-demo-001"
 }
 ~~~
 
-UI chỉ hiển thị thông điệp phù hợp. Stack trace, SQL error, internal host và credential không nên được gửi cho client.
+The UI should display only appropriate messages. Stack traces, SQL errors, internal hosts, and credentials should not be sent to the client.
 
-## 22. Retry, backoff và idempotency
+## 22. Retries, backoff, and idempotency
 
-Fetch không tự retry request khi network failure. Ứng dụng có thể retry có giới hạn cho lỗi tạm thời, nhưng phải xét method và trạng thái nghiệp vụ.
+Fetch does not automatically retry requests on network failure. Applications can perform bounded retries for transient errors, but must consider the HTTP method and business state.
 
-Nguyên tắc:
-- Retry GET/HEAD thường an toàn hơn nếu endpoint tuân thủ ngữ nghĩa HTTP.
-- PUT/DELETE có ngữ nghĩa idempotent nhưng implementation vẫn cần được kiểm tra.
-- Không tự retry POST tạo giao dịch nếu chưa có idempotency key hoặc cơ chế chống tạo trùng.
-- Không retry lỗi 400/401/403 một cách mù quáng.
-- Tôn trọng Retry-After khi server trả 429 hoặc 503.
-- Dùng exponential backoff và jitter để tránh nhiều client retry đồng loạt.
-- Không retry AbortError do người dùng chủ động hủy.
+Principles:
+- Retrying `GET`/`HEAD` is generally safer if endpoints follow HTTP semantics.
+- `PUT`/`DELETE` have idempotent semantics, though implementations still need verification.
+- Do not automatically retry transaction-creating `POST` requests without an idempotency key or duplicate-prevention mechanism.
+- Do not blindly retry `400`/`401`/`403` errors.
+- Respect `Retry-After` when the server returns `429` or `503`.
+- Use exponential backoff and jitter to avoid thundering herds of retrying clients.
+- Do not retry an `AbortError` caused by explicit user cancellation.
 
-Ví dụ backoff minh họa:
+Illustrative backoff example:
 
 ~~~js
 function delay(ms) {
@@ -909,14 +909,14 @@ async function fetchGetWithRetry(makeRequest, maxAttempts = 3) {
   const retryableStatuses = new Set([429, 500, 502, 503, 504]);
 
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
-    throw new TypeError("maxAttempts phải là số nguyên dương");
+    throw new TypeError("maxAttempts must be a positive integer");
   }
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    // makeRequest tạo một Request mới cho mỗi lần thử.
+    // makeRequest creates a fresh Request for each attempt.
     const request = makeRequest();
     if (!(request instanceof Request) || !["GET", "HEAD"].includes(request.method)) {
-      throw new TypeError("Ví dụ này chỉ retry Request GET hoặc HEAD");
+      throw new TypeError("This example only retries GET or HEAD Requests");
     }
 
     const response = await fetch(request);
@@ -937,11 +937,11 @@ const response = await fetchGetWithRetry(
 );
 ~~~
 
-Ví dụ chỉ retry một GET có thể tạo lại từ request factory; nó không tự retry mọi lỗi network hoặc policy failure. Với request khác, chỉ retry khi endpoint thực sự idempotent và body có thể tạo lại. Production cần kết hợp signal hủy, giới hạn thời gian tổng, jitter và xử lý Retry-After. Không retry POST không idempotent nếu server chưa hỗ trợ idempotency key.
+This example only retries a `GET` that can be recreated from a request factory; it does not automatically retry every network or policy failure. For other requests, retry only when the endpoint is genuinely idempotent and the body can be recreated. Production code needs to combine cancellation signals, overall time limits, jitter, and `Retry-After` handling. Do not retry non-idempotent `POST` requests if the server does not yet support idempotency keys.
 
-### 22.1. Idempotency key
+### 22.1. Idempotency keys
 
-Với operation tạo giao dịch có thể cần retry, client gửi một idempotency key duy nhất cho operation; server lưu kết quả theo key và bảo đảm cùng key không tạo side effect lặp.
+For transaction-creating operations that may need retries, the client sends a unique idempotency key per operation; the server stores results by key and ensures the same key does not produce duplicate side effects.
 
 ~~~js
 const response = await fetch("/api/payments", {
@@ -954,27 +954,27 @@ const response = await fetch("/api/payments", {
 });
 ~~~
 
-Key cần được tạo và quản lý theo giao dịch, không dùng một hằng số chung cho mọi request. Server phải thực thi semantics idempotency; chỉ gửi header từ client không tự tạo bảo đảm.
+Keys must be generated and managed per transaction rather than reusing one constant across all requests. The server must enforce idempotency semantics; merely sending the header from the client provides no guarantee on its own.
 
-## 23. Fetch và CSRF
+## 23. Fetch and CSRF
 
-Nếu ứng dụng xác thực bằng cookie, browser có thể tự gửi cookie phù hợp cùng Fetch request. Một request thay đổi trạng thái có thể bị kích hoạt từ trang khác tùy method, content type, credentials và cookie policy.
+If the application authenticates with cookies, the browser can automatically send matching cookies with Fetch requests. A state-changing request may be triggered from another site depending on method, content type, credentials, and cookie policy.
 
-CORS không phải biện pháp chống CSRF. Ngay cả khi script tấn công không đọc được response, request vẫn có thể tới server trong các trường hợp phù hợp.
+CORS is not a CSRF countermeasure. Even if an attacking script cannot read the response, the request can still reach the server in eligible cases.
 
-Biện pháp cần phối hợp:
-- SameSite cookie phù hợp.
-- CSRF token cho request thay đổi trạng thái khi kiến trúc yêu cầu.
-- Kiểm tra Origin hoặc Fetch Metadata ở server.
-- Không dùng GET cho thao tác thay đổi trạng thái.
-- Xác thực và authorization ở backend.
-- Kiểm tra content type, schema và quyền tài nguyên.
+Coordinated defenses:
+- Appropriate `SameSite` cookies.
+- CSRF tokens for state-changing requests when required by the architecture.
+- Server-side validation of `Origin` or Fetch Metadata.
+- Never use `GET` for state-changing operations.
+- Backend authentication and authorization.
+- Validation of content type, schema, and resource permissions.
 
-Fetch Metadata headers như Sec-Fetch-Site có thể giúp server nhận diện request cross-site, nhưng không nên dùng một header đơn lẻ thay toàn bộ CSRF defense.
+Fetch Metadata headers such as `Sec-Fetch-Site` can help the server identify cross-site requests, though a single header should not replace an entire CSRF defense.
 
-## 24. Fetch và URL do người dùng kiểm soát
+## 24. Fetch and user-controlled URLs
 
-Không để input không tin cậy quyết định tùy ý API origin:
+Do not allow untrusted input to arbitrarily determine the API origin:
 
 ~~~js
 const apiUrl = new URL(userProvidedUrl);
@@ -985,9 +985,9 @@ fetch(apiUrl, {
 });
 ~~~
 
-Nếu người dùng chọn một host ngoài, ứng dụng có thể gửi token hoặc dữ liệu nhạy cảm tới origin đó. Hãy cấu hình API origin từ môi trường tin cậy và allowlist scheme/host/port.
+If a user chooses an external host, the application could send tokens or sensitive data to that origin. Configure the API origin from a trusted environment and allowlist scheme/host/port.
 
-Ví dụ kiểm tra:
+Validation example:
 
 ~~~js
 function buildApiUrl(path) {
@@ -995,50 +995,50 @@ function buildApiUrl(path) {
   const url = new URL(path, base);
 
   if (url.origin !== base.origin || url.protocol !== "https:") {
-    throw new TypeError("API destination không hợp lệ");
+    throw new TypeError("Invalid API destination");
   }
 
   return url;
 }
 ~~~
 
-Không ghép URL tùy tiện từ dữ liệu query, localStorage hoặc postMessage. Nếu nghiệp vụ cần gọi nhiều host, dùng allowlist tường minh và xác định credential nào được gửi tới từng host.
+Do not concatenate URLs arbitrarily from query data, `localStorage`, or `postMessage`. If business logic needs to call multiple hosts, use an explicit allowlist and define which credentials are sent to each host.
 
-## 25. Fetch, HTTPS và mixed content
+## 25. Fetch, HTTPS, and mixed content
 
-Trang HTTPS gọi API HTTP là mixed content. Browser hiện đại chặn các request Fetch/XHR insecure; không dùng mode: no-cors hoặc CORS headers để né.
+An HTTPS page calling an HTTP API is mixed content. Modern browsers block insecure Fetch/XHR requests; do not use `mode: "no-cors"` or CORS headers to bypass this.
 
 ~~~js
-// Không an toàn từ trang HTTPS:
+// Unsafe from an HTTPS page:
 fetch("http://api.example.test/data");
 
-// Dùng HTTPS:
+// Use HTTPS:
 fetch("https://api.example.test/data");
 
-// Hoặc cùng origin qua reverse proxy:
+// Or same-origin via reverse proxy:
 fetch("/api/data");
 ~~~
 
-Kiểm tra redirect chain: một HTTPS endpoint redirect tới HTTP vẫn có thể bị chặn. CSP connect-src giới hạn host được phép kết nối, còn TLS xác minh endpoint và mã hóa request/response.
+Check redirect chains: an HTTPS endpoint redirecting to HTTP can still be blocked. CSP `connect-src` restricts allowed connection hosts, while TLS authenticates the endpoint and encrypts requests/responses.
 
-Không tự fallback HTTPS xuống HTTP khi certificate hoặc endpoint gặp lỗi. Sửa TLS, DNS, proxy hoặc cấu hình API.
+Do not automatically fall back from HTTPS to HTTP when certificates or endpoints fail. Fix TLS, DNS, proxy, or API configuration.
 
-## 26. Service Worker có thể intercept Fetch
+## 26. Service Workers can intercept Fetch
 
-Khi trang nằm trong scope của một Service Worker active, request Fetch có thể phát fetch event và được worker xử lý. Worker có thể:
-- Trả response từ Cache Storage.
-- Gửi request tới network.
-- Kết hợp cache và network.
-- Trả offline fallback.
-- Áp dụng chiến lược cache theo loại tài nguyên.
+When a page falls within the scope of an active Service Worker, Fetch requests can fire `fetch` events and be handled by the worker. The worker can:
+- Return a response from Cache Storage.
+- Forward the request to the network.
+- Combine cache and network.
+- Return an offline fallback.
+- Apply caching strategies by resource type.
 
-Vì vậy, response nhận được từ fetch() không nhất thiết vừa được lấy trực tiếp từ server. Khi debug, kiểm tra Application → Service Workers, Cache Storage và Network để xác định nguồn response.
+Therefore, a response received from `fetch()` did not necessarily just come directly from the server. When debugging, check Application → Service Workers, Cache Storage, and Network to determine the response source.
 
-Service Worker không được bỏ qua các quy tắc bảo mật của browser. Nó vẫn chịu origin, CORS, CSP/security policy và giới hạn của Fetch.
+A Service Worker cannot bypass browser security rules. It remains subject to origin, CORS, CSP/security policies, and Fetch limits.
 
-## 27. Keepalive và request khi trang kết thúc
+## 27. `keepalive` and requests when a page exits
 
-Fetch có tùy chọn keepalive cho một số request nhỏ có thể tiếp tục khi document bắt đầu unload:
+Fetch has a `keepalive` option for small requests that can continue after a document begins unloading:
 
 ~~~js
 fetch("/api/telemetry", {
@@ -1051,59 +1051,59 @@ fetch("/api/telemetry", {
 });
 ~~~
 
-Keepalive có giới hạn kích thước và không bảo đảm request sẽ được giao trong mọi tình huống. Với telemetry nhỏ, navigator.sendBeacon() có thể phù hợp hơn. Không dùng keepalive để upload file lớn hoặc bảo đảm hoàn tất giao dịch.
+`keepalive` has size limits and does not guarantee delivery in every situation. For small telemetry, `navigator.sendBeacon()` may be more suitable. Do not use `keepalive` to upload large files or guarantee transaction completion.
 
-Không dựa vào beforeunload để lưu dữ liệu quan trọng duy nhất. Lưu draft trong quá trình thao tác và xác nhận kết quả quan trọng qua server.
+Do not rely on `beforeunload` as the sole mechanism to save critical data. Save drafts continuously during user interaction and confirm critical results via the server.
 
-## 28. Debug Fetch API bằng DevTools
+## 28. Debugging the Fetch API with DevTools
 
-Khi request không hoạt động:
+When a request does not work:
 
-1. Mở DevTools → Network.
-2. Lọc Fetch/XHR.
-3. Kiểm tra Request URL, method và status.
-4. Xem Request Headers, Payload và Response.
-5. Kiểm tra Initiator để biết code tạo request.
-6. Nếu cross-origin, tìm OPTIONS preflight và CORS response headers.
-7. Nếu không có request hoặc browser đánh dấu blocked, xem Console để tìm CSP, mixed content hoặc CORS.
-8. Kiểm tra redirect chain và URL cuối.
-9. Xem Timing và cache source khi response có vẻ cũ.
-10. Kiểm tra service worker interception và Cache Storage.
-11. Kiểm tra response body có đúng content type/schema không.
-12. Xác minh cookie/credentials trong tab Cookies mà không sao chép giá trị credential vào ticket.
+1. Open DevTools → Network.
+2. Filter by Fetch/XHR.
+3. Inspect the Request URL, method, and status.
+4. Check Request Headers, Payload, and Response.
+5. Check Initiator to find the code creating the request.
+6. If cross-origin, look for `OPTIONS` preflight and CORS response headers.
+7. If no request appears or the browser marks it blocked, check Console for CSP, mixed content, or CORS errors.
+8. Inspect the redirect chain and final URL.
+9. Check Timing and cache source when a response looks stale.
+10. Check service worker interception and Cache Storage.
+11. Verify the response body has the expected content type/schema.
+12. Verify cookies/credentials in the Cookies tab without copying credential values into tickets.
 
-### 28.1. Phân biệt các lỗi thường gặp
+### 28.1. Distinguishing common failures
 
-| Hiện tượng | Nơi kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| fetch reject, không có Response | Network/TLS, CORS, CSP, mixed content, AbortSignal. |
-| Response 401 | Session/token và authentication server. |
-| Response 403 | Authorization, CSRF hoặc policy server. |
-| Response 404 | URL, route và API deployment. |
-| Response 429 | Rate limit và Retry-After. |
-| Response 500 | Server logs bằng request ID, không log secret. |
-| json() reject | Body rỗng, HTML error hoặc JSON sai định dạng. |
-| Response cũ | HTTP cache, Cache Storage và Service Worker. |
+| `fetch` rejects with no `Response` | Network/TLS, CORS, CSP, mixed content, `AbortSignal`. |
+| `401` response | Session/token and authentication server. |
+| `403` response | Authorization, CSRF, or server policy. |
+| `404` response | URL, route, and API deployment. |
+| `429` response | Rate limit and `Retry-After`. |
+| `500` response | Server logs via request ID, without logging secrets. |
+| `json()` rejects | Empty body, HTML error, or malformed JSON. |
+| Stale response | HTTP cache, Cache Storage, and Service Worker. |
 
-curl có thể giúp kiểm tra server và redirect nhưng không áp dụng đầy đủ browser CORS, CSP, cookie và mixed content policy. Dùng browser thật để xác minh hành vi client.
+`curl` can help inspect the server and redirects, but does not enforce the full browser CORS, CSP, cookie, and mixed content policies. Use a real browser to verify client behavior.
 
-## 29. Ví dụ API client có kiểm soát
+## 29. Example of a controlled API client
 
-Ví dụ sau giới hạn API về một HTTPS origin đã cấu hình, đặt Accept mặc định, cho phép caller hủy request và xử lý 204/HTTP error:
+The following example restricts the API to a configured HTTPS origin, sets a default `Accept` header, allows callers to abort requests, and handles 204/HTTP errors:
 
 ~~~js
 function createApiClient(baseUrl) {
   const base = new URL(baseUrl);
 
   if (base.protocol !== "https:") {
-    throw new TypeError("API phải dùng HTTPS");
+    throw new TypeError("API must use HTTPS");
   }
 
   return async function apiFetch(path, options = {}) {
     const url = new URL(path, base);
 
     if (url.origin !== base.origin) {
-      throw new TypeError("API URL vượt khỏi origin đã cấu hình");
+      throw new TypeError("API URL exceeds configured origin");
     }
 
     const headers = new Headers(options.headers);
@@ -1119,7 +1119,7 @@ function createApiClient(baseUrl) {
     });
 
     if (!response.ok) {
-      throw new Error("API trả HTTP " + response.status);
+      throw new Error("API returned HTTP " + response.status);
     }
 
     if (response.status === 204) {
@@ -1128,7 +1128,7 @@ function createApiClient(baseUrl) {
 
     const contentType = response.headers.get("content-type") || "";
     if (!contentType.toLowerCase().includes("application/json")) {
-      throw new TypeError("API không trả JSON");
+      throw new TypeError("API did not return JSON");
     }
 
     return response.json();
@@ -1138,75 +1138,75 @@ function createApiClient(baseUrl) {
 const apiFetch = createApiClient("https://api.example.test");
 ~~~
 
-Ví dụ này là điểm khởi đầu, không phải thư viện hoàn chỉnh. Nếu API ở same-origin app thay vì host riêng, dùng base URL tương ứng. Nếu API cross-origin và cần cookie, thiết kế CORS/credentials tường minh; không ép same-origin như ví dụ. Nếu cần retry, timeout, schema validation hoặc idempotency, bổ sung theo contract của endpoint.
+This example is a starting point, not a complete library. If the API is on the same origin as the app rather than a separate host, use the corresponding base URL. If the API is cross-origin and needs cookies, design CORS/credentials explicitly rather than forcing `same-origin` as in the example. If retries, timeouts, schema validation, or idempotency are needed, add them per the endpoint contract.
 
-## 30. Checklist review Fetch API
+## 30. Fetch API review checklist
 
-- [ ] Kiểm tra response.ok/status; không giả định 4xx/5xx làm fetch reject.
-- [ ] Phân biệt network/CORS/CSP/mixed-content failure với HTTP error.
-- [ ] Dùng URL/URLSearchParams thay vì nối query string thủ công.
-- [ ] Allowlist API origin và chỉ gửi credential tới host tin cậy.
-- [ ] Không gửi body với GET/HEAD.
-- [ ] Đặt Content-Type phù hợp với body JSON/form.
-- [ ] Không tự đặt multipart Content-Type cho FormData.
-- [ ] Kiểm tra file upload ở server; không tin MIME/filename từ client.
-- [ ] Kiểm tra content type trước khi parse response JSON.
-- [ ] Xử lý 204 No Content mà không gọi json().
-- [ ] Không tiêu thụ response/request body nhiều lần.
-- [ ] Clone response chỉ khi cần và cân nhắc bộ nhớ với body lớn.
-- [ ] Dùng stream cho payload lớn và cancel khi không cần.
-- [ ] Quản lý Blob URL và revoke khi dùng xong.
-- [ ] Chọn credentials mode phù hợp; hiểu cookie policy vẫn áp dụng.
-- [ ] Không cố đọc Set-Cookie từ JavaScript.
-- [ ] Cấu hình CORS chính xác, nhất là credentials và Vary: Origin.
-- [ ] Không dùng no-cors để né CORS hoặc mixed content.
-- [ ] Không coi preflight/CORS là CSRF defense.
-- [ ] Dùng CSP connect-src allowlist endpoint cần thiết.
-- [ ] Không cho user input tùy ý chọn URL nhận token/dữ liệu.
-- [ ] Kiểm tra redirect và không cho downgrade HTTPS xuống HTTP.
-- [ ] Chọn cache mode phù hợp và đặt Cache-Control phía server.
-- [ ] Không cache response nhạy cảm ngoài nhu cầu có kiểm soát.
-- [ ] Dùng AbortController cho cancel/timeout và phân biệt AbortError.
-- [ ] Retry có giới hạn; không retry POST không idempotent nếu thiếu cơ chế server.
-- [ ] Tôn trọng Retry-After và dùng backoff/jitter khi phù hợp.
-- [ ] Bảo vệ endpoint cookie-authenticated khỏi CSRF.
-- [ ] Không log token, cookie, PII hoặc response body nhạy cảm.
-- [ ] Kiểm tra service worker và DevTools khi response đến từ cache.
-- [ ] Xác minh API authorization ở server cho mọi request.
+- [ ] Check `response.ok`/`status`; do not assume 4xx/5xx makes `fetch` reject.
+- [ ] Distinguish network/CORS/CSP/mixed-content failures from HTTP errors.
+- [ ] Use `URL`/`URLSearchParams` instead of manual query string concatenation.
+- [ ] Allowlist API origins and only send credentials to trusted hosts.
+- [ ] Do not send bodies with `GET`/`HEAD`.
+- [ ] Set appropriate `Content-Type` for JSON/form bodies.
+- [ ] Do not manually set multipart `Content-Type` for `FormData`.
+- [ ] Validate uploaded files on the server; do not trust client MIME/filenames.
+- [ ] Check content type before parsing response JSON.
+- [ ] Handle `204 No Content` without calling `json()`.
+- [ ] Do not consume response/request bodies multiple times.
+- [ ] Clone responses only when necessary and consider memory for large bodies.
+- [ ] Use streams for large payloads and cancel when no longer needed.
+- [ ] Manage Blob URLs and revoke them when finished.
+- [ ] Choose an appropriate `credentials` mode; understand cookie policies still apply.
+- [ ] Do not try to read `Set-Cookie` from JavaScript.
+- [ ] Configure CORS accurately, especially credentials and `Vary: Origin`.
+- [ ] Do not use `no-cors` to bypass CORS or mixed content.
+- [ ] Do not treat preflight/CORS as a CSRF defense.
+- [ ] Use CSP `connect-src` to allowlist necessary endpoints.
+- [ ] Do not let user input arbitrarily choose URLs receiving tokens/data.
+- [ ] Check redirects and disallow HTTPS-to-HTTP downgrades.
+- [ ] Choose an appropriate `cache` mode and set `Cache-Control` server-side.
+- [ ] Do not cache sensitive responses beyond controlled requirements.
+- [ ] Use `AbortController` for cancel/timeout and distinguish `AbortError`.
+- [ ] Use bounded retries; do not retry non-idempotent `POST` without server mechanisms.
+- [ ] Respect `Retry-After` and use backoff/jitter where appropriate.
+- [ ] Protect cookie-authenticated endpoints against CSRF.
+- [ ] Do not log tokens, cookies, PII, or sensitive response bodies.
+- [ ] Check service workers and DevTools when responses come from cache.
+- [ ] Verify API authorization on the server for every request.
 
-## 31. Những ngộ nhận thường gặp
+## 31. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “HTTP 404 làm fetch reject.” | **Sai** | Fetch thường resolve với Response; kiểm tra ok/status. |
-| “response.json() không bao giờ lỗi nếu server trả 200.” | **Sai** | Body có thể rỗng, sai JSON hoặc là HTML. |
-| “Fetch tự đặt Content-Type application/json.” | **Sai** | Với JSON string, ứng dụng cần đặt Content-Type phù hợp. |
-| “FormData phải tự đặt multipart/form-data.” | **Sai** | Browser cần tự thêm boundary vào Content-Type. |
-| “Response body có thể đọc nhiều lần.” | **Sai** | Body stream chỉ tiêu thụ một lần; clone trước nếu cần hai nhánh. |
-| “no-cors cho phép đọc API cross-origin.” | **Sai** | Response thường opaque và không đọc được. |
-| “CORS ngăn mọi CSRF request.” | **Sai** | CORS chủ yếu kiểm soát đọc response; request đơn giản vẫn có thể được gửi. |
-| “credentials: include bảo đảm cookie được gửi.” | **Sai** | SameSite, Secure, domain, partitioning và third-party policy vẫn áp dụng. |
-| “JavaScript có thể đọc Set-Cookie.” | **Sai** | Set-Cookie là forbidden response header. |
-| “Fetch có timeout mặc định.” | **Sai** | Dùng AbortController hoặc AbortSignal.timeout khi hỗ trợ. |
-| “Abort nghĩa là server chưa thực hiện operation.” | **Sai** | Server có thể đã nhận và xử lý request trước khi client hủy. |
-| “Có thể retry mọi POST khi network lỗi.” | **Sai** | Operation có thể đã được xử lý; cần idempotency key hoặc trạng thái giao dịch. |
-| “redirect: manual cho phép đọc Location cross-origin.” | **Sai** | Browser có thể trả opaqueredirect và ẩn thông tin redirect. |
-| “no-cache có nghĩa không lưu response.” | **Sai** | no-cache yêu cầu revalidation; no-store mới yêu cầu không lưu HTTP cache. |
-| “HTTPS bảo đảm response không xem được trong DevTools.” | **Sai** | TLS bảo vệ đường truyền, browser vẫn phải giải mã response. |
-| “CSP connect-src thay CORS.” | **Sai** | CSP giới hạn đích kết nối; CORS kiểm soát chia sẻ response cross-origin. |
-| “Service Worker cache là HTTP cache.” | **Sai** | Cache Storage và HTTP cache là các cơ chế khác nhau. |
-| “Client-side validation là authorization.” | **Sai** | Server phải xác minh session, quyền và tài nguyên. |
+| "HTTP 404 makes `fetch` reject." | **False** | Fetch usually resolves with a `Response`; check `ok`/`status`. |
+| "`response.json()` never fails if the server returns 200." | **False** | The body can be empty, invalid JSON, or HTML. |
+| "Fetch automatically sets `Content-Type: application/json`." | **False** | For JSON strings, the application must set the appropriate `Content-Type`. |
+| "`FormData` requires setting `multipart/form-data` manually." | **False** | The browser must attach the generated boundary to `Content-Type`. |
+| "A response body can be read multiple times." | **False** | The body stream is consumed once; clone first if two branches are needed. |
+| "`no-cors` allows reading cross-origin APIs." | **False** | Responses are typically opaque and unreadable. |
+| "CORS prevents all CSRF requests." | **False** | CORS primarily controls reading responses; simple requests can still be sent. |
+| "`credentials: "include"` guarantees cookies are sent." | **False** | `SameSite`, `Secure`, domain, partitioning, and third-party policies still apply. |
+| "JavaScript can read `Set-Cookie`." | **False** | `Set-Cookie` is a forbidden response header. |
+| "Fetch has a default timeout." | **False** | Use `AbortController` or `AbortSignal.timeout` where supported. |
+| "Abort means the server has not executed the operation." | **False** | The server may have received and processed the request before the client aborted. |
+| "Any `POST` can be retried on network error." | **False** | The operation may already have been processed; use idempotency keys or transaction state checks. |
+| "`redirect: "manual"` allows reading cross-origin `Location`." | **False** | The browser may return `opaqueredirect` and hide redirect details. |
+| "`no-cache` means do not store the response." | **False** | `no-cache` requires revalidation; `no-store` is what disables HTTP cache storage. |
+| "HTTPS ensures responses cannot be viewed in DevTools." | **False** | TLS protects transit; the browser still decrypts the response. |
+| "CSP `connect-src` replaces CORS." | **False** | CSP restricts connection targets; CORS controls cross-origin response sharing. |
+| "Service Worker cache is the HTTP cache." | **False** | Cache Storage and HTTP cache are separate mechanisms. |
+| "Client-side validation is authorization." | **False** | The server must verify session, permissions, and resources. |
 
-## 32. Tổng kết
+## 32. Summary
 
-Fetch API cung cấp một mô hình Promise thống nhất để tạo request và xử lý response. Điểm quan trọng nhất khi dùng API là phân biệt lỗi network với HTTP status, kiểm tra response trước khi parse, quản lý body stream đúng vòng đời và cấu hình method/headers/credentials theo nhu cầu thực tế.
+The Fetch API provides a unified Promise model for constructing requests and handling responses. The most important practices when using the API are distinguishing network errors from HTTP statuses, checking responses before parsing, managing body stream lifecycles properly, and configuring methods/headers/credentials to match actual needs.
 
-Fetch hoạt động bên trong các ranh giới bảo mật của browser. CORS không thay authorization hoặc CSRF defense; no-cors không phải cách đọc response cross-origin; HTTPS và CSP không thay nhau; Abort không chứng minh server chưa thực hiện side effect. Backend phải xác thực, phân quyền, validate dữ liệu và bảo vệ các thao tác thay đổi trạng thái.
+Fetch operates within the browser's security boundaries. CORS does not replace authorization or CSRF defense; `no-cors` is not a way to read cross-origin responses; HTTPS and CSP do not replace each other; and Abort does not prove the server has not executed side effects. The backend must authenticate, authorize, validate data, and protect state-changing operations.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Xử lý response có chủ đích:** kiểm tra status, content type, body và lỗi parse; nhớ 4xx/5xx thường vẫn resolve Promise.
-2. **Tôn trọng browser security model:** cấu hình credentials, CORS, CSP, redirect, cache và HTTPS đúng; không dùng no-cors hoặc fallback HTTP để né policy.
-3. **Bảo vệ operation ở server:** kiểm tra CSRF, authorization và idempotency; hủy request không đồng nghĩa hủy side effect đã xảy ra.
+1. **Handle responses intentionally:** check status, content type, body, and parse errors; remember 4xx/5xx usually still resolves the Promise.
+2. **Respect the browser security model:** configure credentials, CORS, CSP, redirects, caching, and HTTPS properly; do not use `no-cors` or HTTP fallbacks to evade policy.
+3. **Protect operations on the server:** enforce CSRF, authorization, and idempotency; cancelling a request does not roll back side effects that have already occurred.
 
-Khi review một Fetch call, hãy hỏi: **request đang tới origin nào, method/body/header có đúng contract, browser có gửi cookie hoặc token không, CORS/CSP/mixed content có cho phép, response status và content type là gì, body đã bị đọc chưa, redirect/cache có làm thay đổi kết quả, và server có xác minh quyền cũng như chống request lặp không?** Trả lời những câu hỏi này giúp xây dựng API client rõ ràng, dễ debug và an toàn trong browser.
+When reviewing a Fetch call, ask: **which origin is the request going to, do method/body/headers match the contract, does the browser send cookies or tokens, do CORS/CSP/mixed content allow it, what are the response status and content type, has the body already been read, can redirects/caching alter the result, and does the server verify permissions as well as prevent duplicate requests?** Answering these questions helps build clear, debuggable, and secure API clients in the browser.

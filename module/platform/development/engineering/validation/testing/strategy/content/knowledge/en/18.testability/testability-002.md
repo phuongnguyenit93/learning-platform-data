@@ -1,90 +1,90 @@
-# Thiết kế điểm giao tiếp giúp kiểm tra hành vi độc lập
+# Designing Seams for Independent Behavior Testing
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, khả năng kiểm thử (testability) cần được xem là một thuộc tính của thiết kế phần mềm. Một thành phần dễ kiểm thử khi nhóm có thể kích hoạt hành vi cần đánh giá, kiểm soát các điều kiện đầu vào và phụ thuộc, quan sát kết quả, rồi lặp lại phép kiểm tra mà không phải dựng toàn bộ hệ thống hoặc dựa vào môi trường bên ngoài khó kiểm soát.
+Within the `VALIDATION_TESTING_STRATEGY` testing strategy, testability must be treated as a property of software design. A component is easy to test when the team can trigger the behavior to be evaluated, control input conditions and dependencies, observe outcomes, and repeat the check without spinning up the entire system or relying on an uncontrollable external environment.
 
-Một cách thiết kế hữu ích là tạo **điểm giao tiếp (seam)** tại ranh giới giữa logic cần kiểm tra và những yếu tố bên ngoài như cơ sở dữ liệu, mạng, đồng hồ hệ thống, bộ sinh mã định danh, hàng đợi hoặc dịch vụ của nhà cung cấp. Điểm giao tiếp cho phép thay thế hoặc cấu hình cách một phụ thuộc hoạt động trong một phép kiểm thử. Khi ranh giới được thiết kế rõ, nhóm có thể kiểm tra hành vi của thành phần một cách độc lập, đồng thời vẫn có thể kiểm tra adapter và toàn bộ tích hợp ở những lớp phù hợp.
+A useful design technique is creating a **seam** at the boundary between the logic under test and external factors such as databases, networks, the system clock, ID generators, queues, or provider services. A seam allows replacing or configuring how a dependency behaves during a test. When boundaries are cleanly designed, the team can test a component's behavior independently while still testing adapters and full integrations at the appropriate layers.
 
-Mục tiêu không phải là tạo interface cho mọi lớp hoặc mock mọi phụ thuộc. Mục tiêu là làm cho hành vi quan trọng có thể kiểm tra được với chi phí hợp lý, kết quả đáng tin cậy và cấu trúc đủ gần với cách phần mềm thực sự vận hành.
+The goal is not to create interfaces for every class or mock every dependency. The goal is to make important behavior testable at a reasonable cost, with reliable results and a structure close enough to how the software actually operates.
 
-## 1. Testability và điểm giao tiếp (seam) là gì?
+## 1. What Are Testability and a Seam?
 
-**Testability** là mức độ dễ dàng mà một thành phần hoặc hệ thống có thể được kiểm tra để xác định nó có đáp ứng hành vi mong đợi hay không. Khả năng này phụ thuộc vào cách thiết kế đầu vào, đầu ra, trạng thái, phụ thuộc, cấu hình và tín hiệu quan sát.
+**Testability** is how easily a component or system can be tested to determine whether it meets expected behavior. This capability depends on how inputs, outputs, state, dependencies, configuration, and observable signals are designed.
 
-**Seam** là một vị trí trong thiết kế nơi nhóm có thể thay đổi cách một phần của chương trình được kết nối hoặc được thực thi mà không phải sửa chính logic đang muốn kiểm tra. Trong kiểm thử, seam thường được dùng để đưa một implementation thay thế vào thay cho phụ thuộc thật.
+**A seam** is a place in the design where the team can alter how a part of the program is wired or executed without modifying the logic being tested itself. In testing, seams are often used to supply an alternate implementation in place of a real dependency.
 
-Ví dụ, một dịch vụ đặt hàng cần kiểm tra thanh toán qua nhà cung cấp bên ngoài. Nếu `OrderService` tự tạo HTTP client, tự đọc URL từ biến môi trường và gọi thẳng nhà cung cấp, test đơn vị khó kiểm soát phản hồi, timeout và lỗi mạng. Nếu dịch vụ phụ thuộc vào một cổng `PaymentGateway` được truyền từ bên ngoài, test có thể cung cấp fake hoặc stub để mô phỏng thanh toán thành công, bị từ chối hoặc timeout.
+For example, an order service needs to verify payments through an external provider. If `OrderService` constructs its own HTTP client, reads URLs directly from environment variables, and calls the provider directly, unit tests struggle to control responses, timeouts, and network errors. If the service depends on a `PaymentGateway` port passed in from outside, tests can supply a fake or stub to simulate payment approval, decline, or timeout.
 
 ```text
-Không có seam rõ ràng:
+Without a clear seam:
 
-OrderService -----> HTTP client tự tạo -----> Payment Provider
+OrderService -----> Self-created HTTP client -----> Payment Provider
      |
-     +---- test khó kiểm soát mạng, cấu hình và phản hồi
+     +---- tests struggle to control network, config, and responses
 
-Có seam rõ ràng:
+With a clear seam:
 
-                 +--> PaymentGateway thật --> Payment Provider
+                 +--> Real PaymentGateway --> Payment Provider
 OrderService ---|
                  +--> FakePaymentGateway --> Test
 ```
 
-Điểm giao tiếp có thể là interface, function parameter, constructor injection, callback, adapter, port, cấu hình hoặc một ranh giới dữ liệu. Không phải seam nào cũng cần interface; điều quan trọng là phụ thuộc có thể được thay thế hoặc điều khiển tại một vị trí có chủ đích.
+A seam can be an interface, function parameter, constructor injection, callback, adapter, port, configuration, or a data boundary. Not every seam requires an interface; what matters is that the dependency can be replaced or controlled at an intentional location.
 
-## 2. Vì sao cần thiết kế để kiểm tra hành vi độc lập?
+## 2. Why Design for Independent Behavior Testing?
 
-Khi logic nghiệp vụ gắn chặt với hạ tầng, một phép kiểm thử nhỏ có thể cần khởi động cơ sở dữ liệu, mở kết nối mạng, tạo tài khoản bên ngoài hoặc chờ thời gian thực. Điều này làm test chậm, dễ lỗi và khó xác định nguyên nhân khi thất bại.
+When business logic is tightly coupled to infrastructure, a small test might require starting a database, opening network connections, creating external accounts, or waiting in real time. This makes tests slow, brittle, and difficult to diagnose when they fail.
 
-Thiết kế điểm giao tiếp rõ giúp:
+Designing clear seams helps:
 
-- **Cô lập hành vi:** kiểm tra quy tắc nghiệp vụ mà không phụ thuộc vào trạng thái của hệ thống bên ngoài.
-- **Kiểm soát điều kiện:** chủ động cung cấp dữ liệu, thời gian, lỗi, phản hồi và thứ tự sự kiện.
-- **Tái lập kết quả:** chạy lại cùng một test với cùng điều kiện và nhận kết quả ổn định.
-- **Chẩn đoán dễ hơn:** xác định lỗi nằm trong logic, adapter hay môi trường tích hợp.
-- **Phản hồi sớm:** chạy test nhỏ thường xuyên trong quá trình phát triển.
-- **Giảm chi phí môi trường:** không phải dựng toàn bộ hạ tầng cho mọi trường hợp kiểm tra.
-- **Hỗ trợ thay đổi:** thay implementation của phụ thuộc mà không phải viết lại logic nghiệp vụ.
+- **Isolate behavior:** test business rules without depending on the state of external systems.
+- **Control conditions:** proactively supply data, time, errors, responses, and event ordering.
+- **Reproduce results:** rerun the same test with the same conditions and get consistent outcomes.
+- **Diagnose faster:** determine whether a bug lies in the logic, adapter, or integration environment.
+- **Get early feedback:** run small tests frequently during development.
+- **Reduce environment costs:** avoid spinning up full infrastructure for every test case.
+- **Support change:** swap dependency implementations without rewriting business logic.
 
-Khả năng kiểm thử cũng tạo ra lợi ích thiết kế rộng hơn. Một thành phần có đầu vào, đầu ra và trách nhiệm rõ thường dễ hiểu, dễ bảo trì và dễ thay thế. Tuy nhiên, việc thêm quá nhiều lớp trừu tượng cũng có chi phí. Ranh giới nên phản ánh một phụ thuộc hoặc biến động thực sự, không chỉ được tạo ra để làm cho test trông linh hoạt.
+Testability also yields broader design benefits. A component with clear inputs, outputs, and responsibilities is easier to understand, maintain, and replace. However, adding too many layers of abstraction has a cost. A boundary should reflect a real dependency or point of variation, not merely exist to make tests look flexible.
 
-## 3. Nhận diện những phụ thuộc làm test khó kiểm soát
+## 3. Identifying Dependencies That Make Tests Hard to Control
 
-Trước khi thiết kế seam, hãy tìm các nguồn không xác định hoặc có tác dụng phụ trong thành phần.
+Before designing seams, look for sources of nondeterminism or side effects inside the component.
 
-### Phụ thuộc vào thời gian
+### Time Dependencies
 
-Các lệnh như `Instant.now()`, `LocalDate.now()` hoặc `System.currentTimeMillis()` làm kết quả phụ thuộc thời điểm chạy. Test có thể thất bại vào thời điểm khác, qua ngày mới hoặc tại múi giờ khác.
+Calls such as `Instant.now()`, `LocalDate.now()`, or `System.currentTimeMillis()` make results depend on when the test runs. Tests may fail at a different time, across midnight, or in another time zone.
 
-Ví dụ, quy tắc “đơn hàng hết hạn sau 15 phút” không nên phải chờ 15 phút trong test. Có thể truyền một `Clock` vào thành phần và dùng đồng hồ giả để kiểm tra trước, đúng và sau thời điểm hết hạn.
+For example, the rule "an order expires after 15 minutes" should not require waiting 15 minutes in a test. A `Clock` can be passed into the component and a fake clock used to test before, at, and after expiration.
 
-### Phụ thuộc vào ngẫu nhiên và mã định danh
+### Randomness and Identifier Dependencies
 
-UUID, số ngẫu nhiên, token hoặc giá trị sinh tự động có thể khiến kết quả khó dự đoán. Nếu test cần xác nhận mã được tạo và lưu đúng, hãy kiểm soát nguồn sinh mã hoặc chỉ kiểm tra các thuộc tính có ý nghĩa thay vì so sánh một giá trị ngẫu nhiên cố định.
+UUIDs, random numbers, tokens, or auto-generated values can make results unpredictable. If a test needs to verify that a generated ID is created and stored properly, control the generator source or assert meaningful properties rather than comparing against a hardcoded random value.
 
-### Phụ thuộc vào mạng và dịch vụ bên ngoài
+### Network and External Service Dependencies
 
-HTTP API, payment gateway, email, SMS, dịch vụ bản đồ hoặc hệ thống đối tác có thể chậm, giới hạn tốc độ, thay đổi dữ liệu hoặc không sẵn sàng. Logic nghiệp vụ không nên phải tự quản lý chi tiết giao thức của mọi nhà cung cấp.
+HTTP APIs, payment gateways, email, SMS, mapping services, or partner systems can be slow, rate-limited, change data, or become unavailable. Business logic should not manage protocol details for every provider.
 
-### Phụ thuộc vào lưu trữ và trạng thái dùng chung
+### Storage and Shared State Dependencies
 
-Database, filesystem, cache, object storage và message broker tạo ra trạng thái tồn tại ngoài vòng đời của một phép kiểm thử. Nếu test không thể chuẩn bị và dọn trạng thái rõ ràng, kết quả có thể phụ thuộc vào thứ tự chạy hoặc dữ liệu còn sót.
+Databases, filesystems, caches, object storage, and message brokers create state that persists beyond a single test's lifecycle. If tests cannot explicitly prepare and clean up state, results can depend on execution order or leftover data.
 
-### Phụ thuộc vào cấu hình và môi trường
+### Configuration and Environment Dependencies
 
-Biến môi trường, feature flag, locale, múi giờ, quyền hệ điều hành, đường dẫn tệp và cấu hình mạng có thể làm thay đổi hành vi. Cần xác định cấu hình nào là đầu vào của logic và cung cấp cách thiết lập có kiểm soát.
+Environment variables, feature flags, locales, time zones, OS permissions, file paths, and network settings can alter behavior. Identify which configuration acts as an input to logic and provide a controlled way to set it.
 
-### Phụ thuộc vào luồng xử lý và tác dụng phụ
+### Execution Flow and Side-Effect Dependencies
 
-Thread, executor, scheduler, callback và sự kiện bất đồng bộ khiến test khó biết khi nào công việc đã hoàn tất. Các thao tác gửi thông báo, ghi log bên ngoài, cập nhật nhiều hệ thống hoặc phát event cũng có thể tạo tác dụng phụ không mong muốn.
+Threads, executors, schedulers, callbacks, and asynchronous events make it hard for tests to know when work has completed. Operations that send notifications, write external logs, update multiple systems, or emit events can also produce unwanted side effects.
 
-Một cách rà soát hữu ích là hỏi: “Điều gì có thể khiến cùng một đầu vào cho kết quả khác nhau giữa hai lần chạy?” Những yếu tố đó thường là ứng viên cần được kiểm soát hoặc quan sát qua seam.
+A useful review question is: "What could cause the same input to yield different results across two runs?" Those factors are usually candidates to control or observe through a seam.
 
-## 4. Ưu tiên logic thuần và tách tác dụng phụ
+## 4. Favor Pure Logic and Separate Side Effects
 
-Một trong những cách đơn giản nhất để tăng testability là tách phần tính toán và quyết định khỏi phần giao tiếp với thế giới bên ngoài.
+One of the simplest ways to improve testability is separating calculation and decision-making from communication with the outside world.
 
-**Logic thuần (pure logic)** nhận đầu vào rõ ràng, tính kết quả và không thay đổi trạng thái bên ngoài. Với cùng đầu vào, nó trả cùng kết quả. Những hàm này thường dễ kiểm thử bằng test đơn vị vì không cần mock mạng, database hoặc đồng hồ.
+**Pure logic** takes explicit inputs, computes a result, and mutates no external state. Given the same inputs, it returns the same result. Such functions are easy to unit test because they do not need network, database, or clock mocks.
 
-Ví dụ, quy tắc tính giảm giá nên nhận tổng tiền, loại khách hàng và chính sách giảm giá rồi trả về kết quả. Việc đọc dữ liệu khách hàng từ database, lấy chính sách từ API và lưu đơn hàng nên nằm ở lớp điều phối hoặc adapter khác.
+For example, a discount calculation rule should take subtotal, customer tier, and discount policy, then return the result. Reading customer data from a database, fetching policies from an API, and saving the order should live in an orchestrator or separate adapter layer.
 
 ```java
 public record DiscountInput(
@@ -107,15 +107,15 @@ public final class DiscountCalculator {
 }
 ```
 
-Test cho `DiscountCalculator` có thể kiểm tra số tiền âm, chương trình khuyến mãi tắt, khách hàng thường và khách hàng premium mà không cần khởi động Spring, database hoặc HTTP server.
+Tests for `DiscountCalculator` can check negative amounts, disabled promotions, regular customers, and premium customers without starting Spring, a database, or an HTTP server.
 
-Tách tác dụng phụ không có nghĩa là loại bỏ chúng. Ứng dụng vẫn cần đọc và ghi dữ liệu, gọi dịch vụ, phát event và gửi thông báo. Điều quan trọng là đặt các tác dụng phụ ở ranh giới có thể nhận diện, để phần quyết định nghiệp vụ không bị trộn lẫn với chi tiết thực thi.
+Separating side effects does not mean eliminating them. Applications still need to read and write data, call services, emit events, and send notifications. What matters is placing side effects at identifiable boundaries so business decisions are not tangled with execution details.
 
-## 5. Dùng interface và dependency injection tại ranh giới phù hợp
+## 5. Use Interfaces and Dependency Injection at Appropriate Boundaries
 
-### Dependency inversion
+### Dependency Inversion
 
-Nguyên tắc đảo ngược phụ thuộc (Dependency Inversion Principle) khuyến khích logic cấp cao phụ thuộc vào abstraction ổn định thay vì phụ thuộc trực tiếp vào chi tiết hạ tầng. Ví dụ, `OrderService` phụ thuộc vào `PaymentGateway` thay vì phụ thuộc vào một lớp HTTP client cụ thể.
+The Dependency Inversion Principle encourages high-level logic to depend on stable abstractions rather than directly on infrastructure details. For example, `OrderService` depends on `PaymentGateway` instead of a concrete HTTP client class.
 
 ```java
 public interface PaymentGateway {
@@ -143,7 +143,7 @@ public final class OrderService {
 }
 ```
 
-Trong production, composition root hoặc dependency injection container cung cấp implementation thật. Trong test, test cung cấp implementation thay thế.
+In production, the composition root or dependency injection container supplies the real implementation. In tests, the test supplies an alternate implementation.
 
 ```java
 final class FakePaymentGateway implements PaymentGateway {
@@ -166,11 +166,11 @@ final class FakePaymentGateway implements PaymentGateway {
 }
 ```
 
-Test có thể truyền `FakePaymentGateway` với kết quả được xác định trước rồi xác nhận `OrderService` gửi đúng order ID và số tiền. Một fake có thể giữ trạng thái để test kiểm tra tương tác; một stub đơn giản có thể chỉ trả về kết quả định sẵn.
+A test can pass `FakePaymentGateway` with a predetermined outcome and verify `OrderService` sends the right order ID and amount. A fake can hold state for interaction inspection; a simple stub can merely return a preset result.
 
-### Constructor injection
+### Constructor Injection
 
-Constructor injection làm phụ thuộc hiển thị ngay khi tạo đối tượng. Nếu một service cần `Clock`, `PaymentGateway` và `OrderRepository`, các phụ thuộc đó được khai báo trong constructor. Test có thể cung cấp implementation phù hợp mà không cần sửa trạng thái toàn cục.
+Constructor injection makes dependencies visible immediately upon object creation. If a service needs `Clock`, `PaymentGateway`, and `OrderRepository`, those dependencies are declared in the constructor. Tests can supply suitable implementations without modifying global state.
 
 ```java
 public final class ExpiryPolicy {
@@ -197,47 +197,47 @@ assertFalse(policy.isExpired(
         Instant.parse("2026-11-16T08:00:01Z")));
 ```
 
-Dependency injection không nhất thiết phải dùng framework. Việc truyền dependency qua constructor hoặc tham số hàm thường đã đủ. Framework chỉ hữu ích khi ứng dụng có nhiều implementation, vòng đời hoặc cấu hình phức tạp.
+Dependency injection does not strictly require a framework. Passing dependencies via constructors or function parameters is often enough. Frameworks are useful mainly when an application has many implementations, lifecycles, or complex configuration.
 
-### Tránh service locator và phụ thuộc ẩn
+### Avoid Service Locators and Hidden Dependencies
 
-Nếu một service tự lấy dependency từ registry toàn cục hoặc gọi `ApplicationContext.getBean()` ở bất kỳ đâu, test khó biết nó cần gì và khó thay thế đúng ranh giới. Hãy ưu tiên khai báo dependency tường minh. Nếu phải dùng cơ chế tra cứu động, cần giới hạn nó ở composition root hoặc adapter có trách nhiệm rõ.
+If a service pulls dependencies from a global registry or calls `ApplicationContext.getBean()` anywhere, tests struggle to see what it needs and struggle to swap the right boundary. Prefer explicit dependency declarations. If dynamic lookup is necessary, restrict it to the composition root or an adapter with clear responsibilities.
 
-## 6. Chọn seam cho các phụ thuộc phổ biến
+## 6. Choosing Seams for Common Dependencies
 
-### Đồng hồ và lịch
+### Clocks and Calendars
 
-Truyền `Clock` hoặc một abstraction thời gian vào thành phần cần thời gian hiện tại. Dùng fixed clock để kiểm tra thời điểm cụ thể, hoặc clock có thể tiến lên để kiểm tra timeout và lịch chạy. Khi kiểm tra quy tắc ngày tháng, cần xác định timezone rõ ràng.
+Pass a `Clock` or time abstraction into components that need the current time. Use a fixed clock to test specific timestamps, or an advanceable clock to test timeouts and schedules. When testing date rules, specify the time zone explicitly.
 
-### Bộ sinh ID và số ngẫu nhiên
+### ID Generators and Randomness
 
-Đặt việc sinh ID sau một abstraction như `IdGenerator` nếu giá trị đó ảnh hưởng đến hành vi cần kiểm tra. Test có thể dùng generator trả lần lượt các giá trị xác định. Nếu ID chỉ là chi tiết không liên quan đến kết quả, có thể kiểm tra định dạng hoặc tính duy nhất thay vì cố định chính xác giá trị.
+Place ID generation behind an abstraction such as `IdGenerator` if the value affects the behavior under test. Tests can use a generator returning deterministic values in sequence. If the ID is an irrelevant detail, verify format or uniqueness instead of hardcoding exact values.
 
-### HTTP client và dịch vụ bên ngoài
+### HTTP Clients and External Services
 
-Đưa giao tiếp HTTP vào adapter riêng. Logic nghiệp vụ gọi một port như `PaymentGateway`; adapter chịu trách nhiệm URL, header, serialization, authentication, timeout và mapping lỗi. Test nghiệp vụ dùng fake; test adapter dùng HTTP stub server hoặc contract test; test tích hợp xác nhận cấu hình và kết nối với sandbox hoặc dịch vụ thật trong điều kiện được phép.
+Place HTTP communication in a dedicated adapter. Business logic calls a port such as `PaymentGateway`; the adapter handles URLs, headers, serialization, authentication, timeouts, and error mapping. Business tests use fakes; adapter tests use HTTP stub servers or contract tests; integration tests verify configuration and connectivity against a sandbox or real service under authorized conditions.
 
-### Database và repository
+### Databases and Repositories
 
-Đưa thao tác lưu trữ qua repository hoặc port phù hợp với miền nghiệp vụ. Test logic có thể dùng fake repository để kiểm tra quyết định. Tuy nhiên, fake không chứng minh SQL, transaction, constraint, index hoặc mapping ORM đúng. Những phần đó cần test với database thật hoặc loại database tương thích trong môi trường tích hợp.
+Route persistence operations through a repository or domain-aligned port. Logic tests can use a fake repository to verify decisions. However, fakes do not prove SQL, transactions, constraints, indexes, or ORM mappings are right. Those parts require tests against a real or compatible database in an integration environment.
 
-Không nên tạo interface cho mọi bảng hoặc mọi phương thức CRUD theo máy móc. Tạo abstraction khi nó thể hiện một ranh giới có ý nghĩa, giúp cô lập phụ thuộc hoặc bảo vệ logic khỏi chi tiết lưu trữ.
+Do not mechanically create interfaces for every table or every CRUD method. Create an abstraction when it represents a meaningful boundary, isolates a dependency, or shields logic from storage details.
 
-### Filesystem và object storage
+### Filesystem and Object Storage
 
-Đưa thao tác đọc/ghi tệp qua một adapter hoặc truyền đường dẫn/thư mục tạm vào test. Dùng temporary directory để tránh phụ thuộc vào dữ liệu trên máy phát triển. Test cần dọn tài nguyên và kiểm tra lỗi quyền, thiếu tệp, dung lượng hoặc đường dẫn không hợp lệ khi các trường hợp đó nằm trong phạm vi.
+Route file read/write operations through an adapter or pass temporary paths/directories in tests. Use temporary directories to avoid depending on developer machine data. Tests must clean up resources and check permission errors, missing files, capacity limits, or invalid paths when those cases are in scope.
 
-### Message broker và sự kiện
+### Message Brokers and Events
 
-Tách logic tạo event khỏi việc publish thực tế. Test nghiệp vụ có thể xác nhận event được yêu cầu với dữ liệu đúng; test adapter xác nhận serialization, topic và metadata; test tích hợp với broker xác nhận routing, ack, retry, redelivery và DLQ. Với luồng cần bảo đảm ghi dữ liệu và phát event nhất quán, cần kiểm tra cơ chế như transactional outbox thay vì chỉ mock publisher.
+Separate event creation logic from actual publishing. Business tests can verify the event was requested with the right data; adapter tests verify serialization, topic, and metadata; integration tests with a broker verify routing, acks, retries, redelivery, and DLQs. For flows requiring consistent data writes and event emission, test mechanisms such as transactional outbox rather than merely mocking the publisher.
 
-### Cấu hình và feature flag
+### Configuration and Feature Flags
 
-Đọc cấu hình tại ranh giới khởi tạo rồi truyền giá trị đã kiểm tra vào service. Test có thể tạo cấu hình cụ thể mà không phải thay biến môi trường toàn cục. Với feature flag, cần kiểm tra cả nhánh bật và tắt, giá trị mặc định, lỗi khi không truy cập được dịch vụ flag và cách cấu hình được đồng bộ giữa môi trường.
+Read configuration at initialization boundaries and pass validated values into services. Tests can construct specific configurations without mutating global environment variables. For feature flags, test both enabled and disabled branches, default values, behavior when the flag service is unreachable, and how configuration syncs across environments.
 
-## 7. Ports and Adapters và ranh giới kiến trúc
+## 7. Ports and Adapters and Architectural Boundaries
 
-Kiến trúc Ports and Adapters (còn gọi là Hexagonal Architecture) tổ chức ứng dụng quanh logic nghiệp vụ và các cổng giao tiếp (ports). Adapter kết nối cổng đó với công nghệ cụ thể như REST, database, message broker hoặc dịch vụ ngoài.
+The Ports and Adapters architecture (also known as Hexagonal Architecture) organizes an application around business logic and communication interfaces (ports). Adapters connect those ports to concrete technologies such as REST, databases, message brokers, or external services.
 
 ```text
              REST Controller
@@ -257,97 +257,97 @@ Kiến trúc Ports and Adapters (còn gọi là Hexagonal Architecture) tổ ch�
           Database   Payment Provider
 ```
 
-Lợi ích với kiểm thử:
+Benefits for testing:
 
-- Logic ứng dụng có thể được gọi trực tiếp mà không cần khởi động giao diện hoặc web server.
-- Port thể hiện những khả năng bên ngoài mà logic cần, không ràng buộc vào thư viện cụ thể.
-- Adapter có thể được kiểm tra riêng về mapping, giao thức và cấu hình.
-- Test có thể thay adapter bằng fake tại ranh giới thích hợp.
-- Việc thay công nghệ lưu trữ hoặc nhà cung cấp có thể ít ảnh hưởng đến logic nghiệp vụ hơn.
+- Application logic can be invoked directly without starting a UI or web server.
+- Ports express the external capabilities logic needs without binding to specific libraries.
+- Adapters can be tested separately for mapping, protocol, and configuration.
+- Tests can replace adapters with fakes at appropriate boundaries.
+- Changing storage technology or providers can have less impact on business logic.
 
-Không cần tái cấu trúc toàn bộ hệ thống thành Hexagonal Architecture để có testability. Có thể bắt đầu bằng cách tách một phụ thuộc khó kiểm soát hoặc một luồng nghiệp vụ có rủi ro cao, sau đó mở rộng khi có nhu cầu thực tế.
+It is not necessary to refactor the entire system into Hexagonal Architecture to achieve testability. You can start by isolating one hard-to-control dependency or high-risk business flow, then expand as real needs arise.
 
-## 8. Chọn test double đúng mục đích
+## 8. Choosing the Right Test Double for the Goal
 
-Test double là đối tượng thay thế một phụ thuộc trong kiểm thử. Các dạng thường gặp gồm:
+A test double is an object that replaces a dependency in a test. Common types include:
 
-- **Dummy:** đối tượng được truyền vào nhưng không thực sự được sử dụng.
-- **Stub:** trả về dữ liệu hoặc kết quả đã định trước.
-- **Fake:** implementation đơn giản nhưng có hành vi hoạt động, ví dụ repository lưu dữ liệu trong bộ nhớ.
-- **Spy:** ghi nhận cách đối tượng được gọi để test có thể kiểm tra tương tác cần thiết.
-- **Mock:** đối tượng được cấu hình kỳ vọng về lời gọi và có thể làm test thất bại nếu tương tác không như dự kiến.
+- **Dummy:** an object passed in but never actually used.
+- **Stub:** returns predetermined data or results.
+- **Fake:** a lightweight working implementation, such as an in-memory repository.
+- **Spy:** records how an object was called so tests can inspect necessary interactions.
+- **Mock:** an object configured with call expectations that can fail the test if interactions do not match.
 
-Tên gọi và cách phân loại có thể khác giữa thư viện. Điều quan trọng là hiểu test double đang thay thế điều gì và giới hạn bằng chứng của nó.
+Naming and classification may vary across libraries. What matters is understanding what the test double replaces and the limits of its evidence.
 
-### Khi nào nên dùng stub hoặc fake?
+### When to Use a Stub or Fake
 
-Dùng stub khi test cần một phản hồi xác định, chẳng hạn gateway trả về thanh toán bị từ chối. Dùng fake khi cần hành vi đơn giản có trạng thái, chẳng hạn repository trong bộ nhớ lưu đơn và truy vấn lại. Fake phù hợp cho test logic nhưng không thay thế test database thật.
+Use a stub when a test needs a deterministic response, such as a gateway returning payment declined. Use a fake when stateful lightweight behavior is needed, such as an in-memory repository saving an order and querying it back. Fakes fit logic tests well, though they do not replace real database tests.
 
-### Khi nào nên dùng mock hoặc spy?
+### When to Use a Mock or Spy
 
-Dùng mock khi tương tác là một phần của hợp đồng quan trọng, ví dụ không được gửi thông báo khi giao dịch chưa commit. Dùng spy khi cần quan sát số lần hoặc tham số gọi mà không thay toàn bộ hành vi.
+Use a mock when the interaction is part of a critical contract, such as never sending a notification before a transaction commits. Use a spy when you need to observe call counts or arguments without replacing the full behavior.
 
-Không nên kiểm tra mọi lời gọi nội bộ. Nếu test khẳng định chính xác thứ tự các phương thức riêng tư hoặc số lần gọi một helper không thuộc hợp đồng, thay đổi cấu trúc code có thể làm test hỏng dù hành vi người dùng không đổi. Ưu tiên kiểm tra kết quả quan sát được và tương tác có ý nghĩa ở ranh giới.
+Avoid verifying every internal call. If a test asserts exact ordering of private methods or call counts on non-contract helpers, code refactoring can break tests even when user behavior has not changed. Prioritize checking observable outcomes and meaningful boundary interactions.
 
-### Tránh mock quá mức
+### Avoid Over-Mocking
 
-Mock mọi lớp có thể làm test phản ánh cách code được viết hơn là hành vi cần bảo đảm. Các mock có thể mô phỏng một hệ thống không tồn tại hoặc che giấu lỗi mapping giữa các thành phần. Với ranh giới quan trọng, bổ sung contract test hoặc integration test sử dụng implementation thật.
+Mocking every class can make tests reflect how code is written rather than the behavior to guarantee. Mocks can simulate a nonexistent system or hide mapping errors between components. For critical boundaries, add contract tests or integration tests using real implementations.
 
-Một quy tắc thực tế: thay thế phụ thuộc không thuộc mục tiêu của test; giữ thật phần đang muốn kiểm chứng; và dùng test tích hợp để xác nhận những điểm mà fake không thể chứng minh.
+A practical rule: replace dependencies outside the test's target; keep the part being verified real; and use integration tests to confirm what fakes cannot prove.
 
-## 9. Làm cho trạng thái và bất đồng bộ có thể kiểm soát
+## 9. Making State and Asynchrony Controllable
 
-### Trạng thái có thể thiết lập và quan sát
+### Settable and Observable State
 
-Test cần biết trạng thái ban đầu và có cách xác nhận trạng thái cuối. Hãy cung cấp API hoặc fixture phù hợp để tạo dữ liệu, truy vấn kết quả và dọn trạng thái. Tránh để test phụ thuộc vào dữ liệu tồn tại từ lần chạy trước.
+Tests need to know the initial state and have a way to verify the final state. Provide suitable APIs or fixtures to create data, query outcomes, and clean up state. Avoid letting tests depend on data left over from previous runs.
 
-Với workflow nhiều bước, có thể biểu diễn trạng thái bằng enum hoặc state machine rõ ràng, thay vì nhiều boolean khó kết hợp. Điều này giúp test từng chuyển trạng thái hợp lệ và không hợp lệ.
+For multi-step workflows, represent state using explicit enums or a state machine rather than multiple hard-to-combine booleans. This helps test each valid and invalid state transition.
 
-### Bất đồng bộ và thời gian chờ
+### Asynchrony and Waiting
 
-Không nên dùng `Thread.sleep()` dài để chờ một công việc hoàn tất nếu có thể chờ theo điều kiện hoặc đồng bộ hóa rõ ràng. Test nên có cách quan sát completion, ví dụ future, latch, callback, event test hook hoặc polling có timeout hợp lý.
+Do not use long `Thread.sleep()` calls to wait for work to finish if you can wait on an explicit condition or synchronization primitive. Tests should have a way to observe completion, such as futures, latches, callbacks, event test hooks, or polling with a reasonable timeout.
 
-Với scheduler và retry, truyền clock hoặc scheduler có thể điều khiển để test không phải chờ thời gian thực. Nếu ứng dụng dùng message broker, có thể chờ đến khi consumer xử lý xong theo điều kiện xác định và luôn có timeout để tránh test treo.
+For schedulers and retries, pass a controllable clock or scheduler so tests do not wait in real time. If the application uses a message broker, wait until the consumer finishes processing per a deterministic condition, and always include a timeout to avoid hanging tests.
 
-### Tác dụng phụ có thể quan sát
+### Observable Side Effects
 
-Nếu một thao tác cần phát event, gửi thông báo hoặc ghi audit, cần xác định điều gì thuộc hợp đồng. Có thể kiểm tra event được phát với dữ liệu phù hợp, nhưng không nên buộc test nghiệp vụ phụ thuộc vào chi tiết triển khai không liên quan. Với các tác dụng phụ quan trọng, kiểm tra cả việc không phát khi điều kiện không thỏa mãn.
+If an operation must emit events, send notifications, or record audits, define what belongs to the contract. You can verify the event is emitted with proper data, without coupling business tests to unrelated implementation details. For critical side effects, also verify they are not emitted when conditions are not met.
 
-## 10. Thiết kế test độc lập mà vẫn kiểm chứng tích hợp thật
+## 10. Designing Independent Tests While Still Verifying Real Integration
 
-Một kiến trúc có seam tốt cho phép chọn mức kiểm thử phù hợp thay vì cố dùng một loại test cho mọi mục tiêu.
+An architecture with good seams lets you pick the right test level instead of forcing one test type to serve every goal.
 
-| Mức kiểm thử | Thành phần giữ thật | Thành phần có thể thay thế | Điều được chứng minh |
+| Test Level | Kept Real | Substitutable | What Is Proven |
 |---|---|---|---|
-| Unit test logic thuần | Logic nghiệp vụ đang kiểm tra | Không cần hoặc chỉ phụ thuộc đơn giản | Quy tắc và kết quả với đầu vào xác định |
-| Unit/service test | Service đang kiểm tra | Gateway, clock, repository port, ID generator | Điều phối, quyết định và xử lý lỗi của service |
-| Adapter test | Adapter và mapping cần kiểm tra | HTTP server, broker hoặc database test tùy mục tiêu | Giao thức, serialization, mapping và xử lý phản hồi |
-| Contract test | Consumer/provider contract | Broker hoặc provider có thể được mô phỏng theo công cụ | Hai phía tương thích với hợp đồng đã định nghĩa |
-| Integration test | Các thành phần cần xác nhận cùng hoạt động | Phụ thuộc không liên quan có thể được mô phỏng | Tương tác thật giữa các phần trong ranh giới đã chọn |
-| End-to-end test | Luồng người dùng và các hệ thống cần xác nhận | Chỉ mô phỏng những phụ thuộc được phê duyệt | Quy trình xuyên hệ thống trong điều kiện đại diện |
+| Pure logic unit test | Business logic under test | None or simple dependencies | Rules and results with deterministic inputs |
+| Unit/service test | Service under test | Gateway, clock, repository port, ID generator | Service orchestration, decisions, and error handling |
+| Adapter test | Adapter and mapping under test | Test HTTP server, broker, or database as needed | Protocol, serialization, mapping, and response handling |
+| Contract test | Consumer/provider contract | Broker or provider simulated per tool | Both sides comply with the defined contract |
+| Integration test | Components verified working together | Unrelated dependencies may be simulated | Real interaction across parts within chosen boundary |
+| End-to-end test | User flows and systems to verify | Only approved dependencies simulated | Cross-system workflow under representative conditions |
 
-Test độc lập giúp chẩn đoán nhanh; test tích hợp giúp phát hiện lỗi ở adapter, cấu hình, schema và môi trường. Không loại bỏ một lớp chỉ vì lớp khác đang pass. Hãy phân bổ theo rủi ro và giá trị bằng chứng.
+Independent tests accelerate diagnosis; integration tests uncover bugs in adapters, configuration, schemas, and environments. Do not skip one layer simply because another passes. Allocate effort by risk and evidence value.
 
-### Test contract cho implementation thay thế
+### Contract Tests for Alternate Implementations
 
-Khi có nhiều implementation của cùng một port, có thể xây dựng một bộ contract test dùng chung để kiểm tra tất cả implementation phải tuân thủ cùng hành vi. Ví dụ, repository dùng PostgreSQL và fake repository có thể cùng chạy một tập kiểm tra về cách lưu, truy vấn và xử lý bản ghi trùng, trong phạm vi hợp đồng mà hai implementation cùng cam kết.
+When multiple implementations of the same port exist, a shared contract test suite can verify that all implementations conform to the same behavior. For example, a PostgreSQL repository and a fake repository can run the same suite covering save, query, and duplicate-record handling within the contract both commit to uphold.
 
-Không phải mọi khác biệt của implementation đều phải bị che giấu. Nếu database thật có transaction, constraint hoặc concurrency behavior mà fake không mô phỏng, cần có test chuyên biệt cho database để kiểm tra những đặc tính đó.
+Not every implementation difference should be hidden. If the real database has transaction, constraint, or concurrency behaviors that the fake does not simulate, dedicated database tests are required to verify those characteristics.
 
-## 11. Ví dụ xuyên suốt: thiết kế OrderService có thể kiểm thử
+## 11. End-to-End Example: Designing a Testable OrderService
 
-Giả sử hệ thống thương mại điện tử cần tạo đơn hàng, giữ tồn kho, tính hạn thanh toán và phát sự kiện `OrderPlaced`. Những phụ thuộc bên ngoài gồm repository, inventory service, đồng hồ và event publisher.
+Suppose an e-commerce system needs to create orders, reserve inventory, compute payment deadlines, and emit an `OrderPlaced` event. External dependencies include a repository, inventory service, clock, and event publisher.
 
-### Xác định hành vi cần kiểm tra
+### Identifying Behaviors to Test
 
-- Không tạo đơn nếu dữ liệu đầu vào không hợp lệ.
-- Chỉ giữ hàng khi số lượng còn đủ.
-- Hạn thanh toán được tính từ thời điểm hiện tại theo chính sách.
-- Nếu giữ hàng thất bại, đơn không được chuyển sang trạng thái đã xác nhận.
-- Event chỉ được ghi nhận khi thao tác tạo đơn thành công theo quy tắc.
-- Khi một phụ thuộc lỗi, service trả kết quả phù hợp và không để lại trạng thái sai.
+- Do not create an order if input data is invalid.
+- Only reserve inventory when available quantity is sufficient.
+- Payment deadline is calculated from the current time per policy.
+- If inventory reservation fails, the order must not transition to confirmed.
+- Events are recorded only when order creation succeeds per rules.
+- When a dependency fails, the service returns an appropriate result without leaving inconsistent state.
 
-### Định nghĩa các port
+### Defining Ports
 
 ```java
 public interface InventoryPort {
@@ -367,9 +367,9 @@ public interface IdGenerator {
 }
 ```
 
-Đồng hồ có thể dùng `java.time.Clock` sẵn có. Các interface trên chỉ đại diện cho những khả năng mà service cần; adapter cụ thể chịu trách nhiệm giao tiếp với database, inventory API hoặc broker.
+The clock can use the built-in `java.time.Clock`. These interfaces represent only the capabilities the service needs; concrete adapters handle communicating with the database, inventory API, or broker.
 
-### Service nhận phụ thuộc từ bên ngoài
+### Service Receiving Dependencies Externally
 
 ```java
 public final class OrderService {
@@ -413,181 +413,181 @@ public final class OrderService {
 }
 ```
 
-Đoạn code là ví dụ rút gọn để minh họa ranh giới. Trong hệ thống thật, việc giữ hàng, lưu đơn và phát event có thể cần một transaction hoặc transactional outbox để bảo đảm tính nhất quán. Không nên dùng thứ tự gọi trong ví dụ làm quy tắc cho mọi kiến trúc.
+The snippet is an abridged example illustrating boundaries. In a real system, reserving inventory, saving the order, and emitting the event might require a transaction or transactional outbox to guarantee consistency. Do not treat the call order in the example as a universal rule for all architectures.
 
-### Kiểm tra hành vi bằng fake
+### Verifying Behavior with Fakes
 
-Test có thể cung cấp inventory fake, repository trong bộ nhớ, publisher ghi lại event, ID generator cố định và clock cố định. Sau đó kiểm tra:
+Tests can supply a fake inventory, an in-memory repository, a recording event publisher, a fixed ID generator, and a fixed clock. Then check:
 
-- Khi quantity bằng 0, không gọi inventory, không lưu đơn và không phát event.
-- Khi inventory từ chối, đơn không được lưu và event không được phát.
-- Khi inventory chấp nhận, đơn có deadline đúng theo clock và event chứa đúng order ID.
-- Khi repository thất bại, service xử lý lỗi theo hợp đồng và trạng thái giữ hàng được xử lý theo cơ chế bù trừ đã thiết kế.
+- When quantity is 0, inventory is not called, no order is saved, and no event is emitted.
+- When inventory rejects, no order is saved and no event is emitted.
+- When inventory accepts, the order has the deadline matching the clock and the event contains the right order ID.
+- When the repository fails, the service handles the error per contract and the reservation state is handled per the designed compensation mechanism.
 
-Các test này chạy nhanh và không cần database hoặc broker thật. Nhưng chúng chưa chứng minh transaction, SQL, serialization hay broker hoạt động đúng. Cần thêm adapter test và integration test tương ứng.
+These tests run fast without a real database or broker. However, they do not prove transactions, SQL, serialization, or the broker work properly. Corresponding adapter tests and integration tests are required.
 
-## 12. Thiết kế seam mà không làm kiến trúc phức tạp quá mức
+## 12. Designing Seams Without Over-Complicating Architecture
 
-Một rủi ro phổ biến là tạo abstraction chỉ để mock, khiến code có nhiều interface, factory và lớp chuyển tiếp nhưng không mang lại ranh giới có ý nghĩa.
+A common risk is creating abstractions solely for mocking, filling code with interfaces, factories, and forwarding classes that add no meaningful boundary.
 
-### Khi nào nên tạo seam?
+### When to Create a Seam
 
-Nên cân nhắc seam khi:
+Consider a seam when:
 
-- Phụ thuộc là tài nguyên bên ngoài hoặc có tính không xác định.
-- Logic cần kiểm tra có quy tắc quan trọng nhưng hiện bị gắn chặt với I/O.
-- Có nhiều implementation hoặc nhà cung cấp có thể thay đổi.
-- Test thường xuyên chậm hoặc không ổn định vì phụ thuộc môi trường.
-- Cần mô phỏng lỗi khó tạo trong hệ thống thật.
-- Ranh giới đó có ý nghĩa kiến trúc hoặc nghiệp vụ độc lập.
+- A dependency is an external resource or nondeterministic.
+- Logic to test contains important rules currently tightly coupled to I/O.
+- Multiple implementations or swappable providers exist.
+- Tests are frequently slow or unstable due to environment dependencies.
+- Errors that are hard to trigger in real systems need to be simulated.
+- The boundary carries independent architectural or business meaning.
 
-### Khi nào không cần abstraction riêng?
+### When a Separate Abstraction Is Unnecessary
 
-Không nhất thiết tạo interface mới cho:
+You do not necessarily need a new interface for:
 
-- Một lớp nhỏ, thuần và ổn định không có phụ thuộc khó kiểm soát.
-- Chi tiết nội bộ không phải ranh giới và không cần thay implementation.
-- Một wrapper không thêm ý nghĩa, chỉ chuyển tiếp từng lời gọi.
-- Mỗi method chỉ được tạo một mock khác nhau nhưng không thể hiện hợp đồng ổn định.
+- A small, pure, stable class with no hard-to-control dependencies.
+- Internal details that are not boundaries and never swap implementations.
+- A wrapper that adds no meaning and only forwards each call.
+- Every method getting a different mock without representing a stable contract.
 
-Có thể truyền function hoặc tham số trực tiếp nếu đó là giải pháp đơn giản và rõ ràng. Chỉ nâng thành port/interface khi số lượng hành vi, implementation hoặc trách nhiệm thực sự cần một hợp đồng riêng.
+Passing a function or parameter directly can be a simpler, clearer solution. Promote to a port/interface only when the number of behaviors, implementations, or responsibilities truly warrants a separate contract.
 
-### Tránh thiết kế test theo cấu trúc hiện tại
+### Avoid Designing Tests Around Current Structure
 
-Nếu test phải biết quá nhiều chi tiết nội bộ, việc refactor nhỏ cũng làm hàng loạt test hỏng. Hãy kiểm tra hành vi ở public API hoặc ranh giới có ý nghĩa, giữ test gần với cách người dùng hoặc thành phần khác tương tác. Một test tốt nên bảo vệ hợp đồng hành vi, không đóng băng mọi bước triển khai.
+If tests must know too many internal details, small refactors break scores of tests. Test behavior at public APIs or meaningful boundaries, keeping tests close to how users or other components interact. A good test protects the behavioral contract rather than freezing every implementation step.
 
-## 13. Các dấu hiệu cho thấy thành phần khó kiểm thử
+## 13. Signs a Component Is Hard to Test
 
-Những dấu hiệu sau thường cho thấy cần xem lại thiết kế:
+The following signs often indicate a design review is needed:
 
-- Khởi tạo một service phải mở kết nối mạng hoặc đọc nhiều biến môi trường.
-- Test cần chờ thời gian thực hoặc phụ thuộc vào múi giờ máy chạy.
-- Test thất bại không ổn định do thứ tự chạy hoặc dữ liệu dùng chung.
-- Không thể kiểm tra kết quả nếu không đọc trực tiếp database production-like.
-- Lỗi từ nhà cung cấp bên ngoài không thể mô phỏng an toàn.
-- Một thay đổi nhỏ buộc phải khởi động toàn bộ hệ thống để chạy test.
-- Không thể xác định tác dụng phụ đã xảy ra hay chưa sau timeout.
-- Test phải mock quá nhiều lớp và vẫn không chứng minh được hành vi quan trọng.
-- Không thể quan sát trạng thái cuối của một workflow bất đồng bộ.
-- Các test phụ thuộc vào implementation cụ thể hơn là hợp đồng hành vi.
+- Instantiating a service requires opening network connections or reading many environment variables.
+- Tests must wait in real time or depend on the runner machine's time zone.
+- Tests fail intermittently due to execution order or shared data.
+- Results cannot be verified without reading a production-like database directly.
+- Errors from external providers cannot be simulated safely.
+- A small change forces starting the entire system to run tests.
+- It is impossible to tell whether side effects occurred after a timeout.
+- Tests mock too many classes and still fail to prove critical behavior.
+- The final state of an asynchronous workflow cannot be observed.
+- Tests depend on concrete implementation details rather than behavioral contracts.
 
-Không phải mọi dấu hiệu đều yêu cầu tái cấu trúc lớn. Có thể bắt đầu bằng việc truyền `Clock`, tách HTTP adapter, tạo fixture dữ liệu, bổ sung ID tương quan hoặc cung cấp cách truy vấn trạng thái rõ ràng.
+Not every sign requires a major refactor. You can begin by passing `Clock`, extracting an HTTP adapter, creating data fixtures, adding correlation IDs, or providing an explicit state query mechanism.
 
-## 14. Quy trình cải thiện testability
+## 14. Process for Improving Testability
 
-Một cách tiếp cận từng bước giúp tránh thiết kế quá mức:
+A step-by-step approach helps avoid over-engineering:
 
-### Bước 1: Chọn hành vi quan trọng
+### Step 1: Select Critical Behavior
 
-Chọn một quy tắc nghiệp vụ hoặc luồng có rủi ro cao đang khó kiểm thử. Mô tả đầu vào, điều kiện, kết quả và tác dụng phụ cần xác minh.
+Choose a high-risk business rule or flow that is currently hard to test. Describe inputs, conditions, results, and side effects to verify.
 
-### Bước 2: Lập bản đồ phụ thuộc
+### Step 2: Map Dependencies
 
-Ghi các thành phần mà logic gọi đến, gồm database, HTTP, clock, random, filesystem, queue, cấu hình và trạng thái toàn cục. Xác định phụ thuộc nào làm test chậm, không ổn định hoặc không thể tái lập.
+List components the logic calls, including databases, HTTP, clocks, randomness, filesystems, queues, configuration, and global state. Identify which dependencies make tests slow, unstable, or irreproducible.
 
-### Bước 3: Phân biệt logic với tác dụng phụ
+### Step 3: Separate Logic from Side Effects
 
-Chuyển phép tính và quyết định thuần ra khỏi phần đọc/ghi hoặc giao tiếp. Giữ trách nhiệm mỗi thành phần rõ ràng.
+Move pure calculations and decisions out of read/write or communication code. Keep each component's responsibilities clear.
 
-### Bước 4: Đặt seam tại ranh giới có ý nghĩa
+### Step 4: Place Seams at Meaningful Boundaries
 
-Dùng constructor injection, function parameter, port/interface hoặc adapter tùy mức độ phức tạp. Khai báo dependency tường minh và tạo composition root để chọn implementation.
+Use constructor injection, function parameters, ports/interfaces, or adapters depending on complexity. Declare dependencies explicitly and create a composition root to select implementations.
 
-### Bước 5: Viết test với implementation thay thế
+### Step 5: Write Tests with Alternate Implementations
 
-Dùng stub, fake, spy hoặc mock đúng mục tiêu. Kiểm tra kết quả và tác dụng phụ có ý nghĩa; tránh kiểm tra chi tiết nội bộ không thuộc hợp đồng.
+Use stubs, fakes, spies, or mocks appropriately. Verify meaningful results and side effects; avoid asserting on internal details outside the contract.
 
-### Bước 6: Bổ sung test cho implementation thật
+### Step 6: Add Tests for Real Implementations
 
-Viết adapter test, contract test hoặc integration test để xác nhận mapping, giao thức, transaction, schema và cấu hình. Không suy rộng kết quả fake sang phụ thuộc thật.
+Write adapter tests, contract tests, or integration tests to verify mapping, protocol, transactions, schema, and configuration. Do not extrapolate fake results to real dependencies.
 
-### Bước 7: Đo lại chi phí và độ tin cậy
+### Step 7: Re-Measure Cost and Reliability
 
-So sánh thời gian chạy, độ ổn định, khả năng chẩn đoán và chi phí bảo trì test trước/sau. Kiểm tra xem abstraction mới có thực sự giảm phụ thuộc hay chỉ chuyển độ phức tạp sang nơi khác.
+Compare execution time, stability, diagnosability, and test maintenance cost before and after. Check whether the new abstraction genuinely reduces coupling or merely moves complexity elsewhere.
 
-### Bước 8: Mở rộng theo nhu cầu
+### Step 8: Expand as Needed
 
-Áp dụng cách làm cho các ranh giới khác khi có bằng chứng cần thiết. Duy trì hợp đồng và test khi implementation hoặc nhà cung cấp thay đổi.
+Apply the approach to other boundaries when justified by evidence. Maintain contracts and tests as implementations or providers evolve.
 
-## 15. Bằng chứng và chỉ số đánh giá testability
+## 15. Evidence and Metrics for Evaluating Testability
 
-Không có một chỉ số duy nhất đo được toàn bộ khả năng kiểm thử. Nên kết hợp quan sát định tính và số liệu trong bối cảnh cụ thể.
+No single metric measures overall testability. Combine qualitative observations with numbers in context.
 
-Một số tín hiệu có thể theo dõi:
+Signals worth tracking:
 
-- Thời gian để chạy test cho một thành phần mà không khởi động toàn bộ hệ thống.
-- Tỷ lệ test flaky và số lần chạy lại do môi trường hoặc timing.
-- Thời gian chuẩn bị dữ liệu và dọn dẹp trạng thái.
-- Thời gian từ khi phát hiện test thất bại đến khi xác định được nguyên nhân.
-- Số phụ thuộc bên ngoài cần được mock trong một test quan trọng và lý do.
-- Khả năng tái lập lỗi bằng cùng build, dữ liệu và điều kiện.
-- Mức độ test kiểm tra hành vi qua hợp đồng thay vì chi tiết nội bộ.
-- Tỷ lệ rủi ro quan trọng có test độc lập và test tích hợp bổ sung.
+- Time to run tests for a component without starting the entire system.
+- Flaky test rate and rerun counts caused by environment or timing.
+- Time spent preparing data and cleaning up state.
+- Time from detecting a test failure to identifying the root cause.
+- Number of external dependencies mocked in a critical test and why.
+- Ability to reproduce a bug with the same build, data, and conditions.
+- Degree to which tests verify behavior through contracts rather than internal details.
+- Proportion of critical risks covered by both independent tests and complementary integration tests.
 
-Đừng tối ưu bằng cách giảm số lượng mock hoặc tăng số interface một cách máy móc. Hãy xem test có đáng tin, dễ hiểu, có thể bảo trì và tạo ra bằng chứng đúng với rủi ro hay không.
+Do not optimize mechanically by minimizing mocks or maximizing interfaces. Assess whether tests are reliable, understandable, maintainable, and produce risk-appropriate evidence.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-**Tạo interface cho mọi lớp.** Việc này làm tăng số lượng abstraction và chi phí điều hướng mà không nhất thiết tăng testability. Tập trung vào phụ thuộc có biến động, I/O hoặc cần điều khiển trong test.
+**Creating interfaces for every class.** This increases abstraction count and navigation overhead without necessarily improving testability. Focus on volatile dependencies, I/O, or items needing test control.
 
-**Mock mọi thứ.** Test có thể pass với các mock không phản ánh hành vi thật. Giữ logic đang kiểm tra thật và bổ sung test adapter/contract/integration cho ranh giới quan trọng.
+**Mocking everything.** Tests may pass with mocks that do not reflect real behavior. Keep the logic under test real and add adapter/contract/integration tests at critical boundaries.
 
-**Để service tự tạo dependency.** Việc gọi constructor của HTTP client, đọc biến môi trường hoặc truy cập singleton bên trong service làm phụ thuộc bị ẩn. Đưa việc tạo và cấu hình dependency ra composition root.
+**Letting services create their own dependencies.** Calling HTTP client constructors, reading environment variables, or accessing singletons inside services hides dependencies. Move dependency creation and configuration to the composition root.
 
-**Dùng sleep để đồng bộ test.** Chờ một khoảng thời gian cố định làm test chậm và không ổn định. Dùng clock/scheduler có thể điều khiển, completion signal hoặc chờ theo điều kiện với timeout.
+**Using sleep to synchronize tests.** Waiting a fixed duration makes tests slow and flaky. Use controllable clocks/schedulers, completion signals, or condition-based waits with timeouts.
 
-**Dùng fake để kết luận database thật đúng.** Fake không kiểm tra SQL, transaction, constraint, locking hoặc behavior đặc thù của database. Cần test với implementation thật ở phạm vi thích hợp.
+**Using fakes to conclude the real database is correct.** Fakes do not verify SQL, transactions, constraints, locking, or database-specific behavior. Test against a real implementation within an appropriate scope.
 
-**Kiểm tra quá nhiều lời gọi nội bộ.** Test gắn chặt vào thứ tự method và helper dễ hỏng khi refactor mà không có thay đổi hành vi. Ưu tiên kết quả quan sát được và tương tác thuộc hợp đồng.
+**Asserting on too many internal calls.** Tests tightly coupled to method order and helpers break easily during refactoring even without behavioral changes. Prioritize observable outcomes and contract-level interactions.
 
-**Để trạng thái toàn cục điều khiển test.** Static mutable state, singleton, system clock và biến môi trường dùng chung khiến test ảnh hưởng lẫn nhau. Cô lập trạng thái hoặc truyền dependency tường minh.
+**Letting global state drive tests.** Mutable static state, singletons, system clocks, and shared environment variables cause tests to interfere with one another. Isolate state or pass dependencies explicitly.
 
-**Tạo seam nhưng không kiểm tra adapter.** Logic có thể pass với fake trong khi adapter thật serialize sai, gửi sai topic hoặc mapping sai dữ liệu. Bổ sung test cho adapter và tích hợp.
+**Creating seams without testing adapters.** Logic may pass with fakes while the real adapter serializes incorrectly, publishes to the wrong topic, or maps data wrongly. Add adapter and integration tests.
 
-**Thiết kế seam chỉ để vượt qua một test.** Một abstraction chỉ giải quyết test đơn lẻ có thể không phù hợp với kiến trúc. Hãy xem xét trách nhiệm, khả năng thay đổi và hợp đồng thực tế trước khi chọn ranh giới.
+**Designing seams just to pass one test.** An abstraction tailored to a single test may not fit the architecture. Consider responsibilities, changeability, and real contracts before choosing boundaries.
 
-## 17. Checklist thiết kế điểm giao tiếp có thể kiểm thử
+## 17. Checklist for Designing Testable Seams
 
-Khi thiết kế thành phần:
+When designing a component:
 
-- [ ] Trách nhiệm và hành vi của thành phần được mô tả rõ.
-- [ ] Logic nghiệp vụ được tách khỏi I/O và tác dụng phụ khi phù hợp.
-- [ ] Các phụ thuộc quan trọng được khai báo tường minh.
-- [ ] Thời gian, random, ID, cấu hình và trạng thái bên ngoài có thể kiểm soát khi cần.
-- [ ] Ranh giới interface/port phản ánh phụ thuộc có ý nghĩa, không tạo abstraction thừa.
-- [ ] Có thể tạo trạng thái đầu vào và quan sát kết quả cuối.
+- [ ] Component responsibilities and behaviors are clearly described.
+- [ ] Business logic is separated from I/O and side effects where appropriate.
+- [ ] Critical dependencies are declared explicitly.
+- [ ] Time, randomness, IDs, configuration, and external state can be controlled when needed.
+- [ ] Interface/port boundaries reflect meaningful dependencies without unnecessary abstractions.
+- [ ] Input states can be created and final outcomes observed.
 
-Khi viết test:
+When writing tests:
 
-- [ ] Phần đang kiểm tra được giữ thật.
-- [ ] Test double được chọn theo mục tiêu và giới hạn của nó được hiểu rõ.
-- [ ] Test kiểm tra hành vi và tác dụng phụ thuộc hợp đồng.
-- [ ] Kết quả có thể tái lập và test không phụ thuộc thứ tự chạy.
-- [ ] Test có timeout hợp lý và không dùng sleep tùy tiện.
-- [ ] Dữ liệu và tài nguyên được dọn dẹp sau test.
+- [ ] The target under test is kept real.
+- [ ] Test doubles are selected to fit the goal and their limitations are understood.
+- [ ] Tests verify contract behavior and contract-relevant side effects.
+- [ ] Results are reproducible and tests do not depend on execution order.
+- [ ] Tests use reasonable timeouts and avoid arbitrary sleeps.
+- [ ] Data and resources are cleaned up after tests.
 
-Khi xác nhận tích hợp:
+When verifying integration:
 
-- [ ] Adapter được kiểm tra về serialization, mapping, giao thức và lỗi.
-- [ ] Contract test xác nhận consumer/provider tương thích khi cần.
-- [ ] Integration test dùng database, broker hoặc dịch vụ thật ở ranh giới có rủi ro.
-- [ ] Các tình huống timeout, retry, lỗi và tác dụng phụ được kiểm tra theo phạm vi.
-- [ ] Giới hạn của fake, mock, sandbox và môi trường được ghi nhận.
+- [ ] Adapters are tested for serialization, mapping, protocol, and errors.
+- [ ] Contract tests confirm consumer/provider compatibility when needed.
+- [ ] Integration tests use real databases, brokers, or services at risky boundaries.
+- [ ] Timeouts, retries, errors, and side effects are tested within scope.
+- [ ] Limitations of fakes, mocks, sandboxes, and environments are documented.
 
-## 18. Tự kiểm tra mức độ hiểu
+## 18. Self-Check Scenarios
 
-**Tình huống 1:** Một service gọi `LocalDate.now()` để quyết định đơn có hết hạn không. Test chạy vào ngày khác cho kết quả khác nhau. Cách cải thiện là truyền `Clock` hoặc giá trị thời gian vào service, rồi kiểm tra các mốc trước, đúng và sau hạn.
+**Scenario 1:** A service calls `LocalDate.now()` to decide whether an order has expired. Tests run on different days produce different results. The fix is passing a `Clock` or timestamp into the service, then testing before, at, and after the expiration boundary.
 
-**Tình huống 2:** Một service tự khởi tạo HTTP client và gọi nhà cung cấp thanh toán. Test phải kết nối mạng thật. Có thể tách `PaymentGateway` thành port, đưa HTTP client vào adapter và truyền implementation qua constructor. Test service dùng fake; adapter được kiểm tra riêng bằng stub server hoặc sandbox.
+**Scenario 2:** A service instantiates its own HTTP client and calls the payment provider. Tests must hit the real network. Extract `PaymentGateway` as a port, move the HTTP client into an adapter, and inject the implementation via constructor. Service tests use a fake; the adapter is tested separately with a stub server or sandbox.
 
-**Tình huống 3:** Test dùng fake repository pass, nhưng production gặp lỗi SQL do constraint. Fake chỉ chứng minh logic gọi repository theo cách mong đợi; nó không chứng minh database thật hoạt động đúng. Cần thêm integration test với database tương thích để kiểm tra schema, transaction và constraint.
+**Scenario 3:** Tests using a fake repository pass, yet production hits an SQL constraint error. The fake only proves the logic calls the repository as expected; it does not prove the real database works properly. Add integration tests against a compatible database to check schema, transactions, and constraints.
 
-**Tình huống 4:** Một test mock mọi helper và kiểm tra chính xác 12 lời gọi nội bộ. Refactor đổi thứ tự gọi nhưng kết quả nghiệp vụ không đổi, test lại thất bại. Nên xem lại test để tập trung vào hợp đồng và kết quả quan sát được, chỉ giữ kỳ vọng tương tác khi nó mang ý nghĩa nghiệp vụ hoặc kỹ thuật thực sự.
+**Scenario 4:** A test mocks every helper and verifies exactly 12 internal calls. A refactor changes call order without changing business outcomes, yet the test fails. Review the test to focus on contracts and observable outcomes, keeping interaction expectations only when they carry real business or technical significance.
 
-**Tình huống 5:** Consumer xử lý message bất đồng bộ; test dùng `Thread.sleep(5000)` rồi đọc database. Test lúc pass lúc fail. Có thể cung cấp completion signal, chờ theo điều kiện có timeout, dùng scheduler/clock điều khiển nếu cần và xác nhận trạng thái cuối bằng một truy vấn có ý nghĩa.
+**Scenario 5:** A consumer processes messages asynchronously; the test uses `Thread.sleep(5000)` and then reads the database. The test intermittently passes and fails. Provide a completion signal, wait on a condition with a timeout, use a controllable scheduler/clock if needed, and verify final state with a meaningful query.
 
-Khi thiết kế một thành phần, hãy tự hỏi: **logic nào cần được kiểm tra độc lập, phụ thuộc nào làm kết quả khó kiểm soát, seam nào thể hiện ranh giới có ý nghĩa và test nào vẫn cần chạy với implementation thật?** Trả lời được các câu hỏi này giúp tạo thiết kế dễ kiểm tra mà không làm kiến trúc phức tạp quá mức.
+When designing a component, ask: **which logic should be tested independently, which dependencies make outcomes hard to control, which seams represent meaningful boundaries, and which tests still must run against real implementations?** Answering these questions yields a testable design without over-complicating the architecture.
 
-## Kết luận
+## Conclusion
 
-Thiết kế điểm giao tiếp giúp kiểm tra hành vi độc lập bằng cách tách logic cần xác minh khỏi các phụ thuộc và tác dụng phụ khó kiểm soát. Ưu tiên logic thuần, khai báo dependency tường minh, dùng constructor injection và port/interface ở ranh giới có ý nghĩa; kiểm soát thời gian, dữ liệu, ID và trạng thái; chọn test double đúng mục đích; đồng thời bổ sung adapter, contract và integration test cho implementation thật. Khi test tập trung vào hành vi quan sát được và mỗi loại bằng chứng có giới hạn rõ, hệ thống trở nên dễ kiểm thử, dễ chẩn đoán và an toàn hơn khi thay đổi.
+Designing seams enables independent behavior testing by separating logic to verify from hard-to-control dependencies and side effects. Favor pure logic, declare dependencies explicitly, use constructor injection and ports/interfaces at meaningful boundaries; control time, data, IDs, and state; choose test doubles purposefully; and complement them with adapter, contract, and integration tests for real implementations. When tests focus on observable behavior and each piece of evidence has clear limits, systems become easier to test, easier to diagnose, and safer to change.

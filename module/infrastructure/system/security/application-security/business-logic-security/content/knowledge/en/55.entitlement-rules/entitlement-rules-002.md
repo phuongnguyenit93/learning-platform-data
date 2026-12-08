@@ -1,73 +1,73 @@
-# Entitlement scope: giới hạn phạm vi quyền được cấp
+# Entitlement scope: limiting the scope of granted rights
 
-## 1. Có entitlement chưa đủ để được làm mọi việc
+## 1. Having an entitlement is not enough to do everything
 
-Trong chương **Entitlement Rules**, entitlement scope là phạm vi áp dụng của một quyền được hệ thống cấp cho khách hàng, người dùng hoặc một chủ thể khác. Phạm vi đó trả lời: **ai được dùng năng lực nào, trên tài nguyên nào, trong bối cảnh và giới hạn nào**.
+In the **Entitlement Rules** chapter, entitlement scope is the applicability boundary of a right granted by the system to a customer, user, or other subject. That scope answers: **who may use which capability, on which resources, in what context, and within what limits**.
 
-Ví dụ, một tổ chức đã mua tính năng xuất báo cáo không có nghĩa mọi thành viên của tổ chức được xuất mọi dự án. Một người được cấp tính năng cho dự án P1 cũng không tự có quyền dùng nó trên dự án P2 hoặc trong tenant khác.
+For example, an organization purchasing report export does not mean every member of the organization may export every project. Someone granted the feature for project P1 also does not automatically gain the right to use it on project P2 or in another tenant.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung bảo vệ quy tắc nghiệp vụ khỏi thao tác sai quyền, sửa tham số, bỏ bước xác nhận và gửi yêu cầu trùng. Các mô hình và chính sách dưới đây là giả định cho sản phẩm minh họa, giúp chuyển một lời hứa cấp quyền thành điều kiện có thể thực thi và kiểm thử.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, focusing on protecting business rules against unauthorized operations, parameter tampering, skipped confirmation steps, and duplicate requests. The models and policies below are hypothetical for an illustrative product, helping turn an entitlement promise into enforceable and testable conditions.
 
-Sau bài học, bạn cần:
+After this lesson, you need to:
 
-- Mô tả entitlement bằng nhiều chiều phạm vi thay vì một cờ `isPremium`.
-- Phân biệt entitlement với quyền theo vai trò và quyền trên đối tượng.
-- Tránh ghép các mảnh quyền không tương thích để tạo ra quyền rộng hơn.
-- Bảo vệ phạm vi ở API, truy vấn dữ liệu, tác vụ nền, quota và khi thu hồi quyền.
-- Kiểm thử được các tình huống vượt phạm vi trong cùng tenant và giữa các tenant.
+- Express entitlements using multiple scope dimensions rather than a single `isPremium` flag.
+- Distinguish entitlements from role-based permissions and object-level permissions.
+- Avoid combining incompatible entitlement fragments to create broader rights.
+- Enforce scope across APIs, data queries, background jobs, quotas, and revocation.
+- Test scope-escalation scenarios within the same tenant and across tenants.
 
-## 2. Phân biệt những lớp quyết định khác nhau
+## 2. Separating distinct decision layers
 
-Một yêu cầu thường đi qua nhiều lớp điều kiện:
+A request typically passes through multiple condition layers:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Xác thực | Người gọi là ai và thông tin xác thực còn hợp lệ không? | Người dùng U17 đã đăng nhập |
-| Thành viên hoặc ủy nhiệm | Người gọi có được hành động trong tenant và thay mặt chủ thể này không? | U17 vẫn là thành viên của tổ chức A |
-| Quyền trên đối tượng | Người gọi có được thực hiện hành động trên tài nguyên cụ thể không? | U17 có quyền đọc dữ liệu dự án P1 |
-| Entitlement | Chủ thể đã được cấp năng lực sản phẩm nào và trong phạm vi nào? | Giấy phép cho phép xuất báo cáo ở P1 |
-| Ràng buộc nghiệp vụ | Thời hạn, quota và trạng thái còn cho phép không? | Quyền chưa hết hạn, còn đủ ngân sách xuất dữ liệu |
+| Authentication | Who is the caller and are their credentials still valid? | User U17 is logged in |
+| Membership or delegation | Is the caller permitted to act within this tenant and on behalf of this subject? | U17 is still a member of organization A |
+| Object-level permission | Is the caller allowed to perform the action on the specific resource? | U17 has permission to read project P1 data |
+| Entitlement | Which product capabilities has the subject been granted and under what scope? | License permits report export in P1 |
+| Business constraints | Do validity period, quota, and state still permit it? | Right has not expired and export budget remains |
 
-Trong mô hình của bài, yêu cầu được phép khi **tất cả các lớp bắt buộc đều đạt**. Một vai trò quản trị không tự tạo ra giấy phép sản phẩm, và một giấy phép sản phẩm không tự cho quyền đọc dữ liệu ngoài phạm vi.
+In this lesson's model, a request is permitted when **all mandatory layers pass**. An administrative role does not automatically create a product license, and a product license does not automatically grant permission to read out-of-scope data.
 
-Không đồng nhất entitlement với các khái niệm gần nghĩa:
+Do not conflate entitlements with adjacent concepts:
 
-- **Feature flag** quyết định cách triển khai hoặc hiển thị tính năng. Bật flag không thay thế kiểm tra quyền phía máy chủ.
-- **OAuth scope** hoặc claim trong token mô tả một phạm vi truy cập được cơ chế token công nhận. Nó không mặc nhiên là nguồn dữ liệu hiện tại về giấy phép, quota hoặc tư cách thành viên.
-- **Trạng thái đăng ký** cho biết vòng đời hợp đồng. Một đăng ký `ACTIVE` chưa diễn tả đủ tính năng, tài nguyên và người được hưởng quyền.
-- **Ẩn nút trên giao diện** giúp trải nghiệm phù hợp nhưng không ngăn gọi trực tiếp endpoint.
+- **Feature flags** control how a feature is rolled out or displayed. Enabling a flag does not replace server-side authorization checks.
+- **OAuth scopes** or token claims describe an access scope recognized by the token mechanism. They are not inherently the current source of truth for licenses, quotas, or membership.
+- **Subscription status** indicates contract lifecycle. An `ACTIVE` subscription does not sufficiently express features, resources, and beneficiaries.
+- **Hiding a UI button** improves UX appropriateness but does not prevent calling the endpoint directly.
 
-Entitlement có thể đến từ hợp đồng trả phí, trial, khuyến mại, cấp đặc biệt hoặc một quy trình có thẩm quyền khác. Điều cần bảo vệ là nguồn cấp hợp lệ và phạm vi của quyền, không chỉ kiểm tra đã thanh toán hay chưa.
+Entitlements may come from paid contracts, trials, promotions, special grants, or other authoritative workflows. What must be protected is the valid grant source and the scope of the right, not merely checking whether payment occurred.
 
-## 3. Tình huống xuyên suốt
+## 3. Running scenario
 
-Giả sử một nền tảng phân tích dữ liệu có hai tenant A và B. Trong tenant A, người dùng U17 được đọc cả P1 và P2, nhưng entitlement xuất dữ liệu chỉ được cấp cho P1.
+Suppose a data analytics platform has two tenants, A and B. Within tenant A, user U17 can read both P1 and P2, but the data export entitlement is granted only for P1.
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative value |
 | --- | --- |
-| Chủ thể gọi | U17, đang là thành viên của tenant A |
-| Tính năng | `REPORT_EXPORT` |
-| Hành động | `EXPORT_CSV` |
-| Phạm vi tài nguyên | Dự án P1 và các báo cáo hiện thuộc P1 |
-| Người hưởng quyền | U17 theo một phân bổ giấy phép còn hiệu lực |
-| Thời hạn | Từ đầu ngày 01/12/2026 đến trước đầu ngày 01/01/2027 |
-| Múi giờ xác định mốc kỳ | `Asia/Ho_Chi_Minh` |
-| Quota | 1.000 dòng mỗi kỳ quota cho phân bổ này |
-| Nguồn cấp | Hợp đồng và phiên bản cấp quyền đã được ghi nhận |
+| Calling subject | U17, currently a member of tenant A |
+| Feature | `REPORT_EXPORT` |
+| Action | `EXPORT_CSV` |
+| Resource scope | Project P1 and reports currently belonging to P1 |
+| Beneficiary | U17 under an active license allocation |
+| Validity period | From the start of 2026-12-01 until before the start of 2027-01-01 |
+| Period boundary time zone | `Asia/Ho_Chi_Minh` |
+| Quota | 1,000 rows per quota window for this allocation |
+| Grant source | Recorded contract and grant version |
 
-Các kết quả mong đợi:
+Expected outcomes:
 
-- U17 xuất một báo cáo hợp lệ thuộc P1: có thể được phép nếu các điều kiện khác còn đạt.
-- U17 đổi `projectId` thành P2: bị chặn, dù U17 có quyền đọc P2.
-- U17 đổi sang một dự án thuộc tenant B: bị chặn bởi ranh giới tenant và quyền theo đối tượng.
-- U17 gửi `subjectId` của người khác có giấy phép rộng hơn: không được dùng danh tính đó nếu thiếu ủy nhiệm hợp lệ.
-- U17 gửi lại cùng lệnh xuất: không tạo nhiều lần trừ quota cho cùng một hiệu lực nghiệp vụ.
+- U17 exports a valid report belonging to P1: may be permitted if all other conditions remain satisfied.
+- U17 changes `projectId` to P2: blocked, even though U17 has read permission on P2.
+- U17 switches to a project belonging to tenant B: blocked by tenant boundary and object-level permissions.
+- U17 sends another person's `subjectId` who has a broader license: must not use that identity without valid delegation.
+- U17 re-submits the same export command: must not cause multiple quota deductions for the same business effect.
 
-Trong ví dụ, quota tính trên số dòng được chấp nhận để xuất. Cách đếm cụ thể phải được sản phẩm định nghĩa; không dùng một con số do client tự báo để quyết định mức tiêu thụ.
+In the example, quota is counted on rows accepted for export. The exact counting method must be defined by the product; do not use a client-reported number to determine consumption.
 
-## 4. Các chiều của entitlement scope
+## 4. Dimensions of entitlement scope
 
-Có thể biểu diễn một grant bằng cấu trúc khái niệm:
+A grant can be represented conceptually as:
 
 ```text
 Grant = {
@@ -85,42 +85,42 @@ Grant = {
 }
 ```
 
-Mỗi chiều cần ngữ nghĩa rõ ràng:
+Each dimension requires clear semantics:
 
-| Chiều phạm vi | Câu hỏi cần trả lời | Lỗi thường gặp |
+| Scope dimension | Question to answer | Common mistake |
 | --- | --- | --- |
-| Tenant | Quyền thuộc tổ chức nào? | Chỉ tìm theo `grantId`, bỏ điều kiện tenant |
-| Chủ thể hưởng quyền | Cấp cho người, nhóm, tổ chức hay service account nào? | Dùng giấy phép của người khác vì biết ID |
-| Tính năng và hành động | Được xem, tạo, xuất hay quản trị? | Có quyền xem báo cáo nhưng được phép xuất toàn bộ dữ liệu |
-| Tài nguyên | Một đối tượng, một dự án hay toàn tenant? | `scopeId` rỗng bị hiểu thành mọi tài nguyên |
-| Thời gian | Bắt đầu khi nào, kết thúc khi nào? | Dùng token cũ sau khi quyền hết hạn |
-| Bối cảnh | Có giới hạn môi trường, kênh hoặc loại sử dụng không? | Dùng quyền sandbox để thực thi trên production |
-| Hạn mức | Được dùng bao nhiêu và trong cửa sổ nào? | Đổi request key để có một ngân sách mới |
-| Nguồn và trạng thái | Quyền do đâu cấp, còn hiệu lực không? | Giữ quyền từ nguồn đã bị thu hồi |
+| Tenant | Which organization does the right belong to? | Looking up only by `grantId`, omitting the tenant condition |
+| Beneficiary | Granted to which user, group, organization, or service account? | Using someone else's license simply by knowing its ID |
+| Feature and action | Allowed to view, create, export, or administer? | Having permission to view reports but being allowed to export all data |
+| Resource | One object, one project, or the entire tenant? | Empty `scopeId` interpreted as all resources |
+| Time | When does it start, when does it end? | Using an old token after the entitlement expires |
+| Context | Are there environment, channel, or usage-type restrictions? | Using a sandbox grant to execute in production |
+| Quota | How much may be used and within what window? | Changing the request key to obtain a fresh budget |
+| Source and state | Where was the right granted from, and is it still valid? | Retaining rights from a revoked source |
 
-Không phải sản phẩm nào cũng cần mọi chiều. Tuy nhiên, chiều nào không áp dụng cũng cần có biểu diễn và mặc định được xác định, thay vì để giá trị thiếu vô tình mở rộng quyền.
+Not every product needs every dimension. However, any dimension that does not apply must still have an explicit representation and defined default, rather than letting missing values accidentally widen privileges.
 
-### 4.1. Không biến giá trị thiếu thành quyền toàn cục
+### 4.1. Never turn missing values into global rights
 
-Một cách biểu diễn phạm vi tài nguyên là:
+One way to represent resource scope is:
 
 ```text
-RESOURCE: một đối tượng xác định
-PROJECT: một dự án và tập con được chính sách quy định
-TENANT_ALL: toàn bộ tài nguyên phù hợp trong một tenant
+RESOURCE: a specific object
+PROJECT: a project and a subset defined by policy
+TENANT_ALL: all eligible resources within a tenant
 ```
 
-`TENANT_ALL` phải là lựa chọn tường minh do luồng cấp quyền có thẩm quyền tạo ra. Không dùng `resource_id = null` với nghĩa “có thể là chưa cấu hình hoặc có thể là toàn tenant”. Nếu phạm vi không đọc được, không khớp hoặc thiếu dữ liệu bắt buộc, quyết định phải từ chối theo chính sách đã chọn.
+`TENANT_ALL` must be an explicit choice created by an authoritative granting flow. Do not use `resource_id = null` to mean "maybe unconfigured or maybe entire tenant". If scope is unreadable, mismatched, or missing required data, the decision must deny according to the chosen policy.
 
-### 4.2. Phạm vi động và tập tài nguyên cố định
+### 4.2. Dynamic scope versus fixed resource sets
 
-“Các báo cáo hiện thuộc P1” là một phạm vi động: báo cáo mới trong P1 có thể được bao phủ, còn báo cáo đã chuyển đi thì không. “Danh sách báo cáo R1, R2” là tập cố định.
+"Reports currently belonging to P1" is a dynamic scope: new reports in P1 can be covered, while reports moved out are not. "List of reports R1, R2" is a fixed set.
 
-Hai cách này khác nhau khi thêm mới hoặc di chuyển tài nguyên. Hệ thống phải ghi nhận đang dùng cách nào. Không lưu tên hiển thị của dự án làm ranh giới quyền; tên có thể đổi hoặc trùng. Dùng định danh và quan hệ tài nguyên có thẩm quyền.
+These two approaches behave differently when resources are added or moved. The system must record which approach is in use. Do not store project display names as authorization boundaries; names can change or collide. Use authoritative identifiers and resource relationships.
 
-## 5. Quy tắc kết hợp quyền và lỗi ghép phạm vi
+## 5. Combination rules and scope-splicing flaws
 
-Trong một chính sách đơn giản, quyết định có thể viết:
+In a simple policy, the decision can be written as:
 
 ```text
 ALLOW = mandatory_conditions
@@ -134,229 +134,229 @@ ALLOW = mandatory_conditions
             AND context_matches(g, execution_context)
 ```
 
-`mandatory_conditions` bao gồm ranh giới tenant, tư cách thành viên, quyền đối tượng và các điều kiện chặn chung. Trong mô hình này, một điều kiện chặn chung như tài khoản bị đình chỉ không bị bỏ qua chỉ vì tìm được một grant khác.
+`mandatory_conditions` include tenant boundaries, membership, object permissions, and global blocking conditions. In this model, a global block such as a suspended account is not bypassed merely because another grant is found.
 
-### 5.1. Các chiều của cùng một grant phải được kiểm tra cùng nhau
+### 5.1. Dimensions of the same grant must be checked together
 
-Giả sử U17 có hai grant:
+Suppose U17 has two grants:
 
-| Grant | Hành động | Phạm vi |
+| Grant | Action | Scope |
 | --- | --- | --- |
 | G1 | `EXPORT_CSV` | P1 |
 | G2 | `VIEW_REPORT` | P2 |
 
-Được phép là hợp của hai tập quyền hoàn chỉnh: xuất ở P1 hoặc xem ở P2. Không được lấy hành động từ G1 và tài nguyên từ G2 để suy ra quyền xuất ở P2.
+What is allowed is the union of two complete permission sets: exporting in P1 or viewing in P2. One must not take the action from G1 and the resource from G2 to infer export permission in P2.
 
-Một phép kiểm tra sai thường có dạng:
-
-```text
-Có grant nào cho EXPORT_CSV không? Có.
-Có grant nào bao phủ P2 không? Có.
-Vậy được xuất P2.                 # Sai: hai điều kiện lấy từ hai grant khác nhau.
-```
-
-Lỗi này thường xuất hiện khi dịch vụ gộp riêng danh sách `features` và danh sách `resources`, rồi làm mất quan hệ giữa chúng.
-
-### 5.2. Một số lớp quyền được kết hợp có chủ đích
-
-Không phải mọi điều kiện đều bắt buộc nằm trong một hàng grant. Ví dụ, thiết kế sản phẩm có thể cấp tính năng xuất cho toàn tổ chức, rồi dùng quyền đối tượng để xác định những dự án mà từng người được xuất. Đó là phép kết hợp hợp lệ nếu chính sách quy định rõ:
+An erroneous check often looks like:
 
 ```text
-Entitlement tính năng cho tenant A
-AND tư cách hưởng entitlement của U17
-AND quyền EXPORT trên P1 của U17
+Is there any grant for EXPORT_CSV? Yes.
+Is there any grant covering P2? Yes.
+Therefore allow exporting P2.     # Wrong: the two conditions come from two different grants.
 ```
 
-Điểm cần tránh là ghép tùy tiện các mảnh entitlement không cùng ngữ nghĩa. Mô hình dữ liệu và bộ đánh giá phải giữ được phép kết hợp nào được chủ động cho phép.
+This flaw commonly appears when a service merges separate `features` lists and `resources` lists, losing the relationship between them.
 
-### 5.3. Nhiều nguồn cấp không mặc nhiên cộng quota
+### 5.2. Some permission layers are intentionally combined
 
-Hai grant cùng bao phủ một hành động có thể đến từ một trial và một hợp đồng trả phí. Cần quy định chọn nguồn, ưu tiên nguồn, có được gộp ngân sách hay không và nguồn nào bị trừ trước.
+Not every condition must reside in a single grant row. For instance, product design may grant the export feature organization-wide, then use object permissions to determine which projects each user may export. That is a valid combination if policy explicitly specifies:
 
-Nếu chọn một grant để thực thi, lưu định danh đó vào lệnh và sử dụng đúng ngân sách của nó. Không kiểm tra quota ở G1 nhưng trừ ở G2, cũng không chọn một grant mới cho mỗi lần gửi lại để lách hạn mức.
+```text
+Feature entitlement for tenant A
+AND U17's entitlement eligibility
+AND U17's EXPORT permission on P1
+```
 
-Nếu cho phép pooling, phải giới hạn tập nguồn được gộp theo đúng tenant, tính năng, thời hạn, đơn vị và chính sách. Không cộng quota của tenant khác hoặc các kỳ khác chỉ vì cùng có tên tính năng.
+What must be avoided is arbitrarily splicing together entitlement fragments that do not share the same semantics. The data model and evaluator must preserve which combinations are intentionally allowed.
 
-## 6. Cấp quyền, kế thừa và ủy nhiệm phải giữ được giới hạn
+### 5.3. Multiple sources do not automatically add quotas together
 
-### 6.1. Không cho client tự mở rộng grant
+Two grants covering the same action may come from a trial and a paid contract. Rules must specify source selection, source precedence, whether budgets may be pooled, and which source is deducted first.
 
-Endpoint cấp hoặc sửa quyền phải xác định người cấp có thẩm quyền tạo đúng loại grant và đúng phạm vi đó. Quyền sử dụng một tính năng không tự cho phép cấp lại quyền cho người khác.
+If one grant is selected for execution, record that identifier in the command and consume its exact budget. Do not check quota on G1 while deducting from G2, and do not pick a fresh grant on each retry to bypass limits.
 
-Client không được tự quyết định các trường có thẩm quyền như:
+If pooling is permitted, the set of pooled sources must be restricted to the exact same tenant, feature, validity period, unit, and policy. Do not combine quotas from different tenants or different periods merely because they share a feature name.
+
+## 6. Granting, inheritance, and delegation must preserve limits
+
+### 6.1. Do not let clients self-expand grants
+
+Endpoints that grant or modify rights must verify that the issuer has authority to create that exact grant type and scope. Permission to use a feature does not automatically allow granting it to others.
+
+Clients must not decide authoritative fields such as:
 
 ```text
 tenant_id, issuer_id, source_contract_id, source_status,
 quota_used, entitlement_version_to_trust, is_global
 ```
 
-Nếu API cho chọn beneficiary, tài nguyên hoặc thời hạn, máy chủ vẫn phải kiểm tra chúng nằm trong phạm vi người cấp được quản lý. Không gán thẳng request body vào entity grant.
+If an API allows choosing beneficiary, resource, or validity period, the server must still verify they fall within the scope the issuer is permitted to manage. Do not bind the request body directly onto the grant entity.
 
-### 6.2. Quyền theo nhóm phụ thuộc vào tư cách thành viên
+### 6.2. Group-based rights depend on membership
 
-Nếu grant cấp cho nhóm Analytics, người dùng được hưởng thông qua nhóm phải còn tư cách thành viên phù hợp tại thời điểm được yêu cầu bởi chính sách. Một lần tham gia nhóm trong quá khứ không mặc nhiên tạo giấy phép cá nhân vĩnh viễn.
+If a grant is issued to the Analytics group, users benefiting through the group must still hold valid membership at the time required by policy. Having been in the group in the past does not automatically create a perpetual personal license.
 
-Cần phân biệt rõ cấp trực tiếp và hưởng theo nhóm. Khi bị gỡ khỏi nhóm, quyền phát sinh từ nhóm chấm dứt theo chính sách, còn một grant trực tiếp độc lập có thể vẫn hợp lệ. Thu hồi một nguồn không tự xóa mọi nguồn khác trừ khi đó là quy tắc đã xác định.
+Direct grants and group-derived benefits must be clearly distinguished. Upon removal from the group, rights derived from the group cease per policy, while an independent direct grant may remain valid. Revoking one source does not automatically delete all other sources unless that is the defined rule.
 
-Nếu quyền gắn với seat, việc gán hoặc thu hồi seat là dữ liệu ảnh hưởng đến quyết định. Hai người đồng thời nhận seat cuối cùng không được cùng vượt số lượng giấy phép nhờ một phép đếm thiếu bảo vệ đồng thời.
+If rights are tied to seats, assigning or revoking a seat is decision-affecting data. Two users simultaneously claiming the last seat must not exceed the license count due to an unprotected concurrent counter.
 
-### 6.3. Ủy nhiệm chỉ làm hẹp quyền theo mô hình của bài
+### 6.3. Delegation only narrows rights in this model
 
-Một grant con được ủy nhiệm cần nằm trong giới hạn grant cha:
+A delegated child grant needs to stay within the parent grant's limits:
 
 ```text
 actions(child) ⊆ actions(parent)
 resources(child) ⊆ resources(parent)
 valid_interval(child) ⊆ valid_interval(parent)
-context(child) không rộng hơn context(parent)
+context(child) is no broader than context(parent)
 ```
 
-Ngân sách ủy nhiệm cũng cần mô hình riêng. Nếu cha chỉ còn 100 lượt, tạo mười grant con có 100 lượt độc lập sẽ biến thành 1.000 lượt nếu không có ngân sách cha hoặc cơ chế phân bổ được bảo vệ.
+Delegated budgets also require dedicated modeling. If the parent has only 100 units left, creating ten independent child grants with 100 units each turns into 1,000 units without a parent budget or protected allocation mechanism.
 
-Khi quyền cha bị thu hồi hoặc bị thu hẹp, grant con không được tiếp tục hoạt động như một quyền độc lập vượt cha nếu sản phẩm dùng mô hình kế thừa động. Cần kiểm tra chuỗi nguồn cấp hoặc dùng một cơ chế cập nhật có bằng chứng và độ trễ được xác định.
+When a parent right is revoked or narrowed, child grants must not continue operating as independent rights exceeding the parent if the product uses dynamic inheritance. Check the source chain or use an update mechanism with verifiable evidence and bounded latency.
 
-Không tin `onBehalfOf` từ client để đổi chủ thể hưởng quyền. Người gọi, chủ thể được đại diện và quan hệ ủy nhiệm là ba đối tượng cần được kiểm chứng.
+Do not trust `onBehalfOf` from the client to switch the beneficiary. The caller, the represented subject, and the delegation relationship are three objects that must all be verified.
 
-## 7. Kiểm tra phạm vi ở API và truy vấn dữ liệu
+## 7. Scope checks in APIs and data queries
 
-### 7.1. Đối tượng mục tiêu phải lấy từ nguồn có thẩm quyền
+### 7.1. Target objects must come from authoritative sources
 
-Một endpoint xuất báo cáo có thể nhận `reportId`, nhưng tenant và dự án thực tế của báo cáo phải được tra từ dữ liệu máy chủ. Không kiểm tra entitlement trên `projectId` client gửi rồi xuất một `reportId` thuộc dự án khác.
+A report export endpoint may accept `reportId`, but the report's actual tenant and project must be looked up from server data. Do not check entitlement on a client-sent `projectId` and then export a `reportId` belonging to another project.
 
-Ví dụ luồng đúng:
+Example of a proper flow:
 
 ```text
-Xác thực người gọi
-→ xác định tenant được phép sử dụng trong yêu cầu
-→ tải báo cáo có giới hạn tenant
-→ lấy dự án thực tế của báo cáo
-→ kiểm tra quyền đối tượng và entitlement trên chính dự án đó
-→ chọn và xuất đúng tập dữ liệu được phép
+Authenticate caller
+→ determine tenant authorized for use in the request
+→ load report scoped to that tenant
+→ retrieve the report's actual project
+→ check object permissions and entitlements on that exact project
+→ select and export only the permitted dataset
 ```
 
-Một tham số tenant trong URL hoặc header có thể là lựa chọn ngữ cảnh, nhưng chỉ được dùng sau khi xác minh người gọi có quyền trong ngữ cảnh đó. Nó không phải nguồn tự cấp quyền.
+A tenant parameter in the URL or header may serve as a context selector, but only after verifying the caller has rights in that context. It is not a self-granting authority.
 
-### 7.2. Kiểm tra một lần rồi truy vấn rộng là chưa đủ
+### 7.2. Checking once then querying broadly is insufficient
 
-Đoạn mã khái niệm sau có lỗi:
+The following conceptual snippet is flawed:
 
 ```java
 requireCanExport(actor, projectId);
 return reports.findAllByUserSuppliedFilter(filter);
 ```
 
-Nếu `filter` có thể chọn tenant hoặc dự án khác, dữ liệu đầu ra không còn bị ràng buộc bởi đối tượng đã kiểm tra.
+If `filter` can select another tenant or project, the output data is no longer constrained by the checked object.
 
-Truy vấn cần được xây từ phạm vi đã được xác nhận ở máy chủ:
+Queries must be built from server-verified scope:
 
 ```text
 tenant_id = authorized_tenant
 AND project_id IN authorized_project_set
-AND các điều kiện lọc nghiệp vụ được phép
+AND permitted business filter conditions
 ```
 
-Nếu một lệnh chỉ được cấp cho một dự án, không mở rộng thành tập mọi dự án người dùng nhìn thấy. Quyền xem nhiều tài nguyên chưa chắc đi cùng entitlement xuất nhiều tài nguyên.
+If a command is authorized for only one project, do not widen it to the set of all projects the user can see. Permission to view multiple resources does not necessarily imply an entitlement to export multiple resources.
 
-### 7.3. Danh sách, tổng số và hành động hàng loạt
+### 7.3. Lists, totals, and bulk actions
 
-Phạm vi phải áp dụng cho cả dữ liệu chính, số lượng kết quả, thông tin tổng hợp và endpoint tải file. Một danh sách đã lọc đúng nhưng trả `totalCount` toàn tenant vẫn có thể làm lộ thông tin ngoài phạm vi.
+Scope must apply to primary data, result counts, aggregate summaries, and file download endpoints alike. A properly filtered list that returns a tenant-wide `totalCount` can still leak out-of-scope information.
 
-Với yêu cầu hàng loạt, phải kiểm tra từng đối tượng hoặc dùng truy vấn chứng minh toàn bộ tập nằm trong phạm vi. Quy định rõ hành vi toàn bộ hoặc không gì cả, hay trả kết quả từng phần; không dùng quyền của phần tử đầu tiên cho mọi phần tử phía sau.
+For bulk requests, check every object or use a query proving the entire set falls within scope. Define all-or-nothing vs. partial results explicitly; do not apply the first item's permission to every subsequent item.
 
-Cursor phân trang và đường dẫn tải kết quả cần gắn với truy vấn, phạm vi và cơ chế xác thực phù hợp. Một cursor có chữ ký chỉ chống sửa nội dung; nếu server không kiểm tra người dùng hiện tại và hiệu lực quyền, nó vẫn có thể bị dùng lại ngoài dự kiến.
+Pagination cursors and result download paths must be bound to the query, scope, and appropriate authentication mechanisms. A signed cursor only prevents tampering; if the server does not check the current user and entitlement validity, it can still be reused unexpectedly.
 
-## 8. Thời hạn, thay đổi phạm vi và độ mới của quyết định
+## 8. Expiration, scope changes, and decision freshness
 
-### 8.1. Dùng khoảng thời gian có biên rõ ràng
+### 8.1. Use intervals with explicit boundaries
 
-Một quy ước dễ kiểm thử là khoảng nửa mở:
+An easily testable convention is the half-open interval:
 
 ```text
 valid_from <= server_now < valid_until
 ```
 
-Tại đúng `valid_until`, grant đã hết hiệu lực. Mốc thời gian lấy từ đồng hồ máy chủ, được so sánh bằng các thời điểm nhất quán. Client không được gửi một `now` cũ để tiếp tục hưởng quyền.
+At exact `valid_until`, the grant has expired. Timestamps come from the server clock and are compared using consistent instants. Clients must not send an old `now` to continue enjoying rights.
 
-Nếu sản phẩm có grant không hết hạn, dùng trạng thái thời hạn tường minh. Đừng để một ngày hết hạn bị thiếu do lỗi dữ liệu biến thành quyền vĩnh viễn ngoài chủ ý.
+If the product supports non-expiring grants, use an explicit validity state. Do not let a missing expiration date caused by a data bug silently become a perpetual right.
 
-Thời hạn của giấy phép, kỳ quota, thời hạn phiên đăng nhập và tuổi của một token có thể khác nhau. Một token còn hạn không tự kéo dài grant đã hết hạn; một kỳ quota mới cũng không tự khôi phục grant đã bị thu hồi.
+License validity, quota windows, login session lifetime, and token age can differ. A still-valid token does not extend an expired grant; a new quota window also does not restore a revoked grant.
 
-### 8.2. Phạm vi thay đổi giữa kiểm tra và thực thi
+### 8.2. Scope changing between check and execution
 
-Giả sử tại T1, báo cáo R1 thuộc P1 nên kiểm tra đạt. Tại T2, báo cáo chuyển sang P2. Tại T3, hệ thống xuất R1 dựa trên kết quả cũ.
+Suppose at T1, report R1 belongs to P1 so the check passes. At T2, the report moves to P2. At T3, the system exports R1 based on the stale check result.
 
-Nếu chính sách đánh giá theo vị trí hiện tại, đây là lỗi kiểm tra ở một thời điểm nhưng dùng dữ liệu ở thời điểm khác. Cần bảo vệ quan hệ tài nguyên bằng transaction, khóa, phiên bản hoặc cơ chế ảnh chụp có ngữ nghĩa rõ ràng.
+If policy evaluates against current location, this is a time-of-check-to-time-of-use flaw. Resource relationships must be protected by transactions, locks, versions, or snapshot mechanisms with clear semantics.
 
-Tương tự, grant có thể bị thu hẹp, người dùng bị gỡ khỏi nhóm hoặc seat bị thu hồi sau khi giao diện đã hiển thị nút xuất. Quyết định phía giao diện không có hiệu lực thay cho quyết định máy chủ lúc tạo lệnh.
+Similarly, a grant may be narrowed, a user removed from a group, or a seat revoked after the UI rendered the export button. A UI-side decision has no authority to override the server decision at command creation time.
 
-### 8.3. Token và cache cần có giới hạn độ cũ
+### 8.3. Tokens and caches require freshness bounds
 
-Một cache key chỉ gồm `userId` và `feature` là quá rộng nếu quyết định còn phụ thuộc tenant, tài nguyên, hành động, phiên bản grant và bối cảnh. Nó có thể tái dùng kết quả cho một đối tượng khác.
+A cache key containing only `userId` and `feature` is too broad if the decision also depends on tenant, resource, action, grant version, and context. It may reuse a result for a different object.
 
-Có thể cache dữ liệu cấp quyền hoặc kết quả quyết định với những thành phần và quy tắc vô hiệu hóa thích hợp. Cần xác định:
+Authorization data or decision results may be cached with appropriate components and invalidation rules. Define:
 
-- Quyết định có thể cũ tối đa bao lâu đối với từng loại thao tác?
-- Thay đổi grant, nhóm, seat hoặc tài nguyên làm mất hiệu lực những cache nào?
-- Có dùng phiên bản chính sách hoặc một authorization epoch để nhận biết thay đổi không?
-- Nếu không xác minh được độ mới cần thiết, thao tác được chặn hay được chấp nhận theo một chính sách giới hạn cụ thể?
+- How stale a decision may be at most for each operation type.
+- Which caches are invalidated when grants, groups, seats, or resources change.
+- Whether policy versions or an authorization epoch are used to detect changes.
+- When required freshness cannot be verified, whether the operation is blocked or accepted under a specific bounded policy.
 
-TTL ngắn chỉ giới hạn độ cũ, không tạo thu hồi tức thì. Gửi một sự kiện xóa cache cũng chưa chứng minh mọi instance đã nhận. Nếu nghiệp vụ yêu cầu chặn ngay sau một điểm commit, đường thực thi phải có cách kiểm chứng phiên bản hiện tại hoặc dùng nguồn quyết định đáp ứng yêu cầu đó.
+Short TTLs only bound staleness; they do not provide instant revocation. Publishing a cache-eviction event also does not prove every instance received it. If business rules require immediate blocking after a commit point, the execution path must have a way to verify the current version or use a decision source that meets that requirement.
 
-JWT có chữ ký chứng minh nội dung do bên phát hành ký và chưa bị sửa. Nó không tự chứng minh nội dung về entitlement vẫn hiện hành. Nếu chọn dùng capability có hạn cho phép thực thi độc lập, cần chấp nhận và công bố ngữ nghĩa thu hồi tương ứng; không đồng thời hứa kiểm tra quyền hiện tại mà chỉ dựa vào token cũ.
+A signed JWT proves the payload was signed by the issuer and has not been altered. It does not prove the entitlement claims remain current. If choosing to use bounded capabilities allowing offline/independent execution, accept and publish the corresponding revocation semantics; do not promise real-time checks while relying only on stale tokens.
 
-## 9. Transaction, quota và idempotency phải giữ cùng phạm vi
+## 9. Transactions, quotas, and idempotency must preserve the same scope
 
-### 9.1. Kiểm tra đúng grant rồi mới giữ ngân sách đúng chỗ
+### 9.1. Check the right grant before reserving the exact budget
 
-Trong ví dụ U17 còn 300 dòng quota, hai yêu cầu đồng thời muốn xuất 200 dòng mỗi yêu cầu. Cả hai có thể cùng đọc số còn lại là 300 và cùng được chấp nhận nếu kiểm tra và cập nhật tách rời.
+In the example where U17 has 300 rows of quota left, two concurrent requests want to export 200 rows each. Both could read remaining = 300 and both be accepted if checking and updating are separated.
 
-Cần một ranh giới nguyên tử cho việc xác nhận phạm vi và giữ ngân sách. Ví dụ, bộ đếm quota có thể được bảo vệ bằng khóa hoặc cập nhật có điều kiện:
+An atomic boundary is required for scope confirmation and budget reservation. For example, quota counters can be protected by locks or conditional updates:
 
 ```text
 used + reserved + requested <= limit
 ```
 
-Ngân sách phải gắn với đúng định danh đã chọn, chẳng hạn grant hoặc pool hợp lệ, tính năng, cửa sổ thời gian và đơn vị tính. Không tạo một hàng quota mới theo `requestId` để mỗi request đều bắt đầu với hạn mức đầy đủ.
+Budgets must tie to the exact selected identifier, such as the valid grant or pool, feature, time window, and unit. Do not create a new quota row per `requestId` so every request starts with a full allowance.
 
-Nếu có cả giới hạn của người dùng và giới hạn toàn tenant, cả hai đều phải được thỏa mãn. Giữ ngân sách cá nhân không được làm vượt ngân sách tổng; cập nhật các ngân sách liên quan cần cùng transaction hoặc cơ chế phối hợp tương đương.
+If both per-user and tenant-wide limits exist, both must be satisfied. Reserving personal budget must not exceed the aggregate budget; updating related budgets requires the same transaction or equivalent coordination mechanism.
 
-### 9.2. Giữ trước và quyết toán
+### 9.2. Reserve beforehand and settle afterward
 
-Với tác vụ xuất bất đồng bộ, có thể giữ một số dòng tối đa trước khi chạy rồi quyết toán theo số thực tế:
+For asynchronous export jobs, reserve a maximum row count before running, then settle based on the actual count:
 
 ```text
-Khi nhận lệnh: reserved += row_limit
-Khi thành công: reserved -= row_limit; used += actual_rows
-Điều kiện: 0 <= actual_rows <= row_limit
-Khi hủy hoặc thất bại chắc chắn: giải phóng phần giữ đúng một lần
+On command acceptance: reserved += row_limit
+On success: reserved -= row_limit; used += actual_rows
+Condition: 0 <= actual_rows <= row_limit
+On cancellation or confirmed failure: release reservation exactly once
 ```
 
-Worker phải thực thi giới hạn đầu ra tương ứng. Nếu giữ 100 dòng nhưng sau đó xuất 1.000 dòng vì dữ liệu tăng lên, phép giữ quota không còn bảo vệ được nghiệp vụ. Có thể dùng tập dữ liệu đã chốt hoặc truy vấn có giới hạn cứng, với quy tắc đếm nhất quán.
+The worker must enforce the corresponding output limit. If 100 rows were reserved but 1,000 rows are exported because data grew, quota reservation no longer protects the business rule. Use a frozen dataset or a hard-limited query with consistent counting rules.
 
-Một reservation hết hạn không tự chứng minh worker cũ đã dừng. Trước khi giải phóng để cấp lại ngân sách, cần vô hiệu hóa quyền hoàn tất của lần thực thi cũ, chẳng hạn bằng thế hệ xử lý và kiểm tra phiên bản khi công bố kết quả. Nếu không, worker cũ và worker mới đều có thể dùng cùng phần quota.
+An expired reservation does not prove the old worker has stopped. Before releasing and reallocating budget, invalidate the old execution's completion authority, such as via execution generations and version checks upon result publication. Otherwise, both the old worker and a new worker could consume the same quota.
 
-### 9.3. Gửi lại không được đổi phạm vi hoặc trừ quota lần nữa
+### 9.3. Retries must not change scope or deduct quota again
 
-Một lệnh bền vững nên gắn với fingerprint gồm các dữ liệu có ý nghĩa:
+A durable command should bind to a fingerprint comprising meaningful inputs:
 
 ```text
-tenant, actor hoặc chủ thể được đại diện,
+tenant, actor or represented subject,
 action, target_resource, normalized_filter, row_limit
 ```
 
-Máy chủ lưu idempotency key trong phạm vi tenant, chủ thể và loại thao tác phù hợp:
+The server stores idempotency keys within the appropriate tenant, subject, and operation type scope:
 
-- Cùng key, cùng nội dung: tìm về cùng lệnh và reservation, không giữ thêm quota.
-- Cùng key, khác tài nguyên, bộ lọc hoặc giới hạn dòng: trả xung đột, không sửa ý định cũ.
-- Khác key: có thể là lệnh mới nhưng vẫn dùng cùng ngân sách nghiệp vụ, không được cấp quota mới ngoài chính sách.
+- Same key, same content: resolve to the same command and reservation without reserving additional quota.
+- Same key, different resource, filter, or row limit: return conflict without modifying the original intent.
+- Different key: may be a new command, but still shares the same business budget without granting new quota outside policy.
 
-Khi trả lại kết quả cũ, kiểm tra quyền truy cập hiện tại theo ngữ nghĩa sản phẩm. Việc một lệnh từng được phép không tự cho người đã bị thu hồi quyền tải lại dữ liệu mãi mãi.
+When returning an old result, check current access rights per product semantics. A command once permitted does not automatically allow someone whose rights were revoked to download data forever.
 
-## 10. Mã giả Java: nhận lệnh xuất trong phạm vi được phép
+## 10. Java pseudocode: accepting an export command within authorized scope
 
-Đoạn mã sau minh họa việc nhận lệnh, chọn grant và giữ quota trong một cơ sở dữ liệu. Nó dùng một khóa điều phối theo tenant để làm rõ ranh giới nhất quán; đây là cách đơn giản phục vụ giải thích, có thể gây tranh chấp lớn trong hệ thống thật.
+The following snippet illustrates command acceptance, grant selection, and quota reservation in a single database. It uses a tenant-level coordination lock to clarify the consistency boundary; this is simplified for illustration and may cause high contention in real systems.
 
-Tất cả thay đổi ảnh hưởng đến quyết định trong mô hình này, gồm grant, thành viên, seat và quan hệ tài nguyên, phải tuân thủ cùng giao thức điều phối. Nếu một dịch vụ khác cập nhật độc lập, cần cơ chế phiên bản hoặc phối hợp khác; tên hàm có chữ `lock` không tự bảo đảm nhất quán phân tán.
+All state changes affecting decisions in this model—including grants, membership, seats, and resource relationships—must adhere to the same coordination protocol. If another service updates independently, versioning or another coordination mechanism is required; a method name containing `lock` does not automatically guarantee distributed consistency.
 
 ```java
 @Transactional
@@ -367,7 +367,7 @@ public ExportReceipt requestExport(
         int rowLimit,
         String idempotencyKey) {
 
-    // tenant đến từ ngữ cảnh đã xác thực và được phép sử dụng.
+    // tenant comes from the authenticated and authorized context.
     scopeGuard.lockTenant(actor.tenantId());
 
     var report = reports.findInTenant(actor.tenantId(), reportId)
@@ -384,7 +384,7 @@ public ExportReceipt requestExport(
         report,
         executionContext.fromTrustedServerState()
     );
-    // Bao gồm quyền đối tượng, tư cách hưởng và một grant khớp đầy đủ.
+    // Includes object permissions, eligibility, and a fully matching grant.
 
     var fingerprint = fingerprints.forExport(
         actor, report, filter, rowLimit
@@ -417,171 +417,171 @@ public ExportReceipt requestExport(
 }
 ```
 
-Các điểm cần hiện thực trong mã thật:
+Requirements for production code:
 
-- `requireCurrentDecision` không được lấy tenant, nhóm, quyền đối tượng hoặc grant trực tiếp từ request body.
-- `decision` giữ được quan hệ giữa hành động và phạm vi của grant đã chọn; không chỉ trả một cờ `true`.
-- Quota và operation được commit cùng nhau. Nếu không giữ được quota, operation và outbox cũng rollback.
-- Có unique constraint cho phạm vi idempotency và cho reservation của cùng operation. Việc kiểm tra trước không thay thế ràng buộc chống tạo trùng đồng thời.
-- `scopeBinding` ghi nhận tài nguyên, bộ lọc, giới hạn và các phiên bản cần thiết; nó không phải một giấy phép vô thời hạn cho worker.
-- Mọi truy vấn và liên kết tiếp theo vẫn giữ tenant. Một lần lọc tenant ở đầu không bảo vệ một truy vấn khác chỉ dùng ID bên ngoài.
-- Đây mới là tiếp nhận lệnh, chưa phải đã tạo hoặc công bố file. Những bước sau phải giữ ràng buộc ở phần tiếp theo.
+- `requireCurrentDecision` must not take tenant, group, object permissions, or grants directly from the request body.
+- `decision` preserves the relationship between action and scope of the selected grant rather than returning just a `true` flag.
+- Quota and operation commit together. If quota cannot be reserved, the operation and outbox roll back as well.
+- Unique constraints cover the idempotency scope and the reservation per operation. Pre-checking does not replace constraints against concurrent creation.
+- `scopeBinding` captures resource, filter, limits, and required versions; it is not an indefinite license for the worker.
+- Every subsequent query and join still enforces tenant boundaries. Filtering by tenant once upfront does not protect another query using only an external ID.
+- This only accepts the command, not yet generating or publishing the file. Subsequent steps must preserve the constraints in the next section.
 
-Trong hệ thống có lưu lượng lớn, có thể thay khóa tenant bằng khóa hẹp hơn, optimistic locking hoặc một dịch vụ quyết định có giao thức phiên bản. Dù chọn cách nào, cần chứng minh cùng các bất biến, thay vì chỉ bỏ khóa để giảm thời gian chờ.
+In high-traffic systems, tenant-wide locks may be replaced with narrower locks, optimistic locking, or a decision service with a versioning protocol. Regardless of the choice, the same invariants must be proven rather than simply dropping locks to reduce latency.
 
-## 11. Tác vụ nền và tải kết quả phải giữ nguyên ranh giới quyền
+## 11. Background jobs and result downloads must preserve permission boundaries
 
-Một luồng xuất có thể đi qua nhiều bước:
+An export flow may span multiple steps:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu xuất] --> B[Kiểm tra quyền và phạm vi]
-    B --> C[Giữ quota và lưu operation]
-    C --> D[Worker nhận đúng operation]
-    D --> E[Kiểm tra lại quyền hiện tại và binding]
-    E --> F[Tạo kết quả riêng tư trong đúng phạm vi]
-    F --> G[Kiểm tra trước công bố và quyết toán]
-    G --> H[Đánh dấu sẵn sàng]
-    H --> I[Kiểm tra quyền khi tải]
+    A[Export request] --> B[Check permissions and scope]
+    B --> C[Reserve quota and save operation]
+    C --> D[Worker claims exact operation]
+    D --> E[Re-check current permissions and binding]
+    E --> F[Generate private result in exact scope]
+    F --> G[Check before publish and settle]
+    G --> H[Mark ready]
+    H --> I[Check permissions on download]
 ```
 
-Trong mô hình của bài, entitlement phải còn phù hợp khi worker bắt đầu, khi công bố kết quả và khi người dùng tải. Sản phẩm khác có thể bảo lưu một số lệnh đã được chấp nhận trước lúc hết hạn, nhưng phải định nghĩa rõ ngoại lệ đó; không để việc xếp hàng vô tình trở thành quyền vĩnh viễn.
+In this lesson's model, the entitlement must remain valid when the worker starts, when the result is published, and when the user downloads it. Other products may grandfather commands accepted prior to expiration, but that exception must be explicitly defined; do not let queuing accidentally turn into perpetual rights.
 
-### 11.1. Worker lấy ý định từ operation bền vững
+### 11.1. Workers derive intent from durable operations
 
-Thông điệp hàng đợi nên tham chiếu đến operation. Worker đọc lại các dữ liệu đã được chốt ở máy chủ thay vì tin một payload có `tenantId`, `isPremium`, `projectIds` và `approved=true`.
+Queue messages should reference the operation. The worker re-reads server-pinned data instead of trusting a payload containing `tenantId`, `isPremium`, `projectIds`, and `approved=true`.
 
-Các lần phát lại cùng thông điệp không được sinh operation hoặc reservation mới. Worker cần nhận quyền xử lý theo trạng thái và thế hệ hợp lệ, đồng thời giữ được định danh của cùng một ý định.
+Re-deliveries of the same message must not spawn new operations or reservations. The worker must claim execution rights according to valid state and generation while preserving the identity of the same intent.
 
-Nếu report đã chuyển dự án, grant đã bị thu hồi hoặc người dùng không còn được hưởng qua nhóm, kiểm tra lại phải phát hiện theo chính sách hiện hành. Không đổi đích sang một tài nguyên khác để “giúp” lệnh tiếp tục chạy.
+If the report moved projects, the grant was revoked, or the user lost group eligibility, the re-check must detect it per current policy. Do not switch targets to another resource to "help" the job keep running.
 
-### 11.2. Kiểm tra đầu vào chưa bảo vệ toàn bộ quá trình tạo file
+### 11.2. Input checks do not protect the entire file generation process
 
-Khi tác vụ quét dữ liệu lâu, phạm vi có thể thay đổi giữa lúc bắt đầu và kết thúc. Một cách xử lý là tạo dữ liệu trong vùng lưu trữ riêng tư, ràng buộc truy vấn với binding đã xác nhận, rồi kiểm tra phiên bản và quyền hiện tại trước khi công bố.
+When a data scan runs for a long time, scope may change between start and finish. One approach is generating data in private storage, binding the query to the confirmed binding, and re-checking versions and current permissions before publishing.
 
-Nếu thay đổi làm kết quả không còn hợp lệ, hủy hoặc tạo lại theo quyết định mới; không công bố file đã chứa dữ liệu ngoài phạm vi chỉ vì kiểm tra đầu tiên từng đạt. Quy trình công bố phải được phối hợp với thao tác thu hồi để có điểm phân xử rõ ràng, không phải “đọc quyền rồi cập nhật READY” mà không bảo vệ khoảng giữa.
+If changes render the result invalid, cancel or regenerate according to the new decision; do not publish a file containing out-of-scope data simply because the initial check passed. The publish flow must coordinate with revocation so there is a clear arbitration point, rather than "read permission then update READY" without protecting the gap.
 
-Việc ghi file vào kho đối tượng không nằm trong transaction cơ sở dữ liệu cục bộ. Vì vậy, file trung gian cần ở trạng thái riêng tư; chỉ cho tải qua trạng thái công bố có thẩm quyền và cơ chế kiểm tra phù hợp. Khi database rollback, một file trung gian còn tồn tại không được tự trở thành đường dẫn tải công khai.
+Writing files to object storage is outside the local database transaction. Therefore, intermediate files must stay private; downloads should only be allowed through an authoritative published state and proper check mechanism. When the database rolls back, an orphaned intermediate file must not become a public download path.
 
-### 11.3. Đường dẫn tải cũng là một đường truy cập dữ liệu
+### 11.3. Download paths are also data access paths
 
-Một endpoint kiểm tra quyền đúng nhưng trả URL công khai dài hạn sẽ tạo đường vòng quanh kiểm tra lần sau. Nếu dùng URL có chữ ký, phải hiểu thời hạn và khả năng thu hồi của cơ chế lưu trữ.
+An endpoint that checks permissions properly but returns a long-lived public URL creates a bypass around future checks. If signed URLs are used, understand the storage mechanism's lifetime and revocation capabilities.
 
-Nếu chính sách yêu cầu kiểm tra quyền hiện tại cho mỗi lần tải, có thể dùng một cổng tải thực hiện kiểm tra và kiểm soát việc truy cập đối tượng riêng tư. Một URL tải trực tiếp có hiệu lực độc lập không tự đáp ứng lời hứa đó chỉ vì URL được tạo sau một lần kiểm tra đúng.
+If policy requires checking current permissions on every download, use a download gateway that performs checks and controls access to the private object. An independently valid direct download URL does not satisfy that promise merely because it was generated after a valid initial check.
 
-Quyền đã thu hồi không thể làm người dùng quên dữ liệu họ đã tải trước đó. Phạm vi bảo đảm của hệ thống là ngăn những hành vi và lần truy cập tiếp theo theo điểm thực thi đã định nghĩa.
+Revoking rights cannot make a user forget data they previously downloaded. The system's guarantee boundary is preventing subsequent actions and accesses at defined enforcement points.
 
-## 12. Vòng đời grant và cách thu hẹp quyền
+## 12. Grant lifecycle and narrowing rights
 
-Máy trạng thái cấp quyền có thể gồm `PENDING`, `ACTIVE`, `SUSPENDED`, `EXPIRED`, `REVOKED`. Chỉ trạng thái được chính sách cho phép mới tham gia quyết định cho phép.
+A grant state machine may include `PENDING`, `ACTIVE`, `SUSPENDED`, `EXPIRED`, `REVOKED`. Only states allowed by policy participate in allow decisions.
 
-Những chuyển đổi cần phân biệt:
+Transitions to distinguish:
 
-| Thay đổi | Hành vi cần xác định |
+| Change | Required behavior |
 | --- | --- |
-| Gia hạn thời gian | Có căn cứ cấp tiếp và phiên bản mới; không tự khôi phục mọi nguồn đã bị thu hồi |
-| Thu hẹp từ toàn tenant xuống P1 | Quyền trên tài nguyên khác chấm dứt theo thời điểm hiệu lực và chính sách lệnh đang chạy |
-| Gỡ U17 khỏi nhóm | Quyền thông qua nhóm dừng; grant trực tiếp độc lập được đánh giá riêng |
-| Thu hồi seat | Không tiếp tục sử dụng seat cũ qua token hoặc cache cũ ngoài độ trễ cho phép |
-| Chuyển báo cáo khỏi P1 | Quyền theo phạm vi động phải đánh giá lại quan hệ hiện tại |
-| Đình chỉ nguồn cấp | Các grant phụ thuộc nguồn được đánh giá theo quy tắc phụ thuộc đã định nghĩa |
-| Cấp lại sau thu hồi | Có hành động có thẩm quyền và dấu vết mới; không do một request cũ tự kích hoạt |
+| Time renewal | Requires ongoing grounds and a new version; does not auto-restore revoked sources |
+| Narrowing from tenant-wide to P1 | Rights on other resources cease at effective time and per in-flight command policy |
+| Removing U17 from group | Group-derived rights cease; independent direct grants are evaluated separately |
+| Seat revocation | Old seats must not remain usable via stale tokens or caches beyond allowed lag |
+| Moving report out of P1 | Dynamic-scope rights must re-evaluate current relationships |
+| Suspending grant source | Dependent grants are evaluated per defined dependency rules |
+| Re-granting after revocation | Requires authorized action and new audit trail; not triggered automatically by an old request |
 
-Lưu nguồn, phiên bản và thời điểm hiệu lực giúp giải thích vì sao một quyết định trước đây được cho phép nhưng quyết định hiện tại bị từ chối. Không sửa lịch sử cấp quyền để làm như người dùng chưa từng được cấp hoặc luôn được cấp rộng hơn.
+Storing source, version, and effective timestamps explains why an earlier decision was allowed while the current decision is denied. Do not rewrite grant history to pretend a user was never granted or was always granted more broadly.
 
-Nếu một người có nhiều grant hợp lệ, thu hồi một grant không nhất thiết làm mất toàn bộ khả năng sử dụng. Bộ đánh giá phải tính lại theo chính sách kết hợp, đồng thời vẫn tôn trọng các điều kiện chặn chung. Tránh cả hai cực: giữ quyền đã hết căn cứ hoặc xóa nhầm quyền độc lập vẫn còn hợp lệ.
+If a user holds multiple valid grants, revoking one does not necessarily eliminate all usability. The evaluator must recompute under the combination policy while respecting global deny conditions. Avoid both extremes: retaining rights whose grounds ended or mistakenly deleting independent still-valid rights.
 
-## 13. Kiểm thử tình huống vượt phạm vi
+## 13. Testing scope-escalation scenarios
 
-Kiểm thử phải quan sát cả quyết định và hiệu lực: dữ liệu trả về, operation, reservation, số quota đã dùng, file đã công bố và khả năng tải. Mã HTTP từ chối chưa đủ nếu file vẫn được tạo hoặc dữ liệu vẫn rò rỉ qua một endpoint khác.
+Tests must observe both the decision and side effects: returned data, operations, reservations, quota used, published files, and downloadability. An HTTP denial code is insufficient if the file was still generated or data still leaks through another endpoint.
 
-| Tình huống | Cách thử | Kết quả cần chứng minh |
+| Scenario | How to test | Result to prove |
 | --- | --- | --- |
-| Sai tenant | Đổi ID sang tài nguyên của tenant B | Không đọc dữ liệu, giữ quota hoặc tạo lệnh ngoài quyền |
-| Sai chủ thể hưởng | Gửi `subjectId` của người có grant rộng hơn | Không đổi danh tính hưởng quyền nếu thiếu ủy nhiệm |
-| Sai dự án | Có entitlement P1 nhưng yêu cầu xuất P2 | Bị chặn dù có quyền xem P2 |
-| Sai hành động | Có `VIEW_REPORT`, gọi `EXPORT_CSV` | Không suy ra quyền xuất từ quyền xem |
-| Ghép hai grant | G1 cho xuất P1, G2 cho xem P2 | Không cho xuất P2 bằng cách ghép các chiều |
-| Thiếu phạm vi | Grant thiếu định danh tài nguyên bắt buộc | Không mặc định thành toàn tenant |
-| Sai môi trường | Dùng grant sandbox trên production | Không mở rộng bối cảnh sử dụng |
-| Đúng biên hết hạn | Gọi trước, đúng và sau `valid_until` | Kết quả theo khoảng thời gian đã định nghĩa |
-| Nguồn bị thu hồi | Giữ token cũ rồi dùng sau thời điểm chặn | Không vượt giới hạn độ cũ mà chính sách cho phép |
-| Gỡ khỏi nhóm | Tạo lệnh rồi gỡ tư cách hưởng qua nhóm | Xử lý tại các điểm thực thi theo chính sách đã định nghĩa |
-| Di chuyển tài nguyên | Kiểm tra R1 ở P1 rồi chuyển sang P2 trước thực thi | Không dùng quan hệ cũ để xuất ngoài phạm vi |
-| Chèn bộ lọc rộng | Kiểm tra P1 nhưng filter chọn mọi dự án | Truy vấn chỉ lấy dữ liệu trong phạm vi được cấp |
-| Batch trộn phạm vi | Gửi chung ID thuộc P1, P2 và tenant B | Không lấy quyền phần tử đầu để cho phép cả lô |
-| Gửi lại cùng key | Phát lại cùng nội dung nhiều lần | Cùng operation, không giữ hoặc trừ quota thêm |
-| Đổi payload giữ key | Đổi report hoặc giới hạn dòng dưới key cũ | Xung đột, không sửa ý định cũ |
-| Quota đồng thời | Còn 300 dòng, hai lệnh mỗi lệnh 200 dòng | Không đồng thời giữ tổng 400 dòng |
-| Reservation hết hạn | Worker cũ tiếp tục sau khi ngân sách được cấp lại | Worker cũ không còn quyền công bố hoặc quyết toán |
-| Tải qua đường vòng | Dùng lại URL hoặc gọi thẳng kho file | Không vượt cơ chế truy cập và thời hạn đã cam kết |
-| Endpoint tổng số | Yêu cầu danh sách trong phạm vi hẹp | Count và tổng hợp không làm lộ dữ liệu ngoài quyền |
-| Gửi lại thao tác cấp quyền cũ | Thu hồi grant rồi phát lại request đã xử lý | Không tự khôi phục quyền vì thiếu chống trùng và kiểm tra trạng thái |
+| Wrong tenant | Switch ID to a resource in tenant B | No data read, quota reserved, or out-of-scope command created |
+| Wrong beneficiary | Send `subjectId` of someone with a broader grant | Beneficiary identity not switched without delegation |
+| Wrong project | Entitled to P1, request export for P2 | Blocked even with view permission on P2 |
+| Wrong action | Have `VIEW_REPORT`, call `EXPORT_CSV` | Export permission not inferred from view permission |
+| Splicing two grants | G1 allows export P1, G2 allows view P2 | Exporting P2 not allowed by combining dimensions |
+| Missing scope | Grant missing required resource identifier | Does not default to tenant-wide |
+| Wrong environment | Use sandbox grant on production | Execution context not widened |
+| Exact expiration boundary | Call before, at, and after `valid_until` | Behavior follows the defined time interval |
+| Revoked source | Hold old token and use after block time | Does not exceed staleness bound allowed by policy |
+| Removed from group | Create command then remove group eligibility | Handled at enforcement points per defined policy |
+| Resource moved | Check R1 in P1 then move to P2 before execution | Old relationship not used to export out of scope |
+| Broad filter injection | Checked P1 but filter selects all projects | Query retrieves only data within granted scope |
+| Mixed-scope batch | Send IDs belonging to P1, P2, and tenant B together | First item's permission not used to allow the whole batch |
+| Retry with same key | Replay identical payload multiple times | Same operation, no extra quota reserved or deducted |
+| Changed payload with same key | Change report or row limit under old key | Conflict, original intent unaltered |
+| Concurrent quota | 300 rows remaining, two commands of 200 rows each | Total 400 rows not concurrently reserved |
+| Expired reservation | Old worker continues after budget is reallocated | Old worker can no longer publish or settle |
+| Download bypass | Reuse URL or access object store directly | Does not bypass access control and promised lifetime |
+| Totals endpoint | Request list in narrow scope | Counts and aggregations do not leak out-of-scope data |
+| Replay old grant operation | Revoke grant then replay processed request | Does not auto-restore rights due to missing dedup and state checks |
 
-### 13.1. Kiểm thử đồng thời với dữ liệu nghiệp vụ
+### 13.1. Concurrent testing with business data
 
-Hai request nối tiếp không chứng minh được cơ chế kiểm soát tranh chấp. Dùng hai transaction hoặc kết nối độc lập và điểm đồng bộ để cùng cạnh tranh trên trạng thái ban đầu.
+Two sequential requests do not prove race-control mechanisms. Use two independent transactions or connections with a synchronization barrier to genuinely contend on the initial state.
 
-Trong trường hợp quota còn 300 dòng và hai lệnh mới đều giữ 200 dòng:
-
-```text
-Số reservation mới được chấp nhận <= 1
-Tổng used + reserved <= limit
-Không có operation thực thi hợp lệ mà thiếu reservation tương ứng
-Gửi lại lệnh đã nhận không làm tăng reserved lần nữa
-```
-
-Với thu hồi quyền cạnh tranh công bố file, cần chạy cả hai thứ tự commit. Nếu thu hồi thắng theo điểm phân xử đã định nghĩa, file không được công bố dựa trên quyền cũ. Nếu công bố thắng, việc tải tiếp vẫn phải theo quy tắc quyền hiện tại của mô hình.
-
-### 13.2. Kiểm thử theo chuỗi và thuộc tính
-
-Các chuỗi hữu ích gồm:
+When quota has 300 rows left and two new commands each reserve 200 rows:
 
 ```text
-Cấp P1 → tạo lệnh → thu hẹp quyền → worker chạy
-Cấp theo nhóm → tạo lệnh → rời nhóm → tải kết quả
-Kiểm tra báo cáo P1 → chuyển báo cáo sang P2 → công bố
-Giữ quota → worker bị ngắt → hết hạn giữ → worker cũ chạy lại
-Gửi cùng key → đổi tài nguyên → gửi lại
-Thu hồi grant cha → dùng grant con
+Accepted new reservations <= 1
+Total used + reserved <= limit
+No valid running operation lacks a corresponding reservation
+Retrying an already accepted command does not increase reserved again
 ```
 
-Có thể kiểm tra những thuộc tính chung trong mô hình không có ngoại lệ mở rộng quyền:
+For revocation racing with file publication, exercise both commit orders. If revocation wins at the defined arbitration point, the file must not be published based on stale rights. If publication wins, subsequent downloads must still obey the model's current authorization rules.
 
-- Thu hẹp tài nguyên của cùng grant không làm tập hành vi được phép rộng hơn.
-- Rút ngắn thời hạn không làm xuất hiện một quyền mới sau thời điểm kết thúc.
-- Thêm một grant xem P2 không làm grant xuất P1 mở rộng sang P2.
-- Gửi lại cùng lệnh không tạo thêm hiệu lực hoặc ngân sách.
-- Mọi file công bố đều có binding hợp lệ và dấu quyết toán đúng một lần.
+### 13.2. Sequence and property-based testing
 
-Các thuộc tính này cần gắn với chính sách cụ thể, nhất là khi có nhiều nguồn cấp hoặc pooling. Không dùng một kỳ vọng đơn giản như “thu hồi một grant là mất mọi quyền” nếu người dùng vẫn còn một nguồn độc lập hợp lệ.
+Useful sequences include:
 
-## 14. Audit và giải thích quyết định
+```text
+Grant P1 → create command → narrow scope → worker runs
+Grant via group → create command → leave group → download result
+Check report in P1 → move report to P2 → publish
+Reserve quota → interrupt worker → reservation expires → old worker resumes
+Send same key → change resource → resend
+Revoke parent grant → use child grant
+```
 
-Một quyết định cần có bằng chứng đủ để trả lời vì sao yêu cầu được cho phép hoặc bị chặn:
+General properties testable in models without privilege-expanding exceptions:
 
-- Actor, chủ thể hưởng hoặc được đại diện và tenant thực tế.
-- Hành động, tính năng, tài nguyên và quan hệ dự án đã được kiểm tra.
-- Grant hoặc tập nguồn hợp lệ được dùng, phiên bản và thời điểm đánh giá.
-- Nguồn cấp, tư cách nhóm hoặc seat và các điều kiện chặn liên quan.
-- Budget, cửa sổ quota, reservation, operation và kết quả quyết toán.
-- Thời điểm thu hồi hoặc đổi phạm vi, thế hệ worker và thời điểm công bố nếu có.
+- Narrowing resources on the same grant never widens the permitted set of actions.
+- Shortening validity never introduces a new right after the end time.
+- Adding a view grant on P2 never expands an export grant on P1 to P2.
+- Retrying the same command creates no additional effect or budget consumption.
+- Every published file has a valid binding and exactly-once settlement record.
 
-Mã lý do như `TENANT_MISMATCH`, `NO_MATCHING_SCOPE`, `EXPIRED_GRANT` hoặc `QUOTA_EXCEEDED` giúp quan sát và kiểm thử. Thông tin chi tiết nội bộ không nhất thiết được trả nguyên vẹn cho người gọi; tránh tiết lộ tài nguyên ngoài quyền qua thông báo lỗi.
+These properties must align with the specific policy, especially when multiple sources or pooling exist. Do not assume a naive invariant like "revoking one grant removes all access" if the user still holds another valid independent source.
 
-Dấu vết thay đổi thành công phải được lưu bền vững theo ranh giới thích hợp. Nếu quyết định từ chối dẫn đến rollback, một dòng audit trong cùng transaction cũng rollback; sự kiện từ chối cần đường lưu phù hợp nếu có yêu cầu theo dõi.
+## 14. Audits and explaining decisions
 
-Các tín hiệu đáng chú ý gồm nhiều lần đổi ID trong cùng tính năng, liên tục thử phạm vi toàn tenant, dùng token cũ sau thu hồi, đổi key để tạo thêm lệnh hoặc nhiều lỗi quota trong thời gian ngắn. Giám sát hỗ trợ phát hiện lạm dụng; kiểm tra phạm vi vẫn phải chặn trực tiếp trước hiệu lực được bảo vệ.
+A decision needs sufficient evidence to answer why a request was allowed or blocked:
 
-## 15. Tự đánh giá thiết kế
+- Actor, beneficiary or represented subject, and actual tenant.
+- Action, feature, resource, and project relationship checked.
+- Grant or valid source set used, versions, and evaluation timestamp.
+- Grant source, group membership or seat, and relevant blocking conditions.
+- Budget, quota window, reservation, operation, and settlement outcome.
+- Timestamp of revocation or scope change, worker generation, and publish timestamp if applicable.
 
-1. Entitlement đang được biểu diễn bằng một cờ hay giữ được quan hệ giữa chủ thể, hành động và tài nguyên?
-2. Có chỗ nào ghép tính năng từ grant này với tài nguyên của grant khác không?
-3. Nếu một tham số phạm vi bị thiếu, hệ thống từ chối hay vô tình cho phép toàn bộ?
-4. Dự án và tenant của tài nguyên được tra từ đâu, và truy vấn đầu ra có giữ cùng phạm vi không?
-5. Quyền theo nhóm, seat và ủy nhiệm thay đổi thì quyết định hiện tại được cập nhật như thế nào?
-6. Khi tác vụ nền chạy sau lúc hết hạn hoặc thu hồi, điểm nào kiểm tra lại và ngăn công bố?
-7. Cache, token và URL tải có đáp ứng đúng ngữ nghĩa thu hồi mà sản phẩm cam kết không?
-8. Quota, idempotency và kết quả có cùng gắn với một operation và phạm vi bất biến không?
+Reason codes like `TENANT_MISMATCH`, `NO_MATCHING_SCOPE`, `EXPIRED_GRANT`, or `QUOTA_EXCEEDED` aid observability and testing. Internal details need not be returned verbatim to callers; avoid disclosing out-of-scope resources in error messages.
 
-Entitlement scope biến một quyền được cấp thành ranh giới thực thi cụ thể. Bảo vệ ranh giới đó đòi hỏi giữ nguyên quan hệ giữa các chiều quyền, áp dụng chúng vào đúng dữ liệu và kiểm chứng lại ở những điểm có thể tạo hiệu lực, kể cả khi có thay đổi phạm vi, gửi lại hoặc xử lý bất đồng bộ.
+Trails of successful changes must be durably persisted within the appropriate boundary. If a denial rolls back, an audit row in the same transaction rolls back too; denied events need an appropriate persistence path if tracking is required.
+
+Notable signals include repeated ID tampering within the same feature, continuous tenant-wide scope probes, using old tokens after revocation, rotating keys to spawn extra commands, or bursts of quota errors. Monitoring supports abuse detection; scope enforcement must still block directly before the protected effect occurs.
+
+## 15. Design self-review
+
+1. Is the entitlement represented as a single flag, or does it preserve the relationship among subject, action, and resource?
+2. Is there anywhere a feature from one grant is combined with a resource from another grant?
+3. If a scope parameter is missing, does the system deny or accidentally allow everything?
+4. Where are the resource's project and tenant resolved from, and do output queries enforce the same scope?
+5. When group membership, seats, or delegations change, how are current decisions updated?
+6. When background jobs run after expiration or revocation, which point re-checks and blocks publication?
+7. Do caches, tokens, and download URLs satisfy the exact revocation semantics promised by the product?
+8. Are quota, idempotency, and results bound together to the same operation and immutable scope?
+
+Entitlement scope turns a granted right into concrete enforcement boundaries. Protecting those boundaries requires keeping relationships intact across authorization dimensions, applying them to the exact data, and re-verifying at every effect-producing point—even amidst scope changes, retries, or asynchronous execution.

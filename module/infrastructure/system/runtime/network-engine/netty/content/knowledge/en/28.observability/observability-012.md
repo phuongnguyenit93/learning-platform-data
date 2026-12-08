@@ -1,25 +1,25 @@
-# Cảnh báo theo mức bão hòa và ảnh hưởng người sử dụng trong hệ thống Netty
+# Alerting on Saturation and User Impact in Netty Systems
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Trong một ứng dụng Netty, CPU tăng cao không phải lúc nào cũng có nghĩa người dùng đang gặp lỗi; ngược lại, dịch vụ có thể trả lời chậm nghiêm trọng dù CPU trung bình chỉ ở mức vừa phải. Một `EventLoop` bị chặn, `ChannelOutboundBuffer` tích tụ dữ liệu hoặc một luồng HTTP/2 không được xử lý kịp có thể làm tăng độ trễ đuôi (*tail latency*) và gây mất kết nối trước khi biểu đồ CPU toàn máy chủ báo động.
+In a Netty application, high CPU does not always mean users are experiencing errors; conversely, a service can respond painfully slowly even when average CPU looks modest. A blocked `EventLoop`, an accumulating `ChannelOutboundBuffer`, or stalled HTTP/2 streams can inflate tail latency and drop connections long before host-wide CPU alarms fire.
 
-Chương **Quan sát hệ thống** của module **RUNTIME_NETWORK_ENGINE_NETTY** tập trung vào khả năng quan sát client/server bất đồng bộ dùng `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, `ByteBuf`, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`. Bài này hướng dẫn thiết kế cảnh báo từ tín hiệu **bão hòa tài nguyên** (*saturation*) đến **ảnh hưởng thực sự lên người sử dụng**, để nhóm trực vận hành phát hiện sớm, biết khi nào cần can thiệp và chọn đúng hướng xử lý.
+The **Observability** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module focuses on observing asynchronous clients and servers built with `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, `ByteBuf`, backpressure, TLS, and `EmbeddedChannel` testing. This lesson teaches how to design alerts linking **resource saturation** signals to **real user impact**, helping on-call teams catch problems early, know when to intervene, and pick the right remediation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa sử dụng tài nguyên, bão hòa, hàng đợi và triệu chứng phía người dùng.
-- Chọn các tín hiệu quan trọng cho Netty: độ trễ `EventLoop`, trạng thái ghi của `Channel`, hàng đợi, bộ nhớ trực tiếp, kết nối, lỗi giao thức và thời gian phản hồi.
-- Thiết kế SLI/SLO và cảnh báo có tính đến lưu lượng, độ trễ, tỉ lệ lỗi, phân vùng ảnh hưởng và **error budget**.
-- Tách cảnh báo cần đánh thức người trực khỏi cảnh báo năng lực cần xử lý có kế hoạch.
-- Viết truy vấn minh họa bằng PromQL, dựng dashboard và áp dụng runbook triage khi tải tăng.
-- Tránh các cảnh báo gây nhiễu, bỏ lọt sự cố hoặc tạo động lực che giấu quá tải.
+- Explain the difference between resource utilization, saturation, queueing, and user-facing symptoms.
+- Select key Netty signals: `EventLoop` lag, `Channel` writability, queues, direct memory, connections, protocol errors, and response latency.
+- Design SLIs/SLOs and alerts accounting for traffic volume, latency, error ratios, impact segmentation, and **error budgets**.
+- Separate urgent paging alerts from planned capacity warnings.
+- Write illustrative PromQL queries, build dashboards, and follow a triage runbook under load.
+- Avoid noisy alerts, missed outages, or metrics that mask overload.
 
-## 2. Hai lớp tín hiệu: tài nguyên và trải nghiệm
+## 2. Two Signal Layers: Resources and User Experience
 
-**Bão hòa** là trạng thái một thành phần đang tiến sát hoặc vượt khả năng xử lý bền vững, khiến công việc phải chờ, bị từ chối hoặc tiêu thụ bộ nhớ để xếp hàng. **Ảnh hưởng người sử dụng** là thay đổi mà client có thể quan sát: request thất bại, độ trễ cao, handshake không thành công, tin nhắn không được xác nhận hoặc phiên kết nối bị ngắt.
+**Saturation** occurs when a component approaches or exceeds sustainable capacity, forcing work to wait, reject, or consume memory in queues. **User impact** is what clients actually observe: failed requests, high latency, failed handshakes, unacknowledged messages, or dropped sessions.
 
-Hãy xem đường đi của một yêu cầu qua Netty:
+Consider a request's path through Netty:
 
 ```mermaid
 flowchart LR
@@ -29,214 +29,214 @@ flowchart LR
     D --> E["Business / Downstream"]
     E --> F["Outbound Buffer"]
     F --> G["Network / Client"]
-    C -. "lag, pending tasks" .-> H["Tín hiệu bão hòa"]
-    E -. "hàng đợi, timeout" .-> H
+    C -. "lag, pending tasks" .-> H["Saturation signals"]
+    E -. "queues, timeouts" .-> H
     F -. "writability, pending bytes" .-> H
-    G -. "thành công, latency, disconnect" .-> I["Tín hiệu ảnh hưởng"]
+    G -. "success, latency, disconnects" .-> I["Impact signals"]
 ```
 
-Một sơ đồ liên hệ đơn giản:
+A simple mapping:
 
-| Biểu hiện nội bộ | Khả năng ảnh hưởng bên ngoài | Lưu ý khi diễn giải |
+| Internal Symptom | Potential External Impact | Interpretation Notes |
 | --- | --- | --- |
-| `EventLoop` scheduling delay tăng | HTTP/WebSocket response chậm, heartbeat trễ | Cũng có thể do GC pause, CPU scheduling hay chặn luồng |
-| Tỉ lệ channel không thể ghi tăng | Phản hồi/tin nhắn chờ gửi lâu, client chậm nhận | Có thể do client chậm hoặc mạng nghẽn; chưa chắc server thiếu CPU |
-| Hàng đợi việc tăng liên tục | Latency tăng, timeout hoặc bị từ chối | Cần biết hàng đợi nào, có giới hạn hay không |
-| Direct memory và số `ByteBuf` chờ giải phóng tăng | OOM, kết nối bị đóng, hiệu năng giảm | Phân biệt lưu lượng tăng, buffer tồn đọng và leak thật sự |
-| Connection accept/handshake thất bại tăng | Người dùng mới không kết nối được | Có thể do TLS, network, giới hạn hệ điều hành hoặc tấn công |
-| Downstream chậm | Thời gian trả kết quả tăng dù `EventLoop` còn rảnh | Kiểm tra thời gian dịch vụ phụ thuộc và cách chuyển việc ra executor |
+| Rising `EventLoop` scheduling delay | Slow HTTP/WebSocket responses, delayed heartbeats | Can also stem from GC pauses, CPU scheduling, or thread blocking |
+| Rising fraction of non-writable channels | Delayed responses/messages, slow client consumption | May be slow clients or network congestion rather than server CPU shortage |
+| Steadily growing work queues | Higher latency, timeouts, or rejections | Know which queue is growing and whether it is bounded |
+| Rising direct memory and unreleased `ByteBuf`s | OOM, dropped connections, degraded throughput | Distinguish traffic growth, queued backlog, and actual leaks |
+| Rising connection accept/handshake failures | New users cannot connect | Can be TLS, network, OS limits, or traffic attacks |
+| Slow downstream | Higher response times even with idle `EventLoop`s | Inspect dependency latency and executor offloading |
 
-Không nên suy ra mối quan hệ nhân quả chỉ từ một biểu đồ đồng thời tăng. Cảnh báo tốt kết hợp được **tín hiệu người dùng** với **tín hiệu dẫn đường điều tra**, nhưng vẫn phát hiện được các sự cố chỉ xuất hiện ở một trong hai lớp.
+Never infer causality merely because two charts climb together. Good alerts pair **user-impact signals** with **diagnostic saturation signals**, while still catching outages that surface in only one layer.
 
-## 3. Định nghĩa các chỉ số bão hòa phù hợp với Netty
+## 3. Defining Netty-Specific Saturation Metrics
 
-### 3.1. `EventLoop` lag và thời gian xử lý tác vụ
+### 3.1. `EventLoop` Lag and Task Processing Duration
 
-`EventLoop` của Netty thường đảm nhiệm nhiều `Channel` và thực thi callback theo cơ chế sự kiện. Nếu một handler gọi thao tác chặn (ví dụ JDBC đồng bộ, HTTP client đồng bộ, `Thread.sleep`) hoặc chạy tác vụ CPU dài, những channel khác cùng `EventLoop` sẽ phải chờ.
+A Netty `EventLoop` normally serves many `Channel`s and executes callbacks in an event-driven loop. If one handler makes a blocking call (e.g., synchronous JDBC, synchronous HTTP client, `Thread.sleep`) or runs long CPU work, every other channel on that `EventLoop` must wait.
 
-Hai tín hiệu khác nhau cần được phân biệt:
+Separate two distinct signals:
 
-- **Scheduling delay / event-loop lag:** thời gian thực tế mà một tác vụ quan sát được bắt đầu trễ hơn thời điểm đã hẹn chạy. Đây là chỉ báo đơn giản cho khả năng `EventLoop` không kịp phục vụ lịch.
-- **Thời gian thực thi callback/handler:** khoảng thời gian callback thực sự chiếm `EventLoop`. Dùng tracing hoặc đo theo từng loại handler để tìm thủ phạm, tránh ghi log cho mọi sự kiện với chi phí cao.
+- **Scheduling delay / event-loop lag:** how late an observed task actually runs compared to its scheduled deadline. This directly signals when the `EventLoop` is falling behind.
+- **Callback/handler execution time:** how long callbacks hold the `EventLoop`. Use tracing or per-handler timing to pinpoint culprits without expensive per-event logging.
 
-Nên quan sát p95/p99, max trong một cửa sổ hợp lý và số vòng lặp bị trễ, đồng thời so sánh với GC pause, CPU throttling, số connection và traffic. Một `EventLoop` bị nghẽn trong nhóm nhiều loop có thể bị che khuất khi chỉ nhìn trung bình toàn service.
+Track p95/p99, recent max over a sensible window, and lagged loops alongside GC pauses, CPU throttling, connection counts, and traffic. A single stalled `EventLoop` in a multi-loop pool gets hidden if you look only at service-wide averages.
 
-### 3.2. `Channel.isWritable()` và outbound backpressure
+### 3.2. `Channel.isWritable()` and Outbound Backpressure
 
-Netty dùng cơ chế **write-buffer watermarks** để phản ánh khả năng ghi tiếp vào channel. Khi số byte chờ ghi vượt ngưỡng cao (*high watermark*), `Channel.isWritable()` có thể chuyển thành `false`; sau khi giảm xuống dưới ngưỡng thấp (*low watermark*), trạng thái có thể trở lại `true`. Ngoài giới hạn buffer, khả năng ghi còn chịu ảnh hưởng của cờ điều khiển writability riêng; luôn dựa trên semantics của API/phiên bản đang dùng.
+Netty uses **write-buffer watermarks** to reflect outbound buffer capacity. When pending outbound bytes exceed the *high watermark*, `Channel.isWritable()` can flip to `false`; once drained below the *low watermark*, it can flip back to `true`. Beyond buffer limits, writability also depends on custom writability flags; always verify semantics for your API/version.
 
-Theo dõi:
+Track:
 
-- **Số và tỉ lệ active channel đang không writable**, phân theo instance, listener hoặc loại protocol.
-- **Thời gian ở trạng thái không writable** và số lần thay đổi trạng thái, thay vì chỉ số lần chuyển trạng thái.
-- **Số byte chờ ghi** và xu hướng tăng theo thời gian, nếu cách đo đáng tin cậy và chi phí thu thập phù hợp.
-- **Khối lượng dữ liệu bị từ chối/throttle**, tốc độ producer và tốc độ flush hoàn tất.
+- **Count and percentage of active channels currently non-writable**, broken down by instance, listener, or protocol.
+- **Duration spent non-writable** and state transition counts, rather than transition counts alone.
+- **Pending write bytes** and their trend over time, provided collection is accurate and low-cost.
+- **Rejected/throttled data volume**, producer rates, and flush completion rates.
 
-Lưu ý: `Channel.isWritable()` **không đồng nghĩa socket đã truyền thành công toàn bộ dữ liệu đến ứng dụng client**. Callback thành công của write thường chỉ cho biết tiến trình ghi ở tầng transport đạt trạng thái tương ứng; nếu nghiệp vụ cần cam kết nhận tin, phải có ACK ở tầng ứng dụng.
+Note: `Channel.isWritable()` **does not mean the socket delivered all data to the client application**. Write future success normally indicates transport-level write progress; if business guarantees require delivery confirmation, implement application-layer ACKs.
 
-### 3.3. Bộ nhớ, CPU, hàng đợi và khả năng nhận kết nối
+### 3.3. Memory, CPU, Queues, and Connection Capacity
 
-| Thành phần | Metric hoặc phép đo gợi ý | Vì sao cần |
+| Component | Suggested Metrics or Measurements | Why It Matters |
 | --- | --- | --- |
-| CPU | CPU process, CPU theo thread khi có thể, CPU throttling của container | Chẩn đoán tính toán nặng và bị giới hạn tài nguyên |
-| Heap/GC | Heap used, GC pause duration, allocation rate | Phân biệt pause GC với callback xử lý chậm |
-| Direct/native memory | Direct memory, allocator pool, lỗi cấp phát hoặc `OutOfDirectMemoryError` | `ByteBuf` và native transport có thể tiêu thụ ngoài heap |
-| Queue | Executor pending tasks, queue wait, rejected tasks; kích thước queue nghiệp vụ | Hàng đợi tăng có thể báo mất cân bằng giữa tốc độ nhận và xử lý |
-| Connections | Active/new/closed channels, accept rate, connection refusal | Nhận diện giới hạn kết nối, tăng tải, client reconnect storm |
-| TLS | Handshake latency, failure ratio theo nguyên nhân tổng quát | Phát hiện người dùng không thể thiết lập kênh an toàn |
-| Network | Inbound/outbound bytes, retransmission/drop nếu có nguồn đáng tin | Phân biệt nghẽn mạng với nghẽn logic ứng dụng |
+| CPU | Process CPU, per-thread CPU where possible, container CPU throttling | Diagnoses heavy compute and resource caps |
+| Heap/GC | Heap used, GC pause duration, allocation rate | Separates GC pauses from slow callbacks |
+| Direct/native memory | Direct memory, allocator pools, allocation failures or `OutOfDirectMemoryError` | `ByteBuf` and native transports consume off-heap memory |
+| Queues | Executor pending tasks, queue wait, rejected tasks; business queue depth | Growing queues signal mismatch between arrival and completion rates |
+| Connections | Active/new/closed channels, accept rate, connection refusals | Catches connection limits, traffic spikes, and client reconnect storms |
+| TLS | Handshake latency, failure ratio by broad category | Detects inability to establish secure sessions |
+| Network | Inbound/outbound bytes, retransmissions/drops from reliable sources | Separates network congestion from app logic stalls |
 
-Chọn metric khả dụng cho cấu hình runtime cụ thể; không phải mọi `EventLoop` hay transport đều công bố `pendingTasks` qua API chung. Nếu cần đo các cấu trúc nội bộ, hãy cân nhắc tác động hiệu năng và độ ổn định giữa các phiên bản.
+Choose metrics supported by your runtime setup; not every `EventLoop` or transport exposes `pendingTasks` via a common API. Before probing internal structures, weigh performance cost and cross-version stability.
 
-### 3.4. Khi nào hàng đợi báo hiệu bão hòa?
+### 3.4. When Do Queues Signal Saturation?
 
-Nếu hệ thống nhận việc với tốc độ trung bình \(\lambda\) cao hơn tốc độ hoàn tất \(\mu\) trong thời gian đủ lâu, hàng đợi sẽ tích tụ. Theo trực giác:
+When work arrives at average rate \(\lambda\) faster than completion rate \(\mu\) for long enough, queues grow. Intuitively:
 
 \[
-\Delta Q \approx (\lambda - \mu)\,\Delta t \quad \text{khi } \lambda > \mu
+\Delta Q \approx (\lambda - \mu)\,\Delta t \quad \text{when } \lambda > \mu
 \]
 
-Với hệ tương đối ổn định, định luật Little \(L=\lambda W\) cho biết số yêu cầu trung bình đang trong hệ \(L\) liên hệ với thông lượng \(\lambda\) và thời gian lưu lại trung bình \(W\). Điều đó giải thích vì sao tăng thời gian chờ có thể làm số request đang xử lý tăng dù thông lượng không tăng tương ứng. Công thức không thay thế cho đo đạc, nhất là khi có rớt yêu cầu, timeout, retry hoặc traffic biến động mạnh.
+In relatively steady systems, Little's Law \(L=\lambda W\) relates average in-flight requests \(L\) to throughput \(\lambda\) and average time in system \(W\). That explains why rising wait times increase concurrent in-flight requests even without higher throughput. Formulas never replace direct measurement, especially under drops, timeouts, retries, or bursty traffic.
 
-**Nguyên tắc:** cảnh báo theo **tốc độ tích tụ, thời gian chờ và hậu quả**, tránh chỉ dựa trên một giá trị queue length tùy ý.
+**Rule:** alert on **queue growth rate, wait time, and impact**, not an arbitrary raw queue length alone.
 
-## 4. Đo ảnh hưởng theo góc nhìn của người sử dụng
+## 4. Measuring Impact from the User's Perspective
 
-Các chỉ số bên trong chỉ hữu ích khi liên hệ được với hành vi người dùng. Với mỗi endpoint, giao thức hoặc luồng nghiệp vụ quan trọng, xác định rõ **đơn vị công việc**, **thành công**, **thất bại** và **độ trễ**.
+Internal metrics matter only when tied to user experience. For each critical endpoint, protocol, or business flow, define **unit of work**, **success**, **failure**, and **latency**.
 
-| Loại dịch vụ | Đơn vị đo phù hợp | Thành công/thất bại | Độ trễ cần đo |
+| Service Type | Unit of Work | Success / Failure | Latency to Measure |
 | --- | --- | --- | --- |
-| HTTP/1.1, HTTP/2 | Request | Response hợp lệ so với hợp đồng; 5xx/timeout thường là lỗi server | Từ nhận request đến hoàn tất phản hồi theo ranh giới đã công bố |
-| TCP custom | Message hoặc RPC có request ID | Kết quả/ACK hợp lệ, timeout, frame invalid | Từ khi nhận bản tin đến khi có xác nhận nghiệp vụ |
-| WebSocket | Message nghiệp vụ hoặc phiên | ACK trễ, gửi thất bại, disconnect bất thường | End-to-end message delivery/ACK hoặc handshake |
-| UDP | Datagrams và transaction ứng dụng | Mất phản hồi, timeout hoặc kết quả sai | Request-response khi giao thức có cơ chế xác nhận |
-| TLS | Kết nối/handshake | Handshake thành công, lỗi theo nguyên nhân | Handshake duration |
+| HTTP/1.1, HTTP/2 | Request | Contract-valid response; 5xx/timeouts usually server errors | From request receipt to response completion per defined boundary |
+| Custom TCP | Message or RPC with request ID | Valid result/ACK, timeout, invalid frame | From message receipt to business confirmation |
+| WebSocket | Business message or session | Late ACK, send failure, abnormal disconnect | End-to-end message delivery/ACK or handshake |
+| UDP | Datagrams and app transactions | Lost response, timeout, or invalid result | Request-response when protocol supports confirmation |
+| TLS | Connection/handshake | Handshake success vs. categorized errors | Handshake duration |
 
-**Không dùng số lượng socket đang mở làm đại diện cho số người dùng đang được phục vụ tốt.** Một WebSocket vẫn connected nhưng message queue trì trệ có thể gây sự cố trải nghiệm nghiêm trọng. Ngược lại, nhiều HTTP 4xx do client gửi sai có thể là hành vi hợp lệ, không nên mặc định tính toàn bộ vào tỉ lệ lỗi server.
+**Do not treat open socket count as healthy served users.** Connected WebSockets with stalled message queues cause severe user outages. Conversely, high HTTP 4xx rates from invalid client input may be legitimate behavior and should not automatically count as server errors.
 
-Các tín hiệu ảnh hưởng thiết yếu:
+Essential impact signals:
 
-1. **Availability / success ratio:** số đơn vị công việc thành công chia tổng số đơn vị đủ điều kiện trong một khoảng thời gian.
-2. **Latency SLI:** tỉ lệ request hoàn tất dưới ngưỡng, hoặc phân vị p95/p99 để mô tả phần đuôi; ghi rõ cách tính.
-3. **Error/timeout/disconnect ratio:** phản ánh những thất bại client cảm nhận được; phân loại lỗi theo trách nhiệm của service.
-4. **Synthetic checks và kiểm tra từ bên ngoài:** giúp phát hiện trường hợp không có request đi đến app do DNS, load balancer, routing hoặc ingress bị lỗi.
-5. **Phân đoạn ảnh hưởng:** endpoint trọng yếu, khu vực, phiên bản client, giao thức và nhóm thuê bao khi có thể tính tổng hợp an toàn.
+1. **Availability / success ratio:** successful units divided by total eligible units over a time window.
+2. **Latency SLI:** fraction of requests finishing within a threshold, or p95/p99 tail quantiles; state exact calculation rules.
+3. **Error/timeout/disconnect ratio:** reflects failures felt by clients; classify errors by service responsibility.
+4. **Synthetic checks and external probes:** catch cases where zero traffic reaches the app due to DNS, load balancer, routing, or ingress failures.
+5. **Impact segmentation:** critical endpoints, regions, client versions, protocols, and safe aggregate tenant tiers.
 
-### 4.1. Độ trễ đuôi và phân đoạn theo endpoint
+### 4.1. Tail Latency and Per-Endpoint Segmentation
 
-Nếu p50 vẫn ổn nhưng p99 tăng từ 100 ms lên 1.5 giây, chỉ một phần request bị chậm nhưng đó vẫn có thể là nhóm người dùng chịu ảnh hưởng. Không lấy p99 riêng của từng instance rồi cộng/trung bình như giá trị p99 toàn hệ thống. Với histogram, có thể tổng hợp số lượng theo bucket rồi tính phân vị xấp xỉ trên tập quan sát chung. Cần kiểm tra bucket đủ chi tiết gần ngưỡng SLO.
+If p50 holds steady while p99 climbs from 100 ms to 1.5 seconds, a subset of requests is slow yet real users are hurt. Never sum or average per-instance p99 values to report a system-wide p99. With histograms, sum bucket counts across instances before estimating quantiles. Ensure buckets have sufficient resolution near SLO boundaries.
 
-Đánh giá theo *route template* như `/orders/{id}` thay vì URL chứa ID thực; nếu gộp toàn service, một endpoint rất nhiều request thành công có thể che lỗi của endpoint ít traffic nhưng có tính quan trọng cao.
+Evaluate by *route template* like `/orders/{id}` rather than raw URLs with entity IDs; aggregating an entire service lets one high-volume healthy endpoint mask failures on a low-volume critical endpoint.
 
-## 5. Xây dựng SLI, SLO và error budget
+## 5. Building SLIs, SLOs, and Error Budgets
 
-**SLI** (*Service Level Indicator*) là đại lượng đo chất lượng dịch vụ; **SLO** (*Service Level Objective*) là mục tiêu đã thống nhất cho SLI trong một cửa sổ. **Error budget** là số lượng hoặc tỉ lệ công việc có thể không đạt mục tiêu mà vẫn giữ được SLO.
+An **SLI** (*Service Level Indicator*) measures service quality; an **SLO** (*Service Level Objective*) sets the target for that SLI over a window. **Error budget** is the allowed volume or share of non-compliant work before breaching the SLO.
 
-Giả sử gateway HTTP có SLO availability:
+Suppose an HTTP gateway has an availability SLO:
 
-> Trong cửa sổ cuộn 30 ngày, tối thiểu **99,9%** request hợp lệ phải hoàn tất thành công theo định nghĩa của service.
+> Over a rolling 30-day window, at least **99.9%** of valid requests must complete successfully per service definition.
 
-Với 1.000.000 request trong cửa sổ và giả định mỗi request có trọng số bằng nhau:
+With 1,000,000 requests in the window assuming equal weight:
 
-- Ngân sách lỗi = \(1-0{,}999=0{,}001\) = **0,1%**.
-- Số request được phép không thành công theo ngân sách = \(1.000.000\times0{,}001=1.000\).
-- Nếu có 3.000 request lỗi thì đã tiêu thụ 300% ngân sách, vượt mục tiêu.
+- Error budget = \(1-0{,}999=0{,}001\) = **0.1%**.
+- Allowed failed requests = \(1.000.000\times0{,}001=1.000\).
+- 3,000 failed requests consumes 300% of the budget, breaching the objective.
 
-Định nghĩa **burn rate** (tốc độ tiêu hao ngân sách) dựa trên lỗi quan sát:
+Define **burn rate** from observed failures:
 
 \[
 \text{burn rate} =
-\frac{\text{tỉ lệ request lỗi thực tế}}{1-\text{SLO mục tiêu}}
+\frac{\text{observed error ratio}}{1-\text{target SLO}}
 \]
 
-Ở SLO 99,9%, tỉ lệ lỗi **1%** tương ứng burn rate **10×** vì \(0{,}01/0{,}001=10\). Tỉ lệ lỗi **1,44%** tương ứng **14,4×**. Nếu traffic ổn định, mức 14,4× kéo dài một giờ sử dụng khoảng \(14{,}4\times1/720=2\%\) tổng error budget của cửa sổ 30 ngày (720 giờ). Đây là phép tính minh họa theo thời gian và giả định lưu lượng tương đối đều; với traffic không đều, số request lỗi thực tế là căn cứ chính.
+At a 99.9% SLO, a **1%** error ratio is a **10×** burn rate since \(0{,}01/0{,}001=10\). A **1.44%** error ratio equals **14.4×**. Under steady traffic, burning at 14.4× for one hour consumes roughly \(14{,}4\times1/720=2\%\) of a 30-day error budget (720 hours). This illustration assumes steady traffic over time; with uneven traffic, actual failed request counts govern budget consumption.
 
-Có thể đặt thêm SLO latency: **99% request hoàn tất trong không quá 250 ms**. Nếu histogram có bucket đúng 250 ms, số request trong bucket đó chia tổng request đủ điều kiện là một SLI rõ ràng. SLI latency và availability cần được tính riêng, bởi một request nhanh nhưng lỗi không phải trải nghiệm tốt.
+Pair with a latency SLO: **99% of requests finish within 250 ms**. If the histogram includes a 250 ms bucket, requests in that bucket divided by total eligible requests form a clean SLI. Keep latency and availability SLIs separate, since a fast error is still a bad user experience.
 
-### 5.1. Những điều bắt buộc phải định nghĩa trước khi đặt ngưỡng
+### 5.1. Decisions Required Before Setting Thresholds
 
-- **Mẫu số:** request nhận tại gateway, request đủ điều kiện hay transaction nghiệp vụ? Có loại trừ health check, internal traffic, cancellation do client?
-- **Lỗi:** 5xx, timeout, reject do overload, handshake fail hoặc bad response? Quy tắc gắn trách nhiệm cho client/server?
-- **Cửa sổ:** rolling 30 ngày, lịch theo tháng hay từng phiên triển khai?
-- **Ranh giới người dùng:** người dùng cuối, gateway, upstream hay dịch vụ nội bộ? Vấn đề trước gateway có được synthetic monitoring bao phủ?
-- **Phạm vi:** dịch vụ, route trọng yếu, tenant tier, region hay loại protocol? Không bỏ sót nhóm nhỏ có ảnh hưởng kinh doanh lớn.
+- **Denominator:** gateway requests, eligible requests, or business transactions? Exclude health checks, internal traffic, or client cancellations?
+- **Errors:** 5xx, timeouts, overload rejections, handshake failures, or bad responses? How is client vs. server fault assigned?
+- **Window:** rolling 30 days, calendar month, or release window?
+- **User boundary:** end users, gateway, upstream, or internal service? Do synthetic probes cover failures before the gateway?
+- **Scope:** service, critical routes, tenant tiers, regions, or protocols? Ensure small high-value segments are not drowned out.
 
-Không thể so sánh hai biểu đồ “error rate” nếu chúng có mẫu số và quy tắc phân loại lỗi khác nhau.
+Two "error rate" charts cannot be compared if their denominators and error rules differ.
 
-## 6. Chọn kiểu cảnh báo và mức độ phản ứng
+## 6. Choosing Alert Types and Response Urgency
 
-Một hệ thống cảnh báo tốt cần trả lời: **ai đang bị ảnh hưởng, mức độ ra sao, liệu có cần can thiệp ngay và người trực nên làm gì?**
+Good alerts answer: **who is impacted, how severely, whether immediate action is needed, and what the responder should do?**
 
-### 6.1. Phân biệt cảnh báo tác động và cảnh báo nguy cơ
+### 6.1. Separating Impact Pages from Saturation Warnings
 
-| Loại | Tín hiệu chính | Hành động |
+| Type | Primary Signals | Action |
 | --- | --- | --- |
-| **Page / đánh thức người trực** | SLO đang bị tiêu hao nhanh, tỷ lệ lỗi/timeout cao, endpoint quan trọng bị gián đoạn hoặc synthetic check thất bại | Phản ứng khẩn, kiểm tra tác động và runbook |
-| **Warning / ticket** | `EventLoop` lag tăng, channel không writable kéo dài, queue tăng, direct memory tiến sát giới hạn nhưng chưa thấy tác động rõ | Điều tra năng lực, tối ưu hoặc mở rộng có kế hoạch |
-| **Thông tin / dashboard** | Lưu lượng, số kết nối, tỉ lệ sử dụng tài nguyên bình thường theo giờ/ngày | Quan sát xu hướng và lập capacity plan |
+| **Page / wake on-call** | Fast error-budget burn, high error/timeout rates, critical endpoint outage, or synthetic probe failure | Immediate response, verify impact and runbook |
+| **Warning / ticket** | Rising `EventLoop` lag, prolonged non-writable channels, growing queues, or direct memory nearing caps without visible user impact yet | Planned capacity investigation, tuning, or scaling |
+| **Informational / dashboard** | Traffic, connections, normal hourly/daily resource curves | Trend observation and capacity planning |
 
-Một tín hiệu bão hòa đơn lẻ không nên mặc định tạo page nếu không có bằng chứng về nguy cơ gần kề hoặc không có hành động khẩn cấp khả thi. Tuy vậy, **ngưỡng hỏng tài nguyên rõ ràng có thể là ngoại lệ**: ví dụ memory allocation failure hoặc hàng đợi bị lấp kín có thể yêu cầu can thiệp ngay cả trước khi SLI chính thức phản ánh hậu quả.
+A single saturation signal should not page by default unless imminent outage risk exists and urgent action is possible. However, **hard resource-exhaustion signals can warrant exceptions**: e.g., memory allocation failures or saturated queues may demand immediate intervention before formal SLIs finish degrading.
 
-### 6.2. Ma trận phối hợp tín hiệu
+### 6.2. Signal Correlation Matrix
 
-| Bão hòa | Ảnh hưởng người dùng | Cách diễn giải | Phản ứng ưu tiên |
+| Saturation | User Impact | Interpretation | Priority Response |
 | --- | --- | --- | --- |
-| Cao | Cao | Dấu hiệu mạnh của nghẽn năng lực hoặc downstream | Page; tìm điểm nghẽn, giảm tải, phục hồi |
-| Cao | Thấp/chưa thấy | Hệ thống tiến sát giới hạn hoặc đo SLI chưa đủ | Warning; kiểm tra hàng đợi, khách hàng chậm và độ trễ ngắn hạn |
-| Thấp | Cao | Lỗi logic, dependency, network, TLS hoặc đo bão hòa chưa đúng | Page theo tác động; không chờ CPU/queue vượt ngưỡng |
-| Thấp | Thấp | Trạng thái bình thường theo metric hiện có | Theo dõi và kiểm tra độ bao phủ đo lường |
+| High | High | Strong evidence of capacity or downstream bottleneck | Page; locate bottleneck, shed load, recover |
+| High | Low / not yet seen | System nearing limits or SLI gaps | Warning; check queues, slow clients, short-window latency |
+| Low | High | Logic bug, dependency, network, TLS, or missing saturation instrumentation | Page on impact; do not wait for CPU/queues to cross limits |
+| Low | Low | Healthy per current metrics | Monitor and audit instrumentation coverage |
 
-### 6.3. Điều kiện cảnh báo phải có cửa sổ và độ tin cậy
+### 6.3. Alerts Need Time Windows and Minimum Confidence
 
-Ví dụ **ngưỡng tham khảo cho môi trường giả định**, cần đo baseline và điều chỉnh:
+**Hypothetical reference thresholds**—calibrate against real baselines:
 
-| Tên rule | Điều kiện minh họa | Cấp độ | Vì sao |
+| Rule Name | Illustrative Condition | Severity | Rationale |
 | --- | --- | --- | --- |
-| `HighErrorBudgetBurn` | Burn rate >= 14,4× trên cả cửa sổ 1h và 5m | Page | Bảo vệ error budget và hạn chế spike ngắn |
-| `LatencySloBreached` | Tỉ lệ request vượt 250 ms vượt ngân sách latency trên 15m, đủ mẫu | Page hoặc warning theo mức nghiêm trọng | Tác động người dùng ngay cả khi không có 5xx |
-| `EventLoopLagElevated` | p99 lag > 100 ms kéo dài 10m | Warning | Dấu hiệu callback chậm, GC hoặc CPU throttling |
-| `NonWritableChannelsHigh` | > 20% active channels không writable kéo dài 10m, đủ số channel | Warning | Outbound đang bị dồn hoặc client chậm |
-| `DirectMemoryRisk` | Bộ nhớ trực tiếp liên tục tăng gần giới hạn vận hành, kèm lỗi cấp phát | Page nếu sắp cạn; nếu chưa thì warning | Tránh OOM và đóng kết nối hàng loạt |
-| `ConnectivityDrop` | Synthetic handshake/transaction lỗi trên nhiều điểm kiểm tra liên tiếp | Page | Phát hiện mất khả năng nhận kết nối, kể cả khi traffic app về 0 |
+| `HighErrorBudgetBurn` | Burn rate >= 14.4× on both 1h and 5m windows | Page | Protects error budget while filtering brief spikes |
+| `LatencySloBreached` | Share of requests > 250 ms breaches latency budget over 15m with enough samples | Page or warning by criticality | Captures user slowness even with zero 5xx errors |
+| `EventLoopLagElevated` | p99 lag > 100 ms for 10m | Warning | Signals slow callbacks, GC, or CPU throttling |
+| `NonWritableChannelsHigh` | > 20% active channels non-writable for 10m with sufficient channel count | Warning | Outbound backlog building or slow clients |
+| `DirectMemoryRisk` | Direct memory climbing near operational cap with allocation failures | Page if near exhaustion; else warning | Prevents OOM and mass connection drops |
+| `ConnectivityDrop` | Synthetic handshake/transaction checks fail consecutively across probes | Page | Catches total ingress loss even if app traffic drops to 0 |
 
-Ngưỡng 100 ms, 20%, 10 phút hoặc 250 ms ở bảng là **ví dụ**, không phải chuẩn Netty. Với ứng dụng realtime cần latency thấp, 100 ms có thể quá cao; với hệ thống batch có thể quá nhạy.
+Numbers like 100 ms, 20%, 10 minutes, or 250 ms are **examples**, not Netty standards. Low-latency real-time apps may find 100 ms far too high, while batch pipelines may find it too sensitive.
 
-### 6.4. Multi-window, multi-burn-rate
+### 6.4. Multi-Window, Multi-Burn-Rate Alerting
 
-Cảnh báo dựa trên error budget thường kết hợp:
+Error-budget alerts commonly combine:
 
-- **Cửa sổ dài:** xác nhận có mức tiêu hao ngân sách đáng kể.
-- **Cửa sổ ngắn:** kiểm tra sự cố vẫn đang diễn ra; hạn chế page khi hệ thống đã phục hồi.
-- **Nhiều cặp burn rate:** một cặp nhanh (chẳng hạn 1h/5m, 14,4×) và một cặp chậm (6h/30m, 6×) để bắt sự cố kéo dài nhưng ít dồn dập hơn.
+- **Long window:** confirms meaningful budget consumption.
+- **Short window:** confirms the incident is still active, stopping pages promptly after recovery.
+- **Multiple burn-rate pairs:** a fast pair (e.g., 1h/5m at 14.4×) and a slower pair (e.g., 6h/30m at 6×) to catch sustained, lower-intensity outages.
 
-Với cùng giả định cửa sổ 30 ngày, mức 6× duy trì sáu giờ tương đương khoảng 5% error budget: \(6\times6/720=5\%\). Hai cặp là ví dụ thiết kế phổ biến, không tự động phù hợp với mọi SLO. Hãy đánh giá độ nhạy, tải traffic thấp và số lượng page thực tế trước khi bật production.
+Under the same 30-day assumption, 6× sustained for six hours consumes about 5% of the error budget: \(6\times6/720=5\%\). Two pairs are a common pattern, not automatically right for every SLO. Validate sensitivity, low-traffic behavior, and actual page volume before enabling in production.
 
-## 7. Ví dụ instrumentation và PromQL
+## 7. Instrumentation and PromQL Examples
 
-### 7.1. Thiết kế metric có tên và label rõ ràng
+### 7.1. Designing Clear Metric Names and Labels
 
-Giả sử ứng dụng chủ động phát các metric **tự định nghĩa**, không mặc định có sẵn trong Netty:
+Assume the application explicitly emits **custom-defined** metrics not built into Netty:
 
-| Metric minh họa | Loại | Label chính | Ngữ nghĩa |
+| Illustrative Metric | Type | Key Labels | Semantics |
 | --- | --- | --- | --- |
-| `netty_server_requests_total` | Counter | `service`, `route`, `protocol`, `outcome` | Số request; `outcome=server_error` là thất bại server đã thống nhất |
-| `netty_server_request_duration_seconds` | Histogram | `service`, `route` | Latency từ mốc nhận đến mốc hoàn tất theo hợp đồng |
-| `netty_event_loop_schedule_delay_seconds` | Histogram | `service`, `instance` | Độ trễ chạy tác vụ định kỳ trên `EventLoop` |
-| `netty_active_channels` | Gauge | `service`, `instance`, `protocol` | Tổng channel đang hoạt động |
-| `netty_non_writable_channels` | Gauge | `service`, `instance`, `protocol` | Số channel báo không writable tại thời điểm đo |
-| `netty_business_queue_depth` | Gauge | `service`, `instance`, `queue` | Số công việc đang chờ xử lý |
-| `netty_tls_handshakes_total` | Counter | `service`, `outcome` | Tổng handshake thành công/thất bại |
+| `netty_server_requests_total` | Counter | `service`, `route`, `protocol`, `outcome` | Requests; `outcome=server_error` marks agreed server failures |
+| `netty_server_request_duration_seconds` | Histogram | `service`, `route` | Latency from arrival to completion per contract |
+| `netty_event_loop_schedule_delay_seconds` | Histogram | `service`, `instance` | Delay running periodic `EventLoop` probe tasks |
+| `netty_active_channels` | Gauge | `service`, `instance`, `protocol` | Total active channels |
+| `netty_non_writable_channels` | Gauge | `service`, `instance`, `protocol` | Channels currently reporting non-writable |
+| `netty_business_queue_depth` | Gauge | `service`, `instance`, `queue` | Queued business tasks |
+| `netty_tls_handshakes_total` | Counter | `service`, `outcome` | Successful vs. failed TLS handshakes |
 
-Với histogram Prometheus kiểu cổ điển, hệ thống xuất thêm các chuỗi `_bucket`, `_count` và `_sum`. Ở đây tên và label hoàn toàn là **hợp đồng instrumentation do đội phát triển định nghĩa**, nên cần triển khai đúng trước khi chạy truy vấn.
+Classic Prometheus histograms export `_bucket`, `_count`, and `_sum` series. Here names and labels represent an **instrumentation contract defined by your team**, so implement them consistently before running queries.
 
-Không đưa `channelId`, IP, token, URL chứa ID, session hay user ID trực tiếp vào label: cardinality lớn và rủi ro rò rỉ dữ liệu. Dùng route template, mã lỗi có tập giá trị giới hạn và tổng hợp theo nhóm liên quan đến vận hành.
+Never put `channelId`, IPs, tokens, URLs with entity IDs, session IDs, or user IDs into labels: high cardinality and data-leak risks. Use route templates, bounded error codes, and operationally meaningful groupings.
 
-### 7.2. Truy vấn tỉ lệ lỗi và latency
+### 7.2. Error Ratio and Latency Queries
 
-Giả sử `netty_server_requests_total` là counter chứa mọi request và `outcome="server_error"` là tập lỗi được tính vào availability SLO.
+Assume `netty_server_requests_total` counts all requests and `outcome="server_error"` counts errors charged to the availability SLO.
 
 ```promql
-# Error ratio của gateway trong 5 phút gần nhất.
+# Gateway error ratio over the last 5 minutes.
 sum(rate(netty_server_requests_total{
   service="gateway", outcome="server_error"
 }[5m]))
@@ -247,12 +247,12 @@ clamp_min(
 )
 ```
 
-Mẫu số rất nhỏ được chặn chia cho 0 bằng `clamp_min`; **đừng hiểu kết quả khi traffic gần 0 là tình trạng ổn**. Đặt thêm quy tắc `absent`/synthetic monitoring hoặc cảnh báo “không có traffic bất thường” dựa trên lịch sử.
+Tiny denominators are guarded against division by zero via `clamp_min`; **never interpret near-zero-traffic output as healthy**. Pair with `absent`/synthetic monitoring or historical "unexpected traffic drop" alerts.
 
-Histogram latency, nếu có bucket `le="0.25"`:
+Latency histogram, assuming bucket `le="0.25"` exists:
 
 ```promql
-# Tỉ lệ request hoàn thành trong 250 ms.
+# Fraction of requests completing within 250 ms.
 sum(rate(netty_server_request_duration_seconds_bucket{
   service="gateway", le="0.25"
 }[5m]))
@@ -265,7 +265,7 @@ clamp_min(
 )
 ```
 
-Với p99 để chẩn đoán:
+For diagnostic p99:
 
 ```promql
 histogram_quantile(
@@ -278,11 +278,11 @@ histogram_quantile(
 )
 ```
 
-Lưu ý `histogram_quantile` trả về ước lượng từ bucket, không phải p99 chính xác cho từng request. Nếu service dùng native histograms, truy vấn và cách tổng hợp sẽ khác.
+Note `histogram_quantile` interpolates from buckets rather than computing exact per-request p99. If using native histograms, queries and aggregations differ.
 
-### 7.3. Cảnh báo tiêu hao error budget nhanh
+### 7.3. Fast Error-Budget Burn Alert
 
-Với SLO 99,9%, burn 14,4× tương ứng tỉ lệ lỗi > **0,0144**. Ví dụ điều kiện kết hợp hai cửa sổ và yêu cầu có đủ lưu lượng:
+At a 99.9% SLO, 14.4× burn equals error ratio > **0.0144**. Example combining two windows and minimum traffic:
 
 ```promql
 (
@@ -310,12 +310,12 @@ and
 sum(rate(netty_server_requests_total{service="gateway"}[5m])) > 1
 ```
 
-Điều kiện 1 request/giây chỉ để minh họa **minimum sample volume**, phải hiệu chỉnh theo tải thực và luôn kết hợp synthetic check cho đường ít traffic. Trong hệ thống lớn, nên tạo recording rules cho error ratio từng cửa sổ, sau đó viết alert từ các biểu thức đã kiểm thử và gắn các label `severity`, `service`, `team`, `runbook_url`.
+The `> 1` req/s clause merely illustrates a **minimum sample volume**; tune to real traffic and pair with synthetic checks for low-traffic paths. In larger deployments, precompute window error ratios with recording rules, then build tested alert rules carrying `severity`, `service`, `team`, and `runbook_url` labels.
 
-### 7.4. Biểu thức cảnh báo trạng thái channel và `EventLoop`
+### 7.4. Alert Expressions for Channel Writability and `EventLoop` Lag
 
 ```promql
-# Tỉ lệ channel hiện đang không writable.
+# Ratio of currently non-writable channels.
 sum by (service) (netty_non_writable_channels{service="gateway"})
 /
 clamp_min(
@@ -326,7 +326,7 @@ clamp_min(
 ```
 
 ```promql
-# p99 độ trễ scheduling của EventLoop, đơn vị giây.
+# EventLoop scheduling delay p99, in seconds.
 histogram_quantile(
   0.99,
   sum by (le, service) (
@@ -337,11 +337,11 @@ histogram_quantile(
 ) > 0.10
 ```
 
-Cần thêm điều kiện **`for: 10m`** ở rule cảnh báo để giảm nhiễu, kiểm tra số active channel và tránh gộp quá rộng giữa các instance. Cũng nên kiểm tra **metric có còn được scrape không**; metric biến mất không tự động đồng nghĩa hệ thống đã khỏe.
+Add **`for: 10m`** on alert rules to suppress transients, verify active channel volume, and avoid over-aggregating across instances. Also verify **metrics are actually being scraped**; disappearing metrics do not mean the system recovered.
 
-### 7.5. Đo scheduling delay mà không chặn `EventLoop`
+### 7.5. Measuring Scheduling Delay Without Blocking the `EventLoop`
 
-Ví dụ Java dưới đây minh họa đặt một tác vụ nhẹ lên mỗi `EventLoop`, đo độ trễ bằng đồng hồ đơn điệu. Đây là ý tưởng instrumentation tối giản, không phải một bộ metric recorder production hoàn chỉnh:
+The Java example below schedules a lightweight task per `EventLoop` and measures lag via a monotonic clock. It demonstrates minimal instrumentation logic rather than a complete production metric recorder:
 
 ```java
 import io.netty.channel.EventLoop;
@@ -353,8 +353,8 @@ public final class EventLoopLagProbe {
 
     private EventLoopLagProbe() {}
 
-    // Gọi một lần cho mỗi EventLoop; recorder chỉ ghi số liệu in-memory,
-    // không thực hiện I/O đồng bộ hoặc thao tác chặn trong EventLoop.
+    // Call once per EventLoop; recorder writes only in-memory stats,
+    // never synchronous I/O or blocking operations on the EventLoop.
     public static void start(EventLoop loop, LongConsumer recordLagNanos) {
         if (loop.isShuttingDown()) {
             return;
@@ -369,7 +369,7 @@ public final class EventLoopLagProbe {
             long lagNs = Math.max(0L, nowNs - expectedNs);
             recordLagNanos.accept(lagNs);
 
-            // Lên lịch tiếp sau khi quan sát để không tự tích lũy lượt đo.
+            // Reschedule only after observation to avoid piling up tasks.
             if (!loop.isShuttingDown()) {
                 start(loop, recordLagNanos);
             }
@@ -378,35 +378,35 @@ public final class EventLoopLagProbe {
 }
 ```
 
-`recordLagNanos` cần chuyển đổi sang giây khi xuất metric `*_seconds`. Mẫu đo này chỉ phản ánh sự trì hoãn khi thực thi tác vụ, bao gồm cả scheduling/GC/CPU; nó không tự chỉ rõ handler nào gây chặn. Trong hệ thống thật cần quản lý vòng đời probe khi shutdown, kiểm soát chi phí instrumentation và bổ sung đo xử lý callback nếu cần.
+`recordLagNanos` must convert to seconds when exporting `*_seconds` metrics. This measures task execution delay including scheduling, GC, and CPU; it does not directly name which handler blocked. Production systems must manage probe lifecycles on shutdown, bound instrumentation overhead, and supplement with callback timings if needed.
 
-Để theo dõi backpressure, một `ChannelDuplexHandler` có thể quan sát `channelWritabilityChanged` và gọi tiếp `ctx.fireChannelWritabilityChanged()`. Nếu muốn duy trì gauge số channel không writable, phải cập nhật đúng khi channel active, đổi trạng thái và inactive để không tạo số đếm âm hoặc giữ số đếm của connection đã đóng.
+To track backpressure, a `ChannelDuplexHandler` can watch `channelWritabilityChanged` and forward via `ctx.fireChannelWritabilityChanged()`. Maintaining a non-writable channel gauge requires synchronized updates on channel active, state change, and inactive so gauges never go negative or retain closed connections.
 
-## 8. Chọn ngưỡng dựa trên baseline và điều kiện tải
+## 8. Choosing Thresholds from Baselines and Load Profiles
 
-Ngưỡng cố định dễ sai trong môi trường traffic theo giờ/ngày. Hãy lấy mẫu khi tải thấp, tải thường và tải cao để xây dựng profile vận hành:
+Static thresholds fail easily under diurnal traffic shifts. Sample low, normal, and peak loads to build an operational profile:
 
-1. Thu p95/p99 latency, error ratio, event-loop lag, active connections, tỉ lệ channel không writable và queue wait cùng thời điểm.
-2. Xác định vùng hoạt động bình thường, vùng có xu hướng tích tụ hàng đợi, điểm bắt đầu ảnh hưởng SLI và điểm hệ thống mất ổn định.
-3. Thử tải tăng dần và tải đột biến trong môi trường cô lập; kiểm tra có retry storm, reconnect storm, OOM hoặc drop.
-4. Đặt cảnh báo warning trước vùng có tác động; đặt page theo SLO/ảnh hưởng và mức cạn tài nguyên tức thời.
-5. Ghi lại quyết định và điều chỉnh ngưỡng theo sự cố thực tế, kiến trúc mới và thay đổi traffic.
+1. Record p95/p99 latency, error ratios, event-loop lag, active connections, non-writable ratio, and queue waits together.
+2. Identify normal operating bands, queue-buildup onset, SLI-degradation onset, and instability thresholds.
+3. Run ramp and spike tests in isolation; watch for retry storms, reconnect storms, OOM, or drops.
+4. Place warnings ahead of user-impact zones; place pages on SLO burn/impact and imminent resource exhaustion.
+5. Document rationale and refine thresholds after real incidents, architecture changes, and traffic shifts.
 
-Nếu `EventLoop` đơn lẻ bị nghẽn mà CPU toàn máy chưa cao, autoscaling chỉ theo CPU trung bình có thể không kịp phản ứng. Xem cách phân bố connection/channel giữa các loop, có tác vụ dài trên loop hay không, và cách lập lịch công việc blocking lên executor chuyên biệt.
+If a single `EventLoop` saturates while host CPU remains low, average-CPU autoscaling reacts too slowly. Inspect channel-to-loop distribution, long tasks on loops, and offloading of blocking work to dedicated executors.
 
-## 9. Thiết kế dashboard và payload cảnh báo
+## 9. Designing Dashboards and Alert Payloads
 
-Dashboard trực vận hành nên đặt **trải nghiệm người dùng lên trước**, sau đó mới đến tín hiệu giúp tìm nguyên nhân:
+On-call dashboards should put **user experience first**, followed by root-cause signals:
 
-| Hàng dashboard | Biểu đồ nên có | Mục đích |
+| Dashboard Row | Recommended Panels | Purpose |
 | --- | --- | --- |
-| 1. User impact | Success/error ratio, request volume, latency SLI, synthetic availability, disconnect bất thường | Xác định phạm vi và mức độ ảnh hưởng |
-| 2. Netty runtime | Event-loop scheduling delay, callback duration, channel writability, active connections | Tìm bão hòa tại tầng network runtime |
-| 3. Resource | CPU/thread CPU, direct memory, GC pause, executor/queue wait | Chẩn đoán CPU, bộ nhớ hoặc hàng đợi |
-| 4. Network/dependency | TLS handshake, downstream latency, timeouts, network retransmit/drop | Phân biệt lỗi nội bộ và phụ thuộc |
-| 5. Changes | Deploy timeline, release/build ID, cấu hình, rollout và traffic routing | Liên hệ bất thường với thay đổi gần đây |
+| 1. User impact | Success/error ratios, request volume, latency SLIs, synthetic availability, abnormal disconnects | Gauge blast radius and severity |
+| 2. Netty runtime | Event-loop scheduling delay, callback duration, channel writability, active connections | Spot saturation in the network runtime |
+| 3. Resources | CPU/thread CPU, direct memory, GC pauses, executor/queue waits | Diagnose CPU, memory, or queues |
+| 4. Network/dependencies | TLS handshakes, downstream latency, timeouts, network retransmits/drops | Separate internal bugs from dependencies |
+| 5. Changes | Deploy timeline, release/build IDs, config, rollouts, traffic shifts | Correlate anomalies with recent changes |
 
-Một thông báo cần đủ dữ kiện để hành động trong một lần mở:
+Alert payloads should provide enough context to act immediately:
 
 ```yaml
 alert: GatewayHighErrorBudgetBurn
@@ -416,114 +416,114 @@ environment: production
 region: region-a
 slo: "availability 99.9% / rolling 30d"
 window: "1h AND 5m"
-observed_burn_rate: "ví dụ 17x"
-impact: "request server_error tăng; kiểm tra endpoint và tenant tier"
+observed_burn_rate: "e.g. 17x"
+impact: "request server_error rising; check affected endpoints and tenant tiers"
 links:
-  dashboard: "<đường dẫn dashboard thực tế>"
-  runbook: "<đường dẫn runbook thực tế>"
-  traces: "<truy vấn trace theo service/time window>"
-action: "Xác định phạm vi; kiểm tra sự kiện deploy, EventLoop lag, writability, downstream"
+  dashboard: "<real dashboard url>"
+  runbook: "<real runbook url>"
+  traces: "<trace query by service/time window>"
+action: "Confirm scope; inspect deploys, EventLoop lag, writability, downstream"
 ```
 
-Trường giá trị trong ví dụ cần được hệ thống cảnh báo điền theo dữ liệu thực tế, không viết cứng. Nếu alert gộp nhiều instance, nên hiển thị các instance/route có đóng góp lớn nhất, kèm số request lỗi và mẫu số để tránh đánh giá sai khi traffic thấp.
+Field values above should be populated dynamically by the alerting engine, never hardcoded. When an alert aggregates across instances, surface top contributing instances/routes along with error counts and denominators to avoid misreading low-traffic spikes.
 
-## 10. Runbook xử lý một cảnh báo theo ảnh hưởng người dùng
+## 10. Runbook for Handling a User-Impact Alert
 
-**Bước 1 — Xác nhận tác động.** Quan sát error ratio, latency SLI, synthetic check, tỉ lệ disconnect hoặc thời gian ACK của giao thức. Xác định sự cố đang diễn ra hay đã phục hồi, vùng nào và loại client nào bị ảnh hưởng.
+**Step 1 — Confirm impact.** Check error ratios, latency SLIs, synthetic probes, disconnect rates, or protocol ACK delays. Determine whether the issue is ongoing or recovered, which regions are affected, and which client segments suffer.
 
-**Bước 2 — Đặt sự cố vào bối cảnh tải.** So sánh request/connection rate hiện tại với baseline, số instance sẵn sàng, cân bằng traffic giữa instance và thay đổi trong vài phút trước đó (deploy, cấu hình, limit, sự cố downstream).
+**Step 2 — Place in traffic context.** Compare current request/connection rates against baseline, healthy instance counts, load balancing across instances, and changes in the preceding minutes (deploys, config edits, limits, downstream outages).
 
-**Bước 3 — Tìm lớp nghẽn.**
+**Step 3 — Locate the bottleneck layer.**
 
-- `EventLoop` lag cao: tìm handler chạy tác vụ dài hoặc chặn, GC pause, thread throttling và executor giao việc.
-- Channel không writable tăng: so sánh inbound/outbound, lượng ghi tồn đọng, tốc độ client đọc, mạng và nhịp producer.
-- Queue tăng nhưng lag thấp: kiểm tra worker pool, database/downstream latency, ngưỡng concurrency và rejected tasks.
-- TLS fail/connection drop tăng: kiểm tra chứng thư/cấu hình, limits, file descriptors, LB và lỗi mạng.
-- SLI xấu nhưng không có tín hiệu bão hòa: kiểm tra logic ứng dụng, bản triển khai, chất lượng dependency, timeout ở ingress và sai lệch trong instrumentation.
+- High `EventLoop` lag: look for long/blocking handlers, GC pauses, thread throttling, and executor handoffs.
+- Rising non-writable channels: compare inbound/outbound rates, pending writes, client read speed, network health, and producer pacing.
+- Growing queues with low lag: inspect worker pools, database/downstream latency, concurrency caps, and rejected tasks.
+- Rising TLS failures/connection drops: check certificates/configs, limits, file descriptors, load balancers, and network errors.
+- Degraded SLIs with zero saturation signals: check app logic, recent deploys, dependency correctness, ingress timeouts, and instrumentation gaps.
 
-**Bước 4 — Giảm tác động trước khi tối ưu lâu dài.** Tùy nguyên nhân đã xác minh, có thể rollback bản triển khai lỗi, giới hạn lưu lượng, giảm tốc độ producer theo writability, bật cơ chế load shedding có kiểm soát, tăng năng lực xử lý hoặc cô lập dependency chậm. Dùng hàng đợi **có giới hạn**; không tiếp tục nhận vô hạn `ByteBuf` khi client đầu ra không kịp tiêu thụ.
+**Step 4 — Mitigate impact before long-term tuning.** Depending on verified cause, roll back faulty deploys, rate-limit traffic, throttle producers based on writability, apply controlled load shedding, scale capacity, or isolate slow dependencies. Enforce **bounded** queues; never keep accepting unbounded `ByteBuf`s when outbound clients cannot drain.
 
-**Bước 5 — Xác nhận phục hồi.** Error-budget burn hạ xuống, latency SLI hồi phục, queue ngừng tăng, writability trở về ổn định, không có lỗi phân bổ bộ nhớ và synthetic check thành công. Sau đó mới phân tích nguyên nhân gốc và điều chỉnh cảnh báo.
+**Step 5 — Verify recovery.** Error-budget burn drops, latency SLIs recover, queues stop growing, writability stabilizes, allocation errors cease, and synthetic checks pass. Only then perform deep root-cause analysis and tune alerts.
 
-> **Cẩn trọng với backpressure:** `channel.config().setAutoRead(false)` có thể tạm ngưng việc tự động đọc thêm ở một channel; cần xác định lúc nào bật lại, xử lý dữ liệu đang chờ và bảo đảm phù hợp với protocol. Đây không phải biện pháp chữa mọi kiểu quá tải. Với HTTP/2, TCP và UDP, cơ chế flow control, buffer và semantics truyền dữ liệu khác nhau.
+> **Caution with backpressure:** `channel.config().setAutoRead(false)` temporarily pauses automatic reads on a channel; define when to re-enable it, handle buffered data, and ensure protocol compatibility. It is not a universal fix for every overload. Flow control, buffering, and delivery semantics differ across HTTP/2, TCP, and UDP.
 
-## 11. Tình huống minh họa: một gateway đang quá tải
+## 11. Illustrative Scenario: An Overloaded Gateway
 
-Xét service gateway Netty xử lý HTTP/1.1 và WebSocket, có SLO availability 99,9% trong 30 ngày. Dữ liệu giả định trong 10 phút:
+Consider a Netty gateway serving HTTP/1.1 and WebSockets under a 99.9% 30-day availability SLO. Hypothetical 10-minute metrics:
 
-| Chỉ số | Bình thường | Trong sự cố |
+| Metric | Normal | During Incident |
 | --- | ---: | ---: |
-| Request/giây | 800 | 1.100 |
-| Tỉ lệ `server_error` | 0,03% | 2,0% |
-| p99 request latency | 120 ms | 1.200 ms |
+| Requests/sec | 800 | 1,100 |
+| `server_error` ratio | 0.03% | 2.0% |
+| p99 request latency | 120 ms | 1,200 ms |
 | p99 `EventLoop` delay | 8 ms | 180 ms |
-| Channel không writable | 1% | 28% |
-| Queue nghiệp vụ | Dao động 5–30 | Tăng từ 200 đến 4.000 |
-| WebSocket ACK p99 | 70 ms | 2.100 ms |
+| Non-writable channels | 1% | 28% |
+| Business queue | Oscillates 5–30 | Climbs 200 to 4,000 |
+| WebSocket ACK p99 | 70 ms | 2,100 ms |
 
-Tỉ lệ lỗi 2% ở SLO 99,9% tương đương \(0{,}02/0{,}001=20\times\) tốc độ tiêu hao ngân sách. Nếu tỉ lệ tăng duy trì qua cả cửa sổ 1h/5m của rule thì đủ điều kiện page theo mẫu 14,4×; số liệu “trong 10 phút” **chưa đủ để khẳng định cửa sổ 1h cũng vượt ngưỡng**, cần đọc metric lịch sử.
+A 2% error ratio against a 99.9% SLO equals \(0{,}02/0{,}001=20\times\) budget burn rate. If sustained across both the 1h and 5m rule windows, it meets the 14.4× paging rule; 10-minute data alone **is not enough to confirm the 1h window also breached**, so check historical series.
 
-Triage nên đặt các giả thuyết cạnh nhau:
+Triage compares competing hypotheses side by side:
 
-1. **Handler chặn `EventLoop`:** delay tăng trước khi lỗi tăng; thread dump cho thấy callback đang chờ I/O đồng bộ. Hướng xử lý: bỏ blocking khỏi loop, chuyển tác vụ sang executor được giới hạn.
-2. **Client đầu ra chậm:** non-writable tăng trước khi ACK trễ; producer tiếp tục `writeAndFlush` nhiều dữ liệu. Hướng xử lý: tạm ngưng producer/giới hạn outbound theo writability, xác định client hay network gây nghẽn.
-3. **Downstream không đáp ứng:** queue và timeout tăng nhưng `EventLoop` có thể bình thường. Hướng xử lý: giới hạn concurrency, timeout/circuit breaker hợp lý, phối hợp phục hồi dependency.
+1. **Handler blocking `EventLoop`:** delay climbs before error rate rises; thread dumps catch callbacks waiting on synchronous I/O. Fix: remove blocking calls from the loop and offload to bounded executors.
+2. **Slow outbound clients:** non-writable ratio climbs before ACK latency degrades; producers keep calling `writeAndFlush`. Fix: pause/throttle producers by writability and isolate whether clients or network congested.
+3. **Unresponsive downstream:** queues and timeouts climb while `EventLoop` stays healthy. Fix: bound concurrency, tune timeouts/circuit breakers, and coordinate dependency recovery.
 
-Thực tế có thể có nhiều nguyên nhân đồng thời. Cần sử dụng thời điểm bắt đầu, traces theo request, metrics từng instance và kết quả một hành động giảm tải để phân biệt; không kết luận chỉ từ bảng.
+Multiple causes often overlap in practice. Use onset timestamps, per-request traces, per-instance metrics, and the effect of targeted mitigations to isolate them rather than guessing from one summary table.
 
-### 11.1. Trường hợp dễ bị bỏ sót: traffic giảm về gần 0
+### 11.1. Easily Missed Edge Case: Traffic Drops Near Zero
 
-Nếu load balancer không thể mở kết nối tới gateway, counter request của app có thể không tăng nữa. Truy vấn error ratio thuần túy với mẫu số bằng 0 sẽ không phát hiện người dùng không vào được hệ thống. Cần bổ sung giám sát black-box/synthetic từ bên ngoài, điều kiện traffic rơi bất thường so với lịch sử và cảnh báo thiếu dữ liệu scrape. **Không có lỗi được ghi nhận** không tương đương **không có sự cố**.
+If a load balancer cannot open connections to the gateway, app request counters stop incrementing. Pure error-ratio queries with zero denominators miss total outages where users cannot reach the service. Pair them with external black-box/synthetic checks, historical traffic-drop rules, and missing-scrape alerts. **Zero recorded errors** does not mean **zero incidents**.
 
-### 11.2. Trường hợp warning sớm nhưng chưa cần page
+### 11.2. Early Warning Without Paging Yet
 
-Một cụm WebSocket ghi nhận 25% channel không writable trong 10 phút, song ACK latency và tỉ lệ thành công vẫn đạt SLO. Đây là cảnh báo năng lực cần xem ngay trong giờ làm việc, kiểm tra nhóm client chậm và xu hướng pending bytes. Nếu queue tăng liên tục hoặc sắp cạn direct memory, có thể nâng mức phản ứng dù SLO chưa xấu.
+A WebSocket cluster shows 25% non-writable channels for 10 minutes, yet ACK latency and success rates remain within SLO. This warrants a business-hours capacity warning to inspect slow client cohorts and pending-byte trends. If queues climb continuously or direct memory nears exhaustion, escalate before the SLO actually breaches.
 
-## 12. Vấn đề thực tế khi vận hành cảnh báo
+## 12. Practical Operational Issues with Alerting
 
-### 12.1. Thiết lập độ ổn định của alert
+### 12.1. Keeping Alerts Reliable
 
-- Dùng `for` để yêu cầu điều kiện kéo dài phù hợp, nhưng đừng trì hoãn những sự cố ngắt kết nối diện rộng cần phản ứng ngay.
-- Giảm nhiễu bằng cách gom theo service/region/route đủ để thể hiện tác động; tránh phát hàng trăm page theo từng instance cho cùng một sự cố.
-- Có **owner**, severity, nơi truy cập dashboard, runbook và hướng xử lý đầu tiên. Alert không có ai chịu trách nhiệm sẽ bị bỏ qua.
-- Có cơ chế chống thiếu dữ liệu: `up`, missing series, synthetic probe và kiểm thử đường xuất metric.
-- Đánh giá tình trạng `alert firing` sau deploy, canary và thay đổi topology; cập nhật rule khi label/metric đổi.
+- Use `for` durations to require sustained conditions, without delaying immediate paging on sweeping outages.
+- Reduce noise by grouping alerts by service/region/route to reflect blast radius rather than paging per instance for one shared outage.
+- Assign clear **owners**, severities, dashboard links, runbooks, and first-response actions. Unowned alerts get ignored.
+- Guard against telemetry blind spots: monitor `up`, missing series, synthetic probes, and metric export pipelines.
+- Audit `alert firing` behavior after deploys, canaries, and topology shifts; update rules whenever labels or metric names change.
 
-### 12.2. Chi phí quan sát và dữ liệu nhạy cảm
+### 12.2. Telemetry Cost and Sensitive Data
 
-Quá nhiều metric hoặc label có cardinality cao sẽ tăng bộ nhớ và tải của hệ thống quan sát. Xuất bản metric qua công cụ bất đồng bộ/đệm cục bộ phù hợp; **không xuất logs, traces hoặc metrics bằng I/O chặn ngay trên `EventLoop`**. Nếu thu thập stack trace, payload TCP/HTTP hay thông tin TLS, che dữ liệu nhận dạng và bí mật (token, cookie, nội dung nhạy cảm). Đặt sampling và giới hạn dung lượng cho traces/logs.
+Too many metrics or high-cardinality labels bloat RAM and observability backend load. Export metrics asynchronously or via local buffering; **never export logs, traces, or metrics via blocking I/O directly on the `EventLoop`**. Redact identifiers and secrets (tokens, cookies, sensitive bodies) when collecting stack traces, TCP/HTTP details, or TLS metadata. Enforce sampling and size limits on traces and logs.
 
-### 12.3. Cần theo dõi sức khỏe hệ thống đo lường
+### 12.3. Monitoring the Monitoring System
 
-Scrape lỗi, exporter nghẽn, đồng hồ sai, restart làm counter reset hoặc hết retention đều có thể làm dashboard lệch. `rate()` xử lý reset counter trong điều kiện thu thập thông thường, nhưng không khắc phục được dữ liệu bị mất hoàn toàn. Gắn timestamp, instance, version và kiểm tra chất lượng metric trước khi tự động ra quyết định.
+Scrape failures, clogged exporters, clock drift, counter resets on restarts, or expired retention can distort dashboards. `rate()` handles normal counter resets, yet cannot recover completely missing data. Include timestamps, instance IDs, and versions, and validate metric quality before automating remediation.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài tập 1 — Chọn SLI.** Với Netty HTTP gateway và một server WebSocket, hãy định nghĩa mỗi dịch vụ một SLI availability và một SLI latency. Nêu rõ numerator/denominator, ranh giới đo, cách tính timeout và nhóm user quan trọng.
+**Exercise 1 — Choosing SLIs.** For a Netty HTTP gateway and a WebSocket server, define one availability SLI and one latency SLI per service. Specify numerator/denominator, measurement boundaries, timeout accounting, and critical user segments.
 
-**Bài tập 2 — Chọn ngưỡng.** Kết quả load test cho thấy khi non-writable channels vượt 15%, p99 ACK bắt đầu tăng; khi trên 30%, direct memory tăng liên tục. Hãy đề xuất warning, page, `for`, dashboard hỗ trợ và cách xác minh ngưỡng trên production. Giải thích trường hợp CPU tổng máy chủ vẫn thấp.
+**Exercise 2 — Picking thresholds.** Load tests show p99 ACK latency climbs once non-writable channels exceed 15%, and direct memory grows continuously above 30%. Propose warning, page, `for` duration, supporting dashboard panels, and production verification steps. Explain why host-wide CPU might still look low.
 
-**Bài tập 3 — Tính burn rate.** Dịch vụ có SLO 99,95% availability, tỉ lệ lỗi quan sát 0,5%. Burn rate bằng bao nhiêu? Nếu mức lỗi tồn tại liên tục trong 1 giờ với lưu lượng đều, nó dùng khoảng bao nhiêu phần trăm ngân sách trong 30 ngày? Gợi ý: ngân sách lỗi 0,05%, burn = 0,5%/0,05%=10×; phần ngân sách ~\(10/720\approx1{,}39\%\).
+**Exercise 3 — Computing burn rate.** A service has a 99.95% availability SLO and an observed 0.5% error ratio. What is the burn rate? If sustained for 1 hour under steady traffic, roughly what percentage of the 30-day budget does it consume? Hint: error budget 0.05%, burn = 0.5%/0.05% = 10×; budget share ~\(10/720\approx1{,}39\%\).
 
-**Bài tập 4 — Điều tra.** Sự cố A: error ratio tăng mạnh trong khi `EventLoop` lag thấp. Sự cố B: event-loop lag tăng và chỉ một số WebSocket client có ACK trễ. Với mỗi sự cố, đề xuất ba phép đo giúp khoanh vùng và một biện pháp giảm thiểu có điều kiện.
+**Exercise 4 — Triaging incidents.** Incident A: error ratio spikes while `EventLoop` lag stays low. Incident B: event-loop lag climbs while only a subset of WebSocket clients see late ACKs. For each incident, propose three diagnostic measurements and one conditional mitigation.
 
-**Câu hỏi ôn tập**
+**Review questions**
 
-1. Tại sao `EventLoop` lag là tín hiệu bão hòa nhưng không tự chứng minh người dùng đang bị ảnh hưởng?
-2. `Channel.isWritable()` cung cấp thông tin gì và không cam kết điều gì?
-3. Vì sao page dựa trên error-budget burn có thể hữu ích hơn chỉ page theo CPU > 80%?
-4. Điều gì xảy ra với cảnh báo tỉ lệ lỗi nếu toàn bộ traffic không đi tới ứng dụng?
-5. Làm sao để tránh làm nặng thêm `EventLoop` khi thu thập metrics/traces?
+1. Why is `EventLoop` lag a saturation signal that does not automatically prove users are impacted?
+2. What does `Channel.isWritable()` tell you, and what does it not guarantee?
+3. Why can error-budget burn paging be more useful than paging solely on CPU > 80%?
+4. What happens to error-ratio alerts if all traffic stops reaching the application?
+5. How do you avoid bogging down the `EventLoop` when collecting metrics and traces?
 
-**Gợi ý đáp án:** (1) Lag đo việc loop chạy trễ; cần kết hợp success, latency, ACK, timeout để đánh giá ảnh hưởng. (2) Writability phản ánh trạng thái cho phép ghi thêm theo các giới hạn/cờ nội bộ, không xác nhận ứng dụng client đã nhận dữ liệu. (3) Burn gắn với chất lượng dịch vụ và ngân sách lỗi, còn CPU chỉ là một nguyên nhân tiềm năng. (4) Mẫu số biến mất, cần synthetic probes, cảnh báo thiếu traffic và scrape. (5) Thu thập nhẹ, gom/sampling, tránh I/O đồng bộ trong callback.
+**Answer hints:** (1) Lag measures delayed loop execution; pair with success, latency, ACKs, and timeouts to gauge user impact. (2) Writability reflects internal buffer limits and flags, not client receipt. (3) Burn ties directly to service quality and error budgets, whereas CPU is only one possible cause. (4) The denominator vanishes, requiring synthetic probes, traffic-drop alerts, and scrape health checks. (5) Use lightweight in-memory updates, batching/sampling, and zero synchronous I/O in callbacks.
 
-## 14. Tài liệu tham khảo và hướng học tiếp
+## 14. References and Further Reading
 
-- [Netty — Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html): semantics `isWritable()`, `bytesBeforeUnwritable()` và lifecycle channel.
-- [Netty — WriteBufferWaterMark](https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html): ngưỡng high/low cho outbound buffer.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): tư duy error budget, burn rate và đa cửa sổ.
-- [Prometheus — Alerting best practices](https://prometheus.io/docs/practices/alerting/): thiết kế rule và thông báo có thể hành động.
-- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/): lựa chọn bucket, phân vị và tổng hợp latency.
-- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): ngữ nghĩa và cách tổ chức telemetry dùng để truy vết request.
+- [Netty — Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html): semantics of `isWritable()`, `bytesBeforeUnwritable()`, and channel lifecycle.
+- [Netty — WriteBufferWaterMark](https://netty.io/4.1/api/io/netty/channel/WriteBufferWaterMark.html): high/low thresholds for outbound buffers.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): error budgets, burn rates, and multi-window alerting.
+- [Prometheus — Alerting best practices](https://prometheus.io/docs/practices/alerting/): designing actionable rules and notifications.
+- [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/): bucket selection, quantiles, and latency aggregation.
+- [OpenTelemetry Documentation](https://opentelemetry.io/docs/): semantic conventions and organizing telemetry to trace requests.
 
-Một chương trình cảnh báo bền vững cho Netty bắt đầu từ **SLI người dùng**, bổ sung **saturation indicators để giải thích và dự báo**, rồi liên kết cả hai với SLO, runbook và phản hồi vận hành. Mục tiêu là phát hiện đúng lúc, cung cấp hành động cụ thể và xác minh được sự phục hồi từ đầu đến cuối.
+A sustainable alerting program for Netty starts with **user SLIs**, adds **saturation indicators to explain and forecast**, and ties both to SLOs, runbooks, and operational response. The goal is timely detection, clear actionable steps, and end-to-end verification of recovery.

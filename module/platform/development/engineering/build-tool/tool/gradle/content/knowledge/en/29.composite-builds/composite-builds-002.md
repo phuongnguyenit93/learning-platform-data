@@ -1,45 +1,45 @@
-# `includeBuild` trong Settings và build được include: Composite build của Gradle
+# `includeBuild` in Settings and Included Builds: Gradle Composite Builds
 
-## 1. Composite build giải quyết vấn đề gì?
+## 1. What Problem Do Composite Builds Solve?
 
-Giả sử ứng dụng Java phụ thuộc thư viện nội bộ `com.acme.learning:message-lib:1.0.0`. Ở quy trình thông thường, nhóm phát triển thư viện phải **build và publish** JAR vào Maven repository (hoặc Maven Local), rồi ứng dụng mới tải được phiên bản đã xuất bản. Khi sửa đồng thời ứng dụng và thư viện, chu trình publish–consume lặp lại làm chậm phát triển và dễ thử nhầm bản cũ.
+Suppose a Java application depends on an internal library `com.acme.learning:message-lib:1.0.0`. In a conventional workflow, the library team must **build and publish** the JAR to a Maven repository (or Maven Local), and only then can the application fetch the published version. When modifying both the application and the library simultaneously, the repeated publish–consume cycle slows development and makes it easy to accidentally test stale artifacts.
 
-**Composite build** cho phép Gradle kết hợp **nhiều Gradle builds vốn độc lập** trong **một build tree**. Build chính khai báo trong `settings.gradle.kts`:
+**Composite builds** allow Gradle to combine **multiple otherwise independent Gradle builds** into **a single build tree**. The main build declares in `settings.gradle.kts`:
 
 ~~~kotlin
 includeBuild("library-kit")
 ~~~
 
-Khi một project của included build có `group` và `name` phù hợp với một external module dependency trong build tiêu thụ, Gradle có thể **substitute dependency module đó bằng project nguồn**, tự nối các task tạo artifact cần thiết. Nhờ vậy, chỉnh sửa mã trong thư viện có thể được ứng dụng sử dụng ngay ở lần build sau **mà không cần publish JAR trước**.
+When a project in the included build has a `group` and `name` matching an external module dependency in the consuming build, Gradle can **substitute that module dependency with the source project**, automatically wiring the tasks needed to produce the artifact. As a result, code changes in the library can be consumed by the application on the very next build **without publishing a JAR first**.
 
-Điều cần nhớ:
+Key points to remember:
 
-- `include("app")` thêm **subproject** vào **cùng một Gradle build**.
-- `includeBuild("library-kit")` thêm **một Gradle build khác** vào composite. Build ấy có Settings, project hierarchy, repositories, plugins và properties **riêng**.
-- `implementation(project(":shared"))` dùng khi `:shared` là subproject **trong cùng build**.
-- `implementation("com.acme.learning:message-lib:1.0.0")` vẫn là notation phù hợp khi module đến từ một **included build**; Gradle có thể tự substitute bằng local project có tọa độ tương ứng.
-- `pluginManagement { includeBuild("build-logic") }` là use case quan trọng khi included build **cung cấp Gradle plugin**, đặc biệt settings plugin hoặc convention plugin cần resolve sớm.
+- `include("app")` adds a **subproject** to **the same Gradle build**.
+- `includeBuild("library-kit")` adds **another Gradle build** to the composite. That build has its **own** Settings, project hierarchy, repositories, plugins, and properties.
+- `implementation(project(":shared"))` is used when `:shared` is a subproject **in the same build**.
+- `implementation("com.acme.learning:message-lib:1.0.0")` remains the right notation when the module comes from an **included build**; Gradle can automatically substitute it with the local project having matching coordinates.
+- `pluginManagement { includeBuild("build-logic") }` is an important use case when the included build **provides Gradle plugins**, especially settings plugins or convention plugins that must resolve early.
 
-Composite build hữu ích cho đồng phát triển library–consumer, tổ chức monorepo thành các builds độc lập và chia sẻ build logic. Nhưng nó **không** có nghĩa mọi task trong included builds tự chạy khi bạn gọi `./gradlew build` từ root, hoặc mọi cấu hình của root được thừa hưởng bởi các builds con.
+Composite builds are useful for library–consumer co-development, organizing a monorepo into independent builds, and sharing build logic. However, they do **not** mean every task in included builds runs automatically when you invoke `./gradlew build` from the root, nor are root configurations inherited by child builds.
 
-Bài học sử dụng **Gradle Kotlin DSL** và **Java 17**. Ví dụ chính đầy đủ gồm một ứng dụng Java, một thư viện được include và các JUnit tests. Phần plugin build-logic là **phương án kiến trúc khác**, được đặt riêng để tránh trộn hai mục đích.
+This lesson uses **Gradle Kotlin DSL** and **Java 17**. The full primary example includes a Java application, an included library, and JUnit tests. The build-logic plugin section is a **separate architectural alternative**, placed apart to avoid mixing the two goals.
 
-## 2. Build, project, subproject, included build và build tree
+## 2. Build, Project, Subproject, Included Build, and Build Tree
 
-Các thuật ngữ dễ bị nhầm:
+Commonly confused terms:
 
-| Thuật ngữ | Định nghĩa | Ví dụ |
+| Term | Definition | Example |
 | --- | --- | --- |
-| Root build | Build mà Gradle Wrapper đang gọi làm điểm vào. | Thư mục `consumer-app/`. |
-| Root project | Project đầu tiên của một build, có project path `:` trong build ấy. | `consumer-app` root. |
-| Subproject | Project được khai báo bằng `include(...)` trong **cùng Settings**. | `:app`. |
-| Included build | Một build khác được ghép bằng `includeBuild(...)`, có Settings riêng. | `library-kit/`. |
-| Composite build | Build tree gồm root build và các included builds. | Consumer + library. |
-| Build-tree path | Path có thêm **build identity** để nhận diện tasks/projects toàn tree. | Thường `:library-kit:jar`. |
-| Dependency substitution | Đổi yêu cầu external module thành local project dependency. | Module `message-lib` → project của included build. |
-| Plugin build | Included build cung cấp Gradle plugins để dùng trong build scripts. | `build-logic`. |
+| Root build | The build whose Gradle Wrapper is invoked as the entry point. | The `consumer-app/` directory. |
+| Root project | The top-level project of a build, with project path `:` inside that build. | `consumer-app` root. |
+| Subproject | A project declared via `include(...)` within **the same Settings**. | `:app`. |
+| Included build | Another build attached via `includeBuild(...)`, with its own Settings. | `library-kit/`. |
+| Composite build | A build tree consisting of the root build and included builds. | Consumer + library. |
+| Build-tree path | A path prefixed with **build identity** to identify tasks/projects across the whole tree. | Typically `:library-kit:jar`. |
+| Dependency substitution | Replacing an external module request with a local project dependency. | Module `message-lib` → included build project. |
+| Plugin build | An included build that supplies Gradle plugins for use in build scripts. | `build-logic`. |
 
-Một sơ đồ:
+A diagram:
 
 ~~~text
 Composite build tree
@@ -50,18 +50,18 @@ Composite build tree
 |    +-- subproject ":app"
 |
 +-- Included build: library-kit/
-     |-- settings.gradle.kts (riêng)
-     |-- root project ":" TRONG library-kit
-     +-- build.gradle.kts của library-kit
+     |-- settings.gradle.kts (separate)
+     |-- root project ":" INSIDE library-kit
+     +-- build.gradle.kts of library-kit
 ~~~
 
-Mỗi build có một root project path `:` **trong phạm vi build riêng**. Để Gradle CLI phân biệt, build tree sử dụng build identity/path; vì vậy task ở root của included build có thể được gọi từ root build bằng dạng `:library-kit:jar`, nhưng API `IncludedBuild.task(":jar")` lại dùng task path **bên trong included build**.
+Each build has a root project path `:` **scoped to its own build**. For the Gradle CLI to tell them apart, the build tree uses build identities/paths; thus a task at the root of an included build can be invoked from the root build as `:library-kit:jar`, whereas the `IncludedBuild.task(":jar")` API uses the task path **internal to the included build**.
 
-**Không gọi** một project trong included build bằng `project(":library-kit")` của root build, trừ khi bạn đã khai báo `library-kit` là subproject thật của root (điều này là cấu trúc khác). Đây là lỗi phổ biến nhất khi mới học composite build.
+**Do not reference** a project in an included build via `project(":library-kit")` from the root build unless you declared `library-kit` as a true subproject of the root (which is a different structure). This is the most common mistake when learning composite builds.
 
-## 3. `include(...)` khác `includeBuild(...)` thế nào?
+## 3. How Does `include(...)` Differ from `includeBuild(...)`?
 
-### 3.1. Multi-project build
+### 3.1. Multi-Project Build
 
 ~~~kotlin
 // settings.gradle.kts
@@ -70,15 +70,15 @@ rootProject.name = "shop"
 include("app", "shared")
 ~~~
 
-Lúc này:
+In this case:
 
-- `:app` và `:shared` thuộc cùng một Settings/root build.
-- App có thể dùng `implementation(project(":shared"))`.
-- `./gradlew :shared:build` gọi subproject shared.
-- Các subprojects chịu tác động của shared/root build logic theo những plugin và configurations đã áp dụng.
-- `./gradlew build` từ root thường chọn các task `build` phù hợp trong cây subproject theo task-selector semantics.
+- `:app` and `:shared` belong to the same Settings/root build.
+- The app can use `implementation(project(":shared"))`.
+- `./gradlew :shared:build` invokes the shared subproject.
+- Subprojects are subject to shared/root build logic according to the plugins and configurations applied.
+- `./gradlew build` from the root typically selects matching `build` tasks across the subproject tree via task-selector semantics.
 
-### 3.2. Composite build
+### 3.2. Composite Build
 
 ~~~kotlin
 // settings.gradle.kts
@@ -88,32 +88,32 @@ include("app")
 includeBuild("shared-library")
 ~~~
 
-Lúc này:
+In this case:
 
-- `:app` là subproject của root build.
-- `shared-library` là **một build độc lập**, không phải `:shared-library` subproject trong root.
-- Included build có thể có `settings.gradle.kts`, nhiều subprojects, version catalog và repository configuration riêng.
-- App tham chiếu thư viện đó qua tọa độ module, rồi composite dependency substitution chọn local source nếu match.
-- Task của included build được gọi bằng build-tree path hoặc `gradle.includedBuild(...).task(...)`.
+- `:app` is a subproject of the root build.
+- `shared-library` is **an independent build**, not a `:shared-library` subproject in the root.
+- The included build can have its own `settings.gradle.kts`, multiple subprojects, version catalog, and repository configuration.
+- The app references that library via module coordinates, and composite dependency substitution selects local source if it matches.
+- Tasks of the included build are invoked using a build-tree path or `gradle.includedBuild(...).task(...)`.
 
-| Câu hỏi | `include("shared")` | `includeBuild("shared")` |
+| Question | `include("shared")` | `includeBuild("shared")` |
 | --- | --- | --- |
-| Thêm thứ gì? | Một project thuộc root build. | Một build độc lập. |
-| Settings riêng bắt buộc? | Không; dùng Settings root. | Nên có Settings riêng để standalone và xác định project names. |
-| Dependency ở app | `project(":shared")`. | Module GAV được substitute, ví dụ `"com.acme:shared:1.0"`. |
-| Scope của project path `:` | Root project của cùng build. | Mỗi build có root project riêng. |
-| Chia sẻ root repos/properties tự động? | Có thể áp chung nếu root cấu hình subprojects. | **Không** mặc định; từng build riêng. |
-| Có thể chạy build độc lập? | Subproject gắn root Settings. | Included build có thể chạy riêng bằng Wrapper/Gradle phù hợp. |
-| Có thể thay unpublished library? | Không cần publish vì là project dependency. | Không cần publish nhờ composite substitution. |
-| Task path qua CLI | `:shared:jar`. | Thường `:shared:jar` **dưới build identity** nếu không xung đột, nhưng semantics thuộc included build. |
+| What does it add? | A project belonging to the root build. | An independent build. |
+| Separate Settings required? | No; uses root Settings. | Should have its own Settings to run standalone and define project names. |
+| Dependency in app | `project(":shared")`. | Substituted module GAV, e.g. `"com.acme:shared:1.0"`. |
+| Scope of project path `:` | Root project of the same build. | Each build has its own root project. |
+| Auto-share root repos/properties? | Can be shared if root configures subprojects. | **No** by default; each build is separate. |
+| Can it be built independently? | Subproject is tied to root Settings. | Included build can run on its own with an appropriate Wrapper/Gradle. |
+| Can it swap unpublished library? | No publish needed since it is a project dependency. | No publish needed thanks to composite substitution. |
+| Task path via CLI | `:shared:jar`. | Often `:shared:jar` **under build identity** if no collision, but semantics belong to included build. |
 
-Dòng cuối cần hiểu theo **build-tree naming**: một included build có tên `shared` và một subproject root cùng tên sẽ bị xung đột namespace; Gradle yêu cầu build-tree paths không trùng. Đừng dùng hai cấu trúc có cùng path rồi kỳ vọng Gradle tự đoán.
+The last row must be understood via **build-tree naming**: an included build named `shared` and a root subproject with the same name will suffer a namespace collision; Gradle requires non-overlapping build-tree paths. Do not use two constructs with the same path and expect Gradle to guess.
 
-## 4. Lab hoàn chỉnh: Java 17 app tiêu thụ thư viện từ included build
+## 4. Complete Lab: Java 17 App Consuming a Library from an Included Build
 
-Mục tiêu: build chính `consumer-app` có subproject `:app`; thư viện source nằm trong included build `library-kit`. Khi app khai báo `implementation("com.acme.learning:message-lib:1.0.0")`, Gradle dùng source của local `library-kit` thay vì tải JAR `message-lib` từ repository.
+Goal: the main build `consumer-app` has subproject `:app`; the library source lives in included build `library-kit`. When the app declares `implementation("com.acme.learning:message-lib:1.0.0")`, Gradle uses the local `library-kit` source instead of downloading a `message-lib` JAR from a repository.
 
-### 4.1. Cấu trúc file
+### 4.1. File Structure
 
 ~~~text
 consumer-app/
@@ -135,7 +135,7 @@ consumer-app/
         └── test/java/demo/lib/MessagesTest.java
 ~~~
 
-**Điều kiện chạy:** Gradle Wrapper ở root hoạt động, một JDK 17 phù hợp được tìm thấy hoặc provisioned, và Maven Central truy cập được để lấy JUnit cho các tasks test lần đầu. Nếu chỉ chạy `:app:run`, code sản phẩm không dùng library bên thứ ba; local included library sẽ được build từ source. Không cần publish `message-lib` lên Maven Local.
+**Prerequisites:** A working Gradle Wrapper at the root, an appropriate JDK 17 found or provisioned, and Maven Central reachable to download JUnit on the first test run. If you only run `:app:run`, production code uses no third-party libraries; the local included library is built from source. No need to publish `message-lib` to Maven Local.
 
 ### 4.2. Root `consumer-app/settings.gradle.kts`
 
@@ -144,17 +144,17 @@ rootProject.name = "consumer-app"
 
 include("app")
 
-// Đường dẫn tương đối tới root directory của build khác.
+// Relative path to the root directory of another build.
 includeBuild("library-kit")
 ~~~
 
-Đọc kỹ:
-- `include("app")` tạo root-build subproject `:app`.
-- `includeBuild("library-kit")` gắn **toàn bộ build** nằm ở thư mục `library-kit` vào build tree.
-- Đường dẫn `"library-kit"` được resolve **tương đối với Settings directory** của `consumer-app`.
-- `library-kit/settings.gradle.kts` là Settings độc lập; không bị thay bằng root Settings.
-- Không khai báo `include("library-kit")` trong root build: đó là cấu trúc subproject khác.
-- Không viết `project(":library-kit")` trong app dependencies: included build không phải root subproject.
+Read carefully:
+- `include("app")` creates root-build subproject `:app`.
+- `includeBuild("library-kit")` attaches the **entire build** located in directory `library-kit` into the build tree.
+- The path `"library-kit"` is resolved **relative to the Settings directory** of `consumer-app`.
+- `library-kit/settings.gradle.kts` is an independent Settings file; it is not replaced by the root Settings.
+- Do not declare `include("library-kit")` in the root build: that is a different subproject structure.
+- Do not write `project(":library-kit")` in app dependencies: an included build is not a root subproject.
 
 ### 4.3. Root `consumer-app/build.gradle.kts`
 
@@ -163,7 +163,7 @@ plugins {
     base
 }
 
-// Một root aggregator tùy chọn cho hai nhóm kiểm thử.
+// An optional root aggregator for both test suites.
 tasks.register("verifyComposite") {
     group = "verification"
     description = "Tests app and the independently included library"
@@ -173,14 +173,14 @@ tasks.register("verifyComposite") {
 }
 ~~~
 
-Root áp **Base plugin** để có các lifecycle tasks như `build`, `check`, `clean`. `verifyComposite` là task được tác giả **đăng ký thêm**; nó không xuất hiện mặc định khi gọi `includeBuild`.
+The root applies the **Base plugin** to get lifecycle tasks like `build`, `check`, and `clean`. `verifyComposite` is an **explicitly registered** custom task; it does not appear automatically when calling `includeBuild`.
 
-Điểm cần lưu ý:
-- `gradle.includedBuild("library-kit")` trả về **IncludedBuild API**.
-- `.task(":test")` tham chiếu task `test` tại **root project bên trong** `library-kit`.
-- `dependsOn(":app:test")` dùng task path của project `:app` trong root build.
-- Cả hai tasks được đưa vào graph khi gọi `./gradlew :verifyComposite`.
-- Nếu không đăng ký aggregator, `./gradlew :build` ở root không tự yêu cầu toàn bộ `library-kit:build`.
+Key points:
+- `gradle.includedBuild("library-kit")` returns the **IncludedBuild API**.
+- `.task(":test")` references the `test` task on the **root project inside** `library-kit`.
+- `dependsOn(":app:test")` uses the task path of project `:app` in the root build.
+- Both tasks are added to the graph when invoking `./gradlew :verifyComposite`.
+- Without registering an aggregator, `./gradlew :build` at the root does not automatically require all of `library-kit:build`.
 
 ### 4.4. `consumer-app/app/build.gradle.kts`
 
@@ -204,7 +204,7 @@ application {
 }
 
 dependencies {
-    // Vẫn dùng tọa độ external module như khi library đã publish.
+    // Still use external module coordinates just as if the library were published.
     implementation("com.acme.learning:message-lib:1.0.0")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
@@ -217,9 +217,9 @@ tasks.test {
 }
 ~~~
 
-Ở đây version module `1.0.0` làm dependency declaration rõ và phù hợp ví dụ published release. **Composite substitution tự động dựa chủ yếu vào `group:name` của included project**, không phải chứng minh version request bằng đúng `project.version`. Các yêu cầu version khác của module cùng `group:name` cũng có thể bị substitute bằng source local. Vì thế **không xem composite substitution là một phép kiểm tra version published artifact chính xác**; điều này sẽ được giải thích kỹ ở mục 9.
+Here, module version `1.0.0` keeps the dependency declaration clear and aligned with a published release example. **Automatic composite substitution relies primarily on `group:name` of the included project**, not on proving the requested version equals `project.version`. Other version requests for the same `group:name` can also be substituted with local source. Therefore, **do not treat composite substitution as an exact published-artifact version check**; this is explained in detail later.
 
-`mavenCentral()` phục vụ JUnit dependencies và cũng cho phép fallback module resolution khi bỏ includeBuild; trong lab này `message-lib` **không cần** có trên Maven Central do local included build thay thế.
+`mavenCentral()` serves the JUnit dependencies and also allows fallback module resolution if includeBuild is removed; in this lab `message-lib` **does not need** to exist on Maven Central because the local included build replaces it.
 
 ### 4.5. `consumer-app/app/src/main/java/demo/app/Main.java`
 
@@ -243,7 +243,7 @@ public final class Main {
 }
 ~~~
 
-Nếu module dependency không resolve được, Java compiler sẽ báo không tìm thấy `demo.lib.Messages`. Đây là một test rõ ràng về việc app thật sự cần class của included library, không chỉ in hard-coded text.
+If the module dependency fails to resolve, the Java compiler reports that `demo.lib.Messages` cannot be found. This provides a clear test that the app genuinely consumes the included library class rather than printing hard-coded text.
 
 ### 4.6. `consumer-app/app/src/test/java/demo/app/MainTest.java`
 
@@ -271,13 +271,13 @@ class MainTest {
 rootProject.name = "message-lib"
 ~~~
 
-Đây là **Settings riêng** của included build. Tên `message-lib` là **project name** của root project trong build đó; nó khác tên thư mục `library-kit`, vốn thường được dùng làm build identity/path khi include.
+This is the **separate Settings** of the included build. The name `message-lib` is the **project name** of the root project in that build; it differs from the directory name `library-kit`, which is typically used as the build identity/path when included.
 
-Sự tách biệt tên này là chủ đích:
-- External module name dùng để auto-substitute: `message-lib`.
-- Included build directory/identity thường là `library-kit`.
-- Task path bên trong included build vẫn là `:jar`/`:test`.
-- Composite CLI path thường là `:library-kit:jar`/`:library-kit:test`, tùy configured build name và không có collision.
+This naming separation is intentional:
+- External module name used for auto-substitution: `message-lib`.
+- Included build directory/identity is typically `library-kit`.
+- Task path inside the included build remains `:jar`/`:test`.
+- Composite CLI path is typically `:library-kit:jar`/`:library-kit:test`, subject to configured build name and no collisions.
 
 ### 4.8. Included `library-kit/build.gradle.kts`
 
@@ -310,13 +310,13 @@ tasks.test {
 }
 ~~~
 
-Với Settings ở mục 4.7:
+With Settings from section 4.7:
 - `project.group` = `com.acme.learning`.
 - `project.name` = `message-lib`.
-- Gradle mặc định xác định included build có thể cung cấp module `com.acme.learning:message-lib`.
-- App dependency `com.acme.learning:message-lib:1.0.0` có **group:name khớp**, được substitute bằng project nguồn.
-- Build thư viện có `repositories { mavenCentral() }` riêng. Root/app repository settings **không tự thừa hưởng** vào included build.
-- Build thư viện **có thể được mở/chạy độc lập** nếu có Gradle tương thích và JDK 17.
+- By default, Gradle determines that the included build can supply module `com.acme.learning:message-lib`.
+- The app dependency `com.acme.learning:message-lib:1.0.0` has a **matching group:name**, so it is substituted with the source project.
+- The library build has its own `repositories { mavenCentral() }`. Root/app repository settings are **not automatically inherited** into the included build.
+- The library build **can be opened and run standalone** if a compatible Gradle and JDK 17 are available.
 
 ### 4.9. `library-kit/src/main/java/demo/lib/Messages.java`
 
@@ -350,27 +350,27 @@ class MessagesTest {
 }
 ~~~
 
-### 4.11. Thực hiện kiểm chứng trong composite
+### 4.11. Running Verification in the Composite
 
-Từ thư mục root `consumer-app`:
+From the root directory `consumer-app`:
 
 ~~~bash
 ./gradlew --version
 ./gradlew projects
 
-# Xem dependency resolution: local included project được thay vào.
+# Inspect dependency resolution: local included project is substituted in.
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :app:dependencyInsight --configuration runtimeClasspath --dependency message-lib
 
-# Chạy chương trình trong app (không publish thư viện).
+# Run the program in app (without publishing the library).
 ./gradlew -q :app:run --args="alpha beta"
 
-# Chạy từng project/build và aggregator.
+# Run each project/build and the aggregator.
 ./gradlew :app:test
 ./gradlew :library-kit:test
 ./gradlew :verifyComposite
 
-# Xem task graph thực tế trước khi chạy.
+# Preview the actual task graph before running.
 ./gradlew :app:run --dry-run
 ./gradlew :verifyComposite --dry-run
 ~~~
@@ -387,20 +387,20 @@ Windows PowerShell:
 .\gradlew.bat :verifyComposite
 ~~~
 
-**Stdout do `Main.main` in, chính xác hai dòng:**
+**Stdout printed by `Main.main`, exactly two lines:**
 
 ~~~text
 COMPOSITE_OK=hello from local source
 ARG_COUNT=2
 ~~~
 
-Dòng báo dependency substitution trong `:app:dependencies` có thể chứa ý tưởng `com.acme.learning:message-lib:1.0.0 → project ...`, nhưng **định dạng và build-tree paths hiển thị thay đổi theo Gradle version**; không coi một dòng transcript cố định là output duy nhất hợp lệ. Quan trọng là Gradle chọn **local included project** thay vì dùng published JAR.
+The dependency substitution line in `:app:dependencies` conveys `com.acme.learning:message-lib:1.0.0 → project ...`, but the **exact formatting and displayed build-tree paths vary by Gradle version**; do not treat one fixed transcript line as the only valid output. What matters is that Gradle selects the **local included project** instead of using a published JAR.
 
-`:app:run` có thể trigger compile/archive tasks trong `library-kit` do app cần library artifact. Tuy nhiên nó **không mặc nhiên chạy toàn bộ `library-kit:test`**: test thuộc lifecycle riêng. `:verifyComposite` được tạo để yêu cầu cả hai nhóm tests rõ ràng.
+`:app:run` may trigger compile/archive tasks in `library-kit` because the app needs the library artifact. However, it **does not automatically run all of `library-kit:test`**: tests belong to a separate lifecycle. `:verifyComposite` was created to explicitly request both test suites.
 
-### 4.12. Xác minh Java 17 độc lập với Gradle
+### 4.12. Verifying Java 17 Independently of Gradle
 
-Nếu muốn tách lỗi Java syntax khỏi lỗi Gradle composite, tại root trên Linux/macOS:
+If you want to isolate Java syntax errors from Gradle composite errors, from the root on Linux/macOS:
 
 ~~~bash
 mkdir -p build/manual/lib build/manual/app
@@ -415,7 +415,7 @@ javac -encoding UTF-8 -cp build/manual/lib \
 java -cp build/manual/lib:build/manual/app demo.app.Main alpha beta
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build/manual/lib | Out-Null
@@ -427,11 +427,11 @@ javac -encoding UTF-8 -cp build/manual/lib -d build/manual/app app/src/main/java
 java -cp "build/manual/lib;build/manual/app" demo.app.Main alpha beta
 ~~~
 
-Hai cách in cùng hai dòng Java nêu trên. **Dấu `:` trong Java classpath ở Linux/macOS là dấu phân tách paths, không phải Gradle project path**; Windows dùng `;`. Biên dịch thủ công **chỉ kiểm chứng mã Java và classpath**, không chứng minh Gradle đã cấu hình substitution đúng. Muốn kiểm tra cơ chế composite, dùng `:app:dependencies` và chạy Gradle.
+Both approaches print the exact same two Java lines shown above. **The `:` in a Java classpath on Linux/macOS is a path separator, not a Gradle project path**; Windows uses `;`. Manual compilation **only verifies Java code and classpath**, not that Gradle substitution is configured properly. To verify the composite mechanism, use `:app:dependencies` and run Gradle.
 
-## 5. Included build là build độc lập, không chia sẻ Settings
+## 5. An Included Build Is Independent and Does Not Share Settings
 
-Mỗi included build có thể có:
+Each included build can have:
 
 ~~~text
 library-kit/
@@ -442,37 +442,37 @@ library-kit/
 └── src/...
 ~~~
 
-Sự độc lập có nhiều hệ quả:
+This independence has several consequences:
 
-- **Repositories:** `repositories` và `pluginManagement.repositories` của build chính không tự trở thành repositories của included build.
-- **Plugins:** áp plugin ở root build không có nghĩa included build cũng áp plugin ấy.
-- **Version catalog:** `libs` của build chính không tự có trong build kia.
-- **`buildSrc`:** buildSrc của build này không tự là buildSrc của build khác.
-- **Gradle properties:** các user-defined properties viết trong root build's `gradle.properties` **không tự hiện** trong included build. Properties truyền qua CLI `-P...` và system properties `-D...` có thể đi vào invocation theo rules của Gradle.
-- **Runtime Gradle properties:** một số `org.gradle.*` dành cho runtime/feature toàn invocation được đọc từ root build và áp dụng toàn invocation; không suy rằng mọi bản sao trong included-build `gradle.properties` đều có hiệu lực.
-- **Build lifecycle:** root `:build` không tự thực thi mọi included build `:build`.
-- **Toolchain/JDK:** included build có thể khai báo Java toolchain riêng; Gradle Wrapper đang chạy composite quyết định Gradle runtime version cho invocation đó.
-- **Task paths:** khi gọi từ root build, phải phân biệt build-tree prefix với task path bên trong build.
+- **Repositories:** `repositories` and `pluginManagement.repositories` of the main build do not automatically become repositories of the included build.
+- **Plugins:** applying a plugin in the root build does not mean the included build also applies that plugin.
+- **Version catalog:** `libs` of the main build is not automatically available in the other build.
+- **`buildSrc`:** buildSrc of one build is not automatically buildSrc of another build.
+- **Gradle properties:** user-defined properties written in the root build's `gradle.properties` **do not automatically appear** in the included build. Properties passed via CLI `-P...` and system properties `-D...` can enter the invocation according to Gradle's rules.
+- **Runtime Gradle properties:** certain `org.gradle.*` properties for the entire invocation runtime/features are read from the root build and apply invocation-wide; do not assume copies in included-build `gradle.properties` take effect.
+- **Build lifecycle:** root `:build` does not automatically execute every included build's `:build`.
+- **Toolchain/JDK:** an included build can declare its own Java toolchain; the Gradle Wrapper running the composite determines the Gradle runtime version for that invocation.
+- **Task paths:** when invoking from the root build, distinguish the build-tree prefix from task paths internal to a build.
 
-Ví dụ: root build có `gradle.properties`:
+For example, the root build has `gradle.properties`:
 
 ~~~properties
 teamFeatureFlag=enabled
 ~~~
 
-Không mặc định trông đợi `providers.gradleProperty("teamFeatureFlag")` trong included build đọc được giá trị này nếu không truyền theo cơ chế được hỗ trợ. Có thể cung cấp qua CLI:
+Do not expect `providers.gradleProperty("teamFeatureFlag")` inside the included build to read this value by default unless passed through a supported mechanism. You can supply it via CLI:
 
 ~~~bash
 ./gradlew -PteamFeatureFlag=enabled :library-kit:help
 ~~~
 
-hoặc đặt property trong `library-kit/gradle.properties` để build đó chạy độc lập, tùy contract. Không copy secrets từ root sang included build bằng logging hoặc hard-coded build scripts; dùng CI secrets/environment khi cần.
+or put the property in `library-kit/gradle.properties` so that build can run standalone, depending on your contract. Never copy secrets from root into an included build via logging or hard-coded build scripts; use CI secrets/environment when needed.
 
-## 6. Gradle nhận biết build identity và task paths thế nào?
+## 6. How Does Gradle Identify Build Identity and Task Paths?
 
-Một included build có **build identity** giúp phân biệt toàn build tree. Nó thường dựa trên tên thư mục của included build. Trong lab, thư mục là `library-kit` và root project bên trong có tên `message-lib`.
+An included build has a **build identity** that distinguishes it across the build tree. It is usually derived from the included build's directory name. In the lab, the directory is `library-kit` and the root project inside is named `message-lib`.
 
-Ví dụ từ root:
+Examples from root:
 
 ~~~bash
 ./gradlew :app:compileJava
@@ -481,15 +481,15 @@ Ví dụ từ root:
 ./gradlew :library-kit:jar
 ~~~
 
-Task `:library-kit:test` là **task trong root project của included build**, không phải `:library-kit` subproject của consumer-app. Khi included build có thêm subprojects, task path mở rộng như:
+Task `:library-kit:test` is a **task in the root project of the included build**, not a `:library-kit` subproject of consumer-app. When an included build has subprojects, the task path extends like:
 
 ~~~text
 :library-kit:core:test
 ~~~
 
-với `core` là subproject bên trong `library-kit`.
+where `core` is a subproject inside `library-kit`.
 
-Khi dùng API của included build trong root `build.gradle.kts`:
+When using the included build API in root `build.gradle.kts`:
 
 ~~~kotlin
 tasks.register("runLibraryTests") {
@@ -499,11 +499,11 @@ tasks.register("runLibraryTests") {
 }
 ~~~
 
-`task(":test")` là project-root task path **bên trong** library-kit, không phải global path `:library-kit:test`.
+`task(":test")` is the project-root task path **inside** library-kit, not the global path `:library-kit:test`.
 
-### Đổi build name để tránh xung đột
+### Renaming the Build to Avoid Collisions
 
-Gradle yêu cầu **unique build paths**, và included build path không được chồng lên project path đã có của root. Nếu thư mục `tools` xung đột với root subproject `:tools`, có thể đổi included build identity trong Settings:
+Gradle requires **unique build paths**, and an included build path must not overlap an existing root project path. If directory `tools` collides with root subproject `:tools`, you can rename the included build identity in Settings:
 
 ~~~kotlin
 includeBuild("tools") {
@@ -511,23 +511,23 @@ includeBuild("tools") {
 }
 ~~~
 
-Đây là **phương án thay thế tên included build**, không dùng cùng lúc với `includeBuild("tools")` trùng path. Khi đó dùng build name đã đặt với `gradle.includedBuild("tools-source")` và task tree path tương ứng.
+This is an **alternative way to set the included build's name**; do not use it alongside another `includeBuild("tools")` pointing to the same path. Then use the assigned build name with `gradle.includedBuild("tools-source")` and the corresponding build-tree task path.
 
-Không giải quyết namespace collision bằng cách đổi package Java hay Maven group một cách ngẫu nhiên: collision đang nằm ở **Gradle build-tree path**, không phải Java package.
+Do not resolve namespace collisions by randomly renaming Java packages or Maven groups: the collision is in the **Gradle build-tree path**, not in Java packages.
 
-### Nested composite builds
+### Nested Composite Builds
 
-Một included build có thể include build khác. Gradle hiện hành **flatten** cấu trúc composite trong build tree: các included builds được coi cùng một parent về mặt identity/graph, không phải luôn tạo hierarchy sâu theo từng lần include. Tránh đoán task path theo số cấp thư mục trên filesystem; dùng `projects`/task report và `gradle.includedBuild(...)` với build identity thực.
+An included build can include another build. Modern Gradle **flattens** composite structures in the build tree: included builds are treated under the same parent in terms of identity/graph, rather than always creating deeply nested hierarchies for each include. Avoid guessing task paths from filesystem directory depth; use `projects`/task reports and `gradle.includedBuild(...)` with the actual build identity.
 
-## 7. Dependency substitution tự động: group và name
+## 7. Automatic Dependency Substitution: Group and Name
 
-Gradle inspect các projects trong included builds và tạo substitution rules theo cặp:
+Gradle inspects projects in included builds and creates default substitution rules based on the pair:
 
 ~~~text
 project.group : project.name
 ~~~
 
-Trong lab:
+In the lab:
 
 ~~~text
 Library project group = com.acme.learning
@@ -540,27 +540,27 @@ External request = com.acme.learning:message-lib:1.0.0
                  substitute → included project source
 ~~~
 
-Version `1.0.0` của app dependency hữu ích khi không chạy composite, nhưng **default substitution dựa vào group/name, không chọn published module theo version request**. Vì vậy một project dùng `com.acme.learning:message-lib:0.9.0` vẫn có thể được substitute sang local source của project version 1.0.0.
+Version `1.0.0` in the app dependency is useful when not running a composite, but **default substitution relies on group/name rather than matching a published module by requested version**. Therefore, a project requesting `com.acme.learning:message-lib:0.9.0` can still be substituted with local source at project version 1.0.0.
 
-**Hệ quả:** nếu đang kiểm thử **đúng binary đã publish ở version 0.9.0**, không dùng composite substitution mặc định rồi khẳng định kết quả là binary 0.9.0. Bạn đang test **source hiện tại**. Muốn so sánh với bản published, dùng build/configuration độc lập với substitution hoặc cấu hình vô hiệu hóa substitution cho configuration kiểm thử (mục 11).
+**Consequence:** if you are testing the **exact binary published at version 0.9.0**, do not use default composite substitution and claim the result is the 0.9.0 binary. You are testing **current local source**. To compare against the published version, use a build/configuration without substitution or configure disabling substitution for a verification configuration (section 11).
 
-### Khi substitution không tự hoạt động
+### When Substitution Does Not Trigger Automatically
 
-- Included project không đặt `group`; group mặc định có thể là `undefined`.
-- `rootProject.name` hoặc `project.name` không khớp artifact ID đã publish.
-- Thư viện publish với `artifactId` khác project name.
-- Có nhiều publications cho một project và module coordinates không phản ánh default project identity.
-- Custom variants/publication metadata khác project `default` configuration.
-- Included build chưa được include vào build đang chạy hoặc included path không tồn tại.
-- Dependency thuộc module khác group/name; chỉ chung version hoặc Java package là không đủ.
+- The included project does not set `group`; the default group may be `undefined`.
+- `rootProject.name` or `project.name` does not match the published artifact ID.
+- The library publishes with an `artifactId` different from the project name.
+- There are multiple publications for one project and module coordinates do not reflect default project identity.
+- Custom variants/publication metadata differ from the project's `default` configuration.
+- The included build is not actually included in the running build or the included path does not exist.
+- The dependency belongs to a module with a different group/name; sharing only version or Java package is insufficient.
 
-**Lỗi cần tránh:** đổi tên thư mục `library-kit` không tự đổi `rootProject.name = "message-lib"` hoặc `project.group`. Build identity và module coordinates là **hai hệ tên khác nhau**.
+**Pitfall to avoid:** renaming the `library-kit` directory does not automatically change `rootProject.name = "message-lib"` or `project.group`. Build identity and module coordinates are **two separate naming systems**.
 
-## 8. Explicit dependency substitution khi module name không khớp
+## 8. Explicit Dependency Substitution When Module Names Do Not Match
 
-Đôi khi thư viện local có project name `message-lib` nhưng published Maven module tên `legacy-messages`. Gradle auto-substitution không tự biết alias ấy.
+Sometimes a local library has project name `message-lib` while the published Maven module is named `legacy-messages`. Gradle auto-substitution does not automatically know that alias.
 
-Trong `consumer-app/settings.gradle.kts`, có thể viết:
+In `consumer-app/settings.gradle.kts`, you can write:
 
 ~~~kotlin
 rootProject.name = "consumer-app"
@@ -577,13 +577,13 @@ includeBuild("library-kit") {
 }
 ~~~
 
-**Đây là một Settings file thay thế** cho mục 4.2, không thêm một `includeBuild("library-kit")` thứ hai. Ở bên trong block:
-- `module("com.acme.learning:legacy-messages")` chỉ external module coordinate cần thay.
-- `project(":")` là **root project của included build library-kit**, không phải root project của consumer-app.
-- `using(project(":"))` gắn module external với local project.
-- Nếu included build chứa subproject `:core` thì dùng `project(":core")` trong scope của included build.
+**This is a replacement Settings file** for section 4.2; do not add a second `includeBuild("library-kit")`. Inside the block:
+- `module("com.acme.learning:legacy-messages")` specifies the external module coordinate to replace.
+- `project(":")` is the **root project of the included build library-kit**, not the root project of consumer-app.
+- `using(project(":"))` binds the external module to the local project.
+- If the included build contains subproject `:core`, use `project(":core")` within the included build's scope.
 
-App có thể khai báo:
+The app can declare:
 
 ~~~kotlin
 dependencies {
@@ -591,19 +591,19 @@ dependencies {
 }
 ~~~
 
-và Gradle sử dụng project `library-kit` đúng theo rule. Đây là **phương án minh họa**, không dán nó vào lab nguyên bản nếu app vẫn dùng `message-lib` và không cần alias.
+and Gradle uses project `library-kit` according to the rule. This is an **illustrative alternative**; do not paste it into the original lab if the app still uses `message-lib` and needs no alias.
 
-### Version và explicit substitution
+### Version and Explicit Substitution
 
-Explicit module substitution như trên thường dựa trên module group:name; nó **không mặc định đặt điều kiện phải trùng đúng version**. Nếu chính sách test đòi version-specific substitution, cần xây rule/conditional phù hợp qua resolution strategy và kiểm thử graph, không chỉ giả định Gradle sẽ so version tự động.
+Explicit module substitution as shown above typically operates on module group:name; it **does not enforce matching the exact version by default**. If testing policy requires version-specific substitution, build appropriate rules/conditions via resolution strategy and test the graph rather than assuming Gradle compares versions automatically.
 
-### Rule áp ở đâu?
+### Where Do Rules Apply?
 
-Substitution khai báo trong một composite **không tự lan xuyên tất cả builds**. Khi chạy `library-kit` một mình, Settings của chính library-kit không biết alias rule mà consumer đã khai báo, trừ khi build đó tự cấu hình quy tắc tương ứng. Nên ưu tiên căn chỉnh `group`/`project.name` theo publication coordinates khi có thể, vì cho auto-substitution ít surprise hơn.
+Substitutions declared in one composite **do not automatically propagate across all builds**. When running `library-kit` by itself, library-kit's own Settings has no knowledge of the alias rule declared by the consumer unless that build configures the corresponding rule itself. Prefer aligning `group`/`project.name` with publication coordinates whenever possible, as auto-substitution leads to fewer surprises.
 
-## 9. Multi-project included build: một build có thể có nhiều modules
+## 9. Multi-Project Included Builds: One Build Can Have Multiple Modules
 
-`includeBuild` thêm **toàn bộ build**, không chỉ root project. Ví dụ cấu trúc:
+`includeBuild` adds an **entire build**, not just a root project. Example layout:
 
 ~~~text
 consumer-app/
@@ -622,7 +622,7 @@ rootProject.name = "utility-build"
 include("text-utils", "number-utils")
 ~~~
 
-Build có thể cấu hình group trong mỗi subproject:
+The build can configure group in each subproject:
 
 ~~~kotlin
 // utility-build/text-utils/build.gradle.kts
@@ -634,7 +634,7 @@ group = "com.acme.utils"
 version = "1.0.0"
 ~~~
 
-và tương tự `number-utils`.
+and similarly for `number-utils`.
 
 Consumer dependencies:
 
@@ -645,31 +645,31 @@ dependencies {
 }
 ~~~
 
-Nếu cả hai included projects có group/name khớp, Gradle có thể substitute từng module riêng. Chạy task từ root composite:
+If both included projects have matching group/name, Gradle can substitute each module individually. Run tasks from the composite root:
 
 ~~~bash
 ./gradlew :utility-build:text-utils:jar
 ./gradlew :utility-build:number-utils:build
 ~~~
 
-**Các đoạn này là mảnh cấu hình**, không phải một lab Java đầy đủ: cần source files, JDK và plugin settings thích hợp. Mục đích là mô tả cách `includeBuild` cung cấp nhiều projects và cách task paths bổ sung một build prefix.
+**These snippets are configuration fragments**, not a complete runnable Java lab: they require source files, JDK, and appropriate plugin settings. The goal is to illustrate how `includeBuild` provides multiple projects and how task paths add a build prefix.
 
-Tuy vậy, **không** dùng:
+However, **do not** use:
 
 ~~~kotlin
-// Phản ví dụ: included project không thuộc root project hierarchy.
+// Antipattern: the included project does not belong to the root project hierarchy.
 dependencies {
     implementation(project(":utility-build:text-utils"))
 }
 ~~~
 
-Cú pháp project path này không tự tham chiếu included build. Hãy dùng external module coordinates và Gradle substitution.
+This project path syntax does not reference an included build. Use external module coordinates and Gradle substitution.
 
-## 10. Gọi task trong included build qua CLI và IncludedBuild API
+## 10. Invoking Tasks in an Included Build via CLI and IncludedBuild API
 
-Có hai trường hợp:
+There are two cases:
 
-### 10.1. Gọi trực tiếp từ terminal
+### 10.1. Direct Invocation from Terminal
 
 ~~~bash
 ./gradlew :library-kit:jar
@@ -677,11 +677,11 @@ Có hai trường hợp:
 ./gradlew :library-kit:build
 ~~~
 
-Các paths trên dùng build identity `library-kit` của lab. Khi included build là multi-project có `:core`, full task path có thể là `:library-kit:core:jar`.
+These paths use the lab's `library-kit` build identity. When an included build is a multi-project build with `:core`, the full task path can be `:library-kit:core:jar`.
 
-**Không hiểu** `./gradlew build` từ consumer root như một lệnh sẽ tự chạy mọi `build` task của tất cả included builds. Task selector `build` hoạt động trong root build project hierarchy; included builds được kích hoạt khi dependency substitution/task dependencies yêu cầu. Muốn kiểm thử cả app và library, chọn task rõ hoặc dùng root aggregator `verifyComposite`.
+**Do not assume** `./gradlew build` from the consumer root automatically runs every `build` task of all included builds. The task selector `build` operates within the root build's project hierarchy; included builds are triggered when dependency substitution/task dependencies require them. To test both app and library, invoke explicit tasks or use the root aggregator `verifyComposite`.
 
-### 10.2. Root task phụ thuộc included build task
+### 10.2. Root Task Depending on an Included Build Task
 
 ~~~kotlin
 tasks.register("runLibraryJar") {
@@ -691,27 +691,27 @@ tasks.register("runLibraryJar") {
 }
 ~~~
 
-Đây là mảnh cho root project. Chạy:
+This is a fragment for the root project. Run:
 
 ~~~bash
 ./gradlew :runLibraryJar
 ~~~
 
-Gradle thêm task JAR của included build vào graph. API `gradle.includedBuild("library-kit")` có ích vì phụ thuộc đúng **build identity**, còn `task(":jar")` có semantics path **bên trong included build**.
+Gradle adds the included build's JAR task to the graph. `gradle.includedBuild("library-kit")` is useful because it depends on the exact **build identity**, while `task(":jar")` has path semantics **internal to the included build**.
 
-### 10.3. Điều nên tránh: truy cập trực tiếp Project instance xuyên build boundaries
+### 10.3. What to Avoid: Accessing Project Instances Directly Across Build Boundaries
 
-Không dùng `project(":library-kit")` hoặc Kotlin API như thể included build chia sẻ `Project` instances với root build. Gradle composite có cơ chế isolation và API `IncludedBuild` chuyên biệt. Cross-build task dependency dùng `gradle.includedBuild(...).task(...)`; cross-build library dependency dùng module notation và substitution. Không cố lấy subproject object rồi mutate tasks/extensions của included build từ root.
+Do not use `project(":library-kit")` or Kotlin APIs as if an included build shares `Project` instances with the root build. Gradle composites enforce isolation and provide the dedicated `IncludedBuild` API. Cross-build task dependencies use `gradle.includedBuild(...).task(...)`; cross-build library dependencies use module notation and substitution. Do not attempt to grab a subproject object and mutate tasks/extensions of an included build from the root.
 
-## 11. Cần lấy binary published thay vì source local thì sao?
+## 11. What If You Need the Published Binary Instead of Local Source?
 
-Giả sử bạn muốn hai kiểu kiểm tra:
-1. App liên kết với source local `message-lib` qua composite.
-2. Một kiểm thử regression so sánh **published artifact** `message-lib:1.0.0` từ repository.
+Suppose you want two kinds of checks:
+1. App linked with local `message-lib` source via composite.
+2. A regression test comparing the **published artifact** `message-lib:1.0.0` from a repository.
 
-Trong composite, substitution rules có thể áp rộng và **ghi đè module resolution**, dù version request là bản published. Gradle cho phép tắt global composite substitutions **ở một configuration cụ thể**.
+In a composite, substitution rules can apply broadly and **override module resolution**, even when the requested version is a published one. Gradle lets you disable global composite substitutions **on a specific configuration**.
 
-Ví dụ **mảnh Kotlin DSL có tính minh họa** trong project Java:
+Example **illustrative Kotlin DSL fragment** in a Java project:
 
 ~~~kotlin
 val publishedRuntimeClasspath by configurations.creating {
@@ -729,53 +729,53 @@ val publishedRuntimeClasspath by configurations.creating {
 }
 ~~~
 
-Cần import `org.gradle.api.attributes.Usage` trong build script (hoặc dùng fully qualified type). Configuration này được thiết kế để thử resolve binary từ repositories, không thay đổi global `runtimeClasspath`. **Chạy được hay không phụ thuộc published module có thật, repositories có đủ và attributes/variants phù hợp.** Trong lab, `message-lib` chưa được publish nên khi tắt substitution bạn phải **mong đợi resolution thất bại** nếu không có artifact tương ứng trên repository.
+You must import `org.gradle.api.attributes.Usage` in the build script (or use the fully qualified type). This configuration is designed to try resolving the binary from repositories without altering global `runtimeClasspath`. **Whether it succeeds depends on the published module truly existing, having adequate repositories, and matching attributes/variants.** In the lab, `message-lib` has not been published, so when disabling substitution you should **expect resolution to fail** if no corresponding artifact exists in a repository.
 
-Đừng gọi `--offline` rồi kết luận published artifact tồn tại nếu cache tình cờ có một bản; kiểm tra file/checksum/module metadata và CI repository provenance khi regression cần chính xác.
+Do not run `--offline` and conclude the published artifact exists just because the cache happens to hold a copy; check files/checksums/module metadata and CI repository provenance when regression accuracy matters.
 
-## 12. Những trường hợp composite substitution khác publication thật
+## 12. Cases Where Composite Substitution Differs from Actual Publication
 
-Theo tài liệu Gradle, included project dependency substitution có những giới hạn quan trọng khi metadata/artifacts được publish khác với project `default` configuration.
+According to Gradle documentation, included project dependency substitution has important limitations when published metadata/artifacts differ from the project's `default` configuration.
 
-Ví dụ rủi ro:
+Risk examples:
 
-- Dự án sửa POM/Ivy descriptor bằng logic ngoài source project variants.
-- Một project tạo nhiều publications có `artifactId`/variants khác nhau.
-- Có artifact `sources`, `javadoc`, classifier hoặc capability custom không được model hóa đúng trong project default.
-- Published Gradle Module Metadata chứa variants/capabilities đặc biệt mà local default configuration không phản ánh.
-- POM published dùng dependencies khác hoặc bị custom rewrite.
-- Library dùng packaging/phần metadata không trùng Gradle project default output.
+- The project customizes the POM/Ivy descriptor with logic outside the source project's variants.
+- A project produces multiple publications with different `artifactId`/variants.
+- There are `sources`, `javadoc`, custom classifiers, or capabilities not accurately modeled in the project default.
+- Published Gradle Module Metadata contains special variants/capabilities that the local default configuration does not reflect.
+- Published POM uses altered dependencies or custom rewrites.
+- The library uses packaging/metadata not matching the Gradle project's default output.
 
-Trong các trường hợp này, composite build **có thể không tái hiện chính xác hành vi dependency resolution của published artifact**, ngay cả khi explicit substitution đã chỉ đúng project.
+In these cases, a composite build **may not faithfully reproduce the dependency resolution behavior of the published artifact**, even when explicit substitution points to the right project.
 
-Quy trình an toàn:
-1. Test nhanh local source bằng composite để phát triển.
-2. Có job kiểm tra **published artifact thật** từ repository hoặc Maven Local được kiểm soát.
-3. Kiểm tra POM/Gradle Module Metadata, variants, classifiers, transitive dependencies.
-4. Khi nhiều publications, xác định mỗi published coordinate mapping ra sao và liệu default project configuration có tương thích không.
-5. Không tự cho rằng successful local compile chứng minh published consumer compatibility 100%.
+Safe workflow:
+1. Test local source rapidly with composite during development.
+2. Have a job that tests the **actual published artifact** from a repository or controlled Maven Local.
+3. Inspect POM/Gradle Module Metadata, variants, classifiers, and transitive dependencies.
+4. When multiple publications exist, determine how each published coordinate maps and whether the default project configuration is compatible.
+5. Do not assume successful local compilation proves 100% published consumer compatibility.
 
-### Performance và configuration-on-demand
+### Performance and Configuration-on-Demand
 
-Gradle cần biết included build cung cấp những module coordinates nào. Với auto-substitution, Gradle có thể phải configure nhiều projects trong included build để khám phá group/name. Khi included build có rất nhiều projects, đây là một yếu tố performance. Explicit substitution rules có thể giảm discovery trong một số modes, nhưng cũng tăng công quản lý mapping và nguy cơ thiếu module. Hãy đo configuration time và kiểm tra Gradle version thay vì thêm mọi optimization tùy tiện.
+Gradle needs to know which module coordinates an included build provides. With auto-substitution, Gradle may have to configure many projects in an included build to discover group/name. When an included build has very many projects, this becomes a performance factor. Explicit substitution rules can reduce discovery in certain modes, at the cost of managing mappings and risking missed modules. Measure configuration time and check your Gradle version rather than adding arbitrary optimizations.
 
-## 13. Cơ chế thứ hai: `pluginManagement { includeBuild("build-logic") }`
+## 13. Second Mechanism: `pluginManagement { includeBuild("build-logic") }`
 
-Một ứng dụng khác của composite builds là cung cấp **Gradle binary/convention plugins** cho build scripts. Mục này là **phương án độc lập**, không thay thế logic library dependency ở lab.
+Another application of composite builds is supplying **Gradle binary/convention plugins** to build scripts. This section is an **independent alternative**, not replacing the library dependency logic in the lab.
 
-### 13.1. Vì sao plugin build khác library build?
+### 13.1. Why Does a Plugin Build Differ from a Library Build?
 
-Thư viện Java:
-- Consumer code có `implementation("group:module:version")`.
-- Composite Gradle thay module dependency bằng local project source.
+Java library:
+- Consumer code has `implementation("group:module:version")`.
+- Gradle composite replaces the module dependency with local project source.
 
 Gradle plugin:
-- Build script có `plugins { id("company.java-conventions") }`.
-- Plugin phải có trên **plugin resolution classpath** **trước khi** project body được configure.
-- Với project/settings plugins, Gradle docs ưu tiên include plugin-producing build qua `pluginManagement.includeBuild` để Plugin DSL resolve rõ ràng.
-- Đừng chỉ viết `implementation(project(":build-logic"))`: nó không apply Gradle plugin và build-logic không phải subproject.
+- Build script has `plugins { id("company.java-conventions") }`.
+- The plugin must be on the **plugin resolution classpath** **before** the project body is configured.
+- For project/settings plugins, Gradle docs prefer including the plugin-producing build via `pluginManagement.includeBuild` so the Plugins DSL resolves cleanly.
+- Do not just write `implementation(project(":build-logic"))`: it does not apply a Gradle plugin and build-logic is not a subproject.
 
-### 13.2. Cấu trúc của build-logic
+### 13.2. Structure of build-logic
 
 ~~~text
 team-build/
@@ -793,7 +793,7 @@ Root `team-build/settings.gradle.kts`:
 
 ~~~kotlin
 pluginManagement {
-    // Phải được xử lý sớm, trước project Plugin DSL.
+    // Must be processed early, before project Plugins DSL.
     includeBuild("build-logic")
 
     repositories {
@@ -845,22 +845,22 @@ plugins {
 }
 ~~~
 
-Đây là **tổ hợp file đủ để hiểu plugin resolution**; để chạy một `core:compileJava` thực tế, cần thêm Java class và một Gradle Wrapper/JDK phù hợp. Không trộn thêm root code từ lab app `message-lib` vào mô hình này. Dấu gạch trong core plugin `java-library` và `kotlin-dsl` dùng Kotlin backtick identifier trong `plugins` block.
+This is a **complete set of files to understand plugin resolution**; to actually run `core:compileJava`, you need to add a Java class and a compatible Gradle Wrapper/JDK. Do not mix root code from the `message-lib` app lab into this model. Hyphenated core plugins `java-library` and `kotlin-dsl` use Kotlin backtick identifiers inside the `plugins` block.
 
-### 13.3. Vai trò của từng lớp
+### 13.3. Role of Each Layer
 
-- `pluginManagement { includeBuild("build-logic") }`: cho Gradle biết **nguồn plugin implementation** trước khi xử lý `plugins` của projects.
-- `build-logic`: standalone Gradle build đóng gói precompiled script plugin.
-- `company.java-conventions.gradle.kts`: tên file tạo plugin ID `company.java-conventions` theo convention cho precompiled script plugin.
-- `core/build.gradle.kts` áp plugin bằng ID; không cần publish convention plugin ra Plugin Portal.
-- `java-library` là core plugin được convention plugin apply, giúp core có Java source sets/tasks.
-- `java.toolchain` bên trong convention plugin cấu hình Java 17 cho project apply plugin.
+- `pluginManagement { includeBuild("build-logic") }`: informs Gradle of the **plugin implementation source** before processing project `plugins`.
+- `build-logic`: standalone Gradle build packaging precompiled script plugins.
+- `company.java-conventions.gradle.kts`: filename generates plugin ID `company.java-conventions` by precompiled script plugin convention.
+- `core/build.gradle.kts` applies the plugin by ID; no need to publish the convention plugin to the Plugin Portal.
+- `java-library` is the core plugin applied by the convention plugin, giving `core` Java source sets/tasks.
+- `java.toolchain` inside the convention plugin configures Java 17 for projects applying the plugin.
 
-**Phân biệt:** `pluginManagement.includeBuild(...)` giải quyết **plugin DSL**; top-level `includeBuild(...)` phổ biến cho **library module dependency substitution**. Tài liệu Gradle cho phép những trường hợp plugin được cung cấp qua included builds theo nhiều cơ chế, nhưng đối với settings plugin và unpublished plugin trong `plugins { }`, **đặt include trong `pluginManagement` là lựa chọn rõ và đáng tin cậy**.
+**Distinction:** `pluginManagement.includeBuild(...)` resolves the **plugins DSL**; top-level `includeBuild(...)` is common for **library module dependency substitution**. Gradle docs allow plugins to be provided via included builds through several mechanisms, but for settings plugins and unpublished plugins in `plugins { }`, **putting the include inside `pluginManagement` is the clear, reliable choice**.
 
-### 13.4. Settings plugin có yêu cầu gì đặc biệt?
+### 13.4. What Special Requirement Applies to Settings Plugins?
 
-Khi plugin phải được apply **ngay trong `settings.gradle.kts`**, Gradle cần tìm thấy nó trước khi đánh giá Settings plugins block. Mẫu:
+When a plugin must be applied **directly inside `settings.gradle.kts`**, Gradle needs to find it before evaluating the Settings plugins block. Pattern:
 
 ~~~kotlin
 pluginManagement {
@@ -874,29 +874,29 @@ plugins {
 rootProject.name = "team-build"
 ~~~
 
-Đây là **mảnh Settings minh họa**, chỉ dùng nếu included build `my-settings-plugin` đã cung cấp plugin ID đó và implementation phù hợp với target `Settings`. Đừng áp project-only Java plugin vào Settings rồi kỳ vọng có `compileJava`.
+This is an **illustrative Settings snippet**, usable only if included build `my-settings-plugin` provides that plugin ID and an implementation targeting `Settings`. Do not apply a project-only Java plugin to Settings and expect `compileJava`.
 
-## 14. Composite qua CLI `--include-build` thay cho Settings
+## 14. Composite via CLI `--include-build` Instead of Settings
 
-Ngoài khai báo cố định trong Settings, Gradle hỗ trợ tạo composite tạm thời khi invoke:
+Besides fixed declarations in Settings, Gradle supports creating a temporary composite at invocation time:
 
 ~~~bash
 ./gradlew --include-build library-kit :app:run --args="alpha beta"
 ~~~
 
-**Đây là phương án thay thế:** bỏ `includeBuild("library-kit")` khỏi main Settings trước khi dùng lệnh này để quan sát sự khác biệt. Nó hữu ích khi muốn thử local checkout của library trong giai đoạn phát triển mà không commit Settings change.
+**This is an alternative approach:** remove `includeBuild("library-kit")` from main Settings before running this command to observe the difference. It is useful when testing a local checkout of a library during development without committing Settings changes.
 
-Các điều cần nhớ:
+Things to remember:
 
-- `--include-build` làm root invocation trở thành composite và bật module substitution tương ứng.
-- Vẫn cần included build directory tồn tại và có Settings/build hợp lệ.
-- Không bảo đảm plugin resolution qua `plugins { }` cho unpublished plugins ổn định bằng `pluginManagement.includeBuild`; ưu tiên Settings approach cho build logic.
-- CI muốn build tái lập thường nên commit `includeBuild(...)` hoặc có script/policy rõ ràng, thay vì ngầm phụ thuộc một flag mà developer quên.
-- Nếu muốn thay dependency bằng **published binary** trong CI, không kèm `--include-build` hoặc cấu hình published-only configuration.
+- `--include-build` turns the root invocation into a composite and enables corresponding module substitution.
+- The included build directory must still exist and have valid Settings/build files.
+- It does not guarantee plugin resolution via `plugins { }` for unpublished plugins as reliably as `pluginManagement.includeBuild`; prefer the Settings approach for build logic.
+- Reproducible CI builds should usually commit `includeBuild(...)` or use clear scripts/policies rather than implicitly relying on a flag a developer might forget.
+- To resolve the dependency from a **published binary** in CI, omit `--include-build` or configure a published-only configuration.
 
-### Co-development với repository bên ngoài
+### Co-Development with an External Repository
 
-Ví dụ:
+For example:
 
 ~~~text
 workspace/
@@ -906,7 +906,7 @@ workspace/
     └── settings.gradle.kts
 ~~~
 
-Trong `consumer-app/settings.gradle.kts`:
+In `consumer-app/settings.gradle.kts`:
 
 ~~~kotlin
 rootProject.name = "consumer-app"
@@ -914,28 +914,28 @@ include("app")
 includeBuild("../message-lib-source")
 ~~~
 
-Relative path bắt đầu từ **thư mục chứa main Settings file**, không phụ thuộc vị trí terminal hiện tại. Absolute path có thể dùng nhưng **không nên hard-code** đường dẫn cá nhân như `C:\Users\...` vào repository vì CI/dev khác máy.
+Relative paths start from the **directory containing the main Settings file**, regardless of the current terminal location. Absolute paths work, but **you should not hard-code** personal paths like `C:\Users\...` into a repository because CI and other developers use different machines.
 
-## 15. Version, Wrapper, task graph và IDE trong composite
+## 15. Versions, Wrapper, Task Graph, and IDE in a Composite
 
-### 15.1. Gradle Wrapper của build nào được dùng?
+### 15.1. Which Build's Gradle Wrapper Is Used?
 
-Khi đứng tại root composite và gọi `./gradlew`, **Wrapper của root đang khởi chạy Gradle invocation**. Included build có thể có Wrapper riêng để chạy độc lập, nhưng không có nghĩa root invocation tự đổi Gradle runtime theo Wrapper của included build ở giữa task graph.
+When standing at the composite root and running `./gradlew`, **the root's Wrapper launches the Gradle invocation**. An included build can have its own Wrapper for standalone runs, but that does not mean the root invocation switches Gradle runtimes mid-task-graph to match the included build's Wrapper.
 
-Nếu mỗi build đơn lẻ dùng Gradle version khác nhau, cần kiểm tra tương thích plugin/API khi chạy cùng composite. Tránh coi “included build có `gradle-wrapper.properties` khác” là cơ chế tự cô lập Gradle runtime hoàn toàn.
+If individual builds target different Gradle versions, verify plugin/API compatibility when running them together in a composite. Avoid treating “the included build has a different `gradle-wrapper.properties`” as a mechanism that completely isolates Gradle runtimes.
 
-### 15.2. Task dependencies có thể qua build boundaries
+### 15.2. Task Dependencies Can Cross Build Boundaries
 
-Khi app dùng local library variant, Gradle tự yêu cầu artifact-producing tasks của included project. **Không cần** viết:
+When the app uses a local library variant, Gradle automatically pulls in artifact-producing tasks of the included project. You **do not** need to write:
 
 ~~~kotlin
-// Không cần để nối library vào app compile classpath.
+// Not needed to wire the library onto the app compile classpath.
 tasks.named("compileJava") {
     dependsOn(gradle.includedBuild("library-kit").task(":build"))
 }
 ~~~
 
-Đây là **phản ví dụ**: nó ép cả library build/test trước compile app nhưng không thay thế module dependency declaration. Cần giữ:
+This is an **antipattern**: it forces the entire library build/test before compiling the app without replacing the module dependency declaration. Keep:
 
 ~~~kotlin
 dependencies {
@@ -943,20 +943,20 @@ dependencies {
 }
 ~~~
 
-và để Gradle variant-aware dependency resolution nối producers cần thiết. Với tasks orchestration độc lập, dùng `IncludedBuild.task(...)` như `verifyComposite` trong lab.
+and let Gradle's variant-aware dependency resolution wire the necessary producers. For independent task orchestration, use `IncludedBuild.task(...)` like `verifyComposite` in the lab.
 
-### 15.3. IDE và workspace
+### 15.3. IDE and Workspace
 
-Gradle IDE integrations thường nhận biết included builds, tạo source project mappings và hỗ trợ bước qua code giữa consumer và library. Nhưng kết quả phụ thuộc IDE/Gradle version và cài đặt import.
+Gradle IDE integrations typically recognize included builds, create source project mappings, and support stepping into code across consumer and library. However, results depend on the IDE/Gradle version and import settings.
 
-Nếu IDE vẫn nhìn published JAR thay vì local source:
-1. Kiểm tra Settings đang dùng bởi IDE có `includeBuild(...)` chưa.
-2. Refresh/reimport Gradle project với đúng Wrapper.
-3. Kiểm tra `:app:dependencies --configuration runtimeClasspath` có substitution không.
-4. Đảm bảo group/name match và included build áp Java plugin đúng.
-5. Nếu IDE đã cache model cũ, refresh project model; không vội xóa toàn bộ cache.
+If the IDE still points to the published JAR instead of local source:
+1. Check whether the Settings used by the IDE contains `includeBuild(...)`.
+2. Refresh/reimport the Gradle project with the right Wrapper.
+3. Check `:app:dependencies --configuration runtimeClasspath` for substitution.
+4. Ensure group/name match and the included build applies the Java plugin properly.
+5. If the IDE cached an old model, refresh the project model; avoid immediately wiping all caches.
 
-### 15.4. `--dry-run` và logs
+### 15.4. `--dry-run` and Logs
 
 ~~~bash
 ./gradlew :app:run --dry-run
@@ -965,30 +965,30 @@ Nếu IDE vẫn nhìn published JAR thay vì local source:
 ./gradlew :verifyComposite --dry-run
 ~~~
 
-`--dry-run` in task graph dự kiến nhưng không compile/run code. `--info` tăng chi tiết resolution/execution; không cố định câu chữ logs vì Gradle versions khác nhau.
+`--dry-run` prints the planned task graph without compiling or running code. `--info` increases resolution/execution detail; do not hard-match log wording as it varies across Gradle versions.
 
-Từng task có thể được đánh dấu `UP-TO-DATE`/`FROM-CACHE`, nên một lần chạy app thành công không luôn có compile task action mới. Khi kiểm tra source changes, nếu cần dùng `--rerun-tasks` có kiểm soát và xem metadata thay vì cho rằng không có dòng compile nghĩa là substitution sai.
+Individual tasks may be marked `UP-TO-DATE`/`FROM-CACHE`, so a successful app run will not always show fresh compile task actions. When testing source changes, use `--rerun-tasks` deliberately if needed and inspect metadata rather than assuming an absent compile line means substitution failed.
 
-## 16. Không trùng identity: project path và build path là hai namespace khác nhau
+## 16. Unique Identities: Project Paths and Build Paths Are Separate Namespaces
 
-Gradle composite yêu cầu mỗi project có định danh duy nhất trong build tree. Hai điều kiện cần chú ý:
+Gradle composites require every project to have a unique identifier across the build tree. Watch out for two conditions:
 
-1. Các included builds không được có **cùng build path/identity**.
-2. Included build path không được trùng project path đã tồn tại trong root build.
+1. Included builds must not share the **same build path/identity**.
+2. An included build path must not collide with a project path already existing in the root build.
 
-Ví dụ root Settings đã có:
+For example, if root Settings already has:
 
 ~~~kotlin
 include("tools")
 ~~~
 
-và bạn thêm:
+and you add:
 
 ~~~kotlin
 includeBuild("tools")
 ~~~
 
-để chỉ cùng thư mục hoặc build khác nhưng cùng path, có thể gây collision hoặc cấu trúc không hợp lệ. Đừng kỳ vọng Gradle nhập hai đối tượng vào một. Nếu cần, đổi included build path:
+pointing to the same directory or a different build with the same path, it can cause collisions or an invalid structure. Do not expect Gradle to merge the two entities. If needed, rename the included build path:
 
 ~~~kotlin
 includeBuild("shared-build-tools") {
@@ -996,154 +996,154 @@ includeBuild("shared-build-tools") {
 }
 ~~~
 
-Với nested composite, một included build có thể cũng chứa các included builds khác; Gradle thường flatten build tree, do đó names phải unique trên toàn tree, không chỉ giữa siblings trực tiếp.
+With nested composites, an included build can itself contain other included builds; Gradle generally flattens the build tree, so names must be unique across the whole tree, not only among direct siblings.
 
-### Build name không phải Maven artifact ID
+### Build Name Is Not Maven Artifact ID
 
-Đổi `name = "team-tools-build"` giúp task path/IncludedBuild API rõ ràng hơn, **không tự đổi `group`/`project.name`** của library, cũng không đổi module coordinates mà composite auto-substitution dùng.
+Setting `name = "team-tools-build"` clarifies task paths/IncludedBuild APIs, **without changing `group`/`project.name`** of the library or changing the module coordinates used by composite auto-substitution.
 
-## 17. Tránh xung đột khi nhiều Gradle processes chạy một included build
+## 17. Avoiding Conflicts When Multiple Gradle Processes Run One Included Build
 
-Composite build cho phép nhiều roots dùng cùng local included build. Tuy nhiên khi **nhiều Gradle invocations độc lập** đồng thời include chung một build directory, có thể xảy ra contention về caches/build outputs/locks, nhất là ở filesystem chia sẻ. Gradle tài liệu hóa hạn chế về project locks giữa nhiều composites chạy đồng thời.
+A composite build lets multiple roots share the same local included build. However, when **multiple independent Gradle invocations** concurrently include the same build directory, contention over caches/build outputs/locks can occur, especially on shared filesystems. Gradle documents limitations regarding project locks across concurrent composites.
 
-Các cách giảm rủi ro:
+Ways to mitigate risk:
 
-- Mỗi CI job dùng checkout/workspace tách biệt.
-- Không cho hai builds ghi chung output directory của một included build nếu có thể.
-- Dùng Gradle caches chuẩn, không tự chia sẻ `build/` files qua symlink theo kiểu mơ hồ.
-- Nếu cần dùng chung một checkout, phối hợp lịch chạy/locks ở CI level.
-- Không tự thay `buildDirectory` của included projects sang cùng một path global với root projects.
-- Với build logic, ưu tiên included build convention plugins thay vì copy code vào nhiều root scripts và tự sửa cùng source đồng thời.
+- Each CI job uses an isolated checkout/workspace.
+- Avoid letting two builds write to the same included build output directory whenever possible.
+- Use standard Gradle caches rather than ambiguously sharing `build/` files via symlinks.
+- If sharing a checkout is unavoidable, coordinate schedules/locks at the CI level.
+- Do not override `buildDirectory` of included projects to a shared global path with root projects.
+- For build logic, prefer included build convention plugins over copying code into multiple root scripts and concurrently editing the same source.
 
-Đừng suy rằng vì composite là một Gradle invocation thì **mọi** lần gọi từ IDE/terminal khác cũng tự được serial hóa như cùng invocation.
+Do not assume that because a composite runs in one Gradle invocation, **every** separate invocation from an IDE or another terminal is automatically serialized like the same invocation.
 
-## 18. Troubleshooting: `includeBuild` không có hiệu lực
+## 18. Troubleshooting: `includeBuild` Has No Effect
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Project with path ':library-kit' could not be found` | Dùng `project(":library-kit")` như subproject. | Dùng GAV external module + composite substitution. |
-| App vẫn tải published JAR | group/name mismatch, included build chưa include trong Settings đang chạy. | Xem `library-kit/build.gradle.kts`, rootProject.name và `:app:dependencies`. |
-| `includeBuild("...")` không tìm thấy build | Relative path không nằm ở directory chứa Settings. | Sửa path relative hoặc checkout đúng vị trí. |
-| Gradle fail vì included project directory thiếu | Build path/settings/project directories không tồn tại. | Tạo directories thật, kiểm tra Gradle 9 strict validation. |
-| Module name `legacy-messages` không match project `message-lib` | Auto substitution theo group:name. | Align publication name hoặc dùng explicit substitution. |
-| Root `repositories` đủ nhưng library tests không resolve JUnit | Included build không thừa hưởng root repos. | Thêm repositories trong included build hoặc common convention plugin. |
-| Root `gradle.properties` có flag nhưng included build không đọc được | User-defined properties không tự chia sẻ. | Dùng CLI `-P` hoặc xác định property trong included build. |
-| `:library-kit:jar` bị “task not found” | Build identity/path khác, plugin Jar chưa apply hoặc task không tồn tại. | Xem `projects`, build name, `:library-kit:tasks --all`. |
-| `:app:run` compile được nhưng `:library-kit:test` fail | App consumption chỉ đòi artifact producers, không đảm bảo library tests. | Gọi library tests hoặc root aggregator rõ. |
-| `./gradlew build` không chạy toàn bộ included build tests | Included builds không là subprojects. | Gọi `:verifyComposite` hoặc included build task paths. |
-| CLI `--include-build` chạy nhưng project `plugins` không tìm thấy unpublished plugin | Plugin DSL cần resolve sớm, CLI injection không luôn tương đương pluginManagement. | Đặt `pluginManagement { includeBuild("build-logic") }` trong Settings. |
-| Included build trong pluginManagement nhưng app `implementation` vẫn không resolve library | Plugin build and library substitution là hai use cases, coordinates/source không match. | Dùng top-level includeBuild cho library hoặc cấu hình substitution thích hợp. |
-| `Unknown plugin id` cho convention plugin | Tên file/ID mismatch, build-logic plugin setup chưa đúng. | Kiểm tra `build-logic`, `kotlin-dsl`, source file và Settings pluginManagement. |
-| Composite module version khác request nhưng vẫn substitute | Default auto-substitution theo group:name, không bị pin vào requested version. | Test published binary riêng nếu cần version-specific behavior. |
-| Một published variant chạy được nhưng local substitute fail | Default project configuration khác POM/Gradle Module Metadata published. | Kiểm tra variants/publications; dùng published artifact integration test. |
-| Two included builds cùng path | Duplicate build identity hoặc trùng root subproject path. | Rename included build `name` hoặc sửa layout. |
-| CI composite chạy song song gây lỗi file lock | Nhiều invocations cùng include một build directory. | Tách workspaces, giới hạn concurrency. |
-| `--offline` vẫn fail khi chạy tests | JUnit/plugin/toolchain chưa cache local. | Chuẩn bị cache hoặc cho phép repository access lần đầu. |
-| Java `Messages` không tìm thấy ở app | Substitution fail hoặc dependency notation sai. | Xem `:app:dependencies` và `:app:compileJava --info`. |
-| Wrapper included build khác root nên compilation fail | Runtime Gradle version được chọn bởi invocation root. | Dùng compatible Gradle API/plugins/JDK cho composite invocation. |
+| `Project with path ':library-kit' could not be found` | Using `project(":library-kit")` as a subproject. | Use external module GAV + composite substitution. |
+| App still downloads published JAR | group/name mismatch, included build not included in active Settings. | Check `library-kit/build.gradle.kts`, rootProject.name, and `:app:dependencies`. |
+| `includeBuild("...")` cannot find build | Relative path not resolved from Settings directory. | Fix relative path or ensure checkout is in the expected location. |
+| Gradle fails because included project directory is missing | Build path/settings/project directories do not exist. | Create real directories; check Gradle 9 strict validation. |
+| Module name `legacy-messages` does not match project `message-lib` | Auto-substitution uses group:name. | Align publication name or use explicit substitution. |
+| Root `repositories` are present, but library tests fail to resolve JUnit | Included build does not inherit root repos. | Add repositories in the included build or via a common convention plugin. |
+| Root `gradle.properties` has a flag, but included build cannot read it | User-defined properties are not auto-shared. | Use CLI `-P` or define the property inside the included build. |
+| `:library-kit:jar` reports “task not found” | Different build identity/path, Jar plugin not applied, or task missing. | Check `projects`, build name, `:library-kit:tasks --all`. |
+| `:app:run` compiles, yet `:library-kit:test` fails | App consumption only triggers artifact producers, not library tests. | Explicitly invoke library tests or a root aggregator. |
+| `./gradlew build` does not run all included build tests | Included builds are not subprojects. | Run `:verifyComposite` or included build task paths. |
+| CLI `--include-build` runs, yet project `plugins` cannot find unpublished plugin | Plugins DSL resolves early; CLI injection is not always equivalent to pluginManagement. | Put `pluginManagement { includeBuild("build-logic") }` in Settings. |
+| Included build in pluginManagement, yet app `implementation` fails to resolve library | Plugin build and library substitution are different use cases; coordinates/source mismatch. | Use top-level includeBuild for libraries or configure appropriate substitution. |
+| `Unknown plugin id` for convention plugin | Filename/ID mismatch, build-logic plugin setup incomplete. | Check `build-logic`, `kotlin-dsl`, source filename, and Settings pluginManagement. |
+| Composite module version differs from request, yet still substitutes | Default auto-substitution matches group:name without pinning requested version. | Test published binary separately if version-specific behavior is needed. |
+| Published variant works, yet local substitution fails | Default project configuration differs from published POM/Gradle Module Metadata. | Inspect variants/publications; run published artifact integration test. |
+| Two included builds share the same path | Duplicate build identity or collision with root subproject path. | Rename included build `name` or adjust layout. |
+| Parallel CI composite hits file lock error | Multiple invocations simultaneously include the same build directory. | Isolate workspaces, limit concurrency. |
+| `--offline` fails when running tests | JUnit/plugins/toolchain not cached locally. | Pre-populate caches or allow repository access on first run. |
+| Java `Messages` not found in app | Substitution failed or dependency notation wrong. | Check `:app:dependencies` and `:app:compileJava --info`. |
+| Included build wrapper differs from root so compilation fails | Runtime Gradle version is chosen by the root invocation. | Use compatible Gradle API/plugins/JDK across the composite invocation. |
 
-### Quy trình debug tối thiểu
+### Minimal Debugging Workflow
 
-1. Đọc root `settings.gradle.kts`: có `includeBuild("library-kit")` đúng vị trí không?
-2. Đọc included `settings.gradle.kts`: `rootProject.name` là `message-lib` hay tên khác?
-3. Đọc included `build.gradle.kts`: `group = "com.acme.learning"` và Java plugin đã apply chưa?
-4. Kiểm tra app dependency: đúng `com.acme.learning:message-lib:1.0.0` không?
-5. Chạy `./gradlew projects` để thấy build tree/project structure.
-6. Chạy `./gradlew :app:dependencies --configuration runtimeClasspath` và `dependencyInsight` để xem selected component/substitution.
-7. Chạy `./gradlew :app:compileJava --info` để kiểm tra source artifact producers và compiler.
-8. Chạy `./gradlew :app:run --args="alpha beta"` để kiểm tra Java stdout.
-9. Chạy `./gradlew :library-kit:test` để tách lỗi library tests khỏi app tests.
-10. Nếu là plugin build, kiểm tra `pluginManagement.includeBuild` và file plugin ID.
-11. Khi cần so sánh published release, tắt substitution trên configuration kiểm thử riêng hoặc chạy consumer không include source.
-12. Nếu lỗi chỉ xảy ra trong CI, so sánh checkout paths, Wrapper/JDK, repository access, permissions và task graph.
+1. Read root `settings.gradle.kts`: is `includeBuild("library-kit")` in place?
+2. Read included `settings.gradle.kts`: is `rootProject.name` `message-lib` or something else?
+3. Read included `build.gradle.kts`: are `group = "com.acme.learning"` and the Java plugin applied?
+4. Check app dependency: is it `com.acme.learning:message-lib:1.0.0`?
+5. Run `./gradlew projects` to inspect build tree/project structure.
+6. Run `./gradlew :app:dependencies --configuration runtimeClasspath` and `dependencyInsight` to inspect the selected component/substitution.
+7. Run `./gradlew :app:compileJava --info` to verify source artifact producers and compiler.
+8. Run `./gradlew :app:run --args="alpha beta"` to check Java stdout.
+9. Run `./gradlew :library-kit:test` to separate library test failures from app tests.
+10. If it is a plugin build, verify `pluginManagement.includeBuild` and plugin ID files.
+11. To compare with a published release, disable substitution on a dedicated verification configuration or run the consumer without including source.
+12. If the error only happens in CI, compare checkout paths, Wrapper/JDK, repository access, permissions, and task graph.
 
-## 19. Quy trình CI khuyến nghị
+## 19. Recommended CI Workflows
 
-Có ba nhu cầu khác nhau, không nên dùng cùng một command cho cả ba:
+There are distinct needs; do not try to satisfy all of them with a single command:
 
-| Nhu cầu | Lệnh/mô hình | Kết quả mong đợi |
+| Need | Command/Pattern | Expected Outcome |
 | --- | --- | --- |
-| Dev cùng app và library nguồn local | `./gradlew :app:run` trong composite. | App dùng source library, không publish. |
-| Build app cùng library producers | `./gradlew :app:build`. | App tests/build và required producers của library. |
-| Test tất cả projects có liên quan | `./gradlew :verifyComposite`. | Root aggregator đòi app test + included library test. |
-| Chỉ test included library | `./gradlew :library-kit:test`. | Library test độc lập theo included build. |
-| Kiểm tra published module binary | Consumer không include source hoặc configuration tắt substitution. | Resolve artifact từ repository, kiểm tra published metadata. |
-| Kiểm tra plugin nội bộ | `pluginManagement.includeBuild("build-logic")` + apply ID. | Consumer build script dùng convention plugin local. |
-| Điều tra graph | `./gradlew :app:run --dry-run`. | Quan sát tasks, không thực thi. |
-| Điều tra version selection | `dependencyInsight` + configs. | Xác nhận local project hay published module. |
+| Co-developing app and local library source | `./gradlew :app:run` in composite. | App uses library source without publishing. |
+| Building app with library producers | `./gradlew :app:build`. | App tests/build plus required library producers. |
+| Testing all related projects | `./gradlew :verifyComposite`. | Root aggregator requires app tests + included library tests. |
+| Testing only the included library | `./gradlew :library-kit:test`. | Library tests run independently within included build. |
+| Verifying published module binary | Consumer without included source or with substitution disabled. | Resolves artifact from repository, tests published metadata. |
+| Verifying internal plugins | `pluginManagement.includeBuild("build-logic")` + apply ID. | Consumer build script uses local convention plugin. |
+| Inspecting the graph | `./gradlew :app:run --dry-run`. | Previews tasks without executing. |
+| Inspecting version selection | `dependencyInsight` + configs. | Confirms local project vs. published module. |
 
-**Không luôn cần** CI composite cho mọi release: nếu muốn kiểm thử module đã publish lên Maven repository, composite substitution có thể che lỗi publication. Sử dụng một job riêng kiểm thử published artifacts thực tế.
+**CI composite is not always sufficient** for every release: when testing a module published to a Maven repository, composite substitution can hide publication bugs. Use a separate job to test real published artifacts.
 
-## 20. Checklist học và review một composite build
+## 20. Checklist for Learning and Reviewing a Composite Build
 
-- [ ] Hiểu `includeBuild(...)` thêm một build, không thêm subproject.
-- [ ] Chỉ dùng `project(":x")` cho projects thuộc cùng root build.
-- [ ] Dùng external module notation cho library từ included build.
-- [ ] Kiểm tra `group` và `project.name` của included project đúng module coordinate.
-- [ ] Biết auto-substitution dựa vào group/name, không gate version request.
-- [ ] Relative path của `includeBuild` tính từ Settings directory.
-- [ ] Included build có `settings.gradle.kts`, project directories và plugins hợp lệ.
-- [ ] Không giả định root repositories/version catalog/buildSrc chia sẻ với included build.
-- [ ] Phân biệt build identity `library-kit` với module name `message-lib`.
-- [ ] Dùng `gradle.includedBuild(name).task(":task")` cho cross-build task dependencies.
-- [ ] Dùng full task paths để tránh gọi nhầm build.
-- [ ] Không nghĩ `./gradlew build` tự build/test mọi included builds.
-- [ ] Kiểm tra `:app:dependencies`/`dependencyInsight` để xác nhận substitution.
-- [ ] Có cơ chế explicit substitution khi publication artifactId khác project name.
-- [ ] Hiểu composite project default variants có thể khác published metadata.
-- [ ] Có job published-artifact verification nếu cần chứng minh artifact consumers dùng được.
-- [ ] Dùng `pluginManagement.includeBuild` để resolve local Gradle plugin builds.
-- [ ] Settings plugin target không bị nhầm với Java project plugin.
-- [ ] Khi thay build name, giữ unique build-tree paths và cập nhật task references.
-- [ ] Kiểm thử CI concurrent runs với workspaces/outputs cô lập.
-- [ ] Pin Gradle Wrapper/JDK/plugin versions, kiểm tra compatibility của các builds.
-- [ ] Không ghi secrets vào sample build scripts/logs hoặc public repository.
-- [ ] Có lệnh chạy độc lập cho included build và lệnh tổng hợp khi policy yêu cầu.
+- [ ] Understand `includeBuild(...)` adds a build, not a subproject.
+- [ ] Use `project(":x")` only for projects belonging to the same root build.
+- [ ] Use external module notation for libraries from included builds.
+- [ ] Verify `group` and `project.name` of the included project match the module coordinate.
+- [ ] Know that auto-substitution relies on group/name without gating on requested version.
+- [ ] Relative paths in `includeBuild` resolve from the Settings directory.
+- [ ] Included build has valid `settings.gradle.kts`, project directories, and plugins.
+- [ ] Do not assume root repositories/version catalog/buildSrc are shared with included builds.
+- [ ] Distinguish build identity `library-kit` from module name `message-lib`.
+- [ ] Use `gradle.includedBuild(name).task(":task")` for cross-build task dependencies.
+- [ ] Use full task paths to avoid invoking the wrong build.
+- [ ] Do not assume `./gradlew build` builds/tests all included builds.
+- [ ] Inspect `:app:dependencies`/`dependencyInsight` to confirm substitution.
+- [ ] Configure explicit substitution when publication artifactId differs from project name.
+- [ ] Understand composite project default variants can differ from published metadata.
+- [ ] Have a published-artifact verification job if consumers must be proven compatible.
+- [ ] Use `pluginManagement.includeBuild` to resolve local Gradle plugin builds.
+- [ ] Do not confuse Settings plugin targets with Java project plugins.
+- [ ] When changing a build name, preserve unique build-tree paths and update task references.
+- [ ] Run concurrent CI jobs with isolated workspaces/outputs.
+- [ ] Pin Gradle Wrapper/JDK/plugin versions and verify cross-build compatibility.
+- [ ] Never write secrets into sample build scripts/logs or public repositories.
+- [ ] Provide standalone commands for included builds and aggregated commands where policy requires.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. **`includeBuild("library-kit")` tạo project `:library-kit` trong root build không?** Không, nó thêm một build độc lập vào composite.
-2. **`include("app")` có giống `includeBuild("app")` không?** Không; cái đầu thêm subproject, cái sau thêm build.
-3. **Included build có Settings riêng không?** Có thể và thường nên có, để chạy độc lập và cấu hình project hierarchy riêng.
-4. **App muốn dùng local included library phải khai báo dependency thế nào?** Bằng published-module notation `group:module:version` để composite substitute.
-5. **`implementation(project(":library-kit"))` có đúng khi library-kit chỉ được includeBuild không?** Không.
-6. **Default auto-substitution dựa trên thuộc tính nào?** `project.group` và `project.name`.
-7. **Yêu cầu module version 0.9 nhưng included project version 1.0 có thể vẫn substitute không?** Có, vì matching group:name.
-8. **Tên build `library-kit` có bắt buộc trùng module `message-lib` không?** Không.
-9. **Muốn gọi root task `test` trong library-kit từ root CLI thế nào?** Thường `./gradlew :library-kit:test` khi build identity là library-kit.
-10. **API tham chiếu included task là gì?** `gradle.includedBuild("library-kit").task(":test")`.
-11. **`./gradlew build` có tự chọn `library-kit:build` không?** Không chỉ vì `includeBuild`; khi có dependency/task graph thì các task liên quan có thể được kéo vào.
-12. **Muốn test app và included library chắc chắn, làm gì?** Gọi hai task paths hoặc tạo root aggregator như `verifyComposite`.
-13. **Root `repositories`/`libs` có tự áp sang included build không?** Không.
-14. **Root user `gradle.properties` có tự hiện trong included build không?** Không, cần hiểu property propagation/CLI hoặc khai báo riêng.
-15. **Dùng `includeBuild` top-level để gì?** Thường để compose library/source builds và substitution.
-16. **Dùng `pluginManagement.includeBuild` để gì?** Đưa plugin-producing build vào Plugin DSL resolution sớm.
-17. **Published artifactId khác included project name thì sao?** Dùng explicit dependency substitution hoặc align group/name.
-18. **Explicit substitution có tự lan sang included build khi nó chạy standalone không?** Không.
-19. **Composite có chứng minh published POM/variants đúng không?** Không; cần published artifact test nếu metadata khác.
-20. **Bỏ `includeBuild` để so published library cần gì?** Published module thực có trên configured repository và dependency coordinates đúng.
-21. **`--include-build` trên CLI dùng được cho gì?** Compose tạm thời một source build không cần commit Settings.
-22. **Vì sao nên tránh hard-coded absolute includeBuild paths?** Máy developer/CI khác layout, giảm tính tái lập.
-23. **Khi có hai included builds cùng identity, Gradle làm gì?** Báo namespace conflict; cần đổi build path/name.
-24. **Một included build có thể chứa nhiều subprojects không?** Có, tất cả có thể cung cấp module coordinates riêng.
-25. **Khi root composite đang chạy, Gradle dùng Wrapper của library-kit riêng không?** Không tự chuyển; invocation root chọn Gradle runtime.
-26. **Mã Java lab in gì khi gọi app với hai args?** `COMPOSITE_OK=hello from local source` rồi `ARG_COUNT=2`.
-27. **Biên dịch bằng javac chứng minh Gradle substitution đúng không?** Không; cần Gradle dependency report.
-28. **Dùng `dependencyInsight` khi nào?** Khi cần giải thích module nào được chọn và vì sao.
-29. **Có thể chạy included builds song song từ hai CI jobs trong cùng thư mục an toàn tuyệt đối không?** Không nên giả định; tách workspaces.
-30. **Khi nào nên chọn multi-project thay composite?** Khi modules cùng build cần share Settings/project hierarchy và dependencies dùng `project(":x")`; composite cho builds có lifecycle/configuration độc lập.
+1. **Does `includeBuild("library-kit")` create project `:library-kit` in the root build?** No, it adds an independent build to the composite.
+2. **Is `include("app")` the same as `includeBuild("app")`?** No; the former adds a subproject, the latter adds a build.
+3. **Does an included build have its own Settings?** It can and usually should, to run standalone and configure its own project hierarchy.
+4. **How should the app declare a dependency on a local included library?** Using published-module notation `group:module:version` so the composite substitutes it.
+5. **Is `implementation(project(":library-kit"))` valid when library-kit is only attached via includeBuild?** No.
+6. **Which properties does default auto-substitution rely on?** `project.group` and `project.name`.
+7. **Can requesting module version 0.9 still substitute an included project at version 1.0?** Yes, because matching is by group:name.
+8. **Must build name `library-kit` match module `message-lib`?** No.
+9. **How do you invoke root task `test` in library-kit from the root CLI?** Typically `./gradlew :library-kit:test` when the build identity is library-kit.
+10. **What API references an included task?** `gradle.includedBuild("library-kit").task(":test")`.
+11. **Does `./gradlew build` automatically select `library-kit:build`?** Not merely because of `includeBuild`; relevant producer tasks are pulled in only when required by dependencies/task graph.
+12. **How do you ensure both app and included library are tested?** Invoke both task paths or create a root aggregator like `verifyComposite`.
+13. **Do root `repositories`/`libs` automatically apply to an included build?** No.
+14. **Do root user `gradle.properties` automatically appear in an included build?** No; understand property propagation/CLI or declare them separately.
+15. **What is top-level `includeBuild` used for?** Typically composing library/source builds and substitution.
+16. **What is `pluginManagement.includeBuild` used for?** Bringing a plugin-producing build into Plugins DSL resolution early.
+17. **What if published artifactId differs from included project name?** Use explicit dependency substitution or align group/name.
+18. **Does explicit substitution propagate into the child build when run standalone?** No.
+19. **Does a composite build prove published POM/variants are valid?** No; run published artifact tests when metadata differs.
+20. **What is needed when removing `includeBuild` to test against a published library?** An actual published module in a configured repository and matching dependency coordinates.
+21. **What is CLI `--include-build` useful for?** Temporarily composing a source build without committing Settings changes.
+22. **Why avoid hard-coded absolute includeBuild paths?** Developer/CI machines differ in layout, reducing reproducibility.
+23. **What does Gradle do when two included builds share an identity?** Reports a namespace conflict; you must change the build path/name.
+24. **Can an included build contain multiple subprojects?** Yes, all can provide their own module coordinates.
+25. **When a composite root runs, does Gradle switch to library-kit's own Wrapper?** Not automatically; the root invocation selects the Gradle runtime.
+26. **What does the lab's Java code print when calling the app with two args?** `COMPOSITE_OK=hello from local source` followed by `ARG_COUNT=2`.
+27. **Does compiling with javac prove Gradle substitution is right?** No; you need the Gradle dependency report.
+28. **When should you use `dependencyInsight`?** When you need to explain which module was selected and why.
+29. **Is it completely safe to run included builds concurrently from two CI jobs in the same directory?** Do not assume so; isolate workspaces.
+30. **When choose multi-project over composite?** When modules in the same build need to share Settings/project hierarchy and dependencies use `project(":x")`; composite is for builds with independent lifecycles/configuration.
 
-## 22. Tài liệu chính thức và tham khảo
+## 22. Official Documentation and References
 
-- [Gradle — Composite Builds (Included Builds)](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild` trong Settings/CLI, build isolation, task addressing, automatic/explicit substitution, plugin builds, limitations.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project hierarchy, `include` và project paths.
-- [Gradle — Declaring Dependencies Between Subprojects](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): `project(":shared")` trong cùng build, Java dependencies/variants.
+- [Gradle — Composite Builds (Included Builds)](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild` in Settings/CLI, build isolation, task addressing, automatic/explicit substitution, plugin builds, limitations.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): project hierarchy, `include`, and project paths.
+- [Gradle — Declaring Dependencies Between Subprojects](https://docs.gradle.org/current/userguide/declaring_dependencies_between_subprojects.html): `project(":shared")` within the same build, Java dependencies/variants.
 - [Gradle — Sharing Build Logic](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html): included `build-logic`, precompiled script/convention plugins.
-- [Gradle — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): cách định nghĩa convention plugins.
-- [Gradle — Settings DSL](https://docs.gradle.org/current/dsl/org.gradle.api.initialization.Settings.html): `includeBuild(...)` và `include(...)`.
-- [Gradle — IncludedBuild API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/IncludedBuild.html): tham chiếu tasks trong included builds.
-- [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html): module/project substitution và resolution rules.
-- [Gradle — Understanding Variant Selection](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): vì sao local project variants có thể khác published metadata.
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): task paths, `--include-build`, `--dry-run` và `--info`.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java source sets, outgoing variants và library dependencies.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `mainClass` và `--args`.
+- [Gradle — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): how to define convention plugins.
+- [Gradle — Settings DSL](https://docs.gradle.org/current/dsl/org.gradle.api.initialization.Settings.html): `includeBuild(...)` and `include(...)`.
+- [Gradle — IncludedBuild API](https://docs.gradle.org/current/javadoc/org/gradle/api/initialization/IncludedBuild.html): referencing tasks in included builds.
+- [Gradle — Dependency Substitution](https://docs.gradle.org/current/userguide/resolution_rules.html): module/project substitution and resolution rules.
+- [Gradle — Understanding Variant Selection](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): why local project variants can differ from published metadata.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): task paths, `--include-build`, `--dry-run`, and `--info`.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java source sets, outgoing variants, and library dependencies.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run`, `mainClass`, and `--args`.

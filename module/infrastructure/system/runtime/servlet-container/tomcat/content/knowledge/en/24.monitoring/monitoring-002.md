@@ -1,29 +1,29 @@
-# Thu thập chỉ số Tomcat qua JMX
+# Collecting Tomcat Metrics via JMX
 
-Apache Tomcat không chỉ phục vụ HTTP request, quản lý Servlet/Filter và triển khai WAR. Trong vận hành production, cần quan sát tình trạng **HTTP Connector, Executor/thread pool, request processor, session manager, DataSource, classloader và JVM** để biết vì sao một dịch vụ chậm, nhiều lỗi hoặc tiêu thụ bộ nhớ bất thường. **JMX (Java Management Extensions)** là cơ chế Java cho phép Tomcat và JVM công bố trạng thái thông qua **MBean**; các công cụ quản trị hoặc giám sát có thể truy vấn những dữ liệu này.
+Apache Tomcat does not just serve HTTP requests, manage Servlets/Filters, and deploy WARs. In production operations, you need visibility into the **HTTP Connector, Executor/thread pool, request processor, session manager, DataSource, classloader, and JVM** to understand why a service is slow, returning errors, or consuming abnormal memory. **JMX (Java Management Extensions)** is the Java mechanism that lets Tomcat and the JVM expose runtime state through **MBeans**, which administration or monitoring tools can query.
 
-Tuy nhiên, JMX **không phải** một hệ thống monitoring hoàn chỉnh và cũng không chỉ dành cho metrics. Một số MBean có **operation thay đổi trạng thái runtime**, vì vậy mở JMX remote không kiểm soát có thể gây rủi ro bảo mật. Khi đưa dữ liệu JMX vào Prometheus/Grafana hay hệ thống tương đương, cần hiểu đúng đơn vị, phân loại gauge/counter, xử lý counter reset, chọn lọc các MBean cần thiết và bảo vệ endpoint thu thập.
+However, JMX is **not** a complete monitoring system, nor is it solely for metrics. Some MBeans expose **operations that mutate runtime state**, so exposing remote JMX without access controls creates security risks. When ingesting JMX data into Prometheus/Grafana or an equivalent system, you must understand the units, distinguish gauges from counters, handle counter resets, filter only the necessary MBeans, and secure the collection endpoint.
 
-Bài học thuộc chương **Giám sát** của mô-đun Apache Tomcat, tập trung vào việc **thu thập chỉ số Tomcat qua JMX** từ nguyên lý đến cấu hình, kiểm chứng, lập dashboard, cảnh báo và xử lý sự cố thực tế.
+This lesson belongs to the **Monitoring** chapter of the Apache Tomcat module, focusing on **collecting Tomcat metrics via JMX** from principles to configuration, verification, dashboarding, alerting, and real-world troubleshooting.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `MBean`, `MBeanServer`, `ObjectName`, attribute và operation.
-2. Phân biệt JMX của JVM với các MBean container của Tomcat.
-3. Tìm ThreadPool, GlobalRequestProcessor, Manager, Executor và JDBC pool MBeans.
-4. Xác định số worker đang bận, throughput, error count, session count và heap/GC metrics.
-5. Phân biệt **gauge** với **counter tích lũy**, tính rate theo thời gian.
-6. Dùng JConsole và JMX API để xác minh MBean thực có.
-7. Thiết lập JMX Exporter Java agent và kết nối hệ thống thu thập metrics.
-8. Phân biệt local JMX với remote JMX RMI và bảo vệ các cổng quản trị.
-9. Thiết kế dashboard/cảnh báo theo instance, Connector, Context và version.
-10. Troubleshoot exporter thiếu metrics, connection error, metric reset và cardinality cao.
+1. Explain `MBean`, `MBeanServer`, `ObjectName`, attributes, and operations.
+2. Distinguish JVM JMX MBeans from Tomcat container MBeans.
+3. Locate ThreadPool, GlobalRequestProcessor, Manager, Executor, and JDBC pool MBeans.
+4. Identify busy worker count, throughput, error count, session count, and heap/GC metrics.
+5. Distinguish **gauges** from **cumulative counters** and calculate rates over time.
+6. Use JConsole and the JMX API to verify actual MBeans present.
+7. Set up the JMX Exporter Java agent and connect a metrics collection system.
+8. Distinguish local JMX from remote JMX RMI and secure management ports.
+9. Design dashboards/alerts by instance, Connector, Context, and version.
+10. Troubleshoot missing exporter metrics, connection errors, metric resets, and high cardinality.
 
-## 2. JMX gồm những thành phần nào?
+## 2. What components make up JMX?
 
-**MBean** là đối tượng quản lý được đăng ký trên một `MBeanServer` trong JVM. Mỗi MBean có một định danh `ObjectName`, gồm **domain** và các thuộc tính khóa.
+An **MBean** is a managed object registered with an `MBeanServer` inside the JVM. Each MBean has an `ObjectName` identifier consisting of a **domain** and key properties.
 
 ```text
 ObjectName: Catalina:type=ThreadPool,name="http-nio-8080"
@@ -33,71 +33,71 @@ type   = ThreadPool
 name   = http-nio-8080
 ```
 
-Các khái niệm quan trọng:
+Key concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| `MBean` | Thành phần công bố dữ liệu/quản trị | Tomcat HTTP ThreadPool |
-| `MBeanServer` | Nơi đăng ký, liệt kê và phục vụ MBeans | Platform MBeanServer |
-| `ObjectName` | Định danh MBean | `java.lang:type=Memory` |
-| `Attribute` | Giá trị đọc hoặc đôi khi ghi được | `currentThreadsBusy` |
-| `Operation` | Hành động có thể được gọi | Operation của MBean quản trị |
-| JMX client | Công cụ truy vấn MBean | JConsole, VisualVM, exporter |
-| Monitoring backend | Lưu lịch sử và chạy truy vấn/cảnh báo | Prometheus, hệ TSDB khác |
+| `MBean` | Component exposing data/management | Tomcat HTTP ThreadPool |
+| `MBeanServer` | Registry that hosts, lists, and serves MBeans | Platform MBeanServer |
+| `ObjectName` | MBean identifier | `java.lang:type=Memory` |
+| `Attribute` | Readable or sometimes writable value | `currentThreadsBusy` |
+| `Operation` | Invokable action | Administrative MBean operation |
+| JMX client | Tool querying MBeans | JConsole, VisualVM, exporter |
+| Monitoring backend | Stores history and runs queries/alerts | Prometheus, other TSDBs |
 
-**Đọc metrics** và **có quyền gọi operations** không phải cùng một mức quyền. Một account monitor nên được giới hạn đọc các thông tin cần thiết, không có quyền tùy ý gọi các thao tác ảnh hưởng deployment/runtime.
+**Reading metrics** and **having permission to invoke operations** are not the same level of privilege. A monitoring account should be restricted to reading only the required information, without arbitrary permission to invoke operations affecting deployments or runtime.
 
-## 3. JMX là nguồn dữ liệu, không phải dashboard
+## 3. JMX is a data source, not a dashboard
 
 ```mermaid
 flowchart LR
-    T[Tomcat JVM] --> M[JVM và Catalina MBeans]
+    T[Tomcat JVM] --> M[JVM and Catalina MBeans]
     M --> E[JMX Exporter / Agent]
-    E -->|Scrape từ mạng tin cậy| P[Prometheus / Collector]
+    E -->|Scrape from trusted network| P[Prometheus / Collector]
     P --> G[Grafana Dashboard]
     P --> A[Alerting]
     B[Business application metrics] --> P
     N[Reverse proxy / DB metrics] --> P
 ```
 
-Chu trình thông thường:
+Typical pipeline:
 
-1. Tomcat/JVM cập nhật MBean attributes khi xử lý request.
-2. Agent/exporter đọc attribute theo một chu kỳ.
-3. Collector nhận dữ liệu và lưu thành time series.
-4. Dashboard hiển thị throughput, saturation, memory và session.
-5. Alerting phát hiện tình trạng kéo dài vượt ngưỡng SLO.
-6. Kỹ sư đối chiếu JMX với proxy, application tracing, log và database để tìm nguyên nhân.
+1. Tomcat/JVM updates MBean attributes while processing requests.
+2. The agent/exporter reads attributes on a schedule.
+3. The collector receives the data and stores it as time series.
+4. Dashboards display throughput, saturation, memory, and sessions.
+5. Alerting detects sustained threshold breaches against SLOs.
+6. Engineers correlate JMX with proxy, application tracing, logs, and database metrics to find root causes.
 
-Một biểu đồ JMX đơn lẻ thường **không giải thích trọn vẹn lỗi nghiệp vụ**. Ví dụ `requestCount` không cho biết một đơn hàng đã thanh toán thành công hay chưa.
+A single JMX chart usually **cannot fully explain a business failure**. For example, `requestCount` does not tell you whether an order payment succeeded.
 
-## 4. JVM MBeans và Tomcat MBeans
+## 4. JVM MBeans and Tomcat MBeans
 
-Các MBean **chuẩn JVM** thường nằm trong `java.lang`:
+**Standard JVM** MBeans usually reside in `java.lang`:
 
 - `java.lang:type=Memory`: heap, non-heap.
 - `java.lang:type=Threading`: thread count, peak threads.
-- `java.lang:type=GarbageCollector,name=*`: số lần/thời gian GC theo collector.
-- `java.lang:type=MemoryPool,name=*`: từng vùng heap/non-heap.
-- `java.lang:type=ClassLoading`: class được nạp/gỡ.
-- `java.lang:type=Runtime`: uptime/start time và thông tin runtime.
-- `java.lang:type=OperatingSystem`: các thuộc tính chuẩn, với một số phần mở rộng tùy JDK.
+- `java.lang:type=GarbageCollector,name=*`: collection count/time per collector.
+- `java.lang:type=MemoryPool,name=*`: individual heap/non-heap regions.
+- `java.lang:type=ClassLoading`: loaded/unloaded classes.
+- `java.lang:type=Runtime`: uptime/start time and runtime info.
+- `java.lang:type=OperatingSystem`: standard attributes, with some JDK-specific extensions.
 
-Các MBean **Tomcat** thường có domain mặc định `Catalina`:
+**Tomcat** MBeans usually use the default domain `Catalina`:
 
-- `Catalina:type=ThreadPool,*`: mức sử dụng thread pool của Connector.
-- `Catalina:type=GlobalRequestProcessor,*`: request, error, bytes, processing time.
-- `Catalina:type=Manager,*`: thống kê HttpSession theo Context.
-- `Catalina:type=Executor,*`: Executor dùng chung nếu được tạo/đăng ký.
-- Các MBean về Context, Host, Connector, DataSource/JDBC pool tùy implementation.
+- `Catalina:type=ThreadPool,*`: Connector thread pool utilization.
+- `Catalina:type=GlobalRequestProcessor,*`: requests, errors, bytes, processing time.
+- `Catalina:type=Manager,*`: HttpSession statistics per Context.
+- `Catalina:type=Executor,*`: shared Executor if created/registered.
+- MBeans for Context, Host, Connector, DataSource/JDBC pool depending on implementation.
 
-Domain có thể thay đổi khi Tomcat Service/Engine được đặt tên khác hoặc MBean registration được tùy chỉnh. Dùng wildcard/query MBean thực tế trước khi viết dashboard cố định.
+The domain can change if the Tomcat Service/Engine is renamed or MBean registration is customized. Use wildcards/query actual MBeans before writing static dashboards.
 
-## 5. Tìm MBean theo ObjectName thay vì đoán tên
+## 5. Find MBeans by ObjectName instead of guessing names
 
-ObjectName là một **định danh runtime**, không phải một chuỗi luôn giống nhau ở mọi hệ thống. Ví dụ Connector HTTP có thể được gọi `http-nio-8080`, trong khi HTTPS hoặc Connector ràng buộc IP sẽ có tên khác. GC cũng có tên khác giữa JDK/algorithm.
+An ObjectName is a **runtime identifier**, not a string guaranteed to be identical across every system. For instance, an HTTP Connector might be named `http-nio-8080`, while HTTPS or an IP-bound Connector will have a different name. GC names also differ across JDKs and algorithms.
 
-Bắt đầu từ các pattern:
+Start from these patterns:
 
 ```text
 java.lang:type=Memory
@@ -109,28 +109,28 @@ Catalina:type=Manager,*
 Catalina:type=Executor,*
 ```
 
-Cách tiếp cận:
+Approach:
 
-1. Kết nối vào **đúng JVM/node**.
-2. Liệt kê domain và những MBeans đã đăng ký.
-3. Lọc theo `ThreadPool`, `GlobalRequestProcessor`, `Manager`.
-4. Đọc danh sách attribute và đơn vị thực tế.
-5. Kiểm tra `ObjectName` thay đổi khi đổi Connector, Host hoặc WAR version.
-6. Chỉ sau đó tạo rule exporter và dashboard.
+1. Connect to the **exact JVM/node**.
+2. List the domains and registered MBeans.
+3. Filter by `ThreadPool`, `GlobalRequestProcessor`, `Manager`.
+4. Read the actual attribute list and units.
+5. Check how `ObjectName` changes when changing Connector, Host, or WAR version.
+6. Only then write exporter rules and dashboards.
 
-Nếu dashboard không thấy `Catalina:type=ThreadPool,name="http-nio-8080"`, đừng kết luận Tomcat không có thread pool: có thể Connector tên khác hoặc đang dùng shared Executor.
+If a dashboard does not see `Catalina:type=ThreadPool,name="http-nio-8080"`, do not conclude Tomcat has no thread pool: the Connector may be named differently or using a shared Executor.
 
-## 6. ThreadPool: đo trạng thái xử lý request
+## 6. ThreadPool: measuring request processing state
 
-Một số attribute thường gặp ở MBean ThreadPool của Tomcat:
+Common attributes on Tomcat's ThreadPool MBean:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `currentThreadCount` | Số thread đang tồn tại theo pool hiện tại |
-| `currentThreadsBusy` | Số thread đang bận xử lý |
-| `maxThreads` | Giới hạn thread cấu hình ở pool/Connector phù hợp |
+| `currentThreadCount` | Number of threads currently existing in the pool |
+| `currentThreadsBusy` | Number of threads currently busy processing |
+| `maxThreads` | Configured thread limit on the corresponding pool/Connector |
 
-Ví dụ dữ liệu trong một thời điểm:
+Example data at a point in time:
 
 ```text
 Catalina:type=ThreadPool,name="http-nio-8080"
@@ -142,23 +142,23 @@ maxThreads         = 100
 busy ratio = 72 / 100 = 72%
 ```
 
-Đây là **một snapshot**, không phải 72 request/s. Để biết request bị nghẽn hay không cần xem cả request latency, thread dumps, backlog, CPU và upstream dependency.
+This is **a snapshot**, not 72 requests/s. To know whether requests are blocked, also look at request latency, thread dumps, backlog, CPU, and upstream dependencies.
 
-**Đặc biệt:** khi Connector trỏ đến một **shared Executor**, số thread được dùng/chỉ số giới hạn có thể thuộc Executor chứ không phải một Connector đơn lẻ. Với một số mô hình concurrency/JDK mới, ý nghĩa “busy worker threads” cũng có thể khác. Phải xác minh bằng MBean thực và cấu hình Connector/Executor tương ứng.
+**In particular:** when a Connector points to a **shared Executor**, the active thread count/limit may belong to the Executor rather than an individual Connector. With newer concurrency/JDK models, the meaning of “busy worker threads” can also differ. Always verify against actual MBeans and the corresponding Connector/Executor configuration.
 
-Không tăng `maxThreads` chỉ vì thấy busy ratio cao: nếu mọi thread đang chờ database, tăng thread sẽ đẩy thêm áp lực lên DB.
+Do not increase `maxThreads` simply because busy ratio is high: if all threads are waiting on the database, adding threads will push even more pressure onto the DB.
 
-## 7. GlobalRequestProcessor: lưu lượng và lỗi tổng hợp
+## 7. GlobalRequestProcessor: aggregate traffic and errors
 
-MBean `GlobalRequestProcessor` của Tomcat thường có các chỉ số:
+Tomcat's `GlobalRequestProcessor` MBean typically provides:
 
-- `requestCount`: số request đã được xử lý/thống kê.
-- `errorCount`: số lỗi theo semantics của Tomcat/processor.
-- `bytesReceived` và `bytesSent`: dữ liệu nhận/gửi được thống kê.
-- `processingTime`: tổng thời gian xử lý tích lũy.
-- `maxTime`: request processing time lớn nhất được ghi nhận.
+- `requestCount`: number of requests processed/recorded.
+- `errorCount`: number of errors per Tomcat/processor semantics.
+- `bytesReceived` and `bytesSent`: bytes received/sent recorded.
+- `processingTime`: cumulative total processing time.
+- `maxTime`: maximum request processing time recorded.
 
-Ví dụ:
+Example:
 
 ```text
 Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
@@ -169,47 +169,47 @@ bytesSent      = 480000000
 processingTime = 9600000
 ```
 
-Đây thường là các **counter tích lũy từ lúc processor bắt đầu**. Chúng không trực tiếp biểu diễn “request trong một phút”.
+These are usually **cumulative counters since the processor started**. They do not directly represent “requests in one minute”.
 
-`errorCount` **không được mặc nhiên xem là số HTTP 5xx**: cách đếm và ý nghĩa lỗi có thể phụ thuộc phiên bản Tomcat. Muốn HTTP 2xx/4xx/5xx tách biệt, thu thêm metrics từ access log, application hoặc reverse proxy.
+`errorCount` **must not be assumed to equal HTTP 5xx count**: how errors are counted and defined can depend on the Tomcat version. To separate HTTP 2xx/4xx/5xx, collect additional metrics from access logs, the application, or the reverse proxy.
 
-`maxTime` **không phải p99 latency**. `processingTime / requestCount` chỉ cho trung bình theo phạm vi và đơn vị tương ứng.
+`maxTime` **is not p99 latency**. `processingTime / requestCount` only yields an average over the corresponding scope and unit.
 
-## 8. HttpSession metrics từ Manager MBean
+## 8. HttpSession metrics from the Manager MBean
 
-MBean `Catalina:type=Manager,*` thường mô tả tình trạng quản lý session của một Context.
+The `Catalina:type=Manager,*` MBean generally describes session management state for a Context.
 
-| Attribute có thể gặp | Ý nghĩa |
+| Attributes you may encounter | Meaning |
 |---|---|
-| `activeSessions` | Số HttpSession còn hoạt động trong Manager đó |
-| `sessionCounter` | Số session đã tạo được thống kê từ thời điểm phù hợp |
-| `expiredSessions` | Session hết hạn/được ghi nhận là expired |
-| `maxActive` | Đỉnh session active hoặc thống kê tương tự, tùy version |
-| `rejectedSessions` | Session bị từ chối khi chạm chính sách giới hạn nếu hỗ trợ |
+| `activeSessions` | Number of active HttpSessions in that Manager |
+| `sessionCounter` | Number of sessions created since the corresponding point |
+| `expiredSessions` | Sessions expired/recorded as expired |
+| `maxActive` | Peak active sessions or similar statistic, depending on version |
+| `rejectedSessions` | Sessions rejected upon hitting configured limit if supported |
 
-Điểm cần nhớ:
+Key points to remember:
 
-1. **Active session không đồng nghĩa authenticated user**.
-2. Một người dùng có thể mở nhiều browser/device và nhiều session.
-3. Một session vẫn tồn tại sau khi tab đóng cho đến khi timeout hoặc invalidate.
-4. Parallel deployment `app##version.war` có thể tạo **Manager riêng theo version**.
-5. Cluster/replication đòi hỏi hiểu session count thuộc node hay đã được đồng bộ.
-6. Reload/redeploy có thể làm Manager và counter khởi tạo lại.
+1. **Active sessions do not equal authenticated users**.
+2. One user can open multiple browsers/devices and multiple sessions.
+3. A session remains alive after a tab closes until it times out or is invalidated.
+4. Parallel deployment `app##version.war` can create **separate Managers per version**.
+5. Clustering/replication requires understanding whether session count is per-node or synchronized.
+6. Reload/redeploy can reinitialize Managers and counters.
 
-Để đếm user đăng nhập thật, nên instrument ở tầng authentication/domain; `activeSessions` chủ yếu trả lời câu hỏi về tải và trạng thái Session Manager.
+To count real logged-in users, instrument at the authentication/domain layer; `activeSessions` primarily answers questions about load and Session Manager state.
 
-## 9. JVM HeapMemoryUsage và non-heap
+## 9. JVM HeapMemoryUsage and non-heap
 
-MBean `java.lang:type=Memory` cung cấp những compound attributes như `HeapMemoryUsage`, `NonHeapMemoryUsage`. Một value thường chứa các trường:
+The `java.lang:type=Memory` MBean provides compound attributes like `HeapMemoryUsage` and `NonHeapMemoryUsage`. Each value typically contains these fields:
 
-| Field | Nghĩa |
+| Field | Meaning |
 |---|---|
-| `used` | Dung lượng đang được sử dụng theo JVM |
-| `committed` | Dung lượng đã cam kết cho JVM |
-| `max` | Giới hạn tối đa nếu biết, có thể là `-1` |
-| `init` | Dung lượng ban đầu nếu biết |
+| `used` | Memory currently used according to the JVM |
+| `committed` | Memory committed for the JVM |
+| `max` | Maximum limit if known, may be `-1` |
+| `init` | Initial amount if known |
 
-Ví dụ:
+Example:
 
 ```text
 HeapMemoryUsage:
@@ -218,18 +218,18 @@ HeapMemoryUsage:
   max       = 4,294,967,296 bytes
 ```
 
-Tỷ lệ heap `used/max` trong ví dụ là 25%, nhưng điều đó **không bảo đảm tiến trình còn 75% tài nguyên tự do**. Direct buffers, thread stacks, Metaspace, native allocations, code cache và container memory limit không nhất thiết được phản ánh đầy đủ trong heap.
+The heap `used/max` ratio in the example is 25%, yet that **does not guarantee the process has 75% free resources**. Direct buffers, thread stacks, Metaspace, native allocations, code cache, and container memory limits are not necessarily reflected in heap metrics.
 
-Giá trị heap `used` dao động theo chu kỳ GC. Khi điều tra memory leak, xem **heap sau GC qua nhiều chu kỳ**, promotion rate, GC time, allocation pressure và tình trạng classloader sau WAR redeploy.
+Heap `used` fluctuates with GC cycles. When investigating memory leaks, watch **post-GC heap across multiple cycles**, promotion rate, GC time, allocation pressure, and classloader status after WAR redeployments.
 
-## 10. GC metrics: số lần và thời gian dọn bộ nhớ
+## 10. GC metrics: collection count and time
 
-MBeans `java.lang:type=GarbageCollector,name=*` thường công bố:
+`java.lang:type=GarbageCollector,name=*` MBeans usually publish:
 
-- `CollectionCount`: số lần collection mà collector đã thống kê.
-- `CollectionTime`: thời gian collection tích lũy, thường tính bằng **mili giây** theo Java API.
+- `CollectionCount`: number of collections recorded by the collector.
+- `CollectionTime`: cumulative collection time, usually in **milliseconds** per the Java API.
 
-Ví dụ:
+Example:
 
 ```text
 java.lang:type=GarbageCollector,name=G1 Young Generation
@@ -237,74 +237,74 @@ CollectionCount = 1520
 CollectionTime  = 23500
 ```
 
-Để theo dõi, nên tính **chênh lệch** theo thời gian:
+To monitor, compute **deltas** over time:
 
 ```text
 GC collections/sec = delta(CollectionCount) / delta(seconds)
 GC time/sec        = delta(CollectionTime in seconds) / delta(seconds)
 ```
 
-Với GC hiện đại có concurrent phases, `CollectionTime` không phải lúc nào cũng tương đương stop-the-world pause time. Phân tích p95/p99 GC pause cần **GC logging/JFR** hoặc một nguồn telemetry chuyên biệt.
+With modern GCs that have concurrent phases, `CollectionTime` does not always equal stop-the-world pause time. Analyzing p95/p99 GC pauses requires **GC logging/JFR** or a dedicated telemetry source.
 
-## 11. JVM Threading và ClassLoading
+## 11. JVM Threading and ClassLoading
 
-JVM Threading MBean (`java.lang:type=Threading`) thường có:
+The JVM Threading MBean (`java.lang:type=Threading`) typically has:
 
-- `ThreadCount`: live thread count trên JVM.
-- `PeakThreadCount`: đỉnh live threads.
+- `ThreadCount`: live thread count in the JVM.
+- `PeakThreadCount`: peak live threads.
 - `DaemonThreadCount`: daemon threads.
-- Thread info/dump operations theo quyền được cấp.
+- Thread info/dump operations depending on granted permissions.
 
-JVM ClassLoading MBean (`java.lang:type=ClassLoading`) thường có:
+The JVM ClassLoading MBean (`java.lang:type=ClassLoading`) typically has:
 
 - `LoadedClassCount`.
 - `TotalLoadedClassCount`.
 - `UnloadedClassCount`.
 
-Chỉ số này hữu ích khi Servlet container chạy nhiều Context, Listener, Executor và Webapp ClassLoader. Nếu sau nhiều lần redeploy, thread count và Metaspace tăng liên tục, cần điều tra khả năng **classloader/thread leak**.
+These metrics are useful when the servlet container runs multiple Contexts, Listeners, Executors, and Webapp ClassLoaders. If thread count and Metaspace keep climbing after multiple redeployments, investigate potential **classloader/thread leaks**.
 
-Một chỉ số `LoadedClassCount` tăng trong giai đoạn warm-up **không chứng minh leak**. Cần đối chiếu lifecycle Context, GC, thread dump và heap/class histogram khi có quyền truy cập.
+An increase in `LoadedClassCount` during warm-up **does not prove a leak**. Correlate with Context lifecycle, GC, thread dumps, and heap/class histograms when access is authorized.
 
-## 12. JDBC pool và Executor MBeans
+## 12. JDBC pool and Executor MBeans
 
-Tomcat có thể dùng pool của **Tomcat JDBC Pool**, **Tomcat DBCP 2** hoặc pool thuộc framework như **HikariCP**. MBean ObjectName, thuộc tính và cách bật metrics **không giống nhau**.
+Tomcat may use **Tomcat JDBC Pool**, **Tomcat DBCP 2**, or a framework pool like **HikariCP**. MBean ObjectNames, attributes, and how metrics are enabled **are not the same**.
 
-Những dữ liệu cần thu nếu implementation cung cấp:
+Data to collect if the implementation provides it:
 
-- Active connections đang được borrow.
-- Idle connections có thể tái sử dụng.
-- Pending/waiting requests chờ pool.
+- Active connections currently borrowed.
+- Idle connections available for reuse.
+- Pending/waiting requests waiting on the pool.
 - Pool maximum/current size.
 - Connection creation/validation failures.
-- Borrow timeout hoặc acquisition latency.
-- Số connection bị nghi leak/abandoned nếu có cơ chế tương ứng.
+- Borrow timeouts or acquisition latency.
+- Number of suspected leaked/abandoned connections if supported.
 
-Với Tomcat JDBC Pool, một số tính năng JMX có thể được bật bằng cấu hình như `jmxEnabled` theo implementation. Với HikariCP, JMX/metrics cần được kích hoạt theo cơ chế của Hikari/framework. Đừng viết rule exporter theo tên DBCP rồi gắn cho Hikari và cho rằng thiếu metric nghĩa là pool không hoạt động.
+With Tomcat JDBC Pool, some JMX features can be enabled via configuration like `jmxEnabled` depending on the implementation. With HikariCP, JMX/metrics must be enabled via Hikari/framework mechanisms. Do not write exporter rules for DBCP names, apply them to Hikari, and assume missing metrics mean the pool is inactive.
 
-Nếu đang dùng shared Executor, cần thu metrics của Executor thay vì chỉ gắn mọi alert lên ThreadPool MBean của một Connector.
+If using a shared Executor, collect metrics from the Executor instead of attaching every alert solely to a single Connector's ThreadPool MBean.
 
-## 13. Đọc trực tiếp MBean bằng JConsole
+## 13. Reading MBeans directly with JConsole
 
-**JConsole** là công cụ JDK có thể xem local/remote JMX khi quyền truy cập cho phép.
+**JConsole** is a JDK tool for viewing local/remote JMX when access is permitted.
 
-Bài lab quan sát local:
+Local observation lab:
 
-1. Dựng Tomcat staging và deploy một WAR nhỏ có health endpoint.
-2. Chạy `jconsole` từ máy có JDK/GUI và quyền attach tới JVM.
-3. Chọn **đúng Tomcat Java process**.
-4. Mở tab **MBeans**.
-5. Duyệt `java.lang → Memory` và `GarbageCollector`.
-6. Duyệt domain `Catalina` để tìm `ThreadPool`, `GlobalRequestProcessor`, `Manager`.
-7. Ghi lại ObjectName, attribute type và đơn vị hiển thị.
-8. Gửi vài request HTTP hợp lệ tới Tomcat staging.
-9. Kiểm tra `requestCount` và `currentThreadsBusy` thay đổi phù hợp.
-10. Đóng JConsole, không để remote management port mở ngoài nhu cầu.
+1. Start staging Tomcat and deploy a small WAR with a health endpoint.
+2. Run `jconsole` from a machine with JDK/GUI and permission to attach to the JVM.
+3. Select the **right Tomcat Java process**.
+4. Open the **MBeans** tab.
+5. Browse `java.lang → Memory` and `GarbageCollector`.
+6. Browse the `Catalina` domain to find `ThreadPool`, `GlobalRequestProcessor`, `Manager`.
+7. Record the ObjectNames, attribute types, and displayed units.
+8. Send a few valid HTTP requests to staging Tomcat.
+9. Verify `requestCount` and `currentThreadsBusy` change as expected.
+10. Close JConsole; do not leave remote management ports open unnecessarily.
 
-JConsole thích hợp **debug tương tác**; nó không lưu time series dài hạn hoặc thay thế hệ thống cảnh báo tự động.
+JConsole is suited for **interactive debugging**; it does not store long-term time series or replace automated alerting systems.
 
-## 14. Đọc MBean từ Java trong cùng JVM
+## 14. Reading MBeans from Java in the same JVM
 
-Có thể dùng Java Management API để kiểm tra MBean đã được Tomcat đăng ký trong **chính JVM**:
+You can use the Java Management API to inspect MBeans registered by Tomcat inside the **same JVM**:
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -327,32 +327,32 @@ public final class TomcatMBeanInspector {
 }
 ```
 
-Code này phải chạy trong cùng JVM có MBeans Tomcat để nhìn thấy chúng. Nếu chạy ứng dụng Java riêng trên laptop, `getPlatformMBeanServer()` chỉ trỏ tới platform MBeanServer của **JVM laptop**, không tự kết nối tới Tomcat từ xa.
+This code must run inside the same JVM containing Tomcat's MBeans in order to see them. If run as a standalone Java app on a laptop, `getPlatformMBeanServer()` only points to the **laptop JVM's** platform MBeanServer and does not automatically connect to a remote Tomcat.
 
-Trong production:
+In production:
 
-- Không mở Servlet cho phép user nhập tùy ý `ObjectName` hoặc gọi JMX operation.
-- Không query mọi MBean mỗi lần có HTTP request.
-- Xử lý `InstanceNotFoundException`/`AttributeNotFoundException` nếu MBean biến mất khi redeploy.
-- Không in secret-bearing attributes, JDBC URL chứa credential hoặc dữ liệu người dùng.
-- Định kỳ đọc những attribute cần thiết; giới hạn overhead.
+- Do not expose a Servlet allowing users to enter arbitrary `ObjectName` values or invoke JMX operations.
+- Do not query every MBean on every HTTP request.
+- Handle `InstanceNotFoundException`/`AttributeNotFoundException` if MBeans disappear during redeployment.
+- Do not print secret-bearing attributes, JDBC URLs containing credentials, or user data.
+- Periodically read only necessary attributes; keep overhead bounded.
 
-## 15. Gauge khác counter như thế nào?
+## 15. How do gauges differ from counters?
 
-| Metric | Phân loại thường gặp | Cách hiển thị |
+| Metric | Common classification | How to display |
 |---|---|---|
-| `currentThreadsBusy` | Gauge | Giá trị hiện tại, có thể lên/xuống |
-| `currentThreadCount` | Gauge | Giá trị tại lúc scrape |
-| `activeSessions` | Gauge | Số session hiện hành |
-| `HeapMemoryUsage.used` | Gauge | Byte tại lúc scrape |
-| `requestCount` | Counter | Tính tăng trưởng/rate |
-| `errorCount` | Counter | Tính số lỗi tăng thêm/rate |
-| `bytesSent` | Counter | Byte/s qua delta |
-| `CollectionCount` | Counter | Events/s qua delta |
-| `CollectionTime` | Counter | Thời gian GC tăng thêm |
-| `maxTime` | Đỉnh/maximum theo lifecycle | Không phải latency percentile |
+| `currentThreadsBusy` | Gauge | Current value, can go up/down |
+| `currentThreadCount` | Gauge | Value at scrape time |
+| `activeSessions` | Gauge | Current number of active sessions |
+| `HeapMemoryUsage.used` | Gauge | Bytes at scrape time |
+| `requestCount` | Counter | Compute growth/rate |
+| `errorCount` | Counter | Compute additional error growth/rate |
+| `bytesSent` | Counter | Bytes/s via delta |
+| `CollectionCount` | Counter | Events/s via delta |
+| `CollectionTime` | Counter | Additional GC time |
+| `maxTime` | Peak/maximum over lifecycle | Not a latency percentile |
 
-Ví dụ `requestCount`:
+Example `requestCount`:
 
 ```text
 10:00:00  requestCount = 10000
@@ -362,68 +362,68 @@ delta = 900 requests
 rate = 900 / 30 = 30 requests/second
 ```
 
-Khi JVM/Connector restart, counter có thể trở về 0. **Không tính raw delta âm** và coi đó là traffic âm; hệ monitoring cần xử lý counter reset (ví dụ `rate()`/`increase()` trong Prometheus khi mapping counter đúng).
+When the JVM/Connector restarts, counters can reset to 0. **Do not compute raw negative deltas** and interpret them as negative traffic; the monitoring system must handle counter resets (such as `rate()`/`increase()` in Prometheus when mapped properly as counters).
 
-## 16. Tính average processing time, không nhầm p99
+## 16. Calculating average processing time, without confusing it with p99
 
-Từ GlobalRequestProcessor có thể ước lượng mức xử lý trung bình theo cửa sổ:
+From `GlobalRequestProcessor`, you can estimate average processing time over a window:
 
 ```text
 average_processing_time =
     increase(processingTime) / increase(requestCount)
 ```
 
-Nếu `processingTime` dùng **mili giây** trong implementation đang chạy, kết quả là ms/request. Cần xác minh đơn vị qua MBean/phiên bản rồi đổi sang giây khi cần.
+If `processingTime` uses **milliseconds** in the running implementation, the result is ms/request. Verify the unit via the MBean/version and convert to seconds when needed.
 
-**Average không phải p95/p99.** Một nhóm request 5 giây có thể bị che bởi nhiều request 5 ms. JMX GlobalRequestProcessor không tự cho histogram latency theo từng path. Hãy kết hợp Servlet/filter/framework metrics, ingress/NGINX response time, distributed tracing hoặc application timer/histogram.
+**Average is not p95/p99.** A group of 5-second requests can be masked by many 5 ms requests. JMX `GlobalRequestProcessor` does not automatically provide per-path latency histograms. Combine with Servlet/filter/framework metrics, ingress/NGINX response time, distributed tracing, or application timers/histograms.
 
-Cần tách latency trước Tomcat (proxy queue), tại Tomcat (thread waiting/processing), trong DB, gọi downstream và gửi response tới client. Một giá trị container tổng hợp không giải thích tất cả.
+Separate latency before Tomcat (proxy queue), inside Tomcat (thread waiting/processing), in the DB, during downstream calls, and sending responses to clients. A single aggregate container value cannot explain everything.
 
-## 17. JMX local và remote JMX RMI
+## 17. Local JMX and remote JMX RMI
 
-Có hai cách truy cập:
+There are two ways to access JMX:
 
-**Local:** công cụ cùng host hoặc cùng JVM truy cập management interfaces nếu JDK/OS policy cho phép. Không cần mở cổng quản trị trên Internet.
+**Local:** tools on the same host or inside the same JVM access management interfaces if JDK/OS policy allows. No need to open management ports to the Internet.
 
-**Remote JMX RMI:** JVM có thể mở RMI registry port và RMI server port. Client kết nối registry, sau đó dùng endpoint RMI do registry trả về. Nếu `java.rmi.server.hostname` hoặc RMI server port không reachable qua firewall/NAT, có thể thấy **registry kết nối được nhưng client vẫn timeout**.
+**Remote JMX RMI:** the JVM can open an RMI registry port and an RMI server port. The client connects to the registry, then uses the RMI endpoint returned by the registry. If `java.rmi.server.hostname` or the RMI server port is unreachable through firewalls/NAT, you may observe **the registry connects yet the client still times out**.
 
-Các thuộc tính JDK phổ biến:
+Common JDK properties:
 
-| JVM property | Ý nghĩa |
+| JVM property | Meaning |
 |---|---|
-| `com.sun.management.jmxremote.port` | Cổng management registry |
-| `com.sun.management.jmxremote.rmi.port` | Cổng RMI server được cố định |
-| `java.rmi.server.hostname` | Host/IP mà RMI client phải truy cập |
-| `com.sun.management.jmxremote.authenticate` | Bật/tắt xác thực |
-| `com.sun.management.jmxremote.ssl` | Bảo vệ TLS theo JDK management agent |
-| `com.sun.management.jmxremote.password.file` | Credential file nếu dùng built-in auth |
-| `com.sun.management.jmxremote.access.file` | Quy tắc quyền đọc/ghi nếu dùng built-in auth |
+| `com.sun.management.jmxremote.port` | Management registry port |
+| `com.sun.management.jmxremote.rmi.port` | Fixed RMI server port |
+| `java.rmi.server.hostname` | Host/IP that RMI clients must connect to |
+| `com.sun.management.jmxremote.authenticate` | Enable/disable authentication |
+| `com.sun.management.jmxremote.ssl` | TLS protection via the JDK management agent |
+| `com.sun.management.jmxremote.password.file` | Credential file when using built-in auth |
+| `com.sun.management.jmxremote.access.file` | Read/write permission rules when using built-in auth |
 
-Remote JMX có thể lộ MBeans nhạy cảm và cho phép operations thay đổi runtime. **Không bật remote JMX không xác thực và không mã hóa trên interface public**.
+Remote JMX can expose sensitive MBeans and permit runtime-altering operations. **Do not enable unauthenticated and unencrypted remote JMX on a public interface**.
 
-## 18. JMX RMI: hạn chế an toàn theo từng môi trường
+## 18. JMX RMI: security restrictions by environment
 
-Cách an toàn nhất khi mục tiêu chỉ là metrics thường là **Java agent/exporter chạy trong cùng JVM**, không mở RMI. Nếu cần remote JMX vì tooling đặc thù:
+The safest approach when the goal is solely metrics is usually an **in-JVM Java agent/exporter**, without opening RMI. If remote JMX is needed for specialized tooling:
 
-1. Đặt JMX chỉ trong network quản trị hoặc qua bastion.
-2. Cố định registry port, RMI server port và hostname phù hợp.
-3. Bật authentication và phân quyền read-only cho monitoring.
-4. Bật TLS/kênh bảo mật có xác minh danh tính theo policy.
-5. Giới hạn source IP bằng firewall/NetworkPolicy.
-6. Bảo vệ file password/access theo yêu cầu JDK.
-7. Không đặt password trong URL, CLI args, Git hoặc log.
-8. Kiểm tra thực tế từ vị trí client vì NAT/container có thể làm RMI hostname sai.
-9. Thu hồi quyền và tắt listener khi không cần.
-10. Giám sát access attempts bất thường.
+1. Place JMX only on a management network or behind a bastion.
+2. Pin the registry port, RMI server port, and appropriate hostname.
+3. Enable authentication and grant read-only access for monitoring.
+4. Enable TLS/secure channel with identity verification per policy.
+5. Restrict source IPs via firewall/NetworkPolicy.
+6. Protect password/access files per JDK requirements.
+7. Do not place passwords in URLs, CLI args, Git, or logs.
+8. Test from the actual client location because NAT/containers can break RMI hostnames.
+9. Revoke permissions and disable the listener when no longer needed.
+10. Monitor anomalous access attempts.
 
-**JMX access không phải quyền đọc vô hại.** Phân quyền phải hạn chế thao tác gọi operations chứ không chỉ bảo vệ socket.
+**JMX access is not harmless read-only privilege.** Authorization must restrict invoking operations, not merely guard the socket.
 
-## 19. Ví dụ JMX RMI chỉ dành cho lab cá nhân
+## 19. JMX RMI example for personal labs only
 
-Sau đây là một cấu hình **không an toàn nếu mở rộng mạng**, chỉ dùng trên máy lab cô lập; vô hiệu xác thực/TLS để đơn giản việc quan sát. Không sử dụng trên staging chung hay production:
+Below is a configuration that is **unsafe on broader networks**, intended only for an isolated lab machine; it disables authentication/TLS to simplify observation. Do not use it on shared staging or production:
 
 ```bash
-# Ví dụ setenv.sh trong lab cô lập, không dùng ở production.
+# Example setenv.sh in an isolated lab; do not use in production.
 CATALINA_OPTS="$CATALINA_OPTS \
   -Dcom.sun.management.jmxremote \
   -Dcom.sun.management.jmxremote.port=9010 \
@@ -435,15 +435,15 @@ CATALINA_OPTS="$CATALINA_OPTS \
 export CATALINA_OPTS
 ```
 
-Ví dụ đặt registry cổng `9010` và RMI server cổng `9011`, đồng thời cấu hình loopback. Hành vi bind address và khả năng truy cập có thể phụ thuộc JDK; cần xác minh listener thực tế và không publish các cổng đó.
+The example sets registry port `9010` and RMI server port `9011`, while configuring loopback. Bind address behavior and reachability can depend on the JDK; verify actual listeners and never publish those ports.
 
-Một JMX service URL tiêu biểu:
+A typical JMX service URL:
 
 ```text
 service:jmx:rmi:///jndi/rmi://127.0.0.1:9010/jmxrmi
 ```
 
-Nếu được cấp quyền dùng SSH tunnel tới máy lab, đôi khi cần forward **cả hai port**:
+If authorized to use an SSH tunnel to the lab machine, you sometimes need to forward **both ports**:
 
 ```bash
 ssh -L 9010:127.0.0.1:9010 \
@@ -451,11 +451,11 @@ ssh -L 9010:127.0.0.1:9010 \
     ops@tomcat-lab.internal
 ```
 
-Sau lab, xóa cấu hình tắt auth/TLS. Production cần chính sách riêng với xác thực, TLS, truststore và quyền truy cập phù hợp. Không chữa lỗi JMX remote bằng cách mở firewall ra mọi nguồn.
+After the lab, remove the flags disabling auth/TLS. Production requires a dedicated policy with authentication, TLS, truststores, and proper access control. Do not fix remote JMX connection failures by opening firewalls to any source.
 
-## 20. Java agent JMX Exporter: mô hình thu thập dễ vận hành
+## 20. JMX Exporter Java agent: an operationally friendly collection model
 
-**Prometheus JMX Exporter Java agent** có thể đọc MBeans từ trong cùng Tomcat JVM và xuất số liệu dưới dạng endpoint HTTP `/metrics`. Nhờ vậy không cần bật remote RMI connector chỉ để thu metrics.
+The **Prometheus JMX Exporter Java agent** can read MBeans from inside the same Tomcat JVM and expose metrics as an HTTP `/metrics` endpoint. This avoids enabling the remote RMI connector solely to collect metrics.
 
 ```mermaid
 flowchart LR
@@ -465,7 +465,7 @@ flowchart LR
     P --> G[Dashboard / Alert]
 ```
 
-Ví dụ `setenv.sh` **chỉ dành cho môi trường mà exporter JAR và YAML đã được cài đặt đúng**:
+Example `setenv.sh` **only for environments where the exporter JAR and YAML are properly installed**:
 
 ```bash
 # Appends Java agent options to Tomcat JVM startup configuration.
@@ -473,13 +473,13 @@ CATALINA_OPTS="$CATALINA_OPTS -javaagent:/opt/tomcat/agents/jmx_prometheus_javaa
 export CATALINA_OPTS
 ```
 
-Cú pháp agent argument, cách bind hostname và YAML schema **cần xác minh theo phiên bản JMX Exporter được pin**. Không dùng tên JAR/path này như thể file đã có sẵn. Nếu service chạy bằng Windows `setenv.bat`, cần dùng cú pháp tương ứng của Windows thay vì copy shell script Linux.
+Agent argument syntax, hostname binding, and YAML schema **must be verified against the pinned JMX Exporter version**. Do not treat this JAR name/path as if the file already exists. If the service runs via Windows `setenv.bat`, use the corresponding Windows syntax instead of copying Linux shell scripts.
 
-Cổng `9404` trong ví dụ là **HTTP không tự có TLS/auth**; chỉ bind loopback và cho local collector truy cập, hoặc bảo vệ bằng sidecar/TLS proxy/network policy nếu cần thu từ xa.
+Port `9404` in the example is **plain HTTP without built-in TLS/auth**; bind only to loopback and let a local collector access it, or protect it with a sidecar/TLS proxy/network policy if remote scraping is required.
 
-## 21. Chọn lọc MBeans trong cấu hình exporter
+## 21. Filtering MBeans in the exporter configuration
 
-Một ví dụ YAML **minh họa phạm vi MBean cần thu**, chưa phải rules chuyển tên metric hoàn chỉnh cho mọi Tomcat/JMX Exporter version:
+An illustrative YAML **showing the scope of MBeans to collect**, not complete metric-renaming rules for every Tomcat/JMX Exporter version:
 
 ```yaml
 startDelaySeconds: 5
@@ -495,43 +495,43 @@ includeObjectNames:
   - "java.lang:type=GarbageCollector,*"
 ```
 
-Một số phiên bản exporter dùng tên property cũ hoặc quy tắc filter khác; xem schema đúng phiên bản. Tùy cách mapping, cần thêm `rules` để chuyển attribute sang tên metrics ổn định, labels và units mong muốn.
+Some exporter versions use older property names or different filter rules; check the schema for your exact version. Depending on mapping needs, add `rules` to translate attributes into stable metric names, labels, and desired units.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Chỉ xuất những MBean/attribute cần thiết.
-- Tên metric thể hiện đơn vị, ví dụ `_bytes`, `_seconds` hoặc `_total` khi đúng.
-- Phân biệt gauge/counter trong exporter mapping.
-- Dùng labels `instance`, `connector`, `context` có số giá trị kiểm soát.
-- Không xuất user ID, session ID, query string hoặc SQL thành label.
-- Kiểm tra exporter **thực sự match MBean đang tồn tại**, không chỉ parse YAML thành công.
-- Xem xét overhead khi số MBean/Context tăng sau parallel deployment.
+- Export only needed MBeans/attributes.
+- Include units in metric names, e.g., `_bytes`, `_seconds`, or `_total` when appropriate.
+- Distinguish gauges and counters in exporter mappings.
+- Use labels `instance`, `connector`, `context` with controlled value sets.
+- Do not export user IDs, session IDs, query strings, or SQL as labels.
+- Verify the exporter **actually matches existing MBeans**, not just that YAML parses cleanly.
+- Consider overhead when the number of MBeans/Contexts grows after parallel deployments.
 
-## 22. Kiểm tra exporter trên loopback
+## 22. Verifying the exporter on loopback
 
-Sau khi cài agent và khởi động Tomcat staging:
+After installing the agent and starting staging Tomcat:
 
 ```bash
 curl --fail --silent --show-error \
   http://127.0.0.1:9404/metrics
 ```
 
-Cần xác minh:
+Verify:
 
-1. Endpoint trả dữ liệu định dạng metrics, không chỉ mã HTTP 200.
-2. Có JVM metrics như memory hoặc threads.
-3. Có Catalina metrics cho **Connector đang chạy**.
-4. Các giá trị thực sự thay đổi khi gửi request hợp lệ.
-5. Không có exporter mapping errors trong startup log.
-6. Số sample và kích thước response không bất thường.
-7. Metric names/labels/units phù hợp policy của monitoring backend.
-8. Endpoint không thể truy cập từ nơi ngoài trust boundary.
+1. The endpoint returns metrics-formatted data, not just an HTTP 200 code.
+2. JVM metrics such as memory or threads are present.
+3. Catalina metrics for the **running Connector** are present.
+4. Values actually change when valid requests are sent.
+5. No exporter mapping errors appear in startup logs.
+6. Sample count and response size are not abnormal.
+7. Metric names/labels/units match the monitoring backend policy.
+8. The endpoint cannot be reached from outside the trust boundary.
 
-Nếu `/metrics` có dữ liệu JVM nhưng không có ThreadPool, nguyên nhân có thể là regex/rule không khớp, domain không phải `Catalina` hoặc exporter chưa lấy đúng instance. Hãy query wildcard MBean trước, không tự đoán “Tomcat không hỗ trợ JMX”.
+If `/metrics` has JVM data but no ThreadPool, the cause may be non-matching regex/rules, a domain other than `Catalina`, or querying the wrong instance. Query wildcard MBeans first; do not guess “Tomcat does not support JMX”.
 
-## 23. Prometheus scrape cho collector cùng host
+## 23. Prometheus scrape for a co-located collector
 
-Ví dụ **chỉ đúng nếu Prometheus/collector chạy trong cùng network namespace** với exporter đang bind loopback:
+Example **valid only if Prometheus/the collector runs in the same network namespace** as the loopback-bound exporter:
 
 ```yaml
 scrape_configs:
@@ -546,39 +546,39 @@ scrape_configs:
           environment: "staging"
 ```
 
-Nếu collector ở **một máy/container khác**, `127.0.0.1` chỉ là loopback của collector, không phải của Tomcat. Khi đó cần một local agent/sidecar thực hiện thu và chuyển tiếp, hoặc một endpoint exporter được bảo vệ đúng network policy/TLS/auth proxy.
+If the collector is on **another machine/container**, `127.0.0.1` is only the collector's loopback, not Tomcat's. In that case, use a local agent/sidecar to collect and forward, or an exporter endpoint protected by proper network policy/TLS/auth proxy.
 
-Không scrape qua một hostname load balancer ngẫu nhiên trỏ tới nhiều Tomcat instances. Mỗi lần có thể đến **một JVM khác**, khiến counter reset giả hoặc gauge biến thiên không phải do tải thực.
+Do not scrape through a load balancer hostname that randomly routes across multiple Tomcat instances. Each scrape could hit **a different JVM**, causing fake counter resets or gauge swings unrelated to actual load.
 
-Thu **mỗi JVM/node** như một target, sau đó aggregate và gắn labels ở monitoring backend.
+Scrape **each JVM/node** as a distinct target, then aggregate and apply labels in the monitoring backend.
 
-## 24. Labels và cardinality: nhiều Context chưa phải vấn đề lớn nhất
+## 24. Labels and cardinality: many Contexts may not be the biggest problem
 
-Labels hữu ích:
+Useful labels:
 
-| Label | Ví dụ | Ý nghĩa |
+| Label | Example | Meaning |
 |---|---|---|
-| `environment` | `production` | Phân tách môi trường |
-| `cluster` | `orders-apac` | Gom các node cùng cluster |
-| `instance` | Node/pod identity | Phân biệt JVM |
-| `connector` | `http-nio-8080` | Phân biệt HTTP/HTTPS listeners |
+| `environment` | `production` | Separate environments |
+| `cluster` | `orders-apac` | Group nodes in the same cluster |
+| `instance` | Node/pod identity | Distinguish JVMs |
+| `connector` | `http-nio-8080` | Distinguish HTTP/HTTPS listeners |
 | `context` | `/orders` | Session/Context-level metrics |
-| `version` | Build ID nếu cần | Quan sát parallel deployment |
+| `version` | Build ID if needed | Observe parallel deployments |
 | `pool` | `jdbc/Orders` | Connection pool |
 
-Labels cần tránh:
+Labels to avoid:
 
 - `JSESSIONID`, user ID/email, access token.
-- Full request URL có ID hoặc query.
-- Tên file upload tùy người dùng.
-- Raw SQL, stack trace, client IP per request.
-- Arbitrary JMX ObjectName với giá trị động không kiểm soát.
+- Full request URLs containing IDs or query strings.
+- Arbitrary user-uploaded filenames.
+- Raw SQL, stack traces, per-request client IPs.
+- Arbitrary JMX ObjectNames with unbounded dynamic values.
 
-Một exporter xuất quá nhiều MBeans hoặc gắn label động có thể tạo hàng triệu time series khi số Context/requests tăng, làm Prometheus chậm hoặc tốn storage. **Filter và kiểm soát labels là một biện pháp vận hành, đồng thời bảo vệ dữ liệu.**
+An exporter exposing too many MBeans or attaching dynamic labels can create millions of time series as Contexts/requests grow, slowing down Prometheus or consuming storage. **Filtering and controlling labels is both an operational safeguard and data protection.**
 
-## 25. Counter reset và cách suy luận qua time series
+## 25. Counter resets and reasoning over time series
 
-Một sample `requestCount=120000` không phải “120000 req/s”. Ví dụ:
+A sample `requestCount=120000` is not “120000 req/s”. Example:
 
 ```text
 T0: 10:00:00, requestCount = 10000
@@ -588,251 +588,250 @@ delta = 900 requests
 rate  = 900 / 30 = 30 req/s
 ```
 
-Khi JVM restart, `requestCount` có thể về 0. Trong Prometheus, nếu exporter mapping đúng thành **counter**, các hàm như `rate()`/`increase()` xử lý reset theo time series. Không dùng hiệu số raw tạo ra số âm rồi diễn giải thành traffic giảm.
+When the JVM restarts, `requestCount` can reset to 0. In Prometheus, if the exporter maps it properly as a **counter**, functions like `rate()`/`increase()` handle resets across the time series. Do not compute raw differences that produce negative numbers and interpret them as negative traffic.
 
-Một số MBean/counter còn reset khi **Context** bị reload hoặc khi Connector được re-register, không chỉ khi JVM restart. Nếu Tomcat đang parallel deploy nhiều WAR versions, hãy giữ dimension riêng phù hợp và quan sát lifecycle của từng Manager MBean.
+Some MBeans/counters also reset when a **Context** reloads or when a Connector is re-registered, not only on JVM restarts. If Tomcat parallel-deploys multiple WAR versions, keep appropriate separate dimensions and observe the lifecycle of each Manager MBean.
 
-## 26. Dashboard nên trả lời bốn câu hỏi
+## 26. Dashboards should answer four questions
 
-**Traffic:** requests/s, bytes/s, error growth theo Connector/node là bao nhiêu?
+**Traffic:** what are requests/s, bytes/s, and error growth per Connector/node?
 
-**Saturation:** `currentThreadsBusy` gần mức tối đa không? Shared Executor có đầy không? JDBC pool có waiters không?
+**Saturation:** is `currentThreadsBusy` near its maximum? Is the shared Executor full? Does the JDBC pool have waiters?
 
-**Latency:** average processing time từ JMX có tăng không? p95/p99 từ app/proxy tăng cùng thời điểm không?
+**Latency:** is average processing time from JMX rising? Are p95/p99 from the app/proxy rising at the same time?
 
-**Availability/errors:** Tomcat instance còn scrape được không? Session Manager có thay đổi đột ngột? DB connection acquisition timeout, proxy 502/503/504 hoặc JVM OOMKill có xảy ra không?
+**Availability/errors:** is the Tomcat instance still scrapable? Is the Session Manager changing abruptly? Are DB connection acquisition timeouts, proxy 502/503/504, or JVM OOMKills occurring?
 
-Một dashboard thực tế nên kết hợp:
+A practical dashboard should combine:
 
-1. Tomcat request/error/bytes rates theo instance.
-2. ThreadPool/Executor busy và queue nếu có.
+1. Tomcat request/error/bytes rates per instance.
+2. ThreadPool/Executor busy and queue if available.
 3. Heap/non-heap, GC time/event rates, JVM ThreadCount.
-4. JDBC pool active/idle/pending và borrow latency.
-5. Active HttpSessions theo Context/version.
-6. 5xx, p95/p99 và backend connection errors tại proxy.
-7. DB active sessions/lock wait/query latency.
-8. Restart/deployment version và scrape health.
+4. JDBC pool active/idle/pending and borrow latency.
+5. Active HttpSessions per Context/version.
+6. 5xx, p95/p99, and backend connection errors at the proxy.
+7. DB active sessions/lock waits/query latency.
+8. Restarts/deployment versions and scrape health.
 
-Chỉ quan sát heap mà không đo request/DB/Connector thường không đủ để chẩn đoán production.
+Watching only heap without measuring requests/DB/Connector is rarely enough for production diagnosis.
 
-## 27. Alert: tránh cảnh báo từ một tín hiệu đơn lẻ
+## 27. Alerting: avoid alerting from a single signal
 
-| Tình huống | Điều kiện minh họa | Cần đối chiếu |
+| Scenario | Illustrative condition | Must correlate with |
 |---|---|---|
-| Exporter down | Scrape fail nhiều chu kỳ | Tomcat down hay exporter/network lỗi? |
-| Thread saturation | Busy ratio trên 85% trong 5 phút | Đúng Executor? Latency/queue? |
-| JDBC pool exhausted | Active=max + waiters tăng | DB lock/SQL latency/leak |
-| Error growth | `rate(errorCount)` tăng bất thường | HTTP status logs và app errors |
-| Traffic collapse | Tomcat request rate giảm, LB vẫn nhận traffic | Proxy route, node down, drop/queue |
-| GC pressure | GC overhead tăng, heap sau GC cao | Memory leak hay burst/load? |
-| Session anomaly | ActiveSessions giảm mạnh hoặc tăng bất thường | Redeploy, timeout, login load |
-| Restart anomaly | Uptime reset ngoài maintenance window | Crash, OOM, config update |
-| Missing MBean | ThreadPool/Manager metric biến mất | Context/Connector changed? |
+| Exporter down | Scrape fails for multiple cycles | Is Tomcat down or exporter/network broken? |
+| Thread saturation | Busy ratio above 85% for 5 minutes | Right Executor? Latency/queue? |
+| JDBC pool exhausted | Active=max + rising waiters | DB locks/SQL latency/leaks |
+| Error growth | `rate(errorCount)` rises abnormally | HTTP status logs and app errors |
+| Traffic collapse | Tomcat request rate drops while LB still receives traffic | Proxy routing, node down, drops/queues |
+| GC pressure | GC overhead increases, post-GC heap remains high | Memory leak or burst/load? |
+| Session anomaly | ActiveSessions drops sharply or spikes abnormally | Redeploy, timeouts, login load |
+| Restart anomaly | Uptime resets outside maintenance window | Crash, OOM, config update |
+| Missing MBean | ThreadPool/Manager metric disappears | Did Context/Connector change? |
 
-**85% trong 5 phút** là ví dụ, không phải giá trị chuẩn của Tomcat. Alert phải dựa trên SLO, baseline và nhiều tín hiệu. Với shared Executor, mẫu số `maxThreads` của Connector có thể không phản ánh đúng capacity.
+**85% for 5 minutes** is an example, not a standard Tomcat threshold. Alerts must be grounded in SLOs, baselines, and multiple signals. With a shared Executor, the Connector's `maxThreads` denominator may not reflect actual capacity.
 
-Sự kiện `GlobalRequestProcessor.errorCount` không nên bị gắn nhãn “HTTP 5xx” nếu chưa xác minh semantics ở version đang chạy.
+`GlobalRequestProcessor.errorCount` events should not be labeled “HTTP 5xx” without verifying their semantics on the running version.
 
-## 28. Ví dụ điều tra p99 latency tăng
+## 28. Example investigation of rising p99 latency
 
-Giả sử dashboard cho thấy:
+Suppose the dashboard shows:
 
 ```text
 Request rate      200 req/s
 Busy threads      195 / 200
-HTTP p95          2.5 s (từ proxy/app metrics)
-Heap used         ổn định
+HTTP p95          2.5 s (from proxy/app metrics)
+Heap used         stable
 JDBC active       16 / 16
-JDBC waiters      tăng
-Database lock     tăng
+JDBC waiters      rising
+Database lock     rising
 ```
 
-Giả thuyết: request threads đang chờ DB connection hoặc SQL lock, khiến Connector bận và tail latency tăng.
+Hypothesis: request threads are waiting for DB connections or SQL locks, keeping the Connector busy and raising tail latency.
 
-Nhưng trước khi sửa:
+Before making a fix:
 
-1. Kiểm tra timeline deploy và SQL migration.
-2. Xem thread dump trong cửa sổ sự cố.
-3. Đo JDBC acquire latency và transaction duration.
-4. Kiểm tra DB active queries, lock và CPU.
-5. Đối chiếu trace chậm của endpoint thật.
-6. Kiểm tra ứng dụng có giữ connection qua external API call không.
-7. Thử fix trên staging và có rollout/rollback.
+1. Check deployment and SQL migration timelines.
+2. Inspect thread dumps within the incident window.
+3. Measure JDBC acquire latency and transaction duration.
+4. Inspect DB active queries, locks, and CPU.
+5. Correlate slow traces of the real endpoint.
+6. Check whether the application holds connections across external API calls.
+7. Test the fix in staging and prepare rollout/rollback.
 
-Tăng `maxThreads` ngay có thể chỉ đẩy thêm yêu cầu tới database đang quá tải. JMX hỗ trợ **thu hẹp giả thuyết**, không thay thế điều tra hệ thống.
+Immediately increasing `maxThreads` may just push more requests onto an already overloaded database. JMX helps **narrow hypotheses**, not replace system investigation.
 
-## 29. JMX không tự cung cấp mọi SLO
+## 29. JMX alone does not provide every SLO
 
-Các nhu cầu sau thường cần nguồn dữ liệu khác:
+The following needs usually require other data sources:
 
-| Yêu cầu | Vì sao JMX container chưa đủ | Nguồn bổ sung |
+| Requirement | Why container JMX is insufficient | Additional source |
 |---|---|---|
-| p95/p99 latency theo REST route | Không có histogram per route mặc định | Servlet/framework metrics, proxy histogram |
-| Tỷ lệ HTTP 5xx chính xác | `errorCount` có semantics riêng | Access log, proxy/app metrics |
-| Business success rate | Tomcat không hiểu đơn hàng/thanh toán | Application metrics |
-| DB SQL lock reason | Pool chỉ thấy acquire/active | Database telemetry |
-| Request trace cross services | JMX là snapshot/aggregate | Distributed tracing |
-| Client real-world latency | Tomcat không đo đầy đủ DNS/TLS/client network | RUM, synthetic checks |
-| Số user đã xác thực | ActiveSessions không phản ánh hoàn toàn auth | Auth/business metrics |
+| p95/p99 latency per REST route | No per-route histogram by default | Servlet/framework metrics, proxy histograms |
+| Exact HTTP 5xx rate | `errorCount` has different semantics | Access logs, proxy/app metrics |
+| Business success rate | Tomcat does not understand orders/payments | Application metrics |
+| DB SQL lock reason | Pool only sees acquire/active | Database telemetry |
+| Cross-service request traces | JMX is snapshot/aggregate | Distributed tracing |
+| Real-world client latency | Tomcat does not fully measure DNS/TLS/client networks | RUM, synthetic checks |
+| Authenticated user count | ActiveSessions does not fully reflect auth | Auth/business metrics |
 
-Sử dụng JMX như **nền tảng quan sát container**, kết hợp với telemetry nghiệp vụ và hạ tầng.
+Use JMX as the **container observability foundation**, combined with business and infrastructure telemetry.
 
-## 30. Scrape interval, chi phí và retention
+## 30. Scrape interval, cost, and retention
 
-Một thời gian scrape khởi đầu cho nhiều workload có thể là **15–30 giây**, sau đó điều chỉnh theo SLO. Giá trị này không phải mặc định bắt buộc.
+A starting scrape interval for many workloads may be **15–30 seconds**, then tuned to SLOs. This value is not a mandatory default.
 
-Cần cân đối:
+Balance:
 
-- Số JVM/node/pod.
-- Số MBeans và attribute mỗi target.
-- Thời gian exporter truy vấn MBeanServer.
-- Số labels/time series tạo ra.
-- Scrape timeout và retry policy.
+- Number of JVMs/nodes/pods.
+- Number of MBeans and attributes per target.
+- Exporter query duration against MBeanServer.
+- Number of labels/time series produced.
+- Scrape timeout and retry policy.
 - Retention/storage cost.
-- Khả năng metrics thay đổi nhanh/chậm.
-- Tải tạo bởi MBean attributes có chi phí đọc cao.
+- How fast or slowly metrics change.
+- Load caused by expensive-to-read MBean attributes.
 
-Không invoke JMX operations nặng theo mỗi scrape. Chỉ đọc các attributes cần thiết. Trong fleet hàng nghìn node, một wildcard xuất toàn bộ MBeans có thể tạo overhead lớn. Khi sửa exporter rules, đo response size, scrape duration và số series **trước/sau thay đổi**.
+Do not invoke heavy JMX operations on every scrape. Only read necessary attributes. In a fleet of thousands of nodes, a wildcard exporting every MBean can create substantial overhead. When editing exporter rules, measure response size, scrape duration, and series count **before/after the change**.
 
-## 31. Bảo vệ JMX và endpoint metrics
+## 31. Securing JMX and metrics endpoints
 
-Rủi ro security thường đến từ hai bề mặt:
+Security risks typically come from two surfaces:
 
-**Remote JMX control plane:** có thể truy cập operations/attributes nội bộ. Cần authentication, least privilege, TLS, firewall và audit.
+**Remote JMX control plane:** can access internal operations/attributes. Needs authentication, least privilege, TLS, firewalling, and auditing.
 
-**HTTP `/metrics` của exporter:** có thể tiết lộ topology, Context names, pools, ports, runtime version hoặc số lượng session. Dù endpoint chủ yếu read-only, vẫn không nên public.
+**Exporter HTTP `/metrics`:** can reveal topology, Context names, pools, ports, runtime versions, or session counts. Even though the endpoint is mainly read-only, it should still not be public.
 
-Các biện pháp:
+Controls:
 
-1. Chỉ bind exporter loopback/trusted network.
-2. Nếu remote scrape, bảo vệ bằng network policy, TLS/auth proxy hoặc collector cùng host.
-3. Không bật unauthenticated RMI ở public address.
-4. Không đưa JDBC URL có password, `Authorization`, token, `JSESSIONID` vào metric.
-5. Quy định retention, access control và secret rotation cho monitoring infrastructure.
-6. Chỉ cấp JMX read-only nếu thực sự phải dùng remote connector.
-7. Kiểm tra log truy cập metrics và những nguồn IP bất thường.
-8. Dọn cổng/lab flags sau khi hoàn thành thử nghiệm.
+1. Bind the exporter only to loopback/trusted networks.
+2. If scraping remotely, protect with network policy, TLS/auth proxy, or a co-located collector.
+3. Do not enable unauthenticated RMI on public addresses.
+4. Do not put JDBC URLs with passwords, `Authorization`, tokens, or `JSESSIONID` into metrics.
+5. Define retention, access control, and secret rotation for monitoring infrastructure.
+6. Grant only JMX read-only permissions if a remote connector must be used.
+7. Monitor metrics access logs and anomalous source IPs.
+8. Clean up lab ports/flags once testing completes.
 
-Endpoint metric được bảo vệ đúng cũng giúp tránh khai thác thông tin vận hành khi server đang chịu tấn công.
+Properly secured metric endpoints also help prevent operational reconnaissance when a server is under attack.
 
-## 32. Bảng lỗi thường gặp
+## 32. Common troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Không có `Catalina` MBeans | Chọn sai JVM, domain khác hoặc Tomcat chưa đăng ký | PID, JConsole, domain list |
-| Không thấy `http-nio-8080` | Connector name/port khác hoặc dùng Executor chung | Query `Catalina:type=ThreadPool,*`, `Executor,*` |
-| `requestCount` đứng yên | Sai Connector/node, rules sai hoặc thực sự không có request | MBean trực tiếp và HTTP test |
-| Counter đột ngột về 0 | JVM/Connector/Context restart | Uptime và deployment events |
-| JConsole tới registry được nhưng MBeans timeout | RMI stub trỏ tới host/port khác | `rmi.port`, `server.hostname`, NAT/firewall |
-| JMX remote Unauthorized | Authentication/access config không đúng | Role, file permission, TLS trust |
-| Exporter không mở `9404` | Agent jar/config/port sai | Catalina startup log, bind address |
-| `/metrics` trả 200 nhưng thiếu Catalina | includeObjectNames/rules không match | Kiểm tra domain/ObjectName thật |
-| Metrics qua LB đổi số liên tục | Scrape node ngẫu nhiên | Scrape từng instance/pod |
-| Nhiều series vượt mức | Labels động hoặc xuất quá nhiều ObjectNames | Cardinality audit và metric filtering |
-| JDBC pool không có MBean | Pool chưa bật JMX hoặc implementation khác | Factory, classloader, metrics config |
-| Session count không khớp user login | HttpSession khác authenticated users | App authentication metrics |
-| GC bình thường nhưng p99 tăng | DB wait, proxy queue, downstream chậm | ThreadPool/JDBC/trace |
-| Alert busy ratio không chính xác | Shared Executor khác ThreadPool Connector | Effective Executor/worker model |
+| No `Catalina` MBeans | Wrong JVM selected, different domain, or Tomcat not registered | PID, JConsole, domain list |
+| `http-nio-8080` missing | Different Connector name/port or shared Executor | Query `Catalina:type=ThreadPool,*`, `Executor,*` |
+| `requestCount` stays flat | Wrong Connector/node, bad rules, or genuinely no requests | Direct MBean check and HTTP test |
+| Counter suddenly drops to 0 | JVM/Connector/Context restart | Uptime and deployment events |
+| JConsole reaches registry yet MBeans time out | RMI stub points to another host/port | `rmi.port`, `server.hostname`, NAT/firewall |
+| JMX remote Unauthorized | Wrong authentication/access config | Role, file permissions, TLS trust |
+| Exporter does not open `9404` | Wrong agent jar/config/port | Catalina startup log, bind address |
+| `/metrics` returns 200 yet lacks Catalina | `includeObjectNames`/rules do not match | Check real domain/ObjectNames |
+| Metrics through LB fluctuate constantly | Scraping random nodes | Scrape each instance/pod |
+| Excessive series count | Dynamic labels or exporting too many ObjectNames | Cardinality audit and metric filtering |
+| JDBC pool has no MBean | Pool JMX not enabled or different implementation | Factory, classloader, metrics config |
+| Session count mismatches logged-in users | HttpSession differs from authenticated users | App authentication metrics |
+| GC normal yet p99 rises | DB waits, proxy queue, slow downstream | ThreadPool/JDBC/traces |
+| Busy ratio alert inaccurate | Shared Executor differs from Connector ThreadPool | Effective Executor/worker model |
 
-Không mở cổng JMX public để sửa lỗi kết nối. Xử lý tại đúng tầng: networking, phiên bản agent, MBean registration, authorization hay dashboard query.
+Do not open public JMX ports to fix connection errors. Fix at the right layer: networking, agent version, MBean registration, authorization, or dashboard queries.
 
-## 33. Lab: đo request rate và quan sát thread/GC
+## 33. Lab: measuring request rate and observing threads/GC
 
-**Chỉ thực hiện trên Tomcat staging/lab có quyền quản trị.**
+**Only perform on a staging/lab Tomcat you are authorized to administer.**
 
-1. Chạy Tomcat với một WAR mẫu có endpoint HTTP đơn giản.
-2. Mở JConsole local, truy vấn `Catalina:type=GlobalRequestProcessor,*`.
-3. Ghi `requestCount` và `processingTime` tại T0.
-4. Gửi vài chục GET hợp lệ tới endpoint lab.
-5. Sau 30 giây, đọc lại tại T1 và tính req/s bằng delta.
-6. Xem `currentThreadsBusy`, `maxThreads` và xác định có Executor chung không.
-7. Kiểm tra `java.lang:type=Memory` và `GarbageCollector,*`.
-8. So sánh GC counters và heap usage trong lúc tải nhỏ.
-9. Khởi động lại **Tomcat lab** có kiểm soát để quan sát counter reset.
-10. Ghi nhận ObjectName thật cùng version Tomcat/JDK và cách xác định đơn vị.
+1. Run Tomcat with a sample WAR exposing a simple HTTP endpoint.
+2. Open local JConsole and query `Catalina:type=GlobalRequestProcessor,*`.
+3. Record `requestCount` and `processingTime` at T0.
+4. Send a few dozen valid GET requests to the lab endpoint.
+5. After 30 seconds, read again at T1 and compute req/s from the delta.
+6. Check `currentThreadsBusy`, `maxThreads`, and determine whether a shared Executor is used.
+7. Check `java.lang:type=Memory` and `GarbageCollector,*`.
+8. Compare GC counters and heap usage under light load.
+9. Perform a controlled restart of **lab Tomcat** to observe counter resets.
+10. Record actual ObjectNames alongside Tomcat/JDK versions and how units are determined.
 
-Kết quả cần chứng minh: gauge là giá trị thời điểm; counter phải tính rate; counter có thể reset; MBean identity có thể phụ thuộc Connector/Context.
+Expected results to demonstrate: gauges are point-in-time values; counters require rate calculation; counters can reset; MBean identity can depend on Connector/Context.
 
-## 34. Lab: JMX Exporter và Prometheus trên staging
+## 34. Lab: JMX Exporter and Prometheus on staging
 
-1. Chọn bản JMX Exporter được phê duyệt, pin version và kiểm tra checksum.
-2. Cài Java agent vào Tomcat staging, bind loopback `127.0.0.1:9404`.
-3. Cấu hình includeObjectNames cho JVM Memory/GC và Catalina ThreadPool/GlobalRequestProcessor.
-4. Restart Tomcat staging; xác nhận process khởi động bình thường.
-5. Gọi `curl http://127.0.0.1:9404/metrics` từ cùng host.
-6. Xác minh các MBean được export, metric name/units/labels đúng.
-7. Cấu hình collector staging scrape đúng target (không qua LB ngẫu nhiên).
-8. Gửi traffic lab, vẽ request rate, busy threads và heap.
-9. Restart Tomcat lab và quan sát rate sau counter reset.
-10. Tạo alert staging khi exporter down nhiều chu kỳ; kiểm tra notification.
-11. Thử từ nguồn không được phép truy cập metrics endpoint; xác nhận bị chặn.
-12. Dọn các endpoint/cấu hình không còn sử dụng, ghi runbook triển khai.
+1. Choose an approved JMX Exporter release, pin the version, and verify checksums.
+2. Install the Java agent on staging Tomcat, bound to loopback `127.0.0.1:9404`.
+3. Configure `includeObjectNames` for JVM Memory/GC and Catalina ThreadPool/GlobalRequestProcessor.
+4. Restart staging Tomcat; confirm the process starts normally.
+5. Call `curl http://127.0.0.1:9404/metrics` from the same host.
+6. Verify MBeans are exported with accurate metric names/units/labels.
+7. Configure the staging collector to scrape the exact target (not via a random LB).
+8. Send lab traffic and graph request rate, busy threads, and heap.
+9. Restart lab Tomcat and observe rates across counter resets.
+10. Create a staging alert when the exporter is down for multiple cycles; verify notifications.
+11. Test accessing the metrics endpoint from an unauthorized source; confirm it is blocked.
+12. Clean up unused endpoints/configurations and document the deployment runbook.
 
-Không đưa thông tin người dùng thật hoặc secrets vào mẫu metrics. Mỗi bài test phải có giới hạn traffic và thời gian chạy.
+Do not put real user data or secrets into sample metrics. Every test must have bounded traffic and duration.
 
-## 35. Quy trình rollout monitoring trong production
+## 35. Production monitoring rollout workflow
 
-1. **Inventory:** ghi Tomcat/JDK version, Connector/Executor, Context, JDBC pool implementation, node IDs.
-2. **MBean discovery:** xác minh danh sách ObjectName thực trên staging tương đồng production.
-3. **Choose collector:** local Java agent khi phù hợp; remote JMX nếu thật cần và có bảo vệ.
-4. **Metric design:** chọn attributes, units, types, labels và filter rules.
-5. **Security:** lockdown JMX RMI/metrics port, xác thực và quyền tối thiểu.
-6. **Staging verification:** so output exporter với JConsole, test counter rate và reset.
-7. **Canary rollout:** triển khai agent trên một Tomcat node rồi kiểm tra startup/CPU/memory.
-8. **Fleet rollout:** scrape theo từng JVM/node, không để nhiều instance dùng một identity.
+1. **Inventory:** record Tomcat/JDK versions, Connectors/Executors, Contexts, JDBC pool implementations, and node IDs.
+2. **MBean discovery:** verify actual ObjectNames on a production-like staging environment.
+3. **Choose collector:** local Java agent when appropriate; remote JMX only if truly required and secured.
+4. **Metric design:** choose attributes, units, types, labels, and filter rules.
+5. **Security:** lock down JMX RMI/metrics ports with authentication and least privilege.
+6. **Staging verification:** compare exporter output against JConsole, test counter rates and resets.
+7. **Canary rollout:** deploy the agent on one Tomcat node and check startup/CPU/memory.
+8. **Fleet rollout:** scrape per JVM/node, never letting multiple instances share one identity.
 9. **Dashboard:** traffic/saturation/errors/latency, JVM/DB/proxy correlation.
-10. **Alerting:** SLO, alert window, on-call owner và runbook rõ ràng.
-11. **Observe:** đo scrape duration/series count/exporter overhead sau rollout.
-12. **Rollback:** có cách gỡ Java agent/config và khôi phục Tomcat nhanh nếu lỗi.
+10. **Alerting:** clear SLOs, alert windows, on-call owners, and runbooks.
+11. **Observe:** measure scrape duration/series count/exporter overhead post-rollout.
+12. **Rollback:** keep a fast path to remove the Java agent/config and recover Tomcat if errors occur.
 
-Một lệnh reload WAR có thể không áp lại các tham số `-javaagent` của JVM; thay startup flags thường cần **khởi động lại process** theo quy trình.
+A WAR reload command may not reapply JVM `-javaagent` flags; changing startup flags usually requires a **process restart** per procedure.
 
-## 36. Checklist production
+## 36. Production checklist
 
-- [ ] Xác nhận MBeans thực có theo Tomcat/JDK version; không đoán tên.
-- [ ] Thu JVM heap/non-heap, GC, Threading và các chỉ số liên quan.
-- [ ] Thu Catalina ThreadPool hoặc Executor đúng concurrency model.
-- [ ] Thu GlobalRequestProcessor request/error/bytes/processingTime.
-- [ ] Hiểu `errorCount` không mặc định là số HTTP 5xx.
-- [ ] Thu Manager activeSessions theo Context/version nếu cần.
-- [ ] Thu JDBC pool active/idle/waiters theo implementation thực.
-- [ ] Tách counter/gauge và chuẩn hóa millis/bytes/seconds.
-- [ ] Xử lý counter reset khi JVM/Connector/Context restart.
-- [ ] Không gọi average hoặc `maxTime` là p95/p99 latency.
-- [ ] Exporter rules được xác minh từ `/metrics` thật.
-- [ ] Mỗi JVM/pod là một target riêng biệt.
-- [ ] Labels không mang ID người dùng, session cookie hoặc query strings.
-- [ ] Scrape interval, cardinality và retention được kiểm soát.
-- [ ] JMX remote nếu bật có authentication, TLS, read-only và network ACL.
-- [ ] Metrics endpoint được bind loopback hoặc bảo vệ bằng mạng/proxy.
-- [ ] Dashboard đối chiếu với proxy, application, database và GC logs.
-- [ ] Alert dùng nhiều tín hiệu, cửa sổ thời gian và runbook.
-- [ ] Monitoring agent đã staging-test, có đường rollback khi startup lỗi.
+- [ ] Verified actual MBeans present for the Tomcat/JDK version; no guessing names.
+- [ ] Collected JVM heap/non-heap, GC, Threading, and related metrics.
+- [ ] Collected Catalina ThreadPool or Executor matching the concurrency model.
+- [ ] Collected GlobalRequestProcessor request/error/bytes/processingTime.
+- [ ] Understood that `errorCount` does not default to HTTP 5xx count.
+- [ ] Collected Manager `activeSessions` per Context/version if needed.
+- [ ] Collected JDBC pool active/idle/waiters matching the actual implementation.
+- [ ] Separated counters/gauges and normalized millis/bytes/seconds.
+- [ ] Handled counter resets on JVM/Connector/Context restarts.
+- [ ] Did not treat average or `maxTime` as p95/p99 latency.
+- [ ] Exporter rules verified from real `/metrics` output.
+- [ ] Each JVM/pod is a separate scrape target.
+- [ ] Labels carry no user IDs, session cookies, or query strings.
+- [ ] Scrape interval, cardinality, and retention are controlled.
+- [ ] Remote JMX, if enabled, uses authentication, TLS, read-only access, and network ACLs.
+- [ ] Metrics endpoints bind to loopback or are protected by network/proxy controls.
+- [ ] Dashboards correlate with proxy, application, database, and GC logs.
+- [ ] Alerts use multiple signals, time windows, and runbooks.
+- [ ] Monitoring agent tested in staging with a rollback path for startup failures.
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-check questions
 
-1. JMX, MBean, MBeanServer và ObjectName là gì?
-2. MBean `java.lang:type=Memory` và `Catalina:type=ThreadPool,*` khác nhau thế nào?
-3. Vì sao không thể hard-code `http-nio-8080` cho mọi Tomcat?
-4. `currentThreadsBusy` là gauge hay counter?
-5. Làm sao tính request/s từ hai lần đọc `requestCount` cách nhau 30 giây?
-6. Vì sao phải xử lý counter reset khi Tomcat restart?
-7. `errorCount` có phải luôn bằng HTTP 5xx không?
-8. Vì sao `processingTime / requestCount` không phải p95/p99?
-9. `activeSessions` có phải số người dùng đăng nhập đồng thời không?
-10. Parallel deployment có thể ảnh hưởng session MBeans như thế nào?
-11. Với shared Executor, phải xem thêm những metrics nào ngoài Connector ThreadPool?
-12. Vì sao RMI registry port có thể kết nối được trong khi remote JMX vẫn timeout?
-13. Vì sao không nên bật unauthenticated remote JMX trên Internet?
-14. JMX Exporter Java agent tránh cần remote JMX RMI thế nào?
-15. Nếu exporter bind `127.0.0.1`, Prometheus trên node khác có scrape trực tiếp địa chỉ đó được không?
-16. Làm sao tránh để một scrape target LB ngẫu nhiên trộn số liệu nhiều JVM?
-17. Metric labels nào gây high cardinality và lộ dữ liệu?
-18. Những metric nào giúp phân biệt nghẽn thread với DB connection pool exhausted?
-19. Vì sao alert busy ratio cần hiệu chỉnh theo Executor/SLO?
-20. Tại sao dashboard Tomcat nên kết hợp metrics proxy, app và DB?
+1. What are JMX, MBean, MBeanServer, and ObjectName?
+2. How do `java.lang:type=Memory` and `Catalina:type=ThreadPool,*` MBeans differ?
+3. Why can't you hardcode `http-nio-8080` for every Tomcat instance?
+4. Is `currentThreadsBusy` a gauge or a counter?
+5. How do you compute requests/s from two `requestCount` readings 30 seconds apart?
+6. Why must counter resets be handled when Tomcat restarts?
+7. Does `errorCount` always equal HTTP 5xx count?
+8. Why is `processingTime / requestCount` not p95/p99?
+9. Does `activeSessions` equal the number of concurrently logged-in users?
+10. How can parallel deployment affect session MBeans?
+11. With a shared Executor, which metrics must be inspected in addition to the Connector ThreadPool?
+12. Why can the RMI registry port connect while remote JMX still times out?
+13. Why should unauthenticated remote JMX never be enabled on the Internet?
+14. How does the JMX Exporter Java agent avoid needing remote JMX RMI?
+15. If an exporter binds `127.0.0.1`, can Prometheus on another node scrape that address directly?
+16. How do you prevent a random LB scrape target from mixing metrics from multiple JVMs?
+17. Which metric labels cause high cardinality and data leaks?
+18. Which metrics help distinguish thread saturation from an exhausted DB connection pool?
+19. Why must busy ratio alerts be calibrated to the Executor/SLO?
+20. Why should Tomcat dashboards combine proxy, app, and DB metrics?
 
-## 38. Kết luận
+## 38. Conclusion
 
-**JMX là nền tảng quan trọng để quan sát Tomcat**, cung cấp MBeans về HTTP Connector, request processors, thread/Executor, Session Manager, JDBC pool và JVM heap/GC. Để sử dụng đúng trong production, phải **xác minh ObjectName và attributes thực**, phân biệt **counter với gauge**, tính rate, hiểu đơn vị và xử lý reset khi restart/redeploy. Dữ liệu JMX giúp nhận diện tình trạng bận thread, tăng lỗi hoặc áp lực bộ nhớ, nhưng **không tự thay thế p95/p99 application latency, tracing, access logs hoặc database metrics**. Java agent **JMX Exporter** cho phép thu thập time series mà thường không cần mở remote RMI; cả JMX control plane và metrics HTTP endpoint vẫn phải được bảo vệ bằng least privilege và network isolation. Kết hợp scrape theo JVM, dashboard đa tín hiệu, alert có runbook và kiểm thử staging sẽ giúp vận hành Apache Tomcat an toàn và có căn cứ hơn.
-
+**JMX is a core foundation for observing Tomcat**, providing MBeans for HTTP Connectors, request processors, threads/Executors, Session Managers, JDBC pools, and JVM heap/GC. To use it properly in production, you must **verify actual ObjectNames and attributes**, distinguish **counters from gauges**, compute rates, understand units, and handle resets across restarts/redeploys. JMX data helps spot thread busyness, rising errors, or memory pressure, yet **it does not replace p95/p99 application latency, tracing, access logs, or database metrics**. The **JMX Exporter** Java agent enables time-series collection usually without exposing remote RMI; both the JMX control plane and the metrics HTTP endpoint must still be protected with least privilege and network isolation. Combining per-JVM scraping, multi-signal dashboards, runbook-backed alerts, and staging verification enables safer, evidence-based Apache Tomcat operations.

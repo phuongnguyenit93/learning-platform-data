@@ -1,23 +1,23 @@
-# Quy trình đóng góp
+# Contribution Process
 
-Một DSL (Domain-Specific Language) thường được phát triển qua nhiều thành phần: grammar, parser, compiler, metamodel, runtime, editor, generator, tài liệu và ví dụ. Khi người dùng phát hiện lỗi, cần cú pháp mới hoặc muốn cải thiện tooling, họ có thể đóng góp thay đổi cho dự án. **Quy trình đóng góp (contribution process)** là tập bước và quy tắc giúp cộng đồng gửi, thảo luận, review, kiểm thử và tích hợp những thay đổi đó một cách minh bạch.
+A DSL (Domain-Specific Language) is typically developed across multiple components: grammar, parser, compiler, metamodel, runtime, editor, generator, documentation, and examples. When users encounter bugs, need new syntax, or want to improve tooling, they can contribute changes to the project. The **contribution process** is the set of steps and rules that allow the community to submit, discuss, review, test, and integrate those changes transparently.
 
-Quy trình tốt giúp người đóng góp biết bắt đầu từ đâu, cần chuẩn bị gì, thay đổi nào cần đề xuất thiết kế trước, cách chạy test và cách gửi pull request. Maintainer có cơ sở đánh giá tính đúng đắn, khả năng tương thích, chất lượng tài liệu, bảo mật và chi phí bảo trì. Với DSL, đóng góp còn cần xem xét ảnh hưởng đến source compatibility, semantics, generated output và dữ liệu người dùng đang lưu.
+A sound process helps contributors know where to start, what to prepare, which changes require an upfront design proposal, how to run tests, and how to submit pull requests. Maintainers gain a clear basis for evaluating correctness, compatibility, documentation quality, security, and maintenance cost. For a DSL, contributions must also consider impacts on source compatibility, semantics, generated output, and persisted user data.
 
-## 1. Quy trình đóng góp là gì?
+## 1. What is the contribution process?
 
-Quy trình đóng góp mô tả cách một thay đổi đi từ ý tưởng đến bản phát hành. Nó thường bao gồm:
+The contribution process describes how a change progresses from an idea to a release. It typically includes:
 
-- Tìm hiểu dự án, kiến trúc và quy tắc cộng đồng.
-- Tìm issue hoặc mở đề xuất mới.
-- Thảo luận phạm vi và thiết kế.
-- Chuẩn bị môi trường phát triển.
-- Tạo branch và thực hiện thay đổi.
-- Viết hoặc cập nhật tests.
-- Cập nhật documentation và examples.
-- Gửi pull request.
-- Review, sửa đổi và kiểm tra CI.
-- Merge, phát hành và ghi nhận đóng góp.
+- Learning about the project, architecture, and community rules.
+- Finding an existing issue or opening a new proposal.
+- Discussing scope and design.
+- Setting up the development environment.
+- Creating a branch and implementing changes.
+- Writing or updating tests.
+- Updating documentation and examples.
+- Submitting a pull request.
+- Reviewing, revising, and passing CI checks.
+- Merging, releasing, and crediting contributions.
 
 ~~~text
 Idea / Bug report
@@ -44,104 +44,104 @@ Merge
 Release / Changelog
 ~~~
 
-### 1.1. Đóng góp không chỉ là code
+### 1.1. Contributions are not limited to code
 
-Một đóng góp có thể là báo lỗi, cải thiện tài liệu, bổ sung ví dụ, viết test, đề xuất grammar, trả lời câu hỏi, cải thiện accessibility hoặc giúp review pull request. Những đóng góp này đều có giá trị nếu tuân theo quy tắc dự án.
+A contribution can be a bug report, documentation improvement, additional examples, tests, grammar proposals, answering questions, improving accessibility, or helping review pull requests. All of these contributions add value when they follow project guidelines.
 
-### 1.2. Maintainer và contributor
+### 1.2. Maintainers vs. contributors
 
-Contributor đề xuất và thực hiện thay đổi. Maintainer chịu trách nhiệm định hướng dự án, review, bảo vệ chất lượng và quyết định tích hợp. Một contributor có thể trở thành maintainer sau khi xây dựng được lịch sử đóng góp và được cộng đồng tin tưởng theo governance của dự án.
+Contributors propose and implement changes. Maintainers are responsible for project direction, reviews, safeguarding quality, and integration decisions. A contributor can become a maintainer after building a track record of contributions and earning community trust under the project's governance.
 
-### 1.3. Quy trình cần tương xứng với rủi ro
+### 1.3. Process should match risk
 
-Sửa lỗi chính tả trong tài liệu không cần quy trình thiết kế như thay đổi type system hoặc grammar public. Quy trình nên phân loại thay đổi để không tạo thủ tục nặng cho việc nhỏ, đồng thời bảo đảm thay đổi có ảnh hưởng rộng được xem xét đầy đủ.
+Fixing a typo in documentation does not need the same design process as altering the type system or public grammar. The process should classify changes so small tasks are not bogged down in heavy procedures, while high-impact changes receive thorough review.
 
-## 2. Đối tượng có thể đóng góp
+## 2. Areas open for contribution
 
-Một dự án DSL có nhiều vùng mà cộng đồng có thể cải thiện.
+A DSL project has many areas that the community can improve.
 
-| Khu vực | Ví dụ đóng góp |
+| Area | Example Contributions |
 |---|---|
-| Grammar | Thêm syntax, sửa precedence, cải thiện error recovery |
-| Parser/AST | Sửa node construction, source ranges hoặc visitor |
+| Grammar | Adding syntax, fixing precedence, improving error recovery |
+| Parser/AST | Fixing node construction, source ranges, or visitors |
 | Semantic analysis | Scope, type checking, validation |
 | Runtime | Built-in functions, execution behavior |
-| Code generator | Target backend, template, optimization |
+| Code generator | Target backends, templates, optimizations |
 | Editor/tooling | Completion, hover, diagnostics, rename |
 | Language server | LSP features, cancellation, incremental updates |
-| API/schema | Contract, serialization, compatibility |
-| Documentation | Tutorial, reference, migration guide |
-| Examples | Sample project, fixture, use case |
-| Build/CI | Test pipeline, reproducible build, packaging |
-| Security | Audit, permission checks, dependency updates |
+| API/schema | Contracts, serialization, compatibility |
+| Documentation | Tutorials, references, migration guides |
+| Examples | Sample projects, fixtures, use cases |
+| Build/CI | Test pipelines, reproducible builds, packaging |
+| Security | Audits, permission checks, dependency updates |
 
 ### 2.1. Bug reports
 
-Bug report mô tả hành vi sai, điều kiện tái hiện và kết quả mong đợi. Một báo cáo tốt giúp maintainer xác nhận lỗi mà không phải đoán môi trường hoặc viết lại toàn bộ chương trình.
+A bug report describes faulty behavior, reproduction conditions, and expected outcomes. A good report helps maintainers confirm the defect without guessing the environment or rewriting an entire program.
 
 ### 2.2. Feature requests
 
-Feature request mô tả vấn đề cần giải quyết, người dùng bị ảnh hưởng và kết quả mong muốn. Không nên chỉ nêu một implementation cụ thể nếu còn nhiều cách thiết kế có thể đáp ứng nhu cầu.
+A feature request describes the problem to solve, affected users, and desired outcome. Avoid prescribing only one specific implementation when multiple design approaches could satisfy the need.
 
 ### 2.3. Documentation contributions
 
-Tài liệu có thể cần cập nhật khi grammar, runtime hoặc semantics thay đổi. Người dùng thường phát hiện những chỗ khó hiểu khi họ cố làm theo hướng dẫn; phản hồi đó giúp tài liệu tốt hơn.
+Documentation often needs updates when grammar, runtime, or semantics change. Users frequently spot confusing passages while trying to follow guides; that feedback makes documentation stronger.
 
 ### 2.4. Community support
 
-Trả lời câu hỏi, phân loại issue, tạo minimal reproduction và review ví dụ cũng là đóng góp. Cần khuyến khích trao đổi tôn trọng và tránh yêu cầu người dùng công khai dữ liệu nhạy cảm.
+Answering questions, triaging issues, creating minimal reproductions, and reviewing examples are also valuable contributions. Respectful discussion should be encouraged, and users should not be asked to share sensitive data publicly.
 
-## 3. Đọc hướng dẫn và hiểu dự án trước khi sửa
+## 3. Read guides and understand the project before editing
 
-Trước khi tạo thay đổi, contributor nên tìm hiểu cấu trúc repository và các tài liệu đóng góp mà dự án công bố.
+Before making changes, contributors should understand the repository structure and published contribution guidelines.
 
-Thông tin cần đọc:
+Information to review:
 
-- README và giới thiệu mục tiêu dự án.
-- CONTRIBUTING guide hoặc developer guide.
+- README and project overview.
+- CONTRIBUTING guide or developer guide.
 - Code of Conduct.
-- License và chính sách bản quyền.
+- License and copyright policy.
 - Architecture overview.
 - Test instructions.
-- Coding style và commit convention.
-- Release policy và compatibility policy.
+- Coding style and commit conventions.
+- Release policy and compatibility policy.
 - Security reporting policy.
-- Issue templates và pull request template.
+- Issue templates and pull request template.
 
-### 3.1. Xác định đúng repository và module
+### 3.1. Identify the right repository and module
 
-Một DSL có thể chia thành grammar, runtime, IDE, language server và generator modules. Cần xác định module sở hữu hành vi cần sửa để tránh thay đổi nhầm lớp.
+A DSL may be split into grammar, runtime, IDE, language server, and generator modules. Identify which module owns the behavior you want to fix to avoid modifying the wrong layer.
 
-### 3.2. Kiểm tra issue hiện có
+### 3.2. Check existing issues
 
-Trước khi mở issue mới, tìm kiếm theo keyword, error code và module. Issue trùng có thể đã có discussion hoặc workaround. Contributor có thể bổ sung reproduction vào issue hiện có.
+Before opening a new issue, search by keywords, error codes, and module names. A duplicate issue may already have an active discussion or workaround. Contributors can add their reproduction to an existing issue.
 
-### 3.3. Tìm người phụ trách
+### 3.3. Find the responsible owners
 
-Một số dự án có CODEOWNERS hoặc module maintainers. Biết đúng người review giúp tránh thay đổi lớn bị gửi vào sai khu vực.
+Some projects use `CODEOWNERS` or module maintainers. Knowing the right reviewers avoids routing major changes to the wrong area.
 
-### 3.4. Không đoán quy tắc chưa được công bố
+### 3.4. Do not guess unpublished rules
 
-Nếu license, commit signing, CLA/DCO hoặc test command chưa rõ, hỏi maintainer qua kênh chính thức. Không nên tự áp dụng quy tắc từ một dự án khác.
+If licensing, commit signing, CLA/DCO, or test commands are unclear, ask maintainers through official channels. Do not assume rules from another project apply.
 
-## 4. Báo lỗi có thể tái hiện
+## 4. Reporting reproducible bugs
 
-Bug report nên cung cấp thông tin đủ để người khác tái hiện.
+Bug reports should provide enough information for others to reproduce the issue.
 
-Một báo cáo hữu ích gồm:
+A helpful report includes:
 
-1. Phiên bản compiler/runtime/tooling.
-2. Hệ điều hành và JDK/runtime version nếu liên quan.
-3. DSL source tối thiểu gây lỗi.
-4. Lệnh hoặc thao tác để tái hiện.
-5. Kết quả thực tế.
-6. Kết quả mong đợi.
-7. Diagnostic hoặc stack trace đã loại bỏ secret.
-8. Có thể xảy ra thường xuyên hay không.
-9. Có workaround nào không.
-10. Mức độ ảnh hưởng và môi trường bị ảnh hưởng.
+1. Compiler/runtime/tooling versions.
+2. Operating system and JDK/runtime version if relevant.
+3. Minimal DSL source triggering the bug.
+4. Commands or steps to reproduce.
+5. Actual result.
+6. Expected result.
+7. Diagnostics or stack traces with secrets removed.
+8. Frequency of occurrence.
+9. Any known workarounds.
+10. Severity and affected environments.
 
-Ví dụ minimal reproduction:
+Minimal reproduction example:
 
 ~~~text
 type Money {
@@ -151,94 +151,94 @@ type Money {
 let total: Money = 10
 ~~~
 
-Nếu lỗi xảy ra khi gán literal số cho Money, hãy cung cấp đúng file nhỏ này cùng compiler version và diagnostic. Không cần đính kèm toàn bộ repository nếu một fixture ngắn đã thể hiện lỗi.
+If the error occurs when assigning a numeric literal to `Money`, provide this exact small file along with the compiler version and diagnostic. There is no need to attach an entire repository if a concise fixture demonstrates the bug.
 
-### 4.1. Tách lỗi khỏi môi trường
+### 4.1. Isolate the bug from the environment
 
-Thử trên project mới hoặc cấu hình tối thiểu để xác định lỗi có đến từ plugin, cache, dependency hoặc code riêng của ứng dụng không.
+Test on a fresh project or minimal configuration to determine whether the bug comes from a plugin, cache, dependency, or application-specific code.
 
-### 4.2. Giữ dữ liệu an toàn
+### 4.2. Keep data safe
 
-Không đưa token, password, customer data hoặc source độc quyền vào issue công khai. Thay bằng dữ liệu giả có cấu trúc tương tự.
+Never post tokens, passwords, customer data, or proprietary source code in public issues. Substitute synthetic data with a matching structure.
 
-### 4.3. Phân biệt bug và feature request
+### 4.3. Distinguish bugs from feature requests
 
-Nếu hành vi hiện tại phù hợp tài liệu nhưng người dùng muốn hành vi khác, đó có thể là feature request hoặc design proposal chứ không phải bug.
+If current behavior matches documentation but a user desires different behavior, that is likely a feature request or design proposal rather than a bug.
 
-## 5. Đề xuất tính năng và thay đổi thiết kế
+## 5. Proposing features and design changes
 
-Thay đổi grammar hoặc semantics có thể ảnh hưởng nhiều dự án. Với thay đổi lớn, nên có proposal hoặc RFC trước khi viết code.
+Grammar or semantic changes can impact many projects. For major changes, write a proposal or RFC before writing code.
 
-Một proposal có thể gồm:
+A proposal may include:
 
-- Vấn đề hiện tại và use cases.
-- Đối tượng người dùng bị ảnh hưởng.
-- Thiết kế đề xuất.
-- Các phương án đã cân nhắc.
-- Ví dụ syntax trước/sau.
+- Current problem and use cases.
+- Affected user groups.
+- Proposed design.
+- Alternatives considered.
+- Before/after syntax examples.
 - AST/metamodel impact.
-- Semantic rules và error behavior.
-- Compatibility và migration.
-- Ảnh hưởng runtime/generator/tooling.
-- Test plan và documentation plan.
-- Các rủi ro hoặc câu hỏi còn mở.
+- Semantic rules and error behavior.
+- Compatibility and migration.
+- Runtime/generator/tooling impact.
+- Test plan and documentation plan.
+- Open questions or risks.
 
-### 5.1. Bắt đầu từ use case
+### 5.1. Start from use cases
 
-Một proposal tốt cho thấy người dùng cần biểu đạt điều gì và vì sao cú pháp hiện tại không đáp ứng được. Tránh bắt đầu bằng một keyword mới mà chưa giải thích vấn đề.
+A good proposal shows what users need to express and why current syntax falls short. Avoid leading with a new keyword before explaining the problem.
 
-### 5.2. Ví dụ syntax
+### 5.2. Syntax examples
 
-Nếu đề xuất grammar, cần có ví dụ hợp lệ, không hợp lệ, lồng nhau và trường hợp biên. Ví dụ giúp cộng đồng thảo luận semantics thay vì tranh luận chỉ dựa vào tên keyword.
+When proposing grammar changes, include valid, invalid, nested, and boundary-case examples. Examples help the community discuss semantics instead of debating keyword names alone.
 
-### 5.3. Các lựa chọn thiết kế
+### 5.3. Design options
 
-Mô tả ít nhất phương án được đề xuất và những trade-off quan trọng. Ví dụ cú pháp ngắn có thể dễ viết nhưng gây ambiguity; cú pháp tường minh có thể dài hơn nhưng dễ parse và đọc.
+Describe at least the proposed option and key trade-offs. For example, concise syntax may be easier to write but introduce ambiguity; explicit syntax may be more verbose yet easier to parse and read.
 
-### 5.4. Consensus và quyết định
+### 5.4. Consensus and decisions
 
-Maintainer hoặc nhóm governance cần ghi lại quyết định, lý do và các điểm chưa giải quyết. Discussion nên có kết luận rõ để contributor biết phạm vi implementation được chấp nhận.
+Maintainers or the governance group must record the decision, rationale, and unresolved points. Discussions should reach clear conclusions so contributors know the accepted implementation scope.
 
-### 5.5. Thay đổi lớn không nên bắt đầu bằng pull request bất ngờ
+### 5.5. Major changes should not begin as surprise pull requests
 
-Một pull request lớn có thể tốn nhiều công review nếu thiết kế chưa được đồng thuận. Với thay đổi public API hoặc grammar, thảo luận trước giúp giảm công việc bị bỏ đi.
+A large pull request can waste substantial review effort if the design lacks consensus. For public API or grammar changes, discussing upfront reduces discarded work.
 
-## 6. Chuẩn bị môi trường phát triển
+## 6. Preparing the development environment
 
-Sau khi issue hoặc proposal được xác định, contributor cần tạo môi trường build có thể lặp lại.
+Once an issue or proposal is identified, the contributor needs a repeatable build environment.
 
-Các bước thường gặp:
+Common steps:
 
-1. Clone repository.
-2. Checkout branch hoặc commit phù hợp.
-3. Cài JDK/runtime/toolchain theo hướng dẫn.
+1. Clone the repository.
+2. Check out the appropriate branch or commit.
+3. Install the JDK/runtime/toolchain per instructions.
 4. Resolve dependencies.
-5. Chạy build baseline.
-6. Chạy test hiện có.
-7. Import project vào IDE nếu cần.
-8. Tạo branch riêng cho thay đổi.
+5. Run a baseline build.
+6. Run existing tests.
+7. Import the project into an IDE if needed.
+8. Create a dedicated branch for changes.
 
-### 6.1. Dùng đúng toolchain
+### 6.1. Use the exact toolchain
 
-DSL framework có thể phụ thuộc phiên bản Java, Gradle/Maven, EMF, parser generator hoặc target SDK. Dùng version khác có thể tạo lỗi không liên quan đến thay đổi.
+A DSL framework may depend on specific versions of Java, Gradle/Maven, EMF, parser generators, or target SDKs. Using a different version can cause errors unrelated to your change.
 
-### 6.2. Chạy baseline trước khi sửa
+### 6.2. Run a baseline before editing
 
-Nếu test đã fail trước khi thay đổi, cần ghi nhận điều đó. Baseline giúp phân biệt lỗi có sẵn với regression do patch.
+If tests are already failing prior to your changes, document that fact. A baseline helps distinguish pre-existing failures from regressions introduced by your patch.
 
-### 6.3. Dependency và cache
+### 6.3. Dependencies and caches
 
-Không nên thay đổi dependency chỉ để xử lý lỗi cache cục bộ. Nếu cần cập nhật dependency, phải nêu lý do và kiểm tra ảnh hưởng tương thích.
+Do not alter dependencies just to work around a local cache issue. If a dependency update is genuinely required, state the reason and check compatibility impacts.
 
 ### 6.4. Local configuration
 
-IDE settings, credentials và file local không nên được commit nếu không thuộc project contract. Kiểm tra status trước khi tạo commit.
+IDE settings, credentials, and local files should not be committed unless they belong to the project contract. Check `git status` before creating a commit.
 
-## 7. Tạo branch và tổ chức thay đổi
+## 7. Creating branches and organizing changes
 
-Một branch riêng giúp cô lập contribution và review dễ hơn.
+A separate branch isolates the contribution and simplifies review.
 
-Tên branch có thể thể hiện issue hoặc mục tiêu:
+Branch names can indicate the issue or goal:
 
 ~~~text
 fix/parser-expression-precedence
@@ -246,422 +246,422 @@ feature/workflow-timeout-syntax
 docs/api-pagination-guide
 ~~~
 
-### 7.1. Một mục tiêu chính cho mỗi pull request
+### 7.1. One primary goal per pull request
 
-Pull request nên giải quyết một mục tiêu có thể review. Trộn refactor lớn, formatting toàn repository và feature mới khiến reviewer khó xác định thay đổi thực sự.
+A pull request should address a single reviewable goal. Mixing large refactors, repository-wide formatting, and new features makes it difficult for reviewers to identify the actual change.
 
-### 7.2. Commit nhỏ và có ý nghĩa
+### 7.2. Small, meaningful commits
 
-Commit nên chia theo bước logic: parser change, semantic validation, tests, documentation. Lịch sử rõ giúp bisect và revert khi cần.
+Commits should be split logically: parser changes, semantic validation, tests, documentation. Clean history aids bisecting and reverting when needed.
 
-### 7.3. Tránh commit generated noise
+### 7.3. Avoid committing generated noise
 
-Nếu generated code được tạo từ grammar hoặc model, chỉ commit theo policy của repository. Không nên đưa toàn bộ output thay đổi không liên quan vào patch.
+If generated code is produced from a grammar or model, only commit it per repository policy. Do not include unrelated generated diffs in the patch.
 
-### 7.4. Giữ patch gọn
+### 7.4. Keep patches focused
 
-Không reformat hoặc rename file ngoài phạm vi nếu không cần thiết. Patch nhỏ giúp review và cherry-pick dễ hơn.
+Do not reformat or rename out-of-scope files unnecessarily. Smaller patches are easier to review and cherry-pick.
 
-### 7.5. Đồng bộ branch
+### 7.5. Synchronize the branch
 
-Nếu branch chính thay đổi, rebase hoặc merge theo hướng dẫn dự án. Giải quyết conflict có chủ đích và chạy lại test bị ảnh hưởng.
+If the main branch moves forward, rebase or merge according to project guidelines. Resolve conflicts intentionally and rerun affected tests.
 
-## 8. Thực hiện thay đổi grammar và parser
+## 8. Implementing grammar and parser changes
 
-Đóng góp vào grammar cần xem xét nhiều hơn việc parser chấp nhận một chuỗi mới.
+Contributing to grammar requires considering more than just making the parser accept a new string.
 
 ### 8.1. Grammar rules
 
-Thêm parser rule, terminal hoặc keyword cần kiểm tra ambiguity, precedence, associativity, hidden tokens và error recovery.
+Adding parser rules, terminals, or keywords requires checking ambiguity, precedence, associativity, hidden tokens, and error recovery.
 
 ### 8.2. Backward compatibility
 
-Một keyword mới có thể trùng với identifier mà người dùng cũ đang dùng. Cần kiểm tra source compatibility và đề xuất deprecation hoặc escaping nếu có xung đột.
+A new keyword may collide with identifiers used in existing programs. Check source compatibility and propose deprecation or escaping if conflicts arise.
 
 ### 8.3. AST/metamodel changes
 
-Grammar có thể tạo hoặc thay đổi node types, attributes và references. Các visitor, validator, serializer và generator có thể cần cập nhật.
+Grammar changes may introduce or modify node types, attributes, and references. Visitors, validators, serializers, and generators may all need updates.
 
 ### 8.4. Error diagnostics
 
-Parser nên báo lỗi ở vị trí hữu ích và tránh tạo diagnostic khó hiểu cho cú pháp phổ biến. Thêm syntax mới cũng cần test các input gần đúng nhưng không hợp lệ.
+The parser should report errors at helpful locations and avoid confusing diagnostics for common syntax mistakes. Adding new syntax also requires testing near-valid invalid inputs.
 
-### 8.5. Generated parser
+### 8.5. Generated parsers
 
-Nếu parser hoặc model code được sinh, cần chạy workflow generation theo hướng dẫn. Không sửa trực tiếp output generated để che lỗi trong grammar.
+If the parser or model code is generated, run the generation workflow per instructions. Never manually patch generated output to mask a bug in the grammar.
 
-## 9. Thay đổi semantic analysis và runtime
+## 9. Semantic analysis and runtime changes
 
-Thay đổi semantics có thể ảnh hưởng behavior dù AST không đổi.
+Semantic changes can alter behavior even when the AST remains unchanged.
 
-Các khu vực thường gặp:
+Common areas:
 
-- Name resolution và scope.
-- Type inference và type checking.
+- Name resolution and scope.
+- Type inference and type checking.
 - Overload resolution.
 - Constant evaluation.
 - Validation rules.
 - Runtime execution.
 - Error handling.
-- Transaction và side effects.
+- Transactions and side effects.
 - Event/workflow behavior.
 
-### 9.1. Viết rõ semantic contract
+### 9.1. Write explicit semantic contracts
 
-Ví dụ, nếu thêm toán tử null-coalescing, cần định nghĩa short-circuit behavior, precedence, type rules và cách xử lý optional values.
+For example, if adding a null-coalescing operator, define short-circuit behavior, precedence, type rules, and handling of optional values.
 
-### 9.2. Không thay đổi behavior ngầm
+### 9.2. Do not change behavior silently
 
-Một optimization không được làm thay đổi kết quả nếu DSL contract yêu cầu semantics cũ. Cần test side effects, evaluation order và error behavior.
+An optimization must not change outputs if the DSL contract mandates legacy semantics. Test side effects, evaluation order, and error behavior.
 
 ### 9.3. Runtime compatibility
 
-Nếu generated code gọi runtime API mới, cần xác định runtime version tối thiểu và cách consumer nâng cấp.
+If generated code calls a new runtime API, specify the minimum runtime version and how consumers upgrade.
 
-### 9.4. Diagnostics và error codes
+### 9.4. Diagnostics and error codes
 
-Diagnostic code ổn định có thể được IDE, CI hoặc tooling khác sử dụng. Thay đổi message không nhất thiết phải đổi code; thay đổi semantics cần review compatibility.
+Stable diagnostic codes may be consumed by IDEs, CI, or other tooling. Changing a message does not necessarily require changing the code; changing semantics requires compatibility review.
 
-## 10. Kiểm thử cho contribution
+## 10. Testing contributions
 
-Mỗi thay đổi cần có test tương xứng với tác động.
+Every change needs tests commensurate with its impact.
 
-| Loại thay đổi | Test thường cần |
+| Change Type | Typical Tests Required |
 |---|---|
 | Grammar/parser | Valid/invalid fixtures, AST structure |
 | AST model | Node types, containment, source ranges |
 | Resolver/scope | Imports, shadowing, ambiguity |
 | Type checker | Valid/invalid type cases |
-| Runtime | Unit và behavior tests |
+| Runtime | Unit and behavior tests |
 | Generator | Golden output, target compilation |
-| Language server | LSP request/response và cancellation |
-| API/schema | Contract tests và compatibility checks |
-| Documentation | Link, code sample và schema validation |
-| Build/packaging | Clean build và artifact checks |
+| Language server | LSP requests/responses and cancellation |
+| API/schema | Contract tests and compatibility checks |
+| Documentation | Links, code samples, and schema validation |
+| Build/packaging | Clean build and artifact checks |
 
-### 10.1. Regression test
+### 10.1. Regression tests
 
-Nếu contribution sửa bug, nên thêm test tái hiện lỗi trước khi fix. Test cần fail trên behavior cũ và pass sau patch.
+If a contribution fixes a bug, add a test reproducing the bug before the fix. The test should fail on the old behavior and pass after the patch.
 
 ### 10.2. Boundary cases
 
-Với parser, test nesting sâu, Unicode, empty input và incomplete input. Với type system, test nullability, generic bounds và overload ambiguity. Với runtime, test retry, cancellation và error paths.
+For parsers, test deep nesting, Unicode, empty input, and incomplete input. For type systems, test nullability, generic bounds, and overload ambiguity. For runtimes, test retries, cancellation, and error paths.
 
 ### 10.3. Test generated artifacts
 
-Nếu generator thay đổi, test output và compile/run artifact khi phù hợp. Một snapshot đơn thuần không chứng minh target code hoạt động.
+If the generator changes, test outputs and compile/run artifacts where appropriate. A snapshot alone does not prove target code works.
 
-### 10.4. Không làm test phụ thuộc môi trường cá nhân
+### 10.4. Do not tie tests to personal environments
 
-Dùng fixture, fake clock, temporary directory và test service. Tránh hard-code absolute path, credential hoặc thứ tự collection không ổn định.
+Use fixtures, fake clocks, temporary directories, and test services. Avoid hard-coded absolute paths, credentials, or unstable collection ordering.
 
-### 10.5. Chạy đúng test suite
+### 10.5. Run the right test suites
 
-Contributor nên chạy các test liên quan và lệnh kiểm tra bắt buộc được project công bố. Nếu không thể chạy một suite, cần nêu rõ lý do trong pull request thay vì khẳng định đã kiểm tra.
+Contributors should run relevant tests and mandatory verification commands published by the project. If a suite cannot be run, state why clearly in the pull request rather than claiming it was checked.
 
-## 11. Cập nhật tài liệu và ví dụ
+## 11. Updating documentation and examples
 
-Thay đổi public behavior thường cần cập nhật docs.
+Changes to public behavior usually require documentation updates.
 
-Tài liệu có thể cần sửa:
+Documentation that may need edits:
 
 - Grammar reference.
 - Language concepts.
 - API reference.
 - Error catalog.
-- Tutorial hoặc how-to guide.
-- Migration guide.
+- Tutorials or how-to guides.
+- Migration guides.
 - Release notes.
 - Example projects.
 - IDE/language server documentation.
 
-### 11.1. Ví dụ phải phản ánh syntax mới
+### 11.1. Examples must reflect new syntax
 
-Nếu thêm cú pháp, cập nhật sample để người dùng không học cách viết đã deprecated.
+When adding syntax, update samples so users do not learn deprecated forms.
 
-### 11.2. Breaking changes cần migration notes
+### 11.2. Breaking changes need migration notes
 
-Nếu source cũ không còn tương thích, nêu version, before/after và công cụ chuyển đổi nếu có.
+If old source is no longer compatible, state the version, before/after examples, and conversion tools if available.
 
-### 11.3. Không chỉ sửa code sample
+### 11.3. Do not update code samples alone
 
-Một thay đổi semantics có thể yêu cầu cập nhật mô tả, diagram, default values và error behavior. Tài liệu phải giải thích hành vi thực tế chứ không chỉ cú pháp.
+A semantic change may require updating descriptions, diagrams, default values, and error behaviors. Documentation must explain actual behavior, not just syntax.
 
 ### 11.4. Documentation examples as tests
 
-Nếu có thể, dùng ví dụ trong docs làm parser/compile fixture. Cách này giúp phát hiện tài liệu lỗi khi grammar thay đổi.
+Where possible, use documentation examples as parser/compile fixtures. This catches stale documentation automatically when the grammar changes.
 
-## 12. Coding style và chất lượng patch
+## 12. Coding style and patch quality
 
-Coding style giúp repository nhất quán và giảm chi phí review.
+Coding style keeps the repository consistent and lowers review overhead.
 
-Contributor nên tuân theo:
+Contributors should adhere to:
 
 - Naming conventions.
-- Formatting và lint rules.
+- Formatting and lint rules.
 - Error handling conventions.
-- Logging policy.
+- Logging policies.
 - Nullability/immutability conventions.
 - Package/module boundaries.
-- Comment và documentation style.
-- Test naming và fixture organization.
+- Comment and documentation styles.
+- Test naming and fixture organization.
 
-### 12.1. Giữ code dễ đọc
+### 12.1. Keep code readable
 
-Ưu tiên tên thể hiện ý nghĩa domain, hàm có trách nhiệm rõ và abstraction phù hợp. Không tạo framework tổng quát cho một trường hợp nhỏ nếu chưa có nhu cầu.
+Prefer domain-meaningful names, functions with clear responsibilities, and appropriate abstractions. Do not build a general-purpose framework for a single minor case without demonstrated need.
 
-### 12.2. Không thêm dependency tùy tiện
+### 12.2. Do not add dependencies arbitrarily
 
-Dependency mới làm tăng bề mặt bảo trì, security scanning và compatibility. Pull request nên giải thích lý do, kích thước và lựa chọn thay thế.
+New dependencies expand the maintenance surface, security scanning, and compatibility risks. Pull requests should justify the need, size, and alternatives considered.
 
-### 12.3. Không che lỗi bằng catch-all
+### 12.3. Do not hide errors with catch-all blocks
 
-Bắt mọi exception rồi bỏ qua có thể làm compiler hoặc runtime tiếp tục với trạng thái sai. Lỗi cần được xử lý hoặc truyền tiếp theo policy.
+Catching and ignoring all exceptions can allow the compiler or runtime to proceed in an invalid state. Errors must be handled or propagated according to policy.
 
 ### 12.4. Performance
 
-Parser/compiler thường chạy trên nhiều file. Tránh thuật toán có chi phí tăng quá nhanh, repeated full scans hoặc giữ AST/resource lâu hơn cần thiết. Nếu thay đổi ảnh hưởng performance, cung cấp benchmark hoặc phân tích phù hợp.
+Parsers/compilers often run across many files. Avoid algorithms with rapidly scaling complexity, repeated full scans, or retaining ASTs/resources longer than necessary. If a change affects performance, provide appropriate benchmarks or analysis.
 
-## 13. Commit message và pull request
+## 13. Commit messages and pull requests
 
-Pull request là đơn vị review và tích hợp. Mô tả cần giúp reviewer hiểu vấn đề, hành vi sau thay đổi và bằng chứng kiểm tra.
+A pull request is the unit of review and integration. Descriptions should help reviewers understand the problem, post-change behavior, and verification evidence.
 
-Một pull request thường gồm:
+A pull request typically contains:
 
-- Tiêu đề ngắn và cụ thể.
-- Issue hoặc proposal liên quan.
-- Vấn đề hiện tại.
-- Hành vi mới hoặc bug được sửa.
-- Phạm vi thay đổi.
-- Các quyết định kỹ thuật quan trọng.
-- Tests đã chạy.
-- Documentation đã cập nhật.
-- Breaking changes hoặc migration notes.
-- Screenshot/log khi UI hoặc diagnostics thay đổi.
+- A short, specific title.
+- Related issue or proposal.
+- Current problem.
+- New behavior or bug fixed.
+- Scope of changes.
+- Key technical decisions.
+- Tests executed.
+- Documentation updated.
+- Breaking changes or migration notes.
+- Screenshots/logs when UI or diagnostics change.
 
-### 13.1. Commit message
+### 13.1. Commit messages
 
-Commit subject nên mô tả hành động và phạm vi. Nếu dự án dùng Conventional Commits hoặc convention khác, cần tuân theo. Không tự đưa convention mới nếu repository đã có quy định.
+Commit subjects should describe action and scope. If the project uses Conventional Commits or another convention, follow it. Do not invent new conventions if the repository already specifies one.
 
-### 13.2. Pull request description
+### 13.2. Pull request descriptions
 
-Nên có ví dụ before/after khi thay đổi syntax hoặc behavior. Reviewer cần thấy trigger cụ thể và kết quả mới.
+Include before/after examples when changing syntax or behavior. Reviewers need to see the exact trigger and the new outcome.
 
-### 13.3. Liên kết issue
+### 13.3. Linking issues
 
-Link issue giúp hiểu bối cảnh và tránh phải chép lại toàn bộ thảo luận. Nếu không có issue, mô tả lý do thay đổi và use case.
+Linking issues provides context and avoids copying entire discussions. If no issue exists, describe the rationale and use case.
 
-### 13.4. Draft pull request
+### 13.4. Draft pull requests
 
-Draft PR phù hợp khi muốn nhận phản hồi sớm về hướng thiết kế hoặc đang triển khai chưa hoàn tất. Trạng thái draft phải nói rõ phần nào còn thiếu.
+Draft PRs work well for getting early feedback on design direction or work in progress. Draft status should clearly state what remains incomplete.
 
-### 13.5. Không gửi secret hoặc generated binary ngoài policy
+### 13.5. Never submit secrets or unauthorized generated binaries
 
-Trước khi push, kiểm tra diff, ignored files, credential, log và artifact. Nếu lỡ đưa secret vào history, xóa file trong commit mới không đủ; cần thu hồi/rotate secret và xử lý lịch sử theo quy trình bảo mật.
+Before pushing, inspect diffs, ignored files, credentials, logs, and artifacts. If a secret is accidentally pushed to history, deleting the file in a new commit is insufficient; revoke/rotate the secret and scrub history per security procedures.
 
-## 14. Review và phản hồi
+## 14. Review and feedback
 
-Code review kiểm tra correctness, maintainability, compatibility, security và sự phù hợp với mục tiêu dự án.
+Code review checks correctness, maintainability, compatibility, security, and alignment with project goals.
 
-Reviewer có thể xem xét:
+Reviewers may check:
 
-- Thay đổi có giải quyết đúng issue không?
-- Grammar có ambiguity hoặc conflict không?
-- AST/model có invariant rõ không?
-- Semantics có nhất quán không?
-- Test có bao phủ regression và edge cases không?
-- Generated code có được cập nhật đúng cách không?
-- Documentation có phản ánh behavior không?
-- API có breaking change không?
-- Dependency/security impact ra sao?
-- Performance và memory có bị ảnh hưởng không?
+- Does the change properly solve the issue?
+- Does the grammar introduce ambiguity or conflicts?
+- Are AST/model invariants clear?
+- Are semantics consistent?
+- Do tests cover regressions and edge cases?
+- Is generated code properly updated?
+- Does documentation reflect the behavior?
+- Does the API introduce breaking changes?
+- What is the dependency/security impact?
+- Are performance and memory affected?
 
 ### 14.1. Review comments
 
-Comment nên cụ thể, chỉ ra dòng hoặc hành vi và giải thích rủi ro. Phân biệt blocker, suggestion và câu hỏi để contributor biết việc nào cần sửa trước merge.
+Comments should be specific, pointing out lines or behaviors and explaining risks. Distinguish blockers, suggestions, and questions so contributors know what must be fixed before merge.
 
-### 14.2. Trả lời review
+### 14.2. Responding to reviews
 
-Contributor nên trả lời từng điểm, cập nhật patch hoặc giải thích quyết định bằng bằng chứng. Nếu không đồng ý, thảo luận trên semantics và project policy thay vì cá nhân hóa bất đồng.
+Contributors should address every point, update the patch, or explain decisions with evidence. When disagreeing, discuss semantics and project policy rather than personalizing disagreements.
 
-### 14.3. Resolve conversations
+### 14.3. Resolving conversations
 
-Chỉ resolve thread khi vấn đề đã được xử lý hoặc reviewer đồng ý. Không nên đóng discussion chỉ để làm PR trông sạch.
+Only resolve threads once the issue has been addressed or the reviewer agrees. Do not close discussions solely to make the PR look tidy.
 
-### 14.4. Review nhiều vòng
+### 14.4. Multiple review rounds
 
-Một pull request có thể cần nhiều vòng review. Lịch sử thay đổi nên giữ rõ lý do điều chỉnh; nếu patch đã đổi hướng đáng kể, cập nhật PR description.
+A pull request may undergo multiple review rounds. Keep revision history clear; if the patch shifts direction significantly, update the PR description.
 
 ### 14.5. Maintainer capacity
 
-Review có thể mất thời gian do ưu tiên và năng lực maintainer. Contributor nên giữ PR nhỏ, trả lời rõ và tránh gửi nhiều lần ping không cần thiết.
+Reviews can take time depending on maintainer priorities and capacity. Contributors should keep PRs small, reply clearly, and avoid unnecessary repeated pings.
 
-## 15. CI và điều kiện merge
+## 15. CI and merge criteria
 
-Continuous Integration chạy các kiểm tra tự động trên pull request.
+Continuous Integration runs automated checks on pull requests.
 
-Các gate có thể gồm:
+Gates may include:
 
-- Build thành công.
-- Unit/integration tests đạt.
-- Formatter/linter sạch.
-- Parser và grammar generation thành công.
+- Successful build.
+- Passing unit/integration tests.
+- Clean formatter/linter output.
+- Successful parser and grammar generation.
 - API/schema compatibility checks.
-- Generated artifacts không lệch source.
+- Generated artifacts matching source.
 - Security/dependency scans.
-- Documentation build và link checks.
+- Documentation builds and link checks.
 - Required approvals.
 - Branch protection requirements.
 
-### 15.1. CI fail
+### 15.1. CI failures
 
-Nếu CI fail, đọc log để xác định lỗi do patch, hạ tầng hay test flaky. Không nên rerun liên tục mà không hiểu nguyên nhân.
+If CI fails, read logs to identify whether the failure stems from the patch, infrastructure, or a flaky test. Do not blindly rerun without understanding the root cause.
 
 ### 15.2. Required checks
 
-Một số check bắt buộc mới cho phép merge. Contributor cần biết rõ check nào required và không tìm cách bỏ qua chúng.
+Certain checks are mandatory before merging is permitted. Contributors need to know which checks are required and must not try to bypass them.
 
 ### 15.3. Flaky tests
 
-Nếu phát hiện flaky test, mở issue hoặc cung cấp reproduction. Không xóa test hoặc làm test yếu đi chỉ để CI xanh.
+If you encounter a flaky test, open an issue or provide a reproduction. Never delete a test or weaken assertions just to turn CI green.
 
 ### 15.4. Generated files
 
-Nếu repository yêu cầu commit generated output, CI có thể chạy generator rồi kiểm tra diff. Nếu generated output không được commit, CI vẫn có thể build để bảo đảm source generation thành công.
+If the repository requires committing generated outputs, CI can run the generator and verify there is no diff. If generated outputs are not committed, CI still runs generation to verify it succeeds.
 
-## 16. License, DCO/CLA và nguồn gốc đóng góp
+## 16. License, DCO/CLA, and contribution provenance
 
-Đóng góp phần mềm cần tuân thủ license của dự án và quy tắc xác nhận quyền đóng góp.
+Software contributions must respect the project's license and contribution provenance rules.
 
 ### 16.1. License
 
-Contributor cần biết dự án phát hành theo license nào và nội dung được đóng góp có thể phân phối theo license đó hay không. Không sao chép code hoặc tài liệu từ nguồn không rõ quyền sử dụng.
+Contributors must know what license the project uses and whether contributed content can be distributed under that license. Never copy code or documentation from sources with unclear usage rights.
 
 ### 16.2. DCO
 
-Một số dự án dùng Developer Certificate of Origin để contributor xác nhận có quyền gửi đóng góp, thường thông qua sign-off commit. Chỉ thực hiện nếu repository yêu cầu.
+Some projects use a Developer Certificate of Origin so contributors affirm their right to submit contributions, typically via commit sign-off. Only do this if the repository requires it.
 
 ### 16.3. CLA
 
-Một số tổ chức yêu cầu Contributor License Agreement. Nếu có, cần hoàn tất theo hướng dẫn chính thức trước khi merge.
+Some organizations require a Contributor License Agreement. If applicable, complete it per official instructions prior to merge.
 
 ### 16.4. Third-party code
 
-Nếu thêm thư viện hoặc đoạn code từ bên ngoài, ghi rõ nguồn, license và điều kiện sử dụng. Không đưa dependency có license không tương thích mà không được review.
+If adding external libraries or code snippets, clearly record the origin, license, and usage terms. Do not introduce dependencies with incompatible licenses without review.
 
 ### 16.5. Generated content
 
-Code sinh tự động từ schema hoặc tool có thể có license/notice riêng. Cần tuân thủ policy của generator và giữ attribution khi cần.
+Code auto-generated from schemas or tools may carry its own license or notice requirements. Comply with generator policies and preserve attribution when needed.
 
-## 17. Code of Conduct và cộng đồng an toàn
+## 17. Code of Conduct and a safe community
 
-Quy trình đóng góp cần bảo đảm mọi người có thể tham gia trong môi trường tôn trọng.
+The contribution process must ensure everyone can participate in a respectful environment.
 
-Các nguyên tắc phổ biến:
+Common principles:
 
-- Trao đổi lịch sự và tập trung vào vấn đề.
-- Không công kích cá nhân hoặc quấy rối.
-- Chấp nhận ý kiến khác biệt.
-- Không tiết lộ thông tin cá nhân hoặc bí mật.
-- Phản hồi hành vi vi phạm qua kênh được công bố.
-- Maintainer xử lý khiếu nại theo quy trình công bằng.
+- Communicate politely and stay focused on the issue.
+- No personal attacks or harassment.
+- Accept differing viewpoints.
+- Do not disclose personal or confidential information.
+- Report violations through published channels.
+- Maintainers handle complaints through a fair process.
 
-Code of Conduct nên có phạm vi áp dụng, kênh báo cáo, người xử lý và cách bảo mật thông tin. Người báo cáo không nên bị trả đũa vì nêu vấn đề một cách thiện chí.
+A Code of Conduct should define its scope, reporting channels, handlers, and confidentiality protections. Reporters must not face retaliation for raising concerns in good faith.
 
-## 18. Báo cáo lỗ hổng bảo mật
+## 18. Reporting security vulnerabilities
 
-Lỗ hổng bảo mật không nên được công bố công khai trước khi có cơ hội xử lý.
+Security vulnerabilities must not be disclosed publicly before an opportunity to remediate them.
 
 ### 18.1. Security reporting channel
 
-Dự án nên công bố kênh riêng như security advisory hoặc email bảo mật. Không gửi exploit hoặc dữ liệu nhạy cảm trong issue công khai.
+The project should publish a private channel such as a security advisory system or security email. Never post exploits or sensitive data in public issues.
 
-### 18.2. Phạm vi thông tin
+### 18.2. Scope of information
 
-Báo cáo cần mô tả thành phần, phiên bản bị ảnh hưởng, điều kiện tái hiện và tác động. Chỉ chia sẻ chi tiết khai thác cần thiết với người xử lý.
+Reports should describe the component, affected versions, reproduction conditions, and impact. Share only necessary exploitation details with the handlers.
 
 ### 18.3. Coordinated disclosure
 
-Maintainer và reporter có thể thống nhất thời gian khắc phục, phát hành bản vá và công bố advisory. Mục tiêu là bảo vệ người dùng trong khi vẫn ghi nhận đóng góp của reporter.
+Maintainers and reporters can agree on remediation timelines, patch releases, and advisory publication. The goal is protecting users while crediting the reporter's contribution.
 
 ### 18.4. Dependency vulnerabilities
 
-Nếu contribution cập nhật dependency để xử lý CVE, cần nêu version bị ảnh hưởng, version đã sửa và kiểm tra compatibility.
+If a contribution updates a dependency to resolve a CVE, list the affected versions, fixed version, and verify compatibility.
 
-## 19. Release và ghi nhận đóng góp
+## 19. Releases and crediting contributions
 
-Merge chưa chắc đồng nghĩa thay đổi đã đến tay người dùng. Dự án cần release process và changelog.
+Merging does not necessarily mean a change has reached users. Projects need a release process and changelog.
 
-### 19.1. Changelog entry
+### 19.1. Changelog entries
 
-Feature, bug fix, breaking change và deprecation nên được ghi trong changelog hoặc release notes. Entry cần liên kết issue/PR khi phù hợp.
+Features, bug fixes, breaking changes, and deprecations should appear in the changelog or release notes. Entries should link issues/PRs where appropriate.
 
-### 19.2. Release version
+### 19.2. Release versions
 
-Maintainer quyết định version theo compatibility policy. Contributor không nên tự tăng version artifact nếu quy trình release do CI hoặc maintainer quản lý.
+Maintainers decide versions according to compatibility policy. Contributors should not bump artifact versions manually if releases are managed by CI or maintainers.
 
 ### 19.3. Release notes
 
-Release notes nên giải thích tác động đến người dùng, migration steps và các giới hạn. Với DSL, cần ví dụ syntax mới và thông tin compiler/runtime compatibility.
+Release notes should explain user impact, migration steps, and limitations. For a DSL, include examples of new syntax and compiler/runtime compatibility details.
 
-### 19.4. Backport
+### 19.4. Backports
 
-Bug fix có thể cần backport về branch đang được hỗ trợ. Backport cần kiểm tra khác biệt API và test trên từng branch.
+Bug fixes may need backporting to actively supported branches. Backports require checking API differences and testing on each target branch.
 
 ### 19.5. Credit
 
-Dự án có thể ghi nhận contributor trong changelog, release notes hoặc contributor list. Cần dùng thông tin công khai mà contributor muốn hiển thị.
+Projects can recognize contributors in changelogs, release notes, or contributor lists. Use only public details that the contributor wishes to display.
 
-## 20. Governance và quyền quyết định
+## 20. Governance and decision authority
 
-Quy trình đóng góp cần nêu rõ ai có quyền quyết định và cách giải quyết bất đồng.
+The contribution process must clarify who holds decision authority and how disagreements are resolved.
 
 ### 20.1. Maintainer responsibilities
 
-Maintainer review, giữ định hướng kỹ thuật, quản lý release và bảo vệ cộng đồng. Quyền merge nên gắn với phạm vi trách nhiệm và policy của dự án.
+Maintainers review changes, steer technical direction, manage releases, and protect the community. Merge rights should align with responsibility scope and project policies.
 
 ### 20.2. Module ownership
 
-Các module như grammar, runtime, IDE và security có thể có owner riêng. Thay đổi cross-module có thể cần nhiều reviewer.
+Modules such as grammar, runtime, IDE, and security may have separate owners. Cross-module changes may require multiple reviewers.
 
 ### 20.3. Design authority
 
-Với thay đổi lớn, có thể có architecture group hoặc technical steering committee quyết định sau khi xem xét proposal và phản hồi cộng đồng.
+For major changes, an architecture group or technical steering committee may decide after evaluating proposals and community feedback.
 
 ### 20.4. Decision records
 
-Quyết định thiết kế nên được lưu lại dưới dạng ADR/RFC hoặc issue summary. Điều này giúp người đến sau hiểu vì sao một lựa chọn được đưa ra.
+Design decisions should be preserved as ADRs/RFCs or issue summaries. This helps future participants understand why a choice was made.
 
 ### 20.5. Conflict resolution
 
-Nếu contributor và maintainer bất đồng, nên dựa vào mục tiêu dự án, compatibility policy, test evidence và quyết định governance. Cần có đường escalation rõ ràng.
+If contributors and maintainers disagree, rely on project goals, compatibility policies, test evidence, and governance decisions. Maintain a clear escalation path.
 
-## 21. Đóng góp theo từng mức độ
+## 21. Contributing by experience level
 
-Người mới có thể bắt đầu từ thay đổi nhỏ rồi mở rộng dần.
+Newcomers can start with small changes and gradually expand their scope.
 
-| Mức độ | Ví dụ | Kỹ năng cần |
+| Level | Examples | Skills Needed |
 |---|---|---|
-| Beginner | Sửa typo, link hỏng, ví dụ nhỏ | Markdown và hiểu tài liệu |
-| Intermediate | Regression test, bug parser nhỏ | Build/test và codebase |
-| Advanced | Grammar feature, resolver, generator | Compiler/DSL architecture |
-| Maintainer-level | Public API, type system, release design | Compatibility và governance |
+| Beginner | Typo fixes, broken links, small examples | Markdown and documentation reading |
+| Intermediate | Regression tests, minor parser bugs | Build/test tooling and codebase |
+| Advanced | Grammar features, resolver, generator | Compiler/DSL architecture |
+| Maintainer-level | Public API, type system, release design | Compatibility and governance |
 
-### 21.1. Good first issue
+### 21.1. Good first issues
 
-Issue dành cho người mới nên có phạm vi nhỏ, expected behavior rõ và chỉ dẫn test. Maintainer có thể gắn nhãn hoặc cung cấp reproduction.
+Beginner-friendly issues should have small scope, clear expected behavior, and testing instructions. Maintainers can add labels or provide reproductions.
 
 ### 21.2. Mentoring
 
-Contributor mới có thể hỏi trước khi nhận issue hoặc xin review thiết kế. Một quy trình thân thiện nên cung cấp hướng dẫn mà không yêu cầu người mới biết toàn bộ kiến trúc ngay lập tức.
+New contributors can ask questions before claiming an issue or request a design review. A welcoming process provides guidance without expecting newcomers to master the entire architecture upfront.
 
-### 21.3. Không chia issue quá nhỏ một cách máy móc
+### 21.3. Do not split issues too mechanically
 
-Task nhỏ chỉ hữu ích khi vẫn có kết quả độc lập. Chia một thay đổi logic thành quá nhiều PR có thể làm tăng chi phí review và integration.
+Small tasks are only useful when they produce independent outcomes. Splitting one logical change across too many PRs increases review and integration overhead.
 
-## 22. Ví dụ: đóng góp một keyword mới cho DSL
+## 22. Example: contributing a new keyword to the DSL
 
-Giả sử người dùng muốn thêm keyword retry vào workflow:
+Suppose users want to add a `retry` keyword to workflows:
 
 ~~~text
 task chargePayment {
@@ -670,47 +670,47 @@ task chargePayment {
 }
 ~~~
 
-Một contribution có thể đi qua các bước:
+A contribution might go through these steps:
 
-1. Mở issue mô tả nhu cầu retry trong workflow.
-2. Cung cấp ví dụ và semantics mong muốn.
-3. Thảo luận default delay, backoff, lỗi được retry và timeout.
-4. Đề xuất grammar và AST representation.
-5. Xác định compatibility với identifier cũ tên retry.
-6. Maintainer chấp thuận proposal.
-7. Thêm parser rule và AST node.
-8. Thêm semantic validation cho số lần retry.
-9. Cập nhật runtime để thực thi policy.
-10. Viết parser, AST, runtime và integration tests.
-11. Cập nhật language server completion/hover.
-12. Thêm documentation và migration note nếu cần.
-13. Gửi PR với before/after example.
-14. Sửa theo review và chờ CI.
-15. Maintainer merge và đưa vào release phù hợp.
+1. Open an issue describing the need for retries in workflows.
+2. Provide examples and desired semantics.
+3. Discuss default delay, backoff, retryable errors, and timeouts.
+4. Propose grammar and AST representation.
+5. Assess compatibility with existing identifiers named `retry`.
+6. Maintainers approve the proposal.
+7. Add the parser rule and AST node.
+8. Add semantic validation for retry counts.
+9. Update the runtime to execute the policy.
+10. Write parser, AST, runtime, and integration tests.
+11. Update language server completion/hover support.
+12. Add documentation and migration notes if needed.
+13. Submit a PR with before/after examples.
+14. Address review feedback and wait for CI.
+15. Maintainers merge and include it in an appropriate release.
 
-### 22.1. Các câu hỏi thiết kế
+### 22.1. Design questions
 
-- Retry có áp dụng cho mọi exception hay chỉ transient errors?
-- Số lần retry có tính lần đầu không?
-- Backoff mặc định là gì?
-- Có jitter không?
-- Có giới hạn tổng thời gian không?
-- Cancellation có dừng retry không?
-- Retry có yêu cầu idempotency không?
-- Workflow state có được lưu bền vững không?
+- Does retry apply to all exceptions or only transient errors?
+- Does the retry count include the initial attempt?
+- What is the default backoff?
+- Is there jitter?
+- Is there a total timeout limit?
+- Does cancellation stop retries?
+- Does retry require idempotency?
+- Is workflow state persisted durably?
 
-Những câu hỏi này cho thấy thay đổi syntax cần semantics và runtime contract, không chỉ một parser rule.
+These questions illustrate why syntax changes require semantic and runtime contracts, not merely a parser rule.
 
-## 23. Mẫu pull request description
+## 23. Sample pull request description
 
-Một pull request description rõ ràng có thể dùng cấu trúc:
+A clear pull request description might follow this structure:
 
 ~~~markdown
 ## Problem
-Mô tả hành vi hiện tại và tác động đến người dùng.
+Describe the current behavior and user impact.
 
 ## Change
-Mô tả hành vi sau thay đổi và phạm vi implementation.
+Describe the new behavior and implementation scope.
 
 ## Example
 Before:
@@ -720,7 +720,7 @@ After:
 ...
 
 ## Compatibility
-Nêu breaking changes, deprecation hoặc migration.
+Note breaking changes, deprecations, or migrations.
 
 ## Validation
 - [ ] Parser tests
@@ -732,51 +732,51 @@ Nêu breaking changes, deprecation hoặc migration.
 Closes #123
 ~~~
 
-Mẫu này chỉ là gợi ý. Nếu repository có PR template, contributor nên dùng template chính thức.
+This template is only a suggestion. If the repository provides an official PR template, contributors should use it.
 
-## 24. Những lỗi thường gặp trong quy trình đóng góp
+## 24. Common mistakes in the contribution process
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Bắt đầu feature lớn mà chưa thảo luận | Patch có thể đi sai hướng | Viết proposal trước |
-| Bug report không có reproduction | Maintainer khó xác nhận | Tạo minimal example |
-| Trộn nhiều mục tiêu trong một PR | Review và rollback khó | Chia theo thay đổi độc lập |
-| Không chạy baseline tests | Không biết lỗi có sẵn hay mới | Chạy test trước khi sửa |
-| Chỉ sửa parser | AST/runtime/editor không đồng bộ | Xem toàn bộ compiler pipeline |
-| Không cập nhật docs | Người dùng không biết syntax/behavior mới | Cập nhật docs cùng code |
-| Bỏ qua compatibility | Dự án cũ bị phá | Kiểm tra source/API/data compatibility |
-| Sửa generated output trực tiếp | Thay đổi bị ghi đè | Sửa source generator/grammar |
-| Commit secret | Credential bị lộ | Secret scan và rotate nếu lỡ commit |
-| Không trả lời review | PR bị đình trệ | Phản hồi từng thread |
-| Cập nhật snapshot mù quáng | Regression được chấp nhận | Review nguyên nhân diff |
-| Dùng dependency không rõ license | Rủi ro pháp lý và bảo mật | Kiểm tra license/provenance |
-| Công bố lỗ hổng công khai quá sớm | Người dùng bị khai thác | Dùng security channel |
-| Không có changelog | Người dùng không biết tác động | Ghi release note |
+| Starting large features without discussion | Patch may head in the wrong direction | Write a proposal upfront |
+| Bug report without reproduction | Maintainers struggle to confirm | Create a minimal example |
+| Mixing multiple goals in one PR | Difficult to review and roll back | Split into independent changes |
+| Skipping baseline tests | Unclear if failures are pre-existing or new | Run tests before making edits |
+| Editing only the parser | AST/runtime/editor become out of sync | Inspect the entire compiler pipeline |
+| Not updating docs | Users unaware of new syntax/behavior | Update docs alongside code |
+| Ignoring compatibility | Breaks existing projects | Check source/API/data compatibility |
+| Editing generated outputs directly | Changes get overwritten | Edit the source generator/grammar |
+| Committing secrets | Credentials are leaked | Secret scanning and rotate if leaked |
+| Ignoring review comments | PR stalls | Respond to every thread |
+| Blindly updating snapshots | Regressions get accepted | Review the cause of diffs |
+| Using dependencies with unclear licenses | Legal and security risks | Check licenses/provenance |
+| Disclosing vulnerabilities publicly too soon | Users get exploited | Use the security channel |
+| No changelog | Users don't know the impact | Write release notes |
 
-## 25. Nguyên tắc thiết kế quy trình đóng góp
+## 25. Principles for designing a contribution process
 
-Một quy trình đóng góp hiệu quả nên:
+An effective contribution process should:
 
-1. **Công khai điểm bắt đầu.** README và CONTRIBUTING guide chỉ rõ cách tham gia.
-2. **Phân loại contribution.** Bug, feature, docs, security và design proposal có luồng phù hợp.
-3. **Yêu cầu reproduction rõ.** Bug report có version, source tối thiểu và expected/actual behavior.
-4. **Thảo luận thay đổi lớn trước implementation.** Grammar, semantics và public API cần design agreement.
-5. **Giữ patch có phạm vi.** Một PR nên có mục tiêu chính và lịch sử dễ review.
-6. **Kiểm tra toàn bộ DSL pipeline.** Parser, AST, semantic, runtime, generator và tooling có thể cùng bị ảnh hưởng.
-7. **Viết regression tests.** Mọi bug fix nên có test tái hiện.
-8. **Cập nhật tài liệu.** Public syntax và behavior phải có docs/examples.
-9. **Bảo vệ compatibility.** Đánh giá source, API, schema và runtime impact.
-10. **Thực thi CI gates.** Build, tests, lint, security và compatibility checks cần rõ.
-11. **Tôn trọng license và quyền đóng góp.** Dùng đúng DCO/CLA nếu dự án yêu cầu.
-12. **Bảo vệ cộng đồng.** Có Code of Conduct và security reporting channel.
-13. **Ghi lại quyết định.** RFC/ADR và changelog giúp duy trì lịch sử.
-14. **Minh bạch quyền quyết định.** Nêu maintainer, module owner và escalation path.
-15. **Ghi nhận đóng góp.** Credit đúng người và đúng phạm vi.
+1. **Publish clear entry points.** `README` and `CONTRIBUTING` guides specify how to participate.
+2. **Categorize contributions.** Bugs, features, docs, security, and design proposals have tailored flows.
+3. **Require clear reproductions.** Bug reports include versions, minimal source, and expected/actual behavior.
+4. **Discuss major changes before implementation.** Grammar, semantics, and public APIs require design agreement.
+5. **Keep patches scoped.** One PR should have a primary goal and a reviewable history.
+6. **Verify the full DSL pipeline.** Parser, AST, semantics, runtime, generator, and tooling may all be impacted.
+7. **Write regression tests.** Every bug fix should include a reproducing test.
+8. **Update documentation.** Public syntax and behavior must have docs/examples.
+9. **Protect compatibility.** Evaluate source, API, schema, and runtime impact.
+10. **Enforce CI gates.** Build, tests, lint, security, and compatibility checks must be clear.
+11. **Respect licenses and contribution rights.** Follow DCO/CLA properly if required by the project.
+12. **Protect the community.** Maintain a Code of Conduct and security reporting channel.
+13. **Record decisions.** RFCs/ADRs and changelogs preserve history.
+14. **Clarify decision authority.** Identify maintainers, module owners, and escalation paths.
+15. **Recognize contributions.** Credit the right people for the right scope.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Quy trình đóng góp giúp cộng đồng cải thiện DSL một cách có tổ chức. Một contribution có thể bắt đầu từ bug report, documentation fix hoặc feature proposal, nhưng cần đi qua các bước phù hợp: hiểu dự án, thống nhất phạm vi, thực hiện thay đổi, viết tests, cập nhật docs, gửi pull request và review.
+The contribution process enables the community to improve a DSL in an organized manner. A contribution can begin as a bug report, documentation fix, or feature proposal, yet it must follow appropriate steps: understanding the project, aligning on scope, implementing changes, writing tests, updating docs, submitting a pull request, and completing review.
 
-Với DSL, thay đổi grammar thường kéo theo AST, semantics, runtime, generated code và editor tooling. Vì vậy, contributor cần xem xét toàn bộ đường đi từ source đến behavior, đặc biệt là compatibility và migration. Maintainer cần cung cấp quy tắc rõ ràng, CI đáng tin cậy, review công bằng và governance minh bạch.
+For a DSL, grammar changes often ripple through AST, semantics, runtime, generated code, and editor tooling. Consequently, contributors must consider the entire path from source to behavior—especially compatibility and migration. Maintainers must provide clear guidelines, reliable CI, fair reviews, and transparent governance.
 
-Khi quy trình được tài liệu hóa và áp dụng nhất quán, người mới dễ tham gia, maintainer giảm chi phí điều phối và chất lượng DSL được duy trì qua nhiều release. Đóng góp khi đó trở thành một phần có thể kiểm tra, ghi nhận và phát triển bền vững của vòng đời ngôn ngữ.
+When the process is documented and applied consistently, newcomers join more easily, maintainers spend less effort coordinating, and DSL quality is sustained across many releases. Contributions then become a verifiable, credited, and sustainable part of the language lifecycle.

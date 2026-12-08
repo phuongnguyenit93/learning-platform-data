@@ -1,10 +1,10 @@
-# Điều kiện tĩnh và điều kiện cần đánh giá lúc chạy trong pointcut AOP
+# Static vs. Runtime-Evaluated Conditions in AOP Pointcuts
 
-> **Mục tiêu học tập:** Phân biệt những điều kiện lựa chọn join point có thể quyết định từ cấu trúc chương trình với những điều kiện phụ thuộc dữ liệu/ngữ cảnh tại **mỗi lần thực thi**; hiểu cách hai nhóm điều kiện phối hợp trong một pointcut, thời điểm đánh giá, lợi ích của việc lọc sớm, giới hạn của weaving và cách kiểm thử để tránh lựa chọn thừa hoặc bỏ sót điểm can thiệp.
+> **Learning objective:** Distinguish join-point selection conditions decidable from program structure from those depending on data/context at **each execution**; understand how both groups collaborate in a pointcut, evaluation timing, benefits of early filtering, weaving limits, and how to test to avoid over-selection or missed join points.
 
-## 1. Vì sao cùng một phương thức có lần được chọn, lần không?
+## 1. Why does the same method match on one call and not another?
 
-Giả sử một chính sách AOP cần đo thời gian xử lý **chỉ khi** một thao tác thanh toán có mã khách hàng thuộc nhóm ưu tiên và số tiền đạt ngưỡng. Phương thức có thể được gọi nhiều lần:
+Suppose an AOP policy must measure processing time **only when** a payment operation has a priority customer tier and an amount reaching a threshold. The method may be called multiple times:
 
 ~~~java
 pay("VIP", 120);
@@ -12,42 +12,42 @@ pay("VIP", 20);
 pay("NORMAL", 150);
 ~~~
 
-*Đây là ba lời gọi minh họa, chưa phải chương trình Java độc lập.*
+*These are three illustrative calls, not a standalone Java program.*
 
-Cả ba lời gọi có cùng **phương thức được chọn theo tên và chữ ký**. Nhưng điều kiện **giá trị đối số** chỉ đúng ở lần đầu.
+All three calls invoke the same **method selected by name and signature**. Yet the **argument value** condition holds only on the first call.
 
-Muốn mô tả chính sách đó, ta cần hai loại thông tin:
+To express that policy, two kinds of information are needed:
 
-- **Thông tin cấu trúc:** có đang thực thi phương thức `pay(String, int)` trong loại thành phần dự định không? Phương thức có dấu hiệu khai báo cần thiết không?
-- **Thông tin động:** ở lần gọi cụ thể, tier có bằng `"VIP"` và amount có đạt ngưỡng `100` hay không?
+- **Structural information:** is the `pay(String, int)` method in the intended component type executing? Does the method carry the required declarative marker?
+- **Dynamic information:** on a specific call, is `tier` equal to `"VIP"` and does `amount` meet the threshold `100`?
 
-Trong AOP (Aspect-Oriented Programming), **pointcut** mô tả điều kiện chọn một tập **join point**; **advice** là hành vi bổ sung tại các điểm được chọn. Điều kiện có thể có phần xác định được từ cấu trúc mã và phần phải kiểm tra khi chương trình chạy. Đây là cốt lõi của việc phân biệt **static matching** và **dynamic matching**.
+In AOP (Aspect-Oriented Programming), a **pointcut** describes the condition selecting a set of **join points**; **advice** is the extra behavior executed at selected points. Conditions can have a part determinable from code structure and a part that must be checked while the program runs. This is the core distinction between **static matching** and **dynamic matching**.
 
-Không được suy rằng tên gọi “static” ở đây chỉ nói đến từ khóa `static` của Java. “Tĩnh” nói về **thông tin cần để quyết định điều kiện**, hoàn toàn khác với khái niệm **static method**.
+Do not assume the word “static” here refers only to Java's `static` keyword. “Static” describes **the information needed to decide the condition**, completely distinct from the concept of a **static method**.
 
-## 2. Join point, pointcut, shadow và lần xuất hiện động
+## 2. Join points, pointcuts, shadows, and dynamic occurrences
 
-Những khái niệm dưới đây cần được giữ riêng:
+These concepts must be kept distinct:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Join point** | Điểm/sự kiện trong mô hình thực thi mà cơ chế AOP có thể nhận diện | Một lần thực thi của `pay(...)` |
-| **Join point shadow** | Vị trí trong mã có khả năng tạo join point tại lúc chạy, trong những mô hình có thuật ngữ này | Thân phương thức `pay(String,int)` hoặc một call site |
-| **Pointcut** | Điều kiện chọn những join point cần áp dụng chính sách | Chọn `pay` khi tier VIP và amount đạt ngưỡng |
-| **Điều kiện tĩnh** | Phần lựa chọn có thể quyết định từ thông tin cấu trúc được cung cấp, không cần giá trị của lần chạy đó | Tên, chữ ký, loại join point |
-| **Điều kiện động** | Phần phụ thuộc dữ liệu hoặc ngữ cảnh của một lần xuất hiện | Giá trị đối số, đối tượng thực tế, luồng điều khiển |
-| **Advice** | Hành vi thực hiện tại join point được chọn | Ghi bắt đầu/kết thúc |
-| **Weaving** | Cơ chế kết hợp hành vi aspect vào chương trình | Kết hợp advice tại phạm vi điểm được hỗ trợ |
+| **Join point** | A point/event in the execution model recognizable by the AOP mechanism | An execution of `pay(...)` |
+| **Join point shadow** | A location in code capable of producing join points at runtime, in models using this term | The body of `pay(String,int)` or a call site |
+| **Pointcut** | A condition selecting join points where a policy applies | Select `pay` when tier is VIP and amount meets threshold |
+| **Static condition** | The selection part decidable from provided structural information, needing no data from that specific run | Name, signature, join point kind |
+| **Dynamic condition** | The part depending on data or context of a specific occurrence | Argument values, actual object, control flow |
+| **Advice** | Behavior performed at selected join points | Record start/end |
+| **Weaving** | Mechanism combining aspect behavior into the program | Integrating advice across supported points |
 
-Một phương thức được biên dịch một lần nhưng thực thi nhiều lần. Với pointcut chỉ dựa trên **chữ ký phương thức**, các lần đó thường cho cùng một câu trả lời lựa chọn (giả sử cấu trúc mã không thay đổi). Với pointcut dựa trên **đối số thực tế**, mỗi lần thực thi có thể cho câu trả lời khác nhau.
+A method is compiled once yet executes many times. For a pointcut relying solely on **method signature**, those executions usually yield the same selection answer (assuming code structure does not change). For a pointcut relying on **actual arguments**, each execution can yield a different answer.
 
-Các tên như *shadow* hoặc cách phân loại join point là những khái niệm trong một số mô hình AOP; không phải mọi công cụ đều mô tả hoặc cung cấp cùng loại điểm.
+Terms like *shadow* or join point taxonomies belong to specific AOP models; not every tool describes or exposes the same kinds of points.
 
-## 3. Định nghĩa chính xác điều kiện tĩnh
+## 3. Precisely defining static conditions
 
-Một điều kiện được gọi là **tĩnh** khi kết quả chọn có thể được xác định từ **thông tin không thay đổi giữa các lần xuất hiện của điểm đang xét**, trong phạm vi mô hình và cấu hình hiện hành.
+A condition is **static** when its selection outcome can be determined from **information invariant across occurrences of the considered point**, within the current model and configuration.
 
-Ví dụ mô tả khái niệm:
+Conceptual description example:
 
 ~~~text
 S(j) =
@@ -56,28 +56,28 @@ S(j) =
     AND declaredParameterTypes(j) = (String, int)
 ~~~
 
-Nếu cơ chế biết trước loại join point và chữ ký khai báo, nó có thể kết luận rằng những điểm không thuộc `pay(String,int)` **không bao giờ được chọn bởi phần này**.
+If the mechanism knows the join point kind and declared signature upfront, it can conclude that points outside `pay(String,int)` **will never be selected by this part**.
 
-Những đặc tính thường dùng cho static matching khi mô hình AOP hỗ trợ:
+Properties commonly used for static matching when supported by the AOP model:
 
-- Loại join point: method execution, method call, constructor execution, field access…
-- Tên phương thức, lớp khai báo và chữ ký tham số.
-- Phạm vi kiểu hoặc package theo cấu trúc đã biết.
-- Modifier khai báo như public/private/static/final khi có ý nghĩa trong ngôn ngữ biểu thức.
-- Metadata khai báo được công cụ đọc trong giai đoạn phù hợp, ví dụ annotation.
-- Vị trí mã/call site đối với những mô hình có khả năng xác định chúng.
+- Join point kind: method execution, method call, constructor execution, field access…
+- Method name, declaring class, and parameter signature.
+- Type or package scope within known structure.
+- Declaration modifiers like public/private/static/final when meaningful in the expression language.
+- Declarative metadata read by the tool at an appropriate stage, such as annotations.
+- Code location/call site in models capable of identifying them.
 
-**Lưu ý quan trọng:** “Có thể xác định bằng thông tin cấu trúc” **không đồng nghĩa** “bắt buộc được đánh giá khi biên dịch”. Công cụ có thể lấy thông tin ấy lúc biên dịch, lúc nạp lớp hoặc ở thời điểm thiết lập một cơ chế can thiệp. Thời điểm **đánh giá** khác với **loại thông tin mà điều kiện cần**.
+**Important note:** “Determinable from structural information” **does not mean** “must be evaluated at compile time”. A tool might read that information at compile time, class-load time, or when configuring an interception mechanism. **When evaluation happens** differs from **what kind of information the condition requires**.
 
-### 3.1. Khi nào thông tin trông có vẻ tĩnh nhưng chưa đủ?
+### 3.1. When does seemingly static information turn out insufficient?
 
-Một biểu thức “đối tượng đích có runtime type là `PremiumPaymentService`” phụ thuộc kiểu thực tế của receiver tại lần chạy nếu kiểu ấy chưa xác định. Dù tên lớp là một hằng chuỗi, bản chất phép kiểm tra vẫn có thể **động**.
+An expression “target object has runtime type `PremiumPaymentService`” depends on the receiver's actual type at run time if that type is not yet guaranteed. Even though the class name is a constant string, the nature of the check can still be **dynamic**.
 
-Ngược lại, “phương thức được khai báo trong `PaymentService`” có thể là cấu trúc xác định ngay từ mô tả phương thức. Phân biệt **declared type** với **runtime type** giúp tránh nhầm lẫn.
+Conversely, “method is declared in `PaymentService`” can be structural information determinable immediately from method metadata. Distinguishing **declared type** from **runtime type** avoids confusion.
 
-## 4. Định nghĩa chính xác điều kiện cần đánh giá lúc chạy
+## 4. Precisely defining runtime-evaluated conditions
 
-**Điều kiện động** chỉ quyết định được khi có dữ liệu/ngữ cảnh của một **lần xuất hiện thực tế**. Ví dụ:
+A **dynamic condition** can be decided only with data/context from an **actual occurrence**. Example:
 
 ~~~text
 D(event) =
@@ -85,90 +85,90 @@ D(event) =
     AND actualArg(event, 1) >= 100
 ~~~
 
-Giá trị đối số thay đổi giữa các lời gọi nên dù cùng một phương thức, `D` có thể đúng ở sự kiện này và sai ở sự kiện khác.
+Argument values change between calls, so for the exact same method, `D` can be true on one event and false on another.
 
-Các nguồn thông tin động thường gặp khi mô hình AOP hỗ trợ:
+Common sources of dynamic information when supported by the AOP model:
 
-- Giá trị tham số tại lần gọi.
-- Kiểu runtime hoặc danh tính của receiver/target.
-- Ngữ cảnh luồng điều khiển: join point xảy ra bên trong một chuỗi lời gọi nhất định hay không.
-- Trạng thái khả dụng lúc chạy mà một điều kiện động hợp lệ được phép kiểm tra.
-- Ngữ cảnh theo luồng/tác vụ, nếu công cụ có thể truyền và đọc nó ở đúng join point.
+- Parameter values on that invocation.
+- Runtime type or identity of the receiver/target.
+- Control-flow context: whether the join point occurs inside a particular call chain.
+- Runtime-available state that a valid dynamic condition is permitted to inspect.
+- Thread/task context, if the tool can propagate and read it at the right join point.
 
-**Điều kiện động không đương nhiên được phép đọc mọi biến cục bộ** nằm bên trong thân phương thức. Mỗi mô hình join point chỉ cung cấp một tập thông tin nhất định. Ví dụ, AOP chỉ đặt điểm chặn tại lời gọi method có thể đọc những đối số mà điểm chặn nhận được; nó không tự nhìn thấy mọi biến nội bộ hoặc tất cả tác dụng phụ sau đó.
+**Dynamic conditions do not automatically have access to every local variable** inside a method body. Each join point model exposes only a defined set of data. For example, AOP intercepting only at method calls can read arguments passed to that interception point; it cannot automatically see all internal variables or subsequent side effects.
 
-### 4.1. “Đánh giá lúc chạy” không có nghĩa “luôn luôn chậm”
+### 4.1. “Evaluated at runtime” does not mean “always slow”
 
-Một so sánh số nguyên lúc chạy có thể rất rẻ; một phép tra cứu trạng thái phức tạp có thể đắt. Chi phí phụ thuộc biểu thức và cách triển khai, không chỉ nhãn static/dynamic. Tối ưu hợp lý bắt đầu từ **tránh kiểm tra động tại điểm đã chắc chắn không khớp theo cấu trúc**.
+An integer comparison at runtime can be very cheap; a complex state lookup can be expensive. Cost depends on the expression and implementation, not just the static/dynamic label. Sound optimization starts by **avoiding dynamic checks at points already guaranteed not to match structurally**.
 
-## 5. Mô hình toán học: lọc tĩnh rồi lọc động
+## 5. Mathematical model: static filtering then dynamic filtering
 
-Gọi:
+Let:
 
-- `J`: tập join point mà công cụ AOP có thể xét.
-- `s`: một vị trí/cấu trúc điểm ứng viên.
-- `e`: một lần xuất hiện động tương ứng khi chạy.
-- `S(s)`: điều kiện tĩnh.
-- `D(e)`: điều kiện động.
-- `P(e)`: kết quả lựa chọn của pointcut đối với lần xuất hiện `e`.
+- `J`: the set of join points the AOP tool can examine.
+- `s`: a candidate structural location/point.
+- `e`: a corresponding dynamic occurrence at runtime.
+- `S(s)`: the static condition.
+- `D(e)`: the dynamic condition.
+- `P(e)`: the pointcut's selection outcome for occurrence `e`.
 
-Một mô hình đơn giản là:
+A simple model is:
 
 ~~~text
 P(e) = S(shadow(e)) AND D(e)
 ~~~
 
-Trong đó `shadow(e)` chỉ vị trí cấu trúc gắn với lần xuất hiện động `e`, khi mô hình có khái niệm tương ứng.
+where `shadow(e)` denotes the structural location associated with dynamic occurrence `e`, when the model defines that concept.
 
-Nếu `S` sai, toàn bộ `P` sai **bất kể** đối số, receiver hay luồng điều khiển. Nếu `S` đúng, muốn kết luận `P` đúng còn phải đánh giá `D`.
+If `S` is false, all of `P` is false **regardless** of arguments, receiver, or control flow. If `S` is true, concluding `P` is true also requires evaluating `D`.
 
-| S (tĩnh) | D (động) | P = S AND D |
+| S (static) | D (dynamic) | P = S AND D |
 |---|---|---|
-| Sai | Sai | Sai |
-| Sai | Đúng theo giá trị giả định | Sai |
-| Đúng | Sai | Sai |
-| Đúng | Đúng | **Đúng** |
+| False | False | False |
+| False | True hypothetically | False |
+| True | False | False |
+| True | True | **True** |
 
-Về thực thi, với những điểm đã được loại bởi phần tĩnh, **không cần đánh giá D**. Đây là cơ sở của phép lọc hai giai đoạn.
+In execution, for points already eliminated by the static part, **there is no need to evaluate D**. This is the basis of two-phase filtering.
 
-Tất nhiên, không phải mọi pointcut có thể tách sạch thành một `S` duy nhất và một `D` duy nhất bằng cú pháp đơn giản; những biểu thức có nhiều nhánh OR, loại join point khác nhau và ngữ cảnh phức tạp có thể cần nhiều tập con hoặc trạng thái trung gian.
+Of course, not every pointcut decomposes cleanly into one `S` and one `D` via simple syntax; expressions with multiple OR branches, mixed join point kinds, and complex contexts may require multiple subsets or intermediate states.
 
-## 6. Ba kết quả trong phân tích tĩnh: luôn đúng, luôn sai, cần kiểm tra động
+## 6. Three outcomes in static analysis: always true, always false, needs runtime check
 
-Một cách mô tả tối ưu hữu ích là phân tích một **join point shadow** và trả về một trong ba trạng thái:
+A useful optimization model analyzes a **join point shadow** and yields one of three states:
 
-1. **NEVER / luôn sai:** chắc chắn điểm đó không khớp pointcut; không cần chèn logic advice.
-2. **ALWAYS / luôn đúng:** theo thông tin và hợp đồng đang xét, điểm đó luôn khớp; không cần điều kiện động cho chính pointcut đó.
-3. **MAYBE / phụ thuộc lúc chạy:** có khả năng khớp, cần sinh hoặc đặt một phép kiểm tra động.
+1. **NEVER / always false:** definitely never matches the pointcut; no advice logic needs insertion.
+2. **ALWAYS / always true:** under the examined information and contracts, always matches; no dynamic check needed for that pointcut itself.
+3. **MAYBE / runtime-dependent:** may match; must emit or attach a dynamic check.
 
-Ví dụ:
+Example:
 
 ~~~text
 Pointcut: execution(pay(String,int)) AND tier == "VIP"
 
-Một vị trí refund(String,int):
+A site refund(String,int):
     structural match = NEVER
 
-Một vị trí pay(String,int):
+A site pay(String,int):
     structural match = MAYBE
-    vì tier của từng lần chạy chưa được biết
+    because tier of each run is not yet known
 ~~~
 
-Với pointcut chỉ là `execution(pay(String,int))`, cùng vị trí `pay` có thể được kết luận **ALWAYS** về phần phù hợp của pointcut, trong phạm vi mô hình xác định.
+With a pointcut consisting solely of `execution(pay(String,int))`, that same `pay` site can be concluded **ALWAYS** with respect to pointcut matching, within the defined model.
 
-Tên **ALWAYS / NEVER / MAYBE** là cách giải thích kết quả phân tích; không nhất thiết là enum hay API công khai của công cụ. Cũng cần phân biệt kết quả *pointcut có thể khớp* với việc advice **thật sự chạy**: mã có thể không bao giờ được thực thi trong ca thử, nằm ngoài phạm vi weaving hoặc bị ràng buộc bởi đường can thiệp.
+The labels **ALWAYS / NEVER / MAYBE** explain analysis outcomes; they are not necessarily public enums or APIs of any tool. Also distinguish *whether a pointcut can match* from whether advice **actually runs**: code might never execute in a test case, lie outside weaving scope, or be constrained by interception paths.
 
-## 7. Ví dụ Java 17: cùng phương thức, kết quả lựa chọn khác nhau từng lần gọi
+## 7. Java 17 example: same method, different selection per call
 
-Chương trình sau **mô phỏng** tách điều kiện tĩnh/động bằng `java.lang.reflect.Proxy`. Nó sử dụng Java chuẩn để cho thấy:
+The following program **simulates** separating static/dynamic conditions using `java.lang.reflect.Proxy`. Using standard Java, it shows:
 
-- **Kiểm tra tĩnh một lần trong bước chuẩn bị**: phương thức giao diện có dấu hiệu `@Observed`, tên là `pay` và có hai tham số với đúng kiểu.
-- **Kiểm tra động ở mỗi lời gọi đủ điều kiện tĩnh**: tier là `"VIP"`, amount từ 100 trở lên.
-- **Phần can thiệp** chỉ in before/after cho lời gọi thỏa cả hai điều kiện.
+- **One-time static check during preparation**: interface method has `@Observed`, is named `pay`, and has two parameters of the right types.
+- **Dynamic check on each statically eligible call**: `tier` is `"VIP"`, `amount` is at least 100.
+- **Interception behavior** prints before/after only for calls satisfying both conditions.
 
-**Giới hạn cần nhớ:** Đây là ví dụ trực quan về điều kiện lựa chọn; Java Dynamic Proxy chỉ quan sát các lời gọi **đi qua proxy** của giao diện. Nó không phải một hệ AOP tự động weaving mọi loại join point. Phần `after` trong chương trình chỉ chạy sau khi lời gọi đích hoàn tất bình thường.
+**Limitation to remember:** This is a visual illustration of selection conditions; Java Dynamic Proxy observes only calls **passing through the interface proxy**. It is not an AOP system automatically weaving every join point kind. The `after` section in the program runs only after the target call completes normally.
 
-Lưu file **`StaticDynamicPointcutDemo.java`**:
+Save file **`StaticDynamicPointcutDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -206,7 +206,7 @@ public class StaticDynamicPointcutDemo {
         }
     }
 
-    // Phần cấu trúc: có thể chuẩn bị trước các lần gọi.
+    // Structural part: can be prepared ahead of calls.
     static boolean staticMatch(Method method) {
         return method.isAnnotationPresent(Observed.class)
                 && method.getName().equals("pay")
@@ -216,7 +216,7 @@ public class StaticDynamicPointcutDemo {
                 && method.getParameterTypes()[1] == int.class;
     }
 
-    // Phần động: giá trị có thể đổi ở từng lần gọi.
+    // Dynamic part: values may vary on each call.
     static boolean dynamicMatch(Object[] values) {
         return values != null
                 && values.length == 2
@@ -287,14 +287,14 @@ public class StaticDynamicPointcutDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac StaticDynamicPointcutDemo.java
 java StaticDynamicPointcutDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 static candidates: pay=true, status=false
@@ -314,102 +314,102 @@ business status A-1
 status-A-1
 ~~~
 
-### 7.1. Đọc kết quả theo hai giai đoạn
+### 7.1. Reading the results in two phases
 
-| Lần gọi qua proxy | Phần tĩnh | Phần động | Advice | Vì sao? |
+| Call via proxy | Static part | Dynamic part | Advice | Why? |
 |---|---|---|---|---|
-| `pay("VIP",120)` | Đúng | Đúng | **Có** | Đúng chữ ký/annotation và giá trị |
-| `pay("VIP",20)` | Đúng | Sai | Không | Số tiền dưới ngưỡng |
-| `pay("NORMAL",150)` | Đúng | Sai | Không | tier không phải VIP |
-| `status("A-1")` | Sai | **Không đánh giá** | Không | Không thuộc cấu trúc được chọn |
+| `pay("VIP",120)` | True | True | **Yes** | Matches signature/annotation and values |
+| `pay("VIP",20)` | True | False | No | Amount below threshold |
+| `pay("NORMAL",150)` | True | False | No | Tier is not VIP |
+| `status("A-1")` | False | **Not evaluated** | No | Outside selected structure |
 
-Lời gọi `status` được hiển thị `dynamic=SKIP` để nhấn mạnh rằng **khi phần tĩnh chắc chắn sai, phần động không cần chạy**. Tuy nhiên, mã nghiệp vụ của `status` vẫn chạy bình thường. Điều kiện pointcut quyết định có gắn hành vi bổ sung hay không; nó không quyết định liệu hoạt động nghiệp vụ có được thực thi, trừ khi một advice khác có chủ đích làm thay đổi luồng điều khiển.
+The `status` call prints `dynamic=SKIP` to emphasize that **when the static part is definitely false, the dynamic part need not run**. Still, `status`'s business code executes normally. Pointcut conditions decide whether extra behavior attaches; they do not decide whether the business operation executes, unless an advice intentionally alters control flow.
 
-### 7.2. Annotation được đọc ở đâu?
+### 7.2. Where are annotations read?
 
-Trong ví dụ, `@Observed` nằm ở phương thức **giao diện** và `Method` mà proxy dùng cũng thuộc giao diện. `@Retention(RUNTIME)` làm annotation có thể được reflection đọc lúc chạy.
+In the example, `@Observed` sits on the **interface** method, and the `Method` passed to the proxy belongs to the interface. `@Retention(RUNTIME)` allows reflection to read the annotation at runtime.
 
-Nếu đặt annotation **chỉ trên phương thức của lớp triển khai** mà vẫn dùng `Method` từ giao diện, kết quả `isAnnotationPresent` có thể khác. Một công cụ AOP khác có thể quy định lookup metadata theo lớp đích, interface, method được resolve hoặc chuỗi kế thừa. Đó là vấn đề **nguồn thông tin cấu trúc**, không có nghĩa annotation đột nhiên trở thành điều kiện phụ thuộc giá trị tham số.
+If the annotation were placed **only on the implementation class method** while still inspecting the interface `Method`, `isAnnotationPresent` could differ. Another AOP tool might look up metadata on the target class, interface, resolved method, or inheritance chain. That is a question of **structural information source**, not that annotations suddenly become argument-value conditions.
 
-### 7.3. Bảng tĩnh không làm biến mất mọi kiểm tra lúc chạy
+### 7.3. Static tables do not eliminate all runtime checks
 
-`Map<Method, Boolean>` được lập trước các lời gọi để minh họa quá trình **chuẩn bị tập ứng viên theo cấu trúc**. Handler vẫn cần tìm cờ ứng viên mỗi lần lời gọi đi qua proxy, rồi kiểm tra đối số cho các lời gọi đủ điều kiện. Cơ chế weaving thực tế có thể tạo mã khác, phân giải/caching ở thời điểm khác hoặc loại hẳn các điểm không cần chặn.
+`Map<Method, Boolean>` is built prior to calls to illustrate **preparing structural candidates**. The handler still looks up the candidate flag on each call through the proxy, then checks arguments for eligible calls. Real weaving mechanisms may generate different code, resolve/cache at different times, or omit interception hooks entirely at excluded sites.
 
-Đừng đồng nhất cách tổ chức `Map` ở Java thuần với thuật toán bắt buộc của mọi bộ máy AOP.
+Do not equate organizing a `Map` in plain Java with the mandatory algorithm of every AOP engine.
 
-## 8. Tại sao phải phân biệt “điều kiện động” với “advice”?
+## 8. Why distinguish “dynamic condition” from “advice”?
 
-Một số người đặt kiểm tra giá trị bên trong advice:
+Some people put value checks inside advice:
 
 ~~~text
-Pointcut rộng: chọn mọi lần thực thi pay(...)
+Broad pointcut: select all executions of pay(...)
 Advice:
-    nếu tier = "VIP" và amount >= 100:
-        ghi đo lường
+    if tier = "VIP" and amount >= 100:
+        record metrics
 ~~~
 
-Một cách khác là mô tả điều kiện giá trị như một phần của pointcut (nếu ngôn ngữ/cơ chế AOP hỗ trợ), để chỉ chọn những lần cần chạy advice.
+Another approach is expressing the value condition as part of the pointcut (when the AOP language/mechanism supports it) so only qualifying invocations are selected.
 
-**Sự khác biệt về thiết kế:**
+**Design difference:**
 
-- **Pointcut động:** thể hiện *khi nào một join point đủ điều kiện để advice tham gia*.
-- **Điều kiện trong advice:** thể hiện *hành vi bên trong advice cần thực hiện gì*, sau khi advice đã được kích hoạt bởi pointcut.
+- **Dynamic pointcut:** expresses *when a join point qualifies for advice participation*.
+- **Condition inside advice:** expresses *what behavior advice performs* once triggered by the pointcut.
 
-Hai cách có thể cùng tạo một dòng log ở ví dụ đơn giản nhưng **không mặc nhiên tương đương** về thứ tự, kiểm soát luồng, giá trị trả về, ngoại lệ, chi phí hoặc khả năng phối hợp với nhiều advice.
+Both approaches can produce the same log line in a simple example, yet they are **not inherently equivalent** regarding ordering, flow control, return values, exceptions, cost, or composition across multiple advices.
 
-Không nên đẩy mọi quy tắc nghiệp vụ vào pointcut. Nếu điều kiện gắn với quyết định nghiệp vụ sâu bên trong, tốt hơn nên thiết kế một ranh giới API/chính sách nghiệp vụ rõ ràng rồi lựa chọn AOP ở ranh giới thực sự xuyên suốt.
+Do not push every business rule into pointcuts. If a condition ties to deep business decisions, it is better to design a clear API/business policy boundary and apply AOP at genuinely cross-cutting boundaries.
 
-## 9. Điều kiện cấu trúc nào hay được xem là tĩnh?
+## 9. Which structural conditions are typically considered static?
 
-### 9.1. Tên phương thức và chữ ký
+### 9.1. Method names and signatures
 
-Ví dụ mô tả:
+Descriptive example:
 
 ~~~text
 execution of pay(String, int)
 ~~~
 
-Khi cơ chế có loại join point method execution và biết chữ ký khai báo, phần lựa chọn có thể được quyết định theo cấu trúc. Với overload như `pay(String)` và `pay(String,int)`, hai chữ ký khác nhau; cần tránh wildcard quá rộng vô tình bao phủ cả hai.
+When the mechanism supports method execution join points and knows declared signatures, selection can be decided structurally. With overloads like `pay(String)` and `pay(String,int)`, the two signatures differ; avoid overly broad wildcards that accidentally capture both.
 
-Trong Java, generic type arguments chịu **type erasure**. Một biểu thức muốn chọn dựa trên `List<String>` đối lập `List<Integer>` cần kiểm tra metadata/cơ chế thực tế; không được giả định mỗi loại generic đều tạo một chữ ký runtime độc lập.
+In Java, generic type arguments undergo **type erasure**. An expression attempting to distinguish `List<String>` vs. `List<Integer>` must check actual tool metadata/capabilities; do not assume every generic specialization creates an independent runtime signature.
 
-### 9.2. Lớp, interface, package và modifier
+### 9.2. Classes, interfaces, packages, and modifiers
 
-“Phương thức được khai báo trong package X” thường là điều kiện cấu trúc; “receiver thật lúc chạy có runtime type Y” có thể cần thông tin động. Một cơ chế weaving có thể suy ra một số trường hợp từ cấu trúc để tránh phép kiểm tra runtime; nhưng không được suy ngược rằng mọi điều kiện liên quan kiểu đều tĩnh.
+“Method declared in package X” is usually a structural condition; “actual receiver at runtime has type Y” may require dynamic information. A weaving mechanism may deduce some cases structurally to omit runtime checks, yet you must not conclude backwards that every type-related condition is static.
 
-Modifier `static` trong Java là metadata của một method; kiểm tra **method có khai báo static hay không** có thể là điều kiện tĩnh. Điều này khác hoàn toàn với nhãn “static pointcut matching”.
+The `static` modifier in Java is method metadata; checking **whether a method is declared static** can be a static condition. This is completely different from the label “static pointcut matching”.
 
-### 9.3. Annotation/metadata
+### 9.3. Annotations/metadata
 
-Một dấu hiệu khai báo có thể là điều kiện cấu trúc nếu công cụ kiểm tra trên phần tử đã xác định (class/method/field). Phải làm rõ **vị trí khai báo**, thời điểm metadata có thể truy xuất, chính sách kế thừa annotation và việc weave những lớp liên quan.
+A declarative marker can be a structural condition if the tool checks it on identified elements (class/method/field). Clarify **declaration placement**, when metadata can be retrieved, annotation inheritance policies, and weaving of related classes.
 
-Không phải mọi annotation đều tồn tại ở runtime. Một số được dùng ở giai đoạn nguồn hoặc class file theo retention của Java; khả năng nhìn thấy qua reflection thông thường khác với khả năng phân tích bytecode.
+Not every annotation persists at runtime. Some exist only at source or class-file stages per Java retention; what standard reflection sees differs from bytecode analysis.
 
-## 10. Điều kiện động nào thường cần kiểm tra theo từng lần xuất hiện?
+## 10. Which dynamic conditions typically need per-occurrence checks?
 
-### 10.1. Giá trị đối số
+### 10.1. Argument values
 
-Cùng `pay(String,int)`, lời gọi `pay("VIP",120)` và `pay("NORMAL",120)` chỉ khác dữ liệu đầu vào. Nếu mục tiêu là chọn **VIP**, pointcut phải dùng thông tin giá trị ở lần chạy hoặc ranh giới khác thể hiện rõ phân loại đó.
+For the same `pay(String,int)`, calls `pay("VIP",120)` and `pay("NORMAL",120)` differ only in input data. If the goal is selecting **VIP**, the pointcut must use runtime value info or another boundary explicitly representing that classification.
 
-### 10.2. Kiểu đối tượng đích thực tế
+### 10.2. Actual target object type
 
-Một biến kiểu interface có thể tham chiếu nhiều lớp triển khai. Nếu pointcut phân biệt theo **runtime receiver type**, nó có thể cần kiểm tra đối tượng của lần thực thi, trong phạm vi mô hình hỗ trợ `this`, `target` hoặc khái niệm tương ứng.
+An interface-typed variable can reference multiple implementation classes. If a pointcut distinguishes by **runtime receiver type**, it may need to inspect the execution's object within the scope of `this`, `target`, or equivalent concepts supported by the model.
 
-Cần phân biệt kiểm tra **kiểu khai báo của phương thức**, **kiểu runtime của đối tượng** và **kiểu tham số thực tế**. Ba thông tin không nhất thiết trùng nhau.
+Distinguish checking **declared method type**, **runtime object type**, and **actual parameter type**. These three need not coincide.
 
-### 10.3. Luồng điều khiển
+### 10.3. Control flow
 
-Một điều kiện như “chỉ khi lời gọi xảy ra **trong luồng điều khiển của một thao tác cấp cao**” phụ thuộc ngữ cảnh tại thời điểm join point xuất hiện. Những mô hình AOP có hỗ trợ loại điều kiện này có thể phải theo dõi trạng thái ngữ cảnh hoặc chuỗi thực thi.
+A condition like “only when the call occurs **within the control flow of a high-level operation**” depends on context when the join point occurs. AOP models supporting such conditions may need to track context state or execution chains.
 
-Một lời gọi thực hiện trên thread khác hoặc công việc bất đồng bộ **không mặc nhiên vẫn nằm trong cùng ngữ cảnh**. Cách truyền dữ liệu liên luồng là một thiết kế riêng, không thể tự suy ra từ biểu thức pointcut.
+A call executing on another thread or as an async task **does not automatically remain in the same context**. Cross-thread data transfer is a separate design concern and cannot be assumed from a pointcut expression alone.
 
-### 10.4. Trạng thái bên ngoài
+### 10.4. External state
 
-Điều kiện đọc trạng thái thay đổi của một cấu hình, đối tượng hoặc thành phần ngoài có thể là động. Tuy nhiên, việc nhúng một lời gọi I/O chậm hoặc có tác dụng phụ vào điều kiện chọn cần được cân nhắc nghiêm túc. Nhiều ngôn ngữ pointcut không cho phép tùy ý gọi mã như vậy; nếu có, chi phí, exception và tính quyết định cần được làm rõ.
+A condition reading mutable state from configuration, an object, or an external component can be dynamic. However, embedding slow I/O or side-effecting calls inside selection conditions requires serious caution. Many pointcut languages intentionally forbid calling arbitrary code like that; where possible, cost, exceptions, and determinism must be clarified.
 
-## 11. Điều kiện tĩnh và điều kiện động có thể kết hợp bằng logic
+## 11. Static and dynamic conditions combine logically
 
-Xét các predicate:
+Consider predicates:
 
 ~~~text
 S1 = methodName = "pay"
@@ -421,7 +421,7 @@ D2 = amount >= 100
 P = (S1 AND S2) AND (D1 AND D2)
 ~~~
 
-Điểm khớp khi thỏa **toàn bộ** điều kiện. Nếu thêm ngoại lệ:
+A point matches when **all** conditions hold. Adding an exclusion:
 
 ~~~text
 E = isInternalCall
@@ -429,168 +429,168 @@ E = isInternalCall
 P = (S1 AND S2) AND D1 AND D2 AND NOT E
 ~~~
 
-Thì ngay cả lời gọi VIP đạt ngưỡng cũng không được chọn nếu thuộc ngoại lệ E.
+means even a VIP call meeting the threshold is excluded if it belongs to exception `E`.
 
-Có thể dùng OR để cho phép nhiều nhóm:
+OR can permit multiple groups:
 
 ~~~text
 P = (S_pay AND D_vip) OR (S_refund AND D_highRisk)
 ~~~
 
-Không được biến biểu thức này thành:
+Do not rewrite this expression as:
 
 ~~~text
 P_wrong = (S_pay OR S_refund) AND (D_vip OR D_highRisk)
 ~~~
 
-Hai biểu thức **khác nhau**: dạng sai cho phép kết hợp chéo `S_pay` với `D_highRisk` hoặc `S_refund` với `D_vip`, dù chính sách ban đầu không định làm vậy.
+These two expressions **differ**: the wrong form permits cross-combinations `S_pay` with `D_highRisk` or `S_refund` with `D_vip`, even though the original policy did not intend them.
 
-Dấu ngoặc cho thấy **nhóm điều kiện động nào thuộc nhóm cấu trúc nào**. Trong các ngôn ngữ pointcut có toán tử khác nhau, cần kiểm tra cú pháp và độ ưu tiên của công cụ.
+Parentheses indicate **which dynamic conditions belong to which structural group**. In pointcut languages with varying operators, check tool syntax and operator precedence.
 
-## 12. Static matching không nhất thiết xảy ra trước runtime
+## 12. Static matching does not necessarily happen before runtime
 
-Có ba trục phân loại dễ bị trộn lẫn:
+Three classification axes are often conflated:
 
-1. **Loại thông tin:** cấu trúc không phụ thuộc lần chạy hay ngữ cảnh động của lần chạy?
-2. **Thời điểm phân tích:** biên dịch, xử lý bytecode, nạp lớp, cấu hình runtime hay lúc lời gọi đầu tiên xuất hiện?
-3. **Cơ chế thực thi:** weaving vào mã, lớp trung gian, interceptor, công cụ instrumentation hoặc cơ chế khác?
+1. **Information kind:** run-independent structure or dynamic context of a run?
+2. **Analysis time:** compile time, bytecode processing, class loading, runtime setup, or first invocation?
+3. **Execution mechanism:** code weaving, proxy subclasses, interceptors, instrumentation agents, or another mechanism?
 
-Một điều kiện chỉ dùng tên phương thức vẫn có thể được kiểm tra tại runtime bởi một implementation đơn giản. Nó **vẫn là điều kiện tĩnh theo nội dung**. Ngược lại, một điều kiện phụ thuộc giá trị `amount` thường cần dữ liệu tại lần thực thi, dù điểm can thiệp đã được chuẩn bị từ trước.
+A condition using only method name can still be checked at runtime by a simple implementation. It **remains a static condition by content**. Conversely, a condition depending on `amount` typically requires per-execution data, even if interception points were prepared earlier.
 
-### 12.1. Weaving lúc biên dịch
+### 12.1. Compile-time weaving
 
-Một hệ AOP có thể phân tích thông tin cấu trúc và lựa chọn các join point shadow ngay khi xây dựng mã. Nếu còn phần dynamic matching, mã sinh ra có thể chứa kiểm tra lúc chạy.
+An AOP system can analyze structural info and select join point shadows while building code. If dynamic matching remains, generated code can embed runtime checks.
 
-### 12.2. Weaving lúc nạp lớp
+### 12.2. Load-time weaving
 
-Một cơ chế khác có thể xác định cấu trúc khi class được nạp và chèn kiểm tra động vào các điểm phù hợp. Kết quả logic tương tự, thời điểm xử lý cấu trúc khác.
+Another mechanism can determine structure when classes load and insert dynamic checks at eligible points. Logical outcomes are similar; when structure is processed differs.
 
-### 12.3. Proxy/interceptor lúc chạy
+### 12.3. Runtime proxy/interceptor
 
-Một cơ chế trung gian có thể kiểm tra chữ ký khi tạo proxy hoặc lần đầu xử lý lời gọi, rồi cache kết quả. Nếu mỗi lần gọi cần xét đối số thực tế, kiểm tra động vẫn phải xảy ra ở những lần thích hợp.
+An intermediary mechanism can inspect signatures when creating proxies or handling the first call, then cache results. When each call requires checking actual arguments, dynamic checks must still run on eligible invocations.
 
-**Không đồng nhất tất cả các cách này:** một loại join point tồn tại trong công cụ weaving mã chưa chắc được proxy interface hỗ trợ.
+**Do not equate all these approaches:** a join point kind available in a code weaver is not necessarily supported by an interface proxy.
 
-## 13. Kết quả ba trạng thái và tối ưu hóa điểm can thiệp
+## 13. Three-state outcomes and interception optimization
 
-Giả sử pointcut có biểu thức:
+Suppose a pointcut has the expression:
 
 ~~~text
 (methodName = "pay") AND (tier = "VIP")
 ~~~
 
-Với từng phương thức, một bộ phân tích có thể quyết định:
+For each method, an analyzer can decide:
 
-| Vị trí cấu trúc | Phân tích sơ bộ | Điều cần làm lúc chạy |
+| Structural location | Preliminary analysis | Runtime action needed |
 |---|---|---|
-| `status(String)` | Chắc chắn không khớp | Không cần kiểm tra tier |
-| `pay(String,int)` | Có thể khớp | Kiểm tra tier từng lần |
-| `pay(...)` với pointcut chỉ dựa trên tên | Cấu trúc đủ để khẳng định khớp theo phần lựa chọn | Không cần điều kiện tier |
+| `status(String)` | Definitely never matches | No need to check tier |
+| `pay(String,int)` | May match | Check tier on each call |
+| `pay(...)` with name-only pointcut | Structure suffices to confirm match for selection | No tier condition needed |
 
-Tối ưu không chỉ giảm phép so sánh. Ở một số cơ chế weaving, nếu biết một vị trí **không bao giờ** khớp thì có thể không cần sinh điểm chặn ở đó; nếu biết **luôn khớp** thì có thể bỏ phép kiểm tra tương ứng. Khi tồn tại điều kiện động, chi phí được dành cho các ứng viên thực sự có khả năng khớp.
+Optimization goes beyond reducing comparisons. In some weaving mechanisms, knowing a site **never** matches avoids emitting interception hooks there altogether; knowing it **always** matches eliminates the corresponding runtime check. When dynamic conditions exist, effort focuses on candidates genuinely capable of matching.
 
-Tuy nhiên, không nên tự khẳng định công cụ nào cũng thực hiện tối ưu giống nhau. Cần xem đặc tả hoặc kiểm chứng nếu hiệu năng là yêu cầu quan trọng.
+However, do not assume every tool performs identical optimizations. Check specifications or verify empirically if performance is critical.
 
-## 14. Những giới hạn của dynamic matching
+## 14. Limits of dynamic matching
 
-### 14.1. Thông tin có sẵn tại join point
+### 14.1. Information available at the join point
 
-Một điều kiện đòi hỏi “số tiền cuối cùng sau toàn bộ nghiệp vụ” thường không thể suy ra từ một join point đặt **trước khi phương thức bắt đầu** nếu số tiền được tính sau đó. Để chọn theo **kết quả** hoặc diễn biến bên trong, phải kiểm tra mô hình có hỗ trợ điều kiện phù hợp tại thời điểm phù hợp hay không, hoặc thay đổi ranh giới quan sát.
+A condition requiring “final amount after full business processing” usually cannot be derived at a join point placed **before the method starts** if the amount is computed afterward. To select by **outcome** or internal developments, verify whether the model supports suitable conditions at the right timing, or adjust observation boundaries.
 
-### 14.2. Đọc trạng thái biến đổi
+### 14.2. Reading mutable state
 
-Một đối tượng có thể thay đổi giữa thời điểm điều kiện chọn được kiểm tra và thời điểm advice hoàn tất. Vì thế, việc một dynamic pointcut khớp tại thời điểm bắt đầu không bảo đảm trạng thái vẫn như vậy suốt lời gọi. Nếu cần quy tắc nhất quán, phải thiết kế hợp đồng chụp trạng thái, khóa hoặc kiểm tra nghiệp vụ ở nơi sở hữu bất biến.
+An object can change between when the selection condition is checked and when advice finishes. Thus, a dynamic pointcut matching at entry does not guarantee state remains identical throughout the call. When consistency rules are needed, design contracts with snapshots, locks, or business checks where invariants are owned.
 
-### 14.3. Tác dụng phụ khi đánh giá predicate
+### 14.3. Side effects during predicate evaluation
 
-Điều kiện chọn nên dễ dự đoán. Nếu predicate có tác dụng phụ, gọi mạng, ghi cơ sở dữ liệu hoặc ném ngoại lệ, việc **lựa chọn có chạy advice hay không** cũng biến thành nguồn thay đổi trạng thái và lỗi. Nhiều ngôn ngữ pointcut cố ý giới hạn điều có thể kiểm tra. Khi có khả năng đặt điều kiện tùy ý, nên giữ phép đánh giá thuần, rẻ và rõ hợp đồng.
+Selection conditions should be predictable. If a predicate has side effects, makes network calls, writes to a database, or throws exceptions, **deciding whether to run advice** turns into a source of state mutation and failure. Many pointcut languages intentionally restrict what can be checked. Where arbitrary predicates are permitted, keep evaluation pure, cheap, and clearly contracted.
 
-### 14.4. `null`, boxing và kiểu đối số
+### 14.4. `null`, boxing, and argument types
 
-Trong Java, giá trị `null` và primitive boxing có thể ảnh hưởng đến logic điều kiện lúc chạy. Ở ví dụ Java 17, `amount` được truyền đến proxy như `Integer` do signature nguyên thủy `int`, và việc so sánh dùng pattern `instanceof Integer`. Điều kiện `"VIP".equals(values[0])` an toàn khi đối số đầu có thể `null`.
+In Java, `null` values and primitive boxing affect runtime condition logic. In the Java 17 example, `amount` reaches the proxy as `Integer` due to primitive `int` in the signature, and comparison uses `instanceof Integer` pattern matching. `"VIP".equals(values[0])` handles a potentially `null` first argument safely.
 
-Một DSL pointcut có thể có ngữ nghĩa so khớp kiểu/generic riêng. Không sao chép cú pháp kiểm tra Java thuần thành cú pháp của mọi công cụ AOP.
+A pointcut DSL may have custom type/generic matching semantics. Do not copy plain Java check syntax as universal syntax across AOP tools.
 
-## 15. Join point model, pointcut và phạm vi weaving là các tầng khác nhau
+## 15. Join point model, pointcut, and weaving scope are separate layers
 
-Một điều kiện static/dynamic hoàn toàn đúng **vẫn có thể không kích hoạt advice**.
+A completely accurate static/dynamic condition **can still fail to trigger advice**.
 
-Ví dụ cơ chế AOP đang dùng chỉ hỗ trợ method invocation qua một proxy giao diện. Khi đó:
+For example, suppose the active AOP mechanism supports only method invocations through an interface proxy. Then:
 
 ~~~text
 client --> proxy --> target.pay("VIP", 120)
              |
-             +-- cơ chế proxy có thể kiểm tra điều kiện
+             +-- proxy mechanism can evaluate conditions
 
 client ------------> target.pay("VIP", 120)
                             |
-                            +-- gọi thẳng target, không đi qua proxy
+                            +-- direct call to target, bypasses proxy
 ~~~
 
-Hai lời gọi có cùng method và đối số. Nếu đánh giá `S AND D` riêng lẻ, cả hai đều đúng. Nhưng chỉ lời gọi qua proxy được **cơ chế minh họa** chặn.
+Both calls have identical methods and arguments. Evaluating `S AND D` alone yields true for both. Yet only the call through the proxy is intercepted by the **illustrative mechanism**.
 
-Để phân tích hiện tượng này, cần phân biệt:
+To diagnose this phenomenon, separate:
 
-- **Join point model:** loại điểm như call, execution, field access, constructor… được công cụ hỗ trợ.
-- **Pointcut:** điểm nào được chọn trong mô hình.
-- **Weaving scope:** mã/lớp/vùng nào đã được công cụ xử lý.
-- **Runtime path:** đường thực thi có đi qua cơ chế can thiệp và phát sinh điểm tương ứng hay không.
+- **Join point model:** kinds like call, execution, field access, constructor… supported by the tool.
+- **Pointcut:** which points are selected within that model.
+- **Weaving scope:** which code/classes/packages were processed by the tool.
+- **Runtime path:** whether execution goes through the interception mechanism and triggers the corresponding point.
 
-Sửa dynamic predicate không giải quyết được một đường gọi vốn không đi qua proxy hoặc không thuộc phạm vi weaving.
+Fixing a dynamic predicate will not fix a call path that never passes through the proxy or lies outside weaving scope.
 
-## 16. Những lỗi thường gặp khi nhận diện điều kiện tĩnh
+## 16. Common mistakes when identifying static conditions
 
-### 16.1. Nhầm “static matching” với static method
+### 16.1. Confusing “static matching” with static methods
 
-Một **instance method** có thể được chọn hoàn toàn từ tên và chữ ký, tức dùng static matching. Một **static method** vẫn có thể chứa điều kiện cần đánh giá lúc chạy khi mô hình có loại join point thích hợp, ví dụ dữ liệu đối số.
+An **instance method** can be selected purely from name and signature—meaning static matching. A **static method** can still have runtime-evaluated conditions when the model has an appropriate join point kind, such as argument data.
 
-Hai khái niệm độc lập.
+These two concepts are independent.
 
-### 16.2. Nhầm kiểu khai báo với kiểu runtime
+### 16.2. Confusing declared type with runtime type
 
-Điều kiện “parameter declared type = `Object`” có thể kiểm tra từ chữ ký. Điều kiện “giá trị đối số lúc chạy là một `String`” không thể suy ra chỉ từ chữ ký `Object`.
+“Parameter declared type = `Object`” can be checked from the signature. “Runtime argument value is a `String`” cannot be deduced solely from the `Object` signature.
 
-### 16.3. Nhầm tên method với ý nghĩa nghiệp vụ
+### 16.3. Confusing method name with business intent
 
-Pointcut tĩnh `name startsWith "save"` có thể chọn cả `saveDraft`, `saveDiagnosticData`, hoặc bỏ sót phương thức `persistOrder`. Điều kiện tĩnh đúng cú pháp không đồng nghĩa chính sách bao phủ đúng về ngữ nghĩa.
+A static pointcut `name startsWith "save"` might match `saveDraft` and `saveDiagnosticData`, or miss `persistOrder`. A syntactically valid static condition does not guarantee semantically accurate policy coverage.
 
-### 16.4. Nhầm điểm được nhận diện với điểm xảy ra
+### 16.4. Confusing an identified point with an occurring event
 
-Phân tích tĩnh có thể xác định một join point shadow, nhưng nhánh mã chứa nó **không nhất thiết được thực thi** trong ca thử. Không thấy advice vì không phát sinh sự kiện là điều khác với static match sai.
+Static analysis may identify a join point shadow, yet the branch containing it **might never execute** in a test run. Seeing no advice because an event never occurred is different from a static match error.
 
-## 17. Những lỗi thường gặp khi viết điều kiện động
+## 17. Common mistakes when writing dynamic conditions
 
-### 17.1. Giữ kết quả động trong cache quá lâu
+### 17.1. Caching dynamic results too long
 
-Sai lầm:
+Mistake:
 
 ~~~text
-Lần đầu pay("VIP",120) → match = true
-Ghi nhớ match=true cho method pay
-Lần sau pay("NORMAL",20) → dùng lại match=true
+First call pay("VIP",120) → match = true
+Remember match=true for method pay
+Next call pay("NORMAL",20) → reuse match=true
 ~~~
 
-Phần **tĩnh** có thể cache theo phương thức hoặc vị trí mã khi thông tin cấu trúc phù hợp. Phần **động** phụ thuộc các giá trị từng lần gọi nên không được tái sử dụng như hằng bất biến chỉ vì method giống nhau.
+The **static** part may be cached per method or code site when structural info holds. The **dynamic** part depends on per-call values and must not be reused as an invariant constant simply because the method is identical.
 
-Nếu có memoization cho predicate động, phải định nghĩa khóa, tính bất biến và vòng đời dữ liệu chính xác; đa số trường hợp không nên tự đưa thêm một bộ cache như vậy.
+If memoizing dynamic predicates, define keys, immutability, and data lifetimes precisely; in most cases, do not introduce such custom caching yourself.
 
-### 17.2. Điều kiện động quá đắt
+### 17.2. Overly expensive dynamic conditions
 
-Đọc cấu hình từ mạng tại mỗi lời gọi, tra cứu dữ liệu từ xa hoặc thực hiện regex phức tạp trên dữ liệu rất dài có thể gây chi phí lớn hơn cả nghiệp vụ được quan sát. Nên thu hẹp ứng viên bằng điều kiện cấu trúc, dùng ngữ cảnh đã có và đo thực tế.
+Reading configuration over the network on every call, performing remote lookups, or running complex regexes on huge payloads can cost more than the observed business operation itself. Narrow candidates via structural conditions, use already-available context, and measure realistically.
 
-### 17.3. Sai thời điểm lấy ngữ cảnh
+### 17.3. Capturing context at the wrong time
 
-Nếu chính sách cần chỉ đo khi tác vụ thực sự hoàn thành, kiểm tra động lúc phương thức **lập lịch tác vụ** trả về không phản ánh kết quả sau cùng. Cần xác định đúng join point của sự kiện cần quan sát.
+If a policy requires measuring only when a task genuinely finishes, checking dynamic state when the **task-scheduling** method returns does not reflect the final outcome. Identify the true join point of the event to observe.
 
-### 17.4. Dynamic pointcut trở thành quy tắc nghiệp vụ bí mật
+### 17.4. Turning dynamic pointcuts into hidden business rules
 
-Một điều kiện phức tạp điều khiển “cho phép giao dịch hay không” có thể không nên nằm ẩn trong advice/pointcut nếu đó là bất biến cốt lõi của nghiệp vụ. AOP thích hợp với mối quan tâm xuyên suốt có ranh giới rõ; kết quả nghiệp vụ quan trọng cần được biểu diễn và kiểm thử tại thành phần sở hữu chính sách.
+A complex condition deciding “whether to allow a transaction” probably does not belong hidden inside advice/pointcuts if it is a core business invariant. AOP fits cross-cutting concerns with clear boundaries; critical business outcomes should be expressed and tested in the component owning the policy.
 
-## 18. Trường hợp nâng cao: condition theo luồng điều khiển
+## 18. Advanced case: control-flow conditions
 
-Một điều kiện chọn kiểu “chỉ chọn join point `charge` nếu nó xảy ra trong chuỗi xử lý `checkout`” thường phụ thuộc **runtime control flow**. Mỗi lời gọi `charge` có thể đến từ `checkout` hoặc `batchSettlement`; cùng chữ ký nhưng ngữ cảnh khác.
+A selection condition like “select `charge` join points only when occurring inside `checkout` processing” typically depends on **runtime control flow**. Each `charge` call might originate from `checkout` or `batchSettlement`; identical signature, different context.
 
-Pseudocode độc lập công cụ:
+Tool-independent pseudocode:
 
 ~~~text
 S = execution(charge(...))
@@ -599,133 +599,133 @@ D = withinControlFlow(checkout(...))
 P = S AND D
 ~~~
 
-Nếu công cụ hỗ trợ điều kiện luồng điều khiển, nó có thể theo dõi phạm vi gọi đang hoạt động, thực thi stack hoặc cơ chế ngữ cảnh tương ứng. Nhưng không phải mọi AOP đều hỗ trợ `withinControlFlow`, và cú pháp trên **chỉ là mô tả**.
+If the tool supports control-flow conditions, it may track active call scopes, execution stacks, or equivalent context mechanisms. However, not every AOP tool supports `withinControlFlow`, and the syntax above is **descriptive only**.
 
-**Lưu ý về luồng khác:** Khi `checkout` gửi một tác vụ để chạy về sau ở thread khác, quan hệ “được khởi phát từ checkout” và “đang nằm trên stack/luồng điều khiển của checkout” không tự đồng nghĩa. Cần có định nghĩa rõ về lan truyền ngữ cảnh nếu muốn chọn theo nguyên nhân logic xuyên thread.
+**Note on other threads:** When `checkout` submits a task to run later on another thread, “originated from checkout” and “currently on checkout's stack/control flow” are not automatically equivalent. Clear context-propagation definitions are needed if selecting by cross-thread causal origin.
 
-## 19. Điều kiện tĩnh/động và thứ tự nhiều aspect
+## 19. Static/dynamic conditions and ordering multiple aspects
 
-Một join point có thể được chọn bởi nhiều pointcut, trong đó có pointcut tĩnh và pointcut động. Ví dụ:
+One join point may be selected by multiple pointcuts, including static and dynamic ones. Example:
 
 ~~~text
 P_metrics = execution(pay(...))
 P_audit   = execution(pay(...)) AND tier == "VIP"
 ~~~
 
-Một lần `pay("VIP",120)` có thể khớp cả hai; `pay("NORMAL",120)` chỉ khớp `P_metrics`.
+A call `pay("VIP",120)` can match both; `pay("NORMAL",120)` matches only `P_metrics`.
 
-Việc `P_audit` phụ thuộc động **không tự quyết định thứ tự advice** giữa metrics và audit. Thứ tự/chồng lớp advice là vấn đề khác, có thể ảnh hưởng phép đo thời gian, ngoại lệ và số lần phần gốc được gọi.
+`P_audit` being dynamically dependent **does not automatically dictate advice ordering** between metrics and audit. Advice ordering/nesting is a separate issue affecting timings, exceptions, and how many times the target runs.
 
-Vì thế, khi thiết kế, nên tài liệu hóa riêng:
+Therefore, when designing, document separately:
 
-1. **Điểm nào mỗi aspect chọn?**
-2. **Advice nào chạy ở từng điểm?**
-3. **Nếu nhiều advice cùng chạy, thứ tự và hợp đồng kết quả thế nào?**
+1. **Which points does each aspect select?**
+2. **Which advice runs at each point?**
+3. **If multiple advices run together, what is their order and result contract?**
 
-## 20. Kiểm thử đúng hai loại điều kiện
+## 20. Properly testing both kinds of conditions
 
-Một bộ kiểm thử nên tách kết quả **chọn về logic** và **quan sát được trong runtime**.
+A test suite should separate **logical selection** from **runtime observability**.
 
-### 20.1. Ma trận kiểm thử logic
+### 20.1. Logical test matrix
 
-Với `S = method pay(String,int) có dấu hiệu Observed`, `D = tier VIP AND amount >= 100`:
+Given `S = method pay(String,int) marked Observed`, `D = tier VIP AND amount >= 100`:
 
-| Tình huống | S | D | P |
+| Scenario | S | D | P |
 |---|---|---|---|
-| `pay("VIP",120)` | Đúng | Đúng | **Đúng** |
-| `pay("VIP",20)` | Đúng | Sai | Sai |
-| `pay("NORMAL",150)` | Đúng | Sai | Sai |
-| `pay(null,150)` | Đúng | Sai | Sai |
-| `status("A-1")` | Sai | Không cần xét | Sai |
+| `pay("VIP",120)` | True | True | **True** |
+| `pay("VIP",20)` | True | False | False |
+| `pay("NORMAL",150)` | True | False | False |
+| `pay(null,150)` | True | False | False |
+| `status("A-1")` | False | Not evaluated | False |
 
-Kiểm thử nên xác minh điều kiện cấu trúc áp dụng đúng phương thức/interface và điều kiện động thay đổi theo từng lần gọi.
+Tests should verify structural conditions match the right methods/interfaces and dynamic conditions vary per invocation.
 
-### 20.2. Ma trận kiểm thử phạm vi can thiệp
+### 20.2. Interception-scope test matrix
 
-Ngay cả khi P đúng, cần kiểm tra:
+Even when P is true, verify:
 
-- Lời gọi đi qua proxy/interceptor khi cơ chế yêu cầu.
-- Lớp/method nằm trong weaving scope thực tế.
-- Loại join point tương ứng được mô hình hỗ trợ.
-- Điều kiện động dùng đúng dữ liệu của **lần thực thi hiện tại**.
-- Advice ghi đúng và không làm sai giá trị trả về/ngoại lệ.
-- Trường hợp lỗi của phần nghiệp vụ có được xử lý đúng theo loại advice đã chọn.
+- Calls go through proxies/interceptors when required by the mechanism.
+- Classes/methods lie within actual weaving scope.
+- The corresponding join point kind is supported by the model.
+- Dynamic conditions use data from the **current execution**.
+- Advice logs accurately and does not corrupt return values/exceptions.
+- Business error paths are handled properly per the chosen advice type.
 
-**Hai tầng kiểm chứng không được trộn:** một unit test cho `dynamicMatch` trả true không chứng minh toàn bộ luồng weaving sẽ kích hoạt advice.
+**Do not conflate the two verification layers:** a unit test where `dynamicMatch` returns true does not prove the full weaving pipeline triggers advice.
 
-## 21. Quy trình thiết kế pointcut có điều kiện tĩnh và động
+## 21. Process for designing pointcuts with static and dynamic conditions
 
-1. **Viết mục tiêu chính sách:** “Đo thời gian lời thực thi `pay` với tier VIP và số tiền đạt ngưỡng”.
-2. **Xác định join point:** đang chọn method **call**, method **execution**, hay loại khác? Công cụ có hỗ trợ không?
-3. **Chỉ ra phần cấu trúc:** tên, chữ ký, package, metadata, loại khai báo nào thể hiện miền ứng viên?
-4. **Chỉ ra phần động:** đối số, runtime type, luồng điều khiển hoặc ngữ cảnh nào có thể thay đổi từng lần?
-5. **Ghép logic với dấu ngoặc:** đặc biệt khi có nhiều nhóm `OR` và ngoại lệ `NOT`.
-6. **Đặt giả định về ngữ cảnh:** nơi đọc đối số, đối tượng/metadata nào, thời điểm nào.
-7. **Kiểm tra hiệu năng:** loại sớm các điểm tĩnh chắc chắn sai; tránh predicate động đắt hoặc có tác dụng phụ.
-8. **Lập bảng ca dương/âm:** thêm overload, `null`, tên gần giống, dữ liệu biên và nhiều lần gọi liên tiếp.
-9. **Xác minh weaving/runtime path:** gọi qua ranh giới đúng, xác nhận advice được kích hoạt chính xác.
-10. **Kiểm thử tính đúng đắn của nghiệp vụ:** cùng dữ liệu, logic nghiệp vụ trả kết quả/ngoại lệ đúng; chính sách can thiệp không làm thay đổi số lần xử lý nếu không có chủ đích.
+1. **State the policy goal:** “Measure execution time of `pay` for VIP tier and amounts meeting threshold”.
+2. **Identify the join point:** are we selecting method **call**, method **execution**, or another kind? Does the tool support it?
+3. **Specify the structural part:** which names, signatures, packages, metadata, or declarations define the candidate domain?
+4. **Specify the dynamic part:** which arguments, runtime types, control flows, or contexts can vary per call?
+5. **Combine logically with parentheses:** especially when mixing multiple `OR` groups and `NOT` exclusions.
+6. **State context assumptions:** where arguments are read, which object/metadata, and at what time.
+7. **Review performance:** eliminate definitely-false static points early; avoid expensive or side-effecting dynamic predicates.
+8. **Create positive/negative test tables:** include overloads, `null`, similar names, boundary values, and consecutive calls.
+9. **Verify weaving/runtime path:** invoke through the proper boundary, confirming advice activates accurately.
+10. **Test business correctness:** with identical inputs, business logic returns proper results/exceptions; interception policies do not alter processing counts unless intentional.
 
-Những bước này giúp pointcut vừa dễ đọc, vừa tránh lỗi “cùng một method nên chắc cùng kết quả khớp” trong hệ thống có dữ liệu động.
+These steps keep pointcuts readable while avoiding the bug of “same method, so same match result” in systems with dynamic data.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-### Câu 1: Phân loại
+### Question 1: Classification
 
-Trong các điều kiện sau, điều kiện nào **có thể tĩnh theo thông tin sử dụng**, điều kiện nào **cần dữ liệu runtime**?
+Among the following conditions, which **can be static by the information used**, and which **require runtime data**?
 
-A. Tên phương thức khai báo là `calculate`.
+A. Declared method name is `calculate`.
 
-B. Đối số thứ nhất ở lần gọi hiện tại lớn hơn 100.
+B. First argument on the current call is greater than 100.
 
-C. Phương thức có annotation khai báo được công cụ nhìn thấy.
+C. Method carries a declared annotation visible to the tool.
 
-D. Receiver thực tế ở lần gọi là một subtype nhất định, trong trường hợp declared type chưa đủ khẳng định.
+D. Actual receiver at invocation is a specific subtype, where declared type is insufficient to confirm.
 
-**Đáp án:** A và C có thể quyết định từ cấu trúc/metadata; B cần dữ liệu lúc chạy; D có thể cần runtime type. Thời điểm công cụ thực hiện phép kiểm tra cấu trúc vẫn phụ thuộc triển khai.
+**Answer:** A and C can be decided from structure/metadata; B requires runtime data; D may require runtime type. When the tool executes structural checks still depends on implementation.
 
-### Câu 2: Cùng một phương thức
+### Question 2: Same method
 
-Pointcut chọn `pay(String,int)` với tier VIP và amount từ 100. Có ba lời gọi `pay("VIP",120)`, `pay("VIP",30)`, `pay("NORMAL",120)`. Có bao nhiêu lần khớp?
+A pointcut selects `pay(String,int)` with VIP tier and amount at least 100. Three calls occur: `pay("VIP",120)`, `pay("VIP",30)`, `pay("NORMAL",120)`. How many match?
 
-**Đáp án:** một lần, nếu cả ba lời gọi đi tới cùng loại join point hợp lệ. Phần cấu trúc đều đúng, phần dữ liệu chỉ đúng ở lần đầu.
+**Answer:** One, assuming all three reach valid join points of the same kind. The structural part matches all three; the data part matches only the first.
 
-### Câu 3: Cache sai chỗ
+### Question 3: Misplaced cache
 
-Một lập trình viên lưu kết quả `tier == "VIP"` gắn với `Method pay` sau lời gọi đầu. Vì sao đó là lỗi?
+A developer caches `tier == "VIP"` keyed by `Method pay` after the first call. Why is that a bug?
 
-**Đáp án:** tier là giá trị **mỗi lần gọi**, không phải metadata cố định của Method. Cache theo method làm nhầm các lần gọi có dữ liệu khác nhau.
+**Answer:** `tier` is a **per-invocation** value, not fixed metadata of `Method`. Caching by method mixes up calls carrying different data.
 
-### Câu 4: Static pointcut có nghĩa là static method?
+### Question 4: Does static pointcut mean static method?
 
-**Đáp án:** không. Điều kiện tĩnh nói đến **cách quyết định lựa chọn** dựa trên cấu trúc. Một instance method vẫn có điều kiện chọn tĩnh; một static method vẫn có thể được quan sát theo điều kiện động nếu mô hình hỗ trợ join point tương ứng.
+**Answer:** No. Static conditions refer to **how selection is decided** from structure. An instance method can still have static selection conditions; a static method can still be observed using dynamic conditions if the model supports the corresponding join point.
 
-### Câu 5: Đúng pointcut nhưng thiếu advice
+### Question 5: Pointcut matches, advice missing
 
-Một lần `pay("VIP",120)` thỏa tất cả điều kiện, nhưng lời gọi đi thẳng đến đối tượng đích trong ví dụ proxy. Advice có chắc chạy không?
+A call `pay("VIP",120)` satisfies all conditions, yet the call goes directly to the target object in the proxy example. Is advice guaranteed to run?
 
-**Đáp án:** không. **Runtime path** không đi qua proxy, nên cơ chế proxy không quan sát lời gọi. Đây không phải lỗi của phần điều kiện động.
+**Answer:** No. The **runtime path** bypasses the proxy, so the proxy mechanism does not observe the call. This is not a bug in the dynamic condition itself.
 
-### Câu 6: Ranh giới bất đồng bộ
+### Question 6: Async boundary
 
-Một phương thức `submitAsync()` trả về đối tượng đại diện tác vụ. Pointcut chọn method execution và đọc trạng thái “đang chạy” lúc method trả về. Điều đó có đo được trạng thái tác vụ lúc hoàn tất không?
+A `submitAsync()` method returns a handle representing a task. A pointcut selects method execution and reads “running” status when the method returns. Does that measure task state at completion?
 
-**Đáp án:** không mặc nhiên. Phải xác định join point/sự kiện hoàn tất và cách lấy ngữ cảnh tại thời điểm đó.
+**Answer:** Not automatically. You must identify the completion join point/event and how to obtain context at that moment.
 
-### Câu 7: Dấu ngoặc OR
+### Question 7: OR parentheses
 
-Hai chính sách lựa chọn `pay` khi VIP và `refund` khi highRisk. Vì sao `(pay OR refund) AND (VIP OR highRisk)` có thể sai?
+Two policies select `pay` when VIP and `refund` when highRisk. Why can `(pay OR refund) AND (VIP OR highRisk)` be wrong?
 
-**Đáp án:** biểu thức cho phép hai tổ hợp chéo không được yêu cầu. Phải giữ nhóm tương ứng: `(pay AND VIP) OR (refund AND highRisk)`.
+**Answer:** The expression allows two unintended cross-combinations. Preserve matching groups: `(pay AND VIP) OR (refund AND highRisk)`.
 
-## 23. Ghi nhớ
+## 23. Key takeaways
 
-- **Điều kiện tĩnh** dùng thông tin như loại join point, tên/chữ ký khai báo, phạm vi mã hoặc metadata, có thể quyết định độc lập với giá trị của từng lần xuất hiện.
-- **Điều kiện động** dùng ngữ cảnh thực tế: đối số, receiver, runtime type, luồng điều khiển hoặc trạng thái phù hợp; cùng một phương thức có thể khớp ở lần này nhưng không khớp ở lần khác.
-- **Static matching khác static method**, và “tĩnh” **không bắt buộc đồng nghĩa** “đánh giá ở compile time”.
-- Bộ máy AOP có thể **loại sớm điểm chắc chắn sai**, **chấp nhận điểm luôn đúng** hoặc **đặt kiểm tra động cho điểm có thể khớp**; mức tối ưu cụ thể phụ thuộc cơ chế.
-- Cần tách **đúng về biểu thức pointcut** khỏi **được weaving và phát sinh qua đúng đường runtime**.
-- Không cache kết quả động như hằng theo method; cần kiểm tra thời điểm, phạm vi, dữ liệu `null` và ngữ cảnh bất đồng bộ.
-- Một pointcut tốt nêu rõ cả **miền cấu trúc được chọn** và **điều kiện của từng lần thực thi**, có kiểm thử dương/âm và không làm mất hợp đồng nghiệp vụ.
+- **Static conditions** use information such as join point kind, declared name/signature, code scope, or metadata, decidable independently of per-occurrence values.
+- **Dynamic conditions** use actual context: arguments, receiver, runtime type, control flow, or appropriate state; the same method may match one time and not another.
+- **Static matching differs from static methods**, and “static” **does not necessarily mean** “evaluated at compile time”.
+- An AOP engine can **eliminate definitely-false points early**, **accept always-true points**, or **insert dynamic checks for potentially matching points**; specific optimizations depend on the mechanism.
+- Separate **correctness of the pointcut expression** from **being woven and occurring along the right runtime path**.
+- Do not cache dynamic outcomes as method-level constants; verify timing, scope, `null` data, and async contexts.
+- A good pointcut clearly states both the **selected structural domain** and **per-execution conditions**, backed by positive/negative tests and preserving business contracts.
 
-Câu hỏi quyết định khi nhìn một pointcut là: **“Phần nào biết được trước khi nhìn dữ liệu của lần chạy, phần nào chỉ có thể biết khi join point thực sự xuất hiện, và cơ chế AOP có quan sát được lần xuất hiện đó không?”**.
+The decisive question when inspecting a pointcut is: **“Which part is known before seeing execution data, which part is known only when the join point actually occurs, and does the AOP mechanism observe that occurrence?”**

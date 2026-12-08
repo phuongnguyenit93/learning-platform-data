@@ -1,36 +1,36 @@
-# Kiểm thử ngữ nghĩa cho DSL
+# Semantic Testing for DSLs
 
-Một chương trình DSL có thể đúng cú pháp nhưng vẫn tạo ra kết quả sai. Parser chỉ xác nhận chuỗi đầu vào phù hợp grammar; nó không chứng minh biểu thức được hiểu đúng, biến được resolve đúng, phép tính có kết quả mong đợi hoặc hành động nghiệp vụ tuân theo policy.
+A DSL program can be syntactically valid and still produce the wrong result. The parser only verifies that the input string conforms to the grammar; it does not prove that expressions are understood properly, variables resolve properly, calculations yield expected values, or business actions comply with policy.
 
-**Kiểm thử ngữ nghĩa** (*semantic testing*) là quá trình kiểm tra ý nghĩa và hành vi của chương trình DSL khi được phân tích, biên dịch hoặc thực thi. Mục tiêu là xác nhận các quy tắc của ngôn ngữ được triển khai đúng: kiểu dữ liệu, phạm vi tên, thứ tự đánh giá, toán tử, luồng điều khiển, xử lý lỗi, giá trị thiếu và kết quả quan sát được.
+**Semantic testing** is the process of checking the meaning and behavior of a DSL program when it is analyzed, compiled, or executed. The goal is to confirm that language rules are implemented accurately: data types, name scopes, evaluation order, operators, control flow, error handling, missing values, and observable outputs.
 
-Ví dụ, cả hai biểu thức sau đều có thể parse thành công:
+For example, both expressions below can parse successfully:
 
 ```text
 price + tax * quantity
 (price + tax) * quantity
 ```
 
-Nhưng chúng không nhất thiết có cùng ý nghĩa vì precedence và grouping khác nhau. Semantic tests cần xác nhận AST hoặc kết quả đánh giá phản ánh đúng quy tắc của DSL.
+However, they do not necessarily share the same meaning because precedence and grouping differ. Semantic tests must confirm that the AST or evaluation result reflects the DSL's rules accurately.
 
-Kiểm thử ngữ nghĩa đặc biệt quan trọng với DSL vì ngôn ngữ thường mã hóa quy tắc nghiệp vụ. Một lỗi nhỏ trong type checker, evaluator hoặc compiler có thể làm nhiều chương trình hợp lệ đưa ra quyết định sai mà không gây crash.
+Semantic testing is especially important for DSLs because the language often encodes business rules. A small bug in the type checker, evaluator, or compiler can cause many valid programs to make wrong decisions without crashing.
 
-## 1. Vì sao kiểm thử ngữ nghĩa khác kiểm thử cú pháp?
+## 1. Why Is Semantic Testing Different from Syntax Testing?
 
-Kiểm thử cú pháp xác nhận parser chấp nhận hoặc từ chối cấu trúc văn bản. Kiểm thử ngữ nghĩa xác nhận cấu trúc đó được hiểu và thực hiện đúng.
+Syntax testing verifies that the parser accepts or rejects textual structure. Semantic testing verifies that the structure is understood and executed properly.
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ |
+| Test category | Primary question | Example |
 |---|---|---|
-| Lexical test | Token được nhận diện đúng không? | 123 là integer literal |
-| Parser test | Cấu trúc có đúng grammar không? | if có block hợp lệ |
-| Semantic test | Cấu trúc có ý nghĩa hợp lệ không? | Biến được khai báo trước khi dùng |
-| Type test | Kiểu có tương thích không? | Không cộng String với Duration |
-| Evaluation test | Chương trình trả kết quả nào? | 2 + 3 * 4 cho kết quả 14 |
-| Integration test | Các thành phần phối hợp đúng không? | Compiler và runtime cho cùng semantics |
+| Lexical test | Are tokens recognized accurately? | `123` is an integer literal |
+| Parser test | Does structure match the grammar? | `if` has a valid block |
+| Semantic test | Does the structure have valid meaning? | Variables are declared before use |
+| Type test | Are types compatible? | Cannot add `String` and `Duration` |
+| Evaluation test | What result does the program return? | `2 + 3 * 4` yields `14` |
+| Integration test | Do components cooperate properly? | Compiler and runtime share the same semantics |
 
-Một chương trình có thể vượt parser tests nhưng thất bại semantic tests. Ví dụ, grammar cho phép gọi function với bất kỳ số argument nào, nhưng semantic analyzer phải kiểm tra arity và type của từng argument.
+A program can pass parser tests yet fail semantic tests. For instance, the grammar might allow calling a function with any number of arguments, while the semantic analyzer must check arity and type of each argument.
 
-### Ví dụ
+### Example
 
 ```text
 let quantity: Integer = 5
@@ -38,63 +38,63 @@ let unitPrice: Decimal = 12.50
 let total: Decimal = quantity * unitPrice
 ```
 
-Đoạn code có thể parse thành công. Semantic tests cần xác nhận phép nhân Integer với Decimal có kết quả Decimal theo type rules, phép gán tương thích và biến total có giá trị 62.50.
+This snippet can parse cleanly. Semantic tests must confirm that multiplying `Integer` by `Decimal` produces `Decimal` according to type rules, assignment is compatible, and `total` evaluates to `62.50`.
 
-## 2. Xác định semantics của ngôn ngữ trước khi viết test
+## 2. Defining Language Semantics Before Writing Tests
 
-Test chỉ có ý nghĩa khi có quy tắc kỳ vọng rõ ràng. DSL cần đặc tả semantics cho các cấu trúc mà nó hỗ trợ.
+Tests are meaningful only when expected rules are clear. The DSL must specify semantics for the constructs it supports.
 
-Các câu hỏi cần được trả lời:
+Questions that must be answered:
 
-- Biểu thức được đánh giá theo thứ tự nào?
-- Toán tử nào có precedence cao hơn?
-- Phép gán có trả về giá trị không?
-- Biến có scope ở block, function hay module?
-- Shadowing có được phép không?
-- Null và missing value được xử lý thế nào?
-- Điều kiện phải trả Boolean hay hỗ trợ truthiness?
-- Khi có lỗi runtime, execution dừng hay tiếp tục?
-- Function call có thể tạo side effect không?
-- Integer overflow và decimal rounding được xử lý ra sao?
-- Thứ tự duyệt collection có được bảo đảm không?
-- Một chương trình chạy trong môi trường nào và có quyền gì?
+- In what order are expressions evaluated?
+- Which operators have higher precedence?
+- Does assignment return a value?
+- Are variables scoped at the block, function, or module level?
+- Is shadowing allowed?
+- How are null and missing values handled?
+- Must conditions return Boolean, or is truthiness supported?
+- On a runtime error, does execution halt or continue?
+- Can function calls produce side effects?
+- How are integer overflow and decimal rounding handled?
+- Is collection iteration order guaranteed?
+- In what environment does a program run, and what permissions does it have?
 
-Nếu semantics chưa được xác định, test dễ mã hóa giả định riêng của người viết test. Khi đó test có thể buộc implementation giữ một behavior chưa từng được thống nhất.
+If semantics are undefined, tests easily encode the test author's personal assumptions. Tests might then lock the implementation into behavior that was never agreed upon.
 
 ### Semantic contract
 
-Có thể ghi mỗi quy tắc dưới dạng:
+Each rule can be documented in the form of:
 
-1. Cấu trúc DSL.
-2. Điều kiện hợp lệ.
-3. Kiểu đầu vào và đầu ra.
-4. Hành vi khi dữ liệu biên hoặc thiếu.
-5. Kết quả quan sát được.
-6. Loại diagnostic nếu không hợp lệ.
+1. DSL construct.
+2. Validity conditions.
+3. Input and output types.
+4. Behavior on boundary or missing data.
+5. Observable results.
+6. Diagnostic kind if invalid.
 
-Semantic contract là cơ sở để viết unit tests, conformance tests và tài liệu.
+The semantic contract serves as the basis for writing unit tests, conformance tests, and documentation.
 
-## 3. Các lớp kiểm thử ngữ nghĩa
+## 3. Layers of Semantic Testing
 
-Semantic testing không chỉ là chạy chương trình rồi so sánh một con số. Có nhiều lớp kiểm tra bổ sung cho nhau.
+Semantic testing is not just running a program and comparing a single number. Multiple verification layers complement each other.
 
-- **Static semantic tests:** kiểm tra name resolution, type checking, scope và constraint trước execution.
-- **Evaluation tests:** kiểm tra giá trị của expression và statement.
-- **Control-flow tests:** kiểm tra branch, loop, return, break và exception.
-- **Runtime contract tests:** kiểm tra builtin functions, host functions và side effects.
-- **Compiler conformance tests:** so sánh hành vi giữa interpreter và generated code.
-- **Property-based tests:** kiểm tra các tính chất đúng với nhiều input.
-- **Metamorphic tests:** biến đổi input hoặc chương trình theo quy tắc mà kết quả cần có quan hệ xác định.
-- **Regression tests:** giữ lại các trường hợp từng gây lỗi.
-- **Compatibility tests:** xác nhận semantics giữa các language/runtime versions.
+- **Static semantic tests:** verify name resolution, type checking, scoping, and constraints prior to execution.
+- **Evaluation tests:** verify values of expressions and statements.
+- **Control-flow tests:** verify branches, loops, `return`, `break`, and exceptions.
+- **Runtime contract tests:** verify built-in functions, host functions, and side effects.
+- **Compiler conformance tests:** compare behavior between the interpreter and generated code.
+- **Property-based tests:** verify properties that hold across diverse inputs.
+- **Metamorphic tests:** transform inputs or programs by rules where outputs must exhibit a defined relationship.
+- **Regression tests:** retain cases that previously caused bugs.
+- **Compatibility tests:** confirm semantics across language/runtime versions.
 
-Một test suite tốt kết hợp các loại test này theo rủi ro của ngôn ngữ và workload thực tế.
+A strong test suite combines these test types according to language risk and real workloads.
 
-## 4. Kiểm thử name resolution và symbol scope
+## 4. Testing Name Resolution and Symbol Scope
 
-Name resolution xác định một identifier tham chiếu tới declaration nào.
+Name resolution determines which declaration an identifier refers to.
 
-Ví dụ:
+Example:
 
 ```text
 let price = 100
@@ -105,23 +105,23 @@ function quote() {
 }
 ```
 
-Nếu DSL cho phép local variable che khuất biến bên ngoài, kết quả trong function là 80. Nếu shadowing bị cấm, semantic analyzer cần báo lỗi khi khai báo trùng trong scope lồng nhau.
+If the DSL allows local variables to shadow outer variables, the result inside the function is `80`. If shadowing is forbidden, the semantic analyzer must report an error on duplicate declarations in nested scopes.
 
-Các test cần bao phủ:
+Tests should cover:
 
-- Biến được khai báo trước khi sử dụng.
-- Biến không tồn tại.
-- Khai báo trùng trong cùng scope.
-- Shadowing giữa scope cha và con.
-- Parameter và local variable cùng tên.
-- Import và qualified name.
-- Function overload.
-- Module visibility và access modifiers.
-- Symbol được resolve đúng khi có nhiều tên gần giống.
+- Variables declared before use.
+- Non-existent variables.
+- Duplicate declarations in the same scope.
+- Shadowing between parent and child scopes.
+- Parameters and local variables sharing a name.
+- Imports and qualified names.
+- Function overloading.
+- Module visibility and access modifiers.
+- Symbols resolving accurately when similar names exist.
 
-Không chỉ kiểm tra có diagnostic hay không. Test nên xác nhận symbol được resolve có đúng declaration ID hoặc source location mong đợi.
+Do not check only whether a diagnostic is emitted. Tests should confirm the resolved symbol matches the expected declaration ID or source location.
 
-### Scope lồng nhau
+### Nested scopes
 
 ```text
 let status = "global"
@@ -136,29 +136,29 @@ function process() {
 }
 ```
 
-Nếu DSL dùng lexical scope, hai lần print lần lượt tham chiếu inner và local. Test có thể kiểm tra symbol binding hoặc kết quả output để xác nhận.
+If the DSL uses lexical scoping, the two `print` calls reference `inner` and `local` respectively. Tests can inspect symbol bindings or output results to verify.
 
-## 5. Kiểm thử type checking
+## 5. Testing Type Checking
 
-Type checker xác nhận các biểu thức và phép toán phù hợp với type system.
+The type checker verifies expressions and operations conform to the type system.
 
-Các trường hợp quan trọng:
+Key cases:
 
-- Gán đúng kiểu.
-- Gán sai kiểu.
-- Implicit conversion được cho phép.
-- Conversion bị cấm.
+- Well-typed assignments.
+- Ill-typed assignments.
+- Permitted implicit conversions.
+- Forbidden conversions.
 - Numeric promotion.
 - Generic type inference.
-- Function argument và return type.
-- Nullable và optional values.
-- Collection element type.
-- Union hoặc sum types.
+- Function argument and return types.
+- Nullable and optional values.
+- Collection element types.
+- Union or sum types.
 - Enum compatibility.
-- Type narrowing sau điều kiện.
+- Type narrowing after conditionals.
 - Overload resolution.
 
-Ví dụ:
+Example:
 
 ```text
 let count: Integer = 10
@@ -166,17 +166,17 @@ let label: String = "items"
 let result = count + label
 ```
 
-Nếu DSL không định nghĩa phép cộng giữa Integer và String, type checker cần từ chối biểu thức và chỉ ra vị trí liên quan. Không nên đợi tới runtime mới phát hiện lỗi có thể xác định tĩnh.
+If the DSL does not define addition between `Integer` and `String`, the type checker must reject the expression and pinpoint the relevant location. Do not wait until runtime to catch errors determinable statically.
 
-### Diagnostic ổn định
+### Stable diagnostics
 
-Test nên kiểm tra diagnostic code, severity, source range và type mong đợi. Không nên chỉ so sánh toàn bộ message nếu message có thể được dịch hoặc chỉnh sửa vì lý do UX.
+Tests should check diagnostic code, severity, source range, and expected types. Avoid comparing entire messages literally if messages may be localized or refined for UX.
 
-## 6. Kiểm thử operator semantics
+## 6. Testing Operator Semantics
 
-Mỗi toán tử cần có semantics xác định cho các kiểu được hỗ trợ.
+Each operator needs defined semantics for supported types.
 
-Ví dụ với số:
+Numeric example:
 
 ```text
 7 + 3
@@ -186,20 +186,20 @@ Ví dụ với số:
 7 % 3
 ```
 
-Cần xác định:
+Define:
 
-- Integer division trả Integer hay Decimal.
-- Chia cho zero tạo exception hay diagnostic.
-- Overflow wrap, trap hay dùng kiểu số lớn.
-- Decimal có precision và rounding mode nào.
-- So sánh NaN nếu hỗ trợ floating point.
-- Equality của object so sánh identity hay value.
-- String comparison có phân biệt hoa/thường không.
-- Null equality có logic hai hay ba giá trị.
+- Whether integer division returns `Integer` or `Decimal`.
+- Whether division by zero raises an exception or diagnostic.
+- Whether overflow wraps, traps, or uses big-number types.
+- What precision and rounding mode `Decimal` uses.
+- NaN comparisons if floating point is supported.
+- Whether object equality compares identity or value.
+- Whether string comparison is case-sensitive.
+- Whether null equality follows two-valued or three-valued logic.
 
-### Precedence và associativity
+### Precedence and associativity
 
-Ví dụ:
+Example:
 
 ```text
 2 + 3 * 4
@@ -207,24 +207,24 @@ Ví dụ:
 2 ** 3 ** 2
 ```
 
-Test cần xác nhận multiplication được thực hiện trước addition, subtraction kết hợp trái nếu đó là quy tắc, và exponentiation kết hợp theo semantics đã công bố.
+Tests must confirm multiplication runs before addition, subtraction associates left if specified, and exponentiation associates according to documented semantics.
 
-Có thể kiểm tra AST shape và evaluation result. Kiểm tra cả hai giúp phát hiện parser tạo AST sai hoặc evaluator diễn giải AST sai.
+Both AST shape and evaluation results can be verified. Checking both catches either a parser generating a wrong AST or an evaluator misinterpreting the AST.
 
-## 7. Kiểm thử Boolean và short-circuit
+## 7. Testing Booleans and Short-Circuiting
 
-Các toán tử logic thường có short-circuit semantics.
+Logical operators commonly have short-circuit semantics.
 
-Ví dụ:
+Example:
 
 ```text
 false and expensiveCheck()
 true or fallback()
 ```
 
-Nếu and short-circuit, expensiveCheck không được gọi khi vế trái false. Nếu or short-circuit, fallback không được gọi khi vế trái true.
+If `and` short-circuits, `expensiveCheck` must not be called when the left side is `false`. If `or` short-circuits, `fallback` must not be called when the left side is `true`.
 
-Test cần xác nhận cả giá trị cuối lẫn số lần gọi function. Điều này quan trọng khi function có chi phí hoặc side effect.
+Tests must verify both the final value and the function call count. This matters when functions have costs or side effects.
 
 ### Truth table
 
@@ -235,25 +235,25 @@ Test cần xác nhận cả giá trị cuối lẫn số lần gọi function. �
 | false | true | false | true |
 | false | false | false | false |
 
-Nếu DSL hỗ trợ unknown hoặc null, cần bổ sung truth table theo logic ba giá trị. Không được tự suy ra unknown giống false nếu language contract không quy định.
+If the DSL supports `unknown` or `null`, add a three-valued logic truth table. Do not assume `unknown` behaves like `false` unless specified by the language contract.
 
-## 8. Kiểm thử control flow
+## 8. Testing Control Flow
 
-Control flow quyết định statement nào được thực hiện và thứ tự thực hiện.
+Control flow determines which statements run and in what order.
 
-Các cấu trúc cần test:
+Constructs to test:
 
-- if/else.
-- switch hoặc match.
-- while và for.
-- break và continue.
-- return.
-- throw/catch nếu có.
-- Defer hoặc finally nếu DSL hỗ trợ.
-- Early exit.
+- `if`/`else`.
+- `switch` or `match`.
+- `while` and `for`.
+- `break` and `continue`.
+- `return`.
+- `throw`/`catch` if present.
+- `defer` or `finally` if supported by the DSL.
+- Early exits.
 - Nested control flow.
 
-Ví dụ:
+Example:
 
 ```text
 let total = 0
@@ -266,28 +266,28 @@ for item in items {
 return total
 ```
 
-Test cần xác nhận item disabled bị bỏ qua, các item khác được cộng đúng một lần và return kết thúc function.
+Tests must verify disabled items are skipped, remaining items are summed exactly once, and `return` terminates the function.
 
 ### Unreachable code
 
-Compiler có thể phát hiện statement sau return hoặc branch không thể xảy ra. Test nên xác nhận warning/error theo policy của DSL và source range chính xác.
+The compiler may detect statements after `return` or impossible branches. Tests should check warnings/errors per the DSL's policy and verify exact source ranges.
 
-## 9. Kiểm thử function call và argument binding
+## 9. Testing Function Calls and Argument Binding
 
-Function call có nhiều quy tắc:
+Function calls involve many rules:
 
-- Số lượng argument.
-- Thứ tự positional arguments.
+- Argument count.
+- Positional argument order.
 - Named arguments.
 - Default parameter values.
 - Variadic parameters.
 - Generic inference.
 - Overload resolution.
-- Return type.
-- Evaluation order của argument.
+- Return types.
+- Argument evaluation order.
 - Exception propagation.
 
-Ví dụ:
+Example:
 
 ```text
 function discount(price: Decimal, rate: Decimal = 0.1) {
@@ -298,26 +298,26 @@ discount(100)
 discount(price = 100, rate = 0.2)
 ```
 
-Test cần xác nhận lời gọi đầu dùng default rate, lời gọi thứ hai dùng named argument và kết quả có type/precision đúng.
+Tests must verify the first call uses the default rate, the second call uses named arguments, and results have accurate types/precision.
 
-Nếu argument có side effect, evaluation order cần được đặc tả. Không nên để thứ tự phụ thuộc vào implementation detail của compiler.
+If arguments have side effects, evaluation order must be specified. Do not leave ordering dependent on compiler implementation details.
 
-## 10. Kiểm thử collection và iteration semantics
+## 10. Testing Collection and Iteration Semantics
 
-DSL có thể cung cấp list, set, map, tuple hoặc record. Cần kiểm tra:
+DSLs may provide lists, sets, maps, tuples, or records. Verify:
 
-- Thứ tự phần tử.
-- Index bắt đầu từ 0 hay 1.
-- Index ngoài phạm vi.
-- Duplicate trong set.
+- Element order.
+- 0-based or 1-based indexing.
+- Out-of-bounds indexing.
+- Duplicates in sets.
 - Map key equality.
 - Iteration order.
-- Mutation trong lúc duyệt.
-- Empty collection.
-- Nested collection.
-- Generic element type.
+- Mutation during iteration.
+- Empty collections.
+- Nested collections.
+- Generic element types.
 
-Ví dụ:
+Example:
 
 ```text
 let values = [10, 20, 30]
@@ -325,23 +325,23 @@ values[0]
 values.length
 ```
 
-Nếu list dùng zero-based indexing, values[0] là 10. Nếu DSL dùng semantics khác, test phải phản ánh đặc tả.
+If lists use zero-based indexing, `values[0]` is `10`. If the DSL defines different semantics, tests must reflect the specification.
 
 ### Deterministic iteration
 
-Nếu map không bảo đảm thứ tự, test không nên phụ thuộc vào thứ tự duyệt. Nếu DSL cam kết insertion order hoặc sorted order, test cần xác nhận contract đó.
+If a map does not guarantee order, tests should not rely on iteration order. If the DSL promises insertion order or sorted order, tests must verify that contract.
 
-## 11. Kiểm thử null, missing và optional values
+## 11. Testing Null, Missing, and Optional Values
 
-Dữ liệu thiếu có thể có nhiều trạng thái:
+Missing data can take multiple states:
 
-- Field không tồn tại.
-- Field tồn tại nhưng null.
-- Optional value không có.
-- Collection rỗng.
-- Giá trị mặc định được áp dụng.
+- Field does not exist.
+- Field exists but is `null`.
+- Optional value is absent.
+- Empty collection.
+- Default value applied.
 
-Ví dụ:
+Example:
 
 ```text
 let a = record.optionalField
@@ -349,26 +349,26 @@ let b = record.nullableField
 let c = record.missingField
 ```
 
-DSL cần xác định mỗi trường hợp tạo giá trị nào hoặc diagnostic nào.
+The DSL must define which value or diagnostic each case produces.
 
-Các test nên kiểm tra:
+Tests should check:
 
-- Dereference null.
-- Optional unwrap.
+- Null dereferencing.
+- Optional unwrapping.
 - Null coalescing.
-- Default operator.
-- Equality với null.
-- Serialization absent/null.
-- Type narrowing sau kiểm tra null.
-- Propagation qua function call.
+- Default operators.
+- Equality with `null`.
+- Absent/null serialization.
+- Type narrowing after null checks.
+- Propagation across function calls.
 
-Nếu null có thể lan truyền qua expression, test nên xác định chính xác nơi evaluation trả null và nơi phát sinh error.
+If `null` can propagate through expressions, tests should pinpoint where evaluation returns `null` versus where errors arise.
 
-## 12. Kiểm thử numeric precision và overflow
+## 12. Testing Numeric Precision and Overflow
 
-Các DSL xử lý giá, thuế, tỷ lệ hoặc tài chính cần đặc biệt chú ý số học.
+DSLs handling prices, taxes, rates, or finance require special attention to arithmetic.
 
-Ví dụ:
+Example:
 
 ```text
 0.1 + 0.2
@@ -376,28 +376,28 @@ Ví dụ:
 10 / 3
 ```
 
-Binary floating point có thể không biểu diễn chính xác một số thập phân. Nếu DSL dùng Decimal, cần test precision, scale và rounding mode.
+Binary floating point may fail to represent decimal fractions accurately. If the DSL uses `Decimal`, test precision, scale, and rounding modes.
 
-Các trường hợp cần có:
+Cases to include:
 
-- Giá trị biên min/max.
-- Overflow và underflow.
-- Chia hết và chia dư.
-- Negative zero nếu kiểu hỗ trợ.
-- NaN và infinity nếu hỗ trợ floating point.
-- Rounding half-up, half-even hoặc policy khác.
-- Chuyển đổi giữa Integer và Decimal.
-- Serialization round-trip.
+- Min/max boundary values.
+- Overflow and underflow.
+- Exact division and remainders.
+- Negative zero if supported by the type.
+- NaN and infinity if floating point is supported.
+- Half-up, half-even, or other rounding policies.
+- Conversions between `Integer` and `Decimal`.
+- Serialization round-trips.
 
-Không nên so sánh số thực bằng equality chính xác nếu contract quy định sai số tolerance. Với Decimal chính xác, test có thể so sánh scale và giá trị theo semantics đã định.
+Do not compare floating-point numbers with exact equality if the contract specifies tolerance. With exact `Decimal`, tests can compare scale and value per defined semantics.
 
-## 13. Kiểm thử string, Unicode và locale
+## 13. Testing Strings, Unicode, and Locale
 
-String semantics bao gồm indexing, length, normalization, comparison, substring và formatting.
+String semantics cover indexing, length, normalization, comparison, substrings, and formatting.
 
-Với Unicode, cần phân biệt byte, code point, UTF-16 code unit và grapheme cluster. Một ký tự hiển thị có thể được biểu diễn bởi nhiều code point hoặc code unit.
+With Unicode, distinguish bytes, code points, UTF-16 code units, and grapheme clusters. One visible character may be represented by multiple code points or code units.
 
-Ví dụ test có thể dùng:
+Test examples to use:
 
 ```text
 "café"
@@ -407,133 +407,133 @@ Ví dụ test có thể dùng:
 "Tiếng Việt"
 ```
 
-Các câu hỏi cần đặc tả:
+Questions requiring specification:
 
-- Hai chuỗi Unicode tương đương về hình thức có được normalize không?
-- length trả số code point hay UTF-16 units?
-- Indexing có thể cắt giữa surrogate pair không?
-- Case conversion phụ thuộc locale hay dùng Unicode default?
-- Sorting có locale-aware không?
-- Regex engine hỗ trợ Unicode class nào?
+- Are canonically equivalent Unicode strings normalized?
+- Does `length` return code points or UTF-16 units?
+- Can indexing split inside a surrogate pair?
+- Is case conversion locale-dependent or Unicode default?
+- Is sorting locale-aware?
+- Which Unicode classes does the regex engine support?
 
-Không nên để semantics thay đổi tùy locale của máy chạy nếu DSL cần kết quả tái lập.
+Do not let semantics vary by host machine locale if the DSL requires reproducible results.
 
-## 14. Kiểm thử date, time và timezone
+## 14. Testing Date, Time, and Timezone
 
-Date/time thường gây lỗi khi chuyển đổi timezone, daylight saving time hoặc định dạng.
+Date/time handling frequently causes bugs across timezone conversions, daylight saving time, or formatting.
 
-Các test cần xác nhận:
+Tests must verify:
 
-- Date không có time.
-- LocalDateTime không có timezone.
-- Instant hoặc UTC timestamp.
-- Offset và timezone identifier.
-- Daylight saving gap/overlap.
-- Leap day.
+- Dates without time.
+- `LocalDateTime` without timezone.
+- Instants or UTC timestamps.
+- Offsets and timezone identifiers.
+- Daylight saving gaps/overlaps.
+- Leap days.
 - Parsing/formatting.
-- So sánh và arithmetic.
+- Comparisons and arithmetic.
 - Clock injection.
-- Boundary của calendar.
+- Calendar boundaries.
 
-Ví dụ:
+Example:
 
 ```text
 date("2024-02-29") + 1 day
 instant("2026-11-15T00:00:00Z")
 ```
 
-Nên dùng fixed clock trong test thay vì đồng hồ hệ thống. Nếu một function trả current time, test cần inject clock để kết quả xác định.
+Use a fixed clock in tests rather than the system clock. If a function returns the current time, tests must inject a clock so results are deterministic.
 
-## 15. Kiểm thử side effects và host functions
+## 15. Testing Side Effects and Host Functions
 
-Nếu DSL gọi host function, test cần kiểm tra contract giữa runtime và ứng dụng.
+If the DSL invokes host functions, tests must check the contract between the runtime and the application.
 
-Một function có thể:
+A function may:
 
-- Đọc dữ liệu.
-- Ghi dữ liệu.
-- Gửi message.
-- Gọi API.
-- Tạo resource.
-- Trả lỗi domain.
+- Read data.
+- Write data.
+- Send messages.
+- Call APIs.
+- Create resources.
+- Return domain errors.
 
-Test nên xác nhận argument binding, quyền, số lần gọi, thứ tự, timeout và cách xử lý exception.
+Tests should verify argument binding, permissions, invocation count, ordering, timeouts, and exception handling.
 
-### Mock và fake
+### Mocks and fakes
 
-Unit tests có thể dùng fake host functions để kiểm tra evaluator mà không gọi hệ thống bên ngoài.
+Unit tests can use fake host functions to test the evaluator without calling external systems.
 
-Integration tests cần xác nhận adapter thật chuyển dữ liệu và lỗi đúng contract.
+Integration tests must confirm real adapters transfer data and errors per contract.
 
-Không nên dùng mock để thay thế toàn bộ test integration, vì mock có thể phản ánh giả định của test chứ không phải behavior của service thật.
+Do not replace all integration tests with mocks, because mocks may reflect test assumptions rather than real service behavior.
 
 ### Idempotency
 
-Nếu một function tạo side effect, retry hoặc replay không được tạo hành động trùng ngoài ý muốn. Test cần kiểm tra idempotency key và behavior khi response bị mất sau khi side effect đã hoàn thành.
+If a function creates a side effect, retries or replays must not duplicate unintended actions. Tests must verify idempotency keys and behavior when responses are lost after the side effect completes.
 
-## 16. Kiểm thử error semantics
+## 16. Testing Error Semantics
 
-DSL cần xác định lỗi nào là compile-time error, runtime exception, recoverable error hoặc domain result.
+The DSL must define which errors are compile-time errors, runtime exceptions, recoverable errors, or domain results.
 
-Ví dụ:
+Example:
 
 ```text
 let result = 10 / 0
 ```
 
-Các câu hỏi:
+Questions:
 
-- Chia cho zero được phát hiện tĩnh hay runtime?
-- Exception có thể được catch không?
-- Stack trace có DSL source location không?
-- Error có được chuyển thành Result type không?
-- Khi một expression lỗi, side effect trước đó có được rollback không?
-- Một lỗi trong một phần tử collection có làm dừng toàn bộ evaluation không?
+- Is division by zero detected statically or at runtime?
+- Can exceptions be caught?
+- Do stack traces include DSL source locations?
+- Are errors converted into a `Result` type?
+- When an expression fails, are earlier side effects rolled back?
+- Does an error in one collection element halt the entire evaluation?
 
-Test nên kiểm tra error code, source range, category và trạng thái execution. Message text có thể được kiểm tra ở mức phù hợp với localization policy.
+Tests should verify error codes, source ranges, categories, and execution states. Message text can be checked at a level appropriate for the localization policy.
 
-## 17. Kiểm thử module, import và visibility
+## 17. Testing Modules, Imports, and Visibility
 
-Module system có thể có import, export, package namespace và visibility rules.
+A module system may include imports, exports, package namespaces, and visibility rules.
 
-Các trường hợp:
+Cases:
 
-- Import module hợp lệ.
-- Module không tồn tại.
-- Import cycle.
-- Symbol không được export.
-- Alias import.
-- Hai module có tên symbol trùng.
-- Version dependency không tương thích.
+- Valid module import.
+- Non-existent module.
+- Import cycles.
+- Unexported symbols.
+- Aliased imports.
+- Two modules with colliding symbol names.
+- Incompatible dependency versions.
 - Private/public visibility.
-- Re-export nếu hỗ trợ.
+- Re-exports if supported.
 
-Test nên xác nhận resolution ổn định và diagnostic chỉ ra nguồn import hoặc declaration liên quan.
+Tests should verify deterministic resolution and diagnostics pointing to the relevant import source or declaration.
 
-## 18. Kiểm thử macro, template và code expansion
+## 18. Testing Macros, Templates, and Code Expansion
 
-Nếu DSL hỗ trợ macro hoặc template, quá trình expansion có thể thay đổi cấu trúc chương trình trước semantic analysis.
+If the DSL supports macros or templates, expansion can transform program structure before semantic analysis.
 
-Cần kiểm tra:
+Check:
 
 - Argument substitution.
-- Hygiene và variable capture.
+- Hygiene and variable capture.
 - Expansion order.
-- Recursive macro limit.
-- Source mapping từ expanded node về source gốc.
-- Error trong macro body.
+- Recursive macro limits.
+- Source mapping from expanded nodes back to original source.
+- Errors inside macro bodies.
 - Deterministic expansion.
-- Không cho expansion tạo construct ngoài policy.
+- Disallowing expansion from creating out-of-policy constructs.
 
-Macro hygiene đặc biệt quan trọng. Một macro không nên vô tình bắt hoặc làm thay đổi tên biến của caller nếu semantics yêu cầu hygiene.
+Macro hygiene is especially important. A macro must not accidentally capture or alter caller variables if semantics require hygiene.
 
-Golden tests có thể lưu expanded AST hoặc normalized output để phát hiện thay đổi ngoài ý muốn.
+Golden tests can store expanded ASTs or normalized outputs to catch unintended changes.
 
-## 19. Kiểm thử interpreter và compiler parity
+## 19. Testing Interpreter and Compiler Parity
 
-Một DSL có thể có interpreter để chạy trực tiếp và compiler để sinh bytecode hoặc mã đích. Hai cách thực thi phải tuân theo cùng semantics.
+A DSL may have an interpreter for direct execution and a compiler to emit bytecode or target code. Both execution modes must adhere to the same semantics.
 
-Một chiến lược là chạy cùng input qua cả hai:
+One strategy is running the same input through both:
 
 ```text
 source = load("pricing.dsl")
@@ -545,31 +545,31 @@ compiled = compiler.compile(source).execute(input)
 assert interpreted == compiled
 ```
 
-Đây là differential test. Nếu kết quả khác nhau, có thể lỗi nằm ở evaluator, code generator, runtime library hoặc target-language mapping.
+This is a differential test. If results differ, the bug may lie in the evaluator, code generator, runtime library, or target-language mapping.
 
-Cần so sánh cả:
+Also compare:
 
-- Return value.
-- Error category.
-- Side effect trace.
+- Return values.
+- Error categories.
+- Side effect traces.
 - Ordering.
 - Nullability.
 - Numeric precision.
-- Source mapping nếu là một phần contract.
+- Source mapping if part of the contract.
 
-## 20. Golden tests và snapshot tests
+## 20. Golden Tests and Snapshot Tests
 
-Golden test lưu output mong đợi cho một input cụ thể. Với DSL, output có thể là:
+Golden tests store expected outputs for a specific input. For a DSL, outputs can be:
 
-- AST hoặc normalized AST.
-- Type inference result.
+- AST or normalized AST.
+- Type inference results.
 - Diagnostics.
-- Evaluation result.
+- Evaluation results.
 - Generated bytecode.
 - Generated source.
-- Execution trace.
+- Execution traces.
 
-Ví dụ, một test fixture có source và expected diagnostic:
+For example, a test fixture with source and expected diagnostic:
 
 ```text
 source:
@@ -581,185 +581,185 @@ expected:
     range: line 1, columns 24-29
 ```
 
-Golden tests dễ review vì thay đổi output tạo diff. Tuy nhiên, không nên tự động cập nhật golden files mà không xem xét nguyên nhân. Một output sai có thể bị chấp nhận nếu cập nhật golden không được review.
+Golden tests are easy to review because output changes create diffs. However, do not automatically update golden files without reviewing the cause. Wrong behavior can be accepted if golden updates go unreviewed.
 
-Snapshot nên được chuẩn hóa để tránh thay đổi không liên quan như absolute path, timestamp hoặc thứ tự map.
+Snapshots should be normalized to exclude irrelevant variations like absolute paths, timestamps, or map ordering.
 
-## 21. Property-based testing
+## 21. Property-Based Testing
 
-Property-based testing kiểm tra một tính chất đúng với nhiều input được sinh tự động thay vì chỉ một vài ví dụ cố định.
+Property-based testing verifies that a property holds across many automatically generated inputs rather than only a few fixed examples.
 
-Ví dụ property cho phép cộng số nguyên:
+Example properties for integer addition:
 
-- Với các giá trị không overflow, a + b phải bằng b + a nếu operator được định nghĩa giao hoán.
-- a + 0 phải bằng a.
-- Parse/format round-trip giữ nguyên giá trị theo contract.
+- For non-overflowing values, `a + b` must equal `b + a` if the operator is defined as commutative.
+- `a + 0` must equal `a`.
+- Parse/format round-trips preserve values per contract.
 
-Property cho collection:
+Properties for collections:
 
-- length của list sau append tăng đúng một.
-- map lookup theo key vừa insert trả value đã insert.
-- filter không tạo phần tử không thỏa predicate.
+- List `length` after append increases by exactly one.
+- Map lookup on a newly inserted key returns the inserted value.
+- `filter` never produces elements failing the predicate.
 
-### Generator input
+### Input generators
 
-Cần xây dựng input generator theo type system của DSL:
+Build input generators aligned with the DSL's type system:
 
-- Integer trong khoảng hợp lệ và gần boundary.
-- Decimal với scale khác nhau.
-- String chứa Unicode và escape.
-- List rỗng, một phần tử và nhiều phần tử.
-- Object có field optional/null.
-- AST có độ sâu giới hạn.
-- Module graph có và không có cycle.
+- Integers in valid ranges and near boundaries.
+- Decimals with varying scales.
+- Strings containing Unicode and escapes.
+- Empty, single-element, and multi-element lists.
+- Objects with optional/null fields.
+- Depth-bounded ASTs.
+- Module graphs with and without cycles.
 
 ### Shrinking
 
-Khi property thất bại, framework có thể thu nhỏ input để tạo counterexample đơn giản hơn. Điều này giúp tìm nguyên nhân và biến lỗi thành regression test.
+When a property fails, the framework can shrink the input to yield a simpler counterexample. This aids root-cause analysis and turns the bug into a regression test.
 
-## 22. Metamorphic testing
+## 22. Metamorphic Testing
 
-Trong một số trường hợp không dễ biết output chính xác cho mọi input. Metamorphic testing kiểm tra quan hệ giữa nhiều lần chạy.
+In some cases, determining exact output for every input is difficult. Metamorphic testing checks relationships across multiple executions.
 
-Ví dụ, nếu filter được áp dụng thêm điều kiện AND hẹp hơn, tập kết quả không được lớn hơn tập ban đầu.
+For example, if a filter receives an additional stricter `AND` condition, the result set must not exceed the initial set.
 
-Các quan hệ có thể kiểm tra:
+Relationships to check:
 
-- Thêm điều kiện filter không làm tăng kết quả.
-- Sắp xếp hai lần theo cùng key cho cùng thứ tự.
-- Biểu thức cộng với zero giữ nguyên giá trị.
-- Parentheses không làm đổi kết quả nếu grouping không đổi.
-- Alpha-renaming biến local không làm đổi semantics.
-- Inlining một pure function tương đương với gọi function.
-- Interpreter và compiler trả kết quả tương đương.
+- Adding filter conditions does not grow results.
+- Sorting twice by the same key yields the same order.
+- Adding zero to an expression preserves its value.
+- Parentheses do not alter results when grouping does not change.
+- Alpha-renaming local variables does not change semantics.
+- Inlining a pure function is equivalent to calling it.
+- Interpreter and compiler return equivalent results.
 
-Metamorphic relation phải dựa trên semantics thực sự. Ví dụ, đổi thứ tự hai phép tính có side effect không nhất thiết giữ nguyên kết quả.
+Metamorphic relations must rest on actual semantics. For example, reordering two operations with side effects does not necessarily preserve results.
 
-## 23. Fuzz testing và kiểm thử robustness
+## 23. Fuzz Testing and Robustness Testing
 
-Fuzz testing tạo nhiều input ngẫu nhiên hoặc được biến đổi để tìm crash, hang, memory exhaustion và behavior không xác định.
+Fuzz testing supplies many random or mutated inputs to find crashes, hangs, memory exhaustion, and undefined behavior.
 
-Với DSL, có thể fuzz:
+For a DSL, you can fuzz:
 
-- Lexer input.
-- Parser grammar.
-- AST generator.
-- Type checker.
+- Lexer inputs.
+- Parser grammars.
+- AST generators.
+- Type checkers.
 - Macro expansion.
-- Evaluator.
-- Serializer/deserializer.
+- Evaluators.
+- Serializers/deserializers.
 - Compiler output.
 
-Fuzzing cần giới hạn thời gian, memory và độ sâu để tránh chính test harness bị quá tải.
+Fuzzing needs time, memory, and depth limits to avoid overloading the test harness itself.
 
 ### Grammar-based fuzzing
 
-Grammar-based fuzzer sinh chương trình theo grammar nên tạo được nhiều input có cấu trúc hợp lệ. Có thể thêm mutation để tạo chương trình gần hợp lệ, giúp kiểm tra parser và diagnostic.
+A grammar-based fuzzer generates programs according to the grammar, producing many structurally valid inputs. Mutations can be added to produce near-valid programs, testing the parser and diagnostics.
 
 ### Semantic fuzzing
 
-Semantic-aware generator có thể tạo AST hợp lệ theo type system, sau đó biến đổi một phần để kiểm tra type errors hoặc runtime behavior. Cách này đi sâu hơn parser fuzzing.
+A semantic-aware generator can produce ASTs valid under the type system, then mutate parts to test type errors or runtime behavior. This reaches deeper than parser fuzzing.
 
-## 24. Kiểm thử regression
+## 24. Regression Testing
 
-Khi phát hiện lỗi semantics, cần tạo một test tái hiện nhỏ và giữ lại lâu dài.
+When a semantic bug is found, create a small reproducible test and retain it permanently.
 
-Regression fixture nên chứa:
+A regression fixture should include:
 
-- DSL source tối thiểu.
+- Minimal DSL source.
 - Input context.
-- Kết quả hoặc diagnostic mong đợi.
+- Expected result or diagnostic.
 - Language version.
-- Runtime/compiler version nếu cần.
-- Lý do test tồn tại hoặc bug reference.
+- Runtime/compiler version if needed.
+- Reason the test exists or bug reference.
 
-Ví dụ, nếu precedence của toán tử bị sai, hãy giữ một fixture kiểm tra cả AST và result. Nếu bug do Unicode offset, fixture cần giữ đúng ký tự và vị trí gây lỗi.
+For instance, if operator precedence was wrong, keep a fixture checking both the AST and result. If a bug involved Unicode offsets, the fixture must preserve the exact triggering character and position.
 
-Regression tests giúp ngăn lỗi cũ quay lại khi parser, optimizer hoặc runtime được thay đổi.
+Regression tests prevent old bugs from returning when the parser, optimizer, or runtime changes.
 
-## 25. Kiểm thử optimization semantics
+## 25. Testing Optimization Semantics
 
-Compiler có thể tối ưu constant folding, dead code elimination, inlining, common subexpression elimination hoặc loop transformation.
+The compiler may optimize via constant folding, dead code elimination, inlining, common subexpression elimination, or loop transformations.
 
-Mỗi optimization phải giữ nguyên semantics trong phạm vi được phép.
+Every optimization must preserve semantics within permitted limits.
 
-Ví dụ:
+Example:
 
 ```text
 let x = 2 * 3 + 4
 ```
 
-Compiler có thể thay expression bằng constant 10. Nhưng nếu expression gọi function có side effect hoặc có thể ném exception, optimizer không được loại bỏ hoặc sắp xếp lại một cách tùy tiện.
+The compiler can replace the expression with constant `10`. However, if the expression calls a function with side effects or that can throw an exception, the optimizer must not remove or reorder it arbitrarily.
 
-Test cần so sánh:
+Tests must compare:
 
-- Optimization bật và tắt.
-- Output interpreter và compiled output.
-- Side effect order.
+- Optimizations enabled vs. disabled.
+- Interpreter output vs. compiled output.
+- Side effect ordering.
 - Exception behavior.
-- Floating point precision.
+- Floating-point precision.
 - Source mapping.
-- Performance không làm thay đổi kết quả.
+- Performance without changing results.
 
 ### Optimization guards
 
-Một số phép biến đổi chỉ hợp lệ với pure expression hoặc type nhất định. Compiler cần kiểm tra điều kiện trước khi áp dụng optimization.
+Some transformations are valid only for pure expressions or specific types. The compiler must verify conditions before applying optimizations.
 
-## 26. Kiểm thử concurrency và state isolation
+## 26. Testing Concurrency and State Isolation
 
-Nếu runtime hỗ trợ nhiều execution đồng thời, semantic tests cần xác nhận state của một execution không rò sang execution khác.
+If the runtime supports multiple concurrent executions, semantic tests must confirm that one execution's state does not leak into another.
 
-Các trường hợp:
+Cases:
 
-- Hai execution dùng cùng compiled program nhưng input khác.
-- Mutable variable không được chia sẻ.
-- Host function context gắn đúng principal.
-- Cache không trả kết quả của tenant khác.
-- Cancellation một execution không hủy execution khác.
-- Parallel evaluation giữ đúng ordering contract nếu có.
-- Shared builtin registry không bị mutation.
+- Two executions share the same compiled program with different inputs.
+- Mutable variables are not shared.
+- Host function contexts bind the right principal.
+- Caches do not return another tenant's results.
+- Canceling one execution does not cancel others.
+- Parallel evaluation preserves ordering contracts if any.
+- Shared built-in registries are never mutated.
 
-Test nên chạy nhiều request đồng thời với dữ liệu và danh tính khác nhau. Kết quả cần được so sánh theo từng execution ID để phát hiện cross-talk.
+Tests should run multiple concurrent requests with distinct data and identities. Results should be checked per execution ID to catch cross-talk.
 
-## 27. Kiểm thử version compatibility
+## 27. Testing Version Compatibility
 
-Khi language version thay đổi, semantics có thể được sửa hoặc mở rộng.
+When the language version changes, semantics may be refined or extended.
 
-Một compatibility suite có thể chạy chương trình đại diện qua nhiều runtime version và so sánh:
+A compatibility suite can run representative programs across multiple runtime versions and compare:
 
 - Parse acceptance.
 - Type checking.
-- Evaluation result.
+- Evaluation results.
 - Diagnostics.
 - Serialization.
-- Builtin behavior.
+- Built-in behavior.
 - Compiler/interpreter parity.
 
-Nếu thay đổi là chủ đích, cần đánh dấu expected behavior theo language version và có migration note.
+If a change is intentional, tag expected behavior by language version and provide migration notes.
 
-Không nên ép mọi version phải trả cùng kết quả nếu language specification đã thay đổi semantics một cách có version.
+Do not force every version to return identical results if the language specification intentionally updated semantics across versions.
 
-## 28. Test oracle và expected result
+## 28. Test Oracles and Expected Results
 
-Một khó khăn của semantic testing là xác định kết quả đúng (*test oracle*).
+One challenge in semantic testing is determining the right result (*test oracle*).
 
-Các nguồn oracle có thể gồm:
+Oracle sources can include:
 
-- Language specification.
-- Formal semantics hoặc reference interpreter.
-- Kết quả được tính thủ công cho fixture nhỏ.
-- Một implementation độc lập.
+- The language specification.
+- Formal semantics or a reference interpreter.
+- Manually computed results for small fixtures.
+- An independent implementation.
 - Algebraic properties.
-- Golden output đã được review.
-- Kết quả từ version đã được xác nhận.
+- Reviewed golden outputs.
+- Results from a verified version.
 
-Nếu dùng cùng một implementation để vừa tạo expected output vừa kiểm tra nó, test có thể lặp lại cùng bug. Với semantics quan trọng, nên có oracle độc lập hoặc tính toán thủ công cho các trường hợp nhỏ.
+Using the same implementation to both generate expected output and verify it allows tests to repeat the same bugs. For critical semantics, use an independent oracle or hand-calculated small cases.
 
-## 29. Thiết kế test fixtures và tổ chức test suite
+## 29. Designing Test Fixtures and Suite Organization
 
-Fixture nên được tổ chức theo feature hoặc semantic rule để dễ tìm và mở rộng.
+Fixtures should be organized by feature or semantic rule for easy discovery and expansion.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 tests/
@@ -784,31 +784,31 @@ tests/
     issue-001.expected
 ```
 
-Mỗi fixture nên nhỏ và tập trung vào một quy tắc chính. Test end-to-end vẫn cần thiết nhưng không nên là cách duy nhất để kiểm tra mọi semantics vì khi thất bại sẽ khó xác định thành phần gây lỗi.
+Each fixture should be small and focused on one primary rule. End-to-end tests remain necessary but should not be the sole mechanism for verifying all semantics, because failures become hard to localize.
 
 ### Test naming
 
-Tên test nên thể hiện quy tắc và điều kiện, ví dụ typecheck_rejects_string_for_decimal hoặc evaluator_short_circuits_false_and. Tên rõ giúp log CI dễ hiểu.
+Test names should express the rule and condition, e.g., `typecheck_rejects_string_for_decimal` or `evaluator_short_circuits_false_and`. Clear names make CI logs easy to read.
 
-## 30. Tích hợp semantic tests vào CI
+## 30. Integrating Semantic Tests into CI
 
-Một pipeline có thể chia test theo thời gian và phạm vi:
+A pipeline can split tests by duration and scope:
 
-1. Parser và static semantic tests chạy sớm.
-2. Unit evaluation tests chạy sau build compiler.
-3. Golden và regression tests chạy cho mọi pull request.
-4. Property-based tests chạy với seed cố định trong CI và seed đa dạng theo lịch.
-5. Fuzzing dài chạy trong job định kỳ.
-6. Interpreter/compiler differential tests chạy trước release.
-7. Compatibility suite chạy khi thay language/runtime version.
+1. Parser and static semantic tests run early.
+2. Unit evaluation tests run after compiler build.
+3. Golden and regression tests run on every pull request.
+4. Property-based tests run with a fixed seed in CI and varied seeds on a schedule.
+5. Long fuzzing runs execute in periodic jobs.
+6. Interpreter/compiler differential tests run before release.
+7. Compatibility suites run when changing language/runtime versions.
 
-Test failure nên cung cấp source fixture, input, expected result, actual result và runtime version. Nếu property-based test thất bại, cần lưu seed để tái hiện.
+Test failures should provide the source fixture, input, expected result, actual result, and runtime version. If a property-based test fails, save the seed for reproduction.
 
-Không nên để test ngẫu nhiên thất bại mà không ghi lại seed hoặc counterexample.
+Never allow randomized tests to fail without logging the seed or counterexample.
 
-## 31. Ví dụ end-to-end: kiểm thử semantics của biểu thức giá
+## 31. End-to-End Example: Testing Pricing Expression Semantics
 
-Giả sử DSL hỗ trợ tính giá sau thuế:
+Suppose the DSL supports computing price after tax:
 
 ```text
 function finalPrice(
@@ -833,88 +833,87 @@ expected:
     type = Decimal
 ```
 
-Ngoài trường hợp cơ bản, cần test:
+Beyond the basic case, test:
 
-- taxRate bằng 0.
-- discount bằng 0.
-- discount lớn hơn tổng trước giảm.
-- base bằng 0.
-- Decimal có scale khác nhau.
-- Giá trị biên.
-- Input null nếu schema cho phép.
-- Rounding theo currency policy.
-- Compiler và interpreter cho cùng kết quả.
+- `taxRate` equal to `0`.
+- `discount` equal to `0`.
+- `discount` exceeding pre-discount total.
+- `base` equal to `0`.
+- `Decimal`s with different scales.
+- Boundary values.
+- `null` inputs if permitted by schema.
+- Currency rounding policy.
+- Compiler and interpreter yielding identical results.
 
-Một property có thể xác nhận khi taxRate = 0 và discount = 0, kết quả bằng base. Một property khác có thể xác nhận tăng discount không làm finalPrice tăng nếu các điều kiện còn lại giữ nguyên.
+A property can assert that when `taxRate = 0` and `discount = 0`, the result equals `base`. Another property can assert that increasing `discount` never increases `finalPrice` if other conditions remain constant.
 
-## 32. Những lỗi thường gặp trong semantic testing
+## 32. Common Mistakes in Semantic Testing
 
-**Chỉ kiểm tra parser acceptance.** Chương trình parse được nhưng có thể resolve hoặc evaluate sai. Bổ sung static semantic và runtime tests.
+**Checking only parser acceptance.** Programs that parse may still resolve or evaluate wrongly. Add static semantic and runtime tests.
 
-**Chỉ kiểm tra một kết quả cuối.** Lỗi có thể nằm ở symbol binding, type inference hoặc execution trace. Kiểm tra các intermediate representation khi phù hợp.
+**Checking only one final output.** Bugs may reside in symbol binding, type inference, or execution traces. Check intermediate representations when appropriate.
 
-**Expected output được tạo từ cùng implementation.** Test có thể lặp lại bug. Dùng specification, oracle độc lập hoặc fixture tính tay.
+**Generating expected output from the same implementation.** Tests may replicate bugs. Use the specification, independent oracles, or hand-calculated fixtures.
 
-**Không kiểm tra boundary values.** Lỗi thường xuất hiện tại min/max, zero, empty và null. Thêm test sát biên.
+**Omitting boundary values.** Bugs commonly appear at min/max, zero, empty, and null. Add tests right on boundaries.
 
-**So sánh diagnostic message nguyên văn.** Thay đổi wording làm test nhiễu. Ưu tiên code, severity, range và structured details.
+**Comparing diagnostic messages verbatim.** Wording edits make tests brittle. Prefer codes, severities, ranges, and structured details.
 
-**Bỏ qua evaluation order.** Short-circuit hoặc side effect có thể bị thực hiện sai thứ tự. Dùng spy function và trace để xác nhận.
+**Ignoring evaluation order.** Short-circuiting or side effects may run out of order. Use spy functions and traces to verify.
 
-**Không kiểm tra Unicode.** Offset và indexing có thể sai khi có surrogate pair hoặc combining mark. Dùng fixture đa ngôn ngữ.
+**Ignoring Unicode.** Offsets and indexing can fail on surrogate pairs or combining marks. Use multilingual fixtures.
 
-**Không kiểm tra compiler/interpreter parity.** Hai execution backend có thể hiểu khác nhau. Dùng differential tests.
+**Omitting compiler/interpreter parity.** Two execution backends may interpret rules differently. Use differential tests.
 
-**Golden files tự động cập nhật không review.** Hành vi sai có thể được chấp nhận. Review diff và lý do thay đổi.
+**Updating golden files automatically without review.** Wrong behavior can become accepted. Review diffs and change rationales.
 
-**Property tests không lưu seed.** Lỗi khó tái hiện. Lưu seed và minimized counterexample.
+**Not saving seeds in property tests.** Failures become hard to reproduce. Save seeds and minimized counterexamples.
 
-**Fuzz tests không giới hạn tài nguyên.** Test có thể treo hoặc làm cạn CI. Đặt timeout, memory và input limits.
+**Unbounded fuzz tests.** Tests can hang or exhaust CI. Set timeouts, memory caps, and input limits.
 
-**Test side effect trên hệ thống thật.** Có thể gửi message hoặc ghi dữ liệu ngoài ý muốn. Dùng fake service hoặc môi trường test cô lập.
+**Testing side effects against live systems.** May send messages or write data unintentionally. Use fake services or isolated test environments.
 
-## 33. Quy trình xây dựng semantic test suite
+## 33. Workflow for Building a Semantic Test Suite
 
-Có thể triển khai theo trình tự:
+You can implement this in order:
 
-1. Viết hoặc xác nhận language semantics cho từng feature.
-2. Chia semantics thành name resolution, type rules, operators, control flow, runtime và host integration.
-3. Tạo fixture nhỏ cho hành vi hợp lệ và không hợp lệ.
-4. Kiểm tra AST, symbol binding và type result khi cần.
-5. Kiểm tra evaluation result, error category và side effect trace.
-6. Bổ sung boundary cases, null, missing, Unicode và numeric precision.
-7. Viết golden tests cho diagnostics, normalized AST và generated output.
-8. Dùng property-based testing cho invariant tổng quát.
-9. Dùng metamorphic testing khi khó có expected output trực tiếp.
-10. Dùng differential tests giữa interpreter, compiler và reference implementation.
-11. Fuzz lexer, parser, semantic analyzer và runtime với resource limits.
-12. Biến mọi bug đã sửa thành regression fixture.
-13. Kiểm tra concurrency, version compatibility và optimization parity.
-14. Tích hợp các nhóm test vào CI theo thời gian phù hợp.
-15. Lưu seed, counterexample và version metadata để tái hiện failure.
+1. Document or confirm language semantics for each feature.
+2. Break semantics into name resolution, type rules, operators, control flow, runtime, and host integration.
+3. Create small fixtures for valid and invalid behavior.
+4. Check AST, symbol bindings, and type results as needed.
+5. Check evaluation results, error categories, and side effect traces.
+6. Add boundary cases, null, missing values, Unicode, and numeric precision.
+7. Write golden tests for diagnostics, normalized ASTs, and generated outputs.
+8. Use property-based testing for general invariants.
+9. Use metamorphic testing when direct expected outputs are hard to compute.
+10. Use differential tests across the interpreter, compiler, and reference implementation.
+11. Fuzz the lexer, parser, semantic analyzer, and runtime under resource limits.
+12. Turn every fixed bug into a regression fixture.
+13. Test concurrency, version compatibility, and optimization parity.
+14. Integrate test groups into CI at appropriate execution cadences.
+15. Save seeds, counterexamples, and version metadata to reproduce failures.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Kiểm thử ngữ nghĩa khác kiểm thử cú pháp như thế nào?
-2. Vì sao cần đặc tả semantics trước khi viết expected results?
-3. Static semantic tests kiểm tra những thành phần nào?
-4. Name resolution và scope tests nên bao phủ trường hợp nào?
-5. Type checker cần kiểm tra implicit conversion và overload ra sao?
-6. Precedence và associativity có thể được kiểm tra bằng AST và evaluation như thế nào?
-7. Short-circuit tests cần xác nhận điều gì ngoài giá trị Boolean?
-8. Null, missing và optional values cần các fixture nào?
-9. Vì sao numeric precision và overflow cần test riêng?
-10. Unicode có thể làm sai indexing hoặc source range theo cách nào?
-11. Host function tests cần kiểm tra quyền, retry và side effects ra sao?
-12. Interpreter/compiler parity được xác nhận bằng differential testing như thế nào?
-13. Golden tests có lợi ích và rủi ro gì?
-14. Property-based testing và metamorphic testing khác nhau ra sao?
-15. Fuzzing lexer/parser khác semantic-aware fuzzing ở điểm nào?
-16. Regression fixtures cần lưu những metadata gì?
-17. Optimization có thể làm thay đổi semantics trong trường hợp nào?
-18. Test oracle độc lập giúp tránh lỗi gì?
-19. Vì sao CI cần lưu seed và counterexample của property-based tests?
-20. Hãy thiết kế semantic test suite cho DSL tính giá, bao gồm type rules, rounding, null handling, host functions và compiler parity.
+1. How does semantic testing differ from syntax testing?
+2. Why must semantics be specified before writing expected results?
+3. Which components do static semantic tests verify?
+4. Which cases should name resolution and scope tests cover?
+5. How should the type checker test implicit conversions and overloading?
+6. How can precedence and associativity be checked via ASTs and evaluation?
+7. What should short-circuit tests verify beyond Boolean values?
+8. What fixtures are needed for null, missing, and optional values?
+9. Why do numeric precision and overflow need dedicated tests?
+10. In what ways can Unicode break indexing or source ranges?
+11. How should host function tests check permissions, retries, and side effects?
+12. How is interpreter/compiler parity verified via differential testing?
+13. What are the benefits and risks of golden tests?
+14. How do property-based testing and metamorphic testing differ?
+15. How does fuzzing the lexer/parser differ from semantic-aware fuzzing?
+16. What metadata should regression fixtures store?
+17. Under what circumstances can optimizations alter semantics?
+18. What errors does an independent test oracle help avoid?
+19. Why should CI save seeds and counterexamples from property-based tests?
+20. Design a semantic test suite for a pricing DSL, covering type rules, rounding, null handling, host functions, and compiler parity.
 
-Kiểm thử ngữ nghĩa xác nhận DSL hiểu và thực thi chương trình theo đúng hợp đồng ngôn ngữ. Khi test bao phủ name resolution, type system, operators, control flow, runtime behavior, dữ liệu biên và các backend thực thi, nhóm có thể phát hiện lỗi làm sai kết quả nghiệp vụ trước khi chúng đi vào ứng dụng.
-
+Semantic testing confirms that a DSL understands and executes programs according to the language contract. When tests cover name resolution, type systems, operators, control flow, runtime behavior, boundary data, and execution backends, teams catch bugs that corrupt business results before they enter applications.

@@ -1,56 +1,56 @@
-# Chỉ số, khoảng nửa mở và quy tắc quản lý biên
+# Indexing, Half-Open Intervals, and Boundary Management Rules
 
-**Lỗi lệch một đơn vị (off-by-one error)** là nguyên nhân phổ biến khiến một thuật toán đúng về ý tưởng nhưng sai khi cài đặt. Nó xuất hiện ở vòng lặp, truy vấn đoạn, binary search, two pointers, prefix sum, cây đoạn, chia để trị, xử lý chuỗi Unicode, duyệt ma trận và phân chia công việc cho nhiều worker.
+**Off-by-one errors** are a common reason why an algorithm that is conceptually right fails in implementation. They appear in loops, range queries, binary search, two pointers, prefix sums, segment trees, divide-and-conquer, Unicode string handling, matrix traversal, and partitioning work across workers.
 
-Một quy ước nhất quán giúp giảm đáng kể loại lỗi này: **biểu diễn đoạn trong thuật toán bằng khoảng nửa mở [l,r)**, nghĩa là **l thuộc đoạn còn r không thuộc đoạn**.
+One consistent convention drastically reduces this class of bugs: **represent algorithm ranges using half-open intervals [l,r)**, meaning **l is included and r is excluded**.
 
-Cho mảng dài n:
+For an array of length n:
 
 **0 ≤ l ≤ r ≤ n**.
 
-- **Chỉ số phần tử hợp lệ:** 0..n−1.
-- **Vị trí biên hợp lệ:** 0..n.
-- **Độ dài [l,r):** r−l.
-- **Đoạn rỗng:** l=r, kể cả [n,n).
-- **Toàn mảng:** [0,n).
-- **Một phần tử tại i:** [i,i+1), với 0≤i<n.
+- **Valid element indices:** 0..n−1.
+- **Valid boundary positions:** 0..n.
+- **Length of [l,r):** r−l.
+- **Empty range:** l=r, including [n,n).
+- **Full array:** [0,n).
+- **Single element at i:** [i,i+1), with 0≤i<n.
 
-Bài thuộc nhóm **Cài đặt và kiểm thử**, nên trọng tâm không chỉ là ký hiệu toán học mà còn là **quy tắc quản lý biến biên, invariant và chứng minh dừng, validation, chuyển đổi chỉ số 0-based/1-based, thiết kế API Java 17, ca kiểm thử rỗng và oracle độc lập**.
+This lesson belongs to **Implementation and Testing**, so the focus is not only mathematical notation but also **boundary-variable management rules, invariants and termination proofs, validation, 0-based/1-based index conversion, Java 17 API design, empty test cases, and independent oracles**.
 
-Chương trình Java 17+ hoàn chỉnh minh họa tổng tiền tố, đổi đoạn đóng, binary search, slice/reverse, mảng hiệu, sliding window, segment tree và prefix 2D; phần đầu ra mẫu được kiểm tra bằng mô phỏng và phép tính độc lập.
+A complete Java 17+ program demonstrates prefix sums, closed-interval conversion, binary search, slice/reverse, difference arrays, sliding windows, segment trees, and 2D prefix sums; sample output is verified via simulation and independent computation.
 
-## 1. Chỉ số phần tử khác vị trí cắt
+## 1. Element Indices vs. Cut Positions
 
-Cho mảng n=6:
+Given an array of n=6:
 
 ~~~text
-Phần tử:      a[0]   a[1]   a[2]   a[3]   a[4]   a[5]
-Giá trị:        3      -2      5      7      0     -4
+Elements:      a[0]   a[1]   a[2]   a[3]   a[4]   a[5]
+Values:          3      -2      5      7      0     -4
 
-Vị trí cắt:   0      1      2      3      4      5      6
-              |  3   | -2   |  5   |  7   |  0   | -4   |
+Cut positions:  0      1      2      3      4      5      6
+                |  3   | -2   |  5   |  7   |  0   | -4   |
 ~~~
 
-Có **6 phần tử** nhưng **7 vị trí cắt**. Khoảng [l,r) gồm các phần tử nằm giữa vị trí cắt l và vị trí cắt r.
+There are **6 elements** but **7 cut positions**. The interval [l,r) contains the elements lying between cut position l and cut position r.
 
-- [1,4) chứa a[1],a[2],a[3].
-- [0,6) chứa tất cả phần tử.
-- [4,4) rỗng.
-- [6,6) cũng rỗng và **hợp lệ**, dù **a[6] không tồn tại**.
+- [1,4) contains a[1],a[2],a[3].
+- [0,6) contains all elements.
+- [4,4) is empty.
+- [6,6) is also empty and **valid**, even though **a[6] does not exist**.
 
-Rất nhiều bug xuất hiện vì coi **right boundary n** cũng là một **index phần tử**. Nó chỉ là **điểm ngay sau phần tử cuối**.
+Many bugs arise from treating **right boundary n** as an **element index**. It is simply the **point immediately after the last element**.
 
-### Ba miền cần kiểm tra riêng
+### Three Domains to Validate Separately
 
 - Element index i: **0≤i<n**.
 - Boundary b: **0≤b≤n**.
 - Range [l,r): **0≤l≤r≤n**.
 
-Không nên dùng một hàm checkIndex cho cả ba.
+Do not use a single `checkIndex` function for all three.
 
-## 2. Vì sao khoảng nửa mở dễ duy trì hơn?
+## 2. Why Are Half-Open Intervals Easier to Maintain?
 
-Một vòng lặp nửa mở:
+A half-open loop:
 
 ~~~java
 for (int i = left; i < right; i++) {
@@ -58,111 +58,111 @@ for (int i = left; i < right; i++) {
 }
 ~~~
 
-Chạy đúng **right−left lần** nếu input hợp lệ.
+Runs exactly **right−left times** for valid input.
 
-- left=right: không chạy.
-- left=0,right=n: duyệt toàn bộ.
-- left=i,right=i+1: duyệt đúng một phần tử.
+- left=right: does not run.
+- left=0,right=n: traverses the entire array.
+- left=i,right=i+1: traverses a single element.
 
-Không cần nhánh đặc biệt khi đoạn bắt đầu từ 0 hoặc kết thúc ở n.
+No special branches are needed when a range starts at 0 or ends at n.
 
-### Ghép đoạn không trùng phần tử
+### Splitting Without Overlapping Elements
 
-Với l≤m≤r:
+For l≤m≤r:
 
 **[l,r) = [l,m) ∪ [m,r)**.
 
-Ví dụ:
+Example:
 
 ~~~text
-[0,6) = [0,2) nối [2,6)
-Phần trái:   phần tử 0,1
-Phần phải:   phần tử 2,3,4,5
+[0,6) = [0,2) joined with [2,6)
+Left part:   elements 0,1
+Right part:  elements 2,3,4,5
 ~~~
 
-Phần tử m thuộc đoạn phải, không bị đếm hai lần. Đây là cơ sở thuận tiện cho merge sort, chia khối, phân trang, truy vấn dạng cây và parallel partition.
+Element m belongs to the right part and is not counted twice. This provides a clean foundation for merge sort, block splitting, pagination, tree queries, and parallel partitioning.
 
-**Lưu ý:** không phải mọi đề bài và thư viện đều dùng nửa mở; điều đúng là **đổi về một convention tại ranh giới API rồi dùng nhất quán bên trong**.
+**Note:** not every problem or library uses half-open intervals; the right practice is to **convert to one convention at the API boundary and use it consistently internally**.
 
-## 3. Chuyển giữa 0-based, 1-based, đóng và nửa mở
+## 3. Converting Between 0-Based, 1-Based, Closed, and Half-Open
 
-Các cách mô tả phổ biến:
+Common specifications:
 
-| Input | Miền phần tử được lấy | Đổi sang 0-based [l,r) |
+| Input | Included elements | Convert to 0-based [l,r) |
 | --- | --- | --- |
-| 0-based [l,r) | l..r−1 | Giữ nguyên |
-| 0-based đóng [l,r] | l..r | [l,r+1) |
-| 1-based đóng [L,R] | thứ L..R | [L−1,R) |
+| 0-based [l,r) | l..r−1 | Keep as-is |
+| 0-based closed [l,r] | l..r | [l,r+1) |
+| 1-based closed [L,R] | Lth..Rth | [L−1,R) |
 
-Điều kiện để chuyển:
+Conversion conditions:
 
-- 0-based đóng: **0≤l≤r<n**.
-- 1-based đóng: **1≤L≤R≤n**.
-- 0-based nửa mở: **0≤l≤r≤n**.
+- 0-based closed: **0≤l≤r<n**.
+- 1-based closed: **1≤L≤R≤n**.
+- 0-based half-open: **0≤l≤r≤n**.
 
-Ví dụ với:
+Example with:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
 ~~~
 
-- Đoạn 0-based đóng [2,4] = [5,7,0] = nửa mở [2,5).
-- Đoạn 1-based đóng [2,5] = [−2,5,7,0] = nửa mở [1,5).
-- Đoạn 1-based đóng [1,6] = toàn mảng [0,6).
+- 0-based closed [2,4] = [5,7,0] = half-open [2,5).
+- 1-based closed [2,5] = [−2,5,7,0] = half-open [1,5).
+- 1-based closed [1,6] = full array [0,6).
 
-### Validation trước phép cộng 1
+### Validation Before Adding 1
 
-Nếu chưa kiểm tra r<n, phép **r+1** có thể overflow với giá trị int không hợp lệ. Quy tắc an toàn:
+Without first checking r<n, computing **r+1** can overflow for invalid `int` inputs. Safe rule:
 
-1. Kiểm tra đầu vào **theo convention gốc**.
-2. Chỉ chuyển biên khi đã hợp lệ.
-3. Sử dụng half-open trong thuật toán nội bộ.
+1. Validate input **under its original convention**.
+2. Convert boundaries only after validation succeeds.
+3. Use half-open ranges inside internal algorithms.
 
-Với 1-based [L,R], việc biến R thành exclusive boundary không cần cộng thêm một lần nữa.
+For 1-based [L,R], turning R into an exclusive boundary does not require adding one again.
 
-## 4. Đoạn rỗng, một phần tử và toàn mảng
+## 4. Empty, Single-Element, and Full-Array Ranges
 
-Đây là ba loại ca tối thiểu mọi hàm xử lý đoạn phải xác định.
+These are the three minimum categories every range-handling function must define.
 
-**Đoạn rỗng [i,i):**
+**Empty range [i,i):**
 
 - Length 0.
-- Không được đọc a[i].
-- Tổng bằng 0.
-- Đếm phần tử bằng 0.
-- Sort/reverse/slice không xử lý phần tử nào.
-- [n,n) cũng rỗng.
+- Must not read a[i].
+- Sum equals 0.
+- Element count equals 0.
+- Sort/reverse/slice processes zero elements.
+- [n,n) is also empty.
 
-**Đoạn một phần tử [i,i+1):**
+**Single-element range [i,i+1):**
 
 - Length 1.
-- Duyệt đúng một phần tử.
-- Tổng bằng a[i].
-- Reverse giữ nguyên thứ tự.
+- Traverses exactly one element.
+- Sum equals a[i].
+- Reverse leaves order unchanged.
 
-**Toàn mảng [0,n):**
+**Full array [0,n):**
 
 - Length n.
-- Vị trí cuối được đọc là n−1, không phải n.
-- Khi n=0, toàn mảng cũng là đoạn rỗng [0,0).
+- Last position read is n−1, not n.
+- When n=0, the full array is also the empty range [0,0).
 
-| n | Đoạn | Hợp lệ? | Length |
+| n | Range | Valid? | Length |
 | ---: | --- | :---: | ---: |
-| 0 | [0,0) | Có | 0 |
-| 1 | [0,0) | Có | 0 |
-| 1 | [0,1) | Có | 1 |
-| 1 | [1,1) | Có | 0 |
-| 6 | [2,5) | Có | 3 |
-| 6 | [6,6) | Có | 0 |
-| 6 | [6,7) | Không | — |
-| 6 | [4,3) | Không | — |
-| 6 | [−1,1) | Không | — |
+| 0 | [0,0) | Yes | 0 |
+| 1 | [0,0) | Yes | 0 |
+| 1 | [0,1) | Yes | 1 |
+| 1 | [1,1) | Yes | 0 |
+| 6 | [2,5) | Yes | 3 |
+| 6 | [6,6) | Yes | 0 |
+| 6 | [6,7) | No | — |
+| 6 | [4,3) | No | — |
+| 6 | [−1,1) | No | — |
 
-Nếu một bài chỉ kiểm thử [0,n) mà không kiểm tra [n,n), ca biên vẫn chưa đầy đủ.
+If a test suite only tests [0,n) without testing [n,n), boundary coverage is incomplete.
 
-## 5. Hàm kiểm tra đoạn và chỉ số riêng biệt
+## 5. Separate Helpers for Range and Index Validation
 
-Một helper cho đoạn half-open:
+A helper for half-open ranges:
 
 ~~~java
 static void checkRange(int n, int left, int right) {
@@ -173,9 +173,9 @@ static void checkRange(int n, int left, int right) {
 }
 ~~~
 
-Với n là length không âm, ba điều kiện trên đủ để đảm bảo 0≤left≤right≤n.
+With nonnegative length n, these three conditions suffice to ensure 0≤left≤right≤n.
 
-Một helper cho **element index**:
+A helper for **element indices**:
 
 ~~~java
 static void checkIndex(int n, int index) {
@@ -185,15 +185,15 @@ static void checkIndex(int n, int index) {
 }
 ~~~
 
-### Vì sao không tự chữa input sai?
+### Why Not Silently Repair Invalid Input?
 
-Tự swap left/right, clamp chỉ số âm về 0 hay clamp right về n có thể làm output khác yêu cầu của caller và giấu bug.
+Automatically swapping left/right, clamping negative indices to 0, or clamping right to n can produce outputs inconsistent with the caller's intent and hide bugs.
 
-Nếu ứng dụng thực sự cần clamp, hãy xây **một API riêng ghi rõ clamping**. Với API truy vấn chỉ số chính xác, **từ chối input sai** thường dễ kiểm thử và bảo trì hơn.
+If an application truly needs clamping, build **a separate API explicitly documented as clamping**. For exact index-query APIs, **rejecting invalid input** is usually easier to test and maintain.
 
-## 6. Loop invariant: vùng đã xử lý và chưa xử lý
+## 6. Loop Invariant: Processed and Unprocessed Regions
 
-Với vòng:
+For the loop:
 
 ~~~java
 for (int i = left; i < right; i++) {
@@ -201,19 +201,19 @@ for (int i = left; i < right; i++) {
 }
 ~~~
 
-Bất biến đầu mỗi vòng:
+Invariant at the start of each iteration:
 
-**[left,i) đã xử lý đúng một lần; [i,right) chưa xử lý.**
+**[left,i) has been processed exactly once; [i,right) is unprocessed.**
 
-Cơ sở: khi i=left, vùng đã xử lý rỗng.
+Base case: when i=left, the processed region is empty.
 
-Bước lặp: xử lý a[i], rồi tăng i. Vùng đã xử lý trở thành [left,i+1).
+Inductive step: process a[i], then increment i. The processed region becomes [left,i+1).
 
-Khi i=right: vùng chưa xử lý rỗng, kết quả bao trùm đúng [left,right).
+When i=right: the unprocessed region is empty, and the result covers exactly [left,right).
 
-### Điều kiện dừng
+### Termination Condition
 
-Nếu dùng while:
+If written with `while`:
 
 ~~~text
 i = left
@@ -222,26 +222,26 @@ while i < right:
     i = i + 1
 ~~~
 
-Khoảng cách **right−i** là đại lượng giảm nghiêm ngặt và không âm. Nếu i không tăng, có thể loop vô hạn; nếu tăng trước xử lý, có thể bỏ left và đọc right.
+The distance **right−i** is a strictly decreasing nonnegative quantity. If `i` does not advance, the loop can run forever; if incremented before processing, it can skip `left` and read `right`.
 
-## 7. Di chuyển hai biên của cửa sổ [L,R)
+## 7. Moving Both Boundaries of a Sliding Window [L,R)
 
-Nhiều thuật toán dùng một cửa sổ hiện hành:
+Many algorithms maintain a current window:
 
 **a[L],a[L+1],...,a[R−1]**.
 
-Các chuyển động chuẩn:
+Standard transitions:
 
 ~~~text
-Mở rộng trái:   add(--L)
-Mở rộng phải:   add(R++)
-Thu hẹp trái:   remove(L++)
-Thu hẹp phải:   remove(--R)
+Expand left:   add(--L)
+Expand right:  add(R++)
+Shrink left:   remove(L++)
+Shrink right:  remove(--R)
 ~~~
 
-Tại mỗi bước add/remove, trạng thái thống kê (sum, frequency, distinct...) phải được cập nhật đồng bộ với biên.
+At each add/remove step, statistical state (sum, frequency, distinct count...) must stay synchronized with the boundaries.
 
-Một cách chuyển từ cửa sổ hiện tại [L,R) sang [l,r) an toàn cả với các đoạn không giao nhau:
+A safe way to transition from current window [L,R) to [l,r), even for disjoint intervals:
 
 ~~~text
 while L > l:  add(--L)
@@ -250,32 +250,32 @@ while L < l:  remove(L++)
 while R > r:  remove(--R)
 ~~~
 
-**Mở rộng trước khi thu hẹp** ngăn việc remove một phần tử chưa ở cửa sổ.
+**Expanding before shrinking** prevents removing an element not yet inside the window.
 
-Ví dụ hiện tại [0,2), muốn chuyển sang [5,5). Nếu thu L tới 5 khi R vẫn là 2, sẽ cố remove a[2],a[3],a[4] chưa resident. Với thứ tự trên, ta mở R tới 5 rồi mới thu L tới 5.
+For example, currently [0,2), moving to [5,5). Shrinking L to 5 while R is still 2 would try to remove nonresident elements a[2],a[3],a[4]. With the order above, we expand R to 5 first and then shrink L to 5.
 
-### Điều kiện của từng thao tác
+### Preconditions of Each Operation
 
-- add(--L) chỉ khi có vị trí L−1 hợp lệ.
-- add(R++) chỉ khi R<n.
-- remove(L++) chỉ khi L<R.
-- remove(--R) chỉ khi L<R.
+- `add(--L)` only when L−1 is a valid position.
+- `add(R++)` only when R<n.
+- `remove(L++)` only when L<R.
+- `remove(--R)` only when L<R.
 
-Một bất biến useful là **freq[v] phản ánh đúng số lần giá trị v trong [L,R)**, không chỉ đảm bảo biến L/R bằng số mong muốn.
+A useful invariant is that **`freq[v]` accurately reflects the count of value `v` in [L,R)**, not merely that variables L/R hold the target numbers.
 
-## 8. Prefix sum với P có n+1 phần tử
+## 8. Prefix Sums with P Having n+1 Elements
 
-Cho a độ dài n:
+Given `a` of length n:
 
 **P[0]=0**.
 
 **P[i+1]=P[i]+a[i]**.
 
-Khi đó:
+Then:
 
 **sum([l,r))=P[r]−P[l]**.
 
-Ví dụ:
+Example:
 
 ~~~text
 a = [3, -2, 5, 7, 0, -4]
@@ -286,62 +286,62 @@ sum([2,2)) = 1 - 1 = 0
 sum([0,6)) = 9 - 0 = 9
 ~~~
 
-P[6] hợp lệ vì P dài 7, dù a[6] không tồn tại.
+P[6] is valid because P has length 7, even though a[6] does not exist.
 
-### Đoạn đóng
+### Closed Intervals
 
-0-based đóng [l,r]:
+0-based closed [l,r]:
 
 **P[r+1]−P[l]**.
 
-1-based đóng [L,R]:
+1-based closed [L,R]:
 
 **P[R]−P[L−1]**.
 
-Validation theo hợp đồng trước khi chuyển đổi.
+Validate under the original contract before converting.
 
-### Đánh đổi
+### Trade-offs
 
-Prefix sum xây O(n), truy vấn O(1) trên dữ liệu tĩnh. Nếu sửa a, prefix cũ là **snapshot lỗi thời**; phải cập nhật/rebuild hoặc dùng cấu trúc động.
+Prefix sums build in O(n) and query in O(1) on static data. If `a` is modified, the old prefix array is a **stale snapshot**; it must be updated/rebuilt or replaced with a dynamic structure.
 
-## 9. Mảng hiệu dùng đúng hai vị trí cắt
+## 9. Difference Arrays Using Exactly Two Cut Positions
 
-Để cộng Δ vào mọi phần tử [l,r) khi nhiều cập nhật được gom rồi materialize, tạo difference array D dài n+1, ban đầu 0:
+To add Δ to every element in [l,r) when multiple updates are batched before materialization, create a difference array D of length n+1, initially 0:
 
 **D[l]+=Δ**.
 
 **D[r]−=Δ**.
 
-Duyệt từ trái sang phải, tổng tích lũy của D biểu thị lượng cần cộng vào từng a[i].
+Sweeping left to right, the cumulative sum of D gives the delta to add to each a[i].
 
-Ví dụ:
+Example:
 
 ~~~text
-a ban đầu: [3, -2, 5, 7, 0, -4]
+Initial a: [3, -2, 5, 7, 0, -4]
 
-Cộng +3 trên [1,4)
-Cộng -2 trên [3,6)
+Add +3 on [1,4)
+Add -2 on [3,6)
 
-Kết quả:  [3, 1, 8, 8, -2, -6]
+Result:    [3, 1, 8, 8, -2, -6]
 ~~~
 
-Phần tử tại index=4 không nhận +3 vì r=4 là **exclusive**. Phần tử tại index=3 nhận cả hai updates.
+The element at index=4 does not receive +3 because r=4 is **exclusive**. The element at index=3 receives both updates.
 
-### D[n] và đoạn rỗng
+### D[n] and Empty Ranges
 
-Với r=n, D[n] là vị trí đánh dấu kết thúc, dù khi khôi phục a[0..n−1] không dùng D[n] cho bất kỳ phần tử nào.
+For r=n, D[n] serves as an end marker, even though restoring a[0..n−1] never applies D[n] to any element.
 
-Với l=r, update không đổi dữ liệu. Có thể bỏ qua hai phép ghi D[l]+=Δ và D[r]−=Δ.
+For l=r, the update changes no data. Both writes D[l]+=Δ and D[r]−=Δ can be skipped.
 
-Difference array không tự hỗ trợ O(1) cho mọi query tổng xen kẽ updates; nó phù hợp khi **biết trước updates và dựng kết quả sau cùng**.
+A difference array does not natively support O(1) sum queries interleaved with updates; it fits workloads where **updates are known upfront and the final array is materialized afterward**.
 
-## 10. Lower bound: binary search trên miền biên
+## 10. Lower Bound: Binary Search on the Boundary Domain
 
-Giả sử a được sắp **không giảm**. **lowerBound(target)** là chỉ số đầu tiên i có:
+Suppose `a` is sorted in **nondecreasing** order. **lowerBound(target)** is the first index i such that:
 
 **a[i]≥target**.
 
-Nếu không có phần tử nào thỏa, đáp án là **n**, biểu diễn vị trí chèn cuối.
+If no element satisfies this, the answer is **n**, representing the trailing insertion point.
 
 ~~~java
 int lo = 0;
@@ -360,49 +360,49 @@ while (lo < hi) {
 return lo;
 ~~~
 
-### Vì sao hi=n hợp lệ?
+### Why Is hi=n Valid?
 
-lo/hi là **biên của vùng ứng viên**, không nhất thiết là element indexes sẽ được đọc. Khi lo<hi, midpoint luôn nhỏ hơn hi≤n nên a[mid] hợp lệ. Khi lo=hi=n, vòng dừng trước khi đọc a[n].
+lo/hi are **boundaries of the candidate region**, not necessarily element indices to be read. Whenever lo<hi, midpoint is strictly less than hi≤n, so a[mid] is valid. When lo=hi=n, the loop stops before reading a[n].
 
-### Vì sao hi=mid, không phải mid−1?
+### Why hi=mid, Not mid−1?
 
-Khi a[mid]≥target, mid **vẫn có thể là phần tử đầu tiên** thỏa điều kiện nên phải giữ nó. Trong khi khi a[mid]<target, mid đã bị loại và lo chuyển tới mid+1.
+When a[mid]≥target, mid **may still be the first element** satisfying the condition, so it must be retained. Conversely, when a[mid]<target, mid is eliminated and lo moves to mid+1.
 
-## 11. Bất biến và chứng minh dừng binary search
+## 11. Invariant and Termination Proof of Binary Search
 
-Với lower bound trên sorted array:
+For lower bound on a sorted array:
 
-- Mọi i<lo có a[i]<target.
-- Mọi i≥hi với i<n có a[i]≥target.
-- Đáp án boundary đang nằm trong **[lo,hi]**.
+- Every i<lo has a[i]<target.
+- Every i≥hi with i<n has a[i]≥target.
+- The boundary answer lies in **[lo,hi]**.
 
-Cơ sở: lo=0,hi=n, hai vùng phân loại đều rỗng.
+Base case: lo=0,hi=n; both classified regions are empty.
 
-Nếu a[mid]<target, vì sorted nên mọi i≤mid cũng nhỏ hơn target: đặt lo=mid+1.
+If a[mid]<target, by sortedness every i≤mid is also smaller than target: set lo=mid+1.
 
-Nếu a[mid]≥target, vì sorted nên mọi i≥mid cũng ≥target: đặt hi=mid.
+If a[mid]≥target, by sortedness every i≥mid is also ≥target: set hi=mid.
 
-Khi lo<hi, ta có lo≤mid<hi. Mỗi nhánh giảm **hi−lo**, nên thuật toán kết thúc tại lo=hi là lower bound đúng.
+When lo<hi, we have lo≤mid<hi. Both branches strictly reduce **hi−lo**, so the algorithm terminates at lo=hi, which is the exact lower bound.
 
-### Lỗi vô hạn khi dùng lo=mid
+### Infinite Loop Bug When Using lo=mid
 
-Với hi=lo+1, mid=lo. Nếu nhánh không thỏa dùng lo=mid thì không tiến, vòng lặp có thể chạy mãi.
+When hi=lo+1, mid=lo. If the failing branch uses lo=mid, no progress is made and the loop can run forever.
 
-Phải dùng **lo=mid+1** trong biến thể này, trừ khi toàn bộ invariant và điều kiện vòng được thiết kế lại.
+One must use **lo=mid+1** in this variant, unless the entire invariant and loop condition are redesigned.
 
-### Midpoint và overflow
+### Midpoint and Overflow
 
-**mid=lo+(hi−lo)/2** an toàn hơn (lo+hi)/2 khi lo,hi là index/boundary không âm trong [0,n], hi≥lo.
+**mid=lo+(hi−lo)/2** is safer than (lo+hi)/2 when lo,hi are nonnegative indices/boundaries in [0,n] with hi≥lo.
 
-Nếu search trên miền tọa độ signed rộng có thể âm hoặc hiệu hi−lo vượt int, cần xử lý kiểu số và overflow riêng. Không có công thức midpoint đơn giản nào an toàn cho mọi miền tùy ý mà không xét giả thiết.
+When searching over a wide signed coordinate range that may be negative or where hi−lo exceeds `int`, handle numeric types and overflow separately. No single simple midpoint formula is safe for every arbitrary domain without checking assumptions.
 
-## 12. Upper bound và khoảng bằng target
+## 12. Upper Bound and Equal Range for Target
 
-**upperBound(target)** là vị trí đầu tiên i có:
+**upperBound(target)** is the first position i where:
 
 **a[i]>target**.
 
-Dùng cùng binary search nhưng thay nhánh:
+Use the same binary search, changing the branch condition:
 
 ~~~java
 if (a[mid] <= target) {
@@ -412,7 +412,7 @@ if (a[mid] <= target) {
 }
 ~~~
 
-Với:
+Given:
 
 ~~~text
 a = [-3, -1, 0, 0, 2, 2, 5]
@@ -421,18 +421,18 @@ idx:  0   1  2  3  4  5  6
 
 - lowerBound(2)=4.
 - upperBound(2)=6.
-- Mọi phần tử bằng 2 nằm tại **[4,6)**.
-- Số lần xuất hiện của 2 = 6−4=2.
+- All elements equal to 2 lie in **[4,6)**.
+- Count of occurrences of 2 = 6−4=2.
 - lowerBound(4)=6.
 - upperBound(8)=7.
 
-**Arrays.binarySearch** trong Java không đảm bảo trả **vị trí đầu của một nhóm duplicates**. Nếu cần cả hai biên bằng nhau, dùng lower/upper bound đúng hợp đồng; không lấy bất kỳ vị trí match nào làm lower bound.
+Java's **`Arrays.binarySearch`** does not guarantee returning **the first position of a duplicate group**. If both equal-range boundaries are needed, implement lower/upper bound according to contract; do not treat an arbitrary matching index as a lower bound.
 
-## 13. Two pointers trên mảng không âm
+## 13. Two Pointers on Nonnegative Arrays
 
-Xét bài **đếm số đoạn con không rỗng có tổng ≤K** khi mọi a[i]≥0.
+Consider **counting nonempty subarrays with sum ≤K** when every a[i]≥0.
 
-Ta duy trì một cửa sổ gồm các phần tử [left,right+1) sau khi vừa thêm a[right]:
+Maintain a window of elements [left,right+1) right after adding a[right]:
 
 ~~~text
 if K < 0:
@@ -452,33 +452,33 @@ for right = 0 .. n-1:
     count += right-left+1
 ~~~
 
-Khi tổng đã ≤K, mọi đoạn kết thúc tại right và bắt đầu từ left đến right đều thỏa, vì bỏ bớt những phần tử không âm không làm tổng tăng.
+Once sum ≤K, every subarray ending at `right` and starting from `left` up to `right` qualifies, because dropping nonnegative elements cannot increase the sum.
 
-Có đúng **right−left+1** đoạn hợp lệ kết thúc tại right.
+There are exactly **right−left+1** valid subarrays ending at `right`.
 
-### Vì sao phải kiểm tra số âm?
+### Why Must Nonnegativity Be Checked?
 
-Nếu một phần tử âm, loại nó khỏi bên trái có thể **làm tổng tăng**. Tính đơn điệu để dịch left không còn đúng; thuật toán có thể đếm sai.
+If an element is negative, removing it from the left can **increase the sum**. Monotonicity for advancing `left` no longer holds; the algorithm may miscount.
 
-### Trường hợp a[right]>K
+### Case a[right]>K
 
-Nếu một phần tử lớn hơn K, left có thể tiến đến right+1. Khi ấy cửa sổ rỗng, số đoạn mới:
+If an element exceeds K, `left` can advance to `right+1`. The window is then empty, and the number of new subarrays is:
 
 **right−left+1=0**.
 
-Đó là kết quả đúng, không phải bug.
+That is the correct result, not a bug.
 
-## 14. Ví dụ số 0 trong cửa sổ trượt
+## 14. Zero Elements Example in Sliding Window
 
-Cho:
+Given:
 
 ~~~text
 a = [1, 2, 1, 0]
 ~~~
 
-Số đoạn con không rỗng có tổng ≤K:
+Number of nonempty subarrays with sum ≤K:
 
-| K | Số đoạn |
+| K | Subarray Count |
 | ---: | ---: |
 | −1 | 0 |
 | 0 | 1 |
@@ -486,34 +486,34 @@ Số đoạn con không rỗng có tổng ≤K:
 | 3 | 8 |
 | 5 | 10 |
 
-Với K=3:
+For K=3:
 
-- Bắt đầu index 0: 2 đoạn.
-- Bắt đầu index 1: 3 đoạn.
-- Bắt đầu index 2: 2 đoạn.
-- Bắt đầu index 3: 1 đoạn.
+- Starting at index 0: 2 subarrays.
+- Starting at index 1: 3 subarrays.
+- Starting at index 2: 2 subarrays.
+- Starting at index 3: 1 subarray.
 
-Tổng **8**.
+Total **8**.
 
-Số 0 cuối dãy tạo thêm những đoạn có cùng tổng nhưng **khác cặp biên [l,r)**. Không được gộp chúng thành một chỉ vì giá trị tổng trùng nhau.
+The trailing zero creates additional subarrays that share the same sum but have **different boundary pairs [l,r)**. Do not merge them into one merely because their sum values match.
 
-Với n=4, tổng số đoạn con **không rỗng** là n(n+1)/2=10; K=5 đã lớn hơn hoặc bằng tổng toàn dãy nên toàn bộ 10 đoạn hợp lệ.
+For n=4, the total number of **nonempty** subarrays is n(n+1)/2=10; K=5 is already at least the total sum of the sequence, so all 10 subarrays qualify.
 
-## 15. Iterative segment tree với truy vấn [l,r)
+## 15. Iterative Segment Tree with [l,r) Queries
 
-Một **segment tree dạng mảng** có thể lưu n lá tại indices:
+An **array-backed segment tree** can store n leaves at indices:
 
 **n,n+1,...,2n−1**.
 
-Truy vấn tổng [l,r) chuyển thành:
+A range sum query [l,r) becomes:
 
 **L=l+n, R=r+n**.
 
-Trong khi L<R:
+While L<R:
 
-- Nếu L lẻ, cộng tree[L] và L++.
-- Nếu R lẻ, giảm R trước rồi cộng tree[R].
-- Dịch hai biên lên cha bằng L>>=1 và R>>=1.
+- If L is odd, add tree[L] and L++.
+- If R is odd, decrement R first and then add tree[R].
+- Move both boundaries to their parents via L>>=1 and R>>=1.
 
 ~~~text
 sum = 0
@@ -533,62 +533,62 @@ while L < R:
     R = R/2
 ~~~
 
-### Vì sao phải --R trước khi lấy tree[R]?
+### Why Must --R Happen Before Reading tree[R]?
 
-R là **exclusive boundary**, nên node ngay bên trái R mới thuộc phần đang xét. Đọc tree[R] có thể lấy một node ngoài truy vấn.
+R is an **exclusive boundary**, so the node immediately to the left of R belongs to the queried range. Reading tree[R] could pick a node outside the query.
 
-### Update một phần tử
+### Point Update
 
-Dùng **index hợp lệ 0≤i<n**, cập nhật lá tree[n+i] rồi lần lượt tính lại các ancestors. Đừng dùng checkRange để validate một element index vì nó cho phép boundary n.
+Use a **valid index 0≤i<n**, update leaf tree[n+i], and recompute ancestors upward. Do not use `checkRange` to validate an element index because it permits boundary n.
 
 ### n=0
 
-Với tree độ dài 0, query [0,0) có thể được định nghĩa trả 0 vì không vào vòng. Mọi thao tác set(index,...) phải bị từ chối.
+For a tree of length 0, query [0,0) can be defined to return 0 because the loop is skipped. Any `set(index,...)` call must be rejected.
 
-## 16. Chia để trị bằng hai đoạn không giao nhau
+## 16. Divide-and-Conquer with Two Disjoint Subranges
 
-Một hàm xử lý [l,r) thường chọn:
+A function processing [l,r) typically chooses:
 
 **m=l+floor((r−l)/2)**.
 
-Chia thành:
+Splitting into:
 
-**[l,m)** và **[m,r)**.
+**[l,m)** and **[m,r)**.
 
-Khi r−l≥2, hai đoạn con đều nhỏ hơn đoạn cha, nên có thể đệ quy an toàn.
+When r−l≥2, both subranges are strictly smaller than the parent range, allowing safe recursion.
 
 **Base case:** r−l≤1.
 
-### Vì sao dễ chứng minh?
+### Why Is It Easy to Prove?
 
-- Không có phần tử bỏ sót.
-- Không có phần tử trùng hai nhánh.
-- Tổng length của hai con = (m−l)+(r−m)=r−l.
-- Khi length≥2, cả hai con ngắn hơn.
+- No element is omitted.
+- No element is duplicated across both branches.
+- Sum of child lengths = (m−l)+(r−m)=r−l.
+- When length≥2, both children are shorter.
 
-### Lỗi trộn convention
+### Mixing Conventions Bug
 
-Nếu gọi [l,m] và [m,r] theo đoạn đóng trong khi code còn lại dùng half-open, phần tử m có thể bị tính hai lần. Nếu dùng đoạn đóng [l,r], cần chia [l,m] và [m+1,r] cùng base case tương ứng.
+Calling [l,m] and [m,r] closed-style while the rest of the code uses half-open can process element m twice. If using closed intervals [l,r], split into [l,m] and [m+1,r] with matching base cases.
 
-**Đừng lấy công thức của hai convention rồi ghép nửa này với nửa kia.**
+**Never take formulas from two different conventions and splice half of one with half of the other.**
 
-## 17. Giao và độ dài các khoảng
+## 17. Intersection and Length of Intervals
 
-Cho A=[l₁,r₁), B=[l₂,r₂).
+Given A=[l₁,r₁), B=[l₂,r₂).
 
-Đặt:
+Set:
 
 **L=max(l₁,l₂)**.
 
 **R=min(r₁,r₂)**.
 
-Nếu L<R, giao là [L,R). Nếu L≥R, giao rỗng.
+If L<R, the intersection is [L,R). If L≥R, the intersection is empty.
 
-Độ dài giao:
+Intersection length:
 
 **max(0,R−L)**.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [1,5), B = [3,7)
@@ -598,35 +598,35 @@ A = [1,3), B = [3,6)
 Intersection = empty, length=0
 ~~~
 
-Hai khoảng [1,3) và [3,6) **chạm nhau tại boundary 3** nhưng không chia sẻ phần tử. Vì vậy có thể ghép thành [1,6) mà không gây overlap.
+The two intervals [1,3) and [3,6) **touch at boundary 3** without sharing any element. Hence they can be merged into [1,6) without overlap.
 
-### Thời gian và tọa độ liên tục
+### Time and Continuous Coordinates
 
-Với interval timestamps [start,end), độ dài end−start đo **khoảng thời gian**, không phải số event. Đừng đồng nhất đếm vị trí nguyên với thời gian thực hoặc số bản ghi nếu domain khác nhau.
+For timestamp intervals [start,end), the length end−start measures **duration**, not event count. Do not equate integer position counts with continuous time or record counts when domains differ.
 
-## 18. Prefix 2D dùng half-open ở cả hai trục
+## 18. 2D Prefix Sums Using Half-Open Ranges on Both Axes
 
-Với ma trận rows×cols, hình chữ nhật:
+For a rows×cols matrix, the rectangle:
 
 **[top,bottom)×[left,right)**
 
-gồm các ô có top≤row<bottom, left≤col<right.
+consists of cells with top≤row<bottom and left≤col<right.
 
-Tiền điều kiện:
+Preconditions:
 
 **0≤top≤bottom≤rows**.
 
 **0≤left≤right≤cols**.
 
-Số ô:
+Cell count:
 
 **(bottom−top)(right−left)**.
 
-Bảng prefix 2D P có kích thước (rows+1)×(cols+1). Khi ấy:
+The 2D prefix table P has dimensions (rows+1)×(cols+1). Then:
 
 **rectSum = P[bottom][right]−P[top][right]−P[bottom][left]+P[top][left]**.
 
-Ví dụ:
+Example:
 
 ~~~text
 1 2 3
@@ -640,48 +640,48 @@ Ví dụ:
 Sum = 16
 ~~~
 
-Hình [1,3)×[0,2) có tổng 24; hình [2,2)×[0,3) có tổng 0 vì chiều cao bằng 0.
+Rectangle [1,3)×[0,2) has sum 24; rectangle [2,2)×[0,3) has sum 0 because its height is 0.
 
-Một công thức dùng bottom/right exclusive ở cả hai chiều tránh phải cộng 1 ở mỗi trục. Nếu input là hình chữ nhật đóng, nên convert cả bốn biên theo hợp đồng trước khi tính.
+A formula using exclusive bottom/right along both axes avoids adding 1 on each axis. If inputs are closed rectangles, convert all four boundaries per contract before computing.
 
-## 19. Java APIs dùng from-inclusive/to-exclusive
+## 19. Java APIs Using From-Inclusive / To-Exclusive
 
-Một số API Java 17 quen thuộc:
+Familiar Java 17 APIs:
 
 | API | Convention |
 | --- | --- |
-| Arrays.copyOfRange(a,from,to) | [from,to) |
-| Arrays.sort(a,from,to) | [from,to) |
-| Arrays.fill(a,from,to,value) | [from,to) |
-| Arrays.binarySearch(a,from,to,key) | Tìm trong [from,to) |
-| String.substring(begin,end) | [begin,end) theo UTF-16 code units |
-| List.subList(from,to) | [from,to), thường là view-backed |
-| IntStream.range(start,end) | Exclusive end |
-| IntStream.rangeClosed(start,end) | Inclusive end |
+| `Arrays.copyOfRange(a,from,to)` | [from,to) |
+| `Arrays.sort(a,from,to)` | [from,to) |
+| `Arrays.fill(a,from,to,value)` | [from,to) |
+| `Arrays.binarySearch(a,from,to,key)` | Search within [from,to) |
+| `String.substring(begin,end)` | [begin,end) by UTF-16 code units |
+| `List.subList(from,to)` | [from,to), typically view-backed |
+| `IntStream.range(start,end)` | Exclusive end |
+| `IntStream.rangeClosed(start,end)` | Inclusive end |
 
-### copyOfRange có thể gây bất ngờ
+### `copyOfRange` Can Be Surprising
 
-Với một số overload mảng primitive, **Arrays.copyOfRange** có thể **đệm giá trị mặc định** khi to vượt quá độ dài nguồn, thay vì luôn từ chối ngay. Nếu contract yêu cầu đoạn nằm hoàn toàn trong mảng, gọi checkRange trước khi copy.
+For primitive array overloads, **`Arrays.copyOfRange`** can **pad with default values** when `to` exceeds source length instead of rejecting immediately. If your contract requires the range to stay strictly within the array, call `checkRange` before copying.
 
-### subList có thể là view
+### `subList` Can Be a View
 
-List.subList thường trả **view được chống lưng bởi danh sách gốc**, không mặc nhiên là bản copy độc lập. Khi cần snapshot:
+`List.subList` typically returns a **view backed by the original list**, not an independent copy by default. When a snapshot is needed:
 
 ~~~java
 List<Integer> snapshot =
         new ArrayList<>(source.subList(left, right));
 ~~~
 
-Cần phân biệt **view** với **copy**, nhất là khi caller có thể sửa List gốc hoặc thay đổi cấu trúc danh sách.
+Distinguish a **view** from a **copy**, especially when callers can mutate or structurally modify the original list.
 
-## 20. String UTF-16 và biên của ký tự Unicode
+## 20. UTF-16 Strings and Unicode Character Boundaries
 
-Nhiều String APIs trong Java đánh index theo **UTF-16 code units**, không theo Unicode code points hay grapheme clusters.
+Many Java `String` APIs index by **UTF-16 code units**, not Unicode code points or grapheme clusters.
 
-Ví dụ:
+Example:
 
 ~~~text
-Chuỗi: "A😀B"
+String: "A😀B"
 
 UTF-16 units:
 A  = 1 unit
@@ -692,25 +692,25 @@ String.length() = 4
 codePointCount(0,length()) = 3
 ~~~
 
-**substring(1,3)** lấy đúng hai code units biểu diễn emoji. Nhưng **substring(1,2)** có thể cắt giữa surrogate pair, làm ra chuỗi chứa một surrogate không đầy đủ.
+**`substring(1,3)`** extracts the exact two code units representing the emoji. However, **`substring(1,2)`** splits a surrogate pair, yielding a string with an unpaired surrogate.
 
-Nếu yêu cầu xử lý theo code points, chuyển code-point offset sang UTF-16 offset bằng phương thức như **offsetByCodePoints** trước khi substring. Nếu xử lý “ký tự người dùng nhìn thấy”, ngay cả code point cũng chưa chắc đủ: một grapheme có thể gồm nhiều code points kết hợp.
+When code-point semantics are required, convert code-point offsets to UTF-16 offsets using methods such as **`offsetByCodePoints`** before calling `substring`. For "user-perceived characters," even code points may not suffice: a grapheme can combine multiple code points.
 
-**[l,r) không có nghĩa nếu chưa xác định đơn vị index**: byte, UTF-16 unit, code point, grapheme, pixel, record hoặc timestamp.
+**[l,r) is meaningless until the index unit is specified**: byte, UTF-16 unit, code point, grapheme, pixel, record, or timestamp.
 
-## 21. Pagination: batch cuối và không overflow
+## 21. Pagination: Last Batch Without Overflow
 
-Đọc n phần tử theo batch size k>0 có thể dùng:
+Processing n elements in batch size k>0 can use:
 
-**[start,end)**, với:
+**[start,end)**, with:
 
 **end=min(n,start+k)**.
 
-Để tránh overflow của start+k trên miền int lớn, có thể viết:
+To avoid `start+k` overflowing on large `int` domains, write:
 
 **end=start+min(k,n−start)**
 
-khi 0≤start≤n và k>0.
+when 0≤start≤n and k>0.
 
 ~~~text
 start = 0
@@ -721,41 +721,41 @@ while start < n:
     start = end
 ~~~
 
-Bất biến: [0,start) đã xử lý một lần; [start,n) chưa xử lý. Vì k>0 nên start tiến nghiêm ngặt khi start<n.
+Invariant: [0,start) has been processed once; [start,n) is unprocessed. Since k>0, `start` advances strictly whenever start<n.
 
-Nếu n chia hết k, vòng cuối chấm dứt đúng start=n, không tạo batch rỗng [n,n). Nếu n không chia hết k, batch cuối ngắn hơn.
+If n is divisible by k, the last iteration ends right at start=n without producing an empty [n,n) batch. If n is not divisible by k, the final batch is shorter.
 
-Khi đọc một stream không biết n, cần dựa trên **số byte/record thực sự được read thành công**; không xử lý đuôi buffer cũ như dữ liệu của lần đọc mới.
+When reading a stream of unknown length n, rely on **the actual number of bytes/records successfully read**; do not process stale buffer tails from previous reads.
 
-## 22. Chia n phần tử cho p worker
+## 22. Partitioning n Elements Across p Workers
 
-Khi chia việc cho p>0 worker, worker b nhận:
+When dividing work across p>0 workers, worker b receives:
 
 **start_b=floor(b·n/p)**.
 
 **end_b=floor((b+1)·n/p)**.
 
-Với b=0,...,p−1, các đoạn half-open này:
+For b=0,...,p−1, these half-open segments:
 
-- Nối nhau liên tiếp.
-- Không chồng lấn.
-- Hợp bằng [0,n).
-- Có thể rỗng nếu p>n.
+- Are contiguous.
+- Do not overlap.
+- Union to [0,n).
+- May be empty if p>n.
 
-Trong Java, tính tích bằng long trước:
+In Java, compute the product using `long` first:
 
 ~~~java
 int start = (int) ((long) b * n / p);
 int end = (int) ((long) (b + 1) * n / p);
 ~~~
 
-Thay vì b*n/p thực hiện nhân int có thể overflow.
+instead of `b*n/p`, whose `int` multiplication can overflow.
 
-Không có write-write overlap giữa những ô thuộc hai đoạn disjoint **nếu** mỗi worker chỉ ghi vùng được giao. Điều này không tự đảm bảo thread-safety nếu còn có shared counters, caches hoặc object state chung không đồng bộ.
+There is no write-write overlap across disjoint segments **provided** each worker writes only to its assigned range. This alone does not guarantee thread safety if unsynchronized shared counters, caches, or shared object states exist.
 
-## 23. Reverse đoạn và giữ nguyên hai phía ngoài
+## 23. Reversing a Range While Preserving Both Outer Sides
 
-Đảo [l,r) bằng hai con trỏ element indexes:
+Reverse [l,r) using two element-index pointers:
 
 ~~~text
 i = l
@@ -767,7 +767,7 @@ while i < j:
     j--
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Before: [3, -2, 5, 7, 0, -4]
@@ -775,85 +775,85 @@ Reverse [1,5)
 After:  [3, 0, 7, 5, -2, -4]
 ~~~
 
-a[0] và a[5] không thay đổi.
+a[0] and a[5] remain unchanged.
 
-### Bất biến reverse
+### Reverse Invariant
 
-Sau mỗi bước, các vị trí đã xử lý ở hai đầu đoạn đã có giá trị chính xác như sau khi đảo toàn bộ; phần giữa chưa xử lý được rút ngắn.
+After each step, the processed positions at both ends of the range hold their final reversed values, while the unprocessed middle shrinks.
 
-Nếu l=r, j=r−1 nhỏ hơn i, vòng lặp không chạy; **không truy cập a[-1]** vì điều kiện i<j ngăn truy cập.
+If l=r, j=r−1 is less than i, so the loop does not run; **a[-1] is never accessed** because the i<j guard prevents it.
 
-### Sort cũng là thao tác đoạn
+### Sort Is Also a Range Operation
 
-Arrays.sort(a,l,r) sắp đúng [l,r). Nếu đề bài yêu cầu sắp **đoạn đóng [l,r]**, hãy validate rồi gọi Arrays.sort(a,l,r+1).
+`Arrays.sort(a,l,r)` sorts [l,r). If the specification asks to sort the **closed range [l,r]**, validate first and then call `Arrays.sort(a,l,r+1)`.
 
-## 24. Kiểm tra hợp đồng ở ranh giới API
+## 24. Validating Contracts at API Boundaries
 
-Bug thường xuất hiện khi hai tầng hệ thống dùng convention khác:
+Bugs often appear where two system layers use different conventions:
 
-- UI nhận 1-based đóng.
-- Business logic dùng 0-based half-open.
-- Database API nhận offset và length.
-- File API nhận byte offset và byte count.
-- HTTP header hoặc log window có quy tắc timestamp riêng.
+- UI receives 1-based closed intervals.
+- Business logic uses 0-based half-open intervals.
+- Database API accepts offset and length.
+- File API accepts byte offset and byte count.
+- HTTP headers or log windows follow separate timestamp rules.
 
-Nếu mỗi tầng tự cộng/trừ chỉ số, rất dễ **chuyển hai lần** hoặc **quên chuyển**.
+If each layer independently adds/subtracts offsets, it is easy to **convert twice** or **forget to convert**.
 
-### Cách thiết kế
+### Design Guidelines
 
-- Đặt tên rõ **startInclusive**, **endExclusive** hoặc **offset**, **length**.
-- Chuyển input về canonical [l,r) tại một điểm duy nhất.
-- Dùng checkRange tại tầng nhận dữ liệu không đáng tin.
-- Document rõ empty behavior và error policy.
-- Không trộn inclusive/exclusive trong comment và code.
+- Name parameters clearly: **startInclusive**, **endExclusive**, or **offset**, **length**.
+- Convert inputs to canonical [l,r) at a single boundary point.
+- Call `checkRange` where untrusted data enters.
+- Document empty behavior and error policies clearly.
+- Never mix inclusive and exclusive conventions across comments and code.
 
-Nếu nhận offset,length:
+When accepting `offset,length`:
 
 **right=offset+length**,
 
-hãy kiểm tra:
+check first:
 
-**0≤offset≤n** và **0≤length≤n−offset**,
+**0≤offset≤n** and **0≤length≤n−offset**,
 
-sau đó mới tính right. Cách này tránh overflow do cộng trước validate.
+and only then compute `right`. This prevents overflow from adding prior to validation.
 
-### Window thời gian
+### Time Windows
 
-[start,end) thường thích hợp cho log buckets: event đúng tại end thuộc bucket kế tiếp, tránh double-count giữa các khoảng liền kề. Nhưng timezone/DST và định nghĩa timestamp phải được xử lý riêng.
+[start,end) works well for log buckets: an event occurring exactly at `end` belongs to the next bucket, avoiding double-counting between adjacent intervals. However, timezones/DST and timestamp definitions must still be handled separately.
 
-## 25. Aggregate trên đoạn rỗng không phải luôn là 0
+## 25. Aggregating an Empty Range Does Not Always Yield 0
 
-Với các phép toán có **identity**, kết quả đoạn rỗng tự nhiên là identity:
+For operations with an **identity**, the empty-range result is naturally the identity:
 
 - Sum: 0.
 - Product: 1.
 - XOR: 0.
 - Count: 0.
-- Nối chuỗi: chuỗi rỗng.
+- String concatenation: empty string.
 
-Nhưng một số aggregate không có giá trị thông thường trên đoạn rỗng:
+However, some aggregates lack a standard value on empty ranges:
 
-- Min: có thể trả Optional.empty, +∞ sentinel hoặc ném lỗi.
-- Average: mẫu số 0, cần hợp đồng riêng.
-- Median/mode: có thể không xác định.
-- Max: có thể dùng −∞ sentinel hoặc từ chối input rỗng.
+- Min: may return `Optional.empty`, +∞ sentinel, or throw.
+- Average: denominator 0, needs an explicit contract.
+- Median/mode: may be undefined.
+- Max: may use −∞ sentinel or reject empty input.
 
-**Khoảng rỗng hợp lệ về mặt chỉ số** không buộc mọi hàm aggregate phải **trả 0**. Nếu bài toán yêu cầu nonempty, ghi rõ tiền điều kiện **left<right** và kiểm tra.
+**Index validity of an empty range** does not force every aggregate function to **return 0**. If the problem requires nonempty inputs, specify precondition **left<right** and enforce it.
 
-## 26. Chương trình Java 17+ độc lập
+## 26. Standalone Java 17+ Program
 
-Chương trình sử dụng thống nhất **[left,right)** trong các hàm nội bộ. Các phần minh họa:
+The program consistently uses **[left,right)** in all internal functions. Components demonstrated:
 
-- checkRange/checkIndex: phân biệt boundary với element index.
-- prefix, sumRange, inclusiveSum, oneBasedInclusiveSum.
-- slice, reverseRange và lowerBound/upperBound.
-- rangeAddAll dùng difference array.
-- countAtMostNonNegative với giả thiết mảng không âm.
-- SegmentTree iterative hỗ trợ point set và range sum.
-- prefix2D/rectangleSum cho rectangle half-open.
-- main in ví dụ, kiểm tra đầu vào [4,3) bị từ chối.
+- `checkRange`/`checkIndex`: distinguishing boundaries from element indices.
+- `prefix`, `sumRange`, `inclusiveSum`, `oneBasedInclusiveSum`.
+- `slice`, `reverseRange`, and `lowerBound`/`upperBound`.
+- `rangeAddAll` using a difference array.
+- `countAtMostNonNegative` assuming a nonnegative array.
+- Iterative `SegmentTree` supporting point `set` and range sum.
+- `prefix2D`/`rectangleSum` for half-open rectangles.
+- `main` printing examples and verifying invalid [4,3) is rejected.
 
-**Tên tệp: HalfOpenBoundaryDemo.java**
+**Filename: HalfOpenBoundaryDemo.java**
 
 ~~~java
 import java.util.Arrays;
@@ -1250,14 +1250,14 @@ public class HalfOpenBoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ~~~bash
 javac -encoding UTF-8 HalfOpenBoundaryDemo.java
 java HalfOpenBoundaryDemo
 ~~~
 
-**Đầu ra chuẩn:**
+**Expected stdout:**
 
 ~~~text
 Array: [3, -2, 5, 7, 0, -4]
@@ -1287,29 +1287,29 @@ Substring [1,4): BCD
 Invalid [4,3) rejected: true
 ~~~
 
-### Ý nghĩa của từng lớp hàm
+### Meaning of Each Function Group
 
-**Prefix:** long[] P với n+1 phần tử, giữ snapshot độc lập sau khi xây.
+**Prefix:** `long[]` P with n+1 elements, keeping an independent snapshot after construction.
 
-**inclusiveSum và oneBasedInclusiveSum:** validate theo convention gốc rồi mới đổi sang [l,r).
+**`inclusiveSum` and `oneBasedInclusiveSum`:** validate under the original convention before converting to [l,r).
 
-**slice:** checkRange trước khi dùng Arrays.copyOfRange, tránh endpoint vượt độ dài bị padding.
+**`slice`:** calls `checkRange` before `Arrays.copyOfRange`, preventing endpoints beyond length from being zero-padded.
 
-**lowerBound/upperBound:** trả một boundary hợp lệ trong [0,n], không bao giờ đọc a[n].
+**`lowerBound`/`upperBound`:** returns a valid boundary in [0,n], never reading a[n].
 
-**rangeAddAll:** gom các cập nhật đoạn vào diff, sau đó materialize kết quả cuối; không xử lý query xen kẽ.
+**`rangeAddAll`:** accumulates range updates into `diff`, then materializes the final result; does not handle interleaved queries.
 
-**countAtMostNonNegative:** từ chối phần tử âm, bảo đảm tiền điều kiện monotonicity của two pointers.
+**`countAtMostNonNegative`:** rejects negative elements, preserving the monotonicity precondition of two pointers.
 
-**SegmentTree:** query range dùng biên phải exclusive, update điểm dùng checkIndex; n=0 cho query rỗng nhưng không cho set.
+**`SegmentTree`:** range query uses exclusive right boundary, point update uses `checkIndex`; n=0 allows empty query but disallows `set`.
 
-**prefix2D:** rectangular matrix với hàng/cột zero prefix, hình rỗng cho tổng 0.
+**`prefix2D`:** rectangular matrix with zero-padded prefix row/column; empty rectangles yield sum 0.
 
-Chương trình sử dụng **int** cho giá trị phần tử và **long** cho tổng, nhằm tránh overflow trong các ví dụ chứa nhiều số int lớn. Với input long hoặc rất nhiều updates long, vẫn cần kiểm tra cận và có thể dùng BigInteger.
+The program uses **`int`** for element values and **`long`** for sums to avoid overflow in examples containing large `int` values. With `long` inputs or very many `long` updates, bounds must still be checked and `BigInteger` may be needed.
 
-## 27. Thiết kế oracle kiểm thử độc lập
+## 27. Designing Independent Testing Oracles
 
-Một oracle tổng đoạn trực tiếp:
+A direct range-sum oracle:
 
 ~~~text
 bruteSum(a,l,r):
@@ -1319,49 +1319,49 @@ bruteSum(a,l,r):
     return answer
 ~~~
 
-Không dùng lại chính công thức prefix trong oracle, vì hai implementation có cùng bug vẫn có thể khớp.
+Do not reuse the prefix formula itself in the oracle, because two implementations sharing the same bug can still agree.
 
-### Các phép đối chiếu
+### Cross-Checks
 
-- Prefix: P[r]−P[l] đúng bằng bruteSum.
-- Đóng [l,r]: đúng bằng bruteSum(a,l,r+1).
-- 1-based [L,R]: đúng bằng bruteSum(a,L−1,R).
-- Slice: đúng a.slice(l,r).
-- Reverse: đoạn [l,r) đảo, ngoài đoạn giữ nguyên, đảo hai lần trả input.
-- Lower bound: scan tuyến tính tìm index đầu có a[i]≥x.
-- Upper bound: scan tuyến tính tìm index đầu có a[i]>x.
-- Range add: áp dụng trực tiếp từng update lên bản sao.
-- Sliding window: liệt kê mọi cặp 0≤l<r≤n và đếm đoạn có tổng≤K.
-- Segment tree: duy trì một mảng naive, so sau từng set/query.
-- Prefix 2D: hai vòng lặp row/column tính rectangle sum.
+- Prefix: P[r]−P[l] matches `bruteSum`.
+- Closed [l,r]: matches `bruteSum(a,l,r+1)`.
+- 1-based [L,R]: matches `bruteSum(a,L−1,R)`.
+- Slice: matches `a.slice(l,r)`.
+- Reverse: [l,r) reversed, outside unchanged, reversing twice restores input.
+- Lower bound: linear scan finding the first index with a[i]≥x.
+- Upper bound: linear scan finding the first index with a[i]>x.
+- Range add: apply each update directly onto a copy.
+- Sliding window: enumerate all pairs 0≤l<r≤n and count subarrays with sum≤K.
+- Segment tree: maintain a naive array, comparing after every `set`/`query`.
+- Prefix 2D: nested row/column loops computing rectangle sums.
 
-### Không nhầm correctness với performance
+### Do Not Confuse Correctness with Performance
 
-Binary search và segment tree đúng cần có cả:
+Correct binary search and segment trees require all three:
 
-1. **Đáp án đúng** với oracle.
-2. **Miền tìm kiếm/cửa sổ giảm** và bất biến hợp lệ.
-3. **Chi phí đúng** O(log n) cho các vòng cần chứng minh.
+1. **Exact answers** matching the oracle.
+2. **Shrinking search space / window** and valid invariants.
+3. **Right complexity** O(log n) for loops requiring proof.
 
-Random tests hỗ trợ tìm bug nhưng không thay chứng minh bất biến cho mọi input.
+Random tests help uncover bugs but do not replace invariant proofs for all inputs.
 
-## 28. Property-based testing: những đẳng thức phải giữ
+## 28. Property-Based Testing: Identities That Must Hold
 
-**Độ dài:**
+**Length:**
 
 **length([l,r))=r−l**.
 
-**Tách đoạn:**
+**Range splitting:**
 
-Với l≤m≤r:
+For l≤m≤r:
 
 **sum([l,r))=sum([l,m))+sum([m,r))**.
 
-**Đoạn rỗng:**
+**Empty range:**
 
 **sum([i,i))=0**, 0≤i≤n.
 
-**Một phần tử:**
+**Single element:**
 
 **sum([i,i+1))=a[i]**, 0≤i<n.
 
@@ -1369,7 +1369,7 @@ Với l≤m≤r:
 
 **reverse(reverse(a,[l,r)),[l,r))=a**.
 
-**Phần tử ngoài đoạn không đổi** sau reverse/sort range.
+**Elements outside the range stay unchanged** after range reverse/sort.
 
 **Binary search bounds:**
 
@@ -1377,229 +1377,229 @@ Với l≤m≤r:
 
 **Difference array:**
 
-Sau batch updates, vật hóa mảng phải bằng áp dụng trực tiếp từng update.
+After batch updates, the materialized array must match applying each update directly.
 
 **Rectangle decomposition:**
 
-Với top≤mid≤bottom, tổng rectangle bằng tổng hai rectangle chia tại mid.
+For top≤mid≤bottom, rectangle sum equals the sum of the two rectangles split at `mid`.
 
-**Tính từ chối input sai:**
+**Invalid input rejection:**
 
-Hàm checkRange phải từ chối l<0, r>n hoặc l>r, thay vì trả một giá trị được làm tròn.
+`checkRange` must reject l<0, r>n, or l>r instead of returning a clamped value.
 
-### Các ca rỗng và một phần tử
+### Empty and Single-Element Cases
 
-n=0 và n=1 là những trường hợp có giá trị kiểm thử cao vì chúng làm lộ việc một implementation ngầm cho rằng luôn có phần tử thứ nhất hoặc cuối.
+n=0 and n=1 are high-value test cases because they expose implementations that implicitly assume a first or last element always exists.
 
-## 29. Bộ ca biên nên dùng khi review code
+## 29. Boundary Case Checklist for Code Reviews
 
-1. n=0: chỉ [0,0) hợp lệ.
+1. n=0: only [0,0) is valid.
 2. n=1: [0,0), [0,1), [1,1).
-3. [0,n): toàn bộ.
-4. [n,n): đoạn rỗng cuối.
-5. [i,i): đoạn rỗng giữa.
-6. [i,i+1): một phần tử.
-7. l>r: từ chối.
-8. l<0 hoặc r>n: từ chối.
-9. 0-based đóng với r=n−1: chuyển tới right=n.
-10. 1-based đóng với L=1,R=n: chuyển tới [0,n).
-11. Dãy toàn âm: prefix vẫn đúng; two pointers nonnegative từ chối.
-12. Dãy toàn số 0: sliding window phải đếm các đoạn khác nhau.
-13. Giá trị Integer.MIN_VALUE và Integer.MAX_VALUE: long sum.
-14. Sorted array rỗng: lower=upper=0.
-15. Sorted array toàn duplicates: lower=0,upper=n với target tương ứng.
-16. Target nhỏ hơn mọi phần tử: lower=0.
-17. Target lớn hơn mọi phần tử: lower=upper=n.
-18. Reverse đoạn rỗng và singleton: không thay input.
-19. Reverse toàn mảng: hoán đổi đúng.
-20. Range add [n,n): không đổi.
-21. Range add [0,n): cập nhật toàn bộ.
-22. Segment tree n=0: query 0, set từ chối.
-23. Prefix2D có 0 hàng hoặc 0 cột: rectangle rỗng.
-24. Ma trận ragged: từ chối nếu hợp đồng rectangular.
-25. String chứa surrogate pairs: không cắt khi yêu cầu code points.
-26. Pagination n chia hết k: không thêm batch thừa.
-27. Pagination n không chia hết k: batch cuối ngắn hơn.
-28. Chia p worker với p>n: đoạn rỗng vẫn hợp lệ.
-29. Snapshot không bị ảnh hưởng do caller sửa input.
-30. Kiểm thử nhiều random ranges và đối chiếu oracle không dùng lại cùng code.
+3. [0,n): entire array.
+4. [n,n): trailing empty range.
+5. [i,i): middle empty range.
+6. [i,i+1): single element.
+7. l>r: reject.
+8. l<0 or r>n: reject.
+9. 0-based closed with r=n−1: converts to right=n.
+10. 1-based closed with L=1,R=n: converts to [0,n).
+11. All-negative sequence: prefix still works; nonnegative two pointers rejects.
+12. All-zero sequence: sliding window must count distinct subarrays.
+13. `Integer.MIN_VALUE` and `Integer.MAX_VALUE`: `long` sum.
+14. Empty sorted array: lower=upper=0.
+15. Sorted array of all duplicates: lower=0,upper=n for that target.
+16. Target smaller than all elements: lower=0.
+17. Target larger than all elements: lower=upper=n.
+18. Reverse empty and singleton ranges: input unchanged.
+19. Reverse full array: swaps properly.
+20. Range add [n,n): unchanged.
+21. Range add [0,n): updates all elements.
+22. Segment tree n=0: query 0, `set` rejected.
+23. Prefix2D with 0 rows or 0 columns: empty rectangle.
+24. Ragged matrix: reject if rectangular contract applies.
+25. String containing surrogate pairs: do not split when code points are required.
+26. Pagination when n is divisible by k: no extra empty batch.
+27. Pagination when n is not divisible by k: shorter final batch.
+28. Splitting across p workers with p>n: empty ranges remain valid.
+29. Snapshots remain unaffected when callers mutate inputs.
+30. Test many random ranges against a direct oracle that shares no code.
 
-## 30. Lỗi thường gặp và hướng sửa
+## 30. Common Mistakes and Fixes
 
-1. **Dùng i≤right cho [left,right):** đọc thừa phần tử right.
-2. **Dùng i<right cho đoạn đóng [left,right]:** bỏ phần tử cuối.
-3. **Nhầm length với lastIndex:** n phần tử thì lastIndex=n−1.
-4. **Coi boundary n là index phần tử:** a[n] gây lỗi.
-5. **Từ chối [n,n) dù hợp lệ:** checkRange phải cho right=n.
-6. **Dùng P[r]−P[l] cho đoạn đóng:** thiếu a[r].
-7. **Chuyển 1-based [L,R] thành [L,R+1):** sai hai biên.
-8. **Cộng r+1 trước validate:** có thể tràn số.
-9. **Tự clamp dữ liệu sai mà không có hợp đồng:** che bug.
-10. **Lấy i=1 làm phần tử đầu của array Java:** lệch 1-based.
-11. **Chia [l,m] và [m,r] theo convention half-open:** chồng lấn.
-12. **Nhánh đệ quy không nhỏ hơn đoạn cha:** nguy cơ vô hạn.
-13. **Lower bound dùng lo=mid khi mid sai:** không tiến.
-14. **Lower bound dùng hi=mid−1:** có thể loại đáp án.
-15. **Tính midpoint bằng (lo+hi)/2 với int lớn:** overflow.
-16. **Coi insertion point n là phần tử a[n].**
-17. **Coi Arrays.binarySearch trả lần xuất hiện đầu tiên của duplicates.**
-18. **Mở R mà không add a[R] cũ.**
-19. **Thu R bằng remove(R--) thay vì remove(--R).**
-20. **Thu L trước khi mở R trên hai đoạn xa nhau:** remove nonresident.
-21. **Dùng sliding window nonnegative trên dữ liệu âm:** sai monotonicity.
-22. **Tự thêm một đoạn khi phần tử lớn hơn K:** thực ra có thể 0.
-23. **Bỏ qua các đoạn có zero vì cùng tổng:** sai số lượng subarrays.
-24. **Difference array chỉ có n ô mà ghi D[n]:** vượt chỉ số.
-25. **Difference array cộng tại D[r] thay vì trừ.**
-26. **Không xử lý l=r trong update để tránh phép tính thừa.**
-27. **Segment tree đọc tree[R] khi R exclusive.**
-28. **Point update cho index=n:** không hợp lệ.
-29. **Sort đoạn bằng Arrays.sort(a,l,r) rồi mong bao gồm r.**
-30. **Arrays.copyOfRange to>length tự padding mà bị coi như validation.**
-31. **Nhầm subList là bản sao độc lập.**
-32. **Substring cắt surrogate pair.**
-33. **Coi code-point index như UTF-16 code-unit index.**
-34. **Prefix2D trộn row/column hoặc thiếu góc +P[top][left].**
-35. **Không xác định rectangle empty behavior.**
-36. **Pagination với batch size 0:** vòng lặp không tiến.
-37. **Tính start+k hoặc b*n/p bằng int không xét overflow.**
-38. **Nhiều worker cùng xử lý end của đoạn trước:** double work/race.
-39. **Áp một helper checkRange cho element index:** lỡ cho index=n.
-40. **Trả 0 cho min/average của đoạn rỗng không có hợp đồng.**
-41. **Giả định long sum đủ cho mọi đầu vào long.**
-42. **Chỉ test input ngẫu nhiên không thử các biên n=0,n=1.**
-43. **So hai implementation giống hệt nhau:** dễ cùng mắc bug.
-44. **Không chứng minh vòng lặp giảm miền ứng viên:** nguy cơ infinite loop.
-45. **Comment endpoint inclusive nhưng code thực hiện exclusive.**
-46. **Thay đổi cấu trúc List gốc khi còn dùng subList view:** hành vi không đúng mong đợi.
-47. **Dùng khoảng thời gian [start,end] cho hai bucket kề nhau:** có thể đếm trùng event tại ranh giới.
-48. **Nhầm unit index byte, code unit và code point:** làm sai cắt chuỗi.
+1. **Using `i<=right` for `[left,right)`:** reads past into element `right`.
+2. **Using `i<right` for closed `[left,right]`:** drops the last element.
+3. **Confusing `length` with `lastIndex`:** for n elements, `lastIndex=n−1`.
+4. **Treating boundary n as an element index:** `a[n]` causes an error.
+5. **Rejecting `[n,n)` even though it is valid:** `checkRange` must allow `right=n`.
+6. **Using `P[r]−P[l]` for a closed interval:** omits `a[r]`.
+7. **Converting 1-based [L,R] to [L,R+1):** shifts both boundaries wrongly.
+8. **Computing `r+1` before validation:** can overflow.
+9. **Clamping invalid data without a contract:** masks bugs.
+10. **Using i=1 as the first Java array element:** 1-based off-by-one.
+11. **Splitting into [l,m] and [m,r] under half-open convention:** overlaps at m.
+12. **Recursive branch not strictly smaller than parent range:** infinite recursion risk.
+13. **Lower bound using `lo=mid` when mid fails:** loop stalls.
+14. **Lower bound using `hi=mid−1`:** can discard the answer.
+15. **Computing midpoint as `(lo+hi)/2` with large `int`s:** overflow.
+16. **Treating insertion point n as element `a[n]`.**
+17. **Assuming `Arrays.binarySearch` returns the first occurrence of duplicates.**
+18. **Expanding R without adding the old `a[R]`.**
+19. **Shrinking R via `remove(R--)` instead of `remove(--R)`.**
+20. **Shrinking L before expanding R across disjoint intervals:** removes nonresident elements.
+21. **Using nonnegative sliding window on negative data:** breaks monotonicity.
+22. **Adding one subarray when an element exceeds K:** actual count may be 0.
+23. **Skipping ranges containing zeros because sums match:** miscounts subarrays.
+24. **Allocating only n slots in a difference array and writing `D[n]`:** out of bounds.
+25. **Adding instead of subtracting at `D[r]` in a difference array.**
+26. **Not skipping `l=r` updates to avoid redundant writes.**
+27. **Segment tree reading `tree[R]` when R is exclusive.**
+28. **Allowing `index=n` in point updates:** invalid.
+29. **Sorting a range via `Arrays.sort(a,l,r)` and expecting r to be included.**
+30. **Mistaking `Arrays.copyOfRange` zero-padding for `to>length` as validation.**
+31. **Confusing `subList` with an independent copy.**
+32. **`substring` splitting a surrogate pair.**
+33. **Treating code-point indices as UTF-16 code-unit indices.**
+34. **Prefix2D mixing row/column or omitting `+P[top][left]`.**
+35. **Leaving empty rectangle behavior undefined.**
+36. **Pagination with batch size 0:** loop never advances.
+37. **Computing `start+k` or `b*n/p` in `int` without overflow checks.**
+38. **Multiple workers processing the end of the previous chunk:** duplicate work / data race.
+39. **Using `checkRange` for element indices:** accidentally permits `index=n`.
+40. **Returning 0 for min/average of an empty range without a contract.**
+41. **Assuming `long` sum suffices for arbitrary `long` inputs.**
+42. **Testing only random inputs while ignoring n=0, n=1 boundaries.**
+43. **Comparing two identical implementations:** likely to share bugs.
+44. **Failing to prove the loop shrinks the candidate domain:** infinite loop risk.
+45. **Comments saying inclusive endpoints while code runs exclusive.**
+46. **Structurally modifying the backing `List` while a `subList` view is still in use:** undefined/unexpected behavior.
+47. **Using closed time windows [start,end] for adjacent buckets:** can double-count boundary events.
+48. **Confusing byte, code-unit, and code-point index units:** breaks string slicing.
 
-## 31. Bài tập tự luyện có đáp án
+## 31. Practice Exercises with Answers
 
-**Câu 1.** Mảng n=7 có bao nhiêu element indexes và boundaries hợp lệ?  
-**Đáp án:** 7 element indexes 0..6, 8 boundaries 0..7.
+**Q1.** For an array of n=7, how many valid element indices and boundaries exist?  
+**Answer:** 7 element indices 0..6, 8 boundaries 0..7.
 
-**Câu 2.** Length của [2,6)?  
-**Đáp án:** 4.
+**Q2.** Length of [2,6)?  
+**Answer:** 4.
 
-**Câu 3.** [n,n) hợp lệ không?  
-**Đáp án:** Có, đoạn rỗng cuối.
+**Q3.** Is [n,n) valid?  
+**Answer:** Yes, the trailing empty range.
 
-**Câu 4.** a[n] hợp lệ không?  
-**Đáp án:** Không.
+**Q4.** Is a[n] valid?  
+**Answer:** No.
 
-**Câu 5.** 0-based đóng [2,5] chuyển sang half-open?  
-**Đáp án:** [2,6).
+**Q5.** Convert 0-based closed [2,5] to half-open?  
+**Answer:** [2,6).
 
-**Câu 6.** 1-based đóng [2,5] chuyển sang 0-based half-open?  
-**Đáp án:** [1,5).
+**Q6.** Convert 1-based closed [2,5] to 0-based half-open?  
+**Answer:** [1,5).
 
-**Câu 7.** Với a=[3,−2,5,7,0,−4], sum[1,5)?  
-**Đáp án:** 10.
+**Q7.** Given a=[3,−2,5,7,0,−4], what is sum[1,5)?  
+**Answer:** 10.
 
-**Câu 8.** Sum của 0-based đóng [2,4]?  
-**Đáp án:** 12.
+**Q8.** Sum of 0-based closed [2,4]?  
+**Answer:** 12.
 
-**Câu 9.** Prefix của a mẫu?  
-**Đáp án:** [0,3,1,6,13,13,9].
+**Q9.** Prefix array of sample `a`?  
+**Answer:** [0,3,1,6,13,13,9].
 
-**Câu 10.** P[6] hợp lệ dù a[6] không hợp lệ vì sao?  
-**Đáp án:** P dài n+1, a dài n.
+**Q10.** Why is P[6] valid even though a[6] is invalid?  
+**Answer:** P has length n+1, whereas `a` has length n.
 
-**Câu 11.** Range add +3 trên [1,4) sửa diff ở đâu?  
-**Đáp án:** D[1]+=3 và D[4]−=3.
+**Q11.** Adding +3 on [1,4) updates `diff` where?  
+**Answer:** D[1]+=3 and D[4]−=3.
 
-**Câu 12.** Thu R trong cửa sổ nửa mở phải remove phần tử nào?  
-**Đáp án:** R−1, dùng remove(--R).
+**Q12.** Shrinking R in a half-open window must remove which element?  
+**Answer:** R−1, using `remove(--R)`.
 
-**Câu 13.** lowerBound(2) trên [-3,−1,0,0,2,2,5]?  
-**Đáp án:** 4.
+**Q13.** `lowerBound(2)` on [-3,−1,0,0,2,2,5]?  
+**Answer:** 4.
 
-**Câu 14.** upperBound(2) trên mảng ấy?  
-**Đáp án:** 6.
+**Q14.** `upperBound(2)` on the same array?  
+**Answer:** 6.
 
-**Câu 15.** Có bao nhiêu phần tử bằng 2?  
-**Đáp án:** 2.
+**Q15.** How many elements equal 2?  
+**Answer:** 2.
 
-**Câu 16.** Nếu không có phần tử nào ≥target, lowerBound trả?  
-**Đáp án:** n.
+**Q16.** If no element is ≥target, what does `lowerBound` return?  
+**Answer:** n.
 
-**Câu 17.** Vì sao lowerBound phải có lo=mid+1 khi a[mid]<target?  
-**Đáp án:** mid chắc chắn không thể là đáp án, và miền phải thu nhỏ.
+**Q17.** Why must `lowerBound` set `lo=mid+1` when `a[mid]<target`?  
+**Answer:** `mid` definitely cannot be the answer, and the search space must shrink.
 
-**Câu 18.** Reverse [1,5) của a mẫu ra gì?  
-**Đáp án:** [3,0,7,5,−2,−4].
+**Q18.** Reversing [1,5) of sample `a` yields what?  
+**Answer:** [3,0,7,5,−2,−4].
 
-**Câu 19.** Giao [1,3) và [3,6)?  
-**Đáp án:** Rỗng.
+**Q19.** Intersection of [1,3) and [3,6)?  
+**Answer:** Empty.
 
-**Câu 20.** Chia [0,8) tại m=4?  
-**Đáp án:** [0,4) và [4,8).
+**Q20.** Splitting [0,8) at m=4?  
+**Answer:** [0,4) and [4,8).
 
-**Câu 21.** [1,2,1,0] có bao nhiêu đoạn con không rỗng tổng≤3?  
-**Đáp án:** 8.
+**Q21.** How many nonempty subarrays of [1,2,1,0] have sum≤3?  
+**Answer:** 8.
 
-**Câu 22.** Có số âm thì two pointers nonnegative vẫn đúng không?  
-**Đáp án:** Không có bảo đảm, phải dùng thuật toán phù hợp khác.
+**Q22.** If negative numbers exist, is nonnegative two pointers still guaranteed correct?  
+**Answer:** Not guaranteed; a different suitable algorithm must be used.
 
-**Câu 23.** Rectangle [0,2)×[1,3) của grid 1..9 theo hàng?  
-**Đáp án:** 16.
+**Q23.** Rectangle [0,2)×[1,3) of grid 1..9 row-by-row?  
+**Answer:** 16.
 
-**Câu 24.** Arrays.sort(a,from,to) có lấy phần tử to không?  
-**Đáp án:** Không.
+**Q24.** Does `Arrays.sort(a,from,to)` include element `to`?  
+**Answer:** No.
 
-**Câu 25.** String.substring có thể cắt emoji giữa surrogate pair?  
-**Đáp án:** Có nếu index cắt giữa hai UTF-16 code units.
+**Q25.** Can `String.substring` cut an emoji in the middle of a surrogate pair?  
+**Answer:** Yes, if the index falls between the two UTF-16 code units.
 
-**Câu 26.** Công thức chia cho p worker?  
-**Đáp án:** Worker b nhận [floor(bn/p),floor((b+1)n/p)).
+**Q26.** Formula for dividing work across p workers?  
+**Answer:** Worker b gets [floor(bn/p),floor((b+1)n/p)).
 
-**Câu 27.** Pagination đã đến start=n có nên xử lý [n,n) thêm không?  
-**Đáp án:** Không, vòng while start<n phải kết thúc.
+**Q27.** Once pagination reaches start=n, should it process [n,n) too?  
+**Answer:** No, the `while start<n` loop must terminate.
 
-**Câu 28.** Min đoạn rỗng tự động bằng 0 đúng không?  
-**Đáp án:** Không; cần identity/sentinel/exception theo hợp đồng.
+**Q28.** Is min of an empty range automatically 0?  
+**Answer:** No; it requires an identity/sentinel/exception per contract.
 
-**Câu 29.** Những ca quan trọng nhất khi unit test range?  
-**Đáp án:** n=0, [0,n), [n,n), [i,i+1), invalid bounds.
+**Q29.** Most important cases when unit testing ranges?  
+**Answer:** n=0, [0,n), [n,n), [i,i+1), and invalid bounds.
 
-**Câu 30.** Oracle cho lower/upper bound nên làm gì?  
-**Đáp án:** Quét tuyến tính tìm vị trí đầu thỏa điều kiện.
+**Q30.** What should an oracle for lower/upper bound do?  
+**Answer:** Linearly scan to find the first position satisfying the condition.
 
-## 32. Checklist trước khi hoàn thành
+## 32. Final Verification Checklist
 
-1. **Đơn vị index là gì?** Phần tử, byte, code unit, code point, pixel hay timestamp?
-2. **Input là 0-based hay 1-based?**
-3. **Input là đoạn đóng hay nửa mở?**
-4. **Đã chuẩn hóa về [l,r) tại boundary API chưa?**
-5. **Đã phân biệt 0..n−1 với 0..n chưa?**
-6. **n=0 có được xử lý hợp lệ không?**
-7. **[l,l) và [n,n) có hợp đồng rõ không?**
-8. **Một phần tử [i,i+1) có được duyệt đúng một lần không?**
-9. **Loop dùng i<right và có chứng minh dừng không?**
-10. **Khi dịch cửa sổ, add/remove có đúng chỉ số không?**
-11. **Chuyển đoạn đóng có validate trước phép r+1 không?**
-12. **Binary search có bất biến và thu nhỏ miền ở mọi vòng không?**
-13. **Midpoint có tránh overflow int trung gian không?**
-14. **Có chấp nhận insertion point n của lower/upper bound không?**
-15. **Prefix và diff arrays có slot cho boundary n không?**
-16. **Segment tree dùng --right trước khi đọc right-exclusive không?**
-17. **Chia để trị có hai đoạn con không overlap và nhỏ hơn cha không?**
-18. **Rectangle dùng half-open ở cả hai chiều không?**
-19. **Các Java API được đọc đúng hợp đồng endpoint không?**
-20. **String dùng UTF-16 hay code points/graphemes?**
-21. **Các worker/chunks có vùng ghi không overlap không?**
-22. **Pagination có k>0 và tiến về n không?**
-23. **Kiểu tổng có tránh overflow với input dự kiến không?**
-24. **Aggregate rỗng như min/average có hợp đồng không?**
-25. **Đã so các thuật toán với oracle trực tiếp chưa?**
-26. **Đã thử empty/full/singleton/invalid ranges chưa?**
-27. **Các bản copy/snapshot có giữ input nguyên vẹn không?**
-28. **Tên tham số và comments có ghi rõ endpoint exclusive không?**
+1. **What is the index unit?** Element, byte, code unit, code point, pixel, or timestamp?
+2. **Is input 0-based or 1-based?**
+3. **Is input closed or half-open?**
+4. **Has it been normalized to [l,r) at the API boundary?**
+5. **Are 0..n−1 distinguished from 0..n?**
+6. **Is n=0 handled validly?**
+7. **Do [l,l) and [n,n) have explicit contracts?**
+8. **Is a single element [i,i+1) visited exactly once?**
+9. **Does the loop use `i<right` with a termination proof?**
+10. **When shifting windows, do add/remove use the right indices?**
+11. **Does closed-interval conversion validate before `r+1`?**
+12. **Does binary search have an invariant and shrink the interval every step?**
+13. **Does midpoint avoid intermediate `int` overflow?**
+14. **Is insertion point n of lower/upper bound accepted?**
+15. **Do prefix and difference arrays allocate a slot for boundary n?**
+16. **Does segment tree use `--right` before reading exclusive right?**
+17. **Does divide-and-conquer produce two non-overlapping subranges smaller than the parent?**
+18. **Do rectangles use half-open intervals in both dimensions?**
+19. **Are Java API endpoint contracts followed accurately?**
+20. **Do strings use UTF-16 or code points/graphemes?**
+21. **Do workers/chunks have non-overlapping write regions?**
+22. **Does pagination require k>0 and advance toward n?**
+23. **Do sum types avoid overflow on expected inputs?**
+24. **Do empty aggregates like min/average have explicit contracts?**
+25. **Have algorithms been checked against direct oracles?**
+26. **Have empty/full/singleton/invalid ranges been tested?**
+27. **Do copies/snapshots leave the input intact?**
+28. **Do parameter names and comments explicitly document exclusive endpoints?**
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Khoảng nửa mở [l,r)** là một **hợp đồng nhất quán về số phần tử, vị trí biên, điều kiện dừng và cách chia việc**, không chỉ là một kiểu ký hiệu. Nó cho công thức length=r−l, phép truy vấn P[r]−P[l], phép chia [l,m)+[m,r), vị trí chèn n trong binary search và bốn thao tác add(--L),add(R++),remove(L++),remove(--R) với ý nghĩa rõ ràng.
+**A half-open interval [l,r)** is a **consistent contract covering element count, boundary positions, termination conditions, and work partitioning**, not merely a notational preference. It gives length=r−l, range queries P[r]−P[l], splits [l,m)+[m,r), insertion point n in binary search, and unambiguous window operations add(--L), add(R++), remove(L++), and remove(--R).
 
-Điểm then chốt để giảm lỗi off-by-one không phải chỉ chọn [l,r), mà là **giữ đúng convention từ đầu vào đến tất cả các hàm nội bộ, validate trước khi chuyển chỉ số, chứng minh bất biến và tiến độ vòng lặp, rồi kiểm thử các biên rỗng/full/singleton bằng oracle độc lập**. Khi các quy tắc này thành thói quen, việc cài đặt và review thuật toán Java trở nên đáng tin cậy hơn đáng kể.
+The key to reducing off-by-one bugs is not just choosing [l,r), but **enforcing the convention consistently from input through all internal helpers, validating before converting indices, proving loop invariants and progress, and testing empty/full/singleton boundaries against independent oracles**. Once these rules become habit, implementing and reviewing Java algorithms becomes substantially more reliable.

@@ -1,98 +1,98 @@
-# Phân tích độ phức tạp do thêm lớp gián tiếp và chi phí đọc hiểu luồng khởi tạo
+# Analyzing Complexity from Added Indirection and the Cost of Tracing Initialization Flows
 
-**Abstract Factory** là một mẫu thiết kế khởi tạo (creational design pattern) giúp ứng dụng tạo các **họ sản phẩm liên quan** mà client không cần phụ thuộc vào lớp triển khai cụ thể. Đổi lại, một thao tác tưởng như đơn giản là `new Button()` có thể phải đi qua interface, factory, cấu hình chọn biến thể và điểm lắp ráp. Đó là **chi phí có thật**, đặc biệt khi đọc mã, truy vết lỗi và hướng dẫn thành viên mới tham gia dự án.
+**Abstract Factory** is a creational design pattern that helps an application create **related product families** without requiring clients to depend on concrete implementation classes. In return, an operation as seemingly simple as `new Button()` may have to pass through an interface, a factory, variant-selection configuration, and a wiring point. That is a **real cost**, especially when reading code, tracing bugs, and onboarding new team members to the project.
 
-Trong chương **Chi phí và đánh đổi** của module học về Abstract Factory, ta sẽ phân tích cụ thể **lớp gián tiếp bổ sung những gì**, **luồng khởi tạo trở nên khó theo dõi ra sao**, khi nào chi phí đó hợp lý và cách kiểm soát mà vẫn giữ được lợi ích của pattern. Không nên đánh giá một thiết kế chỉ bằng số dòng mã hoặc số interface; cần so sánh chi phí đó với mức độ biến động thực tế của các họ sản phẩm.
+In the **Costs and Trade-offs** chapter of the Abstract Factory learning module, we will specifically analyze **what indirection adds**, **how initialization flows become harder to follow**, when that cost is justified, and how to keep it under control while preserving the pattern's benefits. A design should not be judged solely by line counts or interface counts; that cost must be weighed against the actual volatility of the product families.
 
-## 1. Một lệnh `new` đã biến thành những thành phần nào?
+## 1. What components did a single `new` turn into?
 
-Giả sử ứng dụng có hai giao diện `light` và `dark`; mỗi giao diện cung cấp `Button` và `Checkbox` tương thích. Không dùng Abstract Factory, client có thể viết trực tiếp:
-
-```java
-// Ví dụ ngắn về mã phụ thuộc vào triển khai cụ thể.
-Button button = new DarkButton("Lưu");
-Checkbox checkbox = new DarkCheckbox("Ghi nhớ");
-```
-
-Khi có thêm một họ giao diện hoặc cần chọn giao diện từ cấu hình, client có thể bắt đầu chứa điều kiện `if`/`switch` ở nhiều chỗ. Abstract Factory chuyển trách nhiệm lựa chọn và tạo sản phẩm sang factory:
+Suppose an application has two themes, `light` and `dark`; each theme provides compatible `Button` and `Checkbox` components. Without Abstract Factory, the client might write directly:
 
 ```java
-// Client chỉ biết UiFactory, Button và Checkbox.
-Button button = uiFactory.createButton("Lưu");
-Checkbox checkbox = uiFactory.createCheckbox("Ghi nhớ");
+// Short example of code coupled to concrete implementations.
+Button button = new DarkButton("Save");
+Checkbox checkbox = new DarkCheckbox("Remember");
 ```
 
-Hai đoạn mã chỉ minh họa sự khác biệt của cách sử dụng; các khai báo interface và lớp triển khai đầy đủ được trình bày ở phần sau. Đoạn thứ hai ngắn hơn trong client, nhưng **tổng mã nguồn của hệ thống có thể dài hơn** vì phải có `UiFactory`, các concrete factory và cách chọn factory.
+When another UI family is added or the theme needs to be chosen from configuration, clients may start accumulating `if`/`switch` conditions in multiple places. Abstract Factory shifts the responsibility of choosing and creating products into a factory:
 
-| Khía cạnh | Khởi tạo trực tiếp | Dùng Abstract Factory |
+```java
+// The client knows only UiFactory, Button, and Checkbox.
+Button button = uiFactory.createButton("Save");
+Checkbox checkbox = uiFactory.createCheckbox("Remember");
+```
+
+These two snippets only illustrate the difference in usage; full interface declarations and implementation classes are presented later. The second snippet is shorter inside the client, yet **the total source code of the system may be longer** because `UiFactory`, the concrete factories, and factory selection must exist.
+
+| Aspect | Direct instantiation | Using Abstract Factory |
 | --- | --- | --- |
-| Đọc một phương thức client | Dễ thấy ngay lớp nào được tạo | Chỉ thấy interface và lời gọi factory |
-| Đổi cả họ sản phẩm | Có thể phải sửa nhiều nơi có `new` hoặc `switch` | Thường đổi factory được inject tại điểm lắp ráp |
-| Số hợp đồng trừu tượng | Có thể ít hơn | Cần product interfaces và abstract factory |
-| Số lớp điều phối | Ít khi cấu hình đơn giản | Có concrete factory và thường có điểm chọn biến thể |
-| Khả năng trộn họ | Client có thể tạo các biến thể không đồng nhất | Factory tập trung trách nhiệm tạo đúng một họ |
-| Độ khó tìm class thực tế khi debug | Nhìn trực tiếp tại `new` | Phải lần theo lựa chọn factory và phương thức tạo |
-| Kiểm thử client độc lập với chi tiết | Khó hơn nếu client tự `new` | Dễ truyền fake factory hoặc stub product |
+| Reading a client method | Immediately obvious which class is created | Sees only interfaces and factory calls |
+| Swapping an entire product family | May require editing multiple `new` or `switch` sites | Usually swaps the injected factory at the wiring point |
+| Number of abstract contracts | Can be fewer | Requires product interfaces and an abstract factory |
+| Number of coordination classes | Few when configuration is simple | Has concrete factories and often a variant selector |
+| Risk of mixing families | Client can instantiate inconsistent variants | Factory centralizes responsibility for creating one family |
+| Difficulty finding concrete class during debugging | Look directly at `new` | Must trace factory selection and creation methods |
+| Testing the client independently of details | Harder if the client calls `new` directly | Easy to pass a fake factory or stub products |
 
-Không phải cứ nhiều lớp hơn là thiết kế xấu. **Lớp gián tiếp có giá trị khi nó che giấu một quyết định có khả năng thay đổi**: chọn theme, nhà cung cấp dịch vụ, phiên bản giao thức hoặc họ sản phẩm. Nếu quyết định đó hầu như không tồn tại, lớp gián tiếp dễ trở thành gánh nặng.
+More classes do not automatically mean a bad design. **Indirection has value when it hides a decision that is likely to change**: choosing a theme, service provider, protocol version, or product family. If that decision barely exists, indirection easily becomes a burden.
 
-## 2. Phân biệt ba loại chi phí của lớp gián tiếp
+## 2. Distinguishing three kinds of indirection cost
 
-### 2.1. Chi phí cấu trúc
+### 2.1. Structural cost
 
-Đây là số hợp đồng và lớp phải tạo, đặt tên, tổ chức package, review và bảo trì. Với `P` **loại sản phẩm** và `F` **họ sản phẩm**, mô hình Abstract Factory thông thường có:
+This is the number of contracts and classes that must be created, named, organized into packages, reviewed, and maintained. With `P` **product types** and `F` **product families**, a typical Abstract Factory setup has:
 
-| Thành phần | Số lượng ước tính | Với `P = 2`, `F = 2` |
+| Component | Estimated count | With `P = 2`, `F = 2` |
 | --- | --- | --- |
 | Product interface | `P` | 2: `Button`, `Checkbox` |
 | Abstract factory interface | `1` | 1: `UiFactory` |
 | Concrete factory | `F` | 2: `LightUiFactory`, `DarkUiFactory` |
-| Concrete product | Tối đa hoặc thường là `F × P` nếu mỗi cặp cần lớp riêng | 4 concrete product |
-| Điểm chọn/lắp ghép | Một hoặc vài thành phần tùy ứng dụng | `UiFactorySelector`, `Main` hoặc cấu hình DI |
+| Concrete product | Up to or typically `F × P` if each pair needs its own class | 4 concrete products |
+| Selection/wiring point | One or a few components depending on the app | `UiFactorySelector`, `Main`, or DI config |
 
-Như vậy ví dụ 2 họ × 2 loại sản phẩm thường đã có **9 kiểu** thuộc riêng cơ chế product/factory (`2 + 1 + 2 + 4`), chưa tính client và điểm lắp ráp. Con số này **không phải quy định của pattern**: một số sản phẩm có thể dùng chung lớp, concrete product có thể được tạo bằng lambda hoặc adapter, và selector có thể nằm ngay trong composition root. Điều cần đếm là các khái niệm thật sự phải hiểu, chứ không chỉ số file.
+Thus, a 2 families × 2 product types example already typically has **9 types** belonging solely to the product/factory mechanism (`2 + 1 + 2 + 4`), excluding the client and wiring point. This number is **not a mandate of the pattern**: some products can share a class, concrete products can be created via lambdas or adapters, and the selector can reside directly in the composition root. What matters is counting the concepts one actually has to understand, not merely the number of files.
 
-### 2.2. Chi phí nhận thức
+### 2.2. Cognitive cost
 
-Người đọc một hàm `render()` chỉ thấy `uiFactory.createButton()`. Để biết tại sao màn hình tạo `DarkButton`, họ cần trả lời lần lượt: `uiFactory` đến từ đâu, factory nào đã được chọn, cấu hình nào quyết định lựa chọn đó và factory trả về lớp nào? Một hệ thống dependency injection (DI) có thể đặt logic lắp ghép ở một file cấu hình khác, khiến việc tìm hiểu đi qua nhiều package.
+Someone reading a `render()` method only sees `uiFactory.createButton()`. To understand why the screen creates a `DarkButton`, they have to answer in sequence: where does `uiFactory` come from, which factory was selected, which configuration governs that choice, and what class does the factory return? A dependency injection (DI) system may place wiring logic in a separate configuration file, causing investigation to span multiple packages.
 
-Chi phí này biểu hiện qua **thời gian cần để trả lời một câu hỏi đơn giản**: "Đối tượng cụ thể này được tạo ở đâu?" hoặc "Tại sao môi trường staging lại dùng provider A?". Đây thường là chi phí dễ cảm nhận hơn số lời gọi phương thức lúc chạy.
+This cost shows up in **the time required to answer a simple question**: "Where is this concrete object created?" or "Why is the staging environment using provider A?" This is often more palpable than the runtime cost of method calls.
 
-### 2.3. Chi phí thực thi và vận hành
+### 2.3. Execution and operational cost
 
-Một lời gọi qua interface có thêm bước dispatch và factory có thể phải tạo đối tượng mới. Tuy nhiên **không thể kết luận Abstract Factory chậm đáng kể chỉ từ số lớp**. JIT của JVM có thể tối ưu nhiều lời gọi; trong hệ thống có I/O hoặc truy cập mạng, chi phí khởi tạo kết nối, xác thực và request thường quan trọng hơn chi phí gọi qua interface. Cần đo **đường chạy thực tế** trước khi tối ưu.
+A call through an interface adds a dispatch step, and the factory may need to allocate new objects. However, **you cannot conclude that Abstract Factory is noticeably slow from the class count alone**. The JVM's JIT compiler can inline many calls; in systems involving I/O or network access, connection setup, authentication, and request latency usually outweigh interface-call overhead. Measure the **actual execution path** before optimizing.
 
-Rủi ro vận hành đáng chú ý hơn thường nằm ở **vòng đời**: factory tạo lại client mạng mỗi lần gọi, đối tượng bị cache sai scope, hoặc cấu hình thay đổi mà factory cũ vẫn được sử dụng. Đó là các quyết định triển khai cần kiểm tra riêng, không phải hệ quả tất yếu của Abstract Factory.
+More notable operational risks usually lie in **lifecycle management**: a factory recreating a network client on every call, objects cached with the wrong scope, or configuration changing while an old factory remains in use. Those are implementation decisions to verify separately, not inevitable consequences of Abstract Factory.
 
-## 3. Chi phí đọc hiểu nằm trên cả một đường đi
+## 3. Reading comprehension cost spans an entire path
 
-Để truy ra một `DarkButton` từ client, thường cần xem cả **luồng chọn biến thể** lẫn **luồng tạo sản phẩm**:
+To trace a `DarkButton` back from the client, one usually needs to inspect both the **variant-selection flow** and the **product-creation flow**:
 
 ```mermaid
 flowchart TD
-    Config["Cấu hình theme=dark"]
+    Config["Configuration theme=dark"]
     Bootstrap["Main / composition root"]
     Selector["UiFactorySelector"]
     Concrete["DarkUiFactory"]
-    Client["DashboardRenderer\nnhận UiFactory"]
-    Product["DarkButton và DarkCheckbox"]
+    Client["DashboardRenderer\nreceives UiFactory"]
+    Product["DarkButton and DarkCheckbox"]
 
     Config --> Bootstrap
     Bootstrap --> Selector
     Selector --> Concrete
-    Bootstrap -->|inject qua UiFactory| Client
-    Client -->|gọi createButton / createCheckbox| Concrete
+    Bootstrap -->|injected via UiFactory| Client
+    Client -->|calls createButton / createCheckbox| Concrete
     Concrete -->|new| Product
-    Product -->|trả qua interface| Client
+    Product -->|returned via interface| Client
 ```
 
-Sơ đồ này mô tả **luồng dữ liệu và tạo đối tượng lúc chạy**, không đồng nghĩa `DashboardRenderer` import `DarkUiFactory`. Mục tiêu của Abstract Factory là giữ **phụ thuộc khi biên dịch của client hướng về interface**, trong khi quyết định dùng class nào được tập trung ở điểm lắp ráp.
+This diagram describes the **runtime data and object-creation flow**; it does not mean `DashboardRenderer` imports `DarkUiFactory`. The goal of Abstract Factory is to keep **the client's compile-time dependencies pointed toward interfaces**, while centralizing the decision of which classes to use at the wiring point.
 
-Một người mới thường phải mở ít nhất bốn vị trí để hiểu luồng: **client**, **interface factory**, **điểm lắp ráp/selector**, **concrete factory**; nếu muốn xem hành vi, cần đọc thêm **concrete product**. Khi tên lớp mơ hồ, có nhiều factory lồng nhau hoặc selection bị ẩn sau registry động, đường đi này dài hơn nữa.
+A newcomer typically has to open at least four places to understand the flow: **client**, **factory interface**, **wiring/selector point**, and **concrete factory**; to inspect behavior, they must also read the **concrete product**. When class names are vague, multiple nested factories exist, or selection is hidden behind a dynamic registry, this path becomes even longer.
 
-## 4. Ví dụ Java 17 có thể chạy: theo dõi chính xác từng bước
+## 4. Runnable Java 17 example: tracing every step accurately
 
-Ví dụ sau dùng một file `FactoryTraceDemo.java` để dễ chạy, nhưng vẫn giữ đủ các vai trò Abstract Factory. Ở dự án thực, mỗi vai trò thường được đặt trong package/file riêng. Việc in log chỉ nhằm minh họa luồng khởi tạo; nó không phải cơ chế logging production.
+The following example uses a single file `FactoryTraceDemo.java` for easy execution, while preserving all Abstract Factory roles. In a real project, each role is typically placed in its own package/file. Printing logs only illustrates the initialization flow; it is not a production logging mechanism.
 
 ```java
 import java.util.Locale;
@@ -104,12 +104,12 @@ public class FactoryTraceDemo {
 
         static Theme parse(String raw) {
             if (raw == null || raw.isBlank()) {
-                throw new IllegalArgumentException("Theme không được rỗng");
+                throw new IllegalArgumentException("Theme must not be blank");
             }
             return switch (raw.trim().toLowerCase(Locale.ROOT)) {
                 case "light" -> LIGHT;
                 case "dark" -> DARK;
-                default -> throw new IllegalArgumentException("Theme không hỗ trợ: " + raw);
+                default -> throw new IllegalArgumentException("Unsupported theme: " + raw);
             };
         }
     }
@@ -199,10 +199,10 @@ public class FactoryTraceDemo {
 
     public static void main(String[] args) {
         if (args.length > 1) {
-            throw new IllegalArgumentException("Chỉ nhận tối đa một theme");
+            throw new IllegalArgumentException("Accepts at most one theme");
         }
 
-        // Mặc định dark để ví dụ dễ chạy; production cần chính sách riêng.
+        // Default to dark for easy running; production needs its own policy.
         Theme theme = Theme.parse(args.length == 0 ? "dark" : args[0]);
         System.out.println("bootstrap: theme=" + theme);
 
@@ -214,14 +214,14 @@ public class FactoryTraceDemo {
 }
 ```
 
-Chạy với JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 FactoryTraceDemo.java
 java FactoryTraceDemo dark
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 bootstrap: theme=DARK
@@ -232,140 +232,140 @@ client: [dark] Button: Save
 client: [dark] Checkbox: Remember
 ```
 
-Điểm cần quan sát: `DashboardRenderer` hoàn toàn không tham chiếu tới `DarkUiFactory`, `DarkButton` hoặc tên cấu hình `dark`. Để hiểu đầu ra, người đọc đi theo **cấu hình → `selectFactory()` → `DarkUiFactory` → `createButton()`/`createCheckbox()` → client**. Đây vừa là chi phí truy vết, vừa là cách pattern tập trung quyết định tạo trọn họ sản phẩm ở một chỗ.
+Point to observe: `DashboardRenderer` makes zero references to `DarkUiFactory`, `DarkButton`, or the configuration value `dark`. To understand the output, the reader follows **configuration → `selectFactory()` → `DarkUiFactory` → `createButton()`/`createCheckbox()` → client**. This is both the tracing cost and the way the pattern centralizes the decision to create an entire product family in one place.
 
-Nếu chạy `java FactoryTraceDemo light`, phần bootstrap chọn `LightUiFactory`; client không thay đổi. Nếu nhập `blue`, `Theme.parse()` báo lỗi sớm thay vì âm thầm chọn một factory mặc định.
+If you run `java FactoryTraceDemo light`, the bootstrap section selects `LightUiFactory`; the client does not change. If you pass `blue`, `Theme.parse()` fails fast instead of silently picking a default factory.
 
-## 5. Thêm một họ mới dễ hơn, thêm một loại sản phẩm mới tốn hơn
+## 5. Adding a new family is easier; adding a new product type costs more
 
-Đây là đánh đổi thiết kế rất đặc trưng của Abstract Factory. Giả sử có `F` họ và `P` loại sản phẩm:
+This is a very characteristic design trade-off of Abstract Factory. Suppose there are `F` families and `P` product types:
 
-| Thay đổi yêu cầu | Công việc thường cần làm | Chi phí chính |
+| Requirement change | Typical work required | Primary cost |
 | --- | --- | --- |
-| Thêm họ `highContrast` | Thêm một concrete factory, triển khai các loại sản phẩm thuộc họ mới, cập nhật cấu hình/selector và test | Xấp xỉ `P` concrete product mới và một factory mới, nếu mỗi loại cần class riêng |
-| Thêm loại sản phẩm `Slider` | Bổ sung `Slider` interface; thêm `createSlider()` vào abstract factory và **từng** concrete factory; triển khai slider cho mỗi họ | Xấp xỉ `F` sản phẩm mới, đồng thời phải sửa `F` concrete factory |
-| Đổi nội bộ `DarkButton` | Thường sửa concrete product của theme dark | Client ít bị ảnh hưởng nếu hợp đồng ổn định |
-| Đổi chữ ký `createButton()` | Phải sửa hợp đồng và các factory/điểm gọi liên quan | Thay đổi lan theo số implementation và client |
+| Add family `highContrast` | Add one concrete factory, implement the product types for the new family, update config/selector and tests | Approximately `P` new concrete products and one new factory, if each type needs its own class |
+| Add product type `Slider` | Add `Slider` interface; add `createSlider()` to abstract factory and **every** concrete factory; implement slider for each family | Approximately `F` new products, while also modifying `F` concrete factories |
+| Change internals of `DarkButton` | Usually modify the dark theme's concrete product | Client is minimally affected if the contract is stable |
+| Change signature of `createButton()` | Must modify the contract and affected factories/call sites | Changes propagate according to the number of implementations and clients |
 
-Những con số trên là **mô hình ước lượng thay đổi về cấu trúc**, không phải độ phức tạp thời gian chạy `O(F × P)`. Chi phí thực tế còn phụ thuộc việc tái sử dụng implementation, kiểm thử tích hợp, quy trình release và yêu cầu tương thích ngược.
+These figures are a **structural change estimation model**, not runtime complexity `O(F × P)`. Actual cost also depends on implementation reuse, integration testing, release processes, and backward-compatibility requirements.
 
-Lý do pattern thuận lợi khi thêm họ mới: client chỉ cần một interface factory, còn mỗi họ tự đảm trách việc tạo toàn bộ sản phẩm. Lý do pattern tốn công khi thêm loại sản phẩm mới: **hợp đồng factory mở rộng**, khiến tất cả concrete factory phải theo kịp. Với thư viện được dùng bởi bên thứ ba, thay đổi một phương thức trừu tượng có thể làm hỏng quá trình biên dịch của các implementation ngoài dự án.
+Why the pattern favors adding a new family: the client only needs one factory interface, and each family takes care of creating the entire suite of products. Why the pattern is costly when adding a new product type: **the factory contract expands**, forcing all concrete factories to catch up. For a library used by third parties, changing an abstract method can break compilation for external implementations.
 
-Vì vậy, trước khi chọn Abstract Factory, hãy hỏi: **hệ thống thường thêm họ mới hay thường thêm loại sản phẩm mới?** Nếu các loại sản phẩm thay đổi liên tục và các họ không ổn định, cần cân nhắc chia nhỏ factory theo nhóm trách nhiệm hoặc chọn một thiết kế ít ràng buộc hơn.
+Therefore, before choosing Abstract Factory, ask: **does the system more often add new families or add new product types?** If product types change continuously and families are unstable, consider splitting factories by responsibility groups or choosing a less constraining design.
 
-## 6. Chi phí gỡ lỗi khi đối tượng cụ thể được chọn gián tiếp
+## 6. Debugging cost when concrete objects are selected indirectly
 
-Một lỗi sản phẩm hiển thị sai theme có thể đến từ ít nhất bốn điểm khác nhau:
+A bug where a product renders with the wrong theme can originate from at least four different places:
 
-1. **Đọc cấu hình sai:** môi trường chạy thực tế là `dark` nhưng bộ đọc nhận `light`, hoặc thứ tự ưu tiên CLI/biến môi trường khác mong đợi.
-2. **Ánh xạ sai:** selector nhận `DARK` nhưng khởi tạo `LightUiFactory` do nhầm nhánh.
-3. **Concrete factory sai:** `DarkUiFactory.createCheckbox()` trả `LightCheckbox` dù kiểu trả về `Checkbox` hợp lệ.
-4. **Vòng đời sai:** factory đã được chọn đúng nhưng một component cũ hoặc cache vẫn dùng sản phẩm từ factory trước đó.
+1. **Wrong configuration read:** the actual runtime environment is `dark`, but the reader receives `light`, or CLI/environment variable precedence differs from expectations.
+2. **Wrong mapping:** the selector receives `DARK` but instantiates `LightUiFactory` due to a branch mistake.
+3. **Wrong concrete factory:** `DarkUiFactory.createCheckbox()` returns `LightCheckbox`, even though the `Checkbox` return type is valid.
+4. **Wrong lifecycle:** the right factory was selected, but an old component or cache still uses products from a previous factory.
 
-Khi debug, thay vì tìm kiếm tất cả `new DarkButton` rồi đoán, hãy truy theo các điểm sau:
+When debugging, instead of searching for all occurrences of `new DarkButton` and guessing, trace the following checkpoints:
 
-| Điểm dừng / thông tin cần xem | Câu hỏi được giải đáp |
+| Breakpoint / info to inspect | Question answered |
 | --- | --- |
-| Bộ đọc cấu hình | Giá trị cấu hình hiệu lực đến từ nguồn nào, có được chuẩn hóa không? |
-| Composition root / `selectFactory()` | Factory cụ thể nào được chọn, với điều kiện nào? |
-| Constructor của client | Client thực nhận instance factory nào, vòng đời ra sao? |
-| `createButton()` / `createCheckbox()` | Factory trả về sản phẩm cụ thể nào? Có trộn họ không? |
-| Nơi sử dụng sản phẩm | Lỗi xảy ra ngay khi tạo hay sau khi gọi hành vi sản phẩm? |
+| Configuration reader | Which source did the effective config value come from, and was it normalized? |
+| Composition root / `selectFactory()` | Which concrete factory was chosen, and under what condition? |
+| Client constructor | Which factory instance did the client actually receive, and what is its lifecycle? |
+| `createButton()` / `createCheckbox()` | Which concrete product does the factory return? Is there any family mixing? |
+| Product usage site | Does the error happen right at creation or after invoking product behavior? |
 
-Trong ứng dụng sản xuất, log có cấu trúc ở composition root có thể ghi **mã biến thể hiệu lực** (ví dụ `theme=dark`), **tên triển khai** và **định danh tác vụ/request** nếu phù hợp. Không cần log mọi lời gọi factory khi lượng truy cập lớn; tránh ghi khóa API, token hoặc dữ liệu nhạy cảm chỉ để truy vết một quyết định khởi tạo.
+In production applications, structured logs at the composition root can record the **effective variant key** (e.g., `theme=dark`), **implementation name**, and **task/request ID** where appropriate. There is no need to log every factory call under high traffic; avoid logging API keys, tokens, or sensitive data merely to trace an instantiation decision.
 
-Với Spring/DI container, lựa chọn có thể nằm trong cấu hình `@Bean`, annotation điều kiện, qualifier hoặc một module đăng ký khác. Khi đó cần kiểm tra **cấu hình nào đã được kích hoạt**, **bean nào đã được inject** và liệu container có nhiều bean cùng kiểu hay không. DI tự động hóa lắp ghép nhưng không xóa chi phí hiểu đồ thị phụ thuộc.
+With Spring or a DI container, the selection may reside in `@Bean` configuration, conditional annotations, qualifiers, or a separate registration module. In that case, check **which profile/configuration was activated**, **which bean was injected**, and whether the container holds multiple beans of the same type. DI automates wiring, but it does not eliminate the cost of understanding the dependency graph.
 
-## 7. Những loại gián tiếp làm thiết kế khó hiểu hơn mức cần thiết
+## 7. Forms of indirection that make designs harder to understand than necessary
 
-| Mẫu tổ chức có vấn đề | Chi phí phát sinh | Cách chỉnh |
+| Problematic organizational pattern | Resulting cost | How to fix |
 | --- | --- | --- |
-| `UiFactoryProvider → UiFactoryRegistry → UiFactoryResolver → UiFactory` cho hai theme cố định | Phải đi qua nhiều lớp để xác định một nhánh đơn giản | Dùng `switch` nhỏ trong composition root khi đủ rõ |
-| Mỗi service có riêng một selector/`switch(theme)` | Lặp logic cấu hình và dễ tạo hai họ khác nhau | Chọn một factory tại điểm lắp ráp phù hợp với scope |
-| Factory trả về `Object`, client phải ép kiểu | Mất hợp đồng kiểu rõ ràng, tăng khả năng lỗi runtime | Trả về `Button`, `Checkbox` hoặc interface tương ứng |
-| Client gọi `GlobalServiceLocator.getFactory()` | Phụ thuộc bị ẩn, khó tìm nguồn factory và khó test | Dùng constructor injection hoặc tham số tường minh |
-| Mọi loại đối tượng đều bị đưa vào một `MegaFactory` | Interface phình to, thay một sản phẩm làm nhiều họ phải đổi | Chỉ gom những sản phẩm cần thay cùng nhau |
-| Concrete factory vừa chọn theme, vừa tạo sản phẩm, vừa xử lý nghiệp vụ | Quyết định bị dồn vào một lớp khó phân tích | Tách lắp ghép, tạo đối tượng và nghiệp vụ theo trách nhiệm |
-| Factory tạo kết nối đắt tiền mới trên mỗi lời gọi `create*()` | Phát sinh chi phí tài nguyên khó nhìn thấy ở client | Xác định vòng đời, tái sử dụng client/kết nối theo nhu cầu thực tế |
+| `UiFactoryProvider → UiFactoryRegistry → UiFactoryResolver → UiFactory` for two fixed themes | Must step through many layers to determine a simple branch | Use a small `switch` in the composition root when sufficiently clear |
+| Each service has its own selector/`switch(theme)` | Duplicates configuration logic and risks creating two different families | Select one factory at the wiring point matching the appropriate scope |
+| Factory returns `Object`, forcing the client to cast | Loses explicit type contract, increases runtime error risk | Return `Button`, `Checkbox`, or the corresponding interface |
+| Client calls `GlobalServiceLocator.getFactory()` | Dependencies are hidden; hard to find the factory source and hard to test | Use constructor injection or explicit parameters |
+| Every kind of object is stuffed into a `MegaFactory` | Interface bloats; changing one product forces unrelated families to change | Group only products that need to change together |
+| Concrete factory selects theme, creates products, and runs business logic | Decisions are crammed into one hard-to-analyze class | Separate wiring, object creation, and business logic by responsibility |
+| Factory creates a new expensive connection on every `create*()` call | Introduces hidden resource costs invisible at the client | Define lifecycle and reuse clients/connections based on actual needs |
 
-Một `FactoryProvider` hoặc `Registry` **không mặc nhiên sai**: nó có ích nếu hệ thống có plugin, dynamic registration hoặc rất nhiều biến thể độc lập được phân phối qua module. Cần có **lý do cụ thể** cho từng tầng gián tiếp, thay vì tạo chúng chỉ để làm thiết kế trông tổng quát hơn.
+A `FactoryProvider` or `Registry` is **not inherently wrong**: it is useful when the system has plugins, dynamic registration, or many independent variants distributed across modules. There must be a **concrete reason** for each layer of indirection, rather than adding layers merely to make the design look more generic.
 
-## 8. Cách giữ lợi ích nhưng giảm chi phí đọc hiểu
+## 8. How to keep the benefits while reducing reading comprehension cost
 
-### 8.1. Làm rõ composition root
+### 8.1. Make the composition root explicit
 
-Chỉ định một nơi đọc cấu hình, chọn concrete factory và truyền instance cho client. Với ứng dụng nhỏ, `Main` và một `switch` có thể đủ; với hệ thống lớn, đây có thể là module `bootstrap` hoặc cấu hình dependency injection. Điều quan trọng là người đọc biết **bắt đầu truy vết ở đâu**.
+Designate one place to read configuration, select the concrete factory, and pass the instance to clients. For small apps, `Main` and a `switch` may suffice; for large systems, this may be a `bootstrap` module or dependency injection configuration. What matters is that readers know **where to start tracing**.
 
-### 8.2. Đặt tên cho ranh giới thật sự
+### 8.2. Name the real boundaries
 
-Tên như `UiFactory`, `LightUiFactory`, `DarkUiFactory`, `Button`, `Checkbox` cho biết cả **họ** và **loại sản phẩm**. Tránh những tên quá chung như `FactoryManagerImpl`, `UniversalCreator` nếu chúng không mang thêm ý nghĩa nghiệp vụ. Chia package thành `ui.api`, `ui.theme.light`, `ui.theme.dark` và `bootstrap` có thể giúp người đọc hình dung ngay chiều phụ thuộc.
+Names such as `UiFactory`, `LightUiFactory`, `DarkUiFactory`, `Button`, and `Checkbox` convey both the **family** and the **product type**. Avoid overly generic names like `FactoryManagerImpl` or `UniversalCreator` when they add no domain meaning. Organizing packages into `ui.api`, `ui.theme.light`, `ui.theme.dark`, and `bootstrap` can help readers immediately visualize dependency direction.
 
-### 8.3. Giữ interface nhỏ và ổn định
+### 8.3. Keep interfaces small and stable
 
-Một abstract factory chỉ nên khai báo những sản phẩm cần được tạo thành bộ tương thích. Nếu `AuditLogger` hoàn toàn độc lập với theme, đưa nó vào `UiFactory` chỉ làm tăng số phương thức phải triển khai và chi phí hiểu hệ thống.
+An abstract factory should only declare products that need to be created as a compatible suite. If `AuditLogger` is completely independent of themes, putting it into `UiFactory` only increases the number of methods to implement and the cost of understanding the system.
 
-### 8.4. Viết chú thích kiến trúc ngắn, hữu ích
+### 8.4. Write short, helpful architectural notes
 
-Một ghi chú gần composition root có thể đủ:
+A brief note near the composition root can be enough:
 
 ```text
-Cấu hình APP_THEME
+APP_THEME config
     -> Theme.parse
     -> UiFactorySelector
     -> LightUiFactory / DarkUiFactory
     -> DashboardRenderer(UiFactory)
 ```
 
-Ghi chú này hữu dụng hơn một sơ đồ lớp rất lớn nếu mục tiêu thường gặp là truy xem **biến thể nào được chọn tại thời điểm khởi động**. Khi cần, bổ sung ma trận `variant → factory → products` để kiểm tra bất biến cùng họ.
+This note is more useful than a huge class diagram when the common goal is to trace **which variant is selected at startup**. When needed, add a `variant → factory → products` matrix to verify the same-family invariant.
 
-### 8.5. Kiểm thử ở ranh giới quyết định
+### 8.5. Test at decision boundaries
 
-Các bài kiểm tra có giá trị thường gồm: cấu hình hợp lệ ánh xạ đúng concrete factory; cấu hình sai bị từ chối; từng concrete factory tạo đủ bộ sản phẩm tương thích; client chạy được với fake factory. Kiểm tra như vậy nhắm vào **nguyên nhân dễ hỏng khi thêm lớp gián tiếp**, thay vì viết những test chỉ xác nhận `new` trả về đối tượng không null.
+Valuable tests typically cover: valid configuration maps to the right concrete factory; invalid configuration is rejected; each concrete factory creates a complete set of compatible products; the client works with a fake factory. Testing this way targets **the points most likely to break when indirection is added**, rather than writing tests that merely assert `new` returns a non-null object.
 
-## 9. Khi nào chi phí của Abstract Factory đáng trả?
+## 9. When is the cost of Abstract Factory worth paying?
 
-Không có ngưỡng cố định như "trên ba class phải dùng Abstract Factory". Quyết định phụ thuộc vào **bất biến cần bảo vệ** và tần suất biến thể thay đổi.
+There is no fixed threshold such as "above three classes you must use Abstract Factory." The decision depends on the **invariants to protect** and the frequency of variant changes.
 
-| Tình huống | Đánh giá chi phí/lợi ích |
+| Situation | Cost/benefit assessment |
 | --- | --- |
-| Một loại sản phẩm, một implementation duy nhất, không có yêu cầu thay cả họ | `new`, DI hoặc factory đơn giản thường dễ đọc hơn; Abstract Factory có thể dư thừa |
-| Hai loại sản phẩm liên quan, hai theme, cùng thay theo cấu hình | Abstract Factory có thể hợp lý nếu cần bảo đảm cả bộ nhất quán và tránh `switch` ở nhiều client |
-| Nhiều provider, mỗi provider có storage, queue và notifier khác nhau | Lợi ích tập trung lựa chọn và kiểm thử tương thích thường tăng lên |
-| Sản phẩm thay đổi độc lập, mọi tổ hợp đều hợp lệ | Việc gom thành một họ tạo ràng buộc không cần thiết; nên xem lại ranh giới |
-| Các loại sản phẩm được thêm liên tục cho tất cả provider | Mỗi lần thêm loại sản phẩm phải cập nhật nhiều concrete factory; cân nhắc nhóm nhỏ hơn |
-| Một library công khai với nhiều implementation bên thứ ba | Cần đặc biệt cân nhắc khả năng tiến hóa của factory interface và tính tương thích phiên bản |
+| One product type, one single implementation, no requirement to swap families | `new`, DI, or a simple factory is usually more readable; Abstract Factory may be redundant |
+| Two related product types, two themes, swapped together by config | Abstract Factory can make sense if suite consistency must be guaranteed and `switch` avoided across multiple clients |
+| Multiple providers, each with its own storage, queue, and notifier | Benefits of centralized selection and compatibility testing typically increase |
+| Products change independently, every combination is valid | Grouping into a family creates unnecessary constraints; revisit boundaries |
+| Product types are continuously added for all providers | Every new product type forces updates to many concrete factories; consider smaller groups |
+| A public library with many third-party implementations | Must carefully weigh factory interface evolution and version compatibility |
 
-Đánh giá thực tế nên dựa trên một thay đổi dự kiến. Ví dụ: "Nếu ngày mai thêm theme thứ ba, phải sửa những file nào?" và "Nếu thêm `Tooltip`, bao nhiêu factory phải cập nhật?". Có thể làm một phép thử thay đổi nhỏ trên nhánh làm việc để quan sát, nhưng không nên mặc định thiết kế nhiều lớp là tối ưu chỉ vì nó dùng pattern.
+A practical evaluation should be grounded in an expected change. For instance: "If a third theme is added tomorrow, which files must change?" and "If `Tooltip` is added, how many factories must be updated?" You can run a small change experiment on a working branch to observe the impact, rather than assuming a multi-layered design is optimal just because it uses a pattern.
 
-### Một phép cân nhắc chi phí đơn giản
+### A simple cost consideration
 
-Giả sử có ba client cùng dùng `Button` và `Checkbox`. Với mã khởi tạo trực tiếp, việc thêm theme mới có thể buộc sửa logic chọn theme ở cả ba nơi. Với Abstract Factory, ta thường tạo thêm một concrete factory và sửa một nơi lắp ghép, còn ba client giữ nguyên. **Phần tiết kiệm tăng lên khi số client và số họ tăng**, đặc biệt khi các client cần tạo cùng bộ sản phẩm. Nhưng nếu thực tế chỉ có một client và không bao giờ thay theme, những lớp bổ sung khó tạo ra lợi ích tương xứng.
+Suppose three clients all use `Button` and `Checkbox`. With direct instantiation code, adding a new theme may force updating theme-selection logic in all three places. With Abstract Factory, you typically add one concrete factory and modify one wiring site, while the three clients remain unchanged. **The savings grow as the number of clients and families increases**, especially when clients need to create the same suite of products. Conversely, if in reality there is only one client and the theme never changes, the extra classes are unlikely to yield commensurate value.
 
-## 10. Tình huống thực hành: đọc một luồng khởi tạo đang gặp lỗi
+## 10. Practical scenario: reading a failing initialization flow
 
-Một ứng dụng báo cáo có `ReportFactory` tạo `DocumentWriter` và `ChartRenderer` cho hai định dạng `web`/`print`. Sau khi người dùng chọn `print`, bảng biểu vẫn có màu tương tác dành cho web. Đội phát triển thấy client chỉ dùng `ReportFactory` và cho rằng không thể trộn họ.
+A reporting application has a `ReportFactory` that creates `DocumentWriter` and `ChartRenderer` for two formats, `web` and `print`. After the user selects `print`, charts still render with interactive web colors. The development team sees that the client only uses `ReportFactory` and assumes family mixing is impossible.
 
-Đừng kết luận ngay rằng pattern không hoạt động. Hãy truy vết:
+Do not immediately conclude that the pattern is broken. Trace step by step:
 
-1. Giá trị `format` đã được chuẩn hóa thành `PRINT` ở biên hệ thống chưa?
-2. Selector có thực sự cấp `PrintReportFactory` cho tác vụ hiện tại không?
-3. `PrintReportFactory.createChartRenderer()` trả triển khai nào? Có copy nhầm từ `WebReportFactory` không?
-4. Client có cache `ChartRenderer` từ lần render trước và tái sử dụng sau khi đổi format không?
-5. Có kiểm thử **cả hai sản phẩm được tạo bởi cùng một factory** cho từng format không?
+1. Was the `format` value normalized to `PRINT` at the system boundary?
+2. Did the selector actually supply `PrintReportFactory` to the current job?
+3. Which implementation does `PrintReportFactory.createChartRenderer()` return? Was it accidentally copied from `WebReportFactory`?
+4. Did the client cache `ChartRenderer` from a previous render and reuse it after the format changed?
+5. Are there tests verifying that **both products are created by the same factory** for each format?
 
-Bài toán cho thấy Abstract Factory **dồn quyết định vào ít điểm hơn**, nhưng người bảo trì vẫn cần biết các điểm đó. Một thiết kế tốt nên khiến các bước truy vết trên có câu trả lời rõ ràng và nhanh chóng.
+This problem shows that Abstract Factory **concentrates decisions into fewer places**, yet maintainers still need to know where those places are. A good design should make the tracing steps above quick and clear to answer.
 
-## 11. Checklist đánh giá chi phí trước khi áp dụng
+## 11. Cost evaluation checklist before applying
 
-- [ ] Có ít nhất hai loại sản phẩm cần thay **cùng một họ** theo một quyết định chung.
-- [ ] Đã xác định bất biến tương thích mà Abstract Factory giúp bảo vệ.
-- [ ] Đã phân biệt chi phí thêm **họ mới** với chi phí thêm **loại sản phẩm mới**.
-- [ ] Có composition root hoặc nơi chọn factory rõ ràng để bắt đầu đọc luồng khởi tạo.
-- [ ] Client chỉ nhận factory qua hợp đồng cần thiết; không bị buộc biết concrete class.
-- [ ] Tên interface, concrete factory và package giúp nhận ra ngay vai trò từng lớp.
-- [ ] Không thêm `Manager`/`Resolver`/`Provider` trung gian nếu chưa có nhu cầu thật.
-- [ ] Có kiểm tra mapping cấu hình → factory và kiểm tra mỗi factory tạo đúng họ sản phẩm.
-- [ ] Vòng đời và chi phí khởi tạo tài nguyên (đặc biệt kết nối mạng, SDK, cache) được xác định rõ.
-- [ ] Người mới có thể lần theo cấu hình → factory → sản phẩm → client bằng một sơ đồ hoặc ghi chú ngắn.
+- [ ] At least two product types need to change **within the same family** based on a shared decision.
+- [ ] The compatibility invariant that Abstract Factory helps protect has been identified.
+- [ ] The cost of adding a **new family** has been distinguished from the cost of adding a **new product type**.
+- [ ] There is a clear composition root or factory-selection site from which to start reading the initialization flow.
+- [ ] Clients receive the factory only through the required contract; they are not forced to know concrete classes.
+- [ ] Interface, concrete factory, and package names immediately convey each class's role.
+- [ ] No intermediate `Manager`/`Resolver`/`Provider` is added without a genuine need.
+- [ ] There are checks for config-to-factory mapping and checks that each factory creates the right product family.
+- [ ] Lifecycles and resource initialization costs (especially network connections, SDKs, caches) are explicitly defined.
+- [ ] A newcomer can trace config → factory → product → client using a short diagram or note.
 
-**Ghi nhớ:** Abstract Factory đổi **độ rõ ràng của lời gọi `new` tại chỗ** lấy **khả năng thay cả họ sản phẩm bằng một hợp đồng ổn định**. Giá của nó gồm thêm interface/concrete factory, thêm đường đi khi debug và thêm công việc khi hợp đồng có loại sản phẩm mới. Chi phí này đáng trả khi ứng dụng thật sự có nhiều họ sản phẩm cần giữ nhất quán và cần cô lập quyết định lựa chọn; nếu không, một giải pháp khởi tạo trực tiếp hoặc factory đơn giản thường dễ hiểu hơn.
+**Takeaway:** Abstract Factory trades **the immediate clarity of an inline `new` call** for **the ability to swap an entire product family behind a stable contract**. Its price includes extra interfaces/concrete factories, a longer debugging path, and extra work whenever the contract gains a new product type. This cost is worth paying when the application genuinely has multiple product families that must stay consistent and needs to isolate selection decisions; otherwise, direct instantiation or a simple factory is usually easier to understand.

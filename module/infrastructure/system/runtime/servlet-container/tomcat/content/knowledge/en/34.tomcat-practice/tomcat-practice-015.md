@@ -1,69 +1,69 @@
-# Rà soát bảo mật, hiệu năng và viết runbook vận hành Apache Tomcat
+# Security Review, Performance Baseline, and Writing Operations Runbooks for Apache Tomcat
 
-## 1. Mục tiêu của buổi thực hành
+## 1. Session Objectives
 
-Trong module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, người học vận hành Apache Tomcat như servlet container cho ứng dụng web Java: connector, vòng đời servlet, classloader, triển khai WAR, session, JNDI, TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Bài thuộc chương **Thực hành Tomcat** này kết hợp ba hoạt động vận hành thường xuyên: rà soát bảo mật, đánh giá hiệu năng và viết runbook để đội trực có thể xử lý sự cố theo một quy trình nhất quán.
+In the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, learners operate Apache Tomcat as a servlet container for Java web applications: connectors, servlet lifecycle, classloaders, WAR deployment, sessions, JNDI, TLS, logging, monitoring, performance, and production troubleshooting. This lesson in the **Tomcat Practice** chapter brings together three recurring operational disciplines: security reviews, performance baselines, and writing operations runbooks so on-call teams handle incidents consistently.
 
-Một hệ thống Tomcat được xem là vận hành tốt khi phiên bản còn được hỗ trợ và được vá; bề mặt tấn công được giới hạn; cấu hình và bí mật được quản lý an toàn; ứng dụng đáp ứng SLO dưới tải dự kiến; log/metric đủ để phát hiện vấn đề; và đội vận hành có thể khôi phục dịch vụ theo các bước đã diễn tập.
+A Tomcat system is well-operated when its version remains supported and patched; attack surface is minimized; configurations and secrets are securely managed; applications meet SLOs under expected load; logs and metrics suffice to surface issues; and operations teams can restore service using rehearsed procedures.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thực hiện một lượt rà soát cấu hình bảo mật của Tomcat và ứng dụng WAR.
-- Kiểm tra TLS, connector, quyền file, Manager, JMX, session cookie và logging.
-- Thiết lập baseline hiệu năng và xác định điểm nghẽn bằng số liệu.
-- Thiết kế bài kiểm tra tải, tải kéo dài và kiểm tra sau thay đổi.
-- Xây dựng runbook cho các tình huống 5xx, hết thread, cạn connection pool, heap pressure và lỗi deploy.
-- Ghi nhận kết quả, mức độ rủi ro, người phụ trách, thời hạn xử lý và tiêu chí đóng.
+- Conduct a security configuration review of Tomcat and deployed WAR applications.
+- Audit TLS, connectors, file permissions, Manager, JMX, session cookies, and logging.
+- Establish a performance baseline and locate bottlenecks using telemetry.
+- Design load tests, soak tests, and post-change verification.
+- Author runbooks for 5xx spikes, thread exhaustion, connection pool exhaustion, heap pressure, and deployment failures.
+- Document findings with risk ratings, owners, remediation due dates, and closure criteria.
 
-## 2. Chuẩn bị môi trường thực hành
+## 2. Preparing the Lab Environment
 
-Dùng môi trường lab hoặc staging có cấu hình gần production. Không thực hiện bài kiểm tra tải, restart, thay TLS certificate hoặc thay cấu hình bảo mật trên production khi chưa có change được phê duyệt và cửa sổ thực hiện phù hợp.
+Use a lab or staging environment configured close to production. Never run load tests, restarts, TLS certificate swaps, or security configuration changes in production without an approved change request and maintenance window.
 
-| Thành phần | Điều kiện |
+| Component | Prerequisite |
 | --- | --- |
-| Tomcat | Biết rõ phiên bản, CATALINA_HOME, CATALINA_BASE, service/container và cổng đang lắng nghe |
-| Java | Biết vendor, phiên bản runtime của PID Tomcat và JVM options đang áp dụng |
-| Ứng dụng | WAR/version, context path, endpoint health và một thao tác nghiệp vụ an toàn |
-| Hạ tầng | Reverse proxy/load balancer, TLS termination, firewall, DNS và các node |
-| Dependency | Database, cache, message broker, dịch vụ ngoài và connection pool |
-| Quan sát | Catalina/application/access log, metrics, JMX hoặc APM đã bảo vệ |
-| Công cụ | curl, công cụ tải phù hợp, jcmd/JFR khi được phép, quyền đọc cấu hình |
-| Vận hành | Người trực, change/incident ID, backup cấu hình và phương án rollback |
+| Tomcat | Exact version, `CATALINA_HOME`, `CATALINA_BASE`, service/container, and listening ports known |
+| Java | Vendor, runtime version of the live Tomcat PID, and active JVM options known |
+| Application | WAR/version, context path, health endpoint, and a safe business operation |
+| Infrastructure | Reverse proxy/load balancer, TLS termination, firewalls, DNS, and node inventory |
+| Dependencies | Databases, caches, message brokers, external services, and connection pools |
+| Observability | Catalina/application/access logs, metrics, secured JMX or APM |
+| Tools | `curl`, appropriate load tool, `jcmd`/JFR where authorized, read access to configs |
+| Operations | On-call engineer, change/incident ID, config backups, and rollback plan |
 
-Trước khi đo, ghi lại thời gian, node, PID, phiên bản, artifact, số replica, cấu hình tải và trạng thái dependency. Dùng dữ liệu thử không nhạy cảm. Không lưu password, token, session ID hoặc nội dung bí mật vào log, ảnh chụp hay báo cáo.
+Before measuring, record timestamps, node, PID, versions, artifact, replica count, load configuration, and dependency state. Use non-sensitive test data. Never save passwords, tokens, session IDs, or secrets into logs, screenshots, or reports.
 
-## 3. Rà soát bảo mật theo từng lớp
+## 3. Layered Security Review
 
-### 3.1. Phiên bản, bản vá và bề mặt hỗ trợ
+### 3.1. Versions, Patches, and Support Surface
 
-Bắt đầu bằng việc xác minh Tomcat và Java thực sự đang chạy, không chỉ kiểm tra thư mục cài đặt. Ghi version, build, vendor, java.home, CATALINA_HOME, CATALINA_BASE, PID, startup time và node. Đối chiếu với trang security/release notes của Apache và advisory của vendor Java.
+Start by verifying which Tomcat and Java runtimes are actually executing—not merely inspecting installation folders. Record version, build, vendor, `java.home`, `CATALINA_HOME`, `CATALINA_BASE`, PID, startup time, and node. Cross-check Apache Tomcat security/release notes and Java vendor advisories.
 
 Checklist:
 
-- Nhánh Tomcat còn được hỗ trợ và có bản vá bảo mật mới nhất phù hợp.
-- Java runtime được vendor hỗ trợ, có update bảo mật cần thiết.
-- Native library, JDBC driver, framework, logging và dependency WAR đã được kiểm tra CVE.
-- Không có node cũ còn nhận traffic sau rolling deployment.
-- Có inventory theo từng instance/container image digest và artifact release ID.
-- Các ngoại lệ chưa vá có owner, lý do, biện pháp giảm thiểu và ngày hết hạn.
+- Tomcat branch remains supported and carries the latest relevant security patches.
+- Java runtime is vendor-supported with required security updates applied.
+- Native libraries, JDBC drivers, frameworks, logging libraries, and WAR dependencies are scanned for CVEs.
+- No stale nodes continue serving traffic after rolling deployments.
+- Inventory tracks each instance/container image digest and artifact release ID.
+- Unpatched exceptions carry an owner, justification, compensating controls, and expiration date.
 
-Không đánh giá trạng thái bảo mật chỉ bằng số phiên bản trong tên thư mục. Một bản cài mới có thể nằm trên đĩa trong khi PID cũ vẫn nạp lớp từ bản trước. Sau khi vá, xác minh process mới và startup log tương ứng.
+Never assess security posture solely from a directory name's version number. A patched release may sit on disk while an old PID keeps running classes from the previous build. After patching, verify the fresh PID and its startup log.
 
-### 3.2. Tài khoản chạy Tomcat và quyền filesystem
+### 3.2. Tomcat Service Account and Filesystem Permissions
 
-Tomcat nên chạy bằng tài khoản dịch vụ riêng, có quyền tối thiểu cần thiết. Tài khoản đó thường cần đọc binary/config/WAR, ghi log và một số thư mục runtime như work/temp; không cần quyền quản trị hệ điều hành hoặc quyền ghi toàn bộ project/repository.
+Run Tomcat under a dedicated service account with least privilege. That account normally needs read access to binaries/configs/WARs and write access to logs and runtime directories such as `work`/`temp`; it does not need OS admin privileges or write access to entire project trees.
 
-Rà soát:
+Review:
 
-- Service account không dùng chung với tài khoản cá nhân hoặc tài khoản quản trị.
-- Binary và file cấu hình chỉ được sửa bởi nhóm triển khai/quản trị được phép.
-- webapps/appBase không cho người dùng không tin cậy ghi WAR hoặc context descriptor.
-- Thư mục log có quyền đọc/ghi phù hợp; log không bị public qua web root.
-- work, temp và thư mục upload có quyền và dung lượng được kiểm soát.
-- Secret, keystore và file credential chỉ đọc được bởi tài khoản cần dùng.
-- Không để file backup, dump heap, thread dump hay file cấu hình nhạy cảm trong đường dẫn public.
+- Service account is not shared with personal accounts or administrator accounts.
+- Binaries and config files can be modified only by authorized deployment/admin groups.
+- `webapps`/`appBase` denies untrusted users write access to drop WARs or Context descriptors.
+- Log directories have appropriate read/write permissions and are never exposed via web roots.
+- `work`, `temp`, and upload directories have controlled permissions and disk quotas.
+- Secrets, keystores, and credential files are readable only by accounts that need them.
+- No backup files, heap dumps, thread dumps, or sensitive configs sit in web-accessible paths.
 
-Ví dụ kiểm tra trên Linux (điều chỉnh đường dẫn và user theo instance):
+Example Linux inspection commands (adjust paths and user per instance):
 
 ~~~bash
 ps -eo user,pid,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
@@ -72,13 +72,13 @@ namei -l /opt/tomcat-instance/webapps
 find /opt/tomcat-instance/conf -maxdepth 2 -type f -printf '%m %u:%g %p\n'
 ~~~
 
-Lệnh find trên chỉ đọc metadata file. Tránh đưa nội dung file chứa secret vào terminal output hoặc ticket. Trên Windows, kiểm tra service logon account và ACL bằng công cụ quản trị phù hợp; nguyên tắc vẫn là chỉ cấp quyền đọc/ghi cần thiết.
+`find` above reads file metadata only. Avoid printing secret-containing file contents to terminal output or tickets. On Windows, audit service logon accounts and ACLs using standard admin tools under the same least-privilege principle.
 
-### 3.3. Connector và cổng quản trị
+### 3.3. Connectors and Administrative Ports
 
-Liệt kê mọi connector, interface bind, port, protocol và đường truy cập. Cổng HTTP nội bộ có thể chỉ được phép nhận traffic từ reverse proxy; cổng HTTPS trực tiếp cần TLS và policy rõ ràng. AJP chỉ bật khi thực sự cần, được giới hạn nguồn và cấu hình secret phù hợp.
+Inventory every connector, bound interface, port, protocol, and access path. Internal HTTP ports should accept traffic solely from reverse proxies; direct HTTPS ports need TLS and explicit cipher/protocol policies. Enable AJP only when genuinely required, locked down by source address and secret.
 
-Ví dụ connector HTTP nội bộ trong server.xml:
+Example internal HTTP connector in `server.xml`:
 
 ~~~xml
 <Connector
@@ -89,38 +89,38 @@ Ví dụ connector HTTP nội bộ trong server.xml:
     maxParameterCount="1000" />
 ~~~
 
-Đây là ví dụ cho kiến trúc reverse proxy cùng máy. Nếu proxy ở máy khác hoặc load balancer truy cập qua mạng riêng, bind 127.0.0.1 sẽ không phù hợp; hãy bind vào interface private cần thiết và dùng firewall/security group giới hạn nguồn. Không mở 0.0.0.0 mặc định chỉ để tiện kiểm tra.
+This suits a co-located reverse proxy. When a proxy or load balancer sits on another machine across a private network, binding `127.0.0.1` will fail; bind to the required private interface and restrict sources with firewalls/security groups. Never bind `0.0.0.0` by default purely for testing convenience.
 
-Rà soát các cổng:
+Audit ports:
 
-- HTTP/HTTPS: chỉ mở cổng và interface phục vụ kiến trúc đã chọn.
-- AJP: tắt nếu không dùng; nếu dùng, giới hạn interface và client, dùng secret theo yêu cầu phiên bản.
-- Shutdown port: không để lộ ra mạng không tin cậy; có thể vô hiệu hóa nếu quy trình vận hành không cần cổng này.
-- Manager/Host Manager: không công khai; chỉ cho phép từ mạng quản trị và tài khoản có quyền tối thiểu.
-- JMX: chỉ mở trong mạng quản trị được bảo vệ, xác thực và mã hóa theo thiết kế.
-- Debug/remote management port: chỉ bật tạm thời trong phạm vi được phê duyệt và tắt sau khi điều tra.
+- HTTP/HTTPS: open only ports and interfaces required by the chosen architecture.
+- AJP: disable if unused; if enabled, restrict interfaces and clients and configure a secret per version requirements.
+- Shutdown port: never expose to untrusted networks; disable if your operational model does not use it.
+- Manager/Host Manager: keep private; allow only from management networks with least-privilege accounts.
+- JMX: expose only inside protected management networks with authentication and encryption per design.
+- Debug/remote management ports: enable temporarily only under approved scope and disable immediately afterward.
 
-Trong cấu hình Tomcat, shutdown port có thể bị vô hiệu hóa bằng giá trị -1 nếu mô hình vận hành không cần cơ chế shutdown qua port:
+In Tomcat config, you can disable the shutdown port with `-1` when operations do not stop via port:
 
 ~~~xml
 <Server port="-1" shutdown="SHUTDOWN">
-    <!-- Các thành phần cấu hình khác của instance -->
+    <!-- Other instance configuration components -->
 </Server>
 ~~~
 
-Đảm bảo vẫn có quy trình dừng service an toàn qua systemd, Windows service wrapper hoặc orchestrator. Không sửa port trong production khi chưa kiểm tra công cụ quản lý service có phụ thuộc vào nó hay không.
+Ensure a safe service shutdown path remains via systemd, Windows service wrapper, or orchestrator. Never alter shutdown ports in production without verifying whether service tooling depends on them.
 
-### 3.4. TLS và reverse proxy
+### 3.4. TLS and Reverse Proxies
 
-Xác định TLS kết thúc ở đâu:
+Confirm where TLS terminates:
 
-1. Tomcat trực tiếp nhận HTTPS.
-2. Reverse proxy kết thúc TLS rồi chuyển HTTP nội bộ.
-3. Proxy kết thúc TLS rồi dùng HTTPS tới Tomcat (TLS re-encryption).
+1. Tomcat accepts HTTPS directly.
+2. Reverse proxy terminates TLS and forwards internal HTTP.
+3. Proxy terminates TLS and connects to Tomcat over HTTPS (TLS re-encryption).
 
-Mỗi mô hình cần kiểm tra certificate chain, hostname/SAN, ngày hết hạn, protocol/cipher được phép, truststore nếu có và cách ứng dụng nhận biết scheme/host gốc. Không cấu hình hai lớp TLS tùy tiện mà chưa xác định trách nhiệm của từng hop.
+In each model, verify certificate chains, hostnames/SANs, expiration dates, allowed protocols/ciphers, truststores if applicable, and how the app identifies original scheme/host. Never add double TLS hops casually without defining each hop's responsibility.
 
-Ví dụ connector HTTPS với PKCS12 trên Tomcat:
+Example HTTPS connector with PKCS12 on Tomcat:
 
 ~~~xml
 <Connector
@@ -136,57 +136,57 @@ Ví dụ connector HTTPS với PKCS12 trên Tomcat:
 </Connector>
 ~~~
 
-REPLACE_WITH_SECRET_SOURCE chỉ là placeholder trong ví dụ, không phải giá trị hợp lệ để triển khai. Cấp password bằng cơ chế secret/config được bảo vệ theo phiên bản Tomcat và chuẩn của tổ chức; không commit password vào Git, không để trong ticket hoặc shell history. Keystore cần quyền đọc giới hạn và quy trình xoay vòng/thu hồi certificate.
+`REPLACE_WITH_SECRET_SOURCE` is an example placeholder only, not a valid deployment value. Supply passwords through protected secret/config mechanisms aligned with your Tomcat version and org standards; never commit passwords to Git, tickets, or shell history. Keystores need tight read permissions plus certificate rotation and revocation procedures.
 
-Nếu TLS kết thúc ở proxy, kiểm tra forwarded headers và cách ứng dụng xây URL redirect/cookie. Chỉ tin X-Forwarded-* từ proxy được tin cậy; không để client Internet tự gửi header giả rồi làm ứng dụng hiểu sai scheme, host hoặc IP nguồn. Với Tomcat, cấu hình RemoteIpValve/cơ chế tương đương cần xác định proxy nội bộ tin cậy và dải địa chỉ rõ ràng.
+When TLS terminates at a proxy, audit forwarded headers and how apps build redirect URLs and cookies. Trust `X-Forwarded-*` solely from trusted proxies; never allow Internet clients to inject forged headers faking scheme, host, or source IP. Configure Tomcat's `RemoteIpValve` or equivalent with explicit internal proxy IP ranges.
 
-Checklist TLS:
+TLS checklist:
 
-- Certificate còn hạn, đúng hostname, chain đầy đủ và private key được bảo vệ.
-- Chỉ bật TLS protocol/cipher phù hợp với chính sách hiện hành và client cần hỗ trợ.
-- HTTP được redirect hoặc từ chối theo thiết kế; không gửi credential qua plaintext.
-- HSTS được thiết lập ở đúng lớp và chỉ khi toàn bộ domain/subdomain đáp ứng yêu cầu.
-- Cookie phiên có Secure, HttpOnly, SameSite phù hợp.
-- Reverse proxy chỉ chuyển forwarded headers từ nguồn tin cậy.
-- Có cảnh báo certificate sắp hết hạn và bài test gia hạn/rotation.
+- Certificates are valid, match hostnames, serve complete chains, and protect private keys.
+- Only policy-approved TLS protocols and ciphers compatible with required clients are enabled.
+- Plain HTTP redirects or rejects per design; credentials never travel in plaintext.
+- HSTS is configured at the right layer and only once all domains/subdomains meet requirements.
+- Session cookies carry `Secure`, `HttpOnly`, and appropriate `SameSite`.
+- Reverse proxies forward headers solely from trusted boundaries.
+- Expiration alerts and renewal/rotation tests exist.
 
-### 3.5. Ứng dụng, session và dữ liệu nhạy cảm
+### 3.5. Applications, Sessions, and Sensitive Data
 
-Rà soát các điểm giao giữa Tomcat và WAR:
+Audit boundaries between Tomcat and WARs:
 
-- Loại bỏ ứng dụng mẫu, demo, docs, examples hoặc manager không cần thiết khỏi môi trường production.
-- Chỉ triển khai artifact đã được build và xác minh; giới hạn quyền ghi vào appBase.
-- Kiểm tra authentication/authorization cho endpoint quản trị và actuator/health.
-- Cookie session dùng thuộc tính an toàn; không truyền session ID trong URL.
-- Đổi session ID sau khi xác thực nếu framework/chính sách yêu cầu chống session fixation.
-- Logout và timeout phải vô hiệu hóa quyền theo hợp đồng.
-- Không ghi password, access token, cookie, session ID, authorization header hoặc dữ liệu cá nhân không cần thiết vào log.
-- Upload được giới hạn kích thước, loại file, vị trí lưu và quyền truy cập.
-- JNDI/DataSource và secret được cấp qua cơ chế quản lý phù hợp; không để credential trong source hoặc WAR.
-- Lỗi ứng dụng không trả stack trace, đường dẫn nội bộ hay cấu hình nhạy cảm cho người dùng.
+- Remove sample, demo, docs, examples, or unneeded Manager apps from production.
+- Deploy only built and verified artifacts; restrict write access to `appBase`.
+- Audit authentication and authorization on administrative and actuator/health endpoints.
+- Set secure flags on session cookies; never encode session IDs in URLs.
+- Rotate session IDs after authentication per framework/policy to prevent session fixation.
+- Ensure logout and timeouts invalidate privileges per contract.
+- Never log passwords, access tokens, cookies, session IDs, authorization headers, or unnecessary personal data.
+- Enforce size limits, file-type validation, storage location, and permissions on uploads.
+- Supply JNDI/DataSources and secrets via managed configuration; never embed credentials in source or WARs.
+- Prevent error pages from exposing stack traces, internal paths, or sensitive config to users.
 
-Đặc biệt kiểm tra CATALINA_BASE/conf/Catalina/localhost, context descriptor và các resource JNDI: đây là những vị trí có thể chứa đường dẫn hoặc thông tin kết nối quan trọng. Rà soát quyền đọc và cách backup chúng.
+Inspect `CATALINA_BASE/conf/Catalina/localhost`, Context descriptors, and JNDI resources especially carefully: they often hold paths or connection strings. Audit read permissions and backup handling for them.
 
-### 3.6. Logging, audit và quyền truy cập quan sát
+### 3.6. Logging, Auditing, and Observability Access
 
-Log cần đủ để điều tra nhưng không được trở thành nguồn rò rỉ bí mật. Kiểm tra:
+Logs must suffice for diagnostics without turning into a secret leak. Verify:
 
-- Catalina log và application log có rotation/retention rõ ràng.
-- Access log có request method, path đã làm sạch, status, duration, client/proxy identity cần thiết và correlation ID.
-- Không ghi query string chứa token, cookie hoặc nội dung request nhạy cảm.
-- Log directory không phục vụ trực tiếp qua web server.
-- Đồng hồ các node đồng bộ; timestamp có timezone rõ ràng (ưu tiên UTC trong hệ thống tập trung).
-- Log được chuyển đến nơi lưu trữ có kiểm soát quyền, integrity và retention.
-- Thay đổi cấu hình/đăng nhập quản trị có audit trail theo yêu cầu.
-- Alert có ngưỡng và owner; tránh gửi dữ liệu nhạy cảm vào nội dung cảnh báo.
+- Catalina and application logs have explicit rotation and retention.
+- Access logs capture method, sanitized path, status, duration, required client/proxy identity, and correlation ID.
+- Query strings carrying tokens, cookies, or sensitive request payloads are excluded.
+- Log directories are never served directly by web servers.
+- Node clocks are synchronized with clear timezones (prefer UTC in centralized systems).
+- Logs ship to central storage with access controls, integrity protection, and retention.
+- Config changes and admin logins maintain required audit trails.
+- Alerts define thresholds and owners without leaking sensitive payloads inside alert notifications.
 
-Nếu log format ghi request line/query string nguyên vẹn, kiểm tra ứng dụng có thể đặt token/PII trên URL hay không. Cần ưu tiên loại bỏ dữ liệu nhạy cảm ngay từ thiết kế request; filter log không phải biện pháp duy nhất.
+If your log format captures raw request lines or query strings, audit whether the app passes tokens or PII in URLs. Strip sensitive data from URL designs first; log redaction filters are secondary defenses.
 
-## 4. Thực hành rà soát cấu hình và ghi nhận phát hiện
+## 4. Practicing Configuration Reviews and Recording Findings
 
-### 4.1. Thu thập trạng thái hệ thống
+### 4.1. Gathering System State
 
-Trên Linux, các lệnh sau giúp xác định service, listener và tiến trình. Chạy với quyền đọc cần thiết, không cần quyền root nếu user hiện tại đã đủ:
+On Linux, these commands identify services, listeners, and processes. Run with least required read permissions without using `root` if your user already has access:
 
 ~~~bash
 systemctl status tomcat --no-pager
@@ -195,9 +195,9 @@ ss -ltnp
 ps -eo pid,etime,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ~~~
 
-Tên service tomcat và cổng mặc định chỉ là ví dụ. Nếu có nhiều instance, xác định PID Java thực sự, CATALINA_BASE, connector và port tương ứng. Với container, lấy image digest, container ID, pod UID, node và PID trong đúng container.
+The service name `tomcat` and default ports are examples. With multiple instances, match exact Java PIDs, `CATALINA_BASE`, connectors, and ports. In containers, record image digest, container ID, pod UID, node, and in-container PID.
 
-Kiểm tra endpoint nội bộ bằng request không chứa credential:
+Probe an internal endpoint using a credential-free request:
 
 ~~~bash
 curl -sS --connect-timeout 3 --max-time 10 \
@@ -205,105 +205,105 @@ curl -sS --connect-timeout 3 --max-time 10 \
   http://127.0.0.1:8080/app/health
 ~~~
 
-Đổi context path và endpoint theo ứng dụng. Không bật chế độ bỏ qua TLS verification khi kiểm tra HTTPS; nếu certificate sai, ghi nhận lỗi chứng thư và điều tra chain/hostname/trust.
+Substitute your context path and endpoint. Never bypass TLS verification when checking HTTPS; if a certificate fails, log the certificate error and investigate chain/hostname/trust.
 
-### 4.2. Tạo sổ phát hiện bảo mật
+### 4.2. Maintaining a Security Findings Register
 
-Một phát hiện nên có cấu trúc:
+Structure each finding consistently:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
 | Finding ID | SEC-TOMCAT-001 |
 | Asset | Node, service, instance, Tomcat/Java version |
-| Evidence | File/setting/port/response và timestamp |
-| Risk | Critical/High/Medium/Low theo chính sách |
-| Impact | Điều gì có thể xảy ra và phạm vi dữ liệu/dịch vụ |
-| Recommendation | Thay đổi cụ thể, có thể kiểm chứng |
-| Owner | Team hoặc cá nhân phụ trách |
-| Due date | Thời hạn xử lý |
-| Exception | Người chấp nhận rủi ro và hạn hết hiệu lực |
-| Retest | Kết quả kiểm tra sau khắc phục |
+| Evidence | File/setting/port/response and timestamp |
+| Risk | Critical/High/Medium/Low per policy |
+| Impact | What could happen and scope of exposed data/services |
+| Recommendation | Concrete, verifiable remediation |
+| Owner | Responsible team or individual |
+| Due date | Remediation deadline |
+| Exception | Risk acceptor and expiration date |
+| Retest | Verification result after fix |
 
-Ví dụ phát hiện: Manager đang được truy cập từ mạng không cần thiết. Bằng chứng là route/firewall rule và cấu hình access restriction; rủi ro phụ thuộc quyền Manager, khả năng xác thực và đường phơi nhiễm. Khắc phục bằng giới hạn nguồn, bỏ role không cần thiết, bật authentication phù hợp và xác minh từ cả mạng quản trị lẫn mạng người dùng. Không chỉ ghi “đã đóng port” nếu vẫn còn đường truy cập qua proxy hoặc interface khác.
+Example finding: Manager is reachable from user networks. Evidence consists of routing/firewall rules and access restriction config; risk depends on Manager roles, auth strength, and exposure path. Remediate by restricting source networks, removing excess roles, enforcing strong authentication, and retesting from both admin and user networks. Never record simply "closed port" if another proxy or interface still exposes the path.
 
-### 4.3. Phân loại phát hiện theo mức độ
+### 4.3. Classifying Severity
 
-- **Critical:** đường truy cập có thể dẫn tới chiếm quyền hệ thống hoặc rò rỉ dữ liệu lớn; xử lý theo incident/khẩn cấp.
-- **High:** cấu hình hoặc lỗ hổng có khả năng ảnh hưởng đáng kể tới tính bí mật, toàn vẹn hoặc sẵn sàng.
-- **Medium:** có điều kiện khai thác hạn chế hoặc cần kết hợp với lỗi khác.
-- **Low:** hardening/cải tiến giảm rủi ro, không tạo nguy cơ trực tiếp trong bối cảnh đã đánh giá.
+- **Critical:** exposed paths enabling system compromise or broad data exposure; handle under emergency incident rules.
+- **High:** configurations or vulnerabilities likely causing major confidentiality, integrity, or availability impact.
+- **Medium:** limited exploitability or requiring chaining with another weakness.
+- **Low:** defense-in-depth hardening with no direct exploit risk in current context.
 
-Mức độ phải dựa trên bằng chứng, exposure, exploitability và tác động nghiệp vụ; không chỉ gán theo cảm tính. Ghi rõ phát hiện nào là lỗi cấu hình, lỗi phần mềm hay thiếu bằng chứng.
+Base ratings on evidence, exposure, exploitability, and business impact rather than intuition. Distinguish misconfigurations from software CVEs or missing evidence.
 
-## 5. Đo hiệu năng: xây baseline trước khi tuning
+## 5. Performance Measurement: Baselining Before Tuning
 
-### 5.1. Chọn chỉ số phù hợp
+### 5.1. Selecting Meaningful Metrics
 
-Đừng tối ưu dựa vào một con số CPU hoặc số request/giây. Baseline nên bao gồm:
+Never tune off a single CPU percentage or requests/sec number. A sound baseline tracks:
 
-| Nhóm | Chỉ số cần theo dõi | Câu hỏi cần trả lời |
+| Layer | Metrics to Watch | Key Question |
 | --- | --- | --- |
-| HTTP | Throughput, p50/p95/p99 latency, status 4xx/5xx | Người dùng có nhận phản hồi nhanh và ổn định không? |
-| Connector | Current threads, busy threads, max threads, connections, accept queue | Có bị nghẽn worker hoặc hàng đợi kết nối không? |
-| JVM | Heap used/committed/max, allocation rate, GC pause/frequency, thread count | Có áp lực bộ nhớ, GC hoặc thread bất thường không? |
-| CPU | Process CPU, host/container CPU throttling | Java đang tính toán, spin hoặc bị giới hạn CPU? |
-| I/O | Disk latency, log throughput, file descriptors, network | Có nghẽn log, filesystem hoặc network? |
-| Database | Active/idle pool, waiters, borrow time, query latency | Thread Tomcat có chờ connection/query không? |
-| Session | Active sessions, create/expire rate, session size | Session tăng bất thường hoặc tiêu thụ heap quá nhiều? |
-| Dependency | Cache, broker, downstream latency/error | Độ trễ có đến từ hệ thống ngoài? |
+| HTTP | Throughput, p50/p95/p99 latency, 4xx/5xx statuses | Are users getting fast, consistent responses? |
+| Connector | Current threads, busy threads, max threads, connections, accept queue | Are workers or connection queues congested? |
+| JVM | Heap used/committed/max, allocation rate, GC pauses/frequency, thread count | Is memory pressure, GC, or thread growth abnormal? |
+| CPU | Process CPU, host/container CPU throttling | Is Java computing, spinning, or CPU-throttled? |
+| I/O | Disk latency, log throughput, file descriptors, network | Are logs, disks, or networks bottlenecked? |
+| Database | Pool active/idle, waiters, borrow time, query latency | Are Tomcat threads waiting on connections or queries? |
+| Session | Active sessions, create/expire rates, session size | Are sessions growing abnormally or eating heap? |
+| Dependencies | Cache, broker, downstream latency/errors | Is latency originating in external systems? |
 
-Đo p95/p99 theo endpoint và phân đoạn thời gian; trung bình có thể che các request chậm. Đối chiếu số liệu từ APM với access log, JMX và metric của database/proxy. Dùng cùng time window và timezone để tránh ghép nhầm sự kiện.
+Track p95/p99 per endpoint and time bucket; averages hide slow outliers. Correlate APM data with access logs, JMX, and database/proxy metrics across identical time windows and timezones.
 
-### 5.2. Định nghĩa SLO và workload
+### 5.2. Defining SLOs and Workloads
 
-Trước bài load test, định nghĩa:
+Before running a load test, specify:
 
-- Endpoint và luồng nghiệp vụ nằm trong phạm vi.
-- Tỷ lệ request theo từng endpoint, method và payload size.
-- Số người dùng đồng thời hoặc arrival rate dự kiến.
-- Mục tiêu latency p95/p99, error rate và throughput.
-- Tỷ lệ cache hit/miss, session behavior và trạng thái dependency.
-- Thời gian warm-up, thời gian giữ tải và khoảng nghỉ.
-- Điều kiện dừng khi error rate, latency, CPU, heap hoặc downstream vượt ngưỡng an toàn.
+- In-scope endpoints and business workflows.
+- Traffic mix by endpoint, method, and payload size.
+- Target concurrency or arrival rate.
+- Latency p95/p99, error rate, and throughput goals.
+- Cache hit/miss ratios, session behavior, and dependency states.
+- Warm-up window, steady-state duration, and cooldown interval.
+- Abort criteria if error rates, latency, CPU, heap, or downstreams breach safety limits.
 
-Ví dụ mục tiêu nội bộ: p95 dưới 300 ms, tỷ lệ 5xx dưới 0,1% ở tải 200 request/giây. Đây chỉ là ví dụ; SLO thật phải dựa vào yêu cầu nghiệp vụ, kiến trúc và baseline đo được. Không dùng một ngưỡng chung cho mọi ứng dụng.
+Example internal target: p95 under 300 ms, 5xx under 0.1% at 200 requests/second. These are examples only; real SLOs derive from business needs, architecture, and measured baselines. Never apply one blanket threshold to all apps.
 
-### 5.3. Thiết kế bài kiểm tra tải
+### 5.3. Designing a Load Test Suite
 
-Một chuỗi test hữu ích:
+A practical progression:
 
-1. **Smoke:** tải rất nhỏ, xác minh endpoint và dữ liệu test đúng.
-2. **Baseline:** tải thấp/ổn định để đo độ trễ và tài nguyên bình thường.
-3. **Load:** tăng dần tới mức tải mục tiêu và giữ đủ lâu để quan sát.
-4. **Stress:** tăng vượt tải mục tiêu có kiểm soát để xác định giới hạn; chỉ chạy trong môi trường cho phép.
-5. **Spike:** tăng tải nhanh để quan sát queue, thread và autoscaling nếu có.
-6. **Soak:** giữ tải dài để phát hiện leak, session tăng, connection không được trả và log/disk tăng.
-7. **Recovery:** giảm tải, xác minh hệ thống trở về baseline.
+1. **Smoke:** minimal load confirming endpoints and test fixtures work.
+2. **Baseline:** low steady load capturing normal latency and resource usage.
+3. **Load:** ramp to target load and sustain long enough to stabilize.
+4. **Stress:** push cautiously past target load to locate limits in authorized environments only.
+5. **Spike:** sharp load burst observing queues, threads, and autoscaling if present.
+6. **Soak:** sustained load uncovering leaks, pool exhaustion, unreturned connections, and disk/log growth.
+7. **Recovery:** drop load and verify the system returns cleanly to baseline.
 
-Không chạy stress test từ một máy phát tải có thể trở thành bottleneck. Tách máy load generator, đồng bộ clock, ghi cấu hình test và seed dữ liệu. Tránh gửi cùng một tài khoản/session từ nhiều virtual user nếu mục tiêu là mô phỏng nhiều người dùng độc lập.
+Never generate stress tests from an under-resourced generator that becomes the bottleneck itself. Isolate the load generator, sync clocks, log test parameters, and seed test data. Avoid replaying one single account/session across all virtual users when simulating independent users.
 
-### 5.4. Kiểm tra trước và sau mỗi thay đổi
+### 5.4. Before-and-After Comparison per Change
 
-Mỗi lần tuning phải thay đổi một nhóm tham số có lý do, lưu cấu hình cũ, ghi giả thuyết và chạy lại cùng workload. So sánh throughput, p95/p99, error rate, timeout, CPU/heap/GC/thread/connection pool, tài nguyên host/container, downstream và độ ổn định trong soak test. Nếu một chỉ số cải thiện nhưng lỗi hoặc latency tail xấu đi, không xem đó là thành công. Giữ lại kết quả trước/sau và rollback khi tiêu chí nghiệm thu không đạt.
+Every tuning round must change one motivated parameter group, back up prior settings, state a hypothesis, and replay the exact same workload. Compare throughput, p95/p99, error rates, timeouts, CPU/heap/GC/thread/connection pools, host/container resources, dependencies, and soak stability. Improving one number while degrading errors or tail latency is not a win. Preserve before/after data and roll back whenever acceptance criteria fail.
 
-## 6. Tuning connector, thread pool và connection pool
+## 6. Tuning Connectors, Thread Pools, and Connection Pools
 
-### 6.1. Connector không phải nút vặn hiệu năng duy nhất
+### 6.1. Connectors Are Not the Only Performance Knob
 
-Tomcat NIO connector xử lý I/O không đồng nghĩa mỗi request không dùng worker thread. Khi ứng dụng xử lý request, thread có thể chờ database, cache, lock hoặc dịch vụ ngoài. Nếu tăng maxThreads trong khi database pool chỉ có ít connection, số thread chờ có thể tăng và làm latency xấu hơn.
+Tomcat's NIO connector handles socket I/O asynchronously, yet each synchronous request still occupies a worker thread while running application code. Threads often wait on databases, caches, locks, or external services. Raising `maxThreads` when the database pool holds few connections simply queues more waiting threads and worsens latency.
 
-| Thuộc tính | Vai trò | Cách ra quyết định |
+| Attribute | Role | Decision Basis |
 | --- | --- | --- |
-| maxThreads | Giới hạn worker thread của connector/executor | Dựa vào concurrency, CPU, thời gian chờ I/O và pool phía sau. |
-| minSpareThreads | Số thread nhàn rỗi tối thiểu | Cân bằng warm capacity và tài nguyên. |
-| maxConnections | Số kết nối đồng thời connector có thể quản lý | Xem tải kết nối, memory và khả năng của proxy/client. |
-| acceptCount | Hàng đợi kết nối khi đạt giới hạn xử lý | Chọn theo backlog, timeout và khả năng từ chối sớm. |
-| connectionTimeout | Thời gian chờ một số giai đoạn đọc request | Cân bằng client chậm và tài nguyên bị giữ. |
-| maxParameterCount | Giới hạn số request parameters được parse | Chọn theo ứng dụng và chính sách chống lạm dụng. |
+| `maxThreads` | Worker thread cap for Connector/Executor | Concurrency, CPU cores, I/O wait time, and downstream pool sizes |
+| `minSpareThreads` | Minimum idle threads kept warm | Balance warm capacity against memory |
+| `maxConnections` | Concurrent connections Connector manages | Connection load, memory, and proxy/client behavior |
+| `acceptCount` | Connection backlog when processing hits limits | Backlog tolerance, timeouts, and fast-fail preference |
+| `connectionTimeout` | Wait timeout during request read stages | Balance slow clients against held resources |
+| `maxParameterCount` | Cap on parsed request parameters | App requirements and abuse mitigation |
 
-Không sao chép giá trị tuning từ blog hoặc server khác. Kiểm tra mặc định của đúng Tomcat version, connector và executor đang dùng. Các thuộc tính có thể thay đổi theo phiên bản và loại connector; xác minh trong tài liệu cấu hình chính thức.
+Never copy tuning numbers blindly from blogs or unrelated servers. Check defaults for your exact Tomcat version, connector, and executor. Attribute behavior changes across versions and connector types; verify in official configuration reference docs.
 
-Ví dụ cấu hình chỉ để minh họa cách đặt giới hạn:
+Illustrative configuration showing how limits are declared:
 
 ~~~xml
 <Connector
@@ -316,217 +316,217 @@ Ví dụ cấu hình chỉ để minh họa cách đặt giới hạn:
     maxParameterCount="1000" />
 ~~~
 
-Các con số trên **không phải baseline khuyến nghị**. Trước khi dùng, xác định giới hạn file descriptor, memory, proxy, database pool và workload. Với executor dùng chung, cần xem cấu hình executor thực sự vì giới hạn thread có thể không nằm trên từng connector.
+These numbers are **not recommended baseline settings**. Before applying values, verify file descriptor limits, RAM, proxy settings, DB pool sizes, and workload shape. When referencing a shared Executor, inspect the Executor config because thread caps live there rather than on individual connectors.
 
-### 6.2. Đồng bộ giới hạn giữa các tầng
+### 6.2. Aligning Limits Across Tiers
 
-Giả sử một request cần một connection database trong phần lớn thời gian xử lý. Nếu connector cho phép 200 worker bận nhưng pool chỉ có 20 connection, tối đa khoảng 20 request có thể sử dụng database cùng lúc; các request còn lại có thể chờ pool. Tăng connector thread lên 500 không tự tăng throughput database, mà có thể làm queue và memory tăng.
+Suppose each request needs one database connection for most of its execution. If the connector allows 200 busy workers while the DB pool caps at 20 connections, only around 20 requests use the database concurrently while the rest wait on the pool. Raising connector threads to 500 cannot raise DB throughput; it adds queuing and memory overhead.
 
-Thiết kế phải xét tổng thể:
+Design across the full stack:
 
-- Reverse proxy connection/request limit và timeout.
-- Tomcat connector/executor threads và connection.
-- Database pool max size, wait timeout và database capacity.
-- Downstream rate limit và timeout.
-- CPU quota, memory limit và số replica.
+- Reverse proxy connection/request limits and timeouts.
+- Tomcat connector/executor threads and connections.
+- Database pool max size, borrow timeout, and database server capacity.
+- Downstream rate limits and timeouts.
+- CPU quotas, memory limits, and replica counts.
 
-Tránh cấu hình mọi tầng có timeout giống hệt nhau. Timeout nên tạo được thứ tự hợp lý: client/proxy có thể kết thúc request khi backend đã quá hạn xử lý; ứng dụng phải có timeout cho dependency để không giữ worker vô thời hạn. Ghi rõ timeout end-to-end của từng luồng.
+Avoid identical timeouts at every tier. Layer timeouts cleanly so outer proxies/clients stop waiting once backends exceed budgets, and apps time out downstream calls before holding workers indefinitely. Document end-to-end timeout budgets per flow.
 
-### 6.3. JVM heap, garbage collection và native memory
+### 6.3. JVM Heap, Garbage Collection, and Native Memory
 
-Đặt Xms/Xmx theo giới hạn container/host và số liệu heap thực tế. Không đặt Xmx bằng toàn bộ memory limit: JVM còn cần metaspace, code cache, thread stacks, direct buffers, TLS/native library và memory cho hệ điều hành.
+Size `Xms`/`Xmx` relative to container/host limits and measured live heap. Never set `Xmx` to 100% of container memory: the JVM still needs Metaspace, code cache, thread stacks, direct buffers, TLS/native libraries, and OS overhead.
 
-Java 17/21 thường dùng G1 làm collector mặc định trên cấu hình server phổ biến, nhưng hãy xác minh runtime và mục tiêu latency. Không đổi collector hoặc ép nhiều GC flags trước khi có bằng chứng. Theo dõi:
+Java 17/21 typically default to G1 on server configurations, though you should confirm your runtime and latency targets. Avoid switching collectors or stacking GC flags without telemetry evidence. Watch:
 
-- Heap sau GC và xu hướng occupancy.
-- Allocation rate, GC frequency và pause duration.
-- Metaspace/class count, classloader leak sau redeploy.
-- Thread count và stack memory.
-- Direct buffer/native memory nếu connector hoặc thư viện dùng nhiều.
-- Container memory/CPU throttling và OOM kill.
+- Live heap occupancy after GC and growth trends.
+- Allocation rate, GC frequency, and pause durations.
+- Metaspace/class counts and post-redeploy classloader leaks.
+- Thread counts and stack memory footprint.
+- Direct buffers/native memory when connectors or libraries use off-heap memory heavily.
+- Container CPU/memory throttling and OOM kills.
 
-Nếu heap tăng sau mỗi lần redeploy, kiểm tra thread, static reference, JDBC driver, ThreadLocal, timer, executor và classloader leak. Restart có thể tạm xóa triệu chứng nhưng không chứng minh nguyên nhân đã được xử lý.
+If heap climbs after every redeploy, audit lingering threads, static references, JDBC drivers, `ThreadLocal`s, timers, executors, and classloader leaks. Restarts temporarily mask symptoms without fixing retention paths.
 
-## 7. Quan sát Tomcat bằng JMX, log và thread dump
+## 7. Observing Tomcat via JMX, Logs, and Thread Dumps
 
-### 7.1. JMX cần được bảo vệ
+### 7.1. JMX Must Be Protected
 
-JMX có thể cung cấp dữ liệu connector, request processor, thread pool, session manager và JVM. Chỉ bật remote JMX trong mạng quản trị, có xác thực, TLS và firewall; không mở cổng JMX trực tiếp ra Internet. Dùng quyền đọc tối thiểu cho dashboard/monitoring và tách credential khỏi file cấu hình công khai.
+JMX exposes connector, request processor, thread pool, session manager, and JVM metrics. Enable remote JMX solely on protected management networks with authentication, TLS, and firewall rules; never expose JMX directly to the Internet. Grant read-only roles to monitoring collectors and separate credentials from public configs.
 
-Một số MBean có tên gần dạng:
+Representative MBean names:
 
-- Catalina:type=ThreadPool,name="http-nio-8080"
-- Catalina:type=GlobalRequestProcessor,name="http-nio-8080"
-- Catalina:type=Manager,context=/app,host=localhost
+- `Catalina:type=ThreadPool,name="http-nio-8080"`
+- `Catalina:type=GlobalRequestProcessor,name="http-nio-8080"`
+- `Catalina:type=Manager,context=/app,host=localhost`
 
-Tên ObjectName và thuộc tính cụ thể thay đổi theo connector, context, Tomcat version và cấu hình. Xác minh trong JConsole/JMX client đã bảo vệ. Các giá trị thường hữu ích gồm currentThreadsBusy, currentThreadCount, maxThreads, connectionCount, requestCount, errorCount, processingTime, bytesReceived, bytesSent và activeSessions nếu MBean cung cấp.
+Exact ObjectNames and attributes vary by connector, context, Tomcat version, and config. Verify in a secured JConsole/JMX client. Useful fields typically include `currentThreadsBusy`, `currentThreadCount`, `maxThreads`, `connectionCount`, `requestCount`, `errorCount`, `processingTime`, `bytesReceived`, `bytesSent`, and `activeSessions` where provided.
 
-### 7.2. Đọc access log và application log cùng thời điểm
+### 7.2. Reading Access Logs and Application Logs Together
 
-Access log cho biết request đã tới connector và status/duration; application log giải thích logic và dependency. Kết hợp correlation ID để nối hai nguồn. Kiểm tra:
+Access logs tell you requests reached the connector along with status and duration; application logs explain business logic and dependencies. Join them via correlation IDs and examine:
 
-- 5xx tăng ở endpoint nào?
-- Thời gian xử lý tăng trước hay sau khi database latency tăng?
-- Request có bị proxy retry, redirect hoặc timeout không?
-- Một node có lỗi riêng so với các node còn lại không?
-- Có exception hoặc thread pool warning trùng thời điểm không?
+- Which endpoints show rising 5xx rates?
+- Did response time rise before or after database latency increased?
+- Did proxies retry, redirect, or time out requests?
+- Is one node failing independently of sibling nodes?
+- Do exceptions or thread-pool warnings match the exact timestamp?
 
-Không dùng một dòng access log đơn lẻ để kết luận request đã xử lý thành công về nghiệp vụ; status 200 có thể là trang fallback hoặc nội dung lỗi được trả sai mã.
+Never rely on a single access log line to prove business success; status 200 may represent a fallback page or an error payload returned with the wrong status code.
 
-### 7.3. Thu thread dump khi có dấu hiệu nghẽn
+### 7.3. Capturing Thread Dumps Under Congestion
 
-Nếu request bị treo và thread pool bận cao, lấy thread dump để xem worker đang chạy hoặc chờ ở đâu. Ví dụ với JDK tools:
+When requests stall and busy thread counts climb, capture thread dumps to see where workers execute or wait. Example JDK command:
 
 ~~~bash
 jcmd <PID_TOMCAT> Thread.print
 ~~~
 
-Có thể thu nhiều dump cách nhau vài giây để so sánh thread có tiến triển hay đứng ở cùng stack. Bảo vệ dump vì nó có thể chứa URL, tên class, dữ liệu hoặc chi tiết nội bộ. Không đưa nguyên văn dump lên hệ thống công khai.
+Capture multiple dumps a few seconds apart to tell advancing threads from stalled ones. Safeguard dumps because they may reveal URLs, class names, internal data, or implementation details; never post raw dumps publicly.
 
-Nếu CPU cao, kết hợp process CPU, thread dump và profiling/JFR để xác định thread tiêu thụ CPU. Thread dump chỉ là snapshot, không tự chỉ ra chính xác nguyên nhân CPU.
+For high CPU, combine process CPU, thread dumps, and profiling/JFR to isolate CPU-burning threads. Thread dumps are instantaneous snapshots and do not pinpoint CPU usage alone.
 
-### 7.4. Dùng Java Flight Recorder có kiểm soát
+### 7.4. Controlled Use of Java Flight Recorder
 
-JFR có thể giúp quan sát allocation, lock contention, GC, thread scheduling và I/O. Với runtime hỗ trợ, ví dụ bắt đầu recording trong thời gian ngắn:
+JFR captures allocations, lock contention, GC, thread scheduling, and I/O depending on runtime support. Example short diagnostic recording:
 
 ~~~bash
 jcmd <PID_TOMCAT> JFR.start name=tomcat-diagnostic settings=profile duration=5m filename=/secure-diagnostics/tomcat.jfr
 ~~~
 
-Kiểm tra cú pháp và quyền của JDK/runtime cụ thể trước khi chạy. JFR có thể chứa thông tin nhạy cảm về ứng dụng; lưu file ở nơi giới hạn truy cập và xóa theo retention. Không bật recording profile nặng kéo dài trên production nếu chưa đánh giá overhead.
+Verify exact syntax and permissions on your JDK/runtime before running. JFR files can capture sensitive app metadata; save them in access-restricted paths and purge per retention rules. Avoid running heavy profiling profiles continuously in production without measuring overhead.
 
-## 8. Runbook là gì và cần có cấu trúc nào?
+## 8. What Is a Runbook and How Should It Be Structured?
 
-Runbook là hướng dẫn thao tác có thể thực hiện trong một tình huống cụ thể. Nó cần trả lời nhanh: **khi nào dùng, mức độ ảnh hưởng, ai chịu trách nhiệm, kiểm tra gì, hành động nào được phép, khi nào cần escalation và bằng chứng nào để đóng sự cố**.
+A runbook is an actionable guide for a specific operational scenario. It should immediately answer: **when to invoke it, impact severity, who owns it, what to inspect, which actions are authorized, when to escalate, and what evidence closes the incident**.
 
-Một runbook tốt có:
+A solid runbook includes:
 
-1. **Tên và phạm vi:** service, môi trường, node/cluster, phiên bản Tomcat.
-2. **Triệu chứng kích hoạt:** alert, status code, latency, log pattern.
-3. **Mức độ/ảnh hưởng:** tiêu chí phân loại incident và tác động người dùng.
-4. **Điều kiện truy cập:** tài khoản, quyền, dashboard, log, command.
-5. **Triage an toàn:** bước đọc trạng thái không làm thay đổi hệ thống.
-6. **Chẩn đoán:** giả thuyết và phép kiểm tra để phân biệt nguyên nhân.
-7. **Mitigation:** hành động giảm tác động, người phê duyệt và rủi ro.
-8. **Recovery:** bước khôi phục, xác minh chức năng và mở traffic.
-9. **Rollback/escalation:** điều kiện dừng, đội cần gọi và thông tin bàn giao.
-10. **Evidence/closure:** timestamp, request ID, metric, log, kết quả và follow-up.
+1. **Title and scope:** service, environment, node/cluster, Tomcat version.
+2. **Triggering symptoms:** alerts, status codes, latency thresholds, log patterns.
+3. **Severity/impact:** incident classification criteria and user impact.
+4. **Access prerequisites:** required accounts, roles, dashboards, log locations, commands.
+5. **Safe triage:** read-only checks that do not mutate system state.
+6. **Diagnosis:** hypotheses and tests differentiating root causes.
+7. **Mitigation:** impact-reducing actions, approvers, and risks.
+8. **Recovery:** restoration steps, functional checks, and traffic re-enablement.
+9. **Rollback/escalation:** abort criteria, escalation teams, and handoff details.
+10. **Evidence/closure:** timestamps, request IDs, metrics, logs, outcomes, and follow-up items.
 
-Runbook phải được version control, review sau thay đổi kiến trúc và diễn tập định kỳ. Mỗi command cần có mục đích, quyền yêu cầu, output mong đợi và tác động. Tránh lệnh xóa log, xóa session, kill process hoặc thay config mà không có bước phê duyệt/rollback.
+Keep runbooks under version control, review them after architectural changes, and rehearse them regularly. Every command should state its purpose, required permissions, expected output, and side effects. Avoid commands that wipe logs, clear sessions, kill processes, or alter config without approval and rollback steps.
 
-## 9. Runbook mẫu: ứng dụng trả HTTP 5xx hoặc latency tăng
+## 9. Sample Runbook: Application Returning HTTP 5xx or High Latency
 
-### 9.1. Kích hoạt và đánh giá ảnh hưởng
+### 9.1. Trigger and Impact Assessment
 
-Kích hoạt khi một trong các điều kiện xảy ra:
+Trigger when any of the following occurs:
 
-- Tỷ lệ HTTP 5xx vượt SLO trong một khoảng thời gian đã định.
-- p95/p99 latency vượt ngưỡng liên tục.
-- Load balancer đánh dấu node unhealthy hoặc không còn đủ replica.
-- Alert cho thấy connector thread pool, database pool hoặc dependency bị nghẽn.
-- Người dùng báo lỗi có thể tái hiện và có request ID.
+- HTTP 5xx rate breaches SLO over a defined window.
+- Sustained p95/p99 latency breaches threshold.
+- Load balancer marks nodes unhealthy or available replicas drop below minimum.
+- Alerts fire for connector thread pool, database pool, or dependency congestion.
+- Users report reproducible errors accompanied by request IDs.
 
-Ghi incident ID, thời điểm UTC, endpoint, node, phiên bản release, tỷ lệ người dùng bị ảnh hưởng và lần thay đổi gần nhất. Phân loại severity theo chính sách tổ chức. Nếu nghi có compromise hoặc rò rỉ dữ liệu, kích hoạt quy trình security incident song song.
+Record incident ID, UTC timestamp, affected endpoints, nodes, release version, impacted user share, and recent changes. Classify severity per policy. If compromise or data leak is suspected, launch security incident procedures in parallel.
 
-### 9.2. Triage không làm thay đổi hệ thống
+### 9.2. Non-Mutating Triage
 
-Thực hiện theo thứ tự:
+Execute in order:
 
 ~~~bash
-# 1. Xem trạng thái service.
+# 1. Check service status.
 systemctl status tomcat --no-pager
 
-# 2. Xác định PID/command line.
+# 2. Identify PID and command line.
 systemctl show tomcat -p MainPID -p ExecStart
 ps -eo pid,etime,args | grep '[o]rg.apache.catalina.startup.Bootstrap'
 
-# 3. Xác định listener.
+# 3. Inspect listening sockets.
 ss -ltnp
 
-# 4. Kiểm tra endpoint nội bộ, dùng URL an toàn của ứng dụng.
+# 4. Probe internal endpoint using a safe application URL.
 curl -sS --connect-timeout 3 --max-time 10 \
   -o /dev/null -w 'HTTP=%{http_code} time=%{time_total}\n' \
   http://127.0.0.1:8080/app/health
 ~~~
 
-Tên service, port và endpoint chỉ là ví dụ. Đối chiếu từng node và so sánh direct request với public route. Đọc Catalina log, application log, access log và proxy log cùng time window. Không restart ngay nếu chưa lưu được bằng chứng ban đầu, trừ khi quy trình incident yêu cầu khôi phục khẩn cấp.
+Service names, ports, and endpoints are illustrative. Check every node and compare direct probes with public routes. Read Catalina, application, access, and proxy logs for the exact same time window. Avoid restarting immediately before capturing initial evidence unless emergency recovery policy dictates otherwise.
 
-### 9.3. Phân nhánh chẩn đoán
+### 9.3. Diagnostic Branching
 
-| Dấu hiệu | Hướng kiểm tra |
+| Signal | Where to Investigate |
 | --- | --- |
-| Service stopped/restarting | Exit code, startup log, OOM, config parse, port conflict |
-| Connector không LISTEN | Bind address, port, firewall, connector config, process |
-| 404 chỉ ở một context | Context deploy/start, context path, servlet mapping, Host |
-| 502/503 từ proxy | Upstream address/health, timeout, route, node draining |
-| 500 trong ứng dụng | Exception, datasource, JNDI, dependency, request ID |
-| Busy threads cao | Thread dump, downstream wait, lock contention, long request |
-| Database pool hết connection | Active/idle/waiters, leak, query latency, transaction |
-| Heap/GC bất thường | Heap after GC, allocation, JFR, session/classloader retention |
-| CPU cao | Per-process/thread CPU, hot loop, serialization, compression, GC |
-| Disk/log tăng nhanh | Log rotation, error loop, dump, temporary/upload files |
+| Service stopped/restarting | Exit code, startup logs, OOM kills, XML parse errors, port conflicts |
+| Connector not listening | Bind address, port, firewall, connector config, process status |
+| 404 on a single context | Context deployment/start state, context path, servlet mapping, Host |
+| 502/503 from proxy | Upstream address/health, timeouts, routing, node draining |
+| 500 inside application | Exceptions, datasource, JNDI, dependencies, request IDs |
+| High busy threads | Thread dumps, downstream waits, lock contention, long requests |
+| Exhausted database pool | Active/idle/waiters, leaks, query latency, transactions |
+| Abnormal heap/GC | Heap after GC, allocations, JFR, session/classloader retention |
+| High CPU | Per-process/thread CPU, hot loops, serialization, compression, GC |
+| Rapid disk/log growth | Log rotation, error loops, dumps, temp/upload files |
 
-Chỉ chuyển sang nhánh phù hợp khi có số liệu. Ví dụ currentThreadsBusy cao không đủ kết luận connector có lỗi; worker có thể đang chờ database hoặc dịch vụ ngoài.
+Branch only based on telemetry. For instance, high `currentThreadsBusy` alone does not prove a connector defect; workers may simply be stalled waiting on a database or external service.
 
-### 9.4. Mitigation và recovery
+### 9.4. Mitigation and Recovery
 
-Tùy nguyên nhân đã xác minh, hành động có thể gồm:
+Depending on verified evidence, actions may include:
 
-- Drain một node lỗi khỏi load balancer và giữ các node khỏe phục vụ.
-- Giới hạn tải hoặc tắt tạm một chức năng gây quá tải theo feature flag.
-- Khôi phục dependency/database theo runbook của thành phần đó.
-- Rollback artifact ứng dụng nếu lỗi xuất hiện sau release và bản trước tương thích runtime hiện tại.
-- Restart có kiểm soát khi đã xác định restart là biện pháp khôi phục phù hợp, đồng thời lưu log/dump trước đó.
-- Tăng capacity chỉ khi đã xác định bottleneck và xác nhận giới hạn downstream; tránh tăng thread/heap tùy tiện.
+- Drain a degraded node from the load balancer while healthy nodes carry traffic.
+- Shed load or temporarily disable an expensive non-critical feature via feature flag.
+- Recover degraded dependencies or databases via their respective runbooks.
+- Roll back the application artifact if regressions followed a release and the older build fits the current runtime.
+- Perform a controlled restart once confirmed appropriate, preserving logs and dumps beforehand.
+- Add capacity only after pinpointing the bottleneck and checking downstream limits; avoid arbitrary thread/heap bumps.
 
-Sau mitigation, xác minh health endpoint, một luồng nghiệp vụ đại diện, authentication/session, error rate, latency và metric dependency. Chỉ đưa node trở lại traffic khi đạt điều kiện health đã định. Theo dõi thêm một khoảng thời gian đủ dài để xác nhận lỗi không quay lại.
+After mitigation, verify health endpoints, a representative business flow, auth/sessions, error rates, latency, and dependency metrics. Reintroduce nodes to traffic only after health criteria pass, and continue observing long enough to confirm stability.
 
-### 9.5. Điều kiện escalation
+### 9.5. Escalation Criteria
 
-Chuyển tới nhóm chuyên trách khi:
+Escalate to specialist teams when:
 
-- Có dấu hiệu truy cập trái phép, credential leak hoặc khai thác lỗ hổng.
-- Nhiều node cùng lỗi và chưa xác định được phạm vi.
-- Cần thay đổi schema/database hoặc thao tác không đảo ngược.
-- JVM crash, native memory corruption hoặc lỗi trong thư viện nền tảng.
-- Không có rollback an toàn hoặc cần chấp nhận downtime.
-- Mitigation làm giảm tải nhưng nguyên nhân chưa rõ.
+- Signs of unauthorized access, credential leaks, or exploitation appear.
+- Multiple nodes fail simultaneously with unclear scope.
+- Database/schema changes or irreversible operations are needed.
+- JVM crashes, native memory corruption, or platform library bugs occur.
+- No safe rollback exists or planned downtime must be declared.
+- Mitigation relieves load while root cause remains unknown.
 
-Bàn giao gồm incident ID, timeline, node/PID, release ID, URL/status, request ID, log đã che dữ liệu nhạy cảm, metric và thao tác đã thực hiện. Không gửi session cookie, token hoặc credential trong kênh escalation.
+Include incident ID, timeline, node/PID, release ID, URL/status, request IDs, redacted logs, metrics, and actions taken in the handoff. Never send session cookies, tokens, or credentials in escalation channels.
 
-## 10. Runbook mẫu: triển khai bản vá Tomcat
+## 10. Sample Runbook: Patching Tomcat
 
-### Trước khi triển khai
+### Pre-Deployment
 
-- Xác định advisory/change ID, phiên bản có fix và lý do vá.
-- Đối chiếu Java/Servlet/framework compatibility.
-- Xác minh signature/checksum, image digest và artifact.
-- Lưu cấu hình hiện tại, artifact trước, manifest và rollback steps.
-- Chạy staging smoke/regression, TLS, JNDI, session và load test phù hợp.
-- Xác định node canary, drain procedure, health criteria và người quyết định dừng rollout.
+- Confirm advisory/change ID, target fixed release, and patch rationale.
+- Verify Java/Servlet/framework compatibility.
+- Verify signatures/checksums, container image digests, and artifacts.
+- Back up current configs, prior artifacts, manifests, and rollback instructions.
+- Run staging smoke/regression, TLS, JNDI, session, and load tests.
+- Identify canary node, drain steps, health gates, and stop-rollout authority.
 
-### Trong triển khai
+### During Deployment
 
-1. Drain node khỏi traffic và chờ request đang chạy hoàn tất theo policy.
-2. Cập nhật binary/image theo release đã xác minh.
-3. Khởi động bằng service/orchestrator chuẩn.
-4. Xác minh PID mới, Tomcat/Java startup version và CATALINA_BASE.
-5. Kiểm tra context deploy, log, TLS và health/readiness.
-6. Chạy smoke test trực tiếp vào node.
-7. Mở lại traffic canary và theo dõi error/latency/GC/threads.
-8. Tiếp tục node kế tiếp khi tiêu chí đạt; dừng rollout khi có regression.
+1. Drain the node and let in-flight requests complete per policy.
+2. Update binaries/images using the verified release.
+3. Start Tomcat via standard service/orchestrator tooling.
+4. Confirm new PID, Tomcat/Java startup versions, and `CATALINA_BASE`.
+5. Check context deployments, logs, TLS, and health/readiness.
+6. Run direct smoke tests against the node.
+7. Admit canary traffic and watch errors/latency/GC/threads.
+8. Advance to the next node once gates pass; halt rollout on regression.
 
-### Sau triển khai
+### Post-Deployment
 
-- Xác minh tất cả node/replica đã ở phiên bản mục tiêu.
-- Kiểm tra node cũ không còn nhận traffic hoặc tồn tại ngoài inventory.
-- Lưu checksum/image digest, PID/start time, runtime version, log startup và test report.
-- Cập nhật SBOM/CVE status, inventory, change record và lịch vá tiếp theo.
-- Đóng change sau thời gian theo dõi đã quy định; ghi rõ ngoại lệ còn mở.
+- Confirm every node/replica runs the target version.
+- Verify no old nodes remain receiving traffic or sitting outside inventory.
+- Archive checksums/digests, PIDs/start times, runtime versions, startup logs, and test results.
+- Update SBOM/CVE tracking, inventory, change records, and next patch schedule.
+- Close the change after the observation window, documenting any open exceptions.
 
-## 11. Mẫu runbook có thể tái sử dụng
+## 11. Reusable Runbook Template
 
-Có thể dùng mẫu sau cho từng service. Thay giá trị mẫu bằng thông tin thực của môi trường; không lưu secret trong runbook.
+Adapt this template per service. Replace placeholders with concrete environment details; never embed secrets in runbooks.
 
 ~~~text
 RUNBOOK_ID: RB-TOMCAT-APP-001
@@ -590,83 +590,82 @@ EVIDENCE:
 - <closure-and-follow-up-owner>
 ~~~
 
-Runbook cần ghi command cụ thể đã được thử ở môi trường tương ứng, không để nguyên placeholder khi công bố cho đội trực. Nếu lệnh cần quyền root/admin, ghi rõ vai trò và quy trình phê duyệt; không chia sẻ credential.
+Runbooks must include tested, environment-specific commands rather than leaving placeholders behind when published to on-call teams. When commands need elevated privileges, document required roles and approvals without sharing credentials.
 
-## 12. Thực hành tổng hợp trong staging
+## 12. Comprehensive Staging Practice
 
-Bài lab gồm ba phần, dùng cùng một ứng dụng mẫu để kết nối security, performance và incident response.
+This lab connects security, performance, and incident response around one sample application.
 
-### Phần A — Security review
+### Part A — Security Review
 
-1. Ghi Tomcat/Java version từ PID và startup log.
-2. Liệt kê connector, interface, port, AJP, shutdown port, Manager và JMX.
-3. Kiểm tra service account, quyền conf, webapps, logs, work, temp.
-4. Kiểm tra TLS certificate, protocol, forwarded headers và cookie flags.
-5. Kiểm tra ứng dụng mẫu, endpoint quản trị, JNDI và log redaction.
-6. Tạo ít nhất ba finding có severity, evidence, owner, due date và retest criteria.
+1. Record Tomcat/Java versions from the live PID and startup logs.
+2. Inventory connectors, interfaces, ports, AJP, shutdown port, Manager, and JMX.
+3. Audit the service account and permissions on `conf`, `webapps`, `logs`, `work`, and `temp`.
+4. Audit TLS certificates, protocols, forwarded headers, and cookie flags.
+5. Audit sample apps, admin endpoints, JNDI bindings, and log redaction.
+6. Document at least three findings with severity, evidence, owner, due date, and retest criteria.
 
-### Phần B — Performance baseline
+### Part B — Performance Baseline
 
-1. Chọn ba endpoint: health, đọc dữ liệu và một thao tác ghi an toàn.
-2. Xác định workload, concurrency/arrival rate và SLO.
-3. Chạy smoke, baseline, load và soak trong môi trường cho phép.
-4. Thu throughput, p95/p99, error rate, busy threads, heap/GC, pool và downstream latency.
-5. Xác định bottleneck bằng ít nhất hai nguồn số liệu.
-6. Thay một tham số có giả thuyết, chạy lại cùng workload và so sánh trước/sau.
-7. Rollback tuning nếu không đạt tiêu chí hoặc làm xấu một chỉ số quan trọng.
+1. Pick three endpoints: health, a read query, and a safe write operation.
+2. Define workload mix, concurrency/arrival rate, and SLOs.
+3. Execute smoke, baseline, load, and soak runs in an authorized environment.
+4. Collect throughput, p95/p99, error rates, busy threads, heap/GC, pools, and downstream latency.
+5. Identify a bottleneck using at least two telemetry sources.
+6. Tune one parameter based on a hypothesis, replay the exact workload, and compare before/after.
+7. Roll back tuning if acceptance criteria fail or any critical metric worsens.
 
-### Phần C — Viết và diễn tập runbook
+### Part C — Authoring and Rehearsing a Runbook
 
-1. Chọn tình huống 5xx hoặc thread pool bận cao.
-2. Viết trigger, impact, triage, diagnosis, mitigation, recovery và escalation.
-3. Thử runbook trên staging cùng người trực khác.
-4. Đo thời gian từ alert đến xác định nguyên nhân và khôi phục.
-5. Ghi bước thiếu, lệnh không đúng môi trường, quyền chưa có và thông tin khó tìm.
-6. Cập nhật runbook, version và ngày diễn tập tiếp theo.
+1. Choose a 5xx spike or high busy-thread scenario.
+2. Draft trigger, impact, triage, diagnosis, mitigation, recovery, and escalation sections.
+3. Walk through the runbook in staging with another on-call teammate.
+4. Measure time from alert to root-cause identification and recovery.
+5. Record missing steps, environment mismatches, permission gaps, and hard-to-find details.
+6. Update the runbook, increment its version, and schedule the next drill.
 
-## 13. Tiêu chí nghiệm thu
+## 13. Acceptance Criteria
 
-| Mã | Hạng mục | Điều kiện đạt |
+| Code | Area | Pass Criterion |
 | --- | --- | --- |
-| S01 | Phiên bản và patch | Xác minh đúng Tomcat/Java đang chạy trên từng node; không còn instance ngoài inventory |
-| S02 | Quyền và bề mặt tấn công | Service account tối thiểu; connector/port/Manager/JMX giới hạn đúng |
-| S03 | TLS/session | Certificate, proxy trust, cookie flags và session behavior đạt policy |
-| S04 | Logging | Có rotation/retention, timestamp/correlation ID; không lộ secret |
-| P01 | Baseline | Có workload, SLO, throughput, p95/p99, error rate và tài nguyên |
-| P02 | Bottleneck | Có bằng chứng từ metric/log/thread dump hoặc profiler |
-| P03 | Tuning | Có giả thuyết, thay đổi có kiểm soát và so sánh trước/sau |
-| R01 | Runbook | Có trigger, triage, diagnosis, mitigation, recovery, rollback, escalation |
-| R02 | Diễn tập | Người khác thực hiện được; kết quả và điểm cần sửa được ghi nhận |
-| R03 | Audit | Có owner, timestamp, change/incident ID và evidence truy xuất được |
+| S01 | Versions & patches | Verified live Tomcat/Java versions on every node; zero untracked instances |
+| S02 | Permissions & surface | Least-privilege service account; connectors/ports/Manager/JMX tightly restricted |
+| S03 | TLS & sessions | Certificates, proxy trust, cookie flags, and session behavior satisfy policy |
+| S04 | Logging | Rotation/retention, timestamps/correlation IDs enabled; zero leaked secrets |
+| P01 | Baseline | Documented workload, SLOs, throughput, p95/p99, error rates, and resource use |
+| P02 | Bottleneck | Supported by evidence from metrics/logs/thread dumps or profiler |
+| P03 | Tuning | Hypothesis-driven, controlled change with before/after comparison |
+| R01 | Runbook | Complete trigger, triage, diagnosis, mitigation, recovery, rollback, escalation |
+| R02 | Rehearsal | Independently executable by another operator; outcomes and gaps logged |
+| R03 | Audit | Owner, timestamps, change/incident IDs, and traceable evidence recorded |
 
-Bài thực hành chỉ đạt khi cả ba phần được hoàn thành. Một checklist được đánh dấu mà không có bằng chứng hoặc một runbook chưa từng được diễn tập chưa đủ để kết luận hệ thống sẵn sàng vận hành.
+The lab passes only when all three parts are complete. A checked checklist without supporting evidence or an unrehearsed runbook does not establish operational readiness.
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài tập 1 — Tìm điểm yếu trong cấu hình
+### Exercise 1 — Finding Configuration Weaknesses
 
-Một Tomcat production có Manager truy cập được từ mạng người dùng, JMX mở trên interface public, webapps cho tài khoản triển khai chung ghi, access log lưu query string và certificate còn 10 ngày sẽ hết hạn. Hãy lập finding theo mức ưu tiên, đề xuất cách giới hạn truy cập và cách kiểm tra sau sửa. Giải thích vì sao chỉ đổi password Manager chưa giải quyết toàn bộ bề mặt tấn công.
+A production Tomcat deployment exposes Manager to user networks, opens JMX on a public interface, allows a shared deploy account write access to `webapps`, logs full query strings in access logs, and holds a certificate expiring in 10 days. Prioritize these findings, propose access restrictions and fixes, and define post-fix verification steps. Explain why simply changing the Manager password does not eliminate the full attack surface.
 
-### Bài tập 2 — Phân tích nghẽn hiệu năng
+### Exercise 2 — Diagnosing a Performance Bottleneck
 
-Dưới tải mục tiêu, p95 tăng từ 180 ms lên 1,8 giây; currentThreadsBusy gần maxThreads, database pool waiters tăng và CPU Tomcat chỉ ở mức trung bình. Hãy nêu giả thuyết, số liệu cần lấy, cách dùng thread dump để xác định worker đang chờ gì và cách phối hợp với nhóm database. Giải thích vì sao tăng maxThreads có thể làm tình trạng tệ hơn.
+Under target load, p95 climbs from 180 ms to 1.8 seconds; `currentThreadsBusy` approaches `maxThreads`, database pool waiters rise, and Tomcat CPU sits at moderate levels. State your hypothesis, list metrics to capture, explain how thread dumps verify what workers are waiting on, and outline coordination with the database team. Explain why raising `maxThreads` can make things worse.
 
-### Bài tập 3 — Diễn tập runbook
+### Exercise 3 — Runbook Drill
 
-Một node trả 503 sau deploy, hai node khác vẫn khỏe. Hãy thực hiện runbook trên staging: drain node, thu PID/version/log, kiểm tra context/dependency, quyết định rollback hay sửa, smoke test trực tiếp và mở lại traffic. Ghi timeline, người thực hiện, request ID và điều kiện đóng incident.
+One node returns 503 after a deployment while two sibling nodes stay healthy. Execute the staging runbook: drain the node, capture PID/version/logs, inspect contexts and dependencies, decide between rollback or fix, run direct smoke tests, and restore traffic. Record the timeline, operator, request IDs, and incident closure criteria.
 
-**Tiêu chí hoàn thành:** người học tạo được báo cáo security review có bằng chứng, baseline hiệu năng có thể lặp lại, xác định được ít nhất một bottleneck bằng số liệu và viết được runbook mà một người trực khác có thể dùng để chẩn đoán, khôi phục và bàn giao sự cố an toàn.
+**Completion criteria:** learners produce an evidence-backed security review report, a repeatable performance baseline, identify at least one bottleneck from telemetry, and deliver a runbook another on-call engineer can use to diagnose, recover, and hand off an incident safely.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-1. [Apache Tomcat Security](https://tomcat.apache.org/security.html) — advisory và phiên bản chứa bản sửa.
-2. [Apache Tomcat Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/) — connector, Host, Context và các thành phần cấu hình; chọn đúng nhánh Tomcat đang dùng.
-3. [Apache Tomcat Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html) — hardening, Manager, quyền truy cập và cấu hình an toàn.
-4. [Apache Tomcat Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html) — JMX và giám sát.
-5. [Apache Tomcat Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html) — JULI và cấu hình logging.
-6. [Java Flight Recorder documentation](https://docs.oracle.com/en/java/javase/17/jfapi/) — thu thập dữ liệu chẩn đoán JVM.
-7. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu cần ghi và dữ liệu cần loại bỏ khỏi log.
-8. [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html) — thực hành TLS.
+1. [Apache Tomcat Security](https://tomcat.apache.org/security.html) — security advisories and patched versions.
+2. [Apache Tomcat Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/) — connectors, Host, Context, and configuration components; pick your active Tomcat branch.
+3. [Apache Tomcat Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html) — hardening, Manager, access controls, and secure config.
+4. [Apache Tomcat Monitoring and Management](https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html) — JMX and monitoring.
+5. [Apache Tomcat Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html) — JULI and logging setup.
+6. [Java Flight Recorder documentation](https://docs.oracle.com/en/java/javase/17/jfapi/) — collecting JVM diagnostics.
+7. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — what to log and what to scrub from logs.
+8. [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html) — TLS best practices.
 
-*Các thuộc tính cấu hình và đường dẫn tài liệu phụ thuộc nhánh Tomcat. Khi áp dụng, hãy mở tài liệu đúng phiên bản đang chạy và kiểm tra release notes trước khi thay đổi production.*
-
+*Configuration attributes and documentation URLs depend on your Tomcat branch. Before modifying production, consult documentation for the exact running version and review release notes.*

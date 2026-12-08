@@ -1,284 +1,284 @@
-# Chọn khái niệm phục vụ quyết định nghiệp vụ thay vì mô phỏng toàn bộ thực tế
+# Choosing Concepts to Serve Business Decisions Instead of Simulating All of Reality
 
-Trong Domain-Driven Design (DDD), mô hình miền không phải bản sao thu nhỏ của thế giới thực. Nó là cách diễn đạt có chọn lọc về một phần nghiệp vụ, được tạo ra để giúp các bên hiểu vấn đề, thảo luận quy tắc và đưa ra quyết định nhất quán.
+In Domain-Driven Design (DDD), a domain model is not a miniature replica of the real world. It is a selective representation of part of the business, created to help stakeholders understand the problem, discuss rules, and make consistent decisions.
 
-Một doanh nghiệp có vô số thông tin về khách hàng, sản phẩm, nhân viên, giao dịch, thiết bị, địa điểm và lịch sử tương tác. Phần mềm không cần lưu giữ hoặc mô tả tất cả những điều đó trong cùng một mô hình. Nó chỉ cần những khái niệm, thuộc tính, hành vi và mối quan hệ có ý nghĩa đối với trách nhiệm của Bounded Context đang xét.
+An enterprise has vast amounts of information about customers, products, employees, transactions, devices, locations, and interaction histories. Software does not need to store or describe all of those things in the same model. It only needs the concepts, attributes, behaviors, and relationships that are meaningful to the responsibilities of the Bounded Context under consideration.
 
-Vì vậy, câu hỏi quan trọng khi xây dựng mô hình không phải là “Ngoài đời có những thứ gì?” mà là:
+Therefore, the key question when building a model is not “What things exist in real life?” but rather:
 
-**“Đội nghiệp vụ cần đưa ra quyết định nào, và cần hiểu những khái niệm nào để đưa ra quyết định đó đúng đắn?”**
+**“Which decisions does the business team need to make, and which concepts do they need to understand in order to make those decisions correctly?”**
 
-Tư duy này giúp mô hình giữ được trọng tâm, phản ánh đúng ngôn ngữ nghiệp vụ và tránh việc hệ thống trở thành một kho dữ liệu khổng lồ nhưng không diễn đạt rõ quy tắc kinh doanh.
+This mindset keeps the model focused, reflects the business language accurately, and prevents the system from turning into a massive data repository that fails to express business rules clearly.
 
-## 1. Mô hình miền là sự trừu tượng có mục đích
+## 1. A Domain Model Is a Purposeful Abstraction
 
-### 1.1. Mô hình không phải bản sao của thực tế
+### 1.1. A Model Is Not a Copy of Reality
 
-Một mô hình là cách con người chọn ra một số khía cạnh của thực tế để mô tả, giải thích hoặc dự đoán một vấn đề. Mỗi mô hình đều có:
+A model is how people select certain aspects of reality to describe, explain, or predict a problem. Every model has:
 
-- **Mục đích:** mô hình được tạo ra để giải quyết câu hỏi hoặc hỗ trợ quyết định nào?
-- **Phạm vi:** phần thực tế nào được xem xét?
-- **Khái niệm:** những đối tượng, sự kiện, vai trò, quy tắc và quan hệ nào quan trọng?
-- **Mức chi tiết:** cần biểu diễn sâu đến đâu để sử dụng được?
-- **Giới hạn:** những gì mô hình không cố gắng giải thích?
+- **Purpose:** Which questions was the model created to answer, or which decisions does it support?
+- **Scope:** Which part of reality is being considered?
+- **Concepts:** Which objects, events, roles, rules, and relationships matter?
+- **Level of detail:** How deeply does it need to be represented to be usable?
+- **Boundaries:** What does the model not attempt to explain?
 
-Ví dụ, bản đồ giao thông thành phố tập trung vào đường, nút giao và hướng di chuyển. Nó không cần thể hiện màu sơn của mọi ngôi nhà, vị trí từng chiếc ghế trong công viên hay lịch sinh hoạt của cư dân. Những thông tin đó có thể đúng với thế giới thực nhưng không phục vụ mục đích tìm đường.
+For example, a city transit map focuses on roads, intersections, and directions of travel. It does not need to show the paint color of every house, the location of each park bench, or residents' daily schedules. Those details may be true of the real world, but they do not serve the purpose of wayfinding.
 
-Mô hình miền cũng vậy. Một mô hình đặt hàng cần giải thích việc xác nhận đơn, tính giá, giữ hàng và hủy đơn. Nó không nhất thiết cần biết màu giao diện mà khách hàng đã nhìn thấy hoặc số lần khách di chuyển chuột trước khi bấm nút đặt hàng.
+A domain model works the same way. An ordering model needs to explain confirming an order, calculating prices, reserving inventory, and cancelling an order. It does not necessarily need to know the UI color the customer saw or how many times the customer moved the mouse before clicking the place-order button.
 
-### 1.2. Mô hình tốt làm rõ quyết định
+### 1.2. A Good Model Clarifies Decisions
 
-Một mô hình hữu ích giúp người sử dụng trả lời các câu hỏi nghiệp vụ một cách nhất quán:
+A useful model helps its users answer business questions consistently:
 
-- Đơn hàng có đủ điều kiện xác nhận không?
-- Giá nào được áp dụng cho giao dịch tại thời điểm này?
-- Sản phẩm có thể được giữ chỗ trong bao lâu?
-- Ai có quyền chấp nhận một ngoại lệ?
-- Khi một sự kiện xảy ra, trạng thái nghiệp vụ phải thay đổi thế nào?
-- Nếu hai quy tắc xung đột, quy tắc nào có ưu tiên?
+- Is an order eligible for confirmation?
+- Which price applies to the transaction at this moment?
+- How long can a product be reserved?
+- Who has the authority to approve an exception?
+- When an event occurs, how must the business state change?
+- If two rules conflict, which rule takes precedence?
 
-Nếu một khái niệm không giúp giải thích quyết định, hành vi, ràng buộc hoặc sự kiện nào trong phạm vi đang mô hình hóa, cần xem xét liệu nó có thực sự thuộc mô hình hay không.
+If a concept does not help explain any decision, behavior, constraint, or event within the scope being modeled, consider whether it truly belongs in the model.
 
-Điều này không có nghĩa thông tin không được chọn là vô ích. Nó có thể cần cho báo cáo, phân tích, giao diện, vận hành hoặc một Bounded Context khác. Vấn đề là không nên đưa mọi nhu cầu đó vào cùng một mô hình miền chỉ vì dữ liệu có sẵn.
+This does not mean unselected information is useless. It may be needed for reporting, analytics, the user interface, operations, or another Bounded Context. The point is not to cram all of those needs into the same domain model merely because the data is available.
 
-### 1.3. Mô hình luôn gắn với ngữ cảnh
+### 1.3. A Model Is Always Tied to a Context
 
-Một khái niệm có thể được biểu diễn khác nhau trong các Bounded Context vì mỗi context giải quyết một vấn đề riêng.
+A concept may be represented differently across Bounded Contexts because each context solves a distinct problem.
 
-Ví dụ, một người mua hàng có thể xuất hiện dưới nhiều góc nhìn:
+For example, a buyer may appear under multiple perspectives:
 
-| Context | Khái niệm được quan tâm | Thông tin có ý nghĩa |
+| Context | Concept of Interest | Meaningful Information |
 |---|---|---|
-| Customer Support | Người cần hỗ trợ | Lịch sử liên hệ, yêu cầu hỗ trợ, mức độ ưu tiên |
-| Ordering | Người đặt đơn | Thông tin đặt hàng, điều kiện mua, địa chỉ nhận tại thời điểm đặt |
-| Billing | Bên chịu trách nhiệm thanh toán | Thông tin xuất hóa đơn, mã số thuế, điều khoản thanh toán |
-| Marketing | Đối tượng nhận chiến dịch | Sự đồng ý nhận tin, phân khúc, sở thích và hành vi tương tác |
+| Customer Support | Person needing assistance | Contact history, support requests, priority level |
+| Ordering | Person placing an order | Ordering details, purchase terms, delivery address at the time of ordering |
+| Billing | Party responsible for payment | Invoicing details, tax ID, payment terms |
+| Marketing | Campaign target | Marketing consent, segment, preferences, and engagement behavior |
 
-Đó có thể là cùng một con người ngoài đời, nhưng mô hình nghiệp vụ không nhất thiết dùng chung một đối tượng Customer với tất cả thuộc tính và quy tắc. Nếu ép các context dùng một mô hình thống nhất, các yêu cầu riêng dễ xung đột và làm mờ trách nhiệm.
+This may be the same person in real life, yet the business model does not necessarily share a single `Customer` object containing every attribute and rule. Forcing contexts to share one unified model causes separate requirements to conflict easily and blurs responsibilities.
 
-## 2. Bắt đầu từ quyết định và câu hỏi nghiệp vụ
+## 2. Starting from Decisions and Business Questions
 
-### 2.1. Xác định quyết định trước khi liệt kê khái niệm
+### 2.1. Identify Decisions Before Listing Concepts
 
-Một cách hiệu quả để chọn khái niệm là bắt đầu bằng các quyết định mà nghiệp vụ cần đưa ra.
+An effective way to choose concepts is to start with the decisions the business needs to make.
 
-Ví dụ trong quy trình xác nhận đơn hàng:
+For example, in an order confirmation workflow:
 
-1. Đơn có thể được tiếp nhận không?
-2. Giá cuối cùng của từng dòng hàng là bao nhiêu?
-3. Hàng có thể được giữ chỗ không?
-4. Thanh toán đã đạt điều kiện để xác nhận đơn chưa?
-5. Đơn có cần chuyển sang xử lý thủ công không?
+1. Can the order be accepted?
+2. What is the final price of each order line?
+3. Can the items be reserved?
+4. Has the payment met the conditions to confirm the order?
+5. Does the order need to be routed for manual handling?
 
-Với từng quyết định, hãy hỏi:
+For each decision, ask:
 
-- Ai hoặc thành phần nào có trách nhiệm quyết định?
-- Thời điểm quyết định là khi nào?
-- Đầu vào nào ảnh hưởng đến kết quả?
-- Quy tắc nào phải được áp dụng?
-- Kết quả được biểu diễn ra sao?
-- Quyết định có thể bị thay đổi hoặc xem xét lại không?
-- Những trường hợp ngoại lệ nào cần xử lý?
+- Who or which component is responsible for the decision?
+- When is the decision made?
+- Which inputs affect the outcome?
+- Which rules must be applied?
+- How is the outcome represented?
+- Can the decision be changed or revisited?
+- Which exception cases need to be handled?
 
-Những câu hỏi này tạo ra một đường đi từ nhu cầu nghiệp vụ đến khái niệm. Thay vì bắt đầu bằng một danh sách dài các danh từ như Customer, Product, Address, Payment, Promotion, Device và Employee, đội có thể biết chính xác thông tin nào cần thiết cho từng quyết định.
+These questions create a path from business needs to concepts. Instead of starting with a long list of nouns such as Customer, Product, Address, Payment, Promotion, Device, and Employee, the team can identify the exact information needed for each decision.
 
-### 2.2. Dùng kịch bản cụ thể để kiểm chứng
+### 2.2. Use Concrete Scenarios to Validate
 
-Không nên chỉ hỏi chuyên gia “Nghiệp vụ cần những dữ liệu nào?”. Câu hỏi này thường dẫn đến danh sách trường dữ liệu theo thói quen hoặc theo màn hình hiện có.
+Do not just ask domain experts, “What data does the business need?” That question often leads to a list of data fields based on habit or existing screens.
 
-Hãy yêu cầu chuyên gia kể lại một trường hợp:
+Ask experts to walk through specific cases:
 
-- Một đơn hàng thông thường vừa được xác nhận.
-- Một đơn hàng bị từ chối vì hết hàng.
-- Một đơn có giá thay đổi giữa lúc khách thêm vào giỏ và lúc thanh toán.
-- Một khoản thanh toán bị treo hoặc được gửi kết quả nhiều lần.
-- Một đơn cần nhân viên phê duyệt ngoại lệ.
+- A normal order that was just confirmed.
+- An order rejected because items are out of stock.
+- An order whose price changed between the time the customer added items to the cart and checkout.
+- A payment that is pending or whose result is delivered multiple times.
+- An order requiring staff approval for an exception.
 
-Theo dấu từng trường hợp từ lúc bắt đầu đến khi kết thúc. Ghi lại quyết định, dữ kiện được sử dụng, quy tắc áp dụng và kết quả. Một kịch bản cụ thể thường làm lộ ra những khái niệm quan trọng mà cuộc thảo luận trừu tượng bỏ sót.
+Trace each case from start to finish. Record the decisions, the facts used, the rules applied, and the outcomes. Concrete scenarios often expose crucial concepts that abstract discussions overlook.
 
-### 2.3. Phân biệt câu hỏi nghiệp vụ với yêu cầu giao diện
+### 2.3. Distinguish Business Questions from UI Requirements
 
-Các câu hỏi như “Màn hình cần hiển thị cột nào?”, “Nút nằm ở đâu?” hoặc “Có cần lưu bộ lọc gần nhất không?” thường là câu hỏi về trải nghiệm hoặc cách triển khai.
+Questions such as “Which columns should the screen display?”, “Where should the button be placed?”, or “Do we need to save the latest filter?” are usually questions about user experience or implementation details.
 
-Chúng có thể quan trọng, nhưng chưa đủ để xác định mô hình miền. Hãy hỏi tiếp:
+They can be important, but they are not enough to define a domain model. Follow up by asking:
 
-- Người dùng cần hiểu hoặc quyết định điều gì từ thông tin đó?
-- Thông tin này có làm thay đổi quy tắc nghiệp vụ không?
-- Nó có cần được bảo toàn để giải thích một quyết định sau này không?
-- Nó thuộc trách nhiệm của context nào?
+- What does the user need to understand or decide from that information?
+- Does this information change any business rule?
+- Does it need to be preserved to explain a decision later?
+- Which context owns the responsibility for it?
 
-Ví dụ, màu đỏ của một nhãn trạng thái trên giao diện có thể chỉ là quy ước hiển thị. Nhưng ý nghĩa của trạng thái “Quá hạn thanh toán” và quy tắc chuyển đơn sang trạng thái đó là nội dung nghiệp vụ.
+For instance, the red color of a status badge in the UI may just be a display convention. However, the meaning of the “Payment Overdue” status and the rule for transitioning an order into that status are domain content.
 
-## 3. Chọn khái niệm theo vai trò trong nghiệp vụ
+## 3. Choosing Concepts by Their Role in the Business
 
-Không phải mọi danh từ trong cuộc trò chuyện đều cần trở thành một lớp hoặc một entity. Một khái niệm có thể là entity, value object, domain event, policy, service, vai trò hoặc chỉ là dữ liệu mô tả.
+Not every noun in a conversation needs to become a class or an entity. A concept can be an entity, value object, domain event, policy, service, role, or simply descriptive data.
 
-### 3.1. Entity: khái niệm cần giữ danh tính
+### 3.1. Entity: A Concept That Must Preserve Identity
 
-Entity là đối tượng có danh tính liên tục trong vòng đời, ngay cả khi một số thuộc tính thay đổi.
+An Entity is an object with continuous identity across its lifecycle, even when some of its attributes change.
 
-Ví dụ:
+For example:
 
-- Order cần giữ danh tính khi địa chỉ giao hàng, trạng thái hoặc dòng hàng thay đổi.
-- Customer Account cần giữ danh tính khi thông tin liên hệ hoặc thiết lập tài khoản thay đổi.
-- Shipment cần giữ danh tính khi kiện hàng được bàn giao qua nhiều trạng thái.
+- An `Order` must preserve its identity as the delivery address, status, or order lines change.
+- A `Customer Account` must preserve its identity when contact details or account settings change.
+- A `Shipment` must preserve its identity as a parcel is handed over through multiple statuses.
 
-Không nên tạo entity chỉ vì một danh từ xuất hiện trong tài liệu. Hãy hỏi:
+Do not create an entity merely because a noun appears in a document. Ask:
 
-- Nghiệp vụ có cần nhận diện cùng một đối tượng qua nhiều thời điểm không?
-- Đối tượng có vòng đời và hành vi riêng không?
-- Có quy tắc nào kiểm soát cách đối tượng thay đổi không?
-- Những bên khác có cần tham chiếu đến đúng đối tượng này không?
+- Does the business need to recognize the same object across different points in time?
+- Does the object have its own lifecycle and behavior?
+- Are there rules governing how the object changes?
+- Do other parties need to reference this exact object?
 
-Nếu câu trả lời chủ yếu là không, khái niệm đó có thể chỉ là thuộc tính hoặc value object.
+If the answers are mostly no, that concept may simply be an attribute or a value object.
 
-### 3.2. Value Object: khái niệm được xác định bằng giá trị
+### 3.2. Value Object: A Concept Defined by Its Values
 
-Value Object mô tả một đặc điểm hoặc giá trị nghiệp vụ, thường được so sánh bằng nội dung thay vì danh tính. Nó có thể bất biến để tránh thay đổi ngoài ý muốn.
+A Value Object describes a characteristic or business value and is typically compared by its contents rather than by identity. It can be immutable to prevent unintended modifications.
 
-Ví dụ:
+For example:
 
-- Money gồm số tiền và loại tiền.
-- DateRange gồm ngày bắt đầu và ngày kết thúc.
-- ShippingAddress mô tả địa chỉ dùng cho một lần giao hàng.
-- Percentage biểu diễn tỷ lệ với quy tắc giới hạn phù hợp.
+- `Money` consisting of an amount and a currency.
+- `DateRange` consisting of a start date and an end date.
+- `ShippingAddress` describing the address used for a single delivery.
+- `Percentage` representing a rate with appropriate boundary rules.
 
-Một địa chỉ giao hàng có thể được lưu như ảnh chụp tại thời điểm đặt hàng. Nếu khách thay đổi địa chỉ trong hồ sơ sau đó, địa chỉ của đơn cũ vẫn phải giữ nguyên theo quyết định đã xác nhận. Điều quan trọng là ý nghĩa của địa chỉ trong Ordering Context, không phải việc ngoài đời địa chỉ đó có thể thay đổi.
+A shipping address can be stored as a snapshot taken at the time the order is placed. If the customer later changes their address in their profile, the address on the old order must still remain as it was at the confirmed decision. What matters is the meaning of the address within the Ordering Context, not the fact that in real life that address can change.
 
-### 3.3. Domain Event: điều gì đã xảy ra?
+### 3.3. Domain Event: What Happened?
 
-Domain Event diễn đạt một sự kiện nghiệp vụ đã xảy ra và có ý nghĩa đối với miền.
+A Domain Event expresses a business occurrence that has already happened and is meaningful to the domain.
 
-Ví dụ:
+For example:
 
-- OrderSubmitted: khách đã gửi đơn hàng.
-- OrderConfirmed: đơn hàng đã được xác nhận theo các điều kiện nghiệp vụ.
-- InventoryReserved: hàng đã được giữ chỗ.
-- PaymentCaptured: khoản thanh toán đã được ghi nhận.
+- `OrderSubmitted`: the customer has submitted the order.
+- `OrderConfirmed`: the order has been confirmed according to business conditions.
+- `InventoryReserved`: the stock has been reserved.
+- `PaymentCaptured`: the payment has been captured.
 
-Sự kiện giúp mô tả tiến trình và phối hợp giữa các context. Không nên tạo event cho mọi thao tác kỹ thuật như mở modal, tải lại trang hoặc ghi log, trừ khi hành động đó có ý nghĩa nghiệp vụ thực sự.
+Events help describe progress and coordinate across contexts. Do not create events for every technical action such as opening a modal, reloading a page, or writing a log, unless that action carries genuine business meaning.
 
-### 3.4. Policy và quy tắc nghiệp vụ
+### 3.4. Policy and Business Rules
 
-Policy diễn đạt định hướng hoặc quy tắc chi phối quyết định. Quy tắc có thể được biểu diễn bằng điều kiện, hành vi của entity/aggregate hoặc một thành phần miền phù hợp.
+A Policy expresses a guideline or rule governing a decision. Rules can be represented through conditions, behaviors on an entity/aggregate, or an appropriate domain component.
 
-Ví dụ:
+For example:
 
-- Không xác nhận đơn nếu chưa giữ được hàng.
-- Chỉ áp dụng mã khuyến mãi khi đơn thỏa điều kiện của chiến dịch.
-- Giao dịch vượt ngưỡng cần người có thẩm quyền phê duyệt.
+- Do not confirm an order if inventory has not been reserved.
+- Apply a promo code only when the order satisfies the campaign's conditions.
+- Transactions exceeding a threshold require approval from an authorized person.
 
-Khi tìm thấy một quy tắc, đừng vội biến nó thành một lớp riêng. Trước tiên cần biết ai sở hữu quy tắc, phạm vi áp dụng và những khái niệm nào cần cộng tác để thực thi nó.
+When you discover a rule, do not rush to turn it into a separate class. First determine who owns the rule, its scope of applicability, and which concepts must collaborate to enforce it.
 
-### 3.5. Role và khái niệm theo vai trò
+### 3.5. Role and Role-Based Concepts
 
-Một người hoặc tổ chức có thể đóng nhiều vai trò khác nhau tùy giao dịch.
+A person or organization can play different roles depending on the transaction.
 
-Ví dụ, trong một đơn hàng:
+For example, in an order:
 
-- Người đặt đơn là Buyer.
-- Người nhận hàng là Recipient.
-- Bên thanh toán là Payer.
-- Bên xuất hóa đơn là Invoice Recipient.
+- The person placing the order is the `Buyer`.
+- The person receiving the goods is the `Recipient`.
+- The party making the payment is the `Payer`.
+- The party receiving the invoice is the `Invoice Recipient`.
 
-Các vai trò này có thể là cùng một người hoặc nhiều người khác nhau. Nếu mô hình chỉ có một trường Customer và giả định người mua luôn là người nhận, nó sẽ không thể diễn tả các trường hợp mua tặng hoặc công ty đặt hàng cho nhân viên.
+These roles may be played by the same person or by different people. If the model only has a single `Customer` field and assumes the buyer is always the recipient, it cannot express gift purchases or a company ordering on behalf of an employee.
 
-Hãy tạo khái niệm vai trò khi sự khác biệt đó ảnh hưởng đến quyết định hoặc trách nhiệm. Không cần tách một lớp cho mọi danh xưng nếu nghiệp vụ không có hành vi hay quy tắc riêng.
+Create a role concept when that distinction affects decisions or responsibilities. There is no need to split out a separate class for every title if the business has no distinct behavior or rule for it.
 
-## 4. Chọn thuộc tính và quan hệ có ý nghĩa
+## 4. Selecting Meaningful Attributes and Relationships
 
-Sau khi xác định khái niệm, hãy chọn thuộc tính và mối quan hệ phục vụ các câu hỏi đã nêu.
+Once concepts are identified, choose the attributes and relationships that serve the questions outlined earlier.
 
-### 4.1. Thuộc tính cần có lý do nghiệp vụ
+### 4.1. Attributes Need a Business Reason
 
-Với mỗi thuộc tính, hãy hỏi:
+For each attribute, ask:
 
-- Quyết định nào sử dụng thuộc tính này?
-- Nó được xác định tại thời điểm nào?
-- Ai là nguồn đáng tin cậy của giá trị?
-- Giá trị có thể thay đổi không?
-- Nếu thay đổi, có cần lưu lịch sử không?
-- Có cần phân biệt giá trị chưa biết, không áp dụng và giá trị rỗng không?
-- Thuộc tính này có thuộc context đang xét không?
+- Which decision uses this attribute?
+- At what point in time is it determined?
+- Who is the authoritative source of the value?
+- Can the value change?
+- If it changes, does its history need to be preserved?
+- Do we need to distinguish between unknown, not applicable, and empty values?
+- Does this attribute belong to the context under consideration?
 
-Ví dụ, Ordering có thể cần:
+For example, Ordering might need:
 
-| Thuộc tính | Lý do nghiệp vụ |
+| Attribute | Business Reason |
 |---|---|
-| OrderId | Nhận diện đơn trong suốt vòng đời |
-| BuyerId | Xác định bên đặt đơn |
-| RecipientAddress | Xác định nơi giao hàng đã được chốt |
-| Currency | Diễn giải các giá trị tiền |
-| UnitPrice | Bảo toàn đơn giá đã áp dụng khi đặt |
-| Quantity | Tính số lượng và tổng giá trị dòng hàng |
-| SubmittedAt | Xác định thời điểm gửi đơn |
-| Status | Theo dõi tiến trình và quyết định tiếp theo |
+| `OrderId` | Identify the order throughout its lifecycle |
+| `BuyerId` | Identify the party placing the order |
+| `RecipientAddress` | Identify the finalized delivery destination |
+| `Currency` | Interpret monetary values |
+| `UnitPrice` | Preserve the unit price applied at ordering time |
+| `Quantity` | Calculate item quantities and line totals |
+| `SubmittedAt` | Determine when the order was submitted |
+| `Status` | Track progress and determine the next allowed decisions |
 
-Các thông tin như màu ảnh đại diện, trình duyệt khách dùng hoặc số lần cuộn trang có thể cần cho Analytics hoặc UX, nhưng không nhất thiết thuộc mô hình miền Ordering.
+Information such as profile avatar color, the browser the customer used, or page scroll count may be useful for Analytics or UX, but it does not necessarily belong in the Ordering domain model.
 
-### 4.2. Quan hệ phải diễn đạt được ý nghĩa
+### 4.2. Relationships Must Express Business Meaning
 
-Một quan hệ không nên được tạo chỉ vì hai bảng có khóa ngoại hoặc hai đối tượng cùng xuất hiện trong một màn hình.
+A relationship should not be created merely because two tables share a foreign key or two objects appear on the same screen.
 
-Hãy diễn đạt quan hệ bằng câu nghiệp vụ:
+Express relationships as business statements:
 
-- Một Order gồm một hoặc nhiều Order Line.
-- Một Order được đặt bởi một Buyer.
-- Một Shipment có thể vận chuyển hàng từ một hoặc nhiều đơn, tùy chính sách giao nhận.
-- Một Payment Transaction được thực hiện để thanh toán cho một nghĩa vụ cụ thể.
+- An `Order` consists of one or more `Order Line`s.
+- An `Order` is placed by a `Buyer`.
+- A `Shipment` may carry items from one or more orders, depending on shipping policy.
+- A `Payment Transaction` is executed to settle a specific obligation.
 
-Sau đó kiểm tra:
+Then verify:
 
-- Quan hệ có đúng trong mọi trường hợp không?
-- Có quan hệ một-nhiều hoặc nhiều-nhiều không?
-- Quan hệ có thay đổi theo thời gian không?
-- Có cần lưu ảnh chụp hoặc lịch sử không?
-- Ai sở hữu vòng đời của mỗi bên?
+- Does the relationship hold in all cases?
+- Is it one-to-many or many-to-many?
+- Does the relationship change over time?
+- Does a snapshot or history need to be stored?
+- Who owns the lifecycle of each side?
 
-### 4.3. Không mặc định mọi dữ liệu liên quan phải nằm trong một aggregate
+### 4.3. Do Not Assume All Related Data Must Live in One Aggregate
 
-Một mô hình khái niệm có thể có nhiều quan hệ, nhưng điều đó không có nghĩa mọi đối tượng phải được tải, lưu hoặc thay đổi trong một transaction duy nhất.
+A conceptual model may contain many relationships, but that does not mean every object must be loaded, saved, or modified within a single transaction.
 
-Ví dụ, Order có thể tham chiếu BuyerId và ProductId, nhưng không nhất thiết chứa toàn bộ hồ sơ khách hàng và danh mục sản phẩm. Ordering chỉ cần dữ liệu hoặc ảnh chụp cần thiết để thực thi quy tắc đặt hàng.
+For example, `Order` may reference `BuyerId` and `ProductId`, without needing to contain the entire customer profile and product catalog. Ordering only needs the data or snapshot necessary to enforce ordering rules.
 
-Ranh giới aggregate và cách tham chiếu là quyết định thiết kế chiến thuật tiếp theo, dựa trên invariant và vòng đời. Hãy tránh để sơ đồ khái niệm biến thành một đồ thị đối tượng khổng lồ.
+Aggregate boundaries and referencing mechanisms are subsequent tactical design decisions based on invariants and lifecycles. Avoid letting a conceptual diagram turn into a giant object graph.
 
-## 5. Ví dụ xuyên suốt: mô hình hóa quyết định xác nhận đơn hàng
+## 5. End-to-End Example: Modeling the Order Confirmation Decision
 
-Giả sử một cửa hàng trực tuyến muốn xác định khi nào một đơn hàng có thể được xác nhận.
+Suppose an online store wants to determine when an order can be confirmed.
 
-### 5.1. Mô tả quyết định
+### 5.1. Describing the Decision
 
-Đơn hàng chỉ được xác nhận khi:
+An order is confirmed only when:
 
-- Thông tin dòng hàng hợp lệ.
-- Giá được chấp nhận tại thời điểm gửi đơn.
-- Hàng đã được giữ chỗ thành công.
-- Điều kiện thanh toán của đơn được đáp ứng.
-- Không có quy tắc chặn hoặc yêu cầu phê duyệt chưa hoàn tất.
+- The order line information is valid.
+- The price was accepted at the time of submission.
+- Inventory has been successfully reserved.
+- The order's payment requirements are satisfied.
+- There are no blocking rules or pending approval requests.
 
-Đây là phạm vi nghiệp vụ cần mô hình hóa. Nhóm không bắt đầu bằng việc đưa tất cả thông tin có thể thu thập về người mua và sản phẩm vào một lớp lớn.
+This is the business scope to model. The team does not start by stuffing every collectible piece of information about buyers and products into one giant class.
 
-### 5.2. Chọn khái niệm
+### 5.2. Selecting Concepts
 
-| Khái niệm | Vai trò trong quyết định | Có thuộc mô hình Ordering? |
+| Concept | Role in the Decision | Belongs in the Ordering Model? |
 |---|---|---|
-| Order | Đối tượng có vòng đời cần xác nhận hoặc từ chối | Có |
-| Order Line | Dòng hàng với sản phẩm, số lượng và giá đã chốt | Có |
-| Money | Giá trị tiền có số tiền và loại tiền | Có |
-| Buyer Reference | Tham chiếu đến người đặt đơn | Có, ở mức thông tin cần thiết |
-| Recipient Address | Địa chỉ giao đã chọn cho đơn | Có |
-| Inventory Reservation | Kết quả giữ chỗ do Inventory sở hữu | Có thể biểu diễn bằng tham chiếu/kết quả; không sở hữu toàn bộ tồn kho |
-| Payment Authorization | Kết quả thanh toán liên quan đến điều kiện xác nhận | Có thể tham chiếu kết quả từ Payment Context |
-| Avatar URL | Ảnh đại diện người mua | Không cần cho quyết định xác nhận đơn |
-| Browser Theme | Chủ đề giao diện khách sử dụng | Không cần cho quyết định xác nhận đơn |
-| Warehouse Bin Layout | Cách sắp xếp vị trí trong kho | Thuộc Inventory/Warehouse, không thuộc Ordering |
+| `Order` | Lifecycle object to be confirmed or rejected | Yes |
+| `Order Line` | Line item with product, quantity, and finalized price | Yes |
+| `Money` | Monetary value with amount and currency | Yes |
+| `Buyer Reference` | Reference to the person placing the order | Yes, at the required level of detail |
+| `Recipient Address` | Selected delivery address for the order | Yes |
+| `Inventory Reservation` | Reservation result owned by Inventory | Can be represented as a reference/result; does not own all inventory |
+| `Payment Authorization` | Payment result relevant to confirmation conditions | Can reference the result from the Payment Context |
+| `Avatar URL` | Buyer's profile picture | Not needed for the order confirmation decision |
+| `Browser Theme` | UI theme used by the customer | Not needed for the order confirmation decision |
+| `Warehouse Bin Layout` | Physical bin arrangement in the warehouse | Belongs to Inventory/Warehouse, not Ordering |
 
-Việc một khái niệm không nằm trong mô hình Ordering không có nghĩa phải xóa dữ liệu đó khỏi hệ thống. Nó có thể thuộc context khác với trách nhiệm và quy tắc riêng.
+Excluding a concept from the Ordering model does not mean deleting that data from the system. It may belong to another context with its own responsibilities and rules.
 
-### 5.3. Diễn đạt hành vi thay vì chỉ lưu trạng thái
+### 5.3. Expressing Behavior Instead of Merely Storing State
 
-Một mô hình chỉ có các trường như OrderId, Status và TotalAmount sẽ khó giải thích vì sao đơn được xác nhận hoặc bị từ chối. Cần diễn đạt hành vi và điều kiện. Đoạn mã giả theo phong cách Java dưới đây tập trung vào ý nghĩa nghiệp vụ, lược bỏ các kiểu dữ liệu và phần khởi tạo để dễ theo dõi.
+A model that only has fields like `OrderId`, `Status`, and `TotalAmount` makes it hard to explain why an order was confirmed or rejected. Behavior and conditions need to be expressed. The Java-style pseudocode below focuses on business meaning, omitting full types and initialization for readability.
 
 ~~~text
 public final class Order {
@@ -309,249 +309,249 @@ public final class Order {
 }
 ~~~
 
-Đoạn mã chỉ minh họa rằng mô hình nên thể hiện quyết định và điều kiện nghiệp vụ. Trong hệ thống thực, cách phối hợp với Inventory và Payment, xử lý lỗi, transaction và aggregate boundary cần được thiết kế riêng. Không nên gọi trực tiếp các hệ thống bên ngoài bên trong entity chỉ để làm ví dụ trông đầy đủ.
+This snippet merely illustrates that the model should express business decisions and conditions. In a real system, coordination with Inventory and Payment, error handling, transactions, and aggregate boundaries must be designed separately. External systems should not be called directly from inside an entity just to make an example look complete.
 
-### 5.4. Nhận diện phần thuộc context khác
+### 5.4. Identifying Parts Owned by Other Contexts
 
-Ordering cần kết quả giữ chỗ và kết quả thanh toán, nhưng Inventory mới sở hữu số lượng vật lý, vị trí kho và quy tắc giữ chỗ. Payment Context sở hữu giao dịch, trạng thái ủy quyền và hoàn tiền.
+Ordering needs the reservation result and the payment result, yet Inventory owns physical stock counts, warehouse locations, and reservation rules. The Payment Context owns transactions, authorization statuses, and refunds.
 
-Ordering có thể nhận bằng chứng hoặc tham chiếu từ các context đó, sau đó áp dụng quy tắc xác nhận đơn của mình. Điều này giữ cho mô hình tập trung vào trách nhiệm riêng.
+Ordering can receive evidence or references from those contexts, then apply its own order confirmation rules. This keeps the model focused on its own responsibilities.
 
-### 5.5. Kiểm tra bằng trường hợp biên
+### 5.5. Testing with Edge Cases
 
-Hãy dùng các tình huống để kiểm tra mô hình:
+Use scenarios to test the model:
 
-| Tình huống | Câu hỏi cần mô hình trả lời |
+| Scenario | Question the Model Must Answer |
 |---|---|
-| Đơn có nhiều dòng hàng, một dòng hết hàng | Có cho xác nhận một phần hay từ chối toàn bộ? |
-| Giá thay đổi sau khi khách gửi đơn | Giá nào được giữ và ai có quyền thay đổi? |
-| Thanh toán được gửi kết quả hai lần | Làm sao tránh xác nhận hoặc ghi nhận thanh toán lặp? |
-| Địa chỉ trong hồ sơ khách thay đổi | Đơn đã gửi dùng địa chỉ cũ hay địa chỉ mới? |
-| Khách mua tặng người khác | Buyer và Recipient được phân biệt thế nào? |
-| Giữ chỗ tồn kho hết hạn trước khi xác nhận | Đơn phải được thử lại, chờ hay từ chối? |
+| Order has multiple lines, one line is out of stock | Is partial confirmation allowed, or is the entire order rejected? |
+| Price changes after the customer submits the order | Which price is kept, and who is allowed to change it? |
+| Payment result is delivered twice | How do we avoid confirming or recording payment repeatedly? |
+| Address in the customer profile changes | Does a submitted order use the old address or the new address? |
+| Customer buys a gift for someone else | How are `Buyer` and `Recipient` distinguished? |
+| Inventory reservation expires before confirmation | Should the order be retried, wait, or be rejected? |
 
-Nếu mô hình không trả lời được, có thể đang thiếu một khái niệm, quy tắc hoặc sự phân biệt quan trọng. Nếu mô hình phải chứa nhiều thông tin không liên quan mới trả lời được, phạm vi có thể đang quá rộng.
+If the model cannot answer these questions, an important concept, rule, or distinction may be missing. If the model must hold lots of unrelated information just to answer them, its scope may be too broad.
 
-## 6. Một quy trình thực tế để chọn khái niệm
+## 6. A Practical Process for Selecting Concepts
 
-### Bước 1: Chốt ngữ cảnh và trách nhiệm
+### Step 1: Lock Down the Context and Responsibilities
 
-Xác định Bounded Context đang mô hình hóa, mục tiêu nghiệp vụ, người sử dụng mô hình và trách nhiệm context phải đảm nhận. Viết rõ những phần nằm ngoài phạm vi.
+Identify the Bounded Context being modeled, its business goal, the users of the model, and the responsibilities the context must own. Clearly write down what is out of scope.
 
-### Bước 2: Thu thập quyết định và kịch bản
+### Step 2: Gather Decisions and Scenarios
 
-Liệt kê các quyết định quan trọng, trường hợp bình thường, ngoại lệ và sự kiện làm thay đổi tiến trình. Ưu tiên các tình huống có ảnh hưởng lớn đến khách hàng, tài chính, tuân thủ hoặc vận hành.
+List key decisions, normal cases, exceptions, and events that alter the flow. Prioritize situations with high impact on customers, finances, compliance, or operations.
 
-### Bước 3: Tìm các khái niệm ứng viên
+### Step 3: Find Candidate Concepts
 
-Đọc lời kể và hồ sơ nghiệp vụ để tìm:
+Read narratives and business records to find:
 
-- Đối tượng có danh tính và vòng đời.
-- Giá trị hoặc đặc điểm cần được xác định nhất quán.
-- Vai trò của người hoặc tổ chức.
-- Sự kiện có ý nghĩa nghiệp vụ.
-- Quy tắc và chính sách.
-- Quan hệ và phụ thuộc giữa các khái niệm.
+- Objects with identity and lifecycle.
+- Values or characteristics that need consistent definition.
+- Roles of people or organizations.
+- Business-meaningful events.
+- Rules and policies.
+- Relationships and dependencies between concepts.
 
-Đây là danh sách ứng viên, chưa phải danh sách lớp sẽ triển khai.
+This is a candidate list, not yet a list of classes to implement.
 
-### Bước 4: Kiểm tra từng khái niệm bằng câu hỏi quyết định
+### Step 4: Test Each Concept with Decision Questions
 
-Với mỗi ứng viên, ghi rõ quyết định nào sử dụng nó, hành vi hoặc quy tắc nào cần nó và điều gì sẽ sai nếu bỏ nó. Nếu không tìm được lý do cụ thể, hãy để nó ở ngoài mô hình hiện tại hoặc đánh dấu cần xác minh.
+For each candidate, note which decision uses it, which behavior or rule needs it, and what would go wrong if it were removed. If no concrete reason can be found, leave it outside the current model or mark it for verification.
 
-### Bước 5: Làm rõ ý nghĩa và phân biệt thuật ngữ
+### Step 5: Clarify Meaning and Distinguish Terms
 
-Thảo luận với chuyên gia nghiệp vụ để xác định định nghĩa, ví dụ, phản ví dụ, phạm vi và cách dùng thuật ngữ. Nếu hai từ khác nhau có cùng ý nghĩa trong context, cân nhắc thống nhất. Nếu một từ có nhiều nghĩa, cân nhắc dùng tên cụ thể hơn.
+Discuss with domain experts to establish definitions, examples, counterexamples, scope, and term usage. If two different words share the same meaning in the context, consider unifying them. If one word has multiple meanings, consider using more specific names.
 
-### Bước 6: Xác định thuộc tính, hành vi và invariant
+### Step 6: Define Attributes, Behaviors, and Invariants
 
-Mô tả điều gì có thể thay đổi, điều gì phải luôn đúng, ai có quyền thực hiện hành động và sự kiện nào được phát sinh. Ưu tiên diễn đạt quy tắc thành hành vi nghiệp vụ có tên rõ ràng.
+Describe what can change, what must always remain true, who is authorized to perform actions, and which events are emitted. Prefer expressing rules as clearly named business behaviors.
 
-### Bước 7: Kiểm tra ranh giới với context khác
+### Step 7: Check Boundaries with Other Contexts
 
-Xác định dữ liệu nào do context khác sở hữu, mô hình nào được trao đổi qua hợp đồng và phần nào cần chuyển đổi. Không sao chép toàn bộ mô hình của upstream chỉ vì downstream cần một vài giá trị.
+Determine which data is owned by other contexts, which models are exchanged via contracts, and what needs translation. Do not copy an entire upstream model just because a downstream context needs a few values.
 
-### Bước 8: Thử mô hình bằng ví dụ và phản ví dụ
+### Step 8: Test the Model with Examples and Counterexamples
 
-Dùng kịch bản thật, trường hợp biên và thay đổi chính sách để xem mô hình có giải thích được quyết định không. Khi có điểm không phù hợp, sửa khái niệm hoặc định nghĩa trước khi thêm các trường dữ liệu mới.
+Use real scenarios, edge cases, and policy changes to see whether the model explains the decisions. When a mismatch arises, fix the concept or definition before adding new data fields.
 
-### Bước 9: Giữ mô hình ở mức vừa đủ và lặp lại
+### Step 9: Keep the Model Sufficient and Iterate
 
-Mô hình miền phát triển qua nhiều vòng khám phá và phản hồi. Chỉ bổ sung độ chi tiết khi có nhu cầu nghiệp vụ rõ ràng. Ghi nhận các giả định chưa xác minh và quay lại khi có bằng chứng mới.
+A domain model evolves through rounds of discovery and feedback. Only add detail when there is a clear business need. Record unverified assumptions and revisit them when new evidence arrives.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định Bounded Context và trách nhiệm"] --> B["Liệt kê quyết định nghiệp vụ"]
-    B --> C["Thu thập kịch bản và ngoại lệ"]
-    C --> D["Đề xuất khái niệm ứng viên"]
-    D --> E["Kiểm tra khái niệm có hỗ trợ quyết định không"]
-    E --> F["Định nghĩa ngôn ngữ, thuộc tính, hành vi và quy tắc"]
-    F --> G["Kiểm tra ranh giới với context khác"]
-    G --> H["Thử bằng ví dụ và phản ví dụ"]
-    H --> I{"Mô hình giải thích đúng nghiệp vụ?"}
-    I -->|Chưa| D
-    I -->|Rồi| J["Ghi nhận mô hình hiện tại và tiếp tục học"]
+    A["Define Bounded Context and responsibilities"] --> B["List business decisions"]
+    B --> C["Gather scenarios and exceptions"]
+    C --> D["Propose candidate concepts"]
+    D --> E["Check whether concept supports a decision"]
+    E --> F["Define language, attributes, behaviors, and rules"]
+    F --> G["Verify boundaries with other contexts"]
+    G --> H["Test with examples and counterexamples"]
+    H --> I{"Does model explain business accurately?"}
+    I -->|Not yet| D
+    I -->|Yes| J["Record current model and keep learning"]
 ~~~
 
-## 7. Những gì nên để ngoài mô hình miền
+## 7. What Should Be Kept Outside the Domain Model
 
-Một số loại thông tin thường bị đưa vào mô hình vì dễ thu thập hoặc đã có sẵn trong cơ sở dữ liệu.
+Certain kinds of information frequently sneak into models because they are easy to collect or already exist in the database.
 
-### Chi tiết chỉ phục vụ giao diện
+### UI-Only Details
 
-Màu sắc, vị trí nút, trạng thái mở rộng của panel hoặc kích thước ảnh thường thuộc lớp trình bày. Chỉ đưa vào mô hình miền khi có ý nghĩa nghiệp vụ, chẳng hạn lựa chọn ngôn ngữ trong hợp đồng hoặc phương thức liên hệ được khách hàng chấp thuận.
+Colors, button positions, panel expand/collapse states, or image dimensions typically belong to the presentation layer. Only include them in the domain model when they carry business meaning, such as contract language selection or a customer-approved contact method.
 
-### Chi tiết kỹ thuật và hạ tầng
+### Technical and Infrastructure Details
 
-Tên máy chủ, địa chỉ IP, số lần retry, tên queue hoặc ID trace thường thuộc mô hình kỹ thuật. Chúng có thể được ghi log và theo dõi vận hành mà không trở thành khái niệm miền.
+Hostnames, IP addresses, retry counts, queue names, or trace IDs usually belong to technical models. They can be logged and monitored operationally without becoming domain concepts.
 
-### Dữ liệu phân tích không tham gia quyết định
+### Analytics Data Not Participating in Decisions
 
-Một số chỉ số như số lần xem trang, thời gian cuộn hoặc nguồn truy cập có thể rất hữu ích cho Analytics. Nhưng nếu Ordering không dùng chúng để thực thi quy tắc đặt hàng, chúng không cần nằm trong mô hình Ordering.
+Metrics such as page views, scroll duration, or traffic sources can be very valuable for Analytics. However, if Ordering does not use them to enforce ordering rules, they do not need to live inside the Ordering model.
 
-### Thông tin thuộc trách nhiệm của context khác
+### Information Owned by Other Contexts
 
-Ordering có thể cần kết quả thanh toán, nhưng không cần quản lý toàn bộ vòng đời của thẻ hoặc tài khoản ngân hàng. Customer Support có thể cần mã đơn, nhưng không cần sở hữu quy tắc định giá.
+Ordering may need a payment result, but it does not need to manage the entire lifecycle of a credit card or bank account. Customer Support may need an order ID, but it does not need to own pricing rules.
 
-### Dữ liệu dự phòng chưa có mục đích
+### Catch-All Fields Without a Clear Purpose
 
-Trường “miscellaneous”, “extraData” hoặc một túi thuộc tính tự do có thể che giấu việc chưa hiểu rõ nghiệp vụ. Nếu dữ liệu thực sự cần thiết, hãy xác định ý nghĩa, người sở hữu và quy tắc sử dụng. Nếu chưa biết dùng để làm gì, ghi nhận như giả định thay vì đưa nó thành trung tâm của mô hình.
+Fields like `miscellaneous`, `extraData`, or free-form property bags can hide a lack of domain understanding. If the data is truly needed, define its meaning, owner, and usage rules. If its use is not yet known, record it as an assumption instead of making it central to the model.
 
-Một dữ liệu bị loại khỏi mô hình miền vẫn có thể được lưu ở nơi khác theo yêu cầu pháp lý, kiểm toán, phân tích hoặc vận hành. Quyết định không đưa nó vào mô hình chỉ giới hạn phạm vi khái niệm và quy tắc của context.
+Data excluded from the domain model can still be stored elsewhere for legal, audit, analytics, or operational requirements. Deciding not to put it in the model only limits the conceptual and rule scope of the context.
 
-## 8. Những dấu hiệu mô hình đang quá rộng hoặc quá hẹp
+## 8. Signs a Model Is Too Broad or Too Narrow
 
-### Mô hình quá rộng
+### Signs the Model Is Too Broad
 
-- Một entity có hàng chục thuộc tính không phục vụ cùng một quyết định.
-- Một lớp cố đại diện cho cùng khái niệm ở nhiều Bounded Context.
-- Thay đổi một quy tắc nhỏ buộc nhiều nhóm sửa mô hình không liên quan.
-- Mô hình chứa nhiều trạng thái hoặc trường chỉ để phục vụ giao diện và báo cáo.
-- Người đọc không thể giải thích trách nhiệm chính của một khái niệm.
+- An entity has dozens of attributes that do not serve the same decision.
+- One class tries to represent the same concept across multiple Bounded Contexts.
+- Changing a small rule forces multiple teams to modify unrelated parts of the model.
+- The model contains many statuses or fields solely for UI display and reporting.
+- Readers cannot explain a concept's primary responsibility.
 
-Khi gặp những dấu hiệu này, hãy xem lại phạm vi context, phân biệt các vai trò và tách những khái niệm có ngữ nghĩa khác nhau.
+When you see these signs, revisit the context's scope, distinguish roles, and separate concepts with different semantics.
 
-### Mô hình quá hẹp
+### Signs the Model Is Too Narrow
 
-- Quy tắc quan trọng nằm rải rác trong controller hoặc script mà mô hình không thể hiện.
-- Các quyết định được thực hiện bằng điều kiện lặp lại ở nhiều nơi.
-- Không thể giải thích vì sao một trạng thái được chuyển đổi.
-- Các trường hợp ngoại lệ phải dựa vào ghi chú hoặc thao tác thủ công không được mô hình hóa.
-- Chuyên gia nghiệp vụ không nhận ra thuật ngữ của họ trong mô hình.
+- Important rules are scattered across controllers or scripts without appearing in the model.
+- Decisions are implemented via duplicated conditionals in many places.
+- It is impossible to explain why a state transition occurred.
+- Exception cases rely on unmodeled notes or manual workarounds.
+- Domain experts do not recognize their terminology in the model.
 
-Khi đó, hãy tìm hành vi, invariant, policy hoặc khái niệm đang bị bỏ sót. Đừng chỉ thêm trường dữ liệu; có thể điều còn thiếu là quy tắc hoặc ý nghĩa.
+In this case, look for missing behaviors, invariants, policies, or concepts. Do not merely add data fields; what is missing may be a rule or a business meaning.
 
-## 9. Mối liên hệ với Tactical Design
+## 9. Connection to Tactical Design
 
-Việc chọn khái niệm theo quyết định nghiệp vụ tạo nền tảng cho các lựa chọn tactical design:
+Selecting concepts based on business decisions lays the groundwork for tactical design choices:
 
-- **Entity:** khi nghiệp vụ cần danh tính và vòng đời liên tục.
-- **Value Object:** khi giá trị và các thuộc tính của nó xác định ý nghĩa, thường không cần danh tính riêng.
-- **Aggregate:** khi cần xác định ranh giới bảo vệ các invariant và điều phối thay đổi nhất quán.
-- **Repository:** khi cần truy xuất và lưu aggregate theo ngôn ngữ miền.
-- **Domain Event:** khi một sự kiện đã xảy ra có ý nghĩa với nghiệp vụ hoặc các context khác.
-- **Domain Service:** khi một hành vi nghiệp vụ có ý nghĩa nhưng không tự nhiên thuộc về một entity hay value object cụ thể.
+- **Entity:** when the business requires continuous identity and lifecycle.
+- **Value Object:** when a value and its attributes define its meaning, usually without needing a separate identity.
+- **Aggregate:** when a boundary is needed to protect invariants and coordinate consistent changes.
+- **Repository:** when aggregates need to be retrieved and saved using domain language.
+- **Domain Event:** when an occurrence is meaningful to the business or other contexts.
+- **Domain Service:** when a business behavior is meaningful but does not naturally belong to a specific entity or value object.
 
-Không nên bắt đầu bằng việc chọn mẫu thiết kế rồi ép nghiệp vụ vào đó. Trước tiên cần hiểu quyết định, khái niệm và quy tắc. Sau đó mới chọn cách biểu diễn phù hợp.
+Do not start by picking a design pattern and forcing the business into it. First understand the decisions, concepts, and rules. Only then select the appropriate representation.
 
-Ví dụ, nếu một quy tắc yêu cầu tổng giá trị đơn hàng không được vượt quá hạn mức tín dụng, cần xác định:
+For example, if a rule requires that total order value not exceed a credit limit, determine:
 
-- Hạn mức được sở hữu bởi context nào?
-- Giá trị đơn hàng được tính theo loại tiền và thời điểm nào?
-- Quyết định kiểm tra hạn mức thuộc trách nhiệm của aggregate nào hoặc dịch vụ miền nào?
-- Có cần giữ chỗ hạn mức hay chỉ kiểm tra tại thời điểm gửi?
-- Sự kiện nào được phát ra khi hạn mức được chấp nhận hoặc từ chối?
+- Which context owns the credit limit?
+- In what currency and at what time is the order value calculated?
+- Which aggregate or domain service owns the decision to check the limit?
+- Is credit reservation required, or only a check at submission time?
+- Which event is emitted when the limit is approved or rejected?
 
-Chỉ sau khi trả lời các câu hỏi này mới có thể quyết định ranh giới aggregate, cách tham chiếu và cơ chế phối hợp.
+Only after answering these questions can you decide aggregate boundaries, referencing strategies, and coordination mechanisms.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-**Mô hình hóa thế giới thực một cách đầy đủ.** Mọi thông tin được xem là có thể hữu ích nên được thêm vào, khiến mô hình khó hiểu và khó thay đổi. Hãy quay lại quyết định và trách nhiệm của context.
+**Modeling the real world exhaustively.** Everything considered potentially useful gets added, making the model hard to understand and change. Return to the decisions and responsibilities of the context.
 
-**Biến mọi danh từ thành entity.** Một thuộc tính, vai trò hoặc value object bị biến thành entity sẽ kéo theo danh tính, vòng đời và quan hệ không cần thiết. Hãy xác định nghiệp vụ có thực sự cần theo dõi nó độc lập không.
+**Turning every noun into an entity.** Turning an attribute, role, or value object into an entity drags in unnecessary identity, lifecycle, and relationships. Verify whether the business genuinely needs to track it independently.
 
-**Bắt đầu từ schema cơ sở dữ liệu.** Cấu trúc bảng phản ánh cách lưu trữ hiện tại, không nhất thiết phản ánh ngôn ngữ và quy tắc nghiệp vụ. Hãy khám phá quyết định trước rồi mới thiết kế persistence.
+**Starting from the database schema.** Table structures reflect current storage design, not necessarily business language and rules. Discover decisions first, then design persistence.
 
-**Dùng một mô hình Customer hoặc Product cho mọi nơi.** Cùng tên không có nghĩa cùng trách nhiệm. Hãy giữ mô hình phù hợp với Bounded Context và chuyển đổi qua hợp đồng khi cần.
+**Using one `Customer` or `Product` model everywhere.** Sharing a name does not mean sharing responsibilities. Keep models aligned with their Bounded Context and translate across contracts when needed.
 
-**Chỉ mô hình hóa dữ liệu mà bỏ qua hành vi.** Một tập hợp trường và quan hệ không giải thích được quyết định. Hãy đưa quy tắc, invariant, hành vi và sự kiện vào mô hình.
+**Modeling only data while ignoring behavior.** A collection of fields and relationships cannot explain decisions. Bring rules, invariants, behaviors, and events into the model.
 
-**Đưa chi tiết giao diện vào miền.** Thông tin hiển thị thường thay đổi theo trải nghiệm người dùng và không nên chi phối mô hình nghiệp vụ nếu không có ý nghĩa miền.
+**Bringing UI details into the domain.** Display details frequently change with user experience and should not dictate the business model unless they carry domain meaning.
 
-**Thiết kế quá sớm khi chưa có ví dụ.** Thuật ngữ có thể nghe hợp lý nhưng không xử lý được ngoại lệ thực tế. Hãy kiểm tra bằng hồ sơ và tình huống cụ thể.
+**Designing prematurely without examples.** Terminology may sound plausible yet fail on real exceptions. Validate with records and concrete scenarios.
 
-**Coi mô hình là cố định sau khi viết tài liệu.** Hiểu biết nghiệp vụ luôn được bổ sung. Hãy xem mô hình là kết quả hiện tại của quá trình học và điều chỉnh khi có bằng chứng mới.
+**Treating the model as fixed once documented.** Business understanding continuously grows. Treat the model as the current outcome of ongoing learning and adjust it as new evidence emerges.
 
-## 11. Mẫu thực hành chọn khái niệm
+## 11. Practical Template for Selecting Concepts
 
-Có thể sử dụng mẫu sau trong buổi Event Storming, phỏng vấn chuyên gia hoặc phiên làm rõ mô hình:
+You can use the following template during Event Storming, expert interviews, or modeling refinement sessions:
 
 ~~~text
 BOUNDED CONTEXT
-- Tên context:
-- Mục đích và trách nhiệm:
-- Những gì nằm ngoài phạm vi:
+- Context name:
+- Purpose and responsibilities:
+- What is out of scope:
 
-QUYẾT ĐỊNH NGHIỆP VỤ
-- Quyết định cần đưa ra:
-- Ai chịu trách nhiệm:
-- Thời điểm quyết định:
-- Kết quả hợp lệ:
+BUSINESS DECISION
+- Decision to be made:
+- Who is responsible:
+- When the decision is made:
+- Valid outcomes:
 
-KỊCH BẢN
-- Trường hợp thông thường:
-- Trường hợp ngoại lệ:
-- Sự kiện làm thay đổi tiến trình:
+SCENARIOS
+- Normal case:
+- Exception case:
+- Events that alter the flow:
 
-KHÁI NIỆM ỨNG VIÊN
-- Tên khái niệm:
-- Định nghĩa trong context:
-- Vai trò đối với quyết định:
-- Hành vi hoặc quy tắc liên quan:
-- Thuộc tính cần thiết:
-- Nguồn dữ liệu / context sở hữu:
+CANDIDATE CONCEPT
+- Concept name:
+- Definition in context:
+- Role in the decision:
+- Related behaviors or rules:
+- Required attributes:
+- Data source / owning context:
 
-KIỂM TRA PHẠM VI
-- Nếu bỏ khái niệm này, quyết định nào không thể thực hiện đúng?
-- Có thông tin nào đang được đưa vào nhưng không phục vụ quyết định?
-- Có khái niệm nào thực chất thuộc context khác?
-- Có thuật ngữ nào đang bị dùng với nhiều nghĩa?
+SCOPE CHECK
+- If this concept is removed, which decision can no longer be made correctly?
+- Is any included information not serving a decision?
+- Does any concept actually belong to another context?
+- Is any term being used with multiple meanings?
 
-GIẢ ĐỊNH VÀ VIỆC CẦN XÁC MINH
-- Giả định:
-- Bằng chứng còn thiếu:
-- Người xác nhận:
-- Ngày xem xét lại:
+ASSUMPTIONS AND ITEMS TO VERIFY
+- Assumption:
+- Missing evidence:
+- Verifier:
+- Review date:
 ~~~
 
-Ví dụ ghi một khái niệm:
+Example entry for a concept:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
 | Context | Ordering |
-| Quyết định | Đơn có thể được xác nhận không? |
-| Khái niệm | Order |
-| Định nghĩa | Yêu cầu mua hàng được gửi và quản lý trong suốt tiến trình xác nhận, thực hiện hoặc hủy |
-| Vai trò | Giữ các dòng hàng, giá đã chốt, bên đặt, địa chỉ giao và trạng thái nghiệp vụ |
-| Hành vi | Submit, Confirm, Reject, Cancel |
-| Quy tắc | Chỉ xác nhận khi các điều kiện hàng hóa và thanh toán được đáp ứng |
-| Không bao gồm | Vòng đời giao dịch thanh toán và vị trí tồn kho vật lý |
+| Decision | Can the order be confirmed? |
+| Concept | Order |
+| Definition | Purchase request submitted and managed throughout confirmation, fulfillment, or cancellation |
+| Role | Holds order lines, finalized prices, buyer, delivery address, and business status |
+| Behavior | Submit, Confirm, Reject, Cancel |
+| Rules | Confirm only when inventory and payment conditions are satisfied |
+| Excluded | Payment transaction lifecycle and physical warehouse bin locations |
 
-## 12. Tiêu chí tự kiểm tra
+## 12. Self-Check Criteria
 
-Trước khi chuyển mô hình sang thiết kế chiến thuật hoặc triển khai, hãy tự hỏi:
+Before moving the model into tactical design or implementation, ask yourself:
 
-- Mục đích và Bounded Context của mô hình đã rõ chưa?
-- Mô hình được bắt đầu từ quyết định và kịch bản nghiệp vụ cụ thể chưa?
-- Mỗi khái niệm có định nghĩa rõ trong ngữ cảnh đang xét không?
-- Có phân biệt entity, value object, role, event và policy theo ý nghĩa nghiệp vụ không?
-- Mỗi thuộc tính có quyết định hoặc quy tắc sử dụng cụ thể không?
-- Các quan hệ có diễn đạt đúng trách nhiệm và vòng đời không?
-- Những invariant và hành vi quan trọng đã được thể hiện chưa?
-- Dữ liệu thuộc context khác có được tham chiếu hoặc chuyển đổi qua ranh giới phù hợp không?
-- Có thông tin giao diện, hạ tầng hoặc phân tích đang làm mô hình mất trọng tâm không?
-- Mô hình có giải thích được trường hợp thông thường, ngoại lệ và thay đổi chính sách không?
-- Chuyên gia nghiệp vụ có hiểu và xác nhận được thuật ngữ, hành vi trong mô hình không?
-- Các giả định và điểm chưa chắc chắn có được ghi nhận không?
+- Are the model's purpose and Bounded Context clear?
+- Was the model started from concrete business decisions and scenarios?
+- Does each concept have a clear definition within the context under consideration?
+- Are entities, value objects, roles, events, and policies distinguished by business meaning?
+- Does every attribute have a specific decision or rule that uses it?
+- Do relationships accurately express responsibilities and lifecycles?
+- Are key invariants and behaviors represented?
+- Is data belonging to other contexts properly referenced or translated across boundaries?
+- Is any UI, infrastructure, or analytics detail causing the model to lose focus?
+- Does the model explain normal cases, exceptions, and policy changes?
+- Do domain experts understand and validate the terms and behaviors in the model?
+- Are assumptions and uncertainties recorded?
 
-Một mô hình miền tốt không cố chứa mọi điều đúng về thế giới. Nó chọn đúng những điều cần thiết để diễn đạt nghiệp vụ, bảo vệ quyết định và giúp các bên cộng tác bằng một ngôn ngữ rõ ràng. Khi mỗi khái niệm đều có lý do tồn tại trong Bounded Context, mô hình sẽ dễ hiểu hơn, tập trung hơn và có khả năng thay đổi cùng hiểu biết nghiệp vụ.
+A good domain model does not try to hold every true fact about the world. It selects exactly what is needed to express the business, protect decisions, and help stakeholders collaborate using a clear language. When every concept has a reason to exist in its Bounded Context, the model becomes easier to understand, more focused, and capable of evolving alongside business knowledge.

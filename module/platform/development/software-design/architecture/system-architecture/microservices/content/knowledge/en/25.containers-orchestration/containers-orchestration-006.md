@@ -1,238 +1,238 @@
-# Tự động nhân bản theo tải và các tín hiệu phù hợp
+# Autoscaling Under Load and Choosing the Right Signals
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một dịch vụ xử lý tốt ở mức 100 request/giây chưa chắc chịu được 1.000 request/giây. Khi số người dùng, số message hoặc công việc nền thay đổi, quy mô cố định có thể khiến hệ thống quá tải hoặc lãng phí tài nguyên.
+A service handling 100 requests/second smoothly may buckle at 1,000 requests/second. When user traffic, message volumes, or background workloads fluctuate, fixed capacity leads to either overload or wasted resources.
 
-**Autoscaling** là quá trình tự điều chỉnh năng lực xử lý dựa trên tín hiệu tải và giới hạn vận hành. Trong Kubernetes, autoscaling thường liên quan số lượng Pod, kích thước tài nguyên của Pod và số node trong cluster.
+**Autoscaling** automatically adjusts compute capacity based on load signals and operational bounds. In Kubernetes, autoscaling spans Pod replica counts, Pod resource sizes, and cluster node counts.
 
-Mục tiêu của autoscaling không chỉ là làm CPU thấp hơn. Mục tiêu thực tế là giữ **độ trễ, độ tin cậy và tính đúng đắn nghiệp vụ** trong mức chấp nhận được với chi phí hợp lý.
+The real goal of autoscaling is not lowering CPU graphs—it is preserving **acceptable latency, reliability, and business correctness** at reasonable cost.
 
-Sau bài này, người đọc cần biết:
+After this lesson, you will be able to:
 
-- Phân biệt horizontal, vertical, node và event-driven scaling.
-- Chọn tín hiệu phù hợp cho API CPU-bound, I/O-bound, worker queue và streaming.
-- Hiểu cách HPA tính số replica từ resource, custom và external metrics.
-- Cấu hình min/max replicas, scale up/down behavior, stabilization và readiness.
-- Hiểu KEDA và khả năng scale-to-zero khi dùng queue hoặc nguồn event.
-- Nhận diện những giới hạn không thể giải quyết chỉ bằng thêm Pod: database, quota, partition, lock và hot keys.
-- Đọc dashboard HPA, giải thích Pod Pending hoặc scale oscillation và kiểm chứng bằng load test.
+- Distinguish horizontal, vertical, node, and event-driven scaling.
+- Select appropriate scaling signals for CPU-bound APIs, I/O-bound APIs, queue workers, and streaming jobs.
+- Understand how HPA calculates desired replicas from resource, custom, and external metrics.
+- Configure min/max replicas, scale-up/scale-down behavior, stabilization windows, and readiness interactions.
+- Understand KEDA and scale-to-zero patterns for queues and event sources.
+- Recognize bottlenecks that adding Pods cannot fix: databases, external quotas, partitions, locks, and hot keys.
+- Read HPA dashboards, diagnose Pending Pods or scaling oscillation, and validate scaling via load tests.
 
-## 2. Một ví dụ động lực
+## 2. Motivating Example
 
-Giả sử API đặt hàng đang chạy 4 Pod, mỗi Pod phục vụ ổn định khoảng 120 request/giây trong điều kiện benchmark đại diện.
+Suppose an order API runs 4 Pods, each sustainably serving ~120 requests/second under representative benchmarks.
 
 ~~~text
-Lưu lượng bình thường:   200 RPS
-Số Pod hiện tại:         4
-Tải bình quân/Pod:       50 RPS
+Normal traffic:         200 RPS
+Current Pods:             4
+Average load/Pod:        50 RPS
 
-Khi flash sale:
-Lưu lượng tăng:          800 RPS
-Số Pod không đổi:        4
-Tải bình quân/Pod:      200 RPS
-Năng lực thử nghiệm:    120 RPS/Pod
+During a flash sale:
+Traffic spikes to:      800 RPS
+Pods unchanged:           4
+Average load/Pod:       200 RPS
+Benchmarked capacity:   120 RPS/Pod
 ~~~
 
-Nếu tăng lên 8 Pod và traffic được chia đều, mỗi Pod nhận khoảng 100 RPS. Tuy nhiên năng lực 120 RPS/Pod không phải hằng số: cache hit, payload, loại request, connection pool và độ trễ dependency có thể làm capacity thực thay đổi.
+Scaling to 8 Pods with even traffic distribution yields ~100 RPS per Pod. However, 120 RPS/Pod is not a fixed constant: cache hit rates, payload sizes, request mixes, connection pools, and dependency latency all shift actual per-Pod capacity.
 
-Bài toán autoscaling là **xác định khi nào cần thêm năng lực, cần thêm bao nhiêu, và liệu năng lực mới có thực sự giúp yêu cầu hoàn tất đúng hạn không**.
+The autoscaling challenge is **determining when capacity is needed, how much to add, and whether adding instances will actually help requests finish on time**.
 
-## 3. Các tầng autoscaling
+## 3. Autoscaling Layers
 
-### 3.1. Horizontal scaling
+### 3.1. Horizontal Scaling
 
-Tăng hoặc giảm số instance đồng loại:
+Adding or removing homogeneous instances:
 
 ~~~text
-Trước:  API-1  API-2  API-3
-Sau:    API-1  API-2  API-3  API-4  API-5  API-6
+Before: API-1  API-2  API-3
+After:  API-1  API-2  API-3  API-4  API-5  API-6
 ~~~
 
-Đây là mô hình thường gặp với Deployment trong Kubernetes. HPA có thể điều chỉnh số replica của workload mục tiêu.
+This is standard for Kubernetes Deployments, where HPA adjusts the target workload's replica count.
 
-Phù hợp với công việc độc lập, có thể chia tải; đặc biệt là ứng dụng stateless. Nếu mọi Pod phụ thuộc một database đã quá tải, tăng Pod có thể làm database nặng hơn.
+Best suited for independent, divisible workloads—especially stateless apps. If all Pods share an already saturated database, adding Pods can worsen DB contention.
 
-### 3.2. Vertical scaling
+### 3.2. Vertical Scaling
 
-Tăng hoặc giảm resources của từng instance, ví dụ CPU/memory requests. Vertical Pod Autoscaler (VPA) có thể đề xuất hoặc cập nhật requests theo cấu hình. Việc đổi cấu hình có thể dẫn tới thay Pod, và không phải mọi cluster đều hỗ trợ cùng cơ chế resize tại chỗ.
+Adjusting CPU/memory requests and limits on individual instances. **Vertical Pod Autoscaler (VPA)** recommends or updates resource requests depending on configuration. Updating Pod resources may trigger Pod recreation, and in-place resize support varies by cluster capabilities.
 
-Vertical scaling có lợi khi mỗi công việc cần nhiều RAM/CPU hoặc mô hình không dễ song song hóa. Nhưng một Pod lớn vẫn bị giới hạn bởi kích thước node và có thể khó schedule.
+Vertical scaling helps when single tasks require substantial RAM/CPU or resist parallelization, though individual Pods remain bounded by node size and harder to schedule when large.
 
-### 3.3. Cluster/node scaling
+### 3.3. Cluster / Node Scaling
 
-Khi HPA muốn 20 Pod nhưng cluster chỉ đủ chỗ cho 12 Pod, 8 Pod còn lại có thể Pending. Node autoscaler sẽ bổ sung node nếu quy tắc, quota, capacity và nhà cung cấp hạ tầng cho phép.
+When HPA asks for 20 Pods yet the cluster fits only 12, the remaining 8 enter `Pending`. A node autoscaler provisions extra nodes if rules, quotas, cloud capacity, and budgets permit.
 
 ~~~text
-HPA desired replicas tăng
+HPA desired replicas increases
            |
            v
-ReplicaSet tạo Pod
+ReplicaSet creates Pods
            |
            v
-Scheduler tìm tài nguyên node
+Scheduler looks for node capacity
       /             \
-    Có chỗ         Không có chỗ
+    Room           No room
       |                |
-    Pod chạy      Pod Pending
+  Pod runs        Pod Pending
                        |
                 Node autoscaler
                        |
-                Node mới có chỗ
+                New node ready
                        |
-                   Pod chạy
+                    Pod runs
 ~~~
 
-HPA không tự đảm bảo node đã có sẵn. Node provisioning, image pull và application startup đều tạo độ trễ cho khả năng đáp ứng tải.
+HPA never guarantees spare node capacity exists. Node provisioning, image pulls, and application startup all add delay before new capacity serves traffic.
 
-### 3.4. Event-driven scaling
+### 3.4. Event-Driven Scaling
 
-Worker thường cần scale theo số công việc trong queue, consumer lag hoặc lịch xử lý. Công cụ như KEDA có thể cung cấp scaler cho những nguồn sự kiện và metrics ngoài Kubernetes, kể cả tình huống scale từ 0 ở workload phù hợp.
+Workers frequently scale on queue depth, consumer lag, or schedules. Tools like **KEDA** provide scalers for external event sources and metrics, including scale-to-zero for appropriate workloads.
 
-HPA, node autoscaler, VPA và KEDA có thể bổ trợ nhau, nhưng phải có một chính sách quản lý resource rõ để tránh các bộ điều khiển cấu hình xung đột.
+HPA, node autoscalers, VPA, and KEDA can complement each other, provided clear ownership prevents conflicting controllers from fighting over the same metrics or replica fields.
 
-## 4. Thế nào là một tín hiệu scale phù hợp?
+## 4. What Makes a Good Scaling Signal?
 
-Tín hiệu tốt cần thỏa mãn phần lớn các điều kiện:
+An effective scaling signal satisfies most of these criteria:
 
-1. **Phản ánh nhu cầu thực:** khi công việc đến nhanh hơn khả năng xử lý, metric phải thay đổi theo hướng nhận biết được.
-2. **Có thể tác động bằng số replica:** thêm Pod cần làm mức tải/Pod hoặc hàng đợi giảm trong giới hạn hiện có.
-3. **Đến đủ sớm:** thời gian thu thập + tính toán + startup không để request trễ quá lâu mới có capacity.
-4. **Đơn vị dễ hiểu:** CPU%, requests/giây/Pod, concurrent requests, messages, tuổi message, lag.
-5. **Đủ ổn định:** không dao động quá nhanh hoặc bị một mẫu cực đoan chi phối.
-6. **Phân phạm vi đúng:** theo service, queue, consumer group, region, route hay loại công việc nếu cần.
-7. **Có ngưỡng từ thực nghiệm:** target dựa trên load test, throughput, saturation và SLO.
-8. **Có cơ chế dừng:** max replicas, resource quota, giới hạn chi phí và năng lực dependency.
+1. **Reflects real demand:** Moves noticeably when incoming work outpaces processing capacity.
+2. **Responds to adding replicas:** Extra Pods reduce per-Pod load or drain backlogs within system constraints.
+3. **Arrives early enough:** Collection + computation + startup latency leaves enough margin before requests miss SLOs.
+4. **Uses clear units:** CPU%, RPS/Pod, concurrent requests, message counts, message age, consumer lag.
+5. **Remains sufficiently stable:** Resists transient jitter or extreme outlier samples.
+6. **Scoped accurately:** Grouped by service, queue, consumer group, region, route, or job type where needed.
+7. **Grounded in empirical thresholds:** Targets come from load tests, throughput curves, saturation points, and SLOs.
+8. **Has explicit bounds:** Enforces max replicas, resource quotas, cost caps, and downstream limits.
 
-Không dùng một metric chỉ vì nó có sẵn trên dashboard. Ví dụ p99 latency tăng khi provider bên ngoài lỗi có thể khiến scale thêm Pod nhưng không làm provider nhanh hơn.
+Never pick a metric simply because a dashboard displays it. Scaling on p99 latency during an external provider outage spins up more Pods without speeding up the provider.
 
-## 5. Chọn tín hiệu theo loại workload
+## 5. Selecting Signals by Workload Type
 
-| Workload | Tín hiệu thường hữu ích | Rủi ro nếu chọn sai |
+| Workload | Useful Signals | Risk If Mischosen |
 |---|---|---|
-| API CPU-bound | CPU utilization, RPS/Pod, CPU throttling | Dùng memory không phản ánh nhu cầu tính toán |
-| API I/O-bound | In-flight requests, concurrency, RPS/Pod, queue wait | CPU thấp dù đang chờ hàng nghìn request |
-| WebSocket/SSE | Active connections/Pod, memory/concurrency | RPS thấp không nói connection ít |
-| Worker queue | Queue depth, backlog age, arrival/processing rate | Chỉ nhìn CPU khi worker chờ external I/O |
-| Kafka consumer | Consumer lag, lag per partition, throughput | Tăng Pod vượt khả năng partition |
-| Batch theo deadline | Remaining jobs, worker throughput, time-to-deadline | Queue count không xét hạn hoàn thành |
-| Memory-bound | Memory pressure, eviction, per-job footprint | Cache/JVM heap cao cả khi tải đã giảm |
-| Stream processor | Lag, checkpoint/processing rate, partition ownership | Scale ảnh hưởng state/rebalance |
-| Scheduled peak | Lịch dự báo kết hợp metric thực | Chờ tải tăng rồi mới bắt đầu khởi động Pod |
-| Dịch vụ giới hạn quota | Budget/concurrency/quota, queue | Scale demand vô hạn khiến upstream bị 429 |
+| CPU-bound API | CPU utilization, RPS/Pod, CPU throttling | Memory does not reflect compute demand |
+| I/O-bound API | In-flight requests, concurrency, RPS/Pod, queue wait | CPU looks low while thousands of requests stall |
+| WebSocket / SSE | Active connections/Pod, memory/concurrency | Low RPS hides high open connection counts |
+| Queue worker | Queue depth, backlog age, arrival vs. processing rate | Looking only at CPU while blocking on external I/O |
+| Kafka consumer | Consumer lag, per-partition lag, throughput | Scaling Pods past partition count leaves Pods idle |
+| Deadline-driven batch | Remaining jobs, worker throughput, time-to-deadline | Raw queue count ignores completion deadlines |
+| Memory-bound | Memory pressure, evictions, per-job footprint | Caches and JVM heap stay high even after load drops |
+| Stream processor | Lag, checkpoint/processing rate, partition ownership | Scaling triggers state shuffling and rebalances |
+| Scheduled peaks | Predictive schedules paired with live metrics | Reacting after load spikes wastes precious boot time |
+| Quota-capped service | Budget/concurrency/quota headroom, queue | Unbounded scale-out triggers upstream `429` errors |
 
-Có thể dùng nhiều chỉ số, nhưng mỗi chỉ số cần giải thích được: khi metric vượt target và thêm một replica, điều gì được kỳ vọng cải thiện?
+Multiple metrics can be combined, provided each has a clear causal explanation: when this metric crosses target and one replica is added, what improves?
 
-## 6. CPU utilization và resource requests
+## 6. CPU Utilization and Resource Requests
 
-CPU là một tín hiệu đơn giản, thường hiệu quả cho các service CPU-bound. Với HPA dùng resource CPU utilization, tỷ lệ được tính dựa trên **CPU request** của workload.
+CPU is a straightforward signal, often effective for CPU-bound services. In HPA `Resource` CPU utilization, percentages are computed relative to **CPU requests**.
 
-Ví dụ:
+Example:
 
 ~~~text
-CPU request của Pod: 500m
-CPU usage thực đo:   350m
-Utilization:         350/500 = 70%
+Pod CPU request:   500m
+Measured usage:    350m
+Utilization:       350/500 = 70%
 ~~~
 
-Nếu request được đổi từ 500m thành 1000m trong khi usage vẫn 350m, utilization thành 35%. HPA sẽ nhìn hai tình huống khác nhau, dù lượng CPU thực dùng giống nhau.
+If the request changes from `500m` to `1000m` while usage stays `350m`, utilization drops to `35%`. HPA reacts very differently even though real CPU consumption is unchanged.
 
-Nên đặt CPU requests sau khi profiling và load test, không thay requests chỉ để làm HPA tạo nhiều hoặc ít Pod hơn.
+Set CPU requests based on profiling and load testing—never tweak requests merely to coerce HPA into spawning more or fewer Pods.
 
-CPU phù hợp khi:
+CPU works well when:
 
-- Mỗi request cần nhiều tính toán.
-- Throughput tăng tương đối tỷ lệ với mức CPU sử dụng.
-- Tải phân bố đều giữa các Pod.
-- Không có dependency chung giới hạn trước CPU.
+- Requests perform substantial local computation.
+- Throughput scales roughly linearly with CPU usage.
+- Load distributes evenly across Pods.
+- No shared downstream caps throughput before CPU saturates.
 
-CPU dễ đánh lừa khi:
+CPU misleads when:
 
-- Dịch vụ đang chờ database/API bên ngoài: CPU thấp nhưng latency cao.
-- CPU limit gây throttling làm tail latency tăng.
-- Pod có nhiều request nhưng đều nằm ở thread/connection pool chờ.
-- CPU average che giấu Pod bị nóng do sticky session hoặc key skew.
-- Các bản deploy có requests khác nhau.
+- Services spend most of their time waiting on DBs or external APIs (low CPU, high latency).
+- Tight CPU limits cause throttling and spike tail latency.
+- Threads pile up waiting on connection pools.
+- Averages hide hot Pods caused by sticky sessions or key skew.
+- Concurrent deployments mix revisions with different CPU requests.
 
-Dùng CPU cùng latency, error rate, concurrency và dependency metrics để đánh giá hành vi toàn diện.
+Always evaluate CPU alongside latency, error rates, concurrency, and dependency metrics.
 
-## 7. Memory utilization và đặc tính JVM/cache
+## 7. Memory Utilization and JVM / Cache Behavior
 
-Memory không phải tín hiệu tải tuyến tính trong mọi ứng dụng. JVM heap, runtime allocator hoặc cache có thể giữ memory cao sau khi workload giảm. Nếu chỉ scale theo memory, hệ thống dễ scale lên nhưng rất khó tự scale xuống.
+Memory rarely scales linearly with load across applications. JVM heaps, runtime allocators, and caches often retain memory long after traffic drops. Scaling purely on memory makes workloads scale up readily yet refuse to scale back down.
 
-Memory có ích khi số concurrent jobs, active sessions hoặc mỗi request giữ một phần bộ nhớ tương đối ổn định. Trước khi dùng memory HPA, cần biết:
+Memory is useful when concurrent jobs, active sessions, or per-request footprints correlate predictably with memory usage. Before deploying memory-based HPA, confirm:
 
-- Working set/RSS và heap có ý nghĩa gì trong ứng dụng.
-- Mức memory requests, limits và nguy cơ OOMKill.
-- Cache có xu hướng nóng lên theo thời gian không.
-- Tỷ lệ memory/connection hoặc memory/job có tương đối ổn định không.
-- Thêm Pod có phân bổ bớt memory của Pod đang nóng không.
+- What working set/RSS vs. heap actually represent in your app.
+- Memory requests, limits, and `OOMKill` risks.
+- Whether caches grow monotonically over time.
+- Whether memory per connection or job stays stable.
+- Whether adding Pods relieves memory pressure on hot Pods.
 
-Memory leak cần được xử lý ở code; tăng Pod chỉ kéo dài thời gian tới khi lỗi xuất hiện.
+Fix memory leaks in code; adding Pods only postpones crashes.
 
-## 8. Requests per second trên mỗi Pod
+## 8. Requests Per Second (RPS) Per Pod
 
-Nếu API có chi phí request ổn định, có thể chọn target RPS/Pod dựa trên ngưỡng giữ được SLO.
+If an API has relatively uniform per-request cost, you can set a target RPS/Pod derived from SLO benchmarks.
 
-Công thức trực giác:
+Intuitive formula:
 
 ~~~text
 desiredReplicas = ceil(totalIncomingRPS / safeTargetRPSPerPod)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Incoming: 850 requests/second
-Mỗi Pod phục vụ ổn định: 100 requests/second
+Safe per-Pod capacity: 100 requests/second
 Desired = ceil(850/100) = 9
 ~~~
 
-Đây là phép tính gần đúng. Request đọc đơn giản có chi phí khác request tìm kiếm nặng hoặc xử lý ảnh. Với nhiều loại request, nên đo theo route/cohort hoặc dùng weighted work units đã được benchmark, ví dụ một request search nặng tương đương bốn request đọc đơn giản theo chi phí CPU đo được.
+This is an approximation. Simple reads cost far less than heavy search queries or image transforms. For mixed endpoints, measure per-route cohorts or benchmark weighted work units (e.g., one heavy search equals four simple reads in CPU cost).
 
-Không đưa raw user ID, order ID hoặc URL chứa ID riêng vào metric label; điều đó làm cardinality tăng và có nguy cơ lộ dữ liệu.
+Never place raw user IDs, order IDs, or ID-containing URLs in metric labels, which explodes metric cardinality and risks data exposure.
 
-RPS/Pod phản ánh lưu lượng mới, nhưng không tự phản ánh queue delay hoặc một dependency chung đang bị nghẽn.
+RPS/Pod tracks incoming demand, yet cannot detect queue buildup or shared downstream saturation on its own.
 
-## 9. In-flight requests và concurrency
+## 9. In-Flight Requests and Concurrency
 
-API I/O-bound thường bị giới hạn bởi số kết nối và tác vụ đồng thời hơn là CPU. Một request có thể giữ memory, socket, future hoặc thread khi chờ kết quả từ bên ngoài.
+I/O-bound APIs are typically constrained by active connections and concurrent operations rather than CPU. Each request holds sockets, futures, buffers, or threads while awaiting downstream responses.
 
-Nếu service đã kiểm thử mức concurrent requests/Pod an toàn, có thể dùng:
+Once safe per-Pod concurrency is benchmarked:
 
 ~~~text
 desiredReplicas = ceil(activeConcurrentRequests / targetPerPod)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 Active concurrent requests = 640
-Mục tiêu an toàn mỗi Pod = 80
+Safe target per Pod = 80
 Desired = ceil(640/80) = 8
 ~~~
 
-Cần thận trọng: nếu 640 request đồng thời là hậu quả database outage, thêm 8 Pod có thể tăng số request đang đợi cùng database. Sử dụng timeout, circuit breaker, bounded concurrency, rate limiting và backpressure để bảo vệ dependency.
+Be cautious: if 640 concurrent requests piled up because the database stalled, adding 8 more Pods drives even more waiting connections into the database. Pair concurrency scaling with timeouts, circuit breakers, bounded concurrency, rate limiting, and backpressure.
 
 ### Little's Law
 
-Trong hệ thống ổn định:
+In a stable system:
 
 ~~~text
 L = lambda × W
 
-L = số công việc trung bình hiện diện
-lambda = throughput trung bình/giây
-W = thời gian trung bình một công việc nằm trong hệ thống
+L = average concurrent work in the system
+lambda = average throughput per second
+W = average time each item spends in the system
 ~~~
 
-Ví dụ 200 RPS với latency trung bình 0,2 giây dẫn tới khoảng 40 request hiện diện. Nếu dependency chậm và latency lên 2 giây trong khi throughput vẫn 200 RPS, số request hiện diện có thể tăng tới 400. Đây là lý do concurrency hữu ích, đồng thời cho thấy thêm Pod chỉ có tác dụng nếu nguyên nhân chậm có thể mở rộng.
+For instance, 200 RPS at 0.2 s average latency produces ~40 concurrent requests. If a slow dependency pushes latency to 2 s at the same 200 RPS, concurrency jumps toward 400. This explains why concurrency is an informative signal—and why adding Pods helps only when the latency bottleneck is horizontally scalable.
 
-## 10. Queue depth và tốc độ xử lý worker
+## 10. Queue Depth and Worker Processing Rate
 
-Với worker queue, tổng số message đang chờ phải được đặt trong tương quan với tốc độ message đến và tốc độ xử lý.
+For queue workers, backlog counts must be weighed against arrival rates and worker processing rates.
 
-Công thức lập kế hoạch:
+Planning formula:
 
 ~~~text
 requiredThroughput =
@@ -242,96 +242,96 @@ desiredWorkers =
   ceil(requiredThroughput / safeMessagesPerSecondPerWorker)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Backlog:                 600 message
-Incoming rate:            30 message/giây
-Mục tiêu giải phóng queue: 30 giây
-Capacity mỗi worker:      10 message/giây
+Backlog:                   600 messages
+Incoming rate:              30 messages/second
+Target drain window:        30 seconds
+Capacity per worker:        10 messages/second
 
-Required throughput = 30 + 600/30 = 50 message/giây
+Required throughput = 30 + 600/30 = 50 messages/second
 Desired workers = ceil(50/10) = 5
 ~~~
 
-Giả định mỗi worker có throughput tương đối ổn định, công việc độc lập và downstream không bị giới hạn chung. Nếu một payment provider chỉ cho phép tối đa 30 request/giây, 5 worker vẫn không đạt mục tiêu.
+This assumes stable per-worker throughput, independent jobs, and no shared downstream cap. If a payment provider limits calls to 30 req/s, 5 workers still cannot hit the drain target.
 
-Bên cạnh queue length nên đo arrival rate, processing rate, retries/redeliveries, DLQ, message size, throughput per worker và business completion latency.
+Alongside queue depth, track arrival rate, processing rate, retries/redeliveries, DLQ depth, message size, per-worker throughput, and end-to-end business completion latency.
 
-## 11. Tuổi message cũ nhất và deadline
+## 11. Oldest-Message Age and Deadlines
 
-Một queue chỉ có 10 message vẫn có thể có vấn đề nếu message cũ nhất đã đợi 20 phút.
+A queue holding just 10 messages is still unhealthy if the oldest message has waited 20 minutes.
 
-**Oldest-message age** hoặc queue age là chỉ số quan trọng của khả năng hoàn thành đúng hạn. Tuy nhiên một poison message liên tục retry có thể khiến age tăng mãi; tăng hàng trăm worker vẫn không sửa được message đó.
+**Oldest-message age** (queue age) strongly reflects deadline compliance. Keep in mind, though, that a poison message stuck in retry loops drives message age upward indefinitely—spawning hundreds of workers will not cure a poison message.
 
-Đối với batch deadline, cần ước tính lượng việc còn lại và tốc độ:
+For deadline-bound batch processing, estimate remaining work against time left:
 
 ~~~text
-Remaining jobs:             2.400
-Mean time/job/worker:       4 giây
-Deadline còn:              600 giây
+Remaining jobs:             2,400
+Mean time/job/worker:       4 seconds
+Time remaining to deadline: 600 seconds
 
-Một worker có thể xử lý lý tưởng 600/4 = 150 job
-Số worker tối thiểu lý tưởng = ceil(2400/150) = 16
+One worker ideally finishes 600/4 = 150 jobs
+Ideal minimum workers = ceil(2400/150) = 16
 ~~~
 
-Kết quả bỏ qua retry, variance, provisioning latency và giới hạn dependency. Production cần thêm headroom từ thực nghiệm. Không dừng worker đang chạy job dài nếu chưa có checkpoint/resume hoặc shutdown an toàn.
+Ideal math ignores retries, variance, Pod provisioning lag, and dependency limits—always pad production budgets empirically. Never terminate workers running long jobs without checkpoint/resume or graceful shutdown.
 
-## 12. Kafka consumer lag và giới hạn partition
+## 12. Kafka Consumer Lag and Partition Limits
 
-Kafka consumer lag biểu diễn số message chưa xử lý/commit theo semantics của consumer group và partition. Consumer lag có thể dùng scale khi lag phản ánh công việc có thể chia đều.
+Kafka consumer lag tracks uncommitted/unprocessed messages per consumer group and partition. Lag works well for scaling when backlog distributes evenly across partitions.
 
-Tuy nhiên, với một consumer group thông thường, mỗi partition được gán cho tối đa một consumer trong group tại một thời điểm để xử lý theo cơ chế assignment. Nếu topic có 8 partition, tăng từ 8 lên 20 consumer không làm song song hóa thêm những partition đã được phân công; nhiều consumer có thể rảnh.
+However, within a standard consumer group, each partition is assigned to at most one consumer at a time. On an 8-partition topic, scaling from 8 to 20 consumers cannot parallelize existing partitions further; extra Pods sit idle.
 
-Cần xét:
+Account for:
 
-- Tổng số partition và lag từng partition.
-- Tốc độ message đến và throughput theo consumer.
-- Hot key/hot partition.
-- Rebalance khi tăng/giảm số consumer.
-- Idempotency khi broker redeliver.
-- Commit và checkpoint semantics.
-- Consumer startup time và state restoration.
-- Downstream DB/provider rate limit.
+- Total partition count and per-partition lag.
+- Message arrival rate and per-consumer throughput.
+- Hot keys and hot partitions.
+- Group rebalances triggered by scaling consumers up or down.
+- Consumer idempotency across broker redeliveries.
+- Offset commit and checkpoint semantics.
+- Consumer startup time and local state restoration.
+- Downstream DB or provider rate limits.
 
-Nếu một partition chứa phần lớn tải, giải pháp có thể là đổi partitioning/key distribution, batch hoặc kiến trúc xử lý, chứ không phải chỉ thêm Pod.
+If one hot partition holds most of the backlog, fix key distribution, partitioning, or processing design rather than adding Pods.
 
-## 13. HPA Kubernetes: công thức và hành vi
+## 13. Kubernetes HPA: Formula and Behavior
 
-HorizontalPodAutoscaler (HPA) là controller định kỳ đọc metric và tính desired replicas cho workload mục tiêu.
+`HorizontalPodAutoscaler` (HPA) periodically polls metrics and calculates desired replicas for a target workload.
 
-Phép tính cơ bản:
+Core calculation:
 
 ~~~text
 desiredReplicas =
   ceil(currentReplicas × currentMetricValue / desiredMetricValue)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 currentReplicas = 6
-CPU trung bình = 90% theo requests
+Average CPU = 90% of requests
 Target CPU = 60%
 
 desiredReplicas = ceil(6 × 90/60) = 9
 ~~~
 
-Controller thực tế còn tolerance, metric missing, Pod chưa ready, min/max replicas, stabilization và scale rate policy. Vì thế số replica thay đổi ở một thời điểm có thể không đúng bằng công thức lý tưởng.
+In practice, the controller also applies tolerance bands, missing-metric handling, unready Pod rules, min/max bounds, stabilization windows, and scale rate policies—so observed replica shifts may differ from the raw formula.
 
-Các loại metric phổ biến trong HPA autoscaling/v2:
+Common metric sources in `autoscaling/v2`:
 
-- **Resource:** CPU, memory.
-- **ContainerResource:** metric resource của container cụ thể nếu môi trường hỗ trợ.
-- **Pods:** giá trị metric trung bình trên Pod.
-- **Object:** metric của một đối tượng.
-- **External:** queue depth, workload demand hoặc metric ngoài Kubernetes qua adapter.
+- **`Resource`:** CPU, memory.
+- **`ContainerResource`:** Per-container resource metrics when supported.
+- **`Pods`:** Custom metric averaged across Pods.
+- **`Object`:** Metric tied to a specific Kubernetes object.
+- **`External`:** Queue depth, external workload demand, or off-cluster metrics via an adapter.
 
-Khi có nhiều metric, HPA thường tính đề xuất cho mỗi metric và chọn đề xuất cao nhất hợp lệ, trong các giới hạn controller. Metric lỗi hoặc thiếu có thể ngăn scale down nếu một metric khác đang đề xuất thu hẹp; cần xem HPA status/events.
+With multiple metrics, HPA computes a recommendation per metric and picks the highest valid replica count within policy limits. Missing or broken metrics can block scale-down even when other metrics recommend shrinking; always inspect HPA status and events.
 
-## 14. Ví dụ HPA autoscaling/v2 theo CPU
+## 14. `autoscaling/v2` CPU HPA Example
 
-Một API Checkout dùng 3–20 replica, target CPU utilization 65%:
+A Checkout API running 3–20 replicas targeting 65% CPU utilization:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -372,11 +372,11 @@ spec:
           periodSeconds: 60
 ~~~
 
-Ý nghĩa: HPA không hạ dưới 3 hoặc tăng quá 20 replica theo cấu hình; cố giữ CPU khoảng mục tiêu trong điều kiện workload mở rộng được. scaleUp policy giới hạn tốc độ tăng theo các cách được liệt kê; selectPolicy Max cho phép chọn mức thay đổi lớn hơn. scaleDown giữ cửa sổ lịch sử để tránh giảm vội và giới hạn số Pod bị giảm.
+Behavior: HPA stays between 3 and 20 replicas while aiming near 65% CPU utilization where workload scales horizontally. `scaleUp` caps growth rate via the listed policies, choosing the larger allowed step (`selectPolicy: Max`). `scaleDown` holds a 300-second stabilization window and trims cautiously (`selectPolicy: Min`) to avoid premature scale-in.
 
-Các con số là ví dụ; không áp dụng mặc định cho mọi hệ thống. Target và policies cần dựa trên thực nghiệm về startup, capacity, SLO, dependency và chi phí.
+Numbers here are illustrative—never copy blindly. Base targets and policies on measured startup time, capacity, SLOs, dependencies, and cost.
 
-### Deployment cần requests hợp lý
+### Deployments Need Reasonable Requests
 
 ~~~yaml
 apiVersion: apps/v1
@@ -412,13 +412,13 @@ spec:
             failureThreshold: 3
 ~~~
 
-Image tag trong ví dụ cần được thay bằng artifact thực; production thường nên pin digest bất biến. Bổ sung startup/liveness probes, bảo mật, graceful shutdown và resource policy theo nền tảng. CPU limit không nhất thiết cần đặt giống requests; xem CPU throttling và yêu cầu chia sẻ node.
+Substitute an immutable digest in production, and add startup/liveness probes, security settings, graceful shutdown, and platform resource policies. CPU limits do not have to equal requests; weigh throttling against node fairness policies.
 
-Khi sử dụng HPA, tránh để CI/CD hoặc GitOps liên tục viết đè trường replicas cố định, gây tranh chấp với HPA.
+When using HPA, ensure CI/CD or GitOps does not continuously overwrite `spec.replicas` on Deployments, which causes constant tug-of-war with HPA.
 
-## 15. Kiểm tra HPA và nguồn metrics
+## 15. Inspecting HPA and Metric Pipelines
 
-Các lệnh đọc trạng thái thường dùng:
+Common inspection commands:
 
 ~~~bash
 kubectl get hpa
@@ -428,71 +428,71 @@ kubectl get pods -l app=checkout-api -o wide
 kubectl top pods -l app=checkout-api
 ~~~
 
-Nếu metrics-server hoặc metrics adapter không hoạt động, HPA có thể báo unknown metric, không tính được desired hoặc giữ nguyên số Pod. Đọc HPA conditions, events, metric targets và logs của controller/adapter khi cần.
+If `metrics-server` or a custom metrics adapter fails, HPA reports `<unknown>` metrics, stops computing desired counts, or leaves replicas unchanged. Check HPA conditions, events, metric targets, and adapter logs.
 
-Một Prometheus dashboard có metric chưa đủ để HPA dùng được nó. Custom/external metrics cần luồng cung cấp qua API/adapter phù hợp. Đặt tên metric, đơn vị, scope và labels nhất quán, đồng thời xử lý missing/stale data.
+Having a metric on a Prometheus dashboard does not automatically expose it to HPA. Custom/external metrics require a configured API/adapter pipeline with consistent metric names, units, scopes, labels, and handling for missing or stale data.
 
-## 16. Scale-up nhanh và vấn đề cold start
+## 16. Rapid Scale-Up and the Cold-Start Problem
 
-Quyết định tăng Pod không đồng nghĩa tăng capacity tức thời.
+Adding desired Pods does not instantly add serving capacity.
 
 ~~~text
-Tải tăng
-  -> hệ thống thu metric
-  -> adapter cung cấp metric
-  -> HPA tính desired replicas
-  -> ReplicaSet tạo Pod
-  -> scheduler tìm node
-  -> node autoscaler cấp node nếu cần
-  -> pull image, khởi động ứng dụng
-  -> warm-up, readiness success
-  -> load balancer gửi traffic
+Load rises
+  -> metric scraped/collected
+  -> adapter exposes metric
+  -> HPA computes desired replicas
+  -> ReplicaSet creates Pods
+  -> scheduler places Pods on nodes
+  -> node autoscaler provisions nodes if needed
+  -> image pull, container start, app boot
+  -> warm-up, readiness probe passes
+  -> load balancer routes traffic to new Pods
 ~~~
 
-Ví dụ tải tăng gấp 10 lần trong 20 giây nhưng Java service cần 90 giây startup; autoscaling chỉ theo CPU có thể phản ứng quá chậm. Một số hướng cải thiện:
+If traffic jumps 10x in 20 seconds while a Java service takes 90 seconds to boot, reactive CPU HPA responds far too late. Mitigations:
 
-- Duy trì minReplicas và capacity headroom theo traffic baseline.
-- Tối ưu image pull, startup, cache warm-up và readiness.
-- Provision node trước peak dự báo được.
-- Scheduled/preemptive scaling trước flash sale.
-- Chọn tín hiệu sớm hơn, như arrival rate, backlog, concurrency.
-- Bảo vệ service bằng queueing, rate limiting và load shedding trong lúc chờ Pod.
-- Đo time-to-ready thực tế chứ không chỉ thời gian HPA ra quyết định.
+- Maintain `minReplicas` and baseline capacity headroom.
+- Optimize image size/pulling, startup time, cache warm-up, and readiness speed.
+- Pre-provision nodes ahead of known traffic peaks.
+- Use scheduled/preemptive scaling before flash sales.
+- Pick earlier leading signals such as arrival rate, backlog, or concurrency.
+- Protect services with bounded queues, rate limiting, and load shedding while Pods start.
+- Measure end-to-end **time-to-ready**, not just how fast HPA updates `desiredReplicas`.
 
-Một policy tốt phải tính tới tổng thời gian từ phát hiện tải đến Pod sẵn sàng, không chỉ mức target.
+A sound scaling policy accounts for the entire pipeline from load detection to ready Pod—not just the target percentage.
 
-## 17. Stabilization, cooldown và flapping
+## 17. Stabilization, Cooldown, and Flapping
 
-Nếu RPS dao động 200 -> 900 -> 250 -> 850, việc scale Pod theo từng nhịp ngắn có thể gây:
+If RPS oscillates `200 -> 900 -> 250 -> 850`, chasing every short swing causes:
 
-- Start/stop Pod liên tục.
-- Cache miss và kết nối mới.
-- Message consumer rebalance nhiều lần.
-- Tăng image pulls và tải scheduler.
-- DB connections dao động.
-- Chi phí tăng mà latency không ổn định.
+- Continuous Pod churn.
+- Cold caches and connection churn.
+- Repeated message consumer rebalances.
+- Extra image pulls and scheduler overhead.
+- Unstable DB connection counts.
+- Higher bills paired with erratic latency.
 
-Có thể giảm dao động bằng:
+Dampen oscillation using:
 
-- **Stabilization window:** xét lịch sử đề xuất replica, đặc biệt trước khi scale down.
-- **Rate policy:** giới hạn số Pod/percentage thay đổi trong một khoảng.
-- **Cooldown:** tránh scale down tức thời sau đỉnh tải theo cơ chế controller đang dùng.
-- **Hysteresis:** tách ngưỡng tăng và giảm để tránh bật/tắt quanh một mốc.
-- **Smoothing:** chọn cửa sổ aggregation phù hợp cho metric.
-- **Minimum replicas:** có headroom khi startup chậm.
-- **Readiness và graceful shutdown:** không nhận request sớm hoặc cắt job đang chạy.
+- **Stabilization windows:** Look back across historical recommendations, especially before scaling down.
+- **Rate policies:** Cap Pods or percentage changed per time interval.
+- **Cooldowns:** Prevent immediate scale-down after spikes per controller mechanics.
+- **Hysteresis:** Separate scale-up and scale-down thresholds.
+- **Smoothing:** Choose suitable metric aggregation windows.
+- **Minimum replicas:** Keep baseline headroom when cold starts are slow.
+- **Readiness and graceful shutdown:** Prevent premature traffic or dropped in-flight work.
 
-Không đặt cooldown quá dài chỉ để loại bỏ dao động, vì nó có thể giữ nhiều Pod vô ích. Cần hiểu nhịp traffic, startup và thời gian quay về tải bình thường.
+Do not set excessively long cooldowns merely to hide flapping, as you will pay for idle Pods unnecessarily. Match settings to traffic cadence, boot duration, and decay rates.
 
-## 18. KEDA và event-driven autoscaling
+## 18. KEDA and Event-Driven Autoscaling
 
-KEDA hỗ trợ scale workload theo nguồn event hoặc external metrics như queue length, Kafka lag, Prometheus query và nhiều nguồn tích hợp. Một mô hình:
+**KEDA** scales workloads from event sources and external metrics such as queue lengths, Kafka lag, Prometheus queries, and many built-in scalers. Typical architecture:
 
 ~~~text
-Queue/Prometheus/Kafka
+Queue / Prometheus / Kafka
          |
          v
-KEDA Scaler
+    KEDA Scaler
          |
          v
 External metric / HPA
@@ -501,10 +501,10 @@ External metric / HPA
 Deployment replicas
          |
          v
-Worker Pods
+    Worker Pods
 ~~~
 
-Một ví dụ cấu hình tham khảo cho worker nhận RabbitMQ messages:
+Illustrative RabbitMQ worker scaler:
 
 ~~~yaml
 apiVersion: keda.sh/v1alpha1
@@ -528,216 +528,216 @@ spec:
         name: rabbitmq-auth
 ~~~
 
-Cấu hình là minh họa cho các trường quan trọng; để chạy thật phải có KEDA phiên bản tương thích, connection/authentication/TriggerAuthentication hợp lệ, permission và queue thật. Cú pháp từng scaler cần đối chiếu với phiên bản KEDA đang cài.
+This snippet illustrates key fields; production use requires a compatible KEDA version, valid connections, `TriggerAuthentication`, permissions, and live queues. Verify exact scaler keys against your installed KEDA docs.
 
-**Scale-to-zero** hữu ích nếu không có message trong thời gian dài, nhưng có cold start khi queue có công việc mới. Không phù hợp nếu completion deadline quá ngắn hoặc trigger không đáng tin cậy. Có thể giữ minReplicaCount lớn hơn 0 để giảm độ trễ.
+**Scale-to-zero** saves money during long idle periods yet incurs cold-start latency when new messages arrive. Avoid scale-to-zero when deadlines are tight or triggers are unreliable; set `minReplicaCount > 0` to keep warm workers ready.
 
-Phân biệt pollingInterval, cooldownPeriod và behavior của HPA: một tham số cooldown không nhất thiết kiểm soát mọi lần scale giữa các mức replica dương.
+Distinguish `pollingInterval`, `cooldownPeriod` (governing scale-to-zero delays), and HPA `behavior` (governing scaling between positive replica counts).
 
-## 19. Nhiều tín hiệu scale cùng lúc
+## 19. Combining Multiple Scaling Signals
 
-Với một API có cả tính toán CPU và request đang chờ I/O, có thể cân nhắc CPU và in-flight requests.
+For an API mixing CPU work and I/O waits, you might combine CPU utilization and in-flight requests:
 
 ~~~text
-Metric CPU đề xuất:          7 replica
-Metric concurrency đề xuất: 11 replica
-Đề xuất cao hơn hợp lệ:     11 replica
+CPU metric recommends:          7 replicas
+Concurrency metric recommends: 11 replicas
+Highest valid recommendation:  11 replicas
 ~~~
 
-Kết quả thực vẫn chịu min/max, scale policy và availability của metrics. Chọn nhiều metric chỉ khi từng cái có lý do rõ ràng; metric nhiễu có thể làm scale bất thường, còn lỗi metric có thể khiến scale down bị trì hoãn.
+Actual replica counts remain bounded by min/max limits, scale policies, and metric health. Add multiple metrics only when each has a clear justification; noisy metrics cause erratic scaling, and failing metrics can block scale-down.
 
-Các tín hiệu như p99 latency, DB timeout hoặc business completion nên thường là **guardrails/diagnostics** trước khi được đưa vào vòng phản hồi điều khiển. Nếu latency tăng do DB outage, scale API vô giới hạn là sai hướng.
+Keep signals like p99 latency, DB timeouts, and business completion rates primarily as **guardrails and diagnostics** rather than direct control-loop inputs—scaling API replicas endlessly when the DB is down makes things worse.
 
-## 20. Autoscaling không sửa được dependency bị nghẽn
+## 20. Autoscaling Cannot Fix Bottlenecked Dependencies
 
-Giả sử Checkout tăng từ 5 lên 30 Pod, nhưng payment provider có quota chung 300 RPS trong khi Checkout nhận 900 RPS. Dù Pod của Checkout khỏe, tối đa khoảng 300 lời gọi tới provider qua quota nếu mỗi request đều cần một lời gọi và không có cơ chế khác.
+Suppose Checkout scales from 5 to 30 Pods while its payment provider enforces a global 300 RPS quota against 900 RPS incoming demand. Even with 30 healthy Checkout Pods, at most ~300 calls/sec succeed if every request calls the provider synchronously.
 
-Tương tự, database có thể chỉ chịu được một số connections/queries đồng thời. Nếu 30 Pod mỗi Pod có pool 40 connections, tiềm năng lên tới 1.200 connections; scale thêm có thể làm DB chậm hơn.
+Similarly, databases enforce finite connection and query limits. Thirty Pods with 40-connection pools can attempt up to 1,200 concurrent DB connections—pushing the DB deeper into overload.
 
-Cần kiểm tra:
+Audit downstream constraints:
 
-- DB connection acquisition wait, lock wait, CPU, IOPS và query plans.
-- Provider quota, rate limit và HTTP 429.
-- Broker partition, hot keys và consumer group.
-- Network connections, DNS/NAT ports và egress.
-- Concurrency/connection pool tại mỗi service.
-- Retry storm hoặc các request đồng thời tăng do upstream fan-out.
+- DB connection acquisition wait, lock contention, CPU, IOPS, and query plans.
+- External provider quotas, rate limits, and HTTP `429` responses.
+- Broker partitions, hot keys, and consumer group limits.
+- Network connections, DNS/NAT ephemeral ports, and egress bandwidth.
+- Per-service concurrency and connection pool caps.
+- Retry storms and upstream fan-out amplification.
 - Shared cache saturation.
 
-Giới hạn maxReplicas theo capacity của hệ thống và dùng rate limiting, circuit breaker, backpressure, queue, batching hoặc cache để bảo vệ dependency. Một service autoscale tốt không được phá SLO của dịch vụ phía sau.
+Cap `maxReplicas` in alignment with total system capacity, and protect downstreams using rate limiting, circuit breakers, backpressure, queues, batching, or caching. Good autoscaling never wrecks downstream SLOs.
 
-## 21. Scale-down an toàn
+## 21. Safe Scale-Down
 
-Scale down thường khó hơn scale up với công việc đang xử lý.
+Scaling down safely is harder than scaling up when work is in flight.
 
-Quy trình mong muốn:
-
-~~~text
-Controller giảm desired replicas
-       |
-       v
-Pod được chọn terminate
-       |
-       v
-Rút khỏi routing nhận request mới
-       |
-       v
-Hoàn tất/hủy có kiểm soát in-flight work
-       |
-       v
-Commit/ack/checkpoint đúng semantics
-       |
-       v
-Đóng tài nguyên và thoát
-~~~
-
-Với HTTP/gRPC/WebSocket cần graceful drain, connection behavior và thời gian shutdown phù hợp. Với worker queue, chỉ ack message sau khi xử lý hoàn thành theo contract; nếu dừng giữa job, phải có retry/redelivery và idempotency. Với batch dài, cần checkpoint/resume.
-
-Nếu service có local state, leader election, partition assignment hoặc lưu trữ gắn Pod, không được coi scale-down như xóa một process stateless. StatefulSet và broker có yêu cầu riêng về consistency/quorum.
-
-## 22. Quan hệ giữa HPA, rolling update và canary
-
-Một deployment đang rolling update có thể có hai version Pod cùng lúc. HPA có thể thay desired replicas đúng khi version mới đang khởi động, tạo những hiệu ứng:
-
-- Version mới dùng CPU cao vì regression, HPA tăng replica và che giấu vấn đề.
-- Pod cũ bị drain, Pod mới chưa ready, capacity tạm giảm.
-- Cấu hình CPU requests của hai version khác, average utilization khó so.
-- maxSurge, maxUnavailable và HPA scale cùng lúc tạo áp lực lên node.
-- Canary nhận một phần traffic, nhưng metrics tổng gộp làm khó thấy bản mới chậm.
-
-Nên gắn service.version, deployment revision hoặc rollout stage vào traces/logs và metric phù hợp. So throughput/Pod, p95 latency, business success giữa các version để kiểm tra thay đổi hiệu quả.
-
-Không coi "CPU thấp sau deploy" là bằng chứng tối ưu tốt nếu số Pod tăng gấp đôi; kiểm tra tổng chi phí/tác vụ và SLO.
-
-## 23. Capacity planning theo nhiều tầng
-
-Ví dụ API có 8 Pod, mỗi Pod xử lý an toàn 100 RPS, tổng danh nghĩa 800 RPS. Khi lưu lượng đạt 650 RPS, còn 150 RPS headroom cho peak ngắn.
-
-Nếu HPA tăng từ 8 lên 16 Pod nhưng cluster chỉ chứa tối đa 10 Pod:
+Desired flow:
 
 ~~~text
-Desired Pod:   16
-Schedulable:   10
-Pending:        6
+Controller reduces desired replicas
+       |
+       v
+Pod selected for termination
+       |
+       v
+Removed from routing for new requests
+       |
+       v
+In-flight work completed or canceled cleanly
+       |
+       v
+Offsets / acks / checkpoints committed per contract
+       |
+       v
+Resources closed and process exits
 ~~~
 
-Phải xác minh node autoscaler có thể bổ sung node, quota và tài nguyên cloud có đủ không. Thời gian tăng node cùng startup Pod quyết định latency trong spike.
+HTTP/gRPC/WebSocket workloads require graceful draining, connection handling, and adequate termination windows. Queue workers must ack messages only after durable completion, backed by idempotency and redelivery if interrupted. Long batch jobs need checkpoint/resume.
 
-Capacity planning còn cần:
+Workloads holding local state, leader locks, partition leases, or Pod-attached storage cannot be scaled down like stateless processes. StatefulSets and brokers carry strict quorum and consistency rules.
 
-- Số replica tối thiểu để chịu node/AZ failure.
-- PodDisruptionBudget và topology spread.
-- CPU/memory requests/limits và scheduler fragmentation.
-- Tài nguyên được reserve cho system components.
-- Giới hạn max pods/node và IP address.
-- Kết nối DB/provider theo tổng số Pod.
-- Chi phí lưu lượng egress, load balancer và logging.
-- Khả năng scale-down node khi không còn cần.
+## 22. Interactions Among HPA, Rolling Updates, and Canaries
 
-Không chọn min/max replicas chỉ từ một biểu đồ CPU; phải gắn với nhu cầu và giới hạn toàn hệ thống.
+During a rolling update, two Pod revisions coexist. HPA may adjust `desiredReplicas` mid-rollout, producing subtle interactions:
 
-## 24. Dashboard cần đo những gì?
+- If the new version has a CPU regression, HPA scales up and masks the regression.
+- Old Pods drain while new Pods boot, causing temporary capacity dips.
+- If the two revisions change CPU requests, average utilization becomes skewed.
+- `maxSurge`, `maxUnavailable`, and HPA scale-out compete for node space simultaneously.
+- Aggregated metrics obscure slower performance on a small canary slice.
 
-| Nhóm | Các chỉ số quan trọng |
+Tag traces, logs, and metrics with `service.version`, deployment revision, or rollout stage. Compare per-Pod throughput, p95 latency, and business success rates across cohorts before promoting.
+
+Never interpret "lower CPU after deploy" as an optimization win if replica count doubled—check total cost per unit of work and SLO compliance.
+
+## 23. Multi-Layer Capacity Planning
+
+Suppose an API runs 8 Pods, each safely handling 100 RPS (800 RPS nominal total). At 650 RPS, 150 RPS of headroom absorbs brief bursts.
+
+If HPA tries to jump from 8 to 16 Pods while the cluster fits only 10:
+
+~~~text
+Desired Pods:   16
+Schedulable:    10
+Pending:         6
+~~~
+
+Verify that the node autoscaler can actually provision nodes within cloud quotas and region capacity. Node provisioning time plus Pod startup time determines spike latency.
+
+Comprehensive capacity planning covers:
+
+- Minimum replicas for node/AZ failure resilience.
+- `PodDisruptionBudget` and topology spread constraints.
+- CPU/memory requests/limits and scheduler bin-packing fragmentation.
+- System-reserved capacity on nodes.
+- Max Pods per node and VPC IP address limits.
+- Aggregate DB and provider connections at `maxReplicas`.
+- Egress traffic, load balancer, and logging costs.
+- Node scale-down feasibility once traffic subsides.
+
+Never pick `minReplicas`/`maxReplicas` from a single CPU graph—align with end-to-end system limits.
+
+## 24. What Dashboards Should Track
+
+| Category | Key Metrics |
 |---|---|
-| Autoscaler | Current/desired replicas, target/current metrics, conditions, events |
-| Pod | Ready/Available/Pending/Unhealthy, restarts, OOMKills |
-| Node | Allocatable/capacity, pending reasons, provisioning duration |
+| Autoscaler | Current vs. desired replicas, target vs. current metrics, conditions, events |
+| Pods | Ready/Available/Pending/Unhealthy counts, restarts, OOMKills |
+| Nodes | Allocatable capacity, Pending reasons, node provisioning duration |
 | Traffic | Incoming RPS, concurrency, queue depth, lag, arrival rate |
 | Performance | p50/p95/p99 latency, throughput per Pod |
-| Reliability | 5xx, timeout, retry, DLQ, data correctness |
-| Dependencies | DB pool wait, provider 429, broker lag, network saturation |
-| Cost | CPU/memory requested và used, node hours, overprovisioning |
+| Reliability | 5xx rates, timeouts, retries, DLQ depth, data correctness |
+| Dependencies | DB pool wait, provider `429`s, broker lag, network saturation |
+| Cost | Requested vs. used CPU/memory, node-hours, overprovisioning waste |
 | Scale lifecycle | Time-to-detect, time-to-scale, time-to-ready |
-| Business | Completion rate, processing deadline, transaction consistency |
+| Business | Completion rate, deadline compliance, transaction consistency |
 
-Ví dụ timeline:
+Example incident timeline:
 
 ~~~text
-14:00  RPS tăng
-14:01  HPA desired từ 4 lên 12
-14:01  4 Pod Pending vì thiếu node
-14:03  Node mới ready
-14:04  Các Pod ứng dụng ready
-14:05  p95 latency giảm
+14:00  RPS surges
+14:01  HPA raises desired from 4 to 12
+14:01  4 Pods Pending due to insufficient node capacity
+14:03  New nodes become Ready
+14:04  New app Pods pass readiness
+14:05  p95 latency drops back down
 ~~~
 
-HPA có thể đã ra quyết định hợp lý nhưng capacity đến quá muộn. Cần cải thiện headroom/provisioning hoặc dự báo tải, không chỉ thay CPU target.
+HPA reacted promptly, yet capacity arrived too late. Improve baseline headroom, pre-warming, or node provisioning speed rather than just lowering the CPU target.
 
-## 25. Troubleshooting autoscaling
+## 25. Troubleshooting Autoscaling
 
-### 25.1. CPU cao nhưng HPA không tăng Pod
+### 25.1. High CPU Yet HPA Does Not Scale Up
 
-Kiểm tra scaleTargetRef, metrics availability, CPU requests, maxReplicas, HPA conditions/events, scaleUp policy và khả năng có công cụ khác ghi đè replicas.
+Check `scaleTargetRef`, metric pipeline health, Pod CPU requests, `maxReplicas`, HPA conditions/events, `scaleUp` policies, and whether GitOps/CI is overwriting `replicas`.
 
-### 25.2. HPA muốn tăng nhưng Pod Pending
+### 25.2. HPA Scales Desired Replicas Yet Pods Stay Pending
 
-Kiểm tra namespace ResourceQuota, Pod resource requests, scheduler events, node capacity, affinity/taints, image pull, PVC, PodSecurity/admission và node autoscaler.
+Check namespace `ResourceQuota`, Pod resource requests, scheduler events, node capacity, affinity/taints, image pulls, PVCs, PodSecurity/admission rules, and node autoscaler logs/quotas.
 
-### 25.3. Pod tăng nhưng p95 không giảm
+### 25.3. Pods Scale Up Yet p95 Latency Does Not Drop
 
-Kiểm tra dependency saturation, DB connection pool, lock, provider quota, traffic skew, retry, cache misses và throughput thực/Pod. Thêm Pod không giải quyết bottleneck dùng chung.
+Check dependency saturation, DB connection pools, locks, provider quotas, traffic skew, retries, cache misses, and actual per-Pod throughput. More Pods cannot cure a shared bottleneck.
 
-### 25.4. Replica dao động liên tục
+### 25.4. Replicas Oscillate Continuously
 
-Kiểm tra metric interval, noise, stabilization, cooldown, requests quá thấp, startup/readiness delay và nhịp burst. Điều chỉnh scale rate phù hợp, không chỉ tăng cooldown tùy tiện.
+Inspect metric scrape intervals, signal noise, stabilization windows, cooldowns, overly small CPU requests, startup/readiness lags, and burst cadence. Tune scaling rates deliberately instead of arbitrarily inflating cooldowns.
 
-### 25.5. Queue lag không giảm
+### 25.5. Queue Lag Does Not Shrink
 
-Xem partition count, hot partition, dead-letter/poison messages, throughput/worker, consumer rebalance, DB/provider quota và trạng thái ack/retry.
+Inspect partition counts, hot partitions, poison/DLQ messages, per-worker throughput, consumer rebalances, DB/provider quotas, and ack/retry loops.
 
-### 25.6. Autoscaler không giảm replica
+### 25.6. Autoscaler Refuses to Scale Down
 
-Kiểm tra minReplicas, stabilization window, stale metric, memory cache, metric ngoài có giá trị không giảm, và workload thực sự còn công việc.
+Check `minReplicas`, stabilization windows, stale metrics, retained JVM/cache memory, non-zero external metrics, and whether genuine backlog remains.
 
-### 25.7. Scale-to-zero không thức dậy
+### 25.7. Scale-to-Zero Fails to Wake Up
 
-Kiểm tra scaler connection/auth, external metrics, polling, queue event, KEDA/controller logs, node capacity, Pod readiness và quyền truy cập. Không coi dữ liệu metric thiếu là queue rỗng nếu chưa có chính sách xử lý failure.
+Check scaler connectivity/auth, external metrics, polling intervals, queue events, KEDA/controller logs, node capacity, Pod readiness, and permissions. Never let missing metric errors masquerade as an empty queue without explicit failure handling.
 
-## 26. Load test để kiểm chứng
+## 26. Validating Autoscaling with Load Tests
 
-Một kịch bản kiểm thử thực tế gồm:
+A realistic test suite includes:
 
-1. **Baseline:** traffic thấp, replicas nằm ở mức bình thường.
-2. **Ramp-up:** tăng RPS dần, đo độ trễ từ tải tới desired replicas.
-3. **Burst:** tăng tải đột ngột, đo SLO trong thời gian chờ capacity.
-4. **Sustained peak:** giữ tải cao, kiểm tra throughput và dependency.
-5. **Ramp-down:** giảm tải, kiểm tra stabilization và graceful shutdown.
-6. **Oscillation:** thay đổi tải liên tục, tìm hiện tượng flapping.
-7. **Metric failure:** dừng cung cấp metrics để kiểm tra trạng thái HPA.
-8. **Node shortage:** để Pod Pending có kiểm soát, quan sát node autoscaler.
-9. **Dependency degraded:** mô phỏng DB chậm/provider 429, xem autoscaler có tăng tải sai hướng không.
-10. **Rolling update under load:** deploy một version mới khi HPA đang scale.
-11. **Long-running queue job:** scale down khi worker có job, kiểm tra ack/checkpoint.
-12. **Consumer rebalance:** quan sát downtime và lag khi đổi số Pod.
+1. **Baseline:** Low traffic keeping replicas at minimum baseline.
+2. **Ramp-up:** Gradual RPS climb measuring time from load increase to desired replicas.
+3. **Burst:** Sharp traffic spike measuring SLO compliance while waiting for capacity.
+4. **Sustained peak:** Prolonged high load verifying steady throughput and dependencies.
+5. **Ramp-down:** Load drop testing stabilization windows and graceful shutdown.
+6. **Oscillation:** Alternating traffic waves checking for flapping.
+7. **Metric outage:** Interrupting metric adapters to observe HPA fallback behavior.
+8. **Node shortage:** Triggering controlled Pod Pending states to verify node autoscaling.
+9. **Dependency degradation:** Simulating slow DB or `429`s to confirm autoscalers do not amplify failures.
+10. **Rolling update under load:** Deploying a new version mid-scaling.
+11. **Long-running queue jobs:** Scaling down active workers to verify acks/checkpoints.
+12. **Consumer rebalance:** Measuring lag and disruption as consumer Pod counts change.
 
-Đo không chỉ replica count mà cả request latency, retry, time-to-ready, Pod Pending duration, cost và business correctness. Nếu 20 Pod mới xuất hiện nhưng người dùng vẫn timeout, autoscaling chưa đạt mục tiêu.
+Measure more than replica counts: track request latency, retries, time-to-ready, Pending durations, infrastructure cost, and business correctness. Spawning 20 extra Pods while users still time out means autoscaling failed its purpose.
 
-## 27. Bài tập tính toán
+## 27. Calculation Exercises
 
-### Bài 1: HPA CPU
+### Exercise 1: CPU HPA
 
-Có 5 replicas, CPU trung bình 84%, target 60%. Bỏ qua tolerance và policies:
+5 current replicas at 84% average CPU against a 60% target. Ignoring tolerance and rate policies:
 
 ~~~text
 desired = ceil(5 × 84 / 60) = ceil(7) = 7
 ~~~
 
-Nếu maxReplicas=6, số replica không thể vượt 6 theo cấu hình. Tăng max cần đi kèm kiểm tra node/dependency capacity.
+If `maxReplicas: 6`, HPA caps replicas at 6. Raising max replicas requires checking node and dependency headroom.
 
-### Bài 2: RPS/Pod
+### Exercise 2: RPS Per Pod
 
-Incoming 1.250 RPS, benchmark cho thấy 140 RPS/Pod giữ được SLO:
+Incoming traffic is 1,250 RPS; benchmarks show 140 RPS/Pod meets SLO:
 
 ~~~text
-desired = ceil(1250/140) = ceil(8,93) = 9
+desired = ceil(1250/140) = ceil(8.93) = 9
 ~~~
 
-Có thể cần thêm headroom cho burst, node failure, rolling update và traffic phân phối không đều.
+Add headroom for bursts, node loss, rolling updates, and uneven load balancing.
 
-### Bài 3: Queue
+### Exercise 3: Queue Drain
 
-Backlog 1.800 jobs, mỗi giây thêm 20 jobs; mỗi worker xử lý 10 jobs/giây. Muốn xóa backlog trong 60 giây:
+Backlog is 1,800 jobs, arrival rate is 20 jobs/s, and each worker finishes 10 jobs/s. Target drain window is 60 seconds:
 
 ~~~text
 Arrival = 20 jobs/s
@@ -746,77 +746,77 @@ Required throughput = 50 jobs/s
 Required workers = ceil(50/10) = 5
 ~~~
 
-Nếu dependency chung chỉ chịu 30 jobs/s, kết quả lý tưởng này không khả thi. Phải xử lý quota hoặc thay đổi deadline.
+If a shared dependency caps throughput at 30 jobs/s, this ideal target is impossible—either raise downstream quota or relax the deadline.
 
-### Bài 4: Kafka lag
+### Exercise 4: Kafka Lag
 
-Topic có 6 partition, consumer group hiện có 6 Pod và hầu hết lag nằm trong 1 partition. Scale lên 18 Pod có làm throughput gấp ba?
+A topic has 6 partitions, the consumer group runs 6 Pods, and nearly all lag sits in 1 partition. Will scaling to 18 Pods triple throughput?
 
-Không. Partition và hot-key distribution đang giới hạn xử lý song song. Cần kiểm tra key, partitioning và per-partition throughput.
+No. Partition count and hot-key skew cap parallelism. Fix key distribution, partitioning, or per-partition processing speed.
 
-### Bài 5: Memory
+### Exercise 5: Memory Retention
 
-Một Java service giữ 70% memory suốt 30 phút sau khi RPS giảm gần 0 vì cache không giải phóng. Dùng memory HPA đơn lẻ có hạ replica hợp lý không?
+A Java service holds 70% memory for 30 minutes after RPS drops near zero because caches do not evict. Will memory-only HPA scale replicas down properly?
 
-Có thể không. Cần đo nhu cầu việc thực, memory pressure/eviction và đặc tính cache để chọn hoặc bổ sung tín hiệu tốt hơn.
+Probably not. Measure real work demand, memory pressure/evictions, and cache retention to pick or supplement better signals.
 
-### Bài 6: Little's Law
+### Exercise 6: Little's Law
 
-Throughput 300 RPS, latency trung bình 0,4 giây:
+Throughput is 300 RPS with 0.4 s average latency:
 
 ~~~text
-L = 300 × 0,4 = 120 request hiện diện trung bình
+L = 300 × 0.4 = 120 average concurrent requests
 ~~~
 
-Nếu latency tăng lên 2 giây do dependency và throughput vẫn 300 RPS, L có thể gần 600. Đây là tín hiệu đang chờ nhiều hơn, không tự chứng minh thêm replica API sẽ làm dependency nhanh hơn.
+If a dependency slows down and pushes latency to 2 s at the same 300 RPS, `L` approaches 600. This signals growing concurrency wait—not proof that adding API Pods will speed up the dependency.
 
-## 28. Checklist production
+## 28. Production Checklist
 
-- [ ] Phân loại workload: CPU, I/O, queue, streaming, stateful.
-- [ ] Đo throughput/Pod và startup/readiness time trong điều kiện đại diện.
-- [ ] Chọn tín hiệu có thể giảm bằng thêm replica và có đơn vị rõ.
-- [ ] Định nghĩa target, min/max replicas, scale up/down rates và stabilization.
-- [ ] CPU/memory requests/limits được đặt theo profiling và chính sách cluster.
-- [ ] Đủ node capacity hoặc có node autoscaler với kế hoạch headroom.
-- [ ] Readiness, startup probes, draining, graceful shutdown hoạt động.
-- [ ] HPA/custom/external metrics thực sự được adapter cung cấp.
-- [ ] Không có công cụ GitOps/CI liên tục ghi đè replicas.
-- [ ] Có giới hạn DB connections, provider quota và dependency concurrency.
-- [ ] Queue worker hỗ trợ idempotency, ack/redelivery và checkpoint khi cần.
-- [ ] Consumer group/partitioning giới hạn parallelism đã được tính.
-- [ ] Metrics/logs/traces theo dõi scale events và SLO.
-- [ ] Có dashboard desired/current/ready/Pending replicas.
-- [ ] Đã thử load ramp, burst, scale-down, metric failure, node shortage.
-- [ ] Đã kiểm chứng behavior khi rolling update/canary và dependency degraded.
-- [ ] Có runbook khi HPA không tăng, Pod Pending, flapping hoặc queue lag không giảm.
-- [ ] Chi phí và correctness được đánh giá cùng latency/availability.
+- [ ] Classify workloads: CPU-bound, I/O-bound, queue, streaming, or stateful.
+- [ ] Measure per-Pod throughput and startup/readiness duration under representative load.
+- [ ] Pick signals that respond directly to adding replicas and use clear units.
+- [ ] Configure targets, min/max replicas, scale-up/down rates, and stabilization windows.
+- [ ] Base CPU/memory requests/limits on profiling and cluster policies.
+- [ ] Ensure sufficient node capacity or node autoscaling headroom.
+- [ ] Verify readiness, startup probes, draining, and graceful shutdown work cleanly.
+- [ ] Confirm HPA/custom/external metrics flow reliably through adapters.
+- [ ] Prevent GitOps/CI pipelines from overwriting HPA-managed `replicas`.
+- [ ] Enforce bounds on DB connections, provider quotas, and dependency concurrency.
+- [ ] Ensure queue workers handle idempotency, ack/redelivery, and checkpointing.
+- [ ] Account for consumer group/partition parallelism limits.
+- [ ] Emit metrics/logs/traces covering scale events and SLO health.
+- [ ] Maintain dashboards for desired/current/ready/Pending replicas.
+- [ ] Load-test ramps, bursts, scale-down, metric failures, and node shortages.
+- [ ] Verify behavior during rolling updates/canaries and degraded dependencies.
+- [ ] Document runbooks for stuck HPA, Pending Pods, flapping, and persistent queue lag.
+- [ ] Evaluate cost and business correctness alongside latency and availability.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-1. Gắn CPU 70% cho mọi service mà không hiểu tính chất workload.
-2. Không đặt CPU requests, làm target CPU utilization thiếu cơ sở.
-3. Scale chỉ theo latency khi bottleneck ở database hoặc provider.
-4. Chờ CPU cao mới scale dù Pod cần vài phút khởi động.
-5. Tăng maxReplicas không giới hạn, làm cạn DB connections.
-6. Quên khả năng scale node, khiến desired replicas tăng nhưng Pod Pending.
-7. Scale queue chỉ bằng số message, bỏ qua processing time và arrival rate.
-8. Tăng Kafka consumers vượt partition hữu hiệu.
-9. Dùng memory usage cho ứng dụng cache mà không hiểu hành vi giữ memory.
-10. Không có stabilization/cooldown, gây flapping.
-11. Scale down làm mất in-flight jobs hoặc tạo side effects trùng.
-12. HPA và pipeline cùng quản lý replicas gây xung đột.
-13. Không theo dõi business correctness, dù response vẫn trả HTTP 200.
-14. Bỏ qua biến cố metric unavailable hoặc adapter lỗi.
-15. Không phân biệt version khi rollout, khiến regression bị che bởi scale up.
+1. Slapping a 70% CPU target onto every service regardless of workload profile.
+2. Omitting CPU requests, leaving CPU utilization calculations undefined.
+3. Scaling strictly on latency when a database or external provider is the bottleneck.
+4. Waiting for high CPU to scale when Pods take minutes to boot.
+5. Setting unbounded `maxReplicas`, exhausting DB connection pools.
+6. Forgetting node scaling capacity, leaving desired Pods stranded in `Pending`.
+7. Scaling queues on message count alone while ignoring processing time and arrival rate.
+8. Scaling Kafka consumers beyond usable partition counts.
+9. Scaling cache-heavy apps on memory without accounting for memory retention.
+10. Omitting stabilization/cooldowns, causing continuous Pod flapping.
+11. Scaling down prematurely, dropping in-flight jobs or creating duplicate side effects.
+12. Letting HPA and deployment pipelines fight over `spec.replicas`.
+13. Ignoring business correctness metrics even while HTTP `200`s stay green.
+14. Overlooking unavailable-metric or broken-adapter failure states.
+15. Blending versions during rollouts so scale-up hides performance regressions.
 
-## 30. Ghi nhớ
+## 30. Summary
 
-**Horizontal autoscaling** tăng/giảm số Pod, **vertical autoscaling** điều chỉnh tài nguyên của Pod, còn **node autoscaling** bổ sung hoặc thu hẹp năng lực cluster. Với tác vụ sự kiện, có thể dùng KEDA hoặc custom/external metrics để chuyển queue/lag thành quyết định scale.
+**Horizontal autoscaling** adjusts Pod replica counts, **vertical autoscaling** adjusts Pod resource sizing, and **node autoscaling** expands or shrinks cluster compute capacity. For event-driven workloads, KEDA or custom/external metrics translate queue depth and lag into scaling decisions.
 
-CPU thường phù hợp với công việc CPU-bound; RPS/Pod và concurrency giúp nhìn áp lực API; queue depth, processing rate, backlog age và lag phù hợp hơn cho worker. Nhưng thêm Pod chỉ hiệu quả khi công việc thực sự chia nhỏ được và không bị dependency chung giới hạn trước.
+CPU fits CPU-bound tasks; RPS/Pod and concurrency capture API saturation; queue depth, processing rate, backlog age, and consumer lag guide workers. Adding Pods works only when work divides cleanly without hitting shared downstream bottlenecks first.
 
-Autoscaling có độ trễ: thu thập metrics, ra quyết định, scheduling, node provisioning, image pull, startup và readiness. Vì vậy cần headroom, stabilization, graceful shutdown, giới hạn chi phí và các cơ chế bảo vệ quá tải.
+Autoscaling introduces end-to-end latency across metric scraping, decision loops, scheduling, node provisioning, image pulls, boot, and readiness. Pair scaling with headroom, stabilization, graceful shutdown, cost limits, and overload protection.
 
-Thước đo cuối cùng phải là **SLO và kết quả nghiệp vụ**. Một hệ thống từ 5 tăng lên 50 Pod mà p99 vẫn cao, job vẫn trễ hoặc giao dịch bị lặp thì chưa thể gọi là autoscaling hiệu quả.
+The ultimate measure of success is **SLOs and business outcomes**. Scaling from 5 to 50 Pods while p99 stays high, jobs miss deadlines, or transactions duplicate is not effective autoscaling.
 
-**Nguyên tắc cốt lõi: chọn tín hiệu phản ánh nhu cầu có thể mở rộng, chọn target từ năng lực thực đo, giới hạn quy mô an toàn và xác minh rằng thêm tài nguyên thật sự cải thiện kết quả người dùng.**
+**Core principle: choose signals reflecting scalable demand, set targets from measured capacity, bound scale safely, and verify that extra capacity genuinely improves user outcomes.**

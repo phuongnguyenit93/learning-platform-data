@@ -1,27 +1,27 @@
-# Wait for active shards và giới hạn bảo đảm của yêu cầu ghi
+# Wait for Active Shards and the Limits of Write Guarantees
 
-## 1. Bài toán: khi nào một yêu cầu ghi được xem là sẵn sàng?
+## 1. The Problem: When Is a Write Request Considered Ready?
 
-Một ứng dụng đặt hàng gửi document đơn hàng đến Elasticsearch. API trả về thành công, nhưng replica của shard có thể đang khởi động lại hoặc chưa được phân bổ. Ứng dụng cần hiểu phản hồi đó bảo đảm điều gì: primary đã nhận dữ liệu, bao nhiêu bản sao đã sẵn sàng, replica đã xử lý xong chưa, và document đã tìm kiếm được ngay chưa?
+An order-processing application sends an order document to Elasticsearch. The API returns success, yet a shard replica might be restarting or still unassigned. The application needs to understand what that response actually guarantees: the primary received the data, how many copies were ready, whether replicas have finished processing, and whether the document is immediately searchable.
 
-Elasticsearch cung cấp tham số `wait_for_active_shards` để điều khiển số bản sao shard phải ở trạng thái active trước khi thao tác ghi bắt đầu. Tham số này tăng mức sẵn sàng cần có trước thao tác, nhưng không phải cam kết rằng tất cả bản sao được cấu hình sẽ luôn ghi thành công hoặc dữ liệu không thể mất trong mọi sự cố.
+Elasticsearch provides the `wait_for_active_shards` parameter to control how many shard copies must be active before a write operation begins. This parameter raises the availability threshold required prior to the operation, but it is not a promise that every configured copy will always succeed or that data cannot be lost under any failure.
 
-Để hiểu đúng giới hạn của nó, cần phân biệt bốn khái niệm:
+To understand its limits accurately, distinguish four concepts:
 
-- **Active shard copies**: số bản sao primary/replica đang active trước khi thao tác ghi bắt đầu.
-- **Write acknowledgement**: thời điểm Elasticsearch xác nhận thao tác ghi đã hoàn tất theo replication model.
-- **Translog durability**: thời điểm thao tác được fsync và commit vào transaction log trên các shard copies liên quan.
-- **Search visibility**: thời điểm document xuất hiện trong kết quả search sau refresh.
+- **Active shard copies**: the number of primary/replica copies that are active before the write operation starts.
+- **Write acknowledgement**: the point at which Elasticsearch confirms the write operation has completed according to the replication model.
+- **Translog durability**: the point at which the operation is fsynced and committed to the transaction log on the relevant shard copies.
+- **Search visibility**: the point at which the document appears in search results after a refresh.
 
-Bài học thuộc chương **Tính đúng đắn** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Nội dung này giúp ứng dụng hiểu chính xác phản hồi ghi trong môi trường phân tán, đặc biệt khi node hoặc shard gặp sự cố.
+This lesson belongs to the **Correctness** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers full-text document indexing and search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. This topic helps applications accurately interpret write responses in a distributed environment, especially when nodes or shards fail.
 
-Sau bài học, bạn có thể cấu hình `wait_for_active_shards`, giải thích thứ tự primary/replica, đọc phần `_shards` của response, phân biệt acknowledgement với refresh và durability, xử lý timeout và thiết kế retry phù hợp.
+After completing this lesson, you will be able to configure `wait_for_active_shards`, explain primary/replica ordering, read the `_shards` section of a response, distinguish acknowledgement from refresh and durability, handle timeouts, and design appropriate retries.
 
-## 2. Primary shard và replica shard
+## 2. Primary Shards and Replica Shards
 
-Mỗi index được chia thành một hoặc nhiều primary shard. Mỗi primary shard có thể có các replica shard để tăng khả năng phục vụ đọc và chịu lỗi khi một node gặp sự cố.
+Each index is divided into one or more primary shards. Each primary shard can have replica shards to increase read capacity and provide fault tolerance when a node fails.
 
-Ví dụ index có một primary và một replica:
+Example of an index with one primary and one replica:
 
 ```text
 Index: orders
@@ -30,9 +30,9 @@ Replication group for shard 0:
   node-b: replica shard 0
 ```
 
-Hai bản sao này tạo thành một replication group. Với một primary và một replica, tổng số shard copies được cấu hình là hai.
+These two copies form a replication group. With one primary and one replica, the total number of configured shard copies is two.
 
-Nếu index đặt `number_of_replicas: 2`, mỗi primary shard có hai replica và tổng cộng ba bản sao:
+If the index sets `number_of_replicas: 2`, each primary shard has two replicas for a total of three copies:
 
 ```text
 Replication group for shard 0:
@@ -41,64 +41,64 @@ Replication group for shard 0:
   node-c: replica shard 0
 ```
 
-Một shard copy chỉ có thể được phân bổ trên một node. Vì vậy, nếu cần ba copies active cho một replication group thì cluster phải có đủ node đủ điều kiện để chứa chúng, đồng thời thỏa các allocation rules, awareness và giới hạn tài nguyên.
+Only one shard copy can be allocated on a single node. Therefore, if three active copies are needed for a replication group, the cluster must have enough eligible nodes to hold them while satisfying allocation rules, awareness attributes, and resource limits.
 
-Replica không phải một bản backup độc lập. Replica có thể giúp cluster tiếp tục hoạt động khi một node mất, nhưng thao tác xóa nhầm hoặc cập nhật sai vẫn được replication sang các bản sao. Cần snapshot để có phương án backup và khôi phục dữ liệu.
+Replicas are not independent backups. Replicas help the cluster keep operating when a node is lost, but accidental deletes or bad updates are still replicated to all copies. Snapshots are required for data backup and restore.
 
-## 3. Luồng ghi document trong Elasticsearch
+## 3. Document Write Flow in Elasticsearch
 
-Một write request thường đi qua các giai đoạn:
+A write request typically passes through these stages:
 
-1. **Coordinating**: node nhận request tính routing, thường từ document ID, để xác định replication group.
-2. **Primary**: request được chuyển đến primary shard. Primary xác thực thao tác, mapping và dữ liệu.
-3. **Replica**: primary gửi operation tới các replica đang thuộc tập in-sync copies.
-4. **Acknowledgement**: primary phản hồi client khi replication model đã xử lý xong thao tác.
+1. **Coordinating**: the node receiving the request computes routing, usually from the document ID, to determine the replication group.
+2. **Primary**: the request is forwarded to the primary shard. The primary validates the operation, mapping, and data.
+3. **Replica**: the primary sends the operation to the replicas currently in the in-sync copies set.
+4. **Acknowledgement**: the primary responds to the client once the replication model has finished processing the operation.
 
 ```mermaid
 flowchart TD
-    A["Client gửi write request"] --> B["Coordinating node xác định shard"]
-    B --> C["Primary shard xác thực và thực thi"]
-    C --> D["Gửi operation đến in-sync replicas"]
-    D --> E{"Các in-sync copies phản hồi?"}
-    E -->|Đầy đủ| F["Primary xác nhận thành công"]
-    E -->|Replica gặp lỗi| G["Yêu cầu master loại copy lỗi khỏi in-sync set"]
-    G --> H["Cluster state xác nhận thay đổi"]
+    A["Client sends write request"] --> B["Coordinating node determines shard"]
+    B --> C["Primary shard validates and executes"]
+    C --> D["Send operation to in-sync replicas"]
+    D --> E{"In-sync copies respond?"}
+    E -->|All succeed| F["Primary acknowledges success"]
+    E -->|Replica fails| G["Ask master to remove failed copy from in-sync set"]
+    G --> H["Cluster state confirms change"]
     H --> F
-    F --> I["Response về client"]
+    F --> I["Response sent to client"]
 ```
 
-Luồng này giải thích vì sao một write request có thể được xác nhận ngay cả khi một replica gặp lỗi: replica lỗi phải được loại khỏi in-sync set trước khi primary xác nhận, để cluster không xem một bản sao thiếu operation là bản sao đủ điều kiện được promote thành primary.
+This flow explains why a write request can be acknowledged even when a replica fails: the failed replica must be removed from the in-sync set before the primary acknowledges, ensuring the cluster does not treat a copy missing the operation as eligible for promotion to primary.
 
-Tập **in-sync copies** là các shard copies mà Elasticsearch bảo đảm đã xử lý các thao tác ghi/xóa được acknowledge. Primary phải replicate operation tới toàn bộ bản sao hiện còn trong tập này.
+The **in-sync copies** set consists of the shard copies that Elasticsearch guarantees have processed all acknowledged index/delete operations. The primary must replicate operations to every copy currently in this set.
 
-## 4. wait_for_active_shards kiểm tra điều gì?
+## 4. What Does `wait_for_active_shards` Check?
 
-`wait_for_active_shards` đặt điều kiện về số shard copies phải active **trước khi thao tác ghi bắt đầu**.
+`wait_for_active_shards` sets a condition on how many shard copies must be active **before the write operation starts**.
 
-Mặc định, giá trị là `1`, nghĩa là chỉ cần primary shard active. Replica có thể chưa active mà request vẫn được phép bắt đầu.
+By default, the value is `1`, meaning only the primary shard needs to be active. Replicas can be inactive and the request is still allowed to start.
 
-Nếu cấu hình `wait_for_active_shards=all`, Elasticsearch đợi tất cả shard copies được cấu hình cho mỗi shard liên quan active trước khi bắt đầu write operation.
+If configured with `wait_for_active_shards=all`, Elasticsearch waits for all configured shard copies of each involved shard to be active before starting the write operation.
 
-Ví dụ index có:
+Example index with:
 
 - `number_of_replicas: 1`
-- Tổng cộng hai shard copies: một primary và một replica.
+- Two total shard copies: one primary and one replica.
 
-Khi đó:
+Then:
 
-| Giá trị | Điều kiện trước khi ghi |
+| Value | Condition before writing |
 |---|---|
 | `1` | Primary active. |
-| `2` | Hai copies active: primary và replica. |
-| `all` | Tương đương `2` trong cấu hình này. |
+| `2` | Two copies active: primary and replica. |
+| `all` | Equivalent to `2` in this configuration. |
 
-Nếu index có hai replica, tổng cộng ba copies. `wait_for_active_shards=2` yêu cầu hai copies active, trong đó primary phải active để xử lý write; `all` yêu cầu đủ cả ba copies.
+If the index has two replicas, there are three total copies. `wait_for_active_shards=2` requires two active copies, of which the primary must be active to process the write; `all` requires all three copies.
 
-Giá trị hợp lệ là `all` hoặc một số nguyên dương không vượt quá tổng số copies được cấu hình, tức `number_of_replicas + 1`. Giá trị lớn hơn tổng copies hoặc số âm sẽ bị từ chối.
+Valid values are `all` or a positive integer not exceeding the total configured copies, i.e., `number_of_replicas + 1`. Values greater than total copies or negative numbers are rejected.
 
-## 5. Cấu hình mặc định và phạm vi áp dụng
+## 5. Default Configuration and Scope
 
-Có thể đặt điều kiện mặc định cho các write request của một index bằng setting:
+You can set the default condition for write requests on an index via an index setting:
 
 ```http
 PUT /orders/_settings
@@ -107,9 +107,9 @@ PUT /orders/_settings
 }
 ```
 
-Setting `index.write.wait_for_active_shards` có thể được cập nhật động. Nó ảnh hưởng đến giá trị `wait_for_active_shards` mặc định của các write operation tiếp theo trên index.
+The `index.write.wait_for_active_shards` setting can be updated dynamically. It affects the default `wait_for_active_shards` value for subsequent write operations on the index.
 
-Một request cụ thể có thể ghi đè setting này:
+A specific request can override this setting:
 
 ```http
 PUT /orders/_doc/order-1001?wait_for_active_shards=1
@@ -119,13 +119,13 @@ PUT /orders/_doc/order-1001?wait_for_active_shards=1
 }
 ```
 
-Trong ví dụ này, request yêu cầu một active copy dù index có thể đặt default là `all`.
+In this example, the request requires one active copy even though the index default may be set to `all`.
 
-Nên chọn một chính sách mặc định theo yêu cầu của index, rồi chỉ ghi đè ở request khi có lý do rõ ràng. Nếu mọi request đều phải tự chọn giá trị, ứng dụng dễ tạo ra các mức bảo đảm không nhất quán.
+Choose a default policy aligned with the index's requirements, and override it per request only with clear justification. If every request picks its own value, the application can easily end up with inconsistent guarantees.
 
-## 6. Ví dụ tạo index và ghi với all
+## 6. Example: Creating an Index and Writing with `all`
 
-Tạo index thử nghiệm có một primary và một replica:
+Create a test index with one primary and one replica:
 
 ```http
 PUT /orders-write-lab
@@ -156,13 +156,13 @@ PUT /orders-write-lab
 }
 ```
 
-Kiểm tra trạng thái shard:
+Check shard status:
 
 ```http
 GET /_cat/shards/orders-write-lab?v
 ```
 
-Nếu cả primary và replica đều active, gửi write request yêu cầu cả hai copies:
+If both primary and replica are active, send a write request requiring both copies:
 
 ```http
 PUT /orders-write-lab/_doc/order-1001?wait_for_active_shards=all&timeout=30s
@@ -175,13 +175,13 @@ PUT /orders-write-lab/_doc/order-1001?wait_for_active_shards=all&timeout=30s
 }
 ```
 
-Nếu hai copies chưa active, request chờ cho đến khi đủ điều kiện hoặc hết timeout. Khi điều kiện được đáp ứng, thao tác ghi mới bắt đầu.
+If two copies are not yet active, the request waits until the condition is met or the timeout expires. Once the condition is satisfied, the write operation begins.
 
-`wait_for_active_shards=all` có thể làm giảm khả năng ghi khi một replica không sẵn sàng. Đây là lựa chọn đánh đổi giữa yêu cầu có đủ copies trước khi ghi và khả năng tiếp tục ghi trong lúc cluster đang phục hồi.
+`wait_for_active_shards=all` can reduce write availability when a replica is unavailable. This is a trade-off between requiring sufficient copies before writing and continuing to accept writes while the cluster is recovering.
 
-## 7. Điều gì xảy ra khi replica chưa active?
+## 7. What Happens When a Replica Is Not Active?
 
-Giả sử index có một primary và một replica, nhưng replica đang ở trạng thái `UNASSIGNED`:
+Suppose an index has one primary and one replica, but the replica is in the `UNASSIGNED` state:
 
 ```text
 orders-write-lab:
@@ -189,68 +189,68 @@ orders-write-lab:
   shard 0 replica: UNASSIGNED
 ```
 
-Các request có hành vi khác nhau:
+Requests behave differently:
 
-- `wait_for_active_shards=1`: điều kiện primary đã thỏa; write có thể bắt đầu.
-- `wait_for_active_shards=2` hoặc `all`: điều kiện chưa thỏa; write phải chờ.
-- Nếu replica được phân bổ và chuyển sang active trước timeout, request tiếp tục.
-- Nếu không đủ copies trước timeout, request kết thúc bằng lỗi timeout/availability tương ứng.
+- `wait_for_active_shards=1`: the primary condition is met; the write can start.
+- `wait_for_active_shards=2` or `all`: the condition is not met; the write must wait.
+- If the replica is allocated and becomes active before the timeout, the request proceeds.
+- If insufficient copies become active before the timeout, the request ends with the corresponding timeout/availability error.
 
-Đặt `all` không tạo thêm node, không ép Elasticsearch bỏ qua allocation decider và không làm replica tự khởi động. Nếu cluster thiếu node, disk vượt watermark, shard allocation bị disable hoặc có awareness constraint, điều kiện có thể không bao giờ đạt.
+Setting `all` does not add nodes, does not force Elasticsearch to bypass allocation deciders, and does not make a replica start on its own. If the cluster lacks nodes, hits a disk watermark, has shard allocation disabled, or has awareness constraints, the condition may never be satisfied.
 
-Có thể dùng Cluster Health API để chờ trạng thái shard:
+You can use the Cluster Health API to wait for shard status:
 
 ```http
 GET /_cluster/health/orders-write-lab?wait_for_active_shards=all&timeout=30s
 ```
 
-Đây là request kiểm tra/chờ health, không phải write request. Nó hữu ích để xác nhận điều kiện trước khi chạy một quy trình ingest.
+This is a health-check/wait request, not a write request. It is useful for verifying readiness before running an ingest pipeline or job.
 
-## 8. Điều kiện active không phải số bản sao xác nhận cuối cùng
+## 8. The Active Condition Is Not the Final Confirmed Copy Count
 
-Đây là điểm quan trọng nhất của bài học.
+This is the most important takeaway of this lesson.
 
-`wait_for_active_shards` kiểm tra trạng thái active trước khi write bắt đầu. Khi write đã bắt đầu, replication có thể gặp lỗi trên một hoặc nhiều replica.
+`wait_for_active_shards` checks active status before the write starts. Once the write has started, replication can fail on one or more replicas.
 
-Elasticsearch không giữ một replica lỗi trong in-sync set rồi vẫn acknowledge như thể bản sao đó đã nhận operation. Thay vào đó, primary yêu cầu master loại replica lỗi khỏi in-sync set. Khi thay đổi này được xác nhận, primary có thể acknowledge operation.
+Elasticsearch does not keep a failed replica in the in-sync set and still acknowledge as though that copy received the operation. Instead, the primary asks the master to remove the failed replica from the in-sync set. Once that change is confirmed, the primary can acknowledge the operation.
 
-Vì vậy, ngay cả khi request dùng `wait_for_active_shards=all`, điều đó không có nghĩa response luôn chứng minh mọi replica được cấu hình đã ghi thành công trong suốt thao tác. Điều kiện `all` chỉ được kiểm tra trước write.
+Therefore, even when a request uses `wait_for_active_shards=all`, that does not mean the response always proves every configured replica successfully wrote the data during the operation. The `all` condition is only checked before the write.
 
-Nếu cần xác nhận số shard copies thực tế đã xử lý operation, hãy đọc `_shards` trong response và đối chiếu trạng thái cluster sau đó.
+If you need to confirm how many shard copies actually processed the operation, read `_shards` in the response and cross-check cluster state afterward.
 
-## 9. In-sync copies và cách Elasticsearch bảo vệ tính nhất quán
+## 9. In-Sync Copies and How Elasticsearch Protects Consistency
 
-Elasticsearch duy trì tập in-sync copies trong cluster state. Tập này đại diện cho các bản sao đã xử lý mọi operation được acknowledge.
+Elasticsearch maintains the set of in-sync copies in the cluster state. This set represents the copies that have processed every acknowledged operation.
 
-Giả sử ban đầu có:
+Suppose initially:
 
 ```text
 in-sync copies = {primary-0, replica-0}
 ```
 
-Khi primary nhận operation:
+When the primary receives an operation:
 
-1. Primary thực thi operation.
-2. Primary gửi operation tới replica.
-3. Replica mất kết nối hoặc trả lỗi trước khi hoàn thành.
-4. Primary yêu cầu master loại replica khỏi in-sync set.
-5. Master xác nhận thay đổi.
-6. Primary acknowledge operation.
-7. Elasticsearch có thể khởi động recovery để tạo lại replica hợp lệ.
+1. The primary executes the operation.
+2. The primary sends the operation to the replica.
+3. The replica disconnects or returns an error before completing.
+4. The primary asks the master to remove the replica from the in-sync set.
+5. The master confirms the change.
+6. The primary acknowledges the operation.
+7. Elasticsearch can trigger recovery to rebuild a valid replica.
 
-Sau khi loại bản sao lỗi:
+After removing the failed copy:
 
 ```text
 in-sync copies = {primary-0}
 ```
 
-Cluster lúc này chỉ còn một bản sao tốt. Các write tiếp theo có thể tiếp tục nếu primary active và điều kiện `wait_for_active_shards` được đáp ứng. Tuy nhiên, mức dự phòng thấp hơn cho đến khi replica được phục hồi.
+The cluster now has only one good copy. Subsequent writes can continue if the primary is active and the `wait_for_active_shards` condition is met. However, redundancy is reduced until the replica is recovered.
 
-Nếu primary mất trong giai đoạn này, cluster không được promote một replica cũ đã bị loại khỏi in-sync set làm primary mới. Điều đó bảo vệ tính đúng đắn của dữ liệu đã acknowledge, nhưng không bảo vệ trước mất mát vật lý của bản sao duy nhất còn lại.
+If the primary is lost during this period, the cluster must not promote an old replica that was removed from the in-sync set as the new primary. That protects the correctness of acknowledged data, though it does not protect against the physical loss of the sole remaining copy.
 
-## 10. Đọc response của write request
+## 10. Reading the Write Request Response
 
-Một index response thành công có thể chứa:
+A successful index response may contain:
 
 ```json
 {
@@ -268,32 +268,32 @@ Một index response thành công có thể chứa:
 }
 ```
 
-Các trường cần đọc:
+Fields to inspect:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `result` | Kết quả thao tác như `created` hoặc `updated`. |
-| `_version` | Version của document. |
-| `_seq_no` | Sequence number do primary gán cho operation. |
-| `_primary_term` | Primary term của primary thực hiện operation. |
-| `_shards.total` | Số shard copies mà operation dự kiến chạy trên đó. |
-| `_shards.successful` | Số shard copies xử lý thành công. |
-| `_shards.failed` | Số shard copies thất bại. |
-| `_shards.failures` | Chi tiết lỗi replication nếu có. |
+| `result` | Operation outcome such as `created` or `updated`. |
+| `_version` | Document version. |
+| `_seq_no` | Sequence number assigned by the primary to the operation. |
+| `_primary_term` | Primary term of the primary that executed the operation. |
+| `_shards.total` | Number of shard copies the operation was expected to run on. |
+| `_shards.successful` | Number of shard copies that succeeded. |
+| `_shards.failed` | Number of shard copies that failed. |
+| `_shards.failures` | Replication error details, if any. |
 
-Không chỉ kiểm tra HTTP status. Với một write request đơn lẻ, hãy đọc `result`, `_shards` và error body. Với bulk request, còn phải kiểm tra từng item.
+Do not check only the HTTP status. For a single write request, inspect `result`, `_shards`, and the error body. For a bulk request, also check every individual item.
 
-Nếu `successful` nhỏ hơn `total` hoặc `failed` lớn hơn 0, cần điều tra replica failure và trạng thái allocation. Đừng giả định rằng số copies cấu hình trong index cũng là số copies đã xử lý operation.
+If `successful` is less than `total` or `failed` is greater than 0, investigate the replica failure and allocation state. Do not assume that the configured number of copies in the index is the number of copies that processed the operation.
 
-## 11. Timeout có nghĩa gì?
+## 11. What Does `timeout` Mean?
 
-Tham số `timeout` điều khiển thời gian request chờ các bước như:
+The `timeout` parameter controls how long the request waits for steps such as:
 
-- Tự động tạo index.
-- Cập nhật dynamic mapping.
-- Chờ đủ active shard copies.
+- Automatic index creation.
+- Dynamic mapping updates.
+- Waiting for enough active shard copies.
 
-Index API hiện có mặc định timeout là `1m`; thời gian thực tế có thể dài hơn khi nhiều bước chờ diễn ra liên tiếp. Có thể đặt timeout cụ thể theo request:
+The Index API currently defaults to a `1m` timeout; actual wall-clock time can be longer when multiple waiting steps occur sequentially. You can specify a request-level timeout:
 
 ```http
 PUT /orders-write-lab/_doc/order-1002?wait_for_active_shards=all&timeout=45s
@@ -303,50 +303,50 @@ PUT /orders-write-lab/_doc/order-1002?wait_for_active_shards=all&timeout=45s
 }
 ```
 
-Timeout khi chờ active shards có nghĩa điều kiện trước khi write chưa đạt trong thời gian cho phép. Đây khác với việc write đã thực thi nhưng client không nhận được response vì network timeout hoặc client timeout.
+A timeout while waiting for active shards means the pre-write condition was not met within the allowed time. This differs from a write that executed on the server while the client failed to receive the response due to a network timeout or client timeout.
 
-Cần phân biệt:
+Distinguish these cases:
 
-| Tình huống | Ý nghĩa |
+| Scenario | Meaning |
 |---|---|
-| Không đủ active copies trước khi write bắt đầu | Request chờ; hết timeout thì thao tác không được bắt đầu theo điều kiện đó. |
-| Write đã bắt đầu, primary hoặc replica gặp lỗi | Elasticsearch xử lý theo replication failure model; xem response và trạng thái shard. |
-| Client mất kết nối trước khi nhận response | Kết quả có thể chưa rõ với client; operation có thể đã được thực hiện. |
-| Client timeout ngắn hơn timeout phía Elasticsearch | Client có thể ngừng chờ trong khi server vẫn xử lý request. |
+| Insufficient active copies before the write starts | Request waits; on timeout, the operation was not started under that condition. |
+| Write started, primary or replica failed | Elasticsearch handles it per the replication failure model; inspect response and shard status. |
+| Client disconnects before receiving response | Outcome may be unknown to the client; the operation may have been executed. |
+| Client timeout shorter than Elasticsearch timeout | Client may stop waiting while the server is still processing the request. |
 
-Không retry mù quáng sau một timeout không rõ giai đoạn. Hãy thiết kế idempotency bằng document ID xác định, `create`, external versioning hoặc optimistic concurrency phù hợp với nghiệp vụ.
+Do not retry blindly after a timeout of unknown stage. Design idempotency using deterministic document IDs, `create`, external versioning, or optimistic concurrency appropriate to your business logic.
 
-## 12. Write acknowledgement và translog durability
+## 12. Write Acknowledgement and Translog Durability
 
-Một write acknowledgement không chỉ có nghĩa dữ liệu đã nằm trong RAM. Elasticsearch dùng transaction log gọi là **translog** để phục hồi các operation chưa nằm trong Lucene commit point.
+A write acknowledgement does not mean data only resides in RAM. Elasticsearch uses a transaction log called the **translog** to recover operations not yet included in a Lucene commit point.
 
-Luồng khái quát:
+Overview of the flow:
 
-1. Shard thực thi operation trong internal Lucene index.
-2. Operation được ghi vào translog.
-3. Translog được fsync và commit theo chế độ durability.
-4. Khi shard recovery sau sự cố, Elasticsearch có thể replay operation trong translog chưa được đưa vào Lucene commit.
+1. The shard executes the operation in the internal Lucene index.
+2. The operation is written to the translog.
+3. The translog is fsynced and committed according to the durability mode.
+4. During shard recovery after a failure, Elasticsearch can replay operations in the translog not yet included in a Lucene commit.
 
-Mặc định `index.translog.durability` là `request`. Với chế độ này, Elasticsearch chỉ báo thành công cho index, update, delete hoặc bulk request sau khi translog được fsync và commit trên primary và các replica đã được allocate.
+By default, `index.translog.durability` is `request`. In this mode, Elasticsearch reports success for index, update, delete, or bulk requests only after the translog is fsynced and committed on the primary and allocated replicas.
 
-Điều đó tăng độ bền của acknowledged writes trước sự cố tiến trình, JVM, hệ điều hành hoặc phần cứng so với việc chỉ giữ operation trong bộ nhớ.
+This increases the durability of acknowledged writes against process, JVM, OS, or hardware crashes compared to holding operations only in memory.
 
-Tuy nhiên, translog durability vẫn không thay thế backup. Nếu mọi bản sao dữ liệu đều bị mất hoặc storage bị hỏng ngoài khả năng phục hồi, cần snapshot hoặc nguồn dữ liệu gốc để khôi phục.
+However, translog durability still does not replace backups. If all copies of the data are lost or storage is corrupted beyond recovery, a snapshot or source of truth is required to restore.
 
-## 13. So sánh translog durability=request và async
+## 13. Comparing `translog.durability=request` vs. `async`
 
-| Setting | Hành vi | Giới hạn |
+| Setting | Behavior | Limitation |
 |---|---|---|
-| `request` | Fsync và commit translog sau mỗi request ghi; là mặc định. | Có chi phí I/O và latency cao hơn. |
-| `async` | Fsync và commit nền theo `index.translog.sync_interval`, mặc định 5 giây. | Nếu node gặp sự cố trước lần sync kế tiếp, acknowledged operations kể từ lần sync trước có thể bị mất. |
+| `request` | Fsyncs and commits translog after every write request; the default. | Incurs higher I/O cost and latency. |
+| `async` | Fsyncs and commits in the background on `index.translog.sync_interval`, default 5 seconds. | If a node crashes before the next sync, acknowledged operations since the last sync can be lost. |
 
-Kiểm tra setting:
+Inspect the setting:
 
 ```http
 GET /orders-write-lab/_settings?include_defaults=true&filter_path=*.settings.index.translog
 ```
 
-Ví dụ thay đổi durability:
+Example of changing durability:
 
 ```http
 PUT /orders-write-lab/_settings
@@ -355,23 +355,23 @@ PUT /orders-write-lab/_settings
 }
 ```
 
-Không chuyển sang `async` chỉ để giảm latency mà chưa đánh giá mức mất dữ liệu có thể chấp nhận. Với dữ liệu đơn hàng, thanh toán hoặc audit, chế độ mặc định `request` thường là điểm khởi đầu phù hợp.
+Do not switch to `async` merely to reduce latency without evaluating acceptable data loss. For orders, payments, or audit data, the default `request` mode is usually the right starting point.
 
-`index.translog.sync_interval` điều khiển chu kỳ fsync ở chế độ async. Nó không làm `wait_for_active_shards` kiểm tra nhiều replica hơn và không thay đổi refresh behavior.
+`index.translog.sync_interval` controls the fsync interval in async mode. It does not cause `wait_for_active_shards` to check more replicas and does not change refresh behavior.
 
-## 14. Durability không đồng nghĩa search visibility
+## 14. Durability Does Not Equal Search Visibility
 
-Elasticsearch là hệ thống near-real-time. Sau khi write được acknowledge, document chưa chắc xuất hiện ngay trong kết quả search vì refresh có chu kỳ riêng.
+Elasticsearch is a near-real-time system. After a write is acknowledged, the document is not guaranteed to appear immediately in search results because refresh runs on its own schedule.
 
-Tham số `refresh` có ba lựa chọn:
+The `refresh` parameter has three options:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `false` | Mặc định; không thực hiện hành động refresh cho request. Document sẽ hiển thị sau một lần refresh sau đó. |
-| `wait_for` | Chờ refresh làm thay đổi của request hiển thị trong search. |
-| `true` | Chủ động refresh shard liên quan ngay sau thao tác. |
+| `false` | Default; performs no refresh action for the request. The document becomes visible after a subsequent refresh. |
+| `wait_for` | Waits for a refresh to make the request's changes visible in search. |
+| `true` | Explicitly refreshes the affected shard immediately after the operation. |
 
-Ví dụ chờ document xuất hiện trong search:
+Example of waiting for a document to appear in search:
 
 ```http
 PUT /orders-write-lab/_doc/order-1003?wait_for_active_shards=all&refresh=wait_for
@@ -381,15 +381,15 @@ PUT /orders-write-lab/_doc/order-1003?wait_for_active_shards=all&refresh=wait_fo
 }
 ```
 
-`refresh=wait_for` không yêu cầu thêm replica và không tăng số bản sao đã xử lý write. Nó chỉ điều khiển search visibility.
+`refresh=wait_for` does not require more replicas and does not increase the number of copies that processed the write. It only controls search visibility.
 
-Tránh dùng `refresh=true` cho mọi request production. Refresh cưỡng bức liên tục có thể tạo nhiều segment nhỏ, tăng chi phí indexing, search và merge. Nếu cần visibility đồng bộ, cân nhắc `refresh=wait_for` hoặc gom nhiều thao tác vào một bulk request.
+Avoid using `refresh=true` for all production requests. Frequent forced refreshes can create many small segments, increasing indexing, search, and merge overhead. If synchronous visibility is needed, consider `refresh=wait_for` or batching multiple operations into a single bulk request.
 
-## 15. Bulk request không phải transaction nguyên tử
+## 15. Bulk Requests Are Not Atomic Transactions
 
-Bulk API gom nhiều operation trong một request để giảm overhead mạng và tăng throughput. Tuy nhiên, các item được xử lý độc lập. Một số item có thể thành công trong khi item khác thất bại.
+The Bulk API batches multiple operations into one request to reduce network overhead and boost throughput. However, items are processed independently. Some items can succeed while others fail.
 
-Ví dụ:
+Example:
 
 ```http
 POST /_bulk?wait_for_active_shards=all
@@ -401,30 +401,30 @@ POST /_bulk?wait_for_active_shards=all
 {"doc":{"status":"paid"}}
 ```
 
-Response Bulk có thể là HTTP 200 nhưng chứa:
+A Bulk response can return HTTP 200 while containing:
 
-- `errors: true` nếu một hoặc nhiều item thất bại.
-- `items` chứa kết quả theo đúng thứ tự gửi.
-- `status` và `error` ở từng item lỗi.
-- `_shards` của từng operation index/update/delete.
+- `errors: true` if one or more items failed.
+- `items` containing results in the exact order sent.
+- `status` and `error` on each failed item.
+- `_shards` for each index/update/delete operation.
 
-Do đó, HTTP 200 của Bulk API không có nghĩa mọi item đều thành công. Ứng dụng phải đọc `errors` và từng phần tử `items`, rồi chỉ retry các item có thể retry an toàn.
+Therefore, an HTTP 200 from the Bulk API does not mean every item succeeded. The application must inspect `errors` and each element of `items`, then retry only items that are safe to retry.
 
-`wait_for_active_shards` trong Bulk áp dụng điều kiện active shard copies cho các operation liên quan, nhưng không biến toàn bộ bulk thành một transaction. Không có rollback toàn bộ các item đã thành công chỉ vì một item khác thất bại.
+`wait_for_active_shards` in Bulk applies the active shard copies precondition to the relevant operations, but it does not turn the entire bulk request into a transaction. There is no rollback of succeeded items simply because another item failed.
 
-## 16. Kịch bản thực hành: primary active, replica chưa active
+## 16. Hands-On Scenario: Primary Active, Replica Not Active
 
-Giả sử index có một primary và một replica. Cluster hiện chỉ có primary active.
+Suppose an index has one primary and one replica. Currently only the primary is active in the cluster.
 
-### Bước 1: Kiểm tra trạng thái shard
+### Step 1: Check shard status
 
 ```http
 GET /_cat/shards/orders-write-lab?v
 ```
 
-Xác nhận primary là `STARTED`, replica chưa active.
+Confirm the primary is `STARTED` and the replica is not active.
 
-### Bước 2: Ghi với giá trị mặc định
+### Step 2: Write with the default value
 
 ```http
 PUT /orders-write-lab/_doc/order-default
@@ -434,9 +434,9 @@ PUT /orders-write-lab/_doc/order-default
 }
 ```
 
-Mặc định `wait_for_active_shards=1`. Vì primary active, write có thể bắt đầu. Replica chưa active không ngăn điều kiện trước write.
+The default is `wait_for_active_shards=1`. Since the primary is active, the write can start. An inactive replica does not block the pre-write condition.
 
-### Bước 3: Ghi với all
+### Step 3: Write with `all`
 
 ```http
 PUT /orders-write-lab/_doc/order-all?wait_for_active_shards=all&timeout=15s
@@ -446,83 +446,83 @@ PUT /orders-write-lab/_doc/order-all?wait_for_active_shards=all&timeout=15s
 }
 ```
 
-Request phải chờ replica active. Nếu replica không active trong thời gian cho phép, request hết timeout ở giai đoạn chờ.
+The request must wait for the replica to become active. If the replica does not become active within the allowed time, the request times out in the waiting phase.
 
-### Bước 4: Khôi phục replica
+### Step 4: Recover the replica
 
-Khôi phục node hoặc điều kiện allocation theo quy trình vận hành cluster. Khi replica chuyển sang active, gửi lại request có ID xác định và kiểm tra kết quả.
+Restore the node or allocation condition according to cluster operational procedures. Once the replica becomes active, resend a request with a deterministic ID and verify the result.
 
-Không cố tình dừng node production chỉ để thử ví dụ này. Hãy dùng cluster lab hoặc staging, và không thay đổi allocation settings của môi trường dùng chung nếu chưa có kế hoạch vận hành.
+Do not intentionally stop a production node just to test this example. Use a lab or staging cluster, and do not modify allocation settings on a shared environment without an operational plan.
 
-## 17. Thiết kế retry và idempotency
+## 17. Designing Retries and Idempotency
 
-Trong hệ thống phân tán, client có thể mất kết nối sau khi Elasticsearch đã thực hiện write nhưng trước khi nhận response. Khi đó, client không biết chắc operation đã thành công hay chưa.
+In a distributed system, a client can lose its connection after Elasticsearch has executed the write but before receiving the response. In that situation, the client cannot tell for sure whether the operation succeeded.
 
-Một số cách giảm rủi ro khi retry:
+Ways to reduce risk when retrying:
 
-- **Document ID xác định**: dùng ID đơn hàng hoặc event ID từ hệ thống nguồn thay vì ID ngẫu nhiên mới cho mỗi lần retry.
-- **Create semantics**: dùng `_create` hoặc `op_type=create` nếu document chỉ được phép tạo một lần; retry sau khi thành công sẽ nhận conflict và có thể kiểm tra document hiện có.
-- **External versioning**: dùng version từ database nguồn để ngăn update cũ ghi đè dữ liệu mới hơn.
-- **Optimistic concurrency**: dùng `if_seq_no` và `if_primary_term` khi cập nhật dựa trên một phiên bản document đã đọc.
-- **Retry có backoff**: với lỗi tạm thời như 429 hoặc shard unavailable, dùng exponential backoff và giới hạn số lần thử.
-- **Đối soát kết quả**: khi response không rõ, đọc lại document theo ID hoặc đối chiếu với nguồn dữ liệu gốc trước khi phát lại nghiệp vụ.
+- **Deterministic document IDs**: use the order ID or event ID from the source system instead of generating a new random ID on each retry.
+- **Create semantics**: use `_create` or `op_type=create` if a document may only be created once; retrying after success returns a conflict, allowing you to inspect the existing document.
+- **External versioning**: use a version from the source database to prevent stale updates from overwriting newer data.
+- **Optimistic concurrency**: use `if_seq_no` and `if_primary_term` when updating based on a previously read document version.
+- **Retry with backoff**: for transient errors such as 429 or shard unavailable, use exponential backoff and cap retry attempts.
+- **Outcome reconciliation**: when the response is ambiguous, read the document by ID or reconcile against the source of truth before replaying business actions.
 
-Không dùng `POST /index/_doc` tạo ID tự động nếu retry có thể gửi cùng một sự kiện nhiều lần mà không có khóa idempotency. Mỗi lần retry có thể tạo một document mới.
+Do not use `POST /index/_doc` with auto-generated IDs if retries might resend the same event multiple times without an idempotency key. Each retry could create a new document.
 
-## 18. Những điều wait_for_active_shards không bảo đảm
+## 18. What `wait_for_active_shards` Does Not Guarantee
 
-`wait_for_active_shards=all` không có nghĩa:
+`wait_for_active_shards=all` does NOT mean:
 
-1. Tất cả copies chắc chắn sẽ hoàn thành replication thành công trong suốt operation.
-2. Mọi node hoặc mọi bản sao sẽ không gặp sự cố sau khi điều kiện active được kiểm tra.
-3. Write là một transaction nguyên tử trên nhiều document hoặc nhiều shard.
-4. Document lập tức xuất hiện trong search.
-5. Dữ liệu được bảo vệ trước mất mát vật lý đồng thời của mọi bản sao.
-6. Dữ liệu đã có backup có thể khôi phục.
-7. Client sẽ luôn nhận response nếu network hoặc client timeout.
-8. Bulk request sẽ thành công toàn bộ nếu một item thất bại.
+1. All copies are guaranteed to complete replication successfully during the operation.
+2. No node or copy can fail after the active precondition is checked.
+3. The write is an atomic transaction across multiple documents or shards.
+4. The document immediately appears in search.
+5. Data is protected against simultaneous physical loss of all copies.
+6. Recoverable backups exist.
+7. The client will always receive a response if the network or client times out.
+8. A Bulk request will succeed in full if one item fails.
 
-Đây là một điều kiện kiểm tra trạng thái shard trước khi bắt đầu write. Nó làm giảm khả năng bắt đầu ghi khi số bản sao sẵn sàng quá thấp, nhưng không loại bỏ mọi rủi ro của hệ thống phân tán.
+It is a shard-status check before starting the write. It reduces the chance of beginning writes when too few copies are ready, but it does not eliminate all risks of a distributed system.
 
-## 19. Chọn wait_for_active_shards theo yêu cầu nghiệp vụ
+## 19. Choosing `wait_for_active_shards` by Business Requirement
 
-| Loại dữ liệu | Điểm bắt đầu cân nhắc | Lý do |
+| Data type | Starting point to consider | Reason |
 |---|---|---|
-| Log/telemetry khối lượng lớn | `1` hoặc cấu hình phù hợp workload | Ưu tiên khả năng tiếp tục ingest khi replica đang phục hồi; cần có buffer và retry ở shipper. |
-| Catalog sản phẩm | `1` hoặc `all` tùy yêu cầu cập nhật và topology | Cân bằng khả năng ghi với mức sẵn sàng replica. |
-| Đơn hàng | Đánh giá `all` cùng translog durability mặc định `request` | Dữ liệu nghiệp vụ cần mức bảo vệ và khả năng đối soát cao. |
-| Audit/security event | Đánh giá `all`, durability và snapshot/backup | Cần bảo toàn dữ liệu và có lịch sử khôi phục. |
-| Bulk backfill | Chọn theo số node và trạng thái shard thực tế | `all` có thể chặn toàn bộ batch khi một replica chưa active. |
+| High-volume logs/telemetry | `1` or workload-appropriate setting | Prioritizes continuing ingest while replicas recover; relies on shipper buffering and retries. |
+| Product catalog | `1` or `all` depending on update needs and topology | Balances write availability with replica readiness. |
+| Orders | Evaluate `all` alongside default `request` translog durability | Business data requiring high protection and reconciliation capability. |
+| Audit/security events | Evaluate `all`, durability, and snapshot/backup | Requires data preservation and recovery history. |
+| Bulk backfill | Choose based on node count and actual shard state | `all` can block an entire batch when one replica is not active. |
 
-Không có một giá trị đúng cho mọi index. Quyết định cần dựa trên:
+There is no single right value for every index. The decision should be based on:
 
-- RPO và RTO của nghiệp vụ.
-- Số bản sao và số node có thể chứa shard copies.
-- Khả năng chịu latency khi replica chậm.
-- Cơ chế retry và buffer phía ứng dụng.
+- Business RPO and RTO.
+- Number of copies and number of nodes available to hold shard copies.
+- Latency tolerance when a replica is slow.
+- Client-side retry and buffering mechanisms.
 - Translog durability.
-- Snapshot và quy trình restore.
-- Phân bố shard qua rack/availability zone.
+- Snapshots and restore procedures.
+- Shard distribution across racks/availability zones.
 
-Đặt `all` cho mọi index có thể khiến hệ thống ngừng nhận write trong lúc replica recovery. Đặt `1` cho mọi index có thể cho phép ghi khi chỉ còn primary active. Chọn mức phù hợp với hậu quả khi không ghi được và hậu quả khi chỉ có ít bản sao.
+Setting `all` on every index can halt writes during replica recovery. Setting `1` on every index allows writes when only the primary is active. Choose the level that fits the consequences of rejecting writes versus writing with fewer copies.
 
-## 20. Theo dõi sức khỏe shard và write path
+## 20. Monitoring Shard Health and the Write Path
 
-Một số API hỗ trợ chẩn đoán:
+Diagnostic APIs:
 
-Kiểm tra cluster health:
+Check cluster health:
 
 ```http
 GET /_cluster/health/orders-write-lab
 ```
 
-Kiểm tra shard placement:
+Check shard placement:
 
 ```http
 GET /_cat/shards/orders-write-lab?v
 ```
 
-Kiểm tra allocation explanation khi shard chưa được phân bổ:
+Check allocation explanation when a shard is unassigned:
 
 ```http
 POST /_cluster/allocation/explain
@@ -533,106 +533,105 @@ POST /_cluster/allocation/explain
 }
 ```
 
-Kiểm tra index settings:
+Check index settings:
 
 ```http
 GET /orders-write-lab/_settings?include_defaults=true&filter_path=*.settings.index.number_of_replicas,*.settings.index.write.wait_for_active_shards,*.settings.index.translog
 ```
 
-Khi theo dõi write request, cần quan sát:
+When monitoring write requests, observe:
 
-- Tỷ lệ request timeout khi chờ active shards.
-- Số shard copies active/unassigned.
-- Thời gian replication và indexing latency.
-- `_shards.successful`, `_shards.failed` và lỗi replica.
-- Translog sync và disk latency.
-- Recovery duration khi node quay lại.
-- Bulk item failures và retry queue ở ứng dụng.
+- Request timeout rate while waiting for active shards.
+- Active/unassigned shard copy counts.
+- Replication time and indexing latency.
+- `_shards.successful`, `_shards.failed`, and replica errors.
+- Translog sync and disk latency.
+- Recovery duration when nodes return.
+- Bulk item failures and application retry queues.
 
-Một primary shard chậm hoặc một replica chậm trong in-sync set có thể làm write latency tăng. Vì primary chờ các in-sync copies xử lý operation, replica chậm cũng ảnh hưởng đến tốc độ ghi của replication group.
+A slow primary shard or a slow replica in the in-sync set can raise write latency. Because the primary waits for in-sync copies to process the operation, a slow replica also affects the write speed of the replication group.
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Write chờ lâu khi dùng `all` | Một hoặc nhiều replica chưa active. | Kiểm tra CAT shards, cluster health và allocation explain. |
-| Request hết timeout trước khi ghi | Điều kiện active copies chưa đạt. | Khôi phục allocation, điều chỉnh timeout hoặc chọn mức active phù hợp nghiệp vụ. |
-| `wait_for_active_shards` lớn hơn số copies | Giá trị vượt `number_of_replicas + 1`. | Kiểm tra settings và dùng giá trị hợp lệ. |
-| Cluster có đủ node nhưng replica vẫn unassigned | Disk watermark, awareness, allocation filtering hoặc shard limit. | Đọc allocation explain và xử lý nguyên nhân cụ thể. |
-| Dùng `all` nhưng response có replication failure | Replica có thể gặp lỗi sau pre-check. | Đọc `_shards`, kiểm tra in-sync set và recovery. |
-| Response thành công nhưng search chưa thấy document | Refresh chưa xảy ra. | Chờ refresh hoặc dùng `refresh=wait_for` khi thật sự cần. |
-| Bulk trả HTTP 200 nhưng có document lỗi | Bulk xử lý từng item độc lập. | Kiểm tra `errors`, `items` và retry đúng item. |
-| Client timeout nhưng document đã tồn tại | Server có thể hoàn tất write trước khi response bị mất. | Dùng ID xác định và đối soát trước khi retry. |
-| Write latency tăng khi replica chậm | Primary chờ in-sync replicas hoàn tất. | Kiểm tra node/network/disk của replica và tải shard. |
-| Acknowledged write mất khi crash trong chế độ async | Translog chưa được fsync ở lần sync gần nhất. | Đánh giá lại `index.translog.durability`; dùng `request` nếu cần bảo đảm cao hơn. |
-| Không thể chịu lỗi sau khi replica bị loại khỏi in-sync set | Chỉ còn một bản sao tốt. | Khôi phục replica sớm, bảo đảm phân bố node và có snapshot. |
+| Writes wait a long time with `all` | One or more replicas are not active. | Check CAT shards, cluster health, and allocation explain. |
+| Request times out before writing | Active copies precondition not met. | Restore allocation, adjust timeout, or choose an active threshold aligned with business needs. |
+| `wait_for_active_shards` exceeds copy count | Value exceeds `number_of_replicas + 1`. | Check settings and use a valid value. |
+| Cluster has enough nodes but replica stays unassigned | Disk watermark, awareness, allocation filtering, or shard limit. | Read allocation explain and address the specific cause. |
+| Used `all` but response shows replication failure | A replica may have failed after the pre-check. | Read `_shards`, inspect the in-sync set and recovery. |
+| Response succeeds but search does not see document | Refresh has not occurred yet. | Wait for refresh or use `refresh=wait_for` when genuinely needed. |
+| Bulk returns HTTP 200 with failed documents | Bulk processes each item independently. | Check `errors`, `items`, and retry only appropriate items. |
+| Client times out yet document exists | Server may have completed the write before the response was lost. | Use deterministic IDs and reconcile before retrying. |
+| Write latency increases when a replica is slow | Primary waits for in-sync replicas to finish. | Check the replica's node/network/disk and shard load. |
+| Acknowledged writes lost on crash in async mode | Translog was not fsynced since the last sync interval. | Re-evaluate `index.translog.durability`; use `request` if stronger guarantees are needed. |
+| Unable to tolerate fault after replica removed from in-sync set | Only one good copy remains. | Recover the replica promptly, ensure node distribution, and maintain snapshots. |
 
-## 22. Checklist trước khi triển khai
+## 22. Pre-Deployment Checklist
 
-| Kiểm tra | Câu hỏi cần trả lời |
+| Check | Question to answer |
 |---|---|
-| Replication topology | Mỗi shard có bao nhiêu copies và chúng nằm trên node/zone nào? |
-| Active shard threshold | Dùng `1`, số cụ thể hay `all`; vì sao? |
-| Timeout | Request timeout có đủ cho recovery và dynamic mapping không? |
-| Replication response | Ứng dụng có đọc `_shards` và lỗi từng item không? |
-| Durability | `index.translog.durability` đang là `request` hay `async`? |
-| Search visibility | Có thực sự cần `refresh=wait_for` không? |
-| Retry | ID và version có giúp retry idempotent không? |
-| Bulk | Ứng dụng có kiểm tra `errors` và từng `items` không? |
-| Backup | Có snapshot và đã thử restore chưa? |
-| Monitoring | Có cảnh báo replica unassigned, timeout và write latency không? |
+| Replication topology | How many copies does each shard have and which nodes/zones hold them? |
+| Active shard threshold | Should you use `1`, a specific number, or `all`, and why? |
+| Timeout | Is the request timeout sufficient for recovery and dynamic mapping? |
+| Replication response | Does the application inspect `_shards` and per-item errors? |
+| Durability | Is `index.translog.durability` set to `request` or `async`? |
+| Search visibility | Is `refresh=wait_for` genuinely required? |
+| Retry | Do IDs and versions make retries idempotent? |
+| Bulk | Does the application check `errors` and each item in `items`? |
+| Backup | Are snapshots configured and have restores been tested? |
+| Monitoring | Are there alerts for unassigned replicas, timeouts, and write latency? |
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bài 1 — Giá trị mặc định.** Index có một primary và một replica. Nếu không truyền `wait_for_active_shards`, điều kiện mặc định là gì?
+**Exercise 1 — Default value.** An index has one primary and one replica. If `wait_for_active_shards` is omitted, what is the default condition?
 
-*Đáp án:* `1`, chỉ cần primary shard active trước khi write bắt đầu.
+*Answer:* `1`; only the primary shard needs to be active before the write starts.
 
-**Bài 2 — Giá trị all.** Index có hai replica. `wait_for_active_shards=all` tương ứng bao nhiêu active copies?
+**Exercise 2 — The `all` value.** An index has two replicas. How many active copies does `wait_for_active_shards=all` correspond to?
 
-*Đáp án:* Ba copies: một primary và hai replica.
+*Answer:* Three copies: one primary and two replicas.
 
-**Bài 3 — Replica unassigned.** Primary active, replica unassigned. Request dùng `wait_for_active_shards=1` có thể bắt đầu không?
+**Exercise 3 — Unassigned replica.** Primary is active, replica is unassigned. Can a request with `wait_for_active_shards=1` start?
 
-*Đáp án:* Có, vì primary đã active và ngưỡng yêu cầu là một copy.
+*Answer:* Yes, because the primary is active and the required threshold is one copy.
 
-**Bài 4 — Timeout.** Cùng trạng thái trên, request dùng `wait_for_active_shards=all&timeout=10s`. Điều gì xảy ra nếu replica không active trong 10 giây?
+**Exercise 4 — Timeout.** Under the same state above, a request uses `wait_for_active_shards=all&timeout=10s`. What happens if the replica does not become active within 10 seconds?
 
-*Đáp án:* Request chờ điều kiện active copies và hết timeout trước khi write bắt đầu.
+*Answer:* The request waits for the active copies condition and times out before the write starts.
 
-**Bài 5 — Replica lỗi sau pre-check.** Vì sao `wait_for_active_shards=all` vẫn không bảo đảm mọi replica được ghi thành công?
+**Exercise 5 — Replica fails after pre-check.** Why does `wait_for_active_shards=all` still not guarantee every replica is written successfully?
 
-*Đáp án:* Điều kiện active được kiểm tra trước write. Replica vẫn có thể lỗi sau đó; Elasticsearch xử lý bằng cách loại shard copy lỗi khỏi in-sync set trước khi acknowledge.
+*Answer:* The active condition is checked before the write. A replica can still fail afterward; Elasticsearch handles this by removing the failed shard copy from the in-sync set before acknowledging.
 
-**Bài 6 — In-sync set.** Vì sao Elasticsearch cần loại replica lỗi khỏi in-sync set trước khi xác nhận write?
+**Exercise 6 — In-sync set.** Why does Elasticsearch need to remove a failed replica from the in-sync set before acknowledging a write?
 
-*Đáp án:* Để replica thiếu operation không bị xem là bản sao hợp lệ có thể được promote thành primary.
+*Answer:* So that a replica missing the operation is not treated as a valid copy eligible to be promoted to primary.
 
-**Bài 7 — Durability.** Giá trị mặc định của `index.translog.durability` là gì?
+**Exercise 7 — Durability.** What is the default value of `index.translog.durability`?
 
-*Đáp án:* `request`; translog được fsync và commit sau mỗi request ghi trên primary và các replica đã allocate trước khi báo thành công.
+*Answer:* `request`; the translog is fsynced and committed after each write request on the primary and allocated replicas before reporting success.
 
-**Bài 8 — Refresh.** `refresh=wait_for` có làm tăng số active shard copies không?
+**Exercise 8 — Refresh.** Does `refresh=wait_for` increase the number of active shard copies?
 
-*Đáp án:* Không. Nó chỉ chờ thay đổi hiển thị trong search sau refresh.
+*Answer:* No. It only waits for changes to become visible in search after a refresh.
 
-**Bài 9 — Bulk.** Bulk trả HTTP 200 và `errors=true`. Có thể kết luận toàn bộ thao tác thành công không?
+**Exercise 9 — Bulk.** Bulk returns HTTP 200 and `errors=true`. Can you conclude all operations succeeded?
 
-*Đáp án:* Không. Phải kiểm tra từng phần tử `items` để xác định operation thành công và thất bại.
+*Answer:* No. You must inspect every element in `items` to determine which operations succeeded and which failed.
 
-**Bài 10 — Retry.** Client timeout khi ghi order-1001 và không biết server đã thực hiện chưa. Cách giảm nguy cơ tạo bản ghi trùng là gì?
+**Exercise 10 — Retry.** A client times out while writing `order-1001` and does not know whether the server executed it. How do you reduce the risk of creating duplicate records?
 
-*Đáp án:* Dùng document ID xác định hoặc create semantics, sau đó đối soát document trước khi retry. Thiết kế thêm version/OCC nếu có cập nhật cạnh tranh.
+*Answer:* Use a deterministic document ID or create semantics, then reconcile the document before retrying. Also design versioning/OCC if concurrent updates exist.
 
-## 24. Tài liệu tham khảo
+## 24. References
 
-- [Elastic — Index API: Active shards](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-index): giá trị `wait_for_active_shards`, timeout, response và giới hạn của pre-check.
-- [Elastic — Reading and writing documents](https://www.elastic.co/docs/deploy-manage/distributed-architecture/reading-and-writing-documents): coordinating, primary, replica, in-sync copies và failure handling.
-- [Elastic — Translog settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog): `request` và `async`, fsync, recovery và durability.
-- [Elastic — The refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): phân biệt refresh với write acknowledgement.
-- [Elastic — Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk): kết quả từng item, lỗi từng operation và response của bulk.
-- [Elastic — Cluster health API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-health): theo dõi số active shards và trạng thái cluster.
-- [Elastic — Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control): sequence number và primary term để kiểm soát cập nhật đồng thời.
+- [Elastic — Index API: Active shards](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-index): `wait_for_active_shards` values, timeout, response, and pre-check limits.
+- [Elastic — Reading and writing documents](https://www.elastic.co/docs/deploy-manage/distributed-architecture/reading-and-writing-documents): coordinating, primary, replica, in-sync copies, and failure handling.
+- [Elastic — Translog settings](https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog): `request` vs. `async`, fsync, recovery, and durability.
+- [Elastic — The refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter): distinguishing refresh from write acknowledgement.
+- [Elastic — Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk): per-item results, per-operation errors, and bulk response.
+- [Elastic — Cluster health API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-health): monitoring active shard counts and cluster status.
+- [Elastic — Optimistic concurrency control](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/optimistic-concurrency-control): sequence numbers and primary terms for controlling concurrent updates.
 
-**Ghi nhớ:** `wait_for_active_shards=all` là điều kiện về số shard copies active trước khi write bắt đầu. Nó không phải quorum, không thay thế replication acknowledgement, translog durability, refresh hay snapshot. Hãy đọc `_shards` trong response, kiểm tra in-sync copies khi có replica failure, dùng `request` durability nếu cần độ bền mặc định cao hơn và thiết kế retry bằng ID/version để xử lý response không rõ ràng.
-
+**Remember:** `wait_for_active_shards=all` is a precondition on the number of active shard copies before a write begins. It is not a quorum, and it does not replace replication acknowledgement, translog durability, refresh, or snapshots. Read `_shards` in the response, check in-sync copies on replica failures, use `request` durability when stronger default durability is needed, and design retries with IDs/versions to handle ambiguous responses.

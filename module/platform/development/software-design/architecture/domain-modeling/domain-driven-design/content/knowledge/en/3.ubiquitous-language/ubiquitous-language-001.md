@@ -1,146 +1,146 @@
-# Ngôn ngữ chung (Ubiquitous Language) trong trao đổi, mã nguồn và kiểm thử
+# Ubiquitous Language in Communication, Source Code, and Testing
 
-Trong Domain-Driven Design (DDD), **Ubiquitous Language** là ngôn ngữ chung được chuyên gia nghiệp vụ và đội phát triển cùng xây dựng, hiểu và sử dụng nhất quán trong một phạm vi mô hình. Những thuật ngữ quan trọng của nghiệp vụ xuất hiện trong cuộc trao đổi hằng ngày, tài liệu, mô hình, tên lớp, tên phương thức và các bài kiểm thử. Nhờ vậy, cách nhóm nói về nghiệp vụ và cách phần mềm thể hiện nghiệp vụ có thể kiểm chứng lẫn nhau.
+In Domain-Driven Design (DDD), **Ubiquitous Language** is a shared language built, understood, and used consistently by domain experts and the development team within the scope of a model. Important domain terms appear in daily conversations, documentation, models, class names, method names, and tests. As a result, how the team talks about the business and how the software expresses the business can validate each other.
 
-Ngôn ngữ chung không chỉ là một bảng thuật ngữ được viết ở đầu dự án. Nó hình thành qua các cuộc trao đổi về tình huống thực tế, được thử nghiệm trong mô hình và mã nguồn, rồi tiếp tục thay đổi khi nhóm hiểu nghiệp vụ sâu hơn. Một thuật ngữ tốt giúp mọi người hiểu cùng một khái niệm; một mô hình tốt giúp nhóm nhận ra khi thuật ngữ đang mơ hồ hoặc không còn phù hợp.
+A Ubiquitous Language is not just a glossary written at the beginning of a project. It emerges through discussions about real scenarios, is tested in the model and source code, and continues to evolve as the team deepens its understanding of the domain. A good term helps everyone understand the same concept; a good model helps the team recognize when a term is ambiguous or no longer fits.
 
-## 1. Vì sao DDD cần ngôn ngữ chung?
+## 1. Why Does DDD Need a Ubiquitous Language?
 
-Chuyên gia nghiệp vụ và lập trình viên thường nhìn cùng một quy trình từ những góc độ khác nhau. Chuyên gia có thể nói “giữ đơn”, “duyệt đơn”, “đẩy đơn đi” hoặc “đã giao”. Lập trình viên có thể chuyển những từ đó thành `status = 1`, `processOrder()` hoặc `updateState()`. Khi thuật ngữ không được làm rõ, hai bên có thể nghĩ rằng mình đang nói về cùng một việc nhưng thực ra đang mô tả các hành động hoặc trạng thái khác nhau.
+Domain experts and developers often view the same process from different perspectives. Experts might say "hold the order", "approve the order", "push the order out", or "delivered". Developers might turn those words into `status = 1`, `processOrder()`, or `updateState()`. When terms are not clarified, both sides may think they are talking about the same thing while actually describing different actions or states.
 
-Ví dụ, cụm từ “đơn hàng đã giao” có thể mang ba ý nghĩa:
+For example, the phrase "order delivered" can carry three meanings:
 
-- Hàng đã được đóng gói và sẵn sàng rời kho.
-- Kiện hàng đã được bàn giao cho đơn vị vận chuyển.
-- Khách hàng đã nhận được kiện hàng.
+- The goods have been packed and are ready to leave the warehouse.
+- The parcel has been handed over to the shipping carrier.
+- The customer has received the parcel.
 
-Nếu nhóm dùng một trạng thái `DELIVERED` cho cả ba ý nghĩa, báo cáo vận hành, quy tắc hủy đơn và thông báo khách hàng có thể đưa ra kết quả sai. Khi nhóm thống nhất các thuật ngữ `Packed`, `HandedOver` và `Delivered`, từng mốc nghiệp vụ trở nên rõ ràng hơn.
+If the team uses a single `DELIVERED` state for all three meanings, operational reports, cancellation rules, and customer notifications may produce incorrect results. When the team agrees on the terms `Packed`, `HandedOver`, and `Delivered`, each business milestone becomes clearer.
 
-Ngôn ngữ chung giúp:
+A Ubiquitous Language helps:
 
-- **Giảm hiểu nhầm:** các bên có cùng cách gọi và cùng cách giải thích những khái niệm quan trọng.
-- **Khám phá quy tắc:** câu hỏi về ý nghĩa của một từ thường dẫn đến việc phát hiện điều kiện, ngoại lệ và quyết định nghiệp vụ chưa được nói rõ.
-- **Làm mô hình dễ đọc:** tên Entity, Value Object, hành vi và sự kiện diễn đạt điều nghiệp vụ thực sự quan tâm.
-- **Giữ trao đổi và cài đặt đồng bộ:** người đọc có thể đối chiếu yêu cầu, mô hình, mã nguồn và kiểm thử bằng cùng thuật ngữ.
-- **Hỗ trợ thay đổi:** khi nghiệp vụ đổi cách hiểu, nhóm có thể xác định các phần của mô hình và phần mềm cần cập nhật.
+- **Reduce misunderstandings:** stakeholders share the same naming and interpretation of important concepts.
+- **Discover rules:** questions about the meaning of a word often lead to uncovering unstated conditions, exceptions, and business decisions.
+- **Make the model readable:** Entity names, Value Objects, behaviors, and events express what the business actually cares about.
+- **Keep communication and implementation aligned:** readers can cross-check requirements, models, source code, and tests using the same terminology.
+- **Support change:** when the business changes how it understands something, the team can identify which parts of the model and software need to be updated.
 
-Ngôn ngữ chung không loại bỏ mọi bất đồng. Giá trị của nó nằm ở việc làm cho bất đồng trở nên cụ thể: mọi người biết đang không thống nhất từ nào, quy tắc nào và ví dụ nào.
+Ubiquitous Language does not eliminate all disagreements. Its value lies in making disagreements concrete: everyone knows which word, which rule, and which example they disagree on.
 
-## 2. Ngôn ngữ chung thuộc về một Bounded Context
+## 2. Ubiquitous Language Belongs to a Bounded Context
 
-Một nguyên tắc quan trọng là ngôn ngữ chung luôn có phạm vi. Trong DDD, phạm vi đó thường là **Bounded Context** — ngữ cảnh giới hạn, nơi một mô hình và các thuật ngữ có ý nghĩa nhất quán.
+An important principle is that a Ubiquitous Language always has a scope. In DDD, that scope is usually a **Bounded Context** — a delimited context within which a model and its terms have consistent meaning.
 
-Không nên mặc định rằng một thuật ngữ phải có cùng ý nghĩa trong toàn doanh nghiệp. Ví dụ, `Customer` có thể được hiểu khác nhau ở các ngữ cảnh:
+You should not assume that a term must have the same meaning across the entire enterprise. For example, `Customer` can be understood differently in different contexts:
 
-| Ngữ cảnh | Ý nghĩa của khái niệm | Dữ liệu hoặc hành vi quan tâm |
+| Context | Meaning of the Concept | Data or Behavior of Interest |
 | --- | --- | --- |
-| Sales Context | Người mua đang thực hiện giao dịch. | Đặt hàng, nhận báo giá, điều kiện mua. |
-| Support Context | Người đang yêu cầu trợ giúp. | Phiếu hỗ trợ, lịch sử trao đổi, mức độ ưu tiên. |
-| Billing Context | Chủ thể chịu trách nhiệm thanh toán. | Thông tin xuất hóa đơn, hạn thanh toán, công nợ. |
+| Sales Context | The buyer making a transaction. | Placing orders, receiving quotes, purchasing terms. |
+| Support Context | The person requesting assistance. | Support tickets, communication history, priority level. |
+| Billing Context | The party responsible for payment. | Invoicing details, payment due dates, receivables. |
 
-Các ngữ cảnh có thể cùng sử dụng từ `Customer`, nhưng mô hình bên trong mỗi ngữ cảnh phục vụ mục tiêu riêng. Nếu cần trao đổi dữ liệu, nhóm phải xác định hợp đồng và cách ánh xạ giữa các mô hình. Không nên ép tất cả ngữ cảnh dùng chung một lớp chỉ để có tên gọi đồng nhất.
+Contexts may use the same word `Customer`, but the internal model in each context serves its own purpose. If data needs to be exchanged, the team must define contracts and mappings between models. You should not force all contexts to share a single class just to have a uniform name.
 
 ```mermaid
 flowchart LR
-    S[Sales Context\nCustomer: người mua] -->|Buyer details| B[Billing Context\nCustomer: bên thanh toán]
-    S -->|Support reference| H[Support Context\nCustomer: người cần hỗ trợ]
+    S[Sales Context\nCustomer: buyer] -->|Buyer details| B[Billing Context\nCustomer: billing party]
+    S -->|Support reference| H[Support Context\nCustomer: support requester]
 ```
 
-Sơ đồ minh họa cùng một khái niệm đời thực được nhìn qua các mô hình khác nhau. Trong triển khai thực tế, hợp đồng tích hợp có thể dùng định danh và dữ liệu phù hợp với nhu cầu của bên nhận; mỗi ngữ cảnh vẫn chịu trách nhiệm về mô hình nội bộ của mình.
+The diagram illustrates the same real-world concept viewed through different models. In actual implementation, an integration contract can use identifiers and data suited to the consumer's needs; each context remains responsible for its internal model.
 
-Một thuật ngữ chỉ có ý nghĩa khi biết nó được dùng ở đâu. Vì vậy, bảng thuật ngữ nên ghi kèm Bounded Context hoặc phạm vi áp dụng, đặc biệt với những từ xuất hiện ở nhiều bộ phận.
+A term only has meaning when you know where it is used. Therefore, a glossary should specify the Bounded Context or scope of application, especially for words that appear across multiple departments.
 
-## 3. Nguyên tắc xây dựng ngôn ngữ chung
+## 3. Principles for Building a Ubiquitous Language
 
-### 3.1. Bắt đầu từ cách chuyên gia nghiệp vụ mô tả công việc
+### 3.1. Start from How Domain Experts Describe Their Work
 
-Hãy lắng nghe cách người làm nghiệp vụ kể về một tình huống thật: họ muốn đạt mục tiêu gì, gọi tên đối tượng nào, hành động ra sao và dựa trên quy tắc nào để quyết định. Không nên tự đặt tên lớp trước rồi yêu cầu chuyên gia xác nhận một thuật ngữ xa lạ.
+Listen to how business practitioners tell the story of a real scenario: what goal they want to achieve, which objects they name, how they act, and what rules they rely on to make decisions. Do not invent class names first and then ask experts to confirm an unfamiliar term.
 
-Khi nghe một từ quan trọng, hãy hỏi:
+When you hear an important word, ask:
 
-- Từ này có nghĩa chính xác là gì trong tình huống đang nói?
-- Có ví dụ nào được xem là đúng và ví dụ nào không thuộc khái niệm này?
-- Từ này khác với thuật ngữ gần nghĩa nào?
-- Ai sử dụng thuật ngữ và trong ngữ cảnh nào?
-- Nếu điều kiện thay đổi, cách gọi hoặc kết quả có thay đổi không?
+- What does this word mean precisely in the scenario being discussed?
+- What examples count as valid, and what examples do not belong to this concept?
+- How does this word differ from similar-sounding terms?
+- Who uses this term and in what context?
+- If conditions change, does the term or the outcome change?
 
-Những câu hỏi này giúp nhóm phân biệt một từ mang tính giao tiếp chung với một khái niệm có quy tắc nghiệp vụ riêng.
+These questions help the team distinguish a general conversational word from a concept with its own business rules.
 
-### 3.2. Dùng một thuật ngữ cho một ý nghĩa trong cùng phạm vi
+### 3.2. Use One Term for One Meaning Within the Same Scope
 
-Nếu cùng một Bounded Context dùng nhiều tên cho cùng một khái niệm, người đọc sẽ khó biết chúng có phải hai khái niệm khác nhau hay không. Nhóm nên thống nhất một tên chuẩn và ghi nhận những từ đồng nghĩa thường gặp để hiểu khi trao đổi.
+If the same Bounded Context uses multiple names for the same concept, readers will struggle to know whether they are two different concepts. The team should agree on one canonical name and record common synonyms for reference during discussions.
 
-Ví dụ, nếu “hủy đơn” và “xóa đơn” đều đang được dùng để chỉ việc khách không tiếp tục mua, nhóm cần xác định hành vi thực tế là gì. Xóa dữ liệu khỏi hệ thống có thể mang ý nghĩa kỹ thuật khác với hủy một giao dịch đã được ghi nhận. Khi hai hành vi khác nhau, phải giữ hai thuật ngữ riêng.
+For example, if "cancel order" and "delete order" are both being used to mean a customer does not proceed with a purchase, the team needs to determine what the actual behavior is. Deleting data from the system can carry a different technical meaning from cancelling a recorded transaction. When two behaviors differ, keep two separate terms.
 
-### 3.3. Không gộp các khái niệm khác nhau chỉ vì chúng có tên gần giống
+### 3.3. Do Not Merge Different Concepts Just Because Their Names Are Similar
 
-Ngược lại, một từ chung có thể che giấu nhiều khái niệm. “Giá” có thể là giá niêm yết, giá tại thời điểm đặt hàng, giá sau chiết khấu hoặc số tiền thực thu. Nếu các giá trị này có quy tắc và vòng đời khác nhau, mô hình cần diễn đạt được sự khác biệt.
+Conversely, a general word can hide multiple concepts. "Price" might mean list price, price at the time of ordering, price after discount, or the actual amount collected. If these values have different rules and lifecycles, the model needs to express the distinction.
 
-### 3.4. Ưu tiên tên gọi thể hiện ý nghĩa và hành vi
+### 3.4. Prefer Names That Express Meaning and Behavior
 
-Tên gọi nên giúp người đọc hiểu đối tượng đại diện cho điều gì và hành động có tác dụng gì. `confirmOrder()` rõ nghĩa hơn `process()`; `reserveInventory()` cụ thể hơn `updateStock()` nếu hành vi thực tế là giữ trước số lượng hàng.
+Names should help readers understand what an object represents and what an action achieves. `confirmOrder()` is clearer than `process()`; `reserveInventory()` is more specific than `updateStock()` if the actual behavior is holding stock in advance.
 
-Đối với sự kiện miền, tên thường diễn đạt việc đã xảy ra, chẳng hạn `OrderConfirmed`, `InventoryReserved` hoặc `PaymentReceived`. Đối với lệnh hoặc hành vi được yêu cầu, tên có thể diễn đạt hành động như `ConfirmOrder` hoặc `ReserveInventory`. Cách đặt tên cần nhất quán trong ngữ cảnh của nhóm.
+For domain events, names usually express something that has already happened, such as `OrderConfirmed`, `InventoryReserved`, or `PaymentReceived`. For commands or requested actions, names can express the action such as `ConfirmOrder` or `ReserveInventory`. Naming conventions should be consistent within the team's context.
 
-### 3.5. Kiểm tra thuật ngữ bằng ví dụ
+### 3.5. Test Terms with Examples
 
-Một định nghĩa ngắn có thể nghe hợp lý nhưng vẫn mơ hồ khi gặp trường hợp biên. Hãy dùng ví dụ thực tế để kiểm tra: điều gì xảy ra khi thanh toán đến muộn, khi chỉ giao được một phần hàng hoặc khi một đơn bị từ chối? Nếu nhóm không thể thống nhất kết quả, thuật ngữ hoặc quy tắc có thể chưa đủ rõ.
+A short definition may sound reasonable yet remain ambiguous when facing edge cases. Use real examples to test it: what happens when payment arrives late, when only part of the goods can be delivered, or when an order is rejected? If the team cannot agree on the outcome, the term or rule may not be clear enough yet.
 
-### 3.6. Để ngôn ngữ phát triển cùng mô hình
+### 3.6. Let the Language Evolve with the Model
 
-Ngôn ngữ chung không phải bộ từ vựng bất biến. Khi nhóm phát hiện một khái niệm mới hoặc nhận ra cách gọi cũ không còn chính xác, hãy cập nhật thuật ngữ, mô hình và mã nguồn liên quan. Việc đổi tên cần có lý do và phạm vi rõ ràng để tránh thay đổi tùy tiện.
+Ubiquitous Language is not an immutable vocabulary. When the team discovers a new concept or realizes an old term is no longer accurate, update the terms, model, and related source code. Renaming should have a clear reason and scope to avoid arbitrary changes.
 
-## 4. Sử dụng ngôn ngữ chung trong trao đổi
+## 4. Using Ubiquitous Language in Communication
 
-Cuộc trao đổi là nơi ngôn ngữ chung được hình thành và kiểm chứng. Nhóm nên dùng các thuật ngữ đã thống nhất khi thảo luận yêu cầu, phân tích sự cố, thiết kế hành vi và xem xét kết quả kiểm thử.
+Conversation is where Ubiquitous Language is formed and validated. The team should use agreed-upon terms when discussing requirements, analyzing incidents, designing behaviors, and reviewing test results.
 
-### 4.1. Trao đổi bằng tình huống cụ thể
+### 4.1. Discuss Using Concrete Scenarios
 
-Thay vì hỏi “quy trình xử lý đơn hoạt động thế nào?”, hãy cùng chuyên gia đi qua một trường hợp:
+Instead of asking "how does the order processing workflow work?", walk through a specific case with the expert:
 
-“Khách đã đặt đơn, thanh toán được ghi nhận thành công nhưng kho chỉ còn đủ hàng cho một trong hai dòng sản phẩm. Hệ thống cần làm gì tiếp theo?”
+"The customer has placed an order, payment is recorded as successful, but the warehouse only has enough stock for one of the two product lines. What should the system do next?"
 
-Từ tình huống đó, nhóm có thể làm rõ:
+From that scenario, the team can clarify:
 
-- “Đặt đơn” có tạo ra cam kết giữ hàng hay chỉ ghi nhận ý định mua?
-- “Thanh toán thành công” có đồng nghĩa với đơn hàng được xác nhận không?
-- Hệ thống được phép xác nhận một phần đơn hay phải từ chối toàn bộ?
-- Ai quyết định hoàn tiền và giải phóng lượng hàng đã giữ?
-- Những bộ phận nào cần biết kết quả?
+- Does "placing an order" create a stock reservation commitment or merely record purchase intent?
+- Is "payment successful" synonymous with the order being confirmed?
+- Is the system allowed to confirm a partial order, or must it reject the whole order?
+- Who decides on issuing a refund and releasing the reserved stock?
+- Which departments need to know the outcome?
 
-Khi các bên trả lời bằng cùng thuật ngữ, nhóm có thể nhận ra quy tắc nào đã rõ và quy tắc nào vẫn cần xác minh.
+When all parties answer using the same terms, the team can see which rules are already clear and which rules still need verification.
 
-### 4.2. Ghi nhận thuật ngữ chưa thống nhất
+### 4.2. Record Unresolved Terms
 
-Trong cuộc họp, không nên vội chọn một từ chỉ vì nó được nhiều người sử dụng hơn. Hãy ghi lại các cách hiểu khác nhau, ví dụ và người cần xác nhận. Có thể tạm dùng một cách gọi có chú thích trong tài liệu thảo luận, nhưng không nên đưa một giả định chưa được xác nhận thành tên miền chính thức trong mã nguồn.
+During a meeting, do not rush to pick a word just because more people use it. Record the different interpretations, examples, and who needs to confirm. You may temporarily use a term with an annotation in discussion notes, but you should not turn an unconfirmed assumption into an official domain name in source code.
 
-### 4.3. Dùng ngôn ngữ chung trong tài liệu
+### 4.3. Use Ubiquitous Language in Documentation
 
-Tài liệu yêu cầu, quyết định thiết kế, sơ đồ quy trình và hướng dẫn vận hành nên sử dụng cùng thuật ngữ. Khi phải dùng từ kỹ thuật như API, database transaction hoặc message broker, hãy phân biệt rõ đó là khái niệm kỹ thuật hay khái niệm nghiệp vụ.
+Requirements documents, design decisions, workflow diagrams, and operational guides should use the same terms. When you must use technical terms such as API, database transaction, or message broker, clearly distinguish whether it is a technical concept or a business concept.
 
-Một tài liệu tốt không cần lặp lại định nghĩa dài ở mọi nơi. Có thể dẫn về bảng thuật ngữ của ngữ cảnh, nhưng phần mô tả tình huống vẫn cần đủ rõ để người đọc hiểu hành vi đang được bàn tới.
+A good document does not need to repeat long definitions everywhere. It can link back to the context's glossary, while keeping scenario descriptions clear enough for readers to understand the behavior being discussed.
 
-## 5. Thể hiện ngôn ngữ chung trong mã nguồn
+## 5. Expressing Ubiquitous Language in Source Code
 
-Mã nguồn là một trong những nơi quan trọng nhất để kiểm tra ngôn ngữ chung. Nếu cuộc họp nói “xác nhận đơn hàng” nhưng mã nguồn chỉ có `updateStatus(2)`, hiểu biết nghiệp vụ đã không được thể hiện rõ trong mô hình.
+Source code is one of the most important places to verify Ubiquitous Language. If meetings talk about "confirming an order" while the code only has `updateStatus(2)`, business understanding has not been clearly expressed in the model.
 
-### 5.1. Đặt tên cho đối tượng theo khái niệm nghiệp vụ
+### 5.1. Name Objects After Business Concepts
 
-Tên lớp, thuộc tính và kiểu dữ liệu nên phản ánh các khái niệm trong Bounded Context. Ví dụ:
+Class names, properties, and data types should reflect concepts in the Bounded Context. For example:
 
-| Khái niệm nghiệp vụ | Tên có thể dùng trong mã nguồn | Ý nghĩa |
+| Business Concept | Possible Name in Source Code | Meaning |
 | --- | --- | --- |
-| Đơn hàng | `Order` | Đơn vị ghi nhận yêu cầu mua hàng và vòng đời của nó. |
-| Dòng hàng | `OrderLine` | Một mặt hàng cùng số lượng và giá được ghi nhận trong đơn. |
-| Mã đơn hàng | `OrderId` | Định danh của một đơn hàng. |
-| Tiền | `Money` | Giá trị tiền gồm số tiền và đơn vị tiền tệ. |
-| Giữ tồn kho | `InventoryReservation` | Việc giữ một lượng hàng cho mục đích cụ thể. |
+| Order | `Order` | Unit recording a purchase request and its lifecycle. |
+| Order line | `OrderLine` | An item along with its quantity and price recorded in an order. |
+| Order ID | `OrderId` | Identifier of an order. |
+| Money | `Money` | Monetary value consisting of amount and currency. |
+| Inventory reservation | `InventoryReservation` | Holding a quantity of stock for a specific purpose. |
 
-Không phải mọi danh từ trong hội thoại đều cần trở thành một lớp. Chỉ tạo kiểu miền riêng khi khái niệm có ý nghĩa, quy tắc hoặc trách nhiệm đủ rõ.
+Not every noun in conversation needs to become a class. Create a dedicated domain type only when the concept has sufficiently clear meaning, rules, or responsibilities.
 
-### 5.2. Đặt tên hành vi thể hiện ý định nghiệp vụ
+### 5.2. Name Behaviors to Express Business Intent
 
-Một hành vi nên mô tả mục đích mà người gọi muốn thực hiện, không chỉ nói rằng dữ liệu sẽ bị thay đổi.
+A behavior should describe the goal the caller wants to achieve, not merely state that data will be modified.
 
 ```java
 public final class Order {
@@ -158,45 +158,45 @@ public final class Order {
 }
 ```
 
-Ở đây, `confirm()` diễn đạt một hành vi nghiệp vụ và bảo vệ điều kiện chuyển trạng thái. Ví dụ chỉ tập trung vào cách đặt tên và thể hiện quy tắc; các kiểu `OrderId` và `OrderStatus` được giả định đã định nghĩa.
+Here, `confirm()` expresses a business behavior and guards the state transition condition. The example focuses only on naming and expressing rules; types `OrderId` and `OrderStatus` are assumed to be already defined.
 
-So sánh với một API chung chung:
+Compare that with a generic API:
 
 ```java
 order.setStatus(2);
 ```
 
-Đoạn gọi thứ hai không cho biết vì sao trạng thái thay đổi, trạng thái `2` có nghĩa gì và điều kiện nào cần được kiểm tra. Một tên hành vi tốt làm cho ý định dễ hiểu và đưa quy tắc về gần đối tượng chịu trách nhiệm.
+The second call does not indicate why the state changes, what state `2` means, or what conditions need to be checked. A good behavior name makes intent easy to understand and brings the rule close to the responsible object.
 
-### 5.3. Phân biệt lệnh, hành vi và sự kiện
+### 5.3. Distinguish Commands, Behaviors, and Events
 
-Một số tên gọi gần nhau nhưng đại diện cho những ý nghĩa khác nhau:
+Some names look similar yet represent different meanings:
 
-| Dạng | Ví dụ | Ý nghĩa |
+| Form | Example | Meaning |
 | --- | --- | --- |
-| Lệnh (Command) | `ConfirmOrder` | Yêu cầu hệ thống thực hiện việc xác nhận đơn. |
-| Hành vi miền | `order.confirm()` | Đối tượng miền kiểm tra điều kiện và thực hiện chuyển đổi hợp lệ. |
-| Sự kiện miền (Domain Event) | `OrderConfirmed` | Việc xác nhận đơn đã xảy ra thành công. |
+| Command | `ConfirmOrder` | Request for the system to perform order confirmation. |
+| Domain behavior | `order.confirm()` | Domain object checks conditions and performs the valid transition. |
+| Domain Event | `OrderConfirmed` | Order confirmation has successfully occurred. |
 
-Không nên đặt tên sự kiện bằng động từ ở dạng yêu cầu như `ConfirmOrder`, vì sự kiện phải diễn tả điều đã xảy ra. Tương tự, việc nhận một lệnh không có nghĩa hành động chắc chắn thành công.
+Do not name an event with an imperative verb like `ConfirmOrder`, because an event must describe something that has already happened. Similarly, receiving a command does not mean the action is guaranteed to succeed.
 
-### 5.4. Tránh tên kỹ thuật che khuất ý nghĩa nghiệp vụ
+### 5.4. Avoid Technical Names That Obscure Business Meaning
 
-Các tên như `data`, `info`, `process`, `manager`, `handler` hoặc `doAction` có thể cần thiết trong một số lớp hạ tầng, nhưng thường quá chung chung đối với mô hình miền. Hãy đặt tên theo vai trò thực tế. Ví dụ, `PaymentPolicy` có thể diễn đạt chính sách thanh toán rõ hơn `PaymentManager` nếu lớp đó thực sự quyết định điều kiện thanh toán.
+Names like `data`, `info`, `process`, `manager`, `handler`, or `doAction` may be needed in some infrastructure classes, but are usually too generic for the domain model. Name things after their actual role. For instance, `PaymentPolicy` can express a payment policy more clearly than `PaymentManager` if that class actually determines payment conditions.
 
-Tên kỹ thuật vẫn phù hợp ở ranh giới kỹ thuật: `JpaOrderRepository`, `HttpPaymentGateway` hoặc `OrderController` có thể mô tả cách triển khai. Trong miền nghiệp vụ, ưu tiên các tên giúp hiểu quy tắc và hành vi.
+Technical names remain appropriate at technical boundaries: `JpaOrderRepository`, `HttpPaymentGateway`, or `OrderController` can describe implementation details. Within the business domain, prioritize names that help readers understand rules and behaviors.
 
-### 5.5. Không để mô hình miền bị chi phối bởi cấu trúc lưu trữ
+### 5.5. Do Not Let Storage Structure Dictate the Domain Model
 
-Tên cột, bảng và kiểu ORM có thể khác tên khái niệm miền. Một trường `status_code` trong cơ sở dữ liệu không có nghĩa mô hình phải phơi bày `setStatusCode()`. Lớp ánh xạ dữ liệu có trách nhiệm chuyển đổi cấu trúc lưu trữ sang mô hình có ý nghĩa nghiệp vụ.
+Column names, table names, and ORM types may differ from domain concept names. A `status_code` column in the database does not mean the model has to expose `setStatusCode()`. The data mapping layer is responsible for translating storage structures into a model with business meaning.
 
-## 6. Thể hiện ngôn ngữ chung trong kiểm thử
+## 6. Expressing Ubiquitous Language in Tests
 
-Kiểm thử là nơi xác nhận rằng cách hiểu được thống nhất đã được hiện thực đúng. Khi tên kiểm thử và dữ liệu kiểm thử dùng ngôn ngữ nghiệp vụ, chuyên gia và lập trình viên có thể cùng đọc kết quả.
+Tests are where the team verifies that the agreed understanding has been implemented accurately. When test names and test data use business language, experts and developers can read the results together.
 
-### 6.1. Đặt tên kiểm thử theo quy tắc
+### 6.1. Name Tests After Rules
 
-Tên kiểm thử nên nói rõ điều kiện và kết quả mong đợi. Ví dụ:
+Test names should clearly state the condition and expected outcome. For example:
 
 ```java
 @Test
@@ -216,56 +216,56 @@ void confirmedOrderCannotBeConfirmedAgain() {
 }
 ```
 
-Đây là ví dụ minh họa theo phong cách JUnit; hàm tạo dữ liệu và getter được giả định có sẵn. Hai tên kiểm thử cho biết rõ quy tắc đang được xác nhận, thay vì chỉ đánh số như `test1()` hoặc `testStatus()`.
+This is a JUnit-style illustrative example; test data builders and getters are assumed available. Both test names clearly state the rule being verified, instead of just numbering them like `test1()` or `testStatus()`.
 
-### 6.2. Dùng Given–When–Then để diễn đạt tình huống
+### 6.2. Use Given–When–Then to Express Scenarios
 
-Với quy tắc có nhiều điều kiện, cấu trúc **Given–When–Then** giúp tách bối cảnh, hành động và kết quả:
+For rules with multiple conditions, the **Given–When–Then** structure helps separate context, action, and outcome:
 
 ```gherkin
-Scenario: Xác nhận đơn đang chờ xác nhận
-  Given một đơn hàng đang ở trạng thái chờ xác nhận
-  When nhân viên xác nhận đơn hàng
-  Then đơn hàng chuyển sang trạng thái đã xác nhận
+Scenario: Confirming an order pending confirmation
+  Given an order is in the pending confirmation state
+  When staff confirms the order
+  Then the order transitions to the confirmed state
 
-Scenario: Không xác nhận lại đơn đã xác nhận
-  Given một đơn hàng đã được xác nhận
-  When nhân viên yêu cầu xác nhận lần nữa
-  Then hệ thống từ chối hành động
+Scenario: Not re-confirming an already confirmed order
+  Given an order is already confirmed
+  When staff requests confirmation again
+  Then the system rejects the action
 ```
 
-Các câu trong ví dụ sử dụng từ ngữ mà chuyên gia nghiệp vụ có thể hiểu. Nhóm có thể dùng Gherkin với công cụ kiểm thử phù hợp hoặc chỉ dùng cấu trúc này để thảo luận và viết kiểm thử thông thường.
+The sentences in the example use wording that domain experts can understand. The team can use Gherkin with an appropriate testing tool or simply use this structure for discussion and writing regular tests.
 
-### 6.3. Dùng ví dụ để làm rõ trường hợp biên
+### 6.3. Use Examples to Clarify Edge Cases
 
-Một quy tắc nên được kiểm tra với các ví dụ thành công, thất bại và trường hợp ranh giới. Chẳng hạn, nếu đơn chỉ được xác nhận khi có ít nhất một dòng hàng:
+A rule should be tested with success, failure, and boundary examples. For instance, if an order can only be confirmed when it has at least one order line:
 
-| Bối cảnh | Hành động | Kết quả mong đợi |
+| Context | Action | Expected Outcome |
 | --- | --- | --- |
-| Đơn có một dòng hàng hợp lệ, đang chờ xác nhận | Xác nhận đơn | Đơn chuyển sang `CONFIRMED`. |
-| Đơn không có dòng hàng | Xác nhận đơn | Hành động bị từ chối. |
-| Đơn đã xác nhận | Xác nhận lại | Hành động bị từ chối. |
+| Order has one valid line, pending confirmation | Confirm order | Order transitions to `CONFIRMED`. |
+| Order has no lines | Confirm order | Action is rejected. |
+| Order is already confirmed | Confirm again | Action is rejected. |
 
-Những ví dụ này có thể trở thành kiểm thử đơn vị hoặc kiểm thử nghiệp vụ ở cấp cao hơn. Tên và thông điệp nên tiếp tục sử dụng cùng thuật ngữ đã thống nhất.
+These examples can become unit tests or higher-level acceptance tests. Names and messages should continue using the same agreed terms.
 
-### 6.4. Không biến kiểm thử thành bản sao khó đọc của mã nguồn
+### 6.4. Do Not Turn Tests into Unreadable Copies of Source Code
 
-Kiểm thử nên diễn đạt quy tắc từ góc nhìn nghiệp vụ. Nếu tên kiểm thử chỉ lặp lại tên biến hoặc cấu trúc kỹ thuật, nó khó giúp người đọc hiểu mục đích. Tuy nhiên, không cần viết câu quá dài hoặc nhồi mọi chi tiết vào tên kiểm thử; phần Given, dữ liệu và assertion sẽ cung cấp ngữ cảnh còn lại.
+Tests should express rules from a business perspective. If a test name merely repeats variable names or technical structures, it does little to help readers understand its purpose. However, there is no need to write overly long sentences or cram every detail into the test name; the Given section, test data, and assertions provide the remaining context.
 
-## 7. Một ví dụ xuyên suốt: từ cuộc trao đổi đến mã nguồn và kiểm thử
+## 7. An End-to-End Example: From Conversation to Source Code and Tests
 
-Giả sử một nhóm phát triển hệ thống bán hàng. Trong cuộc trao đổi ban đầu, chuyên gia nói: “Khi khách đặt hàng, nhân viên kiểm tra rồi duyệt đơn.” Nhóm phát hiện từ “duyệt” chưa rõ: đó là chấp nhận yêu cầu mua, xác nhận đã giữ hàng hay xác nhận thanh toán?
+Suppose a team is building a sales system. In an initial conversation, an expert says: "When a customer places an order, staff checks and approves the order." The team notices that the word "approve" is unclear: does it mean accepting the purchase request, confirming inventory reservation, or confirming payment?
 
-Sau khi đi qua các tình huống, nhóm và chuyên gia thống nhất:
+After walking through scenarios, the team and expert agree on:
 
-1. **Đặt hàng (Place Order):** khách gửi yêu cầu mua các sản phẩm.
-2. **Giữ hàng (Reserve Inventory):** hệ thống yêu cầu kho giữ số lượng cần thiết trong một khoảng thời gian.
-3. **Xác nhận đơn (Confirm Order):** đơn được xác nhận khi các điều kiện về giữ hàng và thanh toán theo chính sách đã thỏa mãn.
-4. **Đơn hàng đã xác nhận (Order Confirmed):** sự kiện ghi nhận việc xác nhận đã thành công.
+1. **Place Order:** the customer submits a request to purchase products.
+2. **Reserve Inventory:** the system asks the warehouse to hold the required quantity for a period of time.
+3. **Confirm Order:** the order is confirmed when policy conditions regarding inventory reservation and payment are satisfied.
+4. **Order Confirmed:** the event recording that confirmation succeeded.
 
-Nhóm ghi nhận những thuật ngữ này trong ngôn ngữ chung của Order Context. Inventory Context có mô hình riêng về số lượng khả dụng và việc giữ hàng. Hai ngữ cảnh trao đổi qua hợp đồng đã thống nhất.
+The team records these terms in the Ubiquitous Language of the Order Context. The Inventory Context has its own model of available quantity and reservations. Both contexts communicate through an agreed contract.
 
-Mã nguồn có thể thể hiện ý định như sau:
+The source code can express the intent as follows:
 
 ```java
 public final class Order {
@@ -288,9 +288,9 @@ public final class Order {
 }
 ```
 
-Đoạn mã minh họa cách tên miền xuất hiện trong hành vi. `ConfirmationEligibility` là dữ liệu kết quả đã được xác định từ các bước phối hợp; thiết kế thực tế cần làm rõ nơi tính toán điều kiện, thời điểm kiểm tra và cách xử lý nếu thông tin tồn kho hoặc thanh toán thay đổi trong lúc xác nhận.
+The code illustrates how domain names appear in behavior. `ConfirmationEligibility` is the result data determined from preceding coordination steps; a real design needs to clarify where conditions are evaluated, when checks happen, and how to handle cases where inventory or payment information changes during confirmation.
 
-Kiểm thử dùng cùng cách gọi:
+Tests use the same terminology:
 
 ```java
 @Test
@@ -304,125 +304,125 @@ void orderIsConfirmedWhenConfirmationRequirementsAreMet() {
 }
 ```
 
-Như vậy, chuyên gia có thể đọc câu chuyện “đặt hàng – giữ hàng – xác nhận đơn”, lập trình viên nhìn thấy `placeOrder`, `reserveInventory`, `confirm`, còn người kiểm thử xác nhận quy tắc bằng tên tình huống tương ứng. Các cách diễn đạt khác nhau theo hình thức nhưng cùng phản ánh một mô hình đã được thống nhất.
+Thus, experts can read the story "place order – reserve inventory – confirm order", developers see `placeOrder`, `reserveInventory`, `confirm`, and testers verify the rules using corresponding scenario names. Different forms of expression reflect the same agreed model.
 
-## 8. Quản lý và duy trì ngôn ngữ chung
+## 8. Managing and Maintaining Ubiquitous Language
 
-Ngôn ngữ chung cần được chăm sóc trong suốt vòng đời sản phẩm. Nếu không có cách duy trì, nhóm có thể quay lại tình trạng mỗi người dùng một từ hoặc tài liệu và mã nguồn dần lệch nhau.
+Ubiquitous Language needs care throughout the product lifecycle. Without a way to maintain it, the team can slip back into everyone using their own words, or documentation and code gradually drifting apart.
 
-### 8.1. Duy trì bảng thuật ngữ vừa đủ
+### 8.1. Maintain a Just-Enough Glossary
 
-Một mục trong bảng thuật ngữ có thể gồm:
+A glossary entry can include:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 | --- | --- |
-| Thuật ngữ | Tên chuẩn được dùng trong ngữ cảnh. |
-| Định nghĩa | Ý nghĩa ngắn gọn, đủ để phân biệt với khái niệm gần nghĩa. |
-| Ví dụ | Một tình huống thuộc khái niệm và một tình huống không thuộc khái niệm nếu cần. |
-| Bounded Context | Phạm vi mà định nghĩa có hiệu lực. |
-| Thuật ngữ liên quan | Từ đồng nghĩa, từ dễ nhầm hoặc khái niệm đối lập. |
-| Người xác nhận | Vai trò hoặc nhóm đã thống nhất ý nghĩa. |
+| Term | Canonical name used in the context. |
+| Definition | Concise meaning, sufficient to distinguish from similar concepts. |
+| Examples | One scenario belonging to the concept and one not belonging to it if needed. |
+| Bounded Context | Scope where the definition applies. |
+| Related terms | Synonyms, easily confused words, or opposite concepts. |
+| Confirmed by | Role or group that agreed on the meaning. |
 
-Bảng thuật ngữ nên tập trung vào những từ quan trọng, dễ gây nhầm lẫn hoặc mang quy tắc nghiệp vụ. Không cần biến mọi từ thông thường trong hội thoại thành một mục từ.
+The glossary should focus on words that are important, easily misunderstood, or carry business rules. There is no need to turn every ordinary conversational word into a glossary entry.
 
-### 8.2. Cập nhật khi mô hình thay đổi
+### 8.2. Update When the Model Changes
 
-Khi nhóm thêm khái niệm, đổi định nghĩa hoặc phát hiện một từ có nhiều nghĩa, cần xem xét đồng bộ:
+When the team adds a concept, changes a definition, or discovers a word has multiple meanings, review and synchronize:
 
-- Nội dung thảo luận và tài liệu yêu cầu.
-- Tên lớp, phương thức, thuộc tính và sự kiện trong mã nguồn.
-- Tên kiểm thử, dữ liệu mẫu và thông điệp lỗi có ý nghĩa nghiệp vụ.
-- Hợp đồng trao đổi với các Bounded Context liên quan.
-- Tài liệu vận hành hoặc hướng dẫn người dùng nếu thuật ngữ xuất hiện ở đó.
+- Discussion notes and requirements documents.
+- Class, method, property, and event names in source code.
+- Test names, sample data, and business-meaningful error messages.
+- Integration contracts with related Bounded Contexts.
+- Operational manuals or user guides if the term appears there.
 
-Không phải mọi thay đổi từ ngữ đều cần đổi tên kỹ thuật hoặc thay đổi dữ liệu lưu trữ. Nhóm cần xem xét ảnh hưởng ở từng ranh giới và giữ khả năng tương thích khi cần.
+Not every wording change requires technical renaming or changing stored data. The team needs to assess the impact at each boundary and maintain compatibility when needed.
 
-### 8.3. Thảo luận thuật ngữ trong code review
+### 8.3. Discuss Terminology in Code Reviews
 
-Code review có thể kiểm tra xem tên mới có phản ánh đúng ngôn ngữ chung không. Người review nên hỏi: “Tên này có đúng với cách chuyên gia gọi hành vi không?”, “Có phân biệt được với hành vi gần nghĩa không?” và “Tên này có đúng trong Bounded Context hiện tại không?”.
+Code reviews can check whether new names accurately reflect the Ubiquitous Language. Reviewers should ask: "Does this name match how experts call this behavior?", "Does it distinguish from similar behaviors?", and "Is this name right in the current Bounded Context?"
 
-Nếu thuật ngữ chưa rõ, hãy quay lại ví dụ nghiệp vụ thay vì tranh luận chỉ dựa trên sở thích đặt tên. Khi thống nhất được ý nghĩa, quyết định đó nên được phản ánh vào bảng thuật ngữ và mã nguồn.
+If a term is unclear, return to business examples instead of debating based solely on naming preferences. Once the meaning is agreed upon, that decision should be reflected in the glossary and source code.
 
-### 8.4. Xử lý thuật ngữ khác nhau giữa các ngữ cảnh
+### 8.4. Handle Different Terms Across Contexts
 
-Khi một khái niệm đi qua ranh giới Bounded Context, không nhất thiết phải truyền nguyên mô hình của bên gửi. Có thể dùng một hợp đồng tích hợp hoặc lớp chuyển đổi để ánh xạ dữ liệu sang ngôn ngữ của bên nhận. **Anti-Corruption Layer** là một cách bảo vệ mô hình nội bộ khỏi thuật ngữ và cấu trúc không phù hợp từ hệ thống bên ngoài.
+When a concept crosses a Bounded Context boundary, it is not necessary to pass the sender's model verbatim. An integration contract or translation layer can map data into the receiver's language. An **Anti-Corruption Layer** is one way to protect the internal model from unsuitable terminology and structures coming from external systems.
 
-Ví dụ, hệ thống vận chuyển bên ngoài trả về mã `DELIVERY_COMPLETE`. Order Context có thể cần diễn giải mã đó thành `ShipmentDelivered` hoặc một trạng thái giao nhận phù hợp với ngôn ngữ nội bộ. Việc ánh xạ phải dựa trên ý nghĩa thực tế của hợp đồng đối tác, không chỉ dựa vào tên trường.
+For example, an external shipping system returns the code `DELIVERY_COMPLETE`. The Order Context may need to interpret that code as `ShipmentDelivered` or a delivery state that fits its internal language. Mapping must be based on the actual meaning of the partner's contract, not just field names.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-### 9.1. Xem ngôn ngữ chung chỉ là glossary
+### 9.1. Treating Ubiquitous Language as Only a Glossary
 
-Một bảng thuật ngữ không đủ nếu nhóm vẫn dùng tên khác trong cuộc họp, mã nguồn và kiểm thử. Thuật ngữ chỉ trở thành ngôn ngữ chung khi được dùng để suy nghĩ, trao đổi và thiết kế.
+A glossary is not enough if the team still uses different names in meetings, source code, and tests. Terms only become a Ubiquitous Language when they are used to think, communicate, and design.
 
-### 9.2. Ép toàn doanh nghiệp dùng một mô hình và một định nghĩa
+### 9.2. Forcing the Entire Enterprise to Use One Model and One Definition
 
-Các Bounded Context có thể có mô hình riêng vì mục tiêu và quy tắc khác nhau. Cần thống nhất ý nghĩa trong từng phạm vi và thiết kế hợp đồng khi trao đổi, thay vì tạo một mô hình khổng lồ dùng cho tất cả.
+Bounded Contexts can have separate models because their goals and rules differ. Agree on meanings within each scope and design contracts for communication, rather than creating one giant model for everything.
 
-### 9.3. Để tên kỹ thuật thay thế tên nghiệp vụ
+### 9.3. Letting Technical Names Replace Business Names
 
-Tên như `status2`, `processData` hoặc `manager` không cho biết quy tắc. Chúng có thể che khuất những khác biệt mà chuyên gia quan tâm. Hãy ưu tiên tên diễn đạt khái niệm và hành vi trong miền.
+Names like `status2`, `processData`, or `manager` do not convey rules. They can hide distinctions that experts care about. Prefer names that express concepts and behaviors in the domain.
 
-### 9.4. Dùng thuật ngữ trước khi xác nhận ý nghĩa
+### 9.4. Using a Term Before Confirming Its Meaning
 
-Nếu lập trình viên tự suy ra rằng “duyệt đơn” có nghĩa là thanh toán thành công, mô hình có thể được xây trên giả định sai. Hãy hỏi chuyên gia và kiểm tra bằng ví dụ trước khi biến thuật ngữ thành tên chính thức.
+If developers assume on their own that "approve order" means payment succeeded, the model may be built on a false assumption. Ask experts and verify with examples before turning a term into an official name.
 
-### 9.5. Coi tên gọi là đủ để bảo đảm hành vi đúng
+### 9.5. Assuming Naming Alone Guarantees Correct Behavior
 
-Một phương thức tên `confirmOrder()` vẫn có thể thực hiện sai quy tắc. Ngôn ngữ chung làm ý định rõ hơn, nhưng mô hình cần bảo vệ bất biến và kiểm thử cần xác nhận kết quả.
+A method named `confirmOrder()` can still implement rules incorrectly. Ubiquitous Language makes intent clearer, but the model must enforce invariants and tests must verify outcomes.
 
-### 9.6. Thay đổi thuật ngữ mà không cập nhật nơi sử dụng
+### 9.6. Changing Terms Without Updating Where They Are Used
 
-Nếu tài liệu dùng `HandedOver` nhưng mã nguồn và kiểm thử vẫn dùng `Delivered` cho cùng sự kiện, sự nhập nhằng vẫn tồn tại. Khi thuật ngữ thay đổi, hãy truy tìm các điểm sử dụng có liên quan và cập nhật có kiểm soát.
+If documentation uses `HandedOver` while source code and tests still use `Delivered` for the same event, ambiguity persists. When a term changes, trace related usages and update them in a controlled manner.
 
-### 9.7. Nhồi quá nhiều chi tiết vào tên
+### 9.7. Cramming Too Much Detail into a Name
 
-Tên lớp hoặc phương thức quá dài thường là dấu hiệu một khái niệm đang gánh nhiều trách nhiệm hoặc quy tắc chưa được tách rõ. Hãy xem lại mô hình và ranh giới trước khi cố giải quyết bằng cách ghép thêm từ.
+Overly long class or method names are often a sign that a concept is carrying too many responsibilities or that rules have not been cleanly separated. Review the model and boundaries before trying to solve it by concatenating more words.
 
-## 10. Quy trình xây dựng ngôn ngữ chung trong một nhóm
+## 10. A Team Process for Building Ubiquitous Language
 
-Một nhóm có thể bắt đầu từ quy trình thực hành sau:
+A team can start with the following practical process:
 
-1. **Chọn một tình huống nghiệp vụ cụ thể:** ưu tiên quy trình quan trọng hoặc nơi đang có nhiều hiểu nhầm.
-2. **Thu thập cách gọi hiện tại:** hỏi chuyên gia và người dùng về các khái niệm, hành động, trạng thái và kết quả.
-3. **Làm rõ từ mơ hồ:** yêu cầu ví dụ, trường hợp không thuộc khái niệm và các thuật ngữ gần nghĩa.
-4. **Xác định phạm vi:** ghi rõ Bounded Context và vai trò xác nhận thuật ngữ.
-5. **Thống nhất cách gọi:** chọn tên diễn đạt đúng ý nghĩa, ghi nhận từ đồng nghĩa và điểm chưa thống nhất.
-6. **Đưa vào mô hình và mã nguồn:** dùng tên đã thống nhất cho Entity, Value Object, hành vi và Domain Event khi phù hợp.
-7. **Viết kiểm thử bằng cùng ngôn ngữ:** diễn đạt điều kiện, hành động và kết quả mong đợi.
-8. **Xem lại qua vận hành và thay đổi:** cập nhật thuật ngữ khi có tình huống mới hoặc mô hình được cải tiến.
+1. **Pick a concrete business scenario:** prioritize core workflows or areas with frequent misunderstandings.
+2. **Collect current terms:** ask experts and users about concepts, actions, states, and outcomes.
+3. **Clarify ambiguous words:** ask for examples, counter-examples, and similar terms.
+4. **Define the scope:** specify the Bounded Context and the role confirming the term.
+5. **Agree on naming:** choose names that accurately express meaning, and record synonyms and open disagreements.
+6. **Bring into the model and code:** use agreed names for Entities, Value Objects, behaviors, and Domain Events when appropriate.
+7. **Write tests using the same language:** express conditions, actions, and expected outcomes.
+8. **Review through operations and change:** update terms when new scenarios arise or the model improves.
 
 ```mermaid
 flowchart TD
-    A[Thu thập tình huống nghiệp vụ] --> B[Nhận diện thuật ngữ quan trọng]
-    B --> C[Làm rõ ý nghĩa bằng ví dụ]
-    C --> D[Xác định Bounded Context]
-    D --> E[Thống nhất tên và định nghĩa]
-    E --> F[Thể hiện trong mô hình và mã nguồn]
-    F --> G[Kiểm chứng bằng kiểm thử]
-    G --> H[Sử dụng trong trao đổi và vận hành]
-    H -->|Có cách hiểu hoặc tình huống mới| A
+    A[Collect business scenarios] --> B[Identify key terms]
+    B --> C[Clarify meaning with examples]
+    C --> D[Define Bounded Context]
+    D --> E[Agree on names and definitions]
+    E --> F[Express in model and code]
+    F --> G[Verify with tests]
+    G --> H[Use in communication and operations]
+    H -->|New understanding or scenario| A
 ```
 
-## 11. Checklist đánh giá ngôn ngữ chung
+## 11. Checklist for Evaluating Ubiquitous Language
 
-Khi xem xét một phần mô hình hoặc một tính năng, nhóm có thể dùng các câu hỏi sau:
+When reviewing part of a model or a feature, the team can use the following questions:
 
-- [ ] Chuyên gia nghiệp vụ và đội phát triển hiểu cùng ý nghĩa của các thuật ngữ quan trọng.
-- [ ] Mỗi thuật ngữ có phạm vi Bounded Context rõ ràng.
-- [ ] Các từ đồng nghĩa và từ dễ nhầm đã được phân biệt.
-- [ ] Tên Entity, Value Object và hành vi phản ánh khái niệm nghiệp vụ.
-- [ ] Tên lệnh và tên sự kiện phân biệt được yêu cầu thực hiện với việc đã xảy ra.
-- [ ] Mã nguồn không dùng tên quá chung chung cho quy tắc nghiệp vụ quan trọng.
-- [ ] Tên kiểm thử và ví dụ kiểm thử dùng cùng thuật ngữ đã thống nhất.
-- [ ] Các tài liệu liên quan không mô tả cùng một hành vi bằng những ý nghĩa mâu thuẫn.
-- [ ] Khi thuật ngữ đi qua Bounded Context, hợp đồng và cách ánh xạ đã rõ.
-- [ ] Có cách cập nhật thuật ngữ khi nhóm học được điều mới.
+- [ ] Domain experts and the development team share the same understanding of important terms.
+- [ ] Each term has a clear Bounded Context scope.
+- [ ] Synonyms and easily confused terms have been distinguished.
+- [ ] Entity, Value Object, and behavior names reflect business concepts.
+- [ ] Command names and event names distinguish a request to act from something that has happened.
+- [ ] Source code does not use overly generic names for important business rules.
+- [ ] Test names and test examples use the same agreed terms.
+- [ ] Related documents do not describe the same behavior with conflicting meanings.
+- [ ] When terms cross a Bounded Context, contracts and mappings are clear.
+- [ ] There is a way to update terms when the team learns something new.
 
-Checklist này dùng để mở cuộc trao đổi và tìm điểm chưa rõ. Không nên đánh giá chất lượng ngôn ngữ chung chỉ bằng số lượng mục trong glossary hoặc số lớp đã được đặt tên theo nghiệp vụ.
+This checklist is meant to open conversations and surface unclear points. Do not judge the quality of a Ubiquitous Language solely by the number of glossary entries or classes named after business terms.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Ubiquitous Language giúp chuyên gia nghiệp vụ và đội phát triển cùng suy nghĩ bằng những khái niệm có ý nghĩa trong một Bounded Context. Ngôn ngữ ấy được hình thành qua trao đổi trên tình huống thực tế, được phản ánh trong mô hình và mã nguồn, rồi được kiểm chứng bằng các ví dụ và bài kiểm thử.
+Ubiquitous Language helps domain experts and the development team think together using meaningful concepts within a Bounded Context. That language is shaped through discussions on real scenarios, reflected in the model and source code, and verified by examples and tests.
 
-Khi tên gọi, hành vi và quy tắc nhất quán, mã nguồn trở thành một cách diễn đạt mô hình nghiệp vụ mà cả nhóm có thể đọc và thảo luận. Khi phát hiện thuật ngữ mơ hồ hoặc tình huống mới, nhóm quay lại trao đổi, làm rõ ý nghĩa và cập nhật mô hình. Đó là cách ngôn ngữ chung duy trì sự kết nối giữa hiểu biết nghiệp vụ và phần mềm trong suốt quá trình phát triển.
+When names, behaviors, and rules are consistent, source code becomes an expression of the business model that the whole team can read and discuss. When ambiguous terms or new scenarios emerge, the team returns to discussion, clarifies meanings, and updates the model. That is how Ubiquitous Language keeps business understanding and software connected throughout development.

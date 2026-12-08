@@ -1,69 +1,69 @@
-# Phân giải DNS và quản lý vòng đời resolver
+# DNS Resolution and Resolver Lifecycle Management
 
-> **Chương:** TCP client  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; thực hành quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** TCP client  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty; understand EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; practice ByteBuf management, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding EventLoop blocking.
 
-Khi client TCP gọi `connect("api.example.net", 443)`, hệ thống không thể gửi packet đến tên miền ở tầng IP. Nó cần chuyển hostname thành một hoặc nhiều địa chỉ IP rồi mới thử thiết lập socket TCP. Điều này làm DNS trở thành một phần của **đường kết nối bất đồng bộ**, không đơn thuần là thao tác chuẩn bị từ lúc ứng dụng khởi động.
+When a TCP client calls `connect("api.example.net", 443)`, the system cannot send packets to a domain name at the IP layer. It must translate the hostname into one or more IP addresses before attempting to establish a TCP socket. This makes DNS part of the **asynchronous connection path**, rather than merely an initialization step at application startup.
 
-DNS có thể chậm, hết hạn cache, đổi địa chỉ sau failover, trả cả IPv4/IPv6 hoặc thất bại khi nameserver không phản hồi. Ngoài ra, resolver riêng của Netty có thể sở hữu kênh UDP/TCP, cache và các query chưa hoàn tất. Nếu tạo resolver liên tục, sử dụng hàm phân giải blocking trong EventLoop hoặc quên đóng resolver sau khi service ngừng hoạt động, một client tưởng như đơn giản cũng có thể bị tăng độ trễ, cạn tài nguyên và lỗi reconnect.
+DNS can be slow, have expired cache entries, change addresses after failover, return both IPv4/IPv6, or fail when nameservers stop responding. Furthermore, Netty's own resolver may own UDP/TCP channels, caches, and in-flight queries. Creating resolvers repeatedly, running blocking lookups on an EventLoop, or forgetting to close a resolver when a service stops can cause even a seemingly simple client to suffer latency spikes, resource exhaustion, and reconnect failures.
 
-Bài học này giải thích **phân giải DNS trong `Bootstrap`, cách dùng `DnsAddressResolverGroup`, vòng đời resolver và EventLoop**, cùng những quyết định liên quan đến cache, timeout, retry, TLS, bảo mật và kiểm thử.
+This lesson explains **DNS resolution in `Bootstrap`, how to use `DnsAddressResolverGroup`, resolver and EventLoop lifecycles**, along with decisions around caching, timeouts, retries, TLS, security, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt hostname, địa chỉ chưa phân giải và `InetSocketAddress` đã phân giải.
-2. Vẽ luồng DNS → TCP connect → TLS handshake → application handshake.
-3. Hiểu vai trò `Bootstrap.resolver`, `AddressResolverGroup`, `AddressResolver`, `DnsNameResolverBuilder` và `DnsAddressResolverGroup`.
-4. Cấu hình phân giải DNS bất đồng bộ mà không block EventLoop.
-5. Chọn owner và vòng đời phù hợp cho một resolver group dùng chung nhiều kết nối.
-6. Hiểu cache TTL, negative TTL, DNS query timeout và IP family preference.
-7. Phân biệt lỗi DNS với lỗi TCP connect, TLS và application protocol.
-8. Thiết kế retry, reconnect và DNS freshness không gây reconnect storm.
-9. Xử lý nhiều địa chỉ A/AAAA và không nhầm lựa chọn địa chỉ với Happy Eyeballs.
-10. Quản lý hostname khi dùng TLS, kiểm tra certificate và phòng vệ SSRF/DNS rebinding.
-11. Kiểm thử handler bằng `EmbeddedChannel` và DNS thực bằng fixture có kiểm soát.
-12. Biết các bước shutdown để không giữ sót DNS Channel, query và EventLoop.
+1. Distinguish a hostname, an unresolved address, and a resolved `InetSocketAddress`.
+2. Diagram the flow: DNS → TCP connect → TLS handshake → application handshake.
+3. Understand the roles of `Bootstrap.resolver`, `AddressResolverGroup`, `AddressResolver`, `DnsNameResolverBuilder`, and `DnsAddressResolverGroup`.
+4. Configure asynchronous DNS resolution without blocking the EventLoop.
+5. Choose the proper owner and lifecycle for a resolver group shared across multiple connections.
+6. Understand cache TTL, negative TTL, DNS query timeouts, and IP family preference.
+7. Distinguish DNS errors from TCP connect, TLS, and application protocol errors.
+8. Design retries, reconnects, and DNS freshness without causing reconnect storms.
+9. Handle multiple A/AAAA addresses and avoid confusing address selection with Happy Eyeballs.
+10. Manage hostnames when using TLS, verify certificates, and defend against SSRF/DNS rebinding.
+11. Test handlers with `EmbeddedChannel` and real DNS behavior with controlled fixtures.
+12. Know the shutdown sequence so no DNS Channels, queries, or EventLoops are left behind.
 
-## 2. Đường đi từ hostname đến kết nối TCP
+## 2. The Path from Hostname to TCP Connection
 
-Ví dụ một client muốn kết nối tới `orders.internal.example:8443`:
+Suppose a client wants to connect to `orders.internal.example:8443`:
 
 ```mermaid
 flowchart LR
     H["Hostname + port"] --> D["DNS resolution"]
     D --> I["IP address candidate"]
     I --> C["TCP connect"]
-    C --> T["TLS handshake nếu có"]
+    C --> T["TLS handshake if enabled"]
     T --> P["Application ready / request-response"]
 ```
 
-Cần phân biệt ba kết quả:
+Distinguish the outcomes of these phases:
 
-| Pha | Thành công nghĩa là gì? | Chưa bảo đảm điều gì? |
+| Phase | What does success mean? | What is NOT guaranteed? |
 | --- | --- | --- |
-| DNS | Lấy được địa chỉ tương ứng với tên theo resolver | TCP port có mở, IP reachable |
-| TCP connect | Hoàn tất connect tới một địa chỉ/port | TLS/certificate và protocol ứng dụng hợp lệ |
-| TLS handshake | Thiết lập kênh TLS và kiểm tra theo chính sách | Server đã xử lý request nghiệp vụ |
-| Application readiness | Hoàn thành handshake/request ban đầu theo protocol | Những request tương lai đều sẽ thành công |
+| DNS | Obtained an address matching the name via the resolver | Whether the TCP port is open or the IP is reachable |
+| TCP connect | Completed connect to an address/port | Whether TLS/certificates and application protocol are valid |
+| TLS handshake | Established TLS channel and verified per policy | Whether the server has processed business requests |
+| Application readiness | Completed initial protocol handshake/request | Whether future requests will all succeed |
 
-**DNS success không đồng nghĩa TCP success.** DNS có thể trả IP đúng nhưng server đã đóng port. Ngược lại, TCP socket có thể kết nối được tới IP nhưng chứng chỉ TLS không khớp hostname.
+**DNS success does not equal TCP success.** DNS may return the right IP while the server's port is closed. Conversely, a TCP socket may connect to the IP while the TLS certificate does not match the hostname.
 
-### Một lần connect không phải một lần lookup mới bắt buộc
+### One connect does not necessarily mean one new network lookup
 
-Nếu hostname đã nằm trong DNS cache hợp lệ, resolver có thể không gửi query mạng mới. Nếu ứng dụng đã có một `InetSocketAddress` resolved thì đường kết nối có thể bỏ qua lookup. Vì vậy metric `connect attempts` và `DNS network queries` không nhất thiết có cùng số lượng.
+If the hostname is already in a valid DNS cache, the resolver may not send a new network query. If the application already holds a resolved `InetSocketAddress`, the connect path may skip lookup altogether. Thus `connect attempts` and `DNS network queries` metrics do not necessarily share the same counts.
 
-## 3. Hostname, InetAddress và InetSocketAddress
+## 3. Hostname, InetAddress, and InetSocketAddress
 
-Java/Netty thường làm việc với các kiểu:
+Java/Netty typically work with these types:
 
-- `String`: hostname hoặc IP literal từ cấu hình.
-- `InetAddress`: địa chỉ IP đã được biểu diễn dưới dạng object.
-- `InetSocketAddress`: địa chỉ host/IP cộng port; có thể chưa được resolve.
-- `SocketAddress`: lớp cha cho địa chỉ của các transport.
+- `String`: hostname or IP literal from configuration.
+- `InetAddress`: an IP address represented as an object.
+- `InetSocketAddress`: host/IP address plus port; may be unresolved.
+- `SocketAddress`: superclass for transport addresses.
 
-### Tạo unresolved address mà không lookup
+### Creating an unresolved address without a lookup
 
 ```java
 String host = "api.example.net";
@@ -75,25 +75,25 @@ InetSocketAddress remote =
 assert remote.isUnresolved();
 ```
 
-`createUnresolved` giữ nguyên hostname và port để resolver được chỉ định giải quyết sau. Nó không tự thực hiện DNS lookup khi tạo object.
+`createUnresolved` preserves the hostname and port for the configured resolver to resolve later. It does not trigger a DNS lookup when constructing the object.
 
-### Một constructor dễ gây hiểu nhầm
+### A commonly misunderstood constructor
 
 ```java
-// Có thể dùng cơ chế phân giải tên của JDK khi khởi tạo.
+// May invoke the JDK's name resolution mechanism upon construction.
 InetSocketAddress remote =
     new InetSocketAddress("api.example.net", 443);
 ```
 
-Không tạo object kiểu này trong callback EventLoop nếu mục tiêu là bảo đảm không có lookup blocking. Với Netty, ưu tiên `InetSocketAddress.createUnresolved` hoặc gọi `Bootstrap.connect(String,int)` khi đã cấu hình resolver thích hợp.
+Do not construct this object inside an EventLoop callback if the goal is to guarantee no blocking lookup occurs. With Netty, prefer `InetSocketAddress.createUnresolved` or call `Bootstrap.connect(String, int)` with an appropriate resolver configured.
 
-### Đừng nhầm IP literal với hostname
+### Do not confuse an IP literal with a hostname
 
-Nếu cấu hình là `192.0.2.10`, ứng dụng có thể không cần DNS. Tuy nhiên, với TLS, hostname đích phục vụ SNI/hostname verification có thể khác địa chỉ IP được dùng để định tuyến. Việc phân giải IP không cho phép bỏ qua kiểm tra chứng chỉ.
+If the configuration is `192.0.2.10`, the application may not need DNS. However, with TLS, the target hostname used for SNI/hostname verification can differ from the IP address used for routing. Resolving to an IP does not permit skipping certificate verification.
 
-## 4. Bootstrap.connect và resolver
+## 4. Bootstrap.connect and the Resolver
 
-`Bootstrap` là entry point cho TCP client Netty 4.x:
+`Bootstrap` is the entry point for a Netty 4.x TCP client:
 
 ```java
 Bootstrap bootstrap = new Bootstrap()
@@ -104,63 +104,63 @@ Bootstrap bootstrap = new Bootstrap()
 ChannelFuture future = bootstrap.connect("api.example.net", 443);
 ```
 
-`Bootstrap.connect(String,int)` của Netty 4.1 xây địa chỉ chưa phân giải và thực hiện đường `resolve-and-connect`. Khi cần một chính sách DNS riêng, đăng ký:
+Netty 4.1's `Bootstrap.connect(String, int)` builds an unresolved address and runs a `resolve-and-connect` path. When a custom DNS policy is required, register:
 
 ```java
 bootstrap.resolver(addressResolverGroup);
 ```
 
-`AddressResolverGroup` được Netty hỏi khi remote address chưa resolved; kết quả được dùng cho TCP connection attempt.
+Netty queries `AddressResolverGroup` when the remote address is unresolved; the result is used for the TCP connection attempt.
 
-### Nếu muốn dùng địa chỉ đã resolved
+### If you want to use an already-resolved address
 
-Ứng dụng cũng có thể thực hiện lookup qua resolver, chọn `InetSocketAddress` đã resolved rồi gọi `bootstrap.connect(chosen)`. Cách này cần thiết khi phải lọc địa chỉ theo chính sách bảo mật hoặc tự điều phối IPv4/IPv6 fallback. Đừng resolve một lần để kiểm tra rồi để Bootstrap **resolve tên lần hai** vì kết quả mới có thể khác.
+The application can also perform a lookup through the resolver, pick a resolved `InetSocketAddress`, and call `bootstrap.connect(chosen)`. This is necessary when filtering addresses per security policy or orchestrating custom IPv4/IPv6 fallback. Do not resolve once to inspect and then let Bootstrap **resolve the name a second time**, because the new result might differ.
 
-### disableResolver không biến tên thành IP
+### `disableResolver` does not turn a name into an IP
 
-`bootstrap.disableResolver()` tắt cơ chế resolve tự động. Nó chỉ hợp lý khi caller truyền địa chỉ có thể sử dụng trực tiếp ở transport hoặc tự quản lý resolution. Không dùng nó như “tối ưu” cho một unresolved hostname.
+`bootstrap.disableResolver()` turns off automatic resolution. It only makes sense when the caller passes an address usable directly by the transport or manages resolution itself. Never use it as an "optimization" for an unresolved hostname.
 
-## 5. Các abstraction của Netty resolver
+## 5. Netty Resolver Abstractions
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `AddressResolverGroup<T>` | Tạo, tái sử dụng và đóng resolver cho các EventExecutor |
-| `AddressResolver<InetSocketAddress>` | Trả future cho `resolve` hoặc `resolveAll` một socket address |
-| `NameResolver<InetAddress>` | Phân giải hostname thành IP |
-| `DnsAddressResolverGroup` | Group dùng resolver DNS của Netty |
-| `DnsNameResolver` | DNS resolver cụ thể với query/cache/transport |
-| `DnsNameResolverBuilder` | Cấu hình DNS socket, timeout, TTL, family và nameserver |
-| `DefaultAddressResolverGroup` | Cơ chế resolver mặc định trên JDK |
-| `NoopAddressResolverGroup` | Không phân giải; dành cho trường hợp địa chỉ đã được xử lý |
+| `AddressResolverGroup<T>` | Creates, reuses, and closes resolvers for EventExecutors |
+| `AddressResolver<InetSocketAddress>` | Returns a future for `resolve` or `resolveAll` of a socket address |
+| `NameResolver<InetAddress>` | Resolves a hostname into an IP |
+| `DnsAddressResolverGroup` | Group using Netty's DNS resolver |
+| `DnsNameResolver` | Concrete DNS resolver with queries/cache/transport |
+| `DnsNameResolverBuilder` | Configures DNS sockets, timeouts, TTLs, address family, and nameservers |
+| `DefaultAddressResolverGroup` | Default resolver mechanism backed by JDK |
+| `NoopAddressResolverGroup` | Performs no resolution; for cases where addresses are already handled |
 
-Theo API Netty, `AddressResolverGroup.getResolver(EventExecutor)` cung cấp một resolver tương ứng executor đó; lần gọi sau trên cùng executor có thể tái sử dụng resolver. Group có phương thức `close()` để đóng những resolver đã tạo.
+Per Netty's API, `AddressResolverGroup.getResolver(EventExecutor)` supplies a resolver bound to that executor; subsequent calls on the same executor can reuse the resolver. The group exposes `close()` to close the resolvers it created.
 
-### DefaultNameResolver có thể blocking
+### DefaultNameResolver can be blocking
 
-`DefaultNameResolver` dùng name lookup của JDK và tài liệu API Netty ghi rõ đây là **blocking lookup từ thread gọi**. Vì thế việc `Bootstrap.connect` trả về `ChannelFuture` không tự bảo đảm mọi cách giải quyết DNS bên dưới đều non-blocking.
+`DefaultNameResolver` uses the JDK's name lookup, and Netty's API documentation explicitly states this is a **blocking lookup on the calling thread**. Hence `Bootstrap.connect` returning a `ChannelFuture` does not automatically ensure every underlying DNS implementation is non-blocking.
 
-Khi cần đảm bảo DNS đi theo thiết kế bất đồng bộ phù hợp Netty EventLoop, hãy dùng `DnsAddressResolverGroup` hoặc một implementation resolver asynchronous được kiểm chứng.
+When you need to guarantee DNS follows an asynchronous design suitable for Netty EventLoops, use `DnsAddressResolverGroup` or a verified asynchronous resolver implementation.
 
-## 6. DNS async và hai loại future khác nhau
+## 6. Async DNS and Two Different Futures
 
 ```java
-// Nếu trực tiếp thao tác resolver:
+// When interacting with the resolver directly:
 Future<InetSocketAddress> resolveFuture =
     resolver.resolve(unresolvedAddress);
 
-// Khi sử dụng Bootstrap để kết nối:
+// When using Bootstrap to connect:
 ChannelFuture connectFuture =
     bootstrap.connect(unresolvedAddress);
 ```
 
-- `Future<InetSocketAddress>` cho biết **resolution** đã thành công/thất bại.
-- `ChannelFuture` trả từ connect phản ánh **TCP connection attempt**, có thể bao gồm bước resolution trước khi connect.
-- `SslHandler.handshakeFuture()` phản ánh **TLS handshake** và chính sách chứng chỉ.
-- Future của request ứng dụng phản ánh một tầng khác, ví dụ response có request ID tương ứng.
+- `Future<InetSocketAddress>` indicates whether **resolution** succeeded or failed.
+- The `ChannelFuture` returned from connect reflects the **TCP connection attempt**, which may include the prior resolution step.
+- `SslHandler.handshakeFuture()` reflects the **TLS handshake** and certificate policy.
+- Application request futures reflect yet another layer, such as a response matching a request ID.
 
-Đừng gộp các future này thành một metric hay dùng kết quả của pha trước để kết luận pha sau thành công.
+Do not conflate these futures into a single metric or use an earlier phase's success to conclude a later phase succeeded.
 
-### Listener thay vì chờ đồng bộ
+### Listeners instead of synchronous waiting
 
 ```java
 ChannelFuture future =
@@ -169,19 +169,19 @@ ChannelFuture future =
 future.addListener((ChannelFutureListener) result -> {
     if (result.isSuccess()) {
         Channel connected = result.channel();
-        // TCP connect thành công: tiếp tục TLS/application.
+        // TCP connect succeeded: proceed with TLS/application.
     } else {
         Throwable cause = result.cause();
-        // Ghi metric lỗi connect, retry có hạn mức.
+        // Record connect failure metric, retry within bounds.
     }
 });
 ```
 
-Listener chạy ngắn và không blocking. Không gọi `sync()`, `await()` hoặc `Future.get()` từ I/O EventLoop; nếu cần chờ một client demo không thoát sớm, hãy chờ trên `main` hoặc thread quản lý lifecycle.
+Listeners should be short and non-blocking. Never call `sync()`, `await()`, or `Future.get()` from an I/O EventLoop; if a demo client needs to wait to avoid exiting early, wait on `main` or a lifecycle management thread.
 
-## 7. Tạo DnsAddressResolverGroup với builder
+## 7. Creating DnsAddressResolverGroup with a Builder
 
-Ví dụ Netty 4.1.x:
+Netty 4.1.x example:
 
 ```java
 import io.netty.channel.socket.nio.NioDatagramChannel;
@@ -202,26 +202,26 @@ DnsAddressResolverGroup dnsGroup =
     new DnsAddressResolverGroup(options);
 ```
 
-Diễn giải:
+Explanation:
 
-- `datagramChannelType`: UDP Channel để gửi DNS query. Một số bản Netty 4.1 cũ dùng tên API `channelType`.
-- `socketChannelType`: TCP fallback **tới DNS server** khi cần, không phải kết nối TCP tới ứng dụng.
-- `queryTimeoutMillis(2000)`: timeout từng DNS query theo resolver; không phải tổng deadline của toàn bộ connect.
-- `ttl(0,60)`: clamp TTL positive answer về khoảng 0–60 giây; không ép mọi answer luôn tồn tại 60 giây.
-- `negativeTtl(5)`: thời gian cache một số kết quả resolution thất bại.
-- `IPV4_PREFERRED`: ưu tiên IPv4 theo policy; không đồng nghĩa mọi IPv6 bị loại hoặc mỗi kết nối sẽ thử tất cả địa chỉ.
+- `datagramChannelType`: UDP Channel for sending DNS queries. Some older Netty 4.1 versions used the API name `channelType`.
+- `socketChannelType`: TCP fallback **to the DNS server** when needed, not the TCP connection to the application.
+- `queryTimeoutMillis(2000)`: per-DNS-query timeout in the resolver; not the overall deadline for the entire connect.
+- `ttl(0, 60)`: clamps positive answer TTLs to the 0–60 second range; does not force every answer to live 60 seconds.
+- `negativeTtl(5)`: duration to cache certain failed resolution results.
+- `IPV4_PREFERRED`: prefers IPv4 per policy; does not mean all IPv6 addresses are discarded or that every connect tries all addresses.
 
-Các số trong ví dụ là lựa chọn minh họa. Cần đo DNS latency, cache hit/miss, failover latency và nhu cầu dual-stack trước khi áp dụng trong production.
+Numbers in this example are illustrative choices. Measure DNS latency, cache hit/miss ratios, failover latency, and dual-stack needs before applying in production.
 
-### Vì sao không gọi options.build() trực tiếp?
+### Why not call `options.build()` directly?
 
-`DnsNameResolverBuilder.build()` để tạo riêng `DnsNameResolver` yêu cầu EventLoop cụ thể. Khi dùng `DnsAddressResolverGroup(options)`, group sẽ gắn builder phù hợp với EventLoop của resolver được tạo. Đừng cấu hình một EventLoop tùy ý trong builder dùng chung trừ khi bạn thực sự cần và hiểu ảnh hưởng đó.
+`DnsNameResolverBuilder.build()` constructs a standalone `DnsNameResolver` requiring a specific EventLoop. When using `DnsAddressResolverGroup(options)`, the group binds the builder appropriately to each created resolver's EventLoop. Do not configure an arbitrary EventLoop on a shared builder unless you genuinely need it and understand its impact.
 
-## 8. Ví dụ TCP client Netty 4.x hoàn chỉnh
+## 8. Complete Netty 4.x TCP Client Example
 
-Đây là client nhận hostname/port từ command-line và nói chuyện theo giao thức dòng. Khi Channel active, client gửi `PING\n`, chờ một dòng response rồi đóng. Điểm nhấn là **resolver group sống xuyên suốt kết nối** và được đóng cùng service, không được tạo ở từng handler.
+This client accepts a hostname/port from the command line and speaks a line-based protocol. When the Channel becomes active, it sends `PING\n`, waits for one response line, and closes. The key highlight is that **the resolver group outlives individual connections** and is closed alongside the service, rather than being created inside each handler.
 
-**File ví dụ:** `DnsTcpClient.java`. Cần Netty 4.x với DNS resolver module và Java 8+.
+**Example file:** `DnsTcpClient.java`. Requires Netty 4.x with the DNS resolver module and Java 8+.
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -288,7 +288,7 @@ public final class DnsTcpClient {
                     }
                 });
 
-            // Không thực hiện JDK lookup tại constructor này.
+            // Does not perform JDK lookup in this factory call.
             InetSocketAddress target =
                 InetSocketAddress.createUnresolved(host, port);
 
@@ -303,11 +303,11 @@ public final class DnsTcpClient {
                 }
             });
 
-            // Main thread của demo chờ tới khi Channel đóng.
-            // Không đặt sync() trong Netty EventLoop callback.
+            // Demo main thread waits until the Channel closes.
+            // Never place sync() inside a Netty EventLoop callback.
             connectFuture.channel().closeFuture().sync();
         } finally {
-            // Không còn tạo connect/query mới; owner đóng group.
+            // No new connects/queries will be issued; owner closes groups.
             dnsGroup.close();
             ioGroup.shutdownGracefully().sync();
         }
@@ -339,28 +339,28 @@ public final class DnsTcpClient {
 }
 ```
 
-### Phân tích vòng đời ví dụ
+### Lifecycle Walkthrough of the Example
 
-1. `main` tạo EventLoopGroup và DNS resolver group, cả hai có owner rõ.
-2. `Bootstrap.resolver(dnsGroup)` gắn DNS async vào các connect với unresolved address.
-3. `createUnresolved(host,port)` giữ hostname để giải quyết sau.
-4. `connectFuture` đại diện connect attempt; callback chỉ ghi log/trạng thái.
-5. Sau khi TCP active, `ProbeHandler` gửi `PING\n` qua `StringEncoder` theo chiều outbound ngược pipeline.
-6. `LineBasedFrameDecoder` đảm bảo response đủ một dòng mới chuyển xuống `StringDecoder` và handler nghiệp vụ.
-7. Khi response đến, Channel đóng.
-8. Thread `main` ra khỏi `closeFuture().sync()`, `finally` đóng dnsGroup, rồi shutdown ioGroup.
+1. `main` creates the EventLoopGroup and the DNS resolver group, both with a clear owner.
+2. `Bootstrap.resolver(dnsGroup)` attaches async DNS to connects using unresolved addresses.
+3. `createUnresolved(host, port)` preserves the hostname to be resolved later.
+4. `connectFuture` represents the connect attempt; the callback only logs/records status.
+5. Once TCP is active, `ProbeHandler` sends `PING\n` outbound in reverse through `StringEncoder`.
+6. `LineBasedFrameDecoder` ensures a complete response line is ready before passing it to `StringDecoder` and the business handler.
+7. When the response arrives, the Channel closes.
+8. The `main` thread unblocks from `closeFuture().sync()`, and `finally` closes `dnsGroup`, then shuts down `ioGroup`.
 
-### Giới hạn của demo
+### Limitations of the Demo
 
-- Chưa có deadline chờ `PONG`; một server không trả response có thể làm demo chờ vô hạn. Production cần `ReadTimeoutHandler` hoặc application request deadline.
-- Không tự retry kết nối.
-- `localhost` có thể đến từ hosts file/loopback, không nhất thiết tạo DNS query tới nameserver ngoài.
-- Demo không có TLS; nếu thêm TLS cần kiểm tra SNI/hostname verification.
-- Với nhiều Channel đang mở, không được đóng dnsGroup chỉ vì một Channel đóng.
+- No deadline waiting for `PONG`; a server that never responds can make the demo wait indefinitely. Production needs `ReadTimeoutHandler` or an application request deadline.
+- No automatic connection retries.
+- `localhost` may resolve from the hosts file/loopback without sending a DNS query to an external nameserver.
+- The demo lacks TLS; adding TLS requires SNI/hostname verification.
+- With multiple open Channels, you must not close `dnsGroup` just because one Channel closes.
 
-## 9. Ownership: resolver group phải sống bao lâu?
+## 9. Ownership: How Long Should a Resolver Group Live?
 
-Một thiết kế đúng:
+A proper design:
 
 ```text
 TcpClientService (owner)
@@ -370,98 +370,98 @@ TcpClientService (owner)
    ├── DnsAddressResolverGroup
    │     ├── Resolver A
    │     └── Resolver B
-   └── Bootstrap(s) dùng group trên
+   └── Bootstrap(s) using the groups above
          ├── Channel 1
          ├── Channel 2
          └── Connect attempt 3
 ```
 
-Group quản lý resolver instances theo EventExecutor. Những instance này có thể sở hữu kênh DNS, state truy vấn và cache; lifecycle phải dài ít nhất bằng thời gian có DNS work đang dùng chúng.
+The group manages resolver instances per EventExecutor. These instances may own DNS channels, query state, and caches; their lifecycle must be at least as long as any DNS work using them.
 
-### Quy tắc owner
+### Ownership Rules
 
-- **Service/application tạo resolver group** → service/application chịu trách nhiệm `close()`.
-- **Bootstrap được truyền group** → Bootstrap dùng group, không thay owner của group.
-- **Một Channel riêng lẻ đóng** → không được tự động đóng group dùng chung.
-- **Đóng group** → không tái sử dụng group ấy cho service kết nối mới.
-- **Resolver lấy từ getResolver** → không tự đóng resolver con nếu group còn được dùng.
+- **Service/application creates the resolver group** → service/application is responsible for `close()`.
+- **Bootstrap is passed the group** → Bootstrap uses the group without taking over ownership.
+- **An individual Channel closes** → must not automatically close the shared group.
+- **Group is closed** → do not reuse that group for a newly connected service.
+- **Resolver obtained via `getResolver`** → do not close the child resolver directly while the group is still in use.
 
-### Vì sao không tạo group mỗi request?
+### Why not create a group per request?
 
-Nếu code tạo group khi gửi từng request, nó có thể tạo DNS socket, cache, timer và resource riêng cho mỗi lần. Điều này làm tăng query volume, khiến cache không phát huy tác dụng, khó shutdown và dễ bỏ quên `close()`.
+If code creates a group for every request, it may allocate separate DNS sockets, caches, timers, and resources each time. This increases query volume, negates caching benefits, complicates shutdown, and makes forgetting `close()` easy.
 
-Tạo group theo vòng đời **client instance/service**, tái sử dụng qua nhiều `Bootstrap.connect`; khi service restart với EventLoopGroup mới, tạo group mới phù hợp.
+Create the group for the **client instance/service** lifecycle, reuse it across many `Bootstrap.connect` calls, and when the service restarts with a new EventLoopGroup, create a corresponding new resolver group.
 
-## 10. Shutdown an toàn theo thứ tự
+## 10. Safe Ordered Shutdown
 
-Một trình tự phù hợp khi dừng TCP client service:
+An appropriate sequence when stopping a TCP client service:
 
-1. Đánh dấu trạng thái `stopping` để từ chối request/connect mới.
-2. Ngừng retry timers, health check tạo kết nối và nguồn request.
-3. Fail/cancel application requests còn pending; đóng các Channel đang mở theo deadline.
-4. Chờ/hủy các connect attempts và DNS queries đang in-flight theo chính sách bounded.
-5. Gọi `dnsGroup.close()` để giải phóng các resolver/kênh DNS do group quản lý.
-6. Gọi `ioGroup.shutdownGracefully()` và đợi kết thúc **trên lifecycle thread**, không chặn EventLoop.
-7. Đóng những worker pools/resource khác nếu ứng dụng có và cleanup ByteBuf theo ownership.
+1. Mark state as `stopping` to reject new requests/connects.
+2. Stop retry timers, connection-creating health checks, and request sources.
+3. Fail/cancel any still-pending application requests; close open Channels within a deadline.
+4. Wait for or cancel in-flight connect attempts and DNS queries according to a bounded policy.
+5. Call `dnsGroup.close()` to release the resolvers/DNS channels managed by the group.
+6. Call `ioGroup.shutdownGracefully()` and await completion **on a lifecycle thread**, without blocking the EventLoop.
+7. Close any other worker pools/resources the application owns and clean up ByteBufs per ownership.
 
-**Đóng resolver group trước khi EventLoopGroup bị shutdown hoàn toàn** giúp các resource/callback DNS còn executor để hoàn tất cleanup. Nhưng đóng quá sớm khi vẫn còn client cố gắng resolve cũng gây lỗi. Ownership phải đồng bộ với chính sách stop-new-work.
+**Closing the resolver group before the EventLoopGroup is completely shut down** ensures DNS resources/callbacks still have an executor to complete cleanup. However, closing it too early while clients are still attempting to resolve will also cause errors. Ownership must align with the stop-new-work policy.
 
-### Cần một owner duy nhất
+### A Single Owner Is Required
 
-Nếu nhiều Bootstrap cùng dùng `dnsGroup`, một Bootstrap không được tự đóng group khi nó hoàn thành connect. Để service manager đóng đúng lúc, có thể lưu group trong field của component được tạo bằng dependency injection, và dùng lifecycle hook của component để gọi `close()`.
+If multiple Bootstraps share `dnsGroup`, a single Bootstrap must not close the group when its connect finishes. To ensure the service manager closes it at the right time, store the group in a field of a dependency-injected component and use that component's lifecycle hook to invoke `close()`.
 
-Không gắn `dnsGroup.close()` vào `channelInactive` của từng Channel, vì mỗi Channel có thể kết thúc bình thường trong khi application vẫn cần phân giải cho connection mới.
+Never attach `dnsGroup.close()` to an individual Channel's `channelInactive`, because one Channel can end normally while the application still needs resolution for new connections.
 
-## 11. DNS cache: positive TTL và negative TTL
+## 11. DNS Cache: Positive TTL and Negative TTL
 
-Resolver thường lưu kết quả trong cache để giảm số DNS queries và latency.
+Resolvers normally cache results to reduce DNS query volume and latency.
 
-### Positive cache
+### Positive Cache
 
-Ví dụ `api.example.net` có A record với TTL 30 giây. Với `ttl(0,60)`, TTL hiệu lực có thể theo TTL server (30 giây), không tự trở thành 60 giây.
+For example, `api.example.net` has an A record with a 30-second TTL. With `ttl(0, 60)`, the effective TTL can follow the server's TTL (30 seconds) rather than automatically becoming 60 seconds.
 
-`DnsNameResolverBuilder.ttl(minTtl,maxTtl)` cho phép clamp TTL trong một khoảng. Giá trị này ảnh hưởng độ tươi của địa chỉ mà **lần resolve mới** nhìn thấy, không làm một socket đã connect tự đổi IP.
+`DnsNameResolverBuilder.ttl(minTtl, maxTtl)` clamps TTLs within a range. This affects the freshness of addresses seen by **new resolutions**, and does not cause an already-connected socket to switch IPs.
 
-### Negative cache
+### Negative Cache
 
-Khi một lookup không tìm được đáp án hợp lệ hoặc gặp lỗi được resolver cache theo policy, `negativeTtl(seconds)` quyết định thời gian giữ failure. Negative TTL quá dài có thể kéo dài sự cố sau khi record được bổ sung hoặc nameserver phục hồi.
+When a lookup fails to find a valid answer or hits an error cached by policy, `negativeTtl(seconds)` determines how long failures are retained. Too long a negative TTL can prolong an outage after records are restored or nameservers recover.
 
-Không đánh đồng mọi lỗi DNS: NXDOMAIN (tên không tồn tại), SERVFAIL và query timeout có ý nghĩa vận hành khác nhau, dù có thể cùng biểu hiện bằng future failure.
+Do not conflate all DNS errors: NXDOMAIN (non-existent name), SERVFAIL, and query timeout carry distinct operational meanings, even though they may all surface as future failures.
 
-### TTL vs connection lifetime
+### TTL vs. Connection Lifetime
 
 ```text
 t=0s    DNS: service → IP A
-t=1s    TCP connection C1 tới IP A
-t=30s   TTL hết, DNS có thể trả IP B
-t=31s   TCP connection C2 mới tới IP B
-t=32s   C1 vẫn nối IP A nếu chưa đóng
+t=1s    TCP connection C1 to IP A
+t=30s   TTL expires, DNS may return IP B
+t=31s   New TCP connection C2 to IP B
+t=32s   C1 remains connected to IP A if not closed
 ```
 
-**TTL hết không chuyển socket C1 sang IP B.** Connection pool cần age/health/rotation policy để đưa traffic dần sang IP mới nếu đó là yêu cầu của hệ thống.
+**TTL expiration does not migrate socket C1 to IP B.** Connection pools need age/health/rotation policies to gradually shift traffic onto new IPs if the system requires it.
 
-| Cấu hình | Điểm tốt | Đánh đổi |
+| Setting | Benefit | Trade-off |
 | --- | --- | --- |
-| TTL ngắn | Dễ phát hiện thay đổi record hơn | Tăng DNS query volume |
-| TTL dài | Ít queries, latency DNS thấp | Có nguy cơ stale address |
-| Negative TTL ngắn | Khôi phục nhanh hơn sau lỗi tạm thời | Có thể hỏi lại lỗi nhiều lần |
-| Cache tắt | Có thể lấy kết quả mới mỗi lookup | Dễ tăng tải và latency |
+| Short TTL | Detects record changes faster | Higher DNS query volume |
+| Long TTL | Fewer queries, lower DNS latency | Risk of stale addresses |
+| Short negative TTL | Faster recovery after transient errors | May re-query failing names repeatedly |
+| Caching disabled | Can obtain fresh results per lookup | Easily increases load and latency |
 
-Không ép `ttl(0,0)` cho toàn bộ production chỉ để làm mới IP: nếu nhiều client reconnect cùng lúc, DNS có thể bị quá tải.
+Do not force `ttl(0, 0)` across all of production merely to refresh IPs: if many clients reconnect simultaneously, DNS servers can be overwhelmed.
 
-## 12. Ba timeout cần phân biệt
+## 12. Three Timeouts to Distinguish
 
-| Pha | Công cụ | Phạm vi |
+| Phase | Mechanism | Scope |
 | --- | --- | --- |
-| DNS query | `queryTimeoutMillis` của DNS builder | Từng query theo resolver |
+| DNS query | `queryTimeoutMillis` on DNS builder | Individual query per resolver |
 | TCP connect | `ChannelOption.CONNECT_TIMEOUT_MILLIS` | TCP connection attempt |
-| Tổng kết nối | Deadline do ứng dụng quản lý | DNS + TCP + TLS + application handshake |
+| Overall connect | Application-managed deadline | DNS + TCP + TLS + application handshake |
 
-Không giả định `CONNECT_TIMEOUT_MILLIS=3000` nghĩa là resolver phải xong trong 3 giây. Một lookup có thể gồm nhiều queries/search domains/candidate types; query timeout khác tổng lookup deadline.
+Do not assume `CONNECT_TIMEOUT_MILLIS=3000` means the resolver must finish within 3 seconds. A single lookup can involve multiple queries/search domains/candidate types; query timeout differs from total lookup deadline.
 
-### Deadline end-to-end
+### End-to-End Deadline
 
-Nếu yêu cầu “client ready trong 5 giây”, hãy tính deadline monotonic:
+If the requirement is "client ready within 5 seconds", compute a monotonic deadline:
 
 ```java
 long deadlineNanos = System.nanoTime()
@@ -471,19 +471,19 @@ long remainingNanos =
     deadlineNanos - System.nanoTime();
 
 if (remainingNanos <= 0) {
-    // Fail attempt, cleanup pending.
+    // Fail attempt, clean up pending.
 }
 ```
 
-Ở mỗi pha, áp dụng phần thời gian còn lại thay vì bắt đầu lại budget đầy đủ. Cũng cần hủy/cleanup attempts thua hoặc hết hạn; timeout không có nghĩa kết quả đến muộn sẽ tự biến mất khỏi tất cả các callback.
+At each phase, apply the remaining budget rather than restarting the full budget. Also cancel/clean up losing or expired attempts; a timeout does not make late results vanish from every callback automatically.
 
-### Retry khác timeout
+### Retry Differs from Timeout
 
-Một query timeout chưa chắc mọi nameserver/IP đều không hoạt động. Retry có thể cần thiết nhưng phải có backoff, jitter và giới hạn tổng attempts/deadline. Không retry theo vòng lặp tight trên EventLoop hoặc gọi `Thread.sleep` trong callback.
+One query timeout does not prove every nameserver/IP is down. Retries may be needed, but must include backoff, jitter, and caps on total attempts/deadline. Do not retry in a tight loop on the EventLoop or call `Thread.sleep` inside callbacks.
 
-## 13. Phân giải thủ công với AddressResolver.resolveAll
+## 13. Manual Resolution with AddressResolver.resolveAll
 
-Nếu muốn quan sát DNS riêng hoặc thử nhiều IP, sử dụng resolver trực tiếp:
+To observe DNS separately or try multiple IPs, use the resolver directly:
 
 ```java
 import io.netty.channel.EventLoop;
@@ -506,104 +506,104 @@ Future<List<InetSocketAddress>> candidates =
 candidates.addListener(done -> {
     if (done.isSuccess()) {
         List<InetSocketAddress> addresses = candidates.getNow();
-        // Chọn IP/đường connect, áp dụng deadline và
-        // backpressure, không block trong listener.
+        // Pick IP/connect path, apply deadline and
+        // backpressure, never block inside the listener.
     } else {
         Throwable error = candidates.cause();
-        // Báo DNS failure, không tạo TCP connect tới IP giả.
+        // Report DNS failure, do not attempt TCP connect to a dummy IP.
     }
 });
 ```
 
-`resolveAll` trả **danh sách địa chỉ**, không tự thử TCP đến từng IP. Nếu mục tiêu chỉ là kết nối một endpoint thông thường, để `Bootstrap.connect(unresolved)` tự đi qua resolver sẽ ngắn và dễ duy trì hơn.
+`resolveAll` returns a **list of addresses**, and does not automatically try TCP connects to each IP. If the goal is simply connecting to a standard endpoint, letting `Bootstrap.connect(unresolved)` go through the resolver is shorter and easier to maintain.
 
-### Không đóng resolver con
+### Do Not Close Child Resolvers
 
-`dnsGroup.getResolver(loop)` trả resolver mà group sở hữu. Nếu bạn gọi `resolver.close()` riêng trong khi Bootstrap khác còn cần group, các lookup của cùng executor có thể bị ảnh hưởng. Owner service nên đóng **cả group** ở shutdown.
+`dnsGroup.getResolver(loop)` returns a resolver owned by the group. Calling `resolver.close()` directly while another Bootstrap still relies on the group can disrupt lookups on the same executor. The owner service should close **the entire group** during shutdown.
 
-## 14. IPv4, IPv6 và Happy Eyeballs
+## 14. IPv4, IPv6, and Happy Eyeballs
 
-Một tên miền có thể có cả:
+A domain may publish both:
 
 ```text
 api.example.net A     → 192.0.2.10
 api.example.net AAAA  → 2001:db8::10
 ```
 
-Các policy như `ResolvedAddressTypes.IPV4_ONLY`, `IPV6_ONLY`, `IPV4_PREFERRED` và `IPV6_PREFERRED` có thể được dùng theo môi trường. Nhưng một family được ưu tiên không nhất thiết reachable.
+Policies like `ResolvedAddressTypes.IPV4_ONLY`, `IPV6_ONLY`, `IPV4_PREFERRED`, and `IPV6_PREFERRED` can be chosen per environment. However, a preferred family is not necessarily reachable.
 
-**`IPV4_PREFERRED` không phải tự động Happy Eyeballs.** Không được kết luận rằng mỗi `Bootstrap.connect(host,port)` sẽ thử tất cả IP khi địa chỉ đầu tiên thất bại. Khi phải có fallback hoặc racing giữa IPv4/IPv6, application cần dial strategy có giới hạn.
+**`IPV4_PREFERRED` is not automatically Happy Eyeballs.** Never assume every `Bootstrap.connect(host, port)` tries all IPs when the first address fails. When fallback or racing between IPv4/IPv6 is required, the application needs a bounded dial strategy.
 
-### Dial strategy mẫu
+### Sample Dial Strategy
 
 ```text
 1. resolveAll(host)
-2. lọc địa chỉ theo security/route policy
-3. xếp các ứng viên IPv4/IPv6
-4. thử connect với deadline chung
-5. thất bại → thử ứng viên khác hoặc thử song song có giới hạn
-6. thành công → đóng/cancel attempts còn lại
-7. hết budget → fail caller và dọn mọi Channel pending
+2. filter addresses per security/routing policy
+3. order IPv4/IPv6 candidates
+4. attempt connect under a shared deadline
+5. failure → try next candidate or bounded parallel attempts
+6. success → close/cancel remaining attempts
+7. budget exhausted → fail caller and clean up all pending Channels
 ```
 
-Đối với nhiều A/AAAA records, lựa chọn theo round-robin hoặc health-aware cần metric. Không dùng một kết quả DNS đơn lẻ làm bằng chứng rằng cả service đã down.
+With multiple A/AAAA records, round-robin or health-aware selection needs metrics. Do not treat one single DNS/connect result as proof that the entire service is down.
 
-## 15. DNS rotation, reconnect và connection pool
+## 15. DNS Rotation, Reconnect, and Connection Pools
 
-DNS thường được dùng cho failover hoặc cân bằng tải. Khi records đổi:
+DNS is often used for failover or load balancing. When records change:
 
-- Connection mới có thể chọn IP mới khi resolver trả đáp án mới.
-- Connection cũ vẫn có IP remote ban đầu.
-- Pool cần timeout/health/maximum age hoặc policy tái tạo connection.
-- Không nhất thiết đóng toàn bộ connections đúng lúc TTL hết; có thể tạo đột biến reconnect.
+- New connections may pick the new IP when the resolver returns updated answers.
+- Old connections keep their original remote IP.
+- Pools need idle timeouts/health checks/maximum age or connection rotation policies.
+- Avoid closing all connections at the exact moment TTL expires; this can cause reconnect spikes.
 
-### Tránh reconnect storm
+### Avoiding Reconnect Storms
 
-Khi DNS server chậm hoặc tất cả IP bị lỗi, retry liên tục ở hàng nghìn clients có thể làm sự cố nghiêm trọng hơn. Áp dụng:
+When DNS servers are slow or all IPs fail, immediate retries across thousands of clients can worsen the incident. Apply:
 
-- Exponential backoff có jitter;
-- Giới hạn số connect in-flight theo client/process;
-- Deadline cho mỗi dial và giới hạn tổng retry;
-- Circuit breaker khi lỗi kéo dài;
-- Có thể tái dùng kết quả cache hợp lệ thay vì query lại không kiểm soát;
-- Giám sát cache/lookup/connection rates.
+- Exponential backoff with jitter;
+- Per-client/per-process limits on in-flight connects;
+- Per-dial deadlines and total retry caps;
+- Circuit breakers during prolonged failures;
+- Reusing valid cached results where appropriate instead of uncontrolled re-querying;
+- Monitoring cache/lookup/connection rates.
 
-### Chính sách reconnect không phụ thuộc vào một future cũ
+### Reconnect Policy Must Not Depend on a Stale Future
 
-Khi một `ChannelFuture` connect thất bại, hãy tạo connect attempt mới theo retry policy. Đừng cố reuse một Channel đã failed như thể nó tự hồi phục. Nếu dùng shared `Bootstrap`, không tạo thêm handler có state và chia sẻ sai giữa các Channel.
+When a connect `ChannelFuture` fails, initiate a new connect attempt per retry policy. Never attempt to reuse a failed Channel as if it could self-heal. When using a shared `Bootstrap`, avoid adding stateful handlers improperly shared across Channels.
 
-## 16. Đường lỗi: DNS khác TCP/TLS/application
+## 16. Failure Paths: DNS Differs from TCP/TLS/Application
 
-| Triệu chứng | Nguyên nhân khả dĩ | Tầng điều tra |
+| Symptom | Possible Cause | Investigation Layer |
 | --- | --- | --- |
-| Unknown host / NXDOMAIN | Tên sai, không có record | DNS |
-| SERVFAIL / DNS query timeout | Nameserver hoặc đường mạng DNS lỗi | DNS |
-| IP đã resolve, connection refused | Server không listen port | TCP |
-| IP đã resolve, connect timeout | Route/firewall/peer | TCP |
-| TCP thành công, TLS certificate invalid | Trust/hostname mismatch | TLS |
-| TLS handshake timeout | Kết nối TLS không tiến triển | TLS |
-| TCP/TLS thành công, không có PONG | Protocol framing/logic ứng dụng | Application |
-| Chỉ lỗi sau service failover | Cache IP stale/connection pool | DNS + pool |
-| Chỉ lỗi khi tải cao | DNS socket, EventLoop blocking, rate/queue | Runtime/resource |
+| Unknown host / NXDOMAIN | Wrong name, missing record | DNS |
+| SERVFAIL / DNS query timeout | Nameserver or DNS network path failure | DNS |
+| IP resolved, connection refused | Server not listening on port | TCP |
+| IP resolved, connect timeout | Routing/firewall/peer | TCP |
+| TCP succeeded, TLS certificate invalid | Trust/hostname mismatch | TLS |
+| TLS handshake timeout | TLS connection stalled | TLS |
+| TCP/TLS succeeded, no PONG | Framing/application protocol logic | Application |
+| Fails only after service failover | Stale IP cache/connection pool | DNS + pool |
+| Fails only under high load | DNS sockets, EventLoop blocking, rate/queues | Runtime/resources |
 
-Nên tách metric `dns.lookup.duration`, `tcp.connect.duration`, `tls.handshake.duration`, `application.response.duration`. Một event như DNS answer stale không phải lỗi `ByteBuf` hay `ChannelPipeline`.
+Separate metrics for `dns.lookup.duration`, `tcp.connect.duration`, `tls.handshake.duration`, and `application.response.duration`. A stale DNS answer is not a `ByteBuf` or `ChannelPipeline` bug.
 
-### Đừng giấu nguyên nhân
+### Do Not Hide the Root Cause
 
-Một log `Connection failed` chung chung không cho biết đang lỗi ở DNS, TCP hay TLS. Ghi exception class/cause, hostname service, địa chỉ đã chọn nếu hợp lệ, thời lượng từng pha và trạng thái retry. Tuy nhiên không dump payload nhạy cảm.
+A generic `Connection failed` log does not tell whether the failure occurred in DNS, TCP, or TLS. Record the exception class/cause, service hostname, chosen address if valid, per-phase durations, and retry state—while avoiding dumping sensitive payloads.
 
-## 17. TLS và hostname: không dùng IP để thay tên dịch vụ
+## 17. TLS and Hostnames: Never Replace Service Names with IPs
 
-DNS trả IP để socket định tuyến, nhưng TLS SNI và kiểm tra certificate thường dùng hostname ban đầu. Nếu client đi tới `api.example.net` nhưng DNS trả `203.0.113.10`, certificate có thể hợp lệ cho `api.example.net` mà không hợp lệ cho IP literal.
+DNS returns an IP for socket routing, while TLS SNI and certificate verification typically rely on the original hostname. If a client targets `api.example.net` and DNS returns `203.0.113.10`, the certificate may be valid for `api.example.net` but invalid for the IP literal.
 
-Một snippet minh họa:
+Illustrative snippet:
 
 ```java
 import io.netty.handler.ssl.SslHandler;
 import javax.net.ssl.SSLParameters;
 
-// sslContext đã được tạo với trust policy thích hợp.
-// hostname giữ nguyên từ cấu hình dịch vụ.
+// sslContext created with appropriate trust policy.
+// hostname preserved from service configuration.
 SslHandler sslHandler = sslContext.newHandler(
     channel.alloc(), hostname, port);
 
@@ -615,80 +615,80 @@ sslHandler.engine().setSSLParameters(sslParams);
 channel.pipeline().addFirst("tls", sslHandler);
 ```
 
-Đoạn code minh họa, giả định `sslContext`, `channel`, `hostname` và `port` có sẵn. API/provider TLS có thể khác nhau; cần kiểm tra hostname verification, SNI, trust store và thứ tự pipeline thật của ứng dụng.
+This illustrative snippet assumes `sslContext`, `channel`, `hostname`, and `port` exist. TLS APIs/providers may vary; verify hostname verification, SNI, trust stores, and actual pipeline ordering in the application.
 
-Không bỏ TLS verification để xử lý lỗi DNS. Cần phân biệt lỗi DNS với lỗi certificate.
+Never disable TLS verification to work around DNS errors. Distinguish DNS errors from certificate errors.
 
-## 18. DNS rebinding và SSRF
+## 18. DNS Rebinding and SSRF
 
-Nếu hostname do user cung cấp, DNS có thể trả một IP thuộc vùng nội bộ hoặc đổi IP sau lần kiểm tra đầu. Đây là vấn đề an toàn quan trọng với TCP client có quyền truy cập mạng private.
+If a hostname is user-supplied, DNS can return an internal IP or change its IP after an initial check. This is a critical security risk for TCP clients with access to private networks.
 
 ```text
 user-supplied hostname
       ↓ lookup #1
-203.0.113.10 (được cho phép)
-      ↓ lookup #2 sau TTL
-127.0.0.1 / 10.0.0.5 / 169.254.169.254 (nhạy cảm)
+203.0.113.10 (allowed)
+      ↓ lookup #2 after TTL
+127.0.0.1 / 10.0.0.5 / 169.254.169.254 (sensitive)
 ```
 
-### Phòng vệ
+### Defenses
 
-- Ưu tiên allowlist hostname/service do ứng dụng quản lý.
-- Khi cho phép hostname không tin cậy, kiểm tra **địa chỉ IP cuối cùng** mà socket sẽ connect: loopback, link-local, private, multicast, địa chỉ đặc biệt và IPv6 equivalents theo chính sách.
-- Phân giải rồi kiểm tra **mọi IP ứng viên**; không chỉ kiểm tra chuỗi hostname.
-- Sau khi chọn một IP được phép, connect tới **đúng địa chỉ đã kiểm tra**, tránh time-of-check/time-of-use do resolve lại.
-- Theo dõi redirect/CNAME, thay đổi DNS và scope tenant.
-- Vẫn giữ hostname gốc cho TLS identity; kiểm tra IP không thay thế TLS auth.
-- Không coi request ID hoặc DNS cache là cơ chế chống SSRF.
+- Prefer application-managed allowlists of hostnames/services.
+- When allowing untrusted hostnames, inspect **the final IP address** the socket will connect to: loopback, link-local, private, multicast, special-purpose addresses, and IPv6 equivalents per policy.
+- Resolve and validate **all candidate IPs**; do not inspect only the hostname string.
+- Once an allowed IP is chosen, connect to **that exact verified address**, avoiding time-of-check/time-of-use bugs from re-resolving.
+- Account for redirects/CNAMEs, DNS changes, and tenant scoping.
+- Still keep the original hostname for TLS identity; IP checks do not replace TLS authentication.
+- Do not treat request IDs or DNS caches as SSRF defenses.
 
-Quy tắc cụ thể phụ thuộc threat model, mạng nội bộ và các địa chỉ được ứng dụng thực sự phép kết nối. Một bộ lọc “chỉ chặn 127.0.0.1” là chưa đủ.
+Specific rules depend on the threat model, internal network layout, and permitted destinations. A naive "block 127.0.0.1 only" filter is insufficient.
 
-## 19. DNS server và môi trường triển khai
+## 19. DNS Servers and Deployment Environments
 
-Kết quả resolver có thể phụ thuộc vào:
+Resolver results can depend on:
 
-- DNS server trong OS/container/network;
-- hosts file;
-- search domain và `ndots`;
-- split-horizon DNS trong doanh nghiệp;
-- IPv4/IPv6 policy và route;
-- recursive DNS cache upstream;
-- Kubernetes service discovery hoặc service mesh.
+- OS/container/network DNS servers;
+- hosts files;
+- search domains and `ndots`;
+- split-horizon enterprise DNS;
+- IPv4/IPv6 policies and routes;
+- upstream recursive DNS caches;
+- Kubernetes service discovery or service meshes.
 
-Một hostname ngắn như `orders` có thể hợp lệ trong một namespace Kubernetes nhưng không có nghĩa ở môi trường khác. Đừng áp dụng cùng `searchDomains`/`ndots` cho mọi môi trường mà không kiểm thử.
+A short hostname like `orders` may be valid inside one Kubernetes namespace but meaningless in another environment. Do not apply identical `searchDomains`/`ndots` across every environment without testing.
 
-### Nameserver provider
+### Nameserver Providers
 
-`DnsNameResolverBuilder.nameServerProvider(...)` cho phép chỉ định nguồn DNS servers. Chỉ dùng khi cần theo chính sách doanh nghiệp hoặc test fixture. Hard-code public DNS có thể không resolve tên nội bộ, gây vấn đề riêng tư hoặc vi phạm cấu hình mạng.
+`DnsNameResolverBuilder.nameServerProvider(...)` lets you specify DNS server sources. Use only when required by enterprise policy or test fixtures. Hard-coding public DNS servers may fail to resolve internal zones, leak privacy data, or violate network configurations.
 
-### DNS qua UDP/TCP không phải application TCP
+### DNS over UDP/TCP Is Not Application TCP
 
-Resolver thường hỏi DNS bằng UDP, với TCP fallback khi có điều kiện thích hợp và đã cấu hình. Kênh TCP trong DNS resolver nối tới **DNS server**, không phải socket application mở tới `api.example.net:443`. Nó không có nghĩa DNS-over-TLS/HTTPS chỉ vì application pipeline có `SslHandler`.
+Resolvers typically query DNS via UDP, with TCP fallback under appropriate conditions when configured. A TCP channel inside the DNS resolver connects to the **DNS server**, not the application socket opened to `api.example.net:443`. Nor does an `SslHandler` in the application pipeline turn DNS queries into DNS-over-TLS/HTTPS.
 
-## 20. Kiểm thử nào nên dùng EmbeddedChannel?
+## 20. Which Tests Should Use EmbeddedChannel?
 
-`EmbeddedChannel` chạy pipeline handler trong bộ nhớ nhưng **không tự chạy DNS lookup thực**. Nó phù hợp để xác minh protocol và lifecycle handler sau khi connect, không thể thay thế resolver integration test.
+`EmbeddedChannel` runs pipeline handlers in memory and **does not execute real DNS lookups**. It is suitable for verifying protocol and handler lifecycles after connect, and cannot replace resolver integration tests.
 
-Các trường hợp hợp lý:
+Appropriate test cases:
 
-- Khi Channel active, handler gửi `PING\n` qua `StringEncoder`.
-- Khi bytes response bị chia mảnh, `LineBasedFrameDecoder` chỉ phát một dòng hoàn chỉnh.
-- Khi nhận response, handler đóng Channel.
-- Handler không tự release nhầm `ByteBuf` đã được decoder xử lý.
-- Handler không block trong `channelActive` hoặc `channelRead0`.
+- When the Channel becomes active, the handler sends `PING\n` through `StringEncoder`.
+- When response bytes arrive fragmented, `LineBasedFrameDecoder` emits a single complete line.
+- When a response arrives, the handler closes the Channel.
+- The handler does not mistakenly release a `ByteBuf` already handled by a decoder.
+- The handler does not block in `channelActive` or `channelRead0`.
 
-Các trường hợp phải có DNS fixture/integration:
+Cases requiring DNS fixtures/integration tests:
 
-- A/AAAA, NXDOMAIN, SERVFAIL, CNAME, timeout, truncated UDP response;
-- TTL cache/negative TTL;
-- Sự thay đổi IP khi cache hết hạn;
-- Kết nối tới nhiều địa chỉ candidate;
-- DNS query cancellation và resolver shutdown;
-- TLS handshake và IPv4/IPv6 connectivity thật.
+- A/AAAA, NXDOMAIN, SERVFAIL, CNAME, timeouts, truncated UDP responses;
+- Positive cache TTL / negative TTL;
+- IP changes after cache expiration;
+- Connecting to multiple candidate addresses;
+- DNS query cancellation and resolver shutdown;
+- Real TLS handshakes and IPv4/IPv6 connectivity.
 
-## 21. Test EmbeddedChannel cho pipeline client
+## 21. EmbeddedChannel Test for the Client Pipeline
 
-Test sau dùng lại handler ví dụ, không tạo DNS resolver.
+The test below reuses the example handler without creating a DNS resolver.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -714,7 +714,7 @@ class DnsTcpClientPipelineTest {
         );
 
         try {
-            // EmbeddedChannel được register/active ở constructor.
+            // EmbeddedChannel is registered/active in its constructor.
             ByteBuf outbound = ch.readOutbound();
             try {
                 assertNotNull(outbound);
@@ -739,123 +739,123 @@ class DnsTcpClientPipelineTest {
 }
 ```
 
-Test cho thấy đoạn xử lý sau connect hoạt động với pipeline, nhưng **không chứng minh DNS resolver đã chạy**. Đừng đặt tên `dnsLookupPasses` cho một test chỉ dùng `EmbeddedChannel`.
+This test shows post-connect pipeline processing works, but **does not prove the DNS resolver ran**. Never name an `EmbeddedChannel`-only test `dnsLookupPasses`.
 
-## 22. DNS integration test và lifecycle test
+## 22. DNS Integration Tests and Lifecycle Tests
 
-Dùng một DNS test fixture riêng trong CI (DNS server UDP/TCP local hoặc resolver stub cung cấp answer xác định), thay vì phụ thuộc vào hostname ngoài Internet.
+Use a dedicated DNS test fixture in CI (a local UDP/TCP DNS server or stub resolver providing deterministic answers) rather than depending on external Internet hostnames.
 
-| Kịch bản | Fixture | Cần chứng minh |
+| Scenario | Fixture | What to Prove |
 | --- | --- | --- |
-| A record | `test.example → 127.0.0.1` | DNS success, TCP đúng IP/port |
-| AAAA only | Chỉ địa chỉ IPv6 | IPv6 resolution và lựa chọn family |
-| Multiple A/AAAA | 2–4 địa chỉ | `resolveAll`, selection/fallback |
-| NXDOMAIN | Không có record | Future DNS fail, không connect sai |
-| SERVFAIL | DNS server lỗi | Error classification, retry bounded |
-| Blackhole | Query không nhận answer | Timeout, cleanup attempt |
-| TTL 1s | IP A rồi IP B | Cache freshness sau TTL |
-| Negative TTL | Lookup lỗi rồi sửa record | Failure không bị cache quá lâu |
-| Truncated response | UDP có TC bit | TCP fallback khi được cấu hình |
-| Shutdown giữa query | Query chưa hoàn tất | Không tạo reconnect mới/leak |
+| A record | `test.example → 127.0.0.1` | DNS success, TCP connects to exact IP/port |
+| AAAA only | IPv6 address only | IPv6 resolution and family selection |
+| Multiple A/AAAA | 2–4 addresses | `resolveAll`, selection/fallback |
+| NXDOMAIN | Missing record | DNS Future fails, no bogus TCP connect |
+| SERVFAIL | Failing DNS server | Error classification, bounded retry |
+| Blackhole | Unanswered queries | Timeout, attempt cleanup |
+| TTL 1s | IP A then IP B | Cache freshness after TTL |
+| Negative TTL | Failing lookup then fixed record | Failure not cached too long |
+| Truncated response | UDP with TC bit | TCP fallback when configured |
+| Shutdown mid-query | Unfinished query | No new reconnects/leaks |
 
-### Kiểm tra lifecycle
+### Lifecycle Verification
 
-1. Tạo `NioEventLoopGroup` và `DnsAddressResolverGroup` một lần.
-2. Thực hiện nhiều lookup/connections để thấy resolver được tái sử dụng.
-3. Tạo một lookup chưa hoàn tất.
-4. Chuyển client thành `stopping`, ngừng submit connect mới.
-5. Đợi/hủy pending theo deadline.
-6. `close()` resolver group và shutdown event loops.
-7. Kiểm tra không còn DNS sockets, pending callbacks hoặc threads ngoài lifecycle dự kiến.
-8. Lặp start/stop nhiều lần để phát hiện resource retention.
+1. Create `NioEventLoopGroup` and `DnsAddressResolverGroup` once.
+2. Perform multiple lookups/connections to confirm resolver reuse.
+3. Initiate an incomplete lookup.
+4. Transition client to `stopping`, stop submitting new connects.
+5. Wait for or cancel pending work within a deadline.
+6. `close()` the resolver group and shut down event loops.
+7. Verify no stray DNS sockets, pending callbacks, or unexpected threads remain outside expected lifecycles.
+8. Repeat start/stop cycles to uncover resource retention.
 
-Leak detector/allocator metric hỗ trợ, nhưng đừng suy rằng mọi socket ở TIME_WAIT hay mọi cache còn memory đều là leak Netty. Cần đối chiếu ownership và thời hạn giữ resource hợp lệ.
+Leak detectors and allocator metrics help, but do not assume every socket in `TIME_WAIT` or every pooled memory cache is a Netty leak. Verify against ownership and valid retention durations.
 
-## 23. Sai lầm phổ biến
+## 23. Common Mistakes
 
-| Sai lầm | Tại sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | Fix |
 | --- | --- | --- |
-| `InetAddress.getByName` trong EventLoop | Có thể chặn I/O thread | Resolver async |
-| `new InetSocketAddress(host,port)` trong callback | Có thể lookup đồng bộ | `createUnresolved` |
-| Tưởng `Bootstrap.connect` đồng nghĩa mọi DNS non-blocking | Resolver mặc định có thể dùng lookup JDK | Cấu hình `DnsAddressResolverGroup` |
-| Dùng `CONNECT_TIMEOUT_MILLIS` như tổng DNS deadline | Chỉ là TCP connect timeout | Deadline end-to-end |
-| Không đóng resolver group | Giữ kênh DNS/query/cache | `close()` ở service owner |
-| Đóng resolver theo `channelInactive` | Nhiều Channel còn dùng group | Đóng ở service shutdown |
-| Tạo group mỗi request | Resource churn và mất cache | Tạo một group mỗi client service |
-| Reuse group đã `close` | Lifetime đã kết thúc | Tạo group mới khi restart |
-| Đóng EventLoop trước khi đóng resolver | Có thể cản trở DNS cleanup | Stop work → close resolver → shutdown loop |
-| Dùng TTL quá dài | IP stale sau DNS failover | TTL policy, connection age |
-| Tưởng TTL hết chuyển IP của socket | TCP connection vẫn tới IP cũ | Reconnect/rotate pool |
-| `IPV4_PREFERRED` = tự Happy Eyeballs | Không bảo đảm mọi IP được thử | `resolveAll` + bounded dial |
-| Không có backoff/jitter | Reconnect storm, DNS quá tải | Bounded retry policy |
-| Hard-code DNS công cộng | Không resolve internal zones | Approved nameserver provider |
-| Dùng resolved IP làm TLS hostname | Certificate có thể sai | Giữ tên dịch vụ gốc |
-| Cho user chọn host không lọc IP | SSRF/DNS rebinding | Validate final resolved address |
-| Gọi `sync()` trong listener | Block EventLoop | Callback async |
-| Chỉ test EmbeddedChannel | Không mô phỏng DNS/socket | DNS fixture + TCP integration |
-| Gộp lỗi DNS/TCP/TLS vào một metric | Không biết pha hỏng | Phân tách latency/error |
-| DNS query timeout là application timeout | Phạm vi khác | Phân biệt từng deadline |
+| `InetAddress.getByName` in EventLoop | May block I/O thread | Async resolver |
+| `new InetSocketAddress(host, port)` in callback | May perform synchronous lookup | `createUnresolved` |
+| Assuming `Bootstrap.connect` makes all DNS non-blocking | Default resolver may use JDK lookup | Configure `DnsAddressResolverGroup` |
+| Treating `CONNECT_TIMEOUT_MILLIS` as total DNS deadline | Applies only to TCP connect timeout | End-to-end deadline |
+| Not closing resolver group | Retains DNS channels/queries/caches | `close()` in service owner |
+| Closing resolver on `channelInactive` | Other Channels still share the group | Close during service shutdown |
+| Creating a group per request | Resource churn and lost cache | Create one group per client service |
+| Reusing a closed group | Lifetime has ended | Create a new group on restart |
+| Shutting down EventLoop before closing resolver | Can impede DNS cleanup | Stop work → close resolver → shut down loops |
+| Setting overly long TTLs | Stale IPs after DNS failover | TTL policy, connection age |
+| Thinking expired TTL migrates existing sockets | TCP connections stay on old IP | Reconnect/rotate pool |
+| `IPV4_PREFERRED` = automatic Happy Eyeballs | Does not ensure all IPs are tried | `resolveAll` + bounded dial |
+| No backoff/jitter | Reconnect storm, DNS overload | Bounded retry policy |
+| Hard-coding public DNS | Cannot resolve internal zones | Approved nameserver provider |
+| Using resolved IP as TLS hostname | Certificate validation may fail | Keep original service name |
+| Letting users supply hosts without IP filtering | SSRF/DNS rebinding | Validate final resolved address |
+| Calling `sync()` inside listeners | Blocks EventLoop | Async callbacks |
+| Testing only with EmbeddedChannel | Does not simulate DNS/sockets | DNS fixture + TCP integration |
+| Combining DNS/TCP/TLS errors into one metric | Hides which phase failed | Separate latency/error metrics |
+| Treating DNS query timeout as application timeout | Different scopes | Distinguish each deadline |
 
-## 24. Bài tập thực hành và câu hỏi ôn tập
+## 24. Exercises and Review Questions
 
-### Bài A — Nhận biết DNS blocking
+### Exercise A — Spot DNS Blocking
 
-Trong một handler `channelActive`, lập danh sách các lời gọi có nguy cơ chặn EventLoop. Thay `InetAddress.getByName` bằng resolver async và thêm listener; giải thích trường hợp callback có thể chạy sau khi Channel đã đóng.
+Inside a `channelActive` handler, list calls that risk blocking the EventLoop. Replace `InetAddress.getByName` with an async resolver and attach a listener; explain the case where the callback runs after the Channel has already closed.
 
-### Bài B — Kết nối có resolver riêng
+### Exercise B — Connecting with a Custom Resolver
 
-Sử dụng `DnsAddressResolverGroup` và `Bootstrap.resolver` để connect tới hostname được local DNS fixture phân giải. Đo thời gian DNS, TCP và application response bằng metrics riêng.
+Use `DnsAddressResolverGroup` and `Bootstrap.resolver` to connect to a hostname resolved by a local DNS fixture. Measure DNS, TCP, and application response durations with separate metrics.
 
-### Bài C — Hai deadline
+### Exercise C — Two Deadlines
 
-Tạo scenario DNS không trả lời nhưng TCP server local vẫn sống. Chứng minh `CONNECT_TIMEOUT_MILLIS` không thay cho DNS query timeout. Thêm end-to-end deadline và cleanup pending.
+Create a scenario where DNS does not answer while the local TCP server is alive. Prove that `CONNECT_TIMEOUT_MILLIS` does not substitute for DNS query timeout. Add an end-to-end deadline and pending cleanup.
 
-### Bài D — TTL và failover
+### Exercise D — TTL and Failover
 
-Cho DNS fixture trả IP A với TTL 1 giây, rồi IP B. Giữ một socket tới A, tạo socket mới sau TTL. Giải thích vì sao hai socket có thể hướng tới IP khác nhau.
+Have a DNS fixture return IP A with a 1-second TTL, then IP B. Keep one socket open to A, then create a new socket after the TTL expires. Explain why the two sockets can point to different IPs.
 
-### Bài E — Dual-stack
+### Exercise E — Dual-Stack
 
-Cho DNS fixture trả cả A/AAAA. Thử `IPV4_PREFERRED` rồi `IPV6_PREFERRED`. Khi một family không reachable, xây bounded fallback có chung deadline; không giả định Bootstrap tự thử toàn bộ địa chỉ.
+Have a DNS fixture return both A and AAAA records. Test `IPV4_PREFERRED` and then `IPV6_PREFERRED`. When one family is unreachable, build a bounded fallback sharing a single deadline; do not assume Bootstrap automatically tries all addresses.
 
-### Bài F — Shutdown
+### Exercise F — Shutdown
 
-Mở nhiều Channels, đang có một DNS query chậm. Gọi service stop: ngừng retry, đóng Channels, dọn pending, đóng group và shutdown EventLoop. Kiểm tra không còn resource hoặc callback còn giữ references bất thường.
+Open multiple Channels with a slow DNS query in flight. Trigger service stop: halt retries, close Channels, clean up pending work, close the group, and shut down the EventLoop. Verify no stray resources or callbacks retain unexpected references.
 
-### Bài G — TLS và SSRF
+### Exercise G — TLS and SSRF
 
-Ứng dụng nhận hostname do user nhập. Thiết kế cách allowlist, lọc mọi địa chỉ IP cuối cùng và kiểm tra hostname TLS. Mô phỏng DNS rebinding để chứng minh policy không bị bypass vì resolve lại.
+An application accepts user-provided hostnames. Design allowlisting, filtering of all final IP addresses, and TLS hostname verification. Simulate DNS rebinding to prove the policy cannot be bypassed via re-resolution.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `InetSocketAddress.createUnresolved` khác constructor thường thế nào?
-2. `Bootstrap.connect(String,int)` dùng cơ chế resolve thế nào?
-3. `Bootstrap.resolver(...)` nhận object thuộc loại nào?
-4. Tại sao `DefaultNameResolver` có thể gây latency trong EventLoop?
-5. `DnsAddressResolverGroup` tạo resolver theo đối tượng nào?
-6. Vì sao resolver group nên sống theo TCP client service thay vì từng request?
-7. Khi service shutdown, nên đóng group lúc nào?
-8. `queryTimeoutMillis` và `CONNECT_TIMEOUT_MILLIS` có cùng phạm vi không?
-9. Positive TTL và negative TTL có tác dụng gì?
-10. TTL hết có làm TCP socket đang mở chuyển IP không?
-11. `resolveAll` có tự thử kết nối tới mọi IP không?
-12. `IPV4_PREFERRED` có tự implement Happy Eyeballs không?
-13. Vì sao reconnect cần backoff và jitter?
-14. DNS success có bảo đảm TLS certificate hợp lệ không?
-15. Khi dùng IP đã resolve để connect, vì sao vẫn cần hostname gốc?
-16. DNS rebinding làm SSRF nguy hiểm như thế nào?
-17. `EmbeddedChannel` test được những gì và không test được DNS ở đâu?
-18. Vì sao không dùng public DNS tùy tiện cho internal service?
-19. Nếu client pool giữ kết nối cũ sau DNS failover, nên làm gì?
-20. Vì sao callback connect thất bại không nên block EventLoop để retry?
+1. How does `InetSocketAddress.createUnresolved` differ from the regular constructor?
+2. How does `Bootstrap.connect(String, int)` perform resolution?
+3. What type of object does `Bootstrap.resolver(...)` accept?
+4. Why can `DefaultNameResolver` introduce latency on an EventLoop?
+5. Per what object does `DnsAddressResolverGroup` create resolvers?
+6. Why should a resolver group live per TCP client service rather than per request?
+7. When should the group be closed during service shutdown?
+8. Do `queryTimeoutMillis` and `CONNECT_TIMEOUT_MILLIS` share the same scope?
+9. What do positive TTL and negative TTL do?
+10. Does TTL expiration cause an open TCP socket to switch IPs?
+11. Does `resolveAll` automatically try connecting to every IP?
+12. Does `IPV4_PREFERRED` automatically implement Happy Eyeballs?
+13. Why do reconnects need backoff and jitter?
+14. Does DNS success guarantee a valid TLS certificate?
+15. When connecting using a resolved IP, why is the original hostname still required?
+16. How does DNS rebinding make SSRF dangerous?
+17. What can `EmbeddedChannel` test, and where does it fall short for DNS?
+18. Why shouldn't public DNS be arbitrarily used for internal services?
+19. If a client pool keeps old connections after DNS failover, what should be done?
+20. Why shouldn't a failed connect callback block the EventLoop to retry?
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**DNS resolution và TCP connect là hai pha khác nhau trong vòng đời TCP client Netty.** Khi dùng hostname, cung cấp unresolved address và `Bootstrap.resolver(DnsAddressResolverGroup)` để quản lý DNS bất đồng bộ nếu cần tránh lookup blocking. Tạo resolver group **một lần theo client service**, dùng lại qua nhiều connect attempts, rồi đóng sau khi ngừng work và trước khi shutdown EventLoopGroup.
+**DNS resolution and TCP connect are two distinct phases in a Netty TCP client's lifecycle.** When using hostnames, supply unresolved addresses and `Bootstrap.resolver(DnsAddressResolverGroup)` to manage DNS asynchronously and avoid blocking lookups. Create the resolver group **once per client service**, reuse it across connect attempts, and close it after stopping work and before shutting down the EventLoopGroup.
 
-DNS query timeout khác TCP connect timeout; cả hai khác application deadline. Cache TTL ảnh hưởng lần resolve tiếp theo, **không tự di chuyển socket đang kết nối**. Preference IPv4/IPv6 không thay một dial strategy thực sự; DNS success cũng không chứng minh TCP/TLS/application success. Khi endpoint có nguồn không tin cậy, kiểm tra địa chỉ IP cuối cùng và giữ hostname gốc để xác thực TLS. Kiểm thử handler bằng `EmbeddedChannel`, DNS bằng fixture nội bộ, và luôn kiểm tra vòng đời tài nguyên.
+DNS query timeout differs from TCP connect timeout, and both differ from application deadlines. Cache TTLs govern subsequent resolutions and **do not migrate already-connected sockets**. IPv4/IPv6 preferences do not replace an actual dial strategy, nor does DNS success prove TCP/TLS/application success. When endpoints come from untrusted sources, validate final IP addresses and preserve original hostnames for TLS authentication. Test handlers with `EmbeddedChannel`, DNS with local fixtures, and always verify resource lifecycles.
 
-## 26. Tài liệu API chính thức
+## 26. Official API References
 
 - Netty `Bootstrap`: https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html
 - Netty `AddressResolverGroup`: https://netty.io/4.1/api/io/netty/resolver/AddressResolverGroup.html
@@ -863,5 +863,4 @@ DNS query timeout khác TCP connect timeout; cả hai khác application deadline
 - Netty `DnsNameResolverBuilder`: https://netty.io/4.1/api/io/netty/resolver/dns/DnsNameResolverBuilder.html
 - Netty `DefaultNameResolver`: https://netty.io/4.1/api/io/netty/resolver/DefaultNameResolver.html
 
-Ví dụ dùng họ API Netty **4.1.x**. Cần đối chiếu JavaDoc đúng phiên bản dependency khi tích hợp vào project, vì tên phương thức hoặc chi tiết cấu hình DNS có thể khác nhau giữa các bản vá.
-
+Examples use the Netty **4.1.x** API family. Cross-check JavaDocs for your exact dependency version during project integration, as method names or DNS configuration details can vary across patch releases.

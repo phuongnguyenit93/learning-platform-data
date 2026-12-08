@@ -1,42 +1,42 @@
-# Nguy cơ đường gọi không đi qua cơ chế can thiệp trong AOP
+# Risk of Call Paths Bypassing Interception Mechanisms in AOP
 
-## 1. Vấn đề: có advice bảo vệ không có nghĩa mọi đường gọi đều được bảo vệ
+## 1. The Problem: Having Protective Advice Does Not Mean Every Call Path Is Protected
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), ta có thể đặt advice kiểm soát truy cập tại các **join point** do **pointcut** chọn. Ví dụ, trước khi thực thi thao tác rút tiền, sửa dữ liệu hoặc xóa tài nguyên, advice có thể xác minh danh tính, quyền và phạm vi đối tượng.
+In Aspect-Oriented Programming (AOP), access-control advice can be placed at **join points** selected by a **pointcut**. For example, before executing a withdrawal, data modification, or resource deletion, the advice can verify identity, permissions, and object scope.
 
-Tuy nhiên, **chính sách chỉ có tác dụng khi đường thực thi thực sự đi qua cơ chế can thiệp được cấu hình**. Nếu đối tượng nghiệp vụ được gọi trực tiếp, phương thức không nằm trong tập join point hỗ trợ, đường gọi đi qua một đối tượng khác hoặc một lối vào chưa được instrument, advice có thể không chạy. Khi đó lời gọi vẫn có khả năng thực hiện tác dụng phụ, mặc dù người phát triển tin rằng đã có một lớp kiểm tra quyền bao quanh.
+However, **a policy only takes effect when the execution path actually passes through the configured interception mechanism**. If the business object is invoked directly, the method falls outside supported join points, the call passes through another object, or an entry point is not instrumented, the advice may not execute. The call can then still produce side effects even though developers believe a protective permission check wraps it.
 
-Rủi ro đặc biệt nghiêm trọng nếu kiểm soát truy cập tồn tại **duy nhất** trong một advice. Một đường gọi bypass có thể thực thi cùng hành vi nghiệp vụ mà không kiểm tra quyền dự kiến.
+The risk is particularly severe if access control exists **solely** inside an advice. A bypass call path can execute the exact same business behavior without running the intended permission check.
 
-Cần trả lời bốn câu hỏi khác nhau:
+Four distinct questions must be answered:
 
-1. **Hành vi nào cần được bảo vệ?** Ví dụ: thay đổi số dư, đọc hồ sơ riêng tư, tạo yêu cầu thanh toán.
-2. **Điều kiện nào cho phép thực hiện?** Danh tính được xác thực, vai trò, quyền trên đối tượng, trạng thái nghiệp vụ hoặc ranh giới tenant.
-3. **Cơ chế AOP thực tế can thiệp tại đâu?** Lời gọi phương thức qua proxy, thực thi phương thức đã weaving, hay một tập join point khác?
-4. **Có đường gọi nào dẫn đến tác dụng phụ mà không đi qua những điểm ấy không?** Đây là câu hỏi trung tâm của bài.
+1. **Which behavior needs protection?** For example: changing a balance, reading private profiles, creating payment requests.
+2. **What conditions permit execution?** Authenticated identity, roles, object permissions, business state, or tenant boundaries.
+3. **Where does the AOP mechanism actually intercept?** Method calls through a proxy, execution of woven methods, or another join point set?
+4. **Are there any call paths reaching side effects without passing through those points?** This is the central question of this lesson.
 
-Một hệ thống chỉ an toàn nếu **mọi đường có thể tới hành vi nhạy cảm đều được kiểm soát bởi một ranh giới tin cậy tương ứng**. Advice là một cơ chế áp dụng chính sách; nó không tự chứng minh độ bao phủ của tất cả đường gọi.
+A system is only secure if **every path able to reach sensitive behavior is controlled by a corresponding trust boundary**. Advice is a policy-enforcement mechanism; it does not automatically prove coverage across all call paths.
 
-## 2. Hiểu đúng các thuật ngữ trước khi đánh giá bypass
+## 2. Understanding Terminology Before Evaluating Bypasses
 
-| Khái niệm | Ý nghĩa liên quan đến an toàn truy cập |
+| Concept | Meaning Related to Access Safety |
 | --- | --- |
-| Join point | Điểm trong thực thi chương trình mà mô hình AOP cho phép áp dụng advice |
-| Pointcut | Quy tắc chọn tập join point cần can thiệp |
-| Advice | Logic được chạy trước/sau/quanh join point được chọn |
-| Target | Đối tượng hoặc hành vi thực tế thực hiện nghiệp vụ |
-| Proxy | Đối tượng đại diện có thể chặn lời gọi trước khi chuyển tiếp tới target |
-| Weaving | Ghép logic aspect vào cấu trúc hoặc luồng thực thi theo cơ chế hỗ trợ |
-| Call site | Vị trí thực hiện lời gọi; có thể là nơi can thiệp khác với điểm thực thi của phương thức |
-| Access-control boundary | Nơi hệ thống bắt buộc xác minh quyền trước khi cho phép một tác dụng phụ nhạy cảm |
+| Join point | A point in program execution where the AOP model permits applying advice |
+| Pointcut | Rule selecting the set of join points to intercept |
+| Advice | Logic run before/after/around selected join points |
+| Target | The actual object or behavior performing business logic |
+| Proxy | A surrogate object that can intercept calls before forwarding to the target |
+| Weaving | Integrating aspect logic into code structure or execution flow per supported mechanism |
+| Call site | Location where a call is made; interception here may differ from method execution point |
+| Access-control boundary | Where the system mandates permission verification before permitting sensitive side effects |
 
-**Method-call join point** và **method-execution join point** không nhất thiết đồng nhất. Một cơ chế có thể can thiệp vào lời gọi tại các call site đã chọn; cơ chế khác can thiệp vào phần thực thi của phương thức. Cách lựa chọn này ảnh hưởng đến trường hợp tự gọi, dispatch động và các đường được biên dịch hoặc tải sau.
+**Method-call join points** and **method-execution join points** are not necessarily identical. One mechanism may intercept calls at selected call sites; another intercepts method body execution. This choice affects self-invocation, dynamic dispatch, and dynamically compiled or later-loaded paths.
 
-Tương tự, AOP dựa trên proxy và AOP dựa trên biến đổi bytecode có phạm vi can thiệp khác nhau. Không nên lấy giới hạn của một cơ chế để tuyên bố rằng **mọi** hình thức AOP đều có cùng lỗ hổng. Việc đánh giá phải căn cứ vào **cơ chế và cấu hình thực tế**.
+Similarly, proxy-based AOP and bytecode-transformation AOP have different interception scopes. One should not take the limitations of a single mechanism and claim **every** form of AOP shares the same vulnerability. Assessment must be grounded in the **actual mechanism and configuration**.
 
-## 3. Mô hình đơn giản: đường đi qua proxy và đường đi thẳng tới target
+## 3. Simple Model: Path Through Proxy vs. Direct Path to Target
 
-Giả sử một giao diện cung cấp thao tác nhạy cảm:
+Suppose an interface provides a sensitive operation:
 
 ~~~text
                  +----------------+
@@ -44,61 +44,61 @@ Caller --------> | Guarded proxy  | ---check---> Target.sensitive()
                  +----------------+
 
 Caller -------------------------------> Target.sensitive()
-                   đường trực tiếp
+                   direct path
 ~~~
 
-Ở đường thứ nhất, caller giữ tham chiếu đến **proxy**; advice gắn với proxy có thể kiểm tra quyền. Ở đường thứ hai, caller giữ **target gốc** và gọi thẳng, nên một interceptor chỉ nằm ở proxy không được kích hoạt.
+On the first path, the caller holds a reference to the **proxy**; advice attached to the proxy can check permissions. On the second path, the caller holds the **raw target** and calls it directly, so an interceptor sitting only on the proxy is never triggered.
 
-Nếu tất cả điều kiện bảo vệ được thực hiện tại proxy, đường thứ hai có thể bỏ qua chúng. Trường hợp này thường xuất hiện khi:
+If all protection conditions are implemented at the proxy, the second path bypasses them. This commonly occurs when:
 
-- Một phần mã lấy đối tượng từ cơ chế tạo proxy, phần khác tự khởi tạo target.
-- Target gốc được lưu hoặc chia sẻ cùng với proxy.
-- Một phương thức của target gọi phương thức khác trên chính đối tượng target.
-- Một callback, lambda hoặc method reference giữ tham chiếu đến target thay vì proxy.
-- Có một entry point bổ sung không qua đường cấp phát/interception dự kiến.
+- One part of the code obtains objects from a proxy factory while another instantiates the target directly.
+- The raw target is stored or shared alongside the proxy.
+- One method of the target calls another method on the same target object.
+- A callback, lambda, or method reference captures a reference to the target instead of the proxy.
+- An additional entry point exists outside the intended allocation/interception path.
 
-Không nhất thiết kẻ tấn công có quyền gọi bất kỳ phương thức Java nào trực tiếp. Để thành vấn đề bảo mật khai thác được, phải tồn tại **đường vào hoặc thành phần có thể bị điều khiển đủ để đi tới nhánh không được bảo vệ**. Tuy vậy, ngay cả khi chỉ xảy ra do lập trình sai ở nội bộ, đây vẫn là lỗi kiến trúc nghiêm trọng cần được kiểm tra.
+An attacker does not necessarily have permission to invoke arbitrary Java methods directly. To become an exploitable security issue, there must exist an **entry path or controllable component sufficient to reach the unprotected branch**. Nevertheless, even when triggered only by internal programming mistakes, this remains a serious architectural flaw that must be examined.
 
-## 4. Tự gọi phương thức: lời gọi con có thể không đi qua advice
+## 4. Self-Invocation: Child Calls May Skip Advice
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 class OrderService {
     void updatePrice() {
-        // thao tác nhạy cảm, được kỳ vọng có advice kiểm tra quyền
+        // sensitive operation, expected to have permission-checking advice
     }
 
     void refreshOrder() {
-        updatePrice(); // lời gọi nội bộ trên chính đối tượng này
+        updatePrice(); // internal call on this same object
     }
 }
 ~~~
 
-Ở một cơ chế can thiệp dựa vào proxy bên ngoài, lời gọi tới refreshOrder() đi qua proxy, nhưng lời gọi updatePrice() bên trong có thể tương đương **this.updatePrice()** trên target. Lời gọi nội bộ ấy không quay lại proxy; nếu advice chỉ chặn updatePrice() tại proxy, advice không được kích hoạt.
+In an external proxy-based interception mechanism, calling `refreshOrder()` passes through the proxy, whereas calling `updatePrice()` inside it may equate to **`this.updatePrice()`** on the target. That internal call does not loop back through the proxy; if advice intercepts `updatePrice()` only at the proxy, the advice will not trigger.
 
-Nhìn từ người gọi:
+From the caller's perspective:
 
 ~~~text
 caller -> proxy.refreshOrder()
              -> target.refreshOrder()
                   -> this.updatePrice()
-                       (không qua proxy.updatePrice())
+                       (skips proxy.updatePrice())
 ~~~
 
-Nếu refreshOrder() không có cùng chính sách kiểm tra quyền, thao tác updatePrice() có thể diễn ra mà không qua kiểm tra dự kiến.
+If `refreshOrder()` does not share the same permission policy, `updatePrice()` can execute without the intended check.
 
-**Giới hạn của kết luận:** đây là rủi ro điển hình với một số mô hình **proxy interception**. Một cơ chế weaving can thiệp tại method-execution join point có thể áp dụng advice khi thân updatePrice() chạy, kể cả khi được gọi nội bộ. Cơ chế weaving kiểu call-site cũng phải xét call site đó có nằm trong phạm vi được dệt hay không. Không được khẳng định tự gọi luôn vượt qua advice trong mọi AOP.
+**Scope of conclusion:** this is a classic hazard of some **proxy interception** models. A weaving mechanism intercepting at method-execution join points can apply advice when the body of `updatePrice()` runs, even when called internally. Call-site weaving must also consider whether that call site lies within the woven scope. One must not claim self-invocation always bypasses advice in all AOP.
 
-Vấn đề thực sự là **điểm can thiệp nào bảo vệ hành vi** và **đường gọi nội bộ có đi qua điểm đó hay không**.
+The real question is **which interception point protects the behavior** and **whether internal call paths pass through that point**.
 
-## 5. Ví dụ Java 17+: minh họa đường gọi không qua proxy
+## 5. Java 17+ Example: Demonstrating Call Paths Bypassing a Proxy
 
-Ví dụ dùng **Java Dynamic Proxy** của thư viện chuẩn. Một proxy kiểm tra quyền khi ai đó gọi withdraw(...) **qua proxy**. Target có phương thức batch(...) gọi withdraw(...) trên chính target, nên lời gọi bên trong không đi qua InvocationHandler của proxy.
+This example uses the standard library's **Java Dynamic Proxy**. A proxy checks permissions when someone calls `withdraw(...)` **through the proxy**. The target has a `batch(...)` method that calls `withdraw(...)` on the target itself, so the internal call never enters the proxy's `InvocationHandler`.
 
-Mã minh họa này cố ý tạo một thiết kế thiếu kiểm soát ở target để thấy sự khác biệt. Nó là chương trình học thuật cục bộ, không phải mẫu bảo mật nên triển khai.
+This illustrative code intentionally leaves the target unchecked to show the difference. It is a local educational program, not a security pattern to deploy.
 
-Tạo tệp **InterceptionGapDemo.java**:
+Create **InterceptionGapDemo.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -122,7 +122,7 @@ public final class InterceptionGapDemo {
         @Override
         public void batch(int amount) {
             System.out.println("TARGET batch");
-            withdraw(amount); // self-invocation trên target
+            withdraw(amount); // self-invocation on target
         }
     }
 
@@ -131,8 +131,8 @@ public final class InterceptionGapDemo {
 
         @Override
         public void withdraw(int amount) {
-            // Minh họa ranh giới kiểm tra bên trong dịch vụ tin cậy.
-            // Trong hệ thống thật phải kiểm tra quyền từ nguồn danh tính tin cậy.
+            // Illustrates a check boundary inside the trusted service.
+            // Real systems must check permissions from a trusted identity source.
             throw new SecurityException("denied in service");
         }
 
@@ -180,7 +180,7 @@ public final class InterceptionGapDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac InterceptionGapDemo.java
@@ -199,123 +199,123 @@ safe caller: denied in service
 safe balance=100
 ~~~
 
-**Giải thích kết quả:**
+**Explanation of output:**
 
-1. guarded.withdraw(10) đi qua proxy. InvocationHandler chặn và báo lỗi; target.withdraw() không chạy ở lượt này.
-2. guarded.batch(20) đi qua proxy, nhưng proxy chỉ kiểm tra tên phương thức withdraw. Nó chuyển batch() sang target bằng reflection.
-3. Bên trong target.batch(), lời gọi withdraw(20) thực thi trực tiếp trên target, không quay lại InvocationHandler của proxy. Số dư giảm từ 100 xuống 80.
-4. SafeLedger đặt một kiểm tra tối thiểu **trong chính phương thức thay đổi trạng thái**. Lời gọi nội bộ tới withdraw() vẫn bị từ chối; số dư không đổi.
+1. `guarded.withdraw(10)` goes through the proxy. `InvocationHandler` intercepts and throws; `target.withdraw()` does not run on this call.
+2. `guarded.batch(20)` goes through the proxy, but the proxy checks only the method name `withdraw`. It forwards `batch()` to the target via reflection.
+3. Inside `target.batch()`, calling `withdraw(20)` executes directly on the target, without returning to the proxy's `InvocationHandler`. The balance drops from 100 to 80.
+4. `SafeLedger` places a minimal check **inside the state-mutating method itself**. Internal calls to `withdraw()` are still denied; the balance remains unchanged.
 
-Trong chương trình thật, điều kiện kiểm tra cần lấy danh tính đã xác thực, quyền thao tác, đối tượng đích và trạng thái liên quan từ nguồn đáng tin cậy. Dòng throw trong SafeLedger chỉ giúp chứng minh **vị trí cưỡng chế** có thể bảo vệ cả đường gọi trực tiếp lẫn lời gọi nội bộ.
+In a real program, the check condition must obtain authenticated identity, operation permissions, target object, and relevant state from trusted sources. Throwing in `SafeLedger` simply demonstrates how **enforcement placement** can protect both direct calls and internal calls.
 
-**Phạm vi ví dụ:** Java Dynamic Proxy chỉ đại diện cho một kiểu interception dựa trên interface; nó không chứng minh các giới hạn của mọi cơ chế bytecode weaving. InvocationHandler nhận lời gọi qua proxy và chuyển cho target; lời gọi trong thân target không tự chuyển qua proxy.
+**Example scope:** Java Dynamic Proxy represents only one interface-based interception style; it does not prove limitations for every bytecode-weaving mechanism. `InvocationHandler` receives calls through the proxy and delegates to the target; calls inside the target's body do not automatically route back through the proxy.
 
-## 6. Những nguyên nhân gây thiếu bao phủ join point
+## 6. Causes of Missing Join Point Coverage
 
-### 6.1. Đường khởi tạo đối tượng khác nhau
+### 6.1. Different Object Instantiation Paths
 
-Một nhóm đối tượng nhận proxy từ một factory/registry, nhưng nơi khác gọi new Target() trực tiếp. Khi đó hai nơi có thể nhìn thấy cùng một kiểu nghiệp vụ nhưng khác đường thực thi:
+One group of callers receives a proxy from a factory/registry, while another calls `new Target()` directly. Two places then see the same business type but take different execution paths:
 
 ~~~text
-caller A -> factory -> proxy -> target -> guard có thể chạy
-caller B -> new Target() ---------> target -> không có proxy guard
+caller A -> factory -> proxy -> target -> guard can run
+caller B -> new Target() ---------> target -> no proxy guard
 ~~~
 
-Cần quản lý nguồn tạo đối tượng và loại bỏ việc cấp phát target thô tới các caller không được phép. Nếu code có thể tạo đối tượng mới ngoài container/interception boundary, cơ chế AOP dựa vào proxy không tự kiểm soát được nó.
+Manage object creation sources and eliminate handing raw targets to unauthorized callers. If code can instantiate new objects outside the container/interception boundary, proxy-based AOP cannot control them automatically.
 
-Không nên chữa bằng cách “nhớ gọi proxy” trong từng phương thức; đó là một kỷ luật dễ bị phá vỡ. Tốt hơn là hạn chế quyền tạo/truy cập target và cưỡng chế quyền ở nơi thực hiện effect nhạy cảm.
+Do not fix this by "remembering to call the proxy" inside every method; that is fragile discipline. Better to restrict target creation/access and enforce permissions where sensitive effects execute.
 
-### 6.2. Lời gọi nội bộ, đệ quy và phương thức ủy quyền
+### 6.2. Internal Calls, Recursion, and Delegating Methods
 
-Các tình huống như this.sensitive(), helper.sensitive() hoặc đệ quy đều phải được xem xét:
+Scenarios such as `this.sensitive()`, `helper.sensitive()`, or recursion must all be analyzed:
 
-- Nếu this.sensitive() ở trên target thô, một proxy đứng ngoài không nhận cuộc gọi.
-- Nếu helper là proxy riêng, cuộc gọi có thể được instrument.
-- Nếu helper là target thô, advice ở proxy của helper bị bỏ qua.
-- Nếu code đã được weaving ở điểm thực thi tương ứng, lời gọi nội bộ có thể vẫn kích hoạt advice.
-- Nếu advice được áp dụng chỉ cho một phần kiểu/method, một nhánh đệ quy hoặc overload khác có thể không match.
+- If `this.sensitive()` runs on a raw target, an outer proxy does not receive the call.
+- If `helper` is a separate proxy, the call may be instrumented.
+- If `helper` is a raw target, advice on `helper`'s proxy is skipped.
+- If code is woven at the corresponding execution point, internal calls can still trigger advice.
+- If advice applies only to a subset of types/methods, a recursive branch or another overload may fail to match.
 
-Chỉ dùng tên “internal call” chưa đủ kết luận. Phải truy theo **đối tượng thực nhận lời gọi**, **join point được chọn** và **phạm vi instrumentation**.
+Saying "internal call" alone is insufficient to conclude. Trace the **actual receiver object**, the **selected join point**, and the **instrumentation scope**.
 
-### 6.3. Method không được cơ chế can thiệp hỗ trợ
+### 6.3. Methods Not Supported by the Interception Mechanism
 
-Khả năng can thiệp khác nhau tùy cơ chế:
+Interception capabilities differ by mechanism:
 
-- Java Dynamic Proxy chuẩn hoạt động trên các interface được proxy khai báo; một phương thức chỉ có trên lớp triển khai mà không lộ trong interface không thể được gọi qua kiểu proxy ấy như một phương thức interface bình thường.
-- Cơ chế subclass proxy phụ thuộc khả năng override, nên phương thức final hoặc không thể override không thể được can thiệp bằng cách override tương ứng; một số phương thức private cũng không là điểm override.
-- Bytecode weaving/instrumentation có thể can thiệp vào những điểm mà proxy subclass không thể, nhưng vẫn phụ thuộc phạm vi weave, loại join point được hỗ trợ và các giới hạn runtime.
-- Các lời gọi tới static method, constructor, code native, default interface method hoặc method handle có hành vi interception phụ thuộc rất cụ thể vào mô hình AOP; không được suy luận chung là đều được bảo vệ hay đều bị bỏ qua.
+- Standard Java Dynamic Proxy operates over declared proxy interfaces; a method existing only on the implementation class and unexposed on the interface cannot be invoked through that proxy type as a normal interface method.
+- Subclass proxy mechanisms rely on overriding, so `final` or non-overridable methods cannot be intercepted by overriding; some `private` methods are also not override points.
+- Bytecode weaving/instrumentation can intercept points that subclass proxies cannot, yet still depends on weave scope, supported join point kinds, and runtime limits.
+- Calls to `static` methods, constructors, native code, `default` interface methods, or method handles have interception behavior strongly dependent on the specific AOP model; never generalize that all are protected or all are skipped.
 
-Khi thiết kế pointcut, phải kiểm tra riêng từng kiểu phương thức sử dụng trong ứng dụng. Đặc biệt, không nên chọn AOP interceptor làm **điểm bảo vệ duy nhất** nếu không kiểm chứng được khả năng intercept đối với mọi biến thể cần bảo vệ.
+When designing pointcuts, inspect each method kind used in the application. Specifically, never make an AOP interceptor the **sole protection point** unless interception capability is verified across all variants needing protection.
 
-### 6.4. Sai phạm vi pointcut hoặc điều kiện match
+### 6.4. Wrong Pointcut Scope or Match Conditions
 
-Một pointcut có thể bỏ sót phương thức do:
+A pointcut can miss methods due to:
 
-- Tên kiểu, package, chữ ký hoặc modifier không đúng biểu thức chọn.
-- Chỉ chọn public methods trong khi effect thực nằm ở một helper khác.
-- Chỉ chọn một overload, bỏ sót overload có khả năng ghi dữ liệu.
-- Kiểu runtime khác kiểu mong đợi do kế thừa, implement interface hoặc dynamic dispatch.
-- Aspect chỉ được áp dụng cho một module/classloader/namespace cụ thể.
-- Điểm cắt chọn nơi gọi chứ không phải nơi thực thi, nên một call site khác nằm ngoài phạm vi đã dệt.
+- Type name, package, signature, or modifiers not matching the selection expression.
+- Selecting only `public` methods while the real effect resides in another helper.
+- Matching only one overload, missing another overload capable of writing data.
+- Runtime type differing from expected type due to inheritance, interface implementation, or dynamic dispatch.
+- The aspect applying only to a specific module/classloader/namespace.
+- The pointcut selecting call sites rather than execution points, leaving another call site outside woven scope.
 
-**Pointcut không phải bản khai chính sách truy cập.** Biểu thức chọn là công cụ định tuyến advice. Chính sách quyền nên được định nghĩa độc lập bằng operation, resource, principal và action để khi đổi cách instrument, yêu cầu bảo vệ vẫn nhất quán.
+**Pointcuts are not access policy declarations.** Selection expressions are advice-routing tools. Permission policies should be defined independently in terms of operation, resource, principal, and action so protection requirements remain consistent if instrumentation changes.
 
-### 6.5. Bỏ qua một đường vào khác
+### 6.5. Bypassing via an Alternate Entry Path
 
-Cùng thao tác có thể được kích hoạt từ:
+The same operation can be triggered from:
 
-- Yêu cầu tương tác từ người dùng.
-- Job theo lịch.
-- Handler nhận message hoặc event.
-- Callback và background worker.
-- Công cụ quản trị, tác vụ dữ liệu hoặc batch import.
-- Một API nội bộ, entry point mới hoặc đường gọi được thêm sau này.
+- Interactive user requests.
+- Scheduled jobs.
+- Message or event handlers.
+- Callbacks and background workers.
+- Admin tools, data tasks, or batch imports.
+- An internal API, new entry point, or call path added later.
 
-Nếu chỉ instrument đường qua một lớp xử lý request, các đường từ job hoặc worker có thể không có advice tương tự. Điều cần kiểm tra là **mọi entry point dẫn đến cùng effect nhạy cảm**, không chỉ endpoint chính.
+If only the request-handling path is instrumented, paths from jobs or workers may lack equivalent advice. What must be inspected is **every entry point leading to the same sensitive effect**, not only the primary endpoint.
 
-Một request có kiểm soát quyền trước khi gọi service không tạo đảm bảo cho job đang gọi trực tiếp service. Ngược lại, job có danh tính hệ thống được cấp quyền đặc biệt phải được kiểm soát theo một principal và scope được xác định rõ, thay vì mặc định “nội bộ thì toàn quyền”.
+A request checking permissions before calling a service provides no guarantee for a job calling the service directly. Conversely, a job with a privileged system identity must be governed by an explicit principal and scope, rather than assuming "internal means unrestricted."
 
-### 6.6. Callback và thực thi bất đồng bộ
+### 6.6. Callbacks and Asynchronous Execution
 
-Một phương thức bị intercept có thể chỉ lập lịch công việc rồi trả về:
+An intercepted method may merely schedule work and return:
 
 ~~~text
 caller -> proxy.submit()
-             -> target.submit() tạo Runnable
-             -> trả về
-                               Runnable.run() trên worker
-                                  -> sensitive effect
+             -> target.submit() creates Runnable
+             -> returns
+                              Runnable.run() on worker
+                                 -> sensitive effect
 ~~~
 
-Nếu policy chỉ can thiệp vào submit(), chưa chắc nó can thiệp vào Runnable.run() hoặc lời gọi thực sự làm thay đổi tài nguyên. Điều này đặc biệt quan trọng khi quyền có thể đổi giữa lúc submit và lúc chạy.
+If policy intercepts only `submit()`, it does not necessarily intercept `Runnable.run()` or the call that actually mutates the resource. This matters especially when permissions can change between submission and execution.
 
-Có hai câu hỏi phải tách:
+Two questions must be separated:
 
-1. Người gọi có quyền **đăng ký/khởi tạo** công việc không?
-2. Tác vụ thực thi sau đó có quyền **thực hiện effect** trên tài nguyên tại thời điểm cần thiết không?
+1. Is the caller permitted to **register/initiate** the work?
+2. Is the subsequent executing task permitted to **perform the effect** on the resource at the required time?
 
-Cơ chế context propagation có thể chuyển identity/correlation tới worker, nhưng **mang theo identity không tương đương tự xác minh authorization**. Nếu quyền phải được kiểm tra lại ở thời điểm thực thi, worker cần thực hiện kiểm tra tại ranh giới đó.
+Context propagation can carry identity/correlation to the worker, yet **carrying identity is not equivalent to verifying authorization**. If permissions must be re-evaluated at execution time, the worker must perform the check at that boundary.
 
-### 6.7. Lời gọi qua reflection, method handle và code sinh động
+### 6.7. Calls via Reflection, Method Handles, and Dynamic Code
 
-Một lời gọi phản chiếu tới target vẫn có thể đi vào thân phương thức mà không qua proxy nếu nó dùng tham chiếu target thô. Ngược lại, reflection được gọi trên proxy có thể vẫn đi qua cơ chế dispatch của proxy. Vì vậy phát biểu “reflection luôn bỏ qua AOP” là sai.
+A reflective call to a target can enter the method body without passing through a proxy if it holds a raw target reference. Conversely, reflection invoked on a proxy may still go through the proxy's dispatch mechanism. Thus, stating "reflection always bypasses AOP" is false.
 
-Cần xác định **đối tượng đích của lời gọi reflection** và cách cơ chế interception tích hợp với reflection/method handle. Với runtime bytecode weaving, câu trả lời còn phụ thuộc vị trí và thời điểm mã được dệt.
+Identify the **target receiver of the reflective call** and how interception integrates with reflection/method handles. With runtime bytecode weaving, the answer also depends on where and when code is woven.
 
-Các lớp được tải muộn, sinh động hoặc tải qua classloader khác cũng có thể nằm ngoài scope weave nếu cấu hình không bao phủ chúng. Mỗi thay đổi về cách tải/mở rộng mã cần có kiểm tra độ bao phủ.
+Late-loaded, dynamically generated, or differently classloaded classes may also fall outside weave scope if configuration does not cover them. Every change in how code is loaded or extended requires a coverage check.
 
-## 7. Phân biệt sự cố độ bao phủ và sự cố chính sách
+## 7. Distinguishing Coverage Failures from Policy Failures
 
-Không phải mọi lỗi truy cập đều do bypass. Có hai loại nguyên nhân:
+Not every access control failure is a bypass. There are two root-cause classes:
 
-**Loại A — advice không chạy:** đường gọi không đi qua điểm can thiệp. Log cho thấy không có sự kiện “guard evaluated” ở operation nhạy cảm; dù chính sách đúng trên giấy, nó không được thực thi.
+**Category A — advice did not run:** the call path did not cross an interception point. Logs show no "guard evaluated" event for the sensitive operation; even if the policy is right on paper, it was not enforced.
 
-**Loại B — advice chạy nhưng quyết định sai:** principal bị giả mạo, thiếu tenant check, cache quyết định quyền lỗi thời, giá trị role được lấy từ nguồn không tin cậy, hoặc kiểm tra quyền chỉ dựa trên chức danh mà bỏ đối tượng cụ thể.
+**Category B — advice ran, yet decided wrongly:** principal was spoofed, tenant check missing, stale authorization cache, role read from untrusted source, or permission checked only by title while ignoring the specific object.
 
-Cả hai có thể cùng tồn tại. Một kiểm thử chỉ xác nhận “advice đã chạy” không chứng minh quyết định quyền chính xác. Một kiểm thử chỉ xác nhận “người không có quyền bị từ chối ở endpoint A” không chứng minh endpoint B hay background handler an toàn.
+Both can coexist. A test confirming only "advice ran" does not prove the permission decision is right. A test confirming only "unauthorized user denied at endpoint A" does not prove endpoint B or a background handler is safe.
 
-Nên quan sát riêng:
+Observe separately:
 
 ~~~text
 entrypoint -> sensitive operation
@@ -331,11 +331,11 @@ entrypoint -> sensitive operation
         +-- effect occurred?         YES/NO
 ~~~
 
-Điều kiện cần quan trọng: **không được có một trường hợp principal không được phép mà effect nhạy cảm vẫn xảy ra**, bất kể lời gọi đến qua đường nào.
+Critical necessity: **there must never be a case where an unauthorized principal causes a sensitive effect**, regardless of which path the call took.
 
-## 8. Đường gọi nào thực sự cần được bảo vệ?
+## 8. Which Call Paths Actually Need Protection?
 
-Đánh giá bắt đầu từ **tác dụng phụ nhạy cảm** và **dữ liệu cần bảo vệ**, rồi truy ngược các đường gọi dẫn đến chúng:
+Assessment starts from **sensitive side effects** and **protected data**, then traces backward along all call paths leading to them:
 
 ~~~text
 External entry points             Internal pathways               Sensitive effect
@@ -347,61 +347,61 @@ Admin tool ---------------------> import service -------------/
 Internal call ------------------> helper ---------------------/
 ~~~
 
-Nếu kiểm tra quyền chỉ xuất hiện ở controller, các nhánh khác chưa chắc được bảo vệ. Nếu đặt guard ở accountService.debit() nhưng dùng proxy và một caller lấy target trực tiếp, vẫn chưa có bảo đảm. Hãy đặt **ranh giới cưỡng chế quyền có độ tin cậy cao** gần thao tác nhạy cảm, đồng thời áp dụng guard ở các biên vào để từ chối sớm và nâng cao khả năng quan sát.
+If permission checks appear only in the controller, other branches may be unprotected. If a guard sits on `accountService.debit()` via a proxy while a caller obtains the raw target directly, there is still no guarantee. Place a **high-assurance enforcement boundary** close to the sensitive operation, while applying guards at ingress boundaries for early rejection and better observability.
 
-Đây không nhất thiết là yêu cầu kiểm tra trùng lặp mọi nơi. Mục tiêu là có một **điểm thực thi chính sách không thể bị bỏ qua bởi các đường hợp lệ trong kiến trúc**, với kiểm tra bổ sung ở các biên phù hợp. Ví dụ, dịch vụ bảo vệ tài nguyên có thể không cấp thao tác thay đổi trạng thái nếu thiếu dữ liệu authorization đã xác minh, bất kể ai là caller.
+This is not necessarily a mandate for redundant checks everywhere. The goal is **a policy enforcement point that cannot be bypassed by valid architectural paths**, backed by extra checks at appropriate boundaries. For example, a resource-protecting service can refuse state mutations if verified authorization data is missing, regardless of caller.
 
-Cần thận trọng với các hàm “trusted”, “system”, “internal” chỉ dựa trên tên. Nếu chúng dẫn đến cùng effect mà bỏ qua xác thực/authorization, phải có một mô hình trust rõ ràng: ai được gọi, principal nào được sử dụng và cấp quyền theo cơ chế nào.
+Be cautious of functions named "trusted," "system," or "internal" based solely on naming. If they reach the same effect while bypassing auth/authz, there must be a clear trust model: who may call them, which principal is used, and how authorization is granted.
 
-## 9. Các chiến lược thiết kế giảm rủi ro bypass
+## 9. Design Strategies to Reduce Bypass Risk
 
-### 9.1. Đặt kiểm tra bất biến ở lớp có quyền thực hiện effect
+### 9.1. Place Invariant Checks at the Layer Authorized to Execute Effects
 
-Một chiến lược mạnh là biến quyền truy cập thành điều kiện bắt buộc của API thực hiện effect. Ví dụ, phương thức thực sự ghi một bản ghi phải đòi hỏi chính sách cho phép thao tác trên bản ghi đó; một proxy chỉ hỗ trợ áp dụng policy nhất quán và giảm lặp.
+A strong strategy makes access permission a mandatory precondition of the API performing the effect. For instance, the method actually writing a record requires policy approval for that record; a proxy simply helps apply policies consistently and reduce duplication.
 
-Phân biệt:
+Distinguish:
 
-- **Advice tiền kiểm:** từ chối nhanh, ghi dấu truy cập, chuẩn hóa log, áp chính sách chung ở đường gọi được instrument.
-- **Guard ở ranh giới tài nguyên/dịch vụ tin cậy:** đảm bảo effect không thể được kích hoạt bởi một đường đi không kiểm tra quyền.
+- **Pre-check advice:** fast rejection, access tracing, standardized logging, applying common policies on instrumented paths.
+- **Guard at trusted resource/service boundary:** ensures effects cannot be triggered by an unchecked path.
 
-Nếu hai tầng cùng kiểm tra, nên dùng cùng nguồn chính sách hoặc quy tắc được kiểm chứng để tránh lệch quyết định. Bảo vệ ở tầng dữ liệu như quyền truy cập của tài khoản database hay phân tách tenant có thể bổ sung rào chắn khi lỗi application xảy ra.
+If both layers check, use the same policy source or verified rules to avoid diverging decisions. Data-layer protections like database account permissions or tenant isolation can add a barrier if application bugs occur.
 
-### 9.2. Kiểm soát vòng đời và tham chiếu đối tượng
+### 9.2. Control Object Lifecycle and References
 
-Với mô hình proxy, bảo đảm caller bên ngoài chỉ nắm được tham chiếu tới proxy khi cần intercept; tránh trả target thô từ registry/factory hoặc public API. Hạn chế trực tiếp việc khởi tạo và chia sẻ các object cung cấp nghiệp vụ nhạy cảm.
+With proxy models, ensure external callers only ever receive proxy references when interception is required; avoid returning raw targets from registries/factories or public APIs. Restrict direct instantiation and sharing of objects providing sensitive operations.
 
-Đừng cố sửa bằng cách ép mọi phương thức tự gọi một proxy toàn cục nếu điều đó sinh ra vòng phụ thuộc và khó kiểm soát. Nếu cần đường can thiệp nhất quán, có thể tái cấu trúc các thao tác nhạy cảm sang một thành phần riêng có ranh giới API rõ ràng, hoặc dùng cơ chế weaving phù hợp và kiểm thử độ bao phủ.
+Do not try to fix this by forcing every method to self-invoke a global proxy if that creates circular dependencies and becomes unmanageable. If consistent interception is needed, refactor sensitive operations into a separate component with a clear API boundary, or use an appropriate weaving mechanism and test coverage.
 
-### 9.3. Dùng cơ chế can thiệp phù hợp với join point cần bảo vệ
+### 9.3. Use an Interception Mechanism Suited to the Join Points Needing Protection
 
-Khi cần intercept method-execution bên trong target, một cơ chế weaving có khả năng bao phủ đúng join point có thể phù hợp hơn proxy interception. Tuy nhiên, weaving cũng không thay thế phân tích bảo mật:
+When method-execution inside the target must be intercepted, a weaving mechanism capable of covering the right join points may fit better than proxy interception. However, weaving does not replace security analysis either:
 
-- Phải biết tập class/method được weave.
-- Phải kiểm tra thứ tự các advice.
-- Phải kiểm tra lỗi tải/biến đổi bytecode có bị bỏ qua âm thầm không.
-- Phải xem xét những thành phần nạp khác classloader hoặc chạy ở môi trường build/deployment khác.
+- Know which classes/methods are woven.
+- Verify advice ordering.
+- Verify class-loading/bytecode transformation errors are not silently ignored.
+- Inspect components loaded in other classloaders or running in different build/deployment environments.
 
-Lựa chọn cơ chế là quyết định kỹ thuật; **chứng cứ bao phủ** mới là cơ sở khẳng định một đường đi được bảo vệ.
+Choosing a mechanism is an engineering decision; **coverage evidence** is the basis for asserting a path is protected.
 
-### 9.4. Ưu tiên fail closed ở các điểm quyết định truy cập
+### 9.4. Prefer Fail Closed at Access Decision Points
 
-Nếu việc lấy principal hoặc dịch vụ kiểm tra quyền thất bại, một policy cho phép truy cập theo mặc định có thể biến sự cố hạ tầng thành bypass. Với thao tác nhạy cảm, cần quy định trạng thái thiếu thông tin là từ chối hoặc một outcome không thực thi effect theo chính sách.
+If retrieving the principal or authorization service fails, a policy permitting access by default can turn an infrastructure outage into a bypass. For sensitive operations, specify missing-info states as denial or an outcome that does not execute the effect per policy.
 
-Cẩn thận với fallback advice:
+Beware of fallback advice:
 
 ~~~text
 Fallback(Authorization(operation))
 ~~~
 
-Nếu fallback bắt lỗi authorization rồi trả hoặc thực hiện một nhánh thay thế không kiểm tra quyền, nó có thể che dấu từ chối. Một đường fallback trả dữ liệu công khai có kiểm soát khác với đường fallback tiếp tục thực hiện effect đặc quyền. Thứ tự các advice phải được xem xét theo loại lỗi được phép fallback.
+If fallback catches an authorization error and returns or executes an unchecked alternative branch, it can mask denial. A fallback returning controlled public data is different from a fallback proceeding with a privileged effect. Advice ordering must account for which error types permit fallback.
 
-### 9.5. Tách authentication, authorization và context
+### 9.5. Separate Authentication, Authorization, and Context
 
-**Authentication:** người gọi là ai? **Authorization:** principal đó được làm gì trên resource nào? **Context propagation:** làm sao thông tin đã xác minh được mang tới điểm thực thi?
+**Authentication:** who is the caller? **Authorization:** what can that principal do on which resource? **Context propagation:** how is verified info carried to the execution point?
 
-Một ThreadLocal lưu principal không tự bảo đảm độ tin cậy của principal. Trong tác vụ bất đồng bộ, context có thể bị mất hoặc giữ sót từ request khác nếu không capture/restore đúng scope. Ngược lại, chuyển context đầy đủ tới worker không có nghĩa guard đã chạy.
+A `ThreadLocal` storing a principal does not guarantee the principal's trustworthiness. In async tasks, context can be lost or left over from another request if not captured/restored in proper scopes. Conversely, passing full context to a worker does not mean a guard actually ran.
 
-Một mô hình tốt:
+A sound model:
 
 ~~~text
 trusted ingress:
@@ -421,13 +421,13 @@ async handoff:
     restore worker's previous context
 ~~~
 
-Khi quyền có thể đổi giữa lúc xếp hàng và lúc xử lý, cần quyết định rõ kiểm tra tại thời điểm **enqueue**, tại thời điểm **execute** hay cả hai. Điều này phụ thuộc hợp đồng nghiệp vụ, không tự giải quyết nhờ AOP.
+When permissions can change between queuing and processing, explicitly decide whether checks happen at **enqueue** time, **execute** time, or both. This depends on the business contract and is not solved automatically by AOP.
 
-## 10. Thứ tự advice có thể tạo một đường vòng logic
+## 10. Advice Ordering Can Create a Logical Bypass
 
-Không chỉ bypass theo cơ chế proxy, thứ tự nhiều advice cũng có thể làm một guard bị **bỏ qua trên một số nhánh**.
+Beyond proxy-mechanism bypasses, the order of multiple aspects can cause a guard to be **skipped on certain branches**.
 
-### 10.1. Cache ở ngoài authorization
+### 10.1. Cache Outside Authorization
 
 ~~~text
 Cache(
@@ -437,11 +437,11 @@ Cache(
 )
 ~~~
 
-Nếu Cache trả dữ liệu ngay khi cache hit, nó không gọi Authorization bên trong. Với tài nguyên theo quyền cá nhân hoặc tenant, đây có thể là lỗi nghiêm trọng: người chưa được quyền có thể nhận một giá trị cache đã lưu từ người khác nếu cache key và chính sách không an toàn.
+If `Cache` returns data immediately on a cache hit, it never invokes inner `Authorization`. For per-user or per-tenant resources, this can be a critical vulnerability: an unauthorized user may receive a cached value saved by someone else if cache keys and policies are unsafe.
 
-Cần đặt chính sách truy cập ở ranh giới nhìn thấy **cả hit và miss**, hoặc thiết kế cache có phân vùng theo principal/resource, kết hợp với kiểm tra quyền luôn đúng. Đổi thứ tự đơn thuần chưa đủ nếu bản thân resource access vẫn thiếu guard ở tầng tin cậy.
+Place access policies at a boundary seeing **both hits and misses**, or design caches partitioned by principal/resource combined with always-valid permission checks. Changing order alone is insufficient if resource access itself lacks a guard at the trusted layer.
 
-### 10.2. Retry ở ngoài guard
+### 10.2. Retry Outside Guard
 
 ~~~text
 Retry(
@@ -451,9 +451,9 @@ Retry(
 )
 ~~~
 
-Nếu mỗi attempt đều đi qua Authorization, policy có thể được đánh giá lại mỗi lần. Nhưng nếu Retry chỉ bọc một thunk giữ sẵn target thô, hoặc guard chỉ chạy ở bước submit mà hành vi thực chạy ở callback khác, retry có thể không lặp việc kiểm tra. Phải xác định **cái gì thực sự được proceed() gọi**.
+If every attempt passes through `Authorization`, policy may be re-evaluated each time. But if `Retry` wraps a thunk holding a raw target, or the guard ran only at submission while execution runs in another callback, retries may skip rechecking. Identify **what `proceed()` actually invokes**.
 
-### 10.3. Fallback thay đổi outcome của lỗi truy cập
+### 10.3. Fallback Altering Access-Error Outcomes
 
 ~~~text
 Fallback(
@@ -463,13 +463,13 @@ Fallback(
 )
 ~~~
 
-Nếu fallback bắt SecurityException và chuyển thành đường xử lý “thành công” có effect mà không đánh giá quyền, chính sách truy cập bị vô hiệu trên nhánh lỗi. Không nên đưa lỗi từ chối quyền vào nhóm lỗi có thể retry/fallback theo kiểu hạ tầng tạm thời.
+If fallback catches `SecurityException` and switches to a "success" path producing effects without checking permissions, access control is neutralized on the error branch. Never classify access-denial errors as transient infrastructure errors eligible for retry/fallback.
 
-### 10.4. Recorder không chứng minh guard đã chạy
+### 10.4. A Recorder Does Not Prove the Guard Ran
 
-Một log “operation success” từ outer advice không thể là bằng chứng rằng guard trong inner advice đã chạy: cache hoặc fallback có thể trả kết quả mà không gọi inner advice. Nếu cần audit về quyền, phải ghi sự kiện tại **điểm ra quyết định quyền** với định danh resource, action và outcome phù hợp, đồng thời bảo đảm việc audit không tiết lộ dữ liệu nhạy cảm.
+An "operation success" log from an outer advice cannot prove an inner guard ran: caching or fallback may return a result without invoking inner advice. If permission auditing is required, emit events at the **authorization decision point** with proper resource, action, and outcome identifiers, ensuring auditing does not leak sensitive data.
 
-### 10.5. Advice khác gây lỗi hoặc có tác dụng phụ trước guard
+### 10.5. Other Advice Causing Errors or Side Effects Before Guard
 
 ~~~text
 LoggingWithExternalSideEffect(
@@ -479,184 +479,184 @@ LoggingWithExternalSideEffect(
 )
 ~~~
 
-Nếu logging thực sự gửi dữ liệu nhạy cảm ra ngoài trước khi Authorization quyết định, dù operation bị từ chối, effect ghi log đã xảy ra. Trật tự phải dựa trên **những gì advice bên ngoài thực hiện**, không chỉ tên gọi “logging”.
+If logging actually sends sensitive data externally before `Authorization` decides, even if the operation is denied, the logging effect has already occurred. Ordering must reflect **what outer advice actually does**, not merely the label "logging."
 
-## 11. Kiểm thử độ bao phủ như một thuộc tính bảo mật
+## 11. Testing Coverage as a Security Property
 
-Một test đơn giản “gọi proxy.sensitive() với người không có quyền và thấy exception” chỉ chứng minh **đường proxy đó** được bảo vệ. Cần bổ sung kiểm thử các đường dẫn khác có khả năng tới effect nhạy cảm.
+A simple test "call `proxy.sensitive()` with an unauthorized user and expect an exception" proves only that **the proxy path** is guarded. Add tests for other paths capable of reaching sensitive effects.
 
-### 11.1. Tạo danh mục các đường gọi
+### 11.1. Build an Invocation Path Inventory
 
-Bắt đầu từ thao tác nhạy cảm, lập bảng:
+Starting from the sensitive operation, build a table:
 
-| Đường gọi | Đối tượng thực được gọi | Kiểm tra quyền đặt ở đâu? | Kỳ vọng |
+| Call Path | Actual Object Invoked | Where Is Permission Check Placed? | Expectation |
 | --- | --- | --- | --- |
-| Entry point chính | Proxy hoặc đối tượng được weave | Guard được xác định | Người không có quyền bị chặn |
-| Một phương thức gọi phương thức khác trên this | Target nội bộ | Kiểm tra ở ranh giới effect hoặc weaving thật | Không bỏ qua quyền |
-| Thành phần khác giữ target gốc | Raw target | Guard độc lập với proxy | Không có đường thực thi effect trái quyền |
-| Callback trên worker | Task/worker object | Guard và context tại lúc thực thi | Không dùng quyền sai hoặc đã hết hiệu lực |
-| Job/consumer | Service hoặc handler riêng | Chính sách cho principal hệ thống | Chỉ quyền được cấp |
-| Reflection/method handle | Proxy hay target cụ thể | Cơ chế instrument và guard tương ứng | Không có đường bỏ qua do thay kiểu gọi |
-| Cache hit/fallback | Outer advice | Guard tại đường có thể trả kết quả | Không trả dữ liệu trái quyền |
-| Đường gọi từ module/classloader khác | Object được dispatch thật | Weaving/interception có bằng chứng | Phạm vi bảo vệ vẫn đúng |
+| Primary entry point | Proxy or woven object | Designated guard | Unauthorized user blocked |
+| Method calling another method on `this` | Internal target | Check at effect boundary or real weaving | No permission bypass |
+| Another component holding raw target | Raw target | Guard independent of proxy | No path executes unauthorized effect |
+| Callback on worker | Task/worker object | Guard and context at execution time | No wrong or expired permission used |
+| Job/consumer | Separate service or handler | Policy for system principal | Only granted permissions |
+| Reflection/method handle | Specific proxy or target | Corresponding instrumentation and guard | No bypass from changing call style |
+| Cache hit/fallback | Outer advice | Guard on result-returning paths | No unauthorized data returned |
+| Call from another module/classloader | Actually dispatched object | Evidenced weaving/interception | Protection scope remains valid |
 
-Bảng này chỉ là mẫu tư duy; phải điền bằng các đường gọi thực tế của ứng dụng, không suy đoán dựa trên tên lớp.
+This table is a thinking template; populate it with the application's actual call paths rather than guessing from class names.
 
-### 11.2. Kiểm thử âm tính ở cấp effect
+### 11.2. Effect-Level Negative Testing
 
-Với một principal **không** được quyền:
+For an **unauthorized** principal:
 
-1. Gọi từng entry point có thể kích hoạt hành vi nhạy cảm.
-2. Xác nhận kết quả là từ chối đúng hợp đồng.
-3. Quan trọng hơn: xác nhận **không có effect nhạy cảm nào xảy ra** — không đổi số dư, không tạo bản ghi, không gửi thông điệp, không lộ dữ liệu.
-4. Nếu có transaction, xác nhận trạng thái dữ liệu sau rollback và effect ngoài transaction.
-5. Nếu đường gọi bất đồng bộ, chờ hoặc theo dõi đến ranh giới hoàn tất thích hợp; không dừng kiểm tra ở thời điểm future vừa được trả về.
+1. Invoke every entry point capable of triggering sensitive behavior.
+2. Assert the result is a denial per contract.
+3. More importantly: assert **no sensitive effect occurred** — no balance change, no record created, no message sent, no data disclosed.
+4. If transactional, verify database state after rollback and any non-transactional effects.
+5. If async, wait or trace to the proper completion boundary; do not stop checking when the future is first returned.
 
-Một test chỉ assert exception nhưng không kiểm tra side effect có thể bỏ sót trường hợp thao tác được thực thi rồi mới bị chặn.
+A test asserting only an exception without checking side effects can miss cases where the operation executed before being blocked.
 
-### 11.3. Kiểm thử dương tính
+### 11.3. Positive Testing
 
-Với principal hợp lệ, xác nhận thao tác thành công và advice không vô tình chặn đường được cấp phép. Điều này giúp phân biệt “không có đường bypass” với một hệ thống vô tình từ chối mọi thứ.
+With a valid principal, verify the operation succeeds and advice does not accidentally block authorized paths. This distinguishes "no bypass path" from a system accidentally denying everything.
 
-### 11.4. Bằng chứng advice thật sự kích hoạt
+### 11.4. Evidence That Advice Actually Triggered
 
-Trong test, có thể dùng một probe để đếm số lượt advice tương ứng với join point nhạy cảm, rồi đối chiếu với số lượt hiệu ứng nghiệp vụ. Tuy nhiên:
+In tests, a probe can count advice invocations for sensitive join points and compare them with business effect counts. However:
 
-- Đếm advice không đủ chứng minh policy quyết định đúng.
-- Một method được advice chạy nhiều lần có thể chỉ tạo effect một lần.
-- Một effect có thể xảy ra ngoài method đã được instrument.
-- Một phần số liệu có thể bị thiếu do sampling hoặc telemetry lỗi.
+- Counting advice alone does not prove policy decisions are right.
+- A method with advice running multiple times might produce an effect only once.
+- An effect might still occur outside the instrumented method.
+- Metrics may drop partially due to sampling or telemetry errors.
 
-Do đó, hãy kết hợp **dấu vết interception**, **quyết định authorization** và **trạng thái effect thực tế**.
+Therefore, combine **interception traces**, **authorization decisions**, and **actual effect state**.
 
-## 12. Rà soát tĩnh và kiểm tra cấu hình build/deploy
+## 12. Static Review and Build/Deploy Configuration Checks
 
-Kiểm thử động không thể duyệt hết mọi đường gọi. Có thể bổ sung phân tích:
+Dynamic testing cannot traverse all call paths. Supplement with analysis:
 
-- Tìm những nơi tự khởi tạo lớp có hành vi nhạy cảm thay vì dùng thành phần đã được kiểm soát.
-- Tìm chỗ cấp phát, lưu hoặc expose target gốc từ proxy factory/registry.
-- Kiểm tra lời gọi this.method(), method references và callback được tạo từ target.
-- Đối chiếu pointcut với các overload, modifiers, classloader và module thực tế.
-- Kiểm tra những method không thể override nếu cơ chế đang dùng là subclass proxy.
-- Với weaving, xác nhận instrumentation được áp dụng cho build artifact thực sự triển khai và không bỏ qua lỗi weave.
-- Kiểm tra các cấu hình khác nhau giữa chạy test, chạy local và production, kể cả các thành phần tải động.
-- Khi refactor hoặc thêm entry point mới, cập nhật danh mục đường tới effect nhạy cảm.
+- Find places instantiating classes with sensitive behavior directly instead of using managed components.
+- Find places allocating, storing, or exposing raw targets from proxy factories/registries.
+- Inspect `this.method()` calls, method references, and callbacks built from targets.
+- Cross-check pointcuts against actual overloads, modifiers, classloaders, and modules.
+- Check non-overridable methods if using subclass proxies.
+- For weaving, confirm instrumentation applies to the actually deployed build artifacts and weave errors are not ignored.
+- Compare configurations across test runs, local runs, and production, including dynamically loaded components.
+- Whenever refactoring or adding new entry points, update the inventory of paths reaching sensitive effects.
 
-Một báo cáo “đã có aspect được khai báo” không phải bằng chứng rằng toàn bộ class đã được can thiệp. Cần quan sát cấu trúc runtime, test và cấu hình weaving/proxy thực tế.
+A report saying "aspect is declared" is not proof all classes were instrumented. Inspect runtime structure, tests, and actual weaving/proxy configuration.
 
-## 13. Mối quan hệ với principle of least privilege
+## 13. Relationship to the Principle of Least Privilege
 
-**Least privilege** yêu cầu mỗi caller, service account hoặc tác vụ chỉ có quyền tối thiểu cần thiết. Nếu một tầng nghiệp vụ được gọi qua đường bỏ advice mà vẫn giữ quyền database quá rộng, lỗi bypass có thể dẫn đến thay đổi tài nguyên vượt phạm vi dự kiến.
+**Least privilege** requires every caller, service account, or task to hold only the minimum permissions required. If a business layer called via an advice-skipping path retains overly broad database permissions, a bypass bug can modify out-of-scope resources.
 
-Các biện pháp bổ trợ:
+Complementary measures:
 
-1. Chia trách nhiệm thành các API có hành động và resource rõ ràng.
-2. Dùng danh tính và quyền được xác minh tại biên đáng tin cậy.
-3. Kiểm tra authorization gần tài nguyên cần bảo vệ, kể cả quan hệ sở hữu/tenant nếu có.
-4. Hạn chế quyền của tài khoản dịch vụ/DB, tránh cho một đường gọi bypass có toàn quyền với mọi bản ghi.
-5. Không cho caller tự xác nhận “isAdmin=true” hoặc tạo một context tự khai rồi vượt qua chính sách.
-6. Giới hạn việc expose đối tượng thô có thể thực hiện hành vi nhạy cảm.
-7. Tách read-only API khỏi mutating API khi điều đó giúp giảm bề mặt truy cập.
+1. Split responsibilities into APIs with clear actions and resources.
+2. Use verified identities and permissions at trusted boundaries.
+3. Check authorization near the protected resource, including ownership/tenant relationships if applicable.
+4. Restrict service/DB account privileges so a bypassed call path does not have unrestricted access to all records.
+5. Never let callers self-assert `"isAdmin=true"` or construct a self-declared context to bypass policies.
+6. Limit exposing raw objects capable of sensitive behavior.
+7. Separate read-only APIs from mutating APIs when doing so reduces access surface.
 
-AOP có ích để áp chính sách nhất quán và giảm code lặp, nhưng không thay thế cấu trúc quyền thực tế của resource manager, hệ thống xác thực và ranh giới dữ liệu.
+AOP helps apply policies consistently and reduce duplication, but it does not replace real permission structures in resource managers, authentication systems, and data boundaries.
 
-## 14. Những nhầm lẫn phổ biến cần tránh
+## 14. Common Misconceptions to Avoid
 
-**Nhầm lẫn 1: “Có annotation/aspect ở phương thức nên bất kỳ lời gọi nào cũng được kiểm tra.”** Điều này chỉ đúng khi cơ chế runtime thật sự intercept join point đó trên mọi đường cần thiết. Kiểm tra cơ chế proxy/weaving và điểm vào.
+**Misconception 1: "The method has an annotation/aspect, so any call to it is checked."** Only true if the runtime mechanism actually intercepts that join point on every required path. Check the proxy/weaving mechanism and entry points.
 
-**Nhầm lẫn 2: “Tự gọi phương thức luôn bỏ qua AOP.”** Sai nếu khẳng định cho tất cả công cụ. Proxy interception có rủi ro self-invocation; method-execution weaving có thể xử lý khác. Phải xác định mô hình.
+**Misconception 2: "Self-invocation always bypasses AOP."** False if asserted for all tools. Proxy interception carries self-invocation risks; method-execution weaving may behave differently. Identify the exact model.
 
-**Nhầm lẫn 3: “Đổi sang reflection là sẽ bỏ qua guard.”** Không có quy tắc chung: reflection trên proxy có thể vẫn đi qua handler; reflection trên target thô có thể không. Điều quan trọng là receiver và vị trí interception.
+**Misconception 3: "Switching to reflection bypasses guards."** No universal rule: reflection on a proxy may still go through the handler; reflection on a raw target may not. What matters is the receiver and interception point.
 
-**Nhầm lẫn 4: “Chặn API đầu vào là đủ; không cần bảo vệ service.”** Khi có job, worker, event consumer hoặc API khác tới cùng effect, một ranh giới đầu vào có thể không bao phủ mọi đường.
+**Misconception 4: "Intercepting the ingress API is enough; services need no protection."** When jobs, workers, event consumers, or other APIs reach the same effect, a single ingress boundary may not cover all paths.
 
-**Nhầm lẫn 5: “ThreadLocal đã có principal nên worker tự được bảo vệ.”** Context có thể không được propagate; có context cũng không có nghĩa authorization đã được đánh giá. Phải xác thực nguồn và kiểm tra đúng thời điểm.
+**Misconception 5: "`ThreadLocal` holds a principal, so the worker is automatically protected."** Context may not propagate; having context also does not mean authorization was evaluated. Authenticate sources and check at the right time.
 
-**Nhầm lẫn 6: “Cache hit không có effect nên không gây rủi ro.”** Trả dữ liệu mật cho principal sai là một effect bảo mật quan trọng, dù không có ghi database.
+**Misconception 6: "Cache hits have no side effects, so they pose no risk."** Returning confidential data to the wrong principal is a major security effect, even without a database write.
 
-**Nhầm lẫn 7: “Chỉ cần đếm advice đã chạy.”** Một số effect vẫn có thể xuất hiện trên nhánh không instrument; ngoài ra guard có thể đưa ra quyết định sai dù được gọi. Phải xác minh dữ liệu và effect.
+**Misconception 7: "Simply counting that advice ran is enough."** Effects can still happen on uninstrumented branches; additionally, the guard might decide wrongly even when invoked. Verify data and effects.
 
-**Nhầm lẫn 8: “Hủy future hoặc timeout chứng minh không có effect.”** Tác vụ có thể vẫn chạy và ghi dữ liệu sau khi caller nhận timeout. Cần theo dõi completion và thiết kế cancellation/idempotency rõ ràng.
+**Misconception 8: "Canceling a future or timing out proves no effect occurred."** Tasks can keep running and writing data after the caller sees a timeout. Track completion and design explicit cancellation/idempotency.
 
-**Nhầm lẫn 9: “Chính sách nội bộ có thể luôn fail open.”** Nếu thiếu danh tính hoặc service xác minh quyền, thao tác nhạy cảm phải có chính sách thất bại an toàn theo hợp đồng.
+**Misconception 9: "Internal policies can always fail open."** When identity or permission verification services are unavailable, sensitive operations must have a fail-safe policy per contract.
 
-**Nhầm lẫn 10: “Test một endpoint thành công là xác nhận toàn bộ bảo vệ.”** Cần test mọi nhóm đường vào có thể đến cùng thao tác, kết hợp static review và kiểm tra runtime thực tế.
+**Misconception 10: "Testing one endpoint successfully confirms full protection."** Test every entry-point category that can reach the same operation, combining static review and real runtime checks.
 
-## 15. Quy trình review từng hành vi nhạy cảm
+## 15. Review Workflow for Each Sensitive Behavior
 
-Để giảm nguy cơ đường gọi không đi qua cơ chế can thiệp, áp dụng quy trình sau:
+To reduce the risk of calls skipping interception, apply this workflow:
 
-**Bước 1 — Chọn effect nhạy cảm.** Xác định thao tác thực sự thay đổi hoặc làm lộ tài nguyên, chẳng hạn debitAccount, exportPrivateData hoặc deleteDocument.
+**Step 1 — Pick the sensitive effect.** Identify the operation that actually mutates or discloses resources, such as `debitAccount`, `exportPrivateData`, or `deleteDocument`.
 
-**Bước 2 — Định nghĩa quyền cần kiểm tra.** Nêu action, resource, principal, tenant, trạng thái và nguồn tin cậy của dữ liệu quyền.
+**Step 2 — Define required permissions.** State action, resource, principal, tenant, state, and trusted sources for permission data.
 
-**Bước 3 — Vẽ đồ thị đường gọi.** Từ entry point tương tác, job, message và callback, lần theo mọi con đường chính tới effect. Ghi rõ đối tượng thực được dispatch.
+**Step 3 — Draw the call graph.** From interactive entry points, jobs, messages, and callbacks, trace all main paths to the effect. Note the actual dispatched receiver.
 
-**Bước 4 — Gắn vị trí join point/pointcut.** Đánh dấu advice được kỳ vọng chạy ở method-call hay method-execution, trên proxy hay code được weave.
+**Step 4 — Mark join point/pointcut locations.** Note whether advice is expected to run at method-call or method-execution, on a proxy or woven code.
 
-**Bước 5 — Kiểm tra khe hở.** Self-invocation, target thô, không match pointcut, method không intercept được, classloader khác, asynchronous handoff, cache/fallback và đường vào mới.
+**Step 5 — Inspect gaps.** Self-invocation, raw targets, unmatched pointcuts, uninterceptable methods, different classloaders, async handoffs, cache/fallback, and new entry paths.
 
-**Bước 6 — Chọn ranh giới cưỡng chế tin cậy.** Bảo đảm mọi đường hợp lệ cuối cùng phải qua điểm quyết định quyền trước effect, dù điểm interception phụ trợ bị bỏ qua.
+**Step 6 — Choose a trusted enforcement boundary.** Ensure every valid path ultimately passes an authorization decision point before the effect, even if auxiliary interception points are skipped.
 
-**Bước 7 — Kiểm tra thứ tự advice.** Cache, fallback, retry, logging và authorization có thể bỏ qua proceed() hoặc biến đổi outcome. Đừng để một advice ngoài cùng vô tình trả kết quả nhạy cảm trước guard.
+**Step 7 — Verify advice ordering.** Cache, fallback, retry, logging, and authorization can skip `proceed()` or alter outcomes. Never let an outer advice accidentally return sensitive results before the guard.
 
-**Bước 8 — Kiểm thử mọi kiểu đường.** Dùng principal có quyền và không có quyền; kiểm tra cả kết quả, log kiểm tra quyền và trạng thái effect sau cùng.
+**Step 8 — Test every path type.** Use authorized and unauthorized principals; check outcomes, authorization logs, and final effect states.
 
-**Bước 9 — Xác nhận build/deploy.** Verify cấu hình proxy/weaving, classloader và điểm cắt đang hoạt động trên artifact triển khai, không chỉ trong một unit test.
+**Step 9 — Confirm build/deploy.** Verify proxy/weaving configs, classloaders, and pointcuts are active in the deployed artifact, not only in a unit test.
 
-**Bước 10 — Duy trì khi hệ thống thay đổi.** Mỗi entry point mới, đường gọi mới, thay đổi interface hoặc thay đổi chính sách cache/async đều cần kiểm tra lại độ bao phủ.
+**Step 10 — Maintain as the system evolves.** Every new entry point, new call path, interface change, or cache/async policy change requires re-checking coverage.
 
-## 16. Ma trận quyết định: cơ chế nào đang bảo vệ?
+## 16. Decision Matrix: Which Mechanism Is Protecting?
 
-| Tình huống | Nếu chỉ can thiệp tại proxy bên ngoài | Nếu weaving được cấu hình đúng tại method execution | Ranh giới tin cậy vẫn cần |
+| Situation | If Intercepting Only at Outer Proxy | If Weaving Properly Configured at Method Execution | Trust Boundary Still Needed |
 | --- | --- | --- | --- |
-| Gọi method qua proxy | Handler/advice có cơ hội chạy | Advice ở method có thể chạy | Quyết định quyền chính xác |
-| Gọi trực tiếp target gốc | Có thể bypass proxy | Có thể vẫn chạy nếu target đã được weave | Không expose effect trái quyền |
-| Target gọi this.sensitive() | Thường không quay qua proxy | Có thể được instrument tại execution join point | Cưỡng chế trước effect |
-| Method final/private | Phụ thuộc loại proxy; subclass override có giới hạn | Phụ thuộc công cụ và phạm vi weave | Không dựa vào giả định chung |
-| Worker chạy callback sau return | Proxy ở hàm submit không tự bảo vệ callback | Chỉ bảo vệ nếu callback/effect cũng nằm trong tập được weave | Kiểm tra quyền tại execution khi cần |
-| Reflection trên target | Có thể bỏ qua proxy | Phụ thuộc điểm weave được hỗ trợ | Kiểm tra effect độc lập đường gọi |
-| Cache hit trước guard | Advice bên trong cache không chạy | Thứ tự policy vẫn có thể bỏ qua guard ở nhánh cache | Quyền truy cập dữ liệu cache |
-| Class không nằm trong scope instrumentation | Proxy không tồn tại hoặc không được dùng | Advice không xuất hiện tại class ấy | Quyền ở service/resource |
+| Call method via proxy | Handler/advice has a chance to run | Method advice can run | Accurate permission decision |
+| Call raw target directly | Can bypass proxy | May still run if target was woven | Do not expose unauthorized effects |
+| Target calls `this.sensitive()` | Usually skips proxy | Can be instrumented at execution join point | Enforce before effect |
+| `final`/`private` method | Depends on proxy type; subclass override has limits | Depends on tool and weave scope | Do not rely on blanket assumptions |
+| Worker runs callback after return | Proxy on submit function does not protect callback | Only protected if callback/effect is also woven | Check permissions at execution when needed |
+| Reflection on target | Can skip proxy | Depends on supported weave points | Check effect independently of call path |
+| Cache hit before guard | Advice inside cache does not run | Policy order can still skip guard on cache branch | Access rights for cached data |
+| Class outside instrumentation scope | Proxy missing or unused | Advice absent on that class | Permissions at service/resource |
 
-Không nên đọc bảng thành lời khẳng định về mọi implementation. Nó nhấn mạnh rằng độ an toàn phụ thuộc vào cả **cơ chế interception**, **cấu hình** và **thiết kế policy**.
+Do not read this table as a universal claim for every implementation. It emphasizes that safety depends on **interception mechanism**, **configuration**, and **policy design** together.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Tình huống A.** Một phương thức sensitive() bị chặn khi caller dùng proxy. Nhưng cùng target có hàm batch() gọi this.sensitive(). Tại sao bài test gọi proxy.sensitive() chưa đủ?
+**Scenario A.** A `sensitive()` method is blocked when callers use the proxy. Yet the same target has a `batch()` method calling `this.sensitive()`. Why is a test calling `proxy.sensitive()` insufficient?
 
-**Trả lời:** bài test chỉ kiểm tra đường qua proxy. Lời gọi this.sensitive() có thể không quay qua proxy, nên cần test batch() và kiểm tra effect. Nếu dùng method-execution weaving, phải xác nhận thật sự có advice tại execution join point.
+**Answer:** that test checks only the proxy path. `this.sensitive()` may not loop back through the proxy, so you must test `batch()` and verify effects. If using method-execution weaving, confirm advice is genuinely present at the execution join point.
 
-**Tình huống B.** Có một job theo lịch gọi trực tiếp một service nhạy cảm, trong khi kiểm tra quyền chỉ ở request handler. Điều gì cần làm?
+**Scenario B.** A scheduled job calls a sensitive service directly, while permission checks exist only in the request handler. What must be done?
 
-**Trả lời:** xác định principal và quyền của job, đưa kiểm tra quyền tới ranh giới mà cả request handler và job đều phải đi qua, hoặc xây một đường kiểm soát tương đương có thể chứng minh; test job với quyền hợp lệ và không hợp lệ.
+**Answer:** determine the job's principal and permissions, move authorization checks to a boundary both the request handler and job must cross, or build an equivalent provable control path; test the job with valid and invalid permissions.
 
-**Tình huống C.** Reflection gọi method trên chính object proxy. Có thể khẳng định chắc chắn bypass advice không?
+**Scenario C.** Reflection invokes a method on the proxy object itself. Can we conclude for certain it bypasses advice?
 
-**Trả lời:** không. Nếu receiver là proxy và method thuộc cơ chế proxy, lời gọi có thể vẫn qua interceptor. Phải kiểm tra receiver thật, dispatch và điểm weave.
+**Answer:** no. If the receiver is the proxy and the method belongs to the proxy mechanism, the call may still pass through the interceptor. Check the real receiver, dispatch, and weave points.
 
-**Tình huống D.** Cache bao ngoài Authorization; người dùng không có quyền nhận dữ liệu từ cache hit. Điều gì sai?
+**Scenario D.** Cache wraps outside Authorization; an unauthorized user receives data from a cache hit. What is wrong?
 
-**Trả lời:** cache trả dữ liệu trước khi Authorization chạy. Cần bảo đảm guard bao phủ cả cache hit/miss, cache key và phân vùng dữ liệu đúng principal/resource, đồng thời kiểm tra ở ranh giới dữ liệu tin cậy.
+**Answer:** cache returns data before Authorization runs. Ensure the guard covers both cache hits and misses, cache keys and data partitioning match principal/resource, and check at trusted data boundaries.
 
-**Tình huống E.** Advice ghi “đã kiểm tra quyền” khi submit một tác vụ; worker xử lý sau nhiều phút với quyền đã bị thu hồi. Có tự coi tác vụ đã được phép thực thi không?
+**Scenario E.** Advice logs "permission checked" when submitting a task; a worker executes minutes later after permissions were revoked. Can the task automatically be considered authorized to run?
 
-**Trả lời:** không tự động. Hợp đồng phải định nghĩa quyền được cố định tại lúc submit hay phải đánh giá lại khi execute; nếu phải đánh giá tại execution, worker cần dùng danh tính đáng tin cậy và guard đúng thời điểm.
+**Answer:** not automatically. Contracts must define whether permissions are fixed at submission or re-evaluated at execution; if evaluated at execution, the worker needs a trusted identity and a guard at the right time.
 
-**Tình huống F.** Một test assert rằng lời gọi trái quyền ném exception, nhưng database đã bị cập nhật trước khi exception được ném. Có đạt mục tiêu không?
+**Scenario F.** A test asserts that an unauthorized call throws an exception, yet the database was updated before the exception was thrown. Is the goal met?
 
-**Trả lời:** không. Quy tắc truy cập cần ngăn effect trái quyền; phải kiểm tra trạng thái sau lời gọi và điểm quyết định quyền **trước** side effect, không chỉ loại exception.
+**Answer:** no. Access rules must prevent unauthorized effects; verify post-call state and place permission decisions **before** side effects, not just the exception type.
 
-**Tình huống G.** Một final method không thể bị subclass proxy override. Có nên kết luận mọi AOP đều không can thiệp được vào final method?
+**Scenario G.** A `final` method cannot be overridden by a subclass proxy. Should we conclude no AOP can intercept `final` methods?
 
-**Trả lời:** không. Giới hạn này liên quan cơ chế subclass/override. Một số cơ chế weaving có khả năng khác; cần xác minh phương thức và mô hình join point thực tế.
+**Answer:** no. That limitation relates to subclass/override mechanisms. Some weaving mechanisms have different capabilities; verify the exact method and join point model.
 
-**Tình huống H.** Unit test cho thấy aspect được đăng ký, nhưng một đường tạo new Target() vẫn chạy. Kết luận?
+**Scenario H.** Unit tests show the aspect is registered, yet a path calling `new Target()` still runs. Conclusion?
 
-**Trả lời:** sự tồn tại của aspect không chứng minh mọi instance được bảo vệ. Cần kiểm soát cách tạo và phân phối tham chiếu, thêm test cho direct target và bảo vệ tại ranh giới effect.
+**Answer:** the aspect's existence does not prove all instances are protected. Control creation and reference distribution, add tests for direct targets, and guard at the effect boundary.
 
-## 18. Kết luận kỹ thuật
+## 18. Technical Conclusion
 
-Nguy cơ đường gọi không qua cơ chế can thiệp xuất hiện khi **điểm AOP được bảo vệ** không nằm trên **mọi đường thực thi tới một hiệu ứng nhạy cảm**. Nguyên nhân có thể là self-invocation qua target, tham chiếu đối tượng thô, giới hạn loại method, sai pointcut, class không được weave, các entry point khác, callback bất đồng bộ, hoặc advice ngoài cùng bỏ qua nhánh authorization.
+The risk of call paths bypassing interception arises when the **protected AOP point** does not lie on **every execution path to a sensitive effect**. Causes may include self-invocation via target, raw object references, method-type limits, wrong pointcuts, unwoven classes, alternate entry points, asynchronous callbacks, or outer advice skipping the authorization branch.
 
-Để kiểm soát rủi ro, cần làm rõ **đường gọi nào kích hoạt join point**, **receiver nào được sử dụng**, **authorization được cưỡng chế tại ranh giới nào**, và **effect nào có thể xảy ra nếu advice không chạy**. AOP nên giúp áp dụng kiểm soát một cách nhất quán và quan sát được; còn tính an toàn phải được xác minh trên mọi đường hợp lệ tới tài nguyên bằng thiết kế quyền tin cậy, kiểm thử âm tính ở cấp effect và kiểm tra cấu hình thực thi thực tế.
+To control the risk, clarify **which call paths trigger join points**, **which receivers are used**, **at which boundary authorization is enforced**, and **which effects can occur if advice does not run**. AOP should help apply controls consistently and observably; safety itself must be verified across all valid paths to resources through trusted permission design, effect-level negative testing, and inspection of real execution configurations.

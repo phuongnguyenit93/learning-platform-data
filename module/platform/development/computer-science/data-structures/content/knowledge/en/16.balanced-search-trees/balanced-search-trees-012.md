@@ -1,25 +1,25 @@
-# Các bước zig, zig-zig và zig-zag
+# Zig, Zig-Zig, and Zig-Zag Steps
 
-**Splay tree** là một cây tìm kiếm nhị phân tự điều chỉnh. Sau khi truy cập một nút, cây thực hiện các phép quay để đưa nút đó lên **gốc**. Những phép quay được tổ chức thành ba trường hợp: **zig**, **zig-zig** và **zig-zag**. Chúng giúp nút vừa được dùng trở nên dễ truy cập hơn trong những thao tác tiếp theo.
+A **splay tree** is a self-adjusting binary search tree. After accessing a node, the tree performs rotations to move that node up to the **root**. These rotations are organized into three cases: **zig**, **zig-zig**, and **zig-zag**. They make the recently used node easier to reach in subsequent operations.
 
-Khác với AVL tree hay Red-Black tree, splay tree không cố giữ chiều cao cân bằng sau mỗi thao tác bằng một điều kiện cục bộ cố định. Thay vào đó, nó điều chỉnh hình dạng cây theo **lịch sử truy cập**. Nhờ phân tích khấu hao (*amortized analysis*), một chuỗi thao tác có chi phí trung bình khấu hao O(log n) mỗi thao tác, dù một lần riêng lẻ vẫn có thể tốn O(n).
+Unlike an AVL tree or Red-Black tree, a splay tree does not try to keep height balanced after every operation via a fixed local condition. Instead, it adjusts tree shape according to **access history**. By *amortized analysis*, a sequence of operations has O(log n) amortized average cost per operation, even though an individual access can still take O(n).
 
-Bài này tập trung vào ba bước splay. Ta sẽ xác định nút cần đưa lên gốc, cha và ông của nó; nhận diện bốn hướng trái/phải; thực hiện đúng thứ tự phép quay; và kiểm tra bất biến BST sau mỗi lần xoay.
+This lesson focuses on the three splay steps. We will identify the node to bring to the root along with its parent and grandparent; recognize the four left/right orientations; perform rotations in the right order; and check the BST invariant after each rotation.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định `x`, `p` (parent) và `g` (grandparent) trong một bước splay.
-2. Phân biệt zig, zig-zig và zig-zag theo vị trí trái/phải.
-3. Thực hiện đúng phép quay đơn hoặc kép và cập nhật liên kết cha–con.
-4. Giải thích vì sao zig-zig và zig-zag có thứ tự phép quay khác nhau.
-5. Viết vòng lặp splay và kiểm tra rằng nút đích trở thành gốc.
-6. Phân biệt bảo đảm khấu hao O(log n) với trường hợp xấu O(n) của một thao tác.
+1. Identify `x`, `p` (parent), and `g` (grandparent) in a splay step.
+2. Distinguish zig, zig-zig, and zig-zag by left/right positioning.
+3. Perform single or double rotations correctly and update parent–child links.
+4. Explain why zig-zig and zig-zag use different rotation orders.
+5. Write the splay loop and verify that the target node becomes the root.
+6. Distinguish the O(log n) amortized guarantee from the O(n) worst-case of a single operation.
 
-## 1. Splay tree và mục tiêu của thao tác splay
+## 1. Splay Trees and the Goal of Splaying
 
-Splay tree vẫn là **BST**: với mỗi nút v, mọi khóa ở cây con trái nhỏ hơn `v.key`, mọi khóa ở cây con phải lớn hơn `v.key` (bài này giả định khóa phân biệt). Điểm khác biệt là sau khi tìm, chèn hoặc trong một số biến thể xóa, ta gọi thao tác **splay(x)** để đưa nút x lên gốc.
+A splay tree is still a **BST**: for every node v, every key in the left subtree is smaller than `v.key`, and every key in the right subtree is larger than `v.key` (this lesson assumes distinct keys). The difference is that after searching, inserting, or in some variants deleting, we call **splay(x)** to bring node x to the root.
 
-Ví dụ một BST:
+Example BST:
 
 ~~~text
              50
@@ -29,50 +29,50 @@ Ví dụ một BST:
       20   40  70
 ~~~
 
-Nếu vừa truy cập khóa 20, splay tree sẽ thực hiện một hoặc nhiều phép quay để đưa 20 lên gốc. Các khóa vẫn phải giữ thứ tự inorder:
+If key 20 was just accessed, the splay tree performs one or more rotations to bring 20 to the root. The keys must still keep their inorder sequence:
 
 ~~~text
 20, 30, 40, 50, 70, 80
 ~~~
 
-Hình dạng cây thay đổi, nhưng thứ tự BST không đổi. Vì vậy, mọi phép quay phải bảo toàn quan hệ thứ tự giữa các khóa.
+Tree shape changes, yet BST order stays unchanged. Therefore, every rotation must preserve ordering relationships among keys.
 
-### Splay không phải phép cân bằng chiều cao tức thời
+### Splay Is Not Immediate Height Balancing
 
-- **AVL tree:** duy trì chênh lệch chiều cao hai cây con tại mỗi nút trong giới hạn quy định.
-- **Red-Black tree:** duy trì các bất biến màu và đường đen để giới hạn chiều cao.
-- **Splay tree:** không yêu cầu cây phải cân bằng sau từng thao tác; nó đưa nút vừa truy cập lên gốc bằng các phép quay.
+- **AVL tree:** maintains the height difference of the two subtrees at every node within a fixed limit.
+- **Red-Black tree:** maintains color and black-path invariants to bound height.
+- **Splay tree:** does not require the tree to stay balanced after each individual operation; it moves the accessed node to the root via rotations.
 
-Một nút được truy cập thường xuyên có xu hướng nằm gần gốc sau những lần splay. Tuy nhiên, cây có thể tạm thời rất lệch. Bảo đảm hiệu năng của splay tree là **khấu hao trên một chuỗi thao tác**, không phải cận O(log n) cho mọi lần riêng lẻ.
+A frequently accessed node tends to stay near the root across splays. However, the tree can temporarily become severely skewed. A splay tree's performance guarantee is **amortized over a sequence of operations**, not an O(log n) bound on every individual operation.
 
-## 2. Ba nút cần xác định: x, p và g
+## 2. Three Nodes to Identify: x, p, and g
 
-Trong mỗi vòng lặp splay, ta xét:
+In each splay loop iteration, we inspect:
 
-- `x`: nút đang được đưa lên gốc.
-- `p`: cha trực tiếp của x (`x.parent`).
-- `g`: ông của x, tức cha của p (`p.parent`).
+- `x`: the node currently being moved to the root.
+- `p`: the direct parent of x (`x.parent`).
+- `g`: the grandparent of x, i.e., `p`'s parent (`p.parent`).
 
-Ta phân loại theo tình trạng của p và g:
+We classify by the existence of p and g:
 
-1. Nếu `p` không tồn tại, x đã là gốc — kết thúc.
-2. Nếu p tồn tại nhưng `g` không tồn tại, dùng **zig**.
-3. Nếu cả p và g tồn tại, dùng **zig-zig** hoặc **zig-zag** tùy hướng của x so với p và p so với g.
+1. If `p` does not exist, x is already the root — done.
+2. If p exists but `g` does not exist, use **zig**.
+3. If both p and g exist, use **zig-zig** or **zig-zag** depending on the direction of x relative to p and p relative to g.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Nếu x là gốc:
+If x is root:
     x
-    └── kết thúc
+    └── done
 
-Nếu p là gốc:
+If p is root:
     p
    /
   x
     └── zig
 
-Nếu có đủ ba nút:
+If all three exist:
        g
       /
      p
@@ -81,23 +81,23 @@ Nếu có đủ ba nút:
     └── zig-zig (LL)
 ~~~
 
-Khi đọc hình, hãy nhìn **hai quan hệ liên tiếp**:
+When reading diagrams, look at **two consecutive relationships**:
 
-- x nằm bên trái hay phải của p?
-- p nằm bên trái hay phải của g?
+- Is x on the left or right of p?
+- Is p on the left or right of g?
 
-Hai quan hệ cùng hướng tạo zig-zig; hai quan hệ ngược hướng tạo zig-zag.
+Two same-direction relationships give zig-zig; two opposite-direction relationships give zig-zag.
 
-## 3. Ôn hai phép quay cơ bản
+## 3. Reviewing the Two Basic Rotations
 
-Zig, zig-zig và zig-zag đều được xây từ hai phép quay BST: **quay phải** và **quay trái**.
+Zig, zig-zig, and zig-zag are all constructed from two BST rotations: **right rotation** and **left rotation**.
 
-### Quay phải tại nút y
+### Right Rotation at Node y
 
-Điều kiện: y có con trái x. Sau quay, x lên vị trí của y; y trở thành con phải của x; cây con phải trước đó của x chuyển thành cây con trái của y.
+Precondition: y has a left child x. After rotating, x moves up to y's position; y becomes x's right child; x's previous right subtree moves to become y's left subtree.
 
 ~~~text
-Trước:                    Sau rotate_right(y):
+Before:                   After rotate_right(y):
 
         y                         x
        / \                       / \
@@ -106,21 +106,21 @@ Trước:                    Sau rotate_right(y):
     A   B                         B   C
 ~~~
 
-Các liên kết cần cập nhật:
+Links that must be updated:
 
 1. `x = y.left`.
 2. `y.left = x.right`.
-3. Nếu B tồn tại, `B.parent = y`.
-4. Nối x vào vị trí cũ của y (cập nhật gốc hoặc liên kết của cha cũ).
+3. If B exists, `B.parent = y`.
+4. Attach x into y's old position (updating root or old parent's link).
 5. `x.right = y`.
 6. `y.parent = x`.
 
-### Quay trái tại nút x
+### Left Rotation at Node x
 
-Đây là phép đối xứng: x có con phải y; y lên vị trí x, x trở thành con trái của y, và cây con trái trước đó của y chuyển thành cây con phải của x.
+This is the symmetric operation: x has a right child y; y moves up to x's position, x becomes y's left child, and y's previous left subtree moves to become x's right subtree.
 
 ~~~text
-Trước:                    Sau rotate_left(x):
+Before:                   After rotate_left(x):
 
       x                           y
      / \                         / \
@@ -129,31 +129,31 @@ Trước:                    Sau rotate_left(x):
       B   C                   A   B
 ~~~
 
-Các liên kết cần cập nhật tương tự theo hướng ngược lại.
+Links that must be updated follow symmetrically in the opposite direction.
 
-### Vì sao phép quay bảo toàn thứ tự BST?
+### Why Do Rotations Preserve BST Order?
 
-Với quay phải:
+For right rotation:
 
-- Trước quay: mọi khóa trong A nhỏ hơn x; mọi khóa trong B nằm giữa x và y; mọi khóa trong C lớn hơn y.
-- Sau quay: A vẫn nằm trái x; B nằm phải x nhưng trái y; C vẫn nằm phải y.
+- Before rotation: every key in A is less than x; every key in B lies between x and y; every key in C is greater than y.
+- After rotation: A remains to the left of x; B lies to the right of x yet to the left of y; C remains to the right of y.
 
-Do đó thứ tự inorder vẫn là:
+Hence the inorder sequence remains:
 
 \[
 A,\ x,\ B,\ y,\ C.
 \]
 
-Quay trái là lập luận đối xứng. Vì splay chỉ gồm các phép quay BST hợp lệ, nó giữ nguyên tập khóa và thứ tự tìm kiếm.
+Left rotation uses the symmetric argument. Because splaying consists solely of valid BST rotations, it preserves the key set and search order.
 
-## 4. Zig: cha của x chính là gốc
+## 4. Zig: x's Parent Is the Root
 
-**Zig** xảy ra khi x có cha p và p không có cha (`g == null`). Chỉ cần một phép quay đơn để đưa x lên gốc.
+**Zig** occurs when x has parent p and p has no parent (`g == null`). A single rotation suffices to bring x to the root.
 
-### Zig phải: x là con trái của p
+### Right Zig: x Is Left Child of p
 
 ~~~text
-Trước:                 Sau:
+Before:                After:
 
        p                  x
       / \                  \
@@ -162,12 +162,12 @@ Trước:                 Sau:
        B                  B   C
 ~~~
 
-Thực hiện `rotate_right(p)`. Nút x trở thành gốc, p trở thành con phải của x. Cây con B chuyển sang con trái của p.
+Perform `rotate_right(p)`. Node x becomes the root, and p becomes the right child of x. Subtree B moves to become the left child of p.
 
-### Zig trái: x là con phải của p
+### Left Zig: x Is Right Child of p
 
 ~~~text
-Trước:                 Sau:
+Before:                After:
 
     p                      x
    / \                    /
@@ -176,23 +176,23 @@ Trước:                 Sau:
     B   C              A   B
 ~~~
 
-Thực hiện `rotate_left(p)`. Nút x trở thành gốc, p trở thành con trái của x.
+Perform `rotate_left(p)`. Node x becomes the root, and p becomes the left child of x.
 
-**Ghi nhớ:** zig là trường hợp cuối cùng của quá trình splay khi x chỉ còn cách gốc một cạnh. Mỗi bước zig dùng **một phép quay đơn**.
+**Remember:** zig is the final step of splaying when x is only one edge away from the root. Each zig step uses **one single rotation**.
 
-## 5. Zig-zig: x và p nằm cùng phía của g
+## 5. Zig-Zig: x and p Lie on the Same Side of g
 
-**Zig-zig** xảy ra khi x và p cùng nằm bên trái hoặc cùng nằm bên phải:
+**Zig-zig** occurs when x and p both sit on the left or both sit on the right:
 
-- **LL:** x là con trái của p, p là con trái của g.
-- **RR:** x là con phải của p, p là con phải của g.
+- **LL:** x is the left child of p, and p is the left child of g.
+- **RR:** x is the right child of p, and p is the right child of g.
 
-Trong cả hai trường hợp, ta quay **g trước**, sau đó quay **p**. Đây là hai phép quay cùng chiều.
+In both cases, rotate **g first**, then rotate **p**. These are two rotations in the same direction.
 
-### Trường hợp LL (left-left)
+### LL Case (Left-Left)
 
 ~~~text
-Trước:
+Before:
 
           g
          / \
@@ -202,7 +202,7 @@ Trước:
      / \
     A   B
 
-Bước 1: rotate_right(g)
+Step 1: rotate_right(g)
 
           p
          / \
@@ -210,7 +210,7 @@ Bước 1: rotate_right(g)
        / \ / \
       A  B C  D
 
-Bước 2: rotate_right(p)
+Step 2: rotate_right(p)
 
           x
          / \
@@ -221,18 +221,18 @@ Bước 2: rotate_right(p)
             C   D
 ~~~
 
-Sau hai phép quay, x lên cao hai mức. Thứ tự inorder trước và sau đều là:
+After two rotations, x rises two levels. The inorder sequence before and after is:
 
 \[
 A,\ x,\ B,\ p,\ C,\ g,\ D.
 \]
 
-### Trường hợp RR (right-right)
+### RR Case (Right-Right)
 
-Đây là hình đối xứng của LL:
+This is the mirror image of LL:
 
 ~~~text
-Trước:
+Before:
 
     g
    / \
@@ -242,7 +242,7 @@ Trước:
        / \
       C   D
 
-Bước 1: rotate_left(g)
+Step 1: rotate_left(g)
 
        p
       / \
@@ -250,7 +250,7 @@ Bước 1: rotate_left(g)
     / \ / \
    A  B C  D
 
-Bước 2: rotate_left(p)
+Step 2: rotate_left(p)
 
           x
          / \
@@ -261,25 +261,25 @@ Bước 2: rotate_left(p)
     A   B
 ~~~
 
-Sau hai phép quay, x trở thành gốc của đoạn cây đang xét.
+After two rotations, x becomes the root of the tree segment under consideration.
 
-### Vì sao quay g trước p?
+### Why Rotate g Before p?
 
-Nếu chỉ quay p trước, nút x sẽ lên gần gốc nhưng cấu trúc có thể biến thành trường hợp zig-zag và chưa tận dụng được việc hai cạnh cùng hướng. Zig-zig quay g trước giúp đưa p lên vị trí cao hơn, sau đó quay p để đưa x lên thêm một mức. Hai phép quay cùng chiều đưa x lên **hai mức**.
+If you rotated p first instead, node x would move closer to the root, yet the structure could turn into a zig-zag shape and fail to leverage having two same-direction edges. Rotating g first in zig-zig brings p higher, and then rotating p lifts x one level further. Two same-direction rotations lift x by **two levels**.
 
-## 6. Zig-zag: x và p nằm khác phía của g
+## 6. Zig-Zag: x and p Lie on Opposite Sides of g
 
-**Zig-zag** xảy ra khi x và p nằm khác phía:
+**Zig-zag** occurs when x and p lie on opposite sides:
 
-- **LR:** p là con trái của g, x là con phải của p.
-- **RL:** p là con phải của g, x là con trái của p.
+- **LR:** p is the left child of g, and x is the right child of p.
+- **RL:** p is the right child of g, and x is the left child of p.
 
-Trong trường hợp này, ta quay **p trước**, sau đó quay **g**. Hai phép quay ngược chiều nhau.
+In this case, rotate **p first**, then rotate **g**. The two rotations go in opposite directions.
 
-### Trường hợp LR (left-right)
+### LR Case (Left-Right)
 
 ~~~text
-Trước:
+Before:
 
           g
          / \
@@ -289,7 +289,7 @@ Trước:
          / \
         B   C
 
-Bước 1: rotate_left(p)
+Step 1: rotate_left(p)
 
           g
          / \
@@ -299,7 +299,7 @@ Bước 1: rotate_left(p)
      / \
     A   B
 
-Bước 2: rotate_right(g)
+Step 2: rotate_right(g)
 
           x
          / \
@@ -308,12 +308,12 @@ Bước 2: rotate_right(g)
       A  B C  D
 ~~~
 
-### Trường hợp RL (right-left)
+### RL Case (Right-Left)
 
-Đây là hình đối xứng:
+This is the mirror image:
 
 ~~~text
-Trước:
+Before:
 
     g
    / \
@@ -323,7 +323,7 @@ Trước:
    / \
   B   C
 
-Bước 1: rotate_right(p)
+Step 1: rotate_right(p)
 
     g
    / \
@@ -333,7 +333,7 @@ Bước 1: rotate_right(p)
        / \
       C   D
 
-Bước 2: rotate_left(g)
+Step 2: rotate_left(g)
 
           x
          / \
@@ -342,33 +342,33 @@ Bước 2: rotate_left(g)
       A  B C  D
 ~~~
 
-### Vì sao zig-zag quay p trước?
+### Why Does Zig-Zag Rotate p First?
 
-Ở LR, x nằm phải của p nên quay trái tại p đưa x lên trên p. Sau đó x nằm ở vị trí con trái của g, vì thế quay phải tại g đưa x lên gốc đoạn cây. RL làm tương tự theo hướng ngược lại.
+In LR, x sits to the right of p, so left-rotating at p lifts x above p. Then x sits as the left child of g, so right-rotating at g brings x to the root of the segment. RL works identically in reverse.
 
-**Ghi nhớ:** zig-zag là hai phép quay ngược chiều: **quay p trước, rồi quay g**. Sau hai phép quay, x lên hai mức và thứ tự inorder vẫn được bảo toàn.
+**Remember:** zig-zag is two opposite-direction rotations: **rotate p first, then g**. After two rotations, x rises two levels and inorder order remains preserved.
 
-## 7. Bảng nhận diện nhanh ba trường hợp
+## 7. Quick Identification Table for the Three Cases
 
-| Vị trí của x so với p | Vị trí của p so với g | Trường hợp | Thứ tự phép quay |
+| Position of x vs. p | Position of p vs. g | Case | Rotation order |
 | --- | --- | --- | --- |
-| p là gốc | — | **Zig** | Quay p theo hướng đưa x lên |
-| Trái | Trái | **Zig-zig (LL)** | Quay phải tại g, rồi phải tại p |
-| Phải | Phải | **Zig-zig (RR)** | Quay trái tại g, rồi trái tại p |
-| Phải | Trái | **Zig-zag (LR)** | Quay trái tại p, rồi phải tại g |
-| Trái | Phải | **Zig-zag (RL)** | Quay phải tại p, rồi trái tại g |
+| p is root | — | **Zig** | Rotate p to lift x up |
+| Left | Left | **Zig-zig (LL)** | Right-rotate at g, then right at p |
+| Right | Right | **Zig-zig (RR)** | Left-rotate at g, then left at p |
+| Right | Left | **Zig-zag (LR)** | Left-rotate at p, then right at g |
+| Left | Right | **Zig-zag (RL)** | Right-rotate at p, then left at g |
 
-Mẹo nhớ:
+Quick mnemonic:
 
-- **Cùng phía → cùng chiều → zig-zig.**
-- **Khác phía → đổi chiều → zig-zag.**
-- **Chỉ còn cha là gốc → một zig.**
+- **Same side → same direction → zig-zig.**
+- **Opposite sides → opposite directions → zig-zag.**
+- **Only parent is root → single zig.**
 
-Đừng quyết định dựa vào nhãn khóa lớn/nhỏ của x một cách riêng lẻ. Hãy nhìn **quan hệ liên kết trái/phải thực tế** giữa x, p và g.
+Do not decide based on key magnitudes of x in isolation. Look at the **actual left/right link relationships** among x, p, and g.
 
-## 8. Vòng lặp splay tổng quát
+## 8. General Splay Loop
 
-Với một nút x đã có trong cây, ta lặp cho tới khi x trở thành root:
+For a node x already in the tree, loop until x becomes the root:
 
 ~~~text
 splay(x):
@@ -376,45 +376,45 @@ splay(x):
         p = x.parent
         g = p.parent
 
-        nếu g == null:
-            nếu x là con trái của p:
+        if g == null:
+            if x is left child of p:
                 rotate_right(p)       // zig
-            ngược lại:
+            else:
                 rotate_left(p)        // zig
 
-        ngược lại nếu x và p cùng phía trái:
+        else if x and p are both on left:
             rotate_right(g)           // zig-zig LL
             rotate_right(p)
 
-        ngược lại nếu x và p cùng phía phải:
+        else if x and p are both on right:
             rotate_left(g)            // zig-zig RR
             rotate_left(p)
 
-        ngược lại nếu x là con phải của p:
+        else if x is right child of p:
             rotate_left(p)            // zig-zag LR
             rotate_right(g)
 
-        ngược lại:
+        else:
             rotate_right(p)           // zig-zag RL
             rotate_left(g)
 
     return x
 ~~~
 
-Sau mỗi vòng, x tiến gần gốc: zig đưa x lên một mức; zig-zig và zig-zag đưa x lên hai mức. Khi `x.parent == null`, x chính là root mới.
+After each iteration, x gets closer to the root: zig lifts x by one level; zig-zig and zig-zag lift x by two levels. When `x.parent == null`, x is the new root.
 
-### Một lưu ý khi cập nhật gốc
+### A Note on Updating the Root
 
-Mỗi phép quay phải thay nút gốc của **đoạn cây con** bằng nút mới. Nếu nút bị quay trước đó là root toàn cây, phải cập nhật biến root của cấu trúc. Nếu nó có cha cao hơn, phải nối nút mới vào đúng trường left/right của cha đó. Đây là lý do hàm `rotate_left` và `rotate_right` thường là phương thức của lớp cây, thay vì chỉ sửa hai con trỏ cục bộ.
+Each rotation must replace the root of the **subtree segment** with the new node. If the rotated node was previously the whole-tree root, the structure's root variable must update. If it had a higher parent, the new node must be wired into the proper left/right field of that parent. This is why `rotate_left` and `rotate_right` are usually methods on the tree class rather than standalone functions modifying only two local pointers.
 
-## 9. Cài đặt Python với parent pointer
+## 9. Python Implementation with Parent Pointers
 
-Đoạn mã dưới đây minh họa splay tree dùng nút có `parent`, `left` và `right`. Hai hàm quay cập nhật đồng thời:
+The code below illustrates a splay tree using nodes with `parent`, `left`, and `right`. Both rotation functions simultaneously update:
 
-- Liên kết con của nút bị quay.
-- `parent` của cây con trung gian.
-- Liên kết từ cha cũ tới nút mới.
-- `root` nếu phép quay diễn ra tại gốc.
+- Child links of the rotated node.
+- `parent` of the intermediate subtree.
+- The link from the old parent to the new node.
+- `root` if rotation happens at the root.
 
 ~~~python
 from dataclasses import dataclass
@@ -436,14 +436,14 @@ class SplayTree:
     def _rotate_left(self, x: Node) -> None:
         y = x.right
         if y is None:
-            raise ValueError("rotate_left cần con phải")
+            raise ValueError("rotate_left requires a right child")
 
-        # Cây con trái của y chuyển thành cây con phải của x.
+        # Left subtree of y moves to become right subtree of x.
         x.right = y.left
         if y.left is not None:
             y.left.parent = x
 
-        # Nối y vào vị trí cũ của x.
+        # Connect y into x's old position.
         y.parent = x.parent
         if x.parent is None:
             self.root = y
@@ -452,21 +452,21 @@ class SplayTree:
         else:
             x.parent.right = y
 
-        # Đưa x xuống làm con trái của y.
+        # Demote x to become left child of y.
         y.left = x
         x.parent = y
 
     def _rotate_right(self, x: Node) -> None:
         y = x.left
         if y is None:
-            raise ValueError("rotate_right cần con trái")
+            raise ValueError("rotate_right requires a left child")
 
-        # Cây con phải của y chuyển thành cây con trái của x.
+        # Right subtree of y moves to become left subtree of x.
         x.left = y.right
         if y.right is not None:
             y.right.parent = x
 
-        # Nối y vào vị trí cũ của x.
+        # Connect y into x's old position.
         y.parent = x.parent
         if x.parent is None:
             self.root = y
@@ -475,7 +475,7 @@ class SplayTree:
         else:
             x.parent.right = y
 
-        # Đưa x xuống làm con phải của y.
+        # Demote x to become right child of y.
         y.right = x
         x.parent = y
 
@@ -485,7 +485,7 @@ class SplayTree:
             g = p.parent
 
             if g is None:
-                # Zig: p là gốc.
+                # Zig: p is root.
                 if x is p.left:
                     self._rotate_right(p)
                 else:
@@ -507,7 +507,7 @@ class SplayTree:
                 self._rotate_right(g)
 
             else:
-                # Zig-zag RL: x là con trái của p, p là con phải của g.
+                # Zig-zag RL: x is left child of p, p is right child of g.
                 self._rotate_right(p)
                 self._rotate_left(g)
 
@@ -551,7 +551,7 @@ class SplayTree:
             else:
                 current = current.right
 
-        # Tìm thất bại: splay nút cuối cùng đã đi qua.
+        # Search miss: splay the last visited node.
         if last is not None:
             self._splay(last)
         return None
@@ -586,16 +586,16 @@ print(tree.inorder())
 # [25, 50, 60, 75, 80, 100, 150]
 ~~~
 
-Trong ví dụ, `search(60)` đưa nút 60 lên root. Dãy inorder trước và sau vẫn giống nhau, cho thấy các phép quay thay đổi hình dạng nhưng không thay đổi thứ tự BST.
+In the example, `search(60)` brings node 60 to the root. The inorder sequence before and after remains identical, showing that rotations alter shape without changing BST ordering.
 
-**Quy ước khi tìm thất bại:** ví dụ splay nút cuối cùng đã được thăm. Đây là lựa chọn phổ biến giúp đưa vị trí gần nơi khóa sẽ được chèn lên gốc. Một số API hoặc biến thể có thể chọn quy tắc khác; điều quan trọng là phải định nghĩa nhất quán.
+**Miss convention:** the example splays the last visited node. This is a common choice that brings the position near where the key would be inserted up to the root. Other APIs or variants may adopt a different rule; what matters is defining it consistently.
 
-## 10. Theo dõi một lần splay bằng tay
+## 10. Tracing a Splay by Hand
 
-Ta dùng cây sau và splay khóa 25:
+Take the following tree and splay key 25:
 
 ~~~text
-Trước:
+Before:
 
               100
              /
@@ -606,10 +606,10 @@ Trước:
             40
 ~~~
 
-Nút 25 là con trái của 50; 50 là con trái của 100. Đây là **LL**, tức zig-zig. Thực hiện quay phải tại 100, rồi quay phải tại 50:
+Node 25 is the left child of 50; 50 is the left child of 100. This is **LL**, i.e. zig-zig. Right-rotate at 100, then right-rotate at 50:
 
 ~~~text
-Bước 1 — rotate_right(100):
+Step 1 — rotate_right(100):
 
           50
          /  \
@@ -617,7 +617,7 @@ Bước 1 — rotate_right(100):
          \   /
          40 75
 
-Bước 2 — rotate_right(50):
+Step 2 — rotate_right(50):
 
         25
           \
@@ -628,18 +628,18 @@ Bước 2 — rotate_right(50):
             75
 ~~~
 
-Nút 25 đã trở thành gốc. Ta kiểm tra thứ tự inorder trước và sau:
+Node 25 has become the root. Check the inorder sequence before and after:
 
 ~~~text
-Trước: 25, 40, 50, 75, 100
-Sau:   25, 40, 50, 75, 100
+Before: 25, 40, 50, 75, 100
+After:  25, 40, 50, 75, 100
 ~~~
 
-Ví dụ này minh họa một quy tắc quan trọng: sau khi quay tại g, các liên kết của p đã thay đổi, nhưng **p vẫn là cha của x** trong trường hợp LL. Vì thế phép quay thứ hai có thể tiếp tục thực hiện tại p.
+This example illustrates a key rule: after rotating at g, p's links have changed, yet **p is still x's parent** in the LL case. Therefore the second rotation can proceed directly at p.
 
-### Theo dõi zig-zag
+### Tracing Zig-Zag
 
-Xét cây LR:
+Consider an LR tree:
 
 ~~~text
           100
@@ -653,12 +653,12 @@ Xét cây LR:
 
 Splay 75:
 
-1. `x=75`, `p=50`, `g=100`. x nằm phải của p, p nằm trái của g → LR.
-2. Quay trái tại 50. Khi đó 75 lên trên 50 và trở thành con trái của 100.
-3. Quay phải tại 100. Khi đó 75 lên gốc đoạn cây.
+1. `x=75`, `p=50`, `g=100`. x lies to the right of p, p lies to the left of g → LR.
+2. Left-rotate at 50. Now 75 rises above 50 and becomes the left child of 100.
+3. Right-rotate at 100. Now 75 rises to the root of the tree segment.
 
 ~~~text
-Sau hai phép quay:
+After two rotations:
 
           75
          /  \
@@ -667,38 +667,38 @@ Sau hai phép quay:
           60 80
 ~~~
 
-Thứ tự inorder vẫn là `50, 60, 75, 80, 100`. Nếu sơ đồ con trung gian khó theo dõi, hãy ghi riêng bốn cây con theo thứ tự inorder là A, B, C, D; sau mọi phép quay, thứ tự các khối này và các khóa gốc phải không đổi.
+The inorder sequence remains `50, 60, 75, 80, 100`. If intermediate subtrees are hard to track visually, label the four subtrees in inorder sequence as A, B, C, D; after every rotation, the order of these blocks and the node keys must stay unchanged.
 
-## 11. Bất biến cần kiểm tra sau mỗi phép quay
+## 11. Invariants to Verify After Each Rotation
 
-Một lần quay chỉ thay đổi một vùng nhỏ của cây. Khi cài đặt bằng con trỏ, lỗi thường không nằm ở công thức zig-zig/zig-zag mà ở việc **quên nối lại một liên kết**. Sau mỗi phép quay, hãy kiểm tra:
+A single rotation modifies only a small region of the tree. When implementing with pointers, bugs usually come not from the zig-zig/zig-zag formulas, but from **forgetting to rewire one link**. After each rotation, verify:
 
-| Bất biến | Điều kiện |
+| Invariant | Condition |
 | --- | --- |
-| Gốc | Nếu root tồn tại thì `root.parent == null` |
-| Hai chiều cha–con | Nếu `v.left == c` thì `c.parent == v`; tương tự với right |
-| Một cha | Mỗi nút khác root chỉ được một liên kết cha trỏ tới |
-| Cây con trung gian | B được chuyển sang đúng phía đối diện của nút bị hạ xuống |
-| BST order | Mọi khóa trái < khóa nút < mọi khóa phải, xét toàn bộ cây con |
-| Tập nút | Không nút nào bị rơi khỏi cây hoặc xuất hiện hai lần sau phép quay |
-| Mục tiêu splay | Sau khi kết thúc vòng lặp, `x is root` |
+| Root | If root exists then `root.parent == null` |
+| Bidirectional parent–child | If `v.left == c` then `c.parent == v`; similarly for right |
+| Single parent | Every node other than root has only one parent link pointing to it |
+| Middle subtree | B moves to the proper opposite side of the demoted node |
+| BST order | All left keys < node key < all right keys, across entire subtrees |
+| Node set | No node is dropped from the tree or appears twice after rotation |
+| Splay goal | After the loop ends, `x is root` |
 
-### Checklist cho rotate-left
+### Checklist for rotate-left
 
-Giả sử quay trái tại x với y = x.right:
+Suppose we left-rotate at x with y = x.right:
 
-1. Lưu B = y.left trước khi ghi đè.
-2. Đưa B sang `x.right`.
-3. Nếu B tồn tại, đặt `B.parent = x`.
-4. Đưa y vào đúng vị trí cũ của x ở cha cũ, hoặc cập nhật root.
-5. Đặt `y.left = x`.
-6. Đặt `x.parent = y`.
+1. Save B = y.left before overwriting.
+2. Move B to `x.right`.
+3. If B exists, set `B.parent = x`.
+4. Place y into x's old slot at its old parent, or update root.
+5. Set `y.left = x`.
+6. Set `x.parent = y`.
 
-Rotate-right là phép đối xứng. **Không được bỏ bước 4**: nếu quên nối y với cha cũ, phần cây phía trên có thể mất liên kết tới vùng vừa quay.
+Rotate-right is symmetric. **Never skip step 4**: forgetting to connect y to the old parent can sever the upper tree's link to the rotated region.
 
-### Kiểm tra thứ tự inorder
+### Checking Inorder Order
 
-Với BST có khóa phân biệt, inorder phải là dãy tăng nghiêm ngặt. Một phép quay hợp lệ phải giữ nguyên dãy đó. Trong mã kiểm thử, có thể lưu dãy inorder trước và sau từng phép quay rồi so sánh:
+For a BST with distinct keys, inorder must be strictly increasing. A valid rotation must preserve that sequence. In test code, you can save the inorder sequence before and after each rotation and compare:
 
 ~~~python
 before = tree.inorder()
@@ -707,30 +707,30 @@ after = tree.inorder()
 assert after == before
 ~~~
 
-Đây là một kiểm tra hữu ích cho phép quay đơn, nhưng vẫn nên xác minh `parent` và khả năng đi tới mọi nút từ root. Một cây có inorder đúng vẫn có thể có liên kết parent sai hoặc một nhánh bị tách khỏi root.
+This is a useful check for a single rotation, though you should still verify `parent` pointers and reachability of all nodes from root. A tree with valid inorder can still have wrong parent links or a detached branch.
 
-## 12. Độ phức tạp: một lần có thể O(n), chuỗi thao tác khấu hao O(log n)
+## 12. Complexity: A Single Call Can Be O(n), Sequence Amortized O(log n)
 
-Gọi n là số nút và h là chiều cao hiện tại của cây.
+Let n be the number of nodes and h be the current height of the tree.
 
-| Thành phần | Chi phí |
+| Component | Cost |
 | --- | --- |
-| Một phép quay trái/phải | O(1) |
-| Một vòng zig | 1 phép quay |
-| Một vòng zig-zig | 2 phép quay |
-| Một vòng zig-zag | 2 phép quay |
-| Splay x từ độ sâu d | O(d), tối đa O(h) |
-| Tìm kiếm BST trước khi splay | O(h) |
-| Một thao tác tìm rồi splay, trường hợp xấu riêng lẻ | O(h), có thể O(n) |
-| Chi phí khấu hao của thao tác chuẩn trên splay tree | O(log n) mỗi thao tác trong một chuỗi |
+| Single left/right rotation | O(1) |
+| One zig step | 1 rotation |
+| One zig-zig step | 2 rotations |
+| One zig-zag step | 2 rotations |
+| Splay x from depth d | O(d), at most O(h) |
+| BST search before splay | O(h) |
+| Single search-then-splay, individual worst case | O(h), can be O(n) |
+| Amortized cost of standard splay tree operations | O(log n) per operation over a sequence |
 
-Nếu cây đang là một đường dài, một lần splay có thể phải thực hiện tuyến tính số phép quay. Vì vậy không được phát biểu rằng **mỗi thao tác splay luôn O(log n) worst-case**.
+If the tree is currently a long chain, a single splay may perform a linear number of rotations. Therefore you must never state that **every splay operation is always O(log n) worst-case**.
 
-### Trực giác về phân tích khấu hao
+### Intuition Behind Amortized Analysis
 
-Splay tree dùng một đại lượng thế năng (*potential*) đo mức độ “nặng” của cây con ở từng nút. Khi một nút sâu được đưa lên gốc, thao tác hiện tại có thể tốn nhiều phép quay, nhưng hình dạng mới thường làm cho những lần truy cập tiếp theo rẻ hơn. Phân tích thế năng cho thấy tổng chi phí thực tế của một chuỗi thao tác bị chặn bởi tổng chi phí khấu hao cộng phần thế năng ban đầu.
+A splay tree uses a *potential* quantity measuring how "heavy" subtrees are at each node. When a deep node is brought to the root, the current operation may take many rotations, yet the new shape generally makes subsequent accesses cheaper. Potential analysis shows that the total actual cost of a sequence of operations is bounded by the total amortized cost plus the initial potential.
 
-Một dạng chứng minh chuẩn gán trọng số dương cho các nút. Gọi `s(v)` là tổng trọng số của tất cả nút trong cây con gốc v; hạng của v là logarit của tổng trọng số ấy, và thế năng toàn cây là:
+One standard proof assigns positive weights to nodes. Let `s(v)` be the sum of weights of all nodes in the subtree rooted at v; v's rank is the logarithm of that weight sum, and the whole-tree potential is:
 
 \[
 r(v)=\log_2(s(v)),
@@ -738,40 +738,40 @@ r(v)=\log_2(s(v)),
 \Phi(T)=\sum_{v\in T}r(v).
 \]
 
-Với trọng số bằng nhau và n nút, phân tích access lemma cho cận khấu hao O(log n) cho một lần splay. Phần chứng minh đầy đủ dùng bất đẳng thức logarit trên các cây con sau quay; điều cần nhớ ở mức này là **chi phí cao của một lần không thể được nhân đơn giản với số lần truy cập để kết luận tổng chi phí**.
+With equal weights and n nodes, the access lemma yields an amortized O(log n) bound for a single splay. The full proof uses logarithmic inequalities across subtrees after rotation; what to remember at this level is that **the high cost of a single operation cannot simply be multiplied by the number of accesses to bound total cost**.
 
-Nếu thực hiện m thao tác trên một cây có tối đa n nút, kết quả chuẩn là tổng thời gian O((m+n) log n) theo cách tính có tính đến thế năng ban đầu; khi n được xem là cố định, chi phí khấu hao trung bình là O(log n) mỗi thao tác.
+If m operations are performed on a tree of at most n nodes, the standard result is total time O((m+n) log n) when accounting for initial potential; with n treated as fixed, average amortized cost is O(log n) per operation.
 
-### So sánh với cây cân bằng nghiêm ngặt
+### Comparison with Strictly Balanced Trees
 
-| Cấu trúc | Một lần tìm kiếm worst-case | Chuỗi thao tác | Điều chỉnh cấu trúc |
+| Structure | Single search worst-case | Operation sequence | Structural adjustment |
 | --- | --- | --- | --- |
-| BST thường | O(n) nếu lệch | Không có bảo đảm cân bằng | Không tự điều chỉnh |
-| AVL | O(log n) | O(log n) mỗi thao tác | Duy trì cân bằng chiều cao |
-| Red-Black | O(log n) | O(log n) mỗi thao tác | Duy trì bất biến màu |
-| Splay tree | O(n) cho một thao tác riêng lẻ | O(log n) khấu hao mỗi thao tác | Splay nút vừa truy cập lên gốc |
+| Plain BST | O(n) if skewed | No balance guarantee | Does not self-adjust |
+| AVL | O(log n) | O(log n) per operation | Maintains height balance |
+| Red-Black | O(log n) | O(log n) per operation | Maintains color invariants |
+| Splay tree | O(n) for an individual operation | O(log n) amortized per operation | Splays accessed node to root |
 
-Splay tree hữu ích khi truy cập có tính **cục bộ theo thời gian** hoặc một nhóm khóa được dùng lặp lại. Nếu hệ thống cần cận worst-case chặt cho từng truy vấn, AVL hoặc Red-Black tree có thể phù hợp hơn.
+Splay trees are useful when accesses have **temporal locality** or a subset of keys is used repeatedly. If a system requires strict worst-case bounds for every individual query, AVL or Red-Black trees may be more suitable.
 
-## 13. Splay sau thao tác tìm và chèn
+## 13. Splaying After Search and Insertion
 
-Ba bước zig, zig-zig và zig-zag được gọi trong một vòng splay. Chúng không tự quyết định khi nào ứng dụng cần splay; chính thao tác ở mức API chọn nút đích.
+The three steps zig, zig-zig, and zig-zag are invoked inside a splay loop. They do not decide when an application should splay; the API-level operation selects the target node.
 
-### Tìm thành công
+### Successful Search
 
-Khi tìm thấy khóa k tại nút x:
+When key k is found at node x:
 
-1. Trả kết quả tìm thấy theo API.
-2. Gọi `splay(x)`.
-3. x trở thành root.
+1. Return the found result per the API.
+2. Call `splay(x)`.
+3. x becomes root.
 
-Những lần tìm cùng khóa hoặc các khóa gần đó có thể đi qua đường ngắn hơn sau khi cây tự điều chỉnh.
+Subsequent searches for the same key or nearby keys can follow shorter paths after the tree self-adjusts.
 
-### Tìm thất bại
+### Failed Search
 
-Nếu không có khóa k, quá trình tìm kết thúc tại một liên kết null. Một quy ước phổ biến là splay **nút cuối cùng đã thăm** lên gốc. Nút đó là điểm gần nhất mà quá trình tìm đi tới trước khi biết k không tồn tại.
+If key k is absent, search ends at a null link. A common convention is splaying the **last visited node** to the root. That node is the closest point the search reached before learning k does not exist.
 
-Ví dụ tìm 65 trong cây:
+For example, searching for 65 in:
 
 ~~~text
           50
@@ -781,107 +781,107 @@ Ví dụ tìm 65 trong cây:
             70
 ~~~
 
-Đường tìm: 50 → 80 → 70 → đi trái gặp null. Nút cuối đã thăm là 70; theo quy ước này, splay 70 lên gốc. Kết quả vẫn là “không tìm thấy 65”.
+Search path: 50 → 80 → 70 → go left and hit null. The last visited node is 70; under this convention, splay 70 to the root. The search outcome is still "65 not found."
 
-### Chèn
+### Insertion
 
-Một cách chèn đơn giản:
+A simple insertion approach:
 
-1. Chèn nút mới như BST thông thường.
-2. Nếu khóa trùng, áp dụng chính sách khóa trùng của cấu trúc (ví dụ không tạo nút mới).
-3. Splay nút mới hoặc nút đã có lên gốc.
+1. Insert the new node as in a plain BST.
+2. If duplicate key, apply the structure's duplicate policy (e.g., do not create a new node).
+3. Splay the new node or the existing node to the root.
 
-Trong ví dụ Python ở phần 9, khóa trùng không tạo nút mới nhưng nút hiện có được splay lên root. Đây là một chính sách cụ thể, không phải quy tắc duy nhất của mọi API.
+In the Python example in section 9, duplicate keys do not create a new node, yet the existing node is splayed to the root. This is one specific policy, not the sole rule for every API.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm zig-zig với zig-zag | Quay sai thứ tự, tạo cấu trúc sai hoặc không đưa x lên đúng mức | Xác định hai quan hệ x–p và p–g trước |
-| Zig-zig quay p trước g | Không thực hiện đúng bước cùng chiều chuẩn | Quay g trước, rồi p |
-| Zig-zag quay g trước p | Không thực hiện đúng bước đổi chiều chuẩn | Quay p trước, rồi g |
-| Chỉ quay một lần trong zig-zig/zig-zag | x chưa được đưa lên đủ hai mức | Thực hiện đủ hai phép quay |
-| Quên cập nhật root | Cây vẫn giữ root cũ dù phép quay đã diễn ra | Rotate phải cập nhật root nếu nút bị quay là gốc |
-| Quên parent của cây con trung gian B | Hai chiều liên kết mâu thuẫn | Cập nhật B.parent khi chuyển B |
-| Quên nối nút mới vào cha cũ | Một phần cây bị tách khỏi root | Thay liên kết parent.left/right hoặc root |
-| Dùng khóa để nhận diện con trái/phải | Comparator/khóa trùng có thể gây nhầm | Dùng quan hệ tham chiếu `x is p.left` |
-| Nghĩ splay tree luôn cân bằng | Dự đoán sai worst-case của một thao tác | Phân biệt cận worst-case và amortized |
-| Cho rằng phép quay làm đổi inorder | Lo lắng hoặc kiểm tra sai cấu trúc | So sánh dãy inorder trước/sau |
+| Confusing zig-zig with zig-zag | Wrong rotation order, wrong shape or fails to lift x properly | Check both x–p and p–g relationships first |
+| Zig-zig rotating p before g | Does not perform the standard same-direction step | Rotate g first, then p |
+| Zig-zag rotating g before p | Does not perform the standard opposite-direction step | Rotate p first, then g |
+| Rotating only once in zig-zig/zig-zag | x is not lifted a full two levels | Perform both rotations |
+| Forgetting to update root | Tree keeps old root even after rotation | Rotate must update root if rotated node was root |
+| Forgetting parent of middle subtree B | Bidirectional links contradict each other | Update B.parent when moving B |
+| Forgetting to attach new node to old parent | Part of tree detaches from root | Update parent.left/right or root |
+| Using keys to identify left/right child | Comparator/duplicates can mislead | Use reference comparison `x is p.left` |
+| Thinking splay trees are always balanced | Mispredicts worst-case of a single operation | Distinguish worst-case from amortized bounds |
+| Thinking rotations alter inorder | Unnecessary worry or flawed structure checks | Compare inorder sequences before/after |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Nhận diện zig
+### Exercise 1 — Identifying Zig
 
-Cho `p` là gốc, `x` là con phải của p. Cần thực hiện phép quay nào để đưa x lên gốc?
+Given `p` as root and `x` as the right child of p, which rotation brings x to the root?
 
-**Đáp án:** Một bước **zig trái**: quay trái tại p (`rotate_left(p)`).
+**Answer:** One **left zig** step: left-rotate at p (`rotate_left(p)`).
 
-### Bài 2 — Nhận diện LL
+### Exercise 2 — Identifying LL
 
-`x` là con trái của p, p là con trái của g. Đây là trường hợp nào và thứ tự quay ra sao?
+`x` is the left child of p, and p is the left child of g. What case is this and what is the rotation order?
 
-**Đáp án:** **Zig-zig LL**. Quay phải tại g trước, rồi quay phải tại p.
+**Answer:** **Zig-zig LL**. Right-rotate at g first, then right-rotate at p.
 
-### Bài 3 — Nhận diện RR
+### Exercise 3 — Identifying RR
 
-`x` là con phải của p, p là con phải của g. Đây là trường hợp nào?
+`x` is the right child of p, and p is the right child of g. What case is this?
 
-**Đáp án:** **Zig-zig RR**. Quay trái tại g, sau đó quay trái tại p.
+**Answer:** **Zig-zig RR**. Left-rotate at g, then left-rotate at p.
 
-### Bài 4 — Nhận diện LR
+### Exercise 4 — Identifying LR
 
-`p` là con trái của g, còn x là con phải của p. Đây là trường hợp nào?
+`p` is the left child of g, and x is the right child of p. What case is this?
 
-**Đáp án:** **Zig-zag LR**. Quay trái tại p trước, rồi quay phải tại g.
+**Answer:** **Zig-zag LR**. Left-rotate at p first, then right-rotate at g.
 
-### Bài 5 — Nhận diện RL
+### Exercise 5 — Identifying RL
 
-`p` là con phải của g, x là con trái của p. Cần làm gì?
+`p` is the right child of g, and x is the left child of p. What should be done?
 
-**Đáp án:** **Zig-zag RL**. Quay phải tại p trước, rồi quay trái tại g.
+**Answer:** **Zig-zag RL**. Right-rotate at p first, then left-rotate at g.
 
-### Bài 6 — Phân biệt hai thứ tự quay
+### Exercise 6 — Distinguishing the Two Rotation Orders
 
-Vì sao zig-zig quay g trước p, còn zig-zag quay p trước g?
+Why does zig-zig rotate g before p, whereas zig-zag rotates p before g?
 
-**Đáp án:** Khi hai cạnh cùng hướng, quay g trước tạo vị trí để phép quay cùng chiều thứ hai đưa x lên tiếp. Khi hai cạnh khác hướng, cần quay p để đưa x lên trên p và đổi thành quan hệ một cạnh với g; sau đó quay g đưa x lên gốc đoạn cây.
+**Answer:** When both edges point the same way, rotating g first positions p so the second same-direction rotation lifts x further. When the edges point opposite ways, rotating p brings x above p into a single-edge relationship with g; then rotating g lifts x to the segment root.
 
-### Bài 7 — Xác định nút cuối khi tìm thất bại
+### Exercise 7 — Identifying Last Node on Search Miss
 
-BST có root 40, con phải 70, con trái của 70 là 60. Tìm khóa 65 và dùng quy ước splay nút cuối đã thăm. Nút nào được splay?
+A BST has root 40, right child 70, and 70's left child is 60. Search for key 65 using the splay-last-visited convention. Which node is splayed?
 
-**Đáp án:** Đường tìm là 40 → 70 → 60 → đi phải gặp null. Nút cuối đã thăm là **60**, nên splay 60.
+**Answer:** The search path is 40 → 70 → 60 → go right and hit null. The last visited node is **60**, so splay 60.
 
-### Bài 8 — Kiểm tra thứ tự inorder
+### Exercise 8 — Checking Inorder Order
 
-Trước splay, inorder của cây là `[10, 20, 30, 40, 50]`. Sau một chuỗi phép quay hợp lệ, inorder phải là gì?
+Before splaying, the tree's inorder sequence is `[10, 20, 30, 40, 50]`. After a sequence of valid rotations, what must the inorder sequence be?
 
-**Đáp án:** Vẫn là `[10, 20, 30, 40, 50]`. Phép quay bảo toàn thứ tự BST; chỉ hình dạng cây thay đổi.
+**Answer:** Still `[10, 20, 30, 40, 50]`. Rotations preserve BST order; only tree shape changes.
 
-### Bài 9 — Đếm phép quay
+### Exercise 9 — Counting Rotations
 
-Một lần splay có hai vòng zig-zig và một vòng zig cuối cùng. Tổng số phép quay là bao nhiêu?
+A splay performs two zig-zig rounds and one final zig round. What is the total number of rotations?
 
-**Đáp án:** Mỗi zig-zig dùng 2 phép quay, nên hai vòng dùng 4; zig cuối dùng 1. Tổng cộng **5 phép quay**.
+**Answer:** Each zig-zig uses 2 rotations, so two rounds use 4; the final zig uses 1. Total is **5 rotations**.
 
-### Bài 10 — Root và parent pointer
+### Exercise 10 — Root and Parent Pointers
 
-Sau một phép quay phải tại root g, nút mới lên gốc là p. Các trường parent nào cần đúng?
+After a right rotation at root g, the new node promoted to root is p. Which parent fields must hold?
 
-**Đáp án:** `root = p`, `p.parent = null`; nút g trở thành con phải của p nên `g.parent = p`; cây con trung gian B (nếu có) trở thành con trái của g và phải có `B.parent = g`.
+**Answer:** `root = p`, `p.parent = null`; node g becomes the right child of p so `g.parent = p`; middle subtree B (if any) becomes the left child of g and must have `B.parent = g`.
 
-### Bài 11 — Worst-case và amortized
+### Exercise 11 — Worst-Case vs. Amortized
 
-Một lần tìm trong splay tree có thể mất O(n) không? Vậy tại sao tài liệu vẫn nói O(log n) mỗi thao tác?
+Can a single search in a splay tree take O(n)? Then why do references still say O(log n) per operation?
 
-**Đáp án:** Có. Một cây hiện tại có thể lệch và một lần truy cập phải đi qua O(n) nút. O(log n) là **chi phí khấu hao trên chuỗi thao tác**, vì các lần splay thay đổi hình dạng cây và chi phí cao hiện tại được bù bởi thế năng giảm/chi phí tương lai thấp hơn.
+**Answer:** Yes. A current tree can be skewed so one access traverses O(n) nodes. O(log n) is the **amortized cost over a sequence of operations**, because splays reshape the tree and today's high cost is offset by reduced potential/cheaper future accesses.
 
-### Bài 12 — Chọn loại cây
+### Exercise 12 — Choosing a Tree Family
 
-Một hệ thống cần từng truy vấn có giới hạn worst-case O(log n), kể cả khi chuỗi khóa truy cập bất lợi. Splay tree có đáp ứng trực tiếp yêu cầu này không?
+A system requires every single query to have an O(log n) worst-case bound, even under adversarial query sequences. Does a splay tree directly meet this requirement?
 
-**Đáp án:** Không. Splay tree chỉ bảo đảm O(log n) khấu hao, một thao tác có thể O(n). Có thể cân nhắc AVL hoặc Red-Black tree nếu cần cận worst-case O(log n) cho từng thao tác.
+**Answer:** No. A splay tree only guarantees O(log n) amortized; a single operation can take O(n). Consider AVL or Red-Black trees if a per-operation O(log n) worst-case bound is required.
 
 ---
 
-**Ghi nhớ:** Splay đưa nút x lên gốc bằng cách xét cha p và ông g. Nếu p là gốc, dùng **zig** (một phép quay). Nếu x và p cùng phía của g, dùng **zig-zig**: quay **g trước rồi p**, cùng chiều. Nếu x và p khác phía, dùng **zig-zag**: quay **p trước rồi g**, ngược chiều. Mọi phép quay phải cập nhật liên kết cha–con và root, đồng thời bảo toàn thứ tự inorder của BST. Một lần splay có thể O(n), nhưng chuỗi thao tác có chi phí **O(log n) khấu hao mỗi thao tác**.
+**Takeaways:** Splaying moves node x to the root by inspecting its parent p and grandparent g. If p is the root, use **zig** (one rotation). If x and p lie on the same side of g, use **zig-zig**: rotate **g first then p** in the same direction. If x and p lie on opposite sides, use **zig-zag**: rotate **p first then g** in opposite directions. Every rotation must update parent–child links and root while preserving the BST's inorder sequence. A single splay can take O(n), yet a sequence of operations has **O(log n) amortized cost per operation**.

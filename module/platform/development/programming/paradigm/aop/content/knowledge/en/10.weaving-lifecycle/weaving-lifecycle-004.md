@@ -1,89 +1,89 @@
-# Can thiệp lúc chạy và giới hạn của nền tảng trong AOP
+# Runtime Interception and Platform Limits in AOP
 
-> **Mục tiêu học tập:** Hiểu “can thiệp lúc chạy” trong lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP) có thể chỉ **lời gọi được chuyển qua một interceptor/proxy ở runtime**, **weaving khi lớp được nạp**, hoặc **instrumentation/biến đổi lớp trong JVM đang hoạt động**. Phân biệt các cơ chế đó với nhau và với weaving khi biên dịch; đánh giá giới hạn về join point, class loading, bytecode, module, phương thức, constructor, hành vi native, thread và deployment. Biết thiết kế ca kiểm thử chứng minh chính xác **đường nào được can thiệp, đường nào không**.
+> **Learning Objective:** Understand that "runtime interception" in Aspect-Oriented Programming (AOP) may refer to **calls routed through a runtime interceptor/proxy**, **weaving when classes are loaded**, or **instrumentation/transformation of classes in a running JVM**. Distinguish these mechanisms from one another and from compile-time weaving; evaluate limits regarding join points, class loading, bytecode, modules, methods, constructors, native behavior, threads, and deployment. Know how to design test cases proving precisely **which paths are intercepted and which are not**.
 
-## 1. “Can thiệp lúc chạy” không phải một cơ chế duy nhất
+## 1. "Runtime Interception" Is Not a Single Mechanism
 
-Một chương trình Java có thể áp dụng mối quan tâm xuyên suốt — ghi log, đo thời gian, kiểm toán kỹ thuật, truy vết hoặc kiểm soát một ranh giới — bằng nhiều cách. Có người gọi tất cả chúng là “runtime AOP”, nhưng cách gọi đó che khuất khác biệt quan trọng.
+A Java program can apply cross-cutting concerns—logging, timing, technical auditing, tracing, or boundary control—in multiple ways. Some people call all of them "runtime AOP," yet that label obscures crucial differences.
 
-Ba nhóm điển hình:
+Three typical groups:
 
-1. **Runtime interception bằng proxy/decorator/interceptor:** caller gọi một đối tượng trung gian. Đối tượng này chạy logic bổ sung, rồi có thể chuyển tiếp tới đối tượng đích. Không nhất thiết sửa bytecode của lớp đích.
-2. **Load-time weaving (LTW):** một cơ chế xử lý bytecode **trước hoặc trong lúc lớp được định nghĩa/nạp** vào JVM; advice được dệt vào những vị trí phù hợp của lớp.
-3. **Instrumentation đối với JVM đang chạy:** một agent hoặc cơ chế tương đương có thể quan sát lớp được nạp, biến đổi bytecode được phép, và trong một số điều kiện yêu cầu **retransformation/redefinition** các lớp đã nạp.
+1. **Runtime interception via proxy/decorator/interceptor:** the caller invokes an intermediary object. That object executes additional logic and may forward to the target object. It does not necessarily modify the target class's bytecode.
+2. **Load-time weaving (LTW):** a mechanism processing bytecode **before or during class definition/loading** into the JVM; advice is woven into appropriate class locations.
+3. **Instrumentation for a running JVM:** an agent or equivalent mechanism can observe loaded classes, perform permitted bytecode transformations, and under certain conditions request **retransformation/redefinition** of already-loaded classes.
 
-Ba nhóm có thể phối hợp, nhưng không có quyền năng giống nhau. Một proxy thấy **lời gọi đi qua proxy**; một bộ dệt bytecode cần **nhìn thấy và được phép xử lý lớp/mã liên quan**; instrumentation đối với lớp đã nạp chịu **ràng buộc VM, class file và chính API biến đổi**.
+These three groups can work together, but they do not possess identical power. A proxy sees **calls passing through the proxy**; a bytecode weaver needs **visibility and permission to process the relevant classes/code**; instrumentation on already-loaded classes is subject to **VM, class file, and transformation API constraints**.
 
-Câu hỏi đầu tiên không phải “có bật runtime AOP không?”, mà là:
+The first question is not "is runtime AOP enabled?", but rather:
 
-> **Cơ chế nào thực sự nhận quyền điều khiển, tại ranh giới nào, và từ thời điểm nào?**
+> **Which mechanism actually receives control, at which boundary, and starting from what point in time?**
 
-## 2. Nhắc lại các thành phần AOP liên quan
+## 2. Reviewing Related AOP Concepts
 
-| Khái niệm | Câu hỏi nó giải quyết | Ví dụ |
+| Concept | Question It Answers | Example |
 |---|---|---|
-| **Join point** | Loại điểm/sự kiện nào trong chương trình có thể được can thiệp? | Method execution, method call, field access, constructor execution nếu mô hình hỗ trợ |
-| **Pointcut** | Những điểm nào thuộc tập cần áp dụng? | Chọn các method xử lý đơn hàng, trừ thao tác nội bộ |
-| **Advice** | Hành vi nào được kết hợp và chạy ở thời điểm nào? | Ghi trước, sau, sau ngoại lệ, bao quanh |
-| **Aspect** | Mối quan tâm xuyên suốt được tổ chức ở đâu? | Module quan sát thời gian xử lý |
-| **Weaving** | Advice được kết hợp vào các điểm tương ứng thế nào? | Sinh/biến đổi mã hoặc cơ chế thích hợp khác |
-| **Runtime path** | Khi chạy thật, chương trình có đi qua điểm can thiệp? | Gọi qua proxy thay vì gọi trực tiếp target |
+| **Join point** | What kinds of program points/events can be intercepted? | Method execution, method call, field access, constructor execution if supported by the model |
+| **Pointcut** | Which points belong to the target set? | Select order-processing methods, excluding internal operations |
+| **Advice** | What behavior is combined and when does it run? | Run before, after, after throwing, around |
+| **Aspect** | Where is the cross-cutting concern organized? | Processing-time observation module |
+| **Weaving** | How is advice integrated at the corresponding points? | Code generation/transformation or other suitable mechanism |
+| **Runtime path** | At actual runtime, does execution traverse the interception point? | Calling via proxy instead of calling target directly |
 
-Không có một **join point model** thống nhất cho mọi công cụ AOP. Một công cụ chỉ chặn các lời gọi method qua giao diện khác với công cụ có thể dệt vào **method call**, **method execution**, **field get/set** hoặc **constructor**.
+There is no single unified **join point model** across all AOP tools. A tool that only intercepts method calls through an interface differs from a tool capable of weaving into **method calls**, **method executions**, **field get/set**, or **constructors**.
 
-Cần tránh hai suy luận sai:
+Avoid two false inferences:
 
-- **“Pointcut đúng” không đồng nghĩa “advice sẽ chạy”:** lớp có thể chưa được dệt, lời gọi không đi qua proxy hoặc điểm chưa xảy ra.
-- **“Advice không chạy” không đồng nghĩa “nghiệp vụ không xảy ra”:** caller có thể đã gọi trực tiếp đối tượng đích.
+- **"Valid pointcut" does not mean "advice will run":** the class might not be woven, the call might not traverse a proxy, or the point might never occur.
+- **"Advice did not run" does not mean "business logic did not run":** the caller may have invoked the target object directly.
 
-## 3. Phân biệt thời điểm dệt và thời điểm advice chạy
+## 3. Distinguishing Weaving Time from Advice Execution Time
 
-Trong mọi cơ chế AOP có advice, **advice có thể chạy ở runtime** khi join point xuất hiện. Điều đó không có nghĩa **weaving nhất thiết diễn ra ở runtime**.
+In every AOP mechanism with advice, **advice can run at runtime** when a join point occurs. That does not mean **weaving necessarily occurs at runtime**.
 
 ~~~text
 Compile-time weaving:
-  source + aspects → weaving / build → class đã dệt → JVM chạy advice
+  source + aspects -> weaving / build -> woven class -> JVM runs advice
 
 Binary/post-compile weaving:
-  class có sẵn + aspects → biến đổi bytecode → JVM chạy advice
+  existing classes + aspects -> bytecode transformation -> JVM runs advice
 
 Load-time weaving:
-  JVM cần định nghĩa class → transformer/weaver → class đã dệt
-                                            → JVM chạy advice
+  JVM needs to define class -> transformer/weaver -> woven class
+                                                   -> JVM runs advice
 
 Runtime proxy/interceptor:
-  tạo/chọn proxy → caller đi qua proxy → handler chạy
-                                     → có thể gọi target
+  create/select proxy -> caller traverses proxy -> handler runs
+                                                -> may invoke target
 
-Runtime retransform/redefine (khi được hỗ trợ):
-  JVM đã có lớp → yêu cầu biến đổi lại phù hợp → các lần chạy tương lai
-                      có thể đi qua bytecode mới theo hợp đồng VM
+Runtime retransform/redefine (when supported):
+  JVM already has class -> request valid retransformation -> future calls
+                           may run new bytecode per VM contract
 ~~~
 
-Điều này tạo hai trục độc lập:
+This creates two independent axes:
 
-- **Khi nào kết hợp/chốt cơ chế can thiệp?** Compile, sau compile, class loading, sau khi lớp đã được định nghĩa, hoặc lúc tạo/chọn đối tượng trung gian.
-- **Khi nào advice thực thi?** Khi một lần join point thực tế được quan sát và điều kiện tương ứng khớp.
+- **When is the interception mechanism bound/finalized?** Compile time, post-compile, class loading, after class definition, or when creating/selecting an intermediary object.
+- **When does advice execute?** When an actual join point is observed and its conditions match.
 
-Một method đã được dệt có thể không được gọi trong ca thử; không có advice chạy nhưng không phải lỗi weaving. Một proxy có thể được tạo thành công nhưng caller lại giữ tham chiếu target; handler vẫn không chạy.
+A woven method might never be called in a test case; no advice runs, yet it is not a weaving bug. A proxy can be created successfully while the caller still holds a direct target reference; the handler still does not run.
 
-## 4. Bảng so sánh các kỹ thuật can thiệp lúc chạy
+## 4. Comparing Runtime Interception Techniques
 
-| Thuộc tính | Proxy/interceptor | Load-time bytecode weaving | Retransform/redefine lớp đã nạp |
+| Property | Proxy/Interceptor | Load-Time Bytecode Weaving | Retransform/Redefine Loaded Classes |
 |---|---|---|---|
-| **Ranh giới chính** | Lời gọi đi qua lớp trung gian | Điểm trong mã lớp được xử lý trước khi định nghĩa | Điểm trong phiên bản lớp có thể được cập nhật theo khả năng VM |
-| **Cần sửa bytecode lớp đích?** | Không nhất thiết | Thường có | Có thể, nếu yêu cầu biến đổi thực sự |
-| **Đối tượng gốc gọi trực tiếp** | Thường bỏ qua proxy | Có thể quan sát nếu mã tương ứng đã được dệt | Tùy phần mã đã thay đổi và join point model |
-| **Class đã nạp** | Có thể tạo proxy mới nhưng caller phải dùng nó | Thường không tự động dệt lại class đã nạp | Chỉ khi VM, agent, class và phép biến đổi hỗ trợ |
-| **Private/static/constructor/field** | Tùy loại proxy; nhiều loại không được bao phủ | Tùy mô hình join point và giới hạn weaving | Tùy join point model, bytecode và giới hạn VM |
-| **Ràng buộc đáng chú ý** | Đường tham chiếu, dispatch, kiểu proxy | Class loader, transformer, class format, module | Quyền instrumentation, modifiability, schema class, trạng thái đang chạy |
-| **Kiểu sự cố thường gặp** | Bỏ qua proxy, self-invocation, sai dispatch | Không xử lý đúng lớp, class version, transformer lỗi | Không được retransform, schema thay đổi, linkage/verification |
+| **Primary boundary** | Calls passing through an intermediary | Points in class code processed before definition | Points in class version updatable within VM capabilities |
+| **Requires modifying target bytecode?** | Not necessarily | Usually yes | Possibly, if actual transformation is requested |
+| **Direct call on original object** | Typically bypasses proxy | Observable if corresponding code was woven | Depends on modified code and join point model |
+| **Already-loaded classes** | New proxy can be created, but callers must use it | Usually does not auto-reweave loaded classes | Only when VM, agent, class, and transformation support it |
+| **Private/static/constructor/field** | Depends on proxy type; many types not covered | Depends on join point model and weaving limits | Depends on join point model, bytecode, and VM limits |
+| **Notable constraints** | Reference routing, dispatch, proxy type | Class loader, transformer, class format, modules | Instrumentation permissions, modifiability, class schema, live state |
+| **Common failure modes** | Proxy bypass, self-invocation, wrong dispatch | Wrong class processed, class version, buggy transformer | Not retransformable, schema change rejected, linkage/verification |
 
-Bảng không phải đặc tả của một framework cụ thể. Nó giúp chọn **câu hỏi xác minh** trước khi thiết kế giải pháp.
+This table is not the specification of a single framework. It helps choose **verification questions** before designing a solution.
 
-## 5. Runtime proxy: nơi can thiệp là đường lời gọi
+## 5. Runtime Proxy: Where Interception Is the Call Path
 
-Một proxy là đối tượng nhận lời gọi ở phía trước đối tượng đích. Với Java, `java.lang.reflect.Proxy` cung cấp cơ chế tạo đối tượng triển khai các **giao diện** được chỉ định và chuyển lời gọi method giao diện tới `InvocationHandler`.
+A proxy is an object that receives calls in front of a target object. In Java, `java.lang.reflect.Proxy` provides a mechanism to create an object implementing specified **interfaces** and forward interface method calls to an `InvocationHandler`.
 
 ~~~text
 client
@@ -97,45 +97,45 @@ proxy implements Service
 target ServiceImpl.execute()
 ~~~
 
-Nếu client giữ trực tiếp target:
+If the client holds the target directly:
 
 ~~~text
 client ----------------------> target.execute()
-                     (không đi qua handler của proxy)
+                     (does not go through proxy handler)
 ~~~
 
-Vì vậy **đường đi của tham chiếu** là một phần hợp đồng runtime interception. Một đối tượng `ServiceImpl` không tự biến mọi lời gọi lên nó thành lời gọi qua proxy chỉ vì một proxy cùng trỏ tới nó đã được tạo ra.
+Therefore, **reference routing** is part of the runtime interception contract. A `ServiceImpl` instance does not automatically route all calls against itself through a proxy merely because a proxy pointing to it was created.
 
-### 5.1. Self-invocation và lời gọi bên trong target
+### 5.1. Self-Invocation and Calls Inside the Target
 
-Một phương thức trên target có thể gọi tiếp `this.internal()`, `internal()` hoặc phương thức khác cùng đối tượng. Những lời gọi này **không tự quay ra proxy**.
+A method on the target may call `this.internal()`, `internal()`, or another method on the same object. Those calls **do not automatically go back out to the proxy**.
 
-Một handler bao ngoài phương thức `execute()` có thể ghi một sự kiện cho `execute()`, nhưng không có nghĩa mỗi method call bên trong target lại đi qua handler.
+A handler wrapping `execute()` can record an event for `execute()`, yet that does not mean every internal method call inside the target passes through the handler.
 
-Đây là giới hạn của **kiểu can thiệp bằng đối tượng trung gian**. Một cơ chế weaving trực tiếp mã ở method execution hoặc call site có thể có độ bao phủ khác. Không nói “AOP luôn không chặn được self-invocation”.
+This is a limitation of **intermediary-object interception**. A mechanism weaving code directly at method execution or call sites can have different coverage. Do not say "AOP can never intercept self-invocation."
 
-### 5.2. Static, private, final không thể gộp thành một quy tắc
+### 5.2. Static, Private, and Final Cannot Be Lumped Into One Rule
 
-- **Static method** không được dispatch như method instance của giao diện proxy.
-- **Private method** không phải một method mà proxy giao diện đại diện thông thường.
-- **Final method** không thể override bằng subclass, nhưng điều đó không tự ngăn **proxy giao diện** chặn lời gọi ở ranh giới ngoài trước khi chuyển tới implementation.
-- **Final class** không thể bị kế thừa; giới hạn này ảnh hưởng cách tạo subclass, nhưng không phải lập luận phủ định mọi loại weaving bytecode.
+- **Static methods** are not dispatched as instance methods of a proxy interface.
+- **Private methods** are not methods that a typical interface proxy represents.
+- **Final methods** cannot be overridden by a subclass, yet that does not prevent an **interface proxy** from intercepting calls at the outer boundary before delegating to the implementation.
+- **Final classes** cannot be subclassed; that constraint affects subclass-based proxies, not as an argument negating all forms of bytecode weaving.
 
-Kết luận luôn phải có dạng **“cơ chế X bị giới hạn bởi Y”**, không phải “mọi AOP đều không thể can thiệp loại method Z”.
+Conclusions should always take the form **"mechanism X is constrained by Y,"** not "no AOP can ever intercept method kind Z."
 
-## 6. Ví dụ Java 17 chạy được: proxy nhìn thấy gì và bỏ sót gì?
+## 6. Runnable Java 17 Example: What a Proxy Sees and What It Misses
 
-Chương trình dưới đây dùng Java Dynamic Proxy để minh họa:
+The program below uses Java Dynamic Proxy to illustrate:
 
-1. Constructor của target chạy trước khi proxy được tạo.
-2. Lời gọi qua proxy kích hoạt handler.
-3. Lời gọi `this.finish()` từ nội bộ target **không tạo một lần intercept mới**.
-4. Lời gọi trực tiếp target bỏ qua handler.
-5. Static method không đi qua đường method giao diện của proxy.
+1. The target's constructor runs before the proxy is created.
+2. Calls through the proxy trigger the handler.
+3. Calling `this.finish()` internally within the target **does not create a new interception**.
+4. Direct calls to the target bypass the handler.
+5. Static methods do not go through the proxy's interface method path.
 
-**Đây là mô phỏng runtime interception bằng Java chuẩn, không phải chương trình biến đổi bytecode hoặc công cụ AOP tổng quát.**
+**This is a standard-Java runtime interception simulation, not a bytecode transformation program or a general AOP tool.**
 
-Lưu file `RuntimeProxyDemo.java`:
+Save as `RuntimeProxyDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -204,14 +204,14 @@ public class RuntimeProxyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac RuntimeProxyDemo.java
 java RuntimeProxyDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 target constructor
@@ -228,25 +228,25 @@ target static
 completed 2
 ~~~
 
-### 6.1. Tại sao lần gọi `execute("B")` không có `intercept execute`?
+### 6.1. Why Does Calling `execute("B")` Have No `intercept execute`?
 
-Vì caller dùng `target`, không dùng `proxy`. Điều này không liên quan điều kiện pointcut phức tạp: handler **không nằm trên đường lời gọi đó**.
+Because the caller uses `target`, not `proxy`. This has nothing to do with complex pointcut conditions: the handler **is not on that call path**.
 
-### 6.2. Tại sao `finish()` không có dòng intercept riêng?
+### 6.2. Why Does `finish()` Have No Separate Intercept Line?
 
-`finish()` là method private được gọi trong target. Nó không phải một lời gọi method giao diện đi qua đối tượng proxy. Handler chỉ quan sát lời gọi `execute()` từ bên ngoài, còn code bên trong vẫn chạy.
+`finish()` is a private method called inside the target. It is not an interface method call traversing the proxy object. The handler only observes the external `execute()` call, while internal code still runs.
 
-### 6.3. Tại sao số lần nghiệp vụ là 2?
+### 6.3. Why Is the Business Count 2?
 
-`completed` tăng trong **cả hai lần** `execute`. Nhờ vậy chương trình chứng minh “không có log intercept” khác với “nghiệp vụ không thực thi”.
+`completed` increments on **both** `execute` calls. Thus the program proves "no intercept log" differs from "business logic did not execute."
 
-### 6.4. Ngoại lệ qua reflection
+### 6.4. Exceptions via Reflection
 
-`Method.invoke` có thể bọc ngoại lệ do method đích ném trong `InvocationTargetException`. Handler giải lớp bọc và ném lại nguyên nhân gốc. Đây là đặc điểm của adapter reflection dùng trong ví dụ, không phải cơ chế xử lý ngoại lệ bắt buộc của mọi weaver.
+`Method.invoke` can wrap exceptions thrown by the target method inside `InvocationTargetException`. The handler unwraps it and rethrows the original cause. This is a property of the reflection adapter used in the example, not a mandatory exception-handling mechanism of every weaver.
 
-## 7. Load-time weaving: can thiệp vào lúc lớp được định nghĩa
+## 7. Load-Time Weaving: Intervening When a Class Is Defined
 
-**Load-time weaving** xử lý mã lớp trong quá trình JVM nạp/định nghĩa class theo cơ chế phù hợp. Một class transformer được gọi với dữ liệu class trước khi class được định nghĩa hoàn tất và có thể trả bytecode đã biến đổi.
+**Load-time weaving** processes class code while the JVM loads/defines the class via a suitable mechanism. A class transformer is invoked with class data before the class definition completes and can return transformed bytecode.
 
 ~~~text
 Application/class loader
@@ -257,9 +257,9 @@ Request: define/load Class X
          v
 Transformer/weaver receives class bytes
          |
-         +---- no change → class bytes gốc
+         +---- no change -> original class bytes
          |
-         +---- transform → class bytes đã chỉnh hợp lệ
+         +---- transform -> validly modified class bytes
          |
          v
 JVM defines/verifies/links class according to runtime rules
@@ -268,49 +268,49 @@ JVM defines/verifies/links class according to runtime rules
 Execution of join points that were instrumented
 ~~~
 
-Một lớp **không được nạp trong giai đoạn cơ chế còn có cơ hội transform**, hoặc bị loại khỏi phạm vi, có thể không nhận advice mà người viết mong đợi.
+A class **not loaded during the window when the mechanism has a chance to transform**, or excluded from scope, may not receive the advice expected by the author.
 
-Vấn đề cần xác định:
+Questions to verify:
 
-- Cơ chế weaving được kích hoạt **trước hay sau** khi lớp quan trọng được định nghĩa?
-- Class nào đi qua transformer nào?
-- Class loader nào định nghĩa class đó?
-- Pointcut có chọn những join point nằm trong mã thực sự đã biến đổi?
-- Có lỗi class file hoặc quyền truy cập khi transformer chạy không?
+- Was the weaving mechanism activated **before or after** critical classes were defined?
+- Which classes pass through which transformers?
+- Which class loader defines that class?
+- Does the pointcut select join points located in code that was actually transformed?
+- Are there class file or access permission errors when the transformer runs?
 
-### 7.1. Load-time không đồng nghĩa “mọi method được kiểm tra pointcut mỗi lần gọi”
+### 7.1. Load-Time Does Not Mean "Every Method Evaluates Pointcuts on Every Call"
 
-Một weaver có thể quyết định theo cấu trúc lúc class loading và **chèn mã** cần thiết. Khi method chạy, mã đã biến đổi thực hiện kiểm tra còn lại, nếu có.
+A weaver can decide structurally at class loading time and **inject the necessary code**. When the method runs, the transformed code performs any remaining checks, if applicable.
 
-Ngược lại, một proxy có thể đọc tên và đối số tại mỗi lần gọi. Hai cơ chế cùng dẫn tới advice chạy ở runtime nhưng thời điểm phân tích và chi phí khác nhau.
+Conversely, a proxy may inspect names and arguments on every call. Both mechanisms result in advice running at runtime, but their analysis timing and costs differ.
 
-### 7.2. Trường hợp một lớp được nạp từ trước
+### 7.2. When a Class Was Loaded Earlier
 
-Nếu một lớp đã được JVM định nghĩa trước khi transformer được đăng ký, việc đăng ký transformer **không tự dệt lại class đã nạp**. Cần một khả năng retransformation/redefinition riêng, nếu công cụ và JVM hỗ trợ; việc “bật AOP sau” không bảo đảm mọi class cũ sẽ đổi.
+If a class was already defined by the JVM before the transformer was registered, registering the transformer **does not automatically re-weave the loaded class**. A separate retransformation/redefinition capability is needed if supported by the tool and JVM; "enabling AOP later" does not guarantee old classes will change.
 
-## 8. Instrumentation agent trong Java là gì?
+## 8. What Is a Java Instrumentation Agent?
 
-JDK cung cấp API `java.lang.instrument` cho Java agent quan sát hoặc biến đổi các class ở những ranh giới VM cho phép. Hai hình thức entry point hay được nhắc tới:
+The JDK provides the `java.lang.instrument` API for Java agents to observe or transform classes at VM-permitted boundaries. Two frequently mentioned entry points:
 
-- **`premain`**: agent được khởi tạo từ tùy chọn `-javaagent:...` khi JVM khởi động, trước khi phương thức main của ứng dụng chạy theo cơ chế đó.
-- **`agentmain`**: entry point của một agent được nạp vào JVM đang chạy theo cơ chế attach tương ứng **nếu môi trường/JVM cho phép**.
+- **`premain`**: the agent is initialized from the `-javaagent:...` option at JVM startup, before the application's main method runs under that mechanism.
+- **`agentmain`**: the entry point of an agent loaded into an already-running JVM via the corresponding attach mechanism **if allowed by the environment/JVM**.
 
-Đây là **các entry point instrumentation**, không tự cung cấp pointcut/advice hoàn chỉnh. Muốn dệt các hành vi AOP thực sự, phải xây dựng hoặc dùng một bộ xử lý bytecode/pointcut có mô hình đúng.
+These are **instrumentation entry points**; they do not automatically provide full pointcuts/advice. To weave real AOP behavior, you must build or use a bytecode/pointcut processor with a proper model.
 
-### 8.1. Transformer khác với weaver hoàn chỉnh
+### 8.1. A Transformer Differs from a Complete Weaver
 
-Một `ClassFileTransformer` nhận bytecode class và có thể trả:
+A `ClassFileTransformer` receives class bytecode and can return:
 
-- Một mảng byte mới biểu thị class hợp lệ đã biến đổi.
-- `null` để báo **không biến đổi** class.
+- A new byte array representing a valid transformed class.
+- `null` to signal **no transformation** of the class.
 
-Việc transformer được gọi hoặc in log **không chứng minh** method đã có advice. Nếu transformer luôn trả `null`, nó chỉ quan sát đường class loading (trong ví dụ này), chưa dệt thêm hành vi method.
+Having the transformer invoked or printing a log **does not prove** methods have advice. If the transformer always returns `null`, it merely observes the class-loading path (in this example) without weaving method behavior.
 
-## 9. Ví dụ Java 17: Java agent quan sát class loading mà không sửa bytecode
+## 9. Java 17 Example: A Java Agent Observing Class Loading Without Modifying Bytecode
 
-Ví dụ này cho thấy một ranh giới **runtime instrumentation thực sự** bằng JDK thuần. Nó **chỉ in tên một class được nạp**, không tạo pointcut method, không chèn before/after advice.
+This example demonstrates a genuine **runtime instrumentation** boundary using pure JDK. It **only prints the name of a loaded class**; it creates no method pointcuts and injects no before/after advice.
 
-Ta cần ba tệp: `TraceAgent.java`, `RuntimeSample.java`, và `MANIFEST.MF`.
+We need three files: `TraceAgent.java`, `RuntimeSample.java`, and `MANIFEST.MF`.
 
 ### 9.1. File `TraceAgent.java`
 
@@ -336,12 +336,12 @@ public class TraceAgent implements ClassFileTransformer {
         if ("RuntimeSample$Worker".equals(className)) {
             System.out.println("[agent] noticed RuntimeSample$Worker");
         }
-        return null; // Không biến đổi bytecode.
+        return null; // Do not transform bytecode.
     }
 }
 ~~~
 
-Java 17 có overload `transform` nhận `Module` và các thông tin lớp. `return null` ở đây có nghĩa không thay đổi mã class. Ký hiệu `$` thuộc tên nhị phân của lớp lồng, không phải cơ chế của AOP.
+Java 17 provides a `transform` overload receiving `Module` and class metadata. `return null` here means leaving class code unchanged. The `$` symbol belongs to the binary name of nested classes, not an AOP mechanism.
 
 ### 9.2. File `RuntimeSample.java`
 
@@ -367,7 +367,7 @@ public class RuntimeSample {
 
 ### 9.3. File `MANIFEST.MF`
 
-Lưu **manifest dưới dạng văn bản có dòng kết thúc**:
+Save the **manifest as text with a trailing newline**:
 
 ~~~text
 Manifest-Version: 1.0
@@ -375,11 +375,11 @@ Premain-Class: TraceAgent
 
 ~~~
 
-Dòng trống cuối là cách đơn giản bảo đảm phần main section của manifest kết thúc đúng. Khi tạo tệp thủ công, phải tránh vô tình nối các header vào cùng một dòng.
+A trailing blank line is a simple way to ensure the main section of the manifest terminates properly. When creating the file manually, avoid accidentally merging headers onto the same line.
 
-### 9.4. Biên dịch, đóng gói và chạy
+### 9.4. Compiling, Packaging, and Running
 
-Đặt ba tệp trong cùng thư mục rồi chạy:
+Place all three files in the same directory and run:
 
 ~~~bash
 javac TraceAgent.java RuntimeSample.java
@@ -387,7 +387,7 @@ jar cfm trace-agent.jar MANIFEST.MF TraceAgent.class
 java -javaagent:trace-agent.jar RuntimeSample
 ~~~
 
-Đầu ra dự kiến trong môi trường JDK 17 thông thường:
+Expected output in a standard JDK 17 environment:
 
 ~~~text
 [agent] ready
@@ -397,564 +397,564 @@ java -javaagent:trace-agent.jar RuntimeSample
 [app] hello
 ~~~
 
-**Giới hạn của cam kết stdout:** ví dụ chỉ in class `RuntimeSample$Worker`, nên tránh nhiễu từ những class khác. Nhưng những môi trường JVM đặc biệt, công cụ launch, agent bổ sung hoặc các biến đổi startup khác có thể thay đổi trình tự tải lớp hoặc thêm thông báo riêng. Vì vậy đây là output của kịch bản chạy chuẩn, không phải hợp đồng tổng quát của mọi JVM.
+**Scope of stdout guarantee:** the example prints only `RuntimeSample$Worker`, avoiding noise from other classes. However, special JVM environments, launch tools, additional agents, or startup transformations can alter class-loading order or add separate messages. Thus this is the output of a standard run scenario, not a universal contract of every JVM.
 
-### 9.5. Bài học quan trọng nhất
+### 9.5. Key Takeaways
 
-- `[agent] ready` chứng minh `premain` của agent đã khởi động.
-- `[agent] noticed ...` chứng minh transformer được gọi khi class mục tiêu được tải/định nghĩa theo đường quan sát được.
-- **Không có before/after advice nào được chèn vào `Worker.work()`.**
-- `return null` chứng minh ví dụ **không dệt bytecode của method**.
+- `[agent] ready` proves the agent's `premain` started.
+- `[agent] noticed ...` proves the transformer was called when the target class was loaded/defined along an observed path.
+- **No before/after advice was injected into `Worker.work()`.**
+- `return null` proves the example **did not weave method bytecode**.
 
-Để từ đây đi tới weaving AOP, cần một cơ chế biến đổi bytecode **hợp lệ**, xác định join point, chèn mã tương ứng và giữ bytecode đúng theo quy tắc xác minh. Không được coi thao tác đăng ký transformer đơn thuần là aspect weaving hoàn chỉnh.
+To move from here to AOP weaving, a **valid** bytecode transformation mechanism is needed to identify join points, inject corresponding code, and keep bytecode compliant with verification rules. Merely registering a transformer must not be treated as complete aspect weaving.
 
-## 10. Khác biệt giữa premain, agentmain và khả năng attach
+## 10. Differences Among `premain`, `agentmain`, and Attach Capabilities
 
-Agent lúc khởi động và agent được nạp khi JVM đang chạy khác nhau về **thời điểm có quyền can thiệp**.
+Startup agents and agents loaded into an already-running JVM differ in **when they gain the right to intervene**.
 
-| Vấn đề | Agent lúc khởi động | Agent được attach sau khi chạy |
+| Aspect | Startup Agent | Agent Attached After Running |
 |---|---|---|
-| **Class đã được nạp trước agent?** | Ít hơn đối với class ứng dụng, nhưng một số class hệ thống vẫn có thể được nạp từ sớm | Có thể rất nhiều |
-| **Mục tiêu chính** | Đăng ký transformer trước các class quan trọng | Quan sát/biến đổi sau khi JVM đã hoạt động nếu được hỗ trợ |
-| **Khả năng can thiệp vào class đã nạp** | Không tự có chỉ từ đăng ký transformer | Cũng không tự có; cần retransform/redefine và điều kiện tương ứng |
-| **Yêu cầu triển khai** | Java agent JAR và cấu hình khởi động | Khả năng attach của VM, quyền truy cập, chính sách vận hành và agent |
-| **Độ tin cậy phạm vi** | Dễ kiểm soát hơn khi được cấu hình trước startup | Khó hơn vì nhiều class và call path đã hoạt động |
+| **Classes already loaded before agent?** | Fewer for application classes, though some system classes may still load early | Potentially very many |
+| **Primary goal** | Register transformers before key classes load | Observe/transform after the JVM is already active, if supported |
+| **Ability to affect loaded classes** | Not automatic just from registering a transformer | Also not automatic; requires retransform/redefine and matching conditions |
+| **Deployment requirements** | Java agent JAR and startup flags | VM attach capability, permissions, operational policy, and agent |
+| **Scope reliability** | Easier to control when configured pre-startup | Harder because many classes and call paths are already active |
 
-Không nên mặc định một ứng dụng luôn cho phép **dynamic attach**. JVM, phiên bản runtime, chính sách bảo mật và tùy chọn cấu hình có thể giới hạn hoặc vô hiệu hóa khả năng này. Ở một số môi trường đóng gói đặc biệt, API attach hoặc khả năng instrumentation không hiện diện như ở một JDK đầy đủ.
+Do not assume an application always allows **dynamic attach**. JVM versions, runtime configurations, security policies, and flags can restrict or disable this capability. In certain specialized packaging environments, attach APIs or instrumentation capabilities may not exist as in a full JDK.
 
-Từ góc nhìn triển khai, agent là mã có quyền ảnh hưởng trực tiếp JVM. Chỉ nạp mã tin cậy, kiểm tra nguồn/phân phối và có chính sách quản trị phù hợp.
+From an operational perspective, an agent is code with direct power over the JVM. Load only trusted code, verify its origin/distribution, and apply proper governance policies.
 
-## 11. Re-transformation và redefinition: thay class đã nạp có giới hạn
+## 11. Retransformation and Redefinition: Updating Loaded Classes with Limits
 
-Hai khái niệm thường xuất hiện:
+Two concepts frequently appear:
 
-- **Retransformation:** yêu cầu JVM chạy lại chuỗi transformer phù hợp trên class đã nạp, nếu hỗ trợ và class có thể biến đổi.
-- **Redefinition:** cung cấp định nghĩa bytecode mới cho những class đã nạp, nếu khả năng đó được JVM hỗ trợ và được cấu hình cho agent.
+- **Retransformation:** asks the JVM to re-run the applicable transformer chain over already-loaded classes, if supported and the class is modifiable.
+- **Redefinition:** supplies new class-file bytes for already-loaded classes, if supported by the JVM and configured for the agent.
 
-Cần kiểm tra các khả năng cụ thể như `Instrumentation.isRetransformClassesSupported()`, `Instrumentation.isRedefineClassesSupported()` và `Instrumentation.isModifiableClass(...)` khi áp dụng Java instrumentation thật.
+Verify specific capabilities such as `Instrumentation.isRetransformClassesSupported()`, `Instrumentation.isRedefineClassesSupported()`, and `Instrumentation.isModifiableClass(...)` when applying real Java instrumentation.
 
-**Không phải class nào cũng modifiable.** Không phải mọi phép thay bytecode đều hợp lệ. Việc VM hỗ trợ một chức năng không đồng nghĩa agent đã khai báo quyền sử dụng nó hoặc một class mục tiêu thỏa điều kiện.
+**Not every class is modifiable.** Not every bytecode change is valid. VM support for a feature does not mean the agent declared permission to use it or that a target class satisfies the conditions.
 
-### 11.1. Giới hạn thay đổi cấu trúc class
+### 11.1. Class Structural Change Limits
 
-Với cơ chế standard JVM class redefinition/retransformation trong những điều kiện thông thường, không được tùy tiện **thêm/xóa method**, **thêm/xóa field**, đổi cấu trúc quan hệ kế thừa hoặc thay đổi một số đặc điểm schema lớp. Những phép biến đổi kiểu này có thể bị từ chối.
+Under standard JVM class redefinition/retransformation in normal conditions, you cannot arbitrarily **add/remove methods**, **add/remove fields**, alter inheritance hierarchy structure, or change certain class schema characteristics. Such transformations may be rejected.
 
-Khả năng thay đổi phần thân method cũng có giới hạn xác minh, liên kết và trạng thái JVM. Vì vậy không nên dùng “dệt lại” như lời hứa có thể tái cấu trúc class sống theo bất kỳ cách nào.
+Even changing method bodies is subject to verification, linking, and JVM state constraints. Therefore, do not treat "re-weaving" as a promise to restructure live classes in any arbitrary way.
 
-### 11.2. Các stack frame đang hoạt động
+### 11.2. Active Stack Frames
 
-Một giới hạn quan trọng: sau khi class được định nghĩa lại, các **lời gọi đã đang thực thi** có thể tiếp tục với phiên bản mã cũ theo semantics của VM, trong khi những lần vào sau mới dùng mã mới.
+An important limit: after a class is redefined, **calls already executing** can continue with the old code version per VM semantics, while subsequent entries use the new code.
 
-Đó là lý do không thể kết luận “đổi class lúc 12:00 thì mọi lời gọi đang chạy từ 11:59 lập tức chịu advice mới”. Cần kiểm thử trường hợp method đang chạy lâu khi yêu cầu biến đổi.
+That is why you cannot conclude "changing a class at 12:00 immediately subjects calls running since 11:59 to the new advice." Test long-running methods when transformation is requested.
 
-### 11.3. Đổi bytecode không đồng nghĩa đổi mọi điểm đã quan sát
+### 11.3. Changing Bytecode Does Not Mean Changing Every Observed Point
 
-Một weaver có thể chèn hook tại **execution** của phương thức, nhưng không chèn ở **mọi call site**. Retransform lớp method đích cũng không tự biến đổi bytecode của tất cả caller khác.
+A weaver may insert hooks at method **execution**, without inserting them at **every call site**. Retransforming the target method's class also does not automatically transform the bytecode of all callers.
 
-Hãy hỏi điểm nào bị thay: method body, call site, constructor hay field access. **Địa điểm dệt** quyết định phạm vi can thiệp.
+Ask which site changed: method body, call site, constructor, or field access. **Weaving location** determines interception scope.
 
-## 12. Class loader: cùng tên lớp chưa chắc cùng class
+## 12. Class Loaders: Same Class Name Does Not Mean Same Class
 
-Trong Java, danh tính của một class không chỉ là tên nhị phân. **Class loader định nghĩa** cũng có vai trò quan trọng.
+In Java, a class's identity is not merely its binary name. The **defining class loader** also plays a critical role.
 
-Hai module hoặc hệ plugin có thể nạp những lớp cùng tên nhưng dưới các class loader khác nhau. Một cấu hình transformer chọn tên `com.example.Service` có thể bắt gặp nhiều class không cùng danh tính runtime.
+Two modules or plugin systems can load classes with identical names under different class loaders. A transformer configuration matching `com.example.Service` may encounter multiple classes without the same runtime identity.
 
-Những câu hỏi cần xác minh:
+Questions to verify:
 
-- Class mục tiêu thật sự được định nghĩa bởi loader nào?
-- Transformer có được gọi cho loader đó?
-- Có loader nào loại trừ instrumentation hay không?
-- Code ứng dụng đang gọi tới **bản class nào**?
-- Có bao nhiêu phiên bản class được nạp trong cùng tiến trình?
-- Có xảy ra class loader isolation khiến một lời gọi proxy/cast lỗi không?
+- Which loader actually defines the target class?
+- Is the transformer invoked for that loader?
+- Does any loader exclude instrumentation?
+- Which **version of the class** is application code calling?
+- How many versions of the class are loaded in the same process?
+- Does class loader isolation cause proxy/cast calls to fail?
 
-Một advice log tên method `Service.execute` không đủ để chứng minh nó thuộc đúng module/runtime class instance mà người triển khai quan tâm.
+An advice logging method name `Service.execute` is insufficient to prove it belongs to the exact module/runtime class instance the deployer cares about.
 
-### 12.1. Bootstrap classes và class hệ thống
+### 12.1. Bootstrap Classes and System Classes
 
-Các class cốt lõi của JVM có thể chịu chính sách đặc biệt về class loading và transformation. Việc instrument chúng cần cân nhắc khả năng tiếp cận, chuỗi phụ thuộc và nguy cơ phá các cơ chế mà chính agent dựa vào.
+Core JVM classes may be subject to special class loading and transformation policies. Instrumenting them requires weighing accessibility, dependency chains, and the risk of breaking mechanisms the agent itself relies upon.
 
-Một transformer ghi log bằng các API Java tại mọi lần class loading có thể tự kích hoạt thêm việc nạp lớp. Nếu áp dụng phạm vi quá rộng, có nguy cơ **đệ quy, vòng phụ thuộc hoặc làm startup bất ổn**.
+A transformer logging via Java APIs on every class load can trigger additional class loading itself. If applied too broadly, there is a risk of **recursion, circular dependencies, or startup instability**.
 
-Cách tiếp cận thực tế: chọn lớp mục tiêu hẹp, tránh can thiệp các lớp hạ tầng cốt lõi khi chưa có thiết kế và kiểm thử phù hợp.
+Practical approach: keep target classes narrow and avoid intervening in core infrastructure classes without proper design and testing.
 
-## 13. Module system và quyền truy cập trên JVM hiện đại
+## 13. Module System and Access Permissions on Modern JVMs
 
-Từ Java 9, **Java Platform Module System (JPMS)** ảnh hưởng đến khả năng đọc và truy cập package, method và field giữa các module.
+Since Java 9, the **Java Platform Module System (JPMS)** governs readability and access to packages, methods, and fields across modules.
 
-Cần phân biệt:
+Distinguish:
 
-- **Exports:** một module công bố package cho việc sử dụng API theo cơ chế module.
-- **Opens:** cho phép một số hình thức reflective access tới thành phần bên trong theo điều kiện module.
-- **Class loading:** định nghĩa class nào, từ module/loader nào.
-- **Instrumentation:** khả năng quan sát và biến đổi class theo hợp đồng VM/agent.
+- **Exports:** a module exposes a package for API usage per module rules.
+- **Opens:** permits certain forms of deep reflective access to internals under module conditions.
+- **Class loading:** defines which class comes from which module/loader.
+- **Instrumentation:** ability to observe and transform classes per VM/agent contracts.
 
-Một agent có khả năng nhận bytecode **không mặc nhiên có quyền reflective access vô hạn** tới mọi private member. Ngược lại, mở package cho reflection không tự cung cấp join point field-write mà công cụ AOP chưa hỗ trợ.
+An agent capable of receiving bytecode **does not automatically gain unlimited reflective access** to every private member. Conversely, opening a package for reflection does not provide field-write join points unsupported by the AOP tool.
 
-Có các API/module configuration giúp điều chỉnh quan hệ đọc/mở package trong phạm vi được phép, nhưng cần đánh giá rủi ro trước khi mở rộng truy cập.
+APIs/module configurations exist to adjust read/open relationships within permitted bounds, yet risks must be evaluated before broadening access.
 
-### 13.1. Sai lầm thường gặp
+### 13.1. Common Mistake
 
-Một advice muốn đọc private field và gặp lỗi truy cập. Người triển khai kết luận “weaving hỏng”. Nhưng nguyên nhân có thể chỉ ở **runtime reflection/module access** của chính mã advice; bytecode weave vẫn có thể đã được áp dụng đúng.
+An advice tries to read a private field and hits an access error. The developer concludes "weaving is broken." Yet the cause may lie solely in **runtime reflection/module access** of the advice code itself; bytecode weaving may still have been applied correctly.
 
-Phải xác định lỗi phát sinh khi **transform class**, **verify/link class** hay **advice gọi reflective access**.
+Determine whether the error occurs during **class transformation**, **class verification/linking**, or **advice reflective access**.
 
-## 14. Bytecode format, verifier và version compatibility
+## 14. Bytecode Format, Verifier, and Version Compatibility
 
-Khi weaving can thiệp vào bytecode, mã tạo ra phải thỏa quy tắc JVM: cấu trúc class file hợp lệ, kiểu trên operand stack phù hợp, stack map frames khi cần, access hợp lệ, tham chiếu constant pool và ràng buộc của các method.
+When weaving alters bytecode, the resulting code must satisfy JVM rules: valid class file structure, matching operand stack types, stack map frames where needed, legal access, constant pool references, and method constraints.
 
-Những hiện tượng có thể gặp:
+Symptoms you may encounter:
 
-- `ClassFormatError`: class file không có cấu trúc được chấp nhận.
-- `VerifyError`: bytecode không thỏa quy tắc xác minh.
-- `UnsupportedClassVersionError`: class file yêu cầu một phiên bản JVM không tương thích.
-- `NoSuchMethodError` hoặc `IllegalAccessError`: một số lỗi liên kết khi mã thực thi tham chiếu thành phần không phù hợp.
+- `ClassFormatError`: the class file does not have an acceptable structure.
+- `VerifyError`: bytecode violates verification rules.
+- `UnsupportedClassVersionError`: the class file requires an incompatible JVM version.
+- `NoSuchMethodError` or `IllegalAccessError`: linkage errors when executed code references mismatched members.
 
-**Không phải hễ nhìn thấy các lỗi đó thì weaving là thủ phạm.** Lỗi có thể do artifact build/deploy không khớp, thư viện không tương thích hoặc mã sinh từ công cụ khác.
+**Seeing these errors does not automatically mean weaving is the culprit.** Errors can stem from mismatched build/deploy artifacts, incompatible libraries, or code generated by other tools.
 
-Phương pháp điều tra tốt:
+Good investigation method:
 
-1. Xác định file class thực tế được nạp.
-2. So sánh artifact **trước và sau** biến đổi nếu có.
-3. Xác minh JDK, class file version, classpath/module path.
-4. Kiểm tra cause và stack trace/diagnostic của transformer hoặc verifier.
-5. Tạo một ca tái hiện tối thiểu để cô lập lỗi.
+1. Identify the actual class file being loaded.
+2. Compare artifacts **before and after** transformation if available.
+3. Verify JDK, class file version, and classpath/module path.
+4. Inspect the cause and stack trace/diagnostics of the transformer or verifier.
+5. Build a minimal reproduction to isolate the failure.
 
-Không nên sửa logic nghiệp vụ khi bằng chứng đang chỉ vào vấn đề bytecode compatibility.
+Do not alter business logic when evidence points to a bytecode compatibility issue.
 
-## 15. Những giới hạn về loại join point
+## 15. Limits on Join Point Kinds
 
-Một yêu cầu “ghi log mọi thao tác” rất dễ vượt ngoài mô hình can thiệp của một công cụ.
+A request to "log every operation" easily exceeds a tool's interception model.
 
-| Hoạt động | Proxy method-interface | Bytecode weaving/agent có mô hình phù hợp |
+| Operation | Interface-Method Proxy | Bytecode Weaving/Agent with Suitable Model |
 |---|---|---|
-| Lời gọi method giao diện qua proxy | Có thể chặn | Có thể nếu cơ chế và phạm vi hỗ trợ |
-| Gọi trực tiếp vào target | Không qua handler proxy | Có thể ở execution/call site đã được dệt |
-| Private method trong target | Không tự có interception riêng | Có thể nếu loại điểm và phạm vi hỗ trợ |
-| Static method | Không đi qua instance interface proxy | Có thể theo cơ chế weaving phù hợp |
-| Constructor call/execution | Proxy target thông thường không tự chặn | Một số mô hình có khả năng; cần xét semantics |
-| Field get/set trực tiếp | Không phải method giao diện | Có thể nếu mô hình có field join point và weaving đúng mã |
-| Native method body | Không phải mã bytecode Java thông thường để chèn vào thân native | Cần cơ chế khác hoặc can thiệp ở ranh giới Java/nền tảng |
-| Hoạt động ở tiến trình khác | Không nằm trong proxy này | Không tự nằm trong JVM đang instrument |
+| Interface method call via proxy | Can intercept | Possible if mechanism and scope support it |
+| Direct call to target | Bypasses proxy handler | Possible at woven execution/call site |
+| Private method inside target | No automatic separate interception | Possible if point kind and scope support it |
+| Static method | Does not pass through instance interface proxy | Possible via suitable weaving mechanism |
+| Constructor call/execution | Target proxy normally does not intercept | Some models have capability; check semantics |
+| Direct field get/set | Not an interface method | Possible if model has field join points and weaves right code |
+| Native method body | Not standard Java bytecode to inject into native body | Requires different mechanism or Java/platform boundary interception |
+| Activity in another process | Outside this proxy | Not automatically inside the instrumented JVM |
 
-Từ “có thể” **không phải** lời hứa mọi công cụ bytecode sẽ làm được. Công cụ cần định nghĩa **loại join point**, một vị trí trong mã có thể can thiệp, phạm vi weaving và semantics advice hợp lệ.
+The word "possible" is **not** a promise that every bytecode tool can do it. A tool must define the **join point kind**, an interceptable code location, weaving scope, and valid advice semantics.
 
-### 15.1. Truy cập trường qua reflection hoặc cơ chế bộ nhớ khác
+### 15.1. Field Access via Reflection or Other Memory Mechanisms
 
-Một công cụ hỗ trợ field get/set tại bytecode truy cập trường thông thường **không tự bao phủ tất cả** các thay đổi trạng thái thông qua reflection, method handle, native memory hoặc cơ chế đặc biệt.
+A tool supporting field get/set on normal bytecode field access **does not automatically cover all** state mutations via reflection, method handles, native memory, or special mechanisms.
 
-Muốn quan sát mọi thay đổi bất biến nghiệp vụ, thường cần đặt chính sách ở ranh giới sở hữu trạng thái, không chỉ tin vào một nhóm instruction.
+To observe all business invariant changes, policies usually belong at state-ownership boundaries rather than trusting a single group of instructions.
 
-### 15.2. Constructor và quá trình khởi tạo
+### 15.2. Constructors and the Initialization Process
 
-“Có constructor execution join point” không đồng nghĩa “đếm được mọi object allocation”. Các đường tạo đối tượng khác nhau, quá trình constructor delegation và tình trạng object chưa khởi tạo đầy đủ cần được xem xét.
+"Having a constructor execution join point" does not mean "counting every object allocation." Different object creation paths, constructor delegation, and partially initialized object states must be considered.
 
-Một advice làm lộ `this` trong constructor, đọc trạng thái chưa sẵn sàng hoặc gọi virtual method quá sớm có thể gây lỗi khó chẩn đoán. Không áp dụng advice constructor như wrapper method thông thường mà bỏ qua quy tắc khởi tạo của Java.
+Advice that leaks `this` inside a constructor, reads uninitialized state, or calls virtual methods too early can cause hard-to-diagnose bugs. Do not treat constructor advice like an ordinary method wrapper while ignoring Java initialization rules.
 
-## 16. Dynamic dispatch, reflection, method handle và mã sinh
+## 16. Dynamic Dispatch, Reflection, Method Handles, and Generated Code
 
-Java có nhiều đường tạo lời gọi:
+Java has multiple ways to issue calls:
 
-- Lời gọi thông thường trong source.
-- Gọi qua interface hoặc virtual dispatch.
-- Gọi qua `Method.invoke` (reflection).
-- Gọi qua method handle và `invokedynamic` trong những trường hợp phù hợp.
-- Lambda, class sinh động hoặc proxy do runtime tạo.
-- Lời gọi tới native method qua JNI hoặc ranh giới khác.
+- Normal calls in source code.
+- Calls via interface or virtual dispatch.
+- Calls via `Method.invoke` (reflection).
+- Calls via method handles and `invokedynamic` where applicable.
+- Lambdas, dynamically generated classes, or runtime-created proxies.
+- Calls to native methods via JNI or other boundaries.
 
-Độ bao phủ phụ thuộc **điểm dệt**:
+Coverage depends on the **weaving point**:
 
-- Nếu weaving ở **method execution**, phần thân của phương thức đã được dệt có thể được quan sát dù caller dùng reflection, nếu runtime thực sự vào phần thân đó.
-- Nếu weaving ở **call site tĩnh**, lời gọi phát sinh bằng reflection hoặc mã sinh khác có thể không đi qua những call site đã được dệt trong source ban đầu.
-- Nếu can thiệp bằng **proxy**, chỉ các lời gọi đi qua đối tượng trung gian được bao phủ.
-- Nếu class được sinh/nạp sau khi bộ dệt kích hoạt, cần xác minh class đó có đi qua transformer và phù hợp các bộ lọc.
+- If weaving at **method execution**, the woven method body can be observed even if the caller uses reflection, provided runtime actually enters that body.
+- If weaving at **static call sites**, calls issued via reflection or other generated code may not pass through call sites woven in the original source.
+- If intercepting via **proxy**, only calls traversing the intermediary object are covered.
+- If classes are generated/loaded after the weaver activates, verify those classes pass through the transformer and satisfy filters.
 
-Không nên xem “gọi cùng tên method” là bảo đảm đi qua cùng loại join point.
+Do not treat "calling the same method name" as a guarantee of passing through the same join point kind.
 
-## 17. Native code và giới hạn của nền tảng JVM
+## 17. Native Code and JVM Platform Limits
 
-Bytecode weaving chuyên xử lý những phần của chương trình thể hiện bằng bytecode tương ứng. Mã native nằm bên ngoài thân bytecode của phương thức Java.
+Bytecode weaving specializes in parts of a program expressed in corresponding bytecode. Native code lies outside the bytecode body of Java methods.
 
-Một lời gọi Java **đi vào ranh giới native** có thể được quan sát bằng một số phương thức can thiệp ở phía Java, nếu mô hình hỗ trợ. Nhưng một bộ dệt bytecode Java không tự chèn advice vào từng instruction máy bên trong thư viện native.
+A Java call **crossing into a native boundary** can be observed by certain Java-side interception methods if supported by the model. However, a Java bytecode weaver does not automatically inject advice into every machine instruction inside a native library.
 
-Các trường hợp cần giải pháp khác có thể bao gồm:
+Cases requiring different solutions may include:
 
-- Thao tác bộ nhớ native.
-- Tương tác driver hoặc runtime nền tảng.
-- Sự kiện hệ điều hành hoặc file system do tiến trình khác thực hiện.
-- Thay đổi ở hệ thống bên ngoài sau một lời gọi mạng.
-- Hoạt động ở database sau khi Java đã gửi yêu cầu.
+- Native memory operations.
+- Driver or platform runtime interactions.
+- OS or file-system events performed by other processes.
+- Changes in external systems following a network call.
+- Database operations after Java has sent a request.
 
-**AOP trong một JVM không phải hệ thống observability toàn vũ trụ.** Một advice bao quanh `sendMessage()` chỉ biết phương thức Java đó rời phạm vi theo hợp đồng; nó không tự xác nhận message đã được một tiến trình khác xử lý xong.
+**AOP inside one JVM is not a universe-wide observability system.** Advice wrapping `sendMessage()` only knows that the Java method returned per contract; it does not automatically confirm the message was processed by another process.
 
-## 18. AOT, native image và môi trường bị giới hạn
+## 18. AOT, Native Image, and Restricted Environments
 
-Một số hệ thống chạy dưới môi trường **ahead-of-time compilation (AOT)**, native image hoặc nền tảng có giới hạn động đối với class loading, reflection, attach và instrumentation.
+Some systems run under **ahead-of-time compilation (AOT)**, native image, or platforms with dynamic restrictions on class loading, reflection, attach, and instrumentation.
 
-Khi đó cần đánh giá riêng:
+In those cases, evaluate separately:
 
-- Có JVM với API `java.lang.instrument` giống triển khai thông thường không?
-- Cơ chế runtime class loading/bytecode transform có tồn tại không?
-- Có thể dùng dynamic proxy/reflection ở mức nào?
-- Những metadata nào còn được giữ?
-- Có quy tắc khai báo trước hoặc build-time configuration không?
-- Chính sách nền tảng có cho phép agent attach không?
+- Does a JVM with `java.lang.instrument` exist as in standard deployments?
+- Do runtime class loading/bytecode transformation mechanisms exist?
+- To what extent can dynamic proxies/reflection be used?
+- Which metadata remains preserved?
+- Are ahead-of-time declarations or build-time configurations required?
+- Does platform policy permit agent attachment?
 
-Không được kết luận “nếu Java 17 source biên dịch được thì mọi runtime đều cho chạy Java agent theo cách đó”. JDK chuẩn trên JVM và bản build AOT có thể có những năng lực rất khác nhau.
+Do not conclude "if Java 17 source compiles, every runtime allows running a Java agent that way." A standard JDK on the JVM and an AOT build can have vastly different capabilities.
 
-## 19. Giới hạn của attach và bảo mật vận hành
+## 19. Attach Restrictions and Operational Security
 
-Can thiệp vào JVM đang chạy là khả năng nhạy cảm. Một agent đủ quyền có thể quan sát hoặc thay đổi hành vi sâu bên trong ứng dụng.
+Intervening in a running JVM is a sensitive capability. A sufficiently privileged agent can observe or alter deep application behavior.
 
-Những câu hỏi vận hành:
+Operational questions:
 
-- Ai được phép khởi động JVM kèm `-javaagent`?
-- Ai được phép attach agent khi chạy?
-- Agent JAR được lấy từ đâu, kiểm tra và cập nhật thế nào?
-- Môi trường production có tắt dynamic attach hoặc hạn chế API này không?
-- Có chính sách audit với những thay đổi instrumentation không?
-- Có thể rollback mà không làm mất trạng thái hoặc gây ngắt quãng không?
-- Có đo chi phí và tác động bảo mật của agent không?
+- Who is permitted to launch the JVM with `-javaagent`?
+- Who is permitted to attach an agent at runtime?
+- Where is the agent JAR obtained, and how is it verified and updated?
+- Does production disable dynamic attach or restrict this API?
+- Is there an audit policy for instrumentation changes?
+- Can it be rolled back without losing state or causing disruption?
+- Are the agent's overhead and security impact measured?
 
-**Không dùng agent như cách lách kiểm soát truy cập.** Cần tuân thủ chính sách của môi trường và xem agent như thành phần mã có mức tin cậy cao.
+**Never use an agent to bypass access controls.** Follow environmental policies and treat agents as high-trust code components.
 
-### 19.1. Quyền instrumentation không phải quyền đọc mọi dữ liệu
+### 19.1. Instrumentation Rights Are Not Rights to Read All Data
 
-Một agent có thể nhận bytecode ở một giai đoạn phù hợp, nhưng điều đó không đồng nghĩa có thể đọc trực tiếp mọi dữ liệu nghiệp vụ hoặc các thành phần private qua Java reflection mà không có quy tắc module/access tương ứng.
+An agent may receive bytecode at an appropriate stage, yet that does not mean it can directly read all business data or private members via Java reflection without corresponding module/access rules.
 
-Việc một phép biến đổi bytecode được phép cũng không đồng nghĩa một pointcut được phép **thay đối số hoặc short-circuit** trên mọi loại join point. Đây là các mức quyền năng khác nhau.
+Permitted bytecode transformation also does not mean a pointcut is allowed to **alter arguments or short-circuit** every join point kind. These are distinct privilege levels.
 
-## 20. Thứ tự transformer và tương tác giữa nhiều công cụ
+## 20. Transformer Ordering and Interactions Across Multiple Tools
 
-Một JVM có thể có nhiều agent/transformer cùng tham gia. Mã cuối cùng có thể chịu ảnh hưởng của **thứ tự áp dụng biến đổi**, khả năng retransformation và sự tương thích của các thay đổi.
+A JVM can have multiple agents/transformers participating simultaneously. Final code can be affected by **transformation application order**, retransformation support, and change compatibility.
 
-Các rủi ro:
+Risks:
 
-- Hai transformer cùng dựa vào cấu trúc bytecode ban đầu nhưng một transformer chạy sau đã thấy mã biến đổi.
-- Một công cụ chèn một lời gọi helper mà class loader khác không tìm thấy.
-- Một transformer thay đổi tên/trạng thái phương thức và ảnh hưởng tới phép nhận diện của công cụ khác.
-- Mã mới tạo ra không còn thỏa stack map frame/verification.
-- Khi retransformation, các quy tắc có thể khác lúc load lần đầu.
-- Hai aspect cùng chặn một join point nhưng dùng thứ tự advice không được hiểu đúng.
+- Two transformers both rely on original bytecode structure, yet the later transformer sees transformed code.
+- One tool injects a helper call that another class loader cannot find.
+- One transformer renames/alters method state, breaking another tool's recognition.
+- Newly produced code no longer satisfies stack map frames/verification.
+- During retransformation, rules may differ from first load.
+- Two aspects intercept the same join point without properly understood advice ordering.
 
-Nếu lỗi chỉ xuất hiện khi chạy **kết hợp** nhiều công cụ, cần thử tối thiểu từng công cụ rồi kiểm chứng tương tác. Không nên sửa pointcut một cách mù quáng khi nguyên nhân thật là bytecode đã bị biến đổi bởi một công cụ khác.
+If a bug appears only when running multiple tools **together**, isolate tools individually and verify interactions. Do not blindly edit pointcuts when the real cause is bytecode already altered by another tool.
 
-## 21. Class initialization và thứ tự khởi động
+## 21. Class Initialization and Startup Ordering
 
-Một số mã chạy rất sớm trong vòng đời JVM: static initializer, code của class loader, code của agent và những thành phần logging hoặc cấu hình thiết yếu.
+Certain code runs very early in the JVM lifecycle: static initializers, class loader code, agent code, and essential logging or configuration components.
 
-Nếu advice hoặc transformer **dùng cùng những class đang được định nghĩa**, có thể phát sinh phụ thuộc vòng:
+If advice or a transformer **uses the very classes currently being defined**, circular dependencies can arise:
 
 ~~~text
-Transformer đang nạp helper A
+Transformer is loading helper A
         |
         v
-Helper A lại phụ thuộc class B
+Helper A depends on class B
         |
         v
-Transformer tiếp tục chặn class B
+Transformer intercepts class B next
         |
         v
-B cố dùng lại A trước khi A khởi tạo xong
+B tries to use A before A finishes initializing
 ~~~
 
-Không phải mọi lần class được nạp bởi agent đều gặp lỗi này; sơ đồ là tình huống rủi ro. Nhưng đây là lý do nên giữ transformer/agent bootstrap **đơn giản, có bộ lọc, ít phụ thuộc** và không thực hiện logging phức tạp tại mọi class load.
+Not every class loaded by an agent hits this error; the diagram illustrates a risk scenario. Still, this is why transformer/agent bootstrap code should be kept **simple, filtered, with minimal dependencies**, avoiding complex logging on every class load.
 
-### 21.1. Điều kiện đặt breakpoints/debug
+### 21.1. Conditions for Breakpoints/Debugging
 
-Khi instrumentation chạy tại class loading, lỗi có thể xuất hiện trước khi logger ứng dụng được cấu hình. Cần chuẩn bị kênh chẩn đoán và cách giảm phạm vi class mục tiêu.
+When instrumentation runs during class loading, errors can arise before the application logger is configured. Prepare diagnostic channels and ways to narrow target class scope.
 
-Không đánh giá toàn bộ kết quả chỉ bằng một dòng log vắng mặt ở giai đoạn rất sớm.
+Do not judge the entire outcome solely by a missing log line at a very early stage.
 
-## 22. JIT và việc thay đổi mã khi JVM đã tối ưu
+## 22. JIT and Changing Code After JVM Optimization
 
-JVM có thể tối ưu bytecode bằng Just-In-Time compilation khi chương trình chạy. Điều đó không biến bytecode weaving thành “chỉ dệt khi interpreter chạy”.
+The JVM can optimize bytecode via Just-In-Time compilation while running. That does not turn bytecode weaving into "only woven while the interpreter runs."
 
-Nếu một class được redefine/retransform thành công theo hợp đồng VM, JVM phải quản lý tính đúng đắn của mã đang chạy và các bản tối ưu theo cơ chế của chính VM. Nhưng:
+If a class is successfully redefined/retransformed per VM contract, the JVM must manage correctness of running code and optimized versions per its own mechanisms. However:
 
-- **Không đảm bảo mọi frame đang hoạt động lập tức dùng phiên bản mới**.
-- Chi phí có thể tăng do hủy/tạo lại một số tối ưu.
-- Không nên đưa ra lời hứa về throughput hoặc latency khi chưa đo.
-- Phân tích profiler cần phân biệt chi phí advice, dispatch, instrumentation và nghiệp vụ.
+- **There is no guarantee active frames immediately switch to the new version**.
+- Overhead can increase from deoptimizing/recompiling optimizations.
+- Do not make promises about throughput or latency without measuring.
+- Profiler analysis must separate advice, dispatch, instrumentation, and business costs.
 
-**Khả năng hot-swap một số mã** không phải cơ chế triển khai thay đổi không gián đoạn tuyệt đối, càng không phải giấy phép thay đổi mọi schema class.
+**The ability to hot-swap some code** is not a zero-disruption deployment mechanism for all changes, and certainly not a license to mutate any class schema.
 
-## 23. Runtime AOP và tính đúng đắn nghiệp vụ
+## 23. Runtime AOP and Business Correctness
 
-Một aspect có thể chạy ở vùng điều khiển quan trọng, không chỉ in log. Nếu around advice có quyền quyết định có gọi continuation hay không, các rủi ro gồm:
+An aspect can execute in critical control paths, not just print logs. If an around advice decides whether to call the continuation, risks include:
 
-- **Bỏ qua phần gốc:** không gọi `proceed` làm nghiệp vụ không chạy.
-- **Gọi nhiều lần:** retry không kiểm soát dẫn tới thao tác lặp.
-- **Đổi giá trị trả về:** caller nhận kết quả không phù hợp hợp đồng.
-- **Che ngoại lệ gốc:** mã logger/cleanup tự ném lỗi khác trong `finally`.
-- **Thay đối số không hợp lệ:** làm sai validation hoặc invariant.
-- **Tương tác nhiều aspect:** thứ tự advice làm thay đổi tập thao tác được quan sát.
+- **Skipping the original body:** not calling `proceed` prevents business logic from running.
+- **Calling multiple times:** uncontrolled retries cause duplicate operations.
+- **Altering return values:** callers receive results violating contracts.
+- **Masking original exceptions:** logger/cleanup code throws another error inside `finally`.
+- **Invalid argument modifications:** breaks validation or invariants.
+- **Multi-aspect interaction:** advice ordering alters the observed set of operations.
 
-Một advice đo thời gian thường muốn **không thay đổi hành vi nghiệp vụ**. Điều đó nên được kiểm thử: cùng đầu vào, cùng kết quả/ngoại lệ, cùng số lần thực thi phần gốc, trừ phần overhead được cho phép.
+Timing advice usually wants to **leave business behavior unchanged**. Test this: same inputs, same results/exceptions, same execution count of the original body, aside from permitted overhead.
 
-### 23.1. Một lần proceed chưa chắc phần gốc chạy một lần
+### 23.1. Calling `proceed` Once Does Not Guarantee Original Runs Once
 
-Trong chuỗi nhiều around advice, `proceed` có thể chuyển sang advice kế tiếp chứ không đi thẳng phần gốc. Advice phía trong có thể short-circuit hoặc, nếu công cụ cho phép, gọi tiếp nhiều lần.
+In a chain of multiple around advice, `proceed` may pass control to the next advice rather than directly to the original body. An inner advice can short-circuit or, if permitted by the tool, invoke the continuation multiple times.
 
-Không suy từ số log của advice bên ngoài thành số lần side effect nghiệp vụ.
+Do not infer business side-effect counts from the log count of an outer advice.
 
-## 24. Concurrency, context và dữ liệu riêng tư
+## 24. Concurrency, Context, and Private Data
 
-Một aspect có thể được kích hoạt đồng thời trên nhiều thread. Nếu trạng thái quan sát được lưu ở một biến static dùng chung, dữ liệu của các lời gọi có thể bị ghi đè.
+An aspect can be triggered concurrently across multiple threads. If observed state is stored in a shared static variable, data from different calls can overwrite one another.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-- Giữ thời điểm bắt đầu, số lần retry và context liên quan trong **phạm vi invocation**.
-- Khi dùng ngữ cảnh theo thread, cần lưu và phục hồi đúng cho lời gọi lồng nhau.
-- Không mặc định `ThreadLocal` lan truyền sang tác vụ bất đồng bộ hoặc thread khác.
-- Không đưa đối tượng join point thô và mảng đối số mutable sang queue xử lý về sau nếu hợp đồng không cho phép.
-- Chỉ ghi dữ liệu tối thiểu; che token, account ID và những trường nhạy cảm.
-- Không gọi `toString()` trên mọi đối số một cách tự động.
+- Keep start timestamps, retry counts, and related context within **invocation scope**.
+- When using thread-scoped context, save and restore properly for nested calls.
+- Do not assume `ThreadLocal` propagates to async tasks or other threads.
+- Do not pass raw join point objects and mutable argument arrays to async queues unless permitted by contract.
+- Log minimal data; mask tokens, account IDs, and sensitive fields.
+- Do not call `toString()` automatically on every argument.
 
-Can thiệp sâu làm tăng khả năng quan sát, nhưng cũng tăng **bề mặt dữ liệu mà mã instrumentation tiếp cận**. Số lượng dữ liệu có thể lấy không phải lý do để lưu tất cả.
+Deep interception increases observability, but also expands **the data surface instrumentation touches**. Being able to access data is not a reason to record everything.
 
-## 25. Vấn đề hiệu năng: chi phí không chỉ nằm ở handler
+## 25. Performance: Overhead Is Not Only in the Handler
 
-Tùy cơ chế, overhead có thể đến từ:
+Depending on the mechanism, overhead can stem from:
 
-1. Dispatch qua proxy/interceptor.
-2. Kiểm tra pointcut động tại từng lần gọi.
-3. Tạo object/record chứa join point context.
-4. Boxing/unboxing, reflection hoặc chuyển đổi đối số.
-5. Logging, serialization và gửi sự kiện đi xa.
-6. Việc chèn hook vào những method tần suất cao.
-7. Chi phí class loading và transformer.
-8. Retransformation, verification và tối ưu JIT bị ảnh hưởng.
-9. Đồng bộ/lock trong advice hoặc global metrics.
-10. Vòng lặp recursion hoặc retry gây thực thi thừa.
+1. Dispatch via proxy/interceptor.
+2. Dynamic pointcut evaluation on each call.
+3. Allocating objects/records holding join point context.
+4. Boxing/unboxing, reflection, or argument conversion.
+5. Logging, serialization, and remote event emission.
+6. Injecting hooks into high-frequency methods.
+7. Class loading and transformer costs.
+8. Retransformation, verification, and disrupted JIT optimizations.
+9. Synchronization/locks inside advice or global metrics.
+10. Recursion loops or retries causing redundant executions.
 
-Một ví dụ:
+An example:
 
 ~~~text
-method A được gọi 5 lần/giây → instrumentation có thể chấp nhận
-method B được gọi 2 triệu lần/giây → cùng advice có thể là hot-path bottleneck
+method A called 5 times/sec -> instrumentation may be acceptable
+method B called 2 million times/sec -> same advice may be a hot-path bottleneck
 ~~~
 
-Số liệu ở đây **chỉ minh họa tần suất**, không phải benchmark đo được. Chi phí thật phụ thuộc workload/JVM/bytecode và chính sách quan sát.
+These numbers **only illustrate frequency**, not measured benchmarks. Actual cost depends on workload/JVM/bytecode and observability policies.
 
-### 25.1. Chọn điểm cần quan sát, không phải chọn mọi điểm có thể
+### 25.1. Select Points Worth Observing, Not Every Possible Point
 
-Pointcut bao phủ “mọi method” làm nguy cơ overhead, vòng lặp logging và dữ liệu quá tải tăng. Ưu tiên ranh giới có nghĩa: API quan trọng, service operation hoặc tập nhỏ được kiểm chứng.
+Pointcuts covering "every method" raise overhead, logging loops, and data overload risks. Prefer meaningful boundaries: key APIs, service operations, or a small verified set.
 
-Nếu công cụ có static matching, loại sớm những điểm không thể khớp giúp giảm kiểm tra động. Nhưng việc tối ưu thực tế vẫn phụ thuộc engine.
+If a tool supports static matching, pruning impossible points early reduces dynamic checks. Actual optimization still depends on the engine.
 
-## 26. Những lỗi triển khai thường gặp
+## 26. Common Deployment Mistakes
 
-### 26.1. “Bật agent là mọi method được intercept”
+### 26.1. "Enabling an agent intercepts every method"
 
-**Sai:** transformer có thể chỉ quan sát class loading, hoặc phạm vi biến đổi chỉ gồm một số class.
+**Wrong:** the transformer might only observe class loading, or transformation scope might cover only selected classes.
 
-**Đúng:** kiểm tra những class/điểm thực sự được biến đổi và ca thử chứng minh advice chạy.
+**Right:** verify which classes/points are actually transformed and run tests proving advice executes.
 
-### 26.2. “Class đã được nạp vẫn tự dệt lại sau khi bật transformer”
+### 26.2. "Already-loaded classes re-weave automatically after enabling a transformer"
 
-**Sai:** đăng ký transformer sau class loading không tự thay class đã định nghĩa.
+**Wrong:** registering a transformer after class loading does not alter already-defined classes.
 
-**Đúng:** chỉ retransform/redefine nếu VM/công cụ/class hỗ trợ, và kiểm chứng giới hạn.
+**Right:** only retransform/redefine if supported by VM/tool/class, and verify the limits.
 
-### 26.3. “Đọc được Method/Field qua reflection nghĩa là chặn được mọi truy cập”
+### 26.3. "Reading Method/Field via reflection means intercepting every access"
 
-**Sai:** metadata access và join point interception là hai khả năng khác nhau.
+**Wrong:** metadata access and join point interception are two different capabilities.
 
-**Đúng:** xác minh loại điểm và đường weave.
+**Right:** verify point kinds and weaving paths.
 
-### 26.4. “Chỉ cần thêm wildcard vào pointcut để chặn constructor/field”
+### 26.4. "Just add a wildcard to the pointcut to intercept constructors/fields"
 
-**Sai:** pointcut chỉ chọn trong miền join point model hiện có.
+**Wrong:** pointcuts only select within the existing join point model.
 
-**Đúng:** muốn loại điểm mới phải có cơ chế hỗ trợ.
+**Right:** new point kinds require supporting mechanisms.
 
-### 26.5. “Một proxy được tạo thì caller nào cũng đi qua nó”
+### 26.5. "Once a proxy is created, every caller goes through it"
 
-**Sai:** caller có thể giữ target và gọi trực tiếp.
+**Wrong:** callers can hold the target and call directly.
 
-**Đúng:** đảm bảo các entry point mong muốn dùng đúng ranh giới.
+**Right:** ensure intended entry points use the right boundary.
 
-### 26.6. “Static/final/private luôn không thể can thiệp bằng mọi AOP”
+### 26.6. "Static/final/private can never be intercepted by any AOP"
 
-**Sai:** đó là những giới hạn phụ thuộc kiểu proxy/subclass và mô hình weaving.
+**Wrong:** those are limits tied to proxy/subclass types and weaving models.
 
-**Đúng:** mô tả ràng buộc cụ thể thay vì phủ định phổ quát.
+**Right:** state concrete constraints rather than universal negations.
 
-### 26.7. “Lỗi khi startup luôn là lỗi logic runtime”
+### 26.7. "Startup errors are always runtime logic bugs"
 
-**Sai:** load-time transformer hoặc JVM verifier có thể phát hiện lỗi lúc startup.
+**Wrong:** load-time transformers or the JVM verifier can flag errors at startup.
 
-**Đúng:** phân biệt nguyên nhân, pha phát hiện, class loader, bytecode và mã advice.
+**Right:** distinguish cause, detection phase, class loader, bytecode, and advice code.
 
-### 26.8. “Advice log RETURNED tức nghiệp vụ đã thành công”
+### 26.8. "Advice logging RETURNED means business succeeded"
 
-**Sai:** method có thể trả một trạng thái từ chối hoặc một future chưa hoàn tất.
+**Wrong:** the method might return a rejection status or an incomplete future.
 
-**Đúng:** phân biệt normal return và business outcome/async completion.
+**Right:** distinguish normal return from business outcome/async completion.
 
-### 26.9. “Runtime instrumentation không cần kiểm thử production-like”
+### 26.9. "Runtime instrumentation needs no production-like testing"
 
-**Sai:** class loader, module, JVM và profile triển khai có thể khác máy phát triển.
+**Wrong:** class loaders, modules, JVM, and deployment profiles can differ from dev machines.
 
-**Đúng:** thử cùng JDK, launch options, classpath/module layout và tải điển hình.
+**Right:** test with the same JDK, launch options, classpath/module layout, and representative load.
 
-### 26.10. “Không có exception thì không có vấn đề weaving”
+### 26.10. "No exception means no weaving problem"
 
-**Sai:** một pointcut không khớp hoặc lớp ngoài weaving scope có thể khiến lời gọi chạy bình thường nhưng không có advice.
+**Wrong:** a non-matching pointcut or out-of-scope class can let calls run normally without advice.
 
-**Đúng:** kiểm thử độ bao phủ bằng ca dương/âm.
+**Right:** test coverage with positive and negative cases.
 
-## 27. Quy trình chẩn đoán runtime interception theo tầng
+## 27. Layered Diagnostic Procedure for Runtime Interception
 
-Khi một thao tác không được quan sát, đi theo thứ tự:
+When an operation is not observed, proceed in order:
 
-1. **Xác định hành vi:** cần method call, method execution, constructor, field access, exception handler hay sự kiện ngoài JVM?
-2. **Kiểm tra mô hình:** công cụ có hỗ trợ loại join point đó không?
-3. **Xác định kỹ thuật:** proxy, load-time transform, class redefinition hay kỹ thuật khác?
-4. **Xác nhận class và loader:** tên chính xác, class được nạp ở đâu, bởi loader nào?
-5. **Kiểm tra thời điểm kích hoạt:** agent/transformer có hoạt động trước khi class được định nghĩa không?
-6. **Kiểm tra điểm được dệt:** có bytecode/hook thực sự ở phương thức hoặc call site cần quan sát?
-7. **Kiểm tra pointcut:** cú pháp, chữ ký, overload, annotation, điều kiện động và ngoại lệ loại trừ.
-8. **Kiểm tra runtime path:** lời gọi đi qua proxy hay target; caller có phát sinh điểm không?
-9. **Kiểm tra advice:** có chạy nhưng log bị lọc hoặc chính logger gặp lỗi không?
-10. **Kiểm tra nhiều aspect:** ordering, short-circuit, recursion và số lần proceed.
-11. **Kiểm tra môi trường:** JPMS, permissions, class file version, agent attach, JDK/JVM.
-12. **Tái hiện tối thiểu:** một class, một advice, một ca dương, một ca âm.
+1. **Identify behavior:** do you need method call, method execution, constructor, field access, exception handler, or an out-of-JVM event?
+2. **Check model:** does the tool support that join point kind?
+3. **Identify technique:** proxy, load-time transform, class redefinition, or another technique?
+4. **Confirm class and loader:** exact name, where the class was loaded from, and by which loader?
+5. **Check activation timing:** was the agent/transformer active before the class was defined?
+6. **Check woven points:** is there actual bytecode/hook at the target method or call site?
+7. **Check pointcut:** syntax, signatures, overloads, annotations, dynamic conditions, and exclusions.
+8. **Check runtime path:** do calls go through proxy or target; do callers hit the point?
+9. **Check advice:** did it run while logs were filtered or the logger itself failed?
+10. **Check multiple aspects:** ordering, short-circuiting, recursion, and `proceed` counts.
+11. **Check environment:** JPMS, permissions, class file version, agent attach, JDK/JVM.
+12. **Minimal reproduction:** one class, one advice, one positive case, one negative case.
 
-Không nên sửa cùng lúc pointcut, cấu hình class loading và logic advice; nếu nhiều biến đổi cùng lúc, rất khó xác định nguyên nhân.
+Do not simultaneously change pointcuts, class loading config, and advice logic; if multiple things change at once, root cause is hard to isolate.
 
-## 28. Ma trận kiểm thử giới hạn nền tảng
+## 28. Platform Limit Test Matrix
 
-Một bộ kiểm thử nên xác định trước **phạm vi được cam kết**, thay vì chỉ xem có một dòng log hay không.
+A test suite should define **committed scope** upfront rather than checking just whether one log line appears.
 
-| Ca kiểm thử | Câu hỏi xác minh |
+| Test Case | Verification Question |
 |---|---|
-| Gọi interface method **qua proxy** | Handler có chạy và chuyển kết quả đúng không? |
-| Gọi trực tiếp **target** | Có bị bỏ qua như thiết kế proxy không? |
-| Self-invocation | Có nằm trong ranh giới chặn hay không? |
-| Static/private/final method | Công cụ và kỹ thuật đang dùng có hỗ trợ không? |
-| Constructor và field access | Loại join point có tồn tại trong mô hình không? |
-| Class nạp **trước agent** | Có được retransform hợp lệ không hay giữ nguyên? |
-| Class nạp **sau agent** | Transformer có nhận và xử lý đúng class không? |
-| Hai class loader với cùng tên | Định danh class/loader có đúng mục tiêu không? |
-| Java module giới hạn reflective access | Advice có xử lý thiếu quyền/truy cập không? |
-| Runtime dùng phiên bản JDK khác | Class file và agent có tương thích không? |
-| Method trả/throw | Advice giữ return value và lỗi theo hợp đồng không? |
-| Method đang chạy khi redefine | Các lần vào mới/cũ có được hiểu đúng không? |
-| Hoạt động bất đồng bộ | Đo hoàn tất method hay thực sự hoàn tất task? |
-| Agent bị tắt hoặc không hỗ trợ | Ứng dụng có phản ứng đúng chính sách không? |
+| Call interface method **via proxy** | Does handler run and forward results properly? |
+| Call **target** directly | Does it bypass as designed for proxies? |
+| Self-invocation | Is it within the interception boundary or not? |
+| Static/private/final method | Do the tool and technique in use support it? |
+| Constructor and field access | Do those join point kinds exist in the model? |
+| Class loaded **before agent** | Can it be validly retransformed or does it remain unchanged? |
+| Class loaded **after agent** | Does transformer receive and process the class properly? |
+| Two class loaders with same name | Is class/loader identity targeted accurately? |
+| Java module restricting reflective access | Does advice handle missing permissions/access? |
+| Runtime on different JDK version | Are class files and agent compatible? |
+| Method returns/throws | Does advice preserve return values and errors per contract? |
+| Method running during redefinition | Are new/old entries understood properly? |
+| Asynchronous operations | Measuring method completion or actual task completion? |
+| Agent disabled or unsupported | Does the application react per policy? |
 
-Một kết quả “không chặn được” có thể hoàn toàn đúng nếu đó là **giới hạn công bố**. Chỉ là lỗi khi hệ thống yêu cầu/khẳng định ranh giới ấy được bao phủ nhưng không có bằng chứng thực tế.
+A "not interceptable" outcome can be completely valid if it is a **documented limitation**. It is only a bug when the system requires/claims that boundary is covered yet lacks real evidence.
 
-## 29. Vòng đời triển khai và khả năng quan sát an toàn
+## 29. Deployment Lifecycle and Safe Observability
 
-Có ba câu hỏi phải trả lời trước khi đưa runtime instrumentation vào môi trường quan trọng.
+Three questions must be answered before putting runtime instrumentation into critical environments.
 
-**Khởi động và phạm vi:** agent cần được kích hoạt khi nào, class nào cần transform, module/loader nào liên quan? Nếu đòi can thiệp từ trước khi class ứng dụng được tải, thường cần kế hoạch startup phù hợp.
+**Startup and scope:** when must the agent activate, which classes need transformation, and which modules/loaders are involved? If intervention before application classes load is required, proper startup planning is usually needed.
 
-**Thay đổi và rollback:** nếu instrument một class rồi muốn thay đổi/hoàn tác, có thể retransform/redefine theo phạm vi được VM hỗ trợ không? Những frame đang hoạt động, schema class và chuỗi nhiều transformer có thể ảnh hưởng tới tính đúng đắn của thay đổi.
+**Changes and rollback:** if a class is instrumented and needs changing/reverting, can it be retransformed/redefined within VM-supported limits? Active frames, class schemas, and multi-transformer chains can affect change correctness.
 
-**Lỗi của chính hệ quan sát:** nếu agent, advice hoặc sink hỏng, ứng dụng có tiếp tục không? Với telemetry best-effort, thường muốn hạn chế tác động nghiệp vụ; với kiểm soát bắt buộc cần một hợp đồng fail-open/fail-closed được thiết kế cẩn thận.
+**Failures in the observability system itself:** if the agent, advice, or sink fails, should the application continue? For best-effort telemetry, business impact should usually be minimized; for mandatory controls, a carefully designed fail-open/fail-closed contract is needed.
 
-Một cơ chế quan sát hữu ích không chỉ có nhiều join point, mà còn phải **giải thích được khi nào nó không quan sát, giữ được hành vi gốc và có thể vận hành an toàn**.
+A useful observation mechanism does not merely boast many join points; it must **explain when it does not observe, preserve original behavior, and operate safely**.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-### Bài 1 — Runtime AOP có nghĩa luôn sửa bytecode?
+### Exercise 1 — Does Runtime AOP Always Mean Modifying Bytecode?
 
-Một nhóm dùng Java Dynamic Proxy để chặn lời gọi qua interface. Họ nói “mọi runtime AOP đều biến đổi bytecode target”.
+A team uses Java Dynamic Proxy to intercept calls through an interface. They claim "all runtime AOP transforms target bytecode."
 
-**Đáp án:** sai. Proxy/interceptor có thể đứng trước target mà không cần sửa bytecode target. Một weaver bytecode lại có cách can thiệp khác.
+**Answer:** false. A proxy/interceptor can sit in front of the target without modifying target bytecode. A bytecode weaver intervenes differently.
 
-### Bài 2 — Class được nạp trước khi agent bật
+### Exercise 2 — Class Loaded Before Agent Starts
 
-Một transformer được đăng ký sau khi lớp `Ledger` đã được định nghĩa. Có thể kết luận method của `Ledger` đã được dệt lại không?
+A transformer is registered after class `Ledger` was already defined. Can we conclude `Ledger`'s methods have been re-woven?
 
-**Đáp án:** không. Cần cơ chế retransformation/redefinition nếu hỗ trợ và class modifiable. Đăng ký transformer một mình không tự thay class cũ.
+**Answer:** no. A retransformation/redefinition mechanism is required if supported and the class is modifiable. Registering a transformer alone does not alter old classes.
 
-### Bài 3 — Java agent in class-name
+### Exercise 3 — Java Agent Prints Class Name
 
-Một agent in “saw class X”, sau đó trả `null` trong `transform`. Đã dệt before advice vào mọi method của X chưa?
+An agent prints "saw class X" and then returns `null` in `transform`. Has it woven before advice into every method of X?
 
-**Đáp án:** chưa. `null` có nghĩa agent không cung cấp bytecode thay thế; in tên lớp chỉ chứng minh nó thấy event class loading.
+**Answer:** no. `null` means the agent supplied no replacement bytecode; printing the class name only proves it observed the class-loading event.
 
-### Bài 4 — Proxy và self-invocation
+### Exercise 4 — Proxy and Self-Invocation
 
-`proxy.process()` có log intercept, còn `this.verify()` gọi từ bên trong target không có intercept riêng. Đây có phải lỗi của JVM?
+`proxy.process()` logs interception, while `this.verify()` called from inside the target has no separate intercept. Is this a JVM bug?
 
-**Đáp án:** không. Đó là đường gọi nội bộ không đi qua proxy. Một cơ chế weaving execution khác có thể có phạm vi khác.
+**Answer:** no. That is an internal call path not traversing the proxy. An execution-weaving mechanism can have different coverage.
 
-### Bài 5 — Final class
+### Exercise 5 — Final Class
 
-Một cơ chế tạo subclass proxy không thể kế thừa lớp `final`. Có thể suy luận mọi bytecode weaving đều bó tay?
+A subclass-proxy mechanism cannot extend a `final` class. Can we infer that all bytecode weaving is helpless?
 
-**Đáp án:** không. Ràng buộc của subclass proxy khác với khả năng biến đổi bytecode ở những điểm được mô hình hỗ trợ.
+**Answer:** no. Constraints of subclass proxies differ from bytecode transformation capabilities at points supported by the model.
 
-### Bài 6 — Module access
+### Exercise 6 — Module Access
 
-Advice dùng reflection để đọc private field trong module khác rồi gặp lỗi truy cập. Có được kết luận pointcut sai không?
+Advice uses reflection to read a private field in another module and hits an access error. Can we conclude the pointcut is wrong?
 
-**Đáp án:** không. Vấn đề có thể thuộc quyền reflective access/JPMS của runtime, không phải biểu thức pointcut.
+**Answer:** no. The issue may belong to runtime reflective access/JPMS permissions rather than the pointcut expression.
 
-### Bài 7 — Constructor
+### Exercise 7 — Constructor
 
-Một cơ chế chỉ chặn method interface qua proxy. Nó có thể tự động ghi mọi lần `new ServiceImpl()` không?
+A mechanism only intercepts interface methods via proxy. Can it automatically record every `new ServiceImpl()`?
 
-**Đáp án:** không. Việc target constructor chạy không phải lời gọi method giao diện qua proxy.
+**Answer:** no. Target constructor execution is not an interface method call through a proxy.
 
-### Bài 8 — Đổi bytecode khi method đang chạy
+### Exercise 8 — Changing Bytecode While a Method Is Running
 
-Sau khi redefine class thành công, có chắc mọi stack frame của method vốn đang chạy lập tức dùng phần thân mới không?
+After a successful class redefinition, is every stack frame of an already-running method guaranteed to immediately use the new body?
 
-**Đáp án:** không. Semantics của VM có thể giữ phiên bản cũ cho frame đang hoạt động; các lần vào sau có thể dùng định nghĩa mới.
+**Answer:** no. VM semantics can keep the old version for active frames; subsequent invocations can use the new definition.
 
-### Bài 9 — Observability xuyên tiến trình
+### Exercise 9 — Cross-Process Observability
 
-Một advice quanh `sendMessage()` chạy sau khi method trả về. Điều đó có chứng minh bên nhận đã xử lý message không?
+Advice around `sendMessage()` runs after the method returns. Does that prove the receiver has finished processing the message?
 
-**Đáp án:** không. Kết thúc lời gọi Java và hoàn tất công việc ở tiến trình bên ngoài là hai sự kiện khác nhau.
+**Answer:** no. A Java call returning and work completing in an external process are two separate events.
 
-### Bài 10 — Thiếu advice nhưng không có lỗi
+### Exercise 10 — Missing Advice Without Errors
 
-Một ứng dụng có `submit()` chạy đúng nhưng không ghi sự kiện aspect. Hãy nêu ít nhất bốn nguyên nhân khác nhau.
+An application runs `submit()` correctly yet emits no aspect events. Name at least four distinct causes.
 
-**Đáp án gợi ý:** pointcut không khớp; class ngoài weaving scope; class được nạp trước lúc transformer hoạt động; caller gọi target trực tiếp; loại join point không được hỗ trợ; advice chạy nhưng logger/sink bị lọc; một advice bao ngoài short-circuit; ca thử không phát sinh join point.
+**Suggested answer:** pointcut does not match; class is outside weaving scope; class was loaded before the transformer became active; caller invokes target directly; join point kind unsupported; advice runs while logger/sink filters it out; an outer advice short-circuits; test case never reaches the join point.
 
-### Bài 11 — Tại sao instrumentation ở startup có thể khó hơn runtime method call?
+### Exercise 11 — Why Can Startup Instrumentation Be Harder Than Runtime Method Calls?
 
-**Đáp án:** transformer xử lý những class đang trong quá trình định nghĩa; nó có thể chạy trước khi logging được thiết lập, gây nạp thêm class phụ thuộc và vướng class loader/module/bytecode version. Cần bộ lọc hẹp và mã bootstrap đơn giản.
+**Answer:** the transformer processes classes currently being defined; it may run before logging is configured, trigger loading of dependent classes, and run into class loader/module/bytecode version issues. Narrow filters and simple bootstrap code are required.
 
-### Bài 12 — Retry bằng multiple proceed
+### Exercise 12 — Retry via Multiple `proceed` Calls
 
-Around advice gọi tiếp hai lần để “an toàn hơn”. Nếu mỗi lần trừ tiền rồi gửi yêu cầu mạng, rủi ro nào?
+An around advice calls `proceed` twice "to be safer." If each run deducts money and sends a network request, what is the risk?
 
-**Đáp án:** tác dụng phụ có thể lặp; cần kiểm soát idempotency, transaction, lỗi tạm thời, giới hạn retry và bảo đảm công cụ cho phép multiple proceed. Đây là quyết định nghiệp vụ/kiến trúc, không chỉ là cú pháp advice.
+**Answer:** side effects may repeat; idempotency, transactions, transient errors, retry limits, and verifying the tool allows multiple `proceed` calls must be controlled. This is a business/architectural decision, not merely advice syntax.
 
-## 31. Checklist trước khi tuyên bố “can thiệp lúc chạy bao phủ hệ thống”
+## 31. Checklist Before Claiming "Runtime Interception Covers the System"
 
-1. Tôi đã gọi đúng tên cơ chế: **proxy, LTW, class instrumentation, retransform/redefine** hay một dạng khác?
-2. Tôi có biết **điểm nào** được công cụ xem là join point hợp lệ không?
-3. Pointcut có xác định đúng phạm vi, bao gồm/loại trừ và điều kiện động không?
-4. Với proxy, mọi caller quan trọng có sử dụng đối tượng proxy không?
-5. Với LTW, transformer có được kích hoạt trước khi class mục tiêu nạp không?
-6. Với class đã nạp, VM/agent/class có đủ điều kiện retransform/redefine không?
-7. Class loader, module, package access và classpath có được xác minh?
-8. Tôi đã phân biệt lời gọi method, thực thi method, constructor và field access chưa?
-9. Tôi có kiểm thử cho self-invocation, direct call và đường ngoài weaving?
-10. Tôi có bằng chứng mã **được biến đổi thật**, nếu đang tuyên bố bytecode weaving?
-11. Tôi có kiểm thử bảo toàn return value, exception và số lần nghiệp vụ chạy?
-12. Môi trường AOT/native/giới hạn attach có ảnh hưởng khả năng triển khai không?
-13. Có kiểm soát dữ liệu nhạy cảm, CPU, allocation, logging và reentrancy?
-14. Có quy trình rollback, bật/tắt và xử lý lỗi của chính agent?
-15. Tôi có ghi rõ **những gì không được bao phủ** để người khác không đặt chính sách bắt buộc ở một ranh giới thiếu chứng minh?
+1. Have I named the mechanism accurately: **proxy, LTW, class instrumentation, retransform/redefine**, or another form?
+2. Do I know **which points** the tool treats as valid join points?
+3. Does the pointcut define exact scope, includes/excludes, and dynamic conditions?
+4. With proxies, do all critical callers use the proxy object?
+5. With LTW, is the transformer activated before target classes load?
+6. With already-loaded classes, do the VM/agent/classes meet retransform/redefine conditions?
+7. Have class loaders, modules, package access, and classpath been verified?
+8. Have I distinguished method call, method execution, constructor, and field access?
+9. Do I have tests for self-invocation, direct calls, and non-woven paths?
+10. Do I have evidence that code **was actually transformed**, if claiming bytecode weaving?
+11. Do I have tests verifying preservation of return values, exceptions, and business execution counts?
+12. Do AOT/native/attach-restricted environments affect deployability?
+13. Are sensitive data, CPU, allocations, logging, and reentrancy controlled?
+14. Are rollback, toggle, and agent-failure handling procedures in place?
+15. Have I explicitly documented **what is not covered** so others do not place mandatory policies on an unproven boundary?
 
-## 32. Tổng kết
+## 32. Summary
 
-**Can thiệp lúc chạy** là một nhóm kỹ thuật, không phải lời hứa rằng mọi câu lệnh Java đều trở thành join point. Proxy quan sát lời gọi qua đối tượng trung gian; load-time weaving có cơ hội biến đổi mã khi class được định nghĩa; Java instrumentation có thể quan sát class loading và, trong các giới hạn của JVM, biến đổi hoặc yêu cầu biến đổi lại những class phù hợp.
+**Runtime interception** is a family of techniques, not a promise that every Java statement becomes a join point. Proxies observe calls through intermediary objects; load-time weaving has an opportunity to transform code when classes are defined; Java instrumentation can observe class loading and, within JVM limits, transform or request retransformation of eligible classes.
 
-**Giới hạn nền tảng** đến từ join point model, class loader, thời điểm định nghĩa class, ràng buộc bytecode/verifier, module/access, khả năng attach, khả năng thay đổi class đã nạp, native/AOT runtime và chính đường thực thi của ứng dụng.
+**Platform limits** stem from the join point model, class loaders, class definition timing, bytecode/verifier constraints, modules/access permissions, attach capabilities, mutability of loaded classes, native/AOT runtimes, and the application's actual execution paths.
 
-Cách đánh giá đúng không dựa vào từ “runtime” hay một dòng log, mà dựa vào bốn câu hỏi: **(1) mô hình có hỗ trợ loại điểm cần can thiệp? (2) pointcut có chọn điểm đó? (3) mã/đường gọi đã thực sự đi qua cơ chế can thiệp? (4) advice có bảo toàn hợp đồng nghiệp vụ và vận hành được trên nền tảng cụ thể?**
+Proper evaluation relies not on the word "runtime" or a single log line, but on four questions: **(1) does the model support the target point kind? (2) does the pointcut select that point? (3) did code/call paths actually traverse the interception mechanism? (4) does the advice preserve business contracts and operate reliably on the target platform?**
 
-Một thiết kế AOP đáng tin cậy công bố cả **khả năng** lẫn **giới hạn**, kèm thử nghiệm dương/âm tái hiện được trong cùng môi trường triển khai.
+A trustworthy AOP design declares both its **capabilities** and its **limits**, backed by reproducible positive/negative tests in the same deployment environment.

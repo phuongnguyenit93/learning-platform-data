@@ -1,39 +1,39 @@
-# Quản lý cache thư viện và tránh tải lại dependency trong Apache Ant
+# Managing Library Caches and Avoiding Re-Downloading Dependencies in Apache Ant
 
-## 1. Vấn đề hiệu năng: vì sao build Ant thường tải cùng một thư viện nhiều lần?
+## 1. The Performance Problem: Why Ant Builds Often Re-Download the Same Libraries
 
-Trong dự án Java dùng **Apache Ant**, file `build.xml` quy định cách biên dịch, chạy test, đóng gói và triển khai. Ant chủ yếu là công cụ điều phối các **task**; bản thân Ant không có mô hình quản lý dependency Maven/Gradle tích hợp sẵn. Vì vậy, nếu dự án tải thư viện bằng `<get>`, sao chép JAR thủ công hoặc gọi công cụ ngoài, người viết build phải quyết định lúc nào cần truy cập repository và cách tái sử dụng bản đã tải.
+In a Java project using **Apache Ant**, `build.xml` defines how compilation, testing, packaging, and deployment work. Ant is primarily a **task** orchestrator; Ant itself has no built-in Maven/Gradle-style dependency management model. Consequently, if a project fetches libraries using `<get>`, copies JARs manually, or invokes external tools, the build author must decide when to contact repositories and how to reuse downloaded copies.
 
-Hãy hình dung một dự án cần `commons-lang3-3.14.0.jar`. Khi mọi lần chạy `ant compile` đều tải file từ Internet, tổng thời gian build phụ thuộc vào đường truyền và trạng thái repository, kể cả khi JAR không thay đổi. Trên CI với máy chạy mới mỗi job, việc không lưu cache giữa các job khiến tình trạng lặp lại liên tục.
+Imagine a project requiring `commons-lang3-3.14.0.jar`. If every `ant compile` run downloads the file from the Internet, total build time becomes tied to network throughput and repository availability, even when the JAR has not changed. On CI runners starting fresh for every job, failing to persist caches across jobs repeats this penalty constantly.
 
-Mục tiêu của quản lý cache không chỉ là giảm số lần tải. Một thiết kế tốt cần:
+Effective cache management aims at more than reducing download counts. A sound design needs to:
 
-- **Tìm thấy thư viện đã tải:** dùng lại artifact đã có với đúng tọa độ và phiên bản.
-- **Giải quyết dependency đúng:** biết cả các dependency bắc cầu (transitive) nếu thư viện có khai báo chúng.
-- **Phân biệt cache với đầu ra build:** dọn `build/` không đồng nghĩa xóa kho dependency dùng chung.
-- **Có quy tắc làm mới:** biết khi nào cần kiểm tra repository hoặc loại bỏ artifact bị lỗi.
-- **Hỗ trợ máy phát triển và CI:** cache đặt ở vị trí rõ ràng, có cơ chế lưu/khôi phục và không dựa vào trạng thái máy không được kiểm soát.
-- **Giữ tính đúng đắn:** không đánh đổi tính toàn vẹn, phiên bản hoặc tính tái lập của build để lấy tốc độ.
+- **Locate already-downloaded libraries:** reuse existing artifacts matching the exact coordinates and version.
+- **Resolve dependencies accurately:** track transitive dependencies whenever libraries declare them.
+- **Separate caches from build outputs:** cleaning `build/` must not wipe the shared dependency store.
+- **Establish refresh rules:** know when to query repositories or evict corrupted artifacts.
+- **Support both developer workstations and CI:** place caches in explicit locations with clear save/restore behavior, without relying on unmanaged machine state.
+- **Preserve correctness:** never trade integrity, version accuracy, or build reproducibility for speed.
 
-Trong Ant, cách thường gặp là dùng **Apache Ivy** để giải quyết và cache dependency. Nếu dự án nhỏ chỉ có vài JAR và không cần transitive dependencies, `<get>` kết hợp kiểm tra file có thể đủ; hai cách có phạm vi trách nhiệm khác nhau.
+In Ant, a standard solution is using **Apache Ivy** to resolve and cache dependencies. For small projects with only a few JARs and no transitive dependencies, `<get>` paired with file checks may suffice; the two approaches carry different scopes of responsibility.
 
-## 2. Phân biệt những loại “cache” trong quy trình Ant
+## 2. Distinguishing Different Kinds of "Cache" in an Ant Workflow
 
-Cùng là file JAR nhưng mục đích lưu trữ khác nhau:
+Even though all store JARs or artifacts, their roles differ:
 
-| Vị trí hoặc cơ chế | Chứa gì? | Khi nào sử dụng? | Có nên xóa mỗi lần `clean`? |
+| Location or mechanism | What does it hold? | When is it used? | Should `clean` delete it? |
 |---|---|---|---|
-| **Ivy dependency cache** | Metadata phân giải dependency và các artifact đã tải | Dùng lại qua nhiều lần resolve, có thể nhiều dự án | Không, nếu là cache dùng chung ngoài thư mục build |
-| **Thư mục `build/lib`** | Bản sao JAR được `ivy:retrieve` chuẩn bị cho đóng gói hoặc chạy | Tập hợp file đầu ra của lần build | Có thể xóa và tái tạo từ cache |
-| **Thư mục `build/classes`** | File `.class` đã biên dịch | Tránh biên dịch lại khi nguồn không đổi | Có; `clean` thường xóa |
-| **Cache của CI** | Bản cache Ivy được đóng gói/lưu giữa những job hoặc lần chạy | Khôi phục môi trường mới nhanh hơn | Theo chính sách khóa cache và lưu trữ CI |
-| **Kho dependency nội bộ/repository mirror** | Bản sao artifact được phục vụ qua mạng gần CI | Giảm độ trễ và phụ thuộc Internet công cộng | Quản lý độc lập với `clean` |
+| **Ivy dependency cache** | Dependency resolution metadata and downloaded artifacts | Reused across multiple resolves, potentially across projects | No, if kept as a shared cache outside the build directory |
+| **`build/lib` directory** | Copies of JARs prepared by `ivy:retrieve` for packaging or runtime | Assembled output files for a specific build | Yes, can be deleted and repopulated from cache |
+| **`build/classes` directory** | Compiled `.class` files | Avoids recompilation when sources are unchanged | Yes; `clean` typically deletes it |
+| **CI cache** | Archived Ivy cache persisted across jobs or runs | Bootstraps fresh CI runners faster | Governed by CI cache key and retention policies |
+| **Internal repository / mirror** | Artifact copies served on a network close to CI | Cuts latency and public Internet exposure | Managed independently of `clean` |
 
-**Cache Ivy không phải thư mục đích của `<javac>`.** Ivy giúp lấy đúng JAR; Ant vẫn kiểm soát cách biên dịch và các file sinh ra. Một build có cache dependency đầy đủ vẫn có thể phải biên dịch lại nếu `build/classes` bị xóa.
+**The Ivy cache is not the destination directory for `<javac>`.** Ivy fetches the right JARs; Ant still controls compilation and generated class files. A build with a fully populated dependency cache may still need to recompile if `build/classes` is deleted.
 
-### 2.1. Tọa độ dependency và file tải về
+### 2.1. Dependency Coordinates and Downloaded Artifacts
 
-Một dependency thường được định danh bởi nhóm/tổ chức, tên module, phiên bản và đôi khi là loại artifact hoặc classifier:
+A dependency is typically identified by organization/group, module name, revision/version, and sometimes artifact type or classifier:
 
 ```text
 organisation : org.apache.commons
@@ -42,46 +42,46 @@ revision     : 3.14.0
 artifact     : commons-lang3-3.14.0.jar
 ```
 
-Ivy phân giải metadata để xác định những artifact cần dùng, sau đó lưu nội dung theo cache của nó. Cache hit nghĩa là **Ivy có thể tái sử dụng artifact sẵn có**; điều đó không đồng nghĩa mọi thao tác kiểm tra metadata hoặc repository đều bị loại bỏ. Với phiên bản động và bản phát hành có thể thay đổi, Ivy còn phải xem chính sách làm mới.
+Ivy resolves metadata to determine required artifacts and stores the contents in its cache. A cache hit means **Ivy can reuse an existing artifact**; it does not mean every metadata or repository check disappears. For dynamic revisions or mutable releases, Ivy still evaluates refresh policies.
 
-## 3. Dùng Apache Ivy để cache dependency của Ant
+## 3. Using Apache Ivy to Cache Ant Dependencies
 
-**Apache Ivy** là công cụ quản lý dependency có thể tích hợp trực tiếp vào các target Ant. Ivy đọc file mô tả dependency, tìm artifact từ resolver, cache kết quả và cung cấp classpath để Ant dùng.
+**Apache Ivy** is a dependency manager that integrates directly into Ant targets. Ivy reads dependency descriptors, resolves artifacts via configured resolvers, caches the results, and supplies classpaths to Ant.
 
-Vai trò của các thành phần:
+Component roles:
 
 ```text
 ivy.xml
-   │ khai báo dependency cần gì
+   │ declares required dependencies
    ▼
 ivysettings.xml
-   │ chọn repository và vị trí cache
+   │ configures repositories and cache location
    ▼
 <ivy:resolve>
-   │ đọc metadata, dùng cache hoặc tải artifact còn thiếu
+   │ reads metadata, uses cache or downloads missing artifacts
    ▼
-Ivy cache (ví dụ ~/.ivy2/cache)
-   ├── metadata / kết quả resolve
-   └── các JAR đã tải
+Ivy cache (e.g. ~/.ivy2/cache)
+   ├── metadata / resolution reports
+   └── downloaded JARs
            │
-           ├── <ivy:cachepath> ──► classpath của <javac>
-           └── <ivy:retrieve> ──► build/lib để đóng gói
+           ├── <ivy:cachepath> ──► classpath for <javac>
+           └── <ivy:retrieve>  ──► build/lib for packaging
 ```
 
-Ivy không nhất thiết được kèm sẵn trong bản cài Ant. Muốn dùng các task `ivy:*`, cần cung cấp **JAR của Ivy** cho Ant, chẳng hạn bằng tùy chọn `-lib` hoặc một cơ chế cài đặt được quản lý tập trung. Nên cố định phiên bản Ivy mà dự án/CI sử dụng.
+Ivy is not necessarily bundled with an Ant installation. To use `ivy:*` tasks, supply the **Ivy JAR** to Ant—for example via `-lib` or a centrally managed installation. Pin the exact Ivy version used by the project and CI.
 
-Một lệnh khởi chạy minh họa:
+Illustrative launch command:
 
 ```bash
-# Thay đường dẫn bằng JAR Ivy phiên bản cụ thể đã chuẩn bị trong dự án/CI.
+# Replace the path with the specific Ivy JAR version prepared for your project/CI.
 ant -lib tools/ivy-2.x.y.jar compile
 ```
 
-Ký hiệu `2.x.y` là chỗ giữ chỗ; không phải tên JAR có thể tải trực tiếp. Không nên viết `build.xml` theo cách âm thầm tải một bản Ivy “mới nhất” mỗi lần chạy, vì chính công cụ quản lý dependency cũng sẽ trở thành đầu vào không ổn định.
+`2.x.y` is a placeholder, not a literal downloadable filename. Never write `build.xml` to silently fetch the "latest" Ivy release on every run, as that turns the dependency manager itself into an unstable input.
 
-## 4. Ví dụ hoàn chỉnh: khai báo dependency một lần, tái sử dụng cache khi compile
+## 4. Complete Example: Declare Dependencies Once, Reuse Cache During Compilation
 
-Giả sử dự án Java có cấu trúc:
+Suppose a Java project has this layout:
 
 ```text
 ant-ivy-demo/
@@ -89,14 +89,14 @@ ant-ivy-demo/
 ├── ivy.xml
 ├── ivysettings.xml
 ├── tools/
-│   └── ivy-<phiên-bản-đã-chọn>.jar
+│   └── ivy-<pinned-version>.jar
 └── src/
     └── org/example/App.java
 ```
 
-Thư mục `build/` được tạo trong quá trình build. File `ivy.xml` và `ivysettings.xml` là cấu hình nguồn, nên được kiểm soát phiên bản cùng mã nguồn.
+The `build/` directory is created during the build. `ivy.xml` and `ivysettings.xml` are source configuration files and should be version-controlled alongside source code.
 
-### 4.1. File `ivy.xml`: khai báo phiên bản thư viện cố định
+### 4.1. `ivy.xml`: Declaring Pinned Library Versions
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -118,17 +118,17 @@ Thư mục `build/` được tạo trong quá trình build. File `ivy.xml` và `
 </ivy-module>
 ```
 
-Ở đây:
+Here:
 
-- `organisation` và `module` trong `<info>` định danh **module hiện tại**.
-- `<conf name="compile">` khai báo tập dependency cần cho quá trình biên dịch.
-- `org`, `name`, `rev` trong `<dependency>` chỉ định thư viện cần lấy.
-- `conf="compile->default"` ánh xạ cấu hình `compile` của dự án sang cấu hình `default` của thư viện.
-- `rev="3.14.0"` ghim một phiên bản cụ thể, tránh phải giải quyết “bản mới nhất” theo kết quả thay đổi từng ngày.
+- `organisation` and `module` under `<info>` identify **the current module**.
+- `<conf name="compile">` declares the configuration needed for compilation.
+- `org`, `name`, and `rev` under `<dependency>` specify the target library.
+- `conf="compile->default"` maps the project's `compile` configuration to the library's `default` configuration.
+- `rev="3.14.0"` pins an exact version, avoiding daily shifts from resolving "latest".
 
-Ivy có thể đọc thông tin dependency bắc cầu từ metadata phù hợp của artifact, chẳng hạn POM ở repository Maven. Đây là lý do Ivy thuận tiện hơn việc liệt kê các URL JAR thủ công.
+Ivy can read transitive dependencies from appropriate artifact metadata such as Maven POMs. This makes Ivy much more practical than manually enumerating JAR URLs.
 
-### 4.2. File `ivysettings.xml`: cấu hình resolver và cache
+### 4.2. `ivysettings.xml`: Configuring Resolvers and Cache
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -146,20 +146,20 @@ Ivy có thể đọc thông tin dependency bắc cầu từ metadata phù hợp 
 </ivysettings>
 ```
 
-`<ibiblio>` là resolver của Ivy hỗ trợ cách tổ chức repository tương thích Maven. `usepoms="true"` giúp Ivy sử dụng metadata POM khi có để phân giải quan hệ dependency.
+`<ibiblio>` is an Ivy resolver supporting Maven-compatible repository layouts. `usepoms="true"` enables Ivy to consult POM metadata when available to resolve transitive dependency graphs.
 
-Giá trị `ivy.default.ivy.user.dir` mặc định thường tương ứng thư mục `.ivy2` trong home của người chạy. Vì vậy, một đường dẫn cache quen thuộc là:
+`ivy.default.ivy.user.dir` normally defaults to `.ivy2` in the user's home directory, giving familiar cache paths:
 
 ```text
 Linux/macOS:  ~/.ivy2/cache
 Windows:      %USERPROFILE%\.ivy2\cache
 ```
 
-Đây là **cache trên máy đang chạy**; nếu CI tạo một môi trường hoàn toàn mới thì cache này không tự đi theo job tiếp theo. Phần sau sẽ trình bày cách lưu và khôi phục cache trong CI.
+This is a **machine-local cache**; if CI provisions a brand-new environment for each job, the cache does not automatically carry over to subsequent jobs. The next section covers saving and restoring caches in CI.
 
-Có thể chuyển repository sang một máy chủ nội bộ bằng cách cấu hình resolver tương ứng. Nếu dự án chỉ cho phép dùng mirror của doanh nghiệp, không nên giữ một nhánh dự phòng âm thầm truy cập Internet công cộng mà chưa được chấp thuận.
+You can point the resolver to an internal server by configuring the appropriate resolver settings. If company policy restricts builds to an internal mirror, never leave an unapproved fallback silently reaching the public Internet.
 
-### 4.3. File `build.xml`: resolve một lần, dùng classpath trực tiếp
+### 4.3. `build.xml`: Resolve Once, Use Classpath Directly
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,7 +177,7 @@ Có thể chuyển repository sang một máy chủ nội bộ bằng cách cấ
         <ivy:settings file="ivysettings.xml"/>
         <ivy:resolve file="ivy.xml" conf="compile"/>
 
-        <!-- Tham chiếu trực tiếp đến những artifact Ivy đã cache. -->
+        <!-- Reference cached Ivy artifacts directly. -->
         <ivy:cachepath pathid="dependencies.compile"
                        conf="compile"/>
     </target>
@@ -193,7 +193,7 @@ Có thể chuyển repository sang một máy chủ nội bộ bằng cách cấ
         </javac>
     </target>
 
-    <!-- Chỉ lấy bản sao JAR khi cần đóng gói hoặc phân phối. -->
+    <!-- Copy JARs only when needed for packaging or distribution. -->
     <target name="stage-libs" depends="resolve">
         <mkdir dir="${dist.lib.dir}"/>
 
@@ -209,72 +209,72 @@ Có thể chuyển repository sang một máy chủ nội bộ bằng cách cấ
 </project>
 ```
 
-Các điểm chính:
+Key takeaways:
 
-1. `resolve` chạy `<ivy:resolve>` trước khi tạo path. Artifact đã có và còn hợp lệ sẽ được sử dụng từ cache; artifact thiếu có thể được tải.
-2. `<ivy:cachepath>` biến danh sách artifact trong cache thành một **Ant path**. `<javac>` tham chiếu path đó trực tiếp nên không phải sao chép JAR sang `build/lib` mỗi khi chỉ cần compile.
-3. `stage-libs` chỉ dùng khi thực sự cần một thư mục chứa JAR cho bước đóng gói/chạy. `<ivy:retrieve>` là thao tác sao chép từ kết quả Ivy đã phân giải; nó không nhất thiết tải lại từ Internet.
-4. Mẫu `[organisation]/[module]/...` giữ thư viện trong các thư mục riêng, hạn chế đụng tên giữa những module khác nhau. Nếu dùng classifier hoặc nhiều artifact cùng tên, thiết kế pattern đầy đủ theo tập artifact thực tế.
-5. `sync="true"` giúp loại bỏ các file đã retrieve cũ không còn nằm trong tập cần lấy. **Chỉ dùng khi thư mục đích là staging do riêng task này sở hữu**, vì cơ chế đồng bộ có thể xóa file không còn khớp.
-6. `clean` chỉ xóa `build/`. Cache Ivy ở home người dùng được giữ lại, nên lần compile kế tiếp vẫn có thể sử dụng JAR đã tải.
+1. `resolve` runs `<ivy:resolve>` before building the path. Existing valid artifacts are served from cache; missing ones are downloaded.
+2. `<ivy:cachepath>` turns cached artifacts into an **Ant path**. `<javac>` references that path directly, eliminating the need to copy JARs into `build/lib` just to compile.
+3. `stage-libs` runs only when a directory of JARs is genuinely needed for packaging or runtime. `<ivy:retrieve>` copies from Ivy's resolved cache; it does not necessarily re-download from the Internet.
+4. The `[organisation]/[module]/...` pattern keeps libraries separated by directory, avoiding filename collisions across modules. If using classifiers or multiple artifacts with identical names, adjust the pattern to cover every artifact uniquely.
+5. `sync="true"` prunes previously retrieved files that are no longer part of the resolved set. **Use this only when the destination directory is exclusively owned by this task**, because sync can delete unmatched files.
+6. `clean` deletes only `build/`. The Ivy cache in the user's home directory survives, so the next compile can reuse downloaded JARs.
 
-Trong **cùng một lần gọi Ant**, target `resolve` là dependency chung và không cần bị thực thi nhiều lần chỉ vì cả `compile` và `stage-libs` đều phụ thuộc vào nó. Tuy nhiên, khi chạy hai lệnh Ant độc lập, mỗi lệnh vẫn có thể thực hiện lại bước kiểm tra resolve; cache giúp hạn chế việc tải dữ liệu artifact lần nữa.
+Within a **single Ant invocation**, `resolve` is a shared dependency and need not run multiple times just because both `compile` and `stage-libs` depend on it. Across two separate Ant commands, however, each invocation still performs resolution checks; caching avoids re-downloading artifact payloads.
 
-### 4.4. Chạy lần đầu và những lần tiếp theo
+### 4.4. First Run vs. Subsequent Runs
 
 ```bash
-# Lần đầu: Ivy có thể cần lấy metadata và JAR từ repository.
+# First run: Ivy may fetch metadata and JARs from the repository.
 ant -lib tools/ivy-2.x.y.jar compile
 
-# Lần sau: dùng lại nội dung cache khi có thể.
+# Subsequent run: reuses cached contents wherever possible.
 ant -lib tools/ivy-2.x.y.jar clean compile
 
-# Chỉ chuẩn bị thư viện trong thư mục staging khi cần.
+# Stage libraries into a directory only when needed.
 ant -lib tools/ivy-2.x.y.jar stage-libs
 ```
 
-Ở lần đầu, cache **lạnh (cold cache)**; các artifact cần dùng có thể phải tải. Ở lần kế tiếp, cache **ấm (warm cache)**; những artifact có sẵn thường không phải tải lại. Dù vậy, Ivy có thể vẫn phải kiểm tra trạng thái metadata hoặc repository theo cấu hình và loại revision.
+On the first run, the cache is a **cold cache**; required artifacts must be fetched. On subsequent runs, the cache is a **warm cache**; available artifacts normally skip re-downloading. Even then, Ivy may check metadata or repositories depending on settings and revision types.
 
-Điểm cần nhớ là `ant clean compile` xóa output compile nhưng vẫn giữ cache bên ngoài `build/`. Nếu đặt Ivy cache ngay trong `build/` rồi dùng `clean` xóa toàn bộ `build/`, dự án sẽ tự làm mất lợi ích cache mỗi lần clean.
+Note that `ant clean compile` wipes compiled outputs while keeping the external cache intact. Placing the Ivy cache inside `build/` and letting `clean` wipe all of `build/` destroys the cache on every clean run.
 
-## 5. Khóa phiên bản để cache có ý nghĩa và build ổn định
+## 5. Pinning Versions for Meaningful Caching and Stable Builds
 
-Một cache nhanh nhưng luôn cung cấp nội dung không xác định là thiết kế nguy hiểm. Cần phân biệt:
+A fast cache that serves non-deterministic contents is hazardous. Distinguish:
 
-| Cách khai báo revision | Hành vi | Tác động đến cache/build |
+| Revision declaration | Behavior | Impact on cache/build |
 |---|---|---|
-| `3.14.0` | Yêu cầu phiên bản cố định | Dễ chia sẻ cache và so sánh kết quả hơn |
-| `latest.release`, `latest.integration` | Ivy chọn phiên bản theo trạng thái repository | Có thể phải tra cứu metadata thường xuyên; đầu ra thay đổi khi có bản mới |
-| Revision khoảng hoặc mẫu động | Tập phiên bản phù hợp có thể tăng theo thời gian | Cần kiểm tra cập nhật; giảm khả năng lặp lại cùng đầu vào |
-| `*-SNAPSHOT` / artifact được thay thế tại cùng revision | Nội dung của “cùng phiên bản” có thể đổi | Phải có chính sách kiểm tra/làm mới riêng; dễ gặp cache cũ |
+| `3.14.0` | Requests a fixed version | Easier to share caches and compare build results |
+| `latest.release`, `latest.integration` | Ivy picks versions based on repository state | May require frequent metadata lookups; outputs shift whenever new releases appear |
+| Version ranges or dynamic patterns | Matching versions can expand over time | Requires update checks; reduces input reproducibility |
+| `*-SNAPSHOT` / mutable artifacts under one revision | Contents of the "same version" can change | Demands explicit refresh policies; easily serves stale cache entries |
 
-**Ưu tiên dependency phiên bản cụ thể và artifact không bị thay thế sau phát hành.** Đây là cách giảm cả số lần truy vấn repository và rủi ro hai build lấy hai byte khác nhau dưới cùng một tên phiên bản.
+**Prefer explicit fixed versions and immutable published artifacts.** This cuts repository queries and prevents two builds from receiving different bytes under the same version label.
 
-Nếu cần cập nhật một thư viện, sửa `ivy.xml` có chủ đích, phân giải lại, kiểm tra tác động rồi ghi nhận thay đổi. Không nên coi việc xóa toàn bộ cache trước mỗi build là cách “đảm bảo luôn mới”; cách đó làm build chậm và không bảo đảm các phiên bản động sẽ cho kết quả tái lập.
+To upgrade a library, edit `ivy.xml` deliberately, re-resolve, verify the impact, and commit the change. Never treat wiping the entire cache before every build as a way to "guarantee freshness"; that slows down builds and still does not make dynamic versions reproducible.
 
-### 5.1. Dependency bắc cầu có thể thay đổi tập JAR
+### 5.1. Transitive Dependencies Can Alter the JAR Set
 
-Ví dụ thư viện A cần B và C. Chỉ cache A là chưa đủ; Ivy cần giải quyết cả graph dependency. Nếu có thay đổi metadata hoặc quy tắc xung đột phiên bản, tập JAR có thể khác dù dependency trực tiếp vẫn như cũ.
+Suppose library A depends on B and C. Caching A alone is insufficient; Ivy must resolve the full dependency graph. If metadata or conflict-resolution rules change, the resulting JAR set can change even when direct dependencies stay identical.
 
-Với yêu cầu tái lập nghiêm ngặt, cần quản lý toàn bộ graph đã giải quyết, repository đáng tin cậy và chính sách kiểm soát phiên bản, thay vì chỉ ghim một vài dependency trực tiếp.
+For strict reproducibility, manage the entire resolved graph, reliable repositories, and version-control policies rather than pinning only a handful of direct dependencies.
 
-### 5.2. Cache không phải cơ chế xác thực nguồn gốc
+### 5.2. Caching Is Not Provenance Verification
 
-Một JAR hiện diện trong cache không tự chứng minh nó an toàn hoặc đúng với artifact dự kiến. Khi xây dựng chính sách dependency, cần quan tâm:
+Having a JAR present in cache does not automatically prove it is safe or matches the expected artifact. When defining dependency policies, account for:
 
-- Repository tin cậy và kết nối HTTPS.
-- Checksum/chữ ký hoặc cơ chế xác minh artifact phù hợp.
-- Quy định về artifact bất biến, thay vì ghi đè cùng revision.
-- Tránh chia sẻ cache có khả năng bị ghi vào bởi các job không tin cậy.
-- Tách cache hoặc chính sách truy cập nếu các môi trường có mức độ tin cậy khác nhau.
+- Trusted repositories and HTTPS transport.
+- Checksums, signatures, or appropriate artifact verification mechanisms.
+- Immutability guarantees rather than overwriting existing revisions.
+- Avoiding shared caches writable by untrusted jobs.
+- Separating caches or access controls across environments with different trust levels.
 
-Ivy hỗ trợ các cơ chế kiểm tra checksum; hiệu lực phụ thuộc cấu hình resolver, repository và cách người dùng xử lý lỗi. Không nên bỏ qua kiểm tra tính toàn vẹn chỉ để giảm thời gian build.
+Ivy supports checksum verification; effectiveness depends on resolver settings, repository metadata, and error-handling behavior. Never disable integrity checks merely to shave off build time.
 
-## 6. Trường hợp không dùng Ivy: dùng `<get>` nhưng phải có chính sách cache
+## 6. Without Ivy: Using `<get>` with an Explicit Cache Policy
 
-Một số dự án Ant chỉ cần một JAR đơn giản và đã biết chính xác URL. Ant có task `<get>` để tải tài nguyên từ URL về file đích.
+Some Ant builds need only a single simple JAR at a well-known URL. Ant offers `<get>` to fetch resources from a URL to a local file.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="manual-library-download" default="prepare-libs">
@@ -291,43 +291,43 @@ Ví dụ:
 </project>
 ```
 
-Với `skipexisting="true"`, nếu file đích đã tồn tại, Ant bỏ qua việc tải lại. Cách làm phù hợp với artifact bất biến **khi đã có quy trình xác minh file được cache**.
+With `skipexisting="true"`, if the target file already exists, Ant skips downloading it again. This works for immutable artifacts **when paired with checksum verification of cached files**.
 
-Giới hạn quan trọng:
+Important limitations:
 
-- `<get>` **không tự giải quyết dependency bắc cầu** từ metadata POM.
-- Kiểm tra “file đã tồn tại” không xác nhận file còn nguyên vẹn hay đúng checksum.
-- Nếu người dùng thay file trong cache bằng một JAR khác cùng tên, `skipexisting` có thể giữ lại bản sai.
-- Tự quản lý nhiều URL sẽ phức tạp khi hệ thống có hàng chục thư viện và nhiều phiên bản.
+- `<get>` **does not resolve transitive dependencies** from POM metadata.
+- Checking "file exists" does not confirm the file is uncorrupted or matches expected checksums.
+- If someone replaces the cached file with a different JAR under the same filename, `skipexisting` keeps the wrong file.
+- Managing raw URLs becomes unwieldy once a project grows to dozens of libraries and versions.
 
-Thuộc tính `usetimestamp="true"` cho phép `<get>` dùng thông tin thời gian sửa đổi để thực hiện tải có điều kiện khi máy chủ hỗ trợ; nó **không phải bằng chứng rằng nội dung đúng hoặc artifact không thay đổi**. Không nên thay cơ chế pin phiên bản và kiểm tra checksum bằng timestamp.
+Setting `usetimestamp="true"` lets `<get>` perform conditional downloads using modification timestamps when supported by the server; this **is not proof that contents are valid or unchanged**. Never substitute timestamp checks for version pinning and checksum validation.
 
-Nếu cần dependency bắc cầu, quản lý version conflict hoặc nhiều cấu hình runtime/test, Ivy thường phù hợp hơn tập hợp `<get>` rời rạc.
+When transitive dependencies, version conflicts, or multiple configurations (compile/runtime/test) are involved, Ivy is generally far better suited than scattered `<get>` tasks.
 
-## 7. Cache trong CI: giữ artifact giữa các lần chạy
+## 7. Caching in CI: Persisting Artifacts Across Runs
 
-Trên máy lập trình viên, home directory thường tồn tại lâu dài, vì vậy `~/.ivy2/cache` tự nhiên được tái sử dụng. Trong CI, mỗi job có thể chạy trên môi trường trống, khiến cache phải được khôi phục từ storage của hệ thống CI.
+On a developer machine, home directories persist, so `~/.ivy2/cache` is naturally reused. In CI, jobs often start in clean environments, requiring caches to be saved and restored via CI storage.
 
-### 7.1. Nguyên tắc cache key
+### 7.1. Cache Key Principles
 
-Một cache key thường phụ thuộc vào:
+A cache key typically includes:
 
-- Hệ điều hành hoặc nền tảng khi các artifact có thể khác nhau theo nền tảng.
-- Phiên bản toolchain cần phân biệt, ví dụ JDK và Ivy.
-- Nội dung khai báo dependency và cấu hình resolver (`ivy.xml`, `ivysettings.xml`).
-- Những file ảnh hưởng đến graph dependency của dự án, nếu có.
+- OS or platform whenever artifacts vary by platform.
+- Toolchain versions that affect resolution/execution, such as JDK and Ivy.
+- Dependency descriptors and resolver settings (`ivy.xml`, `ivysettings.xml`).
+- Any other files influencing the project's dependency graph.
 
-Ví dụ khóa logic:
+Example logical key:
 
 ```text
 ivy-linux-jdk17-ivy2.5-<hash(ivy.xml, ivysettings.xml)>
 ```
 
-Khi file khai báo dependency đổi, hash đổi và CI có thể lưu một phiên bản cache mới. Một cơ chế **restore theo tiền tố** giúp tận dụng dữ liệu chung của cache cũ, nhưng quá trình resolve vẫn phải đối chiếu dependency hiện tại. Không được coi cache khôi phục là danh sách dependency đã được khóa sẵn.
+When dependency descriptors change, the hash changes and CI writes a new cache entry. **Prefix-based restore keys** help reuse common data from earlier caches, while resolution still reconciles against current declarations. Never treat a restored cache as an immutable lockfile.
 
-### 7.2. Ví dụ GitHub Actions
+### 7.2. GitHub Actions Example
 
-Một workflow minh họa dùng `actions/cache` để lưu thư mục Ivy:
+An illustrative workflow using `actions/cache` to persist the Ivy directory:
 
 ```yaml
 name: Build with Ant
@@ -359,36 +359,36 @@ jobs:
         run: ant -lib tools/ivy-2.x.y.jar clean compile
 ```
 
-**Trước khi chạy thật**, thay `tools/ivy-2.x.y.jar` bằng đường dẫn đến một phiên bản Ivy cụ thể đã được chuẩn bị. Ví dụ trên giả định job đã có Ant và JAR Ivy ở vị trí ấy; nếu chưa có, bước cài/chuẩn bị công cụ phải được khai báo riêng trong workflow.
+**Before running for real**, replace `tools/ivy-2.x.y.jar` with the path to a prepared, specific Ivy version. This example assumes Ant and the Ivy JAR are already present at that path; if not, install or provision them explicitly in the workflow.
 
-Chuỗi hoạt động:
+Execution sequence:
 
-1. Checkout mã nguồn và cài JDK.
-2. CI thử khôi phục cache `~/.ivy2/cache` dựa trên key.
-3. Ant/Ivy resolve dependencies, tái sử dụng file có sẵn; chỉ lấy thêm những artifact cần thiết.
-4. Sau job, cơ chế cache của CI có thể lưu lại dữ liệu theo chính sách của nền tảng.
+1. Check out source code and install JDK.
+2. CI attempts to restore `~/.ivy2/cache` using the cache key.
+3. Ant/Ivy resolves dependencies, reusing cached files and fetching only missing items.
+4. After the job, CI persists updated cache data according to platform rules.
 
-Các bước cache không thay thế dependency resolution. Đừng phụ thuộc vào một cache archive để làm nguồn chân lý duy nhất về nội dung dependency. Cần chú ý chính sách cache cho pull request từ nguồn không tin cậy và cách CI cấp quyền ghi/khôi phục để tránh cache bị đầu độc.
+Cache steps do not replace dependency resolution. Never rely on a cache archive as the sole source of truth for dependency contents. Pay attention to cache isolation policies on pull requests from untrusted forks and CI write/restore permissions to guard against cache poisoning.
 
-### 7.3. Cache Ivy hay cache cả `build/`?
+### 7.3. Cache Ivy or Cache All of `build/`?
 
-Hai lựa chọn phục vụ mục đích khác nhau:
+The two options serve different purposes:
 
-- **Cache Ivy**: tập trung vào tải dependency, tương đối ổn định khi nhiều nhánh hoặc lần build dùng cùng thư viện.
-- **Cache `build/classes`**: tập trung vào biên dịch gia tăng; muốn an toàn phải nhận diện chính xác những thay đổi mã nguồn, compiler, options và các input khác.
+- **Ivy cache:** focuses on dependency downloads, remaining relatively stable across branches and builds sharing the same libraries.
+- **`build/classes` cache:** focuses on incremental compilation; doing it safely requires accurately tracking source changes, compiler versions, flags, and other inputs.
 
-Với bài toán **tránh tải lại dependency**, ưu tiên cache Ivy trước. Cache toàn bộ thư mục build khi chưa có cơ chế xác định độ mới có thể vô tình sử dụng class file lỗi thời hoặc output của nhánh khác.
+For **avoiding repeated dependency downloads**, prioritize caching Ivy first. Caching the entire `build/` directory without reliable freshness tracking risks reusing stale class files or outputs from another branch.
 
-## 8. Chạy offline: cache đủ chưa?
+## 8. Running Offline: Is Having a Cache Enough?
 
-Có hai trạng thái cần phân biệt:
+Distinguish two states:
 
-1. **Cache đủ dữ liệu:** phần lớn JAR đã có trên máy nên Ivy có thể không cần tải lại payload.
-2. **Build offline có cam kết:** build không được phép truy cập mạng và sẽ thất bại có thông báo khi thiếu input.
+1. **Populated cache:** most JARs reside locally so Ivy may skip downloading payloads.
+2. **Enforced offline build:** the build is barred from network access and fails clearly if inputs are missing.
 
-Hai trạng thái không đồng nghĩa. Với cấu hình resolver trỏ tới repository từ xa, Ivy vẫn có thể liên hệ repository để kiểm tra metadata hoặc phiên bản động, ngay cả khi đã có nhiều artifact trong cache. Không nên tự tuyên bố một build là offline chỉ vì đã chạy thành công ở lần thứ hai.
+These two are not equivalent. When resolvers point to remote repositories, Ivy may still reach out to check metadata or dynamic revisions even if artifacts exist in cache. Never label a build "offline-ready" merely because a second run succeeded.
 
-Nếu cần môi trường **cách ly hoàn toàn khỏi mạng**, có thể chuẩn bị một bộ JAR đầy đủ từ trước rồi cho Ant biên dịch trực tiếp từ thư mục đã được xác minh. Ví dụ:
+If you require an environment **completely isolated from the network**, prepare a complete, verified set of JARs beforehand and configure Ant to compile directly against that directory. Example:
 
 ```text
 offline-package/
@@ -400,7 +400,7 @@ offline-package/
         └── commons-lang3-3.14.0.jar
 ```
 
-`build.xml` dành cho bản offline tối giản:
+Minimal offline `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -415,7 +415,7 @@ offline-package/
                    property="commons.lang3.present"/>
 
         <fail unless="commons.lang3.present"
-              message="Thiếu JAR commons-lang3 trong vendor/lib"/>
+              message="Missing commons-lang3 JAR in vendor/lib"/>
 
         <mkdir dir="${classes.dir}"/>
 
@@ -432,105 +432,104 @@ offline-package/
 </project>
 ```
 
-Không có `<get>` hoặc `<ivy:resolve>` trong target này nên target tự nó không yêu cầu tải dependency. Với dự án thực tế, phải chuẩn bị **đủ mọi dependency bắc cầu**, kiểm tra checksum của bộ JAR và đảm bảo các task biên dịch/xử lý khác cũng không âm thầm gọi mạng.
+Because neither `<get>` nor `<ivy:resolve>` appears here, this target itself makes no network requests. In production projects, ensure **every transitive dependency** is included, verify JAR checksums, and confirm no other compile or processing tasks make silent network calls.
 
-Cách khác là cấu hình Ivy dùng repository nội bộ có thể truy cập trong vùng mạng riêng hoặc resolver chỉ đọc dữ liệu cục bộ. Việc này cần cấu hình repository và cơ chế metadata phù hợp; chỉ đổi một Ant property tên `offline` không tự biến resolver từ xa thành offline.
+Alternatively, configure Ivy to use an internal repository reachable on a private network or a local-only filesystem resolver. This requires matching repository layouts and metadata; simply setting an Ant property named `offline` does not automatically turn a remote resolver into an offline one.
 
-## 9. Vận hành cache: làm mới, dọn dẹp và khắc phục lỗi
+## 9. Operating Caches: Refreshing, Cleaning, and Troubleshooting
 
-### 9.1. Khi nào nên xóa cache?
+### 9.1. When Should You Clear the Cache?
 
-Đừng xóa toàn bộ cache trước mỗi lần build. Chỉ cần xem xét làm sạch khi có bằng chứng cụ thể, chẳng hạn artifact bị hỏng, metadata cache không còn tương thích với cấu hình repository hoặc đang điều tra sai khác giữa máy.
+Do not wipe the entire cache before every build. Clear caches only with concrete justification—such as a corrupted artifact, metadata cache incompatible with repository changes, or diagnosing machine-to-machine discrepancies.
 
-Nếu cache Ivy nằm trong home và được chia sẻ cho nhiều dự án, thao tác xóa toàn bộ thư mục có thể khiến **tất cả dự án trên máy** phải tải lại thư viện. Ưu tiên điều tra đúng artifact hoặc dùng một cache riêng biệt để thử nghiệm trước khi tác động đến cache dùng chung.
+If the Ivy cache lives in the user's home directory and is shared across projects, deleting the whole folder forces **every project on the machine** to re-download its libraries. Prefer inspecting the specific artifact or testing with an isolated temporary cache directory before modifying the shared cache.
 
-Cần phân biệt hai hành động:
+Keep two actions distinct:
 
 ```text
 ant clean
-    → xóa build/classes, build/lib và output do build sở hữu
+    → deletes build/classes, build/lib, and build-owned outputs
 
-xóa/cache invalidation của Ivy
-    → thay đổi dữ liệu dependency đã tải, có thể ảnh hưởng nhiều build
+Ivy cache clearing / invalidation
+    → alters downloaded dependency data, potentially affecting multiple builds
 ```
 
-Hai thao tác không nên bị gộp vào một target `clean` thông thường.
+These two operations should not be combined into a standard `clean` target.
 
-### 9.2. Khi nào phải resolve lại?
+### 9.2. When Must Dependencies Be Re-Resolved?
 
-Tập artifact cần dùng có thể thay đổi khi:
+The required artifact set can change whenever:
 
-- `ivy.xml` thêm, bỏ hoặc nâng phiên bản một dependency.
-- `ivysettings.xml` thay repository, cấu hình resolver hoặc cách giải quyết metadata.
-- Một dependency bắc cầu xuất hiện hoặc thay đổi do metadata được cập nhật.
-- Dùng revision động hoặc artifact mà nội dung có thể đổi dưới cùng revision.
-- Cache bị thiếu, lỗi hoặc bị dọn theo thời hạn lưu trữ.
+- `ivy.xml` adds, removes, or updates a dependency version.
+- `ivysettings.xml` changes repositories, resolvers, or metadata resolution rules.
+- A transitive dependency appears or changes due to updated metadata.
+- Dynamic revisions or mutable artifacts are used.
+- The cache is missing, corrupted, or evicted by retention limits.
 
-Sau thay đổi dependency, phải để Ivy resolve theo cấu hình mới. Không nên chỉ dùng lại `build/lib` cũ mà bỏ qua bước resolve vì có thể chứa phiên bản không còn được yêu cầu.
+After dependency changes, let Ivy re-resolve under the updated configuration. Never reuse a stale `build/lib` directory while skipping resolution, as it may still hold superseded versions.
 
-### 9.3. Những nguyên nhân vẫn khiến build chậm dù đã có cache
+### 9.3. Why Builds Can Still Be Slow Even with a Cache
 
-| Hiện tượng | Khả năng cần xem xét | Hướng giải quyết |
+| Symptom | Possibilities to check | Resolution |
 |---|---|---|
-| Mỗi build tải lại cùng JAR | Cache nằm trong thư mục bị `clean` xóa, hoặc mỗi job CI có home mới | Đặt cache ngoài `build/`; cache/restore trên CI |
-| Không tải JAR nhưng resolve vẫn chậm | Kiểm tra metadata, revision động, repository xa hoặc lỗi kết nối | Ghim revision, xem resolver và log truy cập mạng |
-| Một build gọi resolve nhiều lần | Target trùng lặp, chạy nhiều lời gọi Ant độc lập hoặc subproject tự resolve | Gom dependency resolution hợp lý; tái sử dụng path trong một invocation |
-| Compile vẫn chậm | Mất `build/classes` hoặc thay đổi nguồn/task options | Phân tích thời gian compile riêng; không coi đây là lỗi cache dependency |
-| `build/lib` có JAR cũ | Retrieve không đồng bộ staging hoặc pattern chồng lấn | Dành riêng staging và cân nhắc `sync="true"` |
-| Cache hit nhưng test lỗi trên CI | JDK/OS khác, xung đột dependency, thiếu artifact hoặc file cache không hợp lệ | Cố định toolchain; kiểm tra graph và artifact |
-| Cache CI quá lớn | Nhiều phiên bản/nhánh tích lũy hoặc policy lưu quá rộng | Dùng key và vòng đời cache phù hợp; dọn định kỳ có kiểm soát |
+| Every build re-downloads the same JAR | Cache is inside a directory deleted by `clean`, or each CI job starts with a fresh home | Place cache outside `build/`; configure CI cache save/restore |
+| No JARs download, yet resolve stays slow | Remote metadata checks, dynamic revisions, distant repositories, or connection errors | Pin revisions, inspect resolver config and network logs |
+| One build runs resolve repeatedly | Duplicate target calls, multiple separate Ant invocations, or subprojects resolving independently | Consolidate dependency resolution; share paths within one invocation |
+| Compilation remains slow | Missing `build/classes` or changed sources/task flags | Profile compilation separately; do not mistake it for dependency cache failure |
+| `build/lib` contains stale JARs | Non-syncing retrieve or overlapping staging patterns | Dedicate staging directory and consider `sync="true"` |
+| Cache hits, yet tests fail on CI | Different JDK/OS, dependency conflicts, missing artifacts, or invalid cache entries | Pin toolchain; audit resolved graph and artifacts |
+| CI cache grows overly large | Accumulated versions/branches or overly broad save paths | Refine cache keys and lifecycle; prune periodically in a controlled way |
 
-Các dòng log Ivy cho biết phần nào đang resolve, metadata/artifact nào được lấy hoặc lấy lại từ cache. Nên đọc log của **lần chạy cache lạnh** và **lần chạy cache ấm** để xác định phần nào thực sự đã giảm chi phí.
+Ivy log lines show what is being resolved and which metadata or artifacts are fetched versus retrieved from cache. Compare logs between **cold-cache runs** and **warm-cache runs** to confirm where cost actually dropped.
 
-## 10. Đo lợi ích cache đúng cách
+## 10. Measuring Cache Benefits Properly
 
-Không nên kết luận “cache nhanh hơn” chỉ bằng một lần quan sát ngẫu nhiên. Thời gian chạy còn phụ thuộc tốc độ mạng, tải CPU, số file source và độ trễ repository.
+Do not declare "caching made it faster" from one casual observation. Run times also reflect network throughput, CPU load, source file count, and repository latency.
 
-Một phép đo đơn giản gồm:
+A straightforward measurement procedure:
 
-1. Chạy với cache riêng chưa có artifact để quan sát **cold cache**.
-2. Giữ nguyên cùng bộ input, chạy lại để quan sát **warm cache**.
-3. Tách thời gian `resolve` và `compile` nếu muốn tìm nút thắt.
-4. So sánh số artifact thực sự phải tải trong log, thay vì chỉ so sánh tổng thời gian.
-5. Trên CI, so sánh job có cache khôi phục với job không có cache, nhưng cùng runner/toolchain và graph dependency.
+1. Run against an empty isolated cache to observe **cold-cache** behavior.
+2. Keep all inputs identical and run again to observe **warm-cache** behavior.
+3. Separate `resolve` and `compile` timings to pinpoint remaining bottlenecks.
+4. Compare the number of artifacts actually downloaded in logs, not just total elapsed time.
+5. On CI, compare jobs with a restored cache against jobs without a cache using the same runner, toolchain, and dependency graph.
 
-Ví dụ chạy Ant với log chi tiết:
+Example running Ant with detailed logs:
 
 ```bash
 ant -lib tools/ivy-2.x.y.jar -verbose compile
 ```
 
-Log `-verbose` có thể rất dài; chỉ bật khi điều tra. Với cache tốt, lần chạy sau thường giảm phần tải artifact, nhưng compile có thể vẫn tốn thời gian vì `clean` đã xóa `.class`. Tốc độ cuối cùng phụ thuộc quy mô thư viện, kết nối mạng và mức độ hiệu quả của cache.
+`-verbose` logs can be lengthy; enable them only during investigation. With proper caching, subsequent runs cut artifact downloads, though compilation can still take time if `clean` removed `.class` files. Overall speed depends on library size, network speed, and cache effectiveness.
 
-### 10.1. Vì sao phải quan sát cả độ đúng?
+### 10.1. Why Correctness Must Also Be Observed
 
-Nếu một build “nhanh” vì dùng nhầm JAR cũ, đó không phải thành công về hiệu năng. Với cùng cấu hình và bộ dependency đã ghim, nên kiểm tra tên/phiên bản artifact được resolve và tính toàn vẹn khi có nghi vấn. Build muốn tái lập nghiêm ngặt còn phải kiểm soát nguồn artifact, metadata và toolchain.
+If a build is "fast" because it picked up the wrong stale JAR, that is not a performance win. With identical configurations and pinned dependencies, verify resolved artifact names, versions, and integrity whenever in doubt. Strictly reproducible builds also require controlling artifact sources, metadata, and toolchains.
 
-Đặc biệt, **đóng gói một bản cache làm đầu ra cuối cùng** không thay thế cho việc xác nhận tập dependency dùng trong lần build hiện tại.
+Specifically, **packaging a cache snapshot as a final output** is no substitute for verifying the exact dependency set used in the current build.
 
-## 11. Quy ước triển khai cho dự án Ant thực tế
+## 11. Recommended Project Layout for Practical Ant Projects
 
-Một cấu trúc có thể áp dụng khi dự án bắt đầu phát triển:
+A clean structure to adopt when setting up a project:
 
 ```text
 project/
-├── build.xml               # build target và classpath
-├── ivy.xml                 # dependency/version của dự án
-├── ivysettings.xml         # resolver và cache policy
-├── tools/                  # công cụ Ivy được ghim phiên bản, nếu chọn lưu cục bộ
+├── build.xml               # build targets and classpaths
+├── ivy.xml                 # project dependencies and versions
+├── ivysettings.xml         # resolvers and cache policy
+├── tools/                  # version-pinned Ivy tool, if stored locally
 ├── src/
-└── build/                  # output có thể xóa và tạo lại
+└── build/                  # disposable, regenerable build outputs
 ```
 
-Trong cấu trúc này:
+In this layout:
 
-- Mọi dependency trực tiếp được khai báo ở `ivy.xml` để dễ xem thay đổi.
-- Một target `resolve` trung tâm cung cấp `pathid` cho compile/test/run tùy cấu hình.
-- `<ivy:cachepath>` được dùng khi Ant cần JAR trên classpath; `<ivy:retrieve>` chỉ dùng khi cần bản sao vật lý để đóng gói.
-- Cache Ivy sống ở vị trí có vòng đời dài hơn output build.
-- CI lưu và khôi phục cache theo bộ input rõ ràng; không coi cache là nguồn chân lý về version.
-- Build offline được thiết kế như một chế độ có nguồn dependency cục bộ xác định, thay vì trông chờ cache vô tình đã đủ.
-- Các bản phát hành dùng repository, phiên bản, checksum và toolchain đã được kiểm soát.
+- All direct dependencies are declared in `ivy.xml` so changes are easy to review.
+- A central `resolve` target provides `pathid`s for compile, test, and run configurations.
+- `<ivy:cachepath>` is used whenever Ant needs JARs on a classpath; `<ivy:retrieve>` is used only when physical copies are needed for packaging.
+- The Ivy cache lives in a location with a longer lifecycle than build outputs.
+- CI persists and restores caches keyed by explicit inputs, never treating the cache as the source of truth for versions.
+- Offline builds are engineered explicitly with verified local dependency sources rather than relying on an accidentally populated cache.
+- Release builds use controlled repositories, pinned versions, checksums, and pinned toolchains.
 
-Quản lý cache trong Ant vì thế là kết hợp **dependency resolution đúng**, **vị trí lưu trữ phù hợp** và **quy tắc làm mới có kiểm soát**. Khi giữ được ba nguyên tắc này, dự án giảm được việc tải lại thư viện mà vẫn duy trì đầu vào build minh bạch, an toàn và có thể tái hiện.
-
+Cache management in Ant therefore combines **accurate dependency resolution**, **appropriate storage separation**, and **controlled refresh policies**. Upholding these three principles eliminates redundant library downloads while keeping build inputs transparent, safe, and reproducible.

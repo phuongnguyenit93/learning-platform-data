@@ -1,90 +1,90 @@
-# Nén danh sách số tăng dần và biểu diễn Elias–Fano
+# Compressing Increasing Integer Lists and the Elias–Fano Representation
 
-Một danh sách số nguyên đã được sắp xếp có thể lưu gọn hơn nhiều so với việc dành cùng một số bit cho mọi phần tử. Khi các số nằm trong một miền lớn nhưng số phần tử tương đối ít, khoảng cách giữa các giá trị thường mang nhiều thông tin hơn chính giá trị tuyệt đối. **Elias–Fano** khai thác tính đơn điệu đó bằng cách tách mỗi số thành phần thấp có độ rộng cố định và phần cao được mã hóa bằng một bitvector unary.
+A sorted list of integers can be stored far more compactly than dedicating the same number of bits to every element. When numbers lie in a large universe yet there are relatively few elements, the gaps between values often carry more information than the absolute values themselves. **Elias–Fano** exploits that monotonicity by splitting each number into a fixed-width low part and a high part encoded in a unary bit vector.
 
-Giả sử ta lưu n số nguyên phân biệt theo thứ tự tăng dần trong miền [0, U). Thay vì lưu n số với khoảng log₂U bit mỗi số, Elias–Fano chọn l bit thấp cho mỗi số và gom phần cao thành một bitvector có n bit 1 cùng một số bit 0. Với lựa chọn l xấp xỉ log₂(U/n), biểu diễn cần khoảng n log₂(U/n) + O(n) bit. Đây là lợi thế lớn khi dãy thưa trong miền khóa.
+Suppose we store n distinct integers in ascending order within the universe [0, U). Instead of storing n numbers with about log₂U bits each, Elias–Fano chooses l low bits per number and packs the high parts into a bit vector containing n `1` bits and some `0` bits. With l chosen near log₂(U/n), the representation takes roughly n log₂(U/n) + O(n) bits. This is a major advantage when the sequence is sparse within the key universe.
 
-Bài thuộc chương **Biểu diễn gọn** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **nén danh sách số tăng dần và biểu diễn Elias–Fano**, từ cách chia low/high, unary bitvector, phép select để khôi phục phần cao, tới truy vấn rank/select và chi phí lưu trữ.
+This lesson belongs to the **Compact Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds a foundation in data structures through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on **compressing increasing integer lists and the Elias–Fano representation**, from low/high splitting, unary bit vectors, and `select` to recover high parts, to rank/select queries and storage costs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao danh sách số nguyên tăng dần có thể nén tốt hơn mảng số nguyên thông thường.
-2. Phân biệt miền giá trị U với số phần tử n.
-3. Chia mỗi số thành phần thấp và phần cao theo l bit.
-4. Mã hóa dãy phần cao bằng unary bitvector.
-5. Dùng select₁ để khôi phục phần cao của phần tử thứ i.
-6. Tính số bit cần dùng và chọn l phù hợp.
-7. Cài đặt một encoder/decoder Elias–Fano tham khảo.
-8. Giải thích random access, lower_bound, rank và truy vấn khoảng.
-9. Mở rộng từ dãy tăng nghiêm ngặt sang dãy không giảm có phần tử trùng.
-10. So sánh Elias–Fano với fixed-width packing, delta coding, varint và bitset.
-11. Nhận diện overhead của select support và layout thực tế.
-12. Chọn Elias–Fano khi dữ liệu lớn, thưa và cần truy cập theo thứ tự.
+1. Explain why an increasing integer list can compress better than an ordinary integer array.
+2. Distinguish the value universe U from the element count n.
+3. Split each number into low and high parts by l bits.
+4. Encode the sequence of high parts using a unary bit vector.
+5. Use select₁ to recover the high part of the i-th element.
+6. Compute the bit budget and choose an appropriate l.
+7. Implement a reference Elias–Fano encoder/decoder.
+8. Explain random access, lower_bound, rank, and range queries.
+9. Extend from strictly increasing sequences to non-decreasing sequences with duplicates.
+10. Compare Elias–Fano with fixed-width packing, delta coding, varint, and bitsets.
+11. Identify the overhead of select support and practical layouts.
+12. Choose Elias–Fano when data is large, sparse, and requires ordered access.
 
-## 2. Vì sao dãy tăng dần dễ nén?
+## 2. Why Are Increasing Sequences Easy to Compress?
 
-Xét danh sách:
+Consider the list:
 
 ```text
 3, 5, 8, 9, 15, 18, 21, 24
 ```
 
-Nếu biết các số đã tăng dần, ta biết mỗi giá trị sau không nhỏ hơn giá trị trước. Dãy có thể được mô tả bằng giá trị đầu và các khoảng cách:
+Knowing the numbers are increasing tells us each subsequent value is no smaller than the preceding one. The sequence can be described by its initial value and the gaps:
 
 ```text
-Giá trị:   3, 5, 8, 9, 15, 18, 21, 24
-Khoảng:    3, 2, 3, 1,  6,  3,  3,  3
+Values:  3, 5, 8, 9, 15, 18, 21, 24
+Gaps:    3, 2, 3, 1,  6,  3,  3,  3
 ```
 
-Các khoảng cách thường nhỏ hơn miền giá trị U. Ta có thể mã hóa chúng bằng số bit thay đổi theo độ lớn. Elias–Fano đi theo hướng khác: nó tách từng giá trị thành low/high, sau đó mã hóa phần high theo thứ tự đơn điệu. Cách này hỗ trợ truy cập phần tử theo chỉ số mà không phải giải mã tuần tự toàn bộ dãy như một số dạng delta coding.
+The gaps are typically smaller than the universe U. We can encode them with variable bit widths according to magnitude. Elias–Fano takes another path: it splits each value into low/high parts, then encodes the high parts in monotonic order. This supports indexed element access without decoding sequentially from the start as some delta coding schemes require.
 
-## 3. Mô hình dữ liệu và ký hiệu
+## 3. Data Model and Notation
 
-Ta bắt đầu với dãy số nguyên phân biệt, tăng nghiêm ngặt:
+We start with a strictly increasing sequence of distinct integers:
 
 \[
 0\le x_0 < x_1 < \cdots < x_{n-1}<U.
 \]
 
-Trong đó:
+Where:
 
-- n là số phần tử.
-- U là cận trên loại trừ của miền giá trị; giá trị hợp lệ nằm trong [0,U).
-- l là số bit dành cho phần thấp.
-- L=2^l là kích thước mỗi bucket của phần cao.
+- n is the number of elements.
+- U is the exclusive upper bound of the value universe; valid values lie in [0,U).
+- l is the number of bits allocated to the low part.
+- L=2^l is the size of each high-part bucket.
 
-Ví dụ, nếu U=32 thì các giá trị hợp lệ từ 0 tới 31. Nếu n=8, dãy có 8 giá trị phân biệt trong miền 32 phần tử.
+For example, if U=32, valid values range from 0 to 31. If n=8, the sequence has 8 distinct values out of a 32-element universe.
 
-Điều kiện tăng nghiêm ngặt bảo đảm n≤U. Phần sau sẽ trình bày cách chuyển dãy không giảm có phần tử trùng về dạng này.
+Strict monotonicity ensures n≤U. A later section covers how to transform non-decreasing sequences with duplicates into this form.
 
-## 4. Chọn số bit thấp l
+## 4. Choosing the Low Bit Width l
 
-Elias–Fano chọn:
+Elias–Fano chooses:
 
 \[
 l=\left\lfloor\log_2\frac{U}{n}\right\rfloor
 \]
 
-với n>0. Trong cài đặt số nguyên, có thể tính bằng:
+for n>0. In integer arithmetic, this can be computed as:
 
 ```python
 low_bits = (universe // count).bit_length() - 1
 ```
 
-Nếu U/n nhỏ hơn 2, l có thể bằng 0; khi đó không lưu low bits. Với dãy rỗng n=0, xử lý riêng vì không thể chia U cho n.
+If U/n is less than 2, l may equal 0; in that case no low bits are stored. Handle the empty sequence n=0 separately since U cannot be divided by n.
 
-Vì l là số bit thấp, mỗi phần tử dùng đúng l bit cho low. Lựa chọn này cân bằng hai phần:
+Because l is the low bit width, every element uses exactly l bits for `low`. This choice balances the two parts:
 
-- l quá lớn làm mảng low chiếm nhiều bit.
-- l quá nhỏ làm phần high có nhiều bucket, nên unary bitvector dài hơn.
+- Too large an l makes the low array consume many bits.
+- Too small an l creates many high buckets, making the unary bit vector longer.
 
-Khi l=floor(log₂(U/n)), ta có xấp xỉ n≤U/2^l<2n. Vì vậy số bucket của high là O(n), giúp tổng số bit đạt n log₂(U/n)+O(n).
+With l=floor(log₂(U/n)), we have roughly n≤U/2^l<2n. Hence the number of high buckets is O(n), bringing the total bit count to n log₂(U/n)+O(n).
 
-## 5. Tách một số thành low và high
+## 5. Splitting a Number into Low and High
 
-Với mỗi giá trị xᵢ, đặt:
+For each value xᵢ, define:
 
 \[
 low_i=x_i\bmod 2^l
@@ -94,32 +94,32 @@ low_i=x_i\bmod 2^l
 high_i=\left\lfloor\frac{x_i}{2^l}\right\rfloor
 \]
 
-Tương đương với phép bit:
+Equivalently, using bitwise operations:
 
 ```python
 low = x & ((1 << low_bits) - 1)
 high = x >> low_bits
 ```
 
-Ta có thể khôi phục giá trị ban đầu bằng:
+The original value can be reconstructed via:
 
 \[
 x_i=high_i\cdot 2^l+low_i.
 \]
 
-Vì l giống nhau cho mọi phần tử, toàn bộ low parts có thể được pack liên tiếp thành một mảng bit với đúng n·l bit, không cần một word đầy đủ cho từng số.
+Because l is the same for all elements, all low parts can be packed contiguously into a bit array of exactly n·l bits, without wasting a full machine word per number.
 
-## 6. Ví dụ tách low/high
+## 6. Low/High Splitting Example
 
-Với U=32, n=8:
+With U=32, n=8:
 
 \[
 l=\lfloor\log_2(32/8)\rfloor=2.
 \]
 
-Do đó L=4. Mỗi số có 2 bit thấp; phần còn lại là high:
+Hence L=4. Each number has 2 low bits; the remainder is high:
 
-| i | xᵢ | Nhị phân 5 bit | highᵢ | lowᵢ |
+| i | xᵢ | 5-bit Binary | highᵢ | lowᵢ |
 |---:|---:|---|---:|---:|
 | 0 | 3 | 00011 | 0 | 3 |
 | 1 | 5 | 00101 | 1 | 1 |
@@ -130,23 +130,23 @@ Do đó L=4. Mỗi số có 2 bit thấp; phần còn lại là high:
 | 6 | 21 | 10101 | 5 | 1 |
 | 7 | 24 | 11000 | 6 | 0 |
 
-Mảng low là:
+The low array is:
 
 ```text
 low = [3, 1, 0, 1, 3, 2, 1, 0]
 ```
 
-Mảng high là:
+The high array is:
 
 ```text
 high = [0, 1, 2, 2, 3, 4, 5, 6]
 ```
 
-High vẫn tăng không giảm. Elias–Fano tận dụng tính chất này để mã hóa high bằng unary bitvector.
+High remains non-decreasing. Elias–Fano leverages this property to encode high using a unary bit vector.
 
-## 7. Unary encoding cho phần high
+## 7. Unary Encoding for the High Part
 
-Unary biểu diễn số nguyên q bằng q bit 0 theo sau một bit 1:
+Unary encoding represents a non-negative integer q as q `0` bits followed by one `1` bit:
 
 ```text
 0 -> 1
@@ -156,37 +156,37 @@ Unary biểu diễn số nguyên q bằng q bit 0 theo sau một bit 1:
 4 -> 00001
 ```
 
-Nếu ghép riêng unary code của từng highᵢ, ta sẽ có một dãy bit dài bằng tổng highᵢ+n, có thể rất lớn. Elias–Fano không ghép các mã unary độc lập theo cách đó. Nó đặt các bit 1 vào một bitvector chung, tại vị trí:
+If we simply concatenated separate unary codes for each highᵢ, we would get a bit sequence of length equal to the sum of highᵢ + n, which could be very large. Elias–Fano does not concatenate independent unary codes that way. Instead, it places the `1` bits in a shared bit vector at positions:
 
 \[
 p_i=high_i+i.
 \]
 
-Chỉ số i tạo khoảng cách giữa các bit 1, bảo đảm thứ tự và mã hóa các giá trị high.
+The index i spaces out the `1` bits, preserving order and encoding the high values.
 
-## 8. Xây dựng high bitvector
+## 8. Constructing the High Bit Vector
 
-Đặt B là số bucket của phần high:
+Let B be the number of high buckets:
 
 \[
 B=\left\lceil\frac{U}{2^l}\right\rceil.
 \]
 
-Mỗi highᵢ nằm trong [0,B). Tạo bitvector H có độ dài:
+Each highᵢ lies in [0,B). Create a bit vector H of length:
 
 \[
 |H|=n+B.
 \]
 
-Đặt bit 1 tại vị trí pᵢ=highᵢ+i, dùng chỉ số bắt đầu từ 0. Các vị trí còn lại là bit 0.
+Set a `1` bit at position pᵢ=highᵢ+i, using 0-based indexing. All remaining positions are `0` bits.
 
-Với ví dụ high=[0,1,2,2,3,4,5,6], n=8, U=32, l=2:
+For the example high=[0,1,2,2,3,4,5,6], n=8, U=32, l=2:
 
 \[
 B=32/4=8,\qquad |H|=8+8=16.
 \]
 
-Các vị trí bit 1 là:
+The `1`-bit positions are:
 
 ```text
 i:       0  1  2  3  4  5  6  7
@@ -197,25 +197,25 @@ H index: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15
 H bit:   1 0 1 0 1 1 0 1 0 1  0  1  0  1  0  0
 ```
 
-Bitvector H có đúng n bit 1. Các bit 0 biểu diễn khoảng cách giữa những giá trị high liên tiếp.
+Bit vector H has exactly n `1` bits. The `0` bits represent the gaps between consecutive high values.
 
-## 9. Khôi phục high bằng select₁
+## 9. Recovering High with select₁
 
-select₁(i) trả về vị trí của bit 1 thứ i trong H, với i bắt đầu từ 0. Vì bit 1 thứ i được đặt tại:
+select₁(i) returns the position of the i-th `1` bit in H, with 0-based i. Since the i-th `1` bit was placed at:
 
 \[
 p_i=high_i+i,
 \]
 
-ta suy ra:
+it follows that:
 
 \[
 high_i=select_1(H,i)-i.
 \]
 
-Đây là bước then chốt giúp khôi phục phần high mà không phải giải mã từ đầu. Nếu bitvector có hỗ trợ select₁ hiệu quả, ta truy cập được highᵢ theo chỉ số.
+This is the key step allowing recovery of the high part without decoding from the beginning. If the bit vector supports efficient select₁, we can access highᵢ by index.
 
-Với ví dụ:
+For the example:
 
 | i | select₁(H,i) | highᵢ = select₁(H,i)-i |
 |---:|---:|---:|
@@ -228,181 +228,181 @@ Với ví dụ:
 | 6 | 11 | 5 |
 | 7 | 13 | 6 |
 
-Khi đã có highᵢ và lowᵢ, ta ghép lại để lấy xᵢ.
+Once we have highᵢ and lowᵢ, we combine them to obtain xᵢ.
 
-## 10. Công thức giải mã đầy đủ
+## 10. Full Decoding Formula
 
-Phần tử ở chỉ số i được giải mã như sau:
+The element at index i is decoded as:
 
 \[
 x_i=(select_1(H,i)-i)\cdot 2^l+low_i.
 \]
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra 0≤i<n.
-2. Đọc lowᵢ từ mảng bit đã pack.
-3. Tính highᵢ bằng select₁(H,i)-i.
-4. Ghép highᵢ và lowᵢ.
+1. Check 0≤i<n.
+2. Read lowᵢ from the packed bit array.
+3. Compute highᵢ via select₁(H,i)-i.
+4. Combine highᵢ and lowᵢ.
 
-Nếu select₁ và truy cập packed low đều có hỗ trợ phù hợp, random access có thể đạt O(1) trên mô hình word-RAM với word đủ chứa chỉ số/giá trị. Nếu select support chỉ là scan tuyến tính, thời gian thực tế sẽ cao hơn; không thể bỏ qua chi phí của cấu trúc phụ trợ.
+If select₁ and packed-low reads have suitable support, random access can achieve O(1) in the word-RAM model with words large enough to hold indices/values. If select support is merely a linear scan, actual time will be higher; the cost of auxiliary structures cannot be ignored.
 
-## 11. Phân tích số bit
+## 11. Bit Count Analysis
 
-Low parts dùng chính xác:
+The low parts use exactly:
 
 \[
 S_{low}=n\cdot l\text{ bits}.
 \]
 
-High bitvector dùng:
+The high bit vector uses:
 
 \[
 S_{high}=n+\left\lceil\frac{U}{2^l}\right\rceil\text{ bits}.
 \]
 
-Tổng cốt lõi:
+Core total:
 
 \[
 S=n\cdot l+n+\left\lceil\frac{U}{2^l}\right\rceil.
 \]
 
-Với l=floor(log₂(U/n)), ta có U/2^l<2n, nên:
+With l=floor(log₂(U/n)), we have U/2^l<2n, so:
 
 \[
 S\le n\log_2(U/n)+3n+O(1).
 \]
 
-Vì vậy, Elias–Fano dùng:
+Thus, Elias–Fano uses:
 
 \[
 S=n\log_2(U/n)+O(n)\text{ bits}.
 \]
 
-Đây là số bit của low array và high bitvector, chưa tính select index, header, căn chỉnh bộ nhớ hoặc metadata của implementation thực tế.
+This is the bit count of the low array and high bit vector, excluding the select index, headers, memory alignment, or metadata of a real implementation.
 
-## 12. So sánh với fixed-width packing
+## 12. Comparison with Fixed-Width Packing
 
-Nếu lưu mỗi xᵢ bằng đủ w=ceil(log₂U) bit, tổng là:
+If each xᵢ is stored with a full w=ceil(log₂U) bits, the total is:
 
 \[
 S_{fixed}=n\lceil\log_2 U\rceil.
 \]
 
-Elias–Fano dùng gần:
+Elias–Fano uses nearly:
 
 \[
 n\log_2(U/n)+O(n).
 \]
 
-Khi U lớn hơn n nhiều lần, log₂(U/n) nhỏ hơn log₂U. Ví dụ U=2³² và n=2²⁰:
+When U is many times larger than n, log₂(U/n) is smaller than log₂U. For example, with U=2³² and n=2²⁰:
 
-- Fixed-width cần khoảng 32 bit/phần tử.
-- Elias–Fano có l xấp xỉ 12 bit thấp/phần tử, cộng khoảng 2–3 bit high amortized.
+- Fixed-width needs about 32 bits/element.
+- Elias–Fano has l around 12 low bits/element, plus about 2–3 amortized high bits.
 
-Phần tiết kiệm phụ thuộc mật độ dãy và overhead select support. Với dãy dày, Elias–Fano có thể không hơn đáng kể so với fixed-width packing.
+The savings depend on sequence density and select-support overhead. For dense sequences, Elias–Fano may not significantly beat fixed-width packing.
 
-## 13. Ví dụ tính dung lượng cụ thể
+## 13. Concrete Size Calculation Example
 
-Với dãy:
+For the sequence:
 
 ```text
 [3, 5, 8, 9, 15, 18, 21, 24]
 ```
 
-Ta có U=32, n=8, l=2:
+We have U=32, n=8, l=2:
 
-| Thành phần | Số bit |
+| Component | Bits |
 |---|---:|
 | Low: 8 × 2 | 16 |
-| High bitvector: n + B = 8 + 8 | 16 |
-| Tổng cốt lõi Elias–Fano | 32 |
+| High bit vector: n + B = 8 + 8 | 16 |
+| Elias–Fano core total | 32 |
 | Fixed-width: 8 × 5 | 40 |
 
-Ở ví dụ nhỏ này, biểu diễn cốt lõi tiết kiệm 8 bit, tức 20%, trước khi tính select index và overhead lưu trữ. Với dữ liệu lớn, metadata cố định được amortize trên nhiều phần tử nên so sánh thường có ý nghĩa hơn.
+In this small example, the core representation saves 8 bits, or 20%, before accounting for select indices and storage overhead. On large datasets, fixed metadata is amortized over many elements so comparisons are more meaningful.
 
-## 14. Truy cập ngẫu nhiên theo chỉ số
+## 14. Random Access by Index
 
-Elias–Fano được thiết kế để truy cập xᵢ theo chỉ số i:
+Elias–Fano is designed to access xᵢ by index i:
 
-- Low part lấy từ packed array.
-- High part lấy từ select₁ trên H.
-- Ghép hai phần để thu lại xᵢ.
+- Low part comes from the packed array.
+- High part comes from select₁ on H.
+- Combine the two parts to recover xᵢ.
 
-Nếu có select₁ hỗ trợ O(1), truy cập phần tử là O(1). Một số implementation dùng select sampling hoặc cấu trúc rank/select hai tầng để đạt thời gian hằng số với overhead nhỏ.
+If O(1) select₁ support is available, element access is O(1). Some implementations use select sampling or two-level rank/select structures to achieve constant time with small overhead.
 
-Nếu chỉ có bitvector thô, tìm bit 1 thứ i bằng cách quét từ đầu sẽ tốn O(|H|) trong trường hợp xấu. Vì vậy, độ phức tạp O(1) của Elias–Fano cần tính cả select support, không chỉ công thức tách low/high.
+With only a raw bit vector, finding the i-th `1` bit by scanning from the start takes O(|H|) in the worst case. Therefore, the O(1) complexity of Elias–Fano assumes select support, not merely the low/high splitting formula.
 
-## 15. lower_bound và predecessor
+## 15. lower_bound and Predecessor
 
-Vì dãy được lưu theo thứ tự tăng, ta có thể tìm vị trí đầu tiên có giá trị ≥q bằng binary search trên thao tác access:
+Because the sequence is stored in ascending order, we can find the first position with value ≥q by binary searching over `access`:
 
 ```text
 LOWER_BOUND(q):
     left = 0
     right = n
     while left < right:
-        mid = floor((left + right) / 2)
-        if ACCESS(mid) < q:
-            left = mid + 1
+        middle = floor((left + right) / 2)
+        if ACCESS(middle) < q:
+            left = middle + 1
         else:
-            right = mid
+            right = middle
     return left
 ```
 
-Nếu access là O(1), lower_bound là O(log n). Vị trí trả về cũng là số phần tử nhỏ hơn q, tức rank(q) theo quy ước đếm xᵢ<q.
+If `access` is O(1), `lower_bound` is O(log n). The returned position is also the number of elements smaller than q, i.e., rank(q) under the convention counting xᵢ<q.
 
-Predecessor của q là phần tử lớn nhất nhỏ hơn q, nếu tồn tại; lấy ACCESS(rank(q)-1). Successor là phần tử nhỏ nhất lớn hơn hoặc bằng q, nếu rank(q)<n.
+The predecessor of q is the largest element smaller than q, if it exists; obtained via ACCESS(rank(q)-1). The successor is the smallest element greater than or equal to q, if rank(q)<n.
 
-## 16. Truy vấn khoảng
+## 16. Range Queries
 
-Số phần tử thuộc khoảng nửa mở [a,b) là:
+The number of elements in the half-open interval [a,b) is:
 
 \[
 count([a,b))=rank(b)-rank(a).
 \]
 
-Trong đó rank(q) là số phần tử nhỏ hơn q. Nếu rank được tính bằng binary search trên access O(1), truy vấn đếm khoảng tốn O(log n).
+Where rank(q) is the number of elements smaller than q. If rank is computed via binary search over O(1) access, range count queries take O(log n).
 
-Để liệt kê tất cả phần tử trong khoảng:
+To enumerate all elements in the range:
 
-1. Tính i=rank(a).
-2. Đọc lần lượt xᵢ, xᵢ₊₁,... cho tới khi xⱼ≥b hoặc hết dãy.
+1. Compute i=rank(a).
+2. Read xᵢ, xᵢ₊₁,... sequentially until xⱼ≥b or the end of the sequence is reached.
 
-Thời gian là O(log n+k), với k là số phần tử kết quả, nếu mỗi access O(1).
+The time is O(log n+k), where k is the number of output elements, assuming each access is O(1).
 
-## 17. Dãy có phần tử trùng
+## 17. Sequences with Duplicate Elements
 
-Mô hình cơ bản yêu cầu tăng nghiêm ngặt. Nếu dãy không giảm và có phần tử trùng, có thể biến đổi:
+The basic model requires strictly increasing values. If a sequence is non-decreasing and has duplicates, transform it via:
 
 \[
 y_i=x_i+i.
 \]
 
-Vì xᵢ≤xᵢ₊₁ nên:
+Because xᵢ≤xᵢ₊₁:
 
 \[
 y_{i+1}=x_{i+1}+i+1>x_i+i=y_i.
 \]
 
-Do đó y là dãy tăng nghiêm ngặt. Nếu xᵢ nằm trong [0,U), thì yᵢ nằm trong [0,U+n), nên có thể mã hóa y bằng Elias–Fano với universe U'=U+n. Khi đọc lại, lấy xᵢ=yᵢ-i.
+Hence y is strictly increasing. If xᵢ lies in [0,U), then yᵢ lies in [0,U+n), so y can be encoded with Elias–Fano using universe U'=U+n. When reading back, recover xᵢ=yᵢ-i.
 
-Ví dụ:
+Example:
 
 ```text
 x = [4, 4, 7, 7, 7]
 i = [0, 1, 2, 3, 4]
 y = [4, 5, 9, 10, 11]
 
-Giải mã:
+Decoding:
 xᵢ = yᵢ - i
 ```
 
-Biến đổi này giữ nguyên thứ tự và số lần xuất hiện. Tuy nhiên universe lớn hơn, nên chi phí nén có thể tăng nhẹ.
+This transformation preserves both order and multiplicities. However, the universe is larger, so compression cost may increase slightly.
 
-## 18. Cài đặt Python tham khảo
+## 18. Reference Python Implementation
 
-Đoạn code sau lưu low parts trong bytearray đã pack và high bitvector trong một số nguyên Python. Nó minh họa chính xác phép mã hóa/giải mã và kiểm tra đầu vào. Hàm select₁ dùng phép xóa bit 1 thấp nhất lặp lại nên có thời gian O(i) cho lần truy cập thứ i; đây là implementation giáo dục, chưa có select index O(1) như một thư viện succinct chuyên dụng.
+The following code stores low parts in a packed `bytearray` and the high bit vector in a Python integer. It accurately demonstrates encoding/decoding and input validation. The `select1` method uses repeated clearing of the lowest set bit, taking O(i) steps for the i-th access; this is an educational implementation without the O(1) select index of a specialized succinct library.
 
 ```python
 class EliasFano:
@@ -540,13 +540,13 @@ print(encoded.core_bits)
 # 32
 ```
 
-Lớp trên giữ high bitvector trong Python integer để minh họa vị trí bit. Python integer có header và limb riêng; vì vậy không thể lấy core_bits chia 8 rồi coi đó là chính xác số byte RSS của object. Một implementation sản xuất thường dùng mảng word/byte cho H và một select structure chuyên dụng.
+The class above holds the high bit vector in a Python integer to illustrate bit positions. Python integers carry their own header and limbs; therefore one cannot simply divide `core_bits` by 8 and treat it as the exact RSS byte count of the object. A production implementation typically uses a word/byte array for H and a dedicated select structure.
 
-Vòng lặp trong select1 thực hiện i lần xóa bit 1 thấp nhất. Nếu xem mỗi phép toán trên bitvector là một bước, chi phí là O(i) bước; với Python integer độ dài tùy ý, mỗi phép AND/trừ còn phụ thuộc số limb của số nguyên. Vì thế đây là code tham khảo để hiểu encoding và round-trip, không phải implementation đạt giới hạn truy cập O(1).
+The loop in `select1` clears the lowest set bit i times. Viewing each bit-vector operation as one step, the cost is O(i) steps; with arbitrary-precision Python integers, each AND/subtraction also depends on the integer's limb count. Thus this is reference code for understanding the encoding and round-trip behavior, not an implementation achieving O(1) access bounds.
 
-## 19. Cài đặt lower_bound trên access
+## 19. Implementing lower_bound on Top of Access
 
-Khi có access theo chỉ số, binary search có thể viết độc lập với cách lưu:
+Given indexed access, binary search can be written independently of the storage layout:
 
 ```python
 def lower_bound(encoded, query):
@@ -574,217 +574,217 @@ def contains(encoded, query):
     )
 ```
 
-Với implementation tham khảo ở trên, mỗi access có chi phí select₁ O(i), nên binary search không đạt O(log n) thực tế. Khi thay select₁ bằng cấu trúc hỗ trợ O(1), các hàm lower_bound/rank/contains có thời gian O(log n).
+With the reference implementation above, each access incurs O(i) for `select1`, so binary search does not achieve true O(log n). When `select1` is replaced by a structure supporting O(1), `lower_bound`/`rank`/`contains` run in O(log n) time.
 
-## 20. Dùng select support để tăng tốc
+## 20. Accelerating with Select Support
 
-High bitvector có n bit 1 và O(n) bit tổng cộng với lựa chọn l phù hợp. Có thể bổ sung cấu trúc select bằng cách:
+The high bit vector has n `1` bits and O(n) total bits under the proper choice of l. A select structure can be added by:
 
-- Chia các lần xuất hiện bit 1 thành block.
-- Lưu vị trí bit 1 đầu tiên của mỗi block.
-- Quét trong block để tìm bit 1 thứ cần thiết.
-- Với block quá thưa hoặc quá dày, dùng một cấp chỉ mục phụ.
+- Partitioning `1`-bit occurrences into blocks.
+- Storing the position of the first `1` bit in each block.
+- Scanning within the block to locate the target `1` bit.
+- For overly sparse or overly dense blocks, using a secondary index level.
 
-Một select structure succinct có thể hỗ trợ select₁ O(1) với overhead tiệm cận nhỏ so với bitvector. Cấu trúc cụ thể phụ thuộc word size, block size và mô hình tính toán; không nên coi một danh sách Python chứa mọi vị trí 1 là succinct vì nó dùng O(n log |H|) bit hoặc hơn.
+A succinct select structure can support O(1) select₁ with asymptotically small overhead relative to the bit vector. Specific layouts depend on word size, block size, and computation model; a Python list storing every `1`-bit position should not be called succinct because it uses O(n log |H|) bits or more.
 
-## 21. Elias–Fano so với delta coding
+## 21. Elias–Fano vs. Delta Coding
 
-Delta coding lưu khoảng cách giữa các giá trị liên tiếp:
+Delta coding stores gaps between consecutive values:
 
 \[
 d_0=x_0,\qquad d_i=x_i-x_{i-1}.
 \]
 
-| Tiêu chí | Elias–Fano | Delta coding |
+| Criterion | Elias–Fano | Delta Coding |
 |---|---|---|
-| Thông tin chính | Low/high của giá trị tuyệt đối | Khoảng cách liên tiếp |
-| Random access | Có thể O(1) với select support | Thường phải giải mã từ checkpoint |
-| Tuần tự decode | Đơn giản | Thường rất hiệu quả |
-| Phụ thuộc phân bố | Miền U và mật độ n/U | Độ lớn của gap |
-| Truy vấn thứ tự | Hỗ trợ access/rank qua binary search | Cần checkpoint hoặc index |
+| Primary data | Low/high of absolute values | Consecutive gaps |
+| Random access | Can be O(1) with select support | Typically must decode from a checkpoint |
+| Sequential decode | Simple | Usually very fast |
+| Distribution dependence | Universe U and density n/U | Magnitude of gaps |
+| Order queries | Supports access/rank via binary search | Needs checkpoints or index |
 
-Nếu gap rất nhỏ và cần đọc tuần tự, delta hoặc variable-byte coding có thể gọn và đơn giản hơn. Nếu cần random access, successor hoặc rank trên dãy lớn, Elias–Fano thường hấp dẫn hơn.
+If gaps are very small and sequential reading dominates, delta or variable-byte coding can be smaller and simpler. If random access, successor, or rank on large sequences is needed, Elias–Fano is often more attractive.
 
-## 22. Elias–Fano so với varint và fixed-width
+## 22. Elias–Fano vs. Varint and Fixed-Width
 
-| Biểu diễn | Kích thước | Truy cập | Điểm mạnh |
+| Representation | Size | Access | Strengths |
 |---|---|---|---|
-| Fixed-width | n·ceil(log₂U) bit | O(1) | Đơn giản, dễ vectorize |
-| Varint | Thay đổi theo từng số | Có thể phải quét byte | Dễ serialize, phù hợp số nhỏ |
-| Delta + varint | Phụ thuộc gap | Thường tuần tự | Nén tốt khi gap nhỏ |
-| Elias–Fano | n log₂(U/n)+O(n) bit | O(1) với select support | Nén dãy tăng và giữ random access |
-| Dense bitset | U bit | Membership O(1) | Tốt khi miền nhỏ/dữ liệu dày |
+| Fixed-width | n·ceil(log₂U) bits | O(1) | Simple, easy to vectorize |
+| Varint | Varies per number | May need byte scanning | Easy to serialize, suits small numbers |
+| Delta + varint | Depends on gaps | Usually sequential | Compresses well when gaps are small |
+| Elias–Fano | n log₂(U/n)+O(n) bits | O(1) with select support | Compresses increasing sequences while keeping random access |
+| Dense bitset | U bits | O(1) membership | Good when universe is small / data is dense |
 
-Không có một encoding tốt nhất cho mọi phân bố. Hãy đo mật độ, gap, tần suất truy vấn và chi phí giải mã trên workload thật.
+No single encoding is best for all distributions. Measure density, gaps, query frequency, and decoding cost on real workloads.
 
-## 23. Khi nào Elias–Fano phù hợp?
+## 23. When Does Elias–Fano Fit?
 
-Elias–Fano phù hợp khi:
+Elias–Fano fits well when:
 
-- Dãy số nguyên đã được sắp xếp tăng dần.
-- Miền giá trị U lớn hơn số phần tử n đáng kể.
-- Cần lưu posting list của inverted index.
-- Cần truy vấn phần tử theo thứ tự, successor hoặc rank.
-- Muốn giảm RAM mà vẫn truy cập trực tiếp theo index.
+- The integer sequence is sorted in ascending order.
+- The universe U is substantially larger than the element count n.
+- Storing posting lists of an inverted index.
+- Querying elements by order, successor, or rank.
+- Reducing RAM while retaining direct access by index.
 
-Ví dụ ứng dụng:
+Example applications:
 
-**Search engine:** danh sách document ID cho một term thường tăng dần. Elias–Fano có thể nén posting list và hỗ trợ nhảy tới vùng ID cần tìm.
+**Search engines:** lists of document IDs for a term are usually increasing. Elias–Fano can compress posting lists and support skipping to target ID regions.
 
-**Đồ thị sparse:** neighbor ID của mỗi vertex có thể được lưu thành dãy tăng. Elias–Fano có thể giảm bộ nhớ cho adjacency list khi ID nằm trong miền lớn.
+**Sparse graphs:** neighbor IDs of each vertex can be stored as an increasing sequence. Elias–Fano can reduce adjacency-list memory when IDs lie in a large universe.
 
-**Event index:** timestamp hoặc sequence number đã chuẩn hóa tăng dần có thể được lưu gọn, nhất là khi số sự kiện thưa trong một khoảng rộng.
+**Event indices:** normalized increasing timestamps or sequence numbers can be stored compactly, especially when events are sparse over a wide interval.
 
-## 24. Khi nào không nên dùng?
+## 24. When Should It Not Be Used?
 
-Không nên mặc định chọn Elias–Fano khi:
+Do not default to Elias–Fano when:
 
-- Dữ liệu không có thứ tự và cần insert/delete tùy ý thường xuyên.
-- Miền U nhỏ và dày; bitset có thể đơn giản hơn.
-- Chỉ cần đọc tuần tự một lần; delta/varint có thể rẻ hơn.
-- Cần update tại chỗ với độ trễ thấp; Elias–Fano thường được xây như biểu diễn tĩnh hoặc immutable block.
-- Select support và metadata chiếm tỷ lệ lớn so với dữ liệu.
-- Giá trị không thể biểu diễn trong một universe chung hoặc dãy không được chuẩn hóa.
+- Data is unordered and needs frequent arbitrary inserts/deletes.
+- The universe U is small and dense; a bitset may be simpler.
+- Only a single sequential pass is needed; delta/varint may be cheaper.
+- Low-latency in-place updates are required; Elias–Fano is usually built as a static representation or immutable block.
+- Select support and metadata account for a large fraction of the data size.
+- Values cannot be mapped into a shared universe or the sequence is not normalized.
 
-Một lựa chọn thực tế là gom dữ liệu thành block tăng dần, nén từng block bằng Elias–Fano và xây index cấp cao cho các block. Cách này cho phép append block mới mà không phải rebuild toàn bộ dãy cũ.
+A practical option is to group data into increasing blocks, compress each block with Elias–Fano, and build a high-level index over the blocks. This allows appending new blocks without rebuilding the entire old sequence.
 
-## 25. Cập nhật và cấu trúc động
+## 25. Updates and Dynamic Structures
 
-Elias–Fano cơ bản là biểu diễn tĩnh: thay một phần tử có thể làm thay đổi low packing, high bitvector và vị trí các bit 1 phía sau. Chèn hoặc xóa ở giữa thường cần xây lại phần đáng kể của encoding.
+Basic Elias–Fano is a static representation: changing one element can alter low packing, the high bit vector, and subsequent `1`-bit positions. Inserting or deleting in the middle usually requires rebuilding a significant portion of the encoding.
 
-Các chiến lược cho workload có cập nhật:
+Strategies for update workloads:
 
-1. Giữ một block Elias–Fano bất biến cho dữ liệu cũ.
-2. Ghi phần cập nhật mới vào buffer nhỏ có thể sửa.
-3. Khi buffer đạt ngưỡng, merge hai dãy đã sắp xếp và encode thành block mới.
-4. Thay root/index của block sau khi build hoàn tất.
-5. Giữ block cũ nếu snapshot còn tham chiếu.
+1. Keep an immutable Elias–Fano block for older data.
+2. Write new updates into a small mutable buffer.
+3. When the buffer reaches a threshold, merge the two sorted sequences and encode into a new block.
+4. Swap the block root/index after building completes.
+5. Retain old blocks if snapshots still reference them.
 
-Cách này kết hợp nén tốt cho dữ liệu nền với cập nhật linh hoạt ở vùng mới. Chi phí merge phụ thuộc kích thước block và tần suất flush.
+This combines good compression for base data with flexible updates for recent items. Merge cost depends on block size and flush frequency.
 
-## 26. Offset và miền số nguyên tổng quát
+## 26. Offsets and General Integer Domains
 
-Elias–Fano trong bài dùng số không âm. Nếu khóa có thể âm nhưng nằm trong một khoảng [A,B], chuyển offset:
+Elias–Fano in this lesson uses non-negative numbers. If keys can be negative yet lie within an interval [A,B], apply an offset:
 
 \[
 y_i=x_i-A.
 \]
 
-Khi đó yᵢ nằm trong [0,U), với U=B-A+1 nếu B là cận trên bao gồm. Sau giải mã:
+Then yᵢ lies in [0,U), with U=B-A+1 if B is an inclusive upper bound. After decoding:
 
 \[
 x_i=y_i+A.
 \]
 
-Nếu giá trị là timestamp lớn, có thể trừ timestamp gốc hoặc epoch gần nhất để giảm universe. Offset không đổi thứ tự, nhưng cần lưu A và đảm bảo phép trừ/cộng không tràn kiểu số.
+If values are large timestamps, subtract a base timestamp or recent epoch to shrink the universe. Offsetting does not change order, though A must be stored and subtraction/addition must not overflow numeric types.
 
-## 27. Các trường hợp biên
+## 27. Edge Cases
 
-| Trường hợp | Xử lý |
+| Case | Handling |
 |---|---|
-| Dãy rỗng | Lưu n=0, không tính log(U/n) |
-| Một phần tử | l có thể gần log₂U; high vector vẫn rất ngắn |
-| U=n | l=0, high bitvector chiếm khoảng 2n bit |
-| Giá trị bằng U | Không hợp lệ vì U là cận trên loại trừ |
-| Giá trị âm | Dùng offset hoặc encoding riêng |
-| Dãy giảm hoặc không được sắp xếp | Sắp xếp trước hoặc chọn cấu trúc khác |
-| Phần tử trùng | Dùng biến đổi yᵢ=xᵢ+i hoặc lưu multiplicity |
-| Universe rất lớn | Kiểm tra kiểu số, độ rộng word và chi phí select |
+| Empty sequence | Store n=0, do not compute log(U/n) |
+| Single element | l may be near log₂U; high vector remains very short |
+| U=n | l=0, high bit vector takes about 2n bits |
+| Value equal to U | Invalid because U is an exclusive upper bound |
+| Negative values | Use offset or a separate encoding |
+| Decreasing or unsorted sequence | Sort first or choose another structure |
+| Duplicate elements | Use transformation yᵢ=xᵢ+i or store multiplicities |
+| Very large universe | Check integer types, word width, and select cost |
 
-## 28. Những lỗi thường gặp
+## 28. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Nhầm U là số phần tử | Chọn l và tính bit sai | U là cận miền; n là số giá trị |
-| Dùng log₂(U/n) mà không xử lý n=0 | Chia cho 0 | Xử lý dãy rỗng riêng |
-| Dùng l không nguyên | Packing không xác định | Chọn số bit nguyên không âm |
-| Quên dùng highᵢ+i | Bit 1 không mã hóa thứ tự đúng | Đặt bit 1 tại highᵢ+i |
-| Quên trừ i khi giải mã high | Khôi phục giá trị quá lớn | highᵢ=select₁(i)-i |
-| Dùng select scan nhưng tuyên bố O(1) | Phân tích hiệu năng sai | Tính chi phí select support |
-| Không pack low bits | Tốn word cho mỗi low value | Pack đúng n·l bit |
-| Bỏ qua bit cuối trong high vector | Truy cập bit ngoài miền | Dùng độ dài n+ceil(U/2^l) |
-| Không kiểm tra dãy tăng | Công thức và select không còn hợp lệ | Validate hoặc chuẩn hóa đầu vào |
-| Xử lý duplicate như strict sequence | Mất số lần xuất hiện | Biến đổi xᵢ+i hoặc lưu multiplicity |
-| Coi core bits là RSS | Ước lượng RAM quá thấp | Tính header, select index và allocator |
-| Dùng Elias–Fano cho dữ liệu dày | Nén không hiệu quả | So sánh bitset/fixed-width |
+| Confusing U with element count | Wrong l and bit calculations | U is the domain bound; n is the count of values |
+| Using log₂(U/n) without handling n=0 | Division by zero | Handle empty sequence separately |
+| Using non-integer l | Undefined packing | Choose a non-negative integer bit width |
+| Forgetting highᵢ+i | `1` bits do not encode proper order | Place `1` bit at highᵢ+i |
+| Forgetting to subtract i when decoding high | Recovers overly large values | highᵢ=select₁(i)-i |
+| Using select scan while claiming O(1) | Wrong performance analysis | Account for select-support cost |
+| Not packing low bits | Wastes a word per low value | Pack exactly n·l bits |
+| Omitting trailing bits in high vector | Out-of-bounds bit access | Use length n+ceil(U/2^l) |
+| Not checking monotonicity | Formulas and select become invalid | Validate or normalize input |
+| Treating duplicates as a strict sequence | Loses occurrence counts | Transform xᵢ+i or store multiplicities |
+| Treating core bits as RSS | Underestimates RAM | Include headers, select index, and allocator |
+| Using Elias–Fano on dense data | Inefficient compression | Compare against bitset/fixed-width |
 
-## 29. Bài tập vận dụng
+## 29. Practice Exercises
 
-**Bài 1 — Universe.** Với dãy 10 phần tử phân biệt trong [0,1000), U và n là bao nhiêu?
+**Exercise 1 — Universe.** Given a sequence of 10 distinct elements in [0,1000), what are U and n?
 
-**Gợi ý:** U=1000, n=10; l=floor(log₂100).
+**Hint:** U=1000, n=10; l=floor(log₂100).
 
-**Bài 2 — Chọn l.** Với U=64, n=8, chọn l bằng bao nhiêu?
+**Exercise 2 — Choosing l.** For U=64, n=8, what is l?
 
-**Gợi ý:** floor(log₂8)=3.
+**Hint:** floor(log₂8)=3.
 
-**Bài 3 — Tách low/high.** Với l=2 và x=19, low và high bằng bao nhiêu?
+**Exercise 3 — Low/high split.** With l=2 and x=19, what are low and high?
 
-**Gợi ý:** low=3, high=4.
+**Hint:** low=3, high=4.
 
-**Bài 4 — Vị trí unary.** Nếu highᵢ=5 và i=7, bit 1 được đặt ở vị trí nào?
+**Exercise 4 — Unary position.** If highᵢ=5 and i=7, at which position is the `1` bit placed?
 
-**Gợi ý:** pᵢ=5+7=12.
+**Hint:** pᵢ=5+7=12.
 
-**Bài 5 — Giải mã high.** Nếu select₁(H,i)=15 và i=6, highᵢ là bao nhiêu?
+**Exercise 5 — Decoding high.** If select₁(H,i)=15 and i=6, what is highᵢ?
 
-**Gợi ý:** 15-6=9.
+**Hint:** 15-6=9.
 
-**Bài 6 — Khôi phục x.** Với l=3, high=4 và low=5, x bằng bao nhiêu?
+**Exercise 6 — Reconstructing x.** With l=3, high=4, and low=5, what is x?
 
-**Gợi ý:** 4·8+5=37.
+**Hint:** 4·8+5=37.
 
-**Bài 7 — Bit budget.** Low array cần bao nhiêu bit nếu n=100 và l=6?
+**Exercise 7 — Bit budget.** How many bits does the low array require if n=100 and l=6?
 
-**Gợi ý:** 600 bit.
+**Hint:** 600 bits.
 
-**Bài 8 — High length.** Với n=100, U=10.000, l=6, high vector dài bao nhiêu bit?
+**Exercise 8 — High length.** With n=100, U=10,000, l=6, how many bits long is the high vector?
 
-**Gợi ý:** B=ceil(10.000/64)=157; H dài 257 bit.
+**Hint:** B=ceil(10,000/64)=157; H is 257 bits long.
 
-**Bài 9 — Duplicate transform.** Chuyển [2,2,5,5] thành dãy tăng nghiêm ngặt yᵢ=xᵢ+i.
+**Exercise 9 — Duplicate transform.** Convert [2,2,5,5] into a strictly increasing sequence yᵢ=xᵢ+i.
 
-**Gợi ý:** [2,3,7,8].
+**Hint:** [2,3,7,8].
 
-**Bài 10 — Rank.** Nếu lower_bound(q) trả về 12, rank(q) có ý nghĩa gì?
+**Exercise 10 — Rank.** If lower_bound(q) returns 12, what does rank(q) mean?
 
-**Gợi ý:** Có đúng 12 phần tử nhỏ hơn q.
+**Hint:** There are exactly 12 elements smaller than q.
 
-**Bài 11 — Chọn encoding.** Một posting list tăng dần cần random access và successor. Vì sao Elias–Fano có thể phù hợp hơn delta-only?
+**Exercise 11 — Choosing an encoding.** An increasing posting list needs random access and successor queries. Why might Elias–Fano fit better than delta-only?
 
-**Gợi ý:** Select support cho phép truy cập phần tử theo index mà không phải giải mã tuần tự từ đầu.
+**Hint:** Select support allows accessing elements by index without decoding sequentially from the beginning.
 
-**Bài 12 — Select support.** Vì sao high bitvector thô chưa đủ để đảm bảo access O(1)?
+**Exercise 12 — Select support.** Why is a raw high bit vector insufficient to guarantee O(1) access?
 
-**Gợi ý:** Cần cấu trúc select₁ hiệu quả; scan bitvector có thể tốn tuyến tính.
+**Hint:** An efficient select₁ structure is needed; scanning the bit vector can take linear time.
 
-## 30. Checklist triển khai Elias–Fano
+## 30. Elias–Fano Implementation Checklist
 
-Trước khi lưu dãy bằng Elias–Fano, hãy kiểm tra:
+Before storing a sequence with Elias–Fano, verify:
 
-1. **Ordering:** dãy tăng nghiêm ngặt hay không giảm?
-2. **Universe:** U là cận trên loại trừ và mọi xᵢ thuộc [0,U)?
-3. **Count:** n có được xác định đúng?
-4. **Empty input:** n=0 có được xử lý riêng?
-5. **Low width:** l có dùng floor(log₂(U/n)) và giới hạn không âm?
-6. **Low packing:** low parts có chiếm đúng n·l bit?
-7. **High buckets:** B=ceil(U/2^l) có đúng?
-8. **Unary positions:** bit 1 thứ i có ở highᵢ+i?
-9. **High length:** H có n+B bit?
-10. **Select:** select₁ trả vị trí bit 1 thứ i theo chỉ số 0?
+1. **Ordering:** is the sequence strictly increasing or non-decreasing?
+2. **Universe:** is U an exclusive upper bound and does every xᵢ lie in [0,U)?
+3. **Count:** is n determined accurately?
+4. **Empty input:** is n=0 handled separately?
+5. **Low width:** does l use floor(log₂(U/n)) and clamp to non-negative?
+6. **Low packing:** do low parts occupy exactly n·l bits?
+7. **High buckets:** is B=ceil(U/2^l) exact?
+8. **Unary positions:** is the i-th `1` bit at highᵢ+i?
+9. **High length:** does H have n+B bits?
+10. **Select:** does select₁ return the 0-based position of the i-th `1` bit?
 11. **Decode:** highᵢ=select₁(i)-i?
 12. **Access:** xᵢ=(highᵢ<<l)|lowᵢ?
-13. **Duplicates:** có biến đổi xᵢ+i hoặc lưu multiplicity?
-14. **Select support:** có index để đạt thời gian truy cập mục tiêu?
-15. **Space accounting:** có tính metadata, alignment và allocator?
-16. **Workload:** có cần insert/delete thường xuyên hay chủ yếu đọc?
-17. **Alternatives:** đã so sánh fixed-width, varint, delta và bitset?
-18. **Testing:** encode rồi decode có khôi phục chính xác toàn bộ dãy?
+13. **Duplicates:** is xᵢ+i transformation or multiplicity storage applied?
+14. **Select support:** is there an index to meet target access latency?
+15. **Space accounting:** are metadata, alignment, and allocator overhead counted?
+16. **Workload:** are frequent inserts/deletes needed, or mostly reads?
+17. **Alternatives:** have fixed-width, varint, delta, and bitset been compared?
+18. **Testing:** does encoding then decoding recover the exact full sequence?
 
-## 31. Tổng kết
+## 31. Summary
 
-**Elias–Fano nén dãy số nguyên tăng dần bằng cách tách mỗi giá trị thành low bits và high part, rồi mã hóa các high part trong một unary bitvector chung.** Low array dùng n·l bit; high vector có n+ceil(U/2^l) bit. Đặt bit 1 thứ i tại highᵢ+i giúp khôi phục highᵢ bằng select₁(H,i)-i, sau đó ghép với lowᵢ để lấy lại xᵢ.
+**Elias–Fano compresses an increasing integer sequence by splitting each value into low bits and a high part, then encoding the high parts in a shared unary bit vector.** The low array uses n·l bits; the high vector has n+ceil(U/2^l) bits. Placing the i-th `1` bit at highᵢ+i enables recovering highᵢ via select₁(H,i)-i, which is then combined with lowᵢ to restore xᵢ.
 
-Chọn l=floor(log₂(U/n)) làm số bit tổng thể đạt n log₂(U/n)+O(n), phù hợp với danh sách thưa trong universe lớn. Khi có select support hiệu quả, Elias–Fano hỗ trợ random access O(1), binary search lower_bound O(log n) và truy vấn khoảng O(log n+k). Với phần tử trùng, biến đổi yᵢ=xᵢ+i đưa dãy không giảm về dãy tăng nghiêm ngặt.
+Choosing l=floor(log₂(U/n)) yields a total bit count of n log₂(U/n)+O(n), well suited for sparse lists over large universes. With efficient select support, Elias–Fano supports O(1) random access, O(log n) binary-search lower_bound, and O(log n+k) range queries. For duplicate elements, the transformation yᵢ=xᵢ+i converts a non-decreasing sequence into a strictly increasing one.
 
-Biểu diễn cốt lõi không bao gồm toàn bộ overhead của implementation. Select index, metadata, header, căn chỉnh và allocator đều ảnh hưởng bộ nhớ thực tế. Hãy chọn Elias–Fano khi dữ liệu tăng dần, tương đối thưa và cần truy cập theo thứ tự; nếu workload chủ yếu cập nhật tùy ý hoặc đọc tuần tự, delta coding, varint, bitset hay cấu trúc khác có thể phù hợp hơn. **Giá trị của Elias–Fano nằm ở việc nén theo mật độ dãy mà vẫn giữ khả năng truy cập ngẫu nhiên.**
+The core representation does not include full implementation overhead. Select indices, metadata, headers, alignment, and allocator behavior all affect real-world memory. Choose Elias–Fano when data is increasing, relatively sparse, and requires ordered access; if workloads are dominated by arbitrary updates or sequential reads, delta coding, varint, bitsets, or other structures may fit better. **The value of Elias–Fano lies in compressing proportionally to sequence density while preserving random access.**

@@ -1,142 +1,142 @@
-# Đề xuất Bounded Context và Context Map cho đặt hàng, kho và thanh toán
+# Proposing Bounded Contexts and a Context Map for Ordering, Inventory, and Payment
 
-Một quy trình đặt hàng thường đi qua nhiều năng lực nghiệp vụ: tiếp nhận đơn, kiểm tra và giữ tồn kho, ủy quyền thanh toán, rồi xác nhận đơn. Nếu gom tất cả vào một mô hình Order lớn, mô hình đó sẽ phải hiểu cả cách quản lý số lượng kho, vòng đời giao dịch thanh toán và chính sách đặt hàng. Nếu tách theo bảng hoặc theo service một cách máy móc, các ranh giới mới có thể chỉ sao chép sự phụ thuộc của hệ thống cũ.
+An ordering process typically spans multiple business capabilities: order intake, checking and reserving stock, payment authorization, and order confirmation. If everything is lumped into a single large Order model, that model would have to understand how stock quantities are managed, payment transaction lifecycles, and ordering policies. If split mechanically by tables or services, the new boundaries might merely replicate the dependencies of the old system.
 
-Domain-Driven Design (DDD) giúp tìm ranh giới dựa trên ngôn ngữ, trách nhiệm và invariant nghiệp vụ. Bài thực hành này đề xuất ba Bounded Context: Ordering, Inventory và Payment; mô tả Context Map giữa chúng; xác định Aggregate, Value Object, Repository và Domain Event; sau đó ghép chúng thành một quy trình đặt hàng có thể phục hồi khi một bước thất bại.
+Domain-Driven Design (DDD) helps find boundaries based on language, responsibilities, and business invariants. This practice exercise proposes three Bounded Contexts: Ordering, Inventory, and Payment; describes the Context Map between them; identifies Aggregates, Value Objects, Repositories, and Domain Events; and then combines them into an ordering flow that can recover when a step fails.
 
-Đây là một mô hình tham khảo cho hệ thống bán hàng trực tuyến. Chính sách cụ thể như thời hạn giữ hàng, thời điểm thu tiền, cho phép backorder hay xử lý giao hàng từng phần cần được xác nhận với chuyên gia nghiệp vụ trước khi triển khai.
+This is a reference model for an online sales system. Specific policies—such as reservation expiration duration, capture timing, whether backorders are allowed, or partial delivery handling—must be confirmed with domain experts before implementation.
 
-## 1. Bài toán và phạm vi
+## 1. Problem Statement and Scope
 
-Một khách hàng đặt một đơn có một hoặc nhiều sản phẩm. Hệ thống cần:
+A customer places an order containing one or more products. The system needs to:
 
-1. Tiếp nhận thông tin đơn và chốt giá tại thời điểm đặt.
-2. Kiểm tra và giữ đủ số lượng hàng.
-3. Yêu cầu nhà cung cấp thanh toán ủy quyền khoản tiền cần thiết.
-4. Xác nhận đơn khi các điều kiện nghiệp vụ đã hoàn tất.
-5. Xử lý khi kho từ chối, thanh toán bị từ chối, timeout hoặc một hệ thống tạm thời không khả dụng.
+1. Intake order details and lock prices at placement time.
+2. Check and reserve sufficient stock quantities.
+3. Request the payment provider to authorize the required amount.
+4. Confirm the order once business conditions are satisfied.
+5. Handle stock rejections, payment declines, timeouts, or a temporarily unavailable system.
 
-Mỗi năng lực có dữ liệu và quy tắc riêng. Ví dụ:
+Each capability has its own data and rules. For example:
 
-- Ordering quyết định đơn có hợp lệ để đặt hay không, đơn đang ở trạng thái nào và khách đã chấp nhận điều khoản nào.
-- Inventory quyết định số lượng nào có thể được giữ, reservation nào còn hiệu lực và có thể giải phóng hay không.
-- Payment quyết định một yêu cầu ủy quyền/thanh toán có hợp lệ, đã được xử lý hay đã bị từ chối.
+- Ordering decides whether an order is valid to place, what status the order is in, and which terms the customer accepted.
+- Inventory decides which quantities can be reserved, which reservations are still valid, and whether they can be released.
+- Payment decides whether an authorization/payment request is valid, has been processed, or was declined.
 
-Mục tiêu là đề xuất ranh giới có thể bảo vệ các quy tắc đó và hợp đồng để phối hợp giữa chúng.
+The goal is to propose boundaries that protect those rules and contracts to coordinate between them.
 
-### 1.1. Giả định làm việc
+### 1.1. Working Assumptions
 
-Để ví dụ nhất quán, bài thực hành dùng các giả định sau:
+For consistency across the example, this practice uses the following assumptions:
 
-- Một đơn được xác nhận khi kho đã giữ đủ hàng và thanh toán đã được ủy quyền.
-- Mỗi yêu cầu giữ hàng có một reservation ID ổn định.
-- Mỗi yêu cầu thanh toán có một payment request ID/idempotency key ổn định.
-- Quy trình có thể hoàn tất bất đồng bộ; trạng thái chờ được hiển thị cho người dùng.
-- Mỗi Bounded Context sở hữu dữ liệu và invariant của mình.
-- Các context giao tiếp qua command/API và event contract, không ghi trực tiếp database của nhau.
+- An order is confirmed when inventory has reserved sufficient stock and payment is authorized.
+- Each stock reservation request has a stable reservation ID.
+- Each payment request has a stable payment request ID/idempotency key.
+- The workflow can complete asynchronously; a pending state is shown to the user.
+- Each Bounded Context owns its data and invariants.
+- Contexts communicate via command/API and event contracts, without writing directly to each other's databases.
 
-Đây là giả định cho bài tập, không phải quy tắc phổ quát. Một số doanh nghiệp thu tiền sau khi giao, cho phép giao từng phần hoặc cho phép đặt trước khi chưa có hàng. Những lựa chọn đó sẽ thay đổi trạng thái và quy trình nhưng không làm mất nguyên tắc phân định quyền sở hữu.
+These are assumptions for the exercise, not universal rules. Some businesses capture funds after delivery, allow partial fulfillment, or allow pre-orders when stock is unavailable. Those choices change states and workflows without breaking the principle of clear ownership.
 
-## 2. Khám phá ngôn ngữ và trách nhiệm nghiệp vụ
+## 2. Discovering Language and Business Responsibilities
 
-Trước khi đặt tên service, hãy làm rõ các thuật ngữ với chuyên gia:
+Before naming services, clarify terms with domain experts:
 
-| Thuật ngữ | Ý nghĩa trong ví dụ | Câu hỏi cần xác nhận |
+| Term | Meaning in the example | Questions to confirm |
 |---|---|---|
-| Order | Cam kết mua hàng do khách tạo | Khi nào đơn được coi là đã đặt? |
-| Order Line | Một mặt hàng và số lượng khách muốn mua | SKU có thể xuất hiện nhiều dòng không? |
-| Unit Price Snapshot | Giá được chốt cho dòng hàng | Giá chốt tại lúc thêm giỏ hay lúc đặt? |
-| Reservation | Lượng hàng được giữ cho một đơn | Giữ hàng trong bao lâu? |
-| Available Quantity | Lượng có thể cấp phát | Có trừ hàng lỗi, hàng đang kiểm kê và reservation hết hạn không? |
-| Payment Authorization | Xác nhận khả năng thanh toán/giữ hạn mức | Khi nào capture/thu tiền? |
-| Payment Capture | Ghi nhận khoản tiền đã thu | Có thể capture nhiều lần hoặc theo từng phần không? |
-| Order Confirmation | Đơn đã thỏa điều kiện xác nhận | Có cần thêm điều kiện giao hàng hoặc chống gian lận không? |
+| Order | Purchase commitment created by a customer | When is an order considered placed? |
+| Order Line | A product item and quantity the customer wants to buy | Can the same SKU appear on multiple lines? |
+| Unit Price Snapshot | Locked price for a line item | Is price locked at add-to-cart or at order placement? |
+| Reservation | Quantity held for an order | How long is stock reserved? |
+| Available Quantity | Quantity available to allocate | Does it exclude damaged goods, stock under audit, and expired reservations? |
+| Payment Authorization | Confirmation of payment capability/hold on funds | When is capture/collection performed? |
+| Payment Capture | Recording funds actually collected | Can capture happen multiple times or partially? |
+| Order Confirmation | Order satisfies confirmation conditions | Are additional delivery or fraud checks required? |
 
-Các thuật ngữ gần nhau cần được phân biệt. “Giữ hàng” không có nghĩa hàng đã được xuất kho. “Ủy quyền thanh toán” không nhất thiết có nghĩa tiền đã được thu. “Đặt đơn” cũng không đồng nghĩa “xác nhận đơn” nếu quy trình cần chờ kho và payment.
+Closely related terms must be distinguished. “Reserving stock” does not mean stock has left the warehouse. “Payment authorization” does not necessarily mean funds have been collected. “Placing an order” is also not synonymous with “confirming an order” if the process must wait for inventory and payment.
 
-### 2.1. Tìm invariant của từng năng lực
+### 2.1. Identifying Invariants of Each Capability
 
-Invariant là điều kiện phải luôn đúng trong phạm vi nhất quán mà một mô hình có thể bảo vệ.
+An invariant is a condition that must always hold true within the consistency boundary a model can protect.
 
-| Năng lực | Invariant ứng viên |
+| Capability | Candidate Invariants |
 |---|---|
-| Ordering | Đơn phải có ít nhất một dòng hợp lệ khi được đặt; đơn đã xác nhận không thể sửa dòng hàng; tổng tiền và tiền tệ nhất quán |
-| Inventory | Không giữ vượt số lượng có thể cấp phát; một reservation ID không tạo ra hai lần giữ hàng; chỉ reservation hợp lệ mới được giải phóng |
-| Payment | Một payment request ID không được tạo hai lần ủy quyền; số tiền và tiền tệ phải khớp yêu cầu; giao dịch chỉ chuyển theo trạng thái hợp lệ |
+| Ordering | Order must have at least one valid line when placed; confirmed order cannot modify line items; total and currency are consistent |
+| Inventory | Do not reserve beyond allocatable quantity; one reservation ID must not create two reservations; only valid reservations can be released |
+| Payment | One payment request ID must not create two authorizations; amount and currency must match the request; transactions only transition along valid states |
 
-Mỗi invariant phải có một context chịu trách nhiệm. Không nên để Ordering tự cập nhật số lượng kho hoặc tự đặt trạng thái giao dịch Payment để “giữ cho dữ liệu đồng bộ”.
+Each invariant must have a responsible context. Ordering should not directly update stock counts or set Payment transaction states just to “keep data in sync”.
 
-## 3. Đề xuất ba Bounded Context
+## 3. Proposing Three Bounded Contexts
 
 ### 3.1. Ordering Context
 
-**Mục tiêu:** quản lý ý định mua hàng và vòng đời đơn hàng.
+**Goal:** manage purchase intent and order lifecycle.
 
-Ordering sở hữu:
+Ordering owns:
 
-- Order và Order Line.
-- Giá, thuế, chiết khấu hoặc phí được chốt theo chính sách của đơn.
-- Trạng thái nghiệp vụ của đơn.
-- Thông tin tham chiếu tới khách hàng, SKU, reservation và payment.
-- Quyết định xác nhận, từ chối hoặc hủy đơn theo điều kiện mà Ordering chịu trách nhiệm.
+- Order and Order Line.
+- Prices, taxes, discounts, or fees locked per order policy.
+- Business status of the order.
+- References to customer, SKU, reservation, and payment.
+- Decisions to confirm, reject, or cancel orders according to conditions Ordering is responsible for.
 
-Ordering không sở hữu:
+Ordering does not own:
 
-- Số lượng vật lý, số lượng khả dụng và reservation của kho.
-- Trạng thái giao dịch thanh toán thực tế.
-- Chi tiết giao tiếp với nhà cung cấp payment.
+- Physical counts, available quantities, and warehouse reservations.
+- Actual payment transaction states.
+- Integration details with payment providers.
 
-Ordering có thể lưu ReservationId và PaymentId như reference. Reference không có nghĩa Ordering được quyền thay đổi Aggregate thuộc context kia.
+Ordering can store `ReservationId` and `PaymentId` as references. Holding a reference does not grant Ordering permission to mutate Aggregates belonging to other contexts.
 
 ### 3.2. Inventory Context
 
-**Mục tiêu:** bảo vệ tính đúng đắn của tồn kho và cấp phát hàng.
+**Goal:** protect stock accuracy and allocation.
 
-Inventory sở hữu:
+Inventory owns:
 
-- Stock Item theo SKU, warehouse hoặc location.
-- Số lượng hiện có, đã giữ và có thể cấp phát.
-- Reservation và thời hạn reservation.
-- Quy tắc giữ, giải phóng, xác nhận xuất kho và điều chỉnh tồn kho.
+- Stock Item by SKU, warehouse, or location.
+- On-hand, reserved, and allocatable quantities.
+- Reservations and reservation expiration windows.
+- Rules for reserving, releasing, committing shipment outbound, and stock adjustments.
 
-Inventory không cần biết toàn bộ cấu trúc Order, chính sách khách hàng hay cách tính chiết khấu. Nó nhận yêu cầu giữ hàng với SKU, số lượng và tham chiếu nghiệp vụ cần thiết.
+Inventory does not need to know the full Order structure, customer policies, or discount calculations. It receives reservation requests with SKU, quantity, and necessary business references.
 
 ### 3.3. Payment Context
 
-**Mục tiêu:** quản lý vòng đời giao dịch thanh toán.
+**Goal:** manage payment transaction lifecycles.
 
-Payment sở hữu:
+Payment owns:
 
 - Payment Intent/Transaction.
-- Authorization, capture, void và refund.
-- Idempotency key và tham chiếu nhà cung cấp.
-- Trạng thái, số tiền, tiền tệ và lịch sử giao dịch.
-- Mapping lỗi từ cổng thanh toán thành kết quả có ý nghĩa trong Payment.
+- Authorization, capture, void, and refund.
+- Idempotency keys and provider references.
+- Transaction status, amount, currency, and history.
+- Mapping payment gateway errors into meaningful Payment outcomes.
 
-Payment không sở hữu trạng thái Order. Nó có thể phát PaymentAuthorized hoặc PaymentDeclined; Ordering quyết định trạng thái đơn dựa trên kết quả đó và các điều kiện còn lại.
+Payment does not own Order status. It can emit `PaymentAuthorized` or `PaymentDeclined`; Ordering decides order status based on that outcome and the remaining conditions.
 
-### 3.4. Bảng quyền sở hữu
+### 3.4. Ownership Table
 
-| Khái niệm | Context sở hữu | Context khác được phép làm gì? |
+| Concept | Owning Context | What can other contexts do? |
 |---|---|---|
-| Order | Ordering | Gửi command hoặc nhận event về kết quả đơn |
-| Order Line | Ordering | Tham chiếu SKU và dữ liệu giá đã chốt |
-| Stock Item | Inventory | Gửi yêu cầu giữ/giải phóng; đọc thông tin được công bố |
-| Reservation | Inventory | Lưu ReservationId để theo dõi |
-| Payment Intent | Payment | Gửi yêu cầu authorize/capture/void/refund |
-| Payment Transaction | Payment | Lưu PaymentId và xử lý event kết quả |
-| Order Summary projection | Read Model/Reporting | Đọc để hiển thị, không dùng làm nguồn quyết định invariant |
+| Order | Ordering | Send commands or consume events about order outcomes |
+| Order Line | Ordering | Reference SKU and locked price data |
+| Stock Item | Inventory | Send reserve/release requests; read published information |
+| Reservation | Inventory | Store `ReservationId` for tracking |
+| Payment Intent | Payment | Send authorize/capture/void/refund requests |
+| Payment Transaction | Payment | Store `PaymentId` and handle outcome events |
+| Order Summary projection | Read Model/Reporting | Read for display, never use as source of truth for invariants |
 
-## 4. Context Map và quan hệ giữa các context
+## 4. Context Map and Relationships Between Contexts
 
-Trong đề xuất này, Inventory và Payment là upstream supplier đối với Ordering ở các hợp đồng dữ liệu/dịch vụ mà chúng cung cấp. Ordering là downstream customer vì nó phụ thuộc kết quả giữ hàng và thanh toán để hoàn tất đơn.
+In this proposal, Inventory and Payment are upstream suppliers to Ordering for the data/service contracts they provide. Ordering is the downstream customer because it depends on reservation and payment outcomes to complete the order.
 
-Context Map cần phân biệt hai chiều:
+The Context Map must distinguish two directions:
 
-- **Supplier contract/event:** dữ liệu và kết quả mà context upstream công bố cho downstream.
-- **Command/API request:** lệnh mà Ordering gửi tới Inventory hoặc Payment để yêu cầu hành động.
+- **Supplier contract/event:** data and outcomes published by upstream contexts to downstream.
+- **Command/API request:** commands sent by Ordering to Inventory or Payment to request actions.
 
-Hai chiều có thể đi ngược nhau trong cùng một quan hệ. Upstream/downstream mô tả ảnh hưởng của mô hình và hợp đồng, không có nghĩa mọi message đều đi một chiều.
+The two directions can point opposite ways in the same relationship. Upstream/downstream describes model and contract influence, not that every message flows one way.
 
 ~~~mermaid
 flowchart LR
@@ -155,142 +155,142 @@ flowchart LR
     O -.->|Authorize / Void command| P
 ~~~
 
-Mũi tên liền biểu diễn hướng công bố event/dữ liệu trong sơ đồ; mũi tên nét đứt biểu diễn command từ Ordering tới provider. Khi vẽ Context Map cho tổ chức thực tế, cần ghi thêm team ownership, khả năng thay đổi contract và mức độ phối hợp giữa các nhóm.
+Solid arrows represent event/data publication directions in the diagram; dashed arrows represent commands from Ordering to providers. When drawing a Context Map for a real organization, also record team ownership, contract changeability, and coordination levels across teams.
 
 ### 4.1. Customer–Supplier
 
-Ordering cần Inventory và Payment cung cấp các kết quả có hợp đồng ổn định. Nếu các nhóm phối hợp roadmap và thống nhất thay đổi contract, quan hệ Customer–Supplier có thể phù hợp.
+Ordering relies on Inventory and Payment to deliver outcomes with stable contracts. If teams align roadmaps and agree on contract changes, a Customer–Supplier relationship can fit well.
 
-Supplier cần:
+The Supplier needs to:
 
-- Công bố semantics của command/event.
-- Quản lý version và tương thích ngược.
-- Thông báo thay đổi phá vỡ contract.
-- Cung cấp SLA và chính sách lỗi.
+- Publish semantics of commands/events.
+- Manage versioning and backward compatibility.
+- Announce breaking contract changes.
+- Provide SLAs and error policies.
 
-Customer cần:
+The Customer needs to:
 
-- Nêu rõ dữ liệu và hành vi cần dùng.
-- Không phụ thuộc schema nội bộ của supplier.
-- Có kiểm thử contract và xử lý version.
-- Không giả định response luôn đến tức thời.
+- Clearly state needed data and behaviors.
+- Not depend on the supplier's internal schema.
+- Have contract tests and version handling.
+- Not assume responses always arrive instantaneously.
 
-### 4.2. Open Host Service và Published Language
+### 4.2. Open Host Service and Published Language
 
-Inventory có thể cung cấp API/command endpoint chuẩn để giữ hàng; Payment cung cấp API để authorize. Event được công bố theo Published Language như InventoryReserved, PaymentAuthorized.
+Inventory can expose a standard API/command endpoint to reserve stock; Payment exposes an API to authorize. Events are published using a Published Language such as `InventoryReserved` and `PaymentAuthorized`.
 
-Published Language là hợp đồng tích hợp, không phải toàn bộ domain model nội bộ. Event không nên chứa ORM entity hoặc object graph nội bộ của Aggregate.
+Published Language is an integration contract, not the entire internal domain model. Events should not contain ORM entities or internal Aggregate object graphs.
 
 ### 4.3. Anti-Corruption Layer
 
-Nếu Payment tích hợp với nhà cung cấp bên ngoài hoặc Inventory còn nằm trong legacy, ACL đặt ở ranh giới đó để dịch mô hình provider/legacy sang mô hình nội bộ.
+If Payment integrates with an external provider or Inventory still lives inside a legacy system, an ACL sits at that boundary to translate provider/legacy models into internal models.
 
-Ordering cũng có thể có ACL nếu phải tiêu thụ contract legacy. Khi ba context mới giao tiếp qua hợp đồng đã thiết kế cho nhau, không nhất thiết mỗi quan hệ đều cần một ACL đầy đủ; một adapter/translator nhỏ có thể đủ. ACL đặc biệt hữu ích khi mô hình upstream có semantics khác biệt hoặc không do nhóm kiểm soát.
+Ordering can also have an ACL if it consumes legacy contracts. When the three new contexts communicate through contracts designed for one another, every relationship does not necessarily require a full ACL; a small adapter/translator can suffice. An ACL is especially valuable when an upstream model has different semantics or is outside the team's control.
 
-### 4.4. Reporting là consumer, không phải owner
+### 4.4. Reporting Is a Consumer, Not an Owner
 
-Reporting có thể subscribe event từ ba context để xây Order Summary, doanh thu hoặc trạng thái fulfillment. Read model có thể trễ và được xây lại. Nó không được dùng để quyết định giữ hàng hoặc xác nhận thanh toán.
+Reporting can subscribe to events from all three contexts to build Order Summary, revenue, or fulfillment status views. Read models can lag and be rebuilt. They must never be used to decide stock reservations or confirm payments.
 
-## 5. Tactical Design: Aggregate và Value Object
+## 5. Tactical Design: Aggregates and Value Objects
 
-Aggregate được chọn theo invariant cần bảo vệ, không phải theo quan hệ object hoặc việc muốn gom mọi dữ liệu vào một graph.
+Aggregates are chosen by the invariants they must protect, not by object relationships or the desire to lump all data into one graph.
 
 ### 5.1. Ordering Aggregate
 
-Aggregate Root: Order.
+Aggregate Root: `Order`.
 
-Các thành phần có thể gồm:
+Components may include:
 
-- OrderId
-- CustomerId
-- OrderLine (SKU, quantity, unit price snapshot)
-- Money (subtotal, discount, tax, total)
-- OrderStatus
-- ReservationId và PaymentId sau khi có kết quả tương ứng
+- `OrderId`
+- `CustomerId`
+- `OrderLine` (SKU, quantity, unit price snapshot)
+- `Money` (subtotal, discount, tax, total)
+- `OrderStatus`
+- `ReservationId` and `PaymentId` once corresponding results arrive
 
-Invariant:
+Invariants:
 
-- Chỉ đơn nháp mới được sửa dòng hàng.
-- Không thể đặt đơn rỗng.
-- Mọi dòng hàng phải có quantity hợp lệ và giá cùng currency.
-- Khi đặt đơn, giá và chính sách được chốt theo thời điểm nghiệp vụ đã xác định.
-- Chỉ xác nhận khi điều kiện kho và thanh toán đã được thỏa.
+- Only draft orders can modify order lines.
+- An empty order cannot be placed.
+- Every order line must have a valid quantity and prices in the same currency.
+- Upon placing an order, prices and policies are locked per the defined business moment.
+- Confirm only when both stock and payment conditions are satisfied.
 
-Không đưa danh sách stock item hoặc toàn bộ payment transaction vào Order Aggregate. Chúng thuộc Aggregate của context khác.
+Do not place stock item lists or full payment transactions inside the Order Aggregate. They belong to Aggregates in other contexts.
 
 ### 5.2. Inventory Aggregate
 
-Aggregate Root ứng viên: StockItem theo SKU và warehouse, hoặc một Aggregate reservation riêng nếu quy mô và invariant yêu cầu.
+Candidate Aggregate Root: `StockItem` by SKU and warehouse, or a separate `Reservation` Aggregate if scale and invariants require it.
 
-Invariant:
+Invariants:
 
-- Available quantity không âm.
-- Reserved quantity không vượt quá lượng có thể cấp phát.
-- Cùng một reservation ID không giữ hàng hai lần.
-- Chỉ reservation ở trạng thái hợp lệ mới được release/commit.
-- Các thao tác đồng thời không được làm vượt tồn kho.
+- Available quantity is non-negative.
+- Reserved quantity does not exceed allocatable quantity.
+- The same reservation ID does not reserve stock twice.
+- Only reservations in valid states can be released/committed.
+- Concurrent operations must not oversell inventory.
 
-Nếu một đơn có nhiều SKU ở nhiều kho, Inventory có thể thực hiện phân bổ theo policy và quản lý reservation ở cấp use case. Không nên gom toàn bộ kho vào một Aggregate chỉ để có một transaction khổng lồ.
+If an order has multiple SKUs across multiple warehouses, Inventory can allocate according to policy and manage reservations at the use-case level. Do not lump the entire warehouse into one Aggregate just to have one giant transaction.
 
 ### 5.3. Payment Aggregate
 
-Aggregate Root ứng viên: PaymentIntent hoặc PaymentTransaction.
+Candidate Aggregate Root: `PaymentIntent` or `PaymentTransaction`.
 
-Invariant:
+Invariants:
 
-- Payment request ID là duy nhất trong phạm vi xác định.
-- Amount và currency không thay đổi tùy tiện sau authorization.
-- Một intent không được authorize lặp thành nhiều giao dịch ngoài ý muốn.
-- Capture không vượt quá số tiền được authorize theo chính sách.
-- Void/refund chỉ được thực hiện ở trạng thái cho phép.
+- Payment request ID is unique within a defined scope.
+- Amount and currency do not change arbitrarily after authorization.
+- One intent must not be inadvertently authorized twice into multiple transactions.
+- Capture does not exceed authorized amount per policy.
+- Void/refund can only occur in permitted states.
 
-Payment Aggregate lưu trạng thái nghiệp vụ và tham chiếu provider. Không để Ordering gọi trực tiếp SDK provider rồi tự cập nhật payment status.
+The Payment Aggregate stores business state and provider references. Do not let Ordering call provider SDKs directly and update payment status itself.
 
-### 5.4. Value Object dùng trong từng context
+### 5.4. Value Objects Used Across Contexts
 
-| Value Object | Ý nghĩa |
+| Value Object | Meaning |
 |---|---|
-| Sku | Mã sản phẩm theo quy tắc nội bộ |
-| Quantity | Số lượng và đơn vị có ý nghĩa |
-| Money | Amount đi cùng currency và phép toán hợp lệ |
-| OrderId | Định danh đơn |
-| ReservationId | Định danh yêu cầu giữ hàng |
-| PaymentRequestId | Định danh yêu cầu thanh toán/idempotency |
-| WarehouseId | Định danh kho |
-| TimeWindow | Khoảng thời gian reservation có hiệu lực |
+| `Sku` | Product code per internal rules |
+| `Quantity` | Meaningful count and unit |
+| `Money` | Amount paired with currency and valid operations |
+| `OrderId` | Order identifier |
+| `ReservationId` | Reservation request identifier |
+| `PaymentRequestId` | Payment/idempotency request identifier |
+| `WarehouseId` | Warehouse identifier |
+| `TimeWindow` | Duration for which a reservation remains valid |
 
-Tên và kiểu có thể giống nhau giữa các context, nhưng không bắt buộc chia sẻ cùng một class/package. Mỗi context có thể định nghĩa Value Object phù hợp với semantics của nó; contract integration dùng kiểu dữ liệu ổn định và được dịch ở biên.
+Names and types may look similar across contexts, but sharing the same class/package is not mandatory. Each context can define Value Objects tailored to its semantics; integration contracts use stable data types translated at boundaries.
 
-## 6. Repository và quyền truy cập dữ liệu
+## 6. Repositories and Data Access Rights
 
-Mỗi Repository làm việc với Aggregate Root thuộc context sở hữu:
+Each Repository works with Aggregate Roots owned by its context:
 
-| Repository | Context | Trách nhiệm |
+| Repository | Context | Responsibility |
 |---|---|---|
-| OrderRepository | Ordering | Load/save Order |
-| StockItemRepository | Inventory | Load/save StockItem |
-| ReservationRepository | Inventory | Tra cứu reservation theo ID khi reservation là Aggregate riêng |
-| PaymentIntentRepository | Payment | Load/save PaymentIntent |
+| `OrderRepository` | Ordering | Load/save `Order` |
+| `StockItemRepository` | Inventory | Load/save `StockItem` |
+| `ReservationRepository` | Inventory | Look up reservation by ID when reservation is a separate Aggregate |
+| `PaymentIntentRepository` | Payment | Load/save `PaymentIntent` |
 
-Không tạo OrderRepository có method cập nhật trực tiếp tồn kho hoặc trạng thái Payment. Không để một transaction repository xuyên ba database giả vờ rằng cả ba Aggregate có cùng consistency boundary.
+Do not create an `OrderRepository` with methods that directly update stock or Payment status. Do not let a repository transaction span three databases pretending all three Aggregates share one consistency boundary.
 
-Các truy vấn cho màn hình có thể dùng Query Service/read model riêng. Repository tập trung vào Aggregate; read model tối ưu theo câu hỏi cần trả lời.
+Screen queries can use a separate Query Service/read model. Repositories focus on Aggregates; read models optimize for the questions being answered.
 
-## 7. Command và Domain Event giữa các context
+## 7. Commands and Domain Events Between Contexts
 
-Command là yêu cầu thực hiện hành động; event là sự thật đã xảy ra. Đặt tên và contract cần phân biệt hai loại này.
+A Command is a request to perform an action; an Event is a fact that has happened. Naming and contracts must distinguish these two.
 
-| Context nhận | Command | Event kết quả |
+| Receiving Context | Command | Resulting Event |
 |---|---|---|
-| Ordering | PlaceOrder | OrderSubmitted |
-| Inventory | ReserveInventory | InventoryReserved hoặc InventoryReservationRejected |
-| Inventory | ReleaseReservation | InventoryReleased hoặc ReservationReleaseFailed |
-| Payment | AuthorizePayment | PaymentAuthorized hoặc PaymentDeclined |
-| Payment | VoidAuthorization | PaymentAuthorizationVoided |
-| Ordering | ConfirmOrder | OrderConfirmed |
-| Ordering | RejectOrder | OrderRejected |
+| Ordering | `PlaceOrder` | `OrderSubmitted` |
+| Inventory | `ReserveInventory` | `InventoryReserved` or `InventoryReservationRejected` |
+| Inventory | `ReleaseReservation` | `InventoryReleased` or `ReservationReleaseFailed` |
+| Payment | `AuthorizePayment` | `PaymentAuthorized` or `PaymentDeclined` |
+| Payment | `VoidAuthorization` | `PaymentAuthorizationVoided` |
+| Ordering | `ConfirmOrder` | `OrderConfirmed` |
+| Ordering | `RejectOrder` | `OrderRejected` |
 
-Event nên chứa dữ liệu đủ để consumer hiểu sự kiện mà không phải truy vấn schema nội bộ của producer. Ví dụ:
+Events should carry enough data for consumers to understand what happened without querying the producer's internal schema. Example:
 
 ~~~json
 {
@@ -310,28 +310,28 @@ Event nên chứa dữ liệu đủ để consumer hiểu sự kiện mà không
 }
 ~~~
 
-Payload chỉ là ví dụ. Cần xác định timezone, precision, currency, đơn vị, schema compatibility, thông tin nhạy cảm và quyền truy cập trước khi công bố contract.
+This payload is only an example. Timezone, precision, currency, units, schema compatibility, sensitive fields, and access controls must be defined before publishing contracts.
 
-### 7.1. Correlation và causation
+### 7.1. Correlation and Causation
 
-correlationId liên kết các message thuộc cùng quy trình đặt hàng. causationId chỉ ra command/event nào gây ra message hiện tại. Các ID này giúp theo dõi một quy trình qua Ordering, Inventory và Payment.
+`correlationId` links messages belonging to the same ordering workflow. `causationId` indicates which command/event triggered the current message. These IDs help trace a process across Ordering, Inventory, and Payment.
 
-Không nên dùng timestamp làm thứ tự duy nhất giữa các context vì clock có thể lệch. Dùng stream revision, sequence hoặc version theo Aggregate khi cần phát hiện event cũ.
+Do not rely solely on timestamps for ordering across contexts because clocks can skew. Use stream revision, sequence, or version per Aggregate when stale event detection is needed.
 
-## 8. Quy trình tổng thể: Saga do Ordering điều phối
+## 8. End-to-End Workflow: Saga Orchestrated by Ordering
 
-Đặt hàng qua ba context là một quy trình nhiều local transaction. Không có một transaction database chung bao trùm Order, StockItem và PaymentIntent.
+Ordering across three contexts is a workflow of multiple local transactions. There is no single shared database transaction covering `Order`, `StockItem`, and `PaymentIntent`.
 
-Một Process Manager/Saga trong Ordering có thể theo dõi quy trình:
+A Process Manager/Saga in Ordering can track the workflow:
 
-1. Ordering nhận PlaceOrder, kiểm tra Order và lưu trạng thái PENDING.
-2. Ordering phát ReserveInventory.
-3. Inventory kiểm tra và giữ hàng trong transaction của Inventory.
-4. Inventory phát InventoryReserved hoặc InventoryReservationRejected.
-5. Nếu giữ hàng thành công, Ordering phát AuthorizePayment.
-6. Payment thực hiện authorization và phát PaymentAuthorized hoặc PaymentDeclined.
-7. Khi payment được authorize, Ordering xác nhận đơn.
-8. Nếu payment bị từ chối, Ordering yêu cầu Inventory giải phóng reservation rồi chuyển đơn sang trạng thái thất bại/hủy theo chính sách.
+1. Ordering receives `PlaceOrder`, validates the Order, and saves it with status `PENDING`.
+2. Ordering emits `ReserveInventory`.
+3. Inventory checks and reserves stock within Inventory's transaction.
+4. Inventory emits `InventoryReserved` or `InventoryReservationRejected`.
+5. If stock reservation succeeds, Ordering emits `AuthorizePayment`.
+6. Payment performs authorization and emits `PaymentAuthorized` or `PaymentDeclined`.
+7. When payment is authorized, Ordering confirms the order.
+8. If payment is declined, Ordering asks Inventory to release the reservation and transitions the order to a failed/cancelled state per policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -352,9 +352,9 @@ sequenceDiagram
     O-->>C: OrderConfirmed
 ~~~
 
-### 8.1. Nhánh giữ hàng thất bại
+### 8.1. Stock Reservation Failure Branch
 
-Nếu Inventory từ chối vì không đủ hàng, Ordering không gửi yêu cầu authorization. Saga chuyển đơn sang REJECTED hoặc trạng thái chờ xử lý khác theo chính sách backorder.
+If Inventory rejects due to insufficient stock, Ordering does not send an authorization request. The Saga transitions the order to `REJECTED` or another pending status per backorder policy.
 
 ~~~mermaid
 sequenceDiagram
@@ -365,9 +365,9 @@ sequenceDiagram
     O->>O: RejectOrder
 ~~~
 
-### 8.2. Nhánh thanh toán bị từ chối
+### 8.2. Payment Declined Branch
 
-Nếu hàng đã được giữ nhưng Payment từ chối authorization, Ordering phải giải phóng reservation. Việc giải phóng là một command mới trong Inventory, không phải rollback transaction đã commit ở Inventory.
+If stock was reserved but Payment declines authorization, Ordering must release the reservation. Releasing is a new command in Inventory, not a rollback of Inventory's committed transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -383,23 +383,23 @@ sequenceDiagram
     O->>O: Mark Order payment failed
 ~~~
 
-Nếu release thất bại, saga cần trạng thái COMPENSATION_PENDING hoặc MANUAL_REVIEW, retry có giới hạn và cảnh báo vận hành. Không được đánh dấu hoàn tất hủy trong khi reservation vẫn còn hiệu lực mà không thể hiện sự thật đó.
+If release fails, the saga needs a `COMPENSATION_PENDING` or `MANUAL_REVIEW` state, bounded retries, and operational alerts. Never mark cancellation complete while the reservation remains active without reflecting that reality.
 
-### 8.3. Timeout và kết quả chưa xác định
+### 8.3. Timeouts and Indeterminate Outcomes
 
-Timeout không chứng minh thao tác thất bại. Payment có thể đã authorize nhưng response bị mất. Ordering cần gửi lại cùng paymentRequestId hoặc truy vấn trạng thái theo ID đó. Không tạo một request ID mới cho mỗi lần retry, nếu không có thể phát sinh hai authorization.
+A timeout does not prove the operation failed. Payment may have authorized but the response was lost. Ordering needs to resend the same `paymentRequestId` or query status by that ID. Never generate a new request ID on each retry, otherwise two authorizations could occur.
 
-Tương tự, lệnh giữ hàng cần reservationId ổn định. Consumer phải xử lý lặp idempotent và trả lại kết quả trước đó nếu cùng yêu cầu đã được xử lý.
+Similarly, reservation commands need a stable `reservationId`. Consumers must handle retries idempotently and return the prior outcome if the same request was already processed.
 
-### 8.4. Orchestration và choreography
+### 8.4. Orchestration vs. Choreography
 
-Trong ví dụ, Ordering orchestration vì quy trình có nhiều bước, timeout và compensation. Process Manager lưu trạng thái saga và phát command tiếp theo dựa trên event nhận được.
+In the example, Ordering orchestrates because the process has multiple steps, timeouts, and compensation. The Process Manager persists saga state and dispatches the next command based on received events.
 
-Choreography có thể phù hợp với luồng ngắn, ít nhánh, trong đó các context phản ứng với event. Nhưng khi quy trình có nhiều nhánh lỗi và cần một nơi theo dõi tiến độ, orchestration thường dễ quan sát hơn.
+Choreography can fit short, low-branch flows where contexts react directly to events. However, when a workflow has many failure branches and needs a central place to track progress, orchestration is usually easier to observe.
 
-### 8.5. Ví dụ Inventory Aggregate giữ hàng
+### 8.5. Example: Inventory Aggregate Reserving Stock
 
-Đoạn mã sau minh họa cách Inventory bảo vệ invariant tại Aggregate Root. Các kiểu phụ trợ được rút gọn để tập trung vào hành vi:
+The following snippet illustrates how Inventory protects invariants at the Aggregate Root. Supporting types are condensed to focus on behavior:
 
 ~~~java
 record ReservationId(String value) {}
@@ -473,13 +473,13 @@ final class StockItem {
 }
 ~~~
 
-Đây là mã minh họa, cần bổ sung constructor, getter, release/commit và kiểu lỗi theo domain thực tế. Trong ứng dụng thật, việc kiểm tra revision và lưu StockItem phải diễn ra nguyên tử bằng optimistic locking hoặc cơ chế concurrency phù hợp. Event chỉ được publish sau khi transaction commit, thường thông qua outbox.
+This is illustrative code; constructors, getters, release/commit methods, and domain-specific error types should be added per actual domain rules. In a real application, checking revision and saving `StockItem` must happen atomically using optimistic locking or suitable concurrency controls. Events are published only after transaction commit, typically via an outbox.
 
-Ví dụ cũng cho thấy idempotency cần kiểm tra cả nội dung request. Nếu cùng reservation ID nhưng order hoặc quantity khác, đó là xung đột khóa idempotency, không được trả kết quả thành công giả.
+The example also shows that idempotency must check the request contents too. If the same reservation ID has a different order or quantity, that is an idempotency key conflict and must not return a fake success result.
 
-### 8.6. Ví dụ Process Manager điều phối
+### 8.6. Example: Coordinating Process Manager
 
-Process Manager lưu tiến độ saga và phát command tiếp theo. Pseudocode:
+The Process Manager stores saga progress and dispatches subsequent commands. Pseudocode:
 
 ~~~java
 final class OrderProcessManager {
@@ -549,53 +549,53 @@ final class OrderProcessManager {
 }
 ~~~
 
-Pseudocode chưa mô tả đầy đủ các handler timeout, reservation release result, payment void, retry và manual review. Trong triển khai, cập nhật saga state và ghi command vào outbox cần cùng transaction. Consumer cần Inbox/deduplication theo event ID; command ID phải ổn định để retry không tạo side effect trùng.
+The pseudocode omits handlers for timeouts, reservation release results, payment voiding, retries, and manual review. In implementation, updating saga state and writing commands to the outbox must occur in the same transaction. Consumers need Inbox/deduplication by event ID; command IDs must be stable so retries do not create duplicate side effects.
 
-Không nhất thiết lưu toàn bộ saga state bên trong Order Aggregate. Order sở hữu vòng đời đơn; Process Manager sở hữu tiến độ phối hợp nhiều context. Hai trạng thái liên quan nhưng có mục đích và vòng đời khác nhau.
+There is no need to store the entire saga state inside the `Order` Aggregate. `Order` owns order lifecycle; the Process Manager owns multi-context coordination progress. The two states are related but serve different purposes and lifecycles.
 
-## 9. Consistency boundary và eventual consistency
+## 9. Consistency Boundaries and Eventual Consistency
 
-Mỗi context có local transaction bảo vệ invariant của nó:
+Each context has local transactions protecting its invariants:
 
-- Ordering transaction cập nhật Order và trạng thái saga.
-- Inventory transaction cập nhật StockItem/Reservation.
-- Payment transaction cập nhật PaymentIntent/Transaction.
+- Ordering transaction updates `Order` and saga state.
+- Inventory transaction updates `StockItem`/`Reservation`.
+- Payment transaction updates `PaymentIntent`/`Transaction`.
 
-Các context hội tụ qua event và command. Vì vậy, người dùng có thể thấy đơn PENDING trong lúc Inventory hoặc Payment đang xử lý. Đây là trạng thái trung gian hợp lệ nếu được mô hình hóa và truyền đạt rõ.
+Contexts converge through events and commands. Therefore, users may see an order in `PENDING` while Inventory or Payment is processing. This is a valid intermediate state if modeled and communicated clearly.
 
-### 9.1. Không dùng read model để bảo vệ invariant
+### 9.1. Do Not Use Read Models to Protect Invariants
 
-Read model có thể trễ. Ordering không nên nhìn vào dashboard tồn kho rồi tự quyết định số lượng còn đủ; Inventory phải kiểm tra lại trong transaction của nó. Tương tự, Order Summary không thể chứng minh payment đã authorize.
+Read models can lag. Ordering should not look at an inventory dashboard and decide on its own that stock is sufficient; Inventory must re-verify within its own transaction. Similarly, an Order Summary cannot prove payment has been authorized.
 
 ### 9.2. Transactional Outbox
 
-Nếu Ordering lưu Order rồi publish OrderSubmitted, hai thao tác độc lập có thể lệch nhau. Transactional Outbox ghi thay đổi Aggregate và outbox message trong cùng transaction. Publisher gửi message sau commit và retry khi cần.
+If Ordering saves `Order` and then publishes `OrderSubmitted` separately, those two independent operations can diverge. Transactional Outbox writes Aggregate changes and the outbox message in the same transaction. A publisher dispatches messages after commit and retries as needed.
 
-Consumer dùng Inbox/deduplication hoặc idempotent handler để tránh xử lý trùng. Cần theo dõi outbox backlog, message tuổi cao và dead-letter.
+Consumers use Inbox/deduplication or idempotent handlers to avoid duplicate processing. Monitor outbox backlog, message age, and dead-letter queues.
 
-### 9.3. Không dùng distributed transaction mặc định
+### 9.3. Do Not Default to Distributed Transactions
 
-Distributed transaction có thể phù hợp trong môi trường có resource manager hỗ trợ và yêu cầu nguyên tử thực sự. Tuy nhiên, API nhà cung cấp payment hoặc hệ thống kho độc lập thường không tham gia transaction chung. Saga với local transaction, trạng thái trung gian và compensation thường thực tế hơn.
+Distributed transactions can fit environments with supporting resource managers and true atomicity requirements. However, external payment provider APIs or standalone inventory systems typically do not participate in a shared transaction. A Saga with local transactions, intermediate states, and compensation is usually more practical.
 
-## 10. Read Model cho trải nghiệm người dùng
+## 10. Read Models for User Experience
 
-Ordering có thể cung cấp query model cho trang chi tiết đơn:
+Ordering can provide a query model for the order detail page:
 
-| Field | Nguồn |
+| Field | Source |
 |---|---|
 | Order ID, line items, total | Ordering |
 | Order status | Ordering |
-| Reservation status/expiry | Event từ Inventory |
-| Payment status | Event từ Payment |
+| Reservation status/expiry | Events from Inventory |
+| Payment status | Events from Payment |
 | Last updated/version | Projection processor |
 
-Read model có thể tổng hợp event từ ba context để hiển thị tiến độ. Nó không được phép cập nhật ngược các Aggregate nguồn. Nếu projection chậm, giao diện có thể hiển thị “Đang xử lý” và timestamp cập nhật gần nhất.
+The read model can aggregate events from all three contexts to display progress. It is not allowed to write back to source Aggregates. If projections lag, the UI can display “Processing” along with the last updated timestamp.
 
-Với yêu cầu read-your-writes, Ordering có thể trả về trạng thái PENDING ngay sau command. UI không cần đợi mọi projection hoàn tất mới phản hồi.
+For read-your-writes requirements, Ordering can return the `PENDING` state immediately after the command. The UI does not have to wait for every projection to complete before responding.
 
-## 11. Thiết kế API và hợp đồng ở mức khái niệm
+## 11. Conceptual API and Contract Design
 
-API command nên phản ánh ý định, không phơi bày cấu trúc bảng:
+Command APIs should reflect intent rather than exposing table structures:
 
 ~~~http
 POST /orders
@@ -611,34 +611,34 @@ Content-Type: application/json
 }
 ~~~
 
-Response ban đầu có thể là:
+The initial response might be:
 
 ~~~json
 {
   "orderId": "ord-1001",
   "status": "PENDING",
-  "message": "Đơn hàng đang được xử lý"
+  "message": "Order is being processed"
 }
 ~~~
 
-API này không nên giả vờ rằng order đã confirmed nếu saga chưa hoàn tất. Có thể cung cấp query:
+This API should not pretend the order is confirmed if the saga has not finished. A query endpoint can be provided:
 
 ~~~http
 GET /orders/ord-1001
 ~~~
 
-Các API nội bộ:
+Internal APIs:
 
-- Inventory: POST /reservations, POST /reservations/{id}/release, GET /reservations/{id}.
-- Payment: POST /payment-authorizations, POST /payment-authorizations/{id}/void, GET /payment-intents/{id}.
+- Inventory: `POST /reservations`, `POST /reservations/{id}/release`, `GET /reservations/{id}`.
+- Payment: `POST /payment-authorizations`, `POST /payment-authorizations/{id}/void`, `GET /payment-intents/{id}`.
 
-Đây là ví dụ thiết kế hợp đồng, không phải bắt buộc dùng REST. Message command/event cũng phù hợp nếu use case bất đồng bộ.
+These are contract design examples, not a mandate to use REST. Message commands/events are equally suitable for asynchronous use cases.
 
-## 12. Phân chia module và triển khai
+## 12. Module Structure and Deployment
 
-Bounded Context là ranh giới mô hình và ngôn ngữ; nó không tự động bắt buộc phải là một microservice. Có thể triển khai nhiều context trong một modular monolith ở giai đoạn đầu, miễn là giữ được ownership và không truy cập trực tiếp dữ liệu nội bộ của nhau.
+A Bounded Context is a model and language boundary; it does not automatically mandate a microservice. You can deploy multiple contexts inside a modular monolith early on, provided ownership is maintained and contexts do not directly access each other's internal data.
 
-Một cấu trúc module minh họa:
+An illustrative module structure:
 
 ~~~text
 ordering/
@@ -684,175 +684,175 @@ payment/
     PaymentProviderAdapter
 ~~~
 
-Các module có thể nằm trong cùng repository nhưng không chia sẻ Aggregate hoặc truy cập bảng của nhau. Contract giữa context nên được công bố rõ, version hóa và kiểm thử.
+Modules can live in the same repository without sharing Aggregates or accessing each other's tables. Contracts between contexts should be explicitly published, versioned, and tested.
 
-### 12.1. Khi nào tách deployment?
+### 12.1. When to Split Deployments?
 
-Chỉ nên tách thành service độc lập khi có lý do vận hành hoặc tổ chức đủ rõ:
+Split into independent services only when operational or organizational reasons are clear:
 
-- Nhu cầu scale khác nhau.
-- Yêu cầu bảo mật/compliance khác nhau.
-- Nhóm sở hữu và nhịp phát hành độc lập.
-- Failure isolation có giá trị.
-- Hợp đồng tích hợp đủ ổn định.
+- Different scaling needs.
+- Different security/compliance requirements.
+- Independent owning teams and release cadences.
+- Valuable failure isolation.
+- Sufficiently stable integration contracts.
 
-Nếu tách quá sớm, chi phí network, retry, observability, deployment và consistency có thể lớn hơn lợi ích. Giữ modular monolith với ranh giới rõ có thể là bước đầu hợp lý.
+If split too early, the costs of networking, retries, observability, deployment, and consistency can outweigh the benefits. Keeping a modular monolith with clear boundaries can be a sound first step.
 
-## 13. Chiến lược kiểm thử cho toàn bộ thiết kế
+## 13. Testing Strategy for the Entire Design
 
-Kiểm thử cần đi từ quy tắc cục bộ đến quy trình xuyên context.
+Testing should progress from local rules to cross-context workflows.
 
-| Mức kiểm thử | Context/phạm vi | Ví dụ |
+| Test Level | Context/Scope | Example |
 |---|---|---|
-| Unit test | Ordering | Không đặt đơn rỗng; giá và total nhất quán |
-| Unit test | Inventory | Không giữ vượt tồn kho; reservation ID idempotent |
-| Unit test | Payment | Không authorize trùng; currency và amount hợp lệ |
-| Application test | Ordering saga | Gửi ReserveInventory trước AuthorizePayment |
+| Unit test | Ordering | Cannot place empty order; prices and total consistent |
+| Unit test | Inventory | Cannot over-reserve stock; reservation ID idempotent |
+| Unit test | Payment | No duplicate authorization; valid currency and amount |
+| Application test | Ordering saga | Sends `ReserveInventory` before `AuthorizePayment` |
 | Contract test | Inventory/Payment | Schema, version, error mapping |
-| Integration test | Mỗi context | Repository, transaction, outbox/inbox |
-| Saga test | Quy trình tổng | Payment declined thì release reservation |
-| Concurrency test | Inventory/Payment | Hai lệnh đồng thời không vượt invariant |
-| End-to-end | Toàn hành trình | Đặt đơn tới OrderConfirmed |
+| Integration test | Each context | Repository, transaction, outbox/inbox |
+| Saga test | Overall flow | Releases reservation when payment is declined |
+| Concurrency test | Inventory/Payment | Two concurrent commands do not violate invariants |
+| End-to-end | Full journey | Placing order through `OrderConfirmed` |
 
-### 13.1. Scenario thành công
+### 13.1. Success Scenario
 
-- Khách gửi đơn hợp lệ.
-- Inventory giữ đủ số lượng.
-- Payment authorize thành công.
-- Ordering xác nhận đơn.
-- Read model hiển thị trạng thái cuối.
+- Customer submits a valid order.
+- Inventory reserves sufficient quantities.
+- Payment authorizes successfully.
+- Ordering confirms the order.
+- Read model displays the final state.
 
-### 13.2. Scenario thất bại
+### 13.2. Failure Scenarios
 
-- Không đủ hàng.
-- Payment bị từ chối.
-- Payment timeout nhưng thực tế đã authorize.
-- Reservation hết hạn trước khi payment hoàn tất.
-- Event bị giao lặp.
-- Event đến sai thứ tự.
-- Consumer dừng sau khi xử lý dữ liệu nhưng trước khi checkpoint.
-- Compensation release reservation thất bại.
+- Insufficient stock.
+- Payment declined.
+- Payment timeout when authorization actually succeeded.
+- Reservation expires before payment completes.
+- Duplicate event delivery.
+- Out-of-order event delivery.
+- Consumer crashes after processing data but before checkpointing.
+- Compensation release reservation fails.
 
-Test cần xác nhận không chỉ kết quả cuối mà cả trạng thái trung gian và khả năng phục hồi.
+Tests must verify not only the final outcome but also intermediate states and recoverability.
 
-## 14. Các quyết định cần làm rõ với chuyên gia
+## 14. Decisions to Clarify with Domain Experts
 
-Trước khi biến đề xuất thành thiết kế production, cần trả lời:
+Before turning the proposal into a production design, answer:
 
-1. Khi nào Order được xem là placed, confirmed và fulfilled?
-2. Có cho phép đơn có nhiều warehouse hoặc giao từng phần không?
-3. Reservation có thời hạn bao lâu và ai gia hạn?
-4. Nếu reservation hết hạn trong lúc Payment đang authorize thì xử lý thế nào?
-5. Payment chỉ authorize hay capture ngay? Capture ở thời điểm nào?
-6. Khi Payment timeout, có API truy vấn trạng thái theo idempotency key không?
-7. Nếu Payment đã authorize nhưng Order không thể confirm, có void tự động không?
-8. Có cho phép backorder hoặc đặt trước khi hết hàng không?
-9. Có giới hạn số lượng theo khách, SKU hoặc chiến dịch không?
-10. Currency, thuế, phí vận chuyển và rounding được chốt ở đâu?
-11. Ai được quyền hủy đơn sau khi đã xác nhận hoặc đã giao?
-12. Reporting cần độ trễ tối đa bao lâu?
+1. When is an Order considered placed, confirmed, and fulfilled?
+2. Are multi-warehouse orders or partial shipments allowed?
+3. How long does a reservation last and who renews it?
+4. If a reservation expires while Payment is authorizing, how should it be handled?
+5. Does Payment only authorize or capture immediately? When does capture happen?
+6. When Payment times out, is there a status query API by idempotency key?
+7. If Payment is authorized but Order cannot confirm, is it voided automatically?
+8. Are backorders or pre-orders allowed when out of stock?
+9. Are there quantity limits per customer, SKU, or campaign?
+10. Where are currency, taxes, shipping fees, and rounding finalized?
+11. Who has authority to cancel an order after confirmation or dispatch?
+12. What is the maximum acceptable lag for Reporting?
 
-Các câu hỏi này ảnh hưởng trực tiếp tới Aggregate Boundary, trạng thái, event contract và Saga. Không nên đóng đinh câu trả lời bằng code trước khi nghiệp vụ xác nhận.
+These questions directly impact Aggregate Boundaries, states, event contracts, and Sagas. Do not hardcode answers in code before the business confirms them.
 
-## 15. Những lựa chọn sai thường gặp
+## 15. Common Wrong Choices
 
-- **Một Order Aggregate chứa cả kho và thanh toán:** tạo ranh giới nhất quán giả, phụ thuộc nhiều owner.
-- **Một database chung với mọi context ghi tự do:** không còn quyền sở hữu dữ liệu rõ ràng.
-- **Tách microservice theo bảng:** ranh giới kỹ thuật không phản ánh invariant và ngôn ngữ.
-- **Ordering tự quyết định tồn kho:** dùng dữ liệu trễ hoặc không có concurrency control để bảo vệ stock.
-- **Ordering tự cập nhật Payment status:** làm sai quyền sở hữu giao dịch.
-- **Gọi Payment rồi mới lưu Order mà không có idempotency:** timeout có thể tạo giao dịch trùng hoặc mất liên kết.
-- **Coi authorize là capture:** nhầm giữ hạn mức với thu tiền thực tế.
-- **Không có trạng thái PENDING:** UI báo thành công trước khi quy trình hoàn tất.
-- **Không có Saga/process state:** khó phục hồi khi bước giữa thất bại.
-- **Compensation bị coi là rollback:** reservation/payment đã commit không tự biến mất.
-- **Không có outbox/inbox:** event có thể mất hoặc gây tác động lặp.
-- **Read model dùng để quyết định giữ hàng:** projection có thể trễ.
-- **Event contract phơi bày ORM model:** consumer phụ thuộc implementation nội bộ.
-- **Không xác định upstream/downstream:** không biết ai chịu trách nhiệm version và tương thích contract.
+- **One Order Aggregate containing both stock and payment:** creates an artificial consistency boundary with multiple owners.
+- **One shared database where every context writes freely:** destroys clear data ownership.
+- **Splitting microservices by table:** technical boundaries fail to reflect invariants and language.
+- **Ordering deciding stock availability itself:** uses stale data or lacks concurrency control to protect stock.
+- **Ordering directly updating Payment status:** violates transaction ownership.
+- **Calling Payment before saving Order without idempotency:** timeouts can create duplicate transactions or orphaned records.
+- **Treating authorize as capture:** confuses holding funds with actual fund collection.
+- **No PENDING state:** UI reports success before the process finishes.
+- **No Saga/process state:** hard to recover when intermediate steps fail.
+- **Treating compensation as rollback:** committed reservations/payments do not vanish on their own.
+- **No outbox/inbox:** events can be lost or cause duplicate effects.
+- **Using a read model to decide stock reservations:** projections can lag.
+- **Event contracts exposing ORM models:** consumers depend on internal implementation.
+- **Not defining upstream/downstream:** unclear who owns contract versioning and compatibility.
 
-## 16. Lộ trình triển khai đề xuất
+## 16. Proposed Implementation Roadmap
 
-Một lộ trình an toàn có thể gồm:
+A safe roadmap might include:
 
-1. **Discovery:** Event Storming luồng đặt hàng, xác định thuật ngữ, actor, command, event và ngoại lệ.
-2. **Context mapping:** chốt trách nhiệm Ordering, Inventory, Payment và các quan hệ supplier/customer.
-3. **Domain modeling:** thiết kế Aggregate, Value Object, invariant và Domain Event cho từng context.
-4. **Contract design:** định nghĩa command/event, ID, version, idempotency, error và timeout.
-5. **Local implementation:** triển khai từng context và Repository trong modular monolith hoặc service phù hợp.
-6. **Process orchestration:** xây saga/process manager và compensation.
-7. **Consistency plumbing:** transactional outbox, inbox, retry, dead-letter và reconciliation.
-8. **Read model:** xây Order Summary projection và theo dõi checkpoint.
-9. **Testing:** unit, contract, integration, concurrency, saga và end-to-end.
-10. **Operational readiness:** metric, trace, alert, runbook và diễn tập lỗi.
-11. **Incremental rollout:** canary theo cohort, quan sát và mở rộng khi đạt tiêu chí.
+1. **Discovery:** Event Storming the ordering flow, identifying terms, actors, commands, events, and exceptions.
+2. **Context mapping:** finalizing Ordering, Inventory, Payment responsibilities and supplier/customer relationships.
+3. **Domain modeling:** designing Aggregates, Value Objects, invariants, and Domain Events per context.
+4. **Contract design:** defining commands/events, IDs, versions, idempotency, errors, and timeouts.
+5. **Local implementation:** implementing each context and Repository inside a modular monolith or appropriate services.
+6. **Process orchestration:** building the saga/process manager and compensation.
+7. **Consistency plumbing:** transactional outbox, inbox, retries, dead-lettering, and reconciliation.
+8. **Read model:** building the Order Summary projection and monitoring checkpoints.
+9. **Testing:** unit, contract, integration, concurrency, saga, and end-to-end tests.
+10. **Operational readiness:** metrics, tracing, alerts, runbooks, and failure drills.
+11. **Incremental rollout:** canary by cohort, observe, and expand once criteria are met.
 
 ~~~mermaid
 flowchart TD
-    A[Event Storming và Ubiquitous Language] --> B[Bounded Context và Context Map]
-    B --> C[Aggregate / Value Object / Invariant]
-    C --> D[Command và Event Contracts]
+    A[Event Storming and Ubiquitous Language] --> B[Bounded Contexts and Context Map]
+    B --> C[Aggregates / Value Objects / Invariants]
+    C --> D[Command and Event Contracts]
     D --> E[Ordering / Inventory / Payment]
     E --> F[Saga + Outbox / Inbox]
     F --> G[Read Model + Observability]
     G --> H[Contract / Integration / E2E tests]
-    H --> I[Canary và vận hành]
+    H --> I[Canary and Operations]
 ~~~
 
-## 17. Checklist thiết kế
+## 17. Design Checklist
 
-- [ ] Ordering, Inventory và Payment có trách nhiệm và ngôn ngữ riêng.
-- [ ] Mỗi invariant có một context sở hữu rõ ràng.
-- [ ] Context Map phân biệt upstream/downstream và chiều command/event.
-- [ ] Quan hệ Customer–Supplier và Published Language có hợp đồng cụ thể.
-- [ ] Aggregate Boundary dựa trên invariant, không dựa vào object graph.
-- [ ] Repository chỉ truy cập Aggregate thuộc context của nó.
-- [ ] Value Object biểu diễn tiền, số lượng, ID và thời gian có ý nghĩa.
-- [ ] Domain Event mô tả sự thật đã xảy ra.
-- [ ] Command và event được phân biệt rõ.
-- [ ] Saga có trạng thái trung gian, timeout và compensation.
-- [ ] Mỗi context dùng local transaction để bảo vệ invariant của nó.
-- [ ] Outbox/inbox hoặc cơ chế tương đương xử lý message an toàn.
-- [ ] Idempotency key ổn định cho reservation và payment request.
-- [ ] Read model không được dùng thay nguồn có thẩm quyền.
-- [ ] Contract có version và xử lý unknown/error.
-- [ ] Có test cho success, failure, timeout, duplicate, out-of-order và concurrency.
-- [ ] Có observability, reconciliation và runbook vận hành.
-- [ ] Các chính sách chưa rõ được xác nhận với chuyên gia trước khi production.
+- [ ] Ordering, Inventory, and Payment have distinct responsibilities and languages.
+- [ ] Every invariant has a clear owning context.
+- [ ] Context Map distinguishes upstream/downstream and command/event directions.
+- [ ] Customer–Supplier and Published Language relationships have concrete contracts.
+- [ ] Aggregate Boundaries are based on invariants, not object graphs.
+- [ ] Repositories only access Aggregates belonging to their context.
+- [ ] Value Objects meaningfully represent money, quantity, IDs, and time windows.
+- [ ] Domain Events describe facts that have occurred.
+- [ ] Commands and events are clearly distinguished.
+- [ ] Saga includes intermediate states, timeouts, and compensation.
+- [ ] Each context uses local transactions to protect its invariants.
+- [ ] Outbox/inbox or equivalent mechanism handles messages safely.
+- [ ] Stable idempotency keys exist for reservation and payment requests.
+- [ ] Read models are never used instead of authoritative sources.
+- [ ] Contracts are versioned and handle unknowns/errors.
+- [ ] Tests cover success, failure, timeout, duplicates, out-of-order delivery, and concurrency.
+- [ ] Observability, reconciliation, and operational runbooks exist.
+- [ ] Unclear policies are confirmed with experts prior to production.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-Hãy dùng mô hình đề xuất để hoàn thiện một thiết kế cụ thể:
+Use the proposed model to complete a concrete design:
 
-1. Vẽ Context Map cho Ordering, Inventory, Payment và Reporting.
-2. Ghi rõ upstream/downstream, command direction và event direction.
-3. Viết ba invariant cho mỗi context.
-4. Chọn một Aggregate Root và ít nhất ba Value Object cho mỗi context.
-5. Định nghĩa command/event contract cho luồng đặt hàng.
-6. Vẽ Saga thành công và hai nhánh thất bại.
-7. Mô tả timeout Payment có kết quả chưa xác định.
-8. Đề xuất outbox/inbox và idempotency key.
-9. Xác định read model cho trang chi tiết đơn.
-10. Viết test case cho biên số lượng, currency, reservation expiry và duplicate command.
+1. Draw a Context Map for Ordering, Inventory, Payment, and Reporting.
+2. Mark upstream/downstream, command directions, and event directions.
+3. Write three invariants for each context.
+4. Choose one Aggregate Root and at least three Value Objects for each context.
+5. Define command/event contracts for the ordering flow.
+6. Diagram a successful Saga and two failure branches.
+7. Describe a Payment timeout with an indeterminate outcome.
+8. Propose outbox/inbox structures and idempotency keys.
+9. Define the read model for the order detail page.
+10. Write test cases for quantity boundaries, currency, reservation expiry, and duplicate commands.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao Ordering, Inventory và Payment nên có mô hình và quyền sở hữu riêng?
-2. Context Map khác sơ đồ microservice ở điểm nào?
-3. Upstream/downstream khác chiều gửi command như thế nào?
-4. Vì sao Ordering chỉ lưu ReservationId/PaymentId thay vì sở hữu Aggregate của context khác?
-5. Những invariant nào cần được bảo vệ trong Inventory và Payment?
-6. Vì sao authorize không đồng nghĩa capture?
-7. Saga điều phối luồng thành công và compensation khi Payment bị từ chối ra sao?
-8. Timeout tạo ra trạng thái chưa xác định như thế nào và idempotency giúp gì?
-9. Vì sao mỗi context cần local transaction riêng?
-10. Outbox/inbox giải quyết rủi ro nào khi publish/consume event?
-11. Khi nào nên dùng modular monolith trước khi tách microservice?
-12. Read model tổng hợp từ ba context có thể trễ; điều đó ảnh hưởng gì tới quyết định nghiệp vụ?
-13. Những chính sách nào cần chuyên gia xác nhận trước khi triển khai?
+1. Why should Ordering, Inventory, and Payment have separate models and ownership?
+2. How does a Context Map differ from a microservice diagram?
+3. How does upstream/downstream differ from command direction?
+4. Why does Ordering store only `ReservationId`/`PaymentId` instead of owning other contexts' Aggregates?
+5. What invariants need to be protected in Inventory and Payment?
+6. Why is authorize not synonymous with capture?
+7. How does a Saga coordinate the happy path and compensation when Payment is declined?
+8. How do timeouts create indeterminate states, and how does idempotency help?
+9. Why does each context need its own local transaction?
+10. What risks do outbox/inbox solve when publishing/consuming events?
+11. When should you use a modular monolith before splitting microservices?
+12. Read models aggregating three contexts can lag; how does that affect business decisions?
+13. Which policies require domain expert confirmation before deployment?
 
-## Kết luận
+## Conclusion
 
-Đề xuất cho bài toán là ba Bounded Context có quyền sở hữu riêng: Ordering quản lý đơn và quyết định xác nhận; Inventory bảo vệ tồn kho và reservation; Payment quản lý authorization, capture, void và refund. Context Map thể hiện Inventory và Payment cung cấp hợp đồng cho Ordering; Ordering gửi command và nhận kết quả qua event. Reporting chỉ tổng hợp dữ liệu để truy vấn.
+The proposal for this problem consists of three Bounded Contexts with separate ownership: Ordering manages orders and confirmation decisions; Inventory protects stock and reservations; Payment manages authorization, capture, void, and refund. The Context Map shows that Inventory and Payment supply contracts to Ordering; Ordering sends commands and receives outcomes via events. Reporting only aggregates data for querying.
 
-Aggregate và Repository giữ invariant trong từng context. Saga phối hợp local transaction qua command/event, còn outbox, inbox, idempotency, timeout và compensation giúp quy trình phục hồi khi có lỗi. Có thể bắt đầu bằng modular monolith với ranh giới module rõ trước khi tách deployment. Thiết kế chỉ nên được chốt sau khi chuyên gia xác nhận các chính sách còn mở như reservation expiry, payment capture, backorder và giao hàng từng phần.
+Aggregates and Repositories uphold invariants within each context. The Saga coordinates local transactions via commands/events, while outbox, inbox, idempotency, timeouts, and compensation allow the process to recover from errors. You can start with a modular monolith featuring clear module boundaries before splitting deployments. Finalize the design only after domain experts confirm open policies such as reservation expiry, payment capture, backorders, and partial fulfillment.

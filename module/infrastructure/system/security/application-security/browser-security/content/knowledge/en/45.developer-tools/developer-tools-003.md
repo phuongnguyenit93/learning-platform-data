@@ -1,105 +1,105 @@
-# Debug endpoint
+# Debug Endpoint
 
-Trong trình duyệt Chromium, debug endpoint là giao diện điều khiển mà công cụ phát triển có thể dùng để kết nối với một phiên trình duyệt hoặc một tab đang mở. Giao diện này thường được cung cấp qua Chrome DevTools Protocol (CDP). DevTools, Puppeteer, Playwright và các công cụ tự động hóa có thể dùng CDP để đọc trạng thái trang, kiểm tra DOM, quan sát request, thực thi JavaScript trong ngữ cảnh trang và điều khiển tab.
+In Chromium browsers, a debug endpoint is a control interface that developer tools can use to connect to a browser session or an open tab. This interface is typically exposed via the Chrome DevTools Protocol (CDP). DevTools, Puppeteer, Playwright, and automation tools can use CDP to read page state, inspect the DOM, observe requests, execute JavaScript in the page context, and control tabs.
 
-Debug endpoint giúp việc phát triển và kiểm thử thuận tiện, nhưng nó cũng có quyền lực rất lớn. Một tiến trình kết nối được vào endpoint có thể điều khiển trình duyệt dưới quyền của người đang chạy trình duyệt. Nếu phiên đó đang đăng nhập tài khoản thật, mở ứng dụng nội bộ hoặc chứa dữ liệu nhạy cảm, endpoint bị lộ có thể dẫn đến chiếm phiên, đọc dữ liệu và thao tác thay mặt người dùng.
+Debug endpoints make development and testing convenient, but they also carry significant power. A process that can connect to the endpoint can control the browser under the privileges of the user running the browser. If that session is logged into real accounts, has internal applications open, or contains sensitive data, an exposed endpoint can lead to session hijacking, data reading, and performing actions on behalf of the user.
 
-Trong bài này, `Debug endpoint` chủ yếu nói đến endpoint điều khiển trình duyệt qua CDP. Endpoint chẩn đoán do chính ứng dụng web cung cấp, chẳng hạn `/debug`, `/metrics` hoặc `/actuator`, là một nhóm bề mặt tấn công khác; cần bảo vệ chúng riêng theo cùng nguyên tắc không để lộ giao diện quản trị và dữ liệu vận hành.
+In this lesson, `Debug endpoint` primarily refers to the endpoint used to control the browser via CDP. Diagnostic endpoints provided by the web application itself, such as `/debug`, `/metrics`, or `/actuator`, belong to a different attack surface group; they need to be protected separately following the same principle of not exposing administrative interfaces and operational data.
 
-## Debug endpoint hoạt động như thế nào?
+## How Does a Debug Endpoint Work?
 
-Khi Chromium được khởi chạy với remote debugging, trình duyệt mở một cổng TCP hoặc một kênh pipe để công cụ bên ngoài gửi lệnh. Với chế độ TCP, một HTTP endpoint cung cấp thông tin khám phá target và địa chỉ WebSocket để mở phiên CDP.
+When Chromium is launched with remote debugging, the browser opens a TCP port or a pipe channel for external tools to send commands. In TCP mode, an HTTP endpoint provides target discovery information and a WebSocket address to open a CDP session.
 
 ~~~mermaid
 flowchart LR
-    Tool[DevTools hoặc automation tool] -->|HTTP discovery| HTTP[Debug HTTP endpoint]
-    HTTP -->|Target ID và WebSocket URL| WS[CDP WebSocket]
-    WS <-->|Lệnh và sự kiện CDP| Browser[Chromium browser process]
+    Tool[DevTools or automation tool] -->|HTTP discovery| HTTP[Debug HTTP endpoint]
+    HTTP -->|Target ID and WebSocket URL| WS[CDP WebSocket]
+    WS <-->|CDP commands and events| Browser[Chromium browser process]
     Browser --> Tab[Tab / page target]
     Browser --> Worker[Worker target]
-    Browser --> Profile[Browser profile và session]
+    Browser --> Profile[Browser profile and session]
 ~~~
 
-Luồng cơ bản gồm hai bước:
+The basic flow consists of two steps:
 
-1. Công cụ gọi endpoint HTTP để tìm phiên trình duyệt và các target đang hoạt động.
-2. Công cụ mở WebSocket được trả về rồi gửi lệnh CDP; trình duyệt phản hồi bằng kết quả và các sự kiện tương ứng.
+1. The tool calls the HTTP endpoint to discover the browser session and active targets.
+2. The tool opens the returned WebSocket and sends CDP commands; the browser responds with results and corresponding events.
 
-Một số endpoint thường gặp trong cấu hình Chromium có bật remote debugging:
+Some common endpoints in a Chromium configuration with remote debugging enabled:
 
-| Endpoint | Mục đích | Điều cần lưu ý |
+| Endpoint | Purpose | Notes |
 |---|---|---|
-| `GET /json/version` | Trả thông tin phiên bản browser, phiên bản protocol và WebSocket URL cấp browser | Có thể tiết lộ địa chỉ điều khiển browser |
-| `GET /json/list` | Liệt kê các target như tab hoặc page, thường kèm ID, URL, tiêu đề và WebSocket URL | Có thể làm lộ thông tin trang đang mở và đường kết nối CDP |
-| `GET /json/protocol` | Trả mô tả protocol mà phiên bản browser hỗ trợ | Hữu ích cho công cụ phát triển, không phải cơ chế xác thực |
-| `/devtools/browser/<id>` | Kênh WebSocket điều khiển ở cấp browser | Có phạm vi điều khiển rộng |
-| `/devtools/page/<id>` | Kênh WebSocket gắn với một page target | Có thể thao tác trên trang tương ứng |
+| `GET /json/version` | Returns browser version, protocol version, and browser-level WebSocket URL | May expose the browser control address |
+| `GET /json/list` | Lists targets such as tabs or pages, often with ID, URL, title, and WebSocket URL | May expose information about open pages and the CDP connection path |
+| `GET /json/protocol` | Returns the protocol description supported by the browser version | Useful for developer tools, not an authentication mechanism |
+| `/devtools/browser/<id>` | Browser-level control WebSocket channel | Has broad control scope |
+| `/devtools/page/<id>` | WebSocket channel attached to a page target | Can operate on the corresponding page |
 
-Các endpoint phụ trợ để tạo, kích hoạt hoặc đóng target có thể xuất hiện tùy phiên bản và cấu hình. Đừng coi các đường dẫn này là API ứng dụng ổn định; chúng thuộc giao diện debug nội bộ của trình duyệt và có thể thay đổi.
+Auxiliary endpoints to create, activate, or close targets may exist depending on the version and configuration. Do not treat these paths as stable application APIs; they belong to the browser's internal debugging interface and are subject to change.
 
-Ví dụ, khi phiên debug chạy trên máy phát triển và chỉ bind vào loopback, có thể xem thông tin browser bằng lệnh:
+For example, when a debug session runs on a development machine and only binds to loopback, you can view browser information with the command:
 
 ~~~bash
 curl http://127.0.0.1:9222/json/version
 ~~~
 
-Để xem các target đang mở:
+To view open targets:
 
 ~~~bash
 curl http://127.0.0.1:9222/json/list
 ~~~
 
-Kết quả thường chứa một trường `webSocketDebuggerUrl` có dạng `ws://127.0.0.1:9222/devtools/...`. Địa chỉ này cho công cụ biết cách mở phiên CDP. URL có ID khó đoán không phải là cơ chế xác thực đủ mạnh; người có thể truy cập endpoint khám phá thường cũng có thể lấy URL kết nối.
+The output usually contains a `webSocketDebuggerUrl` field in the form `ws://127.0.0.1:9222/devtools/...`. This address tells the tool how to open a CDP session. A URL with a hard-to-guess ID is not a strong enough authentication mechanism; anyone who can access the discovery endpoint can usually also obtain the connection URL.
 
-## Vì sao endpoint có quyền cao?
+## Why Does the Endpoint Have High Privileges?
 
-CDP là giao diện điều khiển ở cấp trình duyệt. Nó không bị giới hạn như JavaScript thông thường chạy trong một trang web. JavaScript của trang vẫn chịu Same-Origin Policy, CORS và các cơ chế cách ly của trình duyệt; còn một client CDP đã được phép kết nối đang thao tác qua kênh debug có thẩm quyền cao hơn.
+CDP is a browser-level control interface. It is not constrained like ordinary JavaScript running in a web page. Page JavaScript is still subject to the Same-Origin Policy, CORS, and browser isolation mechanisms; whereas an authorized CDP client operates over a debug channel with higher authority.
 
-Tùy target, phiên bản browser và các domain CDP được hỗ trợ, client có thể:
+Depending on the target, browser version, and supported CDP domains, a client can:
 
-- Liệt kê, mở, đóng và điều hướng tab.
-- Đọc DOM, trạng thái trang, console và lỗi JavaScript.
-- Thực thi JavaScript trong ngữ cảnh của page để kiểm tra hành vi.
-- Quan sát request, response và sự kiện mạng.
-- Chụp ảnh màn hình, đọc nội dung hiển thị và kiểm tra trạng thái ứng dụng.
-- Truy cập dữ liệu phiên hoặc thông tin lưu trữ mà browser cho phép qua các domain debug tương ứng.
+- List, open, close, and navigate tabs.
+- Read the DOM, page state, console, and JavaScript errors.
+- Execute JavaScript in the page context to inspect behavior.
+- Observe requests, responses, and network events.
+- Take screenshots, read visible content, and inspect application state.
+- Access session data or stored information that the browser exposes through the corresponding debug domains.
 
-Vì vậy, nếu endpoint bị người không được phép kiểm soát, hậu quả có thể vượt xa việc xem log. Kẻ tấn công có thể thao tác trên một phiên đã đăng nhập, đọc dữ liệu mà người dùng đang xem hoặc thực hiện hành động trong ứng dụng với quyền của phiên đó. HttpOnly bảo vệ cookie khỏi JavaScript của trang, nhưng không nên xem đó là ranh giới bảo vệ trước một client debug có quyền điều khiển browser.
+Therefore, if the endpoint is controlled by an unauthorized party, the consequences can go far beyond viewing logs. An attacker can operate within a logged-in session, read data the user is viewing, or perform actions in the application with that session's privileges. `HttpOnly` protects cookies from page JavaScript, but it should not be treated as a protective boundary against a debug client with browser-control privileges.
 
-CDP cũng có thể nhìn thấy nhiều target thuộc các origin khác nhau trong cùng phiên browser. Điều đó không có nghĩa một website bất kỳ được phép bỏ qua SOP; nó có nghĩa kênh debug là một quyền quản trị riêng và phải được bảo vệ như quyền truy cập vào chính phiên trình duyệt.
+CDP can also see multiple targets belonging to different origins within the same browser session. This does not mean an arbitrary website is allowed to bypass SOP; it means the debug channel is a separate administrative privilege and must be protected just like access to the browser session itself.
 
-## Những đường dẫn làm lộ debug endpoint
+## Paths That Expose a Debug Endpoint
 
-Rủi ro thường xuất hiện do cấu hình phát triển được mang sang môi trường dùng chung hoặc do cổng debug được mở rộng phạm vi mạng.
+Risk often arises when development configurations are carried into shared environments or when the debug port's network scope is expanded.
 
-| Tình huống | Vì sao nguy hiểm |
+| Scenario | Why It Is Dangerous |
 |---|---|
-| Chạy browser với `--remote-debugging-port` trên máy dùng chung | Tiến trình khác có thể kết nối nếu nó truy cập được cổng và không có lớp kiểm soát bổ sung |
-| Bind cổng vào `0.0.0.0` hoặc địa chỉ mạng công khai | Máy khác trong mạng có thể tiếp cận endpoint |
-| Container publish cổng debug ra host hoặc mạng ngoài | Cổng có thể bị chuyển tiếp khỏi network namespace của container |
-| Reverse proxy chuyển tiếp WebSocket mà không xác thực | Người truy cập proxy có thể điều khiển browser qua WebSocket |
-| SSH tunnel hoặc port forward tồn tại lâu hơn phiên kiểm thử | Cổng có thể tiếp tục được truy cập sau khi mục đích debug kết thúc |
-| Dùng profile cá nhân hoặc profile đăng nhập production | Phiên debug kế thừa cookie, token và dữ liệu người dùng trong profile đó |
-| Chạy automation trong CI với secret thật | Người kiểm soát endpoint hoặc log có thể chiếm phiên và dữ liệu pipeline |
+| Running the browser with `--remote-debugging-port` on a shared machine | Other processes can connect if they can reach the port and there is no additional control layer |
+| Binding the port to `0.0.0.0` or a public network address | Other machines on the network can reach the endpoint |
+| Container publishes the debug port to the host or external network | The port may be forwarded outside the container's network namespace |
+| Reverse proxy forwards WebSockets without authentication | Anyone accessing the proxy can control the browser via WebSocket |
+| SSH tunnel or port forward outlives the testing session | The port may remain accessible after the debugging purpose has ended |
+| Using a personal profile or a profile logged into production | The debug session inherits cookies, tokens, and user data in that profile |
+| Running automation in CI with real secrets | Someone controlling the endpoint or logs can hijack the session and pipeline data |
 
-Loopback (`127.0.0.1` hoặc `::1`) làm giảm khả năng truy cập từ máy khác, nhưng không tự tạo xác thực cho tiến trình cục bộ. Malware, tiến trình không tin cậy hoặc tài khoản khác có quyền truy cập phù hợp trên cùng máy vẫn có thể là mối đe dọa. Cần xem cả quyền hệ điều hành, cấu hình firewall, port forwarding và các proxy đang chạy.
+Loopback (`127.0.0.1` or `::1`) reduces reachability from other machines, but does not automatically authenticate local processes. Malware, untrusted processes, or other accounts with appropriate access on the same machine can still pose a threat. Operating system permissions, firewall configuration, port forwarding, and running proxies must all be considered.
 
-Không nên dựa vào việc endpoint có ID ngẫu nhiên, WebSocket URL khó đoán hoặc chính sách Origin của một phiên bản browser để thay thế kiểm soát mạng và quyền truy cập. Những cơ chế này không phải ranh giới xác thực đầy đủ cho một dịch vụ có khả năng điều khiển browser.
+You should not rely on the endpoint having random IDs, hard-to-guess WebSocket URLs, or the Origin policy of a specific browser version as a substitute for network and access controls. These mechanisms are not complete authentication boundaries for a service capable of controlling the browser.
 
-## Cấu hình debug an toàn
+## Secure Debug Configuration
 
-Nguyên tắc đầu tiên là chỉ bật remote debugging khi thật sự cần. Khi công cụ hỗ trợ, ưu tiên kênh pipe thay vì mở TCP port vì pipe không tạo một cổng mạng để các máy hoặc tiến trình khác dò tìm. Dù dùng pipe, vẫn phải bảo vệ tiến trình cha, các handle và tài khoản hệ điều hành có quyền giao tiếp với browser.
+The first principle is to enable remote debugging only when truly necessary. When tools support it, prefer pipe channels instead of opening a TCP port because pipes do not create a network port for other machines or processes to probe. Even when using pipes, the parent process, handles, and OS accounts allowed to communicate with the browser must still be protected.
 
-Nếu cần CDP qua TCP, hãy giới hạn phạm vi như sau:
+If CDP over TCP is required, limit its scope as follows:
 
-1. **Bind loopback:** chỉ lắng nghe trên `127.0.0.1` hoặc `::1`; không bind vào mọi interface nếu không có kiến trúc truy cập từ xa đã được bảo vệ.
-2. **Dùng profile riêng:** khởi chạy một user data directory riêng cho phiên debug. Không gắn CDP vào profile cá nhân hoặc profile đang chứa session production.
-3. **Dùng dữ liệu thử nghiệm:** đăng nhập bằng tài khoản kiểm thử có quyền tối thiểu, dữ liệu giả và secret có thể thu hồi.
-4. **Giới hạn thời gian:** chỉ bật cổng trong thời gian cần kiểm thử; đóng browser và xác nhận cổng đã ngừng lắng nghe khi hoàn tất.
-5. **Giới hạn người truy cập:** kiểm soát quyền trên máy, firewall, container network và quy trình automation. Không chia sẻ WebSocket URL trong log, ticket hoặc kênh chat công khai.
-6. **Tách môi trường:** không chạy browser debug có dữ liệu nhạy cảm trên máy build hoặc máy chủ dùng chung nếu không có cách ly và kiểm soát phù hợp.
+1. **Bind loopback:** listen only on `127.0.0.1` or `::1`; do not bind to all interfaces without a protected remote-access architecture.
+2. **Use a dedicated profile:** launch with a separate user data directory for the debug session. Do not attach CDP to a personal profile or a profile containing production sessions.
+3. **Use test data:** log in with least-privilege test accounts, dummy data, and revocable secrets.
+4. **Limit duration:** enable the port only for the time needed for testing; close the browser and verify the port has stopped listening when finished.
+5. **Restrict access:** control machine permissions, firewalls, container networks, and automation workflows. Do not share WebSocket URLs in logs, tickets, or public chat channels.
+6. **Separate environments:** do not run debug browsers containing sensitive data on build machines or shared servers without proper isolation and controls.
 
-Ví dụ khởi chạy Chromium trên máy thử nghiệm với cổng loopback và profile tạm:
+Example of launching Chromium on a test machine with a loopback port and a temporary profile:
 
 ~~~bash
 chromium \
@@ -108,116 +108,116 @@ chromium \
   --user-data-dir=/tmp/chromium-debug-profile
 ~~~
 
-Đường dẫn executable và tùy chọn có thể khác theo hệ điều hành, bản phân phối và phiên bản Chromium. Mục tiêu của ví dụ là dùng profile riêng và chỉ mở endpoint trên loopback. Sau khi kiểm thử, đóng tiến trình browser và xóa profile thử nghiệm nếu không còn cần giữ.
+Executable paths and options may vary by operating system, distribution, and Chromium version. The goal of the example is to use a separate profile and expose the endpoint only on loopback. After testing, close the browser process and delete the test profile if it no longer needs to be kept.
 
-Nếu cần điều khiển browser trên máy từ xa, không mở trực tiếp CDP ra Internet. Có thể dùng SSH tunnel hoặc VPN có xác thực để đưa cổng loopback của máy từ xa đến một cổng loopback trên máy của người vận hành. Ví dụ với SSH local forwarding:
+If you need to control a browser on a remote machine, do not expose CDP directly to the Internet. You can use an authenticated SSH tunnel or VPN to forward the remote machine's loopback port to a loopback port on the operator's machine. Example with SSH local forwarding:
 
 ~~~bash
 ssh -L 9222:127.0.0.1:9222 developer@debug-host
 ~~~
 
-Khi tunnel hoạt động, công cụ trên máy local có thể kết nối `127.0.0.1:9222`. Quyền truy cập SSH, tài khoản máy từ xa, thời gian sống tunnel và quyền trên browser vẫn cần được quản lý. Không tạo một reverse proxy công khai chỉ để thuận tiện cho DevTools.
+When the tunnel is active, tools on the local machine can connect to `127.0.0.1:9222`. SSH access permissions, remote machine accounts, tunnel lifetime, and browser privileges still need to be managed. Do not create a public reverse proxy solely for DevTools convenience.
 
-## Kiểm tra endpoint trên máy phát triển
+## Checking Endpoints on Development Machines
 
-Review cần xác nhận endpoint chỉ tồn tại khi được chủ động bật và không lắng nghe ngoài phạm vi dự kiến. Hãy thực hiện trên máy và phiên browser do bạn quản lý.
+Reviews need to confirm that the endpoint exists only when actively enabled and does not listen outside the intended scope. Perform this on machines and browser sessions you manage.
 
-**Bước 1: kiểm tra endpoint khám phá.** Nếu phiên debug được bật có chủ đích, gọi `/json/version` và `/json/list` trên loopback. Xác nhận browser, target và WebSocket URL thuộc đúng phiên kiểm thử. Nếu không bật debug, request cần thất bại hoặc không có dịch vụ tương ứng.
+**Step 1: check the discovery endpoint.** If the debug session is intentionally enabled, call `/json/version` and `/json/list` on loopback. Verify that the browser, targets, and WebSocket URL belong to the right test session. If debugging is not enabled, the request should fail or there should be no corresponding service.
 
-**Bước 2: kiểm tra địa chỉ lắng nghe.** Trên Windows PowerShell:
+**Step 2: check the listening address.** On Windows PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 9222 -State Listen
 ~~~
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ss -ltnp | grep 9222
 ~~~
 
-Địa chỉ `127.0.0.1:9222` cho thấy listener IPv4 chỉ gắn với loopback. `0.0.0.0:9222` cho thấy listener nhận kết nối trên mọi interface IPv4; `[::]:9222` có thể nhận trên các interface IPv6 và cách ánh xạ IPv4 phụ thuộc hệ điều hành. Cần đối chiếu kết quả với cấu hình firewall và port mapping thực tế.
+The address `127.0.0.1:9222` indicates an IPv4 listener bound only to loopback. `0.0.0.0:9222` indicates a listener accepting connections on all IPv4 interfaces; `[::]:9222` may accept on IPv6 interfaces and IPv4 mapping behavior depends on the OS. Cross-check results with actual firewall configurations and port mappings.
 
-**Bước 3: kiểm tra khả năng truy cập từ bên ngoài.** Từ một máy kiểm thử được phép trong cùng mạng, xác minh không thể truy cập endpoint khi thiết kế yêu cầu loopback-only. Không quét mạng của bên thứ ba. Nếu endpoint được truy cập qua tunnel, xác minh chỉ tài khoản và máy được cấp quyền mới tạo được tunnel.
+**Step 3: check external reachability.** From an authorized test machine on the same network, verify the endpoint cannot be reached when the design requires loopback-only. Do not scan third-party networks. If the endpoint is accessed via a tunnel, verify that only authorized accounts and machines can establish the tunnel.
 
-**Bước 4: kiểm tra vòng đời.** Đóng browser hoặc dừng phiên automation rồi kiểm tra lại cổng. Không để process browser mồ côi, tunnel hoặc proxy tiếp tục giữ endpoint mở.
+**Step 4: check the lifecycle.** Close the browser or stop the automation session and check the port again. Do not leave orphaned browser processes, tunnels, or proxies keeping the endpoint open.
 
-**Bước 5: kiểm tra dữ liệu lộ ra.** Xem response discovery, log, terminal output và artifact CI để chắc chắn không lưu URL trang nhạy cảm, WebSocket URL, token hoặc dữ liệu tài khoản. Nếu cần lưu bằng chứng, che giá trị nhạy cảm trước khi chia sẻ.
+**Step 5: check exposed data.** Inspect discovery responses, logs, terminal output, and CI artifacts to ensure sensitive page URLs, WebSocket URLs, tokens, or account data are not stored. If evidence needs to be saved, redact sensitive values before sharing.
 
-Không kết nối vào một debug endpoint không thuộc quyền quản lý của bạn để thử lệnh CDP. Chỉ kiểm tra quyền điều khiển trên phiên browser thử nghiệm được tạo riêng cho bài kiểm thử.
+Do not connect to a debug endpoint you do not manage to test CDP commands. Only test control permissions on a test browser session created specifically for the test.
 
-## Tích hợp với DevTools và công cụ automation
+## Integration with DevTools and Automation Tools
 
-DevTools frontend có thể kết nối với browser qua CDP để hiển thị Elements, Console, Network và các panel khác. Puppeteer hoặc Playwright có thể khởi chạy browser mới hoặc kết nối vào browser đã chạy. Hai cách này có mô hình quyền khác nhau:
+The DevTools frontend can connect to the browser via CDP to display Elements, Console, Network, and other panels. Puppeteer or Playwright can launch a new browser or connect to an already-running browser. These two approaches have different privilege models:
 
-- **Launch browser:** automation tool tạo tiến trình browser và kiểm soát tham số khởi chạy, profile, thời gian sống. Đây thường là lựa chọn dễ kiểm soát hơn cho job tự động.
-- **Connect to existing browser:** tool gắn vào phiên đang chạy. Cần xác minh rõ browser nào, profile nào, ai sở hữu phiên và dữ liệu nào đang có trong profile.
+- **Launch browser:** the automation tool spawns the browser process and controls launch flags, profile, and lifetime. This is usually easier to control for automated jobs.
+- **Connect to existing browser:** the tool attaches to a running session. You must clearly verify which browser, which profile, who owns the session, and what data is present in the profile.
 
-Không đưa endpoint CDP dùng chung cho nhiều tenant hoặc nhiều job không tin cậy. Một job có quyền điều khiển browser có thể đọc hoặc thay đổi trạng thái của job khác nếu chúng dùng chung browser process hoặc profile. Mỗi job nên có browser process, profile, tài khoản hệ điều hành và network namespace riêng phù hợp với mức độ nhạy cảm.
+Do not share a single CDP endpoint across multiple tenants or untrusted jobs. One job with browser-control privileges can read or modify the state of another job if they share a browser process or profile. Each job should have a separate browser process, profile, OS account, and network namespace appropriate to the sensitivity level.
 
-Trong CI/CD, hãy dùng tài khoản kiểm thử có quyền tối thiểu, secret ngắn hạn, profile tạm và mạng chỉ cho phép các dịch vụ cần thiết. Xóa artifact chứa dữ liệu trang hoặc session sau khi job kết thúc theo chính sách lưu trữ. Không bật remote debugging trên browser đang dùng để truy cập dashboard production hoặc tài khoản quản trị thật.
+In CI/CD, use least-privilege test accounts, short-lived secrets, temporary profiles, and networks that allow only necessary services. Delete artifacts containing page or session data after the job finishes according to retention policy. Do not enable remote debugging on a browser used to access production dashboards or real administrative accounts.
 
-## Debug endpoint của ứng dụng web cũng cần được bảo vệ
+## Web Application Debug Endpoints Also Need Protection
 
-Một ứng dụng có thể cung cấp endpoint chẩn đoán riêng như `/debug`, `/health`, `/metrics`, `/actuator`, `/env`, `/config` hoặc trang thông tin runtime. Những endpoint này không phải CDP, nhưng có thể tiết lộ biến môi trường, cấu hình, đường dẫn nội bộ, phiên bản thư viện, thông tin database hoặc trạng thái hệ thống.
+An application may expose its own diagnostic endpoints such as `/debug`, `/health`, `/metrics`, `/actuator`, `/env`, `/config`, or runtime info pages. These endpoints are not CDP, but they can disclose environment variables, configuration, internal paths, library versions, database details, or system state.
 
-Khi review endpoint ứng dụng:
+When reviewing application endpoints:
 
-- Chỉ công khai health check tối thiểu cần cho load balancer; tách thông tin chẩn đoán chi tiết khỏi endpoint public.
-- Đặt metrics và debug API sau xác thực, phân quyền và network policy phù hợp.
-- Không trả password, token, cookie signing key, connection string hoặc biến môi trường nhạy cảm.
-- Tắt debug mode và stack trace chi tiết trong production; trả lỗi chung cho client và lưu chi tiết ở log nội bộ được kiểm soát.
-- Kiểm tra cả route cũ, endpoint của framework, plugin, thư viện monitoring và cấu hình reverse proxy.
-- Kiểm thử từ góc nhìn người dùng chưa đăng nhập và từ mạng bên ngoài để xác minh endpoint nội bộ không bị public ngoài ý muốn.
+- Expose only minimal health checks needed for load balancers; separate detailed diagnostics from public endpoints.
+- Place metrics and debug APIs behind appropriate authentication, authorization, and network policies.
+- Do not return passwords, tokens, cookie signing keys, connection strings, or sensitive environment variables.
+- Disable debug mode and detailed stack traces in production; return generic errors to clients and store details in controlled internal logs.
+- Check legacy routes, framework endpoints, plugins, monitoring libraries, and reverse proxy configurations.
+- Test from an unauthenticated user perspective and from external networks to verify internal endpoints are not unintentionally public.
 
-Không dùng tên đường dẫn để kết luận endpoint an toàn. Một route `/health` có thể chỉ trả trạng thái sống, nhưng cũng có thể để lộ dependency và thông tin nội bộ. Cần đọc nội dung phản hồi và kiểm tra quyền thực tế.
+Do not rely on a path name to conclude an endpoint is safe. A `/health` route might return only liveness status, but it could also expose dependencies and internal information. You must read the response body and verify actual permissions.
 
-## Xử lý khi phát hiện endpoint bị lộ
+## Handling an Exposed Endpoint
 
-Nếu CDP endpoint có thể truy cập từ mạng không được phép hoặc đã xuất hiện trong log công khai, hãy coi phiên browser liên quan có khả năng bị điều khiển. Trình tự xử lý nên là:
+If a CDP endpoint is reachable from an unauthorized network or has appeared in public logs, treat the associated browser session as potentially controlled. The response sequence should be:
 
-1. Ngắt truy cập mạng hoặc dừng listener debug để chặn kết nối mới.
-2. Đóng browser process và thu hồi tunnel, proxy hoặc port forwarding không còn cần thiết.
-3. Xác định profile và tài khoản đã chạy trong phiên đó; giả định cookie, token và dữ liệu trang có thể đã bị đọc.
-4. Thu hồi session, đăng xuất các phiên liên quan và xoay vòng secret có khả năng bị lộ theo quy trình ứng phó sự cố.
-5. Kiểm tra log hệ điều hành, firewall, proxy, automation và browser để xác định khoảng thời gian endpoint bị mở, nguồn kết nối và hành động đã xảy ra.
-6. Sửa cấu hình khởi chạy, network policy và quy trình CI; sau đó xác minh endpoint không còn truy cập được ngoài phạm vi cho phép.
+1. Cut off network access or stop the debug listener to block new connections.
+2. Close the browser process and tear down unneeded tunnels, proxies, or port forwards.
+3. Identify the profile and accounts running in that session; assume cookies, tokens, and page data may have been read.
+4. Revoke sessions, log out related sessions, and rotate potentially exposed secrets according to incident response procedures.
+5. Inspect OS, firewall, proxy, automation, and browser logs to determine how long the endpoint was open, connection sources, and actions that occurred.
+6. Fix launch configurations, network policies, and CI workflows; then verify the endpoint is no longer accessible outside the permitted scope.
 
-Không chỉ đổi cổng hoặc đổi ID WebSocket rồi tiếp tục dùng profile cũ. Nếu một người không được phép đã có khả năng điều khiển phiên browser, cần xử lý session và secret như dữ liệu có thể đã bị xâm phạm.
+Do not simply change the port or WebSocket ID and continue using the old profile. If an unauthorized party was able to control the browser session, sessions and secrets must be treated as potentially compromised.
 
-## Ví dụ review: cổng debug trong môi trường kiểm thử
+## Review Example: Debug Port in a Test Environment
 
-Một nhóm QA chạy Chromium trong container với `--remote-debugging-port=9222` để một dashboard nội bộ có thể kết nối và xem trạng thái test. Container được publish cổng `9222` trên tất cả interface của máy host. Browser dùng profile đã đăng nhập vào hệ thống staging bằng tài khoản có quyền quản trị.
+A QA team runs Chromium in a container with `--remote-debugging-port=9222` so an internal dashboard can connect and view test status. The container publishes port `9222` on all interfaces of the host machine. The browser uses a profile logged into the staging system with an administrative account.
 
-Review phát hiện ba vấn đề:
+The review identifies three issues:
 
-1. Cổng debug được publish ra mạng rộng hơn nhóm QA cần dùng. Người có thể truy cập cổng có thể lấy danh sách target và WebSocket URL để điều khiển browser.
-2. Profile dùng lại giữa nhiều test run, nên dữ liệu phiên và tab của job trước có thể còn tồn tại.
-3. Dashboard nội bộ chuyển tiếp WebSocket mà không có xác thực riêng cho từng người dùng.
+1. The debug port is published to a broader network than the QA team needs. Anyone able to reach the port can fetch the target list and WebSocket URLs to control the browser.
+2. The profile is reused across multiple test runs, so session data and tabs from previous jobs may persist.
+3. The internal dashboard forwards WebSockets without per-user authentication.
 
-Biện pháp khắc phục là chạy browser với profile tạm riêng cho từng job, chỉ bind CDP vào loopback trong network namespace phù hợp, dùng tunnel hoặc gateway đã xác thực cho người vận hành, giới hạn tài khoản staging và đóng browser sau mỗi job. Sau khi sửa, QA xác minh endpoint không truy cập được từ máy không được phép, WebSocket URL không xuất hiện trong log dùng chung và session thử nghiệm bị xóa khi job kết thúc.
+The remediation is to run the browser with a separate temporary profile per job, bind CDP only to loopback within the appropriate network namespace, use an authenticated tunnel or gateway for operators, restrict the staging account, and close the browser after each job. After fixing, QA verifies the endpoint is unreachable from unauthorized machines, WebSocket URLs do not appear in shared logs, and test sessions are deleted when the job ends.
 
-## Checklist review
+## Review Checklist
 
-- [ ] Xác định rõ endpoint là CDP của browser hay debug API của ứng dụng.
-- [ ] Chỉ bật remote debugging khi có nhu cầu được phê duyệt.
-- [ ] Ưu tiên pipe khi công cụ hỗ trợ; nếu dùng TCP, listener chỉ bind loopback.
-- [ ] Không publish cổng CDP ra Internet hoặc mạng dùng chung.
-- [ ] Dùng profile riêng, dữ liệu giả và tài khoản kiểm thử có quyền tối thiểu.
-- [ ] Không dùng profile cá nhân hoặc profile production cho phiên debug.
-- [ ] Bảo vệ WebSocket URL, log, tunnel, proxy và artifact CI.
-- [ ] Mỗi automation job hoặc tenant có browser process và profile được cách ly phù hợp.
-- [ ] Đã kiểm tra địa chỉ listener, firewall, container port mapping và khả năng truy cập từ xa.
-- [ ] Đã xác minh listener, tunnel và process kết thúc sau phiên debug.
-- [ ] Có quy trình thu hồi session và secret nếu endpoint từng bị lộ.
-- [ ] Debug API của ứng dụng được xác thực, giới hạn dữ liệu và tắt hoặc bảo vệ trong production.
+- [ ] Clearly distinguish whether the endpoint is browser CDP or an application debug API.
+- [ ] Enable remote debugging only when there is an approved need.
+- [ ] Prefer pipes when tools support them; if using TCP, bind the listener only to loopback.
+- [ ] Do not publish CDP ports to the Internet or shared networks.
+- [ ] Use a dedicated profile, dummy data, and least-privilege test accounts.
+- [ ] Do not use personal or production profiles for debug sessions.
+- [ ] Protect WebSocket URLs, logs, tunnels, proxies, and CI artifacts.
+- [ ] Each automation job or tenant has an appropriately isolated browser process and profile.
+- [ ] Verify listening addresses, firewalls, container port mappings, and remote reachability.
+- [ ] Verify listeners, tunnels, and processes terminate after the debug session.
+- [ ] Have a process to revoke sessions and rotate secrets if an endpoint was ever exposed.
+- [ ] Application debug APIs are authenticated, data-minimized, and disabled or protected in production.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao `webSocketDebuggerUrl` là thông tin nhạy cảm dù nó không chứa mật khẩu?
-2. Debug endpoint CDP khác JavaScript chạy trong trang web như thế nào về quyền và ranh giới bảo mật?
-3. Bind vào `127.0.0.1` giảm rủi ro nào, và những rủi ro nào vẫn còn trên cùng máy?
-4. Vì sao một phiên CDP cần profile riêng và tài khoản kiểm thử thay vì profile đang đăng nhập production?
-5. Nếu endpoint đã bị truy cập trái phép, vì sao cần thu hồi session và xoay vòng secret thay vì chỉ đổi port?
+1. Why is `webSocketDebuggerUrl` sensitive information even though it contains no password?
+2. How does a CDP debug endpoint differ from JavaScript running in a web page in terms of privileges and security boundaries?
+3. What risks does binding to `127.0.0.1` reduce, and what risks still remain on the same machine?
+4. Why does a CDP session need a dedicated profile and test account instead of a profile logged into production?
+5. If an endpoint was accessed without authorization, why is it necessary to revoke sessions and rotate secrets instead of only changing the port?
 
-Một debug endpoint an toàn phải có chủ sở hữu, phạm vi truy cập, thời gian tồn tại và dữ liệu thử nghiệm được xác định rõ. Khi review, hãy kiểm tra cả cách endpoint được bật, nơi nó lắng nghe, ai có thể mở WebSocket và profile browser nào nằm sau quyền điều khiển đó.
+A secure debug endpoint must have a clearly defined owner, access scope, lifetime, and test data. During review, inspect how the endpoint is enabled, where it listens, who can open the WebSocket, and which browser profile sits behind that control privilege.

@@ -1,28 +1,28 @@
-# Kiểm soát API nội bộ và quyền truy cập giữa các mô-đun
+# Controlling Internal APIs and Access Between Modules
 
-Trong Domain-Driven Design, một mô-đun là một ranh giới kỹ thuật giúp bảo vệ mô hình và làm rõ phần nào của hệ thống có thể được sử dụng từ bên ngoài. Khi nhiều mô-đun cùng nằm trong một ứng dụng, việc gọi được một lớp hoặc một package không đồng nghĩa với việc mô-đun đó nên được phép phụ thuộc vào nó. Mục tiêu của thiết kế mô-đun là làm cho các dependency đi qua những API có chủ đích, giữ invariant và ngôn ngữ của domain ở đúng nơi sở hữu chúng.
+In Domain-Driven Design, a module is a technical boundary that helps protect the model and clarify which parts of the system can be used from outside. When multiple modules reside in the same application, the ability to call a class or package does not mean a module should be allowed to depend on it. The goal of module design is to channel dependencies through intentional APIs, keeping domain invariants and language where they are owned.
 
-Chủ đề này thuộc phạm vi `DOMAIN_DRIVEN_DESIGN`: chuyển hiểu biết nghiệp vụ thành mô hình và ngôn ngữ chung, sau đó tổ chức mô hình đó thành các ranh giới có thể phát triển và triển khai độc lập hơn. Vì vậy, kiểm soát API giữa các mô-đun không chỉ là chuyện `public` hay `private`; đó là cách biến boundary của domain thành boundary mà compiler, package và kiến trúc có thể bảo vệ.
+This topic falls within `DOMAIN_DRIVEN_DESIGN`: translating business understanding into models and a ubiquitous language, then organizing those models into boundaries that can evolve and deploy more independently. Therefore, controlling APIs between modules is not merely a matter of `public` versus `private`; it is how domain boundaries become boundaries that the compiler, packages, and architecture can protect.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, có thể:
+After this lesson, you will be able to:
 
-- phân biệt API công khai, API nội bộ và implementation detail của một mô-đun;
-- xác định module nào sở hữu một quy tắc nghiệp vụ và module nào chỉ sử dụng khả năng của nó;
-- thiết kế dependency chỉ đi qua contract ổn định;
-- dùng package visibility và Java Module System để giới hạn quyền truy cập khi phù hợp;
-- tránh để Entity, Aggregate, ORM model hoặc mutable object nội bộ lọt qua boundary;
-- chọn giữa gọi trực tiếp, application service, query contract, domain event và adapter khi hai mô-đun cần giao tiếp;
-- kiểm soát dependency một chiều và phát hiện dependency cycle;
-- chuẩn bị boundary cho trường hợp modular monolith được tách thành các deployment riêng mà không phải viết lại domain model;
-- phân biệt quyền truy cập kỹ thuật giữa module với authorization của người dùng hoặc actor.
+- distinguish public API, internal API, and implementation details of a module;
+- identify which module owns a business rule and which modules merely consume its capability;
+- design dependencies so they pass only through stable contracts;
+- use package visibility and the Java Module System to restrict access when appropriate;
+- prevent internal Entities, Aggregates, ORM models, or mutable objects from leaking across boundaries;
+- choose among direct calls, application services, query contracts, domain events, and adapters when two modules must communicate;
+- enforce unidirectional dependencies and detect dependency cycles;
+- prepare boundaries in case a modular monolith is split into separate deployments without rewriting domain models;
+- distinguish technical access control between modules from authorization of users or actors.
 
-## 1. API giữa mô-đun là gì?
+## 1. What is an inter-module API?
 
-API của một mô-đun là tập hợp những khả năng mà mô-đun chủ động cho phép code bên ngoài sử dụng. API có thể là một interface, một command, một query, một DTO, một domain event hoặc một application service. Điều quyết định một thành phần có thuộc API hay không là ý định kiến trúc và ownership, không phải chỉ modifier `public`.
+A module's API is the set of capabilities the module intentionally allows external code to use. An API can be an interface, a command, a query, a DTO, a domain event, or an application service. What decides whether a component belongs to the API is architectural intent and ownership, not merely the `public` modifier.
 
-Ví dụ, một lớp sau đây có thể compile được từ package khác:
+For example, the following class can be compiled against from another package:
 
 ```java
 public class PricingEngine {
@@ -32,9 +32,9 @@ public class PricingEngine {
 }
 ```
 
-Nhưng nếu `PricingEngine` là implementation detail của Pricing module, việc đặt nó `public` đã làm tăng số điểm mà module khác có thể phụ thuộc vào. Khi chữ ký, constructor hoặc cách tính thay đổi, nhiều caller có thể bị ảnh hưởng.
+However, if `PricingEngine` is an implementation detail of the Pricing module, making it `public` increases the surface area other modules can depend on. When its signature, constructor, or calculation logic changes, many callers can be affected.
 
-Một API có chủ đích thường nhỏ hơn:
+An intentional API is usually smaller:
 
 ```java
 public interface PriceQuote {
@@ -42,29 +42,29 @@ public interface PriceQuote {
 }
 ```
 
-Implementation có thể thay đổi mà caller chỉ biết contract `PriceQuote`.
+The implementation can change while callers only know the `PriceQuote` contract.
 
-Điểm quan trọng là API phải diễn đạt khả năng nghiệp vụ hoặc use case mà consumer cần, thay vì phơi ra cấu trúc bên trong của producer.
+The key point is that the API must express the business capability or use case consumers need, rather than exposing the producer's internal structure.
 
-## 2. Ba lớp quyền truy cập cần phân biệt
+## 2. Three layers of access control to distinguish
 
-Trong một hệ thống Java, có ít nhất ba lớp kiểm soát cần xem xét.
+In a Java system, there are at least three control layers to consider.
 
-| Lớp | Câu hỏi | Cơ chế tiêu biểu | Mục tiêu |
+| Layer | Question | Typical mechanisms | Goal |
 |---|---|---|---|
-| Source/package | Code package khác có gọi được không? | `private`, package-private, `protected`, `public` | Giữ implementation detail |
-| Build/module | Mô-đun A có được compile phụ thuộc vào B không? | Gradle/Maven dependency, Java `module-info.java` | Kiểm soát dependency |
-| Runtime/deployment | Thành phần có thể gọi service đang chạy không? | network, service account, gateway, ACL | Kiểm soát boundary khi deploy |
+| Source/package | Can code in another package call it? | `private`, package-private, `protected`, `public` | Hide implementation details |
+| Build/module | Can module A compile with a dependency on B? | Gradle/Maven dependencies, Java `module-info.java` | Control dependencies |
+| Runtime/deployment | Can a component call the running service? | network, service account, gateway, ACL | Control boundaries at deployment |
 
-Ba lớp này bổ trợ nhau. Một class `public` nhưng nằm trong package không được export vẫn có thể bị giới hạn ở Java Module System. Ngược lại, một endpoint HTTP được bảo vệ ở runtime nhưng vẫn có thể tạo coupling quá lớn nếu contract chứa toàn bộ model nội bộ.
+These three layers complement each other. A `public` class in an unexported package can still be restricted by the Java Module System. Conversely, an HTTP endpoint secured at runtime can still create excessive coupling if its contract exposes the entire internal model.
 
-Trong bài này, “quyền truy cập giữa các mô-đun” chủ yếu nói về dependency và visibility của code. Authorization của người dùng là một bài toán khác: nó quyết định actor nào được phép thực hiện hành động nghiệp vụ.
+In this lesson, "access between modules" primarily refers to code dependencies and visibility. User authorization is a separate concern: it decides which actor is permitted to perform a business action.
 
-## 3. Boundary kỹ thuật phải phục vụ boundary của domain
+## 3. Technical boundaries must serve domain boundaries
 
-DDD phân biệt bounded context với module. Bounded context là ranh giới ngữ nghĩa của một mô hình; module là một cơ chế tổ chức code và dependency. Hai khái niệm có thể ánh xạ một-một, nhưng không bắt buộc.
+DDD distinguishes a bounded context from a module. A bounded context is the semantic boundary of a model; a module is a mechanism for organizing code and dependencies. The two concepts can map one-to-one, though they do not have to.
 
-Ví dụ một hệ thống thương mại điện tử có thể có:
+For example, an e-commerce system may have:
 
 ```text
 Sales Context
@@ -82,7 +82,7 @@ Inventory Context
  └── Reservation
 ```
 
-Một modular monolith có thể tổ chức chúng thành:
+A modular monolith might organize them into:
 
 ```text
 application/
@@ -91,19 +91,19 @@ application/
   inventory/
 ```
 
-Mỗi module nên sở hữu model của context tương ứng. Nếu `sales` cần giá sản phẩm, nó nên yêu cầu một khả năng mà `pricing` cung cấp, thay vì đọc trực tiếp `DiscountPolicy` hoặc `PriceList`.
+Each module should own the model of its corresponding context. If `sales` needs a product price, it should request a capability provided by `pricing`, rather than directly reading `DiscountPolicy` or `PriceList`.
 
-Nguyên tắc đơn giản là: module sở hữu một quy tắc nghiệp vụ thì module đó quyết định API cho phép module khác yêu cầu quy tắc ấy được áp dụng.
+A simple principle is: the module that owns a business rule decides the API that allows other modules to request that rule be applied.
 
-## 4. Public API và internal API
+## 4. Public API and internal API
 
-Một module thường có ba nhóm thành phần:
+A module typically has three groups of components:
 
-1. **Public API**: contract mà consumer được phép phụ thuộc.
-2. **Internal API**: contract chỉ dùng trong nội bộ module hoặc giữa các package được kiểm soát chặt.
-3. **Implementation detail**: class, field, mapper, repository implementation, ORM model và helper không được consumer biết.
+1. **Public API**: contracts that consumers are allowed to depend on.
+2. **Internal API**: contracts used only within the module or among tightly controlled packages.
+3. **Implementation details**: classes, fields, mappers, repository implementations, ORM models, and helpers that consumers must not know about.
 
-Có thể mô hình hóa bằng cấu trúc:
+This can be modeled with the structure:
 
 ```text
 pricing
@@ -116,18 +116,18 @@ pricing
 ├── domain
 │   ├── PriceList.java            <-- internal domain model
 │   ├── DiscountPolicy.java       <-- internal domain rule
-│   └── Money.java                <-- internal value object nếu không cần export
+│   └── Money.java                <-- internal value object if no export needed
 └── infrastructure
     └── JpaPriceListRepository.java
 ```
 
-Consumer chỉ cần biết `api`. Khi module khác import `domain.DiscountPolicy`, boundary đã bị thủng dù code vẫn chạy.
+Consumers only need to know `api`. When another module imports `domain.DiscountPolicy`, the boundary has been breached even if the code still runs.
 
-## 5. API nhỏ giúp giảm coupling
+## 5. Small APIs reduce coupling
 
-Một API tốt trả lời đúng nhu cầu của consumer.
+A good API answers the exact need of the consumer.
 
-Ví dụ use case của Sales chỉ cần lấy giá cuối cùng:
+For example, a Sales use case only needs the final price:
 
 ```java
 public interface PriceQuoteService {
@@ -135,7 +135,7 @@ public interface PriceQuoteService {
 }
 ```
 
-API này tốt hơn việc công khai:
+This API is better than exposing:
 
 ```java
 public interface PricingInternals {
@@ -145,15 +145,15 @@ public interface PricingInternals {
 }
 ```
 
-API thứ hai buộc consumer biết cấu trúc nội bộ của Pricing. Khi Pricing thay đổi cách lưu promotion hoặc cách kết hợp policy, consumer phải thay đổi theo.
+The second API forces the consumer to know Pricing's internal structure. When Pricing changes how promotions are stored or how policies are combined, the consumer must change as well.
 
-Có thể kiểm tra chất lượng API bằng câu hỏi: “Nếu implementation bên trong thay đổi hoàn toàn, consumer có còn giữ nguyên code không?” Nếu câu trả lời là không, cần xem lại boundary.
+You can test API quality by asking: "If the internal implementation changes completely, can the consumer keep its code unchanged?" If the answer is no, review the boundary.
 
-## 6. Đừng xuất Entity chỉ vì consumer cần một vài dữ liệu
+## 6. Do not export an Entity just because a consumer needs a few fields
 
-Entity thường chứa invariant và hành vi thuộc model của module sở hữu nó. Trả Entity qua boundary dễ tạo ra coupling hai chiều.
+Entities typically hold invariants and behavior belonging to the module that owns them. Returning an Entity across a boundary easily creates bidirectional coupling.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 public interface CustomerService {
@@ -161,9 +161,9 @@ public interface CustomerService {
 }
 ```
 
-Nếu `Customer` là Aggregate của Customer context, Sales có thể bắt đầu gọi các method domain của Customer, đọc state và phụ thuộc vào cấu trúc của aggregate.
+If `Customer` is an Aggregate of the Customer context, Sales can start calling Customer's domain methods, reading its state, and depending on the aggregate's structure.
 
-Thay vào đó, contract có thể trả một projection nhỏ:
+Instead, the contract can return a small projection:
 
 ```java
 public record CustomerCreditStatus(
@@ -177,14 +177,14 @@ public interface CreditCheck {
 }
 ```
 
-Consumer nhận đúng thông tin cần thiết để tiếp tục use case. Ownership của Customer aggregate vẫn ở module Customer.
+The consumer receives the exact information needed to continue its use case. Ownership of the Customer aggregate stays in the Customer module.
 
-## 7. Không để ORM model trở thành API
+## 7. Do not let ORM models become the API
 
-Một lỗi phổ biến là dùng entity của persistence làm contract giữa module:
+A common mistake is using persistence entities as contracts between modules:
 
 ```java
-// Không nên dùng như cross-module API.
+// Should not be used as a cross-module API.
 @Entity
 public class OrderJpaEntity {
     @Id
@@ -195,9 +195,9 @@ public class OrderJpaEntity {
 }
 ```
 
-Nếu module khác nhận `OrderJpaEntity`, cấu trúc database, annotation và lifecycle của ORM đã trở thành dependency của consumer.
+If another module receives `OrderJpaEntity`, database structure, annotations, and ORM lifecycle become dependencies of the consumer.
 
-Boundary nên dùng DTO hoặc value được thiết kế cho contract:
+Boundaries should use DTOs or values designed for the contract:
 
 ```java
 public record OrderSummary(
@@ -207,13 +207,13 @@ public record OrderSummary(
 ) {}
 ```
 
-Persistence có thể thay đổi từ JPA sang JDBC hoặc document store mà API vẫn giữ nguyên.
+Persistence can change from JPA to JDBC or a document store while the API stays intact.
 
-## 8. Package-private là một công cụ DDD rất hữu ích
+## 8. Package-private is a very useful DDD tool
 
-Java mặc định cho phép class không có modifier truy cập từ các class cùng package. Đây là cách đơn giản để giữ implementation detail trong một package.
+By default, Java allows classes without an access modifier to be accessed only by classes in the same package. This is a simple way to keep implementation details inside a package.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.pricing.domain;
@@ -225,9 +225,9 @@ final class DiscountCalculator {
 }
 ```
 
-Consumer ở package khác không thể gọi `DiscountCalculator` trực tiếp.
+Consumers in other packages cannot call `DiscountCalculator` directly.
 
-Một application service có thể là entry point:
+An application service can serve as the entry point:
 
 ```java
 package com.example.pricing.application;
@@ -251,13 +251,13 @@ public final class PricingApplicationService {
 }
 ```
 
-Điểm cần nhớ: `public` nên được dùng vì một consumer cần capability đó, không phải vì IDE hoặc framework cần truy cập thuận tiện.
+Point to remember: `public` should be used because a consumer needs that capability, not because the IDE or framework wants convenient access.
 
-## 9. Java Module System có thể củng cố boundary
+## 9. The Java Module System can reinforce boundaries
 
-Khi dự án sử dụng Java Platform Module System, `module-info.java` cho phép khai báo package nào được export.
+When a project uses the Java Platform Module System, `module-info.java` lets you declare which packages are exported.
 
-Ví dụ module Pricing API:
+Example Pricing API module:
 
 ```java
 module com.example.pricing.api {
@@ -273,7 +273,7 @@ module com.example.sales {
 }
 ```
 
-Pricing implementation có thể nằm trong module khác và không export package domain:
+The Pricing implementation can live in another module and not export the domain package:
 
 ```java
 module com.example.pricing.impl {
@@ -281,15 +281,15 @@ module com.example.pricing.impl {
 }
 ```
 
-Khi package không được export, code module khác không thể import type của package đó chỉ vì type được khai báo `public`.
+When a package is not exported, code in another module cannot import types from that package just because those types are declared `public`.
 
-Điều này làm cho boundary trở thành một phần có thể kiểm tra ở compile time.
+This turns boundaries into something verifiable at compile time.
 
-## 10. Export ít, require đúng
+## 10. Export little, require accurately
 
-Một `module-info.java` tốt thường có ít `exports` và dependency rõ ràng.
+A good `module-info.java` usually has minimal `exports` and clear dependencies.
 
-Ví dụ:
+Example:
 
 ```java
 module com.example.sales {
@@ -300,13 +300,13 @@ module com.example.sales {
 }
 ```
 
-Ở đây Sales có thể sử dụng API của Pricing và Inventory, đồng thời export API của chính nó. Các package `sales.domain`, `sales.application.internal` và `sales.infrastructure` không trở thành contract cho module khác.
+Here Sales can use the APIs of Pricing and Inventory while exporting its own API. Packages like `sales.domain`, `sales.application.internal`, and `sales.infrastructure` do not become contracts for other modules.
 
-Nếu một module phải `requires` rất nhiều module khác, đó là tín hiệu cần xem lại trách nhiệm. Một module có quá nhiều incoming và outgoing dependency thường đang đóng vai trò trung tâm quá lớn hoặc đang phơi bày quá nhiều chi tiết.
+If a module must `requires` very many other modules, that is a signal to review responsibilities. A module with too many incoming and outgoing dependencies is often playing too large a central role or exposing too many details.
 
-## 11. Dependency nên đi về phía contract ổn định
+## 11. Dependencies should point toward stable contracts
 
-Một dependency tốt có dạng:
+A healthy dependency has the form:
 
 ```text
 Sales application
@@ -318,7 +318,7 @@ Pricing API
 Pricing implementation
 ```
 
-Sales không nên đi xuyên qua API để tới implementation:
+Sales should not cut through the API to reach the implementation:
 
 ```text
 Sales
@@ -330,52 +330,52 @@ Sales
   +----> DiscountPolicyImpl      X
 ```
 
-Consumer nên phụ thuộc vào điều ổn định và producer được tự do thay đổi phần triển khai.
+Consumers should depend on what is stable, and producers remain free to change the implementation.
 
-Trong DDD, “ổn định” không có nghĩa là API không bao giờ thay đổi. Nó có nghĩa là API thay đổi theo nhu cầu nghiệp vụ của consumer và được quản lý như một contract, thay vì vô tình thay đổi vì refactor implementation.
+In DDD, "stable" does not mean the API never changes. It means the API changes according to consumer business needs and is managed as a contract, rather than changing accidentally due to implementation refactoring.
 
-## 12. Dependency cycle là dấu hiệu boundary chưa rõ
+## 12. Dependency cycles indicate unclear boundaries
 
-Ví dụ:
+Example:
 
 ```text
 Order -> Customer -> Order
 ```
 
-Nếu cả hai module đều cần gọi trực tiếp implementation của nhau, dependency cycle có thể xuất hiện ở build hoặc ở runtime.
+If both modules need to call each other's implementations directly, a dependency cycle can appear at build time or runtime.
 
-Có thể phá cycle bằng cách xác định capability mà một bên thực sự cần:
+Cycles can be broken by identifying the capability one side genuinely needs:
 
 ```text
 Order ----> Customer Credit API
 ```
 
-Hoặc sử dụng domain event:
+Or by using domain events:
 
 ```text
 Order --OrderPlaced--> Event Bus --> Customer/Notification/Inventory
 ```
 
-Event phù hợp khi consumer không cần đồng bộ kết quả ngay trong cùng lời gọi. Không nên dùng event chỉ để che một dependency đồng bộ mà use case thực sự yêu cầu.
+Events fit when consumers do not need a synchronous result within the same call. Do not use events merely to hide a synchronous dependency that the use case genuinely requires.
 
-## 13. Chọn kiểu giao tiếp theo nhu cầu nghiệp vụ
+## 13. Choose communication styles based on business needs
 
-Không phải mọi cross-module call đều nên trở thành HTTP hoặc event.
+Not every cross-module call should become HTTP or an event.
 
-| Nhu cầu | Cơ chế phù hợp | Ví dụ |
+| Need | Suitable mechanism | Example |
 |---|---|---|
-| Cần kết quả ngay | Synchronous API | kiểm tra hạn mức tín dụng |
-| Cần yêu cầu một hành động | Command/Application API | reserve inventory |
-| Chỉ cần dữ liệu đã được chuẩn bị | Query/Projection | đọc CustomerCreditStatus |
-| Thông báo một sự kiện đã xảy ra | Domain/Event integration | OrderPlaced |
-| Hai model khác ngôn ngữ | Adapter/ACL | Money/Customer mapping |
-| Module đã tách process | HTTP/gRPC/message broker | Pricing service |
+| Immediate result needed | Synchronous API | checking credit limit |
+| Requesting an action | Command/Application API | reserve inventory |
+| Only prepared data needed | Query/Projection | reading CustomerCreditStatus |
+| Announcing an event that occurred | Domain/Event integration | OrderPlaced |
+| Two models with different languages | Adapter/ACL | Money/Customer mapping |
+| Module extracted into separate process | HTTP/gRPC/message broker | Pricing service |
 
-Điều cần giữ ổn định là contract và ownership, còn transport có thể thay đổi.
+What must stay stable is the contract and ownership, whereas the transport can change.
 
-## 14. Application service là một cửa vào tốt cho module
+## 14. Application services are a good entry point to a module
 
-Application service điều phối use case và giữ domain object ở bên trong module.
+An application service orchestrates use cases and keeps domain objects inside the module.
 
 ```java
 public final class ReserveInventoryService {
@@ -399,11 +399,11 @@ public final class ReserveInventoryService {
 }
 ```
 
-API bên ngoài chỉ thấy `reserve` và `ReservationResult`. Nó không cần biết `StockItem` lưu ở đâu hoặc invariant được kiểm tra bằng những method nào.
+The external API only sees `reserve` and `ReservationResult`. It does not need to know where `StockItem` is stored or which methods check invariants.
 
-## 15. Command và Query nên có contract riêng
+## 15. Commands and Queries should have separate contracts
 
-Một module có thể tách command và query để tránh làm API thành một “god interface”.
+A module can separate commands and queries to avoid turning its API into a "god interface".
 
 ```java
 public record ReserveStock(
@@ -426,11 +426,11 @@ public interface InventoryQueries {
 }
 ```
 
-Consumer chỉ phụ thuộc vào phần mình cần. Điều này cũng giúp dễ nhận biết một module đang bị sử dụng sai: nếu Sales bắt đầu đọc trực tiếp mọi bảng hoặc mọi repository của Inventory, boundary đã bị phá vỡ.
+Consumers depend only on the part they need. This also makes it easy to notice when a module is misused: if Sales begins reading all of Inventory's tables or repositories directly, the boundary has been broken.
 
-## 16. Cross-module DTO nên là immutable
+## 16. Cross-module DTOs should be immutable
 
-DTO qua boundary nên hạn chế mutable state.
+DTOs crossing boundaries should minimize mutable state.
 
 ```java
 public record StockAvailability(
@@ -439,15 +439,15 @@ public record StockAvailability(
 ) {}
 ```
 
-`record` làm rõ ý định dữ liệu là value truyền qua contract. Với Java version không hỗ trợ record, có thể dùng class immutable với field `final` và không cung cấp setter.
+A `record` clarifies the intent that data is a value passed across a contract. On Java versions that do not support records, use immutable classes with `final` fields and no setters.
 
-Mutable DTO tạo ra câu hỏi khó: module nào được quyền thay đổi object và thay đổi đó có hiệu lực ở đâu? Khi boundary rõ ràng, dữ liệu đi vào và đi ra nên có ownership rõ ràng.
+Mutable DTOs raise difficult questions: which module has the right to mutate the object, and where do those mutations take effect? When boundaries are clear, incoming and outgoing data should have clear ownership.
 
-## 17. Không dùng shared mutable model để “tiết kiệm mapping”
+## 17. Do not use a shared mutable model to "save mapping"
 
-Hai module có thể cùng dùng một class `Customer` để giảm số dòng mapper. Cái giá là cả hai cùng bị khóa vào một model.
+Two modules might share a `Customer` class to save a few lines of mapper code. The price is that both are locked into one model.
 
-Ví dụ:
+Example:
 
 ```text
 Customer module
@@ -457,19 +457,19 @@ Customer module
       +---- Marketing
 ```
 
-Nếu Customer thêm state phục vụ Marketing, Sales có thể bị ảnh hưởng dù Sales không có nhu cầu. Model chung trở thành điểm coupling.
+If Customer adds state for Marketing, Sales can be impacted even though Sales has no need for it. The shared model becomes a point of coupling.
 
-Nếu hai module có ý nghĩa khác nhau, hãy để mỗi module có model của mình và map ở boundary:
+If two modules have different meanings, let each module keep its own model and map at the boundary:
 
 ```text
 Customer domain ----> CustomerProfileContract ----> Sales
 ```
 
-Mapping không phải lúc nào cũng là overhead vô ích. Nó là nơi xác nhận rằng hai model có ngữ nghĩa khác nhau.
+Mapping is not always useless overhead. It is where you confirm that two models carry different semantics.
 
-## 18. Anti-Corruption Layer bảo vệ model của consumer
+## 18. Anti-Corruption Layer protects the consumer's model
 
-Khi một module phải dùng một API có ngôn ngữ khác, adapter có thể chuyển đổi contract đó thành khái niệm mà consumer hiểu.
+When a module must use an API with a different language, an adapter can translate that contract into concepts the consumer understands.
 
 ```text
 Sales Domain
@@ -481,7 +481,7 @@ PricingGateway
 Pricing API
 ```
 
-Ví dụ:
+Example:
 
 ```java
 public interface SalesPriceCalculator {
@@ -502,13 +502,13 @@ final class PricingGateway implements SalesPriceCalculator {
 }
 ```
 
-Nếu Pricing đổi cách gọi hoặc đổi thuật ngữ, Sales chỉ sửa adapter. Domain Sales không cần học cấu trúc nội bộ của Pricing.
+If Pricing changes its calling style or terminology, Sales only modifies the adapter. The Sales domain does not need to learn Pricing's internal structure.
 
-## 19. API boundary không thay thế ownership của invariant
+## 19. API boundaries do not replace invariant ownership
 
-Giả sử Inventory có invariant “không thể reserve quá số lượng available”. Sales không được tải `StockItem`, giảm số lượng rồi gọi `save` trực tiếp.
+Suppose Inventory has the invariant "cannot reserve more than the available quantity". Sales must not load `StockItem`, decrement the quantity, and call `save` directly.
 
-Sai boundary:
+Wrong boundary:
 
 ```java
 StockItem stock = inventoryRepository.find(productId);
@@ -516,7 +516,7 @@ stock.availableUnits -= requested;
 inventoryRepository.save(stock);
 ```
 
-Đúng hơn là yêu cầu Inventory thực hiện hành vi:
+Better is asking Inventory to perform the behavior:
 
 ```java
 ReservationResult result = inventoryCommands.reserve(
@@ -524,11 +524,11 @@ ReservationResult result = inventoryCommands.reserve(
 );
 ```
 
-Invariant thuộc module sở hữu Aggregate. Consumer yêu cầu capability, không tự tái hiện quy tắc của producer.
+Invariants belong to the module owning the Aggregate. The consumer requests a capability rather than re-implementing the producer's rules.
 
-## 20. Đừng sao chép business rule chỉ vì API hiện tại khó dùng
+## 20. Do not duplicate business rules just because the current API is awkward
 
-Nếu Sales phải viết:
+If Sales has to write:
 
 ```java
 if (stock.availableUnits() >= quantity
@@ -538,31 +538,31 @@ if (stock.availableUnits() >= quantity
 }
 ```
 
-thì Sales đã bắt đầu sở hữu một phần invariant của Inventory. API nên cung cấp hành vi đủ mức:
+then Sales has begun owning part of Inventory's invariants. The API should provide behavior at the right level:
 
 ```java
 inventoryCommands.reserve(command);
 ```
 
-Nếu consumer cần quá nhiều thông tin để quyết định có gọi producer hay không, cần xem lại ownership và use case. Có thể producer cần cung cấp một capability hoặc một decision API thay vì expose raw state.
+If a consumer needs too much information to decide whether to call a producer, review ownership and the use case. The producer may need to provide a capability or a decision API instead of exposing raw state.
 
-## 21. Quyền truy cập của code và authorization là hai bài toán khác nhau
+## 21. Code access control and authorization are two different problems
 
-Một class không thể import từ module khác là một vấn đề compile-time. Một người dùng không được phép đặt hàng trên một tài khoản là authorization.
+A class unable to import from another module is a compile-time concern. A user not being allowed to place an order on an account is authorization.
 
-Ví dụ:
+Example:
 
 ```text
 Module boundary
-    -> Sales được gọi Pricing API?
+    -> Can Sales call Pricing API?
 
 Authorization
-    -> Actor A có được thay đổi Order B?
+    -> Can Actor A modify Order B?
 ```
 
-Không nên dùng package-private hoặc Java module export để giải quyết authorization nghiệp vụ. Ngược lại, không nên dùng role check để bù cho một dependency architecture đang sai.
+Do not use package-private or Java module exports to solve business authorization. Conversely, do not use role checks to compensate for a broken dependency architecture.
 
-Authorization có thể nằm ở application layer:
+Authorization can live in the application layer:
 
 ```java
 public OrderResult cancel(
@@ -578,11 +578,11 @@ public OrderResult cancel(
 }
 ```
 
-Boundary kỹ thuật và boundary nghiệp vụ phối hợp nhưng không thay thế nhau.
+Technical boundaries and business boundaries work together, yet they do not replace each other.
 
-## 22. Kiểm soát API trong modular monolith
+## 22. Controlling APIs in a modular monolith
 
-Modular monolith có lợi thế là các module vẫn chạy cùng process nhưng có thể giữ boundary như các service nhỏ.
+A modular monolith has the advantage that modules still run in the same process while maintaining boundaries like small services.
 
 ```text
 +-------------------- Application --------------------+
@@ -594,50 +594,50 @@ Modular monolith có lợi thế là các module vẫn chạy cùng process như
 +-----------------------------------------------------+
 ```
 
-Không nên vì “cùng JVM nên gọi gì cũng được” mà cho module truy cập trực tiếp database repository của nhau. Nếu boundary được giữ từ đầu, việc thay transport sau này dễ hơn.
+Do not let modules directly access each other's database repositories on the grounds that "they're in the same JVM so anything can call anything". If boundaries are preserved from the start, changing the transport later is easier.
 
-## 23. Chuẩn bị cho việc tách deployment
+## 23. Preparing for deployment extraction
 
-Một boundary tốt có thể chuyển từ direct call sang remote call:
+A well-defined boundary can shift from a direct call to a remote call:
 
 ```text
-Giai đoạn 1: modular monolith
+Phase 1: modular monolith
 
 Sales --> PricingGateway --> PricingApplicationService
 
 
-Giai đoạn 2: tách deployment
+Phase 2: separate deployment
 
 Sales --> PricingGateway --> HTTP/gRPC --> PricingService
 ```
 
-`PricingGateway` và contract có thể giữ vai trò tương tự. Thay đổi chủ yếu nằm ở adapter.
+`PricingGateway` and the contract can keep a similar role. The changes live mainly in the adapter.
 
-Điều này không có nghĩa mọi module nên được thiết kế như microservice ngay từ đầu. Chỉ cần giữ ownership, contract và dependency rõ ràng để việc triển khai có thêm lựa chọn.
+This does not mean every module should be designed as a microservice from day one. Simply keep ownership, contracts, and dependencies clear so deployment has more options.
 
-## 24. Database cũng phải được xem như boundary
+## 24. The database must also be treated as a boundary
 
-Một module không nên đọc trực tiếp bảng do module khác sở hữu chỉ vì cùng dùng một database.
+A module should not read tables owned by another module directly just because they share a database.
 
-Sai:
+Wrong:
 
 ```text
 Sales code --> pricing.price_list table
 ```
 
-Đúng hơn:
+Better:
 
 ```text
 Sales --> Pricing API --> Pricing persistence
 ```
 
-Nếu cần hiệu năng cho query liên module, có thể tạo projection hoặc read model được sở hữu rõ ràng. Việc tối ưu truy vấn không nên vô tình chuyển ownership của dữ liệu.
+If performance is needed for cross-module queries, create a clearly owned projection or read model. Optimizing queries should not accidentally transfer data ownership.
 
-## 25. Shared kernel cần được dùng có chủ đích
+## 25. Shared kernel must be used intentionally
 
-Một số value rất ổn định có thể được chia sẻ, nhưng shared kernel là quyết định kiến trúc có chi phí.
+Some very stable values can be shared, yet a shared kernel is an architectural decision with a cost.
 
-Ví dụ:
+Example:
 
 ```text
 shared-kernel
@@ -646,22 +646,22 @@ shared-kernel
  └── TenantId
 ```
 
-Nếu `shared-kernel` bắt đầu chứa `Order`, `Customer`, `Promotion`, `Invoice`, nó trở thành một domain model chung khổng lồ. Khi đó mọi bounded context bị buộc vào cùng một ngôn ngữ và cùng lifecycle.
+If `shared-kernel` starts containing `Order`, `Customer`, `Promotion`, and `Invoice`, it turns into a giant shared domain model. Then every bounded context is forced into the same language and lifecycle.
 
-Một thành phần nên vào shared kernel khi:
+A component belongs in a shared kernel when:
 
-- ngữ nghĩa thực sự giống nhau giữa các consumer;
-- thay đổi được quản lý chung;
-- consumer chấp nhận cùng contract và cùng lifecycle;
-- chi phí coupling thấp hơn chi phí duplicate model.
+- its semantics are genuinely identical across consumers;
+- changes are jointly governed;
+- consumers accept the same contract and lifecycle;
+- the coupling cost is lower than the cost of duplicating the model.
 
-Nếu chỉ cần một giá trị nhỏ, có thể duplicate một value object thay vì tạo dependency lớn.
+If only a small value is needed, duplicating a value object can be preferable to introducing a large dependency.
 
-## 26. API versioning là quản lý contract
+## 26. API versioning is contract management
 
-Khi nhiều consumer phụ thuộc vào API, thay đổi contract phải được đánh giá theo compatibility.
+When multiple consumers depend on an API, contract changes must be evaluated for compatibility.
 
-Ví dụ thêm field vào response thường ít phá vỡ hơn đổi hoặc xóa field:
+For example, adding a field to a response is usually less breaking than renaming or removing a field:
 
 ```java
 public record PriceQuote(
@@ -671,15 +671,15 @@ public record PriceQuote(
 ) {}
 ```
 
-Nếu consumer đã phụ thuộc vào `currency`, đổi thành `Currency` object có thể tạo migration cost.
+If consumers already depend on `currency`, changing it into a `Currency` object can create migration costs.
 
-API versioning nên xuất hiện khi có nhu cầu tương thích thực sự. Không nên tạo `V1`, `V2`, `V3` cho mọi thay đổi nhỏ nếu contract có thể tiến hóa tương thích.
+API versioning should appear when genuine compatibility needs arise. Avoid creating `V1`, `V2`, `V3` for every minor change if the contract can evolve compatibly.
 
-## 27. Consumer-driven contract và boundary
+## 27. Consumer-driven contracts and boundaries
 
-Khi module có nhiều consumer, producer nên biết những phần nào của API thực sự được sử dụng. Contract test có thể kiểm tra assumption quan trọng mà không cần expose implementation.
+When a module has multiple consumers, the producer should know which parts of the API are actually used. Contract tests can verify important assumptions without exposing implementation details.
 
-Ví dụ consumer cần:
+For example, a consumer needs:
 
 ```text
 quote(productId, customerId)
@@ -687,13 +687,13 @@ quote(productId, customerId)
  -> currency
 ```
 
-Contract test có thể xác nhận response vẫn có các field và semantics đó. Test không nên kiểm tra rằng Pricing dùng `JpaPriceRepository` hay một class cụ thể nào.
+A contract test can verify the response still has those fields and semantics. The test should not check that Pricing uses `JpaPriceRepository` or any specific internal class.
 
-Boundary được bảo vệ tốt khi test kiểm tra hành vi của contract thay vì cấu trúc implementation.
+Boundaries are well protected when tests verify contract behavior rather than implementation structure.
 
-## 28. Các lớp API nên được đặt ở đâu?
+## 28. Where should API classes live?
 
-Một cấu trúc thực dụng:
+A pragmatic structure:
 
 ```text
 pricing/
@@ -713,13 +713,13 @@ pricing/
     └── PricingConfiguration.java
 ```
 
-Nếu `api` cần import nhiều class từ `domain`, API đang có nguy cơ kéo domain implementation ra ngoài. Hãy xem mỗi type có thực sự cần thuộc contract hay có thể chuyển thành DTO/value nhỏ hơn.
+If `api` needs to import many classes from `domain`, the API risks pulling domain implementation outward. Check whether each type genuinely belongs to the contract or can be turned into a smaller DTO/value.
 
-## 29. Một ví dụ hoàn chỉnh
+## 29. A complete example
 
-Giả sử Checkout cần đặt hàng và kiểm tra tồn kho.
+Suppose Checkout needs to place an order and check inventory.
 
-API Inventory:
+Inventory API:
 
 ```java
 public record ReserveStock(
@@ -738,7 +738,7 @@ public interface InventoryApi {
 }
 ```
 
-API Pricing:
+Pricing API:
 
 ```java
 public interface PricingApi {
@@ -746,7 +746,7 @@ public interface PricingApi {
 }
 ```
 
-Checkout chỉ biết hai capability:
+Checkout knows only two capabilities:
 
 ```java
 public final class CheckoutService {
@@ -794,13 +794,13 @@ public final class CheckoutService {
 }
 ```
 
-Checkout không biết `StockItem`, `DiscountPolicy`, `PriceList` hay `JpaOrderEntity`. Mỗi module giữ model và invariant của mình.
+Checkout does not know `StockItem`, `DiscountPolicy`, `PriceList`, or `JpaOrderEntity`. Each module retains its own model and invariants.
 
-## 30. Trường hợp cần event thay vì synchronous API
+## 30. Cases requiring events instead of synchronous APIs
 
-Giả sử Notification chỉ cần biết Order đã được đặt. Checkout không cần kết quả từ Notification để hoàn tất order.
+Suppose Notification only needs to know that an Order was placed. Checkout does not need a result from Notification to complete the order.
 
-Khi đó có thể phát event:
+In that case, an event can be published:
 
 ```java
 public record OrderPlaced(
@@ -810,7 +810,7 @@ public record OrderPlaced(
 ) {}
 ```
 
-Luồng:
+Flow:
 
 ```text
 Order module
@@ -824,29 +824,29 @@ Event infrastructure
     +----> Loyalty
 ```
 
-Producer không cần biết implementation của các consumer. Đây là một cách giảm coupling runtime, nhưng đổi lại phải xử lý eventual consistency, duplicate delivery và failure handling.
+The producer does not need to know the consumers' implementations. This reduces runtime coupling, in exchange for having to handle eventual consistency, duplicate delivery, and failure handling.
 
-Nếu Checkout phải biết ngay Notification đã gửi thành công trước khi trả kết quả, event không tự động giải quyết yêu cầu đó. Khi ấy synchronous API hoặc workflow có trạng thái rõ ràng có thể phù hợp hơn.
+If Checkout must immediately know whether Notification succeeded before returning a result, events do not automatically satisfy that requirement. A synchronous API or a workflow with explicit state may fit better.
 
-## 31. Access control ở Java package và module
+## 31. Access control at Java packages and modules
 
-Có thể dùng nhiều mức visibility:
+Multiple visibility levels can be used:
 
 ```text
 private
-  -> chỉ class sở hữu
+  -> owning class only
 
 package-private
-  -> chỉ package
+  -> package only
 
 protected
-  -> package và subclass theo quy tắc Java
+  -> package and subclasses per Java rules
 
 public
-  -> có thể được tham chiếu nếu module/package cho phép
+  -> referenceable if module/package allows
 ```
 
-Trong domain model, package-private thường hữu ích để giới hạn constructor hoặc helper. Ví dụ:
+In a domain model, package-private is often useful to restrict constructors or helpers. For example:
 
 ```java
 public final class Order {
@@ -863,11 +863,11 @@ public final class Order {
 }
 ```
 
-Caller không thể tự ý gọi constructor và tạo object ở trạng thái mà domain không cho phép.
+Callers cannot arbitrarily invoke the constructor and create objects in states disallowed by the domain.
 
-## 32. Constructor visibility là một phần của invariant
+## 32. Constructor visibility is part of invariants
 
-Một Entity có constructor `public` nhận mọi field dễ bị tạo ở trạng thái không hợp lệ:
+An Entity with a `public` constructor accepting every field can easily be created in an invalid state:
 
 ```java
 public Order(
@@ -875,11 +875,11 @@ public Order(
     OrderStatus status,
     Money total
 ) {
-    // rất dễ bỏ qua invariant
+    // very easy to bypass invariants
 }
 ```
 
-Thay vào đó, dùng factory hoặc named constructor diễn đạt hành vi:
+Instead, use a factory or named constructor expressing behavior:
 
 ```java
 public static Order place(
@@ -894,13 +894,13 @@ public static Order place(
 }
 ```
 
-Boundary của module bắt đầu ngay từ cách object được tạo. Không nên mở constructor chỉ để serializer hoặc test dễ hơn nếu điều đó làm suy yếu invariant.
+Module boundaries begin with how objects are constructed. Do not open constructors solely to make serialization or tests easier if doing so weakens invariants.
 
-## 33. Khi framework cần reflection
+## 33. When frameworks require reflection
 
-Một số ORM hoặc serialization framework cần constructor hoặc member visibility đặc biệt. Đây là lý do kỹ thuật, không phải lý do để biến domain API thành public API.
+Some ORM or serialization frameworks need specific constructor or member visibility. That is a technical reason, not a reason to turn domain APIs into public APIs.
 
-Có thể cô lập nhu cầu framework ở infrastructure package, dùng adapter hoặc cấu hình module phù hợp. Khi Java Module System được sử dụng, `opens` và `exports` có ý nghĩa khác nhau:
+Framework requirements can be isolated in the infrastructure package using adapters or appropriate module configuration. When the Java Module System is used, `opens` and `exports` have different meanings:
 
 ```java
 module com.example.orders {
@@ -909,35 +909,35 @@ module com.example.orders {
 }
 ```
 
-`exports` cho phép code module khác truy cập type; `opens` chủ yếu hỗ trợ reflective access. Không nên `exports` toàn bộ persistence package chỉ vì ORM cần reflection.
+`exports` allows other modules' code to access types; `opens` primarily supports reflective access. Do not `exports` the entire persistence package just because an ORM needs reflection.
 
-## 34. Kiểm soát dependency bằng quy ước build
+## 34. Controlling dependencies with build conventions
 
-Nếu dự án chưa dùng Java Module System, vẫn có thể tạo boundary bằng module build và architecture test.
+If a project does not yet use the Java Module System, boundaries can still be created with build modules and architecture tests.
 
-Ví dụ dependency mong muốn:
+Example desired dependencies:
 
 ```text
 checkout -> pricing-api
 checkout -> inventory-api
-pricing-api -> (không phụ thuộc checkout)
-inventory-api -> (không phụ thuộc checkout)
+pricing-api -> (no dependency on checkout)
+inventory-api -> (no dependency on checkout)
 ```
 
-Một architecture test có thể kiểm tra package không được truy cập package khác. Ý tưởng quan trọng là rule phải được thực thi tự động, vì boundary chỉ nằm trong tài liệu sẽ dần bị phá vỡ khi code phát triển.
+An architecture test can check that one package does not access another package. The key idea is that rules must be enforced automatically, because boundaries documented only on paper will gradually break as code grows.
 
-## 35. Khi một API bắt đầu phình to
+## 35. When an API begins to bloat
 
-Dấu hiệu thường gặp:
+Common signs:
 
-- interface có hàng chục method thuộc nhiều use case khác nhau;
-- consumer phải gọi nhiều method theo một thứ tự cụ thể;
-- response trả về Entity hoặc object chứa quá nhiều state;
-- một thay đổi nội bộ làm nhiều module khác phải sửa;
-- module consumer biết tên repository hoặc table của producer;
-- nhiều consumer dùng các phần hoàn toàn khác nhau của cùng một API.
+- an interface has dozens of methods spanning many different use cases;
+- consumers must call multiple methods in a specific order;
+- responses return Entities or objects holding too much state;
+- an internal change forces many other modules to edit code;
+- consumer modules know the producer's repository or table names;
+- multiple consumers use completely disjoint parts of the same API.
 
-Cách xử lý là quay lại use case và ownership. Có thể tách thành các capability nhỏ hơn:
+The remedy is to revisit use cases and ownership. The API can be split into smaller capabilities:
 
 ```text
 PricingApi
@@ -946,11 +946,11 @@ PricingApi
   -> PriceHistoryQuery
 ```
 
-Không cần tách máy chủ hoặc repository ngay. Trước hết tách contract và trách nhiệm.
+There is no need to split servers or repositories right away. Split contracts and responsibilities first.
 
-## 36. Khi API quá nhỏ
+## 36. When an API is too granular
 
-API cũng có thể bị phân mảnh quá mức:
+An API can also be overly fragmented:
 
 ```text
 getPrice()
@@ -960,21 +960,21 @@ getTax()
 getCurrency()
 ```
 
-Consumer phải gọi năm lần để thực hiện một use case. Điều này làm tăng coupling theo số lần gọi và dễ tạo trạng thái không nhất quán.
+The consumer must make five calls to perform one use case. This increases call-count coupling and easily creates inconsistent state.
 
-Nếu nghiệp vụ thực sự cần một quyết định tổng hợp, API nên thể hiện capability đó:
+If the business genuinely needs an aggregated decision, the API should express that capability:
 
 ```java
 PriceQuote quote(ProductId productId, CustomerId customerId);
 ```
 
-Boundary tốt không đồng nghĩa API có ít method nhất. Nó có nghĩa contract phù hợp với hành vi mà consumer cần.
+A good boundary does not mean the API with the fewest methods. It means a contract matched to the behavior the consumer needs.
 
-## 37. Idempotency ở cross-module command
+## 37. Idempotency on cross-module commands
 
-Nếu module A gửi command tới module B nhiều lần do retry, B cần biết command có thể lặp hay không.
+If module A sends a command to module B multiple times due to retries, B needs to know whether the command can repeat.
 
-Ví dụ:
+Example:
 
 ```java
 public record ReserveStock(
@@ -984,13 +984,13 @@ public record ReserveStock(
 ) {}
 ```
 
-`reservationId` có thể đóng vai trò idempotency key nếu domain cho phép. Inventory cần đảm bảo cùng reservation không làm giảm stock hai lần.
+`reservationId` can serve as an idempotency key if the domain allows. Inventory must ensure the same reservation does not decrement stock twice.
 
-Điều này là một phần của contract khi API có thể chạy qua network hoặc message broker. Với direct call trong cùng JVM, lỗi này vẫn có thể xuất hiện do retry ở application layer.
+This is part of the contract when an API may run over a network or message broker. Even with direct calls in the same JVM, this issue can arise from retries in the application layer.
 
-## 38. Timeout và failure cũng là một phần của boundary khi deploy
+## 38. Timeouts and failures are also part of boundaries at deployment
 
-Khi hai module ở cùng process, một method call thường cho cảm giác “chắc chắn”. Khi tách deployment, dependency có thêm failure mode:
+When two modules are in the same process, a method call often feels "guaranteed". When deployment is split, dependencies gain additional failure modes:
 
 ```text
 Sales -> Pricing
@@ -1001,13 +1001,13 @@ Sales -> Pricing
          +-- duplicate retry
 ```
 
-Không nên vì vậy mà biến mọi module thành distributed service. Nhưng nếu một boundary có khả năng được tách process, contract nên tránh phụ thuộc vào object graph lớn và mutable state.
+That is no reason to turn every module into a distributed service. Still, if a boundary may eventually be split across processes, its contract should avoid relying on large object graphs and mutable state.
 
-## 39. Transaction boundary phải theo ownership
+## 39. Transaction boundaries must follow ownership
 
-Một transaction lớn xuyên qua nhiều module thường là dấu hiệu coupling mạnh.
+A large transaction spanning multiple modules is usually a sign of strong coupling.
 
-Ví dụ:
+Example:
 
 ```text
 Sales transaction
@@ -1016,42 +1016,42 @@ Sales transaction
   └── update Pricing tables
 ```
 
-Nếu mỗi module sở hữu dữ liệu và invariant riêng, nên xem xét transaction boundary theo từng owner, sau đó dùng event hoặc workflow để đạt eventual consistency khi nghiệp vụ cho phép.
+If each module owns its own data and invariants, consider scoping transaction boundaries per owner, then using events or workflows to reach eventual consistency when the business permits.
 
-Không phải mọi workflow đều phải eventual consistency. Nếu nghiệp vụ yêu cầu một quyết định nguyên tử trong cùng boundary, hãy giữ nó trong module sở hữu invariant thay vì tạo distributed transaction chỉ để che một boundary sai.
+Not every workflow must use eventual consistency. If the business requires an atomic decision within the same boundary, keep it inside the module owning the invariant instead of creating a distributed transaction just to mask a bad boundary.
 
-## 40. Ma trận quyền truy cập giúp làm rõ boundary
+## 40. An access matrix helps clarify boundaries
 
-Có thể tạo một ma trận đơn giản:
+You can build a simple matrix:
 
-| Consumer | Provider | API được phép | Internal package | Database |
+| Consumer | Provider | Allowed API | Internal packages | Database |
 |---|---|---|---|---|
-| Sales | Pricing | `PricingApi` | Không | Không |
-| Sales | Inventory | `InventoryApi` | Không | Không |
-| Notification | Sales | `OrderPlaced` | Không | Không |
-| Pricing | Catalog | `ProductCatalogApi` | Không | Không |
-| Pricing | Pricing | Domain internals | Có | Có |
+| Sales | Pricing | `PricingApi` | No | No |
+| Sales | Inventory | `InventoryApi` | No | No |
+| Notification | Sales | `OrderPlaced` | No | No |
+| Pricing | Catalog | `ProductCatalogApi` | No | No |
+| Pricing | Pricing | Domain internals | Yes | Yes |
 
-Ma trận này giúp phát hiện một dependency mới trước khi nó trở thành coupling lâu dài.
+This matrix helps catch a new dependency before it turns into long-term coupling.
 
-## 41. Quy trình thiết kế một cross-module API
+## 41. Process for designing a cross-module API
 
-Khi một module cần dữ liệu hoặc capability của module khác, có thể đi theo các bước:
+When one module needs data or a capability from another module, follow these steps:
 
-1. Viết use case mà consumer đang thực hiện.
-2. Xác định quyết định hoặc hành vi thuộc domain nào.
-3. Xác định module sở hữu invariant liên quan.
-4. Định nghĩa capability nhỏ nhất mà consumer cần.
-5. Thiết kế command/query/result không làm lộ model nội bộ.
-6. Chọn synchronous call, query, event hoặc adapter theo nhu cầu nhất quán.
-7. Giới hạn package export và build dependency.
-8. Viết architecture/contract test cho boundary quan trọng.
-9. Kiểm tra dependency có tạo cycle hoặc shared mutable state không.
-10. Xác nhận API có thể thay đổi implementation mà consumer không phải sửa không.
+1. Write down the use case the consumer is executing.
+2. Identify which domain owns the decision or behavior.
+3. Identify the module owning the related invariants.
+4. Define the minimal capability the consumer needs.
+5. Design commands/queries/results without exposing internal models.
+6. Choose synchronous call, query, event, or adapter based on consistency needs.
+7. Restrict package exports and build dependencies.
+8. Write architecture/contract tests for critical boundaries.
+9. Verify dependencies do not create cycles or shared mutable state.
+10. Confirm the API implementation can change without requiring consumer changes.
 
-## 42. Ví dụ refactor từ boundary xấu sang boundary tốt
+## 42. Example refactoring from a bad boundary to a good boundary
 
-### Trước
+### Before
 
 ```java
 public CheckoutResult checkout(OrderJpaEntity order) {
@@ -1062,13 +1062,13 @@ public CheckoutResult checkout(OrderJpaEntity order) {
         return CheckoutResult.rejected();
     }
 
-    // tính giá, cập nhật stock, cập nhật order trực tiếp
+    // calculate price, update stock, update order directly
 }
 ```
 
-Checkout đang sở hữu dữ liệu và quy tắc của ba module.
+Checkout owns the data and rules of three modules.
 
-### Sau
+### After
 
 ```java
 PriceQuote quote = pricing.quote(
@@ -1085,82 +1085,82 @@ ReservationResult reservation = inventory.reserve(
 );
 ```
 
-Checkout điều phối use case; Pricing sở hữu logic giá; Inventory sở hữu invariant tồn kho; Order sở hữu lifecycle của Order.
+Checkout orchestrates the use case; Pricing owns pricing logic; Inventory owns stock invariants; Order owns the Order lifecycle.
 
-## 43. Những anti-pattern cần nhận diện
+## 43. Anti-patterns to recognize
 
 ### God API
 
-Một interface đại diện cho toàn bộ module và có hàng chục method. Consumer chỉ cần một phần nhỏ nhưng phải phụ thuộc toàn bộ contract.
+A single interface representing an entire module with dozens of methods. Consumers only need a small slice yet must depend on the entire contract.
 
 ### Leaky domain model
 
-Consumer nhận Entity/Aggregate và bắt đầu thao tác trực tiếp trên state của nó.
+Consumers receive an Entity/Aggregate and begin manipulating its state directly.
 
 ### Shared persistence
 
-Nhiều module đọc và ghi trực tiếp bảng của nhau.
+Multiple modules directly read and write each other's tables.
 
 ### Shared mutable DTO
 
-Một object được tạo ở module A rồi module B sửa trực tiếp.
+An object created in module A is mutated directly by module B.
 
 ### Public-by-default
 
-Tất cả class đều `public` để “dễ dùng”, khiến boundary không còn ý nghĩa.
+Every class is `public` for "convenience", rendering boundaries meaningless.
 
 ### Remote-shaped local API
 
-Mọi call trong modular monolith đều được thiết kế như HTTP dù không có nhu cầu remote, làm model khó dùng và tăng ceremony không cần thiết.
+Every call in a modular monolith is designed like HTTP even with no remote requirement, making the model awkward and adding unnecessary ceremony.
 
 ### Event as escape hatch
 
-Dùng event chỉ để tránh một dependency đồng bộ, trong khi use case cần kết quả ngay.
+Using events solely to avoid a synchronous dependency when the use case needs an immediate result.
 
-### Shared kernel phình to
+### Bloated shared kernel
 
-Đưa ngày càng nhiều domain object vào package dùng chung để tránh mapping.
+Pushing more and more domain objects into a shared package to avoid mapping.
 
-## 44. Một checklist review API giữa mô-đun
+## 44. Review checklist for inter-module APIs
 
-Trước khi merge một dependency mới, hãy hỏi:
+Before merging a new dependency, ask:
 
-- Consumer đang cần capability nào?
-- Module nào sở hữu invariant liên quan?
-- API có thể diễn đạt capability thay vì raw data không?
-- Có Entity/Aggregate/ORM model nội bộ nào lọt qua boundary không?
-- Có mutable object nào được chia sẻ không?
-- Consumer có thể phụ thuộc vào package internal không?
-- Java `exports` có đang mở quá rộng không?
-- Build dependency có tạo cycle không?
-- Database của provider có bị consumer truy cập trực tiếp không?
-- API có tạo shared kernel mới mà chưa có lý do rõ ràng không?
-- Nên dùng synchronous call, query hay event?
-- Nếu retry, command có cần idempotency không?
-- Nếu tách deployment, contract có còn hợp lý không?
-- Authorization của actor có đang bị nhầm với module visibility không?
-- Test đang kiểm tra contract hay đang khóa vào implementation?
+- Which capability does the consumer need?
+- Which module owns the related invariants?
+- Can the API express a capability instead of raw data?
+- Do any internal Entities/Aggregates/ORM models leak across the boundary?
+- Are any mutable objects being shared?
+- Can the consumer depend on internal packages?
+- Are Java `exports` opened too broadly?
+- Do build dependencies create a cycle?
+- Is the provider's database accessed directly by the consumer?
+- Does the API introduce a new shared kernel without clear justification?
+- Should synchronous calls, queries, or events be used?
+- If retried, does the command need idempotency?
+- If deployment is split, will the contract still make sense?
+- Is actor authorization being confused with module visibility?
+- Do tests verify the contract or lock onto the implementation?
 
-## 45. Checklist thiết kế boundary theo DDD
+## 45. DDD boundary design checklist
 
-Một boundary tốt thường có các đặc điểm sau:
+A healthy boundary usually has the following characteristics:
 
-| Tiêu chí | Câu hỏi xác nhận |
+| Criterion | Verification question |
 |---|---|
-| Ownership | Ai sở hữu invariant? |
-| Language | Contract dùng thuật ngữ của context nào? |
-| API size | Consumer có nhận đúng dữ liệu cần không? |
-| Encapsulation | Internal model có bị lộ không? |
-| Dependency | Dependency có một chiều không? |
-| Visibility | Package/module có export tối thiểu không? |
-| Persistence | Consumer có truy cập storage của provider không? |
-| Consistency | Call là synchronous hay eventual và vì sao? |
-| Failure | Retry, timeout và duplicate được xử lý ở đâu? |
-| Evolution | Implementation có thể đổi mà consumer ít ảnh hưởng không? |
-| Deployment | Boundary có thể tách process nếu cần không? |
-| Security | Authorization có nằm đúng layer không? |
+| Ownership | Who owns the invariants? |
+| Language | Which context's terminology does the contract use? |
+| API size | Does the consumer receive only the data it needs? |
+| Encapsulation | Are internal models hidden? |
+| Dependency | Are dependencies unidirectional? |
+| Visibility | Are packages/modules minimally exported? |
+| Persistence | Does the consumer access the provider's storage? |
+| Consistency | Is the call synchronous or eventual, and why? |
+| Failure | Where are retries, timeouts, and duplicates handled? |
+| Evolution | Can the implementation change with minimal consumer impact? |
+| Deployment | Can the boundary split into a separate process if needed? |
+| Security | Does authorization live in the right layer? |
 
-## 46. Sơ đồ tổng hợp
+## 46. Summary diagram
 
 ```mermaid
 flowchart LR
@@ -1169,18 +1169,18 @@ flowchart LR
     P --> D[Provider domain]
     D --> I[Provider infrastructure]
 
-    C -. không truy cập .-> D
-    C -. không truy cập .-> I
-    C -. không truy cập .-> DB[(Provider database)]
+    C -. no access .-> D
+    C -. no access .-> I
+    C -. no access .-> DB[(Provider database)]
 ```
 
-Sơ đồ này diễn tả một nguyên tắc: consumer biết capability của provider; provider giữ model, persistence và invariant bên trong boundary.
+This diagram expresses one principle: the consumer knows the provider's capability; the provider keeps models, persistence, and invariants inside its boundary.
 
-## 47. Bài tập tự kiểm tra
+## 47. Self-check exercises
 
-### Bài tập 1: tìm boundary bị rò
+### Exercise 1: finding a leaked boundary
 
-Cho cấu trúc:
+Given the structure:
 
 ```text
 sales
@@ -1188,13 +1188,13 @@ sales
       └── pricing.domain.DiscountPolicy
 ```
 
-Hãy xác định module nào đang sở hữu discount rule và đề xuất một API để Sales yêu cầu giá cuối cùng.
+Identify which module owns the discount rule and propose an API for Sales to request the final price.
 
-Đáp án kỳ vọng: DiscountPolicy thuộc Pricing; Sales gọi một contract như `PricingApi.quote(...)` hoặc capability tương đương. Sales không nên tạo hoặc sửa DiscountPolicy.
+Expected answer: DiscountPolicy belongs to Pricing; Sales calls a contract like `PricingApi.quote(...)` or an equivalent capability. Sales should not instantiate or modify DiscountPolicy.
 
-### Bài tập 2: package visibility
+### Exercise 2: package visibility
 
-Cho:
+Given:
 
 ```java
 public final class JpaPriceRepository {
@@ -1202,26 +1202,26 @@ public final class JpaPriceRepository {
 }
 ```
 
-Hãy giải thích vì sao đổi thành package-private chỉ là một phần của giải pháp.
+Explain why changing it to package-private is only part of the solution.
 
-Đáp án: cần đồng thời đặt class ở package implementation, không export package đó và cung cấp abstraction/API phù hợp. Visibility của một class không tự thiết kế được toàn bộ module boundary.
+Answer: you also need to place the class in an implementation package, avoid exporting that package, and provide a suitable abstraction/API. Visibility of a single class cannot design an entire module boundary on its own.
 
-### Bài tập 3: event hay call?
+### Exercise 3: event or call?
 
-Notification chỉ cần gửi email sau khi Order được đặt và không ảnh hưởng kết quả checkout. Inventory cần xác nhận còn hàng trước khi Order được xác nhận.
+Notification only needs to send an email after an Order is placed and does not affect the checkout outcome. Inventory needs to confirm stock availability before an Order is confirmed.
 
-Thiết kế hợp lý thường là Order/Checkout dùng synchronous capability với Inventory, còn Notification tiêu thụ `OrderPlaced` event.
+A sensible design is for Order/Checkout to use a synchronous capability with Inventory, while Notification consumes an `OrderPlaced` event.
 
-### Bài tập 4: database boundary
+### Exercise 4: database boundary
 
-Sales cần `available_units` của Inventory để hiển thị màn hình. Có nên đọc trực tiếp `inventory.stock` không?
+Sales needs `available_units` from Inventory to display on a screen. Should it read `inventory.stock` directly?
 
-Không nếu bảng đó thuộc ownership của Inventory. Có thể dùng query API, projection hoặc read model được thiết kế rõ ràng.
+No, if that table is under Inventory's ownership. Use a clearly designed query API, projection, or read model instead.
 
-## 48. Kết luận
+## 48. Conclusion
 
-Kiểm soát API nội bộ và quyền truy cập giữa các mô-đun là cách biến boundary của domain thành boundary mà code có thể bảo vệ. Một module nên công khai capability và contract mà consumer cần, giữ Entity, Aggregate, policy, repository và persistence detail bên trong ownership của mình.
+Controlling internal APIs and access between modules is how domain boundaries become boundaries that code can enforce. A module should expose the capabilities and contracts consumers need, keeping Entities, Aggregates, policies, repositories, and persistence details within its ownership.
 
-Package-private, `module-info.java`, build dependency, architecture test và deployment boundary là những công cụ kỹ thuật hỗ trợ mục tiêu đó. Chúng có giá trị khi được dẫn dắt bởi ownership của nghiệp vụ: invariant nằm ở đâu, context nào sở hữu thuật ngữ nào, và use case cần capability nào.
+Package-private, `module-info.java`, build dependencies, architecture tests, and deployment boundaries are technical tools supporting that goal. They are valuable when guided by business ownership: where invariants reside, which context owns which terminology, and which capability a use case requires.
 
-Khi boundary được thiết kế rõ, modular monolith có thể giữ các module độc lập trong cùng process và vẫn có đường tiến hóa sang deployment riêng nếu nhu cầu xuất hiện. Quan trọng nhất là consumer phụ thuộc vào hành vi và contract ổn định, còn provider được tự do thay đổi model và implementation bên trong mà không làm lan truyền coupling.
+When boundaries are clearly designed, a modular monolith can keep modules independent within the same process while preserving an evolution path toward separate deployments if the need arises. Most importantly, consumers depend on stable behaviors and contracts, while producers remain free to change internal models and implementations without propagating coupling.

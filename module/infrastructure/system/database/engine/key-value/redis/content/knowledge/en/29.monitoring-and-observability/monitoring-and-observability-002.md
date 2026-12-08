@@ -1,56 +1,56 @@
-# ROLE, CLIENT LIST và kiểm tra kết nối trong Redis
+# ROLE, CLIENT LIST, and Connection Checking in Redis
 
-Một ứng dụng Java báo lỗi `READONLY` dù Redis vẫn trả `PONG`; một Redis primary có hàng nghìn connection nhưng chỉ vài request mỗi giây; hoặc sau failover, một số worker đã ghi vào primary mới còn một số vẫn kết nối tới node cũ. Những tình huống này khó chẩn đoán nếu chỉ hỏi **“Redis còn sống không?”**.
+A Java application reports `READONLY` errors even while Redis still returns `PONG`; a Redis primary has thousands of connections yet only a few requests per second; or after a failover, some workers write to the new primary while others remain connected to the old node. These situations are hard to diagnose if you only ask, **"Is Redis still alive?"**
 
-Redis cung cấp nhiều lớp quan sát, trong đó hai lệnh rất hữu ích là **`ROLE`** và **`CLIENT LIST`**:
+Redis provides multiple observability layers, two of the most useful being **`ROLE`** and **`CLIENT LIST`**:
 
-- **`ROLE`** cho biết **vai trò của Redis process đang được hỏi** trong quan hệ replication: primary, replica hoặc Sentinel; kết quả còn chứa một số thông tin tiến độ nhân bản.
-- **`CLIENT LIST`** cung cấp **ảnh chụp các kết nối client tới đúng Redis process đó**, gồm địa chỉ, thời gian kết nối, mức idle, trạng thái, command gần đây và những thống kê buffer tùy phiên bản.
+- **`ROLE`** reports the **replication role of the Redis process being queried**: primary, replica, or Sentinel; the response also includes certain replication progress details.
+- **`CLIENT LIST`** provides a **snapshot of client connections to that exact Redis process**, including address, connection age, idle time, state, recent command, and buffer statistics depending on version.
 
-Kết hợp chúng với `PING`, `INFO clients`, `INFO replication`, `INFO stats`, kiểm tra network/TLS/ACL và metric của Java client sẽ giúp phân biệt **mất kết nối**, **node đổi vai trò**, **replica lag**, **connection pool cạn**, **blocked client**, **slow subscriber** và **server thực sự quá tải**.
+Combining them with `PING`, `INFO clients`, `INFO replication`, `INFO stats`, network/TLS/ACL checks, and Java client metrics helps distinguish **lost connectivity**, **node role changes**, **replica lag**, **connection pool exhaustion**, **blocked clients**, **slow subscribers**, and **genuine server overload**.
 
-Bài thuộc chương **Quan sát vận hành** trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, bao quát Redis như hệ thống khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster và Java client. Nội dung tập trung vào quan sát và chẩn đoán **an toàn**, không tự động đổi cấu hình hay can thiệp các client production.
+This lesson belongs to the **Monitoring and Observability** chapter in the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, covering Redis as a key–value system with String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, Redis Cluster, and Java clients. The content focuses on **safe** observation and diagnosis, without automatically modifying configurations or disrupting production clients.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Đọc và giải thích phản hồi `ROLE` của primary, replica và Sentinel.
-2. Phân biệt `ROLE` với `INFO replication`, đặc biệt khi full synchronization hoặc failover đang diễn ra.
-3. Đọc `CLIENT LIST`, hiểu các trường `id`, `addr`, `name`, `age`, `idle`, `flags`, `cmd`, `qbuf`, `omem`, `sub` và các bộ lọc hỗ trợ.
-4. Dùng `PING` và các phép thử có phân quyền để phân biệt liveness, connectivity, authentication và readiness.
-5. Chẩn đoán connection leak, pool exhaustion, blocked commands, slow Pub/Sub consumer và replication link.
-6. Xây Java probe bằng Lettuce mà không gây lộ dữ liệu nhạy cảm hoặc biến health check thành tải lớn.
-7. Lập dashboard, cảnh báo, runbook và lab kiểm chứng hành vi khi node đổi vai trò.
+1. Read and interpret `ROLE` responses for primary, replica, and Sentinel nodes.
+2. Distinguish `ROLE` from `INFO replication`, especially during full synchronization or active failover.
+3. Read `CLIENT LIST`, understanding `id`, `addr`, `name`, `age`, `idle`, `flags`, `cmd`, `qbuf`, `omem`, `sub`, and supported filters.
+4. Use `PING` and appropriately authorized checks to distinguish liveness, connectivity, authentication, and readiness.
+5. Diagnose connection leaks, pool exhaustion, blocked commands, slow Pub/Sub consumers, and replication links.
+6. Build a Java probe using Lettuce without leaking sensitive data or turning health checks into heavy load.
+7. Design dashboards, alerts, runbooks, and labs to verify behavior when a node changes roles.
 
-## 1. Ba câu hỏi vận hành không nên trộn làm một
+## 1. Three Operational Questions Not to Conflate
 
-Trước khi chạy lệnh, hãy xác định chính xác mình muốn biết điều gì.
+Before running commands, clarify exactly what you need to know.
 
-| Câu hỏi | Công cụ gợi ý | Giới hạn |
+| Question | Suggested Tool | Limitation |
 | --- | --- | --- |
-| Redis process này đang là primary hay replica? | `ROLE`, `INFO replication` | Không tự chứng minh dữ liệu của cả cluster đã hội tụ |
-| Ai đang kết nối tới process này? | `CLIENT LIST`, `INFO clients` | Chỉ thấy connection **đến node đang hỏi** |
-| Endpoint có thể phục vụ nghiệp vụ chưa? | `PING`, role/replication, test command an toàn, metric client | `PONG` không bảo đảm write đúng primary hoặc dữ liệu đã đủ |
+| Is this Redis process currently primary or replica? | `ROLE`, `INFO replication` | Does not by itself prove the entire cluster's data has converged |
+| Who is connected to this process? | `CLIENT LIST`, `INFO clients` | Shows only connections **to the queried node** |
+| Can the endpoint serve business traffic yet? | `PING`, role/replication, safe test commands, client metrics | `PONG` does not guarantee writes hit the right primary or data is complete |
 
-Một process có thể **alive** nhưng không **ready**. Nó có thể đang loading dataset, là replica không nhận write, đang failover hoặc có connection pool hết slot ở phía Java.
+A process can be **alive** yet not **ready**. It may be loading a dataset, acting as a non-writable replica, undergoing failover, or facing an exhausted Java connection pool.
 
 ```mermaid
 flowchart TD
-    APP["Java service quan sát lỗi Redis"] --> N{"Có mở kết nối TCP/TLS được không?"}
-    N -->|"Không"| NET["Điều tra DNS, network, port, TLS, maxclients"]
-    N -->|"Có"| AUTH{"Có xác thực và PING thành công?"}
-    AUTH -->|"Không"| ACL["Kiểm tra ACL, endpoint, loading, server response"]
-    AUTH -->|"Có"| ROLE["ROLE / INFO replication"]
+    APP["Java service observes Redis error"] --> N{"Can TCP/TLS connection open?"}
+    N -->|"No"| NET["Investigate DNS, network, port, TLS, maxclients"]
+    N -->|"Yes"| AUTH{"Do auth and PING succeed?"}
+    AUTH -->|"No"| ACL["Check ACL, endpoint, loading, server response"]
+    AUTH -->|"Yes"| ROLE["ROLE / INFO replication"]
     ROLE --> CL["INFO clients / CLIENT LIST"]
-    CL --> READY{"Đúng role, sync, slot và workload readiness?"}
-    READY -->|"Có"| OK["Phục vụ request theo SLO"]
-    READY -->|"Không"| FIX["Đối soát topology, client pool, lag và dữ liệu"]
+    CL --> READY{"Correct role, sync, slots, and workload readiness?"}
+    READY -->|"Yes"| OK["Serve requests per SLO"]
+    READY -->|"No"| FIX["Reconcile topology, client pool, lag, and data"]
 ```
 
-Đây là **sơ đồ chẩn đoán khái niệm**: Redis có thể từ chối một số lệnh trong lúc loading, ACL có thể hạn chế command quan sát và thứ tự kiểm tra thực tế phụ thuộc loại sự cố.
+This is a **conceptual diagnostic flow**: Redis may reject some commands during loading, ACLs may restrict observability commands, and the actual investigation order depends on the incident type.
 
-## 2. Bắt đầu bằng đúng endpoint
+## 2. Starting with the Right Endpoint
 
-Lệnh Redis CLI đơn giản:
+Simple Redis CLI checks:
 
 ```bash
 redis-cli -h 127.0.0.1 -p 16379 PING
@@ -59,52 +59,52 @@ redis-cli -h 127.0.0.1 -p 16379 INFO replication
 redis-cli -h 127.0.0.1 -p 16379 INFO clients
 ```
 
-**Trước khi diễn giải**, phải xác minh `127.0.0.1:16379` là node nào. Trong container, `127.0.0.1` của Java pod không nhất thiết là Redis; cổng service/proxy không nhất thiết là cổng tiến trình data server. Redis Cluster có nhiều primary; Sentinel có cổng điều phối riêng.
+**Before interpreting output**, verify which node `127.0.0.1:16379` actually is. Inside a container, `127.0.0.1` of a Java pod is not necessarily Redis; a service or proxy port is not necessarily the data server process port. Redis Cluster has multiple primaries; Sentinel uses its own coordination port.
 
-### 2.1. Các địa chỉ cần phân biệt
+### 2.1. Endpoints to Distinguish
 
-| Điểm kết nối | Ví dụ | Đọc kết quả thế nào |
+| Connection Target | Example | How to Read the Result |
 | --- | --- | --- |
-| Redis standalone primary | `redis-primary:6379` | `ROLE` thường là `master` |
-| Redis replica | `redis-replica:6379` | `ROLE` thường là `slave` |
-| Sentinel process | `sentinel-1:26379` | `ROLE` có thể là `sentinel` |
-| Redis Cluster node | `redis-node-a:6379` | `ROLE` là vai trò node đó, không phải cả Cluster |
-| Proxy/managed endpoint | `redis-service:6379` | Endpoint có thể route đến backend; phải xét cách nhà cung cấp triển khai |
+| Redis standalone primary | `redis-primary:6379` | `ROLE` is typically `master` |
+| Redis replica | `redis-replica:6379` | `ROLE` is typically `slave` |
+| Sentinel process | `sentinel-1:26379` | `ROLE` can be `sentinel` |
+| Redis Cluster node | `redis-node-a:6379` | `ROLE` is that node's role, not the whole Cluster |
+| Proxy/managed endpoint | `redis-service:6379` | Endpoint may route to a backend; check how the provider implements it |
 
-Những tên host là **minh họa**, không phải địa chỉ cần chạy trên máy thật. Khi xử lý sự cố, ghi lại **địa chỉ thực đã kết nối, node ID nếu có và thời điểm đo** để tránh nhầm các snapshot từ nhiều node.
+Hostnames are **illustrative**, not real hosts to run against. During an incident, record **the actual connected address, node ID if available, and measurement timestamp** to avoid mixing snapshots across nodes.
 
-### 2.2. Redis CLI có thể tạo kết nối mới mỗi lần gọi
+### 2.2. Redis CLI Can Open a New Connection on Each Invocation
 
 ```bash
 redis-cli -p 16379 ROLE
 redis-cli -p 16379 CLIENT LIST
 ```
 
-Đây thường là **hai kết nối độc lập**. Trong khoảng giữa hai lệnh, node có thể chuyển vai trò hoặc một connection khác vừa đóng. Đừng ghép hai kết quả thành một ảnh chụp nguyên tử của toàn hệ thống.
+These are typically **two independent connections**. Between the two commands, the node may change roles or another connection may close. Do not combine the two outputs as an atomic system-wide snapshot.
 
-## 3. ROLE: lệnh xác định vai trò Redis process
+## 3. ROLE: Checking the Redis Process Role
 
-`ROLE` là lệnh đọc thông tin vai trò replication trên **server đang nhận lệnh**, không nhận tên key và không tự điều hướng tới primary.
+`ROLE` reads replication role information from the **server receiving the command**; it takes no key arguments and does not redirect to a primary.
 
 ```redis
 ROLE
 ```
 
-Các khả năng chính:
+Main possible leading values:
 
-- `master`: node đang là **primary** trong thuật ngữ tài liệu hiện đại.
-- `slave`: node đang là **replica**; tên phản hồi lịch sử vẫn có thể là `slave`.
-- `sentinel`: process Redis chạy ở **Sentinel mode**.
+- `master`: the node is currently a **primary** in modern terminology.
+- `slave`: the node is currently a **replica**; the historical protocol response string may still be `slave`.
+- `sentinel`: the Redis process is running in **Sentinel mode**.
 
-**Đừng hiểu nhầm:** `ROLE` **không phải lệnh đổi role**. Nó không tương đương `REPLICAOF`, `CLUSTER FAILOVER` hay `SENTINEL FAILOVER`.
+**Do not misunderstand:** `ROLE` is **not a command to change roles**. It is not equivalent to `REPLICAOF`, `CLUSTER FAILOVER`, or `SENTINEL FAILOVER`.
 
-### 3.1. Vì sao phản hồi còn mang tên master/slave?
+### 3.1. Why Do Responses Still Use master/slave Names?
 
-Một số giao diện protocol và trường thống kê Redis vẫn dùng từ khóa lịch sử như `master`/`slave`, dù ở phần giải thích bài học sử dụng **primary/replica**. Khi viết parser, cần xử lý **giá trị protocol thực** của phiên bản đang dùng, không tự đổi string `slave` thành `replica` rồi cho rằng server phải trả như vậy.
+Some Redis protocol interfaces and statistical fields retain historical keywords such as `master`/`slave`, even though modern lesson explanations use **primary/replica**. When writing parsers, handle the **actual protocol values** returned by your Redis version rather than assuming the server must return `replica` instead of `slave`.
 
-## 4. Đọc ROLE khi node là primary
+## 4. Reading ROLE on a Primary
 
-Phản hồi của `ROLE` trên primary có dạng dữ liệu lồng nhau, tương tự:
+The `ROLE` response on a primary is a nested structure similar to:
 
 ```text
 [
@@ -117,36 +117,36 @@ Phản hồi của `ROLE` trên primary có dạng dữ liệu lồng nhau, tư�
 ]
 ```
 
-**Đây là biểu diễn minh họa dễ đọc**, không phải JSON chính thức mà `redis-cli` luôn in ra. Địa chỉ thuộc dải IP dùng làm ví dụ, không phải host của người học.
+**This is a human-readable illustrative representation**, not the literal formatting `redis-cli` always prints. Addresses use documentation IP ranges, not your real hosts.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `"master"` | Redis process được hỏi hiện là primary |
-| `125000` | Replication offset của primary, ví dụ minh họa |
-| Danh sách bên trong | Các replica được primary biết trong trạng thái kết nối/nhân bản |
-| Địa chỉ và port | Replica connection theo góc nhìn primary |
-| Offset ở replica | Mức tiến độ nhân bản mà primary đang ghi nhận |
+| `"master"` | Queried Redis process is currently a primary |
+| `125000` | Primary replication offset, illustrative example |
+| Inner list | Replicas known to the primary in its replication/connection view |
+| Address and port | Replica connection from the primary's perspective |
+| Replica offset | Replication progress recorded by the primary for that replica |
 
-### 4.1. Offset không phải số key hay số lệnh
+### 4.1. Offset Is Not Key Count or Command Count
 
-Replication offset biểu diễn **vị trí trong replication stream**, không phải số lượng `SET`, số key hay bytes còn trống trong AOF. Một thay đổi lớn có thể làm offset tăng nhiều; một lệnh đọc không làm offset tăng như một write được nhân bản.
+The replication offset represents a **position in the replication stream**, not the number of `SET` calls, keys, or free bytes in the AOF. A single large change can advance the offset significantly; read commands do not advance the offset like replicated writes.
 
-Không diễn giải hiệu `125000 - 124980 = 20` thành “replica thiếu đúng 20 key”.
+Do not interpret `125000 - 124980 = 20` as "the replica is missing exactly 20 keys."
 
-### 4.2. Không suy đủ durability từ ROLE
+### 4.2. Do Not Infer Full Durability from ROLE
 
-Một replica có offset gần primary giúp đánh giá tiến độ sao chép. Nhưng `ROLE` không chứng minh:
+A replica offset close to the primary helps assess replication progress. However, `ROLE` does not prove:
 
-- Replica đã fsync AOF.
-- Mọi write được ACK tới client vẫn sẽ tồn tại qua mọi failover.
-- Backup/restore có thể hoàn tất thành công.
-- Replica bất kỳ được chọn promote sau partition.
+- That the replica has fsynced its AOF.
+- That every write ACKed to clients will survive any failover.
+- That backup/restore can complete successfully.
+- That a given replica will be selected for promotion after a partition.
 
-Muốn đánh giá RPO/RTO, cần cơ chế và phép thử khác, kết hợp `INFO persistence`, replication metrics và đối soát dữ liệu.
+Evaluating RPO/RTO requires other mechanisms and tests combining `INFO persistence`, replication metrics, and data reconciliation.
 
-## 5. Đọc ROLE khi node là replica
+## 5. Reading ROLE on a Replica
 
-Trên replica, phản hồi `ROLE` có cấu trúc tương tự:
+On a replica, `ROLE` returns a structure similar to:
 
 ```text
 [
@@ -158,41 +158,41 @@ Trên replica, phản hồi `ROLE` có cấu trúc tương tự:
 ]
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `"slave"` | Node đang là replica |
-| IP/port | Primary mà replica được cấu hình theo |
-| `"connected"` | Trạng thái đường replication theo phản hồi hiện tại |
-| Offset | Tiến độ replication mà replica báo tại thời điểm đó |
+| `"slave"` | Node is currently a replica |
+| IP/port | Primary that the replica is configured to follow |
+| `"connected"` | Status of the replication link in the current response |
+| Offset | Replication progress reported by the replica at that instant |
 
-Trạng thái kết nối có thể khác `connected` khi replica đang khởi tạo, reconnect hoặc full sync. Giá trị/string chi tiết phụ thuộc phiên bản Redis.
+The link state can differ from `connected` while the replica is initializing, reconnecting, or performing a full sync. Exact status strings depend on the Redis version.
 
-### 5.1. Replica connected chưa phải đã theo kịp
+### 5.1. A Connected Replica Is Not Necessarily Caught Up
 
-Một replica có link tới primary nhưng offset thấp hơn và còn đang áp dụng backlog. Vì vậy `ROLE` báo `slave` và connected **chưa đủ** để quyết định chuyển toàn bộ read workload sang replica.
+A replica can have an active link to the primary while holding a lower offset and still applying backlog updates. Therefore, `ROLE` reporting `slave` and `connected` is **not sufficient** to shift all read traffic onto the replica.
 
-Kiểm tra thêm:
+Inspect further:
 
 ```bash
 redis-cli -p 16380 INFO replication
 redis-cli -p 16380 INFO persistence
 ```
 
-Các dấu hiệu có ích gồm `master_link_status`, `master_sync_in_progress`, replication offset và thời điểm I/O gần đây, nếu phiên bản cung cấp.
+Useful indicators include `master_link_status`, `master_sync_in_progress`, replication offsets, and recent I/O timestamps when provided by your version.
 
-### 5.2. Replica không phải nơi ghi mặc định
+### 5.2. Replicas Are Not Default Write Targets
 
-Nếu Java gửi `SET` đến replica đang ở chế độ read-only, Redis có thể trả:
+If Java sends `SET` to a read-only replica, Redis can return:
 
 ```text
 READONLY You can't write against a read only replica.
 ```
 
-**Đây không đồng nghĩa Redis bị chết.** Cần kiểm tra endpoint, client routing và failover. Không “chữa” bằng cách ép replica nhận write trong production khi chưa hiểu topology.
+**This does not mean Redis is dead.** Check endpoints, client routing, and failovers. Do not "fix" it by forcing replicas to accept writes in production without understanding the topology.
 
-## 6. ROLE khi kết nối tới Sentinel
+## 6. ROLE When Connected to Sentinel
 
-Redis Sentinel là process điều phối giám sát/failover; nếu `ROLE` được cho phép trên cổng Sentinel, phản hồi có thể bắt đầu bằng `sentinel` và liệt kê tên các monitored masters.
+Redis Sentinel is the monitoring/failover control-plane process; if `ROLE` is allowed on the Sentinel port, the response starts with `sentinel` and lists monitored master names:
 
 ```text
 [
@@ -201,11 +201,11 @@ Redis Sentinel là process điều phối giám sát/failover; nếu `ROLE` đư
 ]
 ```
 
-Không so sánh output trên Sentinel với dữ liệu role của Redis primary/replica:
+Do not compare Sentinel's output to a Redis primary/replica's dataset role:
 
-- Sentinel **không lưu dataset ứng dụng** như primary Redis.
-- Sentinel không trở thành primary khi nó được bầu làm leader điều phối failover.
-- Muốn biết primary hiện tại của tên `mymaster`, hỏi API Sentinel tương ứng.
+- Sentinel **does not store the application dataset** like a Redis primary.
+- Sentinel does not become the data primary when elected as failover leader.
+- To find the current primary for `mymaster`, query the Sentinel API.
 
 ```bash
 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
@@ -213,18 +213,18 @@ redis-cli -p 26379 SENTINEL MASTER mymaster
 redis-cli -p 26379 SENTINEL CKQUORUM mymaster
 ```
 
-Kết quả Sentinel là **góc nhìn tại thời điểm hỏi**; trong failover, một Sentinel có thể hội tụ thông tin chậm hơn Sentinel khác. Dùng Sentinel-aware client đã kiểm chứng thay vì chỉ lấy địa chỉ master một lần lúc Java startup rồi cache mãi.
+Sentinel results reflect **the view at query time**; during failover, one Sentinel may converge more slowly than another. Use a vetted Sentinel-aware client rather than fetching the master address once at Java startup and caching it forever.
 
-## 7. ROLE khác INFO replication ở đâu?
+## 7. How ROLE Differs from INFO replication
 
-`ROLE` thích hợp khi cần biết nhanh role và một số trường tiến độ ở cấu trúc phản hồi tương đối gọn. `INFO replication` cung cấp **thêm thông tin chuẩn đoán**, nhưng biểu diễn dưới dạng text field-value.
+`ROLE` is convenient when you want a quick check of the role and key progress fields in a relatively compact structure. `INFO replication` provides **richer diagnostic details**, formatted as text `field:value` pairs.
 
 ```bash
 redis-cli -p 16379 ROLE
 redis-cli -p 16379 INFO replication
 ```
 
-Mẫu `INFO replication` của một primary:
+Sample `INFO replication` output on a primary:
 
 ```text
 # Replication
@@ -235,160 +235,160 @@ slave1:ip=192.0.2.22,port=6381,state=online,offset=125000,lag=0
 master_repl_offset:125000
 ```
 
-Mẫu trên là **ví dụ hư cấu**. Tên field có thể dùng từ `slave` lịch sử và thay đổi theo phiên bản/role.
+This sample is a **fictional example**. Field names may use historical `slave` terminology and vary by version/role.
 
-### 7.1. Dùng kết quả nào cho câu hỏi nào?
+### 7.1. Choosing the Right Output for Each Question
 
-| Câu hỏi | Ưu tiên |
+| Question | Preferred Option |
 | --- | --- |
-| Node này đang là primary hay replica? | `ROLE` hoặc `INFO replication` |
-| Replica có đang full sync? | `INFO replication` trên replica |
-| Có bao nhiêu replica connected? | `INFO replication` trên primary |
-| Offset/lag theo từng replica? | `INFO replication` và `ROLE` kết hợp |
-| Primary nào giữ slot của key? | `CLUSTER SHARDS`/`CLUSTER SLOTS`, không chỉ ROLE |
-| Failover Sentinel đang ở pha nào? | `SENTINEL MASTER`/events, không chỉ ROLE |
+| Is this node primary or replica? | `ROLE` or `INFO replication` |
+| Is the replica doing a full sync? | `INFO replication` on the replica |
+| How many replicas are connected? | `INFO replication` on the primary |
+| What is each replica's offset/lag? | `INFO replication` and `ROLE` combined |
+| Which primary owns a key's slot? | `CLUSTER SHARDS`/`CLUSTER SLOTS`, not just `ROLE` |
+| Which phase is a Sentinel failover in? | `SENTINEL MASTER`/events, not just `ROLE` |
 
-### 7.2. Ảnh chụp thời điểm không phải chân lý vĩnh viễn
+### 7.2. Point-in-Time Snapshots Are Not Permanent Truth
 
-`ROLE` trả `master` lúc 10:00:00 không bảo đảm node đó vẫn là primary lúc 10:00:05. Sau failover, một connection cũ có thể chuyển từ primary thành replica. Ứng dụng phải có **cơ chế xử lý thay đổi role và reconnect**, không dùng `ROLE` một lần làm “cache topology” vĩnh viễn.
+`ROLE` returning `master` at 10:00:00 does not guarantee the node is still primary at 10:00:05. After failover, an old connection may point to a node that switched from primary to replica. Applications must **handle role changes and reconnect**, rather than caching a single `ROLE` result indefinitely as topology truth.
 
-## 8. CLIENT LIST: ảnh chụp các connection tới một Redis process
+## 8. CLIENT LIST: Snapshot of Connections to One Redis Process
 
-`CLIENT LIST` trả danh sách **các kết nối hiện có** tới Redis process đang nhận lệnh:
+`CLIENT LIST` returns the list of **current connections** to the Redis process receiving the command:
 
 ```redis
 CLIENT LIST
 ```
 
-Đầu ra thường gồm **một dòng cho mỗi client**, với nhiều cặp `field=value`.
+The output usually has **one line per client**, containing multiple `field=value` pairs.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```text
 id=17 addr=192.0.2.30:55301 laddr=192.0.2.10:6379 name=orders-api age=720 idle=3 flags=N db=0 sub=0 psub=0 multi=-1 qbuf=0 omem=0 cmd=get user=app resp=3
 id=18 addr=192.0.2.31:55210 laddr=192.0.2.10:6379 name=stream-worker age=402 idle=40 flags=b db=0 sub=0 psub=0 multi=-1 qbuf=0 omem=0 cmd=xreadgroup user=worker resp=3
 ```
 
-Các dòng là **ví dụ đã giản lược**, không phải số liệu production và không bao gồm tất cả field mà Redis hiện đại có thể trả. Tên field, flags, phần mở rộng và command hiển thị thay đổi theo phiên bản.
+These lines are **simplified examples**, not production metrics, and omit other fields modern Redis can return. Field names, flags, extensions, and displayed commands vary by version.
 
-### 8.1. Điều CLIENT LIST không nói được
+### 8.1. What CLIENT LIST Cannot Tell You
 
-- Không hiện toàn bộ **HTTP request ID** hoặc stack trace của Java.
-- Không liệt kê mọi connection tới **các node khác** của Redis Cluster.
-- Không giữ lịch sử connection đã đóng.
-- Không bảo đảm phân biệt hai người dùng đứng sau cùng proxy/NAT.
-- Không tự chứng minh một connection đang phục vụ request nghiệp vụ đúng.
-- Không cho biết dữ liệu của một Redis key đã được fsync.
+- Does not show full **HTTP request IDs** or Java stack traces.
+- Does not list connections to **other nodes** in a Redis Cluster.
+- Does not keep a history of closed connections.
+- Cannot distinguish two users behind the same proxy or NAT.
+- Does not by itself prove a connection is serving valid business requests.
+- Does not show whether a Redis key's data has been fsynced.
 
-Nếu connection biến mất trước thời điểm chạy lệnh, `CLIENT LIST` không thể tái tạo lịch sử nó đã từng tồn tại.
+If a connection closed before the command ran, `CLIENT LIST` cannot reconstruct its past existence.
 
-## 9. CLIENT LIST: các trường nhận dạng và vòng đời
+## 9. CLIENT LIST: Identification and Lifecycle Fields
 
-| Trường | Ý nghĩa chính | Cách dùng an toàn |
+| Field | Primary Meaning | Safe Usage |
 | --- | --- | --- |
-| `id` | ID connection do Redis gán | Dùng để tương quan snapshot trong vòng đời connection |
-| `addr` | Địa chỉ/port phía client mà Redis nhìn thấy | Có thể là proxy/NAT, không nhất thiết máy JVM thực |
-| `laddr` | Địa chỉ local phía server mà connection đi vào | Giúp phân biệt listener/đường mạng nếu có |
-| `name` | Tên client tùy chọn | Đặt tên ổn định theo service/role, không chứa PII |
-| `age` | Thời gian connection tồn tại, thường theo giây | Phân biệt kết nối mới liên tục và kết nối lâu dài |
-| `idle` | Thời gian connection chưa có hoạt động được Redis ghi nhận | Không tự suy connection hỏng nếu idle lớn |
-| `fd` | File descriptor ở server nếu được hiển thị | Điều tra giới hạn FD, không phải client ID |
-| `user` | ACL user gắn với connection nếu được hiển thị | Phát hiện sai tài khoản/quyền, không phải password |
-| `db` | Logical database của connection | Trong Redis Cluster thường chỉ database 0 |
-| `resp` | Phiên bản RESP được connection dùng | Giúp đối chiếu RESP2/RESP3 và hành vi client |
+| `id` | Redis-assigned connection ID | Correlate snapshots within a connection's lifetime |
+| `addr` | Client-side address/port seen by Redis | May be a proxy/NAT, not necessarily the actual JVM host |
+| `laddr` | Server-side local address the connection arrived on | Helps distinguish listeners/network paths when present |
+| `name` | Optional client name | Assign stable service/role names without PII |
+| `age` | Connection lifetime, usually in seconds | Distinguish rapid churn from long-lived connections |
+| `idle` | Seconds since Redis recorded activity on the connection | Do not assume a connection is broken solely from high idle time |
+| `fd` | Server file descriptor if displayed | Investigate FD limits, not as a client ID |
+| `user` | ACL user associated with the connection if displayed | Detect wrong accounts/permissions, not passwords |
+| `db` | Logical database of the connection | In Redis Cluster, typically only database 0 |
+| `resp` | RESP protocol version used by the connection | Verify RESP2/RESP3 and client behavior |
 
-**Lưu ý:** `id` và `fd` là hai khái niệm khác nhau. ID gắn với connection Redis; file descriptor là tài nguyên hệ điều hành có thể được tái sử dụng sau khi socket đóng.
+**Note:** `id` and `fd` are different concepts. `id` belongs to the Redis connection; a file descriptor is an OS resource that can be reused after a socket closes.
 
-### 9.1. age cao thường là điều tốt cho connection pool
+### 9.1. High age Is Often Healthy for Connection Pools
 
-Một pool Java có các connection tồn tại nhiều giờ có thể vận hành khỏe nếu chúng được reuse hợp lý. Không đặt cảnh báo “age quá cao” như bằng chứng connection leak; leak cần phân tích **số lượng, tính tái sử dụng và việc release** của connection.
+A Java pool with connections alive for many hours can be completely healthy if those connections are properly reused. Do not alert on "age too high" as proof of a connection leak; leaks require analyzing connection **count, reuse, and release behavior**.
 
-### 9.2. idle cao có thể bình thường
+### 9.2. High idle Can Be Normal
 
-Kết nối quản trị đang nghỉ, connection dự phòng trong pool hoặc subscriber không có message mới có thể idle lâu. `idle=3600` một mình **không đủ** để `CLIENT KILL`.
+Idle administrative connections, standby pool connections, or subscribers waiting between messages can have high idle times. `idle=3600` alone is **not sufficient** reason to run `CLIENT KILL`.
 
-## 10. CLIENT LIST: trạng thái và nhóm lệnh
+## 10. CLIENT LIST: State and Command Fields
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `flags` | Các cờ thể hiện trạng thái/loại connection, ví dụ normal, blocked, Pub/Sub, replication |
-| `cmd` | Lệnh gần đây mà Redis gắn với connection |
-| `multi` | Trạng thái lệnh được queue trong transaction hoặc giá trị biểu thị không ở MULTI, tùy phiên bản |
-| `sub` | Số channel subscriptions |
-| `psub` | Số pattern subscriptions |
-| `ssub` | Số shard channel subscriptions khi phiên bản hỗ trợ |
-| `redir` | ID connection liên quan đến client tracking redirect nếu dùng |
-| `events` | Trạng thái quan tâm sự kiện I/O theo internals Redis |
+| `flags` | Flags indicating connection state/type, e.g., normal, blocked, Pub/Sub, replication |
+| `cmd` | Most recent command Redis recorded on the connection |
+| `multi` | Number of queued commands in a transaction, or indicator of not being in `MULTI`, depending on version |
+| `sub` | Number of channel subscriptions |
+| `psub` | Number of pattern subscriptions |
+| `ssub` | Number of shard channel subscriptions when supported |
+| `redir` | Connection ID for client-side caching tracking redirect if used |
+| `events` | I/O event interest state per Redis internals |
 
-### 10.1. Một vài flags thường gặp
+### 10.1. Common Flags
 
-Các Redis versions có thể dùng:
+Redis versions may use:
 
-- `N`: connection bình thường, không có flag đặc biệt.
-- `b`: client bị block vì đang chờ thao tác blocking.
-- `P`: connection Pub/Sub.
-- `S` hoặc `M`: biểu thị connection liên quan replication theo quy ước Redis.
+- `N`: normal connection, no special flags.
+- `b`: client blocked waiting on a blocking operation.
+- `P`: Pub/Sub connection.
+- `S` or `M`: connection related to replication per Redis conventions.
 
-**Không viết bộ parser dựa duy nhất vào một ký tự flag mà chưa kiểm tra Redis version và tài liệu tương ứng**. Danh sách flags có thể được bổ sung/thay đổi và nhiều flags có thể cùng xuất hiện.
+**Never write a parser relying on a single flag character without checking the Redis version and documentation**. Flag lists can expand or change, and multiple flags can appear together.
 
-### 10.2. cmd không phải toàn bộ lịch sử command
+### 10.2. cmd Is Not a Full Command History
 
-Một dòng `cmd=get` chỉ nói command được server ghi nhận gần đây của connection. Nó **không** bảo đảm client lúc đó chỉ làm GET, không cho biết payload, không chứng minh GET thành công và không thay thế audit log.
+A line showing `cmd=get` only indicates the last command the server recorded on that connection. It does **not** prove the client only ran `GET`, reveal the payload, prove `GET` succeeded, or replace an audit log.
 
-### 10.3. Pub/Sub connection có đặc tính riêng
+### 10.3. Pub/Sub Connections Have Distinct Behavior
 
-Một connection subscriber có thể có `sub>0` hoặc `psub>0` và idle cao vì chờ message. Nếu subscriber xử lý chậm, Redis output buffer có thể tăng. Không nên giết subscriber chỉ vì nó không gửi GET/SET.
+A subscriber connection may show `sub>0` or `psub>0` and high idle time while waiting for messages. If the subscriber consumes slowly, Redis output buffers can grow. Do not kill a subscriber merely because it is not sending `GET`/`SET`.
 
-## 11. CLIENT LIST: query buffer và output buffer
+## 11. CLIENT LIST: Query Buffer and Output Buffer
 
-Các trường memory/buffer thường gặp:
+Common memory/buffer fields:
 
-| Trường | Diễn giải khái quát |
+| Field | General Interpretation |
 | --- | --- |
-| `qbuf` | Bộ nhớ query/input buffer đang sử dụng |
-| `qbuf-free` | Dung lượng còn trống của query buffer |
-| `argv-mem` | Bộ nhớ có liên quan argument vector nếu được báo |
-| `obl` | Độ dài output buffer dạng fixed buffer |
-| `oll` | Độ dài output list |
-| `omem` | Bộ nhớ output buffer |
-| `tot-mem` | Tổng bộ nhớ Redis quy thuộc cho client theo field hỗ trợ |
+| `qbuf` | Query/input buffer memory currently used |
+| `qbuf-free` | Free space remaining in the query buffer |
+| `argv-mem` | Memory associated with argument vectors if reported |
+| `obl` | Fixed output buffer length |
+| `oll` | Output list length |
+| `omem` | Output buffer memory |
+| `tot-mem` | Total memory attributed to the client when supported |
 
-### 11.1. omem lớn có thể cảnh báo client nhận reply chậm
+### 11.1. Large omem Can Warn of a Slow Reply Consumer
 
-Giả sử Redis gửi các Pub/Sub messages liên tục nhưng Java subscriber không đọc đủ nhanh. Reply có thể tích tụ trong output buffer. Nếu vượt giới hạn do Redis cấu hình, Redis có thể **ngắt connection** để bảo vệ bộ nhớ.
+Suppose Redis publishes Pub/Sub messages continuously while a Java subscriber reads too slowly. Unsent replies accumulate in the connection's **output buffers**. If this exceeds Redis's configured limit, Redis can **disconnect the client** to protect memory.
 
 ```text
-Producer publish nhanh
+Fast publisher
          |
          v
-Redis output buffer của subscriber tăng
+Subscriber's Redis output buffer grows
          |
          v
-Client không tiêu thụ kịp / network chậm
+Client fails to keep up / slow network
          |
-         +--> Nguy cơ disconnect khi đạt buffer limit
+         +--> Risk of disconnect when buffer limit is reached
 ```
 
-`omem` lớn ở một thời điểm **không chứng minh lỗi Java**: cần đối chiếu throughput, network, reply size, CPU/GC của JVM và sự thay đổi theo thời gian.
+A single high `omem` snapshot **does not prove a Java bug**: correlate with throughput, network, reply size, JVM CPU/GC, and changes over time.
 
-### 11.2. qbuf cao có thể gợi ý request lớn/chưa xử lý kịp
+### 11.2. High qbuf Can Suggest Large or Unprocessed Requests
 
-Nếu input buffer lớn, xem lại:
+If the input buffer is large, inspect:
 
-- Pipelining quá sâu.
-- Request payload quá lớn.
-- Server đang bận thực thi lệnh nặng.
-- Client gửi nhanh hơn Redis tiêu thụ trong thời gian ngắn.
+- Excessively deep pipelining.
+- Very large request payloads.
+- Server busy executing heavy commands.
+- Client sending faster than Redis drains temporarily.
 
-Không tự suy `qbuf` cao là tấn công; cần xem ACL user, origin, command patterns và metric an toàn.
+Do not assume high `qbuf` is an attack; inspect ACL users, origin, command patterns, and safe metrics.
 
-### 11.3. Bộ nhớ client không phải bộ nhớ key
+### 11.3. Client Memory Is Not Key Memory
 
-`INFO memory` và `INFO clients` giúp phân biệt dataset với buffers/client overhead. Một Redis process có dataset khá nhỏ vẫn có thể chịu RSS lớn vì output buffers, replication buffers, fragmentation và các công việc background.
+`INFO memory` and `INFO clients` help distinguish dataset size from client buffer overhead. A Redis process with a small dataset can still have high RSS due to output buffers, replication buffers, fragmentation, and background tasks.
 
-## 12. CLIENT LIST TYPE và ID: giảm phạm vi quan sát
+## 12. CLIENT LIST TYPE and ID: Narrowing Observation Scope
 
-Một số Redis versions hỗ trợ lọc:
+Some Redis versions support filtering:
 
 ```redis
 CLIENT LIST TYPE normal
@@ -397,25 +397,25 @@ CLIENT LIST TYPE master
 CLIENT LIST TYPE replica
 ```
 
-Và trong các phiên bản hỗ trợ:
+And in supported versions:
 
 ```text
 CLIENT LIST ID 17
 ```
 
-**Kiểm tra `COMMAND INFO CLIENT` hoặc tài liệu phiên bản đang dùng** trước khi dựa vào cú pháp `TYPE`/`ID`. Các token, loại connection hoặc hỗ trợ filter có thể khác nhau giữa phiên bản và cách triển khai.
+**Check `COMMAND INFO CLIENT` or your version's documentation** before relying on `TYPE`/`ID` syntax. Tokens, connection types, or filter support can vary across versions and implementations.
 
-### 12.1. TYPE không có nghĩa dữ liệu của connection
+### 12.1. TYPE Does Not Mean Key Data Type
 
-`TYPE pubsub` nói về **loại connection**, không phải dữ liệu key kiểu Pub/Sub. `TYPE replica` lọc các connection phù hợp replication ở server đó, không có nghĩa server đang là replica; node primary có thể giữ các connection tới replicas.
+`TYPE pubsub` refers to the **connection type**, not Pub/Sub key types. `TYPE replica` filters replication-related connections on that server; it does not mean the server itself is a replica—a primary node holds connections to its replicas.
 
-### 12.2. CLIENT LIST chạy trên từng node
+### 12.2. CLIENT LIST Runs Per Node
 
-Trong Cluster ba primary có mỗi node 200 normal connections, chạy `CLIENT LIST TYPE normal` trên một primary **không** trả 600 dòng cho toàn cluster. Cần quan sát node bằng công cụ giám sát tập trung hoặc truy vấn từng node được phép, rồi gắn nhãn node ID/role để tổng hợp.
+In a three-primary Cluster where each node has 200 normal connections, running `CLIENT LIST TYPE normal` on one primary does **not** return 600 lines for the whole cluster. Observe all nodes via centralized monitoring or query each authorized node and label with node ID/role when aggregating.
 
-## 13. Đặt tên connection để điều tra Java dễ hơn
+## 13. Naming Connections to Simplify Java Debugging
 
-Một kết nối Java không có tên dễ bị lẫn với hàng trăm connection khác. Redis hỗ trợ:
+An unnamed Java connection easily blends in with hundreds of other connections. Redis supports:
 
 ```redis
 CLIENT SETNAME orders-api-reader
@@ -423,9 +423,9 @@ CLIENT GETNAME
 CLIENT ID
 ```
 
-`CLIENT SETNAME` áp dụng cho **connection hiện tại**. Connection pool có nhiều connection thì **phải quản lý tên theo vòng đời từng connection** nếu muốn tất cả đều có tên.
+`CLIENT SETNAME` applies to the **current connection**. A pool with multiple connections **must manage naming across each connection's lifecycle** if you want all of them named.
 
-### 13.1. Quy ước tên hữu ích
+### 13.1. Useful Naming Conventions
 
 ```text
 orders-api-read
@@ -435,54 +435,54 @@ inventory-cache-worker
 redis-observer
 ```
 
-Tên nên ổn định theo service/role, có thể bổ sung shard/instance **nếu cần và không gây high cardinality**. Không đưa access token, email, số điện thoại, request ID cá nhân hoặc secrets vào tên connection.
+Names should be stable per service/role, optionally adding shard/instance **if needed and without causing high cardinality**. Never include access tokens, emails, phone numbers, personal request IDs, or secrets in connection names.
 
-### 13.2. name không phải định danh bảo mật
+### 13.2. name Is Not a Security Identity
 
-Client có thể đặt tên trùng một client khác khi được cấp quyền. Dùng `name` để hỗ trợ quan sát, **không** dùng nó làm bằng chứng nguồn request đã được xác thực; dùng ACL, TLS/network policy và application tracing cho việc đó.
+Any authorized client can set the same name as another client. Use `name` for observability support, **never** as proof of an authenticated request origin; rely on ACLs, TLS/network policies, and application tracing for security.
 
-### 13.3. Tên có thể mất khi reconnect
+### 13.3. Names Can Be Lost on Reconnect
 
-Nếu socket cũ đóng và Lettuce mở socket mới, tên cũ không mặc nhiên được khôi phục nếu library/setup không cấu hình lại. Việc name biến mất trong `CLIENT LIST` sau failover có thể là dấu hiệu cần kiểm tra logic init/reconnect của client.
+If an old socket closes and Lettuce opens a new socket, the previous name will not persist automatically unless the library/setup reapplies it. A missing name in `CLIENT LIST` after failover can signal a need to check client initialization/reconnect hooks.
 
-## 14. Kiểm tra kết nối theo từng lớp: TCP, TLS, ACL, Redis
+## 14. Layer-by-Layer Connection Checks: TCP, TLS, ACL, Redis
 
-“Không kết nối được Redis” có thể đến từ nhiều tầng khác nhau:
+"Cannot connect to Redis" can originate at several layers:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java -> Redis endpoint"] --> B["DNS / IP / network route"]
+    A["Java application -> Redis endpoint"] --> B["DNS / IP / network route"]
     B --> C["TCP 3-way handshake / port"]
-    C --> D["TLS handshake nếu dùng TLS"]
+    C --> D["TLS handshake if TLS enabled"]
     D --> E["Redis ACL / AUTH"]
     E --> F["PING / Redis protocol"]
     F --> G["ROLE / INFO / app command"]
     G --> H["Business readiness"]
 ```
 
-Một lỗi ở tầng trước khiến các tầng sau không thể kiểm chứng. Ví dụ TCP timeout **không chứng minh Redis ACL sai**; `NOAUTH` nghĩa socket/protocol đã tới Redis nhưng chưa được xác thực phù hợp.
+A failure at an earlier layer prevents verifying subsequent layers. For example, a TCP timeout **does not prove Redis ACLs are wrong**; `NOAUTH` means socket and protocol reached Redis, but authentication has not succeeded.
 
-### 14.1. Lệnh kiểm tra cơ bản
+### 14.1. Basic Check Commands
 
 ```bash
-# Trong Redis lab hoặc endpoint được phép.
+# In a Redis lab or authorized endpoint.
 redis-cli -h 127.0.0.1 -p 16379 PING
 redis-cli -h 127.0.0.1 -p 16379 ECHO "health-probe"
 ```
 
-`PING` thường trả `PONG`. Với Redis cần ACL, dùng account quan sát được cấp quyền. Không gán `PONG` = “dữ liệu ứng dụng đã phục hồi”.
+`PING` normally returns `PONG`. For ACL-enabled Redis, use an authorized observer account. Do not equate `PONG` with "application data has recovered."
 
-### 14.2. Khi Redis có username/password
+### 14.2. When Redis Uses Username/Password
 
 ```bash
-# Redis CLI hỗ trợ tùy chọn này khi đúng phiên bản.
+# Redis CLI supports this option in matching versions.
 redis-cli -h redis.example.internal -p 6379 \
   --user observer --askpass PING
 ```
 
-Tên miền chỉ là ví dụ. `--askpass` giúp tránh gõ mật khẩu vào command text. Không nhúng secrets vào `redis://user:password@host` trong log/tài liệu công khai; nếu dùng URI có secret trong chương trình, phải có cơ chế bảo vệ phù hợp.
+The domain name is illustrative only. `--askpass` avoids typing passwords into command text. Do not embed secrets in `redis://user:password@host` inside logs or public docs; if a URI carries secrets in code, protect it appropriately.
 
-### 14.3. Khi endpoint bật TLS
+### 14.3. When TLS Is Enabled on the Endpoint
 
 ```bash
 redis-cli --tls --cacert /path/to/ca.pem \
@@ -490,92 +490,92 @@ redis-cli --tls --cacert /path/to/ca.pem \
   --user observer --askpass PING
 ```
 
-Cần đúng CA/certificate, hostname verification và network policy của deployment. Không đặt `--insecure` chỉ để health check “màu xanh” rồi xem đó là test production hợp lệ.
+Use proper CA/certificates, hostname verification, and deployment network policies. Never pass `--insecure` just to turn a health check "green" and treat it as a valid production test.
 
-### 14.4. TCP thành công chưa chứng minh Redis protocol thành công
+### 14.4. TCP Success Does Not Prove Redis Protocol Success
 
-Một port có thể mở nhưng server đang quá tải, TLS mismatch, ACL bị khóa, đã đạt `maxclients` hoặc process chưa nạp dữ liệu xong. Kiểm tra từ lớp TCP tới Redis command, không dừng ở “port open”.
+An open port can still fail due to server overload, TLS mismatch, locked ACLs, `maxclients` saturation, or dataset loading. Verify from the TCP layer all the way to Redis commands rather than stopping at "port open."
 
-## 15. Bảng giải mã lỗi kết nối thường gặp
+## 15. Troubleshooting Table for Common Connection Errors
 
-| Biểu hiện | Hướng nghi vấn | Điều cần xác minh |
+| Symptom | Suspected Direction | What to Verify |
 | --- | --- | --- |
-| `Connection refused` | Không có listener ở host/port; bị từ chối ngay | Đúng endpoint, Redis process, port mapping/firewall |
-| Connect timeout | Đường mạng/route/firewall hoặc server không đáp ứng | DNS, TCP, network policy, proxy |
-| TLS handshake failure | Sai TLS mode/cert/CA/SNI | Cấu hình hai đầu, certificate validity |
-| `NOAUTH` | Chưa xác thực | ACL user/credentials đúng đường kết nối |
-| `WRONGPASS` | Xác thực thất bại | Username/password, secret rotation |
-| `NOPERM` | Đã xác thực nhưng thiếu quyền command/key | ACL categories, key patterns, observer account |
-| `LOADING` | Redis đang nạp dataset | Logs, INFO persistence/loading nếu được phép |
-| `READONLY` | Ghi tới replica hoặc node đã đổi role | ROLE/INFO replication, client routing |
-| `MOVED` | Cluster slot do node khác sở hữu | Cluster topology refresh |
-| `ASK` | Redirect tạm khi migrate slot | Driver xử lý `ASKING`/migration |
-| `TRYAGAIN` | Điều kiện tạm thời, có thể khi resharding | Retry có giới hạn và đánh giá outcome |
-| Max clients reached | Giới hạn connection/file descriptor | `maxclients`, connected_clients, OS FD |
-| `OOM` reply | Ghi bị từ chối do memory policy | INFO memory, maxmemory-policy |
-| Mất reply sau write | Network/reconnect xảy ra giữa chừng | **UNKNOWN outcome**, idempotency/reconciliation |
+| `Connection refused` | No listener on host/port; immediately rejected | Correct endpoint, Redis process, port mapping/firewall |
+| Connect timeout | Network path/route/firewall or unresponsive server | DNS, TCP, network policy, proxy |
+| TLS handshake failure | Mismatched TLS mode/cert/CA/SNI | Both ends' config, certificate validity |
+| `NOAUTH` | Unauthenticated | ACL user/credentials for the connection path |
+| `WRONGPASS` | Authentication failed | Username/password, secret rotation |
+| `NOPERM` | Authenticated but lacking command/key permission | ACL categories, key patterns, observer account |
+| `LOADING` | Redis is loading its dataset | Logs, `INFO persistence`/loading if permitted |
+| `READONLY` | Writing to a replica or a node that changed role | `ROLE`/`INFO replication`, client routing |
+| `MOVED` | Cluster slot owned by another node | Cluster topology refresh |
+| `ASK` | Temporary redirect during slot migration | Driver handling `ASKING`/migration |
+| `TRYAGAIN` | Temporary condition, possibly during resharding | Bounded retry and outcome evaluation |
+| Max clients reached | Connection/file descriptor limit | `maxclients`, `connected_clients`, OS FDs |
+| `OOM` reply | Write rejected by memory policy | `INFO memory`, `maxmemory-policy` |
+| Lost reply after write | Network/reconnect mid-flight | **UNKNOWN outcome**, idempotency/reconciliation |
 
-**Không** sửa mọi lỗi bằng retry vô hạn. `NOPERM` và `WRONGPASS` đòi hỏi xử lý quyền, `CROSSSLOT` đòi hỏi sửa thiết kế key; `READONLY` đòi hỏi refresh role/routing.
+**Never** treat every error with blind infinite retries. `NOPERM` and `WRONGPASS` require fixing permissions, `CROSSSLOT` requires fixing key design, and `READONLY` requires refreshing role/routing.
 
-## 16. INFO clients: bức tranh tổng hợp trước khi xem từng socket
+## 16. INFO clients: Aggregate Picture Before Inspecting Individual Sockets
 
-`CLIENT LIST` có thể rất dài nếu có nhiều connection. Bắt đầu bằng `INFO clients` để lấy chỉ số tổng hợp:
+`CLIENT LIST` can be very long when thousands of connections exist. Start with `INFO clients` for aggregate counters:
 
 ```bash
 redis-cli -p 16379 INFO clients
 ```
 
-Các field thường hữu ích:
+Commonly useful fields:
 
-| Field | Gợi ý diễn giải |
+| Field | Interpretation Hint |
 | --- | --- |
-| `connected_clients` | Số client connections hiện tại theo thống kê Redis |
-| `blocked_clients` | Client đang chờ blocking operations |
-| `maxclients` hoặc `CONFIG GET maxclients` | Giới hạn client connections theo cấu hình |
-| `client_recent_max_input_buffer` | Thống kê mức input buffer cao gần đây |
-| `client_recent_max_output_buffer` | Thống kê mức output buffer cao gần đây |
-| `tracking_clients` | Số connection dùng client-side caching/tracking nếu hỗ trợ |
-| `pubsub_clients` | Thông tin Pub/Sub clients khi version cung cấp |
+| `connected_clients` | Current client connections reported by Redis |
+| `blocked_clients` | Clients waiting on blocking operations |
+| `maxclients` or `CONFIG GET maxclients` | Configured client connection limit |
+| `client_recent_max_input_buffer` | Recent high input buffer size |
+| `client_recent_max_output_buffer` | Recent high output buffer size |
+| `tracking_clients` | Connections using client-side caching/tracking if supported |
+| `pubsub_clients` | Pub/Sub client count when provided by version |
 
-Không phải bản Redis nào đều có mọi trường. Một Redis managed service có thể hạn chế một số lệnh INFO/CONFIG; thiếu field không có nghĩa server không có chức năng đó.
+Not every Redis version exposes every field. Managed Redis services may restrict certain `INFO`/`CONFIG` commands; missing fields do not mean the server lacks those mechanisms.
 
-### 16.1. connected_clients tăng liên tục: nguyên nhân nào?
+### 16.1. connected_clients Rising Continuously: Possible Causes
 
-Có thể là:
+Possible causes include:
 
-- Ứng dụng tạo connection mới cho mỗi HTTP request và không close.
-- Pool tạo nhiều connection do tăng concurrency hoặc node mới scale up.
-- Reconnect storm sau sự cố mạng/failover.
-- Một service không release borrowed connections.
-- Load generator đang chạy.
-- Proxy/tầng quản lý connection thay đổi lifecycle.
+- Application creates a new connection per HTTP request and never closes it.
+- Pool opens more connections due to higher concurrency or autoscaling.
+- Reconnect storm after a network glitch or failover.
+- A service fails to release borrowed connections.
+- A load generator is running.
+- A proxy or connection management layer altered lifecycle behavior.
 
-**Không kết luận connection leak chỉ vì count tăng một lần**. Cần chuỗi thời gian, deployment count, connection age, idle distribution và metric pool JVM.
+**Do not conclude there is a connection leak from a single count increase.** Examine time series, deployment count, connection age, idle distribution, and JVM pool metrics.
 
-### 16.2. Phần nào thuộc Redis, phần nào thuộc ứng dụng?
+### 16.2. Which Part Is Redis vs. Which Part Is the Application?
 
-`connected_clients` tăng cho thấy Redis quan sát nhiều client sockets. Nó không cho biết vì sao một thread Java đang đợi pool. Cần ghép server metrics với:
+Rising `connected_clients` shows Redis sees many client sockets. It does not explain why a Java thread is waiting on a pool. Correlate server metrics with:
 
-- Pool active/idle/pending borrow counts nếu driver/pool cung cấp.
-- Số TCP connections và reconnects.
-- Java thread dump / async pending commands.
-- Số replicas/Cluster nodes và số service instances.
+- Pool active/idle/pending borrow counts if provided by the driver/pool.
+- TCP connection and reconnect counts.
+- Java thread dumps / async pending commands.
+- Replica/Cluster node counts and service instance counts.
 
-## 17. INFO stats: kết nối mới và kết nối bị từ chối
+## 17. INFO stats: New Connections and Rejected Connections
 
 ```bash
 redis-cli -p 16379 INFO stats
 ```
 
-Một số counter hữu ích:
+Useful counters:
 
-- `total_connections_received`: tổng số connection được Redis nhận kể từ khi process bắt đầu, theo thống kê.
-- `rejected_connections`: các connection bị từ chối theo điều kiện Redis ghi nhận, ví dụ đạt limit.
-- `total_commands_processed`: số Redis commands đã xử lý.
-- `instantaneous_ops_per_sec`: ước lượng ops/s hiện tại của Redis.
-- `total_error_replies`: nếu được hỗ trợ, giúp quan sát error replies tổng hợp.
+- `total_connections_received`: total connections accepted since process start, per Redis stats.
+- `rejected_connections`: connections rejected under Redis conditions such as reaching the limit.
+- `total_commands_processed`: number of Redis commands processed.
+- `instantaneous_ops_per_sec`: Redis's current ops/s estimate.
+- `total_error_replies`: if supported, helps track aggregate error replies.
 
-### 17.1. Đo theo delta
+### 17.1. Measuring by Delta
 
 ```text
 new_connections_during_window =
@@ -587,17 +587,17 @@ rejections_during_window =
   - rejected_connections(t1)
 ```
 
-Nếu Redis restart, counters có thể reset; bộ thu metric phải chú ý `uptime_in_seconds`/process identity để tránh diễn giải chênh lệch âm thành không có vấn đề.
+If Redis restarts, counters reset; collectors must track `uptime_in_seconds`/process identity so negative differences are not misread as harmless.
 
-### 17.2. Dấu hiệu connection churn
+### 17.2. Signs of Connection Churn
 
-Một hệ thống có `connected_clients` khoảng 500 khá ổn định nhưng `total_connections_received` tăng hàng chục nghìn mỗi phút có thể đang mở/đóng connection liên tục. Điều này tạo chi phí TCP/TLS/auth và có thể tăng latency dù snapshot `CLIENT LIST` không quá lớn.
+A system with `connected_clients` steady around 500 yet `total_connections_received` growing by tens of thousands per minute is rapidly opening and closing connections. This adds TCP/TLS/auth overhead and can raise latency even when `CLIENT LIST` snapshots look modest.
 
-Ngược lại, hàng nghìn connection long-lived có thể phù hợp với số instance/pool của hệ thống nếu có capacity và giới hạn rõ ràng.
+Conversely, thousands of long-lived connections can be normal for your instance/pool footprint if capacity and limits are explicitly sized.
 
-## 18. blocked_clients: không phải cứ block là Redis nghẽn
+## 18. blocked_clients: Blocking Does Not Always Mean Redis Is Bottlenecked
 
-Redis có các lệnh blocking hợp lệ:
+Redis supports legitimate blocking commands:
 
 ```redis
 BLPOP jobs:queue 0
@@ -606,31 +606,31 @@ XREAD BLOCK 30000 STREAMS jobs:events $
 XREADGROUP GROUP workers consumer-1 BLOCK 30000 STREAMS jobs:events >
 ```
 
-Một Redis client đang đợi item/message bằng lệnh blocking có thể được tính vào `blocked_clients` và có flag kiểu `b` trong `CLIENT LIST`.
+A Redis client waiting for an item or message via a blocking command counts toward `blocked_clients` and carries a flag like `b` in `CLIENT LIST`.
 
-**Đây có thể là hoạt động hoàn toàn bình thường.** Một consumer Streams block 30 giây để chờ event không đồng nghĩa Redis server chậm hoặc Java thread bị deadlock.
+**This can be completely normal operation.** A Streams consumer blocking 30 seconds for events does not mean Redis is slow or Java threads are deadlocked.
 
-### 18.1. Điều gì khiến blocked_clients đáng lo?
+### 18.1. When Is blocked_clients Concerning?
 
-- Số blocked clients tăng không giới hạn so với worker count dự kiến.
-- Nhiều worker mở một connection mới cho mỗi lần gọi blocking mà không tái sử dụng.
-- Command blocking dùng sai timeout, không có cancellation hoặc shutdown path.
-- Dữ liệu/producer ngừng hoạt động, backlog xử lý nghiệp vụ tăng.
-- Các connection khác cùng pool bị starvation vì toàn bộ connection bị dành cho blocking consumers.
+- Blocked client count grows unboundedly compared to expected worker count.
+- Workers open a new connection for every blocking call without reuse.
+- Blocking commands use wrong timeouts without cancellation or shutdown paths.
+- Producers stopped sending data, increasing business backlog.
+- Non-blocking traffic in the same pool starves because all connections are held by blocking consumers.
 
-### 18.2. Dùng client connection riêng cho consumers
+### 18.2. Dedicate Separate Connections for Consumers
 
-Trong Java, nên cân nhắc tách connection/pool dành cho `BLPOP`/`XREADGROUP BLOCK` với đường GET/SET latency-sensitive, tùy đặc tính thư viện Redis đang dùng. Một blocking operation có thể chiếm tài nguyên connection; cách xử lý cụ thể khác nhau giữa Lettuce/Jedis/driver.
+In Java, consider isolating connections/pools for `BLPOP`/`XREADGROUP BLOCK` away from latency-sensitive `GET`/`SET` paths, depending on your Redis library's model. Blocking operations can tie up connection resources; exact behavior varies across Lettuce, Jedis, and other drivers.
 
-### 18.3. Không tùy tiện CLIENT UNBLOCK
+### 18.3. Do Not Run CLIENT UNBLOCK Casually
 
-`CLIENT UNBLOCK` là lệnh quản trị có thể đánh thức client đang block, làm thay đổi luồng xử lý nghiệp vụ. Đừng chạy nó chỉ để làm `blocked_clients` giảm trong dashboard. Trước tiên xác định đó là consumer hợp lệ hay connection thật sự bị kẹt.
+`CLIENT UNBLOCK` is an administrative command that wakes a blocked client, altering application execution flow. Never run it just to lower `blocked_clients` on a dashboard. First verify whether the connection is a legitimate consumer or genuinely stuck.
 
-## 19. Slow clients và output buffers: khi người nhận không theo kịp
+## 19. Slow Clients and Output Buffers: When Receivers Fall Behind
 
-Một Redis process có thể xử lý `PUBLISH` rất nhanh nhưng subscriber Java lại xử lý message chậm. Dữ liệu phản hồi chưa gửi hết có thể tích tụ trong **output buffers** của connection.
+A Redis process can execute `PUBLISH` very fast while a Java subscriber processes messages slowly. Unsent reply data can accumulate in the connection's **output buffers**.
 
-### 19.1. Tín hiệu cần quan sát
+### 19.1. Signals to Watch
 
 ```bash
 redis-cli -p 16379 CLIENT LIST TYPE pubsub
@@ -638,27 +638,27 @@ redis-cli -p 16379 INFO clients
 redis-cli -p 16379 INFO memory
 ```
 
-Trên phiên bản có hỗ trợ, so sánh các field `omem`, `obl`, `oll`, `tot-mem` giữa các snapshot. Nếu một connection có output buffer tăng đều, hãy xem:
+On supported versions, compare `omem`, `obl`, `oll`, and `tot-mem` across snapshots. If a connection's output buffer grows steadily, examine:
 
-1. Tốc độ publisher so với tốc độ xử lý subscriber.
-2. Network RTT/bandwidth giữa Redis và client.
-3. CPU/GC hoặc backpressure phía JVM.
-4. Payload message và số lượng subscriptions.
-5. Giới hạn output buffer theo client type.
+1. Publisher rate versus subscriber processing speed.
+2. Network RTT/bandwidth between Redis and the client.
+3. JVM CPU/GC pauses or backpressure.
+4. Message payload sizes and subscription count.
+5. Output buffer limits configured per client class.
 
-### 19.2. Client-output-buffer-limit là rào bảo vệ, không phải băng thông miễn phí
+### 19.2. client-output-buffer-limit Is a Safeguard, Not Free Bandwidth
 
-Redis có cấu hình `client-output-buffer-limit` cho các loại clients phù hợp. Khi output buffer tăng vượt ngưỡng áp dụng, Redis có thể đóng kết nối để bảo vệ server.
+Redis provides `client-output-buffer-limit` for applicable client classes. When an output buffer exceeds its threshold, Redis may close the connection to protect server memory.
 
-Một subscriber bị disconnect vì buffer limit có thể **bỏ lỡ Pub/Sub messages** trong lúc offline. Với sự kiện cần xử lý chắc chắn, Redis Streams và cơ chế ACK/recovery hoặc một broker bền vững phù hợp hơn Pub/Sub thuần túy.
+A subscriber disconnected for hitting buffer limits can **miss Pub/Sub messages** while offline. For events requiring reliable delivery, Redis Streams with ACK/recovery or a durable broker is safer than plain Pub/Sub.
 
-### 19.3. Không dùng MONITOR như cách mặc định để hiểu slow client
+### 19.3. Do Not Use MONITOR as the Default Way to Inspect Slow Clients
 
-`MONITOR` có thể phát sinh lượng output lớn, gây overhead và lộ payload nhạy cảm. Đừng chạy `MONITOR` lâu trên production để kiểm tra vài connection. Ưu tiên `INFO`/`CLIENT LIST`, metrics và trace Java.
+`MONITOR` can generate massive output, add server overhead, and expose sensitive payloads. Do not run `MONITOR` long-term in production just to inspect a few connections. Prefer `INFO`/`CLIENT LIST`, metrics, and Java traces.
 
-## 20. Quan sát replication connections
+## 20. Observing Replication Connections
 
-Redis primary có thể giữ những connection phục vụ replication tới replicas. Không nên coi chúng là HTTP clients bị leak:
+A Redis primary keeps connections dedicated to replicating to replicas. Do not mistake them for leaked HTTP clients:
 
 ```bash
 redis-cli -p 16379 ROLE
@@ -666,28 +666,28 @@ redis-cli -p 16379 INFO replication
 redis-cli -p 16379 CLIENT LIST
 ```
 
-### 20.1. Vì sao một replica chiếm output buffer?
+### 20.1. Why Does a Replica Consume Output Buffer Memory?
 
-Primary cần chuyển replication stream đến replica. Nếu replica hoặc network nhận chậm:
+The primary must stream replication updates to replicas. If a replica or its network link is slow:
 
-- Replication lag có thể tăng.
-- Buffer/backlog liên quan có thể tăng.
-- Replica có thể phải partial/full resync khi link gián đoạn.
-- Memory pressure và throughput của primary có thể bị ảnh hưởng.
+- Replication lag can grow.
+- Related buffers/backlog usage can grow.
+- The replica may require partial or full resync if the link breaks.
+- Primary memory pressure and throughput can be impacted.
 
-`CLIENT LIST` giúp quan sát connection, nhưng **`INFO replication` mới phù hợp** để hiểu offset/lag, trạng thái replica và backlog. Không chỉ đọc `omem` rồi kết luận “replica chắc chắn mất dữ liệu”.
+`CLIENT LIST` helps inspect the socket, while **`INFO replication` is the right tool** for offsets/lag, replica states, and backlog. Never read `omem` alone and conclude "the replica definitely lost data."
 
-### 20.2. Replication offset không cho biết key nào thiếu
+### 20.2. Replication Offset Does Not Show Which Keys Are Missing
 
-Giữa primary và replica, chênh lệch offset là chênh lệch vị trí stream, không phải count of keys. Muốn đánh giá tính đúng của dữ liệu nghiệp vụ, cần test/đối soát theo giao thức đã thiết kế, không chỉ một ngưỡng bytes.
+Between primary and replica, an offset difference is a stream position difference, not a key count. Verifying business data correctness requires protocol-appropriate tests/reconciliation, not just a byte threshold.
 
-### 20.3. WAIT không biến ROLE thành durability check
+### 20.3. WAIT Does Not Turn ROLE into a Durability Check
 
-`WAIT` có thể chờ các replica ACK replication offset của những write trước đó trên **cùng client connection**. Nhưng `ROLE` chỉ báo trạng thái node và tiến độ theo ảnh chụp; nó không xác nhận riêng một operation Java và không chứng minh AOF fsync.
+`WAIT` blocks until replicas ACK the replication offset of prior writes on **that same client connection**. `ROLE`, by contrast, only reports node state and progress as a snapshot; it neither confirms a specific Java operation nor proves AOF fsync.
 
-## 21. Redis Sentinel: kiểm tra đúng primary sau chuyển đổi
+## 21. Redis Sentinel: Verifying the Right Primary After Failover
 
-Trong Redis Sentinel, client có thể cần hỏi nhiều Sentinel endpoints để tìm primary của tên logic `mymaster`:
+With Redis Sentinel, clients may query multiple Sentinel endpoints to locate the primary for the logical name `mymaster`:
 
 ```bash
 redis-cli -p 26379 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
@@ -695,53 +695,53 @@ redis-cli -p 26380 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
 redis-cli -p 26381 SENTINEL GET-MASTER-ADDR-BY-NAME mymaster
 ```
 
-Sau đó kiểm tra `ROLE`/`INFO replication` **trực tiếp trên Redis node mới**. Nếu client vẫn kết nối primary cũ đã bị chuyển thành replica, lệnh ghi có thể trả `READONLY`.
+Then verify `ROLE`/`INFO replication` **directly on the new Redis node**. If the client remains connected to the old primary (now a replica), writes can return `READONLY`.
 
-### 21.1. Một failover có nhiều mốc
+### 21.1. A Failover Has Multiple Milestones
 
 ```text
-Sentinel phát hiện primary có vấn đề
+Sentinel detects primary issue
        |
        v
 SDOWN / ODOWN / leader election
        |
        v
-Replica được promote -> ROLE thay đổi
+Replica promoted -> ROLE changes
        |
        v
-Sentinel công bố địa chỉ primary mới
+Sentinel publishes new primary address
        |
        v
-Java client reconnect / refresh endpoint
+Java client reconnects / refreshes endpoint
        |
        v
-Business readiness và request thành công trở lại
+Business readiness and successful requests resume
 ```
 
-**ROLE đổi thành master không chứng minh mọi Java client đã quay lại phục vụ.** Cần đo thời điểm request thành công thực sự sau reconnect và kiểm tra kết quả ghi không chắc chắn.
+**ROLE changing to master does not prove all Java clients are serving again.** Measure when requests actually succeed after reconnect and reconcile writes with uncertain outcomes.
 
-### 21.2. Không tự ép role trong lúc chẩn đoán
+### 21.2. Do Not Force Roles Manually During Diagnosis
 
-`REPLICAOF NO ONE` và `SENTINEL FAILOVER` là thao tác **thay đổi topology**, không phải lệnh kiểm tra. Trong tình huống partition, thao tác thiếu kiểm soát có thể tạo split brain/data divergence. Dùng `ROLE` và API quan sát trước, chỉ chuyển đổi theo runbook được duyệt.
+`REPLICAOF NO ONE` and `SENTINEL FAILOVER` are **topology-modifying** operations, not inspection commands. During network partitions, uncontrolled changes can create split-brain or data divergence. Inspect with `ROLE` and read-only APIs first; change roles only under an approved runbook.
 
-## 22. Redis Cluster: ROLE theo node, không phải toàn cụm
+## 22. Redis Cluster: ROLE Is Per Node, Not Cluster-Wide
 
-Trong Redis Cluster, các primary sở hữu những hash slots khác nhau. `ROLE` trên một node trả role **của node đó**; `CLIENT LIST` trên node đó chỉ thấy connections tới node đó.
+In Redis Cluster, primaries own different hash slots. `ROLE` on a node returns **that node's** role; `CLIENT LIST` on that node only shows connections to that node.
 
 ```mermaid
 flowchart LR
-    J["Java Cluster-aware client"] --> A["Primary A: slots thuộc A"]
-    J --> B["Primary B: slots thuộc B"]
-    J --> C["Primary C: slots thuộc C"]
+    J["Java Cluster-aware client"] --> A["Primary A: slots owned by A"]
+    J --> B["Primary B: slots owned by B"]
+    J --> C["Primary C: slots owned by C"]
     A --> RA["Replica A1"]
     B --> RB["Replica B1"]
     C --> RC["Replica C1"]
-    A -.-> LA["ROLE + CLIENT LIST ở A"]
-    B -.-> LB["ROLE + CLIENT LIST ở B"]
-    C -.-> LC["ROLE + CLIENT LIST ở C"]
+    A -.-> LA["ROLE + CLIENT LIST on A"]
+    B -.-> LB["ROLE + CLIENT LIST on B"]
+    C -.-> LC["ROLE + CLIENT LIST on C"]
 ```
 
-### 22.1. Xác minh topology thực tế
+### 22.1. Verifying Actual Topology
 
 ```bash
 redis-cli -c -p 7000 CLUSTER INFO
@@ -749,29 +749,29 @@ redis-cli -c -p 7000 CLUSTER NODES
 redis-cli -c -p 7000 CLUSTER SLOTS
 ```
 
-Ở các phiên bản hỗ trợ:
+On supported versions:
 
 ```bash
 redis-cli -c -p 7000 CLUSTER SHARDS
 ```
 
-`CLUSTER SHARDS`/`CLUSTER SLOTS` giúp biết slot owners. `CLUSTER INFO` cho biết trạng thái cụm. Không dùng `ROLE` một mình để suy primary nào giữ key `user:{42}:profile`.
+`CLUSTER SHARDS`/`CLUSTER SLOTS` show slot owners. `CLUSTER INFO` reports cluster health. Do not use `ROLE` alone to determine which primary owns `user:{42}:profile`.
 
-### 22.2. MOVED, ASK và READONLY cần đọc khác nhau
+### 22.2. MOVED, ASK, and READONLY Mean Different Things
 
-- `MOVED`: slot được node khác sở hữu; client cần cập nhật topology/route.
-- `ASK`: redirect tạm thời trong slot migration; client cần hỗ trợ `ASKING` phù hợp.
-- `READONLY`: thường là write được gửi tới replica/node không nhận write.
+- `MOVED`: slot is owned by another node; the client must update topology/routing.
+- `ASK`: temporary redirect during slot migration; the client must handle `ASKING` properly.
+- `READONLY`: usually a write sent to a replica or non-writable node.
 
-Khi lệnh có outcome UNKNOWN do network timeout, retry phải có idempotency; không coi mọi redirect hoặc reconnect là bằng chứng lệnh cũ chưa chạy.
+When a command has an UNKNOWN outcome due to a network timeout, retries must respect idempotency; never treat a redirect or reconnect as proof the earlier command did not execute.
 
-### 22.3. Tổng hợp metrics theo primary
+### 22.3. Aggregate Metrics per Primary
 
-Một Cluster có tổng 10.000 connections nhưng 8.000 tập trung vào một primary có thể đang mất cân bằng routing/hot slot. Dashboard nên gắn nhãn node ID, role, shard/slot-owner và workload liên quan, thay vì chỉ hiển thị **một tổng số connection**.
+A Cluster with 10,000 total connections where 8,000 hit one primary may suffer from routing imbalance or hot slots. Dashboards should include node ID, role, shard/slot-owner, and workload labels rather than showing only **a single total connection count**.
 
-## 23. Java Lettuce: kết nối, ROLE và INFO trong một probe
+## 23. Java Lettuce: Connecting, ROLE, and INFO in One Probe
 
-Ví dụ sau minh họa kết nối tới **một Redis standalone/node cụ thể** bằng Lettuce và lấy tín hiệu quan sát. Nó không thực hiện write nghiệp vụ hay thay đổi server configuration.
+The following example demonstrates connecting to **a specific Redis standalone/node** with Lettuce and reading observability signals. It performs no business writes and changes no server configuration.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -795,8 +795,8 @@ public final class RedisConnectionInspection {
             System.out.println("PING=" + pong);
             System.out.println("ROLE=" + role);
 
-            // Lab only. Trong production, parse các field cần thiết
-            // và xuất metric, không dump toàn bộ INFO/CLIENT LIST.
+            // Lab only. In production, parse required fields
+            // and export metrics; do not dump full INFO/CLIENT LIST.
             System.out.println(clientInfo);
             System.out.println(replicationInfo);
         } finally {
@@ -806,190 +806,190 @@ public final class RedisConnectionInspection {
 }
 ```
 
-**Giới hạn và lưu ý:**
+**Limitations and notes:**
 
-- Cần dependency Lettuce tương thích với các API; kiểm thử bằng phiên bản dự án thực tế.
-- Endpoint, auth và TLS ở trên **chỉ dành cho lab**; production cần dùng secrets/configuration an toàn.
-- `ROLE` trả cấu trúc dữ liệu; **không** hardcode cách `toString()` của đối tượng Java làm parser production.
-- `INFO`/`CLIENT SETNAME` có thể bị giới hạn bởi ACL hoặc managed service.
-- Code này không tự xử lý failover Sentinel/Cluster. Với Cluster, phải truy vấn/đánh giá từng node theo topology.
-- Một lần `PING` thành công **không** khẳng định hệ thống đáp ứng SLO hoặc dữ liệu đã khôi phục đủ.
+- Requires a Lettuce dependency compatible with these APIs; test against your project's actual version.
+- The endpoint, auth, and TLS setup above are **for lab use only**; production must use secure secrets/configuration.
+- `ROLE` returns a data structure; **never** hardcode `toString()` parsing of the Java object for production use.
+- `INFO`/`CLIENT SETNAME` may be restricted by ACLs or managed services.
+- This code does not automatically handle Sentinel/Cluster failover. In Cluster mode, query and evaluate each node per topology.
+- A single successful `PING` does **not** guarantee the system meets SLOs or that data has been fully recovered.
 
-### 23.1. CLIENT LIST từ Java
+### 23.1. CLIENT LIST from Java
 
-Khi API client/ACL hỗ trợ, có thể gọi command `CLIENT LIST` qua Lettuce hoặc Spring Data Redis. Tuy nhiên kết quả chứa IP, connection name, ACL user và các chi tiết vận hành: **không ghi nguyên danh sách này vào logs production** hay gắn raw `addr`/`name` làm metric labels cardinality cao.
+When client APIs and ACLs allow it, `CLIENT LIST` can be invoked through Lettuce or Spring Data Redis. However, the output contains IPs, connection names, ACL users, and operational details: **do not log the raw list in production** or expose raw `addr`/`name` as high-cardinality metric labels.
 
-Chỉ lấy các fields phục vụ chẩn đoán, ví dụ tổng số connection theo role/service được phép, output buffer cao, và dùng collector quan sát riêng với phân quyền tối thiểu.
+Extract only diagnostic aggregates—such as connection totals per authorized role/service or high output buffers—and run a dedicated observer collector with least-privilege permissions.
 
-### 23.2. Một kết nối debug khác connection đang lỗi
+### 23.2. A Debug Connection Is Not the Failing Application Connection
 
-Java probe tạo **connection mới**. Nó có thể `PING` thành công trong khi connection cũ của service đang mất hoặc đang trỏ tới node cũ. Vì vậy muốn chẩn đoán issue từ pool thật, cần instrument **driver connection lifecycle**, timeout và route của request thực, không chỉ chạy một RedisClient riêng.
+A Java probe opens a **new connection**. It may `PING` successfully while an existing service connection is broken or pointing to an old node. To diagnose real pool issues, instrument **driver connection lifecycle**, timeouts, and actual request routing rather than relying solely on a standalone `RedisClient`.
 
-## 24. Mẫu readiness: từ PONG tới workload phù hợp
+## 24. Readiness Pattern: From PONG to Workload Suitability
 
-**Liveness** hỏi process còn hoạt động hay không. **Readiness** hỏi instance có nên nhận loại traffic hiện tại hay không.
+**Liveness** asks whether the process is still running. **Readiness** asks whether the instance should receive the current class of traffic.
 
-### 24.1. Một quy trình kiểm tra thực tế
+### 24.1. A Practical Check Flow
 
 ```text
 connectivityCheck():
-    kiểm tra DNS / TCP / TLS / ACL
-    nếu lỗi -> NOT_READY
+    verify DNS / TCP / TLS / ACL
+    if failed -> NOT_READY
 
-    gửi PING với timeout hữu hạn
-    nếu không hợp lệ -> NOT_READY
+    send PING with finite timeout
+    if invalid -> NOT_READY
 
-    đọc ROLE và INFO replication nếu có quyền
-    nếu workload cần write và endpoint là replica -> NOT_READY
-    nếu replica read workload chưa sync đủ -> NOT_READY
+    read ROLE and INFO replication if authorized
+    if workload requires writes and endpoint is replica -> NOT_READY
+    if replica read workload is not sufficiently synced -> NOT_READY
 
-    nếu đang LOADING hoặc đang chuyển topology -> NOT_READY
-    nếu cần Cluster slots mà slot coverage chưa ổn -> NOT_READY
-    nếu có index/function bắt buộc chưa ready -> NOT_READY
+    if LOADING or transitioning topology -> NOT_READY
+    if Cluster slots required and slot coverage unhealthy -> NOT_READY
+    if required index/function not ready -> NOT_READY
 
-    kiểm tra điều kiện ứng dụng được phép và an toàn
+    verify safe, authorized application conditions
     return READY
 ```
 
-Đây là **pseudocode thiết kế**. Không nhất thiết mỗi health request phải chạy `ROLE`/`INFO`; nên dùng caching/metrics tần suất hợp lý để tránh tạo tải giám sát vô ích.
+This is **design pseudocode**. Not every health request needs to run `ROLE`/`INFO`; use caching and sensible metric intervals to avoid creating pointless monitoring load.
 
-### 24.2. Không dùng key có TTL làm dấu sẵn sàng đơn giản
+### 24.2. Do Not Use a TTL Key as a Simple Readiness Marker
 
-Một `GET health:ready` trả null có thể vì key hết TTL/evicted, không phải Redis bị mất dữ liệu. Nếu cần data invariant, chọn marker/nguồn có lifecycle và hợp đồng rõ ràng; không dùng `SET health:ok` làm check liveness mặc định vì nó thay đổi dataset và có thể gặp OOM/replication.
+A `GET health:ready` returning `null` may mean the key expired or was evicted, not that Redis lost data. If you need a data invariant, choose a marker/source with an explicit lifecycle and contract; never use `SET health:ok` as a default liveness check because it mutates the dataset and can trigger OOM or replication traffic.
 
-### 24.3. Đọc từ replica cần yêu cầu cụ thể
+### 24.3. Reading from Replicas Has Specific Requirements
 
-Readiness của replica phụ thuộc workload:
+Replica readiness depends on the workload:
 
-| Workload | Cần gì ngoài PONG? |
+| Workload | What Is Needed Beyond PONG? |
 | --- | --- |
-| Cache eventual consistency | Replica online, lag trong mức chấp nhận |
-| Read-your-write nghiêm ngặt | Đọc primary hoặc cơ chế consistency khác |
-| Consumer Streams | Stream/group tồn tại, pending recovery, worker lease/idempotency |
-| Redis Cluster client | Slot routing, primary reachable, redirect/failover behavior |
-| Search/Vector index | Index/function/module đã sẵn sàng, query đặc trưng hoạt động |
+| Eventual-consistency cache | Replica online, lag within acceptable bounds |
+| Strict read-your-write | Read from primary or use another consistency mechanism |
+| Streams consumer | Stream/group exists, pending recovery, worker lease/idempotency |
+| Redis Cluster client | Slot routing, reachable primary, redirect/failover behavior |
+| Search/Vector index | Index/function/module ready, representative query succeeds |
 
-Không có một check `PING` chung bao quát mọi loại readiness.
+No single `PING` check covers every readiness requirement.
 
-## 25. Connection pool: phân biệt tăng connections bình thường và leak
+## 25. Connection Pools: Distinguishing Normal Scaling from Leaks
 
-Một Java service mở thêm instances khi autoscaling có thể làm tổng `connected_clients` tăng đáng kể. Không nên tự động gọi đó là leak.
+A Java service scaling out instances during autoscaling can substantially increase total `connected_clients`. Do not automatically label that a leak.
 
-### 25.1. Ví dụ tính số connection kỳ vọng
+### 25.1. Example Expected Connection Calculation
 
-Giả sử **minh họa**:
+Illustrative **example**:
 
 ```text
 12 Java service instances
-Mỗi instance có pool tối đa 16 connections cho một Redis node
-Tối đa từ các pool này: 12 × 16 = 192 connections
+Each instance has a pool of max 16 connections to one Redis node
+Max from these pools: 12 × 16 = 192 connections
 ```
 
-Đây chỉ là **ước lượng theo cấu hình đã giả định**, chưa tính observers, Sentinel, replica, cluster connections, connection riêng cho blocking workers hay cách Lettuce multiplex thay vì dùng đúng pool 16 connections. Không lấy 192 làm giới hạn thực tế nếu chưa đo.
+This is merely an **estimate based on assumed settings**, excluding observers, Sentinel, replicas, cluster connections, dedicated blocking-worker connections, or Lettuce's multiplexing behavior (which does not necessarily hold a 16-connection pool). Never treat 192 as a real limit without measuring.
 
-### 25.2. Dấu hiệu leak đáng tin hơn
+### 25.2. More Reliable Signs of a Leak
 
-- Số connected clients tăng đều **khi số instance và traffic không tăng**.
-- Nhiều connections cùng tên/ACL user, tạo mới liên tục, age thấp.
-- Java pool active tăng không giảm, pending borrowers tăng.
-- Lỗi maxclients hoặc OS file descriptor tăng.
-- Sau khi workload kết thúc, các connection không trở về baseline như hợp đồng pooling.
+- `connected_clients` grows steadily **while instance count and traffic are flat**.
+- Many connections share the same name/ACL user, are newly created continuously, and have low `age`.
+- Java active pool count grows without dropping, and pending borrowers increase.
+- `maxclients` errors or OS file descriptor counts rise.
+- After workload finishes, connections do not return to the pooling contract baseline.
 
-### 25.3. Nên làm gì khi gần maxclients?
+### 25.3. What to Do When Approaching maxclients
 
-1. Đo `connected_clients` và `total_connections_received` theo thời gian.
-2. Kiểm tra `CONFIG GET maxclients` bằng account được phép.
-3. So sánh với OS file descriptor limit và listener config.
-4. Xác định service nào tạo connections dựa trên name, ACL user và tracing.
-5. Sửa connection lifecycle, pool, reconnect loop hoặc autoscaling.
-6. Chỉ thay `maxclients` khi đã đánh giá resource headroom và security.
+1. Track `connected_clients` and `total_connections_received` over time.
+2. Check `CONFIG GET maxclients` with an authorized account.
+3. Compare against OS file descriptor limits and listener configs.
+4. Identify which service creates connections via `name`, ACL `user`, and tracing.
+5. Fix connection lifecycle, pooling, reconnect loops, or autoscaling behavior.
+6. Adjust `maxclients` only after evaluating resource headroom and security.
 
-Tăng `maxclients` mà không sửa connection leak có thể chuyển điểm nghẽn sang RAM/file descriptors.
+Raising `maxclients` without fixing a connection leak merely shifts the bottleneck to RAM or file descriptors.
 
-## 26. Phương pháp giám sát kết hợp: dashboard và cảnh báo
+## 26. Combined Monitoring Approach: Dashboards and Alerts
 
-Các metric nên nhóm theo **node/role/shard**, không chỉ hiển thị tổng.
+Group metrics by **node/role/shard**, not just global totals.
 
-| Nhóm | Metric/event | Vì sao quan trọng |
+| Category | Metric/Event | Why It Matters |
 | --- | --- | --- |
-| Connectivity | Successful PING, connect failures, TLS/auth failures | Phân biệt network với Redis protocol |
-| Role | Current role, role changes | Phát hiện failover và stale endpoints |
-| Replication | Link status, lag/offset, sync-in-progress | Đánh giá replica readiness |
-| Connections | connected_clients, new connections/s | Capacity và connection churn |
-| Rejections | rejected_connections/s | Gần maxclients hoặc điều kiện từ chối |
-| Blocked | blocked_clients | Phát hiện consumers và pool starvation |
-| Buffers | client output/input memory, high-water marks | Slow consumers và memory pressure |
-| Commands | ops/s, errors/s, command latency | Hiệu năng và loại lỗi |
-| Persistence | loading, AOF/RDB last status | Startup/failover và durability |
-| Application | Pool pending, reconnect rate, HTTP p99 | Ảnh hưởng người dùng thực |
-| Business | Unknown writes, reconciliation pending | Bảo vệ tính đúng sau lỗi mạng |
+| Connectivity | Successful `PING`, connect failures, TLS/auth failures | Distinguishes network from Redis protocol |
+| Role | Current role, role changes | Detects failovers and stale endpoints |
+| Replication | Link status, lag/offset, sync-in-progress | Assesses replica readiness |
+| Connections | `connected_clients`, new connections/s | Capacity and connection churn |
+| Rejections | `rejected_connections`/s | Near `maxclients` or rejection conditions |
+| Blocked | `blocked_clients` | Tracks blocking consumers and pool starvation |
+| Buffers | Client output/input memory, high-water marks | Slow consumers and memory pressure |
+| Commands | ops/s, errors/s, command latency | Performance and error classes |
+| Persistence | loading, AOF/RDB last status | Startup/failover and durability |
+| Application | Pool pending, reconnect rate, HTTP p99 | Real user impact |
+| Business | Unknown writes, pending reconciliation | Protects correctness after network faults |
 
-### 26.1. Ví dụ cảnh báo có điều kiện
+### 26.1. Conditional Alert Examples
 
-Không nên dùng các ngưỡng cứng cho mọi Redis deployment. Các **ý tưởng alert**:
+Do not apply hardcoded thresholds across every Redis deployment. **Alert ideas**:
 
-- `connected_clients / maxclients` tăng đến vùng nguy hiểm **và** vẫn tiếp tục tăng.
-- `rejected_connections` delta > 0 trong vài cửa sổ liên tiếp.
-- Output buffer của một nhóm subscriber tăng đều cùng với disconnects.
-- Replica link down hoặc lag vượt ngưỡng SLO cho workload đọc.
-- Role thay đổi không mong đợi hoặc Cluster slot coverage bất thường.
-- Java reconnect storms đi kèm API error rate tăng.
+- `connected_clients / maxclients` enters a danger zone **and** continues rising.
+- `rejected_connections` delta > 0 across consecutive windows.
+- A subscriber group's output buffer grows steadily alongside disconnects.
+- Replica link down or lag exceeds the read workload's SLO.
+- Unexpected role change or abnormal Cluster slot coverage.
+- Java reconnect storms accompanied by rising API error rates.
 
-Ngưỡng và thời lượng cụ thể phải lấy từ capacity test/baseline của hệ thống, tránh cảnh báo nhiễu khi có deployment/scale event hợp lệ.
+Exact thresholds and durations must come from your capacity tests and baselines to avoid noisy alerts during valid deployments or scaling events.
 
-### 26.2. Vì sao không poll CLIENT LIST mỗi giây trên cluster lớn?
+### 26.2. Why Not Poll CLIENT LIST Every Second on Large Clusters?
 
-Truy xuất danh sách hàng nghìn/mười nghìn connections tạo chi phí CPU, network và khối log đáng kể; tăng nguy cơ lộ IP, user và metadata nhạy cảm. Hãy dùng `INFO clients` để thu thập metric thường xuyên hơn, dùng `CLIENT LIST` như công cụ **điều tra có chủ đích** hoặc lấy mẫu giới hạn.
+Fetching thousands or tens of thousands of connections adds noticeable CPU, network, and log volume, and raises the risk of exposing IPs, users, and sensitive metadata. Use `INFO clients` for frequent metric polling, and reserve `CLIENT LIST` for **targeted investigation** or bounded sampling.
 
-## 27. Runbook: Java báo READONLY sau failover
+## 27. Runbook: Java Reports READONLY After Failover
 
-**Triệu chứng:** API ghi dữ liệu trả `READONLY`, nhưng chạy `PING` vẫn thấy `PONG`.
+**Symptom:** Write API returns `READONLY`, yet `PING` still returns `PONG`.
 
-1. Xác định Redis endpoint mà **Java connection thật sự** đang dùng; ghi thời điểm và node ID nếu có.
-2. Chạy `ROLE` trên node đó. Nếu node đã là `slave`, đây là một hướng giải thích lỗi ghi.
-3. Kiểm tra `INFO replication` để biết primary mới hoặc replication link.
-4. Với Sentinel, hỏi nhiều Sentinel endpoints bằng `SENTINEL GET-MASTER-ADDR-BY-NAME`; với Cluster, kiểm tra `CLUSTER SHARDS`/topology.
-5. Kiểm tra Lettuce/Jedis đã bật Sentinel/Cluster-aware mode, có refresh topology và reconnect không.
-6. So sánh connection pool cũ/mới bằng metric Java; tránh giữ socket trỏ tới role cũ.
-7. Đánh giá các write mất reply trong lúc failover: dùng idempotency/đối soát, không retry `INCR`/`XADD` mù.
-8. Xác minh API write/read thực sự trở lại READY và không còn error rate bất thường.
+1. Identify the Redis endpoint that **the Java connection is actually using**; record timestamp and node ID if available.
+2. Run `ROLE` on that node. If it is `slave`, that explains the write rejection.
+3. Check `INFO replication` to identify the new primary or replication link.
+4. For Sentinel, query multiple Sentinel endpoints with `SENTINEL GET-MASTER-ADDR-BY-NAME`; for Cluster, check `CLUSTER SHARDS`/topology.
+5. Verify whether Lettuce/Jedis has Sentinel/Cluster-aware mode enabled, refreshes topology, and reconnects.
+6. Compare old/new connection pools using Java metrics; ensure stale sockets pointing to the old role are discarded.
+7. Evaluate writes whose replies were lost during failover: use idempotency/reconciliation—never blindly retry `INCR`/`XADD`.
+8. Verify API reads/writes actually return to READY and error rates normalize.
 
-**Không làm:** ép replica nhận ghi hoặc tự chạy `REPLICAOF NO ONE` chỉ vì muốn xóa lỗi `READONLY`. Đó là thay đổi topology có thể gây data divergence.
+**Do not:** force a replica to accept writes or manually run `REPLICAOF NO ONE` just to clear `READONLY`. Modifying topology recklessly can cause data divergence.
 
-## 28. Runbook: connected_clients tăng nhanh, Java timeout
+## 28. Runbook: connected_clients Rises Rapidly, Java Timeouts
 
-**Triệu chứng:** service thỉnh thoảng timeout; `INFO clients` cho thấy connected clients tăng, `CLIENT LIST` có nhiều connection mới.
+**Symptom:** Service experiences intermittent timeouts; `INFO clients` shows rising connected clients, and `CLIENT LIST` shows many new connections.
 
-1. Đọc `INFO clients`/`INFO stats` theo thời gian, tính new connections/s và rejected/s.
-2. Kiểm tra `CONFIG GET maxclients`, OS FD limit và cgroup memory.
-3. Dùng `CLIENT LIST` với filter phù hợp để tìm `name`, `user`, `addr` và `age` của nhóm kết nối.
-4. Xác minh có deployment/autoscaling mới, load test hoặc reconnect storm không.
-5. Kiểm tra Java connection pool: active, idle, borrow wait, release, connection creation, retry behavior.
-6. Nếu một node Cluster bị dồn nhiều connection, kiểm tra slot/hot key, topology và routing.
-7. Nếu output buffer tăng, xem slow subscriber/replica thay vì chỉ pool leak.
-8. Giảm tải/giới hạn reconnect và sửa lifecycle; thay capacity sau khi biết root cause.
-9. Xác minh rejected_connections và p99 giảm, connection count quay về baseline.
+1. Track `INFO clients`/`INFO stats` over time to compute new connections/s and rejections/s.
+2. Check `CONFIG GET maxclients`, OS FD limits, and cgroup memory.
+3. Use `CLIENT LIST` with appropriate filters to inspect `name`, `user`, `addr`, and `age` of the connections.
+4. Verify whether a recent deployment, autoscaling event, load test, or reconnect storm occurred.
+5. Inspect the Java connection pool: active, idle, borrow wait, release behavior, connection creation, and retries.
+6. If one Cluster node accumulates connections, check slots/hot keys, topology, and routing.
+7. If output buffers are growing, inspect slow subscribers/replicas rather than assuming only a pool leak.
+8. Throttle/limit reconnects and fix lifecycle bugs; adjust capacity only after identifying root cause.
+9. Verify `rejected_connections` and p99 drop, and connection counts return to baseline.
 
-**Không làm:** `CLIENT KILL TYPE normal` hoặc `CLIENT PAUSE` trên production chỉ để giảm count; các lệnh này có thể làm request nghiệp vụ lỗi và gây reconnect storm nghiêm trọng hơn.
+**Do not:** run `CLIENT KILL TYPE normal` or `CLIENT PAUSE` in production just to lower counts; those commands can fail business requests and trigger worse reconnect storms.
 
-## 29. Runbook: blocked_clients tăng nhưng Redis vẫn PONG
+## 29. Runbook: blocked_clients Rises While Redis Still Returns PONG
 
-**Triệu chứng:** `blocked_clients` tăng liên tục, trong khi Redis command CPU thấp.
+**Symptom:** `blocked_clients` increases continuously while Redis command CPU remains low.
 
-1. Đọc `CLIENT LIST` để xem `flags`/`cmd`; xác định nhiều `BLPOP`, `XREAD` hay `XREADGROUP` có phải workers hợp lệ không.
-2. Kiểm tra số producer/consumer và partition group, lag/backlog/PEL nếu dùng Streams.
-3. Kiểm tra blocking timeout và cơ chế shutdown/cancellation của Java.
-4. Tách connection budget cho blocking consumers và latency-sensitive GET/SET.
-5. Nếu không có event mới, blocked connections **có thể đúng thiết kế**, không phải server deadlock.
-6. Nếu tồn tại connection không còn owner, dùng quy trình quản lý connection có thông tin ID/owner và chính sách can thiệp rõ ràng.
+1. Read `CLIENT LIST` to inspect `flags`/`cmd`; check whether `BLPOP`, `XREAD`, or `XREADGROUP` connections belong to legitimate workers.
+2. Check producer/consumer counts, consumer groups, and Stream lag/backlog/PEL if using Streams.
+3. Review blocking timeouts and Java shutdown/cancellation handling.
+4. Separate connection budgets for blocking consumers from latency-sensitive `GET`/`SET`.
+5. If no new events are arriving, blocked connections **may be working by design**, not a server deadlock.
+6. If orphaned connections without owners remain, follow a documented connection-management procedure with verified ID/owner details and clear intervention policy.
 
-Không suy “blocked_clients=100 nghĩa 100 Redis server threads bị khóa”. Redis blocking commands là cơ chế chờ phía client/protocol, không đồng nghĩa server xử lý 100 CPU-bound tasks cùng lúc.
+Never interpret `blocked_clients=100` as "100 Redis server threads are locked." Redis blocking commands represent client/protocol waiting, not 100 concurrent CPU-bound server tasks.
 
-## 30. Lab cô lập: ROLE và CLIENT LIST trên Redis standalone
+## 30. Isolated Lab: ROLE and CLIENT LIST on Standalone Redis
 
-Lab dưới đây chỉ để người học thực hành trên máy/VM có Docker và Redis CLI. **Không thực thi lệnh cấu hình/xóa trên production** và không cần tạo thêm file trong workspace module đang biên soạn.
+This lab is strictly for hands-on practice on a personal machine/VM with Docker and Redis CLI. **Do not run configuration or deletion commands in production**, and do not create extra files in the module workspace being authored.
 
-### 30.1. Khởi động Redis local lab
+### 30.1. Start Local Lab Redis
 
 ```bash
 docker run -d --name redis-observe-002 \
@@ -998,9 +998,9 @@ docker run -d --name redis-observe-002 \
     --appendonly no --save ""
 ```
 
-`redis:7.4` chỉ là một tag minh họa cho Redis 7.x, không có ý khẳng định là phiên bản mới nhất. Lab tắt persistence, nên restart có thể làm mất dữ liệu thử.
+`redis:7.4` is an illustrative tag for Redis 7.x, not a claim that it is the latest version. Because the lab disables persistence, restarting it loses test data.
 
-Kiểm tra:
+Verify:
 
 ```bash
 redis-cli -p 16379 PING
@@ -1009,15 +1009,15 @@ redis-cli -p 16379 INFO clients
 redis-cli -p 16379 INFO replication
 ```
 
-### 30.2. Một client có tên và ID
+### 30.2. A Named Client and ID
 
-Mở một phiên tương tác riêng:
+Open a separate interactive session:
 
 ```bash
 redis-cli -p 16379
 ```
 
-Trong phiên:
+Inside the session:
 
 ```redis
 CLIENT SETNAME lab-reader
@@ -1027,68 +1027,68 @@ PING
 GET lab:obs:002:key
 ```
 
-Mở một terminal khác và chạy:
+Open another terminal and run:
 
 ```bash
 redis-cli -p 16379 CLIENT LIST
 redis-cli -p 16379 INFO clients
 ```
 
-Tìm connection có `name=lab-reader` và so sánh `id`, `age`, `idle`, `cmd`. Khi phiên `lab-reader` đóng, connection sẽ biến mất khỏi một snapshot `CLIENT LIST` mới.
+Find the connection with `name=lab-reader` and compare `id`, `age`, `idle`, and `cmd`. When the `lab-reader` session closes, that connection disappears from a subsequent `CLIENT LIST` snapshot.
 
-### 30.3. Quan sát blocked client hợp lệ
+### 30.3. Observing a Legitimate Blocked Client
 
-Mở thêm một terminal:
+Open another terminal:
 
 ```bash
 redis-cli -p 16379 XREAD BLOCK 30000 \
   STREAMS lab:obs:002:events '$'
 ```
 
-Trong khoảng 30 giây chờ event, ở terminal khác:
+During the 30-second wait for an event, in another terminal run:
 
 ```bash
 redis-cli -p 16379 INFO clients
 redis-cli -p 16379 CLIENT LIST
 ```
 
-Bạn có thể thấy `blocked_clients`/flag `b` tăng cho đến khi `XREAD` kết thúc. Kết quả phụ thuộc timing, có client khác cùng lab hay không và phiên bản Redis. Để tạo event:
+You should see `blocked_clients` and flag `b` reflect the blocked client until `XREAD` completes. Results depend on timing, other lab clients, and Redis version. To produce an event:
 
 ```bash
 redis-cli -p 16379 XADD lab:obs:002:events '*' type CREATED id evt1
 ```
 
-Sau khi client nhận message hoặc timeout, quan sát `blocked_clients` giảm. **Không dùng `CLIENT UNBLOCK`** khi chưa hiểu cơ chế blocking trong môi trường thật.
+After the client receives the message or times out, observe `blocked_clients` drop. **Do not use `CLIENT UNBLOCK`** before understanding blocking behavior in a real environment.
 
-### 30.4. Quan sát Pub/Sub connection
+### 30.4. Observing a Pub/Sub Connection
 
-Mở terminal subscriber:
+Open a subscriber terminal:
 
 ```bash
 redis-cli -p 16379 SUBSCRIBE lab:obs:002:channel
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 redis-cli -p 16379 CLIENT LIST TYPE pubsub
 redis-cli -p 16379 PUBLISH lab:obs:002:channel hello
 ```
 
-Quan sát connection Pub/Sub, `sub` và hành vi subscriber khi message tới. Đóng subscriber rồi `PUBLISH` tiếp để hiểu Pub/Sub không có replay cho client offline.
+Observe the Pub/Sub connection, `sub`, and subscriber behavior when a message arrives. Close the subscriber and `PUBLISH` again to see that Pub/Sub does not replay messages for offline clients.
 
-### 30.5. Dọn lab đúng tài nguyên
+### 30.5. Clean Up Only Lab Resources
 
 ```bash
 docker stop redis-observe-002
 docker rm redis-observe-002
 ```
 
-Chỉ dùng khi chắc chắn container do bạn tạo và chỉ chứa dữ liệu thử. Không chạy `FLUSHALL` hoặc `CLIENT KILL` trên Redis dùng chung để “làm sạch” lab.
+Run this only when certain you created the container and it holds only test data. Never run `FLUSHALL` or `CLIENT KILL` on shared Redis instances to "clean up" a lab.
 
-## 31. Lab tùy chọn: primary và replica
+## 31. Optional Lab: Primary and Replica
 
-Để quan sát sự khác biệt giữa ROLE primary/replica, dùng Docker network riêng khi được phép:
+To observe differences between primary and replica `ROLE`, use an isolated Docker network when permitted:
 
 ```bash
 docker network create redis-role-lab
@@ -1106,7 +1106,7 @@ docker run -d --name redis-role-replica \
     --appendonly no --save ""
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 redis-cli -p 16381 ROLE
@@ -1116,9 +1116,9 @@ redis-cli -p 16382 INFO replication
 redis-cli -p 16381 CLIENT LIST
 ```
 
-Trên primary kỳ vọng phản hồi `ROLE` có `master` và danh sách replicas phù hợp. Trên replica kỳ vọng `slave`, địa chỉ primary và trạng thái link sau khi sync.
+On the primary, `ROLE` is expected to return `master` with the corresponding replica list. On the replica, it should return `slave`, the primary address, and the link status after synchronization.
 
-**Chú ý:** không có Sentinel trong lab này nên **không có automatic failover**; nó chỉ phục vụ quan sát replication. Không dừng primary rồi kỳ vọng replica tự trở thành primary. Dọn khi xong:
+**Note:** there is no Sentinel in this lab, so **there is no automatic failover**; it is strictly for observing replication. Do not stop the primary expecting the replica to promote itself. Clean up when finished:
 
 ```bash
 docker stop redis-role-replica redis-role-primary
@@ -1126,104 +1126,104 @@ docker rm redis-role-replica redis-role-primary
 docker network rm redis-role-lab
 ```
 
-Chỉ xóa đúng network/containers của lab, không đụng các tài nguyên production.
+Delete only the lab network and containers, never touching production resources.
 
-## 32. Checklist an toàn và bảo mật khi quan sát connection
+## 32. Safety and Security Checklist for Connection Observation
 
-`CLIENT LIST` có thể hiển thị địa chỉ IP, tên service, ACL user, command gần đây và các thông tin vận hành nhạy cảm. Một dashboard/debug report cần:
+`CLIENT LIST` can expose IP addresses, service names, ACL users, recent commands, and sensitive operational metadata. Dashboards and debug reports must enforce:
 
-1. **Tài khoản quan sát quyền tối thiểu**, không dùng root/admin key vô điều kiện.
-2. **TLS/auth** theo chính sách; không dùng plaintext từ mạng công cộng.
-3. **Không log password, access token, raw PII**, hay toàn bộ `CLIENT LIST` vào shared logs.
-4. Không gắn client IP, raw connection ID hoặc Redis key làm metric labels vô hạn.
-5. Dùng `INFO` tổng hợp cho polling, `CLIENT LIST` theo điều tra có chủ đích.
-6. Không dùng `MONITOR` dài hạn nếu chưa đánh giá overhead và bảo mật.
-7. Không chạy `CLIENT KILL`, `CLIENT PAUSE`, `CONFIG SET` hoặc `REPLICAOF` như một bước “quan sát”.
-8. Ghi thời điểm, node ID, role, Redis version và endpoint khi chia sẻ bằng chứng.
-9. Giới hạn retention/quyền xem của log có thông tin topology nội bộ.
-10. Tách kết quả **node-specific** với **cluster-wide** để không kết luận sai.
+1. **Least-privilege observer accounts**, never unconditional root/admin credentials.
+2. **TLS/auth** per policy; no plaintext over untrusted networks.
+3. **Never log passwords, access tokens, raw PII**, or entire `CLIENT LIST` dumps into shared logs.
+4. Do not use client IPs, raw connection IDs, or Redis keys as unbounded metric labels.
+5. Use aggregated `INFO` for polling, and `CLIENT LIST` for targeted investigations.
+6. Do not run `MONITOR` long-term without evaluating overhead and security.
+7. Never run `CLIENT KILL`, `CLIENT PAUSE`, `CONFIG SET`, or `REPLICAOF` as an "observation" step.
+8. Record timestamp, node ID, role, Redis version, and endpoint when sharing evidence.
+9. Restrict retention and read permissions for logs containing internal topology details.
+10. Separate **node-specific** results from **cluster-wide** conclusions to avoid misinterpretation.
 
-### 32.1. Quan sát không nên làm tình hình xấu hơn
+### 32.1. Observation Must Not Make Things Worse
 
-Khi Redis đang có hàng chục nghìn connections và output buffers gần giới hạn, gọi `CLIENT LIST` liên tục rồi đổ toàn bộ kết quả vào log có thể tạo thêm tải. Bắt đầu bằng metric tổng hợp, giảm tần suất truy vấn chi tiết và chọn đúng node.
+When Redis has tens of thousands of connections and output buffers near limits, polling `CLIENT LIST` continuously and dumping everything to logs adds significant load. Start with aggregate metrics, limit detailed query frequency, and target only the relevant node.
 
-## 33. Những hiểu nhầm phổ biến
+## 33. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “PING trả PONG nghĩa service đã sẵn sàng ghi.” | Có thể đang là replica hoặc chưa đạt business readiness |
-| “ROLE là lệnh đổi node thành primary.” | `ROLE` chỉ đọc thông tin |
-| “ROLE=master nghĩa Redis đã fsync mọi write.” | Role khác durability |
-| “ROLE=slave nghĩa process đã chết.” | Node đang là replica |
-| “ROLE trả master trên một node nghĩa cả Cluster khỏe.” | Chỉ là trạng thái node được hỏi |
-| “Sentinel leader chính là Redis primary.” | Sentinel điều phối, Redis replica được promote |
-| “Replication offset khác nhau 100 là thiếu 100 key.” | Offset là vị trí stream |
-| “Replica connected nghĩa đã theo kịp.” | Cần xem lag và sync state |
-| “CLIENT LIST liệt kê tất cả client trong Cluster.” | Chỉ connections tới node đang hỏi |
-| “CLIENT LIST là lịch sử tất cả connections.” | Chỉ snapshot hiện tại |
-| “CLIENT id là OS file descriptor.” | `id` khác `fd` |
-| “age lớn là connection leak.” | Connection pool long-lived có thể bình thường |
-| “idle lớn nghĩa socket hỏng.” | Có thể là connection nhàn rỗi/subscriber |
-| “flags=b nghĩa Redis CPU bị block.” | Blocking operation có thể đúng thiết kế |
-| “cmd=get chứng minh mọi lệnh trước đó là GET.” | Chỉ gợi ý command gần đây |
-| “addr luôn là IP thật của JVM.” | Có thể thấy địa chỉ proxy/NAT |
-| “name là danh tính đáng tin tuyệt đối.” | Client name tùy chọn, không phải authentication |
-| “CLIENT LIST omem lớn chắc chắn do bug Redis.” | Có thể subscriber hoặc network chậm |
-| “connected_clients thấp nghĩa không có connection churn.” | Có thể mở/đóng cực nhanh |
-| “maxclients lỗi thì cứ tăng limit.” | Phải kiểm tra FD/RAM và leak |
-| “NOAUTH nghĩa TCP không kết nối được.” | TCP/protocol có thể đã tới Redis, cần auth |
-| “READONLY chỉ cần retry cùng connection.” | Có thể đang trỏ node cũ sau failover |
-| “CLIENT KILL là lệnh kiểm tra vô hại.” | Là thao tác ngắt client có tác động nghiệp vụ |
-| “MONITOR luôn an toàn để bật liên tục.” | Có thể nặng và lộ payload |
-| “INFO clients thay thế hoàn toàn CLIENT LIST.” | Metric tổng hợp không cho chi tiết từng connection |
-| “CLIENT LIST thay thế hoàn toàn INFO replication.” | Replication state/lag cần quan sát chuyên biệt |
-| “Một RedisClient probe mới chứng minh pool Java cũ khỏe.” | Probe có thể mở connection khác |
-| “Cluster MOVED là cùng lỗi READONLY.” | Slot redirect khác role read-only |
-| “Có PONG rồi retry INCR vô hạn là an toàn.” | Kết quả ghi cũ có thể UNKNOWN |
+| "`PING` returning `PONG` means the service is ready for writes." | It could be a replica or lack business readiness |
+| "`ROLE` changes a node into primary." | `ROLE` is read-only |
+| "`ROLE=master` means Redis fsynced every write." | Role is distinct from durability |
+| "`ROLE=slave` means the process is dead." | The node is acting as a replica |
+| "`ROLE` returning `master` on one node means the Cluster is healthy." | It only reflects the queried node |
+| "The Sentinel leader is the Redis primary." | Sentinel coordinates; a Redis replica gets promoted |
+| "A replication offset difference of 100 means 100 missing keys." | Offsets measure stream position |
+| "A connected replica is caught up." | Must inspect lag and sync state |
+| "`CLIENT LIST` lists every client across the Cluster." | Only connections to the queried node |
+| "`CLIENT LIST` is a history of all connections." | It is a current snapshot only |
+| "`CLIENT id` is the OS file descriptor." | `id` differs from `fd` |
+| "Large `age` means a connection leak." | Long-lived pool connections can be normal |
+| "Large `idle` means a broken socket." | Could be an idle pool connection or subscriber |
+| "`flags=b` means Redis CPU is blocked." | Blocking commands can be intentional by design |
+| "`cmd=get` proves every prior command was `GET`." | Only indicates a recent command |
+| "`addr` is always the JVM's real IP." | It may be a proxy or NAT address |
+| "`name` is a trusted authentication identity." | Client name is optional and not authentication |
+| "High `omem` in `CLIENT LIST` is definitely a Redis bug." | Could be a slow subscriber or slow network |
+| "Low `connected_clients` means no connection churn." | Connections could be opening and closing rapidly |
+| "`maxclients` errors just need a higher limit." | Must inspect FDs, RAM, and leaks |
+| "`NOAUTH` means TCP cannot connect." | TCP/protocol reached Redis; authentication is required |
+| "`READONLY` only needs a retry on the same connection." | Connection may point to an old node after failover |
+| "`CLIENT KILL` is a harmless inspection command." | It drops client connections with business impact |
+| "`MONITOR` is always safe to leave on." | Can be heavy and leak payloads |
+| "`INFO clients` completely replaces `CLIENT LIST`." | Aggregate metrics omit per-connection detail |
+| "`CLIENT LIST` completely replaces `INFO replication`." | Replication state and lag need dedicated inspection |
+| "A new `RedisClient` probe returning `PONG` proves the old service pool is healthy." | The probe opens a separate connection |
+| "Cluster `MOVED` is the same as `READONLY`." | Slot redirect differs from read-only role |
+| "If `PONG` succeeds, retrying `INCR` indefinitely is safe." | Previous write outcome may be `UNKNOWN` |
 
-## 34. Câu hỏi ôn tập và bài tập vận dụng
+## 34. Review Questions and Practice Exercises
 
-1. `ROLE` trả lời câu hỏi gì? Nó có đổi vai trò Redis node không?
-2. Ba giá trị mở đầu phổ biến của `ROLE` là gì? Tên phản hồi lịch sử nào vẫn thường gặp?
-3. Trên primary, `ROLE` có thể trả những thông tin nào ngoài chuỗi `master`?
-4. Replication offset khác số key hoặc số command như thế nào?
-5. Trên replica, địa chỉ primary và trạng thái link giúp chẩn đoán điều gì?
-6. Nếu replica báo connected nhưng vẫn lag, `ROLE` có chứng minh nó sẵn sàng cho read-after-write nghiêm ngặt không?
-7. Khi hỏi `ROLE` trên Sentinel, vì sao output không nên được hiểu là role của Redis dataset server?
-8. Khi failover xảy ra, tại sao `ROLE` ở thời điểm t1 không bảo đảm role ở t2?
-9. `CLIENT LIST` lấy thông tin từ node nào? Nó có thể liệt kê các client node khác trong Cluster không?
-10. Phân biệt `id`, `fd`, `addr` và `laddr` trong `CLIENT LIST`.
-11. Vì sao `addr` có thể là địa chỉ NAT/proxy thay vì JVM đang lỗi?
-12. `age` lớn khác `idle` lớn ở ý nghĩa nào?
-13. Một connection có `flags=b` và `cmd=xreadgroup` có nhất thiết là lỗi không?
-14. `sub`, `psub` và `ssub` giúp hiểu điều gì?
-15. `qbuf` và `omem` khác nhau về hướng dữ liệu ra sao?
-16. Nếu `omem` của một Pub/Sub subscriber tăng liên tục, bạn sẽ kiểm tra ba nguyên nhân nào?
-17. Vì sao `cmd=get` không thay thế audit log đầy đủ?
-18. `CLIENT LIST TYPE pubsub` có liên quan tới Redis key data type không?
-19. `CLIENT SETNAME` giúp điều tra pool Java thế nào? Vì sao tên biến mất sau reconnect?
-20. Vì sao tên client không thể thay ACL authentication?
-21. `PING` thành công khác readiness của Java workload như thế nào?
-22. Trình bày các bước phân biệt TCP failure, TLS failure, `NOAUTH` và `NOPERM`.
-23. Khi nào `READONLY` xuất hiện sau Sentinel failover? Nên làm gì?
-24. Trong Redis Cluster, vì sao cần `CLUSTER SHARDS`/`CLUSTER SLOTS` ngoài `ROLE`?
-25. `connected_clients` khác `total_connections_received` như thế nào?
-26. Phân tích tình huống connected_clients ổn định nhưng total_connections_received tăng rất nhanh.
-27. Những dấu hiệu nào đáng tin hơn một age lớn khi muốn phát hiện connection leak?
-28. `blocked_clients` có thể tăng khi hệ thống hoàn toàn khỏe trong trường hợp nào?
-29. Tại sao không nên chạy `CLIENT UNBLOCK` chỉ để cải thiện dashboard?
-30. Khi `rejected_connections` tăng, những cấu hình/tài nguyên nào cần kiểm tra?
-31. Redis process dùng RAM cao nhưng dataset nhỏ: CLIENT LIST có thể giúp điều tra như thế nào?
-32. Một Java probe tạo connection mới và PONG; vì sao điều đó không chứng minh connection pool của service khỏe?
-33. Nêu ba loại metric JVM nên ghép với `INFO clients`.
-34. Vì sao cần đo role và số connection **theo từng primary** trong Redis Cluster?
-35. Thiết kế alert kết hợp connected_clients, maxclients, rejected_connections và reconnect rate.
-36. Tại sao không nên poll toàn bộ CLIENT LIST mỗi giây ở production có hàng chục nghìn connections?
-37. Dựng lab hai Redis data nodes: quan sát `ROLE` trên primary và replica rồi đối chiếu `INFO replication`.
-38. Dựng lab `XREAD BLOCK`, so sánh `blocked_clients` trước/trong/sau lệnh.
-39. Thiết kế runbook xử lý Java `READONLY` sau failover mà không ép đổi role thủ công.
-40. Thiết kế runbook xử lý output buffer Pub/Sub tăng nhanh, có cân nhắc message loss và Streams.
-41. Chỉ ra giới hạn của `ROLE`/`CLIENT LIST` khi phải đánh giá RPO/RTO và tính đúng của một write bị timeout.
-42. Xây checklist readiness cho service chỉ đọc cache eventual consistency và service ghi dữ liệu nghiệp vụ; hai checklist khác nhau ra sao?
+1. What question does `ROLE` answer? Does it change a Redis node's role?
+2. What are the three common leading values of `ROLE`? Which historical response name still appears?
+3. On a primary, what information can `ROLE` return besides the string `master`?
+4. How does the replication offset differ from key count or command count?
+5. On a replica, what do the primary address and link state help diagnose?
+6. If a replica reports `connected` yet still lags, does `ROLE` prove it is ready for strict read-after-write?
+7. When querying `ROLE` on Sentinel, why should the output not be interpreted as a Redis dataset server's role?
+8. When failover occurs, why does `ROLE` at time t1 not guarantee the role at time t2?
+9. Which node does `CLIENT LIST` read from? Can it list clients on other Cluster nodes?
+10. Distinguish `id`, `fd`, `addr`, and `laddr` in `CLIENT LIST`.
+11. Why might `addr` belong to a NAT/proxy rather than the failing JVM?
+12. How does a large `age` differ in meaning from a large `idle`?
+13. Is a connection with `flags=b` and `cmd=xreadgroup` necessarily an error?
+14. What do `sub`, `psub`, and `ssub` indicate?
+15. How do `qbuf` and `omem` differ in data direction?
+16. If a Pub/Sub subscriber's `omem` grows continuously, which three causes would you check?
+17. Why does `cmd=get` not replace a full audit log?
+18. Does `CLIENT LIST TYPE pubsub` refer to Redis key data types?
+19. How does `CLIENT SETNAME` help debug Java pools, and why can names disappear after a reconnect?
+20. Why can a client name never replace ACL authentication?
+21. How does a successful `PING` differ from Java workload readiness?
+22. Outline the steps to distinguish TCP failure, TLS failure, `NOAUTH`, and `NOPERM`.
+23. When does `READONLY` appear after a Sentinel failover, and what should be done?
+24. In Redis Cluster, why are `CLUSTER SHARDS`/`CLUSTER SLOTS` needed in addition to `ROLE`?
+25. How does `connected_clients` differ from `total_connections_received`?
+26. Analyze a scenario where `connected_clients` stays steady while `total_connections_received` grows rapidly.
+27. Which signals are more reliable than high `age` for detecting a connection leak?
+28. Under what scenario can `blocked_clients` rise while the system is completely healthy?
+29. Why should `CLIENT UNBLOCK` not be run solely to improve a dashboard?
+30. When `rejected_connections` rises, which configs and resources must be inspected?
+31. A Redis process uses high RAM despite a small dataset: how can `CLIENT LIST` help investigate?
+32. A Java probe opens a new connection and receives `PONG`; why does that not prove the service's connection pool is healthy?
+33. Name three JVM metrics that should be paired with `INFO clients`.
+34. Why must role and connection counts be measured **per primary** in Redis Cluster?
+35. Design an alert combining `connected_clients`, `maxclients`, `rejected_connections`, and reconnect rate.
+36. Why should you avoid polling the full `CLIENT LIST` every second in production with tens of thousands of connections?
+37. Set up a two-node Redis lab: observe `ROLE` on primary and replica, then cross-check with `INFO replication`.
+38. Set up an `XREAD BLOCK` lab and compare `blocked_clients` before, during, and after the command.
+39. Design a runbook to handle Java `READONLY` after failover without manually forcing roles.
+40. Design a runbook for rapidly growing Pub/Sub output buffers, considering message loss and Streams.
+41. Identify the limitations of `ROLE`/`CLIENT LIST` when assessing RPO/RTO and the outcome of a timed-out write.
+42. Build readiness checklists for an eventual-consistency cache reader service versus a business-data writer service; how do the two checklists differ?
 
-**Ghi nhớ:** `ROLE` trả lời **Redis process này đang giữ vai trò nào**, còn `CLIENT LIST` trả lời **những connections nào đang gắn với chính process đó tại thời điểm hỏi**. `ROLE` không tạo failover và replication offset không bảo đảm fsync; `CLIENT LIST` không phải lịch sử đầy đủ hoặc danh sách toàn Redis Cluster. Kết hợp `PING` với `INFO replication`, `INFO clients`, `INFO stats`, client buffers và metric Java để phân biệt lỗi network/TLS/ACL, node đổi role, replica lag, connection churn/leak, blocked consumers và slow subscribers. Quan sát theo đúng node/role/shard, phân loại kết quả ghi UNKNOWN khi timeout và dùng readiness theo nghiệp vụ; **không coi PONG, ROLE=master hoặc số connected_clients thấp là bằng chứng hệ thống đã khôi phục đầy đủ**.
+**Key Takeaway:** `ROLE` answers **which role this Redis process currently holds**, while `CLIENT LIST` answers **which connections are currently attached to that exact process at query time**. `ROLE` does not trigger failover, and replication offsets do not guarantee fsync; `CLIENT LIST` is neither a full history nor a Cluster-wide list. Combine `PING` with `INFO replication`, `INFO clients`, `INFO stats`, client buffers, and Java metrics to distinguish network/TLS/ACL errors, node role changes, replica lag, connection churn/leaks, blocked consumers, and slow subscribers. Observe by exact node/role/shard, classify timed-out writes as `UNKNOWN`, and define readiness by business requirements; **never treat `PONG`, `ROLE=master`, or low `connected_clients` as proof of full system recovery**.

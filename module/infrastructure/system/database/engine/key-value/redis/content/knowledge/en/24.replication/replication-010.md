@@ -1,29 +1,29 @@
-# Dung lượng mạng, đầu ra máy khách và đồng bộ tập dữ liệu lớn trong Redis
+# Network Capacity, Client Output Buffers, and Large-Dataset Synchronization in Redis
 
-Redis replication giúp duy trì một hoặc nhiều **replica** nhận dữ liệu từ **primary** để mở rộng đọc, tăng khả năng sẵn sàng và hỗ trợ failover. Nhưng khi dataset có hàng chục hoặc hàng trăm GiB, quá trình đồng bộ không còn là chuyện chỉ đặt REPLICAOF rồi đợi: **dung lượng mạng, tốc độ ghi mới, replication backlog, bộ đệm đầu ra, fork/COW, tải RDB và giới hạn của máy chủ** cùng quyết định hệ thống có thể đồng bộ ổn định hay không.
+Redis replication maintains one or more **replicas** receiving data from a **primary** to scale reads, improve availability, and support failover. Once a dataset grows to tens or hundreds of GiB, synchronization is no longer just setting `REPLICAOF` and waiting: **network bandwidth, incoming write rate, replication backlog, client output buffers, fork/COW, RDB loading, and host resource limits** jointly determine whether the system synchronizes reliably.
 
-Một replica chậm có thể khiến primary giữ dữ liệu chờ gửi trong bộ nhớ. Nếu vượt giới hạn output buffer, Redis có thể đóng kết nối replica; nếu backlog không đủ để đồng bộ phần thiếu, replica lại phải **full synchronization** từ đầu. Trên dataset lớn, chu kỳ **full sync → chậm → disconnect → full sync** có thể bào mòn bandwidth, CPU, RAM và disk, thậm chí làm xấu latency của các request Java vốn không liên quan trực tiếp tới replica.
+A slow replica forces the primary to queue pending data in memory. If it exceeds output buffer limits, Redis closes the replica connection; if the backlog cannot cover the missing span, the replica must restart **full synchronization** from scratch. On large datasets, a loop of **full sync → slowdown → disconnect → full sync** exhausts bandwidth, CPU, RAM, and disk, and can even degrade latency for Java client requests unrelated to replication.
 
-Bài thuộc chương **Nhân bản** của module Redis, gắn với thiết kế khóa và dữ liệu, TTL, lưu bền RDB/AOF, Redis Cluster/Sentinel, Java client và quan sát hiệu năng. Trọng tâm là cách **tính dung lượng, kiểm tra các loại buffer và thiết kế runbook an toàn**, thay vì chỉ thay một tham số cấu hình khi replication gặp lỗi.
+This lesson belongs to the **Replication** chapter of the Redis module, linking to key/data design, TTL, RDB/AOF persistence, Redis Cluster/Sentinel, Java clients, and performance observability. The focus is on **sizing capacity, inspecting buffer limits, and designing safe runbooks**, rather than tweaking one config parameter blindly when replication fails.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **full resynchronization** với **partial resynchronization** qua PSYNC.
-2. Giải thích vai trò của **replication ID, byte offset và replication backlog**.
-3. Tính sơ bộ **thời gian truyền RDB** và **dung lượng writes mới phát sinh trong lúc full sync**.
-4. Phân biệt **replication backlog** với **output buffer của kết nối replica**.
-5. Đọc cấu hình **client-output-buffer-limit replica** với hard và soft limit.
-6. Phân tích vì sao replica đọc mạng chậm có thể bị disconnect và lặp lại full sync.
-7. Mô tả **disk-backed** và **diskless replication**, chi phí fork/COW và load RDB.
-8. Đọc **INFO replication**, **INFO stats**, **INFO memory**, **CLIENT LIST TYPE REPLICA**.
-9. Xác định các chỉ số network, disk, CPU, RAM, lag và số lần full/partial sync.
-10. Dự toán replication cho nhiều replica, nhiều AZ hoặc Redis Cluster.
-11. Nhận diện giới hạn về tính nhất quán, durability và ứng dụng Java khi đọc replica.
-12. Xây lab, bài tập capacity và runbook khi replica lớn bị kẹt trong vòng đồng bộ lại.
+1. Distinguish **full resynchronization** from **partial resynchronization** via `PSYNC`.
+2. Explain the roles of **replication ID, byte offset, and replication backlog**.
+3. Roughly calculate **RDB transfer time** and **volume of new writes generated during full sync**.
+4. Distinguish the **replication backlog** from **replica connection output buffers**.
+5. Read **`client-output-buffer-limit replica`** configuration with hard and soft limits.
+6. Analyze why a network-slow replica gets disconnected and loops into repeated full syncs.
+7. Describe **disk-backed** and **diskless replication**, fork/COW costs, and RDB loading.
+8. Read **`INFO replication`**, **`INFO stats`**, **`INFO memory`**, and **`CLIENT LIST TYPE REPLICA`**.
+9. Identify network, disk, CPU, RAM, lag, and full/partial sync metrics.
+10. Plan replication capacity across multiple replicas, multiple AZs, or Redis Cluster.
+11. Recognize consistency limits, durability boundaries, and Java application impacts when reading replicas.
+12. Build labs, capacity exercises, and runbooks when a large replica gets stuck in a resync loop.
 
-## 2. Mô hình primary–replica và dòng dữ liệu
+## 2. Primary–Replica Model and Data Flow
 
 ~~~mermaid
 flowchart LR
@@ -34,86 +34,86 @@ flowchart LR
     R2 --> RB["Java read traffic"]
 ~~~
 
-Trong trạng thái ổn định, primary xử lý ghi từ client và truyền **replication stream** chứa những thao tác cần thiết để replica tái tạo cùng dataset. Replica định kỳ báo tiến độ đã nhận/xử lý bằng replication offset. Redis replication cơ bản là **bất đồng bộ**: primary không chờ mỗi write đều được replica ghi bền mới trả reply cho client.
+In steady state, the primary processes client writes and emits a **replication stream** containing the operations needed for replicas to reproduce the dataset. Replicas periodically report received/processed progress via replication offsets. Redis replication is fundamentally **asynchronous**: the primary does not wait for replicas to persist every write before replying to clients.
 
-### 2.1. Ba cơ chế cần phân biệt
+### 2.1. Three Mechanisms to Distinguish
 
-| Cơ chế | Khi xảy ra | Nội dung truyền chủ yếu |
+| Mechanism | When It Occurs | Primary Payload Transferred |
 | --- | --- | --- |
-| **Steady-state replication** | Replica đang kết nối và theo kịp | Dòng thay đổi mới |
-| **Partial resynchronization** | Replica reconnect, lịch sử và backlog còn đủ | Phần replication stream bị lỡ |
-| **Full resynchronization** | Replica mới hoặc không thể partial sync | Toàn bộ snapshot RDB và những thay đổi tiếp theo |
+| **Steady-state replication** | Replica connected and keeping up | Stream of new changes |
+| **Partial resynchronization** | Replica reconnects; compatible history and backlog suffice | Missed segment of replication stream |
+| **Full resynchronization** | New replica or partial sync impossible | Full RDB snapshot plus subsequent changes |
 
-Full sync cần nhiều tài nguyên hơn vì phải cung cấp **dataset đầy đủ**, không chỉ những writes gần đây.
+Full sync demands far more resources because it transfers the **entire dataset**, not just recent writes.
 
-### 2.2. Replica không phải bản sao được cập nhật đồng thời tuyệt đối
+### 2.2. Replicas Are Not Synchronized Instantaneously
 
-Replica có thể **lag** sau primary. Một ứng dụng gửi SET lên primary rồi GET ngay ở replica có thể đọc giá trị cũ nếu không có cơ chế read-your-writes hoặc kiểm tra độ trễ phù hợp.
+Replicas can **lag** behind the primary. An application sending `SET` to the primary and immediately calling `GET` on a replica can read stale data without read-your-writes routing or lag checks.
 
-Replication cũng không thay thế AOF/RDB backup; một lần xóa nhầm dữ liệu trên primary có thể được replicate tới replicas.
+Replication also does not replace AOF/RDB backups; accidentally deleting data on the primary replicates to replicas.
 
-## 3. PSYNC, replication ID và offset
+## 3. PSYNC, Replication ID, and Offset
 
-Redis dùng **PSYNC** để thương lượng khả năng đồng bộ một phần. Mỗi lịch sử replication được nhận diện bởi **replication ID**; vị trí trong stream được nhận diện bởi **byte offset**.
+Redis uses **`PSYNC`** to negotiate partial resynchronization. Each replication history is identified by a **replication ID**; position in the stream is identified by a **byte offset**.
 
 ~~~text
-Replication ID: history-AAA (minh họa)
+Replication ID: history-AAA (illustrative)
 Primary offset:  2,000,000,000 bytes
 Replica offset:  1,985,000,000 bytes
 
-Lag theo byte offset ~ 15,000,000 bytes
+Byte offset lag ~ 15,000,000 bytes
 ~~~
 
-Offset là **byte trong replication stream**, không phải số key, số request hay timestamp. Một HSET với payload lớn có thể làm offset tăng nhiều hơn hàng nghìn INCR nhỏ.
+Offset is **bytes in the replication stream**, not key count, request count, or timestamps. A single `HSET` with a large payload advances the offset more than thousands of tiny `INCR`s.
 
-### 3.1. Yêu cầu partial sync
+### 3.1. Requesting Partial Sync
 
-Một replica reconnect có thể yêu cầu phần còn thiếu dựa trên replication ID và offset đã biết.
+A reconnecting replica can request the missing segment using its known replication ID and offset.
 
 ~~~text
 Replica                         Primary
    |------ PSYNC replid offset ---->|
-   |<----- chấp nhận partial sync --|
-   |<----- phần stream còn thiếu ---|
-   |<----- writes mới ------------|
+   |<----- accept partial sync -----|
+   |<----- missing stream segment --|
+   |<----- new writes --------------|
 ~~~
 
-Nếu primary còn đúng lịch sử và đoạn stream cần thiết, không phải xây lại snapshot của toàn dataset.
+If the primary still holds the matching history and needed stream segment, rebuilding a full dataset snapshot is avoided.
 
-### 3.2. Khi nào phải full sync?
+### 3.2. When Is Full Sync Required?
 
-Các trường hợp thường gặp:
+Common triggers:
 
-- Replica mới, không có offset hợp lệ.
-- Replica mất kết nối quá lâu, backlog đã ghi đè phần cần replay.
-- Replication ID/lịch sử không còn phù hợp.
-- Primary restart/failover và không giữ được lịch sử cho partial sync.
-- Topology hoặc trạng thái phiên bản không cho phép tiếp tục partial sync.
+- New replica lacking a valid offset.
+- Replica disconnected too long; backlog overwrote needed replay bytes.
+- Replication ID/history no longer compatible.
+- Primary restarted/failed over without preserving partial-sync history.
+- Topology or version state forbids continuing partial sync.
 
-### 3.3. Replication ID thứ cấp khi failover
+### 3.3. Secondary Replication ID During Failover
 
-Redis có cơ chế dùng replication ID thứ cấp trong những tình huống failover để hỗ trợ tiếp tục partial sync theo lịch sử cũ trong phạm vi hợp lệ. Vì vậy không nên kết luận mọi failover đều buộc replica phải full sync.
+Redis maintains a secondary replication ID mechanism in failover scenarios to support continuing partial sync along old history within valid limits. Never assume every failover forces all replicas into full sync.
 
-Nhưng **ID tương thích vẫn cần phần dữ liệu trong backlog**. Nếu phần thiếu đã bị đẩy ra khỏi buffer, vẫn có thể phải full sync.
+Still, **a compatible ID still requires the missing bytes in the backlog**. If overwritten from the buffer, full sync is still needed.
 
-## 4. Replication backlog: cửa sổ byte cho reconnect
+## 4. Replication Backlog: Byte Window for Reconnects
 
-Replication backlog là **buffer giới hạn dung lượng** trên primary, giữ một phần gần đây của replication stream để phục vụ partial resynchronization.
+The replication backlog is a **size-bounded buffer** on the primary retaining a recent portion of the replication stream to serve partial resynchronization.
 
-Hình dung:
+Visualizing:
 
 ~~~text
 Primary replication stream:
-[đã ghi rất lâu] ... [backlog giữ đoạn gần nhất] -> offset mới nhất
-                       ^                     ^
-                   first offset          current offset
+[long overwritten] ... [backlog holds recent segment] -> latest offset
+                         ^                     ^
+                     first offset          current offset
 
-Replica rớt mạng:
-  Nếu đoạn thiếu còn trong backlog -> partial sync.
-  Nếu đoạn thiếu đã bị ghi đè     -> full sync.
+Replica drops:
+  If missed span still in backlog -> partial sync.
+  If missed span overwritten      -> full sync.
 ~~~
 
-Đọc thông tin:
+Inspecting:
 
 ~~~bash
 redis-cli INFO replication
@@ -121,132 +121,132 @@ redis-cli CONFIG GET repl-backlog-size
 redis-cli CONFIG GET repl-backlog-ttl
 ~~~
 
-Những trường liên quan gồm:
+Key fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **master_replid** | ID lịch sử replication hiện tại |
-| **master_repl_offset** | Offset hiện tại của primary |
-| **repl_backlog_active** | Backlog đang hoạt động hay không |
-| **repl_backlog_size** | Dung lượng cấu hình của backlog |
-| **repl_backlog_first_byte_offset** | Byte offset đầu còn lưu |
-| **repl_backlog_histlen** | Độ dài lịch sử hiện có trong backlog |
-| **repl-backlog-ttl** | Chính sách thời gian giữ backlog khi không còn replica theo semantics server |
+| **master_replid** | Current replication history ID |
+| **master_repl_offset** | Primary's current offset |
+| **repl_backlog_active** | Whether backlog is active |
+| **repl_backlog_size** | Configured backlog capacity |
+| **repl_backlog_first_byte_offset** | Earliest byte offset still stored |
+| **repl_backlog_histlen** | History length currently retained in backlog |
+| **repl-backlog-ttl** | Retention policy when no replicas remain connected per server semantics |
 
-### 4.1. Kích thước backlog không tính theo dataset
+### 4.1. Backlog Size Does Not Scale with Dataset Size
 
-Một dataset 100 GiB không bắt buộc cần backlog 100 GiB. Backlog phục vụ **các writes phát sinh trong thời gian replica mất kết nối**, không chứa bản copy toàn bộ dataset.
+A 100 GiB dataset does not require a 100 GiB backlog. The backlog covers **writes generated while a replica is disconnected**, not a copy of the entire dataset.
 
-Nếu ứng dụng viết rất ít, backlog vừa phải có thể đủ cho một downtime tương đối dài. Nếu write rate rất cao, backlog cùng kích thước sẽ chỉ giữ được một cửa sổ rất ngắn.
+If the application writes rarely, a modest backlog covers a relatively long outage. If the write rate is very high, the exact same backlog covers only a very short window.
 
-### 4.2. Ước lượng cửa sổ reconnect
+### 4.2. Estimating the Reconnect Window
 
-Với kích thước backlog B và tốc độ phát sinh replication stream W (bytes/s):
+Given backlog size $B$ and replication stream generation rate $W$ (bytes/s):
 
 \[
 T_{\mathrm{coverage}}\approx \frac{B}{W}
 \]
 
-Giả sử backlog **256 MiB**, stream mới sinh **12 MiB/s**:
+Suppose a **256 MiB** backlog and a stream growing at **12 MiB/s**:
 
 \[
-256/12\approx 21.3\ \text{giây}
+256/12\approx 21.3\ \text{seconds}
 \]
 
-Một replica rớt kết nối **hai phút** gần như không thể dựa vào cửa sổ 21 giây đó để replay đầy đủ, nếu write rate vẫn đều và không có điều kiện đặc biệt khác.
+A replica disconnected for **two minutes** cannot rely on a 21-second window for full replay while writes continue steadily.
 
-**Đây là mô hình ước lượng**, không phải TTL được Redis cam kết. Tốc độ stream có thể tăng đột biến và backlog là circular buffer có điều kiện lịch sử/ID.
+**This is an estimation model**, not a guaranteed Redis TTL. Stream rates can burst, and the backlog is a circular buffer subject to history/ID constraints.
 
-### 4.3. Đặt backlog theo peak chứ không chỉ average
+### 4.3. Size Backlog for Peak Rate, Not Just Average
 
-Nếu write rate trung bình 2 MiB/s nhưng peak 20 MiB/s trong giờ cao điểm, backlog 256 MiB có thể giữ hơn hai phút trong thời gian nhẹ tải nhưng chỉ khoảng 12,8 giây khi peak.
+If write rate averages 2 MiB/s yet peaks at 20 MiB/s during busy hours, a 256 MiB backlog covers over two minutes during quiet hours yet barely ~12.8 seconds at peak.
 
-Nên dùng **peak hoặc p95/p99 của replication stream generation rate**, thời gian reconnect dự kiến và safety margin.
+Use **peak or p95/p99 replication stream generation rates**, expected reconnect duration, and a safety margin.
 
-## 5. Backlog khác output buffer của replica
+## 5. Backlog vs. Replica Output Buffer
 
-Đây là phân biệt quan trọng nhất về memory:
+This is the most crucial memory distinction:
 
-| Thành phần | Dùng để | Khi nào quan trọng |
+| Component | Purpose | When It Matters |
 | --- | --- | --- |
-| **Replication backlog** | Giữ đoạn lịch sử replication stream cho reconnect/partial sync | Mất liên kết tạm thời |
-| **Replica client output buffer** | Giữ dữ liệu pending mà primary chưa gửi kịp tới kết nối replica | Replica đọc chậm, mạng nghẽn |
-| **Input/query buffer của client** | Giữ command bytes client gửi tới Redis | Request lớn/chưa xử lý |
-| **AOF buffers** | Phục vụ ghi persistence | fsync/rewrite |
-| **RDB snapshot/buffer khi full sync** | Chuyển dataset ban đầu | Full synchronization |
+| **Replication backlog** | Retains recent replication stream history for reconnect/partial sync | Temporary disconnections |
+| **Replica client output buffer** | Buffers pending data primary hasn't sent yet to a live replica | Slow-reading replica, congested network |
+| **Client input/query buffer** | Buffers incoming command bytes from clients | Huge requests / unprocessed commands |
+| **AOF buffers** | Serves persistence writes | fsync/rewrite |
+| **Full-sync RDB snapshot/buffers** | Transfers initial dataset | Full synchronization |
 
-Một backlog rất lớn **không bảo đảm** replica đang kết nối chậm sẽ không bị đóng vì output buffer. Ngược lại, tăng output buffer không thể tạo lại lịch sử đã bị backlog ghi đè trong lúc replica disconnected.
+A huge backlog **does not stop** a slow connected replica from being disconnected by output buffer limits. Conversely, enlarging output buffers cannot restore history already overwritten in the backlog while a replica was disconnected.
 
-### 5.1. Trường hợp backlog đủ nhưng replica vẫn rớt
+### 5.1. Backlog Suffices Yet Replica Still Drops
 
 ~~~text
-Primary sinh replication stream: 30 MiB/s
-Mạng/replica nhận được:          10 MiB/s
-Tồn đọng lý thuyết:              20 MiB/s
+Primary generates replication stream: 30 MiB/s
+Network/replica absorbs:              10 MiB/s
+Theoretical queue growth:             20 MiB/s
 ~~~
 
-Khi tồn đọng tăng liên tục, bộ đệm output/network có thể đầy. Primary phải áp dụng giới hạn và có thể đóng connection replica, dù backlog vẫn còn một phần lịch sử.
+As pending data builds continuously, output/network buffers fill up. The primary enforces buffer limits and closes the replica connection even while the backlog still holds history.
 
-### 5.2. Redis 7+ có chia sẻ một phần bộ nhớ
+### 5.2. Redis 7+ Shares Some Buffer Memory
 
-Trong Redis 7+, replication buffers có thể chia sẻ memory với replication backlog, vì vậy các field memory như **mem_clients_slaves** có thể hiện giá trị thấp hoặc 0 khi replica không làm tăng allocation riêng; **mem_total_replication_buffers** giúp nhìn tổng thể hơn.
+In Redis 7+, replication buffers can share memory with the replication backlog, so fields like **`mem_clients_slaves`** may appear low or 0 when replicas do not add separate allocations; **`mem_total_replication_buffers`** gives the broader picture.
 
-**Không cộng máy móc mem_clients_slaves + mem_replication_backlog và coi đó luôn là toàn bộ overhead**. Phải đọc đúng metric của phiên bản và hiểu cách chia sẻ memory.
+**Never mechanically add `mem_clients_slaves` + `mem_replication_backlog` assuming it is always total overhead.** Interpret metrics according to your Redis version and memory-sharing behavior.
 
-## 6. Output buffer limit cho kết nối replica
+## 6. Output Buffer Limits for Replica Connections
 
-Redis quản lý output buffer của các loại client để tránh một client chậm giữ vô hạn dữ liệu chờ gửi trong RAM.
+Redis limits output buffers per client class to prevent a slow client from holding unbounded unsent data in RAM.
 
-Quan sát cấu hình trên môi trường được phép:
+Inspect configuration in an authorized environment:
 
 ~~~bash
 redis-cli CONFIG GET client-output-buffer-limit
 redis-cli CLIENT LIST TYPE REPLICA
 ~~~
 
-Cấu hình minh họa theo cú pháp redis.conf:
+Illustrative config using `redis.conf` syntax:
 
 ~~~conf
 client-output-buffer-limit replica 256mb 64mb 60
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **replica**: áp dụng cho kết nối replica (một số cấu hình/phiên bản cũ dùng tên slave).
-- **256mb**: **hard limit**; vượt ngưỡng thì Redis cố đóng connection sớm.
+- **replica**: applies to replica connections (older configs/versions may use `slave`).
+- **256mb**: **hard limit**; exceeding it triggers Redis to close the connection promptly.
 - **64mb**: **soft limit**.
-- **60**: số giây buffer phải **liên tục** vượt soft limit trước khi Redis đóng connection.
+- **60**: seconds the buffer must stay **continuously** above the soft limit before Redis closes the connection.
 
-Giá trị trong ví dụ cũng là mức thường thấy trong tài liệu Redis, **không được mặc định** là cấu hình của mọi deployment.
+While common in Redis documentation examples, **never assume** these exact numbers match every production deployment.
 
-### 6.1. Hard và soft limit
+### 6.1. Hard vs. Soft Limits
 
-| Limit | Cách áp dụng | Ý nghĩa vận hành |
+| Limit | Enforcement | Operational Meaning |
 | --- | --- | --- |
-| **Hard** | Chạm ngưỡng bị đóng theo cơ chế server | Ngăn một connection giữ quá nhiều memory |
-| **Soft** | Buffer vượt ngưỡng liên tục trong khoảng thời gian | Chấp nhận burst ngắn nhưng không chấp nhận tồn đọng kéo dài |
+| **Hard** | Closed when threshold hit per server logic | Prevents one connection from consuming runaway RAM |
+| **Soft** | Buffer stays above threshold continuously for duration | Absorbs short bursts while rejecting prolonged backlogs |
 
-Nếu soft limit bị vượt trong một khoảng ngắn rồi xuống dưới, bộ đếm thời gian soft có thể được reset theo cơ chế Redis.
+If the buffer briefly exceeds the soft limit and drops back below it, the soft timer resets per Redis mechanics.
 
-### 6.2. Output limit không thay cho network capacity
+### 6.2. Output Limits Do Not Replace Network Capacity
 
-Nếu primary phát stream 30 MiB/s nhưng replica chỉ nhận được 10 MiB/s trong thời gian dài, tăng hard limit từ 256 MiB lên vài GiB **chỉ trì hoãn vấn đề**.
+If the primary emits 30 MiB/s while a replica receives only 10 MiB/s long-term, raising the hard limit from 256 MiB to several GiB **only delays the failure**.
 
-Giải pháp phải xử lý **write rate, băng thông, replica CPU/I/O, congestion và topo mạng**. Buffer chỉ giúp hấp thụ các burst ngắn, không thay thế một đường truyền đủ công suất.
+The real fix must address **write rate, bandwidth, replica CPU/I/O, congestion, and network topology**. Buffers absorb short bursts; they cannot replace an adequately provisioned link.
 
-### 6.3. Đừng chỉnh limit trực tiếp trên production để thử
+### 6.3. Never Tweak Limits Directly in Production to Experiment
 
-Redis cho phép thay đổi nhiều cấu hình runtime, nhưng việc tăng output buffer có thể làm memory pressure tăng và ảnh hưởng maxmemory/eviction.
+Redis allows runtime adjustments to many settings, yet raising output buffers increases memory pressure and affects `maxmemory`/eviction.
 
-Trước khi sửa, cần tính tổng overhead của nhiều replica cùng chậm, capacity headroom, risk OOM và biện pháp rollout/rollback.
+Before modifying, calculate combined overhead across multiple lagging replicas, capacity headroom, OOM risk, and rollout/rollback steps.
 
-## 7. CLIENT LIST: đọc bộ đệm của replica
+## 7. CLIENT LIST: Reading Replica Buffers
 
 ~~~bash
 redis-cli CLIENT LIST TYPE REPLICA
 ~~~
 
-Một dòng kết quả có thể chứa các field:
+A result line may contain fields like:
 
 ~~~text
 id=42 addr=10.0.0.12:43852 flags=S
@@ -254,37 +254,37 @@ obl=0 oll=10 omem=10485760
 cmd=replconf ...
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải một bản chụp thực tế. Những field cần biết:
+This is **illustrative data**, not a live capture. Key fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **flags=S** | Connection được Redis nhận diện là replica |
-| **addr** | Địa chỉ/port peer |
-| **obl** | Độ dài output buffer chính |
-| **oll** | Số node trong output list |
-| **omem** | Bộ nhớ dùng cho output buffer theo mô hình phiên bản |
-| **tot-mem** | Tổng bộ nhớ client được báo khi hỗ trợ |
-| **age/idle** | Tuổi connection và khoảng idle |
-| **cmd** | Command gần nhất hoặc loại hoạt động |
+| **flags=S** | Connection identified by Redis as a replica |
+| **addr** | Peer IP/port |
+| **obl** | Fixed output buffer length |
+| **oll** | Number of items in output list |
+| **omem** | Memory used for output buffer per version model |
+| **tot-mem** | Total reported client memory when supported |
+| **age/idle** | Connection age and idle duration |
+| **cmd** | Latest command or activity type |
 
-Redis có thể bổ sung hoặc đổi fields giữa phiên bản; code monitoring nên parse theo tên, bỏ qua field không biết.
+Redis may add or rename fields across versions; monitoring parsers should match by field name and ignore unknown keys.
 
-### 7.1. Một ảnh chụp không cho biết tốc độ tăng
+### 7.1. A Single Snapshot Does Not Show Growth Rate
 
-Nếu omem=20 MiB, cần đo **nhiều thời điểm** để biết nó đang giảm, tăng hay dao động. Một burst ngắn có thể vô hại; xu hướng tăng kéo dài là dấu hiệu cần can thiệp.
+Seeing `omem=20 MiB` requires sampling at **multiple timestamps** to know whether it is shrinking, growing, or oscillating. A brief burst may be harmless; sustained growth signals trouble.
 
-### 7.2. Dùng CLIENT LIST để đối chiếu replica cụ thể
+### 7.2. Use CLIENT LIST to Correlate Specific Replicas
 
-INFO replication trên primary cho biết replica connected, offset và lag. CLIENT LIST bổ sung góc nhìn output buffers. Ghép bằng địa chỉ/connection ID khi khả thi; không lấy total Redis memory tăng rồi mặc định một replica là nguyên nhân.
+`INFO replication` on the primary reports connected replicas, offsets, and lag. `CLIENT LIST` adds visibility into output buffers. Match by address or connection ID where possible; never see total Redis memory rise and blindly blame one replica.
 
-## 8. INFO replication: quan sát tiến độ và lag
+## 8. INFO replication: Observing Progress and Lag
 
 ~~~bash
 redis-cli INFO replication
 redis-cli ROLE
 ~~~
 
-Trên primary, những field có thể thấy:
+On the primary, visible fields may include:
 
 ~~~text
 role:master
@@ -298,28 +298,28 @@ slave0:ip=10.0.0.12,port=6380,state=online,offset=1985000000,lag=1
 slave1:ip=10.0.0.13,port=6381,state=online,offset=1999000000,lag=0
 ~~~
 
-Các dòng trên là **ví dụ mô phỏng**, và INFO có thể vẫn dùng chuỗi **slave** trong tên field/role vì tương thích ngược.
+These lines are **simulated examples**, and `INFO` may retain `slave` in field/role names for backwards compatibility.
 
-### 8.1. Byte offset gap
+### 8.1. Byte Offset Gap
 
-Đối với slave0:
+For `slave0`:
 
 \[
 \text{offset gap}=2{,}000{,}000{,}000-1{,}985{,}000{,}000
 =15{,}000{,}000\ \text{bytes}
 \]
 
-Đây là lượng chênh **byte offset**, không trực tiếp bằng **giây lag**. Muốn ước lượng thời gian, cần tốc độ stream hợp lý và hiểu dữ liệu đã ACK tới đâu.
+This is a difference in **byte offsets**, not directly equal to **seconds of lag**. Estimating time requires a realistic stream rate and understanding how far ACKs have arrived.
 
-### 8.2. Lag field không chỉ là byte gap
+### 8.2. The Lag Field Is Not Just Byte Gap
 
-Trong INFO replica line, lag thường liên quan khoảng thời gian từ ACK/interaction gần nhất theo cơ chế Redis. Không diễn dịch đơn giản rằng **lag=1** có nghĩa replica chậm đúng một giây dữ liệu theo một SLA nhất quán.
+On the `INFO` replica line, `lag` typically tracks seconds since the last ACK/interaction per Redis mechanics. Do not naively interpret **`lag=1`** as "the replica is behind by exactly one second of data under a consistency SLA."
 
-Cần quan sát đồng thời offset gap, master_last_io_seconds_ago trên replica, thông lượng, trạng thái link và application read staleness nếu cần.
+Monitor offset gap, replica-side `master_last_io_seconds_ago`, throughput, link status, and application read staleness together.
 
-### 8.3. Replica-side metrics
+### 8.3. Replica-Side Metrics
 
-Trên replica, có thể thấy:
+On the replica, you may see:
 
 ~~~text
 role:slave
@@ -329,170 +329,170 @@ master_sync_in_progress:0
 slave_repl_offset:1985000000
 ~~~
 
-Trong lúc full sync có thể xuất hiện những trường như master_sync_total_bytes, master_sync_read_bytes, master_sync_left_bytes hoặc master_sync_perc. Một số phương pháp diskless khiến total bytes chưa biết chính xác, nên không xây progress bar chỉ dựa trên một field.
+During full sync, fields like `master_sync_total_bytes`, `master_sync_read_bytes`, `master_sync_left_bytes`, or `master_sync_perc` may appear. Some diskless transfer modes leave total bytes unknown beforehand, so never build progress bars relying on a single field.
 
-## 9. Full synchronization từng bước
+## 9. Full Synchronization Step by Step
 
-Một replica mới kết nối hoặc không đủ điều kiện partial sync phải nhận toàn bộ dataset.
+A newly joined replica or one ineligible for partial sync must receive the full dataset.
 
 ~~~mermaid
 flowchart TD
-    A["Replica kết nối / PSYNC"] --> B{"Có thể partial?"}
-    B -->|Có| C["Truyền stream còn thiếu"]
-    B -->|Không| D["Full sync"]
-    D --> E["Primary tạo snapshot RDB"]
-    E --> F["Chuyển RDB qua mạng"]
-    F --> G["Replica nhận và load RDB"]
-    G --> H["Áp dụng writes phát sinh trong lúc sync"]
+    A["Replica connects / PSYNC"] --> B{"Partial eligible?"}
+    B -->|Yes| C["Send missing stream segment"]
+    B -->|No| D["Full sync"]
+    D --> E["Primary generates RDB snapshot"]
+    E --> F["Transfer RDB over network"]
+    F --> G["Replica receives and loads RDB"]
+    G --> H["Apply writes generated during sync"]
     H --> I["Steady-state replication"]
     C --> I
 ~~~
 
-### 9.1. Snapshot không phải toàn bộ chi phí
+### 9.1. Snapshot Bytes Are Not the Whole Cost
 
-Ngoài bytes của RDB, cần tính:
+Beyond RDB byte size, account for:
 
-- Fork latency và copy-on-write trên primary.
-- CPU để serialize/compress snapshot.
-- Disk I/O nếu dùng disk-backed sync.
-- Network bytes gửi tới một hoặc nhiều replicas.
-- Replica nhận, lưu và load RDB.
-- Phần replication stream mới phát sinh sau mốc snapshot.
-- Memory để giữ phần pending trên primary và replica.
-- Ảnh hưởng p95/p99 request Java đang đọc/ghi Redis.
+- Fork latency and copy-on-write on the primary.
+- CPU to serialize/compress the snapshot.
+- Disk I/O if using disk-backed sync.
+- Network bytes sent to one or more replicas.
+- Replica receiving, storing, and loading the RDB.
+- New replication stream generated after the snapshot checkpoint.
+- Memory holding pending deltas on primary and replica.
+- Impact on p95/p99 latency of live Java requests reading/writing Redis.
 
-### 9.2. Replica có thể ngưng phục vụ đọc trong lúc load
+### 9.2. Replica May Pause Serving Reads While Loading
 
-Một số bước sync có thể cho replica tiếp tục phục vụ dữ liệu cũ, tùy cấu hình; tuy nhiên **xóa dataset cũ và load snapshot lớn** vẫn có thể tạo khoảng gián đoạn không nhỏ.
+Certain sync configurations allow replicas to keep serving stale data; however, **flushing the old dataset and loading a large snapshot** can still cause significant unavailability.
 
-Không định tuyến read traffic vào replica chưa hoàn tất sync và mặc định nó đã trả dữ liệu mới nhất. Cần health/readiness kiểm tra master_link_status, master_sync_in_progress và độ trễ.
+Never route read traffic to a replica before sync completes assuming it returns fresh data. Readiness/health checks must verify `master_link_status`, `master_sync_in_progress`, and lag.
 
-### 9.3. Replication không đồng nghĩa backup
+### 9.3. Replication Is Not Backup
 
-Snapshot truyền cho replica phục vụ đồng bộ; replica tiếp tục nhận các cập nhật/xóa từ primary. Không dùng replica như bản backup bất biến cho lỗi người dùng xóa nhầm key. Với dữ liệu quan trọng, vẫn cần RDB/AOF backup ngoài failure domain và restore test.
+Snapshots sent to replicas serve synchronization; replicas continue applying mutations and deletions from the primary. Never use a replica as an immutable backup against users accidentally deleting keys. Critical data still needs RDB/AOF backups in separate failure domains and tested restores.
 
-## 10. Dung lượng mạng cho một lần full sync
+## 10. Network Bandwidth for a Single Full Sync
 
-Băng thông mạng thực tế là một trong những giới hạn quan trọng nhất khi truyền RDB.
+Effective network bandwidth is one of the tightest constraints during RDB transfers.
 
-Giả sử:
+Suppose:
 
 ~~~text
-RDB thực tế cần chuyển:       40 GiB
-Thông lượng hiệu dụng:        80 MiB/s
-Số replica đang full sync:     1
+Actual RDB to transfer:       40 GiB
+Effective throughput:         80 MiB/s
+Replicas full syncing:         1
 ~~~
 
-Đổi đơn vị:
+Unit conversion:
 
 \[
 40\text{ GiB}=40\times1024=40960\text{ MiB}
 \]
 
-Thời gian chỉ riêng phần truyền snapshot:
+Time for snapshot transfer alone:
 
 \[
 T_{\mathrm{transfer}}\approx \frac{40960}{80}
-=512\text{ giây}\approx8\text{ phút }32\text{ giây}
+=512\text{ seconds}\approx8\text{ minutes }32\text{ seconds}
 \]
 
-**512 giây chưa phải tổng thời gian đồng bộ.** Nó chưa tính tạo snapshot, chờ diskless sync, network/TLS overhead, replica load dataset, replay writes mới, scheduling và failover.
+**512 seconds is not total synchronization time.** It excludes snapshot creation, diskless delay wait, network/TLS overhead, replica dataset loading, delta replay, scheduling, and failovers.
 
-### 10.1. Đừng dùng used_memory làm RDB size chính xác
+### 10.1. Do Not Use used_memory as Exact RDB Size
 
-Trong Redis:
+In Redis:
 
-- Dataset trong RAM có thể dùng nhiều overhead (hashtable, allocator, fragmentation).
-- RDB có encoding/compression riêng.
-- Các loại dữ liệu như Hash, Set, Stream, List có kích thước nén khác nhau.
-- Một số bộ dữ liệu giá trị khó nén có RDB lớn hơn dự kiến.
-- TLS và transport compression (nếu có) cũng ảnh hưởng bytes trên mạng.
+- In-memory datasets incur structural overhead (hash tables, allocator metadata, fragmentation).
+- RDB uses its own encoding and compression.
+- Structures like Hash, Set, Stream, and List compress differently.
+- Incompressible payloads can yield larger RDBs than expected.
+- TLS and transport compression (if any) also affect bytes on the wire.
 
-Vì vậy **40 GiB RDB** trong ví dụ là kích thước được giả định/đo từ file snapshot, **không phải suy trực tiếp từ 40 GiB used_memory**.
+Thus **40 GiB RDB** in the example represents a measured/assumed snapshot size, **not something inferred directly from 40 GiB `used_memory`**.
 
-### 10.2. Network capacity tối thiểu cho RTO
+### 10.2. Minimum Network Capacity for RTO
 
-Nếu muốn truyền RDB 40 GiB chỉ trong 4 phút:
+To transfer a 40 GiB RDB in just 4 minutes:
 
 \[
 R_{\mathrm{required}}\approx\frac{40960}{240}
 =170.7\text{ MiB/s}
 \]
 
-Về bit:
+In bits:
 
 \[
 170.7\times8\approx1365.6\text{ Mbit/s}
 \]
 
-Đây là **thông lượng payload hiệu dụng** cần đạt; NIC link speed phải còn dự phòng cho overhead, các replicas khác, writes mới, Java traffic và các tác vụ hạ tầng.
+That is **effective payload throughput** required; NIC link speed must also leave headroom for protocol overhead, other replicas, new writes, Java traffic, and infrastructure noise.
 
-Một NIC 1 Gbit/s không thể đạt băng thông payload 1,37 Gbit/s trong điều kiện bình thường. Cần tăng thời gian cho phép hoặc cải thiện đường truyền/topology.
+A 1 Gbit/s NIC cannot achieve 1.37 Gbit/s of payload throughput under normal conditions. You must either relax the time target or upgrade network/topology.
 
-### 10.3. NIC 10 Gbit/s không bảo đảm full sync 10 Gbit/s
+### 10.3. A 10 Gbit/s NIC Does Not Guarantee 10 Gbit/s Full Sync
 
-Thông lượng có thể bị giới hạn bởi:
+Throughput can be capped by:
 
-- Băng thông được cloud provider cấp cho instance.
-- Cross-AZ/cross-region link, routing/NAT.
-- TCP congestion control và packet loss.
-- Bandwidth của host/virtual NIC.
+- Cloud provider instance bandwidth quotas.
+- Cross-AZ/cross-region links, routing/NAT.
+- TCP congestion control and packet loss.
+- Host/virtual NIC bandwidth limits.
 - TLS encryption/decryption CPU.
-- Đọc/ghi disk hoặc tốc độ tạo RDB.
-- Số connections đang tranh chấp.
-- Tốc độ replica đọc và load snapshot.
+- Disk read/write speed or RDB generation speed.
+- Concurrent competing connections.
+- Replica receive and snapshot-load speed.
 
-Đo **actual network throughput** thay vì chỉ đọc thông số danh nghĩa của NIC.
+Measure **actual network throughput** rather than reading nominal NIC specs.
 
-## 11. Tốc độ writes mới trong lúc truyền RDB
+## 11. Incoming Write Rate During RDB Transfer
 
-Primary không ngừng ghi khi replica đang full sync. Những cập nhật phát sinh sau snapshot cần được truyền để replica bắt kịp.
+The primary does not pause writes while a replica full syncs. Updates generated after the snapshot must be transferred for the replica to catch up.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Full sync mất:          512 giây
-Replication stream mới: 12 MiB/s
+Full sync takes:         512 seconds
+New replication stream:  12 MiB/s
 ~~~
 
-Lượng thay đổi mới phát sinh trong khoảng đó:
+New change volume generated during that span:
 
 \[
 D_{\mathrm{delta}}\approx512\times12=6144\text{ MiB}=6\text{ GiB}
 \]
 
-Đây chỉ là **ước lượng dữ liệu phát sinh từ stream**, không nhất thiết toàn bộ được lưu cùng lúc trong một output buffer cụ thể theo phiên bản Redis. Tuy nhiên nó cho thấy áp lực phục vụ cả snapshot lẫn dữ liệu mới có thể rất lớn.
+This is an **estimate of stream volume generated**, not necessarily held simultaneously in a single Redis output buffer depending on version. Still, it shows how massive the combined pressure of snapshot plus new updates can become.
 
-### 11.1. Nếu không đẩy kịp delta sau snapshot?
+### 11.1. What If Delta Cannot Drain Fast Enough After Snapshot?
 
-Replica có thể cần tiếp tục catch up; nếu tốc độ truyền replication stream sau full sync không cao hơn tốc độ tạo stream mới, lượng backlog/pending sẽ không giảm.
+The replica must catch up; if post-snapshot stream delivery rate fails to exceed new stream generation rate, pending backlog never shrinks.
 
-Ví dụ:
+Example:
 
 ~~~text
-Primary tạo writes:       12 MiB/s
-Replica nhận/applies:     10 MiB/s
-Tồn đọng tăng:             2 MiB/s
+Primary produces writes:   12 MiB/s
+Replica receives/applies:  10 MiB/s
+Backlog growth:             2 MiB/s
 ~~~
 
-Không có buffer hữu hạn nào hấp thụ mãi được chênh lệch dương đó. Tăng giới hạn bộ đệm mà không cải thiện thông lượng sẽ chỉ kéo dài thời gian trước khi replica bị ngắt.
+No finite buffer can absorb a positive deficit indefinitely. Raising buffer limits without improving throughput merely postpones the disconnect.
 
-### 11.2. Tính khả năng bắt kịp
+### 11.2. Calculating Catch-Up Time
 
-Nếu còn 6 GiB delta và sau snapshot replica có thể nhận hiệu dụng 80 MiB/s, trong khi primary vẫn tạo 12 MiB/s:
+With 6 GiB of delta remaining, if post-snapshot the replica sustains 80 MiB/s effective stream rate while the primary keeps generating 12 MiB/s:
 
 \[
 T_{\mathrm{catchup}}\approx \frac{6144}{80-12}
-\approx90.4\text{ giây}
+\approx90.4\text{ seconds}
 \]
 
-Điều kiện áp dụng: **đường truyền và replica thực sự xử lý được 80 MiB/s stream**, cả hai tốc độ gần như ổn định, không bị chi phí khác giới hạn.
+Preconditions: **the link and replica genuinely process 80 MiB/s of stream**, both rates remain roughly steady, and no other resource caps intervene.
 
-Nếu \(R_{\mathrm{replica}}\le W_{\mathrm{primary}}\), mẫu số không dương; replica không thể bắt kịp trong mô hình này.
+If $R_{\mathrm{replica}}\le W_{\mathrm{primary}}$, the denominator is non-positive; the replica can never catch up under this model.
 
-### 11.3. Full sync workload là bài toán nhiều giai đoạn
+### 11.3. Full Sync Workload Is Multi-Phased
 
-Sơ bộ:
+Roughly:
 
 \[
 T_{\mathrm{full}}\approx
@@ -502,116 +502,116 @@ T_{\mathrm{load}}+
 T_{\mathrm{catchup}}
 \]
 
-Có thể có các giai đoạn chồng lấn theo triển khai; công thức chỉ giúp lập capacity budget. Thời gian load RDB trên replica có thể đủ lớn để làm sai ước lượng chỉ tính network.
+Phases can overlap depending on implementation; the formula aids capacity budgeting. Replica RDB load time alone can be large enough to invalidate estimates considering network alone.
 
-## 12. Nhiều replica đồng bộ: tổng băng thông và tải primary
+## 12. Multiple Replicas Syncing: Total Bandwidth and Primary Load
 
-Một primary có 3 replicas mới cùng cần full sync. Giả sử mỗi replica cần nhận RDB 40 GiB.
+A primary has 3 new replicas needing full sync simultaneously. Suppose each needs a 40 GiB RDB.
 
-Không nên mặc định tổng network bytes chỉ là 40 GiB. Tùy cấu hình, cơ chế disk-backed/diskless và khả năng chia sẻ snapshot, primary có thể phải truyền **mỗi kết nối replica một luồng dữ liệu tương ứng**.
+Never assume total network bytes equal just 40 GiB. Depending on config, disk-backed/diskless mode, and snapshot sharing, the primary may transmit **a corresponding data stream over each replica connection**.
 
-### 12.1. Dự toán với ba replica
+### 12.1. Budgeting Three Replicas
 
-Nếu mỗi replica cần nhận khoảng 40 GiB, tổng egress payload lý thuyết có thể gần:
+If each replica receives roughly 40 GiB, theoretical total egress payload is near:
 
 \[
 D_{\mathrm{egress}}\approx 3\times40=120\text{ GiB}
 \]
 
-Con số thực tế phụ thuộc compression/transport/topology và có thể khác, nhưng **không được mặc định chỉ tính một bản RDB trên network**.
+Actual bytes depend on compression/transport/topology, yet **never budget only a single RDB across the network**.
 
-### 12.2. Băng thông chia sẻ
+### 12.2. Shared Bandwidth
 
-Giả sử primary có egress budget hiệu dụng 240 MiB/s cho full sync, chia gần đều ba replicas:
+Suppose the primary has 240 MiB/s effective egress budget for full sync, split roughly evenly across three replicas:
 
 ~~~text
-Tổng khả dụng:     240 MiB/s
-Mỗi replica:        80 MiB/s
-RDB mỗi replica:    40 GiB
-Thời gian truyền:  ~512 giây (chưa tính khác)
+Total available:   240 MiB/s
+Per replica:        80 MiB/s
+RDB per replica:    40 GiB
+Transfer time:     ~512 seconds (excluding other phases)
 ~~~
 
-Nếu có thêm Java API và các node khác sử dụng 80 MiB/s trên cùng đường, budget còn cho replication giảm xuống, thời gian full sync có thể tăng rõ rệt.
+If Java APIs and other peers consume 80 MiB/s on the same link, replication budget drops and full sync duration rises sharply.
 
-### 12.3. Đồng loạt hay luân phiên?
+### 12.3. Simultaneous vs. Staggered
 
-- Đồng loạt có thể chia sẻ một số chi phí tạo snapshot, nhưng tăng egress và load trên primary.
-- Luân phiên giảm network peak nhưng kéo dài thời gian toàn bộ replicas ổn định.
-- Một nhóm replica có thể phù hợp diskless sync batch theo delay.
-- Production cần quyết định theo số replicas, khu vực mạng, mức chịu tải và SLO.
+- Simultaneous can share some snapshot-creation work while spiking egress and primary load.
+- Staggered lowers peak network saturation while lengthening total time until all replicas stabilize.
+- Grouped replicas may benefit from diskless sync delay batching.
+- Production must decide based on replica count, network zones, load tolerance, and SLOs.
 
-**Không buộc hàng chục replicas phải cùng full sync trong giờ cao điểm chỉ vì provisioning cho tiện.**
+**Never force dozens of replicas to full sync simultaneously during peak hours just for provisioning convenience.**
 
-## 13. Disk-backed và diskless replication
+## 13. Disk-Backed vs. Diskless Replication
 
-### 13.1. Disk-backed full sync
+### 13.1. Disk-Backed Full Sync
 
-Trong cơ chế thường dùng, primary tạo RDB snapshot trên disk, sau đó phục vụ snapshot cho replica.
+In the standard mechanism, the primary creates an RDB snapshot on disk and serves it to replicas.
 
 ~~~text
 Primary:
-  fork child -> tạo RDB -> ghi disk
-  tiếp tục nhận writes -> lưu phần delta cần replay
-  truyền RDB qua socket tới replica
+  fork child -> build RDB -> write disk
+  keep accepting writes -> buffer delta for replay
+  stream RDB over socket to replica
 
 Replica:
-  nhận RDB -> load dataset -> áp writes mới
+  receive RDB -> load dataset -> apply new writes
 ~~~
 
-Chi phí có thể gồm CPU tạo snapshot, fork/COW, disk writes/reads, network và replica load.
+Costs include snapshot CPU, fork/COW, disk writes/reads, network, and replica loading.
 
-### 13.2. Diskless replication
+### 13.2. Diskless Replication
 
-Redis hỗ trợ **repl-diskless-sync** để child trực tiếp stream RDB tới replicas qua socket, không cần ghi file RDB trung gian lên disk ở primary cho quá trình truyền ấy.
+Redis supports **`repl-diskless-sync`** so the child process streams the RDB directly over sockets to replicas without writing an intermediate RDB file on primary disk for that transfer.
 
-Quan sát:
+Inspect:
 
 ~~~bash
 redis-cli CONFIG GET repl-diskless-sync
 redis-cli CONFIG GET repl-diskless-sync-delay
 ~~~
 
-Ví dụ cấu hình Redis trong môi trường lab:
+Lab Redis config example:
 
 ~~~conf
 repl-diskless-sync yes
 repl-diskless-sync-delay 5
 ~~~
 
-**5 giây chỉ là giá trị ví dụ**: delay cho phép một nhóm replica kết nối trước khi child bắt đầu gửi snapshot; giá trị cấu hình và semantics cần kiểm tra theo phiên bản.
+**5 seconds is merely an example**: the delay lets multiple replicas connect before the child begins streaming; check exact settings and semantics for your version.
 
-### 13.3. Diskless không có nghĩa không còn fork hay load RDB
+### 13.3. Diskless Does Not Eliminate Forking or RDB Loading
 
-Diskless giảm nhu cầu tạo file snapshot trung gian trên **primary** cho full replication, nhưng:
+Diskless removes intermediate snapshot disk files on the **primary** for full replication, yet:
 
-- Vẫn có thể cần fork/copy-on-write.
-- Child vẫn phải xây/serialize snapshot.
-- Vẫn cần băng thông truyền toàn dataset.
-- Replica vẫn phải nhận và load snapshot.
-- Parent vẫn phải xử lý writes mới.
-- Kết nối replica chậm vẫn có thể gây tắc nghẽn.
+- Still may require fork/copy-on-write.
+- Child still builds/serializes the snapshot.
+- Still requires bandwidth to transfer the entire dataset.
+- Replica still receives and loads the snapshot.
+- Parent still processes new writes.
+- Slow replica connections can still cause bottlenecks.
 
-Nó không tự rút RDB 40 GiB thành vài MiB và không thay thế replication backlog.
+It does not shrink a 40 GiB RDB to a few MiB and does not replace the replication backlog.
 
-### 13.4. repl-diskless-load ở phía replica
+### 13.4. repl-diskless-load on the Replica
 
-Một số phiên bản có **repl-diskless-load** với các chế độ lựa chọn cách nạp snapshot qua network/disk ở phía replica. Đây là cấu hình **khác** với repl-diskless-sync ở primary.
+Some versions provide **`repl-diskless-load`** with options governing how the replica loads snapshots from network vs. disk. This is a **different** setting from `repl-diskless-sync` on the primary.
 
-Chỉ thay đổi sau khi hiểu mức downtime khi xóa dataset cũ và nạp dataset mới, khả năng memory headroom và tài liệu phiên bản. Không cho rằng bật diskless ở primary đồng nghĩa replica chắc chắn không dùng disk trong quá trình nhận/load.
+Modify it only after understanding downtime during old-dataset flush and new-dataset load, memory headroom, and version documentation. Never assume enabling diskless on primary guarantees the replica avoids disk during receive/load.
 
-## 14. Bộ đệm và áp lực RAM khi full sync
+## 14. Buffers and RAM Pressure During Full Sync
 
-Trong full sync, memory pressure có thể đến từ nhiều nguồn cùng lúc:
+During full sync, memory pressure can originate from several sources at once:
 
-- Dataset RAM đang phục vụ ứng dụng.
-- Copy-on-write khi fork snapshot.
-- Replication backlog và các replication buffers.
-- Pending stream cho những replica chưa catch up.
-- Output buffers khi network chậm.
-- AOF rewrite/RDB persistence nếu có tác vụ đồng thời.
-- Overhead của các clients Java, pipelining và Pub/Sub.
+- Live application dataset RAM.
+- Copy-on-write during snapshot fork.
+- Replication backlog and replication buffers.
+- Pending streams for replicas not yet caught up.
+- Output buffers when networking slows.
+- Concurrent AOF rewrites or RDB persistence.
+- Java client, pipelining, and Pub/Sub overhead.
 
-Một cách đặt câu hỏi:
+Capacity framing:
 
 \[
 M_{\mathrm{peak}}\approx
@@ -622,43 +622,43 @@ M_{\mathrm{clients}}+
 M_{\mathrm{other}}
 \]
 
-Đây là mô hình lập capacity, **không được cộng trùng memory** khi một số buffer có chia sẻ allocation trong Redis 7+.
+This is a capacity model—**do not double-count memory** where buffers share allocations in Redis 7+.
 
-### 14.1. Những metric memory nên nhìn
+### 14.1. Memory Metrics to Inspect
 
 ~~~bash
 redis-cli INFO memory
 redis-cli MEMORY STATS
 ~~~
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **used_memory** | Bộ nhớ Redis allocator báo |
-| **used_memory_rss** | RSS của tiến trình |
-| **mem_replication_backlog** | Memory dùng cho backlog |
-| **mem_total_replication_buffers** | Tổng replication buffers trên phiên bản hỗ trợ |
-| **mem_clients_slaves** | Overhead của replica clients; có thể thấp do sharing |
-| **mem_clients_normal** | Overhead clients thông thường |
-| **mem_not_counted_for_evict** | Một số buffer tạm/replication/AOF không tính cho key eviction |
-| **mem_aof_buffer** | Bộ nhớ AOF buffer nếu field được hỗ trợ |
+| **used_memory** | Memory reported by Redis allocator |
+| **used_memory_rss** | Process RSS |
+| **mem_replication_backlog** | Memory used for backlog |
+| **mem_total_replication_buffers** | Total replication buffers on supported versions |
+| **mem_clients_slaves** | Replica client overhead; may appear low due to sharing |
+| **mem_clients_normal** | Normal client overhead |
+| **mem_not_counted_for_evict** | Certain temporary/replication/AOF buffers excluded from key eviction |
+| **mem_aof_buffer** | AOF buffer memory when field is supported |
 
-Tùy phiên bản, bộ metric và cách tính có thể thay đổi. Đặc biệt, **không lấy mem_clients_slaves=0 làm bằng chứng replication không tốn RAM**.
+Metrics and accounting vary by version. Specifically, **never treat `mem_clients_slaves=0` as proof that replication uses zero RAM**.
 
-### 14.2. maxmemory không phải giới hạn tuyệt đối RSS
+### 14.2. maxmemory Is Not an Absolute RSS Ceiling
 
-Một số buffer trong quá trình replication/persistence không được tính vào thuật toán key eviction; RSS có thể vượt con số maxmemory do allocator, fragmentation, COW và buffers khác.
+Certain replication/persistence buffers are excluded from key eviction accounting; RSS can exceed `maxmemory` due to allocator behavior, fragmentation, COW, and other buffers.
 
-Container memory limit hoặc RAM vật lý vẫn là giới hạn thực. Nếu cấp Redis maxmemory gần bằng toàn bộ RAM host, một lần full sync có thể gây OOM.
+Container memory limits or physical RAM remain the hard ceiling. Setting Redis `maxmemory` near total host RAM risks an OOM during a single full sync.
 
-### 14.3. Output buffer quá lớn làm trễ thất bại
+### 14.3. Overly Large Output Buffers Delay Failures
 
-Tăng client-output-buffer-limit giúp chịu burst lớn hơn nhưng cũng có thể giữ nhiều bytes chưa gửi. Với nhiều replica chậm, mức memory cần để nuôi pending buffers có thể rất lớn.
+Raising `client-output-buffer-limit` absorbs larger bursts yet retains more unsent bytes in RAM. With multiple slow replicas, memory holding pending buffers can grow huge.
 
-Chọn limit phải dựa trên **peak latency mạng, số replica, write rate và headroom**, không chỉ mặc định 256 MiB.
+Choose limits based on **peak network latency, replica count, write rate, and headroom**, rather than blindly keeping 256 MiB defaults or maxing them out.
 
-## 15. Replication backlog sizing cho thời gian mất kết nối
+## 15. Sizing Replication Backlog for Disconnect Durations
 
-Muốn chịu được một khoảng mất mạng \(T\) mà vẫn có cơ hội partial sync:
+To survive a network outage of duration $T$ with a chance at partial sync:
 
 \[
 B_{\mathrm{target}}\gtrsim
@@ -666,142 +666,142 @@ W_{\mathrm{high}}\times T+
 M_{\mathrm{safety}}
 \]
 
-Trong đó:
+Where:
 
-- \(W_{\mathrm{high}}\): mức stream generation rate cao hợp lý (MiB/s).
-- \(T\): thời gian mất kết nối và reconnect tối đa cần hỗ trợ.
-- \(M_{\mathrm{safety}}\): phần dự phòng cho burst, failover và thời gian rediscovery.
+- $W_{\mathrm{high}}$: reasonably high stream generation rate (MiB/s).
+- $T$: maximum disconnect and reconnect window to cover.
+- $M_{\mathrm{safety}}$: headroom for bursts, failover, and rediscovery delay.
 
-### 15.1. Ví dụ kết nối chập chờn 120 giây
+### 15.1. Example: 120-Second Flapping Connection
 
-Cho:
+Given:
 
 ~~~text
-Write stream p95:             8 MiB/s
-Thời gian mất link mục tiêu: 120 giây
-Safety margin:               25%
+p95 write stream:            8 MiB/s
+Target link outage window: 120 seconds
+Safety margin:              25%
 ~~~
 
-Kích thước sơ bộ:
+Preliminary size:
 
 \[
 B_{\mathrm{target}}\approx 8\times120\times1.25
 =1200\text{ MiB}\approx1.17\text{ GiB}
 \]
 
-Đây là một **điểm xuất phát để benchmark**, không phải quy tắc Redis bảo đảm partial sync sau đúng 120 giây.
+This is a **starting point for benchmarking**, not a Redis promise of partial sync after exactly 120 seconds.
 
-### 15.2. Kiểm tra tính khả thi về RAM
+### 15.2. Checking RAM Feasibility
 
-Backlog 1,2 GiB là một allocation lớn với Redis nhỏ. Nếu nhiều primary cùng cấu hình lớn, tổng RAM của Cluster tăng theo từng node.
+A 1.2 GiB backlog is a heavy allocation for a small Redis node. Configuring large backlogs across many primaries raises cluster-wide RAM usage per node.
 
-Cân nhắc:
+Consider:
 
-- Có thể giảm thời gian reconnect bằng sửa mạng/DNS/topology?
-- Có thể giảm write rate/size hoặc hot keys?
-- Chấp nhận full sync khi downtime rất dài?
-- Primary có memory headroom đủ?
-- Giảm số lần replica rớt bằng keepalive và socket/network tuning?
+- Can reconnect duration shrink by fixing networking/DNS/topology?
+- Can write rate/size or hot keys be reduced?
+- Is full sync acceptable for rare long outages?
+- Does the primary have enough memory headroom?
+- Can replica drops be reduced via keepalives and socket/network tuning?
 
-### 15.3. repl-backlog-ttl khác byte coverage
+### 15.3. repl-backlog-ttl Differs from Byte Coverage
 
-**repl-backlog-ttl** điều khiển việc giữ backlog khi không còn replica theo ngữ nghĩa Redis, không phải “backlog chứa chính xác N giây dữ liệu”.
+**`repl-backlog-ttl`** governs backlog retention when zero replicas remain attached per Redis semantics, not "the backlog retains exactly N seconds of data."
 
-Một backlog vẫn tồn tại có thể đã ghi đè những bytes cũ trong lúc primary nhận writes. Cần nhìn **repl_backlog_first_byte_offset** và **repl_backlog_histlen** để đánh giá còn giữ bao nhiêu lịch sử thực sự.
+An active backlog can overwrite old bytes rapidly while the primary takes writes. Check **`repl_backlog_first_byte_offset`** and **`repl_backlog_histlen`** to see how much actual history remains.
 
-## 16. Buffer growth do replica chậm: bài toán hàng đợi
+## 16. Buffer Growth from Slow Replicas: A Queueing Problem
 
-Giả sử stream mới được tạo tại primary với tốc độ \(W\) và replica nhận được \(R\), lượng tồn đọng gần đúng:
+Suppose a primary generates stream at rate $W$ and a replica drains at rate $R$; approximate queue buildup is:
 
 \[
 Q(t)\approx\max(0,(W-R)t)
 \]
 
-Nếu \(W=24\) MiB/s, \(R=8\) MiB/s:
+If $W=24$ MiB/s and $R=8$ MiB/s:
 
 ~~~text
-Tăng pending: 16 MiB/s
-Sau 5 giây:   ~80 MiB
-Sau 10 giây: ~160 MiB
-Sau 16 giây: ~256 MiB
+Pending growth: 16 MiB/s
+After 5 sec:   ~80 MiB
+After 10 sec: ~160 MiB
+After 16 sec: ~256 MiB
 ~~~
 
-**Ví dụ không có nghĩa Redis sẽ đóng kết nối đúng giây thứ 16**: dữ liệu có thể nằm trong những buffer được chia sẻ, kernel socket, tình trạng flush khác nhau và soft/hard threshold được xét theo cơ chế cụ thể.
+**This example does not mean Redis closes the connection at exactly second 16**: data resides across shared buffers, kernel sockets, varying flush states, and exact soft/hard limit checks.
 
-Nhưng mô hình cho thấy **đường truyền không đáp ứng tốc độ phát sinh sẽ luôn bão hòa** khi thời gian đủ dài.
+Yet the model shows **a link unable to keep up with generation rate will always saturate** over enough time.
 
-### 16.1. Soft limit là một giới hạn thời gian
+### 16.1. Soft Limit Is Time-Bounded
 
-Với cấu hình minh họa:
+With illustrative config:
 
 ~~~conf
 client-output-buffer-limit replica 256mb 64mb 60
 ~~~
 
-Buffer ở mức 70 MiB trong vài giây có thể chưa bị ngắt vì soft limit yêu cầu vượt ngưỡng **liên tục 60 giây**. Nhưng nếu tăng nhanh tới hard limit 256 MiB, connection có thể bị đóng trước khi hết 60 giây.
+A buffer sitting at 70 MiB for a few seconds will not drop because the soft limit requires exceeding it **continuously for 60 seconds**. However, if it races past the 256 MiB hard limit, the connection can close well before 60 seconds expire.
 
-### 16.2. Sau disconnect có thể xảy ra vòng lặp
+### 16.2. Disconnects Can Trigger a Loop
 
 ~~~mermaid
 flowchart TD
-    A["Replica mạng chậm"] --> B["Pending output tăng"]
-    B --> C["Vượt output limit, bị disconnect"]
-    C --> D{"Backlog và history còn đủ?"}
-    D -->|Có| E["Partial sync"]
-    D -->|Không| F["Full sync RDB lớn"]
+    A["Slow replica network"] --> B["Pending output grows"]
+    B --> C["Exceeds output limit, disconnected"]
+    C --> D{"Backlog and history still suffice?"}
+    D -->|Yes| E["Partial sync"]
+    D -->|No| F["Large RDB full sync"]
     E --> A
-    F --> G["Network/CPU/disk tiếp tục bị tải"]
+    F --> G["Network/CPU/disk load climbs further"]
     G --> A
 ~~~
 
-Đây là **vòng lặp tự khuếch đại** nếu không xử lý nguyên nhân chậm ở mạng, replica I/O/CPU hoặc số lượng replicas.
+This is a **self-reinforcing loop** unless you resolve the underlying network, replica I/O/CPU, or replica-count bottleneck.
 
-## 17. Network topology và chi phí sao chép
+## 17. Network Topology and Replication Cost
 
-Một Replica ở cùng host, cùng rack, cùng availability zone và khác vùng địa lý có thể có RTT/bandwidth rất khác nhau.
+Replicas on the same host, same rack, same availability zone, or across regions exhibit vastly different RTT and bandwidth.
 
-### 17.1. Cross-AZ và cross-region
+### 17.1. Cross-AZ and Cross-Region
 
-Đặt replica khác AZ giúp tăng khả năng chịu lỗi AZ, nhưng có thể:
+Placing replicas across AZs improves AZ fault tolerance, yet can:
 
-- Tăng RTT.
-- Giảm throughput hiệu dụng.
-- Tăng network egress cost.
-- Dễ gặp packet loss/gián đoạn dài hơn.
-- Khi full sync tạo burst hàng chục GiB trên link liên vùng.
+- Increase RTT.
+- Lower effective throughput.
+- Incur cross-AZ network egress costs.
+- Suffer higher packet loss or longer interruptions.
+- Send tens of GiB across inter-zone links during full sync.
 
-Không thiết kế replica cross-region chỉ dựa trên mục tiêu high availability mà bỏ qua RTO và thông lượng mạng thực tế.
+Never deploy cross-region replicas solely for high availability without accounting for RTO and real network throughput.
 
-### 17.2. TLS, proxy và firewall
+### 17.2. TLS, Proxies, and Firewalls
 
-Redis replication chạy qua connection mạng. TLS, sidecar proxy, firewall/NAT, load balancer hoặc connection timeout không phù hợp có thể giảm throughput hoặc ngắt kết nối dài.
+Redis replication runs over network connections. TLS, sidecar proxies, firewalls/NAT, load balancers, or mismatched connection timeouts can throttle throughput or break long-lived links.
 
-Cần giữ đường truyền ổn định, xác thực/ủy quyền đúng và không để Redis replication port mở công khai. Tối ưu mạng phải giữ nguyên yêu cầu bảo mật.
+Keep paths stable, enforce proper auth/authorization, and never expose Redis replication ports publicly. Network optimizations must preserve security posture.
 
-### 17.3. MTU, packet loss, bandwidth cap
+### 17.3. MTU, Packet Loss, and Bandwidth Caps
 
-Một network link có speed cao trên bảng cấu hình vẫn có thể thực tế bị giới hạn do retransmission, MTU mismatch, rate limit hoặc TCP receive windows. Đo từ chính host primary tới replica.
+A link boasting high nominal speed on paper can still suffer from retransmissions, MTU mismatches, rate shaping, or small TCP receive windows. Measure directly between primary and replica hosts.
 
-Không tự sửa sysctl/MTU/firewall production chỉ vì Redis báo sync_full tăng; cần có network metrics và quy trình thay đổi được kiểm chứng.
+Never alter production `sysctl`/MTU/firewall settings solely because Redis `sync_full` increased; gather network metrics and follow verified change procedures.
 
-## 18. Replica loading RDB và tác động đến read traffic
+## 18. Replica Loading RDB and Impact on Read Traffic
 
-Ngay cả khi chuyển xong RDB, replica còn phải **load dataset vào RAM** và áp replication stream mới.
+Even after RDB transfer finishes, the replica still must **load the dataset into RAM** and apply the incoming replication stream.
 
-### 18.1. Tài nguyên ở replica
+### 18.1. Replica-Side Resources
 
-- Disk space nếu nhận RDB qua disk.
-- CPU deserialize/khởi tạo cấu trúc dữ liệu.
-- RAM peak khi thay dataset cũ và nạp dataset mới.
-- File I/O, page faults.
-- Network bytes của stream sau snapshot.
-- Thời gian replica chưa sẵn sàng phục vụ dữ liệu mới.
+- Disk space if receiving RDB via disk.
+- CPU to deserialize and initialize data structures.
+- Peak RAM while swapping old dataset for the new one.
+- File I/O and page faults.
+- Network bytes for the post-snapshot stream.
+- Duration before the replica can serve fresh data.
 
-### 18.2. Readiness trước khi route GET
+### 18.2. Readiness Before Routing GETs
 
-Một read replica chưa đồng bộ xong không nên được service Java chọn như một node đã sẵn sàng.
+A read replica still syncing should never be selected by Java services as ready.
 
-Theo dõi:
+Monitor:
 
 ~~~bash
 redis-cli INFO replication
@@ -809,25 +809,25 @@ redis-cli INFO persistence
 redis-cli ROLE
 ~~~
 
-Kiểm tra:
+Verify:
 
-- **master_link_status=up**.
-- **master_sync_in_progress=0**.
-- Mức replica offset gap/lag trong giới hạn ứng dụng.
-- Redis loading có hoàn tất không.
-- Readiness và health checks do topology manager cung cấp.
+- **`master_link_status=up`**.
+- **`master_sync_in_progress=0`**.
+- Replica offset gap/lag within application thresholds.
+- Redis loading finished.
+- Topology manager readiness and health checks.
 
-Chỉ link=up không tự bảo đảm read-after-write mới nhất.
+`link=up` alone never guarantees fresh read-after-write.
 
-### 18.3. RDB load có thể block
+### 18.3. RDB Loading Can Block
 
-Quá trình load snapshot lớn có thể khiến replica tạm ngừng phục vụ request trong một giai đoạn, tùy version/config. Nếu Java route một lượng lớn GET vào replica đang loading, API latency/error có thể tăng mạnh.
+Loading a huge snapshot can pause request serving on the replica for a period depending on version/config. Routing heavy `GET` traffic to a loading replica spikes API latency and errors.
 
-Cần tách readiness khỏi liveness: replica đang đồng bộ có thể còn sống, nhưng chưa đủ điều kiện trả read traffic.
+Separate readiness from liveness: a syncing replica is alive, yet not ready to serve read traffic.
 
-## 19. Full sync liên tiếp và chẩn đoán nguyên nhân
+## 19. Repeated Full Syncs and Root-Cause Diagnostics
 
-Số lần đồng bộ được quan sát qua:
+Sync counts are observed via:
 
 ~~~bash
 redis-cli INFO stats
@@ -835,50 +835,50 @@ redis-cli INFO replication
 redis-cli CLIENT LIST TYPE REPLICA
 ~~~
 
-Các field thường gặp:
+Common fields:
 
-| Metric | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| **sync_full** | Số lượt full sync được ghi nhận |
-| **sync_partial_ok** | Partial resync được chấp nhận |
-| **sync_partial_err** | Partial resync không được chấp nhận |
-| **connected_slaves** | Số replica kết nối theo field tương thích |
-| **master_repl_offset** | Byte offset hiện tại |
-| **repl_backlog_histlen** | Lịch sử còn trong backlog |
-| **master_link_status** | Link trên replica đang up/down |
-| **master_sync_in_progress** | Replica đang full sync |
-| **omem/oll/obl** | Output buffer của replica connection |
+| **sync_full** | Recorded full sync count |
+| **sync_partial_ok** | Accepted partial resyncs |
+| **sync_partial_err** | Rejected/failed partial resyncs |
+| **connected_slaves** | Connected replicas per compatibility field |
+| **master_repl_offset** | Current byte offset |
+| **repl_backlog_histlen** | History retained in backlog |
+| **master_link_status** | Replica link up/down |
+| **master_sync_in_progress** | Replica currently full syncing |
+| **omem/oll/obl** | Replica connection output buffer |
 
-### 19.1. Các khả năng khi sync_full tăng mạnh
+### 19.1. Possible Causes When sync_full Spikes
 
-- Backlog quá nhỏ so với write rate và downtime.
-- Primary restart/failover làm thay đổi lịch sử, offset không tương thích.
-- Output buffer của replica liên tục vượt limit.
-- Network packet loss/bandwidth thấp.
-- Replica CPU hoặc disk không nhận/load kịp.
-- Replica restart liên tục/OOM.
-- Một quá trình orchestration liên tục đổi primary/replica topology.
+- Backlog too small for write rate and downtime.
+- Primary restart/failover changed history, making offset incompatible.
+- Replica output buffer repeatedly hits limits.
+- Network packet loss or low bandwidth.
+- Replica CPU or disk unable to receive/load fast enough.
+- Replica restarting repeatedly / OOM.
+- Orchestrator repeatedly churning primary/replica topology.
 
-**Không chỉ tăng repl-backlog-size rồi coi như xong**. Nó chỉ xử lý một nguyên nhân làm partial sync thất bại.
+**Never increase `repl-backlog-size` and call it done.** That addresses only one cause of failed partial syncs.
 
-### 19.2. Correlate log và metrics
+### 19.2. Correlating Logs and Metrics
 
-Cần ghép timeline:
+Assemble a timeline:
 
 ~~~text
 T0: replica link down
-T1: master output buffer tăng
-T2: connection bị đóng (log buffer limit)
-T3: replica reconnect, PSYNC rejected
-T4: sync_full tăng, bắt đầu tạo RDB
-T5: replica load rất lâu / lại disconnect
+T1: master output buffer climbs
+T2: connection closed (buffer limit log)
+T3: replica reconnects, PSYNC rejected
+T4: sync_full increments, RDB creation starts
+T5: replica loads slowly / disconnects again
 ~~~
 
-Khi dữ liệu cho thấy loop này, phải kiểm tra **thông lượng mạng và tốc độ nhận của replica** trước khi tăng RAM để chờ lâu hơn.
+When data shows this loop, fix **network throughput and replica ingestion speed** before enlarging RAM buffers just to wait longer.
 
-## 20. Giám sát thông lượng mạng replication
+## 20. Monitoring Replication Network Throughput
 
-Không chỉ xem tổng lưu lượng network. Redis có các chỉ số giúp tách phần **replication** khỏi lưu lượng ứng dụng thông thường trong những phiên bản hỗ trợ.
+Do not look solely at total network traffic. Supported Redis versions separate **replication** traffic from general application traffic.
 
 ~~~bash
 redis-cli INFO stats
@@ -886,77 +886,77 @@ redis-cli INFO memory
 redis-cli INFO replication
 ~~~
 
-Các trường INFO stats thường thấy trong Redis mới:
+Common `INFO stats` fields in newer Redis:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **total_net_repl_input_bytes** | Tổng byte mạng đi vào phục vụ replication |
-| **total_net_repl_output_bytes** | Tổng byte mạng đi ra phục vụ replication |
-| **instantaneous_input_repl_kbps** | Tốc độ replication inbound gần hiện tại |
-| **instantaneous_output_repl_kbps** | Tốc độ replication outbound gần hiện tại |
-| **total_net_input_bytes** | Tổng lưu lượng inbound |
-| **total_net_output_bytes** | Tổng lưu lượng outbound |
-| **instantaneous_input_kbps** | Tốc độ inbound tổng thể |
-| **instantaneous_output_kbps** | Tốc độ outbound tổng thể |
+| **total_net_repl_input_bytes** | Total inbound network bytes for replication |
+| **total_net_repl_output_bytes** | Total outbound network bytes for replication |
+| **instantaneous_input_repl_kbps** | Near-current inbound replication rate |
+| **instantaneous_output_repl_kbps** | Near-current outbound replication rate |
+| **total_net_input_bytes** | Total inbound traffic |
+| **total_net_output_bytes** | Total outbound traffic |
+| **instantaneous_input_kbps** | Overall inbound rate |
+| **instantaneous_output_kbps** | Overall outbound rate |
 
-Tên field có thể khác hoặc không xuất hiện tùy version và bản phân phối; phải parse có kiểm soát.
+Field availability varies by version and distribution; parse defensively.
 
-### 20.1. Tính thông lượng bằng hiệu số counter
+### 20.1. Computing Throughput from Counter Deltas
 
-Nếu đo cách nhau \(\Delta t\) giây:
+Measured $\Delta t$ seconds apart:
 
 \[
 R_{\mathrm{repl}}=
 \frac{\text{counter}_{t_2}-\text{counter}_{t_1}}{\Delta t}
 \]
 
-Ví dụ số byte replication output tăng **1.258.291.200 bytes** trong 60 giây:
+Example where replication output bytes grow by **1,258,291,200 bytes** in 60 seconds:
 
 \[
 R\approx\frac{1{,}258{,}291{,}200}{60\times1{,}048{,}576}
 =20\text{ MiB/s}
 \]
 
-Nếu counter reset do Redis restart/failover, không lấy hiệu số âm làm lưu lượng; bắt đầu một cửa sổ đo mới và ghi dấu sự kiện restart.
+If a counter resets due to Redis restart/failover, never compute negative throughput from the difference; start a new measurement window and annotate the restart event.
 
-### 20.2. Kiểm tra ở cả hai đầu
+### 20.2. Check Both Ends
 
-Một primary thấy egress 100 MiB/s không có nghĩa replica đã **apply 100 MiB/s** và sẵn sàng đọc. Nó có thể đang nhận snapshot hoặc bị CPU/disk load giới hạn.
+A primary reporting 100 MiB/s egress does not mean the replica already **applied 100 MiB/s** and is ready for reads. It may be downloading a snapshot or throttled by CPU/disk load.
 
-Kết hợp:
+Combine:
 
-- Primary net replication outbound.
-- Replica net replication inbound.
+- Primary replication network outbound.
+- Replica replication network inbound.
 - Replica load/CPU/disk metrics.
 - Master/replica offsets.
-- Pending output buffers và trạng thái liên kết.
+- Pending output buffers and link status.
 
-### 20.3. Linux/cloud network metrics
+### 20.3. Linux/Cloud Network Metrics
 
-Để hiểu network bottleneck, cần thêm:
+To isolate network bottlenecks, also gather:
 
-- NIC throughput và dropped packets.
-- Retransmissions/TCP RTT nếu có.
-- Cloud provider network bandwidth quota.
-- Cross-AZ traffic cost và shared link saturation.
+- NIC throughput and dropped packets.
+- TCP retransmissions/RTT where available.
+- Cloud provider network bandwidth quotas.
+- Cross-AZ traffic and shared-link saturation.
 - TLS/proxy CPU.
-- Disk throughput khi snapshot/load.
+- Disk throughput during snapshot/load.
 
-Redis INFO **không thay thế** network telemetry ở tầng host/cloud.
+Redis `INFO` **does not replace** host/cloud network telemetry.
 
-## 21. Redis Cluster và Sentinel khi dataset lớn
+## 21. Redis Cluster and Sentinel with Large Datasets
 
-Redis Sentinel và Redis Cluster có những mục đích khác nhau nhưng đều ảnh hưởng vòng đời replica.
+Redis Sentinel and Redis Cluster serve different goals, yet both shape replica lifecycles.
 
 ### 21.1. Sentinel
 
-Sentinel giám sát các Redis standalone primary/replica và có thể tổ chức failover. Khi một replica được promote thành primary, những replica còn lại cần reconnect tới primary mới và thương lượng PSYNC.
+Sentinel monitors standalone Redis primary/replicas and can coordinate failover. When a replica is promoted, remaining replicas reconnect to the new primary and negotiate `PSYNC`.
 
-Không mặc định mọi failover bắt buộc full sync vì Redis hỗ trợ một số trường hợp partial resync qua lịch sử replication cũ. Tuy nhiên vẫn phải xem backlog, ID, offset và tình trạng mạng.
+Never assume every failover forces full sync, since Redis supports partial resync via secondary replication history in eligible cases. Still inspect backlog, ID, offset, and network health.
 
 ### 21.2. Redis Cluster
 
-Trong Redis Cluster:
+In Redis Cluster:
 
 ~~~text
 Shard A:
@@ -969,66 +969,66 @@ Shard C:
   primary C -> replica C1
 ~~~
 
-Mỗi primary có **dataset shard riêng, replication stream, offsets, backlog và connections replica riêng**.
+Each primary has its **own shard dataset, replication stream, offsets, backlog, and replica connections**.
 
-Không cộng dataset của cả Cluster rồi giả định một primary sẽ truyền toàn bộ dataset ấy cho một replica. Một lần full sync trên shard A thường liên quan dataset của shard A, trừ khi có migration/resharding khiến kích thước shard thay đổi.
+Do not sum the entire Cluster's dataset assuming a single primary ships all of it to one replica. A full sync on shard A involves shard A's dataset, unless migration/resharding altered shard sizes.
 
-### 21.3. Resharding và replication
+### 21.3. Resharding and Replication
 
-Khi slots được chuyển giữa shards, dữ liệu các primary thay đổi và replication traffic trên các shard liên quan cũng thay đổi. Việc vừa reshard vừa đồng loạt thêm replicas có thể tăng load network, CPU và memory.
+When slots move between shards, primary datasets shift and replication traffic on involved shards changes. Resharding while simultaneously adding replicas can spike network, CPU, and memory load.
 
-Nên lập kế hoạch migration theo giai đoạn và đo tải mỗi shard thay vì chỉ một giá trị trung bình toàn Cluster.
+Plan migrations in phases and monitor per-shard load rather than relying on cluster-wide averages.
 
-### 21.4. Không để mất headroom khi scaling
+### 21.4. Preserve Headroom When Scaling
 
-Thêm replica giúp mở rộng đọc nhưng gây **chi phí lần đầu** lớn. Nếu thêm mười replicas cùng lúc vào shard đang full tải, primary có thể không đủ egress để phục vụ tất cả trong thời gian mong muốn.
+Adding replicas scales reads while incurring a large **initial cost**. Adding ten replicas at once to a heavily loaded shard can exceed primary egress capacity.
 
-Phải kiểm tra thời gian full sync và traffic peak trước khi định kích thước autoscaling replica pool.
+Check full sync duration and peak traffic before sizing autoscaling replica pools.
 
-## 22. Đọc replica từ ứng dụng Java và tính nhất quán
+## 22. Reading Replicas from Java Applications and Consistency
 
-Một ứng dụng Java có thể đọc primary hoặc read replica tùy thư viện và routing policy.
+A Java application may read from primary or read replicas depending on client library and routing policy.
 
-### 22.1. Đọc từ replica có thể stale
+### 22.1. Replica Reads Can Be Stale
 
 ~~~text
-T0: Java SET order:1001 paid trên primary
-T1: Primary trả OK
-T2: Java GET order:1001 từ replica chưa bắt kịp
-T3: Replica trả trạng thái cũ
+T0: Java SET order:1001 paid on primary
+T1: Primary returns OK
+T2: Java GET order:1001 from lagging replica
+T3: Replica returns old state
 ~~~
 
-Điều này là hợp lệ với replication bất đồng bộ. Redis không hứa ngay sau một write được primary ACK, mọi replica đều đã có dữ liệu đó.
+This is valid under asynchronous replication. Redis does not promise every replica holds the data the instant a primary ACKs a write.
 
-Các cách giảm rủi ro:
+Risk mitigations:
 
-- **Read-after-write từ primary** cho luồng cần kết quả mới.
-- Chọn replica dựa trên health và ngưỡng lag.
-- Có version trong dữ liệu và kiểm tra tính mới.
-- Đối với dữ liệu quan trọng, dùng database nguồn sự thật và consistency contract phù hợp.
-- Không route request quan trọng tới replica đang full sync/loading.
+- **Read-after-write from primary** for flows needing fresh results.
+- Choose replicas based on health and lag thresholds.
+- Store versions in data and validate freshness.
+- For critical data, use an authoritative database and matching consistency contracts.
+- Never route critical requests to replicas undergoing full sync/loading.
 
-### 22.2. WAIT không phải transaction đồng bộ tuyệt đối
+### 22.2. WAIT Is Not an Absolutely Synchronous Transaction
 
-Redis có lệnh **WAIT** để chờ một số replicas xác nhận writes trước đó theo semantics của connection. Điều này có thể tăng mức đảm bảo rằng replicas đã nhận dữ liệu nhưng **không biến Redis thành hệ thống đồng thuận** và không tự bảo đảm durability qua mọi failover.
+Redis provides **`WAIT`** to wait for a number of replicas to acknowledge prior writes per connection semantics. This increases confidence replicas received data, yet **does not turn Redis into a consensus system** and does not guarantee durability across every failover.
 
-Nếu cần chờ xác nhận lưu AOF ở một số phiên bản hỗ trợ, có thể xem **WAITAOF**, nhưng nó cũng không giải quyết mọi điều kiện exactly-once hoặc transaction xuyên database.
+When AOF confirmation is needed on supported versions, consider **`WAITAOF`**, though it still does not solve all exactly-once or cross-database transaction requirements.
 
-### 22.3. Read pool không nên chỉ nhìn TCP alive
+### 22.3. Read Pools Must Not Check TCP Alive Only
 
-Một replica có thể chấp nhận socket nhưng:
+A replica can accept sockets while:
 
-- đang loading RDB,
-- link primary down,
-- offset lag lớn,
-- CPU bão hòa,
-- hoặc đang bị disk I/O làm chậm.
+- loading an RDB,
+- primary link is down,
+- offset lag is huge,
+- CPU is saturated,
+- or disk I/O is stalling it.
 
-Một health check cần xem **điều kiện phục vụ dữ liệu** thay vì chỉ PING nhận PONG.
+Health checks must verify **data-serving readiness** rather than `PING` → `PONG` alone.
 
-## 23. Java/Lettuce: đọc và diễn giải INFO replication
+## 23. Java/Lettuce: Reading and Interpreting INFO replication
 
-Ví dụ Java 17+ dùng Lettuce đọc thông tin dạng text từ Redis local:
+Java 17+ example using Lettuce to read text info from local Redis:
 
 ~~~java
 import java.util.HashMap;
@@ -1113,17 +1113,17 @@ public final class ReplicationMonitor {
 }
 ~~~
 
-Mã dành cho **Redis local và monitoring minh họa**, không phải lớp client production hoàn chỉnh. Trong ứng dụng thật cần TLS, ACL, connection timeout, tên node/shard và quản lý RedisClient theo lifecycle.
+This code is for **local Redis and illustrative monitoring**, not a complete production client layer. Real apps need TLS, ACLs, connection timeouts, node/shard labels, and lifecycle management for `RedisClient`.
 
-### 23.1. Không bỏ qua field thiếu
+### 23.1. Do Not Ignore Missing Fields
 
-Nếu một field không tồn tại trên phiên bản Redis đang chạy, code dùng **-1** như trạng thái không biết. Không diễn giải -1 là “0 byte lag” hoặc “không có replication buffers”.
+When a field is absent in your running Redis version, the code uses **-1** for unknown state. Never interpret -1 as "0 bytes of lag" or "zero replication buffers."
 
-### 23.2. Theo dõi nhiều nodes
+### 23.2. Monitor Multiple Nodes
 
-Trong Redis Cluster, mỗi primary/replica có metric riêng. Một monitor chỉ kết nối tới một node **không chứng minh cả Cluster đều khỏe**.
+In Redis Cluster, each primary/replica has its own metrics. A monitor polling a single node **does not prove the whole Cluster is healthy**.
 
-Nên có inventory node, routing theo topology và nhãn metrics như:
+Maintain a node inventory, topology-aware polling, and metric labels such as:
 
 ~~~text
 cluster_id
@@ -1134,32 +1134,32 @@ availability_zone
 redis_version
 ~~~
 
-Không đặt địa chỉ nội bộ hoặc credentials vào log công khai.
+Never expose internal addresses or credentials in public logs.
 
-### 23.3. Chặn thao tác quản trị từ API thường
+### 23.3. Block Admin Commands from Regular APIs
 
-Không để Java REST endpoint công khai gọi REPLICAOF, CLIENT KILL, CONFIG SET hoặc DEBUG chỉ để điều tra lag. Những thao tác ấy có thể gây full sync hoặc mất traffic; cần runbook operator có phân quyền rõ.
+Never let public Java REST endpoints invoke `REPLICAOF`, `CLIENT KILL`, `CONFIG SET`, or `DEBUG` just to inspect lag. Those operations can trigger full syncs or drop traffic; restrict them to properly authorized operator runbooks.
 
-## 24. Cấu hình trong môi trường test và quyền hạn
+## 24. Configuration in Test Environments and Permissions
 
-Một Redis test có thể cấu hình replica bằng file cấu hình:
+A test Redis can configure replication via config file:
 
 ~~~conf
 replicaof 127.0.0.1 6379
 replica-read-only yes
 ~~~
 
-Hoặc thao tác REPLICAOF thông qua CLI trên **replica test** để trỏ tới primary test:
+Or run `REPLICAOF` via CLI on the **test replica** pointing to the test primary:
 
 ~~~bash
 redis-cli -p 6380 REPLICAOF 127.0.0.1 6379
 ~~~
 
-**Không chạy lệnh này trên một node production tùy ý.** REPLICAOF thay đổi vai trò và có thể dẫn tới thay thế dataset của node khi đồng bộ; dữ liệu chưa được backup có thể không thể phục hồi.
+**Never run this command arbitrarily on a production node.** `REPLICAOF` alters role and can overwrite the node's dataset during sync; unbacked-up data may be unrecoverable.
 
-### 24.1. Cấu hình buffer cần được quản trị
+### 24.1. Buffer Settings Require Governance
 
-Ví dụ các tham số để **đọc** trước khi thay đổi:
+Example parameters to **read** before changing anything:
 
 ~~~bash
 redis-cli CONFIG GET repl-backlog-size
@@ -1170,44 +1170,44 @@ redis-cli CONFIG GET client-output-buffer-limit
 redis-cli CONFIG GET repl-timeout
 ~~~
 
-Tùy phiên bản, có thêm các cờ liên quan TCP keepalive, diskless load hoặc compression. Không chép nguyên cấu hình từ blog cũ sang Redis mới mà không kiểm tra tài liệu và giá trị thực.
+Depending on version, flags exist for TCP keepalive, diskless load, or compression. Never copy configs verbatim from old blog posts onto newer Redis without checking documentation and live values.
 
-### 24.2. Bảo mật replication
+### 24.2. Securing Replication
 
-Replication connections cần được bảo vệ bằng:
+Replication connections must be protected via:
 
-- Network segmentation/firewall.
-- Authentication/ACL thích hợp.
-- TLS nếu môi trường yêu cầu.
-- Secret rotation được điều phối để tránh cắt đứt replica hàng loạt.
-- Không mở Redis listener ra Internet.
-- Thực hiện thay đổi trong maintenance window khi có nguy cơ full resync.
+- Network segmentation/firewalls.
+- Appropriate authentication/ACLs.
+- TLS where policy requires.
+- Coordinated secret rotation to avoid dropping all replicas at once.
+- Never exposing Redis listeners to the internet.
+- Scheduling risky changes inside maintenance windows when full resync is possible.
 
-Nếu sử dụng managed Redis, cấu hình replica và buffer có thể phải đi qua APIs của provider.
+On managed Redis, replica and buffer settings may be controlled via provider APIs.
 
-## 25. Runbook: replica lớn liên tục full resync
+## 25. Runbook: Large Replica Stuck in Repeated Full Resyncs
 
-Một runbook nên thu thập bằng chứng **trước khi sửa cấu hình**.
+A runbook should gather evidence **before editing configurations**.
 
-### Bước 1 — Xác nhận topology
+### Step 1 — Confirm Topology
 
 ~~~bash
 redis-cli INFO replication
 redis-cli ROLE
 ~~~
 
-Ghi nhận primary/replica, node IDs, IP nội bộ, slot/shard và lịch failover/restart. Không suy luận topology chỉ từ connection cũ trong Java.
+Record primary/replicas, node IDs, internal IPs, slots/shards, and failover/restart history. Never infer topology solely from stale Java connections.
 
-### Bước 2 — Phân loại full hay partial sync
+### Step 2 — Classify Full vs. Partial Sync
 
 ~~~bash
 redis-cli INFO stats
 redis-cli INFO replication
 ~~~
 
-Đo delta của **sync_full**, **sync_partial_ok** và **sync_partial_err** theo thời gian. Nếu sync_partial_err và sync_full tăng cùng nhau, kiểm tra backlog và history/ID mismatch.
+Measure deltas of **`sync_full`**, **`sync_partial_ok`**, and **`sync_partial_err`** over time. If `sync_partial_err` and `sync_full` climb together, inspect backlog and history/ID mismatches.
 
-### Bước 3 — Kiểm tra output buffer và memory
+### Step 3 — Inspect Output Buffers and Memory
 
 ~~~bash
 redis-cli CLIENT LIST TYPE REPLICA
@@ -1215,115 +1215,115 @@ redis-cli INFO memory
 redis-cli MEMORY STATS
 ~~~
 
-Xem output buffer omem/oll/obl, tổng replication buffers, RSS và headroom. Coi **mem_clients_slaves=0** chỉ là một metric, không phải bằng chứng không có pending data.
+Check output buffers `omem`/`oll`/`obl`, total replication buffers, RSS, and headroom. Treat **`mem_clients_slaves=0`** as one metric only, not proof of zero pending data.
 
-### Bước 4 — Đo network và replica load
+### Step 4 — Measure Network and Replica Load
 
-- Egress primary, ingress replica.
-- Packet loss, TCP retransmission, RTT, bandwidth quota.
+- Primary egress, replica ingress.
+- Packet loss, TCP retransmissions, RTT, bandwidth quotas.
 - CPU/TLS saturation.
-- Disk I/O khi snapshot.
-- Thời gian replica load RDB.
-- Replica process OOM/restart.
+- Disk I/O during snapshots.
+- Replica RDB load time.
+- Replica process OOMs/restarts.
 
-### Bước 5 — Kiểm tra backlog
+### Step 5 — Check Backlog
 
 ~~~bash
 redis-cli CONFIG GET repl-backlog-size
 redis-cli INFO replication
 ~~~
 
-So chênh lệch offset và kích thước lịch sử còn giữ. Ước lượng cửa sổ \(B/W\) trong giờ cao điểm; kiểm tra log PSYNC rejected hoặc full sync.
+Compare offset gaps with retained history size. Estimate the $B/W$ window at peak hours; inspect logs for `PSYNC` rejections or full syncs.
 
-### Bước 6 — Quyết định thay đổi nhỏ nhất
+### Step 6 — Choose the Minimal Intervention
 
-- Nếu **backlog quá ngắn** cho downtime thường gặp: tăng có kiểm soát sau capacity review.
-- Nếu **replica nhận dữ liệu quá chậm**: sửa network/CPU/disk, không chỉ tăng buffer.
-- Nếu **full sync dùng disk quá chậm**: cân nhắc diskless sync theo phiên bản, RPO và I/O.
-- Nếu **nhiều replicas cùng full sync**: điều phối staged provisioning khi có thể.
-- Nếu **failover liên tục**: xử lý topology/restart/health checks trước.
+- If **backlog is too short** for common outages: enlarge carefully after capacity review.
+- If **replica receives data too slowly**: fix network/CPU/disk instead of only enlarging buffers.
+- If **disk-backed full sync is too slow**: evaluate diskless sync per version, RPO, and I/O.
+- If **many replicas full sync together**: stage provisioning where possible.
+- If **failovers loop**: fix topology/restart/health checks first.
 
-### Bước 7 — Kiểm chứng
+### Step 7 — Verify
 
-Một thay đổi chỉ được coi cải thiện khi:
+A change counts as an improvement only when:
 
-- Replica duy trì **master_link_status=up**.
-- sync_full không tăng lặp lại ngoài kỳ vọng.
-- sync_partial_ok tăng khi có reconnect ngắn có kiểm soát.
-- Offset gap và network backlog được kiểm soát.
-- Buffers không tăng vô hạn.
-- Redis CPU/RSS/disk và API p99 vẫn trong SLA.
+- Replica sustains **`master_link_status=up`**.
+- `sync_full` stops climbing unexpectedly.
+- `sync_partial_ok` handles controlled brief reconnects.
+- Offset gap and network backlogs stay bounded.
+- Buffers do not grow unboundedly.
+- Redis CPU/RSS/disk and API p99 remain within SLO.
 
-## 26. Case study: dataset lớn và đường truyền yếu
+## 26. Case Study: Large Dataset Over a Weak Link
 
-Một primary có:
+A primary has:
 
 ~~~text
-Dataset RAM:                70 GiB
-Kích thước RDB:             42 GiB
-Tốc độ sinh stream:         18 MiB/s (peak)
-Băng thông primary->replica: 60 MiB/s hiệu dụng
-Backlog hiện tại:          512 MiB
-Output buffer hard limit:  256 MiB (giả định)
-Replica cách primary:      khác AZ
+RAM dataset:                 70 GiB
+RDB size:                    42 GiB
+Stream generation rate:      18 MiB/s (peak)
+Primary->replica bandwidth:  60 MiB/s effective
+Current backlog:            512 MiB
+Output buffer hard limit:   256 MiB (assumed)
+Replica placement:          cross-AZ
 ~~~
 
-### 26.1. Thời gian chỉ chuyển snapshot
+### 26.1. Snapshot Transfer Time Alone
 
 \[
-42\times1024/60\approx716.8\text{ giây}
+42\times1024/60\approx716.8\text{ seconds}
 \]
 
-Tức khoảng **11 phút 57 giây**, chưa tính fork, wait, load và catch up.
+About **11 minutes 57 seconds**, excluding fork, waits, loading, and catch-up.
 
-### 26.2. Writes mới phát sinh trong 12 phút
+### 26.2. New Writes Generated Over 12 Minutes
 
-Với peak 18 MiB/s:
+At 18 MiB/s peak:
 
 \[
 18\times720=12960\text{ MiB}\approx12.66\text{ GiB}
 \]
 
-Đây là lượng stream sinh ra theo mô hình, không phải số byte chắc chắn nằm cùng lúc trong một buffer Redis.
+This is stream volume generated under the model, not bytes guaranteed to reside simultaneously in one Redis buffer.
 
-### 26.3. Backlog coverage
+### 26.3. Backlog Coverage
 
 \[
-512/18\approx28.4\text{ giây}
+512/18\approx28.4\text{ seconds}
 \]
 
-Một sự cố link 2 phút trong giờ peak rất có thể làm mất đoạn stream cần cho partial sync.
+A 2-minute link glitch during peak hours will almost certainly lose the segment needed for partial sync.
 
-### 26.4. Liệu tăng output limit có đủ?
+### 26.4. Would Raising the Output Limit Suffice?
 
-Không. Nếu replica nhận được tối đa 60 MiB/s trong trạng thái bình thường, về lý thuyết cao hơn write stream 18 MiB/s, nên replica **có thể bắt kịp** sau full sync nếu không bị CPU/disk và buffering giới hạn.
+No. If the replica receives up to 60 MiB/s normally—theoretically above the 18 MiB/s write stream—it **can catch up** post-full-sync unless bottlenecked by CPU/disk/buffering.
 
-Nhưng nếu đường truyền vì lỗi chỉ còn 5 MiB/s:
+Yet if a fault degrades the link to 5 MiB/s:
 
 ~~~text
-Stream mới:            18 MiB/s
-Nhận được:              5 MiB/s
-Tồn đọng:              13 MiB/s
+New stream:         18 MiB/s
+Received:            5 MiB/s
+Backlog growth:     13 MiB/s
 ~~~
 
-Một buffer 256 MiB có thể bị lấp đầy nhanh trong mô hình đơn giản. Tăng buffer sẽ chỉ mua thêm thời gian; cần sửa network bottleneck để có tốc độ nhận bền vững vượt write rate.
+A 256 MiB buffer fills rapidly in this simple model. Enlarging the buffer buys only extra seconds; fixing the network bottleneck is required so sustained receive rate exceeds write rate.
 
-### 26.5. Kế hoạch cải thiện
+### 26.5. Improvement Plan
 
-1. Đo stream rate peak và output queue trên Redis thật.
-2. Kiểm tra AZ link, bandwidth quota và packet loss.
-3. Tăng backlog theo downtime SLO và memory headroom.
-4. Điều chỉnh số replicas sync cùng lúc.
-5. Xem xét diskless replication nếu disk-backed là nút thắt.
-6. Kiểm tra replica load RDB/CPU.
-7. Đảm bảo persistence backup không bị thay bằng suy luận “có replica là đủ”.
-8. Kiểm thử network fault trên staging, đo số lần full/partial resync sau phục hồi.
+1. Measure peak stream rates and output queues on live Redis.
+2. Inspect AZ links, bandwidth quotas, and packet loss.
+3. Size backlog to downtime SLO and memory headroom.
+4. Stagger concurrent replica syncs.
+5. Evaluate diskless replication if disk-backed I/O is the bottleneck.
+6. Verify replica RDB loading and CPU.
+7. Ensure persistence backups are never replaced by "having replicas is enough."
+8. Test network faults in staging and measure full/partial resync counts on recovery.
 
-## 27. Bài thực hành
+## 27. Practice Exercises
 
-Thực hiện trên Redis local/staging với dữ liệu giả lập, **không chủ động ngắt kết nối production** và không thay primary/replica role trên node đang phục vụ khách hàng.
+Perform on local/staging Redis with synthetic data; **never intentionally break production links** or alter primary/replica roles on customer-facing nodes.
 
-### Bài 1 — Đọc trạng thái replication
+### Exercise 1 — Read Replication Status
 
 ~~~bash
 redis-cli INFO replication
@@ -1331,48 +1331,48 @@ redis-cli INFO stats
 redis-cli INFO memory
 ~~~
 
-Ghi lại role, offset, backlog, sync_full/sync_partial_ok/sync_partial_err.
+Record role, offsets, backlog, and `sync_full`/`sync_partial_ok`/`sync_partial_err`.
 
-### Bài 2 — Quan sát replica output buffer
+### Exercise 2 — Observe Replica Output Buffers
 
-Trên primary test có replica kết nối:
+On a test primary with connected replicas:
 
 ~~~bash
 redis-cli CLIENT LIST TYPE REPLICA
 redis-cli CONFIG GET client-output-buffer-limit
 ~~~
 
-Xác định ý nghĩa flags=S, omem, obl và oll. Nếu omem bằng 0, giải thích vì sao vẫn cần xem mem_total_replication_buffers trên Redis 7+.
+Identify `flags=S`, `omem`, `obl`, and `oll`. If `omem` is 0, explain why `mem_total_replication_buffers` still matters in Redis 7+.
 
-### Bài 3 — Ước lượng backlog coverage
+### Exercise 3 — Estimate Backlog Coverage
 
-Giả sử backlog=256 MiB và stream rate=12 MiB/s. Tính coverage khoảng **21,3 giây**. Nếu cần chống mất link 2 phút ở peak, ước lượng backlog cần bao nhiêu MiB với margin 25%.
+Given backlog = 256 MiB and stream rate = 12 MiB/s, calculate coverage (~**21.3 seconds**). If you need to survive a 2-minute link outage at peak, estimate needed backlog in MiB with a 25% margin.
 
-### Bài 4 — Tính thời gian full sync
+### Exercise 4 — Calculate Full Sync Time
 
-Với RDB 40 GiB, throughput 80 MiB/s, tính thời gian khoảng **512 giây**. Nếu RTO mong muốn phần transfer chỉ 4 phút, throughput payload tối thiểu khoảng **171 MiB/s**.
+With a 40 GiB RDB and 80 MiB/s throughput, calculate transfer time (~**512 seconds**). If target transfer RTO is just 4 minutes, calculate minimum payload throughput (~**171 MiB/s**).
 
-### Bài 5 — Phân biệt steady, partial và full
+### Exercise 5 — Distinguish Steady, Partial, and Full
 
-Vẽ sơ đồ PSYNC sau khi replica mất link 5 giây, 30 giây và 5 phút. Với backlog cố định, giải thích khi nào có cơ hội partial sync và vì sao history ID cũng quan trọng.
+Sketch `PSYNC` outcomes after a replica drops for 5 seconds, 30 seconds, and 5 minutes. With a fixed backlog, explain when partial sync applies and why history ID matters.
 
-### Bài 6 — Hard và soft output buffer
+### Exercise 6 — Hard and Soft Output Buffers
 
-Cho:
+Given:
 
 ~~~conf
 client-output-buffer-limit replica 256mb 64mb 60
 ~~~
 
-Một replica có output buffer 70 MiB trong 5 giây, sau đó còn 20 MiB. So sánh với trường hợp buffer ở 70 MiB liên tục 70 giây và trường hợp chạm 260 MiB.
+A replica hits 70 MiB output buffer for 5 seconds, then drops to 20 MiB. Contrast this with staying at 70 MiB continuously for 70 seconds, and with hitting 260 MiB.
 
-### Bài 7 — Mô hình queue tăng
+### Exercise 7 — Queue Growth Model
 
-Cho stream rate 24 MiB/s, tốc độ nhận 8 MiB/s. Tính tồn đọng sau 5, 10 và 16 giây; giải thích giới hạn của phép tính so với số liệu Redis thực.
+Given stream rate 24 MiB/s and receive rate 8 MiB/s, compute buildup after 5, 10, and 16 seconds; explain why real Redis behavior differs from the idealized formula.
 
-### Bài 8 — Diskless sync
+### Exercise 8 — Diskless Sync
 
-Tra config trên Redis test:
+Query config on test Redis:
 
 ~~~bash
 redis-cli CONFIG GET repl-diskless-sync
@@ -1380,72 +1380,72 @@ redis-cli CONFIG GET repl-diskless-sync-delay
 redis-cli CONFIG GET repl-diskless-load
 ~~~
 
-Vẽ so sánh disk-backed với diskless. Xác định phần nào vẫn cần fork, network và loading.
+Diagram disk-backed vs. diskless. Identify which parts still require forking, networking, and loading.
 
-### Bài 9 — Theo dõi sync metrics
+### Exercise 9 — Track Sync Metrics
 
-Thu INFO stats/replication ở nhiều thời điểm, tính hiệu số sync_full và sync_partial_ok. Nếu output buffer tăng đồng thời sync_full tăng, xây giả thuyết và chỉ rõ metrics cần thêm.
+Collect `INFO stats`/`replication` across multiple timestamps and compute deltas of `sync_full` and `sync_partial_ok`. If output buffers and `sync_full` climb together, form a hypothesis and list extra metrics needed.
 
-### Bài 10 — Read replica correctness
+### Exercise 10 — Replica Read Correctness
 
-Trên staging, viết Java flow SET ở primary rồi GET ở replica. Kiểm tra khả năng stale read và đề xuất cách đọc từ primary cho yêu cầu read-your-writes.
+In staging, write a Java flow running `SET` on primary and `GET` on replica. Verify stale-read potential and propose primary-read routing for read-your-writes.
 
-### Bài 11 — Redis Cluster capacity
+### Exercise 11 — Redis Cluster Capacity
 
-Một Cluster có 4 primary, mỗi shard có 2 replica, mỗi shard chứa RDB 25 GiB. Tính tổng payload egress lý thuyết nếu mọi replica phải full sync một lần. Giải thích tại sao không nên dùng kết quả để suy throughput chính xác khi thực thi đồng thời.
+A Cluster has 4 primaries, 2 replicas per shard, each shard holding a 25 GiB RDB. Calculate total theoretical egress payload if every replica full syncs once. Explain why this cannot directly predict exact concurrent throughput.
 
-### Bài 12 — Runbook sự cố
+### Exercise 12 — Incident Runbook
 
-Replica thường xuyên reconnect, backlog=128 MiB, stream peak 20 MiB/s, network bị gián đoạn 30 giây. Phân tích vì sao partial sync dễ thất bại và cách xác định xem network, output buffer hay backlog là nút thắt trước khi thay đổi cấu hình.
+A replica reconnects repeatedly; backlog = 128 MiB, peak stream 20 MiB/s, network interrupted for 30 seconds. Analyze why partial sync fails easily and how to isolate whether network, output buffers, or backlog is the bottleneck before changing configs.
 
-## 28. Câu hỏi tự đánh giá
+## 28. Self-Assessment Questions
 
-1. Redis replication đồng bộ hay bất đồng bộ theo mặc định?
-2. Full sync khác partial sync ở dữ liệu cần truyền thế nào?
-3. PSYNC sử dụng replication ID và offset làm gì?
-4. Offset là số lệnh, số key hay số byte?
-5. Replica có chắc phải full sync sau mọi failover không?
-6. Replication backlog lưu cả dataset hay đoạn stream gần đây?
-7. Làm sao ước lượng backlog coverage từ B và W?
-8. Vì sao backlog nên xét write rate peak?
-9. repl-backlog-ttl có phải thời gian retention chính xác của bytes không?
-10. Replication backlog khác replica output buffer ở đâu?
-11. Tại sao output buffer tăng khi replica nhận chậm?
-12. Hard limit và soft limit khác nhau như thế nào?
-13. Cấu hình replica 256mb 64mb 60 có ý nghĩa gì?
-14. Tại sao tăng output limit không giải quyết link chậm kéo dài?
-15. CLIENT LIST TYPE REPLICA cho biết những field nào?
-16. Vì sao mem_clients_slaves=0 không chứng minh không có replication overhead?
-17. mem_total_replication_buffers giúp quan sát điều gì?
-18. Full sync gồm những giai đoạn chính nào?
-19. Vì sao tổng thời gian full sync không bằng RDB bytes/bandwidth?
-20. Diskless sync loại bỏ bước nào và không loại bỏ bước nào?
-21. repl-diskless-sync khác repl-diskless-load ở đâu?
-22. Vì sao replica có thể không phục vụ read khi loading RDB?
-23. Khi nào Java read-after-write ở replica có thể trả stale data?
-24. WAIT và WAITAOF có biến Redis thành strong consistency không?
-25. Nếu primary có 3 replicas, tính egress full sync thế nào ở mức sơ bộ?
-26. Redis Cluster có một replication backlog cho toàn cụm không?
-27. Vì sao phải đo network egress ở primary và ingress ở replica?
-28. sync_partial_err tăng nói lên những nguyên nhân khả dĩ nào?
-29. Vì sao backup độc lập vẫn cần dù đã có nhiều replicas?
-30. Một vòng full sync rồi disconnect lặp lại cần chẩn đoán những gì?
-31. Khi nào nên tăng backlog, khi nào nên sửa network/replica disk?
-32. Nếu output buffer liên tục tăng thì batch write Java có phải nguyên nhân duy nhất?
-33. Thêm replica cùng lúc ảnh hưởng snapshot, bandwidth và COW ra sao?
-34. Có nên dùng CLIENT KILL hoặc REPLICAOF trực tiếp trên production để thử lỗi không?
-35. Những metric nào chứng minh replication đã ổn định sau một lần thay đổi?
+1. Is Redis replication synchronous or asynchronous by default?
+2. How does full sync differ from partial sync in data transferred?
+3. What do replication ID and offset do in `PSYNC`?
+4. Is offset a count of commands, keys, or bytes?
+5. Must a replica always full sync after every failover?
+6. Does the replication backlog store the entire dataset or a recent stream segment?
+7. How do you estimate backlog coverage from $B$ and $W$?
+8. Why should backlog sizing consider peak write rates?
+9. Is `repl-backlog-ttl` an exact retention duration for stream bytes?
+10. How does the replication backlog differ from replica output buffers?
+11. Why do output buffers grow when a replica ingests slowly?
+12. How do hard limits and soft limits differ?
+13. What does `replica 256mb 64mb 60` mean?
+14. Why does raising output limits fail to cure a chronically slow link?
+15. Which fields does `CLIENT LIST TYPE REPLICA` report?
+16. Why does `mem_clients_slaves=0` not prove zero replication overhead?
+17. What does `mem_total_replication_buffers` help observe?
+18. What are the main phases of a full sync?
+19. Why does total full-sync time not equal RDB bytes / bandwidth?
+20. Which step does diskless sync eliminate, and which does it keep?
+21. How does `repl-diskless-sync` differ from `repl-diskless-load`?
+22. Why might a replica fail to serve reads while loading an RDB?
+23. When can Java read-after-write on a replica return stale data?
+24. Do `WAIT` and `WAITAOF` give Redis strong consistency?
+25. If a primary has 3 replicas, how do you roughly calculate full-sync egress?
+26. Does Redis Cluster have one shared replication backlog across the whole cluster?
+27. Why measure both primary network egress and replica network ingress?
+28. What possible causes does rising `sync_partial_err` indicate?
+29. Why are independent backups still required despite having multiple replicas?
+30. What must be diagnosed in a repeated full-sync/disconnect loop?
+31. When should you enlarge the backlog vs. fix network/replica disk?
+32. If output buffers grow steadily, is Java batch writing the only possible cause?
+33. How does adding multiple replicas simultaneously affect snapshots, bandwidth, and COW?
+34. Should you run `CLIENT KILL` or `REPLICAOF` directly in production to test faults?
+35. Which metrics prove replication has stabilized after a configuration change?
 
-## 29. Tổng kết và nguyên tắc vận hành
+## 29. Summary and Operational Principles
 
-Một hệ thống Redis replication có dataset lớn cần trả lời năm câu hỏi:
+A Redis replication setup with large datasets must answer five questions:
 
-1. **Có đồng bộ phần thiếu được không?** Theo dõi PSYNC, replication ID/offset và backlog coverage.
-2. **Network có đủ capacity không?** Đo băng thông hiệu dụng, thời gian chuyển RDB và lưu lượng replication stream phát sinh trong lúc sync.
-3. **Replica có nhận dữ liệu nhanh hơn tốc độ primary tạo dữ liệu mới không?** Quan sát output buffers, CPU, I/O và khả năng catch up.
-4. **Tài nguyên đủ an toàn cho full sync không?** Dự trù fork/COW, RAM, disk, stream buffers và số replica đồng thời.
-5. **Ứng dụng đọc dữ liệu đúng yêu cầu không?** Kiểm soát read replica readiness, lag, stale reads, failover và backup.
+1. **Can missing segments resume?** Track `PSYNC`, replication ID/offset, and backlog coverage.
+2. **Does the network have enough capacity?** Measure effective bandwidth, RDB transfer times, and stream volume generated during sync.
+3. **Can replicas ingest faster than the primary generates writes?** Watch output buffers, CPU, I/O, and catch-up capacity.
+4. **Are resources safe for full sync?** Budget fork/COW, RAM, disk, stream buffers, and concurrent replica count.
+5. **Is the application reading valid data?** Control read-replica readiness, lag, stale reads, failovers, and backups.
 
-**Điểm cần nhớ:** **Replication backlog giúp nối lại phần stream bị lỡ, còn replica output buffer hấp thụ chênh lệch giữa tốc độ phát và tốc độ nhận.** Hai buffer giải quyết những giai đoạn khác nhau và không thay thế được network capacity. Với dataset lớn, hãy tính cả **RDB transfer, writes phát sinh, replica loading và catch-up**, đo INFO replication/stats/memory cùng CLIENT LIST và xử lý nguyên nhân đầy đủ trước khi chỉ tăng buffer limits.
+**Key takeaway:** **The replication backlog bridges missed stream segments after disconnects, while replica output buffers absorb rate mismatches between primary emission and replica ingestion.** Both buffers serve distinct stages and never substitute for network capacity. On large datasets, budget for **RDB transfer, intervening writes, replica loading, and catch-up**, measure `INFO replication`/`stats`/`memory` alongside `CLIENT LIST`, and fix underlying bottlenecks before merely raising buffer limits.
 
-Tài liệu tham khảo chính thức: [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/), [Redis client output buffer limits](https://redis.io/docs/latest/develop/reference/clients/), [INFO](https://redis.io/docs/latest/commands/info/) và [CLIENT LIST](https://redis.io/docs/latest/commands/client-list/).
+Official references: [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/), [Redis client output buffer limits](https://redis.io/docs/latest/develop/reference/clients/), [INFO](https://redis.io/docs/latest/commands/info/), and [CLIENT LIST](https://redis.io/docs/latest/commands/client-list/).

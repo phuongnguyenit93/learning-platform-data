@@ -1,654 +1,654 @@
-# An toàn tâm lý trong trao đổi, phản biện và thừa nhận sai sót
+# Psychological Safety in Dialogue, Dissent, and Admitting Mistakes
 
-Một nhóm phát triển họp Sprint Planning để chốt tính năng thanh toán. Một lập trình viên phát hiện phương án hiện tại có thể tính sai phí khi khách hàng đổi địa chỉ giao hàng. Người ấy im lặng vì lần trước đặt câu hỏi đã bị đáp lại: “Việc đơn giản thế mà cũng chưa rõ sao?”. Hai tuần sau, lỗi xuất hiện trên môi trường thật. Nhóm vẫn có Daily Scrum, Sprint Review và backlog được cập nhật đầy đủ, nhưng thông tin quan trọng đã không được nói ra đúng lúc.
+A development team holds Sprint Planning to finalize a payment feature. One developer spots that the current approach could miscalculate fees when customers change shipping addresses. They stay silent because the last time they asked a question, someone snapped: "How can something so basic still be unclear to you?" Two weeks later, the bug hits production. The team still held Daily Scrums, Sprint Reviews, and kept its backlog updated, yet critical information was never voiced in time.
 
-Trong môi trường Agile, **khả năng trao đổi thẳng thắn, phản biện có căn cứ và thừa nhận sai sót** là điều kiện để nhận phản hồi sớm và thích ứng. Nếu người trong nhóm ngại hỏi, ngại báo lỗi hay sợ bị quy trách nhiệm khi thử nghiệm thất bại, cơ chế “kiểm tra và điều chỉnh” (*inspect and adapt*) sẽ thiếu dữ liệu đáng tin cậy.
+In Agile environments, **the ability to speak candidly, challenge with evidence, and admit mistakes** is essential for getting early feedback and adapting. If team members hesitate to ask questions, report bugs, or fear blame when an experiment fails, the "inspect and adapt" mechanism lacks trustworthy data.
 
-Chủ đề này thuộc chương **Cộng tác và lãnh đạo** trong mô-đun **AGILE_DEVELOPMENT**. Nó làm rõ cách xây dựng an toàn tâm lý (*psychological safety*) để nhóm phát triển phần mềm có thể cộng tác, giao sản phẩm tăng dần, sử dụng user story và backlog minh bạch, vận hành Scrum hoặc Kanban hiệu quả, thực hành kỹ thuật XP và học từ những gì chưa đạt.
+This topic belongs to the **Collaboration and Leadership** chapter of the **AGILE_DEVELOPMENT** module. It explains how to build *psychological safety* so software teams can collaborate, ship software incrementally, keep user stories and backlogs transparent, run Scrum or Kanban effectively, apply XP engineering practices, and learn from shortfalls.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **an toàn tâm lý** là gì và vì sao nó hỗ trợ học hỏi, chất lượng kỹ thuật và khả năng thích ứng trong Agile.
-- Phân biệt an toàn tâm lý với sự dễ chịu, đồng thuận, thân thiết, nể nang và miễn trừ trách nhiệm.
-- Nhận diện hành vi khiến đồng đội ngại hỏi, ngại phản biện, không dám báo rủi ro hoặc che giấu sai sót.
-- Thực hành cách **nêu bất đồng dựa trên bằng chứng**, tiếp nhận phản biện và xử lý căng thẳng mà vẫn tôn trọng con người.
-- Tổ chức các hoạt động Scrum, Kanban, code review, pair programming và retrospective để khuyến khích tiếng nói thật.
-- Phân tích sự cố theo hướng học hỏi hệ thống, đồng thời giữ trách nhiệm và các yêu cầu an toàn, bảo mật cần thiết.
-- Lựa chọn những tín hiệu đánh giá và thử cải tiến nhỏ phù hợp với bối cảnh đội.
+- Explain what **psychological safety** is and why it supports learning, technical quality, and adaptability in Agile.
+- Distinguish psychological safety from niceness, constant agreement, closeness, deference, and lack of accountability.
+- Recognize behaviors that make teammates afraid to ask questions, challenge ideas, report risks, or hide mistakes.
+- Practice **raising evidence-based disagreement**, receiving critique, and navigating tension while respecting people.
+- Run Scrum, Kanban, code reviews, pair programming, and retrospectives in ways that invite honest voices.
+- Analyze incidents toward systemic learning while preserving accountability and necessary safety and security standards.
+- Select evaluation signals and run small improvement experiments suited to your team's context.
 
-## 2. An toàn tâm lý là gì?
+## 2. What Is Psychological Safety?
 
-### 2.1. Định nghĩa và phạm vi
+### 2.1. Definition and Scope
 
-Trong nghiên cứu về các nhóm làm việc, giáo sư **Amy Edmondson** mô tả an toàn tâm lý của nhóm là một **niềm tin được chia sẻ rằng nhóm đủ an toàn để các thành viên chấp nhận rủi ro giữa người với người** (*interpersonal risk taking*). Ví dụ về rủi ro này là đặt một câu hỏi tưởng như ngớ ngẩn, thừa nhận mình chưa hiểu, chỉ ra lỗi, xin giúp đỡ, đưa ý tưởng chưa hoàn chỉnh hoặc nói rằng mình không đồng ý với người có thẩm quyền.
+In research on work teams, Professor **Amy Edmondson** describes team psychological safety as a **shared belief that the team is safe for interpersonal risk taking**. Examples of such risks include asking a seemingly silly question, admitting you do not understand, pointing out a defect, asking for help, sharing an unfinished idea, or disagreeing with someone in authority.
 
-An toàn tâm lý **không có nghĩa thành viên chắc chắn sẽ không gặp bất cứ hậu quả nào**. Nó nói đến mức độ họ tin rằng việc lên tiếng **trên tinh thần xây dựng và trong phạm vi công việc** không khiến họ bị sỉ nhục, chế giễu, loại trừ hoặc trừng phạt bất công.
+Psychological safety **does not mean members will never face any consequences**. It refers to the degree to which they believe speaking up **constructively and within work scope** will not expose them to humiliation, ridicule, exclusion, or unfair punishment.
 
-Hãy so sánh:
+Compare:
 
-| Tình huống | Môi trường thiếu an toàn tâm lý | Môi trường hỗ trợ an toàn tâm lý |
+| Situation | Low Psychological Safety Environment | Environment Supporting Psychological Safety |
 | --- | --- | --- |
-| Chưa hiểu user story | Giả vờ hiểu vì sợ bị đánh giá kém | Hỏi lại và cùng bổ sung ví dụ, tiêu chí chấp nhận |
-| Thấy rủi ro kỹ thuật | Im lặng vì “kiến trúc sư đã quyết rồi” | Nêu bằng chứng, tác động và phương án kiểm chứng |
-| Làm sai một thay đổi | Che giấu lỗi, tìm người khác chịu trách nhiệm | Báo sớm, xử lý tác động và cùng xem nguyên nhân |
-| Không đồng ý với kế hoạch | Gật đầu trong cuộc họp rồi than phiền ngoài cuộc họp | Trình bày phản biện đúng lúc, cùng quyết định hướng đi |
-| Chưa biết cách làm | Cố tự giải quyết trong im lặng quá lâu | Hỏi hỗ trợ trước khi việc bị tắc nghẽn |
-| Có kết quả thử nghiệm không như mong đợi | Làm đẹp số liệu hoặc chọn chỉ nói chỉ số thuận lợi | Công bố kết quả trung thực và điều chỉnh giả thuyết |
+| Does not understand user story | Pretends to understand for fear of looking incompetent | Asks clarifying questions and co-adds examples and acceptance criteria |
+| Sees technical risk | Stays silent because "the architect already decided" | Presents evidence, impact, and verification options |
+| Makes a faulty change | Hides the mistake or shifts blame to others | Reports early, mitigates impact, and reviews causes together |
+| Disagrees with a plan | Nods in the meeting, complains afterward outside | Voices reasoned critique on time and aligns on direction |
+| Doesn't know how to proceed | Struggles alone in silence for too long | Requests help before work stalls |
+| Experiment misses expectations | Polishes numbers or reports only favorable metrics | Shares data honestly and adjusts hypotheses |
 
-Một thành viên có thể tự tin nói trong nhóm nhỏ thân thiết nhưng vẫn ngại lên tiếng khi có quản lý cấp cao. Vì vậy, an toàn tâm lý là **đặc tính được trải nghiệm trong một bối cảnh quan hệ cụ thể**, không phải nhãn cố định gắn cho tính cách một người hoặc giấy chứng nhận dành cho đội.
+A member may feel confident speaking in a small close-knit peer group yet hesitate when senior managers join. Therefore, psychological safety is an **experienced property of a specific relational context**, not a permanent personality label or a team-wide certificate.
 
-### 2.2. Điều gì *không* đồng nghĩa với an toàn tâm lý?
+### 2.2. What Psychological Safety Is *Not*
 
-| Khái niệm dễ nhầm | Phân biệt |
+| Easily Confused Concept | Distinction |
 | --- | --- |
-| **Luôn thoải mái, không căng thẳng** | Thảo luận về lỗi nghiêm trọng, từ chối một yêu cầu hoặc nhận phản hồi khó nghe có thể không thoải mái nhưng vẫn an toàn nếu mọi người được tôn trọng. |
-| **Mọi người luôn đồng ý** | Bất đồng có chất lượng là tín hiệu cho thấy những giả định khác nhau được đưa ra để kiểm chứng. |
-| **Lúc nào cũng nói lời tích cực** | Có thể và cần nêu thẳng vấn đề, giới hạn, chất lượng chưa đạt và hành vi cần thay đổi. |
-| **Không có tiêu chuẩn hoặc trách nhiệm** | Đội vẫn phải đáp ứng Definition of Done, tiêu chí bảo mật, cam kết công việc và trách nhiệm khắc phục hậu quả. |
-| **Ai nói gì cũng đúng** | Mọi ý kiến đều có thể được lắng nghe công bằng; quyết định cuối phải dựa trên dữ kiện, mục tiêu, rủi ro và trách nhiệm được xác định. |
-| **Thân thiết hoặc tin nhau tuyệt đối** | Có thể có quan hệ chuyên nghiệp và vẫn được phép hỏi, phản biện, thừa nhận chưa biết dù không phải bạn thân. |
-| **Bắt buộc ai cũng chia sẻ cảm xúc riêng tư** | Thành viên có quyền giữ ranh giới cá nhân. An toàn tâm lý không cho phép ép buộc tiết lộ thông tin ngoài nhu cầu công việc. |
+| **Always comfortable, tension-free** | Discussing critical defects, rejecting a request, or hearing tough feedback can feel uncomfortable yet remain safe when people are treated with respect. |
+| **Everyone always agrees** | Constructive disagreement signals that differing assumptions are surfacing for verification. |
+| **Only saying positive things** | Issues, limits, unmet quality, and behaviors needing change can and must be stated directly. |
+| **No standards or accountability** | Teams must still meet the Definition of Done, security criteria, work commitments, and remediation responsibilities. |
+| **Everyone's opinion is equally right** | All views deserve fair hearing; final decisions must rest on facts, goals, risks, and clear accountability. |
+| **Close friendship or absolute personal trust** | People can keep professional boundaries and still ask, challenge, and admit unknowns without being close friends. |
+| **Mandatory sharing of private emotions** | Members have the right to personal boundaries. Psychological safety never justifies forcing disclosures beyond work needs. |
 
-Điểm quan trọng: **an toàn tâm lý đi cùng trách nhiệm và tiêu chuẩn cao**. Khi một thay đổi gây lỗi, nhóm cần sửa lỗi, bảo vệ người dùng, đánh giá hậu quả và học cách phòng ngừa. Không nên nhầm “không đổ lỗi vô căn cứ” với “không cần giải trình”.
+Crucial point: **psychological safety pairs with high standards and accountability**. When a change causes a defect, the team must fix it, protect users, assess consequences, and learn prevention. Never confuse "avoiding baseless blame" with "avoiding accountability."
 
-### 2.3. Bốn kiểu môi trường để tự quan sát
+### 2.3. Four Environment Quadrants for Self-Observation
 
-Ma trận sau là **công cụ gợi ý cách suy nghĩ**, không phải một thang đo chẩn đoán chính thức:
+The following matrix is a **thinking prompt**, not a formal diagnostic scale:
 
-| | Kỳ vọng và trách nhiệm thấp | Kỳ vọng và trách nhiệm cao |
+| | Low Expectations and Accountability | High Expectations and Accountability |
 | --- | --- | --- |
-| **An toàn tâm lý thấp** | **Thờ ơ/né tránh:** ít lên tiếng, ít cùng học | **Lo sợ:** chạy theo kết quả, che giấu vấn đề, ngại nói thật |
-| **An toàn tâm lý cao** | **Dễ dãi:** thoải mái nhưng có thể thiếu nỗ lực cải tiến | **Học hỏi và thực thi:** dám hỏi, dám phản biện, cùng chịu trách nhiệm với chất lượng |
+| **Low Psychological Safety** | **Apathy / Avoidance:** little speaking up, little shared learning | **Anxiety:** chasing targets, hiding issues, fearing truth |
+| **High Psychological Safety** | **Comfort / Complacency:** pleasant yet may lack improvement drive | **Learning and Execution:** willing to ask, challenge, and co-own quality |
 
-Đích hướng tới không phải cuộc họp lúc nào cũng yên ổn. Đó là **nơi người ta đủ an toàn để nói điều khó và đủ trách nhiệm để xử lý điều vừa được nói ra**.
+The target is not meetings that always feel placid. It is **a place safe enough to say hard truths and accountable enough to act on what was just voiced**.
 
-## 3. Vì sao an toàn tâm lý quan trọng với Agile?
+## 3. Why Does Psychological Safety Matter in Agile?
 
-Agile coi trọng tương tác, cộng tác với khách hàng, phần mềm hoạt động, phản hồi trước thay đổi và cải tiến liên tục. Những điều này phụ thuộc vào việc đội **nhìn thấy hiện trạng một cách trung thực**.
+Agile prizes interactions, customer collaboration, working software, responding to change, and continuous improvement. All of these rely on the team **seeing reality honestly**.
 
-### 3.1. Minh bạch → kiểm tra → thích ứng
+### 3.1. Transparency -> Inspection -> Adaptation
 
-Scrum dựa vào các trụ cột *transparency* (minh bạch), *inspection* (kiểm tra) và *adaptation* (thích ứng). Nếu Developers không dám nói rằng một yêu cầu chưa rõ hoặc một Increment chưa đạt chất lượng, Sprint Review và Sprint Retrospective khó tạo ra điều chỉnh đúng.
+Scrum rests on the pillars of *transparency*, *inspection*, and *adaptation*. If Developers dare not say a requirement is ambiguous or an Increment fails quality standards, Sprint Review and Sprint Retrospective struggle to produce accurate adjustments.
 
 ```mermaid
 flowchart LR
-    A["Có thể hỏi, báo rủi ro và phản biện"] --> B["Thông tin công việc minh bạch hơn"]
-    B --> C["Kiểm tra giả định, chất lượng và tiến độ"]
-    C --> D["Điều chỉnh backlog, thiết kế, cách phối hợp"]
-    D --> E["Giao phần mềm và nhận phản hồi sớm"]
+    A["Safe to ask, report risks, and challenge"] --> B["Work information becomes more transparent"]
+    B --> C["Inspect assumptions, quality, and progress"]
+    C --> D["Adapt backlog, design, and collaboration"]
+    D --> E["Deliver software and get early feedback"]
     E --> A
 ```
 
-Ngược lại, nếu mọi người chỉ đưa tin tốt để giữ hình ảnh, nhóm có thể thấy một “bảng công việc xanh” nhưng thực tế đang tích tụ lỗi hoặc chờ đợi.
+Conversely, if people report only good news to protect appearances, a team may see a "green board" while defects and queues quietly pile up underneath.
 
-### 3.2. Học từ thử nghiệm và phản hồi khách hàng
+### 3.2. Learning from Experiments and Customer Feedback
 
-Phát triển sản phẩm thích ứng cần thử giả thuyết: người dùng có thật sự cần tính năng này không, lựa chọn thiết kế có dễ dùng không, phương án kỹ thuật có đủ tin cậy không. **Một thử nghiệm bác bỏ giả thuyết có thể là kết quả học tập có giá trị**, miễn là thử nghiệm được thiết kế và thực hiện có trách nhiệm.
+Adaptive product development tests hypotheses: do users truly need this feature, is the design usable, is the technical approach reliable enough? **An experiment disproving a hypothesis can be valuable learning**, provided it is designed and run responsibly.
 
-Nếu người phụ trách sợ phải thừa nhận “giả thuyết của tôi sai”, họ có thể giấu số liệu bất lợi hoặc tiếp tục đầu tư vào phương án kém hiệu quả. An toàn tâm lý giúp nhóm công bố bằng chứng sớm, cập nhật thứ tự Product Backlog hoặc dừng một hướng đi chưa có giá trị.
+If owners fear admitting "my hypothesis was wrong," they may hide unfavorable numbers or keep investing in weak approaches. Psychological safety helps teams publish evidence early, reorder the Product Backlog, or stop a low-value path.
 
-### 3.3. Chất lượng kỹ thuật và phòng ngừa lỗi
+### 3.3. Technical Quality and Defect Prevention
 
-Một kỹ sư nhìn thấy nguy cơ lỗi phân quyền nhưng không dám làm chậm kế hoạch; một người kiểm thử ngại báo lỗi vào cuối Sprint; một thành viên mới không hỏi về cách rollback: cả ba đều tạo ra khoảng trống nguy hiểm trong hệ thống.
+An engineer spots an authorization risk but fears slowing the schedule; a tester hesitates to log bugs late in the Sprint; a newcomer avoids asking about rollback steps: all three leave dangerous gaps in the system.
 
-An toàn tâm lý thúc đẩy **báo lỗi sớm, hỏi khi chưa rõ, review có thực chất và đề xuất biện pháp phòng ngừa**. Nó không thay thế kiểm thử tự động, CI, thiết kế tốt hoặc quản lý rủi ro. Nó làm cho thông tin về chất lượng **được nói ra và được xử lý**.
+Psychological safety promotes **early bug reporting, asking when unclear, substantive reviews, and proposing safeguards**. It does not replace automated testing, CI, sound design, or risk management. It ensures quality information **gets spoken aloud and acted upon**.
 
-### 3.4. Dòng công việc và khả năng dự báo
+### 3.4. Workflow and Predictability
 
-Trong Kanban, một hạng mục bị tắc ở bước review cần được nêu rõ để cả đội phối hợp gỡ. Nếu người phụ trách ngại nói “tôi cần hỗ trợ” hoặc “khối lượng việc này vượt khả năng hiện tại”, WIP có thể tăng mà nguyên nhân không được giải quyết.
+In Kanban, an item stuck in review must be surfaced so the team can help clear it. If owners hesitate to say "I need help" or "this load exceeds current capacity," WIP climbs while root causes go unsolved.
 
-Việc công khai tồn đọng và thời gian chờ phải phục vụ **cải tiến dòng chảy**, không biến thành cơ chế làm xấu hổ một cá nhân vì ticket của họ lâu hơn người khác.
+Making backlogs and wait times visible must serve **flow improvement**, never turn into shaming an individual because their ticket aged longer than someone else's.
 
-## 4. Rủi ro khi lên tiếng trong nhóm phần mềm
+## 4. Interpersonal Risks of Speaking Up in Software Teams
 
-Không phải ai cũng chịu rủi ro xã hội như nhau. Khả năng lên tiếng chịu ảnh hưởng của vai trò, thâm niên, quyền quyết định, ngôn ngữ, văn hóa giao tiếp, cách phân chia trách nhiệm và kinh nghiệm đã có trước đó.
+Not everyone faces equal social risk. Willingness to speak up is shaped by role, seniority, decision authority, language, communication culture, responsibility boundaries, and past experience.
 
-### 4.1. Bất cân xứng quyền lực
+### 4.1. Power Asymmetry
 
-Một Product Owner có thể cảm thấy dễ dàng chất vấn thứ tự ưu tiên hơn một người mới gia nhập. Một Senior Developer có thể bác bỏ thiết kế của đồng nghiệp mà không lo bị đánh giá; một Junior Developer có thể ngại đưa ra cùng ý kiến.
+A Product Owner may find questioning priority order far easier than a new joiner. A Senior Developer might dismiss a peer's design without fear of judgment; a Junior Developer may hesitate to voice the exact same concern.
 
-**Hành vi của người có quyền quyết định mang trọng lượng lớn**. Một cái thở dài, câu nói mỉa mai hoặc việc ngắt lời liên tục có thể khiến người khác hiểu rằng phản biện không được chào đón, ngay cả khi người lãnh đạo tuyên bố “cửa luôn mở”.
+**Behaviors of people with decision power carry heavy weight.** A sigh, sarcastic remark, or repeated interruption teaches others that critique is unwelcome—even if the leader claims "my door is always open."
 
-Biện pháp thực tế:
+Practical measures:
 
-- Trình bày quyết định như **giả thuyết cần kiểm chứng** khi vẫn còn bất định.
-- Mời người ít quyền lực hơn phát biểu trước khi quản lý công bố lựa chọn.
-- Cho phép phản hồi bằng văn bản hoặc gặp riêng nếu họ chưa sẵn sàng nói trong nhóm lớn.
-- Giải thích rõ ai có quyền quyết định cuối cùng và cách đưa thêm bằng chứng sau quyết định.
-- Người lãnh đạo chủ động nhận lỗi trong các quyết định thuộc trách nhiệm mình.
+- Frame decisions as **hypotheses to verify** while uncertainty remains.
+- Invite less senior voices to speak before managers announce preferences.
+- Allow written feedback or private check-ins if someone isn't ready to speak in large groups.
+- Clarify who holds final call and how to bring fresh evidence after a decision.
+- Leaders proactively own mistakes in decisions within their accountability.
 
-### 4.2. Thành kiến về năng lực và việc “biết mọi thứ”
+### 4.2. Competence Bias and the Pressure to "Know Everything"
 
-Các câu như “cái này ai cũng biết”, “sao em hỏi lại” làm người học hiểu rằng xin giúp đỡ là dấu hiệu kém năng lực. Về lâu dài, nhóm sẽ mất một cơ chế phát hiện lỗ hổng trong tài liệu, thiết kế và quy trình onboarding.
+Remarks like "everyone knows this" or "why are you asking again?" teach learners that asking for help signals incompetence. Over time, the team loses a mechanism for spotting holes in documentation, design, and onboarding.
 
-Thay bằng câu hỏi có mục đích:
+Replace with purposeful questions:
 
-> “Chỗ nào trong ví dụ chưa rõ? Nếu khó hiểu với em thì có thể tài liệu hoặc yêu cầu của chúng ta cũng chưa đủ rõ.”
+> "Which part of the example is unclear? If it's confusing to you, our docs or requirements probably aren't clear enough either."
 
-Không cần biến mọi câu hỏi thành cuộc họp dài. Có thể chỉ rõ người hỗ trợ, nguồn tham khảo và thời điểm phản hồi; điều quan trọng là **không phán xét con người vì họ chưa biết một điều hợp lý**.
+Not every question needs a long meeting. Point to helpers, references, and response times; what matters is **not judging people for reasonably not knowing something yet**.
 
-### 4.3. Nhầm bất đồng với chống đối
+### 4.3. Confusing Dissent with Insubordination
 
-Bất đồng về phương án kỹ thuật hoặc ưu tiên sản phẩm **không đồng nghĩa thiếu tinh thần đồng đội**. Ngược lại, phản biện đúng lúc có thể ngăn quyết định tốn kém.
+Disagreeing on technical options or product priorities **does not equal lacking team spirit**. On the contrary, timely critique can prevent costly mistakes.
 
-Phân biệt:
+Distinguish:
 
-- **Phản biện có ích:** nêu giả định, bằng chứng, rủi ro, câu hỏi và phương án thay thế.
-- **Tấn công cá nhân:** quy kết động cơ, chế giễu năng lực, hạ thấp người nói.
-- **Tranh luận bất tận:** lặp ý kiến mà không thêm dữ liệu, không thống nhất tiêu chí quyết định.
-- **Bất tuân có chủ ý:** sau khi đã có quyết định hợp lệ và trách nhiệm rõ, cố tình bỏ qua mà không báo rủi ro mới.
+- **Constructive dissent:** surfaces assumptions, evidence, risks, questions, and alternatives.
+- **Personal attack:** imputes motives, mocks competence, diminishes the speaker.
+- **Endless debate:** repeats opinions without adding data or agreeing on decision criteria.
+- **Deliberate noncompliance:** after a valid decision and clear ownership, intentionally ignoring it without reporting new risks.
 
-An toàn tâm lý bảo vệ việc nêu vấn đề chính đáng; nó không đòi nhóm chấp nhận lăng mạ hay bỏ qua quy trình cần thiết.
+Psychological safety protects raising legitimate concerns; it never asks a team to tolerate insults or bypass essential processes.
 
-## 5. Nói thẳng nhưng có trách nhiệm: phương pháp phản biện
+## 5. Speaking Candidly and Responsibly: How to Critique
 
-Phản biện tốt vừa tạo chỗ cho ý kiến khác biệt, vừa giúp nhóm **tiến tới quyết định**.
+Good critique both creates room for differing views and helps the team **move toward decisions**.
 
-### 5.1. Mẫu trình bày một bất đồng kỹ thuật
+### 5.1. Template for Presenting a Technical Disagreement
 
-Có thể dùng cấu trúc:
+Use this structure:
 
-1. **Mục tiêu chung:** Chúng ta đang muốn đạt kết quả gì?
-2. **Quan sát/dữ kiện:** Tôi thấy điều gì trong mã, dữ liệu, kiểm thử hoặc trải nghiệm?
-3. **Rủi ro/giả thuyết:** Điều gì có thể xảy ra? Phần nào vẫn chưa chắc chắn?
-4. **Đề nghị:** Ta có thể kiểm chứng, thay đổi hoặc ra quyết định theo cách nào?
-5. **Lời mời:** Có dữ liệu khác hoặc điểm nào tôi đang bỏ sót không?
+1. **Shared goal:** What outcome are we trying to reach?
+2. **Observation / facts:** What do I see in code, data, tests, or UX?
+3. **Risk / hypothesis:** What could happen? What remains uncertain?
+4. **Proposal:** How can we verify, adjust, or decide?
+5. **Invitation:** Is there other data or something I'm missing?
 
-Ví dụ khi nhóm định gọi API thanh toán đồng bộ trong luồng đặt hàng:
+Example when a team considers calling a synchronous payment API inside order placement:
 
-> “Mục tiêu là xác nhận đơn nhanh và tránh tính tiền hai lần. Trong log của môi trường thử nghiệm, tôi thấy có lần API phản hồi sau 12 giây. Nếu người dùng bấm lại, tôi chưa rõ cơ chế chống lặp hoạt động thế nào. Tôi đề xuất kiểm thử timeout và idempotency trước khi bật cho toàn bộ người dùng. Có trường hợp nào tôi chưa xét không?”
+> "Our goal is fast order confirmation without double-charging. In staging logs, I saw the API occasionally take 12 seconds to respond. If a user clicks again, I'm unsure how our duplicate-prevention works. I propose testing timeouts and idempotency before enabling this for all users. Are there cases I haven't considered?"
 
-Câu nói này khác với “thiết kế này tệ quá”. Nó mô tả **vấn đề có thể kiểm chứng**, không gán nhãn năng lực người thiết kế.
+This differs sharply from "this design is terrible." It describes a **verifiable issue** without labeling the designer's ability.
 
-### 5.2. Mẫu lắng nghe khi nhận phản biện
+### 5.2. Pattern for Listening to Critique
 
-Người nhận phản biện có thể áp dụng chuỗi hành động:
+Someone receiving critique can apply this sequence:
 
-- **Dừng phản ứng phòng vệ:** Để người nói hoàn tất trước khi bác bỏ.
-- **Nhắc lại điều đã hiểu:** “Bạn lo rằng timeout có thể tạo thanh toán lặp, đúng không?”
-- **Làm rõ bằng chứng:** “Lần nào xảy ra, ta có thể tái hiện ra sao?”
-- **Cảm ơn việc báo rủi ro:** “Cảm ơn vì đã chỉ ra trước lúc phát hành.”
-- **Chuyển thành hành động:** Quyết định test, thay đổi hoặc chấp nhận rủi ro với người chịu trách nhiệm rõ.
-- **Khép vòng phản hồi:** Thông báo kết quả kiểm chứng cho người nêu vấn đề.
+- **Pause defensive reactions:** Let the speaker finish before rebutting.
+- **Restate understanding:** "You're worried timeouts could trigger duplicate charges, right?"
+- **Clarify evidence:** "When did it happen, and how can we reproduce it?"
+- **Thank the risk reporter:** "Thanks for catching this before release."
+- **Turn into action:** Decide to test, change, or accept risk with an explicit owner.
+- **Close the feedback loop:** Share verification results back with whoever raised the issue.
 
-Chỉ nói “mọi ý kiến đều đáng quý” rồi không bao giờ xử lý vấn đề có thể gây tác dụng ngược: nhân viên thấy việc lên tiếng **không mang lại thay đổi**.
+Saying "all feedback is valued" while never acting on raised issues backfires: staff learn speaking up **changes nothing**.
 
-### 5.3. Tách dữ kiện, diễn giải và lựa chọn
+### 5.3. Separating Facts, Interpretations, and Options
 
-Ví dụ trong Sprint Review:
+Example from a Sprint Review:
 
-| Thành phần | Phát biểu minh họa |
+| Element | Illustrative Statement |
 | --- | --- |
-| **Dữ kiện** | “4 trong 12 người thử nghiệm không hoàn tất bước chọn địa chỉ.” |
-| **Diễn giải/giả thuyết** | “Có thể tên trường địa chỉ gây nhầm, nhưng chưa chắc đây là nguyên nhân chính.” |
-| **Tác động** | “Nếu tiếp tục như vậy, người dùng có thể bỏ dở thanh toán.” |
-| **Đề xuất kiểm chứng** | “Quan sát thêm các phiên sử dụng và thử thay nhãn cho nhóm nhỏ.” |
-| **Quyết định** | “Ưu tiên kiểm chứng giả thuyết trước khi mở rộng triển khai.” |
+| **Facts** | "4 out of 12 test users did not finish the address-selection step." |
+| **Interpretation / hypothesis** | "The address field label might confuse people, though we aren't sure yet it's the main cause." |
+| **Impact** | "If this continues, users may abandon checkout." |
+| **Verification proposal** | "Observe more sessions and test revised labels with a small group." |
+| **Decision** | "Prioritize testing the hypothesis before rolling out wider." |
 
-Cách tách này giúp mọi người tranh luận về **mức độ tin cậy của thông tin** thay vì bảo vệ “ý kiến của mình”.
+Separating these lets people debate **evidence reliability** rather than defending "my opinion."
 
-### 5.4. Phản biện một phương án không đồng nghĩa phủ nhận một con người
+### 5.4. Critiquing an Approach Without Rejecting the Person
 
-| Cách nói dễ làm giảm an toàn | Cách nói rõ ràng và tôn trọng hơn |
+| Phrasing That Erodes Safety | Clearer and More Respectful Phrasing |
 | --- | --- |
-| “Bạn lúc nào cũng viết code rối.” | “Hàm này có ba trách nhiệm; tôi khó xác định thay đổi phí sẽ tác động đến đâu.” |
-| “Chắc chắn giải pháp của tôi tốt hơn.” | “Tôi thấy phương án A ít phụ thuộc hơn ở trường hợp X; ta so với B theo độ trễ và công sức vận hành nhé?” |
-| “Lỗi này cơ bản quá, sao không thấy?” | “Kiểm thử ranh giới này đang thiếu. Ta thêm test và xem vì sao pipeline chưa phát hiện sớm.” |
-| “Không kịp là do nhóm backend chậm.” | “Bước kiểm chứng hợp đồng API đang chờ bốn ngày; ta cần xem điều kiện bàn giao và năng lực xử lý.” |
-| “Quản lý đã quyết rồi, không bàn nữa.” | “Quyết định hiện tại là A do thời hạn và rủi ro B; nếu có bằng chứng về lỗi bảo mật, hãy báo ngay để xem xét lại.” |
+| "You always write messy code." | "This function handles three responsibilities; it's hard to trace where fee changes propagate." |
+| "My solution is obviously better." | "Option A seems to have fewer dependencies in case X; shall we compare it with B on latency and ops effort?" |
+| "This bug is so basic—how did you miss it?" | "Boundary tests here are missing. Let's add coverage and check why the pipeline didn't catch it early." |
+| "We're late because backend is slow." | "API contract verification has waited four days; we need to review handoff conditions and capacity." |
+| "Management already decided, drop it." | "Current decision is A due to timeline and risk B; if security-flaw evidence emerges, report it immediately to revisit." |
 
-Phản hồi hữu ích **cụ thể, dựa trên hành vi hoặc sản phẩm công việc, có tác động rõ và hướng đến việc cần sửa**.
+Useful feedback is **specific, grounded in behavior or work artifacts, clear about impact, and oriented toward what needs fixing**.
 
-## 6. Lãnh đạo xây an toàn tâm lý bằng hành vi nào?
+## 6. Which Leader Behaviors Build Psychological Safety?
 
-An toàn tâm lý không thể chỉ giao cho Scrum Master hoặc phòng nhân sự. Người có quyền quyết định sản phẩm, kỹ thuật và nhân sự đều góp phần tạo ra môi trường mà đội trải nghiệm hằng ngày.
+Psychological safety cannot be outsourced to the Scrum Master or HR. People holding product, technical, and personnel decision power all shape the environment a team experiences daily.
 
-### 6.1. Thừa nhận giới hạn hiểu biết của chính mình
+### 6.1. Admitting Limits to Your Own Knowledge
 
-Một người lãnh đạo có thể nói:
+A leader can say:
 
-> “Tôi nghiêng về phương án này nhưng chưa chắc phần xử lý retry an toàn. Ai có ví dụ hoặc dữ kiện phản biện không?”
+> "I lean toward this option, though I'm not yet sure the retry logic is safe. Who has counterexamples or data?"
 
-Lời mời chỉ có giá trị khi người ấy **không làm xấu mặt** người phản biện sau đó. Đặt câu hỏi về giới hạn hiểu biết là cách giảm sự chênh lệch vị thế trong cuộc thảo luận.
+This invitation holds value only if the speaker **does not embarrass** the person who pushes back afterward. Questioning one's own knowledge reduces status asymmetry in the discussion.
 
-### 6.2. Mời phản biện trước khi công bố kết luận
+### 6.2. Inviting Critique Before Announcing Conclusions
 
-Khi người quản lý nêu lựa chọn đầu tiên bằng giọng chắc chắn, các thành viên có thể thuận theo dù có thông tin khác. Một trình tự khác:
+When a manager states their preferred option first with certainty, members often defer despite holding contrary facts. An alternative sequence:
 
-1. Xác định mục tiêu và tiêu chí quyết định.
-2. Yêu cầu mỗi người xem xét riêng, có thể ghi ý tưởng trước khi thảo luận.
-3. Mời các góc nhìn đa dạng, đặc biệt người trực tiếp vận hành hoặc kiểm thử.
-4. So sánh bằng chứng, mức bất định và trade-off.
-5. Công bố quyết định, người chịu trách nhiệm, lý do và tín hiệu sẽ khiến nhóm xem lại.
+1. Define goal and decision criteria.
+2. Ask everyone to review individually, perhaps jotting ideas down before discussion.
+3. Invite varied perspectives, especially those directly operating or testing the system.
+4. Compare evidence, uncertainty, and trade-offs.
+5. Announce the decision, accountable owner, rationale, and signals that would trigger revisiting it.
 
-**Người lãnh đạo không cần nhường quyền quyết định cho mọi người trong mọi trường hợp.** Nhưng họ cần làm cho cách lắng nghe và ra quyết định minh bạch.
+**Leaders need not hand every decision over to group vote.** Yet they must make listening and decision-making transparent.
 
-### 6.3. Phản ứng đầu tiên khi có người báo lỗi
+### 6.3. The First Reaction When Someone Reports a Bug
 
-Một tình huống thường bộc lộ văn hóa đội nhanh nhất là **phút đầu tiên sau khi ai đó báo tin xấu**.
+A moment that reveals team culture fastest is **the first minute after someone delivers bad news**.
 
-Phản ứng hạn chế học hỏi:
+Learning-stifling reaction:
 
-> “Ai làm? Tại sao lỗi đơn giản này lại lọt? Để tôi biết ai phải chịu trách nhiệm.”
+> "Who did this? How did such a simple bug slip through? Tell me who is responsible."
 
-Phản ứng hỗ trợ học hỏi và giải quyết:
+Learning- and resolution-supporting reaction:
 
-> “Cảm ơn vì báo sớm. Hiện lỗi ảnh hưởng đến người dùng nào? Chúng ta cần làm gì ngay để giảm tác động? Sau khi ổn định, mình sẽ xem chuỗi điều kiện khiến lỗi lọt qua.”
+> "Thanks for flagging this early. Which users are affected right now? What do we do immediately to cut impact? Once stable, we'll trace the chain of conditions that let it slip."
 
-Sau khi hệ thống ổn định, vẫn cần đánh giá việc tuân thủ quy trình, quyết định thiếu thận trọng hoặc vi phạm có chủ ý theo cơ chế công bằng. **Không tìm vật tế thần** không có nghĩa **không có trách nhiệm**.
+After stabilization, teams still evaluate process adherence, careless decisions, or willful violations through fair mechanisms. **Avoiding scapegoats** never means **no accountability**.
 
-### 6.4. Làm gương trong việc nhận sai
+### 6.4. Modeling How to Admit Mistakes
 
-Nếu lãnh đạo chốt thời hạn bất hợp lý dù kỹ thuật đã báo rủi ro, một câu nhận trách nhiệm cụ thể có thể là:
+If a leader locks an unrealistic deadline despite engineering flagging risks, a concrete ownership statement sounds like:
 
-> “Tôi đã quyết định giữ ngày phát hành khi chúng ta chưa xác minh được trường hợp timeout. Quyết định đó góp phần tạo rủi ro. Tôi sẽ cùng nhóm đổi quy tắc đánh giá mức sẵn sàng trước phát hành.”
+> "I decided to hold the release date before we had verified timeout behavior. That choice contributed to the risk. I'll work with the team to change our pre-release readiness criteria."
 
-Câu này hữu ích hơn lời xin lỗi chung “nếu ai thấy khó chịu”. Nó nêu **hành động của chính mình** và **thay đổi có thể kiểm chứng**.
+This helps far more than a vague apology like "if anyone felt upset." It names **one's own action** and a **verifiable change**.
 
-### 6.5. Bảo vệ người nêu cảnh báo chính đáng
+### 6.5. Protecting Legitimate Risk Reporters
 
-Cần tránh hành vi trả đũa như loại người báo rủi ro khỏi cuộc họp, hạ đánh giá hiệu suất vì họ nêu phản biện có căn cứ, hoặc đổ lỗi cho người phát hiện lỗi. Nếu hành vi gây hại hoặc quấy rối xảy ra, đội cần dùng **quy trình phản ánh và xử lý phù hợp của tổ chức**, không ép người chịu tác động giải quyết trong một buổi retrospective công khai.
+Avoid retaliatory acts like dropping risk reporters from meetings, downgrading performance ratings for evidence-based dissent, or blaming whoever found a bug. If harmful conduct or harassment occurs, teams must use **proper organizational reporting and handling channels**, never forcing affected individuals to resolve it in a public retrospective.
 
-## 7. Từ cuộc họp Agile đến hành vi cụ thể
+## 7. From Agile Ceremonies to Concrete Behaviors
 
-### 7.1. Backlog refinement: cho phép nói “chưa rõ”
+### 7.1. Backlog Refinement: Making It Safe to Say "Not Clear Yet"
 
-Trong buổi làm rõ Product Backlog Item, câu hỏi có ích gồm:
+During Product Backlog Item clarification, helpful questions include:
 
-- “Người dùng nào nhận giá trị từ hạng mục này và vì sao?”
-- “Có ví dụ ranh giới hoặc trường hợp lỗi nào chưa được mô tả?”
-- “Điều gì còn bất định về dữ liệu, phân quyền, tích hợp?”
-- “Có giả thuyết nào đang bị xem như sự thật?”
-- “Hạng mục có quá lớn để kiểm chứng sớm không?”
+- "Which users get value from this item, and why?"
+- "Are there boundary examples or error cases not yet described?"
+- "What remains uncertain about data, permissions, or integrations?"
+- "Are any assumptions currently being treated as fact?"
+- "Is this item too big to verify early?"
 
-Một user story như “Là người mua, tôi muốn lưu địa chỉ để đặt hàng nhanh hơn” cần trao đổi thêm về người dùng ẩn danh, địa chỉ đã xóa, phân quyền và dữ liệu cá nhân. Nếu thành viên ngại hỏi, đội có thể ước lượng hoặc cam kết dựa trên những giả định khác nhau.
+A user story like "As a shopper, I want to save addresses to check out faster" needs discussion on guest users, deleted addresses, authorization, and personal data. If members hesitate to ask, the team ends up estimating or committing based on mismatched assumptions.
 
-**Kết quả tốt của refinement** không phải tất cả đều nói “đã rõ”, mà là **những điểm chưa rõ quan trọng được nhìn thấy và có cách giải quyết**.
+**A good refinement outcome** is not everyone claiming "all clear," but **surfacing critical unknowns and agreeing how to resolve them**.
 
-### 7.2. Sprint Planning: cam kết dựa trên năng lực thật
+### 7.2. Sprint Planning: Commitments Grounded in Real Capacity
 
-Trong Scrum, Developers lựa chọn các Product Backlog Item cho Sprint và xây kế hoạch thực hiện nhằm đạt Sprint Goal. Khi có áp lực từ mục tiêu kinh doanh, nhóm cần được phép nêu năng lực, phụ thuộc, rủi ro, công việc hỗ trợ và kiểm thử thực tế.
+In Scrum, Developers select Product Backlog Items for the Sprint and build a plan to reach the Sprint Goal. Under business deadline pressure, teams must be allowed to voice real capacity, dependencies, risks, support load, and testing work.
 
-Một thành viên nói “tôi chưa chắc phần tích hợp có thể xong trong Sprint này” đang cung cấp **thông tin dự báo**, không mặc định chống lại mục tiêu. Nếu điều đó bị trừng phạt, kế hoạch lần sau có thể trở nên lạc quan giả tạo.
+A member saying "I'm not sure integration can finish this Sprint" supplies **forecasting data**, not automatic resistance to goals. If punished for saying so, future plans turn falsely optimistic.
 
-Người điều phối có thể hỏi:
+A facilitator can ask:
 
-> “Giả định nào phải đúng để kế hoạch này khả thi? Nếu giả định sai, chúng ta điều chỉnh phạm vi thế nào để vẫn giữ Sprint Goal?”
+> "Which assumptions must hold for this plan to be feasible? If they fail, how do we adjust scope while preserving the Sprint Goal?"
 
-### 7.3. Daily Scrum: làm rõ trở ngại, tránh báo cáo để được chấm điểm
+### 7.3. Daily Scrum: Surfacing Obstacles Without Status-Grading
 
-Daily Scrum là sự kiện cho Developers kiểm tra tiến độ hướng tới Sprint Goal và điều chỉnh Sprint Backlog khi cần. Nó **không phải cuộc họp để từng người chứng minh mình bận thế nào**.
+Daily Scrum is an event for Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog as needed. It is **not a meeting to prove how busy each person was**.
 
-Những phát biểu cần được đón nhận:
+Statements to welcome:
 
-- “Tôi chưa hiểu luồng xác thực và cần người hỗ trợ 30 phút.”
-- “Task này đang bị chặn bởi dữ liệu từ đối tác.”
-- “Tôi phát hiện yêu cầu mới khiến cách triển khai hiện tại không an toàn.”
-- “Chúng ta đang làm quá nhiều việc song song; nên hoàn tất hai thay đổi trước.”
+- "I don't understand the auth flow yet and need 30 minutes of help."
+- "This task is blocked on partner data."
+- "I noticed the new requirement makes our current implementation unsafe."
+- "We have too much parallel work; let's finish two changes first."
 
-Nếu người quản lý dùng Daily Scrum để công khai chê trách “hôm qua sao làm ít thế”, cả nhóm sẽ có động cơ giấu trở ngại.
+If a manager uses Daily Scrum to scold publicly—"why did you finish so little yesterday?"—the whole team gains an incentive to hide obstacles.
 
-### 7.4. Sprint Review: nói thật về kết quả với bên liên quan
+### 7.4. Sprint Review: Telling Stakeholders the Truth About Results
 
-Sprint Review là cơ hội kiểm tra Increment và điều chỉnh hướng đi với bên liên quan. Một sản phẩm được demo tốt chưa chắc tạo giá trị; người xem cần được phép phản biện một giả định hoặc chỉ ra trải nghiệm khó dùng.
+Sprint Review is an opportunity to inspect the Increment and adapt direction with stakeholders. A polished demo does not prove value; attendees must be allowed to challenge assumptions or point out clunky UX.
 
-Đội có thể nói rõ:
+A team can state clearly:
 
-> “Increment này đã đạt Definition of Done. Tuy nhiên, thử nghiệm ban đầu chưa cho thấy tỷ lệ hoàn tất đặt hàng cải thiện. Chúng tôi đề xuất kiểm tra lại giả thuyết về bước nhập địa chỉ trước khi xây tiếp ba tính năng liên quan.”
+> "This Increment meets our Definition of Done. However, early trials haven't shown improved checkout completion rates yet. We propose re-testing our address-entry hypothesis before building three related features."
 
-Thông điệp này thể hiện **trung thực về kết quả** mà không đánh đồng việc giả thuyết chưa đúng với năng lực kém.
+This conveys **honesty about outcomes** without equating an unconfirmed hypothesis with poor team skill.
 
-### 7.5. Sprint Retrospective: phản tư về hệ thống, không tìm người có lỗi
+### 7.5. Sprint Retrospective: Reflecting on the System, Not Hunting Culprits
 
-Một retrospective có ích cần:
+A useful retrospective needs:
 
-1. Mô tả sự kiện và tác động với dữ liệu.
-2. Mời mọi người chia sẻ góc nhìn mà không bị ngắt lời, kể cả quan điểm thiểu số.
-3. Nhận diện điều đang giúp nhóm và điều cản trở chất lượng hoặc luồng công việc.
-4. Chọn **một hoặc vài** thay đổi nhỏ có người phụ trách và tín hiệu kiểm chứng.
-5. Ở lần sau, xem thay đổi có tác dụng gì.
+1. Describing events and impacts with data.
+2. Inviting every perspective without interruption, including minority views.
+3. Identifying what helps the team and what slows quality or workflow.
+4. Selecting **one or a few** small changes with owners and verification signals.
+5. Inspecting next cycle whether those changes worked.
 
-Có thể dùng ghi ý kiến riêng trước cuộc họp, hình thức phản hồi bằng văn bản hoặc cách điều phối lần lượt để giảm tác động của người nói nhiều nhất. Tuy vậy, **không nên ép tất cả thành viên kể chuyện cá nhân hoặc công khai một trải nghiệm nhạy cảm**.
+Silent pre-meeting idea gathering, written feedback, or round-robin facilitation can limit dominance by the loudest voice. Even so, **never pressure members to share personal stories or expose sensitive experiences publicly**.
 
-### 7.6. Kanban: minh bạch dòng công việc mà không biến thành giám sát cá nhân
+### 7.6. Kanban: Making Workflow Visible Without Personal Surveillance
 
-Trong Kanban, các tín hiệu như WIP, work item age, cycle time và throughput có thể giúp cả đội xác định nơi cần hỗ trợ. Hãy hỏi:
+In Kanban, signals like WIP, work item age, cycle time, and throughput help teams spot where assistance is needed. Ask:
 
-> “Hạng mục đang chờ review đã bốn ngày. Điều kiện gì khiến nó chưa chuyển được? Ta cần giảm WIP, chia nhỏ việc hay điều chỉnh chính sách review?”
+> "This item has waited in review for four days. What is keeping it from moving? Should we lower WIP, split work smaller, or adjust review policies?"
 
-Tránh:
+Avoid:
 
-> “Ticket của bạn lâu hơn trung bình hai ngày, nghĩa là bạn làm chậm nhóm.”
+> "Your ticket took two days longer than average, meaning you're slowing the team."
 
-Chỉ số về hạng mục mô tả **hành trình của công việc trong một hệ thống**, chịu ảnh hưởng bởi phụ thuộc, chờ đợi và độ phức tạp. Dùng nó để làm xấu hổ cá nhân sẽ làm mọi người có xu hướng thao túng trạng thái hoặc không nhận việc khó.
+Item metrics describe **work moving through a system**, shaped by dependencies, queues, and complexity. Using them to shame individuals pushes people to game statuses or dodge hard work.
 
-## 8. Cộng tác kỹ thuật: code review, pair programming và bất đồng thiết kế
+## 8. Technical Collaboration: Code Review, Pair Programming, and Design Disagreements
 
-### 8.1. Code review tập trung vào mã và rủi ro
+### 8.1. Code Reviews Focused on Code and Risk
 
-Một review đáng tin cậy nên thảo luận về:
+A trustworthy review discusses:
 
-- Hành vi có đúng acceptance criteria và các trường hợp ranh giới không?
-- Có nguy cơ dữ liệu, bảo mật, hiệu năng hay lỗi hồi quy nào?
-- Mã có dễ hiểu và kiểm thử được không?
-- Có phương án đơn giản hơn, với đánh đổi được mô tả rõ không?
-- Pipeline/test có tín hiệu gì cần chú ý?
+- Does behavior match acceptance criteria and edge cases?
+- Are there data, security, performance, or regression risks?
+- Is the code understandable and testable?
+- Is there a simpler option with clearly stated trade-offs?
+- Do pipeline or test signals raise concerns?
 
-Có thể phân biệt mức độ phản hồi:
+Feedback severity can be labeled:
 
-| Cách đánh dấu | Ý nghĩa | Ví dụ |
+| Label | Meaning | Example |
 | --- | --- | --- |
-| **Blocker** | Rủi ro nghiêm trọng cần giải quyết trước khi merge theo tiêu chuẩn đội | Có thể truy cập dữ liệu người dùng khác |
-| **Major** | Vấn đề đáng kể cần trao đổi/giải quyết hoặc chấp nhận rủi ro có lý do | Trường hợp timeout chưa được xử lý |
-| **Suggestion** | Phương án cải thiện, không nhất thiết là điều kiện merge | Đổi tên biến cho dễ đọc |
-| **Question** | Cần hiểu quyết định trước khi đánh giá | “Nếu API trả 409 thì hệ thống làm gì?” |
-| **Nit** | Chi tiết nhỏ, nên tránh kéo dài quá mức | Một lựa chọn format đã có công cụ chuẩn hóa |
+| **Blocker** | Severe risk that must be resolved before merge per team standards | Possibility of accessing another user's data |
+| **Major** | Significant issue needing discussion/fix or reasoned risk acceptance | Unhandled timeout scenario |
+| **Suggestion** | Improvement idea, not necessarily a merge gate | Renaming a variable for readability |
+| **Question** | Need to understand a choice before evaluating | "What happens if the API returns 409?" |
+| **Nit** | Minor detail; avoid dragging out debates | Formatting choice already handled by standard tools |
 
-Nhãn trên là **quy ước minh họa**, không phải chuẩn bắt buộc. Khi dùng, đội cần thống nhất ý nghĩa để tránh hiểu nhầm rằng mọi lời góp ý đều là yêu cầu bắt buộc.
+These labels are **illustrative conventions**, not mandatory rules. When adopted, teams must align on definitions so every comment isn't mistaken for a hard block.
 
-### 8.2. Khi người review và tác giả không đồng ý
+### 8.2. When Reviewer and Author Disagree
 
-Một trình tự ngắn:
+A brief sequence:
 
-1. Nhắc lại hành vi cần đạt, ràng buộc và tiêu chí chất lượng.
-2. Mô tả **hai lựa chọn** và rủi ro của mỗi lựa chọn.
-3. Nếu dữ liệu chưa đủ, viết test hoặc thử nghiệm nhỏ để phân biệt.
-4. Xác định ai chịu trách nhiệm quyết định theo quy ước đội.
-5. Ghi lý do cần thiết; chấp nhận quyết định sau khi đã nêu rủi ro, tiếp tục quan sát.
+1. Restate target behavior, constraints, and quality criteria.
+2. Describe **both options** and each option's risks.
+3. If data is lacking, write a test or small spike to distinguish them.
+4. Confirm who decides per team convention.
+5. Record rationale if needed; commit to the decision once risks are voiced, and keep observing.
 
-Nếu bất đồng liên quan lỗi bảo mật nghiêm trọng, quyền riêng tư hoặc nghĩa vụ pháp lý, phải tuân thủ chính sách kiểm soát rủi ro và kênh xử lý phù hợp; không thể bỏ qua chỉ vì “đa số đồng ý”.
+If disagreement involves severe security bugs, privacy, or legal obligations, risk-control policies and proper escalation channels apply; never waive them merely because "the majority agrees."
 
-### 8.3. Pair programming và việc học từ người khác
+### 8.3. Pair Programming and Learning from Others
 
-Trong pair programming, người có kinh nghiệm không nên liên tục giật bàn phím hoặc chế giễu ý tưởng. Thay vào đó có thể nói: “Hãy thử viết test cho trường hợp này, rồi chúng ta cùng xem thiết kế hiện tại hỗ trợ ra sao.” Một cặp làm việc tốt cho phép người đang gõ được giải thích suy nghĩ, và người quan sát đưa ra giả định, câu hỏi, rủi ro.
+During pair programming, experienced members should not constantly grab the keyboard or mock ideas. Instead, say: "Let's write a test for this case and see how the current design handles it." Good pairing lets the driver explain their reasoning while the navigator raises assumptions, questions, and risks.
 
-Tư duy này phù hợp XP: chất lượng kỹ thuật và học hỏi nhóm cùng hỗ trợ việc phát hành nhỏ, nhận phản hồi nhanh và cải tiến liên tục.
+This fits XP: technical quality and team learning support small releases, fast feedback, and continuous improvement.
 
-## 9. Thừa nhận sai sót: trách nhiệm, học hỏi và xử lý sự cố
+## 9. Admitting Mistakes: Accountability, Learning, and Incident Handling
 
-Làm phần mềm trong điều kiện bất định đồng nghĩa có lúc giả định sai, kiểm thử thiếu hoặc quyết định chưa tối ưu. An toàn tâm lý giúp các lỗi và dấu hiệu bất thường được nêu sớm, nhưng **không xóa nghĩa vụ giảm thiểu hậu quả**.
+Building software under uncertainty means assumptions sometimes miss, tests fall short, or choices prove suboptimal. Psychological safety brings bugs and anomalies to light early, yet **never erases the duty to mitigate harm**.
 
-### 9.1. Ba loại tình huống cần phân biệt
+### 9.1. Three Distinct Situations
 
-| Tình huống | Ví dụ | Cách xử lý phù hợp |
+| Situation | Example | Appropriate Handling |
 | --- | --- | --- |
-| **Sai sót có thể phòng ngừa trong quy trình đã biết** | Bỏ qua kiểm tra quan trọng dù đã có hướng dẫn rõ | Sửa hậu quả, tìm lý do kiểm soát không hoạt động; hướng dẫn, cải tiến hoặc xử lý trách nhiệm công bằng tùy bối cảnh |
-| **Sự cố trong hệ thống phức tạp** | Hai dịch vụ hoạt động riêng lẻ đúng nhưng tương tác tạo lỗi hiếm gặp | Xây timeline, phân tích điều kiện hệ thống, bổ sung tín hiệu và biện pháp kiểm soát |
-| **Thử nghiệm có chủ đích trong vùng bất định** | Nguyên mẫu được phép thử cho thấy người dùng không cần tính năng | Ghi lại điều học được, điều chỉnh giả thuyết; không coi mọi kết quả không đạt kỳ vọng là lỗi cá nhân |
+| **Preventable slip within a known process** | Skipping a critical check despite explicit guidelines | Fix impact, trace why controls failed; coach, improve process, or apply fair accountability depending on context |
+| **Incident in a complex system** | Two services work properly alone yet interact to trigger a rare failure | Build timeline, analyze system conditions, add observability and safeguards |
+| **Deliberate experiment in uncertain territory** | Approved prototype shows users do not want a feature | Document learning, revise hypotheses; avoid treating every unconfirmed outcome as personal failure |
 
-Đây là khung phân biệt để suy nghĩ, **không tự động quyết định mức độ vi phạm**. Hành vi cố ý gây hại, gian lận hoặc vi phạm an toàn cần xử lý qua quy trình chính thức theo chính sách tổ chức và pháp luật áp dụng. Các buổi học hỏi của đội không thay thế quy trình điều tra cần thiết.
+This framing guides thinking; it **does not automatically determine disciplinary severity**. Deliberate harm, fraud, or safety breaches require formal investigation under organizational policy and applicable law. Team learning sessions never replace necessary formal investigations.
 
-### 9.2. Lúc đang có sự cố: ưu tiên người dùng và giảm thiểu tác động
+### 9.2. During an Active Incident: Prioritize Users and Cut Impact
 
-Một chuỗi hành động điển hình:
+A typical action sequence:
 
-1. **Báo dấu hiệu và mức ảnh hưởng:** ai bị tác động, chức năng nào, khi nào bắt đầu, thông tin nào đã chắc chắn.
-2. **Ổn định hệ thống:** tạm dừng triển khai tiếp, vô hiệu hóa tính năng, rollback hoặc áp dụng biện pháp đã được chuẩn bị khi an toàn.
-3. **Phân công điều phối rõ:** ai theo dõi kỹ thuật, ai liên lạc với bên liên quan, ai ghi lại timeline.
-4. **Cập nhật thông tin theo sự thật đã xác minh:** phân biệt điều quan sát được và giả thuyết.
-5. **Sau khi ổn định**, tiến hành xem xét để học và cải tiến.
+1. **Report symptoms and impact:** who is affected, which function, when it began, what facts are confirmed.
+2. **Stabilize the system:** pause further deployments, toggle off features, roll back, or apply prepared mitigations when safe.
+3. **Assign clear coordination roles:** technical lead, stakeholder communications, timeline scribe.
+4. **Update strictly on verified facts:** separate observed behavior from hypotheses.
+5. **Once stabilized**, conduct a review to learn and improve.
 
-Trong lúc sự cố đang diễn ra, tranh luận “ai tạo ra lỗi” thường không giúp giảm ảnh hưởng. Tuy nhiên, khi cần đưa ra quyết định khẩn có rủi ro, vẫn phải làm rõ người chịu trách nhiệm và giới hạn thẩm quyền.
+Mid-incident, arguing "who caused this bug" rarely reduces impact. However, when risky emergency choices arise, clear owners and authority boundaries remain essential.
 
-### 9.3. Postmortem không đổ lỗi theo kiểu quy kết cá nhân
+### 9.3. Blameless Postmortems Without Scapegoating
 
-Một *blameless postmortem* tập trung vào **điều kiện hệ thống, thông tin sẵn có và chuỗi quyết định** khiến sự cố có thể xảy ra. Câu hỏi hay:
+A *blameless postmortem* focuses on **system conditions, available information, and decision chains** that allowed an incident to happen. Useful questions:
 
-- Những người liên quan đã nhìn thấy dữ liệu gì ở thời điểm quyết định?
-- Vì sao phương án đó có vẻ hợp lý trong bối cảnh lúc ấy?
-- Cơ chế kiểm thử, review, cảnh báo hoặc rollback nào chưa hoạt động như kỳ vọng?
-- Có điều kiện tổ chức nào góp phần tạo áp lực hoặc làm rút ngắn bước kiểm chứng?
-- Chúng ta có thể bổ sung rào chắn nào để giảm khả năng hoặc mức độ ảnh hưởng lần sau?
+- What data did those involved see at the time of each decision?
+- Why did that option appear reasonable in that moment's context?
+- Which testing, review, alerting, or rollback mechanisms failed to perform as expected?
+- Did organizational conditions add pressure or shortcut verification?
+- What guardrails can we add to reduce likelihood or impact next time?
 
-Một postmortem cần tránh đi tìm “người đáng trách nhất”, nhưng **không được viết lại lịch sử để che giấu quyết định hoặc vi phạm**. Minh bạch sự kiện và trách nhiệm phải đi cùng sự công bằng.
+A postmortem avoids hunting for "the guiltiest person," yet **must never rewrite history to hide decisions or violations**. Transparency of facts and accountability must accompany fairness.
 
-### 9.4. Mẫu postmortem minh họa
+### 9.4. Illustrative Postmortem Template
 
 ```markdown
-# Sự cố: phí giao hàng bị tính sai cho một nhóm đơn hàng
+# Incident: Shipping fee miscalculated for a subset of orders
 
-## Tác động
-- Người dùng nào bị ảnh hưởng?
-- Khoảng thời gian, số lượng trường hợp và mức độ nghiêm trọng?
-- Biện pháp bảo vệ người dùng / khắc phục thiệt hại?
+## Impact
+- Which users were affected?
+- Duration, volume, and severity?
+- User protection / remediation steps taken?
 
-## Dòng thời gian (ghi giờ và nguồn dữ liệu)
-- 09:10: triển khai phiên bản X
-- 09:25: cảnh báo tỷ lệ tính phí bất thường
-- 09:32: đội hỗ trợ chuyển thông tin đến nhóm kỹ thuật
-- 09:45: tạm vô hiệu hóa thay đổi liên quan
-- 10:20: xác nhận trở lại hành vi mong đợi
+## Timeline (include timestamps and data sources)
+- 09:10: version X deployed
+- 09:25: abnormal fee-calculation rate alert triggered
+- 09:32: support escalated reports to engineering
+- 09:45: related change temporarily disabled
+- 10:20: expected behavior confirmed restored
 
-## Sự kiện đã xác minh
-- Quy tắc ngưỡng phí xuất hiện tại hai nơi.
-- Test ở ngưỡng giá trị chưa có trong bộ kiểm tra chạy CI.
+## Verified Facts
+- Fee threshold rule existed in two separate places.
+- Boundary-value tests were missing from CI runs.
 
-## Những điểm chưa rõ
-- Vì sao trường hợp này không được phát hiện khi review?
-- Giám sát nào nên báo sớm hơn?
+## Open Questions
+- Why wasn't this case caught during review?
+- Which monitoring signal should have alerted sooner?
 
-## Điều kiện góp phần
-- Phụ thuộc và kiến thức nghiệp vụ nằm rải rác.
-- Thay đổi lớn nên review khó đối chiếu toàn bộ.
+## Contributing Conditions
+- Dependencies and domain rules were scattered.
+- Large change size made full review verification difficult.
 
-## Cải tiến có người phụ trách và điều kiện hoàn thành
-- Bổ sung test ranh giới và xác minh tích hợp.
-- Thống nhất một nguồn quy tắc phí.
-- Bổ sung tín hiệu cảnh báo phí bất thường.
-- Kiểm tra hiệu quả ở các lần phát hành tiếp theo.
+## Improvements with Owners and Completion Criteria
+- Add boundary tests and integration verification.
+- Consolidate fee rules into a single source of truth.
+- Add abnormal-fee alerting signals.
+- Verify effectiveness across upcoming releases.
 ```
 
-Tất cả mốc thời gian và sự kiện trên **chỉ là ví dụ giả định**. Trong sự cố thật, không nên tự điền kết luận khi bằng chứng chưa đủ.
+All timestamps and facts above are **hypothetical examples**. In a real incident, never fill in conclusions without sufficient evidence.
 
-### 9.5. Không biến “5 Whys” thành 5 lần hỏi “ai làm sai?”
+### 9.5. Don't Turn "5 Whys" into Five Rounds of "Who Messed Up?"
 
-Kỹ thuật hỏi “Vì sao?” nhiều lần có thể giúp mở rộng nguyên nhân, nhưng sự cố phần mềm thường có **nhiều yếu tố tương tác** chứ không có một chuỗi nguyên nhân tuyến tính duy nhất.
+Asking "Why?" repeatedly can broaden root-cause thinking, yet software failures usually stem from **multiple interacting factors** rather than a single linear chain.
 
-Ví dụ:
+Example:
 
-- “Vì sao sai phí?” → hai nơi định nghĩa quy tắc khác nhau.
-- “Vì sao có hai nơi?” → quy tắc hình thành qua nhiều thay đổi, chưa có ranh giới sở hữu rõ.
-- “Vì sao không phát hiện?” → thiếu test ranh giới và kiểm tra tích hợp.
-- “Vì sao thiếu test?” → các trường hợp ranh giới không xuất hiện trong trao đổi yêu cầu.
-- “Vì sao trao đổi chưa đủ?” → bước refinement ít người kiểm thử tham gia, có áp lực phát hành.
+- "Why was the fee wrong?" -> two places defined different rules.
+- "Why were there two places?" -> rules evolved over several changes without clear ownership boundaries.
+- "Why wasn't it caught?" -> missing boundary tests and integration checks.
+- "Why were tests missing?" -> edge cases never surfaced during requirements discussion.
+- "Why was discussion insufficient?" -> few testers joined refinement, and release pressure was high.
 
-Những câu trả lời này gợi ý **nhiều đường cải tiến cùng lúc**. Không nên kết luận đơn giản rằng “lỗi do người viết code chưa cẩn thận”.
+These answers point to **several parallel improvements**. Never stop at a simplistic "coder wasn't careful enough."
 
-## 10. An toàn tâm lý trong nhóm làm việc từ xa và đa vai trò
+## 10. Psychological Safety in Remote and Multi-Role Teams
 
-Trong nhóm phân tán, giao tiếp bằng văn bản dễ mất ngữ cảnh. Một bình luận ngắn như “Sai rồi” có thể gây hiểu là bác bỏ con người, dù người viết chỉ muốn báo lỗi.
+In distributed teams, text communication easily strips context. A terse comment like "Wrong" can feel like a personal dismissal even when the writer only meant to flag a bug.
 
-### 10.1. Trình bày phản hồi rõ ngữ cảnh
+### 10.1. Provide Context-Rich Written Feedback
 
-Nên cung cấp:
+Supply:
 
-- Đoạn mã, hành vi hoặc dữ liệu cụ thể.
-- Mức độ ảnh hưởng và điều đang muốn làm rõ.
-- Đề xuất hoặc câu hỏi kiểm chứng.
-- Nhận biết điều gì vẫn là giả thuyết.
-- Tên người hoặc kênh cần tham gia nếu quyết định vượt thẩm quyền.
+- Specific code snippet, behavior, or data.
+- Severity of impact and what needs clarifying.
+- Concrete proposal or verification question.
+- Acknowledgment of what remains a hypothesis.
+- Who or which channel should weigh in if authority is exceeded.
 
-Ví dụ trong pull request:
+Example in a pull request:
 
-> “Ở trường hợp token hết hạn, API hiện trả 500. Theo hợp đồng giao tiếp, tôi hiểu trường hợp này nên trả 401; chúng ta có test integration cho nhánh đó chưa? Đây là điểm cần xử lý trước khi merge vì ảnh hưởng trải nghiệm đăng nhập.”
+> "For expired tokens, the API currently returns 500. Per our interface contract, I understand this should return 401; do we have an integration test covering that branch? This needs resolution before merge since it affects login experience."
 
-Cách này giúp người đọc hiểu **cơ sở phản biện và mức ưu tiên**, giảm khả năng tưởng rằng họ đang bị công kích.
+This shows **the basis and priority of the critique**, lowering the chance the author feels attacked.
 
-### 10.2. Đảm bảo tiếng nói của người ít hiện diện
+### 10.2. Ensuring Quieter or Remote Voices Are Heard
 
-- Gửi trước tài liệu và mục tiêu để người cần thời gian suy nghĩ có cơ hội chuẩn bị.
-- Dùng vòng góp ý bằng văn bản trước khi người có chức vụ cao nêu quan điểm.
-- Luân phiên thời gian họp nếu đội làm ở nhiều múi giờ.
-- Tóm tắt quyết định và lý do bằng văn bản để người vắng mặt có thể bổ sung dữ liệu sau.
-- Không xem im lặng là đồng ý chắc chắn; hãy xác nhận mức hiểu biết và các trở ngại bằng cách phù hợp.
+- Send materials and goals ahead of time so reflective thinkers can prepare.
+- Use silent written input rounds before senior roles state opinions.
+- Rotate meeting times when teams span time zones.
+- Summarize decisions and rationale in writing so absent members can add data later.
+- Never assume silence equals definite agreement; verify understanding and obstacles via appropriate channels.
 
-Có người phát biểu ít vì thói quen giao tiếp hoặc vì đang tập trung lắng nghe, **không thể suy ra chắc chắn họ thiếu an toàn tâm lý**. Cần hỏi bằng nhiều cách và tôn trọng lựa chọn của từng người.
+Some people speak less out of communication habit or deep listening; **never infer from quietness alone that they lack psychological safety**. Offer multiple ways to contribute and respect individual preferences.
 
-### 10.3. Bảo vệ quyền riêng tư và ranh giới cá nhân
+### 10.3. Protecting Privacy and Personal Boundaries
 
-Khi thu thập phản hồi về môi trường nhóm:
+When gathering feedback on team climate:
 
-- Không buộc người tham gia kể trải nghiệm nhạy cảm trước đám đông.
-- Tránh gắn tên người với câu trả lời khảo sát nếu không cần thiết.
-- Không công bố dữ liệu nhóm quá nhỏ khiến người trả lời dễ bị nhận diện.
-- Hạn chế quyền truy cập, nói rõ mục đích dùng dữ liệu và thời gian lưu giữ theo quy định.
-- Với hành vi quấy rối, phân biệt đối xử hoặc nguy cơ an toàn nghiêm trọng, dùng các kênh phản ánh/điều tra chuyên trách.
+- Never compel members to share sensitive personal experiences in front of a group.
+- Avoid tying names to survey responses unless necessary.
+- Do not publish small-group cuts that make respondents easily identifiable.
+- Restrict data access and state usage purpose and retention limits per policy.
+- For harassment, discrimination, or serious safety risks, use dedicated reporting/investigation channels.
 
-Một retrospective có thể giúp sửa cách phối hợp; nó **không thay thế** cơ chế bảo vệ và xử lý vi phạm chính thức.
+A retrospective can improve collaboration; it **never replaces** formal protection and misconduct-handling mechanisms.
 
-## 11. Làm sao biết môi trường đang cải thiện?
+## 11. How Do You Know the Environment Is Improving?
 
-An toàn tâm lý là trải nghiệm của con người và khó đo bằng một con số duy nhất. Không nên coi số ý kiến trong cuộc họp, số lỗi được báo hoặc khảo sát “điểm an toàn” là bằng chứng trực tiếp để xếp loại cá nhân.
+Psychological safety is a human experience and resists reduction to one number. Never treat meeting comment counts, logged bug counts, or "safety scores" as direct metrics to rank individuals.
 
-### 11.1. Quan sát hành vi và chất lượng trao đổi
+### 11.1. Observing Behaviors and Dialogue Quality
 
-Có thể xem:
+Consider watching:
 
-| Tín hiệu | Điều có thể cho thấy | Cần tránh kết luận vội |
+| Signal | What It May Indicate | What Not to Jump to Concluding |
 | --- | --- | --- |
-| Thành viên tự nêu trở ngại, thiếu rõ ràng, yêu cầu hỗ trợ | Người trong đội có cơ hội báo khó khăn sớm | Nhiều báo cáo hơn không tự chứng minh an toàn hơn; cũng có thể là hệ thống đang có nhiều lỗi |
-| Phản biện xuất hiện trước quyết định lớn | Nhiều giả định/rủi ro được nhận diện kịp thời | Ít bất đồng không chắc là vấn đề nếu đội thực sự có bằng chứng rõ |
-| Ý kiến thiểu số được ghi nhận và phản hồi | Người ít tiếng nói có cơ hội ảnh hưởng vào quyết định | Mời phát biểu hình thức chưa đủ nếu kết quả luôn bị bỏ qua |
-| Sau sự cố có hành động cải tiến được hoàn tất | Đội chuyển điều học được thành thay đổi thực | Nhiều action item nhưng không có tác dụng có thể là gánh nặng thủ tục |
-| Review, retro và refinement có những câu hỏi thực chất | Cấu trúc sinh hoạt hỗ trợ học hỏi | Số lượng comment hoặc thời gian họp không bằng chất lượng |
-| Các thành viên có thể xin giúp đỡ mà không bị hạ thấp | Rào cản liên cá nhân có thể đang giảm | Cần kiểm tra bối cảnh, không ép mọi người thể hiện cảm xúc |
+| Members proactively surface blockers, ambiguities, and help requests | People have room to raise trouble early | More reports alone do not prove higher safety; the system may simply have more defects |
+| Critique appears before major decisions | More assumptions and risks get caught in time | Low disagreement isn't automatically an issue if evidence is truly clear |
+| Minority views are recorded and addressed | Quieter voices can influence decisions | Token invitations mean nothing if input is routinely ignored |
+| Post-incident improvements are actually finished | Team turns lessons into real changes | Lots of action items with no effect can become bureaucratic overhead |
+| Reviews, retros, and refinement feature substantive questions | Ceremonies genuinely support learning | Comment counts or meeting length do not equal quality |
+| Members ask for help without being belittled | Interpersonal barriers may be dropping | Check context; never force displays of emotion |
 
-### 11.2. Khảo sát ngắn và trao đổi định tính
+### 11.2. Short Surveys and Qualitative Check-Ins
 
-Nếu tổ chức có cơ chế bảo mật thông tin phù hợp, có thể hỏi mức độ đồng ý với các câu như:
+If the organization uses proper confidentiality safeguards, ask agreement with prompts like:
 
-1. “Trong nhóm, tôi có thể nói rằng mình chưa hiểu một vấn đề công việc.”
-2. “Tôi có thể nêu rủi ro dù người phụ trách phương án là người có kinh nghiệm hoặc thẩm quyền cao.”
-3. “Khi một sự cố xảy ra, chúng tôi tập trung tìm nguyên nhân và cải thiện cách làm.”
-4. “Ý kiến phản biện được xem xét nghiêm túc ngay cả khi quyết định cuối khác với đề xuất.”
-5. “Tôi có thể yêu cầu hỗ trợ trước khi công việc gặp vấn đề nghiêm trọng.”
+1. "On this team, I can say when I don't understand a work issue."
+2. "I can raise risks even when the proposal owner holds high seniority or authority."
+3. "When an incident occurs, we focus on finding causes and improving how we work."
+4. "Dissenting views are considered seriously even when the final call differs."
+5. "I can ask for help before work hits a critical wall."
 
-Các câu trên là **gợi ý thực hành, không phải bộ công cụ khảo sát chuẩn hóa hay thang đo lâm sàng**. Kết quả chỉ có ý nghĩa khi đội tin rằng phản hồi được xử lý đúng mục đích, không dùng để đánh giá người trả lời. Với nhóm nhỏ, nên ưu tiên trao đổi tự nguyện, cấu trúc bảo mật phù hợp và quan sát thay đổi thực tế thay vì cố công bố tỷ lệ có thể tiết lộ danh tính.
+These items are **practical prompts, not a standardized survey instrument or clinical scale**. Results hold meaning only when members trust feedback serves improvement rather than personal evaluation. For small teams, prioritize voluntary dialogue, proper confidentiality, and observing real behavioral shifts over publishing rates that risk exposing identities.
 
-### 11.3. Kết hợp tín hiệu cộng tác với kết quả sản phẩm
+### 11.3. Combining Collaboration Signals with Product Outcomes
 
-An toàn tâm lý là điều kiện hỗ trợ, **không phải mục tiêu kết quả duy nhất**. Khi thử cải thiện, theo dõi thêm:
+Psychological safety is an enabling condition, **not the sole end goal**. When testing improvements, also track:
 
-- Chất lượng hạng mục được làm rõ và mức độ phải sửa yêu cầu muộn.
-- Thời gian phát hiện rủi ro/điều kiện chặn công việc.
-- Lỗi hồi quy và thời gian xử lý sự cố.
-- Khả năng hoàn tất Increment phù hợp với Definition of Done.
-- Thời gian dòng công việc, đặc biệt phần chờ review và các bước bàn giao.
-- Kết quả người dùng, như mức hoàn tất tác vụ hoặc phản hồi thực tế.
+- Quality of refined items and frequency of late requirements rework.
+- Speed of detecting risks and blocking conditions.
+- Regression defects and incident resolution time.
+- Ability to finish Increments meeting the Definition of Done.
+- Workflow durations, especially review queues and handoff steps.
+- User outcomes, such as task completion or real-world feedback.
 
-Nếu mọi người nói rằng họ thoải mái hơn nhưng vấn đề đã phản ánh không bao giờ được xử lý, cần xem lại cách đội **khép vòng hành động**. Ngược lại, nếu nhiều lỗi được báo sớm hơn trong giai đoạn đầu, đó có thể là dấu hiệu việc che giấu đã giảm; phải xem chất lượng tổng thể và xu hướng lâu hơn trước khi kết luận.
+If people say they feel more comfortable yet raised issues are never resolved, examine how the team **closes action loops**. Conversely, if more defects are reported earlier at first, hiding may have dropped; inspect overall quality and longer trends before concluding.
 
-## 12. Tình huống thực hành: phản biện trước khi phát hành tính năng thanh toán
+## 12. Practice Scenario: Challenging a Payment Release
 
-Giả sử đội phát triển ứng dụng đặt hàng đang chuẩn bị phát hành tính năng “lưu địa chỉ giao hàng”. Trong Sprint Planning, Product Owner muốn giao toàn bộ chức năng trong một Sprint. Một Developers mới tham gia phát hiện hai rủi ro: địa chỉ lưu có thể hiển thị sai tài khoản, và quy tắc phí vận chuyển không tính lại khi đổi tỉnh thành.
+Suppose an ordering-app team prepares to release "save shipping address." At Sprint Planning, the Product Owner wants the entire capability shipped in one Sprint. A newer Developer spots two risks: saved addresses might render on the wrong account, and shipping fee rules do not recalculate when changing provinces.
 
-### 12.1. Cách xử lý khiến nhóm mất tiếng nói
+### 12.1. Handling That Silences the Team
 
-- Người phụ trách cắt lời: “Chúng ta đã chốt rồi, đừng phức tạp hóa.”
-- Developers thấy chưa đủ thời gian nhưng vẫn nhận toàn bộ công việc để tránh bị đánh giá.
-- Code review có câu “thứ cơ bản vậy cũng sai à?”.
-- Test phân quyền bị hoãn để kịp demo.
-- Sau phát hành, lỗi xảy ra; retro tập trung tìm người “làm mất Sprint Goal”.
+- The lead cuts them off: "We locked this already—stop complicating things."
+- Developers see time is tight yet accept the full load to avoid poor judgment.
+- Code reviews include comments like "how do you get something this basic wrong?"
+- Authorization tests are deferred to make the demo.
+- Post-release, a bug hits; retro hunts for who "broke the Sprint Goal."
 
-Hệ quả không chỉ là bầu không khí kém. **Thông tin rủi ro không vào quyết định**, tiêu chí chất lượng bị bỏ qua và phản hồi thực tế đến quá muộn.
+The fallout goes beyond sour morale. **Risk data never entered decisions**, quality standards were skipped, and real feedback arrived too late.
 
-### 12.2. Cách xử lý có an toàn tâm lý và trách nhiệm
+### 12.2. Handling with Psychological Safety and Accountability
 
-1. Product Owner nhắc lại mục tiêu: giảm thời gian đặt hàng cho người dùng quay lại; có thể giảm phạm vi để đạt mục tiêu một cách an toàn.
-2. Developers nêu dữ kiện: đường đi lưu địa chỉ cần kiểm tra phân quyền; khi thay địa chỉ, phí cần tính lại theo dữ liệu mới.
-3. Nhóm xác định hạng mục có thể giao tăng dần: lưu **một địa chỉ** cho tài khoản đã đăng nhập, chọn lại và tính phí đúng; hoãn quản lý nhiều địa chỉ hoặc nhập từ danh bạ.
-4. Bổ sung acceptance criteria: một tài khoản chỉ thấy dữ liệu của mình; cập nhật địa chỉ tính lại phí; lỗi tính phí không dẫn đến số tiền cuối cùng khác với số đã xác nhận.
-5. Nhóm xác định yêu cầu DoD liên quan: kiểm thử phân quyền, trường hợp phí ranh giới, CI đạt và cách phát hiện lỗi sau phát hành.
-6. Trong Sprint, Daily Scrum nêu thẳng phụ thuộc chưa xử lý; công việc được điều chỉnh theo Sprint Goal thay vì giấu việc chậm.
-7. Sprint Review trình bày cả Increment đã đạt và những giả thuyết còn cần người dùng kiểm chứng.
-8. Retrospective xem điểm chưa rõ đã được phát hiện ở giai đoạn nào, bước trao đổi nào hữu ích và cần thay đổi gì cho Sprint sau.
+1. Product Owner restates the goal: cut checkout time for returning users; scope can shrink to meet the goal safely.
+2. Developers present facts: saving addresses requires authorization checks; changing address must recalculate shipping fees on fresh data.
+3. The team picks an incremental slice: save **one address** per signed-in account, reselect it, and recalculate fees accurately; defer multiple-address management and contact imports.
+4. Add acceptance criteria: accounts see only their own data; updating address updates fees; fee calculation errors never charge an amount different from what was confirmed.
+5. Align on DoD checks: authorization tests, fee-boundary cases, passing CI, and post-release error monitoring.
+6. Mid-Sprint, Daily Scrum surfaces open dependencies candidly; work adapts around the Sprint Goal instead of hiding delays.
+7. Sprint Review presents both the completed Increment and hypotheses still awaiting user validation.
+8. Retrospective inspects when unknowns surfaced, which dialogue helped, and what to tune next Sprint.
 
-**Bài học:** người phản biện không chỉ “được phép nói”, mà **thông tin phản biện thay đổi quyết định và giảm rủi ro sản phẩm**.
+**Lesson:** dissenters were not merely "allowed to talk"—**their critique reshaped decisions and lowered product risk**.
 
-### 12.3. Khi vẫn có bất đồng sau khi đã thảo luận
+### 12.3. When Disagreement Persists After Discussion
 
-Giả sử Product Owner muốn phát hành rộng để kịp chiến dịch, trong khi Developers cảnh báo kiểm thử phân quyền chưa đạt. Cách ra quyết định phải phân biệt:
+Suppose the Product Owner wants a wide launch to hit a campaign date, while Developers warn authorization tests fail. Decision-making must distinguish:
 
-- **Trade-off về phạm vi hoặc thứ tự ưu tiên:** có thể thảo luận và chọn lựa theo giá trị, chi phí, thời điểm.
-- **Tiêu chuẩn chất lượng, bảo mật, nghĩa vụ bắt buộc:** không thể bỏ qua bằng cách yêu cầu thành viên “linh hoạt” hoặc im lặng.
+- **Trade-offs on scope or priority:** discussable and negotiable by value, cost, and timing.
+- **Quality standards, security, mandatory obligations:** never bypassed by asking members to "be flexible" or stay quiet.
 
-Nếu Increment không đáp ứng Definition of Done thì theo Scrum Guide, nó **không được coi là Increment hoàn thành**. Việc xử lý có thể là giảm phạm vi, cải thiện cách kiểm chứng hoặc thay đổi kế hoạch phát hành; không phải gây áp lực để nhóm đánh dấu chất lượng đạt khi thực tế chưa đạt.
+If an Increment fails the Definition of Done, per the Scrum Guide, it **cannot be considered a finished Increment**. Responses include trimming scope, improving verification, or adjusting release plans—never pressuring the team to mark failed quality as done.
 
-## 13. Kế hoạch cải tiến thực tế trong bốn tuần
+## 13. A Practical Four-Week Improvement Plan
 
-Một đội đang gặp khó trong phản biện có thể thử một vòng nhỏ như sau. Đây là **mẫu tham khảo**, không phải chương trình bắt buộc hoặc bảo đảm kết quả.
+A team struggling with candid critique can try a small cycle as follows. This is a **reference example**, not a mandatory program or guaranteed outcome.
 
-| Thời điểm | Thử nghiệm nhóm | Dấu hiệu cần xem |
+| Timing | Team Experiment | Signals to Watch |
 | --- | --- | --- |
-| **Tuần 1 — Nhìn hiện trạng** | Hỏi riêng/tự nguyện các tình huống khiến thành viên ngại hỏi, báo lỗi; quan sát cuộc họp và review | Điểm nào khiến tiếng nói bị ngắt? Có nhóm vai trò nào ít được lắng nghe? |
-| **Tuần 2 — Sửa cách đối thoại** | Thống nhất quy ước: nêu quan sát, tác động, câu hỏi, đề xuất; điều phối để ý kiến thiểu số xuất hiện trước quyết định | Phản biện có cụ thể và được xử lý? Có giảm mỉa mai, quy kết? |
-| **Tuần 3 — Đưa vào công việc kỹ thuật** | Thử phân loại comment PR theo mức độ, rút ngắn hàng chờ review; trong Daily Scrum nêu blocker không quy trách cá nhân | Có vấn đề quan trọng được phát hiện sớm? Thời gian chờ và lỗi có biến chuyển? |
-| **Tuần 4 — Học từ kết quả** | Retrospective về chính thử nghiệm: điều có ích, tác dụng phụ, điều cần giữ/bỏ | Thành viên có thấy tiếng nói được tôn trọng và biến thành hành động? |
+| **Week 1 — See current state** | Ask privately/voluntarily what makes asking or reporting bugs hard; observe meetings and reviews | Where are voices cut off? Are specific roles rarely heard? |
+| **Week 2 — Fix dialogue habits** | Agree on norm: state observation, impact, question, proposal; facilitate minority views before deciding | Is critique concrete and acted on? Do sarcasm and blaming drop? |
+| **Week 3 — Embed in technical work** | Try classifying PR comments by severity, trim review queues; surface blockers blamelessly in Daily Scrum | Are serious issues caught earlier? Do wait times and defects shift? |
+| **Week 4 — Learn from results** | Retrospect on the experiment itself: what helped, side effects, what to keep/drop | Do members feel heard and see action follow? |
 
-Lãnh đạo nên chọn **một đến hai hành vi thực sự có thể duy trì**, chẳng hạn “không ngắt lời khi người khác báo rủi ro” và “mọi cảnh báo nghiêm trọng đều có người phản hồi, thời hạn xem xét”. Khi thành viên đã từng bị phản ứng tiêu cực, niềm tin có thể cần nhiều lần trải nghiệm nhất quán để cải thiện; một buổi công bố nguyên tắc mới là chưa đủ.
+Leaders should pick **one or two genuinely sustainable behaviors**, such as "never interrupt when someone reports a risk" and "every critical alert gets a responder and review timeline." When members have faced negative reactions before, trust may take repeated consistent experiences to rebuild; announcing a new poster principle once is not enough.
 
-### 13.1. Quy ước nhóm ngắn gọn để áp dụng
+### 13.1. Concise Team Working Agreement to Apply
 
-Một ví dụ **working agreement** có thể cùng nhau hiệu chỉnh:
+An example **working agreement** teams can tailor together:
 
-> **Chúng tôi nêu vấn đề sớm và tôn trọng con người.** Khi phản biện, mô tả bằng chứng và tác động; khi nhận phản biện, hỏi để hiểu trước khi bác bỏ. Chúng tôi báo lỗi và trở ngại kịp thời, bảo vệ người dùng, giữ trách nhiệm xử lý và tìm cách cải thiện hệ thống. Quyết định có người chịu trách nhiệm; khi có bằng chứng mới, chúng tôi có quyền yêu cầu xem xét lại theo kênh phù hợp.
+> **We surface issues early and respect people.** When critiquing, we describe evidence and impact; when receiving critique, we ask to understand before rebutting. We report bugs and blockers promptly, protect users, own remediation, and look for systemic fixes. Decisions have clear owners; when new evidence arrives, we hold the right to request a review through proper channels.
 
-Quy ước có ích khi mọi người **thấy nó được thực hành**, đặc biệt trong lúc áp lực cao hoặc khi người lãnh đạo cũng là một phần của vấn đề.
+An agreement helps when everyone **sees it practiced**, especially under high pressure or when a leader is part of the problem.
 
-## 14. Những ngộ nhận cần sửa
+## 14. Misconceptions to Correct
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “An toàn tâm lý tức là không được phê bình.” | Có thể phê bình thẳng việc làm, hành vi hoặc quyết định; tránh sỉ nhục và quy chụp con người. |
-| “Nhóm an toàn là nhóm không có xung đột.” | Xung đột về ý tưởng, ưu tiên hoặc đánh đổi là bình thường; cần quản lý cách đối thoại và quyết định. |
-| “Không đổ lỗi nghĩa là không ai phải chịu trách nhiệm.” | Cần khắc phục hậu quả, giải trình và xử lý vi phạm công bằng, đồng thời học từ yếu tố hệ thống. |
-| “Trưởng nhóm nói cởi mở là nhóm đã an toàn.” | Phải xem phản ứng thực tế khi có ý kiến khó nghe, báo lỗi hoặc thất bại. |
-| “Người ít nói chắc chắn không có ý kiến.” | Im lặng có nhiều nguyên nhân; cần tạo kênh phản hồi khác nhau và không ép buộc. |
-| “Tất cả quyết định phải đồng thuận tuyệt đối.” | Mọi góc nhìn có thể được nghe; quyền quyết định và điều kiện xem lại vẫn cần rõ ràng. |
-| “Càng nhiều comment code review càng tốt.” | Chất lượng phản hồi và khả năng xử lý rủi ro quan trọng hơn số lượng comment. |
-| “Retrospective xong là vấn đề đã được giải quyết.” | Hành động cải tiến phải có người phụ trách và được kiểm chứng trong công việc sau đó. |
-| “Cần che bớt lỗi để bảo vệ tinh thần đội.” | Che giấu lỗi gây hại cho người dùng và đội; báo lỗi sớm phải được hỗ trợ và xử lý. |
-| “Sự cố do một người tạo ra nên không cần xem quy trình.” | Cá nhân có thể phải giải trình, nhưng vẫn cần tìm điều kiện hệ thống để ngăn lặp lại. |
-| “An toàn tâm lý thay thế test, CI và các quy định.” | Cần cả môi trường dám báo rủi ro lẫn các biện pháp kỹ thuật, vận hành và tuân thủ. |
-| “Điểm khảo sát an toàn thấp nghĩa là một người lãnh đạo tồi.” | Phải xem bối cảnh, phương pháp thu thập, tín hiệu đa chiều và biến động theo thời gian. |
+| "Psychological safety means no criticism allowed." | Work, behavior, or decisions can be critiqued directly; avoid humiliating or labeling people. |
+| "A safe team has zero conflict." | Conflict over ideas, priorities, or trade-offs is normal; manage dialogue and decision flow. |
+| "Blameless means nobody is accountable." | Remediate harm, maintain accountability, and handle misconduct fairly while learning from systemic factors. |
+| "Team lead says 'be open,' so the team is safe." | Look at real reactions when someone shares hard news, reports a bug, or fails. |
+| "Quiet members definitely have no opinions." | Silence has many causes; create varied feedback channels without coercing speech. |
+| "Every decision needs 100% consensus." | Every view can be heard; decision authority and revisit triggers must still stay clear. |
+| "More code review comments is always better." | Feedback quality and risk handling matter far more than comment volume. |
+| "Finishing the retro means the problem is solved." | Improvement actions need owners and verification in subsequent work. |
+| "Hide minor bugs to protect team morale." | Hiding bugs harms users and teams; early reports must be supported and resolved. |
+| "One person caused the incident, so skip process review." | Individuals may answer for choices, yet systemic conditions must still be addressed to stop recurrence. |
+| "Psychological safety replaces tests, CI, and policies." | Both a speak-up environment and technical, operational, and compliance controls are required. |
+| "Low safety survey score means a bad leader." | Examine context, collection method, multi-dimensional signals, and trends over time. |
 
-## 15. Câu hỏi ôn tập và bài tập áp dụng
+## 15. Review Questions and Applied Exercises
 
-**Câu hỏi 1.** Một Senior Developer nói: “Mọi người cứ phản biện thoải mái”, nhưng sau đó thường ngắt lời thành viên mới. Vấn đề nằm ở tuyên bố, hành vi hay cấu trúc quyền lực? Hãy đề xuất hai thay đổi có thể quan sát được.
+**Question 1.** A Senior Developer says, "Feel free to push back anytime," yet repeatedly interrupts new hires. Is the issue in statements, behavior, or power structure? Propose two observable changes.
 
-**Câu hỏi 2.** Trong Sprint Planning, một người cho rằng hạng mục quá lớn nhưng không dám nêu vì Product Owner đã hứa ngày phát hành. Hãy viết một câu phản biện có mục tiêu chung, dữ kiện, rủi ro và đề xuất.
+**Question 2.** During Sprint Planning, someone thinks an item is too big yet stays quiet because the Product Owner already promised a release date. Write a critique containing shared goal, facts, risk, and proposal.
 
-**Câu hỏi 3.** Một lỗi phát sinh sau khi merge, nhưng tác giả báo ngay và cùng đội rollback. Cần nhận diện những trách nhiệm nào trong giai đoạn xử lý sự cố? Sau đó nên hỏi gì trong postmortem để vừa học vừa công bằng?
+**Question 3.** A defect occurs after merge, yet the author reports it immediately and helps roll back. What responsibilities apply during incident response? What should the postmortem ask afterward to stay both educational and fair?
 
-**Câu hỏi 4.** Bảng Kanban cho thấy nhiều hạng mục chờ review quá lâu. Vì sao đánh giá người có ticket lâu nhất là “làm chậm nhóm” có thể làm số liệu kém đáng tin? Hãy đề xuất chính sách cải thiện luồng.
+**Question 4.** A Kanban board shows many items stalling in review. Why might labeling the person with the oldest ticket as "slowing the team" corrupt metrics? Propose a flow-improvement policy.
 
-**Câu hỏi 5.** Một kết quả thử nghiệm cho thấy tính năng mới không cải thiện tỷ lệ hoàn tất thanh toán. Vì sao điều này có thể vẫn là một kết quả hữu ích? Hãy mô tả cách thông báo trong Sprint Review.
+**Question 5.** An experiment shows a new feature did not raise checkout completion. Why can this still be a useful outcome? Describe how to present it at Sprint Review.
 
-**Bài tập tình huống:** Nhóm của bạn có ba vai trò: người quyết định ưu tiên sản phẩm, người phát triển và người kiểm thử. Thiết kế cuộc họp 20 phút để thảo luận một rủi ro phát hành:
+**Scenario Exercise:** Your team includes three roles: product priority owner, developer, and tester. Design a 20-minute meeting to discuss a release risk:
 
-1. Dành 3 phút mô tả mục tiêu và dữ kiện.
-2. Dành 4 phút cho mỗi người ghi riêng giả định và rủi ro.
-3. Dành 6 phút lắng nghe từng góc nhìn, không ngắt lời.
-4. Dành 5 phút chọn phương án theo rủi ro và mục tiêu, ghi người chịu trách nhiệm.
-5. Dành 2 phút xác nhận câu hỏi còn mở và thời điểm xem lại.
+1. Spend 3 minutes stating goal and facts.
+2. Spend 4 minutes for each person to privately note assumptions and risks.
+3. Spend 6 minutes hearing each view without interruption.
+4. Spend 5 minutes picking an option based on risk and goal, naming an owner.
+5. Spend 2 minutes confirming open questions and revisit timing.
 
-Sau cuộc họp, đánh giá: **có ý kiến quan trọng nào xuất hiện? Có quyết định rõ? Người nêu rủi ro có nhận được phản hồi?** Không đánh giá thành công chỉ theo số người đã phát biểu.
+Afterward, evaluate: **did any critical view surface? Is there a clear decision? Did the risk reporter receive follow-through?** Never judge success solely by how many people talked.
 
-## 16. Tóm tắt trọng tâm
+## 16. Core Summary
 
-**An toàn tâm lý** là niềm tin chung rằng các thành viên có thể chấp nhận rủi ro giữa người với người trong công việc, như hỏi khi chưa biết, nêu bất đồng, báo lỗi hoặc xin giúp đỡ mà không bị hạ thấp hay trừng phạt bất công. Nó **không loại bỏ trách nhiệm, tiêu chuẩn chất lượng hoặc yêu cầu an toàn**.
+**Psychological safety** is the shared belief that members can take interpersonal risks at work—asking when unsure, voicing disagreement, reporting defects, or asking for help—without humiliation or unfair punishment. It **never eliminates accountability, quality standards, or safety requirements**.
 
-Trong Agile, an toàn tâm lý giúp **thông tin quan trọng được nói ra sớm**. Scrum cần nó để các vòng minh bạch, kiểm tra và thích ứng có dữ liệu thật; Kanban cần nó để tắc nghẽn được đưa ra ánh sáng; XP và các thực hành kỹ thuật cần nó để review, pair programming, kiểm thử và cải tiến mã diễn ra có thực chất. Product Owner, Developers, Scrum Master, lãnh đạo kỹ thuật và bên liên quan đều góp phần bằng cách **nói thẳng, lắng nghe nghiêm túc, xử lý vấn đề và giữ trách nhiệm rõ ràng**.
+In Agile, psychological safety helps **critical information get voiced early**. Scrum needs it so transparency, inspection, and adaptation run on real data; Kanban needs it so bottlenecks come into the open; XP and engineering practices need it so reviews, pair programming, testing, and refactoring have real substance. The Product Owner, Developers, Scrum Master, technical leads, and stakeholders all contribute by **speaking candidly, listening seriously, fixing issues, and keeping accountability clear**.
 
-Một đội phát triển thích ứng không cần mọi người luôn đồng ý. Đội cần những người **có thể bất đồng một cách tôn trọng, sửa sai khi có bằng chứng mới, bảo vệ người dùng và cùng cải tiến cách làm**.
+An adaptive development team does not need everyone to always agree. It needs people who **can disagree respectfully, correct course on new evidence, protect users, and improve how they work together**.
 
-## Tài liệu tham khảo
+## References
 
-1. Edmondson, A. (1999). *Psychological Safety and Learning Behavior in Work Teams*, Administrative Science Quarterly, 44(2), 350–383. [DOI: 10.2307/2666999](https://doi.org/10.2307/2666999) — nền tảng nghiên cứu về an toàn tâm lý và hành vi học hỏi trong nhóm.
-2. Edmondson, A. (2018). *The Fearless Organization: Creating Psychological Safety in the Workplace for Learning, Innovation, and Growth* — mối liên hệ giữa lên tiếng, trách nhiệm và học hỏi trong tổ chức.
-3. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giá trị tương tác, cộng tác, phản hồi và cải tiến của Agile.
-4. [The Scrum Guide](https://scrumguides.org/scrum-guide.html) (2020) — các trụ cột minh bạch, kiểm tra, thích ứng; Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective và Definition of Done.
-5. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — trực quan hóa, quản lý WIP, chính sách, phản hồi và cải tiến.
-6. [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — cộng tác và các thực hành kỹ thuật như pair programming, kiểm thử và tích hợp liên tục.
+1. Edmondson, A. (1999). *Psychological Safety and Learning Behavior in Work Teams*, Administrative Science Quarterly, 44(2), 350–383. [DOI: 10.2307/2666999](https://doi.org/10.2307/2666999) — foundational research on psychological safety and team learning behavior.
+2. Edmondson, A. (2018). *The Fearless Organization: Creating Psychological Safety in the Workplace for Learning, Innovation, and Growth* — link between speaking up, accountability, and organizational learning.
+3. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — Agile values of interaction, collaboration, feedback, and improvement.
+4. [The Scrum Guide](https://scrumguides.org/scrum-guide.html) (2020) — pillars of transparency, inspection, adaptation; Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective, and Definition of Done.
+5. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — visualization, WIP management, policies, feedback, and improvement.
+6. [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — collaboration and engineering practices like pair programming, testing, and continuous integration.

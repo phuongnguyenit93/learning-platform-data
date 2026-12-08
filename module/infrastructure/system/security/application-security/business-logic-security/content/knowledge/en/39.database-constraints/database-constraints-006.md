@@ -1,35 +1,35 @@
-# Constraint migration: bổ sung ràng buộc dữ liệu mà vẫn giữ an toàn nghiệp vụ
+# Constraint migration: adding data constraints while preserving business safety
 
-## 1. Migration ràng buộc là một thay đổi về quyền tạo dữ liệu
+## 1. Migrating a constraint is a change in write-creation permissions
 
-Một hệ thống có thể đã kiểm tra quy tắc ở tầng ứng dụng nhưng chưa có ràng buộc tương ứng trong cơ sở dữ liệu. Khi thêm unique constraint, foreign key, check constraint hoặc `NOT NULL`, hệ thống thay đổi tập trạng thái mà các đường ghi được phép tạo ra.
+A system may already enforce rules in the application layer without corresponding constraints in the database. Adding a unique constraint, foreign key, check constraint, or `NOT NULL` changes the set of states that write paths are allowed to create.
 
-Ví dụ, quy tắc “một yêu cầu hoàn tiền đã phê duyệt chỉ được thực hiện thành công một lần” có thể đang được kiểm tra bằng cách đọc trước khi insert. Hai request đồng thời vẫn có thể vượt qua kiểm tra đó. Bổ sung uniqueness theo đúng định danh nghiệp vụ giúp cơ sở dữ liệu từ chối trạng thái trùng, kể cả khi request đến qua worker hoặc webhook.
+For example, the rule "an approved refund request may succeed only once" might be checked by reading before inserting. Two concurrent requests can still slip past that check. Adding uniqueness on the exact business identifier makes the database reject duplicate states, even when requests arrive via workers or webhooks.
 
-Tuy nhiên, dữ liệu cũ có thể đã trùng, ứng dụng phiên bản cũ vẫn đang ghi và quá trình tạo ràng buộc có thể chưa hoàn tất. Một migration thiếu kế hoạch có thể gây gián đoạn hoặc tạo ra khoảng thời gian mà hệ thống tưởng đã được bảo vệ nhưng thực tế vẫn có thể bị lạm dụng.
+However, legacy data may already contain duplicates, older application versions may still be writing, and constraint creation itself may not be complete. An unplanned migration can cause outages or leave a window where the system appears protected yet remains exploitable.
 
-**Constraint migration là quá trình đưa một invariant vào cơ chế cưỡng chế của cơ sở dữ liệu, xử lý dữ liệu hiện có và chuyển các writer sang hợp đồng mới một cách có kiểm soát.** Trong Business Logic Security, mục tiêu gồm ngăn hoàn tiền trùng, liên kết sai tenant, dữ liệu giá không hợp lệ và các đường ghi bỏ qua điều kiện nghiệp vụ.
+**Constraint migration is the process of moving an invariant into database enforcement, remediating existing data, and transitioning writers to the new contract in a controlled manner.** In Business Logic Security, goals include preventing duplicate refunds, cross-tenant mismatches, invalid pricing data, and write paths bypassing business conditions.
 
-Bài này thuộc chủ đề Database Constraints, tập trung vào quá trình chuyển đổi và bằng chứng hoàn tất. Các ví dụ SQL mô tả ý tưởng; cú pháp DDL, khóa, validation và khả năng triển khai trực tuyến phải được kiểm tra theo hệ quản trị cùng phiên bản thực tế.
+This article belongs to Database Constraints and focuses on transition mechanics and completion evidence. SQL examples illustrate concepts; DDL syntax, locking, validation, and online execution support must be verified against the actual DBMS and version in use.
 
-## 2. Ví dụ: đưa invariant hoàn tiền vào cơ sở dữ liệu
+## 2. Example: moving a refund invariant into the database
 
-Giả sử bảng `refund` chỉ chứa các khoản hoàn tiền nội bộ đã được thực hiện thành công. Lịch sử lần thử thất bại nằm ở nơi khác. Mỗi dòng phải liên kết với một yêu cầu hoàn tiền đã phê duyệt và một payment thuộc cùng tenant.
+Suppose the `refund` table stores only internal refunds that have executed successfully. History of failed attempts lives elsewhere. Each row must link to an approved refund request and a payment in the same tenant.
 
-Trạng thái đích cần bảo vệ:
+Target state to protect:
 
 ```text
-tenant_id, refund_request_id, payment_id, amount_minor, currency không rỗng.
+tenant_id, refund_request_id, payment_id, amount_minor, currency are non-null.
 
 amount_minor > 0.
 
-Một cặp (tenant_id, refund_request_id)
-    có tối đa một refund thành công.
+Each pair (tenant_id, refund_request_id)
+    has at most one successful refund.
 
-Refund chỉ tham chiếu payment thuộc cùng tenant.
+A refund references only a payment in the same tenant.
 ```
 
-Các ràng buộc minh họa trên những bảng phù hợp:
+Illustrative constraints on the appropriate tables:
 
 ```sql
 CONSTRAINT uq_refund_request
@@ -43,57 +43,57 @@ CONSTRAINT fk_refund_payment_tenant
     REFERENCES payment (tenant_id, id)
 ```
 
-Đây là các mảnh định nghĩa đích, không phải một script migration hoàn chỉnh. Các cột liên quan còn cần `NOT NULL`, kiểu dữ liệu và miền giá trị phù hợp. Khóa được tham chiếu ở bảng `payment` phải đáp ứng yêu cầu khóa ứng viên của cơ sở dữ liệu cho đúng cặp cột.
+These are target definition fragments, not a complete migration script. Involved columns also need `NOT NULL`, appropriate data types, and value domains. The referenced key on `payment` must satisfy the database's candidate-key requirements for that exact column pair.
 
-Unique theo `payment_id` sẽ không đúng nếu một payment được phép hoàn nhiều phần qua những yêu cầu riêng. Unique theo `refund_request_id` mà bỏ tenant cũng có thể sai nếu mã yêu cầu chỉ duy nhất trong từng tenant.
+Uniqueness on `payment_id` would be wrong if a payment is allowed multiple partial refunds across separate requests. Uniqueness on `refund_request_id` without tenant can also be wrong if request IDs are unique only per tenant.
 
-Foreign key trên payment không tự chứng minh số tiền khớp phê duyệt, actor có quyền hoặc tổng hoàn không vượt tiền đã thu. Các điều kiện đó vẫn cần mô hình dữ liệu, transaction, state machine và kiểm tra quyền phù hợp.
+The foreign key to payment does not prove the amount matches approval, the actor is authorized, or total refunds do not exceed captured funds. Those conditions still require appropriate data modeling, transactions, state machines, and authorization checks.
 
-## 3. Đặc tả invariant và ngữ nghĩa ràng buộc trước
+## 3. Specify the invariant and constraint semantics first
 
-Trước khi chọn DDL, cần viết rõ điều gì phải bị từ chối và điều gì vẫn phải được phép.
+Before choosing DDL, write down explicitly what must be rejected and what must still be allowed.
 
-| Câu hỏi | Hệ quả đối với migration |
+| Question | Implication for migration |
 |---|---|
-| Định danh đại diện cho yêu cầu, lần thử hay tác động thành công? | Chọn đúng cột và đúng bảng để đặt uniqueness |
-| Một đối tượng được phép có nhiều tác động một phần không? | Không chặn nhầm các lần hoàn hợp lệ |
-| Dữ liệu chỉ duy nhất trong tenant hay toàn hệ thống? | Thiết kế scope của khóa |
-| `NULL`, chuỗi rỗng và dữ liệu chưa xác định có được phép không? | Kết hợp `NOT NULL`, chuẩn hóa và check theo hợp đồng |
-| Có soft delete hoặc lưu trữ lịch sử không? | Không vô tình cho phép thực hiện lại tác động cũ sau khi ẩn dữ liệu |
-| So sánh chuỗi có phân biệt hoa thường hoặc chuẩn hóa đặc biệt không? | Xác định ngữ nghĩa thực tế của uniqueness |
-| Dữ liệu có partition hoặc shard không? | Kiểm tra ràng buộc bảo vệ ở phạm vi nào |
-| Tất cả writer có cùng quy tắc định danh không? | Cần kế hoạch chuyển đổi trước khi cưỡng chế |
+| Does the identifier represent a request, an attempt, or a successful effect? | Choose the right columns and right table for uniqueness |
+| Is an object allowed multiple partial effects? | Avoid falsely blocking valid partial refunds |
+| Is data unique per tenant or system-wide? | Design the scope of the key |
+| Are `NULL`, empty strings, and indeterminate data allowed? | Combine `NOT NULL`, normalization, and checks per contract |
+| Is there soft deletion or historical archiving? | Avoid accidentally allowing re-execution after hiding data |
+| Is string comparison case-sensitive or specially normalized? | Determine the actual semantics of uniqueness |
+| Is data partitioned or sharded? | Verify the scope over which the constraint protects |
+| Do all writers follow the same identifier rules? | Transition plan required before enforcement |
 
-Không mặc định unique constraint xử lý `NULL` giống nhau trên mọi hệ quản trị. Nếu cột định danh không được phép thiếu, phải đưa yêu cầu đó vào schema và quá trình backfill, không dựa vào suy đoán về unique.
+Do not assume unique constraints treat `NULL` identically across all DBMSs. If an identifier column must not be missing, put that requirement into both the schema and backfill rather than guessing about unique behavior.
 
-Tương tự, check `amount_minor > 0` không thay thế yêu cầu không rỗng. Trong ngữ nghĩa SQL, biểu thức chứa `NULL` có thể không bị check từ chối như một giá trị sai thông thường; cần `NOT NULL` phù hợp.
+Similarly, checking `amount_minor > 0` does not replace non-null requirements. In SQL semantics, expressions containing `NULL` may not be rejected by a check the way ordinary invalid values are; add `NOT NULL` as needed.
 
-Với tác động tiền, xóa hoặc soft delete một dòng không nên tự giải phóng định danh cho lần thực thi mới. Nếu dữ liệu được lưu trữ sang nơi khác, cần duy trì bằng chứng hoặc dữ liệu đánh dấu phù hợp với vòng đời chống trùng.
+For monetary effects, deleting or soft-deleting a row should not automatically free the identifier for a new execution. If data is archived elsewhere, maintain evidence or marker data aligned with the anti-duplication lifecycle.
 
-Trong hệ thống chia shard, unique cục bộ không tự tạo uniqueness xuyên shard. Cần định tuyến mọi lần thực thi của cùng ý định đến nơi có thẩm quyền hoặc dùng cơ chế phối hợp tương ứng. Migration index trên từng shard không tự giải quyết khoảng trống đó.
+In sharded systems, local uniqueness does not create cross-shard uniqueness. Route every execution of the same intent to an authoritative point or use an appropriate coordination mechanism. Migrating indexes per shard does not close that gap by itself.
 
-## 4. Tìm toàn bộ đường ghi và hợp đồng ứng dụng
+## 4. Inventory all write paths and application contracts
 
-Một ràng buộc sẽ tác động tới API, webhook, worker, batch, import, công cụ vận hành và các service dùng chung bảng. Chỉ sửa controller chính rồi bật constraint có thể khiến các đường khác liên tục tạo dữ liệu bị từ chối hoặc chạy xử lý lỗi không an toàn.
+A constraint affects APIs, webhooks, workers, batches, imports, operational tools, and any services sharing the table. Updating only the primary controller and turning on the constraint can cause other paths to keep generating rejected writes or run unsafe error handling.
 
-Cần biết:
+Identify:
 
-- Writer nào tạo hoặc sửa các cột liên quan, bao gồm thao tác xóa và lưu trữ.
-- Phiên bản ứng dụng nào có thể còn chạy, kể cả worker giữ công việc cũ.
-- Cách các writer tạo định danh nghiệp vụ và xử lý retry.
-- Transaction nào chứa tác động tiền, sổ cái, trạng thái và dữ liệu chống trùng.
-- Đường nào xử lý lỗi ràng buộc đúng, đường nào có thể nuốt lỗi rồi commit phần còn lại.
-- Quyền database có cho phép writer tắt, bỏ qua hoặc thay đổi schema hay không.
+- Which writers insert or update the relevant columns, including deletes and archiving.
+- Which application versions may still be running, including workers draining older jobs.
+- How writers generate business identifiers and handle retries.
+- Which transactions hold monetary effects, ledgers, states, and anti-duplication data.
+- Which paths handle constraint errors properly and which might swallow errors and commit the rest.
+- Whether database privileges allow any writer to disable, skip, or alter schema.
 
-Runtime thường chỉ cần quyền dữ liệu theo phạm vi đã thiết kế, không mặc nhiên cần quyền bỏ hoặc vô hiệu hóa ràng buộc. Những đường nạp dữ liệu có cơ chế bỏ kiểm tra, nếu tồn tại ở nền tảng đang dùng, phải được quản lý như ngoại lệ có rủi ro, không coi là lối đi mặc định để migration nhanh hơn.
+Runtime should normally hold only data privileges within its designed scope, not privileges to drop or disable constraints by default. Bulk load paths with check-skipping mechanisms, if present on the platform, must be governed as high-risk exceptions rather than treated as shortcuts to speed up migrations.
 
-Thay đổi cũng cần tương thích về ý nghĩa. Nếu phiên bản cũ tạo một `refund_request_id` mới cho mỗi lần retry, thêm unique theo ID đó sẽ không ngăn hoàn tiền trùng theo ý định gốc. Phải sửa hợp đồng định danh, không chỉ tên cột.
+Changes must also be semantically compatible. If an older version generates a new `refund_request_id` on every retry, adding uniqueness on that ID will not prevent duplicate refunds for the original intent. Fix the identifier contract, not just column names.
 
-## 5. Kiểm kê dữ liệu cũ bằng truy vấn chỉ đọc
+## 5. Inventory legacy data using read-only queries
 
-Các truy vấn dưới đây minh họa cách phát hiện dữ liệu cần phân loại. Chúng không được dùng như bằng chứng cuối cùng rằng dữ liệu sẽ luôn sạch sau thời điểm truy vấn.
+The queries below illustrate how to detect data needing classification. They must not be used as final proof that data stays clean after the query timestamp.
 
-### 5.1. Định danh bị thiếu và số tiền không hợp lệ
+### 5.1. Missing identifiers and invalid amounts
 
 ```sql
 SELECT id, tenant_id, refund_request_id, payment_id, amount_minor, currency
@@ -106,9 +106,9 @@ WHERE tenant_id IS NULL
    OR currency IS NULL;
 ```
 
-Các giá trị chuỗi rỗng, định dạng tiền tệ hoặc đơn vị tiền phải được kiểm tra thêm theo hợp đồng. Không mặc định một cột khác `NULL` đã có ý nghĩa hợp lệ.
+Empty strings, currency formats, or currency units must be checked further per contract. Never assume a non-`NULL` column is automatically semantically valid.
 
-### 5.2. Định danh nghiệp vụ bị trùng
+### 5.2. Duplicate business identifiers
 
 ```sql
 SELECT tenant_id, refund_request_id, COUNT(*) AS row_count
@@ -119,9 +119,9 @@ GROUP BY tenant_id, refund_request_id
 HAVING COUNT(*) > 1;
 ```
 
-Từng nhóm trùng cần được đối chiếu với refund, sổ cái và tác động thật. Hai dòng có thể là một tác động bị nhân bản trong dữ liệu hoặc hai tác động tiền thực sự đã xảy ra. Cách xử lý không giống nhau.
+Each duplicate group must be reconciled against refunds, ledgers, and real-world effects. Two rows could be a technical duplication of one effect or two actual monetary disbursements. Their remediation differs.
 
-### 5.3. Tham chiếu sai phạm vi tenant
+### 5.3. Cross-tenant scope mismatches
 
 ```sql
 SELECT r.id, r.tenant_id, r.payment_id
@@ -134,222 +134,222 @@ WHERE r.tenant_id IS NOT NULL
   AND p.id IS NULL;
 ```
 
-Truy vấn này tìm refund không có payment phù hợp trong cùng tenant. Một payment có ID tồn tại ở tenant khác không làm liên kết trở nên hợp lệ.
+This query finds refunds lacking a matching payment in the same tenant. A payment ID existing in another tenant does not make the link valid.
 
-Cần xét dữ liệu lưu trữ, bản ghi đã xóa và nguồn tra cứu có đủ phạm vi hay chưa. Không chuyển một nghi vấn thiếu dữ liệu quan sát thành quyết định sửa tenant hoặc xóa refund ngay lập tức.
+Account for archived data, deleted records, and whether lookup sources cover full scope. Never turn an observed missing-data question into an immediate decision to alter tenants or delete refunds.
 
-## 6. Phân loại và sửa dữ liệu mà không xóa sự thật nghiệp vụ
+## 6. Classify and remediate data without erasing business truth
 
-### 6.1. Dữ liệu thiếu có thể suy ra đáng tin cậy
+### 6.1. Missing data that can be reliably derived
 
-Một `refund_request_id` bị thiếu chỉ nên được điền khi có liên kết tin cậy đến yêu cầu gốc, chẳng hạn biên nhận, dữ liệu điều phối hoặc audit đủ rõ. Giá trị mới phải giữ đúng quan hệ một ý định, một lần thực thi.
+A missing `refund_request_id` should be backfilled only when there is a trusted link to the original request, such as a receipt, orchestration record, or clear audit trail. The new value must preserve the exact one-intent, one-execution relationship.
 
-Không tạo UUID ngẫu nhiên cho mỗi dòng thiếu rồi tuyên bố uniqueness đã bảo vệ hoàn tiền. Cách đó có thể làm dữ liệu qua kiểm tra kỹ thuật nhưng che việc nhiều dòng cùng thuộc một yêu cầu gốc.
+Never generate a random UUID for each missing row and claim uniqueness now protects refunds. Doing so may let data pass technical checks while hiding that multiple rows belong to the same original request.
 
-Không suy tenant từ người dùng đang chạy migration hoặc suy số tiền từ bảng giá hiện tại. Những giá trị lịch sử phải được đối chiếu với dữ liệu có thẩm quyền của tác động gốc.
+Never infer tenant from the user running the migration or infer amount from current price tables. Historical values must be reconciled against authoritative data from the original effect.
 
-### 6.2. Bản ghi trùng không đồng nghĩa tiền chưa bị mất
+### 6.2. Duplicate records do not mean money wasn't lost
 
-Nếu hai dòng chỉ là bản sao kỹ thuật của cùng tác động, có thể cần hợp nhất tham chiếu theo một quy trình đã xác định, giữ dấu vết và kiểm tra dữ liệu phụ thuộc.
+If two rows are purely technical duplicates of the same effect, references may need merging under a defined procedure while preserving audit trails and checking dependent data.
 
-Nếu đã thực sự hoàn tiền hai lần, xóa một dòng hoặc đổi trạng thái nó thành thất bại không thu hồi được tiền. Cần xử lý sai lệch tài chính bằng quy trình điều chỉnh hoặc tác động bù có quyền và audit. Không sửa lịch sử chỉ để unique index được tạo thành công.
+If a refund was genuinely paid out twice, deleting a row or marking it failed does not recover the money. Handle financial discrepancies through authorized, audited adjustment or compensation workflows. Never rewrite history just so a unique index can be built.
 
-### 6.3. Dữ liệu chưa thể phân giải
+### 6.3. Unresolvable data
 
-Có thể cần cách ly một nhóm đối tượng khỏi việc thực thi mới, mở hồ sơ đối soát hoặc tạm giới hạn đường ghi liên quan theo chính sách. Chỉ chuyển dữ liệu sang bảng khác cũng không tự giải quyết invariant nếu tác động gốc còn tồn tại và có thể bị thực hiện lại.
+It may be necessary to isolate a subset of objects from new executions, open reconciliation cases, or restrict affected write paths per policy. Simply moving data to another table does not resolve the invariant if the original effect still exists and can be re-executed.
 
-Migration không nên tự chạy lại nghiệp vụ hoàn tiền để “tái tạo dữ liệu cho đủ”. Backfill là sửa dữ liệu theo bằng chứng, không phải thực thi một tác động tiền mới.
+A migration should not re-run refund business logic to "regenerate missing data". Backfilling repairs data from evidence; it does not execute new financial effects.
 
-## 7. Đóng khoảng trống giữa quét dữ liệu và bật ràng buộc
+## 7. Close the gap between data scan and constraint activation
 
-Một lịch triển khai không an toàn:
+An unsafe deployment timeline:
 
 ```text
-T1: Quét thấy không có refund trùng.
-T2: Hai writer cũ cùng thực thi một yêu cầu.
-T3: Dữ liệu trùng mới xuất hiện.
-T4: Tạo unique constraint thất bại hoặc chưa thể bật bảo vệ.
+T1: Scan finds no duplicate refunds.
+T2: Two old writers execute the same request concurrently.
+T3: New duplicate data appears.
+T4: Creating unique constraint fails or protection cannot yet be enabled.
 ```
 
-Lần quét sạch chỉ mô tả dữ liệu đã quan sát ở một thời điểm. Trước khi làm sạch cuối và chuyển sang schema đích, cần cơ chế ngăn writer tạo thêm trạng thái trái quy tắc.
+A clean scan describes only what was observed at a point in time. Before final cleanup and switching to the target schema, a mechanism is needed to stop writers from creating further rule-violating state.
 
-### 7.1. Tạm dừng phạm vi ghi có kiểm soát
+### 7.1. Controlled write pause
 
-Một phương án là giới hạn ghi cho đúng nghiệp vụ, chờ các công việc đang bay kết thúc hoặc được phân giải, kiểm kê và sửa dữ liệu, tạo ràng buộc rồi mở lại writer tương thích.
+One option is restricting writes for that specific operation, draining or resolving in-flight work, inventorying and remediating data, creating the constraint, and then reopening compatible writers.
 
-Không chỉ khóa nút trên giao diện; API, worker, webhook và công cụ vận hành đều phải nằm trong phạm vi điều phối. Đơn hàng hoặc refund đã được tiếp nhận nhưng chưa xử lý cần có đường tiếp tục rõ ràng, không bị mất vì tạm dừng.
+Do not merely disable a UI button; APIs, workers, webhooks, and operational tools must all be covered by coordination. Accepted but unprocessed orders or refunds must have a clear resumption path without being lost during the pause.
 
-### 7.2. Dùng khả năng cưỡng chế hoặc validation trực tuyến của cơ sở dữ liệu
+### 7.2. Use database online enforcement or validation features
 
-Một số nền tảng có quy trình tách việc cưỡng chế dữ liệu mới khỏi kiểm tra dữ liệu cũ, hoặc xây dựng cấu trúc duy nhất trong khi vẫn có ghi. Khả năng và giới hạn khác nhau theo loại constraint và hệ quản trị.
+Some platforms separate enforcing rules on new writes from validating existing data, or build unique structures concurrently while writes continue. Capabilities and limits vary by constraint type and DBMS.
 
-Phải xác minh khi nào dữ liệu mới bị kiểm tra, khi nào dữ liệu cũ được xác nhận, khóa nào được lấy và thất bại để lại trạng thái gì. Không giả định cơ chế dùng cho check hoặc foreign key cũng áp dụng giống hệt cho unique.
+Verify when new data becomes constrained, when legacy data gets validated, what locks are taken, and what state failures leave behind. Never assume mechanisms for checks or foreign keys behave identically for unique constraints.
 
-### 7.3. Dùng bản ghi điều phối tạm thời khi thiết kế cho phép
+### 7.3. Use a temporary coordination record when design permits
 
-Một guard có unique theo định danh nghiệp vụ có thể buộc mọi writer đăng ký cùng ý định trước khi tạo tác động. Việc đăng ký và tác động cần cùng transaction hoặc có giao thức bền vững phù hợp.
+A guard table with uniqueness on the business identifier can force every writer to register the intent before creating the effect. Registration and effect must share a transaction or use a suitable durable protocol.
 
-Guard chỉ bảo vệ khi đã bao phủ cả định danh lịch sử và mọi writer liên quan. Nếu vừa tạo guard rỗng trong lúc writer cũ vẫn ghi ngoài guard, dữ liệu cũ hoặc transaction đang chạy có thể bị bỏ sót.
+A guard protects only once it covers both historical identifiers and all relevant writers. Creating an empty guard while old writers still write outside it can miss legacy data or in-flight transactions.
 
-Một quy trình đơn giản hơn để khởi tạo guard là tạm dừng phạm vi ghi, phân giải công việc đang bay, thiết lập dữ liệu điều phối từ tác động hiện có rồi chỉ cho writer theo giao thức mới hoạt động. Nếu cần khởi tạo hoàn toàn trực tuyến, phải có thiết kế chuyển giao tính đúng đắn riêng; không coi một phép backfill song song là bằng chứng đã đóng cuộc đua.
+A simpler way to initialize a guard is pausing the write scope, resolving in-flight work, seeding coordination rows from existing effects, and allowing only writers following the new protocol to run. If fully online initialization is required, design a dedicated correctness handoff proof; never treat a parallel backfill as proof that races are closed.
 
-Kiểm tra “chưa có refund” ở ứng dụng không thay thế được các cơ chế nguyên tử này.
+Checking "no refund exists" in the application cannot replace these atomic mechanisms.
 
-## 8. Triển khai theo pha: mở rộng, chuyển writer, xác nhận, thu gọn
+## 8. Phased rollout: expand, migrate writers, validate, contract
 
-Một kế hoạch tổng quát:
+A general plan:
 
 ```mermaid
 flowchart TD
-    A[Đặc tả invariant và writer] --> B[Mở rộng schema tương thích]
-    B --> C[Triển khai writer theo hợp đồng mới]
-    C --> D[Thiết lập bảo vệ trong giai đoạn chuyển tiếp]
-    D --> E[Backfill và xử lý dữ liệu cũ]
-    E --> F[Tạo hoặc hoàn tất validation ràng buộc]
-    F --> G[Xác nhận cưỡng chế và theo dõi]
-    G --> H[Thu gọn đường cũ khi đã an toàn]
+    A[Specify invariant and writers] --> B[Compatible schema expansion]
+    B --> C[Deploy writers on new contract]
+    C --> D[Establish transition-phase guard]
+    D --> E[Backfill and remediate legacy data]
+    E --> F[Create or complete constraint validation]
+    F --> G[Verify enforcement and monitor]
+    G --> H[Contract old paths when safe]
 ```
 
-Thứ tự chi tiết có thể đổi theo loại constraint và cơ chế bảo vệ. Ví dụ, một số cơ sở dữ liệu có thể bật kiểm tra dữ liệu mới sớm hơn, còn guard cần được khởi tạo theo giao thức riêng. Điều không được bỏ qua là có bảo vệ ở khoảng chuyển tiếp và có bằng chứng ràng buộc đích thực sự hoạt động.
+Detailed ordering can vary by constraint type and guard mechanism. For example, some databases can enable checking new writes earlier, while a guard requires its own initialization protocol. What must never be skipped is transition-window protection and evidence that the target constraint actually enforces rules.
 
-### 8.1. Mở rộng schema
+### 8.1. Expand schema
 
-Có thể cần thêm cột định danh hoặc khóa ứng viên trước khi tạo foreign key. Nếu cột mới ban đầu cho phép thiếu để tương thích, cần ghi rõ trạng thái đó chưa phải invariant cuối cùng.
+You may need to add identifier columns or candidate keys before creating foreign keys. If new columns start nullable for compatibility, mark clearly that the state is not yet the final invariant.
 
-Default không tự tạo đúng liên kết nghiệp vụ. Một giá trị mặc định bất kỳ cho `tenant_id` hoặc `refund_request_id` có thể làm dữ liệu không rỗng nhưng sai nghĩa.
+Defaults do not automatically establish valid business links. An arbitrary default for `tenant_id` or `refund_request_id` can make data non-null yet semantically wrong.
 
-### 8.2. Chuyển writer
+### 8.2. Migrate writers
 
-Writer mới phải ghi đúng cột, dùng định danh ổn định qua retry và xử lý lỗi constraint đúng. Cần biết còn instance, job hoặc phiên bản cũ nào có thể hoạt động, bao gồm đường chạy lại công việc đã tiếp nhận trước triển khai.
+New writers must populate the right columns, preserve stable identifiers across retries, and handle constraint errors properly. Know which older instances, jobs, or versions can still run, including retries of work accepted prior to rollout.
 
-Trong rollout nhiều phiên bản, phải giữ compatibility hoặc giới hạn writer không tương thích theo kế hoạch. “Đã deploy phiên bản mới” không chứng minh mọi đường ghi đã chuyển.
+In multi-version rollouts, maintain compatibility or restrict incompatible writers according to plan. "Deployed the new version" does not prove all write paths have switched.
 
-### 8.3. Xác nhận rồi mới thu gọn
+### 8.3. Validate before contracting
 
-Chỉ bỏ cột cũ, guard hoặc đường tương thích khi writer cũ không còn được phép hoạt động và ràng buộc đích đã bảo vệ đúng phạm vi. Một guard vẫn có thể cần giữ lâu hơn nếu nó còn là bằng chứng chống trùng sau lưu trữ dữ liệu.
+Remove old columns, guards, or compatibility paths only when old writers are no longer permitted to run and the target constraint protects the intended scope. A guard might still need to stay longer if it serves as the anti-duplication marker after data archiving.
 
-Không bỏ lớp bảo vệ tạm trước khi có lớp thay thế hiệu lực; cũng cần đánh giá tải và thứ tự khóa nếu giữ đồng thời nhiều cơ chế trong thời gian chuyển đổi.
+Never remove a temporary guard before an effective replacement is active; also evaluate load and lock ordering if multiple mechanisms run concurrently during transition.
 
-## 9. Backfill theo lô và bảo toàn cạnh tranh
+## 9. Batched backfill and concurrency preservation
 
-Backfill lớn trong một transaction có thể giữ khóa lâu, tạo nhiều dữ liệu nhật ký và làm tăng độ trễ sao chép. Chia lô theo phạm vi ổn định, có checkpoint và giới hạn tải giúp kiểm soát tác động vận hành.
+Large backfills in a single transaction can hold locks too long, generate heavy log volume, and spike replication lag. Batching over stable ranges with checkpoints and rate limits helps control operational impact.
 
-Với một dòng được writer khác cập nhật trong lúc backfill, không được ghi đè mù quáng. Có thể cần điều kiện “cột vẫn chưa được điền”, version hoặc cơ chế khóa phù hợp, rồi đọc lại nếu có xung đột.
+When a row is updated by another writer during backfill, do not overwrite blindly. Conditional predicates like "column still unset", version checks, or suitable locking may be required, followed by re-reading on conflict.
 
 ```text
-Đọc một lô candidate và nguồn ánh xạ tin cậy.
+Read a batch of candidates and trusted mapping sources.
 
-Với mỗi dòng:
-    kiểm tra liên kết còn đúng;
-    cập nhật có điều kiện theo trạng thái hoặc version;
-    ghi dấu vết backfill cần thiết;
-    nếu có xung đột, phân loại để đọc lại hoặc xử lý riêng.
+For each row:
+    verify the link is still valid;
+    conditionally update by state or version;
+    record required backfill audit trail;
+    on conflict, classify for re-read or separate handling.
 
-Commit lô và lưu tiến độ theo giao thức phục hồi đã chọn.
+Commit batch and checkpoint progress under the chosen recovery protocol.
 ```
 
-Đây là mã giả. Không dùng backfill để bypass quyền tenant hoặc thay đổi số tiền đã chốt theo dữ liệu mới.
+This is pseudocode. Never use a backfill to bypass tenant authorization or alter finalized amounts using newer pricing data.
 
-Cursor đi qua khóa chính một lần có thể bỏ sót đối tượng cũ được cập nhật hoặc dữ liệu đến muộn. Cần một vòng kiểm tra hoàn tất cùng chiến lược nhìn lại phù hợp. Tiến độ “đã quét đến ID cuối” không đồng nghĩa mọi dòng đều đáp ứng invariant.
+A single primary-key cursor pass can miss updated legacy objects or late-arriving data. A completion verification sweep with an appropriate lookback strategy is needed. Progress saying "scanned up to the last ID" does not mean every row satisfies the invariant.
 
-Backfill phải chạy lại được mà không tạo ID mới, tác động tiền mới hoặc thay đổi kết quả đã được phân giải. Những dòng không có bằng chứng đủ rõ cần đi vào danh sách ngoại lệ, không nhận dữ liệu giả để làm giảm số lỗi.
+Backfills must be idempotent—re-runnable without minting new IDs, triggering new monetary effects, or altering already-resolved outcomes. Rows lacking clear evidence belong on an exception list rather than receiving dummy values to reduce error counts.
 
-## 10. Tạo ràng buộc và kiểm soát trạng thái DDL
+## 10. Creating constraints and controlling DDL state
 
-DDL có thể lấy khóa, kiểm tra nhiều dữ liệu hoặc cần tài nguyên cho index. Các cơ chế trực tuyến cũng có thể có giai đoạn chờ hoặc khóa tại một số thời điểm. Không suy ra “online” có nghĩa không có tác động vận hành.
+DDL can acquire locks, scan large datasets, or consume index-build resources. Even online mechanisms can have wait or lock phases at certain points. Never assume "online" means zero operational impact.
 
-Cần kế hoạch giới hạn chờ, theo dõi transaction dài, dung lượng, độ trễ sao chép và khả năng tiếp tục nếu thao tác bị gián đoạn. Không chạy nhiều lần tạo lại song song chỉ vì lần đầu chưa trả kết quả.
+Plan lock wait timeouts, monitor long transactions, storage, replication lag, and resumption if interrupted. Never kick off multiple parallel rebuilds simply because the first has not returned yet.
 
-Nếu client DDL bị timeout hoặc mất kết nối, phải kiểm tra trạng thái thực tế ở cơ sở dữ liệu trước khi quyết định bước tiếp theo. Tên constraint hoặc index đã xuất hiện chưa chứng minh nó đã hoàn tất, hợp lệ và cưỡng chế đúng dữ liệu.
+If the DDL client times out or disconnects, inspect the actual database state before deciding the next step. Seeing a constraint or index name appear does not prove it is complete, valid, and enforcing on data.
 
-Không mặc định DDL và các cập nhật dữ liệu đều có thể rollback chung trong một transaction trên mọi nền tảng. Kế hoạch cần chấp nhận khả năng các pha đã hoàn tất một phần và có cách tiếp tục theo trạng thái có thẩm quyền.
+Do not assume DDL and data updates always roll back together in one transaction across every platform. Plans must accommodate partially completed phases and resume from authoritative state.
 
-Với foreign key, phải chuẩn bị khóa đích đúng cấu trúc trước; với unique, phải kiểm tra phạm vi cột, biểu thức, điều kiện lọc nếu có và ngữ nghĩa so sánh; với `NOT NULL`, phải có bằng chứng dữ liệu cũ đã đáp ứng cùng sự bảo vệ cho ghi mới.
+For foreign keys, prepare properly structured target keys first; for unique constraints, verify column scope, expressions, filter predicates if any, and comparison semantics; for `NOT NULL`, obtain evidence that legacy data already complies alongside protection for new writes.
 
-Một index thông thường không có tính duy nhất không thay unique constraint. Một cấu trúc chỉ bao phủ một nhóm trạng thái không bảo vệ những trạng thái nằm ngoài nó. Một constraint đã được khai báo nhưng chưa có bảo đảm kiểm tra dữ liệu lịch sử không tương đương với trạng thái cuối đã xác nhận đầy đủ.
+A non-unique index does not replace a unique constraint. A structure covering only a subset of states does not protect states outside it. A declared constraint without verified legacy data validation is not equivalent to a fully verified final state.
 
-## 11. Xử lý lỗi constraint tại ứng dụng
+## 11. Handling constraint errors in the application
 
-Sau migration, cơ sở dữ liệu có thể từ chối một cuộc đua mà trước đây cả hai request đều thành công. Đây là hành vi bảo vệ mong muốn, nhưng ứng dụng phải xử lý đúng.
+After migration, the database may reject a race where previously both requests succeeded. That is the desired protective behavior, yet the application must handle it properly.
 
-Ví dụ hai request thực hiện cùng yêu cầu hoàn tiền:
+Example of two requests executing the same refund request:
 
-1. Một transaction ghi refund, sổ cái, số dư và kết quả idempotency rồi commit.
-2. Request còn lại gặp xung đột uniqueness hoặc phát hiện thao tác đã tồn tại.
-3. Nó không được tiếp tục cộng ví hoặc đổi ID yêu cầu để insert cho thành công.
-4. Sau khi kết thúc transaction theo quy tắc của hệ quản trị, có thể tra cứu và trả kết quả cũ nếu đúng cùng ý định và người gọi có quyền; nếu nội dung khác, trả xung đột theo hợp đồng.
+1. One transaction writes the refund, ledger, balance, and idempotency result, then commits.
+2. The other request hits a uniqueness conflict or detects the operation already exists.
+3. It must not proceed to credit the wallet or swap request IDs just to make the insert succeed.
+4. After terminating the transaction per DBMS rules, it may look up and return the old outcome if the intent matches and the caller is authorized; if the content differs, return a conflict per contract.
 
-Không phải mọi lỗi unique đều là retry hợp lệ. Phải kiểm tra đối tượng, fingerprint hoặc dữ liệu ý định liên quan. Cùng key nhưng số tiền khác không được nhận một response thành công gây hiểu rằng nội dung mới đã được thực thi.
+Not every unique error is a valid retry. Verify target object, fingerprint, or related intent data. Same key with a different amount must never receive a success response implying the new content was executed.
 
-Lỗi check và foreign key cần được ánh xạ phù hợp, không lộ chi tiết schema hay dữ liệu tenant khác cho caller. Nội bộ vẫn cần đủ thông tin để phân biệt request sai, lỗi writer và dữ liệu lịch sử còn thiếu.
+Check and foreign key errors must be mapped appropriately without leaking schema details or cross-tenant data to callers. Internally, retain enough detail to distinguish bad requests, writer bugs, and missing legacy data.
 
-Nếu constraint được kiểm tra ở thời điểm commit theo cấu hình của hệ thống, ứng dụng không được trả thành công trước khi commit được xác nhận. Mọi tác động ngoài transaction vẫn cần outbox, idempotency hoặc cơ chế tương đương; constraint nội bộ không tự rollback được lời gọi bên ngoài.
+If constraints are checked at commit time under system configuration, the application must never report success before commit is confirmed. Any external side effects still need an outbox, idempotency, or equivalent mechanism; an internal constraint cannot roll back an external call.
 
-## 12. Rollback ứng dụng khác với gỡ ràng buộc
+## 12. Application rollback differs from dropping constraints
 
-Nếu một phiên bản ứng dụng gặp lỗi sau rollout, quay lại phiên bản cũ có thể không còn tương thích với schema đã cưỡng chế. Cần xác định trước phiên bản nào vẫn ghi đúng invariant và đường quay lại nào được hỗ trợ.
+If an application release fails after rollout, rolling back to an older version might no longer be compatible with the enforced schema. Determine upfront which versions still write valid invariants and which rollback paths are supported.
 
-Gỡ unique hoặc `NOT NULL` để hết lỗi ngay có thể mở lại đường hoàn tiền trùng hoặc dữ liệu thiếu tenant. Trước khi thay đổi lớp bảo vệ, phải đánh giá invariant nào mất cưỡng chế và cơ chế nào tiếp tục bảo vệ phạm vi ghi.
+Dropping unique or `NOT NULL` to make errors stop immediately can reopen duplicate refunds or tenantless data. Before altering a protective layer, evaluate which invariants lose enforcement and which mechanisms continue guarding the write scope.
 
-Một phương án có thể là sửa writer theo hướng tiến, giữ schema bảo vệ và giới hạn đường ghi lỗi trong thời gian xử lý. Nếu cần hoàn tác một pha schema, phải có kế hoạch tương thích và bảo vệ chuyển tiếp tương ứng.
+One option can be rolling forward a writer fix while keeping schema protection and throttling the buggy write path during remediation. If a schema phase must be undone, ensure a matching compatibility and transitional protection plan exists.
 
-Khôi phục backup hoặc xóa dữ liệu không tự hoàn tác tiền đã chuyển hay sự kiện đã phát. Dữ liệu sửa sai trong migration cần dấu vết, khả năng đối soát và quy trình xử lý tác động thực tế riêng.
+Restoring backups or deleting rows does not undo money already transferred or events already emitted. Data corrected during migration requires audit trails, reconcilability, and separate processes for handling real-world impacts.
 
-Không xem một script “down migration” là bằng chứng đủ cho khả năng phục hồi nghiệp vụ. Sau khi invariant mới đã ngăn tác động trùng, việc gỡ nó là một thay đổi an toàn hệ thống cần được xem xét theo chính quy tắc đang bảo vệ.
+Never treat a "down migration" script as sufficient proof of business recoverability. Once a new invariant prevents duplicate effects, removing it is a system safety change that must be evaluated under the very rule it protects.
 
-## 13. Bằng chứng để kết luận migration đã hoàn tất
+## 13. Evidence to conclude a migration is complete
 
-Cần kết hợp dữ liệu, schema và writer, thay vì chỉ một thông báo chạy script thành công:
+Combine data, schema, and writer checks rather than relying on a single "script succeeded" message:
 
-| Nhóm bằng chứng | Điều cần xác nhận |
+| Evidence category | What must be verified |
 |---|---|
-| Đặc tả | Ràng buộc phản ánh đúng định danh và phạm vi nghiệp vụ |
-| Dữ liệu lịch sử | Dữ liệu đã được kiểm tra theo cơ chế hoàn tất; ngoại lệ đã được xử lý hoặc có cách quản lý không làm mất invariant |
-| Trạng thái schema | Constraint/index có đúng định nghĩa, đã hoàn tất và có hiệu lực theo nền tảng |
-| Writer | API, worker, batch và phiên bản còn được phép chạy tuân thủ hợp đồng |
-| Hành vi lỗi | Vi phạm bị từ chối mà không commit tác động dở dang |
-| Chuyển tiếp | Không còn khoảng ghi không được bảo vệ giữa lớp tạm và lớp đích |
-| Phục hồi | Retry, restart và đường quay lại vẫn giữ định danh cùng quy tắc |
-| Theo dõi | Có quan sát lỗi constraint, tranh chấp, dữ liệu thiếu và sai lệch nghiệp vụ |
+| Specification | Constraint reflects the exact business identity and scope |
+| Historical data | Data checked via completed validation mechanism; exceptions remediated or managed without breaking the invariant |
+| Schema state | Constraint/index has exact definition, is complete, and is active per platform |
+| Writers | APIs, workers, batches, and allowed running versions comply with the contract |
+| Error behavior | Violations are rejected without committing partial side effects |
+| Transition | No unprotected write gap remains between temporary and target layers |
+| Recovery | Retries, restarts, and rollback paths preserve identifiers and rules |
+| Monitoring | Observability tracks constraint errors, contention, missing data, and business discrepancies |
 
-Một lần quét thấy không có dòng vi phạm là bằng chứng hữu ích, nhưng không thay trạng thái cưỡng chế nếu writer vẫn có thể tạo vi phạm ngay sau đó. Ngược lại, constraint cho dữ liệu mới chưa được xác nhận trên dữ liệu cũ không cho phép kết luận toàn bộ lịch sử đã đúng.
+A single scan showing zero violations is useful evidence, but does not replace active enforcement if writers can create violations right afterward. Conversely, a constraint on new writes not yet validated on legacy data does not prove all history is clean.
 
-Sau chuyển đổi, theo dõi lỗi theo constraint hoặc nhóm nguyên nhân giúp tìm writer cũ và luồng bất thường. Không dùng ID request có số lượng giá trị rất lớn làm nhãn metric; log chi tiết cần kiểm soát truy cập và tránh dữ liệu nhạy cảm.
+After cutover, tracking errors by constraint or cause group helps uncover old writers and abnormal flows. Never use high-cardinality request IDs as metric labels; detailed logs require access controls and avoidance of sensitive data.
 
-## 14. Ma trận kiểm thử migration và tình huống lạm dụng
+## 14. Migration test matrix and abuse scenarios
 
-Các tình huống dưới đây dùng để thiết kế kiểm thử trên môi trường và dữ liệu đại diện. Cần kiểm tra tác động nghiệp vụ, không chỉ mã trả về của DDL.
+The scenarios below guide testing in representative environments and datasets. Check business effects, not just DDL return codes.
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Outcome to verify |
 |---|---|
-| Dữ liệu hiện có hợp lệ | Migration đạt trạng thái cưỡng chế đầy đủ mà không đổi ý nghĩa dữ liệu |
-| Hai refund cùng một yêu cầu đã phê duyệt | Không tự xóa hoặc đổi ID để che tác động; có phân loại và xử lý đúng |
-| Cột định danh còn `NULL` | Không tuyên bố unique đã thay yêu cầu không rỗng |
-| ID chuỗi khác cách chuẩn hóa nhưng cùng ý nghĩa theo hợp đồng | Ngữ nghĩa uniqueness đúng với quy tắc đã chọn |
-| Cùng mã yêu cầu ở hai tenant độc lập | Không chặn nhầm nếu định danh chỉ duy nhất trong tenant |
-| Refund tham chiếu payment tenant khác | Ràng buộc phạm vi và đường ghi từ chối liên kết sai |
-| Một payment có hai yêu cầu hoàn một phần hợp lệ | Không bị unique sai phạm vi chặn nhầm |
-| Hai request đồng thời tạo cùng tác động trong lúc chuyển đổi | Không có khoảng trống bảo vệ làm cả hai cùng commit |
-| Writer phiên bản cũ chạy song song hoặc khởi động lại | Được tương thích hoặc bị giới hạn theo kế hoạch, không âm thầm bypass invariant |
-| Backfill cạnh tranh với cập nhật nghiệp vụ | Không ghi đè dữ liệu mới hoặc gán sai liên kết |
-| Backfill bị dừng và chạy lại | Không tạo định danh hoặc tác động mới cho cùng dữ liệu |
-| DDL timeout hoặc tiến trình triển khai dừng | Bước tiếp theo dựa trên trạng thái schema thật, không tạo lại mù quáng |
-| Tạo index chưa hoàn tất hoặc thất bại | Không đánh dấu lớp bảo vệ đã hiệu lực chỉ vì có tên index |
-| Request gặp lỗi unique sau một số cập nhật chưa commit | Không commit thêm sổ cái, số dư hoặc trạng thái dở dang |
-| Dữ liệu cũ bị soft delete hoặc lưu trữ sau migration | Không cho phép thực hiện lại cùng yêu cầu tiền chỉ vì dòng không còn trong tập hiển thị |
-| Quay lại ứng dụng tương thích sau rollout | Schema vẫn giữ invariant và writer xử lý lỗi đúng |
-| Ghi dữ liệu qua import hoặc công cụ vận hành | Không bỏ ràng buộc hoặc tạo ngoại lệ ngoài quy trình |
+| Existing valid data | Migration reaches full enforcement without altering data meaning |
+| Two refunds for the same approved request | Neither deleted nor given new IDs to mask effects; properly classified and handled |
+| Identifier column still has `NULL` | Do not claim unique substituted for non-null requirements |
+| String IDs differing in normalization yet identical per contract | Uniqueness semantics match the chosen rule |
+| Same request code in two independent tenants | Not falsely blocked when identity is unique only per tenant |
+| Refund referencing another tenant's payment | Scope constraint and write paths reject the bad link |
+| One payment with two valid partial refund requests | Not falsely blocked by over-broad uniqueness |
+| Two concurrent requests creating the same effect during transition | No protection gap lets both commit |
+| Older writer version running alongside or restarting | Compatible or restricted per plan; never silently bypasses invariant |
+| Backfill contending with business updates | Does not overwrite newer data or assign wrong links |
+| Backfill stopped and resumed | Creates no new identifiers or effects for the same data |
+| DDL timeout or rollout process halts | Next step relies on real schema state, never blind re-creation |
+| Incomplete or failed index creation | Protection is not marked active merely because an index name exists |
+| Request hitting unique error after earlier uncommitted updates | No partial ledger, balance, or state changes committed |
+| Old data soft-deleted or archived after migration | Cannot re-execute the same monetary request merely because row left display set |
+| Rolling back to a compatible app version post-rollout | Schema still enforces invariant and writer handles errors properly |
+| Writing via import or operational tools | Does not disable constraints or create unapproved exceptions |
 
-Với ví dụ hoàn tiền, kết quả cuối cần đối chiếu số lần thực thi theo yêu cầu gốc, tổng refund, sổ cái và biến động ví. Việc unique constraint được tạo thành công không đủ nếu dữ liệu đã được “làm sạch” bằng cách xóa dấu vết khoản hoàn dư.
+In the refund example, reconcile final counts of executions per original request, total refunds, ledgers, and wallet movements. A successfully created unique constraint is insufficient if data was "cleaned" by erasing traces of an extra refund.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao kiểm tra dữ liệu sạch rồi mới tạo unique constraint vẫn có thể gặp cuộc đua?
-2. Vì sao tạo UUID mới cho mỗi dòng thiếu ID chưa chắc sửa được invariant nghiệp vụ?
-3. Khi nào cần uniqueness theo tenant và khi nào một ràng buộc cục bộ chưa đủ cho dữ liệu chia shard?
-4. Vì sao check số tiền dương còn cần kết hợp yêu cầu không rỗng?
-5. Một foreign key theo payment ID có tự bảo vệ quan hệ tenant không?
-6. Nếu DDL timeout, cần biết gì trước khi chạy lại?
-7. Vì sao rollback phiên bản ứng dụng không đồng nghĩa nên gỡ constraint mới?
+1. Why can scanning for clean data before creating a unique constraint still suffer from race conditions?
+2. Why does generating a new UUID for each ID-less row fail to fix the business invariant?
+3. When is tenant-scoped uniqueness needed, and when is a local constraint insufficient for sharded data?
+4. Why must a positive-amount check still be combined with non-null requirements?
+5. Does a foreign key on payment ID automatically protect the tenant relationship?
+6. If DDL times out, what must be checked before re-running?
+7. Why does rolling back an application version not mean the new constraint should be dropped?
 
-Migration an toàn cần đưa đúng quy tắc vào đúng phạm vi cưỡng chế, giữ dữ liệu lịch sử trung thực và bảo vệ các lần ghi trong suốt giai đoạn chuyển đổi. Khi dữ liệu, writer và trạng thái schema cùng được xác nhận, ràng buộc mới trở thành lớp bảo vệ nghiệp vụ có hiệu lực thay vì chỉ là một định nghĩa xuất hiện trong cơ sở dữ liệu.
+A safe migration puts the exact rule into the right enforcement scope, keeps historical data truthful, and protects writes throughout transition. Only when data, writers, and schema state are jointly verified does the new constraint become an effective business defense rather than merely a definition sitting in the database.

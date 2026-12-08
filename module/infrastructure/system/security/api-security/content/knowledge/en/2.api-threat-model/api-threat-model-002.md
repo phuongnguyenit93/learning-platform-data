@@ -1,25 +1,25 @@
-# Tấn công qua object ID, field, function và workflow
+# Attacks via Object ID, Field, Function, and Workflow
 
-Trong mô hình đe dọa API, xác thực người gọi chỉ trả lời câu hỏi **ai đang gửi yêu cầu**. Nó chưa chứng minh người đó được phép đọc một đối tượng cụ thể, xem hoặc sửa từng thuộc tính, gọi một chức năng nhạy cảm hay thực hiện một bước trong quy trình nghiệp vụ. Một API có HTTPS, token hợp lệ và kiểm tra đăng nhập vẫn có thể làm lộ dữ liệu hoặc cho phép thao tác trái phép nếu thiếu các lớp kiểm soát này.
+In API threat modeling, caller authentication only answers **who is sending the request**. It does not prove that the caller is allowed to read a specific object, view or modify individual properties, invoke a sensitive function, or execute a step in a business workflow. An API with HTTPS, valid tokens, and login checks can still leak data or allow unauthorized actions if these control layers are missing.
 
-Với phạm vi `SECURITY_API_SECURITY`, cần thiết kế bảo mật theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Bài này tập trung vào bốn bề mặt thường bị khai thác: **object ID**, **field/property**, **function/action** và **workflow**. Chúng có thể xuất hiện riêng lẻ hoặc kết hợp trong cùng một yêu cầu.
+Within the scope of `SECURITY_API_SECURITY`, security must be designed per endpoint, data object, and business flow. This lesson focuses on four frequently exploited surfaces: **object ID**, **field/property**, **function/action**, and **workflow**. They can appear individually or combined within a single request.
 
-## 1. Bốn câu hỏi phải trả lời cho mỗi yêu cầu
+## 1. Four Questions Every Request Must Answer
 
-Khi một request đi vào hệ thống, hãy kiểm tra lần lượt:
+When a request enters the system, check each in turn:
 
-1. **Ai?** Danh tính đã được xác thực chưa, token còn hiệu lực không, và tenant/đơn vị của người gọi được xác định từ nguồn tin cậy nào?
-2. **Đối tượng nào?** Người gọi có quyền trên đúng bản ghi, tài nguyên cha và các tài nguyên liên quan mà request tham chiếu không?
-3. **Thuộc tính nào và hành động nào?** Người gọi được đọc hoặc thay đổi những field nào, và được thực hiện action nào trên đối tượng đó?
-4. **Trong trạng thái nào?** Hành động có hợp lệ tại thời điểm hiện tại, đúng thứ tự, đúng điều kiện và không vượt giới hạn nghiệp vụ không?
+1. **Who?** Has the identity been authenticated, is the token still valid, and from which trusted source is the caller's tenant/organization determined?
+2. **Which object?** Does the caller have permission on the exact record, parent resource, and related resources referenced by the request?
+3. **Which properties and which action?** Which fields is the caller allowed to read or modify, and which action are they allowed to perform on that object?
+4. **In what state?** Is the action valid at the current time, in the right order, meeting conditions, and within business limits?
 
-Một kiểm tra quyền ở gateway hoặc controller thường chỉ bao phủ được một phần. Quyền truy cập cần được kiểm tra tại nơi có đủ ngữ cảnh về người gọi, tài nguyên, hành động và trạng thái nghiệp vụ; mọi đường vào cùng một nghiệp vụ phải tuân theo chính sách đó.
+An authorization check at the gateway or controller often covers only part of this. Access permissions need to be checked where there is sufficient context about the caller, resource, action, and business state; every entry path into the same business logic must obey that policy.
 
-## 2. Tấn công qua object ID: Broken Object Level Authorization (BOLA)
+## 2. Object ID Attacks: Broken Object Level Authorization (BOLA)
 
-### 2.1. Cách tấn công hoạt động
+### 2.1. How the Attack Works
 
-API thường nhận định danh tài nguyên qua path, query, body hoặc cấu trúc lồng nhau:
+APIs commonly receive resource identifiers via path, query, body, or nested structures:
 
 ```http
 GET /api/orders/4812
@@ -28,24 +28,24 @@ PATCH /api/orders/4812
 POST /api/orders/4812/attachments
 ```
 
-Kẻ tấn công thay ID trong request bằng ID của người dùng hoặc tenant khác. Nếu máy chủ chỉ kiểm tra token hợp lệ rồi truy vấn `findById(id)`, hệ thống có thể trả về hoặc cập nhật tài nguyên mà người gọi không sở hữu và không được cấp quyền truy cập.
+An attacker replaces an ID in the request with the ID of another user or tenant. If the server only checks that the token is valid and then queries `findById(id)`, the system may return or update a resource that the caller does not own and has not been granted access to.
 
-Ví dụ, Alice có quyền xem đơn hàng `4812`. Cô ấy thay ID thành `4813`, là đơn hàng của Bob. Nếu API trả dữ liệu của Bob, đó là lỗi phân quyền mức đối tượng. Nếu API cho phép cập nhật hoặc xóa đơn hàng `4813`, tác động còn nghiêm trọng hơn.
+For example, Alice is authorized to view order `4812`. She changes the ID to `4813`, which is Bob's order. If the API returns Bob's data, that is an object-level authorization flaw. If the API allows updating or deleting order `4813`, the impact is even more severe.
 
-ID tuần tự làm việc dò tìm dễ hơn, nhưng đổi sang UUID hoặc ID khó đoán không giải quyết lỗi phân quyền. ID khó đoán chỉ làm giảm khả năng khám phá; một ID bị lộ qua log, URL, liên kết chia sẻ hoặc dữ liệu khác vẫn có thể bị sử dụng.
+Sequential IDs make enumeration easier, but switching to UUIDs or hard-to-guess IDs does not fix an authorization flaw. Hard-to-guess IDs only reduce discoverability; an ID leaked via logs, URLs, share links, or other data can still be used.
 
-### 2.2. Các vị trí cần kiểm tra
+### 2.2. Locations to Check
 
-- ID trên URL và query string, bao gồm endpoint đọc, sửa, xóa, tải xuống và xuất dữ liệu.
-- ID nằm trong JSON body, chẳng hạn `ownerId`, `accountId`, `projectId` hoặc `tenantId`.
-- Tài nguyên lồng nhau, ví dụ `/projects/{projectId}/tasks/{taskId}`. Phải xác minh task thực sự thuộc project được chỉ định và người gọi có quyền trên cả quan hệ đó.
-- Danh sách ID trong bulk request, import, export, báo cáo hoặc thao tác hàng loạt. Không được kiểm tra quyền cho phần tử đầu tiên rồi mặc định toàn bộ danh sách hợp lệ.
-- GraphQL arguments, resolver, subscription và các tham chiếu được truyền qua nhiều service.
-- Tác vụ bất đồng bộ. Quyền cần được xác định rõ tại thời điểm nhận lệnh và khi worker thực thi; không tin một ID do client cung cấp chỉ vì nó đã nằm trong hàng đợi.
+- IDs in URL paths and query strings, including read, update, delete, download, and export endpoints.
+- IDs inside the JSON body, such as `ownerId`, `accountId`, `projectId`, or `tenantId`.
+- Nested resources, for example `/projects/{projectId}/tasks/{taskId}`. You must verify that the task actually belongs to the specified project and the caller has permission across that relationship.
+- Lists of IDs in bulk requests, imports, exports, reports, or batch operations. Do not check permission on the first item and assume the entire list is valid.
+- GraphQL arguments, resolvers, subscriptions, and references passed across multiple services.
+- Asynchronous jobs. Permissions must be clearly determined at command submission time and when the worker executes; do not trust a client-supplied ID simply because it is already in a queue.
 
-### 2.3. Cách phòng vệ
+### 2.3. Defenses
 
-**Giới hạn truy vấn ngay từ đầu vào dữ liệu.** Nếu dữ liệu thuộc tenant, truy vấn phải gắn với tenant lấy từ danh tính đã xác thực, không lấy `tenantId` tùy ý từ body:
+**Scope queries at the data-access boundary.** If data belongs to a tenant, queries must bind the tenant taken from the authenticated identity, not an arbitrary `tenantId` from the body:
 
 ```java
 public Invoice getInvoice(UUID invoiceId, CurrentUser actor) {
@@ -58,21 +58,21 @@ public Invoice getInvoice(UUID invoiceId, CurrentUser actor) {
 }
 ```
 
-Truy vấn có phạm vi tenant ngăn việc vô tình lấy bản ghi ngoài tenant. Chính sách tiếp theo có thể xét thêm chủ sở hữu, thành viên dự án, quan hệ chia sẻ hoặc vai trò cụ thể. Nếu mô hình dữ liệu không có tenant, hãy truy vấn theo quan hệ sở hữu hoặc membership thích hợp.
+Tenant-scoped queries prevent accidentally fetching records outside the tenant. Subsequent policies can further check ownership, project membership, sharing relationships, or specific roles. If the data model has no tenant, query by the appropriate ownership or membership relationship.
 
-**Kiểm tra quan hệ tài nguyên.** Với `projectId` và `taskId`, không chỉ kiểm tra hai ID tồn tại. Cần xác minh task thuộc đúng project và actor có quyền trên project/task theo chính sách. Tương tự, khi tải tệp đính kèm, phải kiểm tra quyền trên bản ghi cha và tệp được tham chiếu.
+**Validate resource relationships.** For `projectId` and `taskId`, do not merely check that both IDs exist. Verify that the task belongs to the right project and that the actor has permission on the project/task per policy. Similarly, when downloading an attachment, check permission on both the parent record and the referenced file.
 
-**Áp dụng cho mọi thao tác và mọi phần tử.** GET, PATCH, DELETE, download, export, batch và các endpoint phụ đều cần cùng nguyên tắc phân quyền. Đặt kiểm tra trong service hoặc lớp policy dùng chung giúp giảm nguy cơ một controller mới quên kiểm tra, nhưng vẫn phải truyền đủ ngữ cảnh và không bỏ qua kiểm tra ở các đường thực thi khác.
+**Apply to all operations and every item.** GET, PATCH, DELETE, download, export, batch, and auxiliary endpoints all need the same authorization principles. Placing checks in the service layer or a shared policy layer reduces the risk of a new controller forgetting a check, while still requiring full context to be passed and preventing bypasses on other execution paths.
 
-**Giảm rò rỉ thông tin.** Với tài nguyên không thuộc phạm vi truy cập, hệ thống có thể trả `404 Not Found` để che giấu sự tồn tại hoặc `403 Forbidden` để thể hiện rõ việc bị từ chối. Chọn một quy ước nhất quán theo chính sách sản phẩm; không để khác biệt về thông báo, thời gian phản hồi hoặc mã lỗi tiết lộ dữ liệu nhạy cảm ngoài ý muốn.
+**Reduce information leakage.** For resources outside the caller's access scope, the system can return `404 Not Found` to conceal existence or `403 Forbidden` to explicitly indicate denial. Choose a consistent convention per product policy; avoid differences in error messages, response times, or status codes that unintentionally disclose sensitive data.
 
-## 3. Tấn công qua field/property: Broken Object Property Level Authorization
+## 3. Field/Property Attacks: Broken Object Property Level Authorization
 
-Phân quyền đối tượng trả lời câu hỏi người gọi có thể truy cập bản ghi nào. Nó không tự động cấp quyền với mọi thuộc tính trong bản ghi đó. Một hồ sơ có thể chứa tên hiển thị, email, số điện thoại, vai trò, trạng thái xác minh, hạn mức, thông tin thanh toán hoặc cờ nội bộ. Mỗi field có thể có quy tắc đọc và ghi khác nhau.
+Object-level authorization answers which records a caller can access. It does not automatically grant permission to every property within that record. A profile may contain display name, email, phone number, role, verification status, limits, payment info, or internal flags. Each field can have different read and write rules.
 
-### 3.1. Lộ field trong response
+### 3.1. Field Exposure in Responses
 
-API trả nguyên entity hoặc serialize toàn bộ model có thể vô tình tiết lộ thuộc tính nội bộ:
+An API that returns a raw entity or serializes an entire model can inadvertently expose internal properties:
 
 ```json
 {
@@ -85,13 +85,13 @@ API trả nguyên entity hoặc serialize toàn bộ model có thể vô tình t
 }
 ```
 
-Client chỉ cần xem một hóa đơn nhưng nhận cả điểm rủi ro, ghi chú nội bộ hoặc dữ liệu thanh toán. Việc giao diện không hiển thị field không bảo vệ được dữ liệu đã gửi đến trình duyệt.
+The client only needs to view an invoice, yet receives the risk score, internal review notes, or payment data. The UI not displaying a field does not protect data already sent to the browser.
 
-**Phòng vệ:** tạo response DTO theo mục đích sử dụng và chỉ đưa vào các field cần thiết. Quyền xem field nhạy cảm phải được kiểm tra ở máy chủ theo actor, đối tượng và ngữ cảnh. Tránh trả entity ORM trực tiếp hoặc dựa vào việc ẩn field ở frontend.
+**Defense:** create purpose-built response DTOs and include only the fields needed. Permission to view sensitive fields must be checked on the server based on the actor, object, and context. Avoid returning ORM entities directly or relying on hiding fields in the frontend.
 
-### 3.2. Ghi field trái phép và mass assignment
+### 3.2. Unauthorized Field Writes and Mass Assignment
 
-Một endpoint cập nhật hồ sơ có thể chỉ định cho người dùng sửa `displayName`, nhưng nếu bind toàn bộ JSON vào entity, client có thể thêm các thuộc tính như `role`, `tenantId`, `isVerified`, `balance` hoặc `ownerId`:
+A profile update endpoint may intend for users to edit `displayName`, but if it binds the entire JSON payload to the entity, a client can add properties such as `role`, `tenantId`, `isVerified`, `balance`, or `ownerId`:
 
 ```http
 PATCH /api/users/me
@@ -104,17 +104,17 @@ Content-Type: application/json
 }
 ```
 
-Nếu framework tự động bind các field tương ứng vào entity mà không có allowlist, đây là lỗi mass assignment/property authorization. Việc endpoint yêu cầu đăng nhập hoặc giới hạn đúng user object vẫn không ngăn được sửa field ngoài quyền.
+If the framework automatically binds matching fields onto the entity without an allowlist, this is a mass assignment / property authorization flaw. Requiring login on the endpoint or restricting to the user's own object still does not prevent modifying unauthorized fields.
 
-**Phòng vệ:**
+**Defense:**
 
-- Dùng request DTO riêng cho từng use case; chỉ khai báo field mà client được phép gửi.
-- Gán field một cách tường minh trong service. Không copy toàn bộ map hoặc request object vào entity.
-- Các field như `id`, `tenantId`, `ownerId`, `role`, `balance`, `status`, `createdAt`, `verifiedAt` và cờ kiểm soát phải do server quản lý, trừ khi có một chức năng riêng với chính sách quyền rõ ràng.
-- Với field có quyền khác nhau theo vai trò, tenant hoặc trạng thái, kiểm tra từng field trước khi áp dụng thay đổi.
-- Xác định rõ semantics của PATCH: field bị bỏ qua, field có giá trị `null` và field được xóa phải có ý nghĩa riêng, tránh vô tình xóa hoặc ghi đè dữ liệu.
+- Use dedicated request DTOs per use case; declare only the fields the client is permitted to send.
+- Assign fields explicitly in the service layer. Do not copy an entire map or request object onto an entity.
+- Fields such as `id`, `tenantId`, `ownerId`, `role`, `balance`, `status`, `createdAt`, `verifiedAt`, and control flags must be managed by the server unless there is a dedicated function with an explicit authorization policy.
+- For fields whose permissions vary by role, tenant, or state, check each field before applying changes.
+- Clearly define PATCH semantics: omitted fields, `null`-valued fields, and cleared fields must have distinct meanings to avoid accidentally erasing or overwriting data.
 
-Ví dụ minh họa với DTO chỉ chứa hai thuộc tính có thể sửa:
+Illustrative example with a DTO containing only two editable properties:
 
 ```java
 public record UpdateProfileRequest(
@@ -142,39 +142,39 @@ public ProfileResponse updateProfile(
 }
 ```
 
-Ví dụ này cần được bổ sung validation và quy tắc cập nhật `null` phù hợp với API thực tế. Điểm cốt lõi là DTO giới hạn đầu vào, service kiểm tra quyền trên object và chỉ gán các field được cho phép. `ProfileResponse` cũng cần lọc field theo quyền đọc.
+This example needs additional validation and `null`-update rules tailored to the actual API. The core point is that the DTO restricts input, the service checks object-level permission and assigns only allowed fields, and `ProfileResponse` also filters fields based on read permissions.
 
-### 3.3. Quyền đọc và quyền ghi không giống nhau
+### 3.3. Read Permissions and Write Permissions Are Not the Same
 
-Một người có thể được xem trạng thái đơn hàng nhưng không được sửa trạng thái; nhân viên hỗ trợ có thể xem một phần thông tin khách hàng nhưng không được xem dữ liệu thanh toán; người tạo báo cáo có thể xem số liệu tổng hợp nhưng không được truy cập dữ liệu định danh từng cá nhân.
+Someone may be allowed to view an order's status without being allowed to modify it; support staff may view part of a customer's information without seeing payment data; a report creator may view aggregate metrics without accessing individually identifiable data.
 
-Do đó, mô hình quyền nên phân biệt ít nhất:
+Therefore, the authorization model should distinguish at least:
 
-| Phạm vi | Ví dụ | Kiểm soát cần có |
+| Scope | Example | Required Controls |
 |---|---|---|
-| Object read | Xem hóa đơn của khách hàng | Quyền đọc trên hóa đơn cụ thể |
-| Property read | Xem ghi chú kiểm duyệt | Quyền đọc field theo vai trò/ngữ cảnh |
-| Object update | Sửa thông tin hóa đơn | Quyền cập nhật trên hóa đơn cụ thể |
-| Property update | Sửa hạn thanh toán | Allowlist và quyền ghi field cụ thể |
-| Sensitive operation | Thay tài khoản nhận tiền | Quyền chức năng, xác minh bổ sung và điều kiện nghiệp vụ |
+| Object read | Viewing a customer's invoice | Read permission on the specific invoice |
+| Property read | Viewing moderation notes | Field-level read permission by role/context |
+| Object update | Editing invoice details | Update permission on the specific invoice |
+| Property update | Editing payment due date | Allowlist and specific field write permission |
+| Sensitive operation | Changing payout account | Function permission, additional verification, and business conditions |
 
-## 4. Tấn công qua function/action: Broken Function Level Authorization (BFLA)
+## 4. Function/Action Attacks: Broken Function Level Authorization (BFLA)
 
-BFLA xảy ra khi người gọi được truy cập chức năng mà vai trò hoặc ngữ cảnh của họ không cho phép. Lỗi thường xuất hiện khi hệ thống kiểm tra quyền ở menu giao diện hoặc chỉ bảo vệ một số route phổ biến.
+BFLA occurs when a caller can access a function that their role or context does not permit. This flaw often appears when systems enforce permissions in UI menus or protect only a few common routes.
 
-Ví dụ, giao diện người dùng thường chỉ hiển thị chức năng đọc đơn hàng. Nhưng API vẫn có endpoint `POST /api/orders/{id}/approve`, `DELETE /api/users/{id}` hoặc `GET /api/admin/export`. Người dùng có token hợp lệ có thể tự tạo request đến các endpoint này. Việc không nhìn thấy nút bấm không phải là một lớp bảo mật.
+For example, a regular user interface only shows order-reading features. Yet the API still exposes `POST /api/orders/{id}/approve`, `DELETE /api/users/{id}`, or `GET /api/admin/export`. A user with a valid token can craft requests directly to these endpoints. Not seeing a button is not a security layer.
 
-Các biến thể thường gặp:
+Common variants:
 
-- Người dùng thường gọi endpoint quản trị hoặc endpoint nội bộ.
-- Có quyền đọc nhưng gọi được chức năng sửa, xóa, phê duyệt, hoàn tiền hoặc xuất dữ liệu.
-- Endpoint có nhiều HTTP method nhưng chỉ một method được bảo vệ.
-- Route phiên bản cũ, route phụ, endpoint debug hoặc GraphQL mutation thiếu kiểm tra.
-- Một chức năng được gọi gián tiếp qua job, webhook hoặc service-to-service nhưng không xác minh danh tính dịch vụ và quyền của lệnh gốc.
+- Regular users calling admin or internal endpoints.
+- Having read permission yet being able to invoke update, delete, approve, refund, or export functions.
+- An endpoint supporting multiple HTTP methods where only one method is protected.
+- Old API version routes, auxiliary routes, debug endpoints, or GraphQL mutations missing checks.
+- A function invoked indirectly via a job, webhook, or service-to-service call without verifying service identity and the original command's permissions.
 
-**Phòng vệ:** định nghĩa quyền theo hành động nghiệp vụ, ví dụ `invoice:read`, `invoice:update`, `invoice:approve`, `payment:refund` và `user:manage`. Kiểm tra quyền ở server cho mọi route, method, resolver và message handler. Quyền chức năng vẫn phải kết hợp với quyền trên đối tượng: có `invoice:approve` không đồng nghĩa được duyệt mọi hóa đơn trong mọi tenant.
+**Defense:** define permissions by business action, such as `invoice:read`, `invoice:update`, `invoice:approve`, `payment:refund`, and `user:manage`. Enforce server-side authorization on every route, method, resolver, and message handler. Function permissions must still be combined with object permissions: having `invoice:approve` does not mean being allowed to approve every invoice in every tenant.
 
-Ví dụ với Spring Security:
+Example with Spring Security:
 
 ```java
 @PreAuthorize("hasAuthority('invoice:approve')")
@@ -188,13 +188,13 @@ public void approveInvoice(UUID invoiceId, CurrentUser actor) {
 }
 ```
 
-Annotation thể hiện quyền gọi chức năng. Truy vấn giới hạn tenant và policy trên hóa đơn vẫn cần thiết để ngăn người có quyền duyệt một hóa đơn truy cập hóa đơn ngoài phạm vi của họ. Tên quyền và cách cấu hình cụ thể phải nhất quán với hệ thống phân quyền đang dùng.
+The annotation expresses function-level permission. The tenant-scoped query and invoice-level policy are still required to prevent someone authorized to approve one invoice from accessing invoices outside their scope. Specific permission names and configurations must align with the authorization system in use.
 
-## 5. Tấn công qua workflow: bỏ qua hoặc đảo thứ tự quy trình
+## 5. Workflow Attacks: Bypassing or Reordering Steps
 
-Một số chức năng chỉ an toàn khi các bước diễn ra theo đúng trình tự và điều kiện. Kẻ tấn công có thể gọi thẳng endpoint của bước sau, gửi lại một request cũ, thay đổi dữ liệu giữa hai bước hoặc thực hiện đồng thời nhiều request để vượt qua giới hạn.
+Some functions are only safe when steps occur in the proper sequence and under valid conditions. Attackers can call a later step's endpoint directly, replay an old request, alter data between two steps, or send multiple concurrent requests to bypass limits.
 
-Ví dụ một quy trình thanh toán:
+Example of a payment workflow:
 
 ```mermaid
 stateDiagram-v2
@@ -207,28 +207,28 @@ stateDiagram-v2
     PAID --> [*]
 ```
 
-Nếu API chỉ kiểm tra người gọi có quyền `payment:capture` mà không kiểm tra trạng thái hiện tại, người dùng có thể capture khi đơn còn `DRAFT`, hoặc capture lần thứ hai sau khi đã thanh toán. Nếu endpoint `approve` không xác minh người duyệt khác người tạo trong trường hợp nghiệp vụ yêu cầu tách nhiệm vụ, một người có thể tự tạo và tự duyệt giao dịch.
+If the API only checks that the caller has `payment:capture` without checking the current state, a user could capture payment while the order is still `DRAFT`, or capture a second time after it is already paid. If the `approve` endpoint does not verify that the approver differs from the creator when separation of duties is required, one person could create and self-approve a transaction.
 
-### 5.1. Những kiểu vượt quy trình phổ biến
+### 5.1. Common Workflow Bypass Patterns
 
-- **Bỏ qua bước:** gọi endpoint hoàn tất mà chưa qua bước xác minh, phê duyệt hoặc thanh toán.
-- **Đảo thứ tự:** thực hiện bước B trước bước A dù quy trình yêu cầu A thành công trước.
-- **Replay:** gửi lại request hợp lệ để tạo nhiều lần thanh toán, cấp mã, phát hành coupon hoặc gửi thông báo.
-- **Thay đổi dữ liệu giữa các bước:** đối tượng được duyệt khác với đối tượng được thực thi vì dữ liệu hoặc quyền đã thay đổi sau lúc kiểm tra.
-- **Race condition:** hai request đồng thời cùng đọc trạng thái cũ rồi cùng thực hiện chuyển trạng thái, vượt hạn mức hoặc xử lý trùng.
-- **Lạm dụng số lượng/tần suất:** tạo nhiều yêu cầu, mã giảm giá, lần thử OTP hoặc lượt đặt chỗ để vượt giới hạn nghiệp vụ.
+- **Skipping steps:** calling the completion endpoint without passing verification, approval, or payment.
+- **Reordering steps:** executing step B before step A even though the workflow requires A to succeed first.
+- **Replay:** resending a valid request to trigger multiple payments, code issuances, coupon redemptions, or notifications.
+- **Modifying data between steps:** the approved object differs from the executed object because data or permissions changed after the initial check.
+- **Race conditions:** two concurrent requests both read the old state and both perform the state transition, exceeding limits or processing twice.
+- **Volume/frequency abuse:** creating excessive requests, promo codes, OTP attempts, or bookings to exceed business limits.
 
-### 5.2. Phòng vệ bằng state machine và invariant
+### 5.2. Defending with State Machines and Invariants
 
-Mô hình hóa trạng thái và chuyển trạng thái hợp lệ một cách tường minh. Mỗi lệnh cần kiểm tra:
+Model states and valid transitions explicitly. Each command must check:
 
-1. Actor có quyền gọi action này không?
-2. Actor có quyền trên đúng đối tượng không?
-3. Trạng thái hiện tại có cho phép chuyển trạng thái không?
-4. Các điều kiện nghiệp vụ có còn đúng tại thời điểm ghi dữ liệu không?
-5. Lệnh đã được xử lý trước đó chưa, và việc thực thi có an toàn khi retry không?
+1. Is the actor permitted to invoke this action?
+2. Does the actor have permission on the exact object?
+3. Does the current state permit the transition?
+4. Do the business invariants still hold at the moment of writing data?
+5. Has the command already been processed, and is execution safe on retry?
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -248,112 +248,112 @@ public void capturePayment(UUID orderId, CurrentUser actor, String idempotencyKe
 }
 ```
 
-Đây là ví dụ khái niệm: `findByIdForUpdate` cần khóa phù hợp với cơ sở dữ liệu, và việc gọi cổng thanh toán phải được thiết kế để xử lý timeout/retry an toàn. Không nên dựa vào khóa trong bộ nhớ của một instance ứng dụng. Có thể dùng optimistic locking với version, pessimistic locking hoặc cập nhật có điều kiện tại database tùy tải và yêu cầu nhất quán. Idempotency key cần được ràng buộc với actor/tenant, action và tài nguyên; lưu khóa cùng kết quả xử lý bằng cơ chế có tính nguyên tử.
+This is a conceptual example: `findByIdForUpdate` requires appropriate database locking, and calling the payment gateway must be designed to handle timeouts/retries safely. Do not rely on in-memory locks of a single application instance. Depending on load and consistency requirements, use optimistic locking with a version field, pessimistic locking, or conditional database updates. Idempotency keys should be bound to the actor/tenant, action, and resource; store the key together with the processing result atomically.
 
-Với workflow nhiều dịch vụ, cân nhắc transactional outbox, saga hoặc cơ chế điều phối tương đương để trạng thái nghiệp vụ và message không lệch nhau. Mỗi consumer phải xác thực nguồn message, kiểm tra phạm vi lệnh, chống xử lý trùng và chỉ chấp nhận chuyển trạng thái hợp lệ.
+For multi-service workflows, consider transactional outbox, saga, or equivalent orchestration patterns so business state and messages do not drift apart. Each consumer must authenticate the message source, validate command scope, prevent duplicate processing, and accept only valid state transitions.
 
-## 6. Kết hợp các lớp kiểm soát trong một chính sách
+## 6. Combining Control Layers into One Policy
 
-Một quyết định truy cập đầy đủ có thể được mô tả bằng:
+A complete access decision can be expressed as:
 
 ```text
-ALLOW khi:
-  danh tính hợp lệ
-  AND actor thuộc tenant/phạm vi phù hợp
-  AND actor có quyền trên object
-  AND actor được phép thực hiện action
-  AND các field được đọc/ghi nằm trong quyền cho phép
-  AND trạng thái và điều kiện workflow hợp lệ
-  AND giới hạn tài nguyên/ngữ cảnh được đáp ứng
+ALLOW when:
+  identity is valid
+  AND actor belongs to the appropriate tenant/scope
+  AND actor has permission on the object
+  AND actor is allowed to perform the action
+  AND read/written fields are within allowed permissions
+  AND workflow state and conditions are valid
+  AND resource/context limits are satisfied
 ```
 
-Đây là phép kiểm tra tổng hợp, không nhất thiết phải nằm trong một hàm duy nhất. Có thể dùng RBAC cho quyền chức năng, ABAC cho thuộc tính actor/resource/context và relationship-based access control cho quan hệ sở hữu, thành viên hoặc chia sẻ. Dù chọn mô hình nào, chính sách cần được thực thi ở server và áp dụng nhất quán trên REST, GraphQL, background job, webhook và API nội bộ.
+This is a composite check, not necessarily residing in a single function. You can use RBAC for function permissions, ABAC for actor/resource/context attributes, and relationship-based access control for ownership, membership, or sharing relationships. Whichever model is chosen, policies must be enforced on the server and applied consistently across REST, GraphQL, background jobs, webhooks, and internal APIs.
 
-Ví dụ ma trận chính sách cho một hệ thống hóa đơn:
+Example policy matrix for an invoicing system:
 
-| Actor | Object | Action | Field | Điều kiện workflow |
+| Actor | Object | Action | Field | Workflow Condition |
 |---|---|---|---|---|
-| Khách hàng | Hóa đơn của mình | Read | Field công khai với khách hàng | Không yêu cầu trạng thái đặc biệt |
-| Khách hàng | Hóa đơn của mình | Update | Địa chỉ nhận hóa đơn trước khi phát hành | Chưa phát hành |
-| Nhân viên kế toán | Hóa đơn trong tenant được phân công | Read/update | Field kế toán được cấp | Theo nhiệm vụ được giao |
-| Người phê duyệt | Hóa đơn chờ duyệt trong phạm vi | Approve/reject | Field phục vụ phê duyệt | Chưa được duyệt; đáp ứng nguyên tắc tách nhiệm vụ |
-| Quản trị tenant | Dữ liệu trong tenant | Quản trị theo phạm vi | Field quản trị được cấp | Tuân theo kiểm soát thay đổi và audit |
+| Customer | Their own invoice | Read | Customer-facing fields | No special state required |
+| Customer | Their own invoice | Update | Billing address before issuance | Not yet issued |
+| Accountant | Assigned tenant's invoices | Read/update | Granted accounting fields | According to assigned tasks |
+| Approver | Pending invoices in scope | Approve/reject | Approval-related fields | Not yet approved; satisfies separation of duties |
+| Tenant admin | Data within tenant | Scoped admin actions | Granted admin fields | Follows change control and audit |
 
-Ma trận là điểm bắt đầu để thảo luận với chủ sở hữu nghiệp vụ. Cần bổ sung các trường hợp ngoại lệ, quyền chia sẻ, ủy quyền tạm thời, dữ liệu nhạy cảm và quy tắc theo từng trạng thái trước khi triển khai.
+This matrix is a starting point for discussions with business owners. Exceptions, shared permissions, temporary delegations, sensitive data, and state-specific rules must be added before implementation.
 
-## 7. Quy trình lập threat model cho endpoint
+## 7. Endpoint Threat Modeling Process
 
-Với mỗi endpoint hoặc nhóm endpoint, thực hiện các bước sau:
+For each endpoint or endpoint group, perform the following steps:
 
-### Bước 1: Xác định tài sản và tác động
+### Step 1: Identify Assets and Impact
 
-Liệt kê dữ liệu có giá trị, hành động có hậu quả và tài nguyên có giới hạn: hồ sơ cá nhân, hóa đơn, tệp, tiền, quyền quản trị, hạn mức, lượt đặt chỗ, OTP hoặc tài nguyên hạ tầng. Đánh giá tác động khi dữ liệu bị đọc, sửa, xóa, phát tán hoặc xử lý nhiều lần.
+List valuable data, high-consequence actions, and limited resources: personal profiles, invoices, files, money, admin privileges, quotas, bookings, OTPs, or infrastructure resources. Assess the impact when data is read, modified, deleted, exposed, or processed multiple times.
 
-### Bước 2: Vẽ luồng dữ liệu và ranh giới tin cậy
+### Step 2: Map Data Flows and Trust Boundaries
 
-Ghi lại client, gateway, API service, database, object storage, queue, worker và dịch vụ ngoài. Đánh dấu dữ liệu do client kiểm soát, claim từ token, dữ liệu nội bộ và dữ liệu nhận từ bên thứ ba. ID, tenant ID, role, URL và trạng thái do client gửi đều phải được xem là đầu vào cần xác minh.
+Document clients, gateways, API services, databases, object storage, queues, workers, and external services. Mark client-controlled data, token claims, internal data, and third-party data. IDs, tenant IDs, roles, URLs, and statuses sent by the client must all be treated as inputs requiring verification.
 
-### Bước 3: Liệt kê điểm quyết định quyền
+### Step 3: List Authorization Decision Points
 
-Với mỗi thao tác, ghi rõ actor, object, action, field và trạng thái. Xác định nơi thực thi kiểm tra, nguồn dữ liệu dùng để ra quyết định và hành vi khi không đủ thông tin. Mặc định từ chối khi không có chính sách cho phép rõ ràng.
+For each operation, specify the actor, object, action, field, and state. Identify where checks are enforced, which data source informs the decision, and the behavior when information is insufficient. Deny by default when no explicit allow policy exists.
 
-### Bước 4: Thử các biến thể của request
+### Step 4: Test Request Variants
 
-Thay ID bằng tài nguyên của người khác hoặc tenant khác; thêm field ngoài DTO; đổi method; gọi route quản trị; gửi ID lồng nhau không khớp; gọi thẳng bước cuối của workflow; gửi request lặp và gửi đồng thời. Thử cả endpoint chính lẫn export, download, batch, GraphQL và tác vụ bất đồng bộ.
+Swap IDs with another user's or another tenant's resources; add fields outside the DTO; change HTTP methods; call admin routes; send mismatched nested IDs; call the final workflow step directly; send repeated and concurrent requests. Test primary endpoints as well as exports, downloads, batches, GraphQL, and async jobs.
 
-### Bước 5: Đánh giá kiểm soát và bằng chứng
+### Step 5: Evaluate Controls and Evidence
 
-Ghi nhận policy, test chứng minh policy được áp dụng và log phục vụ điều tra. Mỗi rủi ro cần có chủ sở hữu, mức độ ảnh hưởng, cách giảm thiểu và điều kiện chấp nhận rủi ro nếu chưa thể xử lý.
+Document policies, tests proving policies are enforced, and logs supporting investigation. Each risk needs an owner, impact level, mitigation, and risk acceptance criteria if it cannot yet be resolved.
 
-## 8. Kiểm thử bảo mật có hệ thống
+## 8. Systematic Security Testing
 
-Không chỉ kiểm thử một tài khoản admin và một tài khoản user. Hãy tạo ma trận actor, tenant, object, action, field và trạng thái. Ví dụ tối thiểu:
+Do not test only one admin account and one user account. Create a matrix of actors, tenants, objects, actions, fields, and states. Minimum example:
 
-| Tình huống | Request thử | Kết quả mong đợi |
+| Scenario | Test Request | Expected Result |
 |---|---|---|
-| Đọc object của người khác | Đổi ID trên GET | Từ chối hoặc không tiết lộ object |
-| Sửa object ngoài tenant | Đổi ID trong PATCH/DELETE | Không có thay đổi dữ liệu |
-| Truy cập object lồng nhau sai quan hệ | Ghép `projectId` và `taskId` không khớp | Từ chối |
-| Đọc field nhạy cảm | Gọi endpoint bằng vai trò thông thường | Field bị loại khỏi response |
-| Ghi field quản trị | Thêm `role`, `tenantId`, `isVerified` vào JSON | Field bị từ chối hoặc bỏ qua theo hợp đồng API; dữ liệu không đổi |
-| Gọi function đặc quyền | User thường gọi approve/refund/export | Từ chối ở server |
-| Gọi bằng HTTP method khác | Thử GET/POST/PATCH/DELETE trên cùng tài nguyên | Mỗi method áp dụng đúng policy |
-| Bỏ qua workflow | Gọi capture khi đơn chưa approved | Từ chối, không phát sinh giao dịch |
-| Replay | Gửi lại cùng idempotency key | Không tạo tác động nghiệp vụ lần hai |
-| Gửi đồng thời | Hai request cùng chuyển trạng thái hoặc dùng hạn mức | Invariant vẫn được giữ |
+| Read another user's object | Change ID on GET | Denied or object not disclosed |
+| Modify cross-tenant object | Change ID in PATCH/DELETE | No data changes occur |
+| Access mismatched nested objects | Combine mismatched `projectId` and `taskId` | Denied |
+| Read sensitive field | Call endpoint with a regular role | Field omitted from response |
+| Write admin field | Add `role`, `tenantId`, `isVerified` to JSON | Field rejected or ignored per API contract; data unchanged |
+| Call privileged function | Regular user calls approve/refund/export | Denied on the server |
+| Call via another HTTP method | Try GET/POST/PATCH/DELETE on the same resource | Each method enforces the proper policy |
+| Bypass workflow | Call capture when order is not approved | Denied, no transaction created |
+| Replay | Resend the same idempotency key | No duplicate business side effect |
+| Concurrent submission | Two requests simultaneously transition state or consume quota | Invariant still holds |
 
-Nên kiểm tra cả hai chiều: người không có quyền phải bị từ chối, và người có quyền hợp lệ vẫn thực hiện được thao tác cần thiết. Kiểm thử âm tính quá rộng có thể khiến sản phẩm khóa nhầm luồng hợp lệ; kiểm thử dương tính giúp phát hiện điều đó.
+Test both directions: unauthorized callers must be denied, and authorized callers must still be able to perform valid operations. Overly broad negative rules can accidentally break legitimate product flows; positive tests help catch that.
 
-Các lớp kiểm thử phù hợp gồm:
+Appropriate test layers include:
 
-- Unit test cho policy và state transition, bao gồm trường hợp thiếu claim hoặc dữ liệu quan hệ không đầy đủ.
-- Integration test qua HTTP/controller/service/database để xác minh kiểm tra quyền thực sự được gọi và không có side effect khi bị từ chối.
-- Test theo ma trận nhiều actor và tenant, bao gồm quyền kế thừa, chia sẻ và thu hồi quyền.
-- API security test/fuzzing để thay ID, field, method, content type, thứ tự bước và tần suất request.
-- Test concurrency và retry cho thanh toán, đặt chỗ, cấp phát tài nguyên hoặc thao tác có giới hạn.
+- Unit tests for policies and state transitions, including missing claims or incomplete relationship data.
+- Integration tests across HTTP/controller/service/database to verify authorization checks are actually invoked and produce no side effects when denied.
+- Multi-actor and multi-tenant matrix tests, including inherited permissions, sharing, and permission revocation.
+- API security testing/fuzzing to vary IDs, fields, methods, content types, step ordering, and request rates.
+- Concurrency and retry tests for payments, bookings, resource allocation, or limited operations.
 
-## 9. Giám sát và giảm thiểu tác động
+## 9. Monitoring and Impact Mitigation
 
-Log bảo mật nên ghi nhận actor/service identity, tenant, action, loại object, kết quả quyết định, correlation ID và lý do từ chối ở mức đủ để điều tra. Tránh ghi access token, mật khẩu, dữ liệu thanh toán, nội dung bí mật hoặc toàn bộ payload nhạy cảm. Với field nhạy cảm, log tên field hoặc loại thao tác thay vì giá trị.
+Security logs should record actor/service identity, tenant, action, object type, decision outcome, correlation ID, and denial reason at a level sufficient for investigation. Avoid logging access tokens, passwords, payment data, secret contents, or full sensitive payloads. For sensitive fields, log the field name or operation type instead of the value.
 
-Theo dõi các tín hiệu như một actor thử nhiều object ID, truy cập chéo tenant, gửi field quản trị bất thường, gọi action hiếm, thất bại chuyển trạng thái, replay idempotency key hoặc tăng đột biến request hàng loạt. Kết hợp rate limit, giới hạn kích thước trang/tệp, timeout, quota và giới hạn số lần thử để giảm lạm dụng tài nguyên. Rate limit không thay thế phân quyền: người dùng bị giới hạn tần suất vẫn có thể truy cập trái phép nếu policy sai.
+Monitor signals such as an actor probing multiple object IDs, cross-tenant access attempts, unusual admin field submissions, rare action calls, state transition failures, idempotency key replays, or spikes in bulk requests. Combine rate limits, page/file size limits, timeouts, quotas, and attempt limits to curb resource abuse. Rate limiting does not replace authorization: a rate-limited user can still gain unauthorized access if the policy is wrong.
 
-Nếu workflow nhận URL để import, tải tệp hoặc gọi callback, cần áp dụng kiểm soát SSRF ở luồng fetch: chỉ cho phép scheme/host cần thiết, chặn địa chỉ loopback/private/link-local và kiểm tra lại đích sau DNS resolution, giới hạn redirect, thời gian, kích thước và loại nội dung. Việc người gọi có quyền khởi chạy workflow không có nghĩa URL họ cung cấp là an toàn để server truy cập.
+If a workflow accepts URLs for imports, file downloads, or callbacks, apply SSRF controls in the fetch flow: allow only necessary schemes/hosts, block loopback/private/link-local addresses and re-validate destinations after DNS resolution, and limit redirects, timeouts, response sizes, and content types. The caller having permission to trigger the workflow does not mean the URL they provide is safe for the server to access.
 
-Khi phát hiện sự cố, cần có khả năng thu hồi token hoặc quyền, vô hiệu hóa liên kết/tác vụ đang chờ, khóa hoặc đảo trạng thái nghiệp vụ theo quy trình, và truy vết các object đã bị đọc hoặc thay đổi. Audit trail cần đủ tin cậy để xác định ai thực hiện hành động, trên tài nguyên nào và quyết định quyền dựa trên dữ liệu nào.
+When an incident is detected, you must be able to revoke tokens or permissions, disable pending links/jobs, lock or reverse business states per procedure, and trace which objects were read or modified. Audit trails must be trustworthy enough to determine who performed an action, on which resource, and what data informed the authorization decision.
 
-## 10. Checklist khi review API
+## 10. API Review Checklist
 
-- [ ] Danh tính và tenant được lấy từ nguồn đã xác thực; không tin ID hoặc role do client tự khai.
-- [ ] Mọi object ID đều được kiểm tra quyền truy cập; truy vấn có scope phù hợp với tenant/owner/relationship.
-- [ ] Tài nguyên lồng nhau và từng phần tử trong bulk request đều được kiểm tra quan hệ và quyền.
-- [ ] Response chỉ chứa field cần thiết; field nhạy cảm có chính sách đọc riêng.
-- [ ] Request DTO và allowlist giới hạn field được ghi; field server-managed không bị mass assignment.
-- [ ] Mỗi function/action được bảo vệ ở server trên mọi route, method, resolver và message handler.
-- [ ] Quyền chức năng được kết hợp với quyền trên object và quyền field.
-- [ ] Workflow kiểm tra trạng thái, thứ tự, invariant, idempotency và cạnh tranh đồng thời.
-- [ ] Validation, rate limit, quota, timeout và giới hạn kích thước phù hợp với rủi ro tài nguyên.
-- [ ] Test bao gồm người dùng khác, tenant khác, field trái phép, function đặc quyền và đường đi tắt workflow.
-- [ ] Log/audit hỗ trợ điều tra nhưng không làm lộ token hoặc dữ liệu nhạy cảm.
+- [ ] Identity and tenant are taken from authenticated sources; client-asserted IDs or roles are not trusted.
+- [ ] Every object ID is checked for access permission; queries are properly scoped to tenant/owner/relationship.
+- [ ] Nested resources and every item in bulk requests have their relationships and permissions validated.
+- [ ] Responses contain only necessary fields; sensitive fields have dedicated read policies.
+- [ ] Request DTOs and allowlists restrict writable fields; server-managed fields are protected from mass assignment.
+- [ ] Every function/action is protected on the server across all routes, methods, resolvers, and message handlers.
+- [ ] Function permissions are combined with object-level and field-level permissions.
+- [ ] Workflows validate state, step order, invariants, idempotency, and concurrent race conditions.
+- [ ] Validation, rate limits, quotas, timeouts, and size limits match resource risks.
+- [ ] Tests cover other users, other tenants, unauthorized fields, privileged functions, and workflow shortcuts.
+- [ ] Logs/audits support investigation without exposing tokens or sensitive data.
 
-Một API an toàn cần trả lời đúng cả bốn câu hỏi: người gọi là ai, họ được truy cập đối tượng nào, được thao tác trên field/function nào và được thực hiện hành động đó ở trạng thái nào. Khi các quyết định này được mô hình hóa rõ, kiểm tra nhất quán ở server, kiểm thử bằng các tình huống đối kháng và giám sát sau triển khai, rủi ro BOLA, lỗi phân quyền thuộc tính, BFLA và lạm dụng workflow sẽ giảm đáng kể.
+A secure API must correctly answer all four questions: who the caller is, which object they can access, which fields/functions they can operate on, and in which state they can perform that action. When these decisions are clearly modeled, consistently enforced on the server, tested with adversarial scenarios, and monitored after deployment, the risks of BOLA, property-level authorization flaws, BFLA, and workflow abuse drop significantly.

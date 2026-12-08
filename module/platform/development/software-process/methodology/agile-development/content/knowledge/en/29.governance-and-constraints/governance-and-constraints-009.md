@@ -1,313 +1,313 @@
-# Thích ứng trong hệ thống cũ hoặc môi trường bị giới hạn khả năng phát hành
+# Adapting in Legacy Systems or Release-Constrained Environments
 
-Một nền tảng học trực tuyến muốn bổ sung tính năng **“Tiếp tục bài học đang dở”**. Nhưng tiến độ học hiện được ghi vào một hệ thống quản lý đào tạo (LMS) cũ: giao diện API chưa đầy đủ, dữ liệu đồng bộ theo lô vào ban đêm, môi trường kiểm thử thiếu dữ liệu đại diện, và production chỉ cho phép triển khai trong một cửa sổ thay đổi đã được phê duyệt mỗi tháng. Một số thay đổi còn phải đáp ứng yêu cầu về quyền truy cập, kiểm toán và khôi phục dữ liệu.
+An online learning platform wants to add **"Resume Lesson in Progress."** Yet learning progress currently writes to a legacy learning management system (LMS): APIs are incomplete, data syncs via nightly batches, test environments lack representative data, and production permits deployments only during one approved change window per month. Certain edits must also meet access-control, audit, and data-recovery rules.
 
-Scrum Team vẫn làm việc trong Sprint hai tuần. Developers đề nghị Continuous Integration, Product Owner muốn nhận phản hồi người học sớm, bộ phận vận hành lo rủi ro migration và stakeholder hỏi: “Nếu chưa thể phát hành hằng tuần, áp dụng Agile còn có ý nghĩa không?”.
+The Scrum Team still works in two-week Sprints. Developers push for Continuous Integration, the Product Owner wants early learner feedback, operations worries about migration risks, and stakeholders ask: "If we can't release weekly, does Agile even make sense?"
 
-**Có.** Agile không đồng nghĩa *bỏ kiểm soát* hay *phát hành mọi commit ngay lập tức*. Agile là cách **giao giá trị tăng dần, kiểm tra kết quả và thích ứng từ phản hồi**. Trong môi trường bị giới hạn phát hành, đội có thể tăng nhịp học hỏi, làm nhỏ thay đổi, tích hợp liên tục, chuẩn bị bằng chứng chất lượng và giảm rủi ro **ngay cả khi nhịp release thực tế vẫn theo cửa sổ cố định**.
+**Yes.** Agile never means *abandoning controls* or *shipping every commit straight to production*. Agile means **delivering incremental value, inspecting outcomes, and adapting from feedback**. In release-constrained settings, teams still accelerate learning loops, shrink changes, integrate continuously, build quality proof, and cut risk **even when live production deploys stay tied to fixed windows**.
 
-Vấn đề cốt lõi là phân biệt:
+The crux is separating:
 
-- **Ràng buộc thật** cần được tuân thủ: an toàn, pháp lý, quyền riêng tư, dữ liệu, hợp đồng, lịch vận hành.
-- **Hạn chế kỹ thuật hiện có** cần hiểu và cải thiện: API cũ, coupling, không có test, phụ thuộc môi trường, triển khai thủ công.
-- **Thói quen quản trị có thể thay đổi**: nhiều tầng phê duyệt lặp lại, báo cáo không dùng để ra quyết định, chờ đến cuối Sprint mới kiểm tra tích hợp.
-- **Khả năng thích ứng vẫn có thể xây dựng**: lát cắt nhỏ, kiểm chứng nhiều tầng, hợp đồng rõ, thử nghiệm an toàn, minh bạch backlog và cải tiến theo bằng chứng.
+- **Real constraints** to uphold: safety, law, privacy, data integrity, contracts, operational calendars.
+- **Current technical limits** to understand and improve: legacy APIs, tight coupling, missing tests, env dependencies, manual deploys.
+- **Mutable governance habits**: redundant approval layers, unused status reports, waiting until Sprint end to test integration.
+- **Adaptability we can still build**: small slices, layered tests, crisp contracts, safe trials, transparent backlogs, evidence-driven improvement.
 
-Bài học thuộc chương **Quản trị và ràng buộc** của mô-đun **AGILE_DEVELOPMENT**. Mục tiêu là liên hệ các giá trị, nguyên tắc Agile với **user story, Product Backlog, Scrum, Kanban, XP và đo dòng công việc** để lựa chọn cách phát triển phù hợp khi **không có toàn quyền thay đổi hệ thống hoặc lịch phát hành**.
+This lesson belongs to **Governance and Constraints** in **AGILE_DEVELOPMENT**. It ties Agile values and principles to **user stories, Product Backlog, Scrum, Kanban, XP, and flow metrics** so teams choose smart ways of working when **lacking full control over legacy systems or release calendars**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện sự khác nhau giữa **hệ thống cũ (*legacy system*)**, **nợ kỹ thuật**, **ràng buộc vận hành**, **yêu cầu tuân thủ** và **thói quen tổ chức**.
-2. Phân biệt **phát triển, tích hợp, kiểm chứng, triển khai và phát hành**; giải thích vì sao Sprint và lịch release không buộc phải trùng nhau.
-3. Làm rõ ranh giới **Definition of Done (DoD)**, **Increment** và **release readiness**, không dùng hạn chế production để hợp thức hóa sản phẩm chưa đạt chất lượng.
-4. Phân loại rủi ro thay đổi theo **tác động, khả năng đảo ngược, dữ liệu, bảo mật, phụ thuộc và năng lực quan sát**.
-5. Đề xuất cách thu thập **bằng chứng đủ tin cậy** khi môi trường legacy khó kiểm thử: characterization tests, unit tests, contract/integration tests, test data phù hợp và CI.
-6. Ứng dụng **seams, adapter, anti-corruption layer, strangler-style migration, expand–migrate–contract** và feature flags khi phù hợp.
-7. Thiết kế một **lát cắt dọc** cung cấp giá trị mà không phải viết lại toàn bộ hệ thống cũ.
-8. Lập kế hoạch với **change window, lịch phê duyệt, release train hoặc kỳ đóng băng thay đổi**, nhưng vẫn giữ nhịp phản hồi ngắn.
-9. Xây chính sách **rollback, roll-forward, migration và phục hồi dữ liệu** theo tính khả thi; hiểu vì sao tắt flag không khôi phục dữ liệu đã ghi.
-10. Làm minh bạch phụ thuộc và lựa chọn trong **Product Backlog, Sprint Planning, Sprint Review, Retrospective và Kanban**.
-11. Đo **work item age, WIP, cycle time, thời gian chờ phê duyệt, lỗi hồi quy và outcome**, tránh đánh giá cá nhân bằng số lần deploy.
-12. Trình bày với stakeholder một đề xuất thích ứng **không đánh đổi quyền riêng tư, chất lượng hoặc nghĩa vụ bắt buộc**.
+1. Distinguish **legacy systems**, **technical debt**, **operational constraints**, **compliance duties**, and **organizational habits**.
+2. Separate **development, integration, verification, deployment, and release**; explain why Sprints and release windows need not coincide.
+3. Clarify boundaries of **Definition of Done (DoD)**, **Increment**, and **release readiness**, never using production limits to excuse subpar quality.
+4. Classify change risk across **impact, reversibility, data, security, dependencies, and observability**.
+5. Gather **trustworthy verification proof** when legacy setups resist testing: characterization tests, unit tests, contract/integration tests, clean test data, and CI.
+6. Apply **seams, adapters, anti-corruption layers, strangler-style migration, expand–migrate–contract**, and feature flags appropriately.
+7. Design a **vertical slice** delivering user value without rewriting the entire legacy platform.
+8. Plan around **change windows, approval gates, release trains, or freeze periods** while keeping short feedback loops alive.
+9. Build realistic **rollback, roll-forward, migration, and data-recovery** plans, knowing toggling a flag never undoes persisted writes.
+10. Surface dependencies and options transparently across **Product Backlog, Sprint Planning, Sprint Review, Retrospective, and Kanban**.
+11. Measure **work item age, WIP, cycle time, approval wait time, escaped defects, and outcomes**, never grading individuals by deploy counts.
+12. Present stakeholders with an adaptation proposal that **never trades away privacy, quality, or mandatory obligations**.
 
-## 2. Legacy không có nghĩa “vô giá trị” hoặc “phải viết lại”
+## 2. Legacy Does Not Mean "Worthless" or "Must Rewrite"
 
-### 2.1. Hệ thống cũ là gì?
+### 2.1. What Is a Legacy System?
 
-Một hệ thống được gọi là *legacy* khi nó tồn tại từ trước, đang được sử dụng và có thể khó thay đổi trong bối cảnh hiện tại. Nó có thể:
+A system is *legacy* when it already exists, serves active usage, and is hard to change safely today. It may:
 
-- Viết bằng ngôn ngữ/framework phiên bản cũ.
-- Chạy với database khó migration hoặc giao diện tích hợp đã có nhiều client.
-- Dựa trên các batch jobs, lịch dừng bảo trì hoặc cơ chế vận hành ít linh hoạt.
-- Thiếu automated tests, tài liệu hoặc người hiểu đầy đủ.
-- Có nhiều quy tắc nghiệp vụ tích lũy qua nhiều năm.
-- Chịu ràng buộc bảo mật, tuân thủ hoặc hợp đồng với đối tác.
-- Phục vụ **người dùng thật và quy trình kinh doanh quan trọng**.
+- Run older languages or frameworks.
+- Sit on hard-to-migrate schemas or APIs tied to many clients.
+- Depend on batch jobs, maintenance outages, or rigid ops rules.
+- Lack automated tests, current docs, or broad system knowledge.
+- Encode years of accumulated business rules.
+- Carry security, compliance, or partner-contract bindings.
+- Support **real users and vital business workflows**.
 
-**Tuổi đời không phải thước đo duy nhất.** Một ứng dụng mới viết nhưng coupling cao, không kiểm thử và không có khả năng phát hành có thể khó thay đổi hơn một hệ thống lâu năm nhưng ổn định, có test và contract rõ.
+**Code age is not the sole metric.** A brand-new app with high coupling, zero tests, and fragile deploys can be harder to change than an older, well-tested, clean-contract system.
 
-### 2.2. Vì sao không được coi mã cũ là lỗi của người đi trước?
+### 2.2. Never Blame Predecessors for Old Code
 
-Một quyết định thiết kế có thể phù hợp với nhu cầu, hạn chế phần cứng, deadline hoặc quy định ở thời điểm cũ. Phần mềm còn chạy nghĩa là nó **đang mang giá trị và tri thức nghiệp vụ**.
+Past design choices often fit their era's requirements, hardware limits, deadlines, or rules. Software still running in production **carries live business value and embedded domain knowledge**.
 
-Cách đặt vấn đề hữu ích:
+Better framing:
 
-> “Khi cần bổ sung một trạng thái tiến độ mới, chúng ta phải sửa ba batch jobs và hai API; không có automated regression test cho dữ liệu khóa học đã kết thúc. Đó là cơ chế khiến thay đổi mới tốn nhiều thời gian và có rủi ro.”
+> "Adding one progress state currently touches three batch jobs and two APIs, with zero automated regressions covering completed courses. That structure makes new changes slow and risky."
 
-Cách nói này tốt hơn “hệ thống dở, phải bỏ ngay”, vì nó cho thấy **một trở ngại có thể kiểm chứng**.
+That beats "this code is junk, rewrite it all," because it isolates **verifiable bottlenecks**.
 
-### 2.3. Nợ kỹ thuật khác hệ thống cũ
+### 2.3. Technical Debt Differs from Legacy Systems
 
-- **Legacy system:** hệ thống đã có, với bối cảnh vận hành và phụ thuộc hiện tại.
-- **Technical debt:** phép ẩn dụ về những đánh đổi hoặc cấu trúc khiến thay đổi hợp lý về sau có thể tốn thêm công/rủi ro.
-- **Bug:** hành vi sai so với điều được kỳ vọng.
-- **Nghĩa vụ bảo mật/tuân thủ:** điều kiện bắt buộc xử lý theo mức rủi ro và trách nhiệm tương ứng.
-- **Tính năng chưa được xây:** có thể chỉ là phạm vi sản phẩm chưa ưu tiên.
+- **Legacy system:** Existing software with live operational context and dependencies.
+- **Technical debt:** Metaphor for design trade-offs or structures adding future change effort/risk.
+- **Bug:** Behavior violating expected correctness.
+- **Security / compliance duty:** Mandatory condition governed by risk and accountability.
+- **Unbuilt feature:** Product scope simply not yet prioritized.
 
-Không phải mọi dòng code cũ đều là nợ, và **không được gọi một lỗ hổng đang gây hại là “nợ” để trì hoãn biện pháp bảo vệ người dùng**.
+Not all old code is debt, and **never call an active harmful vulnerability "debt" to postpone protecting users**.
 
-## 3. Phân loại ràng buộc trước khi quyết định cách thích ứng
+## 3. Classify Constraints Before Choosing How to Adapt
 
-| Loại ràng buộc | Ví dụ trong LMS cũ | Điều cần làm rõ |
+| Constraint Type | Legacy LMS Example | Questions to Clarify |
 | --- | --- | --- |
-| **Kỹ thuật** | API SOAP, database khó nâng schema, tích hợp theo batch | Có contract, adapter, test và bước migration nào an toàn? |
-| **Dữ liệu** | Tiến độ học đã lưu nhiều năm, có bản ghi không nhất quán | Nguồn sự thật, quy tắc chuyển đổi, phục hồi và quyền riêng tư? |
-| **Vận hành** | Production chỉ deploy vào cửa sổ hàng tháng | Cửa sổ nào, lý do nào, có loại thay đổi ít rủi ro hoặc emergency path không? |
-| **An toàn/bảo mật** | Quyền truy cập theo tài khoản, dữ liệu học viên nhạy cảm | Biện pháp bắt buộc, bằng chứng kiểm chứng và người có thẩm quyền? |
-| **Pháp lý/hợp đồng** | Phải lưu hoặc xóa dữ liệu theo nghĩa vụ cụ thể | Nghĩa vụ nào áp dụng, ai xác nhận và trong phạm vi nào? |
-| **Tổ chức** | Chỉ một quản trị viên có quyền deploy | Có thể làm rõ quyền, tự động hóa bằng chứng, người dự phòng? |
-| **Nguồn lực** | Không có môi trường staging giống production | Có thể dùng dữ liệu tổng hợp, contract tests, rehearsal được không? |
-| **Sản phẩm** | Khách hàng doanh nghiệp chỉ chấp nhận nâng phiên bản theo lịch | Có thể thử prototype hoặc nhóm pilot khác trước không? |
-| **Đối tác** | API bên ngoài không hỗ trợ rollback/phiên bản cũ | Cần điều kiện tương thích và kế hoạch xử lý khi lệch phiên bản? |
+| **Technical** | SOAP APIs, rigid schema, batch sync | Which contracts, adapters, tests, and safe migration steps work? |
+| **Data** | Years of progress rows, inconsistent records | Source of truth, conversion rules, recovery, privacy? |
+| **Operational** | Monthly production deploy window | Which windows, why, any low-risk or emergency lane? |
+| **Safety / security** | Account access rules, sensitive learner records | Mandatory controls, proof, authorized owners? |
+| **Legal / contractual** | Data retention or deletion mandates | Exact obligations, confirmers, applicable scope? |
+| **Organizational** | Only one admin holds deploy rights | Can authority clarify, evidence automate, backups train? |
+| **Resource / env** | Staging lacks production parity | Can synthetic data, contract tests, rehearsals fill gaps? |
+| **Product** | Enterprise clients accept upgrades on fixed cycles | Can prototypes or other pilot groups validate early? |
+| **Partner** | External API lacks rollback/old-version support | Compatibility rules and version-drift plans needed? |
 
-### 3.1. “Bắt buộc” cần có nguồn và người xác nhận
+### 3.1. "Mandatory" Claims Need Sources and Authorities
 
-Khi nghe “không được release hơn một lần mỗi tháng vì compliance”, đội nên hỏi:
+Hearing "compliance forbids releasing more than once a month," ask:
 
-1. Đây là **yêu cầu pháp luật, hợp đồng hay chính sách nội bộ**?
-2. Nguồn nào quy định phạm vi và điều kiện ấy?
-3. Ai có quyền giải thích/phê duyệt trường hợp cụ thể?
-4. Có phân loại thay đổi **khẩn cấp, tiêu chuẩn, ít rủi ro** hay không?
-5. Những bằng chứng nào thực sự được yêu cầu trước/sau thay đổi?
-6. Có thể chuẩn bị hoặc tự động hóa bằng chứng mà vẫn đáp ứng quy định không?
+1. Is this a **law, contract clause, or internal policy**?
+2. Which document defines its exact scope and terms?
+3. Who holds authority to interpret or approve exceptions?
+4. Are **emergency, standard, and low-risk** tiers defined?
+5. Which exact evidence is needed before and after change?
+6. Can evidence prep automate while still fulfilling rules?
 
-Không nên tự tuyên bố “compliance chỉ là thủ tục, cứ bỏ”, cũng không nên biến một **thói quen chưa được kiểm chứng** thành lệnh cấm vĩnh viễn.
+Never dismiss rules as "pure bureaucracy," yet never treat an **unverified habit** as permanent law.
 
-### 3.2. Tạo bản đồ điều kiện thay vì danh sách “không thể”
+### 3.2. Map Constraints Instead of Listing "Impossibles"
 
-Một bảng thực hành:
+Practical table:
 
-| Điều đang bị giới hạn | Nguồn xác nhận | Tác động | Không được thay đổi | Có thể thử cải thiện |
+| Current Limit | Confirmed Source | Impact | Non-Negotiable | What We Can Try Improving |
 | --- | --- | --- | --- | --- |
-| Release vào tối thứ Bảy hàng tháng | Lịch vận hành đã duyệt | Tính năng chờ tới kỳ tới | Không deploy production ngoài quyền | Tăng CI, rehearsal, release bundle nhỏ |
-| Thay schema cần DBA duyệt | Chính sách dữ liệu | Chờ review/migration | Không tự ý sửa dữ liệu thật | Thiết kế expand–contract và review từ sớm |
-| Không dùng dữ liệu thật tại dev | Chính sách bảo mật | Khó tái hiện lỗi hiếm | Không đưa PII vào môi trường thử | Synthetic data, mask hợp lệ, replay đã được phép |
-| API cũ không có versioning | Hợp đồng đối tác | Khó thay đổi response | Không phá client đang dùng | Adapter/compatibility layer, contract tests |
-| Chỉ một người biết batch job | Tri thức tập trung | Release phụ thuộc lịch cá nhân | Không cấp quyền trái chính sách | Pairing, runbook, rehearsal và người dự phòng |
+| Monthly Saturday-night release | Approved ops calendar | Features wait for next slot | Zero unauthorized prod deploys | Stronger CI, rehearsals, smaller release bundles |
+| Schema edits need DBA approval | Data policy | Waits for review/migration | Never alter live data ad hoc | Expand–contract design and early DBA review |
+| No real data in dev | Security policy | Hard to repro rare bugs | Never load PII into dev | Synthetic data, valid masking, authorized replays |
+| Legacy API lacks versioning | Partner contract | Hard to alter responses | Never break active clients | Adapters/compat layers, contract tests |
+| Single expert knows batch job | Knowledge silo | Releases tied to one person | Never grant unauthorized access | Pairing, runbooks, rehearsals, trained backups |
 
-Mục tiêu là thấy **đâu là giới hạn phải tôn trọng, đâu là cơ chế có thể cải tiến**.
+Seeing both sides clarifies **bounds to honor** vs. **friction to fix**.
 
-## 4. Agile không bắt buộc mọi nhịp trùng nhau
+## 4. Agile Never Requires Every Cadence to Match
 
-### 4.1. Năm trạng thái dễ bị trộn lẫn
+### 4.1. Six Distinct States Often Confused
 
-| Trạng thái | Câu hỏi được trả lời | Điều chưa được bảo đảm |
+| State | Question Answered | What Remains Unproven |
 | --- | --- | --- |
-| **Implemented** | Mã thay đổi đã được viết? | Chưa chắc tích hợp hoặc được kiểm chứng |
-| **Integrated** | Mã đã ghép vào sản phẩm/nhánh phù hợp? | Chưa chắc đáp ứng DoD |
-| **Verified/Done** | Increment đã đạt tiêu chuẩn chất lượng đã định? | Chưa chắc được mở cho người dùng |
-| **Deployed** | Một artifact/configuration đã được đưa vào môi trường cụ thể? | Chưa chắc tính năng đã được bật |
-| **Released** | Thay đổi được cho phép đến nhóm người dùng nào? | Chưa chắc tạo ra outcome mong đợi |
-| **Validated** | Có bằng chứng người dùng nhận được lợi ích? | Không chứng minh mọi rủi ro dài hạn đã biến mất |
+| **Implemented** | Code written? | Not necessarily integrated or verified |
+| **Integrated** | Merged into shared product branch? | Not necessarily meeting DoD |
+| **Verified / Done** | Increment meets defined quality bar? | Not necessarily exposed to users |
+| **Deployed** | Artifact/config placed into target env? | Feature may still sit dark/off |
+| **Released** | Enabled for which user group? | Not necessarily producing desired outcome |
+| **Validated** | Evidence shows users get benefit? | Does not guarantee zero long-term risks |
 
-**Triển khai (*deployment*)** và **phát hành (*release*)** có thể trùng nhau trong hệ thống đơn giản, hoặc tách nhau khi dùng feature flag/entitlement. Dù tách, mã chạy ở production vẫn phải được đánh giá về tác động.
+**Deployment** and **release** may coincide in simple setups or split via feature flags/entitlements. Even when dark, code deployed to production must be assessed for impact.
 
-### 4.2. Sprint không phải nhịp release bắt buộc
+### 4.2. Sprints Are Not Mandatory Release Cycles
 
-Theo *Scrum Guide 2020*:
+Per *Scrum Guide 2020*:
 
-- Sprint có độ dài **một tháng hoặc ngắn hơn**, tạo nhịp kiểm tra và thích ứng.
-- Một Sprint có thể tạo **nhiều Increment**.
-- Increment có thể được chuyển giao trước khi Sprint kết thúc.
-- **Sprint Review không phải cổng cho phép phát hành giá trị**.
-- PBI chưa đạt **Definition of Done** không được tính vào Increment.
+- Sprints last **one month or less**, driving inspect-and-adapt cycles.
+- A Sprint can yield **multiple Increments**.
+- Increments can deliver before Sprint end.
+- **Sprint Review is not a release gate** for delivering value.
+- PBIs missing **Definition of Done** never count as Increments.
 
-Vì vậy, một team có Sprint hai tuần và cửa sổ release production mỗi tháng vẫn có thể sử dụng Scrum có ý nghĩa, nếu họ **tạo những Increment Done và có thể sử dụng**, nhận phản hồi, rồi ra quyết định release dựa trên điều kiện thật.
+Thus, two-week Sprints alongside monthly production windows work cleanly in Scrum when teams **build usable Done Increments**, gather feedback, and release on verified criteria.
 
-### 4.3. Cần phân biệt Done và release readiness
+### 4.3. Separate Done from Release Readiness
 
-- **Definition of Done:** cam kết về chất lượng của Increment sản phẩm. Với nhiều Scrum Teams cùng một sản phẩm, áp dụng **một DoD chung**.
-- **Release readiness:** điều kiện vận hành/kinh doanh/tuân thủ để đưa một thay đổi tới phạm vi người dùng cụ thể. Có thể cần cửa sổ deploy, tài liệu kiểm soát, người trực, backup hoặc thông báo đối tác.
-- **Validation:** đánh giá giải pháp có giúp người dùng, có thể diễn ra trước và sau production thông qua các phép thử phù hợp.
+- **Definition of Done:** Shared Increment quality commitment. Multiple Scrum Teams on one product share **one DoD**.
+- **Release readiness:** Operational, commercial, and compliance readiness to expose a change—potentially covering deploy windows, control packets, on-call staffing, backups, or partner notices.
+- **Validation:** Checking whether the solution helps users, before and after production, via fitting trials.
 
-**Không hạ DoD để báo công việc “Done trước ngày duyệt”.** Nếu PBI chưa đạt DoD, hãy làm rõ phạm vi hoặc giữ nó chưa Done; giới hạn lịch release không làm thay đổi nghĩa của chất lượng.
+**Never lower DoD to mark work "Done before the approval cutoff."** Keep incomplete PBIs un-Done or trim scope; release calendars never redefine quality.
 
-### 4.4. Ví dụ ba nhịp trong tháng
+### 4.4. Example Three-Track Month
 
 ```text
-Tuần                  1             2             3             4
-Phát triển        [ PBI nhỏ + CI ] [ PBI nhỏ + CI ] [ Cải tiến + CI ]
+Week                  1             2             3             4
+Development       [ small PBIs+CI ] [ small PBIs+CI ] [ polish + CI ]
 Scrum             |-- Sprint 1 --|  |-- Sprint 2 --|
-Verification      unit/API/contract/CI mỗi thay đổi; E2E theo rủi ro
-Validation        thử prototype/nhóm thử         học từ kết quả
-Release           chuẩn bị hồ sơ      rehearsal   cửa sổ production
+Verification      unit/API/contract/CI per change; risk-based E2E
+Validation        prototype/pilot trials         inspect outcomes
+Release           prep packet         rehearsal   prod window
                                                       |
-                                                  quan sát sau release
+                                                  post-release watch
 ```
 
-Sơ đồ mô tả **những nhịp khác nhau**, không đặt quy tắc cho mọi tổ chức phải phát hành cuối tuần 4. Trong thời gian chờ release, đội không nên ngừng kiểm chứng hay học từ phản hồi có thể tiếp cận hợp lệ.
+This illustrates **distinct rhythms**, not a rule forcing all teams into week-4 releases. Between windows, keep verifying and learning through authorized channels.
 
-## 5. Giá trị Agile vẫn tồn tại khi production không thay đổi hằng ngày
+## 5. Agile Value Persists Even When Production Changes Infrequently
 
-### 5.1. Phản hồi sớm không nhất thiết bắt đầu bằng release rộng
+### 5.1. Early Feedback Rarely Requires Broad Production Releases
 
-Nhóm có thể kiểm chứng giả thuyết sản phẩm qua:
+Teams test product hypotheses via:
 
-- Phỏng vấn học viên về vấn đề tìm lại bài.
-- Quan sát hành trình hiện tại và các lần bỏ cuộc.
-- Prototype không nối dữ liệu production.
-- Thử tác vụ với dữ liệu synthetic hoặc tài khoản thử hợp lệ.
-- Demo một Increment Done với stakeholder trong môi trường phù hợp.
-- Đánh giá khả năng sử dụng và accessibility sớm.
-- Mở pilot trong phạm vi đã được phép khi điều kiện phù hợp.
+- Learner interviews on locating lessons.
+- Observing current journeys and drop-off points.
+- Prototypes decoupled from production data.
+- Task testing on synthetic data or authorized test accounts.
+- Demoing Done Increments to stakeholders in safe envs.
+- Early usability and accessibility reviews.
+- Bounded pilots inside approved scope.
 
-Cần phân biệt **bằng chứng định tính/prototype** với **outcome sử dụng production**. Không được tuyên bố “đã chứng minh tăng tỷ lệ hoàn thành khóa học” chỉ vì năm người thích bản demo.
+Separate **qualitative/prototype proof** from **live production outcomes**. Never claim "proven higher course completion" because five people liked a demo.
 
-### 5.2. Giao tăng dần khác phát hành liên tục
+### 5.2. Incremental Delivery Differs from Continuous Release
 
-Một team có thể làm các lát cắt giá trị liên tiếp:
+A team can build sequential value slices:
 
-1. Lấy đúng bài gần nhất theo tài khoản và quyền.
-2. Hiển thị hành động Tiếp tục ở một vị trí phù hợp.
-3. Xử lý khi bài/khóa đã hoàn tất.
-4. Xử lý khóa hết quyền truy cập.
-5. Bổ sung đồng bộ nhiều thiết bị khi có bằng chứng về nhu cầu.
+1. Resolve exact latest lesson per authenticated account and permissions.
+2. Place Resume action clearly in one primary screen.
+3. Handle completed lessons/courses cleanly.
+4. Handle expired course entitlements.
+5. Add multi-device sync once evidence confirms demand.
 
-Mỗi lát cắt phải đủ chất lượng, tích hợp được và có hành vi rõ. Có thể có **Increment Done nhưng chưa được release** khi còn chờ cửa sổ production được duyệt.
+Every slice meets quality, integrates cleanly, and delivers clear behavior. You can hold **Done Increments awaiting an approved production window**.
 
-**Đừng tạo một núi tính năng chưa tích hợp và gọi đó là “giao tăng dần”** chỉ vì mỗi nhóm hoàn thành phần code.
+**Never stack months of unintegrated code and call it "incremental delivery"** just because components are coded.
 
-### 5.3. Giảm lô thay đổi là mục tiêu riêng đáng theo dõi
+### 5.3. Shrinking Change Batches Is Valuable on Its Own
 
-Nếu cửa sổ release mỗi tháng, đội có thể vẫn:
+Even on monthly windows:
 
-- Tích hợp theo commit/PR nhỏ trong ngày.
-- Không duy trì nhánh tính năng quá dài.
-- Đảm bảo test nhanh và đáng tin.
-- Chuẩn bị release artifact từ mã đã được kiểm chứng.
-- Tách những thay đổi rủi ro cao nếu có thể.
-- Phân loại changes để hỗ trợ duyệt theo bằng chứng.
-- Làm rõ thứ gì được release ở cửa sổ nào.
+- Integrate small commits/PRs daily.
+- Avoid long-lived feature branches.
+- Keep tests fast and dependable.
+- Build release artifacts from verified mainline code.
+- Decouple high-risk edits where feasible.
+- Tier changes to streamline evidence reviews.
+- Track clearly what rides which window.
 
-**Cửa sổ release dài không buộc tất cả công việc phải phát triển thành một lô lớn duy nhất**.
+**Infrequent release windows never force developing in one giant batch.**
 
-## 6. Định hướng đầu tư: sửa hệ thống cũ, bao quanh hay thay thế?
+## 6. Investment Strategy: Patch, Wrap, or Replace Legacy?
 
-### 6.1. Không có một lựa chọn đúng cho mọi legacy system
+### 6.1. No Single Strategy Fits Every Legacy System
 
-| Chiến lược | Khi có thể phù hợp | Rủi ro cần xét |
+| Strategy | When Viable | Risks to Weigh |
 | --- | --- | --- |
-| **Giữ nguyên có theo dõi** | Vùng ít thay đổi, hoạt động ổn định, rủi ro chấp nhận được | Chi phí và bảo mật có thể đổi theo thời gian |
-| **Bổ sung test + refactor nhỏ** | Hành vi cũ còn hữu ích nhưng mã khó sửa | Test có thể ghi lại cả hành vi sai; cần phân biệt lỗi |
-| **Adapter / anti-corruption layer** | API/dữ liệu cũ khác mô hình mới nhưng phải cùng tồn tại | Adapter có thể phình thành tầng phức tạp và che lỗi |
-| **Strangler-style migration** | Có thể định tuyến hoặc chuyển từng hành vi sang phần mới | Hai đường chạy song song tăng độ phức tạp tạm thời |
-| **Expand–migrate–contract** | Phải thay schema/hợp đồng mà client cũ còn hoạt động | Tương thích, đồng bộ dữ liệu, rollback khó |
-| **Rewrite quy mô lớn** | Hệ thống không thể cải thiện an toàn theo lát cắt, hoặc thay đổi nền tảng bắt buộc | Có thể tái tạo lỗi, mất tri thức nghiệp vụ, trì hoãn giá trị |
-| **Thay bằng sản phẩm/dịch vụ khác** | Chi phí duy trì và nhu cầu có thể giải bằng giải pháp phù hợp | Di trú dữ liệu, lock-in, hợp đồng, tính năng nghiệp vụ ẩn |
+| **Keep and monitor** | Stable, low-change area with tolerable risk | Costs and security exposure evolve over time |
+| **Add tests + small refactors** | Existing behavior useful, code fragile | Tests may lock in bugs; separate bugs from rules |
+| **Adapter / anti-corruption layer** | Legacy API/data models clash with new needs | Adapters can bloat and hide defects |
+| **Strangler-style migration** | Traffic/behaviors can route incrementally to new code | Dual paths raise temporary complexity |
+| **Expand–migrate–contract** | Schemas/contracts must shift while legacy clients run | Compatibility, sync drift, hard rollbacks |
+| **Large-scale rewrite** | Incremental fixes unsafe or platform obsolete | Repeats old bugs, loses domain lore, delays value |
+| **Buy / swap service** | Commodity needs solved better off-the-shelf | Migration, lock-in, contracts, hidden rules |
 
-**Không được ra quyết định chỉ từ tuổi đời công nghệ.** Cần xét: mức thay đổi dự kiến, rủi ro dữ liệu, chi phí duy trì, năng lực kiểm chứng và giá trị sản phẩm.
+**Never decide from tech age alone.** Weigh expected change rate, data risk, upkeep cost, testability, and product value.
 
-### 6.2. Những câu hỏi thiết kế quan trọng
+### 6.2. Crucial Design Questions
 
-- Phần nào của hệ thống cũ **ổn định**, phần nào thường xuyên thay đổi?
-- Hành vi cũ nào là yêu cầu thực sự, hành vi nào là lỗi lịch sử?
-- Có nguồn thông tin nghiệp vụ đáng tin để kiểm chứng không?
-- Có điểm nào có thể tách thay đổi mà không tác động toàn hệ thống?
-- Người dùng hiện có sử dụng client phiên bản nào?
-- Có thể đo tác dụng phụ của một đợt chuyển đổi không?
-- Có khả năng phục hồi dữ liệu không?
-- Có thời hạn hỗ trợ/lỗ hổng phải xử lý không?
-- Có nên sửa một bottleneck nhỏ trước khi đầu tư một chương trình rewrite dài?
+- Which parts stay **quiet** vs. change constantly?
+- Which legacy behaviors are real rules vs. historical bugs?
+- Are reliable domain experts available to confirm behavior?
+- Where can seams isolate edits without touching the whole system?
+- Which legacy client versions stay active in the field?
+- Can we measure side effects during transitions?
+- Is reliable data recovery possible?
+- Do end-of-support dates or vulnerabilities impose deadlines?
+- Should we clear one small bottleneck before pitching a multi-year rewrite?
 
-## 7. Tạo năng lực kiểm chứng khi mã cũ thiếu test
+## 7. Building Verification When Legacy Code Lacks Tests
 
-### 7.1. Phân biệt hành vi hiện có và hành vi mong muốn
+### 7.1. Current Behavior vs. Intended Behavior
 
-Khi thay một module legacy, Developers cần biết:
+Before editing legacy modules, clarify:
 
-- Hành vi hiện tại là gì?
-- Hợp đồng nào đã được người dùng hoặc hệ thống ngoài phụ thuộc?
-- Hành vi nào đang sai cần sửa?
-- Những trường hợp biên và dữ liệu cũ nào tồn tại?
+- What does code actually do today?
+- Which contracts do users or external systems rely on?
+- Which behaviors are defects needing fixes?
+- Which historical data quirks and edge cases exist?
 
-**Characterization tests** ghi nhận hành vi thực tế của mã hiện có để hỗ trợ thay đổi an toàn. Nhưng test có thể ghi cả **lỗi**; vì vậy phải đối chiếu với yêu cầu nghiệp vụ, bảo mật và ví dụ đúng đã được xác nhận.
+**Characterization tests** lock down existing behavior to make edits safer. Yet they can record **existing bugs** too; cross-check against business rules, security, and confirmed examples.
 
-### 7.2. Một tầng kiểm thử có mục đích rõ
+### 7.2. Purpose-Driven Test Layers
 
-| Tầng kiểm chứng | Bằng chứng muốn có | Giới hạn |
+| Verification Layer | Evidence Gained | Limit |
 | --- | --- | --- |
-| **Unit tests** | Quy tắc chuyển trạng thái, chọn bài, xác định quyền hoạt động đúng | Không xác nhận toàn bộ API/database |
-| **Characterization tests** | Giữ hành vi legacy dự kiến trong quá trình refactor | Có thể vô tình khóa cả bug cũ |
-| **Contract tests** | API giữa phần cũ/mới, consumer/provider có giao diện tương thích | Không thay E2E cho hành trình người dùng |
-| **Integration tests** | Mapping, truy vấn, transaction, batch import/export hoạt động | Môi trường thử có thể khác production |
-| **E2E tests chọn lọc** | Luồng học viên thật từ đăng nhập đến mở đúng bài | Chi phí lớn, có thể không bao phủ mọi biến thể |
-| **Performance/soak tests** | Batch/DB/độ trễ ở tải tương ứng | Không có tải production tuyệt đối giống nhau |
-| **Security/privacy tests** | Không truy cập nhầm tài khoản, xử lý dữ liệu đúng | Phải thêm review chính sách và cơ chế bảo vệ khác |
-| **Rehearsal migration** | Chuyển đổi dữ liệu và phục hồi thử với trường hợp hợp lệ | Một rehearsal không bảo đảm không có lỗi production |
+| **Unit tests** | State transitions, lesson selection, permission rules | Misses full API/DB wiring |
+| **Characterization tests** | Preserves intended legacy behavior across refactors | Can accidentally preserve old bugs |
+| **Contract tests** | Legacy/new API compatibility across consumers/providers | Never replaces E2E user journeys |
+| **Integration tests** | Mapping, queries, transactions, batch import/export | Test env may diverge from production |
+| **Targeted E2E tests** | Full learner journey from sign-in to opening right lesson | Slow, brittle; won't cover all variants |
+| **Performance / soak tests** | Batch/DB latency under realistic load | Never identical to live traffic |
+| **Security / privacy tests** | Cross-account isolation, clean data handling | Must pair with policy/access reviews |
+| **Migration rehearsals** | Data conversion and restore tests on edge cases | Passing rehearsal doesn't prove zero prod issues |
 
-### 7.3. Khi thiếu dữ liệu thử đại diện
+### 7.3. When Representative Test Data Is Missing
 
-Nhóm có thể cân nhắc:
+Options:
 
-- **Synthetic data** có những phân phối/trường hợp biên phù hợp.
-- Dữ liệu đã được **ẩn danh hoặc che thông tin** theo chính sách cho phép, kiểm tra khả năng tái nhận dạng.
-- Bộ dữ liệu hợp đồng chỉ gồm trường cần kiểm chứng.
-- Trường hợp hiếm được tạo bằng test fixtures.
-- Các snapshot/biểu diễn chỉ sử dụng khi được phê duyệt và kiểm soát quyền truy cập.
-- Cách tái hiện lỗi bằng **mã lỗi, tương quan sự kiện và trường không nhạy cảm**, không cần chép thông tin cá nhân vào chat.
+- **Synthetic data** matching realistic distributions and edge cases.
+- Properly **anonymized or masked** copies within policy, checked against re-identification.
+- Contract datasets holding only target verification fields.
+- Test fixtures encoding rare edge records.
+- Snapshots used strictly under formal approval and access control.
+- Safe bug repros using **error codes, correlation IDs, non-sensitive fields**—never pasting PII in chat.
 
-**Không đưa dữ liệu học viên thật sang máy cá nhân hoặc công cụ không được cấp phép chỉ để chạy test dễ hơn**.
+**Never copy real learner data onto personal laptops or unapproved tools just for convenient testing.**
 
-### 7.4. CI vẫn có thể phát triển trước khi có CD
+### 7.4. CI Adds Value Long Before CD Exists
 
-Một hệ thống chưa tự động deploy production vẫn có thể:
+Without automated production deploys, teams still:
 
-1. Build được lặp lại từ cùng revision.
-2. Chạy unit tests.
-3. Kiểm tra contract/integration phù hợp.
-4. Chạy static checks và kiểm tra dependency theo chính sách.
-5. Tạo artifact versioned, có dấu vết.
-6. Ghi bằng chứng kiểm tra phục vụ phê duyệt.
-7. Dừng khi phát hiện lỗi quan trọng.
+1. Build reproducibly from exact revisions.
+2. Run unit suites.
+3. Run contract and targeted integration checks.
+4. Run static and dependency checks per policy.
+5. Produce versioned, traceable artifacts.
+6. Archive test proof for approvals.
+7. Halt on critical failures.
 
-**Continuous Integration không yêu cầu Continuous Deployment.** CI có giá trị ngay vì rút ngắn thời gian phát hiện rủi ro và giảm chi phí kết hợp thay đổi.
+**Continuous Integration does not require Continuous Deployment.** CI pays off immediately by catching integration risk early.
 
-## 8. Mẫu kỹ thuật: tạo seam trước khi thay đổi phần lõi
+## 8. Technical Pattern: Build Seams Before Touching Core Legacy
 
-### 8.1. Seam là gì?
+### 8.1. What Is a Seam?
 
-*Seam* là một điểm mà đội có thể thay thế một phần hành vi hoặc cấu trúc mà không buộc sửa toàn bộ hệ thống cùng lúc.
+A *seam* lets teams alter behavior or structure in one spot without rewriting the entire system at once.
 
-Trong nền tảng học, API cũ có thể trả `last_page_id` từ batch job, trong khi giao diện mới cần khái niệm `resumeLessonId`. Thay vì để mọi client tự hiểu dữ liệu cũ, đội có thể tạo adapter **ở ranh giới hợp đồng phù hợp**.
+Here, the legacy API returns `last_page_id` from a batch job while the new UI expects `resumeLessonId`. Rather than teaching every client legacy quirks, place an adapter **at a clean contract boundary**.
 
-### 8.2. Sơ đồ anti-corruption layer
+### 8.2. Anti-Corruption Layer Diagram
 
 ```mermaid
 flowchart LR
-    WEB["Giao diện học viên"] --> APP["Ứng dụng / mô hình nghiệp vụ mới"]
-    APP --> PORT["ProgressPort: hợp đồng ổn định"]
+    WEB["Learner UI"] --> APP["New application / domain model"]
+    APP --> PORT["ProgressPort: stable contract"]
     PORT --> ADAPTER["Legacy adapter / mapping"]
-    ADAPTER --> LMS["LMS cũ: batch + dữ liệu tiến độ"]
-    APP --> POLICY["Kiểm tra quyền từ nguồn đáng tin"]
+    ADAPTER --> LMS["Legacy LMS: batch + progress data"]
+    APP --> POLICY["Trusted access-policy check"]
     POLICY --> APP
-    ADAPTER --> AUDIT["Log/metrics an toàn"]
+    ADAPTER --> AUDIT["Safe logging / metrics"]
 ```
 
-*Anti-corruption layer* tránh cho cách biểu diễn cũ lan khắp domain mới. Nhưng nó phải có **contract rõ và test**; đặt tên “ACL” cho một lớp mapping không tự giải quyết mọi phụ thuộc.
+An *anti-corruption layer* stops legacy shapes from leaking across the new domain. Back it with **crisp contracts and tests**; naming a mapper "ACL" fixes nothing without boundaries.
 
-### 8.3. Pseudocode thiết kế ranh giới
+### 8.3. Boundary Design Pseudocode
 
 ```text
 interface ProgressPort:
@@ -328,178 +328,178 @@ resume(verifiedSession, courseId):
     return validateAndMapLesson(result, courseId)
 ```
 
-Đây là **giả mã minh họa**, không phải mã production. Điểm cần giữ:
+This is **illustrative pseudocode**, not production code. Key safeguards:
 
-- Danh tính lấy từ **session đã xác thực**.
-- Quyền truy cập kiểm tra ở server.
-- Tách trường hợp **không có tiến độ** và **dịch vụ legacy không khả dụng**.
-- Không chọn bài từ bản ghi thuộc tài khoản/khóa khác.
-- Có quan sát lỗi và giới hạn retry.
-- Không “trả bài gần nhất bất kỳ” chỉ để che lỗi kết nối.
+- Identity comes strictly from **verified sessions**.
+- Authorization runs server-side.
+- Separate **no progress yet** from **legacy service unavailable**.
+- Never pick lessons from another account's or course's record.
+- Log faults safely and bound retries.
+- Never "pick a random recent lesson" to mask outages.
 
-### 8.4. Đừng biến adapter thành hệ thống mới khổng lồ
+### 8.4. Do Not Turn Adapters into Giant New Monoliths
 
-Nếu chỉ một API cần chuyển đổi dữ liệu đơn giản, không cần tạo hàng chục lớp abstraction. Seam có giá trị khi **làm giảm phạm vi thay đổi và rủi ro tương lai**. Cần xem liệu adapter có đang chồng thêm duplicate logic hoặc làm chậm mọi request hay không.
+If one API needs a simple translation, skip ten layers of abstraction. Seams pay off when they **shrink change radius and future risk**. Watch that adapters don't duplicate domain rules or add excessive latency.
 
-## 9. Characterization tests và refactoring theo từng bước
+## 9. Step-by-Step Characterization Tests and Refactoring
 
-### 9.1. Quy trình an toàn với logic khó hiểu
+### 9.1. Safe Flow for Fragile Legacy Logic
 
-1. **Xác định rủi ro:** phần mã cũ điều khiển hành vi nào, người dùng nào có thể bị ảnh hưởng?
-2. **Tìm dữ liệu/điều kiện thực:** có trường hợp bản ghi thiếu, trùng, sai trạng thái không?
-3. **Viết characterization tests** cho những hành vi cần ghi nhận.
-4. **Làm rõ expected behavior** với PO và chuyên gia, nhất là với quyền truy cập.
-5. **Đánh dấu các hành vi sai** cần sửa ở test yêu cầu mới.
-6. **Refactor rất nhỏ**, mỗi lần vẫn có bằng chứng kiểm chứng.
-7. **Tích hợp liên tục**, không để một nhánh rewrite kéo dài hàng tháng.
-8. **Kiểm chứng ở tầng phù hợp**, không chỉ unit test.
-9. **Quan sát sau release** theo rủi ro.
-10. **Cập nhật nguồn tri thức**, giảm phụ thuộc một chuyên gia.
+1. **Locate risk:** Which behaviors and users does old code govern?
+2. **Inspect real data shapes:** Missing rows, duplicates, weird statuses?
+3. **Write characterization tests** locking down current behaviors.
+4. **Confirm expected behavior** with PO and specialists—especially permissions.
+5. **Flag wrong behaviors** as defect/new-requirement tests to fix.
+6. **Refactor in tiny steps**, re-verifying after each move.
+7. **Integrate continuously**; avoid multi-month rewrite branches.
+8. **Verify across layers**, beyond unit tests.
+9. **Monitor post-release** matched to risk.
+10. **Update docs/knowledge** to retire single-expert risk.
 
-### 9.2. Khi nào không nên “refactor trên production”?
+### 9.2. When Never to "Refactor in Production"
 
-Một số thao tác như đổi khóa chính, schema lưu tiến độ hoặc cơ chế mã hóa dữ liệu có thể **không đảo ngược được chỉ bằng git revert**. Chúng cần kế hoạch migration, tương thích, backup/restore rehearsal và kiểm soát vận hành.
+Changing primary keys, progress tables, or encryption formats **cannot be undone via `git revert`**. Treat them with migration plans, compatibility phases, backup/restore drills, and operational controls.
 
-Refactoring trong code có thể là thay đổi nội bộ giữ hành vi; **migration dữ liệu thật** phải được đánh giá như một thay đổi trạng thái có hậu quả vật lý.
+Code refactoring changes internals while preserving behavior; **live data migrations** mutate physical state with lasting consequences.
 
-## 10. Strangler-style migration: thay dần, không đổi mọi thứ cùng lúc
+## 10. Strangler-Style Migration: Swap Slices, Not Everything at Once
 
-### 10.1. Tư duy
+### 10.1. Mindset
 
-Khi hệ thống cũ vẫn đang phục vụ người dùng, một cách tiếp cận là **đặt ranh giới/định tuyến phù hợp và thay thế từng phần hành vi** bằng phần mới, sau đó loại đường cũ khi không còn phụ thuộc.
+While the legacy system serves live traffic, **place routing/boundaries upfront and replace behaviors slice by slice**, retiring legacy paths once dependencies hit zero.
 
-Các bước minh họa:
+Illustrative steps:
 
-1. Chọn một luồng nhỏ có giá trị và có thể kiểm chứng.
-2. Tạo **điểm định tuyến hoặc adapter**.
-3. Chạy phần mới với contract tương thích và test.
-4. Chuyển một nhóm trường hợp hợp lệ theo chính sách.
-5. Quan sát lỗi và outcome.
-6. Mở rộng phạm vi khi đủ bằng chứng.
-7. Loại dần code cũ và flag không còn cần.
-8. Đánh giá và xử lý dữ liệu legacy còn phụ thuộc.
+1. Pick one small, valuable, verifiable flow.
+2. Introduce a **routing boundary or adapter**.
+3. Run the new path under compatible contracts and tests.
+4. Shift an authorized cohort per policy.
+5. Monitor errors and outcomes.
+6. Expand scope as evidence holds.
+7. Retire old code and flags gradually.
+8. Clean up remaining legacy data dependencies.
 
-### 10.2. Sơ đồ từng lát cắt
+### 10.2. Slice-by-Slice Diagram
 
 ```mermaid
 flowchart TB
-    CLIENT["Người học / API client"] --> ROUTER["Routing / interface ổn định"]
-    ROUTER --> OLD["Hành vi LMS cũ"]
-    ROUTER --> NEW["Hành vi tiến độ mới"]
-    OLD --> DBOLD["Dữ liệu legacy"]
-    NEW --> DBNEW["Dữ liệu theo hợp đồng mới"]
-    ROUTER --> CONTROL["Quyết định rollout có kiểm soát"]
-    CONTROL --> OBS["Theo dõi lỗi, quyền và tính nhất quán"]
+    CLIENT["Learners / API clients"] --> ROUTER["Routing / stable interface"]
+    ROUTER --> OLD["Legacy LMS behavior"]
+    ROUTER --> NEW["New progress behavior"]
+    OLD --> DBOLD["Legacy data"]
+    NEW --> DBNEW["New-contract data"]
+    ROUTER --> CONTROL["Controlled rollout decisions"]
+    CONTROL --> OBS["Monitor errors, permissions, consistency"]
 ```
 
-Sơ đồ không khẳng định phải tạo hai database. Có trường hợp dùng chung dữ liệu trong giai đoạn chuyển tiếp; điều đó cần **quyền sở hữu dữ liệu, transaction và tính tương thích** được thiết kế rõ.
+This does not require two separate databases. Sharing one database during transition is fine if **data ownership, transactions, and compatibility** stay clear.
 
-### 10.3. Khi không thể tách luồng dễ dàng
+### 10.3. When Flows Resist Clean Splitting
 
-Một hệ thống có transaction toàn cục, dữ liệu chồng chéo hoặc giao diện không thể định tuyến từng nghiệp vụ. Khi đó:
+Global transactions, tangled tables, or rigid UIs resist easy routing. Options:
 
-- Có thể cần **bước tách dữ liệu hoặc contract** trước.
-- Có thể cần nâng cấp nền tảng, thêm test/rehearsal.
-- Cần phân tích độ không thể đảo ngược và lựa chọn thay thế.
-- Đừng hứa strangler pattern sẽ luôn rẻ hơn rewrite.
-- Đừng tách thành microservices chỉ để có “kiến trúc Agile”.
+- Untangle **data ownership or contracts** first.
+- Upgrade platform baselines and add rehearsal tests.
+- Weigh irreversibility against alternatives.
+- Never assume strangler patterns always beat rewrites on cost.
+- Never split into microservices merely to look "modern Agile."
 
-**Chọn kỹ thuật theo đặc điểm hệ thống, không theo tên pattern.**
+**Choose techniques by system realities, not pattern buzzwords.**
 
-## 11. Expand–migrate–contract cho dữ liệu và API
+## 11. Expand–Migrate–Contract for Data and APIs
 
-### 11.1. Vì sao thay đổi schema cần nhiều bước?
+### 11.1. Why Schema Edits Need Multiple Steps
 
-Giả sử LMS cũ lưu tiến độ trong cột `last_page_id`, trong khi ứng dụng mới cần cấu trúc có `last_lesson_id` và thời điểm cập nhật đáng tin.
+Suppose legacy LMS stores `last_page_id`, while the new app needs `last_lesson_id` plus reliable timestamps.
 
-Đổi tên hoặc xóa cột ngay có thể làm các batch jobs và client cũ thất bại. Một chiến lược thông dụng là:
+Renaming or dropping columns immediately breaks nightly batches and active clients. Use:
 
-- **Expand:** bổ sung cấu trúc mới theo cách còn tương thích với consumer cũ.
-- **Migrate:** chuyển dữ liệu/đường đọc–ghi theo giai đoạn đã kiểm chứng.
-- **Contract:** loại cấu trúc/đường cũ **sau khi** xác nhận không còn consumer phụ thuộc.
+- **Expand:** Add new structures compatibly alongside legacy consumers.
+- **Migrate:** Transition data and read/write paths in verified steps.
+- **Contract:** Drop old structures **only after** zero active consumers rely on them.
 
-### 11.2. Ví dụ kế hoạch migration
+### 11.2. Example Migration Plan
 
-| Bước | Thay đổi | Bằng chứng và rào chắn |
+| Step | Change | Proof & Guardrails |
 | --- | --- | --- |
-| **0. Khảo sát** | Liệt kê bảng, batch jobs, API và client dùng cột cũ | Không bỏ sót consumer quan trọng |
-| **1. Expand** | Thêm trường mới nhưng chưa xóa trường cũ | Migration schema có cách lặp lại, backup phù hợp |
-| **2. Compatibility** | Adapter đọc được cả biểu diễn cũ/mới khi cần | Contract/integration tests cho phiên bản giao nhau |
-| **3. Backfill** | Điền dữ liệu mới theo quy tắc có thể kiểm chứng | Đối chiếu số bản ghi, giá trị bất thường, quyền truy cập |
-| **4. Switch reads** | Chuyển dần một luồng đọc sang trường mới | So sánh kết quả, quan sát lỗi và latency |
-| **5. Switch writes** | Đổi cơ chế ghi theo thiết kế nhất quán | Xác định nguồn sự thật và xử lý ghi đồng thời |
-| **6. Observe** | Theo dõi đủ thời gian/nhóm user theo rủi ro | Không có lỗi hoặc consumer chưa chuyển chưa được giải quyết |
-| **7. Contract** | Xóa đường/cột cũ khi đã xác minh an toàn | Có phê duyệt cần thiết, kế hoạch khôi phục phù hợp |
+| **0. Inventory** | List tables, batch jobs, APIs, clients reading old column | Zero critical consumers missed |
+| **1. Expand** | Add new fields without touching legacy fields | Repeatable migration script, valid backups |
+| **2. Compatibility** | Adapters handle both old and new shapes where needed | Contract/integration tests across overlap |
+| **3. Backfill** | Populate new fields via verifiable rules | Row-count reconciliation, anomaly checks, access rules |
+| **4. Switch reads** | Route one read flow at a time to new fields | Compare outputs; watch errors and latency |
+| **5. Switch writes** | Transition write authority cleanly | Clear source of truth and concurrency locks |
+| **6. Observe** | Monitor across risk-matched window and cohorts | Zero unresolved errors or straggler consumers |
+| **7. Contract** | Drop old columns/paths once proven safe | Required approvals and recovery plan ready |
 
-**Dual-write không tự động an toàn**. Nếu ghi hai nơi, lỗi một phần có thể làm dữ liệu lệch. Cần có chiến lược transaction, idempotency, reconciliation và quyền sở hữu nguồn sự thật phù hợp; không mặc định mọi hệ thống đều nên dual-write.
+**Dual-writes are not automatically safe.** Partial failures split state. Ensure transactions, idempotency, reconciliation, and authoritative ownership rather than dual-writing casually.
 
-### 11.3. Tại sao rollback có thể không hoàn toàn?
+### 11.3. Why Rollbacks Are Often Incomplete
 
-- Schema mới đã được client đọc/ghi.
-- Bản ghi cũ đã được biến đổi mất thông tin.
-- Hành động người dùng đã tạo sự kiện không thể “chưa xảy ra”.
-- Hệ thống bên ngoài đã nhận dữ liệu hoặc gửi email.
-- Người dùng đã thay đổi tiến độ ở nhiều thiết bị.
+- New schemas already received reads/writes.
+- Old columns lost information during transforms.
+- User actions triggered irreversible external events.
+- External systems ingested data or sent emails.
+- Learners updated progress across devices.
 
-Vì vậy, phải phân biệt:
+Distinguish recovery moves:
 
-- **Rollback mã:** quay về artifact/configuration cũ khi còn tương thích.
-- **Disable feature:** ngừng cho nhóm người dùng tiếp cận hành vi mới.
-- **Roll-forward:** đưa bản sửa an toàn tiếp theo, giữ trạng thái dữ liệu đã thay đổi.
-- **Restore dữ liệu:** phục hồi theo backup/điểm phục hồi phù hợp, có thể mất thay đổi hợp lệ sau mốc.
-- **Reconciliation:** đối chiếu và sửa bất nhất có kiểm soát.
+- **Code rollback:** Revert compatible app artifacts/configs.
+- **Disable feature:** Turn off user exposure to new flows.
+- **Roll-forward:** Ship a rapid safe fix preserving new data state.
+- **Data restore:** Recover from backups/point-in-time (may lose valid writes after snapshot).
+- **Reconciliation:** Audit and repair state discrepancies under control.
 
-Không có một “nút rollback” duy nhất bảo đảm an toàn cho mọi trường hợp.
+No single "undo button" handles every failure.
 
-## 12. Tích hợp với batch jobs và hệ thống không thời gian thực
+## 12. Integrating Batch Jobs and Non-Real-Time Systems
 
-### 12.1. Nhìn đúng độ trễ dữ liệu
+### 12.1. Respect Data Freshness Limits
 
-LMS có batch job đồng bộ tiến độ lúc 02:00 mỗi ngày. Nếu người học hoàn tất bài lúc 18:00, dữ liệu từ hệ thống cũ có thể chưa cập nhật cho tới đợt đồng bộ tiếp.
+Suppose LMS runs a progress batch sync at 02:00 daily. A learner finishing a lesson at 18:00 won't appear updated in batch exports until 02:00.
 
-Không được thiết kế nút Tiếp tục rồi tuyên bố **“luôn mở đúng bài mới nhất theo thời gian thực”** nếu contract dữ liệu không cung cấp điều đó.
+Never design a Resume button and promise **"always opens your exact latest lesson in real time"** when underlying contracts lag.
 
-Cần xác định:
+Confirm:
 
-- Nguồn sự thật của tiến độ.
-- Tần suất và cửa sổ đồng bộ.
-- Có thể nhận sự kiện sớm hơn không?
-- Khi batch chậm/thất bại, ứng dụng thể hiện gì?
-- Có dữ liệu stale gây truy cập sai quyền không?
-- Khách hàng được thông báo **độ mới dữ liệu** như thế nào?
+- Authoritative source of progress.
+- Sync frequency and schedules.
+- Whether earlier event feeds exist.
+- UI behavior when batches lag or fail.
+- Whether stale data could leak wrong permissions.
+- How **data freshness** is communicated honestly to users.
 
-### 12.2. Chọn hành vi đúng theo ràng buộc
+### 12.2. Match Product Behavior to Constraints
 
-Một số khả năng:
+Options:
 
-| Phương án | Giá trị | Đánh đổi |
+| Option | Value | Trade-Off |
 | --- | --- | --- |
-| Hiển thị tiến độ theo bản đồng bộ gần nhất, có nhãn rõ | Dễ triển khai nếu nhu cầu cho phép | Có độ trễ, không được gọi là thời gian thực |
-| Cho client gửi tiến độ mới qua dịch vụ được kiểm chứng | Phản hồi nhanh hơn | Cần đồng bộ, quyền sở hữu và reconciliation |
-| Tăng tần suất batch theo khả năng vận hành | Giảm độ trễ không đổi toàn kiến trúc | Tăng tải và rủi ro tranh chấp tài nguyên |
-| Dùng event integration phù hợp | Có thể phản hồi gần thời gian thực | Tăng yêu cầu idempotency, thứ tự và xử lý thất bại |
-| Hoãn tính năng đồng bộ đa thiết bị | Giảm phạm vi sớm để học nhu cầu | Cần trung thực về giới hạn hiện tại |
+| Show latest synced progress with clear timestamp/label | Simple if UX permits | Visible lag; cannot promise real-time |
+| Capture new progress via verified app service | Faster user feedback | Requires sync, ownership, and reconciliation |
+| Run batches more frequently within ops limits | Cuts lag without full redesign | Higher load and lock contention risk |
+| Use event integration where viable | Near real-time updates | Needs idempotency, ordering, DLQs |
+| Defer multi-device sync | Trims early scope to test demand | Honest disclosure of current limits |
 
-### 12.3. Idempotency và xử lý sự kiện trùng
+### 12.3. Idempotency and Duplicate Batch Runs
 
-Nếu một batch được chạy lại sau khi lỗi, có thể tạo cùng sự kiện tiến độ hai lần. Đội nên thiết kế:
+Re-running a failed batch can emit duplicate progress events. Design for:
 
-- Định danh bản ghi/sự kiện phù hợp.
-- Cơ chế xử lý trùng hoặc upsert theo quy tắc.
-- Quy tắc ưu tiên bản ghi theo phiên bản/thời gian có nguồn đáng tin.
-- Kiểm chứng khi đồng hồ các hệ thống lệch nhau.
-- Retry có giới hạn, tránh nhân lỗi vô hạn.
-- Reconciliation và log theo chính sách bảo mật.
+- Stable record/event identifiers.
+- Deduplication or deterministic upserts.
+- Precedence rules by trusted timestamps or versions.
+- Clock-skew handling across systems.
+- Bounded retries avoiding infinite error storms.
+- Reconciliation and privacy-safe logs.
 
-**Một lần chạy thử thành công không chứng minh batch chạy lại luôn đúng**; cần test các trường hợp thất bại, trùng và thứ tự sự kiện.
+**One clean test batch never proves safe re-runs**; test crashes, duplicates, and out-of-order arrivals.
 
-## 13. Feature flags và release theo nhóm: hữu ích nhưng không thần kỳ
+## 13. Feature Flags and Cohort Releases: Useful, Not Magical
 
-### 13.1. Tách deploy và khả năng sử dụng
+### 13.1. Decouple Deploy from Activation
 
-Một team có thể deploy code mới trong cửa sổ production hàng tháng, nhưng chỉ mở một tính năng cho một nhóm pilot khi có quyền và điều kiện phù hợp. **Feature flag** có thể hỗ trợ tách hai quyết định.
+Teams can deploy code inside monthly windows while keeping a feature off until enabled for an authorized pilot. **Feature flags** help separate those two calls.
 
-Ví dụ:
+Example:
 
 ```text
 handleResumeRequest(request):
@@ -512,445 +512,445 @@ handleResumeRequest(request):
     return resumeLegacy(identity, request.courseId)
 ```
 
-Đây là giả mã; **không được lấy ID từ tham số client làm danh tính đã xác thực**. Cả hai nhánh vẫn phải đáp ứng điều kiện an toàn. Nếu có thay đổi schema hoặc side effects nền, flag tắt vẫn có thể không ngăn tác động.
+Pseudocode only: **never accept client-passed IDs as verified identity**. Both branches must pass safety checks. If schema or background jobs changed, toggling a flag off may not isolate side effects.
 
-### 13.2. Pilot có thể là bước học có kiểm soát
+### 13.2. Controlled Pilots Enable Safe Learning
 
-Một kế hoạch minh họa:
+Illustrative plan:
 
-1. Kiểm chứng đầy đủ chất lượng bắt buộc trong môi trường phù hợp.
-2. Được phê duyệt deploy/release đúng theo chính sách.
-3. Bật cho một nhóm người dùng đủ điều kiện và được chuẩn bị hỗ trợ.
-4. Quan sát lỗi, quyền truy cập, độ trễ và outcome.
-5. Mở rộng, điều chỉnh hoặc dừng theo tiêu chí đã thống nhất.
-6. Dọn flag và đường cũ khi không còn cần, theo kế hoạch an toàn.
+1. Complete mandatory quality checks in safe environments.
+2. Secure deployment/release approvals per policy.
+3. Enable for an eligible, supported pilot group.
+4. Monitor errors, permissions, latency, and outcomes.
+5. Expand, adjust, or halt per agreed criteria.
+6. Clean up flags and legacy paths safely later.
 
-**Không đưa một tính năng chưa an toàn cho 1% người dùng để “thử” thay vì test**. Phạm vi nhỏ chỉ giảm số người có thể bị ảnh hưởng, không loại bỏ nghĩa vụ bảo vệ họ.
+**Never ship unsafe features to 1% of users as a "test" substitute.** Small cohorts limit blast radius—never waive safety duties.
 
-### 13.3. Có môi trường bị cấm bật flag ngoài kỳ phát hành
+### 13.3. Some Environments Govern Flag Toggles Like Releases
 
-Nếu chính sách coi thay đổi cấu hình flag là một **release/change cần phê duyệt**, đội phải tuân thủ quy định ấy. Không được dùng flag như lối vòng qua cơ chế governance.
+If policy classifies toggling flags as **governed production changes**, follow those rules. Never use flags to sneak past governance.
 
-Cần hỏi:
+Check:
 
-- Ai được bật flag?
-- Có audit trail không?
-- Có cần kiểm tra rủi ro hoặc duyệt theo loại thay đổi?
-- Khả năng tắt có thật sự an toàn không?
-- Ai quan sát sau khi bật và ai có thể dừng?
-- Điều kiện loại bỏ flag cũ là gì?
+- Who is authorized to flip flags?
+- Are changes audit-logged?
+- Do toggles require risk checks or approvals?
+- Is turning off genuinely safe?
+- Who monitors post-toggle and holds kill authority?
+- What triggers flag retirement?
 
-### 13.4. Đừng tích lũy nợ cấu hình
+### 13.4. Avoid Configuration Debt
 
-Một feature flag giữ hai nhánh logic và nhiều biến thể kiểm thử. Nếu cứ thêm flag nhưng không xóa, số trạng thái vận hành tăng, gây **chi phí thay đổi tích lũy**.
+Every flag doubles logic branches and test matrices. Adding flags without deleting old ones creates **compounding change drag**.
 
-Mỗi flag nên có **mục đích, phạm vi, người theo dõi, thời điểm xem lại và điều kiện xóa**.
+Every flag needs **purpose, scope, owner, review date, and removal criteria**.
 
-## 14. Quản trị thay đổi theo rủi ro thay vì theo số bước phê duyệt
+## 14. Risk-Based Change Governance Instead of Blanket Sign-Off Counts
 
-### 14.1. Governance tốt trả lời những câu hỏi gì?
+### 14.1. What Good Governance Answers
 
-**Governance** là cách tổ chức xác định trách nhiệm, quyền quyết định, bằng chứng và kiểm soát rủi ro. Trong môi trường phát hành bị giới hạn, một cơ chế tốt cần trả lời:
+**Governance** defines accountability, decision rights, evidence, and risk safeguards. In release-constrained settings, it clarifies:
 
-1. **Điều gì được phép thay đổi** và trong khoảng thời gian nào?
-2. **Ai có quyền quyết định** đối với code, dữ liệu, production và nghiệp vụ?
-3. **Rủi ro thay đổi** đã được hiểu và giảm thiểu ra sao?
-4. **Bằng chứng** kiểm thử, kiểm soát, phê duyệt và triển khai được lưu ở đâu?
-5. Nếu có lỗi, **ai phát hiện, phản ứng, thông báo và phục hồi**?
-6. Sau thay đổi, có cách **học và cải tiến** từ kết quả thực không?
+1. **What may change** and inside which windows?
+2. **Who decides** on code, data, production, and business rules?
+3. **How change risk** is understood and mitigated?
+4. **Where evidence** of tests, controls, approvals, and deploys lives?
+5. When defects hit, **who detects, responds, notifies, and recovers**?
+6. Post-change, how do we **learn and improve** from outcomes?
 
-Governance tốt không đồng nghĩa mọi thay đổi phải qua cùng số cuộc họp. Một sửa chính tả và một migration có khả năng mất dữ liệu không nhất thiết có cùng mức rủi ro; nếu chính sách cho phép, **cách kiểm soát có thể được phân loại theo tác động**.
+Good governance never forces typos and destructive migrations through identical meeting chains. Where policies permit, **tier controls by impact**.
 
-### 14.2. Ma trận đánh giá trước thay đổi
+### 14.2. Pre-Change Risk Assessment Matrix
 
-| Chiều rủi ro | Câu hỏi | Ví dụ tín hiệu cao |
+| Risk Dimension | Question | High-Risk Signal |
 | --- | --- | --- |
-| **Người dùng** | Có thể ảnh hưởng bao nhiêu người và nghiêm trọng thế nào? | Mất quyền truy cập hoặc mất tiến độ |
-| **Dữ liệu** | Có sửa/xóa/chuyển dữ liệu thật và có đảo ngược được? | Schema migration xóa thông tin |
-| **Bảo mật** | Có thay xác thực, phân quyền hoặc xử lý dữ liệu riêng? | Thay đổi quyền mở nội dung theo gói |
-| **Tương thích** | Client/batch/đối tác cũ còn hoạt động? | API mới làm batch nightly thất bại |
-| **Phụ thuộc** | Bao nhiêu team, môi trường, bên ngoài cần phối hợp? | Thay đồng thời ứng dụng và LMS |
-| **Quan sát** | Nếu lỗi xảy ra có nhận ra nhanh? | Không có log đối chiếu tiến độ |
-| **Khôi phục** | Có phương án an toàn, đã thử, có người chịu trách nhiệm? | Không có bản sao dữ liệu và rehearsal |
-| **Thời điểm** | Có đang trong mùa cao điểm hoặc khung đóng băng? | Ngày thi/chứng nhận cuối học kỳ |
+| **Users** | How many affected, and how severely? | Access loss or progress corruption |
+| **Data** | Edits/deletes live data; reversible? | Destructive schema migration |
+| **Security** | Touches auth, permissions, or private data? | Tier-based content access changes |
+| **Compatibility** | Do legacy clients/batches/partners keep working? | API shift breaks nightly batch |
+| **Dependencies** | How many teams, envs, external partners align? | Simultaneous app + LMS cutover |
+| **Observability** | Can failures be spotted fast? | Zero progress-reconciliation logs |
+| **Recovery** | Safe plan tested, owner assigned? | No backups or restore drills |
+| **Timing** | Peak season or freeze window? | Final exam / certificate week |
 
-**Không cộng điểm cơ học để quyết định bỏ một kiểm tra bắt buộc.** Rủi ro bảo mật hoặc nghĩa vụ riêng tư có thể cần xử lý theo quy tắc chuyên biệt bất kể tổng điểm trông thấp.
+**Never sum scores mechanically to waive mandatory checks.** Security or privacy rules demand tailored safeguards regardless of low raw scores.
 
-### 14.3. Ví dụ chính sách thay đổi ba loại
+### 14.3. Illustrative Three-Tier Change Policy
 
-Trong một tổ chức có thể định nghĩa:
+Organizations often define:
 
-- **Thay đổi tiêu chuẩn lặp lại, rủi ro thấp:** thực hiện theo một quy trình đã chuẩn hóa, đủ test và kiểm tra quyền.
-- **Thay đổi thông thường có rủi ro:** có đánh giá tác động, bằng chứng CI, kế hoạch triển khai và người duyệt phù hợp.
-- **Thay đổi khẩn cấp:** khi cần giảm nguy cơ cho người dùng hoặc khôi phục dịch vụ, thực hiện theo cơ chế incident/change khẩn đã được ủy quyền, có ghi lại và rà soát sau.
+- **Pre-approved standard changes (low risk):** Follow standardized, tested, auth-checked paths.
+- **Normal changes (moderate/high risk):** Impact analysis, CI proof, deploy plan, matching approvers.
+- **Emergency changes:** Mitigate active user harm or restore service via pre-authorized incident/emergency lanes, logged and reviewed afterward.
 
-Đây là **một mẫu mô tả**, không phải quy định pháp lý hay định nghĩa cố định của ITIL. Đội phải dùng những phân loại, thẩm quyền và hồ sơ mà tổ chức của mình thực sự áp dụng.
+This is a **descriptive pattern**, not law or rigid ITIL orthodoxy. Follow exact local definitions, authorities, and records.
 
-### 14.4. Tự động hóa bằng chứng chứ không lách phê duyệt
+### 14.4. Automate Evidence, Never Forge Approvals
 
-Nếu chính sách yêu cầu chứng minh phiên bản đã qua một bộ kiểm tra, pipeline có thể:
+When policy demands proof that a build passed checks, pipelines can:
 
-1. Ghi **commit/revision và artifact version**.
-2. Chạy test bắt buộc.
-3. Lưu kết quả, môi trường và thời điểm.
-4. Liên kết với PBI và change record.
-5. Xác nhận người có thẩm quyền đã duyệt trường hợp cần duyệt.
-6. Ghi lại artifact được deploy và kết quả sau deploy.
+1. Capture **commit/revision and artifact version**.
+2. Execute mandatory tests.
+3. Archive results, environment, and timestamp.
+4. Link to PBIs and change records.
+5. Verify authorized human approvals where required.
+6. Log deployed artifact and post-deploy verification.
 
-Tự động hóa giúp **giảm sao chép thủ công và sai sót**, trong khi vẫn giữ khả năng kiểm tra. Nếu policy yêu cầu phê duyệt độc lập, pipeline **không được tự giả danh chữ ký của người phê duyệt**.
+Automation **cuts manual errors and copying** while keeping auditability intact. Where independent sign-off is required, pipelines **never fake human approval signatures**.
 
-## 15. Hồ sơ thay đổi: đủ truy vết, không thành báo cáo vô tận
+## 15. Change Records: Traceable Without Endless Paperwork
 
-### 15.1. Một chuỗi bằng chứng hữu ích
+### 15.1. Useful Evidence Chain
 
 ```text
-Nhu cầu / rủi ro sản phẩm
+Product need / risk
         |
         v
 PBI / acceptance criteria / Sprint Goal
         |
         v
-PR / commit / test result / code review
+PR / commit / test output / code review
         |
         v
-Artifact có phiên bản, xác nhận nguồn gốc
+Versioned artifact with provenance
         |
         v
-Change request và approval theo chính sách
+Change request & policy approvals
         |
         v
 Deployment record + migration execution
         |
         v
-Monitoring, outcome và incident (nếu có)
+Monitoring, outcomes, incidents (if any)
 ```
 
-Mục đích là **truy ra điều gì đã đổi, ai quyết định, bằng chứng chất lượng gì và người dùng bị ảnh hưởng ra sao**.
+Goal: **trace what changed, who decided, what quality proof ran, and how users were affected**.
 
-### 15.2. Mẫu release/change record
+### 15.2. Release / Change Record Template
 
 ```yaml
 change_id: CHG-2026-042
 service: learning-platform
 release_artifact: learning-platform-2.6.0
-# Minh họa: ID artifact phải trỏ tới đúng bản build đã kiểm chứng.
+# Illustrative: artifact ID must point to the exact verified build.
 related_pbis:
   - LP-142
   - LP-155
-scope: "Bật luồng tiếp tục bài học cho nhóm pilot đủ điều kiện"
+scope: "Enable resume-lesson flow for eligible pilot cohort"
 legacy_dependency: "LMS batch progress export"
-risk_classification: "Theo chính sách nội bộ đã xác nhận"
+risk_classification: "Per confirmed internal policy"
 evidence:
   unit_tests: "CI run link"
   contract_tests: "CI run link"
   migration_rehearsal: "Record link"
-  security_review: "Review link, nếu yêu cầu"
-release_window: "Mốc được phê duyệt, kèm múi giờ"
-approver: "Theo phân quyền tổ chức"
-operator: "Theo lịch vận hành được phân công"
-observability: "Dashboard link; các cảnh báo đã được xác nhận"
-stop_conditions: "Không đạt điều kiện an toàn hoặc xuất hiện lỗi đã định"
-recovery_plan: "Runbook link, gồm xử lý dữ liệu nếu cần"
-post_release_review: "Mốc và người theo dõi được thống nhất"
+  security_review: "Review link, if required"
+release_window: "Approved slot with timezone"
+approver: "Per organizational delegation"
+operator: "Per assigned ops roster"
+observability: "Dashboard link; alerts verified"
+stop_conditions: "Safety checks fail or defined error threshold breached"
+recovery_plan: "Runbook link including data steps if needed"
+post_release_review: "Agreed milestone and owner"
 ```
 
-Đây là **mẫu YAML nằm trong tài liệu học**, không phải cấu hình của một hệ thống thật. Không suy ra rằng một change record đủ để đáp ứng mọi yêu cầu kiểm toán hoặc chính sách pháp lý.
+This **educational YAML example** is not a live system config, nor guarantees meeting all audit or legal frameworks automatically.
 
-### 15.3. Phân biệt bằng chứng tự động và xác nhận thủ công
+### 15.3. Automated Proof vs. Human Accountability
 
-Có những điều có thể tự động hóa tốt:
+Automate cleanly:
 
-- Build/revision, test results và trạng thái pipeline.
-- Kiểm tra dependency/supply chain theo công cụ đã phê duyệt.
-- Kết quả contract test và kiểm tra schema.
-- Kiểm soát tính toàn vẹn artifact.
-- Đối chiếu bản ghi migration ở môi trường rehearsal.
+- Builds, revisions, test outputs, pipeline states.
+- Approved dependency/supply-chain scans.
+- Contract and schema compatibility checks.
+- Artifact checksums and provenance.
+- Rehearsal row reconciliation counts.
 
-Có những điều cần người chịu trách nhiệm quyết định:
+Keep human accountability for:
 
-- Chấp nhận một rủi ro sản phẩm đáng kể.
-- Giải thích nghĩa vụ hợp đồng/pháp lý.
-- Phê duyệt deployment nếu chính sách yêu cầu.
-- Chấp nhận một phương án khôi phục có mất dữ liệu tiềm tàng.
-- Chọn có mở rộng pilot khi dữ liệu chưa chắc chắn không.
+- Accepting material product risk.
+- Interpreting legal/contract duties.
+- Approving deployments when policy mandates.
+- Choosing recovery options carrying potential data loss.
+- Deciding whether to expand uncertain pilots.
 
-**Tự động hóa hỗ trợ quyết định; không thay sự chịu trách nhiệm về quyết định.**
+**Automation aids decisions; it never replaces human accountability.**
 
-## 16. Lập kế hoạch với cửa sổ phát hành cố định
+## 16. Planning Around Fixed Release Windows
 
-### 16.1. Điều cần hỏi trước khi lên lịch
+### 16.1. Questions Before Scheduling
 
-- Change window bắt đầu/kết thúc lúc nào, **múi giờ nào**?
-- Có **freeze period** trước thi cử, tính phí hoặc công bố kết quả?
-- Hạn nộp hồ sơ và hạn phê duyệt là gì?
-- Có điều kiện không được deploy vào lúc batch đang chạy?
-- Bước migration nào không thể hoàn tác?
-- Hệ thống có thể tự động deploy hay cần người có quyền thao tác?
-- Cửa sổ nào phù hợp để quan sát hậu triển khai?
-- Có cơ chế change khẩn được ủy quyền và giới hạn thế nào?
-- Client/đối tác có cần chuẩn bị phiên bản tương thích trước không?
+- When do change windows start/end, and in **which timezone**?
+- Do **freeze periods** apply before exams, billing, or grade releases?
+- What are packet submission and approval cutoffs?
+- Are deploys blocked during nightly batch windows?
+- Which migration steps are irreversible?
+- Can systems deploy automatically or require authorized operators?
+- Which window fits post-deploy monitoring?
+- What emergency change rules and limits apply?
+- Must clients or partners prepare compatible versions first?
 
-### 16.2. Chia kế hoạch thành ba đường song song
+### 16.2. Run Three Tracks in Parallel
 
-| Đường công việc | Nhịp có thể chọn | Bằng chứng muốn đạt |
+| Workstream | Candidate Cadence | Desired Evidence |
 | --- | --- | --- |
-| **Phát triển** | Sprint ngắn hoặc continuous flow; tích hợp thường xuyên | Increment Done và test phù hợp |
-| **Kiểm chứng/chuẩn bị release** | Chạy CI theo thay đổi, rehearsal trước cửa sổ, kiểm tra rủi ro | Artifact tin cậy, migration và recovery plan |
-| **Triển khai/phát hành** | Cửa sổ đã phê duyệt, pilot/rollout theo chính sách | Sự kiện deployment/release được ghi, monitoring và outcome |
+| **Development** | Short Sprints or continuous flow; daily integration | Done Increments and matching tests |
+| **Verification / release prep** | Per-change CI, pre-window rehearsals, risk checks | Trustworthy artifacts, migration/recovery plans |
+| **Deployment / release** | Approved windows, policy-compliant pilots/rollouts | Logged deploy/release events, telemetry, outcomes |
 
-Đội không cần trì hoãn **Product Backlog Refinement, unit tests hay contract tests** cho đến đúng tuần phát hành. Ngược lại, không vì “Sprint đã xong” mà tự ý bypass change window.
+Never defer **Product Backlog refinement, unit tests, or contract tests** until release week. Conversely, never break change windows merely because "Sprint ended."
 
-### 16.3. Tránh gom lô lớn vì cửa sổ hiếm
+### 16.3. Avoid Giant Batches Just Because Windows Are Rare
 
-Một nguy cơ của monthly release là **một đợt chứa 40 thay đổi không liên quan**. Khi có lỗi:
+A classic monthly-release hazard is **bundling 40 unrelated changes together**. On failure:
 
-- Khó tìm thay đổi gây sự cố.
-- Khó biết những thay đổi nào có thể rollback độc lập.
-- Nhiều team phải cùng chuẩn bị ngoài giờ.
-- Hồ sơ kiểm chứng lớn và dễ bỏ sót.
-- Thời gian khôi phục kéo dài.
+- Hard to spot the culprit edit.
+- Hard to roll back one item cleanly.
+- Multiple teams burn overtime together.
+- Huge test packets miss gaps.
+- Recovery drags out.
 
-Nếu không thể tăng số cửa sổ ngay, vẫn có thể **giảm kích thước thay đổi và tách rollout**:
+Even without extra windows yet, **shrink individual changes and decouple rollouts**:
 
-- Đưa những Increment đã Done vào artifact có phiên bản rõ.
-- Không bắt buộc mọi PBI mới phải cùng đi vào đợt release sắp tới.
-- Tách feature flags hoặc modules khi được cho phép và kiểm chứng đúng.
-- Giữ migration dữ liệu có kế hoạch riêng.
-- Giảm nhánh dài và xung đột bằng CI.
-- Có thể trì hoãn một thay đổi rủi ro mà không trì hoãn mọi thay đổi khác, nếu kiến trúc và chính sách cho phép.
+- Package Done Increments into cleanly versioned artifacts.
+- Never force every PBI into the next train automatically.
+- Isolate behind feature flags or modules where permitted and tested.
+- Separate data migrations cleanly.
+- Keep branches short via CI.
+- Hold risky changes without blocking safe sibling changes where architecture and policy allow.
 
-### 16.4. Release train không đồng nghĩa mọi thay đổi phải đi cùng
+### 16.4. Release Trains Do Not Force Full-Backlog Cramming
 
-Một lịch release định kỳ có thể giúp vận hành dự đoán, nhất là môi trường đối tác hoặc thay đổi khó đảo ngược. Nhưng việc có một ngày phát hành **không bắt buộc phải nhồi toàn bộ backlog vào ngày ấy**.
+Scheduled release trains aid operational predictability—especially with external partners or irreversible changes. Yet having a release date **never demands stuffing every backlog item onto that train**.
 
-Một Product Owner và Developers có thể chọn **phạm vi nhỏ đủ giá trị và đủ bằng chứng**. Nếu rủi ro phát sinh, giảm phạm vi hoặc lùi một tính năng thường là lựa chọn tốt hơn bỏ kiểm chứng.
+The Product Owner and Developers pick a **small, valuable, well-evidenced scope**. When risks flare, drop scope or hold a feature rather than dropping verification.
 
-## 17. Nhánh mã, artifact và tính lặp lại của triển khai
+## 17. Branching, Artifacts, and Reproducible Deployments
 
-### 17.1. Vấn đề của nhánh phát hành sống quá lâu
+### 17.1. Pain of Long-Lived Release Branches
 
-Một cách tổ chức cũ là mỗi team giữ một feature branch đến gần ngày release, rồi merge tất cả. Hệ quả:
+Historically, teams kept long feature branches until release week and merged together, causing:
 
-- Xung đột mã và hợp đồng xuất hiện muộn.
-- Test khó chạy với đúng tổ hợp phiên bản.
-- Người review bị dồn việc.
-- Khó xác định nguồn của lỗi.
-- Sprint có nhiều việc “xong code” nhưng chưa có Increment thực sự tích hợp.
+- Late code and contract conflicts.
+- Difficulty testing exact release combinations.
+- Crushed reviewer queues.
+- Hard defect isolation.
+- Sprints full of "coded" work with zero integrated Increments.
 
-**Tích hợp thay đổi nhỏ thường xuyên** và kiểm thử sớm có thể giảm những chi phí này, ngay cả khi deployment vẫn thủ công theo lịch.
+**Frequent small integrations** and early checks cut these costs even when production deploys stay scheduled and manual.
 
-### 17.2. Phát hành cùng artifact đã kiểm chứng
+### 17.2. Ship the Exact Verified Artifact
 
-Một nguyên tắc thực hành hữu ích:
+Practical rule:
 
-> **Build một artifact xác định, gắn version/revision, kiểm chứng nó ở các môi trường phù hợp rồi triển khai đúng artifact ấy**, thay vì rebuild một bản khác không có dấu vết ngay trước production.
+> **Build one deterministic artifact tagged with version/revision, verify it across target environments, and deploy that exact artifact**, rather than rebuilding an untracked binary right before production.
 
-Đối với config, secrets và dữ liệu môi trường, cần quản lý riêng theo chính sách. Không đưa secrets vào artifact chỉ để “mọi môi trường giống nhau”.
+Manage environment configs, secrets, and data separately per policy. Never bake secrets into artifacts just to "keep environments identical."
 
-### 17.3. Nếu phải duy trì release branch
+### 17.3. If Release Branches Must Exist
 
-Một số tổ chức cần release branch để phục vụ hỗ trợ phiên bản cũ. Khi đó:
+Products supporting multiple live customer versions often need release branches. Keep them clean:
 
-- Xác định rõ nhánh nào đang phục vụ người dùng nào.
-- Có chính sách backport/hotfix.
-- Không làm mất test khi cherry-pick.
-- Ghi rõ artifact và commit tương ứng.
-- Tránh sửa trực tiếp trên production không có lịch sử.
-- Có cơ chế đưa bản sửa về dòng mã chính.
-- Đánh giá chi phí duy trì nhiều phiên bản trong backlog.
+- Track which branch serves which users.
+- Maintain clear backport/hotfix rules.
+- Never drop tests during cherry-picks.
+- Trace artifacts back to exact commits.
+- Avoid unlogged live production hot-edits.
+- Merge fixes back to mainline consistently.
+- Budget multi-version maintenance inside the backlog.
 
-**Không phải mọi legacy system đều có thể chuyển ngay sang một chiến lược nhánh duy nhất**, nhưng cần giảm sự mơ hồ và công việc lặp lại không cần thiết.
+Not every legacy setup switches to trunk-based flow overnight, yet cutting ambiguity and duplicate work pays off fast.
 
-### 17.4. Bản ghi cấu hình cũng là một phần thay đổi
+### 17.4. Configuration Edits Count as Changes Too
 
-Cùng một mã có thể chạy khác vì:
+Identical code behaves differently across:
 
 - Feature flags.
-- Biến môi trường.
-- Kết nối database và quyền truy cập.
-- Job scheduler và batch configuration.
-- Endpoint đối tác.
-- Version của service phụ thuộc.
-- Quy tắc caching hoặc queue.
+- Environment variables.
+- Database connections and permissions.
+- Job schedulers and batch configs.
+- Partner endpoints.
+- Dependent service versions.
+- Cache and queue settings.
 
-Vì vậy, release evidence phải nói rõ **những thay đổi cấu hình có liên quan** và cách kiểm chứng; không chỉ ghi mã commit.
+Release records must track **config changes** and their checks, not commit hashes alone.
 
-## 18. Release readiness và rehearsal
+## 18. Release Readiness and Rehearsals
 
-### 18.1. Kiểm chứng thay vì “tin rằng script đã chạy lần trước”
+### 18.1. Verify Rather Than "Assuming the Script Still Works"
 
-Một buổi rehearsal có thể bao gồm:
+A rehearsal checks:
 
-- Chạy deployment script trên môi trường thử tương thích đủ cho rủi ro cần kiểm tra.
-- Chạy migration trên dữ liệu synthetic với trường hợp biên.
-- Đo thời gian chạy và đánh giá phù hợp với change window.
-- Kiểm chứng số bản ghi và quy tắc business sau chuyển đổi.
-- Kiểm tra client/batch cũ vẫn hoạt động trong giai đoạn giao nhau.
-- Thử khôi phục theo phạm vi cho phép.
-- Kiểm tra dashboard/alert đã hiển thị các tín hiệu cần thiết.
-- Ghi lỗi, thay đổi kế hoạch và những điều rehearsal chưa chứng minh.
+- Running deploy scripts in a sufficiently parity-matched test env.
+- Running migrations against synthetic edge-case data.
+- Timing execution against change-window duration.
+- Reconciling record counts and business rules post-migration.
+- Verifying legacy clients/batches survive the overlap phase.
+- Testing recovery within allowed scope.
+- Confirming dashboards and alerts light up accurately.
+- Logging defects, plan tweaks, and gaps rehearsals couldn't prove.
 
-**Một rehearsal đạt không chứng minh production không thể có lỗi.** Môi trường thử có thể khác về dữ liệu, concurrency, phân quyền và tải.
+**Passing rehearsal never guarantees zero production bugs.** Live traffic differs in data, concurrency, permissions, and scale.
 
-### 18.2. Bốn lựa chọn khi không sẵn sàng
+### 18.2. Four Choices When Unready
 
-Nếu còn lỗi hoặc bằng chứng thiếu trước cửa sổ:
+If defects or missing proof remain before the window:
 
-1. **Giảm phạm vi** release xuống những phần đã đạt điều kiện.
-2. **Hoãn thay đổi rủi ro** sang cửa sổ sau.
-3. **Bổ sung kiểm chứng** nếu còn thời gian và đúng thẩm quyền.
-4. **Sử dụng quy trình ứng phó khẩn** chỉ khi thật sự có điều kiện khẩn hợp lệ.
+1. **Narrow release scope** to fully verified items.
+2. **Defer risky changes** to the next window.
+3. **Complete missing checks** if time and authority permit.
+4. **Use emergency lanes** only under genuine authorized emergencies.
 
-Không nên biến hạn nộp hồ sơ thành lý do **đánh dấu test chưa chạy là pass**.
+Never let paperwork deadlines tempt marking **unrun tests as passing**.
 
-### 18.3. Go/no-go: minh bạch trách nhiệm
+### 18.3. Go/No-Go: Clear Ownership
 
-Một quyết định **go/no-go** có thể cần các bên với quyền khác nhau: Product Owner, người vận hành, chuyên gia dữ liệu/bảo mật, người có thẩm quyền thay đổi. Hãy nêu:
+**Go/no-go** decisions coordinate roles with distinct powers: Product Owner, operators, data/security specialists, change authorities. State:
 
-- Bằng chứng nào bắt buộc.
-- Rủi ro còn lại và ai có quyền chấp nhận.
-- Phương án nếu không thể tiếp tục.
-- Người gọi dừng nếu guardrail vi phạm.
-- Mốc bắt đầu kết thúc change window.
-- Bản thông báo cho stakeholder và đội hỗ trợ.
+- Mandatory evidence required.
+- Residual risks and who holds acceptance authority.
+- Fallback if unable to proceed.
+- Who calls halt if guardrails breach.
+- Exact change-window start and end.
+- Stakeholder and support notices.
 
-Không phải mọi bug nhỏ đều cần một “hội đồng go/no-go” mới; cách tổ chức phải theo **chính sách và rủi ro thật**.
+Trivial fixes need no formal go/no-go board; align formality to **policy and real risk**.
 
-## 19. Observability và phục hồi: release không kết thúc ở nút Deploy
+## 19. Observability and Recovery: Releases Do Not End at Deploy
 
-### 19.1. Một đợt production change cần quan sát những gì?
+### 19.1. What to Monitor After Production Edits
 
-Với tính năng Tiếp tục bài học:
+For Resume Learning:
 
-| Tín hiệu | Rủi ro được nhìn thấy |
+| Signal | Risk Exposed |
 | --- | --- |
-| Tỷ lệ mở sai bài hoặc không mở được bài | Hành vi sản phẩm không đúng |
-| Lỗi truy cập sai tài khoản/khóa | Bảo mật và quyền riêng tư |
-| Lỗi API, timeout, latency | Khả năng sử dụng và phụ thuộc legacy |
-| Số batch jobs thất bại hoặc trễ | Độ mới dữ liệu không bảo đảm |
-| Sự khác biệt dữ liệu cũ/mới | Migration/reconciliation có vấn đề |
-| Số học viên bị ảnh hưởng theo nhóm rollout | Phạm vi tác động |
-| Khả năng phục hồi và thời gian nhận biết lỗi | Rủi ro kéo dài sự cố |
-| Outcome học viên tìm đúng bài nhanh hơn | Giả thuyết giá trị |
+| Wrong-lesson or failed-open rate | Broken product behavior |
+| Cross-account / unauthorized errors | Security and privacy exposure |
+| API errors, timeouts, latency | Usability and legacy dependency health |
+| Failed or delayed batch jobs | Stale data breaking expectations |
+| Legacy vs. new data mismatches | Migration or reconciliation flaws |
+| Impacted learners by rollout cohort | Blast radius |
+| Error detection and recovery times | Prolonged outage risk |
+| Faster accurate lesson-open outcomes | Value hypothesis check |
 
-Không ghi các thông tin nhạy cảm như token, nội dung học viên riêng tư hoặc mật khẩu vào log chỉ vì muốn debug nhanh.
+Never log sensitive tokens, private learner content, or passwords just for easy debugging.
 
-### 19.2. Dùng guardrails có thể hành động
+### 19.2. Actionable Guardrails
 
-Một guardrail tốt cần biết:
+Every guardrail defines:
 
-- Chỉ số nào được quan sát và baseline tương ứng.
-- Điều kiện nào là dấu hiệu nguy hiểm.
-- Ai đang trực quan sát trong cửa sổ release.
-- Khi nào dừng rollout.
-- Khi nào bật chế độ an toàn/giảm phạm vi.
-- Khi nào phải kích hoạt incident response chính thức.
-- Bước nào chỉ xử lý mã, bước nào phải xử lý dữ liệu.
+- Watched metric and baseline.
+- Danger threshold.
+- Active on-call watcher during the release window.
+- When to halt rollout.
+- When to degrade safely / narrow scope.
+- When to trigger formal incident response.
+- Which steps fix code vs. repair data.
 
-Ví dụ:
+Example:
 
-> “Nếu phát hiện một bằng chứng đáng tin rằng tiến độ tài khoản B bị trả cho A, ngừng mở rộng release ngay và kích hoạt quy trình bảo vệ người dùng.”
+> "If credible evidence shows account B's progress served to A, halt rollout immediately and trigger user-protection incident response."
 
-Với rủi ro quyền riêng tư nghiêm trọng, **không cần đợi vượt một tỷ lệ lỗi đủ lớn mới hành động**.
+For severe privacy flaws, **act on single confirmed cases—never wait for high error rates**.
 
-### 19.3. Rollback không luôn là lựa chọn tốt nhất
+### 19.3. Rollback Is Not Always Best
 
-Nếu đã đổi dữ liệu theo schema mới, code cũ có thể không đọc được trạng thái vừa ghi. Khi đó **roll-forward hoặc khôi phục có kiểm soát** có thể an toàn hơn một lần rollback mã cơ học.
+Once rows update under new schemas, old code may crash reading them. **Roll-forward fixes or controlled recovery** often beat mechanical code rollbacks.
 
-Điều cần chuẩn bị là **cây lựa chọn khôi phục** theo từng loại lỗi, không phải lời hứa “đã có nút rollback nên mọi thứ an toàn”.
+Prepare a **recovery decision tree** matched to failure types, never promising "we have a rollback button so we're safe."
 
-### 19.4. Sau release phải học từ thực tế
+### 19.4. Learn from Live Reality Post-Release
 
-Một release thành công về kỹ thuật vẫn có thể không tạo giá trị mong muốn. Product Owner và Developers cần xem:
+Technically smooth releases can still deliver zero user value. Product Owner and Developers inspect:
 
-- Người dùng có nhận ra tính năng không?
-- Tác vụ có thành công và nhanh hơn không?
-- Có tác động bất ngờ với nhóm người dùng yếu thế không?
-- Có sự cố không được phát hiện bởi môi trường thử?
-- Dữ liệu nào cần điều chỉnh Product Backlog?
-- Kỹ thuật hoặc quy trình release nào đáng cải tiến?
+- Do users notice and use the capability?
+- Do tasks succeed faster?
+- Are any vulnerable or edge user groups hurt unexpectedly?
+- Did production expose gaps missed in test envs?
+- How should the Product Backlog adapt?
+- Which release steps warrant improvement?
 
-Đây là **nhịp validation** sau production, không chỉ nghiệm thu một hồ sơ triển khai.
+This is **post-production validation**, not merely closing a change ticket.
 
-## 20. Scrum khi hệ thống cũ hoặc release bị giới hạn
+## 20. Scrum in Legacy or Release-Constrained Settings
 
-### 20.1. Sprint Goal không nên là “được deploy production bằng mọi giá”
+### 20.1. Sprint Goals Should Never Be "Deploy to Production at All Costs"
 
-Một Sprint Goal tốt hướng tới kết quả giá trị **có thể hoàn tất theo DoD** trong phạm vi Scrum Team, ví dụ:
+A strong Sprint Goal targets valuable outcomes **achievable under DoD** within Scrum Team control, e.g.:
 
-> “Người học có thể nhận đúng vị trí tiếp tục bài học từ dữ liệu LMS đã đồng bộ, được kiểm chứng quyền truy cập.”
+> "Learners receive accurate resume-lesson positions from synced LMS data, with verified access enforcement."
 
-Điều đó khác:
+Contrast with:
 
-> “Phải release tất cả ticket trước ngày 30 bất kể môi trường và test.”
+> "Release all tickets before the 30th regardless of test envs."
 
-Trong môi trường có change window, Sprint Goal nên phản ánh **kết quả tạo ra**, không biến quyết định do cơ quan bên ngoài kiểm soát thành một lời hứa kỹ thuật không thực tế.
+Under external change windows, Sprint Goals reflect **built, verifiable product value**, never turning external sign-off dates into reckless engineering promises.
 
-### 20.2. Product Backlog chứa cả việc tạo khả năng và giảm rủi ro
+### 20.2. Product Backlogs Hold Both Features and Risk Reduction
 
-Các PBI có thể bao gồm:
+PBIs can include:
 
-- Lát cắt tính năng người dùng.
-- Contract tests cho LMS.
-- Mục tiêu cải tiến migration/reconciliation.
-- Thay đổi nhằm giảm lỗi phân quyền.
-- Nâng độ tin cậy CI.
-- Sửa hạn chế người dùng thực sự gặp.
-- Một thử nghiệm kiểm chứng giá trị có phạm vi rõ.
+- User capability slices.
+- LMS contract tests.
+- Migration/reconciliation improvements.
+- Authorization hardening.
+- CI reliability upgrades.
+- Real user pain-point fixes.
+- Scoped value validation experiments.
 
-**Không bắt buộc mọi PBI phải viết theo công thức user story “Là một người dùng, tôi muốn…”**. Cần diễn đạt giá trị, rủi ro và điều kiện hoàn tất đủ rõ để sắp thứ tự.
+**Not every PBI needs "As a user, I want..." phrasing.** State value, risk, and completion bars clearly enough to order work.
 
-### 20.3. Sprint Planning có dữ kiện về ràng buộc
+### 20.3. Sprint Planning Accounts for Real Constraints
 
-Developers và PO nên xem:
+Developers and PO check:
 
-- Hạng mục nào có thể **Done** trong Sprint theo DoD?
-- Có môi trường hoặc reviewer đặc thù bị giới hạn không?
-- Cần contract với đối tác/DBA từ khi nào?
-- Có migration hoặc batch job phải kiểm tra trong kỳ?
-- Có phần công việc nào chỉ có thể chứng minh qua rehearsal?
-- Khi change window bị lỡ, Increment đã Done vẫn mang giá trị học tập/khả năng tích hợp gì?
-- Có nên chia PBI nhỏ hơn thay vì chấp nhận kéo dài qua nhiều Sprint?
+- Which items can reach **Done** inside the Sprint per DoD?
+- Are specialist envs or reviewers constrained?
+- When must partner/DBA contracts be locked?
+- Which migrations or batch jobs need testing this cycle?
+- Which behaviors rely on rehearsals?
+- If a change window slips, what learning/integration value does a Done Increment still hold?
+- Should PBIs split smaller instead of spanning multiple Sprints?
 
-Không dựa vào một công thức năng lực cứng khi có bất định lớn.
+Avoid rigid velocity math under deep uncertainty.
 
-### 20.4. Daily Scrum tập trung gỡ trở ngại
+### 20.4. Daily Scrum Clears Impediments
 
-Developers có thể kiểm tra:
+Developers inspect:
 
-- PBI nào gần Done và cần hỗ trợ?
-- Bước kiểm chứng nào đang chờ?
-- Ai cần phối hợp với chuyên gia legacy?
-- Có hợp đồng dữ liệu nào thay đổi đe dọa Sprint Goal?
-- Cần điều chỉnh Sprint Backlog để bảo vệ mục tiêu?
-- Có thể pairing hoặc thêm automated test để giảm phụ thuộc?
+- Which PBIs sit closest to Done and need help?
+- Which verification steps are waiting?
+- Who needs sync time with legacy experts?
+- Did any data contract shift threaten the Sprint Goal?
+- How must the Sprint Backlog adapt to protect the goal?
+- Can pairing or automated tests cut dependencies?
 
-Daily Scrum **không phải báo cáo cho quản lý** và không nên bị biến thành “bao nhiêu phần trăm hồ sơ change đã đi qua từng cổng” nếu thông tin ấy không giúp Developers điều chỉnh kế hoạch.
+Daily Scrum is **not management reporting** and must not become a checklist of "how many change-board gates each ticket cleared" unless that informs Developers' daily plan.
 
-### 20.5. Sprint Review không phải hội đồng release
+### 20.5. Sprint Review Is Not a Release Board
 
-Sprint Review là dịp kiểm tra Increment và tình hình sản phẩm với stakeholder. Nếu Increment Done nhưng chưa được release production, nhóm vẫn có thể trình bày **bằng chứng hoạt động trong môi trường phù hợp và giới hạn chưa thể kiểm chứng từ người dùng thật**.
+Sprint Review inspects Increments and product state with stakeholders. When Done Increments await a production window, teams demo **working software in safe envs while transparently noting unverified live-user limits**.
 
-**Không tuyên bố một PBI chưa đạt DoD là Done chỉ để đưa vào demo.** Nếu phần thử nghiệm chưa hoàn tất, có thể chia sẻ học hỏi một cách trung thực mà không gọi đó là Increment Done.
+**Never mark non-DoD PBIs Done just to show them in a demo.** Unfinished trials can be shared honestly as discoveries without pretending they are Done Increments.
 
-### 20.6. Sprint Retrospective xử lý trở ngại ở hệ thống làm việc
+### 20.6. Sprint Retrospective Fixes Systemic Friction
 
-Ví dụ:
+Target systemic bottlenecks:
 
-- PR thường chờ một reviewer duy nhất.
-- CI mất nhiều giờ vì flaky tests.
-- Hồ sơ change luôn bị trả lại do thiếu một bằng chứng có thể tạo tự động.
-- Một database migration chỉ một người biết thao tác.
-- Việc chuẩn bị release xảy ra vào giờ cuối.
-- Những câu hỏi về bảo mật không được đưa vào refinement sớm.
+- PRs stalling behind one sole reviewer.
+- Multi-hour CI slowed by flaky tests.
+- Change packets bouncing for missing automatable proof.
+- DB migrations known to only one person.
+- Release prep crammed into the final hour.
+- Security questions missed until post-code.
 
-Retrospective tốt chọn **một hoặc hai cải tiến có thể thử**, đo tác dụng trong những Sprint sau; không chỉ nói “tháng sau phải phối hợp tốt hơn”.
+Pick **one or two testable experiments** measured across future Sprints—not vague pledges to "collaborate better next month."
 
-## 21. Kanban và quản lý hàng chờ trong môi trường phát hành chậm
+## 21. Kanban and Queue Management Amid Slow Releases
 
-### 21.1. Làm rõ luồng từ Start đến Done
+### 21.1. Map Flow from Start to Done Clearly
 
-Một workflow ví dụ:
+Illustrative workflow:
 
 ```text
 Product Backlog -> Ready -> In Progress -> Review -> Verification -> Done
@@ -964,574 +964,553 @@ Product Backlog -> Ready -> In Progress -> Review -> Verification -> Done
                          Approved release
 ```
 
-Đường từ **Done** tới **Release** có thể là một luồng riêng để quản lý cửa sổ production. Nếu hạng mục chỉ được gọi Done sau release theo chính sách sản phẩm cụ thể, đội cần ghi rõ ranh giới và không trộn các phép đo. Với Scrum, **DoD của Increment** và **release readiness** phải được diễn giải nhất quán.
+**Done** to **Released** can form a downstream queue managing production windows. If local rules define Done only at live release, state boundaries consistently and never mix measurements. In Scrum, keep **Increment DoD** and **release readiness** distinct and consistent.
 
-### 21.2. Đừng giấu thời gian chờ vì một dashboard đẹp
+### 21.2. Never Hide Wait Times for Pretty Dashboards
 
-Nếu PBI đã Start nhưng chờ review legacy 12 ngày, nó vẫn đang WIP theo ranh giới đã chọn. Không nên đưa nó về Backlog chỉ để giảm WIP.
+If a PBI started and waits 12 days on legacy review, it stays WIP under defined bounds. Never drag it back to Backlog to shrink WIP counts.
 
-Tương tự, một Increment đã Done đang chờ cửa sổ release có thể cần được theo dõi bằng **release queue age** riêng; không tự ý cộng/thay nó vào cycle time phát triển mà không nói rõ đơn vị.
+Similarly, Done Increments waiting on release windows can track separately as **release queue age**—never mixing them invisibly into dev cycle time without clear labels.
 
-### 21.3. Bốn flow metrics hỗ trợ
+### 21.3. Four Core Flow Metrics
 
-Theo *Kanban Guide*, những tín hiệu tối thiểu thường gồm:
+Per *Kanban Guide*, baseline signals cover:
 
-1. **WIP:** số hạng mục đã Start chưa Finish.
-2. **Cycle time:** khoảng Start–Finish của item đã hoàn tất.
-3. **Work item age:** thời gian item đang WIP đã trôi qua.
-4. **Throughput:** số item hoàn tất trong một đơn vị thời gian.
+1. **WIP:** Started, unfinished items.
+2. **Cycle time:** Start-to-Finish elapsed duration.
+3. **Work item age:** Elapsed time of active WIP items.
+4. **Throughput:** Finished items per unit time.
 
-Với release constrained, có thể bổ sung:
+Under release constraints, add:
 
-- **Release queue age:** Done nhưng chưa được release bao lâu, theo định nghĩa đội chọn.
-- **Approval waiting time:** chờ phê duyệt thực tế bao lâu.
-- **Rework after rehearsal:** số lần phải làm lại sau thử nghiệm release.
-- **Failed change/incident signals:** chất lượng phát hành có bị ảnh hưởng?
-- **Time to value:** từ nhu cầu có bằng chứng đến khi người dùng thật nhận được giá trị, theo phạm vi đo.
+- **Release queue age:** Time Done items wait for release, per clear rules.
+- **Approval waiting time:** Real wait time for sign-offs.
+- **Rework after rehearsal:** Fixes triggered by release drills.
+- **Failed change / incident signals:** Whether release quality holds.
+- **Time to value:** Evidenced need to live user capability, within defined bounds.
 
-### 21.4. Một bài toán số liệu minh họa
+### 21.4. Illustrative Metrics Problem
 
-Trong sáu tuần, một team có:
+Over six weeks, a team shows:
 
-- Throughput development trung bình **5 PBI Done/tuần**.
-- Release được phê duyệt **mỗi bốn tuần**.
-- Sau một cửa sổ release, có **12 PBI Done nhưng chưa release**.
-- Phần lớn PBI không phụ thuộc nhau, nhưng phải kiểm tra tương thích trong một artifact chung.
+- Average dev throughput: **5 Done PBIs/week**.
+- Approved releases: **once every four weeks**.
+- Waiting post-window: **12 Done, unreleased PBIs**.
+- Most PBIs are independent yet require joint artifact compatibility checks.
 
-Không thể kết luận team “làm quá chậm” vì throughput 5. Cần phân biệt:
+Do not declare the team "slow" at 5/week. Separate:
 
-- **Luồng phát triển** có bottleneck không?
-- **Luồng release** đang tích lũy bao nhiêu hạng mục?
-- Có nên **giảm số PBI phụ thuộc** hoặc chia kế hoạch phát hành an toàn hơn?
-- Một số hạng mục có thể **được đánh giá/thử nghiệm trước** mà không cần release production?
-- Có cách nào tự động hóa bằng chứng release để cải thiện cửa sổ tiếp theo?
-- Có phải backlog đang chứa việc không thật sự có giá trị?
+- Is **dev flow** bottlenecked?
+- How much inventory piles in the **release queue**?
+- Should **coupled PBIs shrink** or split into safer release plans?
+- Can some items **validate earlier** without live production deploy?
+- Can release proof automate ahead of the next window?
+- Is the backlog feeding low-value filler?
 
-**Không đếm mỗi ticket như một đơn vị giá trị ngang nhau**, cũng không đánh đồng việc release không thường xuyên với một Scrum Team không tạo Increment.
+**Never treat every ticket as equal value**, and never equate scheduled release windows with a Scrum Team failing to build Increments.
 
-## 22. XP: các vòng phản hồi kỹ thuật nhỏ trong hệ thống cũ
+## 22. XP: Tight Technical Feedback Loops Inside Legacy Code
 
-### 22.1. Test-driven development (*TDD*)
+### 22.1. Test-Driven Development (TDD)
 
-TDD có thể giúp tách logic mới khỏi cơ chế legacy khó kiểm thử:
+TDD decouples new rules from hard-to-test legacy guts:
 
-1. Viết một phép kiểm chứng mô tả hành vi cần có.
-2. Thực hiện thay đổi tối thiểu.
-3. Refactor trong khi test bảo vệ hợp đồng.
-4. Tích hợp thay đổi.
-5. Lặp lại với trường hợp biên tiếp theo.
+1. Write a test stating required behavior.
+2. Make minimal code changes to pass.
+3. Refactor while tests guard the contract.
+4. Integrate changes.
+5. Repeat with the next edge case.
 
-Khi quy tắc được viết mới, TDD giúp khuyến khích **thiết kế có thể kiểm chứng**. Với mã cũ không có test, cần thêm characterization tests trước khi refactor; không giả định TDD tự giải quyết mọi nguy cơ migration.
+For new rules, TDD drives **testable designs**. For untested legacy code, add characterization tests before refactoring; never assume TDD alone removes migration risk.
 
-### 22.2. Pair programming và chia sẻ tri thức
+### 22.2. Pair Programming and Knowledge Sharing
 
-Nếu chỉ một Developer hiểu batch jobs, nhóm có thể:
+When only one Developer knows batch jobs:
 
-- Pairing khi tìm hiểu quy tắc chuyển tiến độ.
-- Ghi lại quyết định/hợp đồng quan trọng.
-- Cho người khác chạy và kiểm chứng test trong môi trường an toàn.
-- Chuẩn hóa cách tạo dữ liệu thử.
-- Xây reviewer dự phòng theo năng lực.
-- Có runbook cho thao tác thuộc quyền đã được cấp.
+- Pair while mapping progress conversion rules.
+- Document critical decisions and contracts.
+- Have peers run and verify test suites safely.
+- Standardize synthetic test-data generation.
+- Cross-train backup reviewers.
+- Document authorized runbooks.
 
-**Không mở quyền truy cập production cho mọi người chỉ để đạt collective ownership.** Chia sẻ tri thức khác cấp quyền hành động trái chính sách.
+**Never hand everyone production admin rights just for "collective ownership."** Sharing knowledge differs from granting unrestricted live access.
 
-### 22.3. Refactoring và CI giúp giảm “lãi” của nợ
+### 22.3. Refactoring and CI Cut Technical Debt Interest
 
-Một module khó sửa có thể khiến mỗi yêu cầu mới phải qua nhiều cuộc review và test thủ công. Khi thêm kiểm chứng, giảm coupling và tích hợp nhỏ thường xuyên, đội có thể giảm:
+Fragile modules force every small change through manual tests and anxious reviews. Adding checks, cutting coupling, and integrating daily shrinks:
 
-- Thời gian hiểu và sửa.
-- Số nơi phải thay đổi cùng một quy tắc.
-- Nguy cơ hồi quy.
-- Hàng chờ review và kiểm tra.
-- Công sức chuẩn bị release.
+- Comprehension and edit time.
+- Duplicate edits per business rule change.
+- Regression risk.
+- Review and QA queues.
+- Release prep effort.
 
-Cần đánh giá bằng **thời gian thay đổi và chất lượng sau nhiều lần thay đổi**, không chỉ số dòng code được refactor.
+Evaluate progress by **change lead time and sustained quality**, not lines refactored.
 
-### 22.4. XP không bảo đảm phát hành ngoài điều kiện kiểm soát
+### 22.4. XP Cannot Bypass Mandatory Controls
 
-Các thực hành XP có thể tăng khả năng tạo phần mềm đáng tin và thường xuyên, nhưng không hủy bỏ **change window, quy định dữ liệu, nghĩa vụ chứng nhận hoặc kiểm soát production**. Mục tiêu là làm tốt phần nhóm kiểm soát được và cải thiện dần những rào cản có thể thay đổi.
+XP practices build reliable software frequently, yet never erase **change windows, data laws, certifications, or production controls**. Maximize what the team controls while steadily improving changeable friction.
 
-## 23. Case study: tám tuần cải tiến nền tảng học với LMS cũ
+## 23. Case Study: Eight Weeks Modernizing a Legacy LMS Learning Flow
 
-**Tất cả thời điểm, tên PBI và số liệu trong phần này đều giả định để học**, không phải dữ liệu một tổ chức thực.
+**All timelines, PBI names, and numbers here are fictionalized for study**, not real company records.
 
-### 23.1. Bối cảnh và rủi ro
+### 23.1. Context and Risks
 
-Sản phẩm có:
+System landscape:
 
-- Một ứng dụng web mới.
-- LMS cũ lưu tiến độ theo batch 02:00.
-- Một cửa sổ production change **mỗi bốn tuần**.
-- API cũ có trường `last_page_id` và không mô tả rõ thứ tự các lần học.
-- Dữ liệu nhiều học viên, cần bảo vệ quyền truy cập.
-- Một quản trị viên và một DBA có thẩm quyền triển khai/migration.
-- Scrum Team chọn Sprint hai tuần.
-- Chưa có automated contract tests cho luồng tiến độ.
+- New web application.
+- Legacy LMS syncing progress via 02:00 nightly batch.
+- Approved production change window **once every four weeks**.
+- Legacy API exposes `last_page_id` with unclear attempt ordering.
+- Large learner base needing strict access isolation.
+- One authorized sysadmin and DBA for deploys/migrations.
+- Two-week Sprints.
+- Zero automated contract tests for progress flows.
 
-**Product Goal:** giúp học viên quay lại khóa và tìm đúng bài cần học mà không làm lộ tiến độ tài khoản khác.
+**Product Goal:** Help learners return to courses and open the right next lesson without exposing other accounts' progress.
 
-### 23.2. Phạm vi đầu tiên: công bố đúng giới hạn
+### 23.2. First Scope: Publish Honest Boundaries
 
-Nhóm tránh hứa **đồng bộ thời gian thực** ngay. Lát cắt đầu:
+The team resists promising **real-time sync** immediately. First slice:
 
-> “Khi học viên đã xác thực mở trang khóa còn quyền truy cập, ứng dụng hiển thị nút Tiếp tục theo bản ghi tiến độ hợp lệ gần nhất đã được LMS đồng bộ. Nếu dữ liệu chưa sẵn hoặc đang trễ, giao diện giải thích trạng thái thay vì chọn sai một bài bất kỳ.”
+> "When an authenticated learner opens an authorized course, display Resume pointing to the latest valid LMS-synced progress record. If data is missing or lagged, explain status cleanly instead of guessing a random lesson."
 
-Acceptance criteria minh họa:
+Illustrative acceptance criteria:
 
-1. Luồng chỉ dùng danh tính tài khoản đã xác thực.
-2. Không trả tiến độ của tài khoản khác.
-3. Không mở bài ngoài quyền truy cập.
-4. Khi không có tiến độ, đưa tới điểm bắt đầu hợp lệ.
-5. Khi LMS không khả dụng, hiển thị thông báo có kiểm soát; không coi lỗi là “chưa từng học”.
-6. Thể hiện độ mới tiến độ trung thực, không tuyên bố realtime.
-7. Có test cho bản ghi trùng/mất trường và batch chậm.
-8. Luồng đạt DoD với contract/integration test và kiểm chứng sản phẩm cần thiết.
+1. Use authenticated session identity only.
+2. Never return another account's progress.
+3. Never open lessons beyond active entitlements.
+4. Route to a valid starting lesson if no progress exists.
+5. When LMS is unavailable, show controlled guidance—never fake "never studied."
+6. State data freshness honestly; never promise real-time.
+7. Cover duplicate/missing fields and batch lag in tests.
+8. Meet DoD including contract/integration tests and product checks.
 
-### 23.3. Sprint 1 (tuần 1–2): học hệ thống và tạo seam
+### 23.3. Sprint 1 (Weeks 1–2): Learn the System and Build a Seam
 
-| Hoạt động | Phần mềm/bằng chứng |
+| Activity | Working Software / Evidence |
 | --- | --- |
-| Phỏng vấn học viên về việc tìm bài | Hiểu pain point, chưa kết luận outcome rộng |
-| Xác định nguồn tiến độ và contract LMS | Bảng mapping trường, điều kiện batch |
-| Viết characterization tests | Ghi nhận hành vi legacy cần giữ, nhận diện bug |
-| Tạo `ProgressPort` và adapter nhỏ | Cô lập contract cũ |
-| Viết unit/API tests cho tài khoản A/B | Bảo vệ quyền truy cập |
-| Tích hợp vào CI | Phản hồi sớm trên mỗi thay đổi |
-| Sprint Review | Demo phần đã Done, minh bạch giới hạn dữ liệu |
+| Interview learners on finding lessons | Pain points mapped; no broad outcome claim yet |
+| Inspect progress source and LMS contract | Field mapping table, batch assumptions |
+| Write characterization tests | Legacy behavior locked; old bugs flagged |
+| Build `ProgressPort` and thin adapter | Legacy contract isolated |
+| Write unit/API tests for accounts A & B | Access isolation guarded |
+| Wire into CI | Early per-change feedback |
+| Sprint Review | Demo Done work; stay honest on data lag |
 
-Đội **không cần đợi tuần 4 mới chạy kiểm chứng API**. Nhưng nếu phần chưa đáp ứng DoD, họ không gọi nó là Done.
+Teams **need not wait until week 4 to verify APIs**. Yet anything missing DoD stays un-marked as Done.
 
-### 23.4. Sprint 2 (tuần 3–4): rehearsal và release có phê duyệt
+### 23.4. Sprint 2 (Weeks 3–4): Rehearse and Ship Through Approved Window
 
 Developers:
 
-- Hoàn thiện lát cắt UI và xử lý lỗi legacy unavailable.
-- Chạy API contract/integration tests với mô hình dữ liệu phù hợp.
-- Kiểm thử những bản ghi stale và trùng.
-- Rehearsal deployment + những thay đổi cấu hình cần thiết.
-- Chuẩn bị release artifact, link bằng chứng, runbook và monitoring.
-- Xác nhận quyền release, cửa sổ và người trực phù hợp.
+- Finish UI slice and legacy-unavailable handling.
+- Run contract/integration suites on realistic synthetic data.
+- Test stale and duplicate batch records.
+- Rehearse deployment and config edits.
+- Assemble release artifacts, linked evidence, runbooks, monitoring.
+- Confirm release authority, window, and on-call coverage.
 
-Một phần mã đã Done từ tuần 2 có thể được release trong **cửa sổ tuần 4**, nếu đủ mọi điều kiện.
+Code Done in week 2 can deploy during **week 4's window** once all gates pass.
 
-Khi có lỗi chưa giải quyết ở rehearsal, đội **không lách duyệt**; có thể chỉ release phần an toàn hoặc hoãn luồng mới.
+If rehearsal surfaces blocking flaws, **never bypass approvals**; ship only safe subsets or hold the flow.
 
-### 23.5. Sprint 3 (tuần 5–6): quan sát và điều chỉnh từ phản hồi
+### 23.5. Sprint 3 (Weeks 5–6): Monitor and Adapt from Live Feedback
 
-Sau đợt release được phép:
+Post-release:
 
-- Theo dõi lỗi mở sai bài, độ trễ batch và quyền truy cập.
-- Phỏng vấn người học có trải nghiệm tiến độ lỗi/thành công.
-- Đo thời gian họ bắt đầu lại bài.
-- Xem thông báo độ mới dữ liệu có dễ hiểu không.
-- Product Owner điều chỉnh backlog dựa trên dữ liệu.
-- Developers xử lý flaky test hoặc bottleneck đã lộ khi release.
+- Watch wrong-lesson errors, batch lag, and access checks.
+- Interview learners hitting stale or smooth states.
+- Measure time to resume study.
+- Verify data-freshness copy makes sense.
+- PO adapts Product Backlog on evidence.
+- Developers stabilize flaky tests or bottlenecks exposed at release.
 
-Nếu phát hiện lỗi quyền truy cập nghiêm trọng, kích hoạt **quy trình sự cố ngay**, không chờ Sprint Review hoặc cửa sổ phát hành thông thường để giảm tác động khi chính sách có emergency path.
+Any severe access flaw triggers **immediate incident response** via emergency paths—never waiting for Sprint Review or monthly trains.
 
-### 23.6. Sprint 4 (tuần 7–8): Increment mới và cửa sổ tiếp theo
+### 23.6. Sprint 4 (Weeks 7–8): Next Increment and Window
 
-Giả sử người học phản hồi dữ liệu batch quá trễ với một số khóa. Đội cân nhắc:
+Suppose learners report batch lag hurts fast-paced courses. Options evaluated:
 
-- Đổi copy thông báo để tránh hiểu nhầm.
-- Tăng tần suất batch nếu vận hành cho phép.
-- Bổ sung cơ chế cập nhật sớm trên vài luồng, theo thiết kế dữ liệu đáng tin.
-- Chỉ xem multi-device sync khi đủ bằng chứng và có chiến lược xử lý xung đột.
+- Improve freshness copy to curb confusion.
+- Raise batch frequency if operations supports it.
+- Capture interim progress updates via trusted new designs.
+- Tackle multi-device sync only with solid evidence and conflict rules.
 
-Lựa chọn phải dựa trên **giá trị, tác động, rủi ro và khả năng kiểm chứng**, không phải “đã làm Agile nên phải có realtime”.
+Base choices on **value, impact, risk, and verifiability**—not "we're Agile so we must go real-time."
 
-### 23.7. Timeline ba làn minh họa
+### 23.7. Illustrative Three-Lane Timeline
 
 ```text
-Thời gian                  W1  W2  W3  W4  W5  W6  W7  W8
-Scrum / phát triển       [Sprint 1][Sprint 2][Sprint 3][Sprint 4]
-CI & verification         --------------------------------------> liên tục
-Khám phá / validation    ====        ==        ======       ===
+Timeline                   W1  W2  W3  W4  W5  W6  W7  W8
+Scrum / build             [Sprint 1][Sprint 2][Sprint 3][Sprint 4]
+CI & verification         --------------------------------------> continuous
+Discovery / validation    ====        ==        ======       ===
 Rehearsal & approval                  [==]               [==]
-Cửa sổ production                      X                   X
-Quan sát hậu release                    ====                ===>
+Production window                      X                   X
+Post-release watch                    ====                ===>
 ```
 
-**Sprint không bị ép bằng release window**, và công việc tạo sản phẩm/nhận phản hồi vẫn tiếp diễn giữa hai lần thay đổi production.
+**Sprints are not forced to match release windows**, while product discovery, verification, and feedback flow continuously between deploys.
 
-### 23.8. Bảng chỉ số trước–sau minh họa
+### 23.8. Illustrative Before–After Table
 
-| Tín hiệu | Giai đoạn đầu | Sau cải tiến |
+| Signal | Baseline | Post-Improvement |
 | --- | ---: | ---: |
-| Median cycle time PBI từ Start tới Done | 11 ngày lịch | 8 ngày lịch |
-| WIP trung bình của nhóm | 9 item | 6 item |
-| PR chờ review trung vị | 3 ngày | 1,5 ngày |
-| Số lỗi contract phát hiện trước release/kỳ | 1 | 4 |
-| Lỗi hồi quy production được ghi nhận/kỳ | 3 | 1 |
-| Release production theo lịch đã duyệt | 1 lần/4 tuần | 1 lần/4 tuần |
-| Tỷ lệ người học tìm đúng bài trong thử tác vụ nhỏ | 65% | 80% |
+| Median PBI cycle time Start → Done | 11 calendar days | 8 calendar days |
+| Average team WIP | 9 items | 6 items |
+| Median PR review wait | 3 days | 1.5 days |
+| Contract bugs caught pre-release / period | 1 | 4 |
+| Recorded production regressions / period | 3 | 1 |
+| Approved production releases | 1 per 4 weeks | 1 per 4 weeks |
+| Learners opening right lesson in small task trials | 65% | 80% |
 
-Số lỗi contract **phát hiện trước release tăng** có thể là **tín hiệu kiểm chứng tốt hơn**, không tự động là code kém hơn. Tỷ lệ người học cải thiện trong mẫu nhỏ chỉ là **dữ liệu gợi ý**, cần xem mẫu, độ tin cậy và tác dụng phụ.
+More contract bugs **caught pre-release** likely signals **better verification**, not worse code. Small-trial learner improvements are **suggestive only**—check sample size, confidence, and side effects.
 
-**Độ tăng nhịp deploy không phải điều kiện duy nhất để chứng minh nhóm đã học tốt hơn và giao giá trị an toàn hơn.**
+**Faster deploy frequency is not the sole proof that teams learn better and ship safer value.**
 
-## 24. Tạo dashboard phục vụ quyết định trong môi trường constrained
+## 24. Building Decision Dashboards in Constrained Environments
 
-### 24.1. Tách ba đường đo
+### 24.1. Separate Three Flows
 
-| Luồng | Mốc bắt đầu–kết thúc ví dụ | Tín hiệu |
+| Flow | Sample Start–End Boundaries | Signals |
 | --- | --- | --- |
-| **Development flow** | Từ PBI `In Progress` tới Increment `Done` | WIP, age, cycle time, throughput |
-| **Release flow** | Từ `Release Ready` tới `Released` | Queue age, lead time chờ phê duyệt, số lô release, số hạng mục hoãn |
-| **Value feedback** | Từ lúc người dùng có thể sử dụng tới khi đủ bằng chứng | Task success, lỗi trải nghiệm, độ trễ outcome |
+| **Development flow** | PBI `In Progress` → Increment `Done` | WIP, age, cycle time, throughput |
+| **Release flow** | `Release Ready` → `Released` | Queue age, approval wait, batch size, deferred items |
+| **Value feedback** | User enablement → sufficient outcome proof | Task success, UX friction, outcome lag |
 
-Việc đưa cả ba vào một con số “lead time” có thể che nguyên nhân. Nếu muốn dùng lead time end-to-end, cần **định nghĩa ranh giới rõ và vẫn xem từng đoạn** để biết việc gì có thể cải thiện.
+Lumping all three into one "lead time" obscures where bottlenecks live. If tracking end-to-end lead time, **define crisp boundaries and inspect each segment** too.
 
-### 24.2. Giữ chất lượng là guardrail
+### 24.2. Keep Quality as a Guardrail
 
-Tín hiệu đi cùng flow:
+Pair flow signals with:
 
-- Lỗi hồi quy và incident có tác động.
-- Kiểm tra quyền truy cập và dữ liệu.
-- Tỷ lệ CI flaky.
-- Test bị bỏ qua hoặc ngoại lệ DoD.
-- Kết quả migration/reconciliation.
-- Khả năng nhận biết lỗi và khôi phục.
-- Ảnh hưởng tới người dùng thật.
+- Impactful regressions and incidents.
+- Access-control and data integrity checks.
+- CI flake rates.
+- Skipped tests or DoD exceptions.
+- Migration and reconciliation health.
+- Error detection and recovery speed.
+- Real user impact.
 
-Không thể gọi cải tiến nếu cycle time giảm từ 12 xuống 8 ngày bằng cách **bỏ contract tests** và làm tăng lỗi truy cập.
+Cutting cycle time from 12 to 8 days by **deleting contract tests** and leaking permissions is regression, not improvement.
 
-### 24.3. Đọc số liệu có điều kiện
+### 24.3. Interpret Metrics Conditionally
 
-Nếu cùng lúc team:
+If a team simultaneously cuts WIP, adds CI, slices PBIs smaller, changes reviews, and pauses schema churn, falling cycle time **cannot be credited solely to WIP limits**. Inspect context, item mix, and DoD stability.
 
-- Giảm WIP.
-- Thêm CI.
-- Chia PBI nhỏ hơn.
-- Đổi quy tắc review.
-- Giảm số lần thay schema.
+### 24.4. Never Weaponize Metrics Against Individuals
 
-Thì cycle time giảm **không tự chứng minh** chỉ WIP limit tạo kết quả. Cần xem bối cảnh, mẫu công việc và thay đổi Definition of Done.
+Avoid:
 
-### 24.4. Không dùng chỉ số để ép cá nhân
+- Counting Developer "online" hours.
+- Blaming coders for infrequent release windows.
+- Ranking POs by Done ticket counts.
+- Rewarding skipped tests to ship fast.
+- Punishing staff who raise production risks before change windows.
 
-Tránh:
+**Flow metrics measure the collaboration system**, never individual worth.
 
-- Đếm số giờ “online” của Developer.
-- Gán số lần release ít cho người viết code.
-- Xếp hạng Product Owner theo số ticket Done.
-- Thưởng cho người bỏ test để đưa feature nhanh.
-- Phạt người báo rủi ro production vì làm trễ change window.
+## 25. 30-Day Improvement Experiment Plan
 
-**Flow metrics là tín hiệu của hệ thống phối hợp**, không phải phép đo tuyệt đối năng lực cá nhân.
+This roadmap is an **example for release-gated teams**, not an official Scrum, Kanban, ITIL, or DORA standard.
 
-## 25. Kế hoạch thử nghiệm cải tiến 30 ngày
+### Week 1 — Make the System Transparent
 
-Lộ trình sau là **một ví dụ làm việc với tổ chức có release gate**, không phải quy trình chính thức của Scrum, Kanban, ITIL hay DORA.
+- Map **product, data, and release boundaries**.
+- Review policies with authorities; confirm true mandates.
+- Pick one clearly impacted user journey.
+- Capture baseline cycle time, wait times, and defects.
+- Lock DoD and quality guardrails.
+- Log dependencies and owners; never assume everything shifts overnight.
 
-### Tuần 1 — Minh bạch hệ thống
+### Week 2 — Build Technical Evidence
 
-- Vẽ **các ranh giới sản phẩm, dữ liệu và release**.
-- Đọc chính sách qua người có thẩm quyền, làm rõ điều bắt buộc.
-- Chọn một user journey bị ảnh hưởng rõ.
-- Thu thập baseline cycle time, thời gian chờ và lỗi.
-- Xác định DoD/quality guardrails.
-- Ghi dependency/owner, không đoán mọi việc có thể được thay ngay.
+- Add characterization and contract tests around one seam.
+- Keep PRs small with CI running on every edit.
+- Capture unclear legacy behaviors for business confirmation.
+- Establish shared decision logs instead of single-expert lore.
+- Clarify required packets with ops/DBA/security early.
 
-### Tuần 2 — Tạo bằng chứng kỹ thuật
+### Week 3 — Ship One Done Slice and Rehearse
 
-- Thêm characterization tests và contract tests cho một seam.
-- Giữ PR nhỏ, CI hoạt động trên từng thay đổi.
-- Ghi hành vi legacy chưa rõ để trao đổi nghiệp vụ.
-- Có nguồn tài liệu quyết định, không phụ thuộc một người.
-- Làm rõ hồ sơ bắt buộc với vận hành/DBA/bảo mật từ sớm.
+- Complete one valuable slice meeting full DoD.
+- Verify access controls and data integrity.
+- Run risk-matched rehearsals.
+- Bind evidence directly to artifacts.
+- Check rollback, roll-forward, and recovery readiness.
+- If gaps remain, trim scope rather than falsifying paperwork.
 
-### Tuần 3 — Tạo một lát cắt Done và thử rehearsal
+### Week 4 — Inspect and Adapt
 
-- Hoàn tất một lát cắt có giá trị đủ điều kiện DoD.
-- Kiểm chứng quyền truy cập và dữ liệu.
-- Rehearsal theo rủi ro.
-- Lưu bằng chứng gắn với artifact.
-- Đánh giá khả năng rollback, roll-forward và recovery.
-- Nếu chưa đạt, giảm phạm vi thay vì ghi hồ sơ giả.
+- Deploy through approved window if ready and authorized.
+- Monitor guardrails and outcomes within reach.
+- Run Retrospective on blockers, wait times, and compliance friction.
+- Pick one focused follow-on trial.
+- Report transparently what is Done, Released, and unverified.
 
-### Tuần 4 — Kiểm tra và thích ứng
+The goal is not **"turning legacy cloud-native in 30 days,"** but **establishing a safe, repeatable evidence-and-improvement loop**.
 
-- Nếu đến cửa sổ release phù hợp và được duyệt, triển khai theo kế hoạch.
-- Quan sát các guardrails và outcome trong khả năng.
-- Retrospective kiểm tra blocker, waiting time và chi phí tuân thủ.
-- Chọn một cải tiến tiếp theo.
-- Báo rõ phần đã Done, phần đã Released và phần còn chưa Verified.
+## 26. Common Myths and Anti-Patterns
 
-Mục tiêu không phải **“biến legacy thành cloud-native trong 30 ngày”**. Mục tiêu là **tạo một vòng bằng chứng và cải tiến an toàn, có thể lặp lại**.
-
-## 26. Những ngộ nhận và anti-pattern thường gặp
-
-| Ngộ nhận | Vì sao sai hoặc thiếu | Hướng xử lý |
+| Myth | Why Wrong or Incomplete | Better Handling |
 | --- | --- | --- |
-| “Không release hằng ngày thì không Agile.” | Agile nhấn mạnh thích ứng và phần mềm giá trị, không quy định deployment mỗi ngày. | Giữ Increment nhỏ, kiểm chứng sớm, phát hành đúng điều kiện. |
-| “Sprint kết thúc là production phải deploy.” | Sprint và release là hai nhịp khác. | Phân biệt Done, deploy và release. |
-| “Compliance cấm CI.” | CI là kiểm chứng/tích hợp, không tự ý thay production. | Xác nhận yêu cầu cụ thể, tự động hóa bằng chứng phù hợp. |
-| “Mọi quy định chỉ là quan liêu, nên bỏ.” | Có nghĩa vụ bảo vệ người dùng, dữ liệu và an toàn. | Làm rõ nguồn/điều kiện; cải thiện phần có thể thay. |
-| “Mọi thay đổi phải qua cùng 12 người duyệt.” | Dễ tạo hàng chờ cho thay đổi ít rủi ro. | Xem phân loại theo rủi ro nếu chính sách cho phép. |
-| “Hệ thống cũ thì cứ rewrite toàn bộ.” | Mất tri thức nghiệp vụ, chi phí và rủi ro migration. | Chọn seam, thử lát cắt, so phương án. |
-| “Characterization test chứng minh hành vi cũ đúng.” | Test có thể ghi lại cả bug. | Xác nhận expected behavior bằng nhu cầu/bảo mật. |
-| “Có adapter là đã tách kiến trúc.” | Adapter có thể giữ coupling hoặc thêm độ trễ. | Có contract test và theo dõi chi phí thay đổi. |
-| “Feature flag tắt thì production an toàn.” | Mã/DB/batch vẫn có thể bị ảnh hưởng. | Kiểm tra tác động khi flag bật và tắt. |
-| “Bật flag không phải release nên khỏi duyệt.” | Có thể vi phạm chính sách change. | Phân loại theo ảnh hưởng và thẩm quyền thật. |
-| “Canary 1% là đủ để thử chức năng chưa test.” | Rủi ro dữ liệu/bảo mật vẫn không chấp nhận được. | Đạt chất lượng bắt buộc trước, rollout để hạn chế tác động còn lại. |
-| “Rollback mã luôn khôi phục dữ liệu.” | Dữ liệu đã đổi có thể không đảo ngược. | Kế hoạch dữ liệu, roll-forward và recovery riêng. |
-| “Dual-write tự bảo đảm đồng bộ.” | Lỗi một phần làm lệch trạng thái. | Thiết kế idempotency/reconciliation và nguồn sự thật. |
-| “Batch nightly có thể hứa kết quả realtime.” | Độ mới dữ liệu không đáp ứng. | Công bố giới hạn hoặc đổi kiến trúc theo nhu cầu. |
-| “Mã build xong là Done.” | Chưa kiểm chứng hợp đồng, dữ liệu hay tích hợp. | Tuân thủ DoD và bằng chứng phù hợp. |
-| “DoD có thể bỏ qua vì cần kịp change window.” | Làm hỏng cam kết chất lượng và tăng rủi ro. | Giảm phạm vi/hoãn phần chưa đạt. |
-| “Có tài liệu approval dài là release an toàn.” | Hồ sơ không thay test, observability và recovery. | Kết hợp bằng chứng tự động và quyết định trách nhiệm. |
-| “Tăng số cuộc họp CAB sẽ giảm lỗi.” | Không xử lý được nguyên nhân kỹ thuật nếu thiếu test. | Đưa review rủi ro sớm, giảm lô và tự động hóa thích hợp. |
-| “CI xanh nghĩa là không có rủi ro.” | Pipeline chỉ kiểm tra những điều đã cấu hình. | Phân tích rủi ro còn lại và kiểm chứng theo ngữ cảnh. |
-| “Pilot thành công nghĩa là release 100% chắc chắn tốt.” | Nhóm pilot có thể khác, lỗi tải có thể chưa xuất hiện. | Mở rộng theo tín hiệu và điều kiện dừng. |
-| “Throughput tăng là người dùng nhận giá trị.” | Ticket Done có thể chưa Released/Validated. | Đọc ba đường development, release và outcome. |
-| “Chỉ người viết hệ thống cũ chịu trách nhiệm.” | Tri thức cũ là tài sản; cần cộng tác và chia sẻ. | Pairing, runbook và ownership phù hợp. |
-| “Không thể thay mọi thứ thì không thay gì.” | Có thể thay test, contract, cách chia PBI và chờ. | Tìm thay đổi nhỏ, kiểm chứng được trong giới hạn thật. |
-
-## 27. Checklist thực hành
-
-### 27.1. Khi khám phá ràng buộc
-
-- [ ] Xác định sản phẩm, người dùng và hành trình bị ảnh hưởng.
-- [ ] Phân biệt legacy, nợ kỹ thuật, lỗi và ràng buộc thật.
-- [ ] Có nguồn xác nhận policy/change window và người có thẩm quyền.
-- [ ] Biết phần nào thuộc an toàn, dữ liệu hoặc nghĩa vụ bắt buộc.
-- [ ] Biết đâu là điểm chờ review, CI, vận hành và phê duyệt.
-- [ ] Có baseline vừa đủ, không đo hoạt động cá nhân vô ích.
-- [ ] Biết các hệ thống/client/batch đang phụ thuộc nhau.
-
-### 27.2. Khi thiết kế một lát cắt
-
-- [ ] Lát cắt có hành vi người dùng và phạm vi rõ.
-- [ ] Có acceptance criteria và DoD không bị giảm.
-- [ ] Có characterization tests nhưng đã phân biệt bug cần sửa.
-- [ ] Có contract/integration tests cho legacy.
-- [ ] Danh tính và quyền truy cập được kiểm chứng ở nguồn đáng tin.
-- [ ] Không tuyên bố realtime khi dữ liệu chỉ cập nhật batch.
-- [ ] Seam/adapter có phạm vi đủ nhỏ để kiểm chứng.
-- [ ] Những thay đổi dữ liệu khó đảo ngược đã được đánh giá.
-
-### 27.3. Khi chuẩn bị release
-
-- [ ] Artifact/revision được xác định và liên kết bằng chứng.
-- [ ] Chính sách change window, quyền phê duyệt và người triển khai rõ.
-- [ ] Rehearsal đã kiểm tra những rủi ro quan trọng có thể thử.
-- [ ] Đã kiểm tra phiên bản client và batch tương thích.
-- [ ] Feature flag có người theo dõi và điều kiện bật/tắt phù hợp.
-- [ ] Backup/restore/migration/reconciliation có kế hoạch khi cần.
-- [ ] Có observability, incident path và người chịu trách nhiệm.
-- [ ] Có tiêu chí go/no-go và điều kiện dừng.
-- [ ] Không có kiểm chứng bắt buộc nào bị ghi “đạt” khi chưa chạy.
-- [ ] Nếu hoãn một phần, phạm vi thực tế được công bố minh bạch.
+| "Without daily deploys, it's not Agile." | Agile centers on adaptation and working software, not daily deploys. | Keep Increments small, verify early, release lawfully. |
+| "Sprint end means deploy to production." | Sprints and releases are distinct cadences. | Separate Done, deploy, and release. |
+| "Compliance forbids CI." | CI tests/integrates safely without touching live prod. | Confirm exact rules; automate safe evidence. |
+| "All rules are bureaucracy; ignore them." | Real obligations protect users, data, safety. | Verify sources/conditions; streamline changeable friction. |
+| "Every edit needs 12 signers." | Stalls low-risk work in long queues. | Tier changes by risk where policy permits. |
+| "Legacy code must be rewritten from scratch." | Loses domain rules; carries huge cost/migration risk. | Build seams, slice carefully, compare options. |
+| "Characterization tests prove old logic is right." | Tests lock in existing bugs too. | Cross-check expected behavior with domain and security. |
+| "Adding an adapter decouples everything." | Adapters can mirror coupling or add latency. | Pair with contract tests and watch change cost. |
+| "Feature flag off means production is safe." | Code, DB, or batch side effects may still fire. | Test both on and off states thoroughly. |
+| "Flipping a flag isn't a release, skip approval." | Can breach change governance. | Classify by real impact and policy authority. |
+| "1% canary tests untested code safely." | Data/security breaches stay unacceptable. | Meet mandatory quality first; use rollouts for residual unknowns. |
+| "Code rollback always restores data." | Mutated rows rarely revert cleanly. | Build separate data, roll-forward, and recovery plans. |
+| "Dual-write guarantees sync automatically." | Partial failures split truth. | Use idempotency, reconciliation, single source of truth. |
+| "Nightly batch can promise real-time results." | Data freshness lags by hours. | Disclose limits honestly or evolve architecture if needed. |
+| "Built code equals Done." | Unverified contracts, data, integration. | Uphold DoD and matching proof. |
+| "Skip DoD to hit the change window." | Breaks quality commitments and raises outage risk. | Trim scope or defer unready work. |
+| "Thick approval packets prove safe release." | Paperwork never replaces tests, telemetry, recovery. | Combine automated proof with accountable decisions. |
+| "More CAB meetings cut defects." | Misses missing tests and batch size roots. | Shift risk review early, shrink batches, automate wisely. |
+| "Green CI means zero risk." | Pipelines verify only configured checks. | Track residual risks and context limits. |
+| "Successful pilot guarantees 100% rollout." | Pilots differ in mix and load. | Expand on signals with explicit stop conditions. |
+| "Higher throughput means users gain value." | Done tickets may sit unreleased or unused. | Read dev, release, and outcome tracks together. |
+| "Only legacy authors own old code." | Legacy lore is shared asset; requires collaboration. | Pair, write runbooks, establish shared ownership. |
+| "If we can't change everything, change nothing." | We can improve tests, contracts, slicing, queues. | Tackle small verifiable improvements inside real bounds. |
+
+## 27. Practical Checklist
+
+### 27.1. Discovering Constraints
+
+- [ ] Identified product, users, and affected journeys.
+- [ ] Separated legacy, technical debt, bugs, and real constraints.
+- [ ] Confirmed policy/change-window sources and decision authorities.
+- [ ] Identified mandatory safety, data, and compliance items.
+- [ ] Located review, CI, ops, and sign-off queues.
+- [ ] Captured minimal baselines without pointless individual tracking.
+- [ ] Mapped interdependent systems, clients, and batch jobs.
+
+### 27.2. Designing a Slice
+
+- [ ] Slice delivers clear user behavior and bounded scope.
+- [ ] Acceptance criteria and uncompromised DoD defined.
+- [ ] Characterization tests distinguish old rules from bugs to fix.
+- [ ] Contract/integration tests cover legacy boundaries.
+- [ ] Identity and permissions checked against trusted sources.
+- [ ] Zero real-time claims over batch-lagged data.
+- [ ] Seam/adapter stays lean enough to verify cleanly.
+- [ ] Irreversible data edits evaluated upfront.
+
+### 27.3. Preparing for Release
+
+- [ ] Exact artifact/revision bound to verification proof.
+- [ ] Change window, approvers, and operators clear.
+- [ ] Rehearsal tested major reachable risks.
+- [ ] Client and batch version compatibility verified.
+- [ ] Feature flags carry owners and safe toggle checks.
+- [ ] Backup, restore, migration, and reconciliation ready where needed.
+- [ ] Observability, incident lines, and on-call owners staffed.
+- [ ] Go/no-go criteria and stop triggers set.
+- [ ] Zero unrun mandatory checks marked passing.
+- [ ] Partial scope deferrals communicated honestly.
 
-### 27.4. Sau release và trong Retrospective
+### 27.4. Post-Release and Retrospective
 
-- [ ] Đã theo dõi lỗi, độ mới dữ liệu, quyền truy cập và tác động người dùng.
-- [ ] Đã có mốc kiểm chứng outcome theo độ trễ thực tế.
-- [ ] Đã cập nhật backlog từ điều học được.
-- [ ] Đã xem WIP, work item age, cycle time và release queue age.
-- [ ] Đã xem lỗi được phát hiện sớm và sự cố lọt production.
-- [ ] Đã rà lại bước phê duyệt gây chờ và giá trị kiểm soát thật.
-- [ ] Đã chọn một hoặc hai thử nghiệm cải tiến, có người theo dõi.
-- [ ] Đã loại dần flag/đường tương thích cũ khi an toàn.
-- [ ] Đã giữ tri thức và runbook để không phụ thuộc một người.
+- [ ] Monitored defects, freshness, permissions, user impact.
+- [ ] Scheduled outcome checks respecting lag windows.
+- [ ] Fed learnings back into the Product Backlog.
+- [ ] Inspected WIP, item age, cycle time, and release queue age.
+- [ ] Reviewed early catches vs. production escapes.
+- [ ] Audited approval waits against real control value.
+- [ ] Picked one or two owned improvement trials.
+- [ ] Retired obsolete flags and compatibility shims safely.
+- [ ] Shared lore and runbooks beyond single experts.
 
-## 28. Bài tập ứng dụng
+## 28. Applied Exercises
 
-### Bài tập 1 — Ràng buộc nào là thật?
+### Exercise 1 — Which Constraints Are Real?
 
-Trong một LMS cũ:
+In a legacy LMS:
 
-1. Chỉ release mỗi tháng vì hợp đồng khách hàng.
-2. Developer không được dùng dữ liệu người dùng thật ở laptop.
-3. PR nhỏ phải chờ bốn người ký vì “trước giờ vẫn vậy”.
-4. Production DB cần DBA có quyền thực hiện migration.
-5. Test chỉ chạy thủ công vì chưa đầu tư CI.
-6. API đối tác không hỗ trợ phiên bản mới.
-7. Đội muốn viết lại ứng dụng chỉ vì framework cũ.
+1. Monthly release due to customer contracts.
+2. No real user data on Developer laptops.
+3. Small PRs need four signatures "because we always did."
+4. Live DB migrations require DBA privileges.
+5. Tests run manually for lack of CI investment.
+6. Partner API lacks new version support.
+7. Team wants a full rewrite because the framework feels old.
 
-Hãy phân loại **bắt buộc, cần xác minh nguồn, giới hạn kỹ thuật có thể cải thiện hoặc quyết định sản phẩm/kiến trúc**, nêu người cần tham gia và một thử nghiệm phù hợp.
+Classify each as **mandatory, needs source verification, improvable tech limit, or product/architecture choice**, naming participants and one trial.
 
-### Bài tập 2 — Sprint và release window
+### Exercise 2 — Sprints and Release Windows
 
-Scrum Team dùng Sprint hai tuần, production chỉ deploy trong tuần thứ tư. Một PBI đạt DoD ngày thứ sáu của Sprint 1; PBI khác chưa đạt contract test ở ngày cuối Sprint 2.
+Two-week Sprints, production deploys in week four. PBI 1 hits DoD on day six of Sprint 1; PBI 2 fails contract tests on Sprint 2's final day.
 
-Hãy giải thích:
+Explain:
 
-- PBI đầu có thể là Increment Done không?
-- Sprint Review có bắt buộc chờ production?
-- PBI thứ hai có thể đánh dấu Done vì tới cửa sổ không?
-- Có thể giảm phạm vi hoặc điều chỉnh backlog thế nào?
-- Dữ liệu người dùng nào chưa thể có khi chưa release?
+- Can PBI 1 count as a Done Increment?
+- Must Sprint Review wait for production deploy?
+- Can PBI 2 be marked Done just to make the release train?
+- How should scope or backlog adapt?
+- Which user signals remain unavailable pre-release?
 
-### Bài tập 3 — Characterization tests
+### Exercise 3 — Characterization Tests
 
-Mã legacy đang trả dữ liệu tiến độ của tài khoản A cho B trong một kịch bản lỗi. Một Developer viết characterization test ghi nhận đúng hành vi này.
+Legacy code leaks account A's progress to B in an error case. A Developer writes a characterization test asserting that leak.
 
-Hãy trả lời:
+Answer:
 
-- Vì sao characterization test không chứng minh hành vi đúng?
-- Cần kiểm chứng expected behavior từ đâu?
-- Những test quyền truy cập nào cần bổ sung?
-- Nên xử lý lỗi nghiêm trọng theo cơ chế nào?
-- Làm sao tránh dùng test cũ để chặn việc sửa bug?
+- Why doesn't a characterization test prove behavior is right?
+- Where should expected behavior be confirmed?
+- Which access tests must be added?
+- How should severe bugs be triaged?
+- How to avoid letting old characterization tests block bug fixes?
 
-### Bài tập 4 — Thiết kế adapter an toàn
+### Exercise 4 — Design a Safe Adapter
 
-LMS trả các trường `learner_code`, `course_code`, `last_page_id` và `synced_at`. Ứng dụng mới cần `ProgressSnapshot` theo tài khoản đã xác thực.
+LMS returns `learner_code`, `course_code`, `last_page_id`, `synced_at`. New app needs `ProgressSnapshot` for authenticated accounts.
 
-Hãy mô tả:
+Describe:
 
-1. Hợp đồng của adapter.
-2. Cách kiểm tra kết quả thuộc đúng learner/course.
-3. Phân biệt “không có tiến độ” và “LMS không khả dụng”.
-4. Cách xử lý tiến độ stale.
-5. Unit/contract/integration tests cần có.
+1. Adapter contract.
+2. Verification that data matches the authenticated learner/course.
+3. Separating "no progress" from "LMS unavailable."
+4. Handling stale data.
+5. Required unit, contract, and integration tests.
 
-### Bài tập 5 — Migration không thể rollback đơn giản
+### Exercise 5 — Migration That Cannot Simply Roll Back
 
-Đội muốn đổi schema tiến độ, chạy backfill 100.000 bản ghi và mở client mới. Sau khi ghi dữ liệu thật, UI mới có lỗi. Quản lý yêu cầu “git revert cho xong”.
+Team updates progress schema, backfills 100,000 rows, and opens new UI. After writing live rows, UI fails. A manager orders "`git revert` and move on."
 
-Hãy phân tích:
+Analyze:
 
-- Vì sao rollback code chưa chắc an toàn?
-- Lập kế hoạch expand–migrate–contract.
-- Cần rehearsal và reconciliation nào?
-- Khi nào dùng roll-forward, disable feature, restore hoặc incident response?
-- Có những điều kiện bắt buộc không được bỏ dù change window sắp đóng?
+- Why code rollback may be unsafe.
+- An expand–migrate–contract transition.
+- Required rehearsals and reconciliation.
+- When to choose roll-forward, flag disable, restore, or incident response.
+- Mandatory safeguards never skipped even as the window closes.
 
-### Bài tập 6 — Batch job và lời hứa sản phẩm
+### Exercise 6 — Batch Jobs and Product Promises
 
-LMS chỉ đồng bộ tiến độ vào 02:00. Product Owner muốn hiển thị dòng “Luôn tiếp tục chính xác bài vừa học gần nhất trên mọi thiết bị”.
+LMS syncs only at 02:00. Product Owner wants copy promising "Always resume your exact latest lesson across every device."
 
-Hãy:
+Task:
 
-- Chỉ ra mâu thuẫn dữ liệu.
-- Viết acceptance criteria trung thực cho lát cắt đầu.
-- Đề xuất hai lựa chọn kỹ thuật theo chi phí/rủi ro khác nhau.
-- Nêu dữ liệu cần thu thập để quyết định đầu tư đồng bộ nhanh hơn.
-- Giải thích vì sao không cần làm mọi chức năng đa thiết bị ngay lập tức.
+- Spot the data contradiction.
+- Write honest acceptance criteria for slice one.
+- Propose two tech options with distinct cost/risk profiles.
+- State data needed to justify faster syncing.
+- Explain why cross-device sync needn't launch day one.
 
-### Bài tập 7 — Feature flag có phải cách né quản trị?
+### Exercise 7 — Are Feature Flags a Governance Bypass?
 
-Team deploy một nhánh code trong cửa sổ đã duyệt, rồi muốn bật flag ngoài giờ vì “không deploy thêm nên không phải release”.
+Team deploys code inside an approved window, then plans to flip the flag after-hours because "no new deploy happened, so it's not a release."
 
-Hãy liệt kê những câu hỏi cần xác nhận về **chính sách change, người có quyền bật, tác động dữ liệu, test hai trạng thái, observability và incident path**. Không kết luận có thể bật chỉ từ việc không có commit mới.
+List questions needing confirmation across **change policy, toggle authority, data impact, dual-state tests, observability, and incident paths**. Never assume zero commits equals exempt governance.
 
-### Bài tập 8 — Phân loại bằng chứng phê duyệt
+### Exercise 8 — Classify Approval Evidence
 
-Một thay đổi quyền khóa học cần PR, unit tests, API tests, contract checks, migration rehearsal, xác nhận bảo mật và lịch người trực.
+Course-access edits need PRs, unit/API/contract tests, migration rehearsal, security sign-off, and on-call roster.
 
-Hãy thiết kế **một change record ngắn** gắn những bằng chứng với đúng artifact. Phân biệt phần có thể tự động hóa với phần cần quyền quyết định của người chịu trách nhiệm.
+Design a **concise change record** binding proof to the right artifact. Separate automatable fields from human authority calls.
 
-### Bài tập 9 — Đọc luồng công việc
+### Exercise 9 — Interpret Flow Data
 
-Đội có WIP 10, throughput 5 PBI Done/tuần, nhưng release một lần mỗi bốn tuần. Trong release queue có 15 PBI Done chưa đến người dùng.
+Team shows WIP 10, throughput 5 Done PBIs/week, monthly releases, and 15 Done PBIs waiting in release queue.
 
-Hãy nêu:
+Identify:
 
-- Những phép đo nào thuộc development flow?
-- Những phép đo nào thuộc release flow?
-- Từ dữ liệu này có kết luận đội không Agile được không?
-- Những thay đổi nào làm giảm chờ mà không phá change policy?
-- Guardrail chất lượng và outcome nên đặt là gì?
+- Development-flow metrics.
+- Release-flow metrics.
+- Whether this proves the team "can't do Agile."
+- Improvements cutting waits without violating change policy.
+- Quality and outcome guardrails to keep.
 
-### Bài tập 10 — Chọn chiến lược thay thế legacy
+### Exercise 10 — Choose a Legacy Modernization Strategy
 
-Một module lưu tiến độ đã 12 năm, hầu như không đổi; một module quyền truy cập chỉ mới ba năm nhưng được sửa mỗi Sprint và thường tạo lỗi.
+A 12-year-old progress module rarely changes; a 3-year-old permissions module changes every Sprint and breaks constantly.
 
-Hãy phân tích nên **ưu tiên refactor, test, adapter hay rewrite phần nào trước**, dựa trên tần suất thay đổi, rủi ro người dùng, nợ kỹ thuật và chi phí. Vì sao tuổi đời mã không đủ để quyết định?
+Analyze where to **refactor, test, wrap with adapters, or rewrite first** based on churn, user risk, debt, and cost—and why age alone misleads.
 
-### Bài tập 11 — Rehearsal có lỗi
+### Exercise 11 — Failed Rehearsal
 
-Một migration chạy nhanh ở staging nhưng batch nightly production có thể ghi vào bảng cùng lúc. Cửa sổ release còn 45 phút và chưa test kịch bản ghi đồng thời.
+A migration runs quickly in staging, yet production nightly batch jobs write the same table concurrently. 45 minutes remain in the window, untested for concurrent writes.
 
-Hãy viết quyết định go/no-go có căn cứ, những điều cần kiểm chứng và phương án giảm phạm vi/hoãn. Vì sao “đã chạy staging thành công” chưa đủ bằng chứng?
+Write an evidence-backed go/no-go decision, missing checks, and scope-trim/deferral options. Why doesn't "passed staging" suffice?
 
-### Bài tập 12 — Sprint Retrospective trong môi trường constrained
+### Exercise 12 — Sprint Retrospective Under Constraints
 
-Trong ba Sprint gần đây, PR thường chờ DBA, hồ sơ release bị trả vì thiếu link test, và có ba lần batch job thất bại nhưng được phát hiện muộn.
+Over three Sprints, PRs stalled on DBAs, release packets bounced for missing test links, and three batch failures were caught late.
 
-Hãy đề xuất **hai thử nghiệm cải tiến** với:
+Design **two improvement trials** specifying hypothesis, small action, collaborators/authority, before–after metrics, quality/security guardrails, review gate, and stop rules.
 
-- Giả thuyết.
-- Hành động nhỏ.
-- Người phối hợp và thẩm quyền.
-- Tín hiệu đo trước–sau.
-- Guardrail chất lượng/bảo mật.
-- Mốc xem lại và tiêu chí dừng.
+### Exercise 13 — Build an Eight-Week Three-Lane Plan
 
-### Bài tập 13 — Viết kế hoạch tám tuần
+From Section 23's case study, lay out:
 
-Từ case study mục 23, hãy dựng bảng ba làn:
+- Scrum/Development: Sprint Goals and Done Increments.
+- Verification/Validation: tests/CI, rehearsals, user research, outcomes.
+- Release: approvals, change windows, monitoring, recovery.
 
-- Scrum/Development: Sprint Goal và các Increment Done.
-- Verification/Validation: test/CI, rehearsal, nghiên cứu người dùng, outcome.
-- Release: approval, change window, monitoring và recovery.
+Constraint: **never force every cadence onto Sprint end**, clearly marking Done-but-unreleased items.
 
-Yêu cầu: **không ép tất cả nhịp trùng ngày cuối Sprint**, ghi rõ những trường hợp Done nhưng chưa Released.
+### Exercise 14 — Respond to Stakeholders
 
-### Bài tập 14 — Đề xuất với stakeholder
+Stakeholder says: "Legacy is too hard to change—stop Agile and run a one-year waterfall rewrite."
 
-Stakeholder nói: “Hệ thống cũ khó thay đổi, vậy hãy ngừng Agile và làm một dự án waterfall một năm để viết lại toàn bộ”.
+Write a structured reply covering observed real risks, safe early trials inside policy, incremental modernization vs. big rewrite, preserving DoD/data/access checks, and evidence gates before scaling investment.
 
-Hãy viết phản hồi có cấu trúc gồm:
+## 29. Self-Check Guide and Key Questions
 
-1. Rủi ro thật đang được quan sát.
-2. Những điều có thể thử sớm mà không vi phạm chính sách.
-3. So sánh cải tiến tăng dần với rewrite toàn bộ.
-4. Cách giữ DoD, kiểm chứng dữ liệu và quyền truy cập.
-5. Cách dùng bằng chứng để quyết định có mở rộng đầu tư không.
+### 29.1. Core Takeaways to Master
 
-## 29. Hướng dẫn tự kiểm và câu hỏi trọng tâm
-
-### 29.1. Những đáp án cần nắm
-
-| Câu hỏi | Điểm mấu chốt |
+| Question | Key Point |
 | --- | --- |
-| **Làm Agile nhưng release theo tháng được không?** | Được, nếu vẫn tạo Increment Done, phản hồi sớm và thích ứng; release tuân thủ ràng buộc thật. |
-| **CI có cần quyền deploy production không?** | Không. CI là tích hợp/kiểm chứng thường xuyên; production có thể giữ chính sách release riêng. |
-| **Chưa release thì Increment có thể Done không?** | Có, nếu đáp ứng Definition of Done; không được gọi Done khi thiếu chất lượng bắt buộc. |
-| **Feature flag có thể bypass approval không?** | Không được tự giả định; việc bật flag có thể là thay đổi cần quản trị theo policy. |
-| **Characterization test giữ mọi hành vi cũ?** | Nó mô tả hiện trạng, có thể chứa bug; phải đối chiếu yêu cầu và bảo mật. |
-| **Rollback code đồng nghĩa rollback dữ liệu?** | Không; cần đánh giá migration, phục hồi và tính tương thích. |
-| **Batch nightly có thể bảo đảm realtime?** | Không nếu chưa có cơ chế bổ sung đủ tin cậy. |
-| **Thế nào là rủi ro quản trị có thể tối ưu?** | Một bước chờ không tạo quyết định/bằng chứng đáng kể và policy cho phép cải thiện. |
-| **Đo thành công bằng deployment frequency?** | Không chỉ vậy; còn flow, chất lượng, khả năng khôi phục và outcome. |
-| **Legacy system có nhất thiết phải rewrite?** | Không. Cần xem thay đổi thật, rủi ro và chiến lược tăng dần. |
+| **Can we do Agile with monthly releases?** | Yes—build Done Increments, get early feedback, adapt; honor real release constraints. |
+| **Does CI require live production deploy rights?** | No. CI integrates and verifies continuously; production retains separate release rules. |
+| **Can an unreleased Increment still be Done?** | Yes, if it meets DoD; never mark Done if mandatory quality lags. |
+| **Can feature flags bypass approvals?** | Never assume so; toggling flags may be governed changes per policy. |
+| **Do characterization tests preserve only right behavior?** | They capture current state, bugs included; cross-check requirements and security. |
+| **Does code rollback equal data rollback?** | No; evaluate migrations, recovery, and compatibility explicitly. |
+| **Can nightly batches guarantee real-time freshness?** | Not without reliable supplemental mechanisms. |
+| **What governance friction is valid to optimize?** | Wait steps adding no real decision/proof where policy permits improvement. |
+| **Is deploy frequency the sole success metric?** | No; weigh flow, quality, recoverability, and outcomes together. |
+| **Must every legacy system be rewritten?** | No. Weigh real churn, risks, and incremental alternatives. |
 
-### 29.2. Năm câu hỏi tự phản tư
+### 29.2. Five Reflection Questions
 
-1. Tôi có biết **điều gì bị cấm theo nguồn đáng tin**, khác với lời truyền miệng không?
-2. Tôi có phân biệt được **Increment Done, artifact deployed, tính năng released và outcome validated** không?
-3. Tôi có thể chọn **một lát cắt có giá trị và an toàn** dù chưa thể thay toàn hệ thống không?
-4. Tôi có biết **điều gì phải test, rehearsal và quan sát** trước một migration dữ liệu không?
-5. Tôi có thể nêu **một cải tiến nhỏ có bằng chứng** thay vì chỉ đề xuất thay toàn bộ quy trình hoặc công nghệ không?
+1. Do I know **what is truly forbidden by trusted sources** vs. hearsay?
+2. Can I separate **Done Increment, deployed artifact, released feature, and validated outcome**?
+3. Can I select **one safe, valuable slice** without replacing the whole legacy stack?
+4. Do I know **what to test, rehearse, and monitor** ahead of data migrations?
+5. Can I propose **one small, evidenced improvement** rather than demanding sweeping process or tech overhauls?
 
-## 30. Tóm tắt kiến thức cốt lõi
+## 30. Summary of Core Knowledge
 
-**Hệ thống cũ và môi trường có cửa sổ phát hành hạn chế không làm Agile mất giá trị.** Chúng làm thay đổi **cách đội tổ chức kiểm chứng, quản lý phụ thuộc và quyết định release**. Agile có ý nghĩa khi nhóm vẫn tạo Increment nhỏ đáp ứng chất lượng, học sớm từ người dùng, làm rõ những ràng buộc thực và cải tiến khả năng thay đổi liên tục.
+**Legacy systems and restricted release windows do not strip Agile of value.** They shift **how teams organize verification, manage dependencies, and govern releases**. Agile succeeds when teams keep producing quality Increments, learn early from users, surface real constraints, and improve adaptability continuously.
 
-Hãy **tách phát triển, kiểm chứng, deployment, release và validation**. Scrum Sprint không phải lịch phát hành bắt buộc; Increment Done vẫn phải tuân thủ **Definition of Done**. Kanban giúp nhìn WIP, age và hàng chờ release. Các thực hành XP như TDD, CI, pairing và refactoring giúp giảm chi phí thay đổi ngay cả khi production không thể deploy thường xuyên.
+**Separate development, verification, deployment, release, and validation.** Scrum Sprints are not mandatory release calendars; Done Increments still honor **Definition of Done**. Kanban exposes WIP, aging, and release queues. XP practices—TDD, CI, pairing, refactoring—lower change cost even when production deploys rarely.
 
-Trong môi trường legacy, hãy bắt đầu bằng **hiểu hành vi và dữ liệu, tạo test bảo vệ đúng rủi ro, xây seams/adapter, migration tương thích và lát cắt nhỏ**. Sử dụng **strangler-style migration hoặc expand–migrate–contract** khi chúng phù hợp; không mặc định rewrite hay feature flags luôn an toàn. Với những thay đổi khó đảo ngược, cần **rehearsal, bằng chứng, thẩm quyền, khả năng quan sát và phương án khôi phục**.
+In legacy settings, start by **understanding behavior and data, adding risk-targeted tests, building seams/adapters, planning compatible migrations, and slicing small**. Apply **strangler-style migration or expand–migrate–contract** when they fit; never assume rewrites or flags are risk-free. For hard-to-reverse edits, pair **rehearsals, evidence, authority, observability, and recovery plans**.
 
-Quản trị tốt không phải chấp nhận mọi hàng chờ mãi mãi, cũng không phải gỡ các kiểm soát có ích. Nó giúp phân biệt **nghĩa vụ cần giữ** với **quy trình có thể đơn giản hóa dựa trên bằng chứng**. Đích đến là **phần mềm thích ứng được, người dùng được bảo vệ và giá trị được giao trong giới hạn thực tế**.
+Sound governance neither accepts needless queues forever nor drops protective controls. It separates **obligations to uphold** from **processes improvable with evidence**—delivering **adaptable software, protected users, and real value within practical bounds**.
 
-## Tài liệu tham khảo
+## References
 
-1. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), bản tháng 11/2020 — Sprint, Increment, Definition of Done, Product Backlog và khả năng chuyển giao Increment trong Sprint.
-2. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao phần mềm giá trị thường xuyên, phản hồi và cải tiến liên tục.
-3. Michael Feathers, *Working Effectively with Legacy Code* (2004) — quản lý phụ thuộc, seams và characterization tests cho mã cũ.
-4. [Martin Fowler — Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html) — mô hình thay thế hành vi hệ thống theo từng phần.
-5. [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — cách tách deployment và release, phân loại flags và quản lý vòng đời.
-6. Martin Fowler & Pramod J. Sadalage, *Refactoring Databases: Evolutionary Database Design* (2006) — tiến hóa schema, migration và tương thích dữ liệu.
-7. Jez Humble & David Farley, *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation* (2010) — release readiness, deployment pipeline và tự động hóa kiểm chứng.
-8. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thường xuyên và phát hiện lỗi sớm.
-9. [The Kanban Guide](https://kanbanguides.org/english/) — WIP, work item age, cycle time, throughput và Definition of Workflow.
-10. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004) — TDD, pairing, CI, refactoring và phản hồi kỹ thuật.
-11. [DORA — DevOps Research and Assessment](https://dora.dev/) — nghiên cứu về hiệu quả giao phần mềm, tốc độ, độ tin cậy và cải tiến hệ thống.
-12. [NIST — Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf) — khung thực hành phát triển phần mềm an toàn; áp dụng theo yêu cầu và chính sách liên quan.
-13. [OWASP — Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) — các yêu cầu/kiểm tra an toàn ứng dụng có thể tham chiếu theo rủi ro.
-14. [Google — Site Reliability Engineering Books](https://sre.google/books/) — thực hành vận hành đáng tin, giám sát, xử lý sự cố và cải tiến hệ thống.
+1. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — Sprint, Increment, Definition of Done, Product Backlog, and delivering Increments within a Sprint.
+2. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — frequent valuable software, feedback, and continuous improvement.
+3. Michael Feathers, *Working Effectively with Legacy Code* (2004) — managing dependencies, seams, and characterization tests in legacy codebases.
+4. [Martin Fowler — Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html) — pattern for incrementally replacing system behavior.
+5. [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — decoupling deployment from release, toggle categories, and lifecycle management.
+6. Martin Fowler & Pramod J. Sadalage, *Refactoring Databases: Evolutionary Database Design* (2006) — evolutionary schemas, migrations, and data compatibility.
+7. Jez Humble & David Farley, *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation* (2010) — release readiness, deployment pipelines, and automated verification.
+8. [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration and early defect detection.
+9. [The Kanban Guide](https://kanbanguides.org/english/) — WIP, work item age, cycle time, throughput, and Definition of Workflow.
+10. Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004) — TDD, pairing, CI, refactoring, and technical feedback.
+11. [DORA — DevOps Research and Assessment](https://dora.dev/) — research on software delivery performance, speed, reliability, and systemic improvement.
+12. [NIST — Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf) — secure software development practices applied per organizational policy.
+13. [OWASP — Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) — application security verification requirements tailored by risk.
+14. [Google — Site Reliability Engineering Books](https://sre.google/books/) — reliable operations, monitoring, incident response, and systemic learning.

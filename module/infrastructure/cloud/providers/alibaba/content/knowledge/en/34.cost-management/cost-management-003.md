@@ -1,56 +1,56 @@
-# Phân bổ chi phí theo tài khoản, Resource Group và tag trên Alibaba Cloud
+# Cost Allocation by Account, Resource Group, and Tag on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền, VPC, ECS, OSS, cơ sở dữ liệu tới container, serverless, tích hợp sự kiện, bảo mật, giám sát và kiểm soát chi phí. Bài thuộc chương **Quản lý chi phí**, trả lời câu hỏi: **khoản tiền cloud nào thuộc về nhóm, sản phẩm, dự án và môi trường nào?**
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud from accounts, permissions, VPC, ECS, OSS, and databases to containers, serverless, event integration, security, monitoring, and cost control. This lesson belongs to the **Cost Management** chapter and answers the question: **which cloud charges belong to which team, product, project, and environment?**
 
-Kết thúc bài học, người học có thể:
+By the end of this lesson, learners can:
 
-1. Phân biệt ba chiều tổ chức cloud: **Alibaba Cloud account / Resource Directory**, **Resource Group** và **tag**.
-2. Thiết kế phân loại cho ứng dụng Java/Spring Boot trên ECS, ACK, RDS, OSS, ALB và các dịch vụ chia sẻ.
-3. Thiết lập tag keys dùng trong **Cost Allocation Tags**, kiểm tra trong **Expenses and Costs**, **Split Bills** và **Cost Analysis**.
-4. Kết hợp dữ liệu tài nguyên với **Financial Units / Cost Centers** để lập báo cáo cho phòng ban, dự án và môi trường.
-5. Phân bổ chi phí chia sẻ bằng tỷ lệ có căn cứ, giữ nguyên tổng tiền gốc và quản lý phần **Unallocated**.
-6. Phân biệt bill, payable amount, amortized cost, subscription, resource plans và discount khi báo cáo.
-7. Tổ chức budget, alert, policy gắn tag, đối soát và bài lab tính toán phân bổ hàng tháng.
+1. Distinguish the three cloud organization dimensions: **Alibaba Cloud account / Resource Directory**, **Resource Group**, and **tag**.
+2. Design a classification scheme for Java/Spring Boot applications on ECS, ACK, RDS, OSS, ALB, and shared services.
+3. Configure tag keys used in **Cost Allocation Tags** and verify them in **Expenses and Costs**, **Split Bills**, and **Cost Analysis**.
+4. Combine resource data with **Financial Units / Cost Centers** to build reports for departments, projects, and environments.
+5. Allocate shared costs using justified ratios while preserving the original total and managing the **Unallocated** bucket.
+6. Distinguish bill, payable amount, amortized cost, subscription, resource plans, and discounts when reporting.
+7. Organize budgets, alerts, tagging policies, reconciliation, and a monthly allocation calculation lab.
 
-### Tình huống thực tế
+### Real-World Scenario
 
-Một doanh nghiệp có hai ứng dụng Java: **Shop API** và **Learning Platform**. Shop chạy trên ECS với RDS MySQL; Learning chạy trên ACK, dùng RDS và OSS. Cả hai dùng chung NAT Gateway, một cụm giám sát SLS, WAF và hạ tầng mạng. Hóa đơn Alibaba Cloud có dòng phí ECS, RDS, OSS, NAT, SLS và các tài nguyên khác, nhưng không tự trả lời rõ nhóm Shop hoặc Learning phải chịu bao nhiêu.
+A company runs two Java applications: **Shop API** and **Learning Platform**. Shop runs on ECS with RDS MySQL; Learning runs on ACK using RDS and OSS. Both share a NAT Gateway, a single SLS monitoring cluster, WAF, and network infrastructure. The Alibaba Cloud bill contains line items for ECS, RDS, OSS, NAT, SLS, and other resources, but does not directly state how much the Shop or Learning team owes.
 
-Cần xác định:
+We need to determine:
 
-- Resource nào thuộc team nào, có owner hay không?
-- Các khoản phí account sản xuất và thử nghiệm cần xem riêng ra sao?
-- Giá trị tag nào biểu thị dự án, môi trường và cost center kế toán?
-- Chi phí cluster ACK dùng chung nhiều namespace chia thế nào?
-- Một NAT Gateway hoặc SLS project dùng cho hai nhóm được phân bổ ra sao?
-- Chi phí tháng đang xem đã chốt chưa, và số tiền đó có cùng cost basis không?
+- Which resources belong to which team, and do they have an owner?
+- How should production and test account charges be viewed separately?
+- Which tag values represent project, environment, and accounting cost center?
+- How are costs of a shared ACK cluster split across multiple namespaces?
+- How is a NAT Gateway or SLS project shared by two teams allocated?
+- Is the monthly cost being viewed finalized yet, and are the figures on the same cost basis?
 
-**Phân bổ chi phí (cost allocation)** tạo ra góc nhìn quản trị; nó **không tự làm thay đổi số tiền Alibaba Cloud thu** và không tự chuyển trách nhiệm thanh toán giữa các tài khoản.
+**Cost allocation** creates a management view; it **does not change the amount Alibaba Cloud charges** and does not automatically transfer payment liability between accounts.
 
-### Showback và chargeback
+### Showback vs. Chargeback
 
-| Cách làm | Ý nghĩa | Tình huống |
+| Practice | Meaning | Scenario |
 | --- | --- | --- |
-| **Cost visibility** | Nhìn thấy chi phí theo người dùng, tài nguyên, product | Dashboard kỹ thuật |
-| **Showback** | Công khai báo cáo nội bộ cho các nhóm, chưa hạch toán thu phí | Platform báo cho Shop và Learning |
-| **Chargeback** | Phân bổ chi phí chính thức vào ngân sách hoặc cost center | Kế toán nội bộ ghi nhận cho CC100/CC200 |
-| **Cost optimization** | Dùng dữ liệu phân bổ để tối ưu | Tìm ECS nhàn rỗi, phí egress và SLS tăng |
+| **Cost visibility** | Viewing costs by user, resource, and product | Engineering dashboard |
+| **Showback** | Sharing internal cost reports with teams without formal billing transfers | Platform reports to Shop and Learning |
+| **Chargeback** | Formally allocating costs into budgets or cost centers | Internal accounting books charges to CC100/CC200 |
+| **Cost optimization** | Using allocation data to optimize | Identifying idle ECS, rising egress, and SLS spend |
 
-## 2. Account, Resource Group và tag khác nhau như thế nào?
+## 2. How Do Account, Resource Group, and Tag Differ?
 
-### 2.1. Bảng so sánh
+### 2.1. Comparison Table
 
-| Chiều | Ranh giới | Mục đích | Giới hạn |
+| Dimension | Boundary | Purpose | Limitations |
 | --- | --- | --- | --- |
-| **Alibaba Cloud account** | Cấp tài khoản, dùng Resource Directory để tổ chức nhiều account | Cô lập môi trường/đơn vị, phân quyền, báo cáo theo account | Một account có thể chứa nhiều dự án; tổ chức account không đồng nghĩa tự hợp nhất tài chính |
-| **Resource Group** | Tài nguyên bên trong **một account** | Nhóm resource để cấp quyền RAM và tổng hợp chi phí | Một resource thuộc một Resource Group tại một thời điểm; không tạo Resource Group xuyên account |
-| **Tag** | Cặp `key=value` gắn lên resource được hỗ trợ | Nhiều chiều: project, environment, owner, cost-center | Phải kiểm tra hỗ trợ sản phẩm, bật Cost Allocation Tag key và độ hạt của bill |
+| **Alibaba Cloud account** | Account level; uses Resource Directory to organize multiple accounts | Isolate environments/business units, access control, account-level reporting | One account can hold multiple projects; account hierarchy does not automatically merge finances |
+| **Resource Group** | Resources within **a single account** | Group resources for RAM permissions and cost aggregation | A resource belongs to one Resource Group at a time; cannot span across accounts |
+| **Tag** | `key=value` pairs attached to supported resources | Multi-dimensional: project, environment, owner, cost-center | Must check product support, enable Cost Allocation Tag keys, and verify bill granularity |
 
-Theo tài liệu Alibaba Cloud, **Resource Directory** phù hợp quản lý nhiều tài khoản, **Resource Group** và **tags** là công cụ tổ chức tài nguyên trong từng tài khoản. Không nên coi ba khái niệm này là lựa chọn thay thế nhau.
+Per Alibaba Cloud documentation, **Resource Directory** suits multi-account management, while **Resource Groups** and **tags** organize resources within each account. Do not treat these three concepts as mutually interchangeable substitutes.
 
-Ví dụ: một ECS của Shop có:
+For example, a Shop ECS instance has:
 
 ~~~text
 Account:        shop-prod
@@ -62,9 +62,9 @@ Tag cost-center:CC100
 Tag allocation: direct
 ~~~
 
-Nhìn vào account thấy production của Shop; nhìn vào Resource Group thấy nhóm quản lý compute; nhìn tag thấy dự án, môi trường và cost center. Chi phí có thể được lọc ở tất cả các chiều khi loại phí và chức năng billing hỗ trợ.
+The account shows Shop's production environment; the Resource Group shows the compute management unit; tags show project, environment, and cost center. Costs can be filtered across all dimensions where the charge type and billing features support them.
 
-### 2.2. Sơ đồ logic nhiều account
+### 2.2. Multi-Account Logical Diagram
 
 ~~~mermaid
 flowchart TB
@@ -85,34 +85,34 @@ flowchart TB
     FU --> SB["Showback / Chargeback<br/>Budgets & review"]
 ~~~
 
-**Chú ý:** Resource Group và các đối tượng tag gắn với tài nguyên trong từng account; một group tạo tại `shop-prod` không tự tồn tại ở `learning-prod`. Khi cần báo cáo nhiều account, phải có quyền tài chính hợp lệ ở phía management/billing account và member accounts.
+**Note:** Resource Groups and tag objects belong to resources inside each individual account; a group created in `shop-prod` does not automatically exist in `learning-prod`. Cross-account reporting requires valid financial permissions on the management/billing account and member accounts.
 
-## 3. Thiết kế cấu trúc tài khoản
+## 3. Designing the Account Structure
 
-### 3.1. Ba mô hình phổ biến
+### 3.1. Three Common Models
 
-| Mô hình | Ví dụ | Khi thích hợp | Rủi ro |
+| Model | Example | When Appropriate | Risks |
 | --- | --- | --- | --- |
-| Một account dùng chung | `main` chứa dev, staging, prod | Lab hoặc tổ chức rất nhỏ | Cần kiểm soát RAM/RG/tag chặt; khó cô lập |
-| Account theo môi trường | `dev`, `staging`, `prod` | Muốn tách rủi ro và ngân sách theo environment | Nhiều sản phẩm dùng chung account cần RG/tag |
-| Account theo sản phẩm và môi trường | `shop-prod`, `learning-prod`, `shared-services` | Production nhiều owner và yêu cầu cô lập cao | Nhiều role, kết nối mạng, CI/CD và cấu hình billing |
+| Single shared account | `main` holds dev, staging, prod | Labs or very small organizations | Requires strict RAM/RG/tag controls; harder isolation |
+| Account per environment | `dev`, `staging`, `prod` | Isolate risk and budgets by environment | Multiple products sharing an account still need RG/tags |
+| Account per product and environment | `shop-prod`, `learning-prod`, `shared-services` | Multi-owner production with high isolation needs | More roles, networking links, CI/CD, and billing configs |
 
-Chọn account theo rủi ro, ownership, yêu cầu kiểm soát và vận hành, **không tạo nhiều account chỉ để thay việc gắn tag**.
+Choose accounts based on risk, ownership, control requirements, and operations—**do not create dozens of accounts merely to replace tagging**.
 
-### 3.2. Resource Directory không đồng nghĩa hóa đơn tự hợp nhất
+### 3.2. Resource Directory Does Not Mean Bills Merge Automatically
 
-**Resource Directory** quản cấu trúc tổ chức account. Quyền xem hóa đơn đa tài khoản và mối quan hệ thanh toán chịu ảnh hưởng bởi **Expenses and Costs / Enterprise Financial Management hoặc Enterprise Account Center** và loại quan hệ thành viên thực tế.
+**Resource Directory** manages the account organizational structure. Multi-account bill visibility and payment relationships are governed by **Expenses and Costs / Enterprise Financial Management or Enterprise Account Center** and the actual member relationship type.
 
-Một bảng chi phí cần tách:
+A cost table must separate:
 
-- **Resource owner account:** account sở hữu tài nguyên thực tế.
-- **Billing/payment account:** tài khoản phát hành/thanh toán hóa đơn theo quan hệ tài chính.
-- **Management account:** quản trị tổ chức hoặc quyền xem dữ liệu doanh nghiệp.
-- **Cost owner:** đơn vị nội bộ nhận phân bổ, ví dụ CC100 Shop.
+- **Resource owner account:** account that actually owns the resource.
+- **Billing/payment account:** account issuing/paying the bill per the financial relationship.
+- **Management account:** organizational governance or enterprise data visibility.
+- **Cost owner:** internal unit receiving the allocation, e.g., CC100 Shop.
 
-Khi thanh toán tập trung, ECS vẫn có thể thuộc `shop-prod` dù hóa đơn được nhóm tài chính của account quản lý chi trả. Hãy dùng **account identifier** trong bill làm khóa đối chiếu, không chỉ alias có thể thay đổi.
+Under centralized payment, an ECS instance can still belong to `shop-prod` even when the bill is settled by the management account's finance team. Use the **account identifier** in the bill as the reconciliation key, not mutable aliases.
 
-### 3.3. Quy ước inventory account
+### 3.3. Account Inventory Convention
 
 ~~~text
 Account alias: shop-prod
@@ -125,40 +125,40 @@ Default tag policy: mandatory on supported resources
 Shared resource owner: Platform Shared (CC900)
 ~~~
 
-Với tài nguyên sử dụng chung nhiều account, nên có account `shared-services` hoặc nhóm có owner rõ ràng, sau đó phân bổ chi phí theo usage hoặc tỷ lệ đã duyệt. Không giao chi phí chung ngẫu nhiên cho account được tạo sớm nhất.
+For resources shared across multiple accounts, maintain a `shared-services` account or a clear owning group, then allocate costs by usage or approved ratios. Do not randomly assign shared costs to whichever account was created first.
 
-## 4. Dùng Resource Group trong một account
+## 4. Using Resource Groups Within an Account
 
-### 4.1. Resource Group giúp gì?
+### 4.1. What Do Resource Groups Help With?
 
-Alibaba Cloud Resource Group hỗ trợ gom các tài nguyên có vòng đời hoặc owner giống nhau và có thể sử dụng để cấp quyền RAM theo nhóm, lọc inventory và xem dữ liệu chi phí. Mỗi resource thuộc **một** Resource Group tại một thời điểm; một số dịch vụ có giới hạn đối với phân nhóm hoặc việc chuyển nhóm.
+Alibaba Cloud Resource Groups organize resources sharing similar lifecycles or owners and can be used to grant group-scoped RAM permissions, filter inventory, and view cost data. Each resource belongs to **one** Resource Group at a time; some services have limitations on grouping or moving groups.
 
-Ví dụ account `shop-prod`:
+Example for `shop-prod`:
 
-| Resource Group | Owner | Tài nguyên mẫu | Giá trị |
+| Resource Group | Owner | Sample Resources | Value |
 | --- | --- | --- | --- |
-| `rg-shop-compute` | Platform Shop | ECS hoặc tài nguyên compute hỗ trợ | Xem chi phí chạy ứng dụng |
-| `rg-shop-data` | Data Team | RDS, OSS resources được hỗ trợ | Xem chi phí data/backup |
-| `rg-shop-edge` | Network Team | ALB, EIP hoặc network resources hỗ trợ | Tách network và egress |
-| `rg-shop-observability` | SRE | SLS project hoặc tài nguyên monitor hỗ trợ | Quản log retention và phí quan sát |
+| `rg-shop-compute` | Shop Platform | Supported ECS or compute resources | Track app runtime costs |
+| `rg-shop-data` | Data Team | Supported RDS, OSS resources | Track data/backup costs |
+| `rg-shop-edge` | Network Team | Supported ALB, EIP, or network resources | Separate network and egress |
+| `rg-shop-observability` | SRE | Supported SLS projects or monitoring resources | Manage log retention and observability fees |
 
-Một hệ thống nhỏ có thể chọn một group `rg-shop` thay vì quá nhiều group; điều quan trọng là **lý do phân nhóm và trách nhiệm rõ ràng**. Không giả định mọi loại phí trong hóa đơn đều có giá trị Resource Group ở cùng một mức chi tiết.
+A small system may choose a single `rg-shop` group instead of too many groups; what matters is **clear grouping rationale and accountability**. Do not assume every bill line item carries Resource Group values at the same level of detail.
 
-### 4.2. Quy trình thiết lập
+### 4.2. Setup Workflow
 
-1. Vào đúng account và mở **Resource Management → Resource Group**.
-2. Tạo group theo chuẩn tên và owner đã công bố.
-3. Gán resource được hỗ trợ vào group ngay khi provisioning hoặc chuyển tài nguyên cũ theo quy trình phê duyệt.
-4. Cấp RAM policies theo phạm vi của group khi loại resource/action cho phép.
-5. Kiểm tra inventory, **Resource Center** hoặc console sản phẩm xem các resource nằm đúng group.
-6. Đối chiếu **Split Bills** hoặc **Cost Analysis** để thấy dữ liệu chi phí theo Resource Group.
-7. Theo dõi resource còn trong default group hoặc chưa xác định owner.
+1. Switch to the target account and open **Resource Management → Resource Group**.
+2. Create groups following published naming conventions and owners.
+3. Assign supported resources to groups during provisioning or migrate legacy resources through an approved process.
+4. Scope RAM policies to groups where the resource type/action supports it.
+5. Verify in inventory, **Resource Center**, or product consoles that resources sit in the intended groups.
+6. Check **Split Bills** or **Cost Analysis** to confirm cost visibility by Resource Group.
+7. Track resources still sitting in the default group or lacking an identified owner.
 
-**Giao diện billing mới:** tài liệu Alibaba Cloud năm 2026 cho biết cột Resource Group không còn nằm trong **Bill Details** ở một số phiên bản mới; nên xem hoặc lọc **Resource Group** trong **Cost Allocation → Split Bills**. Không suy từ việc thiếu cột rằng Resource Group không còn tồn tại.
+**New billing UI:** 2026 Alibaba Cloud documentation notes that the Resource Group column is no longer in **Bill Details** in certain newer versions; view or filter **Resource Group** in **Cost Allocation → Split Bills**. Do not infer from a missing column that Resource Groups no longer exist.
 
-### 4.3. Resource Group không thay cho tag
+### 4.3. Resource Groups Do Not Replace Tags
 
-Một ECS trong `rg-shop-compute` vẫn có thể mang:
+An ECS instance in `rg-shop-compute` can still carry:
 
 ~~~text
 project=shop
@@ -170,62 +170,62 @@ allocation=direct
 managed-by=terraform
 ~~~
 
-Group phục vụ tổ chức và phân quyền; tags cho phép lọc nhiều chiều độc lập và có thể hỗ trợ phân tích chi phí chéo nhóm, như tổng chi phí production của mọi sản phẩm.
+Groups serve organization and access control; tags enable multi-dimensional filtering and cross-group cost analysis, such as total production spend across all products.
 
-## 5. Thiết kế tag chuẩn hóa
+## 5. Designing Standardized Tags
 
-### 5.1. Bộ tag quản trị đề xuất
+### 5.1. Recommended Governance Tag Set
 
-| Tag key | Ví dụ value | Chức năng |
+| Tag Key | Example Values | Function |
 | --- | --- | --- |
-| `project` | `shop`, `learning` | Chủ thể sử dụng tài nguyên |
-| `environment` | `dev`, `staging`, `prod` | Phân loại vòng đời |
-| `cost-center` | `CC100`, `CC200`, `CC900` | Nối về kế toán |
-| `owner` | `team-shop` | Người chịu trách nhiệm |
-| `service` | `checkout-api` | Chi phí microservice |
-| `allocation` | `direct`, `shared`, `unallocated` | Loại phân bổ |
-| `managed-by` | `terraform`, `ack`, `manual` | Truy nguồn triển khai |
-| `lifecycle` | `persistent`, `ephemeral` | Hỗ trợ dọn tài nguyên |
+| `project` | `shop`, `learning` | Subject using the resource |
+| `environment` | `dev`, `staging`, `prod` | Lifecycle classification |
+| `cost-center` | `CC100`, `CC200`, `CC900` | Link to accounting |
+| `owner` | `team-shop` | Accountable team/person |
+| `service` | `checkout-api` | Microservice cost |
+| `allocation` | `direct`, `shared`, `unallocated` | Allocation category |
+| `managed-by` | `terraform`, `ack`, `manual` | Trace deployment source |
+| `lifecycle` | `persistent`, `ephemeral` | Assist resource cleanup |
 
-Giá trị phải chuẩn hóa **chữ hoa/chữ thường, dấu phân tách và từ điển hợp lệ**; không dùng đồng thời `Shop`, `shop-api` và `shop` khi cả ba cùng chỉ một project. Tag key/values có thể xuất hiện trong inventory và báo cáo, vì vậy không ghi mật khẩu, token, thông tin khách hàng hoặc bí mật cá nhân.
+Values must standardize **casing, delimiters, and valid vocabularies**; do not simultaneously use `Shop`, `shop-api`, and `shop` when all three refer to the same project. Tag keys/values appear in inventories and reports, so never put passwords, tokens, customer data, or personal secrets in tags.
 
-### 5.2. Có tag chưa chắc có dữ liệu phân bổ
+### 5.2. Having Tags Does Not Guarantee Allocation Data
 
-Không phải mọi loại resource và bill item đều hỗ trợ tag ở độ hạt cần thiết. Ví dụ:
+Not every resource type or bill item supports tags at the required granularity. For example:
 
-- ECS/RDS thường có instance để nhận diện và tag tại mức phù hợp.
-- OSS có thể phát sinh bill gốc theo region và được **Split Bills** phân rã về bucket.
-- EIP, CDN, snapshot hoặc các khoản dữ liệu có thể có split item không trùng resource ID của product chính.
-- Một ACK cluster dùng chung nhiều namespace có thể tiêu thụ node ECS, EBS/disks, ALB, traffic, log; tag trên cluster **không tự tạo cost per namespace**.
-- Phí support, các khoản điều chỉnh và một số mô hình cam kết không luôn gắn trực tiếp tới một instance.
+- ECS/RDS usually have instances that can be identified and tagged at the appropriate level.
+- OSS may generate raw bills at the region level and be broken down by bucket via **Split Bills**.
+- EIP, CDN, snapshots, or data charges may have split items whose IDs do not match the main product's resource ID.
+- A shared ACK cluster hosting multiple namespaces consumes ECS nodes, EBS/disks, ALB, traffic, and logs; a tag on the cluster **does not automatically generate cost per namespace**.
+- Support fees, adjustments, and certain commitment models do not always map directly to a single instance.
 
-Vì vậy cần kiểm tra **Supported cloud services**, độ hạt billing và liệu từng dòng có split item/instance/tag hay không trước khi hứa hẹn "100% chi phí theo tag".
+Therefore, verify **Supported cloud services**, billing granularity, and whether each line carries a split item/instance/tag before promising "100% cost by tag."
 
-### 5.3. Cost Allocation Tags phải được bật
+### 5.3. Cost Allocation Tags Must Be Enabled
 
-Trong **Expenses and Costs**, cơ chế **Cost Allocation Tags** cho phép chỉ định những tag keys nào được ghi/hiển thị cho các báo cáo chi phí.
+In **Expenses and Costs**, **Cost Allocation Tags** let you specify which tag keys are recorded/displayed in cost reports.
 
-Quy trình:
+Workflow:
 
-1. Gắn tag vào tài nguyên trong console dịch vụ, Tag console hoặc tự động bằng IaC/API.
-2. Mở **Expenses and Costs → Cost Allocation → Cost Allocation Tags** hoặc đường dẫn tương đương tùy phiên bản console.
-3. Kích hoạt chức năng nếu tài khoản chưa dùng.
-4. Chọn và **Enable** các key như `project`, `environment`, `cost-center`.
-5. Kiểm tra sau khoảng thời gian đồng bộ; tags mới có thể cần thời gian xuất hiện trong danh sách.
-6. Xem các dữ liệu phát sinh sau thời điểm enable tại Cost Analysis và Split Bills.
+1. Attach tags to resources in service consoles, the Tag console, or automatically via IaC/API.
+2. Open **Expenses and Costs → Cost Allocation → Cost Allocation Tags** or equivalent path depending on console version.
+3. Activate the feature if the account has not enabled it yet.
+4. Select and **Enable** keys such as `project`, `environment`, and `cost-center`.
+5. Check after the sync interval; new tags can take time to appear in the list.
+6. View charges incurred after the enablement timestamp in Cost Analysis and Split Bills.
 
-**Giới hạn về lịch sử và thời gian:**
+**Historical and timing limits:**
 
-- Một key đã gắn lên resource nhưng **chưa được enable** không mặc nhiên hiển thị trong các báo cáo cost allocation.
-- Khi enable từ hôm nay, các hóa đơn **đã phát hành trước ngày enable không tự được gán lại** dựa vào tag đó. Việc gắn tag sau thời điểm tiêu thụ cũng không làm thay đổi các bill lịch sử.
-- Theo tài liệu Alibaba Cloud, một số giá trị có thể hiển thị từ **T+1**, dữ liệu liên quan split-type products có thể trễ lâu hơn.
-- Khi báo cáo của nhóm tài chính cần điều chỉnh lịch sử, phải lưu bảng allocation điều chỉnh riêng có người phê duyệt; không sửa báo cáo gốc để tạo ấn tượng dữ liệu đã tồn tại.
+- A key attached to a resource but **not yet enabled** does not automatically appear in cost allocation reports.
+- Enabling a key today **does not retroactively relabel bills already issued** before the enablement date. Adding tags after consumption also does not alter historical bills.
+- Per Alibaba Cloud docs, some values may appear starting at **T+1**, while split-type product data can take longer.
+- When finance needs historical adjustments, maintain a separate approved adjustment table; never alter raw reports to pretend the metadata existed earlier.
 
-Nguồn chính thức: [Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label).
+Official source: [Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label).
 
-### 5.4. Gắn tag trong IaC và pipeline
+### 5.4. Tagging in IaC and Pipelines
 
-Một module Terraform có thể chuẩn hóa dữ liệu tag, sau đó truyền vào trường `tags` của từng loại resource **có hỗ trợ**:
+A Terraform module can standardize tag data and pass it into the `tags` field of each **supported** resource type:
 
 ~~~hcl
 locals {
@@ -239,59 +239,59 @@ locals {
   }
 }
 
-# Pseudocode: gán local.cost_tags vào tags của resource hỗ trợ.
-# Nếu resource hỗ trợ resource_group_id, gán đúng nhóm từ input.
-# Phải xem schema của aliyun/alicloud provider và loại resource đang dùng.
+# Pseudocode: assign local.cost_tags to tags of supported resources.
+# If the resource supports resource_group_id, assign the group from input.
+# Check the aliyun/alicloud provider schema for the exact resource type used.
 ~~~
 
-Một gate trong CI/CD:
+A gate in CI/CD:
 
 ~~~text
-IF resource hỗ trợ tag AND thiếu project/owner/environment:
-    BLOCK provisioning hoặc tạo ngoại lệ có thời hạn
-IF environment=prod AND cost-center không hợp lệ:
+IF resource supports tags AND lacks project/owner/environment:
+    BLOCK provisioning or create a time-bound exception
+IF environment=prod AND cost-center is invalid:
     REQUIRE finance approval
 IF allocation=shared:
-    REQUIRE shared-cost owner và quy tắc phân bổ
+    REQUIRE shared-cost owner and allocation rule
 AFTER deployment:
-    VERIFY account, Resource Group, tag và resource ID thực
+    VERIFY actual account, Resource Group, tags, and resource ID
 ~~~
 
-Không chặn toàn bộ pipeline nếu một sản phẩm **không hỗ trợ tag**; thay bằng phương pháp allocation khác và ghi nhận ngoại lệ trong inventory.
+Do not block the entire pipeline if a product **does not support tags**; instead, assign an alternative allocation method and log the exception in inventory.
 
-## 6. Nguồn dữ liệu: Bills, Split Bills và Cost Analysis
+## 6. Data Sources: Bills, Split Bills, and Cost Analysis
 
-### 6.1. Đừng nhầm các loại báo cáo
+### 6.1. Do Not Confuse Report Types
 
-| Báo cáo/công cụ | Chức năng | Điều cần nhớ |
+| Report/Tool | Function | Key Reminders |
 | --- | --- | --- |
-| **Bill Details** | Dòng phí theo billing cycle, account, product, item | Độ hạt khác nhau giữa các sản phẩm |
-| **Split Bill Details** | Phân rã về bucket, EIP, domain, snapshot, Resource Group hoặc split item hỗ trợ | Phục vụ phân bổ nội bộ; không thay chứng từ thanh toán |
-| **Cost Analysis** | Phân tích xu hướng theo account, product, Resource Group, tag, financial unit, region... | Chọn đúng cùng cost type và thời kỳ |
-| **Cost Details / Amortized Cost** | Phân bổ phí subscription, plans, savings về thời kỳ hoặc resource | Phụ thuộc phiên bản billing và mức hỗ trợ |
-| **Financial Units / Cost Center** | Nhóm chi phí theo đơn vị nội bộ với rules và shared allocation | Cần xem thứ tự ưu tiên và độ trễ |
-| **Budget Management** | Ngân sách và cảnh báo actual/forecast | Cảnh báo không phải hard spending cap |
+| **Bill Details** | Line items by billing cycle, account, product, item | Granularity varies across products |
+| **Split Bill Details** | Breakdown to bucket, EIP, domain, snapshot, Resource Group, or supported split item | For internal allocation; does not replace payment documents |
+| **Cost Analysis** | Trend analysis by account, product, Resource Group, tag, financial unit, region... | Always match cost type and time period |
+| **Cost Details / Amortized Cost** | Spreads subscription, plan, and savings charges over time or resources | Depends on billing version and support level |
+| **Financial Units / Cost Center** | Groups costs into internal units with rules and shared allocation | Check rule priority order and latency |
+| **Budget Management** | Budgets and actual/forecast alerts | Alerts are not hard spending caps |
 
-Theo tài liệu Alibaba Cloud, **Split Bills** có thể tách OSS theo bucket, CDN theo domain, snapshot theo ECS instance hoặc các split item khác khi sản phẩm hỗ trợ. Ví dụ một dòng phí OSS ở Bill Details có thể tính theo region, nhưng dòng Split Bills chứa bucket/split item. Cần lấy đúng dữ liệu nguồn cho bài toán.
+Per Alibaba Cloud docs, **Split Bills** can split OSS by bucket, CDN by domain, snapshots by ECS instance, or other split items when supported by the product. For instance, an OSS line in Bill Details may aggregate by region, whereas Split Bills lines contain the bucket/split item. Always pull the right data source for the question.
 
-### 6.2. Pipeline dữ liệu chi phí
+### 6.2. Cost Data Pipeline
 
 ~~~mermaid
 flowchart LR
-    I["Resource inventory<br/>account / group / tag"] --> B["Bill Details<br/>nguồn chi phí"]
-    B --> S["Split Bills<br/>chia tới item hỗ trợ"]
+    I["Resource inventory<br/>account / group / tag"] --> B["Bill Details<br/>cost source"]
+    B --> S["Split Bills<br/>split to supported items"]
     I --> S
     S --> M["Mapping owner/project/cost-center"]
     M --> F["Financial Units<br/>direct/shared rules"]
     F --> O["Showback/Chargeback"]
     O --> Q["Budget + cost review"]
     B --> R["Finance reconciliation"]
-    F -. "Kiểm tra tổng tiền" .-> R
+    F -. "Verify total matches" .-> R
 ~~~
 
-### 6.3. Khóa dữ liệu để đối soát
+### 6.3. Keys for Reconciliation
 
-Một bản ghi chi phí nên giữ:
+A cost record should retain:
 
 ~~~text
 billing_period / usage_start / usage_end
@@ -311,20 +311,20 @@ allocation_rule_version
 allocation_method
 ~~~
 
-Đây là schema quản trị minh họa, **không phải danh sách field nguyên văn** của API Alibaba Cloud. Nên dùng khóa gồm account ID, bill line, product, period và instance/split item ID để tránh trùng khi hợp nhất đa tài khoản. Tên ECS hoặc bucket có thể bị đổi; tên hiển thị không đủ làm khóa duy nhất.
+This is an illustrative governance schema, **not a verbatim list of Alibaba Cloud API fields**. Use a composite key including account ID, bill line, product, period, and instance/split item ID to avoid duplicates when consolidating multiple accounts. ECS or bucket display names can change; display names alone are insufficient as unique keys.
 
-### 6.4. Độ trễ và kỳ chốt
+### 6.4. Latency and Settlement Cutoffs
 
-- Dữ liệu cost allocation tags/bill có thể cần một ngày hoặc hơn để đồng bộ.
-- Khi chỉnh **Financial Unit rules** hoặc chuyển resource, cost view có thể trễ khoảng **48 giờ**; split-type products như OSS và snapshot có thể trễ **72 giờ**.
-- **Split Bills** và chi tiết bill tháng có lịch chốt riêng; dữ liệu trong tháng là tạm tính.
-- Một số tính năng **Cost Details (New)** được triển khai theo giai đoạn và không nhất thiết có đủ lịch sử trước khi nâng phiên bản.
+- Cost allocation tag/bill data can take a day or more to sync.
+- When editing **Financial Unit rules** or moving resources, cost views can lag by roughly **48 hours**; split-type products like OSS and snapshots can lag by **72 hours**.
+- **Split Bills** and monthly bill details follow their own finalization schedules; intra-month numbers are provisional.
+- Some **Cost Details (New)** capabilities roll out in phases and do not necessarily hold full history prior to version upgrade.
 
-Không dùng số hôm nay để kết luận tài nguyên không có chi phí, hoặc dùng bản tạm tính làm chứng từ chốt sổ. Đối chiếu mốc thời gian trong tài liệu đang áp dụng và múi giờ của bill.
+Never use today's numbers to claim a resource has zero cost, nor use provisional data as final accounting evidence. Check the cutoff schedule in applicable docs and the bill's time zone.
 
 ## 7. Financial Units / Cost Center
 
-### 7.1. Biến metadata kỹ thuật thành cơ cấu tài chính
+### 7.1. Turning Technical Metadata into Financial Structure
 
 ~~~text
 Company
@@ -342,80 +342,80 @@ Company
     └── Unallocated
 ~~~
 
-**Financial Units** trong Expenses and Costs tập hợp chi phí bằng các rule theo account, product, resource instance, Resource Group, tag và region, giúp mapping sang cost center. Một financial unit **không** làm thay đổi Resource Group, RAM policy, VPC hoặc nơi đặt ECS.
+**Financial Units** in Expenses and Costs aggregate costs via rules based on account, product, resource instance, Resource Group, tag, and region, mapping spend to cost centers. A financial unit **does not** change Resource Groups, RAM policies, VPCs, or where an ECS instance runs.
 
-### 7.2. Rule và mức ưu tiên
+### 7.2. Rules and Precedence
 
-| Trường hợp | Phương án |
+| Case | Approach |
 | --- | --- |
-| Resource đã được gán thủ công theo quyết định phê duyệt | Dùng **manual assignment** có chủ sở hữu |
-| Resource con có quan hệ follow-allocation được hệ thống hỗ trợ | Theo unit của đối tượng nguồn |
-| Resource gắn `cost-center=CC100` | Ánh xạ vào CC100 Shop |
-| Resource gắn `cost-center=CC200` | Ánh xạ vào CC200 Learning |
-| Resource gắn `allocation=shared` | Vào Shared Pool rồi áp shared-cost rules |
-| Resource không có metadata/không khớp | Vào Unallocated để xử lý |
+| Resource manually assigned per approved decision | Use **manual assignment** with an owner |
+| Child resource has a system-supported follow-allocation relationship | Follow the source object's unit |
+| Resource tagged `cost-center=CC100` | Map to CC100 Shop |
+| Resource tagged `cost-center=CC200` | Map to CC200 Learning |
+| Resource tagged `allocation=shared` | Route to Shared Pool then apply shared-cost rules |
+| Resource lacks metadata/matches nothing | Route to Unallocated for remediation |
 
-Trong tài liệu Alibaba Cloud, precedence tổng quát: **manual assignment > follow-allocation > automatic allocation**. Nếu có nhiều automatic rules cùng khớp, thứ tự financial units trong cây ảnh hưởng kết quả; khi một rule đã áp dụng, các rule tiếp theo có thể không chạy.
+In Alibaba Cloud docs, general precedence is: **manual assignment > follow-allocation > automatic allocation**. If multiple automatic rules match, the order of financial units in the tree affects the outcome; once one rule applies, subsequent rules may not run.
 
-**Quan trọng:** khi cùng một rule có điều kiện Resource Group và Tag, hành vi kết hợp có thể là **OR**, không phải AND như nhiều người tưởng. Phải kiểm tra rule logic/preview trên console thay vì suy đoán. Xem [Financial units](https://www.alibabacloud.com/help/en/user-center/cost-center-1).
+**Important:** when a single rule specifies both a Resource Group condition and a Tag condition, the combination behavior may be **OR**, not AND as many assume. Always verify rule logic/preview in the console rather than guessing. See [Financial units](https://www.alibabacloud.com/help/en/user-center/cost-center-1).
 
-### 7.3. Thiết lập ở console
+### 7.3. Console Configuration
 
-1. Mở **Expenses and Costs → Cost → Cost Allocation → Cost Center**.
-2. Tạo financial unit theo dự án/đơn vị và nhánh môi trường nếu cần.
-3. Tạo rule từ account, Resource Group, tags hoặc product có dữ liệu trong bill.
-4. Dùng **Preview** nếu version console hỗ trợ; kiểm tra resource khớp nhiều rule.
-5. Duyệt **manual assignment**, follow-allocation, automatic priority.
-6. Tạo shared cost pool và tỷ lệ phân bổ đã được owner/Finance duyệt.
-7. Kiểm tra bảng **All Resources / Unallocated**.
-8. Chờ cập nhật dữ liệu, đối chiếu lại Split Bills và nguồn bill gốc.
-9. Lưu policy version, ngày hiệu lực và người phê duyệt vào hồ sơ.
+1. Open **Expenses and Costs → Cost → Cost Allocation → Cost Center**.
+2. Create financial units by project/unit and environment branches if needed.
+3. Build rules from accounts, Resource Groups, tags, or products present in the bill.
+4. Use **Preview** if supported by your console version; inspect resources matching multiple rules.
+5. Review **manual assignment**, follow-allocation, and automatic priority.
+6. Create shared cost pools and allocation ratios approved by owners/Finance.
+7. Inspect **All Resources / Unallocated** views.
+8. Wait for data refresh and cross-check Split Bills and the original bill source.
+9. Archive the policy version, effective date, and approver in records.
 
-### 7.4. Không thay rule âm thầm giữa kỳ
+### 7.4. Never Change Rules Silently Mid-Period
 
-Ví dụ Shop tách thành hai business units từ tháng 12. Nếu sửa tag hoặc cost-center mapping vào giữa kỳ, chi phí trước/sau đổi owner. Cần quyết định **effective billing period**, lưu phiên bản rules và ghi rõ liệu báo cáo nội bộ có điều chỉnh lại quá khứ hay không. Không trộn quy tắc của hai kỳ rồi khẳng định tăng/giảm chi phí do usage.
+Suppose Shop splits into two business units starting December. Editing tags or cost-center mappings mid-month shifts prior/post-change ownership. Decide the **effective billing period**, version the rules, and state whether internal historical reports are restated. Never mix two periods' rules and claim usage rose or fell.
 
-## 8. Phân loại direct, shared và unallocated costs
+## 8. Classifying Direct, Shared, and Unallocated Costs
 
-| Nhóm | Ví dụ | Quy tắc |
+| Category | Example | Rule |
 | --- | --- | --- |
-| **Direct** | ECS dành riêng cho Shop, RDS dành riêng Learning | Gán 100% cho đúng owner/account/group/tag |
-| **Shared Infrastructure** | NAT Gateway, WAF, Bastionhost, SLS platform | Phân bổ theo metric, capacity hoặc tỷ lệ nội bộ |
-| **Shared compute** | ACK cluster chung nhiều namespace | CPU/memory usage hoặc request/allocatable theo policy |
-| **Commitment/Discount** | Subscription, savings plan, resource plan | Chọn cost basis và chủ thể nhận lợi ích |
-| **Unallocated** | Resource chưa tag, bill thiếu split hoặc phí chưa rõ | Giữ ở Unallocated, tìm owner, không tự phân |
-| **Corporate charge** | Các khoản support/điều chỉnh không gắn product owner | Chính sách riêng có phê duyệt |
+| **Direct** | Dedicated ECS for Shop, dedicated RDS for Learning | Assign 100% to the exact owner/account/group/tag |
+| **Shared Infrastructure** | NAT Gateway, WAF, Bastionhost, SLS platform | Allocate by metrics, capacity, or internal ratios |
+| **Shared Compute** | Shared ACK cluster across namespaces | CPU/memory usage or requests/allocatable per policy |
+| **Commitment/Discount** | Subscriptions, savings plans, resource plans | Define cost basis and who receives the benefit |
+| **Unallocated** | Untagged resources, unsplit bills, unclear charges | Hold in Unallocated, find owner, never arbitrarily spread |
+| **Corporate charge** | Support/adjustments without a product owner | Separate policy with approval |
 
-### 8.1. Drivers phân bổ chi phí chia sẻ
+### 8.1. Shared Cost Allocation Drivers
 
-| Sản phẩm | Driver có thể dùng | Cảnh báo |
+| Product | Potential Drivers | Caveats |
 | --- | --- | --- |
-| ECS dùng chung | CPU/memory hoặc tỷ lệ tài nguyên dành cho ứng dụng | Không chia chỉ theo số process |
-| ACK cluster | CPU/memory requests/usage, node cost, overhead | Một pod nhỏ không ngang một pod lớn |
-| OSS dùng chung | GB-month, API requests, data transfer theo bucket/prefix | Split bill có thể ở cấp bucket, không phải từng prefix |
-| NAT/egress | Traffic bytes theo ứng dụng hoặc bảng tỷ lệ được duyệt | Không chia đều nếu usage lệch quá lớn |
-| ALB/WAF | Requests, traffic, domain hoặc usage unit hỗ trợ | Có phí cố định và overhead |
-| SLS | Ingestion GB, retention/GB-day, queries theo project/logstore | Không lấy số server thay ingestion thực |
-| Bastionhost | Số asset/đội sử dụng hoặc giữ ở Platform | Không giao hết cho nhóm tạo instance |
-| RDS dùng chung | Database/tenant usage hoặc tỷ lệ theo chính sách | Tag trên schema không tự tạo bill RDS theo schema |
+| Shared ECS | CPU/memory or dedicated resource share per app | Do not split solely by process count |
+| ACK cluster | CPU/memory requests/usage, node cost, overhead | One tiny pod is not equal to one large pod |
+| Shared OSS | GB-month, API requests, data transfer by bucket/prefix | Split bills may be at bucket level, not per prefix |
+| NAT/egress | Traffic bytes per app or approved ratio table | Do not split equally if usage is heavily skewed |
+| ALB/WAF | Requests, traffic, domain, or supported usage units | Includes fixed fees and overhead |
+| SLS | Ingestion GB, retention/GB-day, queries by project/logstore | Do not use server count in place of actual ingestion |
+| Bastionhost | Asset count/using teams or keep in Platform | Do not dump entirely on the team that created the instance |
+| Shared RDS | Database/tenant usage or policy ratio | Schema-level tags do not auto-generate per-schema RDS bills |
 
-Cơ chế nào được chọn phụ thuộc độ tin cậy của metric và chi phí thu thập. Nếu không có usage, có thể chọn **equal split** hoặc fixed share theo quyết định Finance, nhưng phải ghi rõ là phân bổ theo chính sách, không phải đo tiêu thụ thực.
+Which driver to pick depends on metric reliability and collection cost. When usage metrics are absent, Finance may approve an **equal split** or fixed share, but document it as a policy split rather than measured consumption.
 
-### 8.2. Tránh tính trùng chi phí
+### 8.2. Avoiding Double-Counting Costs
 
-Một khoản shared 100 USD được phân bổ 60 USD vào Shop và 40 USD vào Learning **không được còn cộng thêm 100 USD vào Platform** trong tổng cuối cùng. Cần phân biệt:
+A USD 100 shared charge allocated USD 60 to Shop and USD 40 to Learning **must not also have USD 100 left inside Platform** in the final total. Distinguish:
 
-- Shared Pool **trước phân bổ**: nơi tập hợp khoản phí gốc.
-- Allocated Shared Cost **sau phân bổ**: các dòng con theo owner.
-- Shared residual: phần chưa phân bổ, chỉ khi không đủ dữ liệu hoặc chính sách giữ lại.
+- Shared Pool **before allocation**: where original charges accumulate.
+- Allocated Shared Cost **after allocation**: child lines by owner.
+- Shared residual: unallocated remainder, only when data is insufficient or policy retains it centrally.
 
-Các dòng phân bổ nên có `source_bill_line_id` và tỷ lệ để kiểm tra tổng các dòng con **bằng** dòng gốc.
+Allocated child lines should store `source_bill_line_id` and share weight to verify that the sum of child lines **equals** the source line.
 
-## 9. Bài toán tính toán mẫu
+## 9. Sample Calculation Exercise
 
-Giả sử các khoản tiền USD cùng kỳ, cùng cost basis và hoàn toàn là số **minh họa**, không phải giá thị trường Alibaba Cloud.
+Assume USD figures are in the same period, on the same cost basis, and purely **illustrative**, not Alibaba Cloud market prices.
 
-| Dòng | Account | Resource Group | project | Product | Cost USD | Loại |
+| Line | Account | Resource Group | project | Product | Cost USD | Type |
 | --- | --- | --- | --- | --- | ---: | --- |
 | 1 | shop-prod | rg-shop-compute | shop | ECS | 120 | Direct Shop |
 | 2 | shop-prod | rg-shop-data | shop | RDS | 60 | Direct Shop |
@@ -423,11 +423,11 @@ Giả sử các khoản tiền USD cùng kỳ, cùng cost basis và hoàn toàn 
 | 4 | learning-prod | rg-learning-data | learning | OSS | 30 | Direct Learning |
 | 5 | shared-services | rg-network-shared | shared | NAT/egress | 50 | Shared |
 | 6 | shared-services | rg-observability | shared | SLS | 30 | Shared |
-| **Tổng** | | | | | **380** | |
+| **Total** | | | | | **380** | |
 
-Chi phí trực tiếp: Shop **180 USD**, Learning **120 USD**. Shared Pool: **80 USD**.
+Direct costs: Shop **USD 180**, Learning **USD 120**. Shared Pool: **USD 80**.
 
-Giả sử usage metrics quy ra tỷ lệ Shop 60%, Learning 40%. Công thức:
+Suppose usage metrics yield a ratio of Shop 60%, Learning 40%. Formula:
 
 ~~~text
 AllocatedShared(team) = SharedPool × Weight(team) / Sum(allWeights)
@@ -436,18 +436,18 @@ Shop shared     = 80 × 0.60 = 48 USD
 Learning shared = 80 × 0.40 = 32 USD
 ~~~
 
-Kết quả:
+Result:
 
-| Financial unit | Direct | Allocated shared | Total |
+| Financial Unit | Direct | Allocated Shared | Total |
 | --- | ---: | ---: | ---: |
 | CC100 Shop | 180 | 48 | **228** |
 | CC200 Learning | 120 | 32 | **152** |
 | Platform Shared residual | 0 | 0 | **0** |
-| **Tổng sau phân bổ** | **300** | **80** | **380** |
+| **Total After Allocation** | **300** | **80** | **380** |
 
-**Bất biến quan trọng:** tổng phân bổ **380 USD** bằng tổng chi phí nguồn **380 USD**. Nếu vẫn giữ 80 USD ở Platform rồi cộng thêm vào hai cost centers, báo cáo bị tính trùng.
+**Key invariant:** the allocated total **USD 380** equals the source bill total **USD 380**. If USD 80 remained on Platform and were added alongside the two cost centers, the report would double-count.
 
-Nếu có thêm một khoản phí **20 USD** chưa rõ owner, tổng gốc mới là **400 USD**. Khi đó:
+If another **USD 20** charge appears without a clear owner, the new source total is **USD 400**. Then:
 
 ~~~text
 Shop           = 228
@@ -457,62 +457,63 @@ Total          = 400 USD
 Unallocated %  = 20/400 = 5%
 ~~~
 
-Đừng tự phân bổ 20 USD theo 60/40 nếu chưa xác định đó thực sự là shared cost. Đây là khoản cần điều tra, với owner xử lý và thời hạn rõ ràng.
-## 10. Cost basis: không trộn các cách tính tiền
+Do not arbitrarily split that USD 20 at 60/40 before confirming it is genuinely a shared cost. It belongs in investigation with a clear remediation owner and deadline.
 
-### 10.1. Pay-as-you-go, subscription và amortized cost
+## 10. Cost Basis: Do Not Mix Billing Treatments
 
-Khi xuất báo cáo, phải ghi rõ cơ sở chi phí (*cost basis*) thay vì cộng các con số có nhãn giống nhau nhưng định nghĩa khác nhau.
+### 10.1. Pay-as-you-go, Subscription, and Amortized Cost
 
-| Loại | Bản chất | Điểm cần chú ý khi phân bổ |
+When publishing reports, explicitly state the *cost basis* rather than summing figures that share labels but have different definitions.
+
+| Type | Nature | Allocation Caveat |
 | --- | --- | --- |
-| **Pay-as-you-go** | Phí theo lượng sử dụng và billing cycle của sản phẩm | Usage được ghi nhận theo giờ/ngày/tháng tùy dịch vụ; dữ liệu có thể xuất hiện trễ |
-| **Subscription** | Trả trước cho thời hạn sử dụng | Tiền trả lúc đặt mua khác chi phí của mỗi tháng sử dụng |
-| **Savings plan / resource plan** | Cam kết hoặc gói khấu trừ phí tiêu thụ | Phân bổ phần sử dụng, phần chưa dùng và lợi ích discount theo chính sách |
-| **Discount / coupon** | Làm thay đổi số tiền thực phải trả | Không cộng list price và net cost vào cùng tổng |
-| **Refund / adjustment** | Khoản điều chỉnh có thể âm hoặc xuất hiện khác kỳ | Giữ dấu và xác minh hóa đơn gốc |
-| **Tax và FX** | Thuế và chuyển đổi tiền tệ | Không cộng hai đồng tiền nếu chưa xác định tỷ giá và định nghĩa số liệu |
+| **Pay-as-you-go** | Usage-based charges per product billing cycle | Usage recorded hourly/daily/monthly by service; data may lag |
+| **Subscription** | Prepaid for a usage term | Cash paid at order time differs from monthly usage cost |
+| **Savings plan / resource plan** | Commitment or deduction quota for consumed charges | Allocate consumed portion, unused portion, and discount benefit per policy |
+| **Discount / coupon** | Alters actual payable amount | Never mix list price and net cost in the same sum |
+| **Refund / adjustment** | Adjustments that may be negative or appear in another period | Preserve signs and verify original invoice |
+| **Tax and FX** | Taxes and currency conversion | Do not sum two currencies without published rates and metric definitions |
 
-Ví dụ subscription 1.200 USD trong 12 tháng, nếu tổ chức chọn dàn đều tiền theo tháng thì chi phí tháng tương ứng là **100 USD** trước các điều chỉnh. Không nên báo tháng mua là 1.200 USD rồi so với 100 USD của tháng sau và kết luận tài nguyên đã tối ưu 91,7% nếu đang muốn đo *amortized cost*.
+For example, for a USD 1,200 12-month subscription, if the organization spreads it evenly by month, the corresponding monthly cost is **USD 100** before adjustments. Do not report USD 1,200 in the purchase month, compare it to USD 100 the next month, and claim a 91.7% optimization when you meant to measure *amortized cost*.
 
-**Cost Details** và **Amortized Cost** hỗ trợ các góc nhìn phân bổ phí theo thời gian hoặc resource đối với loại phí và phiên bản billing được hỗ trợ. Không mặc định mọi resource plans, savings plans và sản phẩm đều được hệ thống phân bổ giống nhau.
+**Cost Details** and **Amortized Cost** provide views allocating costs over time or resources for supported charge types and billing versions. Do not assume all resource plans, savings plans, and products are amortized identically by the system.
 
-### 10.2. Nguyên tắc xử lý commitment và discount
+### 10.2. Handling Commitments and Discounts
 
-Một resource plan do Platform mua nhưng Shop và Learning cùng sử dụng có thể áp dụng một trong ba phương pháp:
+A resource plan purchased by Platform but shared by Shop and Learning can follow one of three methods:
 
-1. **Payer attribution:** phí plan nằm ở đơn vị mua; báo cáo usage riêng cho nhóm tiêu thụ.
-2. **Consumer attribution:** phần đã sử dụng phân về đội hưởng lợi; phần chưa sử dụng nằm ở owner commitment.
-3. **Amortized allocation:** dàn trải phí cam kết theo thời gian, rồi phân bổ vào usage hoặc capacity theo quy tắc.
+1. **Payer attribution:** the plan fee stays in the purchasing unit; usage is reported separately to consuming teams.
+2. **Consumer attribution:** consumed portions are allocated to benefiting teams; unused portions remain with the commitment owner.
+3. **Amortized allocation:** commitment cost is spread over time, then allocated to usage or capacity per rules.
 
-Đội Finance phải chọn một cách nhất quán. Nếu gộp **toàn bộ phí mua plan** với **toàn bộ phí on-demand trước khi khấu trừ plan**, có nguy cơ ghi nhận trùng chi phí.
+Finance must choose one consistent method. Combining **the full plan purchase cost** with **full pre-deduction on-demand charges** risks recording the cost twice.
 
-### 10.3. Chốt currency, kỳ và dữ liệu
+### 10.3. Locking Currency, Period, and Data Snapshot
 
-Một báo cáo nên đi kèm metadata:
+Reports should carry metadata:
 
 ~~~text
-Billing month: 2026-11 (ví dụ)
+Billing month: 2026-11 (example)
 Currency: USD
-Cost basis: net payable / amortized (chọn một)
-Accounts: danh sách account ID được phê duyệt
+Cost basis: net payable / amortized (pick one)
+Accounts: approved list of account IDs
 Source: bill + split bill
 Allocation policy: COST-ALLOC-v1
-Data snapshot: ngày/giờ xuất sau kỳ chốt
+Data snapshot: export date/time after finalization
 Report owner: FinOps / Finance
 ~~~
 
-Theo tài liệu Alibaba Cloud, các mốc thời gian billing có thể hiển thị theo **UTC+8**. Nếu hệ thống theo dõi log/application cost dùng timezone khác, cần chuẩn hóa cách định nghĩa billing month trước khi ghép dữ liệu.
+Per Alibaba Cloud docs, billing timestamps may display in **UTC+8**. If log/application cost trackers use another time zone, standardize the billing month definition before joining datasets.
 
-## 11. Đối soát hóa đơn và không tính trùng
+## 11. Reconciling Bills Without Double-Counting
 
-### 11.1. Ba lớp dữ liệu
+### 11.1. Three Data Layers
 
-1. **Raw bill:** tổng chi phí gốc từ Alibaba Cloud theo account, product, billing period.
-2. **Split bill:** phân rã về instance, bucket, domain, split item hoặc Resource Group theo khả năng của từng sản phẩm.
-3. **Internal allocation:** quy chi phí trực tiếp cho một owner hoặc chia một dòng phí nguồn thành các dòng con theo nhiều owner.
+1. **Raw bill:** total original charges from Alibaba Cloud by account, product, and billing period.
+2. **Split bill:** breakdown by instance, bucket, domain, split item, or Resource Group per each product's capability.
+3. **Internal allocation:** attributing direct costs to one owner or splitting one source charge line into child lines across multiple owners.
 
-Mỗi lớp có thể có số dòng khác nhau. Tuy vậy, trong cùng phạm vi, tiền tệ và cost basis, báo cáo phải có phép đối soát hợp lệ.
+Each layer can have a different row count. Nevertheless, within the same scope, currency, and cost basis, reports must satisfy reconciliation invariants.
 
 ~~~text
 RawBillTotal
@@ -523,15 +524,15 @@ AfterAllocationTotal
     + RemainingUnallocated
     + RemainingCentralCost
 
-ASSERT AfterAllocationTotal ` RawBillTotal
+ASSERT AfterAllocationTotal == RawBillTotal
 ~~~
 
-Với dòng chi phí shared, cần lưu `source_bill_line_id`. Tổng các dòng con phải bằng **số tiền** của dòng nguồn. Nếu join với bảng tags có nhiều dòng per resource, không được để một bill line nhân bản rồi bị tính hai lần.
+For shared cost lines, store `source_bill_line_id`. The sum of child lines must equal the **amount** of the source line. When joining against a tag table that has multiple rows per resource, never let a single bill line duplicate and get summed twice.
 
-### 11.2. SQL giả lập trên bảng quản trị nội bộ
+### 11.2. Synthetic SQL on an Internal Governance Table
 
 ~~~sql
--- Bảng giả lập; không phải SQL chạy trực tiếp trên console Alibaba Cloud.
+-- Synthetic table; not SQL executed directly in the Alibaba Cloud console.
 SELECT
     billing_month,
     financial_unit,
@@ -542,92 +543,92 @@ GROUP BY billing_month, financial_unit, currency
 ORDER BY billing_month, financial_unit;
 ~~~
 
-Kiểm tra từ từng `source_bill_line_id`:
+Check per `source_bill_line_id`:
 
 ~~~text
-SUM(child.allocated_amount) ` source.amount
+SUM(child.allocated_amount) == source.amount
 
-Nếu source chưa rõ owner:
-  giữ source trong Unallocated
-  không xóa dòng khỏi tổng chi phí
+If source lacks a clear owner:
+  keep source in Unallocated
+  do not drop the line from total cost
 ~~~
 
-Nếu có refund/adjustment âm, cần giữ đúng dấu. Không tự dùng trị tuyệt đối chỉ để kết quả cộng trừ trông đơn giản hơn.
+If negative refunds/adjustments appear, preserve their signs. Never take absolute values just to make addition look cleaner.
 
-### 11.3. Nguyên nhân thường gặp khi tổng lệch
+### 11.3. Common Causes of Total Mismatches
 
-| Nguyên nhân | Kiểm tra |
+| Cause | Check |
 | --- | --- |
-| Khác billing month và thời điểm chốt | So kỳ và timestamp của dữ liệu |
-| Khác cost basis | So payable, list price, amortized, discount, tax |
-| Thiếu member account | So nguồn bill và quyền/quan hệ tài chính |
-| Split Bills chưa cập nhật | Kiểm tra status, product granularity, delay |
-| Shared allocation trùng | Đối soát theo source bill line ID |
-| Resource thiếu owner | Kiểm tra Unallocated thay vì lọc bỏ |
-| Cùng resource khớp nhiều rules | Kiểm tra Financial Unit priority và preview |
-| Khác currency | Quy đổi theo tỷ giá/đơn vị đã công bố |
-| Thay tag/group giữa kỳ | Dùng tag snapshot và allocation rule version |
+| Different billing month and cutoff timestamp | Compare periods and data timestamps |
+| Different cost basis | Compare payable, list price, amortized, discounts, taxes |
+| Missing member account | Check bill sources and financial permissions/relationships |
+| Split Bills not yet updated | Check status, product granularity, delay |
+| Duplicate shared allocation | Reconcile by source bill line ID |
+| Resource missing owner | Check Unallocated instead of filtering out |
+| Same resource matches multiple rules | Check Financial Unit priority and preview |
+| Different currencies | Convert using published rates/units |
+| Tag/group changed mid-period | Use tag snapshots and allocation rule versions |
 
-Đừng dùng dữ liệu Split Bills tạm tính thay cho chứng từ kế toán đã chốt. **Split Bills phục vụ phân bổ nội bộ**; việc thanh toán/đối soát tài chính phải căn cứ loại báo cáo được Alibaba Cloud chỉ định cho mục đích đó.
+Never use provisional Split Bills data in place of finalized accounting statements. **Split Bills serve internal allocation**; official payment/financial reconciliation must rely on the reports designated by Alibaba Cloud for that purpose.
 
-## 12. Budget, cảnh báo và FinOps
+## 12. Budgets, Alerts, and FinOps
 
-### 12.1. Budget alert không phải hard cap
+### 12.1. Budget Alerts Are Not Hard Caps
 
-**Expenses and Costs → Budget Management** giúp tạo ngân sách, theo dõi actual/forecast và gửi cảnh báo. Cảnh báo khi vượt 100% ngân sách **không tự ngừng ECS, RDS hay network usage**. Không thiết kế hành động "vượt budget thì xóa production database" vì có thể gây gián đoạn hoặc mất dữ liệu.
+**Expenses and Costs → Budget Management** lets you create budgets, track actual/forecast, and send alerts. Crossing 100% of a budget **does not automatically stop ECS, RDS, or network usage**. Never design an action that says "if over budget, delete production database," as it causes outages or data loss.
 
-Ví dụ ngân sách Shop **1.000 USD/tháng**:
+Example Shop budget of **USD 1,000/month**:
 
-| Ngưỡng | Hành động |
+| Threshold | Action |
 | --- | --- |
-| 50% | Thông báo owner xem xu hướng |
-| 80% | Kiểm tra scale, egress, SLS retention, RDS |
-| Forecast vượt 100% | Review tối ưu và xin quyết định sớm |
-| Actual đạt 100% | Tạo cost incident, tìm nguyên nhân, ưu tiên giải pháp không gián đoạn |
+| 50% | Notify owner to review trend |
+| 80% | Inspect scaling, egress, SLS retention, RDS |
+| Forecast > 100% | Review optimizations and seek early decision |
+| Actual reaches 100% | Open cost incident, find root cause, prioritize non-disruptive fixes |
 
-Budget forecast và alert có độ trễ; cần kiểm tra chính sách gửi thông báo và người nhận. Không coi đây là cảnh báo thời gian thực cho mọi giao dịch billing.
+Budget forecasts and alerts have latency; verify notification policies and recipients. Do not treat them as real-time alerts for every billing event.
 
-### 12.2. Các chỉ số quản trị
+### 12.2. Governance Metrics
 
-- **Tag coverage theo resource:** tỷ lệ tài nguyên đủ tag bắt buộc.
-- **Tag coverage theo cost:** tỷ lệ số tiền đến từ resource có metadata hợp lệ. Chỉ số này rất hữu ích nếu vài resource đắt tiền chưa có owner.
-- **Allocated coverage:** tỷ lệ tiền được phân về cost center có owner.
-- **Unallocated ratio:** phí chưa có owner chia tổng.
-- **Shared cost ratio:** tỷ lệ hạ tầng dùng chung trước phân bổ.
-- **Budget variance:** actual/forecast so với hạn mức.
-- **Unit cost:** chi phí trên mỗi đơn hàng, request, học viên hoạt động hoặc một đơn vị workload.
+- **Tag coverage by resource:** share of resources carrying required tags.
+- **Tag coverage by cost:** share of spend coming from resources with valid metadata. Very useful when a few expensive resources lack owners.
+- **Allocated coverage:** share of spend assigned to cost centers with owners.
+- **Unallocated ratio:** unowned spend divided by total.
+- **Shared cost ratio:** share of shared infrastructure prior to allocation.
+- **Budget variance:** actual/forecast compared against limits.
+- **Unit cost:** cost per order, request, active learner, or workload unit.
 
-Ví dụ chỉ số nội bộ của ứng dụng Java Shop:
+Example internal metric for the Java Shop app:
 
 ~~~text
 cost_per_1000_orders =
     allocated_shop_cost_usd / successful_orders * 1000
 ~~~
 
-Nếu Shop tăng 20% tổng chi phí nhưng phục vụ tăng 50% đơn hàng thành công, chi phí mỗi đơn hàng có thể giảm. Vì vậy tối ưu nên xem hiệu quả cùng với độ tin cậy và trải nghiệm khách hàng, không chỉ giảm hóa đơn tuyệt đối.
+If Shop's total cost rises 20% while serving 50% more successful orders, cost per order drops. Thus optimization should evaluate efficiency alongside reliability and customer experience, not just absolute bill reduction.
 
-### 12.3. Chu kỳ quản trị
+### 12.3. Governance Cadence
 
-- **Hằng ngày/tuần:** xem anomaly alerts, phí egress bất thường, resource không có owner, service có tag sai.
-- **Hằng tháng:** chốt cost basis, chia shared cost, đối soát tài chính, gửi showback và giải trình chênh lệch ngân sách.
-- **Hằng quý:** cập nhật cấu trúc account/Resource Group/tag, đánh giá commitment, kiểm toán quyền xem bill và hiệu quả các chính sách.
+- **Daily/Weekly:** review anomaly alerts, unusual egress fees, ownerless resources, and mistagged services.
+- **Monthly:** lock cost basis, split shared costs, reconcile with finance, publish showback, and explain budget variances.
+- **Quarterly:** update account/Resource Group/tag structures, review commitments, audit bill-viewing permissions, and assess policy effectiveness.
 
-## 13. Quyền và thay đổi dữ liệu tài chính
+## 13. Permissions and Changes to Financial Data
 
-| Chủ thể | Quyền phù hợp |
+| Subject | Appropriate Permissions |
 | --- | --- |
-| FinOps/Finance | Xem báo cáo billing được phép, quản financial units và rule, phê duyệt chính sách |
-| Platform team | Quản Resource Group, tag governance, thu thập inventory, xem technical cost |
-| Product owner | Xem phân bổ của dự án và budget; không nhất thiết xem tất cả account |
-| IaC/CI/CD role | Gắn tags/Resource Group khi provisioning trong phạm vi giới hạn |
-| Security/Audit | Xem dấu vết thay đổi tag/rule/account và quyền truy cập |
-| Analyst | Đọc báo cáo hoặc export đã kiểm soát, không cần quyền sửa resource |
+| FinOps/Finance | View permitted billing reports, manage financial units and rules, approve policies |
+| Platform team | Manage Resource Groups, tag governance, collect inventory, view technical costs |
+| Product owner | View project allocations and budgets; does not necessarily view all accounts |
+| IaC/CI/CD role | Attach tags/Resource Groups during provisioning within scoped limits |
+| Security/Audit | View audit trails of tag/rule/account changes and access permissions |
+| Analyst | Read controlled reports or exports without resource modification permissions |
 
-**RAM policy theo Resource Group của ECS không đồng nghĩa có quyền xem billing nhiều account.** Dữ liệu hóa đơn và tài khoản thành viên chịu cơ chế cấp quyền riêng của Expenses and Costs/enterprise finance. Kiểm tra thực tế role của người xem.
+**A RAM policy scoped to an ECS Resource Group does not grant multi-account billing access.** Billing data and member accounts follow separate authorization mechanisms under Expenses and Costs/enterprise finance. Verify the viewer's actual role permissions.
 
-Các tag `owner`, `project`, `cost-center` không chỉ là nhãn kỹ thuật: sửa chúng có thể chuyển trách nhiệm chargeback. Hãy lưu change ID, người duyệt, ngày hiệu lực, giá trị trước/sau và lý do. Không cho mọi developer tùy tiện sửa cost-center của production resource.
+Tags like `owner`, `project`, and `cost-center` are not mere technical labels: modifying them can shift chargeback liability. Record change IDs, approvers, effective dates, before/after values, and reasons. Do not let any developer arbitrarily edit `cost-center` on production resources.
 
-Ví dụ quy tắc quản trị:
+Example governance policy:
 
 ~~~text
 Policy: COST-ALLOC-v1
@@ -635,156 +636,157 @@ Allowed project: shop, learning, platform, sandbox
 Allowed environment: dev, staging, prod
 Allowed cost-center: CC100, CC200, CC900
 Default shared center: CC900
-Unallocated bucket: CC000 (theo dõi, không phải owner thật)
+Unallocated bucket: CC000 (tracking only, not a real owner)
 Owner: FinOps
-Effective date: 2026-12-01 (minh họa)
-Exceptions: cần ticket, owner và thời hạn xử lý
+Effective date: 2026-12-01 (illustrative)
+Exceptions: require ticket, owner, and expiration deadline
 ~~~
 
-Cần xác minh khả năng tag-based authorization của **từng** Alibaba Cloud service/action. Tag không thay thế nguyên tắc quyền tối thiểu và không phải tất cả API đều hỗ trợ điều kiện tag.
-## 14. Chẩn đoán lỗi phân bổ chi phí
+Verify tag-based authorization support for **each** Alibaba Cloud service/action. Tags do not replace least privilege, and not all APIs support tag conditions.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+## 14. Diagnosing Cost Allocation Issues
+
+| Symptom | Possible Cause | How to Check/Fix |
 | --- | --- | --- |
-| Resource có tag nhưng Cost Analysis không hiện tag | Chưa bật Cost Allocation Tag key, chưa đồng bộ hoặc sản phẩm không hỗ trợ | Kiểm tra key enabled, ngày gắn tag và loại bill |
-| Hóa đơn tháng trước thiếu tag vừa được bật | Enable Cost Allocation Tags không hồi tố cho bill đã phát hành | Lập adjustment nội bộ có bằng chứng, không tự sửa bill gốc |
-| Resource Group không xuất hiện trong Bill Details mới | Trường này được chuyển cách trình bày trong phiên bản billing mới | Tra **Split Bills** và bộ lọc Resource Group |
-| OSS bucket chưa có phí riêng | Bill gốc có thể theo region; split-type dữ liệu hiển thị trễ | Kiểm tra Split Item ID, báo cáo Split Bills và thời điểm cập nhật |
-| Financial unit không nhận resource | Sai tag, priority/rule, account chưa có bill hoặc dữ liệu chưa làm mới | Preview, Resource List, Unallocated, thời gian cập nhật 48–72 giờ |
-| Một resource khớp hai rules nhưng vào một center | Mức ưu tiên hoặc điều kiện rule khác suy đoán | Xem manual/follow/automatic và thứ tự financial units |
-| Cost Analysis thấp hơn tổng bill | Bỏ shared/Unallocated, member account hoặc khác cost type | So scope, account IDs, source bill lines và cost basis |
-| Tổng showback cao hơn bill | Nhân đôi dòng khi join tags hoặc phân bổ shared nhưng vẫn cộng gốc | Đối soát theo source_bill_line_id |
-| Chi phí ACK theo project không khớp chi phí ECS worker | Cloud billing theo node/resource; Kubernetes metrics theo pod/namespace | Dùng rule chia cluster cost và kiểm tra overhead |
-| Chi phí prod biến mất khi đổi alias account | Báo cáo dùng alias thay ID ổn định | Dùng account ID, product, instance/split item IDs |
-| Resource nhóm đã chuyển nhưng bill cũ giữ owner trước | Dữ liệu lịch sử phản ánh thời điểm tính phí | Dùng ngày hiệu lực/tag snapshot, không giả định sửa quá khứ |
-| Subscription gây đỉnh chi phí dù usage ổn định | Báo theo tiền mua thay vì amortized | Thống nhất cost basis và cách trình bày |
-| Phí không có owner vẫn phát sinh | Tài nguyên cũ, tạo tay hoặc dòng không hỗ trợ tag | Đưa vào Unallocated, gắn owner/tạo quy tắc có phê duyệt |
-| Budget cảnh báo muộn | Thời gian ghi bill và lịch cập nhật alert | Dùng thêm usage/resource metrics cho cảnh báo vận hành |
+| Resource is tagged, yet Cost Analysis omits the tag | Cost Allocation Tag key not enabled, sync pending, or product unsupported | Check key enabled status, tag attachment date, and bill type |
+| Last month's bill lacks a newly enabled tag | Enabling Cost Allocation Tags does not retroactively update issued bills | Create documented internal adjustment; never alter raw bills |
+| Resource Group missing from new Bill Details | Field presentation moved in newer billing versions | Query **Split Bills** and filter by Resource Group |
+| OSS bucket lacks its own cost line | Raw bill is region-level; split-type data lags | Check Split Item ID, Split Bills report, and update timing |
+| Financial unit misses a resource | Wrong tag, priority/rule, account has no bill yet, or refresh lag | Preview, Resource List, Unallocated, 48–72 hour refresh window |
+| Resource matches two rules but lands in one center | Precedence or rule condition differs from assumption | Check manual/follow/automatic and financial unit order |
+| Cost Analysis lower than total bill | Missing shared/Unallocated, member accounts, or different cost type | Compare scope, account IDs, source bill lines, and cost basis |
+| Showback total higher than bill | Row duplication when joining tags or adding both shared pool and allocated lines | Reconcile by `source_bill_line_id` |
+| ACK project cost doesn't match ECS worker bill | Cloud bills by node/resource; K8s metrics measure pod/namespace | Use cluster cost-splitting rules and check overhead |
+| Prod costs vanish after renaming account alias | Report keyed by mutable alias instead of stable ID | Key by account ID, product, and instance/split item IDs |
+| Resource moved groups, yet old bills keep old owner | Historical data reflects state at charge time | Use effective dates/tag snapshots; do not assume past bills rewrite |
+| Subscription creates spend spikes despite flat usage | Reported by purchase cash flow instead of amortized cost | Standardize cost basis and presentation |
+| Unowned charges persist | Legacy resources, manual creation, or untaggable lines | Route to Unallocated, assign owners/create approved rules |
+| Budget alerts arrive late | Bill recording latency and alert schedule | Supplement with usage/resource metrics for operational alerting |
 
-### 14.1. Trình tự điều tra một khoản phí bất thường
+### 14.1. Sequence for Investigating an Anomalous Charge
 
-1. Xác định **billing month, account, product, currency và cost type** chính xác.
-2. So Bill Details của các kỳ hoặc các ngày tương đương; xem thay đổi đến từ **usage, giá, discount, order hay adjustment**.
-3. Nếu phí có instance/split item, tìm tài nguyên thực và xem Resource Group/tag/owner.
-4. Kiểm tra deployment, scale, data retention, backup, mạng và log tương ứng.
-5. Nếu phí là shared, xem rule phân bổ đã thay đổi hay usage driver thực sự tăng.
-6. Kiểm tra các account thành viên có bị thiếu trong scope không.
-7. Lập cost incident với người chịu trách nhiệm, tác động, biện pháp giảm chi phí và bằng chứng số liệu.
+1. Identify exact **billing month, account, product, currency, and cost type**.
+2. Compare Bill Details across equivalent periods or days; see if changes come from **usage, price, discount, orders, or adjustments**.
+3. If the charge has an instance/split item, locate the actual resource and inspect its Resource Group/tag/owner.
+4. Check corresponding deployments, scaling, data retention, backups, networking, and logs.
+5. If the charge is shared, verify whether the allocation rule changed or the underlying usage driver increased.
+6. Verify no member accounts are missing from scope.
+7. File a cost incident with accountable owner, impact, cost-reduction steps, and metric evidence.
 
-Không tự xóa production resource để "sửa hóa đơn" khi chưa xác định tác động nghiệp vụ, dữ liệu và phương án phục hồi.
+Never delete a production resource to "fix the bill" without assessing business impact, data safety, and recovery plans.
 
-## 15. Bài thực hành: phân bổ Shop, Learning và Shared Pool
+## 15. Lab Exercise: Allocating Shop, Learning, and Shared Pool
 
-### 15.1. Mục tiêu
+### 15.1. Objective
 
-Bài lab có thể thực hiện **chỉ với dữ liệu giả định**, không cần tạo ECS/RDS có tính phí thật. Nếu có sandbox Alibaba Cloud, chỉ thao tác trong account và phạm vi đã được cấp quyền, dọn tài nguyên sau lab.
+This lab can be completed **using synthetic data only**, without creating billable ECS/RDS instances. If using an Alibaba Cloud sandbox, operate strictly within authorized accounts/scopes and clean up resources afterward.
 
-Đầu vào: sáu dòng bill ở mục 9, tổng 380 USD; direct cost Shop 180 USD, Learning 120 USD, shared cost 80 USD.
+Input: the six bill lines from Section 9, totaling USD 380; Shop direct cost USD 180, Learning USD 120, shared cost USD 80.
 
-Yêu cầu:
+Requirements:
 
-- Vẽ cấu trúc account → Resource Group → tags.
-- Đề xuất taxonomy dùng cho cả Shop và Learning.
-- Thử các bước xem/bật Cost Allocation Tags.
-- Thiết kế hai Financial Units và một Shared Pool.
-- Dùng tỷ lệ chia 60/40 cho 80 USD shared.
-- Đối soát tổng không thay đổi.
-- Thử thêm một khoản 20 USD chưa rõ owner và tính unallocated ratio.
+- Draw the account → Resource Group → tags hierarchy.
+- Propose a taxonomy covering both Shop and Learning.
+- Walk through viewing/enabling Cost Allocation Tags.
+- Design two Financial Units and one Shared Pool.
+- Apply a 60/40 split to the USD 80 shared pool.
+- Reconcile that the total remains unchanged.
+- Add an unowned USD 20 charge and compute the unallocated ratio.
 
-### 15.2. Từng bước
+### 15.2. Step-by-Step
 
-1. **Lập bản đồ tài khoản:** ghi `shop-prod`, `learning-prod` và `shared-services`. Nếu chỉ có một account, tạo sơ đồ một account với ba Resource Groups mà không giả vờ có ba account thật.
-2. **Lập bảng tag:** các keys `project`, `environment`, `cost-center`, `owner`, `allocation`; giá trị được phép và owner quản lý.
-3. **Gán resource:** nếu dùng console, tạo Resource Groups/test resources được hỗ trợ, gắn tags và xác minh inventory.
-4. **Enable Cost Allocation Tags:** chọn các keys cần dùng trong Expenses and Costs; ghi ngày enable và nhắc lại rằng bill quá khứ không đổi.
-5. **Xem bill:** tại Cost Analysis/Split Bills, chọn kỳ, account scope, cost type và currency; chú ý sự khác nhau giữa instance và split item.
-6. **Tạo financial units:** CC100 Shop, CC200 Learning, Platform Shared; tạo rules dựa account, Resource Group, tags và kiểm tra preview/precedence.
-7. **Tính toán trực tiếp:** Shop 120 + 60 = 180; Learning 90 + 30 = 120; Shared 50 + 30 = 80.
-8. **Phân bổ Shared:** Shop 80 × 0,60 = 48; Learning 80 × 0,40 = 32.
-9. **Đối soát:** Shop 228 + Learning 152 = 380, bằng tổng bill nguồn.
-10. **Kiểm tra ngoại lệ:** thêm 20 USD Unallocated, tổng thành 400 USD; tỷ lệ chưa phân bổ 5%.
-11. **Budget/alert:** lập ngưỡng cảnh báo thử nghiệm theo Financial Unit, ghi rõ alert không tự giới hạn phí.
-12. **Báo cáo:** lưu bản dữ liệu đầu vào, version rule, bảng sau phân bổ, công thức và người phê duyệt.
+1. **Map accounts:** list `shop-prod`, `learning-prod`, and `shared-services`. If you only have one account, diagram one account with three Resource Groups without pretending three real accounts exist.
+2. **Define tag table:** keys `project`, `environment`, `cost-center`, `owner`, `allocation`; allowed values and managing owners.
+3. **Assign resources:** if using the console, create supported Resource Groups/test resources, attach tags, and verify inventory.
+4. **Enable Cost Allocation Tags:** select required keys in Expenses and Costs; record the enablement date and note historical bills do not change.
+5. **Inspect bills:** in Cost Analysis/Split Bills, select period, account scope, cost type, and currency; note differences between instances and split items.
+6. **Create financial units:** CC100 Shop, CC200 Learning, Platform Shared; build rules using accounts, Resource Groups, and tags, checking preview/precedence.
+7. **Calculate direct costs:** Shop 120 + 60 = 180; Learning 90 + 30 = 120; Shared 50 + 30 = 80.
+8. **Allocate Shared:** Shop 80 × 0.60 = 48; Learning 80 × 0.40 = 32.
+9. **Reconcile:** Shop 228 + Learning 152 = 380, matching the source bill total.
+10. **Test exception:** add USD 20 Unallocated, bringing total to USD 400; unallocated ratio = 5%.
+11. **Budget/alert:** configure test alert thresholds per Financial Unit, noting alerts do not automatically cap charges.
+12. **Report:** archive inputs, rule version, post-allocation table, formulas, and approver.
 
-### 15.3. Thử tình huống lỗi an toàn
+### 15.3. Safe Fault-Injection Tests
 
-Đổi tag `project=shop` thành `project=Shop` trên một resource sandbox. Sau đó chạy lại preview để quan sát khác biệt do chữ hoa/chữ thường hoặc rule định nghĩa chặt. Phục hồi giá trị chuẩn và bổ sung guardrail.
+Change tag `project=shop` to `project=Shop` on a sandbox resource. Re-run preview to observe discrepancies caused by case sensitivity or strict rule definitions. Restore the standard value and add guardrails.
 
-Thử gán một resource có cả tag `cost-center=CC100` và Resource Group của một project khác; kiểm tra xem Financial Unit rule dùng **OR** hay logic ưu tiên nào, thay vì suy đoán. Không thực hiện với tài nguyên production có nghĩa vụ chargeback.
+Try assigning a resource both tag `cost-center=CC100` and another project's Resource Group; verify whether the Financial Unit rule uses **OR** or which priority logic applies instead of guessing. Do not test this on production resources subject to real chargeback.
 
-Cuối cùng, cố tình cộng thêm 80 USD Shared Pool gốc vào hai nhóm đã phân bổ. Khi tổng thành 460 USD thay vì 380 USD, xác nhận đây là **double counting**, sau đó sửa bằng cách chỉ giữ số dư Shared Pool chưa phân bổ.
+Finally, intentionally add the original USD 80 Shared Pool back alongside the two allocated teams. Seeing the total become USD 460 instead of USD 380 confirms **double counting**, then fix it by retaining only the unallocated Shared Pool residual.
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Phạm vi tài khoản rõ | Account mapping và owner |
-| Resource Group đúng | Inventory resource theo group |
-| Tag taxonomy thống nhất | Keys/values được duyệt |
-| Key cho cost allocation enabled | Trạng thái enable và ngày hiệu lực |
-| Financial unit rule có giải thích | Preview, ưu tiên manual/follow/auto, rule version |
-| Shared cost có căn cứ | Weight 60/40 và phép tính 48/32 |
-| Đối soát tổng PASS | 228 + 152 = 380 USD |
-| Có Unallocated riêng | 20/400 = 5% khi thêm dữ liệu thử |
-| Đồng nhất báo cáo | Billing month/currency/cost type/owner |
-| Không tác động production | Không đổi bill hoặc tài nguyên thật trái quyền |
+| Clear account scope | Account mapping and owners |
+| Accurate Resource Groups | Resource inventory by group |
+| Consistent tag taxonomy | Approved keys/values |
+| Cost allocation keys enabled | Enabled status and effective date |
+| Explained financial unit rules | Preview, manual/follow/auto precedence, rule version |
+| Justified shared costs | 60/40 weights and 48/32 calculations |
+| Total reconciliation PASS | 228 + 152 = 380 USD |
+| Separate Unallocated | 20/400 = 5% when test charge added |
+| Report consistency | Billing month/currency/cost type/owner |
+| Zero production impact | No unauthorized changes to real bills or resources |
 
-## 16. Checklist triển khai trong doanh nghiệp
+## 16. Enterprise Implementation Checklist
 
-- [ ] Đã chọn **showback** hay **chargeback** và người ký duyệt.
-- [ ] Có inventory account, owner và quan hệ Resource Directory / financial management.
-- [ ] Các Resource Groups được tổ chức theo trách nhiệm và lifecycle.
-- [ ] Tags sử dụng keys/values đã chuẩn hóa, có bộ từ điển, ngày hiệu lực.
-- [ ] Những tag dùng để phân bổ đã **Enable** trong Expenses and Costs.
-- [ ] Không coi việc bật tags là có thể sửa bill lịch sử.
-- [ ] Đã kiểm tra khả năng tagging/split theo từng sản phẩm và billing granularity.
-- [ ] Có danh sách rõ direct/shared/unallocated/corporate costs.
-- [ ] Financial Units có precedence, preview, rule version và owner.
-- [ ] Shared cost được phân bổ theo metric/capacity hoặc tỷ lệ đã phê duyệt.
-- [ ] Không double-count shared cost, discount, resource plan hoặc refund.
-- [ ] Cost basis, kỳ, currency và dữ liệu đã chốt được ghi rõ.
-- [ ] Tổng sau phân bổ khớp nguồn, dòng chưa có owner không bị xóa.
-- [ ] Budget/anomaly alerts có người nhận và runbook, không được coi là hard cap.
-- [ ] Quyền đọc bill và sửa tag/cost-center được giới hạn đúng vai trò.
-- [ ] Báo cáo tháng có timestamp, rule version và dấu vết audit.
-- [ ] Có quy trình xử lý tài nguyên thiếu tag, không có owner hoặc chi phí bất thường.
+- [ ] Chosen **showback** or **chargeback** with sign-off approvers.
+- [ ] Maintained account inventory, owners, and Resource Directory / financial management relationships.
+- [ ] Organized Resource Groups by accountability and lifecycle.
+- [ ] Standardized tag keys/values with a controlled dictionary and effective dates.
+- [ ] **Enabled** allocation tags in Expenses and Costs.
+- [ ] Ensured no one assumes enabling tags rewrites historical bills.
+- [ ] Verified tagging/split support per product and billing granularity.
+- [ ] Clearly defined lists of direct/shared/unallocated/corporate costs.
+- [ ] Configured Financial Units with precedence, preview, rule versions, and owners.
+- [ ] Allocated shared costs using metrics/capacity or approved ratios.
+- [ ] Prevented double-counting shared costs, discounts, resource plans, or refunds.
+- [ ] Documented cost basis, period, currency, and data finalization status.
+- [ ] Confirmed post-allocation totals match source totals and unowned lines are never dropped.
+- [ ] Assigned recipients and runbooks to budget/anomaly alerts without treating them as hard caps.
+- [ ] Scoped bill-reading and tag/cost-center editing permissions by role.
+- [ ] Attached timestamps, rule versions, and audit trails to monthly reports.
+- [ ] Established workflows for untagged resources, missing owners, and cost anomalies.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Account, Resource Group và tag khác nhau ở cấp quản trị và mục đích nào?
-2. Một Resource Group tạo trong `shop-prod` có tự dùng được trong `learning-prod` không? Vì sao?
-3. Một ECS có thể đồng thời có tags `project=shop`, `environment=prod` và `cost-center=CC100` không?
-4. Vì sao tài nguyên đã gắn tag nhưng Cost Analysis có thể chưa xuất hiện tag?
-5. Nếu hôm nay mới enable Cost Allocation Tag, bill tháng trước có được tự gán nhãn lại không?
-6. Vì sao dữ liệu Resource Group có thể xem ở Split Bills thay vì Bill Details mới?
-7. Khi chi phí ACK cluster dùng chung nhiều namespace, vì sao cần usage driver thay vì dựa vào một tag cluster?
-8. Shared cost 80 USD với tỷ lệ Shop 60%, Learning 40% phân bổ được bao nhiêu?
-9. Vì sao không được cộng Shared Pool gốc vào tổng sau khi đã phân hết 80 USD?
-10. Manual assignment, follow-allocation và automatic rule có ưu tiên như thế nào?
-11. Lấy tên ECS làm khóa chính cho bill line có rủi ro gì?
-12. Tại sao payable amount và amortized cost không nên gộp mà thiếu giải thích?
-13. Thêm 20 USD chưa có owner làm tổng thành 400 USD: unallocated ratio là bao nhiêu?
-14. Budget alert đạt 100% có tự động ngắt chi phí phát sinh hay không?
-15. Khi Financial Unit rule đổi giữa tháng, tại sao phải giữ ngày hiệu lực và rule version?
-16. Chi phí Shop tăng 20% nhưng số đơn hàng thành công tăng 50% có chắc là hiệu quả tệ hơn không?
+1. At what governance levels and for what purposes do Accounts, Resource Groups, and tags differ?
+2. Can a Resource Group created in `shop-prod` be used automatically in `learning-prod`? Why or why not?
+3. Can a single ECS instance simultaneously carry tags `project=shop`, `environment=prod`, and `cost-center=CC100`?
+4. Why might a tagged resource still not show its tag in Cost Analysis?
+5. If a Cost Allocation Tag is enabled today, will last month's bills automatically be relabeled?
+6. Why might Resource Group data appear in Split Bills instead of the new Bill Details?
+7. When an ACK cluster is shared across multiple namespaces, why is a usage driver needed rather than relying on one cluster tag?
+8. With USD 80 shared cost split 60% Shop and 40% Learning, how much is allocated to each?
+9. Why must the original Shared Pool not be added into the total after all USD 80 has been allocated?
+10. What is the priority order among manual assignment, follow-allocation, and automatic rules?
+11. What is the risk of using the ECS display name as the primary key for bill lines?
+12. Why should payable amount and amortized cost not be combined without explanation?
+13. Adding USD 20 with no owner brings the total to USD 400: what is the unallocated ratio?
+14. Does reaching 100% on a budget alert automatically shut off incurring charges?
+15. When Financial Unit rules change mid-month, why must effective dates and rule versions be preserved?
+16. If Shop costs increase 20% while successful orders increase 50%, has efficiency necessarily worsened?
 
-**Gợi ý:** (1) Account tách trách nhiệm cấp tài khoản; group phân nhóm resource bên trong account; tag hỗ trợ nhiều chiều. (2) Không, group thuộc một account. (3) Có. (4) Tag key chưa được enable, đồng bộ trễ hoặc loại bill chưa hỗ trợ. (5) Không. (6) Khác biệt new/legacy billing console. (7) Bill theo tài nguyên cloud, namespace theo Kubernetes; cần đo CPU/memory/traffic hoặc fixed rule. (8) 48 và 32 USD. (9) Sẽ tính trùng. (10) Manual thường ưu tiên hơn follow rồi automatic theo tài liệu. (11) Tên có thể đổi/trùng. (12) Cost basis khác nhau. (13) 5%. (14) Không. (15) Để tái lập và kiểm toán chargeback. (16) Không; cần xem unit cost.
+**Hints:** (1) Accounts isolate at account level; groups organize resources within an account; tags enable multi-dimensional labeling. (2) No, groups belong to one account. (3) Yes. (4) Tag key not enabled yet, sync delay, or bill type unsupported. (5) No. (6) Differences between new/legacy billing consoles. (7) Cloud bills by cloud resources while namespaces are Kubernetes constructs; requires CPU/memory/traffic metrics or fixed rules. (8) USD 48 and USD 32. (9) It would double-count. (10) Manual typically takes priority over follow, then automatic per documentation. (11) Names can change or collide. (12) Different cost bases. (13) 5%. (14) No. (15) To ensure reproducibility and auditability of chargeback. (16) No; check unit cost.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Các nguồn chính thức dưới đây dùng để kiểm chứng khả năng và thuật ngữ Alibaba Cloud. **Expenses and Costs** đang tồn tại các giao diện **new/legacy** và được nâng cấp theo giai đoạn trong năm 2026; kiểm tra console/edition thực tế trước khi áp dụng cho kỳ tài chính.
+The official sources below verify Alibaba Cloud capabilities and terminology. **Expenses and Costs** currently has both **new/legacy** interfaces undergoing phased upgrades in 2026; verify your actual console/edition before applying to a financial close.
 
-1. [Resource Management — Comparing Resource Directory, Resource Group, and tags](https://www.alibabacloud.com/help/en/resource-management/product-overview/differences-and-relationships-among-the-resource-directory-resource-group-and-tag-services) — ranh giới quản trị.
-2. [Resource Management — Best practices for designing resource groups](https://www.alibabacloud.com/help/en/resource-management/resource-group/use-cases/best-practices-for-designing-resource-groups) — ownership và nhóm tài nguyên.
-3. [Resource Management — Use tags to manage cost allocation](https://www.alibabacloud.com/help/en/resource-management/tag/use-cases/use-tags-to-allocate-costs) — tagging và Cost Analysis.
-4. [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label) — enable và thời gian hiệu lực.
+1. [Resource Management — Comparing Resource Directory, Resource Group, and tags](https://www.alibabacloud.com/help/en/resource-management/product-overview/differences-and-relationships-among-the-resource-directory-resource-group-and-tag-services) — governance boundaries.
+2. [Resource Management — Best practices for designing resource groups](https://www.alibabacloud.com/help/en/resource-management/resource-group/use-cases/best-practices-for-designing-resource-groups) — ownership and grouping resources.
+3. [Resource Management — Use tags to manage cost allocation](https://www.alibabacloud.com/help/en/resource-management/tag/use-cases/use-tags-to-allocate-costs) — tagging and Cost Analysis.
+4. [Expenses and Costs — Cost allocation tags](https://www.alibabacloud.com/help/en/user-center/cost-label) — enablement and effective timing.
 5. [Expenses and Costs — Financial units](https://www.alibabacloud.com/help/en/user-center/cost-center-1) — Cost Center, rule priority, shared allocation.
-6. [Expenses and Costs — Split bill details](https://www.alibabacloud.com/help/en/user-center/splitting-bill) — bucket, domain, snapshots và split item.
-7. [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) — lọc theo account, group, tag.
-8. [Expenses and Costs — View and analyze bills](https://www.alibabacloud.com/help/en/user-center/bill-view) — billing period, bill types và cột Resource Group.
-9. [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown) — các loại chi phí và amortization.
-10. [Expenses and Costs — Amortized cost](https://www.alibabacloud.com/help/en/user-center/amortized-cost) — chi phí theo thời gian.
-11. [Expenses and Costs — Budget management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — budget và cảnh báo actual/forecast.
-12. [Expenses and Costs — Cost alerts](https://www.alibabacloud.com/help/en/user-center/cost-alert) — high spending, anomaly và các cảnh báo.
-13. [Expenses and Costs — Cost allocation use cases](https://www.alibabacloud.com/help/en/user-center/revenue-management/) — chi phí chung và plans.
-14. [Expenses and Costs — Console upgrade](https://www.alibabacloud.com/help/en/user-center/product-overview/announcement-cost-and-cost-new-version-of-console-grayscale-upgrade) — sự khác biệt giữa new/legacy console.
+6. [Expenses and Costs — Split bill details](https://www.alibabacloud.com/help/en/user-center/splitting-bill) — buckets, domains, snapshots, and split items.
+7. [Expenses and Costs — Cost Analysis](https://www.alibabacloud.com/help/en/user-center/cost-analysis/) — filtering by account, group, tag.
+8. [Expenses and Costs — View and analyze bills](https://www.alibabacloud.com/help/en/user-center/bill-view) — billing periods, bill types, and Resource Group column.
+9. [Expenses and Costs — Cost Details](https://www.alibabacloud.com/help/en/user-center/cost-breakdown) — cost types and amortization.
+10. [Expenses and Costs — Amortized cost](https://www.alibabacloud.com/help/en/user-center/amortized-cost) — spreading costs over time.
+11. [Expenses and Costs — Budget management](https://www.alibabacloud.com/help/en/user-center/how-to-manage-a-budget) — budgets and actual/forecast alerts.
+12. [Expenses and Costs — Cost alerts](https://www.alibabacloud.com/help/en/user-center/cost-alert) — high spending, anomaly, and other alerts.
+13. [Expenses and Costs — Cost allocation use cases](https://www.alibabacloud.com/help/en/user-center/revenue-management/) — shared costs and plans.
+14. [Expenses and Costs — Console upgrade](https://www.alibabacloud.com/help/en/user-center/product-overview/announcement-cost-and-cost-new-version-of-console-grayscale-upgrade) — differences between new and legacy consoles.

@@ -1,80 +1,80 @@
-# Ngôn ngữ Painless và các ngữ cảnh thực thi
+# Painless Language and Execution Contexts
 
-## 1. Painless là gì?
+## 1. What is Painless?
 
-Painless là ngôn ngữ scripting mặc định của Elasticsearch, được thiết kế để thực thi các phép tính và thao tác dữ liệu trong những điểm mở rộng của Elasticsearch. Cú pháp có nhiều nét giống Java, chạy trên JVM và được biên dịch thành bytecode trước khi thực thi.
+Painless is Elasticsearch's default scripting language, designed to execute calculations and data operations within Elasticsearch extension points. Its syntax closely resembles Java, runs on the JVM, and is compiled into bytecode before execution.
 
-Painless được dùng trong nhiều công việc:
+Painless is used for many tasks:
 
-- Tính điểm relevance tùy chỉnh khi tìm kiếm.
-- Tạo giá trị field động tại thời điểm query bằng runtime fields.
-- Trả thêm giá trị tính toán cho từng hit bằng script fields.
-- Sắp xếp document theo công thức riêng.
-- Kiểm tra điều kiện bằng script query.
-- Biến đổi document trong ingest pipeline.
-- Thêm, sửa hoặc xóa field qua Update API, Update By Query và Reindex API.
-- Tính toán metric hoặc pipeline aggregation.
-- Viết điều kiện và transform cho Watcher.
+- Calculating custom relevance scores during search.
+- Creating dynamic field values at query time using runtime fields.
+- Returning additional computed values for each hit using script fields.
+- Sorting documents using a custom formula.
+- Checking conditions using a script query.
+- Transforming documents in an ingest pipeline.
+- Adding, modifying, or deleting fields via the Update API, Update By Query, and Reindex API.
+- Computing metric or pipeline aggregations.
+- Writing conditions and transforms for Watcher.
 
-Điểm quan trọng nhất khi học Painless là **execution context (ngữ cảnh thực thi)**. Cùng một đoạn cú pháp có thể hợp lệ trong context này nhưng không hợp lệ ở context khác, vì mỗi context quy định:
+The most important concept when learning Painless is the **execution context**. The same syntax snippet may be valid in one context but invalid in another, because each context defines:
 
-1. Biến nào được cung cấp, ví dụ **doc**, **ctx**, **params**, **_score**, **state**.
-2. Những lớp Java và phương thức nào được phép gọi.
-3. Script được phép đọc hoặc sửa dữ liệu nào.
-4. Kiểu kết quả mà script phải trả về, ví dụ **boolean**, **double**, **String**, **void** hoặc giá trị do **emit()** phát ra.
+1. Which variables are provided, such as **doc**, **ctx**, **params**, **_score**, and **state**.
+2. Which Java classes and methods are allowed to be called.
+3. Which data the script is allowed to read or modify.
+4. The result type the script must return, such as **boolean**, **double**, **String**, **void**, or values emitted by **emit()**.
 
-Ví dụ, runtime field script phải gọi emit(value) để tạo giá trị field; score script phải trả về một số; script query phải trả về boolean; ingest script sửa document thông qua ctx; update script sửa ctx._source. Không thể lấy một script của context này rồi dán nguyên vào context khác mà không kiểm tra các quy tắc đó.
+For example, a runtime field script must call `emit(value)` to produce a field value; a score script must return a number; a script query must return a boolean; an ingest script modifies the document through `ctx`; an update script modifies `ctx._source`. You cannot take a script from one context and paste it directly into another without checking these rules.
 
-Bài thuộc chương **Script và trường tính toán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối cú pháp Painless, kiểu dữ liệu, collections, doc values, _source, runtime fields, script fields, scoring, sorting, ingest, update, aggregations, bảo mật, hiệu năng và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Scripting and Computed Fields** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content connects Painless syntax, data types, collections, doc values, `_source`, runtime fields, script fields, scoring, sorting, ingest, update, aggregations, security, performance, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả Painless, sandbox, compilation và API allowlist.
-2. Đọc cú pháp Java-like, def, kiểu dữ liệu, Map/List và vòng lặp.
-3. Phân biệt doc, params['_source'] và ctx._source.
-4. Nhận biết input, side effects và return type của các context quan trọng.
-5. Viết runtime field bằng emit() và kiểm tra field thiếu dữ liệu.
-6. Dùng script fields, script query, script score và script sort đúng mục đích.
-7. Biến đổi document bằng ingest pipeline và Update API.
-8. Viết bucket script và hiểu các giai đoạn scripted metric.
-9. Dùng params và stored scripts để tái sử dụng mã đã biên dịch.
-10. Kiểm soát script types, script contexts và expensive queries.
-11. Chẩn đoán lỗi compile/runtime và tối ưu chi phí script.
-12. Tích hợp Painless với Elasticsearch Java API Client và Spring Data Elasticsearch.
+1. Describe Painless, its sandbox, compilation, and API allowlist.
+2. Read Java-like syntax, `def`, data types, `Map`/`List`, and loops.
+3. Distinguish between `doc`, `params['_source']`, and `ctx._source`.
+4. Identify the inputs, side effects, and return types of key contexts.
+5. Write a runtime field using `emit()` and check for missing field data.
+6. Use script fields, script queries, script scores, and script sorts for their intended purposes.
+7. Transform documents using ingest pipelines and the Update API.
+8. Write bucket scripts and understand the phases of scripted metrics.
+9. Use `params` and stored scripts to reuse compiled code.
+10. Control script types, script contexts, and expensive queries.
+11. Diagnose compile/runtime errors and optimize script cost.
+12. Integrate Painless with the Elasticsearch Java API Client and Spring Data Elasticsearch.
 
-**Quy tắc cần nhớ:** context quyết định biến, quyền và kiểu trả về. Trước khi viết script, hãy xác định script chạy ở đâu và đọc tài liệu context tương ứng.
+**Rule to remember:** the context determines variables, permissions, and return types. Before writing a script, identify where the script runs and read the corresponding context documentation.
 
-## 2. Mô hình Painless và compilation
+## 2. Painless Model and Compilation
 
-### 2.1. Từ source đến bytecode
+### 2.1. From source to bytecode
 
-Một script Painless thường được gửi trong request JSON hoặc được lưu dưới dạng stored script. Elasticsearch phân tích cú pháp, kiểm tra các API được phép, biên dịch source thành bytecode và thực thi trong context của thao tác gọi script.
+A Painless script is typically sent inside a JSON request or saved as a stored script. Elasticsearch parses the syntax, checks allowed APIs, compiles the source into bytecode, and executes it within the context of the calling operation.
 
 ~~~mermaid
 flowchart TD
-    A["Script source + params"] --> B["Chọn execution context"]
-    B --> C["Parse và kiểm tra cú pháp"]
-    C --> D["Kiểm tra API allowlist"]
-    D --> E["Compile thành JVM bytecode"]
+    A["Script source + params"] --> B["Select execution context"]
+    B --> C["Parse and validate syntax"]
+    C --> D["Check API allowlist"]
+    D --> E["Compile to JVM bytecode"]
     E --> F["Script cache"]
-    F --> G["Thực thi trên document / bucket"]
-    G --> H["Giá trị, score hoặc side effect"]
+    F --> G["Execute on document / bucket"]
+    G --> H["Value, score, or side effect"]
 ~~~
 
-Elasticsearch cache các script đã biên dịch để tránh compile lại mỗi lần request. Khi source không đổi, các request có thể tái sử dụng compiled script. Thay đổi giá trị đầu vào nên được truyền qua params thay vì sửa source.
+Elasticsearch caches compiled scripts to avoid recompiling on every request. When the source remains unchanged, requests can reuse the compiled script. Varying input values should be passed via `params` instead of modifying the source.
 
-### 2.2. Painless giống Java ở điểm nào?
+### 2.2. How is Painless similar to Java?
 
-Painless hỗ trợ nhiều cấu trúc quen thuộc:
+Painless supports many familiar constructs:
 
-- Biến có kiểu như int, long, double, boolean, String.
-- Biểu thức số học, logic và so sánh.
-- if, else, for, while, return.
-- Mảng, Map, List và một số API collection.
-- Hàm và lambda trong phạm vi được hỗ trợ.
-- Các lớp Java được context cho phép.
+- Typed variables such as `int`, `long`, `double`, `boolean`, and `String`.
+- Arithmetic, logical, and comparison expressions.
+- `if`, `else`, `for`, `while`, `return`.
+- Arrays, `Map`, `List`, and several collection APIs.
+- Functions and lambdas within supported scope.
+- Java classes allowed by the context.
 
-Ví dụ:
+Example:
 
 ~~~java
 long quantity = 3L;
@@ -88,44 +88,44 @@ if (total >= 300000.0) {
 return "single";
 ~~~
 
-Đây là cú pháp Painless dùng trong context có kiểu trả về tương thích với String, chẳng hạn script field. Cùng code đó sẽ không phù hợp với runtime field kiểu long hoặc score context.
+This is Painless syntax used in a context with a return type compatible with `String`, such as a script field. The same code would not be suitable for a `long`-typed runtime field or a score context.
 
-### 2.3. Painless không phải toàn bộ Java
+### 2.3. Painless is not all of Java
 
-Painless dùng cú pháp quen thuộc nhưng không mở toàn bộ JVM cho script. Một số khác biệt:
+Painless uses familiar syntax, but it does not expose the entire JVM to scripts. Key differences include:
 
-- Chỉ các lớp, phương thức và field nằm trong allowlist mới được phép.
-- Không được dùng reflection tùy ý.
-- Không truy cập tùy ý filesystem, network, process hoặc system resources.
-- Không được tạo luồng thực thi tùy ý.
-- Một số Java APIs có thể không khả dụng trong một context dù context khác hỗ trợ.
-- Kiểu trả về và biến được cấp phụ thuộc context.
+- Only classes, methods, and fields on the allowlist are permitted.
+- Arbitrary reflection is not allowed.
+- Arbitrary access to the filesystem, network, processes, or system resources is not allowed.
+- Arbitrary execution threads cannot be created.
+- Some Java APIs may not be available in one context even if another context supports them.
+- Return types and provided variables depend on the context.
 
-Mục tiêu là cho phép logic nghiệp vụ có kiểm soát trong Elasticsearch mà không biến script thành chương trình tùy ý chạy trên node.
+The goal is to enable controlled business logic inside Elasticsearch without turning scripts into arbitrary programs running on a node.
 
-### 2.4. Context quyết định khả năng truy cập
+### 2.4. Context determines accessibility
 
-Không giả định mọi biến đều có trong mọi script:
+Do not assume every variable exists in every script:
 
-| Biến | Vai trò thường gặp | Context tiêu biểu |
+| Variable | Common Role | Typical Context |
 |---|---|---|
-| params | Giá trị do request truyền vào, chỉ đọc | Hầu hết context |
-| doc | Field values của document hiện tại qua doc values | Search, sort, score, runtime, aggregation |
-| params['_source'] | JSON document được đọc dưới dạng Map/List | Script field, runtime field và một số search contexts |
-| ctx | Map đại diện document/context có thể sửa trong một số context | Ingest, update, update by query, reindex |
-| ctx._source | Nội dung document được lưu, có thể sửa trong update contexts | Update, update by query, reindex |
-| _score | Score hiện tại của document | Score, sort và context có hỗ trợ |
-| state | Trạng thái tích lũy của một shard | Scripted metric init/map/combine |
-| states | Kết quả combine từ các shard | Scripted metric reduce |
-| emit() | Phát ra giá trị runtime field | Runtime field |
+| params | Read-only values passed by the request | Most contexts |
+| doc | Field values of the current document via doc values | Search, sort, score, runtime, aggregation |
+| params['_source'] | JSON document read as a Map/List | Script field, runtime field, and some search contexts |
+| ctx | Mutable Map representing the document/context in some contexts | Ingest, update, update by query, reindex |
+| ctx._source | Stored document content, mutable in update contexts | Update, update by query, reindex |
+| _score | Current score of the document | Score, sort, and supporting contexts |
+| state | Accumulated state of a shard | Scripted metric init/map/combine |
+| states | Combine results from shards | Scripted metric reduce |
+| emit() | Emits a runtime field value | Runtime field |
 
-Một script chỉ được dùng các biến mà context cụ thể cung cấp. Khi gặp lỗi Variable is not defined, trước hết hãy kiểm tra context và tài liệu biến của context đó.
+A script may only use the variables provided by its specific context. When encountering a `Variable is not defined` error, first check the context and the variable documentation for that context.
 
-## 3. Cú pháp, kiểu dữ liệu và collections
+## 3. Syntax, Data Types, and Collections
 
-### 3.1. Khai báo biến
+### 3.1. Declaring variables
 
-Có thể khai báo kiểu rõ ràng:
+Types can be declared explicitly:
 
 ~~~java
 int retryCount = 3;
@@ -135,18 +135,18 @@ boolean active = true;
 String category = "audio";
 ~~~
 
-Kiểu rõ ràng giúp đọc code và phát hiện lỗi chuyển kiểu sớm. Painless cũng hỗ trợ def cho biến có kiểu xác định tại runtime:
+Explicit types improve readability and help catch type conversion errors early. Painless also supports `def` for variables whose type is determined at runtime:
 
 ~~~java
 def value = params['threshold'];
 def source = params['_source'];
 ~~~
 
-def tiện khi xử lý Map/List hoặc dữ liệu JSON có cấu trúc không cố định. Tuy nhiên, lạm dụng def có thể làm lỗi kiểu chỉ xuất hiện khi script chạy trên document thực.
+`def` is convenient when working with `Map`/`List` or JSON data with non-fixed structure. However, overusing `def` can cause type errors to surface only when the script executes on real documents.
 
-### 3.2. Chuyển kiểu và phép chia
+### 3.2. Type casting and division
 
-Cẩn thận với phép chia số nguyên. Nếu cả hai toán hạng là số nguyên, kết quả có thể bị cắt phần thập phân.
+Be careful with integer division. If both operands are integers, the fractional part can be truncated.
 
 ~~~java
 long revenue = 1000L;
@@ -156,13 +156,13 @@ double average = (double) revenue / orders;
 return average;
 ~~~
 
-Trong các công thức tỷ lệ, phần trăm và trung bình, hãy chuyển một toán hạng sang double trước khi chia.
+In ratio, percentage, and average formulas, cast one operand to `double` before dividing.
 
-Với số tiền, nên lưu theo đơn vị nhỏ nhất (ví dụ đồng hoặc cent) dưới dạng integer/long để tránh sai số floating point. Chỉ chuyển sang double khi thực hiện công thức cần phần thập phân và xác định rõ quy tắc làm tròn.
+For monetary amounts, store values in the smallest unit (such as dong or cents) as integer/`long` to avoid floating-point precision errors. Only convert to `double` when performing formulas that require decimals and clearly define the rounding rules.
 
-### 3.3. Map và List
+### 3.3. Map and List
 
-Painless hỗ trợ truy cập collection theo cú pháp ngắn:
+Painless supports shorthand syntax for accessing collections:
 
 ~~~java
 def order = params['order'];
@@ -170,9 +170,9 @@ def status = order.status;
 def firstItem = order.items[0];
 ~~~
 
-Cú pháp tương đương với việc truy cập key của Map và index của List trong các trường hợp tương ứng. Có thể dùng map['key'] khi key có dấu chấm, ký tự đặc biệt hoặc cần biểu đạt rõ ràng.
+This syntax is equivalent to accessing a `Map` key or a `List` index in the respective cases. You can use `map['key']` when the key contains dots, special characters, or when you want explicit notation.
 
-Trong ingest/update context, ctx và ctx._source là các cấu trúc Map/List biểu diễn JSON. Ví dụ:
+In ingest/update contexts, `ctx` and `ctx._source` are `Map`/`List` structures representing JSON. Example:
 
 ~~~java
 ctx._source.status = "processed";
@@ -182,11 +182,11 @@ ctx._source.audit = [
 ];
 ~~~
 
-Không nhầm Map của _source với doc values. doc dùng cách truy cập field đã được index/doc values; _source giữ cấu trúc JSON ban đầu.
+Do not confuse the `_source` Map with doc values. `doc` accesses indexed/doc-values fields; `_source` preserves the original JSON structure.
 
-### 3.4. Vòng lặp
+### 3.4. Loops
 
-Ví dụ duyệt một List:
+Example of iterating over a `List`:
 
 ~~~java
 long total = 0L;
@@ -198,13 +198,13 @@ for (value in params['amounts']) {
 return total;
 ~~~
 
-Vòng lặp hữu ích cho logic nhỏ trên một collection giới hạn. Tránh lặp qua mảng rất lớn hoặc tạo vòng lặp lồng nhau trên mỗi document trong search context.
+Loops are useful for small logic over a bounded collection. Avoid iterating over very large arrays or creating nested loops per document in a search context.
 
-### 3.5. So sánh và equality
+### 3.5. Comparisons and equality
 
-Painless hỗ trợ các toán tử quen thuộc như +, -, *, /, %, &&, ||, !, >, >=, <, <=.
+Painless supports familiar operators such as `+`, `-`, `*`, `/`, `%`, `&&`, `||`, `!`, `>`, `>=`, `<`, `<=`.
 
-Với object, == thường kiểm tra equality theo nội dung (equals) trong các trường hợp được hỗ trợ. === dùng để so sánh identity/reference. Với chuỗi, nên dùng == để so sánh nội dung:
+For objects, `==` typically checks content equality (`equals`) in supported cases. `===` checks identity/reference equality. For strings, use `==` to compare content:
 
 ~~~java
 if (doc['status'].value == 'published') {
@@ -213,11 +213,11 @@ if (doc['status'].value == 'published') {
 return false;
 ~~~
 
-Không dùng so sánh reference cho hai chuỗi chỉ vì chúng có cùng nội dung.
+Do not use reference comparison for two strings just because they have the same content.
 
-### 3.6. Hàm và biểu thức
+### 3.6. Functions and expressions
 
-Có thể tách logic thành hàm để giảm lặp trong một script:
+Logic can be extracted into functions to reduce duplication within a script:
 
 ~~~java
 double marginRate(double revenue, double cost) {
@@ -231,30 +231,30 @@ double marginRate(double revenue, double cost) {
 return marginRate(params.revenue, params.cost);
 ~~~
 
-Hàm trong Painless vẫn chịu giới hạn của context. Hàm chỉ giúp tổ chức logic; nó không làm script chạy một lần thay vì chạy trên từng document.
+Functions in Painless are still subject to context restrictions. Functions only organize logic; they do not make a script run once instead of per document.
 
-## 4. Đọc dữ liệu: doc, _source và ctx._source
+## 4. Reading Data: doc, _source, and ctx._source
 
-Đây là phần quan trọng nhất khi chuyển script giữa các context.
+This is the most critical aspect when moving scripts across contexts.
 
-### 4.1. doc: truy cập field qua doc values
+### 4.1. doc: reading fields via doc values
 
-Trong search, sort, score và nhiều aggregation contexts, doc cung cấp field values của document hiện tại:
+In search, sort, score, and many aggregation contexts, `doc` provides the field values of the current document:
 
 ~~~java
 long price = doc['price_minor'].value;
 ~~~
 
-doc có các đặc điểm:
+Characteristics of `doc`:
 
-- Chỉ đọc.
-- Truy cập field qua dữ liệu đã index/doc values.
-- Thích hợp cho keyword, numeric, date và field có doc values.
-- Không phải JSON tree nguyên bản.
-- Với field multi-valued, .value lấy một giá trị; có thể dùng .get(index) để lấy phần tử cụ thể.
-- Cần kiểm tra field có giá trị trước khi đọc .value.
+- Read-only.
+- Accesses fields via indexed data / doc values.
+- Suitable for `keyword`, numeric, `date`, and fields with doc values.
+- Not the raw JSON tree.
+- For multi-valued fields, `.value` retrieves one value; `.get(index)` can retrieve a specific element.
+- You must check whether a field has a value before reading `.value`.
 
-Kiểm tra an toàn:
+Safe check:
 
 ~~~java
 if (doc['price_minor'].size() == 0) {
@@ -264,90 +264,90 @@ if (doc['price_minor'].size() == 0) {
 return doc['price_minor'].value;
 ~~~
 
-Field không tồn tại trong mapping hoặc không có doc value có thể gây lỗi khi truy cập. Với text field, hãy dùng keyword subfield hoặc dữ liệu phù hợp thay vì mặc định rằng doc['title'] có thể đọc như chuỗi.
+Accessing a field that does not exist in the mapping or has no doc values can cause an error. For `text` fields, use a `keyword` subfield or appropriate data instead of assuming `doc['title']` can be read as a string.
 
-### 4.2. _source: cấu trúc JSON gốc
+### 4.2. _source: the original JSON structure
 
-_source chứa document JSON được gửi lúc index. Trong một số search contexts như script fields/runtime fields, có thể truy cập nội dung này qua:
+`_source` contains the JSON document sent at index time. In certain search contexts such as script fields/runtime fields, this content can be accessed via:
 
 ~~~java
 def title = params['_source']['title'];
 ~~~
 
-_source hữu ích khi cần đọc cấu trúc JSON hoặc object lồng nhau mà doc values không biểu diễn trực tiếp. Tuy nhiên, đọc _source thường tốn chi phí hơn so với truy cập doc values.
+`_source` is useful when reading JSON structures or nested objects that doc values do not directly represent. However, reading `_source` is generally more expensive than accessing doc values.
 
-Đừng đọc toàn bộ _source trong script nếu chỉ cần một field numeric có doc values.
+Do not read the entire `_source` in a script if you only need a single numeric field that has doc values.
 
-### 4.3. ctx._source: document có thể sửa
+### 4.3. ctx._source: mutable document
 
-Trong update contexts, ctx._source là Map/List chứa document được phép sửa:
+In update contexts, `ctx._source` is a `Map`/`List` containing the mutable document:
 
 ~~~java
 ctx._source.status = "archived";
 ctx._source.archived_at = ctx._now;
 ~~~
 
-Khác với doc, ctx._source cho phép thay đổi dữ liệu document trong các context hỗ trợ side effects như update, update by query hoặc reindex.
+Unlike `doc`, `ctx._source` allows modifying document data in contexts that support side effects, such as update, update by query, or reindex.
 
-Trong ingest context, document hiện tại được đại diện bởi ctx trực tiếp:
+In an ingest context, the current document is represented directly by `ctx`:
 
 ~~~java
 ctx.normalized_title = ctx.title.toLowerCase().trim();
 ~~~
 
-Ingest context không cần ctx._source.title; field nằm ngay trong ctx.
+The ingest context does not need `ctx._source.title`; fields live directly on `ctx`.
 
-### 4.4. Bảng phân biệt nhanh
+### 4.4. Quick comparison table
 
-| Cách truy cập | Dữ liệu | Đọc | Sửa | Dùng khi |
+| Access Method | Data | Read | Modify | When to Use |
 |---|---|---:|---:|---|
-| doc['field'] | Field values đã index/doc values | Có | Không | Search, score, sort, runtime, aggregation |
-| params['_source'] | JSON gốc dạng Map/List | Có | Không | Script field/runtime hoặc context hỗ trợ |
-| ctx | Document trong ingest pipeline | Có | Có | Biến đổi trước khi index |
-| ctx._source | JSON gốc của document update/reindex | Có | Có | Update, update by query, reindex |
+| doc['field'] | Indexed field values / doc values | Yes | No | Search, score, sort, runtime, aggregation |
+| params['_source'] | Original JSON as Map/List | Yes | No | Script field/runtime or supporting contexts |
+| ctx | Document in ingest pipeline | Yes | Yes | Transforming before indexing |
+| ctx._source | Original JSON in update/reindex | Yes | Yes | Update, update by query, reindex |
 
-Không thay doc bằng ctx._source theo thói quen. Context có thể không cung cấp biến đó và kiểu dữ liệu của hai cách truy cập khác nhau.
+Do not replace `doc` with `ctx._source` out of habit. The context may not provide that variable, and the data types of the two access methods differ.
 
-## 5. Execution context là hợp đồng của script
+## 5. Execution Context Is the Script Contract
 
-### 5.1. Bảng các context thường gặp
+### 5.1. Common contexts table
 
-| Context | Dùng cho | Input chính | Kiểu kết quả / side effect |
+| Context | Used For | Primary Inputs | Result Type / Side Effect |
 |---|---|---|---|
-| field | Script fields | doc, params, params['_source'] | Trả Object cho hit |
-| runtime | Runtime fields | doc, params, params['_source'] | Gọi emit(value), không return giá trị |
-| score | Script score/function score | doc, params, _score | Trả double không âm |
-| filter | Script query | doc, params | Trả boolean |
-| sort | Script sort | doc, params, _score | Trả double hoặc String theo sort type |
-| ingest | Script processor | ctx, params | Sửa document trong ctx, không return |
-| update | Update API | ctx._source, ctx.op, params | Sửa document hoặc đổi operation |
-| update_by_query | Update By Query | ctx._source, ctx.op, params | Sửa document khớp query |
-| reindex | Reindex API | ctx._source, metadata và params | Biến đổi document đích |
-| bucket_script | Pipeline aggregation | params chứa bucket paths | Trả numeric value |
-| bucket_selector | Lọc bucket | params chứa bucket paths | Trả boolean |
-| scripted_metric | Metric aggregation tùy chỉnh | state, doc, states, params tùy phase | Giá trị tổng hợp qua các phase |
+| field | Script fields | doc, params, params['_source'] | Returns Object for the hit |
+| runtime | Runtime fields | doc, params, params['_source'] | Calls emit(value), no return value |
+| score | Script score / function score | doc, params, _score | Returns non-negative double |
+| filter | Script query | doc, params | Returns boolean |
+| sort | Script sort | doc, params, _score | Returns double or String matching sort type |
+| ingest | Script processor | ctx, params | Modifies document in ctx, no return |
+| update | Update API | ctx._source, ctx.op, params | Modifies document or changes operation |
+| update_by_query | Update By Query | ctx._source, ctx.op, params | Modifies documents matching query |
+| reindex | Reindex API | ctx._source, metadata, and params | Transforms destination document |
+| bucket_script | Pipeline aggregation | params containing bucket paths | Returns numeric value |
+| bucket_selector | Bucket filtering | params containing bucket paths | Returns boolean |
+| scripted_metric | Custom metric aggregation | state, doc, states, params per phase | Aggregated value across phases |
 
-Bảng này là bản đồ định hướng. Mỗi context còn có các biến và API chi tiết riêng; khi triển khai, hãy kiểm tra tài liệu context tương ứng với phiên bản Elasticsearch đang chạy.
+This table is a navigational map. Each context also has its own specific variables and APIs; when implementing, check the context documentation for your running Elasticsearch version.
 
-### 5.2. Vì sao context quan trọng?
+### 5.2. Why does context matter?
 
-Giả sử có công thức:
+Suppose you have the formula:
 
 ~~~java
 return doc['gross_minor'].value - doc['cost_minor'].value;
 ~~~
 
-Công thức này có thể dùng trong script field vì context đó cho phép đọc doc và trả Object. Nếu chuyển sang runtime field, phải phát giá trị bằng emit(...). Nếu chuyển sang ingest, phải đọc các field trong ctx và gán field mới. Nếu chuyển sang update, phải sửa ctx._source.
+This formula can be used in a script field because that context allows reading `doc` and returning an `Object`. If moved to a runtime field, it must emit the value via `emit(...)`. If moved to ingest, it must read fields from `ctx` and assign a new field. If moved to update, it must modify `ctx._source`.
 
-Cùng một phép tính nghiệp vụ nhưng cách viết và thời điểm thực thi khác nhau.
+The business calculation is the same, but the syntax and execution timing are different.
 
-## 6. Script fields: tính giá trị trong fetch phase
+## 6. Script Fields: Computing Values in the Fetch Phase
 
-### 6.1. Script fields dùng để làm gì?
+### 6.1. What are script fields used for?
 
-script_fields thêm giá trị tùy chỉnh vào phần fields của mỗi hit sau khi Elasticsearch đã chọn document. Chúng phù hợp khi frontend cần một giá trị tính toán chỉ để hiển thị cho một số hit được trả về.
+`script_fields` add custom values to the `fields` section of each hit after Elasticsearch has selected the documents. They are suitable when the frontend needs a computed value solely for display on a small number of returned hits.
 
-Ví dụ tính margin:
+Example calculating margin:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -371,34 +371,34 @@ Content-Type: application/json
 }
 ~~~
 
-Script trả null nếu thiếu một trong hai field. Trong response, giá trị script field xuất hiện trong hits.hits[].fields, thường dưới dạng mảng.
+The script returns `null` if either field is missing. In the response, the script field value appears under `hits.hits[].fields`, typically as an array.
 
-### 6.2. Script field không phải runtime field
+### 6.2. A script field is not a runtime field
 
-Script field chỉ trang trí các hits đã được chọn ở fetch phase. Không thể dùng nó như field để lọc document trước khi chọn hits hoặc làm aggregation.
+Script fields only decorate hits already selected during the fetch phase. They cannot be used as fields to filter documents before selecting hits or to run aggregations.
 
-Nếu cần field tính toán tham gia query/filter, aggregation, sort hoặc truy xuất qua fields theo runtime mapping, hãy cân nhắc runtime field. Nếu phép tính được dùng thường xuyên và có thể materialize, có thể lưu field thật trong ingest pipeline.
+If a computed field needs to participate in queries/filters, aggregations, sorting, or be retrieved via `fields` using a runtime mapping, consider a runtime field. If the calculation is used frequently and can be materialized, you can store a real field in an ingest pipeline.
 
-### 6.3. Chỉ trả dữ liệu cần thiết
+### 6.3. Return only what is needed
 
-Script field không nên dùng để tính một object lớn hoặc lặp qua nhiều dữ liệu không cần thiết. Hãy giới hạn size, chỉ trả những script fields mà client cần và tránh dùng _source khi doc values đủ đáp ứng.
+Script fields should not be used to compute large objects or iterate over unnecessary data. Limit `size`, return only the script fields the client needs, and avoid `_source` when doc values are sufficient.
 
-## 7. Runtime fields: field tính tại query time
+## 7. Runtime Fields: Fields Computed at Query Time
 
-### 7.1. Runtime field là gì?
+### 7.1. What is a runtime field?
 
-Runtime field là field được tính khi query chạy thay vì lưu sẵn trong inverted index/doc values. Có thể định nghĩa runtime field:
+A runtime field is a field computed when a query runs rather than pre-stored in the inverted index/doc values. Runtime fields can be defined:
 
-- Trong mapping của index để tái sử dụng.
-- Trong runtime_mappings của một search request để phục vụ một truy vấn cụ thể.
+- In the index mapping for reuse.
+- In `runtime_mappings` of a search request for a specific query.
 
-Runtime fields có thể tham gia query, filter, aggregation, sort và được lấy qua fields. Chúng giúp thêm field vào schema mà không cần reindex document, nhưng chi phí tính toán được trả ở query time.
+Runtime fields can participate in queries, filters, aggregations, sorting, and be retrieved via `fields`. They allow adding fields to the schema without reindexing documents, though the computation cost is paid at query time.
 
-### 7.2. Runtime field dùng emit()
+### 7.2. Runtime fields use emit()
 
-Runtime field script không trả giá trị bằng return. Nó gọi emit(value) để phát ra một hoặc nhiều giá trị phù hợp với kiểu field.
+A runtime field script does not return values using `return`. It calls `emit(value)` to emit one or more values matching the field type.
 
-Ví dụ mapping-level runtime field tính margin:
+Example of a mapping-level runtime field calculating margin:
 
 ~~~http
 PUT lab_painless_orders_001/_mapping
@@ -440,17 +440,17 @@ Content-Type: application/json
 }
 ~~~
 
-Trong runtime context:
+In the runtime context:
 
-- emit là phương thức bắt buộc để tạo giá trị.
-- Có thể gọi emit nhiều lần nếu runtime field có nhiều giá trị.
-- Không được gọi emit(null).
-- Nếu field nguồn thiếu hoặc không hợp lệ, bỏ qua emit.
-- Kiểu giá trị emit phải tương thích với type của runtime field.
+- `emit` is the required method to produce a value.
+- `emit` can be called multiple times if the runtime field is multi-valued.
+- `emit(null)` must not be called.
+- If source fields are missing or invalid, skip calling `emit`.
+- The emitted value's type must be compatible with the runtime field's `type`.
 
-### 7.3. Truy vấn runtime field
+### 7.3. Querying a runtime field
 
-Sau khi mapping được cập nhật, có thể lấy field như field thông thường:
+After the mapping is updated, the field can be queried like a regular field:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -478,7 +478,7 @@ Content-Type: application/json
 }
 ~~~
 
-Runtime field cũng có thể dùng trong aggregation:
+Runtime fields can also be used in aggregations:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -496,11 +496,11 @@ Content-Type: application/json
 }
 ~~~
 
-Elasticsearch chạy script để tính giá trị runtime cho document tham gia aggregation. Nếu query nền quá rộng, chi phí có thể đáng kể.
+Elasticsearch runs the script to compute the runtime value for documents participating in the aggregation. If the base query is too broad, the cost can be significant.
 
-### 7.4. Runtime mapping ở cấp request
+### 7.4. Request-level runtime mappings
 
-Nếu chỉ cần field cho một truy vấn, không nhất thiết phải thay đổi mapping:
+If a field is only needed for a single query, you do not have to modify the mapping:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -543,30 +543,30 @@ Content-Type: application/json
 }
 ~~~
 
-Request-level runtime field chỉ tồn tại trong request đó. Nó không thay đổi mapping lâu dài.
+A request-level runtime field only exists for that request. It does not permanently change the mapping.
 
-### 7.5. Runtime field hay indexed field?
+### 7.5. Runtime field or indexed field?
 
-| Tiêu chí | Runtime field | Indexed/materialized field |
+| Criterion | Runtime Field | Indexed/Materialized Field |
 |---|---|---|
-| Thời điểm tính | Query time | Ingest/update time |
-| Reindex dữ liệu cũ | Không cần để bắt đầu dùng | Cần backfill/reindex nếu field mới phải có trên dữ liệu cũ |
-| Dung lượng index | Không thêm giá trị runtime vào index như field vật lý | Tốn dung lượng index/doc values |
-| Query/filter/aggregation | Linh hoạt nhưng có chi phí script | Thường nhanh hơn |
-| Khi logic thay đổi | Sửa script/mapping | Cần cập nhật dữ liệu đã lưu |
-| Phù hợp | Khám phá dữ liệu, logic ít dùng, chuyển đổi dần | Field thường xuyên query, filter, sort hoặc aggregate |
+| Computation time | Query time | Ingest/update time |
+| Reindexing old data | Not required to start using | Requires backfill/reindex if new field is needed on old data |
+| Index storage | Does not store runtime values in index like a physical field | Consumes index/doc values storage |
+| Query/filter/aggregation | Flexible, but incurs script cost | Usually faster |
+| When logic changes | Edit script/mapping | Requires updating stored data |
+| Best suited for | Data exploration, rarely used logic, gradual transitions | Fields frequently queried, filtered, sorted, or aggregated |
 
-Một chiến lược thực tế là dùng runtime field để kiểm chứng logic và khám phá dữ liệu. Khi công thức ổn định và được sử dụng thường xuyên, hãy materialize field qua ingest hoặc backfill.
+A practical strategy is to use runtime fields to validate logic and explore data. Once the formula stabilizes and is used frequently, materialize the field via ingest or backfill.
 
-## 8. Score context: tùy chỉnh relevance
+## 8. Score Context: Customizing Relevance
 
-### 8.1. Score script làm gì?
+### 8.1. What does a score script do?
 
-Score context được dùng trong script_score hoặc function_score để tính score mới cho document đã được query con chọn. Context cung cấp doc, params và _score.
+The score context is used in `script_score` or `function_score` to compute a new score for documents selected by the sub-query. The context provides `doc`, `params`, and `_score`.
 
-Script phải trả về một số double không âm. Score âm sẽ gây lỗi.
+The script must return a non-negative `double`. A negative score causes an error.
 
-Ví dụ tăng điểm theo popularity:
+Example boosting score by popularity:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -617,25 +617,25 @@ Content-Type: application/json
 }
 ~~~
 
-Query con lọc document theo nội dung, tenant và trạng thái. Script chỉ điều chỉnh score của các document đã qua query con.
+The sub-query filters documents by content, tenant, and status. The script only adjusts the score of documents that pass the sub-query.
 
-### 8.2. Không thay query bằng script nếu query DSL đã đủ
+### 8.2. Do not replace Query DSL with scripts when Query DSL suffices
 
-Nếu cần điều kiện đơn giản như price_minor >= 500000, dùng range query. Nếu cần match text, dùng match query. Nếu cần filter theo keyword, dùng term query.
+If you need a simple condition like `price_minor >= 500000`, use a `range` query. If you need text matching, use a `match` query. If you need keyword filtering, use a `term` query.
 
-Script scoring phù hợp với công thức tùy chỉnh mà query DSL hoặc function score built-in không biểu đạt được. Đặt script trên tập document quá lớn có thể làm search chậm vì script cần chạy trên nhiều candidate.
+Script scoring is suitable for custom formulas that Query DSL or built-in function scores cannot express. Running scripts over too large a document set can slow down search because the script must run on many candidates.
 
-### 8.3. Dùng _score cẩn thận
+### 8.3. Use _score carefully
 
-Nếu script dùng _score, đó là score do query con tính. Có thể nhân, cộng hoặc biến đổi score, nhưng phải giữ kết quả không âm.
+If the script uses `_score`, that is the score calculated by the sub-query. You can multiply, add, or transform the score, but the result must remain non-negative.
 
-Đừng giả định score mới cùng scale với BM25 hoặc các score của model khác. Khi kết hợp nhiều tín hiệu, cần đánh giá thứ hạng bằng query set có nhãn.
+Do not assume the new score is on the same scale as BM25 or scores from other models. When combining multiple signals, evaluate ranking quality using a labeled query set.
 
-## 9. Filter context: script query trả về boolean
+## 9. Filter Context: Script Query Returning Boolean
 
 ### 9.1. Script query
 
-Script query cho phép viết điều kiện tùy chỉnh trả về true hoặc false:
+A script query lets you write a custom condition that returns `true` or `false`:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -672,21 +672,21 @@ Content-Type: application/json
 }
 ~~~
 
-Filter context không tạo relevance score; script chỉ quyết định document có thỏa điều kiện hay không.
+Filter context does not produce a relevance score; the script only determines whether a document satisfies the condition.
 
-### 9.2. Script query có chi phí
+### 9.2. Script queries have a cost
 
-Script query có thể chạy trên nhiều document và thường được coi là expensive query. Nếu có thể diễn đạt điều kiện bằng term/range/exists query, hãy dùng query DSL native.
+A script query can run across many documents and is generally considered an expensive query. Whenever a condition can be expressed using `term`/`range`/`exists` queries, use native Query DSL.
 
-Script query hữu ích khi điều kiện phụ thuộc công thức nhiều field hoặc logic không thể biểu đạt bằng query DSL. Hãy giới hạn tập document bằng các filter native trước khi chạy script.
+Script queries are useful when a condition depends on a multi-field formula or logic that Query DSL cannot express. Narrow the document set using native filters before executing the script.
 
-## 10. Sort context: sắp xếp bằng công thức
+## 10. Sort Context: Sorting by Formula
 
 ### 10.1. Script sort
 
-Sort context yêu cầu script trả về double hoặc String theo type của script sort.
+The sort context requires the script to return a `double` or `String` according to the `type` of the script sort.
 
-Ví dụ sắp xếp theo margin:
+Example sorting by margin:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -720,34 +720,34 @@ Content-Type: application/json
 }
 ~~~
 
-### 10.2. Script sort và runtime field
+### 10.2. Script sort and runtime fields
 
-Nếu cùng công thức được dùng cho query, aggregation và sort, runtime field có thể giúp tái sử dụng logic. Nếu chỉ sort một truy vấn đặc biệt, script sort có thể đủ.
+If the same formula is used for queries, aggregations, and sorting, a runtime field helps reuse the logic. If only sorting an ad-hoc query, a script sort may suffice.
 
-Khi một field luôn được dùng để sort, indexed field với doc values thường phù hợp hơn vì Elasticsearch có thể dùng cấu trúc dữ liệu đã chuẩn bị thay vì tính lại công thức cho mỗi document.
+When a field is always used for sorting, an indexed field with doc values is usually more appropriate because Elasticsearch can use pre-built data structures instead of recalculating the formula for every document.
 
-## 11. Ingest context: biến đổi document trước khi index
+## 11. Ingest Context: Transforming Documents Before Indexing
 
 ### 11.1. Script processor
 
-Ingest pipeline chạy các processor tuần tự trước khi document được ghi vào index. Script processor dùng Painless trong ingest context và nhận document thông qua ctx.
+An ingest pipeline runs processors sequentially before a document is written into an index. The `script` processor uses Painless in the ingest context and receives the document via `ctx`.
 
-Trong ingest context:
+In the ingest context:
 
-- ctx là Map/List chứa các field của document.
-- params chứa giá trị truyền vào pipeline.
-- Script có thể thêm, sửa hoặc xóa field.
-- Script không trả về giá trị; thay đổi ctx là side effect.
-- ctx['_index'] có thể được sửa để thay đổi index đích khi use case cho phép.
+- `ctx` is a `Map`/`List` containing the document's fields.
+- `params` contains values passed into the pipeline.
+- The script can add, modify, or delete fields.
+- The script does not return a value; mutating `ctx` is the side effect.
+- `ctx['_index']` can be modified to change the destination index when the use case permits.
 
-Ví dụ pipeline tạo field margin_minor và chuẩn hóa title:
+Example pipeline creating a `margin_minor` field and normalizing `title`:
 
 ~~~http
 PUT _ingest/pipeline/lab_order_enrichment
 Content-Type: application/json
 
 {
-  "description": "Tạo field dẫn xuất và chuẩn hóa title",
+  "description": "Create derived field and normalize title",
   "processors": [
     {
       "script": {
@@ -774,9 +774,9 @@ Content-Type: application/json
 }
 ~~~
 
-### 11.2. Test pipeline bằng _simulate
+### 11.2. Testing pipelines with _simulate
 
-Trước khi áp dụng pipeline vào luồng ingest thật, dùng simulate:
+Before applying a pipeline to a live ingest stream, use simulate:
 
 ~~~http
 POST _ingest/pipeline/lab_order_enrichment/_simulate
@@ -796,33 +796,33 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả kỳ vọng có:
+The expected result includes:
 
-- normalized_title: tai nghe bluetooth.
-- margin_minor: 400000.
-- status: pending.
+- `normalized_title`: `tai nghe bluetooth`.
+- `margin_minor`: `400000`.
+- `status`: `pending`.
 
-Simulate giúp kiểm tra script và cấu trúc output mà không cần ghi document vào index.
+Simulate helps test scripts and output structures without writing documents to an index.
 
-### 11.3. Khi nào tính ở ingest?
+### 11.3. When to compute at ingest?
 
-Tính ở ingest phù hợp khi:
+Computing at ingest is suitable when:
 
-- Giá trị được dùng thường xuyên trong search/filter/sort/aggregation.
-- Logic tương đối ổn định.
-- Muốn giảm chi phí tính lặp lại ở query time.
-- Có thể chấp nhận lưu thêm field.
-- Có kế hoạch backfill document cũ khi thay công thức.
+- The value is frequently used in search/filter/sort/aggregation.
+- The logic is relatively stable.
+- You want to reduce repeated computation cost at query time.
+- Storing an additional field is acceptable.
+- A backfill plan exists for old documents if the formula changes.
 
-Nếu công thức thay đổi, field đã materialize không tự cập nhật. Cần reprocess dữ liệu hoặc dùng Update By Query/Reindex theo kế hoạch.
+If the formula changes, materialized fields do not automatically update. You must reprocess data or use Update By Query/Reindex according to plan.
 
-## 12. Update context: sửa document đã lưu
+## 12. Update Context: Modifying Stored Documents
 
 ### 12.1. Update API
 
-Update context cho phép thay đổi một document bằng ctx._source. Context có thêm metadata như ctx._id, ctx._index, ctx._version, ctx._now, ctx._routing và ctx.op theo quyền truy cập của context.
+The update context lets you modify a document via `ctx._source`. The context also provides metadata such as `ctx._id`, `ctx._index`, `ctx._version`, `ctx._now`, `ctx._routing`, and `ctx.op` depending on context access permissions.
 
-Ví dụ đánh dấu một đơn hàng đã kiểm tra:
+Example marking an order as reviewed:
 
 ~~~http
 POST lab_painless_orders_001/_update/o-001
@@ -839,9 +839,9 @@ Content-Type: application/json
 }
 ~~~
 
-ctx._source là dữ liệu được sửa. ctx._now là timestamp hiện tại tính bằng milliseconds.
+`ctx._source` is the data being modified. `ctx._now` is the current timestamp in milliseconds.
 
-### 12.2. Dùng params thay giá trị hard-code
+### 12.2. Using params instead of hard-coded values
 
 ~~~http
 POST lab_painless_orders_001/_update/o-001
@@ -863,17 +863,17 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu cần cập nhật nhiều document với cùng logic, Update By Query có thể phù hợp hơn.
+If many documents need to be updated with the same logic, Update By Query may be more appropriate.
 
 ### 12.3. ctx.op
 
-Trong update context, ctx.op điều khiển operation:
+In the update context, `ctx.op` controls the operation:
 
-- index: ghi lại document đã sửa (mặc định).
-- none: bỏ qua document, không tạo update.
-- delete: xóa document hiện tại.
+- `index`: reindex the modified document (default).
+- `none`: skip the document, creating no update.
+- `delete`: delete the current document.
 
-Ví dụ chỉ cập nhật nếu document chưa được review:
+Example updating only if the document has not been reviewed:
 
 ~~~java
 if (ctx._source.reviewed == true) {
@@ -883,13 +883,13 @@ if (ctx._source.reviewed == true) {
 }
 ~~~
 
-Dùng none khi script xác định document không cần thay đổi. Không dùng delete nếu không có điều kiện nghiệp vụ rõ ràng.
+Use `none` when the script determines the document does not need changes. Do not use `delete` without a clear business condition.
 
-## 13. Update By Query và Reindex contexts
+## 13. Update By Query and Reindex Contexts
 
 ### 13.1. Update By Query
 
-Update By Query tìm các document khớp query, sau đó chạy script trong update-by-query context trên từng document. Ví dụ chuyển các order đang pending sang trạng thái expired:
+Update By Query finds documents matching a query, then executes a script in the update-by-query context on each document. Example transitioning `pending` orders to `expired`:
 
 ~~~http
 POST lab_painless_orders_001/_update_by_query
@@ -925,15 +925,15 @@ Content-Type: application/json
 }
 ~~~
 
-Query xác định document nào được cập nhật; script xác định cách sửa từng document.
+The query determines which documents are updated; the script determines how each document is modified.
 
-Update By Query có thể tác động đến số lượng document lớn, tạo indexing/merge load và gặp version conflicts. Hãy filter chặt, kiểm thử trên tập nhỏ và đặt concurrency/throttle phù hợp.
+Update By Query can impact a large number of documents, generate indexing/merge load, and encounter version conflicts. Filter tightly, test on a small set, and configure appropriate concurrency/throttling.
 
 ### 13.2. Reindex context
 
-Reindex API đọc document từ index nguồn và ghi sang index đích. Script có thể sửa ctx._source hoặc metadata trước khi ghi.
+The Reindex API reads documents from a source index and writes them to a destination index. A script can modify `ctx._source` or metadata before writing.
 
-Ví dụ chuyển tên field cũ sang field mới:
+Example migrating an old field name to a new field name:
 
 ~~~http
 POST _reindex
@@ -957,15 +957,15 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là ví dụ minh họa migration. Trước khi chạy trên dữ liệu thật, cần kiểm tra mapping đích, số document, khả năng rollback và tác động tài nguyên. Reindex script không thay thế bước thiết kế schema.
+This illustrates a migration example. Before running on production data, verify the destination mapping, document count, rollback capability, and resource impact. A reindex script does not replace schema design.
 
-## 14. Aggregation contexts
+## 14. Aggregation Contexts
 
 ### 14.1. Bucket script
 
-bucket_script là pipeline aggregation dùng các metric đã tính trong bucket để tạo một giá trị dẫn xuất.
+`bucket_script` is a pipeline aggregation that uses metrics already computed within a bucket to produce a derived value.
 
-Ví dụ doanh thu trừ chi phí theo category:
+Example calculating revenue minus cost by category:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -1010,11 +1010,11 @@ Content-Type: application/json
 }
 ~~~
 
-Trong bucket script context, params có cả các giá trị được ánh xạ qua buckets_path. Script trả về numeric value.
+In the bucket script context, `params` includes values mapped via `buckets_path`. The script returns a numeric value.
 
 ### 14.2. Bucket selector
 
-bucket_selector dùng kết quả metric để quyết định bucket nào được giữ lại:
+`bucket_selector` uses metric results to decide which buckets are retained:
 
 ~~~json
 {
@@ -1032,18 +1032,18 @@ bucket_selector dùng kết quả metric để quyết định bucket nào đư�
 }
 ~~~
 
-Script phải trả boolean. Bucket selector là pipeline aggregation chạy sau khi các aggregation cần thiết đã tính xong; nó lọc kết quả bucket nhưng không loại bỏ toàn bộ chi phí tạo bucket ban đầu.
+The script must return a boolean. `bucket_selector` is a pipeline aggregation that runs after the required aggregations have finished computing; it filters bucket results but does not eliminate the cost of initially building the buckets.
 
 ### 14.3. Scripted metric aggregation
 
-Scripted metric aggregation cho phép xây phép tính map/reduce tùy chỉnh qua bốn phase:
+Scripted metric aggregation allows building custom map/reduce calculations across four phases:
 
-1. init_script: khởi tạo state một lần trên mỗi shard.
-2. map_script: chạy cho từng document phù hợp trên shard và cập nhật state.
-3. combine_script: gom state cục bộ thành kết quả shard.
-4. reduce_script: hợp nhất các kết quả shard thành kết quả cuối cùng.
+1. `init_script`: initializes `state` once per shard.
+2. `map_script`: runs for each matching document on a shard and updates `state`.
+3. `combine_script`: gathers local `state` into a shard result.
+4. `reduce_script`: merges shard results into the final result.
 
-Ví dụ tính tổng margin:
+Example computing total margin:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -1081,15 +1081,15 @@ Content-Type: application/json
 }
 ~~~
 
-state là dữ liệu shard-local được map và combine script dùng. states là danh sách kết quả từ các shard ở reduce phase.
+`state` is shard-local data used by the map and combine scripts. `states` is the list of results from shards in the reduce phase.
 
-Scripted metric mạnh nhưng có thể dùng nhiều bộ nhớ, đặc biệt khi state giữ danh sách hoặc object lớn. Nếu sum, avg, min, max, value_count hoặc bucket_script giải quyết được bài toán, hãy ưu tiên aggregation built-in.
+Scripted metrics are powerful, but they can consume significant memory, especially when `state` holds large lists or objects. If `sum`, `avg`, `min`, `max`, `value_count`, or `bucket_script` solves the problem, prefer built-in aggregations.
 
-## 15. Params, inline scripts và stored scripts
+## 15. Params, Inline Scripts, and Stored Scripts
 
-### 15.1. Vì sao nên dùng params?
+### 15.1. Why use params?
 
-Không nhúng giá trị thay đổi vào source:
+Do not embed varying values into the source:
 
 ~~~json
 {
@@ -1099,7 +1099,7 @@ Không nhúng giá trị thay đổi vào source:
 }
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~json
 {
@@ -1112,17 +1112,17 @@ Thay vào đó:
 }
 ~~~
 
-Nếu multiplier thay đổi, source không đổi nên Elasticsearch có thể tái sử dụng compiled script. Điều này giúp giảm compile churn và làm script dễ tái sử dụng hơn.
+If `multiplier` changes, the source stays the same, allowing Elasticsearch to reuse the compiled script. This reduces compile churn and makes scripts more reusable.
 
-Không nối input tùy ý của người dùng vào source. Truyền dữ liệu dưới dạng params và validate kiểu/giá trị ở tầng ứng dụng.
+Do not concatenate arbitrary user input into the source. Pass data as `params` and validate types/values at the application layer.
 
-### 15.2. Inline script
+### 15.2. Inline scripts
 
-Inline script gửi source trực tiếp trong request. Phù hợp khi thử nghiệm hoặc khi logic gắn với một request cụ thể.
+An inline script sends the source directly inside the request. Suitable when experimenting or when logic is tied to a specific request.
 
-### 15.3. Stored script
+### 15.3. Stored scripts
 
-Stored script lưu source ở cluster state để nhiều request tham chiếu bằng ID:
+A stored script saves the source in cluster state so multiple requests can reference it by ID:
 
 ~~~http
 PUT _scripts/order-margin-v1
@@ -1142,7 +1142,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sử dụng trong request:
+Using it in a request:
 
 ~~~http
 POST lab_painless_orders_001/_search
@@ -1160,170 +1160,170 @@ Content-Type: application/json
 }
 ~~~
 
-Stored scripts hữu ích khi cần quản lý phiên bản, review và tái sử dụng logic. Khi thay source, cần có quy trình kiểm thử tương tự thay đổi code ứng dụng.
+Stored scripts are useful when logic needs versioning, review, and reuse. When changing the source, follow a testing process similar to application code changes.
 
-### 15.4. Script cache và compilation rate
+### 15.4. Script cache and compilation rate
 
-Elasticsearch cache compiled scripts. Nếu ứng dụng tạo rất nhiều source khác nhau chỉ vì thay một con số, cache có thể bị churn và compilation rate limit có thể bị chạm.
+Elasticsearch caches compiled scripts. If an application generates many different sources just by changing a number, the cache can churn and the compilation rate limit may be hit.
 
-Cách giảm rủi ro:
+Ways to reduce risk:
 
-- Dùng source ổn định và truyền biến bằng params.
-- Tái sử dụng stored scripts khi logic dùng chung.
-- Tránh sinh source động từ user input.
-- Theo dõi compilation, cache evictions và lỗi compilation.
-- Điều chỉnh cache/rate settings chỉ khi có số liệu cho thấy cấu hình hiện tại không phù hợp.
+- Use a stable source and pass variables via `params`.
+- Reuse stored scripts for shared logic.
+- Avoid generating dynamic sources from user input.
+- Monitor compilations, cache evictions, and compilation errors.
+- Adjust cache/rate settings only when metrics show current settings are inadequate.
 
-Tên và giá trị mặc định của các setting scripting có thể thay đổi theo phiên bản. Kiểm tra tài liệu cluster đang chạy trước khi thay đổi.
+Scripting setting names and default values may vary across versions. Check the documentation for your running cluster before making changes.
 
-## 16. Bảo mật Painless
+## 16. Painless Security
 
-### 16.1. Sandbox và API allowlist
+### 16.1. Sandbox and API allowlist
 
-Painless chạy trong sandbox với allowlist kiểm soát những lớp và phương thức có thể truy cập. Script không được tự do truy cập filesystem, network hoặc chạy process hệ điều hành.
+Painless runs inside a sandbox with an allowlist controlling which classes and methods can be accessed. Scripts cannot freely access the filesystem, network, or execute OS processes.
 
-Đây là một lớp bảo vệ, không có nghĩa mọi script đều vô hại. Một script hợp lệ vẫn có thể tiêu thụ nhiều CPU hoặc memory nếu chạy trên quá nhiều document hoặc dùng thuật toán tốn kém.
+This is a protective layer; it does not mean every script is harmless. A valid script can still consume excessive CPU or memory if executed over too many documents or using an expensive algorithm.
 
-### 16.2. Giới hạn script types
+### 16.2. Restricting script types
 
-Elasticsearch có setting script.allowed_types để giới hạn inline/stored scripts. Các giá trị thường dùng gồm:
+Elasticsearch provides the `script.allowed_types` setting to limit inline/stored scripts. Common values include:
 
-- inline: cho phép inline scripts.
-- stored: cho phép stored scripts.
-- none: chặn script types.
+- `inline`: allows inline scripts.
+- `stored`: allows stored scripts.
+- `none`: blocks script types.
 
-Ví dụ cấu hình chỉ cho inline:
+Example configuration allowing only inline scripts:
 
 ~~~yaml
 script.allowed_types: inline
 ~~~
 
-Chỉ dùng cấu hình phù hợp với các tính năng đang chạy. Kibana hoặc pipeline có thể cần một loại script cụ thể.
+Only use settings appropriate for running features. Kibana or pipelines may require a specific script type.
 
-### 16.3. Giới hạn execution contexts
+### 16.3. Restricting execution contexts
 
-script.allowed_contexts cho phép giới hạn nơi script được chạy.
+`script.allowed_contexts` allows restricting where scripts can run.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 script.allowed_contexts: score, update
 ~~~
 
-Cấu hình ví dụ này chỉ cho phép các context được liệt kê. Nếu hệ thống còn dùng ingest, runtime fields hoặc aggregation scripts, phải đưa context cần thiết vào allowlist.
+This example configuration allows only the listed contexts. If the system also uses ingest, runtime fields, or aggregation scripts, the required contexts must be included in the allowlist.
 
-Không đặt none hoặc giới hạn quá chặt nếu ứng dụng đang phụ thuộc vào các context bị chặn.
+Do not set `none` or restrict too tightly if applications depend on blocked contexts.
 
-### 16.4. Giới hạn scripted metric
+### 16.4. Restricting scripted metrics
 
-Có thể giới hạn script được phép trong scripted metric aggregation thông qua các setting search.aggs.only_allowed_metric_scripts, search.aggs.allowed_inline_metric_scripts và search.aggs.allowed_stored_metric_scripts.
+Scripts allowed in scripted metric aggregations can be restricted using `search.aggs.only_allowed_metric_scripts`, `search.aggs.allowed_inline_metric_scripts`, and `search.aggs.allowed_stored_metric_scripts`.
 
-Đây là cơ chế hữu ích khi người dùng có quyền chạy search/aggregation nhưng không nên được phép gửi tùy ý các scripted metrics nặng.
+This is useful when users have permissions to run searches/aggregations but should not be allowed to submit arbitrary heavy scripted metrics.
 
-### 16.5. Không nhận raw script từ client
+### 16.5. Never accept raw scripts from clients
 
-API ứng dụng không nên nhận nguyên Painless source từ người dùng cuối rồi chuyển tiếp tới Elasticsearch.
+An application API should not accept raw Painless source from end users and forward it to Elasticsearch.
 
-Thay vào đó:
+Instead:
 
-- Định nghĩa script đã review ở backend.
-- Chỉ cho client chọn các thao tác nghiệp vụ đã được cho phép.
-- Truyền giá trị động bằng params sau khi validate.
-- Áp giới hạn kích thước input, số document và timeout.
-- Phân quyền Update API, Update By Query, Reindex và ingest pipeline riêng.
-- Ghi log script ID/version và context, không ghi dữ liệu nhạy cảm không cần thiết.
+- Define reviewed scripts on the backend.
+- Allow clients to select only pre-approved business operations.
+- Pass dynamic values via `params` after validation.
+- Enforce limits on input size, document count, and timeouts.
+- Separate permissions for the Update API, Update By Query, Reindex, and ingest pipelines.
+- Log script ID/version and context without logging unnecessary sensitive data.
 
-## 17. Hiệu năng và lựa chọn đúng công cụ
+## 17. Performance and Choosing the Right Tool
 
-### 17.1. Script chạy ở đâu và bao nhiêu lần?
+### 17.1. Where does the script run and how many times?
 
-| Cơ chế | Phạm vi chạy | Tác động chính |
+| Mechanism | Execution Scope | Primary Impact |
 |---|---|---|
-| Script field | Các hit được fetch | Tính giá trị bổ sung cho kết quả trả về |
-| Runtime field trong query | Document cần đánh giá runtime field | Có thể ảnh hưởng filter, sort, aggregation và fetch |
-| Script query | Document được xét trong script query | Tốn CPU theo số document cần kiểm tra |
-| Script score | Document được query con chọn để tính score | Tốn CPU theo candidate set |
-| Script sort | Document cần được sắp xếp | Có thể cần tính giá trị cho nhiều document |
-| Ingest script | Mỗi document đi qua pipeline | Tăng indexing CPU |
-| Update script | Mỗi document update | Tạo phiên bản document mới |
-| Scripted metric map | Mỗi document trong aggregation scope | Có thể tốn CPU và state memory |
+| Script field | Fetched hits | Computes extra values for returned results |
+| Runtime field in query | Documents requiring runtime field evaluation | Can affect filter, sort, aggregation, and fetch |
+| Script query | Documents evaluated by script query | CPU cost proportional to checked documents |
+| Script score | Documents selected by sub-query for scoring | CPU cost proportional to candidate set |
+| Script sort | Documents requiring sorting | May need to compute values for many documents |
+| Ingest script | Each document passing through pipeline | Increases indexing CPU |
+| Update script | Each updated document | Creates a new document version |
+| Scripted metric map | Each document in aggregation scope | Can consume CPU and state memory |
 
-Cùng một công thức có thể rẻ khi chạy trên 10 hits nhưng đắt khi chạy trên hàng triệu document.
+The same formula can be cheap when running on 10 hits but expensive across millions of documents.
 
-### 17.2. Ưu tiên native query và aggregation
+### 17.2. Prefer native queries and aggregations
 
-Nếu logic biểu đạt được bằng Query DSL hoặc aggregation built-in, ưu tiên cơ chế đó:
+If logic can be expressed using Query DSL or built-in aggregations, prefer those mechanisms:
 
-- term, range, exists thay cho script query đơn giản.
-- sum, avg, min, max thay cho scripted metric đơn giản.
-- Sort theo field có doc values thay cho script sort.
-- function_score built-in functions khi đủ đáp ứng.
-- Indexed field thay runtime field nếu được query thường xuyên.
+- `term`, `range`, `exists` instead of simple script queries.
+- `sum`, `avg`, `min`, `max` instead of simple scripted metrics.
+- Sort by a field with doc values instead of script sort.
+- Built-in `function_score` functions when sufficient.
+- Indexed fields instead of runtime fields if queried frequently.
 
-Painless nên được dùng khi thực sự cần logic tùy chỉnh.
+Painless should be used when custom logic is genuinely required.
 
-### 17.3. doc values thường tốt hơn _source cho search scripts
+### 17.3. Doc values are usually better than _source for search scripts
 
-Trong search contexts, doc['field'] truy cập dữ liệu cột được chuẩn bị cho tìm kiếm, sort và aggregation. _source cần đọc/cấu trúc JSON gốc và thường tốn thêm chi phí.
+In search contexts, `doc['field']` accesses columnar data prepared for searching, sorting, and aggregations. `_source` requires reading/parsing the original JSON and usually adds overhead.
 
-Dùng doc khi:
+Use `doc` when:
 
-- Field có mapping phù hợp.
-- Chỉ cần một vài giá trị scalar.
-- Cần xử lý nhiều document.
-- Cần filter, score, sort hoặc aggregate.
+- The field has an appropriate mapping.
+- Only a few scalar values are needed.
+- Many documents need to be processed.
+- Filtering, scoring, sorting, or aggregating is required.
 
-Dùng _source khi thật sự cần cấu trúc JSON hoặc dữ liệu không có trong doc values.
+Use `_source` when the JSON structure or data not present in doc values is genuinely needed.
 
-### 17.4. Tránh script lặp nặng
+### 17.4. Avoid heavy looping scripts
 
-Tránh:
+Avoid:
 
-- Vòng lặp lồng nhau qua collection lớn.
-- Regex phức tạp trên chuỗi dài.
-- Tạo Map/List lớn cho mỗi document.
-- Gọi nhiều phép chuyển đổi lặp lại.
-- Truy cập _source toàn bộ nếu chỉ cần một field.
-- Scripted metric lưu tất cả document values khi có thể tích lũy một scalar.
-- Runtime fields trên query scope rộng nếu có thể filter bằng indexed fields trước.
+- Nested loops over large collections.
+- Complex regexes on long strings.
+- Creating large `Map`/`List` objects per document.
+- Repeated conversion calls.
+- Accessing the entire `_source` when only one field is needed.
+- Scripted metrics storing all document values when accumulating a scalar suffices.
+- Runtime fields over wide query scopes when indexed fields can filter first.
 
-### 17.5. Runtime fields và expensive queries
+### 17.5. Runtime fields and expensive queries
 
-Runtime fields linh hoạt nhưng các truy vấn trên runtime fields được coi là expensive trong Elasticsearch. Nếu search.allow_expensive_queries là false, Elasticsearch có thể từ chối các truy vấn runtime field. Script query và một số script-based operations cũng chịu các giới hạn expensive-query tương ứng.
+Runtime fields are flexible, but queries on runtime fields are considered expensive in Elasticsearch. If `search.allow_expensive_queries` is `false`, Elasticsearch may reject runtime field queries. Script queries and certain script-based operations are also subject to corresponding expensive-query restrictions.
 
-Không bật expensive queries chỉ để làm một endpoint thiếu tối ưu hoạt động. Hãy xác định query cần thiết, giảm document scope và cân nhắc materialize field.
+Do not enable expensive queries merely to make an unoptimized endpoint work. Identify the necessary query, narrow the document scope, and consider materializing the field.
 
 ### 17.6. Script cache
 
-Nếu script cache có nhiều eviction hoặc số lần compilation tăng nhanh:
+If the script cache has high evictions or compilations are rising rapidly:
 
-- Kiểm tra source có bị thay đổi liên tục không.
-- Chuyển giá trị động sang params.
-- Dùng stored scripts cho logic dùng chung.
-- Kiểm tra cache size và compilation rate.
-- Xem xét số script khác nhau thực sự cần chạy đồng thời.
+- Check whether the source is constantly changing.
+- Move dynamic values to `params`.
+- Use stored scripts for shared logic.
+- Check cache size and compilation rate.
+- Review how many distinct scripts actually need to run concurrently.
 
-## 18. Kiểm thử và debug Painless
+## 18. Testing and Debugging Painless
 
-### 18.1. Xác định context trước khi debug
+### 18.1. Identify the context before debugging
 
-Khi script lỗi, ghi lại:
+When a script fails, record:
 
-- API/aggregation đang gọi script.
-- Context name.
-- Variables được phép.
-- Return type yêu cầu.
-- Mapping của field.
-- Document mẫu gây lỗi.
-- Params thực tế.
+- The API/aggregation calling the script.
+- The context name.
+- Allowed variables.
+- Required return type.
+- Field mappings.
+- The sample document causing the error.
+- Actual `params`.
 
-Không debug như thể Painless là một Java class chạy độc lập. Script phụ thuộc context và dữ liệu Elasticsearch cung cấp.
+Do not debug Painless as if it were a standalone Java class. Scripts depend on the context and data provided by Elasticsearch.
 
-### 18.2. Dùng Painless execute API
+### 18.2. Using the Painless Execute API
 
-API POST /_scripts/painless/_execute hỗ trợ kiểm tra script trong một số context.
+The `POST /_scripts/painless/_execute` API supports testing scripts in several contexts.
 
-Ví dụ test filter context:
+Example testing filter context:
 
 ~~~http
 POST _scripts/painless/_execute
@@ -1346,17 +1346,17 @@ Content-Type: application/json
 }
 ~~~
 
-Execute API giúp kiểm tra script với document giả lập trong context được hỗ trợ. Nó không thay thế integration test trên index thật, vì mapping, field values, shard và dữ liệu production có thể khác.
+The Execute API helps test scripts with simulated documents in supported contexts. It does not replace integration tests on real indices, because mappings, field values, shards, and production data may differ.
 
-### 18.3. Kiểm tra field thiếu
+### 18.3. Checking for missing fields
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
 return doc['discount_minor'].value;
 ~~~
 
-Nếu document không có giá trị discount_minor, việc đọc .value có thể gây lỗi. Viết an toàn:
+If a document lacks a `discount_minor` value, reading `.value` can cause an error. Write safely:
 
 ~~~java
 if (doc['discount_minor'].size() == 0) {
@@ -1366,40 +1366,40 @@ if (doc['discount_minor'].size() == 0) {
 return doc['discount_minor'].value;
 ~~~
 
-Với runtime field, bỏ qua emit nếu không có giá trị. Không phát null.
+For runtime fields, skip calling `emit` when no value exists. Do not emit `null`.
 
-### 18.4. Phân biệt compile error và runtime error
+### 18.4. Distinguishing compile errors from runtime errors
 
-| Lỗi | Nguyên nhân thường gặp | Cách kiểm tra |
+| Error | Common Cause | How to Check |
 |---|---|---|
-| Unknown variable | Dùng biến không có trong context | Đọc context reference |
-| Cannot cast / type mismatch | Giá trị không đúng kiểu | Kiểm tra mapping, params và cast |
-| Field not found | Field không có mapping hoặc sai tên | GET mapping và kiểm tra field path |
-| No value for field | Document thiếu field | Kiểm tra .size() trước .value |
-| Wrong return type | Context yêu cầu kiểu khác | Score cần số, filter cần boolean, runtime cần emit |
-| emit null | Runtime field phát null | Chỉ emit khi có giá trị |
-| Method not allowed | API không nằm trong allowlist/context | Kiểm tra API/context allowlist |
-| Script compilation rate exceeded | Có quá nhiều unique scripts | Dùng params, stored scripts và kiểm tra cache |
-| Expensive query rejected | Cluster không cho phép expensive queries | Tối ưu query hoặc xem chính sách cluster |
+| Unknown variable | Using a variable not present in context | Read the context reference |
+| Cannot cast / type mismatch | Value has wrong type | Check mapping, params, and casts |
+| Field not found | Field is unmapped or misspelled | GET mapping and verify field path |
+| No value for field | Document is missing the field | Check `.size()` before `.value` |
+| Wrong return type | Context requires a different type | Score needs number, filter needs boolean, runtime needs emit |
+| emit null | Runtime field emitted null | Emit only when a value exists |
+| Method not allowed | API not in allowlist/context | Check API/context allowlist |
+| Script compilation rate exceeded | Too many unique scripts | Use params, stored scripts, and inspect cache |
+| Expensive query rejected | Cluster disallows expensive queries | Optimize query or check cluster policy |
 
-### 18.5. Profile và benchmark
+### 18.5. Profiling and benchmarking
 
-Dùng Profile API khi cần xác định nhánh query/aggregation tốn thời gian, nhưng nhớ rằng profiling có overhead. Benchmark riêng:
+Use the Profile API when identifying slow query/aggregation branches, keeping in mind that profiling adds overhead. Benchmark separately:
 
-- Query native không có script.
-- Query có script.
-- Script chạy trên tập nhỏ.
-- Script chạy trên tập lớn.
-- Warm cache và cold cache.
-- Concurrency thực tế.
+- Native query without script.
+- Query with script.
+- Script running on a small set.
+- Script running on a large set.
+- Warm cache vs cold cache.
+- Realistic concurrency.
 
-Đo p50/p95/p99, CPU, heap, compilation/eviction và số document bị script đánh giá.
+Measure p50/p95/p99, CPU, heap, compilations/evictions, and the number of documents evaluated by the script.
 
-## 19. REST lab: Painless trong các context chính
+## 19. REST Lab: Painless Across Core Contexts
 
-Lab sử dụng index riêng với dữ liệu đơn hàng giả. Cần endpoint Elasticsearch HTTPS và API key có quyền tạo index, bulk index, search, update và tạo ingest pipeline.
+This lab uses a dedicated index with synthetic order data. You need an HTTPS Elasticsearch endpoint and an API key with permissions to create indices, bulk index, search, update, and create ingest pipelines.
 
-### 19.1. Chuẩn bị
+### 19.1. Setup
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -1407,9 +1407,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_painless_contexts_001"
 ~~~
 
-Các giá trị là placeholder. Không commit API key hoặc đưa secret vào URL/log. Nếu index cùng tên đã tồn tại, chọn tên lab khác; không xóa index không rõ quyền sở hữu.
+These values are placeholders. Do not commit API keys or expose secrets in URLs/logs. If an index with the same name already exists, pick a different lab name; do not delete indices whose ownership is unclear.
 
-### 19.2. Tạo mapping
+### 19.2. Create mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1435,7 +1435,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 19.3. Index dữ liệu mẫu
+### 19.3. Index sample data
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1458,9 +1458,9 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-Bulk response phải báo không có lỗi và có 6 thao tác thành công. Document tenant-b được thêm để kiểm tra filter tenant trong các ví dụ.
+The bulk response should report zero errors and 6 successful operations. The `tenant-b` document is added to test tenant filtering in the examples.
 
-### 19.4. Runtime field ở cấp mapping
+### 19.4. Mapping-level runtime field
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1479,7 +1479,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 19.5. Đọc runtime field và aggregation
+### 19.5. Reading runtime fields and aggregation
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1500,9 +1500,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Margin runtime được tính tại query time. Các order tenant-a có margin từ 200.000 trở lên gồm o-001, o-003 và o-005; o-006 thuộc tenant-b cũng có margin lớn nhưng request này chưa lọc tenant, nên kết quả có thể chứa nó. Hãy thêm filter tenant nếu endpoint chỉ phục vụ tenant-a.
+The runtime margin is computed at query time. Orders for `tenant-a` with a margin of 200,000 or more include `o-001`, `o-003`, and `o-005`; `o-006` belongs to `tenant-b` and also has a large margin, but since this request does not filter by tenant, the results may include it. Add a tenant filter if the endpoint serves only `tenant-a`.
 
-Aggregation theo category:
+Aggregation by category:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1533,7 +1533,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 19.6. Script field trong fetch phase
+### 19.6. Script field in the fetch phase
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1557,9 +1557,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Giá trị margin_rate chỉ được tính cho các hits được fetch, không dùng được làm query/filter/aggregation như runtime field.
+The `margin_rate` value is computed only for fetched hits and cannot be used for queries/filters/aggregations like a runtime field.
 
-### 19.7. Script query trong filter context
+### 19.7. Script query in filter context
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1587,9 +1587,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả phải thuộc tenant-a và có gross_minor từ 500.000 trở lên. Script query trả boolean.
+Results must belong to `tenant-a` and have `gross_minor` of 500,000 or greater. A script query returns a boolean.
 
-### 19.8. Script score theo popularity
+### 19.8. Script score by popularity
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1622,9 +1622,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Script dùng _score gốc từ match query và popularity để điều chỉnh ranking. Kết quả score phải không âm.
+The script uses the original `_score` from the match query and `popularity` to adjust ranking. The resulting score must be non-negative.
 
-### 19.9. Script sort theo margin
+### 19.9. Script sort by margin
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1652,7 +1652,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Script sort tính margin cho các document trong tập query. Khi field này được dùng thường xuyên, cân nhắc materialize margin_minor.
+Script sort calculates margin for documents in the query set. When this field is used frequently, consider materializing `margin_minor`.
 
 ### 19.10. Scripted metric aggregation
 
@@ -1681,9 +1681,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Scripted metric là ví dụ để hiểu state qua các phase. Với phép tính sum đơn giản, aggregation sum built-in sẽ phù hợp và hiệu quả hơn.
+The scripted metric demonstrates `state` across phases. For a simple sum calculation, the built-in `sum` aggregation is more suitable and efficient.
 
-### 19.11. Tạo ingest pipeline và simulate
+### 19.11. Creating an ingest pipeline and simulating
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1691,7 +1691,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
-    "description": "Tính margin và chuẩn hóa title",
+    "description": "Calculate margin and normalize title",
     "processors": [
       {
         "script": {
@@ -1724,9 +1724,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả kỳ vọng có normalized_title = tai nghe bluetooth và margin_minor = 400000.
+The expected result has `normalized_title` = `tai nghe bluetooth` and `margin_minor` = `400000`.
 
-### 19.12. Update document bằng Painless
+### 19.12. Updating a document with Painless
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1740,9 +1740,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Đây là update context: script sửa ctx._source, không dùng emit() hoặc return score.
+This is the update context: the script modifies `ctx._source` and does not use `emit()` or return a score.
 
-### 19.13. Test script bằng Painless execute API
+### 19.13. Testing a script with the Painless Execute API
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1766,7 +1766,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Execute API hỗ trợ một số context và cần context_setup tương ứng. Nó hữu ích để kiểm tra logic nhỏ trước khi đặt script vào query hoặc pipeline.
+The Execute API supports several contexts and requires the corresponding `context_setup`. It is useful for testing small logic before placing a script into a query or pipeline.
 
 ### 19.14. Stored script
 
@@ -1783,11 +1783,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Sau khi lưu, request có thể tham chiếu id = lab-margin-v1 trong script field hoặc context hỗ trợ stored scripts.
+Once saved, requests can reference `id` = `lab-margin-v1` in script fields or contexts supporting stored scripts.
 
-### 19.15. Dọn lab
+### 19.15. Lab cleanup
 
-Chỉ xóa index/pipeline/script lab khi xác nhận chúng do bạn tạo và không còn cần:
+Delete the lab index, pipeline, and script only after confirming you created them and no longer need them:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1803,22 +1803,22 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Các lệnh xóa chỉ dành cho tài nguyên lab. Không chạy trên index, pipeline hoặc stored script nghiệp vụ.
+These deletion commands are solely for lab resources. Do not run them on production indices, pipelines, or stored scripts.
 
-## 20. Tích hợp Java và Spring Data Elasticsearch
+## 20. Java and Spring Data Elasticsearch Integration
 
-### 20.1. Phân biệt Java application và Painless
+### 20.1. Distinguishing Java application and Painless
 
-Java application chạy ở service của bạn và gọi Elasticsearch qua client. Painless chạy bên trong Elasticsearch ở context do API chọn.
+The Java application runs in your service and calls Elasticsearch via a client. Painless runs inside Elasticsearch in the context chosen by the API.
 
-- Dùng Java để validate input, phân quyền, chọn script ID và truyền params.
-- Dùng Painless cho phép tính cần chạy gần dữ liệu hoặc cần truy cập document trong Elasticsearch.
-- Không chuyển toàn bộ business logic phức tạp vào Painless nếu Java service hoặc ingest processor phù hợp hơn.
-- Không nhận raw Painless source từ client cuối.
+- Use Java to validate inputs, enforce authorization, choose script IDs, and pass `params`.
+- Use Painless for calculations that need to run close to the data or access documents inside Elasticsearch.
+- Do not move complex business logic into Painless when a Java service or ingest processor is more suitable.
+- Do not accept raw Painless source from end clients.
 
-### 20.2. Truyền script và params qua Java API Client
+### 20.2. Passing scripts and params via Java API Client
 
-Ví dụ minh họa dùng Elasticsearch Java API Client. Cú pháp builder cụ thể phụ thuộc version client:
+Illustrative example using the Elasticsearch Java API Client. Exact builder syntax depends on the client version:
 
 ~~~java
 Map<String, JsonData> params = Map.of(
@@ -1834,11 +1834,11 @@ Script painlessScript = Script.of(script -> script
 );
 ~~~
 
-Ứng dụng tạo script đã được review và truyền giá trị động bằng params. Không nối user input vào chuỗi source.
+The application constructs reviewed scripts and passes dynamic values via `params`. Do not concatenate user input into the `source` string.
 
-### 20.3. DTO cho runtime values
+### 20.3. DTO for runtime values
 
-Có thể tách dữ liệu gốc và giá trị dẫn xuất ở response model:
+Original data and derived values can be separated in the response model:
 
 ~~~java
 public record OrderSearchHit(
@@ -1851,144 +1851,144 @@ public record OrderSearchHit(
 ) {}
 ~~~
 
-marginMinor và marginRate có thể được trả từ runtime fields hoặc được lưu sẵn trong index. Chọn cách nào tùy tần suất sử dụng và yêu cầu latency.
+`marginMinor` and `marginRate` can be returned from runtime fields or pre-stored in the index. Which approach to choose depends on usage frequency and latency requirements.
 
 ### 20.4. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp abstraction cho query, repository và SearchHits. Các tính năng script cụ thể phụ thuộc phiên bản Spring Data và Elasticsearch Java API Client.
+Spring Data Elasticsearch provides abstractions for queries, repositories, and `SearchHits`. Specific scripting features depend on the Spring Data and Elasticsearch Java API Client versions.
 
-Khi cần context hoặc Query DSL nâng cao:
+When advanced contexts or Query DSL features are needed:
 
-- Dùng NativeQuery hoặc API tương thích để tạo script query/score/sort.
-- Dùng mapping runtime fields ở cấp index hoặc request.
-- Dùng ingest pipeline thông qua IndexRequest/pipeline option.
-- Dùng Update API cho thay đổi document.
-- Parse script fields/runtime fields từ phần fields của SearchHit.
-- Kiểm tra JSON request thực tế khi builder API thay đổi giữa các version.
+- Use `NativeQuery` or compatible APIs to build script queries/scores/sorts.
+- Use runtime field mappings at the index or request level.
+- Use ingest pipelines through `IndexRequest`/pipeline options.
+- Use the Update API for document modifications.
+- Parse script fields/runtime fields from the `fields` section of `SearchHit`.
+- Inspect the actual generated JSON request when builder APIs change across versions.
 
-Không giả định CriteriaQuery hoặc repository derived method tự động tạo đúng Painless context.
+Do not assume `CriteriaQuery` or derived repository methods automatically construct the proper Painless context.
 
 ### 20.5. Error handling
 
-Ứng dụng nên phân biệt:
+The application should distinguish between:
 
-- Compile error: source sai cú pháp hoặc gọi API không được phép.
-- Runtime error: field thiếu, cast sai hoặc phép tính lỗi.
-- Context mismatch: biến hoặc return type không phù hợp.
-- Script disabled: type/context không nằm trong allowlist.
-- Expensive query rejected: cluster không cho phép operation đó.
-- Update conflict: document bị sửa đồng thời.
-- Timeout/resource pressure: script chạy trên quá nhiều document.
+- Compile error: invalid syntax or calling disallowed APIs.
+- Runtime error: missing field, invalid cast, or arithmetic error.
+- Context mismatch: inappropriate variable or return type.
+- Script disabled: script type/context not on the allowlist.
+- Expensive query rejected: cluster disallows that operation.
+- Update conflict: document was modified concurrently.
+- Timeout/resource pressure: script ran over too many documents.
 
-Không bắt mọi exception rồi trả response rỗng. Log context, script ID/version, endpoint và error type; tránh ghi dữ liệu nhạy cảm của document hoặc params.
+Do not catch all exceptions and return an empty response. Log the context, script ID/version, endpoint, and error type; avoid logging sensitive document data or params.
 
-## 21. Các lỗi thường gặp
+## 21. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| doc không tồn tại | Script chạy trong ingest/update context | Dùng ctx hoặc ctx._source theo context |
-| ctx không tồn tại | Script chạy trong search context | Dùng doc, params hoặc biến context tương ứng |
-| .value gây lỗi | Field thiếu giá trị | Kiểm tra .size() trước |
-| Text field không đọc được qua doc | Field không có doc values | Dùng keyword subfield hoặc _source nếu cần |
-| Runtime field không trả giá trị | Quên emit() hoặc gọi emit null | Phát giá trị đúng type, bỏ qua khi thiếu |
-| Runtime field trả nhiều giá trị ngoài ý muốn | Gọi emit nhiều lần | Kiểm tra cardinality và semantics field |
-| Script field không lọc document | Script field chỉ chạy ở fetch phase | Dùng runtime field hoặc script query |
-| Script query lỗi return type | Script trả số/string | Trả boolean |
-| Score script lỗi | Score âm hoặc kiểu không phải số | Trả double không âm |
-| Script sort lỗi | Return type không khớp type | Trả double cho number, String cho string |
-| Update script không thay đổi document | Sửa biến cục bộ thay vì ctx._source | Sửa trực tiếp Map document |
-| Ingest script không thấy field | Dùng nhầm ctx._source | Truy cập field trực tiếp qua ctx |
-| Bucket script thiếu params | buckets_path sai tên metric | Kiểm tra đường dẫn và tên params |
-| Scripted metric tốn memory | State giữ quá nhiều dữ liệu | Tích lũy scalar hoặc dùng built-in aggregation |
-| Compile rate exceeded | Source thay đổi liên tục | Dùng params và stored scripts |
-| API bị từ chối | Script type/context bị chặn | Kiểm tra allowed_types/allowed_contexts |
-| Runtime query bị từ chối | Expensive queries bị tắt | Tối ưu query và kiểm tra policy cluster |
-| Search chậm sau khi thêm script | Script chạy trên quá nhiều document | Filter trước, giảm scope, materialize field |
-| Script lỗi sau nâng version | API/context allowlist thay đổi | Kiểm tra tài liệu version và test lại |
+| doc does not exist | Script runs in ingest/update context | Use `ctx` or `ctx._source` per context |
+| ctx does not exist | Script runs in search context | Use `doc`, `params`, or context variables |
+| .value throws error | Field lacks a value | Check `.size()` first |
+| Cannot read text field via doc | Field lacks doc values | Use a keyword subfield or `_source` if needed |
+| Runtime field returns no value | Forgot `emit()` or emitted null | Emit value of right type, skip when missing |
+| Runtime field returns unexpected multiple values | Called `emit` multiple times | Check cardinality and field semantics |
+| Script field fails to filter documents | Script field runs only in fetch phase | Use runtime field or script query |
+| Script query return type error | Script returned number/string | Return boolean |
+| Score script error | Negative score or non-numeric type | Return non-negative double |
+| Script sort error | Return type mismatches `type` | Return `double` for number, `String` for string |
+| Update script does not alter document | Modified local variable instead of `ctx._source` | Mutate the document Map directly |
+| Ingest script cannot see field | Mistakenly used `ctx._source` | Access fields directly via `ctx` |
+| Bucket script missing params | `buckets_path` has wrong metric name | Check path and param names |
+| Scripted metric consumes memory | State holds too much data | Accumulate scalars or use built-in aggregations |
+| Compile rate exceeded | Source changes constantly | Use `params` and stored scripts |
+| API rejected | Script type/context blocked | Check `allowed_types`/`allowed_contexts` |
+| Runtime query rejected | Expensive queries disabled | Optimize query and check cluster policy |
+| Search slows down after adding script | Script runs on too many documents | Filter first, narrow scope, materialize field |
+| Script fails after version upgrade | API/context allowlist changed | Check version docs and retest |
 
-### 21.1. Quy trình chẩn đoán
+### 21.1. Diagnostic workflow
 
-1. Xác định API đang gọi script.
-2. Xác định execution context.
-3. Kiểm tra variables và return type của context.
-4. Kiểm tra mapping và dữ liệu document.
-5. Kiểm tra .size() trước khi đọc .value.
-6. Phân biệt doc, params['_source'], ctx và ctx._source.
-7. Thử logic nhỏ bằng Painless execute API nếu context được hỗ trợ.
-8. Kiểm tra params, script cache và compilation errors.
-9. Đo số document/bucket mà script phải xử lý.
-10. Kiểm tra allowed script types/contexts và expensive-query settings.
-11. Chạy integration test trên index lab với dữ liệu thiếu/null/multi-valued.
-12. Benchmark trước khi mở rộng workload production.
+1. Identify the API calling the script.
+2. Identify the execution context.
+3. Check the context's variables and return type.
+4. Inspect field mappings and document data.
+5. Check `.size()` before reading `.value`.
+6. Distinguish `doc`, `params['_source']`, `ctx`, and `ctx._source`.
+7. Test small logic using the Painless Execute API if the context is supported.
+8. Inspect `params`, script cache, and compilation errors.
+9. Measure the number of documents/buckets the script must process.
+10. Check allowed script types/contexts and expensive-query settings.
+11. Run integration tests on a lab index with missing/null/multi-valued data.
+12. Benchmark before scaling to production workloads.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-1. Painless là gì và vì sao nó không phải toàn bộ Java?
-2. Execution context quyết định những gì?
-3. Vì sao cùng một script có thể chạy ở score context nhưng không chạy ở runtime field context?
-4. def khác long hoặc double như thế nào?
-5. doc['field'].value khác params['_source']['field'] ra sao?
-6. Khi nào dùng ctx và khi nào dùng ctx._source?
-7. Vì sao cần kiểm tra .size() trước .value?
-8. Runtime field dùng emit() để làm gì?
-9. Script field khác runtime field ở phase nào và khả năng query ra sao?
-10. Script query cần trả kiểu gì?
-11. Score context cần trả kiểu gì và có giới hạn gì?
-12. Script sort khác script score như thế nào?
-13. Ingest script sửa document bằng cách nào?
-14. Update context có thể điều khiển operation qua ctx.op ra sao?
-15. Update By Query và Reindex khác nhau ở mục đích nào?
-16. Bucket script lấy dữ liệu từ buckets_path như thế nào?
-17. Scripted metric có bốn phase nào?
-18. Vì sao nên truyền giá trị thay đổi qua params?
-19. Stored script giúp ích gì trong quản trị và tái sử dụng?
-20. script.allowed_types và script.allowed_contexts khác nhau thế nào?
-21. Vì sao script query/runtime fields có thể làm query đắt?
-22. Khi nào nên thay runtime field bằng field được materialize ở ingest?
-23. Thiết kế script tính margin cho một order nhưng xử lý an toàn khi thiếu gross/cost.
-24. Viết runtime field và script field cùng tính margin, sau đó so sánh phạm vi sử dụng.
-25. Thiết kế script score kết hợp BM25 và popularity với score không âm.
-26. Đề xuất test cases cho update script có điều kiện noop/delete.
-27. Đưa ra chiến lược theo dõi compilation cache và script latency.
+1. What is Painless and why is it not all of Java?
+2. What does an execution context determine?
+3. Why can the same script run in a score context but not in a runtime field context?
+4. How does `def` differ from `long` or `double`?
+5. How does `doc['field'].value` differ from `params['_source']['field']`?
+6. When should you use `ctx` versus `ctx._source`?
+7. Why must `.size()` be checked before `.value`?
+8. What does a runtime field use `emit()` for?
+9. In which phase do script fields differ from runtime fields, and how do their query capabilities compare?
+10. What type must a script query return?
+11. What type must the score context return, and what restriction applies?
+12. How does script sort differ from script score?
+13. How does an ingest script modify a document?
+14. How can the update context control the operation via `ctx.op`?
+15. How do Update By Query and Reindex differ in purpose?
+16. How does a bucket script retrieve data from `buckets_path`?
+17. What are the four phases of scripted metric?
+18. Why should changing values be passed through `params`?
+19. How do stored scripts help with governance and reuse?
+20. How do `script.allowed_types` and `script.allowed_contexts` differ?
+21. Why can script queries and runtime fields make queries expensive?
+22. When should a runtime field be replaced by a field materialized at ingest?
+23. Design a script to calculate margin for an order while safely handling missing gross/cost.
+24. Write both a runtime field and a script field that calculate margin, then compare their usage scopes.
+25. Design a script score combining BM25 and popularity with a non-negative score.
+26. Propose test cases for an update script with `noop`/`delete` conditions.
+27. Outline a strategy for monitoring the compilation cache and script latency.
 
-## 23. Checklist trước khi đưa Painless vào production
+## 23. Pre-Production Checklist
 
-- [ ] Đã xác định đúng execution context.
-- [ ] Đã đọc danh sách variables và return type của context.
-- [ ] Đã phân biệt doc, params['_source'], ctx và ctx._source.
-- [ ] Đã kiểm tra .size() trước khi đọc .value.
-- [ ] Runtime field dùng emit() đúng type và không emit null.
-- [ ] Script query trả boolean.
-- [ ] Score script trả số không âm.
-- [ ] Sort script trả kiểu khớp cấu hình number/string.
-- [ ] Update/ingest script sửa đúng Map document.
-- [ ] Các giá trị động được truyền qua params.
-- [ ] Source không được tạo từ raw user input.
-- [ ] Script cache và compilation rate được theo dõi.
-- [ ] Stored scripts được review và version hóa khi cần.
-- [ ] Script types và contexts được allowlist phù hợp.
-- [ ] Scripted metric chỉ dùng khi built-in aggregations không đáp ứng.
-- [ ] Runtime fields được benchmark trên document scope thực tế.
-- [ ] Indexed fields được ưu tiên cho filter/sort thường xuyên.
-- [ ] Có kiểm thử missing/null/multi-valued fields.
-- [ ] Có test cho compile errors, runtime errors và context mismatch.
-- [ ] Đã đo latency, CPU và memory khi chạy đồng thời.
-- [ ] Update By Query/Reindex được giới hạn phạm vi và có kế hoạch rollback.
-- [ ] Đã kiểm tra compatibility theo phiên bản Elasticsearch và Java client.
+- [ ] Correct execution context identified.
+- [ ] Context variable list and return type reviewed.
+- [ ] Distinguished `doc`, `params['_source']`, `ctx`, and `ctx._source`.
+- [ ] Checked `.size()` before reading `.value`.
+- [ ] Runtime field uses `emit()` with the right type and never emits `null`.
+- [ ] Script query returns a boolean.
+- [ ] Score script returns a non-negative number.
+- [ ] Sort script returns a type matching the `number`/`string` setting.
+- [ ] Update/ingest script mutates the proper document Map.
+- [ ] Dynamic values are passed via `params`.
+- [ ] Source is never constructed from raw user input.
+- [ ] Script cache and compilation rate are monitored.
+- [ ] Stored scripts are reviewed and versioned as needed.
+- [ ] Script types and contexts are properly allowlisted.
+- [ ] Scripted metric is used only when built-in aggregations do not suffice.
+- [ ] Runtime fields are benchmarked on realistic document scopes.
+- [ ] Indexed fields are prioritized for frequent filters/sorts.
+- [ ] Tested with missing/null/multi-valued fields.
+- [ ] Tested for compile errors, runtime errors, and context mismatches.
+- [ ] Measured latency, CPU, and memory under concurrency.
+- [ ] Update By Query/Reindex operations are scoped and have rollback plans.
+- [ ] Checked compatibility with Elasticsearch and Java client versions.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-- [Elasticsearch — Painless language specification](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-language-specification): cú pháp, kiểu dữ liệu, operators và khác biệt với Java.
-- [Elasticsearch — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): danh sách context, variables, API và return type.
-- [Elasticsearch — Runtime fields context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-runtime-fields-context): emit, doc, params và runtime scripts.
-- [Elasticsearch — Field context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-field-context): script fields và fetch phase.
-- [Elasticsearch — Score context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-score-context): _score, doc và score return.
-- [Elasticsearch — Sort context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-sort-context): script sort và sort key.
-- [Elasticsearch — Ingest processor context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-ingest-processor-context): ctx và biến đổi document.
-- [Elasticsearch — Update context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-update-context): ctx._source, ctx.op và metadata.
-- [Elasticsearch — Bucket script aggregation context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-bucket-script-agg-context): buckets_path và numeric result.
-- [Elasticsearch — Script security](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-security): sandbox, allowed script types và contexts.
-- [Elasticsearch — Scripts, caching, and search speed](https://www.elastic.co/docs/explore-analyze/scripting/scripts-search-speed): params, compilation cache và hiệu năng.
-- [Elasticsearch — Painless execute API](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-api-examples): kiểm thử script trong các context được hỗ trợ.
+- [Elasticsearch — Painless language specification](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-language-specification): syntax, data types, operators, and differences from Java.
+- [Elasticsearch — Painless contexts](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-contexts): context list, variables, APIs, and return types.
+- [Elasticsearch — Runtime fields context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-runtime-fields-context): emit, doc, params, and runtime scripts.
+- [Elasticsearch — Field context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-field-context): script fields and fetch phase.
+- [Elasticsearch — Score context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-score-context): `_score`, `doc`, and score return.
+- [Elasticsearch — Sort context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-sort-context): script sort and sort keys.
+- [Elasticsearch — Ingest processor context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-ingest-processor-context): `ctx` and document transformation.
+- [Elasticsearch — Update context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-update-context): `ctx._source`, `ctx.op`, and metadata.
+- [Elasticsearch — Bucket script aggregation context](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-bucket-script-agg-context): `buckets_path` and numeric result.
+- [Elasticsearch — Script security](https://www.elastic.co/docs/explore-analyze/scripting/modules-scripting-security): sandbox, allowed script types, and contexts.
+- [Elasticsearch — Scripts, caching, and search speed](https://www.elastic.co/docs/explore-analyze/scripting/scripts-search-speed): params, compilation cache, and performance.
+- [Elasticsearch — Painless execute API](https://www.elastic.co/docs/reference/scripting-languages/painless/painless-api-examples): testing scripts in supported contexts.
 
-**Ghi nhớ:** Painless có cú pháp gần Java nhưng luôn chạy trong một execution context cụ thể. doc đọc field values, params['_source'] đọc JSON gốc ở các context hỗ trợ, còn ctx/ctx._source dùng cho biến đổi document. Runtime fields phát giá trị bằng emit(), score/filter/sort có kiểu trả về riêng, và ingest/update tạo side effects. Hãy dùng params, native query/aggregation khi đủ đáp ứng, kiểm soát script contexts và benchmark trên phạm vi document thực tế.
+**Key takeaway:** Painless has Java-like syntax, but always executes within a specific execution context. `doc` reads field values, `params['_source']` reads the original JSON in supporting contexts, and `ctx`/`ctx._source` are used for document transformations. Runtime fields emit values with `emit()`, score/filter/sort have specific return types, and ingest/update produce side effects. Use `params`, prefer native queries/aggregations when sufficient, control script contexts, and benchmark over realistic document scopes.

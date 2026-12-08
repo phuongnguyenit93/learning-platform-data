@@ -1,53 +1,53 @@
-# Phân biệt cấu trúc bất biến với một khung nhìn chỉ đọc
+# Distinguishing Immutable Structures from Read-Only Views
 
-> **Chương:** Bất biến và phiên bản
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Immutability and Versions
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Một cấu trúc dữ liệu **bất biến** (*immutable*) giữ nguyên giá trị sau khi được tạo. Khi cần thay đổi, chương trình tạo ra một phiên bản mới; phiên bản cũ vẫn giữ nguyên. Một **khung nhìn chỉ đọc** (*read-only view*) chỉ giới hạn những thao tác mà người đang giữ khung nhìn được phép gọi. Đối tượng hoặc vùng nhớ đứng sau khung nhìn vẫn có thể bị thay đổi thông qua một tham chiếu khác.
+An **immutable** data structure retains its value after creation. When a change is needed, the program creates a new version; the old version stays intact. A **read-only view** only restricts the operations that the holder of the view is allowed to call. The object or memory behind the view can still be modified through another reference.
 
-Hai khái niệm có thể trông giống nhau vì cả hai đều ngăn một đoạn mã ghi dữ liệu trực tiếp. Nhưng chúng đưa ra những bảo đảm khác nhau. Bất biến nói về trạng thái và vòng đời của dữ liệu; read-only view nói về quyền truy cập qua một đường tham chiếu cụ thể.
+The two concepts may look similar because both prevent a piece of code from writing data directly. However, they provide different guarantees. Immutability concerns the state and lifecycle of the data itself; a read-only view concerns access permissions through a specific reference path.
 
-Bài học này đặt sự khác biệt trong bối cảnh các cấu trúc dữ liệu của `COMPUTER_SCIENCE_DATA_STRUCTURES`: mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Ta sẽ xem xét aliasing, quyền sở hữu, phiên bản, structural sharing, độ phức tạp thời gian/bộ nhớ và ảnh hưởng tới tính đúng đắn khi nhiều phần của chương trình cùng đọc dữ liệu.
+This lesson places this distinction in the context of data structures in `COMPUTER_SCIENCE_DATA_STRUCTURES`: arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. We will examine aliasing, ownership, versions, structural sharing, time/memory complexity, and the impact on correctness when multiple parts of a program read data concurrently.
 
-## 1. Hai khái niệm và bảo đảm của chúng
+## 1. The Two Concepts and Their Guarantees
 
-### 1.1. Cấu trúc bất biến
+### 1.1. Immutable Structure
 
-Một cấu trúc bất biến có giá trị trừu tượng không thay đổi sau khi được tạo. Nếu một phép toán cần cập nhật, phép toán trả về cấu trúc mới:
+An immutable structure has an abstract value that does not change after creation. If an operation requires an update, it returns a new structure:
 
-- Phiên bản cũ tiếp tục đại diện cho giá trị cũ.
-- Phiên bản mới đại diện cho giá trị sau cập nhật.
-- Một tham chiếu tới phiên bản cũ không đột nhiên nhìn thấy nội dung mới.
-- Các phiên bản có thể dùng chung những phần dữ liệu không đổi.
+- The old version continues to represent the old value.
+- The new version represents the value after the update.
+- A reference to the old version does not suddenly see new contents.
+- Versions can share unchanged parts of the data.
 
-Ví dụ, tuple (4, 7, 9) không cho phép gán lại phần tử ở chỉ số 1. Nếu cần thay 7 bằng 8, tạo tuple mới (4, 8, 9). Tuple ban đầu vẫn là (4, 7, 9).
+For example, the tuple `(4, 7, 9)` does not allow reassigning the element at index 1. To replace 7 with 8, a new tuple `(4, 8, 9)` is created. The original tuple remains `(4, 7, 9)`.
 
-### 1.2. Khung nhìn chỉ đọc
+### 1.2. Read-Only View
 
-Read-only view là một giao diện hoặc tham chiếu cho phép đọc nhưng không cung cấp thao tác ghi. Nó có thể chỉ là một lớp bọc quanh vùng dữ liệu thuộc sở hữu của đối tượng khác.
+A read-only view is an interface or reference that permits reading while providing no write operations. It can simply be a wrapper around a data region owned by another object.
 
-Ví dụ, một view chỉ đọc của danh sách có thể từ chối append, remove hoặc gán phần tử. Tuy vậy, chủ sở hữu danh sách vẫn có thể sửa danh sách gốc. View khi đó sẽ thấy nội dung mới nếu nó là live view.
+For example, a read-only view of a list may reject `append`, `remove`, or element assignment. Nevertheless, the owner of the list can still mutate the underlying list. The view will then see the new contents if it is a live view.
 
-### 1.3. Khác biệt cốt lõi
+### 1.3. Core Differences
 
-| Câu hỏi | Cấu trúc bất biến | Read-only view |
+| Question | Immutable structure | Read-only view |
 |---|---|---|
-| Điều gì được bảo đảm? | Giá trị của cấu trúc không đổi | Không thể ghi qua view đó |
-| Ai có thể thay đổi dữ liệu nền? | Không ai được phép làm thay đổi giá trị đã công bố | Chủ sở hữu hoặc alias có quyền ghi vẫn có thể |
-| Đọc sau khi alias khác ghi | Giá trị bất biến vẫn như cũ | Có thể thấy dữ liệu mới |
-| Có tạo bản sao không? | Không bắt buộc; có thể chia sẻ node bất biến | Thường không; view thường trỏ tới dữ liệu gốc |
-| Có phiên bản ổn định không? | Có, mỗi phiên bản giữ giá trị riêng | Không nhất thiết |
-| Dùng để làm gì? | Snapshot ổn định, chia sẻ an toàn, lưu lịch sử | Giới hạn quyền ghi, công khai API đọc |
+| What is guaranteed? | The value of the structure does not change | Cannot write through that view |
+| Who can mutate the backing data? | No one is allowed to change a published value | The owner or an alias with write access still can |
+| Reading after another alias writes | The immutable value remains as before | May see new data |
+| Does it create a copy? | Not required; can share immutable nodes | Usually not; the view typically points to original data |
+| Does it have stable versions? | Yes, each version retains its own value | Not necessarily |
+| What is it used for? | Stable snapshots, safe sharing, preserving history | Restricting write access, exposing a read API |
 
-Quy tắc ghi nhớ: **bất biến là bảo đảm về dữ liệu; read-only là giới hạn quyền ghi qua một tham chiếu**.
+Rule of thumb: **immutability is a guarantee about the data; read-only is a restriction on write permissions through a reference**.
 
-## 2. Aliasing và quyền sở hữu
+## 2. Aliasing and Ownership
 
-Aliasing xảy ra khi nhiều biến hoặc đối tượng cùng tham chiếu tới một vùng dữ liệu. Đây là lý do một view chỉ đọc không tự làm cho dữ liệu nền trở thành bất biến.
+Aliasing occurs when multiple variables or objects reference the same data region. This is why a read-only view does not by itself make the backing data immutable.
 
-Xét danh sách items và một view trỏ tới nó. Nếu view không có phương thức sửa nhưng danh sách gốc vẫn có thể thay đổi, cả hai cùng quan sát một vùng dữ liệu. Người giữ view không thể ghi trực tiếp, nhưng vẫn có thể thấy thay đổi do chủ sở hữu tạo ra.
+Consider a list `items` and a view pointing to it. If the view lacks mutating methods while the original list can still change, both observe the same data region. The holder of the view cannot write directly, yet can still observe changes made by the owner.
 
-### 2.1. Sơ đồ alias
+### 2.1. Alias Diagram
 
 ```text
 owner ───────────────┐
@@ -56,16 +56,16 @@ owner ───────────────┐
                      ^
 read_only_view ──────┘
 
-owner có quyền ghi.
-read_only_view chỉ có quyền đọc.
-Cả hai cùng nhìn một vùng dữ liệu.
+owner has write permission.
+read_only_view only has read permission.
+Both look at the same data region.
 ```
 
-Nếu owner sửa dữ liệu, view có thể quan sát trạng thái mới. Vì vậy, read-only view không đồng nghĩa với snapshot.
+If the owner modifies the data, the view can observe the new state. Therefore, a read-only view is not synonymous with a snapshot.
 
-### 2.2. Ví dụ Python: MappingProxyType là live view
+### 2.2. Python Example: MappingProxyType Is a Live View
 
-Python types.MappingProxyType tạo một view chỉ đọc của dictionary. Không thể gán qua proxy, nhưng thay đổi dictionary gốc sẽ được phản ánh trong proxy.
+Python's `types.MappingProxyType` creates a read-only view of a dictionary. Assignments through the proxy fail, but changes to the underlying dictionary are reflected in the proxy.
 
 ```python
 from types import MappingProxyType
@@ -73,24 +73,24 @@ from types import MappingProxyType
 source = {"mode": "draft"}
 view = MappingProxyType(source)
 
-# Không thể ghi thông qua view:
+# Cannot write through the view:
 try:
     view["mode"] = "published"
 except TypeError:
     pass
 
-# Chủ sở hữu vẫn có thể sửa dictionary gốc.
+# The owner can still modify the underlying dictionary.
 source["mode"] = "published"
 
-# Live view quan sát giá trị mới.
+# The live view observes the new value.
 assert view["mode"] == "published"
 ```
 
-Đoạn mã cho thấy view hạn chế quyền ghi của người dùng view, không đóng băng dictionary nền.
+This code shows that the view restricts the view user's write permissions, rather than freezing the underlying dictionary.
 
-### 2.3. Snapshot bằng bản sao nông
+### 2.3. Snapshot Using a Shallow Copy
 
-Nếu cần một snapshot độc lập về tập khóa và ánh xạ giá trị tại thời điểm tạo, có thể sao chép dictionary rồi bọc bản sao:
+If an independent snapshot of the key set and value mappings at creation time is needed, you can copy the dictionary and wrap the copy:
 
 ```python
 from types import MappingProxyType
@@ -104,32 +104,32 @@ assert source["count"] == 3
 assert snapshot["count"] == 2
 ```
 
-dict(source) tạo dictionary mới. Proxy bọc bản sao đó nên thay đổi source không ảnh hưởng snapshot. Tuy nhiên, đây là **bản sao nông**: nếu value là một list hoặc object mutable, snapshot và source vẫn có thể cùng tham chiếu tới value đó.
+`dict(source)` creates a new dictionary. The proxy wraps that copy, so modifying `source` does not affect `snapshot`. However, this is a **shallow copy**: if a value is a list or mutable object, `snapshot` and `source` can still reference the same value object.
 
-## 3. Bất biến nông và bất biến sâu
+## 3. Shallow Immutability and Deep Immutability
 
-Một cấu trúc có thể ngăn thay đổi các vị trí bên ngoài nhưng vẫn chứa những đối tượng mutable. Khi đó cấu trúc chỉ bất biến nông (*shallow immutability*).
+A structure can prevent modifying outer slots while still containing mutable objects. In that case, the structure has only *shallow immutability*.
 
-### 3.1. Tuple không tự làm phần tử trở nên bất biến
+### 3.1. Tuples Do Not Automatically Make Elements Immutable
 
 ```python
 values = ([1, 2],)
 
-# Không thể thay tham chiếu ở vị trí 0:
+# Cannot replace the reference at index 0:
 try:
     values[0] = [8, 9]
 except TypeError:
     pass
 
-# Nhưng list bên trong vẫn mutable:
+# But the inner list is still mutable:
 values[0].append(3)
 
 assert values == ([1, 2, 3],)
 ```
 
-Tuple giữ nguyên các tham chiếu ở các vị trí của nó, nhưng đối tượng list được tham chiếu vẫn có thể thay đổi. Vì vậy, tuple này không phải một snapshot sâu của toàn bộ dữ liệu.
+The tuple keeps the references at its slots unchanged, but the referenced list object can still change. Thus, this tuple is not a deep snapshot of all the data.
 
-### 3.2. Frozen dataclass cũng có thể chứa mutable field
+### 3.2. A Frozen Dataclass Can Also Contain Mutable Fields
 
 ```python
 from dataclasses import dataclass
@@ -140,61 +140,61 @@ class Settings:
 
 settings = Settings(tags=["stable"])
 
-# Không thể gán lại field:
+# Cannot reassign the field:
 try:
     settings.tags = ["new"]
 except AttributeError:
     pass
 
-# Nhưng có thể thay đổi list bên trong:
+# But we can mutate the inner list:
 settings.tags.append("changed")
 
 assert settings.tags == ["stable", "changed"]
 ```
 
-frozen=True ngăn gán lại thuộc tính theo giao diện dataclass. Nó không tự biến list bên trong thành tuple hay một cấu trúc bất biến.
+`frozen=True` prevents attribute reassignment through the dataclass interface. It does not convert the inner list into a tuple or an immutable structure.
 
-### 3.3. Bất biến sâu cần điều kiện gì?
+### 3.3. What Conditions Does Deep Immutability Require?
 
-Muốn một giá trị bất biến sâu (*deeply immutable*), mọi dữ liệu có thể quan sát từ giá trị đó phải ổn định:
+For a value to be *deeply immutable*, all data observable from that value must remain stable:
 
-- Các trường và phần tử không thể bị thay thế.
-- Các đối tượng con cũng bất biến hoặc được bảo vệ khỏi mọi alias có thể sửa.
-- Không có tham chiếu mutable bị rò rỉ ra ngoài.
-- Các cache hoặc trạng thái phụ không được làm thay đổi giá trị quan sát được.
+- Fields and elements cannot be replaced.
+- Child objects are also immutable or protected from all aliases that could mutate them.
+- No mutable references leak outward.
+- Caches or auxiliary state must not alter the observable value.
 
-Một cách thực tế là xây dựng cấu trúc từ các giá trị bất biến như số, chuỗi, tuple chỉ chứa giá trị bất biến và các node bất biến. Nếu phải chứa object mutable, cần xác định rõ hợp đồng: bất biến chỉ áp dụng cho cấu trúc bao ngoài hay cho toàn bộ đồ thị đối tượng.
+A practical approach is to build structures from immutable values like numbers, strings, tuples containing only immutable values, and immutable nodes. If mutable objects must be held, clarify the contract: does immutability apply only to the outer wrapper or to the entire object graph?
 
-## 4. Live view, snapshot và bản sao
+## 4. Live Views, Snapshots, and Copies
 
-Ba khái niệm này thường bị nhầm lẫn:
+These three concepts are often confused:
 
-- **Live view:** đọc trực tiếp dữ liệu nền; thay đổi của owner có thể xuất hiện ngay trong lần đọc tiếp theo.
-- **Snapshot:** biểu diễn trạng thái tại một thời điểm; các lần cập nhật sau không làm thay đổi snapshot.
-- **Copy:** một kỹ thuật tạo vùng lưu trữ mới. Copy có thể nông hoặc sâu; chỉ riêng việc copy chưa đảm bảo bất biến.
+- **Live view:** reads the backing data directly; changes by the owner may appear on the very next read.
+- **Snapshot:** represents the state at a point in time; subsequent updates do not alter the snapshot.
+- **Copy:** a technique for creating a new storage region. A copy can be shallow or deep; copying alone does not guarantee immutability.
 
-| Cách tạo | Dữ liệu nền có dùng chung? | Thấy cập nhật sau từ owner? | Đảm bảo sâu? |
+| Creation method | Is backing data shared? | Sees subsequent updates from owner? | Deep guarantee? |
 |---|---|---|---|
-| Live read-only view | Có | Có | Không |
-| Read-only wrapper quanh bản sao nông | Chỉ dùng chung object con | Không thấy thay đổi membership/slot của container gốc; có thể thấy thay đổi object con | Không |
-| Deep copy | Không dùng chung các object được sao chép theo định nghĩa copy | Không | Tùy loại object và quy tắc copy |
-| Cấu trúc bất biến có structural sharing | Có thể dùng chung node bất biến | Không | Có nếu mọi node và payload quan sát được đều bất biến |
+| Live read-only view | Yes | Yes | No |
+| Read-only wrapper around a shallow copy | Shares child objects only | Does not see membership/slot changes on original container; may see child object changes | No |
+| Deep copy | Does not share objects copied per copy rules | No | Depends on object types and copy rules |
+| Immutable structure with structural sharing | Can share immutable nodes | No | Yes, if all observable nodes and payloads are immutable |
 
-### 4.1. Snapshot không nhất thiết phải copy toàn bộ
+### 4.1. Snapshots Do Not Necessarily Require Full Copying
 
-Một cấu trúc dữ liệu persistent có thể tạo phiên bản mới bằng cách chỉ cấp phát các node trên đường đi bị thay đổi và chia sẻ phần còn lại. Đây là *structural sharing*. Vì node được chia sẻ là bất biến, các phiên bản không thể làm hỏng lẫn nhau.
+A persistent data structure can create a new version by allocating only nodes on the modified path and sharing the rest. This is *structural sharing*. Because shared nodes are immutable, versions cannot corrupt one another.
 
-Do đó, snapshot ổn định không đồng nghĩa với sao chép mọi byte. Một thiết kế persistent tốt có thể tạo snapshot với chi phí thấp hơn bản sao đầy đủ.
+Therefore, a stable snapshot does not mean copying every byte. A good persistent design can create snapshots at a lower cost than a full copy.
 
-## 5. Cấu trúc persistent và phiên bản
+## 5. Persistent Structures and Versions
 
-Cấu trúc persistent giữ lại các phiên bản cũ sau khi cập nhật. Thay vì sửa tại chỗ, thao tác tạo một gốc mới đại diện cho trạng thái mới. Gốc cũ vẫn hợp lệ.
+Persistent structures preserve old versions after updates. Instead of mutating in place, an operation creates a new root representing the new state. The old root remains valid.
 
-Một cấu trúc persistent thường dựa trên bất biến và structural sharing. Persistent không có nghĩa là mọi thao tác luôn copy toàn bộ dữ liệu.
+A persistent structure typically relies on immutability and structural sharing. Persistent does not mean every operation always copies all data.
 
-### 5.1. Ví dụ danh sách liên kết bất biến
+### 5.1. Example: Immutable Linked List
 
-Danh sách liên kết đơn là ví dụ đơn giản. Phép prepend tạo node mới trỏ tới head cũ:
+A singly linked list is a simple example. The prepend operation creates a new node pointing to the old head:
 
 ```text
 Version 0:  20 ──> 30 ──> 40 ──> None
@@ -202,14 +202,14 @@ Version 0:  20 ──> 30 ──> 40 ──> None
              |
 Version 1:  10 ─┘
 
-Version 2:   5 ──> (head của Version 0)
+Version 2:   5 ──> (head of Version 0)
 ```
 
-Hai phiên bản mới dùng chung đuôi bất biến của Version 0. Không node nào trong phần dùng chung bị sửa.
+Both new versions share the immutable tail of Version 0. No node in the shared portion is modified.
 
-### 5.2. Cài đặt danh sách liên kết persistent bằng Python
+### 5.2. Implementing a Persistent Linked List in Python
 
-Ví dụ dùng cú pháp `slots=True` có từ Python 3.10.
+The example uses `slots=True` syntax available since Python 3.10.
 
 ```python
 from dataclasses import dataclass
@@ -223,7 +223,7 @@ class Node:
 
 
 def prepend(head: Optional[Node], value: int) -> Node:
-    """Tạo phiên bản mới; head cũ không thay đổi."""
+    """Create a new version; the old head does not change."""
     return Node(value=value, next=head)
 
 
@@ -236,44 +236,44 @@ assert v0.value == 20
 assert v1.value == 10
 assert v2.value == 5
 
-# Hai phiên bản dùng chung chính xác phần đuôi cũ.
+# Both versions share the exact same old tail.
 assert v1.next is v0
 assert v2.next is v0
 ```
 
-Node là frozen dataclass và payload ở ví dụ là int, một kiểu bất biến. Nếu value là list mutable, cấu trúc node vẫn chỉ bất biến nông; cần bảo vệ payload hoặc dùng payload bất biến.
+`Node` is a frozen dataclass, and the payload in the example is `int`, an immutable type. If `value` were a mutable list, the node structure would still be only shallowly immutable; the payload would need protection or an immutable payload should be used.
 
-### 5.3. Chi phí của prepend
+### 5.3. Cost of Prepend
 
-Với danh sách có n node:
+For a list of n nodes:
 
-| Cách làm | Thời gian | Bộ nhớ mới | Phiên bản cũ |
+| Approach | Time | New memory | Old version |
 |---|---:|---:|---|
-| Sửa head tại chỗ | `O(1)` | `O(1)` | Bị thay đổi |
-| Copy toàn bộ rồi prepend | `O(n)` | `O(n)` | Được giữ nguyên |
-| Persistent prepend | `O(1)` | `O(1)` node | Được giữ nguyên, chia sẻ đuôi |
+| Mutate head in place | `O(1)` | `O(1)` | Altered |
+| Full copy then prepend | `O(n)` | `O(n)` | Preserved |
+| Persistent prepend | `O(1)` | `O(1)` nodes | Preserved, shares tail |
 
-Nếu giữ nhiều phiên bản, node dùng chung chỉ cần lưu một lần. Bộ nhớ tăng theo số node mới được tạo và còn được các phiên bản tham chiếu, không nhất thiết tăng bằng kích thước đầy đủ nhân số phiên bản.
+When keeping multiple versions, shared nodes only need to be stored once. Memory grows with the number of newly created nodes still referenced by versions, not necessarily by full size multiplied by version count.
 
-## 6. Copy-on-write không đồng nghĩa với bất biến
+## 6. Copy-on-Write Is Not Synonymous with Immutability
 
-Copy-on-write (COW) trì hoãn việc sao chép cho tới khi có một bên muốn ghi. Nhiều bản tham chiếu có thể dùng chung vùng nhớ khi chỉ đọc; khi một bên ghi, hệ thống tạo bản sao để tách thay đổi.
+Copy-on-write (COW) defers copying until one party wants to write. Multiple references can share a memory region when only reading; when one party writes, the system creates a copy to isolate the change.
 
-COW có thể giúp triển khai snapshot hiệu quả, nhưng bản thân cơ chế COW không có nghĩa đối tượng luôn bất biến. Sau khi tách, một phiên bản có thể được sửa tại chỗ theo hợp đồng của nó.
+COW can help implement snapshots efficiently, but the COW mechanism itself does not mean objects are always immutable. After splitting, a version may be mutated in place according to its contract.
 
-Cần phân biệt:
+Distinguish between:
 
-- Persistent immutable: cập nhật tạo phiên bản mới và phiên bản cũ giữ nguyên.
-- Read-only view: chỉ hạn chế thao tác ghi qua một tham chiếu.
-- Copy-on-write: chia sẻ vùng nhớ cho tới khi cần ghi, rồi sao chép để cô lập thay đổi.
+- Persistent immutable: updates create a new version and the old version stays unchanged.
+- Read-only view: only restricts write operations through a reference.
+- Copy-on-write: shares memory until a write is needed, then copies to isolate the change.
 
-Một API COW có thể cung cấp ngữ nghĩa snapshot, nhưng phải xem hợp đồng cụ thể và cách quản lý alias.
+A COW API can provide snapshot semantics, but you must check its specific contract and alias management.
 
-## 7. Ví dụ read-only view trong các ngôn ngữ
+## 7. Read-Only View Examples Across Languages
 
-### 7.1. Java: unmodifiable view và immutable copy
+### 7.1. Java: Unmodifiable View and Immutable Copy
 
-Collections.unmodifiableList(source) tạo wrapper không cho sửa qua wrapper. Nếu source thay đổi, wrapper vẫn nhìn thấy thay đổi đó.
+`Collections.unmodifiableList(source)` creates a wrapper that forbids modification through the wrapper. If `source` changes, the wrapper still sees those changes.
 
 ```java
 List<String> source = new ArrayList<>();
@@ -284,22 +284,22 @@ List<String> view = Collections.unmodifiableList(source);
 try {
     view.add("blue"); // UnsupportedOperationException
 } catch (UnsupportedOperationException expected) {
-    // View chặn thao tác ghi qua chính nó.
+    // The view blocks write operations through itself.
 }
 
 source.add("green");
-assert view.size() == 2; // Live view nhìn thấy phần tử mới.
+assert view.size() == 2; // The live view sees the new element.
 ```
 
-List.copyOf(source) tạo danh sách không sửa được từ phía người gọi và không phản ánh việc thêm/xóa sau đó trên source. Tuy nhiên, đây là bản sao nông về mặt tham chiếu phần tử: nếu các phần tử là object mutable, trạng thái bên trong chúng vẫn có thể thay đổi.
+`List.copyOf(source)` creates a list that cannot be modified by the caller and does not reflect subsequent additions/removals on `source`. However, it is a shallow copy with respect to element references: if the elements are mutable objects, their internal state can still change.
 
-List.copyOf có từ Java 10. Ví dụ trên giả định đã import các kiểu cần thiết từ java.util.
+`List.copyOf` has been available since Java 10. The example above assumes the necessary types from `java.util` are imported.
 
-### 7.2. C++: const span là view chỉ đọc
+### 7.2. C++: `const` Span Is a Read-Only View
 
-std::span<const int> cung cấp một view không cho ghi phần tử thông qua span. Nó không sở hữu vùng nhớ và không đóng băng vector đứng sau.
+`std::span<const int>` provides a view that forbids writing elements through the span. It does not own the memory and does not freeze the underlying vector.
 
-std::span có từ C++20. Ví dụ giả định vector còn sống và không reallocate trong lúc view được sử dụng.
+`std::span` is available since C++20. The example assumes the vector remains alive and does not reallocate while the view is used.
 
 ```cpp
 #include <cassert>
@@ -309,162 +309,162 @@ std::span có từ C++20. Ví dụ giả định vector còn sống và không r
 std::vector<int> values{1, 2, 3};
 std::span<const int> view(values);
 
-// Không thể ghi qua view:
-// view[0] = 9; // lỗi biên dịch
+// Cannot write through the view:
+// view[0] = 9; // compilation error
 
-// Owner vẫn có thể sửa phần tử:
+// The owner can still modify elements:
 values[0] = 9;
 assert(view[0] == 9);
 ```
 
-Span cũng phụ thuộc lifetime của vùng nhớ gốc. Nếu vector bị hủy hoặc reallocate làm đổi địa chỉ, span có thể trở thành dangling hoặc không còn hợp lệ. Read-only không đồng nghĩa với ownership hay lifetime safety.
+A span also depends on the lifetime of the underlying memory. If the vector is destroyed or reallocates to a new address, the span can become dangling or invalid. Read-only does not equate to ownership or lifetime safety.
 
-### 7.3. Ý nghĩa của const
+### 7.3. Meaning of `const`
 
-Trong C++, const giới hạn những gì có thể làm thông qua một đường truy cập cụ thể. Nó không tự đảm bảo không có alias mutable khác. Tương tự, một tham chiếu Java final chỉ ngăn gán lại biến tham chiếu; nó không làm object được tham chiếu trở thành immutable.
+In C++, `const` restricts what can be done through a specific access path. It does not automatically guarantee there is no other mutable alias. Similarly, a Java `final` reference only prevents reassigning the reference variable; it does not make the referenced object immutable.
 
-Khi đọc API, cần hỏi: đối tượng có thật sự bất biến không, hay chỉ có một handle không cung cấp thao tác ghi?
+When reading an API, ask: is the object truly immutable, or is there simply a handle that provides no write operations?
 
-## 8. Tác động tới tính đúng đắn và đồng thời
+## 8. Impact on Correctness and Concurrency
 
-Bất biến hữu ích vì người đọc có thể dựa vào việc giá trị không thay đổi sau khi nhận được tham chiếu. Điều này giảm một số dạng lỗi do aliasing và làm việc chia sẻ dữ liệu giữa các thành phần dễ suy luận hơn.
+Immutability is useful because readers can rely on the value not changing after receiving a reference. This reduces certain aliasing bugs and makes sharing data between components easier to reason about.
 
-### 8.1. Read-only view vẫn có thể thay đổi giữa hai lần đọc
+### 8.1. A Read-Only View Can Still Change Between Reads
 
-Nếu một thread giữ live view trong khi thread khác sửa backing collection, lần đọc sau có thể thấy trạng thái khác lần đọc trước. Nếu writer và reader chạy đồng thời mà không có đồng bộ phù hợp, chương trình có thể gặp data race, lỗi iterator hoặc quan sát trạng thái không nhất quán tùy ngôn ngữ và thư viện.
+If one thread holds a live view while another thread modifies the backing collection, a subsequent read may see a different state than the previous read. If a writer and reader run concurrently without proper synchronization, the program can encounter data races, iterator errors, or inconsistent state observations depending on the language and library.
 
-Không nên kết luận “API chỉ đọc nên thread-safe”. Quyền ghi qua view và an toàn đồng thời là hai vấn đề riêng.
+Do not conclude "a read-only API is thread-safe." Write permissions through a view and concurrency safety are two separate issues.
 
-### 8.2. Immutable snapshot hỗ trợ nhiều reader
+### 8.2. Immutable Snapshots Support Multiple Readers
 
-Nếu snapshot thực sự bất biến sâu và được công bố an toàn giữa các thread, nhiều reader có thể đọc cùng phiên bản mà không cần khóa để bảo vệ các thao tác ghi lên chính dữ liệu đó, vì không có thao tác ghi hợp lệ lên phiên bản.
+If a snapshot is truly deeply immutable and safely published across threads, multiple readers can read the same version without needing locks to guard against writes to that data itself, because no valid writes to that version exist.
 
-Tuy vậy, bất biến không tự giải quyết mọi vấn đề đồng thời: quá trình tạo phiên bản mới, công bố tham chiếu, cache lazy, bộ đếm hoặc trạng thái phụ vẫn cần thiết kế đồng bộ đúng.
+Even so, immutability does not automatically solve all concurrency issues: creating new versions, publishing references, lazy caches, counters, or auxiliary state still require proper synchronization design.
 
-### 8.3. Phiên bản giúp đọc nhất quán
+### 8.3. Versions Enable Consistent Reads
 
-Một tác vụ có thể giữ gốc phiên bản `V_1` trong toàn bộ quá trình xử lý. Trong khi đó, writer tạo `V_2` từ `V_1` và công bố gốc mới. Reader cũ tiếp tục đọc `V_1`; reader mới nhận `V_2`. Không reader nào thấy một nửa trạng thái cũ và một nửa trạng thái mới nếu mọi node được chia sẻ đều bất biến.
+A task can hold version root `V_1` throughout its processing. Meanwhile, a writer creates `V_2` from `V_1` and publishes the new root. Old readers continue reading `V_1`; new readers receive `V_2`. No reader sees half of the old state and half of the new state if all shared nodes are immutable.
 
-## 9. So sánh chi phí
+## 9. Cost Comparison
 
-| Thao tác | Read-only live view | Snapshot copy đầy đủ | Persistent structure |
+| Operation | Read-only live view | Full snapshot copy | Persistent structure |
 |---|---:|---:|---:|
-| Tạo view/phiên bản | Thường `O(1)` | `O(n)` | Phụ thuộc thao tác; thường chỉ copy đường đi |
-| Đọc phần tử | Theo cấu trúc gốc | Theo cấu trúc gốc | Theo cấu trúc gốc |
-| Cập nhật backing data | Owner có thể làm | Không làm đổi container snapshot | Tạo phiên bản mới |
-| Bộ nhớ thêm | Thường `O(1)` | `O(n)` | Số node thay đổi |
-| Giá trị cũ ổn định | Không | Có với container đã copy; payload có thể mutable | Có nếu cấu trúc và payload bất biến sâu |
-| Alias có thể ghi | Có thể tồn tại | Có thể tồn tại ở object con | Không được phép sửa node dùng chung |
+| Create view/version | Usually `O(1)` | `O(n)` | Depends on operation; usually copies only path |
+| Read element | Per underlying structure | Per underlying structure | Per underlying structure |
+| Update backing data | Owner can do it | Does not change snapshot container | Creates a new version |
+| Extra memory | Usually `O(1)` | `O(n)` | Number of changed nodes |
+| Old value stable | No | Yes for copied container; payload may be mutable | Yes if structure and payload are deeply immutable |
+| Writable aliases | Can exist | Can exist in child objects | Must not mutate shared nodes |
 
-Chi phí cụ thể phụ thuộc cấu trúc:
+Specific costs depend on the structure:
 
-- Copy mảng hoặc vector đầy đủ thường tốn `O(n)` thời gian và bộ nhớ.
-- Deep copy có thể tốn thêm theo tổng kích thước đồ thị object được sao chép, không chỉ số phần tử container.
-- Persistent linked list prepend tốn `O(1)` node mới.
-- Persistent balanced tree update thường tạo lại `O(log n)` node trên đường từ gốc tới vị trí thay đổi.
-- Một live view thường chỉ cần wrapper hoặc cặp tham chiếu, nhưng không cung cấp snapshot ổn định.
+- Copying an array or vector in full typically takes `O(n)` time and memory.
+- Deep copying can cost extra proportional to the total size of the copied object graph, not just the number of container elements.
+- Persistent linked list prepend takes `O(1)` new nodes.
+- Persistent balanced tree updates typically recreate `O(log n)` nodes along the path from root to changed location.
+- A live view usually needs only a wrapper or reference pair, but does not provide a stable snapshot.
 
-## 10. Chọn hợp đồng phù hợp
+## 10. Choosing the Right Contract
 
-### 10.1. Dùng cấu trúc bất biến khi
+### 10.1. Use an Immutable Structure When
 
-- Nhiều thành phần cần đọc cùng một phiên bản ổn định.
-- Cần undo/redo, lịch sử hoặc snapshot.
-- Muốn tránh một caller âm thầm sửa dữ liệu của caller khác.
-- Có thể tận dụng structural sharing để giảm chi phí tạo phiên bản.
-- Cần dễ kiểm thử vì đầu vào không thay đổi trong quá trình xử lý.
+- Multiple components need to read the same stable version.
+- Undo/redo, history, or snapshots are needed.
+- You want to prevent one caller from silently mutating another caller's data.
+- Structural sharing can be leveraged to reduce version creation costs.
+- Easy testing is desired because inputs do not change during processing.
 
-### 10.2. Dùng read-only view khi
+### 10.2. Use a Read-Only View When
 
-- Muốn công khai dữ liệu nội bộ mà không cấp quyền sửa qua API.
-- Dữ liệu nền thuộc sở hữu của một thành phần khác.
-- Caller chấp nhận view phản ánh cập nhật của owner.
-- Muốn tránh sao chép một collection lớn chỉ để đọc.
+- You want to expose internal data without granting mutation rights via the API.
+- The backing data is owned by another component.
+- Callers accept that the view reflects owner updates.
+- You want to avoid copying a large collection just for reading.
 
-### 10.3. Dùng snapshot copy khi
+### 10.3. Use a Snapshot Copy When
 
-- Caller cần trạng thái ổn định tại một thời điểm.
-- Collection gốc có thể thay đổi trong khi caller xử lý.
-- Chi phí copy phù hợp với kích thước dữ liệu.
-- Cần làm rõ copy nông hay copy sâu đối với payload.
+- The caller needs a stable state at a point in time.
+- The original collection may change while the caller is processing.
+- Copy cost fits the data size.
+- Shallow vs. deep copying for payloads must be clarified.
 
-Nếu cần vừa snapshot ổn định vừa chi phí cập nhật thấp, cân nhắc persistent data structure. Nếu chỉ cần hạn chế quyền ghi, live read-only view thường đủ và rẻ hơn.
+If both stable snapshots and low update costs are needed, consider a persistent data structure. If only restricting write permissions is needed, a live read-only view is usually sufficient and cheaper.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Nhầm lẫn | Hậu quả | Cách kiểm tra |
+| Confusion | Consequence | How to check |
 |---|---|---|
-| Xem read-only view là immutable | Dữ liệu có thể đổi do owner | Thử sửa backing collection rồi đọc lại view |
-| Xem tuple/frozen object là deep immutable | Payload mutable vẫn đổi | Kiểm tra toàn bộ object graph |
-| Cho rằng snapshot luôn là deep copy | Object con vẫn có thể dùng chung | Xác định shallow/deep copy contract |
-| Cho rằng const bảo vệ object khỏi mọi alias | Alias khác có thể ghi | Kiểm tra ownership và alias |
-| Cho rằng immutable luôn copy toàn bộ | Bỏ lỡ structural sharing | Kiểm tra node nào thực sự được tạo mới |
-| Coi read-only là thread-safe | Writer có thể gây race hoặc thay đổi giữa lần đọc | Xác định đồng bộ và lifetime |
-| Dùng view sau khi owner giải phóng bộ nhớ | Dangling reference hoặc lỗi truy cập | Quản lý lifetime/ownership |
-| Dùng persistent structure nhưng payload mutable | Phiên bản cũ có thể quan sát payload đổi | Dùng payload bất biến hoặc copy phù hợp |
+| Treating a read-only view as immutable | Data can change due to owner | Try mutating backing collection then re-read the view |
+| Treating a tuple/frozen object as deep immutable | Mutable payload still changes | Inspect the entire object graph |
+| Assuming snapshots are always deep copies | Child objects can still be shared | Verify shallow/deep copy contract |
+| Assuming `const` protects an object from all aliases | Other aliases can write | Check ownership and aliases |
+| Assuming immutable always copies everything | Misses structural sharing | Check which nodes are actually created new |
+| Treating read-only as thread-safe | Writer can cause races or changes between reads | Check synchronization and lifetime |
+| Using a view after owner frees memory | Dangling reference or access error | Manage lifetime/ownership |
+| Using a persistent structure with mutable payloads | Old versions can observe payload changes | Use immutable payloads or copy appropriately |
 
-## 12. Bài tập tự luyện và gợi ý
+## 12. Practice Exercises and Hints
 
-**Bài 1 — Phân loại.** Một wrapper không có phương thức add, nhưng chủ sở hữu vẫn thêm phần tử vào collection gốc. Đây là immutable structure hay read-only view?
+**Exercise 1 — Classification.** A wrapper has no `add` method, but the owner still adds elements to the original collection. Is this an immutable structure or a read-only view?
 
-*Gợi ý:* Read-only view; quyền ghi bị giới hạn qua wrapper, backing collection vẫn mutable.
+*Hint:* Read-only view; write access is restricted through the wrapper, while the backing collection remains mutable.
 
-**Bài 2 — Live view.** Vì sao MappingProxyType nhìn thấy cập nhật của dictionary gốc?
+**Exercise 2 — Live view.** Why does `MappingProxyType` see updates to the original dictionary?
 
-*Gợi ý:* Proxy giữ tham chiếu tới dictionary đó, không tạo snapshot độc lập.
+*Hint:* The proxy holds a reference to that dictionary rather than creating an independent snapshot.
 
-**Bài 3 — Shallow immutability.** Tuple chứa một list có phải deep immutable không?
+**Exercise 3 — Shallow immutability.** Is a tuple containing a list deeply immutable?
 
-*Gợi ý:* Không; tuple không cho thay tham chiếu phần tử nhưng list bên trong vẫn mutable.
+*Hint:* No; the tuple forbids replacing the element reference, but the inner list is still mutable.
 
-**Bài 4 — Snapshot nông.** Sao chép dictionary rồi bọc bằng read-only proxy. Nếu một value là list, điều gì vẫn có thể thay đổi?
+**Exercise 4 — Shallow snapshot.** Copy a dictionary and wrap it in a read-only proxy. If a value is a list, what can still change?
 
-*Gợi ý:* Nội dung list có thể đổi nếu bản sao và nguồn cùng giữ tham chiếu tới list đó.
+*Hint:* The list's contents can change if the copy and the source hold references to the same list.
 
-**Bài 5 — Persistent list.** Vì sao prepend vào danh sách liên kết bất biến chỉ cần một node mới?
+**Exercise 5 — Persistent list.** Why does prepending to an immutable linked list need only one new node?
 
-*Gợi ý:* Node mới trỏ tới head cũ; toàn bộ đuôi được chia sẻ vì không bị sửa.
+*Hint:* The new node points to the old head; the entire tail is shared because it is not modified.
 
-**Bài 6 — Structural sharing.** Điều kiện nào cho phép hai phiên bản dùng chung một node?
+**Exercise 6 — Structural sharing.** What condition allows two versions to share a node?
 
-*Gợi ý:* Node và mọi dữ liệu quan sát được qua node đó phải bất biến.
+*Hint:* The node and all data observable through that node must be immutable.
 
-**Bài 7 — Copy-on-write.** COW có đồng nghĩa với cấu trúc luôn bất biến không?
+**Exercise 7 — Copy-on-write.** Is COW synonymous with structures always being immutable?
 
-*Gợi ý:* Không; nó chỉ trì hoãn copy cho tới khi có ghi. Sau khi tách, phiên bản có thể mutable.
+*Hint:* No; it only defers copying until a write occurs. After splitting, a version may be mutable.
 
-**Bài 8 — Java.** Phân biệt Collections.unmodifiableList(source) với List.copyOf(source).
+**Exercise 8 — Java.** Distinguish `Collections.unmodifiableList(source)` from `List.copyOf(source)`.
 
-*Gợi ý:* Cái đầu là live wrapper; cái sau là unmodifiable copy nông, không phản ánh thay đổi cấu trúc sau đó của source.
+*Hint:* The first is a live wrapper; the second is a shallow unmodifiable copy that does not reflect subsequent structural changes to `source`.
 
-**Bài 9 — C++.** Một std::span<const int> có thể thấy vector gốc thay đổi phần tử không?
+**Exercise 9 — C++.** Can a `std::span<const int>` see the original vector change its elements?
 
-*Gợi ý:* Có, nếu vùng nhớ vẫn hợp lệ; span chỉ ngăn ghi thông qua chính span.
+*Hint:* Yes, if the memory remains valid; the span only prevents writing through the span itself.
 
-**Bài 10 — Đồng thời.** Vì sao một thread đọc live view trong khi thread khác ghi vẫn cần đồng bộ?
+**Exercise 10 — Concurrency.** Why does a thread reading a live view while another thread writes still require synchronization?
 
-*Gợi ý:* View không khóa backing data và không tạo snapshot; reader có thể thấy thay đổi hoặc race.
+*Hint:* The view does not lock backing data and does not create a snapshot; the reader may observe changes or races.
 
-**Bài 11 — Chi phí.** Với mảng n phần tử, snapshot copy đầy đủ thường tốn bao nhiêu thời gian và bộ nhớ thêm?
+**Exercise 11 — Cost.** For an array of n elements, how much time and extra memory does a full snapshot copy usually take?
 
-*Gợi ý:* `O(n)` cho cả hai.
+*Hint:* `O(n)` for both.
 
-**Bài 12 — Cây persistent.** Nếu update một node trong persistent balanced tree, vì sao thường chỉ tạo `O(log n)` node mới?
+**Exercise 12 — Persistent tree.** If updating one node in a persistent balanced tree, why are usually only `O(log n)` new nodes created?
 
-*Gợi ý:* Chỉ các node trên đường từ gốc tới vị trí cập nhật cần được tạo lại; các nhánh khác được chia sẻ.
+*Hint:* Only nodes on the path from the root to the update position need to be recreated; other branches are shared.
 
-**Bài 13 — API design.** Khi trả collection nội bộ cho caller chỉ đọc, nên dùng live view hay snapshot?
+**Exercise 13 — API design.** When returning an internal collection to a read-only caller, should you use a live view or a snapshot?
 
-*Gợi ý:* Phụ thuộc caller cần thấy cập nhật mới hay cần trạng thái cố định tại thời điểm gọi.
+*Hint:* It depends on whether the caller needs to see new updates or needs a fixed state at call time.
 
-**Bài 14 — Kiểm tra deep immutability.** Nêu hai câu hỏi cần đặt ra khi một object được gọi là immutable.
+**Exercise 14 — Checking deep immutability.** State two questions to ask when an object is called immutable.
 
-*Gợi ý:* Payload con có mutable không? Có alias nào bên ngoài còn quyền sửa dữ liệu quan sát được không?
+*Hint:* Are child payloads mutable? Are there any external aliases that still hold permission to mutate observable data?
 
-**Bài 15 — Chọn cấu trúc.** Một hệ thống cần giữ nhiều phiên bản cấu hình để các request đang chạy đọc ổn định, trong khi request mới nhận cấu hình cập nhật. Cách tổ chức nào phù hợp?
+**Exercise 15 — Choosing a structure.** A system needs to retain multiple configuration versions so running requests read stably, while new requests receive updated configurations. What organization fits?
 
-*Gợi ý:* Dùng snapshot bất biến/persistent version; công bố gốc mới, giữ gốc cũ cho reader đang dùng.
+*Hint:* Use immutable snapshots/persistent versions; publish the new root while keeping old roots for active readers.
 
 ---
 
-**Điểm cần nắm:** Cấu trúc bất biến bảo đảm giá trị của phiên bản không đổi; read-only view chỉ chặn thao tác ghi qua một tham chiếu. Live view vẫn có thể thấy owner sửa backing data, còn snapshot cần tách trạng thái tại thời điểm tạo. Bản sao nông không làm payload mutable trở nên bất biến sâu. Persistent structure giữ phiên bản cũ bằng cách tạo node mới ở phần thay đổi và chia sẻ phần bất biến còn lại. Hãy xác định quyền sở hữu, alias, lifetime, shallow/deep semantics và nhu cầu đồng thời trước khi chọn giữa immutable structure, read-only view và snapshot copy.
+**Key Points:** An immutable structure guarantees that a version's value does not change; a read-only view only blocks write operations through a single reference. A live view can still see the owner mutate backing data, whereas a snapshot must isolate state at creation time. A shallow copy does not make mutable payloads deeply immutable. Persistent structures preserve old versions by creating new nodes for changed parts and sharing the remaining immutable parts. Clarify ownership, aliases, lifetime, shallow/deep semantics, and concurrency requirements before choosing among immutable structures, read-only views, and snapshot copies.

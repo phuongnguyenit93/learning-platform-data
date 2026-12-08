@@ -1,28 +1,28 @@
-# Cache header, conditional request và tài nguyên tĩnh
+# Cache Headers, Conditional Requests, and Static Resources
 
-Khi trình duyệt tải một ứng dụng web trên Apache Tomcat, nó không chỉ gửi request đến các Servlet hoặc JSP mà còn cần nhiều tài nguyên tĩnh: HTML, CSS, JavaScript, hình ảnh, font và file download. Việc gửi lại toàn bộ những file không thay đổi qua mạng ở mỗi lần mở trang tạo thêm băng thông, độ trễ và tải cho Tomcat. HTTP caching cho phép client, reverse proxy hoặc CDN tái sử dụng bản đã lưu và **conditional request** cho phép xác minh bản đó còn hợp lệ hay không.
+When a browser loads a web application on Apache Tomcat, it sends requests not only to Servlets or JSPs, but also for many static resources: HTML, CSS, JavaScript, images, fonts, and downloadable files. Resending all unchanged files over the network on every page load adds bandwidth usage, latency, and load on Tomcat. HTTP caching allows clients, reverse proxies, or CDNs to reuse stored copies, and **conditional requests** verify whether a stored copy is still valid.
 
-Ngược lại, cache quá lâu hoặc đặt sai chính sách có thể khiến người dùng nhìn thấy giao diện cũ sau khi triển khai WAR mới, tải JS không tương thích với HTML, hoặc nghiêm trọng hơn là lưu nhầm dữ liệu cá nhân. Vì vậy người vận hành cần hiểu đồng thời **Cache-Control, Expires, ETag, Last-Modified, If-None-Match, If-Modified-Since, 304 Not Modified** và cách Tomcat phục vụ static resources qua **DefaultServlet**.
+Conversely, caching for too long or setting the wrong policy can cause users to see stale UI after deploying a new WAR, load JS incompatible with the HTML, or—more seriously—inadvertently store personal data. Therefore, operators must simultaneously understand **Cache-Control, Expires, ETag, Last-Modified, If-None-Match, If-Modified-Since, 304 Not Modified**, and how Tomcat serves static resources through **DefaultServlet**.
 
-Bài học nằm trong chương **JSP và tài nguyên** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Trọng tâm là ranh giới giữa nội dung tĩnh và nội dung JSP/Servlet động, cách xác định cache policy thích hợp, đọc lưu lượng HTTP và kiểm chứng hành vi khi chạy Tomcat trực tiếp hoặc sau proxy/CDN.
+This lesson belongs to the **JSP and Resources** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module. It focuses on the boundary between static content and dynamic JSP/Servlet content, choosing appropriate caching policies, inspecting HTTP traffic, and verifying behavior when running Tomcat directly or behind a proxy/CDN.
 
-## 1. Phân biệt ba lớp cache
+## 1. Distinguishing Three Cache Layers
 
-Khi thảo luận cache của Tomcat, cần tách ba khái niệm:
+When discussing Tomcat caching, separate three concepts:
 
-| Lớp | Lưu cái gì? | Người điều khiển | Thể hiện ra HTTP? |
+| Layer | What It Stores | Who Controls It | Reflected in HTTP? |
 |---|---|---|---|
-| **Tomcat WebResource cache** | Nội dung và metadata của tài nguyên web được Tomcat đọc từ WAR, thư mục ứng dụng hoặc JAR | Cấu hình WebResourceRoot/Resources của Context | Không trực tiếp quyết định browser có lưu response hay không |
-| **HTTP response cache** | Response/body, metadata và validator có thể được browser hoặc proxy lưu | Cache-Control, Expires, ETag, Last-Modified, Vary, policy cache | Có, do header và cơ chế HTTP |
-| **Application cache** | Kết quả truy vấn, object, template hoặc fragment do ứng dụng giữ | Framework, Servlet/JSP, cache provider | Chỉ thể hiện qua HTTP nếu ứng dụng chủ động thiết lập response headers |
+| **Tomcat WebResource cache** | Contents and metadata of web resources read by Tomcat from WARs, app directories, or JARs | Context `WebResourceRoot`/`Resources` settings | Does not directly control whether browsers store responses |
+| **HTTP response cache** | Responses/bodies, metadata, and validators storable by browsers or proxies | `Cache-Control`, `Expires`, `ETag`, `Last-Modified`, `Vary`, cache policy | Yes, via HTTP headers and protocol semantics |
+| **Application cache** | Query results, objects, templates, or fragments retained by the app | Frameworks, Servlets/JSPs, cache providers | Reflected in HTTP only if the application explicitly sets response headers |
 
-Một file CSS có thể đã nằm trong WebResource cache của Tomcat để giảm I/O đĩa nhưng browser vẫn tải lại toàn bộ nếu response không thể được HTTP cache tái sử dụng. Ngược lại, nếu browser có bản cache còn fresh, nó có thể **không gửi request nào đến Tomcat**. Do đó nhìn số request trên access log không đủ để biết người dùng có đang mở trang hay không.
+A CSS file may already sit in Tomcat's `WebResource` cache to reduce disk I/O while the browser still re-downloads the entire file if the response is not reusable by HTTP caches. Conversely, if the browser holds a fresh cached copy, it may **send no request to Tomcat at all**. Thus, watching request counts in access logs is insufficient to tell whether users are actively viewing a page.
 
-Hãy phân biệt **cache hit tại server** với **cache hit của browser/CDN**. Các cấu hình như cacheMaxSize hoặc cacheTtl trong WebResourceRoot không tương đương với HTTP Cache-Control: max-age; tăng cacheTtl của Tomcat không tự đặt thời gian cache cho người dùng.
+Distinguish **server-side cache hits** from **browser/CDN cache hits**. Settings like `cacheMaxSize` or `cacheTtl` on `WebResourceRoot` are not equivalent to HTTP `Cache-Control: max-age`; raising Tomcat's `cacheTtl` does not set browser cache lifetimes for users.
 
-## 2. Đường đi của một tài nguyên tĩnh trên Tomcat
+## 2. Path of a Static Resource on Tomcat
 
-Một request GET cho tài nguyên tĩnh có thể đi qua:
+A GET request for a static resource can travel through:
 
 ~~~mermaid
 flowchart LR
@@ -37,14 +37,14 @@ flowchart LR
     P --> B
 ~~~
 
-Trong cài đặt web application thông thường:
+In a typical web application setup:
 
-- **DefaultServlet** phục vụ tài nguyên tĩnh khi không có Servlet mapping cụ thể hơn tiếp nhận request. Nó cũng tham gia xử lý HEAD, điều kiện cache và byte range theo khả năng/phiên bản Tomcat.
-- **Jasper JSP Servlet** biên dịch và thực thi JSP thành Servlet; JSP không đơn giản là file HTML tĩnh được DefaultServlet trả về.
-- **WebResourceRoot** và các WebResourceSet giúp Tomcat tìm tài nguyên từ docBase, WAR, thư mục ngoài hoặc những vị trí chuẩn được hỗ trợ.
-- **WEB-INF** và **META-INF** có quy tắc bảo vệ/ánh xạ riêng. Không được dựa vào đường dẫn URL đơn thuần để truy cập trực tiếp nội dung riêng trong WEB-INF.
+- **DefaultServlet** serves static resources when no more specific Servlet mapping accepts the request. It also participates in handling `HEAD`, cache conditions, and byte ranges depending on Tomcat capabilities/version.
+- **Jasper JSP Servlet** compiles and executes JSPs as Servlets; a JSP is not simply a static HTML file returned by `DefaultServlet`.
+- **WebResourceRoot** and `WebResourceSet` instances let Tomcat resolve resources from `docBase`, WARs, external folders, or supported standard locations.
+- **WEB-INF** and **META-INF** have dedicated protection/mapping rules. Relying on plain URL paths must not allow direct access to private files inside `WEB-INF`.
 
-Ví dụ với Context path /shop:
+Example with Context path `/shop`:
 
 ~~~text
 src/main/webapp/
@@ -59,26 +59,26 @@ src/main/webapp/
     lib/
 ~~~
 
-GET /shop/assets/app.9d7c2f4a.css thường được DefaultServlet phục vụ nếu không bị mapping hoặc Filter đặc biệt thay đổi. GET /shop/index.jsp sẽ đi qua Jasper/JSP Servlet nếu JSP mapping đang được cấu hình theo mặc định. Một Filter, security constraint hoặc controller có thể chặn request hoặc đặt header bổ sung; cần xem mapping thực tế khi điều tra.
+`GET /shop/assets/app.9d7c2f4a.css` is normally served by `DefaultServlet` unless altered by special mappings or Filters. `GET /shop/index.jsp` routes through Jasper/JSP Servlet under default JSP mappings. A Filter, security constraint, or controller can intercept requests or add headers; inspect effective mappings during investigation.
 
-**Không nên coi tên phần mở rộng là chứng minh tuyệt đối rằng response tĩnh.** Một controller có thể sinh CSS/JSON/ảnh động; một reverse proxy có thể phục vụ file mà Tomcat chưa hề nhận request. Quan sát response và route thực tế mới là bằng chứng.
+**Do not treat the filename extension as absolute proof that a response is static.** A controller can dynamically generate CSS, JSON, or images; a reverse proxy can serve a file before Tomcat ever receives the request. Observing actual responses and routes is the real evidence.
 
-## 3. Cache-Control: chỉ thị cho cache
+## 3. Cache-Control: Directives for Caches
 
-HTTP response dùng Cache-Control để nêu điều kiện lưu và tái sử dụng response. Các chỉ thị thường gặp:
+HTTP responses use `Cache-Control` to specify rules for storing and reusing responses. Common directives:
 
-| Chỉ thị | Ý nghĩa thực tế | Tình huống phù hợp |
+| Directive | Practical Meaning | Suitable Scenario |
 |---|---|---|
-| public | Cho phép shared cache lưu response, nếu không có ràng buộc khác | Ảnh, CSS, JS công khai |
-| private | Response chỉ dành cho private cache, chẳng hạn browser của người dùng; shared cache không được lưu | Nội dung riêng theo người dùng nhưng vẫn có thể lưu cục bộ nếu an toàn |
-| no-cache | Cache có thể lưu nhưng **phải revalidate** với origin trước mỗi lần tái sử dụng | HTML cần nhận phiên bản mới nhanh |
-| no-store | Yêu cầu cache không lưu response; cũng không được lưu request theo chỉ thị này | Dữ liệu nhạy cảm, trang tài khoản và API chứa thông tin cá nhân |
-| max-age=N | Thời gian response được xem là fresh trong N giây theo quy tắc HTTP | Tài nguyên công khai ít thay đổi |
-| s-maxage=N | Thời gian fresh cho shared cache, ưu tiên hơn max-age/Expires ở lớp phù hợp | Chính sách CDN/reverse proxy |
-| must-revalidate | Khi response đã stale, cache không được tái sử dụng mà chưa xác minh thành công với origin theo semantics HTTP | Cần kiểm soát chặt phản hồi stale |
-| immutable | Gợi ý cho cache rằng representation không đổi trong thời gian fresh; hỗ trợ khác nhau giữa client | Asset có tên gắn content hash |
+| `public` | Allows shared caches to store the response, absent other restrictions | Public images, CSS, JS |
+| `private` | Response is intended only for private caches such as the user's browser; shared caches must not store it | User-specific content safe to cache locally |
+| `no-cache` | Caches may store it yet **must revalidate** with the origin before each reuse | HTML needing quick pickup of new releases |
+| `no-store` | Instructs caches not to store the response (nor the associated request per directive rules) | Sensitive data, account pages, APIs carrying personal info |
+| `max-age=N` | Duration in seconds the response is considered fresh per HTTP rules | Public resources that change infrequently |
+| `s-maxage=N` | Freshness lifetime for shared caches, taking precedence over `max-age`/`Expires` where applicable | CDN/reverse proxy policies |
+| `must-revalidate` | Once stale, caches must not reuse the response without successful origin revalidation per HTTP semantics | Strict control over stale responses |
+| `immutable` | Hints to caches that the representation will not change while fresh; client support varies | Assets with content-hashed filenames |
 
-Ví dụ tài nguyên có filename gắn content hash và sẽ không bị thay đổi nội dung dưới cùng URL:
+Example resource with a content-hashed filename whose content at that URL will never change:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -89,7 +89,7 @@ ETag: "css-9d7c2f4a"
 /* CSS content */
 ~~~
 
-Ví dụ HTML entrypoint cần được kiểm tra phiên bản trước mỗi lần tái sử dụng:
+Example HTML entrypoint needing version validation before every reuse:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -100,7 +100,7 @@ ETag: "html-build-4281"
 <!doctype html>
 ~~~
 
-Ví dụ API trả thông tin tài khoản:
+Example API returning account information:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -110,26 +110,26 @@ Cache-Control: no-store
 {"account":"example"}
 ~~~
 
-Trong ba ví dụ, các ETag và thời gian TTL là giá trị minh họa. Không dùng chung Cache-Control của ảnh công khai cho mọi response JSP hoặc API. Đặc biệt, public trên response có cookie/session hoặc dữ liệu cá nhân có thể tạo nguy cơ lộ dữ liệu ở shared cache nếu cấu hình không cẩn thận.
+In these three examples, ETags and TTLs are illustrative values. Do not apply the same `Cache-Control` used for public images across all JSP or API responses. In particular, `public` on responses carrying cookies/sessions or personal data risks leaking data through shared caches if misconfigured.
 
-### Các nhầm lẫn quan trọng
+### Critical Misconceptions
 
-**no-cache không phải no-store.** no-cache vẫn cho phép lưu representation, nhưng yêu cầu xác minh trước khi dùng lại. no-store mới là chỉ thị không lưu response.
+**no-cache is not no-store.** `no-cache` still allows storing a representation, while requiring revalidation before reuse. `no-store` is the directive that forbids storing the response.
 
-**max-age không phải thời gian Tomcat giữ file trên đĩa.** Đây là freshness lifetime đối với HTTP cache. Khi response còn fresh, browser có thể không liên hệ Tomcat.
+**max-age is not how long Tomcat keeps a file on disk.** It is the freshness lifetime for HTTP caches. While fresh, browsers may not contact Tomcat at all.
 
-**public không có nghĩa mọi response sẽ được cache.** Status code, Authorization, Cookie, Vary, phản hồi không hợp lệ, cấu hình proxy và các header khác vẫn ảnh hưởng cacheability.
+**public does not guarantee every response will be cached.** Status codes, `Authorization`, `Cookie`, `Vary`, invalid responses, proxy rules, and other headers still affect cacheability.
 
-**Expires** là header HTTP/1.0 và vẫn hữu ích cho tương thích, nhưng Cache-Control: max-age có độ ưu tiên theo semantics HTTP nếu cả hai xuất hiện. Tránh gửi Expires và max-age xung đột khiến vận hành khó chẩn đoán.
+**Expires** is an HTTP/1.0 header still useful for compatibility, though `Cache-Control: max-age` takes precedence per HTTP semantics when both appear. Avoid emitting conflicting `Expires` and `max-age` values that complicate operations.
 
-## 4. Validator: ETag và Last-Modified
+## 4. Validators: ETag and Last-Modified
 
-Để tiết kiệm băng thông mà vẫn biết tài nguyên còn mới, server có thể trả **validator** cùng response:
+To save bandwidth while confirming freshness, servers can return **validators** alongside responses:
 
-- **ETag**: mã định danh cho một representation cụ thể; có thể là strong hoặc weak validator.
-- **Last-Modified**: thời điểm tài nguyên được cập nhật cuối, ở độ chính xác HTTP date (thường giây).
+- **ETag**: identifier for a specific representation; can be a strong or weak validator.
+- **Last-Modified**: timestamp when the resource was last updated, at HTTP-date precision (usually seconds).
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -141,45 +141,45 @@ Last-Modified: Sat, 28 Nov 2026 05:00:00 GMT
 <svg>...</svg>
 ~~~
 
-ETag **không bắt buộc** phải là checksum bảo mật hoặc SHA-256 của file; nó có thể được tạo từ size, thời gian sửa đổi hoặc quy ước của framework/servlet. Khi origin thay đổi implementation, cùng nội dung đôi khi có ETag khác. Không dùng ETag như chứng cứ duy nhất cho phiên bản WAR hoặc Git commit.
+An `ETag` **does not have to** be a cryptographic checksum or SHA-256 of the file; it may be derived from size, modification time, or framework/servlet conventions. When the origin changes implementation, identical contents can yield different ETags. Do not treat `ETag` as sole proof of a WAR release or Git commit.
 
-### Strong và weak ETag
+### Strong and Weak ETags
 
 ~~~http
 ETag: "abc-123"
 ETag: W/"abc-123"
 ~~~
 
-Strong ETag dùng cho so sánh byte-representation chặt chẽ; weak ETag cho biết các representation tương đương về ngữ nghĩa dù byte có thể khác. Conditional GET với If-None-Match sử dụng quy tắc so sánh yếu, còn If-Match yêu cầu so sánh mạnh. Điều này ảnh hưởng tới Range/If-Range, bởi byte range cần xác định chính xác representation.
+Strong ETags support strict byte-for-byte comparison; weak ETags indicate semantically equivalent representations whose bytes may differ. Conditional GET with `If-None-Match` uses weak comparison, whereas `If-Match` requires strong comparison. This affects `Range`/`If-Range`, since byte ranges need exact representation identity.
 
-Last-Modified đơn giản và rẻ, nhưng có thể không phân biệt hai thay đổi xảy ra trong cùng một giây, hoặc bị ảnh hưởng khi file được copy/đổi timestamp. ETag thường là validator phù hợp hơn khi cần nhận diện một representation cụ thể, nhưng vẫn phải hiểu cách ứng dụng sinh ETag.
+`Last-Modified` is simple and cheap, yet cannot distinguish two edits within the same second, and can shift when files are copied or timestamps change. `ETag` is usually the better validator for identifying a specific representation, though you still need to understand how the application generates ETags.
 
-### Header Vary
+### The Vary Header
 
-Nếu response thay đổi theo một request header, origin có thể cần gửi Vary tương ứng để cache không dùng nhầm representation:
+If a response differs depending on a request header, the origin may need `Vary` so caches do not serve the wrong representation:
 
 ~~~http
 Vary: Accept-Encoding
 ~~~
 
-Ví dụ gzip và uncompressed có thể là hai representation khác nhau. Ngoài Accept-Encoding, response có thể thay đổi theo Accept-Language hoặc Origin. Nếu một API trả Access-Control-Allow-Origin theo request Origin, Vary: Origin thường cần thiết để shared cache không trộn response của các Origin.
+For example, gzipped and uncompressed payloads are two distinct representations. Besides `Accept-Encoding`, responses can vary by `Accept-Language` or `Origin`. If an API sets `Access-Control-Allow-Origin` based on the request `Origin`, `Vary: Origin` is usually required so shared caches do not mix responses across origins.
 
-Vary không thay thế phân quyền. Khi response chứa dữ liệu người dùng, vẫn phải xác định được cache đó có được phép lưu ở shared cache hay không; chỉ thêm Vary: Cookie không phải phương án an toàn mặc định.
+`Vary` does not replace authorization. When responses contain user-specific data, determine whether shared caches are even permitted to store them; simply adding `Vary: Cookie` is not a safe default.
 
-## 5. Conditional GET và HEAD: 200 hay 304?
+## 5. Conditional GET and HEAD: 200 or 304?
 
-Khi cache có representation nhưng cần revalidate, nó gửi conditional request chứa validator nhận được trước đó.
+When a cache holds a representation that needs revalidation, it sends a conditional request carrying the previously received validator.
 
 ### If-None-Match
 
-Lần đầu:
+First request:
 
 ~~~http
 GET /shop/assets/logo.svg HTTP/1.1
 Host: app.example.com
 ~~~
 
-Origin trả:
+Origin responds:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -190,7 +190,7 @@ Content-Type: image/svg+xml
 <svg>...</svg>
 ~~~
 
-Sau khi bản cache stale hoặc cần revalidate, client gửi:
+Once stale or needing revalidation, the client sends:
 
 ~~~http
 GET /shop/assets/logo.svg HTTP/1.1
@@ -198,7 +198,7 @@ Host: app.example.com
 If-None-Match: "logo-v2"
 ~~~
 
-Nếu representation chưa đổi, origin thường trả:
+If the representation has not changed, the origin normally responds:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -206,11 +206,11 @@ ETag: "logo-v2"
 Cache-Control: public, max-age=300
 ~~~
 
-**304 không chứa response body.** Cache dùng lại body đã lưu và cập nhật các metadata liên quan. Nếu representation đã đổi, origin gửi 200 với body và validator mới. Nếu cache đang fresh và policy cho phép, client có thể dùng bản đã lưu mà không phát sinh conditional request.
+**304 carries no response body.** The cache reuses its stored body and updates associated metadata. If the representation changed, the origin sends `200` with the new body and validator. If the cache is still fresh and policy allows, the client uses the stored copy without even issuing a conditional request.
 
 ### If-Modified-Since
 
-Nếu server gửi Last-Modified, client có thể thử:
+If the server sent `Last-Modified`, the client can try:
 
 ~~~http
 GET /shop/assets/logo.svg HTTP/1.1
@@ -218,35 +218,35 @@ Host: app.example.com
 If-Modified-Since: Sat, 28 Nov 2026 05:00:00 GMT
 ~~~
 
-Nếu nội dung không được sửa sau thời điểm đó, origin có thể trả 304. Nếu tài nguyên được sửa muộn hơn, trả 200 và representation mới. Khi request có **cả If-None-Match lẫn If-Modified-Since**, If-None-Match được ưu tiên cho conditional GET theo quy tắc HTTP; không cố dùng cả hai như hai điều kiện độc lập.
+If unmodified after that timestamp, the origin can return `304`. If modified later, it returns `200` and the new representation. When a request includes **both `If-None-Match` and `If-Modified-Since`**, `If-None-Match` takes precedence for conditional GET under HTTP rules; do not treat both as independent checks.
 
 ### HEAD
 
-HEAD yêu cầu metadata tương ứng với GET nhưng **không trả response body**:
+`HEAD` requests metadata corresponding to `GET` **without returning a response body**:
 
 ~~~http
 HEAD /shop/assets/logo.svg HTTP/1.1
 Host: app.example.com
 ~~~
 
-Với HEAD, server vẫn có thể trả Content-Type, Content-Length, ETag, Last-Modified và Cache-Control. Một HEAD thông thường có thể trả 200; khi có điều kiện phù hợp, nó cũng có thể trả 304. Khi thử nghiệm, dùng HEAD giúp xem metadata mà không tải body, nhưng không thay thế kiểm thử GET để xác nhận dữ liệu ứng dụng thật.
+With `HEAD`, the server can still return `Content-Type`, `Content-Length`, `ETag`, `Last-Modified`, and `Cache-Control`. A normal `HEAD` can return `200`; with matching conditions, it can also return `304`. Using `HEAD` helps inspect metadata without downloading large bodies, yet does not replace `GET` tests for verifying actual application payloads.
 
-## 6. Điều kiện HTTP khác: 412, Range và If-Range
+## 6. Other HTTP Conditions: 412, Range, and If-Range
 
-Conditional request không chỉ có 304. HTTP cũng có cơ chế **precondition** để bảo vệ các thao tác cập nhật và cơ chế **Range** để tải một phần representation.
+Conditional requests go beyond `304`. HTTP also supports **preconditions** to guard state-changing operations and **Range** for partial representation transfers.
 
-| Request header | Điều kiện được đánh giá | Kết quả thường gặp |
+| Request Header | Evaluated Condition | Typical Outcome |
 |---|---|---|
-| If-None-Match | Representation hiện tại có trùng ETag được cung cấp không? | GET/HEAD trùng: 304; với phương thức khác có thể là 412 |
-| If-Modified-Since | Tài nguyên có được thay đổi sau thời điểm cung cấp không? | GET/HEAD không đổi: 304, thay đổi: trả representation |
-| If-Match | ETag có trùng theo quy tắc strong comparison không? | Không khớp: 412 Precondition Failed |
-| If-Unmodified-Since | Tài nguyên có được giữ nguyên kể từ thời điểm cung cấp không? | Đã đổi: 412 Precondition Failed |
-| Range | Client yêu cầu một hoặc nhiều đoạn byte của representation | Nếu hỗ trợ và hợp lệ: 206 Partial Content; ngoài phạm vi: 416 |
-| If-Range | Chỉ trả byte range nếu validator đủ mạnh còn khớp | Khớp: có thể 206; không khớp: thường 200 và trả toàn bộ |
+| `If-None-Match` | Does current representation match supplied ETag? | GET/HEAD match: `304`; other methods may yield `412` |
+| `If-Modified-Since` | Was resource modified after supplied timestamp? | GET/HEAD unchanged: `304`; changed: returns representation |
+| `If-Match` | Does ETag match under strong comparison? | Mismatch: `412 Precondition Failed` |
+| `If-Unmodified-Since` | Has resource remained unchanged since supplied timestamp? | Modified: `412 Precondition Failed` |
+| `Range` | Client requests one or more byte ranges of representation | Supported & valid: `206 Partial Content`; out of bounds: `416` |
+| `If-Range` | Return byte range only if strong validator still matches | Match: `206` possible; mismatch: usually `200` with full body |
 
-**Lưu ý về thứ tự điều kiện:** Nếu-Match/If-None-Match và các header thời gian có quy tắc ưu tiên do HTTP quy định, không phải một danh sách các điều kiện độc lập muốn xử lý theo thứ tự nào cũng được. Không tự viết logic 304 dựa đơn thuần vào If-Modified-Since khi request đã có If-None-Match; thư viện/servlet/container nên thực thi semantics HTTP chính xác.
+**Note on precondition precedence:** `If-Match`/`If-None-Match` and date headers follow HTTP-defined evaluation precedence rather than an arbitrary list of checks to evaluate in any order. Do not hand-roll `304` logic using only `If-Modified-Since` when `If-None-Match` is present; let compliant libraries/servlets/containers enforce exact HTTP semantics.
 
-Ví dụ một request lấy 100 byte đầu của video:
+Example request fetching the first 100 bytes of a video:
 
 ~~~http
 GET /shop/media/demo.mp4 HTTP/1.1
@@ -254,7 +254,7 @@ Host: app.example.com
 Range: bytes=0-99
 ~~~
 
-Khi server chấp nhận Range, response minh họa:
+When the server honors `Range`, illustrative response:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -263,28 +263,28 @@ Accept-Ranges: bytes
 Content-Range: bytes 0-99/500000
 Content-Length: 100
 
-[100 byte dữ liệu]
+[100 bytes of data]
 ~~~
 
-Nếu client dùng If-Range với một ETag không còn khớp, server không nên ghép byte của tài nguyên cũ với tài nguyên mới; với yêu cầu hợp lệ, nó thường gửi lại toàn bộ representation bằng 200. Weak ETag không dùng để đáp ứng điều kiện mạnh của If-Range.
+If the client sends `If-Range` with a stale ETag, the server must not splice bytes from the old and new resources; for valid requests, it normally returns the full representation with `200`. Weak ETags cannot satisfy `If-Range`'s strong condition.
 
-Range áp dụng cho representation thực tế được trả về, nên Content-Encoding như gzip ảnh hưởng ý nghĩa của các byte được chọn. Không suy ra Range luôn trỏ vào byte của file gốc nếu server truyền một representation đã mã hóa.
+`Range` applies to the actual transferred representation, so `Content-Encoding` such as `gzip` alters what the selected byte offsets refer to. Do not assume `Range` always maps to offsets in the uncompressed source file if the server delivers an encoded representation.
 
-### Vì sao 304 khác với 412?
+### Why Does 304 Differ from 412?
 
-304 cho biết bản GET/HEAD cache đang có có thể được tái sử dụng sau khi revalidation. 412 cho biết một điều kiện mà client đặt ra để tiến hành phương thức không được thỏa mãn, ví dụ người dùng cố ghi đè một tài nguyên mà người khác đã cập nhật.
+`304` tells a GET/HEAD cache its stored copy can be reused after revalidation. `412` indicates a precondition required by the client before proceeding failed—such as attempting to overwrite a resource modified by someone else.
 
-Ứng dụng có thể sử dụng If-Match và 412 cho optimistic concurrency khi cập nhật dữ liệu. Nhưng đây là trách nhiệm logic nghiệp vụ của API, không phải chức năng tĩnh mà DefaultServlet tự biến thành một hệ thống cập nhật dữ liệu.
+Applications can use `If-Match` and `412` for optimistic concurrency on updates. However, that belongs to API business logic, not something `DefaultServlet` turns into a data-mutation engine.
 
-## 7. Vai trò DefaultServlet và các cấu hình Tomcat liên quan
+## 7. Role of DefaultServlet and Related Tomcat Settings
 
-DefaultServlet là cơ chế thông thường để Tomcat phục vụ tài nguyên tĩnh của web application. Khi nhận GET/HEAD, nó phối hợp với WebResourceRoot để xác định tài nguyên, kiểm tra quyền truy cập, metadata, điều kiện request và cách trả body. Các response tĩnh thường có khả năng trả ETag/Last-Modified, xử lý điều kiện HTTP và Range theo implementation.
+`DefaultServlet` is Tomcat's standard mechanism for serving static web application resources. Upon receiving `GET`/`HEAD`, it coordinates with `WebResourceRoot` to locate resources, verify access permissions, read metadata, evaluate request conditions, and write the body. Static responses generally emit `ETag`/`Last-Modified` and handle HTTP conditions and `Range` per implementation.
 
-Phần cấu hình mặc định của Tomcat thường được định nghĩa trong cấu hình web.xml dùng chung (thuộc CATALINA_BASE/conf hoặc cấu hình cài đặt tương ứng) và có thể được điều chỉnh theo web application. Một số phiên bản hỗ trợ init-param **cacheControl** để đặt Cache-Control cho response của DefaultServlet. Cần kiểm tra DefaultServlet documentation đúng phiên bản Tomcat trước khi dùng; không mặc định rằng mọi response JSP/Servlet sẽ tự nhận cùng header này.
+Tomcat's default configuration is normally defined in shared `web.xml` (under `CATALINA_BASE/conf` or equivalent installation config) and can be customized per web application. Some versions support the `cacheControl` `init-param` to set `Cache-Control` on `DefaultServlet` responses. Check `DefaultServlet` docs for your exact Tomcat version before using it; do not assume JSP/Servlet responses automatically inherit that header.
 
-### Ví dụ cấu hình DefaultServlet
+### Example DefaultServlet Configuration
 
-Đây là ví dụ minh họa một cấu hình web.xml dành cho ứng dụng chuyên phục vụ tài nguyên công khai:
+Illustrative `web.xml` snippet for an application dedicated to serving public resources:
 
 ~~~xml
 <servlet>
@@ -303,32 +303,32 @@ Phần cấu hình mặc định của Tomcat thường được định nghĩa 
 </servlet-mapping>
 ~~~
 
-**Không sao chép nguyên ví dụ để thay thế web.xml hiện hữu.** Khi định nghĩa lại servlet mặc định, phải đối chiếu đầy đủ init-param, servlet mapping, các cấu hình mặc định và ràng buộc bảo mật của phiên bản Tomcat. Đặt cacheControl ở DefaultServlet có thể áp dụng rộng hơn dự kiến, gồm HTML và những resource không có content-hash. Nếu các đường dẫn cần TTL khác nhau, cân nhắc Filter theo đường dẫn, header do ứng dụng thiết lập hoặc chính sách proxy/CDN được kiểm soát, thay vì một cache policy chung.
+**Do not copy this example verbatim to replace an existing `web.xml`.** When redefining the default servlet, cross-check all `init-param` values, servlet mappings, defaults, and security constraints of your Tomcat version. Setting `cacheControl` on `DefaultServlet` can apply more broadly than intended, including HTML and non-hashed resources. If different paths require different TTLs, consider path-based Filters, application-set headers, or controlled proxy/CDN policies instead of one blanket policy.
 
-Trong nhiều hệ thống production, nhóm vận hành để DefaultServlet phục vụ file/validator và dùng CDN hoặc reverse proxy đặt chính sách cache riêng cho **từng nhóm đường dẫn**, với điều kiện proxy không tạo header Cache-Control trùng lặp hoặc xung đột với origin.
+In many production setups, operators let `DefaultServlet` serve files and validators while letting a CDN or reverse proxy apply path-specific cache policies—taking care that the proxy does not produce duplicate or conflicting `Cache-Control` headers with the origin.
 
-### Cache tài nguyên nội bộ WebResourceRoot
+### WebResourceRoot Internal Resource Cache
 
-Tomcat có thể cache kết quả truy cập tài nguyên web trong lớp WebResourceRoot. Một số thuộc tính trên implementation phù hợp:
+Tomcat can cache web resource lookups in `WebResourceRoot`. Attributes on supporting implementations:
 
-| Thuộc tính | Vai trò | Không nên hiểu nhầm là |
+| Attribute | Role | Must Not Be Mistaken For |
 |---|---|---|
-| cachingAllowed | Bật/tắt cache tài nguyên của container | Cho phép browser cache response |
-| cacheMaxSize | Giới hạn tổng dung lượng cache resource nội bộ (theo đơn vị tài liệu của phiên bản) | max-age HTTP |
-| cacheObjectMaxSize | Giới hạn kích thước từng object trong cache nội bộ | Giới hạn Content-Length của HTTP |
-| cacheTtl | TTL dùng cho việc kiểm tra lại các entry của cache nội bộ | Thời gian browser/CDN được giữ response |
+| `cachingAllowed` | Enables/disables container resource caching | Allowing browsers to cache responses |
+| `cacheMaxSize` | Total size limit of internal resource cache (in units defined by version docs) | HTTP `max-age` |
+| `cacheObjectMaxSize` | Size limit per single object in internal cache | HTTP `Content-Length` limit |
+| `cacheTtl` | TTL for revalidating internal cache entries | How long browsers/CDNs keep responses |
 
-Cache resource nội bộ giúp giảm I/O và chi phí đọc file/JAR lặp lại, nhưng có thể ảnh hưởng tốc độ Tomcat nhận thấy resource mới khi chỉnh file trực tiếp. Mặc định, độ đo và đơn vị cần đối chiếu tài liệu Tomcat đang sử dụng. Không cố tăng cacheTtl để giải quyết yêu cầu cache lâu trong trình duyệt; đó là vấn đề của HTTP headers.
+Internal resource caching reduces repeated disk/JAR reads, yet can delay Tomcat noticing directly edited files. Defaults, metrics, and units must be verified in the docs for your Tomcat version. Never raise `cacheTtl` expecting longer browser caching; that is strictly governed by HTTP headers.
 
-### Những tùy chọn liên quan static resource
+### Related Static Resource Options
 
-DefaultServlet cũng có các lựa chọn liên quan đến directory listing, read-only và cơ chế gửi file lớn. Không mở directory listing chỉ để kiểm tra deployment; không vô hiệu hóa các bảo vệ của WEB-INF/META-INF. Các static file được đưa ra public phải được xem là tài nguyên công khai, kể cả khi đặt dưới một WAR có chứa code ứng dụng.
+`DefaultServlet` also includes options for directory listings, read-only behavior, and large-file delivery. Never enable directory listings merely to inspect deployments; never disable `WEB-INF`/`META-INF` protections. Publicly exposed static files must be treated as public resources, even when packaged inside a WAR containing application code.
 
-## 8. JSP và Servlet động: không sao chép chính sách cache tĩnh
+## 8. JSPs and Dynamic Servlets: Do Not Copy Static Cache Policies
 
-JSP được Jasper chuyển thành Servlet. Response được sinh theo request, session, dữ liệu nghiệp vụ, thời điểm hoặc cấu hình. Dù URL kết thúc bằng .jsp, response **không tự động là tài nguyên tĩnh** và không nên dùng cùng cache policy với CSS có tên content-hash.
+JSPs are translated by Jasper into Servlets. Responses are generated dynamically per request, session, business data, time, or configuration. Even if a URL ends in `.jsp`, the response is **not automatically a static resource** and must not share the cache policy of content-hashed CSS.
 
-Ví dụ JSP hiển thị tài khoản:
+Example JSP displaying account info:
 
 ~~~jsp
 <%@ page contentType="text/html; charset=UTF-8" %>
@@ -337,38 +337,38 @@ Ví dụ JSP hiển thị tài khoản:
 %>
 <!doctype html>
 <html lang="vi">
-<head><title>Tài khoản</title></head>
+<head><title>Account</title></head>
 <body>
-    <h1>Thông tin tài khoản</h1>
-    <p>Trang này không được lưu trong HTTP cache.</p>
+    <h1>Account Information</h1>
+    <p>This page must not be stored in HTTP caches.</p>
 </body>
 </html>
 ~~~
 
-Đây là ví dụ minh họa vị trí đặt header. Với ứng dụng thực tế, nên thiết lập cache policy ở Servlet Filter, controller hoặc cơ chế bảo mật trung tâm thay vì lặp scriptlet trong từng JSP. Không gửi thông tin nhạy cảm ra view khi chưa qua kiểm tra quyền truy cập.
+This example illustrates header placement. In real applications, set cache policies in a Servlet Filter, controller, or centralized security layer rather than repeating scriptlets across JSPs. Never render sensitive data without verifying access permissions first.
 
-### Các nhóm response và chính sách gợi ý
+### Response Categories and Suggested Starting Policies
 
-| Loại response | Chính sách khởi đầu tham khảo | Vì sao |
+| Response Category | Starting Reference Policy | Rationale |
 |---|---|---|
-| CSS/JS có filename gắn content hash, nội dung không đổi tại URL đó | public, max-age=31536000, immutable | Có thể lưu lâu, release mới đổi URL |
-| Logo/ảnh công khai ít thay đổi nhưng URL giữ nguyên | public, max-age phù hợp hoặc no-cache + validator | Cân bằng tốc độ và cập nhật |
-| HTML entrypoint hoặc trang JSP công khai cập nhật thường xuyên | no-cache, có ETag/Last-Modified nếu đáp ứng đúng | Cho phép lưu nhưng kiểm tra phiên bản mới |
-| Trang JSP cá nhân hóa, trang tài khoản, response chứa dữ liệu nhạy cảm | no-store (và xác thực/phân quyền) | Không cho cache giữ dữ liệu nhạy cảm |
-| API JSON công khai ổn định | public, s-maxage/max-age có kiểm soát, Vary phù hợp | Có thể tận dụng shared cache nếu data không theo user |
-| API JSON phụ thuộc session/user | private hoặc no-store theo mức nhạy cảm | Không chia sẻ nhầm dữ liệu |
+| CSS/JS with content-hashed filenames, immutable at that URL | `public, max-age=31536000, immutable` | Safe to cache long-term; new releases change URLs |
+| Public logos/images changing rarely at fixed URLs | `public`, appropriate `max-age` or `no-cache` + validator | Balances speed and freshness |
+| HTML entrypoints or public JSPs updated frequently | `no-cache`, with `ETag`/`Last-Modified` if supported accurately | Allows storage while checking for new versions |
+| Personalized JSPs, account pages, sensitive responses | `no-store` (plus authentication/authorization) | Prevents caches from retaining sensitive data |
+| Stable public JSON APIs | `public`, controlled `s-maxage`/`max-age`, proper `Vary` | Leverages shared caches when non-user-specific |
+| Session/user-dependent JSON APIs | `private` or `no-store` depending on sensitivity | Prevents cross-user data leakage |
 
-Đây là **điểm bắt đầu để thiết kế**, không phải chính sách đúng cho mọi tổ chức. Cần xét dữ liệu cá nhân, xác thực, CDN, yêu cầu cập nhật, các header hiện hữu và hành vi framework. Tránh chọn public chỉ vì response không có Cookie trong một lần kiểm thử: hệ thống có thể thay đổi output dựa trên Authorization, session, locale hoặc feature flag.
+These are **design starting points**, not universal rules for every organization. Consider personal data, authentication, CDNs, freshness requirements, existing headers, and framework behavior. Avoid marking responses `public` solely because a test request lacked a Cookie: output might still vary by `Authorization`, session, locale, or feature flags.
 
-### Trường hợp nội dung động có thể cache
+### When Dynamic Content Can Be Cached
 
-Không phải mọi Servlet/JSP đều cần no-store. Trang sản phẩm công khai có thể sử dụng ETag và max-age ngắn nếu representation ổn định, không chứa nội dung cá nhân và cơ chế invalidation đáng tin cậy. Ứng dụng phải đảm bảo validator phản ánh đúng state và variant của response; nếu dữ liệu backend thay đổi mà ETag không đổi, cache có thể tái sử dụng nội dung stale.
+Not every Servlet/JSP requires `no-store`. Public product pages can use `ETag` and a short `max-age` if representations are stable, contain no personal content, and invalidation is reliable. The application must guarantee validators reflect true state and variants; if backend data changes while `ETag` stays static, caches will serve stale content.
 
-Với response có header Set-Cookie hoặc yêu cầu Authorization, hãy đánh giá kỹ HTTP shared cache semantics và chính sách cụ thể của proxy/CDN; không được lấy một response public làm mặc định cho các trang đăng nhập hoặc giỏ hàng.
+For responses carrying `Set-Cookie` or requiring `Authorization`, carefully evaluate HTTP shared-cache semantics and proxy/CDN rules; never apply a public caching baseline to login or shopping cart pages.
 
-## 9. Thiết kế asset versioning để cache dài mà không cũ
+## 9. Asset Versioning for Long Caching Without Stale UI
 
-Cách hiệu quả để cache CSS/JS lâu mà vẫn nâng cấp an toàn là **content-hashed filenames**:
+An effective way to cache CSS/JS long-term while upgrading safely is **content-hashed filenames**:
 
 ~~~text
 assets/
@@ -377,14 +377,14 @@ assets/
   logo.f21a83bf.svg
 ~~~
 
-Khi code thay đổi:
+When code changes:
 
 ~~~text
 Release A: index.html -> app.e83ad611.js
 Release B: index.html -> app.c54de929.js
 ~~~
 
-Release B dùng URL mới nên browser không tái sử dụng nhầm JS cũ tại URL của bản B, trong khi bản A vẫn có thể dùng asset cũ đã cache. Cấu hình tham khảo:
+Release B references a new URL, so browsers do not reuse old JS for B's URL while Release A clients can still use cached old assets. Reference headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -392,7 +392,7 @@ Content-Type: text/javascript
 Cache-Control: public, max-age=31536000, immutable
 ~~~
 
-Ngược lại, HTML entrypoint chứa tham chiếu asset cần kiểm tra cập nhật thường xuyên:
+Meanwhile, the HTML entrypoint referencing those assets must check for updates frequently:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -400,75 +400,75 @@ Content-Type: text/html;charset=UTF-8
 Cache-Control: no-cache
 ~~~
 
-Những nguyên tắc quan trọng khi triển khai WAR:
+Key principles during WAR deployment:
 
-1. Tên asset phải thực sự đổi khi nội dung byte đổi; không đổi nội dung của URL đã được quảng bá immutable.
-2. Tránh phát hành HTML tham chiếu asset chưa được deploy hoặc đã bị xóa.
-3. Nếu nhiều version WAR đang nhận traffic, cần đảm bảo mỗi phiên bản có thể phục vụ các asset mà HTML của nó tham chiếu.
-4. Với CDN, kiểm tra origin mapping, cache key, TTL và cơ chế purge khi có sửa lỗi khẩn cấp.
-5. Đối với URL không có content hash, đừng đặt max-age một năm nếu bạn còn định ghi đè cùng URL.
+1. Asset names must actually change whenever byte contents change; never mutate bytes at a URL advertised as `immutable`.
+2. Avoid publishing HTML referencing assets not yet deployed or already deleted.
+3. If multiple WAR versions serve live traffic concurrently, ensure every version can serve the assets referenced by its HTML.
+4. For CDNs, verify origin mapping, cache keys, TTLs, and purge workflows for emergency hotfixes.
+5. For non-hashed URLs, never set a one-year `max-age` if you intend to overwrite files at the same URL.
 
-Trong rolling update hoặc parallel deployment, HTML do bản B trả về có thể dẫn browser request asset theo URL mới nhưng request asset lại được load balancer gửi tới node bản A chưa có file đó, gây 404. Cách xử lý bền vững thường là phân phối asset theo đường dẫn versioned dùng chung/CDN trước khi chuyển traffic, hoặc bảo đảm tất cả backend có đủ asset cần thiết trong giai đoạn chuyển đổi.
+During rolling updates or parallel deployments, HTML returned by Release B may direct browsers to fetch a new hashed asset whose request is routed by the load balancer to a Release A node lacking that file, producing `404`. Sustainable remedies include distributing versioned assets to a shared static origin/CDN before shifting traffic, or keeping required assets available across all backends during transition windows.
 
-## 10. Reverse proxy, CDN và những khác biệt khi có nhiều lớp cache
+## 10. Reverse Proxies, CDNs, and Multi-Layer Cache Differences
 
-Khi Tomcat đứng sau Nginx, Apache HTTP Server, một ingress controller hoặc CDN, response cuối cùng người dùng thấy có thể không được Tomcat trực tiếp trả về. Proxy có thể:
+When Tomcat sits behind Nginx, Apache HTTP Server, an ingress controller, or a CDN, the final response seen by users may not come directly from Tomcat. Proxies can:
 
-- Trả 200 từ cache mà không kết nối backend.
-- Nhận conditional request và tự trả 304 nếu representation được lưu ở cache thỏa điều kiện.
-- Forward If-None-Match hoặc If-Modified-Since đến Tomcat và dùng 304 từ origin để làm mới cache của mình.
-- Thay đổi hoặc bỏ qua Cache-Control, Expires, ETag, Vary theo policy của hệ thống.
-- Nén response, thay đổi representation và điều chỉnh ETag phù hợp với cách nén.
+- Return `200` from cache without contacting the backend.
+- Receive conditional requests and return `304` themselves when their cached representation matches.
+- Forward `If-None-Match` or `If-Modified-Since` to Tomcat and use origin `304` responses to refresh their own cache.
+- Modify or ignore `Cache-Control`, `Expires`, `ETag`, and `Vary` per system policy.
+- Compress responses, changing representations and adjusting ETags accordingly.
 
-Ví dụ:
+Example:
 
 ~~~text
 Browser -- conditional GET --> CDN
 CDN -- cached ETag revalidation --> Tomcat
 Tomcat -- 304 Not Modified --> CDN
-CDN -- 304 hoặc 200 theo nhu cầu client --> Browser
+CDN -- 304 or 200 per client need --> Browser
 ~~~
 
-**Không nên kết luận Tomcat đã trả 304 chỉ vì DevTools thấy 304.** Cache trung gian có thể tự xử lý. Hãy đối chiếu header Age/Via/X-Cache (nếu có), access log CDN/proxy và access log Tomcat theo Request-ID.
+**Do not conclude Tomcat returned 304 simply because DevTools shows 304.** Intermediate caches can answer it themselves. Cross-check `Age`/`Via`/`X-Cache` headers (if present), CDN/proxy access logs, and Tomcat access logs by Request-ID.
 
-### Bảo đảm Vary và Cache-Control nhất quán
+### Ensuring Consistent Vary and Cache-Control
 
-Nếu origin thay đổi response theo Accept-Encoding, Accept-Language hoặc Origin, cache key hoặc header Vary ở proxy cần phản ánh được sự khác biệt đó. Proxy bỏ Vary có thể làm client nhận sai biến thể, ví dụ Content-Encoding gzip cho client không hỗ trợ hoặc CORS header của request khác.
+If the origin varies responses by `Accept-Encoding`, `Accept-Language`, or `Origin`, proxy cache keys or `Vary` handling must preserve those distinctions. A proxy dropping `Vary` can send the wrong variant, such as gzip-encoded bytes to a non-supporting client or CORS headers meant for another origin.
 
-Một số proxy cố định TTL không theo Cache-Control từ origin, hoặc chủ động cache status 404/301. Khi điều tra giao diện cũ, hãy đọc cấu hình **đang chạy** của từng lớp thay vì chỉ xem header mà Tomcat tạo.
+Some proxies enforce fixed TTLs ignoring origin `Cache-Control`, or aggressively cache `404`/`301` responses. When investigating stale UI, inspect the **live running config** of every layer rather than only checking headers emitted by Tomcat.
 
-Nếu proxy thêm Cache-Control trong khi Tomcat cũng trả Cache-Control, response có thể chứa nhiều giá trị gây xung đột. Quyết định rõ lớp nào sở hữu cache policy của mỗi route và kiểm tra header thực tế bằng curl.
+If a proxy injects `Cache-Control` while Tomcat already emits `Cache-Control`, responses can carry conflicting values. Clearly assign ownership of cache policies per route and inspect actual headers with `curl`.
 
-### Các dấu hiệu cache từ DevTools
+### Cache Signals in Browser DevTools
 
-Trong trình duyệt, mở Developer Tools → Network và chọn request static:
+In the browser, open Developer Tools → Network and select a static request:
 
-- Status 200 có thể là response network hoặc representation từ cache tùy trình duyệt.
-- Status 304 cho biết có revalidation, nhưng cần xem Request/Response headers và nguồn phản hồi.
-- Ghi chú như memory cache, disk cache hoặc service worker cho biết body có thể không tải từ Tomcat.
-- Cột Size/Transferred và Timing cho biết byte truyền thực tế, nhưng cách hiển thị phụ thuộc trình duyệt.
-- Response headers cho phép kiểm tra Cache-Control, ETag, Last-Modified và Vary.
+- Status `200` can represent either a network fetch or a cached response depending on browser display.
+- Status `304` indicates revalidation occurred; inspect Request/Response headers and response source.
+- Annotations like `memory cache`, `disk cache`, or `service worker` show bytes may not have been fetched from Tomcat.
+- Size/Transferred and Timing columns show actual wire transfer, though presentation varies by browser.
+- Response headers let you inspect `Cache-Control`, `ETag`, `Last-Modified`, and `Vary`.
 
-Tính năng Disable cache của DevTools chỉ áp dụng trong phạm vi và điều kiện cụ thể của trình duyệt; nó không vô hiệu hóa CDN hoặc thay thế một kế hoạch test cache hoàn chỉnh.
+DevTools' `Disable cache` toggle only applies under specific browser conditions; it does not bypass CDNs or replace comprehensive cache testing.
 
-## 11. Thực hành kiểm chứng bằng curl
+## 11. Hands-On Verification with curl
 
-Ví dụ dùng endpoint minh họa:
+Illustrative endpoint:
 
 ~~~text
 https://app.example.com/shop/assets/app.9d7c2f4a.css
 ~~~
 
-Để kết quả có ý nghĩa, kiểm tra cả đường public và, nếu được phép, đường trực tiếp đến Tomcat. Không chạy lệnh có cookie/token thật ở nơi hiển thị log công khai.
+For meaningful results, test both the public path and, where permitted, direct connections to Tomcat. Never run commands containing real cookies or tokens where logs are publicly visible.
 
-### Bước 1: đọc header và tải resource lần đầu
+### Step 1: Read Headers and Fetch the Resource Initially
 
 ~~~bash
 curl --silent --show-error --head \
   https://app.example.com/shop/assets/app.9d7c2f4a.css
 ~~~
 
-Với response HEAD, kiểm tra Content-Type, ETag, Last-Modified, Cache-Control, Content-Encoding, Vary, Age và Via (nếu có). Khi ứng dụng triển khai handler HEAD không đúng hoặc nghi ngờ khác biệt HEAD/GET, chạy GET thực sự và lưu header:
+On `HEAD` responses, inspect `Content-Type`, `ETag`, `Last-Modified`, `Cache-Control`, `Content-Encoding`, `Vary`, `Age`, and `Via` (if present). When applications implement `HEAD` improperly or `HEAD`/`GET` divergence is suspected, run an actual `GET` and capture headers:
 
 ~~~bash
 curl --silent --show-error --dump-header headers.txt \
@@ -476,11 +476,11 @@ curl --silent --show-error --dump-header headers.txt \
   https://app.example.com/shop/assets/app.9d7c2f4a.css
 ~~~
 
-File headers.txt và asset.css là output do ví dụ curl tạo trong thư mục của người chạy lệnh; trong hệ thống thực tế, hãy chọn vị trí tạm phù hợp và không dùng output này làm thay đổi cây ứng dụng đang deploy.
+`headers.txt` and `asset.css` are created in the current working directory; in real environments, use an appropriate temporary folder and never write test outputs into live deployment trees.
 
-### Bước 2: gửi If-None-Match bằng ETag thực đã quan sát
+### Step 2: Send If-None-Match Using the Observed ETag
 
-Giả sử response ở bước 1 có ETag là "css-9d7c2f4a":
+Assuming Step 1 returned ETag `"css-9d7c2f4a"`:
 
 ~~~bash
 curl --include --silent --show-error \
@@ -488,11 +488,11 @@ curl --include --silent --show-error \
   https://app.example.com/shop/assets/app.9d7c2f4a.css
 ~~~
 
-Nếu ETag còn khớp và method là GET, mong đợi 304 không có body, **nhưng chỉ nếu request thực sự tới một origin/cache có representation và được xử lý theo điều kiện đó**. Nếu nhận 200, có thể ETag đã đổi, proxy không forward header, cache key khác hoặc resource thay đổi.
+If the ETag matches and the method is `GET`, expect `304` without a body, **provided the request reaches an origin/cache holding that representation and evaluating that condition**. Receiving `200` may mean the ETag changed, a proxy stripped the header, a cache key differed, or the resource was updated.
 
-Hãy sử dụng ETag **thực tế lấy từ response**, không mặc định ETag bằng tên hash của file. Sau khi thực hiện một thay đổi nội dung có kiểm soát trong môi trường test, kiểm tra ETag có đổi và response trở lại 200 hay không.
+Always use the **actual ETag returned in the response**, rather than assuming it equals the filename hash. After making a controlled content edit in a test environment, verify that the ETag changes and responses revert to `200`.
 
-### Bước 3: gửi If-Modified-Since
+### Step 3: Send If-Modified-Since
 
 ~~~bash
 curl --include --silent --show-error \
@@ -500,9 +500,9 @@ curl --include --silent --show-error \
   https://app.example.com/shop/assets/logo.svg
 ~~~
 
-Header Date phải là giá trị hợp lệ và nên lấy từ Last-Modified thực đã quan sát trong test. Dùng một ngày tùy ý có thể cho kết quả 200 hoặc 304 không mang ý nghĩa của một bản cache cụ thể.
+The Date header must be valid and taken from an observed `Last-Modified` value in testing. Arbitrary dates can yield `200` or `304` unrelated to an actual cached copy.
 
-### Bước 4: thử byte range
+### Step 4: Test Byte Ranges
 
 ~~~bash
 curl --include --silent --show-error \
@@ -511,11 +511,11 @@ curl --include --silent --show-error \
   --output sample.bin
 ~~~
 
-Nếu muốn xem response header đồng thời ghi body nhị phân vào file, dùng --dump-header thay cho --include, tránh in dữ liệu nhị phân lên terminal. Kiểm tra 206, Content-Range và chiều dài body; server/proxy có thể chọn gửi toàn bộ representation nếu không hỗ trợ Range hoặc có điều kiện khác.
+To view response headers while saving binary bodies to a file, use `--dump-header` instead of `--include` to avoid printing binary bytes to the terminal. Verify `206`, `Content-Range`, and body length; servers/proxies may send the full representation if Range is unsupported or other conditions apply.
 
-### Bước 5: so sánh origin với đường public
+### Step 5: Compare Origin vs. Public Path
 
-Giả sử mạng quản trị cho phép gọi Tomcat trực tiếp bằng HTTP:
+Assuming management networks allow direct HTTP access to Tomcat:
 
 ~~~bash
 curl --include --silent --show-error \
@@ -523,72 +523,72 @@ curl --include --silent --show-error \
   http://10.0.1.11:8080/shop/assets/app.9d7c2f4a.css
 ~~~
 
-Host header cần tương ứng với virtual host mà Engine sẽ chọn. Nếu origin dùng HTTPS, phải dùng hostname/SNI phù hợp, không bỏ qua kiểm tra chứng chỉ bằng một lựa chọn insecure để “cho qua” sự cố. So sánh ETag, Cache-Control, Last-Modified, Content-Encoding, Vary và body giữa origin/public. Các địa chỉ và host trong ví dụ không phải endpoint thật.
+The `Host` header must match the virtual host selected by the Engine. If the origin uses HTTPS, supply matching hostname/SNI rather than disabling certificate verification to bypass errors. Compare `ETag`, `Cache-Control`, `Last-Modified`, `Content-Encoding`, `Vary`, and body between origin and public endpoints. Hosts and addresses above are illustrative, not live endpoints.
 
-## 12. Chẩn đoán khi tài nguyên tĩnh không được cập nhật
+## 12. Diagnosing When Static Resources Fail to Update
 
-| Triệu chứng | Khả năng | Cách kiểm chứng |
+| Symptom | Possibility | Verification Method |
 |---|---|---|
-| Browser dùng JS cũ dù WAR mới đã deploy | HTTP cache còn fresh, service worker, HTML tham chiếu asset cũ | DevTools Network, Response headers, HTML source, asset URL |
-| DevTools trả 304 sau deploy nhưng nội dung vẫn sai | Validator không đổi dù byte/representation đã thay đổi; cache trung gian xử lý request | So sánh body/ETag qua từng lớp, kiểm tra timestamp file và build |
-| Tomcat access log không có request static | Browser/CDN/proxy đã trả từ cache hoặc file do proxy phục vụ | Xem network waterfall và cache log phía ngoài |
-| Cache-Control không khớp cấu hình ứng dụng | Proxy/CDN ghi đè, DefaultServlet khác handler dự kiến, Filter không được gọi | So sánh origin/public, servlet mapping và filter mapping |
-| Một số node trả CSS/JS cũ, node khác bản mới | Rolling update, khác WAR/exploded docBase, routing không đồng nhất | Gọi trực tiếp từng backend, checksum và deploy log |
-| HTML mới nhưng file JS hash mới trả 404 | Asset chưa deploy tới mọi node, path rewrite sai, file bị xóa sớm | Kiểm tra URL, routing, CDN origin và thực tế WAR từng node |
-| If-None-Match đúng nhưng luôn nhận 200 | ETag thay đổi qua nén/biến thể, proxy bỏ header, ứng dụng tạo ETag bất ổn | Kiểm tra Vary, Content-Encoding, ETag từ origin |
-| Video không cho seek hoặc Range trả 200 | Server/proxy không hỗ trợ Range cho resource đó hoặc representation đã bị biến đổi | Kiểm tra Accept-Ranges, Content-Range, proxy settings |
-| Trình duyệt cache nhầm trang tài khoản | Cache-Control áp dụng public hoặc shared cache bị cấu hình sai | Kiểm tra response theo user/session, CDN policy và audit log |
-| Tomcat đọc resource chậm dù browser cache tốt | WebResource cache nội bộ hoặc I/O đĩa/JAR quá tải | Theo dõi WebResourceRoot, file descriptors, I/O và metrics JVM |
+| Browser uses old JS even after new WAR deploy | Fresh HTTP cache, service worker, or HTML pointing to old asset | DevTools Network, response headers, HTML source, asset URLs |
+| DevTools shows 304 after deploy yet content is wrong | Validator unchanged despite byte/representation change; intermediary cache answering | Compare body/ETag across layers, inspect file timestamps and builds |
+| Tomcat access logs show no static requests | Browser/CDN/proxy served from cache or proxy served files directly | Inspect network waterfall and outer cache logs |
+| `Cache-Control` does not match app config | Proxy/CDN overwrote it, unexpected Servlet handled it, or Filter skipped | Compare origin/public headers, servlet mappings, filter mappings |
+| Some nodes serve old CSS/JS while others serve new | Rolling update, skewed WAR/exploded `docBase`, inconsistent routing | Query each backend directly, verify checksums and deploy logs |
+| HTML is new yet new hashed JS returns 404 | Asset missing on some nodes, bad path rewrite, or deleted too early | Check URLs, routing, CDN origin, and actual WAR per node |
+| Matching `If-None-Match` always gets 200 | ETag varies by compression/variant, proxy strips header, or unstable ETag generation | Inspect `Vary`, `Content-Encoding`, and origin ETags |
+| Video cannot seek or Range returns 200 | Server/proxy lacks Range support for that resource or representation transformed | Check `Accept-Ranges`, `Content-Range`, and proxy settings |
+| Browser accidentally caches account pages | `Cache-Control: public` applied or shared cache misconfigured | Test responses across users/sessions, inspect CDN policy and audit logs |
+| Tomcat reads resources slowly despite good browser cache | Internal `WebResource` cache or disk/JAR I/O bottleneck | Monitor `WebResourceRoot`, file descriptors, I/O, and JVM metrics |
 
-### Cách khoanh vùng theo thứ tự
+### Ordered Isolation Procedure
 
-1. Xác định URL, Host, Context path, timestamp và request ID của tài nguyên lỗi.
-2. Kiểm tra body và headers ở browser; phân biệt network, memory/disk cache, service worker.
-3. Gọi URL qua public bằng curl, ghi status, ETag, Cache-Control, Last-Modified, Age và Via.
-4. Gọi trực tiếp đúng Tomcat backend với Host phù hợp, xem output có khác public không.
-5. Kiểm tra Context đang chạy từ WAR/docBase nào; tránh suy luận từ một file WAR không được ứng dụng sử dụng.
-6. Đọc servlet/filter mapping để biết resource đang được DefaultServlet, JSP Servlet hay controller xử lý.
-7. Nếu lỗi tập trung ở 304, kiểm tra validator, Content-Encoding và Vary.
-8. Nếu lỗi xảy ra sau rollout, kiểm tra đồng thời các node, cache key/CDN invalidation và asset hash.
-9. Sửa nguyên nhân nhỏ nhất có thể và xác minh lại cả network path và browser.
+1. Record the failing resource's URL, Host, Context path, timestamp, and Request-ID.
+2. Inspect body and headers in the browser; distinguish network vs. memory/disk cache vs. service worker.
+3. Fetch the public URL with `curl`, noting status, `ETag`, `Cache-Control`, `Last-Modified`, `Age`, and `Via`.
+4. Query the specific Tomcat backend directly with the matching `Host` header to see if output differs from public.
+5. Check which WAR/`docBase` the Context actually runs from; do not infer from an unused WAR file.
+6. Read servlet/filter mappings to confirm whether `DefaultServlet`, JSP Servlet, or a controller handles the resource.
+7. If the issue centers on `304`, inspect validators, `Content-Encoding`, and `Vary`.
+8. If the issue occurs post-rollout, check all nodes simultaneously, CDN cache keys/invalidation, and asset hashes.
+9. Apply the smallest targeted fix and re-verify across both the network path and browsers.
 
-### Trường hợp nhạy cảm: shared cache lưu nhầm dữ liệu
+### Sensitive Scenario: Shared Cache Storing Private Data
 
-Nếu CDN có thể đã cache response mang dữ liệu người dùng, ưu tiên kiểm soát truy cập và giới hạn phạm vi ảnh hưởng, vô hiệu hóa policy cache sai, purge theo quy trình an toàn rồi điều tra log. Sau đó thiết lập no-store và kiểm thử với ít nhất hai session khác nhau. Không chỉ thay ETag hoặc TTL mà bỏ qua khả năng dữ liệu đã bị phân phối cho client khác.
+If a CDN may have cached a response containing user data, immediately lock down access to limit exposure, disable the faulty cache policy, purge via safe procedures, and audit logs. Then enforce `no-store` and test across at least two distinct sessions. Never merely rotate an ETag or shorten TTL while ignoring the possibility that private data was already served to other clients.
 
-## 13. Tình huống: triển khai WAR mới nhưng giao diện vẫn cũ
+## 13. Case Study: New WAR Deployed Yet UI Remains Old
 
-Giả sử nhóm vận hành triển khai shop 3.4.0. CI báo thành công, endpoint API mới đã chạy, nhưng nhiều người dùng vẫn thấy UI của shop 3.3.9.
+Suppose operations deploys `shop 3.4.0`. CI reports success and new API endpoints work, yet many users still see the `shop 3.3.9` UI.
 
-**Bằng chứng ban đầu:**
+**Initial evidence:**
 
-- HTML tại /shop/ có Cache-Control: public, max-age=86400.
-- HTML 3.3.9 tham chiếu app.oldhash.js.
-- Bản 3.4.0 đã có app.newhash.js nhưng URL HTML không được browser tải lại do cache còn fresh.
-- Trình duyệt cũ không hề gửi request HTML đến Tomcat khi mở lại trang.
+- HTML at `/shop/` carries `Cache-Control: public, max-age=86400`.
+- HTML `3.3.9` references `app.oldhash.js`.
+- Release `3.4.0` ships `app.newhash.js`, yet browsers do not reload the HTML URL because it is still fresh in cache.
+- Existing browsers never send an HTML request to Tomcat when reopening the page.
 
-**Nguyên nhân:** HTML entrypoint bị cache quá lâu trong khi nội dung cùng URL thay đổi theo release. Đây không phải lỗi Jasper hay Servlet classloader. **Cách sửa phù hợp:** đổi policy HTML sang no-cache hoặc TTL ngắn kèm validator đáng tin cậy, giữ các asset hashed với TTL dài, đảm bảo asset cũ vẫn sẵn sàng trong thời gian chuyển đổi.
+**Root cause:** The HTML entrypoint was cached far too long while its content at the same URL changes per release. This is not a Jasper or Servlet classloader bug. **Proper fix:** switch HTML policy to `no-cache` or a short TTL with reliable validators, keep long TTLs on hashed assets, and keep older assets available during transition windows.
 
-Trong một biến thể khác, CDN đã cache HTML 3.3.9 dù backend 3.4.0 trả header đúng. Khi đó phải sửa policy ở CDN, xác minh response tại edge và thực hiện invalidation có kiểm soát. Chỉ restart Tomcat có thể không tác động đến nội dung mà CDN đang trả.
+In a variant of this incident, a CDN cached HTML `3.3.9` even though backend `3.4.0` emitted proper headers. That requires fixing the CDN policy, verifying edge responses, and executing controlled invalidation. Restarting Tomcat alone will not change what the CDN serves.
 
-Kịch bản thứ ba: một node trong cụm chưa có app.newhash.js, tạo 404 ngẫu nhiên khi browser tải asset của release mới. Hướng xử lý là đồng bộ artifact/routing, giữ versioned assets sẵn sàng trên mọi backend hoặc phục vụ từ nguồn static thống nhất, không chỉ thay Cache-Control.
+A third scenario: one cluster node lacked `app.newhash.js`, producing intermittent `404`s when browsers requested the new release's assets. The fix is synchronizing artifacts/routing, keeping versioned assets available on all backends, or serving from a unified static origin—not merely tweaking `Cache-Control`.
 
-## 14. Checklist triển khai cache an toàn
+## 14. Safe Caching Implementation Checklist
 
-1. Phân loại response thành tài nguyên tĩnh bất biến, tĩnh có thể thay đổi URL cố định, HTML entrypoint, JSP động, API công khai và nội dung riêng tư.
-2. Xác nhận route xử lý thực tế: DefaultServlet, Jasper JSP Servlet, controller hay proxy/CDN.
-3. Với static hashed assets, bảo đảm tên file đổi khi bytes đổi rồi mới dùng max-age dài và immutable.
-4. Với HTML thay đổi theo release, dùng chính sách có cơ chế refresh/revalidation phù hợp, tránh cache dài không kiểm soát.
-5. Với dữ liệu nhạy cảm, dùng no-store và kết hợp xác thực/phân quyền; không để shared cache lưu dữ liệu theo session.
-6. Kiểm tra ETag và Last-Modified có đổi khi representation thật sự đổi, kể cả khi copy file và qua các node.
-7. Đảm bảo If-None-Match, If-Modified-Since và 304 hoạt động; không gửi body trong 304.
-8. Với file lớn, thử Range/If-Range và phản hồi 206/416 nếu cần hỗ trợ tải từng phần.
-9. Đánh giá Vary theo content negotiation, compression, CORS và những request header làm thay đổi representation.
-10. Kiểm tra Cache-Control/Expires/Vary ở **response cuối** sau khi đi qua CDN hoặc reverse proxy, tránh header trùng lặp.
-11. Khi có rolling/parallel deployment, bảo đảm tài nguyên của cả bản đang nhận traffic còn tồn tại.
-12. Dùng curl và DevTools để đo cả cache hit/miss, network transfer, backend load và vấn đề phiên bản người dùng thực nhận.
+1. Classify responses into immutable static resources, mutable fixed-URL static resources, HTML entrypoints, dynamic JSPs, public APIs, and private content.
+2. Verify the actual handling route: `DefaultServlet`, Jasper JSP Servlet, controller, or proxy/CDN.
+3. For content-hashed static assets, guarantee filenames change whenever bytes change before applying long `max-age` and `immutable`.
+4. For HTML that changes per release, use a policy with proper refresh/revalidation and avoid uncontrolled long caching.
+5. For sensitive data, use `no-store` combined with authentication/authorization; prevent shared caches from storing session-scoped responses.
+6. Verify `ETag` and `Last-Modified` update when representations genuinely change, even across file copies and cluster nodes.
+7. Ensure `If-None-Match`, `If-Modified-Since`, and `304` work properly, with no body sent on `304`.
+8. For large files, test `Range`/`If-Range` and `206`/`416` responses if partial downloads are needed.
+9. Evaluate `Vary` for content negotiation, compression, CORS, and any request headers that alter representations.
+10. Inspect `Cache-Control`/`Expires`/`Vary` on the **final response** after CDN or reverse proxy traversal to prevent duplicate/conflicting headers.
+11. During rolling/parallel deployments, ensure assets for every version receiving traffic remain accessible.
+12. Use `curl` and DevTools to verify cache hits/misses, wire transfer sizes, backend load, and actual user-received versions.
 
-## 15. Tài liệu cần đối chiếu
+## 15. Reference Documentation
 
 - Apache Tomcat Default Servlet: https://tomcat.apache.org/tomcat-10.1-doc/default-servlet.html
 - Apache Tomcat Resources Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html
@@ -596,8 +596,8 @@ Kịch bản thứ ba: một node trong cụm chưa có app.newhash.js, tạo 40
 - HTTP Semantics, RFC 9110: https://www.rfc-editor.org/rfc/rfc9110
 - HTTP Caching, RFC 9111: https://www.rfc-editor.org/rfc/rfc9111
 
-Tên thuộc tính DefaultServlet, WebResourceRoot, cách xử lý preconditions và cấu hình mapping có thể thay đổi giữa Tomcat 9, 10.1 và 11. Khi cấu hình hoặc điều tra production, dùng tài liệu **đúng nhánh và bản vá Tomcat** đang chạy, đồng thời kiểm tra hành vi thực bằng request và access log.
+`DefaultServlet` attribute names, `WebResourceRoot`, precondition handling, and mapping details can vary between Tomcat 9, 10.1, and 11. When configuring or troubleshooting production, consult documentation for **the exact Tomcat branch and patch level** running, and verify real behavior via HTTP requests and access logs.
 
-## Kết luận
+## Conclusion
 
-Cache header và conditional request giúp Tomcat phục vụ tài nguyên tĩnh hiệu quả mà không gửi lại byte không cần thiết: **Cache-Control** quy định khả năng lưu và freshness; **ETag/Last-Modified** giúp revalidation; **If-None-Match/If-Modified-Since** cho phép trả **304 Not Modified**; **Range/If-Range** liên quan tải từng phần. Tomcat DefaultServlet và WebResourceRoot giải quyết việc phục vụ/tra cứu tài nguyên nhưng cache nội bộ container **không phải** HTTP browser cache. Thiết kế bền vững là cache dài cho assets content-hashed, revalidate HTML có thể thay đổi và không lưu nội dung nhạy cảm. Khi có CDN, proxy hoặc nhiều node, phải kiểm chứng response thực tế ở từng lớp thay vì chỉ nhìn một header hoặc một file WAR.
+Cache headers and conditional requests help Tomcat serve static resources efficiently without resending unchanged bytes: **Cache-Control** governs storage and freshness; **ETag/Last-Modified** enable revalidation; **If-None-Match/If-Modified-Since** allow **304 Not Modified** responses; and **Range/If-Range** support partial transfers. Tomcat's `DefaultServlet` and `WebResourceRoot` handle serving and looking up resources, yet the container's internal cache is **not** the browser HTTP cache. Sustainable design caches content-hashed assets long-term, revalidates mutable HTML, and never caches sensitive data. When CDNs, proxies, or multiple nodes are involved, verify real responses at every layer instead of relying on a single header or WAR inspection.

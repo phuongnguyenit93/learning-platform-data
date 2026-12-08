@@ -1,47 +1,47 @@
-# Phân biệt kiểm thử giả lập với hành vi máy chủ thực
+# Distinguishing Mocked Tests from Real Server Behavior
 
-Một kiểm thử có thể xác minh rằng service đã gọi `increment(key)` nhưng chưa chứng minh Redis chấp nhận byte đang nằm trong key đó. Nó cũng có thể cho mock trả về một transaction thành công dù chuỗi lệnh thực tế không hợp lệ. Để kết luận đúng, cần biết phần nào của hệ thống thật sự được thực thi trong mỗi loại kiểm thử.
+A test can verify that a service called `increment(key)` without proving that Redis accepts the bytes stored in that key. It can also instruct a mock to return a successful transaction even when the actual command sequence is invalid. To draw sound conclusions, you must know which part of the system is actually executed in each kind of test.
 
-Giả lập hữu ích để kiểm tra quyết định của ứng dụng: cache miss có gọi nguồn dữ liệu không, một lỗi có được retry đúng chính sách không, hay kết quả nghiệp vụ có được xác nhận sau xử lý không. Máy chủ Redis thực cần thiết khi câu hỏi liên quan tới ngữ nghĩa lệnh, kiểu dữ liệu, TTL, transaction, Lua, giao thức và cách client hoạt động với server.
+Doubles and mocks are useful for verifying application decisions: does a cache miss call the data source, is an error retried per policy, or is a business result acknowledged after processing? A real Redis server is required when the question involves command semantics, data types, TTL, transactions, Lua, protocol behavior, and how the client interacts with the server.
 
-Bài học phân biệt các phạm vi đó, đưa ra một ví dụ tích hợp Java bằng Testcontainers và giải thích vì sao một Redis standalone trong container vẫn chưa đại diện cho mọi điều kiện của hệ thống triển khai.
+This lesson distinguishes those scopes, provides a Java integration example using Testcontainers, and explains why a standalone Redis in a container still does not represent all deployment conditions.
 
-## 1. “Giả lập” gồm nhiều loại khác nhau
+## 1. "Mocking" Covers Several Distinct Test Doubles
 
-| Thành phần thay thế | Đặc điểm | Ví dụ về điều có thể kiểm tra |
+| Test Double | Characteristic | Example of What Can Be Tested |
 |---|---|---|
-| Stub | Trả một kết quả đã định trước | Cache miss làm service gọi repository |
-| Mock | Có thể đặt kỳ vọng và xác minh tương tác | Không xác nhận message khi handler lỗi |
-| Fake | Có implementation đơn giản hơn hệ thật | Một store dùng Map cho các thao tác CRUD cần trong unit test |
-| Server emulator | Cố mô phỏng giao thức hoặc một phần lệnh Redis | Client gửi được lệnh trong tập tính năng emulator hỗ trợ |
-| Máy chủ Redis thật | Chạy Redis engine và giao thức thật | WRONGTYPE, TTL, Lua, WATCH và các lệnh thực tế |
+| Stub | Returns a predetermined result | Cache miss makes the service call the repository |
+| Mock | Allows setting expectations and verifying interactions | Message is not acknowledged when the handler fails |
+| Fake | Provides a simpler implementation than the real system | A Map-backed store for CRUD operations needed in unit tests |
+| Server emulator | Attempts to simulate the protocol or a subset of Redis commands | Client can send commands within the emulator's supported feature set |
+| Real Redis server | Runs the real Redis engine and protocol | `WRONGTYPE`, TTL, Lua, `WATCH`, and actual commands |
 
-Những loại này không tương đương về bằng chứng. Một fake có Map đồng bộ không tự mô phỏng hết cơ chế expiration, giới hạn số nguyên, transaction và mạng của Redis.
+These categories are not equivalent in terms of evidence. A fake backed by a synchronized Map does not automatically simulate Redis expiration mechanics, integer bounds, transactions, and networking.
 
-Cũng cần phân biệt cách đóng gói với bản chất máy chủ. Một công cụ mang tên “embedded Redis” có thể khởi chạy binary Redis thật như một tiến trình con, hoặc có thể mô phỏng hành vi bằng mã khác. Muốn phân loại, phải biết nó thực thi engine nào, phiên bản nào và cấu hình gì.
+You should also distinguish packaging from the underlying server engine. A tool named "embedded Redis" might launch a real Redis binary as a child process, or it might simulate behavior with other code. To classify it, you must know which engine, version, and configuration it executes.
 
-Redis thật chạy không có persistence vẫn là máy chủ Redis thật; nó chỉ không cung cấp cùng cấu hình lưu bền của môi trường khác. Ngược lại, một fake được gọi là “in-memory Redis” không trở thành engine Redis vì nó cũng dùng bộ nhớ.
+A real Redis running without persistence is still a real Redis server; it simply does not provide the durability configuration of another environment. Conversely, a fake labeled "in-memory Redis" does not become the Redis engine just because it also uses memory.
 
-## 2. Chọn loại kiểm thử theo câu hỏi
+## 2. Choose the Test Type Based on the Question
 
-Một câu hỏi tốt xác định trước hành vi cần chứng minh:
+A good question defines the behavior to prove upfront:
 
-| Câu hỏi | Cách kiểm tra phù hợp |
+| Question | Appropriate Testing Approach |
 |---|---|
-| Khi cache có value, service có bỏ qua database không? | Unit test với stub/mock có thể đủ |
-| Khi Redis báo lỗi, service có dùng fallback được phép không? | Unit test cho chính sách và test tích hợp cho loại lỗi thực tế |
-| Serializer có tạo đúng payload mẫu không? | Test contract byte, không nhất thiết cần server |
-| Payload đó có dùng được với INCR không? | Chạy trên Redis thật |
-| Transaction có rollback khi một lệnh sai kiểu không? | Chạy trên Redis thật và kiểm tra từng tác động |
-| Lua có chạy và trả đúng kiểu kết quả không? | Chạy script thật qua client thật |
-| Client Cluster có xử lý redirect đúng không? | Topology Cluster thật hoặc môi trường tương ứng |
-| Failover có giữ được cam kết dữ liệu không? | Kiểm thử topology, persistence và lỗi được thiết kế riêng |
+| When the cache has a value, does the service skip the database? | Unit test with stub/mock may suffice |
+| When Redis errors, does the service use an allowed fallback? | Unit test for policy and integration test for real error types |
+| Does the serializer produce the expected sample payload? | Byte contract test; server not necessarily required |
+| Can that payload be used with `INCR`? | Run against real Redis |
+| Does a transaction roll back when one command has the wrong type? | Run against real Redis and inspect each side effect |
+| Does Lua run and return the expected result type? | Run the real script through a real client |
+| Does the Cluster client handle redirects properly? | Real Cluster topology or equivalent environment |
+| Does failover preserve data guarantees? | Dedicated topology, persistence, and fault testing |
 
-Không phải mọi test cần Redis thật. Cũng không phải một test dùng Redis thật là đủ cho mọi câu hỏi. Phạm vi được chọn phải khớp kết luận muốn rút ra.
+Not every test needs real Redis. Nor is a single test using real Redis sufficient for every question. The chosen scope must match the conclusion you want to draw.
 
-## 3. Một mock có thể tạo ra bằng chứng vòng tròn
+## 3. A Mock Can Produce Circular Evidence
 
-Ví dụ giả sử `values` là mock của ValueOperations:
+Suppose `values` is a mock of `ValueOperations`:
 
 ```java
 when(values.increment("counter")).thenReturn(42L);
@@ -51,77 +51,77 @@ assertThat(values.increment("counter")).isEqualTo(42L);
 assertThat(values.get("counter")).isEqualTo("42");
 ```
 
-Các lệnh Mockito và AssertJ ở đây chỉ minh họa vấn đề. Test đã tự định nghĩa kết quả rồi xác nhận đúng các kết quả đó. Nó không chứng minh `INCR` thật tăng từ 41 lên 42, và không chứng minh serializer tạo ra byte số nguyên hợp lệ.
+The Mockito and AssertJ calls here only illustrate the problem. The test defined the return values itself and then asserted those exact values. It does not prove real `INCR` increments from 41 to 42, nor does it prove the serializer produces valid integer bytes.
 
-Một test dùng mock có giá trị hơn khi xác minh hành vi thuộc ứng dụng:
-
-```text
-given: cache đọc thất bại bằng loại lỗi tạm thời đã quy định
-when: service nhận một yêu cầu đọc
-then: service gọi nguồn sự thật một lần, trả kết quả và ghi metric fallback
-```
-
-Hoặc:
+A mock-based test is far more valuable when verifying application-level behavior:
 
 ```text
-given: xử lý nghiệp vụ ném lỗi trước commit
-when: consumer xử lý message
-then: ứng dụng không gọi XACK cho message đó
+given: cache read fails with a specified transient error type
+when: service receives a read request
+then: service calls the source of truth once, returns the result, and records a fallback metric
 ```
 
-Các kết luận này không yêu cầu mock trở thành Redis. Chúng kiểm tra quyết định của code khi nhận một tín hiệu đầu vào đã xác định.
-
-Không dùng một mock có `save` và `get` được thiết kế đồng bộ với nhau để suy ra transaction Redis đã nguyên tử. Chính implementation giả có thể đang cung cấp bảo đảm mà hệ thật không có.
-
-## 4. Những hành vi Redis mà giả lập dễ bỏ sót
-
-### 4.1. Byte và kiểu dữ liệu
-
-Redis phân biệt String, Hash, List, Set, Sorted Set và Stream theo key. `GET` trên Hash gặp sai kiểu; fake có thể chỉ lấy một object trong Map và trả về mà không kiểm tra.
-
-Một Java Long được serialize bằng cơ chế native không tự là chuỗi số Redis chấp nhận cho `INCR`. Mock nhìn thấy tham số Java không đủ kiểm tra hợp đồng byte.
-
-### 4.2. TTL và thời điểm quan sát
-
-Fake có thể xóa key bằng timer đơn giản hoặc chỉ kiểm tra hạn khi đọc. Redis có cơ chế expiration và thông báo hết hạn riêng. Sự kiện nhận được không phải một timer chính xác tuyệt đối tại mốc TTL lý thuyết.
-
-Test cần phân biệt key đã không còn đọc được với việc listener đã nhận sự kiện. Đây là hai quan sát khác nhau.
-
-### 4.3. Transaction và Lua
-
-Redis transaction không rollback tổng quát các lệnh đã thực thi khi một lệnh khác lỗi runtime. Lua cũng không tự hoàn tác mọi ghi trước một lỗi runtime. Một fake dùng transaction của Map hoặc rollback snapshot có thể che sự khác biệt này.
-
-Lua còn có kiểu trả về, giới hạn thực thi và cách khai báo key thật. Chỉ xác minh chuỗi script đã được truyền vào mock không chứng minh script chạy được.
-
-### 4.4. Streams và công việc chưa hoàn tất
-
-Một hàng đợi giả có thao tác lấy ra rồi xóa không mô phỏng đầy đủ consumer group, Pending Entries List, claim, XACK và payload bị trim. Hành vi khi consumer chết phải được kiểm chứng trên mô hình giao nhận thực tế cần dùng.
-
-### 4.5. Lỗi mạng và kết quả chưa rõ
-
-Một mock ném exception trước khi chạy tác dụng phụ thường tạo một loại lỗi rất rõ ràng. Mạng thật có thể mất phản hồi sau khi Redis đã ghi thành công. Nếu test chỉ mô phỏng “exception đồng nghĩa chưa thực thi”, chính sách retry có thể gây ghi lặp ở production.
-
-## 5. Tách test contract serializer khỏi test engine
-
-Serializer có thể được kiểm tra với byte fixture mà không cần server:
+Or:
 
 ```text
-DTO -> serializer -> byte mong đợi
-byte của writer cũ -> reader mới -> DTO mong đợi
-payload không hợp lệ -> lỗi hoặc kết quả theo hợp đồng
+given: business processing throws before commit
+when: consumer processes a message
+then: application does not call XACK for that message
 ```
 
-Những test này có giá trị vì định dạng byte là đầu ra thật của thành phần được kiểm tra. Tuy nhiên, chúng không chứng minh endpoint đúng, ACL đúng hoặc lệnh server chấp nhận payload đó.
+These conclusions do not require the mock to be Redis. They verify code decisions upon receiving a defined input signal.
 
-Một test tích hợp bổ sung có thể ghi bằng serializer thật, thực hiện một lệnh Redis liên quan rồi đọc lại. Ví dụ, nếu ứng dụng định dùng `INCR` trên value, phải xác minh byte được ghi thực sự là biểu diễn số nguyên Redis hỗ trợ.
+Do not use a mock whose `save` and `get` are implemented synchronously with each other to infer that a Redis transaction is atomic. The fake implementation itself may be providing guarantees that the real system lacks.
 
-Round-trip writer mới và reader mới cũng chưa kiểm tra tương thích với dữ liệu cũ. Cần fixture của các phiên bản cần hỗ trợ, thay vì chỉ serialize rồi deserialize bằng cùng một cấu hình hiện tại.
+## 4. Redis Behaviors That Doubles Easily Miss
 
-## 6. Dựng một Redis thật có phiên bản cố định
+### 4.1. Bytes and Data Types
 
-Testcontainers có thể khởi chạy Redis trong container và cấp host/port thực tế cho test. Không nên cố định port host 6379, vì máy CI hoặc test chạy song song có thể đang dùng port đó.
+Redis distinguishes String, Hash, List, Set, Sorted Set, and Stream per key. Calling `GET` on a Hash fails with a type error; a fake might simply look up an object in a Map and return it without checking.
 
-Một cấu hình dependency minh họa cho dự án Java đã có JUnit Jupiter, AssertJ và quản lý phiên bản Lettuce:
+A Java `Long` serialized with native serialization is not automatically an integer string accepted by Redis `INCR`. A mock inspecting only Java arguments cannot verify the byte contract.
+
+### 4.2. TTL and Observation Timing
+
+A fake might delete keys via a simple timer or check expiration only on read. Redis has its own expiration mechanisms and expiration notifications. Received events do not fire like an exact timer at the theoretical TTL instant.
+
+Tests must distinguish between a key no longer being readable and a listener having received an event. These are two separate observations.
+
+### 4.3. Transactions and Lua
+
+Redis transactions do not generally roll back previously executed commands when another command fails at runtime. Lua also does not automatically undo writes made prior to a runtime error. A fake backed by Map transactions or snapshot rollback can mask this difference.
+
+Lua also has specific return-type mappings, execution limits, and real key declaration requirements. Merely verifying that a script string was passed to a mock does not prove the script runs.
+
+### 4.4. Streams and Incomplete Work
+
+A fake queue with pop-and-delete semantics does not fully simulate consumer groups, the Pending Entries List, claiming, `XACK`, and trimmed payloads. Behavior when a consumer dies must be verified on the actual delivery model being used.
+
+### 4.5. Network Errors and Ambiguous Outcomes
+
+A mock that throws an exception before performing side effects usually models a very clean failure mode. Real networks can drop responses after Redis has already committed a write. If tests only model "exception means not executed", retry policies can cause duplicate writes in production.
+
+## 5. Separate Serializer Contract Tests from Engine Tests
+
+Serializers can be verified with byte fixtures without a server:
+
+```text
+DTO -> serializer -> expected bytes
+bytes from older writer -> newer reader -> expected DTO
+invalid payload -> error or result per contract
+```
+
+These tests are valuable because the byte format is the actual output of the component under test. However, they do not prove the endpoint is right, ACLs are right, or server commands accept that payload.
+
+A complementary integration test can write using the real serializer, execute a relevant Redis command, and read back. For example, if the application intends to use `INCR` on a value, verify that the written bytes are genuinely an integer representation supported by Redis.
+
+Round-tripping a new writer with a new reader also does not test compatibility with older data. Fixtures from all supported versions are needed rather than serializing and deserializing solely with the current configuration.
+
+## 6. Spin Up a Real Redis with a Pinned Version
+
+Testcontainers can start Redis in a container and expose its actual host/port to the test. Do not hardcode host port 6379, because CI machines or parallel tests may already be using that port.
+
+An illustrative dependency configuration for a Java project already using JUnit Jupiter, AssertJ, and managed Lettuce versions:
 
 ```kotlin
 dependencies {
@@ -131,13 +131,13 @@ dependencies {
 }
 ```
 
-Các phiên bản này là mốc ví dụ, không phải lựa chọn tự động cho mọi dự án. Hãy dùng bộ phiên bản tương thích đã khóa trong dự án và image Redis phù hợp với môi trường cần kiểm chứng.
+These versions are illustrative baselines, not automatic defaults for every project. Use the compatible locked versions in your project and a Redis image matching the target environment you need to verify.
 
-Container cần runtime tương thích và khả năng tải image hoặc dùng image đã chuẩn bị. Nếu CI không có điều kiện đó, test tích hợp đang thiếu hạ tầng; thay nó bằng mock rồi vẫn báo rằng đã kiểm chứng Redis thật là một kết luận sai.
+Containers require a compatible runtime and the ability to pull or use prepared images. If CI lacks those conditions, integration tests are missing infrastructure; replacing them with mocks and still claiming real Redis was verified is a false conclusion.
 
-## 7. Ví dụ Java kiểm tra ngữ nghĩa máy chủ
+## 7. Java Example Verifying Server Semantics
 
-Ví dụ sau dùng JUnit 5, Testcontainers, Lettuce và AssertJ. Image Redis được chỉ định cụ thể để kết quả không âm thầm thay đổi theo một tag di động.
+The following example uses JUnit 5, Testcontainers, Lettuce, and AssertJ. The Redis image is explicitly pinned so results do not silently drift with a moving tag.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,25 +226,25 @@ class RedisServerBehaviorTest {
 }
 ```
 
-Test thứ nhất không dựng trước phản hồi `42`. Nó ghi giá trị 41 thật, gọi `INCR` thật và kiểm tra cả kết quả lẫn trạng thái đọc lại. Test thứ hai xác minh lỗi kiểu dữ liệu và dữ liệu String không bị thay đổi bởi lệnh Hash không hợp lệ.
+The first test does not stub a `42` response. It writes the real value `41`, calls real `INCR`, and checks both the return value and the read-back state. The second test verifies the data-type error and confirms the String data was not mutated by the invalid Hash command.
 
-Test dùng key riêng và cleanup trong `finally`, tránh `FLUSHDB` trên một Redis có thể được nhiều test chia sẻ. Container có vòng đời theo lớp trong ví dụ này; mô hình khác phải giữ vòng đời endpoint tương thích với client và application context.
+The tests use dedicated keys and clean up in `finally`, avoiding `FLUSHDB` on a Redis instance that might be shared across tests. The container has a class-level lifecycle in this example; other setups must keep endpoint lifecycles compatible with clients and application contexts.
 
-Hai test vẫn chưa kiểm tra serializer DTO, Spring wiring, TLS, ACL, persistence hoặc Cluster. Kết luận đúng là các hành vi đã nêu hoạt động với client và server trong cấu hình thử này.
+These two tests still do not verify DTO serializers, Spring wiring, TLS, ACLs, persistence, or Cluster. The accurate conclusion is that the stated behaviors work with the client and server in this test configuration.
 
-## 8. TTL cần kiểm tra theo khoảng chờ có giới hạn
+## 8. TTLs Must Be Checked Within a Bounded Wait Window
 
-Một test dễ flaky là:
+An easily flaky test is:
 
 ```text
-ghi key với TTL 2 giây
-sleep đúng 2 giây
-assert key vừa hết hạn tại đúng mốc đó
+write key with 2-second TTL
+sleep for exactly 2 seconds
+assert key expired at that exact mark
 ```
 
-Scheduler, mạng và môi trường CI có thể làm thời điểm quan sát khác dự đoán. Kiểm tra TTL nên dựa vào điều kiện với deadline, không yêu cầu một timestamp chính xác không cần thiết.
+Schedulers, networking, and CI environments can cause observation timing to diverge from expectations. TTL checks should rely on a condition with a deadline rather than demanding an unnecessary exact timestamp.
 
-Ví dụ ý tưởng dùng Awaitility trên connection của bài:
+Conceptual example using Awaitility on the lesson's connection:
 
 ```java
 String key = "test:ttl:" + UUID.randomUUID();
@@ -261,17 +261,17 @@ try {
 }
 ```
 
-`await` là static method của Awaitility và cần dependency test tương ứng. Deadline phải phù hợp với mục tiêu và môi trường test; không dùng chờ vô hạn để che hệ thống treo.
+`await` is a static method from Awaitility and requires the corresponding test dependency. The deadline must suit the test objective and environment; do not use unbounded waits that hide hung systems.
 
-Ví dụ xác minh key không còn đọc được trong cửa sổ cho phép. Nó chưa xác minh sự kiện hết hạn tới listener, cleanup index của Repository hoặc việc TTL có bị đặt lại sau update. Những câu hỏi đó cần test riêng có cấu hình listener và hành động cập nhật tương ứng.
+The example verifies the key is no longer readable within the allowed window. It does not verify expiration events reaching a listener, Repository index cleanup, or whether TTL gets reset on updates. Those questions need separate tests with the corresponding listener configuration and update actions.
 
-Không yêu cầu `PTTL` đọc lại phải bằng chính xác 2000 ngay sau khi ghi: thời gian đã trôi giữa hai lệnh.
+Do not demand that `PTTL` read back immediately after write equals exactly 2000: time has already elapsed between the two commands.
 
-## 9. Transaction cần kiểm tra cả tác động sau lỗi
+## 9. Transactions Must Check Side Effects After Errors
 
-Một test dùng fake có thể khẳng định mọi lệnh đều rollback khi một lệnh lỗi. Trên Redis thật, cần kiểm tra đúng ngữ nghĩa.
+A fake-based test might claim all commands roll back when one fails. On real Redis, you must verify the actual semantics.
 
-Một kịch bản:
+A scenario:
 
 ```redis
 SET test:tx:type text
@@ -281,147 +281,147 @@ SET test:tx:other completed
 EXEC
 ```
 
-`HSET` gặp sai kiểu tại lúc thực thi. Lệnh ghi `test:tx:other` vẫn có thể thành công. Test nên xác minh từng kết quả và trạng thái cuối, không chỉ rằng client đã ném ngoại lệ hoặc `EXEC` có phản hồi.
+`HSET` fails with a type error at execution time. The write `SET test:tx:other completed` can still succeed. Tests should inspect individual command results and final state, not merely that the client threw an exception or `EXEC` returned a reply.
 
-Nếu muốn kiểm tra WATCH, phải dùng hai connection thật có thứ tự điều phối rõ:
-
-```text
-A WATCH và đọc key
-B thay đổi key
-A MULTI, queue thay đổi và EXEC
-xác minh EXEC bị hủy theo giao thức/client
-```
-
-Dùng latch hoặc barrier để đặt đúng thứ tự. Chỉ chạy hai thread rồi sleep ngẫu nhiên có thể không tạo ra cửa sổ cạnh tranh cần kiểm tra.
-
-Một transaction thành công trong container cũng không chứng minh nguyên tử với cơ sở dữ liệu bên ngoài. Đó là một ranh giới khác cần được thiết kế và thử bằng tình huống lỗi phù hợp.
-
-## 10. Lua cần chạy thật qua đường client thật
-
-Unit test có thể xác minh ứng dụng chọn đúng script và truyền đúng key/argument. Nhưng những điểm sau cần Redis thực thi:
-
-- Cú pháp script và các lệnh gọi bên trong.
-- Kiểu key hiện có và lỗi WRONGTYPE.
-- Giải mã kiểu kết quả về Java.
-- Tính nguyên tử đối với client khác trong phạm vi script.
-- Lỗi runtime sau một phần thay đổi.
-- `EVALSHA`, trường hợp `NOSCRIPT` và fallback.
-
-Test fallback `NOSCRIPT` phải phân biệt lỗi rõ ràng “script không có trong cache” với timeout chưa rõ script đã chạy hay chưa. Retry một script ghi sau timeout có thể áp dụng tác dụng phụ lần nữa.
-
-Nếu script chạm nhiều khóa, test trên standalone không chứng minh nó hoạt động trên Cluster với các key thuộc slot khác nhau. Phải kiểm tra cấu trúc key và topology mà ứng dụng thật sự dựa vào.
-
-## 11. Giả lập lỗi cần thể hiện cả trước và sau tác dụng phụ
-
-Hai tình huống có cùng ngoại lệ phía client nhưng ý nghĩa khác nhau:
+If you want to test `WATCH`, use two real connections with explicit coordination order:
 
 ```text
-A. Chưa gửi tới Redis -> lỗi kết nối -> chưa có tác dụng phụ
-B. Redis đã ghi -> mất phản hồi -> client timeout -> tác dụng phụ có thể đã có
+A watches and reads key
+B modifies key
+A starts MULTI, queues changes, and calls EXEC
+verify EXEC was aborted per protocol/client
 ```
 
-Unit test nên mô tả cả hai mô hình nếu chính sách retry cần xử lý chúng. Một fake có thể chủ động ghi trạng thái rồi ném một lỗi “chưa rõ kết quả” để kiểm tra logic idempotency của ứng dụng.
+Use a latch or barrier to enforce ordering. Simply spawning two threads with arbitrary sleeps may never hit the contention window you need to test.
 
-Tuy nhiên, fake đó vẫn không chứng minh client, socket và reconnect tạo ra cùng tín hiệu. Một số thử nghiệm tích hợp lỗi mạng có thể cần proxy hoặc cơ chế điều khiển kết nối, với ranh giới lỗi được xác định rõ.
+A successful transaction inside a container also does not prove atomicity with an external database. That is a different boundary that must be designed and tested with appropriate failure scenarios.
 
-Không dùng riêng một lệnh dừng container để tuyên bố đã mô phỏng chính xác “phản hồi bị mất sau commit”. Dừng máy chủ có thể tạo nhiều cửa sổ lỗi khác nhau. Cần có bằng chứng tác dụng phụ đã xảy ra trước khi gây lỗi nếu đó là điều test muốn kiểm tra.
+## 10. Lua Scripts Need Real Execution Through the Real Client Path
 
-Với thao tác không idempotent, test cần quan sát kết quả nghiệp vụ cuối cùng, không chỉ số lần gọi retry. Hai lần gọi `INCR` thành công sau một phản hồi bị mất có thể tạo giá trị sai dù retry policy tuân thủ đúng số lần đã cấu hình.
+Unit tests can verify the application selects the right script and passes the right keys/arguments. However, these aspects require Redis execution:
 
-## 12. Redis thật trong container vẫn có giới hạn môi trường
+- Script syntax and internal command calls.
+- Existing key types and `WRONGTYPE` errors.
+- Decoding result types back into Java.
+- Atomicity relative to other clients for the duration of the script.
+- Runtime errors occurring after partial modifications.
+- `EVALSHA`, `NOSCRIPT` cases, and fallback behavior.
 
-Một container standalone mặc định không đại diện cho:
+`NOSCRIPT` fallback tests must distinguish the clear error "script missing from cache" from a timeout where whether the script ran is unknown. Retrying a mutating script after a timeout can apply side effects a second time.
 
-| Điều kiện triển khai | Vì sao cần phạm vi bổ sung |
+If a script touches multiple keys, testing on standalone does not prove it works on Cluster with keys in different slots. You must test the key structure and topology the application actually relies on.
+
+## 11. Failure Simulation Must Model Both Pre- and Post-Side-Effect Failures
+
+Two situations produce the same client-side exception with different meanings:
+
+```text
+A. Not yet sent to Redis -> connection error -> no side effect occurred
+B. Redis already wrote -> response lost -> client timeout -> side effect may already exist
+```
+
+Unit tests should model both patterns if the retry policy must handle them. A fake can deliberately record state before throwing an "unknown outcome" error to test application idempotency logic.
+
+However, that fake still does not prove the client, socket, and reconnect layer produce the same signals. Some network-fault integration tests require a proxy or connection-control mechanism with well-defined failure boundaries.
+
+Do not rely solely on stopping the container to claim you accurately simulated "lost response after commit". Stopping the server can hit multiple different failure windows. You need independent evidence that the side effect occurred before triggering the failure if that is what the test intends to check.
+
+For non-idempotent operations, tests must inspect the final business state, not just retry counts. Two successful `INCR` calls after a lost response can yield the wrong value even though the retry policy obeyed its configured attempt limit.
+
+## 12. Real Redis in a Container Still Has Environmental Limits
+
+A default standalone container does not represent:
+
+| Deployment Condition | Why Additional Scope Is Needed |
 |---|---|
-| TLS và ACL | Kết nối không xác thực không kiểm tra trust store hoặc quyền key |
-| Sentinel failover | Standalone không có khám phá master và chuyển primary |
-| Redis Cluster | Không kiểm tra slot, redirect và topology nhiều node |
-| Replication bất đồng bộ | Một node không thể hiện khoảng trễ replica |
-| AOF/RDB và phục hồi | Container không cấu hình dữ liệu bền vững không chứng minh RPO |
-| Giới hạn bộ nhớ/eviction | Một test nhỏ không tạo áp lực bộ nhớ tương ứng |
-| Mạng triển khai | Local loopback không có cùng độ trễ và hạ tầng trung gian |
-| Dịch vụ Redis được quản lý | Có thể khác quyền lệnh cấu hình và tính năng được cung cấp |
+| TLS and ACLs | Unauthenticated connections do not test trust stores or key permissions |
+| Sentinel failover | Standalone lacks master discovery and primary promotion |
+| Redis Cluster | Does not verify slots, redirects, and multi-node topology |
+| Asynchronous replication | A single node cannot exhibit replica lag |
+| AOF/RDB and recovery | A container without durability configuration does not prove RPO |
+| Memory limits/eviction | Small tests do not create realistic memory pressure |
+| Deployment network | Local loopback lacks production latency and intermediate infrastructure |
+| Managed Redis services | May differ in allowed configuration commands and provided features |
 
-Nên có một baseline gần với phiên bản máy chủ và cấu hình production cần hỗ trợ. Những test topology hoặc độ bền cần được chọn theo cam kết thực tế, không nhất thiết chạy toàn bộ trong mọi unit-test cycle.
+Maintain a baseline close to the server version and production configuration you must support. Topology or durability tests should be selected based on real commitments rather than necessarily running on every unit-test cycle.
 
-Đừng khẳng định “đã test với Redis thật nên chắc chắn đúng khi failover”. Bằng chứng phải nêu cả cấu hình và lỗi thật sự được tạo ra.
+Never claim "tested with real Redis so failover is guaranteed to work". Evidence must state both the configuration and the exact faults induced.
 
-## 13. Kiểm tra đường Spring đang dùng
+## 13. Test the Actual Spring Path in Use
 
-Một test trực tiếp bằng Lettuce kiểm tra client và server nhưng không kiểm tra bean mà service Spring inject. Nếu ứng dụng dùng RedisTemplate, RedisCacheManager hoặc Repository, cần có test tích hợp tương ứng đi qua chính abstraction đó.
+A direct Lettuce test checks the client and server, not the beans injected into Spring services. If the application uses `RedisTemplate`, `RedisCacheManager`, or Repositories, add corresponding integration tests exercising those abstractions.
 
-Các điều cần xác minh:
+Things to verify:
 
-- Host và mapped port của container được cấp vào đúng thuộc tính của dòng Boot.
-- Profile test không còn trỏ tới Redis local hoặc một môi trường ngoài ý muốn.
-- Template và cache manager dùng đúng serializer và prefix.
-- Proxy caching hoặc transaction cần thiết thực sự tham gia lời gọi.
-- Vòng đời container không ngắn hơn application context đang giữ endpoint.
+- The container's host and mapped port are bound to the right Boot property keys.
+- The test profile does not still point to local Redis or an unintended environment.
+- Templates and cache managers use the expected serializers and prefixes.
+- Required caching or transaction proxies actually intercept the calls.
+- Container lifecycle is not shorter than the application context holding the endpoint.
 
-Với `@DynamicPropertySource`, phải đăng ký host/port từ container, thay vì hard-code port mà Docker đã ánh xạ ngẫu nhiên. Nếu context được tái sử dụng nhưng container đã dừng hoặc đổi port, lỗi sau đó có thể đến từ vòng đời test chứ không phải logic ứng dụng.
+With `@DynamicPropertySource`, register host/port dynamically from the container rather than hardcoding a random port Docker happened to map. If a context is reused after a container has stopped or changed ports, subsequent errors may stem from test lifecycle bugs rather than application logic.
 
-Một test `@Cacheable` cần gọi bean qua Spring proxy, không `new` service rồi mong interceptor hoạt động. Một test serializer không nên bị nhầm với test mapping Hash của Repository hoặc serialization pair của cache manager.
+A `@Cacheable` test must invoke the bean through the Spring proxy, not instantiate the service with `new` and expect interceptors to run. A serializer test must not be confused with a Repository Hash mapping test or a cache manager serialization pair test.
 
-## 14. Isolation và dữ liệu thử
+## 14. Isolation and Test Data
 
-Test thật dễ chịu ảnh hưởng từ dữ liệu còn lại nếu không có phạm vi sở hữu rõ:
+Real tests are easily polluted by leftover data if ownership scope is unclear:
 
-- Dùng namespace hoặc ID riêng cho mỗi test khi chia sẻ server.
-- Cleanup đúng những key test sở hữu.
-- Tránh giả định test chạy theo một thứ tự cố định.
-- Không dùng `FLUSHALL` hoặc `FLUSHDB` trên endpoint dùng chung ngoài phạm vi test được kiểm soát.
-- Tính cả key phụ trợ của Repository, Streams group, index và shadow copy khi cần cleanup.
-- Giới hạn thời gian chờ connection, lệnh, latch và điều kiện bất đồng bộ.
+- Use separate namespaces or IDs per test when sharing a server.
+- Clean up only the keys owned by the test.
+- Avoid assuming tests run in a fixed order.
+- Do not call `FLUSHALL` or `FLUSHDB` on shared endpoints outside controlled test scope.
+- Account for Repository auxiliary keys, Stream groups, indexes, and shadow copies during cleanup.
+- Bound wait times for connections, commands, latches, and asynchronous conditions.
 
-Một database số khác có thể hữu ích trên standalone nhưng không là cơ chế isolation chuyển nguyên trạng sang Redis Cluster, nơi dùng database 0. Prefix có chủ đích hoặc server test tách biệt thường tạo phạm vi rõ hơn.
+A different database number can help on standalone Redis, but it is not an isolation mechanism that carries over to Redis Cluster, which uses database 0. Intentional prefixes or separate test servers generally provide clearer boundaries.
 
-Fixture cần dữ liệu tối thiểu để tạo ra tình huống. Không sao chép dữ liệu nhạy cảm production chỉ để có payload “thật”. Có thể giữ cấu trúc và trường hợp biên trong dữ liệu đã được tạo hoặc làm sạch phù hợp.
+Fixtures need minimal data to establish the scenario. Never copy sensitive production data just to get a "realistic" payload. You can capture structural and boundary cases in synthetic or properly sanitized data.
 
-## 15. Đừng nhầm lỗi hạ tầng test với lỗi sản phẩm
+## 15. Do Not Confuse Test Infrastructure Failures with Product Bugs
 
-Một test đỏ có thể do:
+A red test may result from:
 
-- Runtime container không hoạt động.
-- Image không tải được.
-- Port hoặc DNS từ tiến trình test không đúng.
-- CI thiếu tài nguyên hoặc deadline quá ngắn.
-- Phiên bản client không tương thích như dự tính.
-- Ứng dụng vi phạm hành vi Redis thật.
+- Container runtime not running.
+- Image pull failing.
+- Incorrect port or DNS resolution from the test process.
+- Insufficient CI resources or overly tight deadlines.
+- Client version incompatibility versus expectations.
+- The application violating real Redis behavior.
 
-Cần giữ log startup và lỗi client đủ để phân loại. Không tăng timeout vô hạn hoặc bỏ assertion cho tới khi test xanh mà chưa biết nguyên nhân.
+Keep sufficient startup logs and client errors to classify failures. Do not increase timeouts indefinitely or remove assertions until tests turn green without knowing why.
 
-Ngược lại, một test xanh do mock trả kết quả mong đợi không phải bằng chứng thay thế khi test tích hợp không chạy. Báo cáo nên phân biệt đã chạy, bị skip vì thiếu điều kiện và thất bại.
+Conversely, a green test where mocks returned expected values is not replacement evidence when integration tests fail to run. Reporting should distinguish executed, skipped due to missing prerequisites, and failed.
 
-Nếu một kiểm thử bắt buộc để bảo vệ ngữ nghĩa quan trọng, môi trường CI cần làm việc thiếu hạ tầng đó trở nên rõ ràng. Không để nó bị bỏ qua âm thầm rồi xem toàn bộ suite là đã bao phủ Redis thực tế.
+If a test is mandatory to protect critical semantics, the CI environment should make missing infrastructure explicit. Never let it skip silently and then treat the whole suite as having covered real Redis.
 
-## 16. Tổ chức bộ kiểm thử theo trách nhiệm
+## 16. Organize the Test Suite by Responsibility
 
-Một cấu trúc có thể gồm:
+A possible structure includes:
 
-| Nhóm | Nội dung chính | Giá trị |
+| Group | Core Focus | Value |
 |---|---|---|
-| Unit | Nhánh nghiệp vụ, fallback, điều kiện retry, thứ tự xử lý/ack | Nhanh và định vị logic ứng dụng |
-| Contract byte | Key, JSON, kiểu số, fixture phiên bản cũ | Giữ hợp đồng dữ liệu rõ |
-| Integration Redis | Lệnh, TTL, Lua, transaction, serializer qua server | Xác minh ngữ nghĩa và tương tác thật |
-| Integration Spring | Bean, property binding, proxy, cache manager, Repository | Xác minh đường framework thực tế |
-| Topology và fault | Cluster, failover, mất phản hồi, phục hồi | Kiểm tra các cam kết khi có lỗi |
+| Unit | Business branches, fallbacks, retry conditions, processing/ack order | Fast and pinpoints application logic |
+| Byte contract | Keys, JSON, numeric representations, legacy version fixtures | Keeps data contracts explicit |
+| Redis Integration | Commands, TTL, Lua, transactions, serializers against server | Verifies real semantics and interactions |
+| Spring Integration | Beans, property binding, proxies, cache manager, Repositories | Verifies actual framework wiring |
+| Topology & fault | Cluster, failover, lost responses, recovery | Verifies guarantees under failure |
 
-Không cần kiểm tra cùng một nhánh thuần Java ở mọi tầng. Tầng rộng hơn nên tập trung vào điều mà tầng hẹp không chứng minh được.
+There is no need to re-test the exact same pure-Java branch at every layer. Broader layers should focus on what narrower layers cannot prove.
 
-Khi một lỗi production bị phát hiện, đặt test ở tầng thấp nhất vẫn tái hiện đúng nguyên nhân. Nếu lỗi là JSON double-encoding, một contract test có thể giữ được bài học. Nếu lỗi là CROSSSLOT hoặc transaction không rollback, mock đơn thuần không giữ được cùng bằng chứng.
+When a production bug is found, place the regression test at the lowest layer that faithfully reproduces the root cause. If the bug was JSON double-encoding, a contract test preserves the lesson. If the bug was `CROSSSLOT` or non-rollback in a transaction, pure mocks cannot provide equivalent evidence.
 
-## 17. Nêu đúng kết luận sau mỗi test
+## 17. State Precise Conclusions After Every Test
 
-Một kết quả kiểm thử nên được diễn đạt cùng phạm vi:
+Test results should be phrased together with their scope:
 
 ```text
-Đã xác minh service không ack khi handler ném lỗi bằng unit test.
-Đã xác minh INCR thay đổi byte String bằng Lettuce và Redis image đã chỉ định.
-Đã xác minh reader mới đọc fixture của writer cũ.
-Chưa kiểm tra failover hoặc persistence trong các test đó.
+Verified via unit test that the service does not ack when the handler throws.
+Verified via Lettuce and the specified Redis image that INCR mutates String bytes.
+Verified that the newer reader decodes fixtures from the older writer.
+Failover and persistence were not tested in those suites.
 ```
 
-Các câu này giúp reviewer hiểu phần nào đã có bằng chứng và phần nào còn cần một loại test khác. Chúng chính xác hơn câu “Redis đã được mock đầy đủ” hoặc “mọi thứ chạy trong container nên giống production”.
+Statements like these help reviewers see what is proven and where another kind of test is needed. They are far more accurate than "Redis is fully mocked" or "everything runs in a container so it matches production".
 
-Giả lập kiểm tra được cách ứng dụng phản ứng trong những tình huống đã mô tả. Redis thật kiểm tra được hành vi engine và tương tác qua client trong cấu hình được dựng. Khi hai loại bằng chứng được dùng đúng phạm vi, bộ kiểm thử vừa nhanh ở phần logic vừa đủ thực tế ở những điểm quyết định tính đúng của hệ thống dữ liệu.
+Mocks verify how the application reacts in modeled situations. Real Redis verifies engine behavior and client interactions in the constructed configuration. When both forms of evidence are used within their proper scope, the test suite stays fast for logic while remaining realistic where data-system correctness is decided.

@@ -1,11 +1,11 @@
-# Xử lý manifest, tài nguyên trùng và chữ ký từ JAR nguồn bằng Maven Shade và Assembly
+# Handling Manifests, Colliding Resources, and Source JAR Signatures with Maven Shade and Assembly
 
-> **Build Tool Maven · Shade và Assembly**  
-> Môi trường minh họa: **Maven 3.9.x**, **Java 17**, **Maven Shade Plugin 3.6.2**, **Maven Assembly Plugin 3.8.0**, **Maven Compiler Plugin 3.14.1**. Bài hướng dẫn tập trung vào những vấn đề **thật sự xảy ra khi gộp nhiều JAR vào một uber/fat JAR** và cách kiểm chứng artifact được tạo.
+> **Build Tool Maven · Shade and Assembly**  
+> Illustrative environment: **Maven 3.9.x**, **Java 17**, **Maven Shade Plugin 3.6.2**, **Maven Assembly Plugin 3.8.0**, **Maven Compiler Plugin 3.14.1**. This guide focuses on issues that **actually occur when merging multiple JARs into an uber/fat JAR** and how to verify the produced artifact.
 
-## 1. Vì sao việc gộp JAR không đơn giản như copy file?
+## 1. Why Is Merging JARs Not as Simple as Copying Files?
 
-Một chương trình Java bình thường có thể chạy với nhiều JAR trên classpath:
+A standard Java program can run with multiple JARs on the classpath:
 
 ```text
 app.jar
@@ -13,11 +13,11 @@ lib/provider-alpha.jar
 lib/provider-beta.jar
 ```
 
-Mỗi dependency JAR sở hữu namespace ZIP entries riêng. Hai JAR có thể cùng chứa `META-INF/services/org.example.spi.GreetingProvider`, `META-INF/MANIFEST.MF`, `META-INF/NOTICE`, `reference.conf` hoặc một file `config/settings.properties`, mà không có xung đột **đường dẫn trong cùng archive**.
+Each dependency JAR owns its own ZIP entry namespace. Two JARs can both contain `META-INF/services/org.example.spi.GreetingProvider`, `META-INF/MANIFEST.MF`, `META-INF/NOTICE`, `reference.conf`, or a `config/settings.properties` file without **path collisions within the same archive**.
 
-Khi gộp dependencies vào **một file JAR**, các entry paths đụng nhau. Một consumer tài nguyên thông thường chỉ nhận một hoặc một tập entry phụ thuộc vào cách plugin xử lý duplicate. **Giữ ngẫu nhiên một bản** có thể phá ứng dụng dù mọi `.class` đã được đóng gói.
+When merging dependencies into a **single JAR file**, entry paths collide. A typical resource consumer receives only one or a subset of entries depending on how the plugin handles duplicates. **Randomly keeping one copy** can break the application even when all `.class` files are packaged.
 
-Ví dụ:
+For example:
 
 ```text
 provider-alpha.jar
@@ -29,39 +29,39 @@ provider-beta.jar
       org.example.beta.BetaGreeting
 ```
 
-Nếu shaded JAR chỉ còn một descriptor, `ServiceLoader` có thể tìm **một** implementation thay vì hai. Đối với một file **danh sách từng dòng**, merge nội dung có thể hợp lý; nhưng đối với `config/settings.json` hoặc XML không thể cứ nối hai documents rồi coi là hợp lệ. Đối với chữ ký JAR, **giữ byte ký nguồn** sau khi đổi manifest và contents có thể làm xác thực sai.
+If the shaded JAR keeps only one descriptor, `ServiceLoader` may find **one** implementation instead of two. For a **line-by-line list** file, merging contents makes sense; for `config/settings.json` or XML, you cannot simply concatenate two documents and expect valid output. For JAR signatures, **keeping source signature bytes** after altering the manifest and contents invalidates verification.
 
-Ba nhóm vấn đề cần xử lý rõ ràng:
+Three problem groups must be handled explicitly:
 
-1. **Manifest**: ai quyết định `Main-Class` và metadata cuối cùng, đặc biệt khi mỗi dependency đều có manifest riêng?
-2. **Tài nguyên trùng**: resource nào cần merge, giữ một bản, đổi path hoặc tách thành JAR khác?
-3. **Chữ ký từ JAR nguồn**: bỏ metadata chữ ký không còn đúng với JAR đã biến đổi thế nào và khi nào phải ký lại?
+1. **Manifest**: who determines `Main-Class` and final metadata, especially when every dependency has its own manifest?
+2. **Colliding resources**: which resources must be merged, kept once, relocated in path, or split into another JAR?
+3. **Source JAR signatures**: how to strip signature metadata that no longer matches the transformed JAR, and when to re-sign?
 
-Một file có thể **build thành công** mà **runtime sai**: ví dụ `java -jar` chạy được nhưng chỉ tải một trong hai service providers. Do đó phải test **artifact cuối**, không chỉ test sources trong `target/classes`.
+A build can **succeed** yet be **wrong at runtime**: for instance, `java -jar` runs yet loads only one of two service providers. Therefore, test the **final artifact**, not just sources in `target/classes`.
 
-## 2. Shade và Assembly giải quyết hai nhu cầu khác nhau
+## 2. Shade and Assembly Solve Two Different Needs
 
-| Tiêu chí | Maven Shade Plugin | Maven Assembly Plugin |
+| Criterion | Maven Shade Plugin | Maven Assembly Plugin |
 | --- | --- | --- |
-| Goal thường dùng | `shade:shade` | `assembly:single` |
-| Mục tiêu chính | Tạo uber JAR, hỗ trợ đổi namespace, gộp resources có chọn lọc | Tạo gói phân phối ZIP/TAR/JAR theo descriptor |
-| Gộp classes/dependencies | Có | Có, ví dụ `jar-with-dependencies` |
-| Sửa manifest | `ManifestResourceTransformer` | `<archive><manifest>` qua Maven Archiver |
-| Gộp `META-INF/services` | `ServicesResourceTransformer` | Descriptor built-in không cung cấp transformer tương đương |
-| Gộp tài nguyên theo format | `AppendingTransformer`, `ComponentsXmlResourceTransformer`, các transformers khác | Dựa trên descriptor/processing cơ bản, không cùng bộ Shade transformers |
-| Relocation package | Có | Không phải thế mạnh của Assembly |
-| Bảo toàn nguyên vẹn signed dependency JARs | Không nếu unpack và shade | Có thể dùng Assembly ZIP/TAR chứa JAR gốc **không unpack** |
-| Khi phù hợp | Executable fat JAR có nhiều resource/metadata phức tạp | Distribution gồm app.jar, lib, scripts và cấu hình |
+| Common goal | `shade:shade` | `assembly:single` |
+| Primary goal | Build uber JARs, support namespace relocation, selectively merge resources | Build ZIP/TAR/JAR distribution packages per descriptor |
+| Bundle classes/dependencies | Yes | Yes, e.g. `jar-with-dependencies` |
+| Customize manifest | `ManifestResourceTransformer` | `<archive><manifest>` via Maven Archiver |
+| Merge `META-INF/services` | `ServicesResourceTransformer` | Built-in descriptors provide no equivalent transformer |
+| Format-aware resource merging | `AppendingTransformer`, `ComponentsXmlResourceTransformer`, other transformers | Based on basic descriptor/processing, lacking Shade's transformer suite |
+| Package relocation | Yes | Not Assembly's strength |
+| Preserve intact signed dependency JARs | No if unpacked and shaded | Possible with an Assembly ZIP/TAR keeping original JARs **unpacked** |
+| When suitable | Executable fat JARs with complex resources/metadata | Distributions containing `app.jar`, `lib`, scripts, and configs |
 
-Tài liệu chính thức của Apache Maven Assembly mô tả **`jar-with-dependencies` chỉ hỗ trợ uber JAR ở mức cơ bản**; khi cần nhiều kiểm soát với tài nguyên trùng, tài liệu khuyên chọn **Shade**.
+Official Apache Maven Assembly documentation notes **`jar-with-dependencies` provides only basic uber JAR support**; when fine control over colliding resources is needed, the docs recommend **Shade**.
 
-Một quy trình cũng có thể dùng **cả hai ở hai mục đích tách biệt**: Shade xây `app-all.jar`, Assembly đóng một ZIP/TAR gồm `app-all.jar`, scripts, cấu hình và license files. Không nên để Shade và Assembly cùng sửa một output JAR mà không có sơ đồ artifacts rõ ràng.
+A workflow can also use **both for two separate purposes**: Shade builds `app-all.jar`, and Assembly packages a ZIP/TAR containing `app-all.jar`, scripts, configs, and license files. Do not let Shade and Assembly both mutate one output JAR without a clear artifact map.
 
-## 3. Manifest: quyết định lại ý nghĩa của JAR cuối
+## 3. Manifest: Redefining the Meaning of the Final JAR
 
-### 3.1. Những headers quan trọng
+### 3.1. Important Headers
 
-Một manifest hợp lệ dưới `META-INF/MANIFEST.MF` có thể có:
+A valid manifest under `META-INF/MANIFEST.MF` may contain:
 
 ```text
 Manifest-Version: 1.0
@@ -70,19 +70,19 @@ Implementation-Title: Example CLI
 Implementation-Version: 1.0.0
 ```
 
-Các entries cần hiểu:
+Entries to understand:
 
-- `Manifest-Version` nói về định dạng manifest, thường `1.0`.
-- `Main-Class` là **fully qualified binary class name** để `java -jar` chạy. Không thêm `.java`, `.class` hay dấu `/` trong tên class.
-- `Class-Path` là danh sách URL/path tương đối tới những JAR ngoài. Với **fat JAR** gộp dependencies, các entries cũ của JAR nguồn có thể thừa hoặc sai.
-- `Implementation-Title`, `Implementation-Version` là metadata của package/implementation; version từ source dependency không nhất thiết là version ứng dụng.
-- `Automatic-Module-Name`, `Multi-Release`, `Sealed`, các **named sections** có thể tác động module behavior, class loading hoặc signed metadata.
+- `Manifest-Version` specifies the manifest format version, typically `1.0`.
+- `Main-Class` is the **fully qualified binary class name** for `java -jar` to execute. Do not add `.java`, `.class`, or `/` in the class name.
+- `Class-Path` is a list of relative URLs/paths to external JARs. For a **fat JAR** bundling dependencies, old entries from source JARs may be redundant or wrong.
+- `Implementation-Title`, `Implementation-Version` are package/implementation metadata; a source dependency's version is not necessarily the application's version.
+- `Automatic-Module-Name`, `Multi-Release`, `Sealed`, and **named sections** can affect module behavior, class loading, or signed metadata.
 
-Nếu gộp nhiều JAR, bạn **không thể gộp mù quáng tất cả `Main-Class`**: chương trình cần một entry point rõ ràng.
+When merging multiple JARs, you **cannot blindly merge every `Main-Class`**: the program needs one clear entry point.
 
 ### 3.2. Shade: `ManifestResourceTransformer`
 
-Cấu hình nằm trong `<transformers>` của `maven-shade-plugin`:
+Configured inside `<transformers>` of `maven-shade-plugin`:
 
 ```xml
 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
@@ -95,9 +95,9 @@ Cấu hình nằm trong `<transformers>` của `maven-shade-plugin`:
 </transformer>
 ```
 
-**Đây là fragment**, chưa đủ để tạo JAR. Transformer này có thể cập nhật headers manifest hoặc tạo manifest của shaded output. Việc chỉ định `mainClass` rõ ràng tránh phụ thuộc thứ tự các source JARs khi chúng cũng chứa `Main-Class`.
+**This is a fragment**, insufficient by itself to build a JAR. This transformer can update manifest headers or create the shaded output's manifest. Specifying `mainClass` explicitly avoids depending on the order of source JARs if they also declare `Main-Class`.
 
-Đối với **Maven JAR Plugin/Assembly Plugin**, cú pháp lại khác:
+For **Maven JAR Plugin/Assembly Plugin**, the syntax differs:
 
 ```xml
 <archive>
@@ -107,90 +107,90 @@ Cấu hình nằm trong `<transformers>` của `maven-shade-plugin`:
 </archive>
 ```
 
-Cấu hình `<archive>` là **Maven Archiver** nằm dưới plugin tạo archive, không phải thay thế trực tiếp cho Shade transformer.
+`<archive>` belongs to **Maven Archiver** inside archive-creating plugins, and is not a drop-in replacement for the Shade transformer.
 
-### 3.3. Khi nào manifest từ nguồn gây hỏng?
+### 3.3. When Does a Source Manifest Cause Breakage?
 
-Một thư viện có thể chứa manifest với:
+A library might contain a manifest with:
 
 ```text
 Class-Path: ../lib/vendor-runtime.jar
 Implementation-Version: 9.1.0
 ```
 
-Khi gộp nó vào app fat JAR, directory `../lib/` có thể **không còn tồn tại**. `Implementation-Version` của vendor library cũng không tự đại diện cho app. Tương tự, Java modules/OSGi bundles có metadata cần class loader/layout khác và không tự an toàn sau fat-JAR merge.
+When merged into an app fat JAR, the `../lib/` directory may **no longer exist**. A vendor library's `Implementation-Version` also does not automatically represent the app. Similarly, Java modules/OSGi bundles carry metadata requiring different class loaders/layouts and are not automatically safe after fat-JAR merging.
 
-Chính vì vậy phải kiểm tra **manifest từ artifact cuối**, không chỉ xem POM. Đối với signed source JARs cần xem cả **named manifest sections** có digest entries.
+That is why you must inspect the **manifest of the final artifact**, not just the POM. For signed source JARs, also inspect **named manifest sections** containing digest entries.
 
-### 3.4. Chuẩn định dạng manifest
+### 3.4. Manifest Format Standard
 
-Java JAR File Specification quy định:
+The Java JAR File Specification specifies:
 
-- Header dạng `Name: value`, sau dấu `:` có khoảng trắng.
-- **Main section** đứng đầu; named sections có `Name:` và phân cách bằng dòng trống.
-- Mỗi dòng vật lý không được quá **72 bytes UTF-8**, không phải 72 ký tự.
-- Dòng tiếp theo của một header dài bắt đầu bằng **một dấu cách**.
-- Không lặp header name trong cùng một section; thứ tự các non-version headers thường không mang ý nghĩa ưu tiên.
+- Headers formatted as `Name: value`, with a space after `:`.
+- The **main section** comes first; named sections start with `Name:` and are separated by blank lines.
+- No physical line may exceed **72 UTF-8 bytes**, not 72 characters.
+- Continuation lines of a long header begin with **a single space**.
+- Do not repeat header names within the same section; ordering among non-version headers typically carries no priority semantics.
 
-Vì thế, nếu `Class-Path` dài bị xuống dòng khi giải nén `MANIFEST.MF`, đừng coi các dòng continuation là paths riêng. Dùng **`java.util.jar.Manifest` hoặc `JarFile`** để đọc giá trị logic.
+Therefore, if a long `Class-Path` wraps across lines when extracting `MANIFEST.MF`, do not treat continuation lines as separate paths. Use **`java.util.jar.Manifest` or `JarFile`** to read logical values.
 
-## 4. Tài nguyên trùng: mỗi loại cần một chiến lược
+## 4. Colliding Resources: Each Kind Needs Its Own Strategy
 
-| Nhóm | Ví dụ | Cách xử lý phù hợp |
+| Category | Example | Appropriate Handling |
 | --- | --- | --- |
-| Java SPI descriptors | `META-INF/services/org.example.spi.GreetingProvider` | **ServicesResourceTransformer** |
-| Danh sách từng dòng | `META-INF/demo/providers.list` | **AppendingTransformer** nếu định dạng cho phép |
-| Spring metadata | `META-INF/spring.handlers`, `META-INF/spring.schemas` | AppendingTransformer/giải pháp tương ứng framework |
-| Plexus metadata | `META-INF/plexus/components.xml` | **ComponentsXmlResourceTransformer** |
-| ResourceBundle | `Messages.properties` và các locale variants | **ResourceBundleAppendingTransformer** |
-| XML/JSON/properties khác | `settings.xml`, `app.json` | Hợp nhất theo **schema và consumer semantics**, không nối mù |
-| Java classes cùng FQCN | `org/example/Util.class` | Giải quyết dependency/versions/relocation, không append bytecode |
-| LICENSE/NOTICE | `META-INF/LICENSE`, `META-INF/NOTICE` | Giữ thông tin pháp lý theo license |
-| Chữ ký JAR | `META-INF/*.SF`, `.RSA`, `.DSA`, `.EC`, `SIG-*` | Không giữ chữ ký nguồn như chữ ký JAR mới |
+| Java SPI descriptors | `META-INF/services/org.example.spi.GreetingProvider` | **`ServicesResourceTransformer`** |
+| Line-by-line lists | `META-INF/demo/providers.list` | **`AppendingTransformer`** if format allows |
+| Spring metadata | `META-INF/spring.handlers`, `META-INF/spring.schemas` | `AppendingTransformer`/framework-appropriate solution |
+| Plexus metadata | `META-INF/plexus/components.xml` | **`ComponentsXmlResourceTransformer`** |
+| ResourceBundles | `Messages.properties` and locale variants | **`ResourceBundleAppendingTransformer`** |
+| Other XML/JSON/properties | `settings.xml`, `app.json` | Merge per **schema and consumer semantics**, do not concatenate blindly |
+| Java classes with same FQCN | `org/example/Util.class` | Resolve via dependencies/versions/relocation; never append bytecode |
+| `LICENSE`/`NOTICE` | `META-INF/LICENSE`, `META-INF/NOTICE` | Preserve legal notices per license terms |
+| JAR signatures | `META-INF/*.SF`, `.RSA`, `.DSA`, `.EC`, `SIG-*` | Do not keep source signatures as the new JAR's signature |
 
-### 4.1. Java `ServiceLoader` cần merge service files
+### 4.1. Java `ServiceLoader` Requires Merging Service Files
 
-Java SPI sử dụng file có **đường dẫn đúng tên interface**:
+Java SPI uses a file **named exactly after the interface**:
 
 ```text
 META-INF/services/org.example.spi.GreetingProvider
 ```
 
-Mỗi dòng liệt kê **fully qualified provider class name**, ví dụ:
+Each line lists a **fully qualified provider class name**, e.g.:
 
 ```text
 org.example.alpha.AlphaGreeting
 ```
 
-Khi dependency khác cùng khai báo file đó nhưng chứa:
+When another dependency declares the same file containing:
 
 ```text
 org.example.beta.BetaGreeting
 ```
 
-Shade cần:
+Shade needs:
 
 ```xml
 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
 ```
 
-Transformer này gộp các service configurations và còn có khả năng sửa class names theo **relocation** khi cần. Nếu không gộp, classes có thể nằm đủ trong JAR nhưng ServiceLoader vẫn chỉ thấy một implementation.
+This transformer merges service configurations and can also update class names during **relocation** when needed. Without merging, all classes may be in the JAR yet `ServiceLoader` still sees only one implementation.
 
-### 4.2. `AppendingTransformer` cho file có thể nối
+### 4.2. `AppendingTransformer` for Appendable Files
 
-Nếu format là một **danh sách từng dòng**:
+If the format is a **line-by-line list**:
 
 ```text
 alpha
 ```
 
-và:
+and:
 
 ```text
 beta
 ```
 
-trong cùng logical resource path, có thể:
+at the same logical resource path, you can use:
 
 ```xml
 <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
@@ -198,47 +198,47 @@ trong cùng logical resource path, có thể:
 </transformer>
 ```
 
-Tạo một resource chứa cả hai dòng. **Không hứa thứ tự dòng** vì thứ tự nguồn có thể khác; nếu ứng dụng cần kết quả ổn định, sắp xếp khi đọc hoặc dùng format có quy tắc ưu tiên.
+producing one resource containing both lines. **Line order is not guaranteed** because input ordering can vary; if the app requires stable output, sort while reading or use a format with priority rules.
 
-**Không áp dụng** AppendingTransformer cho hai JSON objects hoặc hai XML documents khi nối hai documents tạo dữ liệu không hợp lệ. Một file properties có duplicate keys cũng có thể được parser xử lý theo precedence riêng; đừng nối mà không hiểu chính sách.
+**Do not apply** `AppendingTransformer` to two JSON objects or two XML documents when concatenating them yields invalid syntax. A properties file with duplicate keys may also be parsed under specific precedence rules; do not concatenate without knowing the policy.
 
-### 4.3. Các transformers khác
+### 4.3. Other Transformers
 
-Theo tài liệu Shade:
+Per Shade documentation:
 
-- `ComponentsXmlResourceTransformer` xử lý Plexus `components.xml`.
-- `XmlAppendingTransformer` dành cho một số XML resources có semantics phù hợp.
-- `ResourceBundleAppendingTransformer` phục vụ resource bundles với locale.
-- `ApacheLicenseResourceTransformer` và `ApacheNoticeResourceTransformer` xử lý một số trường hợp license/NOTICE, nhưng **không loại bỏ nghĩa vụ giữ attribution hợp lệ**.
-- Một số bản plugin có transformers riêng cho MicroProfile, OpenWebBeans hoặc framework-specific metadata.
+- `ComponentsXmlResourceTransformer` handles Plexus `components.xml`.
+- `XmlAppendingTransformer` targets certain XML resources with compatible semantics.
+- `ResourceBundleAppendingTransformer` handles localized resource bundles.
+- `ApacheLicenseResourceTransformer` and `ApacheNoticeResourceTransformer` handle certain license/`NOTICE` cases, yet **do not remove the duty to preserve valid attribution**.
+- Some plugin versions include dedicated transformers for MicroProfile, OpenWebBeans, or framework-specific metadata.
 
-Tùy thư viện/framework, có thể cần packager chuyên dụng. Không thể xem một transformer giải quyết **mọi file trùng**.
+Depending on the library/framework, a specialized packager may be needed. One transformer cannot solve **every duplicate file**.
 
-### 4.4. Trùng `.class` khác trùng `.properties`
+### 4.4. Duplicate `.class` vs. Duplicate `.properties`
 
-Nếu Shade in:
+If Shade prints:
 
 ```text
 ... have some overlapping classes
 ```
 
-phải xác định **các artifacts** sở hữu cùng binary class name. Có thể do hai versions cùng tồn tại trong graph, forked library, package relocation chưa đúng hoặc build không `clean` chứa artifact cũ. Tìm bằng:
+you must identify **which artifacts** own the same binary class name. Causes include two versions coexisting in the graph, forked libraries, incomplete package relocation, or a non-`clean` build holding stale artifacts. Inspect with:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Với reactor:
+In a reactor:
 
 ```bash
 mvn -pl :app org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Nếu thật sự cần hai libraries có classes cùng tên, cân nhắc **Shade relocations** và tests cho reflection/service files. **Không dùng AppendingTransformer để ghép hai `.class`**.
+If you genuinely need two libraries with identically named classes, consider **Shade relocations** and tests for reflection/service files. **Never use `AppendingTransformer` to merge two `.class` files.**
 
-## 5. Chữ ký từ JAR nguồn: vì sao chữ ký không chuyển sang JAR mới?
+## 5. Source JAR Signatures: Why Signatures Don't Carry Over to the New JAR
 
-Một JAR được ký có thể có:
+A signed JAR may contain:
 
 ```text
 META-INF/MANIFEST.MF
@@ -246,20 +246,20 @@ META-INF/VENDOR.SF
 META-INF/VENDOR.RSA
 ```
 
-Các dạng chữ ký khác gồm `.DSA`, `.EC` và `SIG-*` trong `META-INF`, theo Java JAR File Specification.
+Other signature formats include `.DSA`, `.EC`, and `SIG-*` in `META-INF`, per the Java JAR File Specification.
 
-Khi repackaging, các entries có thể bị đổi nội dung, tên, path hoặc manifest; dữ liệu signature/digest đã ký **không còn đại diện cho bytes của uber JAR mới**. Nếu signature metadata nguồn còn lại, runtime hoặc `jarsigner` có thể báo:
+When repackaging, entries can change in content, name, path, or manifest; previously signed signature/digest data **no longer represents the bytes of the new uber JAR**. If source signature metadata remains, runtime or `jarsigner` may report:
 
 ```text
 java.lang.SecurityException:
 Invalid signature file digest for Manifest main attributes
 ```
 
-Đây là **một kiểu lỗi minh họa**, không cam kết stacktrace đúng từng chữ cho mọi JDK/JAR.
+This is an **illustrative error pattern**, not a promise of exact wording across all JDKs/JARs.
 
-### 5.1. Lọc signature-related files trong Shade
+### 5.1. Filtering Signature-Related Files in Shade
 
-Cấu hình theo scope artifacts được Shade xử lý:
+Scoped across artifacts processed by Shade:
 
 ```xml
 <filters>
@@ -276,56 +276,56 @@ Cấu hình theo scope artifacts được Shade xử lý:
 </filters>
 ```
 
-Ba patterns `.SF`, `.DSA`, `.RSA` xuất hiện trong ví dụ chính thức của Shade; `.EC` và `SIG-*` bổ sung từ Java JAR File Specification. Filter này **loại các file chữ ký nguồn không còn hợp lệ trong JAR mới**.
+The three patterns `.SF`, `.DSA`, `.RSA` appear in official Shade examples; `.EC` and `SIG-*` come from the Java JAR File Specification. This filter **strips legacy signature files no longer valid in the new JAR**.
 
-**Phân biệt cực kỳ quan trọng:** **lọc signature files không phải xác minh chữ ký; cũng không phải ký lại JAR đầu ra**. Nếu cần bảo đảm tính toàn vẹn/provenance, xác minh **source artifacts trước khi biến đổi**, rồi ký chính **artifact cuối** nếu release policy yêu cầu.
+**Crucial distinction:** **filtering signature files is not signature verification; nor is it re-signing the output JAR**. If integrity/provenance guarantees are required, verify **original source artifacts before transformation**, then sign the **final artifact** itself if release policy requires it.
 
-### 5.2. Tại sao không filter toàn bộ `META-INF`?
+### 5.2. Why Not Filter All of `META-INF`?
 
-Không dùng một rule quá rộng để xóa mọi thứ dưới `META-INF`, bởi vì có thể xóa luôn:
+Do not use an overly broad rule deleting everything under `META-INF`, because that can delete:
 
-- `META-INF/services/...` phục vụ Java SPI.
-- `META-INF/LICENSE` và `META-INF/NOTICE` cần giữ theo license.
-- Framework descriptors, module metadata và other runtime indexes.
-- Manifest được đóng gói sau cùng.
+- `META-INF/services/...` used by Java SPI.
+- `META-INF/LICENSE` and `META-INF/NOTICE` required by licenses.
+- Framework descriptors, module metadata, and other runtime indexes.
+- The manifest packaged at the end.
 
-Mục tiêu filter là **đúng các tệp không còn phù hợp**, không phải “xóa hết warnings”.
+The goal of filtering is removing **specifically the obsolete files**, not "silencing all warnings".
 
-### 5.3. Digest trong manifest có thể còn sót
+### 5.3. Digests in the Manifest Can Remain
 
-Signed JAR có thể chứa **named sections**:
+A signed JAR may contain **named sections**:
 
 ```text
 Name: org/example/SomeClass.class
 SHA-256-Digest: ...
 ```
 
-Sau shade, các hashes ấy có thể không còn phản ánh bytes cuối cùng. Không khẳng định filter `.SF`/`.RSA` giải quyết **toàn bộ signed-source manifest metadata**. Phải **kiểm tra manifest cuối**, đặc biệt nếu source JAR từng được ký và có digest entries. Nếu cần archive hoàn toàn mới, tạo manifest sạch/chính xác theo workflow packaging và test verification.
+After shading, those hashes may no longer match the final bytes. Do not claim filtering `.SF`/`.RSA` solves **all signed-source manifest metadata**. You must **inspect the final manifest**, especially when source JARs were signed and carried digest entries. If a completely fresh archive is needed, generate a clean/accurate manifest via the packaging workflow and run verification tests.
 
-Nếu signed vendor JAR **bắt buộc giữ nguyên chữ ký**, thường nên **giữ nguyên JAR đó dưới `lib/`** trong một distribution ZIP/TAR thay vì unpack nó.
+If a signed vendor JAR **must retain its original signature**, it is usually better to **keep that JAR intact under `lib/`** inside a distribution ZIP/TAR rather than unpacking it.
 
-### 5.4. Xác minh và ký theo thứ tự đúng
+### 5.4. Verifying and Signing in the Right Order
 
-Quy trình có trách nhiệm:
+A responsible workflow:
 
-1. Resolve source dependencies từ repository tin cậy, pin versions.
-2. Khi chính sách yêu cầu, xác minh checksums/signatures **source JAR nguyên bản**.
-3. Shade/Assembly theo kế hoạch, lọc signature metadata nguồn không còn đúng.
-4. Kiểm tra manifest, service descriptors, resources, classes và chạy smoke tests.
-5. **Ký JAR cuối cùng** khi cần, sau bước packaging/merge cuối.
-6. Dùng `jarsigner -verify` để xác minh signed artifact **cuối**, không sửa JAR sau ký.
+1. Resolve source dependencies from trusted repositories, pinning versions.
+2. Where policy requires, verify checksums/signatures of **original source JARs**.
+3. Shade/Assembly as planned, filtering invalidated source signature metadata.
+4. Inspect manifest, service descriptors, resources, classes, and run smoke tests.
+5. **Sign the final JAR** when needed, after the final packaging/merge step.
+6. Use `jarsigner -verify` to verify the **final** signed artifact; never modify the JAR after signing.
 
-Dùng công cụ JDK:
+Using the JDK tool:
 
 ```bash
 jarsigner -verify -verbose -certs path/to/signed.jar
 ```
 
-Với JAR demo **chưa ký**, công cụ có thể báo `jar is unsigned`. Đây **không phải** kiểm chứng chữ ký PASS; cũng không tự làm demo sai nếu lab không yêu cầu signed output. Tránh cất private keys, keystore passwords trong POM hoặc source control.
+For an **unsigned** demo JAR, the tool may report `jar is unsigned`. This is **not** a passing signature check; nor does it automatically invalidate a lab that does not require signed output. Avoid storing private keys or keystore passwords in POMs or source control.
 
-## 6. Bài thực hành Java 17: hai JAR cùng khai báo service và resource
+## 6. Java 17 Lab: Two JARs Declaring Services and Resources
 
-Để minh họa resource collision thực, tạo reactor **5 Maven projects**: root parent, một SPI, hai provider modules và một app:
+To demonstrate a real resource collision, build a **5-project Maven reactor**: root parent, an SPI, two provider modules, and an app:
 
 ```text
 shade-overlap-demo/
@@ -352,7 +352,7 @@ shade-overlap-demo/
     └── src/main/java/org/example/app/Main.java
 ```
 
-Hai providers mỗi cái nằm trong **một JAR riêng** với resource path **giống hệt nhau** nhưng nội dung khác nhau. Vì vậy Shade phải merge chứ không đơn giản copy một file tùy ý.
+Each of the two providers lives in **its own JAR** with **identical resource paths** but different contents. Thus Shade must merge rather than arbitrarily copying one file.
 
 Dependency graph:
 
@@ -362,9 +362,9 @@ spi ---> provider-alpha --\
    ---> provider-beta  ----/
 ```
 
-`app` còn khai báo dependency trực tiếp vào `spi`. Maven reactor sẽ build các prerequisites trước app, nên từ root chỉ cần một lần `mvn clean package`.
+`app` also declares a direct dependency on `spi`. The Maven reactor builds prerequisites before `app`, so from root only a single `mvn clean package` is needed.
 
-### 6.1. Root `pom.xml` hoàn chỉnh
+### 6.1. Complete Root `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -411,7 +411,7 @@ spi ---> provider-alpha --\
 </project>
 ```
 
-Root vừa **aggregator** vì có `<modules>` vừa **parent** vì children khai báo `<parent>`. `pluginManagement` cố định các compiler/JAR plugin versions. Shade **chỉ được cấu hình trong app**, không ở parent `<build><plugins>` để mọi provider module vô tình shade artifacts của chính mình.
+Root is both **aggregator** (via `<modules>`) and **parent** (children declare `<parent>`). `pluginManagement` pins compiler/JAR plugin versions. Shade is **configured only inside `app`**, not in the parent's `<build><plugins>`, so provider modules do not accidentally shade their own artifacts.
 
 ### 6.2. `spi/pom.xml`
 
@@ -443,7 +443,7 @@ public interface GreetingProvider {
 }
 ```
 
-Interface được chia sẻ bởi providers và consumer app; không có framework ngoài JDK. Các provider classes phải implement hai methods.
+Interface shared by providers and the consumer app; no frameworks beyond the JDK. Provider classes must implement both methods.
 
 ### 6.4. `provider-alpha/pom.xml`
 
@@ -494,9 +494,9 @@ public final class AlphaGreeting implements GreetingProvider {
 }
 ```
 
-Constructor public/no-arg để classpath-based Java ServiceLoader có thể khởi tạo provider đúng contract.
+Public no-arg constructor so classpath-based Java `ServiceLoader` can instantiate the provider per contract.
 
-Hai resource files **của provider-alpha**:
+Two resource files **for `provider-alpha`**:
 
 `provider-alpha/src/main/resources/META-INF/services/org.example.spi.GreetingProvider`
 
@@ -510,7 +510,7 @@ org.example.alpha.AlphaGreeting
 alpha
 ```
 
-File resource nên là UTF-8, **có newline cuối file**. Dòng service descriptor là class binary name, không phải Maven GAV hoặc đường dẫn `.class`.
+Resource files should be UTF-8 **with a trailing newline**. The service descriptor line is the binary class name, not a Maven GAV or `.class` path.
 
 ### 6.6. `provider-beta/pom.xml`
 
@@ -561,7 +561,7 @@ public final class BetaGreeting implements GreetingProvider {
 }
 ```
 
-Hai resource files của **provider-beta**:
+Two resource files for **`provider-beta`**:
 
 `provider-beta/src/main/resources/META-INF/services/org.example.spi.GreetingProvider`
 
@@ -575,9 +575,9 @@ org.example.beta.BetaGreeting
 beta
 ```
 
-**Chúng cố ý trùng tên file** với provider-alpha, nhưng Java classes không trùng FQCN. Đó là va chạm tài nguyên hợp lệ cần merge.
+**They intentionally share identical filenames** with `provider-alpha`, while the Java classes have distinct FQCNs. That is a valid resource collision requiring merging.
 
-### 6.8. `app/pom.xml` đầy đủ: ba transformers và signature filters
+### 6.8. Complete `app/pom.xml`: Three Transformers and Signature Filters
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -665,18 +665,18 @@ beta
 </project>
 ```
 
-**Cấu hình này là chủ thể của bài:**
+**This configuration is the core of the lesson:**
 
-1. Shade chạy tại **`package`**, sau JAR packaging của app trong default lifecycle.
-2. `shadedArtifactAttached=true` tạo **classifier `all`** thay vì thay main artifact.
-3. `createDependencyReducedPom=false` giúp demo không tạo reduced POM; trong library production cần quyết định khác tùy artifact publication.
-4. `minimizeJar=false` để không loại providers được nạp qua ServiceLoader mà static analysis có thể không nhìn ra.
-5. `<filters>` loại source signature files không còn thích hợp với archive mới.
-6. `ManifestResourceTransformer` chọn `org.example.app.Main` cho JAR cuối.
-7. `ServicesResourceTransformer` merge hai Java SPI service descriptors.
-8. `AppendingTransformer` gộp line-list resource cùng tên từ hai provider JARs.
+1. Shade runs at **`package`**, after app JAR packaging in the default lifecycle.
+2. `shadedArtifactAttached=true` creates **classifier `all`** rather than replacing the main artifact.
+3. `createDependencyReducedPom=false` avoids generating a reduced POM for the demo; in production libraries, decide based on artifact publication strategy.
+4. `minimizeJar=false` prevents pruning providers loaded via `ServiceLoader` that static analysis might overlook.
+5. `<filters>` strips legacy source signature files unsuitable for the new archive.
+6. `ManifestResourceTransformer` sets `org.example.app.Main` for the final JAR.
+7. `ServicesResourceTransformer` merges the two Java SPI service descriptors.
+8. `AppendingTransformer` concatenates the identically named line-list resource from both provider JARs.
 
-**Không đặt Shade plugin ở root parent** vì mọi child JAR có thể bị ảnh hưởng do inheritance. Root chỉ quản lý compiler/JAR plugin versions.
+**Do not place Shade plugin in the root parent** because all child JARs would be affected by inheritance. Root manages only compiler/JAR plugin versions.
 
 ### 6.9. `app/src/main/java/org/example/app/Main.java`
 
@@ -728,11 +728,11 @@ public final class Main {
 }
 ```
 
-Java 17 có `ServiceLoader` và `Stream.toList()`. Code dùng `sorted()` để không phụ thuộc input order của Shade, vì **trình tự providers/resources không nhất thiết là một API contract**. `Main` đọc cả SPI providers lẫn line-list resource, nên kiểm tra hai transformers độc lập.
+Java 17 provides `ServiceLoader` and `Stream.toList()`. Code uses `sorted()` so it does not depend on Shade's input order, since **provider/resource ordering is not an API contract**. `Main` reads both SPI providers and the line-list resource, verifying two independent transformers.
 
-### 6.10. Chạy build và quan sát đầu ra chính xác
+### 6.10. Run the Build and Observe Exact Output
 
-Từ thư mục `shade-overlap-demo/`:
+From the `shade-overlap-demo/` directory:
 
 ```bash
 java -version
@@ -741,7 +741,7 @@ mvn -version
 mvn -B clean package
 ```
 
-Maven reactor build các JAR modules theo dependencies. Nếu plugins/dependencies được resolve thành công, output:
+Maven reactor builds the JAR modules in dependency order. Once plugins/dependencies resolve successfully, outputs:
 
 ```text
 spi/target/spi-1.0.0.jar
@@ -751,13 +751,13 @@ app/target/app-1.0.0.jar
 app/target/app-1.0.0-all.jar
 ```
 
-**Chạy đúng shaded artifact:**
+**Run the right shaded artifact:**
 
 ```bash
 java -jar app/target/app-1.0.0-all.jar
 ```
 
-**Stdout chính xác mong đợi:**
+**Exact expected stdout:**
 
 ```text
 providers=2
@@ -766,23 +766,23 @@ beta=Hello from Beta
 resources=alpha,beta
 ```
 
-Giải thích output:
+Output explanation:
 
-- `providers=2`: cả hai `META-INF/services` contributions có mặt sau merge.
-- `alpha=...` và `beta=...`: cả hai classes được đóng gói và ServiceLoader khởi tạo được.
-- `resources=alpha,beta`: `META-INF/demo/providers.list` đã được nối, chương trình sort và join bằng dấu phẩy.
+- `providers=2`: both `META-INF/services` contributions survived merging.
+- `alpha=...` and `beta=...`: both classes were bundled and instantiated by `ServiceLoader`.
+- `resources=alpha,beta`: `META-INF/demo/providers.list` was appended, then sorted and comma-joined by the program.
 
-Đây là **stdout của ứng dụng**, không phải toàn bộ Maven logs.
+This is the **application's stdout**, not full Maven logs.
 
-**Cảnh báo về file JAR:** `app/target/app-1.0.0.jar` là **JAR thường** vì Shade được cấu hình với `shadedArtifactAttached=true`. Nó không phải executable fat JAR trong ví dụ; phải chạy `app-1.0.0-all.jar`.
+**Warning about the JAR file:** `app/target/app-1.0.0.jar` is the **plain JAR** because Shade was configured with `shadedArtifactAttached=true`. It is not the executable fat JAR in this example; you must run `app-1.0.0-all.jar`.
 
-### 6.11. Kiểm tra entries trong shaded JAR
+### 6.11. Inspect Entries in the Shaded JAR
 
 ```bash
 jar tf app/target/app-1.0.0-all.jar
 ```
 
-Các entries quan trọng cần có:
+Essential entries that must exist:
 
 ```text
 META-INF/MANIFEST.MF
@@ -794,11 +794,11 @@ org/example/beta/BetaGreeting.class
 org/example/app/Main.class
 ```
 
-`jar tf` chỉ liệt kê **tên entries**, không xác nhận nội dung resource merged. Muốn kiểm tra content và manifest, có thể dùng `java.util.jar.JarFile` (mục tiếp theo) hoặc giải nén **vào thư mục kiểm tra riêng**, tránh tạo file rác trong repository.
+`jar tf` only lists **entry names**, not verifying merged resource contents. To verify content and manifest, use `java.util.jar.JarFile` (next section) or extract **into a separate inspection directory** to avoid leaving clutter in the repository.
 
-### 6.12. Java utility đọc manifest và merged resources
+### 6.12. Java Utility to Read Manifest and Merged Resources
 
-Tạo một file **độc lập** `JarInspector.java` để kiểm tra archive, không cần đưa nó vào reactor demo:
+Create a **standalone** file `JarInspector.java` to inspect the archive without adding it to the demo reactor:
 
 ```java
 import java.io.IOException;
@@ -843,39 +843,39 @@ public final class JarInspector {
 }
 ```
 
-Cách chạy **khi đặt utility cạnh thư mục `shade-overlap-demo/`**:
+How to run **when placing the utility next to the `shade-overlap-demo/` folder**:
 
 ```bash
 javac JarInspector.java
 java JarInspector shade-overlap-demo/app/target/app-1.0.0-all.jar
 ```
 
-Nếu đứng trong root `shade-overlap-demo/`, thay đối số JAR path bằng `app/target/app-1.0.0-all.jar`.
+If running from inside root `shade-overlap-demo/`, change the JAR path argument to `app/target/app-1.0.0-all.jar`.
 
-**Không cam kết thứ tự provider lines trong stdout của utility** vì nó in raw merged contents. Tiêu chí QA là `Main-Class=org.example.app.Main`, **cả hai class names xuất hiện** trong SPI descriptor, và file list chứa đủ `alpha`, `beta`. Để có stdout chính xác và ổn định, dùng chương trình `Main` có `sorted()` ở mục 6.10.
+**Do not assert provider line order in the utility's stdout** because it prints raw merged contents. QA criteria are `Main-Class=org.example.app.Main`, **both class names appearing** in the SPI descriptor, and the list file containing both `alpha` and `beta`. For exact deterministic stdout, use the `Main` program with `sorted()` in section 6.10.
 
-## 7. Thí nghiệm cố ý bỏ transformers
+## 7. Experimenting by Intentionally Removing Transformers
 
-### 7.1. Bỏ ServicesResourceTransformer
+### 7.1. Removing ServicesResourceTransformer
 
-Trong app POM, tạm bỏ dòng:
+In the `app` POM, temporarily remove:
 
 ```xml
 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 mvn -B clean package
 java -jar app/target/app-1.0.0-all.jar
 ```
 
-Khi hai dependencies đều có một file `META-INF/services/org.example.spi.GreetingProvider`, không có merge rule thích hợp, descriptor có thể chỉ còn một contribution. Chương trình có thể in `providers=1`, hoặc gặp triệu chứng khác phụ thuộc hành vi packaging. **Không dựa vào việc alpha hay beta được chọn trước**: điều ấy không phải hợp đồng ổn định. Hãy khôi phục transformer sau thí nghiệm.
+When two dependencies both have `META-INF/services/org.example.spi.GreetingProvider` without an appropriate merge rule, the descriptor may retain only one contribution. The program may print `providers=1`, or exhibit another symptom depending on packaging behavior. **Do not rely on alpha or beta winning consistently**: that is not a stable contract. Restore the transformer after the experiment.
 
-### 7.2. Bỏ AppendingTransformer
+### 7.2. Removing AppendingTransformer
 
-Tạm bỏ fragment:
+Temporarily remove the fragment:
 
 ```xml
 <transformer implementation="org.apache.maven.plugins.shade.resource.AppendingTransformer">
@@ -883,19 +883,19 @@ Tạm bỏ fragment:
 </transformer>
 ```
 
-Khi ấy resource line-list có thể chỉ giữ một bản, và output `resources=` không còn đủ `alpha,beta`. Chỉ nhìn `jar tf` thấy file `META-INF/demo/providers.list` **vẫn có** là chưa đủ: phải kiểm tra **nội dung**.
+Then the line-list resource may keep only one copy, and `resources=` output will miss either `alpha` or `beta`. Merely checking `jar tf` and seeing `META-INF/demo/providers.list` **still exists** is not enough: you must inspect **its contents**.
 
-Sau khi quan sát, khôi phục cả hai transformers rồi chạy lại `mvn clean package`.
+After observing, restore both transformers and re-run `mvn clean package`.
 
-### 7.3. Đừng sửa bài bằng cách hardcode providers
+### 7.3. Do Not Fix It by Hardcoding Providers
 
-Nếu bỏ transformer khiến ServiceLoader thiếu một implementation, đừng sửa `Main` bằng cách gọi trực tiếp `new AlphaGreeting()` và `new BetaGreeting()`. Điều đó che lỗi **metadata SPI packaging**. Trong hệ thống plugin thực, source code consumer không biết trước danh sách providers; đúng cách là **bảo toàn service registrations**.
+If removing a transformer causes `ServiceLoader` to miss an implementation, do not fix `Main` by directly calling `new AlphaGreeting()` and `new BetaGreeting()`. That hides the **SPI packaging metadata bug**. In a real plugin system, consumer source code does not know the provider list ahead of time; the proper fix is **preserving service registrations**.
 
-## 8. Assembly `jar-with-dependencies` và giới hạn resource merging
+## 8. Assembly `jar-with-dependencies` and Resource Merging Limitations
 
-Maven Assembly Plugin có descriptor **`jar-with-dependencies`**. Nó unpack project + runtime dependency JARs vào một JAR và có thể đặt `Main-Class` bằng Maven Archiver. Tuy nhiên đây là **basic uber-JAR support**, không tương đương transformer của Shade khi hai JAR có cùng SPI/resource path.
+Maven Assembly Plugin provides the **`jar-with-dependencies`** descriptor. It unpacks project + runtime dependency JARs into a single JAR and can set `Main-Class` via Maven Archiver. However, this is **basic uber-JAR support**, not equivalent to Shade transformers when two JARs share SPI/resource paths.
 
-Nếu muốn so sánh, thay **riêng cấu hình Shade ở `app/pom.xml`** bằng plugin fragment:
+To compare, replace **only the Shade configuration in `app/pom.xml`** with this plugin fragment:
 
 ```xml
 <plugin>
@@ -924,17 +924,17 @@ Nếu muốn so sánh, thay **riêng cấu hình Shade ở `app/pom.xml`** bằn
 </plugin>
 ```
 
-**Đây là cấu hình thay thế để thử**, không phải thành phần của POM runnable ở mục 6. Output theo built-in descriptor thường là:
+**This is an alternative test configuration**, not part of the runnable POM in section 6. Output from the built-in descriptor is typically:
 
 ```text
 app/target/app-1.0.0-jar-with-dependencies.jar
 ```
 
-Dùng `java -jar` có thể chạy Main, nhưng **không nên kỳ vọng hai service files và line-list resources được merge đầy đủ**. Kết quả phụ thuộc vào logic unpack/duplicate handling của Assembly. Với trường hợp này, **Shade + transformers** là lựa chọn phù hợp hơn.
+`java -jar` can launch `Main`, yet **you should not expect both service files and line-list resources to merge completely**. Results depend on Assembly's unpack/duplicate handling logic. For this case, **Shade + transformers** is the more suitable choice.
 
-### 8.1. Assembly ZIP/TAR có thể tốt hơn fat JAR
+### 8.1. An Assembly ZIP/TAR Can Be Better Than a Fat JAR
 
-Một distribution layout như sau có giá trị thực tế:
+A distribution layout like this has practical value:
 
 ```text
 release/
@@ -948,13 +948,13 @@ release/
 └── config/
 ```
 
-Ở đây các JARs được giữ **nguyên file** (không unpack), nên source manifests, service descriptors và signatures nếu có **không bị ghi đè do trùng ZIP path**. Cần cấu hình classpath/run script đúng; Java `ServiceLoader` sẽ đọc service descriptors từ từng JAR theo classloader.
+Here, JARs are kept **as intact files** (unpacked = false), so source manifests, service descriptors, and signatures if any **are not overwritten due to ZIP path collisions**. Configure the classpath/run script properly; Java `ServiceLoader` reads service descriptors from each JAR via the classloader.
 
-Đây đặc biệt hữu ích khi vendor artifacts phải giữ chữ ký gốc, khi chạy trên module path hoặc khi framework dựa vào layout dependency JAR riêng.
+This is especially useful when vendor artifacts must preserve original signatures, when running on the module path, or when frameworks rely on separate dependency JAR layouts.
 
-### 8.2. Khi nào phối hợp Shade và Assembly?
+### 8.2. When to Combine Shade and Assembly?
 
-Một pipeline có thể làm:
+A pipeline can do:
 
 ```text
 compile/test
@@ -964,13 +964,13 @@ Shade -> app-all.jar
 Assembly -> distribution.zip (app-all.jar + scripts + config)
 ```
 
-Mỗi plugin có **một trách nhiệm riêng**, không hai plugin tranh nhau sửa cùng artifact. Nếu `app-all.jar` đã chứa dependencies, đừng tiếp tục giải nén/tái gộp lại bằng `jar-with-dependencies` vô ý.
+Each plugin has **one clear responsibility**, instead of two plugins fighting to alter the same artifact. If `app-all.jar` already embeds dependencies, do not unpack/re-bundle it with `jar-with-dependencies` by mistake.
 
-## 9. Relocation, minimization và dynamic loading
+## 9. Relocation, Minimization, and Dynamic Loading
 
-### 9.1. Relocation không phải tên mới cho exclusion
+### 9.1. Relocation Is Not Another Name for Exclusion
 
-Shade hỗ trợ đổi package:
+Shade supports renaming packages:
 
 ```xml
 <relocations>
@@ -981,77 +981,77 @@ Shade hỗ trợ đổi package:
 </relocations>
 ```
 
-**Fragment nâng cao** dưới cấu hình Shade; không có trong demo chính. Nếu relocate `AlphaGreeting`, class binary name thay đổi. `ServicesResourceTransformer` hỗ trợ cập nhật service descriptor names tương ứng.
+**Advanced fragment** under Shade configuration; absent from the main demo. If `AlphaGreeting` is relocated, its binary class name changes. `ServicesResourceTransformer` supports updating service descriptor names accordingly.
 
-Tuy nhiên, relocation không thể tự đoán mọi chuỗi reflection, serialized names, JNI registrations, OSGi/module metadata hoặc configuration do framework riêng parse. Cần tests thật cho đường dynamic loading.
+However, relocation cannot automatically anticipate all reflection strings, serialized names, JNI registrations, OSGi/module metadata, or custom framework-parsed configurations. Real tests are needed for dynamic loading paths.
 
-### 9.2. Vì sao demo không bật `minimizeJar`?
+### 9.2. Why Doesn't the Demo Enable `minimizeJar`?
 
-Những classes như `AlphaGreeting` và `BetaGreeting` được dùng **gián tiếp qua ServiceLoader**, không phải luôn được `Main` import/gọi tường minh. Static-analysis-based minimization có thể loại classes tưởng là không dùng.
+Classes like `AlphaGreeting` and `BetaGreeting` are used **indirectly via `ServiceLoader`**, not always explicitly imported/called by `Main`. Static-analysis-based minimization may drop classes that appear unused.
 
-Vì vậy demo chọn:
+Hence the demo chooses:
 
 ```xml
 <minimizeJar>false</minimizeJar>
 ```
 
-Đây là lựa chọn giữ source artifacts đầy đủ để dạy resource merging. Nếu muốn dùng minimize trong production, hãy có **runtime integration tests** cho SPI, reflection, serialization và framework-specific registrations, đồng thời kiểm tra các includes/entryPoints của Shade.
+This keeps source artifacts intact to demonstrate resource merging. If you want to use minimize in production, add **runtime integration tests** covering SPI, reflection, serialization, and framework-specific registrations, and review Shade's `includes`/`entryPoints`.
 
-### 9.3. `dependency-reduced-pom.xml` không nên bị bỏ qua trong library phát hành
+### 9.3. `dependency-reduced-pom.xml` Should Not Be Ignored in Published Libraries
 
-Shade có thể tạo **dependency-reduced-pom.xml** phản ánh dependencies đã gộp. Demo đặt:
+Shade can generate **`dependency-reduced-pom.xml`** reflecting bundled dependencies. The demo sets:
 
 ```xml
 <createDependencyReducedPom>false</createDependencyReducedPom>
 ```
 
-để không tạo file giảm dependency trong bài lab nơi shaded JAR là **classifier** tách biệt và project không deploy như một thư viện cho consumers. Trong production, đặc biệt khi shaded output **thay thế main artifact** và được publish lên Maven repository, reduced POM có thể cần được xem xét nghiêm túc để không kéo dependencies đã gộp thêm một lần nữa. Không copy tùy tiện một setting của demo.
+to avoid generating a reduced POM in a lab where the shaded JAR is a separate **classifier** and the project is not deployed as a library for consumers. In production, especially when the shaded output **replaces the main artifact** and is published to a Maven repository, the reduced POM should be carefully evaluated so bundled dependencies are not pulled a second time. Do not blindly copy a demo setting.
 
-## 10. Chẩn đoán duplicate warnings và lỗi runtime
+## 10. Diagnosing Duplicate Warnings and Runtime Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `no main manifest attribute` | Chạy JAR thường hoặc thiếu Main-Class | Kiểm tra shaded artifact và ManifestResourceTransformer |
-| `ClassNotFoundException`/`NoClassDefFoundError` | Dependency class bị thiếu/exclude/minimize | `jar tf`, `dependency:tree`, tắt minimization thử |
-| `ServiceConfigurationError` | Descriptor trỏ class không có hoặc đã relocated | ServicesResourceTransformer, xem service path/content |
-| Chỉ tìm được một provider | Trùng service file không merge | Dùng ServicesResourceTransformer |
-| `resources=alpha` thiếu beta | Trùng line-list file không append | AppendingTransformer cho đúng resource |
-| JSON hoặc XML không parse | Nối sai định dạng | Transformer phù hợp hoặc custom merge strategy |
-| `Invalid signature file digest` | Signature source JAR không còn hợp lệ | Filter metadata chữ ký không phù hợp, ký lại nếu cần |
-| `jarsigner` báo unsigned | JAR chưa được ký | Không coi là verified; ký nếu release policy yêu cầu |
-| `META-INF/*.SF` còn trong output | Filter thiếu hoặc pattern/scope sai | Kiểm tra filters và actual entries |
-| Xóa hết `META-INF` làm ứng dụng hỏng | Filter quá rộng | Chỉ exclude signature files cần thiết |
-| Thiếu LICENSE/NOTICE | Loại/ghi đè nhầm legal metadata | Xem license policy, giữ attribution |
-| Nhiều `com/example/Util.class` | Duplicate class definitions | Kiểm tra graph, versions, relocation |
-| Shade warnings tăng khi build lại không `clean` | Có thể shade artifact đã được shade ở lần trước | Dùng `mvn clean package`, xem input |
-| Bật minimize làm provider biến mất | Static reachability không thấy dynamic SPI | Tắt minimize, kiểm thử và khai báo entry points |
-| Relocate xong ServiceLoader lỗi | Descriptor không cập nhật theo class names mới | Merge + relocation support, test runtime |
-| `Class-Path` manifest trỏ JAR không có | Source manifest có path không còn tồn tại | Chỉnh manifest cuối, test `java -jar` |
-| JAR có `module-info.class` gây lỗi | Uber JAR không giữ toàn bộ module identity | Xem chiến lược module path/distribution |
-| Output không nằm ở tên mong đợi | Attached classifier/finalName/outputFile | Xác định Shade goal options và target |
-| Lỗi chỉ trong CI | JDK/version/caches/source artifact khác | Ghim versions, build sạch, kiểm tra dependency tree |
+| `no main manifest attribute` | Running plain JAR or missing `Main-Class` | Check shaded artifact and `ManifestResourceTransformer` |
+| `ClassNotFoundException`/`NoClassDefFoundError` | Dependency class missing/excluded/minimized | `jar tf`, `dependency:tree`, try disabling minimization |
+| `ServiceConfigurationError` | Descriptor points to missing or relocated class | `ServicesResourceTransformer`, check service path/content |
+| Only one provider found | Colliding service file unmerged | Use `ServicesResourceTransformer` |
+| `resources=alpha` missing beta | Colliding line-list file not appended | `AppendingTransformer` for that exact resource |
+| JSON or XML fails to parse | Blind concatenation of incompatible formats | Appropriate transformer or custom merge strategy |
+| `Invalid signature file digest` | Source JAR signature no longer valid | Filter incompatible signature metadata, re-sign if needed |
+| `jarsigner` reports unsigned | JAR is not signed | Do not treat as verified; sign if release policy requires |
+| `META-INF/*.SF` still in output | Missing filter or wrong pattern/scope | Check filters and actual entries |
+| Stripping all of `META-INF` broke app | Overly broad filter | Exclude only necessary signature files |
+| Missing `LICENSE`/`NOTICE` | Accidentally excluded/overwritten legal metadata | Review license policy, preserve attribution |
+| Multiple `com/example/Util.class` | Duplicate class definitions | Check graph, versions, relocation |
+| Shade warnings grow across non-`clean` builds | Re-shading an already-shaded artifact from previous run | Use `mvn clean package`, inspect inputs |
+| Enabling minimize makes provider vanish | Static reachability misses dynamic SPI | Disable minimize, test and declare entry points |
+| `ServiceLoader` fails after relocation | Descriptor not updated with new class names | Merge + relocation support, runtime tests |
+| Manifest `Class-Path` points to missing JAR | Source manifest carried obsolete paths | Fix final manifest, test `java -jar` |
+| JAR with `module-info.class` fails | Uber JAR does not preserve full module identity | Review module path/distribution strategy |
+| Output does not match expected filename | Attached classifier/`finalName`/`outputFile` | Inspect Shade goal options and `target` |
+| Failure occurs only in CI | Different JDK/version/caches/source artifacts | Pin versions, clean build, inspect dependency tree |
 
-### 10.1. Cách điều tra step-by-step
+### 10.1. Step-by-Step Investigation
 
-1. Chạy từ root:
+1. Run from root:
 
    ```bash
    mvn -B -V clean verify
    ```
 
-2. Xác định đúng **shaded artifact cuối**, không xem main JAR thường như fat JAR.
-3. Liệt kê archive entries bằng `jar tf`.
-4. Kiểm tra logical `Main-Class` của `META-INF/MANIFEST.MF`.
-5. Xem nội dung `META-INF/services`, resource lists, configs trùng.
-6. Chạy `java -jar` và đối chiếu **cả providers count và resources content**.
-7. Nếu có duplicate classes, điều tra `dependency:tree`/artifact sources.
-8. Nếu có signed JARs, xác minh source signature policy, inspect final signature paths/named manifest digests, và ký lại nếu cần.
-9. Thử **clean build** trước khi đổi filters vì cached output có thể gây cảnh báo nhiễu.
-10. Chạy CI/runtime smoke tests trong môi trường không có dependency classpath từ máy developer.
+2. Identify the exact **final shaded artifact**, do not confuse the plain main JAR with the fat JAR.
+3. List archive entries via `jar tf`.
+4. Inspect logical `Main-Class` in `META-INF/MANIFEST.MF`.
+5. Inspect contents of `META-INF/services`, resource lists, and colliding configs.
+6. Run `java -jar` and check **both provider count and resource contents**.
+7. If duplicate classes exist, trace `dependency:tree`/artifact sources.
+8. If signed JARs are involved, check source signature policy, inspect final signature paths/named manifest digests, and re-sign if needed.
+9. Try a **clean build** before changing filters because cached output can cause noisy warnings.
+10. Run CI/runtime smoke tests in an environment without the developer machine's dependency classpath.
 
-## 11. Kiểm tra resource paths và chữ ký trong CI
+## 11. Checking Resource Paths and Signatures in CI
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 mvn -B clean verify
@@ -1060,25 +1060,25 @@ jar tf app/target/app-1.0.0-all.jar
 jarsigner -verify -verbose -certs app/target/app-1.0.0-all.jar
 ```
 
-**Phân biệt rõ mục đích**: `java -jar` kiểm tra runtime; `jar tf` kiểm tra entries; `jarsigner` kiểm tra chữ ký khi có signed archive. **Với demo unsigned, output unsigned là điều bình thường và không phải chữ ký PASS.**
+**Clearly distinguish purposes:** `java -jar` verifies runtime; `jar tf` verifies entries; `jarsigner` verifies signatures on signed archives. **For an unsigned demo, unsigned output is normal and is not a passing signature check.**
 
-Trên Unix có thể lọc `META-INF`:
+On Unix you can filter `META-INF`:
 
 ```bash
 jar tf app/target/app-1.0.0-all.jar | grep 'META-INF/'
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 jar tf app/target/app-1.0.0-all.jar | Select-String 'META-INF/'
 ```
 
-Lệnh trên chỉ hiển thị **tên**, không đánh giá named manifest sections, nội dung service descriptors, licenses hay trust policy.
+These commands only show **names**, not validating named manifest sections, service descriptor contents, licenses, or trust policies.
 
-### 11.1. Assertion tốt hơn việc chỉ xem `BUILD SUCCESS`
+### 11.1. Assertions Better Than Checking `BUILD SUCCESS`
 
-Với demo, một test chất lượng nên xác nhận:
+For the demo, a quality test should verify:
 
 ```text
 Main-Class = org.example.app.Main
@@ -1089,102 +1089,102 @@ Required classes all present
 Unexpected signature-related files absent
 ```
 
-Nếu app có framework plugin metadata, thêm tests tương ứng. Nếu legal/security policy yêu cầu signed artifact, cần test signature verification **sau ký**, không chỉ kiểm tra không còn file `.SF`.
+If the app has framework plugin metadata, add corresponding tests. If legal/security policy requires a signed artifact, test signature verification **after signing**, not just checking that `.SF` files are absent.
 
-### 11.2. Metadata pháp lý không phải cảnh báo có thể bỏ qua
+### 11.2. Legal Metadata Is Not a Warning to Ignore
 
-Khi Shade gặp nhiều files `LICENSE`, `LICENSE.txt`, `NOTICE` hoặc resource metadata khác, có thể dùng transformers chuyên biệt để hợp nhất/hạn chế trùng về mặt kỹ thuật. Nhưng giấy phép của từng dependency có thể đòi hỏi giữ bản quyền, NOTICE hoặc license text đi kèm khi phân phối.
+When Shade encounters multiple `LICENSE`, `LICENSE.txt`, `NOTICE`, or similar metadata files, specialized transformers can technically merge/deduplicate them. Yet each dependency's license may legally require retaining copyright notices, `NOTICE`, or license texts upon distribution.
 
-Không dùng filter broad chỉ để “làm sạch archive”. Kiểm tra điều kiện license của các artifacts thật và thiết kế quy trình release phù hợp.
+Never apply a broad filter just to "tidy up the archive". Review license obligations of real artifacts and design an appropriate release process.
 
 ### 11.3. Reproducibility
 
-Root POM mẫu có:
+The sample root POM includes:
 
 ```xml
 <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
 ```
 
-Nó giúp các archive plugins hỗ trợ timestamp ổn định. Tuy nhiên reproducible build còn phụ thuộc plugin versions, input JAR bytes, code generation, resource merging order, environment và metadata. Không khẳng định cùng outputTimestamp **bảo đảm** hash JAR giống nhau ở mọi máy.
+This helps archive plugins supporting deterministic timestamps. However, reproducible builds also depend on plugin versions, input JAR bytes, code generation, resource merge order, environment, and metadata. Do not claim the same `outputTimestamp` **guarantees** identical JAR hashes on every machine.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1.** Hai dependencies có cùng path `META-INF/services/org.example.spi.GreetingProvider`. Vì sao cần transformer?  
-**Đáp án:** Để merge provider declarations, tránh mất một implementation khi gộp paths.
+**1.** Two dependencies share path `META-INF/services/org.example.spi.GreetingProvider`. Why is a transformer needed?  
+**Answer:** To merge provider declarations and avoid losing one implementation when paths collide.
 
-**2.** Transformer nào dùng cho Java SPI?  
-**Đáp án:** `ServicesResourceTransformer`.
+**2.** Which transformer is used for Java SPI?  
+**Answer:** `ServicesResourceTransformer`.
 
-**3.** Transformer nào gán `Main-Class` trong Shade?  
-**Đáp án:** `ManifestResourceTransformer`.
+**3.** Which transformer sets `Main-Class` in Shade?  
+**Answer:** `ManifestResourceTransformer`.
 
-**4.** `AppendingTransformer` có thể dùng để nối hai JSON objects độc lập không?  
-**Đáp án:** Không nếu nối làm JSON không hợp lệ; phải merge đúng schema.
+**4.** Can `AppendingTransformer` be used to concatenate two independent JSON objects?  
+**Answer:** No if concatenation yields invalid JSON; merge according to schema.
 
-**5.** Vì sao không nên giữ chữ ký `.SF`/`.RSA` nguyên vẹn trong JAR đã shade?  
-**Đáp án:** Chữ ký bảo vệ source JAR bytes, không tự đại diện cho archive mới đã đổi nội dung/manifest.
+**5.** Why shouldn't `.SF`/`.RSA` signatures be kept intact inside a shaded JAR?  
+**Answer:** Those signatures protect original source JAR bytes and no longer represent the modified archive contents/manifest.
 
-**6.** Filter chữ ký có nghĩa shaded JAR được ký mới chưa?  
-**Đáp án:** Chưa. Phải có bước ký và verify riêng nếu cần.
+**6.** Does filtering signatures mean the shaded JAR is newly signed?  
+**Answer:** No. A separate signing and verification step is required if needed.
 
-**7.** Vì sao không exclude toàn bộ `META-INF`?  
-**Đáp án:** Vì có SPI descriptors, legal metadata, framework registries và manifest cần thiết.
+**7.** Why shouldn't you exclude all of `META-INF`?  
+**Answer:** Because it holds essential SPI descriptors, legal metadata, framework registries, and the manifest.
 
-**8.** `jar-with-dependencies` của Assembly có đảm bảo merge services như Shade không?  
-**Đáp án:** Không. Nó hỗ trợ basic uber JAR; nên dùng Shade cho merging phức tạp.
+**8.** Does Assembly `jar-with-dependencies` guarantee merging services like Shade?  
+**Answer:** No. It provides basic uber JAR support; use Shade for complex merging.
 
-**9.** Vì sao demo tạo `app-1.0.0.jar` và `app-1.0.0-all.jar`?  
-**Đáp án:** Vì `shadedArtifactAttached=true` và classifier name `all`.
+**9.** Why does the demo produce both `app-1.0.0.jar` and `app-1.0.0-all.jar`?  
+**Answer:** Because `shadedArtifactAttached=true` and classifier name is `all`.
 
-**10.** `jar tf` thấy service resource có nghĩa có đủ hai provider chưa?  
-**Đáp án:** Chưa. Phải kiểm tra nội dung merged file hoặc chạy ServiceLoader thực tế.
+**10.** Does `jar tf` showing the service resource prove both providers are present?  
+**Answer:** No. You must inspect the merged file contents or actually run `ServiceLoader`.
 
-**11.** Tại sao demo đặt `minimizeJar=false`?  
-**Đáp án:** Các providers được dùng gián tiếp nên minimizer có thể bỏ nhầm nếu không suy ra dynamic references.
+**11.** Why does the demo set `minimizeJar=false`?  
+**Answer:** Providers are loaded indirectly, so the minimizer might drop them if it cannot infer dynamic references.
 
-**12.** Relocation có thể ảnh hưởng gì tới SPI?  
-**Đáp án:** Tên provider/interface thay đổi; service descriptor phải cập nhật.
+**12.** How can relocation affect SPI?  
+**Answer:** Provider/interface names change; service descriptors must update accordingly.
 
-**13.** Hai JAR đều có `org/example/Foo.class`. AppendingTransformer có sửa được không?  
-**Đáp án:** Không. Cần giải quyết dependencies/version conflicts hoặc relocation.
+**13.** Two JARs both contain `org/example/Foo.class`. Can `AppendingTransformer` fix that?  
+**Answer:** No. You must resolve dependencies/version conflicts or use relocation.
 
-**14.** Muốn giữ vendor signatures nguyên trạng thì nên dùng gì?  
-**Đáp án:** Distribution ZIP/TAR chứa original JARs không unpack thay vì shade các JAR đó.
+**14.** What should you use if vendor signatures must remain intact?  
+**Answer:** A distribution ZIP/TAR keeping original JARs unpacked rather than shading those JARs.
 
-**15.** Vì sao `BUILD SUCCESS` chưa chứng minh resource merging đúng?  
-**Đáp án:** Vì class compilation/package có thể thành công dù file SPI hoặc config bị ghi đè và runtime sai.
+**15.** Why doesn't `BUILD SUCCESS` prove resource merging worked?  
+**Answer:** Compilation and packaging can succeed even when SPI or config files are overwritten and fail at runtime.
 
-**16.** Khi `jarsigner` báo `jar is unsigned`, có nên báo “signature verified”?  
-**Đáp án:** Không. Unsigned khác với signature verification PASS.
+**16.** When `jarsigner` prints `jar is unsigned`, should you report "signature verified"?  
+**Answer:** No. Unsigned is different from signature verification PASS.
 
-**17.** Các digest entries trong named manifest sections từ signed source JAR có thể xử lý thế nào?  
-**Đáp án:** Phải kiểm tra tính phù hợp với JAR mới và tạo manifest sạch/chính xác khi cần; không coi filter `.SF` đơn lẻ là bảo đảm.
+**17.** How should digest entries in named manifest sections from signed source JARs be handled?  
+**Answer:** Check compatibility with the new JAR and generate a clean/accurate manifest when needed; do not treat filtering `.SF` alone as a guarantee.
 
-**18.** Khi Shade overlap warnings quá nhiều sau build không `clean`, nên làm gì đầu tiên?  
-**Đáp án:** Thử `mvn clean package`, xem input artifacts và warnings trước khi thêm exclusions.
+**18.** When Shade prints excessive overlap warnings after a non-`clean` build, what should you try first?  
+**Answer:** Try `mvn clean package` and inspect input artifacts and warnings before adding exclusions.
 
-## 13. Checklist trước khi phát hành
+## 13. Pre-Release Checklist
 
-- [ ] Chọn rõ loại output: shaded JAR, assembled JAR hay ZIP/TAR.
-- [ ] `Main-Class` trỏ đúng class có Java entry point.
-- [ ] Không kế thừa mù quáng manifest của source dependencies.
-- [ ] Khi có signed source JARs, đã kiểm tra manifest named sections/digests.
-- [ ] `META-INF/services` cần merge đã dùng ServicesResourceTransformer.
-- [ ] Resource lists trùng có rules hợp định dạng.
-- [ ] Không nối bừa XML/JSON/properties với duplicate keys.
-- [ ] Duplicate `.class` được xử lý theo dependency graph/version/relocation, không che warnings.
-- [ ] Nếu relocate classes, có tests cho reflection/SPI/framework metadata.
-- [ ] Nếu dùng minimization, có tests cho dynamic providers.
-- [ ] Không xóa broad `META-INF` chỉ vì chữ ký cũ.
-- [ ] Source signatures được verify trước biến đổi khi policy yêu cầu.
-- [ ] Final archive được ký **sau đóng gói** và verify khi chính sách yêu cầu.
-- [ ] LICENSE/NOTICE và các nghĩa vụ pháp lý được giữ.
-- [ ] Có runtime smoke tests trên **chính artifact cuối**.
-- [ ] Artifact name/classifier được xác định rõ khi deploy.
-- [ ] CI dùng JDK/Maven/plugin versions được kiểm soát.
-- [ ] Không coi `BUILD SUCCESS` là bằng chứng về license, signature hoặc runtime semantics.
+- [ ] Clearly choose output type: shaded JAR, assembled JAR, or ZIP/TAR.
+- [ ] `Main-Class` points to the right class with a Java entry point.
+- [ ] Do not blindly inherit manifests from source dependencies.
+- [ ] When signed source JARs exist, inspect manifest named sections/digests.
+- [ ] `META-INF/services` requiring merging use `ServicesResourceTransformer`.
+- [ ] Colliding resource lists have format-appropriate merge rules.
+- [ ] Never blindly concatenate XML/JSON/properties with duplicate keys.
+- [ ] Duplicate `.class` entries are resolved via dependency graph/versions/relocation, not hidden warnings.
+- [ ] If relocating classes, test reflection/SPI/framework metadata.
+- [ ] If using minimization, test dynamic providers.
+- [ ] Never strip broad `META-INF` just for legacy signatures.
+- [ ] Source signatures verified prior to transformation when policy requires.
+- [ ] Final archive signed **after packaging** and verified when policy requires.
+- [ ] `LICENSE`/`NOTICE` and legal obligations preserved.
+- [ ] Runtime smoke tests run against the **actual final artifact**.
+- [ ] Artifact name/classifier verified when deploying.
+- [ ] CI uses controlled JDK/Maven/plugin versions.
+- [ ] Never treat `BUILD SUCCESS` as proof of license, signature, or runtime semantics.
 
-## 14. Nguồn tham khảo chính thức
+## 14. Official References
 
 1. [Apache Maven Shade Plugin — Usage](https://maven.apache.org/components/plugins/maven-shade-plugin/usage.html)
 2. [Apache Maven Shade Plugin — Resource Transformers](https://maven.apache.org/components/plugins/maven-shade-plugin/examples/resource-transformers.html)
@@ -1198,4 +1198,4 @@ Nó giúp các archive plugins hỗ trợ timestamp ổn định. Tuy nhiên rep
 10. [Java SE 17 API — ServiceLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html)
 11. [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 
-**Ghi nhớ:** **Shade không tự biết resource nào phải gộp theo semantics; hãy cấu hình manifest, service/resource transformers và signature filters có chọn lọc. Assembly `jar-with-dependencies` chỉ hỗ trợ fat JAR cơ bản. Chữ ký của JAR nguồn không được chuyển nguyên vẹn thành chữ ký của JAR đã được đóng gói lại.** Chỉ kết luận build đúng sau khi kiểm tra manifest, merged files, ServiceLoader và security policy trên **chính artifact cuối**.
+**Remember:** **Shade does not automatically know which resources must merge semantically; configure manifest, service/resource transformers, and signature filters selectively. Assembly `jar-with-dependencies` only provides basic fat JAR support. Signatures from source JARs do not transfer intact to a repackaged JAR.** Only declare a build correct after checking the manifest, merged files, `ServiceLoader`, and security policies on the **final artifact itself**.

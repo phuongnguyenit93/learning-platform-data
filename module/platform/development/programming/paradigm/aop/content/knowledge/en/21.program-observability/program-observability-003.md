@@ -1,62 +1,62 @@
-# Đo số lần gọi, thời gian và tỷ lệ lỗi bằng Aspect-Oriented Programming (AOP)
+# Measuring Call Counts, Latency, and Error Rates with Aspect-Oriented Programming (AOP)
 
-## 1. Vì sao cần đo ở điểm cắt ngang?
+## 1. Why Measure at Cross-Cutting Points?
 
-Khi quan sát một chương trình, ba câu hỏi căn bản là:
+When observing a program, three fundamental questions are:
 
-1. **Một thao tác đã được gọi bao nhiêu lần?** Trả lời bằng bộ đếm (`call count`) và tốc độ gọi (`calls per second`).
-2. **Mỗi thao tác mất bao lâu?** Trả lời bằng độ trễ (`latency`), tổng thời gian và phân phối thời gian; khi phù hợp còn phân biệt thời gian thực (`wall-clock elapsed time`) với thời gian CPU.
-3. **Có bao nhiêu thao tác thất bại?** Trả lời bằng bộ đếm lỗi và tỷ lệ lỗi với một mẫu số được định nghĩa rõ.
+1. **How many times has an operation been called?** Answered with counters (`call count`) and call rates (`calls per second`).
+2. **How long does each operation take?** Answered with latency (`latency`), total duration, and duration distribution; where appropriate, also distinguish wall-clock elapsed time (`wall-clock elapsed time`) from CPU time.
+3. **How many operations fail?** Answered with error counters and error rates using a clearly defined denominator.
 
-Các phép đo này thường áp dụng cho nhiều phương thức hoặc thao tác, vì thế rất phù hợp với **Aspect-Oriented Programming (AOP)**. Một aspect gom logic quan sát vào một nơi và áp dụng nó tại nhiều điểm nối (`join point`), thay vì rải lệnh tăng counter và xem đồng hồ vào mọi thân phương thức nghiệp vụ. Những khái niệm quan trọng gồm:
+These measurements typically apply across many methods or operations, making them a strong fit for **Aspect-Oriented Programming (AOP)**. An aspect centralizes observation logic in one place and applies it at multiple join points (`join point`), rather than scattering counter increments and clock checks throughout every business method body. Key concepts include:
 
-- **Join point:** thời điểm/điểm thực thi có thể được can thiệp, ví dụ gọi phương thức hoặc thực thi phương thức; tập join point khả dụng tùy cơ chế AOP.
-- **Pointcut:** điều kiện chọn join point nào cần đo.
-- **Advice:** hành vi chạy trước, sau, khi trả kết quả, khi ném lỗi, hoặc bao quanh join point.
-- **Around advice:** có thể bắt đầu phép đo, cho thao tác gốc thực thi, ghi nhận kết quả rồi trả nguyên giá trị hoặc ném lại lỗi. Nó thích hợp để quan sát kết quả thành công và thất bại trên cùng một đường code.
-- **Weaving / proxy / instrumentation:** các cơ chế gắn advice vào luồng thực thi. Phạm vi chặn được lời gọi có thể khác nhau; cần xác minh điểm nào thực tế đã được instrument.
+- **Join point:** an execution point/moment where interception can occur, such as a method call or method execution; available join points depend on the AOP mechanism.
+- **Pointcut:** a condition selecting which join points to measure.
+- **Advice:** behavior running before, after, upon returning, upon throwing, or around a join point.
+- **Around advice:** can start a measurement, let the target operation run, record the outcome, and return the original value or rethrow the error. It is well suited for observing both success and failure outcomes along the same code path.
+- **Weaving / proxy / instrumentation:** mechanisms for attaching advice to the execution flow. Call interception scope can vary; verify which points are actually instrumented.
 
-Mục tiêu không phải chỉ “in ra đã gọi”, mà là tạo **số đo có nghĩa, có thể so sánh và không làm đổi hợp đồng nghiệp vụ**.
+The goal is not merely to "print that a call happened", but to produce **meaningful, comparable measurements that do not alter the business contract**.
 
-## 2. Định nghĩa số đo trước khi viết advice
+## 2. Defining Measurements Before Writing Advice
 
-### 2.1 Số lần gọi khác số lần hoàn tất
+### 2.1 Call Count Differs from Completion Count
 
-Giả sử một request bắt đầu nhưng phải chờ I/O trong 10 giây. Trong khoảng chờ, hệ thống đã nhận một lần gọi, nhưng chưa có kết quả cuối. Do đó nên tách:
+Suppose a request starts and must wait 10 seconds on I/O. During the wait, the system has received a call, yet no final outcome exists yet. Therefore, separate:
 
-- `started_total`: số thao tác bắt đầu đi qua điểm đo.
-- `completed_total`: số thao tác kết thúc và đã được ghi nhận.
-- `failed_total`: số thao tác kết thúc theo định nghĩa lỗi.
-- `in_flight`: số thao tác đang thực hiện. Trong cùng tập đối tượng đo và cùng cửa sổ tích lũy, về mặt khái niệm `in_flight ≈ started_total − completed_total`; cần tính đến snapshot không nguyên tử và chính sách hủy.
-- `duration_seconds` hoặc `duration_nanos`: thời gian từng thao tác đã hoàn tất; dùng histogram hoặc cấu trúc tổng hợp để xem phân phối.
+- `started_total`: number of operations entering the measurement point.
+- `completed_total`: number of operations finished and recorded.
+- `failed_total`: number of operations ending under the failure definition.
+- `in_flight`: number of operations currently executing. Within the same measured target set and cumulative window, conceptually `in_flight ≈ started_total − completed_total`; account for non-atomic snapshots and cancellation policies.
+- `duration_seconds` or `duration_nanos`: duration of each completed operation; use histograms or summary structures to view distributions.
 
-Nếu nói “số lần gọi” nhưng thực chất tăng counter ở `finally`, counter đó đếm **lần hoàn tất**, không phải số lần bắt đầu. Cả hai đều hữu ích, nhưng không được đặt nhầm tên.
+If you claim "call count" while actually incrementing a counter in `finally`, that counter measures **completions**, not starts. Both are useful, but they must not be misnamed.
 
-### 2.2 Công thức tỷ lệ lỗi và mẫu số
+### 2.2 Error Rate Formula and Denominator
 
-Trong một khoảng thời gian được xác định trước:
+Within a predefined window:
 
 `error_rate = failed / completed × 100%`
 
-Ví dụ, có 240 thao tác kết thúc và 12 thao tác được phân loại lỗi: tỷ lệ lỗi là `12 / 240 × 100% = 5%`. Nếu không có thao tác hoàn tất (`completed = 0`), tỷ lệ lỗi **không xác định**; hiển thị “N/A”/không xuất rate sẽ trung thực hơn là giả vờ có 0% lỗi.
+For example, with 240 finished operations and 12 classified as errors: the error rate is `12 / 240 × 100% = 5%`. If no operations completed (`completed = 0`), the error rate is **undefined**; displaying "N/A" or omitting the rate is more honest than pretending there is a 0% error rate.
 
-Mẫu số phải phù hợp mục tiêu:
+The denominator must match the goal:
 
-| Chỉ số | Mẫu số / đơn vị | Phản ánh điều gì |
+| Metric | Denominator / Unit | What It Reflects |
 | --- | --- | --- |
-| Tỷ lệ lỗi theo lần thực hiện (`attempt error rate`) | Mọi attempt đã hoàn tất | Xác suất một attempt thất bại, kể cả các lần retry |
-| Tỷ lệ lỗi theo tác vụ logic (`operation error rate`) | Các yêu cầu logic đã kết thúc | Xác suất người dùng cuối nhận kết quả lỗi sau chính sách retry |
-| Tỷ lệ lỗi theo request đến (`request failure rate`) | Số request có trạng thái cuối trong cửa sổ | Chất lượng phục vụ request; cần quy tắc trạng thái và timeout |
-| Tốc độ lỗi (`error throughput`) | Số lỗi / giây | Tải lỗi tuyệt đối; **khác** tỷ lệ lỗi phần trăm |
-| Tỷ lệ theo một phương thức | Lần hoàn tất của riêng phương thức đó | Chất lượng của từng điểm cắt ngang |
+| Attempt error rate (`attempt error rate`) | All completed attempts | Probability a single attempt fails, including retries |
+| Logical operation error rate (`operation error rate`) | Finished logical requests | Probability the end user receives a failure after retry policies |
+| Incoming request failure rate (`request failure rate`) | Requests reaching a terminal state in the window | Request service quality; requires status and timeout rules |
+| Error throughput (`error throughput`) | Errors / second | Absolute error load; **different** from percentage error rate |
+| Per-method rate | Completions of that specific method | Quality at an individual cross-cutting point |
 
-Nếu 1 request được thử tối đa ba lần, hai lần đầu lỗi và lần thứ ba thành công, ta có ba attempt, hai attempt lỗi, nhưng một tác vụ logic cuối cùng thành công. Trộn các cấp đo này sẽ làm dashboard hoặc cảnh báo sai lệch.
+If 1 request is tried up to three times, failing the first two and succeeding on the third, there are three attempts, two failed attempts, yet one logical task that ultimately succeeded. Mixing these measurement levels skews dashboards and alerts.
 
-**Định nghĩa “lỗi” phải công khai:** exception thoát khỏi phương thức, một kết quả mang trạng thái thất bại, timeout, cancellation, mã trạng thái giao thức, hay một điều kiện domain cụ thể? Ví dụ mã nghiệp vụ “không tìm thấy” có thể là phản hồi hợp lệ thay vì lỗi hệ thống; ngược lại, phương thức trả về một đối tượng `Result.failure(...)` vẫn là lỗi dù không hề ném exception.
+**The definition of "error" must be explicit:** an exception escaping the method, a result carrying a failure status, timeout, cancellation, a protocol status code, or a specific domain condition? For instance, a business code "not found" might be a valid response rather than a system error; conversely, a method returning a `Result.failure(...)` object is still an error even though it never threw an exception.
 
-### 2.3 Đo thời gian với đồng hồ phù hợp
+### 2.3 Measuring Duration with the Right Clock
 
-Khi tính **độ dài một khoảng** trong một JVM, dùng `System.nanoTime()`:
+When computing **an interval's length** within a single JVM, use `System.nanoTime()`:
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -68,43 +68,43 @@ try {
 }
 ~~~
 
-Đây là **đoạn mã minh họa**: `operation` và `recordDuration` phải được cung cấp ở nơi sử dụng. `nanoTime()` dùng để đo khoảng thời gian tương đối, không phải dấu thời gian tuyệt đối. `System.currentTimeMillis()` dành cho thời điểm lịch và có thể bị điều chỉnh theo đồng hồ hệ thống; không nên lấy hai mốc thời gian lịch để thay phép đo elapsed khi cần độ ổn định.
+This is an **illustrative snippet**: `operation` and `recordDuration` must be supplied at the usage site. `nanoTime()` measures relative elapsed intervals, not absolute calendar timestamps. `System.currentTimeMillis()` is for wall-clock time and can jump when the system clock adjusts; do not subtract two calendar timestamps for elapsed measurements when stability is needed.
 
-Khoảng `elapsed` ở ví dụ là **wall-clock elapsed time**: nó tính cả lúc thread chờ lock, chờ I/O, bị scheduler tạm ngừng hoặc bị chặn. Không được gọi nó là “CPU time”. Thời lượng đo chính xác phụ thuộc điểm bắt đầu/kết thúc: chỉ thân phương thức, cả proxy/advice, hay toàn vòng đời tác vụ bất đồng bộ.
+The `elapsed` interval in this example is **wall-clock elapsed time**: it includes time the thread spends waiting on locks, waiting on I/O, paused by the scheduler, or blocked. Do not call it "CPU time". The exact measured duration depends on start/end boundaries: just the method body, including proxy/advice, or the full lifecycle of an asynchronous task.
 
-## 3. Vị trí đặt advice và những gì được đếm
+## 3. Where Advice Sits and What Gets Counted
 
-Với một thao tác đồng bộ, mẫu đo quanh phương thức là:
+For a synchronous operation, the per-method measurement pattern is:
 
 ~~~text
 caller
-  -> [điểm AOP: bắt đầu]
-       -> tăng started
-       -> lấy mốc nanoTime
-       -> thực thi thao tác gốc đúng một lần
-          -> thành công HOẶC ném exception
-       -> ghi duration và kết quả
-       -> tăng completed
-     [kết thúc advice]
-  -> caller nhận nguyên kết quả hoặc lỗi
+  -> [AOP point: start]
+       -> increment started
+       -> capture nanoTime timestamp
+       -> execute target operation exactly once
+          -> succeeds OR throws exception
+       -> record duration and outcome
+       -> increment completed
+     [advice end]
+  -> caller receives exact result or error
 ~~~
 
-Advice trước (`before`) có thể đếm lời gọi nhưng không trực tiếp biết kết quả. Advice sau khi trả (`after returning`) chỉ bao phủ lần trả thành công, trong khi advice khi ném (`after throwing`) cho thấy exception. **Around advice kết hợp cả hai nhánh** và hữu ích khi cần đo một khoảng thời gian duy nhất cho tất cả đường kết thúc.
+`before` advice can count invocations but does not directly know the outcome. `after returning` advice covers only successful returns, whereas `after throwing` advice reveals exceptions. **Around advice combines both branches** and is useful when measuring a single duration across all exit paths.
 
-Những quy tắc nền tảng:
+Foundational rules:
 
-- Thực thi logic gốc đúng **một lần** nếu phép đo là quan sát thuần túy. Gọi lại vì telemetry có thể nhân đôi side effect.
-- Trả đúng giá trị, đúng kiểu và giữ exception gốc, không biến exception nghiệp vụ thành giá trị thành công hoặc ngoại lệ phản chiếu (`InvocationTargetException`).
-- Ghi nhận cả đường thoát bất thường; `finally` giúp không bỏ sót duration khi thao tác ném lỗi.
-- Tránh đo lặp ở các lớp lồng nhau nếu mục tiêu là đếm request logic một lần. Một lời gọi ngoài có thể đi qua nhiều join point; mỗi join point được đo sẽ tạo bộ đếm riêng.
-- Quy định có đo lời gọi `Object.toString()`, `equals()`, getter, phương thức nội bộ, hay chỉ public API. Một số cơ chế proxy chỉ chặn được các lời gọi đi qua proxy; lời gọi nội bộ gọi trực tiếp trên đối tượng có thể không đi qua nó.
-- Nếu aspect gọi thư viện metrics nhưng chính thư viện ấy lại bị cùng pointcut bắt, có thể xuất hiện đệ quy vô hạn. Loại trừ code instrumentation hoặc dùng guard tái nhập khi cần.
+- Execute target logic **exactly once** when measurement is purely observational. Re-invoking for telemetry can duplicate side effects.
+- Return the exact value and type and preserve the original exception, without turning a business exception into a success value or a reflection wrapper (`InvocationTargetException`).
+- Record abnormal exits as well; `finally` ensures duration is not missed when the operation throws.
+- Avoid duplicate measurements across nested layers if the goal is counting logical requests once. One external call can traverse multiple join points; each measured join point maintains its own counter.
+- Specify whether to measure calls to `Object.toString()`, `equals()`, getters, internal methods, or only the public API. Some proxy mechanisms only intercept calls passing through the proxy; internal self-calls directly on the object may bypass it.
+- If an aspect invokes a metrics library that itself matches the same pointcut, infinite recursion can occur. Exclude instrumentation code or use a reentrancy guard when needed.
 
-## 4. Ví dụ Java 17+: advice đo cuộc gọi, thời lượng và tỷ lệ lỗi
+## 4. Java 17+ Example: Advice Measuring Calls, Duration, and Error Rate
 
-Ví dụ này dùng **JDK dynamic proxy** để biểu diễn around advice đối với phương thức của interface. Không cần thư viện AOP ngoài JDK. Kết quả được lưu bằng `ConcurrentHashMap` và `LongAdder` để hỗ trợ nhiều thread cập nhật. Chương trình gọi một thao tác thành công hai lần và cố ý tạo một lỗi một lần.
+This example uses a **JDK dynamic proxy** to represent around advice on interface methods. No external AOP library beyond the JDK is needed. Results are stored using `ConcurrentHashMap` and `LongAdder` to support multi-threaded updates. The program calls an operation successfully twice and intentionally triggers one error once.
 
-**Tệp `AopMetricsDemo.java`:**
+**File `AopMetricsDemo.java`:**
 
 ~~~java
 import java.lang.reflect.InvocationHandler;
@@ -175,7 +175,7 @@ public class AopMetricsDemo {
         @Override
         public Object invoke(Object proxy, Method method, Object[] args)
                 throws Throwable {
-            // Không tính các phương thức Object vào nghiệp vụ.
+            // Do not count Object methods as business operations.
             if (method.getDeclaringClass() == Object.class) {
                 try {
                     return method.invoke(target, args);
@@ -194,7 +194,7 @@ public class AopMetricsDemo {
                 failed = false;
                 return result;
             } catch (InvocationTargetException ex) {
-                // Phản chiếu bọc lỗi; đưa lại đúng lỗi gốc cho caller.
+                // Reflection wraps errors; surface the exact original error to the caller.
                 throw ex.getCause();
             } finally {
                 stats.record(System.nanoTime() - startedAt, failed);
@@ -231,19 +231,19 @@ public class AopMetricsDemo {
             snapshot.errors(),
             snapshot.errorRatePercent()
         );
-        // Có thể lấy snapshot.averageMillis() để xem độ trễ trung bình.
+        // snapshot.averageMillis() can be read to inspect average latency.
     }
 }
 ~~~
 
-Chạy với JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ~~~bash
 javac AopMetricsDemo.java
 java AopMetricsDemo
 ~~~
 
-**Stdout xác định trong ví dụ đơn luồng:**
+**Deterministic stdout in the single-threaded example:**
 
 ~~~text
 A1
@@ -252,39 +252,39 @@ B2
 completed=3 errors=1 errorRate=33.3%
 ~~~
 
-Tại sao các số đúng?
+Why are the numbers right?
 
-- Ba lần gọi `lookup` đi qua proxy đều chạy `method.invoke(target, args)` đúng một lần.
-- Một lần thao tác gốc ném `IllegalArgumentException`; `InvocationTargetException` chỉ là lớp bọc của Java Reflection và được mở ra bằng `getCause()` để caller nhận lại lỗi gốc.
-- `finally` ghi duration và trạng thái ở cả nhánh bình thường lẫn nhánh lỗi. `completed = 3`, `errors = 1`, nên `errorRate = 1/3 × 100 ≈ 33,3%`.
-- `durationNanos` có được đo, nhưng kết quả thời gian phụ thuộc CPU, scheduler và tải máy; **không có giá trị millisecond cố định** để đưa vào stdout. `averageMillis()` tính trung bình của các lần hoàn tất.
-- `method.toGenericString()` được dùng làm khóa cho riêng chữ ký phương thức; cách này tránh gộp nhầm các overload cùng tên trong ví dụ.
+- All three `lookup` calls through the proxy execute `method.invoke(target, args)` exactly once.
+- One call throws `IllegalArgumentException` from the target; `InvocationTargetException` is just Java Reflection's wrapper and is unwrapped via `getCause()` so the caller receives the original error.
+- `finally` records duration and status on both the normal and error branches. `completed = 3`, `errors = 1`, so `errorRate = 1/3 × 100 ≈ 33.3%`.
+- `durationNanos` is measured, though timing depends on CPU, scheduler, and machine load; **there is no fixed millisecond value** to include in stdout. `averageMillis()` computes the mean across completed calls.
+- `method.toGenericString()` is used as the key per method signature; this avoids accidentally merging overloads with the same name in the example.
 
-**Giới hạn của ví dụ:** Đây là một kỹ thuật gắn advice bằng dynamic proxy trên interface; nó chỉ đo lời gọi **đi qua proxy**. Nó không tự chặn lời gọi trực tiếp trên `CatalogImpl` hoặc lời gọi nội bộ không đi qua proxy. Nó đo **thời gian gọi đồng bộ**; nếu phương thức chỉ trả về `Future`/`CompletionStage` hoặc một nguồn sự kiện, duration trên chỉ là thời gian tạo và trả đối tượng bất đồng bộ. Ở ứng dụng lớn, cần thêm chính sách telemetry failure, tagging, histogram và cấu hình điểm cắt ngang.
+**Limitations of the example:** This attaches advice via a dynamic proxy on an interface; it only measures calls **going through the proxy**. It does not automatically intercept direct calls on `CatalogImpl` or internal calls bypassing the proxy. It measures **synchronous call time**; if a method merely returns a `Future`/`CompletionStage` or an event source, that duration is only the time to create and return the async handle. In larger applications, telemetry failure policies, tagging, histograms, and cross-cutting configuration are also needed.
 
-### Lưu ý về bộ đếm nhiều thread
+### Note on Multi-Threaded Counters
 
-`LongAdder` thích hợp khi có nhiều thread đồng thời tăng counter, nhưng `sum()` **không là ảnh chụp nguyên tử** của toàn bộ các counter. Một bộ đọc có thể thấy `errors` và `completed` ở các thời điểm sát nhau; giá trị tỷ lệ trong lúc có lưu lượng là gần đúng tại một thời điểm. Không dùng sự chênh nhất thời giữa các counter để kết luận hệ thống đã vi phạm logic. Nếu cần tổng kết giao dịch tài chính chính xác, dùng nguồn sự kiện/ghi nhận nhất quán hơn, thay vì lấy một metrics scrape làm dữ liệu kế toán.
+`LongAdder` is well suited when multiple threads concurrently increment counters, yet `sum()` **is not an atomic snapshot** across all counters. A reader may observe `errors` and `completed` at slightly different moments; rates computed under live traffic are point-in-time approximations. Do not use transient skew between counters to conclude the system violated an invariant. If exact financial transaction totals are required, use a more consistent event/ledger source rather than treating a metrics scrape as accounting data.
 
-Tương tự, ba lần gọi trực tiếp trong demo không định nghĩa tốc độ gọi. Để tính `calls/second`, cần thêm khoảng thời gian đo hoặc tính `rate` từ chênh lệch bộ đếm giữa các mẫu liên tiếp.
+Likewise, three direct calls in the demo do not define a call rate. Computing `calls/second` requires a measurement time window or calculating `rate` from counter deltas across consecutive samples.
 
-## 5. Khi số liệu được đo trên tác vụ bất đồng bộ
+## 5. When Metrics Are Measured on Asynchronous Tasks
 
-Một around advice ngay tại phương thức không nhất thiết quan sát được lúc thao tác thực sự hoàn tất.
+Around advice directly on a method does not necessarily observe when the operation actually completes.
 
-### 5.1 Với CompletionStage / CompletableFuture
+### 5.1 With `CompletionStage` / `CompletableFuture`
 
-Giả sử phương thức `fetch()` trả về `CompletionStage<Result>`. Lời gọi có thể chỉ tạo stage rồi trả ngay. Đếm “success” tại lúc trả stage sẽ sai nếu stage hoàn tất thất bại sau đó.
+Suppose `fetch()` returns `CompletionStage<Result>`. The call might merely create the stage and return immediately. Counting "success" upon returning the stage would be wrong if the stage later completes exceptionally.
 
-Một thiết kế quan sát hợp lý:
+A sound observation design:
 
-1. Khi lời gọi tạo tác vụ, ghi `started` và mốc thời gian.
-2. Khi stage hoàn tất, ghi kết quả, độ trễ end-to-end và `completed` **một lần**.
-3. Nếu stage hoàn tất exceptional, phân loại lỗi theo **nguyên nhân gốc và chính sách nghiệp vụ**, tránh đếm `CompletionException` chỉ như một mã lỗi chung.
-4. Nếu stage bị hủy, định nghĩa riêng trạng thái `cancelled` và quyết định rõ nó có được tính vào `failed` hay không.
-5. Tránh để callback telemetry ném exception ảnh hưởng kết quả mà caller quan sát.
+1. When the call creates the task, record `started` and the start timestamp.
+2. When the stage completes, record the outcome, end-to-end latency, and `completed` **once**.
+3. If the stage completes exceptionally, classify the error by **root cause and business policy**, avoiding counting `CompletionException` merely as a generic error code.
+4. If the stage is cancelled, define a separate `cancelled` state and explicitly decide whether it counts toward `failed`.
+5. Prevent telemetry callbacks from throwing exceptions that affect the outcome observed by the caller.
 
-**Mã khái niệm**, minh họa một biến thể của advice dành cho stage (không phải chương trình độc lập):
+**Conceptual code**, illustrating a variant of advice for stages (not a standalone program):
 
 ~~~java
 long startedAt = System.nanoTime();
@@ -295,55 +295,55 @@ stage.whenComplete((result, error) -> {
     try {
         telemetry.recordCompletion(elapsed, error);
     } catch (RuntimeException telemetryError) {
-        // Ghi nhận ở kênh dự phòng phù hợp; không thay kết quả gốc.
+        // Record via an appropriate fallback channel; do not alter the original result.
     }
 });
 return stage;
 ~~~
 
-`proceedAndGetStage()`, `Result` và `telemetry` là thành phần giả định của ứng dụng. Việc bỏ qua stage phụ thuộc được trả về từ `whenComplete` giúp caller nhận **chính stage gốc**, nhưng callback vẫn được đăng ký để quan sát. Cách xử lý lỗi telemetry cụ thể phải phù hợp chính sách: không nên để lỗi instrumentation lan tới thread xử lý hoàn tất hoặc làm thay đổi trạng thái nghiệp vụ.
+`proceedAndGetStage()`, `Result`, and `telemetry` are hypothetical application components. Ignoring the dependent stage returned by `whenComplete` ensures the caller receives **the original stage**, while the callback remains registered to observe. Specific telemetry error handling must match policy: instrumentation errors must not propagate to the completing thread or mutate business state.
 
-Điểm tinh tế: `whenComplete` có thể chạy trên thread hoàn tất stage và đôi khi chạy ngay nếu stage đã xong. Không thực hiện I/O chặn nặng, ghi log khối lượng lớn hoặc xử lý histogram tốn kém trong callback này.
+A subtle point: `whenComplete` may run on the thread completing the stage, and sometimes runs immediately if the stage is already done. Do not perform heavy blocking I/O, massive logging, or expensive histogram processing inside this callback.
 
-### 5.2 Với luồng sự kiện nhiều phần tử
+### 5.2 With Multi-Element Event Streams
 
-Một publisher có thể đăng ký nhiều subscriber, phát nhiều `onNext`, gặp `onError` hoặc `onComplete` và nhận `cancel`. Cần chọn **đơn vị đo**:
+A publisher can accept multiple subscribers, emit multiple `onNext` signals, encounter `onError` or `onComplete`, and receive `cancel`. Choose the **unit of measurement**:
 
-| Đơn vị | Bắt đầu | Kết thúc | Có thể đo |
+| Unit | Start | End | What Can Be Measured |
 | --- | --- | --- | --- |
-| Tạo đối tượng nguồn sự kiện | Lời gọi phương thức trả publisher | Phương thức trả về | Chi phí tạo nguồn, không phải thời gian chạy stream |
-| Một subscription | `subscribe` / `onSubscribe` theo hợp đồng đo | `onComplete`, `onError` hoặc cancellation theo chính sách | Thời gian vòng đời subscription; số terminal/error/cancel |
-| Một sự kiện | Sự kiện được phát hoặc callback `onNext` bắt đầu | Callback xử lý xong, hoặc ack nghiệp vụ | Tốc độ giao/nhận và thời gian xử lý mỗi phần tử |
-| Một request logic đi qua nhiều nguồn | ID request bắt đầu | Có kết quả cuối cho request | Độ trễ end-to-end và trạng thái cuối người dùng nhận |
+| Event source creation | Call to method returning publisher | Method return | Cost of constructing the source, not stream runtime |
+| A subscription | `subscribe` / `onSubscribe` per measurement contract | `onComplete`, `onError`, or cancellation per policy | Subscription lifecycle duration; terminal/error/cancel counts |
+| An event | Event emitted or `onNext` callback starts | Processing callback finishes, or business ack | Delivery/receive rate and per-element processing time |
+| A logical request spanning sources | Request ID starts | Final outcome reached for request | End-to-end latency and final status seen by user |
 
-Phải giữ nguyên cơ chế **backpressure**: advice theo dõi không được tự tăng `request(n)`, tạo subscriber phụ chỉ để đếm, hoặc giữ bộ đệm vô hạn. Số sự kiện nhận được sau một subscription không tương đương số lời gọi API ban đầu. Với một nguồn được đăng ký ba lần, số kết quả có thể khác nhau tùy nguồn là nóng/lạnh và side effect của lần subscribe.
+**Backpressure** must be preserved: observational advice must not artificially increase `request(n)`, attach extra subscribers just to count, or maintain unbounded buffers. The number of events received on a subscription does not equal the initial API call count. With a source subscribed three times, result counts can differ depending on whether the source is hot/cold and subscription side effects.
 
-### 5.3 Đồng bộ và bất đồng bộ dùng hai “thời gian” khác nhau
+### 5.3 Synchronous and Asynchronous Use Two Different "Durations"
 
-Một API async có thể cần hai histogram: `submit_latency` (thời gian tạo/trả stage hoặc publisher) và `completion_latency` (thời gian đến kết quả cuối). Nếu đặt cùng tên mà không phân biệt, dashboard sẽ trộn những đại lượng không cùng nghĩa. Với thao tác timeout, độ trễ nên được gắn trạng thái timeout và xét rõ thời gian từ mốc nào đến mốc nào.
+An async API may need two histograms: `submit_latency` (time to create/return the stage or publisher) and `completion_latency` (time until final outcome). Giving them the same name without distinction mixes incompatible quantities on dashboards. For timed-out operations, latency should carry the timeout status and explicitly state which start and end markers were used.
 
-## 6. Average, percentiles và histogram: đọc độ trễ đúng cách
+## 6. Averages, Percentiles, and Histograms: Reading Latency Properly
 
-Từ các lần hoàn tất có thời gian `d1, d2, ..., dn`:
+Given completed durations `d1, d2, ..., dn`:
 
-- **Tổng thời gian:** `sum(d_i)`, hữu ích để tính trung bình trên đúng tập.
-- **Mean (trung bình):** `sum(d_i) / n` nếu `n > 0`. Nó dễ bị kéo lên bởi vài lần rất chậm.
-- **Min/max:** giúp biết biên nhưng không cho thấy toàn bộ phân phối.
-- **p50:** khoảng phân vị 50%; một nửa quan sát có độ trễ không vượt giá trị này theo quy ước ước lượng đã chọn.
-- **p95/p99:** khoảng phân vị cao; thể hiện trải nghiệm của những lần chậm hơn. Kết quả là **ước lượng** nếu dùng histogram/xấp xỉ.
+- **Total duration:** `sum(d_i)`, useful for computing the mean over the exact set.
+- **Mean (average):** `sum(d_i) / n` if `n > 0`. Easily skewed upward by a few very slow calls.
+- **Min/max:** show extremes but conceal the overall distribution.
+- **p50:** 50th percentile; half of observations have latency at or below this value per the chosen estimation convention.
+- **p95/p99:** upper percentiles; represent the experience of slower calls. Results are **estimates** when using histograms/approximations.
 
-Ví dụ có mười lần đo (ms): `1, 1, 2, 2, 2, 3, 3, 4, 5, 100`. Trung bình là `12,3 ms` dù chín lần đầu đều tối đa 5 ms. Vì vậy “trung bình 12,3 ms” che khuất phần đuôi 100 ms. Nên theo dõi histogram và phân vị phù hợp mục tiêu chất lượng phục vụ.
+For example, take ten measurements (ms): `1, 1, 2, 2, 2, 3, 3, 4, 5, 100`. The mean is `12.3 ms` even though the first nine calls are at most 5 ms. Thus "average 12.3 ms" hides the 100 ms tail. Track histograms and percentiles aligned with service quality goals.
 
-Trong hệ thống tải cao, không giữ mọi sample vô hạn. Có thể dùng histogram với các bucket đã được chọn theo SLO hoặc một bộ phác họa phân phối có giới hạn bộ nhớ. Nếu thống kê cho nhiều instance:
+In high-load systems, do not retain every sample indefinitely. Use histograms with buckets chosen around SLOs or bounded-memory distribution sketches. When aggregating across multiple instances:
 
-- Tổng `calls`, `errors` và tổng duration có thể cộng sau khi đã chuẩn hóa đơn vị, nhãn và cửa sổ.
-- **Không lấy trung bình đơn giản của trung bình từng instance** nếu lưu lượng khác nhau; hãy dùng trung bình có trọng số theo số lần hoàn tất.
-- **Không tính p99 toàn hệ thống bằng trung bình cộng p99 của các instance**. Cần gộp histogram hoặc bản tóm lược phân phối có thuật toán hỗ trợ merge và cùng định nghĩa bucket.
-- Mọi so sánh trước/sau cần cùng loại operation, tập trạng thái, định nghĩa lỗi, đơn vị thời gian và độ dài cửa sổ.
+- Total `calls`, `errors`, and total duration can be summed once units, labels, and windows are normalized.
+- **Do not take a simple average of per-instance averages** if traffic differs; use a weighted average by completion count.
+- **Do not compute fleet-wide p99 by averaging per-instance p99s**. Merge histograms or distribution summaries whose algorithms support merging with identical bucket definitions.
+- Any before/after comparison requires the same operation type, status set, error definition, time unit, and window length.
 
-## 7. Thiết kế khóa metrics, nhãn và cửa sổ thời gian
+## 7. Designing Metric Keys, Labels, and Time Windows
 
-Một metric thường gồm: **tên + bộ nhãn cố định + giá trị**. Ví dụ khái niệm:
+A metric typically consists of: **name + fixed label set + value**. Conceptual example:
 
 ~~~text
 operation_completed_total{operation="catalog.lookup",outcome="success"} 920
@@ -352,82 +352,82 @@ operation_duration_seconds_count{operation="catalog.lookup"} 950
 operation_duration_seconds_sum{operation="catalog.lookup"} 12.4
 ~~~
 
-Đây là **ví dụ cấu trúc dữ liệu metrics**, không phải stdout từ chương trình `AopMetricsDemo`. Tổng 950 lần hoàn tất, 30 lỗi cho tỷ lệ khoảng `3,16%` trên tập dữ liệu này. Tổng duration 12,4 giây trên 950 lần cho trung bình khoảng `13,05 ms`; nếu tổng duration chỉ tính lần thành công, mẫu số cũng phải đổi để nhất quán.
+This is an **example metric data structure**, not stdout from `AopMetricsDemo`. A total of 950 completions and 30 errors yields roughly a `3.16%` error rate on this dataset. A total duration of 12.4 seconds over 950 calls yields an average of about `13.05 ms`; if total duration only included successful calls, the denominator would also have to change for consistency.
 
-### Các nhãn nên và không nên gắn
+### Labels to Include and Avoid
 
-**Nên:** tên thao tác cố định, nhóm endpoint đã chuẩn hóa, loại lỗi theo danh mục hữu hạn, môi trường chạy, trạng thái thành công/thất bại.
+**Include:** fixed operation name, normalized endpoint group, finite error category, runtime environment, success/failure status.
 
-**Cẩn thận hoặc tránh:** ID request, email, user ID, URL có token, chuỗi SQL động, giá trị đầu vào tự do, stack trace đầy đủ, tên tệp ngẫu nhiên. Mỗi giá trị nhãn khác nhau tạo thêm series và có thể gây **cardinality explosion**, tăng bộ nhớ và chi phí lưu trữ. Thông tin định danh và dữ liệu nhạy cảm còn gây rủi ro bảo mật. Dùng log/traces có phân quyền thích hợp cho chi tiết từng yêu cầu, còn metrics nên tổng hợp theo danh mục thấp cardinality.
+**Be cautious with or avoid:** request IDs, emails, user IDs, URLs with tokens, dynamic SQL strings, free-form inputs, full stack traces, random filenames. Each distinct label value creates another time series and can cause **cardinality explosion**, increasing memory and storage costs. Identifiers and sensitive data also pose security risks. Use access-controlled logs/traces for per-request details, while metrics should aggregate across low-cardinality categories.
 
-### Counter tích lũy và số liệu trong một khoảng
+### Cumulative Counters and Windowed Rates
 
-Một counter thường chỉ tăng từ lúc process khởi động. **Số gọi trong 5 phút** là chênh lệch counter trong cửa sổ 5 phút, có xử lý reset do khởi động lại; **tỷ lệ lỗi 5 phút** được tính từ chênh lệch `failed_total` chia chênh lệch `completed_total` cùng cửa sổ và cùng tập nhãn.
+A counter usually increases monotonically from process startup. **Calls in the last 5 minutes** is the counter delta over a 5-minute window, accounting for process-restart resets; **5-minute error rate** is computed as the delta of `failed_total` divided by the delta of `completed_total` over the same window and label set.
 
-Không lấy `failed_total / completed_total` từ khi ứng dụng chạy để đại diện cho “tình trạng 5 phút vừa qua”: lỗi lịch sử có thể che khuất sự cố mới. Cửa sổ quá ngắn tạo nhiễu với lưu lượng ít; cửa sổ quá dài phản ứng chậm. Cảnh báo thường cần cả **tỷ lệ lỗi và số mẫu tối thiểu** để tránh diễn giải quá mức khi chỉ có một request thất bại.
+Do not divide lifetime `failed_total / completed_total` to represent "health over the last 5 minutes": historical errors can mask recent incidents, or long histories can delay detection. Too short a window introduces noise under low traffic; too long a window reacts slowly. Alerts often need both **error rate and minimum sample count** to avoid overreacting when a single request fails.
 
-## 8. Các bẫy AOP nâng cao làm sai số liệu
+## 8. Advanced AOP Pitfalls That Distort Metrics
 
-| Bẫy | Ví dụ | Khắc phục |
+| Pitfall | Example | Fix |
 | --- | --- | --- |
-| Chọn pointcut quá rộng | Instrument cả collector làm collector tự gọi chính nó | Loại trừ mã instrumentation và giới hạn API cần đo |
-| Chặn nhiều tầng | Một request đi qua API, service, repository, tạo ba count | Đặt metric theo tên tầng; định nghĩa request-level riêng |
-| Gọi gốc hai lần | Advice vô ý `proceed()` lần thứ hai | Chỉ thực thi một lần cho advice đo thuần túy |
-| Bỏ nhánh lỗi | Chỉ cập nhật metric khi nhận `return` bình thường | Bắt cả trả thành công và ném lỗi; ghi ở `finally` |
-| Bọc exception mới | Caller nhận loại exception lạ | Bảo toàn lỗi gốc và stack/causal chain |
-| Telemetry có lỗi | Registry báo lỗi, ném exception ngay trong `finally` | Có fallback rõ ràng; cô lập lỗi quan sát theo chính sách |
-| Giá trị trả async | Tăng success ngay khi nhận một future chưa xong | Gắn callback vòng đời và định nghĩa terminal |
-| Nhiều thread | `count++` chạy song song gây mất cập nhật | Dùng atomic/adder, snapshot nhất quán theo nhu cầu |
-| Đồng hồ không phù hợp | Dùng thời gian lịch giữa hai mốc elapsed | Dùng `nanoTime()` để lấy chênh lệch thời gian |
-| Trộn các đơn vị | Nơi ghi nano giây, nơi ghi mili giây vào một metric | Chuẩn hóa tên và đơn vị (ví dụ giây cho exported duration) |
-| Nhãn quá chi tiết | Một metric theo user ID hoặc URL đầy đủ | Dùng nhãn nhóm có cardinality thấp |
-| Retry và cache | Retry làm tăng attempts; cache tránh gọi DB | Phân tầng logical operations, attempts, cache hits |
-| Sampling thiếu cân nhắc | Chỉ lấy 1/100 mẫu nhưng trình bày như tổng số thực | Đếm counter chính xác khi có thể; ghi rõ xác suất mẫu và sai số |
-| Nguồn đo tác động tải | Log từng lời gọi bằng I/O đồng bộ | Batch/aggregate telemetry có giới hạn, đo overhead thực tế |
+| Overly broad pointcut | Instrumenting the collector so it intercepts itself | Exclude instrumentation code and scope to target APIs |
+| Intercepting multiple layers | One request crosses API, service, repository, yielding three counts | Name metrics by layer; define request-level separately |
+| Calling target twice | Advice accidentally invokes `proceed()` a second time | Execute exactly once for pure measurement advice |
+| Missing the error branch | Only updating metrics on normal `return` | Cover both normal returns and thrown errors; record in `finally` |
+| Wrapping in a new exception | Caller sees an unexpected exception type | Preserve original error and stack/causal chain |
+| Telemetry throws errors | Registry fails and throws straight out of `finally` | Have clear fallbacks; isolate observation errors per policy |
+| Async return values | Incrementing success immediately upon receiving an unfinished future | Attach lifecycle callbacks and define terminal states |
+| Multiple threads | Concurrent `count++` loses updates | Use atomics/adders and consistent snapshots as needed |
+| Wrong clock | Subtracting wall-clock timestamps for elapsed time | Use `nanoTime()` for elapsed intervals |
+| Mixing units | Some places record nanoseconds, others milliseconds in one metric | Standardize names and units (e.g., seconds for exported duration) |
+| Overly granular labels | Metric keyed by user ID or full URL | Use low-cardinality categorical labels |
+| Retries and caches | Retries inflate attempts; caches skip DB calls | Separate logical operations, attempts, and cache hits |
+| Unaccounted sampling | Sampling 1/100 traces but presenting as true total count | Count exact counters when possible; state sample rate and error bounds |
+| Measurement causing load | Synchronous I/O logging on every call | Batch/aggregate telemetry within limits, measure real overhead |
 
-### Mức overhead và hiện tượng observer effect
+### Overhead and the Observer Effect
 
-AOP không miễn phí: lựa chọn điểm cắt, proxy, đo `nanoTime`, ghi bảng metrics, tạo nhãn, lấy stack trace hay gửi dữ liệu ra ngoài đều tốn CPU và bộ nhớ. Nếu thao tác gốc chỉ vài microsecond, chi phí advice có thể chiếm phần lớn kết quả. Khi đo, nên:
+AOP is not free: pointcut matching, proxies, `nanoTime` calls, metric table updates, label allocation, stack trace capture, and external exports all consume CPU and memory. If the target operation takes only microseconds, advice cost can dominate results. When measuring:
 
-1. Tránh cấp phát object hoặc format chuỗi trên mỗi lần gọi nếu chỉ cần đếm.
-2. Lấy `nanoTime()` tối thiểu hai lần; không ghi log đồng bộ dưới lock nóng.
-3. Tránh vừa ghi duration, vừa thực hiện telemetry nặng **bên trong khoảng thời gian đang đo** nếu mục tiêu là thời gian nghiệp vụ. Trong ví dụ, `Stats` được lấy trước mốc bắt đầu, rồi ghi sau mốc kết thúc.
-4. Cân nhắc số phương thức bị đo, chi phí khởi tạo proxy và độ chính xác cần thiết. Với thao tác cực ngắn, benchmark phương thức có/không advice để biết overhead.
-5. Với yêu cầu độ tin cậy cao, xác định telemetry gặp lỗi thì fail-open hay fail-closed; thường giám sát không nên làm thay đổi kết quả nghiệp vụ, nhưng quyết định cần theo chính sách cụ thể.
+1. Avoid allocating objects or formatting strings per call when only counting is needed.
+2. Call `nanoTime()` at least twice; do not perform synchronous logging under hot locks.
+3. Avoid performing heavy telemetry work **inside the measured interval** alongside duration capture if the target is business execution time. In the example, `Stats` is looked up before the start mark and recorded after the end mark.
+4. Weigh the number of instrumented methods, proxy startup cost, and required accuracy. For ultra-short operations, benchmark with and without advice to know the overhead.
+5. For high-reliability requirements, decide whether telemetry failures fail-open or fail-closed; normally observation should not change business results, but the choice must follow explicit policy.
 
-Các số đo latency của proxy cũng có thể bị ảnh hưởng bởi JIT warm-up, GC, contention, CPU throttling và tình trạng tải. Một số lần chạy demo không chứng minh được đặc tính hiệu năng của production.
+Proxy latency measurements can also be affected by JIT warm-up, GC, contention, CPU throttling, and load state. A few demo runs do not prove production performance characteristics.
 
-## 9. Kiểm thử độ đúng của advice và metric
+## 9. Testing Advice and Metric Correctness
 
-### Kiểm thử đơn vị
+### Unit Testing
 
-Tạo một thao tác trả kết quả cố định, một thao tác ném exception xác định, rồi xác minh:
+Create an operation returning a fixed result and an operation throwing a deterministic exception, then verify:
 
-- Mỗi thao tác gốc được gọi đúng một lần, return value và exception gốc được giữ nguyên.
-- Số completed tăng một lần cho mỗi kết thúc; số failed tăng đúng những kết thúc được định nghĩa là lỗi.
-- Không có lần gọi: tỷ lệ lỗi là không xác định (`NaN` hoặc N/A), không chia cho 0.
-- Duration không âm theo biểu diễn lưu trữ, đơn vị nhất quán; với clock có thể thay thế trong thiết kế test, kiểm tra chính xác duration thay vì dựa vào `Thread.sleep`.
-- Lời gọi không qua proxy không vô tình được tính vào metric; các method `Object` được xử lý theo chủ đích.
-- Khi có hai overload/operation, khóa metric không vô tình gộp hai tập số đo khác nhau.
+- Each target operation is invoked exactly once, with original return value and exception preserved.
+- `completed` increments once per finish; `failed` increments strictly on endings defined as errors.
+- Zero invocations: error rate is undefined (`NaN` or N/A), never divide by zero.
+- Non-negative duration per storage representation and consistent units; with a replaceable clock in test design, assert exact durations rather than relying on `Thread.sleep`.
+- Calls bypassing the proxy do not accidentally enter metrics; `Object` methods are handled intentionally.
+- With overloaded/distinct operations, metric keys do not accidentally merge two distinct datasets.
 
-### Kiểm thử cạnh tranh và tải
+### Concurrency and Load Testing
 
-Dùng nhiều thread đồng thời gọi cùng một điểm cắt để tìm mất cập nhật, tranh chấp trên registry và ảnh hưởng overhead. Nếu mỗi thread chạy `m` thao tác và có `t` thread, sau khi **tất cả thread đã kết thúc và mọi ghi metrics hoàn tất**, tổng completed dự kiến là `m × t` (trừ những lần bị loại trừ theo cấu hình). Trong lúc luồng đang chạy, snapshot của nhiều counter có thể lệch ngắn hạn; test chỉ nên kiểm tra invariant cuối sau khi tất cả cập nhật đã hoàn tất.
+Invoke the same pointcut concurrently from multiple threads to catch lost updates, registry contention, and overhead impact. If each thread executes `m` operations across `t` threads, after **all threads finish and all metric writes settle**, expected `completed` is `m × t` (excluding configured exclusions). While threads are running, snapshots across separate counters may momentarily diverge; tests should assert final invariants only after all updates have completed.
 
-### Kiểm thử vòng đời bất đồng bộ
+### Asynchronous Lifecycle Testing
 
-Xác minh kết quả hoàn tất thành công, exceptional completion, cancel, timeout, task chưa hoàn tất, completion ngay lập tức và race giữa callback. Mục tiêu là một logical operation có đúng một terminal outcome, không tăng success ngay tại lúc trả stage, và không bỏ sót duration của lần đã được tính là completed. Với streaming, kiểm tra hủy và error theo từng subscription, không giả định một lời gọi tạo publisher tương ứng duy nhất một subscriber.
+Verify successful completion, exceptional completion, cancellation, timeout, incomplete tasks, immediate completion, and callback races. The goal is for one logical operation to yield exactly one terminal outcome, without incrementing success upon returning a stage and without dropping duration for counted completions. With streaming, test cancellation and error per subscription rather than assuming one publisher creation equals a single subscriber.
 
-### Kiểm thử chất lượng số đo sau triển khai
+### Post-Deployment Metric Quality Verification
 
-So sánh counter AOP với số giao dịch/trace ở tầng biên phù hợp, phân tích sai lệch do sampling, retry, cache và pointcut. Kiểm tra dashboard theo khoảng thời gian: tỷ lệ lỗi gần 0% ở tải lớn có đúng không, tình trạng ít request có bị gây hiểu lầm không, p95/p99 có bị trộn loại thao tác, histogram có đủ độ phân giải tại ngưỡng chất lượng không. Đặt cảnh báo dựa trên số đo đồng nhất, có chú thích đơn vị và ý nghĩa mẫu số.
+Compare AOP counters against transaction/trace counts at an appropriate boundary, analyzing discrepancies from sampling, retries, caches, and pointcuts. Inspect dashboards over time intervals: is a near-0% error rate at high load genuine, do low-traffic intervals mislead, are p95/p99 mixing operation types, and do histograms have sufficient resolution at SLO thresholds? Configure alerts on uniform metrics annotated with units and denominator definitions.
 
-## 10. Tổng kết kiến thức cần nhớ
+## 10. Summary of Key Takeaways
 
-- **Số lần bắt đầu**, **số lần hoàn tất**, **số lần lỗi** là ba counter khác nhau; chỉ tính tỷ lệ lỗi khi mẫu số, thời gian và quy tắc phân loại được nêu rõ.
-- **Around advice** đo thao tác đồng bộ bằng `nanoTime()` trước/sau, chuyển tiếp kết quả và lỗi gốc. `finally` giúp ghi nhận cả trường hợp ném exception.
-- Với **bất đồng bộ**, việc trả stage/publisher chưa phải kết thúc; gắn đo đạc với vòng đời hoàn tất, subscription hoặc event tùy đối tượng cần đo.
-- **Độ trễ trung bình** không đủ phản ánh đuôi phân phối; dùng histogram và p95/p99 khi bài toán cần phân tích các lần chậm.
-- **Quan sát phải có chi phí và phạm vi được kiểm soát:** tránh pointcut quá rộng, đếm kép, counter không an toàn đa luồng, nhãn vô hạn và telemetry làm thay đổi hành vi nghiệp vụ.
+- **Started count**, **completed count**, and **failed count** are three distinct counters; compute error rates only when denominator, window, and classification rules are explicit.
+- **Around advice** measures synchronous operations with `nanoTime()` before/after, forwarding original results and exceptions. `finally` ensures thrown exceptions are recorded.
+- For **asynchronous** flows, returning a stage/publisher is not completion; attach measurements to completion, subscription, or event lifecycles depending on the target unit.
+- **Average latency** does not reveal tail behavior; use histograms and p95/p99 when analyzing slow operations.
+- **Observation must have controlled cost and scope:** avoid overly broad pointcuts, double counting, non-thread-safe counters, unbounded labels, and telemetry that alters business behavior.
 
-Một aspect đo lường đúng là aspect có **định nghĩa số liệu rõ ràng**, **đặt tại điểm thực thi phù hợp** và **giữ nguyên ngữ nghĩa của chương trình được quan sát**.
+A well-built measurement aspect has **clear metric definitions**, **appropriate execution-point placement**, and **preserves the semantics of the observed program**.

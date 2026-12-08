@@ -1,31 +1,31 @@
-# Vai trò của kiểu dữ liệu và khác biệt với task thực thi
+# Role of Data Types and Differences from Executable Tasks
 
-Trong Apache Ant, build script XML gồm các target và task để mô tả quy trình build. Bên cạnh task thực thi công việc, Ant còn có **data type (kiểu dữ liệu)** để mô tả tập tin, đường dẫn, mẫu chọn file, quy tắc đổi tên hoặc cấu hình đầu vào mà task cần sử dụng.
+In Apache Ant, an XML build script consists of targets and tasks to describe the build process. Alongside tasks that execute work, Ant also provides **data types** to describe files, paths, file-selection patterns, renaming rules, or input configurations that tasks need to use.
 
-Hai khái niệm này thường xuất hiện lồng nhau trong cùng một đoạn XML, vì vậy người mới học dễ nhầm một phần tử như `<fileset>` hoặc `<path>` là một task. Cách phân biệt cốt lõi là: **task thực hiện hành động; data type mô tả dữ liệu hoặc cấu hình để hành động đó sử dụng.**
+These two concepts often appear nested within the same XML block, so beginners easily mistake an element such as `<fileset>` or `<path>` for a task. The core distinction is: **tasks perform actions; data types describe data or configuration for those actions to use.**
 
-## 1. Task và data type có vai trò khác nhau
+## 1. Tasks and data types have different roles
 
-Task là đơn vị công việc mà Ant thực thi trong target. Ví dụ:
+A task is the unit of work that Ant executes inside a target. For example:
 
-- `<mkdir>` tạo thư mục.
-- `<javac>` biên dịch mã nguồn Java.
-- `<copy>` sao chép file.
-- `<jar>` tạo file JAR.
-- `<delete>` xóa file hoặc thư mục.
-- `<echo>` ghi thông báo ra log hoặc file.
+- `<mkdir>` creates a directory.
+- `<javac>` compiles Java source code.
+- `<copy>` copies files.
+- `<jar>` creates a JAR file.
+- `<delete>` deletes files or directories.
+- `<echo>` writes a message to the log or a file.
 
-Data type mô tả dữ liệu mà task cần xử lý. Các kiểu thường gặp gồm:
+A data type describes the data that a task needs to process. Common types include:
 
-- `<path>` mô tả một tập hợp đường dẫn, thường dùng làm classpath.
-- `<fileset>` mô tả tập file được chọn từ một thư mục theo include/exclude.
-- `<filelist>` liệt kê các file cụ thể.
-- `<dirset>` mô tả tập thư mục.
-- `<patternset>` gom các mẫu include/exclude để tái sử dụng.
-- `<mapper>` mô tả quy tắc ánh xạ tên hoặc đường dẫn.
-- `<filterset>` mô tả các phép thay thế token trong nội dung file khi task hỗ trợ.
+- `<path>` describes a collection of paths, commonly used as a classpath.
+- `<fileset>` describes a set of files selected from a directory using include/exclude rules.
+- `<filelist>` lists specific files.
+- `<dirset>` describes a set of directories.
+- `<patternset>` groups include/exclude patterns for reuse.
+- `<mapper>` describes rules for mapping names or paths.
+- `<filterset>` describes token replacements in file content when supported by a task.
 
-Ví dụ ngắn:
+Short example:
 
 ```xml
 <target name="copy-resources">
@@ -38,15 +38,15 @@ Ví dụ ngắn:
 </target>
 ```
 
-Trong ví dụ này, `<copy>` là task: nó thực hiện việc sao chép. `<fileset>` là data type: nó mô tả những file nào được chọn làm đầu vào. Các phần tử `<include>` và `<exclude>` cấu hình quy tắc chọn file cho fileset.
+In this example, `<copy>` is a task: it performs the copy operation. `<fileset>` is a data type: it describes which files are selected as input. The `<include>` and `<exclude>` elements configure the file-selection rules for the fileset.
 
-Nếu bỏ `<copy>` và chỉ giữ `<fileset>`, Ant có thông tin về tập file nhưng không có hành động sao chép nào được yêu cầu. Ngược lại, nếu có `<copy>` mà không chỉ rõ file nguồn, task không có đủ dữ liệu để biết phải sao chép những gì.
+If you remove `<copy>` and keep only `<fileset>`, Ant has information about the set of files, but no copy action is requested. Conversely, if you have `<copy>` without specifying source files, the task lacks sufficient data to know what to copy.
 
-## 2. Data type không phải một bước thực thi độc lập
+## 2. A data type is not a standalone execution step
 
-Task được đặt trong target để Ant gọi khi target chạy. Data type thường được khai báo bên trong task đang dùng nó, hoặc khai báo ở cấp project với một `id` để task khác tham chiếu.
+Tasks are placed inside targets for Ant to invoke when the target runs. Data types are typically declared inside the task using them, or declared at the project level with an `id` so other tasks can reference them.
 
-Ví dụ khai báo một classpath dùng chung ở cấp project:
+Example of declaring a shared classpath at the project level:
 
 ```xml
 <project name="sample" default="compile" basedir=".">
@@ -70,29 +70,29 @@ Ví dụ khai báo một classpath dùng chung ở cấp project:
 </project>
 ```
 
-`<path>` tạo một cấu trúc đường dẫn có thể tái sử dụng. `<javac>` mới là task thực hiện biên dịch. Phần `<classpath refid="compile.classpath"/>` yêu cầu task `javac` sử dụng path đã khai báo.
+`<path>` creates a reusable path structure. `<javac>` is the task that performs compilation. The `<classpath refid="compile.classpath"/>` element instructs the `javac` task to use the declared path.
 
-Không có target tên `path` để chạy. Data type không phải một lệnh build như `compile` hoặc `jar`; nó được task sử dụng khi Ant thực hiện công việc.
+There is no target named `path` to run. A data type is not a build command like `compile` or `jar`; it is used by tasks when Ant performs work.
 
-## 3. Cách nhận diện data type trong XML
+## 3. How to identify data types in XML
 
-Không thể chỉ dựa vào tên phần tử để đoán mọi thành phần XML của Ant. Cần xem phần tử đó đang được Ant định nghĩa là task, data type hay phần tử con cấu hình của một task.
+You cannot rely solely on element names to guess every Ant XML component. You need to check whether the element is defined by Ant as a task, a data type, or a nested configuration element of a task.
 
-Một số dấu hiệu thường gặp:
+Some common indicators:
 
-| Dấu hiệu | Data type | Task |
+| Indicator | Data type | Task |
 |---|---|---|
-| Vai trò | Mô tả dữ liệu, tập tài nguyên hoặc quy tắc | Thực hiện một hành động |
-| Vị trí thường thấy | Lồng trong task hoặc khai báo ở cấp project với `id` | Nằm trong target để được thực thi |
-| Cách tái sử dụng | Thường dùng `id` và `refid` khi kiểu đó hỗ trợ reference | Gọi target hoặc gọi task theo cấu trúc build |
-| Ví dụ | `path`, `fileset`, `patternset`, `mapper` | `javac`, `copy`, `jar`, `delete` |
-| Kết quả trực tiếp | Cung cấp cấu hình hoặc tập dữ liệu cho task | Tạo, sửa, xóa, biên dịch hoặc chạy nội dung |
+| Role | Describes data, resource sets, or rules | Performs an action |
+| Typical location | Nested inside a task or declared at the project level with `id` | Inside a target to be executed |
+| Reuse mechanism | Typically uses `id` and `refid` when the type supports references | Calls targets or tasks according to the build structure |
+| Examples | `path`, `fileset`, `patternset`, `mapper` | `javac`, `copy`, `jar`, `delete` |
+| Direct result | Provides configuration or datasets for a task | Creates, modifies, deletes, compiles, or runs content |
 
-Các phần tử lồng bên trong data type có thể tiếp tục cấu hình data type đó. Ví dụ `<include>` và `<exclude>` không sao chép file; chúng chỉ xác định mẫu file mà `fileset` sẽ chọn.
+Elements nested inside a data type can further configure that data type. For example, `<include>` and `<exclude>` do not copy files; they only specify the file patterns that `fileset` selects.
 
-## 4. Path: mô tả tập hợp đường dẫn
+## 4. Path: describing a collection of paths
 
-`path` là một trong những data type quan trọng nhất khi build Java. Compiler và chương trình chạy cần biết nơi tìm class hoặc thư viện. Một path có thể chứa phần tử đường dẫn đơn lẻ, thư mục class đã biên dịch hoặc tập hợp JAR.
+`path` is one of the most important data types in Java builds. The compiler and runtime need to know where to find classes or libraries. A path can contain individual path entries, compiled class directories, or collections of JARs.
 
 ```xml
 <path id="application.classpath">
@@ -104,14 +104,14 @@ Các phần tử lồng bên trong data type có thể tiếp tục cấu hình 
 </path>
 ```
 
-Ở đây:
+Here:
 
-- `pathelement` thêm một đường dẫn cụ thể.
-- `fileset` tìm các JAR trong thư mục `lib/third-party`.
-- `path` kết hợp các thành phần trên thành một cấu hình classpath.
-- `id` đặt tên reference để task có thể sử dụng lại.
+- `pathelement` adds a specific path.
+- `fileset` finds JARs in the `lib/third-party` directory.
+- `path` combines these entries into a single classpath configuration.
+- `id` assigns a reference name so tasks can reuse it.
 
-Task `javac` sử dụng path:
+The `javac` task uses the path:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -121,7 +121,7 @@ Task `javac` sử dụng path:
 </javac>
 ```
 
-Task `java` cũng có thể sử dụng cùng path khi chạy chương trình:
+The `java` task can also use the same path when running the program:
 
 ```xml
 <java classname="com.example.App" fork="true" failonerror="true">
@@ -129,11 +129,11 @@ Task `java` cũng có thể sử dụng cùng path khi chạy chương trình:
 </java>
 ```
 
-Như vậy, data type cho phép tập trung cấu hình classpath ở một nơi và dùng lại ở nhiều task. Nếu mỗi task tự khai báo một danh sách JAR riêng, cấu hình dễ bị lệch khi dependency thay đổi.
+Thus, data types allow centralizing classpath configuration in one place and reusing it across multiple tasks. If each task declared its own separate list of JARs, configurations would easily drift when dependencies change.
 
-## 5. Fileset: mô tả tập file theo mẫu
+## 5. Fileset: describing a set of files by pattern
 
-`fileset` chọn file trong một thư mục dựa trên các mẫu `include` và `exclude`. Đường dẫn trong mẫu thường được tính tương đối từ thư mục gốc của fileset.
+`fileset` selects files in a directory based on `include` and `exclude` patterns. Paths in patterns are usually evaluated relative to the fileset's base directory.
 
 ```xml
 <fileset dir="src">
@@ -143,9 +143,9 @@ Như vậy, data type cho phép tập trung cấu hình classpath ở một nơi
 </fileset>
 ```
 
-Mẫu `**/*.java` chọn file Java ở mọi cấp thư mục. Mẫu `**/generated/**` loại các file nằm trong cây thư mục `generated`; mẫu `**/*Test.java` loại các file test.
+The `**/*.java` pattern selects Java files at all directory levels. The `**/generated/**` pattern excludes files inside a `generated` directory tree; the `**/*Test.java` pattern excludes test files.
 
-Một fileset có thể được dùng bởi nhiều task. Ví dụ `copy` sao chép tài nguyên:
+A fileset can be used by multiple tasks. For example, `copy` copies resources:
 
 ```xml
 <copy todir="build/resources">
@@ -155,7 +155,7 @@ Một fileset có thể được dùng bởi nhiều task. Ví dụ `copy` sao c
 </copy>
 ```
 
-Task `jar` cũng có thể lấy file từ fileset:
+The `jar` task can also take files from a fileset:
 
 ```xml
 <jar destfile="dist/resources.jar">
@@ -165,15 +165,15 @@ Task `jar` cũng có thể lấy file từ fileset:
 </jar>
 ```
 
-Trong cả hai trường hợp, fileset chỉ chọn nguồn. Task `copy` thực hiện sao chép; task `jar` tạo archive. Cùng một kiểu dữ liệu có thể phục vụ nhiều hành động khác nhau.
+In both cases, the fileset only selects the sources. The `copy` task performs copying; the `jar` task creates an archive. The same data type can serve multiple different actions.
 
-## 6. Filelist và dirset: chọn file cụ thể hoặc chọn thư mục
+## 6. Filelist and dirset: selecting specific files or selecting directories
 
-Không phải lúc nào cũng muốn quét file theo mẫu. Ant có các data type khác để mô tả tập tài nguyên theo cách phù hợp hơn.
+You do not always want to scan files by pattern. Ant has other data types to describe resource sets in more suitable ways.
 
 ### 6.1. Filelist
 
-`filelist` liệt kê các file cụ thể theo thứ tự khai báo. Nó phù hợp khi danh sách file đã biết và không cần quét toàn bộ thư mục.
+`filelist` lists specific files in the order declared. It is suitable when the list of files is already known and scanning an entire directory is unnecessary.
 
 ```xml
 <filelist id="release.notes"
@@ -181,11 +181,11 @@ Không phải lúc nào cũng muốn quét file theo mẫu. Ant có các data ty
           files="README.md,CHANGELOG.md,LICENSE.txt"/>
 ```
 
-Task hỗ trợ nested filelist có thể dùng danh sách này để xử lý các file đã chọn. Khác với fileset, filelist không dùng include/exclude để quét mẫu file; nó mô tả danh sách file tường minh.
+Tasks that support nested filelists can use this list to process the selected files. Unlike fileset, filelist does not use include/exclude to scan file patterns; it describes an explicit list of files.
 
 ### 6.2. Dirset
 
-`dirset` chọn thư mục theo mẫu:
+`dirset` selects directories by pattern:
 
 ```xml
 <dirset dir="modules">
@@ -194,11 +194,11 @@ Task hỗ trợ nested filelist có thể dùng danh sách này để xử lý c
 </dirset>
 ```
 
-Dirset hữu ích khi task cần làm việc với tập thư mục. Nếu mục tiêu là chọn các file bên trong thư mục, fileset thường phù hợp hơn.
+Dirset is useful when a task needs to work with a set of directories. If the goal is to select files inside directories, fileset is usually more appropriate.
 
-## 7. Patternset: tái sử dụng quy tắc include và exclude
+## 7. Patternset: reusing include and exclude rules
 
-Khi nhiều fileset cần cùng quy tắc chọn file, có thể định nghĩa `patternset` một lần:
+When multiple filesets need the same file-selection rules, you can define a `patternset` once:
 
 ```xml
 <patternset id="production.resources">
@@ -209,7 +209,7 @@ Khi nhiều fileset cần cùng quy tắc chọn file, có thể định nghĩa 
 </patternset>
 ```
 
-Sau đó tham chiếu patternset trong fileset:
+Then reference the patternset inside a fileset:
 
 ```xml
 <fileset dir="src/main/resources">
@@ -217,15 +217,15 @@ Sau đó tham chiếu patternset trong fileset:
 </fileset>
 ```
 
-Patternset chỉ mô tả mẫu lựa chọn. Nó không tìm và sao chép file độc lập. Fileset sử dụng mẫu đó để tạo tập file, còn task như `copy` hoặc `jar` thực hiện công việc trên tập file được chọn.
+Patternset only describes selection patterns. It does not find or copy files independently. Fileset uses those patterns to build a file set, while tasks such as `copy` or `jar` perform work on the selected files.
 
-Tái sử dụng patternset giúp quy tắc đóng gói nhất quán. Ví dụ, nếu cần loại file cấu hình cục bộ khỏi cả thư mục copy và JAR, có thể tham chiếu cùng patternset ở cả hai nơi.
+Reusing a patternset keeps packaging rules consistent. For example, if local configuration files need to be excluded from both the copy directory and the JAR, you can reference the same patternset in both places.
 
-## 8. Mapper: mô tả quy tắc đổi tên đường dẫn
+## 8. Mapper: describing path-renaming rules
 
-Một số task cần ánh xạ tên file nguồn sang tên file đích. `mapper` mô tả quy tắc ánh xạ đó; task thực hiện copy hoặc xử lý file sẽ sử dụng quy tắc.
+Some tasks need to map source filenames to destination filenames. `mapper` describes that mapping rule; the task performing the copy or file processing applies the rule.
 
-Ví dụ dùng glob mapper để đổi phần mở rộng từ `.txt` sang `.bak` khi copy:
+Example using a glob mapper to change the extension from `.txt` to `.bak` during a copy:
 
 ```xml
 <copy todir="build/backup">
@@ -236,22 +236,22 @@ Ví dụ dùng glob mapper để đổi phần mở rộng từ `.txt` sang `.ba
 </copy>
 ```
 
-Với file nguồn `docs/guide.txt`, task copy tạo file đích `build/backup/guide.bak`. Mapper không tự đổi tên file khi đứng riêng; nó chỉ cung cấp quy tắc cho task có hỗ trợ mapper.
+For the source file `docs/guide.txt`, the copy task creates the destination file `build/backup/guide.bak`. A mapper does not rename files on its own; it only provides the rule to a task that supports mappers.
 
-Mapper có nhiều kiểu như `glob`, `regexp`, `identity`, `flatten` hoặc `merge`. Mỗi kiểu phục vụ cách biến đổi tên khác nhau. Hãy chọn kiểu đơn giản nhất diễn đạt được quy tắc cần dùng và kiểm tra đường dẫn đích để tránh nhiều file nguồn ánh xạ vào cùng một tên.
+Mapper has several types such as `glob`, `regexp`, `identity`, `flatten`, or `merge`. Each type serves a different name-transformation pattern. Choose the simplest type that expresses the needed rule and check the destination paths to avoid mapping multiple source files to the same name.
 
-## 9. Filterset: mô tả phép thay token trong nội dung file
+## 9. Filterset: describing token replacements in file content
 
-`filterset` định nghĩa các cặp token và giá trị thay thế. Khi task hỗ trợ filtering, data type này cho biết nội dung file cần được biến đổi như thế nào.
+`filterset` defines pairs of tokens and replacement values. When a task supports filtering, this data type tells it how file content should be transformed.
 
-Ví dụ file nguồn `config/app.properties`:
+Example source file `config/app.properties`:
 
 ```properties
 app.name=Catalog
 app.environment=@APP_ENV@
 ```
 
-Task copy có thể thay token trong lúc sao chép:
+The copy task can replace tokens while copying:
 
 ```xml
 <property name="environment" value="development"/>
@@ -264,13 +264,13 @@ Task copy có thể thay token trong lúc sao chép:
 </copy>
 ```
 
-File đích sẽ có nội dung `app.environment=development`. `<filterset>` mô tả token và giá trị thay thế; `<copy>` là task đọc file nguồn, áp dụng filter và ghi file đích.
+The destination file will contain `app.environment=development`. `<filterset>` describes the tokens and replacement values; `<copy>` is the task that reads the source file, applies the filter, and writes the destination file.
 
-Chỉ dùng filtering với file văn bản có định dạng phù hợp. Nếu áp dụng filter cho file nhị phân như ảnh hoặc JAR, nội dung có thể bị hỏng. Cũng cần tránh ghi bí mật vào file đầu ra hoặc log khi thay token từ property nhạy cảm.
+Use filtering only on text files with an appropriate format. If you apply filters to binary files such as images or JARs, the contents may be corrupted. You should also avoid writing secrets into output files or logs when substituting tokens from sensitive properties.
 
-## 10. Kết hợp nhiều data type trong một task
+## 10. Combining multiple data types in a single task
 
-Một task có thể nhận nhiều data type để xác định nguồn, bộ lọc và quy tắc đổi tên. Ví dụ:
+A task can accept multiple data types to specify sources, filters, and renaming rules. For example:
 
 ```xml
 <target name="prepare-distribution">
@@ -290,20 +290,20 @@ Một task có thể nhận nhiều data type để xác định nguồn, bộ l
 </target>
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `fileset` chọn file trong thư mục resource.
-2. `patternset` giới hạn file properties và loại cấu hình local.
-3. `filterset` mô tả token cần thay thế.
-4. `copy` thực hiện việc sao chép và áp dụng filtering.
+1. `fileset` selects files in the resource directory.
+2. `patternset` restricts to properties files and excludes local configuration.
+3. `filterset` describes the token to replace.
+4. `copy` performs the copy and applies filtering.
 
-Lưu ý về property: Ant property là bất biến. Nếu `environment` đã được đặt từ command line hoặc file cấu hình trước đó, khai báo mặc định bên trong target sẽ không ghi đè giá trị đã có. Trong dự án thật, hãy đặt default ở cấp project và truyền giá trị môi trường qua cấu hình build có chủ đích.
+Note on properties: Ant properties are immutable. If `environment` was already set from the command line or an earlier configuration file, a default declaration inside the target will not override the existing value. In real projects, set defaults at the project level and pass environment values intentionally through build configuration.
 
-## 11. Tái sử dụng data type bằng id và refid
+## 11. Reusing data types with id and refid
 
-Một data type có thể được đặt tên bằng `id` khi kiểu đó hỗ trợ reference. Task khác dùng `refid` để tham chiếu cùng cấu hình thay vì khai báo lặp lại.
+A data type can be named with `id` when that type supports references. Other tasks use `refid` to reference the same configuration instead of declaring it repeatedly.
 
-Ví dụ kết hợp patternset và fileset:
+Example combining patternset and fileset:
 
 ```xml
 <project name="reuse-types" default="package" basedir=".">
@@ -325,13 +325,13 @@ Ví dụ kết hợp patternset và fileset:
 </project>
 ```
 
-`app.files` là quy tắc chọn file. `package.files` kết hợp quy tắc đó với thư mục gốc `build/classes`. Task `jar` tham chiếu fileset để biết những file nào được đưa vào archive.
+`app.files` is the file-selection rule. `package.files` combines that rule with the base directory `build/classes`. The `jar` task references the fileset to know which files to include in the archive.
 
-Không phải mọi phần tử XML đều chấp nhận `id` hoặc `refid`. Chỉ dùng hai thuộc tính này khi data type hoặc task được tài liệu Ant xác nhận hỗ trợ. Một reference cần có kiểu tương thích với vị trí sử dụng; không thể lấy một `fileset` thay cho một `path` chỉ vì cả hai đều mô tả file.
+Not every XML element accepts `id` or `refid`. Only use these two attributes when the data type or task is confirmed by the Ant documentation to support them. A reference must have a type compatible with where it is used; you cannot use a `fileset` in place of a `path` just because both describe files.
 
-## 12. Task và data type có thể lồng nhau nhiều cấp
+## 12. Tasks and data types can be nested across multiple levels
 
-Trong Ant, một task có thể chứa data type; data type lại có thể chứa các thành phần cấu hình khác. Cấu trúc XML thể hiện quan hệ dữ liệu đó.
+In Ant, a task can contain data types; a data type can in turn contain other configuration elements. The XML structure reflects that data relationship.
 
 ```xml
 <target name="compile">
@@ -348,50 +348,50 @@ Trong Ant, một task có thể chứa data type; data type lại có thể ch�
 </target>
 ```
 
-Đọc từ ngoài vào trong:
+Reading from outside to inside:
 
-- `<target>` xác định một nhóm công việc có tên `compile`.
-- `<javac>` là task thực thi compiler.
-- `<classpath>` mô tả classpath mà compiler sử dụng.
-- `<pathelement>` thêm một vị trí cụ thể vào path.
-- `<fileset>` chọn các JAR trong thư mục `lib`.
-- `<include>` xác định mẫu file được chọn.
+- `<target>` defines a group of work named `compile`.
+- `<javac>` is the task that executes the compiler.
+- `<classpath>` describes the classpath that the compiler uses.
+- `<pathelement>` adds a specific location to the path.
+- `<fileset>` selects JARs in the `lib` directory.
+- `<include>` specifies the file pattern to select.
 
-Chỉ task `javac` thực hiện biên dịch. Các phần tử còn lại cung cấp dữ liệu và cấu hình cho task đó.
+Only the `javac` task performs compilation. The remaining elements supply data and configuration to that task.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `fileset` tự sao chép file | Fileset chỉ chọn file; task như `copy` mới sao chép |
-| `path` tự biên dịch Java | Path mô tả classpath; `javac` mới biên dịch |
-| `patternset` là một target | Patternset là data type mô tả include/exclude |
-| `mapper` tự đổi tên file | Mapper mô tả ánh xạ; task hỗ trợ mapper thực hiện thao tác file |
-| Có `id` nghĩa là một task sẽ chạy | `id` đặt tên reference; nó không kích hoạt hành động |
-| Có data type trong build.xml thì Ant tự xử lý dữ liệu ngay | Task sử dụng data type khi target chạy; định nghĩa type tự nó không phải thao tác build |
-| Mọi data type đều dùng được ở mọi task | Mỗi task chỉ hỗ trợ một số kiểu lồng và cấu trúc nhất định |
+| `fileset` copies files on its own | Fileset only selects files; tasks like `copy` perform copying |
+| `path` compiles Java on its own | Path describes a classpath; `javac` performs compilation |
+| `patternset` is a target | Patternset is a data type describing include/exclude patterns |
+| `mapper` renames files on its own | Mapper describes a mapping; a mapper-supporting task performs the file operation |
+| Having an `id` means a task will run | `id` names a reference; it does not trigger an action |
+| Having a data type in `build.xml` makes Ant process the data immediately | Tasks use data types when a target runs; defining a type by itself is not a build action |
+| Every data type can be used in every task | Each task only supports certain nested types and structures |
 
-Khi đọc tài liệu Ant, hãy kiểm tra phần mô tả task để biết task nhận những nested element nào. Không phải cứ một data type tồn tại trong Ant là có thể đặt nó tùy ý bên trong mọi task.
+When reading Ant documentation, check the task description to see which nested elements the task accepts. Just because a data type exists in Ant does not mean it can be placed arbitrarily inside any task.
 
-## 14. Bài tập thực hành
+## 14. Hands-on exercise
 
-Tạo dự án Java nhỏ với thư mục `src/main/java`, `src/main/resources`, `lib`, `build/classes` và `dist`.
+Create a small Java project with directories `src/main/java`, `src/main/resources`, `lib`, `build/classes`, and `dist`.
 
-1. Khai báo một `path` có `id="compile.classpath"`, thêm thư mục class và các JAR trong `lib`.
-2. Dùng `javac` với nested `classpath` tham chiếu bằng `refid` để biên dịch source.
-3. Dùng `fileset` để chọn resource, sau đó dùng task `copy` đưa chúng vào `build/resources`.
-4. Tạo một `patternset` để loại file `*.local.properties` và tham chiếu nó trong fileset.
-5. Tạo một `filterset` thay token `APP_ENV` khi copy file cấu hình.
-6. Dùng `mapper` để đổi tên file văn bản trong một bước copy riêng.
-7. Dùng task `jar` để đóng gói class và resource đã chọn.
-8. Giải thích trong từng đoạn XML phần tử nào là task và phần tử nào là data type.
+1. Declare a `path` with `id="compile.classpath"`, adding the classes directory and JARs in `lib`.
+2. Use `javac` with a nested `classpath` referenced by `refid` to compile the source.
+3. Use `fileset` to select resources, then use the `copy` task to place them into `build/resources`.
+4. Create a `patternset` to exclude `*.local.properties` files and reference it inside the fileset.
+5. Create a `filterset` to replace the `APP_ENV` token when copying configuration files.
+6. Use `mapper` to rename text files in a separate copy step.
+7. Use the `jar` task to package the selected classes and resources.
+8. Explain in each XML snippet which elements are tasks and which are data types.
 
-Sau khi hoàn thành, người học cần đọc được cấu trúc XML lồng nhau và trả lời được ba câu hỏi: task nào thực sự thực hiện công việc, data type nào cung cấp đầu vào, và reference nào giúp tái sử dụng cấu hình.
+After completing the exercise, learners should be able to read nested XML structures and answer three questions: which task actually performs the work, which data type supplies the input, and which reference enables configuration reuse.
 
-## 15. Cách tư duy khi thiết kế build script
+## 15. How to think when designing a build script
 
-Khi viết một target mới, trước hết hãy xác định hành động cần thực hiện: biên dịch, sao chép, đóng gói, xóa hay chạy chương trình. Chọn task tương ứng làm phần thực thi. Sau đó xác định dữ liệu mà task cần: đường dẫn, tập file, mẫu chọn, quy tắc đổi tên hoặc bộ token thay thế. Dùng data type phù hợp để mô tả những dữ liệu đó.
+When writing a new target, first identify the action to perform: compile, copy, package, delete, or run a program. Choose the corresponding task as the execution unit. Next, identify the data the task needs: paths, file sets, selection patterns, renaming rules, or token-replacement sets. Use the appropriate data types to describe that data.
 
-Nếu nhiều task cần cùng một cấu hình, cân nhắc đặt data type ở cấp project với `id` rồi tham chiếu bằng `refid`. Nếu cấu hình chỉ có ý nghĩa ở một vị trí, khai báo lồng ngay trong task giúp người đọc thấy rõ đầu vào tại chỗ.
+If multiple tasks need the same configuration, consider placing the data type at the project level with an `id` and referencing it via `refid`. If the configuration only makes sense in one location, declaring it nested inside the task lets readers see the input in place.
 
-Tách rõ hai vai trò giúp `build.xml` dễ đọc và bảo trì: target mô tả luồng công việc, task thực hiện hành động, còn data type mô tả dữ liệu và quy tắc mà hành động cần dùng.
+Clearly separating the two roles makes `build.xml` easier to read and maintain: targets describe the workflow, tasks perform actions, and data types describe the data and rules those actions use.

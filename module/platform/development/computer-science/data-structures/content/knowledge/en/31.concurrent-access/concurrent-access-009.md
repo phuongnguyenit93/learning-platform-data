@@ -1,55 +1,55 @@
-# Phân biệt blocking, lock-free và wait-free
+# Distinguishing Blocking, Lock-Free, and Wait-Free
 
-> **Chương:** Truy cập đồng thời
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Concurrent Access
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Khi nhiều luồng cùng truy cập một cấu trúc dữ liệu, câu hỏi không chỉ là “kết quả có đúng không?” mà còn là “một luồng có thể phải chờ luồng khác bao lâu?”. Một stack được bảo vệ bằng mutex thường đơn giản và dễ kiểm chứng, nhưng luồng lấy khóa có thể bị chặn. Một stack lock-free dùng thao tác nguyên tử như compare-and-swap (CAS) để cho toàn hệ thống tiếp tục tiến triển dù một luồng bị tạm dừng. Một thuật toán wait-free đưa ra bảo đảm mạnh hơn: mỗi thao tác hoàn tất sau một số bước hữu hạn được chặn.
+When multiple threads access a data structure concurrently, the question is not only "is the result correct?" but also "how long might one thread have to wait for another thread?" A stack protected by a mutex is typically simple and easy to verify, yet a thread acquiring the lock can be blocked. A lock-free stack uses atomic operations such as compare-and-swap (CAS) so the system as a whole keeps making progress even if one thread is paused. A wait-free algorithm provides an even stronger guarantee: every operation finishes within a bounded finite number of steps.
 
-Ba thuật ngữ này mô tả **bảo đảm tiến triển** (*progress guarantees*). Chúng không tự nói thuật toán có đúng thứ tự hay không, có công bằng giữa các luồng hay không, hoặc có chạy nhanh hơn trong mọi workload hay không. Một thuật toán cần đồng thời có hợp đồng dữ liệu đúng, quy tắc đồng bộ phù hợp và bảo đảm tiến triển đáp ứng ứng dụng.
+These three terms describe **progress guarantees**. They do not by themselves state whether the algorithm returns elements in the right order, whether it is fair across threads, or whether it runs faster on every workload. An algorithm must simultaneously have a valid data contract, proper synchronization rules, and progress guarantees suited to the application.
 
-Mô tả học phần: Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán. Bài này xem cách các cấu trúc ấy được chia sẻ giữa nhiều luồng, phân biệt blocking, lock-free và wait-free, rồi chọn cơ chế phù hợp với yêu cầu thực tế.
+Module description: Build a foundation in data structures across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time and memory complexity to select the right structure for each problem. This lesson examines how those structures are shared across multiple threads, distinguishes blocking, lock-free, and wait-free, and shows how to choose a mechanism for real-world requirements.
 
-## 1. Truy cập đồng thời và bảo đảm tiến triển
+## 1. Concurrent Access and Progress Guarantees
 
-Một cấu trúc dữ liệu đồng thời (*concurrent data structure*) cho phép nhiều luồng gọi các thao tác trên cùng trạng thái trong những khoảng thời gian chồng lấn. Ví dụ:
+A *concurrent data structure* lets multiple threads invoke operations on the same state over overlapping time intervals. Examples:
 
-- Nhiều worker cùng push/pop một stack dùng chung.
-- Nhiều request cùng đọc và cập nhật bảng băm.
-- Một producer thêm phần tử vào queue trong khi consumer lấy phần tử.
-- Nhiều luồng cập nhật cây chỉ mục hoặc đồ thị trong bộ nhớ.
+- Multiple workers pushing/popping a shared stack.
+- Multiple requests reading and updating a hash table.
+- A producer adding items to a queue while a consumer removes items.
+- Multiple threads updating an in-memory index tree or graph.
 
-Một triển khai phải xử lý ít nhất hai vấn đề riêng:
+An implementation must address at least two separate problems:
 
-1. **Tính đúng đắn:** các thao tác đồng thời phải tuân theo hợp đồng dữ liệu, chẳng hạn không mất phần tử và không trả cùng một phần tử hai lần.
-2. **Tiến triển:** khi có luồng muốn thực hiện thao tác, hệ thống có tiếp tục hoàn tất thao tác hay một luồng có thể phải chờ vô hạn?
+1. **Correctness:** concurrent operations must obey the data contract, such as never losing elements and never returning the same element twice.
+2. **Progress:** when a thread wants to perform an operation, does the system continue completing operations, or can a thread end up waiting forever?
 
-Bảo đảm tiến triển trả lời vấn đề thứ hai.
+Progress guarantees answer the second problem.
 
-### 1.1. Bước thực thi và thời gian thực
+### 1.1. Execution Steps vs. Wall-Clock Time
 
-Các định nghĩa lock-free và wait-free thường nói về số bước thực thi của luồng, không phải thời gian đồng hồ treo tường. Một luồng có thể bị hệ điều hành không lập lịch trong một khoảng dài; thuật toán không thể buộc CPU chạy luồng đó.
+Definitions of lock-free and wait-free normally speak in terms of a thread's execution steps, not wall-clock time. A thread might not be scheduled by the operating system for a long period; an algorithm cannot force the CPU to run that thread.
 
-Vì vậy, “hoàn tất trong số bước hữu hạn” có nghĩa là khi luồng tiếp tục được chạy và thực hiện các bước của thuật toán, nó không cần chờ vô hạn vào tiến triển của một luồng khác. Độ trễ thực tế vẫn chịu ảnh hưởng của scheduler, cache, page fault, cấp phát bộ nhớ và hệ thống I/O.
+Thus, "completes in a finite number of steps" means that once a thread continues running and executing the algorithm's steps, it does not have to wait indefinitely on the progress of another thread. Actual latency is still affected by the scheduler, caches, page faults, memory allocation, and system I/O.
 
-### 1.2. Blocking và non-blocking
+### 1.2. Blocking and Non-Blocking
 
-- **Blocking:** một thao tác có thể bị treo hoặc ngủ chờ cho tới khi khóa/tài nguyên sẵn sàng.
-- **Non-blocking:** tiến triển của thuật toán không phụ thuộc vào việc một luồng cụ thể phải nhả khóa để luồng khác tiếp tục. Lock-free và wait-free là hai bảo đảm non-blocking thường gặp.
+- **Blocking:** an operation can hang or sleep waiting until a lock or resource becomes available.
+- **Non-blocking:** algorithmic progress does not depend on a specific thread releasing a lock for another thread to continue. Lock-free and wait-free are two common non-blocking guarantees.
 
-Một API tên `try_pop` chưa chắc là non-blocking: nếu nó phải lấy mutex và chờ mutex, thao tác vẫn có thể bị blocking. Tên hàm chỉ mô tả việc có chờ phần tử hay không; cần xem cả cơ chế đồng bộ bên trong.
+An API named `try_pop` is not necessarily non-blocking: if it must acquire and wait for a mutex, the operation can still block. A function name describes only whether it waits for an element; you must inspect the internal synchronization mechanism too.
 
-## 2. Blocking: dùng khóa để bảo vệ vùng tới hạn
+## 2. Blocking: Using Locks to Protect Critical Sections
 
-Blocking là cách tổ chức đồng thời quen thuộc. Trước khi đọc hoặc sửa trạng thái dùng chung, luồng lấy khóa (*lock*). Khi giữ khóa, luồng có quyền thực hiện vùng tới hạn (*critical section*). Sau khi hoàn tất, nó nhả khóa để luồng khác có thể tiếp tục.
+Blocking is a familiar way to organize concurrency. Before reading or modifying shared state, a thread acquires a *lock*. While holding the lock, the thread executes the *critical section*. Once finished, it releases the lock so another thread can proceed.
 
-### 2.1. Ví dụ stack dùng mutex
+### 2.1. Example: Stack Using a Mutex
 
-Stack có hai thao tác cơ bản:
+A stack has two basic operations:
 
-- `push(x)`: đặt x lên đỉnh stack.
-- `pop()`: lấy phần tử ở đỉnh nếu stack không rỗng.
+- `push(x)`: places `x` onto the top of the stack.
+- `pop()`: removes and returns the top element if the stack is non-empty.
 
-Một triển khai đơn giản có thể khóa toàn bộ thao tác:
+A simple implementation can lock the entire operation:
 
 ```cpp
 #include <memory>
@@ -92,63 +92,63 @@ public:
 };
 ```
 
-`std::lock_guard` giữ mutex trong phạm vi khối lệnh và tự nhả khóa khi rời phạm vi, kể cả khi có exception. Chỉ một luồng được sửa `head_` tại một thời điểm, nên các thao tác push/pop không đan xen làm hỏng liên kết node.
+`std::lock_guard` holds the mutex for the block's scope and automatically unlocks when leaving scope, even if an exception occurs. Only one thread can modify `head_` at a time, so `push`/`pop` operations do not interleave and corrupt node links.
 
-Đây là ví dụ C++17 trở lên vì dùng `std::optional`. Nó minh họa đồng bộ bằng mutex, không nhằm thay thế thư viện stack đã được kiểm thử.
+This example uses C++17 or newer because of `std::optional`. It demonstrates mutex-based synchronization and is not intended to replace a battle-tested stack library.
 
-### 2.2. Vì sao blocking có thể bị dừng?
+### 2.2. Why Can Blocking Stall?
 
-Giả sử luồng A lấy mutex rồi bị tạm dừng trước khi nhả khóa. Luồng B muốn push hoặc pop phải đợi A. Nếu A bị treo vô thời hạn, B không thể tiếp tục dù CPU vẫn đang chạy các luồng khác.
+Suppose thread A acquires the mutex and is paused before releasing the lock. Thread B wanting to `push` or `pop` must wait for A. If A hangs indefinitely, B cannot proceed even while the CPU continues running other threads.
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-- **Deadlock:** hai hoặc nhiều luồng giữ khóa và chờ khóa của nhau.
-- **Priority inversion:** luồng ưu tiên cao phải chờ khóa do luồng ưu tiên thấp giữ.
-- **Lock convoy:** nhiều luồng nối hàng chờ cùng một khóa; khi khóa được nhả, chúng tranh nhau và tiếp tục tạo hàng chờ.
-- **Owner bị dừng:** luồng giữ khóa bị pause, bị lỗi hoặc không được lập lịch.
+- **Deadlock:** two or more threads hold locks and wait for each other's locks.
+- **Priority inversion:** a high-priority thread waits on a lock held by a low-priority thread.
+- **Lock convoy:** multiple threads queue behind the same lock; when the lock is released, they contend and repeatedly rebuild the wait queue.
+- **Stalled owner:** the thread holding the lock is paused, crashed, or descheduled.
 
-Mutex có thể được triển khai rất hiệu quả khi tranh chấp thấp. Hệ điều hành có thể cho luồng ngủ thay vì quay vòng tiêu tốn CPU. Vì vậy blocking không đồng nghĩa với chậm; nó chỉ có nghĩa tiến triển của luồng chờ phụ thuộc vào việc khóa được giải phóng.
+Mutexes can be implemented very efficiently when contention is low. The OS can put waiting threads to sleep instead of spinning and wasting CPU. Hence blocking does not mean slow; it simply means a waiting thread's progress depends on the lock being released.
 
-### 2.3. Ưu và nhược điểm
+### 2.3. Pros and Cons
 
-**Ưu điểm**
+**Pros**
 
-- Mô hình dễ hiểu: một vùng tới hạn chỉ có một luồng thực hiện.
-- Dễ bảo vệ nhiều trường dữ liệu cần thay đổi cùng nhau.
-- Dễ kết hợp với condition variable để chờ điều kiện.
-- Thường dễ kiểm thử và bảo trì hơn thuật toán non-blocking phức tạp.
+- Easy-to-understand model: only one thread executes a critical section at a time.
+- Easy to protect multiple fields that must change together.
+- Easy to combine with condition variables to wait on conditions.
+- Usually easier to test and maintain than complex non-blocking algorithms.
 
-**Nhược điểm**
+**Cons**
 
-- Một luồng giữ khóa lâu có thể chặn các luồng khác.
-- Có nguy cơ deadlock và priority inversion.
-- Khóa lớn có thể làm giảm khả năng song song.
-- Khó đáp ứng hệ thống yêu cầu một thao tác không bị phụ thuộc vào owner của khóa.
+- One thread holding a lock for a long time blocks other threads.
+- Risk of deadlock and priority inversion.
+- Coarse locks can limit parallelism.
+- Harder to satisfy systems requiring an operation not to depend on a lock owner.
 
-## 3. Lock-free: toàn hệ thống luôn có tiến triển
+## 3. Lock-Free: System-Wide Progress Always Continues
 
-Một thuật toán **lock-free** bảo đảm tiến triển ở cấp toàn hệ thống. Nếu nhiều luồng liên tục thực hiện thao tác và có đủ bước CPU để chạy, hệ thống sẽ tiếp tục hoàn tất thao tác: một luồng có thể thất bại và thử lại, nhưng sự tranh chấp không thể khiến tất cả thao tác đứng yên vô hạn.
+A **lock-free** algorithm guarantees progress at the system-wide level. If multiple threads continuously perform operations and have enough CPU steps to run, the system keeps completing operations: one thread may fail and retry, yet contention cannot bring all operations to a permanent halt.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- Lock-free **không bảo đảm từng luồng** đều hoàn tất thao tác của chính nó.
-- Một luồng có thể liên tục thua cuộc đua CAS và phải thử lại.
-- Một luồng bị tạm dừng không giữ khóa khiến mọi luồng khác phải chờ.
-- Tiến triển toàn hệ thống không đồng nghĩa với công bằng (*fairness*).
+- Lock-free **does not guarantee every individual thread** completes its own operation.
+- One thread may repeatedly lose CAS races and have to retry.
+- A paused thread does not hold a lock blocking all other threads.
+- System-wide progress is not synonymous with *fairness*.
 
-### 3.1. CAS là gì?
+### 3.1. What Is CAS?
 
-Compare-and-swap (CAS) là thao tác nguyên tử có dạng khái niệm:
+Compare-and-swap (CAS) is an atomic operation of the conceptual form:
 
 `CAS(location, expected, desired)`
 
-Nó đọc giá trị tại `location`. Nếu giá trị hiện tại bằng `expected`, CAS thay bằng `desired` và báo thành công. Nếu không bằng, nó giữ nguyên giá trị và báo thất bại.
+It reads the value at `location`. If the current value equals `expected`, CAS replaces it with `desired` and reports success. If not equal, it leaves the value unchanged and reports failure.
 
-Việc so sánh và cập nhật diễn ra như một thao tác nguyên tử đối với các luồng khác. CAS thường là nền tảng để cập nhật một con trỏ hoặc một trạng thái dùng chung mà không cần mutex.
+The comparison and update occur as an atomic operation with respect to other threads. CAS is typically the foundation for updating a shared pointer or state without a mutex.
 
-### 3.2. Ví dụ: Treiber stack dùng CAS
+### 3.2. Example: Treiber Stack Using CAS
 
-Treiber stack là stack lock-free cổ điển. Stack có một con trỏ nguyên tử `head`. Mỗi node có `value` và `next`.
+The Treiber stack is a classic lock-free stack. The stack maintains an atomic `head` pointer. Each node has `value` and `next`.
 
 **Push:**
 
@@ -182,106 +182,106 @@ pop():
     return value
 ```
 
-Mỗi luồng chuẩn bị thay đổi head dựa trên giá trị nó đã đọc. Nếu một luồng khác thay head trước, CAS thất bại và luồng hiện tại đọc lại rồi thử lại. Nếu CAS thành công, thay đổi head có hiệu lực nguyên tử.
+Each thread prepares a change to `head` based on the value it read. If another thread swaps `head` first, CAS fails and the current thread reloads and retries. If CAS succeeds, the change to `head` takes effect atomically.
 
-Pseudocode mô tả ý tưởng thuật toán, chưa phải mã an toàn bộ nhớ hoàn chỉnh. Trước khi đọc `old_head.next`, cài đặt thực tế cần bảo vệ `old_head` bằng hazard pointer hoặc cơ chế lifetime tương đương, rồi xác minh head vẫn là node đã bảo vệ. Nếu node có thể bị thu hồi giữa lúc đọc con trỏ và lúc dereference, chương trình có thể use-after-free. Cài đặt cũng phải xác định memory ordering và chiến lược thu hồi node; không thể lấy pseudocode này rồi giải phóng node ngay lập tức.
+This pseudocode illustrates the algorithmic idea, not complete memory-safe code. Before reading `old_head.next`, a real implementation must protect `old_head` using hazard pointers or an equivalent lifetime mechanism, and verify `head` is still the protected node. If a node can be reclaimed between reading the pointer and dereferencing it, the program can suffer use-after-free. Implementations must also define memory ordering and a node reclamation strategy; you cannot take this pseudocode and immediately free nodes.
 
-### 3.3. Điểm tuyến tính hóa
+### 3.3. Linearization Points
 
-Một cấu trúc dữ liệu đồng thời thường cần tính **linearizability** (*tính tuyến tính hóa*): mỗi thao tác có thể được xem như xảy ra tại một thời điểm duy nhất nằm giữa lúc gọi và lúc trả về, sao cho thứ tự quan sát được phù hợp với một lịch tuần tự hợp lệ.
+A concurrent data structure typically requires **linearizability**: each operation can be viewed as taking effect at a single point in time between invocation and return such that the observed order matches a valid sequential history.
 
-Trong Treiber stack, CAS thành công cập nhật `head` là điểm tuyến tính hóa của push hoặc pop. Với pop thấy `head == null`, lần đọc nguyên tử xác nhận stack rỗng đóng vai trò điểm tuyến tính hóa cho kết quả rỗng.
+In the Treiber stack, the successful CAS updating `head` is the linearization point for `push` or `pop`. For a `pop` seeing `head == null`, the atomic load confirming the stack is empty acts as the linearization point for the empty result.
 
-Linearizability và lock-free là hai thuộc tính khác nhau:
+Linearizability and lock-free are two distinct properties:
 
-- Linearizability nói về tính đúng đắn và thứ tự quan sát.
-- Lock-free nói về bảo đảm tiến triển của toàn hệ thống.
+- Linearizability concerns correctness and observation order.
+- Lock-free concerns system-wide progress guarantees.
 
-Một thuật toán có thể có bảo đảm tiến triển nhưng vẫn sai về thứ tự dữ liệu; cũng có thể tuyến tính hóa đúng nhưng dùng mutex và có blocking.
+An algorithm can have progress guarantees and still return items in the wrong order; likewise, it can be completely linearizable while using a mutex and blocking.
 
-## 4. Các rủi ro khi viết lock-free
+## 4. Risks When Writing Lock-Free Code
 
-Dùng CAS không tự động tạo ra một cấu trúc dữ liệu đúng, an toàn và lock-free. Một số lỗi tinh vi xuất hiện khi nhiều luồng cùng thay đổi con trỏ.
+Using CAS does not automatically produce a correct, safe, lock-free data structure. Subtle bugs appear when multiple threads manipulate pointers concurrently.
 
-### 4.1. ABA problem
+### 4.1. The ABA Problem
 
-Giả sử luồng A đọc `head = P` rồi bị tạm dừng. Trong lúc đó:
+Suppose thread A reads `head = P` and pauses. Meanwhile:
 
-1. Luồng B pop node P.
-2. Luồng B pop node tiếp theo Q.
-3. Một node khác được cấp phát lại đúng địa chỉ P, hoặc stack được cập nhật để head trở lại cùng giá trị con trỏ P.
-4. Luồng A tiếp tục và CAS thấy head vẫn bằng P nên tưởng trạng thái chưa thay đổi.
+1. Thread B pops node P.
+2. Thread B pops the next node Q.
+3. Another node is reallocated at the exact address P, or the stack is updated so `head` returns to the same pointer value P.
+4. Thread A resumes, and CAS sees `head` still equals P, assuming the state has not changed.
 
-Giá trị con trỏ đã trở lại A, nhưng cấu trúc ở giữa đã thay đổi. CAS chỉ so giá trị hiện tại với expected; nó không biết lịch sử đã xảy ra.
+The pointer value returned to A, yet the structure changed in between. CAS compares only the current value with `expected`; it has no knowledge of intermediate history.
 
-Đây là ABA: trạng thái có dạng A → B → A. Một số cách xử lý:
+This is ABA: state follows A → B → A. Remedies include:
 
-- Dùng con trỏ có gắn version/tag tăng theo mỗi lần cập nhật.
-- Dùng hazard pointer để ngăn node đang được đọc bị thu hồi/tái sử dụng.
-- Dùng epoch-based reclamation hoặc read-copy-update (RCU) phù hợp với workload.
-- Thiết kế cấu trúc và vòng đời node để không tái sử dụng địa chỉ trong khoảng nguy hiểm.
+- Using pointers tagged with a version/tag incremented on each update.
+- Using hazard pointers to prevent a node currently being read from being reclaimed/reused.
+- Using epoch-based reclamation or read-copy-update (RCU) suited to the workload.
+- Designing the structure and node lifecycles so addresses are not reused during the vulnerable window.
 
-Tagged pointer cần đủ bit version và xử lý wraparound; hazard pointer chủ yếu bảo vệ lifetime/reuse và không thay thế mọi phân tích ABA trong mọi cấu trúc.
+Tagged pointers need enough version bits and wraparound handling; hazard pointers primarily protect lifetime/reuse and do not replace all ABA analysis in every structure.
 
-### 4.2. Thu hồi bộ nhớ an toàn
+### 4.2. Safe Memory Reclamation
 
-Trong pop, sau khi CAS thành công, node cũ không còn là head. Tuy nhiên, một luồng khác có thể đã đọc con trỏ tới node đó và vẫn đang truy cập `next`. Nếu pop lập tức gọi `delete` node, luồng kia có thể đọc vùng nhớ đã được giải phóng (*use-after-free*).
+In `pop`, after CAS succeeds, the old node is no longer `head`. However, another thread may have already read a pointer to that node and still be accessing `next`. If `pop` immediately calls `delete` on the node, that other thread can read freed memory (*use-after-free*).
 
-Các kỹ thuật phổ biến:
+Common techniques:
 
-- **Hazard pointers:** luồng công bố node mà nó đang truy cập; node chỉ được thu hồi khi không còn hazard nào trỏ tới nó.
-- **Epoch-based reclamation:** trì hoãn giải phóng cho tới khi mọi luồng đã rời epoch có thể tham chiếu node.
-- **RCU:** reader truy cập theo quy tắc read-side critical section; writer trì hoãn thu hồi tới grace period.
+- **Hazard pointers:** threads publish the nodes they are accessing; a node is reclaimed only when no hazard pointer points to it.
+- **Epoch-based reclamation:** defers freeing until all threads have left epochs that could reference the node.
+- **RCU:** readers execute inside read-side critical sections; writers defer reclamation until after a grace period.
 
-Mỗi kỹ thuật có chi phí và điều kiện sử dụng riêng. Quản lý bộ nhớ là một phần của thuật toán lock-free, không phải chi tiết có thể bỏ qua.
+Each technique has its own costs and prerequisites. Memory management is part of a lock-free algorithm, not an ignorable detail.
 
-### 4.3. CAS retry và starvation
+### 4.3. CAS Retries and Starvation
 
-Một luồng có thể đọc head, chuẩn bị node, rồi bị luồng khác thay head trước khi CAS. Nó phải thử lại. Nếu liên tục thua, một luồng khác vẫn có thể thành công và hệ thống vẫn lock-free, nhưng luồng thua có thể không bao giờ hoàn tất.
+A thread may read `head`, prepare a node, and have another thread swap `head` before its CAS runs. It must retry. If it keeps losing, other threads succeed and the system remains lock-free, yet the losing thread might never complete.
 
-Do đó:
+Therefore:
 
-- Lock-free bảo đảm hệ thống tiếp tục có thao tác hoàn tất.
-- Lock-free không bảo đảm mỗi luồng có thời gian chờ hữu hạn.
-- Lock-free không đảm bảo fairness hoặc latency tail thấp.
+- Lock-free guarantees the system keeps completing operations.
+- Lock-free does not guarantee finite wait time for every individual thread.
+- Lock-free does not guarantee fairness or low tail latency.
 
-### 4.4. Những thao tác phụ cũng phải phù hợp
+### 4.4. Auxiliary Operations Must Also Qualify
 
-Nếu push dùng CAS nhưng gọi allocator có thể chặn, hoặc gọi callback tùy ý có thể lấy mutex, toàn bộ thao tác public không còn chắc chắn lock-free. Cần xem toàn bộ đường thực thi:
+If `push` uses CAS yet calls an allocator that can block, or invokes an arbitrary callback that might acquire a mutex, the entire public operation is no longer guaranteed lock-free. Check the entire execution path:
 
-- Cấp phát node và thu hồi bộ nhớ.
-- Atomic primitive có thật sự lock-free trên nền tảng không.
-- Logging, tracing, callback và exception path.
-- Khởi tạo lazy hoặc runtime helper.
-- Các thao tác trên payload.
+- Node allocation and memory reclamation.
+- Whether atomic primitives are genuinely lock-free on the target platform.
+- Logging, tracing, callbacks, and exception paths.
+- Lazy initialization or runtime helpers.
+- Operations on payloads.
 
-Trong C++, `std::atomic<T>` không phải lúc nào cũng lock-free trên mọi nền tảng và mọi kiểu T. Có thể kiểm tra `is_lock_free()` hoặc `is_always_lock_free` khi hợp đồng triển khai yêu cầu. Những kiểm tra này cho biết thuộc tính lock-free, không tự chứng minh atomic operation có cận bước wait-free. Tên API hoặc sự hiện diện của CAS trong source chưa đủ chứng minh toàn bộ thao tác lock-free hay wait-free.
+In C++, `std::atomic<T>` is not always lock-free across all platforms and all types `T`. Check `is_lock_free()` or `is_always_lock_free` when the implementation contract demands it. These checks indicate lock-free properties, not that an atomic operation has a wait-free step bound. An API name or the presence of CAS in source code is insufficient to prove an entire operation is lock-free or wait-free.
 
-## 5. Wait-free: mỗi thao tác có giới hạn bước
+## 5. Wait-Free: Every Operation Has a Bounded Step Count
 
-Một thuật toán **wait-free** bảo đảm mạnh hơn lock-free: mỗi thao tác của mỗi luồng hoàn tất sau một số bước hữu hạn được chặn. Giới hạn có thể phụ thuộc số luồng, kích thước cấu trúc hoặc tham số đầu vào, nhưng không phụ thuộc việc một luồng khác có nhả khóa hay thành công trước hay không.
+A **wait-free** algorithm provides a stronger guarantee than lock-free: every operation of every thread finishes within a bounded finite number of steps. The bound may depend on thread count, structure size, or input parameters, but never depends on whether another thread releases a lock or succeeds first.
 
-Nói cách khác:
+In other words:
 
-- Lock-free: trong cuộc tranh chấp, ít nhất một thao tác của hệ thống tiếp tục hoàn tất.
-- Wait-free: mỗi thao tác được gọi đều có cận trên số bước riêng của nó.
+- Lock-free: under contention, at least one operation in the system continues completing.
+- Wait-free: every invoked operation has its own upper bound on steps.
 
-Wait-free không có nghĩa thời gian đồng hồ luôn bị chặn nếu scheduler không chạy luồng. Nó là bảo đảm theo số bước thuật toán khi luồng được cấp CPU.
+Wait-free does not mean wall-clock time is always bounded if the scheduler does not run the thread. It is a guarantee on algorithmic steps once the thread receives CPU time.
 
-### 5.1. Ví dụ: bounded SPSC ring queue
+### 5.1. Example: Bounded SPSC Ring Queue
 
-Một ví dụ dễ hiểu là queue vòng có dung lượng cố định, một producer và một consumer (*single-producer single-consumer*, SPSC). Queue không cấp phát node khi push/pop. Producer chỉ ghi vào slot còn trống; consumer chỉ đọc slot đã được công bố.
+An accessible example is a fixed-capacity ring queue with one producer and one consumer (*single-producer single-consumer*, SPSC). The queue does not allocate nodes on `push`/`pop`. The producer writes only into free slots; the consumer reads only published slots.
 
-Ta dùng hai bộ đếm nguyên tử tăng đơn điệu:
+We use two monotonically increasing atomic counters:
 
-- `tail`: vị trí tiếp theo producer sẽ ghi.
-- `head`: vị trí tiếp theo consumer sẽ đọc.
-- `capacity`: số slot cố định trong buffer.
+- `tail`: next position the producer will write.
+- `head`: next position the consumer will read.
+- `capacity`: fixed number of slots in the buffer.
 
-Pseudocode với quy tắc memory ordering:
+Pseudocode with memory ordering rules:
 
 ```text
-try_push(item):                 # chỉ một producer gọi
+try_push(item):                 # called by one producer only
     t = tail.load(relaxed)
     h = head.load(acquire)
 
@@ -293,7 +293,7 @@ try_push(item):                 # chỉ một producer gọi
     return SUCCESS
 
 
-try_pop():                      # chỉ một consumer gọi
+try_pop():                      # called by one consumer only
     h = head.load(relaxed)
     t = tail.load(acquire)
 
@@ -305,43 +305,43 @@ try_pop():                      # chỉ một consumer gọi
     return item
 ```
 
-`release` khi công bố `tail` bảo đảm thao tác ghi slot xảy ra trước khi consumer thấy tail mới qua `acquire`. Tương tự, consumer công bố `head` bằng release; producer đọc head bằng acquire trước khi tái sử dụng slot vừa được giải phóng.
+`release` when publishing `tail` ensures the slot write happens before the consumer observes the new `tail` via `acquire`. Likewise, the consumer publishes `head` with `release`; the producer reads `head` with `acquire` before reusing the newly freed slot.
 
-### 5.2. Vì sao ví dụ có thể wait-free?
+### 5.2. Why Can This Example Be Wait-Free?
 
-Mỗi lần `try_push` hoặc `try_pop` thực hiện một số cố định thao tác load/store nguyên tử, kiểm tra điều kiện và truy cập một slot. Không có vòng lặp retry, không đợi thread khác nhả khóa, không cấp phát node. Vì thế số bước của mỗi lần gọi bị chặn.
+Each `try_push` or `try_pop` executes a fixed number of atomic load/store operations, condition checks, and a single slot access. There is no retry loop, no waiting for another thread to release a lock, and no node allocation. Thus, the number of steps per call is bounded.
 
-Nhưng bảo đảm này có các điều kiện rõ ràng:
+However, this guarantee rests on explicit conditions:
 
-- Chỉ có đúng một producer và một consumer.
-- Buffer có dung lượng cố định và được cấp phát trước.
-- Atomic load/store dùng trong cài đặt thật có bảo đảm số bước hữu hạn trên nền tảng mục tiêu; chỉ biết chúng lock-free là chưa đủ để suy ra wait-free.
-- Thao tác copy/move payload không gọi code có thể block hoặc chạy không giới hạn.
-- Bộ đếm dùng kiểu unsigned đủ rộng; capacity nhỏ hơn một nửa miền giá trị của bộ đếm để phép trừ modulo vẫn phân biệt được số phần tử đang chờ khi counter wraparound.
-- `try_push` trả `FULL` khi queue đầy; `try_pop` trả `EMPTY` khi queue rỗng.
+- Strictly one producer and one consumer.
+- Preallocated buffer with fixed capacity.
+- Atomic loads/stores used in the real implementation guarantee a bounded step count on the target platform; knowing they are lock-free alone is not enough to infer wait-freedom.
+- Payload copy/move operations do not invoke code that can block or run unboundedly.
+- Counters use sufficiently wide unsigned types; `capacity` is less than half the counter range so modular subtraction still distinguishes queued element counts upon counter wraparound.
+- `try_push` returns `FULL` when the queue is full; `try_pop` returns `EMPTY` when the queue is empty.
 
-Đây là wait-free cho thao tác thử có kết quả thành công hoặc thất bại. Nếu đổi `try_push` thành `push` lặp liên tục cho tới khi có chỗ trống, vòng lặp có thể chạy mãi khi consumer không lấy phần tử; API blocking đó không còn wait-free.
+This is wait-free for try operations returning success or failure. Turning `try_push` into a `push` that loops continuously until space opens can loop forever if the consumer stops taking elements; that blocking API is no longer wait-free.
 
-### 5.3. Wait-free có luôn nhanh hơn không?
+### 5.3. Is Wait-Free Always Faster?
 
-Không. Để đảm bảo mọi luồng hoàn tất trong một cận bước, thuật toán wait-free thường cần thêm metadata, thao tác nguyên tử, bộ nhớ dự phòng hoặc phối hợp giữa các luồng. Chi phí mỗi thao tác có thể cao hơn một thuật toán lock-free đơn giản.
+No. To ensure every thread completes within a step bound, wait-free algorithms often require extra metadata, atomic operations, fallback memory, or inter-thread helping/coordination. Per-operation cost can exceed a simpler lock-free algorithm.
 
-Wait-free có giá trị khi ứng dụng cần giới hạn số bước của từng thao tác, chẳng hạn hệ thống thời gian thực, luồng điều khiển có deadline nghiêm ngặt hoặc thành phần không thể chấp nhận starvation. Với nhiều ứng dụng thông thường, lock-free hoặc mutex có thể đơn giản và nhanh hơn.
+Wait-free shines when an application requires bounded step counts for every operation, such as real-time systems, control threads with strict deadlines, or components that cannot tolerate starvation. For many ordinary applications, lock-free or mutexes can be simpler and faster.
 
-## 6. So sánh ba bảo đảm
+## 6. Comparing the Three Guarantees
 
-| Tiêu chí | Blocking | Lock-free | Wait-free |
+| Criterion | Blocking | Lock-free | Wait-free |
 |---|---|---|---|
-| Cơ chế thường gặp | Mutex, lock, condition variable | CAS, atomic read-modify-write | Thuật toán non-blocking có cận bước từng thao tác |
-| Bảo đảm tiến triển | Có thể chờ khóa/tài nguyên | Toàn hệ thống tiếp tục hoàn tất thao tác | Mỗi thao tác hoàn tất trong số bước bị chặn |
-| Một luồng bị tạm dừng | Có thể chặn mọi luồng chờ khóa đó | Không giữ khóa bắt buộc để luồng khác tiến triển | Không làm mất cận bước của thao tác khác |
-| Starvation từng luồng | Có thể | Có thể | Không, xét số bước thuật toán của thao tác được chạy |
-| Worst-case một thao tác | Có thể không bị chặn trên | Một luồng có thể retry vô hạn | Có cận bước hữu hạn |
-| Độ phức tạp triển khai | Thường thấp hơn | Cao, cần xử lý CAS/reclamation | Thường cao nhất |
-| Ví dụ | Stack bảo vệ bằng mutex | Treiber stack | Bounded SPSC queue với thao tác try |
-| Dùng khi | Cần đơn giản, vùng tới hạn rõ | Tránh phụ thuộc vào owner khóa | Cần bảo đảm từng thao tác tiến triển |
+| Common mechanisms | Mutex, lock, condition variable | CAS, atomic read-modify-write | Non-blocking algorithm with per-operation step bound |
+| Progress guarantee | May wait for lock/resource | System-wide operations continue completing | Every operation finishes in bounded steps |
+| One thread paused | Can block all threads waiting for that lock | Holds no mandatory lock blocking other threads | Does not break step bounds of other operations |
+| Per-thread starvation | Possible | Possible | None, in terms of algorithmic steps executed |
+| Worst-case single operation | Potentially unbounded | One thread may retry indefinitely | Bounded finite step count |
+| Implementation complexity | Usually lower | High; must handle CAS/reclamation | Usually highest |
+| Example | Mutex-protected stack | Treiber stack | Bounded SPSC queue with try operations |
+| When to use | Simplicity needed, clear critical sections | Avoiding dependency on lock owners | Per-operation progress guarantees required |
 
-Có thể ghi nhớ thứ tự sức mạnh của các bảo đảm non-blocking:
+You can remember the hierarchy of non-blocking guarantees:
 
 ```text
 Wait-free
@@ -353,220 +353,220 @@ Lock-free
 Obstruction-free
 ```
 
-Wait-free kéo theo lock-free theo định nghĩa tiến triển chuẩn; lock-free mạnh hơn obstruction-free. Blocking không nằm trong chuỗi bảo đảm non-blocking này. Một mutex có thể công bằng hoặc có timeout, nhưng các thuộc tính đó là hợp đồng khác.
+Wait-free implies lock-free under standard progress definitions; lock-free is stronger than obstruction-free. Blocking sits outside this hierarchy of non-blocking guarantees. A mutex can be fair or have timeouts, yet those properties belong to a different contract.
 
-## 7. Linearizability, memory ordering và tính đúng đắn
+## 7. Linearizability, Memory Ordering, and Correctness
 
-Bảo đảm tiến triển chưa đủ để chứng minh cấu trúc dữ liệu đúng. Một triển khai concurrent cần chỉ ra thao tác được quan sát như thế nào và dữ liệu được công bố giữa các luồng ra sao.
+Progress guarantees alone do not prove a data structure is correct. A concurrent implementation must specify how operations are observed and how data is published across threads.
 
-### 7.1. Linearizability là thuộc tính riêng
+### 7.1. Linearizability Is a Separate Property
 
-Một queue có thể lock-free nhưng trả phần tử sai thứ tự FIFO nếu thuật toán cập nhật head/tail sai. Ngược lại, một queue dùng mutex có thể tuyến tính hóa hoàn toàn đúng nhưng blocking.
+A queue can be lock-free yet return elements out of FIFO order if the algorithm updates `head`/`tail` wrongly. Conversely, a mutex-based queue can be completely linearizable while blocking.
 
-Khi thiết kế, hãy xác định điểm tuyến tính hóa của mỗi thao tác:
+When designing, identify the linearization point of every operation:
 
-- Push: thời điểm phần tử trở thành một phần của cấu trúc.
-- Pop: thời điểm phần tử được loại khỏi cấu trúc.
-- Empty/full: thời điểm trạng thái được xác nhận.
-- Update map: thời điểm cặp key/value mới có hiệu lực.
+- Push: the moment the element becomes part of the structure.
+- Pop: the moment the element is removed from the structure.
+- Empty/full: the moment the state is confirmed.
+- Map update: the moment the new key/value pair takes effect.
 
-Với lock-based structure, vùng tới hạn thường tạo ra thứ tự tuần tự giữa các thao tác. Với lock-free structure, điểm tuyến tính hóa thường là một atomic CAS hoặc atomic store/load được xác định trong chứng minh.
+In lock-based structures, the critical section usually induces a sequential order among operations. In lock-free structures, the linearization point is typically an atomic CAS or atomic store/load established in the proof.
 
-### 7.2. Memory ordering
+### 7.2. Memory Ordering
 
-Atomic operation không chỉ quyết định thao tác có nguyên tử hay không; nó còn quy định cách các lần đọc/ghi khác được sắp thứ tự và nhìn thấy giữa các luồng.
+Atomic operations govern not only whether an access is atomic, but also how other reads and writes are ordered and made visible between threads.
 
-Các khái niệm thường gặp:
+Common concepts:
 
-- `relaxed`: bảo đảm tính nguyên tử của chính atomic object, không tự tạo quan hệ đồng bộ với dữ liệu khác.
-- `release`: công bố các thao tác trước nó cho reader đồng bộ phù hợp.
-- `acquire`: khi đọc thấy giá trị được công bố bằng release, các thao tác trước release trở nên nhìn thấy sau acquire.
-- `seq_cst`: cung cấp thứ tự nhất quán tuần tự toàn cục cho các thao tác seq_cst, thường dễ suy luận hơn nhưng có thể có chi phí.
+- `relaxed`: ensures atomicity of the atomic object itself; creates no synchronization with other data.
+- `release`: publishes preceding operations to properly synchronized readers.
+- `acquire`: upon reading a value published by `release`, operations before `release` become visible after `acquire`.
+- `seq_cst`: provides a global sequentially consistent total order across `seq_cst` operations, usually easier to reason about though potentially carrying overhead.
 
-Chọn memory order yếu hơn mức cần thiết có thể tạo data race hoặc đọc dữ liệu chưa được công bố. Chọn seq_cst cho mọi thứ có thể đơn giản hóa suy luận nhưng chưa chắc tối ưu. Cần bắt đầu từ mô hình đúng, sau đó tối ưu có chứng minh.
+Choosing a weaker memory order than necessary can cause data races or reading unpublished data. Choosing `seq_cst` everywhere simplifies reasoning yet may not be optimal. Start from a correct model, then optimize with proof.
 
-### 7.3. Atomic không đồng nghĩa với lock-free
+### 7.3. Atomic Does Not Mean Lock-Free
 
-Một thao tác atomic đảm bảo không có trạng thái đọc/ghi dở dang theo hợp đồng atomic. Nhưng implementation của atomic có thể dùng khóa nội bộ nếu phần cứng không hỗ trợ kiểu thao tác đó lock-free.
+An atomic operation guarantees no torn read/write state per the atomic contract. Yet the atomic implementation may use an internal lock if hardware does not support that type lock-free.
 
-Do đó:
+Therefore:
 
-- Atomic là thuộc tính của thao tác truy cập.
-- Lock-free là bảo đảm tiến triển của thuật toán/cài đặt.
-- Linearizable là bảo đảm về lịch sử thao tác được quan sát.
+- Atomic is a property of an access operation.
+- Lock-free is a progress guarantee of an algorithm/implementation.
+- Linearizable is a guarantee on the observed history of operations.
 
-Ba khái niệm liên quan nhưng không thể thay thế cho nhau.
+These three concepts are related, not interchangeable.
 
-## 8. Các mức tiến triển bổ sung
+## 8. Additional Progress Levels
 
-Ngoài ba thuật ngữ chính, một số tài liệu mô tả **obstruction-free**:
+Beyond the three main terms, literature often describes **obstruction-free**:
 
-Một thuật toán obstruction-free bảo đảm một thao tác hoàn tất nếu luồng đó chạy một mình đủ lâu mà không bị các luồng khác can thiệp. Nếu nhiều luồng liên tục tranh chấp, obstruction-free không nhất thiết bảo đảm toàn hệ thống vẫn tiến triển như lock-free.
+An obstruction-free algorithm guarantees an operation completes if that thread runs in isolation long enough without interference from other threads. If multiple threads contend continuously, obstruction-free does not guarantee the overall system continues making progress like lock-free.
 
-Khái niệm này giúp phân biệt:
+This concept helps distinguish:
 
-- Một luồng có thể hoàn tất khi không bị tranh chấp.
-- Toàn hệ thống chắc chắn có thao tác hoàn tất dù có tranh chấp.
-- Mỗi thao tác có cận bước riêng bất kể tranh chấp.
+- One thread can finish when uncontended.
+- The system as a whole is guaranteed to complete operations even under contention.
+- Every operation has its own step bound regardless of contention.
 
-Đó là các mức bảo đảm khác nhau, không phải ba cách gọi cho cùng một điều.
+These are distinct guarantee levels, not three names for the same thing.
 
-## 9. Chọn cơ chế theo workload
+## 9. Choosing a Mechanism by Workload
 
-Không nên chọn lock-free chỉ vì nó nghe có vẻ tiên tiến. Hãy xuất phát từ yêu cầu tiến triển và đặc tính workload.
+Do not pick lock-free merely because it sounds advanced. Start from progress requirements and workload characteristics.
 
-### 9.1. Khi mutex là lựa chọn tốt
+### 9.1. When a Mutex Is a Good Choice
 
-Dùng blocking/mutex khi:
+Use blocking/mutexes when:
 
-- Vùng tới hạn ngắn và tranh chấp thấp.
-- Nhiều trường cần cập nhật cùng nhau.
-- Đội phát triển ưu tiên code dễ kiểm chứng.
-- Có thể chấp nhận luồng chờ khóa.
-- Cần phối hợp với condition variable hoặc thao tác có thể block.
+- Critical sections are short and contention is low.
+- Multiple fields must be updated together.
+- The team prioritizes easily verifiable code.
+- Waiting on locks is acceptable.
+- Coordination with condition variables or blocking operations is needed.
 
-Một mutex tốt thường có fast path rất rẻ khi không tranh chấp; nó cũng tránh vòng lặp CAS liên tục đốt CPU khi contention cao.
+A good mutex typically has a very cheap uncontended fast path; it also avoids CAS loops continuously burning CPU under high contention.
 
-### 9.2. Khi lock-free có ích
+### 9.2. When Lock-Free Helps
 
-Cân nhắc lock-free khi:
+Consider lock-free when:
 
-- Một luồng bị dừng không nên giữ khóa chặn các luồng khác.
-- Cần tiến triển toàn hệ thống dưới tranh chấp.
-- Thao tác có thể diễn tả bằng một số atomic update rõ ràng.
-- Có chiến lược an toàn cho ABA và memory reclamation.
-- Có thể kiểm tra atomic primitive và allocator trên nền tảng đích.
+- A stalled thread must not hold a lock blocking other threads.
+- System-wide progress under contention is needed.
+- Operations can be expressed via a few clear atomic updates.
+- Safe strategies exist for ABA and memory reclamation.
+- Atomic primitives and the allocator can be verified on the target platform.
 
-Lock-free đặc biệt hữu ích trong queue, stack, free list và một số bảng băm concurrent, nhưng mỗi cấu trúc cần chứng minh riêng.
+Lock-free is particularly useful in queues, stacks, free lists, and certain concurrent hash tables, though each structure requires its own proof.
 
-### 9.3. Khi wait-free đáng đầu tư
+### 9.3. When Wait-Free Is Worth Investing In
 
-Cân nhắc wait-free khi:
+Consider wait-free when:
 
-- Mỗi thao tác cần cận số bước rõ ràng.
-- Starvation của một luồng là không chấp nhận được.
-- Hệ thống có deadline hoặc yêu cầu latency tail nghiêm ngặt.
-- Kích thước và số luồng có giới hạn đủ rõ để thiết kế thuật toán.
-- Có thể chấp nhận chi phí metadata, bộ nhớ và độ phức tạp cao hơn.
+- Every operation requires an explicit step-count bound.
+- Starvation of an individual thread is unacceptable.
+- The system has strict deadlines or tail-latency requirements.
+- Sizes and thread counts are bounded clearly enough to design the algorithm.
+- Higher metadata, memory, and complexity costs are acceptable.
 
-Một queue SPSC vòng có dung lượng cố định là trường hợp thuận lợi vì chỉ có một writer cho mỗi bộ đếm. Mở rộng sang MPMC (*multi-producer multi-consumer*) cần thuật toán khác; không thể chỉ bỏ giới hạn số luồng khỏi ví dụ SPSC.
+A fixed-capacity SPSC ring queue is a favorable case because there is only one writer per counter. Extending to MPMC (*multi-producer multi-consumer*) requires a different algorithm; one cannot simply remove the thread-count restriction from the SPSC example.
 
-## 10. Kiểm thử và đánh giá
+## 10. Testing and Evaluation
 
-Thuật toán concurrent khó kiểm thử hơn code tuần tự vì lỗi có thể chỉ xuất hiện ở một lịch chạy hiếm.
+Concurrent algorithms are harder to test than sequential code because bugs may surface only under rare schedules.
 
-### 10.1. Kiểm tra tính đúng đắn
+### 10.1. Verifying Correctness
 
-- Kiểm tra bất biến cấu trúc sau nhiều thao tác.
-- So sánh kết quả với mô hình tuần tự tham chiếu.
-- Ghi nhận lịch sử invocation/response để kiểm tra linearizability khi cần.
-- Kiểm tra các trường hợp rỗng, đầy, duplicate, wraparound và lỗi cấp phát.
-- Dùng stress test với nhiều số luồng và nhiều lịch xen kẽ.
+- Check structural invariants after many operations.
+- Compare results against a sequential reference model.
+- Record invocation/response histories to test linearizability where needed.
+- Test empty, full, duplicate, wraparound, and allocation-failure edge cases.
+- Use stress tests across varying thread counts and interleavings.
 
-### 10.2. Kiểm tra tiến triển
+### 10.2. Verifying Progress
 
-- Tạm dừng một luồng ngay sau khi nó đọc trạng thái dùng chung.
-- Kiểm tra các luồng khác có tiếp tục hoàn tất thao tác không.
-- Với lock-free, đo số lần CAS retry và kiểm tra có luồng nào bị starvation kéo dài.
-- Với wait-free, kiểm tra cận bước của từng thao tác theo giả định thuật toán.
-- Xác minh allocator, atomic primitive và cơ chế thu hồi bộ nhớ không đưa blocking trở lại.
+- Pause one thread immediately after it reads shared state.
+- Check whether other threads still complete operations.
+- For lock-free, measure CAS retry counts and check whether any thread suffers prolonged starvation.
+- For wait-free, verify step bounds of each operation against algorithmic assumptions.
+- Verify that the allocator, atomic primitives, and memory reclamation do not reintroduce blocking.
 
-Stress test không chứng minh được wait-free hay lock-free. Bảo đảm tiến triển cần lập luận thuật toán; test chỉ giúp phát hiện lỗi triển khai.
+Stress tests do not prove wait-freedom or lock-freedom. Progress guarantees require algorithmic reasoning; tests only help uncover implementation bugs.
 
-### 10.3. Benchmark đúng cách
+### 10.3. Proper Benchmarking
 
-Đo riêng:
+Measure separately:
 
-- Throughput toàn hệ thống.
-- Latency p50, p95, p99 và worst observed.
-- Số lần retry CAS.
-- Mức tranh chấp và phân bố công việc giữa các luồng.
-- CPU time, context switch và memory footprint.
-- Hiệu năng khi một luồng bị pause hoặc khi tải thay đổi.
+- System-wide throughput.
+- Latency p50, p95, p99, and worst observed.
+- CAS retry counts.
+- Contention levels and work distribution across threads.
+- CPU time, context switches, and memory footprint.
+- Performance when one thread is paused or load shifts.
 
-Một lock-free stack có throughput cao trong benchmark cân bằng có thể vẫn để một luồng starvation. Wait-free có thể có latency thao tác ổn định hơn nhưng throughput thấp hơn do thêm phối hợp. Cần đánh giá đúng chỉ tiêu ứng dụng.
+A lock-free stack with high throughput in a balanced benchmark may still starve one thread. Wait-free may have steadier per-operation latency yet lower throughput due to extra coordination. Evaluate against actual application metrics.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Nhầm lẫn | Điều cần hiểu |
+| Misconception | What to understand |
 |---|---|
-| Lock-free nghĩa là mọi luồng luôn tiến triển | Chỉ bảo đảm tiến triển toàn hệ thống; một luồng có thể starvation |
-| Wait-free nghĩa là thao tác luôn tức thời | Chỉ có cận số bước; thời gian thực còn phụ thuộc scheduler và phần cứng |
-| Có CAS là lock-free | Atomic primitive, allocator và mọi đường gọi phụ cũng phải đáp ứng tiến triển |
-| Atomic đồng nghĩa với linearizable | Atomicity của một biến không chứng minh toàn cấu trúc đúng |
-| Non-blocking nghĩa là không bao giờ retry | Lock-free thường dùng retry; wait-free mới có cận bước riêng |
-| Không dùng mutex thì không có deadlock hay lỗi bộ nhớ | Có thể gặp ABA, use-after-free, livelock do thiết kế sai và memory-order bug |
-| Mutex luôn chậm | Khi ít tranh chấp, mutex có thể nhanh và dễ bảo trì |
-| SPSC queue dùng được cho nhiều producer | Mỗi producer/consumer bổ sung làm thay đổi quyền sở hữu index và thuật toán |
-| Wait-free bảo đảm deadline wall-clock | Scheduler có thể không chạy luồng; guarantee nói về số bước thuật toán |
-| Lock-free tự động công bằng | Không có bảo đảm fairness nếu không nêu rõ thêm |
+| Lock-free means every thread always progresses | Only guarantees system-wide progress; an individual thread can starve |
+| Wait-free means operations are always instantaneous | Only bounds step count; wall-clock time still depends on scheduler and hardware |
+| Having CAS makes it lock-free | Atomic primitives, allocators, and all auxiliary paths must also satisfy progress |
+| Atomic means linearizable | Atomicity of one variable does not prove the whole structure correct |
+| Non-blocking means never retrying | Lock-free commonly retries; wait-free adds per-operation step bounds |
+| Without mutexes there are no deadlocks or memory bugs | Can still hit ABA, use-after-free, livelock from bad design, and memory-order bugs |
+| Mutexes are always slow | Under low contention, mutexes can be fast and easy to maintain |
+| An SPSC queue works for multiple producers | Additional producers/consumers break index ownership and algorithm correctness |
+| Wait-free guarantees wall-clock deadlines | The scheduler may not run a thread; the guarantee covers algorithmic steps |
+| Lock-free is automatically fair | No fairness guarantee exists unless explicitly designed and specified |
 
-## 12. Bài tập tự luyện và gợi ý
+## 12. Practice Exercises and Hints
 
-**Bài 1 — Blocking.** Một luồng giữ mutex rồi bị pause. Điều gì xảy ra với luồng khác cần cùng mutex?
+**Exercise 1 — Blocking.** A thread holds a mutex and gets paused. What happens to other threads needing the same mutex?
 
-*Gợi ý:* Chúng có thể phải chờ cho tới khi owner chạy lại và nhả khóa.
+*Hint:* They may have to wait until the owner runs again and releases the lock.
 
-**Bài 2 — Lock-free.** Vì sao lock-free không bảo đảm mọi luồng hoàn tất?
+**Exercise 2 — Lock-free.** Why does lock-free not guarantee every thread completes?
 
-*Gợi ý:* Một luồng có thể liên tục thua CAS; chỉ cần toàn hệ thống vẫn có thao tác hoàn tất.
+*Hint:* One thread can repeatedly lose CAS races; it suffices that the system as a whole keeps completing operations.
 
-**Bài 3 — Wait-free.** Khác biệt quan trọng nhất giữa lock-free và wait-free là gì?
+**Exercise 3 — Wait-free.** What is the most important difference between lock-free and wait-free?
 
-*Gợi ý:* Wait-free có cận số bước cho từng thao tác; lock-free chỉ có bảo đảm tiến triển toàn hệ thống.
+*Hint:* Wait-free bounds the step count of each operation; lock-free guarantees only system-wide progress.
 
-**Bài 4 — CAS.** CAS thành công khi nào?
+**Exercise 4 — CAS.** When does CAS succeed?
 
-*Gợi ý:* Khi giá trị hiện tại của location bằng expected; khi đó nó nguyên tử thay bằng desired.
+*Hint:* When the current value at `location` equals `expected`; it then atomically replaces it with `desired`.
 
-**Bài 5 — Treiber push.** Vì sao node mới phải cập nhật next theo head vừa đọc trong mỗi lần thử?
+**Exercise 5 — Treiber push.** Why must the new node update `next` to the newly read `head` on every attempt?
 
-*Gợi ý:* Head có thể đổi sau lần đọc trước; CAS thất bại thì cần dựng lại liên kết theo head mới.
+*Hint:* `head` may have changed since the previous read; on CAS failure, the link must be rebuilt against the new `head`.
 
-**Bài 6 — Linearization point.** Trong Treiber push, thời điểm nào làm node mới trở thành head?
+**Exercise 6 — Linearization point.** In Treiber push, what moment makes the new node become `head`?
 
-*Gợi ý:* CAS thành công cập nhật head.
+*Hint:* The successful CAS updating `head`.
 
-**Bài 7 — ABA.** Tại sao con trỏ có thể bằng giá trị cũ nhưng cấu trúc đã thay đổi?
+**Exercise 7 — ABA.** Why can a pointer equal an old value even though the structure changed?
 
-*Gợi ý:* Node có thể bị gỡ, thay đổi trạng thái rồi địa chỉ được tái sử dụng; CAS chỉ so giá trị hiện tại.
+*Hint:* A node can be removed, state altered, and the address reused; CAS compares only the current value.
 
-**Bài 8 — Memory reclamation.** Vì sao pop không thể luôn delete node ngay sau CAS?
+**Exercise 8 — Memory reclamation.** Why can `pop` not always delete a node immediately after CAS?
 
-*Gợi ý:* Luồng khác có thể vẫn đang đọc node đó; giải phóng sớm gây use-after-free.
+*Hint:* Another thread might still be reading that node; freeing early causes use-after-free.
 
-**Bài 9 — Starvation.** Một thuật toán lock-free có thể để một luồng retry mãi trong khi luồng khác thành công không?
+**Exercise 9 — Starvation.** Can a lock-free algorithm leave one thread retrying forever while other threads succeed?
 
-*Gợi ý:* Có; đó là lý do lock-free không đồng nghĩa wait-free hoặc fair.
+*Hint:* Yes; that is why lock-free does not imply wait-free or fair.
 
-**Bài 10 — SPSC.** Vì sao queue vòng ví dụ chỉ cho một producer và một consumer?
+**Exercise 10 — SPSC.** Why does the example ring queue allow only one producer and one consumer?
 
-*Gợi ý:* Chỉ có một luồng ghi tail và một luồng ghi head; thêm writer sẽ tạo tranh chấp trên index và slot.
+*Hint:* Only one thread writes `tail` and one thread writes `head`; adding writers creates contention over indices and slots.
 
-**Bài 11 — Wait-free try operation.** Vì sao `try_push` trả FULL có thể wait-free, nhưng `push` chờ đến khi có chỗ có thể không?
+**Exercise 11 — Wait-free try operation.** Why can `try_push` returning `FULL` be wait-free, while a `push` waiting until space opens may not be?
 
-*Gợi ý:* `try_push` có số bước hữu hạn và trả kết quả; `push` có thể lặp vô hạn khi consumer không lấy dữ liệu.
+*Hint:* `try_push` takes a finite number of steps and returns; `push` can loop indefinitely if the consumer stops taking data.
 
-**Bài 12 — Memory ordering.** Producer ghi slot rồi công bố tail bằng release. Consumer cần dùng acquire ở đâu?
+**Exercise 12 — Memory ordering.** The producer writes a slot and publishes `tail` with `release`. Where must the consumer use `acquire`?
 
-*Gợi ý:* Khi đọc tail để thấy phần tử mới đã được công bố.
+*Hint:* When reading `tail` to observe the newly published element.
 
-**Bài 13 — Atomic.** Một atomic type dùng khóa nội bộ có đủ để chứng minh thuật toán lock-free không?
+**Exercise 13 — Atomics.** Is an atomic type using an internal lock enough to prove an algorithm lock-free?
 
-*Gợi ý:* Không; cần kiểm tra triển khai atomic có thật sự lock-free trên nền tảng mục tiêu.
+*Hint:* No; check that the atomic implementation is genuinely lock-free on the target platform.
 
-**Bài 14 — Linearizability.** Một thuật toán lock-free nhưng pop trả sai phần tử có được coi là cấu trúc dữ liệu đúng không?
+**Exercise 14 — Linearizability.** Is a lock-free algorithm whose `pop` returns the wrong element considered a correct data structure?
 
-*Gợi ý:* Không; progress guarantee không thay thế chứng minh tính đúng đắn/linearizability.
+*Hint:* No; progress guarantees do not replace correctness/linearizability proofs.
 
-**Bài 15 — Chọn cơ chế.** Một queue có một producer, một consumer, capacity cố định và cần thao tác có cận bước. Hướng nào phù hợp để xem xét?
+**Exercise 15 — Choosing a mechanism.** A queue has one producer, one consumer, fixed capacity, and requires bounded-step operations. What direction fits?
 
-*Gợi ý:* Bounded SPSC ring queue với try_push/try_pop và atomic load/store đã xác minh lock-free.
+*Hint:* Bounded SPSC ring queue with `try_push`/`try_pop` and atomic loads/stores verified lock-free.
 
-**Bài 16 — Chọn cơ chế.** Một cấu trúc cập nhật nhiều trường cùng lúc, tranh chấp thấp và không có yêu cầu latency nghiêm ngặt. Vì sao mutex có thể là lựa chọn tốt?
+**Exercise 16 — Choosing a mechanism.** A structure updates multiple fields together, has low contention, and no strict latency requirements. Why can a mutex be a good choice?
 
-*Gợi ý:* Nó bảo vệ invariant nhiều trường đơn giản, ít overhead khi không tranh chấp và dễ kiểm chứng.
+*Hint:* It protects multi-field invariants simply, has low uncontended overhead, and is easy to verify.
 
 ---
 
-**Điểm cần nắm:** Blocking cho phép luồng chờ khóa hoặc tài nguyên; mutex thường đơn giản nhưng owner bị dừng có thể chặn các luồng khác. Lock-free bảo đảm toàn hệ thống tiếp tục hoàn tất thao tác, nhưng một luồng riêng lẻ vẫn có thể starvation và CAS cần xử lý ABA cùng thu hồi bộ nhớ. Wait-free mạnh hơn: mỗi thao tác có cận số bước hữu hạn, như try operation trên bounded SPSC queue với các giả định rõ ràng. Linearizability, memory ordering và progress guarantee là các vấn đề riêng cần được chứng minh. Hãy chọn cơ chế dựa trên yêu cầu tiến triển, workload, fairness, latency, quản lý bộ nhớ và độ phức tạp bảo trì.
+**Key takeaways:** Blocking lets threads wait for locks or resources; mutexes are usually simple, though a stalled owner can block other threads. Lock-free guarantees the system as a whole keeps completing operations, yet an individual thread can still starve and CAS requires handling ABA and memory reclamation. Wait-free is stronger: every operation has a bounded finite step count, as in try operations on a bounded SPSC queue under explicit assumptions. Linearizability, memory ordering, and progress guarantees are separate properties that each require proof. Choose mechanisms based on progress needs, workload, fairness, latency, memory management, and maintenance complexity.

@@ -1,14 +1,14 @@
-# Tính stateless không loại bỏ trạng thái bảo mật
+# Being stateless does not eliminate security state
 
-> Một API có thể xử lý mỗi request độc lập mà vẫn phải biết người dùng có còn hoạt động hay không, họ được phép truy cập đối tượng nào, đơn hàng đang ở trạng thái gì và giới hạn sử dụng còn bao nhiêu. **Stateless là cách tổ chức giao tiếp giữa các request; nó không có nghĩa hệ thống không có trạng thái bảo mật.**
+> An API can process each request independently and still need to know whether a user remains active, which objects they are allowed to access, what state an order is in, and how much usage quota remains. **Statelessness is how communication between requests is structured; it does not mean the system has no security state.**
 
-Trong API Security, nếu đồng nhất “stateless” với “không cần lưu trạng thái”, hệ thống rất dễ tin vào thông tin cũ trong token, bỏ sót quyền truy cập ở mức đối tượng, cho phép lặp lại thao tác nhạy cảm hoặc áp dụng giới hạn tài nguyên không nhất quán giữa các máy chủ.
+In API Security, equating "stateless" with "no state needs to be stored" makes it easy for a system to trust stale information inside tokens, miss object-level access controls, allow sensitive operations to be replayed, or enforce resource limits inconsistently across servers.
 
-## 1. Hiểu đúng về stateless
+## 1. Understanding statelessness accurately
 
-HTTP được thiết kế theo mô hình stateless: một request không mặc nhiên phụ thuộc vào request trước đó. Máy chủ nhận request, xử lý và trả response; giao thức không yêu cầu máy chủ phải nhớ toàn bộ cuộc hội thoại của client.
+HTTP is designed around a stateless model: one request does not inherently depend on the previous request. The server receives a request, processes it, and returns a response; the protocol does not require the server to remember a client's entire conversation.
 
-Một API thường tận dụng đặc tính này bằng cách yêu cầu mỗi request mang đủ thông tin để xác định ngữ cảnh, chẳng hạn:
+An API typically leverages this property by requiring each request to carry enough information to establish context, such as:
 
 ```http
 GET /api/orders/ord-782 HTTP/1.1
@@ -17,67 +17,67 @@ Authorization: Bearer eyJ...
 Accept: application/json
 ```
 
-Access token cho phép API xác định chủ thể và một số thuộc tính đã được cấp tại thời điểm phát hành. Máy chủ có thể xác minh chữ ký token mà không cần giữ một HTTP session riêng cho từng client.
+An access token lets the API identify the principal and certain attributes granted at issuance time. The server can verify the token's signature without maintaining a per-client HTTP session.
 
-Tuy nhiên, cần phân biệt ba khái niệm:
+However, three concepts must be distinguished:
 
-| Khái niệm | Ý nghĩa | Điều không thể suy ra |
+| Concept | Meaning | What cannot be inferred |
 |---|---|---|
-| HTTP stateless | Request được xử lý độc lập ở cấp giao thức | Ứng dụng không có dữ liệu thay đổi theo thời gian |
-| Không dùng server-side session | Máy chủ không cần lưu một session hội thoại cho từng client | Không cần tra cứu tài khoản, quyền hoặc dữ liệu nghiệp vụ |
-| JWT tự chứa thông tin | Token mang các claim có thể được xác minh bằng chữ ký | Mọi claim luôn mới nhất hoặc token không thể bị thu hồi |
+| Stateless HTTP | Requests are processed independently at the protocol level | That the application has no data changing over time |
+| No server-side session | The server does not need to store a conversational session per client | That there is no need to look up accounts, permissions, or business data |
+| Self-contained JWT | The token carries claims verifiable via a signature | That every claim is always up to date or that the token cannot be revoked |
 
-Một hệ thống stateless ở lớp giao tiếp vẫn có thể sử dụng cơ sở dữ liệu, Redis, dịch vụ định danh, policy engine và kho sự kiện. Các thành phần này lưu trạng thái cần thiết để đưa ra quyết định bảo mật.
+A system that is stateless at the communication layer can still rely on databases, Redis, identity services, policy engines, and event stores. These components hold the state needed to make security decisions.
 
-## 2. Những trạng thái bảo mật vẫn tồn tại
+## 2. Security state that still exists
 
-Trạng thái bảo mật là dữ liệu có thể thay đổi và ảnh hưởng đến việc một request có được chấp nhận hay không. Một số nhóm thường gặp:
+Security state is data that can change over time and affects whether a request should be accepted. Common categories include:
 
-| Nhóm trạng thái | Ví dụ | Quyết định bị ảnh hưởng |
+| State category | Examples | Decision affected |
 |---|---|---|
-| Vòng đời danh tính | Tài khoản đang hoạt động, bị khóa, đã vô hiệu hóa; mật khẩu vừa được đặt lại | Có chấp nhận danh tính và thông tin xác thực hay không |
-| Quyền hiện tại | Vai trò, scope, quyền theo tổ chức, quyền được ủy quyền | Chủ thể có được gọi chức năng hoặc thực hiện hành động hay không |
-| Quan hệ với dữ liệu | Chủ sở hữu bản ghi, thành viên tenant, người được chia sẻ tài liệu | Chủ thể có được đọc hoặc sửa đúng đối tượng hay không |
-| Trạng thái nghiệp vụ | Đơn hàng chờ duyệt, thanh toán đã hoàn tất, yêu cầu đã bị hủy | Hành động có hợp lệ tại thời điểm hiện tại hay không |
-| Phiên và token | Token bị thu hồi, refresh token đã dùng, phiên đăng nhập bị kết thúc | Thông tin xác thực còn hiệu lực hay không |
-| Chống lạm dụng | Số request trong cửa sổ thời gian, số lần đăng nhập sai, hạn mức còn lại | Request có vượt ngưỡng hoặc cần thêm bước xác minh hay không |
-| Tính toàn vẹn thao tác | Idempotency key đã được xử lý, nonce đã xuất hiện | Request có phải là thao tác lặp hoặc phát lại hay không |
+| Identity lifecycle | Account active, locked, or disabled; password recently reset | Whether to accept the identity and credentials |
+| Current permissions | Roles, scopes, organization permissions, delegated permissions | Whether the principal may call the function or perform the action |
+| Data relationships | Record owner, tenant member, document share recipient | Whether the principal may read or modify the specific object |
+| Business state | Order pending approval, payment completed, request canceled | Whether the action is valid at this point in time |
+| Sessions and tokens | Revoked token, used refresh token, terminated login session | Whether the credentials remain valid |
+| Anti-abuse | Request count in a time window, failed login attempts, remaining quota | Whether the request exceeds thresholds or requires extra verification |
+| Operation integrity | Processed idempotency key, previously seen nonce | Whether the request is a duplicate or replayed operation |
 
-Không phải request nào cũng cần đọc tất cả các nhóm trạng thái. API cần xác định nhóm nào liên quan đến endpoint và lấy dữ liệu từ nguồn có thẩm quyền tương ứng.
+Not every request needs to read all state categories. The API must determine which categories apply to each endpoint and fetch data from the corresponding authoritative source.
 
-Ví dụ, endpoint `GET /orders/{id}` cần xác minh token, trạng thái tài khoản, quyền đọc và quan hệ giữa người gọi với đơn hàng. Endpoint `POST /payments/{id}/capture` còn phải kiểm tra trạng thái thanh toán, quyền thực hiện thao tác, hạn mức và khả năng request đã được xử lý trước đó.
+For example, `GET /orders/{id}` needs to verify the token, account status, read permission, and the caller's relationship to the order. `POST /payments/{id}/capture` must additionally verify payment status, authority to perform the capture, quota/limits, and whether the request has already been processed.
 
-## 3. Token tự chứa không đồng nghĩa với quyền luôn mới nhất
+## 3. Self-contained tokens do not mean permissions are always current
 
-JWT thường chứa các claim như `sub`, `iss`, `aud`, `exp`, `jti`, `scope` hoặc `tenant_id`. Chữ ký giúp API phát hiện token bị sửa đổi; các claim giúp API biết token được phát hành cho ai, bởi ai, dùng ở đâu và trong khoảng thời gian nào.
+JWTs often carry claims such as `sub`, `iss`, `aud`, `exp`, `jti`, `scope`, or `tenant_id`. The signature lets the API detect tampering; the claims tell the API who the token was issued for, by whom, where it should be used, and within what time window.
 
-Điểm quan trọng là claim phản ánh thông tin tại thời điểm token được phát hành. Giả sử một quản trị viên được cấp token có claim `role=ADMIN` lúc 09:00. Đến 09:05, quản trị viên bị gỡ quyền hoặc tài khoản bị khóa. Nếu API chỉ kiểm tra chữ ký và hạn `exp` của token, token vẫn có thể được chấp nhận cho đến khi hết hạn.
+Crucially, claims reflect information at the moment the token was issued. Suppose an administrator receives a token with `role=ADMIN` at 09:00. At 09:05, the administrator's privileges are revoked or their account is locked. If the API only verifies the token signature and `exp` timestamp, the token may still be accepted until it expires.
 
-Đây là vấn đề **độ mới của trạng thái**. Chữ ký hợp lệ chứng minh token chưa bị sửa đổi; nó không chứng minh các quyền bên trong token vẫn đúng với dữ liệu hiện tại.
+This is the **state freshness** problem. A valid signature proves the token has not been tampered with; it does not prove that the permissions inside the token still match current data.
 
-### Chọn cách quản lý hiệu lực token
+### Choosing how to manage token validity
 
-Các hệ thống có thể kết hợp một hoặc nhiều cách sau:
+Systems can combine one or more of the following approaches:
 
-| Cách làm | Cách hoạt động | Đánh đổi chính |
+| Approach | How it works | Primary trade-off |
 |---|---|---|
-| Access token có thời hạn ngắn | Giảm khoảng thời gian token cũ còn được chấp nhận | Người dùng có thể phải làm mới token thường xuyên hơn |
-| Token introspection | API hỏi máy chủ định danh xem token còn hiệu lực không | Tăng phụ thuộc mạng và độ trễ vào dịch vụ định danh |
-| Danh sách thu hồi theo `jti` | Lưu mã token bị thu hồi và kiểm tra khi nhận request | Cần kho trạng thái dùng chung và chính sách dọn dữ liệu hết hạn |
-| Token version hoặc security stamp | So sánh phiên bản trong token với phiên bản hiện tại của tài khoản | Phải truy xuất hoặc cache phiên bản hiện tại |
-| Kiểm tra quyền hiện tại tại thời điểm hành động | Đọc quyền từ nguồn dữ liệu có thẩm quyền trước thao tác nhạy cảm | Tốn thêm truy vấn và cần xử lý lỗi của nguồn dữ liệu |
+| Short-lived access tokens | Reduces the window during which stale tokens remain accepted | Clients/users may need to refresh tokens more frequently |
+| Token introspection | The API asks the identity server whether the token is still active | Increases network dependency and latency toward the identity service |
+| Revocation list by `jti` | Stores revoked token IDs and checks them on incoming requests | Requires a shared state store and expiration cleanup policies |
+| Token version or security stamp | Compares a version in the token against the account's current version | Requires querying or caching the current version |
+| Live permission check at action time | Reads permissions from an authoritative data source before sensitive operations | Adds query overhead and requires handling data-source failures |
 
-Không có lựa chọn nào miễn phí. Token sống lâu và chỉ xác minh cục bộ có độ trễ thấp, nhưng thu hồi quyền tức thời khó hơn. Kiểm tra trạng thái trực tiếp giúp quyết định mới hơn, nhưng tăng chi phí và phụ thuộc vào dịch vụ lưu trạng thái. Thiết kế cần dựa trên mức độ rủi ro của endpoint.
+No option is free. Long-lived tokens verified solely locally offer low latency, yet immediate revocation is harder. Direct state checks yield fresher decisions, yet increase cost and dependency on state stores. Designs must reflect the risk level of each endpoint.
 
-Với thao tác nhạy cảm như thay đổi thông tin thanh toán, cấp quyền quản trị, xuất dữ liệu lớn hoặc phê duyệt giao dịch, không nên dựa duy nhất vào một claim quyền có thể đã cũ. Có thể yêu cầu kiểm tra quyền hiện tại, xác minh lại danh tính hoặc xác nhận bổ sung theo chính sách của hệ thống.
+For sensitive actions such as changing payout details, granting admin privileges, exporting bulk data, or approving transactions, do not rely solely on a potentially stale permission claim. Enforce live permission checks, re-authentication, or step-up confirmation per system policy.
 
-## 4. Xác thực mỗi request chưa đủ: phải phân quyền trên từng đối tượng
+## 4. Per-request authentication is not enough: enforce per-object authorization
 
-Xác thực trả lời câu hỏi “ai đang gửi request?”. Phân quyền trả lời “chủ thể này được phép làm gì trên tài nguyên cụ thể nào?”. Hai bước này có liên quan nhưng không thay thế nhau.
+Authentication answers "who is sending the request?". Authorization answers "what is this principal allowed to do on which specific resource?". These two steps are related, not interchangeable.
 
-Một token hợp lệ có thể chứng minh người gọi là `user-17`. Nó không tự chứng minh người đó được đọc mọi đơn hàng trong hệ thống. Nếu API chỉ kiểm tra `isAuthenticated()` rồi tải bản ghi theo ID do client cung cấp, endpoint có thể mắc lỗi Broken Object Level Authorization (BOLA).
+A valid token proves the caller is `user-17`. It does not automatically prove that user may read every order in the system. If an API only checks `isAuthenticated()` and loads a record by a client-supplied ID, the endpoint can suffer from Broken Object Level Authorization (BOLA).
 
-Ví dụ, endpoint đọc đơn hàng cần ràng buộc truy vấn với tenant hoặc phạm vi truy cập của người gọi:
+For example, an order read endpoint must bind the query to the caller's tenant or access scope:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -98,25 +98,25 @@ public OrderDto getOrder(
 }
 ```
 
-Đây là ví dụ minh họa. Trong ứng dụng thực tế, cách lấy tenant và kiểm tra quyền phải phù hợp với mô hình dữ liệu, chính sách ẩn tài nguyên và cơ chế phân quyền của hệ thống.
+This is an illustrative example. In production applications, how tenant context is resolved and how permissions are enforced must match your data model, resource-hiding policy, and authorization mechanism.
 
-Một số nguyên tắc cần giữ:
+Principles to uphold:
 
-- Không xem ID tài nguyên, `tenant_id` hoặc `user_id` do client gửi là bằng chứng về quyền sở hữu.
-- Kiểm tra quyền ở mức đối tượng trên mọi endpoint đọc, cập nhật, xóa, tải tệp hoặc thực hiện hành động với tài nguyên.
-- Khi hệ thống có nhiều tenant, ràng buộc tenant phải được áp dụng xuyên suốt truy vấn và thao tác ghi; không chỉ kiểm tra ở giao diện hoặc một endpoint.
-- Chỉ trả về các trường dữ liệu mà chủ thể được phép xem. Quyền truy cập một đối tượng không mặc nhiên đồng nghĩa quyền đọc mọi thuộc tính của đối tượng đó.
-- Kiểm tra quyền lại ở thời điểm thực hiện thao tác có rủi ro cao, nhất là khi quyền có thể bị thay đổi trong lúc request đang chạy.
+- Never treat client-supplied resource IDs, `tenant_id`, or `user_id` as proof of ownership.
+- Enforce object-level authorization on every endpoint that reads, updates, deletes, downloads files, or performs actions on a resource.
+- In multi-tenant systems, tenant constraints must apply consistently across queries and writes—not just in the UI or a single endpoint.
+- Return only the data fields the principal is permitted to view. Access to an object does not automatically grant permission to read all of its properties.
+- Re-verify permissions at execution time for high-risk actions, especially when permissions could change while a request is in flight.
 
-Việc token chứa `tenant_id` có thể giúp định tuyến hoặc tạo ngữ cảnh ban đầu. Quan hệ thực tế giữa chủ thể, tenant và tài nguyên vẫn cần được đối chiếu với dữ liệu có thẩm quyền.
+Having `tenant_id` in a token can aid routing or establish initial context. The actual relationship among principal, tenant, and resource still must be verified against authoritative data.
 
-## 5. Trạng thái nghiệp vụ quyết định hành động có hợp lệ hay không
+## 5. Business state determines whether an action is valid
 
-Một request có thể đến từ người dùng đã xác thực và có quyền chức năng, nhưng hành động vẫn không hợp lệ vì đối tượng đã chuyển sang trạng thái khác.
+A request may come from an authenticated user with functional permission, yet the action may still be invalid because the object has moved to a different state.
 
-Ví dụ, nhân viên có quyền duyệt đơn hàng. Đơn hàng `ord-782` đang ở trạng thái `PENDING`, nên thao tác duyệt có thể hợp lệ. Nhưng nếu một nhân viên khác đã duyệt hoặc hủy đơn trước đó, request đến sau không được tiếp tục dựa trên trạng thái cũ mà client nhìn thấy.
+For example, an employee has permission to approve orders. Order `ord-782` is currently `PENDING`, so approval may be valid. However, if another employee already approved or canceled the order moments earlier, a subsequent request must not proceed based on stale state seen by the client.
 
-Nên mô hình hóa các chuyển trạng thái được phép một cách rõ ràng:
+Model allowed state transitions explicitly:
 
 ```text
 PENDING  --approve-->  APPROVED
@@ -125,16 +125,16 @@ PENDING  --cancel-->   CANCELLED
 APPROVED --ship---->   SHIPPED
 ```
 
-Mỗi chuyển trạng thái cần kiểm tra đồng thời:
+Every state transition must verify all of the following together:
 
-1. Chủ thể có quyền thực hiện hành động trên đối tượng này không?
-2. Trạng thái hiện tại của đối tượng có cho phép chuyển trạng thái không?
-3. Điều kiện nghiệp vụ liên quan, như hạn mức, thời hạn hoặc phê duyệt bổ sung, có còn thỏa mãn không?
-4. Một request khác có vừa thay đổi đối tượng hay thực hiện cùng thao tác không?
+1. Does the principal have permission to perform the action on this object?
+2. Does the object's current state permit the transition?
+3. Do related business conditions—such as limits, deadlines, or secondary approvals—still hold?
+4. Has another request just modified the object or executed the same operation?
 
-Kiểm tra rồi cập nhật theo hai bước tách rời có thể tạo ra race condition. Hai request cùng đọc trạng thái `PENDING`, cùng vượt qua kiểm tra, rồi cùng thực hiện thao tác. Cần bảo vệ chuyển trạng thái bằng transaction, khóa phù hợp hoặc cập nhật có điều kiện.
+Checking and updating in two separate steps creates a race condition. Two requests can both read `PENDING`, both pass validation, and both execute the operation. Protect state transitions with transactions, appropriate locking, or conditional updates.
 
-Ví dụ SQL dùng điều kiện trạng thái:
+Example SQL using a state condition:
 
 ```sql
 UPDATE orders
@@ -144,15 +144,15 @@ WHERE id = :order_id
   AND status = 'PENDING';
 ```
 
-Ứng dụng phải kiểm tra số dòng được cập nhật. Nếu bằng `0`, đối tượng có thể không tồn tại trong phạm vi truy cập hoặc trạng thái đã thay đổi; API cần trả kết quả phù hợp với chính sách tiết lộ thông tin của hệ thống. Việc kiểm tra quyền và cập nhật cũng cần được đặt trong một ranh giới transaction nhất quán để tránh lỗi kiểm tra xong nhưng dữ liệu đã đổi trước khi ghi.
+The application must check the affected row count. If it is `0`, either the object does not exist within the caller's scope or its state has already changed; the API must respond according to the system's information-disclosure policy. Authorization checks and updates must also sit within a consistent transaction boundary so data cannot change between validation and persistence.
 
-## 6. Chống phát lại và bảo đảm thao tác không bị thực hiện lặp
+## 6. Replay protection and ensuring operations are not duplicated
 
-Một API stateless có thể nhận cùng một request nhiều lần. Điều này xảy ra do client retry khi timeout, proxy gửi lại request hoặc một request bị kẻ tấn công phát lại.
+A stateless API can receive the same request multiple times. This happens when clients retry after timeouts, proxies retransmit requests, or attackers replay captured requests.
 
-Với thao tác chỉ đọc, việc lặp lại thường ít rủi ro hơn. Với tạo đơn, chuyển tiền, thanh toán hoặc cấp quyền, lặp lại có thể gây ra hậu quả đáng kể.
+For read-only operations, repetition usually carries lower risk. For creating orders, transferring funds, processing payments, or granting permissions, duplicate execution can cause severe consequences.
 
-**Idempotency key** là một cách quản lý trạng thái để nhận diện các lần gửi lại của cùng một thao tác. Client gửi một khóa duy nhất trong phạm vi thao tác; máy chủ lưu khóa cùng kết quả xử lý. Khi nhận lại khóa đã được xử lý, máy chủ trả kết quả đã lưu hoặc trạng thái đang xử lý theo hợp đồng API, thay vì tạo hiệu ứng phụ lần nữa.
+An **idempotency key** is a state-management pattern to recognize retries of the same operation. The client sends a key unique to the scope of the operation; the server stores the key alongside its processing outcome. Upon receiving an already-processed key, the server returns the stored result or an in-progress status per the API contract instead of applying side effects again.
 
 ```http
 POST /api/payments
@@ -163,23 +163,23 @@ Content-Type: application/json
 {"orderId":"ord-782","amount":1250000}
 ```
 
-Kho idempotency cần xác định phạm vi khóa, thời gian lưu, cách xử lý hai request đồng thời và cách ràng buộc khóa với chủ thể cùng nội dung request. Nếu cùng một khóa được dùng lại với payload khác, API nên từ chối thay vì coi đó là cùng thao tác.
+The idempotency store must define key scope, retention duration, handling of concurrent duplicate requests, and binding of the key to both the principal and request payload. If the same key is reused with a different payload, the API should reject the request rather than treating it as the same operation.
 
-Với giao thức yêu cầu chống phát lại ở mức thông điệp, có thể cần timestamp, nonce, chữ ký request hoặc cơ chế ràng buộc token với client. Nonce đã dùng phải được ghi nhận trong một khoảng thời gian phù hợp để máy chủ phát hiện request lặp. Chỉ kiểm tra timestamp không đủ nếu cùng một request vẫn có thể được phát lại nhiều lần trong cửa sổ thời gian chấp nhận.
+For protocols requiring message-level replay protection, timestamps, nonces, request signatures, or client-bound tokens may be required. Used nonces must be recorded over an appropriate window so the server can detect duplicates. Checking timestamps alone is insufficient if the exact same request can still be replayed multiple times within the accepted window.
 
-## 7. Giới hạn tài nguyên cũng cần trạng thái dùng chung
+## 7. Resource limits also require shared state
 
-Rate limiting, giới hạn số lần đăng nhập sai, giới hạn kích thước hoặc số lượng tài nguyên tạo mới đều dựa trên dữ liệu tích lũy qua nhiều request.
+Rate limiting, failed-login lockouts, and limits on newly created resources' size or count all rely on state accumulated across multiple requests.
 
-Nếu mỗi instance API tự đếm trong bộ nhớ, người dùng có thể nhận thêm hạn mức khi request được phân phối sang instance khác. Khởi động lại instance cũng có thể xóa bộ đếm. Với hệ thống nhiều máy chủ, bộ đếm cần được chia sẻ hoặc được quản lý bởi một lớp chuyên trách, chẳng hạn Redis hay API gateway.
+If each API instance counts in local memory, callers can gain extra quota whenever requests are routed to different instances. Instance restarts also wipe local counters. In multi-server systems, counters must be shared or managed by a dedicated layer such as Redis or an API gateway.
 
-Khóa giới hạn phải phản ánh đúng chính sách: theo IP, tài khoản, API key, tenant, endpoint hoặc kết hợp nhiều chiều. Chỉ giới hạn theo IP có thể ảnh hưởng người dùng chung mạng; chỉ giới hạn theo tài khoản có thể bỏ sót lạm dụng phân tán qua nhiều tài khoản.
+Rate-limit keys must reflect actual policy: by IP, account, API key, tenant, endpoint, or a combination of dimensions. Limiting solely by IP can penalize legitimate users sharing a network; limiting solely by account can miss distributed abuse across many accounts.
 
-Đối với thao tác tiêu thụ hạn mức, cần cập nhật bộ đếm theo cách nguyên tử để hai request đồng thời không cùng nhìn thấy một lượng hạn mức còn lại rồi đều được chấp nhận. Hệ thống cũng cần xác định hành vi khi kho đếm bị lỗi: từ chối tạm thời, dùng hạn mức dự phòng hay chuyển sang chế độ giới hạn nghiêm ngặt hơn, tùy mức độ rủi ro của endpoint.
+For quota-consuming actions, update counters atomically so two concurrent requests do not observe the same remaining balance and both get admitted. Systems must also define fallback behavior when the counter store fails: temporary rejection, fallback quotas, or stricter throttling, depending on endpoint risk.
 
-## 8. Đưa trạng thái bảo mật vào luồng xử lý request
+## 8. Integrating security state into the request flow
 
-Một luồng xử lý điển hình có thể được tổ chức như sau:
+A typical processing flow can be structured as follows:
 
 ```mermaid
 sequenceDiagram
@@ -189,73 +189,73 @@ sequenceDiagram
     participant P as Policy / Data Store
     participant R as Rate Limit Store
     C->>A: Request + access token
-    A->>A: Kiểm tra chữ ký, issuer, audience, exp
-    A->>I: Kiểm tra trạng thái token/tài khoản nếu chính sách yêu cầu
-    I-->>A: Trạng thái hiện tại
-    A->>R: Kiểm tra và cập nhật hạn mức
-    R-->>A: Kết quả hạn mức
-    A->>P: Kiểm tra quyền trên đối tượng và trạng thái nghiệp vụ
-    P-->>A: Kết quả chính sách và dữ liệu
-    A->>P: Ghi thay đổi trong transaction nếu được phép
-    P-->>A: Kết quả cập nhật
+    A->>A: Verify signature, issuer, audience, exp
+    A->>I: Check token/account status if policy requires
+    I-->>A: Current status
+    A->>R: Check and update quota
+    R-->>A: Quota result
+    A->>P: Check object permissions and business state
+    P-->>A: Policy and data result
+    A->>P: Persist changes in transaction if permitted
+    P-->>A: Update result
     A-->>C: Response
 ```
 
-Không phải API nào cũng cần gọi tất cả dịch vụ trong sơ đồ. Các bước có thể được gộp trong cùng một ứng dụng hoặc triển khai qua middleware, gateway và dịch vụ chuyên biệt. Điều quan trọng là mỗi quyết định phải dựa trên nguồn dữ liệu phù hợp và có quy tắc rõ ràng về độ mới của dữ liệu.
+Not every API needs to call every service shown in the diagram. Steps may live inside a single application or run across middleware, gateways, and dedicated services. What matters is that every decision draws from the appropriate data source with explicit rules for data freshness.
 
-### Xác định nguồn sự thật và độ mới cần thiết
+### Defining the source of truth and required freshness
 
-Với từng loại trạng thái, đội phát triển nên trả lời:
+For each category of state, the development team should answer:
 
-- Nguồn nào là nơi có thẩm quyền? Ví dụ: cơ sở dữ liệu tài khoản, dịch vụ định danh, kho quyền hoặc hệ thống nghiệp vụ.
-- Dữ liệu được đọc trực tiếp hay qua cache? Cache có thể cũ tối đa bao lâu?
-- Sự kiện nào làm dữ liệu thay đổi và cơ chế nào cập nhật hoặc vô hiệu hóa cache?
-- Nếu không truy cập được nguồn trạng thái, endpoint có được phép tiếp tục không?
-- Nhiều instance hoặc nhiều dịch vụ có nhìn thấy cùng một trạng thái nhất quán không?
+- Which source is authoritative? For instance, the accounts database, identity service, policy store, or domain system.
+- Is data read directly or via cache? How stale can the cache safely be?
+- What events mutate the data, and what mechanism updates or invalidates the cache?
+- If the state source is unreachable, is the endpoint allowed to proceed?
+- Do multiple instances or services observe consistent state?
 
-Không phải mọi dữ liệu đều cần nhất quán tức thời. Một dashboard thống kê có thể chấp nhận dữ liệu trễ. Việc thu hồi quyền quản trị, kiểm tra chủ sở hữu trước khi tải dữ liệu riêng tư hoặc xác nhận trạng thái thanh toán thường cần độ mới cao hơn. Quyết định dùng cache cần xét hậu quả của việc chấp nhận một trạng thái đã lỗi thời.
+Not all data requires immediate consistency. An analytics dashboard can tolerate delayed data. Revoking admin permissions, checking ownership before loading private data, or confirming payment status typically demands higher freshness. Caching decisions must weigh the consequences of accepting stale state.
 
-Với kiểm tra bảo mật quan trọng, nếu không thể xác minh điều kiện bắt buộc thì cần từ chối hoặc yêu cầu thử lại theo chính sách. Không nên tự động coi lỗi kết nối đến dịch vụ định danh hoặc kho quyền là bằng chứng rằng người dùng được phép.
+For critical security checks, if a mandatory condition cannot be verified, fail closed or require a retry per policy. Never treat a connection failure to an identity service or policy store as proof that the user is authorized.
 
-### Tách dữ liệu phục vụ quyết định khỏi dữ liệu kiểm toán
+### Separating decision state from audit data
 
-Audit log ghi lại ai đã làm gì, trên đối tượng nào, vào thời điểm nào và kết quả ra sao. Đây là nguồn quan trọng để điều tra và phát hiện bất thường, nhưng log thông thường không nên được dùng thay cho nguồn trạng thái có thẩm quyền trong quyết định cho phép request hiện tại.
+Audit logs record who did what, to which object, when, and with what outcome. They are crucial for investigations and anomaly detection, yet routine logs should not substitute for an authoritative state store when making live authorization decisions.
 
-Ghi nhận sự kiện bảo mật cần tránh lưu access token, refresh token, mật khẩu, khóa bí mật hoặc dữ liệu cá nhân vượt quá nhu cầu. Có thể ghi `jti` đã được xử lý, mã chủ thể nội bộ, loại hành động, mã đối tượng đã được kiểm soát và kết quả quyết định. Quyền đọc log cũng cần được giới hạn và giám sát.
+Security event logging should avoid storing access tokens, refresh tokens, passwords, secret keys, or excessive personal data. Instead, log the processed `jti`, internal principal ID, action type, controlled object identifier, and decision outcome. Read access to logs must itself be restricted and monitored.
 
-## 9. Kiểm thử các thay đổi trạng thái và tình huống đồng thời
+## 9. Testing state changes and concurrency scenarios
 
-Kiểm thử API Security cần vượt ra ngoài trường hợp token hợp lệ và token sai. Với mỗi endpoint, hãy thử các tình huống liên quan đến trạng thái hiện tại và trạng thái thay đổi giữa các request:
+API Security testing must go beyond valid-token versus invalid-token cases. For each endpoint, test scenarios involving current state and state changes across requests:
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 |---|---|
-| Tài khoản bị khóa sau khi access token được phát hành | Request tiếp theo bị từ chối trong khoảng thời gian theo chính sách thu hồi |
-| Quyền quản trị vừa bị gỡ | Token cũ không duy trì quyền vượt quá giới hạn độ mới đã chấp nhận |
-| Người dùng thay ID đơn hàng sang ID của người khác | Không đọc hoặc sửa được đối tượng ngoài phạm vi quyền |
-| Tenant trong token không khớp tenant của tài nguyên | Truy vấn và thao tác ghi đều bị giới hạn đúng tenant |
-| Hai request cùng duyệt một đơn hàng | Chỉ một chuyển trạng thái hợp lệ được ghi nhận |
-| Client gửi lại request thanh toán với cùng idempotency key | Không tạo thêm giao dịch hoặc hiệu ứng phụ |
-| Cùng idempotency key nhưng payload khác | Request bị từ chối theo hợp đồng API |
-| Request được phân phối qua nhiều API instance | Rate limit vẫn áp dụng nhất quán theo chính sách |
-| Kho trạng thái hoặc dịch vụ định danh tạm thời không truy cập được | API xử lý theo chính sách lỗi đã xác định, không vô tình mở quyền |
-| Cache quyền chưa được cập nhật sau khi thu hồi | Độ trễ thực tế nằm trong giới hạn rủi ro đã chấp nhận |
+| Account locked after access token issuance | Subsequent requests are rejected within the revocation policy window |
+| Admin privileges recently removed | Old token does not retain privileges beyond the accepted staleness bound |
+| User swaps order ID to another user's ID | Cannot read or modify objects outside granted scope |
+| Tenant in token mismatches resource tenant | Both queries and writes are strictly scoped to the correct tenant |
+| Two requests simultaneously approve one order | Only one valid state transition is recorded |
+| Client resends payment request with same idempotency key | No additional transaction or side effect is created |
+| Same idempotency key with a different payload | Request is rejected per the API contract |
+| Requests distributed across multiple API instances | Rate limits remain consistently enforced per policy |
+| State store or identity service temporarily unreachable | API handles failures per defined error policy without failing open |
+| Permission cache not yet updated after revocation | Observed lag stays within the accepted risk threshold |
 
-Nên có kiểm thử tích hợp cho luồng thu hồi quyền, chuyển trạng thái nghiệp vụ và xử lý request đồng thời. Kiểm thử đơn vị cho một hàm xác minh JWT không thể chứng minh rằng toàn bộ API đang sử dụng quyền và trạng thái mới nhất.
+Write integration tests for privilege revocation, business state transitions, and concurrent request handling. Unit tests for a single JWT verification function cannot prove that the whole API honors current permissions and state.
 
-## 10. Các ngộ nhận thường gặp
+## 10. Common misconceptions
 
-**“Dùng JWT thì không cần lưu session.”** Có thể không cần session hội thoại truyền thống, nhưng vẫn có thể cần trạng thái thu hồi, phiên bản bảo mật, refresh token, quyền hiện tại và dữ liệu nghiệp vụ.
+**"Using JWTs means no session storage is needed."** You may avoid traditional conversational sessions, yet still need revocation state, security versions, refresh tokens, live permissions, and business data.
 
-**“Token có chữ ký hợp lệ thì request an toàn.”** Chữ ký chỉ xác minh tính toàn vẹn và nguồn phát hành theo khóa tin cậy. API vẫn phải kiểm tra các điều kiện như `iss`, `aud`, `exp`, trạng thái tài khoản, quyền và phạm vi tài nguyên.
+**"If a token has a valid signature, the request is safe."** A signature only verifies integrity and issuer against trusted keys. The API still must check conditions such as `iss`, `aud`, `exp`, account status, permissions, and resource scope.
 
-**“Có role trong token là đủ phân quyền.”** Role thường chỉ mô tả quyền ở mức chức năng. API còn phải kiểm tra quyền trên từng đối tượng, từng tenant và từng trường dữ liệu khi cần.
+**"Having a role in the token is enough for authorization."** Roles typically express only function-level permissions. APIs still must verify permissions per object, per tenant, and per field as required.
 
-**“API stateless không cần Redis hay database cho bảo mật.”** Bộ đếm rate limit, danh sách thu hồi, nonce, idempotency key và trạng thái tài khoản đều có thể cần kho lưu trữ dùng chung.
+**"A stateless API does not need Redis or a database for security."** Rate-limit counters, revocation lists, nonces, idempotency keys, and account status may all require shared storage.
 
-**“Mỗi request độc lập nên không cần quan tâm request trước.”** Các request có thể cùng thay đổi một tài nguyên hoặc cùng tiêu thụ một hạn mức. Trạng thái hiện tại và tính nguyên tử của thao tác vẫn quyết định kết quả.
+**"Each request is independent, so prior requests do not matter."** Multiple requests can mutate the same resource or draw down the same quota. Current state and operation atomicity still determine the outcome.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design principles
 
-Khi thiết kế một endpoint, hãy bắt đầu từ hành động và dữ liệu mà endpoint tác động. Xác định danh tính cần được xác thực, quyền chức năng, quyền trên đối tượng, trạng thái nghiệp vụ và các giới hạn tài nguyên liên quan. Sau đó chỉ rõ nguồn dữ liệu có thẩm quyền, độ mới cần thiết, cách đồng bộ giữa các instance và hành vi khi không thể xác minh.
+When designing an endpoint, start from the action and the data it affects. Identify the identity to authenticate, function-level permissions, object-level permissions, business state, and relevant resource limits. Then specify authoritative data sources, required freshness, cross-instance synchronization, and failure behavior when verification is unavailable.
 
-Stateless giúp API dễ mở rộng và giảm phụ thuộc vào session của từng máy chủ. Bảo mật vẫn cần quản lý trạng thái ở đúng nơi, kiểm tra trạng thái phù hợp cho từng quyết định và xử lý an toàn khi nhiều request xảy ra đồng thời. **Một API stateless an toàn là API không phụ thuộc vào ký ức của request trước, nhưng luôn kiểm tra đúng trạng thái hiện tại cần thiết để quyết định request hiện tại có được phép hay không.**
+Statelessness helps APIs scale and avoids per-server session affinity. Security still requires managing state in the right places, checking the right state for every decision, and safely handling concurrent requests. **A secure stateless API does not rely on memory of a previous request, yet always checks the exact current state needed to decide whether the current request is permitted.**

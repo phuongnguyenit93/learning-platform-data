@@ -1,264 +1,264 @@
-# Vai trò của chuyên gia nghiệp vụ và nhóm phát triển trong xây dựng mô hình
+# Roles of Domain Experts and the Development Team in Building a Model
 
-Trong Domain-Driven Design (DDD), mô hình miền không phải là bản vẽ do kiến trúc sư tạo ra rồi bàn giao cho lập trình viên, cũng không phải là bản sao của cấu trúc cơ sở dữ liệu. Đó là cách diễn đạt có chọn lọc về nghiệp vụ: những khái niệm quan trọng, mối quan hệ giữa chúng, các quy tắc chi phối hành vi và những quyết định mà phần mềm cần hỗ trợ.
+In Domain-Driven Design (DDD), a domain model is neither a blueprint created by an architect and handed off to programmers, nor a replica of a database schema. It is a selective expression of the business: key concepts, relationships among them, rules governing behavior, and decisions the software must support.
 
-Mô hình tốt hình thành từ sự cộng tác liên tục giữa **chuyên gia nghiệp vụ** và **nhóm phát triển**. Chuyên gia nghiệp vụ mang đến hiểu biết về mục tiêu, quy trình, chính sách và những ngoại lệ trong thực tế. Nhóm phát triển giúp biến hiểu biết đó thành mô hình rõ ràng, nhất quán, có thể kiểm chứng và triển khai trong phần mềm. Hai bên cùng đặt câu hỏi, kiểm tra giả định và điều chỉnh mô hình khi hiểu biết về miền nghiệp vụ thay đổi.
+A good model emerges from continuous collaboration between **domain experts** and the **development team**. Domain experts bring knowledge of goals, workflows, policies, and real-world exceptions. The development team helps turn that knowledge into a clear, consistent model that can be verified and implemented in software. Both sides ask questions, test assumptions, and adjust the model as understanding of the domain evolves.
 
-Sự cộng tác này là nền tảng của DDD. Nó giúp nhóm tìm đúng vấn đề cần giải quyết, xây dựng ngôn ngữ chung, xác định ranh giới mô hình ở mức chiến lược, rồi thể hiện các quy tắc nghiệp vụ bằng những cấu trúc ở mức chiến thuật như entity, value object, aggregate, repository và domain event.
+This collaboration is the foundation of DDD. It helps the team find the right problem to solve, build a Ubiquitous Language, establish model boundaries at the strategic level, and then express business rules using tactical-level constructs such as entity, value object, aggregate, repository, and domain event.
 
-## 1. Mô hình miền là kết quả của đối thoại
+## 1. The Domain Model Is the Outcome of Dialogue
 
-**Miền nghiệp vụ (domain)** là lĩnh vực vấn đề mà tổ chức đang hoạt động, chẳng hạn bán lẻ, vận tải, bảo hiểm hoặc quản lý bệnh viện. Trong một miền có nhiều hoạt động, quy tắc, vai trò và cách nhìn khác nhau. Phần mềm thường chỉ cần mô hình hóa một phần của miền để phục vụ một mục tiêu cụ thể.
+A **domain** is the problem space in which an organization operates, such as retail, logistics, insurance, or hospital management. Within one domain, there are many activities, rules, roles, and viewpoints. Software usually only needs to model a part of the domain to serve a specific objective.
 
-**Mô hình miền (domain model)** là sự trừu tượng hóa những khía cạnh quan trọng của phần miền đó. Mô hình có thể mô tả:
+A **domain model** is an abstraction of the important aspects of that part of the domain. The model may describe:
 
-- Các khái niệm nghiệp vụ, chẳng hạn Đơn hàng, Hợp đồng, Lịch giao hàng hoặc Khoản phải thu.
-- Trạng thái và vòng đời của những khái niệm đó.
-- Các quy tắc, điều kiện và bất biến mà nghiệp vụ phải tuân thủ.
-- Mối quan hệ và cách các bộ phận nghiệp vụ phối hợp với nhau.
-- Những sự kiện có ý nghĩa, chẳng hạn Đơn hàng đã được xác nhận hoặc Hợp đồng đã hết hiệu lực.
+- Business concepts, such as Order, Contract, Delivery Schedule, or Accounts Receivable.
+- States and lifecycles of those concepts.
+- Rules, conditions, and invariants that the business must satisfy.
+- Relationships and how business units coordinate with each other.
+- Meaningful events, such as Order Confirmed or Contract Expired.
 
-Mô hình không cố gắng phản ánh mọi chi tiết của thế giới thực. Nó chọn ra những gì cần thiết để giải thích và giải quyết bài toán đang xét. Vì vậy, hai nhóm làm việc ở hai mục tiêu khác nhau có thể cần hai mô hình khác nhau cho cùng một đối tượng ngoài đời.
+The model does not attempt to capture every detail of the real world. It selects what is necessary to explain and solve the problem under consideration. Consequently, two teams working toward two different goals may need two different models for the same real-world entity.
 
-Ví dụ, từ “đơn hàng” có thể được dùng trong bộ phận bán hàng để chỉ cam kết mua hàng của khách. Bộ phận kho lại quan tâm đến yêu cầu lấy và đóng gói hàng; bộ phận kế toán quan tâm đến chứng từ và nghĩa vụ thanh toán. Nếu cả hệ thống ép mọi bộ phận dùng chung một lớp `Order` với cùng ý nghĩa, mô hình có thể trở nên mơ hồ và chứa nhiều quy tắc không liên quan với nhau.
+For example, the word “order” may be used in the sales department to refer to a customer's purchase commitment. The warehouse department cares about picking and packing requests; accounting cares about vouchers and payment obligations. If the entire system forces every department to share a single `Order` class with one meaning, the model can become ambiguous and accumulate unrelated rules.
 
-DDD giải quyết vấn đề này bằng việc cùng chuyên gia nghiệp vụ xác định phạm vi và ngôn ngữ của từng mô hình. Ở mức chiến lược, nhóm tìm các subdomain, bounded context và quan hệ giữa các context trong context map. Ở mức chiến thuật, nhóm thể hiện các khái niệm và quy tắc của từng context bằng entity, value object, aggregate, repository và domain event khi những cấu trúc đó thực sự phù hợp.
+DDD addresses this by collaborating with domain experts to define the scope and language of each model. At the strategic level, the team identifies subdomains, bounded contexts, and relationships among contexts in a context map. At the tactical level, the team expresses the concepts and rules of each context with entities, value objects, aggregates, repositories, and domain events when those constructs genuinely fit.
 
-## 2. Vai trò của chuyên gia nghiệp vụ
+## 2. Role of Domain Experts
 
-Chuyên gia nghiệp vụ là người có hiểu biết sâu về công việc mà phần mềm cần hỗ trợ. Họ có thể là nhân viên trực tiếp vận hành, người quản lý quy trình, chuyên viên nghiệp vụ, người phụ trách chính sách hoặc người có thẩm quyền giải thích các quyết định trong lĩnh vực đó. Chức danh không quan trọng bằng khả năng cung cấp kiến thức đáng tin cậy và giải thích được lý do đằng sau cách nghiệp vụ vận hành.
+Domain experts are people with deep knowledge of the work the software must support. They may be frontline operations staff, process managers, business specialists, policy owners, or people authorized to explain decisions in that field. Job titles matter less than the ability to provide reliable knowledge and explain the reasoning behind how the business operates.
 
-### 2.1. Giải thích mục tiêu và bối cảnh
+### 2.1. Explaining Goals and Context
 
-Chuyên gia giúp nhóm hiểu tổ chức đang cố đạt được điều gì, ai tham gia vào quy trình, kết quả nào được xem là thành công và vấn đề nào đang gây tốn kém hoặc rủi ro. Cùng một yêu cầu bề mặt có thể xuất phát từ những mục tiêu rất khác nhau.
+Experts help the team understand what the organization is trying to achieve, who participates in workflows, what counts as a successful outcome, and what problems are causing cost or risk. The same surface-level request may stem from very different underlying goals.
 
-Chẳng hạn, yêu cầu “cho phép hủy đơn hàng” chưa đủ để xây dựng mô hình. Chuyên gia cần giải thích khách hàng được hủy ở thời điểm nào, ai có quyền hủy, điều gì xảy ra khi kho đã đóng gói, khi hàng đã giao cho đơn vị vận chuyển hoặc khi thanh toán đã được quyết toán. Những câu trả lời này làm rõ chính sách nghiệp vụ mà phần mềm phải bảo vệ.
+For example, the requirement “allow order cancellation” is insufficient to build a model. Experts need to explain when customers may cancel, who is authorized to cancel, and what happens if the warehouse has already packed the items, if the parcel has been handed to the carrier, or if payment has already settled. These answers clarify the business policies that the software must enforce.
 
-### 2.2. Cung cấp thuật ngữ và ý nghĩa chính xác
+### 2.2. Providing Terminology and Precise Meanings
 
-Trong thực tế, cùng một từ có thể mang nhiều nghĩa, và cùng một khái niệm có thể được gọi bằng nhiều tên. Chuyên gia giúp nhóm phân biệt những khác biệt có ý nghĩa nghiệp vụ.
+In practice, the same word can carry multiple meanings, and the same concept can be called by several names. Experts help the team distinguish differences that carry business significance.
 
-Ví dụ, “khách hàng”, “người mua”, “người nhận hàng” và “người thanh toán” đôi khi là cùng một người, nhưng không phải lúc nào cũng vậy. Nếu nhóm gộp chúng thành một khái niệm chỉ vì giao diện hiện tại dùng chung một trường tên, mô hình có thể không biểu diễn được các trường hợp như mua hộ hoặc giao quà.
+For example, “customer,” “buyer,” “recipient,” and “payer” are sometimes the same person, though not always. If the team merges them into a single concept merely because the current UI uses a single name field, the model may fail to represent cases like purchasing on someone's behalf or gift delivery.
 
-Chuyên gia cần giải thích:
+Experts should explain:
 
-- Một thuật ngữ có nghĩa gì trong quy trình cụ thể.
-- Những thuật ngữ nào đồng nghĩa và những thuật ngữ nào cần phân biệt.
-- Một khái niệm bắt đầu tồn tại, thay đổi trạng thái và kết thúc khi nào.
-- Những từ nào chỉ là cách gọi quen thuộc, còn những từ nào gắn với một quy tắc hoặc trách nhiệm cụ thể.
+- What a term means within a specific workflow.
+- Which terms are synonyms and which terms must be distinguished.
+- When a concept begins to exist, changes state, and ends.
+- Which words are merely informal phrasing versus words tied to a specific rule or responsibility.
 
-Những thuật ngữ đã thống nhất trở thành một phần của **ngôn ngữ chung (Ubiquitous Language)**. Ngôn ngữ này cần được sử dụng nhất quán trong trao đổi, tài liệu, ví dụ, tên lớp, phương thức, sự kiện và kiểm thử trong phạm vi bounded context tương ứng.
+Agreed-upon terms become part of the **Ubiquitous Language**. This language must be used consistently across conversations, documentation, examples, class names, methods, events, and tests within the corresponding bounded context.
 
-### 2.3. Làm rõ quy tắc và ngoại lệ
+### 2.3. Clarifying Rules and Exceptions
 
-Quy trình mô tả những gì thường xảy ra; quy tắc nghiệp vụ xác định điều gì được phép, bắt buộc hoặc bị cấm. Chuyên gia giúp nhóm đi từ mô tả chung đến điều kiện cụ thể.
+Workflows describe what usually happens; business rules define what is allowed, required, or prohibited. Experts help the team move from general descriptions to concrete conditions.
 
-Thay vì chỉ nói “đơn hàng có thể được sửa”, hãy làm rõ:
+Instead of merely stating “an order can be edited,” clarify:
 
-- Ai được sửa đơn hàng?
-- Có thể sửa những thông tin nào?
-- Việc sửa có bị giới hạn bởi trạng thái hiện tại không?
-- Giá và khuyến mại được tính lại vào thời điểm nào?
-- Nếu một mặt hàng hết tồn kho trong lúc sửa thì xử lý ra sao?
-- Có trường hợp ngoại lệ nào được người quản lý phê duyệt không?
+- Who is allowed to edit an order?
+- Which information can be edited?
+- Is editing restricted by the current state?
+- When are prices and promotions recalculated?
+- If an item goes out of stock during editing, how is it handled?
+- Are there exception cases approved by a manager?
 
-Các trường hợp ngoại lệ thường bộc lộ bản chất của mô hình. Chúng cho thấy đâu là quy tắc cốt lõi, đâu là chính sách có thể thay đổi và đâu là thao tác vận hành chỉ xuất hiện trong một số tình huống.
+Exception cases often reveal the essence of the model. They show which rules are core, which policies can change, and which operational actions appear only in specific situations.
 
-### 2.4. Đưa ra ví dụ thực tế và phản ví dụ
+### 2.4. Giving Real Examples and Counterexamples
 
-Một phát biểu như “chỉ giao hàng khi đã thanh toán” có thể nghe rõ ràng nhưng vẫn che giấu nhiều trường hợp: thanh toán khi nhận hàng, thanh toán một phần, thanh toán qua hạn mức tín dụng hoặc đơn hàng được miễn phí. Chuyên gia nên cung cấp các tình huống cụ thể, bao gồm cả trường hợp bình thường và trường hợp không tuân theo quy trình phổ biến.
+A statement like “ship only when paid” may sound clear yet hide many cases: cash on delivery, partial payment, payment via credit limit, or free orders. Experts should provide concrete scenarios covering both normal cases and cases that deviate from the standard workflow.
 
-Phản ví dụ đặc biệt hữu ích. Khi nhóm đưa ra một mô hình hoặc quy tắc, chuyên gia có thể hỏi: “Nếu khách hàng trả lại một phần hàng thì sao?” hoặc “Nếu lệnh chuyển khoản đến sau khi đơn đã bị hủy thì sao?”. Câu trả lời giúp nhóm phát hiện giả định sai trước khi chúng trở thành mã nguồn.
+Counterexamples are especially helpful. When the team proposes a model or rule, an expert might ask: “What if the customer returns part of the items?” or “What if a bank transfer arrives after the order was already canceled?”. The answers help the team catch flawed assumptions before they become source code.
 
-### 2.5. Xác nhận mô hình có phản ánh đúng nghiệp vụ
+### 2.5. Validating That the Model Accurately Reflects the Business
 
-Chuyên gia xem xét thuật ngữ, ví dụ, trạng thái và quy tắc mà nhóm đề xuất. Họ xác nhận mô hình có diễn đạt đúng cách tổ chức ra quyết định hay không, đồng thời chỉ ra những điểm thiếu hoặc sai.
+Experts review the terminology, examples, states, and rules proposed by the team. They confirm whether the model accurately expresses how the organization makes decisions and point out omissions or errors.
 
-Việc xác nhận không có nghĩa chuyên gia phải duyệt từng dòng mã. Họ cần tham gia ở những điểm có quyết định nghiệp vụ quan trọng, đặc biệt khi nhóm thay đổi cách hiểu về một khái niệm, chính sách hoặc ranh giới trách nhiệm.
+Validation does not mean experts must review every line of code. They need to participate at points involving significant business decisions, especially when the team changes how a concept, policy, or responsibility boundary is understood.
 
-Chuyên gia nghiệp vụ không cần tự thiết kế class, bảng dữ liệu hay kiến trúc kỹ thuật. Giá trị lớn nhất của họ là kiến thức thực tế, khả năng giải thích và quyền xác nhận ý nghĩa nghiệp vụ.
+Domain experts do not need to design classes, database tables, or technical architecture themselves. Their greatest value lies in practical knowledge, explanatory clarity, and authority to confirm business meaning.
 
-## 3. Vai trò của nhóm phát triển
+## 3. Role of the Development Team
 
-Nhóm phát triển gồm những người cùng chịu trách nhiệm đưa phần mềm vào hoạt động. Tùy tổ chức, nhóm có thể có lập trình viên, kiến trúc sư, chuyên viên phân tích, người kiểm thử, product owner, nhà thiết kế trải nghiệm và các vai trò liên quan. Trong DDD, tất cả những người tham gia quyết định về mô hình cần hiểu ngôn ngữ và mục tiêu nghiệp vụ ở mức đủ để cộng tác.
+The development team consists of everyone jointly responsible for getting the software into operation. Depending on the organization, the team may include programmers, architects, business analysts, testers, product owners, UX designers, and related roles. In DDD, everyone involved in modeling decisions needs to understand the business language and goals well enough to collaborate.
 
-### 3.1. Đặt câu hỏi để khám phá mô hình
+### 3.1. Asking Questions to Discover the Model
 
-Nhóm phát triển không chỉ ghi lại yêu cầu. Họ cần chủ động hỏi để làm rõ ý nghĩa, điều kiện, vòng đời, quyền hạn và ngoại lệ. Một câu hỏi kỹ thuật tốt có thể giúp chuyên gia nhận ra rằng hai bước tưởng như giống nhau thực ra có quy tắc khác nhau.
+The development team does not merely record requirements. They must actively ask questions to clarify meaning, conditions, lifecycles, permissions, and exceptions. A good technical question can help an expert realize that two seemingly similar steps actually follow different rules.
 
-Ví dụ: “Khi nào hệ thống được xem là đã xác nhận đơn hàng: khi khách bấm nút đặt hàng, khi thanh toán được chấp nhận hay khi bộ phận bán hàng duyệt?”. Câu hỏi này làm lộ ra một quyết định quan trọng về thời điểm chuyển trạng thái và trách nhiệm của các bộ phận.
+For example: “When is the system considered to have confirmed an order: when the customer clicks place order, when payment is authorized, or when sales approves it?”. This question uncovers a critical decision about state transition timing and departmental responsibility.
 
-Nếu câu trả lời chưa rõ hoặc các chuyên gia bất đồng, nhóm cần ghi nhận điểm chưa thống nhất và tìm đúng người có thẩm quyền quyết định. Không nên tự biến một giả định kỹ thuật thành chính sách nghiệp vụ.
+If the answer is unclear or experts disagree, the team should record the unresolved point and find the right person with decision-making authority. A technical assumption should never be silently turned into a business policy.
 
-### 3.2. Chuyển kiến thức thành mô hình rõ ràng
+### 3.2. Translating Knowledge into a Clear Model
 
-Nhóm phát triển tổ chức kiến thức đã khám phá thành các khái niệm, hành vi, trạng thái, quy tắc và quan hệ. Họ dùng ngôn ngữ nghiệp vụ đã thống nhất để đặt tên cho các thành phần trong thiết kế và mã nguồn.
+The development team organizes discovered knowledge into concepts, behaviors, states, rules, and relationships. They use the agreed business language to name components in both design and code.
 
-Ở mức chiến lược, nhóm phối hợp với chuyên gia để:
+At the strategic level, the team collaborates with experts to:
 
-- Nhận diện các subdomain và hiểu phần nào tạo ra lợi thế cốt lõi, phần nào hỗ trợ hoặc có thể dùng giải pháp phổ thông.
-- Xác định bounded context, nơi một mô hình và ngôn ngữ có ý nghĩa nhất quán.
-- Làm rõ quan hệ giữa các context, cách chúng trao đổi thông tin và những phụ thuộc cần quản lý trong context map.
+- Identify subdomains and understand which parts create core advantage, which support, and which can use off-the-shelf solutions.
+- Define bounded contexts where a model and language have consistent meaning.
+- Clarify relationships between contexts, how they exchange information, and which dependencies must be managed in a context map.
 
-Ở mức chiến thuật, nhóm chọn cấu trúc phù hợp với quy tắc đã khám phá:
+At the tactical level, the team selects structures matching the discovered rules:
 
-- **Entity** biểu diễn đối tượng cần được theo dõi bằng danh tính xuyên suốt vòng đời.
-- **Value object** biểu diễn giá trị được xác định bởi các thuộc tính, thường có tính bất biến, chẳng hạn Tiền hoặc Khoảng thời gian.
-- **Aggregate** gom các đối tượng quanh một ranh giới nhất quán và bảo vệ các bất biến nghiệp vụ; bên ngoài thường tương tác với aggregate thông qua aggregate root.
-- **Repository** cung cấp cách truy xuất và lưu aggregate theo ngôn ngữ miền, che giấu chi tiết lưu trữ.
-- **Domain event** biểu diễn một sự việc nghiệp vụ đã xảy ra và có ý nghĩa với các phần khác của mô hình hoặc hệ thống.
+- **Entity** represents an object that must be tracked by identity throughout its lifecycle.
+- **Value object** represents a value defined by its attributes, usually immutable, such as Money or Date Range.
+- **Aggregate** groups objects around a consistency boundary and protects business invariants; external callers normally interact with an aggregate through its aggregate root.
+- **Repository** provides a way to retrieve and save aggregates in the domain language, hiding storage details.
+- **Domain event** represents a business occurrence that has happened and matters to other parts of the model or system.
 
-Những cấu trúc này không phải danh sách bắt buộc phải có trong mọi module. Nhóm chỉ sử dụng chúng khi chúng giúp diễn đạt và bảo vệ quy tắc của miền.
+These constructs are not a mandatory checklist for every module. The team uses them only when they help express and protect domain rules.
 
-### 3.3. Phát hiện mâu thuẫn và giới hạn của mô hình
+### 3.3. Detecting Contradictions and Model Limits
 
-Khi chuyển lời giải thích thành quy tắc có thể thực thi, nhóm phát triển thường phát hiện những điểm chưa nhất quán: hai chính sách xung đột, một trạng thái không có đường chuyển tiếp, một thuật ngữ được dùng với hai ý nghĩa hoặc một quy trình phụ thuộc vào dữ liệu mà chưa có nguồn xác nhận.
+When turning verbal explanations into executable rules, the development team often uncovers inconsistencies: two conflicting policies, a state with no outgoing transition, a term used with two meanings, or a workflow relying on data with no authoritative source.
 
-Nhóm cần đưa các điểm đó trở lại cuộc trao đổi với chuyên gia. Kỹ năng kỹ thuật giúp nhóm nhìn thấy hệ quả của từng cách diễn giải, nhưng quyết định nghiệp vụ vẫn cần được xác nhận bởi người có hiểu biết và thẩm quyền phù hợp.
+The team must bring those points back into discussion with experts. Technical skill helps the team see the consequences of each interpretation, yet business decisions must still be confirmed by people with the appropriate knowledge and authority.
 
-Nhóm cũng cần chỉ ra giới hạn của mô hình. Không phải mọi quy trình đều cần tự động hóa, không phải mọi khác biệt đều cần một entity riêng và không phải mọi sự kiện đều cần được phát tán ra toàn hệ thống. Mô hình cần đủ chính xác cho mục tiêu đã chọn mà vẫn có thể hiểu, kiểm thử và thay đổi.
+The team must also point out the limits of the model. Not every workflow needs automation, not every distinction requires a separate entity, and not every event needs broadcasting across the entire system. The model must be accurate enough for the chosen goal while remaining understandable, testable, and changeable.
 
-### 3.4. Biến mô hình thành mã nguồn và kiểm thử
+### 3.4. Turning the Model into Code and Tests
 
-Trong DDD, mô hình cần dẫn dắt thiết kế phần mềm. Quy tắc quan trọng nên được đặt ở nơi có thể bảo vệ nó, thay vì phân tán trong nhiều controller, câu lệnh SQL hoặc giao diện.
+In DDD, the model should drive software design. Important rules belong where they can be enforced rather than scattered across controllers, SQL statements, or UI views.
 
-Nhóm phát triển chuyển các ví dụ nghiệp vụ đã thống nhất thành kiểm thử. Các kiểm thử này giúp xác nhận phần mềm đang thực hiện đúng ngôn ngữ và quy tắc của mô hình. Khi chính sách thay đổi, nhóm cập nhật mô hình, mã nguồn và kiểm thử tương ứng.
+The development team translates agreed business examples into tests. These tests help verify that the software correctly follows the model's language and rules. When policies change, the team updates the model, code, and tests accordingly.
 
-Mã nguồn cũng là nơi kiểm tra chất lượng mô hình. Nếu một khái niệm nghiệp vụ không thể được đặt tên rõ ràng, nếu một aggregate có quá nhiều trách nhiệm hoặc nếu nhiều context phải hiểu chi tiết nội bộ của nhau, nhóm nên xem lại mô hình và ranh giới đã chọn.
+Source code is also where model quality is tested. If a business concept cannot be named clearly, if an aggregate holds too many responsibilities, or if multiple contexts must understand each other's internals, the team should revisit the chosen model and boundaries.
 
-### 3.5. Giữ cho mô hình và hệ thống không lệch nhau
+### 3.5. Keeping the Model and System Aligned
 
-Sau khi phần mềm được đưa vào sử dụng, nhóm tiếp tục thu thập phản hồi từ người vận hành, theo dõi các trường hợp ngoại lệ và xem xét tác động của thay đổi chính sách. Mô hình phải phát triển cùng nghiệp vụ. Nếu tài liệu nói một điều, mã nguồn làm một điều khác và người dùng hiểu theo một cách thứ ba, ngôn ngữ chung đã bị đứt gãy.
+Once the software is in production, the team continues collecting operational feedback, tracking exception cases, and assessing the impact of policy changes. The model must evolve alongside the business. If documentation says one thing, code does another, and users understand a third, the Ubiquitous Language has fractured.
 
-## 4. Trách nhiệm chung của hai bên
+## 4. Shared Responsibilities of Both Sides
 
-Chuyên gia nghiệp vụ và nhóm phát triển có chuyên môn khác nhau, nhưng cùng chịu trách nhiệm về chất lượng mô hình. Bảng dưới đây mô tả cách hai bên đóng góp trong các hoạt động chính.
+Domain experts and the development team have different areas of expertise, yet they share responsibility for model quality. The table below outlines how both sides contribute across core activities.
 
-| Hoạt động | Chuyên gia nghiệp vụ đóng góp | Nhóm phát triển đóng góp | Kết quả cùng tạo ra |
+| Activity | Domain expert contribution | Development team contribution | Co-created outcome |
 | --- | --- | --- | --- |
-| Xác định vấn đề | Mục tiêu, khó khăn, tác động và mức độ ưu tiên | Phạm vi phần mềm, khả năng kỹ thuật và câu hỏi cần khám phá | Mục tiêu mô hình rõ ràng |
-| Khám phá quy trình | Vai trò, công việc, chính sách, ngoại lệ | Cách ghi nhận luồng, trạng thái, quyết định và dữ liệu liên quan | Bức tranh nghiệp vụ có thể thảo luận |
-| Thống nhất thuật ngữ | Ý nghĩa và cách dùng trong thực tế | Phát hiện mơ hồ, đề xuất tên nhất quán trong thiết kế và mã | Ubiquitous Language |
-| Xác định ranh giới | Khác biệt về trách nhiệm, quy trình và cách ra quyết định | Phân tích subdomain, bounded context và phụ thuộc giữa context | Ranh giới mô hình và context map |
-| Mô hình hóa quy tắc | Xác nhận chính sách, điều kiện và ngoại lệ | Biểu diễn hành vi, bất biến và cấu trúc phù hợp | Domain model có thể kiểm chứng |
-| Kiểm tra giải pháp | Đánh giá tính đúng đắn và khả năng áp dụng | Kiểm thử, đánh giá khả năng bảo trì và tích hợp | Phần mềm phù hợp với nghiệp vụ |
-| Tiến hóa mô hình | Thông báo thay đổi và giải thích lý do | Đánh giá tác động, cập nhật mô hình, mã và kiểm thử | Mô hình tiếp tục phản ánh thực tế |
+| Problem framing | Goals, pain points, impact, and priorities | Software scope, technical capabilities, and exploratory questions | Clear modeling goal |
+| Workflow discovery | Roles, tasks, policies, exceptions | Capturing flows, states, decisions, and related data | Discussable business picture |
+| Terminology alignment | Meaning and practical usage | Spotting ambiguity, proposing consistent names in design and code | Ubiquitous Language |
+| Boundary definition | Differences in responsibility, workflow, and decision-making | Analyzing subdomains, bounded contexts, and inter-context dependencies | Model boundaries and context map |
+| Rule modeling | Confirming policies, conditions, and exceptions | Expressing behavior, invariants, and suitable structures | Verifiable domain model |
+| Solution verification | Assessing correctness and usability | Testing, evaluating maintainability and integration | Software aligned with business |
+| Model evolution | Communicating changes and explaining rationale | Assessing impact, updating model, code, and tests | Model continues to reflect reality |
 
-Không nên hiểu bảng này như một quy trình bàn giao tuần tự. Hai bên cần trao đổi trong suốt quá trình, đặc biệt khi một quyết định kỹ thuật làm lộ ra câu hỏi nghiệp vụ mới.
+Do not treat this table as a sequential handoff process. Both sides need to collaborate continuously, especially when a technical decision exposes a new business question.
 
-## 5. Cách cộng tác để xây dựng mô hình
+## 5. How to Collaborate to Build a Model
 
-Một vòng cộng tác có thể bắt đầu từ một vấn đề cụ thể và lặp lại khi nhóm học thêm về miền nghiệp vụ.
+A collaboration cycle can start from a concrete problem and repeat as the team learns more about the domain.
 
-### Bước 1: Chọn phạm vi và kết quả cần đạt
+### Step 1: Choose Scope and Desired Outcome
 
-Nhóm cùng chuyên gia xác định một năng lực nghiệp vụ, quy trình hoặc vấn đề cần cải thiện. Phạm vi đủ nhỏ để có thể khám phá sâu nhưng đủ quan trọng để tạo ra giá trị. Nhóm cần biết ai sử dụng kết quả, quyết định nào cần được hỗ trợ và tiêu chí nào cho thấy giải pháp có ích.
+Together with experts, the team selects a business capability, workflow, or problem to improve. The scope should be small enough to explore deeply yet important enough to deliver value. The team needs to know who uses the outcome, what decisions need support, and what criteria show the solution is helpful.
 
-Đây cũng là lúc tránh mô hình hóa toàn bộ tổ chức trong một lần. Một sản phẩm lớn có thể chứa nhiều subdomain và bounded context với nhu cầu khác nhau.
+This is also the moment to avoid modeling the entire organization at once. A large product can contain many subdomains and bounded contexts with differing needs.
 
-### Bước 2: Khám phá bằng câu chuyện và tình huống thực tế
+### Step 2: Explore Through Stories and Real Scenarios
 
-Thay vì chỉ hỏi “quy trình chuẩn là gì?”, hãy yêu cầu chuyên gia kể lại một trường hợp vừa xảy ra, từ lúc bắt đầu đến khi có kết quả. Nhóm hỏi thêm ai thực hiện từng bước, thông tin nào được dùng, điều kiện nào làm thay đổi hướng xử lý và điều gì xảy ra khi có lỗi.
+Instead of only asking “what is the standard process?”, ask experts to walk through a recent real case from start to finish. The team asks follow-up questions about who performs each step, what information is used, what conditions alter the path, and what happens on errors.
 
-Một số kỹ thuật hữu ích:
+Several helpful techniques:
 
-- **Domain Storytelling**: kể lại quy trình qua các tác nhân, hành động và đối tượng nghiệp vụ để cả nhóm nhìn thấy cách công việc diễn ra.
-- **EventStorming**: cùng khám phá các domain event, quyết định, lệnh và chính sách để làm rõ dòng chảy nghiệp vụ và những điểm cần thảo luận.
-- **Example Mapping**: tách một quy tắc thành các ví dụ cụ thể và câu hỏi chưa được giải đáp, giúp xác định điều kiện chấp nhận rõ ràng.
-- **Phỏng vấn và quan sát công việc**: kiểm tra sự khác nhau giữa quy trình được mô tả và cách nhân viên thực sự xử lý tình huống.
+- **Domain Storytelling:** narrating a workflow via actors, actions, and domain objects so the whole group sees how work unfolds.
+- **EventStorming:** collaboratively exploring domain events, decisions, commands, and policies to surface business flow and discussion points.
+- **Example Mapping:** breaking a rule into concrete examples and unanswered questions, helping establish clear acceptance criteria.
+- **Interviews and job shadowing:** checking discrepancies between documented procedures and how staff actually handle situations.
 
-Các kỹ thuật này hỗ trợ đối thoại; chúng không thay thế kiến thức và quyết định của chuyên gia.
+These techniques support conversation; they do not replace expert knowledge and decision-making.
 
-### Bước 3: Thống nhất ngôn ngữ và quy tắc
+### Step 3: Align on Language and Rules
 
-Nhóm ghi lại các thuật ngữ quan trọng, định nghĩa, ví dụ và những từ dễ gây nhầm lẫn. Mỗi thuật ngữ nên được hiểu trong một ngữ cảnh rõ ràng. Nếu hai bộ phận dùng cùng một từ với ý nghĩa khác nhau, hãy ghi nhận sự khác biệt thay vì ép họ dùng một định nghĩa chung.
+The team records key terms, definitions, examples, and confusing words. Each term should be understood within an explicit context. If two departments use the same word with different meanings, record the difference rather than forcing a single shared definition.
 
-Với từng quy tắc, nhóm nên làm rõ điều kiện, hành động, kết quả và trường hợp ngoại lệ. Những câu hỏi chưa có câu trả lời cần được giữ lại như vấn đề cần xác minh, có người phụ trách và thời điểm xem xét.
+For each rule, the team should clarify conditions, actions, outcomes, and exception cases. Unanswered questions should be tracked as open items to verify, with an owner and a review date.
 
-### Bước 4: Xác định subdomain và bounded context
+### Step 4: Identify Subdomains and Bounded Contexts
 
-Chuyên gia giúp nhận diện các lĩnh vực công việc và sự khác biệt trong cách vận hành. Nhóm phát triển cùng phân tích mức độ phức tạp, trách nhiệm và nhu cầu tích hợp để đề xuất ranh giới mô hình.
+Experts help identify work areas and operational differences. The development team analyzes complexity, responsibilities, and integration needs together to propose model boundaries.
 
-Subdomain là cách phân chia miền nghiệp vụ thành các phần có mục đích và năng lực riêng. Bounded context là ranh giới mà bên trong đó một mô hình và ngôn ngữ có ý nghĩa nhất quán. Hai khái niệm liên quan nhưng không đồng nhất: một subdomain có thể được triển khai bởi một hoặc nhiều bounded context, tùy phạm vi và cách tổ chức hệ thống.
+A subdomain is a way of partitioning the business domain into parts with distinct purposes and capabilities. A bounded context is a boundary within which a model and language have consistent meaning. The two concepts are related but not identical: a subdomain may be implemented by one or more bounded contexts depending on scope and system organization.
 
-Khi các context cần trao đổi, context map mô tả mối quan hệ và cách phối hợp giữa chúng. Nhóm cần làm rõ dữ liệu nào được chia sẻ, context nào sở hữu quy tắc nào và thay đổi ở một bên ảnh hưởng đến bên kia ra sao.
+When contexts need to communicate, a context map describes their relationships and coordination patterns. The team must clarify which data is shared, which context owns which rules, and how changes on one side affect the other.
 
-### Bước 5: Thể hiện quy tắc bằng mô hình chiến thuật
+### Step 5: Express Rules with Tactical Modeling
 
-Trong từng bounded context, nhóm xác định các khái niệm có danh tính, các giá trị, ranh giới nhất quán và những sự kiện nghiệp vụ quan trọng. Ví dụ, nếu một đơn hàng có quy tắc chuyển trạng thái và chính sách hủy, nhóm có thể xem xét đặt các hành vi bảo vệ quy tắc đó trong aggregate `Order`.
+Within each bounded context, the team identifies concepts with identity, values, consistency boundaries, and significant business events. For example, if an order has state transition rules and a cancellation policy, the team can consider placing behaviors that guard those rules in the `Order` aggregate.
 
-Chuyên gia kiểm tra xem hành vi được mô hình hóa có đúng chính sách hay không. Nhóm phát triển kiểm tra xem cấu trúc đó có bảo vệ được bất biến, có thể kiểm thử và không tạo phụ thuộc không cần thiết hay không.
+Experts check whether the modeled behavior matches policy. The development team checks whether that structure protects invariants, is testable, and avoids creating unnecessary dependencies.
 
-### Bước 6: Kiểm chứng bằng ví dụ và phản ví dụ
+### Step 6: Validate with Examples and Counterexamples
 
-Với mỗi quy tắc quan trọng, hãy cùng đi qua ít nhất một trường hợp hợp lệ, một trường hợp không hợp lệ và một trường hợp biên. Chuyển các tình huống đã thống nhất thành kiểm thử để mô hình có thể được xác nhận lặp lại.
+For every key rule, walk through at least one valid case, one invalid case, and one edge case together. Turn the agreed scenarios into tests so the model can be verified repeatedly.
 
-Nếu ví dụ không thể được giải thích bằng ngôn ngữ hiện tại, hoặc hai người hiểu cùng một quy tắc theo hai cách khác nhau, hãy quay lại làm rõ thuật ngữ và chính sách trước khi mở rộng triển khai.
+If an example cannot be explained using the current language, or two people interpret the same rule differently, return to clarifying terminology and policy before expanding implementation.
 
-### Bước 7: Đưa ngôn ngữ vào mã và tiếp tục học
+### Step 7: Bring the Language into Code and Keep Learning
 
-Tên lớp, phương thức, sự kiện, API và kiểm thử nên phản ánh ngôn ngữ đã thống nhất trong context. Tài liệu thuật ngữ cần được cập nhật khi mô hình thay đổi. Nhóm tiếp tục trao đổi với chuyên gia trong quá trình phát triển và vận hành, thay vì coi buổi khám phá ban đầu là nguồn thông tin duy nhất.
+Class names, methods, events, APIs, and tests should reflect the language agreed upon in the context. Glossary documentation should be updated as the model evolves. The team keeps engaging with experts throughout development and operations instead of treating initial discovery workshops as the sole source of truth.
 
-## 6. Ví dụ: mô hình hóa việc hủy đơn hàng
+## 6. Example: Modeling Order Cancellation
 
-Giả sử một hệ thống bán hàng trực tuyến cần hỗ trợ khách hàng hủy đơn. Ban đầu, yêu cầu chỉ có một câu: “Khách hàng được hủy đơn hàng”. Nếu nhóm lập tức tạo một nút Hủy và một phương thức `cancel()`, nhiều quy tắc quan trọng có thể bị bỏ sót.
+Suppose an online retail system needs to support customer order cancellation. Initially, the requirement is a single sentence: “Customers can cancel orders.” If the team immediately builds a Cancel button and a `cancel()` method, many critical rules may be missed.
 
-Trong buổi trao đổi, chuyên gia nghiệp vụ giải thích các tình huống:
+During discussion, the domain expert explains the scenarios:
 
-1. Đơn hàng mới được tạo nhưng chưa thanh toán có thể được hủy ngay.
-2. Đơn đã thanh toán nhưng kho chưa bắt đầu chuẩn bị hàng cần được kiểm tra khả năng hoàn tiền.
-3. Đơn đã đóng gói có thể cần nhân viên kho xác nhận trước khi hủy.
-4. Đơn đã bàn giao cho đơn vị vận chuyển không còn được xử lý như đơn chưa giao; có thể phải tạo yêu cầu hoàn hàng.
-5. Khách hàng chỉ có thể tự hủy trong một khoảng thời gian; sau đó nhân viên có quyền xử lý theo chính sách khác.
+1. A newly created but unpaid order can be canceled immediately.
+2. A paid order where the warehouse has not begun preparing items requires checking refund eligibility.
+3. A packed order may require warehouse staff confirmation before cancellation.
+4. An order handed over to the carrier can no longer be handled like an unshipped order; a return request may need to be created.
+5. Customers can only self-cancel within a time window; afterward, staff handle it under a different policy.
 
-Nhóm phát triển hỏi tiếp: “Trạng thái nào xác định kho đã bắt đầu chuẩn bị?”, “Ai có quyền xác nhận hủy?”, “Việc hoàn tiền là một phần của thao tác hủy hay là quy trình riêng?” và “Nếu yêu cầu hủy đến cùng lúc với xác nhận giao hàng thì quy tắc nào được ưu tiên?”. Những câu hỏi này giúp chuyên gia nói rõ chính sách và trách nhiệm của từng bộ phận.
+The development team follows up: “Which status marks that the warehouse has started preparing?”, “Who is authorized to approve cancellation?”, “Is refunding part of the cancellation operation or a separate workflow?”, and “If a cancel request arrives simultaneously with a shipping confirmation, which rule takes precedence?”. These questions help the expert articulate policies and departmental responsibilities.
 
-Từ cuộc trao đổi, nhóm có thể đi đến một số quyết định mô hình:
+From the conversation, the team may arrive at several modeling decisions:
 
-- Trong bounded context bán hàng, `Order` có danh tính và vòng đời riêng; hành vi `cancel` chỉ thành công khi thỏa điều kiện của chính sách bán hàng.
-- Các giá trị như `Money` hoặc địa chỉ giao hàng có thể được biểu diễn bằng value object nếu mô hình cần bảo vệ quy tắc và tính nhất quán của chúng.
-- Aggregate `Order` có thể bảo vệ các bất biến liên quan đến trạng thái và các dòng hàng của đơn. Những thao tác cần phối hợp với kho hoặc thanh toán có thể được điều phối qua quy trình phù hợp thay vì nhồi toàn bộ trách nhiệm vào một aggregate.
-- Khi đơn được hủy thành công, hệ thống có thể phát sinh domain event `OrderCancelled`. Context thanh toán hoặc kho tiếp nhận thông tin đó theo hợp đồng tích hợp đã thống nhất.
-- Trong context kho, đối tượng phục vụ việc lấy hàng và giao hàng có thể có tên, trạng thái và quy tắc riêng. Nó không nhất thiết phải là cùng một entity `Order` của context bán hàng.
+- Inside the sales bounded context, `Order` has its own identity and lifecycle; the `cancel` behavior succeeds only when sales policy conditions are met.
+- Values like `Money` or shipping address can be represented as value objects if the model needs to enforce their rules and consistency.
+- The `Order` aggregate can protect invariants concerning order status and order lines. Operations requiring coordination with warehouse or payment can be orchestrated through an appropriate process rather than cramming every responsibility into one aggregate.
+- When an order is canceled successfully, the system can emit the `OrderCancelled` domain event. The payment or warehouse context consumes that information according to an agreed integration contract.
+- Inside the warehouse context, the object supporting picking and shipping may have its own name, states, and rules. It does not have to be the exact same `Order` entity as in the sales context.
 
-Đây chỉ là một mô hình minh họa. Quyết định cuối cùng phải dựa trên chính sách thật của tổ chức, cách các bộ phận vận hành và ranh giới trách nhiệm đã được xác nhận. Giá trị của ví dụ nằm ở cách hai bên cùng khám phá câu hỏi, kiểm tra trường hợp biên và thống nhất mô hình.
+This is only an illustrative model. Final decisions must rest on the organization's actual policies, operational workflows, and confirmed responsibility boundaries. The value of the example lies in how both sides explore questions together, test edge cases, and align on the model.
 
-## 7. Những cách làm dễ khiến mô hình thất bại
+## 7. Practices That Easily Cause Models to Fail
 
-| Cách làm | Hệ quả | Cách cải thiện |
+| Practice | Consequence | Improvement |
 | --- | --- | --- |
-| Chuyên gia chỉ tham gia ở giai đoạn lấy yêu cầu | Nhóm phải tự suy đoán khi gặp ngoại lệ hoặc thay đổi chính sách | Duy trì trao đổi với chuyên gia trong lúc thiết kế, triển khai và kiểm chứng |
-| Nhóm phát triển chỉ ghi chép mà không đặt câu hỏi | Các giả định mơ hồ đi vào thiết kế và mã nguồn | Hỏi về điều kiện, lý do, trạng thái, quyền hạn và phản ví dụ |
-| Chuyên gia chỉ định cấu trúc kỹ thuật | Mô hình có thể bị giới hạn bởi cách triển khai hiện tại | Để chuyên gia giải thích nhu cầu và quy tắc; nhóm cùng tìm cấu trúc kỹ thuật phù hợp |
-| Nhóm áp đặt mô hình kỹ thuật lên nghiệp vụ | Thuật ngữ và hành vi trong mã không còn phản ánh cách tổ chức làm việc | Bắt đầu từ ngôn ngữ và quy tắc miền, sau đó mới chọn cấu trúc triển khai |
-| Dùng một mô hình chung cho mọi bộ phận | Một thuật ngữ mang nhiều nghĩa, các quy tắc không liên quan bị trộn lẫn | Xác định bounded context và ghi rõ cách các context trao đổi |
-| Chỉ mô hình hóa luồng thành công | Các trường hợp lỗi, hủy, hoàn tiền và ngoại lệ không được bảo vệ | Dùng phản ví dụ và tình huống biên để kiểm tra mô hình |
-| Tài liệu, kiểm thử và mã nguồn dùng thuật ngữ khác nhau | Mô hình bị phân mảnh, khó trao đổi và bảo trì | Dùng Ubiquitous Language nhất quán trong từng context |
-| Coi mô hình là tài liệu hoàn tất một lần | Phần mềm dần lệch khỏi nghiệp vụ thực tế | Xem mô hình là công cụ sống, cập nhật khi tổ chức học thêm hoặc thay đổi |
+| Experts only participate during requirements gathering | The team has to guess when facing exceptions or policy changes | Maintain collaboration with experts during design, implementation, and validation |
+| Development team only takes notes without questioning | Ambiguous assumptions slip into design and code | Ask about conditions, rationale, states, permissions, and counterexamples |
+| Experts dictate technical structures | The model becomes constrained by current implementation details | Let experts explain needs and rules; work together to find suitable technical structures |
+| Team forces technical models onto the business | Terms and behaviors in code no longer reflect how the organization works | Start from domain language and rules, then choose implementation structures |
+| Using one shared model for all departments | One term carries multiple meanings, mixing unrelated rules | Define bounded contexts and document how contexts exchange information |
+| Modeling only the happy path | Failure, cancellation, refund, and exception cases go unprotected | Use counterexamples and edge cases to test the model |
+| Docs, tests, and code use different terms | The model fractures, becoming hard to discuss and maintain | Use Ubiquitous Language consistently within each context |
+| Treating the model as a one-time finished document | Software gradually drifts away from real business operations | Treat the model as a living tool updated as the organization learns or changes |
 
-Một dấu hiệu đáng chú ý là nhóm thường xuyên phải giải thích cùng một thuật ngữ theo nhiều cách. Đó có thể là dấu hiệu của một bounded context chưa rõ, một từ đang bị dùng quá rộng hoặc một quyết định nghiệp vụ chưa được thống nhất.
+A notable warning sign is when the team frequently has to explain the same term in multiple ways. That may signal an unclear bounded context, an overloaded word, or an unresolved business decision.
 
-## 8. Nguyên tắc duy trì sự cộng tác
+## 8. Principles for Sustaining Collaboration
 
-Để mô hình tiếp tục có giá trị, nhóm nên duy trì một số nguyên tắc trong công việc hằng ngày:
+For the model to remain valuable, the team should uphold several principles in daily work:
 
-- **Có người chịu trách nhiệm giải thích nghiệp vụ.** Nhóm biết cần trao đổi với ai khi có câu hỏi, và biết ai có thẩm quyền xác nhận một chính sách.
-- **Trao đổi bằng tình huống cụ thể.** Ví dụ thực tế giúp phát hiện khác biệt trong cách hiểu nhanh hơn những phát biểu chung chung.
-- **Ghi nhận quyết định và điểm chưa rõ.** Lưu lại định nghĩa, ví dụ, lý do của quyết định và người cần xác minh để tránh lặp lại tranh luận.
-- **Giữ thuật ngữ nhất quán trong từng bounded context.** Nếu một từ có nghĩa khác ở context khác, hãy thể hiện rõ ranh giới và cách dịch giữa hai mô hình.
-- **Kiểm chứng mô hình bằng hành vi.** Quy tắc quan trọng cần có ví dụ và kiểm thử tương ứng; sơ đồ chỉ có giá trị khi giải thích được cách hệ thống phải hoạt động.
-- **Cập nhật mô hình khi nghiệp vụ thay đổi.** Khi chính sách, vai trò hoặc quy trình đổi khác, nhóm đánh giá tác động đến ngôn ngữ, ranh giới context, mã nguồn và hợp đồng tích hợp.
-- **Tôn trọng chuyên môn của nhau.** Chuyên gia chịu trách nhiệm về ý nghĩa nghiệp vụ; nhóm phát triển chịu trách nhiệm về cách thể hiện và vận hành mô hình trong phần mềm. Các quyết định giao nhau cần được thảo luận cùng nhau.
+- **Have accountable business explainers.** The team knows whom to talk to when questions arise and who has authority to confirm a policy.
+- **Discuss via concrete scenarios.** Real examples expose differences in understanding faster than abstract statements.
+- **Record decisions and open questions.** Document definitions, examples, decision rationale, and who needs to verify open items to avoid repeating debates.
+- **Keep terminology consistent within each bounded context.** If a word means something else in another context, explicitly mark the boundary and translation between the two models.
+- **Verify the model through behavior.** Key rules need corresponding examples and tests; diagrams are only valuable when they explain how the system must behave.
+- **Update the model when the business changes.** When policies, roles, or workflows shift, the team assesses impact on language, context boundaries, code, and integration contracts.
+- **Respect each other's expertise.** Experts own business meaning; the development team owns how the model is represented and operated in software. Intersecting decisions should be discussed together.
 
-DDD không yêu cầu chuyên gia nghiệp vụ phải trở thành lập trình viên, cũng không yêu cầu lập trình viên phải tự biết mọi chi tiết của ngành. DDD yêu cầu hai bên cùng xây dựng sự hiểu biết đủ sâu để đưa ra quyết định tốt. Chuyên gia giúp mô hình bám sát thực tế; nhóm phát triển giúp mô hình trở thành phần mềm có cấu trúc và có thể thay đổi. Khi đối thoại được duy trì, ngôn ngữ chung đi vào thiết kế, mã nguồn và kiểm thử, mô hình trở thành công cụ phối hợp giữa nghiệp vụ và kỹ thuật.
+DDD does not require domain experts to become programmers, nor does it require programmers to know every industry detail on their own. DDD requires both sides to build deep enough shared understanding to make sound decisions. Experts keep the model grounded in reality; the development team turns the model into structured, adaptable software. When dialogue is sustained and Ubiquitous Language enters design, code, and tests, the model becomes an effective coordination bridge between business and engineering.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Vì sao domain model không nên được xem đơn thuần là sơ đồ lớp hoặc cấu trúc bảng dữ liệu?
-2. Chuyên gia nghiệp vụ cần cung cấp những loại thông tin nào để nhóm phát triển hiểu đúng một quy tắc?
-3. Vì sao nhóm phát triển cần hỏi về ngoại lệ và phản ví dụ thay vì chỉ ghi lại quy trình phổ biến?
-4. Ubiquitous Language giúp cải thiện trao đổi và mã nguồn như thế nào? Vì sao ngôn ngữ này cần được hiểu trong phạm vi bounded context?
-5. Phân biệt vai trò của subdomain và bounded context khi xác định phạm vi mô hình.
-6. Hãy giải thích cách entity, value object, aggregate, repository và domain event có thể giúp biểu diễn quy tắc đã được hai bên thống nhất.
-7. Khi chuyên gia nghiệp vụ và nhóm phát triển hiểu khác nhau về một chính sách, nhóm nên làm gì trước khi triển khai?
-8. Hãy chọn một quy trình quen thuộc, nêu một quy tắc chính và ba tình huống biên mà chuyên gia cùng nhóm phát triển cần làm rõ để xây dựng mô hình.
+1. Why should a domain model not be viewed merely as a class diagram or database table structure?
+2. What kinds of information do domain experts need to provide so the development team understands a rule accurately?
+3. Why should the development team ask about exceptions and counterexamples instead of only recording the standard workflow?
+4. How does Ubiquitous Language improve communication and source code? Why must this language be understood within the scope of a bounded context?
+5. Distinguish the roles of subdomain and bounded context when defining model scope.
+6. Explain how entity, value object, aggregate, repository, and domain event can help express rules agreed upon by both sides.
+7. When domain experts and the development team interpret a policy differently, what should the team do before implementing?
+8. Pick a familiar workflow, state one main rule, and list three edge cases that domain experts and the development team should clarify to build the model.

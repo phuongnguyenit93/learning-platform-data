@@ -1,143 +1,143 @@
-# Thiết kế origin policy
+# Designing an Origin Policy
 
-Một ứng dụng web thường gồm nhiều origin: storefront, trang quản trị, API, CDN và dịch vụ thanh toán. Mỗi origin có thể có mã, dữ liệu, phiên đăng nhập và chủ sở hữu khác nhau. Nếu cho phép quá rộng, một thành phần bị xâm phạm có thể đọc dữ liệu hoặc thực hiện hành động vượt quá nhu cầu. Nếu cấu hình quá chặt mà không hiểu luồng, tính năng hợp lệ sẽ bị chặn hoặc đội vận hành phải thêm ngoại lệ thiếu kiểm soát.
+A web application typically spans multiple origins: storefront, admin portal, API, CDN, and payment service. Each origin can have different code, data, login sessions, and owners. If permissions are too broad, a compromised component can read data or perform actions beyond what it needs. If configured too strictly without understanding the flows, legitimate features will break or operations teams will have to add uncontrolled exceptions.
 
-Thiết kế origin policy là quá trình xác định **origin nào được giao tiếp với origin nào, bằng cơ chế nào, cho loại dữ liệu và hành động nào**. Chính sách phải phối hợp Same-Origin Policy (SOP), CORS, Content Security Policy (CSP), cookie, iframe, `postMessage`, redirect và xác thực phía máy chủ. Không có một header duy nhất thay thế được toàn bộ các quyết định đó.
+Designing an origin policy is the process of defining **which origin may communicate with which origin, by what mechanism, and for what types of data and actions**. The policy must coordinate Same-Origin Policy (SOP), CORS, Content Security Policy (CSP), cookies, iframes, `postMessage`, redirects, and server-side authentication. No single header replaces all of those decisions.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định origin từ scheme, hostname và port; phân biệt origin với site.
-- Lập danh mục origin, chủ sở hữu, tài sản và luồng dữ liệu của một ứng dụng nhiều miền.
-- Viết ma trận allowlist theo từng nguồn, đích, route, method và loại dữ liệu.
-- Chọn đúng cơ chế giữa SOP, CORS, CSP, cookie, CSRF, sandbox và `postMessage`.
-- Triển khai chính sách theo môi trường, kiểm thử cả trường hợp được phép lẫn bị từ chối và theo dõi thay đổi sau phát hành.
+- Determine an origin from scheme, hostname, and port; distinguish origin from site.
+- Inventory origins, owners, assets, and data flows of a multi-domain application.
+- Write an allowlist matrix by source, destination, route, method, and data type.
+- Choose the right mechanism among SOP, CORS, CSP, cookies, CSRF, sandbox, and `postMessage`.
+- Implement environment-specific policies, test both allowed and denied cases, and monitor changes after release.
 
-## 1. Bài toán: một ứng dụng, nhiều origin
+## 1. Problem Statement: One Application, Multiple Origins
 
-Giả sử một cửa hàng trực tuyến có kiến trúc sau. Các tên miền dùng trong bài là tên minh họa:
+Suppose an online store has the following architecture. Domain names used in this lesson are illustrative:
 
-| Origin | Vai trò | Dữ liệu hoặc quyền chính |
+| Origin | Role | Key Data or Privileges |
 |---|---|---|
-| `https://shop.example.vn` | Storefront cho khách hàng | Danh mục, giỏ hàng, đơn hàng của người dùng đang đăng nhập |
-| `https://admin.example.vn` | Trang quản trị | Dữ liệu khách hàng, hoàn tiền, thay đổi giá và quyền vận hành |
-| `https://api.example.vn` | API JSON | Xác thực token, đọc và thay đổi dữ liệu theo quyền |
-| `https://checkout.pay.example` | Trang thanh toán do nhà cung cấp vận hành | Phiên thanh toán và trạng thái giao dịch |
-| `https://static.example-cdn.net` | CDN tài nguyên tĩnh | Hình ảnh và font công khai |
+| `https://shop.example.vn` | Customer storefront | Catalog, cart, orders of the signed-in user |
+| `https://admin.example.vn` | Admin portal | Customer data, refunds, price changes, and operational privileges |
+| `https://api.example.vn` | JSON API | Token validation, reading and modifying data per permissions |
+| `https://checkout.pay.example` | Provider-operated payment page | Payment session and transaction status |
+| `https://static.example-cdn.net` | Static asset CDN | Public images and fonts |
 
-Storefront cần đọc danh mục và tạo đơn hàng. Trang quản trị cần gọi API quản trị với quyền cao hơn. Storefront có thể nhúng trang thanh toán. Cả hai trang tải hình ảnh và font từ CDN. Không có lý do để trang quản trị được nhúng vào website khác, để widget thanh toán đọc DOM cửa hàng, hoặc để CDN chạy JavaScript tùy ý trong trang.
+The storefront needs to read the catalog and create orders. The admin portal needs to call admin APIs with higher privileges. The storefront may embed the checkout page. Both pages load images and fonts from the CDN. There is no reason for the admin portal to be embedded in another website, for the payment widget to read the store's DOM, or for the CDN to execute arbitrary JavaScript on the page.
 
-Sơ đồ luồng ở mức khái quát:
+High-level flow diagram:
 
 ```mermaid
 flowchart LR
-  S[Storefront<br/>shop.example.vn] -->|API theo scope khách hàng| A[API<br/>api.example.vn]
-  M[Admin<br/>admin.example.vn] -->|API theo scope quản trị| A
-  S -->|iframe hoặc điều hướng| P[Checkout<br/>checkout.pay.example]
-  S -->|ảnh và font| C[CDN<br/>static.example-cdn.net]
-  M -->|ảnh và font| C
-  P -->|webhook có chữ ký| W[Webhook backend]
-  W --> O[(Trạng thái đơn hàng)]
+  S[Storefront<br/>shop.example.vn] -->|API with customer scope| A[API<br/>api.example.vn]
+  M[Admin<br/>admin.example.vn] -->|API with admin scope| A
+  S -->|iframe or navigation| P[Checkout<br/>checkout.pay.example]
+  S -->|images and fonts| C[CDN<br/>static.example-cdn.net]
+  M -->|images and fonts| C
+  P -->|signed webhook| W[Webhook backend]
+  W --> O[(Order status)]
 ```
 
-Sơ đồ cho thấy các luồng có mục đích khác nhau. Chính sách cần cho phép từng luồng tối thiểu; việc một origin xuất hiện trong sơ đồ không có nghĩa nó được đọc mọi dữ liệu hoặc gọi mọi endpoint.
+The diagram shows flows with different purposes. Policies must allow only the minimum required for each flow; an origin appearing in the diagram does not mean it may read all data or call every endpoint.
 
-## 2. Xác định chính xác origin
+## 2. Identifying Origins Accurately
 
-Origin là bộ ba **scheme, host và port**. Path, query string và fragment không tham gia vào phép so sánh origin.
+An origin is the tuple of **scheme, host, and port**. Path, query string, and fragment do not participate in origin comparison.
 
-| URL | Origin | Quan hệ với `https://shop.example.vn` |
+| URL | Origin | Relationship to `https://shop.example.vn` |
 |---|---|---|
-| `https://shop.example.vn/products/1` | `https://shop.example.vn` | Cùng origin |
-| `https://shop.example.vn/cart` | `https://shop.example.vn` | Cùng origin |
-| `http://shop.example.vn` | `http://shop.example.vn` | Khác origin vì scheme khác |
-| `https://admin.example.vn` | `https://admin.example.vn` | Khác origin vì host khác |
-| `https://shop.example.vn:8443` | `https://shop.example.vn:8443` | Khác origin vì port khác |
-| `https://shop.example.vn:443` | `https://shop.example.vn` | Cùng origin sau khi chuẩn hóa port mặc định |
+| `https://shop.example.vn/products/1` | `https://shop.example.vn` | Same origin |
+| `https://shop.example.vn/cart` | `https://shop.example.vn` | Same origin |
+| `http://shop.example.vn` | `http://shop.example.vn` | Different origin due to different scheme |
+| `https://admin.example.vn` | `https://admin.example.vn` | Different origin due to different host |
+| `https://shop.example.vn:8443` | `https://shop.example.vn:8443` | Different origin due to different port |
+| `https://shop.example.vn:443` | `https://shop.example.vn` | Same origin after default port normalization |
 
-Hai URL có cùng origin khi scheme, host và port sau chuẩn hóa giống nhau. `https://shop.example.vn/a` và `https://shop.example.vn/b` cùng origin dù path khác nhau. Vì vậy, origin policy không thể dùng để phân quyền chi tiết cho từng path; API vẫn phải kiểm tra quyền trên từng route và tài nguyên.
+Two URLs have the same origin when their scheme, host, and normalized port match. `https://shop.example.vn/a` and `https://shop.example.vn/b` are same-origin despite having different paths. Consequently, an origin policy cannot provide granular authorization per path; the API must still enforce authorization on each route and resource.
 
-### Origin khác site
+### Origin vs. Site
 
-Origin và site là hai khái niệm khác nhau. Trong ngữ cảnh cookie `SameSite`, site thường được xác định theo scheme và registrable domain (eTLD+1), có xét public suffix. Do đó, `https://shop.example.vn` và `https://api.example.vn` là hai origin khác nhau nhưng thường cùng site. Ngược lại, `https://shop.example.vn` và `https://checkout.pay.example` là cross-site.
+Origin and site are two distinct concepts. In the context of `SameSite` cookies, a site is typically determined by scheme and registrable domain (eTLD+1), accounting for the public suffix list. Thus, `https://shop.example.vn` and `https://api.example.vn` are two different origins but usually the same site. Conversely, `https://shop.example.vn` and `https://checkout.pay.example` are cross-site.
 
-Hệ quả thực tế:
+Practical consequences:
 
-- SOP và CORS làm việc theo origin.
-- `SameSite` của cookie làm việc theo site.
-- Một request có thể là cross-origin nhưng same-site. Cookie `SameSite=Lax` vẫn có thể được gửi trong ngữ cảnh same-site nếu các điều kiện khác phù hợp.
-- Không dùng khái niệm “cùng site” để kết luận hai ứng dụng có thể đọc DOM hoặc response của nhau.
+- SOP and CORS operate on origins.
+- Cookie `SameSite` operates on sites.
+- A request can be cross-origin yet same-site. A `SameSite=Lax` cookie may still be sent in a same-site context if other conditions match.
+- Never use "same site" to conclude that two applications can read each other's DOM or responses.
 
-Một số tài liệu hoặc môi trường còn có origin opaque, chẳng hạn tài liệu được tạo bởi sandbox iframe không có `allow-same-origin`. Khi đó `event.origin` trong message có thể là chuỗi `"null"`. Không dùng `null` làm một mục allowlist chung; nhiều ngữ cảnh không liên quan có thể cùng biểu diễn origin theo cách này.
+Some documents or environments also have an opaque origin, such as a document created by a sandboxed iframe without `allow-same-origin`. In that case, `event.origin` in a message may be the string `"null"`. Never use `null` as a general allowlist entry; many unrelated contexts can share that origin representation.
 
-## 3. Lập threat model và nguyên tắc chính sách
+## 3. Establishing Threat Model and Policy Principles
 
-Trước khi viết header, xác định điều gì cần bảo vệ và ai có thể tác động đến nó.
+Before writing headers, identify what needs protection and who can act upon it.
 
-| Tài sản | Mối đe dọa | Quyết định cần đưa ra |
+| Asset | Threat | Decision Required |
 |---|---|---|
-| Phiên khách hàng | Script bên thứ ba đọc DOM hoặc token; CSRF gửi request bằng cookie | Giảm script, giới hạn cookie, kiểm tra CSRF và quyền API |
-| Phiên quản trị | Trang lạ nhúng trang quản trị hoặc script độc hại thao tác thay đổi dữ liệu | CSP nghiêm ngặt, `frame-ancestors 'none'`, xác thực mạnh và phân quyền server |
-| Dữ liệu API | Origin không được phép đọc response hoặc người gọi truy cập tài nguyên trái quyền | CORS allowlist chính xác và authorization trên từng endpoint |
-| Giao dịch thanh toán | Message giả mạo báo thanh toán thành công | Kiểm tra origin/source/schema; backend xác minh webhook hoặc API nhà cung cấp |
-| Tài nguyên tĩnh | CDN bị cấu hình sai hoặc nội dung động bị nhúng như mã | Chỉ dùng CDN cho loại tài nguyên cần thiết; giới hạn bằng CSP và CORS phù hợp |
+| Customer session | Third-party script reads DOM or tokens; CSRF sends requests using cookies | Minimize scripts, scope cookies, check CSRF and API authorization |
+| Admin session | External page embeds admin portal or malicious script alters data | Strict CSP, `frame-ancestors 'none'`, strong auth, and server-side authorization |
+| API data | Unauthorized origin reads responses or caller accesses unauthorized resources | Exact CORS allowlist and authorization on every endpoint |
+| Payment transaction | Spoofed message reports successful payment | Validate origin/source/schema; backend verifies webhook or provider API |
+| Static assets | Misconfigured CDN or dynamic content embedded as code | Use CDN only for needed asset types; restrict via CSP and appropriate CORS |
 
-Áp dụng các nguyên tắc sau:
+Apply the following principles:
 
-1. **Mặc định từ chối:** chỉ mở origin và khả năng thực sự cần.
-2. **Cho phép theo mục đích:** `connect-src`, `frame-src`, CORS và cookie có phạm vi khác nhau; không dùng một danh sách chung cho mọi cơ chế.
-3. **Phân tách môi trường:** development, staging và production có allowlist riêng. Không đưa `localhost`, preview deployment hoặc domain thử nghiệm vào production chỉ để tiện kiểm thử.
-4. **Phân tách đặc quyền:** origin quản trị có quyền cao hơn phải có chính sách riêng và không được kế thừa ngoại lệ không cần thiết của storefront.
-5. **Xác thực độc lập:** origin hợp lệ chỉ là điều kiện của một số luồng trình duyệt, không chứng minh người dùng có quyền trên dữ liệu.
-6. **Có chủ sở hữu và ngày rà soát:** mỗi ngoại lệ cần lý do, người chịu trách nhiệm, môi trường áp dụng và thời điểm xem xét lại.
+1. **Deny by default:** allow only origins and capabilities that are truly required.
+2. **Allow by purpose:** `connect-src`, `frame-src`, CORS, and cookies have different scopes; do not share one broad list across all mechanisms.
+3. **Separate environments:** development, staging, and production have separate allowlists. Never put `localhost`, preview deployments, or test domains into production for testing convenience.
+4. **Separate privileges:** higher-privilege admin origins must have dedicated policies and never inherit unnecessary storefront exceptions.
+5. **Independent verification:** a valid origin is only a prerequisite for certain browser flows; it does not prove the user has permission on the data.
+6. **Assigned owner and review date:** every exception needs a justification, responsible owner, applicable environment, and review schedule.
 
-## 4. Xây dựng ma trận origin policy
+## 4. Building the Origin Policy Matrix
 
-Ma trận là tài liệu thiết kế trước khi cấu hình. Ghi rõ nguồn, đích, mục đích, loại giao tiếp, dữ liệu, phương thức xác thực và cơ chế kiểm soát.
+The matrix is the design document before configuration. Clearly state the source, destination, purpose, communication type, data, authentication method, and selected controls.
 
-| Nguồn | Đích | Mục đích | Kiểm soát được chọn |
+| Source | Destination | Purpose | Selected Controls |
 |---|---|---|---|
-| `shop.example.vn` | `api.example.vn` | Đọc danh mục, tạo đơn hàng | CORS chỉ cho origin storefront trên các route cần thiết; token và scope khách hàng; không dùng cookie cross-origin nếu không cần |
-| `admin.example.vn` | `api.example.vn` | Quản trị sản phẩm và đơn hàng | CORS chỉ cho origin admin trên route quản trị; scope quản trị, MFA và authorization phía server |
-| `shop.example.vn` | `checkout.pay.example` | Hiển thị hosted checkout | `frame-src` chỉ cho checkout; iframe sandbox theo tài liệu provider; `postMessage` xác thực origin/source/schema |
-| `shop.example.vn` | `static.example-cdn.net` | Tải hình ảnh và font | CSP `img-src`/`font-src`; CORS cho font nếu cần; không cho CDN vào `script-src` khi không tải script |
-| `admin.example.vn` | `static.example-cdn.net` | Tải hình ảnh và font | Chỉ cho loại tài nguyên thực sự sử dụng; chính sách admin không nới lỏng theo storefront |
-| Origin bất kỳ | `admin.example.vn` | Nhúng trang quản trị | Từ chối bằng `frame-ancestors 'none'` |
+| `shop.example.vn` | `api.example.vn` | Read catalog, create orders | CORS only for storefront origin on needed routes; customer token and scope; avoid cross-origin cookies if unnecessary |
+| `admin.example.vn` | `api.example.vn` | Manage products and orders | CORS only for admin origin on admin routes; admin scope, MFA, and server-side authorization |
+| `shop.example.vn` | `checkout.pay.example` | Display hosted checkout | `frame-src` only for checkout; iframe sandbox per provider docs; `postMessage` validating origin/source/schema |
+| `shop.example.vn` | `static.example-cdn.net` | Load images and fonts | CSP `img-src`/`font-src`; CORS for fonts if needed; exclude CDN from `script-src` when not loading scripts |
+| `admin.example.vn` | `static.example-cdn.net` | Load images and fonts | Allow only asset types actually used; do not relax admin policy to match storefront |
+| Any origin | `admin.example.vn` | Embed admin portal | Deny via `frame-ancestors 'none'` |
 
-Không viết một mục kiểu `*.example.vn` rồi dùng cho tất cả. Wildcard subdomain có thể bao gồm host staging cũ, dịch vụ thử nghiệm hoặc subdomain bị chiếm quyền. Hãy khai báo từng origin đầy đủ và giới hạn theo route. Nếu có nhiều tenant hoặc domain tùy chỉnh, cần một quy trình xác minh quyền sở hữu domain và quản lý allowlist riêng.
+Do not write a single `*.example.vn` entry and apply it everywhere. Wildcard subdomains can include stale staging hosts, test services, or hijacked subdomains. Declare each full origin explicitly and scope it per route. If supporting multiple tenants or custom domains, implement domain ownership verification and dedicated allowlist management.
 
-## 5. Phân biệt vai trò của SOP, CORS và CSP
+## 5. Distinguishing Roles of SOP, CORS, and CSP
 
-Ba cơ chế thường bị gộp thành một “origin policy”, nhưng chúng kiểm soát các hướng khác nhau.
+These three mechanisms are often lumped together into one "origin policy", but they control different directions.
 
-| Cơ chế | Ai đặt chính sách? | Nó kiểm soát điều gì? | Nó không làm gì? |
+| Mechanism | Who Sets the Policy? | What Does It Control? | What Does It Not Do? |
 |---|---|---|---|
-| Same-Origin Policy (SOP) | Quy tắc của trình duyệt | Cách một document hoặc script truy cập tài nguyên cross-origin | Không chặn mọi request cross-origin; không thay authorization của API |
-| CORS | Máy chủ nhận request trả header; trình duyệt thực thi | Cho phép JavaScript ở origin được chỉ định đọc response | Không xác thực người dùng; không phải biện pháp chống CSRF; không chặn curl hoặc backend client |
-| Content Security Policy (CSP) | Ứng dụng gửi response header | Giới hạn nguồn script, kết nối, frame, ảnh, form và các tài nguyên khác mà trang được phép dùng | Không cấp quyền đọc response API; không thay CORS hoặc authorization |
+| Same-Origin Policy (SOP) | Browser rule | How a document or script accesses cross-origin resources | Does not block all cross-origin requests; does not replace API authorization |
+| CORS | Receiving server returns headers; browser enforces | Allows JavaScript on designated origins to read responses | Does not authenticate users; is not CSRF protection; does not block curl or backend clients |
+| Content Security Policy (CSP) | Application sends response headers | Restricts sources of scripts, connections, frames, images, forms, and other resources a page may use | Does not grant permission to read API responses; does not replace CORS or authorization |
 
-Ví dụ: `shop.example.vn` gửi `fetch()` tới `api.example.vn`. SOP khiến JavaScript không được tự do đọc response cross-origin. API có thể trả CORS cho phép storefront đọc response. CSP `connect-src` của trang cũng phải cho phép kết nối tới API. Cả ba điều kiện phải phù hợp; API vẫn xác thực token và quyền của người dùng.
+For example: `shop.example.vn` sends `fetch()` to `api.example.vn`. SOP prevents JavaScript from freely reading cross-origin responses. The API can return CORS headers allowing the storefront to read the response. The page's CSP `connect-src` must also allow connecting to the API. All three conditions must align; the API still authenticates the token and checks user permissions.
 
-Một request đơn giản cross-origin có thể được gửi dù response không được JavaScript đọc. Với request cần preflight, trình duyệt gửi `OPTIONS` trước khi gửi request thực. Vì vậy, không dựa vào việc CORS làm trình duyệt không đọc được response để bảo vệ thao tác thay đổi trạng thái.
+A simple cross-origin request can be sent even when JavaScript cannot read the response. For requests requiring preflight, the browser sends `OPTIONS` before sending the actual request. Therefore, never rely on CORS blocking response reads to protect state-changing operations.
 
-## 6. Thiết kế CORS cho API
+## 6. Designing CORS for the API
 
-### Chọn allowlist theo route
+### Selecting Route-Specific Allowlists
 
-API cần phân biệt quyền storefront và admin. Ví dụ chính sách ở mức thiết kế:
+The API must distinguish storefront and admin privileges. Example design-level policy:
 
-| Route group | Origin được đọc response | Method cần thiết | Header request |
+| Route Group | Origins Allowed to Read Response | Required Methods | Request Headers |
 |---|---|---|---|
-| `/v1/catalog/*` | `https://shop.example.vn` | `GET` | `Authorization`, `X-Request-ID` nếu dùng |
+| `/v1/catalog/*` | `https://shop.example.vn` | `GET` | `Authorization`, `X-Request-ID` if used |
 | `/v1/orders/*` | `https://shop.example.vn` | `GET`, `POST` | `Authorization`, `Content-Type`, `X-Request-ID` |
-| `/v1/admin/*` | `https://admin.example.vn` | Theo API quản trị thực tế | `Authorization`, `Content-Type`, `X-Request-ID` |
+| `/v1/admin/*` | `https://admin.example.vn` | Per actual admin API | `Authorization`, `Content-Type`, `X-Request-ID` |
 
-Nếu admin không cần gọi một route thì không đưa route đó vào allowlist admin. CORS allowlist không thay authorization: người dùng có token quản trị vẫn phải được backend kiểm tra vai trò, tenant, quyền trên đối tượng và trạng thái nghiệp vụ.
+If admin does not need to call a route, do not add admin to that route's allowlist. A CORS allowlist does not replace authorization: a user holding an admin token must still have role, tenant, object-level permissions, and business state checked by the backend.
 
-### Ví dụ response CORS không dùng cookie
+### Example CORS Response Without Cookies
 
-Với SPA dùng access token trong header `Authorization`, request có thể dùng `credentials: "omit"`. API chỉ phản hồi origin chính xác đã được cho phép:
+For an SPA using an access token in the `Authorization` header, requests can use `credentials: "omit"`. The API replies only with the exact permitted origin:
 
 ```http
 Access-Control-Allow-Origin: https://shop.example.vn
@@ -147,9 +147,9 @@ Access-Control-Allow-Headers: Authorization, Content-Type, X-Request-ID
 Access-Control-Max-Age: 600
 ```
 
-Không cần `Access-Control-Allow-Credentials` trong mẫu này vì request không dùng cookie hoặc HTTP authentication tự động. Header `Authorization` thường làm request cần preflight; endpoint `OPTIONS` phải cho phép method và header đúng với request thực.
+`Access-Control-Allow-Credentials` is not needed in this pattern because the request does not use cookies or automatic HTTP authentication. The `Authorization` header typically triggers a preflight; the `OPTIONS` endpoint must allow the methods and headers matching the actual request.
 
-Ví dụ phía trình duyệt:
+Browser-side example:
 
 ```javascript
 const response = await fetch("https://api.example.vn/v1/orders", {
@@ -169,11 +169,11 @@ if (!response.ok) {
 }
 ```
 
-Access token cần ngắn hạn, scope và audience phù hợp; với SPA, cân nhắc Authorization Code + PKCE và giữ token trong bộ nhớ khi có thể. Nếu không muốn JavaScript giữ token, dùng BFF để trình duyệt gọi endpoint cùng origin và backend gọi API.
+Access tokens should be short-lived with appropriate scopes and audience; for SPAs, consider Authorization Code + PKCE and keep tokens in memory where feasible. If you want to avoid holding tokens in JavaScript, use a BFF so the browser calls same-origin endpoints and the backend calls the API.
 
-### Xử lý preflight và origin động
+### Handling Preflight and Dynamic Origins
 
-Khi API phục vụ nhiều origin được duyệt, server có thể đọc `Origin`, kiểm tra bằng allowlist chính xác rồi phản hồi đúng origin đó. Không phản chiếu mọi giá trị `Origin` từ request.
+When an API serves multiple approved origins, the server can inspect `Origin`, verify it against an exact allowlist, and respond with that exact origin. Never reflect arbitrary `Origin` values from requests.
 
 ```javascript
 const corsPolicies = [
@@ -250,15 +250,15 @@ function applyCors(req, res) {
 }
 ```
 
-Đây là đoạn minh họa phần chọn origin; middleware production còn phải gắn chính sách method/header theo route, xử lý `OPTIONS` với status phù hợp và tiếp tục xác thực/authorization cho request thực. Đoạn code thêm `Vary` trước khi kiểm tra allowlist để cache phân biệt response theo origin kể cả khi không cấp CORS; nó cũng giữ lại các giá trị `Vary` đã có. Giá trị `false` chỉ có nghĩa là không cấp quyền đọc response qua CORS. Với preflight không hợp lệ, endpoint nên trả lỗi; request thực vẫn phải qua xác thực, authorization và CSRF protection phù hợp. Với cache preflight, cần phân biệt thêm `Access-Control-Request-Method` và `Access-Control-Request-Headers`.
+This snippet illustrates origin selection; production middleware must also bind route-specific method/header policies, handle `OPTIONS` with an appropriate status, and continue to authentication/authorization for actual requests. The code adds `Vary` before checking the allowlist so caches distinguish responses by origin even when CORS is not granted; it also preserves existing `Vary` values. A return value of `false` only means CORS response-reading permission is not granted. For invalid preflights, the endpoint should return an error; actual requests must still go through authentication, authorization, and appropriate CSRF protection. For preflight caching, also vary on `Access-Control-Request-Method` and `Access-Control-Request-Headers`.
 
-Preflight thường không mang credential của request thực. Đừng yêu cầu access token để trả lời `OPTIONS`; hãy kiểm tra origin, method và header được yêu cầu, rồi chỉ cho phép cấu hình hợp lệ. Request thực vẫn phải qua xác thực và phân quyền.
+Preflights generally do not carry the actual request's credentials. Do not require an access token to answer `OPTIONS`; verify the requested origin, method, and headers, and allow only valid configurations. The actual request must still undergo authentication and authorization.
 
-Nếu origin không nằm trong allowlist, không gửi `Access-Control-Allow-Origin` cho nó. Đối với API chỉ dùng bởi browser, server có thể từ chối origin không mong đợi theo threat model. Nhưng nhớ rằng `Origin` không phải danh tính: client không phải trình duyệt có thể tự đặt header này. Không dựa vào CORS để bảo vệ API khỏi curl, script server-side hoặc ứng dụng di động.
+If the origin is not in the allowlist, do not send `Access-Control-Allow-Origin` for it. For browser-only APIs, the server may reject unexpected origins per its threat model. Keep in mind, however, that `Origin` is not an identity: non-browser clients can set this header arbitrarily. Do not rely on CORS to protect an API from curl, server-side scripts, or mobile apps.
 
-### Khi thực sự cần cookie cross-origin
+### When Cross-Origin Cookies Are Truly Needed
 
-Nếu thiết kế dùng cookie cho API, cả trình duyệt và server phải cho phép credentials:
+If the design uses cookies for the API, both the browser and server must allow credentials:
 
 ```javascript
 fetch("https://api.example.vn/v1/profile", {
@@ -266,7 +266,7 @@ fetch("https://api.example.vn/v1/profile", {
 });
 ```
 
-API phải trả origin cụ thể và `Access-Control-Allow-Credentials: true`:
+The API must return a specific origin and `Access-Control-Allow-Credentials: true`:
 
 ```http
 Access-Control-Allow-Origin: https://shop.example.vn
@@ -274,71 +274,71 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không dùng `Access-Control-Allow-Origin: *` cùng credentials. Cookie phải có `Secure`, `HttpOnly` khi phù hợp và `SameSite` được chọn theo ngữ cảnh. Nếu frontend và API là hai subdomain HTTPS của cùng site, request vẫn cross-origin nhưng có thể same-site; `SameSite=Lax` không tự động ngăn mọi request giữa chúng. Với cookie-authenticated state-changing request, cần CSRF token và kiểm tra `Origin`/`Referer` theo thiết kế.
+Never use `Access-Control-Allow-Origin: *` with credentials. Cookies must have `Secure`, `HttpOnly` where appropriate, and `SameSite` chosen per context. If frontend and API are two HTTPS subdomains of the same site, requests are still cross-origin but can be same-site; `SameSite=Lax` does not automatically block all requests between them. For cookie-authenticated state-changing requests, CSRF tokens and `Origin`/`Referer` checks are needed as designed.
 
-## 7. Thiết kế CSP riêng cho từng ứng dụng
+## 7. Designing Separate CSPs per Application
 
-CSP kiểm soát những nguồn mà một trang được phép tải hoặc kết nối. Hãy tạo chính sách theo từng loại tài nguyên thay vì thêm domain vào `default-src` hoặc `script-src` để xử lý nhanh một lỗi.
+CSP controls which sources a page is allowed to load or connect to. Build policies by resource type rather than adding domains to `default-src` or `script-src` just to silence an error quickly.
 
 ### Storefront
 
-Ví dụ dưới đây cho storefront tải script từ chính origin, kết nối API, nhúng checkout và lấy ảnh/font từ CDN:
+The example below allows the storefront to load scripts from its own origin, connect to the API, embed checkout, and fetch images/fonts from the CDN:
 
 ```http
 Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self' https://checkout.pay.example; script-src 'self' 'nonce-{NONCE_PER_RESPONSE}'; style-src 'self' 'nonce-{NONCE_PER_RESPONSE}'; img-src 'self' data: https://static.example-cdn.net; font-src 'self' https://static.example-cdn.net; connect-src 'self' https://api.example.vn; frame-src https://checkout.pay.example; upgrade-insecure-requests
 ```
 
-Nonce phải được sinh ngẫu nhiên cho từng response và gắn vào đúng các thẻ script/style inline được phép. Không dùng lại nonce giữa các response. Điều chỉnh directive theo tài nguyên thật của ứng dụng; nếu không dùng inline style, có thể không cần nonce trong `style-src`. Không thêm `unsafe-inline`, `unsafe-eval` hoặc wildcard chỉ để làm hết lỗi console.
+Nonces must be randomly generated per response and attached only to authorized inline script/style tags. Never reuse a nonce across responses. Adjust directives to the application's real resources; if inline styles are not used, a nonce in `style-src` may not be needed. Never add `unsafe-inline`, `unsafe-eval`, or wildcards just to clear console errors.
 
-### Trang quản trị
+### Admin Portal
 
-Trang quản trị có quyền cao nên có chính sách riêng, ví dụ không cho nhúng và không tải frame bên thứ ba:
+The admin portal has high privileges and should have its own policy, such as disallowing framing and loading no third-party frames:
 
 ```http
 Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'nonce-{NONCE_PER_RESPONSE}'; style-src 'self' 'nonce-{NONCE_PER_RESPONSE}'; img-src 'self' https://static.example-cdn.net; font-src 'self' https://static.example-cdn.net; connect-src 'self' https://api.example.vn
 ```
 
-`frame-src` giới hạn iframe mà trang hiện tại được phép tải. `frame-ancestors` giới hạn những origin nào được phép nhúng trang hiện tại. Hai directive kiểm soát hai chiều khác nhau. `frame-ancestors 'none'` phù hợp với trang quản trị không có yêu cầu nhúng; nếu sản phẩm có luồng nhúng hợp lệ, chỉ định origin cụ thể và đánh giá rủi ro clickjacking.
+`frame-src` restricts which iframes the current page is allowed to load. `frame-ancestors` restricts which origins are allowed to embed the current page. These two directives control opposite directions. `frame-ancestors 'none'` fits an admin portal with no embedding requirements; if a product has a legitimate embedding flow, specify exact origins and evaluate clickjacking risks.
 
-### CSP và CDN
+### CSP and CDNs
 
-Nếu CDN chỉ phục vụ ảnh và font, chỉ thêm nó vào `img-src` và `font-src`. Không thêm CDN vào `script-src` theo thói quen. JavaScript từ CDN khi được nhúng bằng thẻ `script` vẫn chạy trong execution context của trang; domain tải tệp không tạo sandbox riêng. Nếu bắt buộc dùng script bên thứ ba, ghim phiên bản, dùng SRI khi tài nguyên bất biến, kiểm tra nhà cung cấp và giới hạn thời gian/phạm vi tải.
+If a CDN only serves images and fonts, add it only to `img-src` and `font-src`. Do not add the CDN to `script-src` out of habit. JavaScript loaded from a CDN via a `script` tag still runs in the page's execution context; the hosting domain does not create a separate sandbox. If third-party scripts are unavoidable, pin versions, use SRI for immutable resources, vet the provider, and limit loading time/scope.
 
-Triển khai CSP theo từng bước: thu thập tài nguyên hợp lệ, bật `Content-Security-Policy-Report-Only`, xem báo cáo và loại bỏ nguồn thừa, sau đó bật enforcement. Không để report endpoint trở thành nơi thu thập URL hoặc dữ liệu nhạy cảm ngoài ý muốn.
+Deploy CSP in stages: inventory legitimate resources, enable `Content-Security-Policy-Report-Only`, review reports and remove unneeded sources, then switch to enforcement. Do not let the report endpoint become an unintended collector of sensitive URLs or data.
 
-## 8. Cookie, site và CSRF
+## 8. Cookies, Site, and CSRF
 
-Cookie được gửi theo quy tắc domain, path, secure context và SameSite; cookie không được phân tách theo port. Vì vậy, hai dịch vụ khác port trên cùng host có thể nhận cùng cookie nếu các thuộc tính cookie cho phép.
+Cookies are sent according to domain, path, secure context, and SameSite rules; cookies are not partitioned by port. Therefore, two services on different ports of the same host can receive the same cookie if cookie attributes permit it.
 
-Với phiên storefront, cookie host-only là lựa chọn tốt khi ứng dụng không cần chia sẻ cookie giữa subdomain:
+For storefront sessions, host-only cookies are a good choice when the application does not need to share cookies across subdomains:
 
 ```http
 Set-Cookie: __Host-shop_session=OPAQUE_VALUE; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và không có thuộc tính `Domain`. Điều này giới hạn cookie vào host đã đặt. `HttpOnly` ngăn JavaScript đọc cookie nhưng không ngăn trình duyệt tự gửi cookie cùng request. `SameSite=Lax` thường phù hợp cho phiên web thông thường; luồng cross-site đặc biệt có thể cần thiết kế khác. Cookie `SameSite=None` phải có `Secure` và có thể chịu giới hạn cookie bên thứ ba của trình duyệt.
+The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute. This restricts the cookie to the host that set it. `HttpOnly` prevents JavaScript from reading the cookie, but does not prevent the browser from automatically sending it with requests. `SameSite=Lax` is usually appropriate for standard web sessions; special cross-site flows may require a different design. `SameSite=None` cookies must have `Secure` and may be subject to browser third-party cookie restrictions.
 
-Không đặt `Domain=.example.vn` chỉ để chia sẻ phiên cho tiện. Cookie domain rộng làm tăng phạm vi subdomain có thể tác động đến cookie và khiến một ứng dụng yếu hơn ảnh hưởng phiên của ứng dụng khác. Nếu hai ứng dụng cần phiên riêng, hãy dùng cookie host-only riêng. Nếu cần SSO, dùng luồng identity provider có redirect và token được xác minh, không chia sẻ cookie thô giữa các ứng dụng.
+Do not set `Domain=.example.vn` merely for convenient session sharing. Broad-domain cookies widen the set of subdomains that can affect the cookie and let a weaker application impact another application's session. If two applications need separate sessions, use separate host-only cookies. If SSO is needed, use an identity provider flow with redirects and verified tokens rather than sharing raw cookies across applications.
 
-SameSite là lớp phòng vệ bổ sung cho CSRF. Với endpoint dùng cookie và thay đổi trạng thái, áp dụng synchronizer token hoặc double-submit cookie được thiết kế đúng, kiểm tra `Origin`/`Referer` khi phù hợp, giới hạn method và content type, và không thực hiện thay đổi trạng thái qua GET. Kiểm tra CSRF phía server; CORS không thay thế các bước này.
+SameSite is an additional defense layer for CSRF. For cookie-authenticated state-changing endpoints, apply a synchronizer token or properly designed double-submit cookie, check `Origin`/`Referer` where appropriate, restrict methods and content types, and never perform state changes over GET. Enforce CSRF checks server-side; CORS does not replace these steps.
 
-## 9. Iframe và postMessage
+## 9. Iframes and postMessage
 
-Khi storefront nhúng checkout, SOP ngăn hai phía đọc DOM trực tiếp. Giao tiếp phải đi qua một giao thức message được kiểm tra.
+When the storefront embeds checkout, SOP prevents both sides from reading each other's DOM directly. Communication must go through a validated message protocol.
 
 ```html
 <iframe
   id="checkout-frame"
   src="https://checkout.pay.example/embed/session/SHORT_LIVED_ID"
-  title="Thanh toán"
+  title="Payment"
   sandbox="allow-scripts allow-forms allow-same-origin"
   allow="payment"
   referrerpolicy="strict-origin"></iframe>
 ```
 
-Các token sandbox trong ví dụ là điểm bắt đầu, không phải danh sách mặc định cho mọi provider. Chỉ cấp `allow-scripts`, `allow-forms`, `allow-popups`, `allow-downloads` hoặc `allow-top-navigation` nếu luồng cần. `allow-same-origin` giữ origin thật của checkout để trang cha xác minh `event.origin`; vì iframe ở origin provider khác với storefront nên nó vẫn bị SOP cách ly với trang cha. Không kết hợp `allow-scripts` và `allow-same-origin` cho nội dung không đáng tin cậy cùng origin với trang cha, vì nội dung đó có thể tự gỡ sandbox.
+The sandbox tokens in the example are a starting point, not a default list for every provider. Grant `allow-scripts`, `allow-forms`, `allow-popups`, `allow-downloads`, or `allow-top-navigation` only if the flow requires them. `allow-same-origin` preserves checkout's real origin so the parent page can verify `event.origin`; because the iframe is on the provider's origin rather than the storefront's, it remains isolated from the parent by SOP. Never combine `allow-scripts` and `allow-same-origin` for untrusted content sharing the parent's origin, as that content could remove its own sandbox.
 
-Ví dụ kiểm tra message từ checkout:
+Example of validating messages from checkout:
 
 ```javascript
 const checkoutFrame = document.querySelector("#checkout-frame");
@@ -365,49 +365,49 @@ window.addEventListener("message", (event) => {
   if (typeof data.sessionId !== "string") return;
   if (data.sessionId.length === 0 || data.sessionId.length > 128) return;
 
-  // Chỉ hiển thị trạng thái đang xác minh.
-  // Backend xác nhận giao dịch qua webhook hoặc API provider.
+  // Display pending verification status only.
+  // Backend confirms the transaction via webhook or provider API.
   showPaymentPending(data.sessionId);
 });
 ```
 
-Trong hệ thống thực tế, chỉ gửi message khởi tạo sau handshake `checkout.ready` đã xác minh để tránh gửi trước khi iframe sẵn sàng. Ví dụ trên dùng `targetOrigin` chính xác và chỉ khởi tạo một lần. Không dùng `"*"` cho dữ liệu nhạy cảm. Không dùng message `checkout.completed` làm bằng chứng thanh toán; backend phải xác minh chữ ký webhook, timestamp, event ID và trạng thái giao dịch với nhà cung cấp.
+In a real system, only send the initialization message after a verified `checkout.ready` handshake to avoid sending before the iframe is ready. The example uses an exact `targetOrigin` and initializes only once. Never use `"*"` for sensitive data. Do not treat a `checkout.completed` message as proof of payment; the backend must verify the webhook signature, timestamp, event ID, and transaction status with the provider.
 
-Nếu iframe bị sandbox thành opaque origin, `event.origin` có thể là `"null"`; khi đó không thể xác thực provider bằng cách so sánh origin như trên. Hãy chọn cấu hình giữ origin provider nếu giao thức cần xác minh origin, hoặc thiết kế một luồng khác không trao quyền dựa vào message từ opaque origin.
+If an iframe is sandboxed to an opaque origin, `event.origin` may be `"null"`; in that case you cannot authenticate the provider by comparing origins as shown above. Choose a configuration that preserves the provider's origin if the protocol requires origin verification, or design an alternative flow that does not grant privileges based on messages from an opaque origin.
 
-## 10. Redirect và luồng đăng nhập
+## 10. Redirects and Login Flows
 
-Redirect URI là đích quay về sau đăng nhập hoặc thanh toán. Đăng ký và kiểm tra URI chính xác, gồm scheme, host, port và path theo quy tắc của giao thức. Không cho người dùng truyền một URL bất kỳ rồi backend chuyển hướng đến đó.
+A redirect URI is the return destination after login or payment. Register and validate exact URIs, including scheme, host, port, and path per protocol rules. Never allow users to pass an arbitrary URL that the backend redirects to.
 
-Với OAuth 2.0/OIDC:
+For OAuth 2.0/OIDC:
 
-- Dùng Authorization Code Flow với PKCE cho public client.
-- Sinh `state` ngẫu nhiên, gắn với phiên và xác minh khi callback để chống CSRF trong luồng authorization.
-- Với OIDC, xác minh chữ ký, `iss`, `aud`, `exp` và `nonce` theo giao thức.
-- Không đặt access token hoặc refresh token trong query string.
-- Sau callback, chuyển hướng tới route nội bộ đã allowlist; tránh open redirect làm rò authorization code hoặc token.
+- Use Authorization Code Flow with PKCE for public clients.
+- Generate a random `state`, bind it to the session, and verify it on callback to prevent CSRF in the authorization flow.
+- For OIDC, verify signature, `iss`, `aud`, `exp`, and `nonce` per the protocol.
+- Do not place access tokens or refresh tokens in query strings.
+- After callback, redirect to an allowlisted internal route; avoid open redirects that leak authorization codes or tokens.
 
-Với redirect thanh toán, backend tạo phiên giao dịch và lưu quan hệ giữa phiên provider với đơn hàng nội bộ. Khi trình duyệt quay lại, trang hiển thị trạng thái chờ xác minh. Backend xác minh kết quả độc lập trước khi đánh dấu đơn hàng đã thanh toán.
+For payment redirects, the backend creates a transaction session and stores the association between the provider session and the internal order. When the browser returns, the page displays a pending-verification status. The backend independently verifies the result before marking the order as paid.
 
-## 11. Các header bổ trợ và giới hạn của chúng
+## 11. Complementary Headers and Their Limits
 
-Origin policy có thể cần các header khác tùy chức năng, nhưng không nên bật mọi cơ chế mà không hiểu tác động.
+An origin policy may require additional headers depending on functionality, but do not enable every mechanism without understanding its impact.
 
-| Header | Mục đích | Khi nào cân nhắc |
+| Header | Purpose | When to Consider |
 |---|---|---|
-| `Referrer-Policy: strict-origin-when-cross-origin` | Giới hạn thông tin referrer gửi sang origin khác | Là baseline hợp lý cho nhiều ứng dụng; chọn chặt hơn nếu URL chứa dữ liệu nhạy cảm |
-| `Permissions-Policy` | Giới hạn tính năng trình duyệt như camera, microphone, geolocation, payment | Khi ứng dụng hoặc iframe không cần các quyền đó; chỉ cấp rõ ràng cho frame cần dùng |
-| `Cross-Origin-Opener-Policy` (COOP) | Tách browsing context group và quan hệ opener | Khi cần cô lập popup/window hoặc bật cross-origin isolation; kiểm tra luồng OAuth/popup |
-| `Cross-Origin-Embedder-Policy` (COEP) | Yêu cầu tài nguyên nhúng đáp ứng điều kiện CORS/CORP | Khi thật sự cần `crossOriginIsolated`, chẳng hạn một số API hiệu năng cao |
-| `Cross-Origin-Resource-Policy` (CORP) | Chủ sở hữu tài nguyên giới hạn site/origin nào được nhúng tài nguyên | Với tài nguyên không cần chia sẻ cross-origin; kiểm tra ảnh/font/script dùng chung trước khi bật |
+| `Referrer-Policy: strict-origin-when-cross-origin` | Limits referrer information sent to other origins | Reasonable baseline for many apps; choose stricter if URLs contain sensitive data |
+| `Permissions-Policy` | Restricts browser features like camera, microphone, geolocation, payment | When the app or iframe does not need those permissions; explicitly grant only to frames that need them |
+| `Cross-Origin-Opener-Policy` (COOP) | Separates browsing context groups and opener relationships | When isolating popups/windows or enabling cross-origin isolation; test OAuth/popup flows |
+| `Cross-Origin-Embedder-Policy` (COEP) | Requires embedded resources to meet CORS/CORP conditions | When `crossOriginIsolated` is genuinely needed, such as certain high-performance APIs |
+| `Cross-Origin-Resource-Policy` (CORP) | Resource owner restricts which sites/origins may embed the resource | For resources not meant to be shared cross-origin; check shared images/fonts/scripts before enabling |
 
-COOP, COEP và CORP không phải các biến thể của CORS. Chúng kiểm soát những khía cạnh khác nhau của việc mở cửa sổ, nhúng và cô lập tài nguyên. Bật COEP có thể làm hỏng việc tải tài nguyên cross-origin nếu CDN/provider không trả CORS hoặc CORP phù hợp. Chỉ triển khai khi có yêu cầu rõ và đã kiểm thử toàn bộ dependency.
+COOP, COEP, and CORP are not variants of CORS. They control different aspects of window opening, embedding, and resource isolation. Enabling COEP can break loading cross-origin resources if CDNs/providers do not return appropriate CORS or CORP headers. Deploy only when there is a clear requirement and all dependencies have been tested.
 
-## 12. Triển khai theo môi trường và vận hành allowlist
+## 12. Environment-Specific Rollout and Allowlist Operations
 
-Không để allowlist rải rác trong nhiều file cấu hình khó kiểm soát. Quản lý danh sách origin theo service và môi trường, review thay đổi như một phần của thay đổi bảo mật.
+Do not scatter allowlists across multiple hard-to-audit configuration files. Manage origin lists per service and environment, reviewing changes as part of security reviews.
 
-Ví dụ cấu trúc cấu hình:
+Example configuration structure:
 
 ```yaml
 environments:
@@ -431,72 +431,72 @@ environments:
       - https://api.staging.example.vn
 ```
 
-Đây là dữ liệu cấu hình minh họa; hệ thống cần xác thực schema và không tự ghép wildcard. Không đưa credential hoặc secret vào file allowlist. Nếu provider đổi domain, yêu cầu ticket có chủ sở hữu, lý do, bằng chứng domain chính thức, phạm vi directive/route cần mở, thời hạn và kế hoạch rollback.
+This is illustrative configuration data; the system must validate the schema and never auto-generate wildcards. Never put credentials or secrets in allowlist files. If a provider changes domains, require a ticket stating the owner, reason, proof of official domain, scope of directives/routes to open, duration, and rollback plan.
 
-Quy trình thay đổi nên gồm:
+The change workflow should include:
 
-1. Xác định tính năng và data flow cần origin mới.
-2. Kiểm tra origin đầy đủ, chứng thư TLS, chủ sở hữu và tài liệu provider.
-3. Chỉ thêm origin vào directive hoặc route cần thiết; không tự động thêm vào tất cả allowlist.
-4. Thử ở staging với dữ liệu giả, cả request hợp lệ và origin giả mạo.
-5. Triển khai canary, theo dõi CSP violation, CORS error, lỗi frame và luồng đăng nhập/thanh toán.
-6. Có khả năng rollback cấu hình hoặc tắt tích hợp nhanh.
-7. Rà soát định kỳ và xóa origin không còn sử dụng.
+1. Identify the feature and data flow requiring the new origin.
+2. Verify the full origin, TLS certificate, owner, and provider documentation.
+3. Add the origin only to the necessary directive or route; do not automatically add it to all allowlists.
+4. Test in staging with mock data, covering both valid requests and spoofed origins.
+5. Roll out via canary, monitoring CSP violations, CORS errors, frame errors, and login/payment flows.
+6. Retain the ability to roll back configuration or disable the integration quickly.
+7. Review periodically and remove unused origins.
 
-## 13. Bài lab: kiểm chứng chính sách trên trình duyệt
+## 13. Lab: Verifying Policies in the Browser
 
-### Chuẩn bị
+### Preparation
 
-Tạo bốn môi trường HTTPS hoặc dùng các host local đã ánh xạ riêng cho bài lab:
+Set up four HTTPS environments or use dedicated local mapped hosts for the lab:
 
-- `shop.lab.test`: trang storefront.
-- `admin.lab.test`: trang quản trị.
+- `shop.lab.test`: storefront page.
+- `admin.lab.test`: admin page.
 - `api.lab.test`: API.
-- `checkout.vendor.test`: iframe mô phỏng nhà cung cấp.
+- `checkout.vendor.test`: simulated provider iframe.
 
-Để kiểm tra khác origin, các host phải được truy cập bằng scheme/port phù hợp và có chứng thư tin cậy trong môi trường lab. Có thể dùng hai port khác nhau trên cùng host để quan sát rằng port cũng tham gia xác định origin. Không đưa domain lab vào cấu hình production.
+To test cross-origin behavior, hosts must be accessed with the proper scheme/port and have trusted certificates in the lab environment. You can use two different ports on the same host to observe that port also participates in determining origin. Never put lab domains into production configurations.
 
-### Thí nghiệm 1 — SOP và CORS
+### Experiment 1 — SOP and CORS
 
-1. Từ `shop.lab.test`, dùng `fetch()` gọi `api.lab.test` khi API chưa trả CORS. Quan sát request trong Network panel và lỗi đọc response trong Console.
-2. Thêm CORS chỉ cho `https://shop.lab.test`; thử lại và xác nhận JavaScript đọc được response.
-3. Gọi cùng API từ `https://admin.lab.test`; response không được JavaScript đọc nếu admin chưa nằm trong allowlist của route đó.
-4. Thêm `Authorization` vào request để quan sát preflight `OPTIONS` và kiểm tra method/header được cho phép.
-5. Gửi request từ một origin lạ. Xác nhận server không phản chiếu origin đó.
+1. From `shop.lab.test`, use `fetch()` to call `api.lab.test` before the API returns CORS headers. Observe the request in the Network panel and the response-read error in the Console.
+2. Add CORS only for `https://shop.lab.test`; retry and confirm JavaScript can read the response.
+3. Call the same API from `https://admin.lab.test`; JavaScript must not be able to read the response if admin is not in that route's allowlist.
+4. Add `Authorization` to the request to observe the `OPTIONS` preflight and verify allowed methods/headers.
+5. Send a request from an unknown origin. Confirm the server does not reflect that origin.
 
-Kết quả cần ghi lại: request nào đã được gửi, request nào có preflight, response nào được đọc, header CORS nào xuất hiện và API có kiểm tra authorization hay không.
+Results to record: which requests were sent, which triggered preflight, which responses were readable, which CORS headers appeared, and whether the API enforced authorization.
 
-### Thí nghiệm 2 — CSP theo từng loại tài nguyên
+### Experiment 2 — Resource-Specific CSP
 
-1. Cấu hình `connect-src` chỉ cho `self` và `api.lab.test`; thử kết nối tới một origin khác.
-2. Cấu hình `frame-src` chỉ cho `checkout.vendor.test`; thử nhúng iframe từ `evil.test`.
-3. Giữ CDN trong `img-src` nhưng không có trong `script-src`; kiểm tra ảnh tải được còn script từ CDN bị chặn.
-4. Bật `Content-Security-Policy-Report-Only`, thu thập vi phạm, sửa policy rồi chuyển sang enforcement.
+1. Configure `connect-src` for only `self` and `api.lab.test`; attempt connecting to another origin.
+2. Configure `frame-src` for only `checkout.vendor.test`; attempt embedding an iframe from `evil.test`.
+3. Keep the CDN in `img-src` but exclude it from `script-src`; verify images load while scripts from the CDN are blocked.
+4. Enable `Content-Security-Policy-Report-Only`, collect violations, refine the policy, and switch to enforcement.
 
-Kết quả cần ghi lại: directive nào chặn tài nguyên, request có được gửi không, và báo cáo có chứa URL hoặc dữ liệu nhạy cảm không.
+Results to record: which directive blocked the resource, whether the request was sent, and whether reports contained sensitive URLs or data.
 
-### Thí nghiệm 3 — Cookie và site
+### Experiment 3 — Cookies and Site
 
-1. Đặt cookie host-only cho `shop.lab.test`; xác nhận cookie không tự gửi tới `api.lab.test`.
-2. Đặt cookie riêng cho `api.lab.test`; gọi API bằng `credentials: "include"` và quan sát điều kiện CORS/credentials.
-3. So sánh request từ subdomain cùng site với request từ `checkout.vendor.test`.
-4. Thử `SameSite=Lax`, `Strict` và `None; Secure`; ghi lại hành vi trong top-level navigation, iframe và fetch.
-5. Gửi request thay đổi trạng thái thiếu CSRF token; xác nhận backend từ chối.
+1. Set a host-only cookie for `shop.lab.test`; confirm the cookie is not automatically sent to `api.lab.test`.
+2. Set a dedicated cookie for `api.lab.test`; call the API with `credentials: "include"` and observe CORS/credentials conditions.
+3. Compare a request from a same-site subdomain with a request from `checkout.vendor.test`.
+4. Test `SameSite=Lax`, `Strict`, and `None; Secure`; record behavior in top-level navigation, iframes, and fetch.
+5. Send a state-changing request without a CSRF token; confirm the backend rejects it.
 
-Kết quả cần ghi lại: cookie nào được lưu, cookie nào được gửi, request là same-site hay cross-site, và server xử lý CSRF ra sao.
+Results to record: which cookies were stored, which cookies were sent, whether the request was same-site or cross-site, and how the server handled CSRF.
 
-### Thí nghiệm 4 — Iframe và message
+### Experiment 4 — Iframes and Messages
 
-1. Nhúng checkout iframe từ origin provider đã định.
-2. Gửi message hợp lệ từ iframe và kiểm tra `event.origin`, `event.source`.
-3. Gửi message cùng schema từ một iframe origin khác; trang phải bỏ qua.
-4. Gửi message sai kiểu dữ liệu, thiếu trường hoặc chứa payload quá dài; trang phải bỏ qua.
-5. Thử sandbox opaque origin và quan sát `event.origin` là `"null"`.
-6. Phát message `checkout.completed` giả; xác nhận giao diện chỉ hiện trạng thái đang xác minh và backend không đổi trạng thái đơn hàng.
+1. Embed the checkout iframe from the designated provider origin.
+2. Send a valid message from the iframe and verify `event.origin` and `event.source`.
+3. Send a message with the same schema from an iframe on another origin; the page must ignore it.
+4. Send a message with wrong data types, missing fields, or an oversized payload; the page must ignore it.
+5. Test an opaque-origin sandbox and observe `event.origin` is `"null"`.
+6. Emit a fake `checkout.completed` message; confirm the UI only shows pending verification and the backend does not change order status.
 
-### Lệnh hỗ trợ chẩn đoán
+### Diagnostic Commands
 
-Có thể dùng `curl` để xem header server trả về:
+You can use `curl` to inspect headers returned by the server:
 
 ```bash
 curl -i \
@@ -510,86 +510,86 @@ curl -i -X OPTIONS \
   https://api.lab.test/v1/orders
 ```
 
-`curl` không thực thi SOP hoặc CORS như trình duyệt. Lệnh trên chỉ giúp xem response header và hành vi endpoint; phải kiểm tra bằng browser thực để xác nhận JavaScript có được đọc response hay không.
+`curl` does not enforce SOP or CORS like a browser. These commands only help inspect response headers and endpoint behavior; you must test with a real browser to confirm whether JavaScript can read the response.
 
-## 14. Ma trận kiểm thử âm và dương
+## 14. Positive and Negative Test Matrix
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 |---:|---|---|
-| 1 | Storefront gọi route catalog từ origin được phép | CORS cho phép đọc response; API vẫn kiểm tra token |
-| 2 | Admin gọi route quản trị với token hợp lệ | CORS và authorization đều cho phép |
-| 3 | Storefront gọi route quản trị | Có thể bị CORS chặn đọc; backend vẫn phải từ chối do thiếu quyền |
-| 4 | Origin `https://evil.example` gọi API | Không có ACAO cho origin này; không phản chiếu origin |
-| 5 | Origin giả `https://shop.example.vn.attacker.test` | Bị từ chối vì không khớp chính xác |
-| 6 | Origin dùng HTTP thay vì HTTPS | Bị từ chối nếu không nằm trong allowlist |
-| 7 | Origin hợp lệ nhưng port khác | Bị từ chối nếu port đó chưa được khai báo |
-| 8 | Request có `Authorization` nhưng preflight không cho phép header | Trình duyệt không gửi request thực |
-| 9 | CORS credentials kết hợp wildcard origin | Cấu hình bị kiểm tra phát hiện và không được phát hành |
-| 10 | Cookie-authenticated POST thiếu CSRF token | Backend trả lỗi và không đổi dữ liệu |
-| 11 | Trang admin bị nhúng từ origin ngoài | Bị chặn bởi `frame-ancestors 'none'` |
-| 12 | Storefront nhúng iframe từ domain lạ | Bị CSP `frame-src` chặn |
-| 13 | Script từ CDN không nằm trong `script-src` | Bị CSP chặn |
-| 14 | Message từ checkout có origin đúng nhưng source sai | Bị bỏ qua |
-| 15 | Message từ origin sai có payload hợp lệ | Bị bỏ qua |
-| 16 | Message báo thanh toán thành công nhưng webhook chưa xác minh | Đơn hàng vẫn ở trạng thái chờ xác minh |
-| 17 | Request không có Origin từ backend client | Xử lý theo authentication/authorization server-to-server, không coi CORS là kiểm soát truy cập |
-| 18 | Origin là `null` | Không được tự động tin cậy hoặc thêm wildcard để làm luồng hoạt động |
+| 1 | Storefront calls catalog route from allowed origin | CORS allows reading response; API still verifies token |
+| 2 | Admin calls admin route with valid token | Both CORS and authorization allow |
+| 3 | Storefront calls admin route | May be blocked from reading by CORS; backend must still deny due to missing privilege |
+| 4 | Origin `https://evil.example` calls API | No ACAO for this origin; origin is not reflected |
+| 5 | Spoofed origin `https://shop.example.vn.attacker.test` | Rejected because it does not match exactly |
+| 6 | Origin uses HTTP instead of HTTPS | Rejected if not in allowlist |
+| 7 | Valid origin hostname but different port | Rejected if that port is not declared |
+| 8 | Request has `Authorization` but preflight disallows header | Browser does not send actual request |
+| 9 | CORS credentials combined with wildcard origin | Configuration caught by checks and blocked from release |
+| 10 | Cookie-authenticated POST missing CSRF token | Backend returns error and does not alter data |
+| 11 | Admin page embedded from external origin | Blocked by `frame-ancestors 'none'` |
+| 12 | Storefront embeds iframe from unknown domain | Blocked by CSP `frame-src` |
+| 13 | Script from CDN not listed in `script-src` | Blocked by CSP |
+| 14 | Message from checkout has valid origin but wrong source | Ignored |
+| 15 | Message from wrong origin has valid payload | Ignored |
+| 16 | Message reports payment success but webhook not verified | Order remains in pending-verification status |
+| 17 | Request without Origin from backend client | Handled via server-to-server authentication/authorization, not treating CORS as access control |
+| 18 | Origin is `null` | Not automatically trusted and no wildcard added to make flow work |
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-- Dùng `Access-Control-Allow-Origin: *` cho API có credentials.
-- Phản chiếu bất kỳ header `Origin` nào mà không kiểm tra allowlist.
-- Dùng `endsWith("example.vn")` hoặc regex không neo để xác thực host; các host lookalike có thể vượt qua.
-- Coi CORS là xác thực hoặc chống CSRF.
-- Cho phép mọi subdomain bằng wildcard mà không kiểm kê subdomain cũ, preview hoặc dịch vụ của bên thứ ba.
-- Thêm domain CDN vào `script-src` dù CDN chỉ cần phục vụ ảnh/font.
-- Dùng cùng CSP và cookie policy cho trang quản trị và storefront dù mức đặc quyền khác nhau.
-- Dùng cookie `Domain` rộng để chia sẻ phiên giữa nhiều ứng dụng.
-- Dựa vào `SameSite` mà bỏ CSRF token hoặc kiểm tra nguồn request.
-- Chấp nhận message `payment.success` như bằng chứng giao dịch đã hoàn tất.
-- Để domain development hoặc staging lọt vào allowlist production.
-- Dùng `curl` thành công để kết luận CORS đã hoạt động đúng trong browser.
+- Using `Access-Control-Allow-Origin: *` for APIs with credentials.
+- Reflecting any `Origin` header without checking an allowlist.
+- Using `endsWith("example.vn")` or unanchored regexes to validate hosts; lookalike hosts can bypass them.
+- Treating CORS as authentication or CSRF protection.
+- Allowing all subdomains via wildcards without inventorying old subdomains, previews, or third-party services.
+- Adding the CDN domain to `script-src` even when the CDN only needs to serve images/fonts.
+- Using the same CSP and cookie policy for the admin portal and storefront despite different privilege levels.
+- Using a broad `Domain` cookie to share sessions across multiple applications.
+- Relying on `SameSite` while dropping CSRF tokens or request origin checks.
+- Accepting a `payment.success` message as proof that the transaction completed.
+- Letting development or staging domains leak into the production allowlist.
+- Using a successful `curl` call to conclude CORS works properly in the browser.
 
-## 16. Checklist hoàn thành thiết kế
+## 16. Design Completion Checklist
 
-- [ ] Đã lập inventory origin gồm scheme, host, port, môi trường và chủ sở hữu.
-- [ ] Đã phân biệt origin với site và xác định các luồng cross-origin/same-site.
-- [ ] Đã lập data-flow/threat model cho storefront, admin, API, CDN và provider.
-- [ ] Allowlist CORS được giới hạn theo origin, route, method và header.
-- [ ] API xác thực người dùng và authorization độc lập với CORS.
-- [ ] Cấu hình credentials chỉ bật khi cần; cookie có scope và SameSite phù hợp.
-- [ ] Endpoint thay đổi trạng thái có CSRF protection nếu dùng cookie tự động gửi.
-- [ ] CSP được tách theo ứng dụng và loại tài nguyên; không có wildcard hoặc nguồn thừa.
-- [ ] Trang nhạy cảm có `frame-ancestors` phù hợp; iframe có sandbox tối thiểu.
-- [ ] `postMessage` kiểm tra origin, source, schema và target origin.
-- [ ] Redirect URI chính xác; OAuth/OIDC có `state`, PKCE và kiểm tra token.
-- [ ] Có kiểm thử negative cases, browser thực, log/monitoring và quy trình rollback.
-- [ ] Allowlist có chủ sở hữu, lý do, ngày hết hạn hoặc lịch rà soát.
+- [ ] Inventoried origins including scheme, host, port, environment, and owner.
+- [ ] Distinguished origin from site and identified cross-origin/same-site flows.
+- [ ] Built data-flow/threat model for storefront, admin, API, CDN, and providers.
+- [ ] CORS allowlists are scoped by origin, route, method, and header.
+- [ ] API authenticates users and enforces authorization independently of CORS.
+- [ ] Credentials configuration is enabled only when needed; cookies have appropriate scope and SameSite.
+- [ ] State-changing endpoints have CSRF protection if using automatically sent cookies.
+- [ ] CSP is separated by application and resource type; no wildcards or redundant sources.
+- [ ] Sensitive pages have appropriate `frame-ancestors`; iframes have minimal sandbox.
+- [ ] `postMessage` validates origin, source, schema, and target origin.
+- [ ] Redirect URIs are exact; OAuth/OIDC includes `state`, PKCE, and token validation.
+- [ ] Tested negative cases, real browsers, logging/monitoring, and rollback procedures.
+- [ ] Allowlists have owners, justification, expiration dates, or review schedules.
 
-## 17. Bài tập thiết kế và câu hỏi tự kiểm tra
+## 17. Design Exercise and Self-Check Questions
 
-**Bài tập:** Một sản phẩm mới bổ sung `https://support.vendor.example` để hiển thị widget hỗ trợ trên storefront. Widget cần hiển thị mã đơn hàng hiện tại và cho phép khách gửi yêu cầu hỗ trợ. Hãy đề xuất thay đổi cho ma trận origin policy.
+**Exercise:** A new product feature adds `https://support.vendor.example` to display a support widget on the storefront. The widget needs to display the current order ID and let customers submit support requests. Propose updates to the origin policy matrix.
 
-Trong câu trả lời, cần nêu rõ:
+In your answer, clearly address:
 
-1. Widget nên chạy bằng script cùng trang hay iframe cross-origin? Giải thích quyền và dữ liệu của mỗi lựa chọn.
-2. Nếu dùng iframe, `frame-src`, `sandbox`, Permissions Policy và `postMessage` cần thay đổi thế nào?
-3. Mã đơn hàng nào được gửi vào widget? Làm sao backend kiểm tra người dùng có quyền truy cập đơn đó?
-4. Widget có cần gọi API trực tiếp không? Nếu có, route nào và origin nào được CORS cho phép?
-5. Dữ liệu hỗ trợ có chứa thông tin cá nhân không, được lưu bao lâu và có cơ chế xóa/thu hồi nào?
-6. Làm sao kiểm thử origin giả, message giả và trường hợp cookie bên thứ ba bị chặn?
+1. Should the widget run as a same-page script or a cross-origin iframe? Explain the privileges and data exposure of each option.
+2. If using an iframe, how should `frame-src`, `sandbox`, Permissions Policy, and `postMessage` change?
+3. Which order IDs are passed into the widget? How does the backend verify the user is authorized to access that order?
+4. Does the widget need to call the API directly? If so, which routes and origins are permitted by CORS?
+5. Does the support data contain personal information, how long is it retained, and what deletion/revocation mechanisms exist?
+6. How would you test spoofed origins, spoofed messages, and cases where third-party cookies are blocked?
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao hai URL khác path có thể cùng origin, trong khi hai URL khác port thì khác origin?
-2. Vì sao hai subdomain có thể cross-origin nhưng same-site?
-3. SOP, CORS và CSP kiểm soát ba khía cạnh nào?
-4. Vì sao CORS không ngăn được một client ngoài trình duyệt gọi API?
-5. Khi nào cần `Access-Control-Allow-Credentials`, và vì sao không thể dùng cùng wildcard origin?
-6. `frame-src` khác `frame-ancestors` ở hướng kiểm soát nào?
-7. Vì sao cookie host-only giảm rủi ro so với `Domain=.example.vn`?
-8. Vì sao message từ iframe không thể tự xác nhận thanh toán?
-9. Nếu `event.origin` là `"null"`, cần xem xét điều gì trước khi thiết kế luồng message?
-10. Khi nào nên chọn BFF để giảm số lượng browser cross-origin trust relationship?
+1. Why can two URLs with different paths share the same origin, whereas two URLs with different ports have different origins?
+2. Why can two subdomains be cross-origin yet same-site?
+3. Which three aspects do SOP, CORS, and CSP control?
+4. Why does CORS not prevent a non-browser client from calling an API?
+5. When is `Access-Control-Allow-Credentials` needed, and why can it not be used with a wildcard origin?
+6. In which control direction does `frame-src` differ from `frame-ancestors`?
+7. Why do host-only cookies reduce risk compared to `Domain=.example.vn`?
+8. Why can a message from an iframe not confirm payment by itself?
+9. If `event.origin` is `"null"`, what must be considered before designing a message flow?
+10. When should a BFF be chosen to reduce the number of browser cross-origin trust relationships?
 
-Một origin policy tốt làm rõ từng mối quan hệ tin cậy, gắn quyền với đúng mục đích và có thể kiểm chứng bằng các trường hợp được phép lẫn bị từ chối. Khi chính sách được quản lý theo ứng dụng và môi trường, đội phát triển có thể thay đổi kiến trúc mà vẫn giữ được giới hạn quyền, khả năng quan sát và đường lui khi một tích hợp gặp sự cố.
+A good origin policy clarifies every trust relationship, binds permissions to exact purposes, and can be verified through both allowed and denied cases. When policies are managed per application and environment, development teams can evolve the architecture while preserving privilege boundaries, observability, and a fallback path when an integration has issues.

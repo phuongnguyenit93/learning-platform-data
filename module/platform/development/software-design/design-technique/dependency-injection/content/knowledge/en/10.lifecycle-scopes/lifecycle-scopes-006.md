@@ -1,21 +1,21 @@
-# Đối tượng sống lâu giữ tham chiếu đến trạng thái của yêu cầu ngắn hạn
+# Long-Lived Objects Holding References to Short-Lived Request State
 
-## 1. Một lỗi scope dễ bị che khuất bởi constructor injection
+## 1. A Scope Bug Easily Masked by Constructor Injection
 
-**Dependency Injection (DI)** giúp lớp nghiệp vụ nhận phụ thuộc từ bên ngoài thay vì tự tạo và lắp ghép chúng. Nhưng một object graph dùng constructor injection đúng cú pháp vẫn có thể sai về **vòng đời (lifecycle)** và **phạm vi (scope)**.
+**Dependency Injection (DI)** lets business classes receive their dependencies from outside instead of creating and wiring them themselves. Yet an object graph that uses syntactically valid constructor injection can still be wrong in terms of **lifecycle** and **scope**.
 
-Giả sử ứng dụng có hai loại đối tượng:
+Suppose an application has two kinds of objects:
 
-- `OrderService` được tạo một lần khi ứng dụng khởi động và dùng chung cho nhiều request.
-- `RequestContext` được tạo riêng cho từng request, mang danh tính đã xác thực, mã truy vết và những thông tin chỉ có hiệu lực khi request đó đang chạy.
+- `OrderService`, created once when the application starts and shared across many requests.
+- `RequestContext`, created separately per request, carrying the authenticated identity, trace ID, and data valid only while that request is running.
 
-Nếu composition root truyền `RequestContext` của request đầu tiên vào constructor của `OrderService` dùng chung, service có thể giữ nó trong field suốt vòng đời ứng dụng. Đây là **captive dependency** (phụ thuộc bị giữ lại quá vòng đời), một dạng **scope mismatch**: đối tượng sống lâu giữ tham chiếu trực tiếp đến trạng thái đáng lẽ chỉ sống ngắn hạn.
+If the composition root passes the first request's `RequestContext` into the constructor of the shared `OrderService`, the service can keep it in a field for the lifetime of the application. This is a **captive dependency** (a dependency captured beyond its valid lifetime), a form of **scope mismatch**: a long-lived object directly holds a reference to state that should only live briefly.
 
 ~~~java
-// Mã minh họa lỗi thiết kế, sử dụng các kiểu định nghĩa trong bài.
+// Code illustrating a design error, using types defined in this lesson.
 final class WrongOrderService {
     private final OrderStore store;
-    private final RequestContext capturedRequest; // Sai scope!
+    private final RequestContext capturedRequest; // Wrong scope!
 
     WrongOrderService(OrderStore store, RequestContext request) {
         this.store = store;
@@ -28,62 +28,62 @@ final class WrongOrderService {
 }
 ~~~
 
-`WrongOrderService` thực sự **có dùng DI**: nó nhận phụ thuộc qua constructor. Vấn đề là tham chiếu `capturedRequest` được lưu lâu hơn phạm vi mà nó có ý nghĩa. Đổi kiểu constructor sang interface hoặc dùng DI container sẽ không tự khắc phục lỗi này.
+`WrongOrderService` genuinely **uses DI**: it receives dependencies through its constructor. The problem is that the `capturedRequest` reference is stored longer than the boundary within which it is meaningful. Changing the constructor parameter type to an interface or adopting a DI container will not automatically fix this bug.
 
-Hệ quả có thể gồm:
+Consequences can include:
 
-1. **Dữ liệu sai người dùng hoặc sai tenant:** nếu context không có cơ chế báo hết hạn, request B có thể sử dụng danh tính còn lưu từ request A.
-2. **Sử dụng đối tượng đã hết hiệu lực:** khi request A kết thúc, context/session/connection của A có thể đã bị đóng; service vẫn tham chiếu và gây lỗi.
-3. **Giữ bộ nhớ hoặc tài nguyên quá lâu:** tham chiếu của singleton ngăn các đối tượng liên quan được thu gom khi không còn cần thiết.
-4. **Race condition:** nếu cố “sửa” bằng cách cập nhật field `currentRequest` mỗi khi có request mới, các request đồng thời sẽ ghi đè trạng thái của nhau.
+1. **Wrong user or tenant data:** if the context has no expiration check, request B can use the identity still saved from request A.
+2. **Using an expired object:** once request A finishes, A's context/session/connection may have been closed; the service still references it and fails.
+3. **Retaining memory or resources too long:** the singleton's reference prevents related objects from being collected when no longer needed.
+4. **Race conditions:** if someone tries to “fix” it by updating a `currentRequest` field on each new request, concurrent requests will overwrite one another's state.
 
-Bài này tập trung vào việc **nhận biết và sửa quan hệ vòng đời sai** trong Java thuần, đồng thời giữ nguyên nguyên tắc constructor injection và composition root trước khi chuyển sang cơ chế request scope của DI container.
+This lesson focuses on **recognizing and fixing invalid lifetime relationships** in plain Java while preserving constructor injection and the composition root before moving to a DI container's request-scope mechanisms.
 
-## 2. Scope, lifecycle và quyền giữ tham chiếu là ba vấn đề khác nhau
+## 2. Scope, Lifetime, and Reference Retention Authority Are Three Distinct Issues
 
-**Scope** là phạm vi mà các thành phần được phép dùng chung một instance; **lifecycle** là thời gian từ khi instance được tạo đến khi không còn hiệu lực hoặc được đóng. **Quyền giữ tham chiếu** quyết định có được lưu một đối tượng để dùng về sau hay chỉ được mượn nó trong một thao tác.
+**Scope** is the boundary within which components are permitted to share one instance; **lifecycle** is the span from when an instance is created until it becomes invalid or is closed. **Reference retention authority** determines whether an object may be stored for later use or only borrowed for a single operation.
 
-| Phạm vi | Thời điểm tạo | Thời điểm kết thúc | Ví dụ |
+| Scope | Creation time | Termination time | Examples |
 | --- | --- | --- | --- |
-| Ứng dụng (application / singleton trong một container) | Khi startup hoặc lúc cần lần đầu | Khi ứng dụng dừng hoặc container đóng | Service không giữ trạng thái request, client dùng chung, connection pool |
-| Request | Khi request bắt đầu | Khi request hoàn tất, kể cả xảy ra lỗi | Request context, transaction, unit of work |
-| Tác vụ (job / operation) | Khi tác vụ được nhận | Khi tác vụ hoàn thành hoặc bị hủy | Context xử lý message, stream riêng của job |
-| Tạm thời (transient) | Mỗi lần được yêu cầu tạo | Theo hợp đồng của nơi sở hữu hoặc khi không còn tham chiếu | Helper có trạng thái riêng, command object |
+| Application (application / singleton within a container) | At startup or when first needed | When the application stops or the container closes | Services without request state, shared clients, connection pools |
+| Request | When a request begins | When the request completes, even if an error occurs | Request context, transaction, unit of work |
+| Job / operation | When the job is accepted | When the job finishes or is canceled | Message processing context, job-specific stream |
+| Transient | Each time creation is requested | Per the owner's contract or when unreferenced | Stateful helpers, command objects |
 
-Trong thực tế, tên scope phụ thuộc ứng dụng và framework; “singleton” thường chỉ có nghĩa **một instance trong một phạm vi quản lý cụ thể**, không mặc nhiên là một instance duy nhất trên mọi process.
+In practice, scope names depend on the application and framework; “singleton” usually means only **one instance within a specific management boundary**, not by default a single unique instance across all processes.
 
-Một đối tượng được tạo xong chưa chắc đã sẵn sàng dùng mãi mãi. Ví dụ `RequestContext` có thể tồn tại trong bộ nhớ sau request nhưng **giá trị hợp đồng của nó đã hết hiệu lực**. Garbage collector không biết khái niệm “request kết thúc” để cảnh báo khi một singleton vẫn tham chiếu đến context cũ.
+Once created, an object is not guaranteed to remain usable forever. For instance, `RequestContext` can linger in memory after a request finishes while **its contractual validity has expired**. The garbage collector has no concept of “request ended” to warn you when a singleton still references an old context.
 
-### Quy tắc hữu ích về quan hệ tuổi thọ
+### A Useful Rule About Lifetime Relationships
 
-Nếu một đối tượng **lưu tham chiếu trong field và dùng nó ở các thời điểm về sau**, đối tượng được tham chiếu phải còn hợp lệ trong mọi khoảng thời gian sử dụng đó. Với một service sống suốt ứng dụng, giữ trực tiếp một session sống theo request thường vi phạm điều kiện này.
+If an object **stores a reference in a field and uses it at later times**, the referenced object must remain valid across all those periods of use. For an application-lived service, directly retaining a request-lived session usually violates this condition.
 
-Tuy nhiên, **service sống lâu có thể sử dụng dữ liệu theo request qua tham số phương thức** nếu chỉ dùng trong lần gọi, không lưu lại hoặc để rò rỉ sang tác vụ chạy sau. Đó là điểm phân biệt quyết định khi thiết kế API.
+However, **a long-lived service can use per-request data via method parameters** provided it uses it only during the call, without saving it or leaking it into tasks that run later. That is the decisive distinction when designing APIs.
 
-## 3. Minh họa trên dòng thời gian: “request đầu tiên bị giữ lại”
+## 3. Timeline Illustration: “The First Request Gets Captured”
 
 ~~~mermaid
 sequenceDiagram
     participant App as Composition root
-    participant S as OrderService dùng chung
+    participant S as Shared OrderService
     participant A as Request A / Context A
     participant B as Request B / Context B
-    App->>S: Tạo một lần
-    A->>S: Lắp Context A vào service sai cách
-    Note over S: Field giữ Context A
-    A-->>A: Kết thúc, Context A hết hiệu lực
-    B->>S: Gửi đơn của B
-    Note over S,B: Service vẫn tham chiếu Context A
-    S-->>B: Sai danh tính hoặc lỗi context đã đóng
+    App->>S: Created once
+    A->>S: Wires Context A into service improperly
+    Note over S: Field holds Context A
+    A-->>A: Ends, Context A expires
+    B->>S: Submits B's order
+    Note over S,B: Service still references Context A
+    S-->>B: Wrong identity or closed-context error
 ~~~
 
-Có hai cách lỗi có thể biểu hiện:
+There are two ways the bug can manifest:
 
-**Không kiểm tra context hết hạn:** `context.actorId()` vẫn trả về `"user-A"`. Request B có thể bị xử lý dưới danh tính A. Đây là lỗi cách ly request nghiêm trọng; hệ thống không nên dựa vào việc dữ liệu “vẫn đọc được” để suy ra nó còn hợp lệ.
+**Without checking context expiration:** `context.actorId()` still returns `"user-A"`. Request B can be processed under A's identity. This is a severe request-isolation breach; the system must never infer from data “still being readable” that it remains valid.
 
-**Có kiểm tra context hết hạn:** `context.actorId()` ném `IllegalStateException` sau khi request A kết thúc. Việc có lỗi giúp phát hiện vấn đề sớm, nhưng hệ thống vẫn phải sửa kiến trúc để mỗi request dùng context đúng của mình.
+**With checking context expiration:** `context.actorId()` throws `IllegalStateException` after request A ends. Failing loudly surfaces the issue early, yet the system must still be fixed architecturally so each request uses its own valid context.
 
-Trường hợp dễ nhầm khác là **field mutable**:
+Another easily confused mistake is a **mutable field**:
 
 ~~~java
 final class AlsoWrongOrderService {
@@ -94,50 +94,50 @@ final class AlsoWrongOrderService {
     }
 
     void place(String orderId) {
-        // Request B có thể thay currentRequest khi request A còn chạy.
+        // Request B can replace currentRequest while request A is still running.
         saveFor(currentRequest.actorId(), orderId);
     }
 
     private void saveFor(String actorId, String orderId) {
-        // Minh họa đường gọi lưu dữ liệu.
+        // Illustrates the data-saving call path.
     }
 }
 ~~~
 
-Việc thay field cho mỗi request không biến singleton thành request-scoped service. Nó biến dữ liệu của từng request thành **shared mutable state** và có thể sai ngay khi chạy đồng thời, kể cả khi `currentRequest` được khai báo `volatile`: `volatile` chỉ giải quyết một số vấn đề nhìn thấy giá trị giữa thread, không ràng buộc mỗi request với danh tính của chính nó.
+Swapping the field per request does not turn a singleton into a request-scoped service. It turns each request's data into **shared mutable state** and breaks immediately under concurrent execution, even if `currentRequest` is declared `volatile`: `volatile` only addresses certain cross-thread visibility guarantees and does not bind each request to its own identity.
 
-## 4. Object graph đúng: giữ phụ thuộc dài hạn, truyền dữ liệu ngắn hạn theo lời gọi
+## 4. The Right Object Graph: Hold Long-Lived Dependencies, Pass Short-Lived Data Per Call
 
-Thiết kế đơn giản cho Java thuần:
+A clean design in plain Java:
 
-- Composition root tạo một `OrderStore` và một `OrderService` dùng chung.
-- Mỗi request có một `RequestContext` riêng, được tạo từ thông tin danh tính đã xác thực ở **ranh giới request**.
-- `OrderService` nhận `OrderStore` bắt buộc qua **constructor injection**.
-- `OrderService.place(request, orderId)` nhận `RequestContext` qua **method/parameter injection**, sử dụng ngay rồi kết thúc, không lưu nó vào field.
-- Request boundary đảm bảo `RequestContext` hết hiệu lực khi request kết thúc.
+- The composition root creates one shared `OrderStore` and one shared `OrderService`.
+- Each request gets its own `RequestContext`, created from authenticated identity info at the **request boundary**.
+- `OrderService` receives its mandatory `OrderStore` via **constructor injection**.
+- `OrderService.place(request, orderId)` receives `RequestContext` via **method/parameter injection**, uses it immediately and finishes, without saving it in a field.
+- The request boundary ensures `RequestContext` expires when the request ends.
 
 ~~~mermaid
 flowchart TB
-    Root["Application / composition root"] -->|"tạo một lần"| Store["OrderStore"]
-    Root -->|"constructor injection"| Service["OrderService dùng chung"]
-    Service -->|"field dài hạn"| Store
-    RequestA["Request A"] -->|"tạo và sở hữu"| ContextA["RequestContext A"]
-    RequestB["Request B"] -->|"tạo và sở hữu"| ContextB["RequestContext B"]
-    RequestA -->|"gọi place(A, orderId)"| Service
-    RequestB -->|"gọi place(B, orderId)"| Service
-    ContextA -.->|"chỉ là tham số lần gọi A"| Service
-    ContextB -.->|"chỉ là tham số lần gọi B"| Service
+    Root["Application / composition root"] -->|"creates once"| Store["OrderStore"]
+    Root -->|"constructor injection"| Service["Shared OrderService"]
+    Service -->|"long-lived field"| Store
+    RequestA["Request A"] -->|"creates and owns"| ContextA["RequestContext A"]
+    RequestB["Request B"] -->|"creates and owns"| ContextB["RequestContext B"]
+    RequestA -->|"calls place(A, orderId)"| Service
+    RequestB -->|"calls place(B, orderId)"| Service
+    ContextA -.->|"only a parameter for call A"| Service
+    ContextB -.->|"only a parameter for call B"| Service
 ~~~
 
-**Mũi tên nét đứt trong sơ đồ thể hiện cách sử dụng tạm thời**, không phải một cạnh tham chiếu được giữ lâu trong field. Hai request có thể dùng chung một service nếu service không giữ trạng thái riêng của từng request và các phụ thuộc dùng chung được thiết kế an toàn cho cách sử dụng đó.
+**Dashed arrows in the diagram indicate temporary usage**, not a long-lived reference edge stored in a field. Two requests can share one service provided the service holds no per-request state and shared dependencies are designed safely for that usage pattern.
 
-Điểm quan trọng là **đưa dữ liệu ngắn hạn vào đúng nơi cần dùng**, đồng thời giữ cách tạo và cấu hình phụ thuộc dài hạn ở composition root.
+The key is **passing short-lived data to the exact place it is needed**, while keeping long-lived dependency creation and configuration in the composition root.
 
-## 5. Ví dụ Java 11 hoàn chỉnh: sửa lỗi captive dependency
+## 5. Complete Java 11 Example: Fixing a Captive Dependency
 
-Ví dụ sau mô phỏng lần lượt hai request thuộc hai tài khoản khác nhau. Nó dùng repository trong bộ nhớ để có thể chạy bằng JDK, không cần web server, Spring hay DI container.
+The following example simulates two sequential requests belonging to two different accounts. It uses an in-memory repository so it runs with the JDK alone, without a web server, Spring, or a DI container.
 
-Lưu thành `ScopedOrderDemo.java`:
+Save as `ScopedOrderDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -146,14 +146,14 @@ import java.util.Objects;
 
 public final class ScopedOrderDemo {
 
-    // Chỉ có hiệu lực trong phạm vi một request.
+    // Valid only within the scope of a single request.
     public static final class RequestContext implements AutoCloseable {
         private final String actorId;
         private boolean closed;
 
         public RequestContext(String actorId) {
             if (actorId == null || actorId.isBlank()) {
-                throw new IllegalArgumentException("actorId không hợp lệ");
+                throw new IllegalArgumentException("Invalid actorId");
             }
             this.actorId = actorId;
         }
@@ -161,7 +161,7 @@ public final class ScopedOrderDemo {
         public String actorId() {
             if (closed) {
                 throw new IllegalStateException(
-                        "RequestContext đã hết hiệu lực");
+                        "RequestContext has expired");
             }
             return actorId;
         }
@@ -172,12 +172,12 @@ public final class ScopedOrderDemo {
         }
     }
 
-    // Hợp đồng của một dependency dài hạn.
+    // Contract of a long-lived dependency.
     public interface OrderStore {
         void save(String actorId, String orderId);
     }
 
-    // Adapter minh họa dùng theo thứ tự tuần tự, chưa hỗ trợ ghi đồng thời.
+    // Illustrative adapter used sequentially; does not yet support concurrent writes.
     public static final class InMemoryOrderStore implements OrderStore {
         private final List<String> saved = new ArrayList<>();
 
@@ -191,7 +191,7 @@ public final class ScopedOrderDemo {
         }
     }
 
-    // CÁCH SAI: giữ tham chiếu từ một request trong service sống lâu.
+    // WRONG WAY: retains a single request's reference inside a long-lived service.
     public static final class CaptiveOrderService {
         private final OrderStore store;
         private final RequestContext capturedRequest;
@@ -208,7 +208,7 @@ public final class ScopedOrderDemo {
         }
     }
 
-    // CÁCH ĐÚNG: chỉ giữ dependency dùng chung.
+    // RIGHT WAY: retains only shared dependencies.
     public static final class OrderService {
         private final OrderStore store;
 
@@ -219,16 +219,16 @@ public final class ScopedOrderDemo {
         public void place(RequestContext request, String orderId) {
             Objects.requireNonNull(request, "request");
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
 
-            // Đọc dữ liệu trong lifetime của request; không giữ request.
+            // Reads data within the request's lifetime; does not retain request.
             String actorId = request.actorId();
             store.save(actorId, orderId);
         }
     }
 
-    // Ranh giới ứng dụng: tạo dependency dài hạn một lần.
+    // Application boundary: creates long-lived dependencies once.
     public static final class Application {
         private final InMemoryOrderStore store =
                 new InMemoryOrderStore();
@@ -237,7 +237,7 @@ public final class ScopedOrderDemo {
 
         public void handleRequest(
                 String authenticatedActorId, String orderId) {
-            // Trong thực tế actorId phải lấy từ cơ chế xác thực đáng tin cậy.
+            // In production, actorId must come from a trusted auth mechanism.
             try (RequestContext request =
                     new RequestContext(authenticatedActorId)) {
                 orders.place(request, orderId);
@@ -250,7 +250,7 @@ public final class ScopedOrderDemo {
     }
 
     public static void main(String[] args) {
-        // Demo lỗi: context A bị đóng nhưng service vẫn giữ tham chiếu.
+        // Bug demo: context A is closed, yet the service still holds a reference.
         InMemoryOrderStore wrongStore = new InMemoryOrderStore();
         CaptiveOrderService wrongService;
 
@@ -263,14 +263,14 @@ public final class ScopedOrderDemo {
             try {
                 wrongService.place("ORDER-B1");
                 throw new AssertionError(
-                        "Service sai lẽ ra không được dùng context A");
+                        "Wrong service should not be able to use context A");
             } catch (IllegalStateException expected) {
-                System.out.println("Phát hiện captive dependency: "
+                System.out.println("Captive dependency detected: "
                         + expected.getMessage());
             }
         }
 
-        // Đồ thị đúng: một service dùng chung, context riêng mỗi request.
+        // Right graph: one shared service, separate context per request.
         Application app = new Application();
         app.handleRequest("user-A", "ORDER-A2");
         app.handleRequest("user-B", "ORDER-B2");
@@ -280,39 +280,39 @@ public final class ScopedOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ScopedOrderDemo.java
 java ScopedOrderDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
-Phát hiện captive dependency: RequestContext đã hết hiệu lực
+Captive dependency detected: RequestContext has expired
 [user-A:ORDER-A2, user-B:ORDER-B2]
 ~~~
 
-Trong ví dụ, `RequestContext.close()` chỉ thay trạng thái minh họa để kiểm tra hợp đồng. Ở ứng dụng thật, context có thể sở hữu tài nguyên cần đóng như transaction hoặc stream. Nếu context không có gì để giải phóng, có thể biểu diễn bằng đối tượng dữ liệu có hiệu lực theo request và để **request boundary** quyết định vòng đời sử dụng, không nhất thiết phải ép mọi context triển khai `AutoCloseable`.
+In the example, `RequestContext.close()` merely flips a state flag to check the contract. In a real application, the context may own closeable resources such as a transaction or stream. If the context has nothing to release, it can be modeled as a data object valid for the request while letting the **request boundary** enforce its usage lifecycle, without forcing every context to implement `AutoCloseable`.
 
-**Không đưa `authenticatedActorId` trực tiếp từ dữ liệu do client tùy ý gửi**. Trong hệ thống thực, giá trị này phải được trích xuất từ một cơ chế xác thực đáng tin cậy, và thao tác nghiệp vụ vẫn phải kiểm tra quyền truy cập phù hợp. Ví dụ chỉ tập trung vào tính tách biệt giữa các request.
+**Never accept `authenticatedActorId` directly from arbitrary client-sent data.** In a real system, this value must be extracted from a trusted authentication mechanism, and the business operation must still verify appropriate authorization. This example focuses solely on isolation between requests.
 
-### Điều gì thay đổi sau khi sửa?
+### What Changed After the Fix?
 
-| Trước | Sau |
+| Before | After |
 | --- | --- |
-| `CaptiveOrderService` giữ `RequestContext` trong field | `OrderService` chỉ giữ `OrderStore` |
-| Danh tính gắn vào instance service | Danh tính đi theo từng lời gọi `place(request, ...)` |
-| Request B có thể dùng context A hoặc context đã đóng | Request B luôn cung cấp context B còn hiệu lực |
-| Scope của service và context bị trộn | Scope dài hạn và ngắn hạn có ranh giới rõ ràng |
-| Khó kiểm thử isolation | Có thể kiểm thử hai request tuần tự và tình huống context hết hạn |
+| `CaptiveOrderService` held `RequestContext` in a field | `OrderService` holds only `OrderStore` |
+| Identity was bound to the service instance | Identity travels with each `place(request, ...)` call |
+| Request B could use context A or a closed context | Request B always supplies a still-valid context B |
+| Service and context scopes were mixed | Long-lived and short-lived scopes have clear boundaries |
+| Hard to test isolation | Two sequential requests and expired-context cases are easily tested |
 
-## 6. Kiểm thử: bắt lỗi sai danh tính và dùng context đã hết hạn
+## 6. Testing: Catching Wrong Identity and Expired-Context Usage
 
-Chỉ kiểm thử một request thường không đủ để phát hiện captive dependency: ở request đầu tiên, service giữ nhầm context vẫn có thể cho ra kết quả đúng. Hãy kiểm tra **nhiều request có danh tính khác nhau**, rồi cố tình sử dụng context đã đóng.
+Testing only one request is usually insufficient to catch a captive dependency: on the first request, a service holding the wrong context can still return the right answer. Test **multiple requests with distinct identities**, and intentionally try using an already-closed context.
 
-Lưu thành `ScopedOrderDemoTest.java` cùng thư mục:
+Save as `ScopedOrderDemoTest.java` in the same directory:
 
 ~~~java
 import java.util.List;
@@ -335,7 +335,7 @@ public final class ScopedOrderDemoTest {
                 actual.equals(List.of(
                         "alice:ORDER-101",
                         "bob:ORDER-102")),
-                "Mỗi đơn phải gắn với danh tính đúng của request");
+                "Each order must match its request's identity");
     }
 
     static void testExpiredContextRejected() {
@@ -355,9 +355,9 @@ public final class ScopedOrderDemoTest {
             rejected = true;
         }
 
-        check(rejected, "Phải từ chối context đã hết hiệu lực");
+        check(rejected, "Must reject expired context");
         check(store.snapshot().isEmpty(),
-                "Không được ghi dữ liệu khi context đã hết hiệu lực");
+                "Must not save data when context has expired");
     }
 
     static void testWrongGraphCapturesFirstRequest() {
@@ -378,9 +378,9 @@ public final class ScopedOrderDemoTest {
             failed = true;
         }
 
-        check(failed, "Service sai vẫn giữ context đã kết thúc");
+        check(failed, "Wrong service still holds ended context");
         check(store.snapshot().equals(List.of("alice:ORDER-104")),
-                "Service sai không được lưu đơn sau khi context hết hiệu lực");
+                "Wrong service must not save order after context expires");
     }
 
     static void testInvalidInputDoesNotReachStore() {
@@ -397,10 +397,10 @@ public final class ScopedOrderDemoTest {
             } catch (IllegalArgumentException expected) {
                 rejected = true;
             }
-            check(rejected, "Phải từ chối mã đơn sai định dạng");
+            check(rejected, "Must reject malformed order ID");
         }
 
-        check(store.snapshot().isEmpty(), "Không được lưu đơn không hợp lệ");
+        check(store.snapshot().isEmpty(), "Must not save invalid order");
     }
 
     public static void main(String[] args) {
@@ -408,46 +408,46 @@ public final class ScopedOrderDemoTest {
         testExpiredContextRejected();
         testWrongGraphCapturesFirstRequest();
         testInvalidInputDoesNotReachStore();
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac ScopedOrderDemo.java ScopedOrderDemoTest.java
 java ScopedOrderDemoTest
 ~~~
 
-Các test trên xác minh hai tính chất có ý nghĩa thiết kế: **context chỉ có hiệu lực trong request của nó** và **service dùng chung không ghi đè hoặc giữ nhầm danh tính của các request khác nhau**.
+These tests verify two design-significant properties: **a context is valid only within its request**, and **a shared service does not overwrite or capture different requests' identities**.
 
-`InMemoryOrderStore` dùng `ArrayList` để ví dụ dễ đọc; đây là adapter phục vụ chương trình chạy tuần tự. Nếu nhiều request thực sự cùng chạy, repository phải hỗ trợ concurrency, hoặc lưu trữ phải có cơ chế đồng bộ/transaction thích hợp. Cải tiến đó là một vấn đề khác với việc ngăn service giữ context sai scope.
+`InMemoryOrderStore` uses `ArrayList` to keep the example readable; it is an adapter meant for sequential execution. If multiple requests genuinely run concurrently, the repository must support concurrency, or persistence must use proper synchronization/transactions. That improvement is separate from preventing the service from retaining out-of-scope context.
 
-## 7. Các phương án sửa tùy vai trò của state ngắn hạn
+## 7. Fix Options Depending on the Short-Lived State's Role
 
-Không phải mọi ứng dụng đều nên đưa toàn bộ `RequestContext` vào mọi phương thức. Lựa chọn phù hợp tùy trách nhiệm, cách định nghĩa scope và nhu cầu bất đồng bộ.
+Not every application should pass the entire `RequestContext` into every method. The right choice depends on responsibilities, how scopes are defined, and asynchronous needs.
 
-| Tình huống | Cách thiết kế gợi ý | Chú ý |
+| Scenario | Recommended design | Watch out for |
 | --- | --- | --- |
-| Service không có trạng thái request, chỉ đôi lúc cần danh tính hoặc mã truy vết | **Method injection:** truyền giá trị/context vào lần gọi cần dùng | Không lưu tham chiếu vào field, closure chạy sau hoặc cache dùng chung |
-| Một use case được tạo và sử dụng hoàn toàn trong một request | Tạo **request-scoped service** tại request boundary | Mọi dependency gắn với request phải hết hiệu lực cùng request |
-| Singleton cần tạo worker/session mới cho từng tác vụ | Tiêm **factory** phù hợp, tạo đối tượng theo tác vụ | Factory và caller phải xác định ai đóng đối tượng được tạo |
-| Singleton cần truy cập dependency theo request bằng container | Tiêm provider/proxy được container hỗ trợ | Phải có scope đang hoạt động tại thời điểm resolve; tùy framework |
-| Tác vụ chạy sau khi HTTP request kết thúc | Chuyển dữ liệu cần thiết vào **command/job snapshot** độc lập | Xác thực, phân quyền và ngữ nghĩa dữ liệu phải được bảo toàn |
+| Stateless service occasionally needs identity or trace ID | **Method injection:** pass the value/context on the call that needs it | Never save references into fields, deferred closures, or shared caches |
+| A use case is created and used entirely within one request | Create a **request-scoped service** at the request boundary | All request-bound dependencies must expire alongside the request |
+| A singleton needs a new worker/session for each task | Inject an appropriate **factory** that creates per-task objects | Factory and caller must agree on who closes created objects |
+| A singleton needs access to a request-scoped dependency via a container | Inject a container-supported provider/proxy | An active scope must exist at resolution time; framework-dependent |
+| A task runs after the HTTP request has ended | Copy required data into an independent **command/job snapshot** | Authentication, authorization, and data semantics must be preserved |
 
-### 7.1. Method injection cho thông tin ngắn hạn
+### 7.1. Method Injection for Short-Lived Information
 
-Trong ví dụ chính, `OrderService.place(RequestContext request, String orderId)` nhận context **mỗi lần gọi**. Kiểu tham số không phải field và được dùng tại chỗ. Đây là cách dễ hiểu nhất khi logic nghiệp vụ đồng bộ, phụ thuộc chỉ được cần trong lời gọi.
+In the main example, `OrderService.place(RequestContext request, String orderId)` receives the context **on every call**. The parameter is not a field and is consumed immediately. This is the easiest approach to follow when business logic is synchronous and the dependency is needed only during the call.
 
-Nếu một phương thức chỉ cần `actorId`, có thể cân nhắc truyền một giá trị cụ thể hoặc một value object bất biến thay cho toàn bộ request context. Tuy nhiên, việc chọn dữ liệu nào được truyền phải phù hợp ranh giới bảo mật: mã actor cần đến từ xác thực, không phải do caller bên ngoài tự nhận.
+If a method only needs `actorId`, consider passing a specific value or immutable value object instead of the full request context. Still, choosing what data to pass must align with security boundaries: the actor ID must originate from authentication, not from untrusted self-assertion by an external caller.
 
-### 7.2. Factory theo request
+### 7.2. Per-Request Factory
 
-Một ứng dụng có nhiều đối tượng chỉ sống trong request có thể tổ chức factory tạo **cả graph theo request**:
+An application with multiple objects living only for a request can organize a factory that creates **the entire per-request graph**:
 
 ~~~java
-// Sơ đồ API, giả định các kiểu là những thành phần của ứng dụng.
+// API sketch; types are assumed to be application components.
 final class RequestWorkflowFactory {
     private final SharedOrderStore store; // App-scoped
 
@@ -462,60 +462,60 @@ final class RequestWorkflowFactory {
     }
 }
 
-// Caller sở hữu workflow, sử dụng trong phạm vi request:
+// Caller owns workflow and uses it within the request boundary:
 try (RequestWorkflow workflow = factory.open(identity)) {
     workflow.orders().place(orderId);
 }
 ~~~
 
-Đoạn này **minh họa giao diện thiết kế**, không phải chương trình có thể biên dịch riêng: các kiểu như `SharedOrderStore`, `AuthenticatedIdentity` và `RequestWorkflow` là các thành phần cần định nghĩa theo ứng dụng.
+This snippet **illustrates a design interface**, not a standalone compilable program: types like `SharedOrderStore`, `AuthenticatedIdentity`, and `RequestWorkflow` are application-defined components.
 
-Ưu điểm của hướng này là service mang state ngắn hạn cũng được tạo **trong cùng scope** với state của nó. Điều kiện cần giữ: request factory không trả những object như vậy vào cache của singleton; `RequestWorkflow.close()` phải giải phóng tài nguyên mà workflow thực sự sở hữu.
+The advantage here is that a service carrying short-lived state is itself created **in the same scope** as its state. Conditions to maintain: the request factory must not cache such objects inside a singleton; `RequestWorkflow.close()` must release the resources that workflow actually owns.
 
-### 7.3. Provider hoặc proxy trong DI container
+### 7.3. Provider or Proxy in a DI Container
 
-Một số container cho phép singleton giữ **provider** hoặc **proxy** của dependency theo request. Khi gọi, provider/proxy tìm **instance thuộc request hiện hành**, thay vì giữ cứng object của request đầu tiên.
+Some containers allow a singleton to hold a **provider** or **proxy** for a request-scoped dependency. When invoked, the provider/proxy looks up **the instance belonging to the current request**, instead of pinning the first request's object.
 
-Đây là cơ chế khác với việc lưu trực tiếp một `RequestContext` thật vào singleton. Nó phụ thuộc vào việc framework có thể xác định request đang hoạt động. Nếu gọi provider ngoài một scope hợp lệ, hệ thống có thể báo lỗi; nếu chuyển sang thread khác mà không truyền đúng context, kết quả cũng có thể sai. Các chi tiết thực tế khác nhau giữa framework và cấu hình.
+This mechanism differs from directly storing a real `RequestContext` inside a singleton. It relies on the framework's ability to determine the active request. Calling the provider outside a valid scope may fail; hopping onto another thread without propagating context properly can also produce wrong results. Exact details vary across frameworks and configurations.
 
-Do đó, **provider không phải công thức để kéo dài vòng đời một request**. Nó chỉ là cách trì hoãn phân giải dependency theo scope hiện hành.
+Therefore, **a provider is not a recipe for extending a request's lifetime**. It is merely a way to defer dependency resolution to the active scope.
 
-## 8. Bẫy bất đồng bộ: lời gọi kết thúc trước khi công việc dùng context
+## 8. Asynchronous Trap: The Call Finishes Before Work Using the Context Runs
 
-Một service có thể **không lưu context vào field** mà vẫn vô tình giữ context qua closure, task hoặc callback.
+A service might **never save context in a field** yet still accidentally capture it via a closure, task, or callback.
 
 ~~~java
-// Nguy cơ: lambda giữ tham chiếu đến context thuộc request hiện tại.
+// Risk: the lambda retains a reference to the current request's context.
 executor.execute(() -> mailer.sendReceipt(
         request.actorId(), orderId));
 ~~~
 
-Nếu executor thực thi task sau khi request đã kết thúc, `request.actorId()` có thể ném lỗi vì context hết hiệu lực. Nếu không kiểm tra hiệu lực, task có thể phụ thuộc vào dữ liệu không còn hợp lệ. Việc có thread pool không tự kéo dài scope request.
+If the executor runs the task after the request has ended, `request.actorId()` can throw because the context has expired. If expiration is unchecked, the task may rely on stale data. Having a thread pool does not automatically extend request scope.
 
-Một hướng an toàn hơn là **chuyển dữ liệu cần thiết thành một thông điệp bất biến** trước khi enqueue, sau khi hoàn thành kiểm tra và phân quyền:
+A safer direction is to **convert the required data into an immutable message** before enqueuing, after completing validation and authorization:
 
 ~~~java
-// Đọc dữ liệu trong request đang hoạt động.
+// Read data while the request is active.
 String actorId = request.actorId();
 String acceptedOrderId = validateOrderId(orderId);
 
-// Task chỉ mang dữ liệu đã được chuẩn bị cho công việc về sau.
+// Task carries only data prepared for later work.
 ReceiptJob job = new ReceiptJob(actorId, acceptedOrderId);
 executor.execute(() -> mailer.sendReceipt(
         job.actorId(), job.orderId()));
 ~~~
 
-Đoạn mã thứ hai là **phác họa**: `ReceiptJob` là value object bất biến và `validateOrderId` là logic của ứng dụng; cần định nghĩa theo miền nghiệp vụ. Khi phát tác vụ ngoài request, cần xem xét thêm tính bền vững của hàng đợi, retry, tính lặp/idempotency, tính mới của quyền truy cập và yêu cầu bảo vệ dữ liệu người dùng.
+The second snippet is a **sketch**: `ReceiptJob` is an immutable value object and `validateOrderId` is application logic to be defined per business domain. When dispatching work outside a request, also consider queue durability, retries, idempotency, freshness of user permissions, and user data protection requirements.
 
-### Vì sao `ThreadLocal` không tự giải quyết vấn đề?
+### Why `ThreadLocal` Does Not Automatically Solve the Problem
 
-`ThreadLocal` gắn dữ liệu với **thread**, không gắn với khái niệm request một cách tự động. Trong thread pool, thread được tái sử dụng. Nếu không `remove()` trong `finally`, dữ liệu của request trước có thể còn lại khi thread xử lý request sau. Khi công việc chuyển sang thread khác, `ThreadLocal` ban đầu cũng không mặc nhiên theo sang thread mới.
+`ThreadLocal` binds data to a **thread**, not automatically to the concept of a request. In thread pools, threads are reused. Without `remove()` in a `finally` block, a previous request's data can linger when the thread serves the next request. When work moves to another thread, the original `ThreadLocal` does not follow onto the new thread by default either.
 
-Một hệ thống có thể triển khai scope request bằng các công cụ chuyên dụng, nhưng vẫn cần quản lý **bind/unbind**, cleanup và context propagation đúng cách. Dùng `ThreadLocal` như biến toàn cục được đổi giá trị ở mỗi request chỉ che giấu dependency và làm tăng rủi ro rò rỉ dữ liệu.
+A system can implement request scope using specialized tooling, yet it must still manage **bind/unbind**, cleanup, and context propagation properly. Using `ThreadLocal` as a per-request mutable global merely hides dependencies and increases data-leak risk.
 
-## 9. Captive dependency có thể nằm sâu trong chuỗi phụ thuộc
+## 9. Captive Dependencies Can Hide Deep Inside Dependency Chains
 
-Không chỉ quan hệ trực tiếp kiểu `SingletonService → RequestContext` mới nguy hiểm. Một đối tượng sống lâu có thể giữ một đối tượng trung gian, mà đối tượng trung gian lại giữ trạng thái ngắn hạn.
+It is not only direct `SingletonService → RequestContext` links that are dangerous. A long-lived object can hold an intermediate object, which in turn retains short-lived state.
 
 ~~~mermaid
 flowchart LR
@@ -526,69 +526,69 @@ flowchart LR
     Adapter -->|"field"| Request
 ~~~
 
-Đồ thị này vẫn có vấn đề nếu `ReportFormatter` được xây với locale hoặc người dùng của một request rồi được chia sẻ cho các request khác. Cần xem xét **toàn bộ đường tham chiếu có khả năng giữ lại state**, không chỉ danh sách constructor của root.
+This graph is still broken if `ReportFormatter` is built with one request's locale or user and then shared across other requests. Inspect **the entire reference path capable of retaining state**, not just the root's constructor parameter list.
 
-Đặc biệt lưu ý:
+Pay special attention to:
 
-- **Cache và singleton map:** lưu object chứa context, session hoặc dữ liệu nhạy cảm của từng request dưới khóa dùng chung.
-- **Listener/callback đăng ký lâu dài:** callback đóng trên context hiện tại và chỉ được hủy khi ứng dụng dừng.
-- **Async task và reactive pipeline:** lambda hoặc subscriber giữ tham chiếu đến đối tượng của scope đã kết thúc.
-- **Đối tượng giữ tài nguyên có thể đóng:** transaction hoặc file stream thuộc request được lưu vào service sống lâu.
-- **Shared mutable field:** một field như `currentUserId` hoặc `currentTenantId` ghi lại trên mỗi request.
+- **Caches and singleton maps:** storing objects containing per-request context, session, or sensitive data under a shared key.
+- **Long-lived listeners/callbacks:** callbacks closing over the current context that are unregistered only when the application shuts down.
+- **Async tasks and reactive pipelines:** lambdas or subscribers retaining references to objects from an ended scope.
+- **Objects holding closeable resources:** request-scoped transactions or file streams stored inside a long-lived service.
+- **Shared mutable fields:** fields such as `currentUserId` or `currentTenantId` overwritten on each request.
 
-Ngược lại, một **giá trị bất biến** được trích xuất và dùng đúng chính sách có thể có vòng đời khác với object request. Nhưng nếu giá trị đó là dữ liệu theo request (đặc biệt danh tính/tenant), việc đưa nó vào field singleton vẫn có thể gây **gắn nhầm một request cho tất cả request**. Bất biến về mặt kỹ thuật không đồng nghĩa phù hợp để chia sẻ về mặt nghiệp vụ.
+Conversely, an **immutable value** extracted and used under proper policy can have a different lifetime from the request object. Still, if that value is request-specific data (especially identity/tenant), placing it in a singleton field can still **pin one request to all requests**. Technical immutability does not automatically imply business appropriateness for sharing.
 
-## 10. Cách phân tích một object graph bị lệch scope
+## 10. How to Analyze a Scope-Mismatched Object Graph
 
-Khi review code hoặc debug lỗi “request B lại thấy dữ liệu của A”, hãy truy theo đường tham chiếu và thời gian sống:
+When reviewing code or debugging “request B saw A's data,” trace reference paths and lifetimes:
 
-1. **Xác định nguồn state:** dữ liệu có nguồn gốc từ request, transaction hay job cụ thể?
-2. **Xác định nơi giữ nó:** field của singleton, closure, cache, listener, future hay provider?
-3. **Xác định khi nào được lấy và khi nào được dùng:** chỉ trong lời gọi hiện tại hay sau khi request kết thúc?
-4. **Xác định object nào sở hữu lifecycle:** ai đóng context/transaction, ai hủy listener, ai dọn cache?
-5. **Kiểm tra concurrency:** hai request có thể xen kẽ cập nhật/đọc chung field không?
-6. **Kiểm tra test nhiều request:** thay danh tính hoặc tenant giữa các request và xác minh kết quả không lẫn.
-7. **Chọn cách sửa theo ranh giới:** truyền tham số theo lời gọi, tạo graph theo request, factory/provider đúng scope hoặc snapshot bất biến cho công việc bất đồng bộ.
+1. **Identify the source of state:** does the data originate from a specific request, transaction, or job?
+2. **Identify where it is held:** singleton field, closure, cache, listener, future, or provider?
+3. **Identify when it is fetched and when it is used:** only within the current call or after the request finishes?
+4. **Identify which object owns the lifecycle:** who closes the context/transaction, unregisters listeners, or evicts cache entries?
+5. **Check concurrency:** can two requests interleave reads and writes to the same field?
+6. **Test multiple requests:** vary identity or tenant across requests and verify outputs do not mix.
+7. **Choose a boundary-aligned fix:** pass parameters per call, build a per-request graph, use a properly scoped factory/provider, or create an immutable snapshot for async work.
 
-Bảng chẩn đoán nhanh:
+Quick diagnostic table:
 
-| Quan hệ thực tế | Đánh giá | Vì sao |
+| Actual relationship | Assessment | Why |
 | --- | --- | --- |
-| App-scoped service giữ app-scoped repository thread-safe | Thường hợp lý | Repository sống đủ lâu và hỗ trợ kiểu sử dụng dự kiến |
-| App-scoped service giữ field `RequestContext` thật | Sai phổ biến | Context hết hiệu lực trước service |
-| App-scoped service nhận context qua tham số, chỉ dùng đồng bộ | Thường hợp lý | Không giữ context sau khi request kết thúc |
-| Request-scoped handler giữ app-scoped client | Thường hợp lý | Phụ thuộc sống dài hơn và có thể được dùng chung |
-| Singleton giữ proxy/provider request-scoped có hợp đồng rõ | Có thể hợp lý | Mỗi lần phân giải phải nằm trong scope đang hoạt động |
-| Singleton giữ object request-scoped được provider trả về | Vẫn sai nếu lưu dài hạn | Provider không kéo dài hiệu lực của instance đã trả |
-| Async job giữ tham chiếu request context | Rủi ro | Job có thể chạy khi request đã kết thúc |
-| Async job giữ command bất biến đã xác thực | Thường phù hợp | Dữ liệu và lifecycle của job được mô hình hóa độc lập |
+| App-scoped service holds thread-safe app-scoped repository | Usually reasonable | Repository lives long enough and supports the intended usage pattern |
+| App-scoped service holds a real `RequestContext` field | Common mistake | Context expires before the service |
+| App-scoped service receives context via parameter, synchronous use only | Usually reasonable | Does not retain context after the request ends |
+| Request-scoped handler holds app-scoped client | Usually reasonable | Dependency outlives the consumer and can be shared |
+| Singleton holds request-scoped proxy/provider with clear contract | Can be reasonable | Each resolution must occur within an active scope |
+| Singleton holds a request-scoped object returned by a provider | Still wrong if stored long-term | A provider does not extend the validity of the returned instance |
+| Async job holds a request context reference | Risky | Job may run after the request has ended |
+| Async job holds a validated immutable command | Usually appropriate | Job data and lifecycle are modeled independently |
 
-**Quy tắc “scope của dependency phải dài hơn hoặc bằng consumer”** là quy tắc thực hành tốt khi consumer **giữ trực tiếp dependency trong suốt đời của mình**. Đừng áp dụng nó máy móc cho mọi tham số phương thức, factory hay proxy: những quan hệ ấy có **thời điểm phân giải và thời gian sử dụng** riêng.
+**The rule “a dependency's scope must be longer than or equal to its consumer's”** is a good practical rule when the consumer **holds the dependency directly for its entire lifetime**. Do not apply it mechanically to every method parameter, factory, or proxy: those relationships have their own **resolution timing and usage window**.
 
-## 11. Scope đúng chưa đủ: shutdown, tài nguyên và an toàn luồng
+## 11. Right Scope Is Not Enough: Shutdown, Resources, and Thread Safety
 
-Một `OrderService` dùng chung nhiều request có thể hợp lý khi nó không giữ state theo request. Nhưng repository/client dùng chung cần được cấu hình và quản lý vòng đời đúng:
+Sharing one `OrderService` across requests can be reasonable when it holds no per-request state. Yet shared repositories/clients still need proper configuration and lifecycle management:
 
-- Composition root tạo tài nguyên sống theo ứng dụng và chịu trách nhiệm đóng khi ứng dụng dừng.
-- Request boundary tạo và kết thúc context/transaction của từng request, kể cả khi có ngoại lệ.
-- Khi shutdown, dừng nhận công việc mới, đợi hoặc hủy tác vụ theo chính sách, rồi mới đóng tài nguyên mà tác vụ còn sử dụng.
-- Service không được đóng tài nguyên được chia sẻ sau mỗi request nếu nó chỉ mượn để dùng.
-- Nếu đối tượng app-scoped có mutable state, cần thiết kế thread safety thực sự; chỉ dùng `final` cho tham chiếu không làm dữ liệu bên trong thread-safe.
+- The composition root creates application-lived resources and is responsible for closing them on shutdown.
+- The request boundary creates and terminates each request's context/transaction, even when exceptions occur.
+- At shutdown, stop accepting new work, await or cancel tasks per policy, and only then close resources that tasks still use.
+- A service must not close a shared resource after every request if it only borrows it for use.
+- If an app-scoped object has mutable state, design genuine thread safety; using `final` on the reference alone does not make internal data thread-safe.
 
-Trong demo, `RequestContext` dùng cờ `closed` đơn giản và `InMemoryOrderStore` dùng `ArrayList`, nên chỉ minh họa chạy **tuần tự**. Chúng không tạo cam kết concurrency. Nếu thêm xử lý song song, phải đánh giá cách phát hành tham chiếu, đồng bộ việc đóng, transaction, và khả năng đồng thời của store.
+In the demo, `RequestContext` uses a simple `closed` flag and `InMemoryOrderStore` uses `ArrayList`, illustrating **sequential** execution only. They make no concurrency guarantees. If parallel processing is added, evaluate reference publication, synchronized closing, transactions, and store concurrency.
 
-Đồng thời, **DI container không tự sửa captive dependency**. Tùy framework, một số scope mismatch có thể bị phát hiện lúc tạo graph, một số dùng scoped proxy/provider, còn một số dẫn tới lỗi khi sử dụng. Hãy đọc quy ước của container và cấu hình scope cụ thể, thay vì giả định cứ đặt annotation là vòng đời sẽ đúng.
+Likewise, **a DI container does not automatically fix captive dependencies**. Depending on the framework, some scope mismatches are caught when building the graph, some use scoped proxies/providers, and some lead to runtime failures. Read the container's conventions and configure scopes explicitly instead of assuming adding annotations guarantees valid lifetimes.
 
-## 12. Bài tập thực hành và câu hỏi tự đánh giá
+## 12. Practice Exercises and Self-Evaluation Questions
 
-**Bài 1 — Sửa một singleton đang giữ request state.** Cho `AuditService` dùng chung có field `private UserContext currentUser` và setter được gọi trước mỗi request. Hãy viết lại API theo cách truyền danh tính theo từng lời gọi và chứng minh bằng test hai request `alice` và `bob`.
+**Exercise 1 — Fix a singleton holding request state.** Given a shared `AuditService` with a `private UserContext currentUser` field and a setter called before each request, rewrite the API to pass identity per call and prove it with a test of two requests, `alice` and `bob`.
 
-**Bài 2 — Scope xuyên qua nhiều tầng.** `ReportService` app-scoped giữ `ReportFormatter`; formatter giữ `RequestLocale`. Hãy chỉ ra cạnh nào làm scope sai, đề xuất hai thiết kế (ví dụ truyền locale trong phương thức hoặc tạo formatter theo request) và so sánh khi nào dùng mỗi cách.
+**Exercise 2 — Scope across multiple layers.** App-scoped `ReportService` holds `ReportFormatter`; the formatter holds `RequestLocale`. Identify which edge breaks scope, propose two designs (e.g., passing locale in the method or creating the formatter per request), and compare when to use each.
 
-**Bài 3 — Captive dependency với tài nguyên đóng được.** Một repository app-scoped lưu một JDBC connection chỉ được mượn từ pool cho một transaction. Hãy giải thích vì sao request kế tiếp có thể gặp connection đã đóng, rồi đề xuất nơi acquire và release connection phù hợp. Phân biệt vòng đời của connection pool với vòng đời của connection được mượn.
+**Exercise 3 — Captive dependency with a closeable resource.** An app-scoped repository saves a JDBC connection borrowed from a pool for one transaction. Explain why the next request may encounter a closed connection, and propose where to acquire and release the connection. Distinguish the lifecycle of the connection pool from that of a borrowed connection.
 
-**Bài 4 — Công việc bất đồng bộ.** Request A đăng ký tác vụ gửi biên nhận và kết thúc trước khi tác vụ chạy. Viết phiên bản lưu `RequestContext` trực tiếp trong lambda để tái hiện lỗi; sau đó thay bằng một `ReceiptJob` bất biến chứa đúng dữ liệu cần thiết. Thảo luận trường hợp quyền truy cập của người dùng thay đổi trước thời điểm tác vụ thực thi.
+**Exercise 4 — Asynchronous work.** Request A enqueues a task to send a receipt and finishes before the task runs. Write a version storing `RequestContext` directly in the lambda to reproduce the failure; then replace it with an immutable `ReceiptJob` containing only the required data. Discuss what happens if the user's permissions change before the task executes.
 
-**Bài 5 — Test với hai request đồng thời.** Thiết kế một bài kiểm thử có thể phát hiện service lưu `currentTenantId` vào field chung. Vì sao bài test chỉ chạy tuần tự với một request thường không phát hiện được lỗi? Ngoài test, cần làm gì để giữ trạng thái request khỏi singleton?
+**Exercise 5 — Testing with concurrent/multiple requests.** Design a test capable of catching a service storing `currentTenantId` in a shared field. Why does a sequential test with a single request usually miss the bug? Beyond testing, what is required to keep request state out of singletons?
 
-Để tự kiểm tra, hãy trả lời ba câu hỏi: **Đối tượng nào sống suốt ứng dụng? Dữ liệu nào chỉ có hiệu lực trong request? Liệu có field, cache, closure hay task nào giữ lại dữ liệu ngắn hạn sau khi request kết thúc không?** Phân biệt rõ các câu hỏi này giúp áp dụng constructor injection, composition root, scope và lifecycle một cách nhất quán bằng Java thuần, trước khi mở rộng sang DI container.
+To check yourself, answer three questions: **Which objects live for the whole application? Which data is valid only within a request? Does any field, cache, closure, or task retain short-lived data after the request ends?** Answering these clearly lets you apply constructor injection, the composition root, scope, and lifecycle consistently in plain Java before scaling to a DI container.

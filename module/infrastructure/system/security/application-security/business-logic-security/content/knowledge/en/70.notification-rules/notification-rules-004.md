@@ -1,91 +1,91 @@
-# Notification deduplication — Chống thông báo trùng mà vẫn giữ đúng quy tắc nghiệp vụ
+# Notification deduplication — Preventing duplicate notifications while preserving business rules
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Notification Rules**, *notification deduplication* là cơ chế nhận biết nhiều lần xử lý đang nói về **cùng một ý định thông báo**, rồi ngăn việc tạo hoặc thực hiện lại hiệu ứng không mong muốn.
+In the **Notification Rules** chapter, *notification deduplication* is the mechanism for recognizing when multiple processing attempts refer to **the same notification intent**, and preventing the recreation or re-execution of unintended effects.
 
-Một lần xác nhận thanh toán có thể đi qua webhook, đối soát và hàng đợi nhiều lần. Hệ thống vẫn cần tạo đúng thông báo cho đúng người nhận, không biến mỗi lần giao lại message thành một email hoặc SMS mới. Ngược lại, hai lần nhắc việc hợp lệ hoặc hai yêu cầu xác thực khác nhau không được bị gộp nhầm.
+A single payment confirmation may pass through webhooks, reconciliation jobs, and queues multiple times. The system must still produce the right notification for the right recipient, without turning every message redelivery into a new email or SMS. Conversely, two valid reminders or two distinct verification requests must not be merged by mistake.
 
-Trong phạm vi bảo mật logic nghiệp vụ, chống trùng giúp:
+Within business-logic security, deduplication helps:
 
-- Hạn chế lạm dụng gửi hàng loạt, chi phí SMS và việc gây nhiễu cảnh báo.
-- Ngăn phát lại sự kiện làm tạo thêm link, quyền hoặc hành động nghiệp vụ ngoài ý định.
-- Tránh một yêu cầu giả chiếm khóa khiến thông báo thật bị mất.
-- Bảo vệ thông báo của từng tenant, đối tượng và người nhận.
-- Giữ khả năng phục hồi khi transaction, worker hoặc nhà cung cấp bị lỗi.
+- Curb bulk-sending abuse, SMS costs, and alert fatigue.
+- Prevent event replays from creating extra links, permissions, or unintended business actions.
+- Prevent a forged request from claiming the key and causing legitimate notifications to be lost.
+- Isolate notifications per tenant, object, and recipient.
+- Preserve recoverability when transactions, workers, or providers fail.
 
-Bài học tập trung vào business invariants, quyền theo đối tượng, state machine, transaction và idempotency. Các tên bảng, trạng thái và quy tắc bên dưới là **thiết kế minh họa**, cần điều chỉnh theo loại thông báo và hợp đồng của nhà cung cấp.
+This lesson focuses on business invariants, object-level authorization, state machines, transactions, and idempotency. Table names, states, and rules below are **illustrative designs** that must be adapted to each notification type and provider contract.
 
-## 2. “Trùng” phải được định nghĩa theo nghiệp vụ
+## 2. "Duplicate" must be defined by business semantics
 
-Giả sử hệ thống có quy tắc: khi một nghĩa vụ thanh toán được xác nhận đầy đủ, gửi một email xác nhận cho chủ đơn.
+Suppose the system has a rule: when a payment obligation is fully confirmed, send a confirmation email to the order owner.
 
-Dòng thời gian:
+Timeline:
 
 ```text
-t0: Webhook xác nhận nghĩa vụ O đã được thanh toán.
-t1: Worker tạo email cho người nhận U.
-t2: Worker xử lý xong nhưng chưa ACK hàng đợi thì crash.
-t3: Message được giao lại.
-t4: Tác vụ đối soát cũng xác nhận cùng nghĩa vụ O.
+t0: Webhook confirms obligation O has been paid.
+t1: Worker creates email for recipient U.
+t2: Worker finishes processing but crashes before ACKing the queue.
+t3: Message is redelivered.
+t4: Reconciliation job also confirms the same obligation O.
 ```
 
-Ở `t3`, message có thể cùng event ID với lần đầu. Ở `t4`, event ID có thể khác nhưng ý định thông báo vẫn giống nhau. Chỉ chống trùng theo event ID sẽ không bao phủ cả hai trường hợp.
+At `t3`, the message may carry the same event ID as the first attempt. At `t4`, the event ID may differ while the notification intent remains identical. Deduplicating solely by event ID will not cover both cases.
 
-Cần phân biệt ít nhất bốn tình huống:
+At least four cases must be distinguished:
 
-| Tình huống | Ví dụ | Cách xử lý |
+| Case | Example | Handling |
 | --- | --- | --- |
-| Giao lại cùng message | Worker chưa ACK nên nhận lại event E | Chống lặp ở inbox/consumer |
-| Hai event cho cùng lần xảy ra nghiệp vụ | Webhook và đối soát cùng xác nhận nghĩa vụ O | Dùng định danh ý định thông báo chung |
-| Hai thông báo hợp lệ khác nhau | Nhắc duyệt lần 1 và lần 2 | Giữ hai occurrence khác nhau |
-| Nhiều thay đổi có thể gộp | Cập nhật tiến độ liên tục | Áp chính sách gộp có chủ đích, không gọi chung là trùng |
+| Redelivering the same message | Worker didn't ACK and receives event E again | Deduplicate at inbox/consumer |
+| Two events for the same business occurrence | Webhook and reconciliation both confirm obligation O | Use a shared notification-intent identifier |
+| Two distinct valid notifications | Approval reminder 1 and reminder 2 | Keep separate occurrences |
+| Multiple coalescible updates | Continuous progress updates | Apply intentional coalescing policy; do not lump under "duplicates" |
 
-Một định nghĩa thực dụng:
+A pragmatic definition:
 
-> Hai yêu cầu là trùng nếu chúng yêu cầu cùng quy tắc thông báo, cho cùng lần xảy ra nghiệp vụ, cùng phạm vi người nhận và cùng phạm vi kênh/gửi lại mà chính sách đã xác định.
+> Two requests are duplicates if they invoke the same notification rule, for the same business occurrence, the same recipient scope, and the same channel/resend scope defined by policy.
 
-Không dùng nội dung “trông giống nhau” làm tiêu chí duy nhất. Hai thông báo cùng mẫu có thể thuộc hai giao dịch khác nhau; cùng một thông báo có thể được render khác nhau do đổi ngôn ngữ hoặc template.
+Do not use "looks-identical content" as the sole criterion. Two notifications using the same template can belong to different transactions; conversely, the same notification can render differently due to locale or template updates.
 
-## 3. Các bất biến cần bảo vệ
+## 3. Invariants to protect
 
-| Bất biến | Ý nghĩa | Lỗi thường gặp |
+| Invariant | Meaning | Common mistake |
 | --- | --- | --- |
-| Một ý định không bị tạo lại do retry | Giao lại event không tạo một notification mới | Mỗi lần consume sinh UUID rồi gửi ngay |
-| Một tenant không tác động khóa của tenant khác | Không chặn hoặc đọc thông báo xuyên tenant | Khóa chỉ có mã đơn có thể trùng |
-| Người nhận được chọn theo chính sách | Không lấy email đích tùy ý từ request | Resend endpoint gửi dữ liệu đơn sang địa chỉ của kẻ tấn công |
-| Không mất thông báo vì đánh dấu sớm | Đã nhận khác với đã gửi | Ghi `SENT` trước khi gọi provider |
-| Không coi chưa rõ là chắc chắn chưa gửi | Timeout có thể xảy ra sau khi provider tiếp nhận | Tạo khóa mới rồi gửi lại |
-| Thông báo mới hợp lệ không bị gộp nhầm | Một vòng phê duyệt hoặc challenge mới có ý nghĩa riêng | Khóa chỉ gồm user và loại thông báo |
-| Gửi thông báo không quyết định nghiệp vụ nguồn | Email lỗi không đảo ngược thanh toán | Provider báo delivered thì đơn tự được duyệt |
-| Không cấp quyền từ trạng thái gửi | Delivered/opened không phải phê duyệt hay chứng minh danh tính | Tự xác nhận tài khoản vì đã gửi email |
+| One intent is not recreated by retries | Event redelivery does not create a new notification | Generating a fresh UUID and sending immediately on each consume |
+| One tenant never affects another tenant's keys | No blocking or reading notifications across tenants | Keys containing only order codes can collide |
+| Recipients are selected by policy | Never take arbitrary destination emails from requests | Resend endpoint sends order data to an attacker's address |
+| Do not lose notifications due to premature marking | Received is not sent | Recording `SENT` before calling the provider |
+| Do not treat unknown as definitely not sent | Timeouts can occur after provider acceptance | Generating a new key and sending again |
+| Valid new notifications are not wrongly merged | A new approval round or challenge has distinct meaning | Key contains only user and notification type |
+| Notification sending does not dictate source business state | Failed email does not reverse payment | Provider reports delivered so order is auto-approved |
+| Never grant authority from delivery state | Delivered/opened is neither approval nor identity proof | Auto-verifying an account because an email was sent |
 
-Đặc biệt, **deduplication không thay thế authorization**. Một yêu cầu gửi trái quyền dù chỉ được thực hiện một lần vẫn là sự cố bảo mật.
+In particular, **deduplication does not replace authorization**. An unauthorized send request executed only once is still a security incident.
 
-## 4. Thiết kế khóa theo lần xảy ra nghiệp vụ
+## 4. Designing keys around business occurrences
 
-### 4.1. Bắt đầu từ occurrence ổn định
+### 4.1. Start from a stable occurrence
 
-`businessOccurrenceId` là định danh của một lần xảy ra có ý nghĩa nghiệp vụ, do phía máy chủ xác định.
+`businessOccurrenceId` is the server-determined identifier of one business-meaningful occurrence.
 
-| Quy tắc | Occurrence minh họa | Khi nào có occurrence mới? |
+| Rule | Illustrative occurrence | When does a new occurrence arise? |
 | --- | --- | --- |
-| Xác nhận thanh toán đầy đủ | `payment-confirmed:obligation-42` | Một nghĩa vụ thanh toán khác được xác nhận |
-| Yêu cầu duyệt | `approval-request:req-17:round-2` | Tạo vòng duyệt mới |
-| Nhắc người duyệt | `approval-reminder:req-17:round-2:reminder-1` | Một lần nhắc theo lịch/chính sách được tạo |
-| Cảnh báo đăng nhập | `login-alert:login-event-91` | Một sự kiện đăng nhập khác |
-| Gửi mã xác thực | `challenge-delivery:challenge-73` | Có challenge mới hoặc lần gửi lại được cấp quyền riêng |
-| Báo cáo định kỳ | `daily-summary:account-8:period-2026-11-22` | Kỳ báo cáo khác theo lịch đã xác định |
+| Full payment confirmation | `payment-confirmed:obligation-42` | A different payment obligation is confirmed |
+| Approval request | `approval-request:req-17:round-2` | A new approval round is created |
+| Approver reminder | `approval-reminder:req-17:round-2:reminder-1` | A scheduled/policy reminder is created |
+| Login alert | `login-alert:login-event-91` | A different login event occurs |
+| Verification code send | `challenge-delivery:challenge-73` | A new challenge or authorized resend occurs |
+| Recurring report | `daily-summary:account-8:period-2026-11-22` | A different reporting period per defined schedule |
 
-Các chuỗi trên chỉ minh họa cách phân biệt. Không để client tự chọn `obligation-42`, vòng duyệt hoặc số lần nhắc mà không kiểm tra.
+The strings above merely illustrate distinction. Never let clients pick `obligation-42`, approval rounds, or reminder ordinals without validation.
 
-Nếu sự kiện nguồn có event ID chuẩn, duy nhất cho đúng lần xảy ra nghiệp vụ, có thể dùng trực tiếp. Nếu webhook và đối soát tạo event ID khác nhau cho cùng sự thật, cần chuẩn hóa về occurrence chung.
+If the source event already has a canonical event ID unique to that exact business occurrence, use it directly. If webhooks and reconciliation generate different event IDs for the same fact, normalize them to a shared occurrence.
 
-Một event “đã nhận thanh toán một phần” và một event “nghĩa vụ đã được thanh toán đủ” không tự là cùng occurrence. Quy tắc gửi biên nhận từng khoản thu khác với quy tắc gửi xác nhận thanh toán đầy đủ.
+A "partial payment received" event and an "obligation fully paid" event are not inherently the same occurrence. The rule for per-installment receipts differs from the rule for full payment confirmation.
 
-### 4.2. Phạm vi khóa đề xuất
+### 4.2. Recommended key scope
 
-Với mô hình mỗi kênh có một bản ghi gửi riêng:
+In a model with one delivery record per channel:
 
 ```text
 dedupIdentity = (
@@ -98,77 +98,77 @@ dedupIdentity = (
 )
 ```
 
-Trong đó:
+Where:
 
-- `tenantId`: ngữ cảnh tenant đã được giải quyết ở phía máy chủ.
-- `ruleCode`: quy tắc có ý nghĩa nghiệp vụ ổn định, ví dụ `PAYMENT_CONFIRMATION`.
-- `businessOccurrenceId`: lần xảy ra nghiệp vụ đã chuẩn hóa.
-- `recipientScope`: người nhận và vai trò nhận, không đơn thuần là chuỗi email.
-- `channel`: email, SMS, push hoặc in-app theo thiết kế.
-- `deliveryGeneration`: mặc định 0; chỉ tăng khi tạo lần gửi lại có chủ đích và đã được cấp quyền.
+- `tenantId`: server-resolved tenant context.
+- `ruleCode`: stable business-meaningful rule, e.g. `PAYMENT_CONFIRMATION`.
+- `businessOccurrenceId`: normalized business occurrence.
+- `recipientScope`: recipient and recipient role, not merely an email string.
+- `channel`: email, SMS, push, or in-app per design.
+- `deliveryGeneration`: defaults to 0; incremented only when creating an intentional, authorized resend.
 
-Ví dụ cùng một nghĩa vụ, cùng người nhận:
+Example for the same obligation and recipient:
 
 ```text
 tenant-A | PAYMENT_CONFIRMATION | obligation-42 | user-7:OWNER | EMAIL | 0
 tenant-A | PAYMENT_CONFIRMATION | obligation-42 | user-7:OWNER | PUSH  | 0
 ```
 
-Hai dòng có thể đều hợp lệ nếu chính sách yêu cầu cả email và push. Nếu sản phẩm chỉ cần thành công ở một kênh, phải mô hình hóa thêm nhóm giao nhận và quy tắc fallback; không vô tình áp khóa “một kênh thành công thì mọi kênh khác là trùng”.
+Both rows can be valid if policy requires both email and push. If the product requires success on only one channel, model a delivery group and fallback rules explicitly; do not accidentally enforce a key that treats "one channel succeeded" as making all other channels duplicates.
 
-### 4.3. Những thành phần không nên tự động làm đổi khóa
+### 4.3. Components that should not automatically change the key
 
-| Thành phần | Vì sao dễ gây sai |
+| Component | Why it easily causes bugs |
 | --- | --- |
-| UUID mới ở mỗi lần xử lý | Retry luôn thành thông báo mới |
-| Delivery tag hoặc retry count | Đây là attempt vận chuyển, không phải ý định nghiệp vụ |
-| Thời gian hiện tại | Mỗi lần xử lý ở thời điểm khác lại có khóa khác |
-| Hash HTML đã render | Template hoặc định dạng thay đổi làm mất chống trùng |
-| Template version | Nâng template có thể tự gửi lại toàn bộ thông báo cũ |
-| Email thô làm toàn bộ danh tính người nhận | Không phân biệt tenant, principal và vai trò nhận |
-| Chỉ user ID và rule | Các giao dịch/challenge mới bị chặn nhầm |
+| Fresh UUID on each attempt | Retries always become new notifications |
+| Delivery tag or retry count | Transport attempt metadata, not business intent |
+| Current timestamp | Processing at a different time yields a different key |
+| Hash of rendered HTML | Template or formatting changes break deduplication |
+| Template version | Upgrading templates can automatically resend all old notifications |
+| Raw email as full recipient identity | Fails to distinguish tenant, principal, and recipient role |
+| User ID and rule alone | Legitimate new transactions/challenges get blocked by mistake |
 
-Nếu phiên bản quy tắc làm thay đổi ý nghĩa và thực sự cần một thông báo mới, hãy tạo occurrence hoặc generation mới theo chính sách. Không dùng phiên bản triển khai như một công tắc tự phát lại.
+If a rule version changes semantics and genuinely requires a new notification, create a new occurrence or generation per policy. Never use deployment versions as an automatic replay switch.
 
-## 5. Khóa chống trùng, fingerprint và dữ liệu gửi là ba việc khác nhau
+## 5. Deduplication keys, fingerprints, and send payloads are three different things
 
-**Khóa chống trùng** trả lời: đây có phải cùng ý định không?
+**Deduplication key** answers: is this the same intent?
 
-**Intent fingerprint** trả lời: cùng định danh đó có đang bị dùng với nội dung nghiệp vụ mâu thuẫn không?
+**Intent fingerprint** answers: is that same identifier being reused with conflicting business content?
 
-**Payload gửi đã chốt** trả lời: lần retry này sẽ gửi chính xác dữ liệu nào tới provider?
+**Finalized send payload** answers: which exact data will this retry send to the provider?
 
-Ví dụ:
+Example:
 
 ```text
 Identity:
   tenant-A / PAYMENT_CONFIRMATION / obligation-42 / user-7:OWNER / EMAIL / 0
 
 Intent fingerprint:
-  biểu diễn chuẩn hóa của nghĩa vụ, người nhận theo chính sách,
-  số tiền và tiền tệ đã được xác nhận
+  canonical representation of the obligation, policy-selected recipient,
+  confirmed amount, and currency
 
 Delivery snapshot:
-  địa chỉ đã giải quyết theo chính sách, template version,
-  locale, subject, body, liên kết và provider route
+  policy-resolved address, template version,
+  locale, subject, body, links, and provider route
 ```
 
-Quy tắc đề xuất:
+Recommended rules:
 
-- Cùng identity, cùng ý định: lấy lại bản ghi cũ; không tạo tác vụ mới tùy tiện.
-- Cùng identity, ý định khác: báo xung đột và điều tra; không ghi đè dữ liệu cũ.
-- Retry một request provider: dùng lại payload đã chốt và khóa provider ổn định.
-- Đổi đích gửi hoặc nội dung sau khi có khả năng đã gửi: dùng quy trình điều chỉnh/gửi lại có quyền, không âm thầm đổi payload của cùng attempt logic.
+- Same identity, same intent: retrieve the existing record; do not arbitrarily create new work.
+- Same identity, different intent: flag conflict and investigate; do not overwrite old data.
+- Retrying a provider request: reuse the finalized payload and stable provider key.
+- Changing destination or content after potential transmission: use an authorized adjustment/resend workflow, rather than silently altering the payload of the same logical attempt.
 
-Không dùng fingerprint làm bằng chứng nguồn đáng tin. Một payload giả vẫn có thể băm được. Cần kiểm tra nguồn và quyền trước khi cho nó chiếm khóa.
+Do not treat a fingerprint as proof of a trusted source. A forged payload can still be hashed. Verify source and permissions before allowing it to claim a key.
 
-Không đưa OTP, secret hay token truy cập vào log hoặc khóa dễ quan sát. Nếu phải lưu nội dung chứa dữ liệu nhạy cảm để retry, áp dụng bảo vệ và thời hạn phù hợp; fingerprint không làm dữ liệu nhạy cảm tự an toàn.
+Do not place OTPs, secrets, or access tokens into logs or easily observable keys. If content holding sensitive data must be stored for retries, apply appropriate protection and retention limits; fingerprinting does not make sensitive data safe.
 
-## 6. Kiểm tra quyền trước khi cho phép chiếm khóa
+## 6. Check authorization before allowing key claim
 
-Một rủi ro đặc thù là **deduplication poisoning**: kẻ tấn công cố tạo bản ghi chống trùng trước, để thông báo hợp lệ sau đó bị coi là đã xử lý.
+A specific risk is **deduplication poisoning**: an attacker tries to pre-create the deduplication record so that the subsequent legitimate notification is treated as already processed.
 
-Ví dụ một endpoint nhận:
+Example ingestion endpoint:
 
 ```json
 {
@@ -179,98 +179,98 @@ Ví dụ một endpoint nhận:
 }
 ```
 
-Nếu ứng dụng lưu khóa trước khi kiểm tra quyền và sự kiện nguồn, người dùng trái quyền có thể làm mất email của chủ đơn mà không cần gửi được email nào.
+If the application writes the key before checking authorization and the source event, an unauthorized user can suppress the order owner's email without ever sending an email.
 
-Luồng an toàn cần:
+A safe flow must:
 
-1. Xác thực người gọi hoặc nguồn event.
-2. Giải quyết tenant và đối tượng từ dữ liệu được máy chủ kiểm soát.
-3. Kiểm tra quyền thực hiện hành động trên đúng đối tượng.
-4. Kiểm tra điều kiện nghiệp vụ để phát sinh thông báo.
-5. Chọn người nhận và quy tắc từ chính sách.
-6. Tạo identity ở phía máy chủ rồi mới ghi bản ghi bền vững.
+1. Authenticate the caller or event source.
+2. Resolve tenant and object from server-controlled data.
+3. Check permission to perform the action on that exact object.
+4. Verify the business condition for emitting the notification.
+5. Select recipient and rule from policy.
+6. Derive identity server-side before persisting the durable record.
 
-Một `Idempotency-Key` do client gửi có thể giúp chống gửi lặp cùng request API. Nó không thay thế identity nghiệp vụ: client đổi khóa không được phép tạo vô hạn thông báo cho cùng occurrence.
+A client-supplied `Idempotency-Key` helps deduplicate repeated submissions of the same API request. It does not replace business identity: rotating client keys must not allow infinite notifications for the same occurrence.
 
-Yêu cầu bị từ chối cần audit riêng khi phù hợp. Không để một request giả đặt marker “đã gửi” trong namespace của sự kiện hợp lệ.
+Rejected requests should be audited separately when appropriate. Never let a forged request place a "sent" marker in the namespace of valid events.
 
-Với message nội bộ, tên topic hoặc trường `trusted=true` không đủ nếu bên không được ủy quyền vẫn có quyền ghi vào đó. Consumer cần nguồn có thẩm quyền và liên kết tới sự kiện nghiệp vụ đã được chấp nhận.
+For internal messages, a topic name or `trusted=true` field is insufficient if unauthorized parties can write there. Consumers need authoritative sources and links to accepted business events.
 
-## 7. Lưu ý định và tác vụ gửi bằng transaction
+## 7. Persist intents and send tasks transactionally
 
-### 7.1. Hai ranh giới thường gặp
+### 7.1. Two common boundaries
 
-Nếu nghiệp vụ nguồn và dịch vụ thông báo dùng database khác nhau, có thể tách thành:
+If the source domain and notification service use separate databases, split into:
 
-**Transaction ở dịch vụ nghiệp vụ**
+**Business service transaction**
 
-- Xác nhận chuyển trạng thái hợp lệ, ví dụ nghĩa vụ đã thanh toán đầy đủ.
-- Ghi sự kiện nguồn vào outbox cùng transaction.
-- Commit trước khi relay phát message.
+- Confirm valid state transition, e.g., obligation fully paid.
+- Write source event to outbox in the same transaction.
+- Commit before the relay emits the message.
 
-**Transaction ở dịch vụ thông báo**
+**Notification service transaction**
 
-- Kiểm tra và ghi inbox của event nguồn.
-- Tạo hoặc lấy kế hoạch người nhận ổn định cho occurrence.
-- Chèn delivery theo unique identity.
-- Ghi tác vụ gửi vào outbox cho delivery mới.
-- Đánh dấu việc lập kế hoạch đã hoàn tất.
-- Commit rồi mới ACK message nguồn.
+- Check and record the source event in the inbox.
+- Create or fetch the stable recipient plan for the occurrence.
+- Insert deliveries under the unique identity.
+- Write send tasks to outbox for newly created deliveries.
+- Mark planning complete.
+- Commit before ACKing the source message.
 
-Nếu cùng database, có thể lưu các bản ghi liên quan trong một transaction thích hợp. Dù chọn cách nào, không gửi email trước khi giao dịch nguồn được commit.
+If sharing the same database, persist related records in one appropriate transaction. Either way, never send an email before the source transaction commits.
 
-Transactional outbox gắn thay đổi database với bản ghi sự kiện trong cùng transaction, giảm khoảng hở giữa ghi dữ liệu và phát thông báo. Relay vẫn có thể phát lặp, nên consumer cần idempotency. [Nguồn: AWS Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+Transactional outbox binds database changes with event records in the same transaction, closing the gap between persisting data and emitting notifications. Relays can still redeliver, so consumers need idempotency. [Source: AWS Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-### 7.2. Vì sao không chỉ ghi một cờ “đã xử lý”?
+### 7.2. Why not just store a "processed" flag?
 
-Hai cách đều có lỗi:
+Both naive approaches fail:
 
 ```text
-Cách A:
-  đánh dấu đã gửi -> gọi provider
-  crash ở giữa -> mất thông báo
+Approach A:
+  mark sent -> call provider
+  crash in between -> lost notification
 
-Cách B:
-  gọi provider -> đánh dấu đã gửi
-  crash ở giữa -> retry có thể gửi trùng
+Approach B:
+  call provider -> mark sent
+  crash in between -> retry may send duplicate
 ```
 
-Một bản ghi `READY` được tạo trước khi gửi là hợp lệ: nó là ý định cần thực hiện, không phải tuyên bố đã gửi. Worker có thể phục hồi từ bản ghi này.
+A `READY` record created before sending is valid: it represents intent to execute, not a claim of having sent. Workers can recover from this record.
 
-Cần phân biệt:
+Distinguish:
 
-- Đã tiếp nhận event.
-- Đã lập kế hoạch thông báo.
-- Đã tạo delivery.
-- Đang gọi provider.
-- Provider đã chấp nhận.
-- Có bằng chứng giao nhận sau đó.
+- Event received.
+- Notification planned.
+- Delivery created.
+- Calling provider.
+- Provider accepted.
+- Subsequent delivery evidence.
 
-Inbox chỉ được đánh dấu hoàn tất khi kế hoạch/tác vụ cần thiết đã bền vững. Với danh sách người nhận rất lớn, nên lưu kế hoạch fan-out và tiến độ phân trang bền vững; không đánh dấu xong rồi dựa vào một vòng lặp trong bộ nhớ để tạo hàng triệu delivery.
+Mark the inbox complete only once required plans/tasks are durable. For very large recipient lists, persist the fan-out plan and paginated progress durably; do not mark complete and rely on an in-memory loop to create millions of deliveries.
 
-### 7.3. Chốt phạm vi người nhận để replay không làm thay đổi ý định
+### 7.3. Freeze recipient scope so replays do not alter intent
 
-Lần xử lý đầu có thể lưu kế hoạch người nhận gắn với occurrence và chính sách. Các event lặp sau dùng lại kế hoạch đó, thay vì tự tính lại rồi gửi thêm cho mọi người vừa được thêm vào nhóm.
+The first execution can persist the recipient plan tied to the occurrence and policy. Subsequent duplicate events reuse that plan rather than recomputing and sending to everyone newly added to a group.
 
-Nếu sản phẩm cần thông báo người duyệt mới khi người duyệt cũ bị thay thế, đó là một thay đổi nghiệp vụ được mô hình hóa riêng. Không để replay của event cũ trở thành cơ chế thêm người nhận ngẫu nhiên.
+If the product needs to notify a new approver when an old approver is replaced, model that as a separate business change. Do not let replays of an old event accidentally add new recipients.
 
-Kế hoạch người nhận và đích liên hệ không nhất thiết được chốt cùng lúc cho mọi loại thông báo. Cảnh báo đổi địa chỉ có thể cần giữ đích cũ ngay khi sự kiện phát sinh; thông báo thông thường có thể giải quyết địa chỉ theo chính sách ngay trước lần gửi đầu. Phải nêu rõ mốc chốt và không đổi âm thầm trong retry.
+Recipient plan and contact destination need not be finalized at the same moment for all notification types. Address-change alerts may need to pin the old destination immediately when the event occurs; ordinary notifications may resolve the address per policy right before the first send. State the finalization point explicitly and never change it silently on retries.
 
-## 8. Unique constraint thay cho “kiểm tra rồi chèn”
+## 8. Unique constraints instead of "check then insert"
 
-### 8.1. Race condition phổ biến
+### 8.1. Common race condition
 
 ```java
-// Phản ví dụ: hai worker có thể cùng thấy chưa tồn tại.
+// Anti-pattern: two workers can both see it does not exist yet.
 if (!repository.exists(identity)) {
     repository.insert(identity);
     provider.send(message);
 }
 ```
 
-Một khóa trong bộ nhớ hoặc `synchronized` trên một JVM không bảo vệ các instance khác. Database cần thực thi tính duy nhất trên identity nghiệp vụ.
+An in-memory lock or `synchronized` on one JVM does not protect across instances. The database must enforce uniqueness on the business identity.
 
-Ví dụ bảng tối thiểu theo PostgreSQL:
+Minimal PostgreSQL table example:
 
 ```sql
 CREATE TABLE notification_delivery (
@@ -298,9 +298,9 @@ CREATE TABLE notification_delivery (
 );
 ```
 
-Đây chưa phải schema production đầy đủ: cần bổ sung snapshot, attempt, hạn sử dụng, provider route, trạng thái giao nhận và các khóa liên quan. Những cột tham gia identity đều `NOT NULL` để không có trường hợp thiếu phạm vi ngoài dự kiến.
+This is not yet a complete production schema: add snapshots, attempts, expiration, provider routes, delivery states, and relevant keys. Columns participating in identity are `NOT NULL` so unexpected scope omissions cannot occur.
 
-Chèn theo identity:
+Insert by identity:
 
 ```sql
 INSERT INTO notification_delivery (
@@ -327,27 +327,27 @@ ON CONFLICT ON CONSTRAINT uq_notification_identity DO NOTHING
 RETURNING notification_id;
 ```
 
-Các tham số `:` minh họa việc bind bằng thư viện truy cập dữ liệu, không phải cú pháp biến độc lập để dán nguyên vào psql.
+The `:` parameters illustrate bound parameters via a data-access library, not standalone variable syntax to paste verbatim into psql.
 
-PostgreSQL hỗ trợ `ON CONFLICT` để xử lý xung đột ràng buộc; `RETURNING` trả các hàng thực sự được chèn trong trường hợp `DO NOTHING` này. [Nguồn: PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html).
+PostgreSQL supports `ON CONFLICT` for handling constraint conflicts; `RETURNING` returns only rows actually inserted under `DO NOTHING`. [Source: PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html).
 
-### 8.2. Xử lý kết quả chèn
+### 8.2. Handling the insert result
 
-- Có ID trả về: đây là delivery vừa được tạo; ghi outbox tương ứng trong cùng transaction.
-- Không có ID: đọc lại delivery theo identity, so khớp intent fingerprint và dùng trạng thái hiện có.
-- Cùng identity nhưng fingerprint khác: ghi nhận xung đột; không ghi đè payload và không tự sinh generation mới.
-- Có bản ghi `READY`: không có nghĩa đã gửi; phải để cơ chế worker/phục hồi xử lý.
-- Có bản ghi `ACCEPTED`: không tạo request gửi mới chỉ vì event nguồn đến lại.
+- ID returned: this delivery was just created; write the corresponding outbox entry in the same transaction.
+- No ID returned: read back the delivery by identity, verify the intent fingerprint matches, and use the existing state.
+- Same identity but different fingerprint: record a conflict; do not overwrite the payload and do not auto-generate a new generation.
+- Record is `READY`: does not mean sent; let worker/recovery mechanisms handle it.
+- Record is `ACCEPTED`: do not create a new send request merely because the source event arrived again.
 
-Không dùng UUID của bản ghi chèn thất bại để tạo outbox hoặc provider key. Phải dùng ID thật của delivery đã tồn tại.
+Never use the UUID of the failed insert to create outbox entries or provider keys. Always use the real ID of the existing delivery.
 
-Việc đọc sau xung đột phải phù hợp isolation level. Ở PostgreSQL `READ COMMITTED`, có thể dùng câu lệnh đọc tiếp theo để lấy hàng vừa được transaction cạnh tranh commit; với mức cô lập khác hoặc lỗi serialization, cần cơ chế retry transaction có giới hạn. Không giả định mọi cách gộp INSERT và SELECT trong một snapshot đều trả được hàng cạnh tranh. [Nguồn: PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
+Reading after conflict must match the isolation level. Under PostgreSQL `READ COMMITTED`, a subsequent SELECT can see the row just committed by a concurrent transaction; under stricter isolation levels or serialization errors, use bounded transaction retries. Do not assume every combined INSERT-and-SELECT CTE in one snapshot returns the concurrent row. [Source: PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Không dùng `ON CONFLICT DO UPDATE` để vô điều kiện thay địa chỉ, template hoặc trạng thái thành `READY`. Cách đó có thể làm event lặp tái kích hoạt delivery đã gửi.
+Do not use `ON CONFLICT DO UPDATE` to unconditionally replace address, template, or reset state to `READY`. That can let duplicate events reactivate already-sent deliveries.
 
-## 9. Mã giả Java cho bước lập kế hoạch
+## 9. Java pseudocode for the planning step
 
-Đoạn sau minh họa luồng ứng dụng, không phải mã hoàn chỉnh cho một framework. Event đầu vào đã qua kiểm tra nguồn; tenant và occurrence vẫn được đối chiếu với dữ liệu nghiệp vụ.
+The snippet below illustrates the application flow, not complete framework code. The input event has passed source verification; tenant and occurrence are still cross-checked against business data.
 
 ```java
 void planNotifications(TrustedDomainEvent event) {
@@ -375,7 +375,7 @@ void planNotifications(TrustedDomainEvent event) {
                 occurrence.id(),
                 item.recipientScope(),
                 item.channel(),
-                0 // Retry không tự tăng generation.
+                0 // Retries never increment generation.
             );
 
             DeliveryInsert result = deliveries.insertIfAbsent(
@@ -398,337 +398,337 @@ void planNotifications(TrustedDomainEvent event) {
 }
 ```
 
-Các điều kiện cần hiện thực:
+Requirements to implement:
 
-- Kế hoạch chỉ gồm đối tượng và người nhận được phép theo chính sách.
-- Kiểm tra fingerprint của event và delivery không bị bỏ qua khi cạnh tranh.
-- Delivery và outbox cùng commit; nếu lỗi thì cùng rollback.
-- Nếu helper phát hiện xung đột bằng exception làm rollback, audit quan trọng phải có cơ chế ghi bền vững riêng phù hợp, thay vì giả định log trong transaction đó đã tồn tại.
-- Không gọi SMTP hoặc API provider trong transaction lập kế hoạch.
-- Một kế hoạch lớn cần fan-out có checkpoint; không buộc toàn bộ danh sách vào một transaction khổng lồ.
+- Plans include only objects and recipients allowed by policy.
+- Fingerprint checks for events and deliveries are never skipped under concurrency.
+- Deliveries and outbox commit together; on error, both roll back.
+- If a conflict-detecting helper throws an exception that rolls back the transaction, critical security audits must use an appropriate separate durable write rather than assuming in-transaction logs survived.
+- Never call SMTP or provider APIs inside the planning transaction.
+- Large plans need checkpointed fan-out; never force an entire huge list into a single giant transaction.
 
-Mã này bảo vệ việc tạo ý định gửi. Nó chưa tự giải quyết khoảng hở giữa provider tiếp nhận và database lưu kết quả.
+This code protects intent creation. It does not by itself resolve the gap between provider acceptance and database outcome persistence.
 
-## 10. State machine khi thực sự gửi ra ngoài
+## 10. Outbound dispatch state machine
 
-### 10.1. Tách trạng thái gửi và trạng thái giao nhận
+### 10.1. Separate send state from delivery receipt state
 
-Một state machine phía gửi có thể là:
+An outbound state machine can be:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> READY: Ý định và tác vụ đã commit
-    READY --> DISPATCHING: Claim hợp lệ
-    READY --> SUPPRESSED: Không còn được phép gửi theo chính sách
-    READY --> EXPIRED: Hết thời hạn hữu ích
-    DISPATCHING --> ACCEPTED: Provider xác nhận đã tiếp nhận
-    DISPATCHING --> READY: Chắc chắn chưa tiếp nhận và được phép retry
-    DISPATCHING --> UNKNOWN: Không xác định kết quả
-    DISPATCHING --> PERMANENT_FAILURE: Từ chối cuối cùng theo hợp đồng
-    UNKNOWN --> ACCEPTED: Tra cứu hoặc phát lại an toàn xác nhận
-    UNKNOWN --> READY: Có bằng chứng chưa tiếp nhận và còn hiệu lực
-    UNKNOWN --> REVIEW: Hết khả năng tự làm rõ
+    [*] --> READY: Intent and task committed
+    READY --> DISPATCHING: Valid claim
+    READY --> SUPPRESSED: No longer permitted per policy
+    READY --> EXPIRED: Useful lifetime expired
+    DISPATCHING --> ACCEPTED: Provider confirmed acceptance
+    DISPATCHING --> READY: Definitely not accepted and retry allowed
+    DISPATCHING --> UNKNOWN: Outcome undetermined
+    DISPATCHING --> PERMANENT_FAILURE: Final rejection per contract
+    UNKNOWN --> ACCEPTED: Lookup or safe replay confirms
+    UNKNOWN --> READY: Evidence of non-acceptance and still valid
+    UNKNOWN --> REVIEW: Exhausted automatic clarification
 ```
 
-Các trạng thái `SUPPRESSED`, `EXPIRED` và `PERMANENT_FAILURE` không được hiển thị như đã giao thành công.
+`SUPPRESSED`, `EXPIRED`, and `PERMANENT_FAILURE` must not be displayed as successfully delivered.
 
-Tách một chiều khác để theo dõi delivery receipt như `NOT_REPORTED`, `DELIVERED`, `BOUNCED` hoặc các giá trị phù hợp từng kênh. Không nhất thiết mọi kênh đều có receipt đáng tin cậy.
+Separate another dimension to track delivery receipts such as `NOT_REPORTED`, `DELIVERED`, `BOUNCED`, or channel-appropriate values. Not every channel has reliable receipts.
 
-Ví dụ FCM nêu rõ nhận được message ID nghĩa là message đã được chấp nhận để giao, chưa chứng minh thiết bị đã nhận. [Nguồn: FCM message lifespan](https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan).
+For example, FCM explicitly notes that receiving a message ID means the message was accepted for delivery, not that the device has received it. [Source: FCM message lifespan](https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan).
 
-Tương tự, provider tiếp nhận email không đồng nghĩa người dùng đã đọc hoặc phê duyệt nội dung. Nếu sản phẩm cần một hành động xác nhận, phải có thao tác riêng được kiểm tra quyền.
+Similarly, provider email acceptance does not mean the user read or approved the content. If the product requires confirmation, there must be a separate authorization-checked operation.
 
-### 10.2. Claim trong transaction ngắn, gọi mạng bên ngoài
+### 10.2. Claim in short transactions, call network externally
 
-Luồng thực thi đề xuất:
+Recommended execution flow:
 
-1. Worker khóa/compare-and-set delivery đang đủ điều kiện.
-2. Kiểm tra thời hạn, người nhận và điều kiện còn được phép gửi.
-3. Chốt snapshot đích gửi, template, nội dung và provider route nếu chưa chốt.
-4. Lưu khóa idempotency provider ổn định, attempt và lease/version.
-5. Commit trạng thái `DISPATCHING`.
-6. Gọi provider với deadline hữu hạn, ngoài transaction.
-7. Trong transaction khác, ghi kết quả và chuyển trạng thái có điều kiện.
+1. Worker locks/compare-and-sets an eligible delivery.
+2. Re-check deadline, recipient, and ongoing send eligibility.
+3. Finalize destination, template, content, and provider route snapshots if not yet finalized.
+4. Persist stable provider idempotency key, attempt, and lease/version.
+5. Commit `DISPATCHING` state.
+6. Call provider with a bounded deadline outside the transaction.
+7. In a separate transaction, record known outcome and transition state conditionally.
 
-Lease giúp điều phối worker, nhưng worker hết lease có thể đã gửi request. Worker mới không được kết luận “chưa gửi” chỉ vì lease cũ hết hạn.
+Leases coordinate workers, but a lease-expired worker may already have sent the request. A new worker must not conclude "not sent" merely because the prior lease expired.
 
-Fencing/version giúp ngăn cập nhật nội bộ từ worker cũ. Nó không hủy request đang chạy ở provider nếu provider không hỗ trợ cơ chế đó. Khi mất dấu một attempt, mặc định cần xem xét khả năng đã tiếp nhận.
+Fencing/versioning prevents stale local updates from old workers. It does not cancel in-flight provider requests unless the provider supports cancellation. When losing track of an attempt, default to accounting for potential acceptance.
 
-Nếu callback receipt đến trước khi lưu response, dùng cơ chế tương quan được provider hỗ trợ và dữ liệu đã lưu để đối chiếu. Không nhận một callback rồi cập nhật tùy ý notification theo ID tự khai.
+If a receipt callback arrives before the synchronous response is saved, use provider-supported correlation and stored metadata to match. Never accept a callback and arbitrarily update notifications by a self-declared ID.
 
-### 10.3. Khoảng hở quan trọng nhất: provider nhận rồi response bị mất
+### 10.3. The critical gap: provider accepts then response is lost
 
 ```text
-Worker -> Provider: gửi email với key K
-Provider: đã tiếp nhận email
-Provider -> Worker: phản hồi bị mất
-Worker: timeout
+Worker -> Provider: send email with key K
+Provider: accepts email
+Provider -> Worker: response lost
+Worker: times out
 ```
 
-Database có một delivery duy nhất vẫn chưa ngăn provider nhận thêm email khi worker gọi lại.
+Having a single delivery row in the database does not stop the provider from accepting a second email when the worker retries.
 
-Nếu provider hỗ trợ idempotency, giữ cùng K và payload cho mọi lần retry của cùng delivery trong phạm vi bảo đảm. Ví dụ Resend tài liệu hóa việc giữ idempotency key trong 24 giờ và trả lại kết quả cho cùng request thay vì gửi email thêm lần nữa. [Nguồn: Resend Idempotency Keys](https://resend.com/docs/dashboard/emails/idempotency-keys).
+If the provider supports idempotency, retain the same K and payload across all retries of the same delivery within the guarantee window. For example, Resend documents retaining idempotency keys for 24 hours and returning the original result for identical requests rather than sending another email. [Source: Resend Idempotency Keys](https://resend.com/docs/dashboard/emails/idempotency-keys).
 
-Cần kiểm tra cho provider cụ thể:
+Check for your specific provider:
 
-- Khóa có phạm vi theo account, endpoint hay loại thao tác nào?
-- Thời gian chống trùng được tính và lưu bao lâu?
-- Yêu cầu đồng thời cùng khóa được xử lý ra sao?
-- Nội dung khác với cùng khóa được trả về thế nào?
-- Có API tra cứu theo client reference hoặc provider message ID không?
-- Khi nào một lỗi đủ chứng minh chưa tiếp nhận?
+- Is the key scoped by account, endpoint, or operation type?
+- How long is the deduplication window computed and retained?
+- How are concurrent requests with the same key handled?
+- What happens if different content is sent with the same key?
+- Is there a lookup API by client reference or provider message ID?
+- Which errors strictly prove non-acceptance?
 
-Không xoay khóa để “thoát timeout”. Không render lại body có timestamp mới rồi retry như thể vẫn là cùng request.
+Do not rotate keys to "escape a timeout". Do not re-render a body with a fresh timestamp and retry as if it were the same request.
 
-Nếu provider không hỗ trợ idempotency hoặc tra cứu đủ mạnh, không thể từ một transaction nội bộ suy ra bảo đảm gửi ra ngoài đúng một lần. Cần chọn chính sách rõ giữa nguy cơ gửi lặp và nguy cơ bỏ lỡ, tùy mức quan trọng của thông báo, kèm theo giám sát. Không quảng bá một bảo đảm mà giao thức không cung cấp.
+If the provider lacks strong idempotency or lookup, you cannot deduce an external exactly-once guarantee from a local transaction. Choose an explicit policy balancing duplicate risk vs. miss risk by notification criticality, with monitoring. Never advertise a guarantee the protocol does not provide.
 
-### 10.4. Đổi provider cũng có thể gây trùng
+### 10.4. Switching providers can also cause duplicates
 
-Provider A timeout không chứng minh A chưa tiếp nhận. Nếu gửi ngay qua B, người nhận có thể nhận hai bản. K dùng ở A và B không mặc nhiên chia sẻ kho chống trùng.
+Provider A timing out does not prove A did not accept. Immediately sending via B can cause the recipient to get two copies. Key K used at A and B does not implicitly share deduplication state.
 
-Chính sách fallback cần phân biệt:
+Fallback policy must distinguish:
 
-- Chắc chắn chưa gửi/chưa tiếp nhận ở A.
-- Chưa rõ kết quả ở A.
-- A đã tiếp nhận nhưng sau đó báo lỗi giao nhận cuối cùng.
-- Một trường hợp khẩn cấp chấp nhận rủi ro lặp theo chính sách đã phê duyệt.
+- Definitely not sent/accepted at A.
+- Outcome unknown at A.
+- A accepted but later reported final delivery failure.
+- An emergency case accepting duplicate risk under approved policy.
 
-Cùng identity nghiệp vụ vẫn phải giữ lịch sử mọi attempt và tuyến provider. Không xóa bản ghi A để trông như chỉ có một lần gửi.
+The same business identity must still retain history across all attempts and provider routes. Never delete record A to make it look like only one send occurred.
 
-## 11. Thời hạn chống trùng khác với thời hạn thông báo
+## 11. Deduplication retention differs from notification validity
 
-Có ít nhất ba loại thời hạn:
+There are at least three kinds of expiration:
 
-| Loại | Trả lời câu hỏi | Ví dụ lỗi nếu nhầm |
+| Kind | Question answered | Example bug if confused |
 | --- | --- | --- |
-| Hiệu lực thông báo | Còn có ích/được phép gửi không? | Gửi OTP hoặc lời mời đã hết hạn |
-| Thời gian giữ marker nội bộ | Còn phải nhận ra occurrence cũ không? | Replay sau dọn dữ liệu lại gửi email cũ |
-| Cửa sổ idempotency provider/broker | Bên ngoài còn chống request trùng không? | Retry quá hạn rồi tin key cũ vẫn bảo vệ |
+| Notification validity | Is it still useful/permitted to send? | Sending an expired OTP or invitation |
+| Internal marker retention | Must we still recognize old occurrences? | Replay after cleanup resends old emails |
+| Provider/broker idempotency window | Does the external side still block duplicates? | Retrying past expiry assuming old key still protects |
 
-Thời gian giữ marker phải phù hợp khoảng replay được hỗ trợ, độ trễ sự kiện, phục hồi sau outage và khoảng đệm của hệ thống. Không lấy một TTL cache tùy ý làm chính sách cuối cùng.
+Marker retention must cover the supported replay horizon, event delays, outage recovery, and system buffers. Do not treat an arbitrary cache TTL as final policy.
 
-Nếu cho phép replay dữ liệu lịch sử, cần một trong các cách:
+If historical data replays are permitted, choose among:
 
-- Giữ marker bền vững đủ lâu.
-- Giữ dấu vết gọn trong kho khác có thể kiểm tra.
-- Chặn replay quá cũ khỏi đường tự động gửi.
-- Yêu cầu lập kế hoạch gửi lại riêng, có quyền và audit.
+- Retaining markers durably long enough.
+- Keeping compact traces in another queryable store.
+- Blocking overly old replays from automatic send paths.
+- Requiring separate, authorized, audited re-planning for resends.
 
-Xóa payload chứa dữ liệu cá nhân không nhất thiết đồng nghĩa phải mất mọi dấu vết chống trùng. Có thể giữ bản ghi tối thiểu hoặc định danh đã được bảo vệ theo chính sách lưu trữ; vẫn phải xem xét bản thân định danh có phải dữ liệu nhạy cảm hay không.
+Deleting PII payloads need not erase all deduplication traces. You can keep minimal records or protected identifiers per retention policy, while still evaluating whether the identifier itself constitutes sensitive data.
 
-Một marker đã hết hạn không phải giấy phép gửi lại thông báo cũ. Tương tự, notification hết hạn không cho phép reset challenge hay mở lại vòng phê duyệt.
+An expired marker is not a license to resend old notifications. Likewise, an expired notification does not allow resetting a challenge or reopening an approval round.
 
-## 12. Broker deduplication và push collapse không thay thế khóa nghiệp vụ
+## 12. Broker deduplication and push collapse do not replace business keys
 
-Amazon SQS FIFO có cửa sổ deduplication 5 phút cho message có cùng deduplication ID. Phạm vi đó không tự trở thành thời gian chống trùng của một thông báo nghiệp vụ trong database hoặc tại provider gửi email. [Nguồn: SQS MessageDeduplicationId](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagededuplicationid-property.html).
+Amazon SQS FIFO has a 5-minute deduplication window for messages sharing a deduplication ID. That scope does not become the business deduplication window for a notification in your database or at your email provider. [Source: SQS MessageDeduplicationId](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/using-messagededuplicationid-property.html).
 
-Broker chỉ thấy định danh hoặc nội dung được đưa vào broker. Nó không tự hiểu hai event khác ID là cùng một nghĩa vụ thanh toán, hay hai notification cùng mẫu là hai lần nhắc hợp lệ.
+Brokers only see identifiers or payloads placed on the broker. They do not know that two events with different IDs represent the same payment obligation, or that two notifications using the same template are two valid reminders.
 
-Với push, collapse là một khái niệm khác. FCM mô tả message collapsible có thể được thay thế bởi message mới khi chưa giao tới thiết bị. Cơ chế này phù hợp với việc chỉ cần trạng thái cập nhật mới nhất. [Nguồn: FCM collapsible messages](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types).
+For push, collapse is a different concept. FCM describes collapsible messages where a newer message can replace a pending older one before device delivery. This fits cases where only the latest state matters. [Source: FCM collapsible messages](https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types).
 
-Ví dụ phân biệt:
+Illustrative distinctions:
 
-| Cơ chế | Mục tiêu | Không được giả định |
+| Mechanism | Goal | Must not assume |
 | --- | --- | --- |
-| Inbox dedup | Không xử lý lại cùng event nguồn | Đã chống mọi ý định thông báo trùng |
-| Unique identity của delivery | Không tạo lại cùng ý định gửi | Provider chắc chắn chỉ tiếp nhận một lần |
-| Provider idempotency | Không lặp request trong bảo đảm cụ thể | Cửa sổ bảo vệ vô hạn hoặc chia sẻ giữa provider |
-| Push collapse | Bản mới thay bản cũ đang chờ khi phù hợp | Đã chống mọi bản hiển thị trùng hoặc bảo toàn mọi sự kiện |
-| Digest/coalescing | Gộp nhiều occurrence theo chính sách | Các occurrence đã trở thành một sự kiện duy nhất |
-| Rate limiting | Giới hạn tần suất/chi phí | Hai yêu cầu trong giới hạn đều hợp lệ và không trùng |
+| Inbox dedup | Do not reprocess the same source event | Prevented all duplicate notification intents |
+| Delivery unique identity | Do not recreate the same send intent | Provider certainly accepted only once |
+| Provider idempotency | Do not repeat requests within stated guarantee | Infinite window or cross-provider sharing |
+| Push collapse | New message replaces pending old one when appropriate | Prevented all duplicate displays or preserved all events |
+| Digest/coalescing | Combine multiple occurrences per policy | Those occurrences became a single event |
+| Rate limiting | Limit frequency/cost | Any two requests within limit are valid and non-duplicate |
 
-Không dùng collapse cho mọi cảnh báo quan trọng chỉ để giảm số lượng thông báo mà chưa quyết định thông tin nào được phép bỏ. Các sự kiện nguồn và audit vẫn cần được giữ theo chính sách, kể cả khi giao diện chỉ hiển thị một bản tổng hợp.
+Do not apply collapse to every critical alert merely to reduce volume without deciding which information may be dropped. Source events and audits must still be preserved per policy even when the UI displays one summary.
 
-## 13. Retry, resend, reminder và challenge mới phải tách biệt
+## 13. Retries, resends, reminders, and new challenges must stay separate
 
-### 13.1. Bốn hành động có ý nghĩa khác nhau
+### 13.1. Four distinct actions
 
-| Hành động | Identity/generation | Nội dung và quyền |
+| Action | Identity/generation | Content and authorization |
 | --- | --- | --- |
-| Retry do lỗi kỹ thuật | Giữ delivery và generation cũ | Dùng lại request đã chốt trong bảo đảm cho phép |
-| Người dùng yêu cầu gửi lại | Generation mới do máy chủ cấp nếu được phép | Kiểm tra quyền, trạng thái, hạn mức và người nhận |
-| Nhắc việc theo lịch | Occurrence nhắc mới có định danh ổn định | Chỉ tạo khi điều kiện nhắc vẫn đúng |
-| Tạo challenge xác thực mới | Challenge ID mới | Chạy quy trình phát hành và vô hiệu hóa challenge theo chính sách |
+| Technical retry | Keeps existing delivery and generation | Reuses finalized request within permitted guarantees |
+| User-requested resend | Server-issued new generation if permitted | Checks permission, state, quota, and recipient |
+| Scheduled reminder | New reminder occurrence with stable ID | Created only while reminder conditions still hold |
+| New verification challenge | New challenge ID | Runs issuance and invalidates prior challenge per policy |
 
-Không để client gửi `generation=999` hoặc `force=true` để đi vòng qua dedup.
+Never let clients pass `generation=999` or `force=true` to bypass deduplication.
 
-API resend cần kiểm tra:
+A resend API must verify:
 
-1. Người gọi có quyền **yêu cầu gửi lại**, không chỉ quyền biết ID thông báo.
-2. Đối tượng và người nhận vẫn phù hợp loại thông báo.
-3. Trạng thái hiện tại cho phép gửi; không đang có một lần gửi chưa rõ kết quả mà chính sách chưa giải quyết.
-4. Còn hạn mức theo tenant, chủ thể, đối tượng, đích nhận và thời gian.
-5. Việc cấp generation mới được điều phối nguyên tử.
-6. Cùng request resend được gửi lại qua mạng không cấp thêm generation.
+1. Caller has **resend permission**, not merely knowledge of the notification ID.
+2. Object and recipient still qualify for that notification type.
+3. Current state permits sending; there is no unresolved unknown-outcome send disallowed by policy.
+4. Quotas remain across tenant, subject, object, destination, and time.
+5. Issuing the new generation is coordinated atomically.
+6. Network retries of the same resend request do not issue additional generations.
 
-Có thể dùng idempotency riêng cho request resend để lấy lại cùng kết quả. Nhưng quyền và hạn mức vẫn cần kiểm tra; nhiều client key khác nhau không được tạo vô hạn generation.
+You can use API request idempotency for the resend request to return the same outcome. However, permissions and quotas must still be enforced; different client keys must not create infinite generations.
 
-### 13.2. OTP và liên kết xác nhận
+### 13.2. OTPs and verification links
 
-Một transport retry không nên tự sinh OTP hoặc token mới. Nếu retry vừa thay token vừa gửi lại payload, người dùng có thể nhận mã cũ sau mã mới, còn hệ thống liên tục vô hiệu hóa mã đang dùng.
+A transport retry must not generate a new OTP or token. If retries both rotate tokens and resend payloads, the user can receive the old code after the new one while the system continually invalidates active codes.
 
-Cần xác định rõ sản phẩm đang:
+Specify clearly whether the product is:
 
-- Gửi lại cùng challenge còn hiệu lực.
-- Tạo challenge mới và xử lý hiệu lực challenge cũ.
-- Từ chối vì challenge đã dùng hoặc hết hạn.
+- Resending the same still-valid challenge.
+- Creating a new challenge and handling old challenge validity.
+- Rejecting because the challenge was already used or expired.
 
-Không chống trùng bằng `userId + OTP` hoặc bằng `userId + ngày hiện tại` cho mọi yêu cầu. Cách thứ nhất lộ/bám vào secret; cách thứ hai có thể chặn challenge hợp lệ mới trong cả ngày.
+Do not deduplicate using `userId + OTP` or `userId + currentDate` across all requests. The first leaks or couples to secrets; the second can block valid new challenges for the entire day.
 
-Việc sử dụng token vẫn phải kiểm tra hạn, chủ thể, mục đích, ràng buộc đối tượng và tính dùng một lần bằng cơ chế nguyên tử thích hợp. “Email đã gửi”, “link đã được mở” hoặc “message đã delivered” không thay thế kiểm tra đó.
+Token redemption must still check expiry, subject, purpose, object binding, and single-use semantics atomically. "Email sent", "link opened", or "message delivered" do not replace those checks.
 
-Một replay của notification không được reset số lần thử xác thực, gia hạn challenge hoặc phục hồi một token đã bị dùng. Các tác động này thuộc quy trình xác thực, không thuộc worker gửi thông báo.
+A notification replay must never reset verification attempt counts, extend challenge expiry, or reinstate a consumed token. Those effects belong to the verification flow, not the notification worker.
 
-### 13.3. Cảnh báo bảo mật và chống gây nhiễu
+### 13.3. Security alerts and anti-noise controls
 
-Nếu mỗi lần đăng nhập bất thường là một occurrence mới, dedup đúng vẫn có thể dẫn tới nhiều cảnh báo. Khi đó cần hạn mức, chính sách tổng hợp hoặc chống lạm dụng ở luồng nguồn.
+If every anomalous login is a new occurrence, accurate deduplication can still produce many alerts. Use rate limits, aggregation policies, or source-stream abuse controls.
 
-Không giải quyết bằng khóa chỉ gồm user để mọi cảnh báo sau bị mất. Một kẻ tấn công có thể kích hoạt một cảnh báo ít quan trọng trước rồi lợi dụng cửa sổ chặn để che sự kiện nghiêm trọng hơn.
+Do not solve this with a user-only key that drops all subsequent alerts. An attacker could trigger a low-severity alert first and exploit the suppression window to hide a more severe event.
 
-Nếu có chính sách gộp, cần nêu rõ:
+If using an aggregation policy, specify:
 
-- Những loại sự kiện nào được phép gộp.
-- Mức nghiêm trọng nào buộc gửi riêng hoặc tăng mức cảnh báo.
-- Người dùng thấy được sự kiện nào trong lịch sử.
-- Thông tin tổng hợp có tiếp tục cập nhật đúng khi bị retry hay không.
+- Which event types may be aggregated.
+- Which severity levels force separate sending or escalation.
+- Which events users can see in history.
+- Whether summaries continue updating accurately on retries.
 
-## 14. Người nhận, nhiều thiết bị và gửi theo batch
+## 14. Recipients, multiple devices, and batch sending
 
-### 14.1. Người nhận là một phạm vi nghiệp vụ
+### 14.1. Recipient is a business scope
 
-Hai tài khoản dùng cùng địa chỉ email không tự là cùng người nhận nghiệp vụ. Gộp theo email có thể làm mất thông báo của một tài khoản hoặc trộn nội dung cá nhân.
+Two accounts sharing an email address are not automatically the same business recipient. Merging by email can drop one account's notifications or mix private content.
 
-Ngược lại, một user xuất hiện hai lần trong danh sách người nhận cho cùng vai trò có thể cần được chuẩn hóa thành một recipient scope.
+Conversely, one user appearing twice in a recipient list for the same role may need normalization into one recipient scope.
 
-Với đổi địa chỉ liên hệ, chính sách có thể yêu cầu thông báo cả đích cũ lẫn đích mới. Khi đó tạo hai scope có chủ đích, ví dụ vai trò `PREVIOUS_CONTACT` và `NEW_CONTACT`, gắn với contact binding do máy chủ quản lý. Không dùng một thao tác sửa email để âm thầm đổi đích của delivery đang retry.
+For contact changes, policy may require notifying both old and new destinations. Create two intentional scopes, such as `PREVIOUS_CONTACT` and `NEW_CONTACT`, bound to server-managed contact bindings. Never use an email edit to silently redirect an already-retrying delivery.
 
-Không tự áp quy tắc loại dấu chấm hoặc phần `+` cho mọi địa chỉ email để gộp người nhận. Hệ thống cần dùng định danh principal/contact binding của mình và quy tắc định tuyến đã được kiểm chứng.
+Do not blindly apply dot-stripping or `+tag` stripping to every email address to merge recipients. Use the system's principal/contact binding identifiers and verified routing rules.
 
-Đối với nội dung nhạy cảm đang chờ gửi, kiểm tra điều kiện chia sẻ hiện tại theo mục đích thông báo. Người nhận bị thu hồi quyền có thể không còn được xem chi tiết tài liệu. Cảnh báo bảo mật gửi cho địa chỉ cũ lại có thể là một trường hợp được phép riêng. Không áp một quy tắc chung thiếu ngữ cảnh.
+For pending sensitive content, check current sharing rules per notification purpose. A recipient whose permissions were revoked may no longer view document details. A security alert to an old address may be a separate permitted case. Never apply one contextless blanket rule.
 
-### 14.2. In-app và push
+### 14.2. In-app and push
 
-Với in-app, có thể dùng identity để chèn một bản ghi notification duy nhất. Client nhận websocket lặp nên cập nhật theo notification ID, không tăng unread counter thêm lần nữa hoặc tạo thêm thẻ.
+For in-app notifications, use identity to insert a single notification record. Clients receiving duplicate WebSocket pushes should deduplicate by notification ID rather than incrementing unread counters twice or rendering extra cards.
 
-Replay không được tự đặt notification đã đọc thành chưa đọc, trừ khi có một hành động hoặc phiên bản nội dung được sản phẩm chủ động mô hình hóa.
+Replays must not mark a read notification unread unless an action or content version is intentionally modeled by the product.
 
-Với push nhiều thiết bị, “một thông báo logic” có thể hợp lệ khi giao tới nhiều thiết bị của cùng người dùng. Cần phân biệt bản ghi thông báo với các delivery con theo device/contact binding được phép. Retry một delivery con không được phát lại toàn bộ tập thiết bị tùy ý.
+For multi-device push, "one logical notification" may legitimately deliver to multiple devices of the same user. Distinguish the notification record from child deliveries per permitted device/contact binding. Retrying one child delivery must not rebroadcast to the entire device set arbitrarily.
 
-Token thiết bị đổi không tự tạo một sự kiện nghiệp vụ mới. Việc đổi tuyến tới token mới cần chính sách giải quyết đích nhận và trạng thái gửi, đặc biệt khi đích cũ đã có khả năng tiếp nhận.
+A rotated device token does not create a new business event. Routing to the new token requires a clear policy for destination resolution and send state, especially if the old destination may already have accepted.
 
-### 14.3. Batch không làm mất tính duy nhất theo người nhận
+### 14.3. Batches do not remove per-recipient uniqueness
 
-Nếu gửi 100 email trong một batch rồi mất response:
+If sending 100 emails in a batch loses the response:
 
-- Không mặc định cả 100 chưa gửi.
-- Không tạo batch ID mới rồi gửi lại toàn bộ để “chắc chắn”.
-- Kiểm tra bảo đảm idempotency và khả năng tra cứu của endpoint batch.
-- Lưu liên kết giữa delivery từng người nhận và request batch.
-- Retry phần có bằng chứng cần retry theo hợp đồng; giữ phần chưa rõ ở trạng thái phù hợp.
+- Do not assume none of the 100 were sent.
+- Do not generate a new batch ID and resend all 100 "to be sure".
+- Check the batch endpoint's idempotency guarantees and lookup capabilities.
+- Store links between each recipient delivery and the batch request.
+- Retry only the portion proven retryable under contract; keep uncertain items in the appropriate state.
 
-Khóa batch không thay thế identity từng delivery. Việc chia lại kích thước batch khi chạy lại không được làm mỗi người nhận trở thành ý định mới.
+Batch keys do not replace per-delivery identities. Re-chunking batch sizes on rerun must not turn each recipient into a new intent.
 
-## 15. Quan sát cả chống trùng và khả năng hoàn tất
+## 15. Observing both deduplication and completion
 
-Chỉ số “đã chặn rất nhiều bản trùng” chưa chứng minh hệ thống đúng. Nó có thể che một bản ghi mắc kẹt chưa từng gửi được.
+A metric showing "many duplicates blocked" does not prove the system is correct. It may mask a stuck record that never actually sent.
 
-| Nhóm | Chỉ số hoặc dấu vết | Câu hỏi cần trả lời |
+| Group | Metrics or traces | Questions to answer |
 | --- | --- | --- |
-| Nguồn | Event được chấp nhận, event bị từ chối | Có nguồn trái quyền đang cố chiếm khóa không? |
-| Kế hoạch | Occurrence, kế hoạch người nhận, delivery mới | Cùng sự thật có bị sinh nhiều identity không? |
-| Chống trùng | Identity conflict, event duplicate, fingerprint mismatch | Dữ liệu lặp bình thường hay có bất nhất/lạm dụng? |
-| Tiến độ | Tuổi `READY`, `DISPATCHING`, `UNKNOWN` | Có thông báo hợp lệ bị bỏ quên không? |
-| Tác vụ | Outbox chưa phát, lease hết hạn, retry budget | Worker có đường phục hồi không? |
-| Provider | Accepted, lỗi, kết quả tra cứu, receipt | Đã biết đến mức nào về hiệu lực bên ngoài? |
-| Gửi lại | Generation mới, người yêu cầu, lý do và hạn mức | Có đường resend vượt kiểm soát không? |
-| Hủy/giữ | Suppressed, expired và lý do | Có chặn nhầm thông báo bắt buộc theo chính sách không? |
+| Source | Accepted events, rejected events | Is an unauthorized source trying to claim keys? |
+| Planning | Occurrences, recipient plans, new deliveries | Is the same fact spawning multiple identities? |
+| Deduplication | Identity conflicts, event duplicates, fingerprint mismatches | Normal duplicates or inconsistency/abuse? |
+| Progress | Age of `READY`, `DISPATCHING`, `UNKNOWN` | Are valid notifications getting stranded? |
+| Tasks | Unpublished outbox, expired leases, retry budgets | Do workers have recovery paths? |
+| Provider | Accepted, errors, lookup results, receipts | How much external effect is actually confirmed? |
+| Resend | New generations, requesters, reasons, quotas | Are there uncontrolled resend paths? |
+| Suppression/expiry | Suppressed, expired, and reasons | Are mandatory notifications wrongly blocked by policy? |
 
-Log nên liên kết occurrence ID, notification ID, attempt ID và provider reference. Dùng các định danh đó để phân tích từng vụ việc thay vì đặt chúng làm nhãn metric có số lượng không giới hạn.
+Logs should link occurrence ID, notification ID, attempt ID, and provider reference. Use these identifiers for per-incident investigation rather than as unbounded-cardinality metric labels.
 
-Không ghi mã xác thực, token đầy đủ, secret provider hoặc nội dung nhạy cảm vào log. Endpoint tra cứu trạng thái notification cũng cần quyền theo đối tượng; nó không được tiết lộ địa chỉ hoặc chi tiết đơn của người khác.
+Never log verification codes, full tokens, provider secrets, or sensitive contents. Notification-status lookup endpoints also need object-level authorization; they must not expose another person's addresses or order details.
 
-Đường replay vận hành cần ghi người thực hiện, phạm vi, lý do và kết quả. Mặc định replay dùng lại identity; gửi lại có chủ đích phải đi qua quy trình cấp occurrence/generation phù hợp.
+Operational replay paths should record operator, scope, reason, and outcome. Default replays reuse existing identities; intentional resends must go through appropriate occurrence/generation issuance workflows.
 
-## 16. Kiểm thử tình huống lạm dụng và sự cố
+## 16. Testing abuse and failure scenarios
 
-Các ca kiểm thử cần khẳng định cả dữ liệu bền vững và số tác động giả lập tại provider.
+Tests must assert both durable data and simulated external provider effects.
 
-| Tình huống | Dàn dựng | Điều cần khẳng định |
+| Scenario | Setup | What to assert |
 | --- | --- | --- |
-| Giao lại event | Cùng event tới nhiều lần | Một kế hoạch và delivery tương ứng, không thêm tác vụ tùy tiện |
-| Hai event cùng sự thật | Webhook và đối soát khác event ID | Chuẩn hóa về cùng occurrence và identity |
-| Cạnh tranh nhiều worker | Cho cùng identity chèn đồng thời | Unique constraint chỉ cho một delivery được tạo |
-| Crash sau commit kế hoạch | Commit rồi dừng trước ACK | Giao lại không nhân bản; tác vụ cũ vẫn phục hồi được |
-| Crash trước commit | Dừng giữa ghi inbox và outbox | Không có marker hoàn tất thiếu ý định gửi bền vững |
-| Provider nhận, response mất | Stub lưu tác động rồi đóng kết nối | Giữ `UNKNOWN`; không tạo key mới tùy tiện |
-| Retry có idempotency | Lặp cùng key và request trong bảo đảm | Stub/provider không tạo hiệu lực tiếp nhận mới |
-| Hết cửa sổ provider | Retry notification chưa rõ quá hạn | Không giả định key cũ còn bảo vệ |
-| Worker hết lease | Worker cũ vẫn có request đang chạy | Không coi hết lease là bằng chứng chưa gửi |
-| Đổi template khi retry | Nâng template giữa hai attempt | Không tạo identity mới hoặc đổi request đã chốt âm thầm |
-| Cùng identity khác ý định | Thay amount, currency hoặc người nhận | Xung đột; không ghi đè rồi gửi |
-| Chiếm khóa trái quyền | User A yêu cầu cho đơn của B trước event thật | Không tạo marker ngăn thông báo hợp lệ của B |
-| Hai tenant có mã tương tự | Cùng order code/user code trong hai tenant | Identity và quyền tách đúng tenant |
-| Hai lần nhắc hợp lệ | Reminder 1 và reminder 2 | Hai occurrence theo chính sách, không bị gộp nhầm |
-| Challenge mới | Cùng user nhưng challenge ID khác | Không bị marker của challenge cũ chặn |
-| Replay challenge cũ | Event giao lại sau khi mã đã dùng | Không phục hồi hoặc gia hạn token |
-| Spam resend | Đổi client key liên tục | Quyền và hạn mức vẫn ngăn cấp generation vô hạn |
-| Lặp cùng request resend | Mất response rồi gửi lại request | Lấy lại cùng generation đã cấp |
-| Đổi email nhận | Thay đích trong request retry | Không chuyển dữ liệu sang đích chưa được phép |
-| Replay sau dọn dữ liệu | Phát lại event cũ ngoài thời gian giữ payload | Chính sách marker/lịch sử/replay vẫn ngăn gửi vô ý |
-| Hai kênh hợp lệ | Email và push theo kế hoạch | Không chặn nhầm kênh được yêu cầu |
-| Event in-app lặp | Nhận websocket nhiều lần | Một thẻ; unread counter không tăng lặp |
-| Batch có kết quả chưa rõ | Provider nhận một phần hoặc response mất | Không tự gửi lại toàn bộ bằng batch mới |
+| Event redelivery | Deliver same event multiple times | One corresponding plan and delivery, no arbitrary extra tasks |
+| Two events for same fact | Webhook and reconciliation with different event IDs | Normalized to same occurrence and identity |
+| Multi-worker contention | Insert same identity concurrently | Unique constraint allows only one delivery |
+| Crash after planning commit | Commit then stop before ACK | Redelivery does not duplicate; prior task recovers |
+| Crash before commit | Stop between inbox and outbox writes | No completion marker without durable send intent |
+| Provider accepts, response lost | Stub records acceptance then drops connection | Keeps `UNKNOWN`; does not arbitrarily rotate key |
+| Retry with idempotency | Repeat same key and request within guarantee | Stub/provider creates no new acceptance effect |
+| Provider window expired | Retry unknown notification past window | Does not assume old key still protects |
+| Worker lease expired | Old worker still has in-flight request | Does not treat lease expiry as proof of non-send |
+| Template change during retry | Upgrade template between attempts | Does not create new identity or silently mutate finalized request |
+| Same identity, different intent | Change amount, currency, or recipient | Conflict; neither overwrites nor sends |
+| Unauthorized key claim | User A sends request for B's order before real event | Does not create marker blocking B's valid notification |
+| Two tenants with similar codes | Same order code/user code across two tenants | Identities and permissions isolated by tenant |
+| Two valid reminders | Reminder 1 and reminder 2 | Two occurrences per policy, not wrongly merged |
+| New challenge | Same user, different challenge ID | Not blocked by old challenge's marker |
+| Replay old challenge | Redeliver event after code already used | Does not reinstate or extend token |
+| Resend spam | Rotate client keys continuously | Permissions and quotas still block infinite generations |
+| Repeated same resend request | Lose response then resend identical request | Returns same issued generation |
+| Change recipient email | Swap destination in retry request | Does not send data to unauthorized destination |
+| Replay after cleanup | Replay old event beyond payload retention | Marker/history/replay policy still blocks unintended sends |
+| Two valid channels | Email and push planned | Does not wrongly suppress required channel |
+| Duplicate in-app events | Receive WebSocket push multiple times | One card; unread counter does not double-increment |
+| Batch with unknown result | Provider partially accepts or drops response | Does not blindly resend entire batch with new ID |
 
-Ca mất phản hồi phải cho provider giả lập **ghi nhận tiếp nhận trước**, sau đó mới gây timeout. Chỉ ném exception trước khi request đi ra sẽ không kiểm tra được khoảng hở quan trọng.
+Response-loss tests must make the mock provider **record acceptance first**, and only then trigger a timeout. Simply throwing an exception before the request goes out fails to test the critical gap.
 
-Kiểm thử cạnh tranh nên chạy các transaction thực sự giao nhau; gọi cùng hàm tuần tự không chứng minh xử lý race. Ngược lại, số lần tạo tác vụ gửi và số lần provider tiếp nhận phải được đo riêng, vì một unique row nội bộ chưa chứng minh tác động ngoài duy nhất.
+Concurrency tests should run genuinely overlapping transactions; calling the same function sequentially proves nothing about race handling. Likewise, internal send-task counts and provider acceptance counts must be measured separately, because a single internal unique row does not guarantee a single external effect.
 
-Các thuộc tính nên kiểm tra xuyên suốt chuỗi sự kiện:
+Properties to verify across the event chain:
 
-- Request trái quyền không thể tạo, đọc hoặc chiếm khóa của thông báo người khác.
-- Cùng identity không sinh hai ý định đang được coi là khác nhau.
-- Ý định hợp lệ chưa hoàn tất luôn có trạng thái và đường phục hồi.
-- Thông báo mới được chính sách cho phép không bị khóa cũ chặn nhầm.
-- Retry không thay đổi giá, quyền, phê duyệt hay hiệu lực challenge.
-- Mọi generation mới truy được về một quyết định được phép.
+- Unauthorized requests cannot create, read, or claim keys for others' notifications.
+- The same identity never spawns two intents treated as distinct.
+- Unfinished valid intents always retain state and a recovery path.
+- Policy-permitted new notifications are never wrongly blocked by old keys.
+- Retries never alter prices, permissions, approvals, or challenge validity.
+- Every new generation traces back to an authorized decision.
 
-## 17. Bài tập áp dụng
+## 17. Applied exercise
 
-Thiết kế luồng gửi email xác nhận một nghĩa vụ thanh toán đã hoàn tất. Có hai nguồn sự kiện là webhook và đối soát, worker có thể crash, provider có thể tiếp nhận rồi mất phản hồi.
+Design a flow to send a confirmation email when a payment obligation completes. There are two event sources (webhook and reconciliation), workers may crash, and the provider may accept and then lose the response.
 
-Hãy xác định:
+Specify:
 
-1. Occurrence chuẩn hóa và identity của delivery.
-2. Người nhận được giải quyết từ đâu, ở thời điểm nào.
-3. Các bản ghi cùng commit trong bước lập kế hoạch.
-4. Hành vi khi INSERT gặp identity đã tồn tại.
-5. Khóa provider, payload đã chốt và cách xử lý `UNKNOWN`.
-6. Quyền và hạn mức cho thao tác resend.
-7. Thời gian giữ marker và chính sách replay dữ liệu cũ.
-8. Cách chứng minh không gửi trùng mà vẫn không bỏ quên thông báo.
+1. Normalized occurrence and delivery identity.
+2. Where and when the recipient is resolved.
+3. Records committed together in the planning step.
+4. Behavior when `INSERT` hits an existing identity.
+5. Provider key, finalized payload, and `UNKNOWN` handling.
+6. Permissions and quotas for resend operations.
+7. Marker retention and historical replay policy.
+8. How to prove no duplicate sends while never dropping notifications.
 
-Một thiết kế phù hợp cho mô hình đơn giản có thể dùng:
+A suitable design for a simple model might use:
 
 ```text
 Occurrence: payment-confirmed:<obligationId>
 Identity: tenant + rule + occurrence + recipientScope + EMAIL + generation
-Generation ban đầu: 0
-Provider key: định danh ổn định của delivery, trong phạm vi provider đã chọn
-Retry kỹ thuật: giữ identity, generation và request đã chốt
-Resend có chủ đích: generation mới được cấp nguyên tử sau kiểm tra quyền
+Initial generation: 0
+Provider key: stable delivery identifier, scoped to chosen provider
+Technical retry: preserve identity, generation, and finalized request
+Intentional resend: new generation atomically issued after authorization check
 ```
 
-Sau đó thử tình huống: provider đã tiếp nhận, worker crash, template được nâng phiên bản, rồi event đối soát đến. Lời giải không được tạo một email mới chỉ vì worker khác, event ID khác hoặc template mới.
+Then test this scenario: the provider accepted, the worker crashed, the template version was upgraded, and then the reconciliation event arrived. Your solution must not generate a new email merely because of a different worker, different event ID, or newer template.
 
-## 18. Những quyết định cần chốt trước khi triển khai
+## 18. Decisions to finalize before implementation
 
-- “Cùng thông báo” được định nghĩa theo occurrence, người nhận và kênh nào?
-- Event nào chỉ là bản giao lại, event nào có thể cùng sự thật nhưng khác ID?
-- Ai được tạo identity, chọn đích nhận và cấp generation mới?
-- Unique constraint và transaction nào bảo vệ ý định gửi?
-- Đã có trạng thái phân biệt tiếp nhận, chưa rõ kết quả và giao nhận chưa?
-- Provider/broker thực sự bảo vệ trùng trong phạm vi và thời gian nào?
-- Retry, resend, reminder, challenge mới và gộp thông báo đã được tách rõ chưa?
-- Khi dọn dữ liệu hoặc replay, điều gì ngăn một thông báo cũ bị gửi lại ngoài ý định?
+- How is "the same notification" defined by occurrence, recipient, and channel?
+- Which events are mere redeliveries, and which represent the same fact with different IDs?
+- Who may create identities, select destinations, and issue new generations?
+- Which unique constraints and transactions protect send intents?
+- Are there distinct states for accepted, unknown outcome, and delivered?
+- Within what scope and duration does the provider/broker actually deduplicate?
+- Are retries, resends, reminders, new challenges, and coalescing clearly separated?
+- During data cleanup or replays, what prevents old notifications from resending unintentionally?
 
-Cơ chế chống trùng hoàn chỉnh cần vừa giới hạn hiệu ứng lặp, vừa giữ đường hoàn tất cho thông báo hợp lệ. Khóa, trạng thái và quyền phải phản ánh ý định nghiệp vụ; một bộ đếm retry hay một cờ “đã thấy” không đủ thay thế những điều đó.
+A complete deduplication mechanism both bounds repeated side effects and preserves completion paths for valid notifications. Keys, states, and permissions must reflect business intent; a retry counter or a "seen" flag is not enough to replace them.

@@ -1,52 +1,52 @@
-# Đọc hợp ngữ đơn giản từ mã nguồn và kết quả giải mã lệnh
+# Reading Simple Assembly from Source Code and Disassembly Output
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học kết nối cách máy tính biểu diễn dữ liệu, thực thi lệnh trên CPU, quản lý bộ nhớ và chạy chương trình qua các lớp phần mềm. Bài này thuộc chương **Tập lệnh và hợp ngữ**: mục tiêu là lần theo một đoạn mã nguồn đơn giản để hiểu trình biên dịch biến nó thành hợp ngữ như thế nào, rồi đọc kết quả giải mã các byte máy để nhận ra lệnh CPU thực sự thực hiện.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners connect how computers represent data, execute instructions on the CPU, manage memory, and run programs across software layers. This lesson belongs to the **Instruction Sets and Assembly** chapter: the goal is to trace a simple source-code snippet to understand how the compiler turns it into assembly, and then read the disassembly of machine bytes to recognize the instructions the CPU actually executes.
 
-## 1. Ba cách nhìn vào cùng một chương trình
+## 1. Three Views of the Same Program
 
-Một chương trình có thể được quan sát ở ba mức gần nhau:
+A program can be observed at three closely related levels:
 
-1. **Mã nguồn** mô tả ý định của người lập trình bằng ngôn ngữ như C. Tên biến, biểu thức `if`, vòng lặp và lời gọi hàm giúp con người diễn đạt vấn đề.
-2. **Hợp ngữ (assembly)** biểu diễn các thao tác ở mức tập lệnh của một kiến trúc CPU. Nó cho thấy các thanh ghi, phép tính, truy cập bộ nhớ và lệnh rẽ nhánh mà CPU có thể thực hiện.
-3. **Mã máy (machine code)** là chuỗi byte mã hóa các lệnh. Trình giải mã (disassembler) đọc byte trong tệp thực thi hoặc tệp đối tượng và hiển thị lại chúng dưới dạng hợp ngữ.
+1. **Source code** describes the programmer's intent in a language such as C. Variable names, `if` expressions, loops, and function calls help humans express the problem.
+2. **Assembly** represents operations at the instruction-set level of a CPU architecture. It reveals the registers, computations, memory accesses, and branch instructions that the CPU can execute.
+3. **Machine code** is the byte sequence encoding the instructions. A disassembler reads bytes in an executable or object file and renders them back as assembly.
 
-Ví dụ, phép cộng `a + b` trong mã C có thể trở thành một lệnh `add` sau khi trình biên dịch chọn thanh ghi phù hợp. Lệnh `add` lại được mã hóa thành một dãy byte theo quy tắc của kiến trúc CPU. Vì vậy, hợp ngữ và kết quả disassembly là hai cách biểu diễn dễ đọc hơn của những lệnh máy, còn mã nguồn thể hiện ý nghĩa ở mức trừu tượng cao hơn.
+For example, the addition `a + b` in C code can become an `add` instruction after the compiler selects appropriate registers. That `add` instruction is in turn encoded into a sequence of bytes per the CPU architecture's rules. Thus, assembly and disassembly output are two more human-readable representations of machine instructions, while source code expresses meaning at a higher level of abstraction.
 
-Quá trình thường gặp với chương trình C gồm tiền xử lý, biên dịch, hợp dịch và liên kết. Trình biên dịch chuyển mã nguồn thành hợp ngữ hoặc một biểu diễn trung gian rồi chọn lệnh máy; assembler mã hóa hợp ngữ thành mã máy trong tệp đối tượng; linker kết hợp các phần cần thiết để tạo chương trình có thể nạp và chạy. Disassembler đi theo chiều quan sát ngược: lấy byte mã máy và diễn giải chúng thành các lệnh hợp ngữ. Kết quả giải mã không khôi phục chính xác mã nguồn ban đầu, vì tên biến, chú thích và nhiều cấu trúc cấp cao có thể đã biến mất.
+The usual pipeline for a C program consists of preprocessing, compiling, assembling, and linking. The compiler translates source code into assembly or an intermediate representation and selects machine instructions; the assembler encodes assembly into machine code inside an object file; the linker combines the necessary pieces to produce a loadable, runnable program. A disassembler goes in the reverse direction of observation: taking machine-code bytes and decoding them into assembly instructions. Disassembly does not faithfully reconstruct the original source code, because variable names, comments, and many high-level constructs may have vanished.
 
-## 2. Đọc một dòng hợp ngữ
+## 2. Reading a Line of Assembly
 
-Một lệnh hợp ngữ thường có dạng:
+An assembly instruction typically has the form:
 
 ```asm
 mnemonic operand_1, operand_2
 ```
 
-`mnemonic` là tên thao tác, chẳng hạn `mov`, `add`, `sub`, `cmp`, `test`, `jmp` hoặc `ret`. Các toán hạng có thể là thanh ghi, hằng số, địa chỉ bộ nhớ hoặc nhãn. Trong cú pháp Intel dùng ở các ví dụ dưới đây, toán hạng đích thường đứng trước toán hạng nguồn:
+`mnemonic` is the operation name, such as `mov`, `add`, `sub`, `cmp`, `test`, `jmp`, or `ret`. Operands can be registers, constants, memory addresses, or labels. In the Intel syntax used in the examples below, the destination operand usually precedes the source operand:
 
 ```asm
-mov eax, 5                 ; ghi giá trị tức thời 5 vào EAX
-mov eax, DWORD PTR [rbx+8] ; đọc 4 byte từ địa chỉ RBX + 8 vào EAX
-add eax, esi               ; cộng ESI vào EAX, kết quả nằm trong EAX
+mov eax, 5                 ; write immediate value 5 into EAX
+mov eax, DWORD PTR [rbx+8] ; read 4 bytes from address RBX + 8 into EAX
+add eax, esi               ; add ESI into EAX, result stays in EAX
 ```
 
-Một số thành phần cần nhận diện:
+Several components to recognize:
 
-| Thành phần | Cách đọc | Ví dụ |
+| Component | How to Read It | Examples |
 |---|---|---|
-| Thanh ghi | Vùng lưu trữ nhỏ, tốc độ cao bên trong CPU | `eax`, `rdi`, `rsp` |
-| Hằng số tức thời (immediate) | Giá trị được mã hóa ngay trong lệnh | `5`, `0x20` |
-| Toán hạng bộ nhớ | Giá trị được đọc hoặc ghi tại địa chỉ trong ngoặc vuông | `[rbx+8]` |
-| Nhãn (label) | Tên một vị trí trong đoạn mã, thường là đích rẽ nhánh | `.Lloop`, `.Ldone` |
-| Mnemonic | Tên thao tác mà lệnh yêu cầu CPU thực hiện | `mov`, `add`, `jle` |
+| Register | Small, high-speed storage area inside the CPU | `eax`, `rdi`, `rsp` |
+| Immediate constant | Value encoded directly inside the instruction | `5`, `0x20` |
+| Memory operand | Value read or written at the address in square brackets | `[rbx+8]` |
+| Label | Name for a location in code, usually a branch target | `.Lloop`, `.Ldone` |
+| Mnemonic | Name of the operation the instruction tells the CPU to perform | `mov`, `add`, `jle` |
 
-Tên thanh ghi thường gợi ý độ rộng dữ liệu trên x86-64: `rax` là 64 bit, `eax` là 32 bit, `ax` là 16 bit và `al` là 8 bit thấp. Ghi vào một thanh ghi 32 bit như `eax` trên x86-64 cũng đặt 32 bit cao của `rax` về 0. Các chỉ định `BYTE PTR`, `WORD PTR`, `DWORD PTR` và `QWORD PTR` lần lượt cho biết toán hạng bộ nhớ có độ rộng 1, 2, 4 và 8 byte.
+Register names often hint at data width on x86-64: `rax` is 64 bits, `eax` is 32 bits, `ax` is 16 bits, and `al` is the low 8 bits. Writing to a 32-bit register like `eax` on x86-64 also zeroes the upper 32 bits of `rax`. The qualifiers `BYTE PTR`, `WORD PTR`, `DWORD PTR`, and `QWORD PTR` respectively indicate that the memory operand is 1, 2, 4, and 8 bytes wide.
 
-Không phải lệnh nào có toán hạng trông giống địa chỉ cũng đọc bộ nhớ. Chẳng hạn, `lea eax, [rdi+4]` tính biểu thức địa chỉ `rdi + 4` rồi ghi kết quả vào `eax`; bản thân `lea` không tải dữ liệu tại địa chỉ đó. Ngược lại, `mov eax, DWORD PTR [rdi+4]` đọc 4 byte từ bộ nhớ.
+Not every instruction with an address-looking operand reads memory. For instance, `lea eax, [rdi+4]` computes the address expression `rdi + 4` and writes the result into `eax`; `lea` itself does not load data at that address. By contrast, `mov eax, DWORD PTR [rdi+4]` reads 4 bytes from memory.
 
-## 3. Ví dụ: lần từ mã C sang hợp ngữ
+## 3. Example: Tracing from C Code to Assembly
 
-Xét hàm C sau:
+Consider the following C function:
 
 ```c
 int sum_positive(int a, int b) {
@@ -58,39 +58,39 @@ int sum_positive(int a, int b) {
 }
 ```
 
-Hàm tính tổng hai số nguyên. Nếu tổng không dương thì trả về 0; nếu tổng dương thì trả về tổng. Giả sử phép cộng không gây tràn số nguyên có dấu, và chương trình được biên dịch cho x86-64 theo System V ABI thường dùng trên Linux. Với quy ước gọi hàm này, hai tham số nguyên đầu tiên được truyền trong `edi` và `esi`, còn giá trị nguyên trả về nằm trong `eax`.
+The function computes the sum of two integers. If the sum is non-positive, it returns 0; if positive, it returns the sum. Assume the addition does not cause signed integer overflow, and the program is compiled for x86-64 under the System V ABI commonly used on Linux. Under this calling convention, the first two integer parameters are passed in `edi` and `esi`, and the integer return value resides in `eax`.
 
-Một dạng hợp ngữ minh họa có thể là:
+An illustrative assembly form can be:
 
 ```asm
 sum_positive:
     mov eax, edi        ; EAX = a
     add eax, esi        ; EAX = a + b
-    test eax, eax       ; kiểm tra tổng có bằng 0 hay không
-    jle .Lzero          ; nếu tổng <= 0 thì chuyển đến .Lzero
-    ret                 ; trả về giá trị đang có trong EAX
+    test eax, eax       ; check whether sum equals 0
+    jle .Lzero          ; if sum <= 0, jump to .Lzero
+    ret                 ; return value currently in EAX
 .Lzero:
-    xor eax, eax        ; đặt EAX = 0
-    ret                 ; trả về 0
+    xor eax, eax        ; set EAX = 0
+    ret                 ; return 0
 ```
 
-Có thể đọc từng phần theo thứ tự thực thi:
+We can read each step in execution order:
 
-- `mov eax, edi` sao chép giá trị tham số `a` từ `edi` sang `eax`. Biến `sum` trong mã nguồn chưa chắc có một ô nhớ riêng; trình biên dịch có thể giữ giá trị của nó trong thanh ghi.
-- `add eax, esi` cộng tham số `b` vào `eax`. Sau lệnh này, `eax` chứa tổng.
-- `test eax, eax` thực hiện phép AND giữa `eax` với chính nó chỉ để cập nhật các cờ trạng thái của CPU. Nó không lưu kết quả AND vào một toán hạng. Với cách dùng này, cờ ZF cho biết tổng có bằng 0 hay không.
-- `jle .Lzero` là lệnh nhảy có điều kiện. `jle` kiểm tra điều kiện nhỏ hơn hoặc bằng theo so sánh số có dấu; nếu điều kiện đúng, CPU chuyển tới nhãn `.Lzero`. Cờ trạng thái được thiết lập bởi lệnh `test` ngay trước đó.
-- Nếu điều kiện sai, CPU đi tiếp tới `ret`. Lệnh này kết thúc hàm và trả về giá trị trong thanh ghi trả về.
-- Nếu điều kiện đúng, luồng thực thi tới `.Lzero`. `xor eax, eax` XOR thanh ghi với chính nó để tạo giá trị 0, sau đó `ret` trả về 0.
+- `mov eax, edi` copies parameter `a` from `edi` into `eax`. Variable `sum` in source code does not necessarily have its own memory cell; the compiler can keep its value in a register.
+- `add eax, esi` adds parameter `b` into `eax`. After this instruction, `eax` holds the sum.
+- `test eax, eax` performs a bitwise AND of `eax` with itself solely to update CPU status flags. It does not store the AND result into an operand. Used this way, the ZF flag indicates whether the sum is zero (and SF/OF indicate sign/overflow).
+- `jle .Lzero` is a conditional jump instruction. `jle` checks less-than-or-equal under signed comparison; if true, the CPU jumps to label `.Lzero`. The status flags were set by the immediately preceding `test` instruction.
+- If the condition is false, the CPU falls through to `ret`. This instruction ends the function and returns the value in the return register.
+- If the condition is true, execution flows to `.Lzero`. `xor eax, eax` XORs the register with itself to produce 0, and then `ret` returns 0.
 
-Ví dụ này cho thấy một cấu trúc `if` trong C có thể trở thành phép kiểm tra cờ và một lệnh nhảy. Một trình biên dịch khác hoặc một mức tối ưu hóa khác có thể tạo ra chuỗi lệnh khác nhưng vẫn giữ nguyên hành vi quan sát được của chương trình.
+This example shows how an `if` construct in C can become flag checks and a jump instruction. Another compiler or another optimization level might emit a different instruction sequence while preserving the program's observable behavior.
 
-## 4. Đọc kết quả disassembly
+## 4. Reading Disassembly Output
 
-Khi giải mã mã máy, công cụ thường hiển thị địa chỉ hoặc độ lệch, các byte mã hóa và lệnh hợp ngữ tương ứng. Với ví dụ trên, một đoạn disassembly minh họa có thể trông như sau:
+When decoding machine code, tools usually display addresses or offsets, encoding bytes, and the corresponding assembly instructions. For the example above, an illustrative disassembly snippet might look like this:
 
 ```text
-độ lệch   byte mã máy   lệnh
+offset    machine bytes instruction
 0000      89 f8         mov eax, edi
 0002      01 f0         add eax, esi
 0004      85 c0         test eax, eax
@@ -100,37 +100,37 @@ Khi giải mã mã máy, công cụ thường hiển thị địa chỉ hoặc �
 000b      c3            ret
 ```
 
-Mỗi dòng ghép ba thông tin khác nhau:
+Each line pairs three different pieces of information:
 
-- **Độ lệch** cho biết vị trí của byte đầu tiên của lệnh trong vùng mã đang hiển thị. Địa chỉ thực tế có thể khác tùy cách nạp chương trình và công cụ.
-- **Byte mã máy** là cách mã hóa lệnh theo kiến trúc. Ví dụ `89 f8` được giải mã thành `mov eax, edi` trong ngữ cảnh x86-64 này.
-- **Lệnh hợp ngữ** là cách công cụ trình bày ý nghĩa của các byte đó. Nhãn có thể được công cụ hiển thị bằng địa chỉ đích thay vì tên `.Lzero` ban đầu.
+- **Offset** indicates the position of the first byte of the instruction within the displayed code section. Actual runtime addresses may differ depending on program loading and tooling.
+- **Machine bytes** are the architectural encoding of the instruction. For example, `89 f8` decodes to `mov eax, edi` in this x86-64 context.
+- **Assembly instruction** is how the tool presents the meaning of those bytes. Labels may be displayed by the tool as target addresses rather than the original `.Lzero` name.
 
-Ở dòng `jle`, byte `7e` mã hóa dạng nhảy có điều kiện ngắn `jle`, còn byte `01` là độ dịch tương đối. Với lệnh nhảy tương đối này, CPU cộng độ dịch vào địa chỉ của lệnh kế tiếp: lệnh bắt đầu ở độ lệch `0006`, dài 2 byte, nên địa chỉ kế tiếp là `0008`; cộng thêm `1` sẽ tới `0009`, đúng vị trí lệnh `xor eax, eax`. Đây là lý do đích nhảy trong disassembly có thể được hiển thị dưới dạng địa chỉ hoặc nhãn được suy ra.
+On the `jle` line, byte `7e` encodes the short conditional jump form `jle`, while byte `01` is the relative displacement. For this relative jump, the CPU adds the displacement to the address of the next instruction: the instruction begins at offset `0006` and is 2 bytes long, so the next address is `0008`; adding `1` lands at `0009`, right at `xor eax, eax`. That is why jump targets in disassembly can appear as computed addresses or synthesized labels.
 
-Địa chỉ, cách đặt nhãn, cách viết byte và định dạng cột phụ thuộc công cụ cùng tệp đầu vào. Điều quan trọng là đọc chúng theo quan hệ: CPU bắt đầu tại địa chỉ nào, byte nào tạo thành một lệnh, lệnh đó thao tác trên toán hạng nào và luồng thực thi tiếp tục ở đâu.
+Addresses, label naming, byte formatting, and column layout depend on the tool and input file. The important thing is to read them relationally: at which address the CPU starts, which bytes form an instruction, which operands that instruction acts upon, and where execution continues next.
 
-## 5. Nhận diện phép tính, điều kiện và vòng lặp
+## 5. Recognizing Arithmetic, Conditions, and Loops
 
-Một số mẫu lệnh thường gặp giúp liên hệ hợp ngữ với cấu trúc trong mã nguồn:
+Several common instruction patterns help connect assembly to source-code constructs:
 
-| Ý định trong mã nguồn | Lệnh thường gặp | Ý nghĩa khi đọc |
+| Intent in Source Code | Common Instructions | Meaning When Reading |
 |---|---|---|
-| Gán hoặc sao chép giá trị | `mov` | Chuyển dữ liệu giữa thanh ghi, hằng số và bộ nhớ |
-| Cộng hoặc trừ | `add`, `sub`, `inc`, `dec` | Tính toán số học; một số lệnh đồng thời cập nhật cờ |
-| So sánh | `cmp` | Cập nhật cờ như phép trừ nhưng không giữ lại kết quả phép trừ |
-| Kiểm tra bit hoặc giá trị 0 | `test` | Cập nhật cờ theo phép AND mà không lưu kết quả |
-| Nhảy vô điều kiện | `jmp` | Chuyển luồng thực thi tới địa chỉ hoặc nhãn đích |
-| Nhảy có điều kiện | `je`, `jne`, `jl`, `jle`, `jg`, `jge` | Chuyển luồng tùy theo các cờ trạng thái |
-| Gọi hàm và trở về | `call`, `ret` | Chuyển sang hàm khác và quay lại vị trí sau lời gọi |
+| Assign or copy a value | `mov` | Transfer data between registers, constants, and memory |
+| Add or subtract | `add`, `sub`, `inc`, `dec` | Arithmetic computation; some instructions also update flags |
+| Compare | `cmp` | Update flags as if subtracting without keeping the difference |
+| Test bits or zero | `test` | Update flags per bitwise AND without saving the result |
+| Unconditional jump | `jmp` | Transfer execution flow to a target address or label |
+| Conditional jump | `je`, `jne`, `jl`, `jle`, `jg`, `jge` | Transfer flow depending on status flags |
+| Function call and return | `call`, `ret` | Transfer to another function and return after the call site |
 
-Ví dụ, cấu trúc `if (x == 0)` thường được triển khai bằng `cmp` hoặc `test`, tiếp theo là một nhánh như `je` hoặc `jne`. Vòng lặp thường có nhãn đánh dấu đầu hoặc cuối vòng, lệnh so sánh điều kiện và một lệnh nhảy quay lại. Khi đọc vòng lặp, hãy tìm cả nhánh thoát lẫn nhánh quay lại; chỉ nhìn một lệnh `jmp` riêng lẻ thường chưa đủ để hiểu cấu trúc.
+For example, `if (x == 0)` is often implemented with `cmp` or `test`, followed by a branch such as `je` or `jne`. Loops commonly have a label marking the start or end of the loop, a condition-check instruction, and a jump back. When reading a loop, look for both the exit branch and the backward branch; looking at a single `jmp` instruction in isolation is rarely enough to understand the structure.
 
-Các hậu tố của lệnh nhảy có điều kiện cần được đọc đúng theo kiểu so sánh. `jl` và `jle` dùng cho so sánh số có dấu; `jb` và `jbe` thường dùng cho so sánh không dấu. Hai nhóm này không thể thay thế tùy ý vì cùng một mẫu bit có thể biểu diễn một số âm theo cách có dấu nhưng lại là một giá trị lớn theo cách không dấu.
+Conditional jump suffixes must be read correctly according to comparison signedness. `jl` and `jle` are for signed number comparison; `jb` and `jbe` are generally for unsigned comparison. These two groups cannot be swapped arbitrarily because the same bit pattern can represent a negative number when signed yet a large positive value when unsigned.
 
-## 6. Nhận diện truy cập bộ nhớ
+## 6. Recognizing Memory Accesses
 
-Xét hàm đọc một phần tử trong mảng số nguyên:
+Consider a function reading an element from an integer array:
 
 ```c
 int get_element(const int *items, int index) {
@@ -138,7 +138,7 @@ int get_element(const int *items, int index) {
 }
 ```
 
-Trên x86-64 theo System V ABI, một dạng hợp ngữ minh họa là:
+On x86-64 under the System V ABI, an illustrative assembly form is:
 
 ```asm
 get_element:
@@ -147,86 +147,86 @@ get_element:
     ret
 ```
 
-`rdi` chứa địa chỉ đầu mảng và `esi` chứa chỉ số nguyên 32 bit. `movsxd` mở rộng chỉ số có dấu lên 64 bit để dùng trong phép tính địa chỉ. Toán hạng `[rdi + rsi*4]` thể hiện địa chỉ phần tử: địa chỉ đầu mảng cộng chỉ số nhân với 4, vì mỗi phần tử `int` trong ví dụ có kích thước 4 byte. `DWORD PTR` cho biết CPU đọc 4 byte từ địa chỉ đó; kết quả được đặt vào `eax` và trả về.
+`rdi` holds the starting address of the array and `esi` holds the 32-bit integer index. `movsxd` sign-extends the index to 64 bits for use in address calculation. The operand `[rdi + rsi*4]` expresses the element address: the array's base address plus the index multiplied by 4, because each `int` element in this example is 4 bytes. `DWORD PTR` indicates the CPU reads 4 bytes from that address; the result is placed in `eax` and returned.
 
-Khi thấy toán hạng dạng `[base + index*scale + displacement]`, có thể tách nó thành bốn phần: địa chỉ nền (`base`), chỉ số (`index`), hệ số nhân (`scale`, thường là 1, 2, 4 hoặc 8 trên x86) và độ lệch cố định (`displacement`). Cách viết này giúp nhận ra truy cập mảng, trường của cấu trúc và biến cục bộ nằm trên stack. Cần nhớ rằng một địa chỉ được tính ra không tự chứng minh dữ liệu đã được đọc; hãy xem lệnh là `lea` hay một lệnh tải/lưu như `mov`.
+When seeing an operand of the form `[base + index*scale + displacement]`, you can break it into four parts: base address (`base`), index (`index`), scale factor (`scale`, typically 1, 2, 4, or 8 on x86), and fixed offset (`displacement`). This notation helps recognize array accesses, struct fields, and local variables on the stack. Remember that computing an address does not by itself prove data was read; check whether the instruction is `lea` or a load/store instruction like `mov`.
 
-## 7. Thanh ghi, stack và lời gọi hàm
+## 7. Registers, the Stack, and Function Calls
 
-Thanh ghi giữ các giá trị CPU đang cần xử lý. Trình biên dịch có thể đặt tham số, kết quả trung gian, bộ đếm vòng lặp hoặc địa chỉ vào thanh ghi. Khi không đủ thanh ghi hoặc khi quy ước gọi hàm yêu cầu, một số giá trị có thể được lưu tạm trên stack.
+Registers hold values the CPU currently needs to process. The compiler can place parameters, intermediate results, loop counters, or addresses into registers. When registers run short or when the calling convention requires it, some values may be saved temporarily on the stack.
 
-Trên x86-64, `rsp` thường trỏ tới đỉnh stack. Các lệnh `push` và `pop` thay đổi stack; `call` lưu địa chỉ trở về rồi chuyển tới hàm được gọi; `ret` lấy địa chỉ trở về để tiếp tục thực thi. Một số hàm tạo khung stack bằng cách điều chỉnh `rsp` hoặc lưu `rbp`, nhưng trình biên dịch tối ưu có thể bỏ khung stack riêng. Vì thế, không phải hàm nào cũng có mẫu mở đầu `push rbp; mov rbp, rsp`.
+On x86-64, `rsp` normally points to the top of the stack. `push` and `pop` modify the stack; `call` saves the return address and jumps to the called function; `ret` pops the return address to resume execution. Some functions build a stack frame by adjusting `rsp` or saving `rbp`, yet optimizing compilers can omit a separate frame pointer. Therefore, not every function exhibits the `push rbp; mov rbp, rsp` prologue pattern.
 
-Quy ước gọi hàm (calling convention) xác định cách truyền tham số, nhận kết quả và bảo toàn thanh ghi. Ví dụ ở trên dùng System V ABI: các tham số số nguyên hoặc con trỏ đầu tiên thường đi qua `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; giá trị nguyên trả về thường nằm trong `eax` hoặc `rax`. Windows x64 dùng nhóm thanh ghi tham số đầu tiên khác (`rcx`, `rdx`, `r8`, `r9`). Vì vậy, trước khi kết luận một thanh ghi đại diện cho tham số nào, cần biết kiến trúc và ABI của chương trình.
+The calling convention determines how parameters are passed, results are received, and registers are preserved. The examples above use the System V ABI: the first integer or pointer parameters typically pass through `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`; integer return values typically sit in `eax` or `rax`. Windows x64 uses a different set of initial parameter registers (`rcx`, `rdx`, `r8`, `r9`). Thus, before concluding which parameter a register represents, you must know the program's architecture and ABI.
 
-## 8. Vì sao hợp ngữ không giống từng dòng mã nguồn?
+## 8. Why Does Assembly Not Match Source Code Line for Line?
 
-Không nên kỳ vọng mỗi dòng C tương ứng với đúng một dòng hợp ngữ. Trình biên dịch có thể:
+You should not expect each line of C to correspond to exactly one line of assembly. A compiler can:
 
-- Giữ biến trong thanh ghi và loại bỏ hoàn toàn tên biến ở mức mã máy.
-- Gộp nhiều biểu thức thành một lệnh, hoặc tách một biểu thức thành nhiều lệnh.
-- Loại bỏ phép tính không ảnh hưởng kết quả, truyền hằng số trực tiếp hoặc thay phép toán bằng dạng tương đương.
-- Thay cấu trúc điều kiện bằng nhánh khác, lệnh chọn có điều kiện hoặc cách bố trí khối mã khác.
-- Mở cuộn vòng lặp, sắp xếp lại lệnh hoặc dùng lệnh vector khi bật tối ưu hóa.
+- Keep variables in registers and completely eliminate variable names at the machine-code level.
+- Combine multiple expressions into one instruction, or split one expression into multiple instructions.
+- Eliminate computations that do not affect the result, propagate constants directly, or replace operations with equivalent forms.
+- Replace conditional constructs with different branches, conditional-select instructions, or different basic-block layouts.
+- Unroll loops, reorder instructions, or use vector instructions when optimization is enabled.
 
-Do đó, cùng một mã nguồn có thể tạo ra hợp ngữ khác nhau theo kiến trúc CPU, trình biên dịch, phiên bản trình biên dịch, tùy chọn tối ưu hóa, ABI và ngữ cảnh liên kết. Khi đối chiếu, hãy tập trung vào hành vi và luồng dữ liệu thay vì yêu cầu văn bản hợp ngữ phải giống hệt ví dụ.
+Consequently, the same source code can yield different assembly depending on CPU architecture, compiler, compiler version, optimization flags, ABI, and linking context. When comparing, focus on behavior and data flow rather than expecting assembly text to match an example verbatim.
 
-## 9. Tạo và xem hợp ngữ, mã máy
+## 9. Generating and Inspecting Assembly and Machine Code
 
-Nếu có GCC và công cụ binutils trên môi trường x86, có thể thử quy trình sau với tệp `example.c`:
+If you have GCC and binutils on an x86 environment, you can try the following workflow with `example.c`:
 
 ```bash
-# Sinh hợp ngữ Intel syntax, chưa tạo tệp thực thi
+# Emit Intel-syntax assembly without producing an executable
 gcc -S -O0 -masm=intel example.c -o example.s
 
-# Sinh tệp đối tượng có thông tin gỡ lỗi
+# Produce an object file with debug information
 gcc -g -O0 -c example.c -o example.o
 
-# Giải mã các lệnh trong tệp đối tượng
+# Disassemble instructions in the object file
 objdump -d -Mintel example.o
 
-# Thử hiển thị mã nguồn xen kẽ với hợp ngữ khi có debug information
+# Attempt to interleave source code with assembly when debug info is present
 objdump -d -S -Mintel example.o
 ```
 
-`-S` yêu cầu GCC dừng ở bước sinh hợp ngữ; `-c` tạo tệp đối tượng mà chưa liên kết thành chương trình hoàn chỉnh; `-g` thêm thông tin phục vụ gỡ lỗi; `objdump -d` giải mã các vùng mã lệnh; `-Mintel` chọn cách trình bày toán hạng theo cú pháp Intel. Có thể đổi `-O0` thành `-O2` để quan sát sự khác biệt do tối ưu hóa. Kết quả thực tế tùy phiên bản công cụ và môi trường đích.
+`-S` tells GCC to stop at the assembly-generation step; `-c` produces an object file without linking into a complete executable; `-g` adds debugging information; `objdump -d` disassembles code sections; `-Mintel` selects Intel syntax for displaying operands. You can change `-O0` to `-O2` to observe differences caused by optimization. Actual output depends on tool versions and target environment.
 
-Disassembler phải biết kiến trúc và chế độ giải mã phù hợp. Nếu chọn sai kiến trúc hoặc bắt đầu giải mã từ sai vị trí, các byte có thể bị diễn giải thành những lệnh vô nghĩa. Ngoài ra, tệp đối tượng có thể chứa vùng dữ liệu, ký hiệu chưa liên kết hoặc địa chỉ cần linker/loader hiệu chỉnh; không phải mọi byte trong tệp đều là lệnh CPU sẽ thực thi.
+A disassembler must know the right architecture and decoding mode. If the wrong architecture is chosen or decoding starts at the wrong offset, bytes can be decoded into nonsensical instructions. Moreover, object files can contain data sections, unlinked symbols, or addresses requiring linker/loader relocation; not every byte in a file is an instruction the CPU will execute.
 
-## 10. Quy trình đọc một đoạn disassembly
+## 10. Procedure for Reading a Disassembly Snippet
 
-Khi gặp một đoạn hợp ngữ hoặc disassembly chưa quen, hãy đọc theo trình tự sau:
+When encountering an unfamiliar assembly or disassembly snippet, read it in the following sequence:
 
-1. **Xác định môi trường:** kiến trúc CPU, chế độ 32/64 bit, cú pháp Intel hay AT&T, ABI và công cụ đã sinh kết quả.
-2. **Tìm ranh giới hàm:** nhận diện nhãn hoặc symbol, điểm bắt đầu, các lệnh `call` và `ret`.
-3. **Nhận diện dữ liệu:** xác định tham số có thể nằm ở thanh ghi nào, giá trị trả về nằm ở đâu, thanh ghi nào được dùng làm địa chỉ hoặc bộ đếm.
-4. **Theo dõi từng lệnh:** ghi lại thanh ghi nào được đọc, thanh ghi/bộ nhớ nào được ghi và cờ trạng thái nào có thể thay đổi.
-5. **Lần theo luồng điều khiển:** theo nhánh có điều kiện, nhánh vô điều kiện và các nhãn đích để dựng lại `if`, `else` hoặc vòng lặp.
-6. **Đối chiếu bộ nhớ:** phân tích toán hạng trong ngoặc vuông, kích thước dữ liệu và cách tính địa chỉ.
-7. **Kiểm tra kết quả:** dùng mã nguồn, thông tin debug hoặc thử chạy với đầu vào nhỏ để xem cách diễn giải có phù hợp hành vi chương trình không.
+1. **Identify the environment:** CPU architecture, 32/64-bit mode, Intel vs. AT&T syntax, ABI, and the tool that generated the output.
+2. **Locate function boundaries:** identify labels or symbols, entry points, `call` instructions, and `ret` instructions.
+3. **Identify data:** determine which registers likely hold parameters, where the return value goes, and which registers serve as addresses or counters.
+4. **Trace each instruction:** note which registers are read, which registers/memory are written, and which status flags may change.
+5. **Follow control flow:** trace conditional branches, unconditional branches, and target labels to reconstruct `if`, `else`, or loops.
+6. **Check memory operands:** analyze bracketed operands, data sizes, and address calculations.
+7. **Verify results:** use source code, debug info, or test runs with small inputs to verify whether your interpretation matches program behavior.
 
-Một bảng theo dõi ngắn thường giúp tránh nhầm lẫn:
+A short trace table often helps avoid confusion:
 
-| Vị trí | Lệnh | Giá trị trước lệnh | Tác động sau lệnh |
+| Location | Instruction | Values Before Instruction | Effect After Instruction |
 |---|---|---|---|
 | 0000 | `mov eax, edi` | `edi = a` | `eax = a` |
 | 0002 | `add eax, esi` | `eax = a`, `esi = b` | `eax = a + b` |
-| 0004 | `test eax, eax` | `eax = a + b` | Cập nhật cờ để kiểm tra tổng |
-| 0006 | `jle 0009` | Các cờ từ `test` | Nhảy tới 0009 nếu tổng không dương |
+| 0004 | `test eax, eax` | `eax = a + b` | Updates flags to check sum |
+| 0006 | `jle 0009` | Flags from `test` | Jumps to 0009 if sum is non-positive |
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-- **Cho rằng tên biến C vẫn tồn tại trong mã máy:** tên biến thường chỉ còn trong thông tin debug; mã máy thao tác trên thanh ghi và địa chỉ.
-- **Cho rằng `mov` luôn là phép gán biến:** `mov` chỉ chuyển dữ liệu giữa các toán hạng; ý nghĩa ở mức chương trình phụ thuộc dữ liệu đang đại diện cho điều gì.
-- **Cho rằng `cmp` lưu kết quả trừ:** `cmp` cập nhật cờ trạng thái để lệnh nhảy tiếp theo kiểm tra, không ghi hiệu vào toán hạng.
-- **Nhầm so sánh có dấu và không dấu:** `jl`/`jle` khác `jb`/`jbe`; cần xét kiểu dữ liệu và cách diễn giải giá trị.
-- **Cho rằng `lea` đọc bộ nhớ:** `lea` tính địa chỉ hiệu dụng, không tải nội dung tại địa chỉ đó.
-- **Cho rằng byte hiển thị là một số nguyên duy nhất:** chúng là mã hóa của các lệnh có ranh giới và độ dài phụ thuộc kiến trúc. Trên x86, lệnh có độ dài thay đổi.
-- **Cho rằng disassembly khôi phục chính xác mã nguồn:** nhiều thông tin cấp cao đã mất và tối ưu hóa có thể làm thay đổi cấu trúc.
+- **Assuming C variable names still exist in machine code:** variable names usually remain only in debug info; machine code operates on registers and addresses.
+- **Assuming `mov` is always a variable assignment:** `mov` merely transfers data between operands; program-level meaning depends on what the data represents.
+- **Assuming `cmp` stores the subtraction result:** `cmp` updates status flags for subsequent jump instructions to check, without writing the difference to an operand.
+- **Confusing signed and unsigned comparisons:** `jl`/`jle` differ from `jb`/`jbe`; data type and value interpretation must be considered.
+- **Assuming `lea` reads memory:** `lea` computes an effective address without loading contents from that address.
+- **Assuming displayed bytes are a single integer:** they are encodings of instructions whose boundaries and lengths depend on the architecture. On x86, instructions have variable length.
+- **Assuming disassembly exactly restores source code:** much high-level information is lost and optimizations can alter structure.
 
-## 12. Tự kiểm tra cách đọc
+## 12. Self-Check Reading Exercise
 
-Cho đoạn lệnh sau:
+Given the following snippet:
 
 ```asm
 mov eax, edi
@@ -237,13 +237,13 @@ mov eax, 10
 ret
 ```
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Sau `mov eax, edi`, giá trị nào được sao chép và nó nằm ở đâu?
-2. `cmp eax, 10` có ghi giá trị `eax - 10` vào `eax` không?
-3. Khi điều kiện `jle` đúng, CPU có thực hiện lệnh `mov eax, 10` hay bỏ qua nó?
-4. Với đầu vào 7 và 15, hàm trả về giá trị nào?
+1. After `mov eax, edi`, what value is copied and where does it reside?
+2. Does `cmp eax, 10` write `eax - 10` into `eax`?
+3. When the `jle` condition is true, does the CPU execute `mov eax, 10` or skip it?
+4. For inputs 7 and 15, what values does the function return?
 
-**Gợi ý:** `cmp` chỉ cập nhật cờ; `jle` nhảy khi giá trị được so sánh nhỏ hơn hoặc bằng theo cách có dấu. Với đầu vào 7, nhánh tới `.Lsmall` được thực hiện và giữ nguyên 7. Với đầu vào 15, CPU đi qua `mov eax, 10`, vì vậy giá trị trả về là 10.
+**Hint:** `cmp` only updates flags; `jle` jumps when the compared value is less than or equal under signed comparison. For input 7, the branch to `.Lsmall` is taken and 7 is preserved. For input 15, the CPU executes `mov eax, 10`, so the return value is 10.
 
-Khi đã đọc được thanh ghi, toán hạng bộ nhớ, cờ và nhánh, người học có thể giải thích một đoạn mã máy đơn giản đang lấy dữ liệu ở đâu, biến đổi dữ liệu như thế nào và quyết định bước thực thi tiếp theo ra sao. Đây là nền tảng để liên hệ hoạt động của CPU với mã nguồn, trình biên dịch và các lớp còn lại của hệ thống máy tính.
+Once you can read registers, memory operands, flags, and branches, you can explain where a simple machine-code snippet gets its data, how it transforms that data, and how it decides the next execution step. This is the foundation for connecting CPU operation with source code, compilers, and the remaining layers of computer systems.

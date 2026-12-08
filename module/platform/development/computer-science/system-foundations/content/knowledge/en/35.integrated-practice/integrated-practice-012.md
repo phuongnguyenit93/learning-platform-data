@@ -1,122 +1,122 @@
-# Thiết kế sơ đồ toàn hệ thống kèm giả định, ranh giới tin cậy và phương án phục hồi
+# Designing a Full-System Diagram with Assumptions, Trust Boundaries, and Recovery Plans
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học kết nối biểu diễn dữ liệu, CPU, bộ nhớ, hệ điều hành, lưu trữ, mạng, bảo mật, ảo hóa, container và hệ phân tán để giải thích hiệu năng, đồng bộ và độ tin cậy. Bài thực hành này tổng hợp các lớp đó trong một thiết kế hệ thống hoàn chỉnh. Nhiệm vụ là vẽ sơ đồ kiến trúc, ghi rõ giả định, xác định ranh giới tin cậy, lần theo luồng dữ liệu và mô tả cách hệ thống phục hồi khi một thành phần gặp sự cố.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners connect data representation, CPU, memory, operating systems, storage, networking, security, virtualization, containers, and distributed systems to explain performance, synchronization, and reliability. This lab synthesizes those layers into one complete system design. The task is to draw an architecture diagram, state explicit assumptions, identify trust boundaries, trace data flows, and describe how the system recovers when components fail.
 
-Mục tiêu không phải tạo ra sơ đồ có thật nhiều hộp. Một sơ đồ tốt giúp người đọc trả lời được: ai gửi dữ liệu cho ai, dữ liệu đi qua mạng nào, thành phần nào có quyền truy cập dữ liệu nhạy cảm, nơi nào là điểm lỗi, hệ thống phát hiện lỗi bằng cách nào và dịch vụ được khôi phục ra sao.
+The goal is not to create a diagram packed with as many boxes as possible. A good diagram helps readers answer: who sends data to whom, which network the data traverses, which components hold privileges over sensitive data, where failure points lie, how failures are detected, and how service is restored.
 
-## 1. Bối cảnh bài toán
+## 1. Problem Context
 
-Hãy thiết kế nền tảng bán hàng trực tuyến cho một cửa hàng có website và ứng dụng di động. Người dùng có thể xem sản phẩm, đăng nhập, tạo đơn hàng, thanh toán qua nhà cung cấp bên ngoài và theo dõi trạng thái giao hàng. Nhân viên cửa hàng quản lý danh mục, tồn kho và đơn hàng qua giao diện quản trị.
+Design an online retail platform for a store with a website and mobile app. Users can browse products, log in, place orders, pay through an external provider, and track shipping status. Store staff manage catalog, inventory, and orders via an admin interface.
 
-Hệ thống cần hỗ trợ các luồng chính:
+The system must support these primary flows:
 
-1. Khách hàng mở website hoặc ứng dụng và tải danh mục sản phẩm.
-2. Khách hàng đăng nhập, xem thông tin tài khoản và tạo đơn hàng.
-3. Hệ thống kiểm tra tồn kho, giữ hàng cho đơn và ghi nhận đơn hàng.
-4. Dịch vụ thanh toán bên ngoài xử lý thanh toán và gửi kết quả về hệ thống.
-5. Worker nền xử lý tác vụ sau khi đặt hàng, ví dụ gửi thông báo và yêu cầu chuẩn bị giao hàng.
-6. Nhân viên quản trị cập nhật sản phẩm, giá và trạng thái đơn.
+1. Customers open the website or app and load the product catalog.
+2. Customers log in, view account info, and place orders.
+3. The system checks inventory, reserves stock for the order, and persists the order.
+4. An external payment service processes payment and sends results back to the system.
+5. Background workers handle post-order tasks, such as notifications and fulfillment requests.
+6. Admin staff update products, prices, and order statuses.
 
-Đây là bài thiết kế tham khảo cho một hệ thống quy mô vừa. Khi làm bài, có thể thay đổi giả định nếu ghi rõ lý do và cập nhật các luồng, ranh giới tin cậy cùng phương án phục hồi tương ứng.
+This is a reference design for a medium-scale system. When completing the exercise, you may adjust assumptions provided you document the rationale and update flows, trust boundaries, and recovery plans accordingly.
 
-## 2. Ghi giả định trước khi vẽ
+## 2. Documenting Assumptions Before Drawing
 
-Sơ đồ chỉ có ý nghĩa khi người thiết kế nói rõ điều gì được giả định. Nếu không, người đọc có thể hiểu nhầm rằng một thành phần đã được triển khai hoặc một mục tiêu đã được bảo đảm.
+A diagram is meaningful only when the designer states what is assumed. Otherwise, readers may mistakenly assume a component is already deployed or a target is guaranteed.
 
-| Nhóm | Giả định minh họa | Ảnh hưởng tới thiết kế |
+| Category | Illustrative assumption | Impact on design |
 |---|---|---|
-| Phạm vi triển khai | Một khu vực địa lý, triển khai qua hai vùng sẵn sàng (availability zones) | Có dự phòng khi một vùng sẵn sàng gặp sự cố; chưa giải quyết thảm họa toàn khu vực |
-| Tải | Khoảng 100 request/giây ở giờ cao điểm, có đợt tăng tải ngắn khi khuyến mãi | API cần scale ngang; phải giới hạn hàng đợi và kết nối DB |
-| Dữ liệu | Danh mục đọc nhiều; đơn hàng và tồn kho cần cập nhật nhất quán | Có thể cache danh mục; ghi đơn hàng qua DB chính và transaction |
-| Độ trễ | p95 của API đọc mục tiêu dưới 300 ms trong điều kiện tải đã thống nhất | Cần đo theo endpoint và tách thời gian chờ DB, mạng, ứng dụng |
-| Sẵn sàng | Mục tiêu dịch vụ 99,9% theo tháng; RTO cơ sở dữ liệu không quá 60 phút | Cần giám sát, backup, standby và diễn tập phục hồi |
-| Mất dữ liệu | RPO mục tiêu không quá 5 phút cho dữ liệu đơn hàng đã commit | Cần xác định chế độ replication và lưu trữ WAL/log đáp ứng mục tiêu |
-| Thanh toán | Nhà cung cấp thanh toán là hệ thống bên ngoài; không lưu số thẻ đầy đủ | Chỉ lưu mã tham chiếu/token và trạng thái giao dịch cần thiết |
-| Xác thực | Dùng nhà cung cấp danh tính hỗ trợ OIDC; API tự kiểm tra token | Có ranh giới tin cậy riêng với identity provider và quản lý khóa |
-| Khôi phục | Có backup mã hóa, lưu tách quyền truy cập và kiểm thử restore định kỳ | Backup phải tồn tại ngoài miền lỗi của DB chính |
-| Vận hành | Có đội ngũ trực, theo dõi metric/log/trace và quản lý cấu hình tập trung | Cần phân quyền vận hành và quy trình xử lý sự cố |
+| Deployment scope | Single geographic region deployed across two availability zones | Tolerates single-AZ outage; does not address full-region disaster |
+| Load | Roughly 100 req/s at peak, with short promo spikes | APIs need horizontal scaling; queues and DB connections must be bounded |
+| Data | Catalog is read-heavy; orders and inventory require consistent updates | Catalog can be cached; order writes go through DB primary and transactions |
+| Latency | Target read API p95 under 300 ms under agreed load | Must measure per endpoint and separate DB, network, and app wait times |
+| Availability | 99.9% monthly service target; database RTO at most 60 minutes | Requires monitoring, backups, standby, and recovery drills |
+| Data loss | Target RPO at most 5 minutes for committed order data | Must choose replication and WAL/log archiving meeting that target |
+| Payments | External payment provider; never store full card numbers | Store only reference tokens/IDs and required transaction states |
+| Authentication | Identity provider supporting OIDC; APIs validate tokens | Dedicated trust boundary with identity provider and key management |
+| Recovery | Encrypted backups stored with isolated access and periodic restore tests | Backups must reside outside DB primary's failure domain |
+| Operations | On-call team, centralized metrics/logs/traces, and config management | Requires operational RBAC and incident response runbooks |
 
-Các con số trên chỉ là giả định cho bài tập, không phải cam kết hiệu năng hay cấu hình mặc định. Ví dụ, RPO 5 phút chỉ đạt được nếu cơ chế sao chép hoặc lưu log thực tế bảo vệ dữ liệu trong giới hạn đó; một bản backup mỗi ngày không đáp ứng RPO này. Nếu tổ chức không cần RPO thấp như vậy, có thể chọn thiết kế đơn giản hơn và chấp nhận mất nhiều dữ liệu hơn khi khôi phục.
+These numbers are illustrative exercise assumptions, not default guarantees or configurations. For instance, a 5-minute RPO holds only if actual replication or log archiving protects data within that window; a daily backup does not meet this RPO. If an organization does not need such a low RPO, a simpler design accepting greater data loss on recovery may be chosen.
 
-### Phân biệt các mục tiêu phục hồi
+### Distinguishing recovery objectives
 
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để khôi phục dịch vụ sau sự cố.
-- **RPO (Recovery Point Objective):** khoảng dữ liệu tối đa có thể mất, tính lùi từ thời điểm sự cố.
-- **SLO (Service Level Objective):** mục tiêu đo lường mức dịch vụ, chẳng hạn tỷ lệ request thành công hoặc độ trễ p95.
+- **RTO (Recovery Time Objective):** target maximum duration to restore service after an incident.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss interval, measured backward from the failure instant.
+- **SLO (Service Level Objective):** measurable service target, such as success rate or p95 latency.
 
-RTO và RPO phải được xác định theo từng loại dữ liệu hoặc dịch vụ. Website danh mục có thể chấp nhận phục hồi chậm hơn vài phút so với luồng ghi nhận đơn hàng. Không nên gán một con số chung cho mọi thành phần mà không xem tác động nghiệp vụ.
+RTO and RPO must be defined per data class or service. A catalog website can tolerate slightly slower recovery than the order-intake pipeline. Never assign one blanket number to every component without analyzing business impact.
 
-## 3. Yêu cầu chức năng và phi chức năng
+## 3. Functional and Non-Functional Requirements
 
-Trước khi chọn công nghệ, hãy chuyển yêu cầu nghiệp vụ thành các điều kiện có thể kiểm tra.
+Before choosing technologies, translate business needs into testable requirements.
 
-### Yêu cầu chức năng
+### Functional requirements
 
-- Người dùng xem danh mục, tìm kiếm sản phẩm và xem chi tiết.
-- Người dùng xác thực và chỉ xem dữ liệu tài khoản của mình.
-- Một đơn hàng phải giữ được giá, số lượng và trạng thái tại thời điểm đặt.
-- Không được bán vượt tồn kho theo chính sách của cửa hàng.
-- Mỗi yêu cầu thanh toán phải có mã định danh để tránh thu tiền lặp khi retry.
-- Kết quả thanh toán và trạng thái giao hàng được cập nhật theo luồng có thể truy vết.
-- Nhân viên chỉ thực hiện thao tác quản trị phù hợp với vai trò.
+- Users browse catalogs, search products, and view details.
+- Users authenticate and access only their own account data.
+- An order preserves prices, quantities, and status at placement time.
+- Overselling beyond inventory policy is forbidden.
+- Every payment request carries an identifier to prevent duplicate charges on retry.
+- Payment results and shipping statuses update via traceable flows.
+- Staff perform only admin actions authorized for their roles.
 
-### Yêu cầu phi chức năng
+### Non-functional requirements
 
-- **Hiệu năng:** đo p50/p95/p99, thông lượng và thời gian chờ theo từng endpoint.
-- **Khả năng mở rộng:** API và worker có thể tăng số instance độc lập; DB được bảo vệ bằng giới hạn kết nối.
-- **Tính nhất quán:** ghi đơn hàng và giữ tồn kho trong một transaction; trạng thái thanh toán được cập nhật qua sự kiện có kiểm soát.
-- **Bảo mật:** mã hóa dữ liệu trên đường truyền và khi lưu; phân quyền tối thiểu; bí mật không nằm trong mã nguồn hoặc image container.
-- **Độ tin cậy:** có timeout, retry có giới hạn, idempotency, backup và quy trình phục hồi.
-- **Khả năng quan sát:** request có correlation ID; metric, log và trace giúp lần theo sự cố qua nhiều thành phần.
-- **Khả năng vận hành:** có health check, triển khai có kiểm soát, rollback và tài liệu xử lý sự cố.
+- **Performance:** measure p50/p95/p99, throughput, and wait times per endpoint.
+- **Scalability:** APIs and workers scale instances independently; DB is protected by connection caps.
+- **Consistency:** order creation and inventory reservation occur in one transaction; payment status updates via controlled events.
+- **Security:** encrypt data in transit and at rest; least privilege; no secrets inside source code or container images.
+- **Reliability:** timeouts, bounded retries, idempotency, backups, and documented recovery procedures.
+- **Observability:** requests carry correlation IDs; metrics, logs, and traces follow incidents across components.
+- **Operability:** health checks, controlled deployments, rollbacks, and incident runbooks.
 
-## 4. Sơ đồ kiến trúc tổng thể
+## 4. Overall Architecture Diagram
 
-Sơ đồ dưới đây minh họa một triển khai trong hai vùng sẵn sàng. Các đường biên nét đứt biểu thị những vùng tin cậy khác nhau. Đây là sơ đồ logic: khi triển khai thực tế, một số hộp có thể là dịch vụ quản lý của nhà cung cấp cloud hoặc sản phẩm nội bộ.
+The diagram below illustrates a deployment across two availability zones. Dashed boundaries denote distinct trust zones. This is a logical diagram: in real deployments, some boxes may be cloud-managed services or internal systems.
 
 ```mermaid
 flowchart TB
-    subgraph B0[TB-0: Thiết bị và mạng công cộng - không tin cậy]
-        U[Trình duyệt / ứng dụng di động]
-        A[Nhân viên quản trị]
+    subgraph B0[TB-0: Public devices and networks - untrusted]
+        U[Browser / mobile app]
+        A[Admin staff]
     end
 
-    subgraph B1[TB-1: Biên công khai]
-        DNS[DNS công khai]
-        WAF[CDN / WAF / bộ cân bằng tải]
+    subgraph B1[TB-1: Public edge]
+        DNS[Public DNS]
+        WAF[CDN / WAF / load balancer]
     end
 
-    subgraph B2[TB-2: Mạng ứng dụng riêng]
+    subgraph B2[TB-2: Private application network]
         GW[Ingress / API gateway]
-        subgraph AZ1[Vùng sẵn sàng A]
+        subgraph AZ1[Availability Zone A]
             API1[API container A]
             WK1[Worker container A]
         end
-        subgraph AZ2[Vùng sẵn sàng B]
+        subgraph AZ2[Availability Zone B]
             API2[API container B]
             WK2[Worker container B]
         end
         Q[Message broker / queue]
         R[Outbox relay]
-        CACHE[Cache danh mục]
+        CACHE[Catalog cache]
     end
 
-    subgraph B3[TB-3: Mạng dữ liệu riêng]
+    subgraph B3[TB-3: Private data network]
         DBP[(DB primary)]
         DBS[(DB standby / replica)]
         OBJ[(Object storage)]
-        BK[(Backup mã hóa / PITR logs)]
+        BK[(Encrypted backup / PITR logs)]
     end
 
-    subgraph B4[TB-4: Hệ thống đối tác bên ngoài]
+    subgraph B4[TB-4: External partner systems]
         IDP[Identity provider / OIDC]
         PAY[Payment provider]
-        SHIP[Đối tác giao hàng]
+        SHIP[Shipping partner]
     end
 
-    subgraph B5[TB-5: Mặt phẳng vận hành hạn chế quyền]
+    subgraph B5[TB-5: Restricted operations plane]
         OBS[Metrics / logs / traces / alerting]
-        SEC[Secrets / KMS / cấu hình]
+        SEC[Secrets / KMS / configuration]
         OPS[Admin bastion / CI-CD]
     end
 
@@ -129,16 +129,16 @@ flowchart TB
     WAF --> GW
     GW --> API1
     GW --> API2
-    API1 -->|TLS nội bộ| DBP
-    API2 -->|TLS nội bộ| DBP
+    API1 -->|Internal TLS| DBP
+    API2 -->|Internal TLS| DBP
     API1 --> CACHE
     API2 --> CACHE
     DBP -->|Outbox records| R
     R -->|Publish events| Q
     Q --> WK1
     Q --> WK2
-    WK1 -->|TLS nội bộ| DBP
-    WK2 -->|TLS nội bộ| DBP
+    WK1 -->|Internal TLS| DBP
+    WK2 -->|Internal TLS| DBP
     DBP -->|Replication| DBS
     DBP -->|Backup / WAL archive| BK
     API1 --> OBJ
@@ -165,57 +165,57 @@ flowchart TB
     OPS -.-> SEC
 ```
 
-### Cách đọc sơ đồ
+### How to read the diagram
 
-- Người dùng tra cứu DNS công khai để nhận địa chỉ của lớp biên, sau đó gửi HTTPS tới WAF/CDN. WAF/CDN có thể lọc request, chống một số kiểu tấn công web và cache nội dung công khai.
-- Ingress/API gateway định tuyến request vào các instance API trong mạng riêng. API được triển khai ở ít nhất hai vùng sẵn sàng để một vùng có thể tiếp tục phục vụ khi vùng kia lỗi.
-- API xử lý nghiệp vụ đồng bộ và ghi dữ liệu có thẩm quyền vào DB primary. Cache chỉ giữ dữ liệu có thể tái tạo hoặc có chính sách hết hạn rõ ràng.
-- API ghi sự kiện outbox cùng transaction nghiệp vụ trong DB; outbox relay publish event sang message broker để worker xử lý tác vụ nền. Worker có thể gọi đối tác thanh toán hoặc giao hàng mà không giữ request HTTP của người dùng mở trong suốt quá trình.
-- DB standby nhận replication từ primary. Backup và log phục hồi được lưu ở kho riêng với quyền truy cập tách biệt.
-- Identity provider và payment provider là hệ thống bên ngoài; chúng nằm ngoài ranh giới tin cậy của ứng dụng.
-- Hệ thống quan sát, quản lý bí mật và CI/CD thuộc mặt phẳng vận hành. Quyền truy cập vào chúng phải được giới hạn và ghi nhật ký.
+- Users query public DNS for the edge address, then send HTTPS to the WAF/CDN. WAF/CDN filters requests, blocks common web attacks, and caches public content.
+- Ingress/API gateway routes requests to API instances inside the private network. APIs deploy across at least two availability zones so one zone continues serving if the other fails.
+- APIs handle synchronous business logic and write authoritative data to DB primary. Caches hold only regenerable data or data with clear expiration policies.
+- APIs write outbox events inside the same DB business transaction; an outbox relay publishes events to the message broker so workers process background tasks. Workers can call payment or shipping partners without holding user HTTP requests open throughout.
+- DB standby receives replication from primary. Backups and recovery logs are stored in a separate store with isolated access permissions.
+- The identity provider and payment provider are external systems sitting outside the application's trust boundary.
+- Observability, secrets management, and CI/CD belong to the operations plane. Access to them must be restricted and audited.
 
-Sơ đồ cần được cập nhật nếu thiết kế thực tế dùng một DB duy nhất không có standby, không có broker, hoặc không có nhiều vùng sẵn sàng. Không nên vẽ thành phần như thể đã có nếu chưa nằm trong phạm vi triển khai.
+Update the diagram if an actual deployment uses a single DB without standby, lacks a broker, or spans only one availability zone. Never draw components as if they exist when outside actual deployment scope.
 
-## 5. Ranh giới tin cậy và kiểm soát truy cập
+## 5. Trust Boundaries and Access Controls
 
-**Ranh giới tin cậy (trust boundary)** là điểm mà dữ liệu hoặc lệnh đi từ một vùng có mức tin cậy, quyền kiểm soát hoặc chủ thể khác sang vùng khác. Mỗi lần vượt ranh giới cần xác thực, kiểm tra đầu vào, giới hạn quyền và ghi nhận hoạt động phù hợp.
+A **trust boundary** is where data or commands cross from a zone with one trust level, control scope, or principal to another. Every crossing requires authentication, input validation, least-privilege authorization, and appropriate auditing.
 
-| Ranh giới | Luồng đi qua | Rủi ro chính | Kiểm soát cần có |
+| Boundary | Traffic crossing | Primary risks | Required controls |
 |---|---|---|---|
-| TB-0 → TB-1: Internet tới biên | HTTPS request từ khách hàng và quản trị viên | Bot, DDoS, request độc hại, dò mật khẩu, lạm dụng API | TLS, WAF/rate limit, bảo vệ DDoS, kiểm tra kích thước request, xác thực quản trị mạnh |
-| TB-1 → TB-2: Biên tới ứng dụng | Request đã qua lớp biên | Giả mạo header, truy cập trực tiếp backend, lạm dụng endpoint nội bộ | Chỉ cho phép ingress gọi API; kiểm tra header tin cậy; xác thực service-to-service |
-| TB-2 → TB-3: Ứng dụng tới dữ liệu | SQL, cache, message, object storage | Lộ dữ liệu, SQL injection, truy cập quá quyền, xóa hoặc sửa nhầm | Private network, TLS, parameterized query, IAM/DB role tối thiểu, audit log, mã hóa lưu trữ |
-| TB-2 → TB-4: Ứng dụng tới đối tác | OIDC, payment API, shipping API, webhook | Token bị lộ, endpoint giả, webhook giả, đối tác gián đoạn | TLS, xác minh issuer/audience, quản lý secrets, chữ ký webhook, timeout và idempotency |
-| TB-5 → các vùng khác: Vận hành | SSH/console, CI/CD, secrets, cấu hình | Chiếm quyền quản trị, thay đổi trái phép, rò rỉ khóa | MFA, quyền theo vai trò, bastion/VPN, phê duyệt thay đổi, audit, khóa ngắn hạn |
-| TB-3 → backup riêng | Dữ liệu DB và log phục hồi | Ransomware hoặc tài khoản DB xóa cả backup | Tài khoản backup riêng, mã hóa, immutable retention, kiểm thử restore |
+| TB-0 → TB-1: Internet to edge | HTTPS requests from customers and admins | Bots, DDoS, malicious requests, credential stuffing, API abuse | TLS, WAF/rate limits, DDoS protection, request size validation, strong admin auth |
+| TB-1 → TB-2: Edge to application | Requests past edge layer | Header spoofing, direct backend access, internal endpoint abuse | Allow only ingress to call APIs; validate trusted headers; service-to-service auth |
+| TB-2 → TB-3: Application to data | SQL, cache, messages, object storage | Data leak, SQL injection, over-privileged access, accidental modification/deletion | Private network, TLS, parameterized queries, least-privilege IAM/DB roles, audit logs, encryption at rest |
+| TB-2 → TB-4: Application to partners | OIDC, payment API, shipping API, webhooks | Leaked tokens, spoofed endpoints, forged webhooks, partner outages | TLS, issuer/audience checks, secrets management, webhook signatures, timeouts, idempotency |
+| TB-5 → other zones: Operations | SSH/console, CI/CD, secrets, config | Admin takeover, unauthorized changes, key leakage | MFA, RBAC, bastion/VPN, change approvals, audit logs, short-lived credentials |
+| TB-3 → isolated backups | DB data and recovery logs | Ransomware or DB account deleting backups too | Separate backup credentials, encryption, immutable retention, restore tests |
 
-Không nên xem mạng riêng là bằng chứng rằng mọi request bên trong đều đáng tin. Một container bị xâm nhập có thể gửi truy vấn hoặc request độc hại tới thành phần khác nếu quyền mạng và quyền ứng dụng quá rộng. Mỗi dịch vụ cần danh tính riêng, chỉ được truy cập tài nguyên và hành động cần cho nhiệm vụ của nó.
+Never treat a private network as proof that all internal requests are trustworthy. A compromised container can issue malicious queries or requests to other components if network and application permissions are overly broad. Each service needs its own identity and access strictly to resources and actions needed for its role.
 
-### Phân loại dữ liệu
+### Data classification
 
-| Loại dữ liệu | Ví dụ | Cách xử lý |
+| Data class | Examples | Handling |
 |---|---|---|
-| Công khai | Tên sản phẩm, mô tả, ảnh đã duyệt | Có thể cache công khai; vẫn kiểm soát tính toàn vẹn và nguồn phát hành |
-| Nội bộ | Trạng thái xử lý kho, báo cáo vận hành | Chỉ cho tài khoản và dịch vụ nội bộ có quyền |
-| Cá nhân | Tên, email, địa chỉ giao hàng | Hạn chế truy cập, mã hóa khi truyền/lưu, chỉ log dữ liệu cần thiết |
-| Nhạy cảm về xác thực | Mật khẩu băm, token, khóa API, session secret | Dùng thuật toán và kho bí mật phù hợp; không ghi vào log hoặc image |
-| Thanh toán | Payment token, mã giao dịch của đối tác | Hạn chế phạm vi lưu; không lưu dữ liệu thẻ đầy đủ nếu không có yêu cầu và kiểm soát chuyên biệt |
-| Sao lưu | Snapshot DB, WAL, object version | Mã hóa, giới hạn quyền, lưu tách miền lỗi và kiểm soát thời hạn |
+| Public | Product names, descriptions, approved images | Safe to cache publicly; still control integrity and publishing origin |
+| Internal | Warehouse status, operational reports | Restricted to authorized internal accounts and services |
+| Personal | Names, emails, shipping addresses | Restricted access, encrypted in transit/at rest, minimize logging |
+| Auth-sensitive | Password hashes, tokens, API keys, session secrets | Appropriate algorithms and secret stores; never log or bake into images |
+| Payment | Payment tokens, partner transaction IDs | Minimize storage scope; never store full card data without dedicated controls |
+| Backups | DB snapshots, WAL, object versions | Encrypted, restricted permissions, stored across failure domains, retention controlled |
 
-## 6. Luồng truy cập và luồng đặt hàng
+## 6. Web Access and Order Placement Flows
 
-### Truy cập website
+### Website access
 
-1. Trình duyệt phân tích URL HTTPS và tra cứu DNS nếu chưa có kết quả phù hợp trong cache.
-2. Trình duyệt thiết lập TCP/TLS cho HTTP/1.1 hoặc HTTP/2, hoặc QUIC/TLS 1.3 cho HTTP/3 nếu được hỗ trợ.
-3. WAF/CDN kiểm tra request và có thể trả nội dung tĩnh từ cache. Request động được chuyển tới API gateway.
-4. API xác thực token, kiểm tra quyền và truy vấn cache hoặc DB primary theo loại dữ liệu.
-5. API trả status, header và body HTTP. Trình duyệt tiếp tục tải tài nguyên tĩnh hoặc gọi API khác.
+1. Browser parses the HTTPS URL and queries DNS if no valid cached entry exists.
+2. Browser establishes TCP/TLS for HTTP/1.1 or HTTP/2, or QUIC/TLS 1.3 for HTTP/3 if supported.
+3. WAF/CDN inspects the request and may serve static content from cache. Dynamic requests forward to the API gateway.
+4. API validates token, checks authorization, and queries cache or DB primary depending on data type.
+5. API returns HTTP status, headers, and body. Browser continues fetching static assets or calling additional APIs.
 
-### Đặt hàng và thanh toán
+### Order placement and payment
 
-Đặt hàng là luồng quan trọng vì cần tránh ghi nhận đơn trùng, bán vượt tồn kho hoặc thu tiền hai lần. Một thiết kế tham khảo:
+Order placement is critical because duplicate orders, overselling stock, and double charging must be prevented. A reference design:
 
 ```mermaid
 sequenceDiagram
@@ -228,421 +228,421 @@ sequenceDiagram
     participant P as Payment Provider
 
     C->>API: POST /orders + idempotency key
-    API->>API: Xác thực token, kiểm tra request
+    API->>API: Validate token, validate request
     API->>DB: BEGIN transaction
-    API->>DB: Kiểm tra/giữ tồn kho, tạo order PENDING
-    API->>DB: Ghi event vào outbox
+    API->>DB: Check/reserve inventory, create PENDING order
+    API->>DB: Write event to outbox
     API->>DB: COMMIT
     API-->>C: 202 Accepted + order ID
-    R->>DB: Đọc outbox chưa phát
+    R->>DB: Read unpublished outbox
     R->>Q: Publish OrderCreated
     Q-->>R: ACK publish
-    R->>DB: Đánh dấu event đã phát
+    R->>DB: Mark event published
     Q->>W: Deliver OrderCreated
-    W->>P: Create payment với idempotency key
-    P-->>W: Payment reference / kết quả tạm thời
-    W->>DB: Cập nhật trạng thái thanh toán
-    W->>Q: ACK message sau khi lưu kết quả
-    P-->>API: Webhook kết quả cuối cùng (nếu có)
-    API->>API: Xác minh chữ ký và chống xử lý lặp
-    API->>DB: Cập nhật trạng thái order/payment
+    W->>P: Create payment with idempotency key
+    P-->>W: Payment reference / provisional result
+    W->>DB: Update payment status
+    W->>Q: ACK message after saving result
+    P-->>API: Final result webhook (if used)
+    API->>API: Verify signature and deduplicate
+    API->>DB: Update order/payment status
 ```
 
-Sơ đồ là một luồng logic. Tùy nhà cung cấp thanh toán, kết quả có thể đến ngay trong API response, qua webhook hoặc cả hai. Hệ thống cần định nghĩa trạng thái đơn hàng rõ ràng, ví dụ `PENDING_PAYMENT`, `PAID`, `PAYMENT_FAILED`, `CANCELLED` và `FULFILLING`.
+This diagram illustrates a logical flow. Depending on the payment provider, outcomes may return synchronously in the API response, asynchronously via webhook, or both. The system must define clear order states, such as `PENDING_PAYMENT`, `PAID`, `PAYMENT_FAILED`, `CANCELLED`, and `FULFILLING`.
 
-### Vì sao dùng transactional outbox?
+### Why use a transactional outbox?
 
-Nếu API commit đơn hàng vào DB rồi mới gửi message, tiến trình có thể bị dừng giữa hai thao tác. Khi đó đơn hàng tồn tại nhưng event không được gửi. Nếu gửi message trước rồi transaction DB rollback, worker có thể xử lý một đơn hàng chưa tồn tại.
+If the API commits an order to the DB and only then sends a message, the process can stop between those two steps. The order then exists without an event ever being sent. If it sends the message first and then the DB transaction rolls back, the worker may process a nonexistent order.
 
-Transactional outbox giải quyết khoảng trống này bằng cách ghi dữ liệu nghiệp vụ và bản ghi event trong cùng transaction DB. Một relay đọc outbox và publish event sau commit. Relay có thể publish lặp nếu bị dừng sau khi broker nhận message nhưng trước khi DB đánh dấu event đã gửi; vì vậy consumer vẫn cần idempotency.
+A transactional outbox closes this gap by writing business data and the event record in the same DB transaction. A relay reads the outbox and publishes events post-commit. The relay may double-publish if stopped after the broker accepts a message yet before the DB marks it sent; therefore consumers still need idempotency.
 
-Message broker thường cung cấp giao nhận ít nhất một lần (at-least-once) trong cấu hình phổ biến. Ứng dụng không nên giả định message chỉ đến đúng một lần. Consumer lưu event ID hoặc idempotency key đã xử lý, thực hiện thay đổi trạng thái có điều kiện và chỉ ACK khi kết quả đã được lưu bền vững. Nếu xử lý lỗi tạm thời, message có thể được retry; lỗi không thể khắc phục sau số lần thử giới hạn nên được đưa vào dead-letter queue để điều tra.
+Message brokers commonly provide at-least-once delivery under standard configurations. Applications must not assume messages arrive strictly once. Consumers record processed event IDs or idempotency keys, perform conditional state transitions, and ACK only once results are durably stored. Transient errors can be retried; unrecoverable errors after bounded retries should move to a dead-letter queue for investigation.
 
-### Xử lý thanh toán không chắc chắn
+### Handling uncertain payment outcomes
 
-Một timeout khi gọi payment provider không chứng minh giao dịch đã thất bại. Đối tác có thể đã nhận yêu cầu và thu tiền nhưng phản hồi bị mất trên mạng. Worker cần truy vấn trạng thái theo payment reference hoặc gửi lại cùng idempotency key theo hợp đồng của nhà cung cấp. Không tạo một giao dịch thanh toán mới với key khác chỉ vì request trước bị timeout.
+A timeout calling the payment provider does not prove the transaction failed. The partner may have accepted the request and charged the customer while the response was lost on the network. The worker must query status using the payment reference or resend with the same idempotency key per provider contract. Never initiate a brand-new payment transaction with a different key merely because the previous request timed out.
 
-Không giữ transaction DB mở trong lúc chờ API thanh toán. Ghi trạng thái `PENDING_PAYMENT`, commit, sau đó worker gọi đối tác. Khi nhận kết quả, worker hoặc webhook cập nhật trạng thái trong một transaction mới. Nếu thanh toán thất bại, quy trình nghiệp vụ có thể giải phóng tồn kho bằng một thao tác bù (compensating action) có kiểm soát.
+Never hold a DB transaction open while waiting on external payment APIs. Save `PENDING_PAYMENT`, commit, and then let the worker call the partner. Upon receiving results, the worker or webhook updates state in a new transaction. If payment fails, business workflows can release reserved inventory via a controlled compensating action.
 
-## 7. Gắn các lớp hệ thống vào kiến trúc
+## 7. Mapping System Layers onto the Architecture
 
-Sơ đồ toàn hệ thống cần cho thấy thành phần logic dựa trên tài nguyên vật lý và hệ điều hành nào.
+A full-system diagram must show which physical and OS resources each logical component rests upon.
 
-| Lớp nền tảng | Thành phần trong thiết kế | Điều cần mô tả |
+| Foundation layer | Components in design | What to document |
 |---|---|---|
-| CPU và xử lý | API, worker, DB engine, broker | Số vCPU, mức đồng thời, giới hạn CPU và điểm bão hòa |
-| Bộ nhớ | Heap ứng dụng, cache, buffer DB, page cache hệ điều hành | Giới hạn RAM, memory pressure, swap và nguy cơ OOM |
-| Hệ điều hành | VM/node chạy container, process, thread, scheduler | Giới hạn file descriptor, thread, cgroup và cập nhật bảo mật |
-| Lưu trữ | Volume DB, WAL, object storage, backup | Độ bền, IOPS, latency, encryption, retention và restore |
-| Mạng | VPC/subnet, route, firewall, TCP/QUIC, DNS | Đường đi, cổng cho phép, timeout, TLS và vùng lỗi mạng |
-| Ảo hóa/container | VM, container image, runtime, orchestrator | Resource request/limit, health check, rollout và isolation |
-| Dữ liệu | DB, cache, queue, object store | Nguồn dữ liệu có thẩm quyền, consistency, TTL và idempotency |
-| Quan sát | Metrics, logs, traces, alerting | Correlation ID, dashboard, ngưỡng cảnh báo và lưu trữ log |
+| CPU & compute | API, workers, DB engine, broker | vCPU counts, concurrency levels, CPU limits, saturation points |
+| Memory | App heaps, caches, DB buffers, OS page cache | RAM limits, memory pressure, swap, OOM risks |
+| Operating system | VM/nodes running containers, processes, threads, scheduler | File descriptor limits, threads, cgroups, security updates |
+| Storage | DB volumes, WAL, object storage, backups | Durability, IOPS, latency, encryption, retention, restore |
+| Networking | VPC/subnets, routes, firewalls, TCP/QUIC, DNS | Paths, allowed ports, timeouts, TLS, network failure domains |
+| Virtualization/containers | VMs, container images, runtime, orchestrator | Resource requests/limits, health checks, rollouts, isolation |
+| Data | DB, cache, queue, object store | Authoritative sources, consistency, TTLs, idempotency |
+| Observability | Metrics, logs, traces, alerting | Correlation IDs, dashboards, alert thresholds, log retention |
 
-### Máy ảo và container
+### Virtual machines and containers
 
-Một lựa chọn phổ biến là chạy container API và worker trên các VM hoặc node quản lý bởi orchestrator. Container đóng gói ứng dụng và thư viện cần thiết; kernel của host vẫn quản lý process, memory, network và filesystem. Container không phải VM đầy đủ và không tự tạo ra một kernel độc lập.
+A common choice runs API and worker containers on VMs or nodes managed by an orchestrator. Containers package the application and required libraries; the host kernel still manages processes, memory, networking, and filesystems. A container is not a full VM and does not create an independent kernel.
 
-Nên đặt CPU/memory request và limit phù hợp với tải. Limit quá thấp có thể gây throttling CPU hoặc OOM kill; không có giới hạn có thể để một worker chiếm tài nguyên của các workload khác. Dữ liệu DB cần lưu trên volume bền vững hoặc dịch vụ DB quản lý; filesystem writable của container thường được xem là tạm thời và không nên là nơi duy nhất lưu đơn hàng.
+Configure CPU/memory requests and limits suited to load. Too-low limits cause CPU throttling or OOM kills; missing limits allow one worker to starve sibling workloads. DB data must reside on persistent volumes or a managed DB service; a container's writable layer is normally ephemeral and must never be the sole store for orders.
 
-### Tách dữ liệu bền vững và dữ liệu có thể tái tạo
+### Separating durable data from regenerable data
 
-- DB primary lưu trạng thái nghiệp vụ có thẩm quyền.
-- Cache lưu dữ liệu có thể nạp lại từ DB hoặc nguồn gốc khác; cache mất không được làm mất đơn hàng.
-- Queue lưu event đang chờ xử lý; cần cấu hình durability, replication, retention và dead-letter.
-- Object storage giữ ảnh sản phẩm, tài liệu hoặc file tải lên; cần versioning và lifecycle policy phù hợp.
-- Backup giữ bản sao phục hồi độc lập với DB đang chạy.
+- DB primary stores authoritative business state.
+- Cache holds data reloadable from the DB or origin; losing cache must never lose orders.
+- Queue holds events awaiting processing; requires proper durability, replication, retention, and dead-letter settings.
+- Object storage holds product images, documents, or uploads; requires versioning and lifecycle policies.
+- Backups preserve recovery copies independent of the live DB.
 
-## 8. Mạng và giao thức giữa các thành phần
+## 8. Networking and Protocols Between Components
 
-Vẽ đường mạng rõ ràng để người đọc biết thành phần nào được phép nói chuyện với thành phần nào.
+Draw explicit network paths so readers know which components are allowed to communicate with which.
 
-| Nguồn | Đích | Giao thức minh họa | Quy tắc |
+| Source | Destination | Illustrative protocol | Rules |
 |---|---|---|---|
-| Trình duyệt/ứng dụng | WAF/CDN | HTTPS qua TCP/TLS hoặc QUIC/HTTP/3 | Chỉ cổng công khai cần thiết; chứng thư hợp lệ |
-| WAF/CDN | Ingress | HTTPS hoặc kết nối riêng có xác thực | Backend không nhận truy cập Internet trực tiếp |
-| API | DB primary | Giao thức DB qua TLS | Chỉ subnet/service identity cần thiết; pool có giới hạn |
-| API | Cache | Giao thức cache qua mạng riêng/TLS nếu hỗ trợ | Không cho Internet truy cập trực tiếp |
-| API/worker | Broker | Giao thức broker có TLS và xác thực | Tách quyền publish và consume theo topic/queue |
-| Worker | Payment/shipping provider | HTTPS API | Timeout, retry có giới hạn, idempotency và kiểm tra chứng thư |
-| DB primary | DB standby | Kênh replication được bảo vệ | Chỉ cho phép node/port replication đã định danh |
-| DB/backup agent | Object/backup storage | HTTPS hoặc giao thức lưu trữ riêng | Tài khoản backup chỉ có quyền cần thiết |
-| Node/container | Hệ thống quan sát | Agent/exporter hoặc OTLP | Không gửi secrets hoặc dữ liệu cá nhân không cần thiết |
+| Browser/app | WAF/CDN | HTTPS over TCP/TLS or QUIC/HTTP/3 | Only required public ports; valid certificates |
+| WAF/CDN | Ingress | HTTPS or authenticated private link | Backends never accept direct Internet traffic |
+| API | DB primary | DB protocol over TLS | Restricted to required subnets/identities; bounded pool |
+| API | Cache | Cache protocol over private network/TLS if supported | No direct Internet exposure |
+| API/worker | Broker | Broker protocol with TLS and auth | Separate publish and consume permissions per topic/queue |
+| Worker | Payment/shipping provider | HTTPS API | Timeouts, bounded retries, idempotency, certificate verification |
+| DB primary | DB standby | Protected replication channel | Allow only identified replication nodes/ports |
+| DB/backup agent | Object/backup storage | HTTPS or dedicated storage protocol | Backup principal holds minimal required permissions |
+| Node/container | Observability system | Agent/exporter or OTLP | Do not ship secrets or unnecessary personal data |
 
-Không nên mở toàn bộ subnet cho mọi cổng chỉ để các thành phần “dễ kết nối”. Quy tắc mạng nên theo hướng mặc định từ chối, sau đó cho phép các luồng cần thiết. Cần tính cả lưu lượng trả về, health check, DNS, đồng bộ thời gian và đường quản trị.
+Never open entire subnets on all ports just so components "connect easily." Network rules should default-deny and explicitly permit required flows. Account for return traffic, health checks, DNS, time synchronization, and administrative paths.
 
-### DNS, TLS và đồng bộ thời gian
+### DNS, TLS, and time synchronization
 
-DNS giúp client tìm địa chỉ dịch vụ, nhưng DNS cache và TTL cần được tính đến khi thay endpoint. TLS bảo vệ kênh truyền; dịch vụ nội bộ có thể dùng mTLS để xác thực cả client lẫn server. Chứng thư cần được gia hạn tự động và cảnh báo trước khi hết hạn.
+DNS helps clients discover service addresses, though DNS caches and TTLs must be factored in when switching endpoints. TLS protects channels; internal services can use mutual TLS (mTLS) to authenticate both client and server. Certificates should renew automatically with alerts prior to expiration.
 
-Các máy nên đồng bộ thời gian qua nguồn tin cậy. Timestamp phục vụ log và truy vết nên lưu theo UTC, đồng thời giữ correlation ID để liên kết request qua nhiều máy. Đồng hồ hệ thống có thể lệch; không nên dựa riêng vào timestamp từ nhiều node để xác định thứ tự tuyệt đối của sự kiện. Với nghiệp vụ cần thứ tự, dùng sequence, version, transaction hoặc cơ chế đồng bộ phù hợp.
+Machines should synchronize clocks via trusted time sources. Timestamps for logs and traces should be stored in UTC while retaining correlation IDs across hosts. System clocks can drift; never rely solely on timestamps across nodes to establish strict global event ordering. For workflows requiring strict order, use sequences, versions, transactions, or appropriate synchronization.
 
-## 9. Dữ liệu, nhất quán và nguồn sự thật
+## 9. Data, Consistency, and Sources of Truth
 
-Mỗi loại dữ liệu cần có một nguồn có thẩm quyền. Ví dụ:
+Every data class needs one authoritative source. For example:
 
-| Dữ liệu | Nguồn có thẩm quyền | Bản sao hoặc cache |
+| Data | Authoritative source | Replicas or caches |
 |---|---|---|
-| Đơn hàng | DB primary | Read replica, cache màn hình nếu chấp nhận dữ liệu trễ |
-| Tồn kho | DB primary hoặc dịch vụ inventory có quyền ghi duy nhất | Cache chỉ để hiển thị tham khảo; kiểm tra lại khi đặt hàng |
-| Danh mục sản phẩm | DB primary/CMS | CDN và cache ứng dụng |
-| Ảnh sản phẩm | Object storage | CDN cache |
-| Trạng thái thanh toán | Kết quả đã xác minh từ payment provider được ghi vào DB | Event và read model |
-| Event chưa xử lý | Broker cùng trạng thái outbox/inbox | Consumer checkpoint hoặc event ID đã xử lý |
+| Orders | DB primary | Read replicas, UI caches if staleness is acceptable |
+| Inventory | DB primary or dedicated single-writer inventory service | Cache for reference display only; re-verify at order placement |
+| Product catalog | DB primary/CMS | CDN and application caches |
+| Product images | Object storage | CDN cache |
+| Payment status | Verified outcome from payment provider written to DB | Events and read models |
+| Unprocessed events | Broker together with outbox/inbox state | Consumer checkpoints or processed event IDs |
 
-Nếu đọc từ read replica, dữ liệu có thể trễ so với primary. Luồng cần đọc ngay sau ghi, chẳng hạn trang xác nhận đơn hàng, có thể đọc từ primary hoặc dùng cơ chế đảm bảo read-your-writes. Không nên dùng cache làm nguồn sự thật cho tồn kho hoặc số dư nếu không có cơ chế nhất quán tương ứng.
+Reads from a read replica can lag behind primary. Flows requiring immediate read-after-write consistency—such as order confirmation pages—can read from primary or use read-your-writes mechanisms. Never treat cache as the source of truth for inventory or balances without corresponding consistency guarantees.
 
-Transaction DB bảo đảm một nhóm cập nhật cục bộ được commit hoặc rollback cùng nhau. Khi nghiệp vụ đi qua DB, broker và payment provider, không có một transaction ACID duy nhất bao trùm toàn bộ hệ thống. Cần dùng state machine, outbox, idempotency và thao tác bù để xử lý tiến trình nhiều bước.
+A DB transaction ensures a group of local updates commit or roll back together. When a workflow spans DB, broker, and payment provider, no single ACID transaction wraps the entire system. Use state machines, outbox, idempotency, and compensating actions to handle multi-step processes.
 
-## 10. Phân tích hiệu năng và ngân sách tài nguyên
+## 10. Performance Analysis and Resource Budgets
 
-Sơ đồ cần ghi được những giới hạn quan trọng, không chỉ tên thành phần. Ví dụ:
+Diagrams should note key limits, not just component names. For example:
 
-- API có giới hạn request đồng thời và timeout tới DB, cache, broker.
-- Connection pool của mỗi replica phải được tính theo số replica tối đa, bao gồm rollout và autoscaling.
-- Worker có giới hạn concurrency để không làm DB hoặc payment provider quá tải.
-- Queue có ngưỡng độ dài và tuổi message; khi vượt ngưỡng phải cảnh báo hoặc giảm tốc producer.
-- Cache có TTL, giới hạn bộ nhớ và chính sách xử lý cache miss đồng loạt.
-- DB cần theo dõi CPU, RAM, IOPS, connection, lock wait, replication lag và dung lượng.
-- Object storage và backup cần giới hạn băng thông hoặc lịch chạy để không ảnh hưởng lưu lượng phục vụ.
+- APIs enforce concurrent request limits and timeouts to DB, cache, and broker.
+- Connection pools per replica must be sized against maximum replica counts, including rollouts and autoscaling.
+- Workers cap concurrency so they do not overwhelm the DB or payment provider.
+- Queues set length and message-age thresholds; breaching thresholds triggers alerts or throttles producers.
+- Caches define TTLs, memory caps, and thundering-herd mitigation on cache misses.
+- DB monitors CPU, RAM, IOPS, connections, lock waits, replication lag, and free disk space.
+- Object storage and backup jobs cap bandwidth or run on schedules avoiding service disruption.
 
-Định luật Little có thể giúp ước lượng công việc đồng thời:
+Little's Law helps estimate concurrent in-flight work:
 
 \[
 L = \lambda \times W
 \]
 
-Nếu API nhận 100 request mỗi giây và mỗi request chiếm worker trung bình 0,2 giây, số request trung bình đang xử lý hoặc chờ trong phạm vi đo là khoảng 20. Đây không phải số worker bắt buộc; cần đo phân bố thời gian, burst, queue và mức sử dụng CPU/DB để chọn giới hạn.
+If an API receives 100 requests/second and each occupies a worker for 0.2 seconds on average, roughly 20 requests are processing or waiting in that scope on average. This is not the mandatory worker count; measure latency distributions, bursts, queues, and CPU/DB utilization before choosing limits.
 
-Nếu mỗi request giữ một kết nối DB trung bình 50 ms và có 100 thao tác DB mỗi giây, nhu cầu kết nối đang được mượn trung bình theo mô hình đơn giản là:
+If each request holds a DB connection for 50 ms on average and there are 100 DB operations/second, average borrowed connections under a simple model are:
 
 \[
-100 \times 0.05 = 5\text{ kết nối}
+100 \times 0.05 = 5\text{ connections}
 \]
 
-Pool tối đa không nên được chọn chỉ bằng phép tính trung bình. Phải tính tải đỉnh, transaction dài, số replica tối đa và ngân sách kết nối DB tổng. Tăng pool khi DB đã bão hòa có thể làm thời gian truy vấn tăng thêm.
+Maximum pool size must never be picked solely from averages. Account for peak bursts, long transactions, maximum replicas, and the total DB connection budget. Raising pool limits when the DB is already saturated can worsen query latencies.
 
-### Backpressure và overload
+### Backpressure and overload
 
-Khi API hoặc worker không theo kịp tải, hệ thống cần giới hạn hàng đợi, từ chối sớm hoặc giảm tốc producer. Retry phải có backoff, jitter và số lần thử tối đa. Retry ngay lập tức từ hàng nghìn client có thể tạo retry storm.
+When APIs or workers fall behind load, the system must cap queues, shed load early, or throttle producers. Retries require backoff, jitter, and maximum attempt caps. Immediate retries from thousands of clients can trigger a retry storm.
 
-Đối với queue, cần theo dõi:
+For queues, monitor:
 
-- Số message đang chờ và tuổi message lâu nhất.
-- Tốc độ publish so với tốc độ consume.
-- Số lần retry, số message vào dead-letter queue.
-- Thời gian xử lý trung bình và p95 của consumer.
-- Số consumer đang hoạt động và lỗi kết nối broker.
+- Queued message count and age of oldest message.
+- Publish rate vs. consume rate.
+- Retry counts and dead-letter queue counts.
+- Average and p95 consumer processing latency.
+- Active consumer count and broker connection errors.
 
-Đối với API, theo dõi request rate, p95/p99, error rate, saturation CPU/RAM, pool wait, timeout và tỷ lệ retry. Với DB, theo dõi query latency, connection, lock, I/O, replication lag và backup status.
+For APIs, monitor request rate, p95/p99 latency, error rate, CPU/RAM saturation, pool wait, timeouts, and retry ratios. For DBs, monitor query latency, connections, locks, I/O, replication lag, and backup status.
 
-## 11. Phương án phục hồi theo từng sự cố
+## 11. Failure-by-Failure Recovery Plans
 
-Phương án phục hồi phải nêu được cách phát hiện, tác động, hành động tự động, hành động của người vận hành và điều kiện xác nhận đã phục hồi.
+Recovery plans must specify detection signals, impact, automated actions, operator actions, and criteria verifying recovery.
 
-| Sự cố | Dấu hiệu phát hiện | Tác động | Phương án phục hồi |
+| Failure | Detection signals | Impact | Recovery plan |
 |---|---|---|---|
-| Một API container bị crash | Health check fail, restart count tăng, 5xx tăng | Một phần request lỗi hoặc chậm | Orchestrator loại instance khỏi load balancer và khởi động lại; kiểm tra log, memory limit và nguyên nhân crash |
-| Một vùng sẵn sàng mất kết nối | Health check vùng lỗi, timeout mạng tăng | Giảm công suất; một số request có thể lỗi | Chuyển traffic sang vùng còn hoạt động; kiểm tra capacity còn lại và khôi phục node sau khi vùng ổn định |
-| DB primary hỏng | Kết nối DB thất bại, health check và replication monitor báo lỗi | Ghi đơn hàng tạm dừng | Xác minh standby đủ mới, fencing primary cũ, promote standby, cập nhật endpoint và kiểm tra consistency trước khi mở ghi |
-| DB có lỗi logic hoặc xóa nhầm dữ liệu | Audit/log, đối soát nghiệp vụ hoặc cảnh báo bất thường | Dữ liệu sai dù máy vẫn hoạt động | Dừng tác vụ gây lỗi, giữ bằng chứng, khôi phục PITR sang môi trường riêng, xác minh rồi áp dụng quy trình chuyển dữ liệu an toàn |
-| Queue không sẵn sàng | Publish/consume error, queue lag tăng | Tác vụ nền bị chậm; outbox tích tụ | Giữ event trong outbox, khôi phục broker, phát lại event; consumer idempotent để xử lý trùng |
-| Cache mất dữ liệu | Cache miss tăng, hit ratio giảm | DB chịu tải tăng | Khởi tạo lại cache có kiểm soát, giới hạn concurrency và dùng TTL/jitter để tránh cache stampede |
-| Payment provider timeout | Timeout hoặc trạng thái giao dịch không xác định | Đơn hàng ở trạng thái chờ | Không tạo giao dịch mới; tra cứu bằng idempotency key/reference, chờ webhook hoặc đối soát trước khi đổi trạng thái |
-| Object storage gián đoạn | Lỗi upload/download, latency tăng | Ảnh/file không tải được | Retry có giới hạn; giữ metadata và trạng thái upload; dùng version/replica theo SLA lưu trữ nếu có |
-| Lộ thông tin xác thực | Alert IAM, hành vi truy cập bất thường | Có nguy cơ truy cập trái phép | Thu hồi/rotate credential, cô lập principal, kiểm tra audit log, đánh giá phạm vi ảnh hưởng và khôi phục khóa an toàn |
-| Khu vực cloud gặp thảm họa | Nhiều dịch vụ cùng mất khả năng truy cập | Toàn hệ thống có thể ngừng | Kích hoạt kế hoạch DR liên vùng nếu mục tiêu yêu cầu; khôi phục dữ liệu và dịch vụ theo thứ tự phụ thuộc |
+| API container crashes | Health checks fail, restart count rises, 5xx rises | Partial request errors or slowdowns | Orchestrator removes instance from load balancer and restarts it; inspect logs, memory limits, and crash cause |
+| Availability zone loses connectivity | Zone health checks fail, network timeouts spike | Reduced capacity; some requests fail | Shift traffic to healthy zones; verify remaining capacity and restore nodes once zone stabilizes |
+| DB primary fails | DB connections fail, health checks and replication monitors error | Order writes pause | Verify standby freshness, fence old primary, promote standby, update endpoints, and verify consistency before opening writes |
+| DB logical bug or accidental deletion | Audits/logs, business reconciliation, or anomaly alerts | Corrupt data despite healthy hosts | Halt offending jobs, preserve evidence, PITR restore to isolated environment, verify, then execute safe data migration |
+| Queue unavailable | Publish/consume errors, rising queue lag | Background jobs delayed; outbox grows | Retain events in outbox, restore broker, replay events; idempotent consumers handle duplicates |
+| Cache data lost | Cache misses jump, hit ratio drops | Increased load on DB | Warm cache gradually, cap concurrency, and use jittered TTLs to prevent cache stampede |
+| Payment provider timeout | Timeouts or indeterminate transaction state | Orders remain pending | Do not start new charge; query status via idempotency key/reference, wait for webhook or reconcile before transitioning state |
+| Object storage disruption | Upload/download errors, rising latency | Images/files fail to load | Bounded retries; preserve upload metadata/state; fail over to versioned/replicated copies per storage SLA |
+| Credential compromise | IAM alerts, anomalous access patterns | Risk of unauthorized access | Revoke/rotate credentials, isolate principal, inspect audit logs, assess blast radius, and securely re-issue keys |
+| Cloud region disaster | Multiple services unreachable simultaneously | Full service outage possible | Activate cross-region DR plan if required by goals; restore data and services in dependency order |
 
-Không phải mọi sự cố đều nên tự động failover. Chuyển DB primary khi chưa xác định trạng thái node cũ có thể tạo split-brain hoặc mất dữ liệu. Quy trình cần fencing để ngăn node cũ tiếp tục ghi, xác minh replication lag và xác định điểm phục hồi phù hợp.
+Not every failure should trigger automatic failover. Promoting a DB standby without verifying the old primary's state can cause split-brain or data loss. Procedures require fencing to stop the old primary from accepting writes, checking replication lag, and choosing an appropriate recovery point.
 
-## 12. Backup, replication và khôi phục dữ liệu
+## 12. Backups, Replication, and Data Recovery
 
-Ba cơ chế này giải quyết các vấn đề khác nhau:
+These three mechanisms solve distinct problems:
 
-- **Replication** duy trì bản sao dữ liệu trên node khác. Nó giúp chuyển đổi khi node chính hỏng, nhưng lỗi logic hoặc lệnh xóa nhầm có thể được sao chép sang standby.
-- **Backup** tạo bản sao phục hồi độc lập theo thời điểm. Nó hỗ trợ khôi phục sau hỏng dữ liệu, thao tác nhầm hoặc sự cố diện rộng.
-- **Point-in-time recovery (PITR)** kết hợp backup nền với log giao dịch (ví dụ WAL) để khôi phục về một thời điểm trước lỗi, trong phạm vi log còn được lưu.
+- **Replication** maintains copies on other nodes. It aids failover when the primary node breaks, yet logical errors or accidental deletions replicate to standbys too.
+- **Backups** create independent point-in-time recovery copies. They enable recovery from corruption, human error, or broad outages.
+- **Point-in-Time Recovery (PITR)** combines base backups with transaction logs (e.g., WAL) to restore to a moment just prior to an error within available log retention.
 
-Một chính sách tham khảo:
+An illustrative policy:
 
-1. Tạo backup đầy đủ theo lịch và kiểm tra kết quả backup.
-2. Lưu WAL hoặc transaction log liên tục tới kho backup riêng để đạt RPO đã đặt.
-3. Mã hóa backup khi truyền và khi lưu; quyền xóa backup phải tách khỏi quyền quản trị DB thông thường.
-4. Dùng immutable retention hoặc cơ chế chống xóa/sửa trong khoảng thời gian cần thiết.
-5. Lưu bản sao ở miền lỗi khác với DB primary; với yêu cầu DR khu vực, lưu bản sao ở khu vực khác.
-6. Theo dõi tuổi backup gần nhất, độ trễ archive log, dung lượng backup và lỗi job.
-7. Kiểm thử restore định kỳ vào môi trường cô lập; xác minh dữ liệu, schema, quyền và ứng dụng có thể đọc được.
+1. Take scheduled full backups and verify backup completion.
+2. Archive WAL or transaction logs continuously to an isolated backup store to achieve the target RPO.
+3. Encrypt backups in transit and at rest; separate backup deletion privileges from routine DB admin privileges.
+4. Use immutable retention or tamper protection for the required duration.
+5. Store copies in a failure domain separate from DB primary; for regional DR, replicate copies to another region.
+6. Monitor age of latest backup, log archive lag, storage capacity, and job failures.
+7. Run periodic restore drills into an isolated environment; verify data, schema, permissions, and app readability.
 
-Một backup job báo thành công không chứng minh hệ thống khôi phục được. Chỉ khi restore thử nghiệm hoàn tất và dữ liệu được kiểm tra mới có bằng chứng về khả năng phục hồi. Cần đo thời gian restore để biết RTO thực tế có đạt mục tiêu hay không.
+A backup job reporting success does not prove the system can recover. Only a completed restore test with verified data proves recoverability. Measure restore duration to verify whether actual RTO meets the objective.
 
-### Trình tự khôi phục DB minh họa
+### Illustrative DB recovery sequence
 
-1. Tuyên bố sự cố và dừng các tác vụ ghi có thể làm tình trạng tệ hơn.
-2. Xác định phạm vi lỗi: node hỏng, vùng lỗi, dữ liệu bị hỏng hay credential bị xâm nhập.
-3. Nếu chỉ primary hỏng, kiểm tra standby, replication lag và fencing; sau đó mới promote.
-4. Nếu dữ liệu bị hỏng logic, xác định thời điểm cuối cùng dữ liệu còn đúng và chọn PITR tới môi trường riêng.
-5. Xác minh số lượng đơn, tổng tiền, trạng thái tồn kho, constraint và tính toàn vẹn tham chiếu.
-6. Cập nhật endpoint/route, mở lại ghi theo từng bước và theo dõi lỗi, replication cùng độ trễ.
-7. Ghi nhận dữ liệu có thể mất, thao tác bù cần thực hiện và bài học sau sự cố.
+1. Declare the incident and halt write workloads that could worsen corruption.
+2. Scope the failure: node failure, zone outage, corrupted data, or compromised credentials.
+3. If only primary failed, check standby health, replication lag, and fencing before promoting.
+4. If data is logically corrupted, pinpoint the last known-good timestamp and run PITR into an isolated environment.
+5. Verify order counts, monetary totals, inventory states, constraints, and referential integrity.
+6. Update endpoints/routing, reopen writes gradually, and monitor errors, replication, and latency.
+7. Document any data loss, compensating actions needed, and post-incident lessons.
 
-## 13. Phục hồi ứng dụng và tác vụ nền
+## 13. Application and Background Worker Recovery
 
 ### API
 
-- Triển khai API stateless để instance mới có thể nhận traffic mà không cần khôi phục session trong bộ nhớ cục bộ.
-- Lưu session hoặc trạng thái cần chia sẻ ở kho phù hợp, có TTL và kiểm soát truy cập.
-- Dùng readiness probe để chỉ nhận traffic khi instance sẵn sàng; liveness probe để phát hiện process không thể tiếp tục.
-- Triển khai rolling hoặc canary; có health check và khả năng rollback image/config.
-- Giữ cấu hình và image đã phát hành có version; không phụ thuộc file tạm trên container.
+- Keep APIs stateless so new instances accept traffic without restoring local in-memory sessions.
+- Store sessions or shared state in an appropriate store with TTLs and access control.
+- Use readiness probes to route traffic only when ready, and liveness probes to detect wedged processes.
+- Deploy via rolling or canary rollouts with health checks and image/config rollback capability.
+- Version configurations and released images; never rely on temporary files inside containers.
 
-### Worker và message broker
+### Workers and message brokers
 
-- Lưu trạng thái tiến trình nghiệp vụ trong DB, không chỉ trong RAM worker.
-- Consumer idempotent và ACK sau khi commit kết quả.
-- Retry lỗi tạm thời với backoff/jitter; giới hạn số lần retry.
-- Đưa message lỗi kéo dài vào dead-letter queue, có dashboard và quy trình phát lại.
-- Khi broker phục hồi, tăng consumer từ từ để tránh tạo tải đột biến lên DB và đối tác.
+- Persist business workflow progress in the DB, not solely in worker RAM.
+- Keep consumers idempotent and ACK only after committing outcomes.
+- Retry transient errors with backoff/jitter; cap retry attempts.
+- Route persistently failing messages to a dead-letter queue with dashboards and replay runbooks.
+- After broker recovery, ramp consumer concurrency gradually to avoid slamming DBs and partners with traffic spikes.
 
-### Cache và object storage
+### Cache and object storage
 
-- Cache có thể dựng lại từ DB; khi cache mất, giới hạn tốc độ nạp lại và dùng TTL có jitter.
-- Object storage cần versioning hoặc cơ chế khôi phục file đã xóa nếu nghiệp vụ yêu cầu.
-- Metadata của file cần nhất quán với trạng thái upload; tránh ghi nhận file hoàn tất trước khi object đã được lưu bền vững.
+- Cache can rebuild from DB; after cache loss, throttle refill concurrency and stagger TTLs with jitter.
+- Object storage needs versioning or soft-delete recovery if required by business rules.
+- File metadata must stay consistent with upload state; avoid marking files complete before objects are durably stored.
 
-## 14. Khả năng quan sát và vận hành
+## 14. Observability and Operations
 
-Một kiến trúc không thể phục hồi tốt nếu không biết sự cố xảy ra ở đâu. Hệ thống cần ba loại tín hiệu bổ sung cho nhau:
+An architecture cannot recover reliably if operators cannot see where failures occur. Systems need three complementary signals:
 
-- **Metrics:** số liệu theo thời gian như request rate, error rate, latency, CPU, RAM, queue lag, DB connections và replication lag.
-- **Logs:** sự kiện chi tiết có timestamp, severity, service name, version, request ID và thông tin lỗi. Không ghi token, mật khẩu hoặc dữ liệu cá nhân không cần thiết.
-- **Traces:** chuỗi span cho một request qua gateway, API, DB, broker và worker; dùng trace ID để liên kết các bước đồng bộ và bất đồng bộ.
+- **Metrics:** time-series measurements such as request rate, error rate, latency, CPU, RAM, queue lag, DB connections, and replication lag.
+- **Logs:** structured events with timestamp, severity, service name, version, request ID, and error details. Never log tokens, passwords, or unnecessary personal data.
+- **Traces:** span trees tracking a request across gateway, API, DB, broker, and workers; use trace IDs to link synchronous and asynchronous steps.
 
-### Bộ chỉ số tối thiểu
+### Minimum telemetry baseline
 
-| Thành phần | Chỉ số nên theo dõi | Cảnh báo ví dụ |
+| Component | Metrics to monitor | Example alerts |
 |---|---|---|
-| Edge/API | Request rate, p95/p99, 4xx/5xx, TLS error, rate-limit hit | 5xx tăng, p99 vượt SLO, lỗi chứng thư |
-| API container | CPU throttling, memory working set, restart, OOM kill, worker saturation | Restart/OOM tăng hoặc hàng đợi request kéo dài |
-| DB primary | CPU, RAM, I/O latency, connections, lock wait, query latency, disk free | Connection gần max, I/O bão hòa, dung lượng thấp |
-| DB standby | Replication lag, replay status, WAL backlog | Lag vượt ngưỡng RPO hoặc standby không theo kịp |
-| Broker | Queue depth, oldest message age, publish/consume rate, DLQ | Tuổi message tăng hoặc DLQ tăng bất thường |
-| Worker | Processing latency, retry, failure, concurrency | Tỷ lệ lỗi hoặc retry tăng kéo dài |
-| Cache | Hit ratio, eviction, memory, latency | Hit ratio giảm mạnh gây DB load tăng |
-| Object/backup | Upload error, storage usage, last successful backup, restore test age | Backup quá hạn hoặc restore test thất bại |
-| Security | Login failure, privilege change, secret access, webhook signature failure | Hành vi bất thường hoặc truy cập trái quyền |
+| Edge/API | Request rate, p95/p99, 4xx/5xx, TLS errors, rate-limit hits | 5xx surge, p99 breaches SLO, certificate errors |
+| API container | CPU throttling, memory working set, restarts, OOM kills, worker saturation | Rising restarts/OOMs or growing request queue |
+| DB primary | CPU, RAM, I/O latency, connections, lock waits, query latency, free disk | Connections near max, saturated I/O, low disk |
+| DB standby | Replication lag, replay status, WAL backlog | Lag exceeds RPO threshold or standby falling behind |
+| Broker | Queue depth, oldest message age, publish/consume rates, DLQ | Message age climbing or unusual DLQ spike |
+| Workers | Processing latency, retries, failures, concurrency | Sustained elevated error or retry rates |
+| Cache | Hit ratio, evictions, memory, latency | Sharp hit-ratio drop driving DB load spike |
+| Object/backup | Upload errors, storage usage, last good backup, restore test age | Overdue backups or failed restore drills |
+| Security | Login failures, privilege changes, secret accesses, webhook signature failures | Anomalous activity or unauthorized access |
 
-### Correlation ID và trace
+### Correlation IDs and traces
 
-Khi API nhận request, tạo hoặc xác thực một request ID. Khi phát event, đưa correlation ID và event ID vào metadata message. Worker ghi lại các ID này trong log và trace. Nhờ vậy, người vận hành có thể nối một request tạo đơn với event, lần gọi payment provider và kết quả webhook dù các bước diễn ra ở nhiều thời điểm.
+When the API receives a request, generate or validate a request ID. When emitting events, embed the correlation ID and event ID in message metadata. Workers log these IDs across logs and traces. Operators can thus link an order-creation request to its event, payment provider call, and webhook outcome across asynchronous boundaries.
 
-Metric cần gắn nhãn vừa đủ để phân tích. Tránh dùng user ID, email hoặc order ID làm label có cardinality cao; những giá trị này phù hợp hơn trong log/traces đã kiểm soát quyền và thời hạn lưu.
+Metrics need bounded labels sufficient for slicing. Avoid putting user IDs, emails, or order IDs into metric labels due to high cardinality; those belong in access-controlled logs and traces with defined retention.
 
-## 15. Triển khai, thay đổi schema và quản lý bí mật
+## 15. Deployment, Schema Evolution, and Secrets Management
 
-Thiết kế hệ thống phải bao gồm cả cách đưa phiên bản mới vào production.
+System design must also cover how new releases safely reach production.
 
-- Image container cần được build từ pipeline kiểm soát, quét lỗ hổng và gắn version bất biến.
-- Secret như DB password, API key và signing key được lấy từ secret manager/KMS lúc chạy; không commit vào Git hoặc đóng gói trong image.
-- Quyền CI/CD chỉ đủ để triển khai dịch vụ tương ứng; quyền production và quyền thay đổi dữ liệu nhạy cảm cần kiểm soát riêng.
-- Database migration nên theo mô hình tương thích ngược: thêm cấu trúc trước, triển khai ứng dụng có thể đọc/ghi cả dạng cũ và mới, chuyển dữ liệu, rồi mới loại bỏ cấu trúc cũ sau khi xác minh.
-- Rolling deploy cần xử lý kết nối cũ, message đang xử lý và worker shutdown mềm.
-- Có khả năng rollback ứng dụng; với migration phá hủy dữ liệu, rollback có thể không đơn giản nên cần backup và kế hoạch forward-fix.
+- Container images must build in controlled pipelines, undergo vulnerability scanning, and carry immutable tags/versions.
+- Secrets such as DB passwords, API keys, and signing keys are fetched from a secret manager/KMS at runtime; never commit to Git or bake into images.
+- CI/CD permissions should be scoped strictly to deploying the target service; production access and sensitive data mutations require separate controls.
+- Database migrations should follow backward-compatible patterns: add new structures first, deploy apps supporting both old and new shapes, backfill data, and remove legacy structures only after verification.
+- Rolling deploys must drain existing connections, finish in-flight messages, and shut down workers gracefully.
+- Maintain application rollback capability; for destructive schema migrations, simple rollbacks may fail, requiring backups and forward-fix plans.
 
-Không nên để hai phiên bản ứng dụng cùng chạy nhưng dùng schema không tương thích. Cũng không nên thu hồi ngay khóa đang được dùng bởi phiên bản cũ trước khi rollout hoàn tất và xác nhận không còn traffic sử dụng khóa đó.
+Never allow two concurrently running app versions to use incompatible schemas. Nor should an active key used by the old version be revoked before rollout completes and zero traffic remains on that key.
 
-## 16. Thứ tự phục hồi theo phụ thuộc
+## 16. Dependency-Ordered Recovery Sequence
 
-Khi toàn hệ thống gặp sự cố, không phải thành phần nào cũng nên khởi động lại cùng lúc. Hãy xác định thứ tự phụ thuộc:
+During a full-system outage, not every component should restart simultaneously. Define the dependency order:
 
-1. **Hạ tầng nền:** mạng, DNS nội bộ, định tuyến, KMS/secret manager và quyền truy cập quản trị.
-2. **Kho dữ liệu có thẩm quyền:** DB primary hoặc node được promote; xác minh trạng thái ghi và dữ liệu.
-3. **Broker và kho lưu trữ:** khôi phục queue, object storage và kiểm tra backlog/retention.
-4. **API và worker:** khởi động với concurrency thấp, kiểm tra kết nối và health check.
-5. **Lớp biên:** mở lại traffic từng phần, theo dõi lỗi và độ trễ.
-6. **Đối soát nghiệp vụ:** kiểm tra đơn hàng, thanh toán, tồn kho, message chờ và tác vụ chưa hoàn tất.
+1. **Core infrastructure:** networking, internal DNS, routing, KMS/secret manager, and admin access paths.
+2. **Authoritative data stores:** DB primary or promoted standby; verify write readiness and data integrity.
+3. **Brokers and object stores:** restore queues and object storage, inspecting backlogs and retention.
+4. **APIs and workers:** start at reduced concurrency, verifying connectivity and health checks.
+5. **Edge layer:** reopen traffic incrementally while watching error rates and latency.
+6. **Business reconciliation:** verify orders, payments, inventory, pending messages, and incomplete jobs.
 
-Thứ tự này là khung tham khảo. Nếu dịch vụ danh mục chỉ đọc có thể chạy từ cache trong lúc DB phục hồi, có thể mở phần đó sớm hơn. Nhưng không nên cho phép luồng đặt hàng ghi khi DB chưa có nguồn dữ liệu có thẩm quyền hoặc khi trạng thái thanh toán chưa thể đối soát.
+This order is a reference framework. If a read-only catalog service can serve from cache during DB recovery, it can come online earlier. However, never enable write flows for orders before the authoritative DB is ready or while payment states cannot be reconciled.
 
-## 17. Bài thực hành: tự thiết kế và hoàn thiện sơ đồ
+## 17. Practice Exercise: Designing and Refining Your Diagram
 
-Hãy dùng bối cảnh cửa hàng ở phần đầu hoặc chọn một hệ thống tương đương. Hoàn thành từng bước và lưu quyết định cùng sơ đồ trong một tài liệu thiết kế.
+Use the online store scenario above or pick an equivalent system. Complete each step and document decisions alongside diagrams in a design spec.
 
-### Bước 1 — Viết giả định
+### Step 1 — Write assumptions
 
-Ghi tối thiểu:
+Include at minimum:
 
-- Số người dùng và tải cao điểm dự kiến.
-- Dữ liệu chính, tốc độ tăng và loại thao tác đọc/ghi.
-- SLO về độ trễ và tỷ lệ thành công.
-- RTO/RPO cho dữ liệu quan trọng.
-- Khu vực triển khai và miền lỗi cần chịu được.
-- Ràng buộc ngân sách, nhân lực và hệ thống đối tác.
+- Expected user count and peak traffic load.
+- Core datasets, growth rate, and read/write profiles.
+- Latency and success-rate SLOs.
+- RTO/RPO for critical datasets.
+- Deployment region and failure domains to tolerate.
+- Budget, staffing, and external partner constraints.
 
-Đánh dấu giả định nào đã được đo, giả định nào mới là ước lượng và giả định nào cần được xác nhận với chủ sản phẩm.
+Mark which assumptions are measured, which are estimates, and which require confirmation from product owners.
 
-### Bước 2 — Vẽ thành phần và đường đi dữ liệu
+### Step 2 — Draw components and data paths
 
-Sơ đồ cần có ít nhất:
+The diagram must include at minimum:
 
-- Client, DNS và lớp biên công khai.
-- Gateway hoặc load balancer.
-- Thành phần ứng dụng và worker.
-- DB, cache, queue và nơi lưu file nếu nghiệp vụ cần.
-- Hệ thống bên ngoài như identity provider hoặc payment provider.
-- Backup, quan sát và mặt phẳng quản trị.
+- Clients, DNS, and public edge.
+- Gateway or load balancer.
+- Application services and workers.
+- DB, cache, queue, and file/object store if needed.
+- External systems such as identity or payment providers.
+- Backups, observability, and operations plane.
 
-Gắn mũi tên có nhãn giao thức hoặc loại dữ liệu. Đánh dấu luồng đồng bộ và bất đồng bộ. Phân biệt đường ghi chính với đường đọc cache/replica.
+Label arrows with protocols or data types. Distinguish synchronous from asynchronous flows. Separate primary write paths from cache/replica read paths.
 
-### Bước 3 — Vẽ ranh giới tin cậy
+### Step 3 — Draw trust boundaries
 
-Đánh dấu ít nhất các vùng: Internet, edge, ứng dụng riêng, dữ liệu, đối tác và vận hành. Với mỗi đường vượt ranh giới, ghi:
+Mark at minimum: Internet, edge, private application, data, external partners, and operations zones. For every boundary crossing, specify:
 
-- Chủ thể gọi và danh tính được xác minh.
-- Dữ liệu nào đi qua.
-- Cách mã hóa và xác thực.
-- Quyền tối thiểu cần cấp.
-- Log/audit cần lưu.
-- Hành động khi xác thực hoặc kiểm tra dữ liệu thất bại.
+- Calling principal and verified identity.
+- Data crossing the boundary.
+- Encryption and authentication mechanisms.
+- Least-privilege permissions granted.
+- Audit/log records captured.
+- Behavior when authentication or validation fails.
 
-### Bước 4 — Lần theo hai luồng nghiệp vụ
+### Step 4 — Trace two business flows
 
-Vẽ sequence diagram cho:
+Draw sequence diagrams for:
 
-1. Một request đọc danh mục từ client qua edge, API, cache/DB rồi trả response.
-2. Một request đặt hàng đi qua DB transaction, outbox, queue, worker, payment provider và webhook.
+1. A catalog read request from client through edge, API, cache/DB, back to response.
+2. An order request traversing DB transaction, outbox, queue, worker, payment provider, and webhook.
 
-Với từng bước, ghi nơi có thể timeout, retry, tạo bản ghi trùng hoặc nhận dữ liệu cũ.
+At each step, note where timeouts, retries, duplicate records, or stale reads can happen.
 
-### Bước 5 — Lập bảng sự cố và phục hồi
+### Step 5 — Build a failure and recovery table
 
-Chọn ít nhất năm sự cố, trong đó có:
+Select at least five incidents, including:
 
-- Một lỗi ở tầng ứng dụng.
-- Một lỗi ở DB hoặc lưu trữ.
-- Một lỗi mạng hoặc vùng sẵn sàng.
-- Một lỗi ở queue/worker.
-- Một lỗi từ đối tác bên ngoài.
+- An application-layer failure.
+- A database or storage failure.
+- A network or availability-zone failure.
+- A queue/worker failure.
+- An external partner failure.
 
-Với mỗi sự cố, mô tả tín hiệu phát hiện, tác động người dùng, hành động tự động, hành động vận hành, RTO/RPO liên quan và điều kiện xác nhận phục hồi.
+For each incident, document detection signals, user impact, automated actions, operator actions, relevant RTO/RPO, and recovery verification criteria.
 
-### Bước 6 — Kiểm tra tải và giới hạn
+### Step 6 — Check load and limits
 
-Ước lượng số request đồng thời, số connection DB, queue backlog và mức tiêu thụ CPU/RAM. Xác định điểm bão hòa và chính sách khi vượt ngưỡng: queue hữu hạn, rate limit, timeout, retry có giới hạn, từ chối sớm hoặc giảm tính năng không thiết yếu.
+Estimate concurrent requests, DB connections, queue backlogs, and CPU/RAM consumption. Identify saturation points and policies when limits are hit: bounded queues, rate limits, timeouts, capped retries, load shedding, or graceful degradation of non-essential features.
 
-### Bước 7 — Kiểm tra khả năng phục hồi
+### Step 7 — Test recoverability
 
-Mô phỏng hoặc diễn tập các trường hợp: API container bị dừng, DB primary mất kết nối, broker tạm ngừng, payment provider timeout và restore DB từ backup. Ghi thời gian thực tế và so sánh với RTO/RPO giả định.
+Simulate or rehearse: stopping an API container, disconnecting DB primary, pausing the broker, timing out the payment provider, and restoring DB from backup. Record actual times and compare against assumed RTO/RPO.
 
-## 18. Sản phẩm cần nộp
+## 18. Deliverables
 
-Một bài thiết kế hoàn chỉnh nên có:
+A complete design submission should contain:
 
-1. Sơ đồ kiến trúc tổng thể có tên thành phần, vùng triển khai và hướng luồng dữ liệu.
-2. Bảng giả định và yêu cầu chức năng/phi chức năng.
-3. Sơ đồ hoặc bảng ranh giới tin cậy, kèm kiểm soát bảo mật.
-4. Sequence diagram cho ít nhất một luồng đọc và một luồng ghi bất đồng bộ.
-5. Bảng nguồn dữ liệu có thẩm quyền, cache, replica và chính sách nhất quán.
-6. Bảng sự cố, phát hiện, tác động và phương án phục hồi.
-7. Chính sách backup, replication, RTO/RPO và bằng chứng kiểm thử restore.
-8. Danh sách metric, log, trace và cảnh báo cần thiết.
-9. Ghi chú đánh đổi: chi phí, điểm lỗi còn lại, giới hạn tải và các giả định chưa được xác minh.
+1. Overall architecture diagram naming components, deployment zones, and data flow directions.
+2. Table of assumptions plus functional and non-functional requirements.
+3. Trust boundary diagram or table with security controls.
+4. Sequence diagrams for at least one read flow and one asynchronous write flow.
+5. Table of authoritative data sources, caches, replicas, and consistency policies.
+6. Table of failures, detection signals, impacts, and recovery plans.
+7. Backup/replication policy, RTO/RPO targets, and restore test evidence.
+8. List of required metrics, logs, traces, and alerts.
+9. Trade-off notes: costs, remaining single points of failure, load limits, and unverified assumptions.
 
-## 19. Tiêu chí tự đánh giá
+## 19. Self-Evaluation Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing bar |
 |---|---|
-| Phạm vi | Sơ đồ phản ánh đúng yêu cầu và giả định được ghi rõ |
-| Luồng dữ liệu | Có thể lần theo request, transaction và event từ nguồn đến đích |
-| Ranh giới tin cậy | Mọi đường vượt ranh giới đều có xác thực, phân quyền và kiểm soát dữ liệu |
-| Nguồn dữ liệu | Biết thành phần nào có quyền ghi và cache/replica có thể trễ ở đâu |
-| Tài nguyên | Có giới hạn CPU, RAM, connection, queue và lưu trữ phù hợp |
-| Phục hồi | Có hành động cụ thể cho lỗi node, DB, queue, mạng và đối tác |
-| Backup | Có bản sao độc lập và bằng chứng restore được kiểm thử |
-| Quan sát | Có metric, log, trace đủ để xác định điểm lỗi và ảnh hưởng |
-| Vận hành | Có rollout, rollback, quản lý secret và quy trình xử lý sự cố |
-| Đánh đổi | Nêu được giới hạn còn lại và lý do chọn kiến trúc hiện tại |
+| Scope | Diagram accurately reflects requirements and assumptions are explicit |
+| Data flows | Requests, transactions, and events can be traced end-to-end |
+| Trust boundaries | Every boundary crossing enforces auth, authorization, and data validation |
+| Data ownership | Clear which component holds write authority and where caches/replicas lag |
+| Resource limits | Appropriate bounds on CPU, RAM, connections, queues, and storage |
+| Recovery | Concrete actions for node, DB, queue, network, and partner failures |
+| Backups | Independent copies and tested restore evidence exist |
+| Observability | Metrics, logs, and traces suffice to locate failures and blast radius |
+| Operations | Rollout, rollback, secret management, and incident runbooks exist |
+| Trade-offs | Remaining limitations and rationale for current choices are documented |
 
-Một sơ đồ có nhiều thành phần nhưng thiếu đường dữ liệu, danh tính, ranh giới tin cậy hoặc phương án phục hồi chưa thể xem là thiết kế hoàn chỉnh. Ngược lại, một kiến trúc ít thành phần vẫn có thể đạt yêu cầu nếu giả định rõ ràng, kiểm soát đúng và đã kiểm chứng khả năng phục hồi.
+A diagram with many boxes yet missing data paths, identities, trust boundaries, or recovery plans is not a complete design. Conversely, a simpler architecture with fewer boxes can fully satisfy requirements if assumptions are clear, controls are sound, and recovery is verified.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-- **Vẽ thành phần mà không vẽ luồng:** không thể biết API gọi DB nào, worker nhận message ở đâu hoặc dữ liệu đi qua ranh giới nào.
-- **Coi subnet riêng là đủ an toàn:** không có xác thực service-to-service và quyền tối thiểu thì một thành phần bị xâm nhập có thể lan sang thành phần khác.
-- **Dùng cache làm nguồn dữ liệu chính:** cache mất hoặc stale có thể làm sai tồn kho, trạng thái thanh toán hoặc dữ liệu tài khoản.
-- **Gửi message sau commit mà không có outbox:** tiến trình có thể dừng giữa commit và publish, làm mất event.
-- **Giả định message chỉ được giao một lần:** retry hoặc redelivery có thể tạo xử lý trùng nếu consumer không idempotent.
-- **Retry không giới hạn:** sự cố ngắn có thể biến thành retry storm và làm hệ thống phục hồi chậm hơn.
-- **Chuyển DB primary mà không fencing:** node cũ vẫn có thể ghi và tạo split-brain.
-- **Đồng nhất replication với backup:** dữ liệu bị xóa nhầm có thể được sao chép sang standby.
-- **Không kiểm thử restore:** không biết backup có đủ dữ liệu, khóa giải mã và thời gian khôi phục thực tế.
-- **Không giới hạn tài nguyên container:** một worker lỗi có thể chiếm RAM/CPU và làm ảnh hưởng workload khác.
-- **Log dữ liệu nhạy cảm:** token, password hoặc thông tin cá nhân có thể bị lộ qua hệ thống quan sát.
-- **Không có correlation ID:** khó liên kết request đồng bộ với event và worker bất đồng bộ.
+- **Drawing boxes without flows:** impossible to tell which API queries which DB, where workers consume messages, or which boundaries data crosses.
+- **Assuming a private subnet is secure enough:** without service-to-service authentication and least privilege, one compromised component can pivot laterally.
+- **Using cache as the primary data source:** cache loss or staleness can corrupt inventory, payment state, or account data.
+- **Publishing messages post-commit without an outbox:** crashing between commit and publish loses events.
+- **Assuming exactly-once message delivery:** retries or redeliveries cause duplicate side effects without idempotent consumers.
+- **Unbounded retries:** brief outages escalate into retry storms that delay recovery.
+- **Failing over DB primary without fencing:** the old primary can keep writing and cause split-brain.
+- **Equating replication with backups:** accidental deletions replicate straight to standbys.
+- **Never testing restores:** unknown whether backups have complete data, decryption keys, and acceptable restore times.
+- **Leaving container resources unbounded:** a buggy worker can exhaust RAM/CPU and impact sibling workloads.
+- **Logging sensitive data:** tokens, passwords, or personal data leak into observability pipelines.
+- **Omitting correlation IDs:** hard to connect synchronous requests with asynchronous events and workers.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-**Tình huống 1:** API đã commit đơn hàng nhưng process bị dừng trước khi gửi event sang queue. Làm sao tránh đơn hàng bị bỏ quên?
+**Scenario 1:** The API committed an order yet the process stopped before sending the event to the queue. How do you prevent orphaned orders?
 
-**Gợi ý:** Ghi bản ghi outbox cùng transaction với đơn hàng. Relay đọc và publish lại các event chưa được xác nhận; consumer xử lý idempotent.
+**Hint:** Write an outbox record inside the same transaction as the order. A relay reads and republishes unacknowledged events; consumers process idempotently.
 
-**Tình huống 2:** Worker gọi payment provider bị timeout. Làm sao tránh thu tiền hai lần?
+**Scenario 2:** A worker's call to the payment provider timed out. How do you avoid double charging?
 
-**Gợi ý:** Giữ trạng thái giao dịch chưa xác định, dùng cùng idempotency key/reference để tra cứu hoặc retry theo hợp đồng provider, rồi đối soát trước khi tạo thao tác mới.
+**Hint:** Keep transaction state indeterminate, reuse the same idempotency key/reference to query status or retry per provider contract, and reconcile before initiating any new operation.
 
-**Tình huống 3:** DB primary và standby đều hoạt động nhưng replication lag vượt RPO. Có nên tự động promote standby ngay không?
+**Scenario 3:** Both DB primary and standby are alive, yet replication lag exceeds RPO. Should standby be promoted automatically right away?
 
-**Gợi ý:** Không nên chỉ dựa vào trạng thái node. Cần xác định primary còn ghi được không, fencing, lượng log chưa áp dụng và mức mất dữ liệu được phép. Có thể phải chọn giữa tính sẵn sàng và mất dữ liệu theo chính sách đã thống nhất.
+**Hint:** Do not decide solely from node liveness. Check whether primary can still write, fencing guarantees, unapplied log volume, and tolerable data loss. You may have to trade availability against data loss per agreed policy.
 
-**Tình huống 4:** Cache bị xóa sau một lần triển khai và DB đột ngột nhận lượng truy vấn lớn. Biện pháp nào giúp hệ thống tránh quá tải?
+**Scenario 4:** Cache was flushed during a deployment and the DB suddenly receives heavy query traffic. What controls protect against overload?
 
-**Gợi ý:** Nạp cache có giới hạn, request coalescing, TTL có jitter, rate limit và bảo vệ DB bằng connection pool/backpressure.
+**Hint:** Bounded cache warming, request coalescing, jittered TTLs, rate limits, and protecting the DB via connection pools/backpressure.
 
-**Tình huống 5:** Một container API bị chiếm quyền và có thể kết nối tới DB, broker, object storage bằng một tài khoản dùng chung. Lỗi thiết kế nào đã xuất hiện?
+**Scenario 5:** A compromised API container can access the DB, broker, and object storage using a single shared account. What design flaw occurred?
 
-**Gợi ý:** Danh tính và quyền truy cập quá rộng. Cần service identity riêng, quyền tối thiểu theo tài nguyên và hành động, xoay khóa, audit log và giới hạn đường mạng.
+**Hint:** Overly broad identity and permissions. Enforce distinct service identities, least privilege per resource and action, key rotation, audit logs, and network restrictions.
 
-**Tình huống 6:** Backup DB hoàn tất mỗi đêm nhưng doanh nghiệp yêu cầu RPO 5 phút. Thiết kế hiện tại đã đáp ứng chưa?
+**Scenario 6:** DB backups finish nightly, yet the business requires a 5-minute RPO. Does the current design satisfy that requirement?
 
-**Gợi ý:** Chưa. Cần lưu transaction log/WAL thường xuyên hoặc dùng cơ chế replication/backup phù hợp, đồng thời đo độ trễ archive và kiểm thử PITR. Backup đêm vẫn hữu ích nhưng không đạt riêng mục tiêu RPO 5 phút.
+**Hint:** No. Continuously archive transaction logs/WAL or use suitable replication/backups, monitor archive lag, and verify PITR. Nightly backups remain useful yet cannot alone meet a 5-minute RPO.
 
-Khi hoàn thành bài này, người học cần có khả năng giải thích một request đi qua hệ thống như thế nào, dữ liệu được bảo vệ ở đâu, tài nguyên nào có thể bão hòa, một lỗi lan truyền ra sao và hệ thống trở lại trạng thái phục vụ bằng quy trình nào. Đó là cách chuyển kiến thức từng lớp thành một thiết kế hệ thống có thể kiểm tra, vận hành và phục hồi.
+Upon completing this lesson, learners should be able to explain how a request traverses the system, where data is protected, which resources can saturate, how failures propagate, and through what procedures service returns to healthy operation. That is how layered knowledge becomes a verifiable, operable, and recoverable system design.

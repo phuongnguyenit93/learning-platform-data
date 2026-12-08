@@ -1,8 +1,8 @@
-# Truyền danh sách, tập hợp hoặc bảng tra các chiến lược
+# Injecting Lists, Sets, or Lookup Maps of Strategies
 
-## 1. Khi một dependency không chỉ có một implementation
+## 1. When a dependency has more than one implementation
 
-Trong **Dependency Injection (DI)**, một đối tượng nhận các thành phần cộng tác từ bên ngoài thay vì tự tạo chúng. Với **constructor injection**, ta thường gặp trường hợp dịch vụ nhận một interface và composition root cung cấp một implementation:
+In **Dependency Injection (DI)**, an object receives its collaborators from outside rather than creating them itself. With **constructor injection**, we commonly see a service accepting one interface and the composition root providing one implementation:
 
 ```java
 final class CheckoutService {
@@ -15,53 +15,53 @@ final class CheckoutService {
 }
 ```
 
-Nhưng nhiều ứng dụng cần **nhiều implementation của cùng một hợp đồng**:
+However, many applications need **multiple implementations of the same contract**:
 
-- Tính giá qua một chuỗi quy tắc giảm giá và phụ phí.
-- Chạy nhiều bước kiểm tra dữ liệu độc lập.
-- Chọn cách thanh toán theo mã `card`, `bank` hoặc lựa chọn của người dùng.
-- Áp dụng nhiều bộ chuyển đổi, formatter, handler hoặc bộ lọc.
+- Calculating a price through a chain of discount and surcharge rules.
+- Running multiple independent data validation steps.
+- Choosing a payment method by code `card`, `bank`, or user choice.
+- Applying multiple converters, formatters, handlers, or filters.
 
-Nếu lớp nghiệp vụ viết hàng loạt `new CardProcessor()`, `new BankProcessor()` hoặc `if/else` để tạo adapter cụ thể, quyết định lắp ghép sẽ nằm rải rác trong logic sử dụng. Một giải pháp là **inject cả một cấu trúc chứa các chiến lược**: `List<Strategy>`, `Set<Strategy>` hoặc `Map<Key, Strategy>`.
+If the business class writes a series of `new CardProcessor()`, `new BankProcessor()`, or `if/else` statements to instantiate concrete adapters, wiring decisions end up scattered inside usage logic. One solution is to **inject an entire collection of strategies**: `List<Strategy>`, `Set<Strategy>`, or `Map<Key, Strategy>`.
 
-Ý tưởng chính:
+The core idea:
 
-1. **Composition root** chọn, tạo và đưa các implementation vào cấu trúc dữ liệu thích hợp.
-2. **Lớp nghiệp vụ** nhận danh sách/tập hợp/bảng tra qua constructor.
-3. Tại thời điểm chạy, lớp nghiệp vụ thực hiện **quy tắc điều phối hoặc lựa chọn** dựa trên dữ liệu nghiệp vụ, không tự tạo implementation.
+1. **The composition root** selects, creates, and puts implementations into the appropriate data structure.
+2. **The business class** receives the list, set, or lookup map via constructor.
+3. At runtime, the business class executes **orchestration or selection rules** based on business data, without creating implementations itself.
 
-Đây vẫn là Dependency Injection và **Inversion of Control (IoC)** bằng Java thuần. DI container có thể tự tập hợp các bean/implementation về sau, nhưng cần hiểu rõ ý nghĩa **thứ tự, tính duy nhất, khóa, phạm vi và lỗi cấu hình** trước khi dùng khả năng tự động đó.
+This is still Dependency Injection and **Inversion of Control (IoC)** in plain Java. A DI container can gather beans/implementations automatically later, but you need a clear understanding of **ordering, uniqueness, keys, scope, and configuration errors** before relying on that automation.
 
-## 2. Chọn List, Set hay Map dựa trên ngữ nghĩa
+## 2. Choosing List, Set, or Map based on semantics
 
-Ba cấu trúc có mục đích khác nhau; không nên chọn chỉ vì API dễ gọi.
+The three structures serve different purposes; do not pick one merely because its API is convenient.
 
-| Cấu trúc inject | Ngữ nghĩa chính | Tình huống phù hợp | Điều phải quy định |
+| Injected structure | Primary semantics | Suitable scenarios | What must be specified |
 | --- | --- | --- | --- |
-| `List<Strategy>` | Một **chuỗi có thứ tự**, có thể chứa cùng instance nhiều lần. | Pipeline điều chỉnh giá, middleware, chain xử lý theo mức ưu tiên. | Thứ tự thực thi; hành vi khi gặp lỗi; có cho phép trùng hay không. |
-| `Set<Strategy>` | Tập các phần tử **không trùng theo `equals/hashCode`**, không cam kết thứ tự theo contract `Set`. | Các validation độc lập, các hook không cần ưu tiên. | Khái niệm “trùng” là gì; có được phụ thuộc thứ tự hay không; cách tổng hợp lỗi. |
-| `Map<Key, Strategy>` | Tra một chiến lược theo **khóa duy nhất**. | Chọn processor theo phương thức thanh toán, formatter theo định dạng, exporter theo loại job. | Nguồn gốc/chuẩn hóa khóa; trùng khóa; khóa không tồn tại; thay đổi registry lúc chạy. |
+| `List<Strategy>` | An **ordered sequence**; may contain the same instance multiple times. | Price adjustment pipelines, middleware, priority-ordered processing chains. | Execution order; error behavior; whether duplicates are allowed. |
+| `Set<Strategy>` | A collection of elements **unique by `equals/hashCode`**, with no ordering guaranteed by the `Set` contract. | Independent validations, hooks without priority requirements. | What "duplicate" means; whether order can be relied upon; how errors are aggregated. |
+| `Map<Key, Strategy>` | Looks up one strategy by a **unique key**. | Picking a processor by payment method, formatter by format, exporter by job type. | Key origin/normalization; duplicate keys; missing keys; runtime registry updates. |
 
-Có hai phân biệt dễ nhầm:
+Two common points of confusion:
 
-- **Set không có nghĩa “mỗi loại chiến lược chỉ xuất hiện một lần”.** Hai object khác nhau cùng class thường vẫn có thể nằm trong Set nếu chúng không bằng nhau theo `equals`. Nếu cần duy nhất theo *vai trò nghiệp vụ*, hãy định nghĩa khóa vai trò và kiểm tra trùng tại composition root.
-- **Map không có nghĩa “không còn logic lựa chọn”.** Map làm việc tra cứu trở nên rõ ràng, nhưng ứng dụng vẫn phải quy định lấy khóa nào từ request, cách kiểm tra quyền sử dụng, xử lý lựa chọn không hợp lệ và cách gọi chiến lược được chọn.
+- **Set does not mean "each strategy type appears only once."** Two distinct objects of the same class can normally coexist in a `Set` if they are not equal under `equals`. If uniqueness by *business role* is needed, define a role key and check for duplicates at the composition root.
+- **Map does not mean "no selection logic remains."** A map makes the lookup explicit, yet the application must still specify where the key comes from in a request, how usage permissions are checked, how invalid choices are handled, and how the chosen strategy is invoked.
 
-**Quy tắc nhanh:** nếu *thứ tự có ý nghĩa*, ưu tiên `List`; nếu *cần chạy mọi thành phần và không phụ thuộc thứ tự*, xem xét `Set`; nếu *cần chọn một thành phần theo khóa*, ưu tiên `Map`.
+**Quick rule:** if *order matters*, prefer `List`; if *all components must run independently of order*, consider `Set`; if *one component is picked by key*, prefer `Map`.
 
-## 3. Ví dụ tổng hợp: pipeline giá, tập kiểm tra và bảng tra thanh toán
+## 3. Comprehensive example: pricing pipeline, validator set, and payment lookup map
 
-Giả sử ứng dụng checkout có ba nhóm cộng tác viên:
+Suppose a checkout application has three groups of collaborators:
 
-1. **`PriceRule`** điều chỉnh tổng tiền theo thứ tự (giảm 10% rồi cộng phí dịch vụ).
-2. **`CheckoutValidator`** kiểm tra yêu cầu hợp lệ; mọi validator được phép chạy, nhưng không có thứ tự phụ thuộc.
-3. **`PaymentProcessor`** thực hiện thanh toán theo phương thức do request chỉ định.
+1. **`PriceRule`** adjusts the total sequentially (10% discount, then add a service fee).
+2. **`CheckoutValidator`** validates requests; every validator may run, with no order dependency.
+3. **`PaymentProcessor`** processes payment using the method specified by the request.
 
-Đồ thị đối tượng:
+Object graph:
 
 ```text
                          Composition Root
-                     (chọn và tạo các adapter)
+                  (select and create adapters)
                                |
           +--------------------+---------------------+
           |                    |                     |
@@ -83,13 +83,13 @@ Giả sử ứng dụng checkout có ba nhóm cộng tác viên:
                         - perform payment
 ```
 
-**Phần phụ thuộc cố định lúc lắp ghép:** các implementation nào được hỗ trợ, danh sách quy tắc tính giá và khóa nào ánh xạ tới processor nào.
+**Fixed at wiring time:** which implementations are supported, the ordered list of pricing rules, and which keys map to which processors.
 
-**Phần quyết định theo dữ liệu khi chạy:** request cần kiểm tra gì, tổng sau quy tắc là bao nhiêu, và request chọn khóa `card` hay `bank`. Lớp nghiệp vụ không cần biết lớp adapter cụ thể.
+**Decided at runtime from data:** what the request needs validated, what the total after rules is, and whether the request selects `"card"` or `"bank"`. The business class never needs to know concrete adapter classes.
 
-### 3.1. Java thuần: một chương trình có thể biên dịch
+### 3.1. Plain Java: a compilable program
 
-Lưu mã dưới đây vào `StrategyCollectionDemo.java`. Ví dụ chỉ in thanh toán ra console và **không kết nối cổng thanh toán thật**.
+Save the code below as `StrategyCollectionDemo.java`. The example only prints payments to the console and **does not connect to a real payment gateway**.
 
 ```java
 import java.util.ArrayList;
@@ -116,7 +116,7 @@ final class CheckoutCommand {
     }
 }
 
-// Danh sách: thứ tự PriceRule là một phần của hành vi.
+// List: the order of PriceRule instances is part of behavior.
 interface PriceRule {
     long apply(long currentTotalVnd);
 }
@@ -133,7 +133,7 @@ final class FlatServiceFee implements PriceRule {
 
     FlatServiceFee(long feeVnd) {
         if (feeVnd < 0) {
-            throw new IllegalArgumentException("Phí không được âm");
+            throw new IllegalArgumentException("Fee must not be negative");
         }
         this.feeVnd = feeVnd;
     }
@@ -144,7 +144,7 @@ final class FlatServiceFee implements PriceRule {
     }
 }
 
-// Tập hợp: các validator phải độc lập với thứ tự gọi.
+// Set: validators must be independent of invocation order.
 interface CheckoutValidator {
     void validate(CheckoutCommand command);
 }
@@ -154,7 +154,7 @@ final class OrderIdValidator implements CheckoutValidator {
     public void validate(CheckoutCommand command) {
         if (command.orderId == null
                 || command.orderId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Thiếu mã đơn hàng");
+            throw new IllegalArgumentException("Missing orderId");
         }
     }
 }
@@ -164,12 +164,12 @@ final class PositiveSubtotalValidator implements CheckoutValidator {
     public void validate(CheckoutCommand command) {
         if (command.subtotalVnd <= 0) {
             throw new IllegalArgumentException(
-                    "Tạm tính phải là số dương");
+                    "Subtotal must be positive");
         }
     }
 }
 
-// Bảng tra: một khóa phương thức thanh toán -> một processor.
+// Lookup map: one payment method key -> one processor.
 interface PaymentProcessor {
     void pay(String orderId, long totalVnd);
 }
@@ -202,8 +202,8 @@ final class CheckoutService {
         Objects.requireNonNull(validators, "validators");
         Objects.requireNonNull(processors, "processors");
 
-        // Copy phòng vệ: caller không sửa thành viên collection
-        // qua tham chiếu ban đầu sau khi CheckoutService đã tạo.
+        // Defensive copy: caller cannot mutate collection members
+        // via original references after CheckoutService is created.
         List<PriceRule> ruleCopy = new ArrayList<>(rules);
         for (PriceRule rule : ruleCopy) {
             Objects.requireNonNull(rule, "rule");
@@ -219,17 +219,17 @@ final class CheckoutService {
 
         if (processors.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Phải cấu hình ít nhất một PaymentProcessor");
+                    "At least one PaymentProcessor must be configured");
         }
         Map<String, PaymentProcessor> processorCopy =
                 new LinkedHashMap<>();
         for (Map.Entry<String, PaymentProcessor> entry
                 : processors.entrySet()) {
             String key = entry.getKey();
-            // Khóa trong registry phải ở dạng canonical.
+            // Registry keys must be in canonical form.
             if (key == null || !key.equals(normalizeMethod(key))) {
                 throw new IllegalArgumentException(
-                        "Khóa phương thức thanh toán không chuẩn: " + key);
+                        "Non-canonical payment method key: " + key);
             }
             processorCopy.put(key, Objects.requireNonNull(
                     entry.getValue(), "processor"));
@@ -240,12 +240,12 @@ final class CheckoutService {
     static String normalizeMethod(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException(
-                    "Thiếu phương thức thanh toán");
+                    "Missing payment method");
         }
         String result = raw.trim().toLowerCase(Locale.ROOT);
         if (result.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Phương thức thanh toán rỗng");
+                    "Payment method is blank");
         }
         return result;
     }
@@ -253,7 +253,7 @@ final class CheckoutService {
     long checkout(CheckoutCommand command) {
         Objects.requireNonNull(command, "command");
 
-        // Với Set, không được phụ thuộc vào thứ tự validator.
+        // With Set, do not rely on validator order.
         for (CheckoutValidator validator : validators) {
             validator.validate(command);
         }
@@ -262,7 +262,7 @@ final class CheckoutService {
         PaymentProcessor processor = processors.get(method);
         if (processor == null) {
             throw new IllegalArgumentException(
-                    "Không hỗ trợ phương thức thanh toán: " + method);
+                    "Unsupported payment method: " + method);
         }
 
         long total = command.subtotalVnd;
@@ -270,7 +270,7 @@ final class CheckoutService {
             total = rule.apply(total);
             if (total < 0) {
                 throw new IllegalStateException(
-                        "Quy tắc giá tạo ra số tiền âm");
+                        "Price rule produced a negative amount");
             }
         }
 
@@ -280,7 +280,7 @@ final class CheckoutService {
 }
 
 public class StrategyCollectionDemo {
-    // Đăng ký trùng khóa phải thất bại, không âm thầm ghi đè.
+    // Duplicate key registration must fail, not silently overwrite.
     static void register(Map<String, PaymentProcessor> registry,
                          String method, PaymentProcessor processor) {
         Objects.requireNonNull(registry, "registry");
@@ -289,12 +289,12 @@ public class StrategyCollectionDemo {
         String key = CheckoutService.normalizeMethod(method);
         if (registry.putIfAbsent(key, processor) != null) {
             throw new IllegalArgumentException(
-                    "Trùng phương thức thanh toán: " + key);
+                    "Duplicate payment method: " + key);
         }
     }
 
     public static void main(String[] args) {
-        // Composition root: lựa chọn và LẮP GHÉP các chiến lược.
+        // Composition root: select and WIRE strategies.
         List<PriceRule> priceRules = Arrays.asList(
                 new TenPercentDiscount(),
                 new FlatServiceFee(10_000));
@@ -317,77 +317,77 @@ public class StrategyCollectionDemo {
 }
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```bash
 javac StrategyCollectionDemo.java
 java StrategyCollectionDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 CARD | order=ORDER-42 | amount=190000
 Total: 190000
 ```
 
-Số tiền được tính theo đúng thứ tự `List`:
+The amount is computed strictly in `List` order:
 
 ```text
-Tạm tính 200.000 VND
+Subtotal 200,000 VND
     |
-    v  TenPercentDiscount: giảm 10%
-180.000 VND
+    v  TenPercentDiscount: 10% off
+180,000 VND
     |
-    v  FlatServiceFee: cộng 10.000
-190.000 VND
+    v  FlatServiceFee: add 10,000
+190,000 VND
     |
-    v  tra map theo "card"
+    v  map lookup by "card"
 ConsoleCardProcessor.pay(...)
 ```
 
-Nếu đổi thứ tự thành **cộng 10.000 trước, giảm 10% sau**, kết quả là `189.000 VND`. Vì vậy, thay thứ tự các `PriceRule` là **thay hành vi nghiệp vụ**, không phải chỉ thay cách trình bày collection.
+If you reverse the order to **add 10,000 first, then discount 10%**, the result is `189,000 VND`. Therefore, changing the order of `PriceRule` instances **changes business behavior**, not merely collection formatting.
 
-### 3.2. Điều gì thuộc về root, điều gì thuộc về service?
+### 3.2. What belongs to the root, and what belongs to the service?
 
-**Composition root** có quyền:
+**The composition root** is responsible for:
 
-- Tạo `TenPercentDiscount`, `FlatServiceFee`, các validator và processor.
-- Quyết định thứ tự quy tắc giá.
-- Gắn khóa `"card"` với processor thẻ và `"bank"` với processor chuyển khoản.
-- Kiểm tra cấu hình trùng khóa trước khi ứng dụng phục vụ yêu cầu.
+- Creating `TenPercentDiscount`, `FlatServiceFee`, validators, and processors.
+- Deciding the order of pricing rules.
+- Binding `"card"` to the card processor and `"bank"` to the bank transfer processor.
+- Detecting duplicate keys before the application serves requests.
 
-**`CheckoutService`** có trách nhiệm:
+**`CheckoutService`** is responsible for:
 
-- Xác minh các validator được truyền vào và chạy kiểm tra theo contract.
-- Áp dụng các rule theo thứ tự cấu hình.
-- Đọc phương thức thanh toán trong request và tìm processor tương ứng.
-- Báo lỗi rõ khi không có processor, thay vì tự tạo hoặc âm thầm chọn nhầm processor.
+- Validating the passed-in collaborators and running checks per contract.
+- Applying rules in the configured order.
+- Reading the payment method from the request and looking up the matching processor.
+- Failing clearly when no processor matches, instead of creating one itself or silently picking the wrong processor.
 
-Lưu ý, việc dùng **Map do inject trực tiếp** không đồng nghĩa với Service Locator. Map có kiểu và vai trò nghiệp vụ rõ (`Map<String, PaymentProcessor>`); các dependency được khai báo trong constructor. **Service Locator** là khi lớp nghiệp vụ tra cứu dịch vụ tùy ý qua một container/registry toàn cục như `Container.get(SomeType.class)`, khiến dependency bị che giấu.
+Note that using a **directly injected `Map`** does not equal a Service Locator. The map has a clear type and business role (`Map<String, PaymentProcessor>`); dependencies are declared in the constructor. A **Service Locator** is when a business class queries arbitrary services through a global container/registry such as `Container.get(SomeType.class)`, hiding true dependencies.
 
-## 4. List: chuỗi chiến lược có thứ tự và chính sách thực thi
+## 4. List: ordered strategy chains and execution policies
 
-**Dùng `List<Strategy>` khi thứ tự là một phần của hợp đồng.** Những ví dụ khác gồm:
+**Use `List<Strategy>` when order is part of the contract.** Other examples include:
 
-- Filter kiểm tra quyền trước khi ghi audit.
-- Chuỗi formatter chuyển dữ liệu qua các bước.
-- Middleware xử lý request/response theo thứ tự vào và thứ tự ngược lúc thoát.
-- Quy tắc làm sạch, chuẩn hóa, rồi xác thực dữ liệu.
+- Filters checking permissions before recording audit logs.
+- Formatter chains transforming data through sequential stages.
+- Middleware processing requests in forward order and responses in reverse order.
+- Rules that clean, normalize, and then validate data.
 
-Nếu một nhóm chiến lược chỉ có thể chạy khi chiến lược trước thành công, cần làm rõ chính sách lỗi:
+If a group of strategies can run only when preceding strategies succeed, clarify the error policy:
 
-| Chính sách | Cách ứng xử | Phù hợp khi |
+| Policy | Behavior | Suitable when |
 | --- | --- | --- |
-| **Fail-fast** | Dừng pipeline tại rule ném exception. | Một bước sai làm các bước tiếp theo không còn ý nghĩa. |
-| **Tiếp tục và thu thập lỗi** | Ghi nhận lỗi rồi thử các bước độc lập còn lại. | Các bước độc lập, không dựa vào dữ liệu biến đổi từ bước lỗi. |
-| **Rollback/compensation** | Hoàn tác các tác động đã thực hiện nếu bước sau thất bại. | Chuỗi có I/O/tác dụng phụ và đã thiết kế cơ chế nhất quán. |
+| **Fail-fast** | Stops the pipeline at the rule that throws an exception. | A failure in one step renders subsequent steps meaningless. |
+| **Continue and collect errors** | Records the error and tries remaining independent steps. | Steps are independent and do not rely on mutations from a failed step. |
+| **Rollback/compensation** | Undoes effects already performed if a later step fails. | The chain performs I/O or side effects and has a designed consistency mechanism. |
 
-Không thể chỉ dùng `List` là tự có transaction hoặc rollback. Nếu chiến lược làm thay đổi hệ thống bên ngoài, cần phân tích tính idempotent, thứ tự side effect và cách phục hồi khi lỗi.
+Merely using a `List` does not give you transactions or rollback. If strategies mutate external systems, analyze idempotency, side-effect ordering, and failure recovery.
 
-### 4.1. Thứ tự phải được xác định ở đâu?
+### 4.1. Where must order be determined?
 
-Một lựa chọn dễ hiểu là **root tạo danh sách theo đúng thứ tự**:
+A straightforward choice is for **the root to construct the list in the exact order**:
 
 ```java
 List<PriceRule> rules = Arrays.asList(
@@ -395,26 +395,26 @@ List<PriceRule> rules = Arrays.asList(
         new FlatServiceFee(10_000));
 ```
 
-Nếu muốn cấu hình bằng `priority`, cần định nghĩa:
+If configuring via `priority`, define clearly:
 
-- Priority thấp chạy trước hay sau?
-- Nếu hai rule có cùng priority, làm gì: từ chối cấu hình hay có tie-breaker?
-- Có cho phép một implementation xuất hiện hai lần với cấu hình khác nhau?
-- Thứ tự có ổn định giữa các môi trường và các lần khởi động không?
+- Does a lower priority run earlier or later?
+- If two rules share the same priority, what happens: reject the configuration or use a tie-breaker?
+- Can the same implementation appear twice with different configurations?
+- Is the order deterministic across environments and restarts?
 
-Không nên dựa vào **thứ tự `HashSet` hoặc `HashMap`** để điều phối pipeline. Nếu dùng DI container, việc container inject `List` theo thứ tự đăng ký hoặc annotation có thể phụ thuộc framework; hãy xác minh contract của framework thay vì suy đoán.
+Never rely on **`HashSet` or `HashMap` iteration order** to drive a pipeline. When using a DI container, how the container orders an injected `List` (by registration order or annotations) may depend on the framework; verify the framework contract rather than guessing.
 
-### 4.2. Nhân bản phần tử không tự bị loại
+### 4.2. Duplicates are not automatically removed
 
-`List` cho phép cùng một instance hoặc hai instance có cùng vai trò xuất hiện nhiều lần. Nếu cộng phí hai lần là sai, root phải có kiểm tra cấu hình; `List` không tự phát hiện tình huống này.
+`List` allows the same instance or two instances with the same role to appear multiple times. If adding a fee twice is an error, the root must validate the configuration; `List` will not catch it on its own.
 
-Ngược lại, đôi khi lặp cùng loại rule với tham số khác nhau là có chủ đích. Vì vậy không nên áp đặt “mọi class chỉ được xuất hiện một lần” nếu nghiệp vụ không yêu cầu.
+Conversely, repeating the same rule class with different parameters can sometimes be intentional. Therefore, do not enforce "every class may appear only once" unless the business rules require it.
 
-## 5. Set: tập các chiến lược không yêu cầu thứ tự
+## 5. Set: unordered sets of strategies
 
-**Dùng `Set<Strategy>` khi các chiến lược độc lập và không cần thứ tự ưu tiên.** Ví dụ trong `CheckoutService` là các validator. Nó hợp lý khi mỗi validator chỉ đọc dữ liệu cần kiểm tra và không dựa vào một validator khác đã sửa request.
+**Use `Set<Strategy>` when strategies are independent and need no priority order.** The validators in `CheckoutService` are an example. This works when each validator only reads the data it checks and does not depend on another validator mutating the request.
 
-Với `Set`, cần hiểu chính xác **tính duy nhất**:
+With `Set`, understand **uniqueness** precisely:
 
 ```java
 Set<CheckoutValidator> validators = new LinkedHashSet<>();
@@ -422,32 +422,32 @@ validators.add(new OrderIdValidator());
 validators.add(new OrderIdValidator());
 ```
 
-Nếu `OrderIdValidator` **không override `equals/hashCode`**, hai instance khác nhau không bằng nhau theo mặc định, nên cả hai có thể cùng tồn tại trong Set. Khi cần duy nhất theo “loại validation” hoặc một `validatorId`, dùng khóa nghiệp vụ và kiểm tra lúc lắp ghép.
+If `OrderIdValidator` **does not override `equals/hashCode`**, two distinct instances are unequal by default, so both can coexist in the `Set`. When uniqueness by "validation kind" or a `validatorId` is needed, use a business key and check for duplicates during wiring.
 
-`LinkedHashSet` duy trì thứ tự duyệt theo thứ tự thêm phần tử, nhưng interface `Set` **không cam kết** điều đó. Nếu thứ tự chính là quy tắc nghiệp vụ, nên khai báo `List` và truyền một danh sách có thứ tự tường minh. Tránh viết test yêu cầu validator A luôn chạy trước validator B khi hợp đồng chỉ là `Set`.
+`LinkedHashSet` preserves insertion order when iterating, but the `Set` interface **does not guarantee** it. If order is an actual business rule, declare `List` and pass an explicitly ordered list. Avoid writing tests that assert validator A always runs before validator B when the contract is only `Set`.
 
-### 5.1. Chọn fail-fast hay tổng hợp lỗi?
+### 5.1. Choosing fail-fast vs. error aggregation
 
-Ví dụ chạy ở mục 3 chọn **fail-fast**: validator đầu tiên ném exception khiến việc kiểm tra dừng lại. Với Set, validator nào được gọi trước có thể thay đổi theo implementation hoặc cấu hình, nên **không nên gắn ý nghĩa nghiệp vụ với thông báo lỗi đầu tiên**.
+The runnable example in Section 3 chooses **fail-fast**: the first validator throwing an exception stops validation. With a `Set`, which validator runs first can vary by implementation or configuration, so **do not attach business meaning to whichever error fires first**.
 
-Nếu giao diện cần hiển thị **tất cả lỗi nhập liệu**, có thể thiết kế hợp đồng validator trả về danh sách vi phạm thay vì ném exception:
+If the UI needs to show **all input errors**, design the validator contract to return a list of violations instead of throwing exceptions:
 
 ```java
-// Ví dụ về hợp đồng thay thế khi muốn tổng hợp lỗi.
+// Alternative contract example when collecting all errors.
 interface CollectingValidator {
     List<String> validate(CheckoutCommand command);
 }
 ```
 
-Bên điều phối gom các vi phạm, rồi sắp xếp theo mã/trường trước khi hiển thị nếu cần kết quả ổn định. Không nên giả định lỗi được liệt kê theo thứ tự Set.
+The coordinator gathers violations and sorts them by code or field before displaying if deterministic output is needed. Do not assume errors are listed in `Set` iteration order.
 
-### 5.2. Trùng do cấu hình khác trùng theo `equals`
+### 5.2. Configuration duplicates differ from `equals` duplicates
 
-Một rule dùng tên `fraud-check` có thể có hai instance khác nhau nhưng cùng vai trò. Nếu nghiệp vụ chỉ cho phép một rule tên đó, hãy dùng một **registry có khóa**, hoặc chuyển input từ danh sách plugin có định danh thành Map và từ chối trùng khóa ở composition root. Đây là ràng buộc ở tầng nghiệp vụ, không phải thuộc tính mặc định của `Set`.
+A rule named `fraud-check` could have two distinct instances serving the same role. If business rules allow only one rule with that name, use a **keyed registry**, or convert a list of identified plugins into a `Map` and reject duplicate keys at the composition root. This is a business-layer constraint, not a default property of `Set`.
 
-## 6. Map: tra cứu chiến lược theo khóa
+## 6. Map: looking up a strategy by key
 
-**Dùng `Map<Key, Strategy>` khi có một khóa đáng tin cậy để chọn đúng một implementation.** Một ví dụ thường gặp là map phương thức thanh toán:
+**Use `Map<Key, Strategy>` when there is a reliable key to choose a single implementation.** A common example is a payment method map:
 
 ```java
 Map<String, PaymentProcessor> processors = new LinkedHashMap<>();
@@ -457,48 +457,48 @@ StrategyCollectionDemo.register(processors,
         "bank", new ConsoleBankProcessor());
 ```
 
-Trong `checkout`, phương thức `processors.get(method)` thể hiện rõ bước dispatch. Lớp nghiệp vụ không cần `if (method.equals("card")) new CardProcessor()`.
+Inside `checkout`, `processors.get(method)` makes the dispatch step explicit. The business class avoids `if (method.equals("card")) new CardProcessor()`.
 
-### 6.1. Định danh và chuẩn hóa khóa
+### 6.1. Key identity and normalization
 
-Đối với khóa `String`, cần quy tắc rõ:
+For `String` keys, define clear rules:
 
-- Có phân biệt chữ hoa/chữ thường không? Trong ví dụ, `"CARD"` và `"card"` cùng được chuẩn hóa thành `"card"`.
-- Có bỏ khoảng trắng ở đầu/cuối không?
-- Chuỗi rỗng và `null` có được chấp nhận không?
-- Khóa có cần đối chiếu danh sách giá trị được cho phép hay không?
-- Một implementation có được đăng ký dưới nhiều khóa (alias) không?
+- Is it case-sensitive? In the example, `"CARD"` and `"card"` normalize to `"card"`.
+- Is leading/trailing whitespace trimmed?
+- Are blank strings and `null` accepted?
+- Must keys be checked against an allowlist?
+- Can one implementation be registered under multiple keys (aliases)?
 
-`normalizeMethod` trong ví dụ dùng `Locale.ROOT` để tránh phụ thuộc locale hệ thống khi chuyển chữ thường. Với một tập phương thức thanh toán cố định, **enum** như `PaymentMethod.CARD` và `PaymentMethod.BANK` thường giảm lỗi chính tả hơn `String`:
+`normalizeMethod` in the example uses `Locale.ROOT` to avoid system-locale dependencies when lowercasing. For a fixed set of payment methods, an **enum** like `PaymentMethod.CARD` and `PaymentMethod.BANK` prevents typos better than `String`:
 
 ```java
 enum PaymentMethod {
     CARD, BANK
 }
 
-// Minh họa cấu trúc thay thế:
+// Alternative structure illustration:
 // Map<PaymentMethod, PaymentProcessor> processors;
 ```
 
-Nếu khóa lấy từ JSON, URL hoặc form, lớp ở ranh giới đầu vào cần parse/validate thành giá trị tin cậy trước khi điều phối. **Đừng dùng khóa do người dùng nhập để truy xuất tùy ý service hạ tầng** ngoài phạm vi hợp đồng thanh toán được hỗ trợ.
+If keys arrive from JSON, URLs, or forms, the input boundary layer must parse/validate them into trusted values before dispatching. **Never use user-supplied keys to arbitrarily look up infrastructure services** outside the supported payment contract.
 
-### 6.2. Trùng khóa phải được xử lý sớm
+### 6.2. Duplicate keys must be caught early
 
-`Map.put(key, value)` có thể âm thầm ghi đè implementation cũ. Nếu root đăng ký hai processor với khóa `"card"`, ứng dụng có thể chọn nhầm adapter mà không báo lỗi.
+`Map.put(key, value)` silently overwrites an earlier implementation. If the root registers two processors under `"card"`, the application can pick the wrong adapter without warning.
 
-Hàm `register` trong ví dụ dùng `putIfAbsent` rồi ném `IllegalArgumentException` khi khóa đã có. Điều đó tạo **fail-fast khi cấu hình**. Nó giả định registry được đăng ký tuần tự ở bootstrap, và mọi giá trị được đăng ký đều khác `null`; nếu nhiều thread đồng thời đăng ký bằng `HashMap` hoặc `LinkedHashMap`, cần một cơ chế đồng bộ hóa riêng.
+The `register` helper in the example uses `putIfAbsent` and throws `IllegalArgumentException` if the key already exists. This creates **fail-fast configuration**. It assumes registrations run sequentially at bootstrap and all registered values are non-null; if multiple threads register concurrently using `HashMap` or `LinkedHashMap`, separate synchronization is required.
 
-Một `Map` **đã được tạo sẵn** không thể chứa hai entry cùng một khóa. Do đó, để phát hiện trùng khóa của **các ứng viên ban đầu**, phải kiểm tra **trong lúc xây map**; đợi đến lúc inject một Map đã hoàn thành thì thông tin về entry bị ghi đè có thể đã mất.
+An **already-constructed `Map`** cannot contain two entries for the same key. Therefore, detecting duplicate keys among **initial candidates** must happen **while building the map**; waiting until an already-built `Map` is injected means overwritten entries may already be lost.
 
-### 6.3. Không tìm được khóa: không chọn mặc định ngầm
+### 6.3. Missing key: no silent default selection
 
-Khi không có `PaymentProcessor` tương ứng, ví dụ báo `IllegalArgumentException`. Không nên tự động chuyển tất cả phương thức thanh toán không nhận diện sang `"card"` hoặc `"bank"` nếu nghiệp vụ không định nghĩa fallback như vậy.
+When no `PaymentProcessor` matches, the example throws `IllegalArgumentException`. Never automatically route unrecognized payment methods to `"card"` or `"bank"` unless business rules define such a fallback.
 
-Với use case thật, thông báo trả về người dùng có thể là mã lỗi có cấu trúc như `UNSUPPORTED_PAYMENT_METHOD`; nội dung hiển thị và mã HTTP thuộc về presentation layer. Đừng để chọn sai processor biến thành một giao dịch bất ngờ.
+In real use cases, the user-facing response can map to a structured error code like `UNSUPPORTED_PAYMENT_METHOD`; display messages and HTTP status codes belong to the presentation layer. Never let a mis-selected processor turn into an unexpected transaction.
 
-## 7. Kiểm thử với fake: thứ tự, tập hợp và tra cứu khóa
+## 7. Testing with fakes: order, sets, and key lookup
 
-Ta kiểm thử độc lập logic của service, không cần cổng thanh toán thật hoặc DI container. Lưu mã sau vào `StrategyCollectionTest.java`, cùng thư mục với `StrategyCollectionDemo.java`:
+We can test service logic independently without a real payment gateway or DI container. Save the code below to `StrategyCollectionTest.java` in the same directory as `StrategyCollectionDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -547,13 +547,13 @@ public class StrategyCollectionTest {
             checked[0]++;
             if (command.orderId == null
                     || command.orderId.trim().isEmpty()) {
-                throw new IllegalArgumentException("Thiếu mã đơn");
+                throw new IllegalArgumentException("Missing orderId");
             }
         });
         validators.add(command -> {
             checked[1]++;
             if (command.subtotalVnd <= 0) {
-                throw new IllegalArgumentException("Giá không hợp lệ");
+                throw new IllegalArgumentException("Invalid price");
             }
         });
 
@@ -566,31 +566,31 @@ public class StrategyCollectionTest {
         CheckoutService service =
                 new CheckoutService(rules, validators, processors);
 
-        // Test copy phòng vệ của collection: caller sửa source
-        // sau khi inject nhưng object graph vẫn giữ cấu hình ban đầu.
+        // Test defensive collection copies: caller clears sources
+        // after injection, yet the object graph keeps original config.
         rules.clear();
         validators.clear();
         processors.clear();
 
         long total = service.checkout(
                 new CheckoutCommand("TEST-1", 200_000, "CARD"));
-        check(total == 190_000, "Sai tổng tiền");
+        check(total == 190_000, "Wrong total amount");
         check(ruleCalls.equals(Arrays.asList("discount", "fee")),
-                "Không tuân theo thứ tự List");
+                "Did not follow List order");
         check(checked[0] == 1 && checked[1] == 1,
-                "Không chạy đủ các validator trong Set");
+                "Did not run all validators in Set");
         check(card.calls == 1 && bank.calls == 0,
-                "Map chọn sai payment processor");
+                "Map selected wrong payment processor");
         check("TEST-1".equals(card.lastOrderId)
                 && card.lastAmount == 190_000,
-                "Fake không nhận đúng dữ liệu thanh toán");
+                "Fake received wrong payment data");
 
-        // Chọn khóa khác phải đi vào một processor khác.
+        // Picking another key must dispatch to another processor.
         service.checkout(new CheckoutCommand("TEST-2", 100_000, "bank"));
         check(card.calls == 1 && bank.calls == 1,
-                "Không điều phối độc lập theo khóa");
+                "Did not dispatch independently by key");
 
-        // Khóa không có phải lỗi; không được dùng fallback ngầm.
+        // Missing key must fail; no silent fallback allowed.
         boolean unknownRejected = false;
         try {
             service.checkout(
@@ -598,11 +598,11 @@ public class StrategyCollectionTest {
         } catch (IllegalArgumentException expected) {
             unknownRejected = true;
         }
-        check(unknownRejected, "Không từ chối khóa không được hỗ trợ");
+        check(unknownRejected, "Did not reject unsupported key");
         check(card.calls == 1 && bank.calls == 1,
-                "Đã gọi processor dù khóa không hợp lệ");
+                "Called processor despite invalid key");
 
-        // Chặn trùng khóa ngay tại composition root.
+        // Reject duplicate keys right at the composition root.
         Map<String, PaymentProcessor> registry = new LinkedHashMap<>();
         StrategyCollectionDemo.register(registry, "card", card);
         boolean duplicateRejected = false;
@@ -611,36 +611,36 @@ public class StrategyCollectionTest {
         } catch (IllegalArgumentException expected) {
             duplicateRejected = true;
         }
-        check(duplicateRejected, "Không phát hiện trùng khóa canonical");
+        check(duplicateRejected, "Did not detect duplicate canonical key");
 
         System.out.println("PASS");
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac StrategyCollectionDemo.java StrategyCollectionTest.java
 java StrategyCollectionTest
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected output: `PASS`.
 
-Bài test xác minh bốn điểm tách biệt:
+The test verifies four separate behaviors:
 
-1. Các rule trong `List` chạy theo thứ tự `discount` rồi `fee`.
-2. Cả hai validator trong `Set` được gọi đúng một lần ở tình huống hợp lệ, **không assert validator nào chạy trước**.
-3. Map chọn processor đúng khóa; khóa không tồn tại không gọi nhầm processor.
-4. Lỗi đăng ký trùng khóa được phát hiện ở root, và collection được copy nên caller không thể thay cấu hình qua tham chiếu đầu vào.
+1. Rules in `List` execute in order: `discount` then `fee`.
+2. Both validators in `Set` are invoked once on valid input, **without asserting which validator runs first**.
+3. The `Map` picks the processor matching the key; missing keys do not invoke any processor by mistake.
+4. Duplicate key registration is caught at the root, and collections are defensively copied so callers cannot mutate configuration through input references.
 
-**Giới hạn:** test chỉ kiểm tra cách phối hợp giữa các dependency fake và dữ liệu in-memory. Nó không kiểm tra kết nối tới payment gateway thật, retry/idempotency, rollback, concurrency hay kiểm soát quyền sử dụng từng phương thức thanh toán.
+**Limitations:** the test checks only coordination among fake dependencies and in-memory data. It does not verify real payment gateway connectivity, retry/idempotency, rollback, concurrency, or payment method authorization.
 
-## 8. Copy phòng vệ không có nghĩa mọi thành phần bất biến
+## 8. Defensive copying does not make components immutable
 
-Trong constructor `CheckoutService`, ta tạo bản sao của `List`, `Set` và `Map`, rồi bọc bằng `Collections.unmodifiable...`.
+In `CheckoutService`'s constructor, we copy the `List`, `Set`, and `Map`, and wrap them with `Collections.unmodifiable...`.
 
-Điều này giúp tránh kiểu lỗi:
+This prevents bugs like:
 
 ```java
 List<PriceRule> rules = new ArrayList<>();
@@ -648,109 +648,109 @@ rules.add(new TenPercentDiscount());
 CheckoutService service = new CheckoutService(
         rules, validators, processors);
 
-// Nếu CheckoutService giữ thẳng tham chiếu List của caller,
-// lệnh này có thể thay đổi pipeline đang phục vụ request:
+// If CheckoutService kept the caller's List reference directly,
+// this call could alter the pipeline serving live requests:
 rules.clear();
 ```
 
-Ở đoạn minh họa trên, `validators` và `processors` là các collection giả định đã cấu hình. Khi constructor copy phòng vệ, `rules.clear()` **không** làm thay đổi danh sách mà service đã giữ.
+In the illustration above, `validators` and `processors` represent preconfigured collections. With defensive copying in the constructor, `rules.clear()` **does not** alter the list held by the service.
 
-Nhưng đây chỉ là **bất biến ở cấu trúc collection**:
+However, this only provides **structural collection immutability**:
 
-- Object `PriceRule`, `CheckoutValidator` hoặc `PaymentProcessor` bên trong vẫn có thể mang trạng thái mutable.
-- Wrapper không tự làm một processor an toàn khi nhiều thread cùng gọi.
-- Bản sao của map không chứng minh các processor đáp ứng cùng contract; cần test adapter, xử lý lỗi và cấu hình.
-- Bản sao cũng không giải quyết ownership: ai tạo, ai đóng một processor có client hoặc thread pool?
+- Individual `PriceRule`, `CheckoutValidator`, or `PaymentProcessor` objects inside can still hold mutable state.
+- Unmodifiable wrappers do not make a processor safe for concurrent multi-threaded calls.
+- Copying the map does not prove processors obey the same contract; adapters, error handling, and config still need tests.
+- Copying also does not solve ownership: who creates and who closes a processor holding clients or thread pools?
 
-Nếu các strategy cần thay đổi lúc ứng dụng đang chạy, đừng sửa trực tiếp collection đã inject. Hãy thiết kế một **registry/configuration snapshot** có quy tắc thay đổi rõ ràng (ví dụ thay cả snapshot bằng cơ chế thread-safe), và xác định cách dừng sử dụng/đóng các implementation bị thay thế.
+If strategies must change while the application runs, do not mutate injected collections directly. Design a **registry/configuration snapshot** with explicit replacement rules (such as swapping an entire snapshot safely across threads) and define how replaced implementations are drained and closed.
 
-## 9. Nhiều implementation có scope và vòng đời khác nhau
+## 9. Multiple implementations have different scopes and lifecycles
 
-Một danh sách, tập hợp hoặc map **chỉ chứa tham chiếu**; nó không tự quản lý vòng đời các strategy.
+A list, set, or map **only holds references**; it does not manage strategy lifecycles on its own.
 
-Ví dụ:
+For example:
 
-- `TenPercentDiscount` không giữ trạng thái request nên có thể chia sẻ nếu implementation không có mutable state khác.
-- `ConsoleCardProcessor` của demo chỉ in ra console, nhưng processor thật có thể dùng HTTP client hoặc pool. Cần kiểm tra thread safety và xác định ai đóng client.
-- Validator phụ thuộc `CurrentUser` hoặc `RequestContext` cụ thể có thể cần tạo trong **request scope**; không nên đưa instance của request đầu vào Map dùng chung suốt ứng dụng.
-- Factory có thể tạo processor mới theo task, nhưng khi đó nơi gọi factory cần hiểu và chịu trách nhiệm đóng resource thuộc task theo contract.
+- `TenPercentDiscount` holds no per-request state and can be shared if the implementation has no other mutable state.
+- The demo's `ConsoleCardProcessor` only prints to the console, whereas a real processor may hold an HTTP client or pool. Verify thread safety and define who closes the client.
+- A validator depending on a specific `CurrentUser` or `RequestContext` may need to be created in **request scope**; do not put an instance from the first request into an app-wide shared `Map`.
+- A factory can create a new processor per task, in which case the factory's caller must understand and take responsibility for closing task-owned resources per contract.
 
-### 9.1. Tránh capture dependency sống ngắn trong registry sống dài
+### 9.1. Avoid capturing short-lived dependencies in long-lived registries
 
 ```java
-// Ý tưởng cần tránh:
-// Application singleton giữ PaymentProcessor có tham chiếu
-// tới requestContext của một request đã kết thúc.
+// Idea to avoid:
+// Application singleton holds a PaymentProcessor referencing
+// a requestContext from a request that already finished.
 Map<String, PaymentProcessor> appMap =
         createMapUsingOneRequestContext(requestContext);
 ```
 
-Mã này là pseudocode, không phải chương trình độc lập. Điểm sai là **vòng đời**: map dùng chung giữ dependency chỉ hợp lệ trong một request. Nếu processor cần dữ liệu của request hiện tại, hãy truyền dữ liệu vào tham số `pay(...)` hoặc tạo graph/processor trong đúng scope.
+This is pseudocode, not a standalone program. The flaw is **lifecycle mismatch**: a shared map holds a dependency valid only for a single request. If a processor needs current-request data, pass that data as parameters to `pay(...)` or create the graph/processor in the matching scope.
 
-### 9.2. Registry có sở hữu tài nguyên không?
+### 9.2. Does the registry own resources?
 
-Composition root tạo processor rồi inject vào `CheckoutService`. Service thường **mượn** những processor này để sử dụng, không tự động đóng chúng. Nếu một processor sở hữu HTTP client hoặc connection pool, root hay một lifecycle manager phù hợp cần đóng tài nguyên sau khi ngừng nhận việc và xử lý xong các tác vụ còn lại.
+The composition root creates processors and injects them into `CheckoutService`. The service typically **borrows** those processors without closing them automatically. If a processor owns an HTTP client or connection pool, the root or an appropriate lifecycle manager should close resources after stopping new work and letting active tasks finish.
 
-Có thể cùng một processor được đăng ký dưới nhiều khóa. Nếu root chịu trách nhiệm đóng, phải tránh đóng trùng cùng một instance theo cả hai khóa. Việc duyệt `map.values()` rồi gọi `close()` với từng entry không tự bảo đảm an toàn cho alias/trùng instance.
+The same processor instance might be registered under multiple keys. If the root is responsible for closing, avoid closing the same instance twice across both keys. Iterating `map.values()` and calling `close()` on every entry does not automatically guard against aliases or duplicate instances.
 
-### 9.3. Không lấy strategy từ container toàn cục trong lúc request
+### 9.3. Do not query a global container for strategies during requests
 
-Nếu các strategy đã được đăng ký vào DI container, thành phần cấu hình/bootstrap có thể lấy tất cả và tạo collection cần thiết. Nghiệp vụ nên thấy `List<PriceRule>`, `Set<CheckoutValidator>` hoặc `Map<PaymentMethod, PaymentProcessor>`, không cần biết cấu trúc toàn bộ container.
+If strategies are registered in a DI container, bootstrap/configuration code can collect them and assemble the required collections. Business code should see `List<PriceRule>`, `Set<CheckoutValidator>`, or `Map<PaymentMethod, PaymentProcessor>`, without knowing the container's overall structure.
 
-Các framework có thể khác nhau về auto-collection, thứ tự `List`, khóa `Map` và cách áp scope. Khi chuyển từ Java thuần sang container, hãy kiểm tra rõ:
+Frameworks differ on auto-collection, `List` ordering, `Map` keys, and scoping. When moving from plain Java to a container, verify explicitly:
 
-1. Những implementation nào được đưa vào collection?
-2. Khóa Map được lấy từ đâu: tên bean, qualifier, annotation hay cấu hình?
-3. Collection được tạo khi nào; nếu có nhiều implementation, thứ tự ra sao?
-4. Scope của từng implementation có tương thích với nơi collection được giữ không?
-5. Resource của mỗi implementation được đóng lúc nào và bởi ai?
+1. Which implementations are included in the collection?
+2. Where do `Map` keys come from: bean names, qualifiers, annotations, or configuration?
+3. When is the collection built; if multiple implementations exist, what is the order?
+4. Is each implementation's scope compatible with where the collection is stored?
+5. When and by whom are each implementation's resources closed?
 
-Container có thể giảm mã wiring, nhưng **không tự xác định đúng quy tắc lựa chọn theo nghiệp vụ**.
+A container can reduce wiring boilerplate, but **cannot automatically determine business selection rules**.
 
-## 10. Những trường hợp không nên inject collection strategy
+## 10. When not to inject a collection of strategies
 
-Không phải cứ có hai implementation là phải tạo `List`, `Set` hoặc `Map`.
+Having two implementations does not automatically call for a `List`, `Set`, or `Map`.
 
-- Nếu chức năng chỉ cần **một** `PaymentProcessor` cố định cho toàn bộ ứng dụng, inject thẳng một interface thường đơn giản hơn.
-- Nếu chiến lược được chọn bằng **quy tắc phức tạp** (theo khu vực, thời điểm, hạn mức, quyền, trạng thái dịch vụ), có thể tốt hơn khi inject một `PaymentProcessorSelector`/resolver có hợp đồng rõ, thay vì rải điều kiện lựa chọn vào service.
-- Nếu phải tạo implementation có tham số **riêng cho mỗi tác vụ**, inject factory thay vì tạo toàn bộ instance tại startup.
-- Nếu số lượng rule nhỏ và không bao giờ thay đổi độc lập, đôi khi một implementation đơn giản rõ ràng hơn việc tạo nhiều class/interface.
-- Nếu collection trở thành một danh sách mọi service của ứng dụng, đó là dấu hiệu **Service Locator trá hình**. Hãy thu hẹp về một vai trò nghiệp vụ như `PriceRule`, không inject `Map<String, Object>` để caller lấy tùy ý mọi loại service.
+- If a feature only ever needs **one** fixed `PaymentProcessor` for the whole application, injecting a single interface directly is simpler.
+- If a strategy is selected using **complex rules** (by region, time, limits, permissions, service health), it is often better to inject a `PaymentProcessorSelector`/resolver with a clear contract rather than scattering selection conditions in the service.
+- If implementations need **per-task parameters** when created, inject a factory instead of creating all instances at startup.
+- If the number of rules is small and never changes independently, a single straightforward implementation is sometimes clearer than introducing many classes/interfaces.
+- If a collection turns into a list of every service in the application, that is a **disguised Service Locator**. Narrow it to a single business role like `PriceRule`; never inject `Map<String, Object>` so callers can pull arbitrary services.
 
-**Tiêu chí:** collection phải đại diện cho một tập collaborator có **cùng vai trò hợp đồng**, đồng thời cách lặp/chọn của nó có ý nghĩa nghiệp vụ minh bạch.
+**Criterion:** a collection should represent collaborators sharing **the same contract role**, with transparent business semantics for iterating or selecting from it.
 
-## 11. Quy trình thiết kế collection injection
+## 11. Design process for collection injection
 
-Khi chuyển một chuỗi `if/else` hoặc mã tự tạo adapter sang DI:
+When refactoring a chain of `if/else` statements or inline adapter creation to DI:
 
-1. **Xác định vai trò chung:** từng implementation phải thực sự đáp ứng một contract ổn định (`PriceRule`, `CheckoutValidator`, `PaymentProcessor`).
-2. **Xác định quy tắc lựa chọn:** chạy mọi strategy có thứ tự, chạy mọi strategy không thứ tự hay chỉ chọn một theo khóa?
-3. **Chọn cấu trúc dữ liệu:** `List`, `Set` hoặc `Map` theo ngữ nghĩa đã xác định; tránh dựa vào thứ tự ngầm của collection khác.
-4. **Lắp ghép ở composition root:** tạo implementation, gắn thứ tự/khóa, kiểm tra trùng và phụ thuộc bắt buộc; không tạo adapter trong service.
-5. **Xác thực và đóng băng cấu hình:** fail-fast với `null`, khóa sai, trùng vai trò hoặc thiếu implementation bắt buộc; cân nhắc defensive copy.
-6. **Kiểm tra scope/lifecycle:** bảo đảm strategy được chia sẻ đúng phạm vi, có ownership tài nguyên và an toàn khi dùng đồng thời nếu cần.
-7. **Viết test ở nhiều mức:** unit test thứ tự/dispatch/bộ lọc với fake; integration test adapter và cấu hình root; kiểm thử concurrency/lifecycle khi ứng dụng hỗ trợ nhiều request cùng lúc.
-8. **Chỉ cân nhắc DI container sau:** dùng auto-collection/qualifier khi thực sự giảm mã wiring mà vẫn giữ được hợp đồng và cách lựa chọn rõ ràng.
+1. **Identify the shared role:** every implementation must genuinely satisfy a stable contract (`PriceRule`, `CheckoutValidator`, `PaymentProcessor`).
+2. **Define the selection rule:** run all strategies in order, run all strategies unordered, or pick one by key?
+3. **Choose the data structure:** `List`, `Set`, or `Map` according to the defined semantics; avoid relying on implicit iteration order of other collections.
+4. **Wire at the composition root:** instantiate implementations, assign order/keys, check duplicates and required dependencies; never instantiate adapters in the service.
+5. **Validate and freeze configuration:** fail fast on `null`, invalid keys, duplicate roles, or missing required implementations; consider defensive copies.
+6. **Verify scope and lifecycle:** ensure strategies are shared within valid scopes, have resource ownership, and are concurrency-safe if needed.
+7. **Write tests at multiple levels:** unit-test ordering, dispatch, and filters with fakes; integration-test adapters and root wiring; test concurrency/lifecycle when serving parallel requests.
+8. **Adopt a DI container only later:** use auto-collection/qualifiers when they meaningfully cut wiring boilerplate while keeping contracts and selection explicit.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-**Bối cảnh:** một hệ thống xử lý file có các bước:
+**Context:** a file-processing system has these steps:
 
-- Chạy nhiều `FileValidator` độc lập.
-- Áp dụng `FileTransformer` theo thứ tự: chuẩn hóa tên, đổi encoding rồi nén.
-- Chọn `FileExporter` theo định dạng đích `"s3"`, `"local"`, `"ftp"`.
+- Run multiple independent `FileValidator` instances.
+- Apply `FileTransformer` instances in order: normalize name, convert encoding, then compress.
+- Select a `FileExporter` by target format `"s3"`, `"local"`, `"ftp"`.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. Đề xuất ba hợp đồng và quyết định dùng `List`, `Set` hay `Map` cho từng nhóm. Giải thích vì sao.
-2. Viết constructor `FileProcessingService(...)` nhận đúng các collection cần thiết, kiểm tra `null`, giá trị không hợp lệ và copy cấu trúc collection khi cần.
-3. Ở composition root, tạo danh sách transformer đúng thứ tự và một registry exporter. Thêm kiểm tra trùng khóa, kể cả trường hợp `"S3"` và `" s3 "`.
-4. Dùng fake để kiểm tra thứ tự ba transformer, tất cả validator được gọi mà không phụ thuộc thứ tự, và chỉ exporter theo khóa được gọi.
-5. Đề xuất cách tổng hợp **tất cả** lỗi validation cho người dùng mà không phụ thuộc thứ tự duyệt Set.
-6. Giả sử exporter FTP có connection riêng và phải đóng: ai sở hữu nó và khi nào được phép gọi `close()`?
-7. Giả sử hai request đồng thời cùng export file: những thành phần nào phải thread-safe, và có nên giữ file content/request context trong singleton exporter không?
-8. Nếu quy tắc chọn exporter phụ thuộc loại file, quyền truy cập và kích thước, hãy cân nhắc khi nào cần một `ExporterSelector` thay vì map lookup trực tiếp.
+1. Propose three contracts and decide whether to use `List`, `Set`, or `Map` for each group. Explain why.
+2. Write the `FileProcessingService(...)` constructor accepting the needed collections, checking for `null`, invalid values, and copying collection structures where appropriate.
+3. At the composition root, build the ordered transformer list and an exporter registry. Add duplicate-key detection, including cases like `"S3"` and `" s3 "`.
+4. Use fakes to test the order of the three transformers, that all validators run without depending on order, and that only the keyed exporter is called.
+5. Propose how to aggregate **all** validation errors for the user without depending on `Set` iteration order.
+6. Suppose the FTP exporter holds its own connection and must be closed: who owns it and when is calling `close()` allowed?
+7. Suppose two requests export files concurrently: which components must be thread-safe, and should a singleton exporter store file content or request context in fields?
+8. If exporter selection rules depend on file type, permissions, and size, consider when an `ExporterSelector` is better than a direct map lookup.
 
-**Gợi ý đối chiếu:** validator độc lập có thể được tổ chức như `Set`, nhưng cần định nghĩa uniqueness và cách gom lỗi; transformer tạo pipeline theo thứ tự nên phù hợp với `List`; exporter tra bằng khóa nên phù hợp với `Map`. Composition root chịu trách nhiệm tạo/đăng ký component và phát hiện lỗi cấu hình. Test fake chứng minh phối hợp đúng, còn export thật cần integration test, idempotency và quy tắc tài nguyên cụ thể.
+**Self-check hints:** independent validators can be modeled as a `Set`, provided uniqueness and error aggregation are defined; transformers form an ordered pipeline suited for `List`; keyed exporters suit a `Map`. The composition root creates/registers components and catches configuration errors. Fake tests verify coordination, while real exports need integration tests, idempotency, and concrete resource rules.
 
-**Điểm cần nhớ:** Inject `List<Strategy>`, `Set<Strategy>` hoặc `Map<Key, Strategy>` là cách mở rộng constructor injection để làm việc với **nhiều implementation cùng vai trò**. Chọn collection theo **ngữ nghĩa lựa chọn**: thứ tự, tập hợp độc lập hay bảng tra theo khóa. Đặt lựa chọn implementation và cấu hình tại composition root; giữ điều phối nghiệp vụ tường minh, kiểm chứng bằng Java thuần, đồng thời quản lý scope, vòng đời và lỗi cấu hình trước khi dựa vào DI container.
+**Key takeaway:** Injecting `List<Strategy>`, `Set<Strategy>`, or `Map<Key, Strategy>` extends constructor injection to handle **multiple implementations sharing a role**. Choose the collection by **selection semantics**: sequence, independent set, or keyed lookup. Place implementation selection and configuration at the composition root; keep business orchestration explicit, verify it in plain Java, and manage scope, lifecycle, and configuration errors before leaning on a DI container.

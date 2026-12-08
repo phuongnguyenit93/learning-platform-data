@@ -1,53 +1,53 @@
-# Điều hướng trong iframe: browsing context, sandbox và ranh giới bảo mật
+# Navigation in iframes: browsing contexts, sandbox, and security boundaries
 
-## 1. Điều hướng trong iframe là gì?
+## 1. What is navigation in an iframe?
 
-Một **iframe** tạo ra một browsing context lồng nhau bên trong trang hiện tại. Trình duyệt tải một tài liệu vào context đó và có thể điều hướng context tới tài liệu khác mà không cần thay trang cha. Đây là cách phổ biến để nhúng video, bản đồ, trang thanh toán, widget, tài liệu hoặc một ứng dụng con.
+An **iframe** creates a nested browsing context inside the current page. The browser loads a document into that context and can navigate that context to another document without replacing the parent page. This is a common way to embed videos, maps, payment pages, widgets, documents, or a sub-application.
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
   id="report-frame"
   src="https://reports.example.test/weekly"
-  title="Báo cáo tuần"
+  title="Weekly report"
 ></iframe>
 ~~~
 
-Khi người dùng bấm một liên kết bên trong iframe, gửi form hoặc JavaScript thay đổi location của frame, browser điều hướng **browsing context của iframe**. Tùy đích được chọn, thao tác có thể ở lại trong frame, điều hướng frame cha, điều hướng tab trên cùng hoặc mở một context mới.
+When a user clicks a link inside the iframe, submits a form, or JavaScript changes the frame's location, the browser navigates the **iframe's browsing context**. Depending on the selected target, the action can stay inside the frame, navigate the parent frame, navigate the top-level tab, or open a new context.
 
-Điều hướng trong iframe có ý nghĩa bảo mật vì một tài liệu được nhúng có thể cố gắng:
+Navigation in an iframe has security implications because an embedded document can attempt to:
 
-- Điều hướng chính iframe sang trang khác.
-- Điều hướng trang cha hoặc top-level tab.
-- Mở popup hoặc tab mới.
-- Gửi form tới một đích khác.
-- Tạo luồng chuyển hướng khiến người dùng nhầm trang cha với trang con.
-- Lợi dụng window.opener để tác động trang đã mở nó.
+- Navigate the iframe itself to another page.
+- Navigate the parent page or top-level tab.
+- Open a popup or new tab.
+- Submit a form to a different destination.
+- Create redirect flows that cause the user to confuse the parent page with the child page.
+- Abuse window.opener to affect the page that opened it.
 
-Các cơ chế quan trọng gồm target browsing context, Same-Origin Policy (SOP), thuộc tính sandbox, user activation, CSP và kiểm tra thông điệp giữa frame. Không có một thuộc tính đơn lẻ giải quyết tất cả rủi ro.
+Key mechanisms include target browsing contexts, the Same-Origin Policy (SOP), the sandbox attribute, user activation, CSP, and inter-frame message validation. No single attribute solves all risks.
 
-Bài học thuộc chương **Iframe** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung tập trung vào cách browser định tuyến điều hướng giữa các browsing context, quyền của iframe sandbox, ranh giới same-origin/cross-origin và các biện pháp giới hạn điều hướng trong ứng dụng web.
+This lesson belongs to the **Iframe** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. It focuses on how browsers route navigation across browsing contexts, sandboxed iframe permissions, same-origin/cross-origin boundaries, and controls to restrict navigation in web applications.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích browsing context và cách iframe tạo context con.
-2. Phân biệt target _self, _parent, _top, _blank và tên context.
-3. Giải thích SOP giới hạn việc đọc nội dung frame nhưng không cấm mọi điều hướng.
-4. Hiểu sandbox và các token điều khiển top navigation, popup, form, script.
-5. Phân biệt allow-top-navigation với allow-top-navigation-by-user-activation.
-6. Nhận diện rủi ro window.opener, reverse tabnabbing và cách dùng noopener.
-7. Dùng postMessage an toàn khi hai frame cần trao đổi dữ liệu cross-origin.
-8. Phân biệt frame-src, frame-ancestors và form-action trong CSP.
-9. Kiểm thử hành vi điều hướng bằng DevTools trong môi trường được kiểm soát.
+1. Explain browsing contexts and how an iframe creates a child context.
+2. Distinguish the targets _self, _parent, _top, _blank, and named contexts.
+3. Explain that SOP restricts reading frame content without forbidding all navigation.
+4. Understand sandbox and the tokens controlling top navigation, popups, forms, and scripts.
+5. Distinguish allow-top-navigation from allow-top-navigation-by-user-activation.
+6. Identify window.opener risks, reverse tabnabbing, and how to use noopener.
+7. Use postMessage safely when two frames need to exchange data cross-origin.
+8. Distinguish frame-src, frame-ancestors, and form-action in CSP.
+9. Test navigation behavior using DevTools in a controlled environment.
 
-## 2. Browsing context và cây frame
+## 2. Browsing contexts and the frame tree
 
-Browser tổ chức các trang đang mở thành những **browsing context**. Một tab thường là top-level browsing context; mỗi iframe tạo một nested browsing context nằm bên trong một context khác.
+Browsers organize open pages into **browsing contexts**. A tab is typically a top-level browsing context; each iframe creates a nested browsing context inside another context.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 Tab / top-level context: portal.example.test
@@ -55,169 +55,169 @@ Tab / top-level context: portal.example.test
         └── iframe: charts.example.test
 ~~~
 
-Mỗi context có tài liệu, URL, lịch sử điều hướng và quan hệ với context cha. Điều hướng một iframe thường thay tài liệu bên trong frame đó, không thay tài liệu của tab cha.
+Each context has its own document, URL, navigation history, and relationship to its parent context. Navigating an iframe normally replaces the document inside that frame without replacing the parent tab's document.
 
-### 2.1. Các đối tượng window liên quan
+### 2.1. Related window objects
 
-Trong tài liệu chạy bên trong iframe:
+In a document running inside an iframe:
 
-- `window` hoặc `self` đại diện window của chính frame hiện tại.
-- `parent` đại diện window của context cha trực tiếp.
-- `top` đại diện top-level browsing context trong cây frame.
-- `frames` cung cấp truy cập tới các browsing context con theo các giới hạn bảo mật của browser.
+- `window` or `self` represents the current frame's own window.
+- `parent` represents the window of the immediate parent context.
+- `top` represents the top-level browsing context in the frame tree.
+- `frames` provides access to child browsing contexts subject to browser security limits.
 
-Ví dụ:
+Example:
 
 ~~~js
-console.log(window === self);  // true trong window hiện tại
-console.log(window === parent); // true nếu tài liệu không nằm trong iframe
-console.log(window === top);    // true nếu đây là top-level document
+console.log(window === self);  // true in the current window
+console.log(window === parent); // true if the document is not inside an iframe
+console.log(window === top);    // true if this is the top-level document
 ~~~
 
-Các tham chiếu window có thể tồn tại giữa origin khác nhau, nhưng SOP giới hạn những thuộc tính và dữ liệu có thể đọc. Việc có một tham chiếu tới window không có nghĩa có quyền đọc DOM của window đó.
+Window references can exist across different origins, but SOP restricts which properties and data can be read. Holding a reference to a window does not grant permission to read that window's DOM.
 
-### 2.2. Iframe điều hướng độc lập với trang cha
+### 2.2. An iframe navigates independently of the parent page
 
-Khi iframe được điều hướng, browser tải tài liệu mới vào context con. Trang cha vẫn giữ document của nó, trừ khi thao tác được nhắm tới _parent hoặc _top.
+When an iframe is navigated, the browser loads a new document into the child context. The parent page keeps its own document unless the operation targets _parent or _top.
 
-Điều hướng frame có thể được khởi tạo bởi:
+Frame navigation can be initiated by:
 
-- Liên kết có target chỉ định browsing context.
-- Form có target.
-- JavaScript gán location của context được phép điều hướng.
-- Browser UI hoặc thao tác người dùng.
-- Server redirect trong quá trình tải tài liệu.
+- A link with a target specifying a browsing context.
+- A form with a target.
+- JavaScript assigning location on a context permitted to navigate.
+- Browser UI or user interaction.
+- Server redirects while loading a document.
 
-Cần phân biệt **ai khởi tạo điều hướng**, **context nào là đích** và **sandbox/CSP nào đang áp dụng**.
+Distinguish **who initiates navigation**, **which context is the target**, and **which sandbox/CSP policies apply**.
 
-## 3. Target browsing context: _self, _parent, _top, _blank
+## 3. Target browsing contexts: _self, _parent, _top, _blank
 
-HTML dùng thuộc tính `target` trên liên kết và form để chọn browsing context nhận kết quả.
+HTML uses the `target` attribute on links and forms to choose the browsing context that receives the result.
 
-| Target | Context đích | Hành vi |
+| Target | Target context | Behavior |
 | --- | --- | --- |
-| `_self` | Context hiện tại | Điều hướng ngay frame hoặc tab đang chứa phần tử. |
-| `_parent` | Context cha trực tiếp | Điều hướng parent; nếu không có parent riêng thì tương đương _self. |
-| `_top` | Top-level context | Điều hướng tab/window trên cùng. |
-| `_blank` | Auxiliary/new browsing context | Mở context mới, thường là tab hoặc cửa sổ mới tùy browser. |
-| Tên cụ thể | Context có tên tương ứng | Tái sử dụng context có tên nếu browser tìm thấy và cho phép. |
+| `_self` | Current context | Navigates the frame or tab containing the element itself. |
+| `_parent` | Immediate parent context | Navigates parent; if there is no separate parent, equivalent to _self. |
+| `_top` | Top-level context | Navigates the topmost tab/window. |
+| `_blank` | Auxiliary/new browsing context | Opens a new context, usually a new tab or window depending on the browser. |
+| Specific name | Context with that matching name | Reuses a named context if the browser finds and allows it. |
 
-Ví dụ:
+Example:
 
 ~~~html
-<a href="/details" target="_self">Mở trong frame này</a>
-<a href="/portal-home" target="_parent">Mở ở parent</a>
-<a href="/home" target="_top">Mở ở tab trên cùng</a>
+<a href="/details" target="_self">Open in this frame</a>
+<a href="/portal-home" target="_parent">Open in parent</a>
+<a href="/home" target="_top">Open in top tab</a>
 <a href="https://docs.example.test" target="_blank" rel="noopener">
-  Mở tài liệu ở tab mới
+  Open document in new tab
 </a>
 ~~~
 
-Target quyết định **đích điều hướng**; nó không tự chứng minh URL là đáng tin hoặc user có quyền truy cập.
+Target determines the **navigation destination**; it does not prove the URL is trusted or that the user is authorized to access it.
 
-### 3.1. _self: điều hướng frame hiện tại
+### 3.1. _self: navigating the current frame
 
-`_self` là lựa chọn mặc định nếu không có target khác. Liên kết trong iframe thường thay nội dung iframe:
-
-~~~html
-<a href="/next-step">Tiếp tục</a>
-~~~
-
-Nếu liên kết này nằm trong iframe, URL mới sẽ được tải trong iframe đó, trừ khi có target hoặc cơ chế khác chỉ định context khác.
-
-### 3.2. _parent: điều hướng context cha
-
-`_parent` yêu cầu browser điều hướng parent trực tiếp. Nếu iframe được lồng nhiều tầng, parent có thể vẫn là một iframe khác, không phải tab trên cùng.
-
-Ví dụ:
+`_self` is the default choice if no other target is set. Links inside an iframe typically replace the iframe's content:
 
 ~~~html
-<a href="/summary" target="_parent">Mở trang tổng kết ở parent</a>
+<a href="/next-step">Continue</a>
 ~~~
 
-Nếu parent cross-origin, frame con vẫn có thể yêu cầu browser điều hướng context theo quy tắc cho phép, dù không được đọc DOM của parent. Sandbox có thể hạn chế thao tác này.
+If this link is inside an iframe, the new URL loads inside that iframe unless another target or mechanism specifies a different context.
 
-### 3.3. _top: điều hướng tab trên cùng
+### 3.2. _parent: navigating the parent context
 
-`_top` nhắm tới top-level browsing context:
+`_parent` asks the browser to navigate the immediate parent. If iframes are nested multiple levels deep, parent may still be another iframe rather than the top-level tab.
+
+Example:
 
 ~~~html
-<a href="https://login.example.test" target="_top">Tiếp tục đăng nhập</a>
+<a href="/summary" target="_parent">Open summary page in parent</a>
 ~~~
 
-Một frame có thể bị giới hạn khi cố điều hướng top-level. Với sandbox, browser thường chặn top navigation trừ khi iframe được cấp token phù hợp hoặc có user activation theo token được cấp.
+If parent is cross-origin, the child frame can still request that the browser navigate the context per allowed rules, even though it cannot read the parent's DOM. Sandbox can restrict this operation.
 
-Không cấp quyền top navigation rộng chỉ vì một liên kết trong widget cần mở trang mới. Có thể dùng _blank hoặc điều hướng do parent kiểm soát theo thiết kế.
+### 3.3. _top: navigating the top tab
 
-### 3.4. _blank: mở context mới
+`_top` targets the top-level browsing context:
 
-`_blank` thường mở tab hoặc cửa sổ mới. Cần cân nhắc quan hệ opener giữa context mới và trang mở nó.
+~~~html
+<a href="https://login.example.test" target="_top">Continue to sign in</a>
+~~~
+
+A frame can be restricted when attempting top-level navigation. With sandbox, browsers typically block top navigation unless the iframe is granted the appropriate token or has user activation per the granted token.
+
+Do not grant broad top navigation permissions just because a link in a widget needs to open a new page. Use _blank or parent-controlled navigation by design.
+
+### 3.4. _blank: opening a new context
+
+`_blank` typically opens a new tab or window. Consider the opener relationship between the new context and the page that opened it.
 
 ~~~html
 <a href="https://docs.example.test" target="_blank" rel="noopener">
-  Tài liệu
+  Documentation
 </a>
 ~~~
 
-`rel="noopener"` bảo đảm context mới không nhận tham chiếu window.opener tới trang mở nó trong các trường hợp áp dụng. Browser hiện đại thường mặc định noopener cho liên kết target="_blank", nhưng khai báo tường minh giúp ý định rõ và hỗ trợ đọc code/review.
+`rel="noopener"` ensures the new context does not receive a window.opener reference to the opening page where applicable. Modern browsers typically default to noopener for target="_blank" links, yet declaring it explicitly makes intent clear and aids code reading/review.
 
-`rel="noreferrer"` còn yêu cầu không gửi Referer trong điều kiện áp dụng và bao hàm hành vi noopener. Chỉ dùng khi chính sách privacy/referrer yêu cầu; mất Referer có thể ảnh hưởng analytics hoặc luồng tích hợp.
+`rel="noreferrer"` additionally requests not sending Referer where applicable and implies noopener behavior. Use it only when privacy/referrer policy requires it; losing Referer can affect analytics or integration flows.
 
-### 3.5. Tên browsing context
+### 3.5. Named browsing contexts
 
-Một tên target tùy chỉnh có thể điều hướng context đã được đặt tên:
+A custom target name can navigate an already-named context:
 
 ~~~html
-<iframe name="help-panel" title="Trợ giúp"></iframe>
-<a href="/help/article" target="help-panel">Mở trợ giúp</a>
+<iframe name="help-panel" title="Help"></iframe>
+<a href="/help/article" target="help-panel">Open help</a>
 ~~~
 
-Tên context có thể giúp nhiều liên kết dùng chung một frame. Nhưng không nên chọn tên quá chung hoặc dựa vào tên do nội dung không tin cậy đặt ra mà không hiểu quy tắc chọn browsing context. Các tên bắt đầu bằng dấu gạch dưới có ý nghĩa đặc biệt như _self và _top.
+Named contexts can let multiple links share a single frame. However, avoid overly generic names or relying on names set by untrusted content without understanding browsing context selection rules. Names starting with an underscore have special meanings such as _self and _top.
 
-## 4. Điều hướng bằng JavaScript
+## 4. Navigation via JavaScript
 
-JavaScript có thể yêu cầu browser điều hướng context hiện tại hoặc một context khác mà script có quyền điều khiển.
+JavaScript can ask the browser to navigate the current context or another context the script is permitted to control.
 
-Điều hướng frame hiện tại:
+Navigate the current frame:
 
 ~~~js
 window.location.href = "/next";
 ~~~
 
-Điều hướng context cha:
+Navigate the parent context:
 
 ~~~js
 window.parent.location.href = "/portal";
 ~~~
 
-Điều hướng top-level:
+Navigate top-level:
 
 ~~~js
 window.top.location.href = "https://login.example.test";
 ~~~
 
-Những phép gán này là yêu cầu điều hướng. Browser vẫn áp dụng sandbox, user activation, popup policy, SOP và các quy tắc khác.
+These assignments are navigation requests. The browser still applies sandbox, user activation, popup policy, SOP, and other rules.
 
-### 4.1. Có thể điều hướng cross-origin nhưng không thể tự do đọc
+### 4.1. Cross-origin navigation can work without free read access
 
-SOP thường ngăn script từ child origin đọc DOM hoặc thuộc tính nhạy cảm của parent cross-origin. Tuy vậy, một số thao tác điều hướng qua Location được cho phép theo mô hình browser.
+SOP generally prevents scripts from a child origin from reading the DOM or sensitive properties of a cross-origin parent. However, certain navigation operations via Location are allowed under the browser model.
 
-Ví dụ, child có thể yêu cầu điều hướng parent trong một số điều kiện; nhưng không thể tùy ý đọc nội dung trang parent hoặc kiểm tra toàn bộ location của parent. Đừng suy ra “đọc bị chặn” đồng nghĩa “điều hướng bị chặn”.
+For example, a child may request parent navigation under certain conditions, yet cannot arbitrarily read parent page contents or inspect the parent's full location. Do not equate "reading is blocked" with "navigation is blocked."
 
-### 4.2. Kiểm soát URL trước khi điều hướng
+### 4.2. Validate URLs before navigating
 
-Không dùng dữ liệu URL không tin cậy làm đích điều hướng mà không parse và kiểm tra. Ví dụ an toàn hơn cho redirect nội bộ:
+Do not use untrusted URL data as a navigation destination without parsing and validating it. Safer example for internal redirects:
 
 ~~~js
 function getInternalDestination(value) {
   const url = new URL(value, window.location.origin);
 
   if (url.origin !== window.location.origin) {
-    throw new TypeError("Chỉ cho phép đích cùng origin");
+    throw new TypeError("Only same-origin destinations are allowed");
   }
 
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new TypeError("Scheme không được phép");
+    throw new TypeError("Disallowed scheme");
   }
 
   return url.pathname + url.search + url.hash;
@@ -230,46 +230,46 @@ const destination = getInternalDestination(
 window.location.assign(destination);
 ~~~
 
-Ví dụ này minh họa allowlist cùng origin. Hệ thống thực tế cần xử lý path chuẩn hóa, redirect chain, môi trường HTTPS và các quy tắc route cụ thể. Nếu chỉ cần điều hướng theo lựa chọn nghiệp vụ, tốt hơn dùng ID/enum được allowlist rồi ánh xạ sang URL cố định.
+This example illustrates a same-origin allowlist. Real systems must handle path normalization, redirect chains, HTTPS environments, and specific route rules. If you only need to navigate among business choices, it is better to use an allowlisted ID/enum mapped to fixed URLs.
 
-## 5. Same-Origin Policy và điều hướng cross-origin
+## 5. Same-Origin Policy and cross-origin navigation
 
-Origin gồm scheme, host và port. Hai tài liệu cùng origin có thể được phép truy cập DOM theo SOP, tùy các điều kiện khác. Tài liệu khác origin bị hạn chế đọc dữ liệu của nhau.
+An origin consists of scheme, host, and port. Two same-origin documents may access each other's DOM under SOP, subject to other conditions. Cross-origin documents are restricted from reading each other's data.
 
-Với iframe:
+For iframes:
 
-- Parent có thể truy cập một số thuộc tính của iframe element trong DOM của chính parent, ví dụ thay src.
-- Parent không được tự do đọc document bên trong frame cross-origin.
-- Child cross-origin không được tự do đọc DOM hoặc state của parent.
-- Một số thao tác điều hướng vẫn được browser cho phép và có thể bị sandbox hạn chế.
-- Giao tiếp dữ liệu có chủ đích nên dùng postMessage với kiểm tra origin/source.
+- The parent can access certain attributes on the iframe element in the parent's own DOM, such as changing src.
+- The parent cannot freely read the document inside a cross-origin frame.
+- A cross-origin child cannot freely read the parent's DOM or state.
+- Certain navigation operations remain allowed by the browser and may be restricted by sandbox.
+- Intentional data communication should use postMessage with origin/source checks.
 
-Ví dụ parent thay URL iframe:
+Example of the parent changing the iframe URL:
 
 ~~~js
 const frame = document.querySelector("#report-frame");
 frame.src = "https://reports.example.test/monthly";
 ~~~
 
-Parent có thể sửa thuộc tính src trên phần tử iframe của chính mình. Điều này yêu cầu browser điều hướng context con, nhưng không cấp cho parent quyền đọc nội dung cross-origin mới.
+The parent can modify the src attribute on its own iframe element. This tells the browser to navigate the child context, without granting the parent permission to read the new cross-origin content.
 
-### 5.1. Không dùng document.domain để “mở” quyền giữa subdomain
+### 5.1. Do not use document.domain to "open" permissions across subdomains
 
-Cơ chế document.domain cũ từng được dùng để nới ranh giới giữa một số subdomain. Nó có nhiều hạn chế, làm suy yếu mô hình origin và đã bị deprecated trong các browser hiện đại. Thiết kế mới nên dùng postMessage với xác thực nguồn và API có cấu trúc thay vì cố chia sẻ DOM giữa subdomain.
+The legacy document.domain mechanism was previously used to relax boundaries between certain subdomains. It has many limitations, weakens the origin model, and is deprecated in modern browsers. New designs should use postMessage with source validation and structured APIs instead of trying to share DOM across subdomains.
 
-### 5.2. Cross-origin navigation không phải cross-origin DOM access
+### 5.2. Cross-origin navigation is not cross-origin DOM access
 
-Hãy tách ba khả năng:
+Separate three capabilities:
 
-1. **Load:** browser có thể tải URL vào frame hay không?
-2. **Navigate:** script/user có thể điều hướng browsing context hay không?
-3. **Read:** script có thể đọc document/response của context kia hay không?
+1. **Load:** can the browser load the URL into the frame?
+2. **Navigate:** can scripts/users navigate the browsing context?
+3. **Read:** can scripts read the document/response of the other context?
 
-CSP frame-src, sandbox, SOP và frame-ancestors tác động ở các điểm khác nhau. Đừng gộp chúng thành một khái niệm “cross-origin bị chặn”.
+CSP frame-src, sandbox, SOP, and frame-ancestors act at different points. Do not lump them together under a single notion of "cross-origin is blocked."
 
-## 6. Sandbox của iframe
+## 6. Iframe sandboxing
 
-Thuộc tính `sandbox` bật một tập hạn chế cho tài liệu được nhúng:
+The `sandbox` attribute enables a set of restrictions on the embedded document:
 
 ~~~html
 <iframe
@@ -279,19 +279,19 @@ Thuộc tính `sandbox` bật một tập hạn chế cho tài liệu được n
 ></iframe>
 ~~~
 
-Khi sandbox không có token mở quyền, browser áp dụng các hạn chế như:
+When sandbox has no permission-granting tokens, the browser applies restrictions such as:
 
-- Chặn script trong frame.
-- Đặt tài liệu vào opaque origin trong các điều kiện sandbox.
-- Chặn form submission.
-- Hạn chế popup và top-level navigation.
-- Hạn chế một số plugin, download và các khả năng khác theo HTML sandbox model.
+- Blocking scripts in the frame.
+- Placing the document into an opaque origin under sandbox conditions.
+- Blocking form submission.
+- Restricting popups and top-level navigation.
+- Restricting certain plugins, downloads, and other capabilities under the HTML sandbox model.
 
-Sandbox được thiết kế theo hướng **mặc định hạn chế, mở từng quyền khi cần**.
+Sandbox is designed around **restrict by default, open permissions individually when needed**.
 
-### 6.1. Mở script có chọn lọc
+### 6.1. Selectively enabling scripts
 
-Nếu widget cần JavaScript:
+If a widget needs JavaScript:
 
 ~~~html
 <iframe
@@ -301,51 +301,51 @@ Nếu widget cần JavaScript:
 ></iframe>
 ~~~
 
-allow-scripts cho phép script chạy trong frame. Nó không tự cho phép frame đọc DOM parent cross-origin hoặc bỏ các hạn chế sandbox khác.
+allow-scripts allows scripts to run in the frame. It does not by itself allow the frame to read a cross-origin parent's DOM or remove other sandbox restrictions.
 
-Chỉ thêm token cần thiết sau khi đã hiểu widget cần quyền nào. Một trang có script vẫn có thể điều hướng chính frame, xử lý dữ liệu và gửi request theo các quyền khác mà browser cho phép; sandbox không phải một network firewall.
+Add only needed tokens after understanding which permissions the widget requires. A page with scripts can still navigate the frame itself, process data, and send requests per other browser-permitted rules; sandbox is not a network firewall.
 
 ### 6.2. allow-same-origin
 
-allow-same-origin giữ origin thực của tài liệu thay vì làm tài liệu có opaque origin do sandbox. Điều này có thể cần cho cookie/storage hoặc tương tác cùng origin trong một số ứng dụng, nhưng nó làm thay đổi đáng kể ranh giới bảo mật.
+allow-same-origin preserves the document's real origin instead of giving it an opaque origin under sandbox. This may be required for cookies/storage or same-origin interactions in certain apps, yet it significantly alters the security boundary.
 
-Đặc biệt, với iframe same-origin do cùng ứng dụng kiểm soát, kết hợp:
+In particular, for a same-origin iframe controlled by the same application, combining:
 
 ~~~html
 <iframe sandbox="allow-scripts allow-same-origin" src="/untrusted-widget"></iframe>
 ~~~
 
-có thể làm sandbox mất phần lớn ý nghĩa. Script trong child same-origin có thể truy cập parent DOM và trong một số thiết kế loại bỏ thuộc tính sandbox trên iframe element rồi điều hướng/reload để thoát các hạn chế.
+can defeat most of the purpose of sandbox. Scripts in a same-origin child can access the parent DOM and in certain designs remove the sandbox attribute on the iframe element and navigate/reload to escape restrictions.
 
-Không dùng kết hợp này cho nội dung không tin cậy same-origin. Nếu cần chạy script không tin cậy, cân nhắc phục vụ nội dung từ origin riêng biệt và chỉ cấp các token tối thiểu.
+Do not use this combination for untrusted same-origin content. If untrusted scripts must run, consider serving the content from a separate origin and granting only minimal tokens.
 
-### 6.3. Top navigation trong sandbox
+### 6.3. Top navigation in sandbox
 
-Mặc định, sandbox hạn chế tài liệu con điều hướng top-level context. Các token liên quan:
+By default, sandbox restricts the child document from navigating the top-level context. Related tokens:
 
-| Token | Ý nghĩa |
+| Token | Meaning |
 | --- | --- |
-| allow-top-navigation | Cho phép frame điều hướng top-level context mà không yêu cầu user activation; quyền rộng. |
-| allow-top-navigation-by-user-activation | Chỉ cho phép top navigation khi thao tác được kích hoạt bởi user activation theo quy tắc browser. |
-| allow-top-navigation-to-custom-protocols | Cho phép một số điều hướng tới custom protocol theo quy tắc HTML; cần đánh giá riêng. |
+| allow-top-navigation | Allows the frame to navigate the top-level context without requiring user activation; broad permission. |
+| allow-top-navigation-by-user-activation | Allows top navigation only when the operation is triggered by user activation per browser rules. |
+| allow-top-navigation-to-custom-protocols | Allows certain navigations to custom protocols per HTML rules; requires separate evaluation. |
 
-Ví dụ cấp quyền khi có thao tác người dùng:
+Example granting permission upon user interaction:
 
 ~~~html
 <iframe
   src="https://checkout.example.test"
-  title="Thanh toán"
+  title="Checkout"
   sandbox="allow-scripts allow-forms allow-top-navigation-by-user-activation"
 ></iframe>
 ~~~
 
-Token allow-top-navigation-by-user-activation giảm khả năng frame tự ý thay trang cha khi không có tương tác người dùng phù hợp. Tuy vậy, nó không xác minh người dùng hiểu nội dung đích hoặc hành động là hợp lệ; UI và nghiệp vụ vẫn cần xác nhận.
+The allow-top-navigation-by-user-activation token reduces the ability of a frame to arbitrarily replace the parent page without appropriate user interaction. Still, it does not verify that the user understands the destination content or that the action is legitimate; UI and business logic still need confirmation.
 
-Không cấp allow-top-navigation trừ khi có yêu cầu rõ ràng và đã đánh giá tác động.
+Do not grant allow-top-navigation unless explicitly required and impact-assessed.
 
-### 6.4. Popup từ sandboxed iframe
+### 6.4. Popups from sandboxed iframes
 
-Một iframe sandbox có thể bị chặn mở popup. Token allow-popups cho phép tạo auxiliary browsing context:
+A sandboxed iframe can be blocked from opening popups. The allow-popups token permits creating an auxiliary browsing context:
 
 ~~~html
 <iframe
@@ -355,72 +355,72 @@ Một iframe sandbox có thể bị chặn mở popup. Token allow-popups cho ph
 ></iframe>
 ~~~
 
-Popup thường kế thừa sandbox restrictions của frame mở nó. Token allow-popups-to-escape-sandbox cho phép popup được tạo ra không kế thừa sandbox flags trong các trường hợp được quy định:
+Popups normally inherit the sandbox restrictions of the opening frame. The allow-popups-to-escape-sandbox token allows the created popup not to inherit sandbox flags in defined cases:
 
 ~~~html
 <iframe
   src="https://checkout.example.test"
-  title="Thanh toán"
+  title="Checkout"
   sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
 ></iframe>
 ~~~
 
-Đây là quyền đáng kể: popup có thể hoạt động với ít hạn chế hơn. Chỉ dùng khi popup cần chạy như một trang độc lập và đích mở ra được tin cậy.
+This is a significant permission: the popup can run with fewer restrictions. Use it only when the popup must run as an independent page and the destination opened is trusted.
 
 ### 6.5. Form submission
 
-Sandbox mặc định có thể chặn form submission của tài liệu con. Token:
+Default sandbox can block form submission from the child document. The token:
 
 ~~~html
 <iframe sandbox="allow-forms" src="https://forms.example.test"></iframe>
 ~~~
 
-cho phép gửi form từ frame. Nó không thay CSRF protection, server-side validation hoặc authorization. Nếu form thực hiện thay đổi trạng thái bằng cookie session, backend vẫn cần kiểm tra CSRF theo threat model.
+allows submitting forms from the frame. It does not replace CSRF protection, server-side validation, or authorization. If a form performs state changes using session cookies, the backend still needs CSRF checks per the threat model.
 
-## 7. User activation và điều hướng top-level
+## 7. User activation and top-level navigation
 
-Browser phân biệt thao tác được khởi tạo trực tiếp bởi người dùng với thao tác tự động từ script. User activation là trạng thái tạm thời được tạo bởi những hành động như click, tap hoặc key interaction được browser công nhận.
+Browsers distinguish actions directly initiated by a user from automatic actions triggered by scripts. User activation is a temporary state created by actions such as a click, tap, or key interaction recognized by the browser.
 
-Ngay cả khi iframe không có sandbox, một số browser cũng hạn chế top-level navigation tự động do subframe khác origin khởi tạo nếu không có user activation. Chi tiết có thể khác theo browser và phiên bản; xem đây là lớp kiểm soát bổ sung của browser, không phải hợp đồng bảo mật thay cho sandbox hoặc policy của ứng dụng.
+Even when an iframe is not sandboxed, some browsers restrict automatic top-level navigation initiated by a cross-origin subframe without user activation. Details vary by browser and version; treat this as an additional browser control layer, not a security contract replacing sandbox or application policy.
 
-Điều này quan trọng với:
+This matters for:
 
-- Popup/window.open.
-- Top-level navigation từ sandboxed frame.
-- Clipboard, fullscreen và một số API nhạy cảm khác.
-- Các thao tác có thể gây gián đoạn hoặc chiếm quyền điều khiển trang.
+- Popups / window.open.
+- Top-level navigation from sandboxed frames.
+- Clipboard, fullscreen, and certain other sensitive APIs.
+- Operations that could disrupt or hijack page control.
 
-### 7.1. User activation không phải quyền vĩnh viễn
+### 7.1. User activation is not a permanent permission
 
-Một click có thể cấp transient user activation trong thời gian giới hạn. Một số API tiêu thụ activation; các tác vụ async hoặc chuỗi callback dài có thể làm mất điều kiện cần thiết.
+A click can grant transient user activation for a limited duration. Some APIs consume activation; async tasks or long callback chains can lose the required condition.
 
-Không giả định chỉ cần người dùng click một lần là mọi thao tác mở popup hoặc top navigation về sau đều được phép. Kiểm thử trên browser mục tiêu và thiết kế luồng thao tác rõ ràng.
+Do not assume a single user click permits all subsequent popup openings or top navigations. Test on target browsers and design explicit interaction flows.
 
-### 7.2. Yêu cầu điều hướng do script tạo ra
+### 7.2. Script-initiated navigation requests
 
-Một frame có thể gọi:
+A frame may call:
 
 ~~~js
 window.top.location.assign("https://destination.example.test");
 ~~~
 
-Nhưng nếu sandbox không cấp token cho phép top navigation, browser có thể từ chối và ghi thông báo Console. Nếu token yêu cầu user activation, thao tác cần xảy ra trong ngữ cảnh activation hợp lệ.
+However, if sandbox does not grant a token permitting top navigation, the browser may reject it and log a Console message. If the token requires user activation, the operation must happen within a valid activation context.
 
-Không dùng một nút giả hoặc giao diện gây nhầm lẫn để lợi dụng user activation. Clickjacking có thể khiến user activation phát sinh trên giao diện họ không hiểu; kết hợp frame-ancestors, xác nhận thao tác và UI rõ ràng.
+Do not use fake buttons or misleading UI to exploit user activation. Clickjacking can cause user activation to occur on UI the user does not understand; combine frame-ancestors, action confirmations, and clear UI.
 
-## 8. Popup, opener và reverse tabnabbing
+## 8. Popups, opener, and reverse tabnabbing
 
-Khi một trang mở context mới, context mới có thể có tham chiếu `window.opener` tới trang mở nó, tùy target và chính sách. Nếu trang mới không đáng tin, nó có thể cố điều hướng trang opener tới một URL giả mạo.
+When a page opens a new context, the new context may obtain a `window.opener` reference back to the opening page, depending on target and policy. If the new page is untrusted, it could attempt to navigate the opener page to a spoofed URL.
 
-Ví dụ mở tab:
+Example opening a tab:
 
 ~~~html
 <a href="https://external.example.test" target="_blank">
-  Mở trang ngoài
+  Open external page
 </a>
 ~~~
 
-Cách phòng vệ rõ ràng:
+Clear defense:
 
 ~~~html
 <a
@@ -428,17 +428,17 @@ Cách phòng vệ rõ ràng:
   target="_blank"
   rel="noopener noreferrer"
 >
-  Mở trang ngoài
+  Open external page
 </a>
 ~~~
 
-noopener loại bỏ quan hệ opener; noreferrer đồng thời hạn chế Referer. Browser hiện đại thường áp dụng noopener mặc định cho target="_blank" trên anchor/area, nhưng vẫn nên hiểu và khai báo tường minh khi cần tương thích hoặc review.
+noopener removes the opener relationship; noreferrer simultaneously restricts Referer. Modern browsers normally apply noopener by default for target="_blank" on anchor/area elements, yet it should still be understood and declared explicitly for compatibility or review clarity.
 
-Nếu cần trao đổi với popup do ứng dụng sở hữu, dùng postMessage có targetOrigin chính xác và kiểm tra event.origin/event.source ở phía nhận. Không bỏ noopener chỉ để tiện giao tiếp nếu có thể thiết kế một channel an toàn khác.
+If you need to communicate with an app-owned popup, use postMessage with an exact targetOrigin and check event.origin/event.source on the receiving side. Do not omit noopener merely for communication convenience if a safer channel can be designed.
 
-### 8.1. window.open và feature noopener
+### 8.1. window.open and the noopener feature
 
-Có thể dùng:
+You can use:
 
 ~~~js
 window.open(
@@ -448,13 +448,13 @@ window.open(
 );
 ~~~
 
-Kiểm tra hành vi return value và browser support theo yêu cầu ứng dụng. Khi cần nhận kết quả từ cửa sổ mới, cân nhắc postMessage hoặc một flow callback được xác thực thay vì để trang ngoài có quyền điều khiển opener.
+Check return value behavior and browser support according to application requirements. When results are needed from a new window, consider postMessage or a verified callback flow rather than letting an external page control the opener.
 
-## 9. postMessage: giao tiếp giữa các frame khác origin
+## 9. postMessage: cross-origin frame communication
 
-Khi parent và child khác origin, SOP ngăn truy cập DOM trực tiếp. API `postMessage` cho phép trao đổi message có cấu trúc qua ranh giới origin.
+When parent and child are cross-origin, SOP prevents direct DOM access. The `postMessage` API enables structured message exchange across origin boundaries.
 
-Parent gửi:
+Parent sends:
 
 ~~~js
 const frame = document.querySelector("#payment-frame");
@@ -465,7 +465,7 @@ frame.contentWindow.postMessage(
 );
 ~~~
 
-Child nhận:
+Child receives:
 
 ~~~js
 window.addEventListener("message", (event) => {
@@ -478,126 +478,126 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-### 9.1. Luôn kiểm tra origin và source
+### 9.1. Always verify origin and source
 
-Phía nhận cần:
+The receiver should:
 
-- So sánh event.origin với origin chính xác đã cấu hình.
-- Kiểm tra event.source nếu chỉ chấp nhận parent hoặc một frame cụ thể.
-- Kiểm tra schema, kiểu dữ liệu, độ dài và giá trị của event.data.
-- Chỉ thực hiện những hành động đã allowlist.
-- Không dùng wildcard targetOrigin khi biết chính xác origin đích.
+- Compare event.origin with the exact configured origin.
+- Check event.source if accepting only the parent or a specific frame.
+- Validate the schema, data types, length, and values of event.data.
+- Perform only allowlisted actions.
+- Never use a wildcard targetOrigin when the destination origin is known.
 
-Không kiểm tra origin bằng includes hoặc hậu tố chuỗi. Các giá trị như portal.example.test.attacker.test không được coi là portal.example.test.
+Do not validate origins with includes or string suffixes. Values like portal.example.test.attacker.test must not be accepted as portal.example.test.
 
-### 9.2. Tránh gửi dữ liệu nhạy cảm không cần thiết
+### 9.2. Avoid sending unnecessary sensitive data
 
-postMessage là kênh giao tiếp, không tự mã hóa hay phân quyền dữ liệu nghiệp vụ. Chỉ gửi dữ liệu mà phía nhận được phép biết. Không gửi session ID, access token hoặc secret chỉ để đồng bộ UI.
+postMessage is a communication channel; it does not automatically encrypt or authorize business data. Send only data the receiver is permitted to know. Do not send session IDs, access tokens, or secrets just to synchronize UI.
 
-Nếu child được điều hướng sang origin khác, message listener có thể nhận message từ context hiện tại theo vòng đời browsing context. Hãy xác minh origin/source và trạng thái phiên trước khi xử lý các message nhạy cảm.
+If the child navigates to another origin, the message listener could receive messages from the current context along the browsing context lifecycle. Verify origin/source and session state before processing sensitive messages.
 
-## 10. CSP liên quan tới điều hướng và iframe
+## 10. CSP related to navigation and iframes
 
-CSP có nhiều directive gần nhau nhưng kiểm soát các hướng khác nhau:
+CSP has several closely related directives that control different directions:
 
-| Directive | Vai trò |
+| Directive | Role |
 | --- | --- |
-| frame-src | Parent kiểm soát nguồn URL được tải vào frame. |
-| frame-ancestors | Child kiểm soát những ancestor được phép nhúng child. |
-| form-action | Kiểm soát nơi form của document được gửi tới. |
-| default-src | Fallback cho một số fetch directive; không thay frame-ancestors. |
-| navigate-to | Từng được mô tả trong CSP nhưng không có hỗ trợ browser đủ rộng để dựa vào trong triển khai thực tế. |
+| frame-src | Parent controls which URLs can be loaded into frames. |
+| frame-ancestors | Child controls which ancestors are allowed to embed the child. |
+| form-action | Controls where a document's forms may be submitted. |
+| default-src | Fallback for some fetch directives; does not replace frame-ancestors. |
+| navigate-to | Previously described in CSP but lacks sufficiently broad browser support to rely on in production. |
 
-Ví dụ parent chỉ cho phép tải frame từ checkout:
+Example parent allowing frame loads only from checkout:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src https://checkout.example.test; object-src 'none'; base-uri 'none'
 ~~~
 
-Child chỉ cho phép portal nhúng nó:
+Child allowing only portal to embed it:
 
 ~~~http
 Content-Security-Policy: frame-ancestors https://portal.example.test
 ~~~
 
-Nếu form trong document chỉ được gửi tới cùng origin hoặc endpoint thanh toán:
+If forms in the document may only submit to the same origin or a payment endpoint:
 
 ~~~http
 Content-Security-Policy: form-action 'self' https://checkout.example.test
 ~~~
 
-### 10.1. frame-src không giới hạn điều hướng mọi loại context
+### 10.1. frame-src does not restrict every context navigation
 
-frame-src kiểm soát URL dùng để tải nested browsing context của document hiện tại. Nó không phải allowlist chung cho mọi navigation của tab, link hoặc popup.
+frame-src controls the URLs used to load nested browsing contexts of the current document. It is not a general allowlist for all tab, link, or popup navigations.
 
-Ví dụ link:
+For example, a link:
 
 ~~~html
-<a href="https://news.example.test" target="_top">Tin tức</a>
+<a href="https://news.example.test" target="_top">News</a>
 ~~~
 
-không được kiểm soát đơn giản bằng cách thêm news.example.test vào frame-src. Với top-level navigation, cần thiết kế URL allowlist ở ứng dụng, sandbox/user activation nếu là frame sandboxed và các biện pháp phù hợp khác.
+is not controlled simply by adding news.example.test to frame-src. For top-level navigation, design application-level URL allowlists, sandbox/user activation for sandboxed frames, and other appropriate controls.
 
-### 10.2. form-action không thay CSRF protection
+### 10.2. form-action does not replace CSRF protection
 
-form-action giới hạn đích gửi form từ document. Nó không chứng minh request có ý định người dùng, không kiểm tra quyền nghiệp vụ và không thay CSRF token. Server vẫn phải xác thực request và kiểm tra dữ liệu.
+form-action restricts where forms from a document may submit. It does not prove user intent, verify business permissions, or replace CSRF tokens. The server must still authenticate requests and validate data.
 
-## 11. Referrer policy khi iframe điều hướng
+## 11. Referrer policy when an iframe navigates
 
-Khi frame tải một URL, browser có thể gửi Referer theo Referrer-Policy hiện hành của document khởi tạo hoặc thuộc tính referrerpolicy liên quan. Điều này ảnh hưởng dữ liệu URL nguồn được gửi cho destination.
+When a frame loads a URL, the browser may send Referer according to the active Referrer-Policy of the initiating document or the relevant referrerpolicy attribute. This affects what source URL data is sent to the destination.
 
-Ví dụ:
+Example:
 
 ~~~html
 <iframe
   src="https://reports.example.test"
-  title="Báo cáo"
+  title="Report"
   referrerpolicy="strict-origin"
 ></iframe>
 ~~~
 
-strict-origin chỉ gửi origin trong các trường hợp chính sách cho phép, thay vì toàn bộ path/query. Một policy khác như no-referrer có thể loại bỏ Referer.
+strict-origin sends only the origin under policy-permitted conditions, rather than the full path/query. Another policy like no-referrer can omit Referer altogether.
 
-Referer có thể chứa thông tin đường dẫn hoặc query nhạy cảm nếu ứng dụng thiết kế URL không cẩn thận. Tránh đặt token bí mật trong URL; dùng Referrer-Policy như lớp giảm rò rỉ metadata.
+Referer can contain sensitive paths or query parameters if the application designs URLs carelessly. Avoid putting secret tokens in URLs; use Referrer-Policy as a metadata leak-reduction layer.
 
-Referrer-Policy không quyết định URL nào được phép tải và không thay SOP, CSP hoặc sandbox.
+Referrer-Policy does not decide which URLs are allowed to load and does not replace SOP, CSP, or sandbox.
 
-## 12. Điều hướng, cookie và session trong iframe
+## 12. Navigation, cookies, and sessions in iframes
 
-Điều hướng iframe tới một origin khác có thể thay đổi site context, cookie được gửi và cách browser xử lý storage. Các chính sách cookie hiện đại, đặc biệt SameSite và third-party cookie restrictions, có thể ảnh hưởng tích hợp nhúng.
+Navigating an iframe to another origin can change the site context, cookies sent, and how the browser handles storage. Modern cookie policies, especially SameSite and third-party cookie restrictions, can affect embedded integrations.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- Cookie SameSite=Strict thường không được gửi trong cross-site context.
-- SameSite=Lax thường không gửi cookie trong iframe cross-site; quy tắc điều hướng top-level khác với nested frame.
-- SameSite=None yêu cầu Secure trong browser hiện đại và vẫn chịu chính sách chặn third-party cookie.
-- Cookie partitioning/storage access policy có thể làm tích hợp iframe khác nhau theo browser.
-- Điều hướng frame sang origin mới có thể tạo request với cookie và storage context khác.
+- SameSite=Strict cookies are generally not sent in cross-site contexts.
+- SameSite=Lax generally does not send cookies in cross-site iframes; top-level navigation rules differ from nested frames.
+- SameSite=None requires Secure in modern browsers and remains subject to third-party cookie blocking policies.
+- Cookie partitioning/storage access policies can make iframe integrations behave differently across browsers.
+- Navigating a frame to a new origin can generate requests with a different cookie and storage context.
 
-Không giả định iframe luôn có session giống tab top-level. Với thanh toán/SSO/widget, thiết kế luồng xác thực theo browser support và chính sách cookie hiện tại; không dùng redirect hoặc navigation để cố né bảo vệ third-party cookie.
+Do not assume an iframe always shares the same session as a top-level tab. For payments/SSO/widgets, design authentication flows according to browser support and current cookie policies; do not use redirects or navigation to try to work around third-party cookie protections.
 
-## 13. Điều hướng và clickjacking
+## 13. Navigation and clickjacking
 
-Một frame độc hại có thể cố điều hướng parent hoặc mở trang khác để gây nhầm lẫn. Ngược lại, parent có thể nhúng trang nhạy cảm và phủ giao diện giả lên đó.
+A malicious frame can try to navigate the parent or open another page to cause confusion. Conversely, a parent can embed a sensitive page and overlay fake UI on top of it.
 
-Các lớp liên quan:
+Relevant layers:
 
-- frame-ancestors hoặc X-Frame-Options trên trang cần bảo vệ để kiểm soát ai được nhúng.
-- sandbox trên iframe để hạn chế quyền của child.
-- allow-top-navigation-by-user-activation khi thật sự cần top navigation có user activation.
-- noopener để ngăn context mới điều khiển opener.
-- Xác nhận giao dịch, re-authentication và CSRF defense cho hành động nhạy cảm.
-- UI cho người dùng biết họ đang ở ứng dụng nào và đích điều hướng là gì.
+- frame-ancestors or X-Frame-Options on the page to protect, controlling who can embed it.
+- sandbox on the iframe to restrict child permissions.
+- allow-top-navigation-by-user-activation when top navigation with user activation is genuinely needed.
+- noopener to prevent a new context from controlling its opener.
+- Transaction confirmation, re-authentication, and CSRF defenses for sensitive actions.
+- UI indicating to users which application they are in and where navigation leads.
 
-Không coi việc browser yêu cầu user activation là đủ để chống clickjacking. User có thể bị lừa click lên một frame bị che; chính sách framing và xác nhận nghiệp vụ vẫn cần thiết.
+Do not treat the browser's user activation requirement as sufficient to defeat clickjacking. Users can be tricked into clicking a covered frame; framing policies and business confirmations remain necessary.
 
-## 14. Điều hướng tới URL do người dùng kiểm soát
+## 14. Navigating to user-controlled URLs
 
-Một số ứng dụng nhận query parameter như `next`, `returnUrl` hoặc `continue` để quyết định đích sau đăng nhập. Nếu đưa giá trị này vào iframe navigation hoặc top navigation mà không kiểm tra, có thể tạo open redirect hoặc điều hướng người dùng tới trang giả mạo.
+Some applications accept query parameters like `next`, `returnUrl`, or `continue` to decide the post-login destination. Passing this value into iframe navigation or top navigation without validation can create an open redirect or send users to a phishing page.
 
-### 14.1. Dùng route key thay URL tự do
+### 14.1. Use route keys instead of free-form URLs
 
-Ưu tiên:
+Prefer:
 
 ~~~js
 const destinations = {
@@ -612,9 +612,9 @@ const destination = destinations[key] ?? "/dashboard";
 window.location.assign(destination);
 ~~~
 
-Đây là allowlist theo khóa nghiệp vụ. Người dùng chỉ chọn một đích đã được ứng dụng định nghĩa.
+This is a business-key allowlist. Users can only choose a destination predefined by the application.
 
-### 14.2. Nếu cần URL, parse rồi allowlist
+### 14.2. If a URL is needed, parse then allowlist
 
 ~~~js
 function validateReturnUrl(value) {
@@ -625,68 +625,68 @@ function validateReturnUrl(value) {
   ]);
 
   if (!allowedOrigins.has(url.origin)) {
-    throw new TypeError("Return URL không được phép");
+    throw new TypeError("Return URL not allowed");
   }
 
   if (url.username || url.password) {
-    throw new TypeError("Không cho phép userinfo trong URL");
+    throw new TypeError("Userinfo is not allowed in URL");
   }
 
   return url.href;
 }
 ~~~
 
-Kiểm tra origin chính xác thay vì so prefix. Nếu redirect qua một endpoint nội bộ khác, endpoint đó cũng phải kiểm tra redirect chain và không phản chiếu URL tùy ý.
+Compare the exact origin rather than matching prefixes. If redirecting through another internal endpoint, that endpoint must also validate the redirect chain and never reflect arbitrary URLs.
 
-### 14.3. URL hợp lệ vẫn có thể là trang giả mạo
+### 14.3. A valid URL can still be a spoofed or unsafe page
 
-Allowlist chỉ xác minh đích thuộc origin được cho phép. Nó không chứng minh nội dung trên origin đó đang an toàn hoặc người dùng hiểu hành động. Hãy xác định owner của từng origin, bảo vệ subdomain và tránh allowlist các tenant host không cùng mức tin cậy.
+An allowlist only verifies the destination belongs to a permitted origin. It does not prove the content on that origin is safe or that the user understands the action. Identify the owner of each origin, protect subdomains, and avoid allowlisting tenant hosts that do not share the same trust level.
 
-## 15. Lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-1. **Dùng target=_top mà không đánh giá sandbox:** browser có thể chặn thao tác hoặc quyền top navigation quá rộng có thể bị cấp.
-2. **Cấp allow-top-navigation cho mọi iframe:** child có thể điều hướng tab cha mà không cần user activation.
-3. **Nhầm parent với top:** trong nested frame, _parent chỉ là context cha trực tiếp; _top là context trên cùng.
-4. **Cho rằng SOP chặn điều hướng cross-origin:** SOP chủ yếu giới hạn đọc; một số thao tác navigation vẫn được phép.
-5. **Cho rằng frame-src kiểm soát link/popup:** directive này kiểm soát nested frame fetch, không phải mọi navigation.
-6. **Dùng target=_blank không hiểu opener:** context mới có thể tác động opener nếu quan hệ này tồn tại.
-7. **Dùng sandbox="allow-scripts allow-same-origin" cho nội dung không tin cậy cùng origin:** có thể làm mất lợi ích sandbox.
-8. **Mở allow-popups-to-escape-sandbox tùy tiện:** popup có thể không kế thừa hạn chế của frame.
-9. **Dùng postMessage với targetOrigin="*" khi biết origin đích:** message có thể đến context không mong muốn sau navigation.
-10. **Không kiểm tra event.origin/event.source:** message giả mạo có thể kích hoạt hành động.
-11. **Dùng URL query trực tiếp làm returnUrl:** có thể tạo open redirect hoặc điều hướng lừa đảo.
-12. **Dựa vào user activation để xác nhận ý định:** clickjacking có thể đánh lừa thao tác.
-13. **Tin rằng iframe luôn có cookie/session như top-level tab:** SameSite và third-party cookie policy có thể thay đổi hành vi.
-14. **Dùng form-action thay CSRF token:** CSP không xác thực ý định hay quyền nghiệp vụ.
-15. **Không kiểm tra referrer leak:** URL có token hoặc dữ liệu nhạy cảm có thể bị gửi trong Referer.
+1. **Using target=_top without evaluating sandbox:** the browser may block the operation, or overly broad top navigation permission might be granted.
+2. **Granting allow-top-navigation to every iframe:** the child can navigate the parent tab without user activation.
+3. **Confusing parent with top:** in nested frames, _parent is only the immediate parent context; _top is the topmost context.
+4. **Assuming SOP blocks all cross-origin navigation:** SOP mainly restricts reading; certain navigation operations are still allowed.
+5. **Assuming frame-src controls links/popups:** this directive controls nested frame fetches, not all navigations.
+6. **Using target=_blank without understanding opener:** the new context may affect opener if that relationship exists.
+7. **Using sandbox="allow-scripts allow-same-origin" for untrusted same-origin content:** can negate the benefits of sandbox.
+8. **Enabling allow-popups-to-escape-sandbox carelessly:** popups may not inherit the frame's restrictions.
+9. **Using postMessage with targetOrigin="*" when destination origin is known:** messages can reach an unintended context after navigation.
+10. **Failing to check event.origin/event.source:** forged messages can trigger actions.
+11. **Using URL query parameters directly as returnUrl:** can create open redirects or deceptive navigation.
+12. **Relying on user activation to confirm intent:** clickjacking can spoof user actions.
+13. **Believing iframes always have cookies/sessions like top-level tabs:** SameSite and third-party cookie policies can alter behavior.
+14. **Using form-action instead of CSRF tokens:** CSP does not verify intent or business authorization.
+15. **Ignoring referrer leaks:** URLs with tokens or sensitive data may be sent in Referer.
 
-## 16. Thực hành A — Quan sát target trong iframe
+## 16. Hands-on A — Observing targets in an iframe
 
-Tạo trang parent và một iframe local:
+Create a parent page and a local iframe:
 
 ~~~html
 <iframe
   src="/frame-child.html"
   name="demo-frame"
-  title="Frame thử nghiệm"
+  title="Test frame"
 ></iframe>
 
-<a href="/inside.html" target="demo-frame">Điều hướng frame</a>
-<a href="/parent.html" target="_parent">Điều hướng parent</a>
-<a href="/top.html" target="_top">Điều hướng top</a>
-<a href="/new.html" target="_blank" rel="noopener">Mở tab mới</a>
+<a href="/inside.html" target="demo-frame">Navigate frame</a>
+<a href="/parent.html" target="_parent">Navigate parent</a>
+<a href="/top.html" target="_top">Navigate top</a>
+<a href="/new.html" target="_blank" rel="noopener">Open new tab</a>
 ~~~
 
-Mở DevTools → Network và quan sát context nào tải document mới. Thử từng target trên trang demo do bạn kiểm soát.
+Open DevTools → Network and observe which context loads the new document. Test each target on a demo page you control.
 
-**Mục tiêu:** xác định đích điều hướng theo browsing context, không suy đoán từ URL.
+**Objective:** determine navigation destination by browsing context rather than guessing from URLs.
 
-## 17. Thực hành B — So sánh sandbox top navigation
+## 17. Hands-on B — Comparing sandbox top navigation
 
-Trên child page, tạo nút:
+On the child page, create a button:
 
 ~~~html
-<button id="go-top">Mở trang top-level</button>
+<button id="go-top">Open top-level page</button>
 <script>
   document.querySelector("#go-top").addEventListener("click", () => {
     window.top.location.assign("/top-demo.html");
@@ -694,13 +694,13 @@ Trên child page, tạo nút:
 </script>
 ~~~
 
-Nhúng child với sandbox không có token top navigation:
+Embed the child with sandbox lacking top navigation tokens:
 
 ~~~html
 <iframe src="/child.html" sandbox="allow-scripts"></iframe>
 ~~~
 
-Quan sát Console khi bấm nút. Sau đó thử:
+Watch the Console when clicking the button. Then try:
 
 ~~~html
 <iframe
@@ -709,29 +709,29 @@ Quan sát Console khi bấm nút. Sau đó thử:
 ></iframe>
 ~~~
 
-So sánh thao tác click với điều hướng tự động khi tải trang. Không thêm allow-top-navigation trừ khi có yêu cầu đã được đánh giá.
+Compare the click interaction with automatic navigation on page load. Do not add allow-top-navigation unless an evaluated requirement calls for it.
 
-## 18. Thực hành C — Kiểm tra opener và noopener
+## 18. Hands-on C — Testing opener and noopener
 
-Tạo liên kết target blank tới trang test do bạn kiểm soát:
+Create a target="_blank" link to a test page you control:
 
 ~~~html
-<a href="/popup-test.html" target="_blank">Mở cửa sổ test</a>
+<a href="/popup-test.html" target="_blank">Open test window</a>
 ~~~
 
-Trong popup, kiểm tra:
+Inside the popup, check:
 
 ~~~js
 console.log(window.opener);
 ~~~
 
-Sau đó thêm rel="noopener" vào liên kết và thử lại trên browser mục tiêu. Quan sát opener không còn được cung cấp theo hành vi noopener.
+Then add rel="noopener" to the link and test again on target browsers. Observe that opener is no longer provided per noopener behavior.
 
-Chỉ thực hiện với trang local/test; không dùng trang ngoài để thử điều hướng opener.
+Only run this with local/test pages; do not use external sites to test opener navigation.
 
-## 19. Thực hành D — postMessage với origin allowlist
+## 19. Hands-on D — postMessage with an origin allowlist
 
-Tạo parent ở portal.example.test và child ở checkout.example.test. Parent gửi message:
+Create parent at portal.example.test and child at checkout.example.test. Parent sends a message:
 
 ~~~js
 frame.contentWindow.postMessage(
@@ -740,7 +740,7 @@ frame.contentWindow.postMessage(
 );
 ~~~
 
-Child kiểm tra:
+Child checks:
 
 ~~~js
 window.addEventListener("message", (event) => {
@@ -755,58 +755,58 @@ window.addEventListener("message", (event) => {
 });
 ~~~
 
-Thử message từ một origin khác và xác minh child bỏ qua. Kiểm tra Network/Console và không gửi secret trong message.
+Try sending a message from a different origin and verify the child ignores it. Inspect Network/Console and do not send secrets in messages.
 
-## 20. Checklist review điều hướng iframe
+## 20. Checklist for reviewing iframe navigation
 
-- [ ] Xác định browsing context hiện tại, parent trực tiếp và top-level context.
-- [ ] Review mọi target: _self, _parent, _top, _blank và tên custom.
-- [ ] Không cấp top navigation rộng nếu chỉ cần mở link trong frame hoặc popup.
-- [ ] Dùng sandbox mặc định hạn chế và chỉ thêm token cần thiết.
-- [ ] Phân biệt allow-top-navigation với allow-top-navigation-by-user-activation.
-- [ ] Đánh giá allow-popups và allow-popups-to-escape-sandbox.
-- [ ] Tránh allow-scripts + allow-same-origin cho nội dung không tin cậy same-origin.
-- [ ] Kiểm soát URL redirect/returnUrl bằng route key hoặc URL parser và allowlist origin.
-- [ ] Dùng rel=noopener cho liên kết mở context mới khi không cần opener.
-- [ ] Chỉ dùng noreferrer khi cần giảm gửi Referer và hiểu tác động.
-- [ ] Kiểm tra SOP: phân biệt load, navigate và read.
-- [ ] Dùng postMessage với targetOrigin chính xác.
-- [ ] Kiểm tra event.origin, event.source và schema của event.data.
-- [ ] Dùng frame-src để giới hạn child mà parent tải.
-- [ ] Dùng frame-ancestors để giới hạn parent được phép nhúng child.
-- [ ] Dùng form-action cho đích gửi form; vẫn kiểm tra CSRF ở server.
-- [ ] Không dựa vào navigate-to như một lớp kiểm soát tương thích rộng.
-- [ ] Cấu hình Referrer-Policy và tránh secret trong URL.
-- [ ] Đánh giá SameSite, third-party cookie và storage behavior trong iframe.
-- [ ] Kiểm thử top navigation, popup, form, redirect và nested frame trên browser mục tiêu.
-- [ ] Theo dõi Console, Network và response headers trong DevTools.
+- [ ] Identified current browsing context, immediate parent, and top-level context.
+- [ ] Reviewed all targets: _self, _parent, _top, _blank, and custom names.
+- [ ] Did not grant broad top navigation if only frame or popup link opening is needed.
+- [ ] Used restrictive default sandbox and added only required tokens.
+- [ ] Distinguished allow-top-navigation from allow-top-navigation-by-user-activation.
+- [ ] Evaluated allow-popups and allow-popups-to-escape-sandbox.
+- [ ] Avoided allow-scripts + allow-same-origin for untrusted same-origin content.
+- [ ] Controlled redirect/returnUrl URLs via route keys or URL parser plus origin allowlist.
+- [ ] Used rel=noopener for links opening new contexts when opener is not needed.
+- [ ] Used noreferrer only when needed to reduce Referer leakage and understood its impact.
+- [ ] Checked SOP: distinguished load, navigate, and read.
+- [ ] Used postMessage with exact targetOrigin.
+- [ ] Validated event.origin, event.source, and event.data schema.
+- [ ] Used frame-src to restrict children loaded by the parent.
+- [ ] Used frame-ancestors to restrict parents allowed to embed the child.
+- [ ] Used form-action for form targets; still enforced CSRF checks on the server.
+- [ ] Did not rely on navigate-to as a broadly compatible control layer.
+- [ ] Configured Referrer-Policy and avoided secrets in URLs.
+- [ ] Evaluated SameSite, third-party cookies, and storage behavior in iframes.
+- [ ] Tested top navigation, popups, forms, redirects, and nested frames on target browsers.
+- [ ] Monitored Console, Network, and response headers in DevTools.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “SOP ngăn mọi navigation cross-origin.” | **Sai** | SOP giới hạn đọc; browser vẫn cho phép một số điều hướng. |
-| “_parent luôn là tab trên cùng.” | **Sai** | _parent là context cha trực tiếp; _top mới là top-level. |
-| “_blank luôn an toàn với opener.” | **Chưa đủ** | Browser hiện đại thường mặc định noopener cho anchor target blank; khai báo rõ và kiểm tra luồng popup. |
-| “frame-src kiểm soát mọi liên kết rời khỏi iframe.” | **Sai** | frame-src kiểm soát nguồn nested frame, không phải mọi top-level navigation. |
-| “frame-ancestors giới hạn frame mà trang hiện tại tải.” | **Sai** | Nó giới hạn ancestor được phép nhúng trang hiện tại. |
-| “allow-scripts luôn an toàn nếu child ở origin khác.” | **Sai** | Script vẫn có thể dùng quyền được cấp, gửi request và tương tác theo sandbox còn lại. |
-| “allow-same-origin chỉ là tên gọi khác của SOP.” | **Sai** | Token này ảnh hưởng origin sandbox của child và có thể làm thay đổi mạnh ranh giới. |
-| “allow-top-navigation-by-user-activation xác nhận user hiểu đích.” | **Sai** | Nó chỉ xét user activation theo browser, không xác minh ý định. |
-| “Sandbox thay CSP và CSRF.” | **Sai** | Các cơ chế bảo vệ những lớp khác nhau. |
-| “postMessage tự xác thực sender.” | **Sai** | Receiver phải kiểm tra origin, source và dữ liệu. |
-| “CORS cần thiết chỉ để hiển thị ảnh/frame.” | **Sai** | CORS chủ yếu kiểm soát quyền đọc response; embedding còn chịu CSP và chính sách riêng. |
-| “form-action chống CSRF.” | **Sai** | Nó giới hạn đích form, không xác minh request hoặc quyền nghiệp vụ. |
-| “Iframe luôn có cookie như tab top-level.” | **Sai** | SameSite và third-party cookie policy có thể thay đổi việc gửi cookie. |
+| “SOP prevents all cross-origin navigation.” | **False** | SOP restricts reading; browsers still allow certain navigations. |
+| “_parent is always the top tab.” | **False** | _parent is the immediate parent context; _top is top-level. |
+| “_blank is always safe regarding opener.” | **Insufficient** | Modern browsers usually default to noopener for target=_blank anchors; declare explicitly and verify popup flows. |
+| “frame-src controls every link leaving the iframe.” | **False** | frame-src controls nested frame sources, not every top-level navigation. |
+| “frame-ancestors limits which frames the current page loads.” | **False** | It limits which ancestors are permitted to embed the current page. |
+| “allow-scripts is always safe if the child is on another origin.” | **False** | Scripts can still use granted permissions, send requests, and interact within remaining sandbox rules. |
+| “allow-same-origin is just another name for SOP.” | **False** | This token affects the child's sandbox origin and can drastically alter the boundary. |
+| “allow-top-navigation-by-user-activation confirms the user understands the destination.” | **False** | It only checks browser user activation, not intent. |
+| “Sandbox replaces CSP and CSRF.” | **False** | These mechanisms protect different layers. |
+| “postMessage authenticates the sender automatically.” | **False** | The receiver must verify origin, source, and data. |
+| “CORS is required just to display images/frames.” | **False** | CORS mainly controls reading responses; embedding also depends on CSP and dedicated policies. |
+| “form-action prevents CSRF.” | **False** | It restricts form targets, not request authenticity or business permissions. |
+| “An iframe always has cookies like a top-level tab.” | **False** | SameSite and third-party cookie policies can change cookie transmission. |
 
-## 22. Tổng kết
+## 22. Summary
 
-Điều hướng trong iframe là việc browser chuyển tài liệu của một browsing context lồng nhau tới URL hoặc context đích. target quyết định frame hiện tại, parent, top-level hay context mới; sandbox có thể giới hạn top navigation, popup và form; SOP hạn chế đọc dữ liệu cross-origin nhưng không cấm mọi điều hướng.
+Navigation in an iframe is the browser transitioning a nested browsing context's document to a destination URL or context. target selects the current frame, parent, top-level, or new context; sandbox can restrict top navigation, popups, and forms; SOP limits reading cross-origin data without banning all navigation.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Chọn đúng context và giới hạn quyền:** hiểu _self, _parent, _top, _blank; dùng sandbox và chỉ cấp top navigation/popup khi thật sự cần.
-2. **Giữ ranh giới origin:** không nhầm navigation với DOM access; dùng postMessage có targetOrigin, origin và source validation.
-3. **Kết hợp policy theo vai trò:** frame-src giới hạn frame mà parent tải, frame-ancestors giới hạn ai được nhúng child, form-action giới hạn đích form; server vẫn cần CSRF, authentication và authorization.
+1. **Choose the right context and restrict permissions:** understand _self, _parent, _top, _blank; use sandbox and grant top navigation/popups only when genuinely needed.
+2. **Maintain origin boundaries:** do not confuse navigation with DOM access; use postMessage with targetOrigin, origin, and source validation.
+3. **Combine policies by role:** frame-src restricts frames loaded by the parent, frame-ancestors restricts who may embed the child, form-action restricts form targets; the server still needs CSRF, authentication, and authorization.
 
-Khi review một iframe, hãy hỏi: **điều hướng được khởi tạo từ đâu, context nào là đích, sandbox đang cấp token nào, URL có được allowlist, context mới có opener không, và parent/child có trao đổi message với kiểm tra origin/source không?** Trả lời rõ các câu hỏi này giúp giữ điều hướng iframe trong phạm vi chức năng mà ứng dụng thực sự cần.
+When reviewing an iframe, ask: **where is navigation initiated, which context is the target, which tokens does sandbox grant, are URLs allowlisted, does the new context have an opener, and do parent/child exchange messages with origin/source validation?** Answering these questions clearly keeps iframe navigation within the functional scope the application actually needs.

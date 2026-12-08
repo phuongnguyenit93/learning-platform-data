@@ -1,73 +1,73 @@
-# Đánh đổi độ chính xác lấy bộ nhớ hoặc tốc độ
+# Trading Accuracy for Memory or Speed
 
-## 1. Vì sao cần cấu trúc dữ liệu xác suất?
+## 1. Why Do We Need Probabilistic Data Structures?
 
-Một hệ thống có thể phải xử lý hàng triệu hoặc hàng tỷ bản ghi, trong khi bộ nhớ và thời gian truy vấn đều có giới hạn. Nếu lưu toàn bộ dữ liệu chính xác, cấu trúc truyền thống có thể tốn nhiều RAM, nhiều lượt truy cập hoặc nhiều thời gian để cập nhật.
+A system may have to process millions or billions of records while both memory and query time are limited. Storing all data exactly with traditional structures can consume too much RAM, require too many accesses, or take too long to update.
 
-**Cấu trúc dữ liệu xác suất (probabilistic data structure)** dùng một lượng bộ nhớ nhỏ hơn hoặc thao tác nhanh hơn bằng cách chấp nhận một dạng sai số có thể mô tả và kiểm soát. Thay vì lưu mọi chi tiết của dữ liệu, nó giữ một bản tóm tắt (summary) đủ để trả lời một số loại truy vấn.
+A **probabilistic data structure** uses less memory or performs faster operations by accepting a describable and controllable form of error. Instead of storing every detail of the data, it keeps a summary sufficient to answer specific types of queries.
 
-Ví dụ:
+For example:
 
-- Bloom Filter trả lời nhanh một phần tử có thể đã xuất hiện hay chắc chắn chưa xuất hiện.
-- Count-Min Sketch ước lượng tần suất của khóa trong luồng dữ liệu.
-- HyperLogLog ước lượng số phần tử phân biệt mà không lưu toàn bộ tập.
-- Reservoir Sampling giữ một mẫu ngẫu nhiên có kích thước cố định từ luồng không biết trước độ dài.
-- MinHash ước lượng độ tương đồng Jaccard giữa hai tập.
+- A Bloom Filter quickly answers whether an element might have appeared or has definitely not appeared.
+- A Count-Min Sketch estimates the frequency of a key in a data stream.
+- HyperLogLog estimates the number of distinct elements without storing the entire set.
+- Reservoir Sampling maintains a fixed-size uniform random sample from a stream of unknown length.
+- MinHash estimates the Jaccard similarity between two sets.
 
-Các cấu trúc này không thay thế mọi cấu trúc chính xác. Chúng phù hợp khi ứng dụng có thể chấp nhận loại sai số cụ thể và biết cách xử lý kết quả xấp xỉ.
+These structures do not replace all exact structures. They are suitable when an application can tolerate a specific error type and knows how to handle approximate results.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Cấu trúc xác suất** này giới thiệu cách các bản tóm tắt xác suất đổi một phần độ chính xác lấy bộ nhớ hoặc tốc độ.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to choose the right structure. This lesson in the **Probabilistic Structures** chapter introduces how probabilistic summaries trade a portion of accuracy for memory or speed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cấu trúc xấp xỉ với thuật toán ngẫu nhiên vẫn trả kết quả chính xác.
-2. Nhận diện false positive, false negative, overestimate và sai số thống kê.
-3. Chọn cấu trúc theo loại truy vấn và hợp đồng sai số.
-4. Ước lượng bộ nhớ và tham số của Bloom Filter, Count-Min Sketch và HyperLogLog.
-5. Giải thích Reservoir Sampling và MinHash.
-6. Xác định khi nào cần lưu dữ liệu chính xác bên cạnh bản tóm tắt.
-7. Đánh giá trade-off bằng workload, phân phối dữ liệu và ngưỡng sai số thực tế.
+1. Distinguish approximate structures from randomized algorithms that still return exact results.
+2. Identify false positives, false negatives, overestimates, and statistical error.
+3. Choose a structure based on query type and error contract.
+4. Estimate memory and parameters for Bloom Filter, Count-Min Sketch, and HyperLogLog.
+5. Explain Reservoir Sampling and MinHash.
+6. Determine when exact data must be stored alongside a summary.
+7. Evaluate trade-offs using workload, data distribution, and practical error thresholds.
 
-## 2. Hai nhóm thuật toán xác suất cần phân biệt
+## 2. Two Groups of Probabilistic Algorithms to Distinguish
 
-Không phải thuật toán có dùng ngẫu nhiên nào cũng trả kết quả gần đúng.
+Not every algorithm that uses randomness returns an approximate result.
 
-### 2.1. Thuật toán ngẫu nhiên nhưng vẫn chính xác
+### 2.1. Randomized Algorithms That Remain Exact
 
-Một thuật toán có thể dùng random để chọn pivot, thứ tự xử lý hoặc cấu trúc nội bộ, nhưng nếu chạy đúng thì kết quả vẫn chính xác. Ví dụ randomized quicksort sắp xếp chính xác; random chỉ ảnh hưởng thời gian chạy.
+An algorithm may use randomness to choose a pivot, processing order, or internal structure, yet still produce an exact result when executed properly. For example, randomized quicksort sorts accurately; randomness only affects runtime.
 
-### 2.2. Cấu trúc dữ liệu xấp xỉ
+### 2.2. Approximate Data Structures
 
-Một cấu trúc dữ liệu xác suất thường nén thông tin và không thể trả lời mọi câu hỏi chính xác. Nó có một hợp đồng sai số:
+A probabilistic data structure typically compresses information and cannot answer every question exactly. It comes with an error contract:
 
-- Có thể có câu trả lời dương tính giả nhưng không có âm tính giả.
-- Có thể chỉ ước lượng tần suất theo một chiều sai số.
-- Có thể ước lượng số lượng với sai số tương đối.
-- Có thể trả về một mẫu đại diện ngẫu nhiên thay vì toàn bộ dữ liệu.
+- It may allow false positives without false negatives.
+- It may only estimate frequency with one-sided error.
+- It may estimate counts with relative error.
+- It may return a representative random sample instead of all data.
 
-Điều quan trọng là xác định rõ loại sai số nào được phép trước khi chọn cấu trúc.
+It is important to clearly identify which types of error are acceptable before choosing a structure.
 
-## 3. Đọc hợp đồng sai số
+## 3. Reading an Error Contract
 
-Một mô tả như “độ chính xác 99%” thường chưa đủ. Cần hỏi:
+A description such as “99% accuracy” is usually not enough. You need to ask:
 
-1. Truy vấn nào được hỗ trợ?
-2. Sai số có thể xảy ra theo hướng nào?
-3. Sai số được đo tuyệt đối hay tương đối?
-4. Xác suất vi phạm bảo đảm là bao nhiêu?
-5. Bảo đảm đúng với một truy vấn hay đồng thời cho nhiều truy vấn?
-6. Kết quả có thay đổi theo thứ tự dữ liệu hoặc seed không?
+1. Which queries are supported?
+2. In which direction can error occur?
+3. Is error measured as absolute or relative?
+4. What is the probability of violating the guarantee?
+5. Does the guarantee hold for a single query or simultaneously across many queries?
+6. Do results vary with data order or random seed?
 
-### 3.1. False positive và false negative
+### 3.1. False Positives and False Negatives
 
-- **False positive (dương tính giả):** cấu trúc nói “có” trong khi phần tử thực tế không có.
-- **False negative (âm tính giả):** cấu trúc nói “không” trong khi phần tử thực tế có.
+- **False positive:** the structure says “yes” when the element is not actually present.
+- **False negative:** the structure says “no” when the element is actually present.
 
-Bloom Filter chuẩn sau khi chèn thành công không có false negative, nhưng có thể có false positive. Đây là lựa chọn tốt cho bước lọc nhanh khi một false positive chỉ khiến hệ thống kiểm tra thêm dữ liệu gốc.
+A standard Bloom Filter after successful insertions has no false negatives, but can have false positives. It is a good choice for a fast filtering step when a false positive only causes the system to perform an extra check against the original data.
 
-### 3.2. Sai số tuyệt đối và tương đối
+### 3.2. Absolute and Relative Error
 
-Nếu giá trị thật là x và ước lượng là x-hat:
+If the true value is x and the estimate is x-hat:
 
 \[
 e_{abs}=|\hat{x}-x|
@@ -77,127 +77,127 @@ e_{abs}=|\hat{x}-x|
 e_{rel}=\frac{|\hat{x}-x|}{|x|}
 \]
 
-Sai số tương đối không phù hợp khi x bằng 0; khi đó cần định nghĩa riêng hoặc dùng sai số tuyệt đối.
+Relative error is unsuitable when x equals 0; in that case, define a separate metric or use absolute error.
 
-### 3.3. Xác suất lỗi
+### 3.3. Failure Probability
 
-Một bảo đảm xác suất thường có dạng:
+A probabilistic guarantee typically takes the form:
 
 \[
-P(\text{sai số vượt ngưỡng})\le\delta.
+P(\text{error exceeds threshold})\le\delta.
 \]
 
-Trong đó delta là xác suất lỗi cho phép. Giảm delta thường cần thêm bộ nhớ, số hàm băm hoặc số mẫu.
+Where delta is the allowable failure probability. Reducing delta generally requires more memory, more hash functions, or more samples.
 
-## 4. Bảng chọn nhanh
+## 4. Quick Selection Table
 
-| Cấu trúc | Truy vấn chính | Dạng sai số | Bộ nhớ điển hình |
+| Structure | Primary Query | Error Pattern | Typical Memory |
 | --- | --- | --- | --- |
-| Bloom Filter | Thành viên có thể tồn tại không? | False positive; không false negative nếu dùng đúng | Bit array |
-| Cuckoo Filter | Thành viên có thể tồn tại không? Có xóa | False positive; có thể lỗi chèn khi đầy | Fingerprint trong bucket |
-| Count-Min Sketch | Tần suất của khóa là bao nhiêu? | Ước lượng không thấp hơn tần suất thật với cập nhật không âm | Ma trận counter |
-| HyperLogLog | Có bao nhiêu phần tử phân biệt? | Sai số tương đối thống kê | Một số register nhỏ |
-| Reservoir Sampling | Lấy mẫu đều từ luồng? | Mẫu ngẫu nhiên, không phải bản tóm tắt mọi phần tử | Mảng k phần tử |
-| MinHash | Hai tập giống nhau bao nhiêu? | Ước lượng Jaccard | Chữ ký có q giá trị |
+| Bloom Filter | Could this member exist? | False positives; no false negatives if used properly | Bit array |
+| Cuckoo Filter | Could this member exist? Supports deletion | False positives; insertion may fail when full | Fingerprints in buckets |
+| Count-Min Sketch | What is the key's frequency? | Never underestimates true frequency with non-negative updates | Counter matrix |
+| HyperLogLog | How many distinct elements? | Statistical relative error | A number of small registers |
+| Reservoir Sampling | Uniform sample from a stream? | Random sample, not a summary of all elements | Array of k elements |
+| MinHash | How similar are two sets? | Jaccard estimate | Signature of q values |
 
-Không thể dùng Bloom Filter để trả số lần xuất hiện, cũng không thể dùng HyperLogLog để liệt kê các phần tử. Mỗi cấu trúc được thiết kế cho một lớp câu hỏi nhất định.
+You cannot use a Bloom Filter to return occurrence counts, nor can you use HyperLogLog to enumerate elements. Each structure is designed for a specific class of questions.
 
-## 5. Bloom Filter: kiểm tra thành viên với bit array
+## 5. Bloom Filter: Membership Testing with a Bit Array
 
-Bloom Filter biểu diễn một tập bằng m bit và k hàm băm. Ban đầu mọi bit đều bằng 0.
+A Bloom Filter represents a set using m bits and k hash functions. Initially, all bits are 0.
 
-Khi thêm phần tử x:
+When adding an element x:
 
-1. Tính k vị trí băm của x.
-2. Đặt các bit tại những vị trí đó thành 1.
+1. Compute the k hash positions of x.
+2. Set the bits at those positions to 1.
 
-Khi kiểm tra x:
+When checking x:
 
-1. Tính lại k vị trí.
-2. Nếu có ít nhất một bit bằng 0, x chắc chắn chưa được thêm.
-3. Nếu tất cả bit đều bằng 1, x có thể đã được thêm.
+1. Recompute the k positions.
+2. If at least one bit is 0, x was definitely not added.
+3. If all bits are 1, x might have been added.
 
-Nhiều phần tử có thể cùng đặt một bit thành 1. Vì vậy, một phần tử chưa từng thêm vẫn có thể thấy tất cả bit của nó bằng 1 do va chạm; đó là false positive.
+Multiple elements can set the same bit to 1. Therefore, an element that was never added can still see all its bits equal to 1 due to collisions; that is a false positive.
 
 ~~~text
-Bit array ban đầu:
+Initial bit array:
 0 0 0 0 0 0 0 0 0 0 0 0
 
-Thêm A: bật các vị trí 1, 4, 8
+Add A: set positions 1, 4, 8
 0 1 0 0 1 0 0 0 1 0 0 0
 
-Thêm B: bật các vị trí 2, 4, 10
+Add B: set positions 2, 4, 10
 0 1 1 0 1 0 0 0 1 0 1 0
 
-Kiểm tra C:
-Nếu một vị trí của C bằng 0 -> chắc chắn chưa có.
-Nếu mọi vị trí đều bằng 1 -> có thể đã có.
+Check C:
+If one of C's positions is 0 -> definitely absent.
+If all positions are 1 -> possibly present.
 ~~~
 
-### 5.1. Tính false-positive probability
+### 5.1. Computing False-Positive Probability
 
-Giả sử có m bit, n phần tử được chèn và k hàm băm độc lập, phân bố đều. Sau kn lần đặt bit, xác suất một bit vẫn bằng 0 xấp xỉ:
+Assume m bits, n inserted elements, and k independent, uniformly distributed hash functions. After kn bit sets, the probability that a bit remains 0 is approximately:
 
 \[
 P(bit=0)\approx\left(1-\frac{1}{m}\right)^{kn}
 \approx e^{-kn/m}.
 \]
 
-Do đó, xác suất bit bằng 1 là:
+Therefore, the probability that a bit is 1 is:
 
 \[
 1-e^{-kn/m}.
 \]
 
-Một truy vấn phần tử không có trong tập bị false positive nếu cả k bit đều bằng 1:
+A query for an absent element suffers a false positive if all k bits are 1:
 
 \[
 f\approx\left(1-e^{-kn/m}\right)^k.
 \]
 
-Đây là xấp xỉ khi hàm băm đủ tốt và m đủ lớn.
+This is an approximation when the hash functions are sufficiently good and m is sufficiently large.
 
-### 5.2. Chọn số hàm băm tối ưu
+### 5.2. Choosing the Optimal Number of Hash Functions
 
-Với m và n cố định, số hàm băm tối ưu xấp xỉ:
+For fixed m and n, the optimal number of hash functions is approximately:
 
 \[
 k^*=\frac{m}{n}\ln 2.
 \]
 
-Tại điểm này, khoảng một nửa số bit được bật. Chọn quá ít hàm băm làm nhiều phần tử va chạm; chọn quá nhiều làm gần như mọi bit bị bật và tăng false positive.
+At this point, roughly half the bits are set. Choosing too few hash functions causes many elements to collide; choosing too many turns on nearly every bit and increases false positives.
 
-### 5.3. Tính số bit từ false-positive target
+### 5.3. Computing the Bit Count from a False-Positive Target
 
-Muốn false-positive probability không vượt f, số bit cần thiết xấp xỉ:
+To keep the false-positive probability at or below f, the required number of bits is approximately:
 
 \[
 m=-\frac{n\ln f}{(\ln 2)^2}.
 \]
 
-Số bit trên mỗi phần tử:
+Bits per element:
 
 \[
 \frac{m}{n}=-\frac{\ln f}{(\ln 2)^2}.
 \]
 
-Ví dụ với f = 0.01, cần khoảng 9.6 bit cho mỗi phần tử và k tối ưu xấp xỉ 7. Số liệu thực tế cần làm tròn và tính thêm overhead của triển khai.
+For example, with f = 0.01, about 9.6 bits per element are needed and the optimal k is approximately 7. Practical figures require rounding and accounting for implementation overhead.
 
-### 5.4. Điều Bloom Filter làm được và không làm được
+### 5.4. What a Bloom Filter Can and Cannot Do
 
-Bloom Filter chuẩn:
+A standard Bloom Filter:
 
-- Có thể trả “chắc chắn không có”.
-- Có thể trả “có thể có”.
-- Không lưu khóa để liệt kê phần tử.
-- Không cho biết số lần xuất hiện.
-- Không hỗ trợ xóa từng phần tử an toàn bằng bit array thông thường.
+- Can answer “definitely not present”.
+- Can answer “possibly present”.
+- Does not store keys to enumerate elements.
+- Does not report occurrence counts.
+- Does not safely support deleting individual elements using an ordinary bit array.
 
-Nếu cần xóa, có thể dùng Counting Bloom Filter với counter thay bit, hoặc Cuckoo Filter. Những biến thể này tăng bộ nhớ và có thêm trường hợp lỗi riêng.
+If deletion is needed, you can use a Counting Bloom Filter with counters instead of bits, or a Cuckoo Filter. These variants increase memory usage and introduce their own failure cases.
 
-## 6. Cài đặt Bloom Filter đơn giản
+## 6. Simple Bloom Filter Implementation
 
-Ví dụ dưới đây dùng double hashing: từ hai giá trị băm, tạo ra k vị trí. Đây là cách thực tế để tránh phải gọi một hàm băm độc lập k lần; phân tích lý thuyết ở trên giả định các vị trí phân bố đủ đều.
+The example below uses double hashing: deriving k positions from two hash values. This is a practical technique to avoid invoking an independent hash function k times; the theoretical analysis above assumes positions are sufficiently uniformly distributed.
 
 ~~~python
 import hashlib
@@ -209,15 +209,15 @@ def as_bytes(value):
         return b"bytes:" + value
     if isinstance(value, str):
         return b"str:" + value.encode("utf-8")
-    raise TypeError("key phải là str hoặc bytes")
+    raise TypeError("key must be str or bytes")
 
 
 class BloomFilter:
     def __init__(self, expected_items, false_positive_rate=0.01):
         if type(expected_items) is not int or expected_items < 1:
-            raise ValueError("expected_items phải là số nguyên dương")
+            raise ValueError("expected_items must be a positive integer")
         if not 0 < false_positive_rate < 1:
-            raise ValueError("false_positive_rate phải nằm giữa 0 và 1")
+            raise ValueError("false_positive_rate must be between 0 and 1")
 
         self.expected_items = expected_items
         self.target_fpr = false_positive_rate
@@ -265,7 +265,7 @@ class BloomFilter:
         return True
 ~~~
 
-### 6.1. Ví dụ
+### 6.1. Example
 
 ~~~python
 members = BloomFilter(expected_items=100_000, false_positive_rate=0.01)
@@ -276,109 +276,109 @@ assert members.might_contain("user-100") is True
 maybe_present = members.might_contain("user-999")
 ~~~
 
-maybe_present có thể là False (chắc chắn không có) hoặc True (có thể là false positive). Không được viết test yêu cầu một khóa chưa chèn luôn trả False; điều đó trái với hợp đồng của Bloom Filter.
+`maybe_present` may be `False` (definitely absent) or `True` (potentially a false positive). Never write a test requiring an uninserted key to always return `False`; that violates the Bloom Filter contract.
 
-### 6.2. Số phần tử dự kiến và quá tải
+### 6.2. Expected Items and Overload
 
-Tham số expected_items là số phần tử dự kiến khi thiết kế. Nếu chèn nhiều hơn đáng kể, tỷ lệ bit được bật tăng và false-positive probability cao hơn mục tiêu.
+The `expected_items` parameter is the designed capacity. If significantly more elements are inserted, the fraction of set bits increases and the false-positive probability rises above the target.
 
-Bloom Filter không tự mở rộng khi đầy. Nếu quy mô tăng, cần cấp một filter mới lớn hơn, dùng nhiều filter theo thế hệ hoặc chọn cấu trúc có khả năng mở rộng.
+A Bloom Filter does not automatically expand when full. If scale grows, you need to allocate a new larger filter, use multiple generational filters, or choose a scalable structure.
 
-## 7. Cuckoo Filter và Counting Bloom Filter
+## 7. Cuckoo Filter and Counting Bloom Filter
 
-Bloom Filter chuẩn không xóa được một phần tử vì nhiều phần tử có thể cùng bật một bit. Nếu xóa một bit, ta có thể làm một phần tử khác bị báo không tồn tại.
+A standard Bloom Filter cannot delete an element because multiple elements may set the same bit. Clearing a bit could cause another element to be reported as non-existent.
 
 ### 7.1. Counting Bloom Filter
 
-Counting Bloom Filter thay mỗi bit bằng một counter:
+A Counting Bloom Filter replaces each bit with a counter:
 
-- Insert tăng các counter tại vị trí băm.
-- Delete giảm các counter tương ứng.
-- Query kiểm tra mọi counter có lớn hơn 0 không.
+- Insert increments counters at the hash positions.
+- Delete decrements the corresponding counters.
+- Query checks whether all counters are greater than 0.
 
-Nó hỗ trợ xóa, nhưng counter cần nhiều bit hơn bit đơn. Nếu counter tràn hoặc delete bị gọi nhiều lần cho phần tử không có trong filter, cấu trúc có thể tạo false negative. Cần kiểm soát vòng đời insert/delete và giới hạn counter.
+It supports deletion, but counters require more bits than single bits. If a counter overflows or delete is called multiple times for an absent element, the structure can produce false negatives. Insert/delete lifecycles and counter bounds must be carefully controlled.
 
 ### 7.2. Cuckoo Filter
 
-Cuckoo Filter lưu fingerprint ngắn của phần tử trong các bucket. Khi thêm phần tử:
+A Cuckoo Filter stores a short fingerprint of each element in buckets. When adding an element:
 
-1. Tính fingerprint.
-2. Tính một bucket chính và một bucket thay thế từ fingerprint.
-3. Nếu bucket còn chỗ, lưu fingerprint.
-4. Nếu cả hai đầy, có thể đẩy một fingerprint cũ sang bucket thay thế theo chuỗi cuckoo relocation.
+1. Compute the fingerprint.
+2. Compute a primary bucket and an alternate bucket from the fingerprint.
+3. If a bucket has space, store the fingerprint.
+4. If both are full, relocate an existing fingerprint to its alternate bucket via a cuckoo relocation chain.
 
-Query kiểm tra fingerprint trong hai bucket. Fingerprint ngắn có thể va chạm nên vẫn có false positive.
+Query checks for the fingerprint in the two buckets. Short fingerprints can collide, so false positives still occur.
 
-Ưu điểm quan trọng là Cuckoo Filter hỗ trợ xóa fingerprint đã lưu, trong khi Bloom Filter chuẩn không hỗ trợ xóa an toàn. Tuy nhiên:
+An important advantage is that a Cuckoo Filter supports deleting stored fingerprints, whereas a standard Bloom Filter does not support safe deletion. However:
 
-- Insert có thể thất bại nếu relocation không tìm được chỗ.
-- Kích thước fingerprint và tải bucket ảnh hưởng false-positive probability.
-- Xóa bằng khóa vắng mặt có thể va chạm fingerprint với khóa khác; API và ứng dụng cần hiểu rủi ro này.
+- Insert can fail if relocation cannot find an empty slot.
+- Fingerprint size and bucket load affect the false-positive probability.
+- Deleting by an absent key may collide with another key's fingerprint; the API and application must understand this risk.
 
-### 7.3. Chọn filter nào?
+### 7.3. Which Filter to Choose?
 
-| Nhu cầu | Lựa chọn thường gặp |
+| Need | Common Choice |
 | --- | --- |
-| Chỉ thêm và kiểm tra membership | Bloom Filter |
-| Cần xóa, tải không quá sát ngưỡng | Cuckoo Filter |
-| Cần đếm số lần thêm/xóa theo vị trí băm | Counting Bloom Filter |
-| Cần liệt kê phần tử hoặc lấy dữ liệu chính xác | Cấu trúc lưu dữ liệu gốc |
+| Only insert and membership checks | Bloom Filter |
+| Need deletion, load not too close to threshold | Cuckoo Filter |
+| Need insert/delete counting per hash position | Counting Bloom Filter |
+| Need to enumerate elements or fetch exact data | Structure storing original data |
 
-Filter thường là lớp kiểm tra nhanh trước một kho dữ liệu chính xác. Khi filter trả “có thể có”, ứng dụng vẫn tra kho gốc để xác nhận.
+A filter is typically a fast screening layer in front of an exact data store. When the filter answers “possibly present”, the application still queries the underlying store to confirm.
 
-## 8. Count-Min Sketch: ước lượng tần suất
+## 8. Count-Min Sketch: Frequency Estimation
 
-Bloom Filter chỉ trả lời câu hỏi thành viên. Nếu cần biết một khóa xuất hiện bao nhiêu lần trong luồng, có thể dùng **Count-Min Sketch (CMS)**.
+A Bloom Filter only answers membership questions. When you need to know how many times a key appears in a stream, you can use a **Count-Min Sketch (CMS)**.
 
-CMS là ma trận counter có w cột và d hàng, mỗi hàng có một hàm băm riêng. Với khóa x, mỗi lần cập nhật:
+A CMS is a counter matrix with w columns and d rows, each row having its own hash function. For key x, on each update:
 
-1. Băm x trong từng hàng.
-2. Tăng counter tương ứng.
+1. Hash x in each row.
+2. Increment the corresponding counter.
 
-Để ước lượng tần suất x, lấy giá trị nhỏ nhất trong d counter được chọn:
+To estimate the frequency of x, take the minimum across the d selected counters:
 
 \[
 \hat{f}(x)=\min_{1\le j\le d}C[j,h_j(x)].
 \]
 
-### 8.1. Vì sao lấy minimum?
+### 8.1. Why Take the Minimum?
 
-Va chạm băm chỉ làm counter tăng thêm từ khóa khác. Với cập nhật không âm, mỗi counter được chọn không nhỏ hơn tần suất thật của x. Lấy minimum giúp giảm phần tăng dư do va chạm.
+Hash collisions only increase counters due to other keys. With non-negative updates, each selected counter is never smaller than the true frequency of x. Taking the minimum reduces the excess inflation caused by collisions.
 
-Do đó, CMS chuẩn với cập nhật không âm có tính chất:
+Therefore, a standard CMS with non-negative updates has the property:
 
 \[
 \hat{f}(x)\ge f(x).
 \]
 
-Nó có thể overestimate, nhưng không underestimate trong mô hình cập nhật này.
+It can overestimate, but it never underestimates under this update model.
 
-### 8.2. Tham số và bảo đảm sai số
+### 8.2. Parameters and Error Guarantees
 
-Muốn sai số cộng thêm không vượt epsilon nhân tổng trọng số N với xác suất ít nhất 1 − delta, chọn gần đúng:
+To bound additive error within epsilon times total weight N with probability at least 1 − delta, choose approximately:
 
 \[
 w=\left\lceil\frac{e}{\epsilon}\right\rceil,\qquad
 d=\left\lceil\ln\frac{1}{\delta}\right\rceil.
 \]
 
-Khi đó, với một khóa truy vấn cố định và cập nhật không âm:
+Then, for a fixed query key and non-negative updates:
 
 \[
 P\left(\hat f(x)\le f(x)+\epsilon N\right)\ge 1-\delta.
 \]
 
-Ở đây N là tổng số lượng cập nhật (hoặc tổng trọng số không âm), epsilon điều khiển sai số cộng thêm và delta điều khiển xác suất vượt ngưỡng.
+Here N is the total number of updates (or total non-negative weight), epsilon controls the additive error, and delta controls the probability of exceeding the bound.
 
-### 8.3. Ví dụ
+### 8.3. Example
 
-Một luồng sự kiện có 10 triệu lượt truy cập. Nếu epsilon = 0.01, phần sai số cộng thêm được chặn ở mức 1% tổng lượng cập nhật, tức 100.000 lượt, với xác suất được điều khiển bởi delta.
+An event stream has 10 million hits. If epsilon = 0.01, the additive error is bounded at 1% of the total updates, i.e., 100,000 hits, with probability controlled by delta.
 
-Đây là cận trên lý thuyết, không phải dự đoán rằng mọi khóa đều bị lệch đúng 100.000. Khóa phổ biến thường có ước lượng gần giá trị thật hơn.
+This is a theoretical upper bound, not a prediction that every key will be off by exactly 100,000. Frequent keys often have estimates closer to their true values.
 
-## 9. Cài đặt Count-Min Sketch
+## 9. Count-Min Sketch Implementation
 
-Ví dụ dùng counter nguyên và hàm băm có salt riêng theo hàng:
+The example uses integer counters and per-row salted hash functions:
 
 ~~~python
 import hashlib
@@ -388,9 +388,9 @@ import math
 class CountMinSketch:
     def __init__(self, epsilon=0.01, delta=0.001):
         if epsilon <= 0:
-            raise ValueError("epsilon phải dương")
+            raise ValueError("epsilon must be positive")
         if not 0 < delta < 1:
-            raise ValueError("delta phải nằm giữa 0 và 1")
+            raise ValueError("delta must be between 0 and 1")
 
         self.width = math.ceil(math.e / epsilon)
         self.depth = math.ceil(math.log(1 / delta))
@@ -411,7 +411,7 @@ class CountMinSketch:
 
     def add(self, item, count=1):
         if type(count) is not int or count < 0:
-            raise ValueError("count phải là số nguyên không âm")
+            raise ValueError("count must be a non-negative integer")
         for row in range(self.depth):
             column = self._index(item, row)
             self.table[row][column] += count
@@ -424,7 +424,7 @@ class CountMinSketch:
         )
 ~~~
 
-### 9.1. Ví dụ sử dụng
+### 9.1. Usage Example
 
 ~~~python
 frequencies = CountMinSketch(epsilon=0.01, delta=0.001)
@@ -437,62 +437,62 @@ assert frequencies.estimate("purchase") >= 1
 assert frequencies.total == 6
 ~~~
 
-Các assertion dùng dấu lớn hơn hoặc bằng vì va chạm có thể làm kết quả ước lượng cao hơn tần suất thật.
+The assertions use greater-than-or-equal because collisions can make the estimated result higher than the true frequency.
 
-### 9.2. Giới hạn cập nhật
+### 9.2. Update Limitations
 
-Bảo đảm không underestimate dựa trên cập nhật không âm. Nếu cần giảm tần suất bằng update âm, tính chất này không còn được bảo đảm theo cách đơn giản ở trên; sai số và khả năng counter âm cần mô hình khác.
+The no-underestimation guarantee relies on non-negative updates. If frequencies must be decremented using negative updates, this property is no longer guaranteed in the simple model above; error bounds and the possibility of negative counters require a different model.
 
-CMS cũng không lưu danh sách khóa. Nó chỉ trả lời tần suất của khóa được hỏi; muốn tìm khóa top-k, cần thêm cơ chế candidate generation hoặc cấu trúc theo dõi khóa ứng viên.
+CMS also does not store a list of keys. It only answers the frequency of a queried key; to find top-k keys, an additional candidate generation mechanism or candidate-tracking structure is needed.
 
-## 10. HyperLogLog: ước lượng số phần tử phân biệt
+## 10. HyperLogLog: Estimating Distinct Elements
 
-Giả sử hệ thống nhận hàng tỷ sự kiện và cần biết có bao nhiêu người dùng khác nhau. Một set chính xác phải giữ từng ID, có thể tốn nhiều bộ nhớ.
+Suppose a system receives billions of events and needs to know how many distinct users visited. An exact set must retain every ID, which can consume a lot of memory.
 
-**HyperLogLog (HLL)** ước lượng cardinality bằng cách quan sát mẫu hình của giá trị băm:
+**HyperLogLog (HLL)** estimates cardinality by observing bit patterns in hash values:
 
-- Băm mỗi phần tử thành một chuỗi bit phân bố gần đều.
-- Dùng một số bit đầu để chọn register.
-- Quan sát số bit 0 đứng đầu của phần còn lại.
-- Mỗi register giữ giá trị lớn nhất đã quan sát.
-- Kết hợp các register để ước lượng số phần tử phân biệt.
+- Hash each element into a nearly uniformly distributed bit string.
+- Use the leading bits to select a register.
+- Observe the number of leading 0 bits in the remaining part.
+- Each register keeps the maximum value observed so far.
+- Combine registers to estimate the number of distinct elements.
 
-Trực giác: một chuỗi băm có nhiều bit 0 đứng đầu là sự kiện hiếm. Nếu quan sát được chuỗi có nhiều số 0 đứng đầu, tập dữ liệu có khả năng đã có nhiều phần tử.
+Intuition: a hash string with many leading 0 bits is a rare event. If we observe a string with many leading zeros, the dataset has likely seen many elements.
 
-### 10.1. Số register và sai số
+### 10.1. Register Count and Error
 
-HLL dùng m = 2^p register. Với HLL cổ điển và đủ dữ liệu, sai số chuẩn tương đối xấp xỉ:
+HLL uses m = 2^p registers. With classical HLL and sufficient data, the relative standard error is approximately:
 
 \[
 RSE\approx\frac{1.04}{\sqrt{m}}.
 \]
 
-Ví dụ:
+For example:
 
-| Số register m | Sai số chuẩn tương đối xấp xỉ |
+| Register Count m | Approximate Relative Standard Error |
 | ---: | ---: |
 | 256 | 6.5% |
-| 1.024 | 3.25% |
-| 4.096 | 1.625% |
-| 16.384 | 0.8125% |
+| 1,024 | 3.25% |
+| 4,096 | 1.625% |
+| 16,384 | 0.8125% |
 
-Muốn giảm sai số chuẩn khoảng một nửa, cần tăng số register lên khoảng bốn lần. Đây là trade-off bộ nhớ rõ ràng.
+To halve the standard error, you need to quadruple the number of registers. This is a clear memory trade-off.
 
 ### 10.2. Merge
 
-Hai HLL có cùng precision p và cùng quy tắc băm có thể được gộp bằng cách lấy maximum theo từng register:
+Two HLLs with the same precision p and the same hashing rules can be merged by taking the element-wise maximum across registers:
 
 \[
 M_{merged}[i]=\max(M_A[i],M_B[i]).
 \]
 
-Điều này rất hữu ích trong hệ thống phân tán: mỗi máy tạo sketch cục bộ, sau đó gửi register để hợp nhất mà không cần gửi mọi ID gốc.
+This is very useful in distributed systems: each machine builds a local sketch and sends its registers to be merged without sending every raw ID.
 
-Không thể merge trực tiếp sketch dùng hash function, seed hoặc precision khác nhau nếu không có bước chuyển đổi phù hợp.
+Sketches using different hash functions, seeds, or precisions cannot be merged directly without an appropriate conversion step.
 
-## 11. Cài đặt HyperLogLog cơ bản
+## 11. Basic HyperLogLog Implementation
 
-Ví dụ dưới đây dùng hash 64 bit và p bit đầu để chọn register. Nó minh họa thuật toán lõi và hiệu chỉnh cardinality nhỏ bằng linear counting. Thư viện production thường dùng thêm các hiệu chỉnh bias và xử lý miền cardinality rất lớn.
+The example below uses a 64-bit hash and the first p bits to select the register. It illustrates the core algorithm and small-cardinality correction using linear counting. Production libraries typically include additional bias corrections and handle very large cardinality ranges.
 
 ~~~python
 import hashlib
@@ -502,7 +502,7 @@ import math
 class HyperLogLog:
     def __init__(self, precision=10):
         if type(precision) is not int or not 4 <= precision <= 16:
-            raise ValueError("precision phải nằm trong [4, 16]")
+            raise ValueError("precision must be in [4, 16]")
         self.precision = precision
         self.register_count = 1 << precision
         self.registers = [0] * self.register_count
@@ -552,7 +552,7 @@ class HyperLogLog:
         return raw_estimate
 ~~~
 
-### 11.1. Ví dụ
+### 11.1. Example
 
 ~~~python
 visitors = HyperLogLog(precision=10)
@@ -563,47 +563,47 @@ estimate = visitors.estimate()
 assert estimate > 0
 ~~~
 
-Kết quả là ước lượng, không nên viết test yêu cầu bằng chính xác 4. Với tập nhỏ, linear counting giúp giảm sai lệch; với dữ liệu lớn, sai số chuẩn xấp xỉ 1.04/sqrt(m).
+The result is an estimate, so you should not write a test asserting it equals exactly 4. For small sets, linear counting reduces bias; for large datasets, the standard error is approximately 1.04/sqrt(m).
 
-### 11.2. Những giới hạn của ví dụ
+### 11.2. Limitations of the Example
 
-- Hash 64 bit có miền hữu hạn; cardinality cực lớn cần hiệu chỉnh miền lớn hoặc hash rộng hơn.
-- Công thức alpha và linear counting chưa bao gồm toàn bộ hiệu chỉnh bias của các triển khai HLL++.
-- Sai số chuẩn là mô tả thống kê, không phải giới hạn tuyệt đối cho từng bộ dữ liệu.
-- Hash phải ổn định giữa các máy nếu sketch được merge.
+- A 64-bit hash has a finite range; extremely large cardinalities require large-range correction or wider hashes.
+- The alpha formula and linear counting do not include all bias corrections found in HLL++ implementations.
+- Standard error is a statistical description, not an absolute bound for every dataset.
+- Hashes must be stable across machines if sketches are merged.
 
-## 12. Reservoir Sampling: lấy mẫu đều từ luồng
+## 12. Reservoir Sampling: Uniform Sampling from a Stream
 
-Có những bài toán không cần biết toàn bộ dữ liệu mà chỉ cần một mẫu ngẫu nhiên có kích thước k:
+There are problems where you do not need all the data, only a random sample of size k:
 
-- Lấy 1.000 log để kiểm tra thủ công từ luồng rất lớn.
-- Lấy mẫu giao dịch để phân tích.
-- Hiển thị một nhóm bản ghi đại diện mà không biết trước số bản ghi cuối cùng.
+- Sampling 1,000 logs for manual inspection from a massive stream.
+- Sampling transactions for analysis.
+- Displaying a representative group of records without knowing the final record count in advance.
 
-Nếu biết tổng số phần tử N trước, có thể lấy mẫu ngẫu nhiên từ mảng. Nhưng trong stream, N chưa biết và không thể lưu mọi phần tử. **Reservoir Sampling** giữ một reservoir có đúng k phần tử và bảo đảm mỗi phần tử đã thấy có xác suất k/N được chọn.
+If the total number of elements N is known upfront, you can sample randomly from an array. In a stream, however, N is unknown and storing all elements is impossible. **Reservoir Sampling** maintains a reservoir of exactly k elements and guarantees that every seen element has probability k/N of being selected.
 
-### 12.1. Thuật toán Reservoir Sampling R
+### 12.1. Reservoir Sampling Algorithm R
 
-1. Đưa k phần tử đầu tiên vào reservoir.
-2. Với phần tử thứ i tiếp theo (đếm từ 1), chọn ngẫu nhiên j trong [0, i−1].
-3. Nếu j < k, thay phần tử ở vị trí j trong reservoir bằng phần tử mới.
-4. Nếu j ≥ k, bỏ qua phần tử mới.
+1. Place the first k elements into the reservoir.
+2. For each subsequent i-th element (1-indexed), pick a random integer j in [0, i−1].
+3. If j < k, replace the element at position j in the reservoir with the new element.
+4. If j ≥ k, ignore the new element.
 
-Bộ nhớ O(k), không phụ thuộc tổng chiều dài luồng.
+Memory is O(k), independent of total stream length.
 
-### 12.2. Vì sao mẫu là đều?
+### 12.2. Why Is the Sample Uniform?
 
-Sau khi đã thấy i phần tử, giả sử mỗi phần tử có xác suất k/i nằm trong reservoir.
+After seeing i elements, assume each element has probability k/i of being in the reservoir.
 
-Với phần tử mới thứ i+1:
+For the (i+1)-th element:
 
-- Nó được chọn với xác suất k/(i+1).
-- Một phần tử cũ đang ở reservoir bị thay thế với xác suất (1/k) × (k/(i+1)) = 1/(i+1).
-- Vì vậy, một phần tử cũ còn lại với xác suất (k/i) × (1 − 1/(i+1)) = k/(i+1).
+- It is selected with probability k/(i+1).
+- An existing element currently in the reservoir is replaced with probability (1/k) × (k/(i+1)) = 1/(i+1).
+- Therefore, an existing element remains with probability (k/i) × (1 − 1/(i+1)) = k/(i+1).
 
-Do đó, sau mỗi bước, mọi phần tử đã thấy có cùng xác suất k/i được giữ. Đây là lập luận quy nạp cho tính đồng đều.
+Thus, after every step, every seen element has the same probability k/i of being retained. This is the inductive proof of uniformity.
 
-## 13. Cài đặt Reservoir Sampling
+## 13. Reservoir Sampling Implementation
 
 ~~~python
 import random
@@ -611,7 +611,7 @@ import random
 
 def reservoir_sample(stream, sample_size, seed=None):
     if type(sample_size) is not int or sample_size < 0:
-        raise ValueError("sample_size phải là số nguyên không âm")
+        raise ValueError("sample_size must be a non-negative integer")
 
     rng = random.Random(seed)
     reservoir = []
@@ -633,7 +633,7 @@ def reservoir_sample(stream, sample_size, seed=None):
     return reservoir
 ~~~
 
-### 13.1. Ví dụ
+### 13.1. Example
 
 ~~~python
 sample = reservoir_sample(range(1_000_000), sample_size=100, seed=7)
@@ -641,77 +641,77 @@ assert len(sample) == 100
 assert len(set(sample)) == 100
 ~~~
 
-Mỗi phần tử trong một lần chạy có cơ hội như nhau được đưa vào reservoir. Hai lần chạy với seed khác nhau thường tạo ra mẫu khác nhau.
+Every element in a single run has an equal chance of entering the reservoir. Two runs with different seeds typically produce different samples.
 
-### 13.2. Điều kiện và giới hạn
+### 13.2. Conditions and Limitations
 
-- Mẫu đều theo vị trí phần tử trong luồng, không tự động đều theo nhóm hoặc theo thời gian.
-- Nếu một người dùng xuất hiện 1.000 lần, họ có nhiều cơ hội xuất hiện hơn người chỉ xuất hiện một lần.
-- Nếu cần mẫu phân tầng theo khu vực hoặc loại sự kiện, phải thiết kế reservoir riêng cho từng nhóm hoặc dùng thuật toán lấy mẫu phù hợp.
-- Hàm trên giữ các phần tử Python trong RAM; nếu item rất lớn, có thể lưu ID hoặc tham chiếu tới kho dữ liệu.
-- Bộ sinh random thông thường phù hợp cho lấy mẫu thống kê, không dùng để tạo token hoặc giá trị bí mật cần an toàn mật mã.
+- The sample is uniform by element position in the stream, not automatically uniform by group or by time.
+- If a user appears 1,000 times, they have a higher chance of appearing than a user who appears once.
+- If you need stratified sampling by region or event type, you must maintain separate reservoirs per group or use an appropriate sampling algorithm.
+- The function above holds Python objects in RAM; if items are very large, store IDs or references to a data store instead.
+- Standard random generators are suitable for statistical sampling, not for generating tokens or secrets requiring cryptographic security.
 
-## 14. MinHash: ước lượng độ tương đồng Jaccard
+## 14. MinHash: Estimating Jaccard Similarity
 
-Cho hai tập A và B. Độ tương đồng Jaccard:
+Given two sets A and B, the Jaccard similarity is:
 
 \[
 J(A,B)=\frac{|A\cap B|}{|A\cup B|}.
 \]
 
-J = 1 khi hai tập giống hệt nhau (và hợp không rỗng), J = 0 khi chúng rời nhau.
+J = 1 when the two sets are identical (and their union is non-empty), and J = 0 when they are disjoint.
 
-Nếu lưu toàn bộ hai tập, việc so sánh có thể tốn nhiều bộ nhớ và thời gian. **MinHash** tạo một chữ ký ngắn cho mỗi tập bằng nhiều hàm băm ngẫu nhiên.
+Storing both sets completely makes comparison expensive in memory and time. **MinHash** creates a compact signature for each set using multiple random hash functions.
 
-Với một hoán vị ngẫu nhiên pi trên miền phần tử, định nghĩa:
+Given a random permutation pi over the element domain, define:
 
 \[
 h_\pi(A)=\min_{x\in A}\pi(x).
 \]
 
-Một tính chất quan trọng:
+An important property holds:
 
 \[
 P(h_\pi(A)=h_\pi(B))=J(A,B).
 \]
 
-Trực giác: phần tử nhỏ nhất theo hoán vị trong hợp A ∪ B có xác suất thuộc giao A ∩ B đúng bằng tỷ lệ kích thước giao/hợp.
+Intuition: the smallest element under the permutation in the union A ∪ B has probability of belonging to the intersection A ∩ B equal to the ratio of intersection size to union size.
 
-### 14.1. Chữ ký gồm q giá trị
+### 14.1. Signature of q Values
 
-Dùng q phép băm độc lập hoặc đủ đa dạng:
+Use q independent or sufficiently diverse hashes:
 
 \[
 sig(A)=(h_1(A),h_2(A),\ldots,h_q(A)).
 \]
 
-Ước lượng Jaccard bằng tỷ lệ vị trí bằng nhau:
+Estimate Jaccard similarity by the fraction of matching positions:
 
 \[
 \hat J(A,B)=
 \frac{|\{i:sig_i(A)=sig_i(B)\}|}{q}.
 \]
 
-Với các phép băm độc lập lý tưởng, phương sai của ước lượng là:
+With ideal independent hashes, the variance of the estimator is:
 
 \[
 Var(\hat J)=\frac{J(1-J)}{q}.
 \]
 
-Độ lệch chuẩn giảm theo 1/sqrt(q). Tăng độ dài chữ ký làm ước lượng ổn định hơn nhưng tốn bộ nhớ và thời gian tạo chữ ký.
+The standard deviation decreases as 1/sqrt(q). Increasing signature length makes the estimate more stable, at the cost of memory and signature generation time.
 
-### 14.2. Ứng dụng
+### 14.2. Applications
 
-- Tìm tài liệu gần trùng trong hệ thống tìm kiếm.
-- Gom nhóm trang web có nội dung tương tự.
-- So sánh tập token của hai văn bản.
-- Phát hiện các tập dữ liệu có mức chồng lấn cao.
+- Finding near-duplicate documents in search engines.
+- Clustering web pages with similar content.
+- Comparing token sets of two texts.
+- Detecting datasets with high overlap.
 
-MinHash ước lượng Jaccard của tập phần tử. Nếu cần cosine similarity của vector có trọng số, cần một phương pháp khác như SimHash hoặc random projection phù hợp.
+MinHash estimates the Jaccard similarity of sets of elements. If you need cosine similarity of weighted vectors, another method such as SimHash or suitable random projections is needed.
 
-## 15. Cài đặt MinHash đơn giản
+## 15. Simple MinHash Implementation
 
-Ví dụ sau tạo q hàm băm xác định bằng salt khác nhau. Nó mô phỏng q hoán vị ngẫu nhiên bằng các hash function độc lập gần đúng; chất lượng ước lượng phụ thuộc vào chất lượng họ hàm băm.
+The following example creates q deterministic hashes using different salts. It approximates q random permutations using near-independent hash functions; estimate quality depends on the quality of the hash family.
 
 ~~~python
 import hashlib
@@ -719,7 +719,7 @@ import hashlib
 
 def minhash_signature(items, num_hashes=128):
     if type(num_hashes) is not int or num_hashes < 1:
-        raise ValueError("num_hashes phải là số nguyên dương")
+        raise ValueError("num_hashes must be a positive integer")
 
     unique_items = {as_bytes(item) for item in items}
     if not unique_items:
@@ -747,16 +747,16 @@ def minhash_signature(items, num_hashes=128):
 
 def estimate_jaccard(signature_a, signature_b):
     if len(signature_a) != len(signature_b):
-        raise ValueError("hai chữ ký phải cùng độ dài")
+        raise ValueError("both signatures must have the same length")
     if not signature_a:
-        raise ValueError("chữ ký không được rỗng")
+        raise ValueError("signatures must not be empty")
     return sum(
         a == b
         for a, b in zip(signature_a, signature_b)
     ) / len(signature_a)
 ~~~
 
-### 15.1. Ví dụ
+### 15.1. Example
 
 ~~~python
 document_a = {"graph", "tree", "hash", "queue"}
@@ -769,227 +769,227 @@ similarity = estimate_jaccard(signature_a, signature_b)
 assert 0 <= similarity <= 1
 ~~~
 
-Jaccard chính xác trong ví dụ là 3/5 = 0.6. Ước lượng từ 256 vị trí thường gần giá trị này nhưng không bắt buộc bằng chính xác.
+The exact Jaccard similarity in the example is 3/5 = 0.6. The estimate from 256 positions is usually close to this value, though not guaranteed to be exact.
 
-### 15.2. Giới hạn của cách cài đặt
+### 15.2. Implementation Limitations
 
-Đoạn mã tính từng hash cho từng phần tử và từng seed, nên chi phí tạo chữ ký là O(q × |S|). Hệ thống lớn thường dùng thư viện tối ưu, biểu diễn token thành integer và xử lý hash theo batch.
+The code computes each hash for every element and every seed, so signature generation costs O(q × |S|). Large systems typically use optimized libraries, represent tokens as integers, and batch hash computations.
 
-Nếu dữ liệu rỗng, hai chữ ký rỗng được quy ước toàn None nên ước lượng Jaccard là 1; một tập rỗng và một tập không rỗng cho 0. Đây là quy ước cho trường hợp rỗng-rỗng, vì định nghĩa Jaccard nguyên thủy có mẫu số 0.
+For empty inputs, two empty signatures are represented by all `None` values so the estimated Jaccard similarity is 1; one empty set and one non-empty set yield 0. This is a convention for the empty-empty case, since the original Jaccard definition has a denominator of 0.
 
-## 16. So sánh tham số và chi phí
+## 16. Parameter and Cost Comparison
 
-Gọi:
+Let:
 
-- n: số phần tử hoặc số cập nhật.
-- m: số bit của Bloom Filter hoặc số register của HLL tùy ngữ cảnh.
-- k: số hash position của Bloom Filter hoặc kích thước reservoir.
-- w, d: chiều rộng và chiều sâu Count-Min Sketch.
-- q: số hash trong chữ ký MinHash.
+- n: number of elements or updates.
+- m: number of bits in a Bloom Filter or number of registers in HLL depending on context.
+- k: number of hash positions in a Bloom Filter or reservoir size.
+- w, d: width and depth of a Count-Min Sketch.
+- q: number of hashes in a MinHash signature.
 
-| Cấu trúc | Bộ nhớ chính | Thời gian cập nhật | Truy vấn |
+| Structure | Main Memory | Update Time | Query |
 | --- | --- | --- | --- |
-| Bloom Filter | O(m) bit | O(k) | O(k) membership |
-| Counting Bloom | O(m) counter | O(k) | O(k) membership |
-| Cuckoo Filter | O(number of buckets × bucket size × fingerprint bits) | Thường hằng số kỳ vọng; relocation có thể nhiều bước | Kiểm tra hai bucket |
-| Count-Min Sketch | O(wd) counter | O(d) | O(d) estimate |
-| HyperLogLog | O(m) register | O(1) mỗi phần tử | O(m) estimate/merge |
-| Reservoir Sampling | O(k) phần tử | O(1) kỳ vọng mỗi phần tử | O(k) để đọc mẫu |
-| MinHash | O(q) hash mỗi tập | O(q|S|) theo cách đơn giản | O(q) so sánh chữ ký |
+| Bloom Filter | O(m) bits | O(k) | O(k) membership |
+| Counting Bloom | O(m) counters | O(k) | O(k) membership |
+| Cuckoo Filter | O(number of buckets × bucket size × fingerprint bits) | Usually expected constant; relocation may take multiple steps | Check two buckets |
+| Count-Min Sketch | O(wd) counters | O(d) | O(d) estimate |
+| HyperLogLog | O(m) registers | O(1) per element | O(m) estimate/merge |
+| Reservoir Sampling | O(k) elements | Expected O(1) per element | O(k) to read sample |
+| MinHash | O(q) hashes per set | O(q|S|) in naive approach | O(q) signature comparison |
 
-Đây là chi phí tiệm cận và bỏ qua kích thước payload, chi phí hash, cấp phát và truy cập bộ nhớ. Trong triển khai thực tế, các yếu tố đó có thể quyết định tốc độ.
+These are asymptotic costs and ignore payload size, hashing cost, allocation, and memory access patterns. In real implementations, those factors can determine speed.
 
-## 17. Chọn cấu trúc theo câu hỏi cần trả lời
+## 17. Choosing a Structure by the Question to Answer
 
-Hãy bắt đầu từ câu hỏi của sản phẩm:
+Start from the product question:
 
-| Câu hỏi | Cấu trúc phù hợp | Lý do |
+| Question | Suitable Structure | Reason |
 | --- | --- | --- |
-| Khóa này có thể đã tồn tại không? | Bloom/Cuckoo Filter | Membership nhỏ gọn |
-| Khóa này xuất hiện khoảng bao nhiêu lần? | Count-Min Sketch | Ước lượng tần suất luồng |
-| Có bao nhiêu người dùng phân biệt? | HyperLogLog | Cardinality với bộ nhớ nhỏ |
-| Lấy k bản ghi ngẫu nhiên từ stream dài chưa biết trước | Reservoir Sampling | Mẫu đều, bộ nhớ cố định |
-| Hai tài liệu có tập token giống nhau bao nhiêu? | MinHash | Ước lượng Jaccard |
-| Cần liệt kê tất cả phần tử hoặc xác nhận chắc chắn? | Set/database chính xác | Sketch không lưu đủ dữ liệu gốc |
+| Could this key already exist? | Bloom/Cuckoo Filter | Compact membership |
+| Roughly how many times does this key appear? | Count-Min Sketch | Stream frequency estimation |
+| How many distinct users are there? | HyperLogLog | Cardinality with small memory |
+| Take k random records from an unknown-length stream | Reservoir Sampling | Uniform sample, fixed memory |
+| How similar are the token sets of two documents? | MinHash | Jaccard estimation |
+| Need to enumerate all elements or confirm with certainty? | Exact set/database | Sketches do not store full original data |
 
-### 17.1. Câu hỏi có thể chấp nhận false positive?
+### 17.1. Can the Question Tolerate False Positives?
 
-Nếu false positive chỉ làm phát sinh thêm một lần tra kho chính xác, Bloom Filter rất hữu ích. Ví dụ, cache có thể hỏi filter trước khi truy vấn database; câu trả lời “có thể có” dẫn tới kiểm tra database.
+If a false positive only causes an extra lookup to an exact store, a Bloom Filter is very useful. For example, a cache can query a filter before hitting a database; a “possibly present” answer triggers a database check.
 
-Nếu false positive làm hệ thống từ chối nhầm một người dùng hợp lệ, bỏ sót quyền truy cập hoặc mất giao dịch, không nên dùng filter làm nguồn quyết định duy nhất.
+If a false positive would wrongly reject a valid user, skip access permissions, or lose a transaction, do not use a filter as the sole decision source.
 
-### 17.2. Câu hỏi cần giá trị không thấp hơn thực tế?
+### 17.2. Does the Question Require Non-Underestimation?
 
-Count-Min Sketch phù hợp khi overestimate chấp nhận được, chẳng hạn xếp hạng sơ bộ các khóa thường gặp. Nếu hệ thống cần ước lượng đối xứng hoặc giảm bias, có thể xem xét Count Sketch hoặc cấu trúc khác với hợp đồng riêng.
+Count-Min Sketch is suitable when overestimates are acceptable, such as preliminary ranking of frequent keys. If the system needs symmetric estimates or lower bias, consider Count Sketch or another structure with a different contract.
 
-### 17.3. Cần tổng số lượng hay danh sách?
+### 17.3. Do You Need a Total Count or a List?
 
-HyperLogLog trả cardinality, không trả danh sách ID. Nếu sau này cần biết ai đã truy cập, vẫn phải lưu dữ liệu định danh ở một kho khác.
+HyperLogLog returns cardinality, not a list of IDs. If you later need to know who visited, you still have to store identifying data in another store.
 
-## 18. Kết hợp cấu trúc xấp xỉ với dữ liệu chính xác
+## 18. Combining Approximate Structures with Exact Data
 
-Một kiến trúc phổ biến là dùng sketch để lọc hoặc tóm tắt, còn dữ liệu gốc được lưu ở hệ thống chính xác:
+A common architecture uses sketches to filter or summarize while original data is persisted in an exact system:
 
 ~~~text
-                 Luồng sự kiện
+                  Event Stream
                        |
              +---------+---------+
              |                   |
              v                   v
-       Kho dữ liệu chính xác   Sketch/Filter
+      Exact Data Store     Sketch/Filter
              |                   |
-             |             Trả kết quả nhanh
+             |            Fast result
              |                   |
-             +------ xác minh ---+
+             +------ verify -----+
                        |
                        v
-                Kết quả sản phẩm
+                Product Result
 ~~~
 
-Ví dụ:
+Examples:
 
-- Bloom Filter báo “có thể có” thì mới truy vấn database.
-- CMS tìm các khóa có tần suất ước lượng cao, sau đó đếm chính xác các ứng viên ở kho log.
-- HLL theo dõi unique visitor theo ngày; hệ thống billing vẫn dùng dữ liệu chính xác nếu yêu cầu tính phí tuyệt đối.
-- MinHash tìm cặp tài liệu có khả năng gần trùng; bước sau so sánh chính xác trên ứng viên.
+- Query the database only when the Bloom Filter reports “possibly present”.
+- Use CMS to find keys with high estimated frequencies, then count the candidates exactly in the log store.
+- Use HLL to track daily unique visitors; billing systems still use exact data when absolute charging accuracy is required.
+- Use MinHash to find candidate near-duplicate document pairs; run exact comparison on candidates afterward.
 
-Đây là cách giữ lợi ích về tốc độ/bộ nhớ mà vẫn có đường xác minh khi cần.
+This preserves speed and memory benefits while keeping a verification path when needed.
 
-## 19. Hashing, seed và chất lượng ngẫu nhiên
+## 19. Hashing, Seeds, and Randomness Quality
 
-Phân tích của các cấu trúc này dựa trên giả định giá trị băm phân bố đủ đều và các hàng/hash function có mức độc lập phù hợp.
+The analysis of these structures assumes hash values are sufficiently uniformly distributed and rows/hash functions have appropriate independence.
 
-Trong triển khai:
+In implementation:
 
-- Dùng hash ổn định nếu sketch cần được chia sẻ hoặc merge giữa tiến trình.
-- Không dùng hash() mặc định của Python làm định dạng lưu bền vững vì hash của chuỗi có thể được random hóa giữa các tiến trình.
-- Đảm bảo các hàng của CMS có salt khác nhau.
-- Dùng cùng hash, seed và tham số khi merge các sketch.
-- Tránh hàm băm yếu khiến khóa có cấu trúc tạo phân bố lệch.
+- Use a stable hash if sketches must be shared or merged across processes.
+- Do not use Python's default `hash()` as a persistent format because string hashing can be randomized across processes.
+- Ensure CMS rows have distinct salts.
+- Use the same hash, seed, and parameters when merging sketches.
+- Avoid weak hashes that cause structured keys to produce skewed distributions.
 
-Các ví dụ trong bài dùng BLAKE2b với salt để minh họa hash ổn định. Điều này không tự động biến cấu trúc thành cơ chế bảo mật chống đối thủ; hệ thống công khai có thể cần hash có khóa hoặc cơ chế chống tấn công riêng.
+The examples in this lesson use salted BLAKE2b to demonstrate stable hashing. This does not automatically make the structure secure against adversaries; public-facing systems may need keyed hashes or dedicated anti-attack mechanisms.
 
-### 19.1. Hash collision không phải bug ngoài mô hình
+### 19.1. Hash Collisions Are Not an Out-of-Model Bug
 
-Va chạm là một phần của thiết kế:
+Collisions are part of the design:
 
-- Bloom/Cuckoo Filter dùng fingerprint hoặc bit position nên có false positive.
-- CMS có collision làm counter tăng dư.
-- HLL dựa vào phân phối bit của hash.
-- MinHash dựa vào tính chất hoán vị/hash để ước lượng giao/hợp.
+- Bloom/Cuckoo Filters use fingerprints or bit positions, resulting in false positives.
+- CMS has collisions that inflate counters.
+- HLL relies on hash bit distributions.
+- MinHash relies on permutation/hash properties to estimate intersection/union.
 
-Điều cần kiểm soát là xác suất và tác động của va chạm, không phải giả định va chạm không bao giờ xảy ra.
+What needs to be controlled is the probability and impact of collisions, rather than assuming collisions never occur.
 
-## 20. Dữ liệu tăng theo thời gian và cửa sổ trượt
+## 20. Growing Data Over Time and Sliding Windows
 
-Một số cấu trúc tích lũy trạng thái:
+Some structures accumulate state over time:
 
-- Bloom Filter ngày càng có nhiều bit bật; false-positive rate tăng.
-- CMS counter tăng theo số cập nhật và có thể cần reset/rotate theo thời gian.
-- HLL có thể merge theo ngày hoặc theo phân vùng, nhưng không tự xóa một phần tử riêng lẻ.
-- Reservoir giữ mẫu đều của toàn bộ stream đã thấy; nó không tự đại diện riêng cho 24 giờ gần nhất.
+- Bloom Filters have more and more bits set; the false-positive rate increases.
+- CMS counters grow with updates and may need periodic reset/rotation.
+- HLLs can be merged by day or partition, but cannot individually delete a single element.
+- A reservoir holds a uniform sample of the entire stream seen so far; it does not automatically represent only the last 24 hours.
 
-Nếu cần thống kê theo cửa sổ thời gian:
+If statistics over a time window are needed:
 
-1. Chia trạng thái thành các bucket theo phút/giờ/ngày.
-2. Duy trì sketch cho từng bucket.
-3. Gộp các bucket nằm trong cửa sổ truy vấn.
-4. Loại bucket cũ khi hết hạn.
+1. Divide state into buckets by minute/hour/day.
+2. Maintain a sketch per bucket.
+3. Merge buckets within the query window.
+4. Discard old buckets upon expiration.
 
-Không phải sketch nào cũng hỗ trợ phép trừ hoặc xóa. HLL có thể merge bằng max nhưng không thể lấy một HLL tổng trừ HLL của ngày cũ để phục hồi chính xác phần còn lại. CMS với counter cũng cần cẩn trọng khi trừ do collision. Thiết kế bucket riêng thường an toàn hơn.
+Not every sketch supports subtraction or deletion. HLLs can merge via max, but you cannot subtract an old day's HLL from a total HLL to recover the remainder accurately. CMS with counters also requires caution with subtraction due to collisions. Separate bucketed designs are generally safer.
 
-## 21. Chọn tham số theo ngân sách sai số
+## 21. Choosing Parameters from an Error Budget
 
-Không nên chọn tham số chỉ vì một ví dụ phổ biến dùng chúng. Hãy bắt đầu từ yêu cầu sản phẩm:
+Do not choose parameters merely because a popular example uses them. Start from product requirements:
 
-1. Xác định số phần tử hoặc tổng cập nhật dự kiến.
-2. Xác định loại sai số có thể chấp nhận.
-3. Xác định xác suất lỗi tối đa.
-4. Tính bộ nhớ theo công thức.
-5. Đo trên dữ liệu đại diện và kiểm tra trường hợp tải vượt dự kiến.
+1. Identify expected number of elements or total updates.
+2. Identify the acceptable error type.
+3. Identify the maximum failure probability.
+4. Calculate memory using the formulas.
+5. Measure on representative data and test overload scenarios beyond expectations.
 
-### 21.1. Ví dụ chọn Bloom Filter
+### 21.1. Bloom Filter Selection Example
 
-Giả sử cần lưu membership cho 1 triệu khóa và chấp nhận false-positive rate mục tiêu 0.1%:
+Suppose you need membership for 1 million keys with a target false-positive rate of 0.1%:
 
 \[
 n=10^6,\qquad f=0.001.
 \]
 
-Số bit xấp xỉ:
+Approximate bit count:
 
 \[
 m=-\frac{10^6\ln(0.001)}{(\ln 2)^2}
-\approx 14.38\times 10^6\text{ bit}.
+\approx 14.38\times 10^6\text{ bits}.
 \]
 
-Tương đương khoảng 1.8 MB bit array, chưa tính overhead đối tượng và cấp phát. Số hash tối ưu:
+This is roughly 1.8 MB for the bit array, excluding object and allocation overhead. Optimal hash count:
 
 \[
 k\approx\frac{m}{n}\ln 2\approx 10.
 \]
 
-Đây là ước lượng ban đầu; benchmark cần đo false-positive rate thực tế sau khi chèn đúng tải dự kiến.
+This is an initial estimate; benchmarks should measure the actual false-positive rate after inserting the expected workload.
 
-### 21.2. Ví dụ chọn Count-Min Sketch
+### 21.2. Count-Min Sketch Selection Example
 
-Giả sử epsilon = 0.005 và delta = 0.001:
+Suppose epsilon = 0.005 and delta = 0.001:
 
 \[
 w=\lceil e/0.005\rceil,\qquad
 d=\lceil\ln(1000)\rceil.
 \]
 
-Độ rộng khoảng 544 counter, chiều sâu 7 hàng. Tổng cộng khoảng 3.808 counter. Nếu mỗi counter là số nguyên 64 bit, phần payload counter khoảng 30 KB, chưa tính overhead của list và object Python.
+Width is around 544 counters, depth is 7 rows. Total is roughly 3,808 counters. If each counter is a 64-bit integer, counter payload is around 30 KB, excluding Python list and object overhead.
 
-Sai số cộng thêm được giới hạn theo 0.5% tổng cập nhật với xác suất ít nhất 99.9% cho một truy vấn khóa cố định theo bảo đảm chuẩn.
+The additive error is bounded within 0.5% of total updates with at least 99.9% probability for a fixed key query under the standard guarantee.
 
-### 21.3. Ví dụ chọn HyperLogLog
+### 21.3. HyperLogLog Selection Example
 
-Muốn sai số chuẩn khoảng 2%:
+To target a standard error of about 2%:
 
 \[
 \frac{1.04}{\sqrt m}\le 0.02
 \Rightarrow m\ge 2704.
 \]
 
-Chọn m là lũy thừa hai, chẳng hạn 4.096 register. Khi đó precision p = 12. Đây là sai số chuẩn xấp xỉ, không phải cam kết mọi lần ước lượng đều nằm trong ±2%.
+Choose m as a power of two, such as 4,096 registers. Then precision p = 12. This is an approximate standard error, not a guarantee that every estimate falls within ±2%.
 
-## 22. Đo lường chất lượng và kiểm thử
+## 22. Quality Measurement and Testing
 
-Một cấu trúc xác suất cần được kiểm tra cả chức năng lẫn thống kê.
+A probabilistic structure needs both functional and statistical testing.
 
-### 22.1. Kiểm tra chức năng
+### 22.1. Functional Checks
 
-- Bloom: mọi khóa đã thêm phải được báo có thể tồn tại.
-- CMS: với cập nhật không âm, ước lượng phải không thấp hơn tần suất thật.
-- HLL: kết quả phải không âm và có xu hướng gần cardinality thật khi số phần tử đủ lớn.
-- Reservoir: mẫu có đúng kích thước min(k, N), không lặp vị trí stream.
-- MinHash: ước lượng phải nằm trong [0,1], tập giống nhau phải có ước lượng cao hơn tập ít giống trong nhiều thử nghiệm.
+- Bloom: every added key must be reported as possibly present.
+- CMS: with non-negative updates, estimates must be no lower than true frequency.
+- HLL: results must be non-negative and tend close to true cardinality when element count is large enough.
+- Reservoir: sample has exact size min(k, N), with no duplicate stream positions.
+- MinHash: estimates must lie in [0, 1], and more similar sets should yield higher estimates than less similar sets across multiple trials.
 
-### 22.2. Kiểm tra thống kê
+### 22.2. Statistical Checks
 
-Tạo nhiều bộ dữ liệu với:
+Generate multiple datasets with:
 
-- Phân bố đều.
-- Phân bố lệch mạnh (heavy hitters).
-- Nhiều khóa trùng lặp.
-- Khóa có cấu trúc như prefix hoặc số tuần tự.
-- Tải đúng dự kiến và tải vượt dự kiến.
+- Uniform distributions.
+- Heavily skewed distributions (heavy hitters).
+- Many duplicate keys.
+- Structured keys like prefixes or sequential numbers.
+- Expected load and overload.
 
-Đo:
+Measure:
 
-- False-positive rate của filter.
-- Sai số tuyệt đối/tương đối của cardinality.
-- Overestimate của CMS.
-- Tính đồng đều của reservoir qua nhiều lần chạy.
-- Sai số Jaccard của MinHash so với tính chính xác.
+- Filter false-positive rate.
+- Absolute/relative cardinality error.
+- CMS overestimation.
+- Reservoir uniformity across multiple runs.
+- MinHash Jaccard error compared to exact computation.
 
-Một lần chạy không đủ để đánh giá phân phối xác suất. Cần lặp nhiều seed hoặc nhiều tập dữ liệu độc lập.
+A single run is not enough to evaluate a probability distribution. Repeat across multiple seeds or independent datasets.
 
-### 22.3. Dùng cấu trúc chính xác làm oracle
+### 22.3. Using an Exact Structure as an Oracle
 
-Trong test, giữ một set hoặc dictionary chính xác song song với sketch. Dùng nó để tính đáp án chuẩn:
+In tests, maintain an exact set or dictionary alongside the sketch. Use it to compute ground truth:
 
 ~~~python
 exact_members = set()
@@ -1004,82 +1004,82 @@ for item in known_absent_items:
 observed_fpr = false_positive_count / len(known_absent_items)
 ~~~
 
-Với CMS, so sánh estimate với Counter chính xác. Với HLL, so sánh estimate với len(set). Với MinHash, so sánh với Jaccard chính xác. Dữ liệu chuẩn chỉ dùng trong kiểm thử, không nhất thiết tồn tại trong đường chạy production.
+For CMS, compare `estimate` with an exact `Counter`. For HLL, compare `estimate` with `len(set)`. For MinHash, compare with exact Jaccard. Ground-truth data is only used in testing and need not exist on the production hot path.
 
-## 23. Các lỗi thường gặp
+## 23. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách tránh |
+| Pitfall | Consequence | How to Avoid |
 | --- | --- | --- |
-| Xem câu trả lời Bloom “có thể có” là chắc chắn tồn tại | Chấp nhận phần tử không có | Xác minh bằng kho dữ liệu chính xác |
-| Nghĩ Bloom Filter chuẩn không có false positive | Thiết kế sai logic nghiệp vụ | Đặt ngưỡng fpr và đo thực tế |
-| Xóa bit Bloom trực tiếp | Tạo false negative cho phần tử khác | Dùng biến thể hỗ trợ xóa hoặc rebuild |
-| Chèn vượt xa expected_items | False-positive rate tăng | Theo dõi tải và mở rộng/rebuild |
-| Dùng CMS với update âm nhưng vẫn tin bảo đảm cũ | Ước lượng có thể thấp hơn hoặc sai lệch | Chỉ dùng bảo đảm non-negative cho update không âm |
-| Nghĩ CMS trả top-k khóa | Không có danh sách khóa để xếp hạng | Kết hợp candidate tracking hoặc kho khóa |
-| Nghĩ HLL lưu được ID | Không thể liệt kê người dùng | Lưu dữ liệu gốc ở nơi khác |
-| So sánh HLL khác precision/hash | Merge hoặc estimate sai | Đồng nhất precision, hash và seed |
-| Dùng Reservoir như mẫu của cửa sổ gần nhất | Mẫu đại diện cả stream đã thấy | Dùng reservoir theo bucket/cửa sổ |
-| Dùng MinHash cho cosine similarity | Ước lượng sai metric | Chọn sketch đúng loại similarity |
-| Dùng hash không ổn định để merge | Các máy tạo vị trí/register khác nhau | Dùng hash xác định và cấu hình thống nhất |
-| Chỉ test một seed | Không phát hiện sai số phân phối | Lặp nhiều seed và workload |
-| Nhầm sai số chuẩn với giới hạn tuyệt đối | Hứa mức chính xác không được bảo đảm | Nêu rõ confidence/probability và loại bound |
-| Bỏ qua overhead của ngôn ngữ | Ước lượng RAM thấp hơn thực tế | Đo RSS/heap của triển khai thật |
-| Dùng sketch làm nguồn dữ liệu duy nhất khi cần kiểm toán | Không thể khôi phục bản ghi gốc | Giữ log hoặc kho chính xác theo yêu cầu |
+| Treating Bloom “possibly present” as definitely present | Accepting absent elements | Verify against an exact data store |
+| Thinking a standard Bloom Filter has no false positives | Broken business logic | Set an FPR threshold and measure in practice |
+| Directly clearing Bloom bits to delete | Creates false negatives for other elements | Use a deletion-supporting variant or rebuild |
+| Inserting far beyond `expected_items` | False-positive rate rises | Monitor load and expand/rebuild |
+| Using CMS with negative updates while trusting old guarantees | Estimates may underestimate or skew | Only rely on non-negative guarantees for non-negative updates |
+| Thinking CMS returns top-k keys | No key list to rank | Combine with candidate tracking or key store |
+| Thinking HLL stores IDs | Cannot enumerate users | Store raw data elsewhere |
+| Comparing HLLs with different precisions/hashes | Wrong merge or estimate | Standardize precision, hash, and seed |
+| Using Reservoir as a sample of a recent window | Sample represents the whole stream seen | Use bucketed/windowed reservoirs |
+| Using MinHash for cosine similarity | Wrong metric estimated | Choose a sketch matching the similarity metric |
+| Using unstable hashes for merging | Machines map to different positions/registers | Use deterministic hashes and unified config |
+| Testing with only one seed | Fails to catch distributional bias | Repeat across multiple seeds and workloads |
+| Confusing standard error with an absolute bound | Promising unguaranteed accuracy | State confidence/probability and bound type clearly |
+| Ignoring language overhead | Underestimating actual RAM usage | Measure RSS/heap of the real implementation |
+| Using a sketch as the sole data source when auditing is needed | Cannot recover original records | Keep logs or exact stores as required |
 
-## 24. Bảo mật và giới hạn vận hành
+## 24. Security and Operational Limits
 
-Cấu trúc xác suất không tự động an toàn trước đầu vào đối kháng. Kẻ tấn công có thể cố tạo khóa gây va chạm, làm filter bão hòa hoặc đẩy counter tăng lớn.
+Probabilistic structures are not automatically safe against adversarial inputs. Attackers can deliberately craft keys that cause collisions, saturate filters, or inflate counters.
 
-Một số nguyên tắc:
+Some principles:
 
-- Giới hạn tốc độ và kích thước đầu vào.
-- Theo dõi số lượng phần tử, tỷ lệ bit bật và tải counter.
-- Dùng hash có khóa hoặc cơ chế chống hash-flooding khi đầu vào do người ngoài kiểm soát.
-- Không dùng Bloom Filter thay thế kiểm tra quyền truy cập.
-- Không dùng sketch để tính tiền hoặc ra quyết định pháp lý nếu không có xác minh chính xác.
-- Ghi lại version, tham số, hash algorithm và seed cần thiết khi lưu sketch.
+- Rate-limit and bound input sizes.
+- Monitor item counts, bit fill ratios, and counter loads.
+- Use keyed hashes or hash-flooding defenses when inputs are externally controlled.
+- Do not use a Bloom Filter in place of access control checks.
+- Do not use sketches for billing or legal decisions without exact verification.
+- Record version, parameters, hash algorithm, and seeds when persisting sketches.
 
-Sketch có thể là dữ liệu tổng hợp nhạy cảm. Ví dụ HLL không giữ trực tiếp ID nhưng vẫn phản ánh quy mô người dùng; quyền truy cập và chính sách lưu trữ vẫn cần được kiểm soát.
+Sketches can still be sensitive aggregate data. For instance, HLL does not hold IDs directly, yet still reflects user scale; access control and retention policies must still be governed.
 
-## 25. Quy trình đưa cấu trúc xác suất vào hệ thống
+## 25. Workflow for Introducing Probabilistic Structures
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Định nghĩa truy vấn:** membership, frequency, cardinality, sample hay similarity.
-2. **Định nghĩa sai số:** false positive, overestimate, relative error hoặc xác suất mẫu.
-3. **Chọn cấu trúc:** dùng bảng chọn ở mục 4.
-4. **Tính ngân sách:** bộ nhớ, số hash, số counter/register và kích thước mẫu.
-5. **Chọn nguồn dữ liệu chính xác:** xác định bước fallback hoặc audit nếu cần.
-6. **Kiểm thử:** đối chiếu oracle chính xác trên workload đại diện.
-7. **Giám sát:** theo dõi tải, sai số, tỷ lệ false positive và thời gian cập nhật.
-8. **Lập kế hoạch vòng đời:** reset, merge, rotate hoặc rebuild theo cửa sổ dữ liệu.
+1. **Define the query:** membership, frequency, cardinality, sample, or similarity.
+2. **Define the error:** false positive, overestimate, relative error, or sampling probability.
+3. **Select the structure:** use the selection table in Section 4.
+4. **Compute the budget:** memory, hash count, counter/register count, and sample size.
+5. **Choose the exact data source:** define fallback or audit steps if needed.
+6. **Test:** validate against an exact oracle on representative workloads.
+7. **Monitor:** track load, error, false-positive rate, and update latency.
+8. **Plan lifecycle:** reset, merge, rotate, or rebuild across data windows.
 
-### 25.1. Khi nào không nên dùng?
+### 25.1. When Should You Not Use Them?
 
-Không dùng cấu trúc xấp xỉ làm nguồn duy nhất nếu:
+Do not use approximate structures as the sole source when:
 
-- Mọi kết quả phải chính xác tuyệt đối.
-- Cần liệt kê hoặc khôi phục toàn bộ phần tử.
-- Một false positive/overestimate có thể gây tổn thất không thể chấp nhận.
-- Dữ liệu quá nhỏ để chi phí sketch đáng giá.
-- Tần suất cập nhật hoặc quy mô thay đổi vượt xa giả định thiết kế.
+- Every result must be strictly exact.
+- You need to enumerate or recover all elements.
+- A false positive/overestimate would cause unacceptable damage.
+- Data is too small for sketch overhead to pay off.
+- Update rates or scale shifts far exceed design assumptions.
 
-Trong những trường hợp đó, cấu trúc chính xác hoặc mô hình lai có thể phù hợp hơn.
+In those cases, an exact structure or hybrid model may be more suitable.
 
-## 26. Mini project: bảng điều khiển phân tích luồng sự kiện
+## 26. Mini Project: Event Stream Analytics Dashboard
 
-**Bối cảnh:** Một dịch vụ nhận stream sự kiện từ nhiều máy chủ. Nhóm vận hành muốn biết gần đúng số người dùng phân biệt, khóa sự kiện nào xuất hiện thường xuyên, và lấy một mẫu log để kiểm tra.
+**Context:** A service receives event streams from multiple servers. Operations wants to know roughly how many distinct users are active, which event keys occur frequently, and collect a sample of logs for inspection.
 
-### 26.1. Yêu cầu
+### 26.1. Requirements
 
-- Bloom Filter kiểm tra user ID có thể đã xuất hiện.
-- HyperLogLog ước lượng số user ID phân biệt.
-- Count-Min Sketch ước lượng tần suất event key.
-- Reservoir Sampling lấy mẫu tối đa 500 sự kiện.
-- MinHash so sánh tập token của hai nhóm tài liệu.
-- Có kho dữ liệu hoặc log chính xác để xác minh khi cần.
+- Bloom Filter checks whether a user ID might have appeared.
+- HyperLogLog estimates distinct user IDs.
+- Count-Min Sketch estimates event key frequencies.
+- Reservoir Sampling collects a sample of up to 500 events.
+- MinHash compares token sets of two document groups.
+- An exact data store or log archive exists to verify when needed.
 
-### 26.2. Luồng xử lý
+### 26.2. Processing Flow
 
 ~~~text
              Event stream
@@ -1100,171 +1100,171 @@ Trong những trường hợp đó, cấu trúc chính xác hoặc mô hình lai
 Document sets ---> MinHash ---> Similarity estimate
 ~~~
 
-### 26.3. Bất biến và kiểm tra
+### 26.3. Invariants and Checks
 
-- Mọi user ID được thêm vào Bloom và HLL bằng cùng quy tắc chuẩn hóa.
-- CMS chỉ nhận cập nhật không âm trong mô hình cơ bản.
-- Reservoir không vượt quá 500 phần tử.
-- Các HLL được merge chỉ khi dùng cùng precision/hash.
-- MinHash so sánh chữ ký có cùng số vị trí và cùng họ hash.
-- Các quyết định quan trọng dùng dữ liệu chính xác để xác minh.
+- Every user ID is added to Bloom and HLL using the same normalization rule.
+- CMS only receives non-negative updates in the basic model.
+- Reservoir never exceeds 500 elements.
+- HLLs are merged only when using the same precision/hash.
+- MinHash compares signatures with the same number of positions and same hash family.
+- Critical decisions use exact data for verification.
 
-### 26.4. Tiêu chí hoàn thành
+### 26.4. Completion Criteria
 
-Project đạt yêu cầu khi giải thích được loại sai số của từng thành phần, ước lượng bộ nhớ trước khi triển khai, có kiểm thử với dữ liệu chính xác làm oracle, và có chiến lược reset/merge/giám sát khi stream tăng.
+The project is complete when you can explain the error type of each component, estimate memory before deployment, test against exact data as an oracle, and define a reset/merge/monitoring strategy as the stream grows.
 
-## 27. Bài tập tự luyện và gợi ý
+## 27. Practice Exercises and Hints
 
-### Bài 1 — False positive
+### Exercise 1 — False Positive
 
-Bloom Filter trả True cho một khóa chưa từng chèn. Đây là loại lỗi gì?
+A Bloom Filter returns `True` for a key that was never inserted. What kind of error is this?
 
-**Gợi ý:** False positive.
+**Hint:** False positive.
 
-### Bài 2 — False negative
+### Exercise 2 — False Negative
 
-Bloom Filter chuẩn sau khi chèn thành công có thể trả False cho khóa đã chèn không?
+Can a standard Bloom Filter return `False` for a successfully inserted key?
 
-**Gợi ý:** Không, nếu không xóa bit, không lỗi bộ nhớ và dùng cùng quy tắc hash.
+**Hint:** No, provided bits are not deleted, there is no memory corruption, and the same hashing rules are used.
 
-### Bài 3 — Bloom bits
+### Exercise 3 — Bloom Bits
 
-Với m bit và n phần tử, tăng số hàm băm k vô hạn có luôn làm filter tốt hơn không?
+With m bits and n elements, does increasing the number of hash functions k indefinitely always improve the filter?
 
-**Gợi ý:** Không; quá nhiều hash làm nhiều bit bị bật, false-positive rate tăng.
+**Hint:** No; too many hashes turn on too many bits, increasing the false-positive rate.
 
-### Bài 4 — Bloom memory
+### Exercise 4 — Bloom Memory
 
-Muốn giảm false-positive rate trong khi giữ n cố định, thường cần thay đổi gì?
+To reduce the false-positive rate while keeping n fixed, what usually needs to change?
 
-**Gợi ý:** Tăng số bit m; số hash tối ưu cũng thay đổi.
+**Hint:** Increase bit count m; the optimal hash count changes as well.
 
-### Bài 5 — Cuckoo Filter
+### Exercise 5 — Cuckoo Filter
 
-Ưu điểm nổi bật của Cuckoo Filter so với Bloom Filter chuẩn là gì?
+What is a notable advantage of a Cuckoo Filter over a standard Bloom Filter?
 
-**Gợi ý:** Hỗ trợ xóa fingerprint đã lưu.
+**Hint:** It supports deleting stored fingerprints.
 
-### Bài 6 — Count-Min
+### Exercise 6 — Count-Min
 
-Vì sao CMS lấy minimum của các counter được băm?
+Why does CMS take the minimum of the hashed counters?
 
-**Gợi ý:** Va chạm chỉ làm counter tăng với update không âm; minimum giảm phần overestimate.
+**Hint:** Collisions only inflate counters under non-negative updates; taking the minimum reduces overestimation.
 
-### Bài 7 — CMS direction
+### Exercise 7 — CMS Direction
 
-Với update không âm, CMS có thể underestimate tần suất thật không?
+With non-negative updates, can CMS underestimate the true frequency?
 
-**Gợi ý:** Không theo mô hình chuẩn; mỗi counter được chọn ít nhất bằng tần suất thật.
+**Hint:** Not in the standard model; every selected counter is at least the true frequency.
 
-### Bài 8 — CMS width
+### Exercise 8 — CMS Width
 
-Width phụ thuộc epsilon theo công thức nào?
+How does width depend on epsilon?
 
-**Gợi ý:** w = ceil(e/epsilon).
+**Hint:** `w = ceil(e/epsilon)`.
 
-### Bài 9 — CMS depth
+### Exercise 9 — CMS Depth
 
-Muốn xác suất lỗi delta nhỏ hơn, depth thay đổi thế nào?
+To make failure probability delta smaller, how does depth change?
 
-**Gợi ý:** Tăng theo ln(1/delta).
+**Hint:** Increases proportionally to `ln(1/delta)`.
 
-### Bài 10 — HyperLogLog
+### Exercise 10 — HyperLogLog
 
-HLL trả lời loại truy vấn nào?
+What type of query does HLL answer?
 
-**Gợi ý:** Ước lượng số phần tử phân biệt (cardinality).
+**Hint:** Distinct element count estimation (cardinality).
 
-### Bài 11 — HLL error
+### Exercise 11 — HLL Error
 
-Nếu tăng số register lên bốn lần, sai số chuẩn tương đối thay đổi thế nào?
+If the number of registers is quadrupled, how does the relative standard error change?
 
-**Gợi ý:** Giảm khoảng một nửa vì tỷ lệ với 1/sqrt(m).
+**Hint:** Roughly halves, because it is proportional to `1/sqrt(m)`.
 
-### Bài 12 — HLL merge
+### Exercise 12 — HLL Merge
 
-Vì sao hai HLL cần cùng precision và hash configuration để merge trực tiếp?
+Why do two HLLs need the same precision and hash configuration to merge directly?
 
-**Gợi ý:** Register phải đại diện cùng cách chia hash và cùng thang đo.
+**Hint:** Registers must represent the same hash partitioning and scale.
 
-### Bài 13 — Reservoir
+### Exercise 13 — Reservoir
 
-Với N phần tử và reservoir kích thước k, xác suất mỗi phần tử được chọn là bao nhiêu?
+With N elements and a reservoir of size k, what is the probability each element is selected?
 
-**Gợi ý:** k/N.
+**Hint:** `k/N`.
 
-### Bài 14 — Reservoir memory
+### Exercise 14 — Reservoir Memory
 
-Vì sao Reservoir Sampling phù hợp với stream không biết trước độ dài?
+Why is Reservoir Sampling suitable for a stream of unknown length?
 
-**Gợi ý:** Bộ nhớ luôn O(k), không cần lưu toàn bộ stream.
+**Hint:** Memory is always O(k), without storing the entire stream.
 
-### Bài 15 — MinHash
+### Exercise 15 — MinHash
 
-MinHash ước lượng độ tương đồng nào?
+What similarity metric does MinHash estimate?
 
-**Gợi ý:** Jaccard similarity.
+**Hint:** Jaccard similarity.
 
-### Bài 16 — MinHash signature
+### Exercise 16 — MinHash Signature
 
-Nếu chữ ký có q vị trí, ước lượng Jaccard được tính thế nào?
+If a signature has q positions, how is the Jaccard estimate computed?
 
-**Gợi ý:** Tỷ lệ số vị trí hai chữ ký bằng nhau trên q.
+**Hint:** The fraction of positions where both signatures match out of q.
 
-### Bài 17 — Sketch và dữ liệu gốc
+### Exercise 17 — Sketches vs. Raw Data
 
-Vì sao HLL không thể thay thế kho user ID?
+Why cannot HLL replace a user ID store?
 
-**Gợi ý:** HLL chỉ giữ cardinality summary, không lưu danh sách phần tử.
+**Hint:** HLL only retains a cardinality summary and does not store the list of elements.
 
-### Bài 18 — Hash stability
+### Exercise 18 — Hash Stability
 
-Vì sao không nên dùng hash() mặc định của Python làm hash bền vững để merge sketch giữa các tiến trình?
+Why should Python's default `hash()` not be used as a persistent hash for merging sketches across processes?
 
-**Gợi ý:** Hash chuỗi có thể được random hóa giữa tiến trình.
+**Hint:** String hashes can be randomized between processes.
 
-### Bài 19 — Cửa sổ trượt
+### Exercise 19 — Sliding Windows
 
-Vì sao không thể lấy HLL tổng trừ HLL của ngày cũ để có cardinality các ngày còn lại?
+Why cannot you subtract an old day's HLL from a total HLL to get the cardinality of the remaining days?
 
-**Gợi ý:** Merge dùng phép max theo register, không có phép trừ đảo ngược thông tin.
+**Hint:** Merging uses element-wise `max` on registers, which has no inverse subtraction operation to recover prior information.
 
-### Bài 20 — Lựa chọn cấu trúc
+### Exercise 20 — Structure Selection
 
-Một ứng dụng cần đếm chính xác giao dịch để tính phí. Có nên chỉ dùng CMS không?
+An application needs exact transaction counts for billing. Should it rely solely on CMS?
 
-**Gợi ý:** Không; phải dùng dữ liệu chính xác làm nguồn quyết định, CMS chỉ hỗ trợ phân tích gần đúng.
+**Hint:** No; exact data must be used as the source of truth, while CMS only supports approximate analytics.
 
-## 28. Checklist và tổng kết
+## 28. Checklist and Summary
 
-Trước khi đưa cấu trúc xác suất vào hệ thống, hãy kiểm:
+Before deploying a probabilistic structure into a system, verify:
 
-1. **Query:** cấu trúc có hỗ trợ đúng loại truy vấn?
-2. **Error type:** sai số là false positive, overestimate hay relative error?
-3. **Direction:** có loại sai số nào được bảo đảm không xảy ra?
-4. **Probability:** delta hoặc xác suất lỗi được định nghĩa thế nào?
-5. **Capacity:** quy mô dữ liệu có nằm trong giả định thiết kế?
-6. **Memory:** đã tính payload và overhead thực tế?
-7. **Hash:** hàm băm có ổn định và phân bố phù hợp?
-8. **Merge:** các sketch có cùng precision, seed và hash configuration?
-9. **Delete:** cấu trúc có hỗ trợ xóa an toàn không?
-10. **Window:** có kế hoạch reset/rotate/bucket theo thời gian?
-11. **Oracle:** có dữ liệu chính xác để kiểm thử?
-12. **Monitoring:** có đo FPR, bias, latency và memory?
-13. **Fallback:** kết quả có cần xác minh trước quyết định quan trọng?
-14. **Security:** đầu vào đối kháng có thể làm hash hoặc filter quá tải?
-15. **Use case:** bộ nhớ/tốc độ tiết kiệm có đáng với sai số chấp nhận?
+1. **Query:** does the structure support the right query type?
+2. **Error type:** is error a false positive, overestimate, or relative error?
+3. **Direction:** is any error direction guaranteed not to occur?
+4. **Probability:** how is delta or failure probability defined?
+5. **Capacity:** does data scale fit within design assumptions?
+6. **Memory:** are payload and actual runtime overhead accounted for?
+7. **Hash:** is the hash function stable and appropriately distributed?
+8. **Merge:** do sketches share precision, seed, and hash configuration?
+9. **Delete:** does the structure support safe deletion?
+10. **Window:** is there a plan to reset/rotate/bucket over time?
+11. **Oracle:** is exact data available for testing?
+12. **Monitoring:** are FPR, bias, latency, and memory tracked?
+13. **Fallback:** do results need verification before critical decisions?
+14. **Security:** could adversarial input overload hashes or filters?
+15. **Use case:** do memory/speed savings justify the accepted error?
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-- Cấu trúc dữ liệu xác suất nén thông tin để đổi bộ nhớ hoặc tốc độ lấy một loại sai số có thể mô tả.
-- Bloom Filter trả lời membership với false positive nhưng không false negative trong điều kiện chuẩn.
-- Cuckoo Filter hỗ trợ xóa fingerprint; Counting Bloom dùng counter để hỗ trợ xóa nhưng cần quản lý đúng.
-- Count-Min Sketch ước lượng tần suất và thường overestimate với cập nhật không âm.
-- HyperLogLog ước lượng cardinality với sai số chuẩn tương đối xấp xỉ 1.04/sqrt(m).
-- Reservoir Sampling lấy mẫu đều kích thước k với bộ nhớ O(k).
-- MinHash ước lượng Jaccard bằng tỷ lệ vị trí trùng của chữ ký.
-- Hash, seed, tham số và quy tắc chuẩn hóa phải nhất quán khi cập nhật hoặc merge.
-- Sketch không lưu dữ liệu gốc; hãy giữ nguồn chính xác khi cần liệt kê, kiểm toán hoặc ra quyết định nghiêm ngặt.
+- Probabilistic data structures compress information to trade memory or speed for a describable error model.
+- Bloom Filters answer membership with false positives and no false negatives under standard conditions.
+- Cuckoo Filters support fingerprint deletion; Counting Bloom uses counters to support deletion but requires careful management.
+- Count-Min Sketch estimates frequencies and never underestimates under non-negative updates.
+- HyperLogLog estimates cardinality with relative standard error approximately `1.04/sqrt(m)`.
+- Reservoir Sampling draws a uniform sample of size k using O(k) memory.
+- MinHash estimates Jaccard similarity via the fraction of matching signature positions.
+- Hashes, seeds, parameters, and normalization rules must remain consistent across updates and merges.
+- Sketches do not store raw data; keep an exact source when enumeration, auditing, or strict decisions are needed.
 
-**Kết luận:** Không có một cấu trúc xác suất dùng được cho mọi truy vấn. Bloom Filter tối ưu membership, Count-Min Sketch ước lượng tần suất, HyperLogLog ước lượng số phần tử phân biệt, Reservoir Sampling giữ mẫu đều và MinHash ước lượng độ tương đồng tập hợp. Mỗi cấu trúc có một hợp đồng sai số riêng, gắn với tham số bộ nhớ, hash và workload. Hãy chọn từ câu hỏi cần trả lời, định lượng sai số có thể chấp nhận, kiểm thử với dữ liệu chính xác và giữ đường xác minh cho các quyết định cần độ chính xác tuyệt đối.
+**Conclusion:** No single probabilistic structure fits every query. Bloom Filters optimize membership, Count-Min Sketch estimates frequency, HyperLogLog estimates distinct counts, Reservoir Sampling keeps uniform samples, and MinHash estimates set similarity. Each structure carries its own error contract tied to memory, hashing, and workload parameters. Start from the question to answer, quantify acceptable error, test against exact data, and preserve a verification path for decisions requiring absolute accuracy.

@@ -1,56 +1,56 @@
-# Ngăn dữ liệu của người dùng này ảnh hưởng người dùng khác
+# Preventing One User's Data from Affecting Another User
 
-Trong module **MODEL_VIEW_CONTROLLER**, ứng dụng web tiếp nhận request, xử lý trạng thái và nghiệp vụ, rồi trả dữ liệu qua View hoặc API. Nhiều người dùng có thể gửi request đến cùng một ứng dụng trong cùng thời điểm. Vì vậy, mỗi request phải làm việc với đúng danh tính và phạm vi dữ liệu của người gửi. Một lỗi nhỏ trong cách giữ trạng thái, truy vấn hoặc lưu cache có thể khiến người dùng nhìn thấy hay thay đổi dữ liệu của người khác.
+In the **MODEL_VIEW_CONTROLLER** module, a web application receives requests, processes state and business logic, and returns data via Views or APIs. Multiple users can send requests to the same application at the exact same time. Therefore, each request must operate on the sender's exact identity and data scope. A small mistake in how state is held, queried, or cached can cause a user to view or modify someone else's data.
 
-Nguyên tắc cốt lõi là xác định danh tính người dùng ở phía server, kiểm tra quyền trên từng tài nguyên và giới hạn mọi thao tác dữ liệu theo đúng phạm vi người dùng hoặc tổ chức. Đồng thời, không đặt trạng thái riêng của một request vào thành phần dùng chung giữa nhiều request. Cô lập dữ liệu là trách nhiệm xuyên suốt từ Controller, tầng ứng dụng, Model, kho lưu trữ đến cache và tác vụ nền.
+The core principle is to establish user identity on the server side, enforce permissions on every resource, and scope all data operations to the proper user or organization. At the same time, never place request-specific state inside components shared across multiple requests. Data isolation is a cross-cutting responsibility spanning the Controller, application layer, Model, data store, caches, and background jobs.
 
-## 1. Vì sao dữ liệu có thể bị lẫn giữa người dùng?
+## 1. Why Can Data Mix Between Users?
 
-Một ứng dụng MVC thường phục vụ nhiều request bằng cùng một tiến trình và nhiều thành phần được tái sử dụng. Controller, service, repository hoặc cache có thể được dùng chung trong suốt vòng đời ứng dụng. Nếu dữ liệu riêng của một người dùng được giữ sai nơi hoặc truy vấn không giới hạn theo quyền, dữ liệu có thể vượt qua ranh giới giữa các tài khoản.
+An MVC application typically serves many requests within the same process and reuses many components. Controllers, services, repositories, or caches may be shared across the application's lifetime. If user-specific data is stored in the wrong place or queries omit permission filters, data can cross account boundaries.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- **Trạng thái dùng chung bị thay đổi:** một Spring singleton bean giữ currentUser, currentOrder hoặc danh sách kết quả trong field rồi request khác ghi đè.
-- **Tin vào ID do client gửi:** endpoint nhận userId hoặc accountId từ URL rồi truy vấn trực tiếp mà không xác minh người gọi có quyền truy cập.
-- **Truy vấn thiếu điều kiện sở hữu:** tìm đơn hàng theo orderId mà không ràng buộc chủ sở hữu hoặc tenant.
-- **Cache dùng khóa không đầy đủ:** kết quả của người dùng A được lưu dưới một khóa chung và trả cho người dùng B.
-- **Session dùng sai mục đích:** lưu dữ liệu của nhiều tài khoản vào cùng một session hoặc không xóa dữ liệu cũ khi đăng xuất/đổi tài khoản.
-- **Tác vụ bất đồng bộ mất ngữ cảnh:** công việc nền không giữ đúng danh tính, tenant hoặc quyền đã được xác minh khi request khởi tạo nó.
-- **Kiểm thử chỉ dùng một tài khoản:** lỗi cô lập không xuất hiện vì test không mô phỏng hai người dùng cùng truy cập.
+- **Mutated shared state:** a Spring singleton bean holds `currentUser`, `currentOrder`, or a result list in a field and another request overwrites it.
+- **Trusting client-sent IDs:** an endpoint takes `userId` or `accountId` from the URL and queries directly without verifying whether the caller is authorized.
+- **Queries missing ownership predicates:** looking up an order by `orderId` without constraining owner or tenant.
+- **Incomplete cache keys:** user A's result is stored under a generic key and served to user B.
+- **Misused sessions:** storing multiple accounts' data in one session or failing to clear stale data on logout/account switch.
+- **Async tasks losing context:** background work fails to preserve the verified identity, tenant, or permissions from the originating request.
+- **Testing with only one account:** isolation bugs never surface because tests do not simulate two users accessing concurrently.
 
-Một ứng dụng chạy đúng với một người dùng vẫn có thể sai khi có nhiều request đồng thời. Vì vậy, cần thiết kế và kiểm thử ranh giới dữ liệu ngay từ đầu.
+An application that works properly for one user can still fail under concurrent requests. Design and test data boundaries right from the start.
 
-## 2. Hiểu vòng đời của các thành phần trong MVC
+## 2. Understanding Component Lifecycles in MVC
 
-Trong Spring MVC, Controller và service được quản lý theo scope mặc định là singleton. Một instance có thể xử lý nhiều request theo thời gian và nhiều thread có thể gọi cùng lúc. Vì vậy, các bean dùng chung nên giữ cấu hình và dependency ổn định, còn dữ liệu riêng của request nên nằm trong biến cục bộ hoặc đối tượng có scope phù hợp.
+In Spring MVC, Controllers and services are managed with `singleton` as the default scope. A single instance can handle many requests over time, and multiple threads can call it concurrently. Therefore, shared beans should hold stable configuration and dependencies, while per-request data should live in local variables or appropriately scoped objects.
 
-| Vùng lưu trạng thái | Vòng đời / phạm vi | Dữ liệu phù hợp |
+| State Storage Area | Lifecycle / Scope | Suitable Data |
 | --- | --- | --- |
-| Biến cục bộ trong phương thức | Một lần gọi phương thức | Giá trị trung gian của request |
-| Request scope | Một HTTP request | Dữ liệu phục vụ riêng request hiện tại |
-| Session scope | Một phiên trình duyệt/người dùng | Thông tin phiên cần duy trì qua nhiều request, như lựa chọn quy trình tạm thời |
-| Application/singleton scope | Toàn ứng dụng | Cấu hình, dependency và dữ liệu dùng chung có kiểm soát |
-| Database | Lâu dài, theo bản ghi và quyền truy cập | Dữ liệu nghiệp vụ được lưu bền vững |
+| Local variables in a method | One method invocation | Intermediate request values |
+| Request scope | One HTTP request | Data serving only the current request |
+| Session scope | One browser/user session | Session info persisted across requests, such as temporary workflow choices |
+| Application/singleton scope | Entire application | Configuration, dependencies, and controlled shared data |
+| Database | Durable, per record and access control | Persisted business data |
 
-Không nên dùng field có thể thay đổi trong singleton Controller hoặc service để lưu người dùng hiện tại:
+Never use mutable fields in a singleton Controller or service to store the current user:
 
 ~~~java
 @Controller
 public class AccountController {
-    private String currentUserId; // Sai: được chia sẻ giữa các request
+    private String currentUserId; // Wrong: shared across requests
 
     @GetMapping("/account")
     public String account(@RequestParam String userId, Model model) {
         currentUserId = userId;
-        // Request khác có thể ghi đè currentUserId tại đây
+        // Another request can overwrite currentUserId here
         return "account/detail";
     }
 }
 ~~~
 
-Khi hai request chạy gần nhau, request của người dùng B có thể ghi đè field trong lúc request A đang sử dụng nó. Kết quả có thể là hiển thị nhầm dữ liệu hoặc thực hiện thao tác trên tài khoản sai.
+When two requests execute closely together, user B's request can overwrite the field while user A's request is using it. The outcome can be displaying the wrong data or operating on the wrong account.
 
-Hãy dùng biến cục bộ và lấy danh tính đã xác thực từ security context:
+Use local variables and retrieve the authenticated identity from the security context:
 
 ~~~java
 @Controller
@@ -72,13 +72,13 @@ public class AccountController {
 }
 ~~~
 
-Controller không giữ principal trong field. Mỗi lần gọi phương thức nhận danh tính tương ứng với request đã được xác thực.
+The Controller does not hold `principal` in a field. Each method call receives the identity belonging to the authenticated request.
 
-## 3. Không tin danh tính hoặc quyền do client tự khai báo
+## 3. Never Trust Self-Declared Client Identities or Permissions
 
-Client có thể gửi ID qua path, query, form hoặc JSON. ID giúp xác định tài nguyên mà client muốn truy cập, nhưng bản thân ID không chứng minh client có quyền xem hoặc sửa tài nguyên đó.
+Clients can send IDs via path, query, form, or JSON. An ID identifies which resource the client wants to access, but the ID itself does not prove the client has permission to view or edit that resource.
 
-Ví dụ endpoint sau có rủi ro:
+For example, the following endpoint carries risk:
 
 ~~~java
 @GetMapping("/users/{userId}/orders")
@@ -87,9 +87,9 @@ public List<OrderResponse> orders(@PathVariable long userId) {
 }
 ~~~
 
-Nếu không kiểm tra quyền, người dùng có thể thay userId trong URL để yêu cầu đơn hàng của tài khoản khác. Đây là dạng lỗi truy cập đối tượng trực tiếp không an toàn (IDOR/BOLA).
+Without an authorization check, a user can change `userId` in the URL to request orders belonging to another account. This is an Insecure Direct Object Reference / Broken Object Level Authorization (IDOR/BOLA) vulnerability.
 
-Với trang “đơn hàng của tôi”, server nên lấy user ID từ danh tính đã xác thực:
+For a "my orders" page, the server should obtain the user ID from the authenticated identity:
 
 ~~~java
 @GetMapping("/my/orders")
@@ -99,13 +99,13 @@ public List<OrderSummaryResponse> myOrders(
 }
 ~~~
 
-Nếu chức năng cho phép nhân viên xem đơn của khách hàng khác, đó là một use case khác và phải kiểm tra quyền rõ ràng. Không dùng một endpoint chung cho phép tùy ý truyền userId mà không có chính sách phân quyền.
+If a feature allows staff to view another customer's orders, that is a distinct use case and must enforce explicit authorization checks. Do not use one generic endpoint allowing arbitrary `userId` values without an access policy.
 
-## 4. Giới hạn truy vấn theo chủ sở hữu hoặc tenant
+## 4. Scoping Queries by Owner or Tenant
 
-Kiểm tra quyền không nên chỉ nằm ở giao diện hoặc một câu if trong Controller. Tầng ứng dụng và truy vấn dữ liệu cần bảo đảm tài nguyên được lấy trong đúng phạm vi đã xác thực.
+Permission checks must not live only in the UI or a single `if` statement in the Controller. The application layer and data queries must ensure resources are fetched within the authenticated scope.
 
-Ví dụ repository có thể cung cấp truy vấn theo cả ID đơn hàng và chủ sở hữu:
+For example, a repository can provide a query taking both order ID and owner:
 
 ~~~java
 public interface OrderRepository {
@@ -113,7 +113,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Use case sử dụng danh tính do server cung cấp:
+The use case uses the server-provided identity:
 
 ~~~java
 public final class GetOrderForOwner {
@@ -130,7 +130,7 @@ public final class GetOrderForOwner {
 }
 ~~~
 
-Truy vấn SQL tương ứng có thể có dạng:
+The corresponding SQL query may look like:
 
 ~~~sql
 SELECT id, owner_id, status, total_amount
@@ -139,11 +139,11 @@ WHERE id = :orderId
   AND owner_id = :ownerId;
 ~~~
 
-Điều kiện owner_id khiến bản ghi chỉ được trả về nếu thuộc đúng người dùng. Một cách triển khai có thể trả 404 cho cả trường hợp không tồn tại và trường hợp người gọi không được phép xem, nhằm tránh tiết lộ sự tồn tại của tài nguyên. Nếu hợp đồng sản phẩm cần phân biệt 403 và 404, hãy áp dụng nhất quán theo chính sách bảo mật.
+The `owner_id` predicate ensures a record is returned only if it belongs to the right user. One implementation approach returns `404` for both non-existent resources and unauthorized resources to avoid leaking resource existence. If the product contract requires distinguishing `403` and `404`, apply it consistently per security policy.
 
-### Ứng dụng nhiều tổ chức (multi-tenant)
+### Multi-Tenant Applications
 
-Với hệ thống nhiều tổ chức, phạm vi dữ liệu thường là tenant thay vì chỉ user. Một người dùng có thể thuộc nhiều tenant; khi đó server phải xác định tenant đang hoạt động và xác minh người dùng là thành viên có quyền trong tenant đó.
+In multi-tenant systems, data scope is usually the tenant rather than only the user. A single user may belong to multiple tenants; the server must resolve the active tenant and verify the user is an authorized member of that tenant.
 
 ~~~java
 public interface InvoiceRepository {
@@ -154,13 +154,13 @@ public interface InvoiceRepository {
 }
 ~~~
 
-Mọi thao tác đọc, sửa và xóa cần áp dụng cùng phạm vi tenant. Chỉ lọc danh sách ở Controller mà bỏ điều kiện tenant trong truy vấn chi tiết hoặc cập nhật vẫn để lại lỗ hổng.
+All read, update, and delete operations must apply the same tenant scope. Filtering only list endpoints in the Controller while omitting tenant predicates in detail or update queries still leaves a vulnerability.
 
-## 5. Bảo vệ thao tác cập nhật và xóa
+## 5. Protecting Update and Delete Operations
 
-Kiểm tra quyền khi đọc là chưa đủ. Người dùng cũng không được cập nhật hoặc xóa tài nguyên của người khác bằng cách thay ID.
+Checking permissions on reads is not enough. Users must also be prevented from updating or deleting someone else's resource by swapping an ID.
 
-Không nên tải bản ghi chỉ theo ID rồi cập nhật mà bỏ qua quyền sở hữu:
+Do not load a record solely by ID and update it without checking ownership:
 
 ~~~java
 Order order = orders.findById(orderId).orElseThrow();
@@ -168,7 +168,7 @@ order.changeDeliveryAddress(address);
 orders.save(order);
 ~~~
 
-Hãy tải trong phạm vi đã xác minh:
+Load within the verified scope:
 
 ~~~java
 Order order = orders.findByIdAndOwnerId(orderId, currentUserId)
@@ -177,43 +177,43 @@ order.changeDeliveryAddress(address);
 orders.save(order);
 ~~~
 
-Với các thao tác nhạy cảm, kiểm tra quyền nên được đặt tại use case hoặc policy được gọi từ use case. Điều này giúp cùng quy tắc áp dụng cho MVC, REST API, tác vụ nền và các đường gọi khác. Không dựa vào việc View ẩn nút “Sửa” hoặc “Xóa” như một biện pháp phân quyền.
+For sensitive operations, authorization checks should live in the use case or a policy invoked by the use case. This ensures the same rules apply across MVC, REST APIs, background jobs, and other entry points. Never rely on the View hiding "Edit" or "Delete" buttons as access control.
 
-## 6. Dùng session đúng phạm vi
+## 6. Using Sessions Within the Right Scope
 
-HTTP về bản chất không lưu trạng thái giữa các request. Session cho phép server gắn một nhóm dữ liệu với phiên được nhận diện qua cookie hoặc cơ chế tương đương. Session phù hợp cho một số thông tin cần tồn tại qua nhiều bước, nhưng cần quản lý cẩn thận.
+HTTP is inherently stateless across requests. A session lets the server associate a set of data with a session identified via cookie or equivalent mechanism. Sessions suit certain data spanning multiple steps, yet must be managed carefully.
 
-Thông tin có thể phù hợp với session:
+Information suitable for a session:
 
-- ID phiên và trạng thái đăng nhập do framework bảo mật quản lý.
-- Ngôn ngữ hoặc tùy chọn giao diện của người dùng.
-- Một quy trình nhiều bước có thời hạn, nếu dữ liệu được kiểm soát và xác minh khi hoàn tất.
+- Session ID and login state managed by the security framework.
+- User's language or UI preferences.
+- A time-bounded multi-step workflow, provided data is controlled and verified upon completion.
 
-Không nên đưa vào session:
+What should not go into a session:
 
-- Danh sách lớn các entity hoặc dữ liệu nghiệp vụ có thể thay đổi.
-- Dữ liệu nhạy cảm không cần thiết cho nhiều request.
-- Thông tin quyền được xem như cố định trong thời gian dài nếu quyền có thể bị thu hồi.
-- Một đối tượng mutable dùng chung cho nhiều tài khoản hoặc nhiều phiên.
+- Large lists of entities or mutable business data.
+- Sensitive data unnecessary across multiple requests.
+- Permission info treated as static long-term if permissions can be revoked.
+- A mutable object shared across multiple accounts or multiple sessions.
 
-Khi người dùng đăng xuất, ứng dụng cần kết thúc session và xóa dữ liệu gắn với phiên theo cơ chế framework. Khi đổi tài khoản trên cùng trình duyệt, không được tái sử dụng dữ liệu tạm của tài khoản trước. Với Spring Security, hãy dùng luồng logout và quản lý session được framework hỗ trợ thay vì tự lưu một cờ đăng nhập rời rạc.
+When a user logs out, the application must terminate the session and clear session-bound data using the framework's mechanism. When switching accounts in the same browser, temporary data from the previous account must never be reused. With Spring Security, use framework-supported logout and session management instead of storing a standalone login flag.
 
-Session cũng không thay thế kiểm tra quyền trên từng tài nguyên. Một session hợp lệ chỉ cho biết request thuộc phiên đã xác thực; use case vẫn cần xác minh quyền truy cập bản ghi được yêu cầu.
+A session also does not replace per-resource authorization checks. A valid session only shows the request belongs to an authenticated session; the use case still must verify access to the requested record.
 
-## 7. Cẩn trọng với cache và dữ liệu dùng chung
+## 7. Being Careful with Caches and Shared Data
 
-Cache có thể lưu dữ liệu để giảm truy vấn, nhưng khóa cache phải đại diện đầy đủ cho phạm vi dữ liệu. Nếu kết quả khác nhau theo user hoặc tenant mà cache key chỉ chứa orderId, một kết quả đã lưu có thể bị trả cho người dùng khác.
+Caches can store data to reduce queries, but cache keys must fully capture the data scope. If results vary by user or tenant while the cache key contains only `orderId`, a cached result may be served to another user.
 
-Ví dụ khóa cache không đủ phạm vi:
+Example of an under-scoped cache key:
 
 ~~~java
 @Cacheable("orderDetails")
 public OrderDetailViewModel getOrder(long orderId, long userId) {
-    // Kết quả phụ thuộc cả orderId và quyền của userId
+    // Result depends on both orderId and userId's permissions
 }
 ~~~
 
-Nếu cấu hình cache chỉ dùng orderId làm key, dữ liệu có thể bị dùng chung sai. Một khóa phù hợp hơn phải bao gồm các yếu tố quyết định kết quả, chẳng hạn tenant và người dùng:
+If cache configuration uses only `orderId` as the key, data can be shared improperly. A more appropriate key must include the factors determining the output, such as tenant and user:
 
 ~~~java
 @Cacheable(
@@ -224,17 +224,17 @@ public OrderDetailViewModel getOrder(
         long tenantId,
         long userId,
         long orderId) {
-    // Xác minh quyền trước khi trả kết quả
+    // Verify permissions before returning result
 }
 ~~~
 
-Nếu dữ liệu giống nhau cho mọi người dùng trong một tenant, key có thể chỉ cần tenant và ID tài nguyên, nhưng quyền truy cập vẫn phải được kiểm tra. Không dùng cache key theo user để thay thế authorization. Cũng cần xác định thời hạn, invalidation khi dữ liệu hoặc quyền thay đổi, và tránh cache response chứa dữ liệu cá nhân trong cache công khai của proxy/CDN.
+If data is identical for every user within a tenant, the key may need only tenant and resource ID, yet access permissions still must be checked. Never use a per-user cache key as a substitute for authorization. Also define expiration, invalidation when data or permissions change, and avoid caching responses containing personal data in public proxy/CDN caches.
 
-## 8. Tác vụ bất đồng bộ và ngữ cảnh người dùng
+## 8. Asynchronous Tasks and User Context
 
-Một request có thể khởi tạo tác vụ nền như xuất báo cáo, gửi email hoặc xử lý tệp. Khi công việc chạy ở thread khác, không nên giả định security context hoặc request context tự động có sẵn.
+A request can trigger background tasks such as exporting reports, sending emails, or processing files. When work runs on another thread, do not assume the security context or request context is automatically available.
 
-Thay vì truyền toàn bộ đối tượng request hoặc lưu currentUser vào singleton, hãy truyền một thông điệp công việc tối thiểu với danh tính và phạm vi đã được xác định:
+Instead of passing the entire request object or saving `currentUser` in a singleton, pass a minimal job message containing the resolved identity and scope:
 
 ~~~java
 public record ExportOrdersJob(
@@ -244,23 +244,23 @@ public record ExportOrdersJob(
 ) {}
 ~~~
 
-Worker xử lý cần xác minh job đến từ nguồn đáng tin cậy, kiểm tra quyền theo chính sách của hệ thống và giới hạn truy vấn theo tenant/user tương ứng. Nếu quyền có thể bị thu hồi trong lúc chờ, cần quyết định kiểm tra tại thời điểm tạo job, thời điểm thực thi hoặc cả hai tùy nghiệp vụ.
+The worker must verify the job came from a trusted source, enforce permissions per system policy, and scope queries to the corresponding tenant/user. If permissions could be revoked while queued, decide whether to check at job creation time, execution time, or both depending on business rules.
 
-Không nên tin một userId tùy ý được gửi trong message từ client. Job nên được tạo ở server sau khi xác thực request, lưu danh tính yêu cầu và có cơ chế bảo vệ message. Với tác vụ dài hạn, cần ghi nhận ai yêu cầu, phạm vi dữ liệu nào được phép xử lý và kết quả được cung cấp cho đúng người nhận.
+Never trust an arbitrary `userId` sent in a message from the client. Jobs should be created on the server after authenticating the request, recording the requesting identity, and protecting the message. For long-running tasks, track who requested it, which data scope is allowed, and ensure outputs are delivered only to the rightful recipient.
 
-## 9. An toàn khi xử lý đồng thời
+## 9. Concurrency Safety
 
-Nhiều request có thể đọc và cập nhật cùng một tài nguyên. Cô lập người dùng ngăn truy cập chéo, còn kiểm soát đồng thời giúp tránh ghi đè hoặc cập nhật mất dữ liệu trong cùng phạm vi.
+Multiple requests can read and update the same resource. User isolation prevents cross-user access, while concurrency control prevents overwrites or lost updates within the same scope.
 
-Một số biện pháp:
+Measures:
 
-- Dùng transaction với phạm vi rõ ràng cho use case cần cập nhật nhất quán.
-- Dùng optimistic locking (ví dụ @Version trong JPA) khi cần phát hiện bản ghi đã bị thay đổi kể từ lúc đọc.
-- Dùng khóa hoặc mức cô lập transaction phù hợp cho nghiệp vụ cần tuần tự hóa thao tác.
-- Không giữ mutable state của request trong singleton bean.
-- Tránh dùng static Map làm kho lưu trạng thái người dùng nếu không có thiết kế đồng bộ, giới hạn dung lượng, phân tán và bảo mật phù hợp.
+- Use transactions with clear boundaries for use cases requiring consistent updates.
+- Use optimistic locking (e.g., `@Version` in JPA) when detecting whether a record changed since read is required.
+- Use locks or appropriate transaction isolation levels for business operations requiring serialization.
+- Never keep mutable request state in singleton beans.
+- Avoid using a `static Map` as a user state store without proper synchronization, capacity bounds, distribution, and security design.
 
-Ví dụ entity dùng optimistic locking:
+Entity example using optimistic locking:
 
 ~~~java
 @Entity
@@ -275,68 +275,68 @@ public class OrderEntity {
 }
 ~~~
 
-Khi hai request cùng cập nhật một đơn, phiên bản giúp phát hiện một thao tác đã dựa trên dữ liệu cũ. Ứng dụng có thể trả lỗi xung đột phù hợp hoặc yêu cầu người dùng tải lại trạng thái mới.
+When two requests update the same order concurrently, the version detects that one operation was based on stale data. The application can return an appropriate conflict error or prompt the user to reload the latest state.
 
-## 10. Phân tách dữ liệu trong từng lớp MVC
+## 10. Data Separation Across MVC Layers
 
-Mỗi lớp có trách nhiệm bảo vệ một phần của ranh giới:
+Each layer is responsible for protecting part of the boundary:
 
-| Thành phần | Trách nhiệm cô lập |
+| Component | Isolation Responsibility |
 | --- | --- |
-| Controller | Lấy danh tính đã xác thực, binding dữ liệu request, không giữ trạng thái request trong field |
-| View | Chỉ hiển thị dữ liệu được cung cấp; không coi việc ẩn phần tử là kiểm soát quyền |
-| Application/use case | Kiểm tra quyền và phạm vi thao tác, điều phối hành động theo danh tính/tenant |
-| Model | Bảo vệ bất biến nghiệp vụ và trạng thái hợp lệ |
-| Repository | Truy vấn theo ID cùng điều kiện owner/tenant khi phù hợp |
-| Cache | Dùng key và chính sách lưu trữ đúng phạm vi, xóa hoặc cập nhật khi dữ liệu thay đổi |
-| Background worker | Nhận ngữ cảnh công việc có kiểm soát và xác minh phạm vi khi thực thi |
+| Controller | Obtain authenticated identity, bind request data, never keep request state in fields |
+| View | Render only supplied data; never treat hiding UI elements as access control |
+| Application/use case | Enforce permissions and operation scope, coordinate actions by identity/tenant |
+| Model | Protect business invariants and valid state |
+| Repository | Query by ID alongside owner/tenant predicates where appropriate |
+| Cache | Use properly scoped keys and storage policies; evict or update when data changes |
+| Background worker | Receive controlled job context and verify scope at execution time |
 
-Sơ đồ sau minh họa đường đi của danh tính và điều kiện truy cập:
+The following diagram illustrates the path of identity and access predicates:
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant S as Security filter
     participant C as Controller
     participant U as Use case
     participant R as Repository
     participant DB as Database
-    User->>S: Request kèm session/token
-    S->>S: Xác thực danh tính
-    S->>C: Chuyển request đã xác thực
-    C->>U: Gọi use case với userId/tenantId từ server
-    U->>U: Kiểm tra quyền và phạm vi tài nguyên
-    U->>R: Truy vấn theo resourceId + owner/tenant
-    R->>DB: SELECT có điều kiện phạm vi
-    DB-->>R: Chỉ bản ghi phù hợp
-    R-->>U: Dữ liệu trong phạm vi
-    U-->>C: Kết quả đã được phép
+    User->>S: Request with session/token
+    S->>S: Authenticate identity
+    S->>C: Forward authenticated request
+    C->>U: Invoke use case with server-side userId/tenantId
+    U->>U: Verify permissions and resource scope
+    U->>R: Query by resourceId + owner/tenant
+    R->>DB: SELECT with scope predicate
+    DB-->>R: Only matching records
+    R-->>U: In-scope data
+    U-->>C: Authorized result
     C-->>User: View/response DTO
 ~~~
 
-Sơ đồ là luồng khái quát. Cách xác thực có thể dùng session cookie, token hoặc cơ chế khác; điều quan trọng là danh tính được xác minh ở server và phạm vi dữ liệu được kiểm tra trước khi trả hoặc thay đổi dữ liệu.
+This diagram is a conceptual flow. Authentication may use session cookies, tokens, or another mechanism; what matters is that identity is verified on the server and data scope is checked before returning or modifying data.
 
-## 11. Kiểm thử cô lập giữa nhiều người dùng
+## 11. Testing Multi-User Isolation
 
-Kiểm thử với một tài khoản không thể chứng minh dữ liệu đã được cô lập. Cần tạo ít nhất hai người dùng hoặc hai tenant với dữ liệu riêng và xác nhận họ không thể vượt qua ranh giới.
+Testing with a single account cannot prove data isolation. Create at least two users or two tenants with separate data and verify neither can cross the boundary.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-- Người dùng A chỉ thấy danh sách tài nguyên của A.
-- A không thể xem, sửa hoặc xóa tài nguyên của B bằng cách thay ID trong URL hoặc body.
-- Người dùng thuộc tenant A không thể truy cập dữ liệu tenant B.
-- Hai request đồng thời không làm lẫn trạng thái hoặc dữ liệu trả về.
-- Cache không trả response của A cho B; thay đổi dữ liệu hoặc quyền được phản ánh theo chính sách invalidation.
-- Đăng xuất và đăng nhập tài khoản khác không để lại dữ liệu tạm của phiên cũ.
-- Tác vụ nền chỉ xuất dữ liệu trong phạm vi đã được cấp.
-- View và response DTO không chứa dữ liệu ngoài quyền của người nhận.
+- User A sees only User A's resource list.
+- A cannot view, edit, or delete B's resource by swapping IDs in the URL or body.
+- A user in tenant A cannot access tenant B's data.
+- Two concurrent requests do not mix state or returned responses.
+- Cache does not serve A's response to B; data or permission changes trigger invalidation per policy.
+- Logging out and logging into another account leaves no temporary data from the previous session.
+- Background jobs export only data within the granted scope.
+- Views and response DTOs contain no data outside the recipient's permissions.
 
-Ví dụ kiểm thử endpoint:
+Endpoint test example:
 
 ~~~java
 @Test
 void userCannotReadAnotherUsersOrder() throws Exception {
-    // Tài khoản hiện tại là user 10; đơn hàng 900 thuộc user 20.
+    // Current account is user 10; order 900 belongs to user 20.
     mvc.perform(get("/api/orders/900")
                     .with(user("user-10").roles("USER")))
             .andExpect(status().isNotFound());
@@ -345,25 +345,25 @@ void userCannotReadAnotherUsersOrder() throws Exception {
 }
 ~~~
 
-Ví dụ chỉ minh họa ý tưởng; cấu hình principal, mock query và status cần khớp ứng dụng. Kiểm thử tích hợp nên xác nhận security filter thực sự đặt đúng danh tính vào context và repository áp dụng điều kiện owner/tenant. Có thể bổ sung test song song để phát hiện field mutable hoặc cache key dùng chung sai.
+This example only illustrates the concept; principal setup, mocked queries, and status codes must match your application. Integration tests should confirm the security filter actually populates the right identity into context and the repository applies owner/tenant predicates. Parallel tests can be added to catch mutable fields or mis-scoped cache keys.
 
-## 12. Quy trình thiết kế một chức năng an toàn cho nhiều người dùng
+## 12. Process for Designing a Multi-User Safe Feature
 
-Khi xây dựng một chức năng mới, hãy đi theo các bước:
+When building a new feature, follow these steps:
 
-1. Xác định ai là người dùng hoặc tenant sở hữu dữ liệu.
-2. Lấy danh tính từ cơ chế xác thực phía server, không tin ID do client tự khai báo.
-3. Xác định chính sách ai được đọc, tạo, sửa và xóa tài nguyên.
-4. Đưa điều kiện owner/tenant vào use case và truy vấn repository.
-5. Giữ dữ liệu riêng của request trong biến cục bộ hoặc scope phù hợp; tránh mutable field trong singleton.
-6. Nếu dùng session, chỉ lưu thông tin phiên cần thiết và xóa đúng lúc đăng xuất/đổi tài khoản.
-7. Nếu dùng cache hoặc tác vụ nền, đưa phạm vi user/tenant vào thiết kế key và ngữ cảnh công việc.
-8. Kiểm soát cập nhật đồng thời và transaction theo nghiệp vụ.
-9. Kiểm thử bằng ít nhất hai danh tính, nhiều tenant và request đồng thời.
-10. Kiểm tra response để bảo đảm chỉ gửi dữ liệu mà người nhận được phép xem.
+1. Identify which user or tenant owns the data.
+2. Obtain identity from server-side authentication; never trust client-declared IDs.
+3. Define the policy for who can read, create, update, and delete resources.
+4. Place owner/tenant predicates inside use cases and repository queries.
+5. Keep per-request data in local variables or appropriate scopes; avoid mutable fields in singletons.
+6. If using sessions, store only necessary session info and clear it on logout/account switch.
+7. If using caches or background jobs, include user/tenant scope in cache keys and job contexts.
+8. Control concurrent updates and transactions per business requirements.
+9. Test with at least two identities, multiple tenants, and concurrent requests.
+10. Inspect responses to verify only data the recipient is authorized to see is returned.
 
-Ví dụ chức năng “đơn hàng của tôi” nên lấy user ID từ principal, gọi query service với danh tính đó, truy vấn repository theo owner ID và tạo response DTO chỉ chứa trường cần thiết. Khi mở rộng thành chức năng hỗ trợ khách hàng, hãy thêm use case với chính sách quyền riêng thay vì bỏ điều kiện sở hữu khỏi endpoint hiện tại.
+For example, a "my orders" feature should extract the user ID from the principal, pass that identity to the query service, query the repository by owner ID, and construct a response DTO containing only needed fields. When extending into a customer support feature, add a dedicated use case with its own authorization policy instead of removing the ownership predicate from the existing endpoint.
 
-## Kết luận
+## Conclusion
 
-Cô lập dữ liệu giữa người dùng đòi hỏi kiểm soát cả trạng thái trong bộ nhớ lẫn quyền truy cập dữ liệu lâu dài. Trong MVC, Controller lấy danh tính đã xác thực cho từng request; use case kiểm tra quyền và phạm vi; repository giới hạn truy vấn theo owner hoặc tenant; cache, session và worker giữ đúng ngữ cảnh. Khi không lưu trạng thái riêng trong thành phần dùng chung và kiểm thử với nhiều danh tính, ứng dụng giảm nguy cơ lộ dữ liệu, sửa nhầm tài nguyên và ảnh hưởng chéo giữa các người dùng.
+Data isolation between users requires controlling both in-memory state and long-term data access. In MVC, the Controller obtains the authenticated identity per request; the use case checks permissions and scope; the repository restricts queries by owner or tenant; caches, sessions, and workers preserve the proper context. By keeping per-request state out of shared components and testing with multiple identities, an application reduces the risk of data leaks, unauthorized modifications, and cross-user interference.

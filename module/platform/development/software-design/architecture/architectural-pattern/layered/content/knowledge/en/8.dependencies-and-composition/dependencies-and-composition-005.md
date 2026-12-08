@@ -1,14 +1,14 @@
-# Đặt interface và implementation theo bên sở hữu nhu cầu và hợp đồng
+# Placing Interfaces and Implementations by Need and Contract Owner
 
-Khi chia ứng dụng thành các tầng hoặc module, một câu hỏi thiết kế quan trọng là: interface nên nằm ở đâu, còn lớp thực thi interface nên nằm ở đâu? Nếu đặt cả hai ở cùng một nơi theo thói quen, tầng nghiệp vụ có thể phụ thuộc trực tiếp vào thư viện database hoặc HTTP; ngược lại, nếu tạo interface cho mọi lớp mà không có lý do, mã nguồn sẽ có thêm nhiều tầng gián tiếp nhưng không tạo ra ranh giới hữu ích.
+When dividing an application into layers or modules, an important design question is: where should interfaces live, and where should the classes implementing those interfaces live? If both are placed in the same location out of habit, the business layer may depend directly on database or HTTP libraries; conversely, if an interface is created for every class without reason, the codebase gains many layers of indirection without creating useful boundaries.
 
-Trong module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này trình bày cách đặt hợp đồng và phần cài đặt dựa trên bên sở hữu nhu cầu, ý nghĩa của hợp đồng và hướng phụ thuộc mong muốn. Cách làm này hỗ trợ đảo ngược phụ thuộc, nhưng không áp đặt một vị trí interface duy nhất cho mọi dự án.
+In the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module — learning software organization with layered architecture — this lesson presents how to place contracts and implementations based on the owner of the need, the semantics of the contract, and the desired dependency direction. This approach supports dependency inversion, yet does not impose a single interface placement for every project.
 
-## 1. Interface là hợp đồng, implementation là cách đáp ứng hợp đồng
+## 1. Interfaces Are Contracts, Implementations Are Ways to Fulfill Them
 
-Một interface mô tả khả năng mà một thành phần cần sử dụng hoặc cung cấp. Nó xác định tên thao tác, đầu vào, đầu ra và các cam kết có ý nghĩa với bên gọi. Implementation cung cấp cách thực hiện những cam kết đó bằng thuật toán, database, HTTP API, file hoặc một cơ chế khác.
+An interface describes a capability that a component needs to use or provide. It defines operation names, inputs, outputs, and commitments meaningful to the caller. An implementation provides the means to fulfill those commitments using algorithms, databases, HTTP APIs, files, or another mechanism.
 
-Ví dụ, một ca sử dụng tạo đơn hàng cần lưu đơn. Ca sử dụng quan tâm rằng có thể lưu và tìm lại đơn theo mã; nó không cần biết dữ liệu được ghi bằng JPA, JDBC hay gửi đến một dịch vụ khác.
+For example, an order placement use case needs to save an order. The use case cares that it can save and look up an order by ID; it does not need to know whether data is written using JPA, JDBC, or sent to another service.
 
 ```java
 public interface OrderRepository {
@@ -18,7 +18,7 @@ public interface OrderRepository {
 }
 ```
 
-Interface này mô tả hợp đồng lưu và truy xuất đơn hàng. Một implementation có thể dùng Spring Data JPA; implementation khác có thể dùng JDBC hoặc bộ nhớ giả trong kiểm thử. Tên phương thức thể hiện ngôn ngữ của nghiệp vụ, không để lộ câu SQL hay loại ORM.
+This interface describes the contract for saving and retrieving orders. One implementation may use Spring Data JPA; another implementation may use JDBC or an in-memory fake in tests. Method names express business language, without leaking SQL statements or ORM types.
 
 ```java
 public final class PlaceOrderService {
@@ -37,24 +37,24 @@ public final class PlaceOrderService {
 }
 ```
 
-`PlaceOrderService` chỉ phụ thuộc vào hợp đồng `OrderRepository`. Nó không khởi tạo repository cụ thể, không tạo `EntityManager` và không tự mở kết nối database. Việc lựa chọn implementation được thực hiện ở nơi lắp ráp ứng dụng.
+`PlaceOrderService` depends only on the `OrderRepository` contract. It does not instantiate a concrete repository, create an `EntityManager`, or open a database connection itself. Choosing the implementation is done where the application is composed.
 
-Interface không phải một bản sao của implementation. Nó chỉ nên chứa những thao tác mà bên sử dụng thực sự cần và những cam kết mà bên cung cấp có thể đáp ứng. Một interface với hàng chục phương thức CRUD tổng quát có thể làm lộ cấu trúc lưu trữ thay vì thể hiện một nhu cầu rõ ràng.
+An interface is not a mirror of an implementation. It should contain only the operations the consumer genuinely needs and commitments the provider can fulfill. An interface with dozens of generic CRUD methods can expose storage structure rather than expressing a clear need.
 
-## 2. Bên sở hữu nhu cầu thường sở hữu port
+## 2. The Owner of the Need Usually Owns the Port
 
-Khi một thành phần cần một khả năng từ bên ngoài để thực hiện chính sách của nó, thành phần đó có thể định nghĩa interface mô tả nhu cầu. Trong kiến trúc hexagonal hoặc cách áp dụng dependency inversion, hợp đồng như vậy thường được gọi là **port**; implementation ở phía ngoài là **adapter**.
+When a component requires an external capability to carry out its policy, that component can define an interface describing the need. In hexagonal architecture or when applying dependency inversion, such a contract is commonly called a **port**; the implementation on the outside is an **adapter**.
 
-Ví dụ, dịch vụ tính giá cần tỷ giá tại một ngày xác định. Quy tắc tính giá không nên phụ thuộc vào một nhà cung cấp tỷ giá cụ thể hoặc thư viện HTTP.
+For example, a pricing service needs an exchange rate on a specific date. Pricing rules should not depend on a particular exchange rate provider or HTTP library.
 
 ```java
-// Nằm gần ca sử dụng cần tỷ giá, trong application layer.
+// Lives near the use case needing exchange rates, in the application layer.
 public interface ExchangeRateProvider {
     ExchangeRate rateFor(Currency source, Currency target, LocalDate date);
 }
 ```
 
-Ca sử dụng sử dụng port này:
+The use case uses this port:
 
 ```java
 public final class CalculateOrderTotalService {
@@ -73,7 +73,7 @@ public final class CalculateOrderTotalService {
 }
 ```
 
-Phần hạ tầng cung cấp adapter gọi nhà cung cấp bên ngoài:
+Infrastructure provides an adapter calling the external provider:
 
 ```java
 public final class HttpExchangeRateAdapter implements ExchangeRateProvider {
@@ -99,63 +99,63 @@ public final class HttpExchangeRateAdapter implements ExchangeRateProvider {
 }
 ```
 
-Ở đây, `ExchangeRateProvider` nằm gần bên cần tỷ giá vì hợp đồng phản ánh cách ca sử dụng muốn nhận tỷ giá. Adapter nằm ở hạ tầng vì nó biết HTTP client, cấu trúc phản hồi của nhà cung cấp và cách chuyển dữ liệu ngoài thành kiểu nội bộ. Nếu nhà cung cấp đổi JSON hoặc được thay bằng một nguồn dữ liệu khác, thay đổi chủ yếu nằm ở adapter.
+Here, `ExchangeRateProvider` resides near the side needing exchange rates because the contract reflects how the use case wants to receive rates. The adapter resides in infrastructure because it knows the HTTP client, the provider's response structure, and how to translate external data into internal types. If the provider changes its JSON or is replaced with another data source, changes remain mainly in the adapter.
 
-Đây là cách áp dụng nguyên tắc **dependency inversion**: chính sách cấp cao định nghĩa hợp đồng cần thiết; chi tiết cấp thấp triển khai hợp đồng đó. Mã nguồn của tầng ứng dụng không phải import lớp HTTP hoặc thư viện của nhà cung cấp.
+This is an application of the **dependency inversion** principle: high-level policy defines the needed contract; low-level details implement that contract. Application-layer source code does not have to import HTTP classes or the provider's library.
 
-## 3. Hướng phụ thuộc lúc biên dịch và hướng gọi lúc chạy
+## 3. Compile-Time Dependency Direction vs. Runtime Call Direction
 
-Khi đọc sơ đồ kiến trúc, cần phân biệt hai hướng:
+When reading architecture diagrams, two directions must be distinguished:
 
-- **Hướng phụ thuộc mã nguồn:** module nào import, tham chiếu hoặc cần module nào để biên dịch.
-- **Hướng gọi lúc chạy:** đối tượng nào thực sự gọi phương thức của đối tượng nào khi ứng dụng hoạt động.
+- **Source-code dependency direction:** which module imports, references, or needs which module to compile.
+- **Runtime call direction:** which object actually invokes methods on which object when the application runs.
 
-Với port do bên sử dụng sở hữu, sơ đồ phụ thuộc mã nguồn có thể như sau:
+With a consumer-owned port, the source-code dependency diagram may look like this:
 
 ```mermaid
 flowchart LR
-    APP[Tầng ứng dụng\nđịnh nghĩa port] --> PORT[ExchangeRateProvider]
-    INFRA[Tầng hạ tầng\nHTTP adapter] --> PORT
-    BOOT[Composition root\nlắp ráp ứng dụng] --> APP
+    APP[Application layer\ndefines port] --> PORT[ExchangeRateProvider]
+    INFRA[Infrastructure layer\nHTTP adapter] --> PORT
+    BOOT[Composition root\nwires application] --> APP
     BOOT --> INFRA
 ```
 
-Lúc chạy, ca sử dụng gọi phương thức trên interface; đối tượng thực tế nhận lời gọi là adapter đã được tiêm vào:
+At runtime, the use case invokes a method on the interface; the actual object receiving the call is the injected adapter:
 
 ```mermaid
 sequenceDiagram
     participant UseCase as CalculateOrderTotalService
     participant Adapter as HttpExchangeRateAdapter
-    participant API as Nhà cung cấp tỷ giá
+    participant API as Exchange rate provider
     UseCase->>Adapter: rateFor(source, target, date)
     Adapter->>API: HTTP request
-    API-->>Adapter: Phản hồi tỷ giá
+    API-->>Adapter: Rate response
     Adapter-->>UseCase: ExchangeRate
 ```
 
-Sơ đồ thứ hai diễn đạt ý nghĩa đa hình: bên gọi chỉ biết kiểu interface, còn cơ chế runtime dispatch đến implementation được gắn vào. Vì vậy, hướng gọi lúc chạy có thể từ ứng dụng ra adapter, trong khi hướng phụ thuộc mã nguồn của adapter lại trỏ vào hợp đồng do ứng dụng định nghĩa.
+The second diagram expresses polymorphism: the caller knows only the interface type, while the runtime mechanism dispatches to the wired implementation. Therefore, the runtime call direction can flow from application out to the adapter, while the adapter's source-code dependency points inward to the contract defined by application.
 
-## 4. Không phải interface nào cũng do consumer định nghĩa
+## 4. Not Every Interface Is Defined by the Consumer
 
-Quy tắc “bên sử dụng sở hữu interface” rất hữu ích khi thiết kế port cho nhu cầu nội bộ, nhưng không phải luật tuyệt đối. Có trường hợp interface là hợp đồng công khai mà module cung cấp chủ động cam kết với nhiều bên sử dụng. Khi đó, **bên cung cấp có thể sở hữu hợp đồng**.
+The rule "the consumer owns the interface" is very helpful when designing ports for internal needs, yet it is not an absolute law. There are cases where an interface is a public contract that a providing module intentionally commits to for multiple consumers. In such cases, **the provider may own the contract**.
 
-Ví dụ, module `identity` công bố khả năng xác thực token cho nhiều module khác. Interface `TokenVerifier` có thể là một phần API công khai của module identity vì module này chịu trách nhiệm định nghĩa ý nghĩa, bảo mật, phiên bản và cam kết hỗ trợ của API đó. Các module gọi phụ thuộc vào API công khai này, còn implementation cụ thể có thể thay đổi bên trong module identity.
+For instance, an `identity` module publishes token verification capability to multiple other modules. A `TokenVerifier` interface can be part of the identity module's public API because that module is responsible for defining the semantics, security, versioning, and support commitments of that API. Calling modules depend on this public API, while the concrete implementation can change inside the identity module.
 
-Một số câu hỏi giúp xác định bên sở hữu:
+Several questions help determine ownership:
 
-| Câu hỏi | Gợi ý về quyền sở hữu |
+| Question | Ownership Hint |
 |---|---|
-| Ai quyết định phương thức nào cần có để hoàn thành ca sử dụng? | Consumer thường sở hữu port nhu cầu |
-| Ai định nghĩa ý nghĩa, bảo mật, phiên bản và cam kết của năng lực được công bố? | Provider thường sở hữu public API |
-| Interface có chứa thuật ngữ riêng của một ca sử dụng hay quy tắc riêng của một module? | Thường nên đặt gần module sở hữu ngôn ngữ đó |
-| Nhiều consumer có nhu cầu khác nhau nhưng đang dùng chung một interface rất rộng? | Cân nhắc tách thành các port nhỏ do từng consumer sở hữu |
-| Hợp đồng được chia sẻ giữa nhiều module độc lập và có vòng đời phát hành riêng? | Có thể cần một module contract/shared API được quản trị rõ |
+| Who decides which methods are needed to complete the use case? | Consumer usually owns the need port |
+| Who defines the semantics, security, versioning, and commitments of the published capability? | Provider usually owns the public API |
+| Does the interface contain terminology specific to one use case or rules specific to one module? | Usually should be placed near the module owning that language |
+| Do multiple consumers have different needs yet share a very broad interface? | Consider splitting into small ports owned by each consumer |
+| Is the contract shared across multiple independent modules with separate release lifecycles? | May need a well-governed contract/shared API module |
 
-Điều quan trọng là quyền sở hữu hợp đồng phải rõ. Nếu provider thay đổi interface theo nhu cầu nội bộ của mình và làm nhiều consumer bị ảnh hưởng, đó là một kiểu phụ thuộc cần cân nhắc. Nếu consumer tự định nghĩa một interface nhưng đưa các chi tiết riêng của provider vào chữ ký, sự đảo ngược chỉ tồn tại trên danh nghĩa.
+What matters is that contract ownership is clear. If a provider alters an interface to suit its internal needs and breaks multiple consumers, that is a dependency trade-off to weigh. If a consumer defines an interface itself yet puts provider-specific details into the signature, the inversion exists only in name.
 
-## 5. Đặt interface và implementation ở đâu trong cấu trúc package?
+## 5. Where Should Interfaces and Implementations Live in Package Structure?
 
-Với một ứng dụng phân tầng áp dụng dependency inversion, cấu trúc đơn giản có thể như sau:
+For a layered application applying dependency inversion, a simple structure might look like this:
 
 ```text
 com.example.orders
@@ -175,9 +175,9 @@ com.example.orders
     └── OrderConfiguration.java
 ```
 
-Đây chỉ là một cách tổ chức. Một nhóm có thể đặt port trong package `domain.repository`, `application.port.out` hoặc package khác nếu phù hợp với ranh giới module. Hãy dựa vào ý nghĩa và bên sở hữu hợp đồng, không chỉ dựa vào tên thư mục.
+This is only one way of organizing. A team may place ports in `domain.repository`, `application.port.out`, or another package if it fits module boundaries. Base the placement on semantics and contract ownership, not solely on folder names.
 
-Ví dụ adapter dùng Spring Data JPA:
+Example adapter using Spring Data JPA:
 
 ```java
 @Repository
@@ -199,25 +199,25 @@ class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-`SpringDataOrderJpaRepository`, entity JPA và mapper thuộc chi tiết hạ tầng. Chúng không cần xuất hiện trong chữ ký `OrderRepository` mà tầng ứng dụng sử dụng. Adapter chuyển đổi giữa mô hình lưu trữ và mô hình mà bên gọi hiểu.
+`SpringDataOrderJpaRepository`, JPA entities, and mappers belong to infrastructure details. They do not need to appear in the `OrderRepository` signatures used by the application layer. The adapter translates between the storage model and the model understood by the caller.
 
-Trong một ứng dụng nhỏ dùng Spring Data JPA trực tiếp, có thể để service phụ thuộc vào một interface repository nằm trong package data access và interface đó mở rộng `JpaRepository`. Cách này đơn giản và hợp lý nếu nhóm chấp nhận tầng ứng dụng phụ thuộc Spring Data. Nếu mục tiêu là giữ tầng ứng dụng độc lập với ORM, hãy định nghĩa port riêng với chữ ký thuộc về ứng dụng hoặc miền và đặt adapter chuyển đổi ở hạ tầng. Quyết định phụ thuộc vào mức độ cách ly cần thiết, quy mô và chi phí bảo trì.
+In a small application using Spring Data JPA directly, a service can depend on a repository interface in the data access package that extends `JpaRepository`. This approach is simple and reasonable if the team accepts the application layer depending on Spring Data. If the goal is keeping the application layer independent of the ORM, define a separate port with application- or domain-owned signatures and place a translating adapter in infrastructure. The decision depends on required isolation, scale, and maintenance cost.
 
-## 6. Đừng để hợp đồng làm rò rỉ chi tiết implementation
+## 6. Do Not Let Contracts Leak Implementation Details
 
-Một interface có thể mang tên trung lập nhưng vẫn làm lộ công nghệ qua chữ ký. Ví dụ:
+An interface can bear a neutral name yet still expose technology through its signatures. For example:
 
 ```java
-// Hợp đồng bị gắn với chi tiết ORM.
+// Contract coupled to ORM details.
 public interface CustomerStore {
     JpaRepository<CustomerJpaEntity, UUID> repository();
     EntityManager entityManager();
 }
 ```
 
-Tầng ứng dụng sử dụng interface này vẫn phải biết Spring Data JPA và JPA. Việc bọc một implementation bằng interface không tự động đảo ngược phụ thuộc nếu kiểu dữ liệu và hợp đồng vẫn thuộc về chi tiết hạ tầng.
+An application layer using this interface still must know Spring Data JPA and JPA. Wrapping an implementation with an interface does not automatically invert dependencies if data types and contracts still belong to infrastructure details.
 
-Một hợp đồng phù hợp hơn có thể trả kiểu mà bên gọi hiểu:
+A better contract can return types understood by the caller:
 
 ```java
 public interface CustomerLookup {
@@ -231,23 +231,23 @@ public record CustomerProfile(
 ) {}
 ```
 
-`CustomerProfile` có thể là DTO do application sở hữu nếu chỉ phục vụ một ca sử dụng đọc; nếu nó là khái niệm miền có ý nghĩa và quy tắc riêng, có thể dùng kiểu miền tương ứng. Không nên biến mọi projection thành value object hoặc entity nếu chúng chỉ là dữ liệu phục vụ truy vấn.
+`CustomerProfile` can be an application-owned DTO if it serves only a read use case; if it is a meaningful domain concept with its own rules, a corresponding domain type can be used. Do not turn every projection into a value object or entity if it is merely query data.
 
-Một hợp đồng tốt thường có các đặc điểm:
+A good contract typically has these traits:
 
-- Dùng thuật ngữ của bên sở hữu nhu cầu hoặc API công khai.
-- Chỉ cung cấp những thao tác thực sự cần thiết.
-- Không trả về `Connection`, `ResultSet`, `EntityManager`, `Session`, kiểu của ORM hoặc DTO riêng của nhà cung cấp.
-- Nêu rõ ý nghĩa lỗi, kết quả rỗng, tính nhất quán và các điều kiện cần thiết khác.
-- Có thể được thực thi bởi nhiều implementation mà consumer không phải thay đổi.
+- Uses the terminology of the need owner or public API.
+- Provides only the operations genuinely required.
+- Does not return `Connection`, `ResultSet`, `EntityManager`, `Session`, ORM types, or provider-specific DTOs.
+- Clearly states error semantics, empty results, consistency, and other necessary conditions.
+- Can be fulfilled by multiple implementations without requiring consumer changes.
 
-Đặc biệt, không nên tạo một `GenericRepository<T, ID>` với hàng loạt thao tác mà mọi module phải dùng dù không cần. Những phương thức như `save`, `find`, `delete` có thể hữu ích, nhưng hợp đồng nghiệp vụ đôi khi cần những thao tác có ý nghĩa cụ thể hơn như `findOpenOrdersForCustomer` hoặc `reserveInventory`. Chọn mức trừu tượng theo nhu cầu thật.
+In particular, avoid creating a `GenericRepository<T, ID>` with dozens of operations that every module must depend on even when unneeded. Methods such as `save`, `find`, and `delete` can be helpful, yet business contracts sometimes need more specific, meaningful operations such as `findOpenOrdersForCustomer` or `reserveInventory`. Choose the abstraction level according to real needs.
 
-## 7. Lắp ráp implementation tại composition root
+## 7. Wiring Implementations at the Composition Root
 
-Khi consumer chỉ phụ thuộc vào interface, ứng dụng vẫn cần một nơi chọn implementation cụ thể. Nơi đó thường được gọi là **composition root**: điểm khởi tạo và nối các thành phần của ứng dụng.
+When consumers depend only on interfaces, the application still needs a place to select concrete implementations. That place is typically called the **composition root**: the initialization and wiring point for application components.
 
-Với Spring, composition root có thể được thể hiện bằng cấu hình `@Configuration` và các bean:
+With Spring, the composition root can be expressed via `@Configuration` classes and beans:
 
 ```java
 @Configuration
@@ -267,11 +267,11 @@ class OrderConfiguration {
 }
 ```
 
-Spring có thể tiêm bean `OrderRepository` vào `PlaceOrderService` thông qua constructor. Có hai cách đăng ký adapter: khai báo bean tường minh trong cấu hình như ví dụ trên, hoặc đánh dấu adapter bằng `@Repository`/`@Component` để component scanning đăng ký. Hãy chọn một cách cho cùng một adapter; nếu vừa dùng `@Bean` vừa component-scan chính lớp đó, ứng dụng có thể có hai bean cùng implement một port. Khi chỉ có một implementation phù hợp, Spring có thể tự giải quyết dependency; cấu hình tường minh hữu ích khi có nhiều implementation hoặc khi muốn nhìn rõ quyết định lắp ráp.
+Spring can inject the `OrderRepository` bean into `PlaceOrderService` through the constructor. There are two ways to register an adapter: declaring the bean explicitly in configuration as shown above, or annotating the adapter with `@Repository`/`@Component` so component scanning registers it. Choose one approach for a given adapter; if you both use `@Bean` and component-scan the same class, the application may end up with two beans implementing the same port. When only one matching implementation exists, Spring can resolve the dependency automatically; explicit configuration is useful when multiple implementations exist or when you want wiring decisions clearly visible.
 
-Nếu có hai adapter cùng implement một port, ví dụ `JpaOrderRepositoryAdapter` và `InMemoryOrderRepositoryAdapter`, cần xác định bean nào được dùng. Có thể chọn bằng `@Qualifier`, `@Primary`, profile hoặc cấu hình theo môi trường. Đừng để việc chọn implementation phụ thuộc vào thứ tự quét package hoặc một quy tắc ngầm khó nhận biết.
+If two adapters implement the same port, such as `JpaOrderRepositoryAdapter` and `InMemoryOrderRepositoryAdapter`, you must specify which bean is used. You can select via `@Qualifier`, `@Primary`, profiles, or environment-based configuration. Do not let implementation selection depend on package scan order or an obscure implicit rule.
 
-### Ví dụ chọn adapter theo môi trường
+### Example Selecting Adapters by Environment
 
 ```java
 @Configuration
@@ -291,11 +291,11 @@ class ExchangeRateConfiguration {
 }
 ```
 
-Ví dụ minh họa cấu hình hai implementation khác nhau. Cần bảo đảm profile được kích hoạt đúng ở môi trường chạy; không nên dùng profile test như cơ chế giả lập dữ liệu trong production. Với các lựa chọn phức tạp hơn, có thể dùng factory hoặc cấu hình triển khai riêng.
+The example illustrates configuring two different implementations. Ensure the proper profile is activated in the runtime environment; do not use a test profile as a mechanism for faking data in production. For more complex selections, a factory or dedicated deployment configuration can be used.
 
-## 8. Interface giúp kiểm thử nhưng không chỉ để mock
+## 8. Interfaces Aid Testing, Not Just Mocking
 
-Khi consumer phụ thuộc vào port, bài kiểm thử có thể thay adapter thật bằng một implementation giả có hành vi xác định. Điều này giúp kiểm thử logic ứng dụng mà không cần database hoặc dịch vụ mạng.
+When consumers depend on a port, tests can swap the real adapter with a fake implementation having deterministic behavior. This allows testing application logic without needing a database or network service.
 
 ```java
 final class InMemoryOrderRepository implements OrderRepository {
@@ -313,15 +313,15 @@ final class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Test có thể khởi tạo `PlaceOrderService` với repository trong bộ nhớ, gọi ca sử dụng và xác minh hành vi. Một kiểm thử tích hợp riêng dùng `JpaOrderRepositoryAdapter` và database thử nghiệm để xác minh ánh xạ, truy vấn và transaction. Nhờ vậy, kiểm thử tập trung đúng ranh giới.
+Tests can instantiate `PlaceOrderService` with the in-memory repository, invoke the use case, and verify behavior. A separate integration test uses `JpaOrderRepositoryAdapter` and a test database to verify mappings, queries, and transactions. Thus, tests focus on the right boundaries.
 
-Tuy nhiên, không nên tạo interface cho mọi class chỉ để có thể mock. Nếu một lớp là chi tiết nội bộ ổn định, chỉ có một consumer và không có lý do cách ly công nghệ, constructor injection bằng concrete class có thể đủ. Interface có ích khi nó thể hiện hợp đồng có ý nghĩa, ranh giới module, khả năng thay thế hoặc một điểm kiểm soát phụ thuộc cần thiết. Mock không nên trở thành mục tiêu duy nhất khiến kiến trúc phức tạp hơn.
+However, do not create interfaces for every class solely to enable mocking. If a class is a stable internal detail, has a single consumer, and has no reason for technology isolation, constructor injection with the concrete class may suffice. Interfaces are useful when they express meaningful contracts, module boundaries, substitutability, or a needed dependency control point. Mocking should not become the sole goal making the architecture overly complex.
 
-## 9. Khi nhiều consumer có nhu cầu khác nhau
+## 9. When Multiple Consumers Have Different Needs
 
-Một interface quá rộng thường xuất hiện khi nhiều consumer có mục đích khác nhau bị gom vào một hợp đồng chung. Ví dụ, `OrderRepository` có thể dần chứa các phương thức phục vụ màn hình báo cáo, xử lý thanh toán, tác vụ hết hạn và quản trị. Các consumer buộc phụ thuộc vào nhiều thao tác không cần thiết.
+An overly broad interface often arises when multiple consumers with different purposes are grouped into one shared contract. For instance, `OrderRepository` may gradually accumulate methods serving reporting screens, payment processing, expiration jobs, and administration. Consumers are forced to depend on many unneeded operations.
 
-Có thể tách port theo nhu cầu:
+Ports can be split by need:
 
 ```java
 public interface OrderWriter {
@@ -337,35 +337,35 @@ public interface ExpiredOrderQuery {
 }
 ```
 
-Một adapter có thể implement nhiều interface nếu các thao tác có cùng cơ chế và cùng quyền sở hữu phù hợp. Hoặc mỗi port có adapter riêng nếu cách truy vấn và vòng đời khác nhau. Tách interface không có nghĩa là phải tách thành nhiều dịch vụ triển khai hoặc nhiều database.
+One adapter can implement multiple interfaces if the operations share the same mechanism and appropriate ownership. Or each port can have its own adapter if querying styles and lifecycles differ. Splitting interfaces does not mean splitting into multiple deployable services or multiple databases.
 
-Hãy tránh tách quá sớm. Nếu chưa có nhu cầu khác biệt, một port nhỏ, rõ ràng có thể dễ hiểu hơn ba interface gần như giống hệt nhau. Chỉ tách khi trách nhiệm, quyền thay đổi hoặc consumer thực sự khác nhau.
+Avoid splitting too early. When differing needs do not yet exist, one small, clear port can be easier to understand than three nearly identical interfaces. Split only when responsibilities, change reasons, or consumers genuinely differ.
 
-## 10. Những dấu hiệu cho thấy vị trí phụ thuộc đang sai
+## 10. Signs That Dependency Placement Is Wrong
 
-- Tầng ứng dụng import `org.springframework.data`, `jakarta.persistence`, driver JDBC hoặc kiểu DTO của dịch vụ bên ngoài chỉ để thực hiện quy tắc nghiệp vụ.
-- Một interface được đặt ở tầng dữ liệu nhưng tầng ứng dụng phải phụ thuộc vào package dữ liệu để gọi nó, trong khi mục tiêu kiến trúc là để tầng trong độc lập với hạ tầng.
-- Implementation chứa logic quyết định chính sách nghiệp vụ vì interface không diễn đạt đủ hợp đồng hoặc consumer đẩy quy tắc sang adapter.
-- Interface có nhiều phương thức mà phần lớn consumer không dùng, khiến thay đổi nhỏ ảnh hưởng nhiều module.
-- Có nhiều implementation nhưng không ai xác định rõ cách chọn bean lúc chạy.
-- Một package `common` hoặc `shared` chứa mọi interface chỉ vì nhiều module cùng import, không có chủ sở hữu hoặc chính sách phiên bản rõ ràng.
-- Interface chỉ đổi tên một concrete class, không tạo ra hợp đồng ổn định hay điểm thay thế có ý nghĩa.
+- The application layer imports `org.springframework.data`, `jakarta.persistence`, JDBC drivers, or external service DTOs merely to execute business rules.
+- An interface is placed in the data layer, yet the application layer must depend on the data package to call it, while the architectural goal is keeping inner layers independent of infrastructure.
+- Implementations contain business-policy decision logic because the interface fails to express the full contract or consumers push rules into adapters.
+- Interfaces have many methods unused by most consumers, causing small changes to affect multiple modules.
+- Multiple implementations exist without anyone clearly specifying how beans are selected at runtime.
+- A `common` or `shared` package holds every interface merely because multiple modules import it, with no clear owner or versioning policy.
+- Interfaces merely rename a concrete class, creating neither a stable contract nor a meaningful point of substitution.
 
-Khi gặp các dấu hiệu này, hãy xem lại ai cần khả năng đó, ai có quyền quyết định hợp đồng và bên nào chịu trách nhiệm thay đổi nó. Sau đó di chuyển hoặc thu gọn hợp đồng sao cho hướng phụ thuộc phản ánh đúng quyền sở hữu.
+When encountering these signs, review who needs the capability, who holds authority over the contract, and which side is responsible for changing it. Then move or narrow contracts so dependency direction reflects true ownership.
 
-## 11. Quy trình quyết định vị trí interface và implementation
+## 11. Process for Deciding Interface and Implementation Placement
 
-Khi thêm một dependency mới, có thể đi qua các câu hỏi sau:
+When adding a new dependency, you can walk through these questions:
 
-1. **Xác định consumer:** thành phần nào cần gọi khả năng này để hoàn thành trách nhiệm của nó?
-2. **Mô tả nhu cầu bằng ngôn ngữ của consumer:** consumer cần thao tác gì và cần nhận kết quả ở dạng nào?
-3. **Xác định chủ sở hữu hợp đồng:** đây là port riêng của consumer hay API công khai do provider quản trị?
-4. **Đặt interface ở ranh giới phù hợp:** thường gần consumer đối với port; ở module cung cấp đối với public API. Tránh đặt hợp đồng vào package chỉ vì implementation đã nằm ở đó.
-5. **Đặt implementation gần chi tiết cần dùng:** adapter JDBC/JPA ở hạ tầng dữ liệu, HTTP adapter ở tích hợp ngoài, implementation trong bộ nhớ ở test hoặc môi trường phù hợp.
-6. **Giữ kiểu dữ liệu qua ranh giới ổn định:** dùng kiểu của miền hoặc application, tránh để lộ thư viện và DTO riêng của adapter.
-7. **Lắp ráp tại composition root:** cấu hình bean, qualifier, profile hoặc factory để lựa chọn implementation rõ ràng.
-8. **Kiểm thử hai phía:** unit test consumer với fake, integration test adapter với công nghệ thật và kiểm tra quy tắc phụ thuộc nếu cần.
+1. **Identify the consumer:** which component needs to invoke this capability to fulfill its responsibility?
+2. **Describe the need in the consumer's language:** which operations does the consumer need, and in what shape should it receive results?
+3. **Determine contract ownership:** is this a consumer-specific port or a public API governed by a provider?
+4. **Place the interface at the right boundary:** typically near the consumer for ports; in the providing module for public APIs. Avoid placing a contract in a package merely because an implementation already lives there.
+5. **Place the implementation near the required technical details:** JDBC/JPA adapters in data infrastructure, HTTP adapters in external integrations, in-memory implementations in tests or appropriate environments.
+6. **Keep data types across boundaries stable:** use domain or application types, avoiding exposing libraries and adapter-specific DTOs.
+7. **Wire at the composition root:** configure beans, qualifiers, profiles, or factories to make implementation selection explicit.
+8. **Test both sides:** unit test the consumer with fakes, integration test the adapter against real technology, and check dependency rules if needed.
 
-Không có một sơ đồ package hoặc số lượng interface bắt buộc cho mọi ứng dụng. Một hệ thống CRUD nhỏ có thể để service gọi trực tiếp Spring Data repository và chấp nhận phụ thuộc framework. Một hệ thống có miền nghiệp vụ quan trọng, nhiều adapter hoặc yêu cầu thay thế hạ tầng có thể hưởng lợi từ port do application/domain sở hữu và adapter ở ngoài. Chọn mức cách ly tương xứng với nhu cầu, nhưng phải biết rõ hợp đồng thuộc về ai và vì sao.
+There is no mandatory package layout or interface count for every application. A small CRUD system can let services call Spring Data repositories directly and accept the framework dependency. A system with an important business domain, multiple adapters, or infrastructure swap requirements can benefit from application/domain-owned ports and outer adapters. Choose an isolation level proportionate to need, while knowing clearly who owns each contract and why.
 
-Khi interface phản ánh đúng nhu cầu hoặc năng lực được công bố, implementation nằm ở nơi hiểu chi tiết kỹ thuật, và composition root chịu trách nhiệm nối chúng, các tầng có thể thay đổi độc lập hơn. Hướng phụ thuộc khi đó trở thành quyết định có chủ đích, giúp kiến trúc dễ kiểm thử, dễ thay thế và dễ giải thích cho cả nhóm phát triển.
+When interfaces accurately reflect needs or published capabilities, implementations live where technical details are understood, and the composition root takes responsibility for connecting them, layers can evolve more independently. Dependency direction then becomes a deliberate decision, making the architecture easier to test, swap, and explain to the entire development team.

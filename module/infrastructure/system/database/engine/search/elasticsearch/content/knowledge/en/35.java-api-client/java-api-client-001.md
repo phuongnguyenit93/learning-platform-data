@@ -1,112 +1,112 @@
-# Chọn Java API Client và đối chiếu tương thích với Elasticsearch
+# Choosing a Java API Client and Checking Compatibility with Elasticsearch
 
-Ứng dụng Java cần một client phù hợp với phiên bản Elasticsearch server, Java runtime và cách ứng dụng truy cập dữ liệu. Chọn đúng client giúp tránh lỗi dependency, lỗi API khi nâng cấp và khác biệt giữa transport cũ với transport mới.
+Java applications need a client that matches the Elasticsearch server version, Java runtime, and how the application accesses data. Choosing the right client prevents dependency conflicts, API errors during upgrades, and differences between legacy and new transports.
 
-Với ứng dụng Java mới cần gọi trực tiếp Elasticsearch, lựa chọn mặc định là **Elasticsearch Java API Client** với artifact `co.elastic.clients:elasticsearch-java`. Đây là client chính thức, cung cấp request/response có kiểu dữ liệu, API đồng bộ và bất đồng bộ, cùng các builder để tạo Query DSL. Nếu ứng dụng dùng Spring Data repositories và entity mapping theo mô hình Spring, hãy chọn Spring Data Elasticsearch theo release train tương thích.
+For new Java applications that need to call Elasticsearch directly, the default choice is the **Elasticsearch Java API Client** with the artifact `co.elastic.clients:elasticsearch-java`. This is the official client, providing strongly typed requests/responses, synchronous and asynchronous APIs, and builders to construct Query DSL. If an application uses Spring Data repositories and entity mapping following the Spring model, choose Spring Data Elasticsearch according to a compatible release train.
 
-## 1. Phân biệt các lựa chọn Java
+## 1. Distinguishing Java Options
 
-| Lựa chọn | Vai trò | Khi nên dùng |
+| Option | Role | When to use |
 |---|---|---|
-| Elasticsearch Java API Client | Client cấp cao, strongly typed, được sinh từ API specification của Elasticsearch | Ứng dụng Java mới hoặc ứng dụng đang thay client cũ |
-| REST 5 Client | HTTP transport cấp thấp dựa trên Apache HttpClient 5, được Java API Client sử dụng mặc định ở nhánh mới | Transport mặc định cho Java API Client hiện hành |
-| Legacy REST Client | HTTP transport cấp thấp dựa trên Apache HttpClient 4 | Ứng dụng cũ có cấu hình transport tùy biến và cần thời gian chuyển đổi |
-| Java High Level REST Client (HLRC) | Client cấp cao thế hệ trước | Chỉ duy trì hệ thống cũ trong lúc migrate; đã deprecated |
-| Spring Data Elasticsearch | Abstraction của Spring với repository, entity mapping và ElasticsearchOperations | Ứng dụng Spring cần tích hợp persistence theo phong cách Spring Data |
+| Elasticsearch Java API Client | High-level, strongly typed client generated from the Elasticsearch API specification | New Java applications or applications replacing an older client |
+| REST 5 Client | Low-level HTTP transport based on Apache HttpClient 5, used by default by the Java API Client in newer branches | Default transport for the current Java API Client |
+| Legacy REST Client | Low-level HTTP transport based on Apache HttpClient 4 | Legacy applications with custom transport configuration that need transition time |
+| Java High Level REST Client (HLRC) | Previous-generation high-level client | Only for maintaining legacy systems during migration; deprecated |
+| Spring Data Elasticsearch | Spring abstraction with repositories, entity mapping, and `ElasticsearchOperations` | Spring applications needing Spring Data-style persistence integration |
 
-Java API Client và REST 5 Client không phải hai thư viện cạnh tranh nhau. Java API Client cung cấp các API Elasticsearch có kiểu dữ liệu; REST 5 Client đảm nhiệm kết nối HTTP, connection pool, TLS, load balancing và các chức năng transport. Trong cấu hình mặc định, ứng dụng chỉ cần khai báo dependency Java API Client.
+The Java API Client and REST 5 Client are not competing libraries. The Java API Client provides typed Elasticsearch APIs; the REST 5 Client handles HTTP connections, connection pooling, TLS, load balancing, and transport functions. In the default configuration, the application only needs to declare the Java API Client dependency.
 
-### Java API Client so với HLRC
+### Java API Client vs. HLRC
 
-Java API Client là thế hệ client chính thức hiện tại. Nó được sinh từ đặc tả API của Elasticsearch và cung cấp các kiểu dữ liệu tương ứng với request/response. HLRC đã deprecated từ Elasticsearch 7.15 để nhường chỗ cho Java API Client.
+The Java API Client is the current official client generation. It is generated from the Elasticsearch API specification and provides typed classes corresponding to requests/responses. HLRC has been deprecated since Elasticsearch 7.15 in favor of the Java API Client.
 
-| Tiêu chí | Java API Client | HLRC |
+| Criterion | Java API Client | HLRC |
 |---|---|---|
-| Trạng thái | Client chính thức hiện hành | Deprecated |
-| Kiểu dữ liệu | Strongly typed theo API specification | Bộ request/response cấp cao của thế hệ trước |
-| Cách tạo request | Fluent builder và lambda | Các class request chuyên biệt |
-| API mới | Được cập nhật theo release client | Không phải lựa chọn cho API mới |
-| Migration | Nên dùng cho phát triển mới | Lập kế hoạch chuyển đổi |
+| Status | Current official client | Deprecated |
+| Data types | Strongly typed per API specification | Previous-generation high-level request/response set |
+| Request construction | Fluent builders and lambdas | Dedicated request classes |
+| New APIs | Updated with client releases | Not an option for new APIs |
+| Migration | Recommended for new development | Plan migration away from it |
 
-Không nên đồng thời duy trì hai client cấp cao chỉ vì chúng cùng có thể gọi Elasticsearch. Việc dùng nhiều thế hệ client trong một ứng dụng làm tăng dependency, cấu hình transport và chi phí bảo trì.
+Do not maintain two high-level clients simultaneously just because both can call Elasticsearch. Using multiple client generations in one application increases dependencies, transport configurations, and maintenance overhead.
 
-### Java API Client so với Spring Data Elasticsearch
+### Java API Client vs. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp lớp abstraction cao hơn, phù hợp khi ứng dụng muốn dùng repository, entity annotation, converter và ElasticsearchOperations. Java API Client phù hợp khi cần kiểm soát trực tiếp các Elasticsearch API, truy vấn đặc thù hoặc các tính năng mới chưa được abstraction của framework bao phủ.
+Spring Data Elasticsearch provides a higher-level abstraction, suitable when an application wants to use repositories, entity annotations, converters, and `ElasticsearchOperations`. The Java API Client is suitable when you need direct control over Elasticsearch APIs, specialized queries, or new features not yet covered by framework abstractions.
 
-Có thể dùng Java API Client trực tiếp trong ứng dụng Spring mà không bắt buộc dùng Spring Data. Ngược lại, khi dùng Spring Data Elasticsearch, hãy để release train của Spring Data quản lý bộ phiên bản liên quan và kiểm tra client được kéo vào qua dependency tree.
+You can use the Java API Client directly in a Spring application without having to use Spring Data. Conversely, when using Spring Data Elasticsearch, let the Spring Data release train manage the related version set and inspect the client pulled in via the dependency tree.
 
-## 2. Ma trận tương thích Java API Client và Elasticsearch
+## 2. Java API Client and Elasticsearch Compatibility Matrix
 
-Elastic phát hành Java API Client theo từng major/minor release của Elasticsearch; các patch release của client có thể được phát hành độc lập để sửa lỗi nhanh hơn.
+Elastic releases the Java API Client per Elasticsearch major/minor release; client patch releases may be published independently for faster bug fixes.
 
-Ma trận chính thức hiện hành của Java API Client:
+Current official matrix for the Java API Client:
 
-| Elasticsearch server | Nhánh Java API Client tương ứng | Ghi chú |
+| Elasticsearch server | Corresponding Java API Client branch | Notes |
 |---|---|---|
-| 8.x | 8.x | Nhánh 8.x hỗ trợ server đến 8.19 theo ma trận hiện hành |
-| 9.x | 9.x | Dùng nhánh 9.x cho server 9.x |
-| main / development | main | Dành cho phát triển và kiểm thử nhánh tương lai |
+| 8.x | 8.x | The 8.x branch supports servers up to 8.19 per the current matrix |
+| 9.x | 9.x | Use the 9.x branch for 9.x servers |
+| main / development | main | For developing and testing future branches |
 
-Với production, hãy chọn client cùng major với server theo ma trận chính thức. Không suy ra rằng client thuộc major khác sẽ được hỗ trợ chỉ vì một số REST API có cơ chế tương thích định dạng.
+For production, choose a client in the same major version as the server according to the official matrix. Do not assume a client from a different major version will be supported simply because some REST APIs have format compatibility mechanisms.
 
-### Forward compatibility trong cùng major
+### Forward compatibility within the same major version
 
-Java API Client có chính sách forward compatibility: client hỗ trợ giao tiếp với các minor version Elasticsearch bằng hoặc mới hơn mà không phá vỡ giao tiếp cơ bản. Ví dụ, client 8.12 có thể giao tiếp với server 8.13.
+The Java API Client has a forward compatibility policy: the client supports communicating with Elasticsearch minor versions equal to or newer than its own without breaking basic communication. For example, client 8.12 can communicate with server 8.13.
 
-Điều này **không có nghĩa** client cũ tự hiểu các API hoặc tính năng mới của server mới hơn. Nếu server 8.13 giới thiệu API mới, ứng dụng cần phiên bản Java API Client có đặc tả API 8.13 để dùng API đó bằng kiểu dữ liệu được sinh sẵn.
+This **does not mean** an older client automatically understands new APIs or features of a newer server. If server 8.13 introduces a new API, the application needs a Java API Client version containing the 8.13 API specification to use that API with pre-generated types.
 
-| Client | Server | Diễn giải |
+| Client | Server | Interpretation |
 |---|---|---|
-| 8.12 | 8.12 | Cùng minor; lựa chọn phù hợp |
-| 8.12 | 8.13 | Forward-compatible cho API đã biết; API mới của 8.13 cần client 8.13 |
-| 8.13 | 8.13 | Cùng minor; dùng được API của release tương ứng |
-| 8.13 | 8.12 | Không thuộc chiều forward compatibility được bảo đảm; không nên mặc định hỗ trợ |
+| 8.12 | 8.12 | Same minor; appropriate choice |
+| 8.12 | 8.13 | Forward-compatible for known APIs; new 8.13 APIs require client 8.13 |
+| 8.13 | 8.13 | Same minor; can use APIs of the corresponding release |
+| 8.13 | 8.12 | Not in the guaranteed forward compatibility direction; should not be assumed supported |
 
-### Quy tắc patch version
+### Patch version rules
 
-Trong cùng major/minor, Elastic nêu rõ ví dụ: Java client 8.13.x tương thích với Elasticsearch server 8.13.y khi y lớn hơn hoặc bằng x.
+Within the same major/minor, Elastic explicitly states the example: Java client 8.13.x is compatible with Elasticsearch server 8.13.y when y is greater than or equal to x.
 
-Ví dụ:
+For example:
 
-- Client 8.13.2 với server 8.13.2: phù hợp.
-- Client 8.13.2 với server 8.13.5: phù hợp theo quy tắc patch.
-- Client 8.13.5 với server 8.13.2: không nằm trong cam kết patch compatibility được nêu.
+- Client 8.13.2 with server 8.13.2: compatible.
+- Client 8.13.2 with server 8.13.5: compatible per the patch rule.
+- Client 8.13.5 with server 8.13.2: not covered by the stated patch compatibility guarantee.
 
-Patch client và patch server không nhất thiết được phát hành cùng ngày. Không cần ép hai patch number giống nhau; hãy chọn patch client đã phát hành và đáp ứng quy tắc tương thích với server, đồng thời đọc release notes của client.
+Client patches and server patches are not necessarily released on the same day. There is no need to force both patch numbers to be identical; pick a released client patch that satisfies the compatibility rule with the server, and read the client release notes.
 
-### Giới hạn của cam kết tương thích
+### Limits of the compatibility guarantee
 
-Chính sách tương thích ngược của Elasticsearch language clients chỉ áp dụng cho các bản phân phối Elasticsearch mặc định và không có bảo đảm. Nếu kết nối tới một distribution khác, fork hoặc dịch vụ tương thích giao thức, cần kiểm tra ma trận tương thích do nhà cung cấp đó công bố.
+The backward compatibility policy for Elasticsearch language clients applies only to default Elasticsearch distributions and comes with no warranty. If connecting to another distribution, fork, or protocol-compatible service, check the compatibility matrix published by that provider.
 
-Trong một đợt nâng cấp major, Elastic khuyến nghị nâng server trước rồi nâng client sau vì forward compatibility cho phép ứng dụng tiếp tục giao tiếp trong giai đoạn chuyển đổi. Tuy nhiên, cần theo dõi hướng dẫn nâng cấp major và kiểm thử đúng phiên bản Java client, API compatibility mode, plugin và các endpoint mà ứng dụng sử dụng. Không coi đây là cam kết hỗ trợ vô thời hạn cho mọi cặp major version.
+During a major upgrade, Elastic recommends upgrading the server first and the client afterward because forward compatibility allows the application to keep communicating during the transition. However, follow the major upgrade guide and test the exact Java client version, API compatibility mode, plugins, and endpoints used by the application. Do not treat this as an indefinite support guarantee for arbitrary major version pairs.
 
-## 3. Đối chiếu Java runtime
+## 3. Checking the Java Runtime
 
-Phiên bản Java của ứng dụng là một ràng buộc độc lập với phiên bản Elasticsearch server.
+The application's Java version is a constraint independent of the Elasticsearch server version.
 
-| Java API Client | Java runtime tối thiểu | Hệ quả khi chọn |
+| Java API Client | Minimum Java runtime | Consequence when choosing |
 |---|---|---|
-| 8.x | Java 8 theo baseline của các bản trước 9.0 | Có thể phù hợp với ứng dụng còn chạy Java 8 nếu dùng server/client trong ma trận 8.x |
-| 9.x | Java 17 | Ứng dụng phải chạy trên Java 17 trở lên |
+| 8.x | Java 8 per the pre-9.0 baseline | Can fit applications still running Java 8 if using server/client in the 8.x matrix |
+| 9.x | Java 17 | Application must run on Java 17 or higher |
 
-Từ Java API Client 9.0, yêu cầu Java tối thiểu tăng từ Java 8 lên Java 17. Nếu ứng dụng chưa thể nâng runtime lên Java 17, không thể chỉ đổi dependency sang nhánh client 9.x; cần có kế hoạch nâng Java runtime hoặc tiếp tục dùng nhánh client được hỗ trợ với server hiện tại.
+Starting with Java API Client 9.0, the minimum Java requirement increased from Java 8 to Java 17. If the application cannot upgrade its runtime to Java 17 yet, you cannot simply change the dependency to the 9.x client branch; you must plan a Java runtime upgrade or continue using a supported client branch with the current server.
 
-Kiểm tra cả:
+Check all of the following:
 
-- JDK dùng để compile và JRE/JVM chạy production.
-- Maven/Gradle toolchain và target bytecode.
-- Phiên bản Spring Boot, Spring Framework và thư viện JSON.
-- Phiên bản Java trong container image hoặc môi trường triển khai.
-- Plugin/build agent trong CI có chạy đúng JDK mục tiêu hay không.
+- The JDK used to compile and the JRE/JVM running in production.
+- Maven/Gradle toolchain and target bytecode.
+- Spring Boot, Spring Framework, and JSON library versions.
+- The Java version in the container image or deployment environment.
+- Whether the CI plugin/build agent runs the target JDK.
 
-Một build thành công trên máy developer dùng Java 21 không chứng minh artifact sẽ chạy được trên container production dùng Java 11.
+A successful build on a developer machine using Java 21 does not prove the artifact will run on a production container using Java 11.
 
-## 4. Chọn dependency và transport
+## 4. Choosing Dependencies and Transport
 
 ### Gradle
 
-Ví dụ với nhánh Java API Client 9.x theo tài liệu cài đặt hiện hành:
+Example with the Java API Client 9.x branch per current installation documentation:
 
 ~~~groovy
 dependencies {
@@ -124,13 +124,13 @@ dependencies {
 </dependency>
 ~~~
 
-Số phiên bản trong ví dụ phản ánh phiên bản được dùng trong trang cài đặt chính thức tại thời điểm biên soạn. Khi tạo dự án thực tế, thay bằng patch release phù hợp với major/minor của server và Java runtime của ứng dụng.
+The version number in the examples reflects the version used on the official installation page at the time of writing. When creating a real project, replace it with a patch release compatible with your server's major/minor version and the application's Java runtime.
 
-Với client 9.x, REST 5 Client dựa trên Apache HttpClient 5 là transport mặc định và được khuyến nghị. Nó được đưa vào dependency Java API Client, vì vậy ứng dụng mới không cần khai báo thêm REST 5 Client chỉ để kết nối.
+With client 9.x, the REST 5 Client based on Apache HttpClient 5 is the default and recommended transport. It is included in the Java API Client dependency, so new applications do not need to declare REST 5 Client separately just to connect.
 
-### Khi cần giữ Legacy REST Client
+### When you need to keep the Legacy REST Client
 
-Ở nhánh 9.x, legacy REST Client đã trở thành dependency tùy chọn. Nếu ứng dụng nâng cấp từ 8.x nhưng vẫn cần dùng transport cũ, phải khai báo rõ dependency tương ứng và giữ version đồng bộ với Java API Client:
+In the 9.x branch, the legacy REST Client has become an optional dependency. If an application upgrades from 8.x but still needs to use the old transport, it must declare the corresponding dependency explicitly and keep its version synchronized with the Java API Client:
 
 ~~~groovy
 dependencies {
@@ -139,13 +139,13 @@ dependencies {
 }
 ~~~
 
-Đây là giải pháp chuyển tiếp cho ứng dụng có cấu hình transport tùy biến. Hãy ghi nhận lý do giữ transport cũ và lập kế hoạch chuyển sang REST 5 Client; tài liệu Elastic cảnh báo legacy transport có thể bị loại bỏ ở major release sau.
+This is a transitional solution for applications with custom transport configurations. Document the reason for keeping the legacy transport and plan to migrate to the REST 5 Client; Elastic documentation warns that the legacy transport may be removed in a future major release.
 
-### Quản lý version tập trung
+### Centralized version management
 
-Không rải version Elasticsearch client ở nhiều module. Dùng một property hoặc version catalog để nâng cấp nhất quán, sau đó kiểm tra dependency tree nhằm phát hiện các phiên bản REST client hoặc JSON mapper bị kéo vào không mong muốn.
+Do not scatter Elasticsearch client versions across multiple modules. Use a single property or version catalog to upgrade consistently, then inspect the dependency tree to catch unwanted transitive REST client or JSON mapper versions.
 
-Với Gradle, có thể dùng version catalog:
+With Gradle, you can use a version catalog:
 
 ~~~toml
 [versions]
@@ -155,7 +155,7 @@ elasticsearch-java = "9.5.0"
 elasticsearch-java = { module = "co.elastic.clients:elasticsearch-java", version.ref = "elasticsearch-java" }
 ~~~
 
-Trong module:
+In the module:
 
 ~~~kotlin
 dependencies {
@@ -163,13 +163,13 @@ dependencies {
 }
 ~~~
 
-Không dùng version động như `9.+` trong production build. Version cố định giúp CI và môi trường production sử dụng cùng dependency graph.
+Do not use dynamic versions like `9.+` in production builds. Pinned versions ensure CI and production environments use the same dependency graph.
 
-## 5. Kết nối an toàn với Elasticsearch
+## 5. Connecting Securely to Elasticsearch
 
-Elasticsearch self-managed thường bật xác thực và TLS theo cấu hình bảo mật mặc định. Ứng dụng phải dùng HTTPS và tin cậy CA certificate của cluster. Không tắt xác minh certificate chỉ để bỏ qua lỗi TLS.
+Self-managed Elasticsearch typically enables authentication and TLS under its default security configuration. Applications must use HTTPS and trust the cluster's CA certificate. Do not disable certificate verification just to bypass TLS errors.
 
-Ví dụ kết nối bằng API key và CA fingerprint với Java API Client 9.x:
+Example connecting with an API key and CA fingerprint using Java API Client 9.x:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -199,32 +199,32 @@ public final class ElasticsearchConnection {
 }
 ~~~
 
-Các biến môi trường được cấp từ secret manager hoặc cơ chế quản lý secret của nền tảng. Không commit API key, password, certificate private key hoặc fingerprint thuộc môi trường production vào source code.
+Environment variables are supplied from a secret manager or the platform's secret management mechanism. Do not commit production API keys, passwords, certificate private keys, or fingerprints into source code.
 
-Nếu dùng CA certificate file thay cho fingerprint, có thể tạo SSLContext bằng `TransportUtils.sslContextFromHttpCaCrt(...)`. Đảm bảo URL dùng `https://` và certificate chain được xác minh.
+If using a CA certificate file instead of a fingerprint, you can create an `SSLContext` using `TransportUtils.sslContextFromHttpCaCrt(...)`. Ensure the URL uses `https://` and the certificate chain is verified.
 
-### Chọn authentication phù hợp
+### Choosing the right authentication
 
-| Cơ chế | Khi dùng |
+| Mechanism | When to use |
 |---|---|
-| API key | Ứng dụng/service account cần quyền giới hạn theo index và thao tác |
-| Username/password | Tích hợp đơn giản hoặc môi trường đã quản lý user/role |
-| Bearer token | Tích hợp token từ Elasticsearch Token Service hoặc hệ thống xác thực phù hợp |
-| Client certificate (mTLS) | Hạ tầng yêu cầu xác thực client ở lớp TLS |
+| API key | Applications/service accounts needing permissions scoped by index and operation |
+| Username/password | Simple integrations or environments already managing users/roles |
+| Bearer token | Integrating tokens from the Elasticsearch Token Service or a compatible authentication system |
+| Client certificate (mTLS) | Infrastructure requiring client authentication at the TLS layer |
 
-Cấp quyền tối thiểu cho service account. Một ứng dụng chỉ cần ghi index không nên dùng tài khoản `elastic` có quyền quản trị toàn cluster.
+Grant least-privilege permissions to service accounts. An application that only needs to write to an index should not use the `elastic` superuser account with cluster-wide administrative privileges.
 
-## 6. Tạo client, sử dụng API và quản lý vòng đời
+## 6. Creating the Client, Using APIs, and Managing Lifecycle
 
-Java API Client có ba phần chính:
+The Java API Client has three main parts:
 
-1. **API client:** cung cấp các namespace và method có kiểu dữ liệu cho Elasticsearch API.
-2. **JSON mapper:** chuyển đổi giữa Java object và JSON; Jackson là lựa chọn mặc định phổ biến.
-3. **Transport:** xử lý HTTP, TLS, kết nối và các chi tiết giao tiếp mạng.
+1. **API client:** provides typed namespaces and methods for Elasticsearch APIs.
+2. **JSON mapper:** converts between Java objects and JSON; Jackson is the common default choice.
+3. **Transport:** handles HTTP, TLS, connections, and network communication details.
 
-Các client là immutable, stateless và thread-safe. Transport giữ network resources và cần được đóng khi ứng dụng dừng. Trong ứng dụng server, tạo client ở application lifecycle (singleton/bean) rồi tái sử dụng cho các request; không tạo một client mới cho từng HTTP request của ứng dụng.
+Clients are immutable, stateless, and thread-safe. The transport holds network resources and must be closed when the application stops. In server applications, create the client in the application lifecycle (singleton/bean) and reuse it across requests; do not create a new client for every HTTP request in the application.
 
-Ví dụ document model:
+Example document model:
 
 ~~~java
 public record Product(
@@ -234,7 +234,7 @@ public record Product(
 ) {}
 ~~~
 
-Tạo index và ghi document:
+Creating an index and writing a document:
 
 ~~~java
 Product product = new Product("bk-1", "City bike", 123.0);
@@ -252,7 +252,7 @@ var response = client.index(i -> i
 System.out.println("Indexed version: " + response.version());
 ~~~
 
-Đọc document:
+Reading a document:
 
 ~~~java
 var response = client.get(g -> g
@@ -267,7 +267,7 @@ if (response.found()) {
 }
 ~~~
 
-Tìm kiếm bằng typed query builder:
+Searching with a typed query builder:
 
 ~~~java
 var response = client.search(s -> s
@@ -289,129 +289,129 @@ response.hits().hits().forEach(hit -> {
 });
 ~~~
 
-Các ví dụ trên minh họa cấu trúc API. Trong ứng dụng thực tế, cần tạo index với mapping/settings phù hợp trước khi ghi document và xử lý các trường hợp lỗi như index không tồn tại, conflict, timeout, 429 hoặc lỗi mapping.
+The examples above illustrate the API structure. In a real application, create the index with appropriate mappings/settings before writing documents and handle error cases such as missing index, conflict, timeout, 429, or mapping errors.
 
-### Đóng client đúng cách
+### Closing the client properly
 
-Nếu tự tạo client/transport trong ứng dụng Java độc lập, hãy đóng client khi hoàn tất để giải phóng connection pool và thread của HTTP client. Nếu dùng dependency injection, quản lý việc đóng trong lifecycle của bean/container. Không đóng client sau từng thao tác vì client được thiết kế để dùng chung.
+If creating the client/transport manually in a standalone Java application, close the client when finished to release the HTTP client's connection pool and threads. If using dependency injection, manage closing within the bean/container lifecycle. Do not close the client after each operation because the client is designed to be shared.
 
-Builders có trạng thái mutable và không thread-safe. Tạo builder cho mỗi lần dựng request, gọi `build()` rồi bỏ builder; không lưu builder vào singleton để nhiều thread dùng chung.
+Builders have mutable state and are not thread-safe. Create a builder for each request construction, call `build()`, and discard the builder; do not store a builder in a singleton to share across multiple threads.
 
-## 7. Chọn Spring Data Elasticsearch theo release train
+## 7. Choosing Spring Data Elasticsearch by Release Train
 
-Spring Data Elasticsearch có lịch phát hành và compatibility matrix riêng. Không chọn phiên bản chỉ bằng cách nhìn version của Elasticsearch Java API Client transitive dependency.
+Spring Data Elasticsearch has its own release schedule and compatibility matrix. Do not choose a version merely by looking at the transitive dependency version of the Elasticsearch Java API Client.
 
-Bảng dưới đây trích các release train mới nhất trong tài liệu Spring Data Elasticsearch tại thời điểm biên soạn:
+The table below lists the latest release trains in the Spring Data Elasticsearch documentation at the time of writing:
 
-| Spring Data release train | Spring Data Elasticsearch | Elasticsearch được đối chiếu | Spring Framework |
+| Spring Data release train | Spring Data Elasticsearch | Referenced Elasticsearch | Spring Framework |
 |---|---|---|---|
 | 2026.1 | 6.2.x | 9.5.6 | 7.1.x |
 | 2026.0 | 6.1.x | 9.4.2 | 7.0.x |
 | 2025.1 | 6.0.x | 9.2.2 | 7.0.x |
 | 2025.0 | 5.5.x (out of maintenance) | 8.18.1 | 6.2.x |
 
-Đây là các version được dùng để xây dựng release train và ma trận tương thích, không phải lời khẳng định rằng mọi patch của các thành phần có thể hoán đổi tùy ý. Kiểm tra tài liệu release train, trạng thái maintenance và dependency management của Spring Boot trước khi chọn.
+These are the versions used to build the release train and compatibility matrix, not a claim that any patch of the components can be swapped arbitrarily. Check the release train documentation, maintenance status, and Spring Boot dependency management before choosing.
 
-### Khi nên dùng Spring Data
+### When to use Spring Data
 
-Chọn Spring Data Elasticsearch khi:
+Choose Spring Data Elasticsearch when:
 
-- Ứng dụng đã dùng Spring Data repositories và muốn mô hình persistence nhất quán.
-- Entity mapping, converter và repository abstraction đáp ứng được nhu cầu.
-- Nhóm phát triển muốn tích hợp sâu với Spring configuration và lifecycle.
+- The application already uses Spring Data repositories and wants a consistent persistence model.
+- Entity mapping, converters, and repository abstractions meet the requirements.
+- The team wants deep integration with Spring configuration and lifecycle.
 
-Chọn Java API Client trực tiếp khi:
+Choose the Java API Client directly when:
 
-- Cần sử dụng Elasticsearch API mới ngay khi client phát hành.
-- Cần điều khiển Query DSL hoặc request/response chi tiết.
-- Ứng dụng không dùng Spring Data hoặc không cần repository abstraction.
-- Muốn giảm lớp abstraction và theo dõi trực tiếp version của client.
+- You need to use new Elasticsearch APIs as soon as the client releases them.
+- You need fine-grained control over Query DSL or requests/responses.
+- The application does not use Spring Data or does not need repository abstractions.
+- You want to reduce abstraction layers and track the client version directly.
 
-Có thể dùng Java API Client bên trong một ứng dụng Spring Boot mà không dùng Spring Data. Khi dùng Spring Data, hãy ưu tiên các abstraction như `ElasticsearchOperations` nếu muốn tận dụng khả năng tương thích mà Spring Data công bố cho các phiên bản Elasticsearch sắp tới.
+You can use the Java API Client inside a Spring Boot application without using Spring Data. When using Spring Data, prefer abstractions like `ElasticsearchOperations` if you want to leverage the compatibility Spring Data announces for upcoming Elasticsearch versions.
 
-## 8. Kiểm tra tương thích khi nâng cấp Elasticsearch
+## 8. Checking Compatibility When Upgrading Elasticsearch
 
-Nâng cấp client và server là một thay đổi có thể ảnh hưởng đến compile-time API, JSON serialization, transport, authentication và hành vi request. Hãy thực hiện theo một quy trình có thể lặp lại.
+Upgrading client and server is a change that can affect compile-time APIs, JSON serialization, transport, authentication, and request behavior. Follow a repeatable process.
 
-### Bước 1: Ghi nhận baseline
+### Step 1: Record the baseline
 
-Lưu các thông tin:
+Save the following information:
 
-- Elasticsearch server version đầy đủ, ví dụ `8.19.x` hoặc `9.5.x`.
-- Distribution và môi trường triển khai.
-- Java runtime và target bytecode.
-- Java API Client, transport và JSON mapper version.
-- Spring Boot/Spring Data release train nếu có.
-- Các API, plugin, custom analyzer và tính năng mà ứng dụng đang sử dụng.
+- Full Elasticsearch server version, e.g. `8.19.x` or `9.5.x`.
+- Distribution and deployment environment.
+- Java runtime and target bytecode.
+- Java API Client, transport, and JSON mapper versions.
+- Spring Boot/Spring Data release train if applicable.
+- APIs, plugins, custom analyzers, and features currently used by the application.
 
-Có thể lấy version server qua:
+You can get the server version via:
 
 ~~~http
 GET /
 ~~~
 
-Trong Java API Client, `client.info()` trả về thông tin cluster, bao gồm version server.
+In the Java API Client, `client.info()` returns cluster information, including the server version.
 
-### Bước 2: Chọn nhánh client
+### Step 2: Choose the client branch
 
-- Server 8.x: chọn nhánh Java API Client 8.x trong compatibility matrix.
-- Server 9.x: chọn nhánh Java API Client 9.x.
-- Kiểm tra Java runtime: nhánh 9.x yêu cầu Java 17 trở lên.
-- Kiểm tra patch compatibility và chọn client patch phù hợp với server patch.
-- Nếu dùng Spring Data, chọn Spring Data release train trước, sau đó kiểm tra version Elasticsearch và Spring Framework mà train đó hỗ trợ.
+- Server 8.x: choose the 8.x Java API Client branch in the compatibility matrix.
+- Server 9.x: choose the 9.x Java API Client branch.
+- Check the Java runtime: the 9.x branch requires Java 17 or higher.
+- Check patch compatibility and choose a client patch compatible with the server patch.
+- If using Spring Data, pick the Spring Data release train first, then check the Elasticsearch and Spring Framework versions supported by that train.
 
-### Bước 3: Đọc release notes
+### Step 3: Read release notes
 
-Java API Client được sinh từ API specification. Các chỉnh sửa đặc tả có thể thay đổi kiểu dữ liệu, trường required/optional hoặc cấu trúc request/response. Một số thay đổi cần cập nhật code có thể xuất hiện cả trong patch hoặc minor release.
+The Java API Client is generated from the API specification. Specification edits can change data types, required/optional fields, or request/response structures. Some changes requiring code updates can appear even in patch or minor releases.
 
-Vì vậy, version compatibility ở mức giao thức không đồng nghĩa source code luôn tương thích nhị phân hoặc compile mà không cần sửa. Trước khi nâng version:
+Therefore, protocol-level version compatibility does not mean source code is always binary-compatible or compiles without changes. Before upgrading versions:
 
-- Đọc release notes của nhánh client mục tiêu.
-- Kiểm tra breaking changes và known issues.
-- Xem các API mà ứng dụng sử dụng có thay đổi type hoặc builder hay không.
-- Kiểm tra dependency tree sau khi nâng cấp.
-- Biên dịch và chạy integration tests.
+- Read the release notes of the target client branch.
+- Check breaking changes and known issues.
+- See if the APIs your application uses changed types or builders.
+- Inspect the dependency tree after upgrading.
+- Compile and run integration tests.
 
-### Bước 4: Kiểm thử trên server mục tiêu
+### Step 4: Test against the target server
 
-Một smoke test tối thiểu nên xác nhận:
+A minimal smoke test should verify:
 
-1. Kết nối HTTPS và xác thực thành công.
-2. Đọc thông tin server.
-3. Tạo hoặc kiểm tra index với mapping dự kiến.
-4. Index document và đọc lại theo ID.
-5. Chạy một truy vấn đại diện.
-6. Thử Bulk API nếu ứng dụng có ingest.
-7. Xử lý lỗi 400, 401/403, 404, 409, 429 và timeout theo yêu cầu.
-8. Đóng ứng dụng và xác nhận transport không để lại thread/connection.
+1. HTTPS connection and authentication succeed.
+2. Reading server info succeeds.
+3. Creating or checking an index with the expected mapping.
+4. Indexing a document and reading it back by ID.
+5. Running a representative query.
+6. Testing the Bulk API if the application ingests data.
+7. Handling 400, 401/403, 404, 409, 429, and timeout errors as required.
+8. Shutting down the application and confirming the transport leaves no dangling threads/connections.
 
-Nếu ứng dụng phải hỗ trợ nhiều server minor version, chạy cùng integration test suite trên từng phiên bản trong ma trận CI. Không chỉ test trên server mới nhất.
+If the application must support multiple server minor versions, run the same integration test suite on each version in the CI matrix. Do not test only on the latest server.
 
-### Bước 5: Nâng cấp theo thứ tự
+### Step 5: Upgrade in order
 
-Khi nâng Elasticsearch server, Elastic khuyến nghị nâng server trước rồi nâng client sau. Chính sách forward compatibility giúp client hiện tại tiếp tục giao tiếp trong giai đoạn server đã nâng cấp. Sau đó cập nhật client để sử dụng API mới và nhận các bản sửa lỗi.
+When upgrading the Elasticsearch server, Elastic recommends upgrading the server first and the client afterward. Forward compatibility allows the existing client to continue communicating while the server is already upgraded. Then update the client to use new APIs and receive bug fixes.
 
-Trong quá trình nâng major, thực hiện đầy đủ bước kiểm tra theo upgrade guide, REST API compatibility, plugin và client version. Không bỏ qua yêu cầu nâng Java runtime khi chuyển từ client 8.x sang 9.x.
+During a major upgrade, perform full checks according to the upgrade guide, REST API compatibility, plugins, and client version. Do not overlook the Java runtime upgrade requirement when moving from client 8.x to 9.x.
 
-## 9. Một số lỗi dependency và kết nối thường gặp
+## 9. Common Dependency and Connection Errors
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| UnsupportedClassVersionError | Runtime Java thấp hơn bytecode của client | Kiểm tra baseline Java; client 9.x cần Java 17+ |
-| NoClassDefFoundError: jakarta/json/spi/JsonProvider | Dependency JSON-P 1.x bị BOM/plugin ghi đè hoặc thiếu JSON-P 2.x | Kiểm tra dependency tree; bổ sung jakarta.json-api 2.1.3 khi đúng nguyên nhân |
-| NoClassDefFoundError liên quan org.apache.commons.logging.LogFactory | Thiếu dependency logging cần thiết trong một số cấu hình client 9.0.0 | Kiểm tra known issues và dependency graph; ưu tiên patch đã sửa |
-| TLS handshake hoặc PKIX path error | Client không tin cậy CA hoặc dùng sai endpoint/protocol | Cấu hình CA certificate/fingerprint và dùng HTTPS |
-| HTTP 401 | Credential hoặc API key không hợp lệ/hết hạn | Kiểm tra secret và authentication |
-| HTTP 403 | User/API key thiếu privilege | Cấp đúng quyền tối thiểu cho index/API cần dùng |
-| HTTP 404 | Index, alias hoặc endpoint không tồn tại | Kiểm tra tên index và API version |
-| HTTP 429 | Cluster đang quá tải hoặc từ chối request | Giảm concurrency, backoff và xử lý retry có kiểm soát |
-| Request timeout | Timeout quá ngắn, mạng chậm hoặc operation lâu | Phân biệt connect/socket/response/pool timeout; không retry mù quáng |
+| `UnsupportedClassVersionError` | Java runtime is older than the client bytecode | Check Java baseline; client 9.x requires Java 17+ |
+| `NoClassDefFoundError: jakarta/json/spi/JsonProvider` | JSON-P 1.x dependency overridden by BOM/plugin or missing JSON-P 2.x | Inspect dependency tree; add `jakarta.json-api` 2.1.3 when that is the root cause |
+| `NoClassDefFoundError` related to `org.apache.commons.logging.LogFactory` | Missing required logging dependency in some client 9.0.0 configurations | Check known issues and dependency graph; prefer a patched release |
+| TLS handshake or PKIX path error | Client does not trust CA or wrong endpoint/protocol used | Configure CA certificate/fingerprint and use HTTPS |
+| HTTP 401 | Invalid or expired credentials or API key | Check secret and authentication |
+| HTTP 403 | User/API key lacks privileges | Grant least-privilege permissions for needed indices/APIs |
+| HTTP 404 | Index, alias, or endpoint does not exist | Check index name and API version |
+| HTTP 429 | Cluster is overloaded or rejecting requests | Reduce concurrency, backoff, and handle controlled retries |
+| Request timeout | Timeout too short, slow network, or long operation | Distinguish connect/socket/response/pool timeouts; do not retry blindly |
 
-### Xung đột JSON-P
+### JSON-P conflict
 
-Tài liệu cài đặt Java API Client nêu một trường hợp thường gặp: ứng dụng có thể gặp ClassNotFoundException jakarta.json.spi.JsonProvider khi BOM hoặc build plugin ghi đè JSON-P 2.x bằng JSON-P 1.x dùng namespace javax.json.
+The Java API Client installation documentation notes a common case: applications may encounter `ClassNotFoundException jakarta.json.spi.JsonProvider` when a BOM or build plugin overrides JSON-P 2.x with JSON-P 1.x using the `javax.json` namespace.
 
-Nếu lỗi này xuất hiện, kiểm tra dependency tree để xác nhận phiên bản thực tế. Với trường hợp thiếu API Jakarta JSON-P 2.1.3, có thể khai báo trực tiếp:
+If this error occurs, inspect the dependency tree to confirm the actual version. In cases missing the Jakarta JSON-P 2.1.3 API, you can declare it directly:
 
 ~~~groovy
 dependencies {
@@ -419,41 +419,41 @@ dependencies {
 }
 ~~~
 
-Không thêm dependency theo phản xạ nếu nguyên nhân thực tế là xung đột khác. Kiểm tra cả runtime classpath và phiên bản mapper đang sử dụng.
+Do not add dependencies reflexively if the actual cause is a different conflict. Check both the runtime classpath and the mapper version in use.
 
-### Timeout và retry
+### Timeouts and retries
 
-Phân biệt các timeout:
+Distinguish the timeouts:
 
-- Connect timeout: thời gian thiết lập TCP/TLS.
-- Socket timeout: thời gian chờ I/O trên socket đã kết nối.
-- Response timeout: thời gian chờ dữ liệu response.
-- Connection request timeout: thời gian chờ lấy connection từ pool.
+- Connect timeout: time to establish TCP/TLS.
+- Socket timeout: I/O wait time on an established socket.
+- Response timeout: time waiting for response data.
+- Connection request timeout: time waiting to acquire a connection from the pool.
 
-Không đặt response timeout ngắn theo thói quen của HTTP client dành cho web browser. Một số Elasticsearch operation có thể mất nhiều phút. Timeout quá ngắn có thể khiến client coi request là thất bại trong khi server vẫn đang xử lý; retry không idempotent có thể gây tác dụng phụ lặp.
+Do not set short response timeouts out of habit from web browser HTTP clients. Some Elasticsearch operations can take several minutes. A timeout that is too short can cause the client to treat a request as failed while the server is still processing it; non-idempotent retries can cause duplicate side effects.
 
-Dùng timeout phù hợp với loại operation và latency budget. Với lỗi 429 hoặc lỗi tạm thời, retry có giới hạn và exponential backoff; không retry mọi lỗi 4xx.
+Use timeouts appropriate for the operation type and latency budget. For 429 or transient errors, use bounded retries with exponential backoff; do not retry all 4xx errors.
 
-## 10. Checklist chọn client cho dự án
+## 10. Project Client Selection Checklist
 
-- [ ] Xác định chính xác Elasticsearch server major, minor và patch.
-- [ ] Xác nhận server dùng distribution mặc định hay distribution khác.
-- [ ] Kiểm tra Java runtime và target bytecode.
-- [ ] Chọn nhánh Java API Client tương ứng với server major.
-- [ ] Kiểm tra forward compatibility, patch rule và API mới cần sử dụng.
-- [ ] Nếu dùng Java 9.x client, xác nhận Java 17 trở lên.
-- [ ] Chọn REST 5 Client mặc định cho ứng dụng mới; chỉ giữ legacy transport khi có lý do rõ ràng.
-- [ ] Không bắt đầu dự án mới với HLRC đã deprecated.
-- [ ] Nếu dùng Spring Data, chọn release train theo compatibility matrix riêng.
-- [ ] Khóa version dependency và quản lý tập trung trong build.
-- [ ] Kiểm tra JSON mapper, JSON-P và dependency tree.
-- [ ] Cấu hình HTTPS, CA trust và authentication bằng secret an toàn.
-- [ ] Tạo một client dùng chung theo application lifecycle.
-- [ ] Đọc release notes và known issues trước khi nâng version.
-- [ ] Chạy smoke test và integration test trên đúng server version mục tiêu.
-- [ ] Ghi lại ma trận client/server/runtime đã được kiểm chứng trong tài liệu vận hành.
+- [ ] Identify the exact Elasticsearch server major, minor, and patch versions.
+- [ ] Confirm whether the server uses the default distribution or another distribution.
+- [ ] Check the Java runtime and target bytecode.
+- [ ] Select the Java API Client branch matching the server major version.
+- [ ] Check forward compatibility, patch rules, and new APIs needed.
+- [ ] If using the 9.x Java client, confirm Java 17 or higher.
+- [ ] Choose REST 5 Client by default for new applications; keep legacy transport only with a clear reason.
+- [ ] Do not start new projects with the deprecated HLRC.
+- [ ] If using Spring Data, select the release train per its separate compatibility matrix.
+- [ ] Pin dependency versions and manage them centrally in the build.
+- [ ] Check the JSON mapper, JSON-P, and dependency tree.
+- [ ] Configure HTTPS, CA trust, and authentication using secure secrets.
+- [ ] Create one shared client tied to the application lifecycle.
+- [ ] Read release notes and known issues before upgrading versions.
+- [ ] Run smoke tests and integration tests on the exact target server version.
+- [ ] Document the verified client/server/runtime matrix in operations documentation.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic: Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java)
 - [Elastic: Installation](https://www.elastic.co/docs/reference/elasticsearch/clients/java/setup/installation)
@@ -467,4 +467,3 @@ Dùng timeout phù hợp với loại operation và latency budget. Với lỗi 
 - [Elastic: Java client known issues](https://www.elastic.co/docs/release-notes/elasticsearch/clients/java/known-issues)
 - [Elastic: Java client 9.0.0 release notes](https://www.elastic.co/docs/release-notes/elasticsearch/clients/java/9-0-0)
 - [Spring Data Elasticsearch: Versions and compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html)
-

@@ -1,28 +1,28 @@
-# Giới hạn tài nguyên bằng restrict và resource selector
+# Restricting Resources with `restrict` and Resource Selectors
 
-Trong Apache Ant, nhiều task làm việc với một tập tài nguyên (*resources*): tệp trong thư mục, mục bên trong tệp ZIP, phần tử trên classpath hoặc các tài nguyên được ghép từ nhiều nguồn. Một `ResourceCollection` mô tả tập tài nguyên mà task có thể xử lý. Khi chỉ muốn đưa một phần của tập đó vào bước build, có thể dùng `restrict` kết hợp với các `ResourceSelector`.
+In Apache Ant, many tasks operate on a collection of *resources*: files in directories, entries inside ZIP files, classpath elements, or resources assembled from multiple sources. A `ResourceCollection` describes the set of resources a task can process. When you want to pass only a subset of that collection into a build step, you can use `restrict` combined with `ResourceSelector`s.
 
-`restrict` là một kiểu `ResourceCollection` có chức năng lọc một tập tài nguyên đầu vào. Các selector lồng bên trong quyết định tài nguyên nào được giữ lại. Cách tổ chức này tách nguồn tài nguyên khỏi điều kiện chọn, nhờ đó một quy tắc lọc có thể áp dụng cho nhiều loại nguồn và nhiều task khác nhau.
+`restrict` is a type of `ResourceCollection` that filters an input resource collection. Nested selectors decide which resources are kept. This organization separates the resource source from the selection criteria, allowing a single filtering rule to apply across different source types and different tasks.
 
-## 1. ResourceCollection và ResourceSelector
+## 1. ResourceCollection and ResourceSelector
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `ResourceCollection` | Cung cấp một tập tài nguyên để task xử lý |
-| `ResourceSelector` | Kiểm tra từng tài nguyên và trả lời tài nguyên đó có được chọn hay không |
-| `restrict` | Kết hợp một `ResourceCollection` đầu vào với các selector để tạo ra một tập con |
+| `ResourceCollection` | Supplies a set of resources for a task to process |
+| `ResourceSelector` | Evaluates each resource and determines whether it is selected |
+| `restrict` | Combines an input `ResourceCollection` with selectors to produce a subset |
 
-Một `FileSet` là một `ResourceCollection`: nó cung cấp các tệp được chọn dưới một thư mục gốc. `Path` cũng có thể cung cấp tài nguyên, thường là các phần tử classpath. Các kiểu như `zipfileset`, `union`, `difference` hoặc `intersect` cũng có thể tham gia xây dựng tập tài nguyên.
+A `FileSet` is a `ResourceCollection`: it provides selected files under a root directory. `Path` can also supply resources, typically classpath entries. Types such as `zipfileset`, `union`, `difference`, or `intersect` can also participate in building resource sets.
 
-`ResourceSelector` không tự tìm tệp. Nó nhận một tài nguyên từ collection và quyết định có giữ tài nguyên đó hay không. Ví dụ, selector tên có thể chỉ giữ các tài nguyên có tên khớp mẫu `**/*.xml`; selector kiểu có thể chỉ giữ tài nguyên là tệp; selector kích thước có thể chỉ giữ tài nguyên vượt một ngưỡng nhất định.
+A `ResourceSelector` does not locate files on its own. It receives a resource from the collection and decides whether to keep it. For example, a name selector can keep only resources whose names match `**/*.xml`; a type selector can keep only file resources; a size selector can keep only resources exceeding a given threshold.
 
-`restrict` kết nối hai phía: collection cung cấp các ứng viên, selector lọc các ứng viên đó. Nó là một kiểu dữ liệu tài nguyên, không phải một task thực thi độc lập. Vì vậy, thường đặt `restrict` bên trong task nhận ResourceCollection như `copy`, `zip` hoặc trong một cấu hình ResourceCollection khác.
+`restrict` connects both sides: the collection provides the candidates, and the selectors filter them. It is a resource data type, not a standalone executable task. Therefore, `restrict` is usually placed inside a task that accepts a ResourceCollection, such as `copy` or `zip`, or inside another ResourceCollection configuration.
 
-## 2. Cú pháp cơ bản của restrict
+## 2. Basic Syntax of `restrict`
 
-Một `restrict` cần một ResourceCollection làm nguồn và có thể chứa một hoặc nhiều selector:
+A `restrict` requires one ResourceCollection as its source and can contain one or more selectors:
 
 ```xml
 <restrict>
@@ -31,9 +31,9 @@ Một `restrict` cần một ResourceCollection làm nguồn và có thể chứ
 </restrict>
 ```
 
-Ví dụ này lấy các tài nguyên do `FileSet` cung cấp dưới thư mục `src`, sau đó chỉ giữ những tài nguyên có tên khớp mẫu `**/*.java`.
+This example takes the resources supplied by `FileSet` under the `src` directory and keeps only those whose names match `**/*.java`.
 
-Có thể đặt `restrict` trong task `copy`:
+You can place `restrict` inside the `copy` task:
 
 ```xml
 <copy todir="build/java-sources">
@@ -44,13 +44,13 @@ Có thể đặt `restrict` trong task `copy`:
 </copy>
 ```
 
-Task `copy` nhận kết quả của `restrict` làm tập nguồn để sao chép. Các tệp không khớp mẫu không được đưa vào tập nguồn của thao tác copy.
+The `copy` task receives the output of `restrict` as the source set to copy. Files not matching the pattern are excluded from the copy operation's source set.
 
-Điểm cần nhớ là phần tử `fileset` xác định nơi Ant lấy tài nguyên, còn phần tử `name` xác định tài nguyên nào được giữ. Nếu đổi thư mục nguồn nhưng giữ nguyên selector, quy tắc lọc vẫn có thể được dùng lại với nguồn mới.
+The key point to remember is that the `fileset` element determines where Ant gets resources, while the `name` element determines which resources are kept. If you change the source directory while keeping the same selector, the filtering rule can be reused with the new source.
 
-## 3. Nhiều selector được kết hợp như thế nào?
+## 3. How Multiple Selectors Are Combined
 
-Khi đặt nhiều selector trực tiếp trong `restrict`, một tài nguyên phải thỏa mãn tất cả selector mới được giữ lại. Đây là phép kết hợp logic AND.
+When multiple selectors are placed directly inside `restrict`, a resource must satisfy all selectors to be kept. This is a logical AND combination.
 
 ```xml
 <restrict>
@@ -61,15 +61,15 @@ Khi đặt nhiều selector trực tiếp trong `restrict`, một tài nguyên p
 </restrict>
 ```
 
-Tập kết quả gồm những tài nguyên thỏa mãn đồng thời các điều kiện:
+The resulting set includes resources that simultaneously satisfy all conditions:
 
-- Tài nguyên là file.
-- Tên tài nguyên khớp `**/*.jar`.
-- Kích thước lớn hơn 1024 byte.
+- The resource is a file.
+- The resource name matches `**/*.jar`.
+- The size is greater than 1024 bytes.
 
-Nếu tài nguyên là JAR nhưng nhỏ hơn hoặc bằng 1024 byte, nó bị loại. Nếu tài nguyên lớn hơn 1024 byte nhưng không có tên kết thúc bằng `.jar`, nó cũng bị loại.
+If a resource is a JAR but is less than or equal to 1024 bytes, it is excluded. If a resource is larger than 1024 bytes but its name does not end with `.jar`, it is also excluded.
 
-Để biểu diễn điều kiện OR hoặc phủ định, dùng các selector logic như `or`, `and` và `not`:
+To express OR or negation conditions, use logical selectors such as `or`, `and`, and `not`:
 
 ```xml
 <restrict>
@@ -84,35 +84,35 @@ Nếu tài nguyên là JAR nhưng nhỏ hơn hoặc bằng 1024 byte, nó bị l
 </restrict>
 ```
 
-Trong ví dụ này, tài nguyên phải là HTML hoặc Markdown, đồng thời không được nằm dưới một thư mục `draft`. Có thể đọc biểu thức như sau:
+In this example, a resource must be HTML or Markdown, and must not reside under a `draft` directory. The expression can be read as:
 
 ```text
-(tên khớp **/*.html OR tên khớp **/*.md)
+(name matches **/*.html OR name matches **/*.md)
 AND
-NOT (tên khớp **/draft/**)
+NOT (name matches **/draft/**)
 ```
 
-Các selector logic giúp giữ cấu hình dễ hiểu khi điều kiện có nhiều nhánh. Thay vì cố tạo một mẫu tên rất phức tạp, có thể tách từng tiêu chí thành selector riêng rồi nhóm chúng bằng `and`, `or` hoặc `not`.
+Logical selectors keep configuration readable when conditions have multiple branches. Instead of trying to craft an overly complex name pattern, you can separate each criterion into its own selector and group them with `and`, `or`, or `not`.
 
-## 4. Các ResourceSelector thường dùng
+## 4. Common ResourceSelectors
 
-Ant cung cấp các selector để kiểm tra tên, loại, kích thước hoặc nội dung tài nguyên. Một số selector thường gặp:
+Ant provides selectors to inspect resource names, types, sizes, or contents. Some common selectors:
 
-| Selector | Mục đích | Ví dụ cấu hình |
+| Selector | Purpose | Configuration Example |
 |---|---|---|
-| `name` | Chọn theo tên hoặc mẫu đường dẫn của tài nguyên | `<name name="**/*.xml" />` |
-| `type` | Chọn theo loại tài nguyên, chẳng hạn file hoặc directory | `<type type="file" />` |
-| `size` | Chọn theo kích thước tài nguyên | `<size value="1024" when="more" />` |
-| `contains` | Chọn tài nguyên có nội dung chứa chuỗi chỉ định | `<contains text="production" />` |
-| `date` | Chọn theo thời điểm sửa đổi của tài nguyên | `<date datetime="2025-01-01 00:00" when="after" />` |
+| `name` | Selects by resource name or path pattern | `<name name="**/*.xml" />` |
+| `type` | Selects by resource type, such as file or directory | `<type type="file" />` |
+| `size` | Selects by resource size | `<size value="1024" when="more" />` |
+| `contains` | Selects resources whose content contains a specified string | `<contains text="production" />` |
+| `date` | Selects by resource modification timestamp | `<date datetime="2025-01-01 00:00" when="after" />` |
 
-Các selector có những thuộc tính riêng để mô tả điều kiện. Cần xem tài liệu của selector đang dùng để chọn đúng thuộc tính, đơn vị và cách so sánh. Ví dụ `size` có thể dùng `value` và `when` để xác định ngưỡng; `date` dùng mốc thời gian và hướng so sánh.
+Selectors have their own attributes to describe conditions. Consult the documentation for the selector you are using to choose the correct attributes, units, and comparison modes. For example, `size` can use `value` and `when` to define a threshold; `date` uses a timestamp and comparison direction.
 
-Không phải selector nào cũng có thể kiểm tra mọi loại tài nguyên. Selector theo tên cần tài nguyên có tên; selector theo kích thước cần tài nguyên cung cấp kích thước; selector đọc nội dung cần tài nguyên có thể mở để đọc. Khi áp dụng `restrict` lên một ResourceCollection đặc biệt, cần bảo đảm selector tương thích với loại tài nguyên mà collection tạo ra.
+Not every selector can inspect every type of resource. A name selector requires named resources; a size selector requires resources that report size; a content-reading selector requires resources that can be opened for reading. When applying `restrict` to a special ResourceCollection, verify that the selector is compatible with the resource types produced by the collection.
 
-## 5. Lọc tài nguyên theo tên và loại
+## 5. Filtering Resources by Name and Type
 
-Selector `name` hữu ích khi muốn chọn theo phần mở rộng hoặc cấu trúc thư mục. Ví dụ chỉ lấy các file cấu hình XML:
+The `name` selector is useful when selecting by file extension or directory structure. For example, selecting only XML configuration files:
 
 ```xml
 <restrict>
@@ -122,9 +122,9 @@ Selector `name` hữu ích khi muốn chọn theo phần mở rộng hoặc cấ
 </restrict>
 ```
 
-Ở đây `FileSet` cung cấp tài nguyên dưới `config`, `type` loại các tài nguyên không phải file, còn `name` giới hạn kết quả vào các đường dẫn XML.
+Here, `FileSet` supplies resources under `config`, `type` excludes non-file resources, and `name` restricts the result to XML paths.
 
-Có thể kết hợp nhiều loại tên bằng `or`:
+You can combine multiple name patterns using `or`:
 
 ```xml
 <restrict>
@@ -138,11 +138,11 @@ Có thể kết hợp nhiều loại tên bằng `or`:
 </restrict>
 ```
 
-Selector tên làm việc trên tên tài nguyên do collection cung cấp. Với `FileSet`, tên thường là đường dẫn tương đối so với thư mục gốc của `FileSet`. Vì vậy, nếu `dir="config"`, mẫu `**/*.yml` được so khớp với các tên như `application.yml` hoặc `env/production.yml`.
+The name selector operates on the resource name supplied by the collection. For a `FileSet`, the name is typically the path relative to the `FileSet`'s root directory. Thus, if `dir="config"`, the pattern `**/*.yml` is matched against names such as `application.yml` or `env/production.yml`.
 
-## 6. Lọc theo kích thước và nội dung
+## 6. Filtering by Size and Content
 
-Selector `size` giúp giới hạn tài nguyên theo kích thước. Ví dụ chỉ giữ file lớn hơn 1 KiB (1024 byte):
+The `size` selector helps limit resources by size. For example, keeping only files larger than 1 KiB (1024 bytes):
 
 ```xml
 <restrict>
@@ -152,9 +152,9 @@ Selector `size` giúp giới hạn tài nguyên theo kích thước. Ví dụ ch
 </restrict>
 ```
 
-Thuộc tính `when` xác định quan hệ so sánh với ngưỡng, thường là `more`, `less` hoặc `equal`. Giá trị `value` trong ví dụ được tính bằng byte vì không khai báo đơn vị khác. Hãy chọn ngưỡng phù hợp với mục tiêu lọc và kiểm tra tài liệu Ant tương ứng nếu cần dùng đơn vị kích thước khác.
+The `when` attribute determines the comparison relationship against the threshold, typically `more`, `less`, or `equal`. The `value` in the example is measured in bytes since no other unit is specified. Choose an appropriate threshold for your filtering goal and check the corresponding Ant documentation if you need other size units.
 
-Selector `contains` có thể được dùng khi cần lọc theo nội dung văn bản:
+The `contains` selector can be used when filtering by text content:
 
 ```xml
 <restrict>
@@ -164,13 +164,13 @@ Selector `contains` có thể được dùng khi cần lọc theo nội dung vă
 </restrict>
 ```
 
-Ví dụ này giữ các file properties có chứa chuỗi `feature.enabled`, không phân biệt chữ hoa và chữ thường. Vì selector nội dung phải đọc tài nguyên, việc sử dụng nó có thể tốn chi phí I/O hơn so với lọc chỉ dựa trên tên hoặc metadata.
+This example keeps properties files containing the string `feature.enabled`, case-insensitively. Because a content selector must read resources, using it can incur higher I/O cost than filtering based solely on names or metadata.
 
-Với tập tài nguyên lớn, nên áp dụng các tiêu chí rẻ và có khả năng loại bỏ nhiều tài nguyên trước khi cần đọc nội dung. Chẳng hạn, lọc phần mở rộng bằng `name` trước, sau đó mới kiểm tra `contains` trên những tệp còn lại.
+For large resource sets, apply cheap criteria that eliminate many resources before reading content. For example, filter by extension with `name` first, and only then check `contains` on the remaining files.
 
-## 7. Chia sẻ một restrict bằng id và refid
+## 7. Sharing a `restrict` Using `id` and `refid`
 
-Nếu nhiều task cần cùng một tập tài nguyên đã lọc, có thể định nghĩa `restrict` một lần với `id`, rồi tham chiếu bằng `refid`:
+If multiple tasks need the same filtered set of resources, you can define `restrict` once with an `id`, then reference it with `refid`:
 
 ```xml
 <project name="shared-resource-filter" default="copy-config">
@@ -196,21 +196,21 @@ Nếu nhiều task cần cùng một tập tài nguyên đã lọc, có thể đ
 </project>
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `public.config` là định danh của ResourceCollection đã lọc.
-- Collection đầu vào lấy từ thư mục `config`.
-- Chỉ tài nguyên có tên khớp `**/*.properties` được giữ.
-- Tài nguyên dưới thư mục `local` bị loại.
-- Cả `copy` và `zip` đều dùng lại cùng một quy tắc.
+- `public.config` is the identifier of the filtered ResourceCollection.
+- The input collection comes from the `config` directory.
+- Only resources whose names match `**/*.properties` are kept.
+- Resources under the `local` directory are excluded.
+- Both `copy` and `zip` reuse the same rule.
 
-Nếu quy tắc thay đổi, chẳng hạn cần loại thêm `**/secret/**`, chỉ cần sửa định nghĩa `public.config`. Những task tham chiếu collection này sẽ nhận cùng thay đổi.
+If the rule changes—for example, needing to also exclude `**/secret/**`—you only need to update the `public.config` definition. Tasks referencing this collection receive the same change.
 
-`id` và `refid` giúp chia sẻ một cấu hình, nhưng không làm cho các tài nguyên trở thành cùng một tập vật lý ở mọi thời điểm. ResourceCollection có thể được đánh giá khi task sử dụng nó; kết quả cụ thể phụ thuộc nguồn tài nguyên và thời điểm build chạy.
+`id` and `refid` allow sharing a configuration, though they do not freeze the resources into the exact same physical set at every point in time. A ResourceCollection may be evaluated when a task uses it; the actual result depends on the resource source and when the build runs.
 
-## 8. Kết hợp restrict với các ResourceCollection khác
+## 8. Combining `restrict` with Other ResourceCollections
 
-Điểm mạnh của `restrict` là nó lọc ResourceCollection, không chỉ riêng `FileSet`. Ví dụ, có thể ghép nhiều nguồn trước rồi lọc tập kết quả bằng một selector chung.
+The strength of `restrict` is that it filters any ResourceCollection, not just `FileSet`. For example, you can merge multiple sources first and then filter the resulting set with a shared selector.
 
 ```xml
 <restrict>
@@ -222,13 +222,13 @@ Nếu quy tắc thay đổi, chẳng hạn cần loại thêm `**/secret/**`, ch
 </restrict>
 ```
 
-`union` tạo một ResourceCollection từ các nguồn con; `restrict` giữ lại các tài nguyên có tên khớp `**/*.properties`. Cách tổ chức này hữu ích khi nhiều module cung cấp cùng một loại tài nguyên và task phía sau cần xử lý chúng theo một quy tắc chung.
+`union` creates one ResourceCollection from its child sources; `restrict` keeps resources whose names match `**/*.properties`. This organization is useful when multiple modules provide the same kind of resources and downstream tasks need to process them with a single rule.
 
-Một số collection khác có thể đại diện cho nội dung archive hoặc các phần tử classpath. Khi dùng chúng với `restrict`, cần chú ý tên mà collection cung cấp và khả năng selector đọc metadata hoặc nội dung của tài nguyên. Không nên giả định mọi selector hoạt động giống hệt nhau trên file hệ thống, mục trong archive và phần tử classpath.
+Other collections may represent archive contents or classpath entries. When using them with `restrict`, pay attention to the names provided by the collection and whether the selector can read the resource's metadata or content. Do not assume every selector behaves identically on filesystem files, archive entries, and classpath elements.
 
-## 9. Restrict khác gì với include/exclude của FileSet?
+## 9. How Does `restrict` Differ from `FileSet` `include`/`exclude`?
 
-`FileSet` đã hỗ trợ `include` và `exclude`. Với một thư mục nguồn thông thường, cấu hình trực tiếp thường ngắn gọn:
+`FileSet` already supports `include` and `exclude`. For a typical source directory, direct configuration is usually concise:
 
 ```xml
 <fileset dir="src">
@@ -237,42 +237,42 @@ Một số collection khác có thể đại diện cho nội dung archive hoặ
 </fileset>
 ```
 
-`restrict` hữu ích khi muốn biểu diễn bộ lọc dưới dạng ResourceCollection riêng, dùng các ResourceSelector hoặc lọc một collection không phải `FileSet`.
+`restrict` is useful when you want to represent a filter as a standalone ResourceCollection, use ResourceSelectors, or filter a collection that is not a `FileSet`.
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 |---|---|
-| Chọn tệp trong một thư mục bằng mẫu đường dẫn đơn giản | `FileSet` với `include` và `exclude` |
-| Lọc ResourceCollection bằng nhiều tiêu chí selector | `restrict` |
-| Dùng chung một tập tài nguyên đã lọc giữa nhiều task | Định nghĩa `restrict` có `id`, tham chiếu bằng `refid` |
-| Ghép tài nguyên từ nhiều nguồn rồi lọc | Collection như `union` kết hợp với `restrict` |
-| Chọn theo nội dung hoặc metadata của tài nguyên | `restrict` với selector tương ứng, nếu selector hỗ trợ loại tài nguyên đó |
+| Selecting files in a directory using simple path patterns | `FileSet` with `include` and `exclude` |
+| Filtering a ResourceCollection using multiple selector criteria | `restrict` |
+| Sharing a filtered set of resources across multiple tasks | Define `restrict` with `id`, reference with `refid` |
+| Merging resources from multiple sources then filtering | A collection such as `union` combined with `restrict` |
+| Selecting by resource content or metadata | `restrict` with the corresponding selector, if the selector supports that resource type |
 
-Không cần bọc mọi `FileSet` trong `restrict`. Hãy chọn cấu trúc đơn giản nhất đáp ứng nhu cầu; dùng `restrict` khi lợi ích của việc tách và tái sử dụng bộ lọc đủ rõ ràng.
+There is no need to wrap every `FileSet` inside `restrict`. Choose the simplest structure that meets your needs; use `restrict` when the benefit of separating and reusing the filter is clear.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Kết quả rỗng dù nguồn có tài nguyên | Selector quá chặt hoặc tên tài nguyên khác mẫu dự kiến | Kiểm tra tên tương đối do ResourceCollection cung cấp và nới điều kiện phù hợp |
-| Có tài nguyên khớp một selector nhưng vẫn bị loại | Nhiều selector trực tiếp trong `restrict` được kết hợp theo AND | Kiểm tra từng selector; dùng `or` nếu các điều kiện là lựa chọn thay thế |
-| Selector nội dung gây build chậm | Ant phải đọc nhiều tài nguyên để kiểm tra nội dung | Lọc trước bằng tên, loại hoặc metadata rồi mới kiểm tra nội dung |
-| `refid` không được tìm thấy | `id` chưa khai báo, sai tên hoặc cấu hình tham chiếu không nằm trong phạm vi project phù hợp | Kiểm tra định danh và vị trí khai báo ResourceCollection |
-| Selector không hoạt động trên collection đặc biệt | Loại tài nguyên không cung cấp thông tin mà selector cần | Chọn selector tương thích hoặc chuyển sang collection cung cấp tài nguyên phù hợp |
-| Mẫu tên không khớp đường dẫn mong muốn | Mẫu được so khớp với tên resource, có thể khác đường dẫn tuyệt đối trên máy | Kiểm tra tên tương đối từ collection và dùng mẫu theo đúng cấu trúc đó |
-| Dùng restrict cho một FileSet đơn giản làm cấu hình khó đọc hơn | Bộ lọc chưa cần tách thành ResourceCollection riêng | Dùng trực tiếp include/exclude trong FileSet nếu chỉ cần lọc theo mẫu đường dẫn |
+| Empty result even though the source has resources | Selector is too strict or resource names differ from expected patterns | Check relative names provided by the ResourceCollection and relax conditions appropriately |
+| Resource matches one selector but is still excluded | Multiple direct selectors inside `restrict` are combined with AND | Check each selector; use `or` if conditions are alternatives |
+| Content selector slows down the build | Ant has to read many resources to inspect content | Filter first by name, type, or metadata before checking content |
+| `refid` is not found | `id` is undeclared, misspelled, or reference is not in the right project scope | Check the identifier and declaration location of the ResourceCollection |
+| Selector fails to work on a special collection | Resource type does not provide the information the selector needs | Choose a compatible selector or switch to a collection providing suitable resources |
+| Name pattern does not match the expected path | Pattern is matched against the resource name, which may differ from the machine's absolute path | Check relative names from the collection and write patterns matching that structure |
+| Using `restrict` for a simple FileSet makes config harder to read | The filter does not need to be separated into its own ResourceCollection | Use `include`/`exclude` directly in `FileSet` if only filtering by path patterns |
 
-Khi kết quả không đúng, hãy xác minh nguồn ResourceCollection trước, sau đó kiểm tra tên và metadata thực tế của resource, rồi xem từng selector. Với nhiều selector, kiểm tra điều kiện AND/OR và phủ định thường giúp tìm ra lý do tài nguyên bị loại.
+When results are incorrect, verify the source ResourceCollection first, then check actual resource names and metadata, and finally inspect each selector. With multiple selectors, checking AND/OR and negation conditions usually reveals why a resource was excluded.
 
-## 11. Trình tự xây dựng bộ lọc tài nguyên
+## 11. Workflow for Building a Resource Filter
 
-Khi cần giới hạn tài nguyên trong buildfile, có thể tiến hành theo trình tự sau:
+When you need to restrict resources in a buildfile, you can proceed in the following order:
 
-1. Xác định task cuối cùng cần nhận những tài nguyên nào và nguồn của chúng là gì.
-2. Chọn ResourceCollection phù hợp, chẳng hạn `fileset`, `zipfileset`, `path` hoặc một collection kết hợp.
-3. Chọn selector dựa trên tiêu chí thực tế: tên, loại, kích thước, ngày tháng hoặc nội dung.
-4. Đặt các selector trực tiếp nếu tất cả phải đúng; dùng `and`, `or` và `not` để thể hiện logic rõ ràng.
-5. Nếu nhiều task cần cùng tập đã lọc, định nghĩa `restrict` có `id` và tham chiếu bằng `refid`.
-6. Kiểm tra tính tương thích của selector với loại tài nguyên và cân nhắc chi phí khi selector phải đọc nội dung.
-7. Chạy target trên dữ liệu đại diện và kiểm tra danh sách hoặc artifact đầu ra để xác nhận tập tài nguyên được chọn.
+1. Identify which resources the final task needs to receive and where they originate.
+2. Choose an appropriate ResourceCollection, such as `fileset`, `zipfileset`, `path`, or a composite collection.
+3. Choose selectors based on actual criteria: name, type, size, date, or content.
+4. Place selectors directly if all must be true; use `and`, `or`, and `not` to express logic clearly.
+5. If multiple tasks need the same filtered set, define `restrict` with an `id` and reference it with `refid`.
+6. Check selector compatibility with resource types and consider performance costs when selectors must read content.
+7. Run the target on representative data and inspect the output list or artifacts to confirm the selected resource set.
 
-`restrict` cho phép tách nguồn tài nguyên khỏi logic chọn tài nguyên. ResourceCollection cung cấp các ứng viên, ResourceSelector mô tả điều kiện giữ lại, còn `restrict` tạo ra tập con để task tiếp theo sử dụng. Khi cần chia sẻ bộ lọc, `id` và `refid` giúp các bước build dùng chung một định nghĩa và giữ quy tắc chọn tài nguyên nhất quán.
+`restrict` lets you separate resource sources from resource selection logic. ResourceCollection supplies the candidates, ResourceSelector describes the retention conditions, and `restrict` produces the subset for subsequent tasks to use. When a filter needs to be shared, `id` and `refid` help build steps share one definition and keep resource selection rules consistent.

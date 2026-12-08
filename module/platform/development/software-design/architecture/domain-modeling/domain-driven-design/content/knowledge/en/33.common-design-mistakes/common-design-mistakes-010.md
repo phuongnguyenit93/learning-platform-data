@@ -1,28 +1,28 @@
-# Tạo quá nhiều lớp và khái niệm không đem lại ý nghĩa nghiệp vụ
+# Creating Too Many Layers and Concepts Without Business Meaning
 
-Domain-Driven Design (DDD) khuyến khích mô hình hóa nghiệp vụ bằng những khái niệm có ý nghĩa, đặt hành vi và quy tắc ở đúng nơi, đồng thời làm rõ ranh giới giữa các phần của hệ thống. Tuy nhiên, DDD không yêu cầu tạo thật nhiều class, interface, factory, manager, service hoặc abstraction. Một mô hình có nhiều tên gọi nghe có vẻ chuyên nghiệp vẫn có thể khiến người đọc khó hiểu nghiệp vụ hơn.
+Domain-Driven Design (DDD) encourages modeling the business using meaningful concepts, placing behavior and rules in the right spots, and clarifying boundaries between parts of the system. However, DDD does not require creating lots of classes, interfaces, factories, managers, services, or abstractions. A model filled with professional-sounding names can still make the business harder for readers to understand.
 
-Một lỗi thiết kế thường gặp là tạo lớp chỉ để chuyển tiếp lời gọi, bọc một kiểu dữ liệu mà không thêm quy tắc, hoặc dựng abstraction cho một khả năng chưa tồn tại và chưa có nhu cầu thực tế. Một use case đơn giản có thể đi qua nhiều tầng mapper, coordinator, processor, handler, manager và facade trước khi đến hành vi thật. Khi đó, người đọc phải lần theo nhiều file để hiểu một quyết định nghiệp vụ nhỏ.
+A common design mistake is creating classes solely to forward calls, wrapping a data type without adding rules, or building abstractions for capabilities that do not yet exist and have no real need. A simple use case can pass through multiple layers of mappers, coordinators, processors, handlers, managers, and facades before reaching actual behavior. Readers must trace through many files just to understand a small business decision.
 
-Vấn đề không nằm ở số lượng class tự thân. Một hệ thống phức tạp có thể cần nhiều model, adapter và policy riêng. Vấn đề là mỗi khái niệm được thêm vào có tạo ra ranh giới, ngữ nghĩa, invariant hoặc khả năng thay đổi độc lập đủ rõ để bù lại chi phí nhận thức và bảo trì hay không.
+The issue is not class count itself. A complex system may genuinely require many distinct models, adapters, and policies. The issue is whether each added concept introduces a boundary, semantics, invariant, or independent axis of change clear enough to justify its cognitive and maintenance cost.
 
-Bài học này giúp nhận diện overengineering trong mô hình DDD, phân biệt abstraction có giá trị với ceremony, lựa chọn số lớp phù hợp và refactor dần một thiết kế nhiều tầng thành mô hình dễ hiểu hơn mà vẫn giữ được ranh giới kiến trúc cần thiết.
+This lesson helps recognize overengineering in DDD models, distinguish valuable abstractions from ceremony, choose the right number of layers, and incrementally refactor an overly layered design into a clearer model while preserving necessary architectural boundaries.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- giải thích vì sao nhiều class hoặc nhiều layer không tự động tạo ra thiết kế tốt;
-- nhận diện pass-through class, wrapper rỗng, interface không có vai trò và abstraction suy đoán;
-- phân biệt khái niệm nghiệp vụ với cấu trúc kỹ thuật;
-- quyết định khi nào cần Entity, Value Object, Domain Service, Factory, Repository, Policy hoặc Domain Event;
-- biết khi nào một lớp application service, mapper hoặc adapter thực sự có ích;
-- đánh giá abstraction bằng ngữ nghĩa, invariant, ownership, biến thiên và chi phí thay đổi;
-- đơn giản hóa code mà không gom mọi trách nhiệm vào một class khổng lồ;
-- dùng ví dụ, test và phản hồi của chuyên gia để xác nhận mô hình;
-- xây dựng quy trình loại bỏ indirection không cần thiết và giữ lại boundary có giá trị.
+- explain why many classes or layers do not automatically produce a good design;
+- recognize pass-through classes, empty wrappers, purposeless interfaces, and speculative abstractions;
+- distinguish business concepts from technical structures;
+- decide when Entity, Value Object, Domain Service, Factory, Repository, Policy, or Domain Event are needed;
+- know when an application service, mapper, or adapter is genuinely useful;
+- evaluate abstractions by semantics, invariants, ownership, variation, and cost of change;
+- simplify code without dumping all responsibilities into one giant class;
+- use examples, tests, and domain expert feedback to validate models;
+- build a process for removing unnecessary indirection while keeping valuable boundaries.
 
-## 1. Nhiều lớp không đồng nghĩa với mô hình tốt
+## 1. More Layers Do Not Equal a Better Model
 
-Một kiến trúc có thể có nhiều tầng nhưng vẫn không diễn đạt được nghiệp vụ. Ví dụ một thao tác hủy đơn đi qua:
+An architecture can have many layers and still fail to express the business. For example, an order cancellation action passes through:
 
 ~~~text
 OrderController
@@ -55,11 +55,11 @@ OrderJpaRepositoryAdapter
 Database
 ~~~
 
-Mỗi lớp có thể chỉ gọi lớp tiếp theo mà không kiểm tra quy tắc, chuyển đổi mô hình, bảo vệ transaction hay tạo một boundary có ý nghĩa. Người đọc phải mở nhiều file mới tìm thấy hành vi thực sự.
+Each class may merely call the next without checking rules, converting models, protecting transactions, or establishing a meaningful boundary. Readers must open many files before finding real behavior.
 
-Nếu tất cả lớp chỉ chuyển tiếp cùng một tham số và cùng một kết quả, chúng tạo ra indirection mà không tạo ra abstraction hữu ích.
+If every class merely forwards the same parameters and returns the same result, they create indirection without creating a useful abstraction.
 
-Một thiết kế đơn giản hơn có thể là:
+A simpler design could be:
 
 ~~~text
 HTTP Adapter
@@ -75,100 +75,100 @@ CancelOrderHandler
 Persistence / Outbox Adapter
 ~~~
 
-Thiết kế thứ hai vẫn có boundary giữa transport, application, domain và infrastructure. Nó chỉ tránh tạo thêm các tầng không có trách nhiệm riêng.
+The second design still maintains boundaries between transport, application, domain, and infrastructure. It simply avoids adding layers that have no distinct responsibility.
 
-### Phân biệt layer với lớp
+### Distinguishing Layers from Classes
 
-Layer là ranh giới trách nhiệm trong kiến trúc, chẳng hạn:
+A layer is a boundary of responsibility in the architecture, such as:
 
-- Presentation/Transport: nhận request và định dạng response.
-- Application: điều phối use case và transaction.
-- Domain: mô hình, hành vi và quy tắc nghiệp vụ.
-- Infrastructure: database, HTTP client, broker và file system.
+- Presentation/Transport: receives requests and formats responses.
+- Application: orchestrates use cases and transactions.
+- Domain: business models, behaviors, and rules.
+- Infrastructure: databases, HTTP clients, brokers, and file systems.
 
-Một layer có thể gồm nhiều class hoặc chỉ một vài class. Tạo thêm class trong cùng một layer không tự động tạo ra layer mới. Ngược lại, một interface port có thể là boundary kiến trúc có giá trị dù chỉ có một implementation hiện tại.
+One layer can contain many classes or just a few. Adding more classes inside the same layer does not create a new layer. Conversely, a port interface can be a valuable architectural boundary even if it currently has only one implementation.
 
-Đừng dùng số lượng package hoặc class để đo chất lượng DDD. Hãy xem trách nhiệm và ngữ nghĩa mà mỗi thành phần sở hữu.
+Do not measure DDD quality by counting packages or classes. Look at the responsibilities and semantics each component owns.
 
-## 2. Dấu hiệu đang tạo quá nhiều lớp
+## 2. Signs You Are Creating Too Many Classes
 
-Một lớp đáng xem xét lại khi nó không có trách nhiệm riêng và chỉ làm tăng số bước cần đọc.
+A class warrants review when it holds no distinct responsibility and only increases the number of hops to read.
 
-| Dấu hiệu | Ví dụ | Câu hỏi cần đặt |
+| Sign | Example | Question to Ask |
 |---|---|---|
-| Pass-through class | Manager chỉ gọi service.process() | Lớp này có quyết định hoặc bảo vệ điều gì? |
-| Wrapper rỗng | Amount chỉ chứa BigDecimal và getter | Nó có invariant, đơn vị hoặc semantics riêng không? |
-| Interface một implementation | IOrderManager chỉ có DefaultOrderManager | Interface này bảo vệ boundary hay chỉ phản chiếu class? |
-| Factory cho constructor đơn giản | OrderFactory chỉ gọi new Order(id) | Việc tạo object có quy tắc hoặc nhiều nguồn dữ liệu không? |
-| Service trùng nghĩa | OrderService, OrderManager, OrderProcessor cùng xử lý một use case | Ai sở hữu hành vi và quyết định cuối cùng? |
-| DTO nội bộ liên tiếp | Request -> CommandDTO -> InternalDTO -> DomainInput với cùng field | Mỗi chuyển đổi có thay đổi contract hoặc semantics không? |
-| Generic base class suy đoán | BaseCrudService<T, ID> cho mọi aggregate | Các loại thực thể có thực sự cùng quy tắc không? |
-| Event cho mọi thay đổi field | OrderStatusUpdated sau mỗi setter | Đây có phải fact nghiệp vụ mà consumer cần biết không? |
-| Policy chỉ bọc một điều kiện | CanCancelPolicy trả về một biểu thức if duy nhất | Quy tắc có đủ phức tạp hoặc cần tên riêng không? |
-| Abstraction chưa có nhu cầu | Plugin system cho một nguồn dữ liệu cố định | Có biến thiên thực tế hoặc quyết định tương lai đủ gần không? |
+| Pass-through class | Manager only calls `service.process()` | What does this class decide or protect? |
+| Empty wrapper | `Amount` holds only `BigDecimal` and getter | Does it have invariants, units, or distinct semantics? |
+| Single-implementation interface | `IOrderManager` has only `DefaultOrderManager` | Does this interface protect a boundary or merely mirror a class? |
+| Factory for a simple constructor | `OrderFactory` only calls `new Order(id)` | Does object creation involve rules or multiple data sources? |
+| Overlapping services | `OrderService`, `OrderManager`, `OrderProcessor` handle one use case | Who owns behavior and the final decision? |
+| Chained internal DTOs | `Request -> CommandDTO -> InternalDTO -> DomainInput` with same fields | Does each conversion change contract or semantics? |
+| Speculative generic base class | `BaseCrudService<T, ID>` for every aggregate | Do those entity types actually share the same rules? |
+| Event for every field edit | `OrderStatusUpdated` after every setter | Is this a business fact consumers need to know? |
+| Policy wrapping one condition | `CanCancelPolicy` returns a single `if` expression | Is the rule complex enough or in need of its own name? |
+| Unneeded abstraction | Plugin system for one fixed data source | Is there real variation or an imminent decision? |
 
-Một dấu hiệu riêng lẻ chưa đủ để kết luận thiết kế sai. Ví dụ, một interface có một implementation vẫn có thể rất có giá trị nếu nó là port tới hệ thống ngoài. Cần đánh giá mục đích và chi phí của nó trong ngữ cảnh cụ thể.
+A single sign alone is not enough to declare a design flawed. For example, a single-implementation interface can still be very valuable if it is a port to an external system. Evaluate its purpose and cost in the concrete context.
 
-## 3. Khái niệm kỹ thuật khác với khái niệm nghiệp vụ
+## 3. Technical Concepts Differ from Business Concepts
 
-DDD hướng đến mô hình phản ánh ngôn ngữ và cách tổ chức hiểu domain. Không phải mọi danh từ trong code đều cần trở thành một khái niệm miền.
+DDD aims for models reflecting language and how the organization understands the domain. Not every noun in code needs to become a domain concept.
 
-Ví dụ, các tên sau thường là chi tiết kỹ thuật:
+For example, the following names are usually technical details:
 
-- RequestMapper
-- JpaEntityConverter
-- RetryExecutor
-- TransactionCoordinator
-- JsonPayloadBuilder
-- CacheEntry
-- HttpResponseWrapper
+- `RequestMapper`
+- `JpaEntityConverter`
+- `RetryExecutor`
+- `TransactionCoordinator`
+- `JsonPayloadBuilder`
+- `CacheEntry`
+- `HttpResponseWrapper`
 
-Chúng có thể là thành phần cần thiết của implementation, nhưng không nên được trình bày như thể chúng là khái niệm nghiệp vụ.
+They may be necessary implementation components, yet should not be presented as if they were business concepts.
 
-Các tên như Order, Reservation, CreditLimit, Refund, DeliveryWindow hoặc Subscription có thể là khái niệm miền nếu chuyên gia sử dụng chúng với ý nghĩa ổn định và chúng có quy tắc riêng.
+Names like `Order`, `Reservation`, `CreditLimit`, `Refund`, `DeliveryWindow`, or `Subscription` can be domain concepts if experts use them with stable meaning and they carry distinct rules.
 
-### Một khái niệm có giá trị thường có ít nhất một lý do rõ
+### A Valuable Concept Usually Has at Least One Clear Reason
 
-- Có tên được dùng trong ngôn ngữ nghiệp vụ.
-- Có identity hoặc lifecycle cần quản lý.
-- Có invariant cần bảo vệ.
-- Có nhiều giá trị hoặc hành vi cần được giữ cùng nhau.
-- Có policy hoặc quyết định riêng.
-- Có owner hoặc boundary rõ.
-- Có thể thay đổi độc lập với thành phần khác.
-- Giúp loại bỏ một sự phụ thuộc hoặc một quy tắc bị lặp.
+- Has a name used in business language.
+- Has an identity or lifecycle to manage.
+- Has invariants to protect.
+- Keeps multiple values or behaviors together meaningfully.
+- Holds distinct policies or decisions.
+- Has a clear owner or boundary.
+- Can evolve independently of other components.
+- Eliminates a dependency or duplicated rule.
 
-Không cần mọi khái niệm phải đáp ứng tất cả điều kiện. Một Value Object có thể rất nhỏ nhưng vẫn có ý nghĩa vì nó biểu diễn một đơn vị đo hoặc currency. Một adapter có thể không phải khái niệm domain nhưng vẫn có lý do tồn tại vì nó cô lập giao thức bên ngoài.
+Not every concept must satisfy every criterion. A Value Object can be tiny yet meaningful because it represents a unit of measure or currency. An adapter may not be a domain concept yet still justifies its existence by isolating an external protocol.
 
-### Đừng đặt tên miền cho một lớp kỹ thuật để làm nó có vẻ quan trọng
+### Do Not Give Technical Classes Domain Names to Make Them Look Important
 
-Một lớp có tên OrderPolicy nhưng chỉ gọi repository rồi trả về true/false có thể không phải domain policy. Nếu nó không sở hữu quy tắc mà chỉ truy vấn dữ liệu, có thể nó thuộc application query hoặc domain service tùy semantics.
+A class named `OrderPolicy` that merely queries a repository and returns `true`/`false` may not be a domain policy. If it owns no rule and only queries data, it might belong in an application query or domain service depending on semantics.
 
-Tên phải mô tả trách nhiệm thật. Không nên tạo các tên như DomainManager hoặc BusinessProcessor chỉ để tránh một class dài.
+Names must describe real responsibilities. Avoid creating names like `DomainManager` or `BusinessProcessor` just to avoid a longer class.
 
-## 4. Abstraction có giá trị phải giảm độ phức tạp tổng thể
+## 4. Valuable Abstractions Must Reduce Overall Complexity
 
-Abstraction không miễn phí. Nó tạo thêm tên, file, interface, mapping và đường điều hướng. Nó đáng dùng khi giảm được một loại phức tạp lớn hơn.
+Abstractions are not free. They add names, files, interfaces, mappings, and navigation hops. They earn their keep when they reduce a larger form of complexity.
 
-Có thể đánh giá theo năm câu hỏi:
+Evaluate against five questions:
 
-1. **Ngữ nghĩa:** abstraction có tên diễn đạt một khái niệm hoặc capability rõ ràng không?
-2. **Trách nhiệm:** nó có sở hữu một quy tắc, invariant hoặc quyết định riêng không?
-3. **Boundary:** nó có cô lập một dependency, context hoặc giao thức không?
-4. **Biến thiên:** có nhiều implementation, policy hoặc cách thay đổi thực tế cần được tách không?
-5. **Chi phí:** lợi ích về hiểu biết, thay đổi và kiểm thử có lớn hơn chi phí indirection không?
+1. **Semantics:** does the abstraction's name express a clear concept or capability?
+2. **Responsibility:** does it own a distinct rule, invariant, or decision?
+3. **Boundary:** does it isolate a dependency, context, or protocol?
+4. **Variation:** are there multiple real implementations, policies, or axes of change to separate?
+5. **Cost:** do gains in comprehension, changeability, and testability outweigh indirection cost?
 
-Nếu không có câu trả lời rõ cho bất kỳ câu hỏi nào, hãy cân nhắc chưa tạo abstraction. Có thể bắt đầu bằng code trực tiếp, sau đó trích xuất khi một mẫu lặp hoặc một biến thiên thực sự xuất hiện.
+If none of these questions has a clear answer, consider deferring the abstraction. Start with direct code, then extract once repetition or real variation actually appears.
 
-### Abstraction tốt không nhất thiết phải lớn
+### Good Abstractions Do Not Need to Be Large
 
-Một Value Object gồm hai field có thể loại bỏ nhiều lỗi đơn vị. Một interface có một method có thể tách application khỏi payment provider. Một policy mười dòng có thể diễn đạt rõ quy tắc tính ngày làm việc.
+A two-field Value Object can eliminate many unit errors. A single-method interface can decouple the application from a payment provider. A ten-line policy can clearly express business-day calculation rules.
 
-Ngược lại, một framework generic vài trăm dòng có thể làm một thao tác đơn giản khó hiểu hơn.
+Conversely, a generic framework spanning hundreds of lines can make a simple operation harder to follow.
 
-## 5. Ví dụ: nhiều tầng cho một thao tác hủy đơn
+## 5. Example: Too Many Layers for Order Cancellation
 
-Giả sử một ứng dụng chỉ cần hủy một Order theo ID và lý do. Thiết kế ban đầu:
+Suppose an application only needs to cancel an Order by ID and reason. Initial design:
 
 ~~~java
 public final class CancelOrderManager {
@@ -214,9 +214,9 @@ public final class CancelOrderService {
 }
 ~~~
 
-Manager và Processor không thêm quy tắc hoặc boundary. Service lại thay đổi status bằng setter, nên invariant chưa được bảo vệ tại nơi sở hữu trạng thái.
+Manager and Processor add no rules or boundaries. Service mutates status via a setter, leaving invariants unprotected where state lives.
 
-Có thể đơn giản hóa:
+This can be simplified:
 
 ~~~java
 public final class CancelOrderHandler {
@@ -234,7 +234,7 @@ public final class CancelOrderHandler {
 }
 ~~~
 
-Aggregate bảo vệ hành vi:
+The Aggregate protects behavior:
 
 ~~~java
 public final class Order {
@@ -254,25 +254,25 @@ public final class Order {
 }
 ~~~
 
-Handler điều phối use case; Order bảo vệ invariant; repository lưu aggregate. Mỗi thành phần có một lý do tồn tại.
+The Handler orchestrates the use case; Order protects invariants; repository saves the aggregate. Each component has a reason to exist.
 
-### Khi nào vẫn cần thêm lớp?
+### When Are Additional Classes Still Needed?
 
-Nếu quy trình hủy đơn cần:
-- kiểm tra quyền hủy theo loại khách;
-- tính phí hủy theo thời điểm;
-- phối hợp reservation và payment;
-- ghi audit;
-- phát outbox event;
-- hỗ trợ nhiều loại yêu cầu hủy;
+If the cancellation workflow requires:
+- checking cancellation eligibility by customer tier;
+- calculating cancellation fees by timing;
+- coordinating reservations and payments;
+- writing audit trails;
+- publishing outbox events;
+- supporting multiple cancellation request types;
 
-thì một application service hoặc domain policy riêng có thể hữu ích. Hãy thêm lớp khi có trách nhiệm mới, không phải vì một use case cần một số lượng tầng cố định.
+then a dedicated application service or domain policy can be helpful. Add classes when new responsibilities emerge, not because a use case requires a fixed number of layers.
 
-## 6. Wrapper quanh primitive: khi nào có giá trị?
+## 6. Wrapping Primitives: When Is It Valuable?
 
-DDD thường dùng Value Object để tránh primitive obsession. Tuy nhiên, bọc mọi String, Integer hoặc BigDecimal thành một class mà không có invariant hay semantics riêng có thể tạo ra rất nhiều kiểu không cần thiết.
+DDD often uses Value Objects to avoid primitive obsession. However, wrapping every `String`, `Integer`, or `BigDecimal` in a class with no distinct invariants or semantics can create many unnecessary types.
 
-### Wrapper không thêm giá trị
+### Wrapper Adding No Value
 
 ~~~java
 public record Name(String value) {
@@ -282,9 +282,9 @@ public record Name(String value) {
 }
 ~~~
 
-Nếu Name không kiểm tra độ dài, chuẩn hóa, equality đặc biệt hoặc quy tắc nào khác, và mọi caller vẫn phải xử lý String trực tiếp, wrapper có thể chỉ tăng số lần chuyển đổi.
+If `Name` does not check length, normalize, enforce special equality, or hold any rule, and every caller still handles raw `String`, the wrapper may only increase conversions.
 
-### Wrapper có ngữ nghĩa
+### Wrapper with Semantics
 
 ~~~java
 public record CustomerId(UUID value) {
@@ -294,7 +294,7 @@ public record CustomerId(UUID value) {
 }
 ~~~
 
-CustomerId ngăn nhầm ID khách hàng với OrderId dù cả hai cùng biểu diễn UUID. Đây là một lợi ích kiểu dữ liệu đáng kể ở boundary có nhiều loại định danh.
+`CustomerId` prevents confusing a customer ID with an `OrderId` even though both wrap UUIDs. That is a significant type-safety benefit at boundaries with multiple identifier kinds.
 
 ~~~java
 public record Percentage(BigDecimal value) {
@@ -315,23 +315,23 @@ public record Percentage(BigDecimal value) {
 }
 ~~~
 
-Percentage có miền giá trị và hành vi rõ. Nhưng quy tắc làm tròn trong ví dụ chỉ là một lựa chọn minh họa; nếu từng nghiệp vụ có rounding policy khác nhau, hãy truyền policy hoặc dùng calculator phù hợp thay vì giấu một quy tắc chung trong Percentage.
+`Percentage` has an explicit value domain and behavior. Note the rounding rule in the example is merely illustrative; if different business rules use different rounding policies, pass the policy or use an appropriate calculator instead of hiding a global rule inside `Percentage`.
 
-### Dùng wrapper theo ý nghĩa, không theo từng field
+### Wrap by Meaning, Not Mechanically per Field
 
-Không cần tạo CustomerFirstName, CustomerLastName, CustomerPhone, CustomerEmail nếu chúng không có semantics hoặc quy tắc riêng. Nhưng EmailAddress có thể đáng là Value Object nếu hệ thống có validation, normalization và policy xác minh. PhoneNumber có thể cần country code và chuẩn hóa. Quyết định dựa trên domain và use case.
+You do not need `CustomerFirstName`, `CustomerLastName`, `CustomerPhone`, `CustomerEmail` if they have no distinct semantics or rules. Yet `EmailAddress` may be worth a Value Object if the system enforces validation, normalization, and verification policies. `PhoneNumber` may need country codes and normalization. Decide based on the domain and use cases.
 
-## 7. Không phải mọi hành vi đều cần Domain Service
+## 7. Not Every Behavior Needs a Domain Service
 
-Domain Service phù hợp khi một quy tắc nghiệp vụ:
-- có ý nghĩa miền;
-- không thuộc tự nhiên về một Entity hoặc Value Object;
-- phối hợp nhiều khái niệm miền;
-- vẫn có thể được mô tả bằng ngôn ngữ nghiệp vụ.
+A Domain Service fits when a business rule:
+- has domain meaning;
+- does not naturally belong to one Entity or Value Object;
+- coordinates multiple domain concepts;
+- can still be described in business language.
 
-Ví dụ, chính sách phân bổ tín dụng có thể liên quan Customer, Exposure và CreditLimit. Nếu không có một entity nào sở hữu tự nhiên quyết định này, CreditAllocationPolicy có thể phù hợp.
+For example, a credit allocation policy may involve Customer, Exposure, and CreditLimit. If no single entity naturally owns this decision, `CreditAllocationPolicy` may fit.
 
-Ngược lại, không cần Domain Service chỉ để chuyển tiếp:
+Conversely, do not create a Domain Service merely to forward calls:
 
 ~~~java
 public final class OrderStatusService {
@@ -341,25 +341,25 @@ public final class OrderStatusService {
 }
 ~~~
 
-Nếu operation chỉ đọc một property, nó không tạo ra quy tắc mới.
+If an operation merely reads a property, it creates no new rule.
 
-### Phân biệt Application Service và Domain Service
+### Distinguishing Application Service and Domain Service
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Application Service | Điều phối use case, transaction, authorization flow và port |
-| Domain Service | Quy tắc nghiệp vụ không thuộc tự nhiên về một Entity/Value Object |
-| Entity/Aggregate | Bảo vệ invariant và lifecycle thuộc đối tượng |
-| Value Object | Quy tắc và phép toán thuần trên giá trị |
-| Infrastructure Adapter | Giao tiếp database, HTTP, broker hoặc file |
+| Application Service | Orchestrates use cases, transactions, authorization flow, and ports |
+| Domain Service | Business rules not naturally belonging to one Entity/Value Object |
+| Entity/Aggregate | Protects invariants and lifecycle belonging to the object |
+| Value Object | Pure rules and operations over values |
+| Infrastructure Adapter | Communicates with databases, HTTP, brokers, or files |
 
-Không nên dùng hậu tố Service như một lý do để gom mọi logic vào một class. Hãy xác định loại trách nhiệm trước khi chọn tên.
+Do not use the `Service` suffix as an excuse to dump all logic into one class. Identify the responsibility type before choosing a name.
 
-## 8. Repository: một abstraction có ranh giới, không phải CRUD cho mọi bảng
+## 8. Repository: A Bounded Abstraction, Not CRUD for Every Table
 
-Trong DDD, Repository thường cung cấp cách truy xuất Aggregate Root theo ngôn ngữ domain. Nó không nhất thiết phải là một interface CRUD generic cho mọi row.
+In DDD, a Repository usually provides retrieval of Aggregate Roots in domain language. It does not have to be a generic CRUD interface for every table row.
 
-Một interface có ý nghĩa:
+A meaningful interface:
 
 ~~~java
 public interface OrderRepository {
@@ -368,7 +368,7 @@ public interface OrderRepository {
 }
 ~~~
 
-Một interface có thể quá tổng quát:
+An overly generic interface:
 
 ~~~java
 public interface GenericRepository<T, ID> {
@@ -380,21 +380,21 @@ public interface GenericRepository<T, ID> {
 }
 ~~~
 
-Generic repository không tự động sai. Nó có thể phù hợp với một framework nội bộ hoặc một số aggregate có cùng contract. Nhưng nếu mọi aggregate bị ép có cùng thao tác, nhóm có thể tạo API không phản ánh lifecycle: Order có thể cancel, Invoice có thể issue, Reservation có thể expire. Không phải aggregate nào cũng có ý nghĩa với delete hoặc update tùy ý.
+Generic repositories are not automatically wrong. They can suit an internal framework or aggregates sharing the same contract. Yet forcing all aggregates into the same operations can produce APIs that ignore lifecycles: Orders can cancel, Invoices can issue, Reservations can expire. Not every aggregate makes sense with arbitrary delete or update.
 
-Hãy tạo repository theo nhu cầu truy xuất và lưu aggregate. Query phức tạp cho màn hình có thể dùng query service hoặc read model thay vì nhồi mọi truy vấn vào repository domain.
+Build repositories around aggregate retrieval and persistence needs. Complex screen queries can use query services or read models instead of stuffing every query into domain repositories.
 
-## 9. Factory: chỉ cần khi việc tạo object có quyết định
+## 9. Factory: Needed Only When Creation Involves Decisions
 
-Factory có giá trị khi tạo một object:
-- cần kiểm tra nhiều điều kiện;
-- phải phối hợp nhiều Value Object;
-- cần chọn một subtype;
-- cần khôi phục object từ dữ liệu có nhiều dạng;
-- che giấu cấu trúc tạo phức tạp;
-- cần bảo đảm aggregate bắt đầu ở trạng thái hợp lệ.
+A Factory earns its keep when creating an object:
+- requires checking multiple conditions;
+- must assemble multiple Value Objects;
+- must select a subtype;
+- must reconstitute objects from varied data shapes;
+- hides complex construction structure;
+- must guarantee an aggregate starts in a valid state.
 
-Nếu constructor đơn giản và public API đã đủ rõ, một factory chỉ gọi constructor có thể không cần thiết.
+If constructors are simple and public APIs are already clear, a factory that merely invokes a constructor may be unnecessary.
 
 ~~~java
 public final class OrderFactory {
@@ -404,9 +404,9 @@ public final class OrderFactory {
 }
 ~~~
 
-Nếu không có quy tắc hoặc nguồn dữ liệu khác, lớp trên không thêm ý nghĩa.
+Without additional rules or data sources, the class above adds no meaning.
 
-Một factory có thể hợp lý hơn khi tạo đơn từ quote đã được xác nhận:
+A factory makes more sense when creating an order from a confirmed quote:
 
 ~~~java
 public final class OrderFactory {
@@ -431,46 +431,46 @@ public final class OrderFactory {
 }
 ~~~
 
-Factory này thể hiện một quy trình tạo có ý nghĩa và chuyển dữ liệu từ một khái niệm miền khác sang Order. Nếu logic phát triển thêm hoặc có nhiều nguồn tạo, trách nhiệm của factory càng rõ.
+This factory expresses a meaningful creation workflow and translates data from another domain concept into Order. If logic grows further or multiple creation sources appear, the factory's responsibility becomes even clearer.
 
-## 10. Event không phải thông báo cho mọi lần cập nhật
+## 10. Events Are Not Notifications for Every Update
 
-Domain Event biểu diễn một fact nghiệp vụ đã xảy ra. Không nên tạo event chỉ vì một field bị set hoặc một row được cập nhật.
+A Domain Event represents a business fact that happened. Do not create events solely because a field was set or a row updated.
 
-Ví dụ event có ý nghĩa:
-- OrderPlaced
-- PaymentCaptured
-- ReservationExpired
-- CreditLimitApproved
+Examples of meaningful events:
+- `OrderPlaced`
+- `PaymentCaptured`
+- `ReservationExpired`
+- `CreditLimitApproved`
 
-Một event quá kỹ thuật:
-- OrderRowUpdated
-- StatusColumnChanged
-- JpaEntitySaved
+Overly technical events:
+- `OrderRowUpdated`
+- `StatusColumnChanged`
+- `JpaEntitySaved`
 
-Nếu consumer cần biết một đơn đã được đặt, OrderPlaced là contract có ý nghĩa. Nếu chỉ cần ghi lại field nào đã thay đổi để audit, đó có thể là audit trail chứ không nhất thiết là Domain Event.
+If consumers need to know an order was placed, `OrderPlaced` is a meaningful contract. If you only need to log which field changed for auditing, an audit trail may suffice rather than a Domain Event.
 
-Không nên tạo EventFactory, EventManager, EventProcessor và EventCoordinator riêng nếu chúng chỉ bọc một lệnh publish đơn giản. Nhưng outbox relay, event serializer hoặc dispatcher có thể cần abstraction vì chúng quản lý retry, serialization, ordering hoặc transport.
+Do not create separate `EventFactory`, `EventManager`, `EventProcessor`, and `EventCoordinator` classes if they just wrap a simple publish call. However, outbox relays, event serializers, or dispatchers may warrant abstractions because they manage retries, serialization, ordering, or transport.
 
-## 11. Policy, Strategy và Specification không phải mặc định cho mọi điều kiện
+## 11. Policy, Strategy, and Specification Are Not Defaults for Every Condition
 
-Các pattern như Policy, Strategy và Specification hữu ích khi có quy tắc độc lập, nhiều biến thể hoặc khả năng kết hợp.
+Patterns like Policy, Strategy, and Specification are useful when rules are independent, have multiple variants, or need composability.
 
-Ví dụ:
-- nhiều chính sách tính phí vận chuyển theo khu vực;
-- nhiều cách đánh giá tín dụng theo loại khách;
-- điều kiện đủ tiêu chuẩn có thể kết hợp và tái sử dụng;
-- chính sách hoàn tiền thay đổi theo kênh và thời điểm.
+Examples:
+- multiple regional shipping-fee policies;
+- multiple credit evaluation methods per customer tier;
+- composable and reusable eligibility criteria;
+- refund policies varying by channel and timing.
 
-Không cần tạo interface cho một điều kiện đơn giản chỉ được dùng một lần:
+Do not create an interface for a simple condition used once:
 
 ~~~java
 if (order.status() == OrderStatus.PLACED) {
-    // cho phép yêu cầu hủy
+    // allow cancellation request
 }
 ~~~
 
-Nếu quy tắc trở nên phức tạp hoặc được dùng ở nhiều nơi, có thể đặt tên:
+If the rule grows complex or is reused in multiple places, give it a name:
 
 ~~~java
 public final class CancellationEligibility {
@@ -481,20 +481,20 @@ public final class CancellationEligibility {
 }
 ~~~
 
-Nếu chỉ có một rule nhỏ, method trong Order có thể còn rõ hơn. Pattern không phải mục tiêu; khả năng diễn đạt rule và bảo vệ nó mới là mục tiêu.
+If there is only a small rule, a method on Order may be even clearer. Patterns are not the goal; expressing and protecting rules is the goal.
 
-## 12. DTO và Mapper: không cần một lớp cho mỗi lần chuyển tiếp
+## 12. DTOs and Mappers: No Need for One Class per Hop
 
-DTO hữu ích ở boundary:
-- HTTP request/response;
-- message contract;
-- batch import/export;
-- projection cho màn hình;
-- adapter với hệ thống ngoài.
+DTOs are useful at boundaries:
+- HTTP requests/responses;
+- message contracts;
+- batch imports/exports;
+- screen projections;
+- adapters to external systems.
 
-Mapper hữu ích khi chuyển đổi có semantics, validation hoặc nhiều field. Nhưng không cần tạo một DTO nội bộ mới ở mỗi tầng nếu dữ liệu và ý nghĩa không đổi.
+Mappers are useful when conversion carries semantics, validation, or many fields. Yet you do not need a new internal DTO at every layer if data and meaning do not change.
 
-Một luồng có thể đủ rõ:
+One clear flow can be:
 
 ~~~text
 CreateOrderRequest
@@ -509,17 +509,17 @@ Order.place(...)
 OrderResponse
 ~~~
 
-Nếu một hệ thống có contract ngoài khác domain model, hãy giữ DTO riêng. Nếu mapper chỉ copy một UUID từ request vào command rồi command lại copy UUID sang một input object khác, hãy kiểm tra xem mỗi bước có bảo vệ boundary thực sự không.
+If a system has external contracts distinct from the domain model, keep separate DTOs. If a mapper merely copies a UUID from a request into a command and then another mapper copies the UUID into an input object, check whether each step protects a real boundary.
 
-### Không gộp mọi model chỉ để giảm số class
+### Do Not Merge All Models Just to Reduce Class Count
 
-Đơn giản hóa không có nghĩa dùng một class cho request, domain, database và response. Việc gộp có thể tạo coupling còn tốn kém hơn số lớp được tiết kiệm. Hãy tách khi contract, lifecycle, validation hoặc quyền sở hữu khác nhau.
+Simplification does not mean using one class for requests, domain, database, and responses. Merging can create coupling far costlier than the saved classes. Separate when contracts, lifecycles, validations, or ownership differ.
 
-## 13. Generic abstraction và Base Class
+## 13. Generic Abstractions and Base Classes
 
-Một base class có thể giảm lặp khi nhiều kiểu thực sự chia sẻ hành vi và invariant. Nhưng một generic framework được tạo quá sớm thường buộc các khái niệm khác nhau đi theo cùng một lifecycle.
+A base class can reduce duplication when multiple types genuinely share behavior and invariants. Yet premature generic frameworks often force distinct concepts into the same lifecycle.
 
-Ví dụ đáng nghi:
+Suspicious example:
 
 ~~~java
 public abstract class BaseEntityService<T, ID> {
@@ -530,26 +530,26 @@ public abstract class BaseEntityService<T, ID> {
 }
 ~~~
 
-Order, Invoice, Payment và Reservation không nhất thiết có cùng quy tắc create/update/delete. Nếu base class chỉ giúp viết ít dòng nhưng khiến mỗi subclass phải override hoặc vô hiệu hóa nhiều method, abstraction đang sai.
+Order, Invoice, Payment, and Reservation do not necessarily share create/update/delete rules. If a base class saves a few lines yet forces every subclass to override or disable multiple methods, the abstraction is wrong.
 
-Hãy tìm phần lặp thực sự:
-- có cùng semantics không?
-- có cùng thứ tự và điều kiện không?
-- thay đổi một nơi có nên ảnh hưởng tất cả không?
-- các class có cùng lý do thay đổi không?
+Look for real duplication:
+- do they share semantics?
+- do they share ordering and conditions?
+- should changing one place affect all of them?
+- do the classes share the same reason to change?
 
-Nếu chỉ lặp cú pháp nhưng khác nghiệp vụ, giữ code riêng có thể dễ hiểu hơn.
+If duplication is merely syntactic while business rules differ, keeping code separate can be easier to understand.
 
-## 14. Tạo interface khi có boundary hoặc biến thiên thực tế
+## 14. Create Interfaces When a Real Boundary or Variation Exists
 
-Một interface có thể đáng giá khi:
-- application layer cần một port tới infrastructure;
-- có nhiều implementation với semantics giống nhau;
-- cần thay đổi adapter mà không đổi use case;
-- module cần công bố contract ổn định;
-- test cần thay dependency ngoài một cách có ý nghĩa.
+An interface can be worthwhile when:
+- the application layer needs a port to infrastructure;
+- multiple implementations share the same semantics;
+- adapters must swap without changing use cases;
+- modules must publish stable contracts;
+- tests need to substitute external dependencies meaningfully.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface PaymentGateway {
@@ -557,37 +557,37 @@ public interface PaymentGateway {
 }
 ~~~
 
-Interface này thể hiện một capability bên ngoài mà application cần. Implementation có thể là provider A, provider B hoặc fake trong test.
+This interface expresses an external capability the application requires. Implementations may be provider A, provider B, or a test fake.
 
-Ngược lại, tạo IOrderService cho một OrderService chỉ để tuân theo quy tắc “mọi class phải có interface” không tự tạo ra boundary. Nếu interface không có consumer độc lập, không có khả năng thay thế và không phải contract module, nó có thể chỉ tăng indirection.
+Conversely, creating `IOrderService` for one `OrderService` merely to obey "every class must have an interface" creates no real boundary. If an interface has no independent consumers, no substitutability, and is not a module contract, it may only add indirection.
 
-Một implementation duy nhất không phải lý do đủ để xóa interface. Cần xem interface có phải port ổn định hay chỉ phản chiếu class.
+Having a single implementation is not by itself enough reason to delete an interface. Check whether the interface is a stable port or merely mirrors a class.
 
-## 15. Đừng tạo một lớp cho mỗi động từ
+## 15. Do Not Create One Class per Verb
 
-Một số codebase tạo class cho mọi hành động:
-- CreateOrderService
-- UpdateOrderService
-- DeleteOrderService
-- CancelOrderService
-- ConfirmOrderService
-- ShipOrderService
+Some codebases create a class for every action:
+- `CreateOrderService`
+- `UpdateOrderService`
+- `DeleteOrderService`
+- `CancelOrderService`
+- `ConfirmOrderService`
+- `ShipOrderService`
 
-Một use case handler riêng cho mỗi command có thể hợp lý trong hệ thống CQRS hoặc khi các use case có transaction, authorization và orchestration khác nhau. Nhưng nếu các lớp chỉ gọi cùng một method hoặc chỉ cập nhật field, số lượng handler có thể không đem lại lợi ích.
+A separate use case handler per command can make sense in CQRS systems or when use cases have distinct transactions, authorization, and orchestration. Yet if classes merely invoke one method or update fields, the handler count may add no benefit.
 
-Hãy phân biệt:
-- use case có mục tiêu và boundary riêng;
-- domain operation trên một aggregate;
-- technical operation của adapter;
-- helper method chỉ phục vụ tổ chức code.
+Distinguish:
+- use cases with distinct goals and boundaries;
+- domain operations on an aggregate;
+- technical adapter operations;
+- helper methods for organizing code.
 
-Không cần biến mỗi method thành một class. Cũng không nên gom mọi use case vào một God Service có hàng chục nhánh. Chọn đơn vị tổ chức theo trách nhiệm, thay đổi và khả năng hiểu.
+No need to turn every method into a class. Nor should every use case be crammed into a God Service with dozens of branches. Pick organizational units by responsibility, change patterns, and readability.
 
-## 16. Một ví dụ: thiết kế quá mức cho tính phí giao hàng
+## 16. Example: Over-Designed Shipping Fee Calculation
 
-Giả sử nghiệp vụ hiện tại chỉ có một quy tắc: đơn trên một ngưỡng được miễn phí vận chuyển, còn lại trả một mức phí cố định.
+Suppose the current business has one rule: orders above a threshold get free shipping, while others pay a flat fee.
 
-Một thiết kế quá mức có thể gồm:
+An over-engineered design might include:
 
 ~~~text
 ShippingFeeController
@@ -611,9 +611,9 @@ ShippingFeeCalculator
 ShippingFeeResultAssembler
 ~~~
 
-Nếu không có nhiều chiến lược, không có cấu hình, không có biến thiên theo vùng và mỗi lớp chỉ chuyển tiếp, thiết kế này che khuất quy tắc đơn giản.
+Without multiple strategies, configuration, or regional variations—and when every class just forwards—this design obscures a simple rule.
 
-Có thể bắt đầu bằng một policy nhỏ:
+Start with a small policy:
 
 ~~~java
 public final class ShippingFeePolicy {
@@ -637,54 +637,54 @@ public final class ShippingFeePolicy {
 }
 ~~~
 
-Nếu sau này xuất hiện nhiều rule theo khu vực, trọng lượng, phương thức giao hàng và loại khách hàng, policy có thể được tách thành các chiến lược. Không cần xây registry và plugin system trước khi có nhu cầu đó.
+If rules later expand by zone, weight, delivery method, and customer tier, the policy can split into strategies. No need to build a registry and plugin system before that need exists.
 
-### Khi độ phức tạp thật sự xuất hiện
+### When Complexity Genuinely Arrives
 
-Một phiên bản mới có thể cần:
-- phí theo vùng;
-- phí theo trọng lượng;
-- miễn phí theo membership;
-- surcharge cho giao hàng nhanh;
-- giới hạn do carrier;
-- thời gian hiệu lực của bảng giá.
+A later version may require:
+- zone-based rates;
+- weight-based rates;
+- membership-based free shipping;
+- express delivery surcharges;
+- carrier limits;
+- effective date ranges for rate tables.
 
-Khi đó, một ShippingPricingService hoặc tập policy có thể trở thành abstraction hợp lý. Sự phức tạp đến từ quy tắc thực tế, không phải từ mong muốn làm kiến trúc trông tổng quát.
+At that point, a `ShippingPricingService` or set of policies becomes a sound abstraction. Complexity arises from real rules, not from wanting the architecture to look generic.
 
-## 17. Phân biệt đơn giản với đơn giản hóa quá mức
+## 17. Distinguishing Simplicity from Oversimplification
 
-Thiết kế quá nhiều lớp là một cực. Một class khổng lồ chứa mọi thứ là cực còn lại.
+Too many layers is one extreme. One giant class holding everything is the other extreme.
 
 ~~~text
 Over-engineered
-  nhiều lớp chuyển tiếp, không rõ ownership
+  many pass-through classes, unclear ownership
               |
               v
-      khó lần theo hành vi
+      hard to trace behavior
 
 Under-designed
-  một class xử lý HTTP, SQL, rule và event
+  one class handles HTTP, SQL, rules, and events
               |
               v
-      khó tách trách nhiệm
+      hard to separate responsibilities
 ~~~
 
-Mục tiêu là đủ cấu trúc để mỗi quyết định có owner rõ, nhưng không thêm abstraction không cần thiết.
+The goal is enough structure so every decision has a clear owner, without adding unnecessary abstractions.
 
-Một application service có thể điều phối nhiều bước. Domain aggregate có thể có nhiều method. Repository adapter có thể chứa mapping. Đó không phải overengineering nếu các trách nhiệm thực sự tồn tại.
+An application service can orchestrate multiple steps. A domain aggregate can have many methods. A repository adapter can contain mappings. None of that is overengineering if those responsibilities genuinely exist.
 
-### Một nguyên tắc cân bằng
+### A Balancing Principle
 
-- Tách khi có lý do thay đổi hoặc semantics khác nhau.
-- Giữ cùng nhau khi dữ liệu và hành vi thuộc một invariant.
-- Dùng interface tại boundary, không dùng như nghi thức.
-- Tạo Value Object khi kiểu mới bảo vệ meaning hoặc invariant.
-- Trích xuất policy khi quy tắc có tên và có khả năng được hiểu hoặc thay đổi độc lập.
-- Đừng tạo abstraction chỉ để dự đoán mọi biến thể tương lai.
+- Split when reasons to change or semantics differ.
+- Keep together when data and behavior belong to one invariant.
+- Use interfaces at boundaries, not as ceremony.
+- Create Value Objects when the new type protects meaning or invariants.
+- Extract policies when a rule has a name and is likely understood or changed independently.
+- Do not build abstractions merely to anticipate every future variant.
 
-## 18. DDD không phải danh sách pattern phải dùng
+## 18. DDD Is Not a Checklist of Mandatory Patterns
 
-Một dự án DDD không cần phải có đủ:
+A DDD project does not have to contain all of:
 - Entity;
 - Value Object;
 - Aggregate;
@@ -697,110 +697,110 @@ Một dự án DDD không cần phải có đủ:
 - Saga;
 - Anti-Corruption Layer.
 
-Các pattern là công cụ giải quyết vấn đề. Một use case đơn giản có thể chỉ cần Value Object, Aggregate và Repository. Một context có nhiều workflow bất đồng bộ có thể cần Domain Event, Process Manager hoặc Saga. Một hệ thống tích hợp legacy có thể cần ACL. Không cần thêm pattern để “đủ bộ”.
+Patterns are problem-solving tools. A simple use case might need only Value Objects, an Aggregate, and a Repository. A context with many asynchronous workflows might need Domain Events, Process Managers, or Sagas. A system integrating with legacy might need an ACL. Do not add patterns just to "have the full set".
 
-### Chọn pattern bằng câu hỏi
+### Choosing Patterns by Questions
 
-| Nhu cầu | Pattern có thể phù hợp |
+| Need | Potentially Suitable Pattern |
 |---|---|
-| Identity và lifecycle | Entity |
-| Equality theo giá trị, invariant | Value Object |
+| Identity and lifecycle | Entity |
+| Value-based equality, invariants | Value Object |
 | Consistency boundary | Aggregate |
-| Truy xuất aggregate | Repository |
-| Quy tắc không thuộc tự nhiên một entity | Domain Service |
-| Tạo object có nhiều điều kiện | Factory |
-| Fact cần consumer khác biết | Domain Event |
-| Chuyển đổi model qua context boundary | Anti-Corruption Layer |
-| Quy trình dài qua nhiều transaction | Saga / Process Manager |
-| Nhiều cách thực thi cùng contract | Strategy / Policy |
+| Aggregate retrieval | Repository |
+| Rule not naturally belonging to one entity | Domain Service |
+| Complex object creation with conditions | Factory |
+| Fact other consumers must know | Domain Event |
+| Translating models across context boundaries | Anti-Corruption Layer |
+| Long-running process across transactions | Saga / Process Manager |
+| Multiple ways to execute the same contract | Strategy / Policy |
 
-Nếu không có nhu cầu tương ứng, không cần pattern đó.
+If the corresponding need does not exist, that pattern is unnecessary.
 
-## 19. Đánh giá chi phí của indirection
+## 19. Evaluating the Cost of Indirection
 
-Mỗi abstraction có lợi ích và chi phí. Có thể dùng các dấu hiệu sau trong code review:
+Every abstraction carries benefits and costs. Use these signals in code reviews:
 
-### Chi phí điều hướng
+### Navigation Cost
 
-- Người đọc phải mở bao nhiêu file để hiểu một quyết định?
-- Tên lớp có giúp đoán được trách nhiệm không?
-- Có nhiều method chỉ đổi tên rồi chuyển tiếp không?
+- How many files must a reader open to understand one decision?
+- Do class names help predict responsibilities?
+- Are there many methods that merely rename and forward?
 
-### Chi phí thay đổi
+### Change Cost
 
-- Một thay đổi nghiệp vụ cần sửa bao nhiêu lớp?
-- Có phải cập nhật interface, implementation, factory, registry và mapper dù behavior không đổi?
-- Một lớp có nhiều caller không liên quan không?
+- How many classes must be edited for one business change?
+- Must interfaces, implementations, factories, registries, and mappers all be updated even when behavior barely changes?
+- Does one class have many unrelated callers?
 
-### Chi phí nhận thức
+### Cognitive Cost
 
-- Có bao nhiêu khái niệm mới phải hiểu trước khi đọc use case?
-- Các wrapper có phân biệt được semantics hay chỉ đổi tên kiểu?
-- Có abstraction generic nào buộc người đọc hiểu framework riêng của dự án?
+- How many new concepts must be understood before reading a use case?
+- Do wrappers distinguish semantics or merely rename types?
+- Are there generic abstractions forcing readers to learn a custom project framework?
 
-### Chi phí kiểm thử
+### Testing Cost
 
-- Test có phải mock nhiều tầng nội bộ?
-- Fake có phức tạp hơn logic cần test?
-- Có thể kiểm tra behavior qua một boundary rõ hơn không?
+- Must tests mock many internal layers?
+- Are fakes more complex than the logic under test?
+- Can behavior be verified through a clearer boundary?
 
-Không nên đặt một ngưỡng số class cứng. Một workflow tài chính phức tạp có thể cần nhiều policy và adapter. Một CRUD nhỏ có thể chỉ cần vài thành phần. Mục tiêu là làm rõ lợi ích và chi phí của mỗi abstraction.
+Do not set a rigid threshold for class counts. A complex financial workflow may need many policies and adapters. A small CRUD module may need only a few components. The goal is making each abstraction's benefits and costs explicit.
 
-## 20. Tái cấu trúc khi đã có quá nhiều lớp
+## 20. Refactoring When You Already Have Too Many Layers
 
-Đừng xóa hàng loạt lớp trong một lần. Hãy bắt đầu từ một use case và lần theo luồng thực thi.
+Do not delete classes in bulk all at once. Start with one use case and trace the execution flow.
 
-### Bước 1: tìm behavior thực sự
+### Step 1: Find the Real Behavior
 
-Tìm nơi có:
-- quyết định nghiệp vụ;
-- kiểm tra invariant;
-- thay đổi trạng thái;
-- tính toán;
-- phát event;
-- tương tác với hệ thống ngoài.
+Locate where the following occur:
+- business decisions;
+- invariant checks;
+- state transitions;
+- calculations;
+- event emission;
+- interactions with external systems.
 
-Nếu lớp chỉ chuyển tiếp, đánh dấu là ứng viên để gộp.
+If a class only forwards calls, mark it as a merge candidate.
 
-### Bước 2: xác định owner
+### Step 2: Identify Owners
 
-Hỏi:
-- quy tắc thuộc Aggregate nào?
-- use case do application layer nào điều phối?
-- dữ liệu do context nào sở hữu?
-- dependency nào cần port?
+Ask:
+- which Aggregate owns the rule?
+- which application layer orchestrates the use case?
+- which context owns the data?
+- which dependencies need ports?
 
-### Bước 3: bảo vệ behavior
+### Step 3: Protect Behavior
 
-Viết hoặc cập nhật test ở boundary công khai. Test nên xác nhận kết quả, trạng thái và side effect có ý nghĩa, không phụ thuộc vào số lớp trung gian.
+Write or update tests at public boundaries. Tests should verify outcomes, state, and meaningful side effects without depending on the number of intermediate layers.
 
-### Bước 4: gộp pass-through layer
+### Step 4: Collapse Pass-Through Layers
 
-Nếu Manager chỉ gọi Processor, và Processor chỉ gọi Service, có thể gộp chúng vào application handler hoặc class có trách nhiệm rõ hơn. Giữ lớp nào đang sở hữu transaction hoặc boundary thực sự.
+If Manager only calls Processor, and Processor only calls Service, collapse them into an application handler or class with clearer responsibility. Keep the class that actually owns the transaction or boundary.
 
-### Bước 5: đưa rule về domain object
+### Step 5: Move Rules to Domain Objects
 
-Nếu service bên ngoài đang cập nhật status và kiểm tra điều kiện cho một aggregate, cân nhắc chuyển operation vào aggregate. Không chuyển logic truy vấn hạ tầng vào domain object.
+If an external service updates status and checks conditions for an aggregate, consider moving the operation into the aggregate. Do not move infrastructure query logic into domain objects.
 
-### Bước 6: xóa wrapper không thêm semantics
+### Step 6: Remove Wrappers That Add No Semantics
 
-Nếu một wrapper không có invariant, behavior, identity, unit hoặc boundary, có thể thay bằng kiểu hiện có. Kiểm tra serialization, API và persistence trước khi thay đổi public contract.
+If a wrapper has no invariants, behavior, identity, unit, or boundary, it can be replaced with the underlying type. Check serialization, APIs, and persistence before altering public contracts.
 
-### Bước 7: giữ abstraction có lý do
+### Step 7: Keep Justified Abstractions
 
-Không xóa port chỉ vì hiện tại có một implementation nếu nó là boundary quan trọng. Không gộp API DTO với domain object nếu contract cần độc lập.
+Do not delete a port solely because it currently has one implementation if it guards an important boundary. Do not merge API DTOs with domain objects if contracts must evolve independently.
 
-### Bước 8: chạy test và review diff
+### Step 8: Run Tests and Review the Diff
 
-Sau mỗi bước, chạy test phù hợp. Review xem:
-- behavior có giữ nguyên không;
-- trách nhiệm có rõ hơn không;
-- dependency có đi đúng chiều không;
-- số khái niệm cần hiểu có giảm mà không mất semantics không.
+After each step, run appropriate tests. Review whether:
+- behavior remains intact;
+- responsibilities are clearer;
+- dependencies point in the right direction;
+- the number of concepts to grasp drops without losing semantics.
 
-## 21. Ví dụ refactor một chuỗi wrapper
+## 21. Example Refactoring a Chain of Wrappers
 
-Trước:
+Before:
 
 ~~~java
 public final class CustomerCreditLimitManager {
@@ -834,7 +834,7 @@ public final class CustomerCreditLimitService {
 }
 ~~~
 
-Sau:
+After:
 
 ~~~java
 public final class GetCustomerCreditLimitHandler {
@@ -848,128 +848,128 @@ public final class GetCustomerCreditLimitHandler {
 }
 ~~~
 
-Nếu việc lấy credit limit chỉ là query đơn giản, một handler là đủ. Nếu sau này cần kiểm tra nhiều nguồn exposure, tính hạn mức khả dụng và áp dụng policy, có thể tạo một CreditAvailability service có trách nhiệm nghiệp vụ rõ ràng.
+If fetching credit limit is a simple query, one handler suffices. If it later needs to check multiple exposure sources, compute available credit, and apply policies, a `CreditAvailability` service with clear business responsibility can be introduced.
 
-## 22. Khi nào không nên đơn giản hóa?
+## 22. When Should You Not Simplify?
 
-Một số abstraction trông có vẻ dư thừa nhưng lại bảo vệ boundary quan trọng.
+Some abstractions look redundant yet protect important boundaries.
 
-Không nên vội gộp khi:
-- interface là port giữa application và hệ thống ngoài;
-- mapper chuyển đổi semantics giữa hai bounded context;
-- DTO bảo vệ contract công khai;
-- policy có nhiều biến thể đã tồn tại;
-- factory bảo vệ điều kiện tạo aggregate;
-- repository giữ contract truy xuất aggregate;
-- adapter che giấu giao thức hoặc framework;
-- một process manager quản lý workflow dài;
-- một module cần công bố API ổn định cho consumer độc lập.
+Do not rush to merge when:
+- an interface is a port between application and external systems;
+- a mapper translates semantics between two bounded contexts;
+- a DTO protects a public contract;
+- a policy already has multiple real variants;
+- a factory guards aggregate creation conditions;
+- a repository maintains the aggregate retrieval contract;
+- an adapter hides a protocol or framework;
+- a process manager coordinates a long-running workflow;
+- a module must publish a stable API for independent consumers.
 
-Cũng không nên xóa Value Object chỉ vì nó có ít dòng. CustomerId có thể chỉ chứa một UUID nhưng ngăn truyền nhầm OrderId. Money có thể có hai field nhưng bảo vệ currency và phép toán. Kích thước class không đo được giá trị mô hình.
+Also do not delete a Value Object just because it has few lines. `CustomerId` may wrap only a UUID yet prevents passing an `OrderId` by mistake. `Money` may have two fields yet protects currency and math. Class size does not measure modeling value.
 
-## 23. Code review: hỏi về lý do tồn tại của từng abstraction
+## 23. Code Review: Questioning Why Each Abstraction Exists
 
-Một review hữu ích có thể hỏi:
+A useful review can ask:
 
-1. Lớp này đại diện cho khái niệm hoặc trách nhiệm nào?
-2. Ai là consumer của nó?
-3. Nó sở hữu quy tắc hoặc invariant nào?
-4. Nó cô lập dependency hoặc contract nào?
-5. Điều gì sẽ khó hơn nếu gộp nó với caller?
-6. Điều gì sẽ khó hơn nếu xóa nó?
-7. Nó có khả năng thay đổi độc lập không?
-8. Có implementation hoặc policy khác thực sự cần không?
-9. Tên có giúp người đọc hiểu nghiệp vụ không?
-10. Có test nào chứng minh boundary của nó có ý nghĩa không?
+1. Which concept or responsibility does this class represent?
+2. Who are its consumers?
+3. Which rules or invariants does it own?
+4. Which dependency or contract does it isolate?
+5. What would become harder if it were merged with its caller?
+6. What would become harder if it were deleted?
+7. Can it change independently?
+8. Is another implementation or policy genuinely needed?
+9. Does the name help readers understand the business?
+10. Do tests prove its boundary is meaningful?
 
-Không phải mọi lớp phải trả lời tất cả câu hỏi. Nhưng nếu không có lý do cụ thể, abstraction nên được xem xét lại.
+Not every class must answer every question. Yet if there is no concrete reason, the abstraction should be reconsidered.
 
-### Một ví dụ review
+### A Review Example
 
-Đề xuất thêm IOrderFormatter và DefaultOrderFormatter cho một endpoint duy nhất.
+Proposal to add `IOrderFormatter` and `DefaultOrderFormatter` for a single endpoint.
 
-Câu hỏi:
-- Có nhiều format khác nhau không?
-- Format có phải contract bên ngoài không?
-- Có cần thay formatter độc lập không?
-- Logic format có đủ phức tạp để kiểm thử riêng không?
+Questions:
+- Are there multiple different formats?
+- Is the format an external contract?
+- Must the formatter be swapped independently?
+- Is formatting logic complex enough to test separately?
 
-Nếu chỉ chuyển ba field sang response DTO, mapper hoặc method trong adapter có thể rõ hơn. Nếu hệ thống xuất cùng Order sang JSON, CSV và tài liệu PDF với các policy khác nhau, formatter abstraction có thể hợp lý.
+If it merely maps three fields to a response DTO, a mapper or adapter method may be clearer. If the system exports the same Order to JSON, CSV, and PDF documents under distinct policies, a formatter abstraction can make sense.
 
-## 24. Dùng test để ngăn abstraction rỗng quay lại
+## 24. Using Tests to Prevent Empty Abstractions from Returning
 
-Test nên kiểm tra behavior và boundary, không kiểm tra số lớp.
+Tests should verify behavior and boundaries, not class counts.
 
-Một số test hữu ích:
-- domain test xác nhận invariant của Aggregate;
-- Value Object test xác nhận validation và equality;
-- application test xác nhận orchestration;
-- adapter test xác nhận mapping và protocol;
-- architecture test xác nhận dependency direction nếu dự án cần.
+Useful tests include:
+- domain tests verifying Aggregate invariants;
+- Value Object tests verifying validation and equality;
+- application tests verifying orchestration;
+- adapter tests verifying mappings and protocols;
+- architecture tests verifying dependency direction if the project needs them.
 
-Không cần viết test chỉ để chứng minh một pass-through method gọi method kế tiếp. Nếu method không có contract độc lập, test đó thường chỉ lặp lại implementation.
+Do not write tests solely to prove a pass-through method calls the next method. When a method has no independent contract, such tests usually just mirror implementation.
 
-Architecture test có thể hữu ích để bảo vệ ranh giới module, ví dụ domain không phụ thuộc package web hoặc persistence. Nhưng không nên viết hàng loạt rule cứng cho từng class nếu cấu trúc còn đang khám phá.
+Architecture tests can help guard module boundaries—for example, domain not depending on web or persistence packages. Yet avoid writing rigid rules for individual classes while structure is still being explored.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 |---|---|---|
-| Tạo nhiều tầng cho một use case đơn giản | Khó lần theo hành vi | Giữ các boundary thực sự có trách nhiệm |
-| Mọi class đều phải có interface | Tăng indirection và số kiểu | Tạo interface khi có port, contract hoặc biến thiên |
-| Bọc mọi primitive | Nhiều kiểu nhưng không thêm semantics | Tạo Value Object khi có invariant, unit hoặc meaning |
-| Mỗi method thành một service class | Khó thấy ownership | Tổ chức theo use case và trách nhiệm |
-| Tạo generic CRUD cho mọi aggregate | Ép lifecycle khác nhau vào cùng API | Repository theo aggregate và nhu cầu thực |
-| Factory chỉ gọi constructor | Thêm lớp không có quyết định | Dùng constructor/factory method trực tiếp |
-| Domain Service cho mọi logic | Domain model mất hành vi tự nhiên | Đặt rule ở Entity/VO khi phù hợp |
-| Strategy cho một điều kiện đơn giản | Khó hiểu hơn một nhánh if | Trích xuất khi có biến thể hoặc policy độc lập |
-| Event cho mọi field update | Event mất ý nghĩa nghiệp vụ | Chỉ phát fact có consumer hoặc audit purpose |
-| DTO cho mọi tầng nội bộ | Mapping lặp và khó bảo trì | Giữ DTO ở boundary có contract riêng |
-| Một God Service để giảm số lớp | Trách nhiệm tập trung và khó thay đổi | Chia theo use case, aggregate và boundary |
-| Xóa port vì chỉ có một adapter | Application bị gắn với infrastructure | Giữ port nếu nó là boundary có ý nghĩa |
-| Tạo plugin system trước nhu cầu | Tăng configuration và failure mode | Bắt đầu với implementation rõ ràng |
-| Dùng số dòng làm thước đo chất lượng | Bỏ qua ngữ nghĩa và coupling | Đánh giá lý do tồn tại và chi phí thay đổi |
+| Creating many layers for a simple use case | Hard to trace behavior | Keep boundaries that own real responsibilities |
+| Every class must have an interface | Increases indirection and type count | Create interfaces for ports, contracts, or variation |
+| Wrapping every primitive | Many types adding no semantics | Create Value Objects for invariants, units, or meaning |
+| Turning every method into a service class | Hard to see ownership | Organize by use case and responsibility |
+| Generic CRUD for every aggregate | Forces varied lifecycles into one API | Tailor repositories to aggregates and real needs |
+| Factory merely calling constructor | Extra class with no decisions | Use constructors/factory methods directly |
+| Domain Services for all logic | Domain model loses natural behavior | Place rules in Entities/VOs when appropriate |
+| Strategy for a simple condition | Harder to follow than an `if` branch | Extract when real variants or independent policies exist |
+| Events for every field update | Events lose business meaning | Emit only facts with consumer or audit purpose |
+| DTOs at every internal layer | Repetitive mapping and hard maintenance | Keep DTOs at boundaries with distinct contracts |
+| One God Service to reduce class count | Concentrated responsibilities and hard to change | Split by use case, aggregate, and boundary |
+| Deleting a port due to one adapter | Application couples to infrastructure | Keep ports when they guard meaningful boundaries |
+| Building plugin systems ahead of need | Increases configuration and failure modes | Start with clear direct implementations |
+| Measuring quality by line counts | Ignores semantics and coupling | Evaluate justification and cost of change |
 
-## 26. Quy trình quyết định có nên thêm một lớp
+## 26. Process for Deciding Whether to Add a Class
 
-Trước khi tạo class, interface hoặc pattern mới:
+Before creating a new class, interface, or pattern:
 
-1. **Mô tả vấn đề:** điều gì đang khó hiểu, lặp lại hoặc thay đổi?
-2. **Gọi tên trách nhiệm:** thành phần mới sẽ sở hữu quyết định nào?
-3. **Xác định consumer:** ai cần sử dụng contract này?
-4. **Xác định boundary:** nó tách domain, application, infrastructure hay bounded context nào?
-5. **Xác định invariant:** có quy tắc nào được bảo vệ tốt hơn nhờ abstraction này?
-6. **Kiểm tra biến thiên:** có nhiều implementation hoặc policy thực tế không?
-7. **So sánh với phương án trực tiếp:** một method hoặc một class hiện tại có đủ rõ không?
-8. **Đánh giá chi phí:** mapping, indirection, test và tài liệu tăng bao nhiêu?
-9. **Thử bằng ví dụ:** người đọc có hiểu use case nhanh hơn không?
-10. **Đo lại sau một thay đổi:** abstraction có giúp thay đổi độc lập hay chỉ làm diff lớn hơn?
+1. **Describe the problem:** what is hard to understand, duplicated, or hard to change?
+2. **Name the responsibility:** which decision will the new component own?
+3. **Identify consumers:** who needs to use this contract?
+4. **Identify the boundary:** does it separate domain, application, infrastructure, or bounded contexts?
+5. **Identify invariants:** which rule is protected better by this abstraction?
+6. **Check variation:** are there multiple real implementations or policies?
+7. **Compare with direct option:** would a method or existing class be clear enough?
+8. **Evaluate cost:** how much mapping, indirection, testing, and documentation does it add?
+9. **Test with an example:** will readers understand the use case faster?
+10. **Re-measure after a change:** did the abstraction enable independent change or only enlarge diffs?
 
-Nếu câu trả lời chưa rõ, có thể trì hoãn abstraction. Trì hoãn không có nghĩa bỏ qua thiết kế; đó là giữ mô hình nhỏ cho đến khi có bằng chứng cần cấu trúc thêm.
+If answers remain unclear, defer the abstraction. Deferring does not mean ignoring design; it means keeping the model small until evidence shows extra structure is needed.
 
-## 27. Checklist rà soát
+## 27. Review Checklist
 
-- [ ] Mỗi lớp có trách nhiệm và lý do tồn tại rõ.
-- [ ] Tên lớp diễn đạt khái niệm hoặc vai trò thật.
-- [ ] Không có chuỗi pass-through chỉ đổi tên method.
-- [ ] Interface nằm ở boundary có ý nghĩa hoặc có biến thiên thực tế.
-- [ ] Value Object bảo vệ meaning, equality, unit hoặc invariant.
-- [ ] Không tạo wrapper cho mọi primitive theo máy móc.
-- [ ] Entity và Aggregate sở hữu lifecycle/invariant phù hợp.
-- [ ] Domain Service chỉ chứa rule không thuộc tự nhiên về Entity/VO.
-- [ ] Application Service điều phối use case thay vì chứa mọi business rule.
-- [ ] Repository tập trung vào Aggregate Root và nhu cầu truy xuất thực.
-- [ ] Factory có logic tạo hoặc reconstitution đủ đáng kể.
-- [ ] Policy/Strategy/Specification được dùng khi có quy tắc hoặc biến thể thực.
-- [ ] DTO và mapper tồn tại ở boundary cần bảo vệ contract hoặc semantics.
-- [ ] Domain Event biểu diễn fact nghiệp vụ, không chỉ thông báo update kỹ thuật.
-- [ ] Không tạo generic base class chỉ để giảm vài dòng lặp.
-- [ ] Không gom mọi thứ vào God Service để giảm số class.
-- [ ] Test tập trung vào behavior và boundary có ý nghĩa.
-- [ ] Dependency direction được giữ rõ giữa domain, application và infrastructure.
-- [ ] Abstraction mới giảm tổng độ phức tạp thay vì chỉ chuyển nó sang nhiều file.
-- [ ] Có thể giải thích lợi ích và chi phí của abstraction trong code review.
+- [ ] Every class has a clear responsibility and reason to exist.
+- [ ] Class names express genuine concepts or roles.
+- [ ] No pass-through chains merely renaming methods.
+- [ ] Interfaces sit at meaningful boundaries or real variation points.
+- [ ] Value Objects protect meaning, equality, units, or invariants.
+- [ ] Wrappers are not mechanically created for every primitive.
+- [ ] Entities and Aggregates own appropriate lifecycles/invariants.
+- [ ] Domain Services hold only rules not naturally belonging to Entities/VOs.
+- [ ] Application Services orchestrate use cases instead of holding all business rules.
+- [ ] Repositories focus on Aggregate Roots and real retrieval needs.
+- [ ] Factories contain substantial creation or reconstitution logic.
+- [ ] Policy/Strategy/Specification are used when real rules or variants exist.
+- [ ] DTOs and mappers exist at boundaries protecting contracts or semantics.
+- [ ] Domain Events express business facts rather than mere technical update notices.
+- [ ] Generic base classes are not created merely to save a few lines of code.
+- [ ] Everything is not lumped into a God Service just to lower class count.
+- [ ] Tests focus on meaningful behaviors and boundaries.
+- [ ] Dependency direction stays clear across domain, application, and infrastructure.
+- [ ] New abstractions reduce overall complexity rather than scattering it across files.
+- [ ] Each abstraction's benefits and costs can be explained in code review.
 
-## Kết luận
+## Conclusion
 
-DDD không đo chất lượng mô hình bằng số lượng pattern hoặc số class. Một abstraction đáng giữ khi nó diễn đạt một khái niệm, bảo vệ invariant, cô lập boundary, hỗ trợ biến thiên thực tế hoặc làm thay đổi dễ hiểu hơn. Một lớp chỉ chuyển tiếp, wrapper không có semantics hoặc interface được tạo theo nghi thức có thể làm tăng indirection mà không giảm độ phức tạp. Hãy bắt đầu từ ngôn ngữ và quy tắc nghiệp vụ, đặt hành vi ở Entity, Value Object hoặc Domain Service phù hợp, dùng Application Service để điều phối và giữ adapter ở ranh giới kỹ thuật. Khi có bằng chứng về trách nhiệm mới, hãy thêm cấu trúc; khi một lớp không còn lý do tồn tại, hãy gộp nó bằng các bước nhỏ có test bảo vệ behavior.
+DDD does not measure model quality by counting patterns or classes. An abstraction is worth keeping when it expresses a concept, protects an invariant, isolates a boundary, supports real variation, or makes changes easier to understand. A pass-through class, a wrapper with no semantics, or an interface added out of ceremony increases indirection without reducing complexity. Start from business language and rules, place behavior on the appropriate Entity, Value Object, or Domain Service, use Application Services to orchestrate, and keep adapters at technical boundaries. When evidence of a new responsibility appears, add structure; when a class loses its reason to exist, collapse it in small steps with tests protecting behavior.

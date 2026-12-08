@@ -1,14 +1,14 @@
-# Phân biệt tạo artifact, đưa vào kho cục bộ và xuất bản từ xa
+# Distinguishing Artifact Creation, Local Repository Installation, and Remote Publishing
 
-Trong quy trình build Java, các từ *package*, *install* và *publish/deploy* thường xuất hiện gần nhau nhưng mô tả những việc khác nhau. Một project có thể tạo ra file JAR thành công mà chưa đưa file đó vào kho nào; có thể cài artifact vào kho Maven cục bộ để project khác trên cùng máy sử dụng; hoặc có thể xuất bản artifact lên repository từ xa để đồng đội, CI và các ứng dụng khác tải về.
+In the Java build workflow, the terms *package*, *install*, and *publish/deploy* often appear close together, yet they describe different actions. A project can create a JAR file successfully without placing that file into any repository; it can install the artifact into the local Maven repository for another project on the same machine to use; or it can publish the artifact to a remote repository so teammates, CI, and other applications can download it.
 
-Ba hoạt động này cần được phân biệt rõ:
+These three activities should be clearly distinguished:
 
-- **Tạo artifact (package/assemble):** biên dịch và đóng gói output của project thành JAR, WAR, ZIP hoặc định dạng khác.
-- **Đưa vào kho cục bộ (install to local repository):** lưu artifact cùng metadata vào repository trên máy đang build để các build khác trên máy đó phân giải được.
-- **Xuất bản từ xa (publish/deploy):** gửi artifact và metadata lên repository server có thể được nhiều máy truy cập theo quyền được cấp.
+- **Artifact creation (package/assemble):** compiling and packaging project outputs into a JAR, WAR, ZIP, or another format.
+- **Local repository installation (install to local repository):** saving the artifact along with metadata into the repository on the build machine so other builds on that machine can resolve it.
+- **Remote publishing (publish/deploy):** sending the artifact and metadata to a repository server accessible by multiple machines according to granted permissions.
 
-Sơ đồ tổng quát:
+Overview diagram:
 
 ```text
 Source code + dependencies
@@ -31,26 +31,26 @@ Source code + dependencies
   machine can use it   CI and consumers can use it
 ```
 
-Tạo file JAR không tự động có nghĩa artifact đã được publish. `mvn install` không upload lên server. `mvn deploy` mới thực hiện bước triển khai artifact lên remote repository theo cấu hình Maven. Trong Gradle, `assemble` tạo output, `publishToMavenLocal` đưa publication vào Maven local repository, còn task `publish...Repository` gửi publication tới repository đã khai báo.
+Creating a JAR file does not automatically mean the artifact has been published. `mvn install` does not upload to a server. Only `mvn deploy` performs the step of deploying the artifact to a remote repository according to the Maven configuration. In Gradle, `assemble` creates outputs, `publishToMavenLocal` places publications into the Maven local repository, and `publish...Repository` tasks send publications to declared repositories.
 
-## 1. Artifact là gì?
+## 1. What Is an Artifact?
 
-Artifact là sản phẩm được tạo từ project để lưu trữ, sử dụng hoặc phân phối. Trong hệ sinh thái Java, các dạng thường gặp gồm:
+An artifact is a product generated from a project for storage, consumption, or distribution. In the Java ecosystem, common forms include:
 
-| Artifact | Ví dụ | Mục đích |
+| Artifact | Example | Purpose |
 |---|---|---|
-| JAR | `order-domain-2.4.0.jar` | Thư viện Java hoặc ứng dụng đóng gói |
-| WAR | `order-web-2.4.0.war` | Ứng dụng web triển khai trên servlet container |
-| Sources JAR | `order-domain-2.4.0-sources.jar` | Source code đi kèm thư viện |
-| Javadoc JAR | `order-domain-2.4.0-javadoc.jar` | Tài liệu API |
-| ZIP/TAR distribution | `order-service-2.4.0.zip` | Ứng dụng cùng thư viện, script và cấu hình mẫu |
-| Container image | `registry.example.com/order-service:2.4.0` | Ứng dụng cùng runtime và filesystem image |
+| JAR | `order-domain-2.4.0.jar` | Java library or packaged application |
+| WAR | `order-web-2.4.0.war` | Web application deployed on a servlet container |
+| Sources JAR | `order-domain-2.4.0-sources.jar` | Source code accompanying a library |
+| Javadoc JAR | `order-domain-2.4.0-javadoc.jar` | API documentation |
+| ZIP/TAR distribution | `order-service-2.4.0.zip` | Application with libraries, scripts, and sample configuration |
+| Container image | `registry.example.com/order-service:2.4.0` | Application together with its runtime and filesystem image |
 
-Artifact có thể được tạo trong thư mục output của build, ví dụ `target/` với Maven hoặc `build/libs/` với Gradle. Ở giai đoạn này, file chỉ tồn tại trong workspace của build. Một project khác chưa thể khai báo dependency tới artifact đó qua repository chung nếu artifact chưa được cài hoặc publish vào nơi mà project kia tìm kiếm.
+Artifacts can be created in the build output directory, such as `target/` with Maven or `build/libs/` with Gradle. At this stage, the file exists only in the build workspace. Another project cannot yet declare a dependency on that artifact via a shared repository if the artifact has not been installed or published to a location where the other project searches.
 
-## 2. Tạo artifact không đồng nghĩa với install hoặc publish
+## 2. Creating an Artifact Is Not the Same as Installing or Publishing
 
-Giả sử module có tọa độ:
+Suppose a module has the coordinates:
 
 ```text
 groupId:    com.example
@@ -59,64 +59,64 @@ version:    2.4.0
 packaging:  jar
 ```
 
-Khi đóng gói, build tạo file:
+When packaging, the build produces the file:
 
 ```text
 order-domain-2.4.0.jar
 ```
 
-File này có thể nằm trong:
+This file may reside in:
 
 ```text
 Maven:  target/order-domain-2.4.0.jar
 Gradle: build/libs/order-domain-2.4.0.jar
 ```
 
-Các thư mục trên là output của project. Chúng không phải Maven local repository và cũng không phải remote repository. Nếu chỉ gửi đường dẫn file JAR cho một người khác, người đó có thể dùng file thủ công, nhưng build tool không tự tìm thấy artifact theo tọa độ dependency cho tới khi file và metadata được đặt trong một repository mà build đã cấu hình.
+Those directories are project outputs. They are neither the Maven local repository nor a remote repository. If you merely send the JAR file path to someone else, that person can use the file manually, but the build tool will not automatically locate the artifact by dependency coordinates until the file and metadata are placed in a repository configured by the build.
 
-### 2.1. Tại sao cần phân biệt?
+### 2.1. Why Is the Distinction Necessary?
 
-- Khi chỉ cần kiểm tra sản phẩm vừa tạo, đọc file trong `target/` hoặc `build/libs/` là đủ.
-- Khi muốn một project khác trên cùng máy sử dụng bản thư viện đang phát triển, local repository có thể tiện lợi.
-- Khi muốn nhiều máy, CI hoặc nhóm phát triển sử dụng cùng artifact, cần remote repository.
-- Khi phát hành release, cần lưu artifact và metadata ở nơi có version, quyền truy cập và retention rõ ràng.
+- When you only need to inspect the newly created product, reading the file in `target/` or `build/libs/` is sufficient.
+- When you want another project on the same machine to use the library version under development, the local repository can be convenient.
+- When you want multiple machines, CI, or development teams to use the same artifact, a remote repository is needed.
+- When issuing a release, artifacts and metadata must be stored in a place with clear versioning, access control, and retention.
 
-## 3. Maven: các phase `package`, `install` và `deploy`
+## 3. Maven: The `package`, `install`, and `deploy` Phases
 
-Maven tổ chức build theo lifecycle. Trong default lifecycle, ba phase liên quan trực tiếp tới bài học này là:
+Maven organizes builds around lifecycles. In the default lifecycle, three phases directly related to this lesson are:
 
-| Phase | Vai trò |
+| Phase | Role |
 |---|---|
-| `package` | Đóng gói output thành artifact theo packaging của project |
-| `install` | Cài artifact và metadata vào local repository |
-| `deploy` | Xuất bản artifact và metadata lên remote repository |
+| `package` | Package outputs into an artifact according to the project's packaging |
+| `install` | Install the artifact and metadata into the local repository |
+| `deploy` | Publish the artifact and metadata to a remote repository |
 
-Các phase nằm theo thứ tự trong cùng lifecycle. Khi chạy một phase, Maven thực hiện các phase trước đó trong lifecycle tương ứng.
+Phases are ordered within the same lifecycle. When running a phase, Maven executes the preceding phases in that lifecycle.
 
-### 3.1. `mvn package`: chỉ tạo artifact trong project output
+### 3.1. `mvn package`: Only Creates the Artifact in Project Output
 
 ```bash
 mvn package
 ```
 
-Maven thực hiện các phase trước `package`, như validate, compile, test và package theo lifecycle/plugin đã cấu hình. Với project JAR thông thường, file được tạo dưới `target/`.
+Maven executes phases before `package`, such as validate, compile, test, and package according to the configured lifecycle/plugins. For a standard JAR project, the file is created under `target/`.
 
-Lệnh này không đưa artifact vào Maven local repository và cũng không gửi artifact lên remote repository.
+This command neither places the artifact into the Maven local repository nor sends it to a remote repository.
 
-### 3.2. `mvn install`: đưa artifact vào local repository
+### 3.2. `mvn install`: Places the Artifact into the Local Repository
 
 ```bash
 mvn install
 ```
 
-Maven chạy các phase trước `install`, bao gồm package, rồi cài artifact và POM tương ứng vào local repository. Vị trí mặc định thường là:
+Maven runs the phases before `install`, including package, then installs the artifact and corresponding POM into the local repository. The default location is typically:
 
 ```text
 Linux/macOS: ~/.m2/repository
 Windows:     %USERPROFILE%\.m2\repository
 ```
 
-Với tọa độ `com.example:order-domain:2.4.0`, file có thể được lưu tại:
+With the coordinates `com.example:order-domain:2.4.0`, files may be stored at:
 
 ```text
 ~/.m2/repository/com/example/order-domain/2.4.0/
@@ -124,35 +124,35 @@ Với tọa độ `com.example:order-domain:2.4.0`, file có thể được lưu
     order-domain-2.4.0.pom
 ```
 
-Project khác trên cùng máy có thể khai báo dependency tới tọa độ đó. Maven sẽ tìm artifact trong local repository trước khi cần tải từ remote repository theo quy tắc phân giải.
+Another project on the same machine can declare a dependency on those coordinates. Maven will search for the artifact in the local repository before needing to download from a remote repository according to resolution rules.
 
-`install` ở đây có nghĩa cài package vào kho Maven cục bộ. Nó không cài ứng dụng thành Windows service, không copy JAR vào `/usr/bin` và không triển khai ứng dụng lên server.
+`install` here means installing the package into the local Maven repository. It does not install the application as a Windows service, does not copy the JAR into `/usr/bin`, and does not deploy the application to a server.
 
-### 3.3. `mvn deploy`: xuất bản lên remote repository
+### 3.3. `mvn deploy`: Publishes to a Remote Repository
 
 ```bash
 mvn deploy
 ```
 
-Maven chạy các phase trước `deploy`, bao gồm package và install, sau đó plugin deploy gửi artifact cùng metadata lên remote repository được cấu hình. Remote repository thường là repository manager của tổ chức hoặc dịch vụ package hosting.
+Maven runs the phases before `deploy`, including package and install, and then the deploy plugin sends the artifact along with metadata to the configured remote repository. The remote repository is typically an organization's repository manager or a package hosting service.
 
-Khi publish thành công, máy khác có thể tải artifact theo tọa độ dependency nếu repository đó được khai báo và người dùng có quyền truy cập.
+Once published successfully, other machines can download the artifact by dependency coordinates if that repository is declared and the user has access permissions.
 
-### 3.4. So sánh trực tiếp Maven
+### 3.4. Direct Maven Comparison
 
-| Lệnh | Tạo file trong `target/` | Ghi vào `~/.m2/repository` | Upload remote repository |
+| Command | Creates file in `target/` | Writes to `~/.m2/repository` | Uploads to remote repository |
 |---|---:|---:|---:|
-| `mvn package` | Có | Không | Không |
-| `mvn install` | Có | Có | Không |
-| `mvn deploy` | Có | Có theo lifecycle | Có |
+| `mvn package` | Yes | No | No |
+| `mvn install` | Yes | Yes | No |
+| `mvn deploy` | Yes | Yes (per lifecycle) | Yes |
 
-Vì Maven chạy tuần tự qua các phase, `mvn deploy` không chỉ upload một file đã có. Nó thực hiện lifecycle từ đầu đến phase deploy. Nếu CI cần bảo đảm artifact được kiểm tra trước khi phát hành, hãy cấu hình test/verification ở đúng phase và chỉ cấp quyền deploy cho job đã đạt điều kiện.
+Because Maven runs sequentially through phases, `mvn deploy` does not merely upload an existing file. It executes the lifecycle from the beginning up to the deploy phase. If CI must ensure an artifact is verified before release, configure tests/verification in the appropriate phases and grant deploy permissions only to jobs that satisfy the gates.
 
-## 4. Maven local repository và remote repository
+## 4. Maven Local Repository and Remote Repository
 
-### 4.1. Local repository
+### 4.1. Local Repository
 
-Local repository là kho artifact trên máy người dùng. Mặc định nó nằm trong `.m2/repository`, nhưng có thể thay đổi qua `settings.xml`:
+The local repository is the artifact store on the user's machine. By default it resides in `.m2/repository`, though it can be changed via `settings.xml`:
 
 ```xml
 <settings>
@@ -160,36 +160,36 @@ Local repository là kho artifact trên máy người dùng. Mặc định nó n
 </settings>
 ```
 
-Ví dụ trên chỉ minh họa vị trí tùy chỉnh. Local repository thường chứa:
+The example above only illustrates a custom location. The local repository typically contains:
 
-- Dependency tải từ remote repository.
-- Maven plugin và các dependency của plugin.
-- Artifact do chính người dùng cài qua `mvn install`.
-- POM và metadata cần cho việc phân giải.
+- Dependencies downloaded from remote repositories.
+- Maven plugins and plugin dependencies.
+- Artifacts installed by the user via `mvn install`.
+- POMs and metadata required for resolution.
 
-Vì vậy, xóa local repository có thể khiến Maven phải tải lại nhiều dependency và làm mất artifact nội bộ chỉ mới được `install` trên máy đó.
+Therefore, deleting the local repository can force Maven to re-download many dependencies and cause the loss of internal artifacts that were only `install`ed on that machine.
 
-### 4.2. Remote repository
+### 4.2. Remote Repository
 
-Remote repository là kho package được truy cập qua mạng. Ví dụ:
+A remote repository is a package store accessed over the network. Examples:
 
-- Maven Central cho thư viện công khai.
-- Nexus hoặc Artifactory do tổ chức quản lý.
-- GitHub Packages hoặc package registry của nền tảng khác.
-- Repository nội bộ lưu artifact release và snapshot.
+- Maven Central for public libraries.
+- Organization-managed Nexus or Artifactory.
+- GitHub Packages or another platform's package registry.
+- Internal repositories storing release and snapshot artifacts.
 
-Remote repository có thể cung cấp artifact cho nhiều máy và nhiều pipeline. Nó là nơi phù hợp để phân phối artifact dùng chung, không phụ thuộc local repository của một developer.
+A remote repository can serve artifacts to many machines and many pipelines. It is the appropriate place to distribute shared artifacts without depending on a single developer's local repository.
 
-### 4.3. Repository dùng để đọc và repository dùng để publish
+### 4.3. Repositories Used for Reading vs. Publishing
 
-Maven phân biệt repository để phân giải dependency với đích publish:
+Maven separates repositories for resolving dependencies from publishing targets:
 
-- `<repositories>` khai báo nguồn Maven tìm dependency của project.
-- `<pluginRepositories>` khai báo nguồn tìm Maven plugin.
-- `<distributionManagement>` khai báo đích deploy artifact của project.
-- `settings.xml` chứa mirror, server credentials, proxy và cấu hình theo người dùng/môi trường.
+- `<repositories>` declares sources where Maven looks for project dependencies.
+- `<pluginRepositories>` declares sources where Maven looks for Maven plugins.
+- `<distributionManagement>` declares the deployment target for the project's artifacts.
+- `settings.xml` contains mirrors, server credentials, proxies, and user/environment-specific configuration.
 
-Ví dụ khai báo đích phát hành trong `pom.xml`:
+Example declaration of release targets in `pom.xml`:
 
 ```xml
 <distributionManagement>
@@ -204,15 +204,15 @@ Ví dụ khai báo đích phát hành trong `pom.xml`:
 </distributionManagement>
 ```
 
-`repository` là đích cho release; `snapshotRepository` là đích cho snapshot. URL là placeholder và cần thay bằng endpoint thực tế của tổ chức.
+`repository` is the target for releases; `snapshotRepository` is the target for snapshots. The URLs are placeholders and must be replaced with the organization's actual endpoints.
 
-Không nên nhầm `<repositories>` với `<distributionManagement>`. Một phần mô tả nơi tải dependency; phần còn lại mô tả nơi upload artifact do project tạo ra.
+Do not confuse `<repositories>` with `<distributionManagement>`. One section describes where to download dependencies; the other describes where to upload artifacts produced by the project.
 
-## 5. Cấu hình credential Maven để publish
+## 5. Configuring Maven Credentials for Publishing
 
-Maven thường ghép `id` trong `distributionManagement` với `id` trong `<servers>` của `settings.xml` để tìm credential.
+Maven typically matches the `id` in `distributionManagement` with the `id` in `<servers>` of `settings.xml` to locate credentials.
 
-Ví dụ `~/.m2/settings.xml`:
+Example `~/.m2/settings.xml`:
 
 ```xml
 <settings>
@@ -231,58 +231,58 @@ Ví dụ `~/.m2/settings.xml`:
 </settings>
 ```
 
-Các biến môi trường là placeholder. Trong CI, cấp giá trị từ secret store của nền tảng. Không commit token/password vào `pom.xml`, không in secret ra log và không dùng chung credential có quyền deploy release cho job không đáng tin cậy.
+The environment variables are placeholders. In CI, supply values from the platform's secret store. Do not commit tokens/passwords into `pom.xml`, do not print secrets to logs, and do not share credentials with release deploy permissions with untrusted jobs.
 
-Chạy publish:
+Running publish:
 
 ```bash
 mvn deploy
 ```
 
-Nếu gặp 401/403, kiểm tra `id` có khớp, credential còn hiệu lực, quyền deploy và URL repository. Không giải quyết lỗi quyền bằng cách đưa password trực tiếp vào command line hoặc source control.
+If you encounter 401/403, check that the `id` matches, credentials are still valid, deploy permissions are granted, and the repository URL is correct. Do not resolve permission errors by passing passwords directly on the command line or putting them in source control.
 
-## 6. Gradle: `assemble`, `build` và publishing là các việc khác nhau
+## 6. Gradle: `assemble`, `build`, and Publishing Are Different Tasks
 
-Gradle không dùng Maven lifecycle phases theo cùng cách. Với Java plugin, các task thường gặp:
+Gradle does not use Maven lifecycle phases in the same way. With the Java plugin, common tasks include:
 
-| Task | Vai trò |
+| Task | Role |
 |---|---|
-| `jar` | Tạo JAR của source set chính |
-| `assemble` | Tạo các artifact của project |
-| `check` | Chạy các verification task được gắn vào lifecycle |
-| `build` | Tổng hợp verification và assembly |
-| `publishToMavenLocal` | Publish publication đã cấu hình vào Maven local repository |
-| `publish` | Tổng hợp các task publish tới repository đã khai báo |
+| `jar` | Creates the JAR of the main source set |
+| `assemble` | Assembles the artifacts of the project |
+| `check` | Runs verification tasks attached to the lifecycle |
+| `build` | Aggregates verification and assembly |
+| `publishToMavenLocal` | Publishes configured publications to the Maven local repository |
+| `publish` | Aggregates publish tasks to declared repositories |
 
-### 6.1. `./gradlew jar` hoặc `assemble`: tạo artifact
+### 6.1. `./gradlew jar` or `assemble`: Creating Artifacts
 
 ```bash
 ./gradlew jar
 ```
 
-Task `jar` tạo JAR trong thư mục `build/libs/`. `assemble` là task lifecycle để tạo các artifact của project, bao gồm JAR khi Java plugin được áp dụng.
+The `jar` task creates a JAR in `build/libs/`. `assemble` is a lifecycle task that creates the project's artifacts, including the JAR when the Java plugin is applied.
 
 ```bash
 ./gradlew assemble
 ```
 
-Các task này không tự động publish artifact lên Maven repository. File được tạo trong project output để kiểm tra, chạy thử hoặc được task khác sử dụng.
+These tasks do not automatically publish artifacts to a Maven repository. Files are created in project output for inspection, testing, or consumption by other tasks.
 
-### 6.2. `./gradlew build`: verification cộng assembly
+### 6.2. `./gradlew build`: Verification Plus Assembly
 
 ```bash
 ./gradlew build
 ```
 
-Với Java plugin, `build` phụ thuộc vào `check` và `assemble`. Do đó, build thường chạy test/verification đã được nối vào `check` và tạo artifact qua `assemble`.
+With the Java plugin, `build` depends on `check` and `assemble`. Thus, `build` typically runs tests/verifications wired into `check` and creates artifacts via `assemble`.
 
-`build` không có nghĩa publish lên remote repository. Nếu muốn xuất bản, cần cấu hình publication và chạy task publish tương ứng.
+`build` does not mean publishing to a remote repository. If you want to publish, you must configure a publication and run the corresponding publish task.
 
 ## 7. Gradle `maven-publish`
 
-Gradle cung cấp plugin `maven-publish` để định nghĩa publication Maven và gửi artifact tới Maven repository.
+Gradle provides the `maven-publish` plugin to define Maven publications and send artifacts to a Maven repository.
 
-Ví dụ `build.gradle` dùng Groovy DSL:
+Example `build.gradle` using Groovy DSL:
 
 ```groovy
 plugins {
@@ -303,23 +303,23 @@ publishing {
 }
 ```
 
-`from components.java` tạo publication từ Java component, bao gồm artifact chính và metadata dependency phù hợp với component. `group`, `artifactId` và `version` tạo tọa độ publication.
+`from components.java` creates a publication from the Java component, including the main artifact and dependency metadata appropriate for the component. `group`, `artifactId`, and `version` form the publication coordinates.
 
-Sau khi cấu hình, Gradle tạo task publication tương ứng. Có thể xem các task bằng:
+Once configured, Gradle creates the corresponding publication tasks. You can list the tasks with:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-### 7.1. Publish vào Maven local
+### 7.1. Publishing to Maven Local
 
 ```bash
 ./gradlew publishToMavenLocal
 ```
 
-Task này đưa các publication Maven đã cấu hình vào local Maven repository của người dùng, thường là `~/.m2/repository`.
+This task puts configured Maven publications into the user's local Maven repository, usually `~/.m2/repository`.
 
-Project khác có thể sử dụng artifact đó qua `mavenLocal()` trong repositories của nó:
+Another project can consume that artifact via `mavenLocal()` in its repositories:
 
 ```groovy
 repositories {
@@ -328,16 +328,16 @@ repositories {
 }
 ```
 
-Điểm cần phân biệt:
+Key distinction:
 
-- `publishToMavenLocal` là thao tác **ghi publication vào local Maven repository**.
-- `mavenLocal()` là khai báo **đọc dependency từ local Maven repository** khi Gradle phân giải dependency.
+- `publishToMavenLocal` is the operation of **writing a publication to the local Maven repository**.
+- `mavenLocal()` is the declaration to **read dependencies from the local Maven repository** when Gradle resolves dependencies.
 
-Hai cái phục vụ hai chiều khác nhau. `mavenLocal()` không publish artifact; `publishToMavenLocal` không tự làm project khác khai báo `mavenLocal()`.
+The two serve opposite directions. `mavenLocal()` does not publish artifacts; `publishToMavenLocal` does not automatically make another project declare `mavenLocal()`.
 
-### 7.2. Publish lên remote Maven repository
+### 7.2. Publishing to a Remote Maven Repository
 
-Thêm repository đích vào `publishing.repositories`:
+Add the target repository to `publishing.repositories`:
 
 ```groovy
 publishing {
@@ -361,49 +361,49 @@ publishing {
 }
 ```
 
-URL và environment variable là ví dụ. Cần cấu hình credential theo repository manager và chính sách của tổ chức.
+The URL and environment variables are examples. Credentials must be configured according to the repository manager and organization policy.
 
-Task publish thường có tên dạng:
+The publish task typically has a name of the form:
 
 ```text
 publishMavenJavaPublicationToInternalReleasesRepository
 ```
 
-Tên chính xác được sinh từ publication name và repository name. Có thể chạy:
+The exact name is generated from the publication name and repository name. You can run:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-để xem task thực tế. Task tổng hợp `publish` chạy các publication task tới repository đã cấu hình.
+to view the actual tasks. The aggregate task `publish` runs the publication tasks to configured repositories.
 
 ```bash
 ./gradlew publish
 ```
 
-Nếu chỉ muốn publish tới một repository hoặc publication cụ thể, gọi task tương ứng thay vì task tổng hợp.
+If you only want to publish to a specific repository or publication, invoke the corresponding task instead of the aggregate task.
 
-### 7.3. `publishToMavenLocal` không cần khai báo remote repository
+### 7.3. `publishToMavenLocal` Does Not Require Declaring a Remote Repository
 
-Gradle tạo task `publishToMavenLocal` từ publication đã cấu hình. Task này không cần một remote repository trong `publishing.repositories`. Nó dùng Maven local repository trên máy.
+Gradle creates the `publishToMavenLocal` task from configured publications. This task does not require a remote repository in `publishing.repositories`. It uses the Maven local repository on the machine.
 
-Ngược lại, task publish remote cần repository đích đã được khai báo. Nếu không có repository phù hợp, Gradle không có nơi để gửi artifact.
+Conversely, remote publish tasks require a declared target repository. Without a matching repository, Gradle has nowhere to send the artifact.
 
-## 8. Metadata publication: POM và Gradle Module Metadata
+## 8. Publication Metadata: POM and Gradle Module Metadata
 
-Xuất bản một artifact Java thường không chỉ upload file JAR. Consumer còn cần metadata để biết tọa độ, version, dependency và các thông tin cần thiết để phân giải.
+Publishing a Java artifact typically involves more than uploading a JAR file. Consumers also need metadata to know coordinates, versions, dependencies, and the information required for resolution.
 
 ### 8.1. Maven POM
 
-POM publication mô tả:
+A publication POM describes:
 
 - `groupId`, `artifactId`, `version`.
-- Packaging và metadata dự án.
-- Dependency và scope.
-- Thông tin license, developer, SCM nếu được cấu hình.
-- Các thông tin khác phục vụ consumer và repository.
+- Packaging and project metadata.
+- Dependencies and scopes.
+- License, developer, and SCM information if configured.
+- Other information serving consumers and repositories.
 
-Ví dụ POM rút gọn:
+Abbreviated POM example:
 
 ```xml
 <project>
@@ -415,47 +415,47 @@ Ví dụ POM rút gọn:
 </project>
 ```
 
-Nếu chỉ copy JAR vào một thư mục mà không có metadata phù hợp, Maven/Gradle consumer có thể không phân giải dependency bắc cầu như mong muốn.
+If you only copy a JAR into a directory without appropriate metadata, Maven/Gradle consumers may not resolve transitive dependencies as expected.
 
 ### 8.2. Gradle Module Metadata
 
-Gradle có thể publish thêm file `.module` để mô tả variant, capability và dependency theo mô hình Gradle. POM là định dạng phổ biến cho Maven ecosystem, còn Gradle Module Metadata giữ được nhiều thông tin variant-aware hơn.
+Gradle can publish an additional `.module` file to describe variants, capabilities, and dependencies according to the Gradle model. POM is the standard format for the Maven ecosystem, while Gradle Module Metadata preserves richer variant-aware information.
 
-Khi dùng `maven-publish` với component, Gradle có thể xuất bản metadata tương ứng. Repository cần lưu các file metadata cùng artifact. Không nên xóa `.module` một cách tùy tiện nếu consumer Gradle dựa vào variant information.
+When using `maven-publish` with a component, Gradle can publish the corresponding metadata. The repository must store metadata files alongside the artifact. Do not delete `.module` arbitrarily if Gradle consumers rely on variant information.
 
-### 8.3. Vì sao metadata quan trọng?
+### 8.3. Why Metadata Matters
 
-Một artifact có thể chạy được khi thêm JAR thủ công vào classpath nhưng consumer dependency resolution vẫn thất bại nếu:
+An artifact may run when the JAR is added manually to the classpath, yet consumer dependency resolution will still fail if:
 
-- POM thiếu dependency bắc cầu.
-- Scope được khai báo sai.
-- Version hoặc artifactId không khớp tọa độ.
-- Classifier/extension không đúng.
-- Publication thiếu variant hoặc metadata cần thiết.
-- Repository không lưu đủ các file publication.
+- The POM is missing transitive dependencies.
+- Scopes are declared incorrectly.
+- The version or artifactId does not match the coordinates.
+- The classifier/extension is incorrect.
+- The publication is missing required variants or metadata.
+- The repository does not store all publication files.
 
-Do đó, kiểm tra publication cần xác nhận cả JAR/WAR và metadata, không chỉ file binary.
+Therefore, verifying a publication requires checking both the JAR/WAR and the metadata, not just the binary file.
 
-## 9. Snapshot và release khi install/publish
+## 9. Snapshots and Releases When Installing/Publishing
 
-Maven phân biệt version release và snapshot:
+Maven distinguishes release versions from snapshot versions:
 
-| Loại | Ví dụ | Đặc điểm |
+| Type | Example | Characteristics |
 |---|---|---|
-| Release | `2.4.0` | Nên bất biến sau khi phát hành |
-| Snapshot | `2.5.0-SNAPSHOT` | Có thể được cập nhật trong quá trình phát triển |
+| Release | `2.4.0` | Should be immutable after release |
+| Snapshot | `2.5.0-SNAPSHOT` | Can be updated during development |
 
-Khi `mvn deploy` với version kết thúc bằng `-SNAPSHOT`, Maven sử dụng `snapshotRepository` nếu được cấu hình. Với version release, Maven dùng `repository`.
+When running `mvn deploy` with a version ending in `-SNAPSHOT`, Maven uses `snapshotRepository` if configured. For release versions, Maven uses `repository`.
 
-Gradle `maven-publish` cũng publish version theo tọa độ đã cấu hình. Repository manager có thể áp dụng chính sách snapshot/release riêng.
+Gradle `maven-publish` also publishes versions according to configured coordinates. Repository managers may apply separate snapshot/release policies.
 
-Không nên ghi đè release version với nội dung mới. Nếu sửa code sau khi đã publish `2.4.0`, hãy phát hành version mới theo versioning policy. Nếu dùng snapshot trong quá trình phát triển, cần hiểu cache policy và metadata snapshot để tránh nhầm bản cũ với bản mới.
+Do not overwrite a release version with new content. If code changes after `2.4.0` has been published, release a new version according to versioning policy. When using snapshots during development, understand cache policies and snapshot metadata to avoid confusing old builds with new ones.
 
-## 10. Local install hữu ích trong tình huống nào?
+## 10. When Is Local Install Useful?
 
-Local repository phù hợp cho vòng lặp phát triển trên một máy, đặc biệt khi hai project được phát triển độc lập nhưng có quan hệ dependency.
+The local repository suits single-machine development loops, especially when two projects are developed independently yet have a dependency relationship.
 
-Ví dụ:
+Example:
 
 ```text
 workspace/
@@ -463,14 +463,14 @@ workspace/
 └── order-service/
 ```
 
-Developer thay đổi `order-domain`, sau đó chạy:
+A developer modifies `order-domain`, then runs:
 
 ```bash
 cd order-domain
 mvn install
 ```
 
-Project `order-service` có thể khai báo:
+The `order-service` project can declare:
 
 ```xml
 <dependency>
@@ -480,29 +480,29 @@ Project `order-service` có thể khai báo:
 </dependency>
 ```
 
-và phân giải bản đã cài vào local repository.
+and resolve the version installed in the local repository.
 
-Với Gradle, có thể publish module library vào Maven local:
+With Gradle, you can publish the library module to Maven local:
 
 ```bash
 ./gradlew publishToMavenLocal
 ```
 
-Sau đó consumer Gradle khai báo `mavenLocal()`.
+Then the Gradle consumer declares `mavenLocal()`.
 
-### 10.1. Hạn chế của local repository
+### 10.1. Limitations of the Local Repository
 
-- Chỉ có trên máy người đã cài/publish artifact.
-- Máy CI hoặc developer khác không tự nhìn thấy artifact đó.
-- Có thể chứa version cũ hoặc artifact được build từ source chưa commit.
-- Khó truy vết nếu nhiều người cùng dùng version snapshot/local.
-- Có thể làm kết quả build khác nhau giữa máy cá nhân và CI.
+- It exists only on the machine of the user who installed/published the artifact.
+- CI machines or other developers cannot automatically see that artifact.
+- It may contain stale versions or artifacts built from uncommitted source.
+- Traceability becomes difficult if multiple people use the same snapshot/local version.
+- It can cause build results to differ between a personal machine and CI.
 
-Không nên dùng local repository làm nơi phân phối chính thức cho cả nhóm. Khi artifact cần được chia sẻ, publish lên remote repository.
+Do not use the local repository as the official distribution mechanism for the entire team. When an artifact needs to be shared, publish it to a remote repository.
 
-### 10.2. `mavenLocal()` có thể che artifact từ remote
+### 10.2. `mavenLocal()` Can Shadow Remote Artifacts
 
-Trong Gradle:
+In Gradle:
 
 ```groovy
 repositories {
@@ -511,13 +511,13 @@ repositories {
 }
 ```
 
-Gradle có thể tìm module trong Maven local repository. Nếu local repository có cùng tọa độ/version với artifact remote, developer có thể dùng bản local khác nội dung với bản trên server. Điều này tạo ra hiện tượng “máy tôi chạy được, CI không chạy được”.
+Gradle may find a module in the Maven local repository. If the local repository contains the same coordinates/version as a remote artifact, a developer may use a local build whose contents differ from the server's version. This creates the "works on my machine, fails in CI" phenomenon.
 
-Chỉ khai báo `mavenLocal()` khi cần thử nghiệm local. Với build CI/release, nên dùng repository dùng chung và version rõ ràng để kết quả nhất quán.
+Declare `mavenLocal()` only when local experimentation is needed. For CI/release builds, use shared repositories and explicit versions to keep results consistent.
 
-## 11. Publish artifact bên thứ ba vào local repository
+## 11. Publishing Third-Party Artifacts to the Local Repository
 
-Đôi khi cần dùng một JAR bên ngoài không có trong repository được cấu hình. Maven có thể cài file đó vào local repository bằng `install:install-file`:
+Sometimes you need an external JAR that is not available in configured repositories. Maven can install that file into the local repository via `install:install-file`:
 
 ```bash
 mvn install:install-file \
@@ -528,125 +528,125 @@ mvn install:install-file \
   -Dpackaging=jar
 ```
 
-Lệnh này tạo entry local theo tọa độ đã khai báo. Nếu không cung cấp POM phù hợp, Maven không tự biết đầy đủ dependency bắc cầu của JAR. Cần xác định metadata/dependency rõ ràng.
+This command creates a local entry under the declared coordinates. Without providing a suitable POM, Maven does not automatically know all transitive dependencies of the JAR. Metadata/dependencies must be clearly specified.
 
-Việc này chỉ giải quyết máy hiện tại. Nếu cả nhóm cần SDK, nên publish artifact và POM phù hợp lên remote repository nội bộ theo quy trình được kiểm soát.
+This solves the problem only for the current machine. If the entire team needs the SDK, publish the artifact and appropriate POM to an internal remote repository through a controlled process.
 
-Maven cũng có `deploy:deploy-file` để upload một artifact có sẵn lên remote repository, nhưng cần cấu hình repository và metadata chính xác. Không dùng nó để thay thế quy trình build/release có kiểm thử nếu artifact là sản phẩm của project.
+Maven also has `deploy:deploy-file` to upload an existing artifact to a remote repository, though repository and metadata must be configured accurately. Do not use it to replace a tested build/release process when the artifact is a product of the project itself.
 
-## 12. Publish không đồng nghĩa deploy ứng dụng lên production
+## 12. Publishing Is Not Deploying an Application to Production
 
-Trong Maven, `deploy` là phase upload artifact lên remote repository. Nó không có nghĩa triển khai ứng dụng đang chạy lên production server.
+In Maven, `deploy` is the phase that uploads an artifact to a remote repository. It does not mean deploying a running application to a production server.
 
-Trong Gradle, `publish` cũng có nghĩa gửi publication tới repository đã cấu hình, không phải deploy service lên Kubernetes hoặc restart server.
+In Gradle, `publish` likewise means sending a publication to a configured repository, not deploying a service to Kubernetes or restarting a server.
 
-Các hoạt động cần phân biệt:
+Activities to distinguish:
 
-| Thuật ngữ | Ý nghĩa trong ngữ cảnh build |
+| Term | Meaning in Build Context |
 |---|---|
-| Package/assemble | Tạo JAR/WAR/distribution |
-| Maven install | Cài artifact vào local Maven repository |
-| Gradle `publishToMavenLocal` | Publish Maven publication vào local Maven repository |
-| Maven deploy / Gradle publish | Upload package và metadata lên remote repository |
-| Application deployment | Đưa artifact đã phát hành vào môi trường chạy ứng dụng |
-| Gradle `installDist` | Tạo application distribution trong thư mục cài đặt cục bộ của build output; không phải publish Maven local |
+| Package/assemble | Creating a JAR/WAR/distribution |
+| Maven install | Installing an artifact into the local Maven repository |
+| Gradle `publishToMavenLocal` | Publishing a Maven publication to the local Maven repository |
+| Maven deploy / Gradle publish | Uploading packages and metadata to a remote repository |
+| Application deployment | Delivering a released artifact into the application runtime environment |
+| Gradle `installDist` | Creating an application distribution in a local install directory under build output; not Maven local publishing |
 
-Một pipeline có thể publish artifact trước, rồi một hệ thống deployment khác tải artifact từ repository và triển khai nó lên môi trường chạy.
+A pipeline may publish an artifact first, and then a separate deployment system downloads the artifact from the repository and deploys it to the runtime environment.
 
-## 13. Kiểm tra artifact sau mỗi bước
+## 13. Verifying Artifacts After Each Step
 
-Sau khi package, kiểm tra file trong output directory:
+After packaging, inspect the file in the output directory:
 
 ```bash
 jar tf target/order-domain-2.4.0.jar
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 jar tf build/libs/order-domain-2.4.0.jar
 ```
 
-Sau khi install local, kiểm tra tọa độ trong Maven local repository:
+After local install, verify the coordinates in the Maven local repository:
 
 ```text
 ~/.m2/repository/com/example/order-domain/2.4.0/
 ```
 
-Sau khi publish remote, tải artifact từ repository bằng tọa độ đã phát hành hoặc dùng dependency của một consumer sample project để xác nhận repository metadata hoạt động.
+After remote publishing, download the artifact from the repository using the released coordinates or consume it as a dependency in a sample consumer project to confirm repository metadata works.
 
-### 13.1. Kiểm tra checksum
+### 13.1. Checksum Verification
 
-Tính SHA-256 ở output build:
+Compute SHA-256 on the build output:
 
 ```bash
 sha256sum target/order-domain-2.4.0.jar
 ```
 
-Sau khi tải từ remote repository, tính lại checksum và so sánh. Nếu khác, dừng việc sử dụng artifact và điều tra đường truyền, repository hoặc quá trình publish.
+After downloading from the remote repository, recompute the checksum and compare. If they differ, stop using the artifact and investigate the transfer, repository, or publishing process.
 
-Checksum xác nhận nội dung file không đổi so với giá trị đã lưu; nó không tự chứng minh danh tính người publish. Với release quan trọng, có thể kết hợp chữ ký, provenance và quyền publish được kiểm soát.
+Checksums confirm that file contents have not changed relative to a recorded value; they do not by themselves prove the publisher's identity. For critical releases, combine them with signatures, provenance, and controlled publish permissions.
 
-### 13.2. Consumer test
+### 13.2. Consumer Test
 
-Một cách kiểm tra publication có giá trị là tạo một project consumer nhỏ, chỉ khai báo repository và dependency theo tọa độ đã publish. Sau đó compile/test một API đại diện.
+A valuable way to verify a publication is to create a small consumer project that declares only the repository and a dependency on the published coordinates. Then compile/test a representative API.
 
-Consumer test giúp phát hiện:
+A consumer test helps detect:
 
-- POM/module metadata thiếu dependency.
-- Artifact không có trong repository mong muốn.
-- Version hoặc classifier sai.
-- Repository permission không đủ.
-- API compile/runtime không tương thích.
+- POM/module metadata missing dependencies.
+- The artifact missing from the expected repository.
+- Wrong version or classifier.
+- Insufficient repository permissions.
+- Compile/runtime API incompatibility.
 
-Đối với thư viện dùng chung, consumer test có thể chạy trong CI trước khi đánh dấu release hoàn tất.
+For shared libraries, consumer tests can run in CI before marking a release complete.
 
-## 14. Quy trình phát hành Maven mẫu
+## 14. Sample Maven Release Workflow
 
-Một quy trình release cơ bản:
+A basic release workflow:
 
-1. Checkout source revision/tag đã chọn.
-2. Chọn JDK và Maven Wrapper version theo dự án.
-3. Chạy test và verification.
-4. Chạy `mvn clean verify` để tạo và xác minh artifact.
-5. Kiểm tra JAR/WAR, POM, version và checksum.
-6. Chỉ sau khi đạt quality gate, cấp quyền publish cho job release.
-7. Chạy `mvn deploy` hoặc publish đúng artifact đã tạo theo cơ chế pipeline.
-8. Tải thử artifact từ remote repository bằng một consumer hoặc bước xác minh.
-9. Lưu release metadata, checksum, log và provenance.
+1. Check out the selected source revision/tag.
+2. Select the JDK and Maven Wrapper version per project requirements.
+3. Run tests and verifications.
+4. Run `mvn clean verify` to build and verify the artifact.
+5. Inspect the JAR/WAR, POM, version, and checksums.
+6. Only after passing quality gates, grant publish permissions to the release job.
+7. Run `mvn deploy` or publish the exact built artifact according to the pipeline mechanism.
+8. Download and test the artifact from the remote repository using a consumer or verification step.
+9. Record release metadata, checksums, logs, and provenance.
 
-Nếu pipeline tách job build và job publish, hãy chuyển artifact đã build qua CI artifact storage và publish chính file đó. Tránh checkout lại source rồi package một lần nữa trong job publish nếu mục tiêu là publish đúng artifact đã kiểm thử.
+If the pipeline separates the build job and publish job, transfer the built artifact via CI artifact storage and publish that exact file. Avoid checking out the source again and re-packaging in the publish job if the goal is to publish the exact verified artifact.
 
-## 15. Quy trình phát hành Gradle mẫu
+## 15. Sample Gradle Release Workflow
 
-Với Gradle `maven-publish`:
+With Gradle `maven-publish`:
 
-1. Cấu hình publication từ component phù hợp.
-2. Chạy `check` và `build` để verification/assembly hoàn tất.
-3. Kiểm tra archive và metadata publication.
-4. Publish local để thử nghiệm consumer nếu cần, hoặc publish tới repository thử nghiệm.
-5. Kiểm tra artifact từ repository bằng consumer project.
-6. Publish release tới repository chính thức sau khi approval.
-7. Lưu version, checksum và provenance.
+1. Configure the publication from the appropriate component.
+2. Run `check` and `build` so verification/assembly complete.
+3. Inspect the archive and publication metadata.
+4. Publish locally for consumer testing if needed, or publish to a staging/test repository.
+5. Verify the artifact from the repository using a consumer project.
+6. Publish the release to the official repository after approval.
+7. Record version, checksums, and provenance.
 
-Các lệnh thường gặp:
+Common commands:
 
 ```bash
-# Tạo artifact và chạy verification
+# Create artifacts and run verification
 ./gradlew clean build
 
-# Thử publication vào Maven local
+# Test publication to Maven local
 ./gradlew publishToMavenLocal
 
-# Publish tới repository remote đã cấu hình
+# Publish to configured remote repository
 ./gradlew publish
 ```
 
-Trong CI release, cần bảo đảm task publish dùng đúng publication đã được kiểm tra và credential chỉ có mặt ở job được phép publish.
+In release CI, ensure the publish task uses the verified publication and that credentials are present only in jobs authorized to publish.
 
-## 16. Release repository và snapshot repository
+## 16. Release Repositories and Snapshot Repositories
 
-Tổ chức thường tách hai loại repository:
+Organizations typically separate two types of repositories:
 
 ```text
 Repository manager
@@ -659,49 +659,49 @@ Repository manager
           2.4.1
 ```
 
-Snapshot repository phục vụ artifact đang phát triển, có thể được cập nhật theo chính sách. Release repository lưu version phát hành ổn định và nên từ chối ghi đè cùng tọa độ/version.
+The snapshot repository serves artifacts under active development, which can be updated according to policy. The release repository stores stable released versions and should reject overwriting the same coordinates/version.
 
-Việc tách repository giúp:
+Separating repositories helps:
 
-- Kiểm soát ai được publish snapshot và ai được publish release.
-- Ngăn version release bị thay nội dung.
-- Áp dụng retention cho snapshot.
-- Hỗ trợ consumer chỉ dùng release trong production.
-- Tách quy trình kiểm thử và quy trình phát hành chính thức.
+- Control who can publish snapshots and who can publish releases.
+- Prevent release versions from having their contents altered.
+- Apply retention policies to snapshots.
+- Support consumers using only releases in production.
+- Separate testing workflows from official release workflows.
 
-Không nên publish artifact production từ một snapshot chưa được kiểm soát. Khi release, hãy dùng version bất biến và lưu đúng artifact đã xác minh.
+Do not publish production artifacts from an uncontrolled snapshot. When releasing, use an immutable version and store the exact verified artifact.
 
-## 17. Các lỗi thường gặp
+## 17. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Có JAR trong `target/` nhưng project khác không resolve được | Mới chạy `mvn package`, chưa install/publish | Dùng `mvn install` cho local hoặc `mvn deploy` cho remote |
-| Developer dùng được dependency nhưng CI không tìm thấy | Artifact chỉ được cài trong `~/.m2/repository` của developer | Publish lên remote repository dùng chung |
-| Gradle consumer không thấy module vừa build | Chưa publish hoặc consumer chưa khai báo `mavenLocal()`/remote repository phù hợp | Phân biệt task publish và repository dùng để đọc |
-| `mvn deploy` trả 401/403 | Credential, server id hoặc quyền publish sai | So khớp `distributionManagement.id` với `settings.xml` server id |
-| Gradle publish thất bại do authentication | Credential/provider hoặc quyền repository không đúng | Kiểm tra URL, credentials và quyền write |
-| Dependency bắc cầu bị thiếu | POM/module metadata không đầy đủ | Kiểm tra publication component và metadata |
-| Máy cá nhân dùng bản JAR khác CI | Local repository chứa artifact cũ cùng tọa độ | Kiểm tra local artifact và dùng repository chung/version mới |
-| Release cùng version có nội dung khác | Repository cho phép ghi đè release | Bật immutability và phát hành version mới |
-| Nhầm `installDist` với Maven install | Tên task giống từ “install” nhưng chức năng khác | `installDist` tạo application distribution; Maven `install` ghi local repository |
-| Nhầm publish artifact với deploy ứng dụng | Hai bước có mục tiêu khác nhau | Tách package repository promotion khỏi deployment runtime |
-| Có JAR nhưng consumer compile thất bại | Artifact/metadata/classifier hoặc API không phù hợp | Chạy consumer test và kiểm tra POM/module metadata |
+| JAR exists in `target/` but another project cannot resolve it | Only `mvn package` was run, not installed/published | Use `mvn install` for local or `mvn deploy` for remote |
+| Developer can use dependency but CI cannot find it | Artifact was only installed in the developer's `~/.m2/repository` | Publish to a shared remote repository |
+| Gradle consumer does not see the newly built module | Not published or consumer has not declared `mavenLocal()` / matching remote repository | Distinguish publish tasks from repositories used for reading |
+| `mvn deploy` returns 401/403 | Incorrect credentials, server id, or publish permission | Match `distributionManagement.id` with `settings.xml` server id |
+| Gradle publish fails due to authentication | Incorrect credentials/provider or repository permissions | Check URL, credentials, and write permissions |
+| Transitive dependencies are missing | Incomplete POM/module metadata | Check publication component and metadata |
+| Personal machine uses a different JAR than CI | Local repository contains an old artifact with the same coordinates | Inspect local artifacts and use a shared repository / new version |
+| Same release version has different contents | Repository allows overwriting releases | Enable immutability and release a new version |
+| Confusing `installDist` with Maven install | Task name shares the word "install" but serves a different function | `installDist` creates an application distribution; Maven `install` writes to the local repository |
+| Confusing publishing an artifact with deploying an application | The two steps have different goals | Separate package repository promotion from runtime deployment |
+| JAR exists but consumer compilation fails | Incorrect artifact/metadata/classifier or incompatible API | Run consumer tests and inspect POM/module metadata |
 
-## 18. Nguyên tắc cần ghi nhớ
+## 18. Key Principles to Remember
 
-- `package`/`assemble` tạo artifact trong output của project.
-- Maven `install` ghi artifact và metadata vào local Maven repository.
-- Maven `deploy` upload artifact và metadata lên remote repository.
-- Gradle `assemble` tạo output; `build` tổng hợp verification và assembly.
-- Gradle `publishToMavenLocal` ghi publication vào Maven local repository.
-- Gradle `mavenLocal()` là repository declaration để đọc artifact từ local Maven repository.
-- Gradle `publish` chạy các publication task tới remote repository đã cấu hình.
-- Maven `<repositories>` dùng để đọc dependency; `<distributionManagement>` dùng để chỉ định đích publish.
-- Maven server credential được ghép theo `id`; Gradle credential cần được cấp an toàn từ môi trường/secret store.
-- Publication thường cần cả artifact binary và metadata như POM/Gradle Module Metadata.
-- Local repository tiện cho thử nghiệm trên một máy nhưng không phải nguồn phân phối chính thức cho cả nhóm.
-- Release version nên bất biến; dùng version mới khi nội dung thay đổi.
-- Publish package lên repository khác với triển khai ứng dụng lên production.
-- Kiểm tra artifact bằng consumer test, checksum và quyền truy cập sau khi publish.
+- `package`/`assemble` creates artifacts in project outputs.
+- Maven `install` writes artifacts and metadata to the local Maven repository.
+- Maven `deploy` uploads artifacts and metadata to a remote repository.
+- Gradle `assemble` creates outputs; `build` aggregates verification and assembly.
+- Gradle `publishToMavenLocal` writes publications to the Maven local repository.
+- Gradle `mavenLocal()` is a repository declaration to read artifacts from the local Maven repository.
+- Gradle `publish` runs publication tasks to configured remote repositories.
+- Maven `<repositories>` is used to read dependencies; `<distributionManagement>` specifies the publish target.
+- Maven server credentials are matched by `id`; Gradle credentials must be supplied securely from environment/secret stores.
+- Publications generally require both binary artifacts and metadata such as POM/Gradle Module Metadata.
+- The local repository is convenient for single-machine testing but is not an official distribution source for the whole team.
+- Release versions should be immutable; use a new version when contents change.
+- Publishing packages to a repository is distinct from deploying applications to production.
+- Verify artifacts using consumer tests, checksums, and access checks after publishing.
 
-Tạo artifact, đưa vào kho cục bộ và xuất bản từ xa là ba bước có mục đích khác nhau. Maven thể hiện rõ chúng qua `package`, `install` và `deploy`; Gradle phân tách `assemble`/`build`, `publishToMavenLocal` và các task `publish...Repository`. Hiểu đúng ranh giới này giúp chọn lệnh phù hợp cho phát triển local, chia sẻ nội bộ và phát hành chính thức, đồng thời tránh nhầm một file JAR vừa tạo với một package đã sẵn sàng cho consumer ở nơi khác.
+Creating an artifact, placing it into the local repository, and publishing it remotely are three steps with different purposes. Maven expresses them clearly via `package`, `install`, and `deploy`; Gradle separates `assemble`/`build`, `publishToMavenLocal`, and `publish...Repository` tasks. Understanding this boundary helps you choose the right commands for local development, internal sharing, and official releases, while avoiding mistaking a newly created JAR file for a package ready for consumers elsewhere.

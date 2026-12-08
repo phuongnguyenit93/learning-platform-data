@@ -4,7 +4,7 @@ menu:
   childs:
   - slug: business-logic-foundations-001
     title: Meaning of business logic security
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -13,7 +13,7 @@ menu:
     summary: ''
   - slug: business-logic-foundations-002
     title: Security versus functional correctness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -22,7 +22,7 @@ menu:
     summary: ''
   - slug: business-logic-foundations-003
     title: Business rules as controls
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -31,7 +31,7 @@ menu:
     summary: ''
   - slug: business-logic-foundations-004
     title: Business invariants as guarantees
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -40,7 +40,7 @@ menu:
     summary: ''
   - slug: business-logic-foundations-005
     title: Abuse of valid features
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -49,7 +49,7 @@ menu:
     summary: ''
   - slug: business-logic-foundations-006
     title: Trust in business workflows
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -58,7 +58,7 @@ menu:
     summary: ''
   - slug: business-logic-foundations-007
     title: Business logic security vocabulary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -70,7 +70,7 @@ menu:
   childs:
   - slug: security-objectives-001
     title: Confidentiality of business data
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -79,7 +79,7 @@ menu:
     summary: ''
   - slug: security-objectives-002
     title: Integrity of business decisions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -88,7 +88,7 @@ menu:
     summary: ''
   - slug: security-objectives-003
     title: Availability of business operations
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -97,7 +97,7 @@ menu:
     summary: ''
   - slug: security-objectives-004
     title: Non repudiation of critical actions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -106,7 +106,7 @@ menu:
     summary: ''
   - slug: security-objectives-005
     title: Fairness of resource allocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: security-objectives-006
     title: Correctness of financial outcomes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -124,7 +124,7 @@ menu:
     summary: ''
   - slug: security-objectives-007
     title: Traceability of business changes
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -136,7 +136,7 @@ menu:
   childs:
   - slug: business-assets-001
     title: Money and monetary balances
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -145,7 +145,7 @@ menu:
     summary: ''
   - slug: business-assets-002
     title: Inventory and scarce resources
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -154,7 +154,7 @@ menu:
     summary: ''
   - slug: business-assets-003
     title: Orders and fulfillment rights
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -163,7 +163,7 @@ menu:
     summary: ''
   - slug: business-assets-004
     title: Subscriptions and service access
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -172,7 +172,7 @@ menu:
     summary: ''
   - slug: business-assets-005
     title: Personal data and consent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -181,7 +181,7 @@ menu:
     summary: ''
   - slug: business-assets-006
     title: Reputation and trust signals
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -190,7 +190,7 @@ menu:
     summary: ''
   - slug: business-assets-007
     title: Operational capacity and quotas
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -202,7 +202,7 @@ menu:
   childs:
   - slug: actor-model-001
     title: Anonymous visitor actor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -211,7 +211,7 @@ menu:
     summary: ''
   - slug: actor-model-002
     title: Authenticated customer actor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -220,7 +220,7 @@ menu:
     summary: ''
   - slug: actor-model-003
     title: Staff operator actor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -229,7 +229,7 @@ menu:
     summary: ''
   - slug: actor-model-004
     title: Partner integration actor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -238,7 +238,7 @@ menu:
     summary: ''
   - slug: actor-model-005
     title: Administrator actor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -247,7 +247,7 @@ menu:
     summary: ''
   - slug: actor-model-006
     title: Service account actor
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -256,7 +256,7 @@ menu:
     summary: ''
   - slug: actor-model-007
     title: Compromised actor assumptions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -268,7 +268,7 @@ menu:
   childs:
   - slug: trust-boundaries-001
     title: Browser to application boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -277,7 +277,7 @@ menu:
     summary: ''
   - slug: trust-boundaries-002
     title: Application to database boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -286,7 +286,7 @@ menu:
     summary: ''
   - slug: trust-boundaries-003
     title: Service to service boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -295,7 +295,7 @@ menu:
     summary: ''
   - slug: trust-boundaries-004
     title: Tenant to tenant boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -304,7 +304,7 @@ menu:
     summary: ''
   - slug: trust-boundaries-005
     title: Partner integration boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -313,7 +313,7 @@ menu:
     summary: ''
   - slug: trust-boundaries-006
     title: Support to customer boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -322,7 +322,7 @@ menu:
     summary: ''
   - slug: trust-boundaries-007
     title: Administrator control boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -334,7 +334,7 @@ menu:
   childs:
   - slug: abuse-cases-001
     title: Misuse case identification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -343,7 +343,7 @@ menu:
     summary: ''
   - slug: abuse-cases-002
     title: Feature abuse narrative
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -352,7 +352,7 @@ menu:
     summary: ''
   - slug: abuse-cases-003
     title: Economic abuse scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -361,7 +361,7 @@ menu:
     summary: ''
   - slug: abuse-cases-004
     title: Privilege abuse scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -370,7 +370,7 @@ menu:
     summary: ''
   - slug: abuse-cases-005
     title: Workflow skipping scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -379,7 +379,7 @@ menu:
     summary: ''
   - slug: abuse-cases-006
     title: Resource exhaustion scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -388,7 +388,7 @@ menu:
     summary: ''
   - slug: abuse-cases-007
     title: Abuse case prioritization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -400,7 +400,7 @@ menu:
   childs:
   - slug: threat-modeling-001
     title: Business threat model scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -409,7 +409,7 @@ menu:
     summary: ''
   - slug: threat-modeling-002
     title: Attacker goal analysis
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -418,7 +418,7 @@ menu:
     summary: ''
   - slug: threat-modeling-003
     title: Abuse path discovery
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -427,7 +427,7 @@ menu:
     summary: ''
   - slug: threat-modeling-004
     title: Business impact scoring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -436,7 +436,7 @@ menu:
     summary: ''
   - slug: threat-modeling-005
     title: Control selection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -445,7 +445,7 @@ menu:
     summary: ''
   - slug: threat-modeling-006
     title: Residual risk review
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -454,7 +454,7 @@ menu:
     summary: ''
   - slug: threat-modeling-007
     title: Threat model maintenance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -466,7 +466,7 @@ menu:
   childs:
   - slug: security-invariants-001
     title: Invariant definition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -475,7 +475,7 @@ menu:
     summary: ''
   - slug: security-invariants-002
     title: Invariant enforcement point
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -484,7 +484,7 @@ menu:
     summary: ''
   - slug: security-invariants-003
     title: Invariant violation response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -493,7 +493,7 @@ menu:
     summary: ''
   - slug: security-invariants-004
     title: Invariant testing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -502,7 +502,7 @@ menu:
     summary: ''
   - slug: security-invariants-005
     title: Invariant monitoring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -511,7 +511,7 @@ menu:
     summary: ''
   - slug: security-invariants-006
     title: Invariant migration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -520,7 +520,7 @@ menu:
     summary: ''
   - slug: security-invariants-007
     title: Invariant ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -532,7 +532,7 @@ menu:
   childs:
   - slug: domain-state-001
     title: State vocabulary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -541,7 +541,7 @@ menu:
     summary: ''
   - slug: domain-state-002
     title: Initial domain state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -550,7 +550,7 @@ menu:
     summary: ''
   - slug: domain-state-003
     title: Valid state set
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -559,7 +559,7 @@ menu:
     summary: ''
   - slug: domain-state-004
     title: Terminal domain state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -568,7 +568,7 @@ menu:
     summary: ''
   - slug: domain-state-005
     title: State ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -577,7 +577,7 @@ menu:
     summary: ''
   - slug: domain-state-006
     title: State persistence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -586,7 +586,7 @@ menu:
     summary: ''
   - slug: domain-state-007
     title: State visibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -598,7 +598,7 @@ menu:
   childs:
   - slug: state-transitions-001
     title: Allowed transition map
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -607,7 +607,7 @@ menu:
     summary: ''
   - slug: state-transitions-002
     title: Forbidden transition handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -616,7 +616,7 @@ menu:
     summary: ''
   - slug: state-transitions-003
     title: Transition preconditions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -625,7 +625,7 @@ menu:
     summary: ''
   - slug: state-transitions-004
     title: Transition postconditions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -634,7 +634,7 @@ menu:
     summary: ''
   - slug: state-transitions-005
     title: Transition authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -643,7 +643,7 @@ menu:
     summary: ''
   - slug: state-transitions-006
     title: Transition audit event
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -652,7 +652,7 @@ menu:
     summary: ''
   - slug: state-transitions-007
     title: Transition rollback
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -664,7 +664,7 @@ menu:
   childs:
   - slug: workflow-security-001
     title: Workflow step ordering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -673,7 +673,7 @@ menu:
     summary: ''
   - slug: workflow-security-002
     title: Workflow completion criteria
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -682,7 +682,7 @@ menu:
     summary: ''
   - slug: workflow-security-003
     title: Workflow interruption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -691,7 +691,7 @@ menu:
     summary: ''
   - slug: workflow-security-004
     title: Workflow resumption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -700,7 +700,7 @@ menu:
     summary: ''
   - slug: workflow-security-005
     title: Workflow timeout
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -709,7 +709,7 @@ menu:
     summary: ''
   - slug: workflow-security-006
     title: Workflow cancellation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -718,7 +718,7 @@ menu:
     summary: ''
   - slug: workflow-security-007
     title: Workflow abandonment
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -730,7 +730,7 @@ menu:
   childs:
   - slug: approval-workflows-001
     title: Approval request creation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -739,7 +739,7 @@ menu:
     summary: ''
   - slug: approval-workflows-002
     title: Approval reviewer selection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -748,7 +748,7 @@ menu:
     summary: ''
   - slug: approval-workflows-003
     title: Approval evidence requirements
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -757,7 +757,7 @@ menu:
     summary: ''
   - slug: approval-workflows-004
     title: Approval decision recording
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -766,7 +766,7 @@ menu:
     summary: ''
   - slug: approval-workflows-005
     title: Approval expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -775,7 +775,7 @@ menu:
     summary: ''
   - slug: approval-workflows-006
     title: Approval rejection handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -784,7 +784,7 @@ menu:
     summary: ''
   - slug: approval-workflows-007
     title: Approval workflow audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -796,7 +796,7 @@ menu:
   childs:
   - slug: separation-of-duties-001
     title: Duty separation principle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -805,7 +805,7 @@ menu:
     summary: ''
   - slug: separation-of-duties-002
     title: Requester reviewer separation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -814,7 +814,7 @@ menu:
     summary: ''
   - slug: separation-of-duties-003
     title: Creator approver separation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -823,7 +823,7 @@ menu:
     summary: ''
   - slug: separation-of-duties-004
     title: Operator auditor separation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -832,7 +832,7 @@ menu:
     summary: ''
   - slug: separation-of-duties-005
     title: Privileged action dual control
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -841,7 +841,7 @@ menu:
     summary: ''
   - slug: separation-of-duties-006
     title: Duty exception approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: separation-of-duties-007
     title: Duty separation testing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -862,7 +862,7 @@ menu:
   childs:
   - slug: authorization-rules-001
     title: Action authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -871,7 +871,7 @@ menu:
     summary: ''
   - slug: authorization-rules-002
     title: Resource authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -880,7 +880,7 @@ menu:
     summary: ''
   - slug: authorization-rules-003
     title: Field authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -889,7 +889,7 @@ menu:
     summary: ''
   - slug: authorization-rules-004
     title: Contextual authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -898,7 +898,7 @@ menu:
     summary: ''
   - slug: authorization-rules-005
     title: Ownership authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -907,7 +907,7 @@ menu:
     summary: ''
   - slug: authorization-rules-006
     title: Delegated authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -916,7 +916,7 @@ menu:
     summary: ''
   - slug: authorization-rules-007
     title: Authorization denial behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -928,7 +928,7 @@ menu:
   childs:
   - slug: permission-semantics-001
     title: Permission naming
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -937,7 +937,7 @@ menu:
     summary: ''
   - slug: permission-semantics-002
     title: Permission scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -946,7 +946,7 @@ menu:
     summary: ''
   - slug: permission-semantics-003
     title: Permission inheritance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -955,7 +955,7 @@ menu:
     summary: ''
   - slug: permission-semantics-004
     title: Permission intersection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -964,7 +964,7 @@ menu:
     summary: ''
   - slug: permission-semantics-005
     title: Permission revocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -973,7 +973,7 @@ menu:
     summary: ''
   - slug: permission-semantics-006
     title: Permission cache invalidation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -982,7 +982,7 @@ menu:
     summary: ''
   - slug: permission-semantics-007
     title: Permission decision trace
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -994,7 +994,7 @@ menu:
   childs:
   - slug: role-design-001
     title: Role purpose
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1003,7 +1003,7 @@ menu:
     summary: ''
   - slug: role-design-002
     title: Role hierarchy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1012,7 +1012,7 @@ menu:
     summary: ''
   - slug: role-design-003
     title: Role composition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1021,7 +1021,7 @@ menu:
     summary: ''
   - slug: role-design-004
     title: Role assignment policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1030,7 +1030,7 @@ menu:
     summary: ''
   - slug: role-design-005
     title: Role activation period
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1039,7 +1039,7 @@ menu:
     summary: ''
   - slug: role-design-006
     title: Role removal policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1048,7 +1048,7 @@ menu:
     summary: ''
   - slug: role-design-007
     title: Role conflict detection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1060,7 +1060,7 @@ menu:
   childs:
   - slug: tenant-isolation-001
     title: Tenant identity resolution
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1069,7 +1069,7 @@ menu:
     summary: ''
   - slug: tenant-isolation-002
     title: Tenant scoped queries
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1078,7 +1078,7 @@ menu:
     summary: ''
   - slug: tenant-isolation-003
     title: Tenant scoped commands
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1087,7 +1087,7 @@ menu:
     summary: ''
   - slug: tenant-isolation-004
     title: Cross tenant denial
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1096,7 +1096,7 @@ menu:
     summary: ''
   - slug: tenant-isolation-005
     title: Tenant administrator boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1105,7 +1105,7 @@ menu:
     summary: ''
   - slug: tenant-isolation-006
     title: Tenant data export
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1114,7 +1114,7 @@ menu:
     summary: ''
   - slug: tenant-isolation-007
     title: Tenant isolation testing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1126,7 +1126,7 @@ menu:
   childs:
   - slug: object-ownership-001
     title: Owner identity resolution
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1135,7 +1135,7 @@ menu:
     summary: ''
   - slug: object-ownership-002
     title: Shared object ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1144,7 +1144,7 @@ menu:
     summary: ''
   - slug: object-ownership-003
     title: Transferred ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1153,7 +1153,7 @@ menu:
     summary: ''
   - slug: object-ownership-004
     title: Delegated object access
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1162,7 +1162,7 @@ menu:
     summary: ''
   - slug: object-ownership-005
     title: Ownership change approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1171,7 +1171,7 @@ menu:
     summary: ''
   - slug: object-ownership-006
     title: Ownership history
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1180,7 +1180,7 @@ menu:
     summary: ''
   - slug: object-ownership-007
     title: Ownership denial response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1192,7 +1192,7 @@ menu:
   childs:
   - slug: business-input-rules-001
     title: Domain input validation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1201,7 +1201,7 @@ menu:
     summary: ''
   - slug: business-input-rules-002
     title: Required business fields
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1210,7 +1210,7 @@ menu:
     summary: ''
   - slug: business-input-rules-003
     title: Allowed value ranges
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1219,7 +1219,7 @@ menu:
     summary: ''
   - slug: business-input-rules-004
     title: Cross field constraints
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1228,7 +1228,7 @@ menu:
     summary: ''
   - slug: business-input-rules-005
     title: Conditional field rules
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1237,7 +1237,7 @@ menu:
     summary: ''
   - slug: business-input-rules-006
     title: Unknown field handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1246,7 +1246,7 @@ menu:
     summary: ''
   - slug: business-input-rules-007
     title: Validation error semantics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1258,7 +1258,7 @@ menu:
   childs:
   - slug: parameter-tampering-001
     title: Hidden field tampering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1267,7 +1267,7 @@ menu:
     summary: ''
   - slug: parameter-tampering-002
     title: Price parameter tampering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1276,7 +1276,7 @@ menu:
     summary: ''
   - slug: parameter-tampering-003
     title: Quantity parameter tampering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1285,7 +1285,7 @@ menu:
     summary: ''
   - slug: parameter-tampering-004
     title: Ownership parameter tampering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1294,7 +1294,7 @@ menu:
     summary: ''
   - slug: parameter-tampering-005
     title: Status parameter tampering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1303,7 +1303,7 @@ menu:
     summary: ''
   - slug: parameter-tampering-006
     title: Role parameter tampering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1312,7 +1312,7 @@ menu:
     summary: ''
   - slug: parameter-tampering-007
     title: Tampering detection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1324,7 +1324,7 @@ menu:
   childs:
   - slug: mass-assignment-001
     title: Writable field inventory
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1333,7 +1333,7 @@ menu:
     summary: ''
   - slug: mass-assignment-002
     title: Command object allowlist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1342,7 +1342,7 @@ menu:
     summary: ''
   - slug: mass-assignment-003
     title: Sensitive field exclusion
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1351,7 +1351,7 @@ menu:
     summary: ''
   - slug: mass-assignment-004
     title: Nested property binding
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1360,7 +1360,7 @@ menu:
     summary: ''
   - slug: mass-assignment-005
     title: Role field protection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1369,7 +1369,7 @@ menu:
     summary: ''
   - slug: mass-assignment-006
     title: Mass assignment test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1378,7 +1378,7 @@ menu:
     summary: ''
   - slug: mass-assignment-007
     title: Binding failure handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1390,7 +1390,7 @@ menu:
   childs:
   - slug: client-trust-001
     title: Untrusted browser state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1399,7 +1399,7 @@ menu:
     summary: ''
   - slug: client-trust-002
     title: Untrusted mobile state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1408,7 +1408,7 @@ menu:
     summary: ''
   - slug: client-trust-003
     title: Untrusted cached state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1417,7 +1417,7 @@ menu:
     summary: ''
   - slug: client-trust-004
     title: Untrusted hidden controls
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1426,7 +1426,7 @@ menu:
     summary: ''
   - slug: client-trust-005
     title: Untrusted client timestamps
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1435,7 +1435,7 @@ menu:
     summary: ''
   - slug: client-trust-006
     title: Server authoritative decisions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1444,7 +1444,7 @@ menu:
     summary: ''
   - slug: client-trust-007
     title: Client trust boundary tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1456,7 +1456,7 @@ menu:
   childs:
   - slug: http-method-semantics-001
     title: Safe method assumptions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1465,7 +1465,7 @@ menu:
     summary: ''
   - slug: http-method-semantics-002
     title: Idempotent method assumptions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1474,7 +1474,7 @@ menu:
     summary: ''
   - slug: http-method-semantics-003
     title: Method override risks
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1483,7 +1483,7 @@ menu:
     summary: ''
   - slug: http-method-semantics-004
     title: Unexpected method rejection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1492,7 +1492,7 @@ menu:
     summary: ''
   - slug: http-method-semantics-005
     title: Action endpoint semantics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1501,7 +1501,7 @@ menu:
     summary: ''
   - slug: http-method-semantics-006
     title: Method authorization matrix
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1510,7 +1510,7 @@ menu:
     summary: ''
   - slug: http-method-semantics-007
     title: Method behavior testing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1522,7 +1522,7 @@ menu:
   childs:
   - slug: api-business-rules-001
     title: Business command endpoint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1531,7 +1531,7 @@ menu:
     summary: ''
   - slug: api-business-rules-002
     title: Business query endpoint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1540,7 +1540,7 @@ menu:
     summary: ''
   - slug: api-business-rules-003
     title: Action endpoint authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1549,7 +1549,7 @@ menu:
     summary: ''
   - slug: api-business-rules-004
     title: API state transition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1558,7 +1558,7 @@ menu:
     summary: ''
   - slug: api-business-rules-005
     title: API error consistency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1567,7 +1567,7 @@ menu:
     summary: ''
   - slug: api-business-rules-006
     title: API compatibility rules
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1576,7 +1576,7 @@ menu:
     summary: ''
   - slug: api-business-rules-007
     title: API rule documentation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1588,7 +1588,7 @@ menu:
   childs:
   - slug: batch-operations-001
     title: Batch command authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1597,7 +1597,7 @@ menu:
     summary: ''
   - slug: batch-operations-002
     title: Batch item isolation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1606,7 +1606,7 @@ menu:
     summary: ''
   - slug: batch-operations-003
     title: Batch partial success
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1615,7 +1615,7 @@ menu:
     summary: ''
   - slug: batch-operations-004
     title: Batch atomicity policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1624,7 +1624,7 @@ menu:
     summary: ''
   - slug: batch-operations-005
     title: Batch size restriction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1633,7 +1633,7 @@ menu:
     summary: ''
   - slug: batch-operations-006
     title: Batch duplicate handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1642,7 +1642,7 @@ menu:
     summary: ''
   - slug: batch-operations-007
     title: Batch result disclosure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1654,7 +1654,7 @@ menu:
   childs:
   - slug: pagination-security-001
     title: Pagination ownership filter
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1663,7 +1663,7 @@ menu:
     summary: ''
   - slug: pagination-security-002
     title: Cursor integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1672,7 +1672,7 @@ menu:
     summary: ''
   - slug: pagination-security-003
     title: Offset abuse
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1681,7 +1681,7 @@ menu:
     summary: ''
   - slug: pagination-security-004
     title: Page size limits
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1690,7 +1690,7 @@ menu:
     summary: ''
   - slug: pagination-security-005
     title: Cross page consistency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1699,7 +1699,7 @@ menu:
     summary: ''
   - slug: pagination-security-006
     title: Deleted item behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1708,7 +1708,7 @@ menu:
     summary: ''
   - slug: pagination-security-007
     title: Pagination authorization tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1720,7 +1720,7 @@ menu:
   childs:
   - slug: search-rules-001
     title: Search scope authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1729,7 +1729,7 @@ menu:
     summary: ''
   - slug: search-rules-002
     title: Search result filtering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1738,7 +1738,7 @@ menu:
     summary: ''
   - slug: search-rules-003
     title: Search wildcard limits
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1747,7 +1747,7 @@ menu:
     summary: ''
   - slug: search-rules-004
     title: Search ranking manipulation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1756,7 +1756,7 @@ menu:
     summary: ''
   - slug: search-rules-005
     title: Search sensitive fields
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1765,7 +1765,7 @@ menu:
     summary: ''
   - slug: search-rules-006
     title: Search timing leakage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1774,7 +1774,7 @@ menu:
     summary: ''
   - slug: search-rules-007
     title: Search audit trail
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1786,7 +1786,7 @@ menu:
   childs:
   - slug: sorting-rules-001
     title: Allowed sort fields
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1795,7 +1795,7 @@ menu:
     summary: ''
   - slug: sorting-rules-002
     title: Sort field allowlist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1804,7 +1804,7 @@ menu:
     summary: ''
   - slug: sorting-rules-003
     title: Sensitive sort prevention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1813,7 +1813,7 @@ menu:
     summary: ''
   - slug: sorting-rules-004
     title: Stable sort requirement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1822,7 +1822,7 @@ menu:
     summary: ''
   - slug: sorting-rules-005
     title: Sort direction validation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1831,7 +1831,7 @@ menu:
     summary: ''
   - slug: sorting-rules-006
     title: Sort cost control
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1840,7 +1840,7 @@ menu:
     summary: ''
   - slug: sorting-rules-007
     title: Sort authorization tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1852,7 +1852,7 @@ menu:
   childs:
   - slug: export-security-001
     title: Export eligibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1861,7 +1861,7 @@ menu:
     summary: ''
   - slug: export-security-002
     title: Export field allowlist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1870,7 +1870,7 @@ menu:
     summary: ''
   - slug: export-security-003
     title: Export size restriction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1879,7 +1879,7 @@ menu:
     summary: ''
   - slug: export-security-004
     title: Export asynchronous processing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1888,7 +1888,7 @@ menu:
     summary: ''
   - slug: export-security-005
     title: Export download authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1897,7 +1897,7 @@ menu:
     summary: ''
   - slug: export-security-006
     title: Export retention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1906,7 +1906,7 @@ menu:
     summary: ''
   - slug: export-security-007
     title: Export audit event
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1918,7 +1918,7 @@ menu:
   childs:
   - slug: import-security-001
     title: Import source trust
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1927,7 +1927,7 @@ menu:
     summary: ''
   - slug: import-security-002
     title: Import schema validation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1936,7 +1936,7 @@ menu:
     summary: ''
   - slug: import-security-003
     title: Import row authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1945,7 +1945,7 @@ menu:
     summary: ''
   - slug: import-security-004
     title: Import duplicate handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1954,7 +1954,7 @@ menu:
     summary: ''
   - slug: import-security-005
     title: Import partial failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1963,7 +1963,7 @@ menu:
     summary: ''
   - slug: import-security-006
     title: Import rollback
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1972,7 +1972,7 @@ menu:
     summary: ''
   - slug: import-security-007
     title: Import result reporting
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1984,7 +1984,7 @@ menu:
   childs:
   - slug: file-business-rules-001
     title: File ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1993,7 +1993,7 @@ menu:
     summary: ''
   - slug: file-business-rules-002
     title: File classification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2002,7 +2002,7 @@ menu:
     summary: ''
   - slug: file-business-rules-003
     title: File lifecycle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2011,7 +2011,7 @@ menu:
     summary: ''
   - slug: file-business-rules-004
     title: File replacement policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2020,7 +2020,7 @@ menu:
     summary: ''
   - slug: file-business-rules-005
     title: File deletion authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2029,7 +2029,7 @@ menu:
     summary: ''
   - slug: file-business-rules-006
     title: File download entitlement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2038,7 +2038,7 @@ menu:
     summary: ''
   - slug: file-business-rules-007
     title: File action audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2050,7 +2050,7 @@ menu:
   childs:
   - slug: concurrency-rules-001
     title: Concurrent command model
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2059,7 +2059,7 @@ menu:
     summary: ''
   - slug: concurrency-rules-002
     title: Lost update prevention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2068,7 +2068,7 @@ menu:
     summary: ''
   - slug: concurrency-rules-003
     title: Optimistic version checking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2077,7 +2077,7 @@ menu:
     summary: ''
   - slug: concurrency-rules-004
     title: Pessimistic lock decision
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2086,7 +2086,7 @@ menu:
     summary: ''
   - slug: concurrency-rules-005
     title: Concurrent approval handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2095,7 +2095,7 @@ menu:
     summary: ''
   - slug: concurrency-rules-006
     title: Concurrent cancellation handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2104,7 +2104,7 @@ menu:
     summary: ''
   - slug: concurrency-rules-007
     title: Concurrency conflict message
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2116,7 +2116,7 @@ menu:
   childs:
   - slug: race-conditions-001
     title: Double spend race
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2125,7 +2125,7 @@ menu:
     summary: ''
   - slug: race-conditions-002
     title: Double claim race
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2134,7 +2134,7 @@ menu:
     summary: ''
   - slug: race-conditions-003
     title: Duplicate redemption race
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2143,7 +2143,7 @@ menu:
     summary: ''
   - slug: race-conditions-004
     title: Parallel state change race
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2152,7 +2152,7 @@ menu:
     summary: ''
   - slug: race-conditions-005
     title: Check use gap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2161,7 +2161,7 @@ menu:
     summary: ''
   - slug: race-conditions-006
     title: Race detection test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2170,7 +2170,7 @@ menu:
     summary: ''
   - slug: race-conditions-007
     title: Race incident response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2182,7 +2182,7 @@ menu:
   childs:
   - slug: toctou-defense-001
     title: Check time definition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2191,7 +2191,7 @@ menu:
     summary: ''
   - slug: toctou-defense-002
     title: Use time definition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2200,7 +2200,7 @@ menu:
     summary: ''
   - slug: toctou-defense-003
     title: Authorization recheck
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2209,7 +2209,7 @@ menu:
     summary: ''
   - slug: toctou-defense-004
     title: Price recheck
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2218,7 +2218,7 @@ menu:
     summary: ''
   - slug: toctou-defense-005
     title: Inventory recheck
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2227,7 +2227,7 @@ menu:
     summary: ''
   - slug: toctou-defense-006
     title: Policy recheck
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2236,7 +2236,7 @@ menu:
     summary: ''
   - slug: toctou-defense-007
     title: TOCTOU regression test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2248,7 +2248,7 @@ menu:
   childs:
   - slug: idempotency-001
     title: Idempotency key purpose
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2257,7 +2257,7 @@ menu:
     summary: ''
   - slug: idempotency-002
     title: Idempotency key scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2266,7 +2266,7 @@ menu:
     summary: ''
   - slug: idempotency-003
     title: Idempotency record storage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2275,7 +2275,7 @@ menu:
     summary: ''
   - slug: idempotency-004
     title: Idempotency response replay
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2284,7 +2284,7 @@ menu:
     summary: ''
   - slug: idempotency-005
     title: Idempotency expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2293,7 +2293,7 @@ menu:
     summary: ''
   - slug: idempotency-006
     title: Idempotency collision
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2302,7 +2302,7 @@ menu:
     summary: ''
   - slug: idempotency-007
     title: Idempotency failure handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2314,7 +2314,7 @@ menu:
   childs:
   - slug: replay-protection-001
     title: Command replay scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2323,7 +2323,7 @@ menu:
     summary: ''
   - slug: replay-protection-002
     title: Event replay scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2332,7 +2332,7 @@ menu:
     summary: ''
   - slug: replay-protection-003
     title: Webhook replay scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2341,7 +2341,7 @@ menu:
     summary: ''
   - slug: replay-protection-004
     title: Nonce validation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2350,7 +2350,7 @@ menu:
     summary: ''
   - slug: replay-protection-005
     title: Timestamp freshness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2359,7 +2359,7 @@ menu:
     summary: ''
   - slug: replay-protection-006
     title: Replay detection storage
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2368,7 +2368,7 @@ menu:
     summary: ''
   - slug: replay-protection-007
     title: Replay incident handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2380,7 +2380,7 @@ menu:
   childs:
   - slug: transactions-001
     title: Business transaction boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2389,7 +2389,7 @@ menu:
     summary: ''
   - slug: transactions-002
     title: Atomic rule enforcement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2398,7 +2398,7 @@ menu:
     summary: ''
   - slug: transactions-003
     title: Commit failure behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2407,7 +2407,7 @@ menu:
     summary: ''
   - slug: transactions-004
     title: Rollback semantics
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2416,7 +2416,7 @@ menu:
     summary: ''
   - slug: transactions-005
     title: Transaction isolation choice
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2425,7 +2425,7 @@ menu:
     summary: ''
   - slug: transactions-006
     title: Transaction timeout
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2434,7 +2434,7 @@ menu:
     summary: ''
   - slug: transactions-007
     title: Transaction auditability
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2446,7 +2446,7 @@ menu:
   childs:
   - slug: distributed-consistency-001
     title: Cross service invariant
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2455,7 +2455,7 @@ menu:
     summary: ''
   - slug: distributed-consistency-002
     title: Eventual consistency risk
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2464,7 +2464,7 @@ menu:
     summary: ''
   - slug: distributed-consistency-003
     title: Read after write behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2473,7 +2473,7 @@ menu:
     summary: ''
   - slug: distributed-consistency-004
     title: Distributed conflict resolution
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2482,7 +2482,7 @@ menu:
     summary: ''
   - slug: distributed-consistency-005
     title: Compensation action
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2491,7 +2491,7 @@ menu:
     summary: ''
   - slug: distributed-consistency-006
     title: Reconciliation process
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2500,7 +2500,7 @@ menu:
     summary: ''
   - slug: distributed-consistency-007
     title: Consistency monitoring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2512,7 +2512,7 @@ menu:
   childs:
   - slug: database-constraints-001
     title: Unique business constraint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2521,7 +2521,7 @@ menu:
     summary: ''
   - slug: database-constraints-002
     title: Check constraint
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2530,7 +2530,7 @@ menu:
     summary: ''
   - slug: database-constraints-003
     title: Foreign key ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2539,7 +2539,7 @@ menu:
     summary: ''
   - slug: database-constraints-004
     title: Conditional uniqueness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2548,7 +2548,7 @@ menu:
     summary: ''
   - slug: database-constraints-005
     title: Constraint error translation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2557,7 +2557,7 @@ menu:
     summary: ''
   - slug: database-constraints-006
     title: Constraint migration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2566,7 +2566,7 @@ menu:
     summary: ''
   - slug: database-constraints-007
     title: Constraint bypass testing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
   childs:
   - slug: monetary-rules-001
     title: Balance ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: monetary-rules-002
     title: Debit authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2596,7 +2596,7 @@ menu:
     summary: ''
   - slug: monetary-rules-003
     title: Credit authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2605,7 +2605,7 @@ menu:
     summary: ''
   - slug: monetary-rules-004
     title: Insufficient balance handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2614,7 +2614,7 @@ menu:
     summary: ''
   - slug: monetary-rules-005
     title: Ledger entry integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2623,7 +2623,7 @@ menu:
     summary: ''
   - slug: monetary-rules-006
     title: Money movement audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2632,7 +2632,7 @@ menu:
     summary: ''
   - slug: monetary-rules-007
     title: Financial correction policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2644,7 +2644,7 @@ menu:
   childs:
   - slug: currency-handling-001
     title: Currency allowlist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2653,7 +2653,7 @@ menu:
     summary: ''
   - slug: currency-handling-002
     title: Currency conversion authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2662,7 +2662,7 @@ menu:
     summary: ''
   - slug: currency-handling-003
     title: Exchange rate freshness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2671,7 +2671,7 @@ menu:
     summary: ''
   - slug: currency-handling-004
     title: Mixed currency prevention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2680,7 +2680,7 @@ menu:
     summary: ''
   - slug: currency-handling-005
     title: Currency precision
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2689,7 +2689,7 @@ menu:
     summary: ''
   - slug: currency-handling-006
     title: Currency display consistency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2698,7 +2698,7 @@ menu:
     summary: ''
   - slug: currency-handling-007
     title: Currency conversion audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2710,7 +2710,7 @@ menu:
   childs:
   - slug: rounding-rules-001
     title: Rounding mode selection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2719,7 +2719,7 @@ menu:
     summary: ''
   - slug: rounding-rules-002
     title: Rounding point
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2728,7 +2728,7 @@ menu:
     summary: ''
   - slug: rounding-rules-003
     title: Fractional amount handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2737,7 +2737,7 @@ menu:
     summary: ''
   - slug: rounding-rules-004
     title: Tax rounding
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2746,7 +2746,7 @@ menu:
     summary: ''
   - slug: rounding-rules-005
     title: Discount rounding
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2755,7 +2755,7 @@ menu:
     summary: ''
   - slug: rounding-rules-006
     title: Settlement rounding
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2764,7 +2764,7 @@ menu:
     summary: ''
   - slug: rounding-rules-007
     title: Rounding test vectors
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2776,7 +2776,7 @@ menu:
   childs:
   - slug: pricing-rules-001
     title: Price source authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2785,7 +2785,7 @@ menu:
     summary: ''
   - slug: pricing-rules-002
     title: Price snapshot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2794,7 +2794,7 @@ menu:
     summary: ''
   - slug: pricing-rules-003
     title: Price effective period
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2803,7 +2803,7 @@ menu:
     summary: ''
   - slug: pricing-rules-004
     title: Price change authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2812,7 +2812,7 @@ menu:
     summary: ''
   - slug: pricing-rules-005
     title: Customer price visibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2821,7 +2821,7 @@ menu:
     summary: ''
   - slug: pricing-rules-006
     title: Price override approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2830,7 +2830,7 @@ menu:
     summary: ''
   - slug: pricing-rules-007
     title: Price calculation audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2842,7 +2842,7 @@ menu:
   childs:
   - slug: discounts-001
     title: Discount eligibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2851,7 +2851,7 @@ menu:
     summary: ''
   - slug: discounts-002
     title: Discount stacking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2860,7 +2860,7 @@ menu:
     summary: ''
   - slug: discounts-003
     title: Discount precedence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2869,7 +2869,7 @@ menu:
     summary: ''
   - slug: discounts-004
     title: Discount expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2878,7 +2878,7 @@ menu:
     summary: ''
   - slug: discounts-005
     title: Discount maximum value
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2887,7 +2887,7 @@ menu:
     summary: ''
   - slug: discounts-006
     title: Discount reversal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2896,7 +2896,7 @@ menu:
     summary: ''
   - slug: discounts-007
     title: Discount abuse monitoring
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2908,7 +2908,7 @@ menu:
   childs:
   - slug: promotions-001
     title: Promotion activation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2917,7 +2917,7 @@ menu:
     summary: ''
   - slug: promotions-002
     title: Promotion audience
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2926,7 +2926,7 @@ menu:
     summary: ''
   - slug: promotions-003
     title: Promotion quota
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2935,7 +2935,7 @@ menu:
     summary: ''
   - slug: promotions-004
     title: Promotion geographic scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2944,7 +2944,7 @@ menu:
     summary: ''
   - slug: promotions-005
     title: Promotion schedule
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2953,7 +2953,7 @@ menu:
     summary: ''
   - slug: promotions-006
     title: Promotion cancellation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2962,7 +2962,7 @@ menu:
     summary: ''
   - slug: promotions-007
     title: Promotion outcome audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2974,7 +2974,7 @@ menu:
   childs:
   - slug: coupons-001
     title: Coupon code uniqueness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2983,7 +2983,7 @@ menu:
     summary: ''
   - slug: coupons-002
     title: Coupon redemption eligibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2992,7 +2992,7 @@ menu:
     summary: ''
   - slug: coupons-003
     title: Coupon redemption count
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3001,7 +3001,7 @@ menu:
     summary: ''
   - slug: coupons-004
     title: Coupon per user limit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3010,7 +3010,7 @@ menu:
     summary: ''
   - slug: coupons-005
     title: Coupon expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3019,7 +3019,7 @@ menu:
     summary: ''
   - slug: coupons-006
     title: Coupon revocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3028,7 +3028,7 @@ menu:
     summary: ''
   - slug: coupons-007
     title: Coupon brute force defense
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3040,7 +3040,7 @@ menu:
   childs:
   - slug: inventory-rules-001
     title: Inventory ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3049,7 +3049,7 @@ menu:
     summary: ''
   - slug: inventory-rules-002
     title: Available quantity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3058,7 +3058,7 @@ menu:
     summary: ''
   - slug: inventory-rules-003
     title: Reserved quantity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3067,7 +3067,7 @@ menu:
     summary: ''
   - slug: inventory-rules-004
     title: Inventory hold expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3076,7 +3076,7 @@ menu:
     summary: ''
   - slug: inventory-rules-005
     title: Oversell prevention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3085,7 +3085,7 @@ menu:
     summary: ''
   - slug: inventory-rules-006
     title: Inventory adjustment authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3094,7 +3094,7 @@ menu:
     summary: ''
   - slug: inventory-rules-007
     title: Inventory movement audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3106,7 +3106,7 @@ menu:
   childs:
   - slug: order-security-001
     title: Order creation authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3115,7 +3115,7 @@ menu:
     summary: ''
   - slug: order-security-002
     title: Order item integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3124,7 +3124,7 @@ menu:
     summary: ''
   - slug: order-security-003
     title: Order price snapshot
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3133,7 +3133,7 @@ menu:
     summary: ''
   - slug: order-security-004
     title: Order state transitions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3142,7 +3142,7 @@ menu:
     summary: ''
   - slug: order-security-005
     title: Order cancellation policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3151,7 +3151,7 @@ menu:
     summary: ''
   - slug: order-security-006
     title: Order ownership transfer
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3160,7 +3160,7 @@ menu:
     summary: ''
   - slug: order-security-007
     title: Order history integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3172,7 +3172,7 @@ menu:
   childs:
   - slug: fulfillment-rules-001
     title: Fulfillment eligibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3181,7 +3181,7 @@ menu:
     summary: ''
   - slug: fulfillment-rules-002
     title: Shipping destination rules
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3190,7 +3190,7 @@ menu:
     summary: ''
   - slug: fulfillment-rules-003
     title: Fulfillment assignment
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3199,7 +3199,7 @@ menu:
     summary: ''
   - slug: fulfillment-rules-004
     title: Partial fulfillment
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3238,7 +3238,7 @@ menu:
   childs:
   - slug: payment-rules-001
     title: Payment intent ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3247,7 +3247,7 @@ menu:
     summary: ''
   - slug: payment-rules-002
     title: Payment amount integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3256,7 +3256,7 @@ menu:
     summary: ''
   - slug: payment-rules-003
     title: Payment method authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3265,7 +3265,7 @@ menu:
     summary: ''
   - slug: payment-rules-004
     title: Payment state transitions
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3274,7 +3274,7 @@ menu:
     summary: ''
   - slug: payment-rules-005
     title: Payment retry behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3283,7 +3283,7 @@ menu:
     summary: ''
   - slug: payment-rules-006
     title: Payment confirmation trust
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3292,7 +3292,7 @@ menu:
     summary: ''
   - slug: payment-rules-007
     title: Payment event audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3304,7 +3304,7 @@ menu:
   childs:
   - slug: refund-rules-001
     title: Refund eligibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3313,7 +3313,7 @@ menu:
     summary: ''
   - slug: refund-rules-002
     title: Refund amount limit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3322,7 +3322,7 @@ menu:
     summary: ''
   - slug: refund-rules-003
     title: Partial refund policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3331,7 +3331,7 @@ menu:
     summary: ''
   - slug: refund-rules-004
     title: Refund approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3340,7 +3340,7 @@ menu:
     summary: ''
   - slug: refund-rules-005
     title: Refund idempotency
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3349,7 +3349,7 @@ menu:
     summary: ''
   - slug: refund-rules-006
     title: Refund timing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3358,7 +3358,7 @@ menu:
     summary: ''
   - slug: refund-rules-007
     title: Refund audit entry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3370,7 +3370,7 @@ menu:
   childs:
   - slug: chargeback-rules-001
     title: Chargeback case ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3379,7 +3379,7 @@ menu:
     summary: ''
   - slug: chargeback-rules-002
     title: Chargeback evidence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3388,7 +3388,7 @@ menu:
     summary: ''
   - slug: chargeback-rules-003
     title: Chargeback state
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3397,7 +3397,7 @@ menu:
     summary: ''
   - slug: chargeback-rules-004
     title: Chargeback amount reconciliation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3436,7 +3436,7 @@ menu:
   childs:
   - slug: credit-rules-001
     title: Credit limit ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3445,7 +3445,7 @@ menu:
     summary: ''
   - slug: credit-rules-002
     title: Credit allocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3454,7 +3454,7 @@ menu:
     summary: ''
   - slug: credit-rules-003
     title: Credit consumption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3463,7 +3463,7 @@ menu:
     summary: ''
   - slug: credit-rules-004
     title: Credit expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3472,7 +3472,7 @@ menu:
     summary: ''
   - slug: credit-rules-005
     title: Credit reversal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3481,7 +3481,7 @@ menu:
     summary: ''
   - slug: credit-rules-006
     title: Credit approval
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3490,7 +3490,7 @@ menu:
     summary: ''
   - slug: credit-rules-007
     title: Credit ledger audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3502,7 +3502,7 @@ menu:
   childs:
   - slug: subscription-rules-001
     title: Subscription ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3511,7 +3511,7 @@ menu:
     summary: ''
   - slug: subscription-rules-002
     title: Plan eligibility
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3520,7 +3520,7 @@ menu:
     summary: ''
   - slug: subscription-rules-003
     title: Plan transition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3529,7 +3529,7 @@ menu:
     summary: ''
   - slug: subscription-rules-004
     title: Renewal authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3568,7 +3568,7 @@ menu:
   childs:
   - slug: entitlement-rules-001
     title: Entitlement grant
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3577,7 +3577,7 @@ menu:
     summary: ''
   - slug: entitlement-rules-002
     title: Entitlement scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3586,7 +3586,7 @@ menu:
     summary: ''
   - slug: entitlement-rules-003
     title: Entitlement expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3595,7 +3595,7 @@ menu:
     summary: ''
   - slug: entitlement-rules-004
     title: Entitlement revocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3604,7 +3604,7 @@ menu:
     summary: ''
   - slug: entitlement-rules-005
     title: Entitlement inheritance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3613,7 +3613,7 @@ menu:
     summary: ''
   - slug: entitlement-rules-006
     title: Entitlement cache freshness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3622,7 +3622,7 @@ menu:
     summary: ''
   - slug: entitlement-rules-007
     title: Entitlement decision audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3634,7 +3634,7 @@ menu:
   childs:
   - slug: quota-management-001
     title: Quota ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3643,7 +3643,7 @@ menu:
     summary: ''
   - slug: quota-management-002
     title: Quota allocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3652,7 +3652,7 @@ menu:
     summary: ''
   - slug: quota-management-003
     title: Quota consumption
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3661,7 +3661,7 @@ menu:
     summary: ''
   - slug: quota-management-004
     title: Quota reset period
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3670,7 +3670,7 @@ menu:
     summary: ''
   - slug: quota-management-005
     title: Quota overrun handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3679,7 +3679,7 @@ menu:
     summary: ''
   - slug: quota-management-006
     title: Quota delegation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3688,7 +3688,7 @@ menu:
     summary: ''
   - slug: quota-management-007
     title: Quota usage audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3700,7 +3700,7 @@ menu:
   childs:
   - slug: rate-policies-001
     title: Action frequency policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3709,7 +3709,7 @@ menu:
     summary: ''
   - slug: rate-policies-002
     title: Per account rate policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3718,7 +3718,7 @@ menu:
     summary: ''
   - slug: rate-policies-003
     title: Per tenant rate policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3727,7 +3727,7 @@ menu:
     summary: ''
   - slug: rate-policies-004
     title: Burst allowance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3736,7 +3736,7 @@ menu:
     summary: ''
   - slug: rate-policies-005
     title: Rate policy exception
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3745,7 +3745,7 @@ menu:
     summary: ''
   - slug: rate-policies-006
     title: Rate policy disclosure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3754,7 +3754,7 @@ menu:
     summary: ''
   - slug: rate-policies-007
     title: Rate policy measurement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3766,7 +3766,7 @@ menu:
   childs:
   - slug: resource-allocation-001
     title: Scarce resource claim
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3775,7 +3775,7 @@ menu:
     summary: ''
   - slug: resource-allocation-002
     title: Allocation priority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3784,7 +3784,7 @@ menu:
     summary: ''
   - slug: resource-allocation-003
     title: Allocation fairness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3793,7 +3793,7 @@ menu:
     summary: ''
   - slug: resource-allocation-004
     title: Allocation expiration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3832,7 +3832,7 @@ menu:
   childs:
   - slug: time-based-rules-001
     title: Business time source
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3841,7 +3841,7 @@ menu:
     summary: ''
   - slug: time-based-rules-002
     title: Time zone policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3850,7 +3850,7 @@ menu:
     summary: ''
   - slug: time-based-rules-003
     title: Business day calculation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3859,7 +3859,7 @@ menu:
     summary: ''
   - slug: time-based-rules-004
     title: Effective date boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3898,7 +3898,7 @@ menu:
   childs:
   - slug: approval-limits-001
     title: Amount approval threshold
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3907,7 +3907,7 @@ menu:
     summary: ''
   - slug: approval-limits-002
     title: Quantity approval threshold
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3916,7 +3916,7 @@ menu:
     summary: ''
   - slug: approval-limits-003
     title: Role approval threshold
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3925,7 +3925,7 @@ menu:
     summary: ''
   - slug: approval-limits-004
     title: Threshold aggregation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3934,7 +3934,7 @@ menu:
     summary: ''
   - slug: approval-limits-005
     title: Threshold bypass prevention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3943,7 +3943,7 @@ menu:
     summary: ''
   - slug: approval-limits-006
     title: Threshold exception
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3952,7 +3952,7 @@ menu:
     summary: ''
   - slug: approval-limits-007
     title: Threshold change audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3964,7 +3964,7 @@ menu:
   childs:
   - slug: delegation-001
     title: Delegated authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3973,7 +3973,7 @@ menu:
     summary: ''
   - slug: delegation-002
     title: Delegation scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3982,7 +3982,7 @@ menu:
     summary: ''
   - slug: delegation-003
     title: Delegation start time
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3991,7 +3991,7 @@ menu:
     summary: ''
   - slug: delegation-004
     title: Delegation end time
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4000,7 +4000,7 @@ menu:
     summary: ''
   - slug: delegation-005
     title: Delegation revocation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4009,7 +4009,7 @@ menu:
     summary: ''
   - slug: delegation-006
     title: Delegation chain
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4018,7 +4018,7 @@ menu:
     summary: ''
   - slug: delegation-007
     title: Delegation audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4030,7 +4030,7 @@ menu:
   childs:
   - slug: impersonation-001
     title: Support impersonation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4039,7 +4039,7 @@ menu:
     summary: ''
   - slug: impersonation-002
     title: Administrator impersonation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4048,7 +4048,7 @@ menu:
     summary: ''
   - slug: impersonation-003
     title: Impersonation consent
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4057,7 +4057,7 @@ menu:
     summary: ''
   - slug: impersonation-004
     title: Impersonation scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4096,7 +4096,7 @@ menu:
   childs:
   - slug: emergency-actions-001
     title: Emergency action definition
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4105,7 +4105,7 @@ menu:
     summary: ''
   - slug: emergency-actions-002
     title: Emergency action authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4114,7 +4114,7 @@ menu:
     summary: ''
   - slug: emergency-actions-003
     title: Emergency action confirmation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4123,7 +4123,7 @@ menu:
     summary: ''
   - slug: emergency-actions-004
     title: Emergency action scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4132,7 +4132,7 @@ menu:
     summary: ''
   - slug: emergency-actions-005
     title: Emergency action expiry
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4141,7 +4141,7 @@ menu:
     summary: ''
   - slug: emergency-actions-006
     title: Emergency action notification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4150,7 +4150,7 @@ menu:
     summary: ''
   - slug: emergency-actions-007
     title: Emergency action review
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4162,7 +4162,7 @@ menu:
   childs:
   - slug: background-jobs-001
     title: Job authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4171,7 +4171,7 @@ menu:
     summary: ''
   - slug: background-jobs-002
     title: Job input integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4180,7 +4180,7 @@ menu:
     summary: ''
   - slug: background-jobs-003
     title: Job retry safety
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4189,7 +4189,7 @@ menu:
     summary: ''
   - slug: background-jobs-004
     title: Job duplicate prevention
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4198,7 +4198,7 @@ menu:
     summary: ''
   - slug: background-jobs-005
     title: Job cancellation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4207,7 +4207,7 @@ menu:
     summary: ''
   - slug: background-jobs-006
     title: Job failure escalation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4216,7 +4216,7 @@ menu:
     summary: ''
   - slug: background-jobs-007
     title: Job execution audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4228,7 +4228,7 @@ menu:
   childs:
   - slug: schedulers-001
     title: Scheduled action ownership
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4237,7 +4237,7 @@ menu:
     summary: ''
   - slug: schedulers-002
     title: Schedule creation authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4246,7 +4246,7 @@ menu:
     summary: ''
   - slug: schedulers-003
     title: Schedule modification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4255,7 +4255,7 @@ menu:
     summary: ''
   - slug: schedulers-004
     title: Schedule time interpretation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4264,7 +4264,7 @@ menu:
     summary: ''
   - slug: schedulers-005
     title: Schedule overlap
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4273,7 +4273,7 @@ menu:
     summary: ''
   - slug: schedulers-006
     title: Schedule cancellation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4282,7 +4282,7 @@ menu:
     summary: ''
   - slug: schedulers-007
     title: Scheduled action audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4294,7 +4294,7 @@ menu:
   childs:
   - slug: message-security-001
     title: Message producer trust
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4303,7 +4303,7 @@ menu:
     summary: ''
   - slug: message-security-002
     title: Message consumer authorization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4312,7 +4312,7 @@ menu:
     summary: ''
   - slug: message-security-003
     title: Message schema integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4321,7 +4321,7 @@ menu:
     summary: ''
   - slug: message-security-004
     title: Message ordering
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4330,7 +4330,7 @@ menu:
     summary: ''
   - slug: message-security-005
     title: Message duplication
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4339,7 +4339,7 @@ menu:
     summary: ''
   - slug: message-security-006
     title: Message dead letter handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4348,7 +4348,7 @@ menu:
     summary: ''
   - slug: message-security-007
     title: Message audit metadata
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4492,7 +4492,7 @@ menu:
   childs:
   - slug: external-trust-001
     title: External verification source
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4501,7 +4501,7 @@ menu:
     summary: ''
   - slug: external-trust-002
     title: External status authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4510,7 +4510,7 @@ menu:
     summary: ''
   - slug: external-trust-003
     title: External reference integrity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4519,7 +4519,7 @@ menu:
     summary: ''
   - slug: external-trust-004
     title: External response freshness
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4528,7 +4528,7 @@ menu:
     summary: ''
   - slug: external-trust-005
     title: External outage behavior
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4537,7 +4537,7 @@ menu:
     summary: ''
   - slug: external-trust-006
     title: External disagreement handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4546,7 +4546,7 @@ menu:
     summary: ''
   - slug: external-trust-007
     title: External dependency audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4558,7 +4558,7 @@ menu:
   childs:
   - slug: notification-rules-001
     title: Notification recipient authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4567,7 +4567,7 @@ menu:
     summary: ''
   - slug: notification-rules-002
     title: Notification content policy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4576,7 +4576,7 @@ menu:
     summary: ''
   - slug: notification-rules-003
     title: Notification timing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4585,7 +4585,7 @@ menu:
     summary: ''
   - slug: notification-rules-004
     title: Notification deduplication
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4594,7 +4594,7 @@ menu:
     summary: ''
   - slug: notification-rules-005
     title: Notification suppression
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4603,7 +4603,7 @@ menu:
     summary: ''
   - slug: notification-rules-006
     title: Notification delivery failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4612,7 +4612,7 @@ menu:
     summary: ''
   - slug: notification-rules-007
     title: Notification history
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4624,7 +4624,7 @@ menu:
   childs:
   - slug: email-business-rules-001
     title: Email change authority
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4633,7 +4633,7 @@ menu:
     summary: ''
   - slug: email-business-rules-002
     title: Email ownership signal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4642,7 +4642,7 @@ menu:
     summary: ''
   - slug: email-business-rules-003
     title: Email invitation lifecycle
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4651,7 +4651,7 @@ menu:
     summary: ''
   - slug: email-business-rules-004
     title: Email recipient privacy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4660,7 +4660,7 @@ menu:
     summary: ''
   - slug: email-business-rules-005
     title: Email link action scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4669,7 +4669,7 @@ menu:
     summary: ''
   - slug: email-business-rules-006
     title: Email bounce consequence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4678,7 +4678,7 @@ menu:
     summary: ''
   - slug: email-business-rules-007
     title: Email action audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4822,7 +4822,7 @@ menu:
   childs:
   - slug: fraud-detection-001
     title: Fraud signal collection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4831,7 +4831,7 @@ menu:
     summary: ''
   - slug: fraud-detection-002
     title: Fraud rule evaluation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4840,7 +4840,7 @@ menu:
     summary: ''
   - slug: fraud-detection-003
     title: Fraud decision confidence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4849,7 +4849,7 @@ menu:
     summary: ''
   - slug: fraud-detection-004
     title: Fraud review queue
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4858,7 +4858,7 @@ menu:
     summary: ''
   - slug: fraud-detection-005
     title: Fraud false positive handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4867,7 +4867,7 @@ menu:
     summary: ''
   - slug: fraud-detection-006
     title: Fraud case resolution
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4876,7 +4876,7 @@ menu:
     summary: ''
   - slug: fraud-detection-007
     title: Fraud decision audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4888,7 +4888,7 @@ menu:
   childs:
   - slug: anomaly-detection-001
     title: Normal behavior baseline
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4897,7 +4897,7 @@ menu:
     summary: ''
   - slug: anomaly-detection-002
     title: Anomalous transaction pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4906,7 +4906,7 @@ menu:
     summary: ''
   - slug: anomaly-detection-003
     title: Anomalous velocity pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4915,7 +4915,7 @@ menu:
     summary: ''
   - slug: anomaly-detection-004
     title: Anomalous location pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4924,7 +4924,7 @@ menu:
     summary: ''
   - slug: anomaly-detection-005
     title: Anomalous device pattern
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4933,7 +4933,7 @@ menu:
     summary: ''
   - slug: anomaly-detection-006
     title: Anomaly investigation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4942,7 +4942,7 @@ menu:
     summary: ''
   - slug: anomaly-detection-007
     title: Anomaly rule tuning
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4954,7 +4954,7 @@ menu:
   childs:
   - slug: abuse-controls-001
     title: Feature abuse threshold
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4963,7 +4963,7 @@ menu:
     summary: ''
   - slug: abuse-controls-002
     title: Automated abuse detection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4972,7 +4972,7 @@ menu:
     summary: ''
   - slug: abuse-controls-003
     title: Human abuse review
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4981,7 +4981,7 @@ menu:
     summary: ''
   - slug: abuse-controls-004
     title: Progressive friction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4990,7 +4990,7 @@ menu:
     summary: ''
   - slug: abuse-controls-005
     title: Temporary action block
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4999,7 +4999,7 @@ menu:
     summary: ''
   - slug: abuse-controls-006
     title: Permanent account restriction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5008,7 +5008,7 @@ menu:
     summary: ''
   - slug: abuse-controls-007
     title: Abuse control appeal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5020,7 +5020,7 @@ menu:
   childs:
   - slug: rate-limit-abuse-001
     title: Credential testing velocity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5029,7 +5029,7 @@ menu:
     summary: ''
   - slug: rate-limit-abuse-002
     title: Coupon testing velocity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5038,7 +5038,7 @@ menu:
     summary: ''
   - slug: rate-limit-abuse-003
     title: Inventory claim velocity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5047,7 +5047,7 @@ menu:
     summary: ''
   - slug: rate-limit-abuse-004
     title: Payment retry velocity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5086,7 +5086,7 @@ menu:
   childs:
   - slug: privacy-rules-001
     title: Purpose limitation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5095,7 +5095,7 @@ menu:
     summary: ''
   - slug: privacy-rules-002
     title: Data minimization
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5104,7 +5104,7 @@ menu:
     summary: ''
   - slug: privacy-rules-003
     title: Sensitive field masking
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5113,7 +5113,7 @@ menu:
     summary: ''
   - slug: privacy-rules-004
     title: Purpose based access
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5122,7 +5122,7 @@ menu:
     summary: ''
   - slug: privacy-rules-005
     title: Retention boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5131,7 +5131,7 @@ menu:
     summary: ''
   - slug: privacy-rules-006
     title: Deletion consequence
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5140,7 +5140,7 @@ menu:
     summary: ''
   - slug: privacy-rules-007
     title: Privacy decision audit
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5152,7 +5152,7 @@ menu:
   childs:
   - slug: consent-rules-001
     title: Consent capture
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5161,7 +5161,7 @@ menu:
     summary: ''
   - slug: consent-rules-002
     title: Consent version
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5170,7 +5170,7 @@ menu:
     summary: ''
   - slug: consent-rules-003
     title: Consent scope
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5179,7 +5179,7 @@ menu:
     summary: ''
   - slug: consent-rules-004
     title: Consent withdrawal
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5188,7 +5188,7 @@ menu:
     summary: ''
   - slug: consent-rules-005
     title: Consent proof
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5197,7 +5197,7 @@ menu:
     summary: ''
   - slug: consent-rules-006
     title: Consent dependent feature
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5206,7 +5206,7 @@ menu:
     summary: ''
   - slug: consent-rules-007
     title: Consent audit history
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5284,7 +5284,7 @@ menu:
   childs:
   - slug: observability-001
     title: Business outcome metric
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5293,7 +5293,7 @@ menu:
     summary: ''
   - slug: observability-002
     title: Rule decision metric
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5302,7 +5302,7 @@ menu:
     summary: ''
   - slug: observability-003
     title: Denied action metric
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5311,7 +5311,7 @@ menu:
     summary: ''
   - slug: observability-004
     title: Conflict metric
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5320,7 +5320,7 @@ menu:
     summary: ''
   - slug: observability-005
     title: Abuse metric
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5329,7 +5329,7 @@ menu:
     summary: ''
   - slug: observability-006
     title: Dependency health metric
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5338,7 +5338,7 @@ menu:
     summary: ''
   - slug: observability-007
     title: Sensitive telemetry handling
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5350,7 +5350,7 @@ menu:
   childs:
   - slug: error-semantics-001
     title: Business rejection response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5359,7 +5359,7 @@ menu:
     summary: ''
   - slug: error-semantics-002
     title: Authorization failure response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5368,7 +5368,7 @@ menu:
     summary: ''
   - slug: error-semantics-003
     title: Conflict response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5377,7 +5377,7 @@ menu:
     summary: ''
   - slug: error-semantics-004
     title: Expired operation response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5386,7 +5386,7 @@ menu:
     summary: ''
   - slug: error-semantics-005
     title: Duplicate operation response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5395,7 +5395,7 @@ menu:
     summary: ''
   - slug: error-semantics-006
     title: Retryable failure response
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5404,7 +5404,7 @@ menu:
     summary: ''
   - slug: error-semantics-007
     title: Error disclosure boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5416,7 +5416,7 @@ menu:
   childs:
   - slug: user-experience-001
     title: Secure default action
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5425,7 +5425,7 @@ menu:
     summary: ''
   - slug: user-experience-002
     title: Clear rule explanation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5434,7 +5434,7 @@ menu:
     summary: ''
   - slug: user-experience-003
     title: Safe retry guidance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5443,7 +5443,7 @@ menu:
     summary: ''
   - slug: user-experience-004
     title: Confirmation for risky action
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5452,7 +5452,7 @@ menu:
     summary: ''
   - slug: user-experience-005
     title: Cancellation affordance
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5461,7 +5461,7 @@ menu:
     summary: ''
   - slug: user-experience-006
     title: Recovery from rejection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5470,7 +5470,7 @@ menu:
     summary: ''
   - slug: user-experience-007
     title: User visible audit context
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5482,7 +5482,7 @@ menu:
   childs:
   - slug: testing-strategy-001
     title: Business rule unit tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5491,7 +5491,7 @@ menu:
     summary: ''
   - slug: testing-strategy-002
     title: Workflow integration tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5500,7 +5500,7 @@ menu:
     summary: ''
   - slug: testing-strategy-003
     title: Authorization matrix tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5509,7 +5509,7 @@ menu:
     summary: ''
   - slug: testing-strategy-004
     title: Concurrency regression tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5548,7 +5548,7 @@ menu:
   childs:
   - slug: property-testing-001
     title: Invariant property tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5557,7 +5557,7 @@ menu:
     summary: ''
   - slug: property-testing-002
     title: Transition property tests
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5566,7 +5566,7 @@ menu:
     summary: ''
   - slug: property-testing-003
     title: Amount conservation property
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5575,7 +5575,7 @@ menu:
     summary: ''
   - slug: property-testing-004
     title: Quota conservation property
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5584,7 +5584,7 @@ menu:
     summary: ''
   - slug: property-testing-005
     title: Idempotency property
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5593,7 +5593,7 @@ menu:
     summary: ''
   - slug: property-testing-006
     title: Authorization monotonicity property
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5602,7 +5602,7 @@ menu:
     summary: ''
   - slug: property-testing-007
     title: Property shrinking strategy
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5614,7 +5614,7 @@ menu:
   childs:
   - slug: security-testing-001
     title: Parameter tampering test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5623,7 +5623,7 @@ menu:
     summary: ''
   - slug: security-testing-002
     title: Workflow skipping test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5632,7 +5632,7 @@ menu:
     summary: ''
   - slug: security-testing-003
     title: Object ownership test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5641,7 +5641,7 @@ menu:
     summary: ''
   - slug: security-testing-004
     title: Race condition test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5650,7 +5650,7 @@ menu:
     summary: ''
   - slug: security-testing-005
     title: Replay attack test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5659,7 +5659,7 @@ menu:
     summary: ''
   - slug: security-testing-006
     title: Privilege escalation test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5668,7 +5668,7 @@ menu:
     summary: ''
   - slug: security-testing-007
     title: Business impact test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5680,7 +5680,7 @@ menu:
   childs:
   - slug: load-testing-001
     title: Concurrent claim load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5689,7 +5689,7 @@ menu:
     summary: ''
   - slug: load-testing-002
     title: Concurrent payment load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5698,7 +5698,7 @@ menu:
     summary: ''
   - slug: load-testing-003
     title: Promotion peak load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5707,7 +5707,7 @@ menu:
     summary: ''
   - slug: load-testing-004
     title: Quota reset load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5716,7 +5716,7 @@ menu:
     summary: ''
   - slug: load-testing-005
     title: Queue backlog load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5725,7 +5725,7 @@ menu:
     summary: ''
   - slug: load-testing-006
     title: Rate limiter load
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5734,7 +5734,7 @@ menu:
     summary: ''
   - slug: load-testing-007
     title: Load test integrity checks
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5746,7 +5746,7 @@ menu:
   childs:
   - slug: failure-testing-001
     title: Database failure scenario
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5755,7 +5755,7 @@ menu:
     summary: ''
   - slug: failure-testing-002
     title: Payment provider failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5764,7 +5764,7 @@ menu:
     summary: ''
   - slug: failure-testing-003
     title: Notification provider failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5773,7 +5773,7 @@ menu:
     summary: ''
   - slug: failure-testing-004
     title: Message duplication failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5782,7 +5782,7 @@ menu:
     summary: ''
   - slug: failure-testing-005
     title: Clock failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5791,7 +5791,7 @@ menu:
     summary: ''
   - slug: failure-testing-006
     title: Partial transaction failure
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5800,7 +5800,7 @@ menu:
     summary: ''
   - slug: failure-testing-007
     title: Recovery reconciliation test
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5812,7 +5812,7 @@ menu:
   childs:
   - slug: incident-response-001
     title: Business rule incident detection
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5821,7 +5821,7 @@ menu:
     summary: ''
   - slug: incident-response-002
     title: Emergency feature disablement
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5830,7 +5830,7 @@ menu:
     summary: ''
   - slug: incident-response-003
     title: Transaction freeze
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5839,7 +5839,7 @@ menu:
     summary: ''
   - slug: incident-response-004
     title: Unauthorized action review
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5848,7 +5848,7 @@ menu:
     summary: ''
   - slug: incident-response-005
     title: Affected user identification
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5857,7 +5857,7 @@ menu:
     summary: ''
   - slug: incident-response-006
     title: Evidence preservation
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -5866,7 +5866,7 @@ menu:
     summary: ''
   - slug: incident-response-007
     title: Post incident rule correction
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6010,7 +6010,7 @@ menu:
   childs:
   - slug: spring-security-integration-001
     title: Spring authorization boundary
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6019,7 +6019,7 @@ menu:
     summary: ''
   - slug: spring-security-integration-002
     title: Method security for commands
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6028,7 +6028,7 @@ menu:
     summary: ''
   - slug: spring-security-integration-003
     title: SecurityContext actor identity
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6037,7 +6037,7 @@ menu:
     summary: ''
   - slug: spring-security-integration-004
     title: Authorization event listeners
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6142,7 +6142,7 @@ menu:
   childs:
   - slug: deployment-operations-001
     title: Business rule configuration
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6151,7 +6151,7 @@ menu:
     summary: ''
   - slug: deployment-operations-002
     title: Feature flag safety
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6160,7 +6160,7 @@ menu:
     summary: ''
   - slug: deployment-operations-003
     title: Rule rollout sequencing
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6169,7 +6169,7 @@ menu:
     summary: ''
   - slug: deployment-operations-004
     title: Backward compatible rule change
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6178,7 +6178,7 @@ menu:
     summary: ''
   - slug: deployment-operations-005
     title: Database migration safety
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6187,7 +6187,7 @@ menu:
     summary: ''
   - slug: deployment-operations-006
     title: Rollback after rule defect
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6196,7 +6196,7 @@ menu:
     summary: ''
   - slug: deployment-operations-007
     title: Production rule checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6208,7 +6208,7 @@ menu:
   childs:
   - slug: security-checklists-001
     title: New feature security checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6217,7 +6217,7 @@ menu:
     summary: ''
   - slug: security-checklists-002
     title: New workflow security checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6226,7 +6226,7 @@ menu:
     summary: ''
   - slug: security-checklists-003
     title: New payment security checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6235,7 +6235,7 @@ menu:
     summary: ''
   - slug: security-checklists-004
     title: New integration security checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6244,7 +6244,7 @@ menu:
     summary: ''
   - slug: security-checklists-005
     title: New administrative action checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6253,7 +6253,7 @@ menu:
     summary: ''
   - slug: security-checklists-006
     title: Release review checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -6262,7 +6262,7 @@ menu:
     summary: ''
   - slug: security-checklists-007
     title: Business logic audit checklist
-    status: WRITTEN
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

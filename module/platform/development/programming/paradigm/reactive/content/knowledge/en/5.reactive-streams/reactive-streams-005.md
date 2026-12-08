@@ -1,12 +1,12 @@
-# Processor: vai trò trung gian vừa nhận vừa phát dữ liệu
+# Processor: Intermediate Role That Both Receives and Emits Data
 
-Trong module `REACTIVE_PROGRAMMING`, ta học cách tổ chức các luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một thành phần đáng chú ý trong hợp đồng này là **Processor**: một đối tượng đứng giữa hai phía của stream, vừa nhận dữ liệu từ upstream như một `Subscriber`, vừa cung cấp dữ liệu cho downstream như một `Publisher`.
+In the `REACTIVE_PROGRAMMING` module, we learn how to organize asynchronous event streams under the Publisher–Subscriber contract and Reactive Streams backpressure mechanism, while practicing `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. A notable component in this contract is the **Processor**: an object standing between both sides of a stream, both receiving data from upstream as a `Subscriber` and supplying data to downstream as a `Publisher`.
 
-Processor hữu ích khi cần tạo một ranh giới xử lý có thể nhận một luồng đầu vào, áp dụng chính sách riêng rồi phát luồng đầu ra. Vì nó tham gia cả hai phía của giao thức, Processor phải quản lý vòng đời tín hiệu và backpressure ở cả đầu vào lẫn đầu ra. Chỉ triển khai hai nhóm phương thức là chưa đủ; thành phần đó còn phải giữ đúng hợp đồng Reactive Streams.
+A Processor is useful when you need a processing boundary capable of receiving an input stream, applying custom policies, and emitting an output stream. Because it participates in both sides of the protocol, a Processor must manage signal lifecycles and backpressure on both input and output. Simply implementing the two method sets is not enough; the component must also preserve the Reactive Streams contract.
 
-## 1. Processor là gì?
+## 1. What Is a Processor?
 
-Trong thư viện Reactive Streams, interface `org.reactivestreams.Processor<T, R>` được định nghĩa bằng cách kết hợp hai vai trò:
+In the Reactive Streams library, the `org.reactivestreams.Processor<T, R>` interface is defined by combining both roles:
 
 ```java
 public interface Processor<T, R>
@@ -14,26 +14,26 @@ public interface Processor<T, R>
 }
 ```
 
-- `T` là kiểu dữ liệu Processor nhận từ upstream.
-- `R` là kiểu dữ liệu Processor phát đến downstream.
-- Phía `Subscriber<T>` cho phép upstream gọi `onSubscribe`, `onNext`, `onError` và `onComplete` trên Processor.
-- Phía `Publisher<R>` cho phép downstream đăng ký vào Processor và nhận một `Subscription` cùng các tín hiệu đầu ra.
+- `T` is the data type the Processor receives from upstream.
+- `R` is the data type the Processor emits to downstream.
+- The `Subscriber<T>` side allows upstream to invoke `onSubscribe`, `onNext`, `onError`, and `onComplete` on the Processor.
+- The `Publisher<R>` side allows downstream to subscribe to the Processor and receive a `Subscription` along with output signals.
 
-Ví dụ, một Processor có thể nhận `Order`, kiểm tra trạng thái đơn hàng rồi phát `OrderSummary`. Dữ liệu đầu vào và đầu ra có thể cùng kiểu hoặc khác kiểu; interface không áp đặt một phép biến đổi cụ thể.
+For example, a Processor might receive an `Order`, check the order status, and emit an `OrderSummary`. Input and output data may be the same type or different types; the interface does not mandate a specific transformation.
 
 ```mermaid
 flowchart LR
-    U[Upstream Publisher T] -->|subscribe và tín hiệu vào| P[Processor T, R]
-    P -->|tín hiệu đầu ra| D[Downstream Subscriber R]
-    D -.->|request và cancel| P
-    P -.->|request và cancel| U
+    U[Upstream Publisher T] -->|subscribe and input signals| P[Processor T, R]
+    P -->|output signals| D[Downstream Subscriber R]
+    D -.->|request and cancel| P
+    P -.->|request and cancel| U
 ```
 
-Processor là một cầu nối giao thức, không phải tên gọi chung cho mọi toán tử. Một toán tử như `map` cũng nằm giữa nguồn và subscriber trong pipeline, nhưng API của nó thường được biểu diễn như một Publisher mới được lắp ghép từ Publisher trước đó. Processor công khai đồng thời hai vai trò `Subscriber` và `Publisher` trên cùng một đối tượng.
+A Processor is a protocol bridge, not a generic name for all operators. An operator like `map` also sits between a source and a subscriber in a pipeline, but its API is usually represented as a new Publisher composed from the preceding Publisher. A Processor exposes both `Subscriber` and `Publisher` roles simultaneously on the same object.
 
-## 2. Hai phía của vòng đời subscription
+## 2. Two Sides of the Subscription Lifecycle
 
-Processor tham gia vào hai quan hệ đăng ký riêng biệt. Upstream đăng ký Processor làm subscriber; downstream đăng ký vào Processor như một publisher.
+A Processor participates in two separate subscription relationships. Upstream subscribes the Processor as a subscriber; downstream subscribes to the Processor as a publisher.
 
 ```java
 import org.reactivestreams.Processor;
@@ -50,100 +50,100 @@ void connect(
 }
 ```
 
-Đoạn mã thể hiện cách nối các vai trò của interface; `processor` ở đây là một implementation đã được xây dựng. Đăng ký downstream trước giúp Processor có thể thiết lập phía nhận trước khi upstream bắt đầu phát dữ liệu. Một implementation vẫn phải xử lý đúng thứ tự callback theo hợp đồng và không được giả định rằng upstream sẽ luôn phát ngay sau lời gọi `subscribe`.
+The snippet illustrates how the interface roles are wired together; `processor` here is an already-built implementation. Subscribing downstream first allows the Processor to set up its receiving side before upstream begins emitting data. An implementation must still handle callback ordering properly per the contract and must not assume upstream will always emit immediately after `subscribe`.
 
-Các bước chính diễn ra như sau:
+The main steps proceed as follows:
 
-1. Downstream gọi `processor.subscribe(downstream)`. Processor phải cung cấp cho subscriber một `Subscription` để subscriber có thể yêu cầu dữ liệu hoặc hủy đăng ký.
-2. Upstream gọi `upstream.subscribe(processor)`. Upstream truyền `Subscription` của nó đến Processor qua `onSubscribe`.
-3. Processor quyết định yêu cầu bao nhiêu dữ liệu từ upstream, dựa trên nhu cầu downstream và khả năng tiếp nhận nội bộ.
-4. Khi nhận `onNext(T)`, Processor có thể biến đổi, lọc, kiểm tra hoặc chuyển tiếp dữ liệu rồi phát `onNext(R)` đến downstream.
-5. Khi upstream phát `onError` hoặc `onComplete`, Processor truyền tín hiệu kết thúc phù hợp đến downstream theo chính sách của nó.
+1. Downstream calls `processor.subscribe(downstream)`. The Processor must provide the subscriber with a `Subscription` so the subscriber can request data or cancel.
+2. Upstream calls `upstream.subscribe(processor)`. Upstream passes its `Subscription` to the Processor via `onSubscribe`.
+3. The Processor decides how much data to request from upstream based on downstream demand and internal acceptance capacity.
+4. Upon receiving `onNext(T)`, the Processor can transform, filter, validate, or forward data and emit `onNext(R)` downstream.
+5. When upstream emits `onError` or `onComplete`, the Processor propagates the appropriate terminal signal downstream according to its policy.
 
-Hai phía có hai đối tượng subscription khác nhau: subscription mà upstream trao cho Processor và subscription mà Processor trao cho downstream. Processor chịu trách nhiệm liên kết nhu cầu và việc hủy đăng ký giữa hai phía. Không nên coi hai subscription này là cùng một đối tượng hoặc mặc định mọi lời gọi `request` có thể chuyển nguyên xi qua ranh giới.
+The two sides have two distinct subscription objects: the subscription upstream hands to the Processor and the subscription the Processor hands to downstream. The Processor is responsible for linking demand and cancellation between both sides. You should not treat these two subscriptions as the same object or assume every `request` call can be forwarded verbatim across the boundary.
 
-## 3. Processor phải tuân thủ hợp đồng tín hiệu
+## 3. A Processor Must Uphold the Signal Contract
 
-Vì vừa là Subscriber vừa là Publisher, Processor phải tôn trọng quy tắc ở cả hai đầu:
+Because it is both a Subscriber and a Publisher, a Processor must respect the rules on both ends:
 
-- Phía subscriber: tiếp nhận `onSubscribe` từ upstream, không xử lý dữ liệu trước khi có subscription hợp lệ, và không yêu cầu dữ liệu sau khi đã hủy hoặc kết thúc.
-- Phía publisher: mỗi downstream subscriber phải nhận `onSubscribe` trước các tín hiệu dữ liệu hoặc kết thúc; chỉ phát `onNext` khi đã có demand tương ứng.
-- Tín hiệu `onError` và `onComplete` là tín hiệu kết thúc. Sau một trong hai tín hiệu này, không phát thêm `onNext` hay một tín hiệu kết thúc thứ hai cho cùng subscription.
-- Các tín hiệu trên một subscription phải được tuần tự hóa. Processor không được đồng thời gọi `onNext` và `onComplete` trên cùng subscriber theo cách vi phạm thứ tự tín hiệu.
-- Khi downstream hủy subscription, Processor phải ngừng phát dữ liệu cho subscriber đó và áp dụng chính sách hủy upstream thích hợp.
+- Subscriber side: accept `onSubscribe` from upstream, do not process data before having a valid subscription, and do not request data after canceling or terminating.
+- Publisher side: each downstream subscriber must receive `onSubscribe` before data or terminal signals; only emit `onNext` when corresponding demand exists.
+- `onError` and `onComplete` signals are terminal signals. After either signal, emit no further `onNext` or a second terminal signal for the same subscription.
+- Signals on a subscription must be serialized. The Processor must not concurrently invoke `onNext` and `onComplete` on the same subscriber in a way that violates signal ordering.
+- When downstream cancels the subscription, the Processor must stop emitting data to that subscriber and apply the appropriate upstream cancellation policy.
 
-Processor không tự động trở nên an toàn đa luồng chỉ vì nó triển khai interface Reactive Streams. Tính an toàn khi có nhiều thread gọi vào, cách tuần tự hóa tín hiệu và việc bảo vệ trạng thái nội bộ phụ thuộc implementation. Nếu upstream có thể gọi đồng thời hoặc dữ liệu đến từ nhiều nguồn, Processor phải xử lý tình huống đó một cách tường minh.
+A Processor does not automatically become thread-safe simply by implementing the Reactive Streams interface. Safety under concurrent thread calls, signal serialization, and internal state protection depend on the implementation. If upstream can call concurrently or data arrives from multiple sources, the Processor must handle that situation explicitly.
 
-## 4. Backpressure đi qua Processor như thế nào?
+## 4. How Does Backpressure Flow Through a Processor?
 
-Backpressure là phần khó nhất khi thiết kế Processor. Downstream gửi `request(n)` đến subscription do Processor cung cấp. Processor phải chuyển nhu cầu đó thành chiến lược yêu cầu upstream, đồng thời tính đến số phần tử đang chờ xử lý hoặc đang nằm trong buffer.
+Backpressure is the hardest part of designing a Processor. Downstream sends `request(n)` to the subscription provided by the Processor. The Processor must translate that demand into an upstream request strategy while accounting for elements pending processing or sitting in a buffer.
 
-Trong trường hợp biến đổi một-một đơn giản, Processor có thể yêu cầu upstream theo lượng dữ liệu mà downstream cần, miễn là không có phần tử đang được giữ trong buffer và phép biến đổi không làm thay đổi số lượng phần tử. Nhưng nhiều phép xử lý không có quan hệ một-một:
+In the case of a simple one-to-one transformation, the Processor can request from upstream according to the amount of data downstream needs, provided no elements are buffered and the transformation does not change element count. However, many processing operations do not have a one-to-one relationship:
 
-| Kiểu xử lý | Quan hệ đầu vào và đầu ra | Điều Processor cần tính đến |
+| Processing Type | Input-to-Output Relationship | What the Processor Must Account For |
 |---|---|---|
-| `map` | Một đầu vào tạo một đầu ra | Có thể duy trì nhu cầu gần một-một nếu không có buffer khác |
-| `filter` | Một đầu vào có thể không tạo đầu ra | Có thể cần yêu cầu thêm upstream để đáp ứng demand đầu ra |
-| Mở rộng một phần tử thành nhiều phần tử | Một đầu vào tạo nhiều đầu ra | Phải giới hạn lượng đầu ra đang chờ và quản lý demand còn lại |
-| Gom nhóm hoặc tổng hợp | Nhiều đầu vào tạo một đầu ra | Có thể cần tích lũy dữ liệu trước khi phát, đồng thời giới hạn bộ nhớ |
+| `map` | One input produces one output | Can maintain nearly one-to-one demand if no other buffer exists |
+| `filter` | One input may produce no output | May need to request more upstream to satisfy output demand |
+| Expanding one element into many | One input produces many outputs | Must bound pending outputs and manage remaining demand |
+| Grouping or aggregating | Many inputs produce one output | May need to accumulate data before emitting while bounding memory |
 
-Ví dụ, downstream yêu cầu một phần tử. Nếu Processor lọc bỏ ba phần tử đầu vào trước khi phần tử thứ tư vượt qua điều kiện, Processor có thể cần yêu cầu thêm dữ liệu upstream để tạo ra một phần tử đầu ra. Ngược lại, nếu một phần tử đầu vào được mở rộng thành một nghìn phần tử đầu ra, Processor không thể phát cả nghìn phần tử khi downstream chỉ yêu cầu một.
+For instance, downstream requests one element. If the Processor filters out three input elements before the fourth passes the condition, the Processor may need to request additional upstream data to produce one output element. Conversely, if one input element expands into one thousand output elements, the Processor cannot emit all thousand when downstream only requested one.
 
-Một Processor có buffer cần xác định rõ:
+A buffered Processor must clearly define:
 
-- Dung lượng buffer và cách giới hạn lượng dữ liệu được yêu cầu từ upstream.
-- Hành vi khi buffer đầy: dừng yêu cầu upstream, báo lỗi, loại bỏ phần tử theo chính sách, hoặc dùng một cơ chế khác đã được xác định.
-- Cách tính demand còn lại sau khi phát dữ liệu.
-- Điều gì xảy ra khi downstream hủy đăng ký trong lúc buffer vẫn còn dữ liệu.
+- Buffer capacity and how to limit the amount of data requested from upstream.
+- Behavior when the buffer is full: stop requesting upstream, signal an error, drop elements according to policy, or use another defined mechanism.
+- How remaining demand is calculated after emitting data.
+- What happens when downstream cancels the subscription while data remains in the buffer.
 
-Không có một chính sách buffer phù hợp cho mọi ứng dụng. Buffer không giới hạn có thể che giấu tình trạng downstream xử lý chậm và làm bộ nhớ tăng liên tục. Chính sách bỏ phần tử có thể làm mất dữ liệu nghiệp vụ. Báo lỗi khi đầy có thể phù hợp với hệ thống cần bảo toàn dữ liệu và muốn thất bại rõ ràng. Hãy chọn theo yêu cầu của luồng dữ liệu.
+There is no single buffer policy suitable for every application. Unbounded buffers can mask slow downstream processing and cause continuous memory growth. Drop policies can lose business data. Signaling an error when full may suit systems that must preserve data and fail explicitly. Choose based on the requirements of the data flow.
 
 ```mermaid
 flowchart TD
-    A[Downstream request n] --> B[Processor tính demand và buffer]
-    B --> C{Có thể tiếp nhận thêm?}
-    C -->|Có| D[Request upstream phù hợp]
-    C -->|Không| E[Giữ demand, dừng yêu cầu hoặc áp dụng chính sách đầy]
-    D --> F[Nhận onNext từ upstream]
-    F --> G[Biến đổi hoặc lọc]
-    G --> H{Có demand đầu ra?}
-    H -->|Có| I[Phát onNext xuống downstream]
-    H -->|Chưa| J[Giữ trong buffer theo giới hạn]
+    A[Downstream request n] --> B[Processor calculates demand and buffer]
+    B --> C{Can accept more?}
+    C -->|Yes| D[Request upstream appropriately]
+    C -->|No| E[Hold demand, stop requesting, or apply full policy]
+    D --> F[Receive onNext from upstream]
+    F --> G[Transform or filter]
+    G --> H{Output demand exists?}
+    H -->|Yes| I[Emit onNext downstream]
+    H -->|Not yet| J[Hold in bounded buffer]
     J --> B
     I --> B
 ```
 
-Sơ đồ mô tả trách nhiệm khái quát. Thuật toán cụ thể phụ thuộc phép biến đổi, số subscriber và cấu trúc buffer của implementation.
+The diagram describes high-level responsibilities. The exact algorithm depends on the transformation, subscriber count, and buffer structure of the implementation.
 
-## 5. Tín hiệu lỗi, hoàn tất và hủy đăng ký
+## 5. Error, Completion, and Cancellation Signals
 
-Processor phải quyết định cách chuyển các tín hiệu kết thúc giữa hai phía, đồng thời bảo đảm mỗi downstream subscription có vòng đời hợp lệ.
+A Processor must decide how to forward terminal signals between both sides while ensuring each downstream subscription has a valid lifecycle.
 
-**Lỗi từ upstream.** Khi upstream gọi `onError(error)`, Processor thường truyền lỗi đó xuống downstream bằng `onError(error)`. Nếu Processor có bước xử lý lỗi riêng, nó có thể ánh xạ hoặc thay thế lỗi theo hợp đồng đã công bố. Sau khi downstream nhận tín hiệu lỗi kết thúc, không phát thêm phần tử cho subscription đó.
+**Error from upstream.** When upstream calls `onError(error)`, the Processor typically forwards that error downstream via `onError(error)`. If the Processor has custom error handling, it can map or replace the error according to its published contract. After downstream receives the terminal error signal, emit no further elements for that subscription.
 
-**Hoàn tất từ upstream.** Khi upstream gọi `onComplete()`, Processor có thể phát nốt dữ liệu đã được tích lũy hợp lệ rồi gửi `onComplete` xuống downstream. Thứ tự này quan trọng: không được báo hoàn tất trước khi đã xử lý xong các phần tử mà implementation cam kết phát.
+**Completion from upstream.** When upstream calls `onComplete()`, the Processor may flush any validly accumulated data and then send `onComplete` downstream. This order matters: do not signal completion before finishing emission of elements the implementation committed to emit.
 
-**Hủy từ downstream.** Khi subscriber hủy subscription, Processor cần dừng phát dữ liệu đến subscriber đó. Nếu chỉ có một downstream subscriber, việc hủy thường dẫn đến hủy upstream để tránh tiếp tục làm công việc không còn người nhận. Nếu hỗ trợ nhiều subscriber, chính sách có thể phức tạp hơn: một subscriber hủy không nhất thiết có nghĩa tất cả subscriber đều hủy. Implementation phải xác định rõ điều kiện dừng upstream.
+**Cancellation from downstream.** When a subscriber cancels the subscription, the Processor needs to stop emitting data to that subscriber. If there is only one downstream subscriber, cancellation usually leads to canceling upstream to avoid continuing work with no consumer left. If multiple subscribers are supported, the policy can be more complex: one subscriber canceling does not necessarily mean all subscribers canceled. The implementation must clearly specify upstream stopping conditions.
 
-**Lỗi nội bộ.** Nếu phép biến đổi trong Processor thất bại, Processor cần kết thúc đường truyền tương ứng bằng `onError`, giải phóng tài nguyên và tránh tiếp tục phát dữ liệu sau đó. Không để ngoại lệ thoát khỏi callback rồi kỳ vọng upstream hoặc downstream tự hiểu đó là tín hiệu lỗi.
+**Internal errors.** If a transformation inside the Processor fails, the Processor must terminate the corresponding path with `onError`, release resources, and avoid emitting further data afterward. Do not let an exception escape from a callback expecting upstream or downstream to automatically interpret it as an error signal.
 
-## 6. Một Processor có thể phục vụ bao nhiêu downstream?
+## 6. How Many Downstreams Can a Processor Serve?
 
-Interface `Publisher` cho phép một đối tượng được nhiều subscriber đăng ký, nhưng điều đó không có nghĩa mọi implementation Processor đều hỗ trợ nhiều subscriber. Đây là quyết định thiết kế của implementation.
+The `Publisher` interface allows an object to be subscribed to by multiple subscribers, but that does not mean every Processor implementation supports multiple subscribers. This is an implementation design decision.
 
-| Kiểu hỗ trợ | Hành vi thường gặp | Điều cần công bố |
+| Support Mode | Common Behavior | What Must Be Documented |
 |---|---|---|
-| Unicast | Chỉ chấp nhận một downstream subscriber | Cách xử lý khi subscriber thứ hai đăng ký |
-| Multicast | Phát dữ liệu cho nhiều subscriber đang đăng ký | Demand giữa các subscriber được phối hợp thế nào |
-| Replay | Subscriber đến sau có thể nhận lại một phần dữ liệu trước đó | Giới hạn lịch sử, thời gian lưu và dung lượng |
+| Unicast | Accepts only one downstream subscriber | How registering a second subscriber is handled |
+| Multicast | Emits data to multiple active subscribers | How demand across subscribers is coordinated |
+| Replay | Late subscribers can receive part of prior data | History limits, retention duration, and capacity |
 
-Với multicast, mỗi subscriber có demand riêng. Processor không thể đơn giản lấy `request(n)` của từng subscriber rồi cộng tất cả thành số lượng yêu cầu upstream mà không xét chính sách phát. Nếu một subscriber chậm hơn các subscriber khác, implementation phải quyết định chờ subscriber chậm, buffer riêng, bỏ dữ liệu cho subscriber đó hay kết thúc subscription của nó. Các lựa chọn này ảnh hưởng trực tiếp đến độ trễ, bộ nhớ và tính đầy đủ dữ liệu.
+With multicast, each subscriber has its own demand. A Processor cannot simply take each subscriber's `request(n)` and sum them all into the upstream request count without considering the emission policy. If one subscriber is slower than others, the implementation must decide whether to wait for the slow subscriber, buffer separately, drop data for that subscriber, or terminate its subscription. These choices directly affect latency, memory, and data completeness.
 
-Vì vậy, khi dùng một Processor có sẵn, hãy đọc rõ chính sách unicast/multicast, replay, buffer và cancellation. Đừng suy ra các khả năng này chỉ từ tên interface `Processor`.
+Therefore, when using an existing Processor, carefully read its unicast/multicast, replay, buffer, and cancellation policies. Do not infer these capabilities solely from the `Processor` interface name.
 
-## 7. Processor trong ứng dụng Reactor
+## 7. Processor in Reactor Applications
 
-Khi lập trình với Reactor, phần lớn phép biến đổi luồng thông thường nên được biểu diễn bằng các toán tử `Flux` hoặc `Mono`. Ví dụ, lọc đơn hàng đã thanh toán rồi chuyển thành bản tóm tắt có thể viết trực tiếp:
+When programming with Reactor, most ordinary stream transformations should be expressed using `Flux` or `Mono` operators. For example, filtering paid orders and converting them into summaries can be written directly:
 
 ```java
 Flux<OrderSummary> summaries = orders
@@ -151,9 +151,9 @@ Flux<OrderSummary> summaries = orders
     .map(OrderSummary::from);
 ```
 
-Đây là một pipeline toán tử Publisher–Subscriber. Nó tạo ra luồng mới từ luồng đầu vào và Reactor quản lý subscription cùng backpressure qua các toán tử. Đoạn mã này không tạo một đối tượng `org.reactivestreams.Processor`.
+This is an operator Publisher–Subscriber pipeline. It produces a new stream from the input stream, and Reactor manages subscriptions and backpressure across operators. This code does not create an `org.reactivestreams.Processor` object.
 
-Nếu ứng dụng cần nhận sự kiện được đẩy vào từ một nguồn bên ngoài rồi cung cấp chúng như một Publisher, Reactor có API `Sinks`. Ví dụ sau minh họa một cổng phát sự kiện cho các subscriber:
+If the application needs to receive events pushed from an external source and expose them as a Publisher, Reactor offers the `Sinks` API. The following example illustrates an event emission gateway for subscribers:
 
 ```java
 Sinks.Many<OrderEvent> sink =
@@ -163,17 +163,17 @@ Flux<OrderEvent> events = sink.asFlux();
 
 Sinks.EmitResult result = sink.tryEmitNext(orderEvent);
 if (result.isFailure()) {
-    // Xử lý kết quả phát thất bại theo chính sách của ứng dụng.
+    // Handle emission failure according to application policy.
 }
 ```
 
-`Sinks` cung cấp API để producer chủ động phát dữ liệu; `asFlux()` công bố luồng cho subscriber. Đây là một mô hình hữu ích cho nguồn sự kiện được đẩy từ bên ngoài, nhưng `Sinks.Many` không phải là `Processor`: nó không đóng vai trò `Subscriber` để nhận trực tiếp subscription và tín hiệu từ một upstream Publisher. Khi cần nối hai Publisher bằng các bước xử lý, hãy ưu tiên các toán tử Reactor. Khi cần một cổng phát dữ liệu thủ công, cân nhắc `Sinks` và chọn rõ chính sách phát.
+`Sinks` provides an API for a producer to actively emit data; `asFlux()` exposes the stream to subscribers. This is a useful pattern for externally pushed event sources, but `Sinks.Many` is not a `Processor`: it does not act as a `Subscriber` to directly receive a subscription and signals from an upstream Publisher. When you need to connect two Publishers via processing steps, prefer Reactor operators. When you need a manual data-emission gateway, consider `Sinks` and choose an emission policy explicitly.
 
-Ngoài ra, không nhầm `org.reactivestreams.Processor` với `java.util.concurrent.Flow.Processor` của JDK. Hai API có vai trò tương tự nhưng sử dụng các kiểu `Publisher`, `Subscriber` và `Subscription` thuộc hai package khác nhau; không thể truyền trực tiếp một implementation của API này vào nơi yêu cầu API kia nếu không có adapter.
+Additionally, do not confuse `org.reactivestreams.Processor` with the JDK's `java.util.concurrent.Flow.Processor`. Both APIs serve similar roles yet use `Publisher`, `Subscriber`, and `Subscription` types from different packages; you cannot directly pass an implementation of one API where the other API is expected without an adapter.
 
-## 8. Kiểm thử Processor
+## 8. Testing a Processor
 
-Một bài kiểm thử Processor nên xác nhận cả dữ liệu đầu ra lẫn hợp đồng tín hiệu. Với implementation cụ thể `ParsingProcessor` nhận chuỗi số và phát số nguyên, có thể dùng `StepVerifier` theo mẫu sau:
+A Processor test should verify both output data and the signal contract. For a concrete `ParsingProcessor` implementation that receives number strings and emits integers, you can use `StepVerifier` following this pattern:
 
 ```java
 Processor<String, Integer> processor = new ParsingProcessor();
@@ -184,9 +184,9 @@ StepVerifier.create(processor)
     .verifyComplete();
 ```
 
-Trong ví dụ, `ParsingProcessor` là implementation của ứng dụng; phần cài đặt của nó phải bảo đảm các quy tắc Reactive Streams đã nêu. `StepVerifier` đăng ký làm downstream trước, sau đó `then` mới kết nối một upstream thử nghiệm. Bài kiểm thử xác nhận hai giá trị được chuyển đổi và tín hiệu hoàn tất đến đúng downstream.
+In the example, `ParsingProcessor` is an application implementation; its code must guarantee the Reactive Streams rules mentioned earlier. `StepVerifier` subscribes as downstream first, then `then` connects a test upstream. The test verifies that two values are converted and the completion signal arrives properly downstream.
 
-Có thể kiểm tra đường lỗi tương tự:
+You can test the error path similarly:
 
 ```java
 Processor<String, Integer> processor = new ParsingProcessor();
@@ -198,7 +198,7 @@ StepVerifier.create(processor)
     .verify();
 ```
 
-Nếu Processor hỗ trợ backpressure, hãy kiểm tra với demand ban đầu bằng không hoặc một phần tử:
+If the Processor supports backpressure, test with initial demand of zero or one element:
 
 ```java
 Processor<String, Integer> processor = new ParsingProcessor();
@@ -211,14 +211,14 @@ StepVerifier.create(processor, 0)
     .verify();
 ```
 
-Kiểm thử cuối xác nhận downstream chỉ yêu cầu một phần tử rồi hủy. Tùy implementation, nên bổ sung kiểm tra rằng upstream được hủy khi không còn subscriber cần dữ liệu, buffer không vượt giới hạn, tín hiệu không phát sau khi kết thúc và nhiều subscriber nhận dữ liệu đúng theo chính sách đã công bố.
+The last test verifies that downstream requests only one element and then cancels. Depending on the implementation, add tests verifying that upstream is canceled when no subscriber needs data, buffers do not exceed limits, signals are not emitted after termination, and multiple subscribers receive data according to the documented policy.
 
-## 9. Khi nào nên dùng Processor?
+## 9. When Should You Use a Processor?
 
-Processor phù hợp khi ứng dụng thực sự cần một thành phần có hai mặt giao thức: nhận dữ liệu như Subscriber và công bố kết quả như Publisher. Chẳng hạn, một adapter có thể nhận callback từ upstream, áp dụng giao thức riêng rồi phát một stream khác; hoặc một thành phần có sẵn có thể cung cấp chính sách buffer và fan-out được kiểm soát.
+A Processor is appropriate when the application genuinely needs a component with both sides of the protocol: receiving data as a Subscriber and publishing results as a Publisher. For instance, an adapter might receive callbacks from upstream, apply a custom protocol, and emit a different stream; or a ready-made component might provide a controlled buffer and fan-out policy.
 
-Trước khi tự viết Processor, hãy xác định rõ kiểu dữ liệu đầu vào/đầu ra, số subscriber được hỗ trợ, chính sách demand, dung lượng buffer, xử lý lỗi, hoàn tất, hủy đăng ký và đồng bộ hóa. Đây là các phần của hợp đồng mà implementation phải chịu trách nhiệm.
+Before writing a Processor yourself, clearly define input/output data types, supported subscriber count, demand policy, buffer capacity, error handling, completion, cancellation, and synchronization. These are parts of the contract that the implementation must uphold.
 
-Trong các pipeline Reactor thông thường, dùng `map`, `filter`, `flatMap`, `publishOn` và các toán tử phù hợp thường đơn giản hơn và giúp thư viện quản lý phần lớn chi tiết giao thức. Dùng `Sinks` khi cần một API phát sự kiện thủ công. Chỉ chọn Processor khi cần chính đối tượng vừa là Subscriber vừa là Publisher và đã có lý do rõ ràng cho ranh giới đó.
+In ordinary Reactor pipelines, using `map`, `filter`, `flatMap`, `publishOn`, and appropriate operators is usually simpler and lets the library manage most protocol details. Use `Sinks` when you need a manual event-emitting API. Only choose a Processor when you need a single object that is both Subscriber and Publisher and have a clear reason for that boundary.
 
-Hiểu đúng vai trò Processor giúp ta nhìn thấy backpressure và vòng đời subscription ở hai phía của một thành phần trung gian. Nó cũng giúp phân biệt ba nhu cầu thường gặp: biến đổi stream bằng toán tử, nhận dữ liệu được đẩy vào bằng sink, và triển khai một cầu nối Reactive Streams thực sự.
+Understanding the Processor role helps you see backpressure and subscription lifecycles on both sides of an intermediate component. It also helps distinguish three common needs: transforming a stream with operators, receiving pushed data with a sink, and implementing a true Reactive Streams bridge.

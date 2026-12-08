@@ -1,27 +1,27 @@
-# Thực nghiệm timeout và async Servlet
+# Experimenting with Timeouts and Async Servlets
 
-Apache Tomcat hỗ trợ xử lý request bất đồng bộ thông qua Servlet API. Cơ chế này cho phép servlet trả quyền điều khiển về container trong khi công việc của request vẫn đang chờ I/O hoặc một tác vụ nền. Khi công việc hoàn tất, ứng dụng có thể ghi response, gọi `complete()` hoặc `dispatch()` để tiếp tục xử lý trên một luồng của container.
+Apache Tomcat supports asynchronous request processing through the Servlet API. This mechanism lets a servlet return control to the container while request work waits on I/O or a background task. When the task finishes, the application can write the response, call `complete()`, or `dispatch()` to resume processing on a container thread.
 
-Bài thực hành này dựng một servlet có thể điều chỉnh thời gian xử lý, đặt timeout riêng cho request, quan sát callback của `AsyncListener` và so sánh kết quả khi tác vụ hoàn tất trước hoặc sau thời hạn. Qua đó, bạn sẽ phân biệt timeout của Servlet với timeout kết nối, timeout của reverse proxy và timeout của dịch vụ phụ thuộc.
+This lab builds a servlet with configurable processing duration, sets a per-request timeout, observes `AsyncListener` callbacks, and compares behavior when work completes before or after the deadline. Along the way, you will distinguish Servlet async timeouts from connection timeouts, reverse proxy timeouts, and downstream service timeouts.
 
-Ví dụ dùng namespace `jakarta.servlet`, phù hợp với Tomcat 10 trở lên. Tomcat 9 dùng namespace `javax.servlet`; khi chạy trên Tomcat 9, cần đổi import và dependency Servlet API cho đúng phiên bản.
+Examples use the `jakarta.servlet` namespace, suitable for Tomcat 10 and later. Tomcat 9 uses the `javax.servlet` namespace; when running on Tomcat 9, update imports and Servlet API dependencies to match that version.
 
-## Mục tiêu thực hành
+## Lab Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Bật async processing cho servlet và toàn bộ filter trong request chain.
-- Dùng `AsyncContext`, `AsyncListener`, `setTimeout()`, `complete()` và `dispatch()` đúng vòng đời.
-- Tạo tình huống tác vụ hoàn tất trước timeout và tình huống timeout xảy ra trước.
-- Phân biệt timeout của async Servlet với `connectionTimeout`, `keepAliveTimeout`, timeout của client và reverse proxy.
-- Nhận biết tác vụ nền vẫn có thể chạy sau khi response đã timeout.
-- Thiết kế thread pool, xử lý lỗi và hủy tác vụ phù hợp với tải production.
+- Enable async processing for a servlet and every filter in the request chain.
+- Use `AsyncContext`, `AsyncListener`, `setTimeout()`, `complete()`, and `dispatch()` with proper lifecycle management.
+- Reproduce both the task completing before timeout and the timeout firing first.
+- Distinguish async Servlet timeouts from `connectionTimeout`, `keepAliveTimeout`, client timeouts, and reverse proxy timeouts.
+- Recognize that background work may continue running after an async response has timed out.
+- Design thread pools, error handling, and task cancellation suitable for production load.
 
-## 1. Hiểu vòng đời async Servlet
+## 1. Understanding the Async Servlet Lifecycle
 
-Trong xử lý đồng bộ, Tomcat gọi servlet trên một request-processing thread. Luồng này thường giữ quyền xử lý cho đến khi servlet trả về và response được hoàn tất. Nếu servlet phải chờ một dịch vụ bên ngoài trong thời gian dài, thread có thể bị chiếm dụng dù ứng dụng chưa có dữ liệu để trả về.
+In synchronous handling, Tomcat invokes a servlet on a request-processing thread. That thread normally stays busy until the servlet returns and the response completes. If the servlet waits a long time on an external service, the thread sits idle while holding container capacity even though no response data is ready.
 
-Với async Servlet, servlet gọi `request.startAsync()` rồi trả về. Container có thể giải phóng request-processing thread để phục vụ request khác. Công việc tiếp tục ở một luồng khác hoặc được chuyển đến một executor. Khi có kết quả, ứng dụng hoàn tất response hoặc dispatch request trở lại container.
+With an async Servlet, the servlet calls `request.startAsync()` and returns. The container can release the request-processing thread to serve other requests. Remaining work proceeds on another thread or is handed off to an executor. Once results arrive, the application completes the response or dispatches the request back to the container.
 
 ~~~mermaid
 sequenceDiagram
@@ -30,31 +30,31 @@ sequenceDiagram
     participant Servlet
     participant Worker
     Client->>Tomcat: HTTP request
-    Tomcat->>Servlet: gọi doGet()
+    Tomcat->>Servlet: call doGet()
     Servlet->>Tomcat: startAsync(), setTimeout()
-    Servlet-->>Tomcat: doGet() trả về
-    Note over Tomcat: Request chuyển sang trạng thái async
-    Tomcat->>Worker: chạy tác vụ nền
-    alt Tác vụ xong trước timeout
-        Worker->>Tomcat: ghi response, complete()
+    Servlet-->>Tomcat: doGet() returns
+    Note over Tomcat: Request enters async state
+    Tomcat->>Worker: run background task
+    alt Task finishes before timeout
+        Worker->>Tomcat: write response, complete()
         Tomcat-->>Client: HTTP response
-    else Timeout xảy ra trước
+    else Timeout fires first
         Tomcat->>Servlet: AsyncListener.onTimeout()
-        Servlet->>Tomcat: ghi lỗi phù hợp, complete()
+        Servlet->>Tomcat: write appropriate error, complete()
         Tomcat-->>Client: HTTP 503
-        Note over Worker: Tác vụ nền có thể vẫn đang chạy
+        Note over Worker: Background task may still be running
     end
 ~~~
 
-Async processing không biến một lời gọi I/O blocking thành non-blocking I/O. Nó cho phép request thread ban đầu được trả lại container trong lúc công việc khác tiếp tục. Nếu worker vẫn gọi JDBC blocking, chờ HTTP client đồng bộ hoặc ngủ trong thời gian dài, worker thread vẫn bị chiếm dụng.
+Async processing does not convert a blocking I/O call into non-blocking I/O. It simply lets the initial request thread return to the container while work continues elsewhere. If the worker still performs blocking JDBC calls, waits on a synchronous HTTP client, or sleeps for long intervals, that worker thread remains occupied.
 
-Đối với I/O non-blocking thực sự, Servlet API có `ReadListener` và `WriteListener` cùng `ServletInputStream.isReady()` và `ServletOutputStream.isReady()`. Đây là cơ chế riêng, thường dùng khi xử lý luồng dữ liệu lớn hoặc kết nối cần duy trì lâu.
+For true non-blocking I/O, the Servlet API provides `ReadListener` and `WriteListener` along with `ServletInputStream.isReady()` and `ServletOutputStream.isReady()`. That is a separate mechanism typically used when streaming large payloads or holding long-lived connections.
 
-## 2. Điều kiện để request được xử lý bất đồng bộ
+## 2. Requirements for Asynchronous Processing
 
-### 2.1 Bật async cho servlet
+### 2.1 Enabling Async on the Servlet
 
-Với annotation, khai báo `asyncSupported = true`:
+With annotations, declare `asyncSupported = true`:
 
 ~~~java
 @WebServlet(
@@ -63,11 +63,11 @@ Với annotation, khai báo `asyncSupported = true`:
     asyncSupported = true
 )
 public class AsyncLabServlet extends HttpServlet {
-    // doGet() được cài đặt trong phần thực hành
+    // doGet() implemented in the lab section
 }
 ~~~
 
-Nếu khai báo servlet bằng `web.xml`, đặt thuộc tính `async-supported`:
+If declaring the servlet in `web.xml`, set `<async-supported>`:
 
 ~~~xml
 <servlet>
@@ -82,22 +82,22 @@ Nếu khai báo servlet bằng `web.xml`, đặt thuộc tính `async-supported`
 </servlet-mapping>
 ~~~
 
-### 2.2 Kiểm tra toàn bộ filter chain
+### 2.2 Checking the Entire Filter Chain
 
-Mọi filter tham gia xử lý request cũng phải hỗ trợ async. Nếu một filter trong chain không hỗ trợ, request có thể không gọi được `startAsync()`; container sẽ ném `IllegalStateException`.
+Every filter participating in request handling must also support async. If any filter in the chain lacks async support, calling `startAsync()` fails and the container throws `IllegalStateException`.
 
-Với annotation:
+With annotations:
 
 ~~~java
 @WebFilter(urlPatterns = "/*", asyncSupported = true)
 public class RequestLoggingFilter implements Filter {
-    // triển khai Filter
+    // Filter implementation
 }
 ~~~
 
-Với `web.xml`, khai báo `<async-supported>true</async-supported>` bên trong phần tử `<filter>` tương ứng. Đừng chỉ bật async ở servlet rồi bỏ qua filter xác thực, logging, tracing hoặc filter nén response.
+In `web.xml`, add `<async-supported>true</async-supported>` inside each relevant `<filter>` element. Do not enable async only on the servlet while overlooking authentication, logging, tracing, or response compression filters.
 
-Có thể kiểm tra ngay trước khi bắt đầu:
+You can check support right before starting async:
 
 ~~~java
 if (!request.isAsyncSupported()) {
@@ -107,17 +107,17 @@ if (!request.isAsyncSupported()) {
 }
 ~~~
 
-### 2.3 Chọn đúng namespace Servlet
+### 2.3 Choosing the Right Servlet Namespace
 
-| Môi trường | Namespace | Ghi chú |
+| Environment | Namespace | Notes |
 |---|---|---|
 | Tomcat 9 | `javax.servlet.*` | Servlet 4.0 |
-| Tomcat 10.0 / 10.1 | `jakarta.servlet.*` | Jakarta Servlet 5.0 / 6.0 tương ứng |
+| Tomcat 10.0 / 10.1 | `jakarta.servlet.*` | Jakarta Servlet 5.0 / 6.0 respectively |
 | Tomcat 11 | `jakarta.servlet.*` | Jakarta Servlet 6.1 |
 
-Dependency Servlet API chỉ dùng lúc biên dịch và nên đặt scope `provided` trong Maven vì Tomcat cung cấp API khi chạy. Không đóng gói một bản Servlet API khác vào `WEB-INF/lib`; việc trộn namespace hoặc phiên bản API có thể gây lỗi nạp class và linkage.
+The Servlet API dependency is compile-time only and should use `provided` scope in Maven because Tomcat supplies it at runtime. Never package another copy of the Servlet API inside `WEB-INF/lib`; mixing namespaces or API versions causes class-loading and linkage errors.
 
-Ví dụ dependency cho ứng dụng nhắm Tomcat 10.1:
+Example dependency targeting Tomcat 10.1:
 
 ~~~xml
 <dependency>
@@ -128,39 +128,39 @@ Ví dụ dependency cho ứng dụng nhắm Tomcat 10.1:
 </dependency>
 ~~~
 
-Khi dùng Tomcat 11, chọn Servlet API 6.1 tương ứng. Luôn đối chiếu phiên bản API với đúng nhánh Tomcat đang chạy.
+For Tomcat 11, pick Jakarta Servlet API 6.1 accordingly. Always match the API version to the actual Tomcat branch in use.
 
-## 3. Phân biệt các loại timeout
+## 3. Distinguishing Timeout Types
 
-Một request đi qua nhiều tầng. Mỗi tầng có thể có đồng hồ timeout riêng, vì vậy thông báo “request timeout” chưa đủ để xác định nguyên nhân.
+A request traverses multiple layers. Each layer can maintain its own timeout clock, so a generic "request timeout" message is never enough to pinpoint the cause.
 
-| Timeout | Phạm vi | Ý nghĩa |
+| Timeout | Scope | Meaning |
 |---|---|---|
-| `AsyncContext.setTimeout()` | Một request async | Giới hạn thời gian container chờ request async hoàn tất hoặc dispatch |
-| Connector `asyncTimeout` | Request async trên Connector | Giá trị mặc định cho async request nếu ứng dụng không đặt giá trị riêng |
-| `connectionTimeout` | Kết nối HTTP mới | Giới hạn thời gian chờ dữ liệu request ban đầu theo cấu hình Connector |
-| `keepAliveTimeout` | Kết nối keep-alive | Giới hạn thời gian chờ request tiếp theo trên kết nối đã xử lý xong request trước |
-| Client timeout | Ứng dụng gọi Tomcat | Giới hạn thời gian client chờ kết nối hoặc response |
-| Reverse proxy / load balancer timeout | Chặng proxy đến upstream | Giới hạn thời gian proxy chờ Tomcat hoặc chờ dữ liệu upstream |
-| JDBC / HTTP client timeout | Lời gọi dịch vụ phụ thuộc | Giới hạn thời gian kết nối, đọc dữ liệu hoặc thực hiện truy vấn |
-| Session timeout | Phiên người dùng | Thời gian session không hoạt động trước khi hết hạn; không phải request timeout |
+| `AsyncContext.setTimeout()` | Single async request | Limit on how long the container waits for the async request to complete or dispatch |
+| Connector `asyncTimeout` | Async requests on a Connector | Default timeout for async requests if the application sets none |
+| `connectionTimeout` | New HTTP connection | Limit waiting for initial request data per Connector config |
+| `keepAliveTimeout` | Keep-alive connection | Limit waiting for the next request on a connection after the prior request finishes |
+| Client timeout | Caller invoking Tomcat | Limit on how long the client waits to connect or receive a response |
+| Reverse proxy / load balancer timeout | Proxy-to-upstream hop | Limit on how long the proxy waits for Tomcat or upstream data |
+| JDBC / HTTP client timeout | Downstream service calls | Limit on connecting, reading data, or executing a query |
+| Session timeout | User session | Inactivity period before session expiration; not a request timeout |
 
-### 3.1 Timeout theo từng request
+### 3.1 Per-Request Timeout
 
-Sau khi gọi `startAsync()`, ứng dụng có thể đặt thời hạn:
+After calling `startAsync()`, the application can configure a deadline:
 
 ~~~java
 AsyncContext async = request.startAsync();
 async.setTimeout(2_000L);
 ~~~
 
-Giá trị tính bằng mili giây. Giá trị bằng 0 hoặc nhỏ hơn biểu thị không áp dụng timeout cho async context theo Servlet API. Trong production, chỉ tắt timeout khi đã có cơ chế kiểm soát vòng đời và giới hạn tài nguyên rõ ràng.
+Values are in milliseconds. Zero or negative values indicate no async timeout per the Servlet API. In production, disable timeouts only when explicit lifecycle controls and resource bounds are in place.
 
-### 3.2 Timeout mặc định của Tomcat
+### 3.2 Tomcat Default Timeout
 
-Connector HTTP của Tomcat có thuộc tính `asyncTimeout`, tính bằng mili giây. Trên Tomcat 10.1, giá trị mặc định là 30.000 ms nếu không cấu hình khác. Ứng dụng có thể đặt timeout riêng bằng `AsyncContext.setTimeout()`.
+Tomcat's HTTP Connector provides the `asyncTimeout` attribute in milliseconds. On Tomcat 10.1, the default is 30,000 ms unless configured otherwise. Applications can override it per request via `AsyncContext.setTimeout()`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -171,13 +171,13 @@ Ví dụ:
     keepAliveTimeout="15000" />
 ~~~
 
-Các thuộc tính trên điều khiển những giai đoạn khác nhau. Không dùng `connectionTimeout` để thay cho timeout xử lý nghiệp vụ; không kỳ vọng `asyncTimeout` sẽ tự đặt timeout cho câu SQL hoặc lời gọi HTTP đến dịch vụ khác.
+These attributes govern different phases. Never use `connectionTimeout` as a substitute for business-processing timeouts; never expect `asyncTimeout` to enforce timeouts on SQL queries or outbound HTTP calls.
 
-### 3.3 Timeout phải phối hợp giữa các tầng
+### 3.3 Coordinating Timeouts Across Layers
 
-Nếu async timeout của Tomcat là 10 giây nhưng proxy ngắt upstream sau 5 giây, client có thể nhận lỗi proxy trước khi Tomcat phát sinh timeout. Nếu JDBC query không có timeout, worker có thể tiếp tục giữ connection và thread rất lâu dù client đã bỏ cuộc.
+If Tomcat's async timeout is 10 seconds while a proxy cuts off upstream connections after 5 seconds, clients get proxy errors before Tomcat fires its timeout. If a JDBC query lacks a timeout, a worker can keep holding a connection and thread long after the client gave up.
 
-Một cấu hình hợp lý cần xác định ngân sách thời gian cho toàn luồng:
+A sound configuration establishes a time budget across the full flow:
 
 ~~~text
 Client
@@ -190,19 +190,19 @@ Client
                  |-- HTTP/JDBC operation timeout ---|
 ~~~
 
-Đặt timeout của thao tác phụ thuộc đủ ngắn để ứng dụng còn thời gian tạo response lỗi và hoàn tất request. Cần tính cả thời gian xử lý, hàng đợi, retry và thời gian trả response. Tránh để retry bên trong worker kéo dài hơn deadline của request gốc.
+Set downstream operation timeouts short enough that the application still has time to construct an error response and complete the request. Account for processing, queuing, retries, and response writing. Avoid retries inside a worker that extend past the original request deadline.
 
-## 4. Thực hành: tạo servlet async có timeout
+## 4. Lab: Building an Async Servlet with Timeout Handling
 
-Ta sẽ tạo endpoint `/async-lab`. Tham số `delayMs` mô phỏng công việc nền cần một khoảng thời gian để hoàn tất. Servlet đặt timeout 2 giây:
+We will build `/async-lab`. The `delayMs` parameter simulates background work taking a specified duration. The Servlet sets a 2-second timeout:
 
-- Nếu `delayMs` nhỏ hơn 2.000, worker trả HTTP 200.
-- Nếu `delayMs` lớn hơn 2.000, callback timeout trả HTTP 503.
-- Worker mô phỏng vẫn có thể chạy đến hết thời gian delay sau khi client đã nhận 503. Cơ chế này giúp quan sát rõ timeout response không tự động hủy công việc nền.
+- If `delayMs` is below 2,000, the worker returns HTTP 200.
+- If `delayMs` is above 2,000, the timeout callback returns HTTP 503.
+- The simulated worker may still finish sleeping after the client already received 503. This makes it obvious that response timeout does not automatically cancel background work.
 
-Giá trị sát mốc 2.000 ms có thể tạo ra cuộc đua giữa worker và timeout callback; kết quả phụ thuộc thời điểm scheduler thực thi từng nhánh. Dùng 500 ms và 5.000 ms để hai trường hợp thử nghiệm có khoảng cách rõ ràng.
+Values right around 2,000 ms create a race between the worker and the timeout callback; outcomes then depend on scheduler timing. Use 500 ms and 5,000 ms so the two test cases stay clearly separated.
 
-### 4.1 Mã nguồn hoàn chỉnh
+### 4.1 Complete Source Code
 
 ~~~java
 package demo;
@@ -267,7 +267,7 @@ public class AsyncLabServlet extends HttpServlet {
         AsyncContext async = request.startAsync();
         async.setTimeout(2_000L);
 
-        // Chỉ một nhánh được quyền kết thúc response.
+        // Only one branch may finalize the response.
         AtomicBoolean terminal = new AtomicBoolean(false);
 
         async.addListener(new AsyncListener() {
@@ -324,7 +324,7 @@ public class AsyncLabServlet extends HttpServlet {
 
             @Override
             public void onStartAsync(AsyncEvent event) {
-                // Listener không tự được đăng ký lại cho chu kỳ async mới.
+                // Listeners are not automatically re-registered on a new async cycle.
                 terminal.set(false);
                 event.getAsyncContext().addListener(this);
             }
@@ -379,35 +379,35 @@ public class AsyncLabServlet extends HttpServlet {
 }
 ~~~
 
-Biến `terminal` dùng `compareAndSet(false, true)` để chỉ cho một nhánh được quyền kết thúc response. Worker và callback timeout có thể chạy gần như đồng thời; nếu không có cơ chế phân xử, cả hai có thể cùng ghi response hoặc cùng gọi `complete()`.
+`terminal` uses `compareAndSet(false, true)` so only one branch is permitted to finalize the response. The worker and timeout callback can run nearly simultaneously; without arbitration, both could write to the response or both could call `complete()`.
 
-Trong ví dụ, `AsyncContext.start()` yêu cầu container chạy tác vụ bằng cơ chế quản lý thread của container. Tác vụ `Thread.sleep()` chỉ để mô phỏng thời gian xử lý. Ứng dụng thực tế nên thay bằng thao tác có timeout cụ thể như HTTP client, JDBC query hoặc một tác vụ nền có giới hạn tài nguyên.
+In this example, `AsyncContext.start()` asks the container to run the task via container thread management. `Thread.sleep()` merely simulates processing duration. Production applications should replace it with bounded operations having explicit timeouts, such as HTTP client calls, JDBC queries, or resource-bounded background tasks.
 
-Ví dụ cũng cho thấy listener được đăng ký trước khi khởi chạy worker. Khi request bắt đầu một chu kỳ async mới sau `dispatch()` và gọi `startAsync()` lần nữa, `onStartAsync()` đăng ký lại listener cho chu kỳ mới.
+The example also shows registering the listener before starting the worker. When a request enters a fresh async cycle after `dispatch()` and calls `startAsync()` again, `onStartAsync()` re-registers the listener for the new cycle.
 
-### 4.2 Triển khai lên Tomcat
+### 4.2 Deploying to Tomcat
 
-Đóng gói ứng dụng thành WAR, ví dụ `async-lab.war`, rồi triển khai vào thư mục `webapps` của Tomcat hoặc qua cơ chế deployment mà môi trường đang sử dụng.
+Package the application into a WAR, e.g. `async-lab.war`, and deploy it to Tomcat's `webapps` directory or via your environment's deployment mechanism.
 
-Nếu dùng Maven, Servlet API cần có scope `provided`. Không đưa Servlet API vào WAR. Sau khi triển khai, xác nhận ứng dụng được khởi tạo thành công trong log Tomcat và servlet được ánh xạ đúng URL.
+When using Maven, set the Servlet API dependency to `provided` scope. Do not embed the Servlet API inside the WAR. After deployment, confirm in Tomcat logs that the application initialized cleanly and the servlet mapped to the expected URL.
 
-Ví dụ endpoint khi context path là `async-lab`:
+Example endpoint when context path is `async-lab`:
 
 ~~~text
 http://localhost:8080/async-lab/async-lab?delayMs=500
 ~~~
 
-Nếu context path hoặc port khác, thay URL cho phù hợp với môi trường.
+Adjust the URL if your context path or port differs.
 
-### 4.3 Thí nghiệm A: worker hoàn tất trước timeout
+### 4.3 Experiment A: Worker Completes Before Timeout
 
-Gọi endpoint với thời gian xử lý 500 ms:
+Call the endpoint with a 500 ms delay:
 
 ~~~bash
 curl -i "http://localhost:8080/async-lab/async-lab?delayMs=500"
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~http
 HTTP/1.1 200
@@ -416,17 +416,17 @@ Content-Type: text/plain;charset=UTF-8
 Work completed after 500 ms
 ~~~
 
-Response thường được trả sau khoảng nửa giây cộng thời gian mạng và xử lý. Trong log ứng dụng, callback `onComplete()` xuất hiện khi async request đã hoàn tất.
+The response typically returns in about half a second plus network and processing overhead. In application logs, `onComplete()` is recorded when the async request finishes.
 
-### 4.4 Thí nghiệm B: timeout xảy ra trước khi worker hoàn tất
+### 4.4 Experiment B: Timeout Fires Before Worker Completes
 
-Gọi endpoint với thời gian xử lý 5 giây:
+Call the endpoint with a 5-second delay:
 
 ~~~bash
 curl -i "http://localhost:8080/async-lab/async-lab?delayMs=5000"
 ~~~
 
-Kết quả mong đợi là HTTP 503 sau khoảng 2 giây:
+Expected result is HTTP 503 after roughly 2 seconds:
 
 ~~~http
 HTTP/1.1 503
@@ -435,66 +435,66 @@ Content-Type: text/plain;charset=UTF-8
 Async timeout after 2000 ms
 ~~~
 
-Sau khi client nhận 503, worker mô phỏng vẫn còn ngủ cho đến khi đủ 5 giây. Khi thức dậy, worker kiểm tra `terminal`; vì callback timeout đã đặt cờ thành `true`, worker không ghi thêm dữ liệu và không gọi `complete()` lần thứ hai.
+After the client receives 503, the simulated worker continues sleeping until 5 seconds elapse. Upon waking, the worker checks `terminal`; because the timeout callback already set it to `true`, the worker skips writing and does not call `complete()` a second time.
 
-Đây là điểm cần ghi nhớ khi vận hành: timeout của request không tự động hủy JDBC query, HTTP call hoặc công việc trong executor. Nếu không có cơ chế hủy, tác vụ hết hạn vẫn tiêu thụ thread, connection và tài nguyên.
+Remember this operational lesson: a request timeout does not automatically abort JDBC queries, HTTP calls, or executor tasks. Without explicit cancellation, timed-out tasks continue consuming threads, connections, and resources.
 
-### 4.5 Thí nghiệm C: thay đổi timeout theo request
+### 4.5 Experiment C: Varying the Per-Request Timeout
 
-Thử thay đổi `async.setTimeout(2_000L)` thành 8 giây rồi gọi với `delayMs=5000`. Worker sẽ có đủ thời gian và trả HTTP 200.
+Try changing `async.setTimeout(2_000L)` to 8 seconds and calling with `delayMs=5000`. The worker now has enough time and returns HTTP 200.
 
-Sau đó đặt timeout 1 giây và gọi cùng endpoint. Request sẽ kết thúc bằng HTTP 503 trước khi worker hoàn tất.
+Next, set the timeout to 1 second and call the same endpoint. The request finishes with HTTP 503 before the worker completes.
 
-Không nên cho phép client tùy ý đặt timeout lớn trong ứng dụng production. Nếu cần timeout theo loại nghiệp vụ, hãy chọn giá trị từ cấu hình phía server, có giới hạn tối đa và có kiểm soát quyền truy cập.
+Never allow clients to supply arbitrarily large timeouts in production. When timeouts vary by operation type, look up values from server-side configuration with maximum bounds and access controls.
 
-### 4.6 Thí nghiệm D: timeout ở client
+### 4.6 Experiment D: Client-Side Timeout
 
-Giữ async timeout của servlet ở 2 giây, nhưng giới hạn thời gian chờ của client còn 1 giây:
+Keep the servlet's async timeout at 2 seconds, but cap the client's wait time to 1 second:
 
 ~~~bash
 curl --max-time 1 -i "http://localhost:8080/async-lab/async-lab?delayMs=5000"
 ~~~
 
-Client có thể kết thúc với lỗi timeout của curl (mã lỗi 28) trước khi Tomcat gọi `onTimeout()`. Đây không phải HTTP 503 từ servlet vì client đã ngừng chờ trước khi response được gửi. Worker vẫn có thể tiếp tục chạy. Kiểm tra log Tomcat và log ứng dụng để biết request đã vào async phase hay chưa, và xác định tác vụ có được hủy hay không.
+The client exits with curl's timeout error (exit code 28) before Tomcat fires `onTimeout()`. This is not an HTTP 503 from the servlet because the client stopped waiting before any response was sent. The worker may still keep running. Inspect Tomcat and application logs to confirm whether the request entered the async phase and whether the task was canceled.
 
-## 5. Quan sát timeout và vòng đời request
+## 5. Observing Timeouts and Request Lifecycle
 
-### 5.1 Dùng AsyncListener để ghi nhận sự kiện
+### 5.1 Using AsyncListener to Capture Lifecycle Events
 
-Bốn callback quan trọng:
+The four key callbacks:
 
-| Callback | Khi nào được gọi | Việc nên thực hiện |
+| Callback | When Invoked | What to Do |
 |---|---|---|
-| `onComplete()` | Async cycle hoàn tất | Ghi metric, kết thúc trace, giải phóng tài nguyên gắn với request |
-| `onTimeout()` | Async request hết thời hạn | Chọn response timeout hoặc dispatch sang trang xử lý timeout |
-| `onError()` | Có lỗi trong quá trình async | Ghi nguyên nhân, đặt trạng thái lỗi nếu response còn ghi được |
-| `onStartAsync()` | Request bắt đầu async cycle mới | Đăng ký lại listener nếu cần tiếp tục theo dõi |
+| `onComplete()` | Async cycle finishes | Record metrics, close trace spans, release per-request resources |
+| `onTimeout()` | Async request exceeds deadline | Write timeout response or dispatch to timeout handler |
+| `onError()` | Error occurs during async handling | Log cause, set error status if response is uncommitted |
+| `onStartAsync()` | Request begins a new async cycle | Re-register listener if continued tracking is needed |
 
-Không dùng callback như một nơi để chạy công việc blocking kéo dài. Callback cần xử lý nhanh để tránh làm chậm container. Không ghi dữ liệu vào response nếu response đã committed hoặc một nhánh khác đã hoàn tất.
+Never run long blocking operations inside callbacks. Callbacks should execute quickly to avoid slowing down the container. Do not write to the response if it is already committed or another branch already completed.
 
-### 5.2 Theo dõi bằng log
+### 5.2 Logging Effectively
 
-Trong ứng dụng thật, log nên có request ID hoặc trace ID, URL đã loại bỏ dữ liệu nhạy cảm, thời điểm bắt đầu, thời gian xử lý, kết quả hoàn tất hay timeout và tên loại lỗi. Không ghi access token, cookie, session ID hoặc nội dung nhạy cảm của request.
+In real applications, logs should include a request or trace ID, sanitized URL, start timestamp, elapsed duration, completion vs. timeout outcome, and exception type. Never log access tokens, cookies, session IDs, or sensitive request payloads.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số request async đang hoạt động.
-- Số request hoàn tất thành công, timeout, lỗi và bị từ chối.
-- Độ trễ từ lúc nhận request đến khi hoàn tất.
-- Độ dài hàng đợi và số worker đang bận.
-- Số tác vụ tiếp tục chạy sau khi request đã timeout.
-- Số lần timeout của JDBC, HTTP client và reverse proxy.
+- Active async requests.
+- Counts of completed, timed-out, errored, and rejected requests.
+- End-to-end latency from request arrival to completion.
+- Queue depth and active worker count.
+- Tasks continuing to run after request timeout.
+- Timeout counts broken down across JDBC, HTTP clients, and reverse proxies.
 
-Đếm riêng timeout của Tomcat và timeout của dependency giúp xác định chính xác tầng gây lỗi.
+Tracking Tomcat timeouts separately from dependency timeouts pinpoints which layer caused the failure.
 
-## 6. AsyncContext.complete() và dispatch()
+## 6. AsyncContext.complete() vs. dispatch()
 
-Hai thao tác có mục đích khác nhau:
+The two operations serve different purposes:
 
-- `complete()` báo cho container biết ứng dụng đã hoàn thành xử lý async và response có thể được kết thúc.
-- `dispatch()` chuyển request sang một servlet hoặc đường dẫn khác để container tiếp tục xử lý trên một container thread.
+- `complete()` notifies the container that async processing is finished and the response can be finalized.
+- `dispatch()` hands the request back to another servlet or path so the container resumes processing on a container thread.
 
-Ví dụ dispatch đến một servlet hiển thị kết quả:
+Example dispatching to a result-rendering servlet:
 
 ~~~java
 AsyncContext async = request.startAsync();
@@ -502,10 +502,10 @@ async.setTimeout(5_000L);
 
 async.start(() -> {
     try {
-        // Thực hiện công việc nền và lưu kết quả vào request attribute.
+        // Perform background work and store result as a request attribute.
         async.getRequest().setAttribute("result", "done");
 
-        // Chuyển quyền xử lý lại cho container.
+        // Hand control back to the container.
         async.dispatch("/async-result");
     } catch (RuntimeException ex) {
         log("Async dispatch failed", ex);
@@ -514,7 +514,7 @@ async.start(() -> {
 });
 ~~~
 
-Servlet đích có thể đọc attribute và tạo response:
+The target servlet reads the attribute and generates the response:
 
 ~~~java
 @WebServlet("/async-result")
@@ -532,56 +532,56 @@ public class AsyncResultServlet extends HttpServlet {
 }
 ~~~
 
-Khi dùng `dispatch()`, không gọi `complete()` ngay sau đó cho cùng chu kỳ. Container tiếp tục dispatch request; nếu servlet đích gọi `startAsync()` thì một async cycle mới bắt đầu. Nếu không, container hoàn tất request sau khi dispatch kết thúc.
+When using `dispatch()`, do not also call `complete()` for the same cycle. The container dispatches the request; if the target servlet calls `startAsync()`, a new async cycle starts. Otherwise, the container finishes the request after the dispatched servlet returns.
 
-Nếu gọi `dispatch()` sau khi async context đã hoàn tất hoặc dispatch đã được thực hiện, ứng dụng có thể gặp `IllegalStateException`. Thiết kế mỗi request chỉ có một nhánh kết thúc rõ ràng.
+Calling `dispatch()` after the async context has already completed or dispatched throws `IllegalStateException`. Structure each request with a single unambiguous termination path.
 
-## 7. Timeout không đồng nghĩa với hủy tác vụ
+## 7. Timeout Does Not Equal Task Cancellation
 
-Một lỗi thiết kế thường gặp là cho rằng khi `onTimeout()` chạy thì worker tự dừng. Thực tế, Servlet container quản lý vòng đời async response; nó không biết cách hủy một câu SQL, một HTTP request hay một thuật toán đang chạy trong mã ứng dụng.
+A common design flaw is assuming `onTimeout()` stops the worker. In reality, the servlet container manages the async response lifecycle; it does not know how to cancel an in-flight SQL statement, outbound HTTP request, or computation inside application code.
 
-Để hủy công việc, ứng dụng cần giữ tham chiếu tới tác vụ hoặc đối tượng cancellation tương ứng. Ví dụ, nếu dùng `Future`, có thể gọi `cancel(true)` khi timeout; tuy nhiên, ngắt thread chỉ là tín hiệu. Mã worker và thư viện đang gọi phải có khả năng phản hồi interrupt hoặc cancellation.
+To cancel work, the application must retain a reference to the task or cancellation handle. For instance, with a `Future`, you can invoke `cancel(true)` on timeout; however, thread interruption is only a cooperative signal. Worker code and underlying libraries must respond to interruption or cancellation.
 
 ~~~java
 Future<?> future = executor.submit(() -> {
-    // Công việc cần kiểm tra interrupt hoặc cancellation token.
+    // Work must check interruption or a cancellation token.
 });
 
-// Khi request timeout:
+// On request timeout:
 future.cancel(true);
 ~~~
 
-Không gọi `Future.cancel(true)` rồi mặc định rằng truy vấn database đã bị dừng. Driver JDBC có thể cần query timeout hoặc cơ chế cancel riêng. HTTP client cần connect timeout, response/read timeout và API hủy request. Mỗi dependency phải có chính sách timeout và hủy tương ứng.
+Never call `Future.cancel(true)` and assume a database query immediately stopped. JDBC drivers may require statement query timeouts or explicit cancel calls. HTTP clients need connect timeouts, response/read timeouts, and request-abort APIs. Every dependency needs its own timeout and cancellation strategy.
 
-Khi client ngắt kết nối, ứng dụng cũng không nên giả định rằng mọi công việc nền tự dừng. Hãy quyết định theo nghiệp vụ: tác vụ có thể hủy ngay, cần tiếp tục để hoàn thành giao dịch, hay phải chuyển thành job độc lập.
+When a client disconnects, do not assume background tasks halt automatically either. Decide per business semantics whether work should abort immediately, finish committing a transaction, or move to a detached background job.
 
-## 8. Quản lý thread và hàng đợi trong Tomcat
+## 8. Managing Threads and Queues in Tomcat
 
-### 8.1 Async giải phóng request thread nhưng không làm biến mất chi phí
+### 8.1 Async Frees Request Threads Without Eliminating Work Cost
 
-Một request async vẫn cần tài nguyên để tiếp tục công việc. Nếu mỗi request tạo một thread mới hoặc đẩy tác vụ vào hàng đợi không giới hạn, hệ thống có thể hết bộ nhớ, hết thread hoặc tăng độ trễ hàng loạt.
+An async request still needs resources to finish its work. Spawning a thread per request or pushing tasks onto an unbounded queue can exhaust memory, exhaust threads, or cause widespread latency spikes.
 
-Với tác vụ ngắn, `AsyncContext.start()` là cách đơn giản để minh họa việc chạy tác vụ bằng cơ chế của container. Với tác vụ blocking lâu hoặc tải lớn, hãy cân nhắc executor riêng có:
+For short tasks, `AsyncContext.start()` is convenient to demonstrate container-managed execution. For long-blocking tasks or heavy load, consider a dedicated executor with:
 
-- Số worker tối đa phù hợp với CPU và giới hạn của dependency.
-- Hàng đợi có kích thước hữu hạn.
-- Chính sách từ chối khi quá tải.
-- Cách đóng executor khi ứng dụng undeploy hoặc Tomcat shutdown.
-- Metric cho active worker, queue depth, rejection và thời gian chờ.
+- Maximum workers sized to CPU and downstream dependency limits.
+- A bounded queue size.
+- An explicit overload rejection policy.
+- Clean shutdown when the application undeploys or Tomcat stops.
+- Metrics for active workers, queue depth, rejections, and wait time.
 
-Không tạo `new Thread()` cho từng request. Không dùng `Executors.newCachedThreadPool()` hoặc hàng đợi vô hạn mà không có phân tích tải và giới hạn tài nguyên.
+Never call `new Thread()` per request. Never use `Executors.newCachedThreadPool()` or unbounded queues without load analysis and resource bounds.
 
-### 8.2 Xử lý khi executor từ chối tác vụ
+### 8.2 Handling Executor Rejections
 
-Khi hàng đợi đầy, executor có thể ném `RejectedExecutionException`. Ứng dụng phải kết thúc async context và trả mã lỗi có ý nghĩa, ví dụ 503, thay vì để request treo đến timeout.
+When the queue fills, the executor throws `RejectedExecutionException`. The application must close out the async context and return a meaningful status such as 503 rather than letting the request hang until timeout.
 
-Ví dụ về cấu trúc xử lý:
+Example handling structure:
 
 ~~~java
 try {
     executor.execute(() -> {
-        // Công việc nền.
-        // Chỉ ghi response nếu request chưa timeout hoặc complete.
+        // Background work.
+        // Write response only if request has not timed out or completed.
     });
 } catch (RejectedExecutionException ex) {
     if (terminal.compareAndSet(false, true)) {
@@ -602,76 +602,75 @@ try {
 }
 ~~~
 
-Executor cần được khởi tạo và đóng theo vòng đời ứng dụng, chẳng hạn trong `ServletContextListener`. Nếu dùng thread pool tự quản lý, phải bảo đảm shutdown khi ứng dụng undeploy để tránh giữ classloader cũ và gây rò rỉ bộ nhớ.
+Executors should be initialized and shut down in sync with the application lifecycle, such as via a `ServletContextListener`. Self-managed pools must shut down on undeploy to prevent retaining the old classloader and leaking memory.
 
-## 9. Thí nghiệm tải: so sánh sync và async
+## 9. Load Experiment: Comparing Sync and Async
 
-Có thể dùng một endpoint đồng bộ giả lập công việc chờ 2 giây và endpoint async có cùng thời gian xử lý. Chạy tải đồng thời với cùng số request, cùng cấu hình Connector và cùng giới hạn dependency.
+You can compare a synchronous endpoint simulating a 2-second wait against an async endpoint with the same simulated work time. Run concurrent load with identical request counts, Connector settings, and dependency limits.
 
-Quan sát:
+Observe:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Request throughput | Số request hoàn tất mỗi giây |
-| p50 / p95 / p99 latency | Độ trễ điển hình và phần đuôi |
-| Busy threads | Số thread đang bận trong Connector/executor |
-| Queue depth | Số tác vụ đang chờ thực thi |
-| CPU | Chi phí xử lý và chuyển context |
-| Memory | Heap, native memory và số object còn giữ tham chiếu |
-| Timeout/rejection rate | Tỷ lệ request không hoàn tất hoặc bị từ chối |
+| Request throughput | Completed requests per second |
+| p50 / p95 / p99 latency | Typical and tail latency |
+| Busy threads | Active threads in Connector/executor |
+| Queue depth | Tasks waiting to run |
+| CPU | Processing and context-switch overhead |
+| Memory | Heap, native memory, and retained references |
+| Timeout/rejection rate | Share of requests failing to finish or rejected |
 
-Async có thể giảm số request-processing thread bị giữ trong lúc chờ, nhưng không đảm bảo throughput tăng. Nếu executor, database connection pool hoặc API phía sau đã bão hòa, async chỉ chuyển điểm nghẽn sang tài nguyên khác.
+Async reduces request-processing threads tied up waiting, yet it does not guarantee higher throughput. If the executor, database connection pool, or backend API is already saturated, async simply shifts the bottleneck to another resource.
 
-Khi benchmark, giữ nguyên dữ liệu tải, thời gian xử lý, số kết nối, timeout và môi trường chạy. Không so sánh một lần chạy sync với một lần chạy async có cấu hình pool khác nhau rồi kết luận từ một chỉ số duy nhất.
+When benchmarking, keep payload, simulated duration, connection counts, timeouts, and environment fixed. Never compare a sync run against an async run with different pool settings and draw conclusions from a single number.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `startAsync()` ném `IllegalStateException` | Servlet hoặc filter trong chain chưa bật async; request đã complete hoặc không còn ở trạng thái cho phép | Kiểm tra `isAsyncSupported()`, annotation và cấu hình filter |
-| Client nhận 503 sau một khoảng cố định | Async timeout hoặc proxy timeout | Đối chiếu thời điểm log `onTimeout()`, access log và log proxy |
-| Client ngắt kết nối nhưng worker tiếp tục chạy | Timeout/disconnect không hủy tác vụ nền | Kiểm tra cancellation, Future và timeout của dependency |
-| Request async treo lâu | Không gọi `complete()` hoặc `dispatch()`; worker bị kẹt | Kiểm tra trạng thái async, thread dump và log listener |
-| Response bị ghi hai lần hoặc lỗi committed | Worker và callback timeout cùng ghi response | Dùng cơ chế phân xử trạng thái kết thúc như `AtomicBoolean` |
-| Queue tăng liên tục | Tác vụ đến nhanh hơn khả năng xử lý hoặc worker bị chặn | Kiểm tra queue depth, active worker và thời gian dependency |
-| Undeploy nhưng thread cũ vẫn còn | Executor do ứng dụng tạo không được shutdown | Kiểm tra `ServletContextListener` và vòng đời executor |
-| Filter logging không thấy request kết thúc | Filter không theo dõi async dispatch hoặc listener chưa được đăng ký đúng | Kiểm tra async dispatch, `onStartAsync()` và cách filter xử lý dispatcher type |
+| `startAsync()` throws `IllegalStateException` | Servlet or a filter in the chain lacks async support; request already completed or in invalid state | Check `isAsyncSupported()`, annotations, and filter configurations |
+| Client gets 503 after a fixed delay | Async timeout or proxy timeout | Compare `onTimeout()` log timestamps, access logs, and proxy logs |
+| Client disconnects but worker keeps running | Timeout/disconnect does not cancel background work | Inspect cancellation, Futures, and dependency timeouts |
+| Async request hangs indefinitely | Missing `complete()` or `dispatch()`; worker stalled | Check async state, thread dumps, and listener logs |
+| Response written twice or committed error | Worker and timeout callback both write response | Use terminal-state arbitration such as `AtomicBoolean` |
+| Queue grows continuously | Tasks arrive faster than processed or workers blocked | Check queue depth, active workers, and dependency times |
+| Old threads remain after undeploy | Application-created executor was not shut down | Check `ServletContextListener` and executor lifecycle |
+| Logging filter misses request end | Filter ignores async dispatches or listener not re-registered | Check async dispatches, `onStartAsync()`, and filter dispatcher types |
 
-Khi điều tra, thu thập thời gian từ client, reverse proxy và Tomcat. Nếu client nhận lỗi sau đúng 5 giây nhưng Tomcat chỉ ghi `onTimeout()` ở giây thứ 30, cần kiểm tra timeout của proxy. Nếu Tomcat timeout đúng 2 giây nhưng worker vẫn hoạt động, cần kiểm tra cơ chế hủy tác vụ.
+When investigating, collect timestamps across the client, reverse proxy, and Tomcat. If the client fails after exactly 5 seconds while Tomcat logs `onTimeout()` at 30 seconds, inspect proxy timeouts. If Tomcat times out at 2 seconds while the worker continues running, inspect task cancellation.
 
-## 11. Checklist triển khai production
+## 11. Production Deployment Checklist
 
-- [ ] Servlet được đánh dấu `asyncSupported=true`.
-- [ ] Tất cả filter trong request chain cho phép async.
-- [ ] Servlet API namespace và phiên bản khớp với Tomcat.
-- [ ] Mỗi async request có timeout hữu hạn phù hợp với nghiệp vụ.
-- [ ] Mọi nhánh success, timeout, error và rejection đều kết thúc hoặc dispatch request rõ ràng.
-- [ ] Chỉ một nhánh được quyền ghi response và hoàn tất async context.
-- [ ] JDBC và HTTP client có timeout riêng; tác vụ có cơ chế hủy phù hợp.
-- [ ] Executor có giới hạn worker và queue; có xử lý từ chối tác vụ.
-- [ ] Executor được shutdown khi ứng dụng undeploy.
-- [ ] Log và metric phân biệt timeout của Tomcat, proxy, client và dependency.
-- [ ] Đã kiểm thử trường hợp worker hoàn tất trước timeout, timeout trước worker và tải đồng thời.
+- [ ] Servlet is marked `asyncSupported=true`.
+- [ ] Every filter in the request chain supports async.
+- [ ] Servlet API namespace and version match Tomcat.
+- [ ] Every async request has a finite timeout aligned with business requirements.
+- [ ] All success, timeout, error, and rejection paths cleanly complete or dispatch the request.
+- [ ] Only one execution path can write the response and complete the async context.
+- [ ] JDBC and HTTP clients have independent timeouts; tasks support cancellation.
+- [ ] Executors have bounded workers and queues with overload rejection handling.
+- [ ] Executors shut down cleanly when the application undeploys.
+- [ ] Logs and metrics distinguish Tomcat, proxy, client, and dependency timeouts.
+- [ ] Scenarios tested: worker completes before timeout, timeout before worker, and concurrent load.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-1. Điều gì xảy ra với request thread sau khi servlet gọi `startAsync()` và trả về?
-2. Vì sao bật `asyncSupported=true` ở servlet nhưng một filter không hỗ trợ async vẫn có thể làm `startAsync()` thất bại?
-3. `AsyncContext.setTimeout(2000)` điều khiển điều gì? Nó có tự dừng câu SQL đang chạy không?
-4. Phân biệt `asyncTimeout`, `connectionTimeout` và `keepAliveTimeout` trong Tomcat.
-5. Khi `onTimeout()` và worker hoàn tất gần như đồng thời, làm thế nào tránh ghi response hai lần?
-6. Khi nào nên dùng `dispatch()` thay cho `complete()`?
-7. Vì sao một executor có queue vô hạn có thể làm hệ thống mất ổn định dù request thread đã được giải phóng?
-8. Nếu proxy trả 504 trước khi Tomcat gọi `onTimeout()`, cần kiểm tra tầng nào?
-9. Vì sao `Future.cancel(true)` không bảo đảm mọi JDBC query hoặc HTTP request đã dừng?
-10. Những metric nào cần theo dõi để phát hiện async worker bị bão hòa?
+1. What happens to the request thread after a servlet calls `startAsync()` and returns?
+2. Why can `startAsync()` still fail even when `asyncSupported=true` is set on the servlet if one filter lacks async support?
+3. What does `AsyncContext.setTimeout(2000)` govern? Does it automatically halt a running SQL query?
+4. Distinguish `asyncTimeout`, `connectionTimeout`, and `keepAliveTimeout` in Tomcat.
+5. When `onTimeout()` and the worker finish almost simultaneously, how do you prevent writing the response twice?
+6. When should you use `dispatch()` instead of `complete()`?
+7. Why can an executor with an unbounded queue destabilize a system even after freeing Tomcat request threads?
+8. If a proxy returns 504 before Tomcat invokes `onTimeout()`, which layer should you inspect?
+9. Why does `Future.cancel(true)` not guarantee every JDBC query or HTTP call stops?
+10. Which metrics should you monitor to detect async worker saturation?
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 10.1 – HTTP Connector Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html)
 - [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/)
 - [Jakarta Servlet API – AsyncContext](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/AsyncContext.html)
 - [Jakarta Servlet API – AsyncListener](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/AsyncListener.html)
 
-Khi triển khai trên phiên bản Tomcat khác, đối chiếu tài liệu đúng nhánh và Servlet API mà Tomcat hỗ trợ. Các ví dụ trong bài mô tả vòng đời Servlet async; timeout thực tế còn phụ thuộc cấu hình Connector, proxy, client và các dịch vụ mà ứng dụng gọi.
-
+When deploying on another Tomcat release, verify against that branch's documentation and supported Servlet API. Examples in this guide illustrate the Servlet async lifecycle; actual timeouts also depend on Connector, proxy, client, and downstream service configurations.

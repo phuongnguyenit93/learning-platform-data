@@ -1,16 +1,16 @@
-# Phân biệt tự chủ nhóm với bỏ qua hợp đồng chung
+# Distinguishing Team Autonomy from Ignoring Shared Contracts
 
-> **Chủ đề:** Software Design / Software Architecture / System Architecture / Microservices  
-> **Nhóm kiến thức:** Tổ chức nhóm (Team Organization)  
-> **Mục tiêu:** Hiểu ranh giới giữa quyền tự chủ kỹ thuật của một nhóm và nghĩa vụ tuân thủ những hợp đồng dùng chung; biết tổ chức ownership, chuẩn giao tiếp, quản trị thay đổi, kiểm thử tương thích và cơ chế ra quyết định giúp nhiều team phát triển nhanh mà không làm hỏng toàn hệ thống.
+> **Topic:** Software Design / Software Architecture / System Architecture / Microservices  
+> **Knowledge Area:** Team Organization  
+> **Objective:** Understand the boundary between a team's technical autonomy and its obligation to uphold shared contracts; know how to structure ownership, communication standards, change governance, compatibility testing, and decision-making mechanisms so multiple teams can move fast without breaking the whole system.
 
-## 1. Tự chủ nhóm không có nghĩa “mỗi nhóm muốn làm gì cũng được”
+## 1. Team Autonomy Does Not Mean “Every Team Can Do Whatever It Wants”
 
-Trong kiến trúc microservices, mỗi nhóm thường sở hữu một hoặc nhiều service và có quyền lựa chọn cách triển khai phù hợp với domain, năng lực đội ngũ và SLO. Tự chủ giúp giảm phụ thuộc lịch release, giảm phê duyệt vi mô và cho phép thay đổi cục bộ nhanh.
+In a microservices architecture, each team typically owns one or more services and has the right to choose implementation approaches suited to its domain, team skills, and SLOs. Autonomy reduces release-schedule dependencies, cuts micro-approvals, and enables rapid local changes.
 
-Tuy nhiên một service không tồn tại một mình. Nó nhận request từ API gateway, gọi service khác, phát event, dùng định danh người dùng, gửi telemetry, triển khai trên hạ tầng và xử lý dữ liệu có quy tắc bảo mật. Những điểm giao tiếp này là **hợp đồng chung** mà nhiều nhóm dựa vào để vận hành.
+However, a service does not exist in isolation. It receives requests from an API gateway, calls other services, emits events, uses user identities, sends telemetry, runs on shared infrastructure, and processes data governed by security rules. These interaction points are **shared contracts** that many teams depend on to operate.
 
-Ví dụ:
+Example:
 
 ~~~text
              Customer-facing Application
@@ -33,105 +33,105 @@ Ví dụ:
              - Data handling and security rules
 ~~~
 
-Order Team có thể tự chọn dữ liệu nội bộ, refactor code, thay thuật toán hoặc điều chỉnh cách scale; nhưng không thể âm thầm đổi ý nghĩa trạng thái đơn, phát event không tương thích hoặc bỏ kiểm tra authorization chỉ vì “service thuộc nhóm mình”.
+The Order Team can choose its internal data structures, refactor code, swap algorithms, or adjust scaling; however, it cannot silently change the meaning of order statuses, emit incompatible events, or drop authorization checks just because “we own this service.”
 
-**Nguyên tắc:** tự chủ là quyền quyết định **bên trong ranh giới được giao**, đồng thời chịu trách nhiệm bảo vệ **hợp đồng ở ranh giới kết nối**. Bỏ qua hợp đồng chung không phải tự chủ; đó là đẩy chi phí tích hợp và rủi ro sang người khác.
+**Principle:** Autonomy is the authority to decide **inside an assigned boundary**, paired with accountability for protecting **contracts at connecting boundaries**. Ignoring shared contracts is not autonomy; it is shifting integration costs and risks onto others.
 
-## 2. Phân biệt ba mức quyết định
+## 2. Distinguishing Three Levels of Decisions
 
-Không phải mọi quyết định kỹ thuật đều cần phê duyệt toàn công ty. Điều quan trọng là phân loại phạm vi ảnh hưởng.
+Not every technical decision needs company-wide approval. What matters is classifying the blast radius of impact.
 
-| Mức quyết định | Ví dụ | Cơ chế hợp lý |
+| Decision level | Examples | Appropriate mechanism |
 |---|---|---|
-| **Cục bộ, có thể đảo ngược** | Tên class, cách chia package, thuật toán nội bộ, tối ưu query không đổi contract | Nhóm tự quyết và review trong nhóm |
-| **Liên nhóm, có consumer bị ảnh hưởng** | Đổi REST API, event schema, error semantics, domain model được chia sẻ | Thỏa thuận theo contract, versioning và compatibility test |
-| **Toàn hệ thống/rủi ro cao** | Quy tắc định danh, phân quyền, dữ liệu nhạy cảm, disaster recovery, telemetry bắt buộc, nền tảng triển khai | Guardrails chung, owner của policy và quy trình ngoại lệ rõ |
+| **Local, reversible** | Class names, package layout, internal algorithms, query tuning that does not alter contracts | Team decides and reviews internally |
+| **Cross-team, affecting consumers** | Changing REST APIs, event schemas, error semantics, shared domain models | Contract agreement, versioning, and compatibility tests |
+| **System-wide / high risk** | Identity rules, authorization, sensitive data, disaster recovery, mandatory telemetry, deployment platform | Shared guardrails, policy owner, and clear exception process |
 
-Một quyết định có thể chuyển nhóm khi bối cảnh đổi. Ban đầu một thư viện chỉ dùng trong service A là lựa chọn cục bộ. Nếu service A bắt mọi nhóm khác dùng định dạng serialization riêng hoặc client SDK độc quyền, lựa chọn đó đã tạo ràng buộc liên nhóm và cần thương lượng.
+A decision can change categories as context evolves. Initially, a library used only inside service A is a local choice. If service A forces every other team to adopt a custom serialization format or proprietary client SDK, that choice creates cross-team constraints and requires negotiation.
 
-### 2.1. Câu hỏi nhanh để phân loại
+### 2.1. Quick Questions to Classify
 
-Trước khi tự quyết, nhóm hỏi:
+Before deciding unilaterally, a team asks:
 
-1. Có thay đổi giao diện mà consumer khác đang dùng không?
-2. Có thay đổi dữ liệu, quyền truy cập, semantics hoặc độ tin cậy mà bên khác phụ thuộc không?
-3. Có gây chi phí vận hành, bảo mật, incident hoặc migration cho team khác không?
-4. Có làm tăng phạm vi lỗi hoặc mất khả năng rollback toàn hệ thống không?
-5. Có liên quan mục tiêu chung như audit, SLO, compliance hoặc dữ liệu khách hàng không?
-6. Có thể hoàn nguyên hoàn toàn mà không cần team khác điều chỉnh không?
+1. Does this change an interface that other consumers use?
+2. Does this change data, access permissions, semantics, or reliability that others depend on?
+3. Does this create operational, security, incident, or migration costs for another team?
+4. Does this widen the failure blast radius or break system-wide rollback capability?
+5. Does this touch shared concerns such as audit, SLOs, compliance, or customer data?
+6. Can it be completely reverted without requiring other teams to adjust?
 
-Nếu câu trả lời đều “không”, nhóm thường có mức tự chủ cao. Nếu một câu trả lời là “có”, cần xác định contract owner và mức phối hợp tương ứng, không mặc định phải xin phép mọi quyết định.
+If every answer is “no,” the team typically has high autonomy. If any answer is “yes,” identify the contract owner and matching level of coordination—do not default to asking permission for every decision.
 
-## 3. Định nghĩa đúng “tự chủ nhóm”
+## 3. Properly Defining “Team Autonomy”
 
-**Team autonomy** là năng lực một nhóm có đủ quyền, thông tin và trách nhiệm để thiết kế, triển khai, vận hành và cải tiến phần hệ thống mình sở hữu trong những giới hạn đã công bố.
+**Team autonomy** is a team's capacity—with sufficient authority, information, and accountability—to design, deploy, operate, and improve the slice of the system it owns within published guardrails.
 
-Tự chủ thường bao gồm:
-- Quyết định tổ chức code, cấu trúc module và công cụ làm việc nội bộ.
-- Lựa chọn thuật toán và chiến lược lưu trữ bên trong bounded context khi đáp ứng policy.
-- Quyết định nhịp release, cách thử nghiệm, feature flags và quá trình canary cho phần mình sở hữu.
-- Sở hữu backlog kỹ thuật, SLO của service, runbook và vận hành production.
-- Tự động hóa build, test, deploy và rollback bằng những cơ chế được hỗ trợ.
-- Đề xuất cải tiến hoặc ngoại lệ đối với chuẩn chung khi có lý do và bằng chứng.
+Autonomy typically includes:
+- Deciding code organization, module structure, and internal tooling.
+- Choosing algorithms and storage strategies inside the bounded context while meeting policies.
+- Deciding release cadence, testing approaches, feature flags, and canary rollouts for owned services.
+- Owning the technical backlog, service SLOs, runbooks, and production operations.
+- Automating build, test, deploy, and rollback via supported mechanisms.
+- Proposing improvements or exceptions to shared standards with rationale and evidence.
 
-Tự chủ không có nghĩa:
-- Được thay đổi public API mà không thông báo consumer.
-- Được bỏ mã hóa, phân quyền hoặc audit vì muốn tăng tốc.
-- Được dùng chung database của nhóm khác và sửa schema trực tiếp.
-- Được ép toàn bộ team khác đổi theo cách mình muốn mà không có migration plan.
-- Được tự định nghĩa lại các khái niệm nghiệp vụ dùng chung mà không thương lượng.
-- Được không xử lý incident vì “lỗi nằm ở hệ thống gọi vào”.
-- Được vô hạn retries/concurrency tới dependency chia sẻ.
+Autonomy does not mean:
+- Changing public APIs without notifying consumers.
+- Skipping encryption, authorization, or auditing to move faster.
+- Sharing another team's database and editing its schema directly.
+- Forcing all other teams to migrate on your terms with no migration plan.
+- Redefining shared business concepts unilaterally without negotiation.
+- Ignoring incidents because “the fault is in the calling system.”
+- Unleashing unbounded retries/concurrency against a shared dependency.
 
-**Quyền tự chủ phải đi cùng ownership đầu-cuối.** Một nhóm có quyền deploy độc lập nhưng mọi lỗi đều chuyển cho platform team khắc phục thì mới có quyền ra quyết định, chưa gánh đầy đủ trách nhiệm vận hành.
+**Autonomy must come with end-to-end ownership.** A team allowed to deploy independently that kicks every failure over to the platform team has decision authority without bearing operational accountability.
 
-### 3.1. Tự chủ không đồng nghĩa cô lập tổ chức
+### 3.1. Autonomy Does Not Mean Organizational Isolation
 
-Một nhóm có thể tham vấn, dùng thư viện chung hoặc thuê platform team xây công cụ. Những hành vi này không làm mất tự chủ nếu có lựa chọn, ranh giới dịch vụ và cơ chế phối hợp rõ. Ngược lại, cách nói “mỗi team hoàn toàn độc lập” có thể tạo lặp đầu tư, incompatibility và cognitive load quá lớn.
+A team can consult others, adopt shared libraries, or rely on the platform team to build tooling. None of this erodes autonomy when choices, service boundaries, and coordination mechanisms are clear. Conversely, claiming “every team is completely independent” can breed duplicated effort, incompatibility, and excessive cognitive load.
 
-## 4. “Hợp đồng chung” là gì?
+## 4. What Is a “Shared Contract”?
 
-Hợp đồng chung là tập các cam kết mà các nhóm dựa vào khi tích hợp hoặc vận hành. Một số được diễn đạt bằng code/schema; một số bằng policy, SLO và quy trình.
+A shared contract is the set of commitments teams rely on when integrating or operating. Some are expressed in code/schemas; others in policies, SLOs, and processes.
 
-| Nhóm hợp đồng | Nội dung | Người chịu ảnh hưởng |
+| Contract category | Contents | Affected parties |
 |---|---|---|
-| API contract | Đường dẫn, phương thức, kiểu dữ liệu, auth, lỗi, pagination, idempotency | Client và service gọi |
-| Event contract | Tên event, schema, ordering scope, delivery semantics, compatibility | Producer, broker, consumers |
-| Data contract | Owner, ý nghĩa field, classification, retention, consistency | Nguồn và tất cả bản sao |
-| Identity/security contract | Workload identity, scopes, permission checks, key rotation | Tất cả service và người dùng |
-| Reliability contract | Timeout/deadline, SLO, retries, rate limits, failure behavior | Caller, callee, platform |
-| Observability contract | Trace context, logs, metrics, correlation, incident severity | On-call và các nhóm tích hợp |
-| Deployment contract | Readiness, liveness, shutdown, rollout, rollback, migration | Platform và service owners |
-| Ownership contract | API owner, DRI, escalation, incident response, change communication | Các team giao tiếp |
-| Product/business semantics | Trạng thái nghiệp vụ, công thức tính, domain terminology | Product, reporting, integrations |
+| API contract | Paths, methods, data types, auth, errors, pagination, idempotency | Clients and calling services |
+| Event contract | Event names, schemas, ordering scope, delivery semantics, compatibility | Producers, brokers, consumers |
+| Data contract | Owner, field meanings, classification, retention, consistency | Source and all replicas |
+| Identity/security contract | Workload identity, scopes, permission checks, key rotation | All services and users |
+| Reliability contract | Timeouts/deadlines, SLOs, retries, rate limits, failure behavior | Callers, callees, platform |
+| Observability contract | Trace context, logs, metrics, correlation, incident severity | On-call and integrating teams |
+| Deployment contract | Readiness, liveness, shutdown, rollout, rollback, migrations | Platform and service owners |
+| Ownership contract | API owner, DRI, escalation, incident response, change communication | Communicating teams |
+| Product/business semantics | Business states, calculation formulas, domain terminology | Product, reporting, integrations |
 
-Không phải mọi công ty đều cần tài liệu dày cho từng mục. Hợp đồng nên **ít nhưng rõ, có thể thực thi và tương xứng rủi ro**. Một quy định mơ hồ “mọi service phải tốt và ổn định” khó dùng. Quy định cụ thể “không đưa access token vào logs và events; service phải có owner và kênh escalation” dễ kiểm chứng hơn.
+Not every company needs thick documents for every item. Contracts should be **minimal yet clear, enforceable, and proportional to risk**. A vague rule like “all services must be good and stable” is hard to use. A concrete rule like “never log access tokens in logs or events; every service must have an owner and escalation channel” is easy to verify.
 
-### 4.1. Hợp đồng và convention khác nhau
+### 4.1. Contracts Differ from Conventions
 
-- **Policy bắt buộc:** quy tắc không thể tự bỏ qua, thường vì bảo mật, pháp lý, correctness hoặc rủi ro chung.
-- **Contract giữa producer và consumer:** cam kết về giao diện, dữ liệu, hành vi và tương thích.
-- **Standard kỹ thuật:** cách làm được chọn để giảm chi phí tích hợp, có thể có ngoại lệ.
-- **Convention/style:** quy ước ưu tiên để làm việc dễ dàng; tác động cục bộ thấp.
-- **Guideline/recommendation:** thực hành nên áp dụng nếu phù hợp, không nhất thiết là bắt buộc.
+- **Mandatory policy:** non-negotiable rules, typically for security, legal, correctness, or shared risk.
+- **Producer–consumer contract:** commitments on interfaces, data, behavior, and compatibility.
+- **Technical standard:** chosen practices to cut integration costs, allowing managed exceptions.
+- **Convention/style:** preferred practices to ease collaboration; low local impact.
+- **Guideline/recommendation:** practices worth adopting when fitting, not strictly required.
 
-Nếu mọi guideline đều được gọi là “bắt buộc”, số ngoại lệ và sự chống đối tăng; nếu mọi policy đều chỉ là “gợi ý”, an toàn và tính tương thích sẽ không được bảo vệ.
+If every guideline is labeled “mandatory,” exceptions and pushback soar; if every policy is treated as merely a “suggestion,” safety and compatibility go unprotected.
 
-## 5. Liên hệ với bounded context và quyền sở hữu domain
+## 5. Relation to Bounded Contexts and Domain Ownership
 
-Trong Domain-Driven Design, **bounded context** là ranh giới trong đó một mô hình nghiệp vụ có ý nghĩa nhất quán. Một term có thể có ý nghĩa khác nhau trong các context.
+In Domain-Driven Design, a **bounded context** is a boundary within which a business model has consistent meaning. A single term can carry different meanings across contexts.
 
-Ví dụ “Customer” ở:
-- Sales: người có tiềm năng mua hàng.
-- Billing: chủ thể nhận hóa đơn.
-- Fulfillment: người nhận hàng.
-- Support: người liên hệ để giải quyết yêu cầu.
+For example, “Customer” in:
+- Sales: a prospective buyer.
+- Billing: the entity receiving invoices.
+- Fulfillment: the recipient of shipments.
+- Support: the contact person for resolving tickets.
 
-Không nên ép tất cả service dùng một object Customer chung chứa mọi field và semantics, vì sẽ tạo shared model chặt và làm các team phải deploy cùng nhau.
+Avoid forcing every service onto one shared Customer object holding every field and semantic, because that creates tight shared models and forces lockstep deployments across teams.
 
-### 5.1. Tách domain autonomy khỏi integration contract
+### 5.1. Separating Domain Autonomy from Integration Contracts
 
-Bên trong Billing, nhóm có thể lưu BillingAccount, InvoiceRecipient hoặc TaxProfile theo mô hình riêng. Khi giao tiếp với Order, Billing công bố hợp đồng như:
+Inside Billing, the team may store BillingAccount, InvoiceRecipient, or TaxProfile using its own internal model. When communicating with Order, Billing publishes a contract such as:
 
 ~~~text
 POST /billing/invoices
@@ -139,46 +139,46 @@ Request: orderRef, payerRef, invoiceItems, currency
 Response: invoiceRef, invoiceStatus
 ~~~
 
-Order không cần truy cập bảng invoice_line nội bộ của Billing. Billing có thể refactor storage mà không bắt Order cập nhật, **miễn giữ API contract và semantics đã thỏa thuận**.
+Order does not need to access Billing's internal `invoice_line` table. Billing can refactor storage without forcing Order to update, **provided the agreed API contract and semantics hold**.
 
-Một schema nội bộ không nên vô tình trở thành public contract qua:
-- Dùng chung entity ORM.
-- Truy vấn trực tiếp DB của service khác.
-- Chia sẻ Java model library mà không versioning.
-- Serializing toàn bộ aggregate ra event.
-- Để consumer phụ thuộc tên topic/table không được công bố.
+An internal schema must not accidentally become a public contract through:
+- Sharing ORM entities.
+- Directly querying another service's DB.
+- Sharing an unversioned Java model library.
+- Serializing entire aggregates straight into events.
+- Letting consumers depend on unpublished topic/table names.
 
-### 5.2. Conway's Law và thiết kế ranh giới nhóm
+### 5.2. Conway's Law and Team Boundary Design
 
-Cấu trúc giao tiếp của tổ chức có xu hướng phản ánh vào kiến trúc phần mềm. Nếu một tính năng luôn cần bốn nhóm chỉnh cùng một bảng hoặc release cùng lúc, có thể ranh giới service/team chưa phù hợp.
+An organization's communication structure tends to be mirrored in its software architecture. If a feature always requires four teams to edit the same table or release simultaneously, service/team boundaries may be misaligned.
 
-Tuy nhiên không thể sửa mọi vấn đề bằng việc “mỗi team một microservice”. Quá nhiều service nhỏ làm tăng network, observability, on-call và coordination cost. Cân nhắc:
+However, you cannot fix everything with “one team per microservice.” Too many tiny services raise networking, observability, on-call, and coordination costs. Weigh:
 - Domain ownership.
-- Nhịp thay đổi và nhu cầu release độc lập.
-- Mức coupling giữa features.
-- Năng lực vận hành của team.
-- Chi phí giao tiếp và cognitive load.
-- Data consistency và transaction boundaries.
+- Rate of change and independent release needs.
+- Coupling between features.
+- Team operational capacity.
+- Communication cost and cognitive load.
+- Data consistency and transaction boundaries.
 
-Một **modular monolith** với ownership rõ có thể tự chủ đủ tốt ở giai đoạn phù hợp. Số lượng microservice không phải thước đo tự chủ.
+A **modular monolith** with clear ownership can provide ample autonomy at the right stage. Microservice count is not a measure of autonomy.
 
-## 6. Quyền tự quyết nội bộ và trách nhiệm ở ranh giới API
+## 6. Internal Decision Rights vs. API-Boundary Responsibilities
 
-### 6.1. Những thay đổi thường được phép độc lập
+### 6.1. Changes Usually Permitted Independently
 
-Nếu Payment Service thay:
-- Cấu trúc package Java.
-- ORM framework hoặc JDBC implementation.
-- Index nội bộ.
-- Thuật toán fraud scoring không thay kết quả công bố.
-- Cách batch truy vấn.
-- Cách triển khai nội bộ trong SLO đã thỏa thuận.
+If Payment Service changes:
+- Java package structure.
+- ORM framework or JDBC implementation.
+- Internal indexes.
+- Fraud scoring algorithm without changing published outcomes.
+- Query batching strategies.
+- Internal implementation details within agreed SLOs.
 
-Nhóm có thể tự quyết và deploy riêng, miễn không vi phạm yêu cầu bảo mật, dữ liệu, tính đúng đắn và vận hành.
+The team can decide and deploy independently, provided security, data, correctness, and operational requirements remain intact.
 
-### 6.2. Những thay đổi không được âm thầm thực hiện
+### 6.2. Changes That Must Not Be Made Silently
 
-Ví dụ Payment API hiện trả:
+Suppose the Payment API currently returns:
 
 ~~~json
 {
@@ -189,86 +189,86 @@ Ví dụ Payment API hiện trả:
 }
 ~~~
 
-Một nhóm muốn đổi status “AUTHORIZED” thành “PAID” mà không thông báo. Consumer Order có thể đang hiểu AUTHORIZED là **đã giữ quyền thanh toán nhưng chưa capture**. Đổi từ có thể biến một quyết định nghiệp vụ khác thành cùng một enum, gây sai kết quả.
+A team wants to rename status “AUTHORIZED” to “PAID” without notice. Consumer Order may interpret AUTHORIZED as **payment authorized but not yet captured**. Changing the word can collapse a distinct business decision into the same enum, producing wrong outcomes.
 
-Tương tự:
-- Xóa field mà client vẫn cần.
-- Đổi nghĩa amount từ minor units sang decimal mà vẫn giữ tên.
-- Đổi mã lỗi retryable sang lỗi permanent mà không cập nhật hợp đồng.
-- Trả 200 “accepted” thay vì “completed” mà không phân biệt.
-- Bỏ idempotency trên POST tạo charge.
-- Giảm quota từ 200 req/s xuống 20 req/s mà không có lộ trình.
-- Thay auth scopes hoặc audience mà consumer chưa sẵn sàng.
+Similarly:
+- Deleting a field clients still need.
+- Changing amount meaning from minor units to decimals under the same name.
+- Switching a retryable error code to a permanent error without updating the contract.
+- Returning 200 “accepted” instead of “completed” without distinguishing them.
+- Dropping idempotency on charge-creating POST endpoints.
+- Cutting quota from 200 req/s to 20 req/s without a migration path.
+- Changing auth scopes or audience before consumers are ready.
 
-**Cốt lõi:** contract không chỉ là JSON shape; nó gồm cả **semantics, security, timeouts và error behavior**.
+**Core idea:** a contract is not just a JSON shape; it includes **semantics, security, timeouts, and error behavior**.
 
-### 6.3. Contract-first không có nghĩa tất cả nhóm phải họp mọi lần
+### 6.3. Contract-First Does Not Mean Every Team Must Meet Every Time
 
-Có thể dùng OpenAPI/AsyncAPI/Protobuf/schema registry và pull request để các bên review async. Với thay đổi backward-compatible, quá trình có thể tự động hóa và deploy độc lập; chỉ thay đổi rủi ro cao hoặc breaking change mới cần phối hợp chặt.
+Use OpenAPI/AsyncAPI/Protobuf/schema registries and pull requests so stakeholders can review asynchronously. Backward-compatible changes can be automated and deployed independently; only high-risk or breaking changes require tight coordination.
 
-## 7. Versioning và backward compatibility
+## 7. Versioning and Backward Compatibility
 
-Một nhóm có thể thay service bao nhiêu lần tùy nhu cầu, nhưng không được khiến consumer bị hỏng ngoài kế hoạch.
+A team can change its service as often as needed, provided it does not unexpectedly break consumers.
 
-### 7.1. Tương thích không chỉ ở compile time
+### 7.1. Compatibility Is Not Only Compile-Time
 
-Ví dụ một field mới được thêm vào JSON response thường là non-breaking đối với client bỏ qua unknown fields; nhưng:
-- Client strict parser có thể từ chối unknown fields.
-- Field mới có thể làm payload vượt giới hạn.
-- Semantic thay đổi dù schema vẫn giống.
-- Endpoint trả dữ liệu nhạy cảm mới làm rộng phạm vi thông tin.
-- Enum mới có thể làm client throw nếu switch không có default.
-- Thay đổi thứ tự hoặc ordering trong list có thể làm client sai.
+For instance, adding a new field to a JSON response is usually non-breaking for clients that ignore unknown fields; however:
+- Strict-parser clients may reject unknown fields.
+- New fields may push payloads past size limits.
+- Semantics can change even when schemas stay identical.
+- Endpoints returning new sensitive fields widen data exposure.
+- New enum values can throw errors in clients lacking a default switch branch.
+- Altering list sorting or ordering can break client assumptions.
 
-Vì vậy “thêm field” không **tự động** an toàn tuyệt đối. Cần biết client behavior và test contract thực.
+Therefore, “adding a field” is not **automatically** 100% safe. Understand client behavior and run real contract tests.
 
-### 7.2. Mẫu expand-and-contract
+### 7.2. The Expand-and-Contract Pattern
 
-Khi cần đổi một API hoặc event:
+When changing an API or event:
 
 ~~~text
 Phase 1 — Expand
-  Producer hỗ trợ cả cấu trúc cũ và mới
-  Consumer cũ vẫn hoạt động
+  Producer supports both old and new structures
+  Old consumers keep working
 
 Phase 2 — Migrate
-  Consumer chuyển sang cấu trúc mới
-  Theo dõi mức sử dụng cấu trúc cũ
+  Consumers switch to the new structure
+  Monitor usage of the old structure
 
 Phase 3 — Contract
-  Xác nhận không còn consumer phụ thuộc cũ
-  Remove/deprecate theo chính sách
+  Confirm no consumers still depend on the old one
+  Remove/deprecate per policy
 ~~~
 
-Ví dụ đổi field userId thành customerRef:
-1. Producer phát cả hai trong thời gian chuyển tiếp, có semantics rõ.
-2. Consumer update để đọc customerRef.
-3. Theo dõi consumer versions/contract tests.
-4. Xóa userId khi tất cả bên nhận đã sẵn sàng và retention/replay không còn đòi schema cũ.
+Example of renaming `userId` to `customerRef`:
+1. Producer emits both during the transition window with clear semantics.
+2. Consumers update to read `customerRef`.
+3. Track consumer versions/contract tests.
+4. Remove `userId` once all receivers are ready and retention/replay no longer needs the old schema.
 
-Với event streaming, consumer replay lịch sử có thể vẫn thấy event schema cũ sau nhiều tháng. Cần versioned deserialization hoặc migration thay vì giả định “sau một ngày không còn event cũ”.
+With event streaming, consumers replaying history may still see old event schemas months later. Use versioned deserialization or migrations instead of assuming “after one day no old events remain.”
 
-### 7.3. Không ép lockstep deployment
+### 7.3. Avoid Forcing Lockstep Deployment
 
-Nếu Order v2 chỉ hoạt động khi Payment v2 đã deploy cùng giây, tính độc lập đã giảm. Chọn compatibility window để **old producer + new consumer** và **new producer + old consumer** hoạt động theo chiều cần thiết cho rollout.
+If Order v2 only works when Payment v2 deploys at the exact same second, independence has eroded. Choose compatibility windows so **old producer + new consumer** and **new producer + old consumer** work in the required rollout directions.
 
-Trong các migration lớn, có thể cần kế hoạch từng bước. Tự chủ không phải cấm phối hợp, mà là giảm các lần buộc mọi service đổi cùng lúc.
+Major migrations may still require phased plans. Autonomy does not ban coordination; it minimizes situations where every service must change simultaneously.
 
-### 7.4. Consumer-driven contract testing
+### 7.4. Consumer-Driven Contract Testing
 
-Provider có thể chạy bài kiểm thử thể hiện kỳ vọng thực của consumer:
-- Field bắt buộc.
-- Kiểu dữ liệu và enum.
-- Error code và retry semantics.
+Providers can run tests representing actual consumer expectations:
+- Required fields.
+- Data types and enums.
+- Error codes and retry semantics.
 - Authorization behavior.
 - Idempotency behavior.
 - Version compatibility.
 
-Consumer-driven contract không thay thế tất cả integration/E2E tests; nó giảm rủi ro provider đổi mà không biết ai phụ thuộc. Contract phải do các bên đồng ý, không biến mỗi consumer thành người veto mọi refactor nội bộ.
+Consumer-driven contracts do not replace all integration/E2E tests; they lower the risk of providers making changes without knowing who depends on them. Contracts must be mutually agreed upon, not turning every consumer into a veto over internal refactoring.
 
-## 8. Event-driven architecture: tự chủ nhưng không tự do phá schema
+## 8. Event-Driven Architecture: Autonomy Without Breaking Schemas
 
-Trong hệ thống phát event:
+In an event-emitting system:
 
 ~~~text
 Order Producer
@@ -281,277 +281,277 @@ OrderCreated topic
     +--> Notification Consumer
 ~~~
 
-Producer sở hữu ý nghĩa event và hợp đồng publish; consumer được tự triển khai xử lý bên trong. Nhưng nếu producer thay eventType, xóa orderRef hoặc đổi ordering scope, các consumer có thể lỗi âm thầm.
+The producer owns event meaning and the publishing contract; consumers are free to implement internal processing. Yet if the producer changes `eventType`, removes `orderRef`, or alters ordering scope, consumers may fail silently.
 
-### 8.1. Contract event cần chứa gì?
+### 8.1. What Should an Event Contract Contain?
 
-- Event name/semantics và owner.
-- Schema, version, field types, required/optional.
-- Correlation/event ID và dedup semantics.
-- Ý nghĩa timestamp và source commit boundary.
-- Ordering guarantee theo key/partition/aggregate.
-- Delivery assumption: at-least-once, possibility of duplicates.
+- Event name/semantics and owner.
+- Schema, version, field types, and required/optional status.
+- Correlation/event ID and deduplication semantics.
+- Timestamp meaning and source commit boundary.
+- Ordering guarantees by key/partition/aggregate.
+- Delivery assumptions: at-least-once, possibility of duplicates.
 - Retention/replay policy.
-- Classification dữ liệu và consumer được phép.
-- Quy tắc thay đổi field và deprecation.
-- Cách xử lý schema không tương thích, retry/DLQ.
+- Data classification and authorized consumers.
+- Field-change and deprecation rules.
+- Handling of incompatible schemas, retries, and DLQs.
 
-Một service không được tự phát toàn bộ ORM entity vì “consumer cần gì thì đọc”. Điều đó biến storage model thành public payload và có thể lan dữ liệu nhạy cảm.
+A service must not simply emit an entire ORM entity because “consumers can take whatever they need.” That turns the storage model into a public payload and can leak sensitive data.
 
-### 8.2. Không giấu lỗi bằng DLQ
+### 8.2. Do Not Hide Failures in a DLQ
 
-Nếu producer đổi schema và consumer cũ đẩy tất cả message vào DLQ, producer vẫn có thể thấy publish success. Hợp đồng chung đã bị phá, dù “mỗi team deploy độc lập”. Đo consumer deserialization failures, lag, DLQ và business completion trước khi coi rollout thành công.
+If a producer changes a schema and old consumers dump every message into a DLQ, the producer may still report publish success. The shared contract is broken even though “each team deployed independently.” Monitor consumer deserialization failures, lag, DLQs, and business completion before calling a rollout successful.
 
-### 8.3. Event ownership không có nghĩa producer quyết định mọi mục đích sử dụng
+### 8.3. Event Ownership Does Not Let Consumers Decide Every Use Case
 
-Consumer có thể tạo derived data và read model riêng, nhưng phải tuân thủ classification, retention và allowed purpose. Consumer không được tự lưu thêm email/phone từ một event mà không có quyền và mục đích, chỉ vì về kỹ thuật đọc được.
+Consumers may build derived data and read models, yet must obey data classification, retention, and permitted purposes. A consumer cannot store extra emails/phones from an event without authorization and approved purpose simply because they are technically readable.
 
-## 9. Dữ liệu: sở hữu database riêng nhưng vẫn có ranh giới chung
+## 9. Data: Separate Databases Still Have Shared Boundaries
 
-“Database per service” thường giúp giữ ownership và tránh coupling qua schema. Tuy nhiên nó không tự giải quyết:
+“Database per service” helps preserve ownership and prevent schema coupling. Yet it does not automatically solve:
 - Data residency.
-- Quyền riêng tư và retention.
-- Deletion/correction xuyên projection.
-- Consistency giữa các luồng.
-- Quyền export và analytics.
+- Privacy and retention.
+- Cross-projection deletion/correction.
+- Cross-flow consistency.
+- Export and analytics permissions.
 - Encryption/backup.
-- Hợp đồng sự kiện.
+- Event contracts.
 
-### 9.1. Tránh shared database như một lối tắt
+### 9.1. Avoid Shared Databases as a Shortcut
 
-Nếu Inventory có thể chạy SQL UPDATE trực tiếp vào Order DB, Order Team không còn tự do refactor bảng hoặc thay storage. Tác động còn ảnh hưởng transaction invariants, audit và quyền truy cập.
+If Inventory can run direct SQL UPDATEs against the Order DB, Order Team loses freedom to refactor tables or change storage. This also impacts transaction invariants, auditing, and access controls.
 
-Ưu tiên API, event hoặc hợp đồng data-sharing được quản trị. Nếu legacy cần truy cập trực tiếp tạm thời, đánh dấu đây là ngoại lệ có owner, thời hạn và kế hoạch loại bỏ; không hợp thức hóa như mặc định.
+Prefer APIs, events, or governed data-sharing contracts. If legacy temporarily requires direct access, mark it as an exception with an owner, expiration date, and removal plan; never normalize it as the default.
 
-### 9.2. Không nhân bản dữ liệu nhạy cảm vô điều kiện
+### 9.2. Do Not Unconditionally Replicate Sensitive Data
 
-Order Service có thể chỉ cần customerRef, không cần full customer profile. Nếu Notification cần email, cân nhắc gửi lệnh cho service sở hữu liên hệ thay vì phát email qua mọi event. Data minimization giúp giảm số bản sao mà từng team phải quản lý.
+Order Service may only need `customerRef`, not the full customer profile. If Notification needs an email, consider commanding the contact-owning service rather than broadcasting emails across every event. Data minimization reduces the number of copies each team must govern.
 
-Tự chủ nhóm không cho phép bỏ qua chuẩn classification, retention, access logging hoặc quy trình xóa chỉ vì bản sao nằm trong database riêng.
+Team autonomy does not allow bypassing classification, retention, access logging, or deletion workflows merely because a copy sits in a private database.
 
-### 9.3. Shared semantic definitions
+### 9.3. Shared Semantic Definitions
 
-Một chỉ số như “active customer”, “successful order” hoặc “net revenue” cần semantics rõ khi nhiều team cùng báo cáo. Billing có thể có trạng thái “invoice issued”, Payment có “funds captured”, Order có “order confirmed”. Nếu mọi team tự gọi tất cả là “paid”, dashboard có thể mâu thuẫn.
+Metrics like “active customer,” “successful order,” or “net revenue” require clear semantics when multiple teams report them. Billing may have “invoice issued,” Payment has “funds captured,” and Order has “order confirmed.” If every team labels all of them “paid,” dashboards will contradict each other.
 
-Hợp đồng semantic nên định nghĩa:
-- Thuật ngữ domain chính thức và ngữ cảnh.
-- Sự kiện làm thay đổi trạng thái.
-- Điều kiện bao gồm/loại trừ.
-- Chủ sở hữu chỉ số.
-- Version khi định nghĩa thay đổi.
-- Cách reconcile dữ liệu giữa service.
+A semantic contract should define:
+- Official domain terms and context.
+- Events triggering state transitions.
+- Inclusion/exclusion criteria.
+- Metric owner.
+- Versioning when definitions change.
+- How data is reconciled across services.
 
-Không ép mọi bounded context dùng cùng class; thống nhất **tại điểm trao đổi ý nghĩa**.
+Do not force every bounded context to share one class; align **at the point where meaning is exchanged**.
 
-## 10. Bảo mật là guardrail chung, không phải lựa chọn tùy ý
+## 10. Security Is a Shared Guardrail, Not an Optional Choice
 
-Một service có thể tự chọn framework hoặc implementation của authentication/authorization theo nền tảng được phép, nhưng phải đáp ứng policy như:
-- Xác minh caller identity và audience/issuer khi áp dụng.
-- Phân quyền theo action và resource, không chỉ endpoint.
+A service may choose its authentication/authorization framework or implementation among approved platform options, yet must comply with policies such as:
+- Verifying caller identity and audience/issuer where applicable.
+- Authorizing by action and resource, not merely endpoint.
 - Tenant isolation.
 - Least-privilege workload identity.
-- Secret management và rotation.
-- Không log access token, password hoặc private key.
-- Mã hóa dữ liệu nhạy cảm khi lưu và truyền theo yêu cầu.
-- Audit những thao tác có rủi ro.
-- Quản trị dependency vulnerabilities.
-- Tuân thủ data retention/export restrictions.
+- Secret management and rotation.
+- Never logging access tokens, passwords, or private keys.
+- Encrypting sensitive data at rest and in transit as required.
+- Auditing high-risk operations.
+- Managing dependency vulnerabilities.
+- Respecting data retention/export restrictions.
 
-Không có chuẩn chung, mỗi team có thể vô tình xây một biến thể “JWT đã được ký là được phép đọc mọi customerId”, tạo lỗ hổng giữa service dù từng nhóm nghĩ mình làm đúng.
+Without shared standards, each team might accidentally invent a variant of “a signed JWT grants read access to any customerId,” opening inter-service vulnerabilities even when each team thinks it did things right.
 
-### 10.1. Tự chủ với security implementation
+### 10.1. Autonomy in Security Implementation
 
-Một team có thể tự viết module policy phù hợp domain, nhưng phải thỏa contract về caller identity, resource authorization, audit và cách fail-safe. Platform team có thể cung cấp SDK/middleware mặc định để giảm sai sót; nhóm vẫn sở hữu logic domain-specific như “người bán chỉ được sửa sản phẩm của shop mình”.
+A team may write domain-specific policy modules, provided they fulfill contracts for caller identity, resource authorization, auditing, and fail-safe defaults. The platform team can supply default SDKs/middleware to reduce mistakes; teams still own domain rules like “sellers may only edit products in their own shop.”
 
-### 10.2. Bảo mật phải có chốt kiểm tự động
+### 10.2. Security Must Have Automated Gates
 
-Ví dụ pipeline có thể chặn:
-- Secret xuất hiện trong repo.
-- Container chạy với đặc quyền không được phép.
-- Image có lỗ hổng vượt ngưỡng policy khi chưa có ngoại lệ.
-- Service thiếu cấu hình TLS bắt buộc.
-- Endpoint nhạy cảm không có authorization test.
-- Event chứa field RESTRICTED ngoài contract.
+For example, pipelines can block:
+- Secrets appearing in repositories.
+- Containers running with disallowed privileges.
+- Images with vulnerabilities exceeding policy thresholds without an approved exception.
+- Services missing mandatory TLS configuration.
+- Sensitive endpoints lacking authorization tests.
+- Events carrying RESTRICTED fields outside the contract.
 
-Không nên biến mọi commit thành cuộc họp security review, nhưng cũng không biến kiểm soát bắt buộc thành tài liệu wiki không ai thực thi.
+Do not turn every commit into a security review meeting, nor turn mandatory controls into wiki pages nobody enforces.
 
-## 11. Reliability và SLO: mỗi nhóm sở hữu service nhưng cùng chia sẻ failure domain
+## 11. Reliability and SLOs: Each Team Owns Its Service Yet Shares Failure Domains
 
-Giả sử Order gọi Payment và Inventory. Payment Team có thể tự quyết cách scale; nhưng Order Team cần biết reliability contract:
+Suppose Order calls Payment and Inventory. Payment Team can decide how to scale; however, Order Team needs to know the reliability contract:
 
-- Tốc độ phục vụ có thể duy trì.
-- Request deadline và timeout.
+- Sustainable service throughput.
+- Request deadlines and timeouts.
 - Rate/concurrency limits.
-- HTTP/gRPC status và error semantics.
-- Retryable vs permanent failures.
+- HTTP/gRPC statuses and error semantics.
+- Retryable vs. permanent failures.
 - Idempotency guarantees.
-- Cách degrade hoặc fail closed.
-- SLO/SLI và cửa sổ đo.
-- Khi dependency lỗi, kênh thông báo và incident ownership.
+- Degraded or fail-closed behaviors.
+- SLOs/SLIs and measurement windows.
+- Notification channels and incident ownership when dependencies fail.
 
-### 11.1. Không tự tăng retry vào dependency chia sẻ
+### 11.1. Never Unilaterally Increase Retries Against a Shared Dependency
 
-Nếu mỗi Order replica retry 5 lần khi Payment chậm, Payment có thể nhận nhiều lần tải ban đầu, phá SLO của nhóm khác cũng dùng Payment. Đây là một sự can thiệp xuyên team dù chỉ sửa một config file trong Order.
+If every Order replica retries 5 times when Payment slows down, Payment may receive multiples of normal load, breaking the SLO for other teams using Payment too. That is cross-team interference triggered by editing a single config file in Order.
 
-Vì vậy cần contract về:
-- Retry budget.
+Contracts are needed for:
+- Retry budgets.
 - Max concurrency.
-- Backoff với jitter.
+- Backoff with jitter.
 - Deadline propagation.
-- Rate limit và response cho overload.
-- Circuit breaker/half-open behavior.
-- Idempotency key cho side effect.
+- Rate limits and overload responses.
+- Circuit breaker / half-open behavior.
+- Idempotency keys for side effects.
 
-Một team có quyền tự thực thi những cơ chế này nhưng **không có quyền đẩy vô hạn tải vào hệ thống của team khác**.
+A team has autonomy to implement these mechanisms internally, **not to push unbounded load onto another team's system**.
 
-### 11.2. Ví dụ ngân sách concurrency
+### 11.2. Concurrency Budget Example
 
-Payment chịu khoảng 200 calls/s cho toàn cluster theo thỏa thuận. Nếu có 20 Pod Orders, mỗi Pod đặt limiter 200 calls/s thì tải tiềm năng là 4.000 calls/s, vượt rất xa contract.
+Payment sustains roughly 200 calls/s cluster-wide by agreement. If 20 Order pods each configure a 200 calls/s limiter, potential load reaches 4,000 calls/s, far exceeding the contract.
 
-Cần global quota hoặc phân bổ ngân sách theo số replica, cùng headroom cho các consumer khác. Contract không chỉ là “endpoint hoạt động”, mà còn gồm **giới hạn tài nguyên dùng chung**.
+Use global quotas or per-replica budget allocation, leaving headroom for other consumers. Contracts cover not just “working endpoints,” but **shared resource limits**.
 
-### 11.3. SLO đầu-cuối khác SLO cục bộ
+### 11.3. End-to-End SLOs Differ from Local SLOs
 
-Tất cả service có thể đạt 99,9% availability riêng nhưng luồng đồng bộ bắt buộc đi qua nhiều dependency vẫn có availability thấp hơn, tùy tính tương quan và cách degrade. Tự chủ nhóm phải gắn với **business workflow SLO** và trách nhiệm điều tra qua nhiều service, không chỉ dashboard đẹp của một Pod.
+All services may individually achieve 99.9% availability, yet a synchronous flow traversing multiple mandatory dependencies still has lower availability depending on correlation and degradation behavior. Team autonomy must tie to **business workflow SLOs** and cross-service debugging accountability, not merely green dashboards on a single pod.
 
-## 12. Observability: tiêu chuẩn tối thiểu để cùng vận hành
+## 12. Observability: Minimum Standards for Joint Operations
 
-Nếu mọi team tự đặt tên field log và correlation ID khác nhau, incident xuyên service sẽ khó điều tra.
+If every team invents different log field names and correlation IDs, cross-service incidents become hard to investigate.
 
-Một hợp đồng quan sát chung nên xác định:
-- Trace context propagation qua HTTP/gRPC và message broker.
-- Correlation ID hoặc business reference theo cách không lộ PII.
+A shared observability contract should define:
+- Trace context propagation across HTTP/gRPC and message brokers.
+- Correlation IDs or business references without leaking PII.
 - Structured logs: timestamp, service, environment, error class, request/event reference.
-- Metrics đặt tên/đơn vị theo convention, cardinality có giới hạn.
-- Error classification và severity.
+- Metric naming/unit conventions with bounded cardinality.
+- Error classification and severity.
 - SLO/SLI definitions.
-- Retention và redaction.
-- Tài liệu dashboard, alert và runbook.
-- On-call owner và escalation path.
+- Retention and redaction.
+- Documentation of dashboards, alerts, and runbooks.
+- On-call owner and escalation path.
 
-Điều này không có nghĩa mọi nhóm dùng cùng ngôn ngữ lập trình hoặc chung một library logging không được thay. Họ có thể dùng adapter/SDK tương thích với contract telemetry.
+This does not force every team onto the same programming language or an unchangeable logging library. They can use adapters/SDKs compliant with the telemetry contract.
 
-### 12.1. Tín hiệu chuẩn giúp tự chủ thật hơn
+### 12.1. Standard Signals Make Autonomy More Real
 
-Nếu service A luôn xuất trace và metric tương thích, Order Team không cần hỏi team A mỗi lần một request timeout. Tương tự, nếu mọi service có readiness, deploy metadata và runbook chuẩn, platform/on-call có thể quan sát mà không cần kiến thức riêng từ tác giả code.
+If service A consistently emits compatible traces and metrics, Order Team does not need to message Team A every time a request times out. Likewise, if every service exposes standard readiness, deploy metadata, and runbooks, platform/on-call can observe without needing private knowledge from the code author.
 
-### 12.2. Log contract là ranh giới bảo mật
+### 12.2. The Log Contract Is a Security Boundary
 
-Việc debug không phải ngoại lệ cho phép in toàn bộ payload nhạy cảm. Shared contract phải kiểm soát PII, secrets, request bodies, sampling và data retention. Nhóm có thể thêm log domain riêng nhưng không được đưa dữ liệu cấm vào observability stack chung.
+Debugging is not an exemption to print entire sensitive payloads. Shared contracts must govern PII, secrets, request bodies, sampling, and data retention. Teams can add domain-specific logs without injecting prohibited data into the shared observability stack.
 
-## 13. Deployment autonomy cần platform contract ổn định
+## 13. Deployment Autonomy Requires a Stable Platform Contract
 
-Một team muốn deploy độc lập phải có một giao diện rõ với platform:
-- Artifact/image format và provenance.
+A team aiming to deploy independently needs a clear interface with the platform:
+- Artifact/image format and provenance.
 - Build and test gates.
 - Health/readiness/liveness/startup semantics.
 - Resource requests/limits.
 - Secret/config injection.
-- Graceful shutdown và connection draining.
+- Graceful shutdown and connection draining.
 - Rollout/canary/rollback.
-- Database schema migration và version compatibility.
+- Database schema migrations and version compatibility.
 - Observability hooks.
 - Incident rollback ownership.
 
-Với Kubernetes, platform có thể cung cấp chart/template và policy; team chỉ cần khai báo tham số service phù hợp. Đây là **paved road / golden path**: đường chuẩn dễ đi nhất nhưng không nhất thiết cấm mọi ngoại lệ.
+With Kubernetes, the platform can supply charts/templates and policies; teams simply declare appropriate service parameters. This is the **paved road / golden path**: the easiest default route, without necessarily banning every exception.
 
-### 13.1. Không giao quyền deploy mà thiếu quyền vận hành
+### 13.1. Do Not Grant Deploy Rights Without Operational Rights
 
-Nếu team tự merge và deploy nhưng không biết rollback, không có alert, không hiểu quota và không có quyền xem telemetry, quyền tự chủ chỉ là hình thức. Nên thiết kế self-service:
-- Xem cấu hình hiệu lực an toàn.
-- Tự canary/rollback trong phạm vi service.
-- Xem latency, errors, saturation, traces.
-- Quản lý feature flag theo policy.
-- Được cấp quyền tạo môi trường thử nghiệm phù hợp.
-- Có tài liệu và contact rõ cho vấn đề platform.
+If a team merges and deploys independently yet cannot roll back, lacks alerts, ignores quotas, and has no telemetry access, autonomy exists only on paper. Design self-service for:
+- Viewing effective configuration safely.
+- Self-executing canaries/rollbacks within service scope.
+- Viewing latency, errors, saturation, and traces.
+- Managing feature flags per policy.
+- Provisioning appropriate test environments.
+- Having clear docs and contacts for platform issues.
 
-### 13.2. Cơ chế ngoại lệ có thời hạn
+### 13.2. Time-Bounded Exception Mechanism
 
-Không phải service nào cũng giống nhau: một streaming worker có thể cần graceful shutdown khác API ngắn. Thay vì buộc dùng template sai hoặc để nhóm bỏ qua chuẩn, tạo **exception process**:
-- Lý do và yêu cầu khác biệt.
-- Rủi ro và điều kiện bảo vệ tương đương.
-- Owner và người chấp thuận.
-- Phạm vi service/môi trường.
-- Thời hạn hoặc điều kiện đánh giá lại.
-- Tài liệu vận hành và kiểm thử.
-- Kế hoạch quay về chuẩn nếu phù hợp.
+Not all services look alike: a streaming worker may need a different graceful shutdown than a short-lived API. Rather than forcing an ill-fitting template or letting teams ignore standards, create an **exception process**:
+- Justification and differing requirement.
+- Risks and compensating safeguards.
+- Owner and approver.
+- Service/environment scope.
+- Expiration date or re-evaluation trigger.
+- Operational documentation and tests.
+- Plan to return to standard if applicable.
 
-Ngoại lệ có kiểm soát là một phần của tự chủ; ngoại lệ bí mật, không owner và không hết hạn là nợ vận hành.
+Controlled exceptions are part of autonomy; secret, ownerless, never-expiring exceptions are operational debt.
 
-## 14. Shared libraries: tái sử dụng có thể giúp hoặc cản trở tự chủ
+## 14. Shared Libraries: Reuse Can Help or Hinder Autonomy
 
-Một thư viện chung cho authentication, telemetry, HTTP client hoặc schema có thể giảm chi phí. Nhưng nếu mọi service phải nâng version library cùng lúc, cả hệ thống có thể rơi vào **lockstep release**.
+A shared library for authentication, telemetry, HTTP clients, or schemas can cut costs. Yet if every service must upgrade the library simultaneously, the whole system can fall into **lockstep releases**.
 
-### 14.1. Khi nên chuẩn hóa thành library
+### 14.1. When to Standardize into a Library
 
-- Logic bảo mật hoặc protocol cần thực hiện nhất quán.
-- Cross-cutting concern có API ổn định và nhiều team hưởng lợi.
-- Một bug fix chung có thể phân phối độc lập.
-- Compatibility và versioning có thể quản lý rõ.
-- SDK có tài liệu, owner, test và support.
+- Security or protocol logic requiring consistent execution.
+- Cross-cutting concerns with stable APIs benefiting many teams.
+- Shared bug fixes that can roll out independently.
+- Clear management of compatibility and versioning.
+- SDKs backed by docs, owners, tests, and support.
 
-### 14.2. Khi nên tránh shared domain model
+### 14.2. When to Avoid Shared Domain Models
 
-Một package chứa các class Customer, Order, Invoice với field của mọi team làm ranh giới domain bị hòa trộn. Bất cứ ai thay Customer đều có thể buộc tất cả ứng dụng rebuild và release.
+A package containing Customer, Order, and Invoice classes holding every team's fields blurs domain boundaries. Any change to Customer can force every application to rebuild and release.
 
-Thay bằng:
-- Contract schemas riêng tại boundary.
-- DTO/client API có version độc lập.
-- Domain model nội bộ theo bounded context.
-- Mapping rõ ràng giữa external DTO và internal entity.
+Substitute with:
+- Separate contract schemas at boundaries.
+- Independently versioned client DTOs/APIs.
+- Internal domain models per bounded context.
+- Explicit mapping between external DTOs and internal entities.
 
-### 14.3. Đừng biến library thành cách áp đặt bí mật
+### 14.3. Do Not Turn Libraries into Stealth Enforcement
 
-Một team có thể cung cấp thư viện tiện lợi nhưng không mặc định có quyền thay runtime behavior của tất cả service. Library change cần changelog, compatibility, test và rollout policy, đặc biệt nếu chứa retry defaults hoặc security behavior.
+A team can supply a convenient library without having implicit permission to alter runtime behavior across all services. Library changes need changelogs, compatibility checks, tests, and rollout policies, especially when carrying retry defaults or security behavior.
 
-## 15. Vai trò của Platform Team và Enabling Team
+## 15. Roles of the Platform Team and Enabling Team
 
-Một platform team hiệu quả tạo **năng lực dùng chung như một sản phẩm nội bộ**: build/deploy pipeline, observability, secrets, identity integration, templates, self-service environments. Nó giảm cognitive load để stream-aligned teams tập trung nghiệp vụ.
+An effective platform team builds **shared capabilities as an internal product**: build/deploy pipelines, observability, secrets, identity integration, templates, and self-service environments. It reduces cognitive load so stream-aligned teams focus on business logic.
 
-Platform Team không nên trở thành nút thắt cấp quyền cho mọi dòng code. Những hoạt động phù hợp:
-- Công bố API/platform contract có version.
-- Cung cấp golden path với tài liệu và ví dụ.
-- Chạy linter/policy tests trong CI.
-- Đo developer experience và thời gian từ ý tưởng đến production.
-- Tư vấn service có nhu cầu ngoại lệ.
-- Vận hành platform SLO và incident thuộc platform.
+Platform Team should not become an approval bottleneck for every line of code. Appropriate activities:
+- Publishing versioned platform APIs/contracts.
+- Providing golden paths with docs and examples.
+- Running linters/policy tests in CI.
+- Measuring developer experience and idea-to-production lead time.
+- Consulting teams with exception needs.
+- Operating platform SLOs and platform incidents.
 
-**Enabling Team** hỗ trợ kiến thức, đào tạo và hướng dẫn (security, reliability, architecture), giúp các team tự thực thi. Không nên biến coaching thành approval gate vô thời hạn.
+An **Enabling Team** brings knowledge, training, and guidance (security, reliability, architecture) to make teams self-sufficient. Coaching must not turn into a permanent approval gate.
 
-### 15.1. Tránh hai cực đoan
+### 15.1. Avoiding Two Extremes
 
-**Cực đoan 1: Centralized architecture board quyết mọi thứ.** Hầu hết quyết định nhỏ phải chờ, release chậm, team mất ownership và không học từ thực tế.
+**Extreme 1: A centralized architecture board decides everything.** Most small decisions wait, releases slow down, teams lose ownership, and no one learns from reality.
 
-**Cực đoan 2: Không có chuẩn chung.** Mỗi team một cách identity, logging, API error, schema, deployment; integration và incident cost phình to.
+**Extreme 2: No shared standards at all.** Every team invents its own identity, logging, API errors, schemas, and deployments; integration and incident costs explode.
 
-Mô hình cân bằng là **federated governance với guardrails rõ, thực thi tự động và trách nhiệm phân tán**.
+The balanced model is **federated governance with clear guardrails, automated enforcement, and distributed accountability**.
 
-## 16. Mô hình quyết định: local-first, contract-aware
+## 16. Decision Model: Local-First, Contract-Aware
 
-Có thể lập ma trận:
+You can build a decision matrix:
 
-| Quyết định | Nhóm sở hữu tự quyết? | Cần phối hợp? |
+| Decision | Owning team decides alone? | Coordination needed? |
 |---|---|---|
-| Refactor package nội bộ | Có | Không, nếu không đổi contract |
-| Thay query plan/index | Có | Nếu shared DB/resources hoặc migration có rủi ro |
-| Nâng library nội bộ | Có | Nếu thay interoperability/security policy |
-| Thêm endpoint chỉ nội bộ nhóm | Có, theo guardrail | Nếu phát hành cho consumer khác |
-| Thêm optional response field | Thường có | Contract validation và xem dữ liệu nhạy cảm |
-| Xóa/đổi nghĩa field đang dùng | Không đơn phương | Có migration và consumer sign-off |
-| Đổi tên event/enum semantics | Không đơn phương | Producer/consumer review |
-| Bỏ mTLS hoặc audit | Không | Policy owner, ngoại lệ nếu được phép |
-| Tăng retry tới shared dependency | Không vô giới hạn | Dependency owner/capacity contract |
-| Dùng framework khác | Có thể | Nếu vẫn đáp ứng platform/security/ops requirements |
-| Tách DB riêng cho bounded context | Có thể | Data migration, retention, access, cross-context |
-| Đổi toàn tổ chức sang một tracing schema mới | Không đơn phương | Platform/observability owners |
-| Thay thuật ngữ business được dùng trong analytics | Không đơn phương | Domain owners và data consumers |
-| Tự chọn sprint planning process | Có | Chỉ khi có phụ thuộc release/incident xuyên team |
+| Refactor internal packages | Yes | No, if contract unchanged |
+| Change query plan/index | Yes | If shared DB/resources or risky migration |
+| Upgrade internal library | Yes | If changing interoperability/security policy |
+| Add team-internal-only endpoint | Yes, within guardrails | If exposed to other consumers |
+| Add optional response field | Usually yes | Contract validation and sensitive-data check |
+| Remove/redefine active field | Not unilaterally | Migration and consumer sign-off |
+| Rename event/enum semantics | Not unilaterally | Producer/consumer review |
+| Disable mTLS or auditing | No | Policy owner; exception if permitted |
+| Increase retries to shared dependency | Not unboundedly | Dependency owner / capacity contract |
+| Use a different framework | Possible | If still meeting platform/security/ops rules |
+| Split separate DB for bounded context | Possible | Data migration, retention, access, cross-context |
+| Switch org-wide tracing schema | Not unilaterally | Platform/observability owners |
+| Change business terms used in analytics | Not unilaterally | Domain owners and data consumers |
+| Choose sprint planning process | Yes | Only when cross-team release/incident dependencies apply |
 
-Mục tiêu của ma trận là làm rõ **ai được quyết gì**. Không dùng ma trận như cớ để chặn mọi cải tiến vì “có thể ảnh hưởng” theo nghĩa mơ hồ. Với thay đổi có ảnh hưởng, hãy xác định người nhận, migration path và bằng chứng tương thích.
+The matrix clarifies **who decides what**. Do not use it as an excuse to block every improvement because it “might affect someone” in a vague sense. For impactful changes, identify recipients, migration paths, and compatibility evidence.
 
-## 17. Architectural Decision Record (ADR) và RFC
+## 17. Architectural Decision Records (ADRs) and RFCs
 
-ADR ghi lại **vì sao** chọn một quyết định quan trọng, không chỉ code cuối cùng. Một ADR ngắn có thể gồm:
+An ADR records **why** a major decision was chosen, not merely the final code. A short ADR might include:
 
 ~~~text
 ADR-017: Order service adopts PostgreSQL
@@ -572,7 +572,7 @@ Review trigger:
   Workload or SLO changes substantially.
 ~~~
 
-Với quyết định liên nhóm, dùng RFC để thu thập ý kiến trong thời hạn rõ:
+For cross-team decisions, use RFCs to gather feedback within a clear deadline:
 
 ~~~text
 Problem and goals
@@ -586,84 +586,84 @@ Owners/DRIs
 Decision deadline and escalation
 ~~~
 
-**Không cần ADR cho mọi tên biến.** Chỉ tạo khi quyết định có tác động đáng kể, khó đảo ngược, liên quan policy, hoặc cần hiểu trong tương lai. Tài liệu phải ngắn, có owner và ở gần workflow phát triển.
+**Do not write ADRs for variable names.** Create them only when a decision has significant impact, is hard to reverse, touches policy, or needs future context. Keep documents concise, owned, and close to the development workflow.
 
-### 17.1. Phối hợp bất đồng không phải đồng thuận vô hạn
+### 17.1. Resolving Disagreement Without Endless Consensus
 
-Một RFC không nên bị giữ mở vì mọi người có sở thích khác nhau. Cần:
-- Decision owner rõ.
-- Tiêu chí kỹ thuật và business.
-- Thời hạn phản hồi.
-- Người có quyền quyết cuối cùng trong phạm vi đó.
-- Đường escalation khi có xung đột policy hoặc rủi ro liên team.
-- Ghi nhận ý kiến khác biệt và lý do chọn phương án.
+An RFC should not stall indefinitely because people have differing preferences. Define:
+- Clear decision owner.
+- Technical and business criteria.
+- Feedback deadline.
+- Who holds final decision authority in that scope.
+- Escalation path for policy conflicts or cross-team risks.
+- Record dissenting views and rationale for the chosen option.
 
-Đối với policy an toàn bắt buộc, không đơn giản bỏ qua người sở hữu policy. Đối với lựa chọn cục bộ đã đáp ứng contract, team khác không có quyền veto chỉ vì họ thích framework khác.
+For mandatory safety policies, never simply overrule the policy owner. For local choices already honoring contracts, other teams have no veto just because they prefer another framework.
 
-## 18. RACI/DRI để tránh vùng trách nhiệm trống
+## 18. RACI/DRI to Prevent Ownership Gaps
 
-**DRI (Directly Responsible Individual/Owner)** là người/nhóm chịu trách nhiệm dẫn dắt một quyết định hoặc kết quả. **RACI** là cách mô tả Responsible, Accountable, Consulted và Informed. Tên cụ thể có thể đổi theo tổ chức, nhưng cần một nơi quy trách nhiệm rõ ràng.
+A **DRI (Directly Responsible Individual/Owner)** is the person/team accountable for driving a decision or outcome. **RACI** describes Responsible, Accountable, Consulted, and Informed. Exact labels may vary by organization, yet clear accountability is essential.
 
-Ví dụ cho một thay đổi Payment API:
+Example for a Payment API change:
 
-| Hoạt động | Payment Team | Order Team | Platform | Security |
+| Activity | Payment Team | Order Team | Platform | Security |
 |---|---|---|---|---|
-| Thiết kế API contract | Chịu trách nhiệm chính | Tham vấn với tư cách consumer | Nếu liên quan gateway | Nếu auth/data nhạy cảm |
-| Thiết kế implementation nội bộ | Tự chủ | Không cần phê duyệt | Cung cấp runtime/tooling | Guardrail khi áp dụng |
-| Kiểm compatibility | Chạy provider tests | Cung cấp consumer expectations | CI hỗ trợ | Test policy cần thiết |
-| Deploy Payment | Chủ động trong policy | Nhận thông tin nếu ảnh hưởng | Platform deploy system | Theo dõi rủi ro nếu cần |
-| Incident Payment outage | Primary owner | Hỗ trợ end-to-end workflow | Hỗ trợ hạ tầng | Hỗ trợ security incident |
-| Breaking migration | Dẫn dắt kế hoạch | Cập nhật client trong window | Hỗ trợ orchestration | Review nếu thay policy |
+| Design API contract | Primarily accountable | Consulted as consumer | If gateway involved | If auth/sensitive data |
+| Design internal implementation | Autonomous | No approval needed | Supplies runtime/tooling | Guardrails where applicable |
+| Check compatibility | Runs provider tests | Provides consumer expectations | CI support | Policy tests needed |
+| Deploy Payment | Drives within policy | Informed if impacted | Platform deploy system | Monitors risk if needed |
+| Payment outage incident | Primary owner | Supports end-to-end workflow | Infrastructure support | Security incident support |
+| Breaking migration | Leads plan | Updates client within window | Orchestration support | Reviews if policy changes |
 
-Một vấn đề phổ biến là “ai cũng được tham vấn, không ai accountable”. Cần xác định contract owner, service owner và decision owner khác nhau nếu phạm vi công việc thực sự khác.
+A common failure is “everyone is consulted, nobody is accountable.” Distinguish contract owner, service owner, and decision owner whenever scopes genuinely differ.
 
-### 18.1. Ownership cần theo sản phẩm và vòng đời
+### 18.1. Ownership Must Follow Product and Lifecycle
 
-Mỗi service nên có:
-- Maintainer/team owner.
-- Public contract và version.
+Every service should have:
+- Maintainer/owner team.
+- Public contracts and versions.
 - SLO/SLI owner.
 - On-call escalation.
-- Data owner/processing purpose khi phù hợp.
-- Runbook và rollback.
-- Dependency list, rate/concurrency budgets.
+- Data owner / processing purpose where applicable.
+- Runbook and rollback.
+- Dependency list and rate/concurrency budgets.
 - Lifecycle: active, deprecated, retirement plan.
 
-Nếu người viết ban đầu đã rời nhóm, ownership vẫn phải chuyển giao. “Không ai quản API cũ” là nguồn phá hợp đồng lâu dài.
+If the original author leaves the team, ownership must transfer. “Nobody maintains the legacy API” is a chronic source of broken contracts.
 
-## 19. Hợp đồng kỹ thuật phải được kiểm chứng tự động
+## 19. Technical Contracts Must Be Verified Automatically
 
-Tài liệu rất hữu ích nhưng không đủ. Một số **architecture fitness functions** có thể chạy liên tục trong CI/CD để biến guardrail thành bằng chứng.
+Documentation helps, yet is insufficient. **Architecture fitness functions** can run continuously in CI/CD to turn guardrails into evidence.
 
-Ví dụ:
-- OpenAPI diff phát hiện breaking change.
-- Consumer contract tests kiểm response shape/behavior.
-- Schema registry compatibility check.
-- Secret scanning và dependency policy.
-- Kiểm tra log không chứa raw tokens/PII trong case test.
-- Kubernetes policy kiểm resource limits, security context.
-- Smoke tests cho readiness và graceful shutdown.
+Examples:
+- OpenAPI diffs catching breaking changes.
+- Consumer contract tests verifying response shapes/behaviors.
+- Schema registry compatibility checks.
+- Secret scanning and dependency policies.
+- Checks confirming logs omit raw tokens/PII in test cases.
+- Kubernetes policies validating resource limits and security contexts.
+- Smoke tests for readiness and graceful shutdown.
 - API authentication/authorization integration tests.
-- Linter xác thực HTTP error envelope theo convention.
-- Telemetry checks cho trace context và service metadata.
-- Database migration compatibility test khi deploy phiên bản cũ/mới chồng lấn.
-- Data contract check cho fields được phép xuất.
+- Linters validating HTTP error envelopes against conventions.
+- Telemetry checks for trace context and service metadata.
+- Database migration compatibility tests across overlapping old/new versions.
+- Data contract checks on allowed exported fields.
 
-Một fitness function cần có:
-1. Quy tắc nào được kiểm?
-2. Ai là policy owner?
-3. Kiểm ở đâu (commit, build, deploy, runtime)?
-4. Hành vi khi fail (block, warn, exception)?
-5. Cách xin ngoại lệ có deadline?
-6. Cách kiểm false positive và nâng cấp rule?
+Every fitness function needs:
+1. Which rule is checked?
+2. Who owns the policy?
+3. Where is it checked (commit, build, deploy, runtime)?
+4. Failure behavior (block, warn, exception)?
+5. How to request a time-boxed exception?
+6. How to review false positives and evolve rules?
 
-**Automated gate không phải lý do bỏ qua review nghiệp vụ.** Công cụ nhận ra field bị xóa nhưng không luôn biết semantic “AUTHORIZED” đổi nghĩa. Kết hợp test máy và ownership của người.
+**Automated gates are no excuse to skip business review.** Tools detect deleted fields, yet cannot always tell that “AUTHORIZED” changed semantic meaning. Combine automated checks with human ownership.
 
-## 20. Governance theo guardrail thay vì gate
+## 20. Guardrail-Based Governance Instead of Gates
 
-Một **gate** yêu cầu hỏi người phê duyệt tại từng bước. Một **guardrail** cho phép nhóm đi nhanh trong giới hạn an toàn đã công bố, với phản hồi tự động khi ra ngoài.
+A **gate** requires asking a human approver at every step. A **guardrail** lets teams move fast inside published safety bounds, with automated feedback when stepping outside.
 
-Ví dụ:
+Example:
 
 ~~~text
 Propose local service change
@@ -688,111 +688,111 @@ Automated checks: tests, security, API diff, data policy
               Controlled rollout
 ~~~
 
-Cách làm này bảo vệ khả năng tự chủ:
-- Đường chuẩn phải dễ dùng hơn đường đi vòng.
-- Một thay đổi cục bộ không đợi kiến trúc board.
-- Breaking change có quy trình và deadline.
-- Ngoại lệ được phép khi có bằng chứng.
-- Policy được version và thay đổi có thông báo.
-- Team có thể tự đo xem họ đã đáp ứng quy tắc hay chưa.
+This approach protects autonomy:
+- The paved road must be easier than working around it.
+- Local changes do not wait for an architecture board.
+- Breaking changes have clear workflows and deadlines.
+- Exceptions are permitted with evidence.
+- Policies are versioned and changes are announced.
+- Teams can self-measure whether they satisfy rules.
 
-### 20.1. “Golden path” là sản phẩm, không phải mệnh lệnh trống
+### 20.1. “Golden Path” Is a Product, Not an Empty Mandate
 
-Đường chuẩn tốt có:
-- Template service phù hợp.
-- CI/CD sẵn.
-- Identity/secret/telemetry tích hợp.
-- Health checks và graceful shutdown.
-- Ví dụ contract API/event.
-- Cơ chế self-service.
-- Tài liệu migration, troubleshooting.
-- Kênh feedback và versioning.
+A good paved road includes:
+- Suitable service templates.
+- Ready-to-use CI/CD.
+- Built-in identity/secrets/telemetry.
+- Health checks and graceful shutdown.
+- Example API/event contracts.
+- Self-service workflows.
+- Migration and troubleshooting docs.
+- Feedback channels and versioning.
 
-Nếu template quá khó hoặc không đáp ứng use case, các team sẽ copy/paste, fork và tạo biến thể riêng. Platform team nên đo adoption, developer lead time, support burden và tỷ lệ ngoại lệ để cải tiến.
+If templates are too hard or miss real use cases, teams will copy/paste, fork, and drift into custom variants. The platform team should measure adoption, developer lead time, support burden, and exception rates to improve.
 
-## 21. Hợp đồng chung cũng có chi phí, phải giữ tối thiểu
+## 21. Shared Contracts Have Costs Too—Keep Them Minimal
 
-Quá nhiều chuẩn có thể cản trở đổi mới. Ví dụ bắt mọi team dùng cùng một ORM, framework, cấu trúc thư mục và chiến lược cache dù workload khác nhau sẽ tạo chi phí mà không có lợi ích liên service tương xứng.
+Too many standards stifle innovation. Forcing every team to use one ORM, framework, folder layout, and caching strategy despite diverse workloads creates overhead without commensurate cross-service gain.
 
-Một chuẩn chung nên tồn tại khi ít nhất một lý do rõ:
-- Bảo vệ rủi ro nghiêm trọng: security, privacy, correctness.
-- Giảm đáng kể chi phí tích hợp/on-call.
-- Duy trì interoperability hoặc khả năng migration.
-- Giảm cognitive load bằng nền tảng dùng chung.
-- Bảo vệ một tài nguyên/quota chung.
-- Tăng chất lượng bằng automation giá rẻ.
+A shared standard should exist for at least one clear reason:
+- Protecting severe risks: security, privacy, correctness.
+- Significantly cutting integration/on-call costs.
+- Preserving interoperability or migration ability.
+- Reducing cognitive load via shared platforms.
+- Protecting a shared resource or quota.
+- Improving quality through cheap automation.
 
-Nếu chỉ là sở thích của một nhóm, nên giữ ở dạng recommendation.
+If it is merely one team's preference, keep it as a recommendation.
 
-### 21.1. Chi phí cơ hội của tính nhất quán
+### 21.1. Opportunity Cost of Uniformity
 
-“Thống nhất” không luôn đồng nghĩa “hiệu quả”. Một service analytics batch có thể dùng stack khác với request-serving JVM service. Nếu vẫn đạt identity, data, telemetry, deployment và support contract, cho phép khác biệt có thể là lựa chọn đúng.
+“Consistency” does not always mean “efficiency.” A batch analytics service may use a different stack from a request-serving JVM service. If it still satisfies identity, data, telemetry, deployment, and support contracts, permitting diversity may be the right choice.
 
-Mục tiêu không phải đồng nhất toàn bộ công nghệ; mục tiêu là **tương thích ở ranh giới và dễ vận hành ở quy mô tổ chức**.
+The goal is not uniform technology everywhere; the goal is **compatibility at boundaries and operability at organizational scale**.
 
-## 22. Thay đổi một contract đã có nhiều consumers
+## 22. Changing a Contract with Many Consumers
 
-Một runbook ngắn:
+A short runbook:
 
-1. **Inventory:** tìm tất cả consumer đã đăng ký hoặc có bằng chứng dùng thực tế, gồm external clients, async workers và batch.
-2. **Characterize:** phân biệt field bắt buộc, semantics, error handling, schema version, security/purpose.
-3. **Classify impact:** additive, behavior-changing, breaking hay security-sensitive.
-4. **Propose migration:** dual-format, versioned endpoint, schema evolution, feature flag hoặc adapter.
-5. **Agree rollout window:** provider và consumers chấp thuận kế hoạch, owner, deadline.
-6. **Automate compatibility:** provider/consumer tests và contract diff.
-7. **Deploy expand phase:** hỗ trợ cả hành vi cũ và mới; không cắt client chưa sẵn sàng.
-8. **Observe usage:** traffic theo version, consumer errors, DLQ, p99 và business outcomes.
-9. **Migrate consumers:** deploy từng nhóm theo thời hạn, có rollback.
-10. **Retire old contract:** chỉ khi đã có bằng chứng có thể bỏ, kể cả event lịch sử/replay.
-11. **Document decision:** cập nhật ADR, API docs, deprecation notice và owner.
+1. **Inventory:** locate all registered or observed consumers, including external clients, async workers, and batch jobs.
+2. **Characterize:** clarify required fields, semantics, error handling, schema versions, and security/purpose.
+3. **Classify impact:** additive, behavior-changing, breaking, or security-sensitive.
+4. **Propose migration:** dual-format, versioned endpoint, schema evolution, feature flag, or adapter.
+5. **Agree rollout window:** provider and consumers sign off on plan, owners, and deadlines.
+6. **Automate compatibility:** provider/consumer tests and contract diffs.
+7. **Deploy expand phase:** support both old and new behaviors; never cut off unready clients.
+8. **Observe usage:** traffic by version, consumer errors, DLQs, p99, and business outcomes.
+9. **Migrate consumers:** deploy team by team within deadlines, with rollbacks.
+10. **Retire old contract:** only with evidence it is safe to drop, including historical events/replay.
+11. **Document decision:** update ADRs, API docs, deprecation notices, and owners.
 
-Khi không biết tất cả consumer vì có event bus quá mở hoặc client không đăng ký, **đó là nợ quản trị contract cần sửa**; không mặc định không ai dùng field cũ.
+When you do not know all consumers because an event bus is too open or clients do not register, **that is contract-governance debt to fix**; never assume nobody uses the old field.
 
-### 22.1. Ví dụ đổi tiền tệ và đơn vị
+### 22.1. Example: Changing Currency and Units
 
-Payment API v1 trả amount=1000 theo minor units. Một team muốn đổi sang decimal amount=10.00 để “dễ đọc”. Nếu giữ tên field và endpoint, consumer có thể nhân/chia sai 100 lần.
+Payment API v1 returns `amount=1000` in minor units. A team wants to switch to decimal `amount=10.00` for “readability.” Keeping the same field name and endpoint could cause consumers to multiply or divide by 100 incorrectly.
 
-Thiết kế migration:
-- Giữ amountMinor ở API cũ.
-- Thêm field mới amountDecimal với type/semantics rõ nếu thực sự cần.
-- Version schema hoặc endpoint khi có breaking semantics.
-- Test trên currencies có số chữ số thập phân khác nhau.
-- Giữ compatibility window và giám sát consumer adoption.
-- Chỉ deprecate field cũ sau khi các client đã chuyển.
+Migration design:
+- Keep `amountMinor` in the old API.
+- Add a new `amountDecimal` field with clear type/semantics if truly needed.
+- Version the schema or endpoint when changing semantics breakingly.
+- Test across currencies with varying decimal places.
+- Maintain a compatibility window and monitor consumer adoption.
+- Deprecate the old field only after clients migrate.
 
-Đây là ví dụ minh họa rủi ro semantic, không phải khuyến nghị bắt mọi API thanh toán dùng một kiểu số duy nhất. Hợp đồng phải rõ cách biểu diễn tiền, làm tròn và nguồn dữ liệu.
+This illustrates semantic risk, not a mandate forcing every payment API to use one numeric representation. Contracts must clarify money representation, rounding, and source data.
 
-## 23. Khi các team xung đột mục tiêu
+## 23. When Teams Have Conflicting Goals
 
-### 23.1. Order muốn độ trễ thấp, Payment cần kiểm soát rủi ro
+### 23.1. Order Wants Low Latency; Payment Needs Risk Controls
 
-Order đề nghị Payment bỏ kiểm tra fraud để giảm 150 ms. Payment từ chối vì kiểm tra là ràng buộc bảo mật/nghiệp vụ. Đây không phải lỗi thiếu tự chủ của Order; đó là xung đột mục tiêu cần giải ở cấp business/risk owner.
+Order asks Payment to skip fraud checks to shave 150 ms. Payment refuses because checks are a security/business constraint. This is not a failure of Order's autonomy; it is a goal conflict resolved by business/risk owners.
 
-Hướng đúng:
-- Làm rõ SLO end-to-end.
-- Đo chi phí từng bước.
-- Tối ưu fraud implementation hoặc kiến trúc async nếu phù hợp.
-- Giữ điều kiện rủi ro bắt buộc.
-- Ghi quyết định về latency/correctness rõ ràng.
+Right approach:
+- Clarify the end-to-end SLO.
+- Measure cost per step.
+- Optimize fraud implementation or use async architecture where appropriate.
+- Preserve mandatory risk controls.
+- Document latency/correctness trade-offs explicitly.
 
-### 23.2. Analytics muốn mọi event chứa toàn bộ customer profile
+### 23.2. Analytics Wants Every Event to Carry the Full Customer Profile
 
-Analytics muốn giảm coupling và dễ làm báo cáo, nhưng full profile làm rộng phạm vi dữ liệu nhạy cảm. Product owner/data owner cần xác định trường được phép và use case. Có thể tạo view/aggregate/projection chuyên dụng thay vì nhét toàn bộ dữ liệu vào generic events.
+Analytics wants less coupling and easier reporting, yet full profiles widen exposure of sensitive data. Product/data owners must determine permitted fields and use cases. Dedicated views/aggregates/projections can be built instead of stuffing everything into generic events.
 
-### 23.3. Platform muốn mọi team dùng một runtime
+### 23.3. Platform Wants Every Team on One Runtime
 
-Platform có thể đưa ra lý do support cost, security patch và operational efficiency. Một nhóm có thể có workload đặc biệt cần runtime khác. Thay vì tranh luận theo sở thích, đánh giá:
-- Có đáp ứng identity/security/telemetry/deployment contract không?
-- Chi phí support và on-call tăng bao nhiêu?
-- Rủi ro chuỗi cung ứng và patch management?
-- Năng lực nhóm có đủ vận hành không?
-- Có phương án golden path mở rộng hoặc adapter không?
+Platform cites support costs, security patching, and operational efficiency. A team has a specialized workload needing another runtime. Rather than arguing preferences, evaluate:
+- Does it meet identity/security/telemetry/deployment contracts?
+- How much do support and on-call costs rise?
+- What are supply chain and patch management risks?
+- Does the team have capacity to operate it?
+- Is there a golden-path extension or adapter option?
 
-Chọn giải pháp dựa trên trade-off đã được ghi, có người chịu trách nhiệm.
+Pick a solution based on documented trade-offs with an accountable owner.
 
-## 24. Một tình huống microservices: tự chủ hay phá hợp đồng?
+## 24. Microservices Scenario: Autonomy or Breaking Contracts?
 
-Hệ thống có Order, Inventory và Notification:
+System includes Order, Inventory, and Notification:
 
 ~~~text
 Order Service
@@ -805,141 +805,141 @@ Order Service
         Notification Service
 ~~~
 
-Inventory Team thay đổi:
+Inventory Team makes changes:
 
-1. Đổi cách lưu reservation từ bảng SQL sang key-value store.
-2. Chuyển validation thành một module Java khác.
-3. Thay API từ trả reservationId sang chỉ trả boolean.
-4. Thay timeout kỳ vọng từ dưới 300 ms sang chờ 10 giây.
-5. Gộp lỗi OUT_OF_STOCK và TEMPORARY_FAILURE thành cùng status.
-6. Thêm tracing spans và metric mới theo chuẩn tổ chức.
+1. Switches reservation storage from SQL tables to a key-value store.
+2. Moves validation into a different Java module.
+3. Changes API from returning `reservationId` to returning only a boolean.
+4. Changes expected latency from under 300 ms to waiting 10 seconds.
+5. Merges `OUT_OF_STOCK` and `TEMPORARY_FAILURE` errors into the same status.
+6. Adds new tracing spans and metrics per organizational standards.
 
-Phân loại:
+Classification:
 
-| Thay đổi | Bản chất | Cách xử lý |
+| Change | Nature | How to handle |
 |---|---|---|
-| 1. Storage nội bộ | Tự chủ nếu không thay semantics, durability và policy | Review trong team, test đầy đủ |
-| 2. Refactor module | Cục bộ | Tự quyết |
-| 3. Response breaking | Hợp đồng liên team | Version/migration và consumer tests |
-| 4. Latency thay đổi lớn | Reliability contract | Phối hợp caller deadline/SLO |
-| 5. Error semantics thay đổi | Hợp đồng nghiệp vụ | Review và migration |
-| 6. Telemetry theo convention | Tương thích và hữu ích | Tự triển khai, kiểm automation |
+| 1. Internal storage | Autonomous if semantics, durability, and policy hold | Internal team review, thorough testing |
+| 2. Module refactor | Local | Decide autonomously |
+| 3. Breaking response | Cross-team contract | Versioning/migration and consumer tests |
+| 4. Major latency shift | Reliability contract | Coordinate caller deadlines/SLOs |
+| 5. Error semantics change | Business contract | Review and migration |
+| 6. Standard telemetry | Compatible and helpful | Implement autonomously, check automation |
 
-Nếu Inventory viện cớ “database của chúng tôi, muốn đổi gì cũng được” cho 3–5, họ đang bỏ qua hợp đồng. Nếu Order phản đối 1–2 chỉ vì thích SQL và Java package cũ, Order đang vượt quá ranh giới quyết định của mình.
+If Inventory claims “our database, we change what we want” for 3–5, they are ignoring contracts. If Order objects to 1–2 just because they like SQL and the old Java package layout, Order is overstepping its decision boundary.
 
-## 25. Tự chủ nhóm phải có cơ chế đo lường
+## 25. Team Autonomy Must Be Measured
 
-Chỉ đo số lần deploy/ngày có thể khuyến khích chia nhỏ release nhưng không nói nhóm có thực sự độc lập hoặc an toàn không.
+Measuring deploys/day alone may encourage splitting releases without revealing whether teams are truly independent or safe.
 
-### 25.1. Tín hiệu về tự chủ
+### 25.1. Autonomy Signals
 
-- Lead time từ ý tưởng đến release.
-- Tỷ lệ thay đổi cục bộ không cần phối hợp release.
-- Số team phải tham gia một feature thông thường.
-- Số blocker kéo dài do chờ review API/platform.
-- Thời gian tạo service mới bằng self-service.
-- Số thao tác thủ công để deploy/rollback.
-- Developer cognitive load và mức hài lòng với golden path.
-- Số service có owner, runbook và SLO rõ ràng.
+- Lead time from idea to release.
+- Ratio of local changes needing no coordinated release.
+- Number of teams involved in a typical feature.
+- Long-running blockers waiting on API/platform reviews.
+- Time to spin up a new service via self-service.
+- Number of manual steps to deploy/roll back.
+- Developer cognitive load and satisfaction with golden paths.
+- Number of services with clear owners, runbooks, and SLOs.
 
-### 25.2. Tín hiệu về tuân thủ hợp đồng
+### 25.2. Contract Compliance Signals
 
-- Breaking API/event changes bị phát hiện trước deploy.
+- Breaking API/event changes caught before deploy.
 - Consumer contract test failures.
-- Số incident do schema/semantics không tương thích.
-- Tỷ lệ service hỗ trợ trace context và log metadata.
+- Incidents caused by schema/semantic incompatibility.
+- Percentage of services supporting trace context and log metadata.
 - Auth/secret/data policy violations.
-- Số dependency bị overload do retry/quota không tuân thủ.
-- Mức độ đầy đủ ownership/DRI của public contracts.
-- Số ngoại lệ hết hạn hoặc không có người chịu trách nhiệm.
-- Số rollout phải rollback vì integration errors.
-- Độ trễ deprecation/migration của hợp đồng cũ.
+- Dependencies overloaded due to non-compliant retries/quotas.
+- Completeness of public contract ownership/DRIs.
+- Expired or ownerless exceptions.
+- Rollouts rolled back due to integration errors.
+- Lag in deprecating/migrating old contracts.
 
-### 25.3. Cẩn thận khi dùng chỉ số
+### 25.3. Caution When Using Metrics
 
-Metrics không nên trở thành bảng xếp hạng team thuần túy. Một nhóm sở hữu Payment có nhiều ràng buộc pháp lý và rủi ro hơn nhóm sở hữu giao diện nội bộ; tốc độ deploy không so sánh một-một.
+Metrics must not become raw team leaderboards. A team owning Payment carries stricter legal constraints and risk than an internal UI team; deploy speeds are not one-to-one comparable.
 
-Nên dùng metric để tìm **nút thắt tổ chức và chất lượng hợp đồng**, ví dụ “95% thay đổi API chờ một người duyệt vì không có automation” hoặc “số incident do event schema tăng sau khi bỏ contract tests”.
+Use metrics to pinpoint **organizational bottlenecks and contract quality**, such as “95% of API changes wait on one reviewer due to missing automation” or “event-schema incidents spiked after skipping contract tests.”
 
-## 26. Những anti-pattern phổ biến
+## 26. Common Anti-Patterns
 
-**“You build it, you own it” nhưng không hỗ trợ vận hành.** Team bị giao on-call mà không có observability, rollback hoặc quyền hạ tầng. Quyền sở hữu cần đi với năng lực và quyền thực tế.
+**“You build it, you own it” without operational support.** Teams get paged without observability, rollback, or infrastructure rights. Ownership requires real capability and authority.
 
-**“Mỗi team một framework bất kỳ, không cần telemetry chung.”** Integration và incident trở nên đắt đỏ. Cho phép công nghệ khác nhau nhưng vẫn có interoperability và operations contract.
+**“Every team picks any framework, no shared telemetry needed.”** Integration and incidents become expensive. Allow tech diversity while enforcing interoperability and operations contracts.
 
-**“Cùng một thư viện domain cho tất cả.”** Refactor một class buộc mọi service nâng version; coupling chuyển từ API sang build-time dependency.
+**“One shared domain library for everyone.”** Refactoring one class forces every service to bump versions; coupling shifts from APIs to build-time dependencies.
 
-**“Ai là owner service thì được sửa API mà không hỏi ai.”** Service ownership không xóa quyền lợi của consumers đang phụ thuộc contract.
+**“Whoever owns the service can edit its API without asking anyone.”** Service ownership does not erase the rights of consumers depending on published contracts.
 
-**“Cứ thêm field là không breaking.”** Có thể lộ dữ liệu nhạy cảm, vượt payload limit hoặc client strict parser lỗi. Cần test và đánh giá semantics.
+**“Adding a field is never breaking.”** It can expose sensitive data, exceed payload limits, or break strict parsers. Test and evaluate semantics.
 
-**“Microservices nên share DB để query tiện.”** Schema ownership bị phá và migration có thể làm hỏng team khác. Chỉ dùng ngoại lệ có thời hạn khi cần.
+**“Microservices should share a DB for convenient queries.”** Breaks schema ownership and migrations can break other teams. Use time-boxed exceptions only when unavoidable.
 
-**“Mọi quyết định phải qua architecture board.”** Team không thể tự làm thay đổi cục bộ, backlog phê duyệt tăng. Dùng guardrails và automation thay gate thủ công.
+**“Every decision must go through the architecture board.”** Teams cannot execute local changes, approval backlogs grow. Use guardrails and automation instead of manual gates.
 
-**“Không cần chuẩn chung vì team giỏi tự biết.”** Mỗi nhóm có assumptions riêng về token, timeout, retries, retention và incident; rủi ro hệ thống tăng.
+**“No shared standards needed because smart teams know what to do.”** Each team invents conflicting assumptions on tokens, timeouts, retries, retention, and incidents; systemic risk rises.
 
-**“Bắt mọi team dùng một JSON error shape là đủ.”** Error semantics, retryability, idempotency và observability cũng là contract.
+**“Forcing every team to use one JSON error shape is enough.”** Error semantics, retryability, idempotency, and observability are also contracts.
 
-**“Chỉ cần OpenAPI compile.”** Schema có thể giống nhưng cách tính tiền, thời điểm trạng thái và failure behavior đổi. Cần semantic contract tests và review.
+**“OpenAPI compiles, so we are good.”** Schemas may look identical while money math, state timing, and failure behavior change. Use semantic contract tests and reviews.
 
-**“Mỗi team chịu trách nhiệm SLO của mình là đủ.”** Business workflow qua nhiều service có thể thất bại dù dashboard cục bộ đạt mục tiêu.
+**“Each team hitting its own SLO is enough.”** Multi-service business workflows can fail while local dashboards look green.
 
-**“Nếu người dùng khác đã subscribe event thì đó là vấn đề của họ.”** Producer cần có nghĩa vụ compatibility và deprecation theo hợp đồng.
+**“If others subscribed to our event, that is their problem.”** Producers owe compatibility and deprecation per contract.
 
-**“Tách API version là có thể xóa ngay version cũ.”** Consumer migration, replay lịch sử và external clients có thể còn tồn tại. Cần inventory, window và telemetry.
+**“Adding a new API version lets us delete the old one immediately.”** Consumer migrations, historical replays, and external clients may still exist. Maintain inventories, windows, and telemetry.
 
-**“Ngoại lệ là dấu hiệu governance thất bại.”** Ngoại lệ có chủ, điều kiện và review có thể hợp lý; ngoại lệ vô hạn, không được ghi nhận mới nguy hiểm.
+**“Exceptions prove governance failed.”** Owned, bounded, reviewed exceptions can be sensible; unrecorded, eternal exceptions are dangerous.
 
-**“Golden path bắt buộc mọi thứ, kể cả lựa chọn cục bộ.”** Platform biến thành bottleneck và team mất trách nhiệm. Chuẩn hóa ranh giới có lợi ích thật, không chuẩn hóa theo sở thích.
+**“Golden path mandates everything, even local choices.”** Platform turns into a bottleneck and teams lose ownership. Standardize boundaries with real payoff, not personal preferences.
 
-**“Consensus cho mọi thứ.”** Không có decision owner, mọi RFC kéo dài vô hạn. Cần scope, deadline và escalation.
+**“Consensus for everything.”** Without a decision owner, RFCs drag forever. Establish scope, deadlines, and escalations.
 
-## 27. Kịch bản thiết kế: 12 team cùng xây nền tảng thương mại
+## 27. Design Scenario: 12 Teams Building a Commerce Platform
 
-Giả sử một tổ chức có các nhóm:
+Suppose an organization has teams:
 - Identity, Customer, Catalog, Inventory, Cart, Order, Payment, Fulfillment, Notification, Analytics, Platform, Security.
-- Mỗi nhóm có quyền deploy service của mình.
-- API Gateway chung.
-- Kafka để phát domain events.
-- Customer data có thông tin cá nhân nhạy cảm.
-- Payment có quota và semantics idempotency nghiêm ngặt.
-- Platform cung cấp Kubernetes, telemetry và CI/CD.
+- Each team has authority to deploy its own services.
+- Shared API Gateway.
+- Kafka for publishing domain events.
+- Customer data contains sensitive personal info.
+- Payment has strict quotas and idempotency semantics.
+- Platform provides Kubernetes, telemetry, and CI/CD.
 
-Sau sáu tháng xuất hiện:
-1. Hai team dùng cùng field status nhưng nghĩa khác nhau.
-2. Inventory đổi event schema khiến Fulfillment DLQ tăng.
-3. Một team tăng retry 5 lần và làm Payment timeout cả cụm.
-4. Ba service không có trace context, incident khó xác định.
-5. Catalog muốn dùng công nghệ runtime khác template.
-6. Analytics subscribe mọi topic để thu raw payload.
-7. Platform yêu cầu mọi PR đều chờ approval thủ công.
-8. Một external API còn client dùng contract cũ nhưng team muốn xóa ngay.
+After six months, issues emerge:
+1. Two teams use the same `status` field with different meanings.
+2. Inventory changes an event schema, causing Fulfillment's DLQ to spike.
+3. One team bumps retries to 5x and times out the entire Payment cluster.
+4. Three services emit no trace context, making incidents hard to diagnose.
+5. Catalog wants a runtime stack different from the template.
+6. Analytics subscribes to every topic to collect raw payloads.
+7. Platform requires manual approval on every PR.
+8. An external API still has clients on an old contract, yet the team wants to delete it immediately.
 
-### 27.1. Câu hỏi
+### 27.1. Questions
 
-1. Vấn đề nào là quyết định cục bộ, vấn đề nào là phá hợp đồng?
-2. Nên đặt owner và cách versioning cho API/event ở đâu?
-3. Cần policy gì cho retry, SLO, quota, identity và data sharing?
-4. Làm thế nào để Catalog chọn runtime khác mà vẫn vận hành được?
-5. Cách thay approval thủ công bằng fitness functions mà không hạ chuẩn?
-6. External API migration cần lộ trình gì để không bắt mọi client cùng deploy?
-7. Làm thế nào đo tổ chức vừa tự chủ vừa tránh incident liên team?
+1. Which issues are local decisions, and which are contract violations?
+2. Where should owners and versioning be assigned for APIs/events?
+3. What policies are needed for retries, SLOs, quotas, identity, and data sharing?
+4. How can Catalog choose another runtime while staying operable?
+5. How can manual approvals be replaced with fitness functions without lowering standards?
+6. What migration path avoids forcing all external API clients to deploy together?
+7. How do you measure both team autonomy and cross-team incident prevention?
 
-### 27.2. Định hướng giải
+### 27.2. Direction for Solutions
 
-- Định nghĩa event/domain semantics ở ranh giới, tách bounded contexts thay vì dùng một enum status khắp nơi.
-- Producer chịu trách nhiệm compatibility của event; consumer có contract tests và observability, thay đổi breaking cần migration.
-- Shared quota/retry/deadline policy và per-service SLO rõ, không để một caller tự nhân tải vào Payment.
-- Identity/data classification là guardrail chung; Analytics chỉ nhận fields và purposes được phép.
-- Catalog có thể dùng runtime khác sau khi chứng minh compliance với build, security, telemetry và support contract, với exception nếu cần.
-- Platform xây CI policies, contract checks, templates và self-service; review thủ công tập trung các ngoại lệ thực sự.
-- API cũ đi qua expand → migrate → contract, có usage telemetry và thông báo.
-- Đo lead time, independent deploy rate, contract-related incidents, test coverage của boundary, reliability và số ngoại lệ chưa được xử lý.
+- Define event/domain semantics at boundaries, separating bounded contexts rather than reusing one `status` enum everywhere.
+- Producers own event compatibility; consumers maintain contract tests and observability; breaking changes require migrations.
+- Enforce shared quota/retry/deadline policies and clear per-service SLOs so no single caller amplifies load onto Payment.
+- Identity/data classification are shared guardrails; Analytics receives only permitted fields and purposes.
+- Catalog can adopt another runtime after proving compliance with build, security, telemetry, and support contracts, via an exception if needed.
+- Platform builds CI policies, contract checks, templates, and self-service; manual reviews focus on genuine exceptions.
+- Old APIs go through expand → migrate → contract with usage telemetry and notices.
+- Track lead time, independent deploy rate, contract-related incidents, boundary test coverage, reliability, and unresolved exceptions.
 
-## 28. Quy trình nhẹ cho một thay đổi cục bộ
+## 28. Lightweight Process for a Local Change
 
-Một thay đổi thuần nội bộ có thể:
+A purely internal change can follow:
 
 ~~~text
 Developer proposes implementation change
@@ -954,14 +954,14 @@ Contract/security/platform checks pass
 Canary or direct rollout per risk
           |
           v
-Observe SLO and rollback if needed
+Observe SLO and roll back if needed
 ~~~
 
-Không cần liên hệ tất cả team cho một index mới nếu không ảnh hưởng contract. Nhưng **chính team sở hữu service vẫn chịu trách nhiệm** khi query tối ưu sai gây lock contention lên DB chia sẻ. Local decision không đồng nghĩa không có externalities; khi phát hiện tác động chung, phải điều chỉnh ngân sách và phối hợp.
+No need to contact every team for a new index if contracts are unaffected. Yet **the owning team remains accountable** if a poorly optimized query causes lock contention on a shared DB. Local decisions do not exclude externalities; when shared impacts surface, adjust budgets and coordinate.
 
-## 29. Quy trình cho thay đổi liên team
+## 29. Process for a Cross-Team Change
 
-Một thay đổi public contract có thể:
+A public contract change can follow:
 
 ~~~text
 Identify affected consumers
@@ -991,43 +991,43 @@ Contract old version only when safe
 Update docs/ADR/ownership
 ~~~
 
-Bản đề xuất nên ngắn và có thông tin cần quyết: **what changes, why, who breaks, how to migrate, when to remove, how to rollback**.
+Proposals should stay concise and answer what is needed to decide: **what changes, why, who breaks, how to migrate, when to remove, how to roll back**.
 
-### 29.1. Dùng deadline cho review, không cho correctness
+### 29.1. Use Deadlines for Reviews, Not for Correctness
 
-Một thời hạn phản hồi giúp RFC không bị treo vì không ai trả lời. Nhưng hết hạn phản hồi không tự biến breaking change thành an toàn. Khi còn consumer chưa sẵn sàng, phải giữ compatibility hoặc có cơ chế điều phối/rủi ro được phê duyệt, thay vì xóa API theo lịch bất kể hậu quả.
+A response deadline keeps RFCs from hanging forever without replies. Yet an expired review timer does not automatically make a breaking change safe. When consumers are still unready, preserve compatibility or follow an approved coordination/risk process rather than deleting APIs on schedule regardless of fallout.
 
-## 30. Checklist ranh giới tự chủ và hợp đồng chung
+## 30. Checklist for Team Autonomy and Shared Contracts
 
-Trước khi một team đổi service hoặc công bố service mới, xác nhận:
+Before a team changes a service or publishes a new one, confirm:
 
-1. **Owner:** service, API, event, data asset và SLO có owner/DRI rõ?
-2. **Domain:** bounded context và semantics được mô tả, tránh dùng shared entity tùy tiện?
-3. **Scope:** thay đổi là cục bộ hay có ảnh hưởng consumer, platform, policy?
-4. **API:** OpenAPI/protobuf/schema, error codes, pagination và idempotency có được công bố?
-5. **Events:** event semantics, version, ordering, duplicate/replay, retention có rõ?
-6. **Compatibility:** các tổ hợp old/new producer/consumer có được test theo rollout?
-7. **Data:** classification, purpose, minimization, retention, deletion và quyền export được bảo vệ?
-8. **Identity:** authentication, authorization, tenant isolation và secret management đáp ứng guardrails?
-9. **Reliability:** SLO, timeout, deadline, retry budget, rate/concurrency limits và fallback có thỏa thuận?
-10. **Observability:** trace propagation, structured logs, redaction, metrics, alerts và runbooks đủ?
-11. **Deployment:** readiness, liveness, graceful shutdown, migration, canary và rollback?
-12. **Ownership lifecycle:** consumer inventory, deprecation, escalation và incident coordination?
-13. **Decision record:** thay đổi lớn có ADR/RFC với trade-off, owner và ngày review?
-14. **Automation:** contract diff, consumer tests và policy checks chạy trong CI/CD?
-15. **Exception:** nếu đi ngoài chuẩn, có điều kiện, người phê duyệt và thời hạn rõ?
-16. **Capacity:** thay đổi có ảnh hưởng quota, shared DB, broker, retries hoặc failure domain?
-17. **Cognitive load:** team có đủ năng lực vận hành quyết định của mình không?
-18. **Feedback loop:** sau deploy có metric xác minh contract/SLO và khả năng rollback?
-19. **Contract discoverability:** người dùng của API/event có tìm được docs, owner, changelog và support?
-20. **Business outcome:** quyết định giúp sản phẩm nhanh hơn mà không phá tính đúng và an toàn của hệ thống?
+1. **Owner:** Do the service, API, event, data asset, and SLO have clear owners/DRIs?
+2. **Domain:** Are bounded contexts and semantics described, avoiding arbitrary shared entities?
+3. **Scope:** Is the change local or does it impact consumers, platform, or policies?
+4. **API:** Are OpenAPI/protobuf/schemas, error codes, pagination, and idempotency published?
+5. **Events:** Are event semantics, versions, ordering, duplicates/replay, and retention clear?
+6. **Compatibility:** Are old/new producer/consumer combinations tested for rollout?
+7. **Data:** Are classification, purpose, minimization, retention, deletion, and export controls protected?
+8. **Identity:** Do authentication, authorization, tenant isolation, and secret management satisfy guardrails?
+9. **Reliability:** Are SLOs, timeouts, deadlines, retry budgets, rate/concurrency limits, and fallbacks agreed?
+10. **Observability:** Are trace propagation, structured logs, redaction, metrics, alerts, and runbooks adequate?
+11. **Deployment:** Are readiness, liveness, graceful shutdown, migrations, canaries, and rollbacks ready?
+12. **Ownership lifecycle:** Are consumer inventory, deprecation, escalation, and incident coordination set?
+13. **Decision record:** Do major changes have an ADR/RFC with trade-offs, owner, and review date?
+14. **Automation:** Do contract diffs, consumer tests, and policy checks run in CI/CD?
+15. **Exceptions:** If deviating from standards, are conditions, approver, and expiration clear?
+16. **Capacity:** Does the change affect quotas, shared DBs, brokers, retries, or failure domains?
+17. **Cognitive load:** Does the team have capacity to operate its own decisions?
+18. **Feedback loop:** After deploy, are metrics verifying contracts/SLOs and rollback readiness?
+19. **Contract discoverability:** Can API/event users find docs, owners, changelogs, and support?
+20. **Business outcome:** Does the decision help the product move faster without breaking system correctness and safety?
 
-## 31. Ghi nhớ cốt lõi
+## 31. Core Takeaways
 
-- **Tự chủ nhóm là quyền ra quyết định trong ranh giới sở hữu, đi cùng trách nhiệm về kết quả.** Nó không phải giấy phép phá API, event, security, data hoặc reliability contract.
-- **Chuẩn hóa những gì cần tương thích và an toàn ở ranh giới; để tự do các chi tiết nội bộ có thể thay đổi độc lập.** Cách làm này giảm coupling mà vẫn cho phép đổi mới.
-- **Hợp đồng chung phải chứa cả semantics, lỗi, timeout, retries, versioning, privacy và ownership**, không chỉ kiểu JSON.
-- **Breaking change cần migration có kế hoạch**, ưu tiên expand-and-contract, contract tests và usage telemetry thay vì lockstep deployment.
-- **Shared guardrails nên dễ thực thi qua golden path và CI/CD**, chỉ đưa ngoại lệ/ảnh hưởng thật tới review thủ công.
-- **Platform team là người cung cấp năng lực self-service; các team nghiệp vụ vẫn sở hữu domain, service và on-call.**
-- **Không có governance là hỗn loạn; quá nhiều governance là đình trệ.** Mục tiêu là quy tắc tối thiểu, rõ ràng và có thể kiểm chứng giúp toàn tổ chức thay đổi độc lập mà hệ thống vẫn ổn định.
+- **Team autonomy is decision authority within owned boundaries, paired with accountability for outcomes.** It is not a license to break API, event, security, data, or reliability contracts.
+- **Standardize what must stay compatible and safe at boundaries; leave internal details free to evolve independently.** This lowers coupling while enabling innovation.
+- **Shared contracts must cover semantics, errors, timeouts, retries, versioning, privacy, and ownership**, not merely JSON shapes.
+- **Breaking changes require planned migrations**, favoring expand-and-contract, contract tests, and usage telemetry over lockstep deployments.
+- **Shared guardrails should be easy to comply with via golden paths and CI/CD**, escalating only genuine exceptions/impacts to manual review.
+- **Platform teams provide self-service capabilities; business teams still own domains, services, and on-call.**
+- **Zero governance is chaos; excessive governance is gridlock.** Aim for minimal, clear, verifiable rules that let the entire organization change independently while keeping the system stable.

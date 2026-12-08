@@ -1,14 +1,14 @@
-# Nguồn lạnh: dữ liệu và tác vụ được tạo theo từng đăng ký
+# Cold Publishers: Data and Tasks Created per Subscription
 
-Trong module `REACTIVE_PROGRAMMING`, ta học cách tổ chức các luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một khái niệm nền tảng khi làm việc với các luồng đó là **nguồn lạnh** (*cold publisher*): nguồn bắt đầu phát dữ liệu khi có subscriber và mỗi subscription thường nhận một lần thực thi độc lập của nguồn.
+In the `REACTIVE_PROGRAMMING` module, we learn how to organize asynchronous event streams according to the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. A foundational concept when working with such streams is the **cold publisher**: a source that begins emitting data when a subscriber subscribes, and each subscription typically receives an independent execution of the source.
 
-Đặc tính này phù hợp với những tác vụ như đọc một bản ghi, gọi dịch vụ từ xa, duyệt một tập dữ liệu hoặc tính toán kết quả theo yêu cầu của từng người tiêu thụ. Tuy nhiên, cần phân biệt hai câu hỏi: nguồn có phát dữ liệu độc lập cho từng subscription hay không, và phép tính tạo ra dữ liệu được thực hiện ở thời điểm lắp ráp hay lúc subscription bắt đầu. Hai đặc tính này liên quan nhưng không đồng nghĩa.
+This characteristic fits tasks such as reading a record, calling a remote service, iterating over a dataset, or computing a result on demand for each consumer. However, it is important to distinguish two questions: whether the source emits data independently for each subscription, and whether the computation that produces the data runs at assembly time or when the subscription starts. These two properties are related, but they are not synonymous.
 
-## 1. Nguồn lạnh hoạt động như thế nào?
+## 1. How Does a Cold Publisher Work?
 
-Với một nguồn lạnh, việc tạo Publisher thường chỉ mô tả công việc cần làm. Khi subscriber đăng ký, nguồn bắt đầu thực thi và phát các tín hiệu theo hợp đồng Reactive Streams. Nếu có subscriber thứ hai, nguồn thực hiện một subscription khác; subscriber đó nhận chuỗi tín hiệu riêng của mình.
+With a cold publisher, creating the Publisher usually only describes the work to be done. When a subscriber subscribes, the source starts executing and emits signals according to the Reactive Streams contract. If a second subscriber joins, the source performs another subscription; that subscriber receives its own sequence of signals.
 
-Ví dụ, `Flux.range(1, 3)` mô tả một luồng gồm ba số. Mỗi subscriber nhận một chuỗi `1, 2, 3`:
+For example, `Flux.range(1, 3)` describes a stream of three numbers. Each subscriber receives a sequence `1, 2, 3`:
 
 ```java
 Flux<Integer> numbers = Flux.range(1, 3);
@@ -17,7 +17,7 @@ numbers.subscribe(value -> System.out.println("A: " + value));
 numbers.subscribe(value -> System.out.println("B: " + value));
 ```
 
-Kết quả quan sát được có dạng:
+The observed output looks like:
 
 ```text
 A: 1
@@ -28,45 +28,45 @@ B: 2
 B: 3
 ```
 
-Mỗi subscriber có subscription và demand riêng. Subscriber A tiêu thụ luồng của A; subscriber B bắt đầu một lượt tiêu thụ khác. Một subscription kết thúc hoặc bị hủy không tự động kết thúc subscription còn lại.
+Each subscriber has its own subscription and demand. Subscriber A consumes A's stream; subscriber B starts another consumption run. One subscription completing or being cancelled does not automatically terminate the other subscription.
 
 ```mermaid
 flowchart TD
     P[Cold Publisher: Flux.range(1, 3)] --> S1[Subscription A]
     P --> S2[Subscription B]
-    S1 --> A1[A nhận 1, 2, 3]
-    S2 --> B1[B nhận 1, 2, 3]
+    S1 --> A1[A receives 1, 2, 3]
+    S2 --> B1[B receives 1, 2, 3]
 ```
 
-Đây là cách hiểu về tính độc lập ở mức subscription. Nó không có nghĩa mọi đối tượng Java liên quan đều được sao chép sâu. Nếu Publisher giữ một tham chiếu đến collection có thể thay đổi, các subscription có thể đọc cùng collection đó ở những thời điểm khác nhau.
+This is how subscription-level independence should be understood. It does not mean every related Java object is deep-copied. If a Publisher holds a reference to a mutable collection, different subscriptions may read that same collection at different times.
 
-## 2. Những nguồn lạnh thường gặp trong Reactor
+## 2. Common Cold Publishers in Reactor
 
-Reactor cung cấp nhiều cách tạo nguồn lạnh. Mỗi cách phù hợp với một kiểu dữ liệu hoặc tác vụ khác nhau.
+Reactor provides several ways to create cold publishers. Each suits a different kind of data or task.
 
-| API | Mục đích | Hành vi chính |
+| API | Purpose | Main Behavior |
 |---|---|---|
-| `Mono.just(value)` | Phát một giá trị đã có | Giữ giá trị khi lắp ráp; mỗi subscription phát giá trị đó |
-| `Flux.just(a, b, c)` | Phát một số giá trị đã có | Giữ các tham chiếu đầu vào khi lắp ráp; mỗi subscription phát lại chuỗi |
-| `Flux.range(start, count)` | Phát một dãy số | Tạo chuỗi số cho từng subscription |
-| `Flux.fromIterable(iterable)` | Phát các phần tử từ `Iterable` | Mỗi subscription duyệt nguồn iterable |
-| `Mono.fromSupplier(supplier)` | Tạo tối đa một giá trị bằng supplier | Gọi supplier theo subscription; `null` được xem như không có giá trị |
-| `Mono.fromCallable(callable)` | Bọc tác vụ đồng bộ có thể ném lỗi | Thực thi callable theo subscription; ngoại lệ được truyền thành `onError` |
-| `Mono.defer(factory)` / `Flux.defer(factory)` | Tạo Publisher theo từng subscription | Gọi factory khi có subscription và đăng ký vào Publisher được trả về |
+| `Mono.just(value)` | Emit an already available value | Captures the value at assembly time; each subscription emits that value |
+| `Flux.just(a, b, c)` | Emit several already available values | Captures the input references at assembly time; each subscription replays the sequence |
+| `Flux.range(start, count)` | Emit a range of numbers | Generates the number sequence per subscription |
+| `Flux.fromIterable(iterable)` | Emit elements from an `Iterable` | Each subscription iterates over the iterable source |
+| `Mono.fromSupplier(supplier)` | Produce at most one value using a supplier | Invokes the supplier per subscription; `null` is treated as no value |
+| `Mono.fromCallable(callable)` | Wrap a synchronous task that may throw | Executes the callable per subscription; exceptions are propagated as `onError` |
+| `Mono.defer(factory)` / `Flux.defer(factory)` | Create a Publisher per subscription | Invokes the factory on subscription and subscribes to the returned Publisher |
 
-`just`, `range` và `fromIterable` hữu ích khi đã có dữ liệu hoặc cấu trúc dữ liệu để phát. `fromCallable` và `fromSupplier` phù hợp khi cần trì hoãn một phép tính trả về một giá trị. `defer` phù hợp khi cần tạo cả Publisher mới theo từng subscription, chẳng hạn chọn nguồn dựa trên trạng thái tại thời điểm đăng ký.
+`just`, `range`, and `fromIterable` are useful when you already have data or a data structure to emit. `fromCallable` and `fromSupplier` fit when you need to defer a computation returning a single value. `defer` fits when you need to create a whole new Publisher per subscription, such as choosing a source based on state at subscription time.
 
-## 3. Lắp ráp Publisher không nhất thiết là thực thi tác vụ
+## 3. Assembling a Publisher Does Not Necessarily Defer Task Execution
 
-Một nhầm lẫn thường gặp là cho rằng mọi biểu thức nằm trong `Mono.just(...)` đều được trì hoãn. Java đánh giá đối số trước khi gọi phương thức, vì vậy biểu thức tạo giá trị chạy ngay khi lắp ráp Publisher:
+A common misconception is assuming that any expression placed inside `Mono.just(...)` is deferred. Java evaluates arguments before invoking a method, so the expression producing the value runs immediately when the Publisher is assembled:
 
 ```java
 Mono<Account> account = Mono.just(repository.loadAccount(accountId));
 ```
 
-`repository.loadAccount(accountId)` chạy ngay tại dòng trên. `Mono.just` giữ kết quả đã có và phát giá trị đó cho mỗi subscriber. Publisher có thể phát theo subscription, nhưng tác vụ truy vấn đã hoàn thành trước khi subscriber đăng ký.
+`repository.loadAccount(accountId)` runs immediately on the line above. `Mono.just` holds the already obtained result and emits that value to each subscriber. The Publisher may emit per subscription, but the query task already completed before any subscriber subscribed.
 
-Để trì hoãn tác vụ đến lúc subscription, hãy dùng `fromCallable`:
+To defer the task until subscription time, use `fromCallable`:
 
 ```java
 Mono<Account> account = Mono.fromCallable(
@@ -74,9 +74,9 @@ Mono<Account> account = Mono.fromCallable(
 );
 ```
 
-Với cách này, lời gọi repository nằm bên trong callable và được thực hiện khi subscription tiêu thụ nguồn. Nếu hai subscriber đăng ký, callable được thực hiện cho từng subscription. Nếu callable ném ngoại lệ, Reactor truyền lỗi xuống subscriber qua `onError`.
+With this approach, the repository call lives inside the callable and executes when a subscription consumes the source. If two subscribers subscribe, the callable executes for each subscription. If the callable throws an exception, Reactor propagates the error downstream to the subscriber via `onError`.
 
-Có thể dùng `defer` nếu cần trì hoãn việc tạo Publisher:
+You can use `defer` if you need to defer creating the Publisher itself:
 
 ```java
 Mono<Account> account = Mono.defer(
@@ -84,24 +84,24 @@ Mono<Account> account = Mono.defer(
 );
 ```
 
-Supplier truyền cho `defer` chạy theo từng subscription. Mỗi lần chạy, nó gọi repository rồi tạo một `Mono` mới. Nếu lời gọi repository ném ngoại lệ trong supplier, Reactor chuyển ngoại lệ thành tín hiệu lỗi của subscription tương ứng.
+The supplier passed to `defer` runs per subscription. Each time it runs, it calls the repository and then creates a new `Mono`. If the repository call throws an exception inside the supplier, Reactor turns the exception into an error signal for that corresponding subscription.
 
-Hai cách `fromCallable` và `defer` đều có thể tạo hành vi thực thi theo subscription, nhưng khác mục đích: `fromCallable` bọc một tác vụ trả về giá trị; `defer` trì hoãn việc chọn hoặc tạo Publisher. Nếu tác vụ trả về một Publisher, có thể dùng `Mono.defer` hoặc `Flux.defer` để tránh tạo nguồn quá sớm.
+Both `fromCallable` and `defer` can produce per-subscription execution behavior, but they serve different purposes: `fromCallable` wraps a task that returns a value; `defer` defers selecting or creating a Publisher. If the task returns a Publisher, you can use `Mono.defer` or `Flux.defer` to avoid creating the source too early.
 
-## 4. Nguồn lạnh không có nghĩa dữ liệu luôn mới
+## 4. Cold Does Not Mean Data Is Always Fresh
 
-Nguồn lạnh mô tả cách Publisher tương tác với subscription. Nó không bảo đảm rằng giá trị phát ra luôn là một bản sao mới hoặc được tính toán lại.
+Cold describes how a Publisher interacts with subscriptions. It does not guarantee that emitted values are always fresh copies or recomputed.
 
-Ví dụ:
+For example:
 
 ```java
 Account sharedAccount = repository.loadAccount(accountId);
 Mono<Account> account = Mono.just(sharedAccount);
 ```
 
-Truy vấn chạy một lần khi lắp ráp. Mỗi subscription nhận cùng tham chiếu `sharedAccount`. Nếu `Account` là đối tượng mutable, subscriber này có thể quan sát thay đổi do subscriber hoặc thành phần khác thực hiện trên cùng đối tượng.
+The query runs once at assembly time. Every subscription receives the same `sharedAccount` reference. If `Account` is a mutable object, one subscriber can observe mutations performed by another subscriber or another component on the same object.
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 Mono<Account> account = Mono.fromCallable(
@@ -109,22 +109,22 @@ Mono<Account> account = Mono.fromCallable(
 );
 ```
 
-Mỗi subscription gọi repository lại. Kết quả có thể là những đối tượng khác nhau và dữ liệu có thể khác nhau nếu trạng thái lưu trữ đã thay đổi. Tuy nhiên, điều đó còn phụ thuộc repository và nguồn dữ liệu; Reactor không tự bảo đảm snapshot nhất quán hoặc tạo bản sao sâu.
+Each subscription calls the repository again. Results may be distinct objects and data may differ if the underlying storage state has changed. However, that still depends on the repository and data source; Reactor does not automatically guarantee a consistent snapshot or create deep copies.
 
-Với `Flux.fromIterable`, mỗi subscription duyệt iterable. Nếu iterable là một collection dùng chung và collection bị sửa giữa các lần đăng ký, subscription sau có thể thấy nội dung mới. Nếu cần snapshot ổn định, hãy tạo snapshot rõ ràng, chẳng hạn sao chép collection trước khi tạo Publisher hoặc tạo collection bên trong `defer` theo yêu cầu nghiệp vụ.
+With `Flux.fromIterable`, each subscription iterates over the iterable. If the iterable is a shared collection and the collection is modified between subscriptions, a later subscription may see the updated contents. If you need a stable snapshot, create the snapshot explicitly—for instance, copy the collection before creating the Publisher or build the collection inside `defer` according to business requirements.
 
-| Cách tạo nguồn | Khi nào tác vụ tạo dữ liệu chạy? | Mỗi subscription nhận gì? |
+| Creation Style | When Does Data-Producing Work Run? | What Does Each Subscription Receive? |
 |---|---|---|
-| `Mono.just(load())` | Khi lắp ráp | Cùng giá trị đã tính trước |
-| `Mono.fromCallable(this::load)` | Khi subscription tiêu thụ nguồn | Kết quả của lần gọi riêng |
-| `Mono.defer(() -> Mono.just(load()))` | Khi factory chạy theo subscription | Publisher mới chứa kết quả lần gọi đó |
-| `Mono.just(existingMutableObject)` | Không có phép tạo lại đối tượng | Cùng tham chiếu đối tượng |
+| `Mono.just(load())` | At assembly time | The same precomputed value |
+| `Mono.fromCallable(this::load)` | When a subscription consumes the source | The result of its own invocation |
+| `Mono.defer(() -> Mono.just(load()))` | When the factory runs per subscription | A new Publisher holding that call's result |
+| `Mono.just(existingMutableObject)` | No object recreation | The same object reference |
 
-Vì vậy, khi thiết kế nguồn lạnh, hãy xác định cả vòng đời của Publisher lẫn vòng đời của dữ liệu mà Publisher giữ hoặc tạo.
+Therefore, when designing a cold publisher, define both the lifecycle of the Publisher and the lifecycle of the data it holds or creates.
 
-## 5. Ví dụ: đếm số lần thực thi
+## 5. Example: Counting Executions
 
-Một bộ đếm giúp quan sát rõ một tác vụ được thực thi một lần cho mỗi subscription:
+A counter clearly demonstrates that a task executes once per subscription:
 
 ```java
 AtomicInteger executions = new AtomicInteger();
@@ -135,16 +135,16 @@ cold.subscribe(value -> System.out.println("A: " + value));
 cold.subscribe(value -> System.out.println("B: " + value));
 ```
 
-Kết quả:
+Output:
 
 ```text
 A: 1
 B: 2
 ```
 
-Publisher `cold` được tạo một lần, nhưng callable được gọi hai lần. Đây là một ví dụ về việc tái sử dụng cùng một mô tả Publisher cho nhiều subscription độc lập.
+The Publisher `cold` is created once, but the callable is invoked twice. This is an example of reusing the same Publisher description across multiple independent subscriptions.
 
-Có thể kiểm tra bằng `StepVerifier`:
+This can be verified with `StepVerifier`:
 
 ```java
 AtomicInteger executions = new AtomicInteger();
@@ -161,39 +161,39 @@ StepVerifier.create(cold)
 assertEquals(2, executions.get());
 ```
 
-Mỗi lần `StepVerifier.create(cold)` tạo một subscription mới. Vì callable tăng bộ đếm, kết quả lần đầu là `1`, lần thứ hai là `2`.
+Each `StepVerifier.create(cold)` creates a new subscription. Because the callable increments the counter, the first result is `1`, and the second is `2`.
 
-## 6. Lỗi và retry trên nguồn lạnh
+## 6. Errors and Retries on Cold Publishers
 
-Vì tác vụ của nguồn lạnh thường được thực hiện theo subscription, lỗi cũng thường gắn với lần thực thi tương ứng. Một subscriber có thể nhận lỗi trong khi một subscriber khác vẫn thực hiện thành công nếu trạng thái nguồn hoặc điều kiện bên ngoài đã thay đổi.
+Because a cold publisher's task is usually executed per subscription, errors are also tied to the corresponding execution. One subscriber may receive an error while another succeeds if the source state or external conditions have changed.
 
 ```java
 Mono<String> response = Mono.fromCallable(() -> remoteClient.fetch());
 ```
 
-Nếu `fetch()` ném ngoại lệ, subscription đó kết thúc bằng `onError`. Một subscriber khác đăng ký sau sẽ gọi `fetch()` một lần nữa. Kết quả của lần sau phụ thuộc hệ thống từ xa ở thời điểm thực thi lần đó.
+If `fetch()` throws an exception, that subscription terminates with `onError`. Another subscriber subscribing later calls `fetch()` again. The outcome of the subsequent call depends on the remote system at that execution time.
 
-Toán tử `retry` tạo subscription lại khi nguồn lỗi:
+The `retry` operator resubscribes when the source errors:
 
 ```java
 Mono<String> response = Mono.fromCallable(() -> remoteClient.fetch())
     .retry(2);
 ```
 
-`retry(2)` cho phép tối đa hai lần đăng ký lại sau lần thử đầu tiên. Với nguồn lạnh, mỗi lần thử lại thực thi callable lần nữa. Điều này hữu ích khi lỗi có tính tạm thời, nhưng có thể lặp lại side effect. Nếu `fetch()` thực chất là lệnh ghi dữ liệu, gửi thanh toán hoặc tạo tài nguyên, cần bảo đảm thao tác idempotent hoặc dùng khóa/idempotency key trước khi retry.
+`retry(2)` allows up to two resubscriptions after the initial attempt. With a cold publisher, each retry executes the callable again. This is useful when errors are transient, but it can repeat side effects. If `fetch()` actually performs a write, submits a payment, or creates a resource, ensure the operation is idempotent or use a lock/idempotency key before retrying.
 
-Nếu muốn chuyển lỗi sang nguồn thay thế, có thể dùng `onErrorResume`:
+If you want to fall back to an alternative source on error, you can use `onErrorResume`:
 
 ```java
 Mono<Config> config = Mono.fromCallable(configClient::loadRemote)
     .onErrorResume(error -> Mono.fromCallable(configStore::loadLocal));
 ```
 
-Nguồn chính và nguồn dự phòng đều được thực thi theo subscription. Khi nguồn chính lỗi, Reactor đăng ký vào Publisher dự phòng. Nếu nguồn dự phòng cũng lỗi, downstream nhận lỗi đó.
+Both the primary source and the fallback source execute per subscription. When the primary source errors, Reactor subscribes to the fallback Publisher. If the fallback source also errors, downstream receives that error.
 
-## 7. Backpressure, cancellation và scheduler
+## 7. Backpressure, Cancellation, and Schedulers
 
-Mỗi subscription của nguồn lạnh có nhu cầu riêng. Một subscriber yêu cầu một phần tử không làm subscriber khác tự động nhận hoặc mất demand. Với nguồn hỗ trợ backpressure như `Flux.range` và `Flux.fromIterable`, Publisher phát theo lượng demand mà subscription yêu cầu.
+Each subscription to a cold publisher has its own demand. One subscriber requesting an element does not automatically cause another subscriber to receive elements or lose demand. For sources supporting backpressure such as `Flux.range` and `Flux.fromIterable`, the Publisher emits according to the demand requested by each subscription.
 
 ```java
 Flux<Integer> cold = Flux.range(1, 5);
@@ -207,11 +207,11 @@ StepVerifier.create(cold, 0)
     .verify();
 ```
 
-Trong ví dụ, subscriber ban đầu chưa yêu cầu phần tử. Sau đó subscriber yêu cầu hai phần tử, tiếp tục yêu cầu một phần tử rồi hủy. Subscription đó dừng tại phần tử thứ ba. Một subscription khác vào cùng `cold` vẫn có thể bắt đầu một lượt phát mới.
+In this example, the subscriber initially requests zero elements. It then requests two elements, requests one more element, and cancels. That subscription stops at the third element. Another subscription to the same `cold` can still start a fresh emission run.
 
-Hủy một subscription lạnh sẽ hủy công việc thuộc subscription đó theo khả năng của nguồn. Nó không nhất thiết hủy một subscription khác. Với tác vụ đồng bộ không thể ngắt giữa chừng, cancellation có thể không dừng ngay phần code đang chạy; vì vậy cần xem xét khả năng hủy của API bên dưới.
+Cancelling a cold subscription cancels the work belonging to that subscription according to the source's capabilities. It does not necessarily cancel another subscription. For synchronous tasks that cannot be interrupted mid-execution, cancellation may not immediately stop already running code; therefore, inspect the cancellation capabilities of the underlying API.
 
-Nếu tác vụ đồng bộ có blocking, có thể đưa phần thực thi nguồn sang scheduler phù hợp:
+If a synchronous task is blocking, you can offload source execution to an appropriate scheduler:
 
 ```java
 Mono<Account> account = Mono.fromCallable(
@@ -220,13 +220,13 @@ Mono<Account> account = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`subscribeOn` điều khiển scheduler cho quá trình thực thi nguồn. Mỗi subscription vẫn là một lần gọi riêng; scheduler chỉ quyết định nơi công việc chạy. Khi nhiều subscriber cùng đăng ký, nhiều lần thực thi có thể diễn ra trên các worker khác nhau tùy scheduler và tải. Không nên dùng scheduler để suy ra thứ tự hoàn tất giữa các subscription.
+`subscribeOn` controls the scheduler for executing the source. Each subscription is still a separate invocation; the scheduler only decides where the work runs. When multiple subscribers subscribe concurrently, multiple executions may run on different workers depending on the scheduler and load. Do not rely on the scheduler to infer completion order across subscriptions.
 
-## 8. Khi nào một nguồn lạnh trở thành nguồn chia sẻ?
+## 8. When Does a Cold Publisher Become a Shared Source?
 
-Nguồn lạnh có thể được chuyển thành nguồn chia sẻ bằng các toán tử chia sẻ hoặc lưu cache. Khi đó, nhiều subscriber có thể cùng tiêu thụ một lần thực thi upstream hoặc nhận lại tín hiệu đã lưu.
+A cold publisher can be turned into a shared source using sharing or caching operators. When that happens, multiple subscribers can consume a single upstream execution together or receive stored signals.
 
-**`share()`** chia sẻ subscription upstream giữa các subscriber cùng tham gia vào nguồn đã chia sẻ. Những subscriber đến sau có thể chỉ nhận phần dữ liệu được phát từ thời điểm họ tham gia; chúng không mặc nhiên được phát lại toàn bộ lịch sử.
+**`share()`** shares the upstream subscription among subscribers currently participating in the shared source. Late-joining subscribers may only receive data emitted from the moment they join; they do not automatically receive the full prior history.
 
 ```java
 Flux<Event> shared = Flux.defer(
@@ -235,26 +235,26 @@ Flux<Event> shared = Flux.defer(
     .share();
 ```
 
-**`cache()`** lưu các tín hiệu đã phát và có thể phát lại chúng cho subscriber đăng ký sau. Với `Mono`, điều này thường hữu ích khi muốn chia sẻ kết quả của một lần tải:
+**`cache()`** stores emitted signals and can replay them to subscribers that subscribe later. With `Mono`, this is often useful when you want to share the result of a single load:
 
 ```java
 Mono<Config> cached = Mono.fromCallable(configClient::load)
     .cache();
 ```
 
-Khi dùng `cache`, cần hiểu chính sách lưu và thời hạn của cache, bởi dữ liệu có thể cũ so với trạng thái nguồn. `share` và `cache` thay đổi cách các subscriber phối hợp sử dụng nguồn; hãy chọn theo yêu cầu về phát lại, thời gian sống dữ liệu và việc có cần thực thi lại nguồn hay không.
+When using `cache`, understand the retention policy and expiration of the cache, because data can become stale relative to source state. `share` and `cache` change how subscribers coordinate using the source; choose based on requirements for replay, data lifetime, and whether the source needs to be re-executed.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Issue | Fix |
 |---|---|---|
-| Gọi tác vụ tốn thời gian trong `Mono.just(load())` | Tác vụ chạy ngay khi lắp ráp | Dùng `fromCallable` hoặc `defer` |
-| Nghĩ mỗi subscription luôn có object mới | `just` có thể giữ cùng tham chiếu | Tạo dữ liệu bên trong callable/factory hoặc sao chép rõ ràng |
-| Retry một thao tác ghi không idempotent | Side effect có thể lặp nhiều lần | Thiết kế idempotency hoặc chính sách retry an toàn |
-| Cho rằng hai subscriber chia sẻ cùng một lần chạy | Nguồn lạnh thường thực thi riêng theo subscription | Dùng `share` hoặc `cache` nếu thực sự muốn chia sẻ |
-| Cho rằng `share` phát lại toàn bộ dữ liệu cũ | Subscriber đến muộn có thể bỏ lỡ phần đã phát | Dùng cache/replay có giới hạn nếu cần phát lại |
-| Cho rằng cancellation luôn dừng ngay tác vụ blocking | API blocking có thể không hỗ trợ ngắt | Dùng API có timeout/cancellation hoặc cô lập tác vụ |
+| Calling an expensive task inside `Mono.just(load())` | Task runs immediately at assembly time | Use `fromCallable` or `defer` |
+| Assuming every subscription gets a fresh object | `just` can hold the same reference | Create data inside callable/factory or copy explicitly |
+| Retrying a non-idempotent write operation | Side effects may repeat multiple times | Design idempotency or a safe retry policy |
+| Assuming two subscribers share the same execution | Cold publishers typically execute separately per subscription | Use `share` or `cache` if sharing is actually intended |
+| Assuming `share` replays all past data | Late subscribers can miss already emitted items | Use bounded cache/replay if replay is needed |
+| Assuming cancellation always stops blocking tasks immediately | Blocking APIs may not support interruption | Use APIs with timeout/cancellation or isolate tasks |
 
-Khi thiết kế Publisher, hãy trả lời ba câu hỏi: tác vụ bắt đầu khi nào, mỗi subscription có thực thi riêng hay dùng chung kết quả, và subscriber có thể điều khiển demand/cancellation đến mức nào. Những câu trả lời này giúp chọn đúng giữa `just`, `fromCallable`, `defer`, `share` và `cache`.
+When designing a Publisher, answer three questions: when does the task start, does each subscription execute independently or share results, and to what extent can subscribers control demand/cancellation? These answers help you choose correctly among `just`, `fromCallable`, `defer`, `share`, and `cache`.
 
-Nguồn lạnh là nền tảng cho các pipeline mà mỗi người tiêu thụ cần một lượt thực thi độc lập. Hiểu rõ sự khác biệt giữa phát dữ liệu theo subscription và trì hoãn phép tính sẽ giúp tránh các truy vấn chạy quá sớm, side effect ngoài dự kiến và việc chia sẻ dữ liệu mutable không an toàn.
+Cold publishers form the foundation for pipelines where each consumer needs an independent execution. Understanding the distinction between emitting per subscription and deferring computation prevents queries from running too early, unexpected side effects, and unsafe sharing of mutable data.

@@ -1,52 +1,52 @@
-# CloudFlow và điều phối tác vụ nhiều bước trên Alibaba Cloud
+# CloudFlow and Multi-Step Task Orchestration on Alibaba Cloud
 
-Một khách hàng đặt hàng trên ứng dụng Spring Boot. Hệ thống phải kiểm tra đơn, giữ tồn kho, ghi nhận thanh toán, tạo vận đơn và gửi thông báo. Các bước này có thể chạy trên **Function Compute (FC)**, ECS/ACK, RDS, ApsaraMQ và API của đối tác. Một request HTTP kéo dài trong khi chờ tất cả các hệ thống hoàn tất sẽ dễ gặp timeout, trong khi cách viết chuỗi callbacks và bảng trạng thái thủ công rất khó kiểm toán và phục hồi khi có sự cố.
+A customer places an order in a Spring Boot application. The system must validate the order, reserve inventory, capture payment, create a shipment, and send a notification. These steps may run across **Function Compute (FC)**, ECS/ACK, RDS, ApsaraMQ, and partner APIs. Keeping a single HTTP request open while waiting for every system to finish is prone to timeouts, whereas manually chaining callbacks and status tables is difficult to audit and recover when failures occur.
 
-**Alibaba Cloud CloudFlow (còn được gọi là Serverless Workflow trong một số tài liệu/API)** là dịch vụ điều phối tác vụ phân tán được quản lý. Thay vì một hàm duy nhất tự gọi nhiều dịch vụ và quản lý toàn bộ retry, ta định nghĩa một **state machine** gồm các bước, nhánh điều kiện, thực thi song song, chờ, xử lý lỗi và kết thúc. CloudFlow theo dõi tiến độ thực thi và nối tiếp các bước theo workflow definition; logic nghiệp vụ và tác động lên database vẫn do ứng dụng hoặc dịch vụ đích chịu trách nhiệm.
+**Alibaba Cloud CloudFlow (also called Serverless Workflow in some docs/APIs)** is a managed distributed task orchestration service. Rather than having one function directly invoke multiple services and manage every retry itself, you define a **state machine** composed of steps, conditional branches, parallel execution, waits, error handling, and termination states. CloudFlow tracks execution progress and coordinates steps per the workflow definition; business logic and database mutations remain the responsibility of your applications or target services.
 
-Bài thuộc chương **API và điều phối ứng dụng** của mô-đun **CLOUD_PROVIDERS_ALIBABA**, kết nối kiến thức về ECS, ACK, FC, RDS, RAM, VPC, EventBridge, OSS, API Gateway, quan sát hệ thống và chi phí. Trọng tâm là **thiết kế luồng nhiều bước an toàn, có thể khôi phục, đo lường và kiểm soát side effects**, không chỉ kéo thả các ô trong giao diện.
+This lesson belongs to the **API and Workflow Orchestration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, connecting ECS, ACK, FC, RDS, RAM, VPC, EventBridge, OSS, API Gateway, observability, and cost control. The focus is on **designing safe, recoverable, measurable multi-step flows with controlled side effects**, not merely dragging boxes on a visual canvas.
 
-> **Phạm vi tại 11/2026:** Ưu tiên **CloudFlow phiên bản mới** và YAML FDL dạng **Type: StateMachine / SpecVersion: v1 / StartAt / States**. Một số bài cũ vẫn dùng FDL lowercase **version: v1 / type: flow / steps**; không trộn cú pháp hai đời trong một flow. Ví dụ dùng **ap-southeast-1 (Singapore)** để minh họa, nhưng phải xác nhận trạng thái hỗ trợ của CloudFlow/FC/EventBridge và từng tích hợp trong tài khoản/region trước khi tạo. Tên ARN, role, workflow, payload, thời lượng và phí ví dụ không phải tài nguyên hay SLA thực tế.
+> **Scope as of 11/2026:** Prefer the **new CloudFlow version** and YAML FDL in the form **Type: StateMachine / SpecVersion: v1 / StartAt / States**. Some older lessons still use lowercase FDL **version: v1 / type: flow / steps**; do not mix two generations of syntax in the same flow. Examples use **ap-southeast-1 (Singapore)** for illustration, but always verify availability of CloudFlow/FC/EventBridge and each integration in your account/region before creating resources. Example ARNs, roles, workflows, payloads, durations, and fees are neither real resources nor actual SLAs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **orchestration** với **choreography**, API request chain, event routing và database transaction.
-2. Chọn **Standard mode** hay **Express mode** theo thời gian chạy, callback, latency, throughput và quan sát thực thi.
-3. Đọc/viết **FDL StateMachine** với **Task, Pass, Choice, Parallel, Map, Wait, Succeed, Fail**, StartAt/Next/End.
-4. Thiết kế **input/output propagation**, JSONPath, InputConstructor/OutputConstructor, giữ payload nhỏ và giảm rủi ro rò rỉ PII.
-5. Kết nối **FC:InvokeFunction**, Alibaba Cloud OpenAPI, HTTP:Request, EventBridge:PutEvents và các service integration modes phù hợp.
-6. Sử dụng **Retry, Catch, timeout**, phân biệt transient errors, permanent errors và tác động của retry sau khi service đích đã commit.
-7. Thiết kế **Saga compensation**, idempotency, business state guard và transactional outbox cho quy trình thanh toán–giữ hàng.
-8. Gọi **StartExecution/StartSyncExecution**, theo dõi **DescribeExecution/GetExecutionHistory**, thiết kế API status polling và event-driven schedules.
-9. Cấu hình **RAM execution role, FC invocation permission, TLS/secret management, VPC/private endpoints** theo nguyên tắc least privilege.
-10. Đo **số lần chuyển trạng thái, tỉ lệ lỗi, độ trễ, Map fan-out, downstream quotas, cost**, xây runbook và bài lab fault injection.
+1. Distinguish **orchestration** from **choreography**, API request chains, event routing, and database transactions.
+2. Choose between **Standard mode** and **Express mode** based on duration, callbacks, latency, throughput, and execution observability.
+3. Read and write **FDL StateMachine** definitions with **Task, Pass, Choice, Parallel, Map, Wait, Succeed, Fail**, StartAt/Next/End.
+4. Design **input/output propagation**, JSONPath, InputConstructor/OutputConstructor, while keeping payloads compact and reducing PII exposure risks.
+5. Connect **FC:InvokeFunction**, Alibaba Cloud OpenAPI, HTTP:Request, EventBridge:PutEvents, and appropriate service integration modes.
+6. Use **Retry, Catch, and timeouts**, distinguishing transient errors, permanent errors, and the impact of retrying after a target service has already committed.
+7. Design **Saga compensation**, idempotency, business state guards, and transactional outboxes for payment-and-inventory workflows.
+8. Invoke **StartExecution/StartSyncExecution**, inspect **DescribeExecution/GetExecutionHistory**, and design API status polling and event-driven schedules.
+9. Configure **RAM execution roles, FC invocation permissions, TLS/secret management, and VPC/private endpoints** following least privilege.
+10. Measure **state transitions, error rates, latency, Map fan-out, downstream quotas, and costs**, and build runbooks and fault-injection labs.
 
-## 2. Khi nào cần workflow orchestration?
+## 2. When Is Workflow Orchestration Needed?
 
-### 2.1 Ba kiểu tổ chức luồng
+### 2.1 Three Ways to Structure Flows
 
-| Kiểu | Ý tưởng | Ưu điểm | Điểm yếu |
+| Style | Idea | Strengths | Weaknesses |
 | --- | --- | --- | --- |
-| **Synchronous call chain** | HTTP API gọi Service A → B → C | Đơn giản khi 2–3 thao tác ngắn | Request timeout, retry không rõ, khó phục hồi |
-| **Event choreography** | A phát event, B/C phản ứng qua MQ/EventBridge | Loosely coupled, mở rộng từng dịch vụ | Khó thấy end-to-end state, dependency và compensation phân tán |
-| **Central orchestration (CloudFlow)** | State machine nắm bước kế tiếp, retry/catch và history | Trực quan luồng, kiểm toán, tích hợp callbacks và automation | Tăng phụ thuộc orchestrator, step transitions/cost, phải thiết kế idempotency |
+| **Synchronous call chain** | HTTP API calls Service A → B → C | Simple for 2–3 short operations | Request timeouts, unclear retries, hard recovery |
+| **Event choreography** | A emits event; B/C react via MQ/EventBridge | Loosely coupled; independent service scaling | Hard to observe end-to-end state; scattered dependencies and compensation |
+| **Central orchestration (CloudFlow)** | State machine owns next step, retry/catch, and history | Visualized flow, auditing, callback and automation support | Adds orchestrator dependency, step transitions/cost; still requires idempotency design |
 
-**Không nhất thiết chọn một trong ba cho toàn hệ thống.** Ứng dụng có thể dùng CloudFlow điều phối **các bước nghiệp vụ quan trọng**, EventBridge fan-out **notifications không chặn quy trình**, ApsaraMQ xử lý **events cần streaming**, còn RDS giữ **transactional source of truth**.
+**You do not have to pick only one style for the entire system.** An application can use CloudFlow to orchestrate **critical business steps**, EventBridge to fan out **non-blocking notifications**, ApsaraMQ to handle **streaming events**, and RDS to maintain the **transactional source of truth**.
 
-### 2.2 Những trường hợp CloudFlow phù hợp
+### 2.2 Use Cases Where CloudFlow Fits Well
 
-- **Order fulfillment:** validate → reserve inventory → payment check → shipping → notify, có rollback/compensation nếu một bước lỗi.
-- **Media pipeline:** OSS upload → validate → tạo thumbnail → chạy OCR hoặc AI → ghi metadata → publish.
-- **Data pipeline nhỏ:** EventBridge schedule → gọi FC trích xuất dữ liệu → transform → export OSS → gửi kết quả.
-- **Human approval:** chờ reviewer phê duyệt đơn có giá trị cao qua **custom callback**.
-- **Cloud resource automation:** kiểm tra ECS instance, gọi OpenAPI/FC theo policy, chờ tác vụ bất đồng bộ.
-- **Batch fan-out:** Map xử lý danh sách object keys qua FC, với concurrency limit và fault tolerance rõ.
+- **Order fulfillment:** validate → reserve inventory → check payment → create shipment → notify, with rollback/compensation if a step fails.
+- **Media pipeline:** OSS upload → validate → generate thumbnails → run OCR or AI → write metadata → publish.
+- **Lightweight data pipeline:** EventBridge schedule → call FC to extract data → transform → export to OSS → send results.
+- **Human approval:** wait for a reviewer to approve a high-value order via a **custom callback**.
+- **Cloud resource automation:** inspect ECS instances, invoke OpenAPI/FC per policy, and wait for asynchronous tasks.
+- **Batch fan-out:** Map over a list of object keys via FC with explicit concurrency limits and fault tolerance.
 
-**Không nên dùng CloudFlow thay** các hệ thống xử lý streaming rất cao, RDS ACID, MQ bảo đảm per-key ordering hoặc một batch compute engine như Spark; CloudFlow tổ chức **khi nào** gọi và **phản ứng ra sao**, không thay engine tính toán dữ liệu lớn.
+**Do not use CloudFlow to replace** ultra-high-throughput streaming processors, RDS ACID transactions, MQs providing strict per-key ordering, or batch compute engines like Spark; CloudFlow coordinates **when** to invoke and **how** to react, rather than acting as a big-data compute engine.
 
-## 3. Kiến trúc CloudFlow trong hệ sinh thái Alibaba Cloud
+## 3. CloudFlow Architecture in the Alibaba Cloud Ecosystem
 
 ~~~mermaid
 flowchart TB
@@ -73,61 +73,61 @@ flowchart TB
   CLOUD --> OBS["Execution history / ActionTrail / SLS"]
 ~~~
 
-**Từng lần chạy** là một **Execution** có input, trạng thái, output/error và chuỗi state transitions riêng. **Workflow definition** là bản thiết kế tái sử dụng; một khách hàng đặt hàng mới tạo Execution mới chứ không yêu cầu viết flow mới.
+**Each run** is an **Execution** with its own input, state, output/error, and sequence of state transitions. The **Workflow definition** is the reusable blueprint; every new customer order starts a new Execution rather than creating a new flow.
 
-### 3.1 Các thành phần và ranh giới trách nhiệm
+### 3.1 Components and Responsibility Boundaries
 
-| Thành phần | CloudFlow xử lý | Ứng dụng/đội vận hành vẫn phải xử lý |
+| Component | What CloudFlow Handles | What Apps / Ops Still Must Handle |
 | --- | --- | --- |
-| Definition/state machine | Bước, chuyển trạng thái, phân nhánh, persist trạng thái theo mode | Business rules và correctness |
-| Task integration | Gọi FC/OpenAPI/HTTP theo cấu hình | Endpoint thực sự tồn tại, permissions, input/output contract |
-| Retry/Catch | Thử lại hoặc rẽ nhánh khi lỗi | Side-effect idempotency và compensation |
-| Wait/callback | Giữ execution chờ theo giới hạn mode | Xác thực người phản hồi, timeout, token security |
-| Map/Parallel | Tạo nhánh và hợp nhất kết quả | Downstream capacity, non-conflicting writes, rate limiting |
-| Logs/history | Cung cấp execution/step events | Audit retention, traces, PII minimization, alerts |
-| Billing | Tính theo step transitions theo chính sách sản phẩm | FC/RDS/OSS/EventBridge/API Gateway phí riêng |
+| Definition/state machine | Steps, state transitions, branching, state persistence per mode | Business rules and correctness |
+| Task integration | Invokes FC/OpenAPI/HTTP per config | Endpoint existence, permissions, input/output contracts |
+| Retry/Catch | Retries or branches on failure | Side-effect idempotency and compensation |
+| Wait/callback | Holds execution waiting within mode limits | Caller authentication, timeouts, token security |
+| Map/Parallel | Spawns branches and merges outputs | Downstream capacity, conflict-free writes, rate limiting |
+| Logs/history | Records execution and step events | Audit retention, traces, PII minimization, alerts |
+| Billing | Billed per step transitions per product policy | Separate fees for FC/RDS/OSS/EventBridge/API Gateway |
 
-**CloudFlow không tạo distributed ACID transaction** giữa thanh toán, RDS và API đối tác. Nếu một bước đã charge tiền rồi bước kế tiếp lỗi, CloudFlow có thể gọi compensation, nhưng không thể tự đảm bảo refund đã hoàn tất nếu downstream không hỗ trợ idempotency và business reconciliation.
+**CloudFlow does not create a distributed ACID transaction** across payment providers, RDS, and partner APIs. If one step charges money and the next fails, CloudFlow can invoke compensation, yet it cannot guarantee the refund completed unless downstream systems support idempotency and business reconciliation.
 
-## 4. CloudFlow Standard và Express: chọn trước khi triển khai
+## 4. CloudFlow Standard vs. Express: Choose Before Deploying
 
-Theo [Standard and express modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/standard-workflow-and-express-workflow) cập nhật 03/2026:
+Per [Standard and express modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/standard-workflow-and-express-workflow) updated 03/2026:
 
-| Tiêu chí | **Standard mode** | **Express mode** |
+| Criterion | **Standard mode** | **Express mode** |
 | --- | --- | --- |
-| Mục tiêu | Orchestration lâu, có checkpoint/history đầy đủ | API orchestration nhanh, throughput lớn |
-| Thời gian tối đa công bố | **1 năm** | **5 phút** |
-| Execution model | Bất đồng bộ, lưu tiến độ từng bước | Đồng bộ, trả kết quả khi hoàn tất |
-| Delivery semantics | **At-least-once**; state có thể chạy lại | Retry system errors, cần policy application riêng |
-| Start rate tham khảo | **100 QPS** | **1.000 QPS** mặc định, có thể xin tăng |
-| Concurrency tham khảo | **10.000** | **10.000** mặc định, có thể xin tăng |
-| TaskMode | RequestComplete, WaitForCustomCallback, WaitForSystemCallback | **Chỉ RequestComplete** |
-| Lịch sử thực thi | Persisted full execution history, API query | Khác Standard; kiểm tra công cụ/edition hiện tại |
-| Use case | Order approval, long-running jobs, Saga, human steps | Request validation/short microservices API |
+| Goal | Long-running orchestration with full checkpoints/history | Fast, high-throughput API orchestration |
+| Documented max duration | **1 year** | **5 minutes** |
+| Execution model | Asynchronous, persists progress at each step | Synchronous, returns result upon completion |
+| Delivery semantics | **At-least-once**; states may re-execute | Retries system errors; requires app-level policy |
+| Reference start rate | **100 QPS** | **1,000 QPS** default, quota increase available |
+| Reference concurrency | **10,000** | **10,000** default, quota increase available |
+| TaskMode | `RequestComplete`, `WaitForCustomCallback`, `WaitForSystemCallback` | **`RequestComplete` only** |
+| Execution history | Persisted full execution history, queryable via API | Differs from Standard; verify current tools/edition |
+| Use cases | Order approval, long-running jobs, Saga, human steps | Request validation / short microservices APIs |
 
-Các mức trên là **giới hạn được tài liệu công bố**, không phải throughput đã đạt được trong account của bạn. Quotas có thể phụ thuộc account/region và thay đổi qua support ticket. Khả năng gọi đồng thời của FC, RDS connections và HTTP API thường thấp hơn khả năng tạo Executions.
+These figures are **documented reference limits**, not guaranteed throughput for your account. Quotas depend on account/region and can change via support tickets. Downstream concurrency of FC, RDS connection pools, and HTTP APIs is often lower than Execution creation rates.
 
-### 4.1 Cây chọn mode
+### 4.1 Mode Selection Tree
 
 ~~~mermaid
 flowchart TD
-  A["Thời gian toàn workflow có thể trên 5 phút?"] -->|Có| STD["Standard"]
-  A -->|Không| B{"Cần external/human callback hay durable history dài?"}
-  B -->|Có| STD
-  B -->|Không| C{"API latency-sensitive và QPS lớn?"}
-  C -->|Có| EXP["Express (RequestComplete only)"]
-  C -->|Không| D["Standard hoặc Express: benchmark và cân nhắc ops/cost"]
+  A["Could total workflow duration exceed 5 minutes?"] -->|Yes| STD["Standard"]
+  A -->|No| B{"Need external/human callbacks or long durable history?"}
+  B -->|Yes| STD
+  B -->|No| C{"API latency-sensitive with high QPS?"}
+  C -->|Yes| EXP["Express (RequestComplete only)"]
+  C -->|No| D["Standard or Express: benchmark and weigh ops/cost"]
 ~~~
 
-**Đừng dùng Express để chờ approval 30 phút** hoặc WaitForCustomCallback. Ngược lại không tự mặc định Standard phù hợp cho endpoint trả HTTP response vài chục mili-giây với hàng nghìn QPS nếu Express có thể giảm chi phí và độ trễ trong giới hạn SLO.
+**Do not use Express to wait 30 minutes for an approval** or `WaitForCustomCallback`. Conversely, do not blindly pick Standard for an endpoint returning HTTP responses in tens of milliseconds at thousands of QPS when Express can lower latency and cost within SLO bounds.
 
-### 4.2 Ràng buộc của Wait state
+### 4.2 Wait State Constraints
 
-Theo [Wait state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait) trong FDL mới, mỗi bước **Wait** hỗ trợ khoảng **1–300 giây** ở Standard và **1–20 giây** ở Express. Đây là giới hạn **mỗi Wait state**, khác với **maximum duration của toàn Execution**. Để chờ người duyệt hàng giờ/ngày, hãy dùng Standard với **WaitForCustomCallback** hoặc cơ chế scheduling/callback đúng thiết kế, không ghép hàng nghìn bước Wait để polling gây chi phí.
+Per [Wait state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait) in the new FDL, each **Wait** step supports roughly **1–300 seconds** in Standard mode and **1–20 seconds** in Express mode. This is a **per-Wait-state limit**, distinct from the **maximum total Execution duration**. To wait hours or days for human approval, use Standard mode with **WaitForCustomCallback** or a proper scheduling/callback pattern rather than chaining thousands of Wait steps for polling and inflating costs.
 
-## 5. FDL phiên bản mới và cú pháp dễ nhầm
+## 5. New FDL Version and Commonly Confused Syntax
 
-CloudFlow phiên bản mới dùng **Flow Definition Language (FDL)** dạng state machine. Định nghĩa phổ biến:
+The new CloudFlow version uses a state-machine **Flow Definition Language (FDL)**. A typical definition looks like:
 
 ~~~yaml
 Type: StateMachine
@@ -142,37 +142,37 @@ States:
     Name: Complete
 ~~~
 
-Các tên trường **phân biệt chữ hoa/chữ thường**, nên **Type** khác **type**. **StartAt** trỏ tới tên state đầu tiên; **Next** trỏ sang một state trong cùng scope; **End: true** đánh dấu state kết thúc scope, còn **Succeed** kết thúc thành công sớm. Sơ đồ FDL hoàn chỉnh có thể có **Pass**, **Task**, **Choice**, **Parallel**, **Map**, **Wait**, **Succeed**, **Fail**.
+Field names are **case-sensitive**, so **Type** differs from **type**. **StartAt** points to the first state name; **Next** points to another state in the same scope; **End: true** marks a terminal state in the scope, while **Succeed** terminates early with success. A full FDL schema can include **Pass**, **Task**, **Choice**, **Parallel**, **Map**, **Wait**, **Succeed**, and **Fail**.
 
-### 5.1 So cú pháp cũ và mới
+### 5.1 Comparing Legacy and New Syntax
 
-| Ý nghĩa | FDL đời cũ | FDL mới (ưu tiên) |
+| Meaning | Legacy FDL | New FDL (Preferred) |
 | --- | --- | --- |
 | Root | **type: flow** | **Type: StateMachine** |
 | Version | **version: v1/v1beta1** | **SpecVersion: v1** |
-| Các bước | **steps** | **States + StartAt** |
-| Điều hướng | **goto** | **Next** |
-| Vòng lặp | **foreach** | **Map** |
+| Steps | **steps** | **States + StartAt** |
+| Transition | **goto** | **Next** |
+| Iteration | **foreach** | **Map** |
 | Input/output | **inputMappings/outputMappings** | **InputConstructor/OutputConstructor** |
 | Retry interval scaling | **multiplier** | **BackoffRate** |
 | Error payload | **error/cause** | **Code/Detail** |
 
-**Không chép ví dụ lowercase từ bài FDL/Serverless Workflow đời cũ rồi thêm States/Next mới vào cùng definition.** Alibaba Cloud có hướng dẫn **conversion tool**, song phải xem lại placeholder và xác minh behavior trong **Workflow Studio** trước khi áp dụng production. [Differences and compatibility between versions](https://www.alibabacloud.com/help/en/serverless-workflow/latest/differences-and-compatibility-between-old-and-new-versions-of-serverless).
+**Never copy lowercase examples from legacy FDL/Serverless Workflow articles and add new `States/Next` keys into the same definition.** Alibaba Cloud provides a **conversion tool** guide, but always inspect placeholders and verify behavior in **Workflow Studio** before production use. [Differences and compatibility between versions](https://www.alibabacloud.com/help/en/serverless-workflow/latest/differences-and-compatibility-between-old-and-new-versions-of-serverless).
 
-### 5.2 Quy ước authoring
+### 5.2 Authoring Conventions
 
-- Một state có **Name** dễ nhận diện, ví dụ ReserveInventory, CapturePayment, SendReceipt.
-- Dùng **StartAt + Next** nhất quán, không tạo state không thể đi tới hoặc vòng lặp vô tận.
-- Mỗi Task có **contract**: input schema, output schema, success status, errors, timeout và idempotency key.
-- Không dùng input/output payload lớn để mang ảnh/video/blob; truyền **OSS URI** và metadata cần thiết.
-- Đặt **workflow definition version, release tag và change ticket** trong repository được duyệt, pin FC alias/version.
-- Phân biệt **service API accepted** với **business operation completed**; TaskMode phải khớp.
+- Give every state an identifiable **Name**, such as `ReserveInventory`, `CapturePayment`, `SendReceipt`.
+- Use **StartAt + Next** consistently; avoid unreachable states or infinite loops.
+- Define a **contract** for each Task: input schema, output schema, success state, errors, timeout, and idempotency key.
+- Never pass large blobs/images/videos in input/output payloads; pass an **OSS URI** and essential metadata.
+- Store **workflow definition versions, release tags, and change tickets** in an approved repository, and pin FC aliases/versions.
+- Distinguish **service API accepted** from **business operation completed**; `TaskMode` must match.
 
-## 6. Bộ state cơ bản: Pass, Choice, Wait, Succeed và Fail
+## 6. Core States: Pass, Choice, Wait, Succeed, and Fail
 
-### 6.1 Pass không gọi tài nguyên bên ngoài
+### 6.1 Pass Makes No External Calls
 
-**Pass** dùng để tạo placeholder, truyền hoặc biến đổi dữ liệu, và thử luồng trước khi có FC thật. Khi thiếu InputConstructor/OutputConstructor, Pass thường chuyển tiếp input theo semantics của FDL mới. Đây là state phù hợp để thử StartAt/Next/Choice và quan sát Execution history mà không tạo ảnh hưởng tới RDS.
+**Pass** serves as a placeholder, forwards or transforms data, and validates control flow before real FC functions exist. Without `InputConstructor`/`OutputConstructor`, Pass forwards input according to new FDL semantics. It is ideal for testing `StartAt`/`Next`/`Choice` and inspecting Execution history without touching RDS.
 
 ~~~yaml
 Type: StateMachine
@@ -188,17 +188,17 @@ States:
     End: true
 ~~~
 
-Gửi input:
+Send input:
 
 ~~~json
 {"orderId":"order-demo-1001","amount":150000,"currency":"VND"}
 ~~~
 
-**Kỳ vọng:** flow kết thúc thành công, không gọi FC hoặc API khác, và execution history cho thấy hai state Pass. Pass giúp kiểm tra điều hướng, **không thực thi validate SQL/JSON schema** thay cho ứng dụng.
+**Expected:** the flow completes successfully without invoking FC or external APIs, and execution history records two Pass states. Pass checks control flow; it **does not perform SQL or JSON Schema validation** on behalf of your application.
 
-### 6.2 Choice: chọn đúng một nhánh theo điều kiện
+### 6.2 Choice: Selecting Exactly One Conditional Branch
 
-**Choice** đánh giá các **Branches** theo thứ tự định nghĩa và chọn **nhánh đầu tiên khớp**. **Default bắt buộc** trong FDL mới; Choice **không có Next/End tại chính state**. Mỗi Branch có Condition và Next riêng. [Choice state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/select-choice).
+**Choice** evaluates **Branches** in definition order and picks the **first matching branch**. **Default is required** in new FDL; Choice **does not take `Next`/`End` directly on the state**. Each Branch specifies its own `Condition` and `Next`. [Choice state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/select-choice).
 
 ~~~yaml
 Type: StateMachine
@@ -229,7 +229,7 @@ States:
     Detail: status was not APPROVED or REJECTED
 ~~~
 
-Chạy ba inputs:
+Run three inputs:
 
 ~~~json
 {"orderId":"o-1001","status":"APPROVED"}
@@ -237,9 +237,9 @@ Chạy ba inputs:
 {"orderId":"o-1003","status":"UNKNOWN"}
 ~~~
 
-Hai case đầu thành công qua Pass tương ứng; case thứ ba đi tới Fail. **Unknown input phải có nhánh xử lý rõ**, không để trạng thái chưa được định nghĩa dẫn tới “workflow xanh nhưng nghiệp vụ không làm gì”. Trong hệ thật, có thể đưa invalid input tới Task gửi audit rồi Fail.
+The first two cases succeed through their respective Pass states; the third transitions to Fail. **Unknown inputs must have an explicit handling path** rather than letting an undefined state produce a "green workflow that did no business work." In production, you might route invalid inputs to an audit Task before Fail.
 
-### 6.3 Wait: hoãn chuyển state có kiểm soát
+### 6.3 Wait: Controlled State Delay
 
 ~~~yaml
 Type: StateMachine
@@ -255,24 +255,24 @@ States:
     Name: Continue
 ~~~
 
-**Wait** thích hợp delay nhỏ giữa hai API calls, không tự giải quyết external callback, long-polling hoặc durable queue. Khi cần chờ partner xử lý xong, chọn **WaitForCustomCallback** hoặc **WaitForSystemCallback** ở Standard.
+**Wait** suits brief delays between API calls, not external callbacks, long-polling, or durable queues. When waiting for a partner job to finish, choose **WaitForCustomCallback** or **WaitForSystemCallback** in Standard mode.
 
-### 6.4 Succeed/Fail khác lỗi Task
+### 6.4 Succeed/Fail vs. Task Errors
 
-| State | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 | --- | --- | --- |
-| **Succeed** | Chủ động kết thúc thành công | Đơn hàng từ chối hợp lệ mà nghiệp vụ đã phản hồi xong |
-| **Fail** | Chủ động kết thúc thất bại với Code/Detail | Input thiếu field bắt buộc; invariant không đúng |
-| **Task failure** | API/function/timeout thất bại | FC timeout, RDS deadlock, 429 |
-| **Choice default** | Điều hướng khi không branch nào khớp | Reject unknown status hoặc default pathway |
+| **Succeed** | Deliberately ends successfully | Valid business rejection after notification/response is complete |
+| **Fail** | Deliberately ends in failure with `Code/Detail` | Missing required input field; broken invariant |
+| **Task failure** | API/function/timeout failed | FC timeout, RDS deadlock, 429 |
+| **Choice default** | Fallback route when no branch matches | Reject unknown status or route to default path |
 
-Từ chối nghiệp vụ hợp lệ **không nhất thiết phải là Execution Failed**; một luồng có thể Succeed với output status=REJECTED. Quy ước success/failure phải nhất quán giữa orchestration, API response và metric nghiệp vụ.
+A valid business rejection **does not necessarily mean Execution Failed**; a workflow can Succeed with output `status=REJECTED`. Success/failure conventions must stay consistent across orchestration, API responses, and business metrics.
 
-## 7. Parallel: chạy các nhánh độc lập và đồng bộ kết quả
+## 7. Parallel: Running Independent Branches and Joining Results
 
-**Parallel** cho phép nhiều branches chạy **đồng thời**, mỗi branch có StartAt/States riêng. State Parallel chỉ hoàn thành sau khi các branches hoàn thành theo semantics, rồi tổng hợp kết quả; các nhánh không bảo đảm thứ tự hoàn tất. Theo FDL mới 03/2026, tối đa **50 branches** cho một Parallel state. Tài liệu FDL cũ mô tả 100, **không dùng giới hạn cũ cho definition mới**. [Parallel state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/parallel).
+**Parallel** executes multiple branches **concurrently**, each with its own `StartAt`/`States`. The Parallel state completes only after all branches finish per semantics, merging their outputs; branch completion order is not guaranteed. Per new FDL (03/2026), a Parallel state supports up to **50 branches**. Legacy FDL docs listed 100—**do not apply the legacy limit to new definitions**. [Parallel state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/parallel).
 
-### 7.1 Ví dụ hai bước kiểm tra độc lập
+### 7.1 Example with Two Independent Checks
 
 ~~~yaml
 Type: StateMachine
@@ -303,7 +303,7 @@ States:
     Name: Complete
 ~~~
 
-Output các nhánh có dạng một object gom theo **Branch0**, **Branch1** theo mặc định của FDL mới, ví dụ:
+By default in new FDL, branch outputs merge into an object keyed by **Branch0**, **Branch1**, for example:
 
 ~~~json
 {
@@ -312,11 +312,11 @@ Output các nhánh có dạng một object gom theo **Branch0**, **Branch1** the
 }
 ~~~
 
-**Không assume Parallel output là một array giống FDL cũ.** Khi ghép nhánh vào các state tiếp theo, thiết kế **OutputConstructor** để tạo schema ổn định, tránh downstream phụ thuộc “Branch0 là tồn kho” nếu người khác đổi thứ tự nhánh.
+**Do not assume Parallel output is an array like in legacy FDL.** When feeding outputs into subsequent states, use **OutputConstructor** to build a stable schema so downstream states do not silently break if branch ordering changes.
 
-### 7.2 Khi nào hai việc thật sự độc lập?
+### 7.2 When Are Two Tasks Truly Independent?
 
-Đọc inventory availability và customer credit score **có thể chạy song song** nếu cùng dựa trên một snapshot/điều kiện được phép. Nhưng **charge payment** và **reserve inventory** nếu chạy song song có thể cùng thành công/lỗi trong thứ tự bất kỳ, dẫn tới phải compensate cả hai; đôi khi đơn giản hơn khi reserve trước rồi charge.
+Reading inventory availability and checking customer credit score **can run in parallel** if both read against an allowed snapshot/condition. Running **capture payment** and **reserve inventory** in parallel, however, means either can succeed or fail in arbitrary order, requiring compensation for both; sequential reserve-then-charge is often simpler.
 
 ~~~text
 Safe parallel candidates:
@@ -330,17 +330,17 @@ Risky if parallel without explicit Saga:
   - Issue non-cancellable external shipment
 ~~~
 
-Nếu một branch thất bại, **đừng tự tin tất cả side effects nhánh khác đã được rollback**. Một FC/HTTP call bên ngoài có thể đã commit trước khi CloudFlow báo lỗi; phải đối chiếu và thực hiện compensation.
+If one branch fails, **do not assume side effects in sibling branches were rolled back**. An external FC/HTTP call may have already committed before CloudFlow reports an error; you must reconcile and execute compensation.
 
-## 8. Map: lặp qua danh sách, kiểm soát fan-out
+## 8. Map: Iterating Over Lists and Controlling Fan-Out
 
-**Map** áp dụng cùng một đoạn workflow cho nhiều items. Phân biệt:
+**Map** applies the same workflow sub-graph across many items. Distinguish:
 
-- **Inline Map:** duyệt items từ input trong giới hạn của Map/FDL, concurrency do mode thực tế hỗ trợ.
-- **Distributed Map:** từng item/batch là **sub-workflow execution** riêng, có **Processor/ProcessorConfig**, hỗ trợ ItemReader từ OSS, ResultWriter và fault-tolerance policies.
-- **Parallel:** số nhánh được định nghĩa tĩnh và các branches thường xử lý tác vụ khác nhau.
+- **Inline Map:** iterates input items within Map/FDL limits; concurrency depends on the active mode.
+- **Distributed Map:** runs each item/batch as its own **sub-workflow execution** with **Processor/ProcessorConfig**, supporting `ItemReader` from OSS, `ResultWriter`, and fault-tolerance policies.
+- **Parallel:** defines a static set of branches typically executing different tasks.
 
-### 8.1 Ví dụ Distributed Map chỉ dùng Pass
+### 8.1 Distributed Map Example Using Pass Only
 
 ~~~yaml
 Type: StateMachine
@@ -376,31 +376,31 @@ Input:
 }
 ~~~
 
-Theo [Distributed Map mode](https://www.alibabacloud.com/help/en/serverless-workflow/latest/distributed-mode), MaxConcurrency giới hạn số sub-workflow executions đang chạy; **không bảo đảm item A hoàn tất trước item B**. Nếu file b.json lỗi, cần chính sách **retry per item, tolerated failures và reconciliation**.
+Per [Distributed Map mode](https://www.alibabacloud.com/help/en/serverless-workflow/latest/distributed-mode), `MaxConcurrency` bounds concurrent sub-workflow executions; it **does not guarantee item A completes before item B**. If `b.json` fails, you need policies for **per-item retries, tolerated failures, and reconciliation**.
 
-### 8.2 Dùng OSS khi input lớn
+### 8.2 Use OSS for Large Inputs
 
-Đừng đưa toàn bộ danh sách 100.000 object keys hoặc ảnh vào workflow JSON input. Với Distributed Map, **ItemReader** có thể đọc dữ liệu từ OSS theo định dạng được hỗ trợ, ví dụ **OSS_CSV, OSS_JSON_LIST, OSS_OBJECTS, OSS_INVENTORY_FILES**; **ResultWriter** lưu kết quả về OSS. Phải xác minh RAM OSS read/write permissions, bucket region, object size, schema, item quotas và storage costs.
+Never embed 100,000 object keys or image payloads inside workflow JSON input. In Distributed Map, **ItemReader** reads OSS datasets in supported formats such as **OSS_CSV, OSS_JSON_LIST, OSS_OBJECTS, OSS_INVENTORY_FILES**, and **ResultWriter** writes outputs back to OSS. Always verify RAM OSS read/write permissions, bucket region, object sizes, schema, item quotas, and storage costs.
 
-### 8.3 Tolerated failures: thành công không bằng toàn bộ items đã thành công
+### 8.3 Tolerated Failures: Workflow Success ≠ All Items Succeeded
 
-Với Map processing 10.000 objects, **ToleratedFailureCount=100** có nghĩa Map có thể cho phép một lượng sub-executions thất bại theo policy. Điều đó **không phù hợp nếu 10.000/10.000 hóa đơn đều phải xử lý**. Với thumbnails có thể regenerate, tolerated failures đôi khi hợp lý; phải lưu danh sách failed object keys và chạy reconciliation.
+When a Map processes 10,000 objects, **ToleratedFailureCount=100** allows up to that threshold of sub-executions to fail under policy. That is **unacceptable if 10,000/10,000 invoices must succeed**. For regenerable thumbnails, tolerated failures can make sense—provided you store failed object keys and run reconciliation.
 
-**Không lấy output trạng thái SUCCEEDED của Map làm bằng chứng tất cả items đã thành công** nếu đã đặt threshold cho phép lỗi. Tạo data-quality check như successful_count + failed_count = total_count, với business deadline rõ.
+**Never treat a Map status of `SUCCEEDED` as proof that 100% of items succeeded** when a failure threshold is set. Add data-quality checks verifying `successful_count + failed_count = total_count` against a clear business deadline.
 
-## 9. Truyền dữ liệu giữa states và payload boundary
+## 9. Passing Data Between States and Payload Boundaries
 
-### 9.1 Input, output, context
+### 9.1 Input, Output, and Context
 
-- **Execution input:** JSON mà StartExecution nhận, ví dụ orderId và requestId.
-- **State input:** dữ liệu state đang nhận từ parent/previous state; tham chiếu qua **$Input** trong FDL mới.
-- **Task result:** response của FC/OpenAPI/HTTP, có thể khác shape so với API input.
-- **OutputConstructor:** biến đổi response/result thành output phù hợp state tiếp theo.
-- **Workflow context:** thông tin execution/state và biến ngữ cảnh, có thể tham chiếu qua **$Context** theo FDL hỗ trợ.
+- **Execution input:** the JSON received by `StartExecution`, such as `orderId` and `requestId`.
+- **State input:** data passed to the current state from the previous/parent state; referenced via **$Input** in new FDL.
+- **Task result:** the response from FC/OpenAPI/HTTP, which may differ in shape from the API input.
+- **OutputConstructor:** reshapes responses/results into the output needed by the next state.
+- **Workflow context:** execution/state metadata and context variables referenced via **$Context** where supported by FDL.
 
-FDL cũ có **$input, $local, inputMappings/outputMappings** với semantics riêng; không áp thẳng cách trộn local variables của FDL cũ cho **$Input/$Context** của StateMachine mới.
+Legacy FDL used **$input, $local, inputMappings/outputMappings** with different semantics; do not transfer legacy `$local` mixing directly onto new StateMachine **$Input/$Context**.
 
-### 9.2 Ví dụ mạch dữ liệu ứng dụng
+### 9.2 Illustrative Application Data Flow
 
 ~~~text
 StartExecution input:
@@ -425,11 +425,11 @@ CapturePayment:
 Persist business result (RDS) and notify
 ~~~
 
-Nếu Task A trả nguyên API response rất lớn với metadata, response mapping của state kế tiếp có thể sai hoặc **vượt kích thước data payload**.
+If Task A returns a huge raw API response packed with metadata, downstream state mappings can break or **exceed payload size limits**.
 
-### 9.3 Không truyền bytes dữ liệu lớn trong workflow
+### 9.3 Keep Large Byte Payloads Out of Workflows
 
-Một số tài liệu **FDL đời cũ** công bố giới hạn input/output/local variables **32 KiB** mỗi step; **quota cho FDL mới phải tra theo đúng phiên bản** vì không thể suy giới hạn cũ giống mọi state mode. Dù quota thế nào, kiến trúc an toàn là:
+Some **legacy FDL** documents list a **32 KiB** limit per step for input/output/local variables; **check exact quotas for new FDL** rather than assuming legacy limits apply identically across every mode. Regardless of exact quotas, the safe pattern is:
 
 ~~~json
 {
@@ -443,27 +443,27 @@ Một số tài liệu **FDL đời cũ** công bố giới hạn input/output/l
 }
 ~~~
 
-Không đặt ảnh nhị phân, danh sách records chứa PII hoặc AccessKey vào Execution input/output. Lưu payload bền trên **OSS với SSE/KMS, access policy, TTL và object version**; truyền **URI + checksum/version** để tránh bước tiếp theo đọc nhầm object đã bị ghi đè.
+Never put binary images, lists of PII records, or AccessKeys into Execution inputs or outputs. Persist large payloads in **OSS with SSE/KMS, access policies, TTLs, and object versioning**, passing **URI + checksum/version** so downstream steps never read an overwritten object by mistake.
 
-### 9.4 Input validation phải nằm ở ranh giới tin cậy
+### 9.4 Input Validation Belongs at Trust Boundaries
 
-CloudFlow Choice kiểm tra một biểu thức, **không thay JSON Schema validation, authentication hoặc authorization**. Trước khi mở thực thi có thể xác minh payload ở Spring Boot/API Gateway, sau đó FC ValidateOrder còn phải kiểm tra **source of truth**, order ownership, amount/currency và business transition. Đừng tin status=APPROVED do client tự gửi để gọi capture payment.
+CloudFlow Choice evaluates expressions; it **does not replace JSON Schema validation, authentication, or authorization**. Validate payloads in Spring Boot/API Gateway before starting execution, and have FC `ValidateOrder` verify the **source of truth**, order ownership, amount/currency, and valid business state transitions. Never trust a client-supplied `status=APPROVED` to trigger payment capture.
 
-## 10. Task integration: FC, Alibaba Cloud API và HTTP
+## 10. Task Integration: FC, Alibaba Cloud APIs, and HTTP
 
-**Task** là state thực hiện một thao tác ngoài CloudFlow. Trong FDL mới, Task có **Action** định danh dịch vụ/API operation:
+**Task** executes an action outside CloudFlow. In new FDL, a Task specifies an **Action** naming the service/API operation:
 
-| Action | Làm gì? | Khi sử dụng |
+| Action | Purpose | When to Use |
 | --- | --- | --- |
-| **FC:InvokeFunction** | Gọi Function Compute function | Validate order, transform metadata, DB transaction wrapper |
-| **ECS:DescribeInstances** | Gọi Alibaba Cloud OpenAPI | Kiểm tra trạng thái ECS trước maintenance |
-| **EventBridge:PutEvents** | Publish event vào EventBridge bus | Thông báo các downstream systems độc lập |
-| **HTTP:Request** | Gọi HTTP/HTTPS endpoint ngoài | API đối tác được bảo vệ bởi auth/TLS |
-| **CloudFlow/child workflow action** | Gọi workflow phụ qua service integration nếu hỗ trợ | Tách sub-workflows tái sử dụng |
+| **FC:InvokeFunction** | Invoke a Function Compute function | Order validation, metadata transformation, DB transaction wrappers |
+| **ECS:DescribeInstances** | Call Alibaba Cloud OpenAPI | Inspect ECS instance state before maintenance |
+| **EventBridge:PutEvents** | Publish an event to an EventBridge bus | Notify independent downstream systems |
+| **HTTP:Request** | Call an external HTTP/HTTPS endpoint | Partner APIs protected by auth/TLS |
+| **CloudFlow/child workflow action** | Invoke a sub-workflow via service integration if supported | Modularize reusable sub-workflows |
 
-CloudFlow tích hợp nhiều Alibaba Cloud APIs trực tiếp theo FDL mới. Tuy nhiên **mỗi API có request fields, permissions, limits và asynchronous semantics khác nhau**; người dùng phải đọc đúng tài liệu target operation, không nghĩ Action nào cũng nhận tham số tùy ý. [Task state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/task-task).
+New FDL integrates natively with many Alibaba Cloud APIs. However, **each API has its own request fields, permissions, limits, and async semantics**; read the target operation docs rather than guessing parameters. [Task state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/task-task).
 
-### 10.1 Ví dụ gọi FC
+### 10.1 FC Invocation Example
 
 ~~~yaml
 Type: StateMachine
@@ -488,21 +488,21 @@ States:
     Name: Complete
 ~~~
 
-Đây là **mẫu FDL với ARN/account ID placeholder**. Trước khi chạy, người học phải tạo FC function phù hợp, cấu hình role, thay ARN và **chuyển static body thành dynamic mapping từ Execution input** theo nhu cầu. **LATEST** tiện cho lab nhưng production nên dùng alias/version kiểm soát để execution dài không vô tình trộn behavior của nhiều deployment.
+This is an **FDL template with ARN/account ID placeholders**. Before running, create the matching FC function, configure roles, replace the ARN, and **replace static body fields with dynamic mappings from Execution input** as needed. **LATEST** works for labs, whereas production should pin controlled aliases/versions so long-running executions do not mix behavior across deployments.
 
-### 10.2 FC TaskMode không đồng nghĩa FC invocationType
+### 10.2 FC `TaskMode` Is Not `invocationType`
 
-**TaskMode** quyết định khi nào **CloudFlow** coi state hoàn tất. **invocationType** là cách gọi **Function Compute** (Sync/Async) theo API. Chúng liên quan nhưng không đồng nhất:
+**TaskMode** determines when **CloudFlow** marks a state finished. **invocationType** is the **Function Compute** API invocation mode (Sync/Async). They interact, yet are distinct:
 
-| TaskMode | FC/API behavior | Khi CloudFlow chuyển tiếp | Mode hỗ trợ |
+| TaskMode | FC/API Behavior | When CloudFlow Advances | Supported Modes |
 | --- | --- | --- | --- |
-| **RequestComplete** | Gửi request và nhận response | Sau API response | Standard, Express |
-| **WaitForSystemCallback** | Khởi chạy job async mà service tích hợp báo kết thúc | Sau completion callback của service | Standard |
-| **WaitForCustomCallback** | Gửi task token cho external worker/human action | Sau khi gọi ReportTaskSucceeded/ReportTaskFailed | Standard |
+| **RequestComplete** | Sends request and receives response | After API response returns | Standard, Express |
+| **WaitForSystemCallback** | Starts async job where integrated service notifies completion | After service completion callback | Standard |
+| **WaitForCustomCallback** | Sends task token to external worker/human | After calling `ReportTaskSucceeded`/`ReportTaskFailed` | Standard |
 
-**Ngộ nhận quan trọng:** RequestComplete với **invocationType: Async** có thể chỉ biết **FC request đã được chấp nhận**, không có nghĩa business job đã xong. Nếu workflow phải đợi video transcoding 20 phút hoặc chờ thanh toán đối soát xong, phải chọn đúng callback integration mode (nếu dịch vụ hỗ trợ) hoặc thiết kế Task khác, không nối ngay CreateInvoice sau Async acceptance.
+**Critical pitfall:** `RequestComplete` paired with **`invocationType: Async`** may only confirm that **FC accepted the async request**, not that the business job finished. If a workflow must wait for a 20-minute video transcode or payment settlement, use an appropriate callback integration mode (when supported) or another Task pattern rather than chaining `CreateInvoice` immediately after async acceptance.
 
-### 10.3 Ví dụ gọi Cloud OpenAPI
+### 10.3 Cloud OpenAPI Example
 
 ~~~yaml
 Type: StateMachine
@@ -520,22 +520,22 @@ States:
     End: true
 ~~~
 
-Đoạn này **chỉ mang tính đọc metadata** nhưng vẫn cần **RAM role có quyền ecs:DescribeInstances theo policy hợp lệ và resource scope phù hợp**. Đây là quyền quản lý Alibaba Cloud ECS, không phải database user permission. Thay placeholder và kiểm tra field support trước khi gọi.
+This example is **read-only metadata inspection**, yet it still requires a **RAM role granted `ecs:DescribeInstances` under an appropriate policy and resource scope**. That is an Alibaba Cloud ECS control-plane permission, not a database permission. Replace placeholders and verify supported fields before calling.
 
-### 10.4 HTTP third-party integration
+### 10.4 HTTP Third-Party Integration
 
-**HTTP:Request** cho phép CloudFlow gọi endpoint HTTPS. Thiết kế:
+**HTTP:Request** lets CloudFlow call HTTPS endpoints. Design rules:
 
-- Chỉ gọi domain được phê duyệt; bảo vệ khỏi **SSRF** nếu URL được xây từ input người dùng.
-- Bật TLS certificate validation, không chuyển API key trong query string.
-- Secret storage/rotation cho outbound auth, tránh lưu Bearer token trong workflow definition hoặc execution logs.
-- Phân biệt HTTP 200 trả **business error** trong body với một API Task thành công theo transport.
-- Rate-limit, timeout, retry có idempotency, circuit breaker/bulkhead ở service đích.
-- Xem giới hạn proxy, private connectivity và cách CloudFlow workers truy cập VPC endpoints của integration thực tế.
+- Call allowlisted domains only; prevent **SSRF** if URLs come from user input.
+- Enforce TLS certificate validation and avoid putting API keys in query strings.
+- Store/rotate outbound auth secrets safely; never embed Bearer tokens in workflow definitions or execution logs.
+- Distinguish HTTP 200 responses carrying a **business error** in the body from transport-level Task success.
+- Configure rate limits, timeouts, idempotent retries, and circuit breakers/bulkheads on targets.
+- Check proxy constraints, private connectivity, and how CloudFlow workers reach VPC endpoints in your integration.
 
-Một HTTP call thành công **không tự xác nhận đối tác đã commit side effect** nếu họ trả accepted/queued; cần callback/status API hoặc reconciliation.
+An HTTP 200 **does not confirm the partner committed the side effect** if they merely returned `accepted`/`queued`; add status/callback APIs or reconciliation.
 
-## 11. Ba chế độ tích hợp: RequestComplete và callbacks
+## 11. Three Integration Modes: RequestComplete and Callbacks
 
 ### 11.1 RequestComplete
 
@@ -551,7 +551,7 @@ sequenceDiagram
     Note over F: Advance only after API response
 ~~~
 
-Phù hợp khi thao tác ngắn và downstream có thể trả **kết quả thực**. Trong Express mode chỉ có RequestComplete; nếu endpoint cần chờ lâu hơn 5 phút, Express không phù hợp.
+Best for short operations where downstream services return the **actual outcome**. Express mode supports `RequestComplete` only; if an operation can exceed 5 minutes, Express does not fit.
 
 ### 11.2 WaitForSystemCallback
 
@@ -564,7 +564,7 @@ CloudFlow Task:
     → CloudFlow advances
 ~~~
 
-**Không phải mọi Alibaba API hỗ trợ system callback.** Chỉ dùng khi tài liệu service integration xác nhận hỗ trợ; đừng đổi TaskMode thành WaitForSystemCallback cho HTTP:Request bất kỳ rồi kỳ vọng CloudFlow tự quan sát background job.
+**Not every Alibaba Cloud API supports system callbacks.** Use this mode only where service integration docs confirm support; never set `WaitForSystemCallback` on an arbitrary `HTTP:Request` expecting CloudFlow to watch a background job automatically.
 
 ### 11.3 WaitForCustomCallback
 
@@ -583,42 +583,42 @@ sequenceDiagram
     CF->>CF: Continue workflow with callback result
 ~~~
 
-Với TaskMode **WaitForCustomCallback**, CloudFlow tạo task token và tạm dừng state đến khi external worker gọi **ReportTaskSucceeded** hoặc **ReportTaskFailed** (hay timeout). Token không phải URL công khai để ai có được cũng approve; cần **authenticate/authorize** reviewer ở backend rồi mới dùng token. [Service integration modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern).
+With `TaskMode: WaitForCustomCallback`, CloudFlow issues a task token and pauses the state until an external worker calls **ReportTaskSucceeded** or **ReportTaskFailed** (or the step times out). The token must never be treated as a public auto-approve link; always **authenticate and authorize** the reviewer on your backend before submitting the token. [Service integration modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern).
 
-### 11.4 Security checklist cho callback
+### 11.4 Callback Security Checklist
 
-1. Lưu **execution ID, task token, requestId, reviewer identity và expiration** trong backend được bảo vệ.
-2. Mỗi token chỉ gắn một **approval step cụ thể**, không phát qua email/webhook công khai dưới dạng raw token.
-3. Dùng **idempotent decision** và unique approval record; hai lần click Approve không được charge tiền hai lần.
-4. Validate **role của reviewer, trạng thái business hiện tại và deadline** trước khi ReportTaskSucceeded.
-5. Nếu webhook/approval đến sau timeout, xử lý **late callback** như conflict, không tự mở lại một execution đã failed.
-6. EventBridge nhận approval event **không tự có quyền ReportTaskSucceeded** nếu chưa cấp RAM thích hợp.
+1. Store **execution ID, task token, requestId, reviewer identity, and expiration** inside a protected backend store.
+2. Bind each token to one **specific approval step**; never expose raw tokens in emails or public webhooks.
+3. Enforce **idempotent decisions** and unique approval records; double-clicking Approve must never double-charge.
+4. Validate **reviewer role, current business state, and deadline** prior to calling `ReportTaskSucceeded`.
+5. If a webhook/approval arrives after timeout, reject the **late callback** as a conflict rather than reopening a failed execution.
+6. EventBridge receiving an approval event **does not automatically have `ReportTaskSucceeded` permission** unless granted via RAM.
 
-### 11.5 Huỷ workflow không chắc huỷ underlying job
+### 11.5 Stopping a Workflow May Not Stop Underlying Jobs
 
-Khi **WaitForSystemCallback** bị dừng, CloudFlow có thể **best-effort cancel** job tích hợp, nhưng cancellation có thể thất bại do quyền hoặc service outage. Task trên FC/EMR/HTTP external có thể **tiếp tục chạy và phát sinh phí hoặc side effect**. Phải có runbook kiểm tra trạng thái downstream, timeout/idempotency và cleanup độc lập. [System callback cancellation behavior](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern).
+When a **WaitForSystemCallback** workflow is stopped, CloudFlow attempts a **best-effort cancel** of the integrated job, which can fail due to permissions or service outages. Underlying tasks on FC/EMR/external HTTP services may **continue running, incurring costs or creating side effects**. Maintain a runbook to verify downstream job status, enforce timeouts/idempotency, and run independent cleanup. [System callback cancellation behavior](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern).
 
-## 12. Retry, Catch và Timeout: xử lý có phân loại
+## 12. Retry, Catch, and Timeouts: Classifying Before Handling
 
-Theo [CloudFlow error handling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling), các state **Task, Parallel, Map** hỗ trợ **Retry/Catch**. **Retry được đánh giá trước**, chỉ khi hết retry attempts mới áp Catch rules.
+Per [CloudFlow error handling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling), **Task, Parallel, and Map** states support **Retry/Catch**. **Retry is evaluated first**; only after retry attempts are exhausted do Catch rules run.
 
-### 12.1 Retry theo loại lỗi
+### 12.1 Retries by Error Class
 
-| Error | Nguyên nhân | Phương án |
+| Error | Cause | Strategy |
 | --- | --- | --- |
-| **FC.ResourceThrottled** | Vượt concurrency | Retry với backoff, xem downstream quotas |
-| **FC.ResourceExhausted** | FC thiếu capacity | Bounded retry/escalate, xem capacity |
-| **FC.InternalServerError** | Lỗi dịch vụ tạm | Retry có kiểm soát |
-| **FnF.TaskTimeout** | Một state quá thời gian cho phép | Điều tra timeout và trạng thái side effect |
-| **FnF.Timeout** | Toàn execution timeout | Runbook cấp workflow, không retry vô hạn |
-| **Business.InvalidOrder** | Đơn không hợp lệ | **Không retry kỹ thuật**; reject có kiểm toán |
-| **Business.InsufficientStock** | Hết hàng | Phát business rejection, không retry không giới hạn |
-| **HTTP 429/5xx** | Throttling/outage ở HTTP service | Backoff/jitter; honor rate limits |
-| **Payment.Ambiguous** | Timeout sau khi gateway có thể đã thu tiền | Query status theo idempotency key trước khi retry |
+| **FC.ResourceThrottled** | Concurrency exceeded | Retry with backoff; inspect downstream quotas |
+| **FC.ResourceExhausted** | Insufficient FC capacity | Bounded retry/escalate; review capacity |
+| **FC.InternalServerError** | Transient service fault | Controlled retry |
+| **FnF.TaskTimeout** | Single state exceeded timeout | Investigate timeout and side-effect state |
+| **FnF.Timeout** | Entire execution timed out | Workflow-level runbook; do not retry blindly |
+| **Business.InvalidOrder** | Invalid order | **No technical retry**; reject with audit log |
+| **Business.InsufficientStock** | Out of stock | Emit business rejection; do not loop retries |
+| **HTTP 429/5xx** | HTTP throttling/outage | Backoff/jitter; honor rate limits |
+| **Payment.Ambiguous** | Timeout after gateway may have charged | Query status via idempotency key before retrying |
 
-**FnF.ALL** là wildcard để catch all; đặt sau các errors cụ thể. Không mặc định retry **FnF.ALL** trên các state có side effects không idempotent, vì sẽ gọi lại payment/issue coupon/shipment sau khi một lần trước đã thực thi.
+**FnF.ALL** is a catch-all wildcard; always place it after specific error rules. Never default to retrying **FnF.ALL** on non-idempotent side-effecting states, or you risk re-charging cards, re-issuing coupons, or creating duplicate shipments after an earlier attempt already ran.
 
-### 12.2 FDL Task với Retry và Catch
+### 12.2 FDL Task with Retry and Catch
 
 ~~~yaml
 Type: StateMachine
@@ -674,15 +674,15 @@ States:
     Detail: unrecoverable task error in validation
 ~~~
 
-**Trong Catch, OutputConstructor tạo dữ liệu gửi sang state kế tiếp.** Nếu thiếu, state nhận Catch có thể không còn input cần cho compensation (ví dụ reservationId), nên cần lưu state/outbox correlation ở RDS hoặc dựng error payload ổn định. Tên **Business.InvalidOrder** là **custom error contract**, FC function cần phát sinh lỗi tương ứng được CloudFlow nhận dạng; không phải mã CloudFlow built-in.
+**In Catch, `OutputConstructor` builds the payload passed to the next state.** Without it, the Catch target state may lack correlation fields required for compensation (such as `reservationId`), so persist state/outbox correlation in RDS or build deterministic error payloads. **`Business.InvalidOrder`** here is a **custom error contract**—your FC function must emit the matching error code recognized by CloudFlow, as it is not a built-in CloudFlow error.
 
-### 12.3 Backoff và retry budget
+### 12.3 Backoff and Retry Budgets
 
-Ví dụ một Task với 3 retries và backoff khởi đầu 2 giây, nhân 2, có thể tạo các khoảng **2, 4, 8 giây** trước các lần chạy lại, tùy cách engine tính attempts. Tối đa thời gian bao gồm **mỗi attempt execution duration + backoff intervals**; timeout state/flow và FC timeout phải được đặt thống nhất.
+For example, a Task with 3 retries, initial interval 2s, and backoff rate 2 produces delays around **2, 4, 8 seconds** between attempts depending on engine counting rules. Total duration equals **each attempt's execution duration plus backoff intervals**; keep state timeouts, workflow timeouts, and FC timeouts consistent.
 
-Nếu 1.000 Executions cùng gọi FC bị 429 rồi mỗi execution retry ngay lập tức, retry storm có thể khiến sự cố kéo dài. Áp dụng **bounded concurrency, jitter ở service/queue tầng dưới, rate limit**, không chỉ tăng MaxAttempts. CloudFlow cung cấp BackoffRate/MaxBackoffSeconds nhưng **không giả định mọi retry policy tự có jitter**.
+If 1,000 Executions hit FC 429 simultaneously and immediately retry in lockstep, retry storms prolong outages. Combine **bounded concurrency, jitter at downstream queues/services, and rate limits** rather than merely bumping `MaxAttempts`. CloudFlow provides `BackoffRate`/`MaxBackoffSeconds`, yet **do not assume every retry policy includes jitter automatically**.
 
-### 12.4 Catch không mặc định thực hiện rollback
+### 12.4 Catch Does Not Perform Rollback Automatically
 
 ~~~text
 ReserveInventory succeeded (RDS committed reservation)
@@ -697,11 +697,11 @@ CompensationFunction must:
   - Emit alert if release fails repeatedly
 ~~~
 
-Nếu một **Parallel** state có nhánh thành công trước khi nhánh khác thất bại, Catch tại Parallel không tự hoàn tác nhánh đã thành công. Cần biết **nhánh nào đã commit** và điều phối reverse actions phù hợp.
+If one **Parallel** branch succeeds before a sibling branch fails, Catch on Parallel does not undo the already-committed branch automatically. Track **which branches committed** and coordinate reverse actions explicitly.
 
-## 13. Saga compensation: điều phối transaction phân tán
+## 13. Saga Compensation: Coordinating Distributed Transactions
 
-Một Order workflow có các bước:
+An order workflow comprises steps:
 
 ~~~text
 T1: Reserve inventory
@@ -710,20 +710,20 @@ T3: Create shipment
 T4: Send confirmation
 ~~~
 
-Các bước có thể commit ở **những database và nhà cung cấp khác nhau**. CloudFlow không thể dùng một transaction RDS duy nhất bao phủ toàn bộ. **Saga** biến mỗi bước thành một **local transaction**, đi kèm **compensation** khi bước sau không thể hoàn tất.
+Each step may commit across **distinct databases and external providers**. CloudFlow cannot span a single RDS ACID transaction across all of them. **Saga** splits the workflow into **local transactions** paired with **compensating actions** if a later step fails.
 
-### 13.1 Bảng thao tác và compensation
+### 13.1 Action and Compensation Table
 
-| Forward step | Tác động đã commit | Compensation cần thiết | Lưu ý |
+| Forward Step | Committed Side Effect | Required Compensation | Caveat |
 | --- | --- | --- | --- |
-| ReserveInventory | Stock đã được giữ cho order | ReleaseReservation | Nếu hàng đã được giao thì có thể không release đơn giản |
-| CapturePayment | Payment gateway xác nhận capture | RefundPayment hoặc void theo trạng thái | Hoàn tiền có thể bất đồng bộ, không luôn thành công |
-| CreateShipment | Đối tác nhận yêu cầu giao | CancelShipment nếu còn cho phép | Carrier có thể đã lấy hàng |
-| SendNotification | Email/SMS được gửi | Không thể thật sự unsend | Phát correction notice nếu cần |
+| `ReserveInventory` | Stock held for the order | `ReleaseReservation` | If already picked/shipped, simple release may be invalid |
+| `CapturePayment` | Payment gateway confirmed capture | `RefundPayment` or void per state | Refunds may be async and can fail |
+| `CreateShipment` | Carrier accepted dispatch request | `CancelShipment` if permitted | Carrier may already have picked up the parcel |
+| `SendNotification` | Email/SMS sent | Cannot truly unsend | Send correction notice if necessary |
 
-**Compensation không phải ACID rollback.** Một refund có thể mất vài ngày, API đối tác không hỗ trợ cancel, hoặc tác vụ đã gây tác động vật lý không đảo ngược. Saga cần **business owner, trạng thái COMPENSATING/COMPENSATED/MANUAL_REVIEW** và các quy tắc escalation.
+**Compensation is not ACID rollback.** Refunds can take days, partner APIs may forbid cancellation, or physical work may be irreversible. A Saga needs **business owners, `COMPENSATING`/`COMPENSATED`/`MANUAL_REVIEW` states**, and escalation rules.
 
-### 13.2 Thứ tự compensation đảo chiều
+### 13.2 Reverse-Order Compensation Flow
 
 ~~~mermaid
 flowchart TD
@@ -740,15 +740,15 @@ flowchart TD
   REL -. "Compensation failed" .-> REVIEW
 ~~~
 
-Đường khi shipment thất bại thường **refund/void rồi release inventory** theo chính sách, nhưng thứ tự và các điều kiện có thể khác tùy business. Đừng thực hiện release nếu warehouse đã pick/ship goods mà không qua workflow hủy.
+When shipment creation fails, flows typically **refund/void first, then release inventory** per business policy, though ordering and conditions vary by domain. Never release inventory blindly if the warehouse has already picked/shipped the items outside a cancellation flow.
 
-### 13.3 Ba nguyên tắc an toàn
+### 13.3 Three Safety Principles
 
-1. **Mỗi forward Task có idempotency key**, ví dụ orderId + operationType + operationVersion; không tạo key mới mỗi retry.
-2. **Mỗi compensation Task cũng idempotent** và kiểm tra trạng thái. Hai lần gọi ReleaseReservation phải kết quả tương đương một lần.
-3. **Trạng thái canonical nằm trong RDS/engine transaction phù hợp**, không chỉ JSON execution context. Workflow history giúp điều phối/quan sát; không thay ledger, payment records, inventory locks.
+1. **Every forward Task carries an idempotency key**, such as `orderId + operationType + operationVersion`; never mint a new key per retry.
+2. **Every compensation Task is also idempotent** and state-checked. Calling `ReleaseReservation` twice must leave the same state as calling it once.
+3. **Canonical state lives in RDS/appropriate transactional stores**, not solely in workflow JSON context. Workflow history coordinates and audits execution; it never replaces ledgers, payment records, or inventory locks.
 
-### 13.4 Nếu timeout ngay sau khi đã charge tiền
+### 13.4 Handling a Timeout Right After Charging Payment
 
 ~~~text
 CloudFlow → FC CapturePayment
@@ -758,25 +758,25 @@ CloudFlow → FC CapturePayment
   CloudFlow sees timeout
 ~~~
 
-**Không gọi lại charge một cách mù quáng** dù CloudFlow Retry được bật. FC phải gửi **cùng payment idempotency key** hoặc trước hết tra cứu transaction status; nếu kết quả ambiguous, đặt business state **PAYMENT_RECONCILING**. Nếu không có cơ chế này, cùng một execution có thể gây double charge.
+**Never blindly retry the charge** even when CloudFlow Retry is configured. FC must pass the **exact same payment idempotency key** or query transaction status first; if the outcome remains ambiguous, set business state to **`PAYMENT_RECONCILING`**. Without this guard, a single execution can double-charge a customer.
 
-## 14. Transactional Outbox và Execution identity
+## 14. Transactional Outbox and Execution Identity
 
-Giả sử Spring Boot ghi RDS order rồi gọi CloudFlow StartExecution:
+Suppose Spring Boot writes an RDS order and then calls CloudFlow `StartExecution`:
 
 ~~~text
 1. INSERT order + COMMIT
 2. Call StartExecution
    └── CloudFlow service unavailable
-3. Order được tạo nhưng workflow không chạy
+3. Order exists, yet workflow never starts
 ~~~
 
-Nếu đảo thứ tự, workflow có thể chạy cho order **chưa commit**. Một **transactional outbox** giải quyết khoảng trống bằng cách ghi **Order + OutboxEvent trong cùng transaction**. Một relay đọc outbox và StartExecution một cách retry-safe.
+Reversing the order risks running a workflow for an **uncommitted** order. A **transactional outbox** closes the gap by persisting **Order + OutboxEvent in the same local transaction**. A relay reads the outbox and invokes `StartExecution` in a retry-safe manner.
 
-### 14.1 RDS schema minh họa
+### 14.1 Illustrative RDS Schema
 
 ~~~sql
--- MySQL lab only, không áp thẳng lên bảng production.
+-- MySQL lab only; never apply directly to production tables.
 CREATE TABLE orders_demo (
   order_id VARCHAR(64) PRIMARY KEY,
   status VARCHAR(32) NOT NULL,
@@ -795,9 +795,9 @@ CREATE TABLE order_workflow_outbox_demo (
 );
 ~~~
 
-**Không lưu thông tin thẻ thanh toán, token approval hoặc mật khẩu FC trong outbox.** Giữ các business identifiers và metadata cần thiết.
+**Never store payment card details, approval tokens, or FC credentials inside the outbox.** Keep only business identifiers and essential metadata.
 
-### 14.2 Commit cùng transaction
+### 14.2 Commit Within One Transaction
 
 ~~~sql
 START TRANSACTION;
@@ -811,22 +811,22 @@ VALUES
 COMMIT;
 ~~~
 
-Outbox relay cần **lease/claim policy, retry backoff, pending-age alert, maximum concurrency và audit**. Khi gọi StartExecution lỗi do mạng, relay không biết chắc request đã được CloudFlow nhận. Trước khi gọi lại, dùng **deterministic execution name** và lookup/trạng thái.
+The outbox relay requires **a lease/claim policy, retry backoff, pending-age alerts, max concurrency limits, and auditing**. When `StartExecution` hits a network error, the relay cannot tell if CloudFlow already accepted it. Use a **deterministic execution name** and status lookup before retrying.
 
-### 14.3 Semantics của Execution Name
+### 14.3 Execution Name Semantics
 
-Theo [StartExecution API](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution) cập nhật 10/2026 cho **Standard mode**:
+Per [StartExecution API](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution) updated 10/2026 for **Standard mode**:
 
-- Nếu **không truyền ExecutionName**, dịch vụ tự tạo tên.
-- Nếu **cùng ExecutionName đang chạy**, API không tạo lần chạy mới mà trả lại execution đang chạy.
-- Nếu **cùng ExecutionName đã kết thúc** (Succeeded/Failed), API có thể trả **ExecutionAlreadyExists**.
-- Nếu chưa tồn tại, một execution mới được khởi tạo.
+- If **`ExecutionName` is omitted**, the service generates one automatically.
+- If the **same `ExecutionName` is currently running**, the API returns the running execution instead of creating a new one.
+- If the **same `ExecutionName` has already finished** (`Succeeded`/`Failed`), the API may return **`ExecutionAlreadyExists`**.
+- If it does not exist yet, a new execution starts.
 
-Do vậy **StartExecution có tính chất chống tạo trùng theo ExecutionName trong phạm vi được công bố**, nhưng **không thay business idempotency**: một order có thể có nhiều event versions/flows khác nhau, và execution đã kết thúc không tự chạy lại chỉ vì client retry. Đặt naming strategy rõ: **orderId + workflowAction + version** và có bảng correlation.
+Thus, **`StartExecution` provides duplicate prevention per `ExecutionName` within documented limits**, yet **does not replace business idempotency**: one order may have multiple event versions or distinct flows, and a finished execution will not re-run simply because a client retries. Use a clear naming scheme—**`orderId + workflowAction + version`**—backed by a correlation table.
 
-### 14.4 Idempotent FC handler
+### 14.4 Idempotent FC Handler
 
-Mỗi Task side-effectful phải thực hiện:
+Every side-effectful Task should enforce:
 
 ~~~text
 handle(workflowExecutionId, orderId, operationId):
@@ -843,11 +843,11 @@ handle(workflowExecutionId, orderId, operationId):
   return result
 ~~~
 
-**Operation ledger** nên có unique key và kiểm tra transaction atomic. Nếu remote payment gateway có idempotency key, dùng cùng operationId khi retry; nếu nó không hỗ trợ idempotency, phải có reconciliation + manual review cho ambiguous responses. Workflow step state có thể bị chạy lại, nhất là ở **Standard at-least-once mode**.
+The **operation ledger** needs a unique constraint and atomic transaction handling. If a remote payment gateway accepts an idempotency key, pass the same `operationId` on retries; if not, combine reconciliation and manual review for ambiguous responses. Workflow states can re-execute, particularly in **Standard at-least-once mode**.
 
-## 15. Thiết kế workflow đơn hàng đầy đủ
+## 15. Designing a Complete Order Workflow
 
-### 15.1 Event/state model
+### 15.1 Event and State Model
 
 ~~~text
 Order states:
@@ -874,13 +874,13 @@ Catch failure branches:
   Compensation failure → MANUAL_REVIEW + alert
 ~~~
 
-Để đảm bảo **nhiều Executions không cùng thao túng một order**, RDS aggregate phải có version/unique operation record và chỉ cho một state transition hợp lệ. ExecutionName unique không khóa được tất cả các workflow khác nhau có cùng orderId.
+To ensure **multiple Executions cannot mutate the same order concurrently**, enforce aggregate versioning and unique operation records in RDS allowing only valid transitions. A unique `ExecutionName` alone cannot serialize different workflows targeting the same `orderId`.
 
-### 15.2 Skeleton FDL của happy path và compensation
+### 15.2 FDL Skeleton for Happy Path and Compensation
 
 ~~~yaml
-# SKELETON: cần thay Account ID, FC names, role,
-# payload mapping, error codes và business contracts trước khi deploy.
+# SKELETON: replace Account ID, FC names, roles,
+# payload mappings, error codes, and business contracts before deployment.
 Type: StateMachine
 Name: order-saga-lab
 SpecVersion: v1
@@ -994,56 +994,56 @@ States:
     Detail: compensation or forward task could not complete
 ~~~
 
-**Đây là skeleton về cơ chế điều hướng, không phải workflow có thể triển khai production mà không chỉnh sửa.** Input body đang là **static lab data**; khi dùng cho nhiều orders cần **InputConstructor/Parameters JSONPath mapping** từ execution input và outputs của Task trước, pin FC aliases/roles. Cần phân biệt **PaymentNotConfirmed** với payment definitively not captured; nếu timeout ambiguous, việc tự release inventory trước khi đối soát có thể sai business.
+**This skeleton illustrates routing mechanics, not a workflow ready for production without adaptation.** Request bodies use **static lab data**; multi-order workloads require **`InputConstructor`/Parameters JSONPath mappings** from execution input and prior task outputs, plus pinned FC aliases and roles. Distinguish **`PaymentNotConfirmed`** from a definitively failed payment: releasing inventory immediately after an ambiguous timeout without reconciliation can corrupt business state.
 
-### 15.3 Những lỗ hổng còn phải đóng trước production
+### 15.3 Gaps to Close Before Production
 
-- ReserveInventory phải trả **reservationId**; ReleaseInventory phải nhận đúng reservationId, không chỉ orderId nếu một order có nhiều attempts.
-- CapturePayment phải trả **paymentId, gateway status, idempotencyKey**; RefundPayment chỉ gọi khi payment thực sự captured.
-- CreateShipment phải biết đã tạo vận đơn chưa (timeout có thể là accepted); CancelShipment cần xử lý nếu việc tạo vận đơn thực tế đã thành công.
-- Catch path phải **giữ correlation IDs, step outcome** trong durable RDS hoặc qua OutputConstructor được test, không chỉ hardcode reason.
-- NeedManualReview phải có **persisted incident record/notification**, không chỉ Fail state mà không ai được báo.
-- Retry cần business-specific errors, Timeout cho từng Task và bù trừ, thay vì catch-all cho mọi sự cố.
-- Execution/Task results phải che PII và payment tokens trong lịch sử/logs.
+- `ReserveInventory` must return **`reservationId`**; `ReleaseInventory` must consume that exact `reservationId`, not merely `orderId` if an order has multiple attempts.
+- `CapturePayment` must return **`paymentId`, gateway status, `idempotencyKey`**; `RefundPayment` must only execute when payment was genuinely captured.
+- `CreateShipment` must verify whether a shipment was created (a timeout may have succeeded); `CancelShipment` must handle cases where creation committed.
+- Catch paths must **preserve correlation IDs and step outcomes** in durable RDS or tested `OutputConstructor` mappings rather than hardcoding static reasons.
+- `NeedManualReview` must write a **persisted incident record/alert**, never silently enter a Fail state unnoticed.
+- Retries need business-specific errors and explicit per-task and compensation timeouts instead of catching everything with `FnF.ALL`.
+- Execution/Task outputs must redact PII and payment tokens from histories and logs.
 
-### 15.4 Chọn choreography cho notifications
+### 15.4 Choose Choreography for Notifications
 
-**SendConfirmation** không cần chặn việc hoàn tất charge/ship khi chỉ gửi email marketing. Có thể phát **OrderCompleted** qua EventBridge/ApsaraMQ sau khi canonical state COMMITTED, rồi downstream gửi notification với at-least-once/idempotency riêng. Đừng làm toàn bộ order flow Failed chỉ vì SMTP provider tạm lỗi, trừ khi thông báo là yêu cầu pháp lý/kinh doanh bắt buộc để hoàn tất.
+**`SendConfirmation`** should not block completion of charging/shipping if it only sends marketing or confirmation emails. Emit **`OrderCompleted`** via EventBridge/ApsaraMQ once canonical state is `COMMITTED`, and let downstream notification services deliver with at-least-once/idempotent handling. Never fail the entire order flow simply because an SMTP relay had a transient blip, unless notification is a legal or mandatory business precondition.
 
-## 16. Kích hoạt Execution qua API và thiết kế API Gateway
+## 16. Triggering Executions via API and API Gateway Design
 
-CloudFlow cho phép chạy thủ công trong Console, gọi SDK/CLI/OpenAPI hoặc nhận lịch/sự kiện qua EventBridge. Về mặt API:
+CloudFlow supports manual triggers in the Console, SDK/CLI/OpenAPI calls, and schedules/events via EventBridge. API operations:
 
-| Cơ chế | Hành vi | Phù hợp |
+| Mechanism | Behavior | Best For |
 | --- | --- | --- |
-| **StartExecution** | Bắt đầu execution **bất đồng bộ**, trả thông tin execution và dùng DescribeExecution để theo dõi; tài liệu 10/2026 ghi hỗ trợ **Standard** | Đơn hàng dài, Saga, approval |
-| **StartSyncExecution** | Chạy **đồng bộ**, đợi workflow trả kết quả; tính năng thuộc luồng **Express** theo docs mode | API orchestration ngắn |
-| **DescribeExecution** | Lấy trạng thái/output/execution metadata | Poll status, recovery/reconciliation |
-| **GetExecutionHistory** | Xem lịch sử step transitions/events khi được mode hỗ trợ | Root-cause analysis, audit |
-| **StopExecution** | Đề nghị dừng execution theo API | Huỷ workflow, nhưng phải kiểm tra downstream effects |
+| **StartExecution** | Starts execution **asynchronously**, returning metadata tracked via `DescribeExecution`; 10/2026 docs specify **Standard** | Long orders, Sagas, approvals |
+| **StartSyncExecution** | Executes **synchronously**, waiting for the workflow result; belongs to **Express** per mode docs | Short API orchestration |
+| **DescribeExecution** | Retrieves execution status, output, and metadata | Status polling, recovery/reconciliation |
+| **GetExecutionHistory** | Inspects step transition/event history where supported by mode | Root-cause analysis, auditing |
+| **StopExecution** | Requests execution cancellation via API | Halting workflows (still inspect downstream effects) |
 
-Không dùng StartExecution và StartSyncExecution thay thế tên tùy tiện; mode hỗ trợ **khác nhau**. [Execute a workflow](https://www.alibabacloud.com/help/en/serverless-workflow/latest/execution-process) và [StartExecution API](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution).
+Never treat `StartExecution` and `StartSyncExecution` as interchangeable aliases; their supported modes **differ**. [Execute a workflow](https://www.alibabacloud.com/help/en/serverless-workflow/latest/execution-process) and [StartExecution API](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution).
 
-### 16.1 Mẫu lệnh Alibaba Cloud CLI cho Standard
+### 16.1 Alibaba Cloud CLI Example for Standard Mode
 
 ~~~bash
-# Ví dụ ở CLI môi trường lab đã có RAM credentials dạng role/STS.
-# Thay FlowName và ExecutionName bằng định danh thật.
-# Tên execution phải tuân quota và quy tắc uniqueness của CloudFlow.
+# CLI example in a lab environment using role/STS RAM credentials.
+# Replace FlowName and ExecutionName with real identifiers.
+# Execution names must follow CloudFlow quotas and uniqueness rules.
 aliyun fnf StartExecution \
   --FlowName order-saga-lab \
   --ExecutionName exec-order-demo-1001-v1 \
   --Input '{"orderId":"order-demo-1001","requestId":"req-demo-1"}'
 
-# Thay tên workflow/execution thật để kiểm tra.
+# Substitute real workflow/execution names to inspect.
 aliyun fnf DescribeExecution \
   --FlowName order-saga-lab \
   --ExecutionName exec-order-demo-1001-v1
 ~~~
 
-**Không hardcode AccessKey ID/Secret trên CLI.** Dùng CLI profile/STS/instance role theo cơ chế được hỗ trợ và quyền **fnf:StartExecution, fnf:DescribeExecution** trong phạm vi workflow cho phép. API uses authenticated RPC/HTTPS endpoint theo region, ví dụ **{region-id}.fnf.aliyuncs.com**, không tự dựng unauthenticated URL từ browser. [Make CloudFlow API requests](https://www.alibabacloud.com/help/en/serverless-workflow/latest/call-method).
+**Never hardcode AccessKey IDs or Secrets on the CLI.** Use CLI profiles, STS, or instance roles with scoped `fnf:StartExecution` and `fnf:DescribeExecution` permissions for allowed workflows. API calls target region-specific authenticated RPC/HTTPS endpoints such as **`{region-id}.fnf.aliyuncs.com`**, never unauthenticated browser requests. [Make CloudFlow API requests](https://www.alibabacloud.com/help/en/serverless-workflow/latest/call-method).
 
-### 16.2 REST API trước một Standard workflow
+### 16.2 REST API Fronting a Standard Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -1065,9 +1065,9 @@ sequenceDiagram
     API-->>CL: Current business status
 ~~~
 
-Một **202 Accepted** ở Spring Boot là thông báo **đã tiếp nhận yêu cầu có trách nhiệm xử lý**, không phải lời hứa CloudFlow đã hoàn tất; API phải có outbox relay, status endpoint và retry policy. **Đừng trả 200 PAYMENT_CAPTURED** ngay sau StartExecution nếu payment chưa commit.
+An HTTP **202 Accepted** from Spring Boot means **the request was accepted durably for processing**, not that CloudFlow finished; the backend must provide an outbox relay, status endpoint, and retry policy. **Never return `200 PAYMENT_CAPTURED`** immediately after `StartExecution` before payment has committed.
 
-### 16.3 Hợp đồng API minh họa
+### 16.3 Illustrative API Contracts
 
 ~~~http
 POST /orders HTTP/1.1
@@ -1099,27 +1099,27 @@ Authorization: Bearer <CLIENT_TOKEN>
 }
 ~~~
 
-**Những HTTP snippets là mẫu hợp đồng Spring Boot**, không phải response tự động của CloudFlow. Tránh trả **execution ARN**, step error stack, raw payment result hoặc task token cho khách hàng; backend dùng execution ID để tra cứu nội bộ.
+**These HTTP snippets are Spring Boot API contract examples**, not automatic responses from CloudFlow. Avoid exposing **execution ARNs**, step error stacks, raw gateway payloads, or task tokens to end clients; the backend maps `orderId` to execution IDs internally.
 
-### 16.4 Đồng bộ Express và deadline API
+### 16.4 Synchronous Express and API Deadlines
 
-Với Express, dùng StartSyncExecution theo SDK chính thức nếu cần trả kết quả nhanh, nhưng phải đặt **end-to-end timeout** dưới giới hạn API Gateway/client, CloudFlow Express và downstream. Nếu HTTP client timeout trong khi Express đang thực thi, **đừng tự retry POST không có idempotency**; client có thể tạo duplicate effects. Với tác vụ dài, chọn Standard + 202/status polling hoặc websocket/event callback.
+In Express mode, use `StartSyncExecution` via official SDKs for low-latency flows, ensuring **end-to-end timeouts** remain below API Gateway/client limits, Express limits, and downstream timeouts. If an HTTP client times out while Express is running, **never automatically retry POST without idempotency**, or duplicates can occur. For long-running tasks, use Standard mode + 202 polling or event callbacks.
 
-## 17. Trigger từ EventBridge, OSS, MQ và timer
+## 17. Triggering via EventBridge, OSS, MQ, and Timers
 
-### 17.1 Luồng EventBridge scheduling
+### 17.1 EventBridge Scheduling Architecture
 
-CloudFlow có **Workflow Scheduling**, dựa trên **EventBridge rules/sources** để khởi tạo executions. Nguồn có thể gồm:
+CloudFlow provides **Workflow Scheduling** built on **EventBridge rules/sources** to launch executions. Supported sources can include:
 
-- **Scheduled trigger** (fixed cycle hoặc cron);
-- **Cloud service events** như ECS, OSS và các sự kiện quản trị được hỗ trợ;
-- **Custom events** qua EventBridge event bus;
-- **Event streams** như RocketMQ, Kafka, RabbitMQ, Simple Message Queue, SLS, DTS tùy loại connector/region;
-- **HTTP/HTTPS schedule** có access controls theo tài liệu.
+- **Scheduled triggers** (fixed cycle or cron);
+- **Cloud service events** such as ECS, OSS, and supported governance events;
+- **Custom events** via EventBridge event buses;
+- **Event streams** such as RocketMQ, Kafka, RabbitMQ, Simple Message Queue, SLS, and DTS depending on connector/region availability;
+- **HTTP/HTTPS schedules** with access controls per documentation.
 
-**EventBridge chỉ định một lần delivery/trigger không bảo đảm business exactly-once.** Event có thể bị gửi lại; dùng **idempotent StartExecution naming** và RDS unique requestId để tránh tạo thêm Saga.
+**EventBridge scheduling delivery guarantees do not confer business exactly-once semantics.** Triggers can be delivered more than once; use **idempotent `StartExecution` naming** and unique RDS `requestId` checks to avoid spawning duplicate Sagas.
 
-### 17.2 EventBridge schedule không đồng nghĩa một cron trong process
+### 17.2 An EventBridge Schedule Is Not an In-Process Cron
 
 ~~~mermaid
 flowchart LR
@@ -1132,11 +1132,11 @@ flowchart LR
   EXEC --> OBS["Execution Records + alerts"]
 ~~~
 
-Theo [Time-based scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling) cập nhật 09/2026, màn hình CloudFlow có thể tạo **Scheduled Trigger** qua EventBridge. Cần bật EventBridge, cấp role phù hợp và hiểu quotas event buses/rules.
+Per [Time-based scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling) updated 09/2026, the CloudFlow console can provision a **Scheduled Trigger** backed by EventBridge. EventBridge must be enabled, proper RAM roles granted, and event bus/rule quotas respected.
 
-### 17.3 Cron theo múi giờ
+### 17.3 Time-Zone-Aware Cron
 
-Ví dụ chạy xử lý đối soát mỗi ngày lúc **02:00 giờ Việt Nam (GMT+7)**:
+Example running daily reconciliation at **02:00 Vietnam time (GMT+7)**:
 
 ~~~text
 CloudFlow scheduling UI (requirements):
@@ -1147,23 +1147,23 @@ CloudFlow scheduling UI (requirements):
   UserData = {"job":"daily-reconcile","environment":"lab"}
 ~~~
 
-**Đây là phiếu nhập thông số, không phải JSON OpenAPI request.** Cron của tính năng scheduling mới có **sáu trường** (second minute hour day-of-month month day-of-week). Cần xác minh Console time-zone setting, DST nếu có, sự kiện chạy trễ và idempotency nếu có duplicate. **Không trộn** hướng dẫn cron cũ dùng @every/CRON_TZ với giao diện scheduling mới nếu API/mode khác.
+**This is a configuration checklist, not a JSON OpenAPI payload.** Cron expressions in the new scheduler use **six fields** (`second minute hour day-of-month month day-of-week`). Verify Console timezone behavior, DST handling where relevant, delayed fires, and duplicate execution idempotency. **Never mix** legacy `@every`/`CRON_TZ` cron docs into the new scheduling UI if APIs/modes differ.
 
-Khi EventBridge kích hoạt Schedule, **Execution input thường là CloudEvents envelope**, trong đó payload custom nằm ở **data.UserData**. Vì vậy một FDL dự kiến input **job** ở top-level sẽ không tìm thấy nếu chưa map từ **$Input.data.UserData.job**. [Scheduling payload format](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling).
+When EventBridge triggers a Schedule, **the Execution input is typically wrapped in a CloudEvents envelope**, placing custom payloads inside **`data.UserData`**. Consequently, an FDL definition expecting `job` at the top level will fail to locate it unless mapped from **`$Input.data.UserData.job`**. [Scheduling payload format](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling).
 
-### 17.4 OSS event: tác vụ xử lý ảnh
+### 17.4 OSS Event: Image Processing Workflow
 
-1. OSS bucket private nhận object **media/raw/upload-123.jpg**.
-2. OSS event được định tuyến qua **EventBridge** theo loại ObjectCreated phù hợp.
-3. CloudFlow StartExecution dùng **bucket/key/version/checksum** làm input.
-4. FC ValidateObject kiểm tra loại MIME, size, ownership và quyền xử lý.
-5. Parallel hoặc Map gọi FC thumbnail, metadata extraction hoặc OCR theo loại tác vụ.
-6. Commit metadata vào RDS; publish **MediaProcessed** event qua EventBridge.
-7. Consumer ngoài flow có thể tạo search index hoặc gửi notification.
+1. A private OSS bucket receives `media/raw/upload-123.jpg`.
+2. The OSS `ObjectCreated` event is routed through **EventBridge** matching the configured prefix/event type.
+3. CloudFlow `StartExecution` passes **bucket/key/version/checksum** as input.
+4. FC `ValidateObject` verifies MIME type, file size, ownership, and authorization.
+5. `Parallel` or `Map` invokes FC functions for thumbnails, metadata extraction, or OCR as needed.
+6. Metadata commits to RDS, and a **`MediaProcessed`** event publishes via EventBridge.
+7. Downstream consumers outside the workflow update search indexes or send notifications.
 
-**Một object có thể được upload/overwrite nhiều lần.** Nếu chỉ dùng bucket+key mà không giữ version/checksum, retry có thể đọc phiên bản khác. Idempotency key cho media pipeline nên dựa trên **object identity + version/checksum + processing configuration version**.
+**An object can be uploaded or overwritten multiple times.** Relying solely on `bucket + key` without version/checksum allows retries to process a newer file version. Anchor media pipeline idempotency on **object identity + version/checksum + processing configuration version**.
 
-### 17.5 EventBridge:PutEvents trong workflow
+### 17.5 `EventBridge:PutEvents` Inside a Workflow
 
 ~~~yaml
 Type: StateMachine
@@ -1187,30 +1187,30 @@ States:
     End: true
 ~~~
 
-**Chỉ chạy sau khi đã có EventBridge bus và execution role có quyền Publish/PutEvents.** Với **RequestComplete**, một phản hồi thành công chỉ chứng minh EventBridge đã nhận yêu cầu; các downstream targets được xử lý **bất đồng bộ**. Với batch PutEvents cần kiểm tra **FailedEntryCount và EntryList**, không xem HTTP-level success là mọi event thành công. [EventBridge integration](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-event-bus-eventbridge).
+**Run only after provisioning the EventBridge bus and granting the execution role `Publish/PutEvents` permission.** Under `RequestComplete`, success only confirms EventBridge accepted the event; downstream targets execute **asynchronously**. For batch `PutEvents`, inspect **`FailedEntryCount` and `EntryList`** instead of treating HTTP 200 as all entries accepted. [EventBridge integration](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-event-bus-eventbridge).
 
-### 17.6 HTTP schedule và các vấn đề xác thực
+### 17.6 HTTP Schedules and Authentication Controls
 
-CloudFlow có EventBridge **HTTP/HTTPS Events scheduling** theo [EventBridge event schedules](https://www.alibabacloud.com/help/en/serverless-workflow/latest/eventbridge-event-scheduling). Màn hình có các tùy chọn security như **None**, **IP CIDR block** hoặc **secure domain** theo loại trigger.
+CloudFlow supports EventBridge **HTTP/HTTPS Events scheduling** per [EventBridge event schedules](https://www.alibabacloud.com/help/en/serverless-workflow/latest/eventbridge-event-scheduling). The console exposes security options such as **None**, **IP CIDR block**, or **secure domain** depending on trigger type.
 
-**Không chọn None cho endpoint công khai xử lý payment/provision resources** nếu không có lớp xác thực khác. Ngoài CIDR/domain filtering, dùng API Gateway/WAF, auth signature, replay window, secret rotation và application validation phù hợp. Mọi event từ Internet phải được coi là **untrusted input**.
+**Never leave authentication as `None` on a public endpoint handling payments or resource provisioning** without compensating auth layers. Beyond CIDR/domain filters, apply API Gateway/WAF, request signatures, replay windows, secret rotation, and strict app-level validation. Treat any Internet-facing event as **untrusted input**.
 
-## 18. RAM execution role, FC permissions và boundary mạng
+## 18. RAM Execution Roles, FC Permissions, and Network Boundaries
 
-### 18.1 Ai được gọi cái gì?
+### 18.1 Who Can Call What?
 
-| Principal | Quyền cần | Không nên cấp |
+| Principal | Required Permissions | Never Grant Unnecessarily |
 | --- | --- | --- |
-| CloudFlow operator/CI | Tạo/sửa/list/execute flows theo resource scope | FullAccess toàn account nếu không cần |
-| **CloudFlow execution role** | Invoke FC/APIs/PutEvents trên resources đã duyệt | Alibaba Cloud AdministratorAccess |
-| FC runtime role | RDS credentials/Secrets Manager/OSS/MQ APIs trong scope function | Quyền sửa mọi CloudFlow flows |
-| API backend ECS/ACK role | StartExecution/DescribeExecution flow được phép | Quyền invoke mọi FC/đọc mọi execution |
-| EventBridge trigger role | Quyền bắt đầu flow được chỉ định | Quyền thay đổi role trust hoặc RDS data |
-| Auditor | Read-only execution history/config | StopExecution, UpdateFlow, AccessKey management |
+| CloudFlow operator/CI | Create/edit/list/execute flows scoped by resource | Account-wide FullAccess unless strictly required |
+| **CloudFlow execution role** | Invoke approved FC functions/APIs/`PutEvents` | `AdministratorAccess` |
+| FC runtime role | RDS credentials/Secrets Manager/OSS/MQ within function scope | Permission to alter all CloudFlow definitions |
+| API backend ECS/ACK role | `StartExecution`/`DescribeExecution` on allowed flows | Invoke arbitrary FC or read all executions |
+| EventBridge trigger role | Start designated workflows only | Modify RAM role trusts or mutate RDS |
+| Auditor | Read-only execution history and config | `StopExecution`, `UpdateFlow`, AccessKey management |
 
-CloudFlow sử dụng **RAM execution role** để thay mặt workflow gọi cloud services. Khi tạo role, trusted service phải là CloudFlow/Function Flow theo RAM Console và **trust policy chính xác** do tài liệu hướng dẫn. Policy có thể giới hạn action như **fc:InvokeFunction**, **fnf:StartExecution**, **mns:SendMessage** trên resource ARN. [Execution role](https://www.alibabacloud.com/help/en/serverless-workflow/latest/create-exxcution-fole).
+CloudFlow assumes a **RAM execution role** to call cloud services on the workflow's behalf. When configuring the role, set the trusted service to CloudFlow/Function Flow in RAM Console with the **exact trust policy** from official docs, and scope actions like **`fc:InvokeFunction`**, **`fnf:StartExecution`**, **`mns:SendMessage`** to explicit resource ARNs. [Execution role](https://www.alibabacloud.com/help/en/serverless-workflow/latest/create-exxcution-fole).
 
-### 18.2 Hai tầng identity riêng
+### 18.2 Two Distinct Identity Layers
 
 ~~~mermaid
 flowchart TB
@@ -1225,54 +1225,54 @@ flowchart TB
   RUNTIME --> OSS["Scoped OSS prefix access"]
 ~~~
 
-**CloudFlow execution role không thay FC runtime role.** CloudFlow cần quyền **invoke function**; FC function bên trong cần credentials/quyền riêng để mở RDS, OSS hoặc MQ. FC không tự có quyền RDS chỉ vì CloudFlow role được cấp quyền tạo execution.
+**The CloudFlow execution role does not replace the FC runtime role.** CloudFlow needs permission to **invoke the function**; inside FC, the function needs its own credentials and runtime role to access RDS, OSS, or MQ. FC does not inherit RDS access simply because CloudFlow was allowed to start executions.
 
-### 18.3 Least privilege theo nhiệm vụ
+### 18.3 Task-Scoped Least Privilege
 
-- Flow chỉ gọi **validate-order** và **reserve-inventory** thì chỉ cấp quyền invoke các functions đó, không cấp **fc:* trên mọi resource**.
-- Flow chỉ ghi EventBridge bus **order-events** thì giới hạn **PutEvents** tới bus mục tiêu.
-- FC upload image chỉ đọc **raw prefix** và ghi **processed prefix**, không OSS FullAccess cho mọi bucket.
-- Tách **dev/staging/prod** ở roles, resource groups, event buses và secret stores; không dùng shared execution role cho mọi workflow không liên quan.
-- Giới hạn quyền **UpdateFlow/StopExecution** vì thay đổi definition hoặc dừng Saga có thể ảnh hưởng business transactions.
-- Dùng **ActionTrail/RAM auditing**, kiểm tra ai đổi role, flow definition, CloudFlow trigger và FC function alias.
+- If a flow only calls `validate-order` and `reserve-inventory`, scope `fc:InvokeFunction` to those ARNs instead of `fc:*` on all resources.
+- If a flow publishes only to the `order-events` bus, restrict `PutEvents` to that bus ARN.
+- If an FC image processor reads `raw/` and writes `processed/`, scope OSS permissions to those prefixes instead of full bucket access.
+- Separate **dev/staging/prod** roles, resource groups, event buses, and secret stores; never share one execution role across unrelated workflows.
+- Restrict `UpdateFlow`/`StopExecution`, since altering definitions or stopping Sagas can corrupt active transactions.
+- Enable **ActionTrail/RAM auditing** to track changes to roles, flow definitions, triggers, and FC aliases.
 
-### 18.4 VPC/TLS, secrets và payload hygiene
+### 18.4 VPC/TLS, Secrets, and Payload Hygiene
 
-**CloudFlow là managed orchestrator**, không phải Pod trong một vSwitch của ứng dụng. Một Task gọi FC hoặc HTTP có network path và endpoint rules riêng. Đừng giả định **mọi HTTP:Request đều có thể truy cập private RDS IP**; với RDS/private dependencies, thường đặt FC hoặc ECS/ACK service trong VPC làm adapter, rồi CloudFlow invoke FC. Kiểm tra VPC access theo đúng integration/region.
+**CloudFlow is a managed orchestrator**, not a Pod inside one of your application vSwitches. A Task invoking FC or HTTP follows its own network paths and endpoint rules. Never assume **every `HTTP:Request` can reach a private RDS IP directly**; for RDS or private dependencies, deploy FC or an ECS/ACK adapter inside the VPC and have CloudFlow invoke FC. Verify VPC connectivity for each integration and region.
 
-- Tất cả endpoint public phải dùng HTTPS/TLS và auth phù hợp.
-- Database passwords và partner API keys nằm trong secret store, không nằm trong YAML Flow Definition hoặc Execution inputs.
-- CloudFlow history có thể lưu **state inputs, outputs và errors**; tránh PII/payment card numbers, access tokens, callback task tokens.
-- Nếu xử lý dữ liệu nhạy cảm, truyền **opaque IDs** và để FC truy vấn từ RDS bằng principal được cấp quyền.
-- Dùng **token/callback expiry** và kiểm tra reviewer role để tránh attacker giả mạo approval.
-- Review **cross-region data transfer và residency** nếu CloudFlow/FC/RDS/OSS không cùng region.
+- All public endpoints must use HTTPS/TLS with proper authentication.
+- Store DB passwords and partner API keys in a secrets store, never in YAML definitions or Execution inputs.
+- CloudFlow history can store **state inputs, outputs, and errors**; exclude PII, card numbers, access tokens, and callback task tokens.
+- For sensitive records, pass **opaque IDs** and let FC fetch them from RDS using an authorized principal.
+- Enforce **token/callback expiration** and verify reviewer roles to block forged approvals.
+- Review **cross-region data transfer and residency** if CloudFlow, FC, RDS, and OSS sit in different regions.
 
-## 19. Observability: execution history khác business audit
+## 19. Observability: Execution History vs. Business Auditing
 
-CloudFlow quản lý **workflow execution state**; người vận hành còn phải thấy **business outcome** và **downstream health**. Có ba lớp quan sát:
+CloudFlow tracks **workflow execution state**, while operators also need visibility into **business outcomes** and **downstream health**. Maintain three observability layers:
 
-1. **Execution/step-level:** WorkflowName, ExecutionName, Task Name, status, Start/End, transitions, retries, errors.
-2. **Dependency-level:** FC invocation logs/duration/throttling, HTTP status/p99, RDS SQL errors/locks, EventBridge failed entries, OSS read/write.
-3. **Business-level:** orderId, canonical state/version, paymentId, reservationId, fulfilled orders, compensations chưa hoàn tất.
+1. **Execution/step level:** `WorkflowName`, `ExecutionName`, Task Name, status, Start/End, transitions, retries, errors.
+2. **Dependency level:** FC invocation logs/duration/throttles, HTTP status/p99, RDS SQL errors/locks, EventBridge failed entries, OSS read/write metrics.
+3. **Business level:** `orderId`, canonical state/version, `paymentId`, `reservationId`, fulfilled orders, unresolved compensations.
 
-### 19.1 GetExecutionHistory và event types
+### 19.1 `GetExecutionHistory` and Event Types
 
-Theo [Differences between old and new CloudFlow](https://www.alibabacloud.com/help/en/serverless-workflow/latest/differences-and-compatibility-between-old-and-new-versions-of-serverless), FDL mới có execution events như:
+Per [Differences between old and new CloudFlow](https://www.alibabacloud.com/help/en/serverless-workflow/latest/differences-and-compatibility-between-old-and-new-versions-of-serverless), new FDL records execution events such as:
 
-| Event | Ý nghĩa thực tiễn |
+| Event | Operational Meaning |
 | --- | --- |
-| **StateEntered** | Input state nhận được từ bước trước |
-| **StateStarted** | State chuẩn bị chạy sau khi xử lý input |
-| **StateSucceeded** | State đã hoàn thành, output được chuyển tới bước sau |
-| **StateFailed** | Step lỗi, cần xem Retry/Catch |
-| **StateTimedOut** | Timeout tại state |
-| **StateAborted** | State bị hủy |
-| **TaskSucceeded** | Integrated service call thành công ở tầng Task |
-| **TaskFailed** | Integrated service call thất bại |
+| **StateEntered** | Input received by the state from the prior step |
+| **StateStarted** | State ready to run after input processing |
+| **StateSucceeded** | State finished; output passed to next step |
+| **StateFailed** | Step failed; check Retry/Catch |
+| **StateTimedOut** | State hit timeout |
+| **StateAborted** | State aborted |
+| **TaskSucceeded** | Integrated service call succeeded at Task layer |
+| **TaskFailed** | Integrated service call failed |
 
-Một **TaskSucceeded** gọi EventBridge:PutEvents không chứng minh rằng email đã được gửi; một **StateSucceeded** gọi FC có thể chứng minh FC trả OK, nhưng business commit phải được kiểm tra bằng DB record và idempotency ledger.
+A `TaskSucceeded` on `EventBridge:PutEvents` does not prove an email was delivered; a `StateSucceeded` from FC proves FC returned OK, whereas actual business commits must be confirmed via database records and the idempotency ledger.
 
-### 19.2 Correlation IDs và log fields
+### 19.2 Correlation IDs and Log Fields
 
 ~~~json
 {
@@ -1291,50 +1291,50 @@ Một **TaskSucceeded** gọi EventBridge:PutEvents không chứng minh rằng e
 }
 ~~~
 
-**Không đưa raw payment gateway payload, access tokens, PII hoặc task callback token vào SLS/log output.** Các IDs cần có access scope, retention và data masking. Dùng traceId để nối API Gateway → Spring Boot → Outbox Relay → CloudFlow → FC → RDS/Partner API.
+**Never emit raw payment gateway payloads, access tokens, PII, or task callback tokens into SLS/logs.** Protect IDs with access scoping, retention policies, and masking. Propagate `traceId` end-to-end across API Gateway → Spring Boot → Outbox Relay → CloudFlow → FC → RDS/Partner APIs.
 
-### 19.3 Các dashboards tối thiểu
+### 19.3 Minimum Dashboards
 
-| Dashboard | Chỉ số | Dấu hiệu nguy hiểm |
+| Dashboard | Metrics | Danger Signals |
 | --- | --- | --- |
-| Workflow health | Execution start rate, Running/Succeeded/Failed, timeout | Failed tăng nhanh, Running lâu |
-| Task transitions | Retry attempts, Catch count, most failed state | CapturePayment/FC throttle tăng |
-| Latency | End-to-end p50/p95/p99, state durations | p99 vượt SLA hoặc chờ approval quá hạn |
-| Backlog | Pending outbox age, unstarted orders, waiting callbacks | DB có order nhưng không có execution |
-| FC/downstream | Invocation errors, throttling, cold-start latency | Retry storm, queue saturation |
-| Saga correctness | Uncompensated reservations, ambiguous payments, stuck MANUAL_REVIEW | State bị kẹt dù flow Failed |
-| Fan-out | Map items, failed items, concurrency | Quota exhaustion, nhiều partial failures |
-| Cost | Step transitions, FC billed duration, HTTP/API calls, SLS ingest | Retry/Map nhân nhiều chi phí |
+| Workflow health | Execution start rate, Running/Succeeded/Failed, timeouts | Rising Failed count, stale Running executions |
+| Task transitions | Retry attempts, Catch count, top failing state | Spikes in `CapturePayment`/FC throttles |
+| Latency | End-to-end p50/p95/p99, per-state durations | p99 breaching SLA or overdue approvals |
+| Backlog | Pending outbox age, unstarted orders, waiting callbacks | DB orders without corresponding executions |
+| FC/downstream | Invocation errors, throttling, cold-start latency | Retry storms, queue saturation |
+| Saga correctness | Uncompensated reservations, ambiguous payments, stuck `MANUAL_REVIEW` | States stranded even when flow marked Failed |
+| Fan-out | Map items, failed items, active concurrency | Quota exhaustion, rising partial failures |
+| Cost | Step transitions, FC billed duration, HTTP/API calls, SLS ingest | Retries/Map multiplying spend |
 
-**Tên metric có sẵn khác nhau theo CloudMonitor/SLS/region và workflow mode.** Nếu chỉ số như **uncompensated_reservations_total** không phải built-in, phải **instrument từ ứng dụng/RDS reconciliation job**. Cảnh báo business cần chạy độc lập với trạng thái của workflow engine.
+**Available built-in metrics vary across CloudMonitor/SLS/regions and workflow modes.** If metrics such as `uncompensated_reservations_total` are not built in, **instrument them from your application or RDS reconciliation jobs**. Run business alerts independently of the workflow engine's status.
 
-### 19.4 Runbook tìm một execution lỗi
+### 19.4 Runbook to Trace a Failed Execution
 
 ~~~text
 OrderId / RequestId / ExecutionName
     ↓
 CloudFlow Execution Records / DescribeExecution
     ↓
-State trước khi lỗi + Retry/Catch/Timeout result
+Last state before failure + Retry/Catch/Timeout result
     ↓
 FC invocation ID / HTTP request ID / service logs
     ↓
 RDS transaction log + outbox + operation ledger
     ↓
-Xác định side effect đã commit hay chưa
+Determine whether side effects already committed
     ↓
-Replay idempotent / compensation / manual review
+Idempotent replay / compensation / manual review
     ↓
 Business reconciliation + close incident
 ~~~
 
-Không dùng **StopExecution** như cách xóa dấu vết lỗi. Dừng workflow không xóa RDS effects, không đảm bảo hủy external payments, và không thay runbook compensation.
+Never treat **`StopExecution`** as a way to erase failure evidence. Stopping a workflow neither deletes RDS effects nor guarantees cancellation of external payments, nor replaces a compensation runbook.
 
-## 20. Concurrency, quotas và backpressure
+## 20. Concurrency, Quotas, and Backpressure
 
-### 20.1 CloudFlow scale-out không bảo đảm downstream cũng scale
+### 20.1 CloudFlow Scale-Out Does Not Auto-Scale Downstream
 
-Theo tài liệu mode 2026, Standard có giới hạn khởi chạy tham khảo **100 QPS**, Express **1.000 QPS** mặc định; cả hai có concurrency giới hạn. Nhưng giả sử RDS chỉ chịu **300 concurrent writes**, FC gọi 1.000 executions/giây có thể tạo **connection storms** và tăng timeout.
+Per 2026 mode docs, Standard has a reference start rate of **100 QPS** and Express **1,000 QPS** default, both with concurrency caps. Yet if RDS sustains only **300 concurrent writes**, invoking FC across 1,000 executions/s causes **connection storms** and cascading timeouts.
 
 ~~~text
 Example:
@@ -1350,69 +1350,69 @@ With 10x burst + retries:
   RDS pool/locks/IOPS may become bottleneck.
 ~~~
 
-Ví dụ **Little's Law** đơn giản giả định arrivals/processing ổn định, không phải capacity guarantee. Map fan-out và Parallel có thể nhân số API calls cùng lúc; đặt **MaxConcurrency, FC concurrency/instance limits, queue depth, retry policy và DB pool** có ràng buộc.
+This simplified **Little's Law** example assumes steady arrivals/service times, not capacity guarantees. Map fan-out and Parallel branches multiply concurrent downstream calls; enforce bounded **`MaxConcurrency`, FC concurrency/instance limits, queue depths, retry policies, and DB connection pools**.
 
-### 20.2 Bảo vệ các tài nguyên
+### 20.2 Protecting Downstream Resources
 
-| Downstream | Cơ chế kiểm soát |
+| Downstream | Control Mechanism |
 | --- | --- |
-| FC | Reserved/maximum concurrency, timeouts, rate limits tùy edition |
-| RDS/PolarDB | Connection pools, transaction duration, indexes, lock wait limits |
-| OSS | Request quotas, batch size, object prefixes, lifecycle |
-| API đối tác | Client rate limit, retry-after, idempotency, circuit breaker |
-| EventBridge/MQ | Source/target throughput, retries, DLQ, message retention |
-| CloudFlow Map | **MaxConcurrency**, distributed mode, fault-tolerance policy |
-| Cron triggers | Tránh overlapping runs, deterministic execution name/window lock |
+| FC | Reserved/maximum concurrency, timeouts, edition rate limits |
+| RDS/PolarDB | Connection pools, short transactions, proper indexes, lock wait timeouts |
+| OSS | Request quotas, batch sizes, key prefixes, lifecycle rules |
+| Partner APIs | Client rate limits, `Retry-After`, idempotency, circuit breakers |
+| EventBridge/MQ | Source/target throughput, retries, DLQs, retention |
+| CloudFlow Map | **`MaxConcurrency`**, distributed mode, fault-tolerance policies |
+| Cron triggers | Prevent overlapping runs; deterministic execution names / window locks |
 
-### 20.3 Một cron job bị overlap
+### 20.3 When a Cron Job Overlaps
 
-Một workflow chạy **daily reconciliation** lúc 02:00 nhưng mất **3 giờ**, hôm sau hoặc do người dùng bấm Run có thể tạo một execution mới xử lý cùng dataset. Cần **business date + unique run lock/lease tại RDS**, dùng deterministic ExecutionName và idempotent processing. CloudFlow workflow mode/start API không tự khóa **cùng business date trên nhiều flow versions**.
+If a **daily reconciliation** workflow triggered at 02:00 takes **3 hours**, the next schedule or a manual operator click can spawn a second execution on the same dataset. Enforce a **business-date unique run lock/lease in RDS**, deterministic `ExecutionName`, and idempotent processing. CloudFlow's start API does not automatically lock **the same business date across distinct flow versions**.
 
-### 20.4 Backpressure qua ApsaraMQ
+### 20.4 Backpressure via ApsaraMQ
 
-Đối với bước xử lý lớn, thay vì mỗi Execution mở một FC đồng thời, có thể:
+For heavy processing steps, instead of letting every Execution invoke FC concurrently, you can:
 
-1. CloudFlow tạo **job request** gửi vào ApsaraMQ/SMQ.
-2. Worker pool có giới hạn concurrency xử lý message.
-3. Worker commit result và gọi **ReportTaskSucceeded/Failed** bằng callback token khi workflow Standard đang chờ, nếu integration hỗ trợ.
-4. CloudFlow tiếp tục dựa trên outcome, không poll 1 lần/giây.
+1. Have CloudFlow enqueue a **job request** into ApsaraMQ/SMQ.
+2. Run a bounded-concurrency worker pool consuming messages.
+3. Have workers commit results and invoke **`ReportTaskSucceeded`/`ReportTaskFailed`** with the callback token while Standard workflow waits (where supported).
+4. Let CloudFlow resume upon callback instead of polling every second.
 
-Phải bảo vệ **task token**, idempotent MQ consumer, DLQ, callback expiry và correlation. Worker crash sau commit trước callback phải có **reconciliation**; callback retry không được nhân đôi side effects.
+Protect **task tokens**, build idempotent MQ consumers and DLQs, handle callback expiry, and maintain correlation. Workers crashing after DB commit but before sending the callback require **reconciliation**; callback retries must not duplicate side effects.
 
-## 21. Chi phí CloudFlow: step transitions và tổng chi phí luồng
+## 21. CloudFlow Costs: Step Transitions and Total Flow Spend
 
-CloudFlow tính phí **pay-as-you-go theo số step transitions**, không phải giá cố định cho mỗi workflow definition hay chỉ số phút workflow chờ. Tài liệu [CloudFlow billing overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/billing-billing) (06/2026) nêu số tham khảo:
+CloudFlow is billed **pay-as-you-go by step transitions**, not a flat fee per workflow definition or per idle minute waiting. [CloudFlow billing overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/billing-billing) (06/2026) cites reference numbers:
 
-- **5.000 step transitions miễn phí mỗi tháng cho mỗi Alibaba Cloud account**, kể cả RAM users.
-- **0,25 USD / 10.000 step transitions**.
-- Đây là số **tham khảo theo tài liệu**, giá/quotas cho sử dụng thương mại thực tế có thể khác vùng/tài khoản/thời điểm. Phải dùng billing calculator/console để dự toán chính thức.
+- **5,000 free step transitions per month per Alibaba Cloud account** (including RAM users).
+- **0.25 USD per 10,000 step transitions**.
+- These are **documentation reference rates**; commercial pricing and quotas vary by region, account, and time. Always use the official pricing calculator/console for formal estimates.
 
-### 21.1 Cách đếm transitions với các control states
+### 21.1 Counting Transitions Across Control States
 
-| Workflow fragment | Transitions minh họa |
+| Workflow Fragment | Illustrative Transitions |
 | --- | --- |
-| 1 Pass → 1 Succeed | Khoảng 2 states đã chạy |
-| 1 Choice với 3 branches, chỉ 1 nhánh Task được chọn | **1 Choice + 1 Task = 2** |
-| 1 Parallel với 3 nhánh, mỗi nhánh 1 Task | **1 Parallel + 3 Task = 4** |
-| 1 Map/Foreach với 4 items, mỗi item 1 Task | **1 Map + 4 Task = 5** |
-| Retry/catch | Số thực tế phụ thuộc execution history và quy tắc billing của version/mode |
+| 1 Pass → 1 Succeed | Roughly 2 executed states |
+| 1 Choice with 3 branches, 1 Task branch taken | **1 Choice + 1 Task = 2** |
+| 1 Parallel with 3 branches, 1 Task each | **1 Parallel + 3 Tasks = 4** |
+| 1 Map/Foreach over 4 items, 1 Task per item | **1 Map + 4 Tasks = 5** |
+| Retry/catch | Actual count depends on execution history and mode/version billing rules |
 
-**Chỉ đếm nhánh thực sự chạy**, không tính tất cả branches không được chọn của Choice. Nested Maps/Parallel làm transitions tăng; phải xem **billing semantics cho state mode thực tế** thay vì chỉ đếm số ô trên canvas.
+**Only actually executed branches are counted**, not untaken Choice branches. Nested Maps/Parallels multiply transitions; verify **exact billing semantics for your state mode** instead of simply counting boxes on the designer canvas.
 
-### 21.2 Ví dụ hóa đơn CloudFlow riêng
+### 21.2 Standalone CloudFlow Billing Example
 
-Giả sử **100.000 executions/tháng**, mỗi execution chạy trung bình **8 transitions**:
+Suppose **100,000 executions/month**, averaging **8 transitions per execution**:
 
 ~~~text
-Transitions = 100.000 × 8 = 800.000
-Free transitions (theo mức tham khảo docs) = 5.000
-Billable transitions = 795.000
+Transitions = 100,000 × 8 = 800,000
+Free transitions (reference doc tier) = 5,000
+Billable transitions = 795,000
 
 Reference CloudFlow transition fee:
-  795.000 / 10.000 × 0,25 USD
-  = 19,875 USD/tháng
+  795,000 / 10,000 × 0.25 USD
+  = 19.875 USD/month
 
-Chưa cộng:
+Not yet included:
   Function Compute invocations + billed duration
   RDS/PolarDB transactions/storage/backups
   EventBridge/API Gateway requests
@@ -1421,13 +1421,13 @@ Chưa cộng:
   Network/NAT/private connectivity fees
 ~~~
 
-**19,875 USD** là **phép tính minh họa từ bảng giá tham khảo**, không phải báo giá thương mại hay tổng hóa đơn ứng dụng. Đừng dùng kết quả này để mua instance, vì FC/DB/network cost có thể lớn hơn nhiều.
+**19.875 USD** is an **illustrative calculation from reference pricing**, neither a commercial quote nor total application spend. Never budget using orchestrator transition fees alone, as FC, DB, and network costs often dominate.
 
-### 21.3 Tại sao retry và fan-out làm tốn hơn?
+### 21.3 Why Retries and Fan-Out Multiply Costs
 
-Một Task cần retry 4 lần, hay Distributed Map chạy 10.000 items, tạo thêm executions/steps và các dịch vụ tích hợp còn tính phí độc lập. Tuy nhiên **giảm steps** bằng cách gộp mọi logic vào một FC khổng lồ cũng làm mất visibility, tách quyền và khả năng retry theo bước. Mục tiêu là **cost per business-verified outcome**, không chỉ cost per transition.
+A Task retrying 4 times or a Distributed Map running 10,000 items creates additional executions/steps plus separate charges in integrated services. Yet **cutting step count** by stuffing all business logic into one monolithic FC function sacrifices visibility, least-privilege boundaries, and per-step retry isolation. Optimize for **cost per business-verified outcome**, not merely cost per transition.
 
-### 21.4 Theo dõi unit economics
+### 21.4 Tracking Unit Economics
 
 ~~~text
 Cost_per_successful_order =
@@ -1438,79 +1438,79 @@ Cost_per_successful_order =
   number of orders finalized and reconciled correctly
 ~~~
 
-Tạo dashboard theo **flow version**, **task state**, **execution outcome** và **business success/failure**. Nếu một deployment làm số Retry tăng từ 0,1 lên 3 trung bình, bill và p99 có thể tăng dù tổng order count không đổi.
+Build dashboards sliced by **flow version**, **task state**, **execution outcome**, and **business success/failure**. If a release bumps average retries from 0.1 to 3, bills and p99 latency climb even when order volume stays flat.
 
-## 22. HA, DR và ranh giới durability
+## 22. HA, DR, and Durability Boundaries
 
-### 22.1 CloudFlow Standard checkpoint không thay backups
+### 22.1 CloudFlow Standard Checkpoints Do Not Replace Backups
 
-Standard lưu trạng thái execution/step để có thể phục hồi tiến trình theo dịch vụ, nhưng đây **không phải backup của RDS hoặc partner APIs**. Khi workflow thất bại sau khi ghi RDS, cần phục hồi từ canonical business state và operation ledger, không chỉ chạy lại một execution mới.
+Standard mode persists execution/step state so workflows can resume across service checkpoints, yet that is **not a backup of RDS or partner APIs**. When a workflow fails after mutating RDS, recovery relies on canonical business state and the operation ledger—not merely starting a fresh execution.
 
-| Tầng | Cần bảo vệ | Phương án |
+| Layer | What Must Be Protected | Strategy |
 | --- | --- | --- |
-| Workflow definition | YAML, version, role, alias | Git/IaC, change approval, rollback |
-| Workflow execution | ExecutionName, state/history, callbacks | CloudFlow Standard, history retention, export metadata |
-| Transactional DB | Orders, payments, reservations, outbox | RDS backups/PITR, tests, encryption |
-| FC/runtime | Version/alias, dependencies, secrets | Immutable deployment, versioned artifacts |
-| Partner side effects | Payment, shipment, refunds | Idempotency key, reconciliation, compensation |
-| Object files | Input/output content | OSS versioning/lifecycle/SSE, checksum |
-| Schedules and events | EventBridge rules, source configurations | IaC/config export, retry/DLQ, trigger monitoring |
+| Workflow definition | YAML, version, role, alias | Git/IaC, change approvals, rollback |
+| Workflow execution | `ExecutionName`, state/history, callbacks | CloudFlow Standard, history retention, metadata export |
+| Transactional DB | Orders, payments, reservations, outbox | RDS backups/PITR, restore drills, encryption |
+| FC/runtime | Versions/aliases, dependencies, secrets | Immutable deploys, versioned artifacts |
+| Partner side effects | Payments, shipments, refunds | Idempotency keys, reconciliation, compensation |
+| Object files | Input/output payloads | OSS versioning/lifecycle/SSE, checksums |
+| Schedules and events | EventBridge rules, source configs | IaC/config exports, retry/DLQ, trigger alerts |
 
-### 22.2 Cross-region workflow có độ phức tạp riêng
+### 22.2 Cross-Region Workflows Introduce Added Complexity
 
-CloudFlow execution ở một region có thể gọi resources vùng khác nếu tích hợp cho phép, nhưng **latency, data sovereignty, egress charges, IAM role và failure domain** phải được thiết kế. DR cần:
+A CloudFlow execution in one region can call resources in another where integrations allow, yet **latency, data sovereignty, egress fees, IAM roles, and failure domains** require careful design. DR planning needs:
 
-1. Có bản **workflow definition + resource mappings** tại region DR nếu được hỗ trợ.
-2. Bảo vệ **RDS canonical state/outbox, OSS files và secrets** theo RPO/RTO.
-3. Đảm bảo chỉ **một active sequencer/worker** tạo business operationId/version tại một thời điểm.
-4. Khi chuyển region, xác định executions cũ còn chạy không và partner requests có đang inflight không.
-5. Chỉ replay theo **idempotency/aggregate state**, không start lại toàn bộ Saga không kiểm tra.
-6. Kiểm thử **payment captured but shipment unknown**, compensation pending và late callback.
+1. Replicated **workflow definitions and resource mappings** in the DR region if supported.
+2. Protected **RDS canonical state/outbox, OSS objects, and secrets** meeting RPO/RTO.
+3. Guarantees that only **one active sequencer/worker** mints business `operationId`/versions at a time.
+4. During failover, inventory in-flight executions and open partner requests in the primary region.
+5. Replay strictly via **idempotency and aggregate state**; never blindly re-run whole Sagas.
+6. Test scenarios like **payment captured with unknown shipment**, pending compensation, and late callbacks.
 
-**Hai flows ở hai regions không tự chia sẻ một execution-state store hoặc một distributed transaction.** Active-active cần coordination/fencing, không chỉ copy YAML và bật hai cron schedules.
+**Two flows in two regions do not automatically share an execution-state store or distributed transaction.** Active-active requires coordination/fencing, not merely copying YAML and enabling duplicate cron triggers.
 
-### 22.3 Workflow definition update khi executions còn chạy
+### 22.3 Updating Workflow Definitions While Executions Are Running
 
-Trước khi sửa state names, task ARN hoặc Catch path:
+Before renaming states, changing task ARNs, or modifying Catch paths:
 
-- Xem executions đang Running/Waiting và behavior version pinning được tài liệu/SDK hỗ trợ.
-- Deploy **new flow version hoặc new workflow name** cho traffic mới khi thay đổi phá tương thích.
-- Giữ FC alias/function versions cũ cho executions cần resume.
-- Không xóa task callback backend, tokens hoặc compensation function đang được execution cũ dùng.
-- Rà soát schema evolution: input/output fields bắt buộc, enum state transitions và idempotency keys.
-- Có rollback definition/alias và ghi change ticket.
+- Check in-flight `Running`/`Waiting` executions and version pinning behavior supported by docs/SDKs.
+- Deploy a **new flow version or workflow name** for new traffic when making breaking changes.
+- Retain prior FC aliases/versions for older executions that need to resume.
+- Keep callback backends, tokens, and compensation functions live until older executions drain.
+- Review schema evolution: required fields, enum transitions, and idempotency keys.
+- Maintain rollback definitions/aliases and change tickets.
 
-**Workflow có thể vẫn Running dù application deploy mới**, nên backward compatibility quan trọng hơn một request HTTP đơn lẻ.
+**Workflows can remain `Running` across application deployments**, making backward compatibility far stricter than for stateless HTTP handlers.
 
-## 23. Runbook: lỗi thường gặp khi điều phối nhiều bước
+## 23. Runbook: Common Multi-Step Orchestration Failures
 
-| Triệu chứng | Lớp nghi ngờ | Cần kiểm tra |
+| Symptom | Suspected Layer | What to Check |
 | --- | --- | --- |
-| Flow tạo thất bại vì YAML không hợp lệ | FDL cũ/mới bị trộn, StartAt/Next sai | Type: StateMachine, SpecVersion, Names, parser |
-| Choice rẽ nhánh không đúng | JSONPath/field type, case-sensitive enum | Execution input, $Input, branch priority, Default |
-| Map chạy ít items hơn số đầu vào | ItemsPath/MaxItems/filters | Array input, processor, item failure threshold |
-| Parallel báo thành công nhưng data thiếu | Branch output/OutputConstructor | Branch0/Branch1 mapping, state output |
-| FC InvokeFunction AccessDenied | Execution role RAM thiếu quyền | Role trust, fc:InvokeFunction, ARN đúng version |
-| CloudFlow báo FnF.TaskTimeout | Step không trả trước timeout | FC duration, HTTP latency, timeout settings |
-| Workflow báo FnF.Timeout | Toàn execution vượt thời hạn | Standard/Express duration, Wait/callback |
-| FC.ResourceThrottled tăng | FC concurrency chưa đủ | Account/function quotas, Map fan-out, retries |
-| HTTP request 200 nhưng nghiệp vụ sai | Transport success khác business success | Body status, partner reconciliation |
-| FC Async trả accepted nhưng workflow chạy bước sau | RequestComplete chỉ đợi API response | Chuyển sang callback mode hỗ trợ |
-| Custom callback không tiếp tục | Token sai/hết hạn, callback thiếu RAM | ReportTaskSucceeded/Failed, token store, timeout |
-| Callback đến sau timeout | Execution/Task đã kết thúc | Late callback policy, manual review |
-| StopExecution xong FC vẫn chạy | Cancel best-effort, external service detached | Underlying job status, cancel API, cleanup |
-| Payment bị charge hai lần | Retry sau ambiguous response, thiếu idempotency | payment operationId, gateway transaction lookup |
-| Reservation còn giữ sau Saga failed | Compensation chưa chạy/lỗi | RDS ledger, Catch path, release retry |
-| API client nhận timeout, gửi tạo order lại | Thiếu API idempotency/outbox | Idempotency-Key, unique constraints |
-| ExecutionAlreadyExists khi StartExecution | Tên execution đã kết thúc | Lookup prior outcome, không đổi tên tùy ý |
-| Execution ID mới nhưng cùng order | Hai workflows/versions không có business lock | Aggregate version/fencing, outbox uniqueness |
-| EventBridge schedule không chạy | Rule/bus quota, RAM, disabled trigger | Scheduling tab, EventBridge rules, logs |
-| Scheduled flow chạy sai giờ | UTC/time-zone/cron mismatch | EventBridge TimeZone, six-field cron, DST |
-| EventBridge task báo success, webhook chưa xử lý | PutEvents acknowledgment trước downstream | EventBridge target logs/retry, callback nếu cần |
-| SLS/logs chứa secrets | Payload/headers được log mặc định/custom | Redaction, log retention, incident response |
-| CloudFlow bill tăng | Excess transitions/retries/Map fan-out | Billing dimensions, workflow versions, state history |
+| Flow creation fails with invalid YAML | Mixed legacy/new FDL, bad `StartAt`/`Next` | `Type: StateMachine`, `SpecVersion`, state names, parser errors |
+| Choice routes to wrong branch | JSONPath/field types, case-sensitive enums | Execution input, `$Input`, branch priority, `Default` |
+| Map runs fewer items than input | `ItemsPath`/`MaxItems`/filters | Input array, processor, tolerated failure thresholds |
+| Parallel succeeds yet data missing | Branch outputs/`OutputConstructor` | `Branch0`/`Branch1` mappings, state output |
+| FC `InvokeFunction` `AccessDenied` | Missing RAM permission on execution role | Role trust policy, `fc:InvokeFunction`, exact versioned ARN |
+| CloudFlow reports `FnF.TaskTimeout` | Step didn't return before timeout | FC duration, HTTP latency, timeout config |
+| Workflow reports `FnF.Timeout` | Total execution exceeded limit | Standard/Express limits, Wait/callback durations |
+| Spike in `FC.ResourceThrottled` | Insufficient FC concurrency | Account/function quotas, Map fan-out, retry storms |
+| HTTP 200 yet business operation failed | Transport success ≠ business success | Body status, partner reconciliation |
+| Async FC returns accepted and flow advances | `RequestComplete` only waits for API response | Switch to supported callback mode |
+| Custom callback fails to resume | Bad/expired token, missing callback RAM perms | `ReportTaskSucceeded`/`Failed`, token store, timeout |
+| Callback arrives after timeout | Execution/Task already terminated | Late-callback policy, manual review |
+| FC still runs after `StopExecution` | Best-effort cancel; detached external job | Underlying job status, cancel API, cleanup |
+| Payment double-charged | Retried ambiguous response without idempotency | Payment `operationId`, gateway transaction lookup |
+| Reservation stranded after Saga fail | Compensation didn't run or failed | RDS ledger, Catch path, release retry |
+| API client timed out and resent order | Missing API idempotency/outbox | `Idempotency-Key`, unique DB constraints |
+| `ExecutionAlreadyExists` on `StartExecution` | Previous execution with same name finished | Look up prior outcome; do not blindly rename |
+| New Execution ID for same order | Multiple flows/versions lacked business lock | Aggregate version/fencing, outbox uniqueness |
+| EventBridge schedule didn't fire | Rule/bus quotas, RAM, disabled trigger | Scheduling tab, EventBridge rules, logs |
+| Scheduled flow ran at wrong hour | UTC/timezone/cron mismatch | EventBridge `TimeZone`, six-field cron, DST |
+| EventBridge Task succeeded, webhook skipped | `PutEvents` ACKed before downstream ran | EventBridge target logs/retries, callbacks if needed |
+| SLS/logs contain secrets | Default/custom payload or header logging | Redaction, retention, incident response |
+| CloudFlow bill jumped | Excessive transitions/retries/Map fan-out | Billing dimensions, flow versions, state histories |
 
-### 23.1 Điều tra lỗi bằng thứ tự lớp
+### 23.1 Layered Investigation Order
 
 ~~~text
 Flow name + ExecutionName + mode + region
@@ -1530,62 +1530,62 @@ Decide: safe retry, compensate, reconcile or manual review
 Verify outcome, close incident and adjust alerts
 ~~~
 
-**Không mặc định retry một Task tiền bạc khi chưa biết side effect đã commit chưa.** Nếu không thể xác định, giữ trạng thái **RECONCILING**, tra cứu payment API bằng idempotency key và escalate có kiểm toán.
+**Never blindly retry a monetary Task before knowing whether the side effect already committed.** If uncertain, hold in **`RECONCILING`**, query the payment API using the idempotency key, and escalate with audit records.
 
-### 23.2 Quy trình xử lý FC throttle
+### 23.2 Handling FC Throttling
 
-1. Xác định state/task nào có **FC.ResourceThrottled**, tần suất và thời điểm.
-2. Kiểm tra account/function concurrency limit và FC metrics, requests của workloads khác.
-3. Đo **Map MaxConcurrency**, Parallel branches, incoming executions/giây, retries.
-4. Thêm backpressure/giảm fan-out, tăng limits có phê duyệt nếu năng lực downstream đủ.
-5. Đảm bảo client retry chính sách **bounded exponential backoff**, không tăng toàn bộ FC traffic.
-6. Kiểm tra end-to-end latency/failed executions và chi phí sau thay đổi.
+1. Identify which state/task is emitting **`FC.ResourceThrottled`**, its frequency, and timing.
+2. Inspect account/function concurrency quotas, FC metrics, and competing workloads.
+3. Measure **Map `MaxConcurrency`**, Parallel branches, incoming executions/s, and retries.
+4. Apply backpressure/reduce fan-out, or request approved quota increases if downstream capacity allows.
+5. Ensure client retries use **bounded exponential backoff** rather than amplifying total FC traffic.
+6. Re-measure end-to-end latency, failed executions, and cost afterward.
 
-### 23.3 Quy trình xử lý WaitForCustomCallback bị kẹt
+### 23.3 Unsticking a `WaitForCustomCallback` Execution
 
-1. Xem execution state và thời gian đã chờ so với **task timeout**.
-2. Xác nhận worker/approval service đã nhận **task token** cho đúng execution.
-3. Kiểm tra reviewer/worker auth, token storage, expiry và RAM quyền callback.
-4. Tránh gửi raw token qua public webhook; kiểm tra audit của quyết định approval.
-5. Nếu đã timeout, **không tự tạo token mới bằng cách gọi lại payment**, cần đánh giá business state và resume/restart plan.
-6. Cảnh báo với owner nếu approval quá SLA, có escalation/manual intervention.
+1. Check execution state and elapsed wait time against **task timeout**.
+2. Confirm the worker/approval service actually received the **task token** for that execution.
+3. Inspect reviewer/worker auth, token storage, expiry, and RAM callback permissions.
+4. Ensure raw tokens are never sent in public webhooks; audit the approval decision.
+5. If timed out, **do not generate a fresh token by re-charging payment**; assess business state before resuming/restarting.
+6. Alert the owner when approvals breach SLA with an escalation/manual path.
 
-## 24. Lab A — StateMachine không gọi dịch vụ ngoài
+## 24. Lab A — StateMachine Without External Services
 
-**Mục tiêu:** tạo một workflow chạy được mà **không cần FC/RDS/OSS**, giúp kiểm tra cú pháp mới, Choice/Parallel/Map và Execution history. Dùng Standard hoặc Express theo nhu cầu quan sát, chỉ trên account lab được duyệt.
+**Objective:** build a runnable workflow **without FC/RDS/OSS** to test new FDL syntax, Choice/Parallel/Map, and Execution history. Run in Standard or Express per observation needs on an approved lab account only.
 
 ### 24.1 Preflight
 
-1. Xác nhận CloudFlow đã được kích hoạt, region hỗ trợ và RAM user có quyền tạo/chạy workflow lab.
-2. Tạo **Use Blank Canvas** từ CloudFlow Console, chọn mode phù hợp (ví dụ Standard để xem history và thử Wait).
-3. Trong YAML editor, dán mẫu **Type: StateMachine** từ mục 6, không dán FDL lowercase.
-4. Xác minh **Workflow Studio diagram** khớp StartAt/Next/End.
-5. Đặt name lab có tag/owner để dễ cleanup, không liên kết execution role có quyền mạnh vì chưa gọi cloud APIs.
+1. Confirm CloudFlow is activated in a supported region and your RAM user can create/run lab workflows.
+2. Create via **Use Blank Canvas** in CloudFlow Console and select the mode (for example Standard to inspect full history and test Wait).
+3. Paste the **`Type: StateMachine`** samples from Section 6 into the YAML editor—never lowercase legacy FDL.
+4. Verify the **Workflow Studio diagram** matches `StartAt`/`Next`/`End`.
+5. Name and tag the lab with an owner for cleanup; do not attach a broad execution role since no cloud APIs are called.
 
-### 24.2 Chạy các kịch bản
+### 24.2 Running Scenarios
 
-| Thử nghiệm | Input | Kỳ vọng |
+| Test | Input | Expected |
 | --- | --- | --- |
-| Pass-only flow | orderId và requestId bất kỳ | Succeeded, đúng 2 Pass states |
-| Choice approved | status=APPROVED | ProcessApproved |
-| Choice rejected | status=REJECTED | ProcessRejected |
-| Choice unknown | status=UNKNOWN | Fail với InvalidOrderStatus |
-| Wait 5 giây | JSON rỗng | State Wait khoảng 5 giây, rồi Succeed |
-| Parallel | JSON rỗng | Hai branches đều hoàn thành, output Branch0/Branch1 |
-| Distributed Map | Items gồm 4 objects | 4 sub-workflow results, MaxConcurrency không quá 3 |
+| Pass-only flow | Arbitrary `orderId` and `requestId` | `Succeeded`, exactly 2 Pass states |
+| Choice approved | `status=APPROVED` | `ProcessApproved` |
+| Choice rejected | `status=REJECTED` | `ProcessRejected` |
+| Choice unknown | `status=UNKNOWN` | `Fail` with `InvalidOrderStatus` |
+| Wait 5 seconds | Empty JSON | `Wait` state ~5s, then `Succeed` |
+| Parallel | Empty JSON | Both branches finish; outputs `Branch0`/`Branch1` |
+| Distributed Map | `Items` with 4 objects | 4 sub-workflow results, `MaxConcurrency` ≤ 3 |
 
-**Kiểm tra dựa trên execution record**, không chỉ trạng thái biểu tượng màu xanh. Lưu screenshot/JSON output đã che dữ liệu nhạy cảm, error detail và số transitions.
+**Verify using the execution record**, not merely a green UI icon. Archive redacted screenshots/JSON outputs, error details, and transition counts.
 
-### 24.3 Bài tập thay đổi FDL
+### 24.3 FDL Modification Exercises
 
-1. Đổi StartAt trỏ tới state không tồn tại: xem validation error rồi khôi phục.
-2. Bỏ Default của Choice: kiểm tra YAML validation yêu cầu fallback.
-3. Cố tình sửa Type thành type ở một state: quan sát parser không nhận ra schema mới.
-4. Đặt Wait=400 giây ở Standard: quan sát kiểm tra giới hạn từng Wait (1–300 giây), không chạy thực nếu không cần.
-5. Đổi MaxConcurrency từ 3 xuống 1, đo Map duration tương đối khi Processor có thao tác đủ lâu.
-6. So cùng workflow với FDL cũ trong tài liệu: liệt kê trường thay đổi **chứ không tự trộn code**.
+1. Point `StartAt` to a non-existent state: observe the validation error, then revert.
+2. Remove `Default` from Choice: verify YAML validation enforces a fallback.
+3. Change `Type` to `type` on one state: observe parser rejection under the new schema.
+4. Set Wait=400s in Standard mode: observe the per-Wait check (1–300s) without needing to execute it.
+5. Lower `MaxConcurrency` from 3 to 1 and compare relative Map duration when Processor performs a noticeable delay.
+6. Compare the same flow against legacy FDL in docs: list changed fields **without mixing syntaxes**.
 
-### 24.4 Kết quả bàn giao
+### 24.4 Deliverable Report
 
 ~~~yaml
 lab: cloudflow-statemachine-basics
@@ -1603,25 +1603,25 @@ checks:
 status: training-only
 ~~~
 
-Mẫu YAML trên là **phiếu báo cáo lab**, không phải API payload. Kiểm tra số transitions thực và cleanup workflow sau khi lưu evidence.
+This YAML template is a **lab worksheet**, not an API payload. Verify actual transition counts and clean up the workflow after capturing evidence.
 
-## 25. Lab B — Workflow gọi Function Compute với Retry và Catch
+## 25. Lab B — Calling Function Compute with Retry and Catch
 
-**Mục tiêu:** thấy Task thực sự invoke FC, phản ứng với lỗi tạm thời và lỗi nghiệp vụ, đồng thời không gọi RDS production.
+**Objective:** observe a Task genuinely invoking FC and reacting to transient vs. business errors while never touching production RDS.
 
-### 25.1 Chuẩn bị
+### 25.1 Preparation
 
-1. Tạo một FC function **validate-order-lab** nhận JSON với orderId/amount và trả kết quả đơn giản.
-2. Ghi contract: amount dương → valid=true; amount âm → lỗi business custom hoặc result invalid, tùy error contract đã chọn.
-3. Tạo **CloudFlow execution role** chỉ có quyền **fc:InvokeFunction** đến đúng function/version.
-4. Không cần quyền RDS, OSS, payment provider hay EventBridge cho lab này.
-5. Chọn **Standard** để quan sát retry/timeout đầy đủ; chạy trên FC/VPC region tương ứng nếu được hỗ trợ.
+1. Create an FC function **`validate-order-lab`** accepting JSON with `orderId`/`amount` and returning a simple response.
+2. Define its contract: positive amount → `valid=true`; negative amount → custom business error or invalid result per chosen error contract.
+3. Create a **CloudFlow execution role** granted only **`fc:InvokeFunction`** on that exact function/version.
+4. Grant zero RDS, OSS, payment gateway, or EventBridge permissions for this lab.
+5. Choose **Standard** to observe full retry/timeout behavior in a supported FC/VPC region.
 
-### 25.2 Hành vi FC giả lập
+### 25.2 Mock FC Handler Logic
 
 ~~~python
-# Mô tả logic FC lab dạng Python minh họa.
-# Cách đóng gói handler và event shape phải theo runtime FC thật.
+# Illustrative Python logic for the lab FC function.
+# Packaging and event shape must match the real FC runtime.
 def handler(event, context):
     import json
     data = json.loads(event) if isinstance(event, str) else event
@@ -1637,34 +1637,34 @@ def handler(event, context):
     return {"valid": True, "orderId": order_id}
 ~~~
 
-**Đây là pseudocode có thể cần điều chỉnh wrapper/serialization theo FC runtime**. Để Catch thực sự match **Business.InvalidOrder**, phải bảo đảm function SDK/FC trả đúng custom error code, không giả định Python ValueError text tự động thành error type cùng tên. Với transient error, có thể dùng FC failure injection trong môi trường riêng và quan sát **error code thực tế**.
+**This pseudocode may need wrapper/serialization adjustments for your FC runtime.** For Catch to match **`Business.InvalidOrder`**, ensure your FC SDK/runtime emits the matching custom error code rather than assuming Python's `ValueError` message string automatically becomes the CloudFlow error type. For transient errors, inject failures safely in your isolated lab and record the **observed error code**.
 
-### 25.3 Kiểm thử và đo
+### 25.3 Testing and Measurement
 
-| Case | Hành vi mong đợi |
+| Case | Expected Behavior |
 | --- | --- |
-| Input hợp lệ | FC gọi một lần, Task succeeded, Flow completed |
-| Thiếu orderId | Business rejection, không retry transient 3 lần |
-| FC throttled có kiểm soát | Retry theo interval/BackoffRate, sau đó success hoặc Catch |
-| FC function version bị gỡ | Authorization/resource error được phân loại |
-| Timeout khi FC đã ghi metadata lab | Không áp dụng side effect lần hai nếu Task retry |
-| Thay execution role bằng role không có quyền | AccessDenied, không mở AdministratorAccess |
+| Valid input | FC called once, Task succeeded, Flow completed |
+| Missing `orderId` | Business rejection; does not run 3 transient retries |
+| Controlled FC throttle | Retries per interval/`BackoffRate`, then succeeds or catches |
+| FC function version removed | Authorization/resource error classified clearly |
+| Timeout after FC wrote lab metadata | No duplicate side effect applied if Task retries |
+| Swap execution role for one lacking permission | `AccessDenied` without opening `AdministratorAccess` |
 
-Lưu **ExecutionName, state transitions, retry attempt count, FC invocation logs, response/error code và billed invocations**. Nếu Task logs cho thấy success mà business effect sai, test fail; không được chỉ báo CloudFlow xanh.
+Capture **`ExecutionName`, state transitions, retry attempt counts, FC invocation logs, response/error codes, and billed invocations**. If Task logs show success while the business effect is wrong, the test fails—never report CloudFlow green alone.
 
-### 25.4 Bài tập điều chỉnh
+### 25.4 Tuning Exercises
 
-1. Thêm Retry chỉ cho FC.ResourceThrottled và FC.InternalServerError.
-2. Catch Business.InvalidOrder tới state Rejected, FnF.ALL tới Failed.
-3. Đặt Timeout phù hợp FC max duration và client SLO.
-4. Đổi FC alias/version có kiểm soát, thử backward-compatible payload.
-5. So chi phí trước/sau khi giảm retry storm.
+1. Scope `Retry` strictly to `FC.ResourceThrottled` and `FC.InternalServerError`.
+2. Route `Business.InvalidOrder` to `Rejected`, and `FnF.ALL` to `Failed`.
+3. Align `Timeout` with FC max duration and client SLOs.
+4. Switch FC aliases/versions deliberately and test backward-compatible payloads.
+5. Compare costs before and after curbing retry storms.
 
-## 26. Lab C — Callback approval và Saga không thể rollback tự động
+## 26. Lab C — Approval Callback and Non-Auto-Rollback Saga
 
-**Bối cảnh:** đơn hàng có giá trị trên **5 triệu VND** cần người phụ trách approve trước khi thanh toán. Thời gian duyệt có thể đến **24 giờ**. Bài lab chỉ dùng thanh toán giả.
+**Context:** orders above **5 million VND** require manager approval prior to payment, potentially taking up to **24 hours**. This lab uses mock payments only.
 
-### 26.1 Thiết kế
+### 26.1 Design
 
 ~~~mermaid
 flowchart TD
@@ -1680,31 +1680,31 @@ flowchart TD
   COMP --> NO["CANCELLED / MANUAL_REVIEW"]
 ~~~
 
-### 26.2 Thực hành
+### 26.2 Walkthrough
 
-1. Dùng **Standard mode**, không Express; xác nhận task callback mode được support cho integration chọn.
-2. FC CreateApproval ghi approvalRequestId và task token vào **backend store bảo vệ**, với expiry và reviewer roles.
-3. UI cho reviewer đăng nhập; backend xác minh reviewer có quyền của business unit.
-4. Reviewer bấm Approve/Reject; backend ghi decision idempotent trước khi gọi **ReportTaskSucceeded** hoặc **ReportTaskFailed**.
-5. Nếu reviewer gửi callback hai lần, lần thứ hai không được tạo payment effect mới.
-6. Nếu reviewer không phản hồi, timeout policy phải ghi **EXPIRED** và notify owner, không giữ inventory vô hạn.
-7. Nếu mock payment đã success nhưng CloudFlow timeout trước response, dùng operationId để truy vấn trạng thái thay vì charge lại.
-8. Thử **StopExecution** khi mock external job còn chạy; chứng minh phải cleanup downstream riêng.
+1. Use **Standard mode**, never Express; verify the chosen integration supports task callback mode.
+2. Have FC `CreateApproval` persist `approvalRequestId` and the task token in a **protected backend store** with expiry and allowed reviewer roles.
+3. Have a reviewer log into the UI and verify backend authorization for that business unit.
+4. On Approve/Reject, persist the decision idempotently before calling **`ReportTaskSucceeded`** or **`ReportTaskFailed`**.
+5. If the reviewer submits the callback twice, verify the second submission does not duplicate payment effects.
+6. If the reviewer fails to respond, enforce a timeout policy setting **`EXPIRED`**, alerting the owner, and avoiding indefinite stock holds.
+7. If mock payment succeeded before CloudFlow timed out receiving the response, query status via `operationId` rather than double-charging.
+8. Test **`StopExecution`** while a mock external job is still active and verify downstream cleanup is needed separately.
 
-### 26.3 Điều kiện PASS
+### 26.3 Pass Criteria
 
-- Approval có **authorized reviewer identity**, timestamp và correlation.
-- Task token không xuất hiện trong client response, email, browser URL hoặc SLS logs.
-- Rejection không charge payment; timeout không giữ reservation vĩnh viễn.
-- Retry/callback duplicates không nhân đôi business effect.
-- RDS business state và CloudFlow execution history được đối soát.
-- Có runbook/manual review khi callback đến muộn hoặc compensation thất bại.
+- Approvals record **authorized reviewer identity**, timestamp, and correlation.
+- Task tokens never appear in client responses, emails, browser URLs, or SLS logs.
+- Rejections never charge payment; timeouts never hold reservations forever.
+- Retries and duplicate callbacks never multiply business effects.
+- RDS business state matches CloudFlow execution history.
+- A runbook/manual review path handles late callbacks and failed compensations.
 
-## 27. Lab D — Workflow media pipeline từ OSS/EventBridge
+## 27. Lab D — Media Pipeline Workflow from OSS/EventBridge
 
-**Bối cảnh:** một bucket OSS private có 100 ảnh giả, workflow tạo thumbnail và metadata. Không thực hiện OCR dữ liệu cá nhân trong bài.
+**Context:** a private OSS bucket holds 100 mock images; a workflow generates thumbnails and metadata. Do not run OCR on personal data in this lab.
 
-### 27.1 Sơ đồ
+### 27.1 Diagram
 
 ~~~mermaid
 flowchart LR
@@ -1717,256 +1717,256 @@ flowchart LR
   PUB --> MON["Projection/search notifications"]
 ~~~
 
-### 27.2 Bài làm
+### 27.2 Lab Steps
 
-1. Tạo OSS bucket lab và prefixes **raw/**, **processed/**, **logs/**, chặn truy cập công khai.
-2. Cấu hình EventBridge trigger ObjectCreated tới workflow, giới hạn event type/prefix nếu tích hợp hỗ trợ.
-3. Tạo FC validate/thumbnail functions chỉ có quyền đọc raw và ghi processed đúng scope.
-4. Truyền **bucket + key + object version/checksum + requestId**, không truyền file bytes vào FDL.
-5. Dùng Map **MaxConcurrency nhỏ** (ví dụ 3) với tập renditions, benchmark rồi điều chỉnh.
-6. Ghi metadata vào RDS bằng idempotent operation key; không tạo 2 rows khi OSS event duplicate.
-7. Publish MediaProcessed via EventBridge, kiểm tra **FailedEntryCount** và target retries.
-8. Test ảnh hỏng, object bị xóa, FC timeout, Map partial failure và OSS permission denied.
-9. Đo duration, billed transitions, FC invocations, OSS requests, SLS logs và số ảnh xử lý đúng.
-10. Thu hồi trigger/roles/FC functions/bucket lab theo approval và retention policy.
+1. Create a lab OSS bucket with **`raw/`**, **`processed/`**, and **`logs/`** prefixes, blocking public access.
+2. Configure an EventBridge `ObjectCreated` trigger to the workflow scoped by event type/prefix where supported.
+3. Grant FC validate/thumbnail functions read access only to `raw/` and write access only to `processed/`.
+4. Pass **`bucket + key + object version/checksum + requestId`**, never raw file bytes inside FDL.
+5. Set a small Map **`MaxConcurrency`** (e.g., 3) across renditions, benchmark, and tune.
+6. Persist metadata in RDS using an idempotent operation key; prevent duplicate rows on duplicate OSS events.
+7. Publish `MediaProcessed` via EventBridge, inspecting **`FailedEntryCount`** and target retries.
+8. Test corrupted images, deleted objects, FC timeouts, Map partial failures, and OSS permission denials.
+9. Measure duration, billed transitions, FC invocations, OSS requests, SLS logs, and successful image counts.
+10. Clean up triggers, roles, FC functions, and the lab bucket per approval and retention policy.
 
-### 27.3 Tình huống lỗi
+### 27.3 Failure Scenarios
 
-| Tình huống | Điều phải làm |
+| Scenario | Required Action |
 | --- | --- |
-| Duplicate ObjectCreated | Dùng object identity + processing version để dedup |
-| 1/100 ảnh hỏng | Quarantine, failed-key list; không tuyên bố 100/100 thành công |
-| FC hết concurrency | Bounded retry/backpressure/Map concurrency |
-| Output file đã tồn tại | Conditional write/version check, không overwrite sai |
-| EventBridge publish success nhưng target fail | Theo dõi downstream status/DLQ riêng |
-| Workflow stopped khi FC job còn chạy | Đối soát underlying tasks và cleanup |
+| Duplicate `ObjectCreated` | Deduplicate using object identity + processing version |
+| 1/100 corrupted image | Quarantine and record in failed-key list; never claim 100/100 succeeded |
+| FC concurrency exhausted | Apply bounded retry, backpressure, and Map concurrency limits |
+| Output file already exists | Conditional write/version check; avoid incorrect overwrites |
+| EventBridge publish OK yet target failed | Track downstream status/DLQ independently |
+| Workflow stopped while FC job still running | Reconcile underlying tasks and clean up |
 
-## 28. Bài tập tình huống và gợi ý giải
+## 28. Scenario Exercises and Solution Hints
 
-### A. API thanh toán cần phản hồi trong 300 ms
+### A. Payment Eligibility API Requiring <300 ms Response
 
-Một Spring Boot endpoint dùng CloudFlow để validate input, kiểm tra thông tin đơn và trả eligibility result. Cả hai FC tasks đều chạy nhanh, không có callback.
+A Spring Boot endpoint invokes CloudFlow to validate input, check order info, and return eligibility. Both FC tasks are fast and require no callbacks.
 
-1. Chọn Standard hay Express?
-2. StartExecution hay StartSyncExecution phù hợp API synchronous response?
-3. Nếu cả hai FC tổng cộng đôi khi chạy quá 300 ms, ai phải timeout?
-4. Client retry POST do timeout có nguy cơ gì?
-5. Nên gắn Idempotency-Key và metrics nào?
+1. Choose Standard or Express?
+2. Is `StartExecution` or `StartSyncExecution` appropriate for a synchronous API response?
+3. If both FCs occasionally sum to >300 ms, which layer must time out?
+4. What risk arises if clients retry POST after timeout?
+5. Which `Idempotency-Key` and metrics should be attached?
 
-**Định hướng:** Express/StartSyncExecution đáng PoC cho API nhanh, nhưng phải đo p95/p99 và giới hạn upstream/downstream. Không có retry safety nếu endpoint có non-idempotent writes; dùng idempotency key từ đầu.
+**Guidance:** Express/`StartSyncExecution` merits a PoC for fast APIs, provided p95/p99 and upstream/downstream limits are measured. Never retry non-idempotent POST writes safely without establishing `Idempotency-Key` from day one.
 
-### B. Phê duyệt khoản chi phí mất 3 ngày
+### B. Expense Approval Taking 3 Days
 
-Người quản lý cần duyệt tạo ECS instance phục vụ batch jobs; workflow chờ nhiều ngày. Đội định dùng Express + Wait 259.200 giây.
+Managers approve creating an ECS instance for batch jobs over several days. A team plans to use Express + Wait 259,200 seconds.
 
-1. Vì sao Express không phù hợp?
-2. Giới hạn từng Wait state khác max workflow duration thế nào?
-3. Hãy mô tả WaitForCustomCallback + reviewer authentication.
-4. Callback đến muộn khi request đã hết hạn thì sao?
-5. Nếu ECS đã được tạo mà callback bị retry, có nguy cơ duplicate resources không?
+1. Why is Express unsuitable?
+2. How does the per-Wait-state limit differ from max workflow duration?
+3. Describe `WaitForCustomCallback` + reviewer authentication.
+4. What happens if a late callback arrives after expiry?
+5. If ECS already provisioned and the callback retries, is duplicate resource creation a risk?
 
-**Định hướng:** Standard với custom callback, TTL và auth. Sau approval gọi resource API bằng idempotency/unique tags, kiểm tra resource tồn tại trước khi tạo lại.
+**Guidance:** Use Standard mode with custom callbacks, TTLs, and auth. After approval, call resource APIs with idempotency/unique tags and check existence before creating again.
 
-### C. Giữ hàng thành công, thanh toán thất bại
+### C. Inventory Reserved, Payment Failed
 
-Task ReserveInventory commit thành công; CapturePayment trả FC.InternalServerError. CloudFlow Retry 3 lần rồi Catch.
+`ReserveInventory` committed; `CapturePayment` returned `FC.InternalServerError`. CloudFlow retried 3 times then entered Catch.
 
-1. Vì sao không thể rollback RDS chỉ bằng Catch?
-2. Compensation cần biết reservationId từ đâu?
-3. Nếu ReleaseInventory cũng thất bại thì trạng thái nào?
-4. Tại sao retry ReserveInventory cần operationId ổn định?
-5. Làm sao phân biệt thanh toán chắc chắn thất bại với kết quả ambiguous?
+1. Why can Catch alone not roll back RDS?
+2. Where should compensation fetch `reservationId`?
+3. What state applies if `ReleaseInventory` also fails?
+4. Why does retrying `ReserveInventory` require a stable `operationId`?
+5. How do you distinguish definitively failed payment from an ambiguous outcome?
 
-**Định hướng:** compensation ReleaseReservation phải idempotent và được theo dõi; ambiguous payment cần reconciliation, không tự giải phóng hàng hay charge thêm khi chưa xác định.
+**Guidance:** `ReleaseReservation` compensation must be idempotent and tracked; ambiguous payments require reconciliation rather than blindly releasing inventory or double-charging.
 
-### D. Map xử lý 50.000 objects khiến FC 429 liên tục
+### D. Map Over 50,000 Objects Triggers Continuous FC 429s
 
-Một đội đặt MaxConcurrency cực lớn để xử lý OSS objects nhanh, nhưng FC account có concurrency nhỏ hơn và RDS metadata writes đã gần 100% CPU.
+A team sets an extreme `MaxConcurrency` to process OSS objects faster, exceeding FC account concurrency and pinning RDS metadata writes near 100% CPU.
 
-1. CloudFlow MaxConcurrency có tạo thêm FC capacity không?
-2. Cần hạ concurrency và thiết kế backpressure thế nào?
-3. Khi một item hỏng, có nên đặt ToleratedFailureCount=50.000 để workflow luôn xanh?
-4. Output/result lớn nên để ở đâu?
-5. Công thức cost per successfully processed object là gì?
+1. Does raising CloudFlow `MaxConcurrency` create extra FC capacity?
+2. How should concurrency be lowered and backpressure added?
+3. If items fail, should `ToleratedFailureCount=50,000` be set so the workflow stays green?
+4. Where should large outputs/results be stored?
+5. What is the formula for cost per successfully processed object?
 
-**Định hướng:** Map không làm FC/RDS scale vô hạn; giới hạn fan-out theo bottleneck, lưu object results ở OSS, báo failed IDs và điều phối backfill.
+**Guidance:** Map does not infinitely scale FC or RDS; size fan-out to the bottleneck, store results in OSS, track failed IDs, and orchestrate backfills.
 
-### E. Outbox đã commit nhưng StartExecution lỗi mạng
+### E. Outbox Committed, `StartExecution` Hit Network Failure
 
-RDS có order và outbox event. Relay gọi StartExecution nhưng TCP timeout; không biết CloudFlow đã nhận request chưa. Relay thử lại với ExecutionName khác.
+RDS holds the order and outbox event. The relay calls `StartExecution` and hits a TCP timeout, unsure whether CloudFlow accepted it, and retries with a brand-new `ExecutionName`.
 
-1. Vì sao ExecutionName khác có thể tạo duplicate Saga?
-2. Dùng deterministic name và DescribeExecution ra sao?
-3. Khi same name đã **SUCCEEDED** thì StartExecution trả gì theo docs 10/2026?
-4. Business idempotency có được bảo đảm chỉ bằng execution name không?
-5. Khi một order có nhiều event versions, naming strategy ra sao?
+1. Why can a different `ExecutionName` spawn a duplicate Saga?
+2. How should deterministic naming and `DescribeExecution` be used?
+3. When the same name already **`SUCCEEDED`**, what does `StartExecution` return per 10/2026 docs?
+4. Does execution name uniqueness alone guarantee business idempotency?
+5. When an order has multiple event versions, what should the naming scheme look like?
 
-**Định hướng:** retry với cùng deterministic ExecutionName, tra cứu prior execution và RDS operation ledger; có một bản ghi outbox duy nhất cho logical workflow action.
+**Guidance:** Retry with the exact deterministic `ExecutionName`, look up prior executions and the RDS operation ledger, and keep one outbox record per logical workflow action.
 
-### F. EventBridge trigger hai lần cho một object
+### F. EventBridge Triggers Twice for One Object
 
-Một OSS ObjectCreated event được gửi lại sau target timeout. CloudFlow chạy hai executions, cùng tạo thumbnail và metadata.
+An OSS `ObjectCreated` event is redelivered after a target timeout. CloudFlow runs two executions creating duplicate thumbnails and metadata.
 
-1. EventBridge có hứa business exactly-once không?
-2. Payload nào định danh phiên bản object?
-3. Nên dedup ở CloudFlow StartExecution hay RDS/OSS write?
-4. Có thể dùng checksum + processing config version thế nào?
-5. Sau duplicate handling, metrics nào chứng minh state đúng?
+1. Does EventBridge promise business exactly-once?
+2. Which payload fields identify object version?
+3. Should deduplication happen at `StartExecution`, RDS/OSS writes, or both?
+4. How can checksum + processing config version help?
+5. After handling duplicates, which metrics verify correct state?
 
-**Định hướng:** giữ object key/version/checksum và idempotent FC metadata commit; dedup ở cả trigger và sink, không dựa vào một lớp duy nhất.
+**Guidance:** Preserve object key/version/checksum and idempotent FC metadata commits; deduplicate at both trigger and sink layers rather than relying on one layer alone.
 
-### G. Workflow hủy nhưng thanh toán đang chạy
+### G. Workflow Cancelled While Payment Still Processing
 
-Một người vận hành bấm StopExecution khi Task WaitForSystemCallback báo đang xử lý. CloudFlow báo Stopped nhưng provider payment vẫn tiếp tục.
+An operator calls `StopExecution` during a `WaitForSystemCallback` task. CloudFlow reports Stopped, yet the payment provider keeps executing.
 
-1. Tại sao dừng orchestration không bằng dừng external job?
-2. Khi underlying payment thành công muộn cần làm gì?
-3. Có nên start flow mới ngay để refund mà không tra cứu trạng thái?
-4. Ai cần quyền manual cancel/compensate và audit?
-5. RPO/RTO dữ liệu nguồn và workflow state ảnh hưởng thế nào?
+1. Why does stopping orchestration not equal stopping an external job?
+2. What should happen if the underlying payment finishes late?
+3. Should a new flow immediately launch a refund without checking status?
+4. Who should hold permissions and audit trails for manual cancel/compensate?
+5. How do source-data and workflow-state RPO/RTO interact?
 
-**Định hướng:** StopExecution là best-effort ở integrated tasks; tra cứu payment provider/idempotency status, đưa vào reconciliation/compensation và ghi incident. Không giả định side effects tự rollback.
+**Guidance:** `StopExecution` is best-effort for integrated tasks; inspect provider/idempotency status, feed into reconciliation/compensation, and open an incident. Never assume side effects auto-rollback.
 
-### H. Cron đối soát chạy hai lần trong cùng business day
+### H. Daily Reconciliation Cron Fires Twice on the Same Business Day
 
-EventBridge schedule chạy lúc 02:00 GMT+7, người vận hành còn bấm Run thủ công lúc 02:05 khi lần đầu chưa hoàn tất.
+EventBridge schedule runs at 02:00 GMT+7, and an operator manually triggers Run at 02:05 while the first run is unfinished.
 
-1. CloudFlow làm gì nếu hai execution names khác nhau?
-2. Business date lock nên nằm ở đâu?
-3. Có nên dùng execution name cố định theo date/job version?
-4. Nếu đầu vào là CloudEvents envelope, UserData nằm ở đâu?
-5. Nếu hôm đó workflow fail, backfill an toàn ra sao?
+1. What does CloudFlow do if the two execution names differ?
+2. Where should the business-date lock live?
+3. Should execution names be pinned deterministically by date/job version?
+4. If input is a CloudEvents envelope, where does `UserData` sit?
+5. If a run fails that day, how do you backfill safely?
 
-**Định hướng:** RDS/table lock/unique runId theo business date, deterministic names, input mapping từ data.UserData và checkpoint output có version. Không để hai runs đồng thời ghi đè cùng Gold partition.
+**Guidance:** Enforce an RDS lock/unique `runId` per business date, deterministic execution names, input mapping from `data.UserData`, and versioned checkpoint outputs so concurrent runs never overwrite the same Gold partition.
 
-### I. Dự toán workflow 1 triệu executions/tháng
+### I. Estimating a 1-Million-Execution/Month Workflow
 
-Mỗi execution gồm 1 Choice, 1 Parallel với 2 Tasks, 1 FC Task nối tiếp và 1 Succeed. Đội muốn ước tính step transitions và phí nhưng không có số liệu retries.
+Each execution runs 1 Choice, 1 Parallel with 2 Tasks, 1 sequential FC Task, and 1 Succeed. A team wants to estimate transitions and fees without retry data.
 
-1. Trước hết tính số transitions happy path theo kiểu state thực chạy.
-2. Tại sao không tính các nhánh Choice không được chọn?
-3. Map/Retry có thể làm số thực khác gì?
-4. Ngoài CloudFlow charges, phải thêm các phí nào?
-5. Nên đo cost per attempted execution hay successful business outcome?
+1. First calculate happy-path transitions for executed states.
+2. Why are untaken Choice branches excluded?
+3. How can Map/Retry alter real counts?
+4. Beyond CloudFlow charges, which other costs must be added?
+5. Should unit cost track attempted executions or successful business outcomes?
 
-**Định hướng:** Happy path gồm **Choice(1) + Parallel(1) + 2 branch Tasks(2) + FC Task(1) + Succeed(1) = 6 transitions/execution**, nếu không có các states khác. Với 1 triệu lần là **6 triệu transitions trước retries/changes**, và TCO còn phụ thuộc downstream.
+**Guidance:** Happy path = **Choice(1) + Parallel(1) + 2 branch Tasks(2) + FC Task(1) + Succeed(1) = 6 transitions/execution**, assuming no other states. At 1 million runs, that is **6 million baseline transitions before retries/edits**, with TCO driven heavily by downstream services.
 
-## 29. Những ngộ nhận cần tránh
+## 29. Common Pitfalls to Avoid
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | Accurate Reality |
 | --- | --- |
-| “CloudFlow là message queue.” | CloudFlow điều phối trạng thái các Task; MQ lưu/phân phối messages và có delivery semantics riêng |
-| “CloudFlow có transaction phân tán tự động giữa mọi API.” | Cần Saga compensation, idempotency và canonical DB |
-| “Standard mode luôn chạy state đúng một lần.” | Docs công bố **at-least-once**, Task có thể chạy lại |
-| “Express phù hợp chờ approval vài ngày.” | Express tối đa 5 phút và chỉ hỗ trợ RequestComplete |
-| “Wait mỗi state có thể chờ một năm.” | Wait có giới hạn riêng 1–300s Standard và 1–20s Express |
-| “Cú pháp type: flow và Type: StateMachine trộn được.” | FDL cũ và Spec mới khác cấu trúc/biến và mapping |
-| “Choice không cần Default.” | FDL mới yêu cầu Default khi không Branch nào khớp |
-| “Parallel bảo đảm các nhánh hoàn tất theo thứ tự khai báo.” | Nhánh chạy đồng thời và hoàn tất độc lập |
-| “Map MaxConcurrency làm FC/RDS tự tăng vô hạn.” | Chỉ tăng fan-out, cần downstream quotas và backpressure |
-| “Map SUCCEEDED nghĩa 100% items đúng.” | Nếu cho phép tolerated failures thì phải đối soát failed items |
-| “RequestComplete + Async FC nghĩa job xong.” | Có thể chỉ chờ API accepted, không chờ business completion |
-| “Mọi API CloudFlow đều hỗ trợ callback.” | WaitForSystemCallback phụ thuộc từng integration |
-| “StopExecution sẽ hủy tất cả external side effects.” | Cancel có thể best-effort, external jobs vẫn chạy |
-| “Catch tự rollback RDS hoặc refund tiền.” | Catch chỉ đổi nhánh workflow; compensation là logic ứng dụng |
-| “Retries không ảnh hưởng correctness.” | Retry non-idempotent payment có thể double charge |
-| “FnF.ALL nên retry vô hạn mọi Task.” | Phải phân loại transient/business/ambiguous errors |
-| “EventBridge PutEvents success = webhook ERP đã thành công.” | Chỉ nghĩa event đã được EventBridge nhận, downstream xử lý riêng |
-| “ExecutionName unique đủ thay idempotent DB.” | Chỉ hạn chế execution duplicates; không bảo vệ side effects ở Task |
-| “Flow created thành công nghĩa FC có quyền truy cập RDS.” | CloudFlow execution role khác FC runtime role và DB credentials |
-| “CloudFlow nhận private IP RDS trực tiếp trong mọi Task.” | Network path phụ thuộc integration; dùng FC trong VPC khi cần |
-| “Lịch CloudFlow là cron chạy theo giờ máy ở Việt Nam.” | TimeZone/EventBridge schedule phải đặt/kiểm tra rõ |
-| “Workflow history là nguồn dữ liệu kế toán.” | RDS/ledger canonical và audit là nguồn giao dịch |
-| “Không có execution đang chạy thì hoàn toàn không có phí.” | CloudFlow charge theo transitions, còn FC/OSS/SLS/EventBridge resources có chi phí riêng |
-| “Chỉ tối ưu ít bước nhất là tốt nhất.” | Tối ưu theo business correctness, latency, recovery và total cost |
+| "CloudFlow is a message queue." | CloudFlow orchestrates Task state; MQs buffer/deliver messages with distinct semantics |
+| "CloudFlow gives automatic distributed transactions across all APIs." | Requires Saga compensation, idempotency, and a canonical DB |
+| "Standard mode always executes every state strictly once." | Docs specify **at-least-once**; Tasks can re-run |
+| "Express works for multi-day approvals." | Express caps at 5 minutes and supports `RequestComplete` only |
+| "Every Wait state can wait a whole year." | Wait has per-state caps of 1–300s (Standard) and 1–20s (Express) |
+| "`type: flow` and `Type: StateMachine` can be mixed." | Legacy FDL and new Spec differ in structure, variables, and mappings |
+| "Choice does not need `Default`." | New FDL requires `Default` when no Branch matches |
+| "Parallel guarantees branches finish in declared order." | Branches execute concurrently and finish independently |
+| "Map `MaxConcurrency` scales FC/RDS automatically." | It only scales fan-out; downstream quotas and backpressure are still needed |
+| "Map `SUCCEEDED` means 100% of items passed." | If tolerated failures are enabled, you must reconcile failed items |
+| "`RequestComplete` + Async FC means the job finished." | It may only confirm API acceptance, not business completion |
+| "Every CloudFlow API supports callbacks." | `WaitForSystemCallback` depends on each service integration |
+| "`StopExecution` cancels all external side effects." | Cancellation is best-effort; external jobs may keep running |
+| "Catch auto-rolls back RDS or refunds money." | Catch merely branches the workflow; compensation is app logic |
+| "Retries don't affect correctness." | Retrying non-idempotent payments can double-charge |
+| "`FnF.ALL` should retry every Task endlessly." | Classify transient, business, and ambiguous errors separately |
+| "`EventBridge:PutEvents` success = ERP webhook succeeded." | Means only EventBridge accepted the event; downstream runs separately |
+| "Unique `ExecutionName` replaces an idempotent DB." | Only prevents duplicate executions; does not protect Task side effects |
+| "Flow creation success implies FC can access RDS." | CloudFlow execution role differs from FC runtime role and DB creds |
+| "CloudFlow reaches private RDS IPs from any Task." | Network paths depend on integration; use FC inside VPC when needed |
+| "CloudFlow schedules automatically follow local Vietnam time." | Configure and verify `TimeZone`/EventBridge schedules explicitly |
+| "Workflow history is the accounting ledger." | Canonical RDS/ledgers and audit tables remain the transaction truth |
+| "Zero running executions means zero cost." | CloudFlow bills transitions, while FC/OSS/SLS/EventBridge carry independent fees |
+| "Minimizing step count is always optimal." | Optimize for business correctness, latency, recoverability, and total cost |
 
-## 30. Checklist trước khi vận hành CloudFlow production
+## 30. Production Readiness Checklist for CloudFlow
 
-**Thiết kế luồng**
+**Flow Design**
 
-- [ ] Đã xác định use case, business invariants, SLO latency, RTO/RPO và workflow owner.
-- [ ] Đã chọn **Standard/Express** theo duration/callback/throughput/history, không chọn theo tên gọi.
-- [ ] Đã dùng FDL **StateMachine SpecVersion v1**, không trộn lowercase FDL cũ.
-- [ ] Mỗi state có StartAt/Next/End hợp lệ, Choice có Default và tất cả branches có exit rõ.
-- [ ] Workflow definition, FC aliases, resource ARNs và change tickets được version-control.
-- [ ] Input/output schema, JSONPath/constructors và context boundaries được kiểm tra.
-- [ ] Payload lớn truyền qua OSS URI + version/checksum, không nhét secrets/PII vào execution history.
-- [ ] Parallel branches thực sự độc lập hoặc có compensation cho partial effects.
-- [ ] Map MaxConcurrency/tolerated failures/failed item reconciliation được định nghĩa.
-- [ ] External Task integration chọn **RequestComplete/SystemCallback/CustomCallback** đúng semantics.
+- [ ] Define use case, business invariants, latency SLOs, RTO/RPO, and workflow owner.
+- [ ] Select **Standard/Express** by duration, callbacks, throughput, and history—not by label.
+- [ ] Use FDL **`StateMachine SpecVersion v1`** without mixing lowercase legacy FDL.
+- [ ] Validate `StartAt`/`Next`/`End`, include Choice `Default`, and give all branches clean exits.
+- [ ] Version-control workflow definitions, FC aliases, resource ARNs, and change tickets.
+- [ ] Verify input/output schemas, JSONPath/constructors, and context boundaries.
+- [ ] Pass large payloads via OSS URI + version/checksum; exclude secrets/PII from execution history.
+- [ ] Ensure Parallel branches are truly independent or paired with partial-effect compensation.
+- [ ] Configure Map `MaxConcurrency`, tolerated failures, and failed-item reconciliation.
+- [ ] Pick **`RequestComplete`/`SystemCallback`/`CustomCallback`** matching external Task semantics.
 
-**Bảo đảm nghiệp vụ**
+**Business Guarantees**
 
-- [ ] RDS/DB canonical có operation ledger, unique requestId và aggregate version guard.
-- [ ] Có transactional outbox hoặc thiết kế tương đương khi commit DB + start workflow.
-- [ ] ExecutionName deterministic cho cùng logical workflow action khi StartExecution retry.
-- [ ] FC/HTTP Tasks có **idempotency key** ổn định qua mọi retry.
-- [ ] Retry chỉ áp cho lỗi phù hợp, timeout/backoff và downstream rate limit được cân đối.
-- [ ] Timeout ambiguous của payment/shipment có reconciliation trước khi lặp thao tác.
-- [ ] Các forward steps có compensation conditions/status/owner rõ ràng.
-- [ ] Compensation cũng idempotent và có **MANUAL_REVIEW** khi thất bại.
-- [ ] EventBridge/OSS/MQ duplicate delivery được xử lý, không tạo lại business effects.
-- [ ] StopExecution/late callback không tự bypass business state machine.
+- [ ] Maintain a canonical RDS/DB with an operation ledger, unique `requestId`, and aggregate version guards.
+- [ ] Implement a transactional outbox (or equivalent) whenever DB writes trigger workflow starts.
+- [ ] Use deterministic `ExecutionName` per logical workflow action across `StartExecution` retries.
+- [ ] Supply stable **idempotency keys** across all retries on FC/HTTP Tasks.
+- [ ] Scope Retries to suitable error classes while balancing timeouts, backoff, and downstream limits.
+- [ ] Reconcile ambiguous payment/shipment timeouts before repeating mutations.
+- [ ] Define compensation rules, states, and owners for every forward step.
+- [ ] Keep compensation idempotent with a **`MANUAL_REVIEW`** escalation path on failure.
+- [ ] Handle duplicate EventBridge/OSS/MQ deliveries without reapplying business effects.
+- [ ] Prevent `StopExecution` or late callbacks from bypassing business state transitions.
 
-**Security và integrations**
+**Security and Integrations**
 
-- [ ] CloudFlow operator chỉ có quyền tạo/execute/describe/stop flows cần thiết.
-- [ ] CloudFlow execution role có quyền **invoke đúng FC/APIs/bus**, trust principal chính xác.
-- [ ] FC runtime role có quyền RDS/OSS/Secrets Manager theo nhiệm vụ, không dùng AdministratorAccess.
-- [ ] VPC routing, TLS, HTTP endpoint allowlist và callback token security đã được kiểm tra.
-- [ ] Không có AccessKey/password/payment token/task token trong YAML definition, input, output hoặc logs.
-- [ ] EventBridge schedule và HTTP trigger có auth/IP restrictions/rule quotas phù hợp.
-- [ ] Cross-region data residency, egress, permissions và compliance đã được duyệt.
-- [ ] Audit logs cho role/flow/schedule changes có retention/owner.
+- [ ] Grant CloudFlow operators only needed create/execute/describe/stop permissions.
+- [ ] Scope CloudFlow execution roles to exact FC functions/APIs/buses with valid trust principals.
+- [ ] Scope FC runtime roles to specific RDS/OSS/Secrets Manager actions without `AdministratorAccess`.
+- [ ] Verify VPC routing, TLS validation, HTTP allowlists, and callback token security.
+- [ ] Keep AccessKeys, passwords, payment tokens, and task tokens out of YAML definitions, inputs, outputs, and logs.
+- [ ] Protect EventBridge schedules and HTTP triggers with auth, IP restrictions, and quota awareness.
+- [ ] Review cross-region data residency, egress, permissions, and compliance.
+- [ ] Retain audited role/flow/schedule change logs with clear ownership.
 
-**Vận hành và chi phí**
+**Operations and Cost**
 
-- [ ] Có alerts về failed/timeout executions, stuck callbacks, retry storms và FC throttle.
-- [ ] Có metrics business: pending outbox, uncompensated reservations, ambiguous payments, late approvals.
-- [ ] GetExecutionHistory/FC logs/traceId được dùng để truy vết từng logical request.
-- [ ] Có retry/replay/failback runbook, không reset execution hoặc outbox mù quáng.
-- [ ] Đã test duplicate/crash/timeout/partial success/callback race/role denied/downstream 429.
-- [ ] Có concurrency budgets cho Express/Standard/Map, FC, RDS và external APIs.
-- [ ] Đã dự toán step transitions + FC/RDS/OSS/EventBridge/SLS/API Gateway/network charges.
-- [ ] Có CI validation của FDL, staging execution tests, immutable/pinned release strategy.
-- [ ] Có quy trình DR/cross-region flow version + canonical DB recovery + old-writer fencing.
-- [ ] Đã gắn tags/resource groups/owner/budget alerts; lab workflows/schedules được cleanup đúng quy trình.
+- [ ] Alert on failed/timed-out executions, stuck callbacks, retry storms, and FC throttles.
+- [ ] Track business metrics: pending outbox age, uncompensated reservations, ambiguous payments, late approvals.
+- [ ] Use `GetExecutionHistory`, FC logs, and `traceId` to trace logical requests end-to-end.
+- [ ] Maintain retry/replay/failback runbooks; never reset executions or outboxes blindly.
+- [ ] Test duplicates, crashes, timeouts, partial successes, callback races, denied roles, and downstream 429s.
+- [ ] Enforce concurrency budgets across Express/Standard/Map, FC, RDS, and partner APIs.
+- [ ] Budget step transitions alongside FC/RDS/OSS/EventBridge/SLS/API Gateway/network charges.
+- [ ] Run CI FDL checks, staging execution tests, and immutable/pinned releases.
+- [ ] Establish DR/cross-region flow versioning, canonical DB recovery, and old-writer fencing drills.
+- [ ] Attach tags, resource groups, owners, and budget alerts; clean up lab workflows/schedules cleanly.
 
-## 31. Tài liệu Alibaba Cloud chính thức
+## 31. Official Alibaba Cloud Documentation
 
-Các nguồn dưới đây được kiểm tra theo tài liệu công bố đến **29/11/2026**. Khi triển khai, đọc **đúng phiên bản FDL mới**, kiểm tra quotas/regions/SDK/edition và giá trên Console; nhiều đường dẫn tài liệu CloudFlow vẫn chứa slug **serverless-workflow** vì tên sản phẩm cũ.
+References below were checked against documentation published up to **29/11/2026**. When implementing, read the **new FDL documentation**, and verify quotas, regions, SDKs, editions, and pricing in the Console; many CloudFlow doc URLs still retain the **`serverless-workflow`** slug from its former product name.
 
-### Tổng quan, modes và FDL
+### Overview, Modes, and FDL
 
-- [CloudFlow – What is CloudFlow](https://www.alibabacloud.com/help/en/serverless-workflow/latest/what-is-cloudflow) — orchestrator/steps/retries/checkpoint.
-- [CloudFlow – Standard and Express modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/standard-workflow-and-express-workflow) — duration, concurrency, callback, at-least-once.
-- [FDL StateMachine overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/process-definition-introduction) — Type/SpecVersion/StartAt/States, scopes và state types.
-- [Old/new CloudFlow compatibility](https://www.alibabacloud.com/help/en/serverless-workflow/latest/differences-and-compatibility-between-old-and-new-versions-of-serverless) — syntax mapping, conversion và SDK compatibility.
+- [CloudFlow – What is CloudFlow](https://www.alibabacloud.com/help/en/serverless-workflow/latest/what-is-cloudflow) — orchestrator, steps, retries, checkpoints.
+- [CloudFlow – Standard and Express modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/standard-workflow-and-express-workflow) — duration, concurrency, callbacks, at-least-once.
+- [FDL StateMachine overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/process-definition-introduction) — `Type`/`SpecVersion`/`StartAt`/`States`, scopes, and state types.
+- [Old/new CloudFlow compatibility](https://www.alibabacloud.com/help/en/serverless-workflow/latest/differences-and-compatibility-between-old-and-new-versions-of-serverless) — syntax mapping, conversion, and SDK compatibility.
 - [Workflow Studio interface](https://www.alibabacloud.com/help/en/serverless-workflow/latest/interface-overview) — actions/flow nodes, visual canvas/YAML.
-- [Create workflow from blank canvas](https://www.alibabacloud.com/help/en/serverless-workflow/latest/create-workflow) — create, configure, role và run.
+- [Create workflow from blank canvas](https://www.alibabacloud.com/help/en/serverless-workflow/latest/create-workflow) — creation, configuration, role, and run.
 
-### State types, data passing và errors
+### State Types, Data Passing, and Errors
 
-- [Choice state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/select-choice) — Branches/Condition/Default.
+- [Choice state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/select-choice) — `Branches`/`Condition`/`Default`.
 - [Parallel state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/parallel) — branches, output shape, branch limit.
-- [Distributed Map mode](https://www.alibabacloud.com/help/en/serverless-workflow/latest/distributed-mode) — Processor/ProcessorConfig, ItemsPath, OSS ItemReader, MaxConcurrency.
-- [Wait state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait) — pause duration Standard/Express.
-- [Data passing](https://www.alibabacloud.com/help/en/serverless-workflow/latest/data-transfer) — $Input/$Context, constructors và state propagation.
-- [Inputs and outputs](https://www.alibabacloud.com/help/en/serverless-workflow/latest/inputs-and-outputs) — data mapping và hạn chế payload đời cũ; lưu ý syntax version.
-- [Task state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/task-task) — FC, cloud OpenAPI, HTTP, parameters, TaskMode, timeout.
-- [Error handling – Retry/Catch](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling) — FnF/FC errors, BackoffRate, Catch OutputConstructor.
-- [Service integration modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern) — RequestComplete, system/custom callback và cancellation limits.
-- [Integrate CloudFlow with FC](https://help.aliyun.com/en/document_detail/2400200.html) — FC:InvokeFunction, function ARN và invocation modes.
-- [Integrate CloudFlow with EventBridge](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-event-bus-eventbridge) — EventBridge:PutEvents và downstream acknowledgement boundary.
+- [Distributed Map mode](https://www.alibabacloud.com/help/en/serverless-workflow/latest/distributed-mode) — `Processor`/`ProcessorConfig`, `ItemsPath`, OSS `ItemReader`, `MaxConcurrency`.
+- [Wait state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/wait-wait) — pause duration in Standard/Express.
+- [Data passing](https://www.alibabacloud.com/help/en/serverless-workflow/latest/data-transfer) — `$Input`/`$Context`, constructors, and state propagation.
+- [Inputs and outputs](https://www.alibabacloud.com/help/en/serverless-workflow/latest/inputs-and-outputs) — data mapping and legacy payload limits; note syntax version.
+- [Task state](https://www.alibabacloud.com/help/en/serverless-workflow/latest/task-task) — FC, cloud OpenAPI, HTTP, parameters, `TaskMode`, timeout.
+- [Error handling – Retry/Catch](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling) — FnF/FC errors, `BackoffRate`, Catch `OutputConstructor`.
+- [Service integration modes](https://www.alibabacloud.com/help/en/serverless-workflow/latest/service-integration-pattern) — `RequestComplete`, system/custom callbacks, and cancellation limits.
+- [Integrate CloudFlow with FC](https://help.aliyun.com/en/document_detail/2400200.html) — `FC:InvokeFunction`, function ARN, and invocation modes.
+- [Integrate CloudFlow with EventBridge](https://www.alibabacloud.com/help/en/serverless-workflow/latest/integrated-event-bus-eventbridge) — `EventBridge:PutEvents` and downstream acknowledgment boundary.
 
-### Execution API, scheduling và bảo mật
+### Execution API, Scheduling, and Security
 
-- [Execute and inspect workflows](https://www.alibabacloud.com/help/en/serverless-workflow/latest/execution-process) — Console, StartExecution/StartSyncExecution/DescribeExecution.
-- [StartExecution API reference](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution) — Standard-only semantics và ExecutionName duplicates.
-- [Make CloudFlow API requests](https://www.alibabacloud.com/help/en/serverless-workflow/latest/call-method) — HTTPS RPC, endpoints và signature.
-- [Execution role](https://www.alibabacloud.com/help/en/serverless-workflow/latest/create-exxcution-fole) — RAM role trust và least privilege policies.
-- [Workflow scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/introduction-to-workflow-scheduling) — event-driven và scheduled triggers.
-- [Time-based scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling) — EventBridge cron/timezone/UserData.
-- [EventBridge event scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/eventbridge-event-scheduling) — OSS/MQ/SLS/HTTP events và rule quotas.
+- [Execute and inspect workflows](https://www.alibabacloud.com/help/en/serverless-workflow/latest/execution-process) — Console, `StartExecution`/`StartSyncExecution`/`DescribeExecution`.
+- [StartExecution API reference](https://www.alibabacloud.com/help/en/serverless-workflow/latest/api-fnf-2019-03-15-startexecution) — Standard-only semantics and duplicate `ExecutionName` behavior.
+- [Make CloudFlow API requests](https://www.alibabacloud.com/help/en/serverless-workflow/latest/call-method) — HTTPS RPC, endpoints, and signatures.
+- [Execution role](https://www.alibabacloud.com/help/en/serverless-workflow/latest/create-exxcution-fole) — RAM role trust and least-privilege policies.
+- [Workflow scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/introduction-to-workflow-scheduling) — event-driven and scheduled triggers.
+- [Time-based scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/timing-scheduling) — EventBridge cron/timezone/`UserData`.
+- [EventBridge event scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/eventbridge-event-scheduling) — OSS/MQ/SLS/HTTP events and rule quotas.
 - [Schedule workflows using Terraform](https://www.alibabacloud.com/help/en/serverless-workflow/latest/use-terraform-to-operate-cloudflow-scheduled-scheduling) — EventBridge resources/IaC.
-- [CloudFlow billing overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/billing-billing) — step transitions và mức phí tham khảo 2026.
+- [CloudFlow billing overview](https://www.alibabacloud.com/help/en/serverless-workflow/latest/billing-billing) — step transitions and 2026 reference pricing.

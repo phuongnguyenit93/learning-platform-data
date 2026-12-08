@@ -1,375 +1,374 @@
-# Ghi nhận yêu cầu hợp đồng, kiểm toán và ràng buộc dữ liệu
+# Documenting Contractual Requirements, Audit Needs, and Data Constraints
 
-Một sản phẩm có thể đáp ứng đúng chức năng nhưng vẫn không phù hợp để triển khai nếu vi phạm cam kết với khách hàng, không tạo được bằng chứng kiểm toán hoặc xử lý dữ liệu trái với giới hạn đã thỏa thuận. Vì vậy, khi tìm hiểu bối cảnh sản phẩm, nhóm cần ghi nhận những nghĩa vụ này như các yêu cầu có thể truy vết và kiểm chứng.
+A product may work correctly from a functional standpoint yet still be unsuitable for deployment if it violates customer commitments, fails to produce audit evidence, or processes data outside agreed limits. Therefore, when analyzing product context, the team must document these obligations as traceable, verifiable requirements.
 
-Công việc không dừng ở việc lưu bản hợp đồng hoặc chép lại một điều khoản. Nhóm phải hiểu điều khoản áp dụng cho ai, trong tình huống nào, ảnh hưởng đến phần nào của sản phẩm, cần hành vi gì và bằng chứng nào chứng minh nghĩa vụ đã được đáp ứng. Kết quả là một tập hợp yêu cầu rõ ràng để sản phẩm, kỹ thuật, kiểm thử, bảo mật, vận hành và người phụ trách hợp đồng cùng sử dụng.
+The job does not stop at saving a copy of a contract or copying a clause. The team must understand to whom each clause applies, under what scenarios, which parts of the product it affects, what behavior is needed, and what evidence proves the obligation is met. The output is a clear set of requirements shared across product, engineering, testing, security, operations, and contract owners.
 
-## 1. Vì sao cần ghi nhận các nghĩa vụ này từ đầu?
+## 1. Why Document These Obligations from the Start?
 
-Yêu cầu hợp đồng, yêu cầu kiểm toán và ràng buộc dữ liệu thường xuất hiện trong tài liệu khác nhau, do những bên khác nhau quản lý. Chúng có thể nằm trong hợp đồng chính, phụ lục dịch vụ, thỏa thuận xử lý dữ liệu, tài liệu bảo mật, quy định nội bộ, hồ sơ mua sắm hoặc cam kết tích hợp với đối tác.
+Contractual requirements, audit requirements, and data constraints often appear in different documents managed by different parties. They may reside in master service agreements, service-level addenda, data processing agreements, security schedules, internal policies, procurement records, or partner integration commitments.
 
-Nếu nhóm chỉ đọc tài liệu yêu cầu chức năng, các nghĩa vụ quan trọng có thể bị phát hiện quá muộn. Ví dụ:
+If the team reads only functional requirement documents, critical obligations may be discovered too late. For example:
 
-- Hợp đồng yêu cầu khách hàng được xuất dữ liệu khi chấm dứt dịch vụ, nhưng sản phẩm chưa có định dạng xuất hoặc quy trình bàn giao.
-- Khách hàng có quyền kiểm toán, nhưng hệ thống không lưu đủ lịch sử thay đổi quyền truy cập.
-- Dữ liệu phải được lưu trong một khu vực địa lý cụ thể, trong khi dịch vụ phân tích hoặc bản sao lưu lại chuyển dữ liệu sang khu vực khác.
-- Hợp đồng quy định thời hạn thông báo sự cố, nhưng hệ thống không phát hiện hoặc không phân loại được sự cố liên quan đến dữ liệu.
-- Dữ liệu phải được xóa sau khi hết thời hạn lưu trữ, nhưng bản sao trong log, bản sao lưu hoặc môi trường hỗ trợ vẫn còn tồn tại.
+- A contract requires customers to be able to export data upon service termination, yet the product lacks an export format or handover workflow.
+- A customer holds audit rights, yet the system fails to store sufficient history of access permission changes.
+- Data must reside in a specific geographic region, while analytics services or backups replicate data to another region.
+- A contract mandates incident notification deadlines, yet the system cannot detect or classify data-related incidents.
+- Data must be deleted after its retention period expires, yet copies persist in logs, backups, or support environments.
 
-Các vấn đề này có thể ảnh hưởng đến khả năng ký kết, nghiệm thu, vận hành, gia hạn hoặc chấm dứt dịch vụ. Ghi nhận sớm giúp nhóm xác định thay đổi sản phẩm, phụ thuộc, bằng chứng và người chịu trách nhiệm trước khi cam kết được đưa vào thực hiện.
+These issues can affect contract signing, acceptance, operations, renewal, or service termination. Documenting them early helps the team identify product changes, dependencies, evidence, and accountable owners before commitments take effect.
 
-## 2. Xác định nguồn và phạm vi nghĩa vụ
+## 2. Identify Sources and Scope of Obligations
 
-Trước khi chuyển một điều khoản thành yêu cầu sản phẩm, hãy xác định nguồn của nó và phạm vi áp dụng. Không phải mọi tài liệu đều có cùng hiệu lực, phiên bản hoặc đối tượng áp dụng.
+Before converting a clause into a product requirement, verify its source and scope of application. Not all documents carry the same legal weight, version, or applicable audience.
 
-Các nguồn thường gặp gồm:
+Common sources include:
 
-| Nguồn | Nội dung cần tìm | Câu hỏi cần xác minh |
+| Source | What to Look For | Questions to Verify |
 |---|---|---|
-| Hợp đồng chính | Phạm vi dịch vụ, trách nhiệm các bên, nghiệm thu, chấm dứt và giải quyết vi phạm | Điều khoản áp dụng cho sản phẩm, khách hàng hoặc gói dịch vụ nào? |
-| Phụ lục dịch vụ hoặc SLA | Mức sẵn sàng, thời gian phản hồi, hỗ trợ, bảo trì và cách tính chỉ số | Cách đo, khoảng thời gian, ngoại lệ và biện pháp khắc phục được định nghĩa ra sao? |
-| Thỏa thuận xử lý dữ liệu | Vai trò của các bên, mục đích xử lý, loại dữ liệu, quyền và nghĩa vụ liên quan | Dữ liệu nào được xử lý, bởi ai, cho mục đích gì và trong thời gian bao lâu? |
-| Phụ lục bảo mật | Kiểm soát truy cập, mã hóa, quản lý sự cố, kiểm toán và nhà cung cấp phụ | Bằng chứng hoặc kiểm soát nào được yêu cầu? |
-| Tài liệu tích hợp | Giao diện, xác thực, định dạng, giới hạn và trách nhiệm khi trao đổi dữ liệu | Hệ thống nào là nguồn dữ liệu chuẩn và cách xử lý lỗi được thống nhất thế nào? |
-| Chính sách và quy định áp dụng | Nghĩa vụ về quyền riêng tư, lưu trữ, bảo vệ dữ liệu, hồ sơ và kiểm soát | Phạm vi pháp lý, khu vực, loại dữ liệu và thời điểm áp dụng là gì? |
-| Quy trình nội bộ | Phê duyệt, lưu hồ sơ, phân quyền, xử lý yêu cầu và lưu giữ bằng chứng | Ai có quyền quyết định, thực hiện và xác nhận? |
+| Master contract | Service scope, party responsibilities, acceptance, termination, and breach remedies | Which products, customers, or service tiers does the clause apply to? |
+| Service addendum or SLA | Availability levels, response times, support, maintenance, and metric formulas | How are calculations, time windows, exclusions, and remedies defined? |
+| Data processing agreement | Party roles, processing purposes, data categories, rights, and related obligations | Which data is processed, by whom, for what purpose, and for how long? |
+| Security addendum | Access control, encryption, incident management, audits, and sub-processors | Which controls or evidence are required? |
+| Integration documents | Interfaces, authentication, formats, limits, and data exchange responsibilities | Which system is the source of truth and how is error handling agreed? |
+| Applicable policies and regulations | Privacy, retention, data protection, recordkeeping, and control obligations | What is the legal scope, region, data type, and effective date? |
+| Internal procedures | Approvals, recordkeeping, permissioning, request handling, and evidence retention | Who has authority to decide, execute, and confirm? |
 
-Hãy ghi lại ít nhất tên tài liệu, mã hoặc số phiên bản, ngày hiệu lực, bên ban hành, bên liên quan, khu vực áp dụng và người sở hữu tài liệu. Với tài liệu có nhiều phụ lục, ghi rõ điều khoản hoặc mục tham chiếu để người khác tìm lại được.
+Record at least the document name, ID or version number, effective date, issuer, stakeholders, applicable region, and document owner. For documents with multiple appendices, cite the exact clause or section reference so others can locate it.
 
-Cần phân biệt ba loại thông tin:
+Distinguish three categories of information:
 
-- **Nghĩa vụ đã xác nhận:** nội dung có nguồn rõ ràng và đã được người có thẩm quyền xác nhận cách hiểu.
-- **Cách diễn giải cần xác nhận:** điều khoản có thể được hiểu theo nhiều cách hoặc chưa rõ phạm vi áp dụng.
-- **Giả định làm việc:** cách hiểu tạm thời để tiếp tục phân tích, có người phụ trách và thời hạn xác minh.
+- **Confirmed obligation:** content with a clear source whose interpretation has been verified by an authorized person.
+- **Interpretation needing confirmation:** a clause open to multiple interpretations or with unclear scope.
+- **Working assumption:** a temporary interpretation to continue analysis, assigned an owner and verification deadline.
 
-Không tự suy diễn một cam kết kỹ thuật từ câu chữ mơ hồ. Nếu hợp đồng nói “bảo đảm tính sẵn sàng cao”, nhóm cần yêu cầu xác nhận chỉ số, cách đo, chu kỳ và ngoại lệ trước khi biến nó thành ngưỡng nghiệm thu.
+Do not infer technical commitments from vague wording. If a contract says “ensure high availability,” the team must request confirmation on the metric, measurement formula, period, and exclusions before turning it into an acceptance threshold.
 
-## 3. Tách điều khoản thành nghĩa vụ có thể quản lý
+## 3. Break Clauses into Manageable Obligations
 
-Một điều khoản có thể chứa nhiều nghĩa vụ. Hãy tách thành các yêu cầu nguyên tử, mỗi yêu cầu mô tả một kết quả hoặc một kiểm soát có thể kiểm chứng.
+A single clause may contain multiple obligations. Split them into atomic requirements, each describing one verifiable outcome or control.
 
-Với từng nghĩa vụ, ghi nhận:
+For each obligation, record:
 
-| Trường thông tin | Nội dung cần ghi |
+| Information Field | What to Record |
 |---|---|
-| Mã yêu cầu | Mã duy nhất để tham chiếu trong thiết kế, kiểm thử và báo cáo |
-| Nguồn | Tên tài liệu, phiên bản, điều khoản hoặc mục |
-| Chủ thể | Bên phải thực hiện, bên được hưởng quyền hoặc bên phê duyệt |
-| Nghĩa vụ | Hành vi, kết quả hoặc giới hạn phải đáp ứng |
-| Điều kiện áp dụng | Sự kiện, loại khách hàng, gói dịch vụ, loại dữ liệu hoặc khu vực kích hoạt nghĩa vụ |
-| Thời hạn và ngưỡng | Mốc thời gian, thời lượng, giới hạn, tần suất hoặc chỉ số cụ thể |
-| Phạm vi hệ thống | Dịch vụ, thành phần, quy trình, dữ liệu và bên thứ ba bị ảnh hưởng |
-| Cách xác minh | Phép kiểm tra, phép đo, rà soát hoặc quy trình xác nhận |
-| Bằng chứng | Log, báo cáo, biên bản, cấu hình, kết quả kiểm thử hoặc hồ sơ phê duyệt |
-| Chủ sở hữu | Người chịu trách nhiệm diễn giải, triển khai hoặc theo dõi |
-| Trạng thái | Đã xác nhận, đang làm rõ, đã triển khai, đã kiểm chứng hoặc được chấp thuận ngoại lệ |
+| Requirement ID | Unique identifier for referencing in design, testing, and reporting |
+| Source | Document name, version, clause, or section |
+| Subject | Party required to execute, beneficiary party, or approving party |
+| Obligation | Behavior, outcome, or limit that must be satisfied |
+| Applicability conditions | Events, customer types, service tiers, data categories, or regions triggering the obligation |
+| Deadlines and thresholds | Specific timestamps, durations, limits, frequencies, or metrics |
+| System scope | Affected services, components, processes, data, and third parties |
+| Verification method | Tests, measurements, reviews, or confirmation workflows |
+| Evidence | Logs, reports, minutes, configurations, test results, or approval records |
+| Owner | Person responsible for interpretation, implementation, or tracking |
+| Status | Confirmed, clarifying, implemented, verified, or approved exception |
 
-Một yêu cầu tốt dùng ngôn ngữ rõ ràng, tránh các từ như “đầy đủ”, “nhanh”, “an toàn” hoặc “hợp lý” nếu không có tiêu chí cụ thể. Ví dụ, “hệ thống phải lưu lịch sử quản trị” chưa đủ để triển khai. Cần xác định sự kiện nào được ghi, trường thông tin nào bắt buộc, ai được xem, thời hạn lưu, cách bảo vệ và cách xuất bằng chứng.
+A good requirement uses unambiguous language, avoiding terms like “adequate,” “fast,” “secure,” or “reasonable” without specific criteria. For example, “the system must store administrative history” is insufficient for implementation. Clarify which events are logged, required fields, who can view them, retention duration, protection measures, and how evidence is exported.
 
-Khi tách yêu cầu, giữ mối liên hệ với câu chữ gốc. Bản diễn giải kỹ thuật không thay thế điều khoản nguồn. Nếu điều khoản được sửa, nhóm phải biết yêu cầu và kiểm thử nào cần đánh giá lại.
+When splitting requirements, preserve links to the original wording. Technical interpretations do not replace source clauses. If a clause is amended, the team must know which requirements and tests require re-evaluation.
 
-## 4. Ghi nhận yêu cầu hợp đồng
+## 4. Document Contractual Requirements
 
-Yêu cầu hợp đồng thường liên quan đến phạm vi dịch vụ, mức chất lượng, hỗ trợ, trách nhiệm, bảo mật, quyền kiểm toán, xử lý dữ liệu và điều kiện kết thúc quan hệ dịch vụ.
+Contractual requirements typically cover service scope, quality levels, support, liabilities, security, audit rights, data handling, and service termination terms.
 
-### 4.1. Phạm vi và cam kết dịch vụ
+### 4.1. Service Scope and Commitments
 
-Xác định chính xác dịch vụ, chức năng, nhóm khách hàng, khu vực và gói sản phẩm nằm trong cam kết. Một cam kết có thể chỉ áp dụng cho môi trường production, một gói dịch vụ nhất định hoặc một khu vực triển khai.
+Specify the exact services, features, customer groups, regions, and product tiers covered by the commitment. A commitment may apply solely to production environments, a specific plan, or a particular deployment region.
 
-Với SLA hoặc chỉ số dịch vụ, không chỉ ghi lại con số mục tiêu. Cần làm rõ:
+For SLAs or service metrics, do not record only target numbers. Clarify:
 
-- Chỉ số được đo là gì: thời gian sẵn sàng, độ trễ, thời gian phản hồi hỗ trợ hay thời gian khôi phục.
-- Công thức tính và nguồn dữ liệu đo.
-- Cửa sổ đo: theo ngày, tuần, tháng hay một khoảng thời gian khác.
-- Thành phần và giao dịch nào được đưa vào phép đo.
-- Thời gian bảo trì, sự kiện ngoài phạm vi hoặc phụ thuộc bên thứ ba được xử lý ra sao.
-- Ngưỡng cảnh báo, quy trình thông báo và biện pháp khắc phục khi không đạt.
-- Ai có quyền xác nhận số liệu và giải quyết tranh chấp về phép đo.
+- Which metric is measured: uptime, latency, support response time, or recovery time.
+- Calculation formula and measurement data source.
+- Measurement window: daily, weekly, monthly, or another interval.
+- Which components and transactions are included in the measurement.
+- How scheduled maintenance, out-of-scope events, or third-party dependencies are treated.
+- Alert thresholds, notification procedures, and remediation actions when targets are missed.
+- Who has authority to validate figures and resolve measurement disputes.
 
-Ví dụ, một cam kết về độ sẵn sàng cần xác định điểm quan sát, cách tính tổng thời gian bị gián đoạn, cách loại trừ bảo trì đã thông báo và nơi lưu số liệu. Nếu các yếu tố này chưa rõ, không thể kết luận hai bên đang đo cùng một kết quả.
+For instance, an availability commitment must specify the observation point, how total downtime is calculated, how announced maintenance is excluded, and where metrics are stored. Without these details, two parties cannot be sure they are measuring the same thing.
 
-### 4.2. Trách nhiệm và điểm bàn giao giữa các bên
+### 4.2. Responsibilities and Handoffs Between Parties
 
-Lập danh sách các trách nhiệm của nhà cung cấp, khách hàng và bên thứ ba. Chú ý các điểm bàn giao như cấp tài khoản, cung cấp dữ liệu, phê duyệt thay đổi, xử lý yêu cầu hỗ trợ, thông báo sự cố và xác nhận hoàn tất.
+List responsibilities for the provider, customer, and third parties. Pay attention to handoffs such as account provisioning, data supply, change approvals, support request handling, incident notifications, and completion sign-off.
 
-Một bảng trách nhiệm có thể dùng các vai trò sau:
+A responsibility matrix can use the following roles:
 
-- **Thực hiện:** người hoặc nhóm trực tiếp làm công việc.
-- **Chịu trách nhiệm cuối cùng:** người có quyền quyết định kết quả.
-- **Tham vấn:** bên cung cấp chuyên môn hoặc thông tin đầu vào.
-- **Được thông báo:** bên cần nhận trạng thái hoặc kết quả.
+- **Responsible:** person or team directly executing the work.
+- **Accountable:** person with final decision authority over the outcome.
+- **Consulted:** party providing expertise or input.
+- **Informed:** party kept updated on status or results.
 
-Điều quan trọng là không để một nghĩa vụ không có chủ sở hữu. Nếu một quy trình cần cả khách hàng và nhà cung cấp, hãy ghi rõ đầu vào, thời hạn phản hồi và điều kiện chuyển bước của mỗi bên.
+Crucially, leave no obligation without an owner. If a workflow involves both customer and provider, document inputs, response deadlines, and step-transition conditions for each side.
 
-### 4.3. Nghiệm thu, hỗ trợ và thay đổi
+### 4.3. Acceptance, Support, and Changes
 
-Điều khoản nghiệm thu cần được chuyển thành tiêu chí có thể quan sát: chức năng nào phải hoạt động, dữ liệu nào phải được chuyển, lỗi nào được phép tồn tại và ai xác nhận kết quả. Ghi rõ thời hạn phản hồi, cách gửi thông báo lỗi và cách xử lý khi hai bên không thống nhất.
+Acceptance terms must translate into observable criteria: which features must operate, which data must be migrated, which defects are tolerable, and who signs off on results. Record response deadlines, bug reporting channels, and dispute resolution steps.
 
-Với hỗ trợ và sự cố, cần làm rõ mức độ nghiêm trọng, thời gian phản hồi, kênh liên lạc, thông tin cần cung cấp và cách cập nhật trạng thái. Thời gian phản hồi không đồng nghĩa với thời gian khắc phục; hãy ghi riêng nếu hợp đồng quy định cả hai.
+For support and incidents, clarify severity levels, response times, communication channels, required information, and status update cadence. Response time is not the same as resolution time; record them separately if the contract specifies both.
 
-Điều khoản thay đổi cần được nối với quy trình quản lý thay đổi của sản phẩm. Một thay đổi về nơi lưu dữ liệu, nhà cung cấp phụ hoặc giao diện tích hợp có thể yêu cầu đánh giá lại hợp đồng, bảo mật, kiểm thử và thông báo khách hàng.
+Change clauses must link to the product's change management process. Changing data storage locations, sub-processors, or integration interfaces may trigger contract, security, testing, and customer notification reviews.
 
-### 4.4. Quyền kiểm toán và kết thúc dịch vụ
+### 4.4. Audit Rights and Service Termination
 
-Nếu khách hàng hoặc bên có thẩm quyền được quyền kiểm toán, hãy ghi rõ phạm vi, hình thức, thời hạn thông báo, tần suất, hồ sơ được cung cấp, cách bảo vệ thông tin của khách hàng khác và quy trình xử lý phát hiện.
+If customers or authorized parties hold audit rights, document scope, format, advance notice periods, frequency, records to provide, safeguards protecting other customers' data, and finding remediation procedures.
 
-Với chấm dứt dịch vụ, xác định nghĩa vụ bàn giao, định dạng xuất dữ liệu, thời gian cung cấp, thời hạn lưu sau chấm dứt, quy trình xóa và bằng chứng hoàn tất. Cần xét cả dữ liệu trong hệ thống chính, bản sao, log, bản sao lưu và hệ thống của nhà cung cấp phụ.
+For service termination, define handover duties, export formats, delivery timelines, post-termination retention periods, deletion workflows, and completion evidence. Consider data in primary systems, replicas, logs, backups, and sub-processor systems.
 
-## 5. Ghi nhận yêu cầu kiểm toán và khả năng truy vết
+## 5. Document Audit and Traceability Requirements
 
-Kiểm toán cần bằng chứng đáng tin cậy để trả lời ai đã làm gì, với đối tượng nào, vào thời điểm nào, qua kênh nào và kết quả ra sao. Hệ thống có giao diện quản trị nhưng không lưu lịch sử thay đổi thì vẫn có thể thiếu bằng chứng quan trọng.
+Audits need trustworthy evidence answering who did what, to which object, when, through which channel, and with what outcome. A system with an admin UI that fails to log change history still lacks vital evidence.
 
-### 5.1. Xác định sự kiện cần lưu
+### 5.1. Identify Events to Log
 
-Không phải mọi thao tác đều cần ghi cùng mức độ chi tiết. Hãy xác định sự kiện theo rủi ro, nghĩa vụ hợp đồng, yêu cầu quản trị và nhu cầu điều tra.
+Not every action requires identical logging granularity. Determine events based on risk, contractual duties, governance needs, and investigation requirements.
 
-Những nhóm sự kiện thường cần xem xét:
+Event categories typically requiring consideration:
 
-- Đăng nhập, đăng xuất, xác thực thất bại và thay đổi yếu tố xác thực.
-- Tạo, khóa, mở khóa, xóa tài khoản và thay đổi vai trò hoặc quyền.
-- Thay đổi cấu hình bảo mật, chính sách, tích hợp và thiết lập tenant.
-- Xem, xuất, sửa, xóa hoặc chia sẻ dữ liệu nhạy cảm khi nghĩa vụ yêu cầu theo dõi.
-- Thay đổi trạng thái giao dịch hoặc phê duyệt nghiệp vụ quan trọng.
-- Thao tác của quản trị viên, nhân viên hỗ trợ và tài khoản dịch vụ.
-- Thay đổi cấu hình lưu trữ, thời hạn lưu, nơi xử lý hoặc quy tắc xóa dữ liệu.
-- Truy cập và xuất hồ sơ phục vụ kiểm toán.
+- Logins, logouts, failed authentications, and changes to authentication factors.
+- Creating, locking, unlocking, and deleting accounts, and modifying roles or permissions.
+- Modifying security configurations, policies, integrations, and tenant settings.
+- Viewing, exporting, editing, deleting, or sharing sensitive data when obligations require tracking.
+- State changes on critical transactions or business approvals.
+- Actions taken by administrators, support personnel, and service accounts.
+- Changes to storage configuration, retention periods, processing locations, or deletion rules.
+- Accessing and exporting records for audit purposes.
 
-Đối với mỗi nhóm, hãy xác định hành động cụ thể, đối tượng, mức độ nhạy cảm, lý do ghi nhận và thời hạn lưu.
+For each category, define specific actions, target objects, sensitivity level, logging rationale, and retention period.
 
-### 5.2. Thiết kế nội dung của bản ghi kiểm toán
+### 5.2. Design Audit Record Contents
 
-Một bản ghi kiểm toán thường cần đủ trường để tái dựng sự kiện mà không lưu quá nhiều dữ liệu nhạy cảm.
+An audit record usually needs enough fields to reconstruct an event without storing excessive sensitive data.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Mã sự kiện | Định danh duy nhất để tra cứu |
-| Thời điểm | Thời gian xảy ra sự kiện, kèm múi giờ hoặc quy ước thời gian thống nhất |
-| Chủ thể | Người dùng, quản trị viên, dịch vụ hoặc tiến trình thực hiện |
-| Hành động | Loại thao tác được thực hiện |
-| Đối tượng | Tài khoản, bản ghi, tài nguyên hoặc cấu hình bị tác động |
-| Phạm vi khách hàng | Tenant hoặc miền dữ liệu liên quan, nếu hệ thống đa khách hàng |
-| Kết quả | Thành công, thất bại, bị từ chối hoặc trạng thái khác |
-| Nguồn thực hiện | Ứng dụng, API, giao diện quản trị hoặc kênh tích hợp |
-| Ngữ cảnh truy vết | Mã yêu cầu, phiên hoặc giao dịch để nối các sự kiện liên quan |
-| Chi tiết thay đổi | Trường nào thay đổi và giá trị ở mức được phép ghi nhận |
-| Lý do | Lý do nghiệp vụ hoặc mã phê duyệt khi cần |
+| Event ID | Unique identifier for lookup |
+| Timestamp | When the event occurred, with timezone or standardized time convention |
+| Actor | User, administrator, service, or process executing the action |
+| Action | Type of operation performed |
+| Target | Account, record, resource, or configuration affected |
+| Customer scope | Related tenant or data domain, in multi-tenant systems |
+| Outcome | Success, failure, denied, or other status |
+| Source channel | Application, API, admin UI, or integration channel |
+| Trace context | Request, session, or transaction ID linking related events |
+| Change details | Which fields changed and permitted level of value detail |
+| Reason | Business reason or approval code when applicable |
 
-Tránh đưa mật khẩu, token, khóa bí mật hoặc toàn bộ nội dung dữ liệu cá nhân vào log. Khi cần ghi nhận thay đổi, cân nhắc chỉ lưu tên trường, mã tham chiếu hoặc giá trị đã được che bớt. Bằng chứng phải đủ để kiểm toán nhưng không tạo thêm kho dữ liệu nhạy cảm không cần thiết.
+Avoid putting passwords, tokens, secret keys, or full personal data payloads into logs. When changes must be recorded, consider storing only field names, reference IDs, or masked values. Evidence must suffice for audits without creating unnecessary stores of sensitive data.
 
-### 5.3. Bảo vệ tính toàn vẹn và khả năng truy cập
+### 5.3. Protect Integrity and Accessibility
 
-Bản ghi kiểm toán chỉ có giá trị khi có thể tin cậy và truy xuất trong thời hạn yêu cầu. Hãy xác định:
+Audit records are valuable only when trustworthy and retrievable throughout the required retention period. Define:
 
-- Quyền tạo, đọc, xuất, cấu hình và xóa log.
-- Cách ngăn người bị ghi nhận tự sửa hoặc xóa dấu vết.
-- Cơ chế phát hiện sửa đổi hoặc mất log.
-- Đồng bộ thời gian giữa các dịch vụ và cách xử lý sự kiện đến trễ.
-- Tính sẵn sàng, sao lưu và khôi phục kho log.
-- Phân tách dữ liệu giữa các khách hàng.
-- Thời hạn lưu, quy tắc lưu trữ và quy trình xóa.
-- Cách cung cấp bằng chứng cho khách hàng hoặc kiểm toán viên mà không tiết lộ dữ liệu của bên khác.
+- Permissions to create, read, export, configure, and delete logs.
+- Controls preventing audited actors from altering or deleting their own trails.
+- Mechanisms to detect log tampering or loss.
+- Clock synchronization across services and handling of delayed events.
+- Availability, backup, and recovery of the log store.
+- Data isolation between customers.
+- Retention durations, archival rules, and deletion procedures.
+- How to supply evidence to customers or auditors without exposing other parties' data.
 
-Có thể dùng kho lưu trữ chỉ ghi thêm, kiểm soát quyền nghiêm ngặt, dấu kiểm tra toàn vẹn hoặc cơ chế lưu trữ chống sửa đổi tùy yêu cầu và kiến trúc. Chọn biện pháp tương xứng với mức rủi ro; đồng thời kiểm thử khả năng phát hiện thiếu sự kiện, sai thứ tự, sai thời gian và truy cập trái phép.
+Depending on requirements and architecture, append-only storage, strict access control, integrity checksums, or tamper-evident storage may be used. Choose measures proportional to risk, while testing the ability to detect missing events, ordering errors, timestamp discrepancies, and unauthorized access.
 
-## 6. Ghi nhận ràng buộc dữ liệu
+## 6. Document Data Constraints
 
-Ràng buộc dữ liệu xác định dữ liệu nào được thu thập, sử dụng, lưu, chia sẻ, chuyển vùng, sao lưu, xuất và xóa. Hãy theo dõi dữ liệu xuyên suốt vòng đời, bao gồm bản sao và dữ liệu phát sinh từ dữ liệu gốc.
+Data constraints specify which data can be collected, used, stored, shared, transferred across regions, backed up, exported, and deleted. Track data across its entire lifecycle, including copies and derived datasets.
 
-### 6.1. Phân loại và mục đích sử dụng
+### 6.1. Classification and Purpose of Use
 
-Lập danh mục dữ liệu theo nhóm và mức nhạy cảm. Tùy sản phẩm, có thể có dữ liệu công khai, dữ liệu nội bộ, dữ liệu khách hàng, dữ liệu cá nhân, dữ liệu tài chính, dữ liệu xác thực hoặc bí mật kinh doanh.
+Catalog data by category and sensitivity level. Depending on the product, categories may include public data, internal data, customer data, personal data, financial data, authentication credentials, or trade secrets.
 
-Với mỗi nhóm, ghi:
+For each category, record:
 
-- Chủ sở hữu dữ liệu và hệ thống nguồn.
-- Chủ thể dữ liệu hoặc khách hàng liên quan.
-- Mục đích thu thập và xử lý.
-- Trường dữ liệu, mức nhạy cảm và khối lượng dự kiến.
-- Thành phần và bên thứ ba có quyền truy cập.
-- Cơ sở hoặc thỏa thuận cho phép xử lý.
-- Thời hạn lưu và điều kiện xóa.
-- Yêu cầu bảo vệ, mã hóa, che dữ liệu và kiểm soát truy cập.
+- Data owner and source system.
+- Relevant data subjects or customers.
+- Purpose of collection and processing.
+- Data fields, sensitivity level, and expected volume.
+- Components and third parties permitted access.
+- Legal basis or agreement authorizing processing.
+- Retention period and deletion conditions.
+- Protection, encryption, masking, and access control requirements.
 
-Chỉ thu thập dữ liệu cần thiết cho mục đích đã xác định. Nếu một trường không phục vụ chức năng, nghĩa vụ hoặc mục đích hợp lệ, cần xem xét loại bỏ hoặc giảm độ chi tiết. Mục đích mới như phân tích, huấn luyện mô hình hoặc chia sẻ cho đối tác cần được đánh giá riêng theo thỏa thuận và quy định áp dụng.
+Collect only data necessary for defined purposes. If a field serves no valid feature, obligation, or legitimate purpose, consider removing it or reducing granularity. New uses such as analytics, model training, or partner sharing require separate review against agreements and applicable regulations.
 
-### 6.2. Vị trí lưu trữ và luồng chuyển dữ liệu
+### 6.2. Storage Locations and Data Transfer Flows
 
-Ghi nhận nơi dữ liệu được tạo, xử lý, lưu trữ, sao lưu và truy cập từ xa. Sơ đồ luồng dữ liệu nên thể hiện cả dịch vụ chính, hệ thống phân tích, công cụ hỗ trợ, nền tảng log và nhà cung cấp phụ.
+Record where data is created, processed, stored, backed up, and accessed remotely. Data flow diagrams should show primary services, analytics systems, support tools, logging platforms, and sub-processors.
 
-Với yêu cầu về khu vực địa lý, cần làm rõ:
+For geographic residency requirements, clarify:
 
-- Khu vực nào được phép lưu dữ liệu chính.
-- Dữ liệu có thể được xử lý hoặc truy cập từ khu vực khác hay không.
-- Bản sao lưu, log, chỉ mục tìm kiếm và dữ liệu phân tích có tuân theo cùng giới hạn không.
-- Nhà cung cấp phụ nào tham gia và họ xử lý dữ liệu ở đâu.
-- Cách chứng minh cấu hình triển khai và vị trí dữ liệu.
-- Quy trình đánh giá và phê duyệt khi cần thay đổi khu vực.
+- Which regions are approved for primary data storage.
+- Whether data may be processed or accessed from other regions.
+- Whether backups, logs, search indexes, and analytics datasets obey the same limits.
+- Which sub-processors are involved and where they process data.
+- How deployment configuration and data locations are proven.
+- Review and approval workflows when region changes are needed.
 
-Không thể chỉ kiểm tra vị trí của cơ sở dữ liệu chính rồi kết luận toàn bộ dữ liệu nằm trong khu vực cho phép. Các luồng phụ như giám sát, hỗ trợ và sao lưu cũng cần được đưa vào phạm vi.
+Checking only the primary database's location is not enough to conclude all data stays within approved regions. Secondary flows such as monitoring, support, and backups must also be included in scope.
 
-### 6.3. Thời hạn lưu, lưu trữ và xóa
+### 6.3. Retention, Archival, and Deletion
 
-Thời hạn lưu có thể khác nhau theo loại dữ liệu, mục đích, hợp đồng và nghĩa vụ áp dụng. Hãy lập lịch lưu giữ theo nhóm dữ liệu, sự kiện bắt đầu tính thời hạn và hành động khi hết hạn.
+Retention periods can vary by data type, purpose, contract, and applicable obligation. Establish a retention schedule specifying data category, trigger event starting the clock, and action upon expiration.
 
-Phân biệt các trạng thái:
+Distinguish states:
 
-- Dữ liệu đang được sử dụng trong hệ thống chính.
-- Dữ liệu đã hết mục đích sử dụng nhưng còn trong thời gian lưu.
-- Dữ liệu được lưu trữ để đáp ứng nghĩa vụ hoặc phục vụ điều tra.
-- Dữ liệu đang bị tạm hoãn xóa theo quy trình được phê duyệt.
-- Dữ liệu đã được xóa hoặc ẩn danh theo tiêu chí đã xác định.
+- Active data used in primary systems.
+- Data past its active purpose yet still within its retention window.
+- Data archived to satisfy obligations or support investigations.
+- Data under an approved deletion hold.
+- Data deleted or anonymized according to defined criteria.
 
-Quy trình xóa phải xét đến bản sao, cache, chỉ mục, kho phân tích, log và bản sao lưu. Với bản sao lưu dạng bất biến, có thể cần quy trình đánh dấu dữ liệu không được phục hồi vào hệ thống hoạt động và để bản sao hết hạn theo chu kỳ đã phê duyệt. Ghi rõ cách xử lý, thời hạn và bằng chứng thay vì tuyên bố “đã xóa” khi mới xóa một bản ghi trong cơ sở dữ liệu chính.
+Deletion workflows must cover replicas, caches, indexes, analytics warehouses, logs, and backups. For immutable backups, procedures may require flagging deleted records not to be restored to live systems while letting backups expire on an approved schedule. Document exact handling, timelines, and evidence rather than claiming “deleted” after removing only a primary database row.
 
-### 6.4. Truy cập, chia sẻ và tính toàn vẹn
+### 6.4. Access, Sharing, and Integrity
 
-Xác định vai trò nào được xem, tạo, sửa, xuất hoặc xóa từng nhóm dữ liệu. Phân quyền cần xét đến tenant, mục đích, ngữ cảnh hỗ trợ và quyền tạm thời. Các thao tác đặc quyền nên có phê duyệt hoặc ghi nhận kiểm toán phù hợp.
+Specify which roles may view, create, edit, export, or delete each data category. Authorization must account for tenant boundaries, purpose, support context, and temporary privileges. Privileged actions should require approval or proper audit logging.
 
-Với trao đổi dữ liệu, quy định định dạng, trường bắt buộc, quy tắc xác thực, mã hóa khi truyền, xác thực bên nhận và xử lý lỗi. Với dữ liệu quan trọng, cần xác định yêu cầu về tính đầy đủ, chính xác, nhất quán, thứ tự, chống trùng lặp và khả năng đối soát.
+For data exchange, define formats, mandatory fields, validation rules, encryption in transit, recipient authentication, and error handling. For critical data, specify requirements for completeness, accuracy, consistency, ordering, deduplication, and reconcilability.
 
-Đối với dữ liệu được xuất hoặc chuyển giao, ghi rõ ai được yêu cầu, ai phê duyệt, định dạng, phạm vi, thời hạn cung cấp và cách bảo vệ tệp trong quá trình bàn giao.
+For exported or transferred data, record who may request it, who approves it, format, scope, delivery deadline, and how files are protected during handover.
 
-### 6.5. Dữ liệu dùng cho kiểm thử và phát triển
+### 6.5. Data Used for Testing and Development
 
-Dữ liệu production có thể chứa thông tin nhạy cảm và không tự động phù hợp để sao chép sang môi trường phát triển hoặc kiểm thử. Xác định nguồn dữ liệu được phép, cách tạo dữ liệu tổng hợp, che dữ liệu, ẩn danh hoặc giảm chi tiết, cũng như cách kiểm soát truy cập và xóa sau khi dùng.
+Production data may contain sensitive information and is not automatically suitable for copying into development or test environments. Define permitted data sources, how synthetic data is generated, masking, anonymization, or data minimization rules, as well as access control and post-use deletion.
 
-Dữ liệu kiểm thử vẫn phải giữ được đặc tính cần thiết để kiểm tra quy tắc nghiệp vụ, phân quyền, khối lượng và chất lượng dữ liệu. Nếu dùng dữ liệu đã che, hãy xác minh rằng quá trình che không làm mất các quan hệ hoặc mẫu cần thiết cho bài kiểm thử.
+Test data must still retain properties needed to verify business rules, permissions, volume, and data quality. If masked data is used, confirm masking does not break relationships or patterns needed by test cases.
 
-## 7. Chuyển nghĩa vụ thành yêu cầu và tiêu chí kiểm chứng
+## 7. Translate Obligations into Requirements and Verification Criteria
 
-Sau khi ghi nhận nguồn và nghĩa vụ, hãy chuyển chúng thành yêu cầu sản phẩm, yêu cầu vận hành hoặc yêu cầu quy trình. Một nghĩa vụ có thể cần nhiều biện pháp ở các lớp khác nhau.
+After documenting sources and obligations, convert them into product, operational, or process requirements. A single obligation may require controls across multiple layers.
 
-Ví dụ:
+Example:
 
-| Nghĩa vụ đã ghi nhận | Yêu cầu có thể triển khai | Cách xác minh | Bằng chứng |
+| Documented Obligation | Implementable Requirement | Verification Method | Evidence |
 |---|---|---|---|
-| Chỉ quản trị viên được phép thay đổi vai trò | API kiểm tra quyền ở phía máy chủ cho mọi thao tác thay đổi vai trò | Thử với vai trò hợp lệ, không hợp lệ và truy cập chéo tenant | Kết quả kiểm thử phân quyền, cấu hình và log sự kiện |
-| Khách hàng có quyền xem lịch sử thay đổi quản trị | Hệ thống lưu sự kiện quản trị theo trường đã thống nhất và cung cấp chức năng xuất có kiểm soát | Thực hiện thay đổi, tra cứu theo khoảng thời gian và xuất báo cáo | Bản ghi kiểm toán, báo cáo xuất và lịch sử truy cập báo cáo |
-| Dữ liệu phải lưu tại khu vực được thỏa thuận | Cấu hình triển khai, sao lưu và dịch vụ phụ giới hạn trong khu vực được phê duyệt | Rà soát kiến trúc, cấu hình và kiểm tra luồng dữ liệu | Hồ sơ cấu hình, sơ đồ luồng và xác nhận nhà cung cấp |
-| Dữ liệu khách hàng phải được xóa sau khi hết thời hạn | Quy trình xóa bao phủ hệ thống chính và các bản sao theo lịch lưu giữ | Tạo dữ liệu thử, kích hoạt điều kiện hết hạn và kiểm tra từng kho | Nhật ký tác vụ, kết quả kiểm tra và biên bản xác nhận |
-| Nhà cung cấp phải báo cáo mức sẵn sàng định kỳ | Thu thập chỉ số theo công thức, cửa sổ đo và ngoại lệ đã thống nhất | Đối chiếu dữ liệu giám sát với báo cáo định kỳ | Báo cáo SLA, dữ liệu đo và biên bản rà soát |
+| Only administrators may change roles | API enforces server-side permission checks for all role modification actions | Test with valid roles, invalid roles, and cross-tenant attempts | Authorization test results, configs, and event logs |
+| Customers can view admin change history | System logs admin events with agreed fields and provides controlled export | Perform changes, query by date range, and export report | Audit records, export reports, and report access logs |
+| Data must reside in the agreed region | Deployment, backup, and secondary service configs restrict data to approved regions | Review architecture, configurations, and inspect data flows | Config records, flow diagrams, and vendor confirmations |
+| Customer data must be deleted after expiration | Deletion process covers primary systems and replicas per retention schedule | Create test data, trigger expiration, and inspect each store | Job logs, verification results, and confirmation records |
+| Provider must report availability periodically | Collect metrics per agreed formula, window, and exclusions | Cross-check monitoring data against periodic reports | SLA reports, measurement data, and review minutes |
 
-Tiêu chí chấp nhận nên mô tả điều kiện đầu vào, hành động, kết quả mong đợi và cách đo. Ví dụ: “Khi một người dùng không có quyền quản trị gửi yêu cầu thay đổi vai trò, hệ thống từ chối thao tác, không thay đổi dữ liệu và ghi nhận sự kiện bị từ chối theo chính sách kiểm toán.”
+Acceptance criteria should specify input conditions, actions, expected results, and measurement methods. For example: “When a user lacking admin privileges requests a role change, the system denies the action, leaves data unchanged, and logs the denied event per audit policy.”
 
-Đừng dừng ở việc kiểm thử đường đi thành công. Hãy kiểm tra cả trường hợp bị từ chối, lỗi phụ thuộc, thao tác lặp, dữ liệu không hợp lệ, quyền bị thu hồi, hết thời hạn và phục hồi sau sự cố.
+Do not stop at testing the happy path. Test denied actions, dependency failures, repeated actions, invalid data, revoked permissions, expirations, and post-incident recovery.
 
-## 8. Duy trì ma trận truy vết từ nguồn đến bằng chứng
+## 8. Maintain a Traceability Matrix from Source to Evidence
 
-Ma trận truy vết giúp chứng minh mỗi nghĩa vụ đã được phân tích, triển khai và xác minh. Một dòng có thể nối nguồn hợp đồng với yêu cầu sản phẩm, thành phần, kiểm thử, bằng chứng và người phê duyệt.
+A traceability matrix demonstrates that every obligation has been analyzed, implemented, and verified. Each row can link a contractual clause to product requirements, components, tests, evidence, and approvers.
 
-Ví dụ về cấu trúc ma trận:
+Example matrix structure:
 
-| Mã nghĩa vụ | Nguồn và điều khoản | Yêu cầu sản phẩm | Thành phần hoặc quy trình | Kiểm thử / rà soát | Bằng chứng | Chủ sở hữu |
+| Obligation ID | Source and Clause | Product Requirement | Component or Process | Test / Review | Evidence | Owner |
 |---|---|---|---|---|---|---|
-| CT-01 | SLA, mục về độ sẵn sàng | Đo và báo cáo chỉ số theo công thức đã thống nhất | Giám sát và báo cáo dịch vụ | Đối chiếu phép tính với dữ liệu sự kiện | Báo cáo SLA và dữ liệu đo | Vận hành dịch vụ |
-| AU-02 | Phụ lục kiểm toán | Ghi nhận thay đổi vai trò và quyền | Dịch vụ quản trị và kho audit | Kiểm thử thao tác thành công, thất bại và truy cập trái phép | Log mẫu và kết quả kiểm thử | Bảo mật / kỹ thuật |
-| DT-03 | Thỏa thuận dữ liệu | Giới hạn nơi lưu và xử lý dữ liệu | Hạ tầng, sao lưu và nhà cung cấp phụ | Rà soát cấu hình và luồng dữ liệu | Sơ đồ, cấu hình và hồ sơ nhà cung cấp | Chủ sở hữu dữ liệu |
-| DT-04 | Điều khoản chấm dứt | Xuất và xóa dữ liệu theo thời hạn | Quy trình rời dịch vụ và tác vụ lưu giữ | Kiểm thử xuất, xóa và xử lý bản sao | Tệp bàn giao, log xóa và xác nhận | Vận hành / hỗ trợ |
+| CT-01 | SLA, availability section | Measure and report metric per agreed formula | Monitoring and reporting service | Reconcile calculations against event data | SLA reports and measurement data | Service operations |
+| AU-02 | Audit addendum | Log role and permission changes | Admin service and audit store | Test success, failure, and unauthorized access | Sample logs and test results | Security / engineering |
+| DT-03 | Data agreement | Restrict where data is stored and processed | Infrastructure, backups, and sub-processors | Review configs and data flows | Diagrams, configs, and vendor records | Data owner |
+| DT-04 | Termination clause | Export and delete data within deadlines | Offboarding workflow and retention jobs | Test export, deletion, and replica handling | Handover files, deletion logs, and confirmations | Operations / support |
 
-Ma trận cần có trạng thái và ngày rà soát. Các trạng thái nên phân biệt rõ: chưa phân tích, đang làm rõ, đã chuyển thành yêu cầu, đã triển khai, đã kiểm chứng, không áp dụng có lý do và ngoại lệ được phê duyệt.
+The matrix needs statuses and review dates. Clearly distinguish statuses: unanalyzed, clarifying, converted to requirement, implemented, verified, not applicable with rationale, and approved exception.
 
-Khi một yêu cầu thay đổi, hãy truy ngược về điều khoản và tiến về các thành phần, bài kiểm thử, hồ sơ và báo cáo bị ảnh hưởng. Khi một bằng chứng hết hạn hoặc cấu hình thay đổi, hãy xác định nghĩa vụ nào cần xác minh lại.
+When a requirement changes, trace backward to the clause and forward to affected components, tests, records, and reports. When evidence expires or configuration changes, identify which obligations need re-verification.
 
-## 9. Xử lý mâu thuẫn, ngoại lệ và thay đổi
+## 9. Handle Conflicts, Exceptions, and Changes
 
-Mâu thuẫn có thể xảy ra giữa hai hợp đồng, giữa hợp đồng và kiến trúc hiện tại, giữa thời hạn lưu dữ liệu và yêu cầu xóa, hoặc giữa quyền kiểm toán và nghĩa vụ bảo vệ dữ liệu của khách hàng khác.
+Conflicts may arise between two contracts, between a contract and current architecture, between retention periods and deletion demands, or between audit rights and obligations to protect other customers' data.
 
-Khi phát hiện mâu thuẫn:
+When a conflict is found:
 
-1. Ghi lại nguyên văn nguồn liên quan, phiên bản và phạm vi áp dụng.
-2. Mô tả hai nghĩa vụ hoặc điều kiện đang xung đột.
-3. Xác định dữ liệu, khách hàng, chức năng và thời điểm bị ảnh hưởng.
-4. Đánh giá rủi ro nếu tiếp tục theo từng cách hiểu.
-5. Chuyển câu hỏi đến người có thẩm quyền về hợp đồng, pháp lý, bảo mật hoặc chủ sở hữu sản phẩm.
-6. Ghi lại quyết định, người phê duyệt, căn cứ, ngày hiệu lực và yêu cầu cần cập nhật.
-7. Điều chỉnh yêu cầu, kiểm thử, cấu hình và bằng chứng có liên quan.
+1. Record verbatim source text, version, and applicable scope.
+2. Describe the two conflicting obligations or conditions.
+3. Identify affected data, customers, features, and timeframes.
+4. Assess risks of proceeding under each interpretation.
+5. Escalate questions to authorized owners in contracts, legal, security, or product management.
+6. Document the decision, approver, rationale, effective date, and requirements to update.
+7. Update affected requirements, tests, configurations, and evidence.
 
-Không tự giải quyết mâu thuẫn bằng cách chọn điều khoản dễ thực hiện hơn. Nếu chưa có quyết định, giữ trạng thái đang làm rõ, ghi rõ tác động và không trình bày giả định như một nghĩa vụ đã xác nhận.
+Never resolve conflicts unilaterally by picking whichever clause is easier to implement. Until decided, keep status as clarifying, note impacts, and do not present assumptions as confirmed obligations.
 
-Ngoại lệ cần có phạm vi, lý do, thời hạn, biện pháp giảm thiểu, người chấp thuận và ngày xem xét lại. Nếu ngoại lệ làm thay đổi cam kết với khách hàng, cần có quy trình phê duyệt và sửa đổi tài liệu tương ứng.
+Exceptions require scope, rationale, expiration date, mitigations, approver, and review date. If an exception alters customer commitments, follow formal approval and documentation amendment procedures.
 
-## 10. Ví dụ: nền tảng SaaS phục vụ khách hàng doanh nghiệp
+## 10. Example: Enterprise SaaS Platform
 
-Giả sử một nền tảng SaaS ký hợp đồng cung cấp dịch vụ quản lý hồ sơ cho một khách hàng doanh nghiệp. Đây là ví dụ giả định để minh họa cách chuyển điều khoản thành yêu cầu; các con số và thời hạn dưới đây chỉ là điều kiện của tình huống, không phải chuẩn chung.
+Suppose a SaaS platform contracts to provide record management services to an enterprise customer. This is a hypothetical example showing how to translate clauses into requirements; numbers and timelines below belong to this scenario, not a universal standard.
 
-Khách hàng yêu cầu báo cáo mức sẵn sàng hằng tháng, lưu lịch sử thao tác quản trị để phục vụ kiểm toán, lưu dữ liệu trong khu vực đã thỏa thuận và hỗ trợ xuất rồi xóa dữ liệu khi chấm dứt dịch vụ.
+The customer requires monthly availability reports, audit logging of administrative actions, data storage within an agreed region, and data export followed by deletion upon contract termination.
 
-Nhóm phân tích thành các nghĩa vụ:
+The team breaks these into obligations:
 
-| Nghĩa vụ trong tình huống | Câu hỏi cần làm rõ | Quyết định sản phẩm và vận hành |
+| Scenario Obligation | Questions to Clarify | Product and Operational Decisions |
 |---|---|---|
-| Báo cáo mức sẵn sàng hằng tháng | Công thức, cửa sổ đo, ngoại lệ và nguồn dữ liệu là gì? | Xác định phép đo, điểm quan sát, lịch tạo báo cáo và người rà soát |
-| Lưu lịch sử thao tác quản trị | Sự kiện nào, trường nào, ai được xem và lưu bao lâu? | Thiết kế event schema, quyền truy cập, lưu trữ và xuất log |
-| Lưu dữ liệu trong khu vực đã thỏa thuận | Dữ liệu chính, log, backup và dịch vụ phụ có cùng giới hạn không? | Lập sơ đồ luồng dữ liệu và cấu hình vùng cho từng thành phần |
-| Xuất và xóa dữ liệu khi chấm dứt | Định dạng, thời hạn, bản sao và xác nhận xóa được xử lý ra sao? | Xây dựng quy trình xuất, bàn giao, lịch xóa và hồ sơ xác nhận |
+| Monthly availability report | What are the formula, window, exclusions, and data source? | Define metrics, observation points, reporting schedule, and reviewers |
+| Log admin actions | Which events, which fields, who can view, and how long to retain? | Design event schema, access controls, storage, and log export |
+| Store data in agreed region | Do primary data, logs, backups, and secondary services share the limit? | Build data flow diagrams and configure regional boundaries per component |
+| Export and delete data upon termination | How are format, timeline, replicas, and deletion confirmation handled? | Build export, handover, deletion schedule, and confirmation record processes |
 
-Với yêu cầu kiểm toán, nhóm có thể kiểm tra một quản trị viên thay đổi vai trò người dùng. Hệ thống cần ghi lại chủ thể, đối tượng, hành động, thời điểm, kết quả và mã truy vết. Sau đó, người có quyền phù hợp có thể tìm và xuất lịch sử theo khoảng thời gian. Bài kiểm thử cần xác minh rằng người dùng thường không thể đọc hoặc sửa log, tenant khác không thể truy cập dữ liệu và thao tác xuất cũng được ghi nhận.
+For the audit requirement, the team can test an admin changing a user's role. The system must record actor, target, action, timestamp, outcome, and trace ID. Authorized users can then search and export history by date range. Tests must verify that regular users cannot read or edit logs, other tenants cannot access the data, and export actions themselves are logged.
 
-Với yêu cầu lưu trữ theo khu vực, nhóm lập bản đồ từ nơi dữ liệu được tạo đến cơ sở dữ liệu, kho log, sao lưu, công cụ phân tích và nhà cung cấp phụ. Kiểm tra cấu hình triển khai là cần thiết nhưng chưa đủ; cần đối chiếu với kiến trúc thực tế và hồ sơ của nhà cung cấp.
+For regional residency, the team maps from data creation to databases, log stores, backups, analytics tools, and sub-processors. Checking deployment configuration is necessary but insufficient; cross-check against actual architecture and vendor records.
 
-Với yêu cầu kết thúc dịch vụ, nhóm chạy thử quy trình trên một tenant kiểm thử: xác nhận người yêu cầu có thẩm quyền, tạo gói xuất, kiểm tra tính đầy đủ, bàn giao qua kênh bảo vệ, kích hoạt lịch xóa và đối chiếu kết quả ở từng kho dữ liệu. Nếu bản sao lưu còn trong chu kỳ lưu giữ, hồ sơ phải giải thích cách ngăn dữ liệu đã xóa quay lại hệ thống hoạt động và khi nào bản sao hết hạn.
+For termination, the team runs an end-to-end drill on a test tenant: verify the requester's authority, generate the export package, verify completeness, deliver via a protected channel, trigger deletion schedules, and verify each data store. If backups remain in retention cycles, records must explain how deleted data is prevented from returning to active systems and when backups expire.
 
-Trước khi nghiệm thu, nhóm tập hợp ma trận truy vết, kết quả kiểm thử, báo cáo dịch vụ, hồ sơ cấu hình, mẫu log và biên bản xác nhận. Người phụ trách hợp đồng và chủ sở hữu sản phẩm xem xét các nghĩa vụ còn mở trước khi xác nhận đáp ứng.
+Before acceptance, the team assembles the traceability matrix, test results, service reports, configuration records, sample logs, and confirmation records. Contract owners and product owners review any open obligations before signing off on compliance.
 
-## 11. Tổ chức rà soát và cập nhật trong vòng đời sản phẩm
+## 11. Organize Lifecycle Reviews and Updates
 
-Yêu cầu hợp đồng và dữ liệu có thể thay đổi khi gia hạn, thêm khu vực triển khai, thay nhà cung cấp phụ, mở tính năng mới hoặc thay đổi mục đích sử dụng dữ liệu. Vì vậy, cần gắn việc rà soát với các sự kiện của vòng đời sản phẩm.
+Contractual and data requirements can shift upon renewal, adding deployment regions, changing sub-processors, launching features, or changing data usage purposes. Tie reviews directly to product lifecycle events.
 
-Nên xem lại nghĩa vụ khi:
+Review obligations when:
 
-- Tiếp nhận khách hàng, gói dịch vụ hoặc hợp đồng mới.
-- Thay đổi tính năng, kiến trúc, mô hình tenant hoặc luồng dữ liệu.
-- Thêm hoặc thay nhà cung cấp phụ, công cụ phân tích hay kênh hỗ trợ.
-- Thay đổi khu vực triển khai, sao lưu hoặc nơi truy cập dữ liệu.
-- Phát hiện sự cố, yêu cầu kiểm toán hoặc khiếu nại của khách hàng.
-- Gia hạn, sửa đổi hoặc chấm dứt hợp đồng.
-- Thay đổi quy định áp dụng hoặc chính sách nội bộ.
+- Onboarding a new customer, service tier, or contract.
+- Changing features, architecture, tenancy models, or data flows.
+- Adding or replacing sub-processors, analytics tools, or support channels.
+- Changing deployment regions, backups, or data access locations.
+- Detecting incidents, audit requests, or customer complaints.
+- Renewing, amending, or terminating contracts.
+- Updating applicable regulations or internal policies.
 
-Mỗi lần rà soát cần ghi ngày, người tham gia, nguồn đã xem, nghĩa vụ thay đổi, quyết định, hành động tiếp theo và thời hạn. Duy trì một nguồn thông tin có kiểm soát phiên bản để nhóm kỹ thuật và vận hành biết yêu cầu hiện hành.
+Each review should log date, participants, sources reviewed, changed obligations, decisions, follow-up actions, and deadlines. Maintain a version-controlled single source of truth so engineering and operations know current requirements.
 
-## 12. Bộ hồ sơ tối thiểu và câu hỏi tự kiểm tra
+## 12. Minimum Documentation Set and Self-Check Questions
 
-Một bộ hồ sơ đủ dùng thường gồm:
+A sufficient documentation set typically includes:
 
-1. Danh mục nguồn và phiên bản tài liệu.
-2. Sổ đăng ký nghĩa vụ hợp đồng, kiểm toán và dữ liệu.
-3. Danh mục dữ liệu và sơ đồ luồng dữ liệu.
-4. Ma trận trách nhiệm và chủ sở hữu.
-5. Ma trận truy vết đến yêu cầu, kiểm thử và bằng chứng.
-6. Danh sách cách hiểu chưa xác nhận, mâu thuẫn và ngoại lệ.
-7. Hồ sơ rà soát, phê duyệt và lịch sử thay đổi.
+1. Register of sources and document versions.
+2. Register of contractual, audit, and data obligations.
+3. Data catalog and data flow diagrams.
+4. Responsibility and ownership matrix.
+5. Traceability matrix linking obligations to requirements, tests, and evidence.
+6. List of unconfirmed interpretations, conflicts, and exceptions.
+7. Review, approval, and change history records.
 
-Trước khi chuyển bối cảnh sang thiết kế hoặc lập kế hoạch kiểm thử, hãy tự hỏi:
+Before moving context into test design or planning, ask:
 
-- Mỗi nghĩa vụ có nguồn, phiên bản và phạm vi áp dụng rõ ràng chưa?
-- Câu chữ mơ hồ đã được làm rõ hoặc đánh dấu là giả định chưa?
-- Mỗi nghĩa vụ có người chịu trách nhiệm và thời hạn xử lý chưa?
-- Các yêu cầu về SLA có công thức, cửa sổ đo, ngoại lệ và nguồn bằng chứng chưa?
-- Sự kiện kiểm toán có đủ thông tin truy vết và được bảo vệ khỏi sửa đổi trái phép không?
-- Danh mục dữ liệu đã bao gồm log, bản sao, phân tích, backup và nhà cung cấp phụ chưa?
-- Mục đích, quyền truy cập, vị trí, thời hạn lưu, xuất và xóa dữ liệu đã được xác định chưa?
-- Mỗi yêu cầu có cách kiểm chứng và bằng chứng có thể truy xuất không?
-- Mâu thuẫn và ngoại lệ đã có quyết định được ghi nhận chưa?
-- Các thay đổi hợp đồng hoặc kiến trúc có kích hoạt rà soát lại không?
+- Does each obligation have a clear source, version, and scope?
+- Has ambiguous wording been clarified or marked as an assumption?
+- Does each obligation have an accountable owner and resolution deadline?
+- Do SLA requirements specify formulas, measurement windows, exclusions, and evidence sources?
+- Do audit events contain sufficient trace info and protection against unauthorized modification?
+- Does the data catalog cover logs, replicas, analytics, backups, and sub-processors?
+- Have purpose, access rights, storage location, retention, export, and deletion been defined?
+- Does every requirement have a verification method and traceable evidence?
+- Do conflicts and exceptions have documented decisions?
+- Do contract or architecture changes trigger re-reviews?
 
-Sơ đồ sau thể hiện đường đi từ nguồn nghĩa vụ đến bằng chứng và quyết định:
+The diagram below shows the path from obligation sources to evidence and decisions:
 
 ~~~mermaid
 flowchart TD
-    A["Hợp đồng, phụ lục, chính sách và quy định"] --> B["Trích xuất nghĩa vụ và phạm vi"]
-    B --> C["Làm rõ cách hiểu, chủ sở hữu và thời hạn"]
-    C --> D["Phân loại: hợp đồng, kiểm toán, dữ liệu"]
-    D --> E["Chuyển thành yêu cầu có thể kiểm chứng"]
-    E --> F["Ánh xạ thành phần, quy trình và kiểm soát"]
-    F --> G["Thiết kế kiểm thử và thu thập bằng chứng"]
-    G --> H["Rà soát ma trận truy vết"]
-    H --> I{"Đã đáp ứng và có bằng chứng?"}
-    I -->|Có| J["Nghiệm thu hoặc xác nhận nghĩa vụ"]
-    I -->|Chưa| K["Làm rõ, khắc phục hoặc xin phê duyệt ngoại lệ"]
+    A["Contracts, addenda, policies, and regulations"] --> B["Extract obligations and scope"]
+    B --> C["Clarify interpretation, owners, and deadlines"]
+    C --> D["Classify: contractual, audit, data"]
+    D --> E["Convert into verifiable requirements"]
+    E --> F["Map components, processes, and controls"]
+    F --> G["Design tests and gather evidence"]
+    G --> H["Review traceability matrix"]
+    H --> I{"Satisfied with evidence?"}
+    I -->|Yes| J["Accept or confirm obligation"]
+    I -->|No| K["Clarify, remediate, or request exception approval"]
     K --> E
-    J --> L["Theo dõi thay đổi và rà soát định kỳ"]
+    J --> L["Monitor changes and review periodically"]
     L --> A
 ~~~
 
-Ghi nhận tốt yêu cầu hợp đồng, kiểm toán và ràng buộc dữ liệu giúp nhóm biết chính xác mình đã cam kết điều gì, cần bảo vệ dữ liệu ra sao và phải đưa ra bằng chứng nào. Khi các nghĩa vụ được nối với yêu cầu, người chịu trách nhiệm và phép kiểm chứng, chúng trở thành một phần có thể quản lý của bối cảnh sản phẩm thay vì những ghi chú rời rạc chỉ được xem lại khi có sự cố hoặc kiểm toán.
-
+Properly documenting contractual requirements, audit needs, and data constraints lets the team know exactly what it has committed to, how data must be protected, and what evidence must be produced. When obligations are tied to requirements, accountable owners, and verification checks, they become a manageable part of product context rather than scattered notes revisited only during incidents or audits.

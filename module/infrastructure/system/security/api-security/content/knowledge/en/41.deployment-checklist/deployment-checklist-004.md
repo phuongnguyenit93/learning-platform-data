@@ -1,77 +1,77 @@
-# Checklist input, output, schema và error response
+# Input, output, schema, and error response checklist
 
-Trong chương **Checklist triển khai** của module `SECURITY_API_SECURITY`, một API chỉ sẵn sàng production khi dữ liệu đầu vào được kiểm tra, dữ liệu đầu ra được giới hạn theo quyền, schema có hợp đồng rõ ràng và lỗi được trả về an toàn. HTTPS hoặc authentication không ngăn được payload sai cấu trúc, mass assignment, lộ thuộc tính nội bộ, parser tiêu thụ quá nhiều tài nguyên hay error response tiết lộ stack trace.
+In the **Deployment Checklist** chapter of the `SECURITY_API_SECURITY` module, an API is ready for production only when inputs are validated, outputs are constrained by permissions, schemas have clear contracts, and errors are returned safely. HTTPS or authentication cannot stop malformed payloads, mass assignment, internal property leaks, resource-exhausting parsers, or error responses exposing stack traces.
 
-Checklist này áp dụng cho từng endpoint và luồng nghiệp vụ. Cần xác định ai gọi endpoint, thao tác trên object nào, dữ liệu nào được phép đọc/ghi, giới hạn tài nguyên nào phải áp dụng và client được phép biết gì khi request thất bại. Kiểm tra ở gateway có thể giảm tải và chặn request rõ ràng không hợp lệ, nhưng service vẫn phải xác thực dữ liệu và quyền ở ranh giới sở hữu nghiệp vụ.
+This checklist applies to each endpoint and business flow. Identify who calls the endpoint, which objects are operated on, what data may be read or written, which resource limits must apply, and what the client is permitted to know when a request fails. Gateway checks can reduce load and block obviously invalid requests, but services must still validate data and permissions at the business ownership boundary.
 
-## 1. Xác định hợp đồng cho từng endpoint
+## 1. Define the contract for each endpoint
 
-Trước khi kiểm tra schema, cần có inventory endpoint và hợp đồng request/response được version hóa. Mỗi endpoint nên mô tả:
+Before checking schemas, maintain an endpoint inventory and versioned request/response contracts. Each endpoint should document:
 
-- HTTP method, route template, API version và loại client được phép gọi.
-- Authentication mechanism, issuer/audience hoặc workload identity cần thiết.
-- Function permission và object/tenant authorization được yêu cầu.
-- Path parameter, query parameter, header và request body.
-- Content type, encoding, body size, số phần tử và giới hạn độ sâu.
-- Response schema theo status code, field được phép xuất hiện và phân loại dữ liệu.
-- Error schema, mã lỗi ổn định và cách client xử lý retry.
-- Rate limit, timeout, pagination, concurrency và chi phí xử lý.
-- Side effect, idempotency và state transition của workflow.
+- HTTP method, route template, API version, and permitted client types.
+- Required authentication mechanism, issuer/audience, or workload identity.
+- Required function permissions and object/tenant authorization.
+- Path parameters, query parameters, headers, and request body.
+- Content type, encoding, body size, element count, and depth limits.
+- Response schemas per status code, allowed fields, and data classification.
+- Error schema, stable error codes, and client retry semantics.
+- Rate limits, timeouts, pagination, concurrency, and processing cost.
+- Side effects, idempotency, and workflow state transitions.
 
-Không dùng một schema chung cho toàn bộ API nếu các endpoint có quyền và dữ liệu khác nhau. Ví dụ, `GET /accounts/{id}` có thể trả số dư cho owner, trong khi endpoint quản trị cần thêm trường audit; hai response nên dùng DTO và policy riêng.
+Do not share a single schema across an entire API if endpoints differ in permissions and data. For example, `GET /accounts/{id}` may return balance to the owner, whereas an administrative endpoint requires audit fields; the two responses should use separate DTOs and policies.
 
-### Ma trận kiểm soát mẫu
+### Sample control matrix
 
-| Khu vực | Câu hỏi cần trả lời | Bằng chứng trước deploy |
+| Area | Question to answer | Pre-deploy evidence |
 |---|---|---|
-| Input | Caller được gửi field và giá trị nào? | OpenAPI/schema, validation rule và negative tests |
-| Authorization | Principal có được thao tác trên object/tenant này không? | Policy test với nhiều principal và object |
-| Output | Caller được nhìn thấy field nào? | Response DTO/schema và data classification review |
-| Error | Client nhận mã lỗi nào, có lộ chi tiết nội bộ không? | Error contract test và log redaction test |
-| Resource limits | Payload, list, file, parser và operation có giới hạn không? | Boundary tests, rate/concurrency tests |
-| Observability | Có thể truy vết mà không log secret/PII không? | Structured logs, correlation IDs và dashboard |
+| Input | Which fields and values may callers send? | OpenAPI/schemas, validation rules, and negative tests |
+| Authorization | Is the principal allowed to act on this object/tenant? | Policy tests across multiple principals and objects |
+| Output | Which fields may the caller see? | Response DTOs/schemas and data classification review |
+| Error | Which error codes reach the client without leaking internals? | Error contract tests and log redaction tests |
+| Resource limits | Are payloads, lists, files, parsers, and operations bounded? | Boundary tests, rate/concurrency tests |
+| Observability | Can requests be traced without logging secrets/PII? | Structured logs, correlation IDs, and dashboards |
 
-## 2. Checklist kiểm tra input
+## 2. Input validation checklist
 
-### 2.1 Kiểm tra mọi nguồn đầu vào
+### 2.1 Validate all input sources
 
-Input không chỉ là JSON body. Phải kiểm tra dữ liệu đến từ:
+Inputs are not limited to JSON bodies. Validate data arriving from:
 
-- Path parameter, ví dụ `accountId`, `invoiceId` hoặc `tenantId`.
-- Query parameter, filter, sort, pagination, search expression và field selection.
-- Header do client gửi, gồm `Content-Type`, `Accept`, idempotency key và custom header.
-- Request body, nested object, array, enum và dữ liệu polymorphic.
-- File upload, multipart field, tên file, MIME type và metadata.
-- Webhook/callback payload, message từ broker và dữ liệu từ service khác.
-- URL/hostname mà server sẽ gọi tiếp hoặc resource reference trong payload.
+- Path parameters such as `accountId`, `invoiceId`, or `tenantId`.
+- Query parameters, filters, sorting, pagination, search expressions, and field selections.
+- Client-sent headers, including `Content-Type`, `Accept`, idempotency keys, and custom headers.
+- Request bodies, nested objects, arrays, enums, and polymorphic data.
+- File uploads, multipart fields, filenames, MIME types, and metadata.
+- Webhook/callback payloads, broker messages, and data from other services.
+- URLs/hostnames the server will fetch or resource references within payloads.
 
-Không mặc định dữ liệu từ service nội bộ là đáng tin cậy. Response của hệ thống khác vẫn cần schema validation và business validation trước khi được dùng để thay đổi trạng thái hoặc tạo outbound request.
+Never assume data from internal services is trustworthy. Responses from external or internal systems still require schema and business validation before altering state or triggering outbound requests.
 
-### 2.2 Kiểm tra cú pháp, kiểu và miền giá trị
+### 2.2 Validate syntax, types, and value ranges
 
-Với từng field, định nghĩa rõ:
+For each field, explicitly define:
 
-- Bắt buộc hay tùy chọn; có chấp nhận `null` hay không.
-- Kiểu dữ liệu và định dạng: UUID, timestamp, decimal, enum, email hoặc mã định danh.
-- Độ dài tối thiểu/tối đa, range số và precision.
-- Số phần tử tối đa trong array, độ sâu nested object và giới hạn tổng payload.
-- Quy tắc normalize: Unicode, khoảng trắng, chữ hoa/thường và canonical representation.
-- Giá trị mặc định do server áp dụng; không để client tự quyết định mặc định bảo mật.
+- Required vs. optional; whether `null` is accepted.
+- Data type and format: UUID, timestamp, decimal, enum, email, or identifier.
+- Min/max length, numeric range, and precision.
+- Maximum elements in arrays, nested object depth, and total payload limits.
+- Normalization rules: Unicode, whitespace, casing, and canonical representation.
+- Server-enforced defaults; never let clients dictate security defaults.
 
-Ví dụ, `amount` phải là số thập phân chính xác và nằm trong miền nghiệp vụ; `pageSize` phải có giới hạn trên; `status` chỉ nhận enum được công bố. Parse thành công không đồng nghĩa dữ liệu hợp lệ: số âm, số quá lớn hoặc trạng thái không thể chuyển tới vẫn phải bị từ chối.
+For example, `amount` must be an exact decimal within business bounds; `pageSize` must have an upper cap; `status` must accept only published enums. Successful parsing does not equate to valid data: negative numbers, excessive amounts, or invalid state transitions must still be rejected.
 
-### 2.3 Chặn mass assignment và field do server sở hữu
+### 2.3 Block mass assignment and server-owned fields
 
-Không bind request body trực tiếp vào JPA entity hoặc domain object có các thuộc tính nhạy cảm. Những field sau thường phải do server xác định hoặc kiểm soát riêng:
+Never bind request bodies directly into JPA entities or domain objects containing sensitive properties. Fields such as the following must normally be determined or guarded by the server:
 
 - `id`, `ownerId`, `tenantId`, `createdBy`, `approvedBy`.
 - `role`, `permissions`, `isAdmin`, `accountStatus`.
 - `price`, `balance`, `riskLevel`, `verifiedAt`.
 - `paymentStatus`, `settlementState`, `auditMetadata`.
 
-Dùng request DTO chỉ chứa field caller được phép gửi, sau đó ánh xạ rõ ràng sang command/domain model. Nếu client gửi field không được phép, chọn chính sách nhất quán: từ chối theo schema đóng hoặc bỏ qua theo hợp đồng mở rộng đã công bố. Không âm thầm áp dụng các field nhạy cảm chỉ vì binder nhận ra tên thuộc tính.
+Use request DTOs containing only caller-writable fields, then map explicitly to command/domain models. Choose a consistent policy for disallowed fields: reject under a closed schema or ignore under a published extensible contract. Never silently apply sensitive fields simply because a binder recognizes property names.
 
-Ví dụ DTO an toàn hơn:
+Safer DTO example:
 
 ```java
 public record CreateTransferRequest(
@@ -83,153 +83,153 @@ public record CreateTransferRequest(
 ) {}
 ```
 
-Server lấy owner và tenant từ principal đã xác thực, kiểm tra quyền sử dụng tài khoản nguồn rồi mới tạo transfer. Không thêm `ownerId`, `tenantId` hoặc `status` vào DTO chỉ để client gửi giá trị thuận tiện.
+The server derives owner and tenant from the verified principal, verifies permission on the source account, and then creates the transfer. Do not add `ownerId`, `tenantId`, or `status` to the DTO merely for client convenience.
 
-### 2.4 Kiểm tra business rule và authorization độc lập
+### 2.4 Validate business rules and authorization independently
 
-Schema validation trả lời dữ liệu có đúng hình dạng và miền giá trị hay không. Business validation kiểm tra điều kiện nghiệp vụ; authorization kiểm tra principal có được thực hiện hành động hay không. Ba bước này không thay thế nhau.
+Schema validation answers whether data has the right shape and range. Business validation checks business preconditions; authorization checks whether the principal may perform the action. None of these steps replace the others.
 
-Ví dụ khi tạo transfer:
+For example, when creating a transfer:
 
-1. Validate `amount`, `currency`, UUID và idempotency key.
-2. Xác thực principal và kiểm tra permission `transfer:create`.
-3. Kiểm tra source account thuộc tenant và principal có quan hệ/quyền sử dụng tài khoản.
-4. Kiểm tra account đang hoạt động, hạn mức, số dư và trạng thái giao dịch.
-5. Ghi transaction/outbox theo cơ chế atomic và idempotent.
+1. Validate `amount`, `currency`, UUIDs, and idempotency key.
+2. Authenticate principal and verify `transfer:create` permission.
+3. Verify the source account belongs to the tenant and the principal has rights to use it.
+4. Verify account status, limits, balance, and transaction state.
+5. Persist transaction/outbox atomically and idempotently.
 
-Không dùng một lỗi schema chung để che mọi lỗi authorization nếu điều đó làm hệ thống mất audit cần thiết. Đồng thời, response có thể dùng `404` thay cho `403` khi policy yêu cầu che sự tồn tại của object; quyết định này phải nhất quán với hợp đồng và không thay thế việc ghi nhận nội bộ.
+Do not mask all authorization failures under a generic schema error if doing so breaks required auditing. At the same time, responses may return `404` instead of `403` when policy requires concealing object existence; this choice must align with the contract and must not replace internal audit logging.
 
-### 2.5 Kiểm tra Content-Type, encoding và parser
+### 2.5 Validate Content-Type, encoding, and parsers
 
-- Chỉ nhận media type được endpoint công bố, ví dụ `application/json` hoặc loại multipart cụ thể.
-- Trả `415 Unsupported Media Type` khi media type không được hỗ trợ theo hợp đồng.
-- Kiểm tra charset/encoding và từ chối dữ liệu lỗi định dạng thay vì đoán nhiều encoding.
-- Giới hạn request body ở gateway và ứng dụng; không chỉ tin `Content-Length` vì có thể thiếu hoặc không phản ánh dữ liệu thực tế.
-- Giới hạn độ sâu JSON, kích thước string/number, số object/array và thời gian parse.
-- Với XML, tắt DTD và external entity để ngăn XXE.
-- Không bật polymorphic deserialization/default typing rộng cho dữ liệu không tin cậy.
-- Giới hạn multipart count, file size, tổng kích thước, thời gian upload và giải nén.
+- Accept only published media types for the endpoint, such as `application/json` or specific multipart types.
+- Return `415 Unsupported Media Type` when media types are unsupported per contract.
+- Validate charset/encoding and reject malformed encodings instead of guessing across multiple encodings.
+- Enforce body size limits at both the gateway and application; do not rely solely on `Content-Length`, which may be absent or inaccurate.
+- Limit JSON nesting depth, string/number sizes, object/array counts, and parse time.
+- For XML, disable DTDs and external entities to prevent XXE.
+- Disable broad polymorphic deserialization/default typing for untrusted data.
+- Limit multipart part count, file size, total size, upload duration, and extraction.
 
-Nếu endpoint hỗ trợ nén request, cần giới hạn cả kích thước sau giải nén để tránh payload nén có tỷ lệ phình lớn. Parser phải có giới hạn tài nguyên và lỗi parse không được trả stack trace.
+If an endpoint supports compressed requests, also limit the decompressed size to prevent high-ratio decompression bombs. Parsers must enforce resource limits, and parse errors must never leak stack traces.
 
-### 2.6 Kiểm tra URL và resource reference để tránh SSRF
+### 2.6 Validate URLs and resource references to prevent SSRF
 
-Nếu input chứa URL, callback address, image URL hoặc hostname mà server sẽ truy cập:
+When inputs contain URLs, callback addresses, image URLs, or hostnames the server will access:
 
-- Ưu tiên allowlist hostname/protocol/port theo integration đã đăng ký.
-- Chỉ cho scheme cần thiết, thường là HTTPS; từ chối user-info và URL có cấu trúc bất thường.
-- Kiểm tra DNS resolution và IP đích, chặn loopback, private, link-local, multicast và metadata service theo chính sách mạng.
-- Kiểm tra lại redirect; không follow sang host/IP ngoài allowlist.
-- Chống DNS rebinding bằng cách ràng buộc kiểm tra với địa chỉ thực sự được kết nối và dùng egress control.
-- Đặt timeout, response size limit và content type allowlist.
+- Prefer allowlisting hostnames/protocols/ports per registered integrations.
+- Allow only required schemes, typically HTTPS; reject user-info and malformed URLs.
+- Inspect DNS resolution and target IPs, blocking loopback, private, link-local, multicast, and metadata services per network policy.
+- Re-validate redirects; never follow redirects to out-of-policy hosts/IPs.
+- Prevent DNS rebinding by pinning/validating the connected IP and enforcing egress controls.
+- Set timeouts, response size limits, and content-type allowlists.
 
-Parse URL hợp lệ không chứng minh đích an toàn. Cần network egress policy ở runtime để giảm tác động nếu validation ở ứng dụng bị bypass.
+Valid URL syntax does not prove the destination is safe. Runtime network egress policies are needed to limit blast radius if application-level validation is bypassed.
 
-### 2.7 Giới hạn resource và chống lạm dụng
+### 2.7 Resource limits and abuse prevention
 
-Mỗi endpoint cần giới hạn phù hợp với chi phí:
+Each endpoint requires limits matched to its cost:
 
-- Body size, header size, array length và nested depth.
-- `pageSize`, offset, filter count, sort field và query complexity.
-- Request timeout, downstream timeout và tổng deadline.
-- Rate limit theo IP, identity, tenant và route.
-- Concurrency cho tác vụ tốn CPU/DB hoặc chạy nền.
-- File upload, archive entry count, decompressed size và parser time.
-- Batch size, số object được thao tác và số side effect mỗi request.
+- Body size, header size, array length, and nesting depth.
+- `pageSize`, offset, filter count, sort fields, and query complexity.
+- Request timeouts, downstream timeouts, and overall deadlines.
+- Rate limits by IP, identity, tenant, and route.
+- Concurrency caps for CPU/DB-heavy or background operations.
+- File upload sizes, archive entry counts, decompressed sizes, and parser execution time.
+- Batch sizes, manipulated object counts, and side effects per request.
 
-Không cho client gửi filter/sort field tùy ý để biến API thành một query engine không giới hạn. Dùng allowlist field và parameterized query; không ghép chuỗi SQL, shell command hoặc expression từ input.
+Do not let clients supply arbitrary filter/sort fields that turn the API into an unbounded query engine. Use field allowlists and parameterized queries; never concatenate SQL, shell commands, or expressions from user input.
 
-## 3. Checklist kiểm tra output
+## 3. Output validation checklist
 
-### 3.1 Dùng response DTO và allowlist field
+### 3.1 Use response DTOs and field allowlists
 
-Không trả trực tiếp JPA entity, ORM object hoặc internal domain object. Serialize một response DTO riêng cho endpoint và caller role. Chỉ đưa field đã được duyệt vào DTO.
+Never return JPA entities, ORM objects, or internal domain objects directly. Serialize dedicated response DTOs tailored to the endpoint and caller role, including only approved fields.
 
-Đặc biệt kiểm tra các field:
+Pay special attention to:
 
-- Secret, token, credential reference hoặc internal key material.
-- Password hash, recovery code, MFA seed và session metadata.
-- Internal notes, fraud score, moderation state hoặc risk signal.
-- Tenant ID, owner ID hoặc relationship không cần thiết cho caller.
-- Database ID, internal path, stack details và configuration metadata.
-- Trường chỉ dành cho admin/support hoặc service nội bộ.
+- Secrets, tokens, credential references, or internal key material.
+- Password hashes, recovery codes, MFA seeds, and session metadata.
+- Internal notes, fraud scores, moderation states, or risk signals.
+- Tenant IDs, owner IDs, or relationships unnecessary for the caller.
+- Database IDs, internal paths, stack details, and configuration metadata.
+- Fields intended solely for admin/support or internal services.
 
-Ẩn field ở giao diện frontend không phải biện pháp bảo vệ. Nếu API trả field trong JSON, caller có thể đọc nó bằng devtools hoặc HTTP client.
+Hiding fields in the frontend UI is not protection. If the API emits a field in JSON, callers can read it via devtools or an HTTP client.
 
-### 3.2 Kiểm tra output theo principal, object và tenant
+### 3.2 Constrain output by principal, object, and tenant
 
-Response phải dựa trên authorization decision đã thực hiện ở server. Kiểm tra cả:
+Responses must reflect server-side authorization decisions. Verify:
 
-- Object có thuộc tenant/owner mà principal được phép xem không?
-- Caller có permission cho từng field hoặc loại dữ liệu nhạy cảm không?
-- List/search/export có lọc tenant ở data access layer không?
-- Nested object, attachment, signed URL và related resource có được kiểm tra độc lập không?
-- Bulk response có chứa object từ tenant khác do thiếu filter không?
-- Cache có phân tách theo principal/tenant và quyền không?
+- Does the object belong to a tenant/owner the principal may view?
+- Does the caller have permission for each sensitive field or data category?
+- Do list/search/export queries filter by tenant at the data access layer?
+- Are nested objects, attachments, signed URLs, and related resources independently checked?
+- Can bulk responses include objects from other tenants due to missing filters?
+- Are caches segregated by principal/tenant and permissions?
 
-Không chỉ kiểm tra quyền ở endpoint detail rồi giả định endpoint list, count, autocomplete, export hoặc download cũng an toàn. Mỗi đường truy cập cùng một dữ liệu cần policy tương ứng.
+Do not check permissions only on detail endpoints while assuming list, count, autocomplete, export, or download endpoints are safe. Every access path to the same data requires matching policies.
 
-### 3.3 Schema output và data minimization
+### 3.3 Output schema and data minimization
 
-Định nghĩa response schema cho từng status code và role. Kiểm tra:
+Define response schemas per status code and role. Verify:
 
-- Field bắt buộc, kiểu dữ liệu, enum và format.
-- Field nhạy cảm chỉ xuất hiện khi policy cho phép.
-- Không có internal property phát sinh do serializer tự động.
-- Collection có pagination và giới hạn tổng số phần tử.
-- Timestamp/timezone và decimal representation nhất quán.
-- Không trả dữ liệu thừa chỉ vì entity có sẵn quan hệ eager-loaded.
-- Không có dữ liệu của tenant khác trong nested/list/export response.
+- Required fields, data types, enums, and formats.
+- Sensitive fields appear only when policy permits.
+- No internal properties leak from automatic serialization.
+- Collections enforce pagination and total element limits.
+- Timestamp/timezone and decimal representations are consistent.
+- Excess data is not returned merely because entities have eager-loaded relationships.
+- No cross-tenant data leaks into nested/list/export responses.
 
-Với dữ liệu cá nhân, chỉ trả trường cần cho mục đích của endpoint. Dùng masking hoặc tokenized reference khi caller không cần giá trị đầy đủ. Output filtering không thay thế data access authorization; cả hai phải được áp dụng.
+For personal data, return only fields necessary for the endpoint's purpose. Use masking or tokenized references when full values are unnecessary. Output filtering does not replace data access authorization; both must be applied.
 
-### 3.4 Cache và response header
+### 3.4 Caching and response headers
 
-Với response phụ thuộc user, tenant hoặc quyền, cấu hình cache phù hợp như `Cache-Control: private` hoặc `no-store` theo mức nhạy cảm. Không để shared cache lưu response riêng tư rồi phục vụ cho principal khác. Nếu response thay đổi theo `Origin`, dùng `Vary: Origin`; nếu phụ thuộc authentication context, không giả định `Vary` đơn giản đã đủ phân tách mọi cache.
+For user-, tenant-, or permission-dependent responses, configure caching appropriately such as `Cache-Control: private` or `no-store` depending on sensitivity. Never let shared caches store private responses and serve them to other principals. If responses vary by `Origin`, use `Vary: Origin`; if dependent on authentication context, do not assume a simple `Vary` suffices to isolate all caches.
 
-Kiểm tra CDN, reverse proxy, gateway, browser cache và application cache. Cache key phải chứa context cần thiết hoặc tắt shared caching cho dữ liệu riêng tư. Khi role/permission bị thu hồi, xác định cách invalidation để response cũ không tiếp tục được phục vụ.
+Check CDNs, reverse proxies, gateways, browser caches, and application caches. Cache keys must include required context, or shared caching must be disabled for private data. When roles/permissions are revoked, define invalidation so stale responses are no longer served.
 
-## 4. Checklist schema và API contract
+## 4. Schema and API contract checklist
 
-### 4.1 OpenAPI/JSON Schema là hợp đồng, không phải toàn bộ runtime security
+### 4.1 OpenAPI/JSON Schema is a contract, not complete runtime security
 
-Schema giúp công bố kiểu, field, required, enum, format và response. Tuy nhiên, một schema hợp lệ không thể tự chứng minh caller có quyền trên object hoặc trạng thái nghiệp vụ được phép.
+Schemas publish types, fields, required properties, enums, formats, and responses. However, a valid schema cannot prove the caller has rights on an object or that a business state transition is permitted.
 
-Trước deploy:
+Before deployment:
 
-- OpenAPI mô tả đúng path, method, parameter, request/response và error status.
-- Request schema có `required`, type, length, range, enum và collection limit phù hợp.
-- Response schema không công bố field nội bộ hoặc dữ liệu nhạy cảm ngoài mục đích.
-- Security scheme mô tả cơ chế xác thực, nhưng permission/tenant policy vẫn được test riêng.
-- Các schema reference, discriminator và polymorphic subtype được giới hạn rõ.
-- Phiên bản schema và API version có quy tắc tương thích được tài liệu hóa.
-- CI kiểm tra breaking change và diff hợp đồng trước khi merge.
+- OpenAPI accurately reflects paths, methods, parameters, requests/responses, and error statuses.
+- Request schemas define appropriate `required`, types, lengths, ranges, enums, and collection limits.
+- Response schemas do not advertise internal fields or out-of-purpose sensitive data.
+- Security schemes describe authentication mechanisms, while permission/tenant policies are tested separately.
+- Schema references, discriminators, and polymorphic subtypes are strictly bounded.
+- Schema versioning and API versioning compatibility rules are documented.
+- CI checks breaking changes and contract diffs before merging.
 
-Lưu ý: cách validator xử lý JSON Schema `format` phụ thuộc dialect và cấu hình thư viện; không giả định `format: email`, `uri` hoặc `date-time` luôn được kiểm tra như assertion. Cần bật đúng chế độ hoặc validate riêng.
+Note: how validators evaluate JSON Schema `format` depends on dialect and library settings; never assume `format: email`, `uri`, or `date-time` is automatically enforced as a validation assertion. Enable strict format validation or validate explicitly.
 
-### 4.2 Unknown fields và backward compatibility
+### 4.2 Unknown fields and backward compatibility
 
-Chọn chính sách rõ ràng cho field không được nhận diện:
+Choose a clear policy for unrecognized fields:
 
-- Schema đóng có thể từ chối unknown fields, hữu ích với command/write endpoint để phát hiện client gửi sai hoặc cố mass assign.
-- Schema mở có thể bỏ qua field mới để hỗ trợ additive evolution, nhưng phải bảo đảm field lạ không được bind vào model nội bộ.
-- Không dùng một chính sách chung nếu các endpoint có yêu cầu tương thích khác nhau.
+- Closed schemas reject unknown fields—useful on command/write endpoints to catch malformed clients or mass assignment attempts.
+- Open schemas ignore new fields to support additive evolution, while ensuring unknown fields are never bound into internal models.
+- Avoid a single blanket policy when endpoints have differing compatibility requirements.
 
-Khi thêm field response, kiểm tra client cũ có parse strict hay không. Khi xóa/đổi field request, có kế hoạch version/deprecation. Schema validation cần được kiểm thử với payload cũ, payload mới và payload không hợp lệ.
+When adding response fields, verify whether older clients parse strictly. When removing/changing request fields, plan versioning/deprecation. Test schema validation with old payloads, new payloads, and invalid payloads.
 
-### 4.3 Kiểm tra contract giữa gateway và service
+### 4.3 Contract alignment between gateway and service
 
-Nếu gateway validate request, service vẫn cần bảo vệ domain boundary. Gateway có thể bỏ qua hoặc không hiểu schema version mới; request nội bộ có thể gọi thẳng backend; message consumer không đi qua HTTP gateway. Hãy kiểm tra schema ở service sở hữu nghiệp vụ hoặc tại consumer boundary.
+Even if the gateway validates requests, services must protect their domain boundaries. Gateways may bypass or lag behind new schema versions; internal requests may call backends directly; message consumers bypass HTTP gateways. Enforce schema validation in the owning service or consumer boundary.
 
-Không giả định gateway response transformation luôn an toàn. Kiểm tra header forwarding, body transformation, path rewrite, duplicate parameter và cách gateway xử lý `Content-Length`, transfer encoding, content type.
+Do not assume gateway response transformations are always safe. Verify header forwarding, body transformations, path rewrites, duplicate parameters, and how the gateway handles `Content-Length`, transfer encoding, and content types.
 
-## 5. Checklist error response
+## 5. Error response checklist
 
-### 5.1 Dùng error contract ổn định
+### 5.1 Use a stable error contract
 
-Error response là một phần của API contract. Có thể dùng `application/problem+json` theo RFC 9457 để chuẩn hóa các trường như `type`, `title`, `status`, `detail` và `instance`, đồng thời thêm mã lỗi máy đọc được trong extension field.
+Error responses are part of the API contract. Consider `application/problem+json` per RFC 9457 to standardize `type`, `title`, `status`, `detail`, and `instance`, adding machine-readable error codes as extension fields.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -253,48 +253,48 @@ Cache-Control: no-store
 }
 ```
 
-Ví dụ chỉ trả tên field và mã lỗi đã chuẩn hóa, không echo giá trị input có thể chứa PII/secret. `detail` phải an toàn để hiển thị cho client; thông tin kỹ thuật phục vụ điều tra nằm trong log có kiểm soát.
+This example returns only field names and standardized error codes, never echoing input values that may contain PII or secrets. `detail` must be safe to show clients; technical diagnostic details belong in access-controlled logs.
 
-### 5.2 Chọn status code nhất quán
+### 5.2 Choose consistent status codes
 
-| Status | Cách dùng thường gặp | Lưu ý bảo mật |
+| Status | Common usage | Security considerations |
 |---|---|---|
-| `400 Bad Request` | Request syntax hoặc cấu trúc không hợp lệ | Không trả parser stack trace hay byte offset chứa dữ liệu nhạy cảm |
-| `401 Unauthorized` | Thiếu hoặc credential không hợp lệ | Dùng `WWW-Authenticate` khi phù hợp; không tiết lộ account/secret cụ thể |
-| `403 Forbidden` | Đã xác thực nhưng không đủ quyền | Có thể dùng `404` nếu policy cần che sự tồn tại của object |
-| `404 Not Found` | Resource không tồn tại hoặc được che theo policy | Response không nên giúp dò ID/tenant |
-| `409 Conflict` | Xung đột state, version hoặc idempotency | Chỉ tiết lộ trạng thái đủ để client xử lý |
-| `413 Content Too Large` | Request body/file vượt giới hạn | Giới hạn được áp dụng trước khi parser tiêu thụ quá nhiều tài nguyên |
-| `415 Unsupported Media Type` | Content type không được hỗ trợ | Không cố parse nội dung theo định dạng khác một cách tùy tiện |
-| `422 Unprocessable Content` | Cấu trúc hợp lệ nhưng vi phạm validation/business rule | Mã lỗi ổn định, không echo dữ liệu nhạy cảm |
-| `429 Too Many Requests` | Vượt rate limit/quota theo policy | `Retry-After` nếu xác định được thời gian thử lại |
-| `500 Internal Server Error` | Lỗi không dự kiến phía server | Chỉ trả thông báo chung và request ID |
-| `502/503/504` | Dependency/gateway lỗi hoặc timeout | Không lộ hostname nội bộ, credentials hoặc topology |
+| `400 Bad Request` | Invalid request syntax or structure | Do not return parser stack traces or byte offsets containing sensitive data |
+| `401 Unauthorized` | Missing or invalid credentials | Use `WWW-Authenticate` where appropriate; do not disclose specific account/secret details |
+| `403 Forbidden` | Authenticated but insufficient permissions | May use `404` if policy requires concealing object existence |
+| `404 Not Found` | Resource missing or concealed by policy | Response must not aid ID/tenant probing |
+| `409 Conflict` | State, version, or idempotency conflict | Expose only enough state for client handling |
+| `413 Content Too Large` | Request body/file exceeds limit | Enforced before parsers consume excessive resources |
+| `415 Unsupported Media Type` | Content type not supported | Do not arbitrarily attempt parsing under another format |
+| `422 Unprocessable Content` | Syntactically valid but violates validation/business rules | Stable error codes, no echoing sensitive data |
+| `429 Too Many Requests` | Rate limit/quota exceeded per policy | Include `Retry-After` when retry window is known |
+| `500 Internal Server Error` | Unexpected server error | Return generic message and request ID only |
+| `502/503/504` | Dependency/gateway failure or timeout | Never leak internal hostnames, credentials, or topology |
 
-Status code cụ thể cần nhất quán với hợp đồng hiện hành. Không dùng `200 OK` cho lỗi nghiệp vụ hoặc `500` cho mọi loại lỗi để tránh phân biệt; client cần status phù hợp để xử lý retry và hiển thị.
+Specific status codes must remain consistent with the active contract. Never use `200 OK` for business errors or `500` for every failure type to blur distinctions; clients rely on accurate statuses for retry handling and display.
 
-### 5.3 Không rò rỉ thông tin qua error detail
+### 5.3 Prevent information leakage via error details
 
-Không trả:
+Never return:
 
-- Stack trace, class name, package, file path hoặc line number.
-- SQL query, database schema/table, connection string hoặc host nội bộ.
-- Token, cookie, API key, secret, signing key hoặc credential provider response.
-- Request/response body nguyên vẹn, PII hoặc dữ liệu object của tenant khác.
-- Chi tiết policy expression, role mapping hoặc rule nội bộ có thể hỗ trợ dò quyền.
-- Nội dung exception do dependency hoặc parser trả về mà chưa được lọc.
+- Stack traces, class names, packages, file paths, or line numbers.
+- SQL queries, database schemas/tables, connection strings, or internal hosts.
+- Tokens, cookies, API keys, secrets, signing keys, or credential provider responses.
+- Full request/response bodies, PII, or other tenants' object data.
+- Policy expressions, role mappings, or internal rules that aid privilege probing.
+- Unfiltered exception messages returned by dependencies or parsers.
 
-Dùng exception mapping tập trung để chuyển lỗi nội bộ thành error code ổn định. Không để từng controller tự tạo response tùy ý, khiến một endpoint vô tình trả exception message trong khi endpoint khác đã che.
+Use centralized exception mapping to translate internal errors into stable error codes. Never let individual controllers construct ad-hoc error responses, which risks one endpoint accidentally exposing exception messages while others hide them.
 
-### 5.4 Không tạo oracle cho attacker
+### 5.4 Avoid creating attacker oracles
 
-Response khác biệt quá chi tiết có thể giúp attacker dò account, token, object ID hoặc trạng thái nội bộ. Với login/reset password, tránh cho biết email có tồn tại hay không. Với object nhạy cảm, cân nhắc trả `404` cho cả object không tồn tại và object caller không được biết, trong khi audit nội bộ vẫn ghi reason code thực.
+Overly detailed response differences can help attackers enumerate accounts, tokens, object IDs, or internal states. For login/password reset, avoid disclosing whether an email exists. For sensitive objects, consider returning `404` for both nonexistent objects and unauthorized objects, while internal audits still record the true reason code.
 
-Không nhất thiết làm mọi response giống hệt nhau; cần cân bằng khả năng client xử lý, usability và rủi ro enumeration. Nếu thời gian phản hồi cũng tiết lộ trạng thái, đánh giá timing side channel cho endpoint nhạy cảm.
+Not all responses need to be identical; balance client handling, usability, and enumeration risk. If response timing also discloses state, evaluate timing side channels on sensitive endpoints.
 
-## 6. Ví dụ Spring: validation và error mapping
+## 6. Spring example: validation and error mapping
 
-Controller nhận request DTO và kích hoạt Bean Validation:
+The controller receives a request DTO and triggers Bean Validation:
 
 ```java
 @RestController
@@ -316,9 +316,9 @@ class TransferController {
 }
 ```
 
-Service tiếp tục kiểm tra authorization và business rule; Bean Validation không thay thế hai bước đó. Response dùng DTO riêng để không serialize entity.
+The service continues checking authorization and business rules; Bean Validation does not replace those two steps. The response uses a dedicated DTO to avoid serializing entities.
 
-Với Spring Framework 6+, có thể dùng `ProblemDetail` trong exception handler:
+With Spring Framework 6+, `ProblemDetail` can be used in the exception handler:
 
 ```java
 @RestControllerAdvice
@@ -345,116 +345,116 @@ class ApiExceptionHandler {
 }
 ```
 
-Đây là ví dụ khung; cần bổ sung import và điều chỉnh theo phiên bản Spring. Không đưa `error.getRejectedValue()` hoặc `ex.getMessage()` vào response vì giá trị bị từ chối có thể chứa PII, token hoặc payload do attacker kiểm soát. `safeRequestId` phải lấy từ correlation context nội bộ đã được kiểm tra, không phản chiếu một header tùy ý.
+This is a skeleton example; add imports and adapt to your Spring version. Never put `error.getRejectedValue()` or `ex.getMessage()` into responses because rejected values can contain PII, tokens, or attacker-controlled payloads. `safeRequestId` must come from a validated internal correlation context rather than reflecting an arbitrary header.
 
-Trong production, handler cần bao phủ authentication failure, access denied, not found, conflict, rate limit và unexpected exception. Log nội bộ nên ghi mã lỗi, exception class đã lọc, request/trace ID và service; không log raw body hay secret.
+In production, handlers must cover authentication failures, access denied, not found, conflict, rate limits, and unexpected exceptions. Internal logs should capture error codes, sanitized exception classes, request/trace IDs, and service name—never raw bodies or secrets.
 
-## 7. Checklist kiểm thử trước khi deploy
+## 7. Pre-deployment testing checklist
 
-### 7.1 Positive và negative input tests
+### 7.1 Positive and negative input tests
 
-- Payload hợp lệ tối thiểu và đầy đủ được chấp nhận.
-- Thiếu required field, `null`, sai type, enum lạ và format lỗi bị từ chối.
-- Giá trị ở đúng boundary được chấp nhận; ngoài min/max bị từ chối.
-- Chuỗi quá dài, nested depth quá sâu và array quá lớn bị giới hạn.
-- Duplicate JSON key, malformed encoding và content type không hỗ trợ được xử lý theo policy parser.
-- Unknown field và server-owned field không gây mass assignment.
-- Query filter/sort không thể inject SQL hoặc expression tùy ý.
-- URL/hostname không được phép, redirect và IP private bị chặn theo SSRF policy.
-- File upload/archive bị giới hạn kích thước, loại file và giải nén.
+- Minimal and full valid payloads are accepted.
+- Missing required fields, `null`, wrong types, unknown enums, and malformed formats are rejected.
+- Exact boundary values are accepted; out-of-range min/max values are rejected.
+- Overly long strings, deep nesting, and oversized arrays are bounded.
+- Duplicate JSON keys, malformed encodings, and unsupported content types obey parser policy.
+- Unknown fields and server-owned fields cannot cause mass assignment.
+- Query filters/sorts cannot inject arbitrary SQL or expressions.
+- Disallowed URLs/hostnames, redirects, and private IPs are blocked per SSRF policy.
+- File uploads/archives enforce size, type, and decompression limits.
 
-### 7.2 Authorization và output tests
+### 7.2 Authorization and output tests
 
-- Principal không có permission bị từ chối.
-- User cùng tenant nhưng không phải owner bị từ chối khi policy yêu cầu owner.
-- Tenant A không đọc/sửa object Tenant B.
-- List, search, nested resource, batch, export và download đều áp dụng cùng ranh giới quyền.
-- Response không chứa password hash, token, internal note hoặc field chỉ dành cho admin.
-- Role/permission thay đổi được phản ánh trong cache và response theo thời hạn đã định.
-- Object không tồn tại và object bị che không tạo oracle ngoài policy.
+- Principals without permission are rejected.
+- Same-tenant non-owners are rejected when policy requires ownership.
+- Tenant A cannot read/modify Tenant B's objects.
+- List, search, nested resources, batch, export, and download enforce identical boundaries.
+- Responses contain no password hashes, tokens, internal notes, or admin-only fields.
+- Role/permission changes propagate to caches and responses within defined timelines.
+- Nonexistent and concealed objects do not create unintended oracles.
 
 ### 7.3 Error response tests
 
-- Mỗi lỗi có status code và error code ổn định theo contract.
-- `401` và `403` được phân biệt theo semantics; `404` concealment nhất quán nếu áp dụng.
-- Validation error không echo rejected value nhạy cảm.
-- Unexpected exception không trả stack trace, SQL, host nội bộ hoặc class path.
-- Dependency timeout không lộ URL/credential và có status phù hợp.
-- `429` có `Retry-After` khi cần; client không bị hướng dẫn retry lỗi không thể khắc phục.
-- Response lỗi có request ID để hỗ trợ điều tra nhưng không dùng ID do caller kiểm soát trực tiếp.
+- Every error returns stable status and error codes per contract.
+- `401` and `403` are distinguished semantically; `404` concealment is consistent where applied.
+- Validation errors never echo sensitive rejected values.
+- Unexpected exceptions never return stack traces, SQL, internal hosts, or class paths.
+- Dependency timeouts leak no URLs/credentials and return appropriate statuses.
+- `429` includes `Retry-After` when applicable; clients are not instructed to retry unrecoverable errors.
+- Error responses include a request ID for troubleshooting without directly echoing caller-controlled IDs.
 
-### 7.4 Contract, fuzz và regression
+### 7.4 Contract, fuzzing, and regression
 
-- OpenAPI lint và schema validation chạy trong CI.
-- Breaking change được phát hiện trước merge.
-- Contract test giữa gateway, service và consumer được cập nhật.
-- Fuzz/property-based test tập trung parser, boundary, Unicode, nested data và enum.
-- Regression test được tạo từ lỗi đã từng xảy ra.
-- Kiểm thử concurrency, body limit, pagination, timeout và rate limit.
-- Kiểm tra side effect: request bị từ chối không tạo database change, message, payment hoặc notification.
+- OpenAPI linting and schema validation run in CI.
+- Breaking changes are detected before merging.
+- Contract tests across gateway, service, and consumers are up to date.
+- Fuzz/property-based tests target parsers, boundaries, Unicode, nested structures, and enums.
+- Regression tests exist for previously discovered bugs.
+- Concurrency, body limits, pagination, timeouts, and rate limits are tested.
+- Side-effect verification: rejected requests produce no database changes, messages, payments, or notifications.
 
-## 8. Checklist triển khai và vận hành
+## 8. Deployment and operations checklist
 
-### Trước deploy
+### Before deployment
 
-- [ ] Endpoint inventory và OpenAPI contract được review.
-- [ ] Authentication, function-level và object-level authorization được mô tả/test.
-- [ ] Request DTO tách biệt entity; field server-owned không thể bị ghi đè.
-- [ ] Validation có type, required, range, length, enum và business rules.
-- [ ] Content type, encoding, body size, parser depth và upload limit được cấu hình.
-- [ ] URL/outbound reference có SSRF allowlist và egress policy.
-- [ ] Response DTO chỉ chứa field được phép theo principal/object/tenant.
-- [ ] Pagination, query complexity, rate limit, timeout và concurrency có giới hạn.
-- [ ] Error schema/status code ổn định, không lộ internals.
-- [ ] CI chạy OpenAPI lint, schema/contract test, security negative test và regression test.
+- [ ] Endpoint inventory and OpenAPI contract are reviewed.
+- [ ] Authentication, function-level, and object-level authorization are documented/tested.
+- [ ] Request DTOs are separated from entities; server-owned fields cannot be overwritten.
+- [ ] Validation covers types, required fields, ranges, lengths, enums, and business rules.
+- [ ] Content types, encodings, body sizes, parser depths, and upload limits are configured.
+- [ ] URL/outbound references enforce SSRF allowlists and egress policies.
+- [ ] Response DTOs include only fields allowed for principal/object/tenant.
+- [ ] Pagination, query complexity, rate limits, timeouts, and concurrency are bounded.
+- [ ] Error schemas/status codes are stable and leak no internals.
+- [ ] CI runs OpenAPI linting, schema/contract tests, negative security tests, and regression tests.
 
-### Sau deploy
+### After deployment
 
-- [ ] Smoke test qua gateway/ingress và đường truy cập backend thực tế.
-- [ ] Kiểm tra status code, response schema và header cache trên success/error.
-- [ ] Thử principal khác nhau trên cùng object và object thuộc tenant khác.
-- [ ] Xác nhận request bị từ chối không tạo side effect.
-- [ ] Theo dõi tỷ lệ `400`, `401`, `403`, `404`, `413`, `415`, `422`, `429` và `5xx` theo route template.
-- [ ] Log/trace có request ID nhưng không chứa token, raw body hoặc PII ngoài policy.
-- [ ] Alert cho validation spike, authorization deny bất thường, payload quá lớn và parser/resource exhaustion.
-- [ ] Có rollback/feature flag và owner xử lý khi contract hoặc validation gây lỗi client diện rộng.
+- [ ] Smoke tests run through gateway/ingress and actual backend access paths.
+- [ ] Verify status codes, response schemas, and cache headers on both success and error responses.
+- [ ] Test different principals on the same object and objects belonging to another tenant.
+- [ ] Confirm rejected requests produce zero side effects.
+- [ ] Monitor rates of `400`, `401`, `403`, `404`, `413`, `415`, `422`, `429`, and `5xx` per route template.
+- [ ] Logs/traces carry request IDs without tokens, raw bodies, or out-of-policy PII.
+- [ ] Alerts exist for validation spikes, anomalous authorization denials, oversized payloads, and parser/resource exhaustion.
+- [ ] Rollback/feature flags and owners are ready if contracts or validation cause widespread client failures.
 
-### Duy trì theo vòng đời API
+### Lifecycle maintenance
 
-- [ ] Schema và error contract có version, owner và compatibility policy.
-- [ ] Thay đổi field/enum/status được review cùng client impact.
-- [ ] Deprecation/migration có lịch và telemetry cho client cũ.
-- [ ] Test được cập nhật khi thêm endpoint, field nhạy cảm hoặc workflow mới.
-- [ ] Quy tắc redaction, retention và quyền truy cập log được rà soát định kỳ.
-- [ ] Drift giữa OpenAPI, gateway, runtime validator và code được phát hiện tự động.
+- [ ] Schemas and error contracts have versions, owners, and compatibility policies.
+- [ ] Field/enum/status changes are reviewed for client impact.
+- [ ] Deprecations/migrations have schedules and telemetry for legacy clients.
+- [ ] Tests are updated whenever endpoints, sensitive fields, or new workflows are added.
+- [ ] Redaction, retention, and log access rules are reviewed periodically.
+- [ ] Drift between OpenAPI, gateway, runtime validators, and code is detected automatically.
 
-## 9. Các dấu hiệu chưa sẵn sàng production
+## 9. Signs of unready production status
 
-Không nên phát hành khi còn một trong các vấn đề nghiêm trọng sau:
+Do not release if any of the following critical issues remain:
 
-- Request body được bind trực tiếp vào entity có field quyền hạn hoặc tenant.
-- Endpoint đọc/ghi object chỉ kiểm tra role mà không kiểm tra owner/tenant.
-- Output trả entity hoặc serializer có thể lộ internal property.
-- Body, pagination, nested depth hoặc upload không có giới hạn.
-- URL do caller cung cấp được server gọi mà không có SSRF control.
-- Error response trả stack trace, SQL, credential hoặc rejected value nhạy cảm.
-- Gateway validate nhưng backend/consumer không có validation tại trust boundary.
-- Không có test chứng minh request bị deny không tạo side effect.
-- Log lỗi chứa raw token, cookie, request body hoặc dữ liệu tenant khác.
+- Request bodies bind directly into entities holding privilege or tenant fields.
+- Object read/write endpoints check roles without checking ownership/tenant.
+- Outputs return raw entities or serializers capable of leaking internal properties.
+- Body sizes, pagination, nesting depths, or uploads lack limits.
+- Caller-supplied URLs are fetched by the server without SSRF controls.
+- Error responses return stack traces, SQL, credentials, or sensitive rejected values.
+- Gateway validates inputs while backend/consumer boundaries lack validation.
+- No tests prove denied requests produce zero side effects.
+- Error logs contain raw tokens, cookies, request bodies, or cross-tenant data.
 
-## 10. Bằng chứng bàn giao cho vận hành
+## 10. Handover evidence for operations
 
-Mỗi lần release nên lưu được một bộ bằng chứng có thể truy vết:
+Every release should retain a traceable evidence bundle:
 
-- OpenAPI/schema version và commit/release ID.
-- Kết quả lint, contract test, schema test và security test.
-- Danh sách endpoint/route đã thay đổi và data classification liên quan.
-- Policy version cho authentication/authorization và cấu hình resource limit.
-- Ví dụ success/error response đã được kiểm tra, không chứa dữ liệu production.
-- Kết quả smoke test sau deploy và correlation ID của lần kiểm tra.
-- Owner, rollback plan, feature flag và cách xử lý client incompatibility.
-- Các exception còn hiệu lực, người phê duyệt và ngày hết hạn.
+- OpenAPI/schema version and commit/release ID.
+- Lint, contract test, schema test, and security test results.
+- List of modified endpoints/routes and associated data classifications.
+- Policy versions for authentication/authorization and resource limit configurations.
+- Verified sample success/error responses containing no production data.
+- Post-deployment smoke test results and verification correlation IDs.
+- Owner, rollback plan, feature flags, and client incompatibility handling.
+- Active exceptions, approvers, and expiration dates.
 
-Không đưa secret, production payload hoặc PII vào artifact bàn giao. Bằng chứng cần đủ để xác nhận kiểm soát đã được kiểm tra mà không tạo thêm bản sao dữ liệu nhạy cảm.
+Do not include secrets, production payloads, or PII in handover artifacts. Evidence must suffice to prove controls were verified without creating extra copies of sensitive data.
 
-Input validation, output filtering, schema contract và error response là các phần của cùng một ranh giới API. Khi từng endpoint có DTO rõ ràng, kiểm tra quyền trên object/tenant, giới hạn tài nguyên, response allowlist và lỗi an toàn, hệ thống sẽ giảm được mass assignment, data leakage, parser abuse và việc tiết lộ thông tin nội bộ. Chỉ đánh dấu sẵn sàng production khi có cả cấu hình lẫn bằng chứng kiểm thử cho các luồng thành công, thất bại và side effect.
+Input validation, output filtering, schema contracts, and error responses form parts of a single API boundary. When each endpoint uses explicit DTOs, enforces object/tenant permissions, bounds resources, allowlists responses, and emits safe errors, the system reduces mass assignment, data leakage, parser abuse, and internal information disclosure. Mark ready for production only when both configurations and test evidence exist for success, failure, and side-effect paths.

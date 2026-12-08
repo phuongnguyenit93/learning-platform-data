@@ -1,36 +1,36 @@
-# Đọc giá trị cấu hình từ annotation trong advice — Aspect/AOP
+# Reading Configuration Values from Annotations in Advice — Aspect/AOP
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), một **advice** có thể cần thông tin cấu hình riêng cho từng điểm can thiệp: tên nhóm nghiệp vụ để gắn vào log, mức độ theo dõi, có được ghi kết quả hay không, ngưỡng thời gian, chiến lược chọn những dữ kiện an toàn, hoặc mã chính sách kiểm toán. Nếu nhúng hết những thông tin này trong thân advice bằng các phép so sánh tên method, mã sẽ nhanh chóng khó bảo trì.
+In **Aspect-Oriented Programming (AOP)**, an **advice** may need per-interception-point configuration: business group names for logs, tracking levels, whether results may be recorded, latency thresholds, strategies for picking safe fields, or audit policy codes. Hardcoding all this information inside the advice body using method-name comparisons quickly becomes unmaintainable.
 
-**Annotation** cho phép gắn **siêu dữ liệu có kiểu** vào một declaration. Ví dụ, một phương thức có thể mang một annotation như `@Observe(category = "inventory", logReturn = false)`. Khi một join point tương ứng được can thiệp, advice có thể **nhận annotation đã được bind bởi công cụ AOP**, hoặc **đọc annotation qua Java reflection**, rồi dùng các giá trị của nó theo một hợp đồng đã định nghĩa.
+**Annotations** allow attaching **typed metadata** to a declaration. For instance, a method might carry an annotation such as `@Observe(category = "inventory", logReturn = false)`. When a matching join point is intercepted, the advice can **receive the annotation bound by the AOP tool**, or **read the annotation via Java reflection**, and then use its values under a defined contract.
 
-Điểm quan trọng là phải tách ba câu hỏi:
+The key is separating three questions:
 
-1. **Điểm nào được chọn?** Một pointcut có thể chọn những method có annotation hoặc những method execution thuộc tập mục tiêu.
-2. **Giá trị annotation nào được đọc?** Annotation ở method khai báo trên interface hay method implementation, trên class, parameter, hay annotation được kế thừa? Quy tắc tìm kiếm phải rõ.
-3. **Advice được phép làm gì với giá trị ấy?** Ví dụ, `logReturn=true` không được trở thành quyền ghi token bí mật, và `maxAttempts=3` không tự có nghĩa retry mọi giao dịch an toàn.
+1. **Which points are selected?** A pointcut may select annotated methods or method executions within a target set.
+2. **Which annotation values are read?** Annotations on the interface-declared method or the implementation method, on the class, parameter, or inherited annotations? Lookup rules must be explicit.
+3. **What is the advice permitted to do with those values?** For instance, `logReturn=true` must not become license to log secret tokens, and `maxAttempts=3` does not automatically mean every transaction is safe to retry.
 
-Vì vậy, **đọc cấu hình từ annotation trong advice** là cầu nối giữa **metadata của chương trình** và **hành vi cắt ngang có kiểm soát**. Bài này trình bày Aspect/AOP cơ bản và nâng cao **nói chung**. Khi đưa ra cú pháp pointcut đặc thù của một ngôn ngữ AOP, bài sẽ ghi nhãn riêng. Ví dụ đầy đủ sử dụng **Java 17 và JDK dynamic proxy** để mô phỏng cơ chế gọi advice, không nhận nó là một weaver bao phủ mọi join point.
+Thus, **reading configuration from annotations in advice** bridges **program metadata** and **controlled cross-cutting behavior**. This article presents **general** basic and advanced Aspect/AOP concepts. When showing pointcut syntax specific to an AOP language, it labels it explicitly. The complete example uses **Java 17 and a JDK dynamic proxy** to simulate calling advice, without claiming to be a weaver covering all join points.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo annotation chứa các **annotation elements** có kiểu, giá trị mặc định và giới hạn vị trí áp dụng.
-2. Phân biệt `@Retention(SOURCE)`, `CLASS`, `RUNTIME`; biết vì sao reflection runtime thường cần `RUNTIME`.
-3. Phân biệt `@Target(METHOD)`, `TYPE`, `PARAMETER` và các nơi khác theo Java.
-4. Đọc cấu hình qua `getAnnotation`, `getDeclaredAnnotation`, `getAnnotationsByType` hoặc thông qua annotation binding trong pointcut nếu công cụ hỗ trợ.
-5. Xử lý trường hợp method khai báo trên **interface** khác method cụ thể trên **class triển khai**, đặc biệt với proxy.
-6. Quy định precedence giữa annotation ở implementation/interface/type và fallback, tránh lấy nhầm giá trị.
-7. Kiểm tra mặc định, giá trị không hợp lệ, annotation lặp, meta-annotation, kế thừa và reflection trên phương thức generic/bridge.
-8. Đọc cấu hình một cách **an toàn**: không lộ dữ liệu nhạy cảm, không để flag tùy tiện vô hiệu chính sách bắt buộc.
-9. Nhận diện giới hạn của **compile-time/weaving**, proxy, module, class loader, self-invocation và caching.
-10. Viết, chạy và phân tích một chương trình Java 17 minh họa đọc annotation trong advice, bảo toàn kết quả và lỗi.
-11. Thiết kế kiểm thử cho điểm được annotate, không được annotate, thiếu runtime retention, override/fallback, lỗi và concurrency.
+1. Create annotations containing typed **annotation elements**, default values, and placement restrictions.
+2. Distinguish `@Retention(SOURCE)`, `CLASS`, `RUNTIME`; understand why runtime reflection typically requires `RUNTIME`.
+3. Distinguish `@Target(METHOD)`, `TYPE`, `PARAMETER`, and other targets in Java.
+4. Read configuration via `getAnnotation`, `getDeclaredAnnotation`, `getAnnotationsByType`, or via annotation binding in pointcuts when supported by the tool.
+5. Handle cases where the method declared on an **interface** differs from the concrete method on the **implementation class**, especially with proxies.
+6. Specify precedence among implementation/interface/type annotations and fallbacks, avoiding reading the wrong value.
+7. Check defaults, invalid values, repeatable annotations, meta-annotations, inheritance, and reflection on generic/bridge methods.
+8. Read configuration **safely**: without exposing sensitive data, without letting arbitrary flags disable mandatory policies.
+9. Identify limits of **compile-time/weaving**, proxies, modules, class loaders, self-invocation, and caching.
+10. Write, run, and analyze a Java 17 program demonstrating reading annotations in advice while preserving results and errors.
+11. Design tests for annotated points, unannotated points, missing runtime retention, override/fallback, errors, and concurrency.
 
-## 2. Annotation là gì, và không phải là gì?
+## 2. What Is an Annotation, and What Is It Not?
 
-Trong Java, một annotation type được khai báo bằng `@interface` và cung cấp **các phần tử dữ liệu có kiểu**:
+In Java, an annotation type is declared with `@interface` and provides **typed data elements**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -48,9 +48,9 @@ import java.lang.annotation.Target;
 }
 ```
 
-Đây là một **đoạn khai báo hợp lệ** nhưng chưa phải một chương trình độc lập có `main`. Các biểu thức như `category()` và `logReturn()` là **annotation elements**; khi đọc một instance annotation, Java cung cấp các phương thức này để lấy giá trị. Chúng không phải những instance fields mutable được sửa tùy ý sau khi đọc.
+This is a **valid declaration snippet** but not a standalone program with `main`. Expressions like `category()` and `logReturn()` are **annotation elements**; when reading an annotation instance, Java provides these methods to retrieve values. They are not mutable instance fields that can be arbitrarily modified after reading.
 
-Dùng trên một method:
+Used on a method:
 
 ```java
 @OperationTag(
@@ -64,24 +64,24 @@ public String load(String sku) {
 }
 ```
 
-Đây là **snippet minh họa method**, không tự biên dịch như một file độc lập nếu thiếu class chứa nó.
+This is an **illustrative method snippet**; it will not compile as a standalone file without an enclosing class.
 
-Điều annotation **không tự thực hiện**:
+What annotations **do not do on their own**:
 
-- Không tự chạy advice chỉ vì nó tồn tại.
-- Không tự tạo pointcut, weaving hoặc proxy.
-- Không tự bảo đảm authorization, logging, transaction hay retry.
-- Không tự thay đổi mỗi khi file cấu hình ngoài ứng dụng đổi: giá trị annotation thường là **metadata đi cùng mã đã biên dịch**.
-- Không tự “lan” từ interface method sang implementation method theo quy tắc mà người viết mong muốn.
-- Không tự thẩm định giá trị an toàn; `slowThresholdMs = -10` vẫn cần được phát hiện nếu contract không cho phép số âm.
+- Do not run advice simply by existing.
+- Do not create pointcuts, weaving, or proxies.
+- Do not guarantee authorization, logging, transactions, or retries.
+- Do not automatically change whenever an external config file changes: annotation values are typically **metadata shipped with compiled code**.
+- Do not automatically "propagate" from interface methods to implementation methods according to whatever rule the author hopes for.
+- Do not self-validate safe values; `slowThresholdMs = -10` still must be caught if the contract forbids negatives.
 
-**Annotation là một nguồn metadata; logic AOP quyết định cách chọn, đọc, kiểm tra và sử dụng nguồn ấy.**
+**Annotations are a metadata source; AOP logic decides how to select, read, validate, and use that source.**
 
-## 3. Những phần tử và giá trị được phép trong annotation
+## 3. Allowed Elements and Values in Annotations
 
-Annotation elements trong Java được phép có những kiểu phù hợp như các primitive, `String`, `Class`, enum, annotation type khác và mảng một chiều của những kiểu được phép. Không khai báo tùy ý một `List<String>` làm annotation element rồi mặc định compiler chấp nhận.
+Annotation elements in Java are permitted to have eligible types such as primitives, `String`, `Class`, enums, other annotation types, and one-dimensional arrays of permitted types. Do not arbitrarily declare `List<String>` as an annotation element and assume the compiler accepts it.
 
-Ví dụ:
+Example:
 
 ```java
 enum Sensitivity { PUBLIC, INTERNAL, RESTRICTED }
@@ -94,11 +94,11 @@ enum Sensitivity { PUBLIC, INTERNAL, RESTRICTED }
 }
 ```
 
-Đây là các khai báo minh họa, không có `main`. Nếu một element **không có default**, nơi dùng annotation phải cung cấp nó theo luật Java. Nếu có default, advice đọc giá trị đã được xác định theo annotation contract mà không cần tự điền bằng một câu lệnh if cho từng nơi sử dụng.
+These are illustrative declarations without `main`. If an element **has no default**, annotation usage sites must provide it per Java rules. If it has a default, advice reads the value defined under the annotation contract without writing manual `if` fallbacks at every usage site.
 
-### 3.1. Mặc định không có nghĩa “không tồn tại”
+### 3.1. Default Does Not Mean "Absent"
 
-Với:
+With:
 
 ```java
 @interface TraceRule {
@@ -107,41 +107,41 @@ Với:
 }
 ```
 
-Khai báo `@TraceRule` và `@TraceRule(group = "general", revealResult = false)` có thể cho advice **cùng các giá trị phần tử**. Một advice dùng `rule.group()` sẽ thấy `"general"` trong cả hai trường hợp.
+The declarations `@TraceRule` and `@TraceRule(group = "general", revealResult = false)` can give advice **the exact same element values**. An advice calling `rule.group()` sees `"general"` in both cases.
 
-Nếu thiết kế bắt buộc phân biệt **“caller không đặt”** với **“caller cố ý đặt bằng default”**, annotation element mặc định không tự mang cờ đó. Cần thiết kế contract khác, chẳng hạn sentinel có ý nghĩa, tách annotation hoặc dùng cấu hình tường minh; không suy nguồn gốc giá trị từ dữ liệu runtime thông thường.
+If the design must distinguish **"caller omitted"** from **"caller explicitly set the default"**, default annotation elements do not carry that flag by themselves. You need another contract, such as a meaningful sentinel, separate annotations, or explicit configuration; do not infer value origin from ordinary runtime data.
 
-### 3.2. Giá trị cấu hình phải được kiểm tra
+### 3.2. Configuration Values Must Be Validated
 
-Dù compiler kiểm tra kiểu, nó không tự biết `slowThresholdMs=-1` có vô nghĩa với nghiệp vụ không. Hãy đặt ràng buộc:
+Even though the compiler checks types, it does not know whether `slowThresholdMs=-1` makes business sense. Enforce constraints:
 
-- `category` không được rỗng nếu là khóa metric.
-- `slowThresholdMs` không âm và không vượt ngân sách hợp lý.
-- `logReturn` chỉ áp với những kết quả đã được phân loại an toàn.
-- `tags` nên giới hạn số lượng/độ dài và tránh cardinality bùng nổ.
-- `Class<?>` chỉ được dùng làm strategy type sau khi kiểm tra tương thích và quyền khởi tạo.
+- `category` must not be blank if it is a metric key.
+- `slowThresholdMs` must be non-negative and within a reasonable budget.
+- `logReturn` applies only to results classified as safe.
+- `tags` should limit count/length and avoid cardinality explosion.
+- `Class<?>` should only be used as a strategy type after checking compatibility and instantiation permissions.
 
-Không dùng annotation làm kênh nạp code chưa tin cậy chỉ vì nó đã được biên dịch.
+Do not use annotations as a channel to load untrusted code just because they were compiled.
 
-## 4. `@Retention` quyết định khả năng đọc runtime
+## 4. `@Retention` Determines Runtime Readability
 
-Với **advice đọc cấu hình qua Java Reflection tại runtime**, annotation type thường phải khai báo `@Retention(RetentionPolicy.RUNTIME)`. Nếu bỏ `@Retention`, giá trị mặc định là `CLASS`; `SOURCE` cũng không được reflection cung cấp. Điều này không phủ nhận khả năng một compiler/binary weaver đọc `SOURCE` hoặc `CLASS` metadata ở **giai đoạn khác**.
+For **advice reading configuration via Java Reflection at runtime**, the annotation type must usually declare `@Retention(RetentionPolicy.RUNTIME)`. If `@Retention` is omitted, the default is `CLASS`; `SOURCE` is also not exposed by reflection. This does not rule out a compiler/binary weaver reading `SOURCE` or `CLASS` metadata at **another stage**.
 
-Ví dụ quan sát cần một annotation instance để đọc các element cấu hình:
+For example, observation needing an annotation instance to read config elements:
 
 ```java
 Observe mark = method.getAnnotation(Observe.class);
 ```
 
-Giá trị `mark` vẫn có thể là `null` dù annotation đã xuất hiện trong source nếu resolver đọc **sai declaration**. Cần xác định rõ method thuộc interface hay implementation. `@Target(METHOD)` chỉ cho phép gắn trên method declaration; `@Target(TYPE)`, `PARAMETER` và `TYPE_USE` diễn đạt vị trí khác, cần API đọc tương ứng (`Class.getAnnotation`, `getParameterAnnotations`, `AnnotatedType`).
+The value `mark` can still be `null` even when the annotation appears in source if the resolver reads **the wrong declaration**. Clarify whether the method belongs to the interface or implementation. `@Target(METHOD)` only permits placement on method declarations; `@Target(TYPE)`, `PARAMETER`, and `TYPE_USE` express other locations requiring corresponding reading APIs (`Class.getAnnotation`, `getParameterAnnotations`, `AnnotatedType`).
 
-**Điểm riêng của bài đọc cấu hình:** trước khi gọi các element như `mark.operation()`, phải biết annotation được resolve theo chính sách precedence nào; nếu không tìm thấy, chọn rõ default/failure policy thay vì âm thầm áp một rule tùy ý. Nếu advice bắt buộc đối với an ninh hoặc audit, không coi `null` là lý do tự động bỏ qua kiểm soát. `@Retention` và `@Target` nên được khai báo tường minh để caller biết nơi nào có thể cung cấp cấu hình hợp lệ.
+**Specific to reading configuration:** before invoking elements like `mark.operation()`, know which precedence policy resolves the annotation; if not found, choose an explicit default/failure policy rather than silently applying an arbitrary rule. If advice is mandatory for security or auditing, do not treat `null` as a reason to automatically skip the control. `@Retention` and `@Target` should be declared explicitly so callers know where valid configuration can be supplied.
 
-## 5. Hai cách đưa annotation vào advice
+## 5. Two Ways to Pass Annotations into Advice
 
-### 5.1. Binding ngay trong pointcut khi công nghệ hỗ trợ
+### 5.1. Binding Directly in the Pointcut When Technology Supports It
 
-Một số ngôn ngữ AOP cho phép pointcut kiểm tra một annotation hiện diện tại join point và **bind** annotation instance cho tham số của advice. Pseudocode:
+Some AOP languages allow a pointcut to check for an annotation at a join point and **bind** the annotation instance to an advice parameter. Pseudocode:
 
 ```text
 pointcut: methodExecutionHasAnnotation(Observe config)
@@ -151,12 +151,12 @@ before(config):
     record(config.category())
 ```
 
-Đây là **giả mã có chủ đích**, không phải API chung của Java hoặc mọi AOP. Trong một công cụ có khả năng annotation pointcut và binding, cách này có thể tránh việc advice tự đoán method nào mang annotation. Tuy nhiên vẫn phải hiểu **annotation được xét ở declaration nào**, khả năng binding class/method/parameter và các giới hạn của weaving.
+This is **intentional pseudocode**, not a universal API of Java or all AOP. In a tool supporting annotation pointcuts and binding, this avoids having advice guess which method carries the annotation. Still, you must understand **on which declaration the annotation is evaluated**, binding capabilities for class/method/parameter, and weaving limits.
 
-Một ví dụ **cú pháp riêng cho AspectJ**, cần các declarations/type phù hợp và AOP compiler/weaver, không chạy bằng `javac` thông thường:
+An example of **AspectJ-specific syntax**, requiring matching declarations/types and an AOP compiler/weaver, not runnable with plain `javac`:
 
 ```java
-// Observe là annotation type có @Retention(RUNTIME) và @Target(METHOD).
+// Observe is an annotation type with @Retention(RUNTIME) and @Target(METHOD).
 public aspect ObservationAspect {
     before(Observe cfg):
         execution(* *(..)) && @annotation(cfg) {
@@ -165,11 +165,11 @@ public aspect ObservationAspect {
 }
 ```
 
-Đây là minh họa ngữ nghĩa **binding annotation ở join point execution**. Không suy rằng một annotation chỉ đặt trên interface method chắc chắn được binding khi weaver đang chọn **implementation execution**. Quy tắc declaration của pointcut, dispatch và weaving thực tế quyết định kết quả.
+This illustrates the semantics of **binding an annotation at an execution join point**. Do not infer that an annotation placed only on an interface method is guaranteed to bind when the weaver selects **implementation execution**. Pointcut declaration rules, dispatch, and actual weaving decide the outcome.
 
-### 5.2. Đọc qua reflection trong advice/interceptor
+### 5.2. Reading via Reflection Inside Advice/Interceptors
 
-Khi cơ chế AOP cung cấp `Method` hoặc dữ liệu join point, advice có thể gọi reflection:
+When the AOP mechanism provides `Method` or join-point data, advice can call reflection:
 
 ```java
 Observe config = method.getAnnotation(Observe.class);
@@ -179,23 +179,23 @@ if (config != null) {
 }
 ```
 
-Đây là **snippet minh họa**, giả định có biến `method` và annotation `Observe`. Ưu điểm là dùng các API Java quen thuộc, nhưng phải xác định:
+This is an **illustrative snippet**, assuming variable `method` and annotation `Observe`. Its advantage is using familiar Java APIs, yet you must check:
 
-- `method` có phải method trên interface proxy hay method concrete class?
-- Metadata có retention RUNTIME không?
-- Implementation override có khai báo annotation khác không?
-- Annotation được đặt ở class, method hay parameter?
-- Method là synthetic/bridge method hay là method được khai báo trong superclass?
-- Access tới class/method có bị module/classloader giới hạn không?
-- Cơ chế AOP có thực sự đưa lời gọi đi qua advice này không?
+- Is `method` from a proxy interface or concrete class?
+- Does the metadata have `RUNTIME` retention?
+- Does an implementation override declare a different annotation?
+- Is the annotation placed on the class, method, or parameter?
+- Is the method synthetic/bridge or declared on a superclass?
+- Is access to the class/method restricted by modules/classloaders?
+- Does the AOP mechanism actually route the call through this advice?
 
-**Đọc một `Method` đúng tên không luôn đủ.** Một method tương ứng ở interface và một method ở implementation là **hai declaration khác nhau**, nên có thể mang metadata khác.
+**Reading a `Method` with the right name is not always enough.** A corresponding method on an interface and a method on an implementation are **two distinct declarations**, so they can carry different metadata.
 
-## 6. Lấy đúng method: interface và implementation
+## 6. Getting the Right Method: Interface and Implementation
 
-Với JDK dynamic proxy, `InvocationHandler.invoke(proxy, method, args)` thường nhận một `Method` thuộc **giao diện mà proxy cung cấp**. Nếu chỉ gọi `method.getAnnotation`, một annotation gắn **chỉ trên implementation** có thể không thấy.
+With a JDK dynamic proxy, `InvocationHandler.invoke(proxy, method, args)` usually receives a `Method` belonging to **the interface the proxy exposes**. Calling only `method.getAnnotation` may miss an annotation placed **solely on the implementation**.
 
-Ví dụ:
+Example:
 
 ```java
 interface Store {
@@ -208,9 +208,9 @@ class StoreImpl implements Store {
 }
 ```
 
-Đoạn này minh họa một cặp declaration; cần định nghĩa `Observe`. Trong `InvocationHandler`, `method` tương ứng `Store.save` có thể không mang annotation, trong khi `StoreImpl.save` mang nó.
+This snippet illustrates a pair of declarations; `Observe` must be defined. Inside `InvocationHandler`, `method` corresponding to `Store.save` may lack the annotation, while `StoreImpl.save` has it.
 
-Một chiến lược đơn giản cho **public method có cùng parameter types**:
+A simple strategy for **public methods with identical parameter types**:
 
 ```java
 Method implementationMethod =
@@ -224,52 +224,52 @@ if (config == null) {
 }
 ```
 
-Đây là snippet, giả định có `target`, `interfaceMethod`, kiểu `Observe` và các import reflection. Nó thể hiện **quy tắc ưu tiên do ứng dụng thiết kế**: annotation ở implementation được ưu tiên, nếu vắng thì lấy annotation từ interface. Đây **không phải quy tắc mặc định bắt buộc** của mọi AOP.
+This is a snippet assuming `target`, `interfaceMethod`, type `Observe`, and reflection imports. It expresses an **application-designed precedence rule**: implementation annotations take precedence, and if absent, the interface annotation is taken. This is **not a mandatory default rule** across all AOP.
 
-### 6.1. Vì sao không chỉ dùng tên method?
+### 6.1. Why Not Use Method Name Alone?
 
-Nếu target có overload:
+If the target has overloads:
 
 ```java
 void process(String id);
 void process(String id, boolean dryRun);
 ```
 
-thì `getMethod("process", parameterTypes)` cần danh sách parameter types chính xác. Dùng chỉ `getName()` hoặc tìm method đầu tiên bằng stream có thể đọc nhầm annotation của overload khác.
+then `getMethod("process", parameterTypes)` needs the exact parameter types list. Using `getName()` alone or picking the first method via a stream can read the wrong overload's annotation.
 
-Các vấn đề nâng cao còn có **varargs**, generic erasure, covariant return, bridge/synthetic methods và method được thừa hưởng. Java reflection trả `Method` của declaration có thể khác nơi cấu hình thực sự được định nghĩa; cần hợp đồng lookup cụ thể.
+Advanced concerns also include **varargs**, generic erasure, covariant returns, bridge/synthetic methods, and inherited methods. Java reflection may return a `Method` of a declaration different from where configuration was actually defined; a concrete lookup contract is needed.
 
-### 6.2. Interface annotation không tự kế thừa sang implementation method
+### 6.2. Interface Annotations Do Not Auto-Inherit to Implementation Methods
 
-Trong Java thông thường, annotation trên method khai báo của interface **không tự xuất hiện** khi hỏi:
+In standard Java, an annotation on a method declared in an interface **does not automatically appear** when querying:
 
 ```java
 implementationMethod.getAnnotation(Observe.class)
 ```
 
-Nếu implementation không tự khai báo annotation ấy, kết quả có thể là `null`. Vì vậy nếu muốn interface đóng vai trò fallback, cần **thực hiện lookup rõ ràng** hoặc dùng khả năng metadata resolution của chính công cụ AOP nếu có.
+If the implementation does not declare that annotation itself, the result can be `null`. Therefore, if the interface should serve as a fallback, perform an **explicit lookup** or use the AOP tool's own metadata resolution capabilities if available.
 
-### 6.3. Quy tắc khi có nhiều interface
+### 6.3. Rules When Multiple Interfaces Exist
 
-Một class có thể triển khai hai interfaces đều chứa method cùng chữ ký nhưng annotation khác nhau. Một JDK proxy có thể nhận `Method` tương ứng một interface theo quy tắc duplicate methods của proxy; nó không tự biết caller đã cast proxy sang interface nào.
+A class may implement two interfaces both containing a method with the same signature yet different annotations. A JDK proxy can receive a `Method` corresponding to one interface under the proxy's duplicate-method rules; it does not automatically know which interface the caller cast the proxy to.
 
-Nếu hai annotations trái nghĩa, không nên chọn tùy tiện “interface xuất hiện đầu tiên”. Phải quyết định **một contract thống nhất cho method**, hoặc phát hiện conflict và từ chối cấu hình; với chính sách bảo mật bắt buộc, không được suy ra ALLOW từ một annotation vô tình thuận tiện hơn.
+If two annotations contradict each other, do not arbitrarily pick "whichever interface came first." Decide **a unified contract for the method**, or detect the conflict and reject the configuration; for mandatory security policies, never infer `ALLOW` from a conveniently located annotation.
 
-## 7. Thứ tự ưu tiên metadata phải thành hợp đồng
+## 7. Metadata Precedence Order Must Be a Contract
 
-Có nhiều vị trí khả dĩ:
+There are many possible locations:
 
-1. Annotation gắn trực tiếp vào **implementation method**.
-2. Annotation gắn trực tiếp vào **interface method**.
-3. Annotation trên **class implementation**.
-4. Annotation trên **interface type**.
-5. Annotation từ **superclass hoặc overridden method**.
-6. Annotation ở **package/module** hoặc nguồn cấu hình ngoài.
-7. Giá trị mặc định của annotation hoặc mặc định của policy.
+1. Annotation attached directly to the **implementation method**.
+2. Annotation attached directly to the **interface method**.
+3. Annotation on the **implementation class**.
+4. Annotation on the **interface type**.
+5. Annotation from a **superclass or overridden method**.
+6. Annotation on a **package/module** or external configuration source.
+7. Annotation default values or policy defaults.
 
-Không có một hệ thống tự động duy nhất cho tất cả. **Hãy công bố thứ tự ưu tiên** và test từng trường hợp.
+There is no single automatic order for all cases. **Publish the precedence order** and test each case.
 
-Ví dụ một quy ước cho advice quan sát:
+Example of a convention for observation advice:
 
 ```text
 implementation method annotation
@@ -278,42 +278,42 @@ implementation method annotation
   -> local observer default
 ```
 
-Nếu cho phép “implementation override interface”, cần xem chính sách ấy có hợp lý trong tổ chức: nếu interface annotation mang một **yêu cầu bắt buộc**, cho phép implementation tắt bằng `enabled=false` có thể phá bất biến. Quy tắc cho **telemetry tùy chọn** có thể khác hoàn toàn quy tắc cho **audit/authorization bắt buộc**.
+If allowing "implementation overrides interface," check whether that policy makes sense in your organization: if an interface annotation expresses a **mandatory requirement**, letting an implementation disable it with `enabled=false` can break invariants. Rules for **optional telemetry** can differ completely from rules for **mandatory audit/authorization**.
 
-### 7.1. Tách “không có annotation” và “cấu hình tắt”
+### 7.1. Separate "No Annotation" from "Disabled Configuration"
 
-Hai trường hợp:
+Two cases:
 
-- Method **không gắn annotation**.
-- Method có `@Observe(enabled = false)`.
+- Method **has no annotation**.
+- Method has `@Observe(enabled = false)`.
 
-Chúng không nhất thiết giống nhau. Trường hợp đầu có thể là **không thuộc pointcut**; trường hợp hai có thể là **thuộc phạm vi chính sách nhưng chủ động từ chối observation**. Với bảo mật/audit, việc tắt phải được policy owner chấp thuận; không để một annotation do module không tin cậy tự tuyên bố không cần guard.
+They are not necessarily identical. The first may mean **outside the pointcut**; the second may mean **within policy scope but explicitly opting out of observation**. For security/audit, disabling must be approved by the policy owner; do not let an annotation from an untrusted module declare itself exempt from a guard.
 
-### 7.2. Tính nhất quán giữa pointcut và lookup
+### 7.2. Consistency Between Pointcut and Lookup
 
-Một lỗi khó phát hiện: pointcut chỉ khớp annotation **trên interface** nhưng advice lại chỉ đọc **implementation method**. Lúc đó có thể:
+A subtle bug: the pointcut only matches annotations **on the interface**, yet advice only reads **the implementation method**. Then:
 
-- Pointcut được chọn nhưng advice thấy `null`.
-- Advice mặc định sai và bỏ qua cấu hình.
-- Hoặc điểm thực tế không được chọn vì công cụ xét một declaration khác.
+- The pointcut matches, yet advice sees `null`.
+- Advice defaults wrongly and skips configuration.
+- Or the real point is not selected because the tool evaluates a different declaration.
 
-Định nghĩa rõ **quy tắc nào chọn join point** và **quy tắc nào lấy annotation instance**, rồi kiểm tra hai bước khớp nhau.
+Define clearly **which rule selects the join point** and **which rule retrieves the annotation instance**, and verify the two steps align.
 
-## 8. Ví dụ Java 17 runnable: advice đọc cấu hình runtime
+## 8. Runnable Java 17 Example: Advice Reading Runtime Configuration
 
-Chương trình sau minh họa **trong cùng một ví dụ**:
+The following program illustrates **in a single example**:
 
-- Một annotation `@Observe` có `RUNTIME` retention, chỉ gắn lên method, chứa `category`, `logReturn` và `tags`.
-- Một method `fetch` được annotate **chỉ ở interface**; advice đọc được nhờ fallback.
-- Một method `save` có annotation ở cả interface và implementation; **implementation được ưu tiên** theo quy tắc tự thiết kế.
-- Một method `reject` có annotation **chỉ ở implementation**, target ném lỗi; advice báo lỗi rồi ném lại nguyên gốc.
-- Một method `plain` không gắn annotation nên handler chỉ gọi target, không phát thông báo advice.
-- Kết quả an toàn `saved:B2` mới được in khi `logReturn=true`; không in kết quả của `fetch` trong advice.
-- Lời gọi qua **JDK dynamic proxy** được can thiệp; ví dụ không weave trực tiếp class target.
+- An `@Observe` annotation with `RUNTIME` retention, method-only target, containing `category`, `logReturn`, and `tags`.
+- A `fetch` method annotated **only on the interface**; advice reads it via fallback.
+- A `save` method annotated on both interface and implementation; **implementation takes precedence** per custom rule.
+- A `reject` method annotated **only on the implementation**, where target throws an error; advice reports the error and rethrows the original.
+- A `plain` method with no annotation, so the handler invokes the target directly without advice output.
+- Safe result `saved:B2` is printed only when `logReturn=true`; `fetch`'s result is not printed inside advice.
+- Calls through the **JDK dynamic proxy** are intercepted; the example does not directly weave the target class.
 
-**Lưu ý:** chương trình dùng `System.out` để có stdout xác định. Việc log kết quả dựa vào một dữ liệu mô phỏng không nhạy cảm; trong hệ thật phải kiểm tra classification/redaction/retention trước khi cho phép in result. Đây không phải ví dụ bảo mật hoặc kiểm toán bền vững.
+**Note:** the program uses `System.out` for deterministic stdout. Logging the result relies on simulated non-sensitive data; in real systems, check classification/redaction/retention before allowing result printing. This is not a durable security or audit example.
 
-Tạo file `AnnotationConfigAdviceDemo.java`:
+Create the file `AnnotationConfigAdviceDemo.java`:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -457,14 +457,14 @@ public class AnnotationConfigAdviceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 AnnotationConfigAdviceDemo.java
 java AnnotationConfigAdviceDemo
 ```
 
-**Stdout dự kiến chính xác**:
+**Exact expected stdout**:
 
 ```text
 ADVICE before read tags=[public, safe]
@@ -485,67 +485,67 @@ TARGET plain
 CALL no-advice
 ```
 
-### 8.1. Vì sao `fetch` đọc được annotation?
+### 8.1. Why Can `fetch` Read the Annotation?
 
-`Gateway.fetch` có `@Observe(category="read", ...)`; implementation `GatewayImpl.fetch` không có annotation. Trong handler, `configuration` tìm method của target, thử lấy annotation ở implementation (nhận null), sau đó **fallback về method interface** do proxy cung cấp.
+`Gateway.fetch` has `@Observe(category="read", ...)`; implementation `GatewayImpl.fetch` has no annotation. Inside the handler, `configuration` looks up the target's method, tries getting the annotation on the implementation (receives null), and then **falls back to the interface method** supplied by the proxy.
 
-Vì vậy `ADVICE before read ...` xuất hiện. `logReturn` lấy default `false`, nên không có dòng `ADVICE return value:A1`, dù caller vẫn nhận `value:A1`.
+Therefore `ADVICE before read ...` appears. `logReturn` takes its default `false`, so there is no `ADVICE return value:A1` line, even though the caller still receives `value:A1`.
 
-### 8.2. Vì sao `save` dùng `impl-write` thay `interface-write`?
+### 8.2. Why Does `save` Use `impl-write` Instead of `interface-write`?
 
-Cả interface và implementation đều gắn `@Observe`. Hàm `configuration` đặt **ưu tiên implementation**; khi annotation địa phương khác null, nó được trả ngay.
+Both interface and implementation carry `@Observe`. The `configuration` function sets **implementation precedence**; since the local annotation is non-null, it is returned immediately.
 
-Do đó nhãn là `impl-write` và `logReturn=true`, khiến advice in kết quả `saved:B2`. Đây là **quy tắc do ví dụ thiết kế**, không phải một quy tắc được mọi framework AOP áp dụng.
+Hence the label is `impl-write` and `logReturn=true`, causing advice to print `saved:B2`. This is a **rule designed by the example**, not a rule enforced by all AOP frameworks.
 
-### 8.3. Vì sao `reject` vẫn chạy advice và trả lỗi gốc?
+### 8.3. Why Does `reject` Still Run Advice and Return the Original Error?
 
-`Gateway.reject` không annotate, nhưng `GatewayImpl.reject` có `@Observe(category="reject")`. Hàm lookup tìm được annotation trên implementation nên advice được áp.
+`Gateway.reject` is unannotated, whereas `GatewayImpl.reject` has `@Observe(category="reject")`. The lookup function finds the annotation on the implementation, so advice applies.
 
-Target in `TARGET reject C3` rồi ném `IllegalArgumentException("blocked:C3")`. `Method.invoke` bọc ngoại lệ target bằng `InvocationTargetException`; `invokeTarget` lấy `getCause()`, advice ghi loại lỗi rồi **ném lại chính lỗi đó**. Caller bắt đúng `IllegalArgumentException`. `finally` vẫn chạy trên đường throw.
+The target prints `TARGET reject C3` and throws `IllegalArgumentException("blocked:C3")`. `Method.invoke` wraps the target exception in `InvocationTargetException`; `invokeTarget` extracts `getCause()`, advice records the error type, and then **rethrows that exact error**. The caller catches the exact `IllegalArgumentException`. `finally` still runs on the throw path.
 
-### 8.4. Vì sao `plain` không có dòng ADVICE?
+### 8.4. Why Does `plain` Have No ADVICE Lines?
 
-Method này không có annotation ở interface lẫn implementation. `configuration` trả null, handler chuyển thẳng tới target. Do vậy `TARGET plain` xuất hiện trước `CALL no-advice`, không có advice messages.
+This method lacks annotations on both interface and implementation. `configuration` returns `null`, and the handler delegates straight to the target. Thus `TARGET plain` appears before `CALL no-advice`, with no advice messages.
 
-### 8.5. Những giới hạn phải nhận ra
+### 8.5. Limitations to Recognize
 
-- Handler dùng JDK dynamic proxy; lời gọi **trực tiếp** `new GatewayImpl().save(...)` không qua proxy nên không chạy advice.
-- Handler minh họa method public trên một interface. Nó không tự chặn field access, constructor, private method hoặc self-invocation qua target.
-- Việc lookup interface bằng `Method` proxy chỉ phục vụ trường hợp đơn giản, không giải quyết xung đột nhiều interfaces cùng method signature.
-- `targetClass.getMethod` tìm public method; nếu code thật có bridge methods, generic signatures, interface defaults hoặc nhiều overload, cần resolver và tests chính xác hơn.
-- `configuration` phản chiếu mỗi invocation cho dễ hiểu; ứng dụng tải lớn có thể cache metadata an toàn theo method và class với cấu trúc concurrency/loader lifecycle phù hợp.
-- Ví dụ không có async, transaction, retry, audit bền vững hoặc logger có thể lỗi. Những chính sách ấy không xuất hiện tự động từ `@Observe`.
-- Annotation `logReturn=true` **không phải quyền log mọi payload**. Dữ liệu nhạy cảm và chính sách privacy phải được kiểm tra độc lập.
-- `category.isBlank()` chỉ kiểm tra một ràng buộc đơn giản; production nên kiểm tra cả độ dài, allowed values và metadata khác.
-- Handler không hỗ trợ nhiều chính sách cùng lúc, pointcut precedence hoặc selector khác annotation; các mối quan hệ đó thuộc thiết kế rộng hơn.
+- The handler uses a JDK dynamic proxy; **direct** calls `new GatewayImpl().save(...)` bypass the proxy and do not run advice.
+- The handler demonstrates public methods on an interface. It does not automatically intercept field access, constructors, private methods, or target self-invocations.
+- Looking up interfaces via the proxy `Method` only handles simple cases; it does not resolve conflicts among multiple interfaces with the same method signature.
+- `targetClass.getMethod` finds public methods; if production code involves bridge methods, generic signatures, interface defaults, or multiple overloads, a more accurate resolver and tests are needed.
+- `configuration` uses reflection on every invocation for clarity; high-throughput apps can safely cache metadata per method and class with proper concurrency/loader lifecycle structures.
+- The example has no async, transactions, retries, durable audit, or failing loggers. Those policies do not appear automatically from `@Observe`.
+- `logReturn=true` **is not permission to log any payload**. Sensitive data and privacy policies must be verified independently.
+- `category.isBlank()` checks only a simple constraint; production should also check length, allowed values, and other metadata.
+- The handler does not support multiple simultaneous policies, pointcut precedence, or non-annotation selectors; those relationships belong to broader design.
 
 ## 9. `getAnnotation`, `getDeclaredAnnotation`, `getAnnotationsByType`
 
-Các API đọc metadata không hoàn toàn cùng ý nghĩa.
+Metadata reading APIs do not all have the exact same meaning.
 
-| API | Ý nghĩa cần lưu ý |
+| API | Meaning to Note |
 | --- | --- |
-| `element.getAnnotation(A.class)` | Lấy annotation A theo quy tắc Java của phần tử được phản chiếu, hoặc null |
-| `element.getDeclaredAnnotation(A.class)` | Xét annotation **trực tiếp** trên declaration theo quy tắc API |
-| `element.getAnnotations()` | Liệt kê annotations hiện diện theo semantics của element |
-| `element.getDeclaredAnnotations()` | Chỉ annotations khai báo trực tiếp |
-| `element.getAnnotationsByType(A.class)` | Hữu ích cho **repeatable annotations**, xét container và một số quy tắc inheritance |
-| `method.getParameterAnnotations()` | Annotation trên từng parameter declaration |
-| `method.getAnnotatedReturnType()` | Type-use annotations trên kiểu trả về, nếu có |
+| `element.getAnnotation(A.class)` | Retrieves annotation `A` per Java rules for the reflected element, or null |
+| `element.getDeclaredAnnotation(A.class)` | Inspects annotations **directly** on the declaration per API rules |
+| `element.getAnnotations()` | Lists annotations present per element semantics |
+| `element.getDeclaredAnnotations()` | Only directly declared annotations |
+| `element.getAnnotationsByType(A.class)` | Useful for **repeatable annotations**, considering containers and some inheritance rules |
+| `method.getParameterAnnotations()` | Annotations on each parameter declaration |
+| `method.getAnnotatedReturnType()` | Type-use annotations on the return type, if present |
 
-### 9.1. `@Inherited` không làm method annotation tự thừa kế
+### 9.1. `@Inherited` Does Not Make Method Annotations Auto-Inherited
 
-`@Inherited` trong Java áp cho annotation type dùng trên **classes** theo semantics kế thừa annotation của class/subclass. Nó **không khiến annotation gắn trên interface method hoặc overridden method tự xuất hiện** khi đọc implementation method.
+`@Inherited` in Java applies to annotation types used on **classes** under class/subclass annotation inheritance semantics. It **does not cause annotations attached to interface methods or overridden methods to appear automatically** when reading the implementation method.
 
-Ví dụ một class con kế thừa implementation của một method không đồng nghĩa annotation của một method override được “chuyển” theo cách tùy ý. Chỉ dựa trên `@Inherited` mà bỏ lookup interface/supermethod sẽ tạo lỗi cấu hình.
+For example, a subclass inheriting a method implementation does not mean an overriding method's annotation is "transferred" arbitrarily. Relying solely on `@Inherited` and skipping interface/supermethod lookups will cause configuration bugs.
 
-Cũng không mặc định annotation trên interface type được coi là annotation inherited trên implementing class: phải xem quy tắc `AnnotatedElement` và chủ động thiết kế fallback nếu cần.
+Nor should you assume an annotation on an interface type counts as an inherited annotation on an implementing class: review `AnnotatedElement` rules and design fallbacks explicitly if needed.
 
-### 9.2. Repeatable annotations
+### 9.2. Repeatable Annotations
 
-Một annotation đánh dấu `@Repeatable(Container.class)` có thể xuất hiện nhiều lần ở cùng nơi nếu khai báo container hợp lệ. Khi muốn đọc **tất cả bản cấu hình**, `getAnnotationsByType(A.class)` là API phù hợp hơn so với `getAnnotation(A.class)` đơn lẻ.
+An annotation marked `@Repeatable(Container.class)` can appear multiple times in the same place if the container is declared validly. When wanting to read **all configuration entries**, `getAnnotationsByType(A.class)` is more suitable than a single `getAnnotation(A.class)`.
 
-Ví dụ về metadata mong muốn:
+Example of intended metadata:
 
 ```java
 @Tag("finance")
@@ -553,89 +553,89 @@ Ví dụ về metadata mong muốn:
 void process() {}
 ```
 
-Đây là snippet **chỉ minh họa cách sử dụng**, chưa định nghĩa `@Tag`, container hoặc class, nên không chạy độc lập. Phải xác định **thứ tự và quy tắc hợp nhất** nhiều cấu hình: có cộng dồn hay annotation thứ hai đè thứ nhất? Nếu hai `@RetryPolicy` cùng có max attempts khác nhau, không nên chọn một cách ngẫu nhiên.
+This snippet **only illustrates usage**, without defining `@Tag`, container, or class, so it cannot run standalone. You must define **the order and merge rule** for multiple configs: do they accumulate or does the second overwrite the first? If two `@RetryPolicy` entries have different max attempts, do not pick one at random.
 
-### 9.3. Meta-annotations không được quét đệ quy mặc định
+### 9.3. Meta-Annotations Are Not Scanned Recursively by Default
 
-Một annotation `@CriticalOperation` có thể tự mang `@Observe(category="critical")` nếu annotation target cho phép áp vào annotation type. Nhưng:
+An annotation `@CriticalOperation` can itself carry `@Observe(category="critical")` if the annotation target allows applying to annotation types. However:
 
 ```java
 method.getAnnotation(Observe.class)
 ```
 
-không tự đảm bảo sẽ **truy vết annotation nằm trên annotation type khác** để tìm Observe trong mọi trường hợp. Cần code tìm kiếm meta-annotation có quy tắc rõ hoặc sử dụng khả năng của một thư viện/công cụ nếu đã được xác minh.
+does not guarantee **tracing through annotations on another annotation type** to find `Observe` in all cases. You need explicit meta-annotation lookup code with clear rules, or a library/tool capability that has been verified.
 
-Các câu hỏi cần định nghĩa: quét mấy tầng, xử lý vòng meta-annotations ra sao, giá trị annotation nào được ưu tiên, và có hỗ trợ alias thuộc tính không? Không có một cơ chế alias/merge chung do Java reflection tự tạo cho mọi annotation.
+Questions to define: how many levels to scan, how to handle meta-annotation cycles, which annotation values win, and whether attribute aliasing is supported? There is no universal alias/merge mechanism created by Java reflection for all annotations.
 
-## 10. Cấu hình kiểu hợp đồng hay chỉ là gợi ý?
+## 10. Contract-Style Configuration or Just a Hint?
 
-Không phải mọi giá trị metadata có cùng mức tin cậy.
+Not all metadata values have the same trust level.
 
-**Gợi ý quan sát:** `category="inventory"`, `samplePercent=20`, `logReturn=false`. Chúng có thể quyết định mức quan sát **nếu** không bỏ qua các nghĩa vụ bắt buộc.
+**Observation hints:** `category="inventory"`, `samplePercent=20`, `logReturn=false`. They can govern observation level **as long as** they do not bypass mandatory obligations.
 
-**Ràng buộc bắt buộc:** `requiresAuthorization=true`, `auditRequired=true` hoặc `maxRetries` với một operation nhạy cảm. Nếu annotation được đặt/sửa bởi thành phần không nắm quyền chính sách, không được mặc định nó có thể tắt một guard có tính bắt buộc.
+**Mandatory constraints:** `requiresAuthorization=true`, `auditRequired=true`, or `maxRetries` on a sensitive operation. If an annotation can be placed/edited by a party without policy authority, do not allow it to disable a mandatory guard by default.
 
-### 10.1. Không đặt quyền truy cập hoàn toàn trong một Boolean annotation
+### 10.1. Do Not Place Access Control Solely in a Boolean Annotation
 
-Nếu một method tự khai báo `@ProtectedOperation(enabled=false)`, điều đó không chứng minh thao tác được phép chạy mà không kiểm tra quyền. Cần xác định **nguồn tin cậy của chính sách**, ranh giới thực thi bắt buộc và cách xử lý khi annotation thiếu hoặc sai.
+If a method declares `@ProtectedOperation(enabled=false)`, that does not prove the operation is permitted to run without permission checks. Identify **the trusted source of policy**, mandatory enforcement boundaries, and how missing or invalid annotations are handled.
 
-Với guard, “annotation không có” có thể phải **fail closed** chứ không phải “bỏ qua aspect” nếu ranh giới đó cần luôn được kiểm soát.
+For guards, "missing annotation" may need to **fail closed** rather than "skip aspect" if that boundary must always be controlled.
 
-### 10.2. Cấu hình log cũng có thể gây rò dữ liệu
+### 10.2. Log Configuration Can Also Cause Data Leaks
 
-`@Observe(logReturn=true)` nghe tiện, nhưng một method có thể trả thông tin sức khỏe, credentials, tài khoản hoặc object chứa field nhạy cảm. Gọi `toString()` bừa bãi có thể lộ dữ liệu hoặc ném lỗi.
+`@Observe(logReturn=true)` sounds convenient, yet a method might return health data, credentials, accounts, or objects containing sensitive fields. Calling `toString()` indiscriminately can expose data or throw errors.
 
-Nên thiết kế:
+Design:
 
-- Allowlist của những loại result được phép ghi.
-- Mask/redact theo schema và quyền của caller/sink.
-- Giới hạn độ dài, tần suất, cardinality, retention.
-- Không ghi trực tiếp `Throwable.getMessage()` nếu chứa payload nhạy cảm.
-- Không in toàn bộ `args` chỉ vì annotation bật một flag.
-- Quy tắc logger lỗi để không làm sai return/throw của target khi chỉ là observer tùy chọn.
+- An allowlist of result types permitted for logging.
+- Masking/redaction per schema and caller/sink privileges.
+- Limits on length, rate, cardinality, and retention.
+- Do not log raw `Throwable.getMessage()` if it contains sensitive payloads.
+- Do not print all `args` just because an annotation enables a flag.
+- Logger error rules so observer failures do not alter target return/throw when the observer is optional.
 
-Trong ví dụ Java, chuỗi `saved:B2` là dữ liệu học tập được giả định an toàn; không phải lời khuyên log kết quả bất kỳ.
+In the Java example, the string `saved:B2` is assumed safe for educational purposes; it is not advice to log arbitrary results.
 
-## 11. Validation: thời điểm nào và khi sai phải làm gì?
+## 11. Validation: When, and What to Do When Invalid?
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-1. **Compile-time/build validation:** công cụ kiểm tra annotation đúng nơi và giá trị thỏa ràng buộc có thể biết sớm.
-2. **Startup validation:** quét tập join point được quản lý, phát hiện cấu hình rỗng/trái ngữ nghĩa trước khi hệ phục vụ.
-3. **Per-invocation validation:** kiểm tra ở thời điểm advice chạy; hữu ích khi target/metadata động, nhưng có chi phí runtime và lỗi đến muộn.
+1. **Compile-time/build validation:** tools check annotations are in valid places and values satisfy constraints detectable early.
+2. **Startup validation:** scans managed join points, detecting blank/semantically invalid configs before serving traffic.
+3. **Per-invocation validation:** checks when advice runs; useful when target/metadata are dynamic, but carries runtime cost and late errors.
 
-Không phải hệ thống nào cũng có khả năng quét toàn bộ classes khi startup, nhất là với dynamic proxies/module/plugin loaders. Nên kết hợp **chứng cứ có thật** thay vì tuyên bố đã bao phủ hết hệ chỉ nhờ một bước scan.
+Not every system can scan all classes at startup, especially with dynamic proxies/modules/plugin loaders. Combine **real evidence** rather than claiming full coverage from one scan step.
 
-### 11.1. Quy tắc lỗi phải tùy chính sách
+### 11.1. Failure Rules Must Fit the Policy
 
-Nếu annotation telemetry có `category=""`:
+If a telemetry annotation has `category=""`:
 
-- Có thể từ chối khởi động module nếu cấu hình invalid là lỗi phát triển.
-- Hoặc phát tín hiệu degraded và không ghi sample **nếu** telemetry thật sự tùy chọn và hợp đồng cho phép.
+- You can reject module startup if invalid config is a developer bug.
+- Or emit a degraded signal and skip recording samples **if** telemetry is genuinely optional and the contract permits it.
 
-Nếu annotation kiểm soát quyền bắt buộc không hợp lệ:
+If a mandatory access-control annotation is invalid:
 
-- Không được tự rơi về `ALLOW`.
-- Cần từ chối thao tác, báo cấu hình lỗi và sửa theo quy trình đáng tin.
+- Never fall back to `ALLOW`.
+- Reject the operation, report the config error, and fix through a trusted process.
 
-**Không dùng một catch rộng nuốt `Throwable` và tiếp tục target cho mọi annotation**, vì nó có thể che chính sách cần fail closed.
+**Do not wrap everything in a broad `catch (Throwable)` that swallows errors and proceeds to target for all annotations**, as that can mask policies meant to fail closed.
 
-### 11.2. Xử lý default khi tiến hóa phiên bản annotation
+### 11.2. Handling Defaults When Evolving Annotation Versions
 
-Khi thêm element mới vào annotation dùng ở nhiều module, có default hợp lệ có thể hỗ trợ tương thích. Nhưng đổi ý nghĩa default có thể thay hành vi của **tất cả methods đã annotate**.
+When adding a new element to an annotation used across many modules, providing a valid default helps compatibility. However, changing a default's meaning can alter the behavior of **all already-annotated methods**.
 
-Nếu element mới **không có default**, những declaration cũ có thể không thỏa contract khi biên dịch mới. Với class files biên dịch từ các phiên bản annotation khác nhau, có thể gặp lỗi metadata/runtime như `IncompleteAnnotationException` khi đọc phần tử còn thiếu trong một số điều kiện.
+If a new element **lacks a default**, older declarations may fail the contract on recompile. With class files compiled against different annotation versions, metadata/runtime errors like `IncompleteAnnotationException` can occur when reading missing elements under certain conditions.
 
-Cần kiểm tra binary/source compatibility và chạy đúng artifact triển khai, không chỉ unit test với tất cả classes được rebuild đồng thời.
+Check binary/source compatibility and test the real deployed artifacts, not only unit tests where all classes are rebuilt together.
 
-## 12. Annotation và tham số binding của advice
+## 12. Annotations and Advice Binding Parameters
 
-Một advice thường cần **hai nhóm dữ liệu**:
+An advice usually needs **two kinds of data**:
 
-- **Metadata**: annotation instance chứa category, threshold, mode, tags.
-- **Invocation data**: method, target, args, kiểu return, exception, thời gian bắt đầu, context của lời gọi.
+- **Metadata**: annotation instance containing category, threshold, mode, tags.
+- **Invocation data**: method, target, args, return type, exception, start time, call context.
 
-Đừng nhầm `@Observe(category="A")` với argument `category` do caller truyền khi chạy. Annotation là **metadata declaration**; args thuộc **lượt gọi runtime**.
+Do not confuse `@Observe(category="A")` with a `category` argument passed by a caller at runtime. The annotation is **declaration metadata**; `args` belong to the **runtime invocation**.
 
 Pseudocode:
 
@@ -656,103 +656,103 @@ advice around join point:
         recordDuration(config, monotonicClock() - started)
 ```
 
-Đây là **giả mã**; không có API chung tên `proceed` cho mọi công nghệ. Chỉ xét điểm advice thực sự được áp.
+This is **pseudocode**; there is no universal API named `proceed` across all technologies. It applies only where advice is actually attached.
 
-### 12.1. Threshold và đồng hồ
+### 12.1. Thresholds and Clocks
 
-Nếu annotation có `slowThresholdMs=250`, đo elapsed bằng nguồn **monotonic** phù hợp như `System.nanoTime()` để so khoảng thời lượng, thay vì lấy chênh lệch wall-clock có thể thay đổi do chỉnh thời gian.
+If an annotation specifies `slowThresholdMs=250`, measure elapsed time with a suitable **monotonic** source such as `System.nanoTime()` to compare durations, rather than subtracting wall-clock timestamps that can jump on clock adjustments.
 
-Chú ý overflow/đổi đơn vị, và chỉ kết luận “slow” nếu policy đã định nghĩa đo **method execution đồng bộ** hay **completion của future**. Với method trả `CompletableFuture`, return future không đồng nghĩa công việc đã xong.
+Watch for overflow/unit conversion, and only conclude "slow" according to whether policy defines measuring **synchronous method execution** or **future completion**. For methods returning `CompletableFuture`, returning the future does not mean the work is done.
 
-### 12.2. Exception contract
+### 12.2. Exception Contract
 
-Một aspect quan sát không nên dùng giá trị annotation để tùy tiện chuyển lỗi nghiệp vụ thành `null`. Nếu target ném lỗi, advice nên bảo toàn exception theo hợp đồng. Nếu logging backend ném lỗi, xử lý **riêng lỗi logging** theo chính sách của observer, không catch toàn bộ `proceed` rồi tuyên bố target thành công.
+An observation aspect should not use annotation values to arbitrarily turn business errors into `null`. If the target throws, advice should preserve the exception per contract. If the logging backend throws, handle **logging errors separately** under observer policy rather than catching all of `proceed` and declaring the target succeeded.
 
-### 12.3. Thứ tự nhiều advice
+### 12.3. Ordering Multiple Advices
 
-Một method có thể đồng thời mang annotation đo thời gian và annotation yêu cầu kiểm toán. Thứ tự ảnh hưởng:
+A method can carry both a timing annotation and an auditing requirement annotation. Ordering affects:
 
-- Thời lượng đo toàn chuỗi hay chỉ target?
-- Audit ghi attempt, return bình thường hay committed effect?
-- Retry có gọi target nhiều lần?
-- Authorization có chạy trước cache-hit short circuit?
-- Lỗi exporter có che lỗi target không?
+- Does duration measure the whole chain or just the target?
+- Does audit record attempt, normal return, or committed effect?
+- Does retry invoke the target multiple times?
+- Does authorization run before cache-hit short-circuiting?
+- Do exporter errors mask target errors?
 
-Annotation mô tả cấu hình; nó **không tự quyết định precedence**. Cần quy tắc phối hợp độc lập theo cơ chế AOP và test.
+Annotations describe configuration; they **do not determine precedence by themselves**. Independent composition rules per the AOP mechanism and tests are required.
 
-## 13. Tối ưu reflection và cache cấu hình
+## 13. Optimizing Reflection and Caching Configuration
 
-Mỗi lần invocation gọi `target.getClass().getMethod(...).getAnnotation(...)` có thể có overhead. Khi metadata của class ổn định, có thể cache một **resolved configuration** theo khóa đủ chính xác, ví dụ:
+Calling `target.getClass().getMethod(...).getAnnotation(...)` on every invocation can carry overhead. When class metadata is stable, you can cache a **resolved configuration** under a sufficiently exact key, for example:
 
 ```text
 (target runtime class, interface Method, annotation type)
     -> validated immutable configuration
 ```
 
-Đây là mô hình khóa cache; tùy thiết kế có thể cần cả class loader/biến thể generic/pointcut. Một `ConcurrentHashMap` có thể giúp thread safety, nhưng nó **có thể giữ mạnh key `Class`** và làm class loader khó được thu gom trong môi trường plugin/redeploy.
+This is a cache key model; depending on design, you may also need class loader/generic variants/pointcut. A `ConcurrentHashMap` helps with thread safety, yet it **can strongly retain `Class` keys** and hinder class loader garbage collection in plugin/redeploy environments.
 
-Cần chọn phương án phù hợp:
+Choose an appropriate approach:
 
-- Cache metadata theo `ClassValue` khi phù hợp để tránh một số kiểu retention.
-- Không cache bằng key chỉ là **tên method**, vì overload sẽ xung đột.
-- Có chiến lược cho **dynamic class loading/redefinition** nếu môi trường hỗ trợ.
-- Validation được làm trước khi đưa vào cache.
-- Phân biệt “không có annotation” với “annotation bị lỗi”.
-- Nếu annotation type thay đổi khi deploy, cache cũ không tự phản ánh artifact mới.
-- Dùng microbenchmark đáng tin để chứng minh reflection là bottleneck trước khi làm cache phức tạp.
+- Cache metadata using `ClassValue` where suitable to avoid some retention leaks.
+- Never key caches solely by **method name**, because overloads will collide.
+- Have a strategy for **dynamic class loading/redefinition** if supported by the environment.
+- Validate before inserting into the cache.
+- Distinguish "no annotation" from "invalid annotation."
+- If the annotation type changes on deploy, stale caches will not automatically reflect new artifacts.
+- Use reliable microbenchmarks to prove reflection is a bottleneck before building complex caches.
 
-**Không phải lúc nào cache cũng tốt hơn.** Với lưu lượng thấp, lookup đơn giản dễ hiểu và ít rủi ro hơn một registry sống lâu chứa hàng nghìn class loader.
+**Caching is not always better.** At low traffic, simple lookups are easier to understand and less risky than a long-lived registry pinning thousands of class loaders.
 
-## 14. Generic methods, bridge, default interface methods
+## 14. Generic Methods, Bridges, and Default Interface Methods
 
-Cần thận trọng khi method resolution không đơn giản:
+Be cautious when method resolution is non-trivial:
 
-### 14.1. Generic erasure và bridge methods
+### 14.1. Generic Erasure and Bridge Methods
 
-Một implementation của interface generic có thể khiến Java compiler tạo **bridge method** synthetic để duy trì polymorphism sau erasure. Một bộ quét metadata có thể thấy bridge và method implementation, trong khi annotation nằm ở declaration cụ thể khác.
+Implementing a generic interface can cause the Java compiler to generate synthetic **bridge methods** to preserve polymorphism after erasure. A metadata scanner might see both the bridge and implementation method, while the annotation sits on another specific declaration.
 
-Đừng mặc định `getMethods()` rồi lấy method đầu tiên cùng tên là đúng. Cần xét `Method.isBridge()`, `isSynthetic()`, parameter types, declaring class và các quy tắc của công cụ đang dùng.
+Do not assume calling `getMethods()` and taking the first method with a matching name is right. Check `Method.isBridge()`, `isSynthetic()`, parameter types, declaring class, and the rules of the tool in use.
 
-### 14.2. Default interface methods
+### 14.2. Default Interface Methods
 
-Một default method có body trên interface. Tùy trường hợp class không override, lời gọi có thể dùng implementation của interface. Resolver dựa trên `getMethod` có thể nhận một `Method` do interface khai báo chứ không phải “method viết tại target class”.
+A default method has a body on the interface. When a class does not override it, calls may execute the interface's implementation. A resolver using `getMethod` can receive a `Method` declared on the interface rather than "a method written in the target class."
 
-Quy tắc precedence vẫn phải đọc được annotation đúng declaration, không suy mọi `getMethod` đều trả method do class triển khai tự khai báo.
+Precedence rules must still read annotations from the right declaration, rather than assuming `getMethod` always returns a method declared directly by the implementing class.
 
-### 14.3. Method overrides
+### 14.3. Method Overrides
 
-Một method override trên subclass có thể mang annotation khác hoặc không mang annotation nào. Java method annotations thông thường không được kế thừa tự động theo mọi override. Nếu muốn fallback tới superclass method, phải tự định nghĩa điểm dừng và thứ tự tìm kiếm.
+An overriding method on a subclass may carry a different annotation or none at all. Standard Java method annotations are not automatically inherited across overrides. If falling back to a superclass method is desired, define stopping points and search order explicitly.
 
-Với nhiều interfaces kế thừa nhau, cũng phải chọn declaration có ý nghĩa. Nếu hai interface đặt cấu hình trái nhau, nên phát hiện conflict hơn là chọn âm thầm một nguồn có thứ tự không được công bố.
+With multiple inherited interfaces, choose the meaningful declaration as well. If two interfaces define conflicting configurations, detect the conflict rather than silently picking one based on undocumented iteration order.
 
-## 15. Module, access và class-loader
+## 15. Modules, Access, and Class Loaders
 
-Một runtime có Java Platform Module System (**JPMS**) có thể giới hạn access. `exports` cho phép truy cập public API ở biên module theo quy tắc; `opens` liên quan tới deep reflection. Hai cơ chế khác nhau.
+A runtime with the Java Platform Module System (**JPMS**) can restrict access. `exports` grants access to public APIs at module boundaries per rules; `opens` governs deep reflection. They are distinct mechanisms.
 
-Một annotation type hoặc target method không accessible từ module đang thực hiện lookup/invocation có thể tạo lỗi liên kết hoặc phản chiếu. `setAccessible(true)` không bảo đảm luôn thành công dưới module mạnh.
+An annotation type or target method inaccessible from the module performing lookup/invocation can cause linkage or reflection errors. `setAccessible(true)` is not guaranteed to succeed under strong encapsulation.
 
-Trong môi trường nhiều class loader, hai class có **cùng binary name** nhưng do những loader khác nhau định nghĩa có thể là hai runtime types khác nhau. Khi đó:
+In multi-class-loader environments, two classes with the **same binary name** defined by different loaders can be two distinct runtime types. Then:
 
 ```java
 method.getAnnotation(Observe.class)
 ```
 
-có thể không thấy annotation type người đọc mong đợi nếu `Observe.class` thuộc một loader/phiên bản khác. Không chỉ so tên annotation dạng chuỗi rồi cast tùy tiện sang kiểu trong loader khác.
+may not see the expected annotation type if `Observe.class` belongs to a different loader/version. Do not match annotation names purely as strings and arbitrarily cast to a type from another loader.
 
-Điểm kiểm chứng:
+Checks to verify:
 
-- Annotation type có được tải bằng loader đúng không?
-- Target class có được weaver/proxy xử lý đúng không?
-- Method `public` có thực sự accessible xuyên module?
-- Artifact có giữ runtime annotation trong bytecode không?
-- Có lẫn class đã weave và chưa weave không?
-- Cache metadata có làm giữ class loader cũ không?
+- Is the annotation type loaded by the right loader?
+- Is the target class properly processed by the weaver/proxy?
+- Is the `public` method genuinely accessible across modules?
+- Does the artifact retain runtime annotations in bytecode?
+- Are woven and unwoven classes mixed?
+- Does the metadata cache retain old class loaders?
 
-## 16. Đọc cấu hình từ annotation không phải cấu hình động từ xa
+## 16. Reading Configuration from Annotations Is Not Remote Dynamic Config
 
-Annotation thường được **đóng vào class file**. Muốn đổi `@Observe(category="billing")` thành `"warehouse"` ở một implementation đã biên dịch, thông thường phải **đổi mã/bytecode rồi build/deploy tương ứng**, trừ khi công cụ có cơ chế biến đổi đặc thù.
+Annotations are typically **baked into class files**. Changing `@Observe(category="billing")` to `"warehouse"` in a compiled implementation normally requires **changing code/bytecode and rebuilding/deploying**, unless the tool uses specialized transformation mechanisms.
 
-Một hệ quản trị cấu hình động có thể kết hợp metadata với giá trị từ nơi khác:
+A dynamic configuration manager can combine metadata with values from elsewhere:
 
 ```text
 Annotation declaration:
@@ -762,186 +762,186 @@ Runtime policy registry:
     invoice-tracing -> sampling = 10%, enabled = true
 ```
 
-Đây là sơ đồ kiến trúc, không phải Java. Trong mô hình này, annotation chỉ là **khóa lựa chọn chính sách**, còn giá trị động đến từ registry. Phải công bố thứ tự ưu tiên, version, lỗi không khả dụng và mức tin cậy. Không tự nói “đọc annotation trong advice” đồng nghĩa đọc giá trị mới nhất từ service cấu hình.
+This is an architectural diagram, not Java. In this model, the annotation is only a **policy selection key**, while dynamic values come from the registry. Document precedence, versioning, unavailability errors, and trust level. Do not equate "reading annotations in advice" with reading the latest values from a config service.
 
-Với cấu hình bảo mật quan trọng, dùng một service động còn cần xác thực, integrity, cache freshness và fallback fail-safe; annotation đơn lẻ không đảm bảo những điều đó.
+For critical security configurations, using a dynamic service also requires authentication, integrity, cache freshness, and fail-safe fallback; an annotation alone guarantees none of those.
 
-## 17. Lỗi thường gặp và cách nhận diện
+## 17. Common Mistakes and How to Spot Them
 
-| Sai lầm | Biểu hiện | Cách giải quyết |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Thiếu `@Retention(RUNTIME)` | `getAnnotation` trả null dù source có annotation | Đặt retention đúng khi cần reflection |
-| Dùng sai `@Target` | Annotation không gắn được nơi mong muốn | Định nghĩa METHOD/TYPE/PARAMETER phù hợp |
-| Chỉ đọc interface method | Bỏ mất cấu hình ở implementation | Resolve implementation và công bố precedence |
-| Chỉ đọc implementation method | Bỏ mất annotation ở interface | Fallback có chủ đích nếu hợp đồng cho phép |
-| Coi `@Inherited` áp cho overridden methods | Cấu hình bị thiếu | Lookup method hierarchy rõ ràng |
-| Coi meta-annotation tự được tìm đệ quy | `getAnnotation` trả null | Viết resolver/meta-lookup hoặc dùng công cụ đã xác minh |
-| Đọc repeatable annotation bằng một `getAnnotation` | Thiếu các lần khai báo | Dùng `getAnnotationsByType` và merge rule |
-| Chỉ so tên method | Lấy metadata sai overload | Dùng parameter types/signature |
-| Bỏ qua bridge/synthetic method | Nhìn nhầm declaration hoặc metadata | Xử lý resolver đúng ngữ nghĩa |
-| Không kiểm tra giá trị mặc định | Category trống, timeout âm, cardinality tăng | Validation ở build/startup/runtime |
-| Dùng `logReturn=true` với dữ liệu nhạy cảm | Rò dữ liệu trong log | Redaction, allowlist, policy review |
-| Annotation tùy ý tắt guard bắt buộc | Mất authorization/audit | Chính sách từ nguồn đáng tin, fail closed |
-| Bọc mọi `proceed` trong catch “logger offline” | Nuốt lỗi target | Catch riêng nguồn lỗi observer |
-| Coi proxy tự can thiệp self-invocation | Advice không chạy | Xác minh đường qua proxy/weaver |
-| Cache theo tên method | Metadata sai giữa overload/classes | Khóa cache đủ chính xác |
-| Cache class/Method trong global map vô hạn | Class-loader retention | Lifetime và eviction hoặc ClassValue |
-| Tin annotation tự là dynamic config | Đổi config runtime không có hiệu lực | Tách declaration và registry |
-| Không test deployment artifact | Runtime thiếu metadata/weaving | Kiểm tra đúng class file, loader và toolchain |
+| Missing `@Retention(RUNTIME)` | `getAnnotation` returns null despite source annotation | Set right retention when reflection is needed |
+| Wrong `@Target` | Annotation cannot be placed where desired | Define appropriate `METHOD`/`TYPE`/`PARAMETER` |
+| Reading only interface method | Loses configuration on implementation | Resolve implementation and publish precedence |
+| Reading only implementation method | Loses annotation on interface | Deliberate fallback if contract permits |
+| Treating `@Inherited` as applying to overridden methods | Configuration missing | Explicit method hierarchy lookup |
+| Treating meta-annotations as recursively discovered automatically | `getAnnotation` returns null | Write resolver/meta-lookup or use verified tool |
+| Reading repeatable annotations with a single `getAnnotation` | Misses repeated declarations | Use `getAnnotationsByType` and merge rule |
+| Matching only by method name | Gets metadata from wrong overload | Use parameter types/signature |
+| Ignoring bridge/synthetic methods | Reads wrong declaration or metadata | Handle resolver with exact semantics |
+| Not validating default/supplied values | Blank category, negative timeout, cardinality spike | Validate at build/startup/runtime |
+| Using `logReturn=true` with sensitive data | Data leaks in logs | Redaction, allowlists, policy review |
+| Annotation arbitrarily disables mandatory guard | Loss of authorization/audit | Policy from trusted source, fail closed |
+| Wrapping `proceed` in "logger offline" catch | Swallows target errors | Catch observer failures separately |
+| Assuming proxy auto-intercepts self-invocation | Advice does not run | Verify paths via proxy/weaver |
+| Caching by method name | Wrong metadata across overloads/classes | Sufficiently precise cache keys |
+| Caching `Class`/`Method` in unbounded global map | Class-loader retention leak | Lifetime and eviction or `ClassValue` |
+| Assuming annotations are dynamic config | Changing runtime config has no effect | Separate declarations and registry |
+| Not testing deployment artifact | Runtime missing metadata/weaving | Verify real class files, loaders, and toolchain |
 
-## 18. Ma trận kiểm thử advice đọc annotation
+## 18. Testing Matrix for Advice Reading Annotations
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Method có annotation RUNTIME ở implementation | Đọc đúng giá trị phần tử |
-| Method chỉ annotate ở interface | Fallback đúng khi chính sách yêu cầu |
-| Cả interface lẫn implementation annotate | Chọn precedence đã công bố |
-| Method không annotate | Không áp observer nếu đó là contract |
-| Method annotate với defaults | Giá trị default đúng |
-| Method có category rỗng | Báo lỗi cấu hình hoặc degrade theo policy |
-| Annotation thiếu RUNTIME retention | Reflection không thấy, không tự giả có |
-| Nhiều overload cùng tên | Không đọc nhầm annotation |
-| Override superclass annotation | Có/không fallback đúng theo quy tắc |
-| Repeatable annotations | Đọc và hợp nhất đúng tất cả lần gắn |
-| Meta-annotation | Chỉ đọc nếu resolver hỗ trợ đã định nghĩa |
-| Method có `logReturn=false` | Không ghi result trong advice |
-| Method có `logReturn=true` | Chỉ ghi result khi an toàn theo policy |
-| Target return bình thường | Giá trị không bị đổi bởi observer |
-| Target throw | Lỗi gốc không bị che |
-| Logger/exporter lỗi | Observer handling không nuốt target error |
-| Hai aspects cùng match | Precedence/nesting chính xác |
-| Proxy bypass | Direct target không tự kích hoạt advice |
-| Async method trả future | Phân biệt method return và future completion |
-| Multi-thread | Metadata cache/target state an toàn |
-| Class/module loader thay đổi | Lookup không giữ nhầm phiên bản |
-| Artifact sau weaving | Annotation/advice hiện diện ở build thực |
+| Method with `RUNTIME` annotation on implementation | Reads exact element values |
+| Method annotated only on interface | Falls back properly when policy requires |
+| Both interface and implementation annotated | Picks published precedence |
+| Unannotated method | Does not apply observer if contract specifies |
+| Method annotated with defaults | Exact default values used |
+| Method with blank category | Reports config error or degrades per policy |
+| Annotation missing `RUNTIME` retention | Reflection does not see it, does not fake presence |
+| Multiple overloads with same name | Does not misread annotation |
+| Overriding superclass annotation | Falls back or not per rules |
+| Repeatable annotations | Reads and merges all occurrences properly |
+| Meta-annotations | Read only if resolver supports defined rules |
+| Method with `logReturn=false` | Result not logged in advice |
+| Method with `logReturn=true` | Logs result only when policy-safe |
+| Target returns normally | Return value unaltered by observer |
+| Target throws | Original error not masked |
+| Logger/exporter fails | Observer error handling does not swallow target error |
+| Two aspects match | Accurate precedence/nesting |
+| Proxy bypass | Direct target does not trigger advice |
+| Async method returning future | Distinguishes method return from future completion |
+| Multi-threaded | Metadata cache/target state safe |
+| Class/module loader changes | Lookup does not hold stale version |
+| Post-weaving artifact | Annotations/advice present in real build |
 
-### 18.1. Test âm quan trọng không kém test dương
+### 18.1. Negative Tests Are as Important as Positive Tests
 
-Chỉ assert rằng method `save` có log chưa đủ. Cần assert rằng method `plain` **không** phát advice message, `fetch` **không** bị log result nếu annotation không cho phép, method khác với cùng tên nhưng chữ ký khác không bị chọn nhầm, và lỗi target vẫn đến đúng caller.
+Asserting only that `save` produces logs is insufficient. Assert that `plain` emits **no** advice messages, `fetch` does **not** log its result when the annotation forbids it, another method with the same name but different signature is not mismatched, and target errors still reach the caller intact.
 
-### 18.2. Test giá trị không phải chỉ test sự tồn tại
+### 18.2. Test Values, Not Just Existence
 
-Một test kiểu `assertNotNull(getAnnotation(...))` không chứng minh `category`, `tags`, `logReturn` đúng hoặc quy tắc implementation-first được tôn trọng. Hãy assert **giá trị từng element và hành vi advice sau khi dùng cấu hình đó**.
+A test like `assertNotNull(getAnnotation(...))` does not prove `category`, `tags`, `logReturn` are right or that implementation-first precedence is respected. Assert **individual element values and advice behavior using that configuration**.
 
-### 18.3. Test trên đường gọi thực tế
+### 18.3. Test on the Real Call Path
 
-Nếu dùng JDK proxy, test phải gọi **qua proxy**; nếu dùng weaver, test phải chạy trên **artifact đã được weave**. Cần thử đường gọi trực tiếp target và self-invocation để phát hiện phạm vi không được chặn. “Annotation tồn tại trong class file” và “advice thực sự chạy” là **hai sự thật riêng**.
+If using a JDK proxy, tests must call **through the proxy**; if using a weaver, tests must run on the **woven artifact**. Test direct target calls and self-invocation to discover unintercepted scopes. "Annotation exists in class file" and "advice actually runs" are **two separate facts**.
 
-## 19. Checklist thiết kế
+## 19. Design Checklist
 
-1. Annotation có **mục đích và owner** rõ không?
-2. `@Target` có đúng loại declaration advice cần xét không?
-3. `@Retention` đủ cho giai đoạn truy xuất (runtime hay build) không?
-4. Các annotation elements có kiểu, default và ràng buộc rõ không?
-5. Pointcut chọn theo **method/interface/implementation/type** nào?
-6. Resolver có quy tắc **precedence và fallback** công khai không?
-7. Có trường hợp nhiều interfaces hoặc method overrides conflict không?
-8. Có repeatable/meta/inherited annotation nào cần xử lý riêng không?
-9. Values có phải **đề nghị quan sát** hay **chính sách bắt buộc**?
-10. Advice có áp giới hạn dữ liệu nhạy cảm trước khi in args/result không?
-11. Lỗi của observer có được tách khỏi lỗi target không?
-12. Annotation có thể làm thay đổi retry/transaction/authorization ngoài ý muốn không?
-13. Lookup reflection/caching có đúng overload, class loader và module không?
-14. Có theo dõi phiên bản annotation/schema và binary compatibility không?
-15. Có test return/throw, method không annotate, override và direct-target bypass không?
-16. Có chạy test bằng toolchain/artifact **thật** thay vì chỉ bằng snippet đơn lẻ không?
+1. Does the annotation have a clear **purpose and owner**?
+2. Does `@Target` match the declaration kind advice inspects?
+3. Is `@Retention` sufficient for the retrieval stage (runtime or build)?
+4. Do annotation elements have clear types, defaults, and constraints?
+5. Which **method/interface/implementation/type** does the pointcut select?
+6. Does the resolver have published **precedence and fallback** rules?
+7. Are conflicting multiple interfaces or method overrides handled?
+8. Do repeatable/meta/inherited annotations need dedicated handling?
+9. Are values **observation hints** or **mandatory policies**?
+10. Does advice enforce sensitive-data limits before logging args/results?
+11. Are observer errors isolated from target errors?
+12. Can the annotation unintentionally alter retry/transaction/authorization?
+13. Are reflection lookup/caching accurate across overloads, class loaders, and modules?
+14. Are annotation/schema versioning and binary compatibility tracked?
+15. Are return/throw, unannotated methods, overrides, and direct-target bypass tested?
+16. Are tests run using the **real** toolchain/artifact rather than standalone snippets?
 
-## 20. Bài tập vận dụng và đáp án
+## 20. Applied Exercises and Answers
 
-### Bài 1 — Annotation không xuất hiện runtime
+### Exercise 1 — Annotation Missing at Runtime
 
-Một method có `@TraceRule` trong source nhưng `method.getAnnotation(TraceRule.class) == null`. Nguyên nhân đầu tiên cần kiểm tra?
+A method has `@TraceRule` in source, yet `method.getAnnotation(TraceRule.class) == null`. First cause to check?
 
-**Đáp án:** `@Retention(RetentionPolicy.RUNTIME)` của annotation type, rồi đến method declaration thực sự được phản chiếu. Mặc định retention CLASS không bảo đảm reflection runtime đọc được.
+**Answer:** `@Retention(RetentionPolicy.RUNTIME)` on the annotation type, then the exact `Method` declaration reflected upon. Default `CLASS` retention does not guarantee runtime reflection readability.
 
-### Bài 2 — Interface và implementation
+### Exercise 2 — Interface and Implementation
 
-`Gateway.save` ở interface có `@Observe(category="A")`, `GatewayImpl.save` có `@Observe(category="B")`. Theo contract implementation-first của ví dụ, category nào được dùng?
+`Gateway.save` on the interface has `@Observe(category="A")`, while `GatewayImpl.save` has `@Observe(category="B")`. Under the example's implementation-first contract, which category is used?
 
-**Đáp án:** `B`. Resolver ưu tiên method của implementation; chỉ khi không có annotation mới dùng interface. Đây là quyết định thiết kế, không phải quy tắc tự động của mọi AOP.
+**Answer:** `B`. The resolver prioritizes the implementation method; only when absent does it use the interface. This is a design decision, not an automatic rule of all AOP.
 
-### Bài 3 — Không có annotation
+### Exercise 3 — No Annotation
 
-Method không mang `@Observe` ở bất kỳ nơi nào được quy tắc lookup xét. Advice quan sát có nên in log không?
+A method carries no `@Observe` anywhere checked by lookup rules. Should observation advice print logs?
 
-**Đáp án:** Trong contract của ví dụ, không. Nó chuyển thẳng tới target. Nhưng nếu một chính sách bắt buộc phải áp mọi method nhạy cảm, **vắng annotation** không nên tự cho phép bypass.
+**Answer:** In the example's contract, no. It delegates straight to the target. However, if a mandatory policy must cover all sensitive methods, **absence of annotation** should not automatically allow bypass.
 
-### Bài 4 — Mặc định và cấu hình tường minh
+### Exercise 4 — Default vs Explicit Configuration
 
-`@Observe` có `logReturn() default false`. Có khác `@Observe(logReturn=false)` khi advice gọi `cfg.logReturn()` không?
+`@Observe` has `logReturn() default false`. Does it differ from `@Observe(logReturn=false)` when advice calls `cfg.logReturn()`?
 
-**Đáp án:** Không khác ở **giá trị đọc được**. Cả hai trả false. Nếu cần phân biệt intent “không chỉ định”, phải có contract bổ sung.
+**Answer:** Not in the **read value**. Both return `false`. If you need to distinguish "unspecified" intent, an additional contract is required.
 
-### Bài 5 — Method overrides
+### Exercise 5 — Method Overrides
 
-Interface method annotate, implementation method không. Vì sao `implementationMethod.getAnnotation(...)` có thể trả null?
+The interface method is annotated; the implementation method is not. Why can `implementationMethod.getAnnotation(...)` return `null`?
 
-**Đáp án:** Java method annotation không được tự kế thừa từ interface declaration sang implementation. Resolver cần fallback nếu policy cho phép.
+**Answer:** Java method annotations are not automatically inherited from interface declarations to implementations. The resolver needs a fallback if policy allows.
 
-### Bài 6 — Annotation lặp
+### Exercise 6 — Repeatable Annotations
 
-Method có hai `@Tag` repeatable. Tại sao chỉ gọi `getAnnotation(Tag.class)` có thể bỏ sót?
+A method has two repeatable `@Tag` annotations. Why can calling only `getAnnotation(Tag.class)` miss them?
 
-**Đáp án:** Vì nhiều annotation được biểu diễn qua repeatable/container semantics. Dùng `getAnnotationsByType(Tag.class)` nếu cần cả hai và quy định cách merge.
+**Answer:** Because multiple annotations are represented through repeatable/container semantics. Use `getAnnotationsByType(Tag.class)` when needing both and define how to merge them.
 
-### Bài 7 — An toàn log
+### Exercise 7 — Logging Safety
 
-Method trả một object chứa credential, annotation đặt `logReturn=true`. Có được in `result.toString()` ngay không?
+A method returns an object holding credentials, and the annotation sets `logReturn=true`. Should `result.toString()` be printed immediately?
 
-**Đáp án:** Không. Flag không thay thế kiểm soát dữ liệu. Cần giới hạn loại result, redaction và quy tắc log theo chính sách; có thể từ chối logging khi dữ liệu không an toàn.
+**Answer:** No. The flag does not replace data governance. Restrict result types, apply redaction, and obey logging policies; refuse logging when data is unsafe.
 
-### Bài 8 — Kiểu annotation và lỗi cấu hình
+### Exercise 8 — Annotation Types and Configuration Errors
 
-Method gắn `@Observe(category="")`. Vì sao compiler vẫn có thể chấp nhận nhưng advice nên báo lỗi?
+A method carries `@Observe(category="")`. Why does the compiler accept it while advice should report an error?
 
-**Đáp án:** Chuỗi rỗng vẫn là `String` hợp kiểu; ràng buộc “category không trống” là bất biến nghiệp vụ của annotation, cần validation riêng.
+**Answer:** An empty string is still a type-valid `String`; the constraint "non-blank category" is a business invariant of the annotation requiring dedicated validation.
 
-### Bài 9 — Java 17 demo
+### Exercise 9 — Java 17 Demo
 
-Vì sao `fetch("A1")` có dòng `ADVICE before read` nhưng không có `ADVICE return value:A1`?
+Why does `fetch("A1")` print `ADVICE before read` without `ADVICE return value:A1`?
 
-**Đáp án:** Interface có annotation category read, implementation không annotate nên fallback dùng interface. `logReturn()` mặc định false, nên advice không in result; caller vẫn nhận và in `CALL value:A1`.
+**Answer:** The interface carries `@Observe(category="read", ...)`; the implementation is unannotated, so fallback uses the interface. `logReturn()` defaults to `false`, so advice does not print the result; the caller still receives and prints `CALL value:A1`.
 
-### Bài 10 — Lỗi target
+### Exercise 10 — Target Error
 
-`reject("C3")` ném `IllegalArgumentException`. Vì sao caller nhận đúng ngoại lệ thay vì `InvocationTargetException`?
+`reject("C3")` throws `IllegalArgumentException`. Why does the caller receive that exact exception instead of `InvocationTargetException`?
 
-**Đáp án:** Helper gọi reflection bắt wrapper `InvocationTargetException` và ném `getCause()`, còn advice chỉ quan sát và rethrow. `finally` vẫn chạy.
+**Answer:** The reflection helper catches the `InvocationTargetException` wrapper and throws `getCause()`, while advice merely observes and rethrows. `finally` still runs.
 
-### Bài 11 — Meta-annotation
+### Exercise 11 — Meta-Annotation
 
-`@Critical` có `@Observe` gắn trên annotation type. Vì sao `method.getAnnotation(Observe.class)` không tự bảo đảm tìm được Observe?
+`@Critical` has `@Observe` placed on its annotation type. Why does `method.getAnnotation(Observe.class)` not automatically guarantee finding `Observe`?
 
-**Đáp án:** Reflection không có một quy tắc quét meta-annotation tùy ý nhiều tầng cho mọi use case. Cần thiết kế resolver hoặc dùng công cụ có semantics đã xác minh.
+**Answer:** Reflection has no arbitrary multi-level meta-annotation scanning rule for all use cases. You must design a resolver or use a tool with verified semantics.
 
-### Bài 12 — Nhiều interface cùng method
+### Exercise 12 — Multiple Interfaces with the Same Method
 
-Hai interfaces khai báo `save(String)` nhưng annotate khác nhau. Có nên coi handler biết chắc caller đã cast qua interface nào không?
+Two interfaces declare `save(String)` with different annotations. Should the handler assume it knows which interface the caller cast through?
 
-**Đáp án:** Không. JDK Proxy xử lý duplicate signatures theo quy tắc riêng; một handler không nên suy ý nghĩa caller từ cast. Phải định nghĩa một contract thống nhất hoặc phát hiện conflict.
+**Answer:** No. JDK Proxy handles duplicate signatures under its own rules; a handler must not infer caller intent from casts. Define a unified contract or detect conflicts.
 
-### Bài 13 — Cấu hình runtime
+### Exercise 13 — Runtime Configuration
 
-Bạn thay file YAML của ứng dụng nhưng `@Observe(category="old")` trong class file không đổi. Vì sao advice vẫn đọc `old`?
+You edit an application YAML file, yet `@Observe(category="old")` in the class file does not change. Why does advice still read `old`?
 
-**Đáp án:** Annotation đi cùng declaration đã biên dịch, không phải một liên kết tới file cấu hình từ xa. Nếu muốn dynamic policy, phải xây một nguồn runtime riêng và quy tắc merge/version.
+**Answer:** Annotations ship with the compiled declaration, not as a live link to a remote config file. For dynamic policies, build a separate runtime source and merge/versioning rules.
 
-### Bài 14 — Proxy bypass
+### Exercise 14 — Proxy Bypass
 
-Một lớp có annotation ở `save` nhưng caller giữ target gốc thay vì proxy. Annotation có đủ làm advice tự chạy không?
+A class has an annotation on `save`, yet callers hold the raw target instead of the proxy. Is the annotation enough to make advice run?
 
-**Đáp án:** Không. Annotation chỉ là metadata; cơ chế interception cần thực sự bao phủ đường gọi. Trong ví dụ JDK proxy, gọi trực tiếp target không chạy advice.
+**Answer:** No. Annotations are only metadata; an interception mechanism must actually cover the call path. In the JDK proxy example, calling the raw target directly skips advice.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Đọc annotation trong advice cần xác định đúng declaration, đúng retention và đúng hợp đồng sử dụng giá trị**, không chỉ gọi `getAnnotation` rồi tin kết quả.
-- **RUNTIME retention** quan trọng cho Java reflection; `@Target` phải phù hợp method/type/parameter thực sự được xem.
-- **Interface method khác implementation method**; annotations của chúng không tự được hợp nhất. Fallback/precedence phải được công bố và kiểm thử.
-- **`@Inherited` không tự truyền method annotations**; repeatable và meta-annotations cần APIs/quy tắc riêng.
-- **Giá trị annotation là metadata có kiểu**, không tự là dynamic config từ xa hay quyền bỏ qua một chính sách bảo mật.
-- **Advice có thể bind annotation bằng pointcut hoặc lookup bằng reflection** khi ngôn ngữ/công cụ cho phép; selection và resolution phải thống nhất.
-- **Không log kết quả nhạy cảm chỉ vì flag cho phép**; validation, data classification và failure contract là bắt buộc về mặt thiết kế.
-- Reflection caching cần khóa đủ chính xác, thread safety và quản lý class loader; không tối ưu quá sớm.
-- **Proxy/weaving coverage** quyết định advice có chạy hay không; annotation hiện diện trong class file không tự chứng minh join point đã được can thiệp.
-- Test **positive/negative, method variants, inheritance, return/throw, proxy bypass, metadata version và artifact runtime thật**.
+- **Reading annotations in advice requires pinpointing the right declaration, retention, and value-usage contract**, not just calling `getAnnotation` and trusting the output.
+- **`RUNTIME` retention** matters for Java reflection; `@Target` must match the method/type/parameter actually inspected.
+- **Interface methods differ from implementation methods**; their annotations are not merged automatically. Fallback/precedence must be published and tested.
+- **`@Inherited` does not automatically propagate method annotations**; repeatable and meta-annotations need dedicated APIs/rules.
+- **Annotation values are typed metadata**, not remote dynamic config or permission to bypass security policies.
+- **Advice can bind annotations via pointcuts or look them up via reflection** depending on language/tool capabilities; selection and resolution must align.
+- **Never log sensitive results merely because a flag enables it**; validation, data classification, and failure contracts are mandatory by design.
+- Reflection caching requires precise keys, thread safety, and class loader management; do not optimize prematurely.
+- **Proxy/weaving coverage** determines whether advice runs; an annotation present in a class file does not prove the join point is intercepted.
+- Test **positive/negative cases, method variants, inheritance, return/throw, proxy bypass, metadata versions, and real runtime artifacts**.

@@ -1,55 +1,55 @@
-# Tách trách nhiệm, che giấu thông tin và quản lý sự phụ thuộc
+# Separation of Concerns, Information Hiding, and Dependency Management
 
-Một chương trình có thể chạy đúng hôm nay nhưng rất khó sửa vào ngày mai. Khi một thay đổi nhỏ về quy tắc nghiệp vụ buộc lập trình viên sửa cả giao diện, truy vấn cơ sở dữ liệu và logic gửi thông báo, vấn đề thường nằm ở **ranh giới giữa các thành phần**.
+A program may run properly today yet become very hard to modify tomorrow. When a minor change to a business rule forces programmers to modify the user interface, database queries, and notification logic alike, the problem usually lies in the **boundaries between components**.
 
-Ba ý tưởng nền tảng giúp kiểm soát tình trạng đó:
+Three foundational ideas help control this situation:
 
-- **Tách trách nhiệm (separation of concerns):** chia hệ thống thành những phần đảm nhiệm các mối quan tâm khác nhau, để mỗi thay đổi có nơi xử lý tương đối rõ ràng.
-- **Che giấu thông tin (information hiding):** chỉ công bố những gì bên ngoài cần biết; giữ các quyết định triển khai có khả năng thay đổi ở phía sau một giao diện ổn định.
-- **Quản lý sự phụ thuộc (dependency management):** kiểm soát thành phần nào cần biết và gọi thành phần nào, đặc biệt là hướng phụ thuộc giữa quy tắc nghiệp vụ và công nghệ cụ thể.
+- **Separation of concerns:** dividing a system into parts responsible for distinct concerns, so each change has a relatively clear place to be handled.
+- **Information hiding:** publishing only what outsiders need to know; keeping implementation decisions likely to change behind a stable interface.
+- **Dependency management:** controlling which components must know about and call which others, especially the direction of dependencies between business rules and specific technologies.
 
-Ba nguyên tắc bổ trợ nhau: **tách trách nhiệm** xác định ranh giới, **che giấu thông tin** giúp ranh giới đó có ý nghĩa, còn **quản lý sự phụ thuộc** giữ cho các ranh giới không bị phá vỡ khi hệ thống phát triển. Đây là những khái niệm cơ bản trong khoa học máy tính và thiết kế phần mềm, từ một chương trình nhỏ đến hệ thống nhiều dịch vụ.
+These three principles reinforce one another: **separation of concerns** identifies boundaries, **information hiding** makes those boundaries meaningful, and **dependency management** keeps boundaries from breaking as the system grows. These are fundamental concepts in computer science and software design, from a small program to a multi-service system.
 
-## 1. Tại sao cấu trúc phần mềm ảnh hưởng đến chi phí thay đổi?
+## 1. Why does software structure affect the cost of change?
 
-Giả sử một ứng dụng bán hàng có chức năng tạo đơn. Khi nhận yêu cầu từ người dùng, chương trình phải kiểm tra dữ liệu, tính tổng tiền, lưu đơn hàng và trả kết quả qua HTTP. Nếu tất cả việc này nằm trong một hàm, hàm đó có thể ngắn ở phiên bản đầu tiên nhưng dần trở thành điểm phải sửa cho nhiều loại thay đổi:
+Consider an e-commerce application with an order-creation feature. Upon receiving a user request, the program must validate data, calculate the total amount, save the order, and return a result over HTTP. If all of this lives inside one function, that function may look short in the first version, but gradually becomes the edit target for many unrelated kinds of changes:
 
-| Yêu cầu mới | Phần kiến thức thực sự cần thay đổi |
+| New requirement | Piece of knowledge that actually needs changing |
 | --- | --- |
-| Thay JSON đầu vào hoặc mã HTTP trả về | Giao tiếp HTTP |
-| Thêm quy tắc giảm giá | Chính sách tính giá |
-| Chuyển từ SQLite sang PostgreSQL | Lưu trữ dữ liệu |
-| Thay cách sinh mã đơn | Cấp định danh |
-| Bổ sung kiểm tra quyền tạo đơn | Quy tắc phân quyền và lớp thực thi nghiệp vụ |
+| Change input JSON or HTTP response code | HTTP communication |
+| Add a discount rule | Pricing policy |
+| Migrate from SQLite to PostgreSQL | Data storage |
+| Change how order IDs are generated | Identifier generation |
+| Add order-creation permission checks | Authorization rules and business execution layer |
 
-Nếu mỗi yêu cầu đều bắt buộc sửa cùng một khối mã, các mối quan tâm đang bị trộn lẫn. Hệ quả thường thấy là khó kiểm thử riêng từng quy tắc, dễ gây lỗi dây chuyền và khó cho nhiều người làm việc độc lập.
+If every requirement forces edits to the same block of code, concerns are tangled together. Common consequences include difficulty testing individual rules in isolation, higher risk of cascading bugs, and difficulty for multiple people to work independently.
 
-Hai thuộc tính giúp đánh giá cấu trúc:
+Two properties help evaluate structure:
 
-- **Cohesion (độ kết dính):** những chức năng bên trong một thành phần liên quan chặt chẽ đến cùng một mục đích hay không. Một thành phần có độ kết dính cao thường dễ đặt tên, giải thích và thay đổi.
-- **Coupling (độ ghép nối):** một thành phần biết hoặc dựa vào bao nhiêu chi tiết của các thành phần khác. Ghép nối càng sâu vào chi tiết triển khai, thay đổi càng dễ lan rộng.
+- **Cohesion:** how closely related the functions inside a component are to the same purpose. A high-cohesion component is usually easy to name, explain, and modify.
+- **Coupling:** how many details of other components a component knows or relies on. The deeper the coupling into implementation details, the more widely changes tend to propagate.
 
-Mục tiêu thiết kế thường là **độ kết dính cao và mức ghép nối được kiểm soát**, không phải triệt tiêu mọi liên hệ. Các thành phần bắt buộc phải tương tác để tạo nên hành vi của hệ thống.
+The design goal is usually **high cohesion and controlled coupling**, not eliminating all connections. Components must interact to produce system behavior.
 
-## 2. Tách trách nhiệm: đặt mỗi quyết định vào đúng chỗ
+## 2. Separation of concerns: putting each decision in the right place
 
-### 2.1. Trách nhiệm là gì?
+### 2.1. What is a responsibility?
 
-Một *responsibility* là lý do mà một thành phần phải chịu trách nhiệm thực hiện hoặc lý do chính đáng khiến nó cần thay đổi. Ví dụ:
+A *responsibility* is a reason a component is accountable for doing work or a legitimate reason why it needs to change. For example:
 
-- Bộ điều khiển HTTP chuyển yêu cầu mạng thành dữ liệu đầu vào thích hợp và chuyển kết quả thành phản hồi.
-- Dịch vụ ca sử dụng điều phối quy trình tạo đơn.
-- Chính sách tính giá quyết định cách tính thành tiền.
-- Kho lưu trữ đơn hàng lưu và truy xuất đơn.
-- Thành phần gửi email xử lý cách giao tiếp với nhà cung cấp email.
+- The HTTP controller converts network requests into suitable input data and converts results into responses.
+- The use case service orchestrates the order creation workflow.
+- The pricing policy determines how line totals are calculated.
+- The order repository stores and retrieves orders.
+- The email sender component handles communication with the email provider.
 
-**Separation of concerns (SoC)** là nguyên tắc rộng: mỗi mối quan tâm có một vị trí tương đối độc lập trong thiết kế. **Single Responsibility Principle (SRP)** áp dụng tư tưởng này ở cấp lớp hoặc mô-đun: nên có một nhóm lý do thay đổi có liên quan chặt chẽ, thay vì gom nhiều trách nhiệm do các nhóm yêu cầu độc lập chi phối.
+**Separation of concerns (SoC)** is the broad principle: each concern has a relatively independent place in the design. The **Single Responsibility Principle (SRP)** applies this idea at the class or module level: there should be one closely related group of reasons to change, rather than bundling responsibilities governed by independent requirement groups.
 
-Một lớp có thể có nhiều phương thức mà vẫn thực hiện một trách nhiệm. Ngược lại, một hàm chỉ dài 15 dòng vẫn có thể trộn nhiều trách nhiệm.
+A class can have multiple methods and still fulfill a single responsibility. Conversely, a 15-line function can still mix multiple responsibilities.
 
-### 2.2. Ví dụ: bộ điều khiển làm quá nhiều việc
+### 2.2. Example: a controller doing too much
 
-Đoạn TypeScript dưới đây là ví dụ *cố ý thiết kế chưa tốt*; `db` là đối tượng truy vấn cơ sở dữ liệu giả định:
+The TypeScript snippet below is an example *intentionally poorly designed*; `db` is a hypothetical database query object:
 
 ```ts
 async function createOrderHttp(request: HttpRequest) {
@@ -75,52 +75,52 @@ async function createOrderHttp(request: HttpRequest) {
 }
 ```
 
-Hàm đang biết đồng thời về HTTP, cấu trúc dữ liệu nhập, cách tính tiền, sinh mã và SQL. Các chi tiết ấy không phải lúc nào cũng thay đổi cùng nhau.
+The function simultaneously knows about HTTP, input data structure, pricing logic, ID generation, and SQL. These details do not always change together.
 
-Cách tổ chức rõ ràng hơn là đặt bộ điều khiển ở ranh giới HTTP, bộ xử lý ca sử dụng ở lớp ứng dụng, quy tắc tính giá trong thành phần chính sách và mã SQL trong bộ thích ứng lưu trữ.
+A clearer organization places the controller at the HTTP boundary, the use case handler at the application layer, pricing rules in a policy component, and SQL code in a persistence adapter.
 
-### 2.3. Tách theo mối quan tâm, không chỉ tách theo số dòng
+### 2.3. Separate by concern, not merely by line count
 
-Việc chuyển một hàm dài thành năm hàm nhỏ **chưa chắc** đã tạo ra ranh giới tốt. Nếu năm hàm vẫn dùng chung một cấu trúc dữ liệu nội bộ dễ thay đổi hoặc cùng gọi trực tiếp SQL, chúng vẫn bị ghép nối mạnh.
+Turning one long function into five small functions **does not necessarily** create good boundaries. If those five functions still share a mutable internal data structure or all call SQL directly, they remain tightly coupled.
 
-Khi chọn nơi tách, hãy hỏi:
+When choosing where to split, ask:
 
-1. **Điều gì có thể thay đổi độc lập?** Ví dụ: công thức khuyến mãi và công nghệ lưu trữ.
-2. **Ai cần biết quyết định đó?** Bộ điều khiển HTTP không cần biết bảng cơ sở dữ liệu được đặt tên thế nào.
-3. **Đầu vào và đầu ra tối thiểu là gì?** Một chính sách tính giá có thể nhận các dòng hàng hợp lệ và trả tổng tiền.
-4. **Có bất biến nào phải bảo vệ?** Đơn đã thanh toán không được quay về trạng thái nháp tùy ý.
-5. **Tách ra có làm đường đi của chương trình dễ hiểu hơn không?** Quá nhiều lớp trung gian cũng có chi phí.
+1. **What can change independently?** Example: promotional formulas and storage technology.
+2. **Who needs to know that decision?** The HTTP controller does not need to know how database tables are named.
+3. **What are the minimal inputs and outputs?** A pricing policy can take valid order lines and return a total amount.
+4. **Are there invariants to protect?** A paid order must not arbitrarily revert to draft state.
+5. **Does splitting make program flow easier to follow?** Too many intermediate layers also carry a cost.
 
-### 2.4. Các cấp độ tách trách nhiệm
+### 2.4. Levels of separating concerns
 
-| Cấp độ | Ví dụ ranh giới | Vấn đề giải quyết |
+| Level | Example boundary | Problem solved |
 | --- | --- | --- |
-| Hàm | `calculateTotal` và `validateOrder` | Giữ từng phép biến đổi có mục đích rõ |
-| Lớp hoặc mô-đun | `PricingPolicy` và `OrderRepository` | Cô lập quy tắc tính giá khỏi lưu trữ |
-| Gói hoặc thư mục | `orders/domain`, `orders/application`, `orders/infrastructure` | Thể hiện hướng phụ thuộc và quyền sở hữu mã |
-| Tiến trình hoặc dịch vụ | Dịch vụ đặt hàng và dịch vụ thông báo | Tách triển khai, vận hành khi thật sự cần |
+| Function | `calculateTotal` and `validateOrder` | Keeps each transformation clearly purposed |
+| Class or module | `PricingPolicy` and `OrderRepository` | Isolates pricing rules from storage |
+| Package or directory | `orders/domain`, `orders/application`, `orders/infrastructure` | Expresses dependency direction and code ownership |
+| Process or service | Order service and notification service | Separates deployment and operations when genuinely needed |
 
-Không có quy tắc rằng mỗi mối quan tâm phải trở thành một microservice. Trong nhiều trường hợp, tách thành các mô-đun của **một ứng dụng duy nhất** đơn giản và đáng tin cậy hơn.
+There is no rule that every concern must become a microservice. In many cases, separating into modules of **a single application** is simpler and more reliable.
 
-## 3. Che giấu thông tin: bảo vệ ranh giới trước thay đổi
+## 3. Information hiding: protecting boundaries against change
 
-### 3.1. Che giấu điều gì?
+### 3.1. What should be hidden?
 
-*Information hiding* là tư tưởng thiết kế mô-đun quanh những **quyết định có thể thay đổi** và giấu chúng khỏi người dùng mô-đun. Những quyết định thường cần giấu gồm:
+*Information hiding* is the idea of designing modules around **decisions likely to change** and hiding them from module users. Decisions that typically need hiding include:
 
-- Cấu trúc bảng và câu SQL cụ thể.
-- Thuật toán sắp xếp, tìm kiếm, tính chiết khấu.
-- Cấu trúc dữ liệu nội bộ: mảng, bản đồ băm, hàng đợi.
-- Cách quản lý bộ nhớ đệm, thử lại yêu cầu mạng hoặc phân trang.
-- Chi tiết của một thư viện hay dịch vụ bên thứ ba.
+- Specific table structures and SQL queries.
+- Sorting, searching, and discount calculation algorithms.
+- Internal data structures: arrays, hash maps, queues.
+- How caching, network retries, or pagination are managed.
+- Details of a third-party library or external service.
 
-Bên ngoài mô-đun chỉ nên thấy **hợp đồng (contract)** cần thiết: thao tác nào được hỗ trợ, dữ liệu hợp lệ, kết quả, lỗi và cam kết hành vi.
+Outside the module, only the necessary **contract** should be visible: which operations are supported, valid inputs, results, errors, and behavioral commitments.
 
-**Đóng gói (encapsulation)** là cơ chế nhóm trạng thái và hành vi vào một đơn vị, đồng thời kiểm soát khả năng truy cập, chẳng hạn `private` trong TypeScript/Java. **Che giấu thông tin** là mục tiêu thiết kế rộng hơn: giấu quyết định để tránh làm các thành phần khác lệ thuộc vào quyết định đó. Có `private` nhưng vẫn trả ra cấu trúc nội bộ có thể sửa trực tiếp thì ranh giới vẫn yếu.
+**Encapsulation** is the mechanism of grouping state and behavior into a unit while controlling access visibility, such as `private` in TypeScript/Java. **Information hiding** is the broader design goal: hiding decisions so other components do not become dependent on them. Having `private` fields while still returning mutable internal structures leaves the boundary weak.
 
-### 3.2. Ví dụ: bảo vệ bất biến của kho hàng
+### 3.2. Example: protecting an inventory invariant
 
-Giả sử số lượng tồn kho không được âm. Nếu bất kỳ đoạn mã nào cũng có thể sửa trực tiếp một bản đồ tồn kho, bất biến này rất dễ bị phá vỡ.
+Suppose stock quantity must never be negative. If any piece of code can directly mutate an inventory map, this invariant is easily broken.
 
 ```ts
 class Inventory {
@@ -154,86 +154,86 @@ class Inventory {
 }
 ```
 
-Người sử dụng chỉ gọi `reserve`, `addStock` hoặc `getAvailable`. Họ không cần biết tồn kho đang được cất trong `Map`, cơ sở dữ liệu hay một cấu trúc khác.
+Consumers only call `reserve`, `addStock`, or `getAvailable`. They do not need to know whether stock is held in a `Map`, a database, or another structure.
 
-Ví dụ này minh họa bất biến **trong một đối tượng và một luồng thực thi**. Với nhiều yêu cầu đặt hàng đồng thời, cần thêm cơ chế nguyên tử ở nơi lưu trữ như giao dịch, khóa hoặc cập nhật có điều kiện. Dùng `private` tự nó không ngăn được hai tiến trình cùng đặt quá số lượng còn lại.
+This example illustrates an invariant **within a single object and a single execution thread**. For multiple concurrent order requests, atomic mechanisms at the storage layer—such as transactions, locks, or conditional updates—are needed. Using `private` alone does not prevent two processes from overselling remaining stock.
 
-### 3.3. Giao diện công khai nên nhỏ và mang ý nghĩa nghiệp vụ
+### 3.3. Public interfaces should be small and business-meaningful
 
-So sánh hai giao diện của kho đơn hàng:
+Compare two interfaces for an order store:
 
 ```ts
-// Phơi bày quyết định lưu trữ cho bên gọi:
+// Exposes storage decisions to callers:
 interface LeakyOrderStore {
   runSql(query: string, params: unknown[]): Promise<unknown>;
 }
 
-// Nêu năng lực mà bên gọi thực sự cần:
+// Expresses capabilities callers actually need:
 interface OrderRepository {
   save(order: Order): Promise<void>;
   findById(id: string): Promise<Order | null>;
 }
 ```
 
-Ở phiên bản đầu, mọi bên gọi có thể viết SQL và bị ảnh hưởng khi đổi cơ sở dữ liệu hoặc cấu trúc bảng. Ở phiên bản sau, thay đổi nằm trong lớp triển khai `OrderRepository` miễn là hợp đồng vẫn được giữ.
+In the first version, any caller can write SQL and is impacted when the database or table schema changes. In the second version, changes stay inside the `OrderRepository` implementation as long as the contract holds.
 
-Không nên làm hợp đồng quá rộng. Nếu một ca sử dụng chỉ cần `save`, có thể tách ra một giao diện ghi chuyên biệt. Tuy vậy, chia giao diện thành nhiều mảnh siêu nhỏ chỉ để đạt tiêu chí hình thức có thể làm mã khó theo dõi hơn.
+Do not make contracts overly broad. If a use case only needs `save`, a dedicated write interface can be separated. However, splitting interfaces into dozens of tiny fragments solely for formal criteria can make code harder to trace.
 
-**Một giao diện ổn định là giao diện ổn định về ý nghĩa**, không chỉ ổn định về tên. Thay đổi từ “tổng tiền đã gồm thuế” sang “tổng tiền chưa gồm thuế” có thể phá vỡ hợp đồng ngay cả khi kiểu dữ liệu và chữ ký hàm giữ nguyên.
+**A stable interface is stable in meaning**, not just in name. Changing from "tax-inclusive total" to "tax-exclusive total" can break the contract even when data types and function signatures stay unchanged.
 
-### 3.4. Đừng để dữ liệu nội bộ thoát ra ngoài
+### 3.4. Do not let internal data leak out
 
-Một mô-đun có thể vô tình để lộ thông tin dù không xuất phương thức SQL. Ví dụ, trả về tham chiếu trực tiếp đến mảng hoặc đối tượng có thể sửa khiến bên gọi thay đổi trạng thái mà không đi qua bước kiểm tra. Có thể dùng bản sao, kiểu chỉ đọc ở mức biên dịch, đối tượng giá trị bất biến hoặc phương thức nghiệp vụ để giới hạn quyền sửa.
+A module can accidentally leak information even without exposing SQL methods. For example, returning a direct reference to a mutable array or object lets callers alter state without passing through validation. Copies, compile-time read-only types, immutable value objects, or domain methods can be used to restrict mutation rights.
 
-Lưu ý: `readonly` của TypeScript chủ yếu là ràng buộc của hệ thống kiểu khi biên dịch; nó không tự tạo tính bất biến sâu ở thời gian chạy.
+Note: TypeScript's `readonly` is primarily a compile-time type-system constraint; it does not automatically create deep immutability at runtime.
 
-## 4. Quản lý sự phụ thuộc: ai phải biết ai?
+## 4. Dependency management: who must know whom?
 
-### 4.1. Phụ thuộc là một quan hệ cần thiết nhưng có chi phí
+### 4.1. Dependency is a necessary relationship with a cost
 
-Thành phần A phụ thuộc vào B nếu A phải biết B để biên dịch, xây dựng hoặc chạy đúng. Có nhiều dạng phụ thuộc:
+Component A depends on B if A must know about B to compile, build, or run properly. There are multiple forms of dependency:
 
-- **Phụ thuộc mã nguồn:** A import lớp, hàm hoặc kiểu từ B.
-- **Phụ thuộc lúc chạy:** A cần một đối tượng, cơ sở dữ liệu hay dịch vụ mạng để hoàn thành thao tác.
-- **Phụ thuộc dữ liệu:** A dựa vào cấu trúc hay ý nghĩa của dữ liệu B cung cấp.
-- **Phụ thuộc thứ tự:** A chỉ hoạt động nếu B đã khởi tạo hoặc thực hiện bước trước.
+- **Source-code dependency:** A imports classes, functions, or types from B.
+- **Runtime dependency:** A needs an object, database, or network service to complete an operation.
+- **Data dependency:** A relies on the structure or meaning of data provided by B.
+- **Ordering dependency:** A only works if B has already initialized or executed a prior step.
 
-Không phải mọi phụ thuộc đều xấu. Vấn đề là **phụ thuộc vào đúng mức trừu tượng và theo hướng có thể kiểm soát**.
+Not all dependencies are bad. The issue is **depending on the right level of abstraction and in a controllable direction**.
 
-Đối với ứng dụng nghiệp vụ, quy tắc cốt lõi thường thay đổi vì yêu cầu kinh doanh; thư viện HTTP, driver SQL hay nhà cung cấp email thay đổi vì công nghệ. Để quy tắc nghiệp vụ phụ thuộc trực tiếp vào từng công nghệ khiến phần cốt lõi phải sửa theo các lựa chọn bên ngoài.
+For business applications, core rules usually change due to business requirements; HTTP libraries, SQL drivers, or email providers change due to technology. Letting business rules depend directly on each technology forces the core to be edited for external choices.
 
-### 4.2. Đảo ngược phụ thuộc (Dependency Inversion Principle)
+### 4.2. Dependency Inversion Principle
 
-Nguyên tắc đảo ngược phụ thuộc (DIP) có hai ý chính:
+The Dependency Inversion Principle (DIP) has two main ideas:
 
-1. Mô-đun chính sách cấp cao không nên phụ thuộc trực tiếp vào mô-đun triển khai cấp thấp; cả hai phụ thuộc vào những trừu tượng thích hợp.
-2. Trừu tượng không nên bị chi phối bởi chi tiết triển khai; chi tiết triển khai tuân theo hợp đồng trừu tượng.
+1. High-level policy modules should not depend directly on low-level implementation modules; both should depend on appropriate abstractions.
+2. Abstractions should not be dictated by implementation details; implementation details should conform to abstract contracts.
 
-Ví dụ, `PlaceOrder` chỉ biết `OrderRepository`; lớp `SqlOrderRepository` sẽ thực hiện hợp đồng đó bằng SQL.
+For example, `PlaceOrder` knows only `OrderRepository`; the `SqlOrderRepository` class implements that contract using SQL.
 
 ```mermaid
 flowchart TD
-    HTTP["HTTP Controller"] --> UC["PlaceOrder (ca sử dụng)"]
-    UC --> PRICE["PricingPolicy (hợp đồng)"]
-    UC --> REPO["OrderRepository (hợp đồng)"]
-    RULE["StandardPricing (triển khai)"] -. "thực hiện" .-> PRICE
-    SQL["SqlOrderRepository (triển khai)"] -. "thực hiện" .-> REPO
-    SQL --> DB[("Cơ sở dữ liệu")]
+    HTTP["HTTP Controller"] --> UC["PlaceOrder (use case)"]
+    UC --> PRICE["PricingPolicy (contract)"]
+    UC --> REPO["OrderRepository (contract)"]
+    RULE["StandardPricing (implementation)"] -. "implements" .-> PRICE
+    SQL["SqlOrderRepository (implementation)"] -. "implements" .-> REPO
+    SQL --> DB[("Database")]
 ```
 
-Mũi tên liền biểu diễn thành phần dùng hợp đồng; mũi tên nét đứt biểu diễn thành phần thực hiện hợp đồng. Mặc dù lúc chạy `PlaceOrder` sẽ dùng một kho SQL cụ thể, mã nghiệp vụ không cần import lớp SQL ấy. Nơi khởi tạo ứng dụng có trách nhiệm nối chúng với nhau.
+Solid arrows represent components using a contract; dashed arrows represent components implementing a contract. Although at runtime `PlaceOrder` uses a concrete SQL repository, the business code does not need to import that SQL class. The application startup location (composition root) is responsible for wiring them together.
 
-### 4.3. Dependency injection không đồng nghĩa với DIP
+### 4.3. Dependency injection is not synonymous with DIP
 
-**Dependency injection (DI)** là kỹ thuật cung cấp đối tượng phụ thuộc từ bên ngoài, thường qua hàm tạo, thay vì để đối tượng tự tạo phụ thuộc trong mã của mình.
+**Dependency injection (DI)** is the technique of supplying dependencies from the outside, typically through a constructor, rather than letting an object instantiate its own dependencies inside its code.
 
 ```ts
-// Phụ thuộc cứng vào một triển khai cụ thể:
+// Hard-coded dependency on a concrete implementation:
 class TightOrderService {
   private readonly repo = new SqlOrderRepository(/* ... */);
 }
 
-// Phụ thuộc được truyền từ ngoài:
+// Dependencies passed in from outside:
 class PlaceOrder {
   constructor(
     private readonly repo: OrderRepository,
@@ -243,31 +243,31 @@ class PlaceOrder {
 }
 ```
 
-DI giúp thay thế đối tượng trong kiểm thử và trong lúc cấu hình ứng dụng. DIP trả lời câu hỏi sâu hơn: **mã nguồn nên phụ thuộc theo hướng nào và vào hợp đồng do ai định nghĩa?** Ta có thể dùng DI nhưng vẫn ghép chặt nếu tham số hàm tạo là lớp driver cụ thể. Ngược lại, không nhất thiết dùng một thư viện DI để thực hiện DIP; truyền tham số thủ công là đủ trong nhiều ứng dụng.
+DI makes it easy to swap objects in tests and when configuring the application. DIP answers a deeper question: **in which direction should source code depend, and on contracts defined by whom?** You can use DI and still have tight coupling if constructor parameters are concrete driver classes. Conversely, you do not necessarily need a DI framework to practice DIP; passing arguments manually is sufficient in many applications.
 
-### 4.4. Tránh phụ thuộc vòng tròn
+### 4.4. Avoid circular dependencies
 
-Nếu mô-đun `orders` import `payments` và `payments` cũng import ngược `orders`, việc thay đổi, kiểm thử và khởi tạo có thể khó kiểm soát.
+If the `orders` module imports `payments` and `payments` also imports `orders` back, modifying, testing, and initializing them can become difficult to control.
 
 ```text
-Phụ thuộc vòng:
+Circular dependency:
 orders ---> payments
    ^           |
    |-----------|
 
-Sau khi xem lại trách nhiệm:
+After reviewing responsibilities:
 checkout ---> orders
     |
     +---------> payments
 ```
 
-Một mô-đun điều phối cấp cao (`checkout`) có thể gọi hai năng lực độc lập. Một hướng khác là phát sự kiện hoặc định nghĩa hợp đồng ở nơi thích hợp. Chọn cách nào phụ thuộc vào yêu cầu đồng bộ, tính nhất quán và độ phức tạp chấp nhận được. Đừng thêm hàng đợi thông điệp chỉ để xử lý một vòng phụ thuộc trong mã khi việc chuyển trách nhiệm là đủ.
+A higher-level orchestrating module (`checkout`) can call two independent capabilities. Another approach is emitting events or defining a contract in an appropriate place. Which option to choose depends on synchronization needs, consistency, and acceptable complexity. Do not introduce a message queue solely to resolve a code dependency cycle when shifting responsibilities is enough.
 
-## 5. Ví dụ xuyên suốt: thiết kế chức năng tạo đơn hàng
+## 5. Running example: designing order creation
 
-Ví dụ sau dùng TypeScript và số tiền đồng Việt Nam dưới dạng số nguyên `VND` để dễ quan sát. Các đoạn mã mô tả **lõi của ca sử dụng**; tầng HTTP, cách nạp giá từ danh mục sản phẩm, việc sinh định danh và kết nối cơ sở dữ liệu sẽ được nối ở rìa ứng dụng.
+The following example uses TypeScript and integer Vietnamese Dong (`VND`) amounts for easy inspection. The code snippets illustrate **the core of the use case**; the HTTP layer, fetching prices from the product catalog, identifier generation, and database connection are wired at the edges of the application.
 
-### 5.1. Định nghĩa các hợp đồng ở ranh giới nghiệp vụ
+### 5.1. Defining contracts at the business boundary
 
 ```ts
 type OrderLine = {
@@ -295,11 +295,11 @@ interface IdGenerator {
 }
 ```
 
-`PricingPolicy` nói *cần tính tổng tiền*; `OrderRepository` nói *cần lưu đơn*; `IdGenerator` nói *cần lấy mã đơn*. Chúng không buộc ca sử dụng biết thuật toán giảm giá, tên bảng SQL hoặc cách tạo UUID.
+`PricingPolicy` states *need to calculate total*; `OrderRepository` states *need to save an order*; `IdGenerator` states *need to get an order ID*. They do not force the use case to know discount algorithms, SQL table names, or how UUIDs are generated.
 
-Ở hệ thống thật, `unitPriceVnd` phải do phía máy chủ lấy từ nguồn giá đáng tin cậy. **Không tin giá do trình duyệt gửi lên**, vì người dùng có thể thay đổi nội dung yêu cầu. Đây là yêu cầu về ranh giới tin cậy bên cạnh yêu cầu tổ chức mã.
+In a real system, `unitPriceVnd` must be retrieved server-side from a trusted pricing source. **Do not trust prices sent by the browser**, because users can alter request payloads. This is a trust-boundary requirement alongside code organization requirements.
 
-### 5.2. Ca sử dụng chỉ điều phối hành vi cần thiết
+### 5.2. The use case orchestrates only necessary behavior
 
 ```ts
 class PlaceOrder {
@@ -343,17 +343,17 @@ class PlaceOrder {
 }
 ```
 
-Ở đây:
+Here:
 
-- `PlaceOrder` quyết định **trình tự** tạo đơn, kiểm tra tiền điều kiện và lưu kết quả.
-- `PricingPolicy` chịu trách nhiệm **cách tính tiền**.
-- `OrderRepository` chịu trách nhiệm **cách lưu**.
-- `IdGenerator` chịu trách nhiệm **cách tạo mã**.
-- Bộ điều khiển HTTP, nếu có, chỉ chuyển đổi dữ liệu và lỗi ở biên giao tiếp.
+- `PlaceOrder` decides the **sequence** of creating an order, checking preconditions, and saving the result.
+- `PricingPolicy` is responsible for **how pricing is calculated**.
+- `OrderRepository` is responsible for **how orders are saved**.
+- `IdGenerator` is responsible for **how IDs are generated**.
+- The HTTP controller, if present, only converts data and errors at the communication boundary.
 
-Việc sao chép các dòng hàng giúp tránh giữ nguyên tham chiếu đến đối tượng đầu vào có thể bị sửa bên ngoài. Đối với dữ liệu phức tạp hơn, cần xem xét đối tượng giá trị bất biến hoặc cơ chế sao chép phù hợp.
+Copying the order lines avoids holding references to input objects that could be mutated externally. For more complex data, consider immutable value objects or appropriate copying mechanisms.
 
-### 5.3. Triển khai cụ thể có thể thay mà không sửa ca sử dụng
+### 5.3. Concrete implementations can be swapped without editing the use case
 
 ```ts
 class StandardPricing implements PricingPolicy {
@@ -391,7 +391,7 @@ class SequentialIds implements IdGenerator {
   }
 }
 
-// Composition root: nơi nối các triển khai khi khởi tạo.
+// Composition root: where implementations are wired together at startup.
 const repo = new InMemoryOrderRepository();
 const service = new PlaceOrder(
   repo,
@@ -400,13 +400,13 @@ const service = new PlaceOrder(
 );
 ```
 
-`InMemoryOrderRepository` phù hợp cho ví dụ hoặc kiểm thử, **không có tính bền vững sau khi tiến trình kết thúc**. Trong sản phẩm thật, có thể thay bằng `SqlOrderRepository` triển khai cùng hợp đồng, xử lý transaction và lỗi lưu trữ thích hợp. `SequentialIds` cũng chỉ để minh họa; định danh đa tiến trình phải bảo đảm tính duy nhất theo yêu cầu hệ thống.
+`InMemoryOrderRepository` is suitable for examples or testing, and **has no durability after the process exits**. In a real product, it can be replaced with `SqlOrderRepository` implementing the same contract, handling transactions and appropriate storage errors. `SequentialIds` is also purely illustrative; multi-process identifiers must guarantee uniqueness according to system requirements.
 
-Một hạn chế thiết kế có chủ ý: ví dụ tách thao tác lưu qua hợp đồng nhưng chưa giải quyết bảo đảm không trùng mã, cập nhật tồn kho đồng thời, thanh toán hay giao dịch phân tán. Những vấn đề này cần cơ chế riêng ở tầng dữ liệu và trong quy trình nghiệp vụ.
+An intentional design limitation: the example separates the save operation via a contract, but does not yet address duplicate-ID prevention, concurrent inventory updates, payment, or distributed transactions. Those concerns require dedicated mechanisms at the data layer and within the business workflow.
 
-### 5.4. Kiểm thử độc lập phần chính sách
+### 5.4. Testing policy independently
 
-Bởi ca sử dụng nhận các phụ thuộc qua hàm tạo, có thể kiểm thử nó mà không cần chạy máy chủ HTTP hay cơ sở dữ liệu thật:
+Because the use case receives its dependencies via its constructor, it can be tested without running an HTTP server or a real database:
 
 ```ts
 let savedOrder: Order | undefined;
@@ -439,102 +439,101 @@ console.assert(result.totalVnd === 125_000);
 console.assert(savedOrder?.id === "ORD-TEST");
 ```
 
-Đây là kiểm thử minh họa cho đường đi thành công; cần thêm tình huống đầu vào không hợp lệ và lỗi lưu dữ liệu. `console.assert` chỉ in chẩn đoán khi điều kiện sai, nên trong dự án thật hãy sử dụng bộ kiểm thử có assertion ném lỗi và báo kết quả rõ ràng. Đồng thời phải có **kiểm thử tích hợp** với bộ lưu trữ SQL thật để xác nhận rằng triển khai tuân thủ hợp đồng; chỉ dùng fake không phát hiện được sai khác về transaction, schema hay ràng buộc duy nhất.
+This is an illustrative test for the success path; invalid input scenarios and data-save failure cases need to be added. `console.assert` only prints diagnostics when a condition fails, so in real projects use a test runner with assertions that throw errors and report results clearly. At the same time, **integration tests** against real SQL storage are required to confirm that the implementation obeys the contract; using fakes alone cannot detect discrepancies in transactions, schemas, or unique constraints.
 
-## 6. Điều gì xảy ra khi yêu cầu thay đổi?
+## 6. What happens when requirements change?
 
-Một thiết kế tốt thể hiện giá trị rõ nhất khi xuất hiện thay đổi:
+A good design shows its value most clearly when changes arrive:
 
-| Thay đổi | Nơi sửa dự kiến | Thành phần ít bị ảnh hưởng |
+| Change | Expected edit location | Components minimally affected |
 | --- | --- | --- |
-| Thêm chương trình giảm giá | Triển khai `PricingPolicy` hoặc chính sách liên quan | HTTP, kho đơn |
-| Chuyển cơ sở dữ liệu | Triển khai `OrderRepository` và cấu hình | Ca sử dụng, chính sách giá |
-| Đổi định dạng phản hồi REST | Bộ điều khiển/bộ ánh xạ DTO | Chính sách giá, kho đơn |
-| Đổi cách sinh mã | Triển khai `IdGenerator` | Ca sử dụng, chính sách giá |
-| Thay quy tắc xác thực quyền đặt hàng | Chính sách phân quyền và nơi gọi chính sách | Driver SQL, cơ chế sinh mã |
+| Add a discount promotion | `PricingPolicy` implementation or related policy | HTTP, order repository |
+| Switch databases | `OrderRepository` implementation and configuration | Use case, pricing policy |
+| Change REST response format | Controller / DTO mapper | Pricing policy, order repository |
+| Change ID generation scheme | `IdGenerator` implementation | Use case, pricing policy |
+| Change order authorization rules | Authorization policy and policy call site | SQL driver, ID generation mechanism |
 
-Các hàng này là **mục tiêu thiết kế**, không phải bảo đảm tuyệt đối. Nếu thay đổi nghiệp vụ thực sự làm đổi ý nghĩa hợp đồng, nhiều thành phần cần thay đổi là điều hợp lý. Không nên giữ nguyên giao diện cũ bằng mọi giá nếu nó trở nên sai lệch hoặc gây hiểu nhầm.
+These rows are **design goals**, not absolute guarantees. If a business change genuinely alters the meaning of a contract, needing to update multiple components is reasonable. Do not keep an old interface unchanged at all costs if it becomes inaccurate or misleading.
 
-## 7. Những phụ thuộc phức tạp vẫn cần xử lý riêng
+## 7. Complex dependencies still need dedicated handling
 
-### 7.1. Giao dịch và tác dụng phụ
+### 7.1. Transactions and side effects
 
-Tách thành các mô-đun không tự bảo đảm tính nguyên tử. Nếu ca sử dụng vừa ghi đơn vào cơ sở dữ liệu, vừa gọi cổng thanh toán và gửi email, có thể xảy ra tình huống đã thu tiền nhưng lưu đơn thất bại, hoặc email gửi đi rồi giao dịch cơ sở dữ liệu bị rollback.
+Splitting into modules does not automatically guarantee atomicity. If a use case writes an order to the database, calls a payment gateway, and sends an email, situations can occur where payment is collected yet saving the order fails, or the email is sent and then the database transaction rolls back.
 
-Cần phân biệt:
+It is important to distinguish:
 
-- Những thay đổi cùng một cơ sở dữ liệu có thể đưa vào **giao dịch** phù hợp.
-- Tác dụng phụ sang dịch vụ khác cần thiết kế **idempotency**, xử lý thử lại, sự kiện bền vững hoặc cơ chế **transactional outbox** tùy yêu cầu.
-- Khi cần nhất quán theo nhiều bước dài, có thể dùng quy trình bù trừ như **saga**, đi kèm trạng thái và lỗi rõ ràng.
+- Changes within the same database can be placed in an appropriate **transaction**.
+- Side effects to other services require designing **idempotency**, retry handling, durable events, or a **transactional outbox** mechanism depending on requirements.
+- When consistency across multiple long-running steps is needed, compensating workflows like **sagas** can be used, accompanied by explicit states and error handling.
 
-Ranh giới mô-đun giúp xác định nơi sở hữu từng quyết định. Cơ chế nhất quán mới là thứ bảo vệ dữ liệu khi nhiều thành phần cùng tham gia.
+Module boundaries identify who owns each decision. Consistency mechanisms are what protect data when multiple components participate.
 
-### 7.2. Các mối quan tâm xuyên suốt
+### 7.2. Cross-cutting concerns
 
-Ghi log, đo lường, xác thực và kiểm soát truy cập thường xuất hiện ở nhiều phần hệ thống. Không nhất thiết sao chép mọi đoạn xử lý vào từng ca sử dụng:
+Logging, metrics, authentication, and access control often appear across many parts of a system. It is not necessary to copy every handling snippet into every use case:
 
-- Middleware hoặc adapter thích hợp cho các công việc chung ở biên HTTP, như đọc token hay ghi thời lượng xử lý.
-- Quy tắc **ai được phép thực hiện hành động nghiệp vụ nào** nên được thực thi ở ranh giới đáng tin cậy phù hợp, thường ở tầng ứng dụng hoặc miền nghiệp vụ, để không bị bỏ qua khi có một đầu vào khác ngoài HTTP.
-- Bộ đo lường và log nên có giao diện rõ, tránh khiến logic cốt lõi phụ thuộc vào thư viện quan sát cụ thể.
+- Middleware or adapters are suitable for common tasks at the HTTP boundary, such as reading tokens or recording processing latency.
+- Rules about **who is permitted to perform which business action** should be enforced at an appropriate trusted boundary, typically at the application or business domain layer, so they are not bypassed when an entry point other than HTTP exists.
+- Metrics and loggers should have clear interfaces, avoiding coupling core logic to a specific observability library.
 
-### 7.3. Độ ổn định của hợp đồng
+### 7.3. Contract stability
 
-Không phải cứ dùng interface là đã cách ly thay đổi. Nếu giao diện `OrderRepository` nhận trực tiếp `SqlRow`, ca sử dụng vẫn phụ thuộc vào mô hình lưu trữ. Nếu một API trả về cả trường nội bộ không cần thiết, bên gọi sẽ dần sử dụng chúng, khiến việc bỏ trường khó khăn.
+Merely using an interface does not automatically isolate changes. If the `OrderRepository` interface directly takes a `SqlRow`, the use case still depends on the storage model. If an API returns unnecessary internal fields, callers will gradually rely on them, making field removal difficult.
 
-Hãy xem giao diện như một lời hứa về **hành vi**, **dữ liệu** và **lỗi**. Khi sửa nó, kiểm tra người tiêu thụ hợp đồng và kiểm thử tương thích.
+Treat an interface as a promise about **behavior**, **data**, and **errors**. When modifying it, check contract consumers and run compatibility tests.
 
-## 8. Sai lầm thường gặp và cách điều chỉnh
+## 8. Common mistakes and how to adjust
 
-| Sai lầm | Vì sao gây hại | Cách điều chỉnh |
+| Mistake | Why it is harmful | How to adjust |
 | --- | --- | --- |
-| Một lớp vừa nhận HTTP, tính giá, lưu SQL, gửi email | Nhiều lý do thay đổi cùng tập trung | Tách adapter, ca sử dụng, chính sách và bộ tích hợp |
-| Chia thành hàng chục lớp chỉ chuyển tiếp một phương thức | Tăng số nơi cần đọc mà không thêm ranh giới có ích | Chỉ tạo lớp khi có trách nhiệm hoặc quyết định cần cô lập |
-| Lạm dụng interface cho mọi lớp | Tăng chi phí điều hướng, tên và cấu hình | Dùng trừu tượng nơi có nhu cầu thay thế hoặc bảo vệ một ranh giới |
-| Cho nơi gọi sửa trực tiếp trạng thái của đối tượng | Dễ phá vỡ bất biến | Cung cấp phương thức diễn đạt thao tác nghiệp vụ |
-| Đưa SQL, HTTP request hoặc đối tượng framework vào lõi nghiệp vụ | Làm lõi phụ thuộc vào công nghệ | Chuyển đổi sang kiểu dữ liệu thích hợp tại biên |
-| Hai mô-đun import lẫn nhau | Khó thay đổi, khởi tạo và kiểm thử | Xem lại trách nhiệm điều phối hoặc tách hợp đồng dùng chung |
-| Kiểm thử toàn bộ chỉ qua HTTP + database | Chậm, khó xác định lỗi ở đâu | Kết hợp kiểm thử đơn vị cho chính sách với kiểm thử tích hợp ở ranh giới |
-| Mỗi tính năng thành một microservice | Tăng chi phí mạng, vận hành và nhất quán | Bắt đầu bằng mô-đun rõ ràng, tách tiến trình khi có lý do thực tế |
+| One class handles HTTP, pricing, SQL, and sending email | Multiple reasons to change are concentrated together | Separate adapters, use cases, policies, and integrators |
+| Splitting into dozens of classes that only forward one method | Increases files to read without adding useful boundaries | Create classes only when there is a responsibility or decision to isolate |
+| Overusing interfaces for every class | Increases navigation, naming, and configuration overhead | Use abstractions where substitution is needed or to protect a boundary |
+| Allowing callers to directly mutate an object's state | Easily breaks invariants | Provide methods expressing business operations |
+| Bringing SQL, HTTP requests, or framework objects into business core | Couples core logic to technology | Convert to appropriate data types at boundaries |
+| Two modules import each other | Hard to change, initialize, and test | Review orchestration responsibilities or extract shared contracts |
+| Testing everything only through HTTP + database | Slow, hard to pinpoint where errors occur | Combine unit tests for policies with integration tests at boundaries |
+| Turning every feature into a microservice | Increases network, operational, and consistency costs | Start with clear modules; split processes when practical reasons exist |
 
-Có lúc thiết kế đơn giản nhất chỉ là hai hàm trong cùng một tệp. Ranh giới là công cụ để kiểm soát thay đổi, không phải mục tiêu để tối đa hóa số lớp hay số giao diện.
+Sometimes the simplest design is just two functions in the same file. Boundaries are a tool to manage change, not a goal to maximize the count of classes or interfaces.
 
-## 9. Quy trình thực hành khi thiết kế hoặc cải tiến mã
+## 9. Practical workflow when designing or refactoring code
 
-**Bước 1 – Liệt kê các hành vi và thay đổi có thể xảy ra.** Với ví dụ đơn hàng: kiểm tra đầu vào, tính giá, lưu dữ liệu, điều phối thanh toán, trình bày phản hồi. Đánh dấu hành vi nào cùng thuộc một chính sách.
+**Step 1 – List behaviors and likely changes.** For the order example: input validation, pricing, data persistence, payment orchestration, response formatting. Mark which behaviors belong to the same policy.
 
-**Bước 2 – Xác định phần ổn định và phần dễ đổi.** Quy tắc “đơn cần có ít nhất một dòng hàng” khác với quyết định “lưu bằng PostgreSQL”. Phần cốt lõi chỉ nên biết các năng lực kỹ thuật nó cần.
+**Step 2 – Identify stable parts and volatile parts.** The rule "an order must have at least one line item" differs from the decision "store using PostgreSQL." The core should know only the technical capabilities it needs.
 
-**Bước 3 – Định nghĩa hợp đồng từ góc nhìn bên sử dụng.** Thay vì thiết kế một lớp SQL rồi buộc mọi bên gọi tuân theo, hãy hỏi ca sử dụng cần thao tác nào: `save(order)`, `findById(id)` hay `reserveStock(sku, quantity)`.
+**Step 3 – Define contracts from the consumer's perspective.** Instead of designing an SQL class and forcing all callers to conform, ask what operations the use case needs: `save(order)`, `findById(id)`, or `reserveStock(sku, quantity)`.
 
-**Bước 4 – Chọn hướng phụ thuộc.** Quy tắc nghiệp vụ gọi hợp đồng; adapter triển khai hợp đồng. Nơi khởi tạo ứng dụng ghép triển khai cụ thể với ca sử dụng.
+**Step 4 – Choose dependency direction.** Business rules call contracts; adapters implement contracts. The application startup location wires concrete implementations to use cases.
 
-**Bước 5 – Bảo vệ bất biến và dữ liệu.** Không công bố cấu trúc trạng thái nội bộ nếu bên ngoài không cần. Kiểm tra cả việc sửa đối tượng qua tham chiếu và việc cập nhật đồng thời ở nhiều tiến trình.
+**Step 5 – Protect invariants and data.** Do not expose internal state structures if outsiders do not need them. Check both mutating objects via references and concurrent updates across multiple processes.
 
-**Bước 6 – Kiểm thử theo ranh giới.** Kiểm thử chính sách tính tiền riêng, kiểm thử ca sử dụng bằng fake và kiểm thử việc lưu thật bằng tích hợp. Dùng tình huống lỗi để kiểm chứng hợp đồng.
+**Step 6 – Test by boundary.** Test pricing policies in isolation, test use cases with fakes, and test real persistence with integration tests. Use failure scenarios to verify contracts.
 
-**Bước 7 – Đánh giá sau một thay đổi thực tế.** Nếu sửa chính sách giá vẫn phải chỉnh nhiều lớp HTTP hay SQL, xem lại nơi đặt trách nhiệm hoặc kiểu dữ liệu bị lộ. Nếu phải đi qua quá nhiều lớp chuyển tiếp, cân nhắc gộp lại.
+**Step 7 – Evaluate after a real change.** If changing a pricing policy still requires editing multiple HTTP or SQL classes, review where responsibilities live or which data types are leaking. If you have to trace through too many pass-through layers, consider merging them.
 
-## 10. Bài tập tự luyện
+## 10. Practice exercises
 
-**Bài 1 – Tìm mối quan tâm bị trộn.** Một hàm `registerUser` vừa kiểm tra email, băm mật khẩu, thực thi SQL, gửi email chào mừng và trả mã HTTP. Hãy phân nhóm trách nhiệm và chỉ ra nhóm nào thay đổi khi đổi nhà cung cấp email.
+**Exercise 1 – Find mixed concerns.** A `registerUser` function validates email, hashes the password, executes SQL, sends a welcome email, and returns an HTTP status code. Group the responsibilities and point out which group changes when switching email providers.
 
-*Gợi ý:* xác thực dữ liệu và quy tắc tài khoản thuộc ứng dụng/miền, lưu trữ thuộc repository, gửi email thuộc adapter, phản hồi thuộc HTTP. Đổi nhà cung cấp chỉ nên chủ yếu tác động adapter email cùng cấu hình và kiểm thử tích hợp tương ứng.
+*Hint:* input validation and account rules belong to application/domain, storage belongs to repository, sending email belongs to an adapter, and responses belong to HTTP. Switching providers should primarily affect the email adapter along with its configuration and corresponding integration tests.
 
-**Bài 2 – Tìm chi tiết bị lộ.** Một giao diện `CustomerRepository` có phương thức `runSql(text: string)` và mọi dịch vụ nghiệp vụ tự viết câu truy vấn. Điều gì xảy ra nếu đổi tên bảng? Hãy đề xuất hai phương thức theo ý nghĩa nghiệp vụ.
+**Exercise 2 – Find leaked details.** A `CustomerRepository` interface has a `runSql(text: string)` method, and all business services write their own queries. What happens if a table is renamed? Propose two methods with business-level intent.
 
-*Gợi ý:* đổi tên bảng có thể lan sang nhiều dịch vụ. Những phương thức như `findById(id)` và `save(customer)` giữ SQL ở phía sau hợp đồng.
+*Hint:* renaming a table can ripple across many services. Methods like `findById(id)` and `save(customer)` keep SQL behind the contract.
 
-**Bài 3 – Điều chỉnh hướng phụ thuộc.** `OrderService` khởi tạo trực tiếp `PostgresOrderRepository` trong hàm tạo. Hãy đổi thiết kế để có thể dùng fake repository trong kiểm thử. Vì sao chỉ chuyển câu lệnh `new` sang một hàm khác trong cùng `OrderService` chưa giải quyết triệt để ghép nối?
+**Exercise 3 – Adjust dependency direction.** `OrderService` directly instantiates `PostgresOrderRepository` in its constructor. Change the design so a fake repository can be used in tests. Why does merely moving the `new` statement into another method inside `OrderService` fail to fully resolve the coupling?
 
-*Gợi ý:* truyền `OrderRepository` qua hàm tạo và lắp `PostgresOrderRepository` ở nơi khởi tạo ứng dụng. Nếu `OrderService` vẫn import lớp PostgreSQL thì chính sách cấp cao vẫn biết chi tiết công nghệ.
+*Hint:* pass `OrderRepository` through the constructor and wire `PostgresOrderRepository` at application startup. If `OrderService` still imports the PostgreSQL class, high-level policy still knows about technology details.
 
-## 11. Ghi nhớ cốt lõi
+## 11. Core takeaways
 
-Khi xem xét một mô-đun, hãy tự đặt ba câu hỏi:
+When reviewing a module, ask yourself three questions:
 
-1. **Trách nhiệm:** mô-đun này phải thay đổi vì những loại yêu cầu nào?
-2. **Thông tin:** quyết định nội bộ nào đang bị lộ qua API hoặc dữ liệu trả về?
-3. **Phụ thuộc:** nếu thay một thư viện, thuật toán hoặc cơ sở dữ liệu, có bao nhiêu mô-đun khác buộc phải sửa?
+1. **Responsibility:** what kinds of requirements cause this module to change?
+2. **Information:** what internal decisions are leaking through the API or returned data?
+3. **Dependencies:** if a library, algorithm, or database is replaced, how many other modules must be modified?
 
-Một cấu trúc tốt không loại bỏ hoàn toàn việc sửa nhiều tệp. Nó giúp những thay đổi thường gặp diễn ra ở **đúng nơi**, giữ bất biến được bảo vệ và giúp người phát triển hiểu được hệ thống qua những hợp đồng nhỏ, có ý nghĩa. Đó là nền tảng để tiếp tục học về thiết kế hướng đối tượng, kiến trúc phân lớp, kiểm thử phần mềm, hệ thống phân tán và khả năng bảo trì lâu dài.
-
+A good structure does not completely eliminate multi-file edits. It ensures common changes happen in the **right places**, keeps invariants protected, and helps developers understand the system through small, meaningful contracts. That is the foundation for continuing to study object-oriented design, layered architecture, software testing, distributed systems, and long-term maintainability.

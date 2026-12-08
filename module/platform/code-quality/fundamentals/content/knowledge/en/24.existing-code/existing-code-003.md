@@ -1,117 +1,117 @@
-# Xác định vùng rủi ro theo lỗi và nhu cầu thay đổi thực tế
+# Identifying Risk Areas by Defects and Actual Change Needs
 
-> **Chương:** Mã hiện hữu  
-> **Học phần:** CODE_QUALITY_FUNDAMENTALS — Hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Existing Code  
+> **Module:** CODE_QUALITY_FUNDAMENTALS — Understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-Trong một hệ thống đã vận hành nhiều năm, không phải mọi phần mã đều có mức rủi ro như nhau. Một module ít thay đổi, có hợp đồng ổn định và được kiểm thử tốt có thể ít cần can thiệp. Một luồng khác thường xuyên phát sinh lỗi, liên tục được sửa vì yêu cầu nghiệp vụ, phụ thuộc vào nhiều dịch vụ và có ít kiểm thử lại có thể là nơi dễ gây sự cố nhất.
+In a system that has been operating for many years, not all parts of the code carry the same level of risk. A module that rarely changes, has a stable contract, and is well tested may need little intervention. Another flow that frequently produces defects, is constantly modified for business requirements, depends on multiple services, and has few tests may be the most incident-prone area.
 
-Khi nhận một yêu cầu thay đổi trong mã hiện hữu, câu hỏi hữu ích không chỉ là **“file nào cần sửa?”** mà còn là **“vùng nào có thể bị ảnh hưởng, rủi ro nào đã có bằng chứng, và thay đổi nào thực sự cần thiết?”**. Nếu chỉ nhìn diff, ta có thể bỏ sót caller hoặc dữ liệu liên quan. Nếu chỉ nhìn code smell hay số dòng, ta có thể dành công sức refactor một vùng ít rủi ro trong khi luồng đang gây lỗi cho người dùng vẫn chưa được kiểm tra.
+When receiving a change request in existing code, the useful question is not only **"Which file needs editing?"** but also **"Which areas might be affected, what risks have evidence, and what change is actually necessary?"** Looking only at the diff risks missing callers or related data. Looking only at code smells or line counts risks spending effort refactoring a low-risk area while the flow causing user failures remains unverified.
 
-**Xác định vùng rủi ro theo lỗi và nhu cầu thay đổi thực tế** là cách đánh giá mã hiện hữu dựa trên những gì đã xảy ra, những gì người dùng hoặc nghiệp vụ cần thay đổi, và đường tác động của thay đổi đó. Cách tiếp cận này giúp ưu tiên điều tra và kiểm thử đúng chỗ, giảm sửa lan man, đồng thời giữ khả năng bảo trì của hệ thống.
+**Identifying risk areas by defects and actual change needs** is a way of evaluating existing code based on what has already happened, what users or the business need changed, and the impact path of that change. This approach helps focus investigation and testing in the right places, reduces sprawling edits, and preserves system maintainability.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thu thập bằng chứng về lỗi, sự cố, yêu cầu thay đổi và lịch sử sửa mã.
-- Xác định vùng rủi ro theo tác động nghiệp vụ, tần suất thay đổi, độ phức tạp và khả năng kiểm chứng.
-- Lần theo caller, dữ liệu, dependency và tác dụng phụ vượt ra ngoài file được sửa.
-- Phân biệt **code hotspot**, **risk hotspot** và **vùng có nhu cầu thay đổi thực tế**.
-- Chọn mức kiểm tra phù hợp trước khi sửa mã hiện hữu.
-- Lập kế hoạch thay đổi nhỏ có bằng chứng, có phạm vi và có cách xác minh sau sửa.
+- Collect evidence on defects, incidents, change requests, and code modification history.
+- Identify risk areas by business impact, change frequency, complexity, and verifiability.
+- Trace callers, data, dependencies, and side effects beyond the modified file.
+- Distinguish **code hotspots**, **risk hotspots**, and **areas with actual change needs**.
+- Select an appropriate level of verification before modifying existing code.
+- Plan small changes backed by evidence, clear scope, and post-edit verification.
 
-## 1. Bắt đầu từ vấn đề đã xảy ra và thay đổi đang cần
+## 1. Start from Problems That Happened and Changes Needed Now
 
-Một hệ thống cũ có thể chứa hàng nghìn lớp, hàng trăm module và nhiều năm lịch sử. Không thể đọc toàn bộ mã trước mỗi thay đổi. Cũng không nên chọn vùng cần cải thiện chỉ vì một lớp dài hoặc có nhiều cảnh báo.
+A legacy system can contain thousands of classes, hundreds of modules, and years of history. You cannot read all the code before every change. Nor should you pick areas to improve simply because a class is long or has many warnings.
 
-Hãy bắt đầu từ hai nguồn thông tin:
+Start from two sources of information:
 
-1. **Lỗi và sự cố đã xảy ra:** bug report, incident, dữ liệu hỗ trợ khách hàng, log lỗi, rollback, lỗi kiểm thử và những bản sửa trước đây.
-2. **Nhu cầu thay đổi thực tế:** issue, yêu cầu nghiệp vụ, thay đổi API, quy định, tích hợp mới, thay đổi vận hành hoặc nhu cầu giảm chi phí.
+1. **Defects and incidents that occurred:** bug reports, incidents, customer support data, error logs, rollbacks, test failures, and previous fixes.
+2. **Actual change needs:** issues, business requests, API changes, regulations, new integrations, operational changes, or cost-reduction needs.
 
-Hai nguồn này trả lời những câu hỏi khác nhau:
+These two sources answer different questions:
 
-| Nguồn | Câu hỏi | Điều có thể học được |
+| Source | Question | What Can Be Learned |
 | --- | --- | --- |
-| Bug/incident | Điều gì đã sai, ở đường nào và gây hậu quả gì? | Vùng có lỗi đã được quan sát, điều kiện kích hoạt và lỗ hổng kiểm soát |
-| Yêu cầu thay đổi | Điều gì cần đổi, ai sử dụng và khi nào? | Vùng mã sẽ được chạm tới, hành vi cần giữ và các ràng buộc mới |
-| Lịch sử commit | Những file nào thường đổi cùng nhau và vì lý do gì? | Dấu hiệu phụ thuộc thay đổi, điểm nóng bảo trì |
-| Test và kết quả build | Những hành vi nào đang được kiểm tra? | Khoảng trống bằng chứng và mức tự tin trước khi sửa |
-| Dữ liệu vận hành | Luồng nào thường dùng, lỗi hoặc tải tập trung ở đâu? | Mức phơi nhiễm và tác động thực tế |
+| Bugs/incidents | What went wrong, on which path, and with what impact? | Areas with observed failures, trigger conditions, and control gaps |
+| Change requests | What needs to change, who uses it, and when? | Code areas to be touched, behaviors to preserve, and new constraints |
+| Commit history | Which files often change together and why? | Signals of change coupling and maintenance hotspots |
+| Tests and build results | Which behaviors are currently checked? | Evidence gaps and confidence level before editing |
+| Operational data | Which paths are used most, and where do errors or load concentrate? | Exposure level and actual impact |
 
-**Một vùng có nhiều lỗi trong quá khứ cần được chú ý**, nhưng không có nghĩa mọi lỗi mới đều xuất phát từ đó. **Một vùng ít lỗi cũng không mặc nhiên an toàn**, nếu nó kiểm soát tiền, quyền truy cập hoặc dữ liệu quan trọng mà thiếu kiểm thử.
+**An area with many past bugs needs attention**, though not every new bug originates there. **An area with few past bugs is not automatically safe**, if it controls money, access permissions, or critical data while lacking tests.
 
-## 2. Phân biệt code hotspot, risk hotspot và change hotspot
+## 2. Distinguish Code Hotspots, Risk Hotspots, and Change Hotspots
 
-Ba khái niệm có liên quan nhưng không đồng nhất:
+Three related but distinct concepts:
 
-- **Code hotspot:** phần mã được sửa thường xuyên hoặc tập trung nhiều thay đổi.
-- **Risk hotspot:** phần mã có khả năng tạo hậu quả lớn hoặc đã có bằng chứng lỗi đáng kể.
-- **Change hotspot:** phần mã thường xuyên chịu tác động từ những yêu cầu thay đổi nghiệp vụ hoặc kỹ thuật.
+- **Code hotspot:** code that is edited frequently or concentrates many changes.
+- **Risk hotspot:** code capable of causing severe consequences or having significant evidence of defects.
+- **Change hotspot:** code frequently impacted by business or technical change requests.
 
 ```mermaid
 flowchart TD
-    A["Mã hiện hữu"] --> B["Lịch sử thay đổi"]
-    A --> C["Lỗi và sự cố"]
-    A --> D["Nhu cầu thay đổi"]
+    A["Existing code"] --> B["Change history"]
+    A --> C["Defects and incidents"]
+    A --> D["Change needs"]
     B --> E["Code hotspot"]
     C --> F["Risk hotspot"]
     D --> G["Change hotspot"]
-    E --> H["Ưu tiên điều tra theo ngữ cảnh"]
+    E --> H["Prioritize investigation by context"]
     F --> H
     G --> H
 ```
 
-Một lớp có thể là cả ba loại. Ví dụ, dịch vụ thanh toán thường xuyên thay đổi vì sản phẩm mới, từng gây lỗi hoàn tiền và nằm trên đường xử lý tiền của khách hàng.
+A single class can be all three. For example, a payment service may change often for new products, have caused refund bugs in the past, and sit directly on the customer money-handling path.
 
-Một lớp khác có thể là code hotspot nhưng không phải risk hotspot rõ rệt: một file cấu hình được cập nhật mỗi lần thêm endpoint. Ngược lại, một đoạn migration hiếm khi sửa nhưng nếu chạy sai có thể làm mất dữ liệu — nó có mức rủi ro cao dù tần suất thay đổi thấp.
+Another class can be a code hotspot without being a clear risk hotspot: a configuration file updated every time an endpoint is added. Conversely, a migration script may rarely be edited yet cause data loss if run incorrectly — it carries high risk despite low edit frequency.
 
-**Không dùng tần suất commit làm đại diện cho rủi ro.** Nó chỉ là một tín hiệu để đặt câu hỏi tiếp theo.
+**Do not use commit frequency as a proxy for risk.** It is only a signal for asking the next question.
 
-## 3. Xây dựng bức tranh rủi ro từ nhiều loại bằng chứng
+## 3. Build a Risk Picture from Multiple Kinds of Evidence
 
-Một vùng rủi ro nên được xác định bằng nhiều tín hiệu thay vì một con số duy nhất.
+A risk area should be identified from multiple signals rather than a single number.
 
-| Tín hiệu | Câu hỏi cần đặt | Ý nghĩa |
+| Signal | Question to Ask | Meaning |
 | --- | --- | --- |
-| Lỗi lặp lại | Cùng loại lỗi có quay lại ở một luồng không? | Có thể tồn tại nguyên nhân gốc hoặc thiếu regression test |
-| Mức ảnh hưởng | Lỗi tác động tới tiền, quyền, dữ liệu hay khả năng hoạt động? | Giúp xác định hậu quả |
-| Tần suất thay đổi | Vùng mã có thường xuyên bị sửa không? | Có thể phản ánh áp lực thay đổi hoặc cấu trúc khó sửa |
-| Độ phức tạp | Có nhiều nhánh, trạng thái hoặc luồng lỗi khó theo dõi? | Tăng chi phí hiểu và khả năng bỏ sót đường đi |
-| Phụ thuộc | Có nhiều caller, hệ thống ngoài hoặc thành phần dùng chung? | Tăng blast radius khi thay đổi |
-| Kiểm thử | Các đường quan trọng có test đáng tin không? | Cho biết khả năng phát hiện regression |
-| Dữ liệu vận hành | Có lưu lượng, lỗi hoặc khiếu nại tập trung ở đây? | Cho biết mức phơi nhiễm thực tế |
-| Thay đổi sắp tới | Yêu cầu mới có chạm vùng này hoặc hợp đồng liên quan? | Cho biết nhu cầu điều tra hiện tại |
-| Khả năng phục hồi | Có rollback, audit, đối soát hoặc retry an toàn? | Giúp hiểu mức độ kiểm soát hậu quả |
+| Recurring defects | Does the same kind of bug keep returning on a flow? | Possible root cause or missing regression tests |
+| Impact severity | Does a failure affect money, permissions, data, or availability? | Helps determine consequences |
+| Change frequency | Is this code area edited often? | May reflect change pressure or a hard-to-edit structure |
+| Complexity | Are there many branches, states, or hard-to-follow error paths? | Increases comprehension cost and likelihood of missed paths |
+| Dependencies | Are there many callers, external systems, or shared components? | Increases blast radius when changing |
+| Testing | Do critical paths have reliable tests? | Indicates ability to detect regressions |
+| Operational data | Are traffic, errors, or complaints concentrated here? | Shows actual exposure |
+| Upcoming changes | Do new requests touch this area or related contracts? | Indicates immediate need for investigation |
+| Recoverability | Are there rollbacks, audits, reconciliation, or safe retries? | Helps assess how well consequences are controlled |
 
-### 3.1. Bằng chứng lỗi cần có ngữ cảnh
+### 3.1. Defect Evidence Needs Context
 
-Một bug report hữu ích thường ghi:
+A useful bug report usually records:
 
-- Phiên bản hoặc commit bị ảnh hưởng.
-- Luồng người dùng và điều kiện tái hiện.
-- Dữ liệu đầu vào quan trọng, đã được xử lý đúng quyền riêng tư.
-- Hành vi quan sát được và hành vi mong đợi.
-- Mức độ ảnh hưởng, phạm vi người dùng hoặc dữ liệu.
-- Cách khắc phục trước đây và test hồi quy liên quan.
+- Affected version or commit.
+- User flow and reproduction conditions.
+- Key input data, handled with appropriate privacy safeguards.
+- Observed behavior and expected behavior.
+- Impact severity and scope of affected users or data.
+- Previous workarounds/fixes and related regression tests.
 
-Nếu chỉ có tiêu đề “checkout đôi khi sai tổng tiền”, ta chưa biết lỗi nằm ở phép tính, cách áp dụng voucher, làm tròn, dữ liệu bị cập nhật đồng thời hay hiển thị. **Không gán nguyên nhân cho một lớp trước khi lần theo bằng chứng.**
+With only a title like "checkout sometimes gives wrong total," we do not yet know whether the bug is in arithmetic, voucher application, rounding, concurrent data updates, or display. **Do not assign blame to a class before tracing evidence.**
 
-### 3.2. Bằng chứng thay đổi cần phân biệt yêu cầu và giải pháp
+### 3.2. Change Evidence Must Separate Requirements from Solutions
 
-Một issue “thêm hỗ trợ voucher theo vùng” là nhu cầu nghiệp vụ. Việc sửa `PricingService`, `CheckoutController` hay schema là phương án triển khai cần được đánh giá. Reviewer cần biết:
+An issue stating "add regional voucher support" is a business need. Modifying `PricingService`, `CheckoutController`, or the schema is an implementation proposal to evaluate. Reviewers need to know:
 
-- Kết quả nào phải thay đổi?
-- Hành vi nào phải giữ?
-- Dữ liệu nào là nguồn có thẩm quyền?
-- Những luồng nào dùng cùng chính sách?
-- Có thời điểm hiệu lực hoặc tương thích dữ liệu cũ không?
+- Which outcomes must change?
+- Which behaviors must be preserved?
+- Which data is the authoritative source?
+- Which flows use the same policy?
+- Are there effective dates or legacy data compatibility constraints?
 
-Nhu cầu thay đổi thực tế giúp tập trung điều tra vào vùng có liên quan. Nó không phải giấy phép để refactor toàn bộ module trong cùng PR.
+Actual change needs focus investigation on relevant areas. They are not a license to refactor the entire module in the same PR.
 
-## 4. Xác định tác động theo đường đi của dữ liệu
+## 4. Determine Impact Along the Data Path
 
-Một file có thể chỉ là điểm đầu của đường xử lý. Rủi ro thường nằm ở mối liên hệ giữa **đầu vào, quyết định nghiệp vụ, tác dụng phụ và kết quả**.
+One file may only be the starting point of a processing path. Risk often lies in the links among **inputs, business decisions, side effects, and outcomes**.
 
-Ví dụ luồng đặt hàng:
+Example order placement flow:
 
 ```mermaid
 flowchart LR
@@ -123,56 +123,56 @@ flowchart LR
     E --> N["Notification / downstream"]
 ```
 
-Khi sửa `PricingPolicy`, hãy hỏi:
+When modifying `PricingPolicy`, ask:
 
-- Caller có truyền đúng tổng tiền và loại giảm giá không?
-- Có đường gọi nào bỏ qua validation?
-- Inventory được giữ trước hay sau khi giá được xác nhận?
-- Nếu lưu đơn thất bại thì có phát sự kiện không?
-- Nếu event publish thất bại sau khi lưu, hệ thống có trạng thái đối soát không?
-- Các consumer có giả định phí đã chốt là bất biến không?
+- Do callers pass the right subtotal and discount type?
+- Are there any call paths that bypass validation?
+- Is inventory reserved before or after the price is confirmed?
+- If saving the order fails, is the event still published?
+- If publishing the event fails after saving, does the system have a reconciliation state?
+- Do consumers assume the finalized fee is immutable?
 
-### 4.1. Tạo bản đồ phụ thuộc nhỏ cho thay đổi hiện tại
+### 4.1. Create a Small Dependency Map for the Current Change
 
-Không cần vẽ kiến trúc toàn hệ thống. Hãy ghi những thành phần cần để hiểu thay đổi:
+You do not need to draw the architecture of the entire system. Record the components needed to understand the change:
 
-| Thành phần | Vai trò | Quan hệ với vùng đang sửa | Rủi ro cần xem |
+| Component | Role | Relationship to Target Area | Risks to Check |
 | --- | --- | --- | --- |
-| `CheckoutController` | Nhận request | Caller | Đầu vào và quyền truy cập |
-| `CartPricingService` | Tính tiền hàng và giảm giá | Cung cấp dữ liệu | Đơn vị, thứ tự giảm giá |
-| `ShippingFeePolicy` | Tính phí | Thành phần mục tiêu | Ngưỡng và loại giao hàng |
-| `OrderRepository` | Lưu đơn | Tác dụng phụ | Giá đã chốt và transaction |
-| `InvoiceHistoryService` | Đọc hóa đơn cũ | Dùng dữ liệu lịch sử | Không tính lại theo chính sách hiện tại |
+| `CheckoutController` | Receives request | Caller | Inputs and access control |
+| `CartPricingService` | Calculates item subtotal and discount | Supplies data | Units, discount ordering |
+| `ShippingFeePolicy` | Calculates fee | Target component | Thresholds and delivery mode |
+| `OrderRepository` | Persists order | Side effect | Finalized price and transaction |
+| `InvoiceHistoryService` | Reads old invoices | Uses historical data | Must not recalculate with current policy |
 
-Tên thành phần ở bảng là ví dụ minh họa. Trong dự án thật, cần dùng tên và ranh giới đã xác minh từ mã nguồn.
+Component names in the table are illustrative examples. In a real project, use names and boundaries verified from the source code.
 
-### 4.2. Blast radius không bằng số file trong diff
+### 4.2. Blast Radius Is Not Equal to the Number of Files in the Diff
 
-*Blast radius* là phạm vi có thể chịu ảnh hưởng khi thay đổi hoặc khi lỗi xảy ra. Một file được sửa có thể nằm trong thư viện dùng chung bởi nhiều dịch vụ. Một PR sửa mười file có thể chỉ cập nhật một tính năng cô lập.
+*Blast radius* is the scope that can be affected when a change or failure occurs. A single edited file may sit in a shared library used by many services. A PR editing ten files might only update an isolated feature.
 
-Để ước lượng blast radius, xét:
+To estimate blast radius, consider:
 
-- Số và loại caller, bao gồm caller bên ngoài repository nếu có.
-- Mức độ dùng chung của component.
-- Quyền và dữ liệu mà component có thể truy cập.
-- Tác dụng phụ và hệ thống downstream.
-- Khả năng tương thích giữa các phiên bản.
-- Khả năng phát hiện và khôi phục nếu có sai lệch.
+- Number and types of callers, including callers outside the repository if any.
+- Degree to which the component is shared.
+- Permissions and data accessible to the component.
+- Side effects and downstream systems.
+- Cross-version compatibility.
+- Ability to detect and recover if discrepancies occur.
 
-Không khẳng định “chỉ ảnh hưởng một module” nếu chưa xác minh các client hoặc dịch vụ triển khai độc lập.
+Do not claim "only affects one module" without verifying independently deployed clients or services.
 
-## 5. Ví dụ Java: xác định vùng rủi ro quanh một lỗi tính tiền
+## 5. Java Example: Identifying Risk Areas Around a Pricing Bug
 
-Giả sử một dịch vụ bán hàng nhận báo cáo rằng một số đơn có voucher bị miễn phí giao hàng sai. Yêu cầu thực tế là:
+Suppose a sales service receives reports that some orders with vouchers receive free shipping incorrectly. The actual requirements are:
 
-- Phí tiêu chuẩn là **30.000 VND**.
-- Được miễn phí nếu tổng tiền hàng **sau giảm giá** đạt từ **500.000 VND**.
-- Giao nhanh vẫn thu **50.000 VND**.
-- Phí đã chốt trong hóa đơn cũ không được tính lại.
+- Standard fee is **30,000 VND**.
+- Free shipping applies if subtotal **after discount** reaches **500,000 VND** or more.
+- Express delivery still costs **50,000 VND**.
+- Finalized fees in historical invoices must not be recalculated.
 
-Các giá trị này là **giả định của bài học**.
+These values are **lesson assumptions**.
 
-### 5.1. Mã hiện hữu có dấu hiệu rủi ro
+### 5.1. Existing Code with Risk Signals
 
 ```java
 // LegacyShippingFeeService.java
@@ -195,26 +195,26 @@ public final class LegacyShippingFeeService {
 }
 ```
 
-Có ít nhất ba câu hỏi cần điều tra:
+There are at least three questions to investigate:
 
-1. Phương thức không kiểm tra tổng tiền âm, giảm giá âm hoặc giảm giá lớn hơn tổng tiền.
-2. Ngưỡng được áp dụng lên **tiền trước giảm giá**, khác với yêu cầu.
-3. Không có kiểu giao hàng tường minh ngoài boolean `express`, nên khi thêm loại mới có thể làm điều kiện khó hiểu.
+1. The method does not validate negative subtotals, negative discounts, or discounts exceeding the subtotal.
+2. The threshold is checked against **pre-discount subtotal**, which differs from the requirement.
+3. There is no explicit delivery-mode type beyond the `express` boolean, so adding a new mode could make conditionals confusing.
 
-Không nên vội sửa cả ba điểm chỉ vì nhìn thấy chúng. Hãy xác minh hợp đồng hiện tại, caller và các loại đơn được hỗ trợ. Tuy nhiên, lỗi dùng sai cơ sở tính ngưỡng đã có **bằng chứng trực tiếp** từ yêu cầu và ví dụ đầu vào.
+Do not rush to fix all three points just because you see them. Verify the current contract, callers, and supported order types. However, the bug using the wrong basis for the threshold has **direct evidence** from the requirement and input examples.
 
-### 5.2. Dữ liệu tái hiện lỗi
+### 5.2. Bug Reproduction Data
 
-| Tiền trước giảm giá | Giảm giá | Tiền sau giảm giá | Chế độ | Phí mong muốn |
+| Pre-Discount Subtotal | Discount | Post-Discount Subtotal | Mode | Expected Fee |
 | ---: | ---: | ---: | --- | ---: |
-| 600.000 | 100.000 | 500.000 | STANDARD | 0 |
-| 600.000 | 150.000 | 450.000 | STANDARD | 30.000 |
-| 499.999 | 0 | 499.999 | STANDARD | 30.000 |
-| 600.000 | 100.000 | 500.000 | EXPRESS | 50.000 |
+| 600,000 | 100,000 | 500,000 | STANDARD | 0 |
+| 600,000 | 150,000 | 450,000 | STANDARD | 30,000 |
+| 499,999 | 0 | 499,999 | STANDARD | 30,000 |
+| 600,000 | 100,000 | 500,000 | EXPRESS | 50,000 |
 
-Ở hàng thứ hai, mã cũ nhìn vào 600.000 VND và trả 0, trong khi yêu cầu cần tính trên 450.000 VND và thu 30.000 VND. Đây là một test tái hiện cụ thể, không chỉ là nghi ngờ dựa trên tên biến.
+In the second row, the legacy code looks at 600,000 VND and returns 0, whereas the requirement calculates on 450,000 VND and charges 30,000 VND. This is a concrete reproduction test, not merely suspicion based on variable names.
 
-### 5.3. Bản sửa có hợp đồng rõ hơn
+### 5.3. Fix with a Clearer Contract
 
 ```java
 // ShippingFeeService.java
@@ -256,17 +256,17 @@ public final class ShippingFeeService {
 }
 ```
 
-Đoạn code thể hiện một hợp đồng rõ hơn:
+The code expresses a clearer contract:
 
-- Đầu vào dùng VND và giảm giá không được âm hoặc vượt tổng tiền.
-- Phép tính ngưỡng sử dụng tổng sau giảm giá.
-- Chế độ giao hàng là enum, không phải một boolean khó mở rộng.
-- Giao nhanh không bị ảnh hưởng bởi ngưỡng miễn phí tiêu chuẩn.
-- Phương thức chỉ tính phí, không lưu đơn hoặc gọi mạng.
+- Inputs are in VND, and discount cannot be negative or exceed subtotal.
+- Threshold evaluation uses subtotal after discount.
+- Delivery mode is an enum rather than a hard-to-extend boolean.
+- Express delivery is unaffected by the standard free-shipping threshold.
+- The method only calculates the fee, without persisting orders or making network calls.
 
-Nếu API cũ là public và có caller bên ngoài, đổi boolean thành enum có thể là thay đổi tương thích. Khi đó cần migration hoặc adapter phù hợp, không được coi là refactor nội bộ miễn phí.
+If the old API is public and has external callers, changing a boolean to an enum can be a compatibility change. In that case, an appropriate migration or adapter is needed; it cannot be treated as a free internal refactor.
 
-### 5.4. Kiểm thử theo vùng rủi ro
+### 5.4. Testing Around the Risk Area
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -316,320 +316,320 @@ class ShippingFeeServiceTest {
 }
 ```
 
-Các test này bảo vệ phép tính và đầu vào. Chúng chưa chứng minh:
+These tests protect the calculation and inputs. They do not yet prove that:
 
-- Caller thực tế truyền đúng tổng tiền trước giảm giá và khoản giảm giá.
-- Phí được lưu đúng vào đơn mới.
-- Hóa đơn lịch sử không bị tính lại.
-- Các loại voucher khác nhau được áp dụng đúng thứ tự.
-- Dữ liệu đồng thời không làm phí thay đổi giữa báo giá và chốt đơn.
+- Real callers pass the right pre-discount subtotal and discount amount.
+- The fee is saved properly on new orders.
+- Historical invoices are not recalculated.
+- Different voucher types are applied in the right order.
+- Concurrent data changes do not alter the fee between quote and checkout confirmation.
 
-Reviewer nên tìm thêm bằng chứng tại **caller và ranh giới lưu dữ liệu**, dựa trên phạm vi thực tế của yêu cầu.
+Reviewers should look for additional evidence at **callers and persistence boundaries**, based on the actual scope of the request.
 
-## 6. Xác định vùng rủi ro theo lỗi đã lặp lại
+## 6. Identify Risk Areas from Recurring Defects
 
-Một lỗi lặp lại có thể là dấu hiệu của nguyên nhân gốc ở một vùng hoặc ở ranh giới giữa nhiều vùng.
+A recurring defect can signal a root cause in one area or at the boundary between multiple areas.
 
-Ví dụ, trong ba tháng có các ticket:
+For example, over three months there are these tickets:
 
-| Ticket giả định | Triệu chứng | Thành phần xuất hiện trong điều tra |
+| Hypothetical Ticket | Symptom | Components Appearing in Investigation |
 | --- | --- | --- |
-| BUG-101 | Tổng tiền sau voucher sai | `CartPricingService`, `ShippingFeeService` |
-| BUG-117 | Báo giá và hóa đơn lệch nhau | `OrderCreationService`, `InvoiceHistoryService` |
-| BUG-129 | Phí giao nhanh bị miễn nhầm | `ShippingFeeService`, caller checkout |
-| BUG-143 | Retry tạo hai thông báo | `OrderWorkflow`, event publisher |
+| BUG-101 | Wrong total after voucher | `CartPricingService`, `ShippingFeeService` |
+| BUG-117 | Quote and invoice mismatch | `OrderCreationService`, `InvoiceHistoryService` |
+| BUG-129 | Express shipping fee wrongly waived | `ShippingFeeService`, checkout caller |
+| BUG-143 | Retry produces two notifications | `OrderWorkflow`, event publisher |
 
-Không thể chỉ nhìn bảng này để kết luận `ShippingFeeService` là nguyên nhân của cả bốn lỗi. Nhưng nó cho thấy một số **vùng và ranh giới cần điều tra**:
+You cannot conclude from this table alone that `ShippingFeeService` caused all four bugs. However, it highlights several **areas and boundaries to investigate**:
 
-- Quan hệ giữa giảm giá và phí.
-- Khác biệt giữa báo giá mới và dữ liệu đã chốt.
-- Phân biệt chế độ giao hàng.
-- Thứ tự tác dụng phụ và retry.
+- Relationship between discounts and fees.
+- Difference between fresh quotes and finalized data.
+- Distinguishing delivery modes.
+- Side-effect ordering and retries.
 
-### 6.1. Tìm nguyên nhân gốc thay vì chỉ đếm bug
+### 6.1. Look for Root Causes Instead of Just Counting Bugs
 
-Với mỗi lỗi, hãy hỏi:
+For each bug, ask:
 
-1. Lỗi có tái hiện được không?
-2. Điều kiện đầu vào nào kích hoạt?
-3. Thành phần nào đưa ra quyết định sai?
-4. Có một bất biến bị vi phạm ở ranh giới nào?
-5. Bản sửa trước đây đã giải quyết nguyên nhân hay chỉ thêm điều kiện cục bộ?
-6. Có regression test bảo vệ không?
-7. Các luồng khác có dùng cùng logic hoặc dữ liệu không?
+1. Is the bug reproducible?
+2. Which input conditions trigger it?
+3. Which component makes the wrong decision?
+4. Is an invariant being violated at some boundary?
+5. Did previous fixes address the root cause or only add a local condition?
+6. Are there regression tests protecting it?
+7. Do other flows use the same logic or data?
 
-Nếu ba ticket cùng liên quan đến một helper, có thể cần sửa helper. Nhưng nếu nguyên nhân nằm ở caller truyền sai dữ liệu, thay đổi helper có thể không giải quyết gốc rễ.
+If three tickets all involve a helper, the helper may need fixing. But if the root cause is callers passing wrong data, modifying the helper may not resolve the root issue.
 
-### 6.2. Phân biệt lỗi lặp do nguyên nhân chung và lỗi trùng triệu chứng
+### 6.2. Distinguish Recurring Bugs with a Common Cause from Bugs Sharing a Symptom
 
-Hai lỗi đều hiện “tổng tiền sai” có thể có nguyên nhân khác nhau: một lỗi do thứ tự voucher, một lỗi do làm tròn, một lỗi do dữ liệu cũ bị tính lại. Ngược lại, một lỗi phân quyền có thể xuất hiện dưới nhiều triệu chứng khác nhau.
+Two bugs both showing "wrong total" can have completely different causes: one from voucher ordering, one from rounding, and one from recalculating legacy data. Conversely, a single authorization flaw can surface under many different symptoms.
 
-**Nhóm theo nguyên nhân và đường tác động**, không chỉ nhóm theo câu chữ của ticket.
+**Group by root cause and impact path**, not merely by ticket wording.
 
-## 7. Đánh giá nhu cầu thay đổi thực tế
+## 7. Assess Actual Change Needs
 
-Một vùng có nhiều code smell nhưng không có yêu cầu thay đổi hoặc bằng chứng rủi ro rõ có thể chưa cần refactor ngay. Một vùng mã nhỏ nhưng sắp phải hỗ trợ API mới có thể cần được điều tra trước.
+An area with many code smells but no change requests or clear risk evidence may not need immediate refactoring. A small code area about to support a new API may need investigation first.
 
-Để đánh giá nhu cầu thay đổi, xem:
+To evaluate change needs, look at:
 
-- Có feature hoặc bug fix đã được phê duyệt không?
-- Ai là người sử dụng và kết quả nào cần khác?
-- Thay đổi có lặp lại theo roadmap hay chỉ là yêu cầu một lần?
-- Có thời hạn, yêu cầu tương thích hoặc ràng buộc pháp lý/vận hành?
-- Các module nào sẽ cần thay đổi cùng?
-- Cấu trúc hiện tại có làm thay đổi mới khó kiểm thử hoặc khó review không?
-- Có thể sửa cục bộ với rủi ro thấp, hay cần chuẩn bị một bước tách trách nhiệm?
+- Is there an approved feature or bug fix?
+- Who are the users and what outcome needs to differ?
+- Is the change recurring on the roadmap or a one-off request?
+- Are there deadlines, compatibility requirements, or legal/operational constraints?
+- Which modules will need to change together?
+- Does the current structure make new changes hard to test or review?
+- Can it be fixed locally with low risk, or is a responsibility-separation step needed?
 
-### 7.1. Không lấy “có thể refactor” làm lý do đủ
+### 7.1. Do Not Use "Can Be Refactored" as Sufficient Reason
 
-Ví dụ:
+Example:
 
-> “Lớp này có 900 dòng, nên nên chia lại toàn bộ trước khi thêm trường voucher.”
+> "This class has 900 lines, so we should split all of it before adding the voucher field."
 
-Đây chưa phải lập luận đầy đủ. Cần biết:
+This is not yet a complete argument. You need to know:
 
-- Những trách nhiệm nào đang trộn?
-- Trường voucher sẽ đi qua đường nào?
-- Vùng nào thực sự phải thay đổi?
-- Rủi ro nếu chỉ sửa cục bộ là gì?
-- Có test bảo vệ hành vi hiện tại không?
-- Refactor rộng có làm chậm hoặc tăng rủi ro cho yêu cầu đang cần không?
+- Which responsibilities are currently mixed?
+- Which path will the voucher field travel through?
+- Which area actually has to change?
+- What is the risk of fixing only locally?
+- Are there tests protecting existing behavior?
+- Would a broad refactor delay or add risk to the required change?
 
-Một phương án có thể là **tách đúng phép tính chính sách đang gây lỗi**, bổ sung test và để các phần không liên quan cho đợt riêng. Nếu cấu trúc hiện tại khiến không thể sửa an toàn, cần đưa bằng chứng đó vào lý do mở rộng phạm vi.
+One option could be **extracting just the policy calculation causing the bug**, adding tests, and leaving unrelated parts for a separate effort. If the current structure makes a safe fix impossible, include that evidence as the justification for expanding scope.
 
-### 7.2. Nhu cầu thay đổi có thể xuất phát từ vận hành
+### 7.2. Change Needs Can Come from Operations
 
-Không phải thay đổi nào cũng bắt đầu bằng feature:
+Not every change begins with a feature:
 
-- Incident cho thấy hệ thống không thể đối soát khi dịch vụ ngoài timeout.
-- Nhóm hỗ trợ cần biết vì sao một đơn bị từ chối.
-- Hạ tầng yêu cầu nâng JDK hoặc database.
-- Advisory mới ảnh hưởng dependency.
-- Tải tăng khiến một truy vấn trở thành điểm nghẽn.
+- An incident shows the system cannot reconcile when an external service times out.
+- Support needs to know why an order was rejected.
+- Infrastructure requires upgrading the JDK or database.
+- A new advisory affects a dependency.
+- Traffic growth turns a query into a bottleneck.
 
-Những nhu cầu này có thể làm một vùng trở thành change hotspot dù ít thay đổi nghiệp vụ trực tiếp.
+These needs can turn an area into a change hotspot even with few direct business changes.
 
-## 8. Ưu tiên theo rủi ro, không theo độ xấu của mã
+## 8. Prioritize by Risk, Not by Code Ugliness
 
-Một ma trận định tính giúp nhóm thảo luận:
+A qualitative matrix helps the team discuss priorities:
 
-| Tác động nếu sai | Khả năng/điều kiện xuất hiện | Hướng ưu tiên |
+| Impact When Wrong | Likelihood / Trigger Condition | Priority Direction |
 | --- | --- | --- |
-| Rất cao | Đã có lỗi lặp hoặc đường kích hoạt phổ biến | Điều tra và kiểm soát sớm |
-| Rất cao | Chưa thấy lỗi nhưng thiếu test ở ranh giới nhạy cảm | Bổ sung bằng chứng trước thay đổi |
-| Trung bình | Lỗi hiếm, có cách phát hiện và phục hồi rõ | Lên kế hoạch theo nhu cầu |
-| Thấp | Không có bằng chứng lỗi, ít thay đổi và dễ rollback | Có thể theo dõi thay vì refactor ngay |
+| Very high | Recurring defects or common trigger path | Investigate and control early |
+| Very high | No defects seen yet, but sensitive boundaries lack tests | Add evidence before making changes |
+| Medium | Rare failure, clear detection and recovery | Plan according to demand |
+| Low | No defect evidence, rare changes, easy rollback | Monitor rather than refactor immediately |
 
-Không cần ép mọi vùng vào một điểm số. Nếu tổ chức dùng scoring, cần định nghĩa rõ thang đo, người đánh giá và cách xử lý dữ liệu thiếu. **Một finding bảo mật hoặc mất dữ liệu không nên bị “bù trừ” bởi nhiều điểm tích cực ở vùng khác.**
+Do not force every area into a numeric score. If the organization uses scoring, clearly define scales, evaluators, and how missing data is handled. **A security or data-loss finding should never be "offset" by positive scores in other areas.**
 
-### 8.1. Ví dụ bản đồ ưu tiên
+### 8.1. Example Priority Map
 
-| Vùng | Bằng chứng hiện có | Mức tác động | Nhu cầu thay đổi | Hành động đề xuất |
+| Area | Existing Evidence | Impact Level | Change Need | Recommended Action |
 | --- | --- | --- | --- | --- |
-| Tính phí checkout | Hai lỗi về voucher, thiếu test ngưỡng | Cao | Đang thêm chính sách mới | Ưu tiên điều tra và test |
-| Lưu hóa đơn lịch sử | Không có incident, dữ liệu cần bất biến | Rất cao nếu sai | Không có yêu cầu đổi | Bảo vệ bằng test, tránh refactor ngoài phạm vi |
-| Formatter email nội bộ | Ít thay đổi, không có lỗi đã biết | Thấp | Không có | Theo dõi |
-| Event publisher | Một incident retry tạo thông báo trùng | Cao | Cần cải thiện retry | Điều tra idempotency và trạng thái sau lỗi |
-| Admin report | Hay sửa giao diện, tác động nghiệp vụ thấp | Thấp đến trung bình | Có feature mới | Kiểm tra phạm vi UI và API liên quan |
+| Checkout fee calculation | Two voucher bugs, missing threshold tests | High | Adding new policy | Prioritize investigation and testing |
+| Historical invoice storage | No incidents, data must remain immutable | Very high if wrong | No change request | Protect with tests, avoid out-of-scope refactoring |
+| Internal email formatter | Rarely changes, no known bugs | Low | None | Monitor |
+| Event publisher | One retry incident sent duplicate notifications | High | Need retry improvement | Investigate idempotency and post-error state |
+| Admin report | Frequent UI edits, low business impact | Low to medium | New feature | Check related UI and API scope |
 
-Mức trong bảng chỉ minh họa cách lập luận. Trong dự án thật, cần dựa trên incident, dữ liệu và hợp đồng thực tế.
+Levels in the table only illustrate reasoning. In real projects, base them on actual incidents, data, and contracts.
 
-### 8.2. Xem cả chi phí không thay đổi
+### 8.2. Consider the Cost of Not Changing Too
 
-Đôi khi không refactor cũng có rủi ro: mỗi feature mới phải sao chép quy tắc, test không thể cô lập và một lỗi cũ liên tục quay lại. Hãy cân nhắc:
+Sometimes not refactoring also carries risk: every new feature must duplicate rules, tests cannot be isolated, and an old bug keeps returning. Weigh:
 
-- Chi phí sửa từng lần.
-- Khả năng xảy ra regression.
-- Chi phí kiểm thử và review.
-- Mức ảnh hưởng nếu lỗi xuất hiện.
-- Chi phí và rủi ro của chính refactor.
+- Cost of each incremental edit.
+- Likelihood of regressions.
+- Testing and review cost.
+- Impact if a failure occurs.
+- Cost and risk of the refactor itself.
 
-Quyết định tốt không phải luôn là refactor hay luôn giữ nguyên. Nó là chọn **mức thay đổi nhỏ nhất có thể kiểm soát để đáp ứng nhu cầu và giảm rủi ro đã xác định**.
+A good decision is not always "refactor" or always "leave alone." It is choosing **the smallest controllable change that meets the need and reduces identified risks**.
 
-## 9. Xác định khoảng trống kiểm thử quanh vùng rủi ro
+## 9. Identify Test Gaps Around Risk Areas
 
-Không phải mọi dòng mã đều cần cùng mật độ test. Tập trung vào các hành vi mà nếu sai sẽ có hậu quả đáng kể.
+Not every line of code needs the same test density. Focus on behaviors where being wrong has significant consequences.
 
-| Vùng rủi ro | Bằng chứng kiểm thử nên cân nhắc |
+| Risk Area | Testing Evidence to Consider |
 | --- | --- |
-| Tính tiền/giảm giá | Ngưỡng, làm tròn, đơn vị, tràn số, thứ tự áp dụng |
-| Phân quyền | Người đúng quyền, sai quyền, không có danh tính, truy cập chéo đối tượng |
-| Trạng thái đơn | Chuyển trạng thái hợp lệ/không hợp lệ, retry, thao tác lặp |
-| Dữ liệu lịch sử | Giá trị đã chốt không bị tính lại hoặc ghi đè |
-| Database | Transaction, rollback, dữ liệu đồng thời, migration |
-| HTTP/service ngoài | Timeout, lỗi, phản hồi sai, retry, trạng thái chưa xác định |
-| File hoặc payload không tin cậy | Kích thước, định dạng sai, tài nguyên và giới hạn xử lý |
-| Dependency | Phiên bản resolved, advisory, nguồn và compatibility |
+| Money/discount calculation | Thresholds, rounding, units, integer overflow, application order |
+| Authorization | Authorized user, unauthorized user, unauthenticated, cross-object access |
+| Order state | Valid/invalid transitions, retries, repeated operations |
+| Historical data | Finalized values are not recalculated or overwritten |
+| Database | Transactions, rollbacks, concurrent data, migrations |
+| HTTP/external services | Timeouts, errors, malformed responses, retries, unknown state |
+| Untrusted files or payloads | Size, malformed format, resource and processing limits |
+| Dependencies | Resolved versions, advisories, provenance, and compatibility |
 
-### 9.1. Test theo ranh giới và đường lỗi
+### 9.1. Test Boundaries and Failure Paths
 
-Một test happy path có thể xác nhận thao tác thành công. Nhưng vùng rủi ro cao thường cần thêm:
+A happy-path test can confirm an operation succeeds. High-risk areas usually also need:
 
-- Đầu vào sát ngưỡng.
-- Dữ liệu thiếu hoặc sai.
-- Caller không có quyền.
-- Dependency trả lỗi.
-- Tác dụng phụ thất bại giữa chừng.
-- Yêu cầu lặp lại hoặc chạy đồng thời.
-- Dữ liệu đã tồn tại từ phiên bản trước.
+- Inputs right at thresholds.
+- Missing or invalid data.
+- Unauthorized callers.
+- Dependency failures.
+- Mid-flight side-effect failures.
+- Repeated or concurrent requests.
+- Existing data from previous versions.
 
-Không cần test mọi tổ hợp đầu vào một cách mù quáng. Hãy chọn ca đại diện cho **các quyết định và bất biến khác nhau**.
+Do not blindly test every input combination. Choose representative cases for **distinct decisions and invariants**.
 
-### 9.2. Coverage không chỉ ra hết vùng rủi ro
+### 9.2. Coverage Does Not Reveal All Risk Areas
 
-Một vùng có 95% line coverage vẫn có thể thiếu test cho nhánh quyền truy cập quan trọng. Một vùng có coverage thấp có thể là adapter đơn giản chưa được dùng trong luồng quan trọng, dù vẫn cần cân nhắc.
+An area with 95% line coverage can still miss a critical access-control branch. An area with low coverage may be a simple adapter not used on critical paths, though still worth checking.
 
-Hãy đọc coverage cùng:
+Read coverage alongside:
 
-- Tiêu chí chấp nhận.
-- Các nhánh nghiệp vụ và lỗi.
-- Lịch sử incident.
-- Đường dữ liệu và tác dụng phụ.
-- Sức phát hiện của assertion.
+- Acceptance criteria.
+- Business and error branches.
+- Incident history.
+- Data paths and side effects.
+- Strength of assertions.
 
-Coverage là bản đồ **mã đã được thực thi**, không phải bản đồ đầy đủ **rủi ro đã được kiểm soát**.
+Coverage is a map of **executed code**, not a complete map of **controlled risk**.
 
-## 10. Điều tra mã hiện hữu có mục tiêu
+## 10. Investigate Existing Code with Purpose
 
-Khi nhận một yêu cầu, có thể dùng trình tự:
+When receiving a request, you can use this sequence:
 
-1. Đọc issue và xác định nguồn yêu cầu.
-2. Tìm entrypoint hoặc API tiếp nhận luồng.
-3. Theo dữ liệu đến component đưa ra quyết định.
-4. Xác định caller, dependency và tác dụng phụ.
-5. Tìm test, incident và thay đổi trước đó liên quan.
-6. Ghi các hành vi phải giữ và hành vi cần đổi.
-7. Xác định vùng chưa có bằng chứng.
-8. Chỉ mở rộng điều tra khi phát hiện ranh giới rủi ro liên quan.
+1. Read the issue and identify the source of the requirement.
+2. Find entry points or APIs receiving the flow.
+3. Follow data to the component making decisions.
+4. Identify callers, dependencies, and side effects.
+5. Find related tests, incidents, and previous changes.
+6. Note behaviors to preserve and behaviors to change.
+7. Identify areas lacking evidence.
+8. Only expand investigation when encountering relevant risk boundaries.
 
-### 10.1. Dùng tìm kiếm và lịch sử thay đổi như tín hiệu
+### 10.1. Use Search and Change History as Signals
 
-Ví dụ các lệnh Git có thể hỗ trợ điều tra:
+Example Git commands that can support investigation:
 
 ```bash
-# Xem lịch sử thay đổi của một file
+# View change history of a file
 git log --oneline -- path/to/ShippingFeeService.java
 
-# Xem những file thường xuất hiện trong các commit gần đây
+# View files that frequently appear in recent commits
 git log --stat -n 20
 
-# Xem ai và commit nào thay đổi từng dòng
+# View who and which commit changed each line
 git blame path/to/ShippingFeeService.java
 
-# Xem diff của một commit cụ thể
+# View diff of a specific commit
 git show --stat --oneline <commit>
 ```
 
-Các lệnh là ví dụ, không được chạy trong bài học này. Kết quả `git blame` không chứng minh ai là người chịu trách nhiệm nghiệp vụ; nó chỉ giúp tìm lịch sử dòng mã và commit để tiếp tục điều tra.
+These commands are examples, not executed in this lesson. `git blame` output does not prove business ownership; it only helps locate line and commit history for further investigation.
 
-### 10.2. Cẩn trọng khi diễn giải lịch sử
+### 10.2. Interpret History Carefully
 
-- Một file thay đổi nhiều có thể vì nó là entrypoint hợp lý.
-- Nhiều file cùng thay đổi có thể vì một feature xuyên lớp, không phải thiết kế sai.
-- Commit lớn có thể là formatter hoặc migration tự động.
-- Lịch sử cũ có thể thiếu thông tin issue và lý do.
-- Người sửa gần nhất không nhất thiết là người hiểu hoặc sở hữu quy tắc.
+- A file may change often simply because it is a natural entry point.
+- Multiple files changing together may reflect a cross-cutting feature, not bad design.
+- Large commits may be formatters or automated migrations.
+- Old history may lack issue links and rationale.
+- The most recent editor is not necessarily the person who understands or owns the rule.
 
-**Dùng lịch sử để tìm câu hỏi và bằng chứng tiếp theo, không dùng nó làm kết luận tự động.**
+**Use history to find the next questions and evidence, not as an automatic conclusion.**
 
-## 11. Thay đổi an toàn theo từng bước
+## 11. Make Safe Incremental Changes
 
-Sau khi xác định vùng rủi ro, kế hoạch thay đổi nên có phạm vi rõ và cách xác minh.
+After identifying risk areas, the change plan should have clear scope and verification.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu hoặc lỗi thực tế"] --> B["Xác định vùng và ranh giới ảnh hưởng"]
-    B --> C["Thu thập hợp đồng, incident, test và baseline"]
-    C --> D["Chọn thay đổi nhỏ theo rủi ro"]
-    D --> E["Thêm / cập nhật test có mục tiêu"]
-    E --> F["Sửa mã"]
-    F --> G["Build, test, review dependency và tác dụng phụ"]
-    G --> H{"Bằng chứng đạt?"}
-    H -->|Có| I["Phát hành theo quy trình và theo dõi"]
-    H -->|Không| J["Điều tra sai khác / rollback / điều chỉnh"]
+    A["Actual request or defect"] --> B["Identify affected areas and boundaries"]
+    B --> C["Gather contracts, incidents, tests, and baseline"]
+    C --> D["Choose small change by risk"]
+    D --> E["Add / update targeted tests"]
+    E --> F["Edit code"]
+    F --> G["Build, test, review dependencies and side effects"]
+    G --> H{"Evidence passes?"}
+    H -->|Yes| I["Release per process and monitor"]
+    H -->|No| J["Investigate discrepancy / rollback / adjust"]
 ```
 
-### 11.1. Tránh mở rộng phạm vi không có căn cứ
+### 11.1. Avoid Unjustified Scope Expansion
 
-Giả sử lỗi phí giao hàng nằm ở điều kiện so sánh tổng tiền trước giảm giá. PR có thể:
+Suppose the shipping fee bug lies in comparing against pre-discount subtotal. The PR can:
 
-- Sửa cơ sở tính ngưỡng.
-- Thêm test cho các giá trị biên.
-- Kiểm tra caller truyền dữ liệu đúng.
-- Bảo vệ phí đã chốt trong hóa đơn cũ.
+- Fix the threshold calculation basis.
+- Add tests for boundary values.
+- Check that callers pass data properly.
+- Protect finalized fees in old invoices.
 
-Không nhất thiết phải đồng thời:
+It does not simultaneously need to:
 
-- Đổi toàn bộ mô hình đơn hàng.
-- Chuyển database.
-- Viết lại hệ thống thông báo.
-- Đưa một microservice mới vào chỉ để tính phí.
+- Redesign the entire order model.
+- Switch databases.
+- Rewrite the notification system.
+- Introduce a new microservice just to calculate fees.
 
-Nếu điều tra chứng minh cấu trúc hiện tại không thể sửa an toàn, có thể mở rộng phạm vi với lý do và kế hoạch cụ thể. **Mỗi phần mở rộng phải giải thích được nó giảm rủi ro nào hoặc đáp ứng yêu cầu nào.**
+If investigation proves the current structure cannot be fixed safely, you can expand scope with a clear reason and plan. **Every scope expansion must explain which risk it reduces or which requirement it fulfills.**
 
-### 11.2. Chia refactor và thay đổi nghiệp vụ khi cần
+### 11.2. Separate Refactors from Business Changes When Needed
 
-Một cách tổ chức:
+One way to organize:
 
 ```text
-Thay đổi A — Bảo vệ hiện trạng:
-  - Characterization test cho hành vi hiện có.
-  - Làm rõ nơi sở hữu chính sách.
-  - Refactor cấu trúc nhưng giữ hành vi được chấp nhận.
+Change A — Protect current state:
+  - Characterization tests for existing behavior.
+  - Clarify where policy ownership resides.
+  - Refactor structure while preserving accepted behavior.
 
-Thay đổi B — Sửa lỗi theo yêu cầu:
-  - Tính ngưỡng trên tổng sau giảm giá.
-  - Cập nhật test biên theo đặc tả.
-  - Xác minh caller và dữ liệu hóa đơn.
+Change B — Fix bug per requirement:
+  - Calculate threshold on subtotal after discount.
+  - Update boundary tests per specification.
+  - Verify callers and invoice data.
 ```
 
-Không phải lúc nào cũng cần hai PR, nhưng người review phải phân biệt được **điều gì thay đổi về cấu trúc** và **điều gì thay đổi về hành vi**.
+Two PRs are not always required, but reviewers must be able to distinguish **structural changes** from **behavioral changes**.
 
-### 11.3. Đặt cách xác minh và phục hồi trước khi triển khai
+### 11.3. Define Verification and Recovery Before Deployment
 
-Với vùng có rủi ro cao, hãy biết:
+For high-risk areas, know:
 
-- Test nào bắt buộc đạt.
-- Dashboard/log/metric nào giúp phát hiện lỗi sau phát hành.
-- Có thể rollback artifact hay cần migration tương thích hai chiều?
-- Dữ liệu đã ghi có thể đối soát hoặc khôi phục không?
-- Nếu dependency ngoài lỗi, có cách giảm thiểu tạm thời nào?
+- Which tests must pass.
+- Which dashboards/logs/metrics detect post-release failures.
+- Whether the artifact can be rolled back or requires two-way compatible migrations.
+- Whether written data can be reconciled or restored.
+- If an external dependency fails, what temporary mitigation exists.
 
-Rollback code không nhất thiết đảo được migration hoặc giao dịch đã hoàn tất. Vì vậy, kế hoạch phục hồi cần dựa trên **loại tác dụng phụ và dữ liệu thực tế**.
+Code rollback does not necessarily reverse migrations or completed transactions. Therefore, recovery plans must be based on **actual side effects and real data**.
 
-## 12. Khi nào nên sửa ngay, theo dõi hoặc chưa đụng tới?
+## 12. When to Fix Now, Monitor, or Leave Untouched?
 
-| Tình trạng | Hành động phù hợp |
+| Situation | Appropriate Action |
 | --- | --- |
-| Có lỗi tái hiện, hậu quả cao, yêu cầu đã rõ | Ưu tiên sửa với test hồi quy |
-| Có rủi ro cao nhưng thiếu bằng chứng đường ảnh hưởng | Điều tra và bổ sung bằng chứng trước khi thay đổi lớn |
-| Có code smell, sắp có feature chạm đúng vùng đó | Cân nhắc refactor có mục tiêu cùng yêu cầu |
-| Có code smell nhưng ít thay đổi, không có tác động đã biết | Ghi nhận và theo dõi; chưa nhất thiết refactor |
-| Có cảnh báo tool nhưng chưa xác minh | Triage; không coi là defect đã xác nhận |
-| Có finding cũ nghiêm trọng và đang được chấp nhận tạm thời | Theo dõi owner, biện pháp giảm thiểu và thời hạn |
-| Không có test nhưng vùng nằm trên luồng tiền/quyền/dữ liệu | Tăng bằng chứng trước khi sửa |
+| Reproducible defect, high consequence, clear requirement | Prioritize fixing with regression tests |
+| High risk but lacking evidence of impact path | Investigate and gather evidence before major changes |
+| Code smell present, upcoming feature touches that exact area | Consider targeted refactor alongside the feature |
+| Code smell present, rarely changes, no known impact | Record and monitor; refactoring not immediately necessary |
+| Tool warning unverified | Triage; do not treat as a confirmed defect |
+| Old severe finding temporarily accepted | Track owner, mitigations, and expiration date |
+| Missing tests, area lies on money/permissions/data path | Increase evidence before modifying |
 
-“Chưa đụng tới” không có nghĩa bỏ quên. Có thể ghi lại vùng cần theo dõi, điều kiện kích hoạt xem xét lại và người sở hữu nếu rủi ro đáng kể.
+"Leave untouched" does not mean forget. You can document the area to watch, re-evaluation triggers, and owners if risk is significant.
 
-### 12.1. Ưu tiên thay đổi theo nhu cầu thực tế
+### 12.1. Prioritize Changes by Actual Need
 
-Nếu một module thường xuyên thay đổi vì cùng một quy tắc, việc tách chính sách có thể giảm chi phí tương lai. Nhưng nếu yêu cầu hiện tại chỉ cần sửa một lỗi nhỏ và ranh giới hiện có đủ rõ, refactor rộng có thể tạo thêm rủi ro mà không đem lại lợi ích tương xứng.
+If a module changes repeatedly for the same rule, extracting the policy can lower future costs. But if the current request only needs a small bug fix and existing boundaries are clear enough, a broad refactor may introduce risk without proportional benefit.
 
-Hãy cân nhắc:
+Weigh:
 
-- Mức độ lỗi và hậu quả.
-- Tần suất thay đổi có thể dự đoán.
-- Số caller và mức dùng chung.
-- Khả năng viết test đáng tin.
-- Chi phí triển khai và rollback.
-- Những yêu cầu sắp tới đã được xác nhận.
+- Severity and consequences of the defect.
+- Predictable change frequency.
+- Number of callers and degree of sharing.
+- Ability to write reliable tests.
+- Deployment and rollback cost.
+- Confirmed upcoming requirements.
 
-## 13. Viết hồ sơ vùng rủi ro ngắn gọn
+## 13. Write a Concise Risk Area Profile
 
-Một bản ghi điều tra không cần trở thành tài liệu kiến trúc dài. Nó cần đủ thông tin để nhóm hiểu **vì sao vùng được ưu tiên và bước tiếp theo là gì**.
+An investigation note does not need to become a long architecture document. It needs enough information for the team to understand **why the area is prioritized and what the next step is**.
 
 ```yaml
-# MẪU MINH HỌA, không phải schema bắt buộc của dự án.
+# ILLUSTRATIVE TEMPLATE, not a mandatory project schema.
 area: checkout-shipping-fee
 trigger:
   - repeated-voucher-pricing-defects
@@ -652,45 +652,45 @@ out-of-scope:
   - historical-invoice-repricing
 ```
 
-Đây chỉ là mẫu để mô tả tư duy. Trong thực tế, dùng định dạng và nơi lưu phù hợp quy trình nhóm, tránh đưa dữ liệu khách hàng hoặc thông tin nhạy cảm vào hồ sơ.
+This is only a template to illustrate thinking. In practice, use the format and storage location suited to your team's workflow, avoiding customer data or sensitive information in profiles.
 
-Một bản ghi hữu ích nên có:
+A useful record should contain:
 
-- Vùng hoặc luồng nghiệp vụ.
-- Lý do điều tra: defect, incident, yêu cầu hoặc rủi ro.
-- Bằng chứng đã xác nhận và giả định chưa xác nhận.
-- Tác động nếu sai.
-- Caller/dependency liên quan.
-- Hành động đề xuất và tiêu chí hoàn tất.
-- Phần ngoài phạm vi.
-- Người sở hữu và điều kiện xem lại nếu cần.
+- Business area or flow.
+- Reason for investigation: defect, incident, request, or risk.
+- Confirmed evidence and unconfirmed assumptions.
+- Impact if wrong.
+- Related callers/dependencies.
+- Proposed actions and completion criteria.
+- Out-of-scope items.
+- Owner and review conditions if needed.
 
-## 14. Checklist xác định vùng rủi ro trong mã hiện hữu
+## 14. Checklist for Identifying Risk Areas in Existing Code
 
-| Câu hỏi | Dấu hiệu có đủ cơ sở |
+| Question | Sign of Sufficient Basis |
 | --- | --- |
-| Lỗi hoặc nhu cầu thay đổi cụ thể là gì? | Có issue, incident hoặc tiêu chí chấp nhận rõ |
-| Bằng chứng tái hiện và hành vi mong muốn có phân biệt? | Biết hiện trạng và hợp đồng, không suy từ code đơn thuần |
-| Vùng mã nào đưa ra quyết định? | Đã lần theo entrypoint, caller và dữ liệu |
-| Thành phần nào bị ảnh hưởng ngoài diff? | Có bản đồ dependency và tác dụng phụ liên quan |
-| Lịch sử lỗi có mẫu chung? | Nhóm theo nguyên nhân/đường đi, không chỉ theo tiêu đề ticket |
-| Tần suất thay đổi có ý nghĩa gì? | Phân biệt code hotspot với risk hotspot |
-| Tác động nếu sai là gì? | Xem tiền, quyền, dữ liệu, khả dụng và vận hành |
-| Test hiện có bảo vệ những đường nào? | Có test biên, lỗi và hành vi quan trọng |
-| Phần nào phải giữ nguyên? | Có negative scope, đặc biệt dữ liệu đã chốt |
-| Thay đổi tối thiểu nào giải quyết nhu cầu? | Mỗi phần mở rộng có lý do |
-| Có cách xác minh sau sửa? | Test, review, artifact và theo dõi phù hợp |
-| Rủi ro còn lại được ghi nhận? | Nêu phần chưa kiểm tra, owner hoặc bước tiếp theo |
+| What is the specific defect or change need? | Clear issue, incident, or acceptance criteria |
+| Are reproduction evidence and desired behavior separated? | Current state and contract known, not inferred solely from code |
+| Which code area makes the decision? | Traced entry points, callers, and data |
+| Which components are affected outside the diff? | Map of related dependencies and side effects |
+| Does bug history show a common pattern? | Grouped by root cause/path, not just ticket titles |
+| What does change frequency mean? | Distinguishes code hotspots from risk hotspots |
+| What is the impact if wrong? | Examines money, permissions, data, availability, and operations |
+| Which paths do existing tests protect? | Covers boundary, error, and critical behaviors |
+| What must stay unchanged? | Negative scope defined, especially finalized data |
+| What minimal change satisfies the need? | Every scope expansion has a justification |
+| Is there post-edit verification? | Appropriate tests, reviews, artifacts, and monitoring |
+| Are remaining risks recorded? | Notes untested parts, owners, or next steps |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Một hệ thống Java xử lý thanh toán có ba vấn đề được báo trong một quý:
+A Java payment-processing system had three issues reported in one quarter:
 
-1. Một số khách bị thu tiền hai lần khi client retry sau timeout.
-2. Báo cáo lịch sử hiển thị tổng tiền khác hóa đơn đã gửi.
-3. Một thay đổi gần đây thêm phí xử lý nhưng chỉ cập nhật luồng checkout, không cập nhật batch tạo đơn.
+1. Some customers were charged twice when clients retried after a timeout.
+2. Historical reports showed totals differing from sent invoices.
+3. A recent change added a processing fee but updated only the checkout flow, missing the batch order-creation job.
 
-Nhóm có những thành phần giả định:
+The team has these hypothetical components:
 
 ```text
 CheckoutController
@@ -702,21 +702,21 @@ PaymentEventPublisher
 OrderRepository
 ```
 
-Hãy thực hiện:
+Perform the following:
 
-1. Phân loại ba vấn đề thành **defect/incident**, **nhu cầu thay đổi** hoặc **tín hiệu cần điều tra**. Nêu thông tin còn thiếu để xác nhận nguyên nhân.
-2. Vẽ đường dữ liệu và tác dụng phụ cho trường hợp retry thanh toán sau timeout. Thành phần nào cần xem về idempotency, trạng thái chưa xác định và đối soát?
-3. Đối với sai lệch báo cáo lịch sử, xác định vì sao cần so sánh dữ liệu đã chốt với chính sách hiện tại. Đề xuất bằng chứng để biết nơi nào đang tính lại thay vì đọc snapshot.
-4. Đối với phí xử lý bị bỏ sót ở batch, phân tích có dấu hiệu **một quy tắc phải sửa nhiều nơi** hay không. Cần xác minh batch và checkout thực sự dùng cùng hợp đồng nào?
-5. Lập bảng vùng rủi ro gồm tác động, tần suất thay đổi, số caller, khoảng trống test và khả năng phục hồi. Không cộng thành một điểm số nếu chưa có cơ sở trọng số.
-6. Đề xuất thứ tự điều tra và sửa. Giải thích vì sao một lỗi có thể cần ưu tiên trước dù số file liên quan ít hơn.
-7. Viết tối thiểu ba test có giá trị: retry không tạo giao dịch trùng, phí lịch sử không bị tính lại, và checkout/batch dùng cùng chính sách mới.
-8. Xác định phần ngoài phạm vi cho từng PR để tránh refactor toàn bộ hệ thống thanh toán cùng lúc.
-9. Đề xuất bằng chứng sau triển khai: metric/log nào có thể xác nhận retry, đối soát và phí đã chốt hoạt động đúng?
-10. Viết một hồ sơ vùng rủi ro ngắn, phân biệt **đã xác nhận**, **giả thuyết** và **chưa kiểm tra**.
+1. Classify the three issues as **defect/incident**, **change need**, or **signal needing investigation**. List missing information needed to confirm root causes.
+2. Draw the data and side-effect path for payment retry after timeout. Which components must be checked for idempotency, unknown states, and reconciliation?
+3. For the historical report mismatch, explain why finalized data must be compared with current policy. Propose evidence to detect where recalculation happens instead of reading snapshots.
+4. For the processing fee missed in batch, analyze whether there are signs of **one rule needing edits in multiple places**. What must be verified to see which contract batch and checkout actually share?
+5. Build a risk-area table covering impact, change frequency, caller count, test gaps, and recoverability. Do not sum into a single score without justified weights.
+6. Propose an investigation and fix order. Explain why one bug may take priority even if fewer files are involved.
+7. Write at least three high-value tests: retry does not create duplicate transactions, historical fees are not recalculated, and checkout/batch use the same new policy.
+8. Define out-of-scope boundaries for each PR to avoid refactoring the entire payment system at once.
+9. Propose post-deployment evidence: which metrics/logs confirm retries, reconciliation, and finalized fees behave correctly?
+10. Write a short risk-area profile distinguishing **confirmed**, **hypotheses**, and **untested**.
 
-**Gợi ý:** không thể kết luận `PaymentService` là nguyên nhân duy nhất chỉ vì nó xuất hiện trong tên vấn đề. Hãy lần theo dữ liệu và trạng thái thực tế, xem những thành phần nào đưa ra quyết định và tác dụng phụ nào có thể đã xảy ra.
+**Hint:** You cannot conclude `PaymentService` is the sole cause just because it appears in the problem name. Trace actual data and state to see which components make decisions and which side effects may have occurred.
 
-## Ghi nhớ
+## Key Takeaways
 
-Xác định vùng rủi ro trong mã hiện hữu cần kết hợp **lỗi đã xảy ra, nhu cầu thay đổi thực tế, đường phụ thuộc, tác động nghiệp vụ và bằng chứng kiểm thử**. Code thay đổi nhiều là tín hiệu để điều tra, không phải kết luận về rủi ro; một vùng ít thay đổi vẫn có thể quan trọng nếu nó kiểm soát tiền, quyền hoặc dữ liệu. Hãy lần theo dữ liệu và tác dụng phụ vượt ngoài diff, phân biệt hành vi hiện tại với hợp đồng mong muốn, ưu tiên thay đổi nhỏ có thể kiểm chứng và ghi rõ khoảng trống còn lại. Mục tiêu là **sửa đúng vùng cần thiết, bảo vệ những hành vi phải giữ và giảm rủi ro thực tế cho những thay đổi tiếp theo**.
+Identifying risk areas in existing code requires combining **past defects, actual change needs, dependency paths, business impact, and test evidence**. Frequently edited code is a signal to investigate, not a conclusion about risk; rarely changed areas can still be critical if they control money, permissions, or data. Trace data and side effects beyond the diff, separate current behavior from desired contracts, prefer small verifiable changes, and clearly record remaining gaps. The goal is to **fix the right area, protect behaviors that must be preserved, and lower real risk for future changes**.

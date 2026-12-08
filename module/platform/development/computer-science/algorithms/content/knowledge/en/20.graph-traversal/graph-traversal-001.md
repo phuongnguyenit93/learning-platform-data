@@ -1,44 +1,44 @@
-# Khởi tạo trạng thái và duyệt mọi thành phần
+# State Initialization and Traversing All Components
 
-Khi học **duyệt đồ thị**, người mới thường viết một hàm `BFS(start)` hoặc `DFS(start)` rồi tin rằng đã “duyệt cả đồ thị”. Điều đó chỉ đúng nếu từ đỉnh `start` có thể đi tới mọi đỉnh cần xét. Trong **đồ thị vô hướng không liên thông**, một lần duyệt chỉ thăm được **một thành phần liên thông**. Những đỉnh ở thành phần khác, kể cả **đỉnh cô lập**, vẫn chưa được xử lý.
+When learning **graph traversal**, beginners often write a `BFS(start)` or `DFS(start)` function and assume they have "traversed the entire graph." That is only true if every vertex to be considered is reachable from `start`. In a **disconnected undirected graph**, a single traversal visits only **one connected component**. Vertices in other components, including **isolated vertices**, remain unprocessed.
 
-Lời giải tổng quát cần hai tầng:
+The general solution requires two layers:
 
-1. **Khởi tạo một bộ trạng thái thống nhất** cho tất cả `n` đỉnh, chẳng hạn `visited` hoặc `componentId=-1`.
-2. **Lặp qua tất cả các đỉnh**; khi gặp đỉnh chưa thăm, bắt đầu BFS/DFS từ đỉnh ấy để thăm trọn thành phần mới.
+1. **Initialize a unified state set** for all `n` vertices, such as `visited` or `componentId=-1`.
+2. **Iterate over all vertices**; whenever an unvisited vertex is encountered, start a BFS/DFS from that vertex to visit the entire new component.
 
-Điểm học tập không chỉ là thêm một vòng `for`: ta cần hiểu **khi nào đánh dấu đã thăm**, làm thế nào giữ state nhất quán, vì sao mỗi đỉnh thuộc đúng một thành phần, cách quản lý `parent`, `distance`, và đặc biệt **không được đánh đồng thành phần liên thông vô hướng với các khái niệm trên đồ thị có hướng**.
+The key learning point is not just adding a `for` loop: we need to understand **when to mark a vertex as visited**, how to keep state consistent, why each vertex belongs to exactly one component, how to manage `parent` and `distance`, and especially **not to equate undirected connected components with concepts on directed graphs**.
 
-Bài học thuộc nhóm **Duyệt đồ thị**. Nội dung dùng Java 17+ và một đồ thị mẫu có thành phần lớn, thành phần nhỏ, khuyên tự thân (*self-loop*), cạnh song song và đỉnh cô lập. Cuối bài có chương trình chạy độc lập, kiểm tra đúng đắn bằng **Disjoint Set Union (DSU)** và **Floyd–Warshall** trên toàn bộ 1.100 đồ thị vô hướng đơn với tối đa năm đỉnh.
+This lesson belongs to the **Graph Traversal** topic. The content uses Java 17+ and a sample graph containing a large component, small components, a self-loop, parallel edges, and an isolated vertex. At the end of the lesson, there is a standalone runnable program verified for correctness against **Disjoint Set Union (DSU)** and **Floyd–Warshall** across all 1,100 simple undirected graphs with up to five vertices.
 
-## 1. Thành phần liên thông là gì?
+## 1. What is a Connected Component?
 
-Xét đồ thị vô hướng `G=(V,E)`, với `V={0,1,...,n−1}`. Hai đỉnh `u` và `v` được gọi là **liên thông** nếu tồn tại một đường đi từ `u` đến `v`.
+Consider an undirected graph `G=(V,E)`, with `V={0,1,...,n−1}`. Two vertices `u` and `v` are said to be **connected** if there exists a path from `u` to `v`.
 
-Một **thành phần liên thông (connected component)** là một tập đỉnh cực đại sao cho mọi cặp đỉnh trong tập có đường đi nối với nhau. Từ “cực đại” nghĩa là không thể thêm một đỉnh ngoài tập vào mà vẫn giữ được tính chất liên thông.
+A **connected component** is a maximal set of vertices such that every pair of vertices in the set is connected by a path. "Maximal" means you cannot add an outside vertex to the set while preserving the connectivity property.
 
-Trong đồ thị vô hướng, quan hệ “có đường đi nối” có ba tính chất:
+In an undirected graph, the "has a connecting path" relation has three properties:
 
-- **Phản xạ:** từ `u` tới chính `u` có đường đi độ dài 0.
-- **Đối xứng:** có đường từ `u` tới `v` thì đảo chiều đường đi được đường từ `v` tới `u`.
-- **Bắc cầu:** có đường `u→v` và `v→w` thì ghép thành đường `u→w`.
+- **Reflexive:** from `u` to `u` itself there is a path of length 0.
+- **Symmetric:** if there is a path from `u` to `v`, reversing the path yields a path from `v` to `u`.
+- **Transitive:** if there is a path `u→v` and a path `v→w`, concatenating them yields a path `u→w`.
 
-Vì vậy các thành phần tạo thành một **phân hoạch của tập đỉnh**: mỗi đỉnh nằm trong **đúng một** thành phần, các thành phần khác nhau **không giao nhau**, hợp của chúng là toàn bộ `V`.
+Therefore, the components form a **partition of the vertex set**: each vertex lies in **exactly one** component, different components are **disjoint**, and their union is the entire `V`.
 
-### Ví dụ đồ thị không liên thông
+### Example of a Disconnected Graph
 
-Giả sử `n=11`, các cạnh vô hướng là:
+Suppose `n=11`, with the following undirected edges:
 
 ```text
 (0,1), (0,2), (1,3), (2,3)
 (4,5), (5,6)
-(7,7)                    // khuyên tự thân tại 7
+(7,7)                    // self-loop at 7
 (8,9)
-(0,1)                    // cạnh song song, lặp lại
-                           // đỉnh 10 không có cạnh
+(0,1)                    // parallel, duplicate edge
+                           // vertex 10 has no edges
 ```
 
-Nếu bỏ qua cạnh trùng khi xét khái niệm liên thông, năm thành phần là:
+Ignoring duplicate edges when considering connectivity, the five components are:
 
 ```text
 C0 = {0,1,2,3}
@@ -48,45 +48,45 @@ C3 = {8,9}
 C4 = {10}
 ```
 
-**Có 5 thành phần**, không phải 4. Cả `7` và `10` đều tạo thành phần có một đỉnh: khuyên `(7,7)` không kết nối `7` với đỉnh khác, còn đỉnh `10` cô lập hoàn toàn.
+**There are 5 components**, not 4. Both `7` and `10` form single-vertex components: the self-loop `(7,7)` does not connect `7` to any other vertex, and vertex `10` is completely isolated.
 
-Một lần `BFS(0)` hoặc `DFS(0)` chỉ thăm `{0,1,2,3}`. Muốn biết tất cả thành phần cần tiếp tục kiểm tra các đỉnh khác sau khi lần duyệt này kết thúc.
+A single `BFS(0)` or `DFS(0)` only visits `{0,1,2,3}`. To find all components, we must continue checking the remaining vertices after this traversal finishes.
 
-### Cạnh lặp và self-loop không làm nhân đôi đỉnh
+### Duplicate Edges and Self-Loops Do Not Duplicate Vertices
 
-Danh sách kề có thể chứa nhiều bản sao của một cạnh, hoặc một đỉnh có cạnh tới chính nó. BFS/DFS phải dùng trạng thái đã thăm để tránh đưa cùng đỉnh vào hàng đợi/stack nhiều lần. Chương trình mẫu giữ nguyên cạnh song song và self-loop trong danh sách kề để chứng minh thuật toán vẫn đúng.
+An adjacency list may contain multiple copies of an edge, or a vertex may have an edge to itself. BFS/DFS must use the visited state to avoid pushing the same vertex onto the queue/stack multiple times. The sample program keeps parallel edges and self-loops in the adjacency list to demonstrate that the algorithm still works correctly.
 
-## 2. Định nghĩa dữ liệu và trạng thái trước khi duyệt
+## 2. Defining Data and State Before Traversal
 
-Ta quy ước các đỉnh được đánh số từ `0` đến `n−1`. Đồ thị dùng **danh sách kề (adjacency list)**:
+By convention, vertices are numbered from `0` to `n−1`. The graph uses an **adjacency list**:
 
 ```text
-adj[u] = danh sách những đỉnh v có cạnh u--v
+adj[u] = list of vertices v that have an edge u--v
 ```
 
-Với cạnh vô hướng `(u,v)` và `u!=v`, thêm:
+For an undirected edge `(u,v)` with `u!=v`, add:
 
 ```text
 adj[u].add(v)
 adj[v].add(u)
 ```
 
-Với self-loop `(u,u)`, có thể thêm một mục `u` vào `adj[u]`. Một số biểu diễn đa đồ thị lưu self-loop hai lần; điều đó **không làm thay đổi kết quả duyệt**, miễn logic visited đúng.
+For a self-loop `(u,u)`, we can add one entry `u` to `adj[u]`. Some multigraph representations store a self-loop twice; this **does not change the traversal result**, as long as the visited logic is correct.
 
-### Các mảng trạng thái quan trọng
+### Important State Arrays
 
-| Trạng thái | Ý nghĩa | Giá trị khởi tạo |
+| State | Meaning | Initial Value |
 | --- | --- | --- |
-| `visited[v]` | Đỉnh `v` đã được phát hiện chưa? | `false` cho mọi v |
-| `componentId[v]` | Chỉ số thành phần chứa `v` | `−1`: chưa thăm |
-| `parent[v]` | Cha của `v` trong cây BFS/DFS | `−1`: không có cha |
-| `depth[v]` | Số cạnh trên đường từ gốc duyệt tới `v` trong **cây duyệt** | `−1`: chưa biết |
-| `components` | Danh sách những nhóm đã tìm được | Danh sách rỗng |
-| `queue/stack` | Các đỉnh đang chờ xử lý | Rỗng trước mỗi lần duyệt |
+| `visited[v]` | Has vertex `v` been discovered? | `false` for all v |
+| `componentId[v]` | Index of the component containing `v` | `−1`: unvisited |
+| `parent[v]` | Parent of `v` in the BFS/DFS tree | `−1`: no parent |
+| `depth[v]` | Number of edges on the path from the traversal root to `v` in the **traversal tree** | `−1`: unknown |
+| `components` | List of discovered groups | Empty list |
+| `queue/stack` | Vertices waiting to be processed | Empty before each traversal |
 
-Không nhất thiết phải giữ **cả `visited[]` và `componentId[]`**. Nếu `componentId[v]==−1` được dùng thống nhất làm dấu “chưa phát hiện”, nó có thể thay hoàn toàn `visited[]`.
+It is not necessary to keep **both `visited[]` and `componentId[]`**. If `componentId[v]==−1` is used consistently as the "undiscovered" marker, it can completely replace `visited[]`.
 
-Ví dụ Java:
+Java example:
 
 ```java
 int[] componentId = new int[n];
@@ -98,70 +98,70 @@ Arrays.fill(parent, -1);
 Arrays.fill(depth, -1);
 ```
 
-Bắt buộc khởi tạo `componentId` về `−1` nếu giá trị này là sentinel. Mảng `int[]` Java mặc định chứa toàn số 0; nếu kiểm tra `componentId[v] == 0` để nhận biết “chưa thăm”, ta sẽ nhầm với **thành phần mang ID 0**.
+Initializing `componentId` to `−1` is mandatory if that value is the sentinel. A Java `int[]` array defaults to all zeros; if we check `componentId[v] == 0` to detect "unvisited", it will collide with **the component having ID 0**.
 
-Với `n=0`, các mảng rỗng và số thành phần là **0**. Với `n>0` nhưng không có cạnh nào, có **`n` thành phần** gồm một đỉnh mỗi thành phần.
+For `n=0`, the arrays are empty and the number of components is **0**. For `n>0` with no edges, there are **`n` components**, each consisting of a single vertex.
 
-### Giữ gì trên mỗi lần duyệt?
+### What to Maintain per Traversal?
 
-Một lời giải chỉ cần **số thành phần** có thể dùng `visited[]` và một biến `count`. Nếu đề cần in thành phần, ta lưu `componentId[]` hoặc danh sách `components`. Nếu cần dựng đường từ gốc tới một đỉnh, lưu `parent[]`. Nếu cần **khoảng cách ngắn nhất theo số cạnh** từ gốc trong đồ thị không trọng số, dùng **BFS** và `depth[]`; DFS depth **không phải** khoảng cách ngắn nhất.
+A solution that only needs the **number of components** can use `visited[]` and a `count` variable. If the problem requires printing components, store `componentId[]` or a `components` list. If reconstructing a path from the root to a vertex is needed, store `parent[]`. If the **shortest distance by edge count** from the root in an unweighted graph is needed, use **BFS** and `depth[]`; DFS depth is **not** the shortest distance.
 
-Đó là nguyên tắc thiết kế: chỉ giữ những trường trạng thái phục vụ mục tiêu, nhưng mọi trường được giữ phải có **nghĩa xác định**.
+That is a design principle: only keep state fields that serve the goal, but every field kept must have a **well-defined meaning**.
 
-## 3. Vòng lặp ngoài: chìa khóa để duyệt mọi thành phần
+## 3. The Outer Loop: Key to Traversing All Components
 
-Khuôn giải tổng quát:
+General template:
 
 ```text
-khởi tạo visited[v] = false cho mọi v
+initialize visited[v] = false for all v
 components = []
 
 for root = 0 .. n-1:
-    nếu root đã visited:
+    if root is visited:
         continue
 
-    bắt đầu một nhóm mới
-    duyệt BFS hoặc DFS từ root
-    mỗi đỉnh vừa phát hiện được gán vào nhóm mới
-    kết thúc một lần duyệt -> hoàn thành một thành phần
+    start a new group
+    run BFS or DFS from root
+    each newly discovered vertex is assigned to the new group
+    finish one traversal -> complete one component
 ```
 
-**Bất biến sau mỗi lần BFS/DFS từ một root chưa thăm:** Tất cả những đỉnh thuộc thành phần liên thông của `root` đã được phát hiện và gán cùng một `componentId`. Không có đỉnh từ thành phần khác bị gán nhầm, vì không có cạnh vô hướng nối giữa hai thành phần khác nhau.
+**Invariant after each BFS/DFS from an unvisited root:** All vertices belonging to `root`'s connected component have been discovered and assigned the same `componentId`. No vertex from another component is misassigned, because there is no undirected edge connecting two different components.
 
-**Sau vòng ngoài:** Nếu đỉnh `v` chưa từng thuộc một thành phần đã xử lý, đến lượt `root=v` nó sẽ bắt đầu một lần duyệt mới; vì vậy không đỉnh nào bị bỏ sót.
+**After the outer loop:** If vertex `v` did not belong to any previously processed component, when `root=v` is reached it will start a new traversal; therefore no vertex is missed.
 
-### Tại sao kiểm tra root phải nằm ngoài BFS/DFS?
+### Why Must the Root Check Be Outside BFS/DFS?
 
-Một lỗi rất phổ biến:
+A very common mistake:
 
 ```text
 BFS(0)
-in kết quả
+print result
 ```
 
-Cách này chỉ đúng khi đề **cam kết đồ thị liên thông** hoặc chỉ hỏi những đỉnh có thể đến từ 0. Nếu đề yêu cầu “duyệt tất cả”, “đếm số nhóm liên thông”, “tìm mọi thành phần”, phải có vòng lặp qua tất cả đỉnh.
+This only works when the problem **guarantees a connected graph** or only asks for vertices reachable from 0. If the problem asks to "traverse all", "count connected groups", or "find all components", there must be a loop over all vertices.
 
-### Tại sao không khởi tạo visited trong mỗi lần duyệt?
+### Why Not Re-initialize `visited` Inside Each Traversal?
 
-Sai:
+Wrong:
 
 ```text
 for root = 0 .. n-1:
-    visited = tất cả false
+    visited = all false
     BFS(root)
 ```
 
-Ở cách này, mọi lần duyệt lại quên những gì đã xử lý; cùng một thành phần bị tính lặp rất nhiều lần. Đúng là **khởi tạo một lần trước vòng ngoài** và chỉ reset khi bắt đầu giải một đồ thị/input hoàn toàn mới.
+In this approach, every traversal forgets what was already processed; the same component is counted repeatedly. The right approach is to **initialize once before the outer loop** and only reset when starting to solve a completely new graph/input.
 
-### Cần tạo queue/stack riêng cho từng root không?
+### Should a Separate Queue/Stack Be Created for Each Root?
 
-Có thể tạo `ArrayDeque` mới mỗi lần gặp root chưa thăm, hoặc dùng lại một deque đã rỗng sau lần trước. Dù chọn cách nào, **bắt đầu một thành phần mới không được mang theo phần tử chờ xử lý của thành phần cũ**. Mã mẫu tạo queue/stack mới trong mỗi lượt để diễn giải rõ ràng.
+You can create a new `ArrayDeque` each time an unvisited root is encountered, or reuse a deque that is already empty from the previous run. Either way, **starting a new component must not carry over pending elements from an old component**. The sample code creates a new queue/stack in each pass for clarity.
 
-## 4. BFS từng thành phần: đánh dấu lúc đưa vào hàng đợi
+## 4. BFS per Component: Marking Upon Enqueue
 
-**Breadth-First Search (BFS)** dùng hàng đợi FIFO. Khi phát hiện đỉnh mới, đánh dấu visited **ngay lúc enqueue**. Khi lấy ra khỏi hàng đợi, xử lý các đỉnh kề.
+**Breadth-First Search (BFS)** uses a FIFO queue. When a new vertex is discovered, mark it visited **right at enqueue time**. When popped from the queue, process its adjacent vertices.
 
-Pseudocode cho đồ thị vô hướng:
+Pseudocode for an undirected graph:
 
 ```text
 componentId[0..n-1] = -1
@@ -198,35 +198,35 @@ for root = 0..n-1:
     components.append(order)
 ```
 
-### Vì sao visited phải được đặt khi enqueue?
+### Why Must `visited` Be Set on Enqueue?
 
-Giả sử có tam giác hoặc chu trình `0–1–3–2–0`. Nếu chỉ đánh dấu lúc **dequeue**, cùng một đỉnh có thể được nhiều hàng xóm đưa vào queue trước khi nó được lấy ra. Với cạnh song song, việc đưa lặp càng dễ xảy ra.
+Suppose there is a triangle or cycle `0–1–3–2–0`. If you only mark on **dequeue**, the same vertex can be pushed into the queue by multiple neighbors before it is popped. With parallel edges, duplicate insertions happen even more easily.
 
-Đánh dấu **tại thời điểm phát hiện** bảo đảm:
+Marking **at discovery time** ensures:
 
-- Mỗi đỉnh được enqueue **nhiều nhất một lần**;
-- `parent[v]` và `depth[v]` được quyết định đúng lúc tìm thấy đường đầu tiên trong BFS;
-- Không cần xử lý nhiều bản sao của cùng một đỉnh trong queue;
-- Độ phức tạp duyệt giữ được `O(n+m)` với danh sách kề.
+- Each vertex is enqueued **at most once**;
+- `parent[v]` and `depth[v]` are fixed right when the first path in BFS is found;
+- No need to process multiple copies of the same vertex in the queue;
+- Traversal complexity stays `O(n+m)` with an adjacency list.
 
-### Khoảng cách BFS
+### BFS Distance
 
-Trong **đồ thị vô hướng không trọng số**, khi bắt đầu từ `root`:
+In an **unweighted undirected graph**, when starting from `root`:
 
 ```text
 depth[root] = 0
-depth[v] = số cạnh ít nhất từ root đến v
+depth[v] = minimum number of edges from root to v
 ```
 
-BFS thăm theo từng lớp khoảng cách 0, 1, 2, ... vì queue FIFO. Khi `v` được phát hiện lần đầu từ `u`, `depth[v]=depth[u]+1` là khoảng cách nhỏ nhất có thể.
+BFS visits vertices in distance layers 0, 1, 2, ... because of the FIFO queue. When `v` is first discovered from `u`, `depth[v]=depth[u]+1` is the smallest possible distance.
 
-**Một chi tiết quan trọng:** `depth[]` ở ví dụ lưu **khoảng cách từ gốc của từng thành phần**, không phải từ một gốc chung của toàn đồ thị. Mọi thành phần mới có gốc và `depth[root]=0` riêng. Không thể so sánh `depth` giữa hai thành phần như khoảng cách giữa các đỉnh: **không tồn tại đường đi** nối chúng.
+**An important detail:** `depth[]` in the example stores the **distance from the root of each component**, not from a single global root of the whole graph. Every new component has its own root and `depth[root]=0`. You cannot compare `depth` across two components as a distance between vertices: **no path exists** connecting them.
 
-Nếu đồ thị có trọng số dương/không âm và mục tiêu là tổng trọng số ngắn nhất, BFS thường **không đúng**; cần dùng thuật toán như Dijkstra (trọng số không âm) hoặc thuật toán khác phù hợp. BFS chỉ tối ưu **số cạnh** khi mỗi cạnh coi có cùng chi phí.
+If the graph has positive/non-negative edge weights and the goal is minimum total weight, plain BFS is usually **incorrect**; you need an algorithm like Dijkstra (for non-negative weights) or another suitable algorithm. BFS only minimizes **edge count** when every edge is treated as having equal cost.
 
-## 5. DFS toàn đồ thị: hiểu stack và thứ tự phát hiện
+## 5. Full-Graph DFS: Understanding the Stack and Discovery Order
 
-**Depth-First Search (DFS)** đi sâu theo một nhánh trước khi quay về. Có thể viết đệ quy:
+**Depth-First Search (DFS)** goes deep along one branch before backtracking. It can be written recursively:
 
 ```text
 dfs(u,cid):
@@ -239,56 +239,56 @@ dfs(u,cid):
 
 for root = 0..n-1:
     if not visited[root]:
-        bắt đầu thành phần mới
-        dfs(root,componentId mới)
+        start new component
+        dfs(root,new componentId)
 ```
 
-Nhưng với đồ thị rất lớn như một đường dài hàng trăm nghìn đỉnh, DFS đệ quy Java có thể gây **`StackOverflowError`**. Phiên bản **DFS lặp (iterative DFS)** dùng `ArrayDeque` quản lý stack trên heap, tránh phụ thuộc độ sâu call stack Java.
+However, on very large graphs such as a path of hundreds of thousands of vertices, recursive DFS in Java can cause a **`StackOverflowError`**. An **iterative DFS** version uses an `ArrayDeque` to manage the stack on the heap, avoiding reliance on Java's call stack depth.
 
-### Hai kiểu DFS lặp không hoàn toàn giống nhau về thứ tự
+### Two Types of Iterative DFS Do Not Have Identical Order
 
-**Kiểu A — Stack các đỉnh:** Khi gặp `u`, đẩy các hàng xóm chưa thăm vào stack và đánh dấu visited ngay. Kiểu này vẫn thăm toàn thành phần, nhưng thứ tự phát hiện có thể khác DFS đệ quy vì **nhiều anh em được đánh dấu cùng lúc**.
+**Style A — Vertex stack:** When visiting `u`, push unvisited neighbors onto the stack and mark them visited immediately. This still visits the entire component, but the discovery order can differ from recursive DFS because **multiple siblings are marked at once**.
 
-**Kiểu B — Stack các frame có vị trí hàng xóm tiếp theo:** Mỗi frame lưu `(vertex, nextNeighborIndex)`. Chỉ khám phá **một hàng xóm chưa thăm** rồi đẩy frame con lên stack; khi frame con kết thúc mới tiếp tục hàng xóm tiếp theo của frame cha. Cách này mô phỏng đúng thứ tự phát hiện của DFS đệ quy khi danh sách kề được duyệt theo cùng thứ tự.
+**Style B — Frame stack storing the next neighbor index:** Each frame stores `(vertex, nextNeighborIndex)`. It explores **only one unvisited neighbor** and pushes the child frame onto the stack; only when the child frame finishes does it continue to the parent frame's next neighbor. This mimics the exact discovery order of recursive DFS when the adjacency list is traversed in the same order.
 
-Chương trình Java dùng **kiểu B**, vì dễ diễn giải cây DFS và lưu `parent/depth` nhất quán:
+The Java program uses **Style B**, because it makes the DFS tree easy to interpret and keeps `parent/depth` consistent:
 
 ```text
 DFS iterative from root:
-    đánh dấu root, depth[root]=0
+    mark root, depth[root]=0
     stack.push(Frame(root,nextIndex=0))
 
     while stack not empty:
         f = stack.peek()
-        nếu f đã xét hết hàng xóm:
+        if f has checked all neighbors:
             stack.pop()
             continue
 
-        v = hàng xóm tiếp theo của f.vertex
-        tăng f.nextIndex
+        v = next neighbor of f.vertex
+        increment f.nextIndex
 
-        nếu v đã thăm:
+        if v is visited:
             continue
 
         componentId[v] = cid
         parent[v] = f.vertex
         depth[v] = depth[f.vertex] + 1
-        ghi nhận v vào thứ tự phát hiện
+        record v into discovery order
         stack.push(Frame(v,0))
 ```
 
-**DFS depth không phải khoảng cách ngắn nhất.** Với đồ thị `0–1, 0–2, 1–3, 2–3`, nếu duyệt hàng xóm tăng dần:
+**DFS depth is not shortest distance.** For the graph `0–1, 0–2, 1–3, 2–3`, if neighbors are traversed in ascending order:
 
-- BFS từ 0 phát hiện 2 trực tiếp, `depth_BFS[2]=1`.
-- DFS có thể đi `0→1→3→2`, nên `depth_DFS[2]=3`.
+- BFS from 0 discovers 2 directly, `depth_BFS[2]=1`.
+- DFS can go `0→1→3→2`, so `depth_DFS[2]=3`.
 
-Cả hai đều duyệt **đúng cùng tập đỉnh**. Sự khác biệt về `parent/depth` không phải lỗi; đó là hai cây duyệt khác nhau.
+Both visit the **exact same set of vertices**. The difference in `parent/depth` is not a bug; they are two different traversal trees.
 
-## 6. Ví dụ đầy đủ: một đồ thị, năm thành phần
+## 6. Complete Example: One Graph, Five Components
 
-Dùng danh sách cạnh ở mục 1 và yêu cầu **sắp danh sách kề tăng dần** để thứ tự duyệt xác định. Một cạnh song song `(0,1)` khiến 1 xuất hiện hai lần trong `adj[0]`, nhưng kiểm tra visited vẫn chỉ nhận một lần.
+Using the edge list from Section 1 and **sorting adjacency lists in ascending order** so the traversal order is deterministic. A parallel edge `(0,1)` causes 1 to appear twice in `adj[0]`, but the visited check still accepts it only once.
 
-### BFS qua tất cả đỉnh
+### BFS Across All Vertices
 
 ```text
 Component 0: [0, 1, 2, 3]
@@ -298,7 +298,7 @@ Component 3: [8, 9]
 Component 4: [10]
 ```
 
-Mảng `componentId`:
+The `componentId` array:
 
 ```text
 vertex:        0  1  2  3  4  5  6  7  8  9 10
@@ -307,13 +307,13 @@ parent BFS:   -1  0  0  1 -1  4  5 -1 -1  8 -1
 depth BFS:     0  1  1  2  0  1  2  0  0  1  0
 ```
 
-Khi một đỉnh có `parent[v]=-1` nhưng `componentId[v]!=-1`, nó là **gốc cây BFS của thành phần**. Trong mẫu này, các gốc là `0,4,7,8,10`.
+When a vertex has `parent[v]=-1` but `componentId[v]!=-1`, it is the **root of the component's BFS tree**. In this sample, the roots are `0,4,7,8,10`.
 
-Để tìm đường đi trong cây BFS từ gốc thành phần tới đỉnh `v`, theo `parent[v]` ngược tới `−1` rồi đảo lại. Với `v=3`: `3→1→0` khi đi ngược, nên đường từ gốc là `0→1→3` có 2 cạnh.
+To find the path in the BFS tree from the component root to vertex `v`, follow `parent[v]` backward to `−1` and reverse it. For `v=3`: `3→1→0` backward, so the path from the root is `0→1→3` with 2 edges.
 
-### DFS lặp mô phỏng đệ quy
+### Iterative DFS Mimicking Recursion
 
-Thứ tự phát hiện trong mỗi thành phần:
+Discovery order within each component:
 
 ```text
 [0, 1, 3, 2]
@@ -323,183 +323,183 @@ Thứ tự phát hiện trong mỗi thành phần:
 [10]
 ```
 
-Mảng componentId của DFS vẫn giống BFS vì **thành phần liên thông là thuộc tính của đồ thị, không phụ thuộc thuật toán/thứ tự duyệt**. Nhưng parent/depth của DFS khác:
+DFS's `componentId` array matches BFS because **connected components are a property of the graph, independent of the algorithm or traversal order**. However, DFS's `parent/depth` differ:
 
 ```text
 parent DFS:   -1  0  3  1 -1  4  5 -1 -1  8 -1
 depth DFS:     0  1  3  2  0  1  2  0  0  1  0
 ```
 
-Nút 2 có độ sâu DFS bằng 3 nhưng khoảng cách ngắn nhất từ 0 chỉ là 1. Do đó không sử dụng chiều sâu cây DFS làm khoảng cách ngắn nhất theo số cạnh.
+Node 2 has DFS depth 3 even though its shortest distance from 0 is only 1. Therefore, never use DFS tree depth as shortest distance by edge count.
 
-### Kích thước thành phần
+### Component Sizes
 
-Các kích thước là `[4,3,1,2,1]`; tổng `4+3+1+2+1=11=n`. Đây là một **bất biến kiểm tra nhanh**: mỗi đỉnh được tính đúng một lần nên tổng kích thước mọi thành phần phải bằng số đỉnh.
+The sizes are `[4,3,1,2,1]`; sum `4+3+1+2+1=11=n`. This is a **quick sanity-check invariant**: each vertex is counted exactly once, so the sum of sizes of all components must equal the number of vertices.
 
-Nếu một chương trình trả tổng kích thước khác `n`, thường đã bỏ sót đỉnh cô lập, đếm trùng một đỉnh do visited sai, hoặc khởi tạo/reset state không nhất quán.
+If a program returns a total size different from `n`, it usually missed isolated vertices, double-counted a vertex due to broken visited logic, or initialized/reset state inconsistently.
 
-## 7. Chứng minh thuật toán duyệt mọi thành phần là đúng
+## 7. Proof of Correctness for All-Components Traversal
 
-### Mệnh đề 1 — BFS/DFS không bỏ sót đỉnh có thể tới gốc
+### Proposition 1 — BFS/DFS Never Misses a Vertex Reachable from the Root
 
-Giả sử đỉnh `v` nằm trong cùng thành phần với gốc `root`. Có đường đi:
+Suppose vertex `v` lies in the same component as `root`. There exists a path:
 
 ```text
 root = v0 -- v1 -- v2 -- ... -- vk = v
 ```
 
-Khi xử lý `v0`, thuật toán xem mọi hàng xóm và phát hiện `v1` nếu chưa được phát hiện. Theo quy nạp trên chiều dài đường đi, mỗi `vi` được phát hiện và rồi xử lý; do đó `v` được phát hiện.
+When processing `v0`, the algorithm inspects all neighbors and discovers `v1` if not yet discovered. By induction on the path length, every `vi` is discovered and then processed; hence `v` is discovered.
 
-BFS dùng queue, DFS dùng stack, nhưng cả hai đều **xét mọi cạnh kề của đỉnh đã phát hiện** trước khi kết thúc lượt duyệt.
+BFS uses a queue and DFS uses a stack, but both **inspect every incident edge of every discovered vertex** before ending the traversal pass.
 
-### Mệnh đề 2 — Một lần duyệt không lạc sang thành phần khác
+### Proposition 2 — One Pass Never Strays into Another Component
 
-Mọi bước phát hiện mới đều đi qua một cạnh `(u,v)` từ một đỉnh `u` đã thuộc thành phần của `root`. Khi đó `v` cũng có đường từ `root` qua `u` rồi tới `v`. Vì vậy `v` không thể thuộc thành phần liên thông khác.
+Every new discovery step crosses an edge `(u,v)` from a vertex `u` already in `root`'s component. Then `v` also has a path from `root` through `u` to `v`. Thus `v` cannot belong to a different connected component.
 
-Đồ thị có self-loop hoặc cạnh song song không làm lập luận sai: chúng vẫn chỉ nối các đỉnh đang có đường đi, và visited ngăn việc phát hiện lặp.
+Self-loops or parallel edges do not invalidate this argument: they still only connect vertices that already have a path, and `visited` prevents duplicate discovery.
 
-### Mệnh đề 3 — Vòng ngoài tạo mỗi thành phần đúng một lần
+### Proposition 3 — The Outer Loop Produces Each Component Exactly Once
 
-Sau khi lượt duyệt từ `root` kết thúc, theo mệnh đề 1 và 2, **toàn bộ** thành phần của gốc đã đánh dấu. Khi vòng ngoài gặp một đỉnh của thành phần đó, nó đã visited nên bị bỏ qua. Nếu một đỉnh chưa visited được gặp, nó **không thuộc** bất kỳ thành phần đã xử lý nào, nên bắt đầu một thành phần mới.
+After the traversal from `root` finishes, by Propositions 1 and 2, the **entire** component of the root is marked. When the outer loop reaches another vertex of that component, it is already visited and skipped. If an unvisited vertex is reached, it **does not belong** to any already-processed component, so it starts a new component.
 
-Vì vòng ngoài xét mọi đỉnh `0..n−1`, cuối cùng không đỉnh nào chưa thăm. Các nhóm tạo thành phân hoạch chính xác của đồ thị.
+Since the outer loop checks every vertex `0..n−1`, no vertex remains unvisited at the end. The groups form an exact partition of the graph.
 
-### Mệnh đề 4 — BFS cho khoảng cách ít cạnh nhất
+### Proposition 4 — BFS Yields Minimum-Edge Distances
 
-BFS xử lý đỉnh theo các lớp độ sâu không giảm vì queue FIFO. Nếu `v` được phát hiện lần đầu qua `u` ở lớp `d`, một đường tới `v` ngắn hơn `d+1` sẽ phải có đỉnh trước đó ở lớp nhỏ hơn đã được xử lý trước, mâu thuẫn với việc `v` chưa phát hiện. Do đó `depth[v]=depth[u]+1` đúng bằng độ dài đường đi ngắn nhất từ gốc của thành phần.
+BFS processes vertices in non-decreasing depth layers due to the FIFO queue. If `v` is first discovered via `u` at layer `d`, a path to `v` shorter than `d+1` would require its predecessor to lie in an earlier layer already processed earlier, contradicting that `v` was undiscovered. Thus `depth[v]=depth[u]+1` equals the shortest path length from the component's root.
 
-Lập luận này **không áp dụng cho DFS depth**, vì DFS ưu tiên đi sâu thay vì theo lớp.
+This argument **does not apply to DFS depth**, because DFS prioritizes going deep rather than layer by layer.
 
-### Kết thúc
+### Termination
 
-Mỗi đỉnh chuyển từ chưa thăm sang đã thăm **nhiều nhất một lần**. Mỗi đỉnh đã thăm được đưa vào queue hoặc stack **một lần** trong các triển khai mẫu; mọi lượt duyệt xét hữu hạn phần tử trong danh sách kề. Vòng ngoài có đúng `n` lần xét gốc. Thuật toán dừng.
+Each vertex transitions from unvisited to visited **at most once**. Each visited vertex is pushed onto the queue or stack **once** in the sample implementations; every traversal examines a finite number of adjacency list entries. The outer loop performs `n` root checks. Thus the algorithm terminates.
 
-## 8. Đồ thị có hướng: đừng gọi forest là thành phần mạnh/yếu
+## 8. Directed Graphs: Do Not Call the Search Forest Strong/Weak Components
 
-Với **đồ thị có hướng**, quan hệ “có đường đi từ `u` tới `v`” **không nhất thiết đối xứng**. Chạy:
+In a **directed graph**, the relation "there is a directed path from `u` to `v`" is **not necessarily symmetric**. Running:
 
 ```text
 for root = 0 .. n-1:
-    nếu root chưa thăm:
-        BFS/DFS theo cạnh có hướng từ root
+    if root is unvisited:
+        BFS/DFS following directed edges from root
 ```
 
-vẫn là một cách **phát hiện toàn bộ đỉnh** và dựng **rừng tìm kiếm theo thứ tự gốc**, nhưng các nhóm trong rừng này **không nhất thiết là** thành phần liên thông yếu hoặc mạnh.
+is still a valid way to **discover all vertices** and build a **root-ordered search forest**, but the groups in this forest are **not necessarily** weakly or strongly connected components.
 
-### Thành phần liên thông yếu (*weakly connected component*)
+### Weakly Connected Components
 
-Bỏ hướng của mọi cạnh rồi xét liên thông theo định nghĩa vô hướng. Có thể:
+Ignore the direction of all edges and evaluate connectivity under the undirected definition. You can:
 
-1. Từ các cạnh có hướng `u→v`, dựng danh sách kề của đồ thị vô hướng bằng cách thêm cả hai chiều;
-2. Chạy vòng ngoài BFS/DFS như bài này.
+1. From directed edges `u→v`, build the adjacency list of an undirected graph by adding both directions;
+2. Run the BFS/DFS outer loop from this lesson.
 
-Kết quả là các **thành phần liên thông yếu**. Không nên gọi nhầm là thành phần mạnh.
+The result is the **weakly connected components**. Do not mistakenly call them strongly connected components.
 
-### Thành phần liên thông mạnh (*strongly connected component – SCC*)
+### Strongly Connected Components (SCC)
 
-Hai đỉnh `u,v` cùng một SCC khi:
+Two vertices `u,v` are in the same SCC when:
 
 ```text
-u có đường có hướng tới v
-VÀ
-v có đường có hướng tới u
+there is a directed path from u to v
+AND
+there is a directed path from v to u
 ```
 
-Để phân rã thành SCC, dùng thuật toán chuyên biệt như **Kosaraju** hoặc **Tarjan**, không chỉ chạy vòng ngoài BFS/DFS theo hướng cạnh gốc.
+To decompose into SCCs, use a dedicated algorithm such as **Kosaraju** or **Tarjan**, not simply running an outer-loop BFS/DFS along the original edge directions.
 
-### Phản ví dụ chỉ có ba đỉnh
+### A Three-Vertex Counterexample
 
-Các cạnh có hướng:
+Directed edges:
 
 ```text
 0 -> 1
 2 -> 1
 ```
 
-Nếu quét root tăng dần và đi theo cạnh có hướng, các nhóm của rừng BFS là:
+If roots are scanned in ascending order and edges are followed in their directed orientation, the groups of the BFS forest are:
 
 ```text
 [0,1]
 [2]
 ```
 
-Nhưng bỏ hướng cạnh, tất cả `0,1,2` nối với nhau qua đỉnh 1, nên chỉ có **một thành phần yếu `{0,1,2}`**. Các SCC thực tế là **`{0}`, `{1}`, `{2}`**, vì không có chu trình hướng nối ngược hai đỉnh khác nhau.
+However, ignoring edge directions, `0,1,2` are all connected through vertex 1, so there is **one weak component `{0,1,2}`**. The actual SCCs are **`{0}`, `{1}`, `{2}`**, because there is no directed cycle connecting any two distinct vertices in reverse.
 
-**Cảnh báo:** Thứ tự quét gốc có thể thay đổi cách gom nhóm của rừng duyệt có hướng, nên không thể dùng số nhóm đó thay cho số SCC hay số thành phần yếu.
+**Warning:** Changing the root scan order can change how a directed search forest groups vertices, so that group count cannot substitute for either the SCC count or the weak component count.
 
-Một đồ thị có hướng mà mọi cạnh đều được thêm hai chiều đối xứng có thể được coi như vô hướng để phân thành phần; nhưng đó là một **giả định riêng của input**, không phải đặc tính chung của đồ thị có hướng.
+A directed graph in which every edge has a symmetric reverse edge can be treated as undirected for component partitioning; however, that is a **specific assumption about the input**, not a general property of directed graphs.
 
-## 9. Độ phức tạp và biểu diễn đồ thị
+## 9. Complexity and Graph Representations
 
-Cho `n=|V|` và `m=|E|` (với đồ thị vô hướng có thể lưu mỗi cạnh hai lần trong danh sách kề):
+Let `n=|V|` and `m=|E|` (for an undirected graph, each edge may be stored twice in the adjacency list):
 
-- **BFS/DFS toàn đồ thị bằng adjacency list:** `O(n+m)` thời gian, vì mỗi đỉnh phát hiện tối đa một lần và mỗi mục cạnh được xét hữu hạn lần.
-- **Trạng thái visited/componentId/parent/depth:** `O(n)` bộ nhớ.
-- **Queue/stack:** nhiều nhất `O(n)` đỉnh/frame.
-- **Danh sách các thành phần:** `O(n)` phần tử đỉnh được lưu, ngoài cấu trúc danh sách kề.
-- **Adjacency list:** `O(n+m)` bộ nhớ khi tính các mục cạnh được lưu.
-- **Adjacency matrix:** `O(n²)` bộ nhớ; nếu mỗi lần xử lý một đỉnh đều quét `n` cột, duyệt toàn đồ thị `O(n²)` thời gian kể cả khi đồ thị rất thưa.
+- **Full-graph BFS/DFS with an adjacency list:** `O(n+m)` time, since each vertex is discovered at most once and each edge entry is inspected a constant number of times.
+- **`visited/componentId/parent/depth` state:** `O(n)` space.
+- **Queue/stack:** at most `O(n)` vertices/frames.
+- **Component list:** `O(n)` vertex elements stored, in addition to the adjacency list structure.
+- **Adjacency list:** `O(n+m)` space including stored edge entries.
+- **Adjacency matrix:** `O(n²)` space; if processing each vertex scans all `n` columns, traversing the whole graph takes `O(n²)` time even when the graph is very sparse.
 
-Mã Java mẫu **sắp danh sách kề để có thứ tự phát hiện xác định**, nên bước dựng/sắp ban đầu có chi phí bổ sung:
+The sample Java code **sorts adjacency lists for deterministic discovery order**, so the initial build/sort step adds extra cost:
 
 ```text
-O(n + m) để tạo danh sách kề,
-O(sum_v degree(v) * log(max(1,degree(v)))) để sort,
-sau đó O(n + m) để duyệt.
+O(n + m) to build the adjacency list,
+O(sum_v degree(v) * log(max(1,degree(v)))) to sort,
+then O(n + m) to traverse.
 ```
 
-Có thể viết cận đơn giản là **`O(n+m log m)`** khi `m>1`, nhưng trong môi trường thực tế thứ tự đầu vào có thể được giữ nguyên nếu đề không yêu cầu thứ tự duyệt cụ thể. BFS/DFS **không cần sort** để đúng về tập đỉnh/thành phần, chỉ cần sort khi muốn kiểm soát thứ tự thăm hoặc in kết quả.
+A simple upper bound for the sort is **`O(n+m log m)`** when `m>1`, though in practice the input order can be preserved if the problem does not require a specific traversal order. BFS/DFS **does not need sorting** to get the right vertex sets/components; sorting is only needed to control visit or output order.
 
-### Cạnh song song và self-loop
+### Parallel Edges and Self-Loops
 
-Trong đa đồ thị, `m` đếm cả các cạnh song song. Thời gian `O(n+m)` vẫn đúng theo **số mục cạnh được duyệt**. Cạnh trùng làm tăng chi phí đọc cạnh nhưng không tăng số đỉnh phát hiện vì mỗi đỉnh chỉ được đánh dấu một lần.
+In a multigraph, `m` counts parallel edges as well. The `O(n+m)` time bound still holds in terms of **the number of adjacency entries traversed**. Duplicate edges increase the cost of reading edges, but do not increase the number of vertex discoveries since each vertex is marked once.
 
-Một đỉnh có self-loop vẫn là một đỉnh; self-loop không tạo đường đến đỉnh khác. **Không nên biến mỗi self-loop thành một thành phần mới**, vì thành phần được xác định bởi **đỉnh**, không phải cạnh.
+A vertex with a self-loop is still one vertex; a self-loop creates no path to another vertex. **Do not turn each self-loop into a new component**, because components are defined on **vertices**, not edges.
 
-### Khi đồ thị quá lớn
+### When the Graph Is Very Large
 
-Dùng **DFS lặp** để tránh phụ thuộc call stack Java. Dùng `ArrayDeque<Integer>` cho BFS thay vì `LinkedList` khi chỉ cần queue, tránh cấp phát nút liên kết riêng. Nếu cần lưu hàng triệu cạnh, chú ý overhead của `ArrayList<Integer>` và boxing `Integer`; cấu trúc mảng `head/to/next` hoặc CSR (*compressed sparse row*) có thể tiết kiệm bộ nhớ hơn.
+Use **iterative DFS** to avoid relying on Java's call stack. Use `ArrayDeque<Integer>` for BFS instead of `LinkedList` when you only need a queue, avoiding per-node linked allocations. If storing millions of edges, watch out for `ArrayList<Integer>` and `Integer` boxing overhead; array-based `head/to/next` or CSR (*compressed sparse row*) structures can be much more memory-efficient.
 
-Nếu input là một tập đỉnh lớn được gán nhãn chuỗi, cần ánh xạ nhãn sang chỉ số 0..n−1 trước; đừng giả định các nhãn số bất kỳ là chỉ số mảng liên tiếp.
+If the input has a large set of vertices labeled with strings, map labels to indices `0..n−1` first; never assume arbitrary numeric labels are contiguous array indices.
 
-## 10. Chọn cấu trúc và biến thể phù hợp với mục tiêu
+## 10. Choosing the Right Structure and Variant for the Goal
 
-| Mục tiêu | Thông tin trạng thái cốt lõi | Cách làm |
+| Goal | Core State Information | Approach |
 | --- | --- | --- |
-| Chỉ hỏi đồ thị vô hướng có liên thông không | visited + một lượt BFS/DFS | Từ một đỉnh bất kỳ nếu `n>0`, xem có thăm đủ `n` đỉnh không |
-| Đếm số thành phần | visited, count | Vòng ngoài, mỗi root chưa thăm tăng count |
-| Liệt kê đỉnh theo thành phần | componentId + components | Mỗi lượt duyệt ghi một nhóm mới |
-| Tìm kích thước thành phần | componentId hoặc nhóm và size | Đếm số đỉnh phát hiện trong từng lượt |
-| Kiểm tra hai đỉnh có liên thông | componentId | So sánh ID sau khi phân rã (đồ thị vô hướng) |
-| Đường ngắn nhất theo **số cạnh** từ gốc | BFS distance + parent | Mỗi thành phần có gốc riêng khi duyệt toàn bộ |
-| Duyệt sâu, kiểm tra chu trình, phân loại cạnh | DFS + visited + trạng thái bổ sung | Quy tắc phát hiện chu trình khác nhau giữa đồ thị vô hướng/có hướng |
-| Nhiều thao tác thêm cạnh, truy vấn liên thông | DSU/Union-Find | Hữu ích cho đồ thị vô hướng **chỉ thêm cạnh**; không tự hỗ trợ xóa cạnh |
-| Tìm thành phần yếu của đồ thị có hướng | Bỏ hướng rồi BFS/DFS | Mỗi cạnh `u→v` cho phép đi cả hai chiều |
-| Tìm thành phần mạnh của đồ thị có hướng | Kosaraju/Tarjan | Đòi tính reachability hai chiều trong cùng SCC |
+| Only check if an undirected graph is connected | `visited` + one BFS/DFS pass | From any vertex if `n>0`, check whether all `n` vertices are visited |
+| Count components | `visited`, `count` | Outer loop; increment `count` for each unvisited root |
+| List vertices by component | `componentId` + `components` | Each traversal pass records a new group |
+| Find component sizes | `componentId` or group and size | Count vertices discovered in each pass |
+| Check if two vertices are connected | `componentId` | Compare IDs after decomposition (undirected graph) |
+| Shortest path by **edge count** from root | BFS `distance` + `parent` | Each component has its own root during full-graph traversal |
+| Deep traversal, cycle check, edge classification | DFS + `visited` + extra state | Cycle-detection rules differ between undirected and directed graphs |
+| Many edge-addition operations and connectivity queries | DSU/Union-Find | Useful for **edge-insertion-only** undirected graphs; does not natively support edge deletion |
+| Find weak components of a directed graph | Undirect edges, then BFS/DFS | Each edge `u→v` allows traversal in both directions |
+| Find strong components of a directed graph | Kosaraju/Tarjan | Requires mutual directed reachability within the same SCC |
 
-### DSU và BFS/DFS khác nhau thế nào?
+### How Does DSU Differ from BFS/DFS?
 
-DSU (*Disjoint Set Union*, *Union-Find*) xây quan hệ liên thông bằng các phép `union(u,v)` với mọi cạnh vô hướng. Sau đó hai đỉnh liên thông nếu `find(u)==find(v)`.
+DSU (*Disjoint Set Union*, *Union-Find*) builds connectivity via `union(u,v)` operations for all undirected edges. Afterward, two vertices are connected if `find(u)==find(v)`.
 
-**Ưu điểm:** DSU thường rất gọn cho truy vấn liên thông sau các phép **thêm cạnh** và cho phép dùng như một **oracle độc lập** để kiểm tra BFS/DFS.
+**Strengths:** DSU is often very concise for connectivity queries after **edge insertions** and serves well as an **independent oracle** to verify BFS/DFS.
 
-**Hạn chế:** DSU không cho sẵn thứ tự duyệt, cây cha BFS, hay khoảng cách ngắn nhất. Với đồ thị có hướng, DSU trên cạnh `u→v` sẽ cho liên thông **yếu** nếu bỏ hướng, không cho SCC.
+**Limitations:** DSU does not directly provide a traversal order, a BFS parent tree, or shortest distances. On a directed graph, running DSU on edges `u→v` gives **weak** connectivity by ignoring direction, not SCCs.
 
-Bài học Java dùng DSU để đối chiếu **phân hoạch** thành phần; kiểm tra khoảng cách BFS bằng thuật toán khác, chứ không dùng DSU để suy đoán khoảng cách.
+The Java lesson uses DSU to cross-check the component **partition**; BFS distances are checked with another algorithm, rather than using DSU to infer distances.
 
-## 11. Java 17+ — BFS/DFS mọi thành phần và kiểm thử
+## 11. Java 17+ — All-Components BFS/DFS and Verification
 
-Chương trình **GraphComponentsDemo.java** có:
+The program **GraphComponentsDemo.java** includes:
 
-1. Hàm tạo đồ thị vô hướng/có hướng từ danh sách cạnh `int[][]`, xác thực `n` và đầu mút, cho phép self-loop/cạnh song song.
-2. Hàm `bfsAll`: duyệt vòng ngoài mọi root, gán `componentOf/parent/depth`, ghi nhóm theo thứ tự lấy khỏi queue.
-3. Hàm `dfsAll`: dùng stack frame có chỉ số hàng xóm tiếp theo để mô phỏng DFS đệ quy, không dùng recursion.
-4. Một ví dụ **11 đỉnh, 5 thành phần**, in chính xác thứ tự, parent và depth.
-5. Phản ví dụ **đồ thị có hướng** để phân biệt rừng duyệt và thành phần yếu.
-6. Bộ kiểm thử độc lập **`verifyAllSmallGraphs`**: duyệt mọi đồ thị vô hướng đơn với `n=0..5`, so phân hoạch BFS/DFS với DSU; kiểm tra depth BFS qua Floyd–Warshall; xác minh parent là cạnh hợp lệ và depth của con bằng cha + 1.
-7. Kiểm tra thêm đồ thị mẫu có self-loop và cạnh song song.
+1. A builder creating an undirected/directed graph from an `int[][]` edge list, validating `n` and endpoints while allowing self-loops and parallel edges.
+2. `bfsAll`: outer loop over all roots, assigning `componentOf/parent/depth` and recording groups in dequeue order.
+3. `dfsAll`: uses stack frames storing the next neighbor index to match recursive DFS without recursion.
+4. An **11-vertex, 5-component** example printing exact orders, parents, and depths.
+5. A **directed graph** counterexample distinguishing a directed search forest from weak components.
+6. An independent verification suite **`verifyAllSmallGraphs`**: iterates over all simple undirected graphs for `n=0..5`, compares BFS/DFS partitions with DSU, verifies BFS depths against Floyd–Warshall, and checks that each parent is a valid edge and child depth equals parent depth + 1.
+7. Additional checks on the sample graph containing a self-loop and parallel edges.
 
-### Toàn bộ mã nguồn: GraphComponentsDemo.java
+### Complete Source Code: GraphComponentsDemo.java
 
 ```java
 import java.util.ArrayDeque;
@@ -514,8 +514,8 @@ public class GraphComponentsDemo {
     record Walk(int[] componentOf, int[] parent, int[] depth,
                 List<List<Integer>> components) {}
 
-    // directed=false: cạnh hai chiều; directed=true: giữ hướng.
-    // Không sửa danh sách cạnh của caller.
+    // directed=false: bidirectional edges; directed=true: keep direction.
+    // Does not mutate caller's edge array.
     static Graph fromEdges(int n, int[][] edges, boolean directed) {
         if (n < 0 || edges == null) {
             throw new IllegalArgumentException("bad graph size/edges");
@@ -542,7 +542,7 @@ public class GraphComponentsDemo {
             }
         }
 
-        // Cố định thứ tự kề để output BFS/DFS xác định.
+        // Fix neighbor order so BFS/DFS output is deterministic.
         for (int u = 0; u < n; u++) {
             Collections.sort(a.get(u));
             a.set(u, List.copyOf(a.get(u)));
@@ -581,7 +581,7 @@ public class GraphComponentsDemo {
                     if (id[v] != -1) {
                         continue;
                     }
-                    // Đánh dấu ngay lúc enqueue.
+                    // Mark immediately on enqueue.
                     id[v] = cid;
                     parent[v] = u;
                     depth[v] = depth[u] + 1;
@@ -603,7 +603,7 @@ public class GraphComponentsDemo {
         }
     }
 
-    // Stack frame mô phỏng đúng thứ tự khám phá DFS đệ quy.
+    // Stack frame mimics exact recursive DFS discovery order.
     static Walk dfsAll(Graph g) {
         int n = g.n();
         int[] id = new int[n];
@@ -682,8 +682,8 @@ public class GraphComponentsDemo {
         }
     }
 
-    // Oracle độc lập cho khoảng cách trong đồ thị nhỏ.
-    // Self-loop không được ghi đè khoảng cách d[i][i] = 0.
+    // Independent oracle for distances in small graphs.
+    // Self-loops must not overwrite d[i][i] = 0.
     static int[][] floydShortest(Graph g) {
         int n = g.n();
         int inf = 1_000_000;
@@ -708,8 +708,8 @@ public class GraphComponentsDemo {
         return d;
     }
 
-    // Dùng cho đồ thị vô hướng: so với DSU và Floyd,
-    // kiểm tra cây cha của cả BFS và DFS.
+    // For undirected graphs: compare with DSU and Floyd,
+    // and check both BFS and DFS parent trees.
     static void verifyUndirected(Graph g, int[][] edges) {
         Walk bfs = bfsAll(g);
         Walk dfs = dfsAll(g);
@@ -731,7 +731,7 @@ public class GraphComponentsDemo {
             int rootDfs =
                 dfs.components().get(dfs.componentOf()[v]).get(0);
 
-            // Trong BFS, depth là đường đi ít cạnh nhất từ root.
+            // In BFS, depth is the minimum-edge distance from root.
             if (bfs.depth()[v] != shortest[rootBfs][v]) {
                 throw new AssertionError("BFS shortest path");
             }
@@ -770,8 +770,8 @@ public class GraphComponentsDemo {
         }
     }
 
-    // Tất cả đồ thị vô hướng đơn n=0..5:
-    // 1+1+2+8+64+1024 = 1100 đồ thị.
+    // All simple undirected graphs n=0..5:
+    // 1+1+2+8+64+1024 = 1100 graphs.
     static int verifyAllSmallGraphs() {
         int checked = 0;
 
@@ -849,16 +849,16 @@ public class GraphComponentsDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
-Lưu đúng tên **GraphComponentsDemo.java**, rồi chạy bằng **JDK 17 hoặc mới hơn**:
+Save with the exact name **GraphComponentsDemo.java**, then run with **JDK 17 or newer**:
 
 ```bash
 javac -encoding UTF-8 GraphComponentsDemo.java
 java GraphComponentsDemo
 ```
 
-**Stdout dự kiến** (thứ tự xác định vì danh sách kề đã được sắp tăng):
+**Expected Stdout** (deterministic order because adjacency lists are sorted in ascending order):
 
 ```text
 BFS components: [[0, 1, 2, 3], [4, 5, 6], [7], [8, 9], [10]]
@@ -874,148 +874,148 @@ Weak components: [[0, 1, 2]]
 Exhaustive undirected graphs n<=5: 1100 OK
 ```
 
-### Vì sao các con số khớp?
+### Why Do the Numbers Match?
 
-- **BFS components** gồm đúng năm nhóm, kể cả `[7]` có self-loop và `[10]` cô lập.
-- **Component sizes** cộng lại bằng `11`.
-- **BFS parent/depth** cho thấy đường từ 0 tới 2 dài một cạnh, đường từ 0 tới 3 dài hai cạnh.
-- **DFS components** có cùng tập đỉnh trong từng nhóm, nhưng thứ tự riêng của nhóm đầu là `[0,1,3,2]`. DFS depth của 2 bằng 3 do cây DFS đi qua 0→1→3→2.
-- **Directed search forest** chỉ là kết quả của thuật toán “quét mọi root theo thứ tự rồi đi theo cạnh hướng”. Hai nhóm `[0,1]` và `[2]` không phải phân hoạch thành phần yếu/mạnh của đồ thị có hướng.
-- **Weak components** thu được khi bỏ chiều cạnh, nên cả ba đỉnh thuộc cùng nhóm.
-- **Exhaustive 1100**: tất cả đồ thị vô hướng đơn với 0..5 đỉnh. Mỗi đồ thị được kiểm tra bằng hai thuật toán duyệt và DSU, cùng đối chiếu **khoảng cách BFS với Floyd–Warshall**. Đồ thị mẫu có self-loop/cạnh song song được kiểm thêm riêng vì các đồ thị “đơn” trong tập exhaustive không chứa hai dạng cạnh đó.
+- **BFS components** consists of five groups, including `[7]` with a self-loop and isolated `[10]`.
+- **Component sizes** sum to `11`.
+- **BFS parent/depth** shows the path from 0 to 2 has length 1 edge, and from 0 to 3 has length 2 edges.
+- **DFS components** has the same vertex set in each group, though the order of the first group is `[0,1,3,2]`. DFS depth of 2 is 3 because the DFS tree goes through `0→1→3→2`.
+- **Directed search forest** is simply the result of "scanning roots in order and following directed edges." The two groups `[0,1]` and `[2]` are not the weak/strong component partition of the directed graph.
+- **Weak components** is obtained by ignoring edge direction, so all three vertices belong to the same group.
+- **Exhaustive 1100**: all simple undirected graphs with 0..5 vertices. Each graph is checked by both traversal algorithms and DSU, along with comparing **BFS distances against Floyd–Warshall**. The sample graph with a self-loop and parallel edges is checked separately because the "simple" graphs in the exhaustive set do not contain those two edge types.
 
-### Những chi tiết triển khai cần chú ý
+### Implementation Details to Note
 
-**Không sửa đầu vào:** Hàm `fromEdges` chỉ đọc `int[][] edges`; nó tạo các danh sách kề mới và sắp xếp các danh sách đó. Không sort hoặc thay phần tử trong mảng cạnh của caller.
+**Do not mutate input:** `fromEdges` only reads `int[][] edges`; it creates new adjacency lists and sorts those lists. It does not sort or modify elements in the caller's edge array.
 
-**Vòng ngoài dùng chung state:** Mảng `componentOf[]` được khởi tạo về `−1` **một lần** trước khi duyệt toàn đồ thị. Sau khi kết thúc một thành phần, các giá trị đã gán được giữ nguyên cho lần duyệt tiếp.
+**Outer loop shares state:** `componentOf[]` is initialized to `−1` **once** before traversing the entire graph. After finishing one component, the assigned values remain intact for subsequent passes.
 
-**BFS visited on enqueue:** `id[v]=cid` được gán trước `queue.addLast(v)`. Điều này tránh xếp hàng lặp do chu trình hoặc cạnh song song.
+**BFS visited on enqueue:** `id[v]=cid` is assigned before `queue.addLast(v)`. This prevents duplicate queueing from cycles or parallel edges.
 
-**DFS iterative với frame:** `Frame.nextNeighbor` nhớ vị trí kề sẽ xét tiếp khi nhánh con hoàn tất. Vì vậy thứ tự khám phá trùng quy tắc DFS đệ quy khi các hàng xóm được sắp tăng, nhưng không dùng đệ quy Java.
+**Iterative DFS with frames:** `Frame.nextNeighbor` remembers the next neighbor index to inspect once the child branch completes. Thus discovery order matches recursive DFS rules when neighbors are sorted ascending, without using Java recursion.
 
-**Bộ kiểm thử độc lập:** DSU không dùng BFS/DFS; Floyd–Warshall cũng không dùng thứ tự queue của BFS. Nếu cả BFS và DFS đều có cùng lỗi phân nhóm, việc so với DSU vẫn có khả năng phát hiện. Nếu cả hai tính sai chiều sâu, kiểm tra Floyd và cạnh cha giúp phát hiện.
+**Independent test suite:** DSU does not use BFS/DFS; Floyd–Warshall does not use BFS's queue order either. If both BFS and DFS shared the same partitioning bug, comparing against DSU would still catch it. If both miscalculated depths, the Floyd and parent-edge checks would catch it.
 
-**Giới hạn của kiểm thử:** Tập exhaustive 1100 đồ thị nhỏ không thay thế chứng minh cho mọi `n,m`; trên hệ thống thực cần thêm test ngẫu nhiên lớn, đồ thị dạng đường dài, rất nhiều cạnh song song và đầu vào quá lớn so với bộ nhớ.
+**Limitations of testing:** Exhaustively checking 1,100 small graphs does not replace a proof for arbitrary `n,m`; in real systems, add large random tests, long path graphs, graphs with many parallel edges, and inputs approaching memory limits.
 
-## 12. Cách xử lý các tình huống biên
+## 12. Handling Edge Cases
 
-### Đồ thị rỗng
+### Empty Graph
 
-`n=0`, danh sách cạnh rỗng. Vòng ngoài không chạy, danh sách `components` rỗng, số thành phần **0**. Không được tự tạo một thành phần rỗng rồi in count=1.
+`n=0`, empty edge list. The outer loop does not run, `components` is empty, and the component count is **0**. Never synthesize an empty component and print `count=1`.
 
-### Không có cạnh nhưng có đỉnh
+### No Edges, Only Vertices
 
-`n=4`, `edges=[]`. Kết quả:
+`n=4`, `edges=[]`. Result:
 
 ```text
 [[0], [1], [2], [3]]
 ```
 
-Tất cả đỉnh đều cô lập, mỗi đỉnh là một thành phần.
+All vertices are isolated; each vertex is its own component.
 
-### Đồ thị liên thông
+### Connected Graph
 
-`n=4`, cạnh `(0,1),(1,2),(2,3)`. Bắt đầu từ root 0 sẽ thăm hết bốn đỉnh, nên các root 1,2,3 bị bỏ qua. Có **1 thành phần**.
+`n=4`, edges `(0,1),(1,2),(2,3)`. Starting from root 0 visits all four vertices, so roots 1, 2, 3 are skipped. There is **1 component**.
 
-### Đỉnh có self-loop
+### Vertex with a Self-Loop
 
-`n=2`, chỉ cạnh `(0,0)`. Hai thành phần là `[0]` và `[1]`. Self-loop ở 0 không tạo liên kết tới 1, cũng không khiến BFS/DFS bị lặp vô hạn vì 0 đã visited.
+`n=2`, only edge `(0,0)`. The two components are `[0]` and `[1]`. The self-loop at 0 creates no link to 1, and does not cause BFS/DFS to loop infinitely because 0 is already visited.
 
-### Cạnh song song
+### Parallel Edges
 
-`n=2`, hai cạnh `(0,1),(0,1)`. Chỉ có **1 thành phần `{0,1}`**, không phải 2. Khi duyệt adjacency list, hàng xóm 1 có thể xuất hiện hai lần, nhưng `componentOf[1]` đã được gán ngay trong lần phát hiện đầu.
+`n=2`, two edges `(0,1),(0,1)`. There is only **1 component `{0,1}`**, not 2. When scanning the adjacency list, neighbor 1 may appear twice, but `componentOf[1]` was already set upon the first discovery.
 
-### Đỉnh không thuộc miền
+### Out-of-Range Vertex
 
-`n=3`, cạnh `(0,3)` là dữ liệu không hợp lệ vì chỉ số hợp lệ là 0,1,2. Code ném `IllegalArgumentException`; không im lặng bỏ cạnh nếu không có hợp đồng cho phép.
+`n=3`, edge `(0,3)` is invalid data because valid indices are 0, 1, 2. The code throws `IllegalArgumentException`; never silently drop an edge unless a contract explicitly permits it.
 
-### Hai nguồn truy vấn khác nhau
+### Two Different Query Sources
 
-Nếu cần đường ngắn nhất từ một nguồn `s` duy nhất, chạy BFS từ `s` rồi giữ các đỉnh không tới được với `distance=-1` hoặc `INF`. Khi chạy BFS **mọi thành phần**, mỗi thành phần lại có một **root riêng** và depth reset về 0 tại root mới. Không dùng `depth` của forest để trả “khoảng cách từ s” tới các đỉnh ở thành phần khác.
+If you need shortest paths from a single source `s`, run BFS from `s` and keep unreachable vertices at `distance=-1` or `INF`. When running BFS over **all components**, each component gets its **own root** and depth resets to 0 at the new root. Do not use a forest's `depth` to report "distance from `s`" for vertices in other components.
 
-### Giao diện có nhãn đỉnh dạng chuỗi
+### Interface with String Vertex Labels
 
-Các nhãn như `"Hà Nội"`, `"Đà Nẵng"` không trực tiếp là chỉ số mảng. Có thể dùng `Map<String,Integer>` để ánh xạ từng nhãn tới một số 0..n−1, xây graph trên chỉ số rồi ánh xạ kết quả ngược để in. Cẩn thận chọn thứ tự duyệt root theo yêu cầu đề: theo thứ tự nhập, theo tên, hoặc theo ID đã gán.
+Labels such as `"Hanoi"` or `"Danang"` are not directly array indices. Use a `Map<String,Integer>` to map each label to an integer `0..n−1`, build the graph on indices, and map results back when printing. Be careful to choose root traversal order as required by the specification: input order, alphabetical order, or assigned ID order.
 
-## 13. Lỗi phổ biến cần tránh
+## 13. Common Mistakes to Avoid
 
-**1. Chỉ gọi `BFS(0)` và coi là duyệt xong.** Đồ thị có thể không liên thông; phải có vòng ngoài trên mọi đỉnh khi mục tiêu là mọi thành phần.
+**1. Calling only `BFS(0)` and treating traversal as complete.** The graph may be disconnected; you need an outer loop over all vertices when the goal is all components.
 
-**2. Reset visited trong mỗi lượt root.** Cùng một thành phần sẽ bị duyệt và đếm lặp. Khởi tạo một lần cho mỗi bài toán/đồ thị.
+**2. Resetting `visited` on each root iteration.** The same component will be traversed and counted repeatedly. Initialize once per graph/problem.
 
-**3. Quên khởi tạo `componentId[]=-1`.** Mảng Java mặc định 0, trùng ID thành phần đầu tiên. Dùng sentinel không xung đột với ID hợp lệ.
+**3. Forgetting to initialize `componentId[]=-1`.** Java arrays default to 0, colliding with the first component ID. Use a sentinel that does not conflict with valid IDs.
 
-**4. Đánh dấu visited quá muộn trong BFS.** Nếu chỉ đánh dấu khi dequeue, các hàng xóm khác có thể enqueue cùng đỉnh nhiều lần. Đánh dấu lúc **enqueue**.
+**4. Marking `visited` too late in BFS.** If marked only on dequeue, other neighbors may enqueue the same vertex multiple times. Mark on **enqueue**.
 
-**5. Bỏ sót đỉnh cô lập.** Chỉ duyệt qua danh sách cạnh rồi tạo trạng thái cho các đầu mút sẽ bỏ các đỉnh không có cạnh. Phải lấy `n` từ đề và tạo đủ `0..n−1`.
+**5. Missing isolated vertices.** Iterating only over the edge list and creating state only for endpoints misses vertices with no edges. Take `n` from the problem input and create state for all `0..n−1`.
 
-**6. Quên chiều ngược của cạnh vô hướng.** Với cạnh `(u,v)`, phải cho phép đi từ u tới v và từ v tới u. Nếu chỉ thêm một chiều, phân hoạch liên thông có thể sai.
+**6. Forgetting the reverse direction of undirected edges.** For `(u,v)`, allow going from `u` to `v` and from `v` to `u`. Adding only one direction yields wrong connectivity partitions.
 
-**7. Nhầm DFS depth với đường đi ngắn nhất.** DFS ưu tiên đi sâu, khoảng cách cây DFS không nhất thiết nhỏ nhất; dùng BFS cho đồ thị không trọng số.
+**7. Confusing DFS depth with shortest path.** DFS goes deep first, so DFS tree depth is not guaranteed to be minimum; use BFS for unweighted graphs.
 
-**8. Dùng recursive DFS cho đường đi cực dài mà không xét stack.** Có thể gây `StackOverflowError` trên Java. Bản iterative với `ArrayDeque` an toàn hơn về call stack.
+**8. Using recursive DFS on very long paths without checking stack limits.** This can throw `StackOverflowError` in Java. An iterative version with `ArrayDeque` is safer regarding the call stack.
 
-**9. Dùng queue FIFO nhưng gọi là DFS, hoặc stack LIFO nhưng gọi là BFS.** Hai cách có thứ tự khám phá và ý nghĩa depth khác nhau.
+**9. Calling a FIFO queue DFS, or a LIFO stack BFS.** The two produce different discovery orders and depth semantics.
 
-**10. Quên xử lý cạnh trùng và self-loop qua visited.** Mỗi đỉnh chỉ nên được phát hiện một lần dù adjacency chứa nhiều mục giống nhau.
+**10. Forgetting to handle duplicate edges and self-loops via `visited`.** Each vertex should be discovered once even if adjacency lists contain duplicate entries.
 
-**11. So sánh thứ tự in hai thuật toán rồi cho rằng phân hoạch sai.** BFS và DFS có thể in thứ tự khác nhau, nhưng các tập đỉnh thành phần vẫn phải giống nhau. Khi test, hãy so **quan hệ cùng thành phần**, không nhất thiết so thứ tự traversal.
+**11. Comparing print order of two algorithms and assuming the partition is wrong.** BFS and DFS may print vertices in different orders, yet the vertex sets of components must match. When testing, compare **same-component equivalence**, not necessarily traversal order.
 
-**12. Gọi các nhóm BFS của đồ thị có hướng là SCC.** Reachability có hướng không đối xứng; dùng Tarjan/Kosaraju cho SCC, bỏ hướng cạnh nếu cần weak components.
+**12. Calling BFS groups on a directed graph SCCs.** Directed reachability is asymmetric; use Tarjan/Kosaraju for SCCs, or ignore edge direction for weak components.
 
-**13. Nhầm forest BFS với một BFS từ nguồn cố định.** Depth của mỗi root mới là 0; các thành phần khác nhau không có khoảng cách hữu hạn giữa các đỉnh.
+**13. Confusing a BFS forest with single-source BFS.** Each new root's depth is 0; different components have no finite distance between vertices.
 
-**14. Dùng `Integer` boxing và cấp phát danh sách lớn mà không ước lượng RAM.** Với đồ thị cực lớn, cần biểu diễn kề tiết kiệm bộ nhớ hơn.
+**14. Using `Integer` boxing and allocating huge lists without estimating RAM.** For massive graphs, use more memory-efficient adjacency representations.
 
-**15. Không xác thực chỉ số đầu mút.** Cạnh `(u,v)` với u/v ngoài `0..n−1` phải được phát hiện trước khi thêm vào danh sách kề.
+**15. Not validating endpoint indices.** An edge `(u,v)` with `u/v` outside `0..n−1` must be caught before adding to adjacency lists.
 
-**16. Không xác định liệu input là đồ thị đơn hay đa đồ thị.** Cạnh song song làm số mục adjacency tăng; không tự suy ra số cạnh từ tổng bậc mà không biết cách lưu self-loop.
+**16. Failing to specify whether input is a simple graph or multigraph.** Parallel edges increase adjacency entry counts; do not infer edge count from degree sums without knowing how self-loops are stored.
 
-**17. Tưởng sort adjacency là điều kiện bắt buộc của BFS/DFS.** Sort chỉ ảnh hưởng **thứ tự** thăm, không phải tính đúng của tập đỉnh. Với bài không yêu cầu thứ tự, có thể giữ nguyên thứ tự input.
+**17. Thinking sorting adjacency lists is required for BFS/DFS correctness.** Sorting only affects visit **order**, not the correctness of vertex sets. When order is unspecified, input order can be kept.
 
-**18. Dùng DSU để lấy khoảng cách.** DSU chỉ lưu nhóm liên thông, không cho đường đi ngắn nhất; để tìm khoảng cách theo số cạnh dùng BFS.
+**18. Using DSU to obtain distances.** DSU only tracks connected groups and does not give shortest paths; use BFS for edge-count distances.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — Đồ thị không cạnh.** Với `n=6` và `E=∅`, có bao nhiêu thành phần? Viết `componentId` và `depth` nếu root được quét tăng từ 0.
+**Exercise 1 — Edge-less Graph.** Given `n=6` and `E=∅`, how many components are there? Write `componentId` and `depth` if roots are scanned in ascending order from 0.
 
-**Bài 2 — Năm nhóm.** Dùng đồ thị 11 đỉnh ở mục 1, tự chạy BFS từng nhóm. Vì sao `[7]` và `[10]` là hai thành phần riêng, dù một đỉnh có self-loop và một đỉnh cô lập?
+**Exercise 2 — Five Groups.** Using the 11-vertex graph from Section 1, trace BFS manually per group. Why are `[7]` and `[10]` separate components even though one has a self-loop and one is isolated?
 
-**Bài 3 — Tầng BFS.** Với cạnh `(0,1),(0,2),(1,3),(2,3)`, tính `parent` và `depth` của BFS từ 0. Vì sao `depth[3]=2`?
+**Exercise 3 — BFS Layers.** Given edges `(0,1),(0,2),(1,3),(2,3)`, compute `parent` and `depth` for BFS from 0. Why is `depth[3]=2`?
 
-**Bài 4 — Cây DFS.** Với cùng đồ thị nhưng danh sách kề tăng dần, viết thứ tự khám phá DFS đệ quy từ 0. Vì sao `depth_DFS[2]=3` vẫn là kết quả đúng của DFS, dù có cạnh trực tiếp `0–2`?
+**Exercise 4 — DFS Tree.** With the same graph and adjacency lists sorted ascending, write the recursive DFS discovery order from 0. Why is `depth_DFS[2]=3` still a valid DFS result despite the direct edge `0–2`?
 
-**Bài 5 — Visited at enqueue.** Tạo đồ thị tam giác, mô phỏng BFS đánh dấu chỉ khi dequeue. So sánh số lần đỉnh có thể xuất hiện trong queue với cách đánh dấu ngay lúc enqueue.
+**Exercise 5 — Visited at Enqueue.** Build a triangle graph and trace BFS marking only on dequeue. Compare how many times a vertex can appear in the queue versus marking on enqueue.
 
-**Bài 6 — Cạnh song song.** Tạo `n=3`, cạnh `(0,1)` xuất hiện ba lần, đỉnh 2 cô lập. Hãy dự đoán danh sách kề và số thành phần; bổ sung kiểm tra visited để mỗi đỉnh chỉ được enqueue một lần.
+**Exercise 6 — Parallel Edges.** Create `n=3`, edge `(0,1)` appearing three times, vertex 2 isolated. Predict the adjacency lists and component count; add the visited check so each vertex is enqueued once.
 
-**Bài 7 — Đồ thị có hướng.** Với cạnh `0→1,2→1`, chạy vòng ngoài BFS trên cạnh hướng. Sau đó bỏ hướng và chạy lại. Chỉ ra vì sao kết quả forest không phải phân hoạch SCC.
+**Exercise 7 — Directed Graph.** Given edges `0→1,2→1`, run outer-loop BFS following directed edges. Then undirect the edges and run again. Explain why the directed forest is not an SCC partition.
 
-**Bài 8 — Kiểm tra bằng DSU.** Với 5 đỉnh và các cạnh `(0,1),(1,2),(3,4)`, union mọi cạnh rồi so kết quả với BFS/DFS. DSU có thể đưa ra khoảng cách ngắn nhất giữa 0 và 2 không?
+**Exercise 8 — Cross-Checking with DSU.** Given 5 vertices and edges `(0,1),(1,2),(3,4)`, union all edges and compare with BFS/DFS. Can DSU give the shortest distance between 0 and 2?
 
-**Bài 9 — Gốc của từng nhóm.** Khi root được xét tăng dần và mỗi thành phần được duyệt hoàn toàn, chứng minh gốc của mỗi thành phần là **đỉnh có ID nhỏ nhất trong thành phần đó**.
+**Exercise 9 — Root of Each Group.** When roots are scanned in ascending order and each component is fully traversed, prove that the root of each component is the **minimum-ID vertex in that component**.
 
-**Bài 10 — Đồ thị lớn dạng đường.** Tạo `n=100000`, cạnh `(i,i+1)` cho mọi `i=0..n−2`. So sánh giới hạn call stack của DFS đệ quy và stack frame lặp trong Java.
+**Exercise 10 — Large Path Graph.** Create `n=100000`, edges `(i,i+1)` for `i=0..n−2`. Compare call stack limits of recursive DFS versus an iterative frame stack in Java.
 
-**Bài 11 — Truy vấn nhiều cặp.** Sau một lần phân nhóm, muốn trả lời 100000 câu hỏi “u và v có liên thông không?”, nên dùng lại `componentId[]` thế nào? Nếu có thao tác thêm cạnh xen giữa các câu hỏi, khi nào DSU thích hợp hơn?
+**Exercise 11 — Multiple Pair Queries.** After one component decomposition, how do you use `componentId[]` to answer 100,000 queries "are `u` and `v` connected?" If edge insertions are interleaved with queries, when is DSU more suitable?
 
-**Bài 12 — Kiểm thử exhaustive.** Liệt kê tất cả đồ thị vô hướng đơn với `n≤4`; đối chiếu BFS, DFS, DSU. Vì sao số đồ thị n=4 là `2^6=64`? Mở rộng kiểm thử tới n=5.
+**Exercise 12 — Exhaustive Testing.** Enumerate all simple undirected graphs with `n≤4`; cross-check BFS, DFS, and DSU. Why is the number of graphs for `n=4` equal to `2^6=64`? Extend testing to `n=5`.
 
-## 15. Checklist trước khi nộp
+## 15. Pre-Submission Checklist
 
-1. **Biết rõ loại đồ thị:** Vô hướng hay có hướng? Nếu có hướng, mục tiêu là forest duyệt, weak components hay SCC?
-2. **Có đủ n đỉnh:** Kể cả đỉnh cô lập không xuất hiện trong cạnh?
-3. **Đã khởi tạo đúng:** `visited=false` hoặc `componentId=-1` một lần trước toàn bộ vòng root?
-4. **Vòng ngoài đầy đủ:** Đã xét root từ 0 đến n−1 và chỉ bắt đầu duyệt khi chưa thăm?
-5. **Phát hiện ngay:** BFS đánh dấu visited lúc enqueue, DFS đánh dấu lúc push/đi sâu?
-6. **State nhất quán:** Parent, depth, componentId của mọi đỉnh được gán đúng khi lần đầu phát hiện?
-7. **Cạnh xây đúng:** Đồ thị vô hướng có đủ hai chiều, self-loop và cạnh song song không làm lặp đỉnh?
-8. **Kết quả nhóm đúng:** Các nhóm không giao nhau, hợp mọi nhóm bằng toàn bộ tập đỉnh, tổng size bằng n?
-9. **Đúng nghĩa khoảng cách:** BFS depth là số cạnh ngắn nhất từ root của **chính thành phần**; DFS depth không nhất thiết ngắn nhất?
-10. **Tài nguyên hợp lý:** `O(n+m)` thời gian duyệt với danh sách kề, `O(n+m)` tổng bộ nhớ; tránh recursive DFS quá sâu?
-11. **Thứ tự in có quy định không:** Nếu cần tăng dần, đã sắp danh sách kề và quét root tăng chưa?
-12. **Đã test:** `n=0`, không cạnh, một thành phần, nhiều thành phần, self-loop, cạnh trùng, đỉnh cô lập và ví dụ có hướng?
-13. **Đã kiểm chứng độc lập:** Khi cần, so phân hoạch với DSU và kiểm tra khoảng cách BFS với một oracle khác?
+1. **Know the graph type:** Undirected or directed? If directed, is the goal a search forest, weak components, or SCCs?
+2. **All `n` vertices included:** Including isolated vertices not appearing in any edge?
+3. **Initialized properly:** `visited=false` or `componentId=-1` once before the entire root loop?
+4. **Complete outer loop:** Scanned roots from 0 to `n−1` and started traversal only when unvisited?
+5. **Immediate marking:** BFS marks visited on enqueue; DFS marks on push/entry?
+6. **Consistent state:** `parent`, `depth`, `componentId` of every vertex assigned on first discovery?
+7. **Edges built properly:** Undirected graphs have both directions, and self-loops/parallel edges do not duplicate vertices?
+8. **Valid grouping:** Groups are disjoint, their union equals the whole vertex set, and total size equals `n`?
+9. **Correct distance meaning:** BFS depth is minimum edges from **its own component's root**; DFS depth is not necessarily shortest?
+10. **Reasonable resources:** `O(n+m)` traversal time with adjacency list, `O(n+m)` total space; avoid overly deep recursive DFS?
+11. **Is print order specified:** If ascending order is required, are adjacency lists sorted and roots scanned ascending?
+12. **Tested edge cases:** `n=0`, no edges, one component, multiple components, self-loops, duplicate edges, isolated vertices, and directed example?
+13. **Independently verified:** When appropriate, cross-checked partitioning with DSU and BFS distances with another oracle?
 
-**Tiêu chí hoàn thành:** Bạn có thể khởi tạo đúng trạng thái duyệt, viết **vòng ngoài qua mọi đỉnh**, triển khai BFS/DFS để nhận đủ các thành phần của **đồ thị vô hướng** mà không bỏ đỉnh cô lập hoặc đếm trùng, phân biệt parent/depth của BFS và DFS, hiểu ranh giới của đồ thị có hướng, và kiểm chứng chương trình Java 17+ bằng một phương pháp độc lập.
+**Completion Criteria:** You can properly initialize traversal state, write an **outer loop over all vertices**, implement BFS/DFS to obtain all components of an **undirected graph** without skipping isolated vertices or double-counting, distinguish `parent/depth` between BFS and DFS, understand the boundaries of directed graphs, and verify a Java 17+ program using an independent method.

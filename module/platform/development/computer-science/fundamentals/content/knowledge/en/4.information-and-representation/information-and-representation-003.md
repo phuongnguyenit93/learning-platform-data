@@ -1,70 +1,70 @@
-# Bit, byte, đơn vị dung lượng và số lượng trạng thái có thể biểu diễn
+# Bits, Bytes, Storage Units, and Number of Representable States
 
-## 1. Từ thông tin đến những dãy bit
+## 1. From Information to Bit Sequences
 
-Trong một ứng dụng học tập, tên người học, điểm số, trạng thái hoàn thành bài, hình ảnh và video đều là **thông tin**. Máy tính không lưu trực tiếp những ý nghĩa như “đã hoàn thành”, “điểm 9” hay “màu đỏ”. Nó lưu **dữ liệu đã được biểu diễn theo quy ước**, thường ở dạng các dãy bit.
+In a learning application, a learner's name, scores, lesson completion status, images, and videos are all **information**. A computer does not directly store meanings like "completed", "score 9", or "red." It stores **data represented according to conventions**, typically in the form of bit sequences.
 
-Ví dụ, một bản ghi cho biết bài học đã hoàn thành có thể được biểu diễn bằng bit `1`, còn chưa hoàn thành bằng bit `0`. Nhưng chính hai ký hiệu `0` và `1` không tự mang ý nghĩa đó: một chương trình khác hoàn toàn có thể quy ước ngược lại. Ý nghĩa đến từ **kiểu dữ liệu, định dạng và hợp đồng sử dụng dữ liệu**.
+For example, a record indicating a lesson is completed might be represented by bit `1`, and not completed by bit `0`. Yet the two symbols `0` and `1` do not inherently carry that meaning: another program could just as easily adopt the opposite convention. Meaning comes from **data types, formats, and data usage contracts**.
 
-Chủ đề này đặt nền móng cho phần *Thông tin và biểu diễn* của khoa học máy tính. Sau bài học, người đọc có thể:
+This topic lays the foundation for the *Information and Representation* section of computer science. After this lesson, the reader will be able to:
 
-1. Phân biệt **bit**, **byte**, **mẫu bit** và **giá trị được biểu diễn**.
-2. Tính số trạng thái có thể mã hóa bằng `n` bit, cũng như số bit tối thiểu cần dùng cho một tập trạng thái.
-3. Đọc các số nhị phân, hiểu giới hạn của số nguyên không dấu, số nguyên có dấu và cách mã hóa ký tự.
-4. Đổi đơn vị **b/B**, **kB/KB**, **MB**, **GB** với **KiB**, **MiB**, **GiB** một cách nhất quán.
-5. Ước lượng kích thước dữ liệu và tốc độ truyền; nhận biết phần dung lượng phát sinh từ cách lưu trữ và tổ chức.
-6. Áp dụng cách nghĩ về biểu diễn vào lựa chọn cấu trúc dữ liệu, thuật toán, tệp, mạng và cơ sở dữ liệu.
+1. Distinguish **bit**, **byte**, **bit pattern**, and **represented value**.
+2. Calculate how many states can be encoded with `n` bits, as well as the minimum number of bits needed for a set of states.
+3. Read binary numbers, understand the bounds of unsigned integers, signed integers, and character encodings.
+4. Convert consistently between **b/B**, **kB/KB**, **MB**, **GB** and **KiB**, **MiB**, **GiB**.
+5. Estimate data size and transfer rate; recognize overhead arising from storage and organizational layout.
+6. Apply representation thinking to choosing data structures, algorithms, files, networks, and databases.
 
-Mô hình tư duy chung:
+General mental model:
 
 ~~~text
-Thông tin muốn thể hiện
+Information to express
        |
        v
-Chọn tập giá trị và quy tắc mã hóa
+Choose value set and encoding rules
        |
        v
-Một mẫu bit: 0 và 1
+A bit pattern: 0 and 1
        |
        v
-Lưu trong RAM/thiết bị lưu trữ hoặc gửi qua mạng
+Store in RAM/storage device or send over network
        |
        v
-Giải mã theo đúng quy tắc -> khôi phục giá trị/ý nghĩa
+Decode by the same rules -> recover value/meaning
 ~~~
 
-Nếu hai phía dùng quy tắc mã hóa khác nhau, **cùng một dãy bit** có thể được hiểu thành **hai giá trị khác nhau**. Đây là nguyên nhân căn bản của nhiều lỗi kiểu dữ liệu, bảng mã, định dạng tệp và giao tiếp mạng.
+If two sides use different encoding rules, **the exact same bit sequence** can be interpreted as **two different values**. This is the root cause of many bugs involving data types, character encodings, file formats, and network communication.
 
-## 2. Bit là gì? Vì sao máy tính dùng hai trạng thái?
+## 2. What Is a Bit? Why Do Computers Use Two States?
 
-**Bit** là viết tắt của *binary digit*, tức **chữ số nhị phân**. Một bit logic nhận một trong hai giá trị: **0** hoặc **1**.
+**Bit** stands for *binary digit*. A logical bit takes one of two values: **0** or **1**.
 
-Trong phần cứng số, các giá trị logic này được hiện thực bằng những trạng thái vật lý có thể phân biệt, chẳng hạn các miền điện áp của mạch điện. Chúng không buộc phải tương ứng đúng với điện áp 0 V và 1 V. Mạch có ngưỡng nhận biết, khoảng dung sai và cơ chế chống nhiễu. Ở tầng phần mềm, lập trình viên thường làm việc với giá trị trừu tượng 0/1 thay vì trực tiếp thao tác mức điện áp.
+In digital hardware, these logical values are realized through distinguishable physical states, such as voltage regions in an electronic circuit. They do not have to correspond literally to 0 V and 1 V. Circuits have detection thresholds, tolerance margins, and noise immunity mechanisms. At the software layer, programmers generally work with abstract 0/1 values rather than manipulating voltage levels directly.
 
-Một bit có thể biểu diễn:
+A single bit can represent:
 
-- Một lựa chọn **đúng/sai**.
-- Một trạng thái **bật/tắt**.
-- Hai trạng thái **có/không**.
-- Một chữ số ở vị trí bất kỳ trong biểu diễn nhị phân.
-- Một thành phần của mẫu bit lớn hơn, được diễn giải thành số, văn bản hoặc dữ liệu khác.
+- A **true/false** choice.
+- An **on/off** state.
+- Two **yes/no** states.
+- One digit at any position in a binary representation.
+- A component of a larger bit pattern interpreted as a number, text, or other data.
 
-Bit là đơn vị rất nhỏ. Khi biểu diễn nhiều khả năng hơn hai, ta dùng **nhiều bit kết hợp**.
+A bit is a very small unit. To represent more than two possibilities, we combine **multiple bits**.
 
-### Một bit không nhất thiết đồng nghĩa với một biến Boolean chiếm đúng một bit bộ nhớ
+### One Bit Does Not Necessarily Mean a Boolean Variable Occupies Exactly One Bit of Memory
 
-Về mặt thông tin, một giá trị chỉ có hai khả năng có thể được **mã hóa bằng một bit**. Nhưng trong chương trình thực, một giá trị kiểu Boolean có thể chiếm một byte hoặc nhiều hơn vì cách bố trí dữ liệu, căn chỉnh bộ nhớ, mô hình đối tượng và quy ước của runtime.
+Informationally, a two-valued quantity can be **encoded with one bit**. In an actual program, however, a Boolean value may occupy one byte or more due to data layout, memory alignment, object models, and runtime conventions.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Số bit tối thiểu về mặt biểu diễn:** bao nhiêu lựa chọn logic phải phân biệt?
-- **Dung lượng lưu trữ thực tế:** kiểu dữ liệu và hệ thống đang dành bao nhiêu byte?
+- **Minimum bits in terms of representation:** how many logical options must be distinguished?
+- **Actual storage size:** how many bytes are the data type and system allocating?
 
-Hai con số này không nhất thiết bằng nhau.
+These two numbers do not have to be equal.
 
-## 3. Tại sao n bit có thể biểu diễn tối đa 2^n trạng thái?
+## 3. Why Can n Bits Represent at Most 2^n States?
 
-Với một bit có 2 khả năng: `0`, `1`. Với hai bit, mỗi khả năng của bit đầu kết hợp với 2 khả năng của bit sau, tạo 4 mẫu:
+With one bit there are 2 possibilities: `0`, `1`. With two bits, each possibility for the first bit combines with 2 possibilities for the second bit, yielding 4 patterns:
 
 ~~~text
 00
@@ -73,150 +73,150 @@ Với một bit có 2 khả năng: `0`, `1`. Với hai bit, mỗi khả năng c�
 11
 ~~~
 
-Với ba bit, mỗi mẫu hai bit lại có thể gắn thêm `0` hoặc `1`, tạo 8 mẫu:
+With three bits, each two-bit pattern can have `0` or `1` appended, yielding 8 patterns:
 
 ~~~text
 000  001  010  011
 100  101  110  111
 ~~~
 
-Theo **quy tắc nhân trong tổ hợp**, `n` vị trí độc lập, mỗi vị trí có 2 khả năng, tạo:
+By the **multiplication rule in combinatorics**, `n` independent positions, each with 2 choices, create:
 
 \[
-\underbrace{2 \times 2 \times \cdots \times 2}_{n\ \text{vị trí}}
+\underbrace{2 \times 2 \times \cdots \times 2}_{n\ \text{positions}}
 =2^n
 \]
 
-Đây là **số mẫu bit phân biệt có thể tạo được**. Nếu ánh xạ mỗi mẫu sang đúng một trạng thái, tối đa `2^n` trạng thái có thể được biểu diễn mà không gây nhầm lẫn.
+This is the **number of distinct bit patterns that can be formed**. Mapping each pattern to one state allows at most `2^n` states to be represented unambiguously.
 
-| Số bit `n` | Số mẫu có thể tạo `2^n` | Ví dụ ý nghĩa |
+| Number of bits `n` | Possible patterns `2^n` | Example meaning |
 | ---: | ---: | --- |
-| 1 | 2 | Hai trạng thái bật/tắt |
-| 2 | 4 | Bốn hướng hoặc bốn lựa chọn |
-| 3 | 8 | Tối đa tám mã trạng thái |
-| 4 | 16 | Một chữ số hệ thập lục phân |
-| 8 | 256 | Một byte theo quy ước hiện đại |
-| 10 | 1.024 | Mã cho tối đa 1.024 giá trị |
-| 16 | 65.536 | Mẫu bit dài hai byte |
-| 32 | 4.294.967.296 | Mẫu bit dài bốn byte |
-| 64 | 18.446.744.073.709.551.616 | Mẫu bit dài tám byte |
+| 1 | 2 | Two on/off states |
+| 2 | 4 | Four directions or four choices |
+| 3 | 8 | Up to eight status codes |
+| 4 | 16 | One hexadecimal digit |
+| 8 | 256 | One byte by modern convention |
+| 10 | 1,024 | Codes for up to 1,024 values |
+| 16 | 65,536 | Two-byte bit pattern |
+| 32 | 4,294,967,296 | Four-byte bit pattern |
+| 64 | 18,446,744,073,709,551,616 | Eight-byte bit pattern |
 
-**Thêm một bit làm gấp đôi số mẫu có thể biểu diễn.** Chẳng hạn, chuyển từ 8 bit sang 9 bit tăng từ 256 lên 512 mẫu, chứ không chỉ thêm một mẫu.
+**Adding one bit doubles the number of representable patterns.** For instance, going from 8 bits to 9 bits increases patterns from 256 to 512, not just adding one pattern.
 
-> Từ “tối đa” rất quan trọng: hệ thống có thể **không dùng hết** các mẫu bit hoặc dành một số mẫu cho tín hiệu đặc biệt, lỗi, giá trị dự phòng. Vì vậy “có 256 mẫu bit” không có nghĩa mọi định dạng dùng 8 bit đều có 256 giá trị nghiệp vụ hợp lệ.
+> The word "at most" is crucial: a system may **leave patterns unused** or reserve certain patterns for special signals, errors, or future values. Thus, "having 256 bit patterns" does not mean every 8-bit format has 256 valid business values.
 
-### Chứng minh nhanh bằng quy nạp
+### Quick Proof by Induction
 
-Với `n = 1`, có đúng hai mẫu. Giả sử `n` bit có `2^n` mẫu. Thêm một bit vào cuối mỗi mẫu cho hai lựa chọn, nên có `2 \times 2^n = 2^{n+1}` mẫu. Do đó công thức đúng với mọi số nguyên `n ≥ 1`. Về mặt toán học, dãy bit rỗng với `n = 0` có một mẫu duy nhất, nên công thức cũng đúng tại `n = 0`.
+For `n = 1`, there are exactly two patterns. Assume `n` bits have `2^n` patterns. Appending one bit to the end of each pattern offers two choices, giving `2 \times 2^n = 2^{n+1}` patterns. Hence the formula holds for all integers `n ≥ 1`. Mathematically, the empty bit sequence for `n = 0` has one unique pattern, so the formula also holds at `n = 0`.
 
-## 4. Cần bao nhiêu bit để biểu diễn M trạng thái?
+## 4. How Many Bits Are Needed to Represent M States?
 
-Đặt bài toán ngược: hệ thống có **M trạng thái phân biệt**, cần chọn số bit nhỏ nhất `n` sao cho mọi trạng thái có thể có mã riêng.
+Consider the inverse problem: a system has **M distinct states**, and we need the smallest bit count `n` such that every state can have its own code.
 
-Điều kiện là:
+The condition is:
 
 \[
 2^n \ge M
 \]
 
-Với `M ≥ 1`, số bit tối thiểu trong mô hình mã cố định là:
+For `M ≥ 1`, the minimum number of bits in a fixed-length code model is:
 
 \[
 n_{\min}=\left\lceil\log_2 M\right\rceil
 \]
 
-Ký hiệu \(\lceil x\rceil\) nghĩa là **làm tròn lên đến số nguyên gần nhất**.
+The notation \(\lceil x\rceil\) means **rounding up to the nearest integer (ceiling)**.
 
-**Ví dụ 1 — Năm trạng thái bài học.** Giả sử một bài có các trạng thái:
+**Example 1 — Five lesson states.** Suppose a lesson has states:
 
 `NEW`, `IN_PROGRESS`, `PASSED`, `FAILED`, `ARCHIVED`.
 
-- 2 bit cho `2^2 = 4` mẫu: **không đủ**.
-- 3 bit cho `2^3 = 8` mẫu: **đủ**.
-- Có thể gán mã `000`, `001`, `010`, `011`, `100` cho năm trạng thái.
-- Ba mã `101`, `110`, `111` chưa được sử dụng, có thể để dự phòng hoặc coi là không hợp lệ.
+- 2 bits give `2^2 = 4` patterns: **not enough**.
+- 3 bits give `2^3 = 8` patterns: **enough**.
+- Codes `000`, `001`, `010`, `011`, `100` can be assigned to the five states.
+- The three codes `101`, `110`, `111` are unused and can be reserved or treated as invalid.
 
-**Ví dụ 2 — Một nghìn nhãn phân loại.** Vì `2^9 = 512 < 1.000 ≤ 1.024 = 2^10`, cần ít nhất **10 bit** để biểu diễn 1.000 nhãn riêng biệt bằng mã có độ dài cố định.
+**Example 2 — One thousand classification labels.** Since `2^9 = 512 < 1,000 ≤ 1,024 = 2^10`, at least **10 bits** are needed to represent 1,000 distinct labels with fixed-length codes.
 
-**Ví dụ 3 — Một nghìn một trăm trạng thái.** `2^10 = 1.024` không đủ; cần **11 bit**, cho `2^11 = 2.048` mẫu.
+**Example 3 — One thousand one hundred states.** `2^10 = 1,024` is insufficient; **11 bits** are required, giving `2^11 = 2,048` patterns.
 
-**Ví dụ 4 — Chỉ một trạng thái.** Nếu chỉ có một kết quả có thể xảy ra, về lý thuyết không cần bit để phân biệt nó với kết quả khác: `ceil(log2 1) = 0`. Trong tệp hay giao thức thực tế, vẫn có thể cần độ dài, cấu trúc và metadata để diễn giải hoặc vận chuyển dữ liệu.
+**Example 4 — Only one state.** If there is only one possible outcome, theoretically zero bits are needed to distinguish it from others: `ceil(log2 1) = 0`. In actual files or protocols, length, structure, and metadata may still be needed to interpret or transport the data.
 
-Một cách tính không cần máy tính:
+A method without a calculator:
 
-1. Xác định chính xác số trạng thái **M**, tránh đếm trùng hoặc bỏ sót.
-2. Tìm hai lũy thừa của 2 kề nhau bao quanh **M**.
-3. Lấy số mũ nhỏ nhất có `2^n ≥ M`.
-4. Kiểm tra còn mẫu chưa dùng, cần mã lỗi hay mở rộng định dạng không.
+1. Determine the exact number of states **M**, avoiding double-counting or omissions.
+2. Find two consecutive powers of 2 bracketing **M**.
+3. Pick the smallest exponent satisfying `2^n ≥ M`.
+4. Check whether unused patterns remain, or whether error codes or format expansion are needed.
 
-### Không phải mọi cờ có/không đều là một trạng thái độc lập
+### Not Every Yes/No Flag Is an Independent State
 
-Giả sử một bản ghi có bốn thuộc tính độc lập: **đã xem**, **đã tải**, **đã đánh dấu**, **đã chia sẻ**. Mỗi thuộc tính có hai khả năng, cả hệ thống có thể có `2^4 = 16` tổ hợp, nên có thể mã hóa bằng 4 bit.
+Suppose a record has four independent attributes: **viewed**, **downloaded**, **bookmarked**, **shared**. Each attribute has two possibilities, so the system has `2^4 = 16` combinations and can be encoded in 4 bits.
 
-Ngược lại, nếu chỉ được chọn **một trong năm trạng thái** nêu trên, số khả năng là 5, không phải `2^5 = 32`. Dùng năm cờ độc lập khi các lựa chọn loại trừ lẫn nhau có thể tạo ra nhiều tổ hợp vô nghĩa, như cùng lúc vừa `NEW` vừa `ARCHIVED`.
+Conversely, if only **one of the five states** above can be selected, the number of possibilities is 5, not `2^5 = 32`. Using five independent flags for mutually exclusive choices can produce nonsensical combinations, such as being both `NEW` and `ARCHIVED` simultaneously.
 
-**Việc đếm đúng các trạng thái hợp lệ phải xảy ra trước khi quyết định số bit.**
+**Counting valid states accurately must happen before deciding the bit count.**
 
-## 5. Hệ nhị phân: từ mẫu bit thành số nguyên
+## 5. Binary System: From Bit Patterns to Integers
 
-Con người thường viết số ở **hệ thập phân**, dùng các chữ số 0–9 và lũy thừa của 10. Máy tính thường thuận tiện khi thao tác **hệ nhị phân**, dùng chữ số 0, 1 và lũy thừa của 2.
+Humans usually write numbers in **decimal**, using digits 0–9 and powers of 10. Computers conveniently operate in **binary**, using digits 0, 1 and powers of 2.
 
-Ví dụ, dãy nhị phân `1101₂` biểu diễn:
+For example, the binary sequence `1101₂` represents:
 
 \[
 1\cdot 2^3 + 1\cdot 2^2 + 0\cdot 2^1 + 1\cdot 2^0
 =8+4+0+1=13_{10}
 \]
 
-Vị trí tính từ phải sang trái có trọng số `1, 2, 4, 8, 16, 32, ...`:
+Positions counted from right to left have weights `1, 2, 4, 8, 16, 32, ...`:
 
 ~~~text
-Trọng số: 128  64  32  16   8   4   2   1
-Bit:        0   0   0   0   1   1   0   1
+Weight:    128  64  32  16   8   4   2   1
+Bit:         0   0   0   0   1   1   0   1
              \_________________________/
                  00001101₂ = 13₁₀
 ~~~
 
-Vì `00001101₂` và `1101₂` biểu diễn cùng số nguyên không dấu, **số bit dùng để lưu** và **cách viết số** là hai vấn đề khác nhau. Số nguyên 13 có thể lưu trong 4 bit, 8 bit, 16 bit hoặc nhiều hơn tùy định dạng; các số 0 thêm ở đầu không thay đổi giá trị của biểu diễn không dấu.
+Because `00001101₂` and `1101₂` represent the same unsigned integer, **how many bits are used to store it** and **how the number is written** are two separate issues. The integer 13 can be stored in 4 bits, 8 bits, 16 bits, or more depending on the format; leading zeros do not alter the value of an unsigned representation.
 
-### Số nguyên không dấu (unsigned integer)
+### Unsigned Integer
 
-Với `n` bit chỉ dùng biểu diễn các số nguyên không âm, giá trị nhỏ nhất bằng 0 và lớn nhất bằng:
+With `n` bits used solely for non-negative integers, the minimum value is 0 and the maximum value is:
 
 \[
 \sum_{i=0}^{n-1}2^i=2^n-1
 \]
 
-| Độ rộng | Số mẫu | Miền số nguyên không dấu |
+| Width | Patterns | Unsigned integer range |
 | --- | ---: | --- |
-| 4 bit | 16 | 0 đến 15 |
-| 8 bit | 256 | 0 đến 255 |
-| 16 bit | 65.536 | 0 đến 65.535 |
-| 32 bit | 4.294.967.296 | 0 đến 4.294.967.295 |
+| 4 bits | 16 | 0 to 15 |
+| 8 bits | 256 | 0 to 255 |
+| 16 bits | 65,536 | 0 to 65,535 |
+| 32 bits | 4,294,967,296 | 0 to 4,294,967,295 |
 
-Một lỗi thường gặp là cho rằng “8 bit có thể lưu số 256” vì có 256 trạng thái. Thực ra đó là **256 giá trị đếm từ 0 đến 255**. Giá trị 256 cần ít nhất 9 bit trong biểu diễn nhị phân không dấu.
+A common mistake is assuming "8 bits can store the number 256" because there are 256 states. In fact, that is **256 values counted from 0 to 255**. The value 256 requires at least 9 bits in unsigned binary representation.
 
-## 6. Cùng 8 bit có thể mang nghĩa khác: số có dấu và văn bản
+## 6. The Same 8 Bits Can Mean Different Things: Signed Numbers and Text
 
-Dãy `11111111` gồm 8 bit, có 256 khả năng cùng với các dãy khác, nhưng **giá trị giải mã** phụ thuộc quy tắc:
+The 8-bit sequence `11111111` is one of 256 possibilities, yet its **decoded value** depends on the rule:
 
-| Cách hiểu | Giá trị của `11111111` |
+| Interpretation | Value of `11111111` |
 | --- | --- |
-| Số nguyên không dấu 8 bit | 255 |
-| Số nguyên có dấu 8 bit theo **bù hai** | −1 |
-| Một byte trong dòng dữ liệu | Byte có giá trị thập phân 255, có thể thuộc tệp hay dữ liệu mã hóa |
+| 8-bit unsigned integer | 255 |
+| 8-bit signed integer in **two's complement** | −1 |
+| A byte in a data stream | Byte with decimal value 255, possibly part of a file or encoded payload |
 
-### Biểu diễn bù hai (two's complement)
+### Two's Complement Representation
 
-Với số nguyên có dấu `n` bit theo bù hai, miền biểu diễn là:
+For an `n`-bit signed integer in two's complement, the representable range is:
 
 \[
 -2^{n-1}\le x\le 2^{n-1}-1
 \]
 
-Với 8 bit: **−128 đến 127**. Có 256 giá trị tổng cộng, trong đó có 128 số âm, số 0 và 127 số dương.
+With 8 bits: **−128 to 127**. There are 256 values in total: 128 negative numbers, zero, and 127 positive numbers.
 
-Ví dụ:
+Examples:
 
 ~~~text
 01111111  ->  127
@@ -225,33 +225,33 @@ Ví dụ:
 10000000  -> -128
 ~~~
 
-Biểu diễn bù hai rất phổ biến, nhưng phải phân biệt **quy tắc biểu diễn bit** với **quy tắc tràn số của ngôn ngữ**. Phép cộng trên một miền số nguyên cố định có thể được định nghĩa là quay vòng theo mô-đun `2^n`, báo lỗi hoặc có hành vi khác. Ví dụ, Python dùng số nguyên có độ chính xác tùy ý đối với các phép toán thông thường; không tự biến `127 + 1` thành `−128` chỉ vì ví dụ đang nói tới 8 bit.
+Two's complement is widespread, but one must distinguish **bit representation rules** from **a language's overflow rules**. Addition on a fixed integer range may be defined to wrap modulo `2^n`, raise an error, or behave otherwise. For example, Python uses arbitrary-precision integers for ordinary arithmetic; it does not automatically turn `127 + 1` into `−128` just because an example discusses 8 bits.
 
-### Văn bản là các điểm mã và byte được mã hóa
+### Text Is Code Points and Encoded Bytes
 
-Máy tính không biết byte `01000001` “là chữ A” nếu chưa biết bảng mã. Trong ASCII và UTF-8, ký tự **A** được mã hóa thành byte `0x41` (nhị phân `01000001`, thập phân 65). Nhưng kiểu dữ liệu không dấu vẫn có thể hiểu cùng byte đó là số 65.
+A computer does not know byte `01000001` "is the letter A" without knowing the encoding table. In ASCII and UTF-8, the character **A** is encoded as byte `0x41` (binary `01000001`, decimal 65). Yet an unsigned integer type can still treat the exact same byte as the number 65.
 
-Unicode định nghĩa các **điểm mã (code point)** cho văn bản; UTF-8 là một cách mã hóa các điểm mã thành **chuỗi byte có độ dài biến đổi**.
+Unicode defines **code points** for text; UTF-8 is a way of encoding code points into **variable-length byte sequences**.
 
-| Văn bản | Số điểm mã Unicode trong ví dụ | Byte UTF-8 | Số byte |
+| Text | Unicode code points in example | UTF-8 bytes | Byte count |
 | --- | ---: | --- | ---: |
 | `A` | 1 | `41` | 1 |
-| `á` dạng U+00E1 | 1 | `C3 A1` | 2 |
+| `á` form U+00E1 | 1 | `C3 A1` | 2 |
 | `中` | 1 | `E4 B8 AD` | 3 |
 | `🙂` | 1 | `F0 9F 99 82` | 4 |
 
-Văn bản nhìn giống nhau có thể dùng **các chuỗi điểm mã khác nhau**. Ví dụ chữ “á” có thể ở dạng điểm mã U+00E1 hoặc chuỗi `a` (U+0061) cộng dấu sắc kết hợp (U+0301). Hai dạng hiển thị thường giống nhau nhưng khác số điểm mã và số byte. Vì vậy:
+Identical-looking text can use **different sequences of code points**. For example, the letter "á" can be stored as the single code point U+00E1 or the sequence `a` (U+0061) plus a combining acute accent (U+0301). Both usually render identically while differing in code-point count and byte count. Therefore:
 
-- **Số byte** không đồng nghĩa **số điểm mã Unicode**.
-- **Số điểm mã** cũng không luôn đồng nghĩa **số ký tự mà người đọc cảm nhận**, còn gọi là cụm tự vị (*grapheme cluster*).
-- Khi giao tiếp qua mạng, lưu tệp hay giới hạn kích thước, cần nói rõ đang giới hạn **byte**, **điểm mã** hay **cụm ký tự hiển thị**.
+- **Byte count** is not synonymous with **Unicode code point count**.
+- **Code point count** is not always synonymous with **user-perceived characters**, also called *grapheme clusters*.
+- When communicating over networks, saving files, or enforcing size limits, specify whether the limit applies to **bytes**, **code points**, or **visible character clusters**.
 
-Ví dụ Python:
+Python example:
 
 ~~~python
 chuoi = "á"
-print(len(chuoi))                   # 1 điểm mã trong ví dụ này
-print(len(chuoi.encode("utf-8")))   # 2 byte
+print(len(chuoi))                   # 1 code point in this example
+print(len(chuoi.encode("utf-8")))   # 2 bytes
 print(chuoi.encode("utf-8").hex())  # c3a1
 
 so = 13
@@ -259,97 +259,97 @@ print(bin(so))                     # 0b1101
 print(format(so, "08b"))           # 00001101
 ~~~
 
-`0b` là ký hiệu tiền tố biểu diễn số nhị phân trong Python; `0x` biểu thị cách viết thập lục phân. Một chữ số thập lục phân có đúng **4 bit**, nên một byte thường được trình bày bằng **hai chữ số hex**, chẳng hạn `0xAF`.
+`0b` is the prefix indicating a binary literal in Python; `0x` indicates hexadecimal notation. One hex digit corresponds to exactly **4 bits**, so one byte is commonly written as **two hex digits**, such as `0xAF`.
 
-## 7. Byte là gì? Bit và byte có quan hệ thế nào?
+## 7. What Is a Byte? How Do Bits and Bytes Relate?
 
-Trong hệ thống máy tính hiện đại, **1 byte = 8 bit**. Thuật ngữ *octet* cũng chỉ chính xác một nhóm 8 bit, thường gặp trong mô tả giao thức mạng. Trong lịch sử máy tính từng có kiến trúc dùng byte với độ rộng khác, nhưng khi nói đến dung lượng RAM, SSD và tệp ngày nay, ta gần như luôn dùng byte 8 bit.
+In modern computer systems, **1 byte = 8 bits**. The term *octet* likewise refers specifically to an 8-bit group, often seen in network protocol specifications. Historically, some architectures used bytes of different widths, but when referring to RAM, SSD, and file sizes today, we almost always mean 8-bit bytes.
 
-Một byte có:
+One byte has:
 
 \[
-2^8=256\ \text{mẫu bit}
+2^8=256\ \text{bit patterns}
 \]
 
-Do đó byte có thể chứa **một giá trị từ 0 đến 255** nếu được diễn giải thành số nguyên không dấu; hoặc một trong nhiều quy tắc biểu diễn khác tùy hệ thống.
+Thus a byte can hold **a value from 0 to 255** when interpreted as an unsigned integer, or follow another representation rule depending on the system.
 
-| Ký hiệu | Tên | Quy đổi |
+| Symbol | Name | Conversion |
 | --- | --- | --- |
-| `b` | bit | Một chữ số nhị phân |
-| `B` | byte | 8 bit |
-| 2 B | Hai byte | 16 bit |
-| 4 B | Bốn byte | 32 bit |
-| 8 B | Tám byte | 64 bit |
+| `b` | bit | One binary digit |
+| `B` | byte | 8 bits |
+| 2 B | Two bytes | 16 bits |
+| 4 B | Four bytes | 32 bits |
+| 8 B | Eight bytes | 64 bits |
 
-**Chữ hoa và chữ thường mang ý nghĩa quan trọng:** `b` là bit, `B` là byte. Vì 1 B = 8 b nên nhầm chúng có thể gây sai lệch **8 lần** trong phép tính dung lượng hoặc tốc độ.
+**Uppercase vs. lowercase matters:** `b` is bit, `B` is byte. Because 1 B = 8 b, confusing them can cause an **8× error** in capacity or speed calculations.
 
-Ví dụ:
+Examples:
 
-- 80 bit = **10 byte**.
-- 15 byte = **120 bit**.
-- Một mẫu bit dài 16 bit gồm **2 byte**.
-- Một chuỗi 8 byte dài **64 bit** và có thể tạo `2^64` mẫu khác nhau nếu mọi bit được sử dụng độc lập.
+- 80 bits = **10 bytes**.
+- 15 bytes = **120 bits**.
+- A 16-bit pattern consists of **2 bytes**.
+- An 8-byte sequence is **64 bits** long and can form `2^64` distinct patterns if every bit is used independently.
 
-### Byte là đơn vị lưu trữ; từ máy (word) phụ thuộc kiến trúc
+### Byte Is the Storage Unit; Machine Word Depends on Architecture
 
-Ngoài byte, máy tính còn có khái niệm **từ máy (machine word)** và độ rộng thanh ghi. Một CPU “64 bit” thường có khả năng xử lý các giá trị nguyên, thanh ghi hoặc địa chỉ theo các quy tắc kiến trúc 64 bit. Điều đó **không đồng nghĩa mỗi ký tự hay mỗi dữ liệu trên máy đều phải chiếm 8 byte**, cũng không chứng minh mọi địa chỉ bộ nhớ vật lý đều sử dụng đủ 64 bit.
+Besides bytes, computers have the concept of a **machine word** and register width. A "64-bit" CPU typically processes integers, registers, or addresses under 64-bit architectural rules. That **does not mean every character or data item on the machine takes 8 bytes**, nor does it prove all physical memory addresses utilize all 64 bits.
 
-## 8. Đơn vị dung lượng thập phân và nhị phân
+## 8. Decimal vs. Binary Storage Units
 
-Một nguồn nhầm lẫn phổ biến là tiền tố **kilo/mega/giga** và **kibi/mebi/gibi**.
+A common source of confusion is **kilo/mega/giga** versus **kibi/mebi/gibi** prefixes.
 
-Hệ SI dùng các tiền tố thập phân:
+The SI system uses decimal prefixes:
 
-- **kilo (k)** = `10^3` = 1.000.
-- **mega (M)** = `10^6` = 1.000.000.
-- **giga (G)** = `10^9` = 1.000.000.000.
-- **tera (T)** = `10^12` = 1.000.000.000.000.
+- **kilo (k)** = `10^3` = 1,000.
+- **mega (M)** = `10^6` = 1,000,000.
+- **giga (G)** = `10^9` = 1,000,000,000.
+- **tera (T)** = `10^12` = 1,000,000,000,000.
 
-Hệ tiền tố nhị phân theo IEC:
+The IEC binary prefix system:
 
-- **kibi (Ki)** = `2^10` = 1.024.
-- **mebi (Mi)** = `2^20` = 1.048.576.
-- **gibi (Gi)** = `2^30` = 1.073.741.824.
-- **tebi (Ti)** = `2^40` = 1.099.511.627.776.
+- **kibi (Ki)** = `2^10` = 1,024.
+- **mebi (Mi)** = `2^20` = 1,048,576.
+- **gibi (Gi)** = `2^30` = 1,073,741,824.
+- **tebi (Ti)** = `2^40` = 1,099,511,627,776.
 
-| Đơn vị | Số byte chính xác | Hệ |
+| Unit | Exact byte count | System |
 | --- | ---: | --- |
-| 1 kB | 1.000 B | Thập phân SI |
-| 1 KiB | 1.024 B | Nhị phân IEC |
-| 1 MB | 1.000.000 B | Thập phân SI |
-| 1 MiB | 1.048.576 B | Nhị phân IEC |
-| 1 GB | 1.000.000.000 B | Thập phân SI |
-| 1 GiB | 1.073.741.824 B | Nhị phân IEC |
-| 1 TB | 1.000.000.000.000 B | Thập phân SI |
-| 1 TiB | 1.099.511.627.776 B | Nhị phân IEC |
+| 1 kB | 1,000 B | Decimal SI |
+| 1 KiB | 1,024 B | Binary IEC |
+| 1 MB | 1,000,000 B | Decimal SI |
+| 1 MiB | 1,048,576 B | Binary IEC |
+| 1 GB | 1,000,000,000 B | Decimal SI |
+| 1 GiB | 1,073,741,824 B | Binary IEC |
+| 1 TB | 1,000,000,000,000 B | Decimal SI |
+| 1 TiB | 1,099,511,627,776 B | Binary IEC |
 
-Trong tài liệu đời thường, người ta thường viết **KB** để chỉ kilobyte, nhưng cách dùng này không luôn thống nhất giữa các sản phẩm. Theo quy ước tiền tố SI chặt chẽ, **kB = 1.000 byte**, còn **KiB = 1.024 byte**. Khi cần tính toán chính xác, nên ưu tiên ký hiệu phân biệt rõ hệ hoặc ghi thẳng số byte.
+In informal writing, people often write **KB** for kilobyte, though usage varies across products. Under strict SI conventions, **kB = 1,000 bytes**, whereas **KiB = 1,024 bytes**. When precision is required, prefer unambiguous prefixes or state the exact byte count.
 
-### Tại sao ổ lưu trữ 1 TB hiển thị khoảng 931 GiB?
+### Why Does a 1 TB Drive Show Around 931 GiB?
 
-Nhà sản xuất có thể công bố dung lượng 1 TB theo hệ thập phân:
+Manufacturers may advertise 1 TB in decimal:
 
 \[
 1\ \mathrm{TB}=10^{12}\ \mathrm{B}
 \]
 
-Nếu hệ điều hành hiển thị theo GiB, ta tính:
+If the operating system displays capacity in GiB, we compute:
 
 \[
-\frac{10^{12}}{2^{30}}\approx 931{,}32\ \mathrm{GiB}
+\frac{10^{12}}{2^{30}}\approx 931.32\ \mathrm{GiB}
 \]
 
-Hoặc:
+Or:
 
 \[
-\frac{10^{12}}{2^{40}}\approx 0{,}9095\ \mathrm{TiB}
+\frac{10^{12}}{2^{40}}\approx 0.9095\ \mathrm{TiB}
 \]
 
-Số `931,32 GiB` **không phải bằng chứng ổ bị mất gần 69 GB**; một phần chênh lệch hiển thị đến từ **đơn vị khác nhau**. Tuy vậy dung lượng sử dụng thực tế có thể thấp hơn nữa vì phân vùng, cấu trúc hệ thống tệp, vùng dự phòng và cách thiết bị báo dung lượng.
+The figure `931.32 GiB` **is not evidence that the drive lost nearly 69 GB**; part of the display difference comes from **different units**. Still, actual usable capacity can be lower due to partitioning, filesystem structures, over-provisioning, and device reporting conventions.
 
-**Ghi nhớ:** không được lấy một số được ghi bằng **TB** trừ trực tiếp một số bằng **GiB** rồi kết luận có phần dữ liệu “biến mất”. Phải đổi về cùng đơn vị trước.
+**Takeaway:** never subtract a number in **GiB** directly from a number in **TB** and conclude data "disappeared." Convert both to the same unit first.
 
-### Một số phép đổi nhanh
+### Quick Conversions
 
 \[
 1\ \mathrm{GiB}=1024\ \mathrm{MiB}=1\,073\,741\,824\ \mathrm{B}
@@ -363,149 +363,149 @@ Số `931,32 GiB` **không phải bằng chứng ổ bị mất gần 69 GB**; m
 1\ \mathrm{GB}=1000\ \mathrm{MB}=1\,000\,000\,000\ \mathrm{B}
 \]
 
-Trong báo cáo tài nguyên, nên hiển thị **giá trị, đơn vị và cách đo**, ví dụ “RAM tiến trình: 512 MiB tại thời điểm đo”, thay vì chỉ “bộ nhớ: 512 MB”.
+In resource reports, display **value, unit, and measurement method**, e.g. "Process RAM: 512 MiB at measurement time", rather than just "memory: 512 MB."
 
-## 9. Dung lượng lưu trữ khác tốc độ truyền dữ liệu
+## 9. Storage Size Differs from Data Transfer Rate
 
-Dung lượng tệp cho biết có **bao nhiêu byte hoặc bit**. Tốc độ truyền cho biết **bao nhiêu bit hoặc byte truyền được trong một đơn vị thời gian**.
+File size indicates **how many bytes or bits** exist. Transfer rate indicates **how many bits or bytes can be transferred per unit of time**.
 
-Các ký hiệu thường gặp:
+Common symbols:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `Mb/s`, `Mbps` | Megabit mỗi giây, thường tính với M = 1.000.000 |
-| `MB/s` | Megabyte mỗi giây, 1 MB/s = 8 Mb/s theo tiền tố SI |
-| `MiB/s` | Mebibyte mỗi giây, 1 MiB/s = 1.048.576 B/s |
-| `Gb/s`, `Gbps` | Gigabit mỗi giây, 1 Gb/s = 1.000 Mb/s |
+| `Mb/s`, `Mbps` | Megabits per second, usually calculated with M = 1,000,000 |
+| `MB/s` | Megabytes per second, 1 MB/s = 8 Mb/s under SI prefixes |
+| `MiB/s` | Mebibytes per second, 1 MiB/s = 1,048,576 B/s |
+| `Gb/s`, `Gbps` | Gigabits per second, 1 Gb/s = 1,000 Mb/s |
 
-Ví dụ kết nối có tốc độ danh nghĩa **100 Mb/s**:
+Example of a connection rated at **100 Mb/s**:
 
 \[
-\frac{100\,000\,000\ \text{bit/s}}{8}
-=12\,500\,000\ \text{byte/s}
-=12{,}5\ \mathrm{MB/s}
+\frac{100\,000\,000\ \text{bits/s}}{8}
+=12\,500\,000\ \text{bytes/s}
+=12.5\ \mathrm{MB/s}
 \]
 
-Đổi ra đơn vị nhị phân:
+Converted to binary units:
 
 \[
 \frac{12\,500\,000}{1\,048\,576}
-\approx 11{,}92\ \mathrm{MiB/s}
+\approx 11.92\ \mathrm{MiB/s}
 \]
 
-Đó là **tốc độ dữ liệu lý thuyết theo con số danh nghĩa**. Tốc độ hữu ích của ứng dụng có thể thấp hơn do phần đầu giao thức, độ trễ, truyền lại, giới hạn máy chủ, Wi-Fi, lưu trữ và chia sẻ đường truyền. Không nên mặc định một gói Internet “100 Mbps” sẽ tải tệp ở mức 100 MB/s.
+That is the **theoretical data rate from the nominal figure**. Actual application throughput can be lower due to protocol headers, latency, retransmissions, server limits, Wi-Fi, disk speed, and link sharing. Do not assume a "100 Mbps" internet plan downloads files at 100 MB/s.
 
-### Ước lượng thời gian tải tệp
+### Estimating File Download Time
 
-Giả sử cần tải tệp **500 MB** trên kết nối đạt **100 Mb/s** lý tưởng, không tính overhead:
+Suppose you need to download a **500 MB** file over an ideal **100 Mb/s** link, ignoring overhead:
 
 \[
 T=\frac{500\ \mathrm{MB}\times8\ \mathrm{Mb/MB}}{100\ \mathrm{Mb/s}}
 =40\ \mathrm{s}
 \]
 
-Nếu tệp là **500 MiB**, số bit là `500 × 1.048.576 × 8`, nên thời gian lý tưởng trên đường 100 Mb/s khoảng **41,94 giây**, không phải đúng 40 giây.
+If the file is **500 MiB**, the bit count is `500 × 1,048,576 × 8`, so the ideal time on a 100 Mb/s link is about **41.94 seconds**, not exactly 40 seconds.
 
-**Nguyên tắc:** muốn ước lượng đúng, đổi dung lượng và tốc độ về **cùng hệ đơn vị**, ví dụ bit và bit/giây, rồi mới chia.
+**Rule:** for accurate estimates, convert size and rate to **matching unit systems** (such as bits and bits/second) before dividing.
 
-## 10. Dung lượng của ảnh, âm thanh và video được tính từ đâu?
+## 10. Where Do Image, Audio, and Video Sizes Come From?
 
-Số bit thường suy ra từ **số phần tử thông tin** và **số bit trên mỗi phần tử**. Nhưng cần phân biệt dữ liệu **thô (raw)** với tệp có header, cấu trúc, metadata và thuật toán nén.
+Bit count is typically derived from **number of information elements** times **bits per element**. However, distinguish **raw** data from files containing headers, structure, metadata, and compression algorithms.
 
-### 10.1. Ảnh raster
+### 10.1. Raster Images
 
-Một ảnh raster gồm các **pixel**. Ví dụ, mô hình màu RGB dùng ba kênh đỏ, xanh lá, xanh dương. Nếu mỗi kênh lưu bằng 8 bit thì mỗi pixel có:
+A raster image consists of **pixels**. For instance, the RGB color model uses red, green, and blue channels. If each channel uses 8 bits, each pixel takes:
 
 \[
-8+8+8=24\ \text{bit}=3\ \text{byte}
+8+8+8=24\ \text{bits}=3\ \text{bytes}
 \]
 
-Mỗi kênh có 256 mức nên số bộ ba RGB khả dĩ là:
+Each channel has 256 levels, so the number of possible RGB triples is:
 
 \[
 256^3=2^{24}=16\,777\,216
 \]
 
-Đây là số **tổ hợp giá trị kênh**, không phải số màu nhất thiết phân biệt được bằng mắt người trong mọi điều kiện hiển thị.
+This is the count of **channel value combinations**, not necessarily the number of colors distinguishable by the human eye under all viewing conditions.
 
-Với ảnh **1920 × 1080 pixel**, RGB 8 bit/kênh, dữ liệu pixel thô là:
+For a **1920 × 1080 pixel**, 8-bit/channel RGB image, raw pixel data is:
 
 \[
 1920\times1080\times3
 =6\,220\,800\ \mathrm{B}
 \]
 
-Tương đương khoảng **6,22 MB** hoặc **5,93 MiB**. Tệp PNG, JPEG hoặc định dạng khác có thể lớn hoặc nhỏ hơn tùy cách nén, nội dung ảnh, metadata và quy tắc lưu trữ. Riêng ảnh JPEG thường dùng biến đổi và nén mất mát, nên không thể tính kích thước tệp chỉ từ số pixel.
+This equals roughly **6.22 MB** or **5.93 MiB**. PNG, JPEG, or other file formats can be larger or smaller depending on compression, image content, metadata, and storage rules. JPEG in particular uses transforms and lossy compression, so file size cannot be calculated solely from pixel dimensions.
 
-Nếu thêm kênh alpha 8 bit, mỗi pixel có thể cần **32 bit (4 byte)** trong biểu diễn RGBA 8 bit/kênh trước khi nén. Một số định dạng còn có 10, 12, 16 bit/kênh hoặc sử dụng số dấu phẩy động.
+Adding an 8-bit alpha channel may require **32 bits (4 bytes)** per pixel in uncompressed 8-bit/channel RGBA. Some formats use 10, 12, or 16 bits/channel or floating-point numbers.
 
-### 10.2. Âm thanh PCM không nén
+### 10.2. Uncompressed PCM Audio
 
-Với âm thanh PCM, kích thước dữ liệu cơ bản phụ thuộc:
+For PCM audio, basic data size depends on:
 
 \[
-\text{byte}
-=\frac{\text{mẫu/giây}\times\text{bit/mẫu}\times\text{số kênh}\times\text{số giây}}{8}
+\text{bytes}
+=\frac{\text{samples/s}\times\text{bits/sample}\times\text{channels}\times\text{seconds}}{8}
 \]
 
-Ví dụ, 1 phút âm thanh **44.100 mẫu/giây**, **16 bit/mẫu**, **2 kênh stereo**:
+For example, 1 minute of **44,100 samples/second**, **16 bits/sample**, **2-channel stereo** audio:
 
 \[
 \frac{44\,100\times16\times2\times60}{8}
 =10\,584\,000\ \mathrm{B}
 \]
 
-Tức **10,584 MB** hoặc xấp xỉ **10,09 MiB** dữ liệu mẫu thô. Một tệp WAV có thể chứa thêm header và metadata; định dạng nén như MP3/AAC có cách tính dung lượng khác.
+That is **10.584 MB** or roughly **10.09 MiB** of raw sample data. A WAV file may include additional headers and metadata; compressed formats like MP3/AAC calculate size differently.
 
 ### 10.3. Video
 
-Một chuỗi video thô có thể xem như nhiều khung ảnh liên tiếp. Nếu dùng 30 khung/giây với các khung RGB 1920 × 1080, 24 bit/pixel, kích thước lý thuyết mỗi giây là:
+A raw video stream can be viewed as consecutive image frames. At 30 frames/second with 1920 × 1080 RGB frames at 24 bits/pixel, the theoretical size per second is:
 
 \[
 6\,220\,800\times30
 =186\,624\,000\ \mathrm{B/s}
 \]
 
-Tức khoảng **186,6 MB mỗi giây**, chưa kể âm thanh và metadata. Video thực tế thường sử dụng cách biểu diễn màu khác RGB trực tiếp, nén trong từng khung và giữa các khung, nên bitrate đầu ra có thể nhỏ hơn nhiều. Thông số bitrate và codec thường hữu ích hơn công thức ảnh thô khi ước lượng kích thước video đã nén.
+That is roughly **186.6 MB per second**, excluding audio and metadata. Real video formats usually use non-RGB color representations plus intra-frame and inter-frame compression, so output bitrates can be far smaller. Bitrate and codec specs are usually more useful than raw frame formulas when estimating compressed video sizes.
 
-## 11. Số trạng thái và dung lượng tệp không phải cùng một đại lượng
+## 11. Number of States and File Size Are Not the Same Quantity
 
-Giả sử có **1.000.000 bài học**, mỗi bài cần lưu một trong **5 trạng thái**:
+Suppose there are **1,000,000 lessons**, each storing one of **5 states**:
 
-- Theo lý thuyết cần `ceil(log2 5) = 3 bit` cho một trạng thái.
-- Nếu đóng gói sát các bit, tổng số là `3 × 1.000.000 = 3.000.000 bit`.
-- Dữ liệu trạng thái thuần túy khi đó cần `3.000.000 / 8 = 375.000 byte` = **375 kB**, khoảng **366,21 KiB**.
-- Nếu dùng mỗi trạng thái một byte, cần **1.000.000 byte = 1 MB**, bỏ qua chi phí khác.
-- Nếu lưu mỗi trạng thái bằng chuỗi như `"IN_PROGRESS"`, kích thước còn tùy mã hóa, độ dài, dấu phân cách, chỉ mục và cấu trúc dữ liệu.
+- Theoretically, `ceil(log2 5) = 3 bits` are needed per state.
+- If tightly bit-packed, the total is `3 × 1,000,000 = 3,000,000 bits`.
+- Pure state data then takes `3,000,000 / 8 = 375,000 bytes` = **375 kB**, about **366.21 KiB**.
+- If each state uses one byte, **1,000,000 bytes = 1 MB** is needed, ignoring other overhead.
+- If stored as strings like `"IN_PROGRESS"`, size depends on encoding, length, delimiters, indexes, and data structures.
 
-**Số bit tối thiểu để phân biệt trạng thái** là một **cận dưới thông tin**; nó không tự động bằng dung lượng mà một tệp, bảng cơ sở dữ liệu hoặc đối tượng trong bộ nhớ sử dụng.
+The **minimum number of bits to distinguish states** is an **information lower bound**; it does not automatically equal the space used by a file, database table, or in-memory object.
 
-Đặc biệt:
+Specifically:
 
-1. **Căn chỉnh (alignment) và đệm (padding):** hệ thống có thể bố trí dữ liệu trên ranh giới byte hoặc từ máy, thêm khoảng trống để truy cập thuận tiện.
-2. **Metadata:** tệp cần header; bản ghi có thể có khóa, độ dài, phiên bản, loại giá trị, checksum và thông tin khác.
-3. **Chỉ mục và cấu trúc quản lý:** cơ sở dữ liệu thêm các trang, chỉ mục, nhật ký và thông tin quản trị.
-4. **Nén:** khai thác mẫu lặp và phân bố dữ liệu để dùng ít byte hơn, đổi lại cần công sức tính toán và ràng buộc giải mã.
-5. **Độ tin cậy:** có thể thêm bit kiểm tra lỗi, bản sao, mã sửa lỗi hoặc dữ liệu dự phòng.
+1. **Alignment and padding:** systems may lay out data on byte or machine-word boundaries, inserting empty space for convenient access.
+2. **Metadata:** files need headers; records may carry keys, lengths, versions, value types, checksums, and more.
+3. **Indexes and management structures:** databases add pages, indexes, logs, and administrative metadata.
+4. **Compression:** exploits repetitive patterns and distributions to use fewer bytes, at the cost of computation and decoding constraints.
+5. **Reliability:** error-checking bits, replicas, error-correcting codes, or redundancy data may be added.
 
-Một biểu diễn gọn nhất về số bit không luôn là **phương án tốt nhất**. Chẳng hạn, mã hóa 3 bit/trạng thái tiết kiệm dung lượng nhưng khiến việc cập nhật riêng từng trạng thái, xử lý truy cập đồng thời hay truy vấn chỉ mục phức tạp hơn so với dùng một byte hoặc một trường dữ liệu rõ ràng.
+The tightest bit representation is not always the **best choice**. For instance, 3-bit/state packing saves space but makes updating individual states, handling concurrent access, or indexing queries more complex than using one byte or an explicit field.
 
-## 12. Đóng gói bit: thực hành với các cờ độc lập
+## 12. Bit Packing: Working with Independent Flags
 
-Nếu có 8 thuộc tính Boolean độc lập, ta có thể gói chúng vào 1 byte, mỗi bit mang nghĩa một cờ.
+If you have 8 independent Boolean properties, you can pack them into 1 byte, each bit serving as one flag.
 
-Giả sử quy ước:
+Suppose the convention is:
 
-| Bit (từ thấp lên cao) | Mặt nạ nhị phân | Ý nghĩa |
+| Bit (low to high) | Binary mask | Meaning |
 | ---: | --- | --- |
-| 0 | `00000001` | Đã xem |
-| 1 | `00000010` | Đã thích |
-| 2 | `00000100` | Đã đánh dấu |
-| 3 | `00001000` | Đã tải về |
+| 0 | `00000001` | Viewed |
+| 1 | `00000010` | Liked |
+| 2 | `00000100` | Bookmarked |
+| 3 | `00001000` | Downloaded |
 
-Các bit 4–7 để dự phòng. Mỗi cờ là một điều kiện độc lập; một bài có thể đồng thời “đã xem” và “đã đánh dấu”.
+Bits 4–7 are reserved. Each flag is an independent condition; a lesson can simultaneously be "viewed" and "bookmarked."
 
-Trong Python:
+In Python:
 
 ~~~python
 DA_XEM = 1 << 0
@@ -514,54 +514,54 @@ DA_DANH_DAU = 1 << 2
 DA_TAI = 1 << 3
 
 trang_thai = 0
-trang_thai |= DA_XEM       # bật bit 0
-trang_thai |= DA_DANH_DAU  # bật bit 2
+trang_thai |= DA_XEM       # set bit 0
+trang_thai |= DA_DANH_DAU  # set bit 2
 print(format(trang_thai, "08b"))  # 00000101
 
 co_danh_dau = (trang_thai & DA_DANH_DAU) != 0
 print(co_danh_dau)  # True
 
-trang_thai &= ~DA_XEM      # tắt bit 0
+trang_thai &= ~DA_XEM      # clear bit 0
 print(format(trang_thai, "08b"))  # 00000100
 ~~~
 
-Trong đó:
+Here:
 
-- `1 << k`: dịch bit 1 sang trái `k` vị trí, tạo mặt nạ cho bit thứ `k`.
-- `|` (OR): bật các bit xuất hiện trong mặt nạ.
-- `&` (AND): kiểm tra bit có đang bật không.
-- `~`: đảo bit theo quy tắc toán tử của ngôn ngữ; dùng với `&` để tắt cờ.
+- `1 << k`: shifts bit 1 left by `k` positions, creating a mask for bit `k`.
+- `|` (OR): turns on bits present in the mask.
+- `&` (AND): tests whether a bit is currently set.
+- `~`: flips bits according to the language's operator semantics; used with `&` to clear a flag.
 
-Python dùng số nguyên có độ chính xác tùy ý và `~` trên số nguyên theo ngữ nghĩa bit vô hạn có dấu; ví dụ trên chỉ tác động đến các bit được nhắm bằng phép AND. Trong trường dữ liệu có độ rộng cố định, cần xét rõ số bit hợp lệ và mặt nạ giới hạn tương ứng.
+Python uses arbitrary-precision integers and `~` follows signed infinite-bit semantics; the example above only affects targeted bits via the AND operation. In fixed-width fields, valid bit counts and corresponding bounding masks must be accounted for explicitly.
 
-### Mã trạng thái và tập cờ là hai thiết kế khác nhau
+### Status Codes and Flag Sets Are Different Designs
 
-- **Enum một lựa chọn:** chỉ có một trạng thái hợp lệ tại một thời điểm; với 5 trạng thái cần 3 bit về lý thuyết.
-- **Tập cờ độc lập:** nhiều cờ có thể cùng bật; với 5 cờ độc lập có tới `2^5 = 32` tổ hợp và cần 5 bit để biểu diễn tất cả.
+- **Single-choice enum:** only one state is valid at a time; 5 states theoretically require 3 bits.
+- **Independent flag set:** multiple flags can be active at once; 5 independent flags have `2^5 = 32` combinations and require 5 bits to represent all of them.
 
-Không nên tự tiện dùng chung một cách mã hóa cho cả hai kiểu. Mã hóa không hợp lý có thể tạo tổ hợp mâu thuẫn hoặc khiến việc mở rộng dữ liệu khó khăn.
+Do not arbitrarily share one encoding between both patterns. Poor encoding can permit contradictory combinations or make data evolution difficult.
 
-## 13. Thứ tự byte (endianness): vì sao phải biết định dạng?
+## 13. Byte Order (Endianness): Why Knowing the Format Matters
 
-Đối với dữ liệu nhiều byte, hai hệ thống có thể chọn thứ tự lưu byte khác nhau.
+For multi-byte data, two systems can arrange bytes in different orders.
 
-Giả sử số nguyên 16 bit có giá trị thập lục phân `0x1234`. Số này gồm hai byte `0x12` và `0x34`.
+Suppose a 16-bit integer has hexadecimal value `0x1234`. It consists of two bytes `0x12` and `0x34`.
 
 ~~~text
-Giá trị logic 16 bit: 0x1234
+Logical 16-bit value: 0x1234
 
-Địa chỉ thấp -----> Địa chỉ cao
+Low address -----> High address
 
 Big-endian:         12  34
 Little-endian:      34  12
 ~~~
 
-- **Big-endian:** byte có trọng số cao hơn được lưu trước trong chuỗi byte theo thứ tự địa chỉ tăng.
-- **Little-endian:** byte có trọng số thấp hơn được lưu trước.
+- **Big-endian:** the more significant byte is stored first in increasing address order.
+- **Little-endian:** the less significant byte is stored first.
 
-**Giá trị toán học vẫn là 0x1234** nếu chương trình giải mã theo đúng quy tắc. Nếu một phía ghi little-endian nhưng phía khác đọc như big-endian, kết quả có thể bị sai.
+**The mathematical value remains 0x1234** if decoded according to the matching rule. If one side writes little-endian while the other reads as big-endian, the decoded value will be wrong.
 
-Python cho phép chỉ rõ thứ tự byte khi chuyển đổi:
+Python lets you specify byte order when converting:
 
 ~~~python
 gia_tri = 0x1234
@@ -573,218 +573,218 @@ du_lieu = bytes.fromhex("3412")
 print(int.from_bytes(du_lieu, byteorder="little"))   # 4660
 ~~~
 
-Ví dụ này nói về **thứ tự byte**, không nhất thiết quy định thứ tự truyền từng bit trên dây. Các định dạng mạng, tệp nhị phân và giao thức cần thống nhất cả **độ rộng, kiểu số, thứ tự byte, cách mã hóa và phiên bản**.
+This example discusses **byte order**, not necessarily the transmission order of individual bits on a wire. Network formats, binary files, and protocols must agree on **width, numeric type, byte order, encoding, and version**.
 
-## 14. Không phải 2^n mẫu đều hợp lệ: dự phòng và phát hiện lỗi
+## 14. Not All 2^n Patterns Are Valid: Redundancy and Error Detection
 
-Số `2^n` là số mẫu bit lý thuyết, nhưng **bộ mã** có thể cố ý chỉ sử dụng một phần để dành chỗ cho kiểm tra lỗi hoặc mở rộng.
+The count `2^n` is the number of theoretical bit patterns, yet a **code** may intentionally use only a subset to leave room for error checking or extension.
 
-Ví dụ, muốn truyền 7 bit dữ liệu và thêm **một bit chẵn lẻ (parity bit)**, ta có khối 8 bit nhưng chỉ mã hóa được `2^7 = 128` tổ hợp dữ liệu độc lập. Bit thứ tám được tính từ bảy bit kia để tổng số bit 1 trong khối theo quy ước là chẵn.
+For example, to transmit 7 data bits with **one parity bit**, we have an 8-bit block that encodes only `2^7 = 128` independent data combinations. The eighth bit is computed from the other seven so the total number of 1 bits in the block is even by convention.
 
 ~~~text
-Dữ liệu 7 bit:       1011001
-Số bit 1:           4 (chẵn)
-Bit parity chẵn:    0
-Khối truyền 8 bit:  10110010
+7-bit data:         1011001
+Count of 1 bits:    4 (even)
+Even parity bit:    0
+8-bit transmitted:  10110010
 ~~~
 
-Nếu một bit đơn lẻ bị đảo khi truyền, quy tắc parity sẽ bị vi phạm và bên nhận có thể **phát hiện lỗi**. Nhưng nếu số bit bị đảo là chẵn, parity có thể không phát hiện được. Nó cũng không tự chỉ ra bit nào bị sai, nên không mặc nhiên sửa được lỗi.
+If a single bit flips during transmission, the parity rule is violated and the receiver can **detect the error**. However, if an even number of bits flip, parity will not detect it. Nor does it indicate which bit is wrong, so it cannot inherently correct the error.
 
-Những cơ chế như checksum, CRC và mã sửa lỗi dùng thêm quy tắc và dữ liệu dư để đạt các mức phát hiện hoặc sửa lỗi khác nhau. Ta phải phân biệt:
+Mechanisms such as checksums, CRCs, and error-correcting codes add rules and redundant data to achieve varying degrees of detection or correction. We must distinguish:
 
-1. **Tổng số mẫu bit vật lý có thể xuất hiện.**
-2. **Số từ mã hợp lệ theo quy tắc.**
-3. **Số thông điệp hoặc giá trị mà hệ thống muốn phân biệt.**
+1. **Total physical bit patterns that can appear.**
+2. **Valid codewords under the rules.**
+3. **Messages or values the system intends to distinguish.**
 
-Với trạng thái nghiệp vụ, các mẫu chưa dùng cũng nên được xử lý rõ ràng: từ chối, báo lỗi định dạng hoặc dành cho tương lai. Không nên tự diễn giải chúng thành trạng thái bất kỳ.
+For business states, unused patterns should also be handled explicitly: rejected, flagged as format errors, or reserved for future use. Never interpret them as arbitrary states.
 
-## 15. Số mẫu có thể biểu diễn khác với lượng thông tin thực tế
+## 15. Number of Representable Patterns Differs from Actual Information Content
 
-Công thức `2^n` đếm các chuỗi bit **có thể** tạo ra. Nó không nói các chuỗi đó xuất hiện với xác suất bằng nhau.
+The formula `2^n` counts bit strings that **can** be formed. It does not say those strings occur with equal probability.
 
-Nếu một nguồn phát sinh đúng 8 kết quả **có xác suất bằng nhau**, 3 bit là lượng mã cố định tối thiểu và cũng tương ứng **3 bit thông tin** mỗi kết quả theo mô hình lý tưởng.
+If a source produces 8 **equally likely** outcomes, 3 bits is the minimum fixed-length code and corresponds to **3 bits of information** per outcome in the ideal model.
 
-Nhưng nếu một nguồn chủ yếu tạo ra một giá trị, còn các giá trị khác rất hiếm, **phân bố xác suất** ảnh hưởng đến khả năng nén trung bình. Các mã có độ dài thay đổi có thể dùng mã ngắn cho kết quả phổ biến và mã dài cho kết quả hiếm, với điều kiện phía nhận giải mã được duy nhất. Không thể mặc định mọi nguồn có 256 trạng thái đều mang đúng 8 bit thông tin mới trong mỗi lần quan sát.
+However, if a source mostly emits one value while others are rare, the **probability distribution** affects average compressibility. Variable-length codes can assign short codes to frequent outcomes and long codes to rare ones, provided the receiver can decode them uniquely. You cannot assume every 256-state source carries 8 bits of new information per observation.
 
-Trong lý thuyết thông tin, entropy Shannon của một biến ngẫu nhiên rời rạc là:
+In information theory, the Shannon entropy of a discrete random variable is:
 
 \[
 H(X)=-\sum_i p_i\log_2 p_i
 \]
 
-Với `p_i` là xác suất xảy ra của trạng thái `i` và quy ước hạng tử bằng 0 khi `p_i = 0`. Entropy đo mức bất định trung bình, có đơn vị **bit**, và không vượt `log2 M` nếu nguồn chỉ có `M` trạng thái khả dĩ.
+where `p_i` is the probability of state `i`, with the convention that the term equals 0 when `p_i = 0`. Entropy measures average uncertainty, in **bits**, and does not exceed `log2 M` if the source has `M` possible states.
 
-Ví dụ với 8 trạng thái có xác suất đều, `H = 3` bit. Nếu một trạng thái gần như luôn xuất hiện thì `H < 3` bit. Đây là nguyên tắc phía sau nhiều thuật toán nén không mất dữ liệu, mặc dù kích thước một tệp cụ thể còn phụ thuộc độ dài, cấu trúc và overhead của định dạng.
+For example, with 8 equally likely states, `H = 3` bits. If one state almost always occurs, then `H < 3` bits. This principle underlies many lossless compression algorithms, although an individual file's size also depends on length, structure, and format overhead.
 
-### Một nhầm lẫn liên quan đến an toàn thông tin
+### A Misconception Related to Information Security
 
-Một khóa bí mật dài 128 bit có không gian tối đa `2^128` mẫu. Nhưng nếu hệ thống sinh khóa bằng bộ sinh yếu và chỉ có thể tạo ra một tập con rất nhỏ hoặc phân bố dễ đoán, **độ khó đoán thực tế** không đạt 128 bit. Tương tự, một mật khẩu gồm tám ký tự không tự động có “64 bit entropy” chỉ vì mỗi ký tự được lưu thành một byte.
+A 128-bit secret key has a maximum space of `2^128` patterns. Yet if a system generates keys using a weak generator capable of producing only a tiny subset or a predictable distribution, **actual unpredictability** does not reach 128 bits. Similarly, an eight-character password does not automatically possess "64 bits of entropy" merely because each character is stored in one byte.
 
-**Độ dài biểu diễn**, **số trạng thái hợp lệ** và **độ bất định của giá trị được sinh ra** là ba câu hỏi khác nhau.
+**Representation length**, **valid state count**, and **uncertainty of generated values** are three separate questions.
 
-## 16. Biểu diễn dữ liệu ảnh hưởng thuật toán và cấu trúc dữ liệu như thế nào?
+## 16. How Does Data Representation Affect Algorithms and Data Structures?
 
-Trong học thuật toán, một phép toán số học thường được xem là đơn vị chi phí. Nhưng trong máy tính thật, cách biểu diễn có thể thay đổi cả **bộ nhớ** và **thời gian thực thi**.
+In algorithm courses, an arithmetic operation is often treated as unit cost. On real computers, representation can alter both **memory** and **execution time**.
 
-### 16.1. Dung lượng tăng theo số phần tử
+### 16.1. Size Scales with Element Count
 
-Nếu một phần tử dùng `s` byte và có `n` phần tử, phần dữ liệu thô cần khoảng:
+If each element takes `s` bytes and there are `n` elements, raw data requires roughly:
 
 \[
-S_{\mathrm{raw}}=n\times s\ \text{byte}
+S_{\mathrm{raw}}=n\times s\ \text{bytes}
 \]
 
-Nếu dùng một mảng các số nguyên 32 bit được đóng liên tiếp, một triệu phần tử cần khoảng:
+Using a contiguous array of 32-bit integers, one million elements require roughly:
 
 \[
 1\,000\,000\times4=4\,000\,000\ \mathrm{B}=4\ \mathrm{MB}
 \]
 
-Đây chỉ là **dung lượng dữ liệu các số**, chưa tính bộ chứa, tiêu đề, phân bổ và những thành phần khác. Một danh sách chứa các đối tượng số nguyên trong ngôn ngữ có runtime quản lý đối tượng có thể dùng nhiều bộ nhớ hơn đáng kể.
+This is only the **numeric data size**, excluding container headers, allocator metadata, and other components. A list of boxed integer objects in a managed-object runtime can consume substantially more memory.
 
-### 16.2. Chọn độ rộng cho dữ liệu
+### 16.2. Choosing Data Width
 
-Nếu một bộ đếm chắc chắn chỉ nhận từ 0 đến 100, về mặt mã hóa không dấu cần ít nhất 7 bit vì `2^6 = 64 < 101 ≤ 128 = 2^7`. Nhưng lưu nó trong một byte thường thuận tiện.
+If a counter is guaranteed to stay within 0 to 100, unsigned encoding requires at least 7 bits because `2^6 = 64 < 101 ≤ 128 = 2^7`. Storing it in one byte is typically convenient.
 
-Nếu bộ đếm có thể lên 1.000.000, cần ít nhất 20 bit không dấu vì `2^19 = 524.288`, `2^20 = 1.048.576`. Trong thực hành, người ta có thể chọn kiểu 32 bit để thao tác thuận tiện và có khoảng dự phòng.
+If the counter can reach 1,000,000, at least 20 unsigned bits are needed because `2^19 = 524,288` and `2^20 = 1,048,576`. In practice, a 32-bit type is often selected for convenient manipulation and headroom.
 
-Trước khi thu hẹp kiểu dữ liệu, phải xác định **miền giá trị tương lai**, phép tính trung gian, quy tắc tràn số và khả năng tương thích định dạng đã lưu.
+Before narrowing a data type, verify **future value ranges**, intermediate arithmetic, overflow rules, and stored format compatibility.
 
-### 16.3. Big-O và kích thước biểu diễn
+### 16.3. Big-O and Representation Size
 
-Trong mô hình RAM thường dùng ở nhập môn thuật toán, một phép toán trên một **từ máy có độ rộng phù hợp** được coi là `O(1)`. Nếu thao tác với số nguyên cực lớn có hàng triệu bit, chi phí cộng, nhân và lưu trữ không còn độc lập với độ dài số; ta cần xét **độ phức tạp theo bit (bit complexity)**.
+In the RAM model common in introductory algorithms, an operation on a **suitably sized machine word** is treated as `O(1)`. When manipulating huge integers with millions of bits, the cost of addition, multiplication, and storage is no longer independent of number length; **bit complexity** must be considered.
 
-Tương tự, hai cấu trúc đều tìm kiếm `O(1)` trung bình theo số phần tử vẫn có thể khác nhau về bộ nhớ, tính cục bộ cache, số lần truy cập RAM và overhead đối tượng. Việc nắm được bit/byte giúp nối phân tích thuật toán với thực tế CPU, hệ điều hành và cơ sở dữ liệu.
+Likewise, two structures both achieving `O(1)` average lookup in element count can still differ in memory footprint, cache locality, RAM accesses, and object overhead. Understanding bits and bytes connects algorithm analysis with CPU, OS, and database realities.
 
-### 16.4. Tối ưu hóa phải cân bằng
+### 16.4. Optimization Must Be Balanced
 
-Đóng gói một triệu cờ vào một bitset có thể tiết kiệm bộ nhớ so với một triệu đối tượng Boolean. Tuy nhiên, một cơ sở dữ liệu cần lọc, lập chỉ mục và cập nhật các cờ từ nhiều giao dịch có thể hợp lý hơn khi dùng các trường dữ liệu rõ ràng.
+Packing one million flags into a bitset saves memory compared to one million Boolean objects. However, a database needing to filter, index, and concurrently update individual flags across transactions may be better served by explicit fields.
 
-Hãy ưu tiên:
+Prioritize:
 
-1. **Tính đúng của mô hình dữ liệu.**
-2. **Tính rõ ràng và khả năng bảo trì.**
-3. **Đo chi phí thực tế** khi dung lượng hoặc hiệu năng trở thành vấn đề.
-4. **Tối ưu biểu diễn** nếu lợi ích đo được bù được độ phức tạp bổ sung.
+1. **Correctness of the data model.**
+2. **Clarity and maintainability.**
+3. **Measuring actual costs** when space or performance becomes an issue.
+4. **Optimizing representation** when measured gains outweigh added complexity.
 
-## 17. Một quy trình giải bài toán biểu diễn thông tin
+## 17. A Workflow for Solving Information Representation Problems
 
-Khi gặp yêu cầu “cần bao nhiêu bit/byte?”, hãy đi theo thứ tự:
+When asked "how many bits/bytes are needed?", proceed in order:
 
-**Bước 1 — Xác định thứ cần biểu diễn.** Đó là số nguyên, trạng thái loại trừ nhau, tập cờ độc lập, văn bản, pixel, mẫu âm thanh hay cả một bản ghi?
+**Step 1 — Identify what needs to be represented.** Is it an integer, mutually exclusive states, independent flags, text, pixels, audio samples, or a whole record?
 
-**Bước 2 — Đếm số khả năng hợp lệ.** Nếu có `M` trạng thái độc lập cần phân biệt, có thể dùng `ceil(log2 M)` để tìm cận dưới số bit cho mã cố định. Nếu đó là nhiều cờ độc lập, số tổ hợp có thể là tích số khả năng của từng cờ.
+**Step 2 — Count valid possibilities.** If there are `M` mutually exclusive states to distinguish, `ceil(log2 M)` gives the lower bound on bits for fixed-length codes. For independent flags, total combinations equal the product of each flag's possibilities.
 
-**Bước 3 — Quyết định quy tắc mã hóa.** Số có dấu hay không dấu? Bù hai hay định dạng khác? Văn bản UTF-8 hay định dạng khác? Có cần mã dự phòng và kiểm tra lỗi không?
+**Step 3 — Decide encoding rules.** Signed or unsigned? Two's complement or another format? UTF-8 text or another encoding? Are reserved codes or error checks required?
 
-**Bước 4 — Quy đổi sang byte và đơn vị dung lượng.** Chia cho 8 khi các bit được đóng gói; nếu hệ thống lưu theo byte riêng hoặc có căn chỉnh thì tính lại theo định dạng thực tế. Phân biệt `kB` với `KiB`.
+**Step 4 — Convert to bytes and storage units.** Divide by 8 when bits are packed; if stored as separate bytes or aligned, calculate per actual layout. Distinguish `kB` from `KiB`.
 
-**Bước 5 — Tính toàn bộ dữ liệu.** Nhân với số phần tử, số bản ghi, số pixel hoặc số mẫu theo thời gian. Bổ sung metadata, chỉ mục, overhead và nén nếu cần dự đoán dung lượng tệp thực tế.
+**Step 5 — Scale to the entire dataset.** Multiply by element count, record count, pixel count, or samples over time. Add metadata, indexes, overhead, and compression if estimating real file size.
 
-**Bước 6 — Kiểm tra hệ thống sử dụng dữ liệu.** Việc đọc/ghi diễn ra trong RAM, thiết bị lưu trữ, mạng hay cơ sở dữ liệu? Khả năng tương thích, endian, giới hạn kiểu dữ liệu và truyền tải có thể ảnh hưởng kết quả.
+**Step 6 — Check the consuming systems.** Does reading/writing occur in RAM, storage, network, or database? Compatibility, endianness, type limits, and transport constraints can affect the answer.
 
-Một phép tính đúng về số bit nhưng sai quy ước đơn vị hoặc sai giả định về cách dữ liệu được đóng gói sẽ đưa ra kết luận dung lượng sai.
+A calculation with the right bit count but wrong unit convention or wrong packing assumption will yield an incorrect size conclusion.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-| Nhận định | Vấn đề | Cách hiểu đúng |
+| Claim | Issue | Accurate Understanding |
 | --- | --- | --- |
-| “8 bit lưu được số 256.” | Lẫn số lượng giá trị với giá trị lớn nhất | 8 bit không dấu có 256 giá trị, từ 0 đến 255 |
-| “1 KB chắc chắn là 1.024 byte.” | Lẫn tiền tố thập phân và nhị phân | Dùng 1 kB = 1.000 B; 1 KiB = 1.024 B khi cần rõ ràng |
-| “100 Mbps là 100 MB/s.” | Nhầm bit với byte | 100 Mb/s = 12,5 MB/s lý thuyết |
-| “Một ký tự Unicode bằng một byte.” | Bỏ qua UTF-8 có độ dài biến đổi | Một điểm mã trong UTF-8 dùng 1–4 byte |
-| “Một Boolean luôn chiếm đúng 1 bit RAM.” | Lẫn cận dưới thông tin với bố trí dữ liệu | Kích thước thực phụ thuộc kiểu và runtime |
-| “Một ảnh 24 bit có 24 màu.” | Lẫn bit với số tổ hợp | 24 bit cho `2^24` tổ hợp |
-| “Hai tệp hiển thị cùng chữ thì byte giống nhau.” | Có thể khác chuẩn hóa Unicode hoặc mã hóa | Phải xét các byte thực tế và quy tắc mã hóa |
-| “Tệp 1 TB hiện 931 GiB nghĩa là mất 69 GB.” | Lấy chênh của hai đơn vị khác nhau | Quy đổi cả hai về cùng đơn vị trước |
-| “2^n mẫu nghĩa là luôn có 2^n trạng thái sử dụng được.” | Có thể có mã không hợp lệ hoặc dự phòng | Cần xem quy tắc mã hóa, không chỉ độ dài |
-| “Nén có thể luôn giảm mọi tệp.” | Không thể mã hóa mọi chuỗi cùng độ dài thành chuỗi ngắn hơn mà vẫn giải mã duy nhất | Mức nén phụ thuộc tính chất dữ liệu và định dạng |
+| "8 bits can store the number 256." | Confuses count of values with maximum value | 8 unsigned bits hold 256 values, from 0 to 255 |
+| "1 KB is definitely 1,024 bytes." | Mixes decimal and binary prefixes | Use 1 kB = 1,000 B; 1 KiB = 1,024 B when clarity matters |
+| "100 Mbps is 100 MB/s." | Confuses bits with bytes | 100 Mb/s = 12.5 MB/s theoretical |
+| "One Unicode character equals one byte." | Ignores UTF-8 variable length | One UTF-8 code point uses 1–4 bytes |
+| "A Boolean always takes 1 bit of RAM." | Confuses information lower bound with memory layout | Actual size depends on type and runtime |
+| "A 24-bit image has 24 colors." | Confuses bit count with combinations | 24 bits allow `2^24` combinations |
+| "Two files displaying the same text have identical bytes." | May differ in Unicode normalization or encoding | Inspect actual bytes and encoding rules |
+| "A 1 TB drive showing 931 GiB lost 69 GB." | Subtracts two different units | Convert both to the same unit first |
+| "2^n patterns always mean 2^n usable states." | Some patterns may be invalid or reserved | Check encoding rules, not just length |
+| "Compression can always shrink any file." | Cannot map all fixed-length strings to shorter ones uniquely | Compressibility depends on data properties and format |
 
-## 19. Bài tập thực hành có lời giải
+## 19. Worked Practice Exercises
 
-### Bài 1. Thiết kế mã cho 12 trạng thái
+### Exercise 1. Designing Codes for 12 States
 
-**Đề:** Một hệ thống có 12 trạng thái loại trừ nhau. Cần ít nhất bao nhiêu bit? Nếu dùng 4 bit, còn bao nhiêu mẫu chưa sử dụng?
+**Problem:** A system has 12 mutually exclusive states. What is the minimum bit count? If 4 bits are used, how many patterns remain unused?
 
-**Giải:** `2^3 = 8 < 12 ≤ 16 = 2^4`. Cần **4 bit**. Tổng 16 mẫu, trong đó dùng 12 mẫu, còn **4 mẫu** chưa gán nghĩa.
+**Solution:** `2^3 = 8 < 12 ≤ 16 = 2^4`. **4 bits** are needed. Out of 16 patterns, 12 are used and **4 patterns** remain unassigned.
 
-### Bài 2. Số lớn nhất của 10 bit không dấu
+### Exercise 2. Maximum Value of 10 Unsigned Bits
 
-**Đề:** Một số nguyên không dấu dùng đúng 10 bit. Giá trị lớn nhất là bao nhiêu? Có thể lưu số 1.024 không?
+**Problem:** An unsigned integer uses exactly 10 bits. What is the maximum value? Can it store 1,024?
 
-**Giải:** Giá trị lớn nhất là `2^10 − 1 = 1.023`. Không thể lưu `1.024` bằng 10 bit không dấu; cần ít nhất 11 bit.
+**Solution:** The maximum value is `2^10 − 1 = 1,023`. It cannot store `1,024` in 10 unsigned bits; at least 11 bits are required.
 
-### Bài 3. Tệp 2 MiB có bao nhiêu bit?
+### Exercise 3. How Many Bits Are in a 2 MiB File?
 
-**Đề:** Đổi 2 MiB sang byte và bit.
+**Problem:** Convert 2 MiB to bytes and bits.
 
-**Giải:**
+**Solution:**
 
 \[
 2\ \mathrm{MiB}=2\times2^{20}=2\,097\,152\ \mathrm{B}
 \]
 
 \[
-2\,097\,152\times8=16\,777\,216\ \mathrm{bit}
+2\,097\,152\times8=16\,777\,216\ \mathrm{bits}
 \]
 
-Đáp án là **2.097.152 byte** và **16.777.216 bit**.
+The answer is **2,097,152 bytes** and **16,777,216 bits**.
 
-### Bài 4. Tại sao tốc độ tải khác con số ghi trên gói mạng?
+### Exercise 4. Why Does Download Speed Differ from the Network Plan Number?
 
-**Đề:** Một đường truyền ghi 80 Mb/s. Tốc độ lý thuyết theo MB/s bằng bao nhiêu? Một tệp 100 MB sẽ cần ít nhất khoảng bao lâu nếu đạt toàn bộ tốc độ này?
+**Problem:** A link is rated at 80 Mb/s. What is the theoretical speed in MB/s? At least roughly how long will a 100 MB file take at full theoretical speed?
 
-**Giải:** `80 / 8 = 10 MB/s`. Trong mô hình lý tưởng, `100 / 10 = 10 giây`. Thực tế có overhead và các giới hạn khác, nên thời gian có thể lớn hơn.
+**Solution:** `80 / 8 = 10 MB/s`. In the ideal model, `100 / 10 = 10 seconds`. In practice there is overhead and other limits, so actual time can be longer.
 
-### Bài 5. Tính dung lượng một bảng trạng thái
+### Exercise 5. Computing Size of a Status Table
 
-**Đề:** Có 2.000.000 tài khoản, mỗi tài khoản có một trạng thái trong 6 lựa chọn. Hãy tính dung lượng lý thuyết nếu đóng gói số bit tối thiểu và so sánh với cách dùng 1 byte/tài khoản.
+**Problem:** There are 2,000,000 accounts, each holding one of 6 status choices. Compute the theoretical size if packed with the minimum bit count and compare with using 1 byte/account.
 
-**Giải:** 6 trạng thái cần `ceil(log2 6) = 3 bit`. Tổng `2.000.000 × 3 = 6.000.000 bit = 750.000 B = 750 kB`. Dùng một byte mỗi tài khoản cần `2.000.000 B = 2 MB`. Cách đóng gói giảm phần dữ liệu trạng thái thô xuống 37,5% so với một byte/trạng thái. Chưa tính metadata, chỉ mục và chi phí truy cập.
+**Solution:** 6 states require `ceil(log2 6) = 3 bits`. Total `2,000,000 × 3 = 6,000,000 bits = 750,000 B = 750 kB`. Using one byte per account requires `2,000,000 B = 2 MB`. Packing reduces raw status data to 37.5% of one byte/state, excluding metadata, indexes, and access costs.
 
-### Bài 6. Đếm byte của chuỗi tiếng Việt
+### Exercise 6. Counting Bytes in Vietnamese Text
 
-**Đề:** Vì sao ký tự `A` chiếm 1 byte UTF-8 nhưng `á` dạng dựng sẵn chiếm 2 byte? Điều này có mâu thuẫn với định nghĩa byte không?
+**Problem:** Why does `A` occupy 1 UTF-8 byte while precomposed `á` occupies 2 bytes? Does this contradict the definition of a byte?
 
-**Giải:** Không. Byte luôn là 8 bit, nhưng UTF-8 dùng **số byte khác nhau để mã hóa các điểm mã khác nhau**. `A` (U+0041) mã hóa thành `41`; `á` (U+00E1) thành `C3 A1`. Cần phân biệt đơn vị byte với quy tắc mã hóa văn bản.
+**Solution:** No. A byte is always 8 bits, but UTF-8 uses **different byte counts to encode different code points**. `A` (U+0041) encodes to `41`; `á` (U+00E1) encodes to `C3 A1`. Distinguish the byte unit from text encoding rules.
 
-### Bài 7. So sánh ảnh thô và tệp nén
+### Exercise 7. Comparing Raw Image vs. Compressed File
 
-**Đề:** Một ảnh 100 × 100 pixel có ba kênh RGB, mỗi kênh 8 bit. Phần dữ liệu pixel thô có bao nhiêu byte? Có kết luận chính xác tệp PNG sẽ lớn bao nhiêu không?
+**Problem:** A 100 × 100 pixel image has three RGB channels, 8 bits each. How many bytes is the raw pixel data? Can you determine the exact size of a PNG file from this?
 
-**Giải:** `100 × 100 × 3 = 30.000 B = 30 kB` pixel thô. **Không** thể suy ra chính xác kích thước PNG chỉ từ các thông số này: kích thước phụ thuộc nội dung, bộ lọc, mức nén và các thành phần định dạng khác.
+**Solution:** `100 × 100 × 3 = 30,000 B = 30 kB` of raw pixels. You **cannot** deduce the exact PNG size from these parameters alone: file size depends on content, filters, compression level, and other format components.
 
-### Bài 8. Phân biệt trạng thái với các cờ
+### Exercise 8. Distinguishing States from Flags
 
-**Đề:** Một đơn hàng có đúng một trong bốn trạng thái `NEW`, `PAID`, `SHIPPED`, `DONE`. Một bài học lại có bốn cờ độc lập `VIEWED`, `LIKED`, `SAVED`, `SHARED`. Cả hai cần bao nhiêu bit về mặt lý thuyết?
+**Problem:** An order has exactly one of four states `NEW`, `PAID`, `SHIPPED`, `DONE`. A lesson has four independent flags `VIEWED`, `LIKED`, `SAVED`, `SHARED`. How many bits do each theoretically require?
 
-**Giải:** Đơn hàng có 4 lựa chọn loại trừ nhau nên chỉ cần **2 bit**. Bài học có `2^4 = 16` tổ hợp cờ nên cần **4 bit** để biểu diễn mọi tổ hợp.
+**Solution:** The order has 4 mutually exclusive choices and needs only **2 bits**. The lesson has `2^4 = 16` flag combinations and needs **4 bits** to represent all combinations.
 
-### Bài 9. Khi nào 8 bit không còn đủ?
+### Exercise 9. When Are 8 Bits No Longer Enough?
 
-**Đề:** Hệ thống mã hóa 256 loại sự kiện bằng một byte và muốn thêm sự kiện thứ 257. Có thể gán mã byte mới mà vẫn phân biệt tất cả 257 loại không?
+**Problem:** A system encodes 256 event types in one byte and wants to add a 257th event. Can a new byte code be assigned while distinguishing all 257 types?
 
-**Giải:** Không, nếu yêu cầu **một mã byte cố định cho từng loại** và tất cả 256 mã đã được sử dụng. Cần chuyển sang biểu diễn dài hơn, chẳng hạn 9 bit hoặc 2 byte; hoặc thiết kế định dạng có phần mở rộng/độ dài biến đổi. Nếu dùng mã thoát (*escape code*), phải sửa giao thức giải mã và cân nhắc tính tương thích.
+**Solution:** No, if requiring **one fixed byte code per type** and all 256 codes are already used. One must move to a longer representation, such as 9 bits or 2 bytes, or design an extensible/variable-length format. If using an escape code, the decoding protocol must be updated and compatibility considered.
 
-### Bài 10. Suy luận về entropy
+### Exercise 10. Reasoning About Entropy
 
-**Đề:** Một cảm biến luôn gửi trạng thái `0` trong mọi lần đo. Nó vẫn có thể lưu bằng một bit cho mỗi lần đo. Điều này có nghĩa mỗi lần đo mang 1 bit thông tin mới không?
+**Problem:** A sensor always sends state `0` on every reading. It can still be stored as one bit per reading. Does this mean each reading carries 1 bit of new information?
 
-**Giải:** Không. Nếu trạng thái luôn chắc chắn là 0, **entropy của nguồn là 0 bit** mỗi lần quan sát trong mô hình đó. Việc lưu 1 bit chỉ là lựa chọn định dạng, còn độ bất định của nguồn không tăng.
+**Solution:** No. If the state is always guaranteed to be 0, the **source entropy is 0 bits** per observation under that model. Storing 1 bit is just a formatting choice; source uncertainty does not increase.
 
-## 20. Tự kiểm tra trước khi đưa ra một con số dung lượng
+## 20. Self-Check Before Reporting a Capacity Number
 
-Hãy trả lời lần lượt những câu hỏi sau trước khi kết luận một hệ thống “cần bao nhiêu bit”:
+Answer these questions in order before concluding how many bits a system needs:
 
-1. Có bao nhiêu **giá trị hợp lệ**? Các lựa chọn loại trừ nhau hay độc lập?
-2. Tôi đang đếm **mẫu bit**, **giá trị số**, **ký tự**, **byte** hay **bản ghi**?
-3. Dữ liệu có định dạng **cố định độ rộng**, **biến đổi độ dài** hay được **nén**?
-4. Các mẫu bit chưa sử dụng có được dành cho lỗi hoặc mở rộng không?
-5. Nếu là số, kiểu dữ liệu **có dấu hay không dấu**, giới hạn lớn nhất bao nhiêu?
-6. Nếu là văn bản, dùng **mã hóa nào**? Đang nói đến byte, điểm mã hay ký tự hiển thị?
-7. Nếu là dung lượng, tiền tố đang dùng là **thập phân** hay **nhị phân**?
-8. Nếu là truyền tải, đơn vị là **bit/giây** hay **byte/giây**?
-9. Tôi đã tính đến **header, padding, metadata, chỉ mục, dữ liệu dự phòng** chưa?
-10. Kết quả có còn đúng khi đổi nền tảng, giao thức, runtime hoặc yêu cầu tăng số trạng thái không?
+1. How many **valid values** are there? Are the choices mutually exclusive or independent?
+2. Am I counting **bit patterns**, **numeric values**, **characters**, **bytes**, or **records**?
+3. Is the data **fixed-width**, **variable-length**, or **compressed**?
+4. Are unused bit patterns reserved for errors or extensions?
+5. If numeric, is the type **signed or unsigned**, and what is the maximum bound?
+6. If text, which **encoding** is used? Are we referring to bytes, code points, or displayed characters?
+7. If storage size, are prefixes **decimal** or **binary**?
+8. If transfer rate, are units **bits/second** or **bytes/second**?
+9. Have I accounted for **headers, padding, metadata, indexes, and redundancy**?
+10. Does the result still hold when changing platforms, protocols, runtimes, or scaling the state count?
 
-Bit và byte là những đơn vị rất nhỏ nhưng nối trực tiếp **logic, phép đếm tổ hợp, biểu diễn dữ liệu, thuật toán và vận hành máy tính**. Nguyên lý `n bit → 2^n mẫu` cho biết giới hạn mã hóa; hệ nhị phân và quy tắc kiểu dữ liệu cho biết **các mẫu ấy có nghĩa gì**; đơn vị dung lượng cho biết **cần bao nhiêu nơi lưu và bao nhiêu thời gian truyền**. Hiểu cả ba lớp câu hỏi giúp thiết kế dữ liệu chính xác, tránh lỗi chuyển đổi và đưa ra những ước lượng có cơ sở.
+Bits and bytes are tiny units that directly connect **logic, combinatorics, data representation, algorithms, and computer operation**. The `n bits → 2^n patterns` principle reveals encoding limits; binary notation and data type rules define **what those patterns mean**; capacity units tell us **how much storage and transfer time are needed**. Understanding all three layers enables accurate data design, prevents conversion bugs, and supports well-founded estimates.

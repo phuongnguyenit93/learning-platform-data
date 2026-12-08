@@ -1,172 +1,172 @@
-# Phân biệt phép đo cục bộ với hành vi toàn ứng dụng
+# Distinguishing Local Measurements from Application-Wide Behavior
 
-> **Chương:** Hiệu năng và tài nguyên  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Performance and Resources  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **đo một phương thức/đoạn mã trong môi trường có kiểm soát** và **đo hành vi của một ứng dụng dưới lưu lượng thực tế**.
-2. Chọn đúng đại lượng: **độ trễ (latency)**, **thông lượng (throughput)**, **thời gian CPU**, **phân bổ bộ nhớ**, **bộ nhớ giữ lại**, **số thao tác I/O**, **tỷ lệ lỗi** và mức sử dụng tài nguyên.
-3. Nhận diện các yếu tố làm phép đo Java sai lệch: **JIT**, warmup, tối ưu bỏ công việc không quan sát được, **GC**, cache, contention và môi trường chạy.
-4. Dùng **JMH** cho microbenchmark, đồng thời hiểu vì sao kết quả `ns/op` không tự suy ra được p95/p99 của API hoặc năng lực toàn hệ thống.
-5. Thiết kế đo lường cấp ứng dụng với lưu lượng, dữ liệu, mức đồng thời và trạng thái phụ thuộc phù hợp; đọc đúng p50/p95/p99 và dấu hiệu bão hòa.
-6. Dùng profiling, metrics và tracing để nối **vấn đề quan sát từ người dùng** với **nút thắt có bằng chứng**, rồi kiểm tra lại tính đúng đắn và chi phí tài nguyên sau tối ưu.
+1. Explain the difference between **measuring a method or code snippet in a controlled setting** and **measuring application behavior under real traffic**.
+2. Choose the right metric: **latency**, **throughput**, **CPU time**, **memory allocation**, **retained memory**, **I/O operation count**, **error rate**, and resource utilization.
+3. Recognize factors that distort Java measurements: **JIT**, warm-up, dead-code elimination of unobserved work, **GC**, caches, contention, and runtime environment.
+4. Use **JMH** for microbenchmarks while understanding why `ns/op` does not automatically predict API p95/p99 or whole-system capacity.
+5. Design application-level measurements with appropriate traffic, datasets, concurrency, and dependency states; read p50/p95/p99 and saturation signs accurately.
+6. Use profiling, metrics, and tracing to connect **user-observed issues** with **evidence-backed bottlenecks**, then re-verify correctness and resource costs after optimizing.
 
-## 1. Hai phép đo đều đúng nhưng có thể kể hai câu chuyện khác nhau
+## 1. Two Measurements Can Both Be Accurate Yet Tell Different Stories
 
-Giả sử nhóm Java thay một hàm cộng giá trị trong giỏ hàng bằng phiên bản chạy nhanh hơn. Benchmark cục bộ báo thời gian trung bình của hàm giảm từ **200 ns xuống 100 ns**. Tuy nhiên, khi gọi API đặt hàng, p95 vẫn ở khoảng **250 ms** và một số request còn chậm hơn trước.
+Suppose a Java team replaces a cart-summing function with a faster version. A local benchmark reports average function time dropped from **200 ns to 100 ns**. Yet when calling the checkout API, p95 stays around **250 ms** and some requests even look slower than before.
 
-Hai kết quả này **không tự mâu thuẫn**:
+These two results **do not contradict each other**:
 
-- Microbenchmark đang đo thời gian của **một thao tác nhỏ**, với dữ liệu và điều kiện riêng.
-- API đặt hàng còn phải xác thực, gọi database, kiểm tra tồn kho, xử lý thanh toán, đợi tài nguyên, serialize JSON và đi qua mạng.
-- Khi có nhiều yêu cầu đồng thời, thời gian **xếp hàng và tranh chấp tài nguyên** có thể lớn hơn nhiều so với chi phí của hàm cộng.
-- Chi phí tạo đối tượng, lưu cache, garbage collection hoặc thay đổi cách dùng thread có thể ảnh hưởng tới hệ thống dù đoạn mã riêng lẻ nhanh hơn.
+- The microbenchmark measures **one small operation** under isolated data and conditions.
+- The checkout API also authenticates, queries the database, checks inventory, processes payment, waits for resources, serializes JSON, and traverses the network.
+- Under many concurrent requests, **queuing and resource contention** can dwarf the cost of the summing function.
+- Object allocation, caching, garbage collection, or changes in threading can impact the wider system even when the isolated snippet is faster.
 
-Các con số trên chỉ là **tình huống minh họa**, không phải kết quả đo của dự án. Bài học chính là:
+The numbers above are **illustrative only**, not project measurements. The core takeaway is:
 
-> **Kết quả cục bộ trả lời “đoạn mã này chạy thế nào trong điều kiện benchmark?”; kết quả toàn ứng dụng trả lời “người dùng và hệ thống quan sát được điều gì khi nhiều thành phần hoạt động cùng nhau?”**
+> **Local measurements answer "how fast does this snippet run under benchmark conditions?"; application-wide measurements answer "what do users and the system observe when all components operate together?"**
 
-Từ góc nhìn chất lượng mã, tối ưu hóa đúng chỗ cải thiện hiệu năng mà vẫn giữ tính đúng đắn, dễ hiểu và khả năng bảo trì. Tối ưu hóa chỉ dựa trên một con số đẹp nhưng không tác động tới rủi ro sản phẩm có thể làm mã khó đọc hơn mà không tạo lợi ích thực.
+From a code-quality perspective, well-targeted optimization improves performance while keeping correctness, understandability, and maintainability intact. Optimizing solely for a pretty local number that has no impact on product risk can make code harder to read without delivering real value.
 
-## 2. Hiểu đối tượng đo trước khi đọc kết quả
+## 2. Know What You Are Measuring Before Reading Results
 
-Có thể chia đo lường thành những phạm vi sau. Chúng bổ sung cho nhau chứ không thay thế nhau.
+Measurements fall into distinct scopes that complement rather than replace one another.
 
-| Phạm vi | Câu hỏi chính | Công cụ hoặc cách tiếp cận | Điều chưa chứng minh |
+| Scope | Primary Question | Tools or Approach | What It Still Does Not Prove |
 | --- | --- | --- | --- |
-| **Microbenchmark** | Phương thức/thuật toán mất bao lâu với đầu vào định trước? | JMH, benchmark harness phù hợp | Toàn bộ API sẽ nhanh hơn tương ứng |
-| **Benchmark thành phần** | Một service/component xử lý được bao nhiêu công việc khi tích hợp những phụ thuộc được chọn? | Test component, tải có kiểm soát, metrics | Hạ tầng và toàn hành trình thật đều ổn |
-| **Integration benchmark** | Tương tác thật với DB/cache/message broker có chi phí gì? | Tải cùng dependency thật hoặc môi trường gần thật | Người dùng cuối có cùng độ trễ |
-| **Load/system test** | Ứng dụng đáp ứng ra sao ở mức lưu lượng và đồng thời cụ thể? | Công cụ tạo tải, metrics hệ thống, tracing | Mọi mùa vụ và mọi trường hợp cực đoan đều đã được kiểm tra |
-| **Quan sát production** | Người dùng thực gặp độ trễ/lỗi và bão hòa ở đâu? | Metrics, logs, distributed tracing, profiling được kiểm soát | Nguyên nhân đã được chứng minh chỉ từ tương quan |
+| **Microbenchmark** | How long does a method/algorithm take on predefined inputs? | JMH, appropriate benchmark harness | The full API speeds up proportionally |
+| **Component benchmark** | How much work can a service/component handle with selected dependencies? | Component tests, controlled load, metrics | Full infrastructure and end-to-end journeys are healthy |
+| **Integration benchmark** | What does real interaction with DB/cache/message broker cost? | Load against real dependencies or near-prod environment | End users experience identical latency |
+| **Load/system test** | How does the application respond at specific traffic and concurrency? | Load generators, system metrics, tracing | Every seasonal surge and edge case is covered |
+| **Production observability** | Where do real users encounter latency, errors, or saturation? | Controlled metrics, logs, distributed tracing, profiling | Causality is proven from correlation alone |
 
-Từ “benchmark” không tự nói rõ phạm vi: hãy luôn ghi **đơn vị thao tác, cấu hình chạy, dữ liệu, mức đồng thời, các thành phần thật/giả và chỉ số báo cáo**.
+The word "benchmark" does not define scope by itself: always document **operation unit, runtime configuration, data, concurrency level, real vs. mocked components, and reported metrics**.
 
-Một phép đo có thể lặp lại chính xác nhưng **không đại diện** cho hành vi cần cải thiện. Ngược lại, quan sát thực tế có thể đại diện tốt nhưng cần thêm profiling hoặc thử nghiệm có kiểm soát mới xác định được nguyên nhân.
+A measurement can be highly repeatable yet **unrepresentative** of the behavior you need to improve. Conversely, production observations are realistic yet require profiling or controlled experiments to isolate causes.
 
-### Ví dụ về “đơn vị thao tác”
+### Examples of "Unit of Operation"
 
-- `ns/op`: số nanosecond cho **một thao tác được benchmark định nghĩa**; thao tác đó có thể chỉ là một phép biến đổi.
-- `ms/request`: thời gian hoàn thành **một yêu cầu HTTP** đo ở một điểm xác định.
-- `requests/second`: thông lượng trong một khoảng thời gian và tải cụ thể.
-- `bytes/op`: bộ nhớ được cấp phát tính theo một thao tác trong môi trường benchmark, nếu phép đo cung cấp dữ liệu này.
-- `CPU-seconds/second` hoặc `% CPU`: lượng CPU tiêu thụ trong một khoảng, cần biết số core và cách công cụ định nghĩa phần trăm.
-- `connections in use`, `queue depth`: số tài nguyên đang được sử dụng hoặc công việc đang chờ.
+- `ns/op`: nanoseconds per **benchmark-defined operation**, which might be just one transformation.
+- `ms/request`: time to complete **one HTTP request** measured at a specific boundary.
+- `requests/second`: throughput over a defined window and workload.
+- `bytes/op`: memory allocated per operation in the benchmark environment, if tooling provides it.
+- `CPU-seconds/second` or `% CPU`: CPU consumed over an interval; must know core count and how the tool defines percentages.
+- `connections in use`, `queue depth`: active resource count or queued work.
 
-Không được lấy `ns/op` rồi tự đổi thành “API xử lý được X request/s” nếu một request gồm nhiều thao tác, có I/O và nhiều giới hạn khác.
+Never take `ns/op` and convert it directly into "the API handles X requests/s" when each request spans multiple operations, I/O, and external limits.
 
-## 3. Thời gian chạy, độ trễ và thông lượng là những đại lượng khác nhau
+## 3. Runtime, Latency, and Throughput Are Distinct Quantities
 
-### 3.1. Latency không chỉ là CPU time
+### 3.1. Latency Is More Than CPU Time
 
-Một request có thể trải qua nhiều khoảng:
+A request can pass through many intervals:
 
 ~~~text
 Client
-  ↓ thời gian mạng
-API nhận request
-  ↓ chờ đến lượt / thread / connection
-Xác thực & tính toán
-  ↓ chờ DB / cache / dịch vụ ngoài
-Xử lý tiếp, serialize kết quả
-  ↓ truyền response
-Client nhận kết quả
+  ↓ network transit
+API receives request
+  ↓ waiting for turn / thread / connection
+Authentication & computation
+  ↓ waiting on DB / cache / external services
+Further processing, response serialization
+  ↓ response transit
+Client receives result
 ~~~
 
-Thời gian đo ở phía client thường bao gồm mạng và xử lý ở server; thời gian đo trong service chỉ bao gồm ranh giới mà service lựa chọn. **Không so sánh hai số như cùng một đại lượng nếu điểm bắt đầu/kết thúc khác nhau.**
+Client-side measurements normally include network and server processing; in-service measurements cover only the boundary chosen inside the service. **Never compare two numbers as the same metric if their start/end boundaries differ.**
 
-Phân biệt:
+Distinguish:
 
-- **Wall-clock/elapsed time:** thời gian thực trôi qua giữa hai mốc; có thể bao gồm chờ I/O, scheduler, lock hoặc network.
-- **CPU time:** thời gian CPU thực hiện công việc của thread/process theo phạm vi công cụ đo; có thể thấp dù request chờ lâu.
-- **Queueing time:** thời gian đợi được phục vụ trước khi bắt đầu thao tác.
-- **Service/processing time:** thời gian phục vụ sau khi được nhận theo định nghĩa của thành phần; có thể vẫn gồm thời gian đợi dependency.
+- **Wall-clock / elapsed time:** real time elapsed between two points; may include I/O waits, scheduler delays, locks, or network transit.
+- **CPU time:** time the CPU spent executing thread/process work within the tool's scope; can stay low even when requests take long due to waiting.
+- **Queueing time:** time spent waiting for service before processing begins.
+- **Service/processing time:** active handling duration once admitted per component definition; may still include dependency waits.
 
-Cụm từ “service time” có nhiều định nghĩa giữa các công cụ. Khi viết báo cáo, hãy nêu **ranh giới** thay vì suy từ tên metric.
+The phrase "service time" varies in meaning across tools. In reports, specify **exact boundaries** rather than inferring from metric names.
 
-### 3.2. Throughput không phải nghịch đảo trực tiếp của latency
+### 3.2. Throughput Is Not the Direct Reciprocal of Latency
 
-Nếu một benchmark đơn luồng xử lý một phép tính trong 1 ms, ta **không thể kết luận** ứng dụng xử lý được 1.000 request/s. Một request có thể dùng nhiều phép tính, các tác vụ chạy đồng thời, tranh chấp CPU hoặc chờ I/O; số thread/connection và nhu cầu từ client cũng khác.
+If a single-threaded benchmark runs one calculation in 1 ms, you **cannot conclude** the application handles 1,000 requests/s. Each request may execute many calculations, tasks run concurrently, CPU contention or I/O waits occur, and thread/connection limits and client demand patterns differ.
 
-Thông lượng thường được ghi là `requests/s`, `jobs/minute`, `messages/s`. Nó cần được đọc **cùng độ trễ, tỷ lệ lỗi và trạng thái tài nguyên**.
+Throughput is commonly reported as `requests/s`, `jobs/minute`, or `messages/s`. Always read it **alongside latency, error rate, and resource state**.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Tải yêu cầu | Throughput xử lý xong | p95 latency | Lỗi | Cách hiểu |
+| Offered Load | Completed Throughput | p95 Latency | Errors | Interpretation |
 | ---: | ---: | ---: | ---: | --- |
-| 50 request/s | 50 request/s | 80 ms | 0% | Dưới tải này hệ thống đáp ứng tốt |
-| 200 request/s | 198 request/s | 230 ms | 0,5% | Độ trễ tăng, cần xem phân bố và tài nguyên |
-| 400 request/s | 250 request/s | 2.000 ms | 12% | Có dấu hiệu bão hòa; không thể coi 400 là năng lực phục vụ |
+| 50 requests/s | 50 requests/s | 80 ms | 0% | System handles this load well |
+| 200 requests/s | 198 requests/s | 230 ms | 0.5% | Latency rises; inspect distribution and resources |
+| 400 requests/s | 250 requests/s | 2,000 ms | 12% | Signs of saturation; 400 cannot be claimed as capacity |
 
-**Bảng chỉ minh họa**, không phải benchmark thật. Giá trị lỗi, throughput và p95 còn phụ thuộc thời lượng tải, cách đếm request được gửi/hoàn tất và chính sách timeout. Cần ghi đủ phương pháp để không diễn giải sai.
+**This table is illustrative**, not a real benchmark. Errors, throughput, and p95 also depend on test duration, how sent/completed requests are counted, and timeout policies. Document methodology fully to prevent misinterpretation.
 
-### 3.3. Tail latency quan trọng với người dùng
+### 3.3. Tail Latency Matters to Users
 
-**p50** là trung vị; **p95** và **p99** là các phân vị phản ánh phần đuôi của phân bố. Ví dụ, p99 ở 900 ms nói rằng khoảng 99% giá trị đo được **không vượt quá** 900 ms theo quy ước tính phân vị của công cụ; nó **không** bảo đảm tuyệt đối cho mọi request, và phần còn lại có thể chậm hơn nhiều.
+**p50** is the median; **p95** and **p99** reflect the distribution tail. For instance, p99 at 900 ms means roughly 99% of measured values **do not exceed** 900 ms under the tool's percentile convention; it gives **no absolute guarantee** for every request, and the remaining tail can be far slower.
 
-Hai bản build có thể có cùng trung bình nhưng phân bố rất khác:
+Two builds can share the same average yet have very different distributions:
 
-| Bản build (minh họa) | p50 | p95 | p99 | Nhận xét |
+| Build (Illustrative) | p50 | p95 | p99 | Observation |
 | --- | ---: | ---: | ---: | --- |
-| A | 70 ms | 190 ms | 420 ms | Đuôi độ trễ ngắn hơn |
-| B | 60 ms | 280 ms | 1.500 ms | Trung vị tốt hơn, nhưng nhóm request chậm nhất chịu ảnh hưởng nặng |
+| A | 70 ms | 190 ms | 420 ms | Shorter latency tail |
+| B | 60 ms | 280 ms | 1,500 ms | Better median, yet slowest requests suffer heavily |
 
-Khi so sánh p99, cần đủ mẫu, cùng cửa sổ thời gian và cùng phân nhóm yêu cầu. Không thể lấy **trung bình các p99** của nhiều instance rồi coi đó là p99 toàn hệ thống; muốn tổng hợp đúng cần thông tin phân bố/histogram hoặc dữ liệu đủ chi tiết và phương pháp thích hợp.
+When comparing p99, ensure adequate sample counts, matching time windows, and matching request cohorts. Never take the **arithmetic mean of per-instance p99s** as the system-wide p99; accurate aggregation requires distribution/histogram data and proper merging methods.
 
-**Không cộng p99 của từng dependency để suy ra p99 end-to-end.** Các bước có thể chạy song song, có tương quan và phân vị không có tính cộng như trung bình trong điều kiện đơn giản.
+**Do not sum per-dependency p99s to estimate end-to-end p99.** Branches may run in parallel, latencies may correlate, and percentiles do not add linearly like averages under simple conditions.
 
-## 4. Vì sao microbenchmark Java dễ cho kết quả gây hiểu nhầm?
+## 4. Why Java Microbenchmarks Easily Yield Misleading Results
 
-JVM không chỉ thực thi từng câu lệnh theo thời gian cố định. Những cơ chế chạy và điều kiện môi trường khiến thời gian của cùng một phương thức thay đổi đáng kể.
+The JVM does not execute every statement in fixed time. Runtime optimizations and environmental factors cause the exact same method's timing to vary substantially.
 
-### 4.1. JIT và warmup
+### 4.1. JIT and Warm-Up
 
-JVM có thể biên dịch và tối ưu đường mã “nóng” trong quá trình chạy. Lần gọi đầu còn có thể bao gồm tải lớp, khởi tạo, giải mã metadata hoặc hoạt động chưa được tối ưu. Vì thế, đo ngay lần gọi đầu rồi kết luận hiệu năng ổn định thường không đáng tin.
+The JVM compiles and optimizes "hot" code paths dynamically during execution. First calls may also incur class loading, initialization, metadata decoding, or unoptimized interpretation. Measuring the first call and claiming steady-state performance is rarely valid.
 
-Benchmark cần có **giai đoạn warmup**, đo chính thức, số lượt lặp và lần chạy tách biệt phù hợp. Một vòng warmup cũng không có nghĩa mọi dạng tải sản phẩm đều giống; sự thay đổi phân bố dữ liệu hoặc hot path có thể khiến quyết định JIT khác đi.
+Benchmarks require a **warm-up phase**, measurement iterations, repeats, and isolated forks. Even a warm-up cycle does not match every production traffic shape; shifting data distributions or hot paths can alter JIT decisions.
 
-### 4.2. Dead-code elimination và constant folding
+### 4.2. Dead-Code Elimination and Constant Folding
 
-Nếu kết quả tính toán không được sử dụng, JIT có thể loại bỏ một phần hoặc toàn bộ công việc:
+If a calculation's result goes unused, the JIT compiler can eliminate part or all of the work:
 
 ~~~java
-// Phản ví dụ: kết quả không được quan sát, không phù hợp để tự đo tốc độ.
+// Anti-example: result is unobserved, unsuitable for manual timing.
 for (int i = 0; i < 1_000_000; i++) {
     int ignored = 42 * 42;
 }
 ~~~
 
-Đoạn này không chứng minh một triệu phép nhân có chi phí tương ứng với số vòng. JMH hỗ trợ việc quan sát kết quả benchmark (trả giá trị hoặc dùng `Blackhole`) để tránh một số tối ưu làm phép đo vô nghĩa.
+This snippet does not measure the true cost of one million multiplications. JMH supports observing benchmark results (returning values or using `Blackhole`) to prevent trivial dead-code elimination.
 
-Một giá trị không đổi còn có thể được tính trước. Benchmark với dữ liệu từ một hằng số không giống thực tế nhận dữ liệu từ request, database hoặc mạng.
+Constant values can also be precomputed at compile time. Benchmarking against a hardcoded constant behaves differently from receiving live inputs from requests, databases, or networks.
 
-### 4.3. Phân bổ đối tượng, escape analysis và GC
+### 4.3. Object Allocation, Escape Analysis, and GC
 
-Một biến thể code trông như tạo nhiều object có thể được JIT tối ưu trong phạm vi nhất định, hoặc ngược lại tạo áp lực cấp phát, tăng tần suất GC. Số allocation và bộ nhớ sống sau GC không phải cùng một đại lượng.
+A code variant that appears to allocate many objects may be optimized by JIT escape analysis in certain scopes, or conversely increase allocation pressure and trigger more frequent GCs. Allocation rate and live memory retained after GC are not the same metric.
 
-Muốn hiểu ảnh hưởng:
+To understand the impact:
 
-- Theo dõi **allocation rate**, số byte cấp phát theo thao tác khi công cụ hỗ trợ.
-- Phân biệt **heap used**, **live set**, **committed heap**, **RSS/process memory** và **off-heap/direct buffer**.
-- Kiểm tra thời gian/tần suất **GC pause** và tác động lên tail latency, không chỉ thời gian của hàm nhỏ.
-- Xác định liệu tối ưu local có làm tăng bộ nhớ giữ lại hoặc tạo nhiều object tồn tại lâu không.
+- Track **allocation rate** and bytes allocated per operation where tooling supports it.
+- Distinguish **heap used**, **live set**, **committed heap**, **RSS/process memory**, and **off-heap/direct buffers**.
+- Inspect **GC pause** frequency/duration and its impact on tail latency, not just micro-method timing.
+- Check whether local optimizations inflate retained memory or promote long-lived objects.
 
-Một phép đo `ns/op` rất tốt nhưng khiến ứng dụng phải giữ cache vô hạn có thể là lựa chọn tệ về tổng thể.
+An impressive `ns/op` achieved by keeping an unbounded cache can be a net loss for the system overall.
 
-### 4.4. Cache, branch prediction, contention và môi trường
+### 4.4. CPU Caches, Branch Prediction, Contention, and Environment
 
-Kết quả còn phụ thuộc kích thước dữ liệu so với cache CPU, phân bố nhánh, bộ lập lịch hệ điều hành, thay đổi tần số CPU, nhiệt độ máy, số core và các tiến trình khác. Ở ứng dụng nhiều thread còn có lock contention, false sharing và giới hạn thread pool.
+Results also depend on data size relative to CPU caches, branch predictability, OS scheduling, CPU frequency scaling, thermal throttling, core counts, and competing processes. Multi-threaded apps add lock contention, false sharing, and thread pool limits.
 
-Một benchmark một thread trong điều kiện bộ nhớ nóng **không đại diện** cho workload 200 request đồng thời với dữ liệu lớn. Vì vậy phải ghi cấu hình và chọn dữ liệu đại diện cho mục tiêu.
+A single-threaded benchmark running in hot CPU cache **does not represent** 200 concurrent requests handling large datasets. Document configuration and pick representative inputs for your target.
 
-## 5. Dùng JMH để đo cục bộ một cách có chủ đích
+## 5. Using JMH Deliberately for Local Measurement
 
-**JMH (Java Microbenchmark Harness)** là framework benchmark cho Java/JVM, cung cấp cơ chế warmup, vòng đo, fork, state và xử lý kết quả benchmark. Cần thêm dependency và chạy bằng harness JMH theo thiết lập dự án; khối mã sau **không phải** chương trình Java độc lập chỉ cần `javac` là chạy.
+**JMH (Java Microbenchmark Harness)** is a Java/JVM benchmarking framework providing warm-up, measurement iterations, JVM forks, state scoping, and safe result consumption. Configure JMH dependencies and run via the project's harness; the snippet below **is not** a standalone Java program runnable directly with `javac`.
 
-Ví dụ benchmark cộng các khoản tiền biểu diễn bằng `long`; mục đích là đo chi phí vòng lặp trong phạm vi dữ liệu đã chuẩn bị, **không đo checkout API**:
+Example benchmarking summing `long` amounts; it measures loop cost over pre-allocated data, **not the checkout API**:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -198,31 +198,31 @@ public class SumBenchmark {
         for (long amount : amounts) {
             total += amount;
         }
-        return total; // Harness quan sát kết quả benchmark.
+        return total; // Harness consumes the benchmark result.
     }
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@Param` buộc đo ít nhất hai kích thước đầu vào, tránh kết luận từ duy nhất một trường hợp.
-- `@State(Scope.Thread)` tạo state riêng cho thread benchmark; nó **không** đo tranh chấp giữa các thread.
-- `@Setup(Level.Trial)` chuẩn bị mảng ngoài vùng thời gian của thao tác benchmark; nếu ứng dụng thực **phải tự tạo mảng mỗi request**, cần một phép đo khác có tính cả chi phí đó.
-- `@Fork(2)` chạy phép đo ở các tiến trình JVM riêng theo cấu hình JMH; giảm ảnh hưởng trạng thái đã tích lũy từ benchmark khác, không làm biến thiên biến mất hoàn toàn.
-- `@Warmup` và `@Measurement` tạo các giai đoạn riêng để JVM ổn định và thu số liệu.
-- Giá trị trả về giúp ngăn tính toán hoàn toàn không được quan sát; nếu benchmark xử lý output khác, dùng `Blackhole` đúng cách.
+- `@Param` forces testing at least two input sizes, avoiding conclusions from one sample size.
+- `@State(Scope.Thread)` gives each benchmark thread private state; it does **not** measure cross-thread contention.
+- `@Setup(Level.Trial)` builds the array outside the timed operation; if the real app **allocates a new array per request**, you need a measurement including that cost.
+- `@Fork(2)` runs trials in separate JVM processes per JMH configuration, reducing carryover state from earlier benchmarks, though variance never vanishes completely.
+- `@Warmup` and `@Measurement` separate JVM stabilization from metric collection.
+- Returning the sum prevents the computation from being dropped as unobserved; for multiple outputs, use `Blackhole` properly.
 
-**Điều phép đo trả lời:** “Trong môi trường đã định, thao tác cộng trên mảng dài 16 hay 1.024 phần tử có chi phí trung bình trên một lần benchmark là bao nhiêu?”
+**What this answers:** "In the specified environment, what is the average cost per invocation to sum an array of 16 or 1,024 `long`s?"
 
-**Điều nó không trả lời:** “API đặt hàng sẽ nhanh hơn bao nhiêu?”, “có chịu được lưu lượng cao không?”, “tổng bộ nhớ app giảm không?”, hoặc “số tiền thanh toán có còn đúng quy tắc nghiệp vụ không?”.
+**What it does not answer:** "How much faster will the checkout API become?", "can it handle high traffic?", "did total app memory drop?", or "are payment amounts still business-correct?".
 
-### Lưu ý về correctness trong ví dụ
+### Note on Correctness in This Example
 
-Hàm minh họa dùng phép cộng `long` bình thường, nên nếu tổng vượt giới hạn của `long` sẽ tràn. Dữ liệu trong benchmark đã chọn không gây tràn, nhưng mã sản phẩm tính tiền cần **kiểm tra miền giá trị, đơn vị và chính sách số học**. Một phiên bản nhanh hơn nhưng sai với dữ liệu hợp lệ **không phải tối ưu hóa đạt yêu cầu**.
+The snippet uses plain `long` addition, so overflowing `Long.MAX_VALUE` wraps silently. Benchmark inputs stay small enough to avoid overflow, yet production monetary code must **validate domains, units, and arithmetic rules**. A faster implementation that fails on valid inputs **is not an acceptable optimization**.
 
-Nếu mục tiêu so sánh hai thuật toán dùng trong sản phẩm, cần đảm bảo **hai phiên bản cho cùng kết quả đúng** trên tập dữ liệu đại diện, đặc biệt ở giá trị biên. Kết quả benchmark chỉ có ý nghĩa khi hai thao tác đang thực hiện công việc tương đương.
+When comparing two production algorithms, verify **both return identical correct results** across representative inputs, especially boundary values. Benchmarks are only meaningful when both variants do equivalent work.
 
-### Tránh dùng vòng đo tay làm bằng chứng duy nhất
+### Avoid Using Manual Timing Loops as Sole Evidence
 
 ~~~java
 long start = System.nanoTime();
@@ -232,191 +232,191 @@ for (int i = 0; i < 100_000; i++) {
 long elapsed = System.nanoTime() - start;
 ~~~
 
-Đây không đủ để kết luận tốc độ của `calculate()`: kết quả có thể bị bỏ đi, dữ liệu không đổi, JIT xử lý khác, các vòng lặp ảnh hưởng nhau, GC hoặc hoạt động hệ thống xen vào. `System.nanoTime()` phù hợp để đo **khoảng thời gian trôi qua** trong một tiến trình, nhưng việc tự viết vòng đo không thay cho harness benchmark đáng tin cậy.
+This is insufficient to establish `calculate()`'s speed: work may be eliminated, inputs are constant, JIT optimizes unpredictably across loops, GC or OS interrupts intrude. `System.nanoTime()` is right for measuring **elapsed durations** inside a process, yet hand-rolled loops do not replace a proper benchmark harness.
 
-## 6. Từ nhanh hơn cục bộ tới nhanh hơn tổng thể: giới hạn Amdahl
+## 6. From Faster Locally to Faster Overall: Amdahl's Limit
 
-Một công thức hữu ích để giữ kỳ vọng thực tế là **định luật Amdahl**, trong mô hình công việc có một phần được tăng tốc còn phần còn lại không đổi:
+A useful formula for keeping expectations grounded is **Amdahl's Law**, modeling work where one part speeds up while the remainder stays fixed:
 
 \[
 S_{\text{overall}}=\frac{1}{(1-p)+p/s}
 \]
 
-Trong đó:
+Where:
 
-- `p` là phần thời gian tổng thể do đoạn có thể tối ưu chiếm trước thay đổi;
-- `s` là hệ số tăng tốc của đoạn đó;
-- `S_overall` là hệ số tăng tốc tối đa theo mô hình giả định.
+- `p` is the fraction of total time occupied by the optimizable segment before the change;
+- `s` is the speedup factor of that segment;
+- `S_overall` is the theoretical maximum speedup under this simplified model.
 
-**Ví dụ minh họa:** nếu hàm tính tổng chỉ chiếm **5%** thời gian trên đường xử lý đang đo, và làm nó chạy **nhanh gấp đôi**, hệ số tổng thể là:
+**Illustrative example:** if the summing method takes **5%** of total path time and you make it **twice as fast**, overall speedup is:
 
 \[
 S_{\text{overall}}=\frac{1}{0.95+0.05/2}
                  \approx 1.0256
 \]
 
-Tức chỉ nhanh hơn khoảng **2,56%** theo mô hình, trước khi xét thay đổi khác.
+That is only roughly **2.56%** faster overall in the model before considering other effects.
 
-Kết quả thực có thể thấp hơn hoặc khác đi do contention, GC, cache, I/O, các đoạn chạy song song và thay đổi workload. **Không được lấy p bằng “5% CPU” nếu đang muốn suy latency end-to-end mà phần lớn thời gian là chờ I/O**; cần xác định cùng một mẫu số/thước đo.
+Real outcomes may be lower or differ due to contention, GC, caching, I/O, parallel branches, and changing workloads. **Never plug "5% CPU" into `p` to predict end-to-end latency when most time is I/O wait**; both numerator and denominator must share the same basis.
 
-### Cùng một tối ưu có thể cải thiện throughput dù không giảm latency đáng kể
+### One Optimization Can Improve Throughput Without Cutting Low-Load Latency
 
-Nếu một thao tác CPU nhỏ được gọi rất nhiều lần trong hệ thống đang **bão hòa CPU**, giảm chi phí CPU trên mỗi request có thể tăng năng lực phục vụ. Khi đó chỉ nhìn latency ở tải thấp có thể chưa thấy lợi ích.
+If a small CPU step runs frequently in a **CPU-saturated** system, trimming CPU per request can raise capacity. Observing latency only at light load might miss that benefit.
 
-Ngược lại, nếu nút thắt nằm ở connection pool của database, giảm vài microsecond CPU có thể không cải thiện năng lực phục vụ. Đây là lý do cần đo **tốc độ, tài nguyên và mức tải** cùng nhau.
+Conversely, if the bottleneck is the database connection pool, saving a few CPU microseconds will not improve capacity. Always examine **speed, resources, and load level** together.
 
-## 7. Hàng đợi và mức đồng thời có thể chi phối toàn ứng dụng
+## 7. Queuing and Concurrency Can Dominate the Entire Application
 
-Khi tốc độ yêu cầu đến gần năng lực phục vụ, thời gian chờ tài nguyên có thể tăng nhanh. Một hàm bản thân không chậm vẫn có thể nằm trong request chậm nếu nó phải đợi thread, connection, lock hoặc hàng đợi.
+As request arrival rates approach serving capacity, resource wait times can climb sharply. A fast function can still sit inside a slow request if it waits on threads, connections, locks, or queues.
 
 ~~~mermaid
 flowchart LR
-    A["Lưu lượng yêu cầu"] --> Q["Hàng đợi / thread pool"]
+    A["Request traffic"] --> Q["Queue / thread pool"]
     Q --> S["Business logic"]
     S --> DB["Connection pool / database"]
-    DB --> EXT["Dịch vụ ngoài"]
-    EXT --> R["Phản hồi"]
-    Q -. "Đợi tăng khi bão hòa" .-> M["p95 / p99 tăng"]
-    DB -. "Giới hạn connection" .-> M
+    DB --> EXT["External service"]
+    EXT --> R["Response"]
+    Q -. "Waits spike at saturation" .-> M["p95 / p99 rises"]
+    DB -. "Connection limits" .-> M
 ~~~
 
-### Định luật Little và cách diễn giải đúng
+### Little's Law and How to Interpret It Properly
 
-Ở hệ thống ổn định trong khoảng đo, **định luật Little** liên hệ số công việc trung bình trong hệ, tốc độ hoàn tất/đến trung bình và thời gian trong hệ trung bình:
+For a system stable over the measurement window, **Little's Law** relates average in-system items, average arrival/completion rate, and average residence time:
 
 \[
 L=\lambda W
 \]
 
-Ví dụ nếu hệ thống ổn định xử lý **200 request/s**, mỗi request trung bình ở trong ranh giới đo **0,25 s**, thì số request đang có trong phạm vi ấy trung bình là:
+For example, if a stable system completes **200 requests/s** with each request staying inside the boundary for **0.25 s** on average, average in-flight requests within that boundary equal:
 
 \[
 L=200\times 0.25=50
 \]
 
-Điều này giúp đối chiếu in-flight requests, throughput và thời gian đáp ứng. Tuy nhiên, công thức **không phải phép tính dung lượng tối đa**, không tự cho p99 và cần cùng ranh giới đo, số liệu đủ ổn định; khi lưu lượng tăng liên tục và backlog chưa ổn định, không nên áp dụng máy móc.
+This helps cross-check in-flight requests, throughput, and response times. However, the formula **does not compute maximum capacity**, does not predict p99, and requires consistent boundaries and stable averages; when traffic climbs faster than completion and backlogs grow, do not apply it mechanically.
 
-### Đừng nhầm concurrency với throughput
+### Do Not Confuse Concurrency with Throughput
 
-Tăng thread từ 20 lên 200 có thể giúp nếu workload đang chờ I/O và dependency còn năng lực. Nhưng cũng có thể làm:
+Raising threads from 20 to 200 can help if workloads wait on I/O and dependencies have spare capacity. Yet it can also cause:
 
-- Tranh chấp lock nhiều hơn;
-- DB connection pool cạn;
-- CPU tốn thêm context switch;
-- Bộ nhớ stack và các object đang sống tăng;
-- Queue và timeout lớn hơn;
-- Áp lực lên hệ thống bên ngoài vượt giới hạn.
+- Higher lock contention;
+- Exhausting the DB connection pool;
+- Extra CPU context switching;
+- More stack memory and live objects;
+- Longer queues and timeouts;
+- Overloading external systems past quotas.
 
-Một cấu hình “nhiều thread hơn” không đồng nghĩa nhanh hơn. Phải quan sát **mức bão hòa tại nút thắt** và giới hạn phụ thuộc.
+"More threads" does not automatically mean faster. Watch **saturation at the bottleneck** and downstream limits.
 
-## 8. Đo toàn ứng dụng cần tải và dữ liệu đại diện
+## 8. Whole-Application Measurement Needs Representative Load and Data
 
-Muốn đánh giá một API phục vụ người dùng, cần mô tả rõ **workload** thay vì chỉ nêu “bắn 10.000 request”.
+Evaluating a user-facing API requires describing the **workload** clearly rather than just saying "send 10,000 requests".
 
-Một bản mô tả tối thiểu nên có:
+A minimal specification should state:
 
-| Thành phần thử nghiệm | Điều cần ghi |
+| Test Component | What to Document |
 | --- | --- |
-| **Mục tiêu** | Ví dụ: p95 checkout dưới 300 ms tại 150 request/s với tỷ lệ lỗi dưới 0,5% |
-| **Điểm đo** | Phía client, gateway hay server; bao gồm những bước nào? |
-| **Phân bố hành động** | Tỷ lệ đọc, ghi, checkout, tra cứu, upload và thao tác quản trị |
-| **Dữ liệu** | Số lượng đơn, giỏ hàng nhỏ/lớn, cache nóng/lạnh, tỷ lệ user mới |
-| **Lưu lượng** | Mức request/s hoặc mô hình người dùng ảo, ramp-up, burst, steady state |
-| **Concurrency** | Số in-flight, thread, connection, tenant và giới hạn phụ thuộc |
-| **Môi trường** | Phiên bản JVM, số core, memory limit, DB, mạng, cấu hình pool, GC |
-| **Thời lượng** | Giai đoạn warmup, giai đoạn đo ổn định và điều kiện kết thúc |
-| **Metrics** | p50/p95/p99, throughput, lỗi, timeout, CPU, heap, GC, queue, DB |
-| **Tiêu chí kết luận** | Khi nào gọi là cải thiện, hồi quy hay cần thử lại vì thiếu dữ liệu? |
+| **Target** | E.g., checkout p95 under 300 ms at 150 requests/s with error rate below 0.5% |
+| **Observation boundary** | Client, gateway, or server; which steps are included? |
+| **Operation mix** | Ratios of reads, writes, checkouts, lookups, uploads, and admin actions |
+| **Dataset** | Order counts, small/large carts, warm/cold caches, new-user share |
+| **Traffic shape** | Requests/s or virtual users, ramp-up, bursts, steady state |
+| **Concurrency** | In-flight requests, threads, connections, tenants, and dependency caps |
+| **Environment** | JVM version, core count, memory limits, DB, network, pool and GC configs |
+| **Duration** | Warm-up phase, steady measurement window, and stop criteria |
+| **Metrics** | p50/p95/p99, completed throughput, errors, timeouts, CPU, heap, GC, queues, DB |
+| **Decision criteria** | What counts as improvement, regression, or inconclusive requiring re-test? |
 
-Các ngưỡng ở bảng là **giả định minh họa**, không phải mục tiêu mặc định cho mọi ứng dụng.
+Thresholds in this table are **illustrative hypotheses**, not defaults for every application.
 
-### Open-loop và closed-loop: cẩn thận với cách phát tải
+### Open-Loop vs. Closed-Loop: Be Careful How Load Is Generated
 
-- **Closed-loop:** nhóm client ảo gửi yêu cầu, chờ response rồi mới gửi tiếp. Khi server chậm, **tốc độ gửi cũng giảm**. Điều này có ích cho vài mô hình người dùng, nhưng có thể che khả năng phục vụ dưới tốc độ yêu cầu đến cố định.
-- **Open-loop:** lịch gửi cố gắng tuân theo một tốc độ đến đã định, độc lập với thời gian hoàn thành request. Có thể phản ánh tốt hơn một luồng đến bên ngoài được xác định, nhưng load generator phải đủ năng lực duy trì lịch.
+- **Closed-loop:** virtual clients send a request, wait for the response, then send the next. When the server slows down, **the send rate drops too**. This fits some interactive user models, yet can conceal behavior under fixed external arrival rates.
+- **Open-loop:** requests follow a schedule or target arrival rate independent of response times. Better reflects fixed external arrival streams, provided the load generator has enough capacity to maintain the schedule.
 
-Một số công cụ báo latency bị **coordinated omission** nếu chỉ ghi request đã thực sự gửi và bỏ qua khoảng thời gian người dùng/lịch tải lẽ ra vẫn có yêu cầu đến khi server đang chậm. Muốn diễn giải tail latency, phải hiểu cách công cụ lên lịch, ghi nhận yêu cầu chậm, timeout và request không được gửi.
+Some tools suffer from **coordinated omission** in latency reporting if they record only actually sent requests and skip timestamps where requests *should* have arrived while the server stalled. Interpreting tail latency requires knowing how your tool schedules requests, records slow/timed-out requests, and handles unsent arrivals.
 
-### Cache nóng khác cache lạnh
+### Warm Cache Differs from Cold Cache
 
-Benchmark ứng dụng khởi động mới có thể thấy chi phí tải dữ liệu/JIT/cache chưa ổn định. Benchmark chỉ dùng 100 ID lặp lại cũng có thể khiến cache rất hiệu quả, không giống hàng triệu ID ngoài thực tế.
+Measuring a freshly booted app captures unstabilized data loading, JIT, and cold caches. Conversely, repeating just 100 IDs makes caches unrealistically effective compared to millions of real IDs.
 
-Cần chọn kịch bản dựa trên mục tiêu: **cold start**, hoạt động ổn định, burst sau cache invalidation, hoặc dữ liệu truy vấn chưa từng được cache. Không gộp tất cả vào một con số “trung bình”.
+Pick scenarios matching your goal: **cold start**, steady state, post-invalidation bursts, or uncached misses. Never blend all states into one "average".
 
-## 9. Kết nối metrics với profiling và tracing
+## 9. Connecting Metrics with Profiling and Tracing
 
-Giả sử dashboard cho thấy p99 API `GET /orders` tăng từ 300 ms lên 1.200 ms trong giờ cao điểm. Ta chưa thể kết luận lỗi nằm ở thuật toán Java hay database.
+Suppose dashboards show `GET /orders` p99 jumped from 300 ms to 1,200 ms at peak hours. You cannot yet tell whether the culprit is a Java algorithm or the database.
 
-Một chuỗi điều tra có căn cứ:
+An evidence-based investigation sequence:
 
-1. **Xác minh hiện tượng:** route nào, nhóm request nào, thời gian nào, mức lỗi và throughput ra sao?
-2. **Kiểm tra tài nguyên:** CPU saturation, GC, heap, queue depth, thread pool, connection pool, DB latency, network, rate limit.
-3. **Dùng tracing để phân đoạn ranh giới:** thời gian ở service, repository, dịch vụ ngoài và các khoảng chờ đo được.
-4. **Dùng profiling thích hợp:** CPU profile nếu nghi CPU; allocation profile nếu nghi cấp phát; thread/lock diagnostics nếu nghi tranh chấp.
-5. **Tạo giả thuyết có thể bác bỏ:** ví dụ “mỗi request đọc 50 dòng và thực hiện thêm 50 truy vấn DB”.
-6. **Thử thay đổi tối thiểu:** batching hoặc query phù hợp trong môi trường có kiểm soát.
-7. **Đo lại ở cùng workload:** xem latency, throughput, lỗi, bộ nhớ và hành vi đúng/sai có thay đổi không.
+1. **Verify the symptom:** which route, request cohort, time window, error rate, and throughput?
+2. **Check resources:** CPU saturation, GC, heap, queue depth, thread pools, connection pools, DB latency, network, rate limits.
+3. **Use tracing to segment boundaries:** time in service, repositories, external calls, and measurable waits.
+4. **Profile appropriately:** CPU profile for suspected CPU; allocation profile for suspected allocation; thread/lock diagnostics for contention.
+5. **Form a falsifiable hypothesis:** e.g., "each request reads 50 rows and issues 50 extra DB queries."
+6. **Test a minimal change:** batching or a tuned query in a controlled environment.
+7. **Re-measure on the same workload:** inspect latency, throughput, errors, memory, and behavioral correctness.
 
-### Chọn tín hiệu đo tương ứng với giả thuyết
+### Matching Telemetry Signals to Hypotheses
 
-| Triệu chứng | Tín hiệu nên kiểm tra | Giả thuyết khả dĩ |
+| Symptom | Signals to Check | Plausible Hypotheses |
 | --- | --- | --- |
-| CPU cao và latency tăng | CPU profile, hot methods, saturation | Thuật toán, serialization, vòng lặp hoặc tranh chấp CPU |
-| CPU thấp nhưng request chậm | Trace spans, thread state, pool wait | DB/network/lock/queue đang chờ |
-| p99 có các đỉnh bất thường | GC pauses, safepoints, dependency outliers, queue | Stop-the-world, spike từ dependency hoặc timeout |
-| RSS tăng theo thời gian | Heap retained/live set, native/off-heap, thread count | Cache giữ dữ liệu lâu, native allocation hoặc leak |
-| DB connection hết | Pool active/idle/pending, query duration | Query chậm, connection leak hoặc pool quá nhỏ |
-| App tăng throughput rồi đột ngột lỗi | Queue, error code, CPU, dependency quota | Bão hòa hoặc giới hạn từ bên ngoài |
-| Startup chậm | Class loading, initialization, JIT, cache warmup | Chi phí khởi tạo, dependency health hoặc khởi động đồng thời |
+| High CPU & rising latency | CPU profile, hot methods, saturation | Algorithms, serialization, loops, or CPU contention |
+| Low CPU yet slow requests | Trace spans, thread states, pool waits | Waiting on DB, network, locks, or queues |
+| Sudden p99 spikes | GC pauses, safepoints, dependency outliers, queues | Stop-the-world pauses, upstream spikes, or timeouts |
+| RSS rising over time | Retained/live heap, native/off-heap, thread counts | Unbounded caches, native allocations, or leaks |
+| Exhausted DB connections | Pool active/idle/pending, query durations | Slow queries, connection leaks, or undersized pool |
+| Throughput rises then errors spike | Queues, error codes, CPU, dependency quotas | Saturation or external rate limits |
+| Slow startup | Class loading, initialization, JIT, cache warm-up | Init overhead, dependency health, or thundering boot |
 
-**Quan sát tương quan không tự chứng minh nguyên nhân.** Ví dụ GC tăng và p99 tăng cùng lúc có thể do hai tác động của lượng request lớn, không chắc GC là nguyên nhân duy nhất. Nên kết hợp trace, profile và phép thử thay đổi có kiểm soát.
+**Correlation does not prove causation.** GC rising alongside p99 may both be side effects of heavy traffic rather than GC being the primary cause. Combine traces, profiles, and controlled experiments.
 
-### Tracing không thay thế metrics toàn hệ thống
+### Tracing Does Not Replace System-Wide Metrics
 
-Trace theo từng request cho biết hành trình và điểm chờ được instrument; sampling có thể bỏ lỡ các request hiếm. Metrics histogram giúp thấy phân bố trên một tập lớn hơn theo cửa sổ đo; logs giúp điều tra sự kiện cụ thể. Một hệ thống đáng quan sát thường **kết hợp** ba loại tín hiệu theo rủi ro, với chi phí instrumentation được quản lý.
+Per-request traces reveal execution flow and instrumented waits, though sampling can miss rare outliers. Histogram metrics capture distributions across large volumes over time windows; logs investigate discrete events. Observable systems typically **combine** all three according to risk, keeping instrumentation overhead controlled.
 
-Không ghi ID người dùng, order ID hoặc payload nhạy cảm thành metric label có cardinality rất cao. Điều đó vừa tăng chi phí hệ thống giám sát vừa có thể làm lộ dữ liệu.
+Never put user IDs, order IDs, or sensitive payloads into high-cardinality metric labels. That bloats monitoring infrastructure and risks data exposure.
 
-## 10. Ví dụ xuyên suốt: phép tính nhanh, nhưng API vẫn chậm
+## 10. End-to-End Case Study: Fast Calculation, Yet Slow API
 
-Một service Java hiển thị danh sách 50 đơn hàng. Nó tính tổng tiền từng đơn rất nhanh nhưng API vẫn chậm khi tải cao.
+A Java service displays a list of 50 orders. It sums each order's total very quickly, yet the API slows under load.
 
-### 10.1. Đo cục bộ
+### 10.1. Local Measurement
 
-JMH cho thấy thuật toán tính tổng mới có thể nhanh hơn đáng kể với mảng 50 giá trị. Điều đó chỉ là bằng chứng về **vòng lặp tính toán**.
+JMH shows a new summing algorithm runs noticeably faster on 50-element arrays. That provides evidence **only for the arithmetic loop**.
 
-### 10.2. Quan sát toàn ứng dụng
+### 10.2. Whole-Application Observation
 
-Distributed trace có thể cho thấy dạng thực thi sau (các con số **giả định**, không cộng dồn như phép đo thực tế cho mọi request):
+Distributed tracing might show an execution profile like this (**hypothetical numbers**, not additive measurements from every real request):
 
 ~~~text
 GET /orders
-  ├─ Xác thực / kiểm tra quyền                 5 ms
-  ├─ Query danh sách đơn                      30 ms
-  ├─ Với mỗi đơn: query chi tiết từng dòng  ~50 × 8 ms
-  ├─ Tính tổng trong Java                     <1 ms
-  └─ Serialize và trả kết quả                  3 ms
+  ├─ Auth / permission check                   5 ms
+  ├─ Query order list                         30 ms
+  ├─ Per order: query line details         ~50 × 8 ms
+  ├─ Sum totals in Java                       <1 ms
+  └─ Serialize & return response               3 ms
 ~~~
 
-Dấu hiệu đáng chú ý là **N+1 queries**: lấy một danh sách rồi truy vấn riêng từng mục. Thay vì chỉ tối ưu vòng lặp nhanh hơn, cần kiểm tra khả năng lấy chi tiết bằng query/batch phù hợp, tránh chuyển lỗi thành truy vấn có khối lượng dữ liệu quá lớn.
+The glaring signal is **N+1 queries**: fetching a list, then querying each item separately. Rather than speeding up the loop further, investigate fetching details via batching or a suitable query—while avoiding turning N+1 into an overly huge result payload.
 
-Mã mô tả luồng có vấn đề:
+Code illustrating the problematic flow:
 
 ~~~java
-// Mã giả: interfaces/kiểu được lược bỏ để nhìn rõ số lần gọi I/O.
+// Pseudocode: interfaces/types omitted to highlight I/O call counts.
 List<Order> orders = orderRepository.findRecentOrders(50);
 
 for (Order order : orders) {
     List<OrderLine> lines = lineRepository.findByOrderId(order.id());
     long total = totalCalculator.sum(lines);
-    // Gắn tổng vào response.
+    // Attach total to response.
 }
 ~~~
 
-Phương án cần đánh giá:
+Candidate approach to evaluate:
 
 ~~~java
-// Mã giả: adapter cần thực thi đúng quy tắc phân quyền và phân trang.
+// Pseudocode: adapter must enforce authorization and pagination rules.
 List<Order> orders = orderRepository.findRecentOrders(50);
 Map<Long, List<OrderLine>> linesByOrder =
         lineRepository.findByOrderIds(
@@ -426,38 +426,38 @@ for (Order order : orders) {
     List<OrderLine> lines =
             linesByOrder.getOrDefault(order.id(), List.of());
     long total = totalCalculator.sum(lines);
-    // Gắn tổng vào response.
+    // Attach total to response.
 }
 ~~~
 
-Đây chỉ là ví dụ về **rủi ro I/O và ranh giới dữ liệu**, không phải code hoàn chỉnh chạy được; các kiểu repository và calculator chưa được khai báo. Một query batch có thể làm tăng lượng dữ liệu trả về, bộ nhớ giữ lại hoặc thay đổi thứ tự/phân trang nếu thiết kế không đúng. Khi áp dụng thực tế cần kiểm tra:
+This illustrates **I/O and data-boundary risk**, not runnable complete code; repository and calculator types are undeclared. A batch query can enlarge returned payloads, retained heap, or break ordering/pagination if designed carelessly. In real implementations, verify:
 
-- Query có giữ **đúng tenant và quyền đọc** không?
-- Đơn và dòng hàng có bị lặp do join hoặc fetch strategy không?
-- Kết quả cho đơn rỗng và đơn nhiều dòng có đúng không?
-- Có gây tăng heap khi trả quá nhiều dòng không?
-- Chỉ số `queries/request`, DB time, p95/p99 và tải database thay đổi ra sao?
+- Does the query preserve **tenant isolation and read permissions**?
+- Can orders or lines duplicate due to joins or fetch strategies?
+- Are empty orders and multi-line orders handled accurately?
+- Does returning many rows inflate heap pressure?
+- How do `queries/request`, DB time, p95/p99, and DB load change?
 
-### 10.3. Lập phép đo để xác nhận giả thuyết
+### 10.3. Designing Measurements to Confirm the Hypothesis
 
-| Thước đo | Trước thay đổi (minh họa) | Sau thay đổi (minh họa) | Ý nghĩa cần xem |
+| Yardstick | Before (Illustrative) | After (Illustrative) | What to Inspect |
 | --- | --- | --- | --- |
-| Query DB trên một request | 51 | 2 | Có loại bỏ N+1 theo các kịch bản được đo không? |
-| CPU tính tổng | 1,0 ms | 0,5 ms | Chỉ là phần nhỏ của request |
-| p95 API ở cùng mức tải | 600 ms | 190 ms | Có cải thiện với tải và dữ liệu tương đương không? |
-| p99 API ở cùng mức tải | 1.400 ms | 390 ms | Đuôi giảm, cần kiểm tra số mẫu/độ ổn định |
-| Peak heap/RSS | Mốc ban đầu | Cần đo | Batch có làm giữ dữ liệu quá nhiều không? |
-| Tỷ lệ lỗi và kết quả nghiệp vụ | Mốc ban đầu | Phải không hồi quy | Không đánh đổi tốc độ lấy dữ liệu sai |
+| DB queries per request | 51 | 2 | Was N+1 eliminated across tested scenarios? |
+| CPU summing time | 1.0 ms | 0.5 ms | Only a tiny share of the request |
+| API p95 at same load | 600 ms | 190 ms | Did it improve under equivalent load and data? |
+| API p99 at same load | 1,400 ms | 390 ms | Tail dropped; check sample count and stability |
+| Peak heap/RSS | Baseline | Measure | Did batching retain too much data in memory? |
+| Error rate & business results | Baseline | Must not regress | Never trade accuracy for speed |
 
-**Không được trình bày các con số trong bảng như kết quả thực đo**: chúng chỉ minh họa loại bằng chứng cần thu thập. Trong một dự án thật, cần ghi số liệu từ cùng một workload, điều kiện vận hành, phiên bản và công cụ.
+**Never present numbers in an illustrative table as real test results**: they merely show what evidence to collect. In real projects, record measurements from matching workloads, operational conditions, versions, and tools.
 
-Bài học: một tối ưu local có thể có ích, nhưng nếu chi phí I/O chi phối, tối ưu ranh giới dữ liệu mới là thay đổi tác động lớn tới người dùng.
+Lesson: local optimization helps in its niche, yet when I/O dominates, fixing data-access boundaries produces far greater user impact.
 
-## 11. Đo thời gian trong ứng dụng Java: đúng điểm và đúng ngữ nghĩa
+## 11. Timing Code in Java: Right Spot and Right Semantics
 
-Khi instrument một thao tác đồng bộ, `System.nanoTime()` thích hợp để đo **khoảng thời gian trong một tiến trình**; không dùng giá trị tuyệt đối của nó như timestamp UTC.
+When instrumenting a synchronous operation, `System.nanoTime()` fits **elapsed duration measurement within a process**; never treat its absolute value as a UTC timestamp.
 
-Ví dụ Java 17 bao quanh một thao tác checkout **đồng bộ**:
+Java 17 example wrapping a **synchronous** checkout operation:
 
 ~~~java
 record CheckoutCommand(String customerId) {}
@@ -492,218 +492,218 @@ final class TimedCheckout {
 }
 ~~~
 
-Khối này minh họa **vị trí đo bao gồm cả đường thành công lẫn ngoại lệ**. Một `DurationRecorder` thực tế nên không chặn và không làm thất bại luồng nghiệp vụ nếu hệ thống metrics gặp vấn đề; cần bảo đảm hoặc xử lý lỗi ghi metric phù hợp. Ví dụ không tự thực hiện yêu cầu đó.
+This illustrates **placing measurement across both normal returns and exceptions**. A production `DurationRecorder` should be non-blocking and never break business execution if metrics fail; guard metric recording errors properly. The example leaves that implementation detail out.
 
-**Giới hạn quan trọng:**
+**Important caveats:**
 
-- Nếu `delegate.execute` trả về `CompletableFuture`, việc đo tới lúc phương thức **trả future** sẽ không đo thời gian hoàn thành tác vụ bất đồng bộ. Phải kết thúc phép đo khi tương lai hoàn tất theo hợp đồng.
-- Nếu mã chạy ở API server, số đo **không bao gồm** toàn bộ network latency phía client.
-- Nếu ghi metric tăng chi phí lớn, chính hoạt động đo có thể ảnh hưởng hệ thống. Nên đánh giá overhead instrumentation.
-- Đừng dùng wall-clock `Instant.now()` để tự đo micro-duration; nó có mục đích biểu diễn thời điểm và có thể chịu điều chỉnh đồng hồ hệ thống.
+- If `delegate.execute` returns a `CompletableFuture`, timing until the method **returns the future** fails to measure async completion. Complete timing when the future resolves per contract.
+- Running inside the API server **excludes** client-side network latency.
+- If metric recording becomes costly, measurement itself perturbs the system. Assess instrumentation overhead.
+- Never use wall-clock `Instant.now()` for micro-durations; it represents calendar instants and can jump with clock adjustments.
 
-Để quan sát hệ thống, nên dùng **metric histogram** với đơn vị và bucket phù hợp thay vì chỉ lưu tổng và trung bình. Nếu bộ đo cung cấp tracing, hãy giữ mối liên hệ giữa span và metric mà không đưa thông tin nhạy cảm vào label.
+For observability, use **metric histograms** with appropriate units and buckets rather than only sums and averages. Where tracing is enabled, link spans and metrics without leaking sensitive data into labels.
 
-## 12. Khác biệt giữa phép đo cục bộ của bộ nhớ và bộ nhớ ứng dụng
+## 12. Local Memory Metrics vs. Application Memory
 
-Giả sử một hàm được sửa để giảm cấp phát từ 200 byte/op xuống 80 byte/op theo một profiler hoặc benchmark thích hợp. Điều này có thể giảm áp lực GC; nhưng không tự bảo đảm RSS của ứng dụng sẽ giảm tương ứng.
+Suppose a method is rewritten to cut allocations from 200 bytes/op to 80 bytes/op according to a profiler or benchmark. That can reduce GC pressure, yet it does not guarantee application RSS drops proportionally.
 
-Một số mức bộ nhớ cần phân biệt:
+Memory levels to distinguish:
 
-| Mức đo | Phản ánh điều gì? | Không nên suy ra |
+| Measurement Level | What It Reflects | What Not to Infer |
 | --- | --- | --- |
-| **Allocated bytes/op** | Byte object được cấp phát cho một thao tác theo công cụ đo | Bộ nhớ thực còn được giữ sau khi thao tác xong |
-| **Allocation rate** | Lượng cấp phát mỗi giây dưới một workload | Heap sẽ tăng mãi |
-| **Live/retained heap** | Dữ liệu còn được tham chiếu ở thời điểm/phương pháp đo | Toàn bộ RAM của process |
-| **Committed heap** | Dung lượng heap JVM đã cam kết với hệ điều hành | Mọi byte đều đang giữ object sống |
-| **RSS/process memory** | Bộ nhớ vật lý gắn với process theo OS/container | Chỉ là heap Java; còn native, stack, code cache... |
-| **GC pause/overhead** | Chi phí thu gom rác theo bộ thu gom/cấu hình | Mọi nguyên nhân gây p99 cao đều là GC |
+| **Allocated bytes/op** | Object bytes allocated per operation per tool | Memory still retained after the operation ends |
+| **Allocation rate** | Bytes allocated per second under a workload | That heap is growing forever |
+| **Live/retained heap** | Data still reachable per measurement method | Total RAM consumed by the process |
+| **Committed heap** | Heap capacity committed from the OS by the JVM | That all committed bytes hold live objects |
+| **RSS / process memory** | Physical RAM pages attached to the process per OS/container | That it is only Java heap; includes native, stacks, code cache, etc. |
+| **GC pause / overhead** | Garbage collection cost for the chosen collector/config | That every p99 spike is caused by GC |
 
-Một cache lưu vĩnh viễn dữ liệu đã tính sẵn có thể giúp phép đo xử lý một lần nhanh hơn, nhưng lại làm tăng live set, chi phí khởi động, invalidation và nguy cơ dữ liệu cũ. Cần đo **hit rate, kích thước, thời gian sống, sự thay đổi dữ liệu và chi phí khi miss**.
+Permanently caching precomputed data can speed up repeated reads while inflating live set, startup cost, invalidation complexity, and staleness risk. Measure **hit rate, entry count, lifetimes, data mutation rates, and miss costs**.
 
-**Tài nguyên không chỉ là RAM:** thread, file descriptor, socket, DB connection, disk bandwidth, network và quota dịch vụ ngoài đều có thể là nút thắt hoặc nguồn rò rỉ.
+**Resources are not just RAM:** threads, file descriptors, sockets, DB connections, disk bandwidth, network, and external quotas can all become bottlenecks or leak sources.
 
-## 13. Thiết kế thí nghiệm so sánh trước/sau một thay đổi
+## 13. Designing a Before/After Comparison Experiment
 
-Một báo cáo tốt phải cho phép người khác hiểu **đã đo điều gì, đo bằng cách nào và có thể kết luận đến đâu**.
+A good report lets others understand **what was measured, how it was measured, and how far conclusions extend**.
 
-### Quy trình thực tế
+### Practical Workflow
 
-1. **Nêu câu hỏi và giả thuyết:** “Thao tác N+1 khiến p95 của GET /orders cao khi mỗi trang có 50 đơn”.
-2. **Xác định chỉ số quyết định:** p95/p99 ở cùng request rate, số query/request, DB duration, error rate; thêm CPU và memory để bắt hồi quy phụ.
-3. **Lập baseline:** ghi commit, cấu hình JVM/DB, dataset, vùng chạy, warmup, tải, thời gian đo và công cụ.
-4. **Thay đổi nhỏ có mục tiêu:** tránh đồng thời thay cả thuật toán, pool, cache và schema nếu muốn tìm nguyên nhân.
-5. **Chạy lặp có kiểm soát:** đo nhiều lượt khi phù hợp, tránh so một run lúc server rảnh với một run lúc có tác vụ nền.
-6. **So sánh phân bố và chi phí:** không chỉ so trung bình; kiểm tra p95/p99, throughput, lỗi, CPU, GC, peak memory và giới hạn phụ thuộc.
-7. **Kiểm tra correctness:** dữ liệu trả về, quyền truy cập, xử lý null/empty và các trường hợp biên không thay đổi ngoài đặc tả.
-8. **Đánh giá môi trường thật:** load test kiểm soát không thay thế quan sát sau rollout; có thể dùng canary và rollback có tiêu chí rõ.
-9. **Ghi kết luận có giới hạn:** “Trong cấu hình/tải X, số query/request giảm từ A xuống B và p95 cải thiện; chưa đánh giá cold start hoặc dataset gấp 100 lần”.
+1. **State question and hypothesis:** "N+1 queries cause high `GET /orders` p95 when pages contain 50 orders."
+2. **Pick deciding metrics:** p95/p99 at identical request rate, queries/request, DB duration, error rate; add CPU and memory to catch side regressions.
+3. **Establish baseline:** commit hash, JVM/DB config, dataset, runtime environment, warm-up, load, window, and tools.
+4. **Make small targeted changes:** avoid changing algorithm, pool, cache, and schema simultaneously if isolating causes.
+5. **Run controlled repeats:** measure multiple iterations where practical; avoid comparing an idle server run against a run competing with background jobs.
+6. **Compare distributions and costs:** not just averages; check p95/p99, throughput, errors, CPU, GC, peak memory, and dependency limits.
+7. **Verify correctness:** returned data, permissions, null/empty handling, and edge cases remain within spec.
+8. **Validate in production:** controlled load tests do not replace post-rollout observability; use canaries and explicit rollback criteria.
+9. **Document bounded conclusions:** "Under config/load X, queries/request dropped from A to B and p95 improved; cold starts and 100x datasets were not tested."
 
-### Tránh các phép so sánh thiếu căn cứ
+### Avoid Unfounded Comparisons
 
-- Không so laptop A với container B rồi quy mọi khác biệt cho code.
-- Không dùng cache lạnh cho baseline nhưng cache nóng cho candidate mà không ghi rõ.
-- Không chỉ chọn lượt chạy đẹp nhất rồi bỏ các lượt có lỗi.
-- Không kết luận từ một khoảng đo quá ngắn khi phân vị đuôi rất ít mẫu.
-- Không thay đổi dữ liệu test giữa hai bản mà không xét sự khác biệt.
-- Không tối ưu thông lượng bằng cách âm thầm trả lỗi nhanh hơn; **error rate là một phần kết quả**.
-- Không bỏ qua chi phí tài nguyên hoặc tính đúng đắn chỉ vì thời gian request giảm.
+- Never compare laptop A against container B and credit the code for all differences.
+- Never run baseline with cold caches and candidate with warm caches without stating it.
+- Never cherry-pick the fastest run and discard runs with errors.
+- Never conclude from tiny windows with too few tail samples.
+- Never alter test datasets across versions without accounting for differences.
+- Never "optimize" throughput by silently returning faster errors; **error rate is part of the result**.
+- Never ignore resource costs or correctness just because request times fell.
 
-### Bản ghi thí nghiệm tối thiểu
+### Minimal Experiment Record Template
 
 ~~~text
-Mục tiêu:
-  Giảm p95 GET /orders ở mức 150 requests/s, không tăng lỗi.
+Goal:
+  Reduce GET /orders p95 at 150 requests/s without increasing errors.
 
-Ranh giới đo:
-  Phía client thử nghiệm, thời điểm gửi -> nhận response.
+Measurement boundary:
+  Test client side, from request send to full response receipt.
 
-Môi trường:
-  JVM/DB/container và cấu hình cố định theo bản ghi thí nghiệm.
+Environment:
+  JVM/DB/container and fixed configuration per experiment log.
 
 Workload:
-  Trang 50 đơn, phân bố tenant và dữ liệu như mô tả, tải 10 phút
-  sau warmup; dùng cùng dữ liệu hoặc điều kiện tương đương.
+  50-order pages, tenant and data distribution as specified, 10-minute run
+  after warm-up; identical dataset or equivalent conditions.
 
-Chỉ số:
-  p50/p95/p99, throughput hoàn tất, error rate, queries/request,
+Metrics:
+  p50/p95/p99, completed throughput, error rate, queries/request,
   CPU, DB pool wait, GC, RSS.
 
-Kết luận:
-  Chỉ chấp nhận khi đáp ứng mục tiêu và không có hồi quy về dữ liệu,
-  bảo mật, tỷ lệ lỗi hoặc chi phí tài nguyên đã xác định.
+Conclusion:
+  Accept only if targets are met with no regression in correctness,
+  security, error rate, or defined resource budgets.
 ~~~
 
-Đây là **mẫu tài liệu đo**, không phải báo cáo đã chạy.
+This is a **measurement record template**, not a completed run report.
 
-## 14. Tối ưu cục bộ có thể làm toàn hệ thống tệ hơn
+## 14. Local Optimizations Can Make the Whole System Worse
 
-Một thay đổi vi mô còn có thể gây hậu quả ngược khi được nhân lên bởi nhiều request.
+Micro-changes can backfire when amplified across concurrent traffic.
 
-### 14.1. Tối ưu bằng cache không giới hạn
+### 14.1. Optimizing with Unbounded Caches
 
-Hàm tra cứu nhanh hơn ở lần thứ hai, nhưng cache giữ rất nhiều kết quả → heap lớn, GC lâu hơn, RAM tăng, dữ liệu có thể lỗi thời. Đánh giá cần xét latency **khi hit và miss**, TTL, giới hạn kích thước và invalidation.
+Lookups get faster on the second call, yet retaining huge caches bloats live heap, lengthens GCs, consumes RAM, and risks stale data. Evaluate **hit and miss** latency, TTLs, size bounds, and invalidation.
 
-### 14.2. Giảm khóa bằng cách tạo thêm thread
+### 14.2. Reducing Lock Contention by Spawning More Threads
 
-Thao tác local tránh chờ lock nhưng tổng số thread tăng → CPU context switching, memory stack, DB pool contention. p99 toàn hệ thống có thể xấu hơn dù một đoạn đo riêng nhanh hơn.
+Local steps avoid waiting on locks, yet raising total threads drives CPU context switching, stack memory, and DB pool contention. System-wide p99 can worsen even when an isolated step looks faster.
 
-### 14.3. Batch quá lớn
+### 14.3. Oversized Batches
 
-Giảm số round-trip I/O nhưng mỗi batch giữ nhiều object, tăng thời gian giữ connection và làm chậm các request nhỏ. Cần đo **độ lớn batch thích hợp** theo workload, không đặt mức tối đa chỉ từ benchmark một lời gọi.
+Cutting I/O round trips via huge batches holds more objects per batch, extends connection hold times, and stalls small requests. Measure **optimal batch size** for the workload instead of picking the maximum from a single-call benchmark.
 
-### 14.4. Bỏ validation để giảm thời gian CPU
+### 14.4. Dropping Validation to Trim CPU Time
 
-Bỏ kiểm tra đầu vào có thể làm hàm chạy nhanh hơn vài nanosecond nhưng cho phép dữ liệu sai hoặc hành động không được phép. **Tính đúng đắn và bảo mật là ràng buộc**, không phải chi phí được phép tự loại bỏ nếu mục tiêu hiệu năng chưa quy định.
+Skipping input checks saves nanoseconds yet lets bad data or unauthorized actions through. **Correctness and security are hard constraints**, not optional costs to strip away unless requirements explicitly change.
 
-### 14.5. Đổi cấu trúc dữ liệu làm tăng chi phí vận hành
+### 14.5. Switching Data Structures in Ways That Hurt Maintainability
 
-Dùng cấu trúc chuyên biệt có thể giảm thời gian truy cập nhưng tăng bộ nhớ, khiến dữ liệu khó serialize hoặc làm code khó bảo trì. Cần xác định lợi ích đo được có xứng với độ phức tạp mới.
+Specialized structures can shave access time while raising memory, breaking serialization, or making code hard to maintain. Confirm measured gains justify the added complexity.
 
-**Nguyên tắc review:** mỗi tối ưu nên kèm câu trả lời “nút thắt ở đâu, bằng chứng nào xác nhận, giới hạn của phép đo là gì, và có hồi quy gì về đúng đắn/tài nguyên/bảo trì hay không?”.
+**Review principle:** every optimization should answer "where is the bottleneck, what evidence confirms it, what are the measurement limits, and are there regressions in correctness, resources, or maintainability?".
 
-## 15. Checklist review và chẩn đoán hiệu năng
+## 15. Performance Review and Diagnosis Checklist
 
-Trước khi kết luận “đoạn mã này nhanh/chậm”, hãy kiểm tra:
+Before concluding "this code is fast/slow", verify:
 
-- [ ] Tôi biết **phạm vi đo**: hàm, component, API server, client hay toàn hành trình.
-- [ ] Tôi biết đơn vị metric và ranh giới bắt đầu/kết thúc.
-- [ ] Tôi phân biệt elapsed time, CPU time, queue wait, throughput và latency.
-- [ ] Tôi ghi rõ input, kích thước dữ liệu, trạng thái cache, mức đồng thời và tỷ lệ lỗi.
-- [ ] Với microbenchmark Java, tôi đã xét JIT/warmup, fork, dữ liệu, dead-code elimination và JMH.
-- [ ] Tôi không suy trực tiếp `ns/op` thành requests/s hoặc p99 của hệ thống.
-- [ ] Tôi xem p50/p95/p99 cùng throughput, lỗi và mức bão hòa.
-- [ ] Tôi hiểu cách công cụ tạo tải, có nguy cơ coordinated omission hoặc load generator quá tải không.
-- [ ] Tôi kiểm tra CPU, heap, GC, connection pool, thread, I/O hoặc tài nguyên phù hợp với giả thuyết.
-- [ ] Tôi có trace/profile/metric để định vị nút thắt thay vì chỉ đoán từ tên phương thức.
-- [ ] Tôi so baseline và candidate ở điều kiện có thể so sánh, nhiều lượt nếu cần.
-- [ ] Tôi kiểm tra thay đổi không làm sai dữ liệu, quyền truy cập, xử lý lỗi hay tài nguyên.
-- [ ] Tôi có tiêu chí đo lại sau rollout và đường quay lại nếu có hồi quy.
+- [ ] I know the **measurement scope**: method, component, API server, client, or full journey.
+- [ ] I know the metric units and exact start/end boundaries.
+- [ ] I separate elapsed time, CPU time, queue wait, throughput, and latency.
+- [ ] I record inputs, dataset sizes, cache states, concurrency, and error rates.
+- [ ] For Java microbenchmarks, I accounted for JIT/warm-up, forks, data, dead-code elimination, and JMH.
+- [ ] I do not extrapolate `ns/op` directly into API requests/s or system p99.
+- [ ] I inspect p50/p95/p99 alongside throughput, errors, and saturation.
+- [ ] I understand how the load generator works and checked for coordinated omission or generator bottlenecks.
+- [ ] I inspect CPU, heap, GC, connection pools, threads, I/O, or resources matching my hypothesis.
+- [ ] I have traces, profiles, or metrics locating the bottleneck instead of guessing from method names.
+- [ ] I compare baseline and candidate under equivalent conditions across multiple runs when needed.
+- [ ] I verified the change does not break data, permissions, error handling, or resources.
+- [ ] I have post-rollout re-measurement criteria and a rollback path if regressions occur.
 
-Một phép đo thiếu ranh giới hoặc điều kiện tải **không thể được dùng làm lời hứa hiệu năng**. Ghi rõ thiếu sót giúp nhóm ra quyết định chính xác hơn.
+A measurement without boundaries or load conditions **cannot serve as a performance promise**. Stating gaps helps teams make sounder decisions.
 
-## 16. Những ngộ nhận phổ biến
+## 16. Common Misconceptions
 
-**“Hàm nhanh gấp đôi thì API nhanh gấp đôi.”** Chỉ đúng trong các giả định rất đặc biệt; xem tỷ trọng đường xử lý và nút thắt thực.
+**"If a method is twice as fast, the API is twice as fast."** True only under rare assumptions; check critical-path share and real bottlenecks.
 
-**“JMH cho kết quả tốt là production sẽ tốt.”** JMH đo một thao tác theo điều kiện benchmark; production còn queue, IO, concurrency, dữ liệu và GC.
+**"If JMH looks good, production will be good."** JMH measures one isolated operation under benchmark conditions; production adds queues, I/O, concurrency, real data, and GC.
 
-**“Cứ dùng `System.nanoTime()` trong vòng lặp là benchmark đáng tin.”** JIT có thể tối ưu bỏ công việc; warmup, dữ liệu và nhiễu môi trường phải được kiểm soát.
+**"Using `System.nanoTime()` in a loop is a reliable benchmark."** JIT can eliminate dead code; warm-up, inputs, and system noise must be controlled.
 
-**“Thời gian CPU thấp nghĩa là hệ thống nhanh.”** Request có thể chờ DB, mạng, lock hoặc connection pool rất lâu dù CPU không bận.
+**"Low CPU time means the system is fast."** Requests can wait on DB, network, locks, or connection pools while CPU sits mostly idle.
 
-**“Latency trung bình đủ mô tả trải nghiệm.”** p95/p99 và số lượng request lỗi/chờ lâu có thể quan trọng hơn giá trị trung bình.
+**"Average latency fully describes user experience."** p95/p99 and failed/stalled requests often matter far more than averages.
 
-**“Tăng concurrency luôn tăng throughput.”** Khi nút thắt đã bão hòa, thêm request đang chờ có thể tăng tail latency và timeout.
+**"Raising concurrency always raises throughput."** Once a bottleneck saturates, adding in-flight work increases tail latency and timeouts.
 
-**“Giảm số object được tạo chắc chắn giảm RAM của process.”** Cấp phát, live heap, committed heap và RSS là các chỉ số khác nhau.
+**"Allocating fewer objects guarantees lower process RAM."** Allocation rate, live heap, committed heap, and RSS are distinct metrics.
 
-**“Một lần chạy benchmark nhanh nhất phản ánh hiệu năng thật.”** Phải xét biến thiên, môi trường và phương pháp thống kê/phân vị phù hợp.
+**"The single fastest benchmark run reflects real performance."** Account for variance, environment, and proper statistics/percentiles.
 
-**“E2E chậm chứng minh lỗi của hàm vừa sửa.”** Chậm toàn ứng dụng là hiện tượng; cần trace/profiling và thử nghiệm để tìm nguyên nhân.
+**"Slow end-to-end proves the recently edited method is at fault."** Application slowness is a symptom; use traces, profiling, and experiments to prove causality.
 
-**“Tối ưu luôn là thay thuật toán Java.”** Nút thắt có thể là query, cache miss, network, DB pool, lock hoặc cấu hình triển khai.
+**"Optimizing always means rewriting Java algorithms."** Bottlenecks often live in SQL, cache misses, networking, DB pools, locks, or deployment config.
 
-**“Chỉ cần latency giảm, tỷ lệ lỗi không quan trọng.”** Một hệ thống trả lỗi nhanh hơn có thể trông nhanh hơn nhưng không phục vụ tốt hơn.
+**"As long as latency drops, error rate doesn't matter."** Failing faster can lower average latency while delivering worse service.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập A — diễn giải một benchmark
+### Exercise A — Interpreting a Benchmark
 
-Một JMH benchmark cho thấy:
+A JMH benchmark reports:
 
 ~~~text
-Phiên bản A: 300 ns/op
-Phiên bản B: 120 ns/op
-Đầu vào: mảng 32 số long
-Benchmark: 1 thread, dữ liệu chuẩn bị ngoài phép đo
+Version A: 300 ns/op
+Version B: 120 ns/op
+Input: array of 32 longs
+Benchmark: 1 thread, data prepared outside measured scope
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Có thể kết luận gì về **thao tác benchmark**?
-2. Những thông tin nào còn thiếu để đánh giá độ tin cậy thống kê của kết quả?
-3. Vì sao chưa thể kết luận p95 của endpoint sẽ giảm tương ứng?
-4. Nếu số liệu cho thấy hàm này chiếm khoảng 2% thời gian xử lý đang xem xét, Amdahl gợi ý giới hạn cải thiện nào?
-5. Test tính đúng đắn nào cần có trước khi thay phiên bản A bằng B trong mã sản phẩm?
+1. What can you conclude about the **benchmarked operation**?
+2. What details are missing to judge statistical reliability?
+3. Why can you not conclude endpoint p95 will drop proportionally?
+4. If measurements show this method takes roughly 2% of the path under review, what improvement limit does Amdahl suggest?
+5. What correctness tests are required before replacing A with B in production?
 
-### Bài tập B — định vị nút thắt
+### Exercise B — Locating a Bottleneck
 
-API trả trang 100 đơn mất 900 ms. CPU ứng dụng thấp, DB pool gần cạn, trace cho thấy 101 truy vấn trên một request. Bạn sẽ:
+An API returning a 100-order page takes 900 ms. App CPU is low, DB pool is nearly exhausted, and traces show 101 queries per request. How will you:
 
-1. Đưa ra **giả thuyết có thể kiểm tra** nào?
-2. Đo thêm những gì để phân biệt N+1, query chậm và pool contention?
-3. Thử cách thay đổi nhỏ nào trước?
-4. Theo dõi **rủi ro phụ** nào khi chuyển sang batch/fetch?
-5. Viết tiêu chí chấp nhận kết quả theo p95/p99, throughput, lỗi và dữ liệu đúng thế nào?
+1. Form a **testable hypothesis**?
+2. Measure further to separate N+1, slow queries, and pool contention?
+3. Try the smallest targeted change first?
+4. Monitor **secondary risks** when switching to batch/fetch?
+5. Write acceptance criteria covering p95/p99, throughput, errors, and data correctness?
 
-### Bài tập C — đọc một kết quả tải
+### Exercise C — Reading a Load Result
 
-Một nhóm báo cáo: “Hệ thống chịu 500 request/s vì công cụ được cấu hình gửi 500 request/s.” Trong kết quả lại có 320 request/s hoàn tất, 15% timeout và p99 rất cao.
+A team reports: "The system handles 500 requests/s because the generator was set to send 500 requests/s." Yet results show 320 completed requests/s, 15% timeouts, and very high p99.
 
-Hãy phân biệt **tốc độ gửi**, **thông lượng hoàn tất**, **latency** và **tỷ lệ lỗi**, sau đó giải thích vì sao con số 500 chưa chứng minh năng lực của hệ thống.
+Distinguish **send rate**, **completed throughput**, **latency**, and **error rate**, then explain why 500 does not prove system capacity.
 
-### Bài tập D — tối ưu bộ nhớ
+### Exercise D — Memory Optimization
 
-Một cache làm hàm lookup nhanh hơn 80%, nhưng RSS của container tăng dần đến giới hạn rồi bị khởi động lại. Hãy đề xuất những chỉ số bộ nhớ/cache cần đo, chính sách giới hạn và cách test hồi quy để cân bằng tốc độ với độ tin cậy.
+A cache speeds up a lookup by 80%, yet container RSS climbs steadily until hitting the limit and restarting. Propose memory/cache metrics to measure, bounding policies, and regression tests to balance speed with reliability.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Microbenchmark và system/load test trả lời hai câu hỏi khác nhau như thế nào?
-2. Vì sao `ns/op` không thể tự biến thành p95 latency hay số request/s của API?
-3. JIT, constant folding và dead-code elimination ảnh hưởng phép đo Java ra sao?
-4. Vì sao phải mô tả dữ liệu đầu vào và cache state khi so hai thuật toán?
-5. Phân biệt wall-clock time, CPU time và queueing time bằng một request đang chờ database.
-6. Tại sao giảm p50 có thể đi kèm p99 tăng? Điều này ảnh hưởng quyết định tối ưu thế nào?
-7. Nếu một đoạn chiếm 5% thời gian, nhanh gấp đôi thì theo Amdahl tổng thể có thể cải thiện bao nhiêu trong mô hình đơn giản?
-8. Khi thông lượng không tăng nữa nhưng queue và p99 tăng mạnh, bạn sẽ kiểm tra tài nguyên nào?
-9. Định luật Little giúp liên hệ ba đại lượng nào và vì sao không dùng nó để tự suy ra capacity?
-10. Load generator closed-loop có thể che một dạng vấn đề latency như thế nào?
-11. Trong ví dụ N+1, vì sao tối ưu query có thể quan trọng hơn tăng tốc hàm cộng giá?
-12. Allocation rate giảm có nhất thiết làm RSS giảm không? Hãy nêu hai nguyên nhân làm câu trả lời là “không”.
-13. Một kết quả benchmark có p99 thấp nhưng tỷ lệ lỗi cao có được coi là cải thiện không? Vì sao?
-14. Khi tracing cho thấy DB span dài, cần thêm bằng chứng gì trước khi khẳng định database là nguyên nhân gốc?
-15. Hãy viết mẫu ghi chú thí nghiệm gồm mục tiêu, môi trường, workload, metrics, baseline, candidate, giới hạn và cách kiểm chứng đúng đắn.
+1. How do microbenchmarks and system/load tests answer two different questions?
+2. Why cannot `ns/op` convert directly into API p95 latency or requests/s?
+3. How do JIT, constant folding, and dead-code elimination affect Java measurements?
+4. Why must input data and cache state be documented when comparing two algorithms?
+5. Distinguish wall-clock time, CPU time, and queueing time on a request waiting on the database.
+6. Why can lowering p50 coincide with p99 getting worse? How does that affect optimization decisions?
+7. If a segment accounts for 5% of total time and runs twice as fast, how much overall speedup does Amdahl's simple model suggest?
+8. When throughput stops climbing while queues and p99 surge, which resources will you inspect?
+9. Which three quantities does Little's Law connect, and why should it not be used alone to deduce capacity?
+10. How can a closed-loop load generator mask a latency issue?
+11. In the N+1 example, why can fixing queries matter far more than speeding up the price-summing method?
+12. Does lowering allocation rate guarantee lower RSS? Give two reasons why the answer is "no".
+13. Is a benchmark result with low p99 but high error rate considered an improvement? Why or why not?
+14. When tracing shows a long DB span, what extra evidence is needed before blaming the database engine?
+15. Write an experiment log template covering goal, environment, workload, metrics, baseline, candidate, limits, and correctness verification.
 
-## Ghi nhớ
+## Takeaways
 
-**Phép đo cục bộ và hành vi toàn ứng dụng thuộc hai cấp bằng chứng khác nhau.** Microbenchmark giúp hiểu chi phí một thao tác trong điều kiện kiểm soát; đo toàn hệ thống cho biết tác động của I/O, hàng đợi, đồng thời, GC, tài nguyên và trải nghiệm người dùng. Hãy bắt đầu từ rủi ro hoặc triệu chứng thực, đo đúng ranh giới, tìm nút thắt có chứng cứ, thay đổi có kiểm soát và đo lại cả latency, throughput, lỗi, tài nguyên lẫn tính đúng đắn. Hiệu năng chỉ là cải thiện chất lượng khi **lợi ích quan sát được xứng với chi phí và không phá vỡ những thuộc tính đáng tin cậy khác**.
+**Local measurements and application-wide behavior represent two distinct tiers of evidence.** Microbenchmarks clarify single-operation costs under controlled conditions; whole-system measurements reveal the impact of I/O, queues, concurrency, GC, resource limits, and user experience. Start from real symptoms or risks, measure across accurate boundaries, pinpoint bottlenecks with evidence, make controlled changes, and re-measure latency, throughput, errors, resources, and correctness. Performance is a quality improvement only when **observed gains justify costs without breaking other reliability attributes**.

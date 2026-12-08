@@ -1,43 +1,43 @@
-# Terms aggregation, size, shard_size và sai số đếm
+# Terms Aggregation, size, shard_size, and Count Error
 
-## 1. Vì sao đếm top category có thể không chính xác?
+## 1. Why Can Counting Top Categories Be Inexact?
 
-Một cửa hàng có hàng triệu sản phẩm được phân phối trên nhiều shard. Dashboard cần hiển thị 10 thương hiệu có nhiều sản phẩm nhất. Một truy vấn terms aggregation trả về danh sách bucket và số document trong từng bucket, nhưng số đếm đôi khi không trùng với kết quả khi kiểm tra trực tiếp từng thương hiệu.
+A store has millions of products distributed across multiple shards. A dashboard needs to display the 10 brands with the most products. A `terms` aggregation query returns a list of buckets and document counts per bucket, yet the counts sometimes do not match direct checks for individual brands.
 
-Nguyên nhân nằm ở cách Elasticsearch thực hiện aggregation phân tán:
+The reason lies in how Elasticsearch executes distributed aggregations:
 
-- Mỗi shard tính các bucket ứng viên từ dữ liệu cục bộ.
-- Mỗi shard chỉ gửi một số lượng bucket giới hạn lên coordinating node.
-- Coordinating node hợp nhất các ứng viên và chọn top bucket toàn cục.
-- Một term có số lượng lớn trên toàn cluster nhưng phân bố mỏng trên nhiều shard có thể không lọt vào danh sách ứng viên của một số shard.
+- Each shard computes candidate buckets from its local data.
+- Each shard sends only a limited number of candidate buckets to the coordinating node.
+- The coordinating node merges candidates and selects the global top buckets.
+- A term with a large cluster-wide count that is spread thinly across shards may fail to make the candidate list on some shards.
 
-Vì thế, **Terms aggregation là phép tổng hợp top bucket có cơ chế phân phối và đánh đổi giữa độ chính xác với chi phí**. Hai tham số quan trọng là:
+Therefore, **the Terms aggregation is a distributed top-bucket aggregation that trades off accuracy against cost**. Two critical parameters are:
 
-- `size`: số bucket cuối cùng trả về cho client.
-- `shard_size`: số bucket ứng viên mỗi shard gửi về coordinating node.
+- `size`: the final number of buckets returned to the client.
+- `shard_size`: the number of candidate buckets each shard sends to the coordinating node.
 
-Tăng `size` giúp nhận nhiều bucket hơn. Tăng `shard_size` thường giúp cải thiện độ chính xác của document count cho các bucket đứng đầu, nhưng làm tăng dữ liệu trao đổi và bộ nhớ dùng ở node điều phối.
+Increasing `size` returns more buckets. Increasing `shard_size` generally improves `doc_count` accuracy for top buckets, but increases network transfer and memory usage on the coordinating node.
 
-Bài thuộc chương **Aggregation cơ bản** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Nội dung kết nối Query DSL, mapping keyword, phân tích dữ liệu document, shard, hiệu năng và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Basic Aggregations** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Its content connects Query DSL, `keyword` mappings, document data analysis, shards, performance, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu bucket và document count của Terms aggregation.
-2. Phân biệt `size` với `shard_size` trong quá trình tính top terms.
-3. Đọc `doc_count_error_upper_bound`, sai số theo bucket và `sum_other_doc_count`.
-4. Biết khi nào document count chính xác, có giới hạn sai số hoặc không thể xác định sai số.
-5. Dùng `min_doc_count` và `shard_min_doc_count` đúng mục đích.
-6. Hiểu ảnh hưởng của ordering, field nhiều giá trị và cardinality.
-7. Chọn Terms aggregation, Composite aggregation hoặc cách tổng hợp khác theo yêu cầu.
-8. Thực hành REST API và gọi aggregation bằng Java API Client/Spring.
+1. Understand buckets and document counts in a Terms aggregation.
+2. Distinguish `size` from `shard_size` during top-terms calculation.
+3. Read `doc_count_error_upper_bound`, per-bucket errors, and `sum_other_doc_count`.
+4. Know when document counts are exact, bounded in error, or cannot determine an error bound.
+5. Use `min_doc_count` and `shard_min_doc_count` properly.
+6. Understand the impact of ordering, multi-valued fields, and cardinality.
+7. Choose between Terms aggregation, Composite aggregation, or other summarization approaches based on requirements.
+8. Practice with the REST API and call aggregations from Java API Client/Spring.
 
-## 2. Terms aggregation tạo bucket như thế nào?
+## 2. How Does a Terms Aggregation Create Buckets?
 
-Terms aggregation nhóm document theo từng giá trị khác nhau của một field. Mỗi giá trị tạo một bucket; `doc_count` là số document thuộc bucket đó.
+A Terms aggregation groups documents by each distinct value of a field. Each value creates a bucket; `doc_count` is the number of documents in that bucket.
 
-Ví dụ có dữ liệu:
+Suppose we have the data:
 
 | Document | category |
 |---|---|
@@ -47,7 +47,7 @@ Ví dụ có dữ liệu:
 | p-1004 | monitor |
 | p-1005 | keyboard |
 
-Terms aggregation trên `category` tạo:
+A Terms aggregation on `category` produces:
 
 | Bucket key | doc_count |
 |---|---:|
@@ -55,17 +55,17 @@ Terms aggregation trên `category` tạo:
 | mouse | 1 |
 | monitor | 1 |
 
-`doc_count` đếm số document có giá trị đó, không phải số lần chuỗi xuất hiện trong JSON hay số lượng hàng tồn kho. Nếu cần tổng số lượng tồn, phải dùng metric aggregation trên field số như `stock_quantity`.
+`doc_count` counts documents containing that value, not the number of times a string appears in JSON or inventory stock quantities. If you need total stock quantity, use a metric aggregation on a numeric field like `stock_quantity`.
 
-### 2.1. Dùng field có kiểu phù hợp
+### 2.1. Use Fields of an Appropriate Type
 
-Terms aggregation thường dùng trên:
+Terms aggregations are commonly run on:
 
-- `keyword`: category, brand, status, tag, mã nghiệp vụ.
-- Kiểu số: numeric field khi muốn nhóm theo giá trị số chính xác.
-- `boolean`, `ip` và các kiểu có khả năng tạo bucket term phù hợp.
+- `keyword`: category, brand, status, tag, business codes.
+- Numeric types: numeric fields when grouping by exact numeric values.
+- `boolean`, `ip`, and other types capable of forming term buckets.
 
-Không nên chạy Terms aggregation trực tiếp trên field `text` mặc định, vì fielddata thường tắt và bật fielddata có thể tiêu thụ nhiều heap. Nếu vừa cần full-text vừa cần nhóm chính xác, dùng multi-field:
+Avoid running Terms aggregations directly on default `text` fields, because `fielddata` is disabled by default and enabling it can consume substantial heap. If you need both full-text search and exact grouping, use a multi-field:
 
 ```json
 {
@@ -80,11 +80,11 @@ Không nên chạy Terms aggregation trực tiếp trên field `text` mặc đ�
 }
 ```
 
-Search nội dung trên `name`; aggregation trên `name.raw`.
+Run content searches on `name`; run aggregations on `name.raw`.
 
-## 3. Cơ chế Terms aggregation phân tán
+## 3. Distributed Terms Aggregation Mechanics
 
-Giả sử index có 4 primary shard. Một Terms aggregation muốn lấy top 3 category:
+Suppose an index has 4 primary shards. A Terms aggregation wants the top 3 categories:
 
 ```text
 Client
@@ -93,51 +93,51 @@ Client
   v
 Coordinating node
   |
-  +------> Shard 0: chọn bucket ứng viên cục bộ
+  +------> Shard 0: select local candidate buckets
   |
-  +------> Shard 1: chọn bucket ứng viên cục bộ
+  +------> Shard 1: select local candidate buckets
   |
-  +------> Shard 2: chọn bucket ứng viên cục bộ
+  +------> Shard 2: select local candidate buckets
   |
-  +------> Shard 3: chọn bucket ứng viên cục bộ
-  |
-  v
-Mỗi shard gửi tối đa shard_size bucket ứng viên
+  +------> Shard 3: select local candidate buckets
   |
   v
-Coordinating node hợp nhất doc_count theo key
+Each shard sends up to shard_size candidate buckets
   |
   v
-Chọn top size bucket toàn cục
+Coordinating node merges doc_count by key
   |
   v
-Response trả buckets + thông tin sai số
+Select global top size buckets
+  |
+  v
+Response returns buckets + error metadata
 ```
 
-Mỗi shard chỉ biết dữ liệu cục bộ. Nếu một thương hiệu đứng thứ 4 ở từng shard nhưng cộng toàn cluster lại đứng đầu, shard có thể không gửi thương hiệu đó lên coordinator khi `shard_size` quá nhỏ. Coordinator không thể cộng các phần đếm mà nó chưa nhận được.
+Each shard only knows its local data. If a brand ranks 4th on every individual shard yet ranks 1st across the whole cluster, shards might omit that brand from the candidates sent to the coordinator when `shard_size` is too small. The coordinator cannot add counts it never received.
 
-Đây là lý do Terms aggregation có thể trả top bucket đúng thứ tự gần đúng nhưng `doc_count` chưa chính xác tuyệt đối.
+This is why a Terms aggregation can return top buckets in an approximately right order while having an understated `doc_count`.
 
-### 3.1. Ví dụ phân bố lệch
+### 3.1. Skewed Distribution Example
 
-Giả sử có 3 shard và cần top 2 thương hiệu:
+Suppose there are 3 shards and we want the top 2 brands:
 
 | Shard | Brand A | Brand B | Brand C |
 |---|---:|---:|---:|
 | Shard 0 | 100 | 95 | 90 |
 | Shard 1 | 5 | 100 | 95 |
 | Shard 2 | 5 | 95 | 100 |
-| Tổng | 110 | 290 | 285 |
+| Total | 110 | 290 | 285 |
 
-Nếu mỗi shard chỉ gửi một bucket ứng viên, Shard 0 có thể chỉ gửi Brand A; hai shard còn lại có thể gửi Brand B hoặc C. Coordinator thiếu phần đếm của một số brand trên shard không gửi chúng, dẫn đến count toàn cục bị thiếu.
+If each shard sends only one candidate bucket, Shard 0 may send only Brand A, while the other two shards send Brand B or C. The coordinator misses counts for brands on shards that did not send them, leading to undercounted global totals.
 
-Ví dụ này mô tả cơ chế, không phải kết quả cố định của Elasticsearch. Candidate thực tế phụ thuộc `shard_size`, cách phân bố document và thứ tự bucket trên từng shard.
+This example illustrates the mechanism rather than a fixed Elasticsearch output. Actual candidates depend on `shard_size`, document distribution, and bucket ordering on each shard.
 
-## 4. Chuẩn bị REST lab
+## 4. Preparing the REST Lab
 
-Các lệnh dưới đây chạy trong Kibana Dev Tools hoặc REST client trên cluster thử nghiệm. Dùng index `products-terms-lab` riêng. Cấu hình một primary và không replica chỉ dành cho lab một node; production cần shard/replica phù hợp.
+The commands below run in Kibana Dev Tools or a REST client on a test cluster. Use a dedicated `products-terms-lab` index. Configuring one primary shard and zero replicas is strictly for a single-node lab; production requires appropriate shard and replica counts.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create the Mapping
 
 ```http
 PUT /products-terms-lab
@@ -181,9 +181,9 @@ PUT /products-terms-lab
 }
 ```
 
-`category`, `brand`, `status` và `tags` là keyword để nhóm theo giá trị chính xác. `price_vnd` và `stock_quantity` là field số, có thể dùng trong metric/range aggregation.
+`category`, `brand`, `status`, and `tags` are `keyword` for grouping by exact value. `price_vnd` and `stock_quantity` are numeric fields usable in metric and range aggregations.
 
-### Bước 2 — Nạp dữ liệu mẫu
+### Step 2 — Load Sample Data
 
 ```http
 POST /products-terms-lab/_bulk?refresh=wait_for
@@ -205,11 +205,11 @@ POST /products-terms-lab/_bulk?refresh=wait_for
 {"product_id":"p-1008","tenant_id":"tenant-b","category":"monitor","brand":"Dell","status":"active","tags":["display","office"],"price_vnd":4290000,"stock_quantity":7,"created_at":"2026-11-08T10:00:00Z"}
 ```
 
-Bulk body là NDJSON, không phải JSON array. Mỗi action và source là một dòng riêng; request thực tế cần newline cuối. Kiểm tra `errors` và từng `items`. `refresh=wait_for` giúp dữ liệu lab searchable sau khi ghi.
+The bulk body is NDJSON, not a JSON array. Each action and source is on its own line; real requests require a trailing newline. Check `errors` and each item under `items`. `refresh=wait_for` makes the lab data searchable right after writing.
 
-## 5. Terms aggregation cơ bản
+## 5. Basic Terms Aggregation
 
-Dùng `size: 0` để chỉ lấy aggregation, không cần danh sách hit:
+Use `size: 0` to retrieve only aggregations without a hits list:
 
 ```http
 GET /products-terms-lab/_search
@@ -225,7 +225,7 @@ GET /products-terms-lab/_search
 }
 ```
 
-Response có dạng:
+The response looks like:
 
 ```json
 {
@@ -243,11 +243,11 @@ Response có dạng:
 }
 ```
 
-Đây là response minh họa cho dữ liệu lab, không phải cam kết mọi cluster sẽ trả cùng thứ tự hoặc trường sai số. Với một primary shard và tất cả bucket được trả về, các count trong ví dụ có thể được xác định chính xác.
+This is an illustrative response for the lab dataset, not a guarantee that every cluster will return the same ordering or error fields. With a single primary shard and all buckets returned, the counts in this example can be determined accurately.
 
-### 5.1. `size`: số bucket trả về
+### 5.1. `size`: Number of Buckets Returned
 
-`size` điều khiển số bucket tối đa được trả về sau khi coordinator hợp nhất các shard:
+`size` controls the maximum number of buckets returned after the coordinator merges shard results:
 
 ```http
 GET /products-terms-lab/_search
@@ -264,13 +264,13 @@ GET /products-terms-lab/_search
 }
 ```
 
-Nếu có 20 brand khác nhau nhưng `size: 2`, response chỉ trả hai bucket đứng đầu theo ordering đã chọn. Các bucket khác không xuất hiện trong mảng `buckets`.
+If there are 20 distinct brands but `size: 2`, the response returns only the top two buckets according to the selected ordering. Other buckets do not appear in the `buckets` array.
 
-`size` không phải số document được đọc và cũng không giới hạn tổng số document được aggregation xét. Nó giới hạn số bucket trả về.
+`size` is not the number of documents read, nor does it cap the total documents evaluated by the aggregation. It limits the number of returned buckets.
 
-### 5.2. `shard_size`: số ứng viên mỗi shard gửi đi
+### 5.2. `shard_size`: Number of Candidates Sent by Each Shard
 
-Ví dụ:
+Example:
 
 ```http
 GET /products-terms-lab/_search
@@ -288,78 +288,78 @@ GET /products-terms-lab/_search
 }
 ```
 
-`shard_size` tăng số candidate bucket được gửi từ mỗi shard lên coordinator. Nó thường giúp cải thiện count và top bucket khi dữ liệu phân tán.
+`shard_size` increases the number of candidate buckets sent from each shard to the coordinator. It often improves counts and top buckets when data is distributed.
 
-Mặc định, Elasticsearch thường tính `shard_size` lớn hơn `size`; công thức mặc định phổ biến là:
+By default, Elasticsearch typically calculates `shard_size` larger than `size`; a common default formula is:
 
 \[
 shard\_size = size \times 1.5 + 10
 \]
 
-Giá trị mặc định và cách tính có thể phụ thuộc phiên bản và kiểu ordering. Nếu không có lý do cụ thể, hãy để Elasticsearch chọn mặc định trước khi tuning.
+Default values and calculations may vary by version and ordering type. Unless you have a specific reason, let Elasticsearch pick the default before tuning.
 
-## 6. Phân biệt size và shard_size
+## 6. Distinguishing size and shard_size
 
-| Tham số | Áp dụng ở đâu? | Tác động | Chi phí chính |
+| Parameter | Applied where? | Effect | Primary cost |
 |---|---|---|---|
-| `size` | Kết quả cuối sau khi hợp nhất | Số bucket trả về cho client | Response lớn hơn, nhiều bucket được giữ ở coordinator |
-| `shard_size` | Mỗi shard trước khi gửi candidate | Tăng số term được xem xét ở bước hợp nhất | Network, heap và công việc merge ở coordinator |
+| `size` | Final output after merging | Number of buckets returned to client | Larger response, more buckets retained on coordinator |
+| `shard_size` | Each shard before sending candidates | Increases terms considered during merging | Network, heap, and coordinator merge work |
 
-Ví dụ với 5 shard:
+Example with 5 shards:
 
-- `size=10`, `shard_size=25`: mỗi shard gửi tối đa 25 candidate; coordinator hợp nhất và trả tối đa 10 bucket.
-- `size=50`, `shard_size` mặc định: client nhận tối đa 50 bucket; mỗi shard thường gửi nhiều hơn 50 candidate theo default heuristic.
+- `size=10`, `shard_size=25`: each shard sends up to 25 candidates; the coordinator merges and returns at most 10 buckets.
+- `size=50`, default `shard_size`: the client receives at most 50 buckets; each shard typically sends more than 50 candidates using the default heuristic.
 
-### 6.1. Khi nào tăng size?
+### 6.1. When to Increase size
 
-Tăng `size` khi giao diện hoặc báo cáo thật sự cần hiển thị nhiều bucket hơn. Ví dụ dashboard chuyển từ top 5 category sang top 20.
+Increase `size` when the UI or report genuinely needs to display more buckets—for instance, expanding a dashboard from top 5 categories to top 20.
 
-### 6.2. Khi nào tăng shard_size?
+### 6.2. When to Increase shard_size
 
-Tăng `shard_size` khi:
+Increase `shard_size` when:
 
-- Top bucket có vẻ đúng nhưng `doc_count` bị thiếu.
-- Dataset phân bố trên nhiều shard.
-- Term phổ biến toàn cục nhưng không luôn nằm trong top cục bộ của từng shard.
-- Sai số đếm hiện tại ảnh hưởng quyết định nghiệp vụ.
+- Top buckets look right, but `doc_count` is understated.
+- The dataset is spread across many shards.
+- Globally popular terms are not always in the local top terms of each shard.
+- Current count errors affect business decisions.
 
-Tăng `shard_size` không bảo đảm mọi kiểu ordering đều trở nên chính xác. Nó cải thiện khả năng coordinator nhận đủ candidate, nhưng không thay thế việc chọn ordering phù hợp.
+Increasing `shard_size` does not guarantee accuracy for every ordering type. It improves the coordinator's chance of receiving enough candidates, but does not replace choosing an appropriate ordering.
 
-### 6.3. Không đặt shard_size quá lớn theo cảm tính
+### 6.3. Do Not Set shard_size Excessively Large on Instinct
 
-Nếu mỗi shard gửi hàng nghìn hoặc hàng chục nghìn bucket:
+If each shard sends thousands or tens of thousands of buckets:
 
-- Response nội bộ giữa shard và coordinator lớn hơn.
-- Coordinator cần heap để giữ và hợp nhất nhiều bucket.
-- CPU và network tăng.
-- Aggregation lồng nhau có thể nhân chi phí theo số bucket.
+- Internal responses between shards and the coordinator grow larger.
+- The coordinator needs heap to hold and merge many buckets.
+- CPU and network usage rise.
+- Nested aggregations multiply the cost by the bucket count.
 
-Hãy tăng từng bước, đo latency, heap, circuit breaker và sai số. Không nên đặt `shard_size` bằng toàn bộ cardinality nếu chỉ cần top 10.
+Increase incrementally while measuring latency, heap, circuit breakers, and error. Avoid setting `shard_size` to the full cardinality if you only need the top 10.
 
-## 7. Đọc sai số đếm trong response
+## 7. Reading Count Error Fields in Responses
 
-Terms aggregation có các trường quan trọng:
+Terms aggregations include important fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `doc_count` | Số document được ghi nhận trong bucket. |
-| `doc_count_error_upper_bound` | Cận trên của sai số có thể có trong document count, khi Elasticsearch có thể tính được. |
-| `sum_other_doc_count` | Tổng document count đóng góp vào các bucket không được trả về. |
-| `show_term_doc_count_error` | Yêu cầu trả sai số count cho từng bucket trong response khi ordering hỗ trợ tính sai số. |
+| `doc_count` | Number of documents recorded in the bucket. |
+| `doc_count_error_upper_bound` | Upper bound on potential missing document count, when Elasticsearch can compute it. |
+| `sum_other_doc_count` | Sum of document counts contributed to buckets not returned. |
+| `show_term_doc_count_error` | Requests returning per-bucket count error in the response when ordering supports error calculation. |
 
 ### 7.1. `doc_count_error_upper_bound`
 
-Ở cấp aggregation:
+At the aggregation level:
 
-- `0`: document count của các bucket được trả về là chính xác theo thống kê aggregation.
-- Số dương: count có thể thiếu, nhưng sai số tối đa được giới hạn bởi con số này.
-- `-1`: Elasticsearch không thể cung cấp cận trên có ý nghĩa cho ordering đang dùng.
+- `0`: document counts of the returned buckets are exact according to aggregation statistics.
+- Positive number: counts could be understated, with the maximum missing count bounded by this number.
+- `-1`: Elasticsearch cannot provide a meaningful upper bound for the ordering in use.
 
-Đây là **cận trên của sai số thiếu count**, không phải số document chắc chắn bị thiếu. Nếu giá trị là 7, không có nghĩa mọi bucket thiếu đúng 7 document.
+This is an **upper bound on possible missing count**, not a count of documents guaranteed to be missing. A value of 7 does not mean every bucket is missing 7 documents.
 
-### 7.2. Sai số theo từng bucket
+### 7.2. Per-Bucket Error
 
-Có thể yêu cầu:
+You can request:
 
 ```http
 GET /products-terms-lab/_search
@@ -377,22 +377,22 @@ GET /products-terms-lab/_search
 }
 ```
 
-Khi ordering hỗ trợ tính sai số, mỗi bucket có thể có `doc_count_error_upper_bound` riêng. Điều này giúp biết bucket nào có count đáng tin cậy hơn. Không phải mọi kiểu ordering đều hỗ trợ tính error bound; trong trường hợp không thể xác định, response có thể dùng `-1` ở cấp phù hợp.
+When ordering supports error calculation, each bucket can include its own `doc_count_error_upper_bound`. This helps identify which buckets have more reliable counts. Not every ordering type supports error bounds; when indeterminable, the response may use `-1` at the appropriate level.
 
-### 7.3. Khi nào count có thể chính xác?
+### 7.3. When Can Counts Be Exact?
 
-- Nếu chỉ có một shard, không có thiếu candidate do hợp nhất nhiều shard; tuy nhiên vẫn phải xét các giới hạn khác của aggregation và dữ liệu.
-- Khi ordering theo key, Elasticsearch có thể tính count chính xác cho các bucket được trả về vì mọi shard đóng góp theo key đã chọn.
-- Với ordering theo `_count desc`, Elasticsearch có thể cung cấp error bound và việc tăng `shard_size` thường cải thiện độ chính xác.
-- Với các kiểu ordering không hỗ trợ bound, không nên giả định count chính xác chỉ vì top bucket trông hợp lý.
+- With a single shard, there is no missing-candidate error from cross-shard merging; however, other aggregation and data limits still apply.
+- When ordering by key, Elasticsearch can compute exact counts for returned buckets because every shard contributes for the selected keys.
+- When ordering by `_count desc`, Elasticsearch can provide an error bound, and raising `shard_size` generally improves accuracy.
+- With orderings that do not support bounds, do not assume counts are exact simply because top buckets look reasonable.
 
-Không lấy một response có `doc_count_error_upper_bound: 0` trong lab một shard để kết luận cluster production nhiều shard luôn chính xác.
+Do not take a response with `doc_count_error_upper_bound: 0` in a single-shard lab and conclude a multi-shard production cluster will always be exact.
 
-## 8. sum_other_doc_count không phải số bucket còn lại
+## 8. sum_other_doc_count Is Not the Number of Remaining Buckets
 
-`sum_other_doc_count` là tổng document count được cộng vào các bucket không được trả về do giới hạn `size` hoặc điều kiện lọc bucket.
+`sum_other_doc_count` is the total document count added into buckets that were not returned due to `size` limits or bucket filtering.
 
-Ví dụ có:
+For example:
 
 | Category | doc_count |
 |---|---:|
@@ -402,23 +402,23 @@ Ví dụ có:
 | camera | 20 |
 | speaker | 10 |
 
-Nếu `size=2`, response trả keyboard và mouse; các bucket còn lại đóng góp `sum_other_doc_count = 80` trong trường hợp đơn giản này.
+If `size=2`, the response returns `keyboard` and `mouse`; the remaining buckets contribute `sum_other_doc_count = 80` in this simple case.
 
-Không diễn giải trường này thành:
+Do not interpret this field as:
 
-- Số bucket bị bỏ qua.
-- Số document duy nhất không nằm trong top.
-- Tổng số document của index không xuất hiện trong hai bucket đầu.
+- The number of omitted buckets.
+- The number of unique documents outside the top buckets.
+- The total index documents not appearing in the first two buckets.
 
-Nếu field là multi-valued, một document có thể đóng góp vào nhiều bucket. Khi đó tổng bucket count và `sum_other_doc_count` có thể lớn hơn số document duy nhất.
+If the field is multi-valued, one document can contribute to multiple buckets. The sum of bucket counts plus `sum_other_doc_count` can then exceed the number of unique documents.
 
-## 9. Ordering và độ chính xác
+## 9. Ordering and Accuracy
 
-Ordering ảnh hưởng trực tiếp đến khả năng ước lượng sai số của Terms aggregation.
+Ordering directly impacts the Terms aggregation's ability to estimate errors.
 
-### 9.1. Order theo count giảm dần
+### 9.1. Ordering by Count Descending
 
-Đây là trường hợp phổ biến:
+This is the common case:
 
 ```http
 GET /products-terms-lab/_search
@@ -439,9 +439,9 @@ GET /products-terms-lab/_search
 }
 ```
 
-Elasticsearch có thể ước lượng cận trên sai số do các shard không gửi mọi bucket. Đây là ordering thường phù hợp khi cần top term phổ biến.
+Elasticsearch can estimate the upper bound of error caused by shards not sending every bucket. This ordering is usually appropriate when you want the most popular top terms.
 
-### 9.2. Order theo key
+### 9.2. Ordering by Key
 
 ```http
 GET /products-terms-lab/_search
@@ -461,36 +461,36 @@ GET /products-terms-lab/_search
 }
 ```
 
-Ordering theo `_key` sắp xếp theo giá trị term. Với key ordering, count của bucket được trả về có thể được tính chính xác vì coordinator biết key cần thu thập từ các shard, nhưng đây không phải cách lấy top bucket có count cao nhất.
+Ordering by `_key` sorts by term value. With key ordering, returned bucket counts can be computed accurately because the coordinator knows which keys to collect from shards, though this does not give you the highest-count top buckets.
 
-### 9.3. Tránh order theo count tăng dần
+### 9.3. Avoid Ordering by Count Ascending
 
-Ordering `_count: asc` thường không đáng tin cậy trong môi trường nhiều shard. Một term có count thấp trên từng shard có thể bị bỏ khỏi candidate list, dù tổng count toàn cục không phải nhỏ nhất.
+`_count: asc` ordering is generally unreliable in multi-shard environments. A term with low counts on individual shards may be dropped from shard candidate lists even though its global count is not the smallest.
 
-Nếu cần tìm term hiếm nhất, cân nhắc chiến lược khác:
+If you need the rarest terms, consider alternatives:
 
-- Dùng composite aggregation để duyệt các bucket theo key rồi tính/so sánh ở tầng ứng dụng.
-- Dùng filter hoặc truy vấn có phạm vi hẹp nếu đã biết term cần kiểm tra.
-- Thiết kế báo cáo offline/materialized summary nếu đây là yêu cầu thường xuyên.
+- Use a `composite` aggregation to paginate buckets by key and compare/sort in the application layer.
+- Use a `filter` or narrow query if the terms to check are already known.
+- Build offline/materialized summary reports if this is a frequent requirement.
 
-### 9.4. Order theo sub-aggregation
+### 9.4. Ordering by Sub-Aggregation
 
-Order Terms bucket theo metric con như tổng doanh thu có thể tạo thứ hạng khác với document count. Tuy nhiên, phân phối candidate giữa shard khiến ordering theo sub-aggregation không phải lúc nào cũng đảm bảo top toàn cục chính xác.
+Ordering Terms buckets by a child metric such as total revenue can yield a different ranking than document count. However, distributed candidate selection across shards means ordering by a sub-aggregation does not always guarantee an accurate global top list.
 
-Một số trường hợp ordering theo max giảm dần hoặc min tăng dần có tính chất an toàn theo tài liệu Elasticsearch; các trường hợp tổng quát khác có thể trả kết quả sai và không có error bound hữu ích. Chỉ dùng ordering phức tạp sau khi đã hiểu guarantee của loại metric và phiên bản server.
+Some cases—such as ordering by descending `max` or ascending `min`—have safety properties documented by Elasticsearch; general cases may return inaccurate results without useful error bounds. Only use complex orderings after verifying the guarantees of the metric type and server version.
 
-## 10. min_doc_count và shard_min_doc_count
+## 10. min_doc_count and shard_min_doc_count
 
-Hai tham số này có tên gần giống nhưng hoạt động ở hai giai đoạn khác nhau.
+These two parameters have similar names but operate at different stages.
 
-| Tham số | Áp dụng | Ý nghĩa |
+| Parameter | Applied | Meaning |
 |---|---|---|
-| `min_doc_count` | Sau khi hợp nhất ở coordinator | Chỉ trả bucket có tổng document count toàn cục đạt ngưỡng. |
-| `shard_min_doc_count` | Trên từng shard | Loại bucket có local count thấp trước khi gửi candidate. |
+| `min_doc_count` | After merging at the coordinator | Only return buckets whose global document count meets the threshold. |
+| `shard_min_doc_count` | On each shard | Drop buckets with low local counts before sending candidates. |
 
 ### 10.1. min_doc_count
 
-Ví dụ chỉ trả brand có ít nhất 3 document:
+Example returning only brands with at least 3 documents:
 
 ```http
 GET /products-terms-lab/_search
@@ -507,11 +507,11 @@ GET /products-terms-lab/_search
 }
 ```
 
-Ngưỡng được xét trên count đã hợp nhất. Đây là cách biểu diễn điều kiện “bucket phải phổ biến ít nhất N document” ở cấp toàn cục.
+The threshold is evaluated against the merged count. This expresses "the bucket must contain at least N documents globally."
 
 ### 10.2. shard_min_doc_count
 
-Ví dụ:
+Example:
 
 ```http
 GET /products-terms-lab/_search
@@ -529,15 +529,15 @@ GET /products-terms-lab/_search
 }
 ```
 
-Ngưỡng này loại term có count cục bộ thấp trên từng shard. Nếu một brand chỉ xuất hiện một lần ở nhiều shard nhưng tổng cộng rất phổ biến, nó có thể bị loại ở từng shard và biến mất khỏi kết quả cuối.
+This threshold eliminates terms with low local counts on individual shards. If a brand appears once per shard across many shards—making it quite common overall—it could be filtered out on every shard and vanish from the final result.
 
-Vì thế, hãy giữ `shard_min_doc_count` ở mặc định 0 trừ khi có lý do rõ ràng và đã kiểm chứng phân bố dữ liệu. Khi cần lọc theo tổng count toàn cục, ưu tiên `min_doc_count`.
+Therefore, keep `shard_min_doc_count` at its default of `0` unless you have a clear reason and have verified the data distribution. When filtering by global count, prefer `min_doc_count`.
 
-## 11. Filter trước aggregation và multi-valued field
+## 11. Pre-Aggregation Filtering and Multi-Valued Fields
 
-### 11.1. Dùng query để giới hạn dữ liệu được tổng hợp
+### 11.1. Using query to Restrict Aggregated Data
 
-Ví dụ chỉ thống kê sản phẩm active của tenant A:
+Example aggregating only active products of tenant A:
 
 ```http
 GET /products-terms-lab/_search
@@ -562,11 +562,11 @@ GET /products-terms-lab/_search
 }
 ```
 
-Query filter giới hạn tập document đầu vào cho cả hits và aggregation.
+The query filter restricts the input document set for both hits and aggregations.
 
-### 11.2. Phân biệt post_filter
+### 11.2. Distinguishing post_filter
 
-`post_filter` chỉ lọc hits sau aggregation, nên aggregation vẫn tính trên tập document được chọn bởi query ban đầu:
+`post_filter` only filters hits after aggregations, so aggregations still compute over the document set selected by the initial query:
 
 ```http
 GET /products-terms-lab/_search
@@ -590,11 +590,11 @@ GET /products-terms-lab/_search
 }
 ```
 
-Mẫu này hữu ích cho một số giao diện faceted search muốn hiển thị aggregation chưa bị ảnh hưởng bởi filter vừa chọn. Nếu muốn aggregation cũng bị lọc, đưa điều kiện vào query hoặc dùng filter aggregation tương ứng.
+This pattern is useful for faceted search UIs that want to show aggregation counts unaffected by the currently selected filter. If you want aggregations filtered too, put the condition in `query` or use an appropriate `filter` aggregation.
 
-### 11.3. Multi-valued field
+### 11.3. Multi-Valued Fields
 
-Document có thể chứa:
+A document can contain:
 
 ```json
 {
@@ -603,17 +603,17 @@ Document có thể chứa:
 }
 ```
 
-Terms aggregation trên `tags` tạo bucket cho từng tag. Document trên đóng góp 1 vào mỗi bucket wireless, office và bluetooth. Do đó:
+A Terms aggregation on `tags` creates a bucket for each tag. The document above contributes 1 to each of the `wireless`, `office`, and `bluetooth` buckets. Consequently:
 
-- Một document có thể xuất hiện trong nhiều bucket.
-- Tổng `doc_count` của mọi bucket có thể lớn hơn tổng document duy nhất.
-- `sum_other_doc_count` cũng là tổng count contribution từ bucket không trả về, không phải distinct document count.
+- One document can appear in multiple buckets.
+- The sum of `doc_count` across all buckets can exceed the number of unique documents.
+- `sum_other_doc_count` is also a sum of count contributions from unreturned buckets, not a distinct document count.
 
-## 12. Sub-aggregation: metric bên trong từng term
+## 12. Sub-Aggregations: Metrics Inside Each Term
 
-Terms aggregation thường dùng làm bucket cha để tính metric cho từng nhóm.
+Terms aggregations are commonly used as parent buckets to compute per-group metrics.
 
-Ví dụ tính giá trung bình và tổng số lượng tồn kho theo category:
+Example computing average price and total stock quantity by category:
 
 ```http
 GET /products-terms-lab/_search
@@ -647,24 +647,24 @@ GET /products-terms-lab/_search
 }
 ```
 
-Mỗi bucket category chứa:
+Each category bucket contains:
 
-- `doc_count`: số sản phẩm trong category.
-- `average_price`: giá trung bình của các document có giá trị.
-- `total_stock`: tổng stock quantity.
-- `price_range`: count, min, max, avg và sum của giá.
+- `doc_count`: number of products in the category.
+- `average_price`: average price of documents with values.
+- `total_stock`: sum of `stock_quantity`.
+- `price_range`: `count`, `min`, `max`, `avg`, and `sum` of price.
 
-### 12.1. Count bucket và metric có thể có sai số khác nhau
+### 12.1. Bucket Counts and Metrics Can Have Different Errors
 
-Nếu Terms aggregation phân tán bỏ sót candidate hoặc document contribution, các metric con được tính trên những document được thu thập cho bucket đó cũng có thể thiếu. Tăng `shard_size` có thể cải thiện độ đầy đủ của bucket ứng viên và metric, nhưng phải đánh giá error và ordering.
+If a distributed Terms aggregation misses a candidate or document contribution, child metrics computed over the documents collected for that bucket can also be understated. Increasing `shard_size` can improve candidate and metric completeness, though errors and ordering still need evaluation.
 
-Đừng xem `doc_count_error_upper_bound` là error bound áp dụng chính xác cho mọi metric con. Đây là thông tin về sai số document count của bucket; tổng tiền, trung bình hoặc metric khác cần được đánh giá theo semantics và dữ liệu của chúng.
+Do not treat `doc_count_error_upper_bound` as an error bound directly applicable to every child metric. It describes the bucket's document count error; totals, averages, or other metrics must be evaluated according to their own semantics and data.
 
-## 13. include, exclude và missing
+## 13. include, exclude, and missing
 
 ### 13.1. Include/exclude
 
-Có thể giới hạn các term được đưa vào aggregation:
+You can restrict which terms enter the aggregation:
 
 ```http
 GET /products-terms-lab/_search
@@ -682,11 +682,11 @@ GET /products-terms-lab/_search
 }
 ```
 
-`include` và `exclude` hỗ trợ danh sách hoặc pattern theo kiểu field và cú pháp API. Regex include/exclude có thể hữu ích nhưng cần tránh pattern quá rộng gây chi phí không cần thiết.
+`include` and `exclude` support lists or patterns depending on field type and API syntax. Regex `include`/`exclude` can be useful, but avoid overly broad patterns that cause unnecessary overhead.
 
 ### 13.2. Missing
 
-Document không có field thường không tạo bucket trong Terms aggregation. Có thể gộp chúng vào một giá trị đại diện:
+Documents missing the field normally do not create a bucket in a Terms aggregation. You can group them under a placeholder value:
 
 ```http
 GET /products-terms-lab/_search
@@ -703,53 +703,53 @@ GET /products-terms-lab/_search
 }
 ```
 
-`missing` không sửa source document; nó chỉ chỉ định giá trị thay thế khi aggregation xử lý document thiếu field.
+`missing` does not alter source documents; it only assigns a fallback value when the aggregation encounters documents missing the field.
 
-## 14. Cardinality và chi phí
+## 14. Cardinality and Cost
 
-Cardinality là số lượng giá trị distinct của field. Field category thường có cardinality thấp; user ID, session ID hoặc URL có thể có cardinality rất cao.
+Cardinality is the number of distinct values of a field. A `category` field usually has low cardinality; a user ID, session ID, or URL can have very high cardinality.
 
-Terms aggregation trên field cardinality cao có thể tạo nhiều bucket ứng viên và tiêu thụ tài nguyên đáng kể.
+Running a Terms aggregation on a high-cardinality field can produce many candidate buckets and consume significant resources.
 
-### 14.1. Những chi phí cần quan sát
+### 14.1. Costs to Watch
 
-- Heap của coordinating node khi hợp nhất bucket.
-- Global ordinals được dùng cho nhiều kiểu field keyword.
-- Số shard tham gia và lượng candidate từ mỗi shard.
-- Số bucket tạo ra ở tầng cha và các sub-aggregation.
-- Kích thước response và network.
-- Thời gian refresh/rebuild global ordinals sau khi dữ liệu thay đổi.
+- Coordinating node heap when merging buckets.
+- Global ordinals used for many `keyword` field types.
+- Number of participating shards and candidate volume per shard.
+- Number of buckets created at parent levels and in sub-aggregations.
+- Response and network payload size.
+- Refresh/rebuild time for global ordinals after data changes.
 
-### 14.2. Tối ưu
+### 14.2. Optimization
 
-1. Chỉ aggregate trên field có ý nghĩa báo cáo.
-2. Dùng `size` nhỏ đúng nhu cầu UI.
-3. Tăng `shard_size` có đo lường để giảm error.
-4. Đặt query filter trước aggregation để giảm tập document đầu vào.
-5. Tránh lồng nhiều Terms aggregation cardinality cao.
-6. Dùng source/mapping phù hợp; không bật fielddata trên text chỉ để tiện.
-7. Theo dõi heap, latency và aggregation circuit breaker.
-8. Với aggregation lặp lại trên keyword field ít thay đổi, đánh giá `eager_global_ordinals` nếu việc build ordinals ở thời điểm refresh là phù hợp với workload.
+1. Aggregate only on fields meaningful for reporting.
+2. Keep `size` small and matched to UI needs.
+3. Increase `shard_size` with measurement to reduce error.
+4. Put query filters before aggregations to shrink the input document set.
+5. Avoid nesting multiple high-cardinality Terms aggregations.
+6. Use proper source/mapping; do not enable `fielddata` on `text` just for convenience.
+7. Monitor heap, latency, and aggregation circuit breakers.
+8. For repeated aggregations on rarely changing `keyword` fields, evaluate `eager_global_ordinals` if building ordinals at refresh time suits your workload.
 
-### 14.3. Khi nào dùng Composite aggregation?
+### 14.3. When to Use Composite Aggregation?
 
-Terms aggregation phù hợp khi cần top bucket. Nếu cần duyệt **tất cả bucket** theo từng trang, Composite aggregation thường phù hợp hơn vì có cơ chế pagination bằng `after_key`.
+Terms aggregation fits when you want the top buckets. If you need to paginate through **all buckets**, Composite aggregation is typically better suited because it supports pagination via `after_key`.
 
-Không tăng `size` lên hàng trăm nghìn chỉ để lấy mọi giá trị distinct. Cách đó có thể làm response và coordinator quá tải. Composite aggregation được thiết kế cho việc duyệt bucket theo batch.
+Do not raise `size` to hundreds of thousands just to retrieve every distinct value. That can overload both the response and the coordinator. Composite aggregation is built for batch bucket traversal.
 
-## 15. Thực hành kiểm tra sai số trên nhiều shard
+## 15. Practice: Inspecting Errors Across Multiple Shards
 
-Lab một shard ở trên giúp hiểu cấu trúc aggregation nhưng khó tái hiện sai số do thiếu candidate giữa shard. Để khảo sát:
+The single-shard lab above helps explain aggregation structure, but it cannot reproduce missing-candidate errors across shards. To investigate:
 
-1. Tạo một index thử nghiệm riêng có nhiều primary shard.
-2. Nạp một tập dữ liệu lớn hơn, phân bố các giá trị term không đồng đều giữa shard.
-3. Chạy Terms aggregation với `size` nhỏ và `shard_size` thấp nhưng không đặt thấp hơn nhu cầu kết quả.
-4. Ghi lại top buckets, `doc_count_error_upper_bound` và `sum_other_doc_count`.
-5. Tăng `shard_size` từng bước và so sánh.
-6. Chạy đối chứng bằng cách duyệt dữ liệu hoặc tính count theo từng term đã biết trên index test.
-7. Đo latency, heap và response size trong từng lần thử.
+1. Create a separate test index with multiple primary shards.
+2. Load a larger dataset with term values distributed unevenly across shards.
+3. Run a Terms aggregation with a small `size` and a low `shard_size` (though not below what results require).
+4. Record top buckets, `doc_count_error_upper_bound`, and `sum_other_doc_count`.
+5. Increase `shard_size` step by step and compare.
+6. Run a baseline verification by iterating data or counting known terms individually on the test index.
+7. Measure latency, heap, and response size in each run.
 
-Ví dụ truy vấn thử:
+Example test query:
 
 ```http
 GET /products-terms-multishard-lab/_search
@@ -768,7 +768,7 @@ GET /products-terms-multishard-lab/_search
 }
 ```
 
-Sau đó thử `shard_size` lớn hơn:
+Then try a larger `shard_size`:
 
 ```http
 GET /products-terms-multishard-lab/_search
@@ -787,11 +787,11 @@ GET /products-terms-multishard-lab/_search
 }
 ```
 
-Dataset và phân phối shard quyết định có quan sát được khác biệt hay không. Nếu cả hai request cho kết quả giống nhau, điều đó không chứng minh `shard_size` không có tác dụng; có thể mọi top term đã xuất hiện trong candidate list ban đầu.
+The dataset and shard distribution determine whether a difference is observed. If both requests return identical results, that does not prove `shard_size` has no effect; all top terms may already have appeared in the initial candidate lists.
 
-## 16. Tích hợp Java API Client
+## 16. Java API Client Integration
 
-Ví dụ dùng Elasticsearch Java API Client để chạy Terms aggregation và đọc bucket:
+Example using the Elasticsearch Java API Client to run a Terms aggregation and read buckets:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -846,114 +846,114 @@ public class ProductAggregationService {
 }
 ```
 
-Ví dụ dùng aggregation kiểu string terms. Tên generated type, accessor hoặc kiểu số có thể khác giữa các phiên bản Java API Client; cần dùng dependency tương thích với server và kiểm tra generated API trong IDE. Per-bucket error chỉ có ý nghĩa khi ordering hỗ trợ tính sai số và được yêu cầu trong request.
+This example uses the string terms aggregation type. Generated type names, accessors, or numeric types may vary across Java API Client versions; use a dependency compatible with your server and check generated APIs in your IDE. Per-bucket errors are only meaningful when ordering supports error calculation and it was requested.
 
-### 16.1. Đặt trong Spring service
+### 16.1. Placing in a Spring Service
 
-Có thể inject `ElasticsearchClient` như một bean trong ứng dụng Spring Boot rồi gọi service ở trên từ một endpoint nội bộ hoặc scheduled reporting job.
+You can inject `ElasticsearchClient` as a bean in a Spring Boot application and invoke the service above from an internal endpoint or scheduled reporting job.
 
-Không nên để controller nhận raw field name, index name hoặc aggregation DSL tùy ý từ client. Hãy whitelist field aggregation, giới hạn `size`/`shard_size`, xác thực tenant và đặt timeout phù hợp.
+Never let a controller accept arbitrary raw field names, index names, or aggregation DSL from clients. Whitelist aggregation fields, cap `size`/`shard_size`, validate tenants, and set appropriate timeouts.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Thiếu bucket phổ biến toàn cục | `shard_size` nhỏ, term không lọt candidate ở một số shard | Tăng `shard_size` có kiểm soát và xem error bound. |
-| Bucket có `doc_count` thấp hơn dự kiến | Candidate bị thiếu contribution trên shard | Bật `show_term_doc_count_error` với ordering hỗ trợ; tăng shard_size hoặc kiểm tra count đối chứng. |
-| `doc_count_error_upper_bound = -1` | Ordering không hỗ trợ tính cận trên | Đổi ordering phù hợp hoặc xác minh bằng cách khác; không giả định count chính xác. |
-| `sum_other_doc_count` lớn | Nhiều bucket không nằm trong top `size` | Tăng size nếu UI cần thêm bucket; dùng Composite để duyệt tất cả. |
-| Tổng bucket count lớn hơn số document | Field multi-valued, document góp vào nhiều bucket | Đây là hành vi bình thường; không xem tổng bucket count là số document duy nhất. |
-| Terms aggregation trên text báo fielddata disabled | Đang aggregate field text | Dùng keyword subfield; chỉ bật fielddata sau khi đánh giá heap. |
-| Tăng shard_size làm query chậm | Nhiều candidate được gửi và merge | Giảm shard_size về mức đủ dùng, giảm sub-aggregation hoặc lọc dữ liệu đầu vào. |
-| Bucket hiếm biến mất | `shard_min_doc_count` loại candidate cục bộ | Giữ mặc định 0 hoặc giảm ngưỡng; dùng min_doc_count cho điều kiện toàn cục. |
-| Top term thay đổi khi thêm shard | Thống kê/candidate và phân bố dữ liệu thay đổi | Xem lại shard distribution, shard_size và ordering. |
-| Sắp xếp count tăng dần không đáng tin | Shard có thể loại term local count thấp | Tránh `_count asc` cho top rare terms; cân nhắc composite hoặc quy trình riêng. |
-| Sub-aggregation metric không khớp báo cáo | Bucket thiếu document contribution hoặc ordering không an toàn | Kiểm tra error, ordering và xác minh metric bằng query/batch đối chứng. |
+| Missing globally popular bucket | Small `shard_size`; term missed candidate list on some shards | Increase `shard_size` thoughtfully and check error bounds. |
+| Bucket `doc_count` lower than expected | Candidate missed shard contributions | Enable `show_term_doc_count_error` with supported ordering; increase `shard_size` or verify with a direct count. |
+| `doc_count_error_upper_bound = -1` | Ordering does not support upper bound calculation | Switch to a suitable ordering or verify by other means; do not assume exact counts. |
+| Large `sum_other_doc_count` | Many buckets fall outside top `size` | Increase `size` if the UI needs more buckets; use Composite to paginate all. |
+| Sum of bucket counts exceeds document count | Multi-valued field; documents contribute to multiple buckets | Normal behavior; do not treat total bucket count as unique document count. |
+| Terms aggregation on `text` reports `fielddata` disabled | Aggregating a `text` field | Use a `keyword` subfield; enable `fielddata` only after evaluating heap impact. |
+| Increasing `shard_size` slows queries | Too many candidates sent and merged | Reduce `shard_size` to an adequate level, reduce sub-aggregations, or filter input data. |
+| Rare buckets disappear | `shard_min_doc_count` drops low local-count candidates | Keep default `0` or lower threshold; use `min_doc_count` for global criteria. |
+| Top terms change when adding shards | Candidate stats and data distribution changed | Review shard distribution, `shard_size`, and ordering. |
+| Ascending count sort unreliable | Shards may drop low local-count terms | Avoid `_count asc` for rarest terms; consider Composite or separate workflows. |
+| Sub-aggregation metric mismatches report | Bucket missed document contributions or unsafe ordering | Check errors, ordering, and verify metrics via reference query/batch. |
 
-## 18. Checklist trước khi đưa aggregation vào dashboard
+## 18. Pre-Dashboard Aggregation Checklist
 
-**Mapping và phạm vi**
+**Mapping and Scope**
 
-- Field aggregate có kiểu keyword/numeric phù hợp?
-- Có cần filter tenant, status hoặc khoảng thời gian trước aggregation?
-- Field có nhiều giá trị không?
-- Có xử lý document thiếu field không?
+- Does the aggregated field have an appropriate `keyword`/numeric type?
+- Do you need tenant, status, or time-range filters before aggregating?
+- Is the field multi-valued?
+- Are documents missing the field handled?
 
-**Độ chính xác**
+**Accuracy**
 
-- Ordering có phù hợp với mục tiêu top bucket?
-- `size` có đủ cho số bucket cần hiển thị?
-- `shard_size` có đủ candidate theo phân bố shard?
-- Có đọc `doc_count_error_upper_bound` và `sum_other_doc_count`?
-- Có cần `show_term_doc_count_error`?
-- Có dùng `shard_min_doc_count` một cách thận trọng?
+- Does ordering match the top-bucket goal?
+- Is `size` sufficient for the number of buckets to display?
+- Does `shard_size` provide enough candidates for the shard distribution?
+- Are `doc_count_error_upper_bound` and `sum_other_doc_count` being read?
+- Is `show_term_doc_count_error` needed?
+- Is `shard_min_doc_count` used cautiously?
 
-**Hiệu năng**
+**Performance**
 
-- Cardinality của field là bao nhiêu?
-- Có quá nhiều bucket hoặc sub-aggregation lồng nhau?
-- Có nên dùng Composite thay cho size rất lớn?
-- Đã đo heap, latency, response size và circuit breaker?
+- What is the field's cardinality?
+- Are there too many buckets or nested sub-aggregations?
+- Should Composite be used instead of a huge `size`?
+- Have heap, latency, response size, and circuit breakers been measured?
 
-**Tính đúng nghiệp vụ**
+**Business Correctness**
 
-- Dashboard cần top N hay cần toàn bộ giá trị?
-- Count là số document, số tag assignment hay tổng quantity?
-- Có đang nhầm `sum_other_doc_count` với số document duy nhất bị bỏ qua?
-- Có xác minh kết quả với dữ liệu đối chứng?
+- Does the dashboard need top N or all values?
+- Is count measuring documents, tag assignments, or total quantity?
+- Is `sum_other_doc_count` being mistaken for omitted unique documents?
+- Have results been verified against baseline data?
 
-## 19. Bài tập thực hành và câu hỏi tự kiểm tra
+## 19. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Top category và brand
+### Exercise 1 — Top Categories and Brands
 
-Trong `products-terms-lab`:
+In `products-terms-lab`:
 
-1. Tạo Terms aggregation trên `category` và `brand`.
-2. Thử `size=2` và `size=5`.
-3. Ghi lại bucket và `sum_other_doc_count`.
-4. Giải thích vì sao `size` không phải số document được đọc.
+1. Create Terms aggregations on `category` and `brand`.
+2. Try `size=2` and `size=5`.
+3. Record buckets and `sum_other_doc_count`.
+4. Explain why `size` is not the number of documents read.
 
-### Bài tập 2 — Thử size và shard_size
+### Exercise 2 — Experimenting with size and shard_size
 
-Tạo index test nhiều shard và dữ liệu brand phân bố lệch:
+Create a multi-shard test index with skewed `brand` distribution:
 
-1. Chạy `size=5` với shard_size nhỏ.
-2. Bật `show_term_doc_count_error`.
-3. Tăng shard_size lên một mức lớn hơn.
-4. So sánh top bucket, count error, latency và response size.
-5. Ghi rõ dataset nào làm xuất hiện khác biệt.
+1. Run `size=5` with a small `shard_size`.
+2. Enable `show_term_doc_count_error`.
+3. Increase `shard_size` to a larger value.
+4. Compare top buckets, count errors, latency, and response size.
+5. Note which dataset characteristics produced the difference.
 
-### Bài tập 3 — min_doc_count và shard_min_doc_count
+### Exercise 3 — min_doc_count and shard_min_doc_count
 
-Tạo term xuất hiện một lần trên nhiều shard nhưng tổng count toàn cục lớn. Thử `min_doc_count` và `shard_min_doc_count` khác nhau. Giải thích vì sao shard_min_doc_count có thể loại term trước bước hợp nhất.
+Create a term appearing once across many shards with a large global count. Try different `min_doc_count` and `shard_min_doc_count` values. Explain why `shard_min_doc_count` can drop the term before the merge step.
 
-### Bài tập 4 — Sub-aggregation
+### Exercise 4 — Sub-Aggregations
 
-Tính average price và total stock theo category. So sánh kết quả với truy vấn đối chứng cho từng category. Phân tích ảnh hưởng nếu Terms aggregation có document count error.
+Compute average price and total stock by category. Compare results against reference queries per category. Analyze the impact if the Terms aggregation has document count errors.
 
-### Bài tập 5 — Multi-valued field
+### Exercise 5 — Multi-Valued Fields
 
-Aggregate theo `tags` và giải thích vì sao tổng `doc_count` của các bucket có thể vượt số document. So sánh `sum_other_doc_count` với số document duy nhất trong index.
+Aggregate on `tags` and explain why the sum of bucket `doc_count` values can exceed the document count. Compare `sum_other_doc_count` with the number of unique documents in the index.
 
-### Câu hỏi
+### Questions
 
-1. Terms aggregation tạo bucket từ field như thế nào?
-2. `size` khác `shard_size` ở giai đoạn nào?
-3. Vì sao shard_size lớn hơn có thể cải thiện count?
-4. `doc_count_error_upper_bound` bằng 0, số dương và -1 có ý nghĩa gì?
-5. `sum_other_doc_count` có phải số document duy nhất ngoài top N không?
-6. Khi nào count theo key ordering có thể chính xác?
-7. Vì sao `_count asc` không phù hợp để tìm top term hiếm trên nhiều shard?
-8. `min_doc_count` khác `shard_min_doc_count` thế nào?
-9. Vì sao field multi-valued làm tổng bucket count lớn hơn số document?
-10. Khi nào nên chọn Composite aggregation thay cho Terms aggregation?
+1. How does a Terms aggregation build buckets from a field?
+2. At which stage do `size` and `shard_size` differ?
+3. Why can a larger `shard_size` improve counts?
+4. What do `doc_count_error_upper_bound` values of `0`, positive integers, and `-1` mean?
+5. Is `sum_other_doc_count` the number of unique documents outside the top N?
+6. When can counts under key ordering be exact?
+7. Why is `_count asc` unsuitable for finding the rarest terms across multiple shards?
+8. How does `min_doc_count` differ from `shard_min_doc_count`?
+9. Why do multi-valued fields push total bucket counts above document counts?
+10. When should you choose Composite aggregation over Terms aggregation?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): `size`, `shard_size`, ordering, count error và các tùy chọn Terms.
-- [Aggregations](https://www.elastic.co/docs/explore-analyze/query-filter/aggregations): khái niệm bucket và metric aggregation.
-- [Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword): mapping field phục vụ exact match và aggregation.
-- [Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): duyệt bucket theo trang với `after_key`.
-- [Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): query, filter và aggregation trong Search request.
+- [Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): `size`, `shard_size`, ordering, count error, and Terms options.
+- [Aggregations](https://www.elastic.co/docs/explore-analyze/query-filter/aggregations): bucket and metric aggregation concepts.
+- [Keyword field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword): field mapping for exact match and aggregations.
+- [Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): paginating buckets with `after_key`.
+- [Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): queries, filters, and aggregations in Search requests.
 
-**Ghi nhớ:** Terms aggregation chọn top bucket từ các candidate do từng shard gửi về. `size` quyết định số bucket trả về; `shard_size` quyết định số candidate mỗi shard gửi lên coordinator. Hãy đọc `doc_count_error_upper_bound` để hiểu giới hạn sai số, `sum_other_doc_count` để biết lượng count nằm ngoài các bucket được trả về, và dùng `show_term_doc_count_error` khi cần sai số theo bucket. Chọn ordering phù hợp, giữ `shard_min_doc_count` thận trọng, tăng shard_size có đo lường và dùng Composite aggregation khi cần duyệt toàn bộ bucket. Đây là cách cân bằng độ chính xác, chi phí và yêu cầu báo cáo.
+**Takeaway:** Terms aggregations select top buckets from candidates returned by each shard. `size` determines how many buckets are returned; `shard_size` determines how many candidates each shard sends to the coordinator. Read `doc_count_error_upper_bound` to understand error bounds, `sum_other_doc_count` to see counts outside returned buckets, and enable `show_term_doc_count_error` when per-bucket errors are needed. Choose ordering carefully, keep `shard_min_doc_count` conservative, raise `shard_size` with measurement, and use Composite aggregation when you need to paginate through all buckets. This balances accuracy, cost, and reporting needs.

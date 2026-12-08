@@ -1,124 +1,124 @@
-# Mệnh đề, giá trị chân lý và các phép toán logic
+# Propositions, Truth Values, and Logical Operators
 
-Một chương trình có thể xử lý hàng triệu bản ghi, nhưng quyết định “cho phép hay từ chối” đôi khi chỉ xuất phát từ một biểu thức trả về **đúng** hoặc **sai**. Ví dụ, hệ thống chỉ cho phép tải tài liệu nếu người dùng đã đăng nhập, có quyền truy cập và tài liệu chưa bị khóa. Cách diễn đạt những điều kiện này một cách chính xác thuộc về **logic mệnh đề** — một nền tảng của khoa học máy tính.
+A program can process millions of records, yet an "allow or deny" decision sometimes comes down to a single expression returning **true** or **false**. For example, a system only allows downloading a document if the user is logged in, has access permissions, and the document is not locked. Expressing these conditions precisely belongs to **propositional logic** — a foundation of computer science.
 
-Trong chương **Logic và suy luận** của **COMPUTER_SCIENCE_FUNDAMENTALS**, ta sẽ học cách mô hình hóa phát biểu bằng các mệnh đề, xác định giá trị chân lý, kết hợp chúng bằng các phép toán logic và kiểm chứng phép suy luận. Kiến thức này hỗ trợ tư duy tính toán, thiết kế thuật toán, điều kiện trong chương trình, cấu trúc dữ liệu, mạch số và cả cách hệ điều hành, mạng, cơ sở dữ liệu xử lý những quyết định dựa trên trạng thái.
+In the **Logic and Reasoning** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, we will learn how to model statements using propositions, determine truth values, combine them with logical operators, and verify inferences. This knowledge supports computational thinking, algorithm design, conditionals in programs, data structures, digital circuits, and how operating systems, networks, and databases handle state-based decisions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài, bạn có thể:
+After completing this lesson, you can:
 
-1. Nhận biết một **mệnh đề** và phân biệt với câu hỏi, mệnh lệnh, câu chưa xác định biến và câu diễn đạt thiếu ngữ cảnh.
-2. Giải thích hai giá trị chân lý **đúng (True)** và **sai (False)** trong logic mệnh đề cổ điển.
-3. Lập bảng chân lý cho **phủ định (NOT), hội (AND), tuyển (OR), tuyển loại trừ (XOR), kéo theo (IMPLIES)** và **tương đương hai chiều (IFF)**.
-4. Tính giá trị của biểu thức logic ghép, dùng dấu ngoặc và các phép biến đổi tương đương để tránh hiểu sai.
-5. Phân biệt **hằng đúng**, **mâu thuẫn**, **có thể thỏa mãn** và **tương đương logic**.
-6. Kiểm tra suy luận hợp lệ bằng quy tắc và phản ví dụ.
-7. Chuyển quy tắc nghiệp vụ thành điều kiện trong chương trình, nhận diện lỗi thường gặp khi dùng Boolean, SQL và dữ liệu chưa biết.
+1. Recognize a **proposition** and distinguish it from questions, commands, sentences with undetermined variables, and statements lacking context.
+2. Explain the two truth values **True** and **False** in classical propositional logic.
+3. Construct truth tables for **negation (NOT), conjunction (AND), disjunction (OR), exclusive disjunction (XOR), implication (IMPLIES)**, and **biconditional (IFF)**.
+4. Evaluate compound logical expressions, using parentheses and equivalence transformations to avoid misinterpretation.
+5. Distinguish between a **tautology**, **contradiction**, **satisfiable** formula, and **logical equivalence**.
+6. Verify valid inference using rules and counterexamples.
+7. Translate business rules into program conditionals, and identify common pitfalls when using Booleans, SQL, and unknown data.
 
-## 2. Mệnh đề là gì?
+## 2. What Is a Proposition?
 
-### 2.1. Định nghĩa
+### 2.1. Definition
 
-**Mệnh đề (proposition)** là một phát biểu có thể được xác định là **đúng hoặc sai** trong một cách diễn giải đã xác định. Trong **logic mệnh đề cổ điển**, mỗi mệnh đề nhận đúng một trong hai giá trị chân lý và không nhận cả hai đồng thời.
+A **proposition** is a declarative statement that can be determined to be **true or false** under a specified interpretation. In **classical propositional logic**, each proposition takes exactly one of two truth values and never both simultaneously.
 
-Ví dụ:
+Examples:
 
-- “2 + 3 = 5” là mệnh đề **đúng**.
-- “7 là số chẵn” là mệnh đề **sai**.
-- “Có một số nguyên tố lớn hơn 10” là mệnh đề **đúng**.
-- “Máy chủ A đang hoạt động vào lúc 09:00 ngày 1/1/2026 theo giờ UTC” là mệnh đề: có thể đối chiếu trạng thái tại thời điểm đã nêu.
+- "2 + 3 = 5" is a **true** proposition.
+- "7 is an even number" is a **false** proposition.
+- "There exists a prime number greater than 10" is a **true** proposition.
+- "Server A is running at 09:00 UTC on January 1, 2026" is a proposition: its status at the stated time can be checked.
 
-Một mệnh đề **không nhất thiết đã biết giá trị chân lý** đối với người quan sát. Chẳng hạn, nếu chưa đọc log máy chủ, ta có thể chưa biết phát biểu về trạng thái máy chủ là đúng hay sai. Việc **chưa có thông tin** về giá trị không làm phát biểu mất tính chất mệnh đề khi ngữ cảnh và cách xác định giá trị đã rõ.
+A proposition **does not necessarily have its truth value already known** to the observer. For instance, without reading server logs, we might not yet know whether a statement about the server's status is true or false. **Lacking information** about its value does not strip a statement of its propositional nature when the context and the method of determination are clear.
 
-### 2.2. Những câu chưa phải mệnh đề xác định
+### 2.2. Sentences That Are Not Yet Definite Propositions
 
-| Câu | Có phải mệnh đề xác định chưa? | Vì sao? |
+| Sentence | Is it a definite proposition yet? | Why? |
 | --- | --- | --- |
-| “4 > 2” | **Có** | Có giá trị đúng rõ ràng |
-| “11 là số chẵn” | **Có** | Có giá trị sai rõ ràng |
-| “Bạn đã đăng nhập chưa?” | **Không** | Là câu hỏi |
-| “Hãy khởi động máy chủ!” | **Không** | Là mệnh lệnh |
-| “x > 10” | **Chưa** | Là vị từ/câu mở; chưa biết x |
-| “Ngày mai sẽ mưa” | **Cần ngữ cảnh** | Cần nơi chốn và ngày phát biểu để xác định nội dung |
-| “Phần mềm này tốt” | **Chưa đủ đặc tả** | “Tốt” cần tiêu chí hoặc cách diễn giải cụ thể |
+| "4 > 2" | **Yes** | Has a clear true value |
+| "11 is an even number" | **Yes** | Has a clear false value |
+| "Have you logged in yet?" | **No** | It is a question |
+| "Restart the server!" | **No** | It is a command |
+| "x > 10" | **Not yet** | It is a predicate/open sentence; x is unknown |
+| "It will rain tomorrow" | **Needs context** | Needs location and date of utterance to determine content |
+| "This software is good" | **Underspecified** | "Good" requires specific criteria or interpretation |
 
-Nếu thay **x = 12**, câu mở **x > 10** trở thành mệnh đề đúng; nếu thay **x = 7**, trở thành mệnh đề sai. Cách khác là dùng lượng từ như “với mọi x” hoặc “tồn tại x”, nhưng đó thuộc phạm vi **logic vị từ** sẽ được phân biệt ở phần sau.
+If we substitute **x = 12**, the open sentence **x > 10** becomes a true proposition; if we substitute **x = 7**, it becomes a false proposition. Another way is to use quantifiers such as "for all x" or "there exists x", but that belongs to **predicate logic**, which will be distinguished in a later section.
 
-Phát biểu có chứa thời gian không phải tự động là “không phải mệnh đề”: khi đối tượng, thời điểm và cách kiểm chứng được xác định, nó có thể có giá trị chân lý.
+A statement involving time is not automatically "not a proposition": once the subject, point in time, and verification method are specified, it can have a truth value.
 
-### 2.3. Ký hiệu mệnh đề
+### 2.3. Propositional Symbols
 
-Ta thường dùng các chữ cái **p, q, r** để biểu diễn những phát biểu:
+We often use the letters **p, q, r** to represent statements:
 
-- **p:** “Người dùng đã đăng nhập.”
-- **q:** “Người dùng có quyền chỉnh sửa.”
-- **r:** “Tài liệu đang bị khóa.”
+- **p:** "The user is logged in."
+- **q:** "The user has edit permission."
+- **r:** "The document is locked."
 
-Khi đó, thay vì lặp lại những câu dài, ta viết các biểu thức như:
+Then, instead of repeating long sentences, we write expressions such as:
 
 \[
 p\land q\land\neg r
 \]
 
-Biểu thức này đọc là: **đã đăng nhập VÀ có quyền chỉnh sửa VÀ tài liệu KHÔNG bị khóa**.
+This expression reads: **logged in AND has edit permission AND the document is NOT locked**.
 
-Điều quan trọng là giữ **một ý nghĩa nhất quán cho mỗi ký hiệu** trong toàn bộ bài toán. Nếu lúc đầu p có nghĩa “đã đăng nhập” nhưng giữa bài lại dùng p cho “có quyền”, mọi suy luận phía sau có thể sai dù thao tác ký hiệu đúng.
+It is important to maintain **a consistent meaning for each symbol** throughout the problem. If p initially means "logged in" but midway through the problem p is used for "has permission", all subsequent reasoning can fail even if symbolic manipulation is correct.
 
-## 3. Giá trị chân lý và bảng chân lý
+## 3. Truth Values and Truth Tables
 
-### 3.1. Hai giá trị cơ bản
+### 3.1. Two Basic Values
 
-Ký hiệu thông dụng:
+Common notation:
 
-| Giá trị | Tiếng Anh | Ký hiệu phổ biến | Biểu diễn thường gặp trong chương trình |
+| Value | English | Common Symbols | Typical Representation in Programs |
 | --- | --- | --- | --- |
-| Đúng | True | **T**, **1** | **True** hoặc **true** |
-| Sai | False | **F**, **0** | **False** hoặc **false** |
+| True | True | **T**, **1** | **True** or **true** |
+| False | False | **F**, **0** | **False** or **false** |
 
-Trong logic mệnh đề, **1 và 0 là ký hiệu cho giá trị chân lý**. Trong ngôn ngữ lập trình, phép chuyển đổi giữa số và kiểu Boolean tùy theo ngôn ngữ; không nên giả định chúng là cùng một kiểu dữ liệu.
+In propositional logic, **1 and 0 are symbols for truth values**. In programming languages, conversions between numbers and Boolean types depend on the language; one should not assume they are the same data type.
 
-### 3.2. Bảng chân lý là gì?
+### 3.2. What Is a Truth Table?
 
-**Bảng chân lý (truth table)** liệt kê mọi cách gán giá trị cho các mệnh đề đầu vào và kết quả của biểu thức ở từng cách gán đó.
+A **truth table** lists every possible assignment of values to input propositions and the resulting value of the expression under each assignment.
 
-Với một biến p có **2** trường hợp. Với hai biến p, q có **4** trường hợp. Tổng quát, với **n** biến mệnh đề độc lập, có:
+With one variable p, there are **2** cases. With two variables p, q, there are **4** cases. In general, with **n** independent propositional variables, there are:
 
 \[
 2^n
 \]
 
-cách gán giá trị chân lý.
+truth value assignments.
 
-Ví dụ: 3 biến p, q, r tạo **8** hàng; 10 biến tạo **1.024** hàng; 20 biến tạo **1.048.576** hàng. Chính vì số hàng tăng theo hàm mũ mà lập bảng đầy đủ nhanh chóng trở nên tốn kém khi số biến lớn.
+For example: 3 variables p, q, r produce **8** rows; 10 variables produce **1,024** rows; 20 variables produce **1,048,576** rows. Precisely because the number of rows grows exponentially, constructing a full table quickly becomes expensive when the number of variables is large.
 
-Bảng chân lý phù hợp để học cách suy luận và kiểm tra biểu thức nhỏ; với công thức lớn, có thể cần biến đổi đại số hoặc công cụ giải bài toán thỏa mãn logic.
+Truth tables are well suited for learning how to reason and checking small expressions; for large formulas, algebraic transformations or logic satisfiability solvers may be needed.
 
-## 4. Phép phủ định NOT — \(\neg p\)
+## 4. Negation NOT — \(\neg p\)
 
-**Phủ định** đổi giá trị đúng thành sai và sai thành đúng:
+**Negation** flips true to false and false to true:
 
 | p | \(\neg p\) |
 | --- | --- |
 | T | F |
 | F | T |
 
-Nếu p là “Tài khoản đã được xác thực”, thì \(\neg p\) là “Tài khoản chưa được xác thực”.
+If p is "The account has been verified", then \(\neg p\) is "The account has not been verified".
 
-Trong Python, phủ định Boolean được viết bằng **not**:
+In Python, Boolean negation is written with **not**:
 
 ~~~python
 da_xac_thuc = False
 print(not da_xac_thuc)  # True
 ~~~
 
-Chú ý sự khác biệt giữa **phủ định một mệnh đề** và **phát biểu một mệnh đề khác**. Ví dụ, “Người dùng không phải quản trị viên” là phủ định của “Người dùng là quản trị viên”; còn “Người dùng là khách” không nhất thiết tương đương với phủ định đó, vì có thể tồn tại vai trò nhân viên, biên tập viên hoặc chủ sở hữu.
+Note the difference between **negating a proposition** and **stating a different proposition**. For example, "The user is not an administrator" is the negation of "The user is an administrator"; whereas "The user is a guest" is not necessarily equivalent to that negation, because there may be staff, editor, or owner roles.
 
-Đôi khi phát biểu “không cao” không tương đương với “thấp” vì còn mức “trung bình”. Vì vậy phải xác định miền giá trị trước khi thay một phủ định bằng cách gọi tên một trạng thái khác.
+Sometimes the statement "not tall" is not equivalent to "short" because there is also "medium". Therefore, the value domain must be specified before replacing a negation by naming another state.
 
-## 5. Phép hội AND — \(p\land q\)
+## 5. Conjunction AND — \(p\land q\)
 
-**AND** đúng khi **cả hai** mệnh đề đầu vào đều đúng.
+**AND** is true when **both** input propositions are true.
 
 | p | q | \(p\land q\) |
 | --- | --- | --- |
@@ -127,13 +127,13 @@ Chú ý sự khác biệt giữa **phủ định một mệnh đề** và **phá
 | F | T | F |
 | F | F | F |
 
-Ví dụ:
+Example:
 
-- **p:** Người dùng đã đăng nhập.
-- **q:** Người dùng đã đồng ý điều khoản.
-- **p ∧ q:** Chỉ tiếp tục khi cả hai điều kiện được đáp ứng.
+- **p:** The user is logged in.
+- **q:** The user has agreed to the terms.
+- **p ∧ q:** Proceed only when both conditions are met.
 
-Trong Python:
+In Python:
 
 ~~~python
 da_dang_nhap = True
@@ -143,13 +143,13 @@ co_the_tiep_tuc = da_dang_nhap and da_dong_y
 print(co_the_tiep_tuc)  # False
 ~~~
 
-Nếu yêu cầu quy định ba điều kiện bắt buộc, ta nối cả ba bằng AND. Chỉ cần **một** điều kiện sai, cả biểu thức AND sai.
+If a requirement specifies three mandatory conditions, we connect all three with AND. If even **one** condition is false, the entire AND expression is false.
 
-Ở mức điện tử số, **cổng AND** nhận các tín hiệu bit đầu vào và tạo đầu ra 1 chỉ khi các bit cần thiết đều bằng 1. Đây là một cầu nối trực tiếp giữa phép toán logic và phần cứng.
+At the digital electronics level, an **AND gate** takes input bit signals and produces output 1 only when all required bits are 1. This is a direct bridge between logical operations and hardware.
 
-## 6. Phép tuyển OR — \(p\lor q\)
+## 6. Disjunction OR — \(p\lor q\)
 
-**OR** trong logic mệnh đề cổ điển là **OR bao hàm** (*inclusive OR*): kết quả đúng khi **ít nhất một** mệnh đề đúng, kể cả khi **cả hai** cùng đúng.
+**OR** in classical propositional logic is **inclusive OR**: the result is true when **at least one** proposition is true, including when **both** are true.
 
 | p | q | \(p\lor q\) |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ Nếu yêu cầu quy định ba điều kiện bắt buộc, ta nối cả ba b�
 | F | T | T |
 | F | F | F |
 
-Ví dụ, người dùng được phép xem báo cáo nếu là **chủ sở hữu hoặc quản trị viên**. Một người có cả hai vai trò vẫn có quyền.
+For example, a user is allowed to view a report if they are the **owner or administrator**. Someone holding both roles still has permission.
 
 ~~~python
 la_chu_so_huu = True
@@ -168,21 +168,21 @@ co_quyen_xem = la_chu_so_huu or la_quan_tri_vien
 print(co_quyen_xem)  # True
 ~~~
 
-### 6.1. Tại sao phải hỏi “hoặc” bao hàm hay loại trừ?
+### 6.1. Why Ask Whether "Or" Is Inclusive or Exclusive?
 
-Trong tiếng Việt, “Bạn có thể chọn A hoặc B” đôi khi mang ý **chỉ chọn một**. Nhưng ký hiệu \(\lor\) cho phép **cả hai**. Khi đặc tả viết “chọn một trong hai”, cần xác định có chấp nhận hai lựa chọn cùng lúc hay không.
+In everyday language, "You can choose A or B" sometimes means **choose only one**. However, the symbol \(\lor\) allows **both**. When a specification states "choose one of the two", it is necessary to determine whether selecting both options at the same time is accepted.
 
-Cách diễn đạt rõ:
+Clear phrasings:
 
-- “**Ít nhất một** trong A và B” tương ứng OR bao hàm.
-- “**Đúng một** trong A và B” tương ứng XOR.
-- “**Không quá một** trong A và B” tương ứng phủ định của AND: \(\neg(p\land q)\).
+- "**At least one** of A and B" corresponds to inclusive OR.
+- "**Exactly one** of A and B" corresponds to XOR.
+- "**At most one** of A and B" corresponds to the negation of AND: \(\neg(p\land q)\).
 
-Ba quy tắc này dẫn đến ba tập kết quả khác nhau.
+These three rules lead to three different sets of results.
 
-## 7. Phép tuyển loại trừ XOR — \(p\oplus q\)
+## 7. Exclusive Disjunction XOR — \(p\oplus q\)
 
-**XOR** (*exclusive OR*) đúng khi **đúng một** trong hai mệnh đề đúng, và sai khi chúng giống nhau.
+**XOR** (*exclusive OR*) is true when **exactly one** of the two propositions is true, and false when they have the same value.
 
 | p | q | \(p\oplus q\) |
 | --- | --- | --- |
@@ -191,21 +191,21 @@ Ba quy tắc này dẫn đến ba tập kết quả khác nhau.
 | F | T | T |
 | F | F | F |
 
-Ví dụ: một cấu hình bắt buộc chọn **chính xác một** trong hai chế độ: “thủ công” hoặc “tự động”.
+Example: a configuration requires selecting **exactly one** of two modes: "manual" or "automatic".
 
-Có thể viết XOR bằng những phép cơ bản:
+XOR can be written using basic operations:
 
 \[
 p\oplus q\equiv (p\lor q)\land\neg(p\land q).
 \]
 
-Một cách tương đương khác:
+Another equivalent form:
 
 \[
 p\oplus q\equiv(p\land\neg q)\lor(\neg p\land q).
 \]
 
-Trong Python, với **hai giá trị Boolean**, toán tử **!=** kiểm tra chúng khác nhau; toán tử **^** cũng thực hiện XOR trên Boolean:
+In Python, for **two Boolean values**, the **!=** operator checks whether they differ; the **^** operator also performs XOR on Booleans:
 
 ~~~python
 che_do_thu_cong = True
@@ -217,13 +217,13 @@ print(dung_mot_che_do)  # True
 print(che_do_thu_cong ^ che_do_tu_dong)  # True
 ~~~
 
-Dấu **^** cũng được sử dụng cho phép XOR **theo bit** trên số nguyên. Vì vậy nên phân biệt toán tử theo kiểu dữ liệu và ngữ nghĩa ngôn ngữ lập trình. Cần ba lựa chọn trở lên và yêu cầu “đúng một” thì không thể chỉ ghép XOR bừa: phép XOR liên tiếp cho biết **số lượng điều kiện đúng là lẻ**, không bảo đảm **đúng một**.
+The **^** symbol is also used for **bitwise** XOR on integers. Therefore, one should distinguish operators by data type and programming language semantics. When three or more options are involved and the requirement is "exactly one", you cannot simply chain XOR indiscriminately: chained XOR indicates that **an odd number of conditions are true**, not **exactly one**.
 
-## 8. Phép kéo theo — \(p\rightarrow q\)
+## 8. Implication — \(p\rightarrow q\)
 
-Phép kéo theo được đọc là **“nếu p thì q”**.
+Implication is read as **"if p then q"**.
 
-Bảng chân lý:
+Truth table:
 
 | p | q | \(p\rightarrow q\) |
 | --- | --- | --- |
@@ -232,65 +232,65 @@ Bảng chân lý:
 | F | T | T |
 | F | F | T |
 
-Phép kéo theo chỉ **sai** khi p đúng nhưng q sai.
+Implication is **false** only when p is true and q is false.
 
-### 8.1. Ví dụ: điều kiện cấp quyền
+### 8.1. Example: Permission Condition
 
-Đặt:
+Let:
 
-- p: “Người dùng được phép chỉnh sửa.”
-- q: “Người dùng đã xác thực.”
+- p: "The user is allowed to edit."
+- q: "The user is authenticated."
 
-Quy tắc **p → q** có nghĩa: **nếu đã được phép chỉnh sửa thì phải được xác thực**.
+The rule **p → q** means: **if allowed to edit, then must be authenticated**.
 
-- Có quyền và đã xác thực: không vi phạm quy tắc.
-- Có quyền nhưng chưa xác thực: **vi phạm quy tắc**.
-- Không có quyền và đã xác thực: không vi phạm.
-- Không có quyền và chưa xác thực: không vi phạm.
+- Has permission and authenticated: does not violate the rule.
+- Has permission but not authenticated: **violates the rule**.
+- Does not have permission and authenticated: does not violate.
+- Does not have permission and not authenticated: does not violate.
 
-Quy tắc **không nói rằng** mọi người đã xác thực đều phải có quyền chỉnh sửa. Đó sẽ là chiều ngược lại, \(q\rightarrow p\), và thường không đúng trong hệ thống phân quyền.
+The rule **does not say** that every authenticated person must have edit permission. That would be the converse direction, \(q\rightarrow p\), which is usually false in an authorization system.
 
-### 8.2. Tại sao tiền đề sai thì kéo theo đúng?
+### 8.2. Why Is Implication True When the Antecedent Is False?
 
-Ví dụ “Nếu số là bội của 4 thì số là số chẵn”. Phát biểu là đúng dù ta xét số **3**: số 3 không phải bội của 4 nên không thể là phản ví dụ cho quy tắc này.
+For example, "If a number is a multiple of 4, then it is even." The statement is true even when we consider the number **3**: 3 is not a multiple of 4, so it cannot be a counterexample to this rule.
 
-Đây gọi là **đúng rỗng** (*vacuous truth*) của phép kéo theo trong logic cổ điển. Nó khác với cảm giác hội thoại rằng “nếu... thì...” phải mô tả một mối quan hệ nhân quả hoặc một lời hứa được thực hiện.
+This is called **vacuous truth** of implication in classical logic. It differs from the conversational intuition that "if... then..." must describe a causal relationship or a fulfilled promise.
 
-Điều này cũng giúp phân biệt:
+This also helps distinguish:
 
-- **p → q**: quy tắc hình thức giữa hai giá trị chân lý.
-- **“p gây ra q”**: phát biểu nhân quả, cần bằng chứng về can thiệp và cơ chế; không suy ra chỉ từ bảng chân lý.
+- **p → q**: a formal rule between two truth values.
+- **"p causes q"**: a causal statement, requiring evidence of intervention and mechanism; it cannot be inferred from a truth table alone.
 
-### 8.3. Điều kiện đủ và điều kiện cần
+### 8.3. Sufficient Condition and Necessary Condition
 
-Trong \(p\rightarrow q\):
+In \(p\rightarrow q\):
 
-- **p là điều kiện đủ cho q** trong phạm vi quy tắc đã nêu: mỗi khi p đúng thì q phải đúng.
-- **q là điều kiện cần cho p**: nếu q sai thì p không thể đúng mà vẫn thỏa quy tắc.
+- **p is a sufficient condition for q** within the scope of the stated rule: whenever p is true, q must be true.
+- **q is a necessary condition for p**: if q is false, p cannot be true while still satisfying the rule.
 
-Ví dụ “Được vào phòng máy thì phải có thẻ hợp lệ”:
+Example: "To enter the server room, one must have a valid badge":
 
-- “Được vào phòng máy” **đủ để suy ra** “có thẻ hợp lệ”.
-- “Có thẻ hợp lệ” **là cần thiết** nhưng chưa chắc **đủ** để được vào; người dùng có thể vẫn thiếu quyền.
+- "Entering the server room" **suffices to imply** "having a valid badge".
+- "Having a valid badge" **is necessary** but not necessarily **sufficient** to enter; the user might still lack authorization.
 
-Hai cách nói dễ nhầm:
+Two easily confused phrasings:
 
-- “**Nếu A thì B**” là \(A\rightarrow B\).
-- “**A chỉ khi B**” cũng là \(A\rightarrow B\).
-- “**A nếu B**” là \(B\rightarrow A\), nếu “nếu” được dùng đúng nghĩa điều kiện.
-- “**A khi và chỉ khi B**” là \(A\leftrightarrow B\).
+- "**If A then B**" is \(A\rightarrow B\).
+- "**A only if B**" is also \(A\rightarrow B\).
+- "**A if B**" is \(B\rightarrow A\), when "if" is used strictly in the conditional sense.
+- "**A if and only if B**" is \(A\leftrightarrow B\).
 
-Trong mô tả nghiệp vụ, nên chuyển về điều kiện rõ ràng và xác minh ý định của người yêu cầu, vì ngôn ngữ tự nhiên có thể mơ hồ.
+In business descriptions, it is good practice to convert statements into explicit conditions and verify the stakeholder's intent, because natural language can be ambiguous.
 
-### 8.4. Biểu thức tương đương
+### 8.4. Equivalent Expression
 
-Một phép kéo theo có thể viết chỉ bằng NOT và OR:
+An implication can be written using only NOT and OR:
 
 \[
 p\rightarrow q\equiv\neg p\lor q.
 \]
 
-Bảng kiểm tra:
+Verification table:
 
 | p | q | \(p\rightarrow q\) | \(\neg p\lor q\) |
 | --- | --- | --- | --- |
@@ -299,13 +299,13 @@ Bảng kiểm tra:
 | F | T | T | T |
 | F | F | T | T |
 
-Bảng có các cột kết quả hoàn toàn giống nhau, nên hai biểu thức **tương đương logic**.
+The table has completely identical result columns, so the two expressions are **logically equivalent**.
 
-Đây là **phép kéo theo vật chất** (*material implication*) của logic cổ điển. Nó không mô tả mọi sắc thái của câu điều kiện trong giao tiếp đời thường.
+This is **material implication** in classical logic. It does not capture every nuance of conditional sentences in everyday communication.
 
-## 9. Phép tương đương hai chiều — \(p\leftrightarrow q\)
+## 9. Biconditional — \(p\leftrightarrow q\)
 
-**Biconditional**, hay **IFF** (*if and only if*), đúng khi hai mệnh đề **cùng giá trị chân lý**.
+**Biconditional**, or **IFF** (*if and only if*), is true when both propositions have **the same truth value**.
 
 | p | q | \(p\leftrightarrow q\) |
 | --- | --- | --- |
@@ -314,25 +314,25 @@ Bảng có các cột kết quả hoàn toàn giống nhau, nên hai biểu th�
 | F | T | F |
 | F | F | T |
 
-Định nghĩa:
+Definition:
 
 \[
 p\leftrightarrow q\equiv(p\rightarrow q)\land(q\rightarrow p).
 \]
 
-Đồng thời:
+Also:
 
 \[
 p\leftrightarrow q\equiv(p\land q)\lor(\neg p\land\neg q).
 \]
 
-Ví dụ: “Một số nguyên n được xem là **chẵn khi và chỉ khi** n chia hết cho 2.” Ở đây hai chiều đều đúng theo định nghĩa số chẵn.
+Example: "An integer n is considered **even if and only if** n is divisible by 2." Here both directions are true by the definition of an even number.
 
-Trong đặc tả hệ thống, phát biểu “Trạng thái **ACTIVE** khi và chỉ khi hợp đồng còn hiệu lực” là một cam kết mạnh: không chỉ hợp đồng còn hiệu lực thì ACTIVE, mà bất cứ khi nào ACTIVE cũng phải có hợp đồng còn hiệu lực. Nếu dữ liệu có trạng thái “tạm khóa”, “chờ đồng bộ” hoặc “đang xác minh”, cam kết này có thể quá mạnh.
+In system specifications, the statement "Status is **ACTIVE** if and only if the contract is still valid" is a strong commitment: not only does a valid contract imply ACTIVE, but whenever status is ACTIVE, the contract must be valid. If the data has states such as "suspended", "pending sync", or "verifying", this commitment may be too strong.
 
-## 10. Bảng chân lý tổng hợp
+## 10. Combined Truth Table
 
-Đây là bảng đối chiếu các phép toán hai đầu vào đã học:
+Here is a reference table of the two-input operators covered:
 
 | p | q | \(\neg p\) | \(p\land q\) | \(p\lor q\) | \(p\oplus q\) | \(p\rightarrow q\) | \(p\leftrightarrow q\) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -341,96 +341,96 @@ Trong đặc tả hệ thống, phát biểu “Trạng thái **ACTIVE** khi và
 | F | T | T | F | T | T | T | F |
 | F | F | T | F | F | F | T | T |
 
-Để ghi nhớ:
+To remember:
 
-- **NOT**: đảo đúng/sai.
-- **AND**: tất cả điều kiện đều đúng.
-- **OR**: có ít nhất một điều kiện đúng.
-- **XOR**: đúng một điều kiện đúng (với hai đầu vào).
-- **IMPLIES**: chỉ sai khi tiền đề đúng, kết luận sai.
-- **IFF**: hai phía cùng đúng hoặc cùng sai.
+- **NOT**: flips true/false.
+- **AND**: all conditions are true.
+- **OR**: at least one condition is true.
+- **XOR**: exactly one condition is true (for two inputs).
+- **IMPLIES**: false only when antecedent is true and consequent is false.
+- **IFF**: both sides are true or both are false.
 
-### 10.1. Cách tính một biểu thức ghép
+### 10.1. How to Evaluate a Compound Expression
 
-Xét biểu thức:
+Consider the expression:
 
 \[
 F=(p\land q)\lor\neg r.
 \]
 
-Với \(p=T,\ q=F,\ r=F\):
+With \(p=T,\ q=F,\ r=F\):
 
 1. \(p\land q=T\land F=F\).
 2. \(\neg r=\neg F=T\).
 3. \(F=F\lor T=T\).
 
-Một ví dụ khác:
+Another example:
 
 \[
 G=(p\lor q)\land(\neg p\lor r).
 \]
 
-Với \(p=T,\ q=F,\ r=F\):
+With \(p=T,\ q=F,\ r=F\):
 
 1. \(p\lor q=T\).
-2. \(\neg p=F\), nên \(\neg p\lor r=F\).
+2. \(\neg p=F\), so \(\neg p\lor r=F\).
 3. \(G=T\land F=F\).
 
-Việc tính từng biểu thức con giúp tránh sai sót khi công thức dài.
+Evaluating subexpressions step by step helps avoid mistakes when formulas are long.
 
-### 10.2. Thứ tự ưu tiên
+### 10.2. Operator Precedence
 
-Trong tài liệu logic cơ bản, một quy ước phổ biến là NOT trước AND, rồi OR, kéo theo và cuối cùng tương đương hai chiều. Tuy nhiên, **quy ước và thứ tự toán tử có thể khác nhau giữa tài liệu và ngôn ngữ lập trình**; XOR cũng không có thứ tự ưu tiên thống nhất giữa các hệ ký hiệu.
+In introductory logic texts, a common convention is NOT before AND, then OR, implication, and finally biconditional. However, **conventions and operator precedence can differ across texts and programming languages**; XOR also has no universal precedence across notation systems.
 
-**Hãy dùng dấu ngoặc để biểu đạt đúng ý**, ví dụ:
+**Use parentheses to express your exact intent**, for example:
 
 \[
-p\lor(q\land r)\quad\text{khác với}\quad(p\lor q)\land r.
+p\lor(q\land r)\quad\text{differs from}\quad(p\lor q)\land r.
 \]
 
-Tại \(p=T,\ q=F,\ r=F\), biểu thức thứ nhất đúng nhưng biểu thức thứ hai sai.
+At \(p=T,\ q=F,\ r=F\), the first expression is true while the second is false.
 
-Trong Python, riêng các toán tử logic Boolean thường dùng có thứ tự **not → and → or**. Các phép so sánh, toán tử bit và cú pháp khác có quy tắc riêng, nên dấu ngoặc vẫn giúp mã dễ đọc và giảm lỗi.
+In Python, among commonly used Boolean logical operators, the precedence order is **not → and → or**. Comparison operators, bitwise operators, and other syntax have their own rules, so parentheses still make code easier to read and reduce bugs.
 
-## 11. Tương đương logic và các luật biến đổi
+## 11. Logical Equivalence and Transformation Laws
 
-Hai công thức **tương đương logic** khi **cho cùng giá trị chân lý với mọi phép gán** các biến liên quan.
+Two formulas are **logically equivalent** when they **yield the same truth value for every assignment** of the variables involved.
 
-Ký hiệu:
+Notation:
 
 \[
 A\equiv B.
 \]
 
-Điều này **mạnh hơn** việc chúng cùng đúng trong một tình huống cụ thể. Nếu tìm được **một phép gán** khiến A và B khác nhau, ta đã chứng minh chúng **không tương đương**.
+This is **stronger** than them both being true in one specific situation. If we find **a single assignment** where A and B differ, we have proven they are **not equivalent**.
 
-### 11.1. Những luật quan trọng
+### 11.1. Important Laws
 
-| Tên luật | Công thức |
+| Law Name | Formula |
 | --- | --- |
-| Phủ định kép | \(\neg(\neg p)\equiv p\) |
-| Giao hoán AND | \(p\land q\equiv q\land p\) |
-| Giao hoán OR | \(p\lor q\equiv q\lor p\) |
-| Kết hợp AND | \((p\land q)\land r\equiv p\land(q\land r)\) |
-| Kết hợp OR | \((p\lor q)\lor r\equiv p\lor(q\lor r)\) |
-| Phân phối AND | \(p\land(q\lor r)\equiv(p\land q)\lor(p\land r)\) |
-| Phân phối OR | \(p\lor(q\land r)\equiv(p\lor q)\land(p\lor r)\) |
-| Lũy đẳng AND | \(p\land p\equiv p\) |
-| Lũy đẳng OR | \(p\lor p\equiv p\) |
-| Hấp thụ AND | \(p\land(p\lor q)\equiv p\) |
-| Hấp thụ OR | \(p\lor(p\land q)\equiv p\) |
-| Đơn vị AND | \(p\land T\equiv p\) |
-| Đơn vị OR | \(p\lor F\equiv p\) |
-| Phần tử triệt tiêu AND | \(p\land F\equiv F\) |
-| Phần tử triệt tiêu OR | \(p\lor T\equiv T\) |
-| Loại trừ mâu thuẫn | \(p\land\neg p\equiv F\) |
-| Bài trung | \(p\lor\neg p\equiv T\) |
+| Double negation | \(\neg(\neg p)\equiv p\) |
+| Commutativity of AND | \(p\land q\equiv q\land p\) |
+| Commutativity of OR | \(p\lor q\equiv q\lor p\) |
+| Associativity of AND | \((p\land q)\land r\equiv p\land(q\land r)\) |
+| Associativity of OR | \((p\lor q)\lor r\equiv p\lor(q\lor r)\) |
+| Distributivity of AND | \(p\land(q\lor r)\equiv(p\land q)\lor(p\land r)\) |
+| Distributivity of OR | \(p\lor(q\land r)\equiv(p\lor q)\land(p\lor r)\) |
+| Idempotence of AND | \(p\land p\equiv p\) |
+| Idempotence of OR | \(p\lor p\equiv p\) |
+| Absorption of AND | \(p\land(p\lor q)\equiv p\) |
+| Absorption of OR | \(p\lor(p\land q)\equiv p\) |
+| Identity of AND | \(p\land T\equiv p\) |
+| Identity of OR | \(p\lor F\equiv p\) |
+| Domination (annihilation) of AND | \(p\land F\equiv F\) |
+| Domination (annihilation) of OR | \(p\lor T\equiv T\) |
+| Negation (contradiction) | \(p\land\neg p\equiv F\) |
+| Excluded middle | \(p\lor\neg p\equiv T\) |
 
-Các luật này thuộc logic Boolean **hai giá trị**. Không nên áp dụng máy móc cho dữ liệu **NULL** trong SQL hoặc một ngôn ngữ có quy tắc đánh giá khác, nếu chưa kiểm tra ngữ nghĩa.
+These laws belong to **two-valued** Boolean logic. They should not be applied mechanically to **NULL** data in SQL or to a language with different evaluation rules without checking the semantics.
 
-### 11.2. Hai luật De Morgan
+### 11.2. De Morgan's Two Laws
 
-Một cặp luật đặc biệt hữu ích khi phủ định điều kiện phức hợp:
+A pair of laws especially useful when negating compound conditions:
 
 \[
 \neg(p\land q)\equiv\neg p\lor\neg q.
@@ -440,24 +440,24 @@ Một cặp luật đặc biệt hữu ích khi phủ định điều kiện ph�
 \neg(p\lor q)\equiv\neg p\land\neg q.
 \]
 
-Diễn giải:
+Interpretation:
 
-- “**Không phải cả A và B đều đúng**” tương đương “**A sai hoặc B sai**”.
-- “**Không có A hoặc B nào đúng**” tương đương “**A sai và B sai**”.
+- "**Not both A and B are true**" is equivalent to "**A is false or B is false**".
+- "**Neither A nor B is true**" is equivalent to "**A is false and B is false**".
 
-Ví dụ: yêu cầu **không cho phép** khi người dùng *chưa đăng nhập* hoặc *không có quyền*:
+Example: a requirement to **deny access** when the user is *not logged in* or *lacks permission*:
 
 \[
-\neg(\text{đã đăng nhập}\land\text{có quyền})
+\neg(\text{logged in}\land\text{has permission})
 \equiv
-\neg\text{đã đăng nhập}\lor\neg\text{có quyền}.
+\neg\text{logged in}\lor\neg\text{has permission}.
 \]
 
-Nếu viết sai thành “chưa đăng nhập **và** không có quyền”, ta sẽ bỏ sót trường hợp người dùng đã đăng nhập nhưng không có quyền.
+If written mistakenly as "not logged in **and** lacks permission", we would miss the case where the user is logged in but lacks permission.
 
-### 11.3. Chứng minh một luật bằng bảng chân lý
+### 11.3. Proving a Law Using a Truth Table
 
-Kiểm tra \(\neg(p\land q)\equiv\neg p\lor\neg q\):
+Check \(\neg(p\land q)\equiv\neg p\lor\neg q\):
 
 | p | q | \(p\land q\) | \(\neg(p\land q)\) | \(\neg p\lor\neg q\) |
 | --- | --- | --- | --- | --- |
@@ -466,97 +466,97 @@ Kiểm tra \(\neg(p\land q)\equiv\neg p\lor\neg q\):
 | F | T | F | T | T |
 | F | F | F | T | T |
 
-Vì hai cột cuối giống nhau ở **tất cả các hàng**, luật được chứng minh trong phạm vi hai biến Boolean.
+Because the last two columns are identical across **all rows**, the law is proven for two Boolean variables.
 
-### 11.4. Biến đổi từng bước
+### 11.4. Step-by-Step Transformation
 
-Cho:
+Given:
 
 \[
 H=\neg(p\land(q\lor r)).
 \]
 
-Áp dụng De Morgan bên ngoài:
+Apply De Morgan's law to the outer negation:
 
 \[
 H\equiv\neg p\lor\neg(q\lor r).
 \]
 
-Áp dụng De Morgan bên trong:
+Apply De Morgan's law inside:
 
 \[
 H\equiv\neg p\lor(\neg q\land\neg r).
 \]
 
-Biểu thức cuối có thể hữu ích khi viết điều kiện từ chối: hoặc điều kiện p không đạt, hoặc cả hai lựa chọn q và r đều không đạt.
+The final expression can be useful when writing a denial condition: either condition p is not met, or both options q and r are not met.
 
-Khi biến đổi biểu thức trong **chương trình thực**, cần cân nhắc thêm tác dụng phụ của hàm, ngoại lệ và thứ tự đánh giá; tính tương đương về **giá trị Boolean thuần** chưa chắc đồng nghĩa hai đoạn mã có cùng hành vi nếu các toán hạng gọi hàm có tác dụng phụ.
+When transforming expressions in **real programs**, one must also consider function side effects, exceptions, and evaluation order; equivalence in **pure Boolean value** does not necessarily mean two code snippets have the same behavior if operands call functions with side effects.
 
-## 12. Hằng đúng, mâu thuẫn và khả năng thỏa mãn
+## 12. Tautology, Contradiction, and Satisfiability
 
-Không phải mọi công thức đều đúng hoặc sai trong mọi phép gán. Ta phân loại chúng như sau:
+Not every formula is true or false under every assignment. We classify them as follows:
 
-| Loại | Định nghĩa | Ví dụ |
+| Type | Definition | Example |
 | --- | --- | --- |
-| **Hằng đúng (tautology)** | Đúng với mọi phép gán | \(p\lor\neg p\) |
-| **Mâu thuẫn (contradiction)** | Sai với mọi phép gán | \(p\land\neg p\) |
-| **Có thể thỏa mãn (satisfiable)** | Đúng ở **ít nhất một** phép gán | \(p\land q\) |
-| **Ngẫu hợp (contingency)** | Có phép gán làm đúng và phép gán làm sai | \(p\rightarrow q\) |
+| **Tautology** | True under every assignment | \(p\lor\neg p\) |
+| **Contradiction** | False under every assignment | \(p\land\neg p\) |
+| **Satisfiable** | True under **at least one** assignment | \(p\land q\) |
+| **Contingency** | Has assignments making it true and assignments making it false | \(p\rightarrow q\) |
 
-Cần phân biệt:
+Distinctions to keep in mind:
 
-- Mọi hằng đúng đều **có thể thỏa mãn**, vì nó đúng với ít nhất một phép gán.
-- Một công thức mâu thuẫn **không thể thỏa mãn**.
-- “Có thể thỏa mãn” **không đồng nghĩa** “luôn đúng”.
-- Một công thức ngẫu hợp là công thức **vừa có trường hợp đúng vừa có trường hợp sai**.
+- Every tautology is **satisfiable**, because it is true under at least one assignment.
+- A contradictory formula is **unsatisfiable**.
+- "Satisfiable" **does not mean** "always true".
+- A contingent formula is one that **has both true cases and false cases**.
 
-Ví dụ quy tắc:
+Example rule:
 
 \[
-\text{cho phép} = p\land\neg p
+\text{allow} = p\land\neg p
 \]
 
-là mâu thuẫn: không người dùng nào có thể đáp ứng nếu p luôn mang cùng nghĩa và cùng trạng thái trong một lần đánh giá. Trong đặc tả phần mềm, đây là dấu hiệu thiết kế có yêu cầu xung đột.
+is a contradiction: no user can satisfy it if p always carries the same meaning and same state in a single evaluation. In software specifications, this is a sign of conflicting requirements in the design.
 
-### 12.1. Bài toán SAT
+### 12.1. The SAT Problem
 
-**SAT (Boolean satisfiability)** hỏi: *Có cách gán True/False nào khiến một công thức logic đúng không?*
+**SAT (Boolean satisfiability)** asks: *Is there any True/False assignment that makes a logical formula true?*
 
-Ví dụ:
+Example:
 
 \[
 (p\lor q)\land(\neg p\lor r).
 \]
 
-Chọn \(p=T,\ q=F,\ r=T\) thì cả hai vế AND đều đúng; công thức **có thể thỏa mãn**.
+Choosing \(p=T,\ q=F,\ r=T\) makes both sides of AND true; the formula is **satisfiable**.
 
-Một bộ giải SAT có thể kiểm tra sự tồn tại nghiệm cho những tập ràng buộc lớn. Ứng dụng gồm kiểm chứng phần cứng, kiểm tra cấu hình, lập lịch, phân tích lỗi và kiểm tra các quy tắc có mâu thuẫn. Với ít biến, ta có thể duyệt **\(2^n\)** phép gán; với nhiều biến, các thuật toán và phép biểu diễn chuyên biệt thường hiệu quả hơn cách duyệt thô, dù bài toán SAT tổng quát có độ khó lý thuyết cao.
+A SAT solver can check the existence of solutions for large sets of constraints. Applications include hardware verification, configuration checking, scheduling, bug analysis, and checking whether rules contain contradictions. With few variables, we can scan all **\(2^n\)** assignments; with many variables, specialized algorithms and representations are often more efficient than brute-force enumeration, even though the general SAT problem has high theoretical complexity.
 
-### 12.2. Dạng chuẩn CNF và DNF
+### 12.2. Normal Forms: CNF and DNF
 
-Hai dạng công thức phổ biến:
+Two common formula forms:
 
-- **CNF — dạng chuẩn hội:** AND của các mệnh đề tuyển (các nhóm OR), ví dụ \((p\lor q)\land(\neg p\lor r)\).
-- **DNF — dạng chuẩn tuyển:** OR của các mệnh đề hội (các nhóm AND), ví dụ \((p\land q)\lor(\neg p\land r)\).
+- **CNF — Conjunctive Normal Form:** AND of disjunctions (OR groups), e.g., \((p\lor q)\land(\neg p\lor r)\).
+- **DNF — Disjunctive Normal Form:** OR of conjunctions (AND groups), e.g., \((p\land q)\lor(\neg p\land r)\).
 
-Hai ví dụ vừa nêu **không được khẳng định là tương đương**; chúng chỉ minh họa cấu trúc. Khi chuyển công thức sang CNF hoặc DNF, phải dùng các phép biến đổi hợp lệ để giữ đúng ngữ nghĩa.
+The two examples above **are not claimed to be equivalent**; they merely illustrate structure. When converting a formula to CNF or DNF, valid transformations must be used to preserve semantics.
 
-## 13. Từ mệnh đề tới phép suy luận
+## 13. From Propositions to Inference
 
-Biết tính đúng/sai của công thức là một bước. **Suy luận** còn hỏi: từ các mệnh đề cho trước, ta có được phép kết luận một mệnh đề khác không?
+Knowing how to evaluate the truth/falsity of a formula is one step. **Inference (reasoning)** further asks: from given propositions, are we permitted to conclude another proposition?
 
-### 13.1. Tính hợp lệ của suy luận
+### 13.1. Validity of an Inference
 
-Một suy luận **hợp lệ (valid)** khi **không tồn tại** cách gán giá trị làm **mọi tiền đề đều đúng** nhưng **kết luận sai**.
+An inference is **valid** when **there exists no** value assignment that makes **all premises true** while the **conclusion is false**.
 
-Tính hợp lệ liên quan đến **cấu trúc suy luận**, không phải việc các tiền đề có thật trong đời sống hay không.
+Validity concerns the **structure of the inference**, not whether the premises are actually true in real life.
 
-Một suy luận **vững chắc (sound)** cần cả:
+A **sound** argument requires both:
 
-1. Hình thức suy luận hợp lệ.
-2. Các tiền đề thực tế đúng trong cách diễn giải đang xét.
+1. A valid inference form.
+2. Premises that are actually true in the interpretation under consideration.
 
-### 13.2. Modus ponens — khẳng định tiền đề
+### 13.2. Modus Ponens — Affirming the Antecedent
 
 ~~~text
 p → q
@@ -565,15 +565,15 @@ p
 q
 ~~~
 
-Ví dụ:
+Example:
 
-- Nếu một tài khoản đã bị khóa thì tài khoản không được đăng nhập.
-- Tài khoản A đã bị khóa.
-- Vậy tài khoản A không được đăng nhập.
+- If an account is locked, then the account cannot log in.
+- Account A is locked.
+- Therefore, Account A cannot log in.
 
-Đây là một cấu trúc hợp lệ. Việc áp dụng vào một tài khoản thật vẫn đòi hỏi tiền đề “đã bị khóa” được xác minh.
+This is a valid structure. Applying it to a real account still requires verifying the premise "is locked".
 
-### 13.3. Modus tollens — phủ định kết luận
+### 13.3. Modus Tollens — Denying the Consequent
 
 ~~~text
 p → q
@@ -582,64 +582,64 @@ p → q
 ¬p
 ~~~
 
-Ví dụ:
+Example:
 
-- Nếu một kết nối được chấp nhận thì nó đã qua kiểm tra xác thực.
-- Kết nối này **chưa** qua kiểm tra xác thực.
-- Vậy kết nối này **không** được chấp nhận (nếu hệ thống thực thi quy tắc đã nêu).
+- If a connection is accepted, then it has passed authentication verification.
+- This connection **has not** passed authentication verification.
+- Therefore, this connection is **not** accepted (if the system enforces the stated rule).
 
-Đây cũng là suy luận hợp lệ.
+This is also a valid inference.
 
-### 13.4. Phản ví dụ cho suy luận sai
+### 13.4. Counterexamples for Invalid Inference
 
-Lỗi thường gặp: **khẳng định hệ quả**.
+Common mistake: **affirming the consequent**.
 
 ~~~text
 p → q
 q
 ──────
-p      (KHÔNG hợp lệ)
+p      (INVALID)
 ~~~
 
-Ví dụ:
+Example:
 
-- Nếu một số chia hết cho 4 thì nó chẵn.
-- Số 6 chẵn.
-- Vậy số 6 chia hết cho 4.
+- If a number is divisible by 4, then it is even.
+- The number 6 is even.
+- Therefore, 6 is divisible by 4.
 
-Kết luận sai. Phản ví dụ có \(p=F\), \(q=T\), làm **hai tiền đề đều đúng** nhưng kết luận p sai.
+The conclusion is false. The counterexample has \(p=F\), \(q=T\), making **both premises true** while the conclusion p is false.
 
-Lỗi khác: **phủ định tiền đề**.
+Another mistake: **denying the antecedent**.
 
 ~~~text
 p → q
 ¬p
 ──────
-¬q     (KHÔNG hợp lệ)
+¬q     (INVALID)
 ~~~
 
-Ví dụ “Không chia hết cho 4, vậy số đó không chẵn” bị bác bỏ bởi số 6.
+The example "Not divisible by 4, therefore the number is not even" is refuted by the number 6.
 
-### 13.5. Phản đảo, đảo và phủ định tương ứng
+### 13.5. Contrapositive, Converse, and Inverse
 
-Với \(p\rightarrow q\):
+For \(p\rightarrow q\):
 
-| Tên gọi | Công thức | Có tương đương với \(p\rightarrow q\)? |
+| Name | Formula | Equivalent to \(p\rightarrow q\)? |
 | --- | --- | --- |
-| **Mệnh đề gốc** | \(p\rightarrow q\) | Có, chính nó |
-| **Đảo (converse)** | \(q\rightarrow p\) | **Không nhất thiết** |
-| **Phản đảo (contrapositive)** | \(\neg q\rightarrow\neg p\) | **Có** |
-| **Phủ định đảo (inverse)** | \(\neg p\rightarrow\neg q\) | **Không nhất thiết** |
+| **Original proposition** | \(p\rightarrow q\) | Yes, itself |
+| **Converse** | \(q\rightarrow p\) | **Not necessarily** |
+| **Contrapositive** | \(\neg q\rightarrow\neg p\) | **Yes** |
+| **Inverse** | \(\neg p\rightarrow\neg q\) | **Not necessarily** |
 
-Mệnh đề đảo và phủ định đảo **tương đương với nhau**, nhưng không nhất thiết tương đương với mệnh đề gốc.
+The converse and the inverse are **equivalent to each other**, but not necessarily equivalent to the original proposition.
 
-Ví dụ “Nếu chia hết cho 4 thì chẵn” tương đương “Nếu không chẵn thì không chia hết cho 4”. Nó **không** tương đương “Nếu chẵn thì chia hết cho 4”.
+For example, "If divisible by 4 then even" is equivalent to "If not even then not divisible by 4". It is **not** equivalent to "If even then divisible by 4".
 
-Đây là lý do viết đúng chiều điều kiện trong yêu cầu nghiệp vụ rất quan trọng.
+This is why writing the correct direction of conditionals in business requirements is so important.
 
-## 14. Tạo và kiểm tra bảng chân lý bằng Python
+## 14. Generating and Checking Truth Tables with Python
 
-Ta có thể dùng chương trình để liệt kê tất cả các phép gán cho một biểu thức nhỏ. Python cung cấp **itertools.product** để tạo các tổ hợp Boolean.
+We can use a program to enumerate all assignments for a small expression. Python provides **itertools.product** to generate Boolean combinations.
 
 ~~~python
 from itertools import product
@@ -659,14 +659,14 @@ for p, q in product((True, False), repeat=2):
     )
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **product((True, False), repeat=2)** sinh đúng **4** cặp.
-2. Biến **implies** biểu diễn \(p\rightarrow q\) qua \(\neg p\lor q\).
-3. Biến **iff** dùng phép so sánh hai Boolean có bằng nhau không.
-4. Kết quả được in theo từng hàng để so sánh với bảng chân lý.
+1. **product((True, False), repeat=2)** generates exactly **4** pairs.
+2. The variable **implies** expresses \(p\rightarrow q\) via \(\neg p\lor q\).
+3. The variable **iff** uses equality comparison between two Booleans.
+4. Results are printed row by row for comparison with the truth table.
 
-Thử kiểm tra hai luật De Morgan:
+Let's test De Morgan's two laws:
 
 ~~~python
 from itertools import product
@@ -678,32 +678,32 @@ for p, q in product((False, True), repeat=2):
 print("Hai luat De Morgan dung voi moi phep gan Boolean.")
 ~~~
 
-Phương pháp duyệt toàn bộ cần khoảng **O(2^n)** phép gán với n biến. Nếu đánh giá một công thức có **m** phép toán logic ở mỗi phép gán, chi phí trực tiếp có thể vào khoảng **O(m × 2^n)**. Đây là một ví dụ cụ thể về cách **độ phức tạp thuật toán** xuất hiện từ một công cụ kiểm chứng logic.
+Exhaustive enumeration requires about **O(2^n)** assignments for n variables. If evaluating a formula with **m** logical operations at each assignment, the direct cost can be around **O(m × 2^n)**. This is a concrete example of how **algorithmic complexity** arises from a logic verification tool.
 
-Mã trên phù hợp với biểu thức Boolean thuần. Nó không đủ để chứng minh một chương trình có mạng, dữ liệu thay đổi, tác dụng phụ và xử lý đồng thời là đúng trong mọi trường hợp.
+The code above is suitable for pure Boolean expressions. It is not sufficient to prove that a program involving networking, mutable data, side effects, and concurrency is correct in every scenario.
 
-## 15. Ứng dụng 1: điều kiện và phân quyền trong chương trình
+## 15. Application 1: Conditionals and Authorization in Programs
 
-Giả sử một dịch vụ cho phép chỉnh sửa tài liệu khi người dùng:
+Suppose a service allows editing a document when the user:
 
-1. Đã xác thực.
-2. Là **chủ tài liệu hoặc quản trị viên**.
-3. Không bị đình chỉ.
+1. Is authenticated.
+2. Is the **document owner or administrator**.
+3. Is not suspended.
 
-Đặt:
+Let:
 
-- p: đã xác thực;
-- q: là chủ tài liệu;
-- r: là quản trị viên;
-- s: bị đình chỉ.
+- p: authenticated;
+- q: document owner;
+- r: administrator;
+- s: suspended.
 
-Quy tắc cho phép:
+Allow rule:
 
 \[
 A=p\land(q\lor r)\land\neg s.
 \]
 
-### 15.1. Hiện thực trực tiếp
+### 15.1. Direct Implementation
 
 ~~~python
 def co_quyen_sua(da_xac_thuc, la_chu, la_admin, bi_dinh_chi):
@@ -718,114 +718,114 @@ print(co_quyen_sua(True, False, True, True))    # False
 print(co_quyen_sua(False, True, False, False))  # False
 ~~~
 
-Đoạn mã trên **giả định cả bốn tham số là Boolean đáng tin cậy**. Trong dịch vụ thực tế, phải kiểm tra quyền từ nguồn đáng tin cậy ở phía máy chủ; một cờ **is_admin=True** do trình duyệt gửi lên không đủ để cấp quyền.
+The code above **assumes all four parameters are trustworthy Booleans**. In a real service, permissions must be verified from an authoritative server-side source; an **is_admin=True** flag sent from a browser is not sufficient to grant permission.
 
-### 15.2. Phủ định để viết điều kiện từ chối
+### 15.2. Negating to Write the Denial Condition
 
-Từ công thức trên:
+From the formula above:
 
 \[
 \neg A=\neg[p\land(q\lor r)\land\neg s].
 \]
 
-Áp dụng De Morgan:
+Applying De Morgan's law:
 
 \[
 \neg A\equiv\neg p\lor\neg(q\lor r)\lor s.
 \]
 
-Tiếp tục:
+Continuing:
 
 \[
 \neg A\equiv\neg p\lor(\neg q\land\neg r)\lor s.
 \]
 
-Nghĩa là **từ chối** nếu:
+This means **deny** if:
 
-- Chưa xác thực; **hoặc**
-- Vừa không phải chủ vừa không phải quản trị viên; **hoặc**
-- Đang bị đình chỉ.
+- Not authenticated; **or**
+- Neither owner nor administrator; **or**
+- Suspended.
 
-Điều kiện cho phép và từ chối là hai cách biểu diễn tương đương **nếu cùng đọc một trạng thái nhất quán và các giá trị đều là Boolean**.
+The allow and deny conditions are two equivalent representations **provided they read the same consistent state and all values are Booleans**.
 
-### 15.3. Những lỗi cú pháp mang hậu quả logic
+### 15.3. Syntax Errors with Logical Consequences
 
-Trong Python:
+In Python:
 
 ~~~python
 vai_tro = "viewer"
 
-# Sai: chuỗi "admin" là một giá trị truthy.
+# Wrong: the string "admin" is a truthy value.
 if vai_tro == "owner" or "admin":
     print("Nhanh sai: nhanh nay luon duoc chay")
 
-# Đúng:
+# Correct:
 if vai_tro == "owner" or vai_tro == "admin":
     print("Co vai tro duoc phep")
 
-# Cũng đúng, rõ ràng khi so sánh nhiều giá trị:
+# Also correct, clear when comparing multiple values:
 if vai_tro in ("owner", "admin"):
     print("Co vai tro duoc phep")
 ~~~
 
-Lỗi đầu tiên là một ví dụ quan trọng: trình thông dịch đánh giá **hai toán hạng của OR**, không hiểu “owner hoặc admin” theo ý con người. Chuỗi không rỗng là **truthy**, vì vậy nhánh được chạy.
+The first mistake is an important example: the interpreter evaluates **the two operands of OR**, rather than understanding "owner or admin" in the human sense. A non-empty string is **truthy**, so the branch always executes.
 
-Một lỗi tương tự:
+A similar mistake:
 
 ~~~python
 x = 3
 
-if x == 1 or 2:  # Sai nếu muốn kiểm tra x bằng 1 hoặc 2.
+if x == 1 or 2:  # Wrong if intending to check whether x equals 1 or 2.
     print("Nhanh nay van duoc chay khi x = 3")
 
-if x == 1 or x == 2:  # Đúng.
+if x == 1 or x == 2:  # Correct.
     print("x bang 1 hoac 2")
 ~~~
 
-Đây là lý do nên biểu diễn quy tắc thành công thức trước khi dịch sang mã, rồi viết test cho từng trường hợp.
+This is why rules should be expressed as formulas before translating into code, and then unit-tested for each case.
 
-### 15.4. Short-circuit và tác dụng phụ
+### 15.4. Short-Circuiting and Side Effects
 
-Trong nhiều ngôn ngữ lập trình, **AND** và **OR** được đánh giá theo cơ chế **short-circuit**:
+In many programming languages, **AND** and **OR** are evaluated using **short-circuit evaluation**:
 
-- Với **A AND B**, nếu A đã sai thì có thể bỏ qua B.
-- Với **A OR B**, nếu A đã đúng thì có thể bỏ qua B.
+- For **A AND B**, if A is already false, B can be skipped.
+- For **A OR B**, if A is already true, B can be skipped.
 
-Trong Python:
+In Python:
 
 ~~~python
 du_lieu = None
 
-# Điều kiện thứ hai không được đánh giá khi du_lieu is None.
+# The second condition is not evaluated when du_lieu is None.
 if du_lieu is not None and len(du_lieu) > 0:
     print("Co du lieu")
 ~~~
 
-Khi biến đổi biểu thức logic của chương trình, cần để ý **thứ tự đánh giá, ngoại lệ và tác dụng phụ**. Ví dụ hoán đổi hai điều kiện mà một điều kiện gọi API, ghi log hoặc cập nhật trạng thái có thể khiến chương trình khác hành vi, dù biểu thức Boolean thuần tương đương.
+When transforming a program's logical expression, watch out for **evaluation order, exceptions, and side effects**. For instance, swapping two conditions where one calls an API, writes logs, or updates state can alter program behavior even if the pure Boolean expressions are equivalent.
 
-Ngoài ra, toán tử **and** và **or** của Python có thể trả về **toán hạng gốc** chứ không nhất thiết là kiểu bool. Khi đặc tả yêu cầu Boolean chính xác, nên xác thực kiểu và ngữ nghĩa thay vì dựa trên các giá trị truthy/falsy tùy tiện.
+In addition, Python's **and** and **or** operators can return **the original operand** rather than necessarily a `bool`. When a specification requires an exact Boolean, validate types and semantics instead of relying on arbitrary truthy/falsy values.
 
-## 16. Ứng dụng 2: biểu diễn logic bằng mạch số
+## 16. Application 2: Representing Logic with Digital Circuits
 
-Logic Boolean là nền tảng của **cổng logic** trong phần cứng:
+Boolean logic is the foundation of **logic gates** in hardware:
 
-| Phép toán | Cổng tương ứng | Ý nghĩa |
+| Operation | Corresponding Gate | Meaning |
 | --- | --- | --- |
-| \(\neg p\) | NOT | Đảo tín hiệu |
-| \(p\land q\) | AND | Tín hiệu ra 1 khi cả hai vào là 1 |
-| \(p\lor q\) | OR | Tín hiệu ra 1 khi ít nhất một vào là 1 |
-| \(p\oplus q\) | XOR | Tín hiệu ra 1 khi hai đầu vào khác nhau |
-| \(\neg(p\land q)\) | NAND | Phủ định AND |
-| \(\neg(p\lor q)\) | NOR | Phủ định OR |
+| \(\neg p\) | NOT | Inverts the signal |
+| \(p\land q\) | AND | Output is 1 when both inputs are 1 |
+| \(p\lor q\) | OR | Output is 1 when at least one input is 1 |
+| \(p\oplus q\) | XOR | Output is 1 when the two inputs differ |
+| \(\neg(p\land q)\) | NAND | Negated AND |
+| \(\neg(p\lor q)\) | NOR | Negated OR |
 
-Mạch **bộ cộng nửa (half adder)** nhận hai bit \(a,b\) và tính:
+A **half adder** circuit takes two bits \(a,b\) and computes:
 
 \[
 \text{sum}=a\oplus b,\qquad
 \text{carry}=a\land b.
 \]
 
-Bảng:
+Table:
 
 | a | b | sum | carry |
 | --- | --- | --- | --- |
@@ -834,7 +834,7 @@ Bảng:
 | 1 | 0 | 1 | 0 |
 | 1 | 1 | 0 | 1 |
 
-Khi cộng hai bit bằng 1, tổng ở vị trí hiện tại là 0 và có nhớ sang cột kế tiếp là 1. Từ những khối nhỏ như vậy, phần cứng có thể xây dựng những mạch số học lớn hơn.
+When adding two bits equal to 1, the sum at the current position is 0 and the carry to the next column is 1. From small building blocks like this, hardware can construct larger arithmetic circuits.
 
 ~~~mermaid
 flowchart LR
@@ -846,15 +846,15 @@ flowchart LR
     Y --> C["carry"]
 ~~~
 
-Tương đương logic giúp **đơn giản hóa mạch** để giảm số cổng hoặc thay đổi cấu trúc, nhưng chi phí thực tế còn chịu ảnh hưởng của độ trễ tín hiệu, công nghệ sản xuất và các ràng buộc phần cứng. Công thức có ít ký hiệu hơn không nhất thiết luôn cho mạch vật lý nhanh hơn.
+Logical equivalence helps **simplify circuits** to reduce gate counts or change structure, but actual cost is also affected by signal propagation delay, manufacturing technology, and hardware constraints. A formula with fewer symbols does not necessarily produce a faster physical circuit.
 
-## 17. Ứng dụng 3: logic trong cơ sở dữ liệu và dữ liệu thiếu
+## 17. Application 3: Logic in Databases and Missing Data
 
-### 17.1. Boolean cổ điển khác với giá trị UNKNOWN trong SQL
+### 17.1. Classical Boolean Differs from UNKNOWN in SQL
 
-Trong SQL, khi so sánh liên quan đến **NULL**, kết quả thường là **UNKNOWN** — tức một trạng thái logic thứ ba trong điều kiện truy vấn, không phải False.
+In SQL, comparisons involving **NULL** usually yield **UNKNOWN** — a third logical state in query conditions, not False.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT *
@@ -862,9 +862,9 @@ FROM students
 WHERE graduated = TRUE;
 ~~~
 
-Nếu trường **graduated** là NULL, điều kiện **graduated = TRUE** cho kết quả UNKNOWN. Mệnh đề **WHERE** chỉ giữ những dòng có điều kiện đánh giá là **TRUE**, vì vậy dòng NULL không xuất hiện.
+If the **graduated** field is NULL, the condition **graduated = TRUE** evaluates to UNKNOWN. The **WHERE** clause keeps only rows whose condition evaluates to **TRUE**, so NULL rows do not appear.
 
-Trong SQL tiêu chuẩn, so sánh **NULL = NULL** cũng cho UNKNOWN; muốn kiểm tra giá trị NULL, dùng **IS NULL** hoặc **IS NOT NULL**.
+In standard SQL, comparing **NULL = NULL** also yields UNKNOWN; to check for NULL values, use **IS NULL** or **IS NOT NULL**.
 
 ~~~sql
 SELECT *
@@ -872,9 +872,9 @@ FROM students
 WHERE graduated IS NULL;
 ~~~
 
-Điểm cần nhớ: “**chưa biết đã tốt nghiệp hay chưa**” khác với “**chưa tốt nghiệp**”. Nếu gán thiếu dữ liệu thành False, báo cáo và quy tắc nghiệp vụ có thể bị sai.
+Point to remember: "**unknown whether graduated or not**" differs from "**not graduated**". If missing data is treated as False, reports and business rules may become wrong.
 
-### 17.2. Logic ba giá trị: vài trường hợp tiêu biểu
+### 17.2. Three-Valued Logic: Typical Cases
 
 | A | B | A AND B | A OR B |
 | --- | --- | --- | --- |
@@ -882,134 +882,134 @@ WHERE graduated IS NULL;
 | FALSE | UNKNOWN | FALSE | UNKNOWN |
 | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN |
 
-Ngoài ra, **NOT UNKNOWN** vẫn là **UNKNOWN**.
+Also, **NOT UNKNOWN** remains **UNKNOWN**.
 
-Một số đẳng thức quen thuộc của logic Boolean hai giá trị không còn đúng theo nghĩa mọi trường hợp khi có UNKNOWN; chẳng hạn:
+Some familiar identities of two-valued Boolean logic no longer hold across all cases when UNKNOWN is present; for instance:
 
 \[
 p\lor\neg p
 \]
 
-cho **UNKNOWN** nếu p là UNKNOWN, chứ không phải TRUE. Vì vậy không thể mặc định mọi phép biến đổi được học trong bảng chân lý hai giá trị sẽ giữ cùng ngữ nghĩa khi đưa trực tiếp vào truy vấn SQL có NULL.
+yields **UNKNOWN** if p is UNKNOWN, rather than TRUE. Thus one cannot assume that every transformation learned in two-valued truth tables preserves the same semantics when applied directly to SQL queries with NULL.
 
-### 17.3. Kiểm tra trạng thái trước khi quyết định
+### 17.3. Checking State Before Deciding
 
-Nếu người dùng chỉ được phép xem tài liệu khi **đã xác thực AND có quyền**, một giá trị quyền **chưa xác định** không nên tự động biến thành “được phép”. Thiết kế an toàn thường yêu cầu trạng thái đủ tin cậy mới cấp quyền; cách hiển thị lỗi, yêu cầu xác minh hoặc thử lại phải được đặc tả rõ.
+If a user is only allowed to view a document when **authenticated AND authorized**, an **undetermined** permission value should not automatically become "allowed". Safe design generally requires sufficiently reliable state before granting access; how errors are displayed, verification is requested, or retries are handled must be explicitly specified.
 
-Sự khác biệt giữa **False**, **UNKNOWN**, **lỗi kết nối** và **không nhận được phản hồi** còn xuất hiện ở mạng, hệ thống phân tán và dịch vụ xét quyền. Chuyển tất cả thành một biến Boolean thường đánh mất thông tin cần thiết để xử lý chính xác.
+The distinction between **False**, **UNKNOWN**, **connection error**, and **no response received** also appears in networking, distributed systems, and authorization services. Collapsing all of them into a single Boolean variable often loses information needed for correct handling.
 
-## 18. Ứng dụng 4: logic trong thuật toán và hệ thống
+## 18. Application 4: Logic in Algorithms and Systems
 
-### 18.1. Đặc tả và bất biến
+### 18.1. Specifications and Invariants
 
-Một quy tắc có thể phát biểu:
+A rule might state:
 
-> “Nếu thao tác chuyển tiền đã được xác nhận, thì số dư của hai tài khoản phải thỏa quy tắc cập nhật đã duyệt.”
+> "If a funds transfer operation has been confirmed, then the balances of the two accounts must satisfy the approved update rule."
 
-Có thể dùng \(p\rightarrow q\) làm một phần điều kiện kiểm tra: **p** là “đã xác nhận giao dịch”, **q** là “các cập nhật liên quan thỏa bất biến”.
+One can use \(p\rightarrow q\) as part of a check condition: **p** is "transaction confirmed", and **q** is "related updates satisfy the invariant".
 
-Tuy nhiên, viết công thức **không tự thực thi** yêu cầu. Các thao tác ghi cơ sở dữ liệu còn cần cơ chế giao dịch thích hợp và xử lý lỗi khi hai tiến trình truy cập đồng thời.
+However, writing a formula **does not enforce** the requirement by itself. Database write operations also need appropriate transaction mechanisms and error handling when two processes access data concurrently.
 
-### 18.2. Logic của truy vấn tìm kiếm
+### 18.2. Search Query Logic
 
-Giả sử bộ lọc tài liệu yêu cầu:
+Suppose a document filter requires:
 
-- Tài liệu thuộc lĩnh vực khoa học máy tính (**p**).
-- Đồng thời, tài liệu miễn phí (**q**) **hoặc** người dùng có gói trả phí (**r**).
+- The document belongs to the computer science field (**p**).
+- At the same time, the document is free (**q**) **or** the user has a paid plan (**r**).
 
-Biểu thức đúng:
+Correct expression:
 
 \[
 p\land(q\lor r).
 \]
 
-Nếu viết thành:
+If written as:
 
 \[
 (p\land q)\lor r,
 \]
 
-hệ thống sẽ có thể trả cả tài liệu **không thuộc khoa học máy tính** cho người dùng trả phí. Một thay đổi vị trí dấu ngoặc làm thay đổi tập kết quả, dù chương trình vẫn chạy.
+the system could also return documents **not in computer science** to paid users. A change in parenthesis placement alters the result set, even though the program still runs.
 
-### 18.3. Trạng thái hệ điều hành và mạng
+### 18.3. Operating System and Network State
 
-Các chương trình ra quyết định dựa trên nhiều trạng thái: tệp đã mở chưa, tiến trình có quyền truy cập không, kết nối còn hoạt động không, yêu cầu đã được xác nhận chưa. Phép Boolean giúp biểu diễn **quy tắc quyết định**; nhưng cần định nghĩa rõ:
+Programs make decisions based on many states: whether a file is open, whether a process has access permission, whether a connection is still active, whether a request has been acknowledged. Boolean operations help express **decision rules**; however, one must clearly define:
 
-- Trạng thái được đo tại thời điểm nào?
-- Thông tin có còn đúng vào lúc thực hiện hành động không?
-- Hai tiến trình có thể cùng thay đổi trạng thái không?
-- Khi không biết trạng thái do timeout, nên trả lỗi, thử lại hay tiếp tục?
+- At what time is the state measured?
+- Is the information still valid when the action is performed?
+- Can two processes modify the state concurrently?
+- When state is unknown due to a timeout, should the system return an error, retry, or continue?
 
-Ví dụ, kiểm tra “tệp tồn tại” rồi mới mở tệp có thể gặp trường hợp tệp bị xóa ở khoảng giữa. Đây là vấn đề **thời điểm kiểm tra so với thời điểm sử dụng** (time-of-check to time-of-use). Một biểu thức Boolean đúng lúc kiểm tra không bảo đảm trạng thái vẫn đúng khi thao tác tiếp theo diễn ra.
+For example, checking "file exists" before opening the file can encounter the case where the file is deleted in between. This is the **time-of-check to time-of-use** issue. A Boolean expression being true at check time does not guarantee the state remains true when the subsequent operation executes.
 
-### 18.4. Logic và độ phức tạp
+### 18.4. Logic and Complexity
 
-Một biểu thức có số lượng điều kiện cố định thường đánh giá được với thời gian và bộ nhớ hằng số theo kích thước dữ liệu đầu vào, **nếu** mỗi điều kiện con có chi phí hằng số.
+An expression with a fixed number of conditions can typically be evaluated in constant time and memory relative to input data size, **provided** each subcondition has constant cost.
 
-Nhưng nếu một điều kiện con truy vấn toàn bộ cơ sở dữ liệu, gọi API mạng hoặc duyệt danh sách n phần tử, không thể coi toàn bộ biểu thức có chi phí O(1). Độ phức tạp của chương trình phụ thuộc **chi phí thực tế của các điều kiện con**, cách đánh giá và cấu trúc dữ liệu được sử dụng.
+However, if a subcondition queries an entire database, calls a network API, or scans a list of n elements, the overall expression cannot be considered O(1). Program complexity depends on **the actual cost of subconditions**, the evaluation strategy, and the data structures used.
 
-## 19. Phân biệt logic mệnh đề với logic vị từ
+## 19. Distinguishing Propositional Logic from Predicate Logic
 
-Logic mệnh đề coi p, q là các mệnh đề **nguyên tử**, không phân tích các thành phần bên trong chúng. Nhưng nhiều yêu cầu trong khoa học máy tính nói về **mọi** đối tượng hoặc **tồn tại** đối tượng.
+Propositional logic treats p and q as **atomic** propositions without analyzing their internal components. Yet many requirements in computer science speak about **all** objects or **the existence** of an object.
 
-Ví dụ:
+Examples:
 
-- “Mọi học viên đã xác thực đều có mã định danh.”
-- “Tồn tại một máy chủ đang xử lý yêu cầu.”
+- "Every authenticated student has an identifier."
+- "There exists a server currently processing requests."
 
-Ta thường dùng **logic vị từ** để diễn tả:
+We typically use **predicate logic** to express this:
 
 \[
 \forall x,\ \text{Authenticated}(x)\rightarrow\text{HasId}(x)
 \]
 
-và:
+and:
 
 \[
 \exists s,\ \text{ProcessingRequest}(s).
 \]
 
-Trong đó:
+Where:
 
-- \(\forall\) nghĩa là **với mọi** đối tượng thuộc miền xét.
-- \(\exists\) nghĩa là **tồn tại ít nhất một** đối tượng.
-- Các biểu thức như **Authenticated(x)** là vị từ có đối số.
+- \(\forall\) means **for all** objects in the domain of discourse.
+- \(\exists\) means **there exists at least one** object.
+- Expressions like **Authenticated(x)** are predicates with arguments.
 
-Hai ví dụ này minh họa giới hạn của logic mệnh đề khi cần diễn tả quan hệ giữa nhiều đối tượng. Phần trọng tâm của bài hiện tại vẫn là các mệnh đề đã có giá trị chân lý và phép kết hợp của chúng.
+These two examples illustrate the limits of propositional logic when describing relationships across multiple objects. The focus of the current lesson remains propositions that already have truth values and their combinations.
 
-## 20. Những lỗi suy luận và lập trình thường gặp
+## 20. Common Reasoning and Programming Mistakes
 
-| Lỗi | Ví dụ | Cách tránh |
+| Mistake | Example | How to Avoid |
 | --- | --- | --- |
-| **Nhầm OR với XOR** | “Chọn A hoặc B” nhưng hệ thống vẫn cho chọn cả hai | Xác nhận “ít nhất một” hay “đúng một” |
-| **Đảo chiều kéo theo** | “Có quyền thì đã xác thực” bị hiểu thành “đã xác thực thì có quyền” | Viết p → q và kiểm tra chiều ngược bằng phản ví dụ |
-| **Nhầm tương quan với nhân quả** | “Nếu CPU cao thì độ trễ cao” bị coi là CPU luôn là nguyên nhân | Tách quy tắc logic khỏi bằng chứng nhân quả |
-| **Sai dấu ngoặc** | \(p\land(q\lor r)\) đổi thành \((p\land q)\lor r\) | Đặt ngoặc rõ ràng và kiểm tra bảng chân lý |
-| **Phủ định sai** | \(\neg(p\lor q)\) bị viết thành \(\neg p\lor\neg q\) | Dùng De Morgan: \(\neg p\land\neg q\) |
-| **Xem False như chưa biết** | Quyền chưa trả lời được đổi thành False hoặc True tùy tiện | Mô hình hóa UNKNOWN và lỗi độc lập |
-| **Nhầm giá trị truthy với Boolean** | Trong Python, chuỗi không rỗng được đánh giá là đúng | Kiểm tra kiểu và viết so sánh đầy đủ |
-| **Quên short-circuit** | Đổi thứ tự hai hàm điều kiện có tác dụng phụ | Tách logic thuần khỏi thao tác có tác dụng phụ |
-| **Cho rằng bảng chân lý giải quyết mọi lỗi** | Quy tắc đúng nhưng ghi dữ liệu bị tranh chấp | Kiểm thử giao dịch, truy cập đồng thời và thời điểm |
-| **Không xác định miền phát biểu** | “Mọi người dùng đều có quyền” nhưng không biết loại tài khoản | Xác định đối tượng, quyền và phạm vi trước khi lượng hóa |
+| **Confusing OR with XOR** | "Choose A or B" yet the system allows both | Clarify "at least one" vs. "exactly one" |
+| **Reversing implication** | "Has permission then authenticated" read as "authenticated then has permission" | Write p → q and test the converse with a counterexample |
+| **Confusing correlation with causation** | "If CPU is high then latency is high" taken to mean CPU is always the cause | Separate logical rules from causal evidence |
+| **Wrong parentheses** | \(p\land(q\lor r)\) changed to \((p\land q)\lor r\) | Use explicit parentheses and check the truth table |
+| **Wrong negation** | \(\neg(p\lor q)\) written as \(\neg p\lor\neg q\) | Use De Morgan's law: \(\neg p\land\neg q\) |
+| **Treating False as unknown** | Unanswered permission converted arbitrarily to False or True | Model UNKNOWN and errors independently |
+| **Confusing truthy values with Boolean** | In Python, a non-empty string evaluates as true | Check types and write complete comparisons |
+| **Forgetting short-circuiting** | Swapping the order of two condition functions with side effects | Separate pure logic from side-effecting operations |
+| **Assuming truth tables solve all bugs** | Correct rule yet data writes have race conditions | Test transactions, concurrency, and timing |
+| **Not specifying the domain** | "Every user has permission" without knowing which account types | Specify objects, permissions, and scope before quantifying |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1 — Phân loại câu
+### Exercise 1 — Classify Sentences
 
-Cho các câu sau, hãy xác định câu nào là **mệnh đề xác định**, câu nào chưa phải mệnh đề:
+Given the following sentences, determine which are **definite propositions** and which are not yet propositions:
 
-1. “9 > 5.”
-2. “Bạn có sử dụng Linux không?”
-3. “Hãy xóa tệp này.”
-4. “n chia hết cho 3.”
-5. “17 là số nguyên tố.”
-6. “Máy chủ S ngừng hoạt động lúc 12:00 UTC ngày 1/1/2026.”
+1. "9 > 5."
+2. "Do you use Linux?"
+3. "Delete this file."
+4. "n is divisible by 3."
+5. "17 is a prime number."
+6. "Server S stopped working at 12:00 UTC on January 1, 2026."
 
-Với câu chưa phải mệnh đề nhưng có thể chuyển đổi, nêu cách cung cấp đủ ngữ cảnh.
+For sentences that are not yet propositions but can be converted, state how to provide sufficient context.
 
-### Bài 2 — Tính giá trị chân lý
+### Exercise 2 — Evaluate Truth Values
 
-Cho \(p=T,\ q=F,\ r=T\). Tính:
+Given \(p=T,\ q=F,\ r=T\). Compute:
 
 1. \(\neg p\).
 2. \(p\land q\).
@@ -1020,88 +1020,88 @@ Cho \(p=T,\ q=F,\ r=T\). Tính:
 7. \((p\land\neg q)\lor r\).
 8. \(\neg(p\lor q)\).
 
-### Bài 3 — OR và XOR
+### Exercise 3 — OR and XOR
 
-Một hệ thống cho phép người dùng nhận thông báo qua email hoặc tin nhắn:
+A system allows users to receive notifications via email or SMS:
 
-1. Nếu yêu cầu là “**ít nhất một** kênh”, dùng biểu thức nào?
-2. Nếu yêu cầu là “**đúng một** kênh”, dùng biểu thức nào?
-3. Khi cả email và tin nhắn đều được chọn, hai biểu thức cho kết quả gì?
+1. If the requirement is "**at least one** channel", which expression is used?
+2. If the requirement is "**exactly one** channel", which expression is used?
+3. When both email and SMS are selected, what do the two expressions return?
 
-### Bài 4 — Kéo theo và phản đảo
+### Exercise 4 — Implication and Contrapositive
 
-Cho quy tắc “Nếu người dùng có quyền xóa tài liệu thì người dùng đã xác thực”.
+Given the rule "If a user has permission to delete a document, then the user is authenticated".
 
-1. Viết thành \(p\rightarrow q\), giải thích p và q.
-2. Viết **mệnh đề phản đảo** tương đương.
-3. Vì sao không suy ra “Nếu đã xác thực thì được xóa tài liệu”?
+1. Write it as \(p\rightarrow q\), explaining p and q.
+2. Write the equivalent **contrapositive**.
+3. Why can we not infer "If authenticated, then allowed to delete the document"?
 
-### Bài 5 — Kiểm tra tương đương
+### Exercise 5 — Check Equivalence
 
-Hãy kiểm tra bằng bảng chân lý hoặc luật biến đổi:
+Verify using a truth table or transformation laws:
 
 \[
 \neg(p\lor(q\land r))\stackrel{?}{\equiv}\neg p\land(\neg q\lor\neg r).
 \]
 
-Công thức hai vế tương đương hay không? Nêu quy tắc sử dụng.
+Are the two sides equivalent? State the laws used.
 
-### Bài 6 — Phản ví dụ suy luận
+### Exercise 6 — Counterexample for Invalid Inference
 
-Cho hai tiền đề:
+Given two premises:
 
-- “Nếu số nguyên n chia hết cho 6 thì n chia hết cho 3.”
-- “n chia hết cho 3.”
+- "If an integer n is divisible by 6, then n is divisible by 3."
+- "n is divisible by 3."
 
-Có thể kết luận “n chia hết cho 6” không? Hãy tìm một n cụ thể bác bỏ suy luận.
+Can we conclude "n is divisible by 6"? Find a specific n that refutes this inference.
 
-### Bài 7 — Quy tắc phân quyền
+### Exercise 7 — Authorization Rule
 
-Cho \(A=p\land(q\lor r)\land\neg s\), với:
+Given \(A=p\land(q\lor r)\land\neg s\), where:
 
-- p: đã xác thực;
-- q: là chủ tài liệu;
-- r: là quản trị viên;
-- s: đang bị đình chỉ.
+- p: authenticated;
+- q: document owner;
+- r: administrator;
+- s: suspended.
 
-1. Tính A khi \(p=T,q=F,r=T,s=T\).
-2. Tính A khi \(p=T,q=F,r=T,s=F\).
-3. Viết biểu thức từ chối quyền \(\neg A\) bằng NOT, AND, OR.
+1. Evaluate A when \(p=T,q=F,r=T,s=T\).
+2. Evaluate A when \(p=T,q=F,r=T,s=F\).
+3. Write the denial expression \(\neg A\) using NOT, AND, OR.
 
-### Bài 8 — SQL và NULL
+### Exercise 8 — SQL and NULL
 
-Một dòng dữ liệu có trường **verified = NULL**. Điều kiện SQL **verified = TRUE** cho TRUE, FALSE hay UNKNOWN? Dòng đó có được chọn bởi một **WHERE verified = TRUE** không? Nếu cần tìm các dòng có thông tin xác thực chưa được cung cấp, dùng cách kiểm tra nào?
+A data row has the field **verified = NULL**. Does the SQL condition **verified = TRUE** evaluate to TRUE, FALSE, or UNKNOWN? Is that row selected by **WHERE verified = TRUE**? If you need to find rows where verification information has not been provided, what check should you use?
 
-### Bài 9 — Độ phức tạp
+### Exercise 9 — Complexity
 
-Có 15 biến Boolean độc lập.
+Suppose there are 15 independent Boolean variables.
 
-1. Bảng chân lý đầy đủ có bao nhiêu hàng?
-2. Nếu mỗi hàng cần đánh giá 50 phép toán logic, chi phí duyệt thô theo n và m là gì?
-3. Vì sao bảng chân lý đầy đủ không phải lựa chọn tốt khi số biến rất lớn?
+1. How many rows does the full truth table have?
+2. If each row requires evaluating 50 logical operations, what is the brute-force cost in terms of n and m?
+3. Why is a full truth table not a good choice when the number of variables is very large?
 
-### Bài 10 — Bài toán thiết kế
+### Exercise 10 — Design Problem
 
-Một dịch vụ cho phép tải báo cáo khi:
+A service allows downloading a report when:
 
-- Người dùng đã đăng nhập.
-- Người dùng là chủ báo cáo **hoặc** quản trị viên.
-- Báo cáo không bị khóa.
-- Dịch vụ cung cấp báo cáo đang hoạt động.
+- The user is logged in.
+- The user is the report owner **or** administrator.
+- The report is not locked.
+- The report delivery service is running.
 
-Hãy viết công thức logic với các biến Boolean cần thiết và đề xuất **ba tình huống kiểm thử** quan trọng. Nếu việc xác thực của người dùng **chưa rõ** do một dịch vụ từ xa bị timeout, liệu logic hai giá trị đã đủ để giải thích hoàn chỉnh hành vi hệ thống chưa?
+Write the logical formula using the necessary Boolean variables and propose **three important test scenarios**. If the user's authentication status is **unknown** because a remote service timed out, is two-valued logic sufficient to fully explain the system's behavior?
 
-## 22. Gợi ý lời giải
+## 22. Suggested Solutions
 
-**Bài 1:** Câu (1), (5), (6) là mệnh đề (với đối tượng và thời điểm đã xác định ở câu 6); (2) là câu hỏi, (3) là mệnh lệnh, (4) là câu mở. Với (4), chỉ định n = 9 sẽ tạo mệnh đề đúng, n = 10 sẽ tạo mệnh đề sai; cũng có thể thêm lượng từ và miền xét.
+**Exercise 1:** Sentences (1), (5), and (6) are propositions (with subject and time specified in sentence 6); (2) is a question, (3) is a command, and (4) is an open sentence. For (4), specifying n = 9 produces a true proposition and n = 10 produces a false proposition; one can also add a quantifier and a domain of discourse.
 
-**Bài 2:** (1) F; (2) F; (3) T; (4) F; (5) T; (6) T; (7) T; (8) F. Ở câu (5), tiền đề q sai nên \(q\rightarrow p\) đúng.
+**Exercise 2:** (1) F; (2) F; (3) T; (4) F; (5) T; (6) T; (7) T; (8) F. In (5), the antecedent q is false, so \(q\rightarrow p\) is true.
 
-**Bài 3:** (1) \(e\lor s\). (2) \(e\oplus s\). (3) Khi cả hai cùng đúng, OR cho T còn XOR cho F.
+**Exercise 3:** (1) \(e\lor s\). (2) \(e\oplus s\). (3) When both are true, OR yields T while XOR yields F.
 
-**Bài 4:** Đặt p là “được xóa”, q là “đã xác thực”, suy ra \(p\rightarrow q\). Phản đảo là \(\neg q\rightarrow\neg p\): “Nếu chưa xác thực thì không được xóa”. Chiều \(q\rightarrow p\) không suy ra vì xác thực có thể chưa đủ để cấp quyền.
+**Exercise 4:** Let p be "allowed to delete" and q be "authenticated", giving \(p\rightarrow q\). The contrapositive is \(\neg q\rightarrow\neg p\): "If not authenticated, then not allowed to delete". The direction \(q\rightarrow p\) cannot be inferred because authentication alone may not be sufficient to grant permission.
 
-**Bài 5:** Hai biểu thức **tương đương**. Dùng De Morgan:
+**Exercise 5:** The two expressions are **equivalent**. Using De Morgan's laws:
 
 \[
 \neg(p\lor(q\land r))
@@ -1109,27 +1109,26 @@ Hãy viết công thức logic với các biến Boolean cần thiết và đề
 \equiv\neg p\land(\neg q\lor\neg r).
 \]
 
-**Bài 6:** Không. Chọn **n = 9**: chia hết cho 3 nhưng không chia hết cho 6. Đây là lỗi **khẳng định hệ quả**.
+**Exercise 6:** No. Choose **n = 9**: divisible by 3 but not divisible by 6. This is the fallacy of **affirming the consequent**.
 
-**Bài 7:** (1) F vì s đúng khiến \(\neg s=F\). (2) T. (3) \(\neg A\equiv\neg p\lor(\neg q\land\neg r)\lor s\).
+**Exercise 7:** (1) F because s being true makes \(\neg s=F\). (2) T. (3) \(\neg A\equiv\neg p\lor(\neg q\land\neg r)\lor s\).
 
-**Bài 8:** Kết quả là **UNKNOWN** và dòng không được giữ bởi WHERE vì WHERE chỉ chọn TRUE. Dùng **verified IS NULL** để tìm giá trị NULL.
+**Exercise 8:** The result is **UNKNOWN**, and the row is not kept by WHERE because WHERE selects only TRUE. Use **verified IS NULL** to find NULL values.
 
-**Bài 9:** (1) \(2^{15}=32.768\) hàng. (2) Xấp xỉ **O(m × 2^n)** nếu dùng m phép đánh giá cho từng phép gán. (3) Số hàng tăng theo hàm mũ, tốn thời gian và bộ nhớ nếu lưu mọi hàng; có thể dùng biến đổi hoặc bộ giải SAT cho bài toán thích hợp.
+**Exercise 9:** (1) \(2^{15}=32,768\) rows. (2) Approximately **O(m × 2^n)** if using m evaluations per assignment. (3) The number of rows grows exponentially, consuming excessive time and memory if all rows are stored; algebraic transformations or SAT solvers can be used for appropriate problems.
 
-**Bài 10:** Đặt p = đã đăng nhập, q = chủ báo cáo, r = quản trị viên, s = báo cáo bị khóa, t = dịch vụ đang hoạt động:
+**Exercise 10:** Let p = logged in, q = report owner, r = administrator, s = report locked, t = service running:
 
 \[
 A=p\land(q\lor r)\land\neg s\land t.
 \]
 
-Có thể kiểm tra: (i) đã đăng nhập, chủ, không khóa, dịch vụ hoạt động → cho phép; (ii) đã đăng nhập, quản trị viên nhưng báo cáo bị khóa → từ chối; (iii) chưa đăng nhập dù là chủ → từ chối. Ta sử dụng **năm biến** vì có năm điều kiện cần phân biệt. Nếu trạng thái xác thực chưa biết vì timeout thì mô hình chỉ True/False chưa mô tả được **nguyên nhân chưa biết**; cần hợp đồng xử lý lỗi, trạng thái chờ hoặc quy tắc từ chối an toàn theo đặc tả.
+One can test: (i) logged in, owner, unlocked, service running → allow; (ii) logged in, administrator, but report locked → deny; (iii) not logged in even though owner → deny. We use **five variables** because there are five distinct conditions. If authentication status is unknown due to a timeout, a True/False-only model cannot describe **the unknown cause**; an error-handling contract, pending state, or fail-safe denial rule according to the specification is needed.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Mệnh đề** là đơn vị phát biểu có giá trị chân lý xác định theo một cách diễn giải; **bảng chân lý** giúp kiểm tra mọi cách kết hợp đúng/sai; **phép toán logic** cho phép diễn đạt các quy tắc phức tạp bằng công thức gọn, chính xác. Khi dùng kéo theo, phải phân biệt điều kiện **cần** và **đủ**; khi biến đổi công thức, dùng luật tương đương và kiểm tra phản ví dụ để tránh đảo chiều hoặc sai dấu ngoặc.
+A **proposition** is a statement unit with a definite truth value under an interpretation; **truth tables** help verify every true/false combination; **logical operators** allow complex rules to be expressed in concise, exact formulas. When using implication, distinguish **necessary** and **sufficient** conditions; when transforming formulas, apply equivalence laws and check counterexamples to avoid reversing direction or misplacing parentheses.
 
-Trong khoa học máy tính, logic hiện diện từ **mạch số và phép tính bit**, đến **câu lệnh điều kiện, thuật toán, phân quyền, truy vấn cơ sở dữ liệu, kiểm chứng yêu cầu và suy luận về hệ thống**. Việc viết đúng công thức là nền tảng; muốn chương trình vận hành đúng ngoài thực tế còn phải xác định dữ liệu, thời điểm, trạng thái chưa biết, tác dụng phụ, tính đồng thời và độ phức tạp của phép kiểm tra.
+In computer science, logic appears everywhere from **digital circuits and bitwise operations** to **conditional statements, algorithms, authorization, database queries, requirement verification, and reasoning about systems**. Writing accurate formulas is foundational; ensuring a program operates reliably in practice also requires specifying data, timing, unknown states, side effects, concurrency, and check complexity.
 
-Người lập trình có tư duy logic tốt không chỉ hỏi “chương trình chạy được không?”, mà còn hỏi **“công thức đang biểu đạt chính xác quy tắc nào, nó đúng trong những trường hợp nào, và có phản ví dụ nào làm lộ ra cách hiểu sai?”**
-
+A programmer with strong logical thinking does not merely ask "does the program run?", but also asks **"what exact rule does this formula express, under what conditions does it hold, and is there any counterexample that exposes a misunderstanding?"**

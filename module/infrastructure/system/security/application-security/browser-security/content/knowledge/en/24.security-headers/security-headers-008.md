@@ -1,29 +1,29 @@
-# Cross-Origin-Resource-Policy — kiểm soát việc website khác tải tài nguyên
+# Cross-Origin-Resource-Policy — Controlling How Other Websites Load Resources
 
-> **Chương:** Security headers  
-> **Mục tiêu:** Hiểu Cross-Origin-Resource-Policy (CORP), cách browser áp dụng header này với các request tài nguyên cross-origin ở chế độ no-CORS; phân biệt same-origin, same-site và cross-origin; chọn giữa các giá trị `same-origin`, `same-site`, `cross-origin`; phối hợp CORP với CORS và COEP; triển khai theo từng loại tài nguyên và kiểm chứng bằng DevTools.
+> **Chapter:** Security headers  
+> **Objective:** Understand Cross-Origin-Resource-Policy (CORP), how browsers enforce this header for cross-origin resource requests in `no-cors` mode; distinguish `same-origin`, `same-site`, and `cross-origin`; choose among `same-origin`, `same-site`, and `cross-origin`; coordinate CORP with CORS and COEP; deploy per resource type and verify with DevTools.
 
-## 1. CORP giải quyết vấn đề gì?
+## 1. What problem does CORP solve?
 
-Một website có thể tải tài nguyên từ website khác mà không cần JavaScript được phép đọc nội dung response. Ví dụ, trang có thể hiển thị ảnh từ CDN, nhúng một script cổ điển hoặc tải một số tài nguyên theo chế độ no-CORS. Browser thường cho phép những request này và giữ response ở trạng thái không cho script cross-origin đọc trực tiếp.
+A website can load resources from another website without JavaScript being allowed to read the response contents. For instance, a page can display images from a CDN, include a classic script, or load certain assets in `no-cors` mode. Browsers generally permit these requests while keeping the response unreadable directly by cross-origin scripts.
 
-Điều đó vẫn có thể tạo ra rủi ro. Một website bên ngoài có thể cố nhúng hoặc tải tài nguyên từ ứng dụng của bạn trong một ngữ cảnh cross-origin. Việc tài nguyên có được sử dụng hay không đôi khi có thể làm lộ tín hiệu về trạng thái đăng nhập, nội dung riêng tư hoặc sự tồn tại của dữ liệu. Những kỹ thuật suy luận qua hành vi tải tài nguyên thường được xếp vào nhóm cross-site leaks (XS-Leaks).
+Even so, this can pose a risk. An external website may attempt to embed or load resources from your application in a cross-origin context. Whether the resource succeeds in loading or being used can sometimes leak signals about login state, private content, or data existence. Inference techniques based on resource loading behavior are commonly grouped under cross-site leaks (XS-Leaks).
 
-**Cross-Origin-Resource-Policy (CORP)** là response header cho phép server nói rõ site/origin nào được phép sử dụng tài nguyên trong các request no-CORS thuộc phạm vi kiểm tra CORP.
+**Cross-Origin-Resource-Policy (CORP)** is a response header allowing a server to state explicitly which sites/origins are permitted to use the resource in `no-cors` requests subject to CORP checks.
 
-Ví dụ:
+Example:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Với policy này, browser chặn việc một trang khác origin sử dụng response trong ngữ cảnh no-CORS không thỏa điều kiện same-origin. Đây là lớp bảo vệ do browser thực thi dựa trên chỉ thị của server sở hữu tài nguyên.
+With this policy, the browser blocks another origin from using the response in a `no-cors` context that does not satisfy the `same-origin` condition. This is a browser-enforced protection layer driven by a directive from the server owning the resource.
 
-CORP không phải cơ chế xác thực hoặc authorization phía server. Nó cũng không thay thế CORS, CSP, frame protection, CSRF protection hay kiểm tra quyền truy cập tài nguyên.
+CORP is not a server-side authentication or authorization mechanism. Nor does it replace CORS, CSP, frame protection, CSRF protection, or resource access control checks.
 
-## 2. CORP là response header của tài nguyên
+## 2. CORP is a response header on the resource
 
-CORP được gửi trong response chứa tài nguyên cần bảo vệ:
+CORP is sent in the response containing the resource to be protected:
 
 ```http
 HTTP/1.1 200 OK
@@ -31,28 +31,28 @@ Content-Type: image/png
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Ví dụ tài nguyên có thể áp dụng:
+Examples of resources where it may apply:
 
-- Ảnh riêng tư hoặc ảnh đại diện chỉ dùng trong ứng dụng.
-- Script, stylesheet hoặc dữ liệu tĩnh chỉ dành cho site của ứng dụng.
-- Một số response JSON hoặc tài nguyên nội bộ được tải qua no-CORS.
-- Tài nguyên được dùng trong trang yêu cầu cross-origin isolation.
+- Private images or avatars intended only for use inside the application.
+- Scripts, stylesheets, or static data meant strictly for the application's site.
+- Certain JSON responses or internal resources loaded via `no-cors`.
+- Resources used in pages requiring cross-origin isolation.
 
-CORP là policy của **response tài nguyên**, không phải allowlist đặt ở trang nhúng. Server trả tài nguyên quyết định nó có thể được dùng bởi request cross-origin theo các giá trị CORP hay không.
+CORP is a policy on the **resource response**, not an allowlist placed on the embedding page. The server returning the resource decides whether it may be used by cross-origin requests under CORP values.
 
-Header không có nghĩa mọi request khác origin sẽ bị chặn. Cần xem request mode và cách browser sử dụng response. CORP chủ yếu được kiểm tra với request mode no-CORS; request mode CORS dựa vào kiểm tra CORS.
+The header does not mean every cross-origin request is blocked. You must consider the request mode and how the browser consumes the response. CORP is primarily checked on `no-cors` requests; CORS-mode requests rely on CORS checks.
 
-## 3. Ba giá trị CORP
+## 3. The three CORP values
 
-CORP có ba giá trị chính:
+CORP has three primary values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `same-origin` | Chỉ cho phép tài nguyên được dùng trong ngữ cảnh cùng origin |
-| `same-site` | Cho phép cùng site, kể cả khác origin; chặn site khác |
-| `cross-origin` | Cho phép tài nguyên được dùng trong ngữ cảnh cross-origin |
+| `same-origin` | Allows the resource to be used only in same-origin contexts |
+| `same-site` | Allows same-site, even across different origins; blocks different sites |
+| `cross-origin` | Allows the resource to be used in cross-origin contexts |
 
-Ví dụ:
+Examples:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
@@ -66,53 +66,53 @@ Cross-Origin-Resource-Policy: same-site
 Cross-Origin-Resource-Policy: cross-origin
 ```
 
-Nếu response không có CORP header, browser không có chỉ thị CORP tường minh để hạn chế tài nguyên. Hành vi vẫn phụ thuộc các cơ chế khác như CORS, CSP, COEP, MIME checking và chính sách của browser.
+If a response lacks a CORP header, the browser has no explicit CORP directive restricting the resource. Behavior still depends on other mechanisms such as CORS, CSP, COEP, MIME checking, and browser policies.
 
-Không có giá trị CORP dạng danh sách hostname tùy ý. Nếu cần cho phép JavaScript từ một số origin cụ thể đọc response, hãy dùng CORS với allowlist phù hợp. Nếu cần cho phép tài nguyên được nhúng bởi một tập đối tác theo kiểu no-CORS, CORP không biểu diễn được allowlist đó; cần thiết kế lại cách tải, dùng CORS hoặc phân phối tài nguyên qua origin phù hợp.
+There is no CORP value accepting an arbitrary hostname list. If you need to allow JavaScript from specific origins to read a response, use CORS with an appropriate allowlist. If you need to allow a specific set of partners to embed a resource via `no-cors`, CORP cannot express that allowlist; you must redesign how it is loaded, use CORS, or distribute the resource via an appropriate origin.
 
-## 4. Same-origin, same-site và cross-origin
+## 4. Same-origin, same-site, and cross-origin
 
-Muốn chọn CORP đúng, cần phân biệt origin với site.
+To choose CORP properly, distinguish an origin from a site.
 
-**Origin** của URL HTTP(S) gồm scheme, host và port:
+The **Origin** of an HTTP(S) URL consists of scheme, host, and port:
 
 ```text
 https://app.example.com:443
 scheme = https
 host   = app.example.com
-port   = 443 (cổng mặc định)
+port   = 443 (default port)
 ```
 
-**Site** trong ngữ cảnh cookie và các cơ chế browser hiện đại thường dựa trên schemeful site: scheme cùng registrable domain (thường được xác định qua Public Suffix List). Port không phải thành phần của site.
+A **Site** in cookie and modern browser mechanisms typically refers to a schemeful site: scheme plus registrable domain (usually determined via the Public Suffix List). Port is not part of a site.
 
-Ví dụ:
+Examples:
 
-| URL A | URL B | Cùng origin? | Cùng schemeful site? |
+| URL A | URL B | Same origin? | Same schemeful site? |
 | --- | --- | --- | --- |
-| `https://app.example.com` | `https://app.example.com:443` | Có | Có |
-| `https://app.example.com` | `https://static.example.com` | Không | Có |
-| `https://app.example.com` | `http://static.example.com` | Không | Không |
-| `https://app.example.com` | `https://example.net` | Không | Không |
-| `https://app.example.com:8443` | `https://app.example.com` | Không | Có |
+| `https://app.example.com` | `https://app.example.com:443` | Yes | Yes |
+| `https://app.example.com` | `https://static.example.com` | No | Yes |
+| `https://app.example.com` | `http://static.example.com` | No | No |
+| `https://app.example.com` | `https://example.net` | No | No |
+| `https://app.example.com:8443` | `https://app.example.com` | No | Yes |
 
-Vì vậy, CORP `same-site` rộng hơn `same-origin`. Nó có thể cho phép một subdomain khác origin trong cùng site tải tài nguyên theo no-CORS.
+Therefore, CORP `same-site` is broader than `same-origin`. It can allow a different-origin subdomain within the same site to load the resource via `no-cors`.
 
-Không đồng nhất “cùng site” với “cùng mức tin cậy”. Một sibling subdomain có thể do nhóm khác, tenant khác hoặc hệ thống upload nội dung quản lý. Nếu các subdomain không cùng trust boundary, `same-site` có thể rộng hơn yêu cầu bảo mật.
+Do not equate "same-site" with "same trust level." A sibling subdomain might be managed by another team, another tenant, or a user-upload system. If subdomains do not share a trust boundary, `same-site` may be broader than security requirements allow.
 
-## 5. CORP áp dụng với request mode no-CORS
+## 5. CORP applies to no-cors request mode
 
-Browser có nhiều cách tải tài nguyên. Trong request mode no-CORS, trang có thể yêu cầu tài nguyên cross-origin nhưng JavaScript thường không được đọc response body như một response CORS bình thường.
+Browsers have multiple ways to fetch resources. In `no-cors` request mode, a page can request cross-origin resources, but JavaScript is normally prevented from reading the response body like a standard CORS response.
 
-Ví dụ:
+Examples:
 
-- Một số ảnh được tải bằng `<img src>` mặc định ở chế độ no-CORS.
-- Script cổ điển không khai báo thuộc tính `crossorigin` thường được tải theo no-CORS.
-- Một số stylesheet và tài nguyên nhúng khác có thể dùng no-CORS tùy loại request.
-- Fetch với `mode: "no-cors"` trả về opaque response và bị giới hạn về method/header.
+- Images loaded via `<img src>` default to `no-cors` mode.
+- Classic scripts without a `crossorigin` attribute are typically loaded via `no-cors`.
+- Some stylesheets and other embedded assets may use `no-cors` depending on the request type.
+- `fetch` with `mode: "no-cors"` returns an opaque response with restricted methods/headers.
 
-CORP giúp server chủ động hạn chế những response tài nguyên được sử dụng qua các request no-CORS này.
+CORP lets the server proactively restrict which responses can be consumed via these `no-cors` requests.
 
-Ví dụ một ảnh chỉ dành cho cùng origin:
+Example of an image restricted to the same origin:
 
 ```http
 HTTP/1.1 200 OK
@@ -120,113 +120,113 @@ Content-Type: image/png
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Nếu trang khác origin cố tải ảnh trong ngữ cảnh no-CORS, browser có thể chặn response theo CORP. Request mạng vẫn có thể đã được gửi tới server; CORP không phải firewall và không đảm bảo request chưa chạm tới endpoint.
+If a cross-origin page attempts to load the image in a `no-cors` context, the browser can block the response per CORP. The network request itself may still have been sent to the server; CORP is not a firewall and does not guarantee requests never reach the endpoint.
 
-### CORP không phải quy tắc cho mọi kiểu navigation
+### CORP is not a rule for all navigation types
 
-CORP chủ yếu kiểm soát việc response được dùng trong các request no-CORS thuộc phạm vi của nó. Nó không phải header chống nhúng tài liệu trong iframe và không thay thế chính sách điều hướng hoặc framing. Với clickjacking, dùng CSP `frame-ancestors`; với quyền đọc response từ JavaScript cross-origin, dùng CORS.
+CORP primarily governs using responses in `no-cors` requests within its scope. It is not a header to block embedding documents in iframes and does not replace navigation or framing policies. For clickjacking, use CSP `frame-ancestors`; for allowing cross-origin JavaScript to read responses, use CORS.
 
-## 6. Phân biệt CORP với CORS
+## 6. Distinguishing CORP from CORS
 
-Tên hai cơ chế gần giống nhau nhưng chúng giải quyết các vấn đề khác nhau:
+The two names look similar, yet they solve different problems:
 
-| Cơ chế | Câu hỏi chính | Cách hoạt động |
+| Mechanism | Primary question | How it works |
 | --- | --- | --- |
-| **CORS** | JavaScript từ origin khác có được đọc response không? | Server trả Access-Control-Allow-Origin và các header CORS phù hợp; browser thực hiện CORS check |
-| **CORP** | Tài nguyên có được dùng trong request cross-origin no-CORS không? | Server khai báo same-origin, same-site hoặc cross-origin; browser áp dụng CORP check |
+| **CORS** | May JavaScript from another origin read the response? | Server returns `Access-Control-Allow-Origin` and matching CORS headers; browser performs CORS check |
+| **CORP** | May the resource be used in a cross-origin `no-cors` request? | Server declares `same-origin`, `same-site`, or `cross-origin`; browser enforces CORP check |
 
-Ví dụ response CORS cho một ứng dụng cụ thể:
+Example CORS response for a specific application:
 
 ```http
 Access-Control-Allow-Origin: https://dashboard.partner.example
 Vary: Origin
 ```
 
-Ví dụ response CORP:
+Example CORP response:
 
 ```http
 Cross-Origin-Resource-Policy: same-site
 ```
 
-Một request dùng mode CORS cần response thỏa CORS policy. CORP không cấp quyền cho JavaScript đọc response và không thay thế Access-Control-Allow-Origin.
+A request using CORS mode must satisfy the CORS policy. CORP does not grant JavaScript permission to read responses and does not replace `Access-Control-Allow-Origin`.
 
-Ngược lại, CORS không phải chỉ thị chung cho mọi kiểu nhúng no-CORS. Một ảnh được tải bằng no-CORS không trở thành response có thể đọc bằng JavaScript chỉ vì server có CORP `cross-origin`.
+Conversely, CORS is not a blanket directive for all `no-cors` embedding. An image loaded via `no-cors` does not become readable by JavaScript simply because the server sets CORP `cross-origin`.
 
-### Ví dụ với fetch
+### Example with fetch
 
-Fetch mặc định dùng mode CORS:
+`fetch` uses CORS mode by default:
 
 ```js
 const response = await fetch("https://api.example.net/data");
 const data = await response.json();
 ```
 
-Để JavaScript đọc response cross-origin, server phải cho phép origin qua CORS. Chỉ thêm CORP `cross-origin` là chưa đủ.
+For JavaScript to read a cross-origin response, the server must allow the origin via CORS. Adding CORP `cross-origin` alone is not sufficient.
 
-Ngược lại:
+Conversely:
 
 ```js
 const response = await fetch("https://cdn.example.net/image.png", {
   mode: "no-cors",
 });
 
-console.log(response.type); // "opaque" trong trường hợp no-CORS thành công
+console.log(response.type); // "opaque" when no-cors succeeds
 ```
 
-Opaque response không cho JavaScript đọc body, status hoặc headers theo cách thông thường. CORP có thể quyết định response no-CORS đó có được phép sử dụng hay bị chặn theo policy tài nguyên.
+An opaque response does not allow JavaScript to read its body, status, or headers normally. CORP can determine whether that `no-cors` response is allowed to be used or is blocked by the resource's policy.
 
-## 7. CORP và COEP: tạo môi trường cross-origin isolated
+## 7. CORP and COEP: creating a cross-origin isolated environment
 
-Cross-Origin-Embedder-Policy (COEP) được đặt trên document muốn giới hạn cách nhúng tài nguyên cross-origin. Một cấu hình phổ biến:
+Cross-Origin-Embedder-Policy (COEP) is placed on a document wanting to restrict how cross-origin resources are embedded. A common configuration:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Với COEP `require-corp`, các tài nguyên cross-origin cần opt-in phù hợp:
+With COEP `require-corp`, cross-origin resources need appropriate opt-in:
 
-- Tài nguyên được tải theo mode CORS phải vượt qua CORS check.
-- Tài nguyên được tải theo mode no-CORS cần có CORP cho phép theo ngữ cảnh.
+- Resources loaded in CORS mode must pass CORS checks.
+- Resources loaded in `no-cors` mode need a CORP header permitting them in that context.
 
-Ví dụ tài nguyên CDN không cần JavaScript đọc response nhưng cần được nhúng no-CORS có thể trả:
+For example, a CDN asset that JavaScript does not need to read directly but must be embeddable via `no-cors` can return:
 
 ```http
 Cross-Origin-Resource-Policy: cross-origin
 ```
 
-Điều này cho phép tài nguyên opt-in để được dùng cross-origin theo no-CORS trong bối cảnh phù hợp. Nếu tài nguyên chỉ dành cho cùng site, chọn `same-site`; nếu chỉ dành cho cùng origin, chọn `same-origin`.
+This lets the resource opt in to cross-origin `no-cors` use where appropriate. If the resource is intended only for the same site, pick `same-site`; if only for the same origin, pick `same-origin`.
 
-COEP `credentialless` là một chế độ khác: browser có thể tải một số tài nguyên cross-origin no-CORS mà không gửi credentials, theo quy tắc hỗ trợ, và không yêu cầu cùng cách opt-in CORP như `require-corp`. Cần kiểm tra browser support và tác động tới cookie/HTTP authentication trước khi chọn.
+COEP `credentialless` is another mode: the browser can load certain `no-cors` cross-origin resources without sending credentials, per supported browser rules, without requiring the same CORP opt-in as `require-corp`. Check browser support and impacts on cookies/HTTP authentication before choosing it.
 
-### Kiểm tra cross-origin isolation
+### Checking cross-origin isolation
 
-Sau khi cấu hình COOP/COEP và sửa các tài nguyên phụ thuộc, kiểm tra trong Console:
+After configuring COOP/COEP and fixing dependent resources, check in Console:
 
 ```js
 console.log(window.crossOriginIsolated);
 ```
 
-Giá trị `true` cho biết document đang ở trạng thái cross-origin isolated theo browser. CORP chỉ là một phần của bức tranh; cần cả COOP, COEP và mọi điều kiện liên quan.
+A value of `true` indicates the document is cross-origin isolated according to the browser. CORP is only one piece of the picture; COOP, COEP, and all related conditions are required.
 
-## 8. Chọn CORP cho từng loại tài nguyên
+## 8. Choosing CORP by resource type
 
-Không nên đặt một giá trị CORP giống nhau cho mọi response nếu tài nguyên có nhu cầu chia sẻ khác nhau.
+Do not set the same CORP value for every response when resources have different sharing requirements.
 
-| Tài nguyên | Policy có thể cân nhắc | Lý do |
+| Resource | Policy to consider | Rationale |
 | --- | --- | --- |
-| API response chứa dữ liệu riêng tư, chỉ dùng trong app | `same-origin` | Giảm việc nhúng response qua no-CORS từ site khác |
-| Ảnh nội bộ chỉ dùng trên các subdomain cùng site | `same-site` | Cho phép CDN/app sibling cùng site sử dụng |
-| Font hoặc ảnh công khai được nhúng bởi nhiều website | `cross-origin` hoặc CORS tùy cách tải | Cho phép phân phối công khai theo nhu cầu |
-| Script CDN được tải no-CORS bởi nhiều site | `cross-origin` nếu thực sự công khai | Opt-in rõ ràng cho việc nhúng cross-origin |
-| Tài nguyên chỉ dành cho cùng origin | `same-origin` | Hạn chế request no-CORS cross-origin |
-| Widget đối tác cần đọc dữ liệu bằng JavaScript | CORS phù hợp, không chỉ CORP | JavaScript cần đọc response theo CORS mode |
+| API responses with private data, used only in-app | `same-origin` | Prevents embedding responses via `no-cors` from other sites |
+| Internal images used only across same-site subdomains | `same-site` | Allows sibling apps/CDNs on the same site to consume them |
+| Public fonts or images embedded by many websites | `cross-origin` or CORS depending on load mode | Enables public distribution as needed |
+| CDN scripts loaded `no-cors` by many sites | `cross-origin` if genuinely public | Explicit opt-in for cross-origin embedding |
+| Assets meant strictly for the same origin | `same-origin` | Restricts cross-origin `no-cors` requests |
+| Partner widgets needing JS data access | Appropriate CORS, not just CORP | JavaScript needs to read responses in CORS mode |
 
-Các giá trị trong bảng là điểm bắt đầu. Cần kiểm tra loại request thực tế, thuộc tính `crossorigin`, COEP của document nhúng và yêu cầu của sản phẩm.
+Values in this table are starting points. Inspect actual request modes, `crossorigin` attributes, embedding document COEP, and product requirements.
 
-## 9. Ví dụ: bảo vệ API response và tài nguyên nội bộ
+## 9. Example: protecting API responses and internal assets
 
-Giả sử ứng dụng trả response nội bộ:
+Suppose an application returns an internal response:
 
 ```http
 HTTP/1.1 200 OK
@@ -236,21 +236,21 @@ Cross-Origin-Resource-Policy: same-origin
 X-Content-Type-Options: nosniff
 ```
 
-CORP `same-origin` giúp browser từ chối việc một trang khác origin dùng response trong request no-CORS thuộc phạm vi kiểm tra. Cache-Control giảm lưu response nhạy cảm ngoài ý muốn; nosniff giúp tránh MIME sniffing trong các ngữ cảnh áp dụng.
+CORP `same-origin` makes the browser reject attempts by cross-origin pages to use the response in `no-cors` requests subject to checks. `Cache-Control` reduces unintended caching of sensitive responses; `nosniff` helps prevent MIME sniffing in applicable contexts.
 
-Nhưng API vẫn phải:
+However, the API must still:
 
-- Xác thực session/token.
-- Kiểm tra quyền truy cập từng resource.
-- Không trả dữ liệu riêng tư cho request chưa được phép.
-- Dùng CSRF protection cho thao tác thay đổi trạng thái dựa trên cookie.
-- Cấu hình CORS chính xác nếu có client cross-origin hợp lệ.
+- Authenticate sessions/tokens.
+- Enforce per-resource authorization checks.
+- Never return private data to unauthorized callers.
+- Use CSRF protection for cookie-authenticated state-changing operations.
+- Configure CORS accurately if legitimate cross-origin clients exist.
 
-CORP không làm endpoint trở thành private. Client ngoài browser vẫn có thể gửi request HTTP trực tiếp; server phải tự bảo vệ dữ liệu.
+CORP does not make an endpoint private. Non-browser clients can still send HTTP requests directly; the server itself must protect data.
 
-## 10. Ví dụ: tài nguyên công khai từ CDN
+## 10. Example: public assets from a CDN
 
-Một ảnh công khai cần được nhiều site nhúng có thể trả:
+A public image meant to be embedded by many sites can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -259,119 +259,119 @@ Cache-Control: public, max-age=86400
 Cross-Origin-Resource-Policy: cross-origin
 ```
 
-`cross-origin` thể hiện server cho phép tài nguyên được dùng trong ngữ cảnh cross-origin no-CORS. Nó không làm response có thể đọc bởi JavaScript cross-origin; nếu client cần đọc bytes qua Fetch/CORS, CDN cần cấu hình CORS phù hợp.
+`cross-origin` indicates the server allows the resource to be used in cross-origin `no-cors` contexts. It does not make the response readable by cross-origin JavaScript; if a client needs to read bytes via Fetch/CORS, the CDN must configure appropriate CORS headers.
 
-Không đặt `cross-origin` cho mọi tài nguyên theo thói quen. Tài nguyên công khai và dữ liệu riêng tư có threat model khác nhau. Chọn header dựa trên việc ai cần nhúng tài nguyên, có cần đọc response hay không và tài nguyên có chứa dữ liệu theo phiên hay không.
+Do not set `cross-origin` on every resource out of habit. Public assets and private data have different threat models. Choose headers based on who needs to embed the asset, whether responses must be readable, and whether responses contain session-scoped data.
 
-## 11. Ví dụ: tài nguyên chỉ dành cho cùng site
+## 11. Example: same-site-only resources
 
-Một ứng dụng có:
+An application has:
 
-- `https://app.example.com`: giao diện chính.
-- `https://static.example.com`: tài nguyên tĩnh.
-- `https://uploads.example.com`: nội dung do người dùng tải lên.
+- `https://app.example.com`: main UI.
+- `https://static.example.com`: static assets.
+- `https://uploads.example.com`: user-uploaded content.
 
-Nếu ảnh tại static chỉ được dùng bởi các subdomain cùng site, có thể cân nhắc:
+If images on `static` are only used by same-site subdomains, consider:
 
 ```http
 Cross-Origin-Resource-Policy: same-site
 ```
 
-Tuy nhiên, cùng site không đồng nghĩa cùng trust boundary. Nếu uploads có nội dung người dùng kiểm soát và một ứng dụng cùng site có thể nhúng tài nguyên đó, hãy đánh giá rủi ro riêng. Có thể cần origin tách biệt, policy `same-origin`, CORS hạn chế hoặc cách phục vụ nội dung khác.
+However, same-site does not mean the same trust boundary. If `uploads` holds user-controlled content and a same-site app can embed those resources, evaluate that risk separately. You may need separate origins, `same-origin` policies, restrictive CORS, or alternative content delivery approaches.
 
-Không dùng `same-site` để thay thế xác thực quan hệ giữa các subdomain. CORP chỉ dựa vào site/origin mà browser nhìn thấy; nó không biết nhóm nào sở hữu subdomain.
+Do not use `same-site` as a substitute for verifying trust relationships between subdomains. CORP only looks at the site/origin observed by the browser; it does not know which team owns a subdomain.
 
-## 12. CORP không phải frame protection
+## 12. CORP is not frame protection
 
-Một hiểu nhầm phổ biến là đặt:
+A common misconception is setting:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-trên HTML document rồi cho rằng website khác không thể nhúng trang đó trong iframe. CORP không phải cơ chế chống framing cho document navigation.
+on an HTML document and assuming other websites cannot embed that page in an iframe. CORP is not an anti-framing mechanism for document navigation.
 
-Để kiểm soát ai được phép nhúng trang:
+To control who may embed a page:
 
 ```http
 Content-Security-Policy: frame-ancestors 'none'
 ```
 
-Hoặc dùng X-Frame-Options cho tương thích legacy khi phù hợp:
+Or use `X-Frame-Options` for legacy compatibility where appropriate:
 
 ```http
 X-Frame-Options: DENY
 ```
 
-Phân biệt:
+Distinguish them:
 
-| Cơ chế | Bảo vệ |
+| Mechanism | Protects |
 | --- | --- |
-| CORP | Việc dùng tài nguyên trong request cross-origin no-CORS |
-| CORS | Việc JavaScript cross-origin đọc response |
-| CSP `frame-ancestors` | Ai được phép nhúng document hiện tại |
-| CSP `frame-src` | Document hiện tại được tải frame từ đâu |
-| X-Frame-Options | Lớp kiểm soát framing legacy |
+| CORP | Using a resource in cross-origin `no-cors` requests |
+| CORS | Cross-origin JavaScript reading responses |
+| CSP `frame-ancestors` | Who is allowed to embed the current document |
+| CSP `frame-src` | Where the current document may load frames from |
+| `X-Frame-Options` | Legacy framing control layer |
 
-Chọn đúng cơ chế theo loại request và mục tiêu bảo vệ.
+Choose the right mechanism for the request type and protection goal.
 
-## 13. CORP không ngăn request tới server
+## 13. CORP does not stop requests from reaching the server
 
-CORP được browser kiểm tra khi response được dùng trong ngữ cảnh liên quan. Nó không phải network firewall và không đảm bảo request chưa được gửi.
+CORP is checked by the browser when a response is used in the relevant context. It is not a network firewall and does not guarantee requests are never sent.
 
-Điều này có các hệ quả:
+Consequences:
 
-- Server vẫn có thể nhận request và ghi log.
-- Endpoint vẫn cần authorization và rate limit.
-- CORP không ngăn request làm thay đổi trạng thái server nếu endpoint thiết kế sai.
-- CORP không thay CSRF token, SameSite cookie hoặc kiểm tra Origin.
-- Client ngoài browser không bị ràng buộc bởi browser CORP enforcement.
+- The server can still receive requests and log them.
+- Endpoints still need authorization and rate limiting.
+- CORP does not stop requests from altering server state if an endpoint is poorly designed.
+- CORP does not replace CSRF tokens, `SameSite` cookies, or `Origin` checks.
+- Non-browser clients are not bound by browser CORP enforcement.
 
-Không dùng CORP như biện pháp duy nhất để giữ bí mật response. Nếu dữ liệu nhạy cảm, server chỉ trả dữ liệu cho caller đã xác thực và được phân quyền.
+Never rely on CORP as the sole measure to keep response data secret. For sensitive data, the server must return it only to authenticated and authorized callers.
 
-## 14. CORP, XS-Leaks và giới hạn bảo vệ
+## 14. CORP, XS-Leaks, and protection limits
 
-Một số tấn công XS-Leaks không đọc trực tiếp response cross-origin mà suy luận thông tin qua side channel, ví dụ:
+Some XS-Leak attacks do not directly read cross-origin responses, instead inferring information via side channels, such as:
 
-- Tài nguyên có tải thành công hay bị chặn.
-- Kích thước hoặc thời gian tải thay đổi theo trạng thái đăng nhập.
-- Hành vi cache hoặc lỗi khác nhau theo nội dung.
-- Một phần tử có kích thước/chiều cao khác nhau theo response.
+- Whether a resource loads successfully or is blocked.
+- Whether size or load time varies with login state.
+- Cache or error behavior varying with content.
+- An element having different dimensions depending on the response.
 
-CORP giúp hạn chế một số cách website ngoài sử dụng response trong no-CORS context. Tuy nhiên, nó không loại bỏ mọi side channel:
+CORP helps restrict certain ways external websites consume responses in `no-cors` contexts. However, it does not eliminate all side channels:
 
-- Request vẫn có thể được gửi.
-- Timing, cache, navigation và các hành vi browser khác vẫn có thể tạo tín hiệu.
-- CORS-enabled resource có cơ chế kiểm soát riêng.
-- Một origin cùng site nhưng khác origin có thể vẫn được phép nếu policy là `same-site`.
-- Dữ liệu đã được công khai hoặc nhúng theo policy rộng vẫn có thể được quan sát theo cách khác.
+- Requests may still be sent.
+- Timing, cache, navigation, and other browser behaviors can still yield signals.
+- CORS-enabled resources have their own controls.
+- A same-site but cross-origin host can still be permitted if the policy is `same-site`.
+- Data already public or embedded under a broad policy can still be observed through other means.
 
-Kết hợp CORP với cache policy, response đồng nhất khi không được phép, authorization, COEP và thiết kế endpoint phù hợp.
+Combine CORP with cache policies, uniform unauthorized responses, authorization, COEP, and sound endpoint design.
 
-## 15. CORP và tài nguyên người dùng tải lên
+## 15. CORP and user-uploaded resources
 
-Nội dung do người dùng tải lên thường có mức tin cậy thấp hơn code ứng dụng. Nếu phục vụ ảnh, HTML hoặc file từ cùng origin với ứng dụng, tài nguyên có thể được nhúng trong những ngữ cảnh không dự kiến.
+User-uploaded content generally carries lower trust than application code. Serving images, HTML, or files from the same origin as the app can allow resources to be embedded in unexpected contexts.
 
-Một số hướng thiết kế:
+Design practices:
 
-- Lưu nội dung upload trên origin riêng không mang cookie ứng dụng.
-- Phục vụ đúng Content-Type và cân nhắc Content-Disposition.
-- Dùng `X-Content-Type-Options: nosniff`.
-- Chọn CORP `same-origin` hoặc `same-site` theo nhu cầu nhúng thực tế.
-- Không cho nội dung upload chạy script trong origin ứng dụng.
-- Dùng CSP và sandbox phù hợp nếu cần hiển thị HTML do người dùng tạo.
+- Store uploaded content on a dedicated origin without application cookies.
+- Serve accurate `Content-Type` headers and consider `Content-Disposition`.
+- Use `X-Content-Type-Options: nosniff`.
+- Choose CORP `same-origin` or `same-site` based on actual embedding needs.
+- Never allow uploaded content to execute scripts inside the application origin.
+- Use appropriate CSP and `sandbox` if user-generated HTML must be rendered.
 
-CORP không thay thế origin isolation. Nếu file upload có thể chứa HTML/SVG hoặc nội dung chủ động, tách origin thường là biện pháp quan trọng hơn.
+CORP does not replace origin isolation. If uploaded files can contain HTML/SVG or active content, origin separation is usually the more critical control.
 
-## 16. Cấu hình CORP tại server
+## 16. Configuring CORP on the server
 
 ### Node.js/Express
 
-Ví dụ một route tài nguyên nội bộ:
+Example of an internal asset route:
 
 ```js
 app.get("/private-assets/:name", requireUser, (req, res) => {
-  // Kiểm tra quyền truy cập tài nguyên trước khi gửi file.
+  // Check resource access permissions before sending the file.
   const asset = findAuthorizedAsset(req.user, req.params.name);
   if (!asset) {
     return res.sendStatus(404);
@@ -385,11 +385,11 @@ app.get("/private-assets/:name", requireUser, (req, res) => {
 });
 ```
 
-Đây là ví dụ cấu trúc; hàm authorization và storage cần được triển khai theo ứng dụng. Không dùng tên file từ request làm đường dẫn filesystem trực tiếp.
+This is a structural example; authorization and storage must be implemented properly for your app. Never use raw request filenames as direct filesystem paths.
 
 ### Nginx
 
-Ví dụ áp dụng CORP cho một location:
+Example applying CORP to a location:
 
 ```nginx
 location /private-assets/ {
@@ -399,156 +399,156 @@ location /private-assets/ {
 }
 ```
 
-Kiểm tra quy tắc kế thừa add_header và cấu hình upstream. Đảm bảo header xuất hiện trên response thực tế, kể cả error response nếu chính sách yêu cầu.
+Check `add_header` inheritance rules and upstream configurations. Ensure the header appears on actual responses, including error responses if required by policy.
 
 ### CDN/object storage
 
-Nếu tài nguyên được phục vụ trực tiếp từ CDN hoặc object storage, header phải được cấu hình tại metadata object, response header policy hoặc edge rule phù hợp. Thay đổi tại ứng dụng origin không có tác dụng nếu browser nhận response từ CDN không mang CORP.
+If resources are served directly from a CDN or object storage, the header must be configured in object metadata, response header policies, or edge rules. Changes at the origin app have no effect if browsers receive responses directly from a CDN lacking CORP.
 
-Kiểm tra cache invalidation khi thay policy; CDN có thể tiếp tục trả response cũ cho đến khi hết TTL hoặc bị purge.
+Remember cache invalidation when changing policies; CDNs may continue serving stale responses until TTL expires or caches are purged.
 
-## 17. Kết hợp CORP với thuộc tính crossorigin
+## 17. Combining CORP with the crossorigin attribute
 
-Thuộc tính `crossorigin` trên HTML element ảnh hưởng request mode và credentials mode trong một số loại tài nguyên.
+The `crossorigin` attribute on HTML elements affects request mode and credentials mode for certain resource types.
 
-Ví dụ:
+Example:
 
 ```html
-<!-- Mặc định thường là no-CORS cho ảnh. -->
-<img src="https://cdn.example.net/photo.png" alt="Ảnh">
+<!-- Default is typically no-CORS for images. -->
+<img src="https://cdn.example.net/photo.png" alt="Photo">
 
-<!-- Yêu cầu chế độ CORS. -->
+<!-- Requests CORS mode. -->
 <img
   src="https://cdn.example.net/photo.png"
   crossorigin="anonymous"
-  alt="Ảnh CORS"
+  alt="CORS Photo"
 >
 ```
 
-Với request CORS, server tài nguyên phải trả CORS header phù hợp. CORP không thay thế CORS check.
+For CORS requests, the resource server must return appropriate CORS headers. CORP does not replace CORS checks.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Classic script có thể tải no-CORS nếu không có thuộc tính crossorigin; module script dùng CORS mode.
-- Font cross-origin thường yêu cầu CORS.
-- Ảnh no-CORS có thể hiển thị nhưng làm canvas bị taint; CORS phù hợp có thể cho phép dùng ảnh trong canvas theo điều kiện.
-- Thêm `crossorigin="anonymous"` không tự cấp quyền; server vẫn phải trả ACAO tương ứng.
+- Classic scripts can load in `no-cors` mode without a `crossorigin` attribute; module scripts use CORS mode.
+- Cross-origin fonts typically require CORS.
+- `no-cors` images can render, yet taint `<canvas>`; proper CORS allows canvas usage under conditions.
+- Adding `crossorigin="anonymous"` does not grant access by itself; the server must still return matching ACAO headers.
 
-Khi một tài nguyên đột nhiên bị chặn sau khi bật COEP/CORP, hãy kiểm tra request mode và thuộc tính crossorigin trước khi thay header một cách rộng rãi.
+When an asset suddenly breaks after enabling COEP/CORP, inspect the request mode and `crossorigin` attribute before broadly relaxing headers.
 
-## 18. Rollout CORP mà không làm hỏng ứng dụng
+## 18. Rolling out CORP without breaking the application
 
-Áp dụng CORP `same-origin` cho mọi tài nguyên có thể phá các tích hợp hợp lệ như CDN, ảnh dùng chung, font, script hoặc widget.
+Applying CORP `same-origin` to every resource can break legitimate integrations like CDNs, shared images, fonts, scripts, or widgets.
 
-Lộ trình:
+Rollout path:
 
-1. **Kiểm kê tài nguyên:** xác định tài nguyên nào được tải cross-origin, request mode, origin/site của bên nhúng và có cần JavaScript đọc response không.
-2. **Phân loại dữ liệu:** public, nội bộ cùng site, private cùng origin hoặc nội dung upload.
-3. **Chọn policy:** dùng same-origin cho tài nguyên nội bộ; same-site chỉ khi sibling subdomain cùng trust boundary; cross-origin chỉ khi tài nguyên cần công khai.
-4. **Kiểm tra CORS:** với request mode CORS, cấu hình ACAO và credentials đúng thay vì trông chờ CORP.
-5. **Kiểm tra COEP:** nếu document dùng require-corp, xác minh mọi cross-origin resource opt-in bằng CORP hoặc CORS.
-6. **Staging/canary:** thử với các luồng chính, browser mục tiêu và tài nguyên CDN.
-7. **Quan sát:** kiểm tra Console, Network, lỗi tải script/font/image và trạng thái crossOriginIsolated.
-8. **Enforce:** phát hành policy theo từng loại response và theo dõi cache/CDN sau triển khai.
+1. **Inventory resources:** identify which assets load cross-origin, their request modes, embedding origins/sites, and whether JavaScript needs to read responses.
+2. **Classify data:** public, internal same-site, private same-origin, or user uploads.
+3. **Select policies:** use `same-origin` for internal assets; `same-site` only when sibling subdomains share a trust boundary; `cross-origin` only when resources must be public.
+4. **Check CORS:** for CORS-mode requests, configure ACAO and credentials properly instead of relying on CORP.
+5. **Check COEP:** if documents use `require-corp`, verify every cross-origin resource opts in with CORP or CORS.
+6. **Staging/canary:** test core workflows, target browsers, and CDN assets.
+7. **Observe:** inspect Console, Network, script/font/image load errors, and `crossOriginIsolated` status.
+8. **Enforce:** release policies per response type and monitor caches/CDNs after deployment.
 
-Không đặt CORP `cross-origin` trên tài nguyên private chỉ để khắc phục lỗi COEP. Hãy xác định tài nguyên có thực sự cần chia sẻ cross-origin không.
+Never set CORP `cross-origin` on private resources merely to fix a COEP error. Verify whether the resource genuinely needs cross-origin sharing.
 
-## 19. Kiểm thử CORP bằng DevTools
+## 19. Testing CORP with DevTools
 
-Thực hành trong hai origin lab do bạn kiểm soát, ví dụ `https://app.example.test` và `https://cdn.example.test`. Không dùng dữ liệu riêng tư hoặc endpoint của bên thứ ba.
+Practice across two lab origins you control, such as `https://app.example.test` and `https://cdn.example.test`. Do not use private data or third-party endpoints.
 
-### Bước 1 — Tạo tài nguyên thử nghiệm
+### Step 1 — Create a test resource
 
-Phục vụ một ảnh công khai hoặc file text nhỏ từ origin CDN. Bắt đầu không có CORP để quan sát hành vi mặc định.
+Serve a public image or small text file from the CDN origin. Start without CORP to observe default behavior.
 
-### Bước 2 — Thêm same-origin
+### Step 2 — Add same-origin
 
-Trả response:
+Return response:
 
 ```http
 Cross-Origin-Resource-Policy: same-origin
 ```
 
-Tải tài nguyên bằng no-CORS từ trang khác origin. Quan sát browser chặn việc sử dụng response và ghi nhận lỗi liên quan trong Console.
+Load the resource via `no-cors` from a cross-origin page. Observe the browser blocking usage of the response and record the related Console error.
 
-### Bước 3 — Thử same-site
+### Step 3 — Test same-site
 
-Dùng hai subdomain HTTPS cùng registrable domain trong lab. Đặt CORP `same-site`, xác minh tài nguyên được dùng trong no-CORS context cùng site nhưng khác origin; thử một site khác để thấy bị chặn.
+Use two HTTPS subdomains sharing a registrable domain in the lab. Set CORP `same-site`, confirm the resource works in a same-site cross-origin `no-cors` context; test from another site to verify it is blocked.
 
-### Bước 4 — Thử cross-origin
+### Step 4 — Test cross-origin
 
-Đổi thành CORP `cross-origin`. Xác minh resource có thể được dùng trong no-CORS context cross-origin. Sau đó thử Fetch mode CORS để thấy JavaScript vẫn cần CORS header nếu muốn đọc response.
+Switch to CORP `cross-origin`. Verify the resource works in cross-origin `no-cors` contexts. Then test `fetch` in CORS mode to confirm JavaScript still needs CORS headers to read the response.
 
-### Bước 5 — Kết hợp COEP
+### Step 5 — Combine with COEP
 
-Bật COEP `require-corp` trên document lab. Kiểm tra tài nguyên cross-origin nào bị chặn do thiếu CORP/CORS. Thêm opt-in đúng cho từng resource và quan sát thay đổi.
+Enable COEP `require-corp` on the lab document. Check which cross-origin assets are blocked due to missing CORP/CORS. Add proper opt-in per resource and observe the change.
 
-### Bước 6 — Kiểm tra request thực tế
+### Step 6 — Inspect live requests
 
-Trong Network, xem:
+In Network, inspect:
 
-- Request mode và initiator nếu DevTools cung cấp.
-- Response header CORP.
-- CORS response header nếu request mode là CORS.
-- Console message giải thích resource bị chặn.
-- Header COEP của document nhúng.
+- Request mode and initiator if displayed by DevTools.
+- CORP response header.
+- CORS response headers if request mode is CORS.
+- Console message explaining why the resource was blocked.
+- COEP header on the embedding document.
 
-Đừng kết luận chỉ từ việc ảnh không hiển thị; kiểm tra cả request, response và policy ở hai phía.
+Do not draw conclusions solely from an image failing to render; check the request, response, and policies on both sides.
 
-## 20. Chẩn đoán lỗi thường gặp
+## 20. Troubleshooting common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Ảnh cross-origin không hiển thị | CORP same-origin/same-site không cho phép site nhúng | Chọn policy theo nhu cầu chia sẻ thực tế |
-| Script CDN bị chặn sau khi bật COEP | Script no-CORS không có CORP opt-in phù hợp | Thêm CORP nếu thực sự công khai hoặc chuyển sang CORS phù hợp |
-| Fetch mode CORS vẫn lỗi dù có CORP cross-origin | Thiếu hoặc sai Access-Control-Allow-Origin | Cấu hình CORS allowlist trên server tài nguyên |
-| Tài nguyên cùng site vẫn bị chặn | Schemeful site khác nhau hoặc request thuộc site khác | Kiểm tra scheme, registrable domain và response policy |
-| Tài nguyên cùng site được tải dù khác origin | CORP same-site cho phép theo site | Nếu cần ranh giới chặt hơn, dùng same-origin |
-| Tài nguyên tải được nhưng JS không đọc body | Request no-CORS trả opaque response | Dùng CORS mode và ACAO nếu cần đọc |
-| Iframe vẫn nhúng được trang | CORP không phải framing policy | Dùng CSP frame-ancestors/X-Frame-Options |
-| Server vẫn nhận request dù browser chặn tài nguyên | CORP kiểm soát việc dùng response, không phải firewall | Bảo vệ endpoint bằng authentication, authorization và rate limit |
-| Sau deploy vẫn thấy header cũ | CDN/browser cache response | Purge hoặc chờ TTL; kiểm tra response cuối |
-| COEP làm hỏng font/ảnh bên thứ ba | Thiếu CORS/CORP opt-in hoặc request mode khác dự kiến | Kiểm tra từng tài nguyên và cách tải |
+| Cross-origin image fails to render | CORP `same-origin`/`same-site` disallows embedding site | Choose policy matching real sharing requirements |
+| CDN script blocked after enabling COEP | `no-cors` script lacks proper CORP opt-in | Add CORP if genuinely public or switch to proper CORS |
+| CORS-mode fetch still fails despite CORP `cross-origin` | Missing or incorrect `Access-Control-Allow-Origin` | Configure CORS allowlist on the resource server |
+| Same-site resource still blocked | Different schemeful sites or cross-site request | Verify scheme, registrable domain, and response policy |
+| Same-site resource loads despite different origin | CORP `same-site` permits by site | Use `same-origin` if stricter boundary is needed |
+| Resource loads but JS cannot read body | `no-cors` request returns opaque response | Use CORS mode and ACAO if reading is required |
+| Iframe can still embed page | CORP is not a framing policy | Use CSP `frame-ancestors`/`X-Frame-Options` |
+| Server still receives requests despite browser block | CORP governs response usage, not firewalling | Protect endpoint with authentication, authorization, and rate limiting |
+| Old header persists after deploy | CDN/browser caches response | Purge or wait for TTL; check final response |
+| COEP breaks third-party fonts/images | Missing CORS/CORP opt-in or unexpected request mode | Audit each resource and how it is loaded |
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “CORP cho JavaScript cross-origin đọc response.” | Đó là việc của CORS; CORP không cấp quyền đọc response. |
-| “CORP same-site nghĩa là cùng origin.” | Same-site có thể gồm nhiều subdomain và port khác nhau. |
-| “CORP chặn mọi request cross-origin trước khi gửi.” | Request có thể vẫn tới server; CORP kiểm soát việc browser sử dụng response trong ngữ cảnh liên quan. |
-| “CORP ngăn iframe nhúng trang.” | Dùng CSP frame-ancestors hoặc X-Frame-Options cho framing. |
-| “cross-origin nghĩa là response có thể đọc bằng fetch.” | No-CORS vẫn có thể trả opaque response; muốn đọc cần CORS. |
-| “Cứ đặt same-origin cho mọi thứ là an toàn.” | Có thể làm hỏng CDN, font, ảnh và tích hợp hợp lệ; policy phải theo loại tài nguyên. |
-| “same-site luôn đáng tin.” | Sibling subdomain có thể thuộc trust boundary khác hoặc do tenant quản lý. |
-| “COEP require-corp chỉ cần bật trên document.” | Tài nguyên cross-origin phải opt-in qua CORP hoặc CORS phù hợp. |
-| “CORP thay authentication.” | Client ngoài browser không bị CORP ràng buộc; server vẫn phải kiểm tra quyền. |
+| "CORP lets cross-origin JavaScript read responses." | That is CORS's job; CORP does not grant response read access. |
+| "CORP `same-site` means same origin." | Same-site can encompass multiple subdomains and different ports. |
+| "CORP blocks all cross-origin requests before they are sent." | Requests can still reach the server; CORP controls how browsers use responses in relevant contexts. |
+| "CORP stops iframes from embedding pages." | Use CSP `frame-ancestors` or `X-Frame-Options` for framing. |
+| "`cross-origin` means responses can be read with `fetch`." | `no-cors` still returns opaque responses; reading requires CORS. |
+| "Setting `same-origin` on everything is safe." | It can break CDNs, fonts, images, and legitimate integrations; policies must fit resource types. |
+| "`same-site` is always trustworthy." | Sibling subdomains may belong to separate trust boundaries or tenants. |
+| "COEP `require-corp` only needs enabling on the document." | Cross-origin resources must opt in via appropriate CORP or CORS. |
+| "CORP replaces authentication." | Non-browser clients are not bound by CORP; servers must still verify permissions. |
 
-## 22. Checklist triển khai CORP
+## 22. CORP deployment checklist
 
-- Xác định tài nguyên nào được tải qua no-CORS và site/origin nào cần dùng chúng.
-- Chọn `same-origin` cho tài nguyên chỉ dùng trong origin; chọn `same-site` chỉ khi sibling subdomain cùng trust boundary; chọn `cross-origin` cho tài nguyên cần nhúng công khai.
-- Không coi CORP là allowlist origin tùy ý; dùng CORS nếu cần cho phép JavaScript đọc response từ origin cụ thể.
-- Kiểm tra request mode, thuộc tính crossorigin và loại tài nguyên.
-- Khi bật COEP require-corp, xác minh tài nguyên no-CORS có CORP phù hợp và tài nguyên CORS có ACAO đúng.
-- Không dùng CORP thay frame-ancestors, XFO, CSRF hoặc authorization.
-- Bảo vệ endpoint bằng authentication, authorization, cache policy và rate limit độc lập.
-- Đánh giá kỹ sibling subdomain, user uploads và tài nguyên đa tenant trước khi chọn same-site.
-- Kiểm tra CDN/object storage/reverse proxy để header có mặt trên response cuối.
-- Kiểm thử browser mục tiêu, Console, Network, cache hit và crossOriginIsolated.
-- Theo dõi lỗi tài nguyên sau rollout; không mở rộng policy quá mức chỉ để làm hết lỗi.
+- Identify which resources load via `no-cors` and which sites/origins must consume them.
+- Choose `same-origin` for same-origin-only resources; `same-site` only when sibling subdomains share a trust boundary; `cross-origin` for assets needing public embedding.
+- Never treat CORP as an arbitrary origin allowlist; use CORS when JavaScript from specific origins must read responses.
+- Inspect request modes, `crossorigin` attributes, and resource types.
+- When enabling COEP `require-corp`, verify `no-cors` resources have matching CORP and CORS resources have proper ACAO.
+- Never use CORP in place of `frame-ancestors`, XFO, CSRF, or authorization.
+- Protect endpoints independently with authentication, authorization, cache policies, and rate limiting.
+- Carefully evaluate sibling subdomains, user uploads, and multi-tenant resources before selecting `same-site`.
+- Verify CDNs/object storage/reverse proxies so the header is present on final responses.
+- Test target browsers, Console, Network, cache hits, and `crossOriginIsolated`.
+- Monitor resource errors post-rollout; do not over-broaden policies just to silence errors.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-check questions
 
-1. CORP là response header của bên nào: trang nhúng hay tài nguyên được tải?
-2. CORP chủ yếu được kiểm tra với request mode nào?
-3. same-origin, same-site và cross-origin khác nhau như thế nào?
-4. Vì sao hai subdomain HTTPS có thể same-site nhưng khác origin?
-5. Vì sao CORP cross-origin không cho JavaScript đọc response?
-6. Khi nào cần CORS thay vì CORP?
-7. COEP require-corp yêu cầu gì ở tài nguyên cross-origin?
-8. Vì sao CORP không ngăn iframe navigation hoặc clickjacking?
-9. Vì sao CORP không thay authentication và authorization?
-10. Khi tài nguyên bị chặn, cần kiểm tra những header và thông tin request nào trong DevTools?
+1. Which side sends the CORP response header: the embedding page or the loaded resource?
+2. Which request mode is primarily checked by CORP?
+3. How do `same-origin`, `same-site`, and `cross-origin` differ?
+4. Why can two HTTPS subdomains be same-site yet cross-origin?
+5. Why does CORP `cross-origin` not let JavaScript read a response?
+6. When is CORS needed instead of CORP?
+7. What does COEP `require-corp` require from cross-origin resources?
+8. Why does CORP not prevent iframe navigation or clickjacking?
+9. Why does CORP not replace authentication and authorization?
+10. When a resource is blocked, which headers and request details should be inspected in DevTools?
 
-**Ghi nhớ:** CORP cho phép server của tài nguyên giới hạn việc browser sử dụng response trong request cross-origin no-CORS. Chọn `same-origin` cho ranh giới chặt, `same-site` khi các subdomain thực sự cùng mức tin cậy, và `cross-origin` cho tài nguyên cần chia sẻ công khai. CORP không cấp quyền CORS, không chặn mọi request mạng, không thay frame protection và không thay authorization. Khi dùng COEP require-corp, kiểm tra từng tài nguyên cross-origin, request mode và response header ở browser thực tế.
+**Key takeaway:** CORP allows a resource's server to restrict browser usage of responses in cross-origin `no-cors` requests. Choose `same-origin` for tight boundaries, `same-site` when subdomains genuinely share a trust level, and `cross-origin` for assets requiring public sharing. CORP does not grant CORS read rights, does not block all network requests, does not replace frame protection, and does not replace authorization. When using COEP `require-corp`, inspect every cross-origin asset, request mode, and response header in real browsers.

@@ -1,35 +1,35 @@
-# Spring Boot Maven Plugin và mục đích của repackage
+# Spring Boot Maven Plugin and the Purpose of `repackage`
 
-## 1. Bài toán đóng gói Spring Boot
+## 1. The Spring Boot Packaging Problem
 
-Trong Maven, một dự án `packaging=jar` thường được Maven JAR Plugin đóng gói thành JAR chứa các lớp `.class` và tài nguyên của ứng dụng. Những dependency như Spring Framework, Jackson hay thư viện logging vẫn là các JAR khác; chỉ có ordinary JAR không đồng nghĩa bạn đã có toàn bộ runtime classpath để chạy từ một tệp duy nhất.
+In Maven, a `packaging=jar` project is normally packaged by the Maven JAR Plugin into a JAR containing the application's `.class` files and resources. Dependencies such as Spring Framework, Jackson, or logging libraries remain separate JARs; having only an ordinary JAR does not mean you have the entire runtime classpath needed to run from a single file.
 
-**Spring Boot Maven Plugin** là plugin có tọa độ `org.springframework.boot:spring-boot-maven-plugin`. Goal trọng tâm của bài là **`spring-boot:repackage`**. Nó đọc JAR hoặc WAR mà bước packaging thông thường đã tạo, rồi biến thành **executable archive**: đóng các thư viện cần thiết vào archive, thêm Spring Boot loader và metadata để khởi chạy qua `java -jar`.
+**Spring Boot Maven Plugin** is the plugin with coordinates `org.springframework.boot:spring-boot-maven-plugin`. The central goal of this lesson is **`spring-boot:repackage`**. It reads the JAR or WAR created by standard packaging and transforms it into an **executable archive**: embedding required libraries into the archive and adding the Spring Boot loader and metadata so it can launch via `java -jar`.
 
-Mục đích thực tế:
+Practical goals:
 
-- Đơn giản hóa triển khai: ứng dụng và các runtime dependencies nằm trong một file JAR/WAR có cấu trúc Boot hiểu được.
-- Giảm việc tự dựng `-classpath` dài và dễ sai khi chạy sản phẩm.
-- Tạo cơ chế bootstrap biết tải nested JARs trong archive.
-- Giữ cấu hình bản phát hành gắn với đúng nguồn, phiên bản Maven và dependency graph.
-- Có thể tạo **executable JAR** hoặc **executable WAR** theo nhu cầu triển khai.
+- Simplify deployment: the application and runtime dependencies reside in a single JAR/WAR whose structure Boot understands.
+- Avoid manually constructing long, error-prone `-classpath` arguments in production.
+- Provide a bootstrap mechanism capable of loading nested JARs inside the archive.
+- Keep release packaging tied to the exact source, Maven version, and dependency graph.
+- Produce either an **executable JAR** or an **executable WAR** depending on deployment needs.
 
-**Repackage không biên dịch Java, không chạy lại unit tests và không tự biến ứng dụng thành native binary.** Nó là bước thay đổi nội dung archive sau packaging.
+**Repackage does not compile Java, does not re-run unit tests, and does not automatically turn the application into a native binary.** It is a post-packaging step that modifies the archive's contents.
 
 ```text
-Source Java + resources + dependencies
+Java sources + resources + dependencies
      |
      v
 Maven compile / resources / test
      |
      v
-Maven JAR Plugin hoặc Maven WAR Plugin
-     |     JAR/WAR thông thường
+Maven JAR Plugin or Maven WAR Plugin
+     |     standard JAR/WAR
      v
 Spring Boot Maven Plugin: repackage
      |
      +-- Spring Boot loader classes
-     +-- cấu trúc BOOT-INF hoặc WEB-INF
+     +-- BOOT-INF or WEB-INF structure
      +-- nested runtime dependency JARs
      +-- manifest Main-Class / Start-Class
      |
@@ -37,27 +37,27 @@ Spring Boot Maven Plugin: repackage
 Executable Spring Boot JAR/WAR
      |
      +-- java -jar ...
-     +-- install / deploy / container workflow khi phù hợp
+     +-- install / deploy / container workflow as appropriate
 ```
 
-Bài học dùng phiên bản **Spring Boot 3.4.2** cho các ví dụ Java 17. Đây là phiên bản được cố định để hướng dẫn, **không tuyên bố là bản mới nhất**. Khi nâng phiên bản, đọc tài liệu của đúng Spring Boot Maven Plugin vì các tham số và mặc định có thể thay đổi.
+This lesson uses **Spring Boot 3.4.2** for Java 17 examples. This version is pinned for instructional stability and **is not claimed to be the latest release**. When upgrading versions, check the documentation for the matching Spring Boot Maven Plugin because parameters and defaults can change.
 
-## 2. Plugin, goal, phase và packaging là những khái niệm khác nhau
+## 2. Plugin, Goal, Phase, and Packaging Are Distinct Concepts
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Plugin | `spring-boot-maven-plugin` | Cung cấp các goals liên quan Spring Boot |
-| Goal | `spring-boot:repackage` | Biến JAR/WAR đã có thành executable archive |
-| Goal khác | `spring-boot:run` | Chạy ứng dụng ở chế độ development |
-| Goal khác | `spring-boot:build-image` | Tạo OCI container image theo workflow buildpacks |
-| Phase | `package` | Điểm trong lifecycle nơi archive được đóng gói |
-| Packaging | `jar` hoặc `war` | Chọn mapping đóng gói thông thường của dự án |
-| Execution | `repackage` | Một lần gọi goal gắn vào lifecycle theo cấu hình |
-| Artifact | `app-1.0.jar`, `app-1.0-exec.jar` | Tệp build dùng để chạy hoặc phân phối |
+| Plugin | `spring-boot-maven-plugin` | Provides Spring Boot-related goals |
+| Goal | `spring-boot:repackage` | Converts an existing JAR/WAR into an executable archive |
+| Other goal | `spring-boot:run` | Runs the application in development mode |
+| Other goal | `spring-boot:build-image` | Builds an OCI container image using buildpacks workflow |
+| Phase | `package` | Point in the lifecycle where the archive is packaged |
+| Packaging | `jar` or `war` | Selects the project's standard packaging mapping |
+| Execution | `repackage` | A configured invocation of a goal bound to the lifecycle |
+| Artifact | `app-1.0.jar`, `app-1.0-exec.jar` | Built file used to run or distribute |
 
-Một lần chạy Maven lifecycle gồm nhiều phase. Khi gọi `mvn package`, Maven đi qua compilation, test và những goals đã gắn vào phase package. Trong dự án dùng Spring Boot Plugin đúng cách, **JAR/WAR thường được tạo trước, sau đó mới repackage**.
+A Maven lifecycle run consists of multiple phases. When running `mvn package`, Maven proceeds through compilation, testing, and goals bound to the `package` phase. In a properly configured Spring Boot project, **the JAR/WAR is built first, and then repackaged**.
 
-So sánh các lệnh:
+Compare commands:
 
 ```bash
 mvn clean package
@@ -66,16 +66,16 @@ mvn spring-boot:repackage
 mvn package spring-boot:repackage
 ```
 
-- `clean package`: cách bình thường để tạo archive theo các executions đã bind.
-- `spring-boot:run`: khởi động từ project/classpath trong quá trình phát triển, không phải bằng chứng JAR đã được repackaged.
-- `spring-boot:repackage` gọi trực tiếp: cần archive đầu vào đã có; không phải lệnh tự compile/package mọi thứ trước đó.
-- `package spring-boot:repackage`: thích hợp khi muốn gọi repackage thủ công và **chưa** cấu hình một execution repackage tự động. Nếu đã auto-bind, lệnh này có nguy cơ gọi lại repackage trùng.
+- `clean package`: standard way to create the archive according to bound executions.
+- `spring-boot:run`: launches from project/classpath during development; not proof that the JAR has been repackaged.
+- `spring-boot:repackage` invoked directly: requires an existing input archive; does not automatically compile/package everything beforehand.
+- `package spring-boot:repackage`: appropriate when invoking `repackage` manually and no automatic `repackage` execution has been configured yet. If already auto-bound, this risks running `repackage` twice.
 
-Goal `repackage` có default phase là `package`. Nhưng việc nó tự tham gia lifecycle còn phụ thuộc vào **plugin configuration/execution**; chỉ thêm Spring Boot dependency hoặc chỉ import BOM không đảm bảo goal sẽ chạy.
+The `repackage` goal has a default phase of `package`. However, whether it participates in the lifecycle automatically depends on **plugin configuration/execution**; merely adding a Spring Boot dependency or importing the BOM does not guarantee the goal runs.
 
-## 3. Thứ tự quan trọng: archive phải được tạo trước repackage
+## 3. Order Matters: The Archive Must Exist Before `repackage`
 
-Với `<packaging>jar</packaging>`:
+With `<packaging>jar</packaging>`:
 
 ```text
 mvn clean package
@@ -87,15 +87,15 @@ mvn clean package
   └─ spring-boot:repackage -> executable JAR
 ```
 
-Với `<packaging>war</packaging>`, mục packaging tương ứng do Maven WAR Plugin đảm nhiệm. Repackage **không tự thay thế cơ chế tạo archive đầu tiên**. Nếu nó chạy trước goal sinh archive, bạn có thể gặp lỗi thiếu source artifact.
+With `<packaging>war</packaging>`, the corresponding packaging step is handled by the Maven WAR Plugin. `repackage` **does not replace the initial archive creation mechanism**. If it runs before the goal that produces the archive, you may encounter a missing source artifact error.
 
-Khi có nhiều custom plugin executions cùng phase `package`, hãy xem thứ tự goals, nhất là khi POM khai báo lại JAR/WAR Plugin một cách đặc biệt. Với những plugin khai báo tường minh và mục đích tương tự, đảm bảo JAR/WAR Plugin tạo output **trước** Spring Boot Plugin.
+When multiple custom plugin executions share the `package` phase, check goal order, especially if the POM explicitly redeclares the JAR/WAR Plugin in an unusual way. With explicitly declared plugins serving similar roles, ensure the JAR/WAR Plugin creates its output **before** the Spring Boot Plugin.
 
-**Quy tắc thực hành:** nếu đã bind repackage vào build, dùng `mvn clean package` và kiểm tra log. Không “chữa” lỗi source archive bằng cách gọi thêm repackage trước build hoặc copy một JAR cũ vào `target/`.
+**Practical rule:** once `repackage` is bound to the build, run `mvn clean package` and check the log. Do not "fix" missing source archive errors by calling `repackage` before building or copying an old JAR into `target/`.
 
-## 4. Ordinary JAR và executable Spring Boot JAR
+## 4. Ordinary JAR vs. Executable Spring Boot JAR
 
-JAR thông thường có thể chứa:
+An ordinary JAR might contain:
 
 ```text
 META-INF/MANIFEST.MF
@@ -104,7 +104,7 @@ dev/course/GreetingService.class
 META-INF/maven/...
 ```
 
-Đối với executable JAR layout của Spring Boot 3.4.x, bạn thường thấy cấu trúc:
+For a Spring Boot 3.4.x executable JAR layout, you typically see:
 
 ```text
 boot-repackage-demo-1.0.0-SNAPSHOT.jar
@@ -119,38 +119,38 @@ boot-repackage-demo-1.0.0-SNAPSHOT.jar
     ├── lib/
     │   ├── spring-boot-3.4.2.jar
     │   ├── spring-context-....jar
-    │   └── ... (những JAR phụ thuộc khác)
-    ├── classpath.idx (khi có)
-    └── layers.idx    (khi có)
+    │   └── ... (other dependency JARs)
+    ├── classpath.idx (if present)
+    └── layers.idx    (if present)
 ```
 
-Các mục trên chỉ là các entries tiêu biểu, không phải danh sách đầy đủ. Thứ tự ZIP entries và một số metadata tùy plugin/version.
+These items are representative entries, not an exhaustive list. ZIP entry order and certain metadata vary by plugin/version.
 
-**BOOT-INF/classes** chứa compiled application classes/resources; **BOOT-INF/lib** chứa runtime dependency JARs lồng. Spring Boot loader biết cách tìm thư viện trong nested JARs và tạo classloader cho ứng dụng.
+**`BOOT-INF/classes`** holds compiled application classes/resources; **`BOOT-INF/lib`** holds nested runtime dependency JARs. The Spring Boot loader knows how to locate libraries inside nested JARs and construct the application classloader.
 
-Java classpath truyền thống không tự biết phải lấy lớp ở `BOOT-INF/classes` và tự mở mọi JAR dưới `BOOT-INF/lib`. Vì vậy:
+A traditional Java classpath does not natively know to load classes from `BOOT-INF/classes` or unpack every JAR under `BOOT-INF/lib`. Therefore:
 
 ```bash
 java -jar target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
 ```
 
-là cách chạy tiêu chuẩn của Spring Boot executable JAR, còn lệnh:
+is the standard way to run a Spring Boot executable JAR, whereas:
 
 ```bash
 java -cp target/boot-repackage-demo-1.0.0-SNAPSHOT.jar dev.course.BootRepackageApplication
 ```
 
-**không tương đương**, vì JVM classpath thông thường không dùng cơ chế nested-archive loader của Boot theo cùng cách.
+**is not equivalent**, because the standard JVM classpath does not use Boot's nested-archive loader in the same way.
 
-### 4.1. Repackage khác Maven Shade Plugin
+### 4.1. `repackage` vs. Maven Shade Plugin
 
-Maven Shade Plugin thường gom/biến đổi các dependency class/resources theo cơ chế shading, có thể relocation package names và resource transformers. Spring Boot Plugin thường giữ các dependency JARs **lồng dưới BOOT-INF/lib** và thêm loader.
+The Maven Shade Plugin typically merges/transforms dependency classes and resources via shading, with options for package relocation and resource transformers. The Spring Boot Plugin typically keeps dependency JARs **nested under `BOOT-INF/lib`** and adds a loader.
 
-Cả hai có thể tạo archive chứa runtime libraries, nhưng chúng dùng cách cấu trúc/classloading khác nhau. Không cần Shade Plugin chỉ để chạy một Spring Boot app thông thường bằng `java -jar`; ghép tùy tiện hai plugin có thể gây xung đột archive/manifest.
+Both can produce a single archive containing runtime libraries, yet they use different structures and classloading mechanisms. You do not need the Shade Plugin just to run a typical Spring Boot app via `java -jar`; combining both plugins arbitrarily can cause archive/manifest conflicts.
 
-## 5. Manifest và đường khởi động Main-Class / Start-Class
+## 5. Manifest and the `Main-Class` / `Start-Class` Launch Path
 
-Sau repackage, manifest của executable JAR thường có các entries tương tự:
+After repackaging, an executable JAR manifest typically contains entries similar to:
 
 ```text
 Manifest-Version: 1.0
@@ -161,15 +161,15 @@ Spring-Boot-Classes: BOOT-INF/classes/
 Spring-Boot-Lib: BOOT-INF/lib/
 ```
 
-Đây là **ví dụ các entry quan trọng**, không phải log/manifest thật nguyên văn. Plugin có thể thêm những metadata và wrapping khác.
+These are **illustrative key entries**, not a verbatim real manifest dump. The plugin may add other metadata and line wrapping.
 
-- **`Main-Class`** trỏ tới **Spring Boot launcher** để JVM gọi trước.
-- **`Start-Class`** chỉ rõ lớp ứng dụng được launcher chạy sau khi chuẩn bị classpath.
-- **`Spring-Boot-Classes` / `Spring-Boot-Lib`** liên quan những vị trí classes/dependencies trong archive.
+- **`Main-Class`** points to the **Spring Boot launcher** that the JVM invokes first.
+- **`Start-Class`** specifies the application class launched after the classpath is prepared.
+- **`Spring-Boot-Classes` / `Spring-Boot-Lib`** indicate where classes/dependencies live inside the archive.
 
-Với layout WAR, `Main-Class` thường là `org.springframework.boot.loader.launch.WarLauncher`.
+For a WAR layout, `Main-Class` is typically `org.springframework.boot.loader.launch.WarLauncher`.
 
-**Không đổi trực tiếp `Main-Class` trong Maven JAR Plugin** thành tên application rồi mong Spring Boot loader vẫn boot đúng: goal repackage tự điều khiển manifest. Nếu có nhiều lớp `main` và plugin không chọn được, cấu hình `mainClass` của Spring Boot Plugin.
+**Do not directly set `Main-Class` in the Maven JAR Plugin** to the application class name and expect the Spring Boot loader to boot properly: the `repackage` goal manages the manifest itself. If there are multiple `main` classes and the plugin cannot pick one, configure `mainClass` on the Spring Boot Plugin.
 
 ```xml
 <plugin>
@@ -181,11 +181,11 @@ Với layout WAR, `Main-Class` thường là `org.springframework.boot.loader.la
 </plugin>
 ```
 
-Đây chỉ là snippet đặt trong `build/plugins`, không phải một POM hoàn chỉnh. Nhớ phân biệt **cấu hình `mainClass`** và **manifest `Start-Class`** được sinh ra.
+This is only a snippet placed inside `build/plugins`, not a complete POM. Remember to distinguish the **`mainClass` configuration** from the generated **`Start-Class` manifest attribute**.
 
-## 6. Spring Boot starter parent có sẵn execution repackage
+## 6. Spring Boot Starter Parent Preconfigures the `repackage` Execution
 
-Nhiều ứng dụng Spring Boot dùng parent:
+Many Spring Boot applications use the parent:
 
 ```xml
 <parent>
@@ -196,7 +196,7 @@ Nhiều ứng dụng Spring Boot dùng parent:
 </parent>
 ```
 
-Parent này cung cấp dependency/plugin management và đã cấu hình execution **ID `repackage`** cho Spring Boot Maven Plugin. Vì vậy khi dùng starter parent, thường chỉ khai báo:
+This parent provides dependency/plugin management and preconfigures an execution with **ID `repackage`** for the Spring Boot Maven Plugin. Consequently, when using the starter parent, you usually only declare:
 
 ```xml
 <build>
@@ -209,25 +209,25 @@ Parent này cung cấp dependency/plugin management và đã cấu hình executi
 </build>
 ```
 
-Maven hợp nhất cấu hình parent, và goal repackage được chạy trong phase package theo setup của parent.
+Maven merges the parent configuration, and the `repackage` goal runs during the `package` phase per the parent setup.
 
-**Không thêm thêm một execution ID khác cùng goal repackage** chỉ vì bạn thấy trên internet ví dụ dùng `<executions>`. Nếu parent đã có execution, một execution mới có thể gây chạy trùng. Khi cần cấu hình execution kế thừa, dùng **ID repackage** tương ứng.
+**Do not add another execution with a different ID for the `repackage` goal** simply because you saw online examples using `<executions>`. If the parent already defines the execution, a new execution can cause duplicate runs. When customizing the inherited execution, use the matching **ID `repackage`**.
 
-Phân biệt:
+Distinctions:
 
-| Thiết lập | Kết quả |
+| Setup | Result |
 | --- | --- |
-| Starter parent + Boot Plugin trong build/plugins | Có execution repackage được cấu hình |
-| Chỉ thêm `spring-boot-starter` dependency | Chưa chắc có Boot Plugin/repackage |
-| Chỉ import `spring-boot-dependencies` BOM | Có dependency versions, **không tự có plugin executions** |
-| Parent nội bộ + Boot Plugin tự khai báo goal | Có thể bind repackage nếu cấu hình đúng |
-| Chỉ chạy `spring-boot:run` | Chạy app từ project, không chứng minh artifact executable được tạo |
+| Starter parent + Boot Plugin in `build/plugins` | `repackage` execution is configured |
+| Only adding `spring-boot-starter` dependency | Does not guarantee Boot Plugin/`repackage` |
+| Only importing `spring-boot-dependencies` BOM | Gives dependency versions, **does not provide plugin executions** |
+| Internal parent + Boot Plugin with explicit goal | Can bind `repackage` if configured properly |
+| Running only `spring-boot:run` | Runs app from project, does not prove an executable artifact is built |
 
-## 7. Dự án Spring Boot Java 17 có thể chạy từ đầu
+## 7. A Runnable Java 17 Spring Boot Project from Scratch
 
-Ví dụ là một **non-web Spring Boot application**: nó khởi tạo Spring Context, in lời chào qua `CommandLineRunner` rồi đóng Context. Chọn cách này để kiểm chứng `java -jar` mà không cần database, server hoặc port.
+The example is a **non-web Spring Boot application**: it initializes the Spring Context, prints a greeting via `CommandLineRunner`, and closes the Context. This approach verifies `java -jar` without needing a database, server, or port.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
 ```text
 boot-repackage-demo/
@@ -240,11 +240,11 @@ boot-repackage-demo/
         └── GreetingServiceTest.java
 ```
 
-Cần JDK 17+, Maven tương thích (ví dụ Maven 3.9.x) và khả năng tải các dependencies lần đầu nếu local cache chưa có. Lưu source có tiếng Việt bằng UTF-8.
+Requires JDK 17+, a compatible Maven (e.g., Maven 3.9.x), and network access to download dependencies on the first run if not yet in the local cache. Save sources containing Vietnamese text in UTF-8.
 
-### 7.2. POM đầy đủ
+### 7.2. Complete POM
 
-Tạo `boot-repackage-demo/pom.xml`:
+Create `boot-repackage-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -294,18 +294,18 @@ Tạo `boot-repackage-demo/pom.xml`:
 </project>
 ```
 
-Những điểm cần đọc:
+Key takeaways:
 
-1. Parent 3.4.2 quản lý starter dependencies và execution repackage; Boot Plugin được khai báo trong build.
-2. `spring-boot-starter` cung cấp Spring Boot runtime nhưng không cấu hình một HTTP server.
-3. `spring-boot-starter-test` ở scope `test` cấp JUnit Jupiter cho việc kiểm thử.
-4. Java 17 và source UTF-8 được cấu hình rõ ràng.
-5. POM không chứa custom repackage execution vì parent đã có.
-6. Project không dùng parent nội bộ, không cần file hay module khác để chạy.
+1. Parent 3.4.2 manages starter dependencies and the `repackage` execution; the Boot Plugin is declared in `build`.
+2. `spring-boot-starter` supplies the Spring Boot runtime without configuring an HTTP server.
+3. `spring-boot-starter-test` in `test` scope provides JUnit Jupiter for testing.
+4. Java 17 and UTF-8 source encoding are configured explicitly.
+5. The POM contains no custom `repackage` execution because the parent already supplies it.
+6. The project uses no internal parent and requires no other files or modules to run.
 
 ### 7.3. GreetingService.java
 
-Tạo `src/main/java/dev/course/GreetingService.java`:
+Create `src/main/java/dev/course/GreetingService.java`:
 
 ```java
 package dev.course;
@@ -323,11 +323,11 @@ public class GreetingService {
 }
 ```
 
-`@Service` cho phép component scanning tạo bean. Hàm `greet` dùng API Java 17 và bảo vệ input null/blank.
+`@Service` allows component scanning to create the bean. The `greet` method uses Java 17 APIs and guards against null/blank inputs.
 
 ### 7.4. BootRepackageApplication.java
 
-Tạo `src/main/java/dev/course/BootRepackageApplication.java`:
+Create `src/main/java/dev/course/BootRepackageApplication.java`:
 
 ```java
 package dev.course;
@@ -344,7 +344,7 @@ public class BootRepackageApplication {
         try (ConfigurableApplicationContext context =
                      SpringApplication.run(
                              BootRepackageApplication.class, args)) {
-            // Context sẽ được đóng sau CommandLineRunner.
+            // Context will be closed after CommandLineRunner.
         }
     }
 
@@ -356,19 +356,19 @@ public class BootRepackageApplication {
 }
 ```
 
-SpringApplication khởi tạo Context, gọi `CommandLineRunner` rồi trả về Context cho mã main. Method main đóng Context qua try-with-resources. Vì project không có embedded server, tiến trình kết thúc sau tác vụ.
+`SpringApplication` initializes the Context, executes `CommandLineRunner`, and returns the Context to `main`. The `main` method closes the Context via try-with-resources. Since the project has no embedded server, the process exits once finished.
 
-Dòng **stdout do chương trình tạo**:
+**Stdout line generated by the program:**
 
 ```text
 APP_READY: Xin chào, Lan!
 ```
 
-Spring Boot có thể in banner và startup logs theo cấu hình; phần chạy dưới đây tắt chúng để dễ thấy dòng ứng dụng.
+Spring Boot may print a banner and startup logs depending on configuration; the run command below disables them to make the application output easy to see.
 
 ### 7.5. GreetingServiceTest.java
 
-Tạo `src/test/java/dev/course/GreetingServiceTest.java`:
+Create `src/test/java/dev/course/GreetingServiceTest.java`:
 
 ```java
 package dev.course;
@@ -401,18 +401,18 @@ class GreetingServiceTest {
 }
 ```
 
-Đây là **3 unit tests**, không khởi động Spring context, không mở network. Surefire/parent plugin setup của Spring Boot dùng test classpath có JUnit Jupiter để thực thi chúng.
+These are **3 unit tests**; they do not start a Spring context or open network connections. Spring Boot's Surefire/parent plugin setup uses the test classpath with JUnit Jupiter to run them.
 
-### 7.6. Build và kết quả cần quan sát
+### 7.6. Building and Expected Results
 
-Từ thư mục `boot-repackage-demo`:
+From `boot-repackage-demo`:
 
 ```bash
 mvn -version
 mvn clean package
 ```
 
-Nếu JDK/Maven/registry phù hợp, Maven biên dịch mã, chạy 3 tests và tạo executable Spring Boot JAR. Các tệp có thể thấy:
+With a suitable JDK/Maven/registry, Maven compiles the code, runs 3 tests, and builds the executable Spring Boot JAR. Visible files include:
 
 ```text
 target/classes/dev/course/BootRepackageApplication.class
@@ -423,9 +423,9 @@ target/boot-repackage-demo-1.0.0-SNAPSHOT.jar.original
 target/surefire-reports/
 ```
 
-Tệp `.jar.original` là **bản backup local thường xuất hiện khi repackage thay artifact chính**. Nó không phải artifact classifier `original` để tiêu thụ qua Maven repository.
+The `.jar.original` file is **a local backup typically produced when `repackage` replaces the primary artifact**. It is not an `original`-classified artifact intended for consumption via a Maven repository.
 
-Kết quả kiểm thử trong log tương ứng:
+Corresponding test results in the log:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
@@ -433,29 +433,29 @@ Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **các số liệu/cụm từ cần tìm**, không phải log nguyên văn.
+These are **key metrics/phrases to look for**, not a verbatim full log.
 
-### 7.7. Chạy JAR đã được repackage
+### 7.7. Running the Repackaged JAR
 
 ```bash
 java -jar target/boot-repackage-demo-1.0.0-SNAPSHOT.jar --spring.main.banner-mode=off --logging.level.root=OFF
 ```
 
-Dòng stdout do code ứng dụng sinh ra **chính xác**:
+The **exact stdout line** produced by application code:
 
 ```text
 APP_READY: Xin chào, Lan!
 ```
 
-Không thêm JAR dependencies vào CLI classpath: Spring Boot loader trong executable archive quản lý nested libraries. Nếu vẫn còn startup log từ một thành phần nào đó, hãy phân biệt nó với dòng do `CommandLineRunner` in; output từ logging không phải stdout logic ổn định của business code.
+Do not add JAR dependencies to the CLI classpath: the Spring Boot loader inside the executable archive manages nested libraries. If startup logs from some component still appear, distinguish them from the line printed by `CommandLineRunner`; logging output is not stable business stdout.
 
-### 7.8. Kiểm tra contents
+### 7.8. Inspecting Contents
 
 ```bash
 jar tf target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Tìm entries:
+Look for entries:
 
 ```text
 org/springframework/boot/loader/launch/JarLauncher.class
@@ -464,11 +464,11 @@ BOOT-INF/classes/dev/course/GreetingService.class
 BOOT-INF/lib/spring-boot-3.4.2.jar
 ```
 
-Không khẳng định output chỉ có bốn entry. Bạn sẽ thấy nhiều dependency JARs khác, manifest và metadata. Nếu tệp chỉ có `dev/course/*.class` ở root và không có BOOT-INF, có thể bạn đang xem ordinary JAR chưa được repackage.
+Do not assume the output contains only four entries. You will see many other dependency JARs, the manifest, and metadata. If the file only has `dev/course/*.class` at the root and no `BOOT-INF`, you may be inspecting an ordinary JAR that has not been repackaged.
 
-## 8. Kiểm tra manifest bằng một chương trình Java 17 độc lập
+## 8. Checking the Manifest with a Standalone Java 17 Program
 
-Tạo tệp `InspectBootJar.java` **bên ngoài dự án Spring Boot**, trong thư mục chứa JAR hoặc một thư mục thử nghiệm. Nó không cần thư viện ngoài JDK:
+Create `InspectBootJar.java` **outside the Spring Boot project**, in the folder containing the JAR or a test directory. It requires no libraries outside the JDK:
 
 ```java
 import java.util.jar.JarFile;
@@ -477,13 +477,13 @@ import java.util.jar.Manifest;
 public class InspectBootJar {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Cần một đường dẫn JAR");
+            throw new IllegalArgumentException("Requires a JAR path");
         }
 
         try (JarFile jar = new JarFile(args[0])) {
             Manifest manifest = jar.getManifest();
             if (manifest == null) {
-                throw new IllegalStateException("Không có manifest");
+                throw new IllegalStateException("Missing manifest");
             }
 
             var attributes = manifest.getMainAttributes();
@@ -506,13 +506,13 @@ public class InspectBootJar {
 }
 ```
 
-Chạy từ vị trí có `InspectBootJar.java`, dùng đường dẫn đến JAR tương ứng; nếu bạn đặt inspector ở root project:
+Run from the location of `InspectBootJar.java`, passing the path to the JAR; if you placed the inspector at the project root:
 
 ```bash
 java InspectBootJar.java target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Với project mẫu, stdout kỳ vọng:
+With the sample project, expected stdout:
 
 ```text
 Main-Class=org.springframework.boot.loader.launch.JarLauncher
@@ -521,11 +521,11 @@ BootClass=true
 NestedDependency=true
 ```
 
-Chương trình xác minh **manifest và archive layout thực tế**. Nó được viết cho JAR; nếu dùng kiểm tra WAR, hai assertions về `BOOT-INF` sẽ false vì WAR có đường dẫn `WEB-INF`. Không dùng false đó để kết luận WAR đóng gói sai.
+The program verifies **the actual manifest and archive layout**. It is written for JARs; if used to inspect a WAR, the two `BOOT-INF` assertions will evaluate to `false` because a WAR uses `WEB-INF` paths. Do not use those `false` values to conclude a WAR is packaged incorrectly.
 
-## 9. Không có starter parent: cần tự cấu hình repackage
+## 9. Without the Starter Parent: Configuring `repackage` Yourself
 
-Một tổ chức có parent POM riêng có thể chỉ import BOM:
+An organization with its own parent POM might only import the BOM:
 
 ```xml
 <dependencyManagement>
@@ -541,7 +541,7 @@ Một tổ chức có parent POM riêng có thể chỉ import BOM:
 </dependencyManagement>
 ```
 
-BOM quản lý **dependency versions**, không tự thêm plugin execution. Nếu muốn repackage tự chạy trong Maven lifecycle, cấu hình Spring Boot Plugin với version/execution:
+The BOM manages **dependency versions**; it does not add plugin executions. To have `repackage` run automatically in the Maven lifecycle, configure the Spring Boot Plugin with its version and execution:
 
 ```xml
 <build>
@@ -578,7 +578,7 @@ BOM quản lý **dependency versions**, không tự thêm plugin execution. Nế
 </build>
 ```
 
-Hai đoạn này **thuộc một POM hoàn chỉnh lớn hơn**, không phải POM chạy trực tiếp. Dự án phải bổ sung `project`, coordinates, dependencies và những cấu hình cần thiết. Đặt `maven-jar-plugin` trước Spring Boot Plugin trong danh sách giúp thể hiện thứ tự đóng ordinary archive rồi repackage. Goal `repackage` có default phase `package`; có thể viết tường minh:
+These two snippets **belong inside a larger complete POM**, not a runnable POM on their own. The project must add `<project>`, coordinates, dependencies, and any required settings. Placing `maven-jar-plugin` before the Spring Boot Plugin in the list helps express the order of building the ordinary archive first and repackaging afterward. The `repackage` goal has a default phase of `package`; you may also write explicitly:
 
 ```xml
 <execution>
@@ -590,27 +590,27 @@ Hai đoạn này **thuộc một POM hoàn chỉnh lớn hơn**, không phải P
 </execution>
 ```
 
-**Không thêm execution thứ hai** cùng mục tiêu, và không gắn goal vào phase trước khi archive đầu vào tồn tại.
+**Do not add a second execution** for the same goal, and do not bind the goal to a phase before the input archive exists.
 
-Điểm khác giữa hai phương án:
+Differences between the two approaches:
 
-| Đặc điểm | Starter parent | Chỉ import Spring Boot BOM |
+| Feature | Starter parent | Importing Spring Boot BOM only |
 | --- | --- | --- |
-| Managed Spring dependencies | Có | Có |
-| Parent build defaults | Có | Không tự kế thừa |
-| Plugin execution repackage chuẩn | Đã cấu hình khi plugin được sử dụng | Phải tự thiết lập |
-| Plugin version management | Có những mặc định của parent | Tự quản lý/pluginManagement nội bộ |
-| Parent nội bộ tùy ý | Chỉ một parent trực tiếp | Có thể dùng BOM với parent riêng |
+| Managed Spring dependencies | Yes | Yes |
+| Parent build defaults | Yes | Not inherited automatically |
+| Standard `repackage` plugin execution | Preconfigured when plugin is used | Must configure manually |
+| Plugin version management | Includes parent defaults | Manage manually / via internal `pluginManagement` |
+| Arbitrary internal parent | Only one direct parent allowed | Can use BOM alongside own parent |
 
-Xem `mvn help:effective-pom` khi nghi ngờ POM cha, profiles hoặc pluginManagement đã thay hành vi.
+Run `mvn help:effective-pom` whenever you suspect a parent POM, profiles, or `pluginManagement` changed behavior.
 
-## 10. Classifier exec để giữ ordinary JAR và executable JAR
+## 10. `exec` Classifier to Keep Both Ordinary JAR and Executable JAR
 
-Mặc định `spring-boot:repackage` **không đặt classifier**, nên executable archive thay thế primary artifact của project; original JAR thường được đổi thành tệp backup `.jar.original` ở output directory.
+By default, `spring-boot:repackage` **sets no classifier**, so the executable archive replaces the project's primary artifact; the original JAR is typically renamed to a `.jar.original` backup file in the output directory.
 
-Đây là hành vi phù hợp với một application chỉ dùng để chạy. Nhưng Spring Boot executable JAR có lớp ứng dụng dưới `BOOT-INF/classes`, nên **không nên dùng nó làm ordinary library dependency** của một module Java khác.
+This is suitable for an application meant only to be executed. However, a Spring Boot executable JAR puts application classes under `BOOT-INF/classes`, so **it should not be used as an ordinary library dependency** for another Java module.
 
-Nếu cần cả hai variants:
+If both variants are needed:
 
 ```xml
 <plugin>
@@ -622,23 +622,23 @@ Nếu cần cả hai variants:
 </plugin>
 ```
 
-Với starter parent, cấu hình này sử dụng execution `repackage` có sẵn. Sau package:
+With the starter parent, this configuration reuses the existing `repackage` execution. After `package`:
 
 ```text
 target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
 target/boot-repackage-demo-1.0.0-SNAPSHOT-exec.jar
 ```
 
-- File không classifier là ordinary JAR, có thể làm dependency ở classpath bình thường.
-- File classifier `exec` là executable Boot JAR với nested dependencies/loader.
-- Nếu `attach=true` (mặc định), Maven có thể `install`/`deploy` cả artifact chính và executable attachment.
-- Khi muốn chạy app, phải dùng `java -jar target/boot-repackage-demo-1.0.0-SNAPSHOT-exec.jar`.
+- The file without a classifier is the ordinary JAR, usable as a normal classpath dependency.
+- The file with classifier `exec` is the executable Boot JAR with nested dependencies/loader.
+- If `attach=true` (default), Maven can `install`/`deploy` both the primary artifact and the executable attachment.
+- To run the app, you must run `java -jar target/boot-repackage-demo-1.0.0-SNAPSHOT-exec.jar`.
 
-Một phương án kiến trúc sạch hơn cho nhiều project là **tách module library khỏi module boot-application**. Khi đó các module khác phụ thuộc library JAR, còn app Boot phụ thuộc library và được repackaged để triển khai.
+A cleaner architectural alternative for many projects is **separating the library module from the boot-application module**. Other modules then depend on the library JAR, while the Boot app depends on the library and is repackaged for deployment.
 
-### 10.1. attach=false và skip không giống classifier
+### 10.1. `attach=false` and `skip` Are Not the Same as `classifier`
 
-Ví dụ:
+Example:
 
 ```xml
 <configuration>
@@ -647,31 +647,31 @@ Ví dụ:
 </configuration>
 ```
 
-Đây là snippet cấu hình thử nghiệm. Repackaged archive có classifier vẫn có thể xuất hiện dưới `target/`, nhưng `attach=false` nghĩa là **không gắn nó vào project để Maven install/deploy như attachment**.
+This is an experimental configuration snippet. The repackaged archive with the classifier still appears under `target/`, yet `attach=false` means **do not attach it to the project for Maven install/deploy**.
 
-Ngược lại, `skip=true` yêu cầu bỏ qua chính goal repackage theo cấu hình. Đặt classifier chỉ đổi tên/identity của variant, **không tự tắt attach**.
+Conversely, `skip=true` tells Maven to skip the `repackage` goal itself per configuration. Setting a classifier only changes the variant's name/identity; **it does not disable `attach`**.
 
-Các tham số cần nhớ:
+Parameters to remember:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `attach` | Đăng ký repackaged artifact cho install/deploy (mặc định true) |
-| `classifier` | Tạo variant như `exec` bên cạnh primary artifact |
-| `mainClass` | Chọn lớp khởi động của ứng dụng |
-| `layout` | Chọn cấu trúc JAR, WAR, ZIP/DIR hoặc NONE |
-| `skip` | Bỏ qua repackage khi được bật |
-| `includes`/`excludes` | Lọc dependencies được đưa vào archive |
-| `excludeDevtools` | Loại `spring-boot-devtools` khỏi archive theo mặc định |
-| `excludeDockerCompose` | Loại `spring-boot-docker-compose` theo mặc định của phiên bản |
-| `layers` | Cấu hình layer metadata |
-| `outputTimestamp` | Ổn định timestamp entries hỗ trợ reproducibility |
-| `requiresUnpack` | Chọn một số dependencies cần unpack khi chạy |
+| `attach` | Registers repackaged artifact for install/deploy (default true) |
+| `classifier` | Produces a variant like `exec` alongside the primary artifact |
+| `mainClass` | Selects the application's startup class |
+| `layout` | Selects `JAR`, `WAR`, `ZIP`/`DIR`, or `NONE` structure |
+| `skip` | Skips `repackage` when enabled |
+| `includes`/`excludes` | Filters dependencies packaged into the archive |
+| `excludeDevtools` | Excludes `spring-boot-devtools` from the archive by default |
+| `excludeDockerCompose` | Excludes `spring-boot-docker-compose` by default per version |
+| `layers` | Configures layer metadata |
+| `outputTimestamp` | Stabilizes entry timestamps to support reproducibility |
+| `requiresUnpack` | Marks certain dependencies to be unpacked at runtime |
 
-Không dùng excludes bừa để giảm kích thước nếu dependency đó cần ở runtime. Một archive nhỏ hơn nhưng thiếu class lúc chạy là artifact sai.
+Do not exclude dependencies indiscriminately just to shrink archive size if they are needed at runtime. A smaller archive that throws missing class errors at runtime is a broken artifact.
 
-## 11. Spring Boot WAR: khác biệt so với executable JAR
+## 11. Spring Boot WAR: Differences from Executable JAR
 
-WAR dành cho ứng dụng servlet web. Khi Spring Boot Plugin repackage WAR với layout tương ứng, cấu trúc điển hình là:
+WAR is meant for servlet web applications. When the Spring Boot Plugin repackages a WAR with the corresponding layout, its typical structure is:
 
 ```text
 boot-war-demo-1.0.0-SNAPSHOT.war
@@ -687,27 +687,27 @@ boot-war-demo-1.0.0-SNAPSHOT.war
         └── ... provided dependencies ...
 ```
 
-Khác biệt quan trọng:
+Key differences:
 
-| Mục | Executable JAR | Executable WAR |
+| Item | Executable JAR | Executable WAR |
 | --- | --- | --- |
 | Packaging | `jar` | `war` |
-| Lớp ứng dụng | `BOOT-INF/classes` | `WEB-INF/classes` |
-| Nested runtime jars | `BOOT-INF/lib` | `WEB-INF/lib` |
-| Provided server deps | Không dùng mô hình WEB-INF/lib-provided | `WEB-INF/lib-provided` |
-| Launcher | Thường `JarLauncher` | Thường `WarLauncher` |
-| Có thể chạy bằng `java -jar` | Có khi repackaged đúng | Có khi repackaged đúng |
-| Deploy trực tiếp vào servlet container ngoài | Không phải cách thường dùng | Có thể với WAR/initializer/container phù hợp |
+| Application classes | `BOOT-INF/classes` | `WEB-INF/classes` |
+| Nested runtime JARs | `BOOT-INF/lib` | `WEB-INF/lib` |
+| Provided server deps | Does not use `WEB-INF/lib-provided` model | `WEB-INF/lib-provided` |
+| Launcher | Usually `JarLauncher` | Usually `WarLauncher` |
+| Runnable via `java -jar` | Yes when properly repackaged | Yes when properly repackaged |
+| Direct deploy to external servlet container | Not the normal mode | Possible with compatible WAR/initializer/container |
 
-Trong Spring Boot 3.x, ứng dụng Servlet dùng Jakarta Servlet namespace. External servlet container phải tương thích (ví dụ Tomcat 10.1 theo dải phiên bản hỗ trợ), không thể giả định Tomcat 9/Javax Servlet cũ triển khai được một WAR Spring Boot 3.
+In Spring Boot 3.x, Servlet applications use the Jakarta Servlet namespace. An external servlet container must be compatible (e.g., Tomcat 10.1 within the supported version range); do not assume legacy Tomcat 9/Javax Servlet can deploy a Spring Boot 3 WAR.
 
-**Spring WebFlux thuần reactive không được hỗ trợ triển khai WAR truyền thống theo hướng dẫn WAR Servlet của Spring Boot.**
+**Purely reactive Spring WebFlux is not supported for traditional WAR deployment under Spring Boot's Servlet WAR guidance.**
 
-## 12. Dự án WAR riêng: đóng gói và khởi chạy HTTP endpoint
+## 12. Separate WAR Project: Packaging and Launching an HTTP Endpoint
 
-Ví dụ thứ hai **là một dự án độc lập**, không trộn với project CLI ở mục 7.
+This second example **is an independent project**, separate from the CLI project in Section 7.
 
-### 12.1. Cấu trúc
+### 12.1. Structure
 
 ```text
 boot-war-demo/
@@ -720,9 +720,9 @@ boot-war-demo/
         └── GreetingControllerTest.java
 ```
 
-### 12.2. POM WAR đầy đủ
+### 12.2. Complete WAR POM
 
-Tạo `boot-war-demo/pom.xml`:
+Create `boot-war-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -777,17 +777,17 @@ Tạo `boot-war-demo/pom.xml`:
 </project>
 ```
 
-Vì sao dùng `spring-boot-starter-tomcat` với scope `provided`?
+Why use `spring-boot-starter-tomcat` with `provided` scope?
 
-- Khi deploy WAR lên servlet container ngoài, server đã cung cấp Tomcat/Servlet runtime; không nên đưa một embedded Tomcat vào `WEB-INF/lib` gây va chạm.
-- Khi repackage executable WAR, Boot Plugin đưa các provided dependencies phù hợp vào `WEB-INF/lib-provided` để `java -jar ...war` vẫn chạy embedded container.
-- Nếu xóa hết dependency web server thay vì dùng `provided`, executable WAR có thể thiếu môi trường để khởi động.
+- When deploying the WAR onto an external servlet container, the server already supplies Tomcat/Servlet runtime; an embedded Tomcat should not be placed in `WEB-INF/lib` to cause collisions.
+- When repackaging an executable WAR, the Boot Plugin places suitable `provided` dependencies into `WEB-INF/lib-provided` so `java -jar ...war` can still run the embedded container.
+- Removing the web server dependency altogether instead of marking it `provided` can leave the executable WAR unable to start on its own.
 
-Spring Boot starter parent có cấu hình Maven WAR Plugin tương ứng với packaging war. Không cần tự khai báo một plugin WAR khác chỉ để làm ví dụ.
+The Spring Boot starter parent configures the Maven WAR Plugin appropriately for `war` packaging. There is no need to declare another WAR plugin just for the example.
 
 ### 12.3. WarDemoApplication.java
 
-Tạo `src/main/java/dev/course/WarDemoApplication.java`:
+Create `src/main/java/dev/course/WarDemoApplication.java`:
 
 ```java
 package dev.course;
@@ -811,11 +811,11 @@ public class WarDemoApplication extends SpringBootServletInitializer {
 }
 ```
 
-`SpringBootServletInitializer` với `configure` cho external container đường khởi tạo application; `main` phục vụ chạy archive bằng Boot launcher. Đây là mẫu được tài liệu Spring Boot hướng dẫn cho WAR truyền thống.
+`SpringBootServletInitializer` with `configure` gives an external container the hook to initialize the application; `main` runs the archive via the Boot launcher. This is the pattern documented by Spring Boot for traditional WARs.
 
 ### 12.4. GreetingController.java
 
-Tạo `src/main/java/dev/course/GreetingController.java`:
+Create `src/main/java/dev/course/GreetingController.java`:
 
 ```java
 package dev.course;
@@ -834,7 +834,7 @@ public class GreetingController {
 
 ### 12.5. GreetingControllerTest.java
 
-Tạo `src/test/java/dev/course/GreetingControllerTest.java`:
+Create `src/test/java/dev/course/GreetingControllerTest.java`:
 
 ```java
 package dev.course;
@@ -852,16 +852,16 @@ class GreetingControllerTest {
 }
 ```
 
-Đây là một unit test của Java method, **chưa phải HTTP integration test**. HTTP sẽ được kiểm tra riêng sau khi chạy WAR.
+This is a unit test of a Java method, **not an HTTP integration test**. HTTP will be tested separately after launching the WAR.
 
-### 12.6. Build, chạy và gọi HTTP
+### 12.6. Build, Run, and Make an HTTP Call
 
 ```bash
 mvn clean package
 java -jar target/boot-war-demo-1.0.0-SNAPSHOT.war --server.port=18080 --spring.main.banner-mode=off
 ```
 
-Ứng dụng web vẫn chạy để nhận requests, nên mở một terminal thứ hai.
+The web app keeps running to accept requests, so open a second terminal.
 
 Bash/zsh:
 
@@ -875,59 +875,59 @@ PowerShell:
 Invoke-RestMethod -Uri "http://localhost:18080/hello" -Method Get
 ```
 
-**HTTP response body mong đợi**:
+**Expected HTTP response body**:
 
 ```text
 Hello from WAR
 ```
 
-Đây là **response HTTP**, không phải toàn bộ stdout của Spring Boot server. Sau khi kiểm tra, dừng server bằng Ctrl+C trong terminal đầu.
+This is the **HTTP response**, not the full stdout of the Spring Boot server. After checking, stop the server with Ctrl+C in the first terminal.
 
-Xem archive:
+Inspect the archive:
 
 ```bash
 jar tf target/boot-war-demo-1.0.0-SNAPSHOT.war
 ```
 
-Tìm `WEB-INF/classes/dev/course/WarDemoApplication.class`, `WEB-INF/classes/dev/course/GreetingController.class`, `WEB-INF/lib/`, `WEB-INF/lib-provided/` và `WarLauncher.class`. Đây là các vị trí điển hình của Spring Boot executable WAR.
+Look for `WEB-INF/classes/dev/course/WarDemoApplication.class`, `WEB-INF/classes/dev/course/GreetingController.class`, `WEB-INF/lib/`, `WEB-INF/lib-provided/`, and `WarLauncher.class`. These are typical paths in a Spring Boot executable WAR.
 
-### 12.7. Deploy lên external servlet container
+### 12.7. Deploying to an External Servlet Container
 
-Muốn deploy WAR lên một servlet container bên ngoài cần:
+Deploying a WAR to an external servlet container requires:
 
-1. `packaging=war` và WAR Plugin tạo archive phù hợp.
-2. Entry point extending `SpringBootServletInitializer` như ví dụ.
-3. Embedded servlet container dependency có `scope=provided`, với container runtime đúng version.
-4. Servlet container tương thích Jakarta Servlet và Java runtime tương thích.
-5. Context path, app configuration, connection settings và permissions đúng.
+1. `packaging=war` and the WAR Plugin creating an appropriate archive.
+2. An entry point extending `SpringBootServletInitializer` as shown.
+3. Embedded servlet container dependency with `scope=provided`, matching the runtime container version.
+4. A Servlet container compatible with Jakarta Servlet and a compatible Java runtime.
+5. Proper context path, app configuration, connection settings, and permissions.
 
-Với external server, URL có thể có **context path gắn với tên WAR**, không nhất thiết là `http://server/hello`. Cần xem cấu hình máy chủ. Chạy được bằng `java -jar` **không tự chứng minh** có thể deploy lên mọi servlet server.
+On an external server, the URL may include a **context path tied to the WAR name**, not necessarily `http://server/hello`. Check the server configuration. Running via `java -jar` **does not automatically prove** the WAR can deploy to every servlet server.
 
-Đừng triển khai trực tiếp vào production server chỉ để làm bài thực hành. Bài học chỉ yêu cầu chạy local executable WAR và kiểm tra HTTP endpoint.
+Do not deploy directly to a production server just for practice. The lesson only requires running the local executable WAR and checking the HTTP endpoint.
 
-## 13. Layouts, layers và executable artifacts
+## 13. Layouts, Layers, and Executable Artifacts
 
-Goal `repackage` có tham số `layout`:
+The `repackage` goal has a `layout` parameter:
 
-| Layout | Hành vi |
+| Layout | Behavior |
 | --- | --- |
-| `JAR` | Boot executable JAR, BOOT-INF/classes và BOOT-INF/lib |
-| `WAR` | Boot executable WAR, WEB-INF/classes, WEB-INF/lib và lib-provided |
-| `ZIP` / `DIR` | Layout tương tự JAR sử dụng `PropertiesLauncher` |
-| `NONE` | Đóng dependencies/resources nhưng **không thêm bootstrap loader** |
+| `JAR` | Boot executable JAR, `BOOT-INF/classes` and `BOOT-INF/lib` |
+| `WAR` | Boot executable WAR, `WEB-INF/classes`, `WEB-INF/lib`, and `lib-provided` |
+| `ZIP` / `DIR` | JAR-like layout using `PropertiesLauncher` |
+| `NONE` | Bundles dependencies/resources **without adding a bootstrap loader** |
 
-Thông thường để plugin tự chọn layout theo archive type. **`layout=NONE` không phải một executable Boot archive tương tự JAR/WAR**, vì không có loader; muốn chạy cần giải pháp bootstrap/classpath khác.
+Usually, let the plugin auto-select the layout from the archive type. **`layout=NONE` is not an executable Boot archive like `JAR`/`WAR`**, as it has no loader; running it requires another bootstrap/classpath mechanism.
 
-Spring Boot 3.4 có thể ghi metadata layers vào executable archive, giúp các Docker/OCI images tận dụng cache. Các layer thường gồm:
+Spring Boot 3.4 can write layer metadata into executable archives to help Docker/OCI images leverage caching. Layers typically include:
 
-- `dependencies`: third-party dependencies không phải SNAPSHOT.
+- `dependencies`: non-SNAPSHOT third-party dependencies.
 - `spring-boot-loader`: loader classes.
-- `snapshot-dependencies`: dependencies SNAPSHOT.
-- `application`: application classes/resources và module dependencies tương ứng.
+- `snapshot-dependencies`: SNAPSHOT dependencies.
+- `application`: application classes/resources and corresponding module dependencies.
 
-Layer metadata như `BOOT-INF/layers.idx` hoặc `WEB-INF/layers.idx` **không thay classpath**, chỉ mô tả cách phân tầng archive.
+Layer metadata such as `BOOT-INF/layers.idx` or `WEB-INF/layers.idx` **does not change the classpath**; it only describes archive layering.
 
-Cấu hình tùy chọn tắt layer metadata:
+Optional configuration to disable layer metadata:
 
 ```xml
 <plugin>
@@ -941,19 +941,19 @@ Cấu hình tùy chọn tắt layer metadata:
 </plugin>
 ```
 
-Đây là một snippet, không phải POM đầy đủ. Tắt layers không loại runtime dependencies. Cũng không nhầm goal `spring-boot:build-image` (xây OCI image) với goal `spring-boot:repackage` (đóng executable archive).
+This is a snippet, not a complete POM. Disabling layers does not remove runtime dependencies. Also, do not confuse the `spring-boot:build-image` goal (building an OCI image) with `spring-boot:repackage` (building an executable archive).
 
-## 14. Những dependency nào nằm trong executable archive?
+## 14. Which Dependencies Are Placed Inside the Executable Archive?
 
-Spring Boot Plugin dùng dependency graph và các cấu hình gồm excludes/includes để quyết định libraries cần đóng gói.
+The Spring Boot Plugin uses the dependency graph and settings including `excludes`/`includes` to decide which libraries to package.
 
-- Thư viện runtime như Spring Boot, Spring Context, logging được đưa vào archive theo dependency graph phù hợp.
-- Test dependencies như JUnit Jupiter chỉ dùng khi biên dịch/chạy tests, thường **không đưa vào runtime Boot JAR**.
-- Với executable WAR, một số `provided` dependencies của servlet container được đóng dưới `WEB-INF/lib-provided` để phục vụ chế độ `java -jar` mà tránh xung đột external container.
-- Spring Boot devtools và Docker Compose support có những cấu hình exclude mặc định của plugin.
-- Một số libraries có yêu cầu unpack khi chạy; `requiresUnpack` là tính năng nâng cao để xử lý trường hợp cụ thể.
+- Runtime libraries such as Spring Boot, Spring Context, and logging are placed into the archive per the dependency graph.
+- Test dependencies such as JUnit Jupiter are only used during test compilation/execution and are normally **not included in the runtime Boot JAR**.
+- For an executable WAR, certain servlet container `provided` dependencies are placed under `WEB-INF/lib-provided` to support `java -jar` mode without conflicting with an external container.
+- Spring Boot devtools and Docker Compose support have default plugin exclusion rules.
+- Some libraries require unpacking at runtime; `requiresUnpack` is an advanced feature for specific cases.
 
-Đoạn minh họa loại một dependency:
+Example excluding a dependency:
 
 ```xml
 <configuration>
@@ -966,83 +966,83 @@ Spring Boot Plugin dùng dependency graph và các cấu hình gồm excludes/in
 </configuration>
 ```
 
-`org.example:unused-tool` là tọa độ **giả định**, không có trong POM runnable. Không thêm exclude bừa chỉ để giảm JAR size; nếu loại nhầm thư viện app cần khi chạy, có thể gặp `ClassNotFoundException`/`NoClassDefFoundError`.
+`org.example:unused-tool` is a **fictional** coordinate, not present in the runnable POM. Do not add excludes blindly just to shrink JAR size; excluding a library needed at runtime can cause `ClassNotFoundException`/`NoClassDefFoundError`.
 
-**Repackage không phải plugin kiểm tra security**. Cần quét dependency vulnerabilities, kiểm tra secrets trong resources và dùng runtime configuration an toàn riêng.
+**`repackage` is not a security scanning plugin.** Scan dependencies for vulnerabilities, check resources for secrets, and use secure runtime configuration separately.
 
-## 15. Các profiles khác nhau: Maven và Spring
+## 15. Different Profiles: Maven vs. Spring
 
-Một nhầm lẫn thường gặp là:
+A common point of confusion:
 
 ```bash
 mvn -Pdev clean package
 java -jar target/boot-repackage-demo-1.0.0-SNAPSHOT.jar --spring.profiles.active=dev
 ```
 
-- `-Pdev` ở Maven **kích hoạt một Maven profile** để điều chỉnh mô hình build, plugins hoặc dependencies.
-- `--spring.profiles.active=dev` là **application argument lúc chạy Spring Boot**, ảnh hưởng cấu hình ứng dụng.
-- JVM system property cho Spring profile đặt **trước** `-jar`:
+- `-Pdev` in Maven **activates a Maven profile** to adjust the build model, plugins, or dependencies.
+- `--spring.profiles.active=dev` is an **application argument when running Spring Boot**, affecting app configuration.
+- A JVM system property for a Spring profile is placed **before** `-jar`:
 
 ```bash
 java -Dspring.profiles.active=dev -jar target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Đừng cho rằng thay Spring profile sẽ tạo lại executable archive. Profiles của runtime không tự bật goal `repackage`, và Maven profile không mặc định kích hoạt Spring profile.
+Do not assume changing a Spring profile rebuilds the executable archive. Runtime profiles do not trigger `repackage`, and a Maven profile does not activate a Spring profile by default.
 
-Với tổ chức muốn chỉ tạo executable cho một số môi trường, có thể bind plugin execution trong Maven profile phát hành và xác nhận phase/profile active, nhưng phải đảm bảo pipeline chạy tới package với cấu hình có hiệu lực.
+For organizations wanting to produce executables only for certain environments, the plugin execution can be bound inside a release Maven profile with active phase/profile checks, ensuring the pipeline runs up to `package` with that profile active.
 
-## 16. Repackage, install và deploy
+## 16. `repackage`, `install`, and `deploy`
 
-Sau `mvn package`, output nằm ở `target/`. `mvn install` đưa project artifact và attachments hợp lệ vào local Maven repository; `mvn deploy` xuất bản lên remote repository đã cấu hình và được cho phép.
+After `mvn package`, output resides in `target/`. `mvn install` places the project artifact and valid attachments into the local Maven repository; `mvn deploy` publishes them to a configured and authorized remote repository.
 
-Không classifier:
+Without classifier:
 
 ```text
 target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
-  -> executable JAR là primary artifact sau repackage
+  -> executable JAR is the primary artifact after repackage
 ```
 
-Có classifier exec:
+With `exec` classifier:
 
 ```text
 target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
   -> ordinary primary JAR
 target/boot-repackage-demo-1.0.0-SNAPSHOT-exec.jar
-  -> executable attached JAR (nếu attach=true)
+  -> executable attached JAR (if attach=true)
 ```
 
-Local repository có thể được cấu hình bằng `settings.xml` hoặc `-Dmaven.repo.local`. File `.jar.original` chỉ là backup local, **không phải artifact classifier** để tiêu thụ.
+The local repository can be configured via `settings.xml` or `-Dmaven.repo.local`. `.jar.original` is merely a local backup, **not an artifact classifier** for consumption.
 
-Không chạy `mvn deploy` tới repository tổ chức chỉ để thực hành. Deploy có thể ảnh hưởng downstream consumers và yêu cầu quyền/credentials/policy.
+Do not run `mvn deploy` against an organization repository just for practice. Deployment can affect downstream consumers and requires permissions/credentials/policy approval.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `java -jar` báo không có main manifest | JAR chưa repackage hoặc manifest/main class thiếu | Kiểm tra plugin execution và archive manifest |
-| Lỗi không tìm thấy main class | Nhiều candidates hoặc chưa có main method hợp lệ | Đặt `mainClass` trong Boot Plugin |
-| Repackage không tìm thấy source JAR/WAR | Goal chạy trước packaging hoặc gọi trực tiếp quá sớm | Chạy package trước, kiểm tra execution plan |
-| Repackage chạy hai lần | Starter parent đã có execution và POM thêm một execution mới | Dùng execution kế thừa ID repackage |
-| Chỉ import BOM không tạo executable JAR | BOM không cấu hình plugin | Thêm Boot Maven Plugin với execution phù hợp |
-| `java -cp executable.jar YourApp` không tìm class | Classes ở BOOT-INF/classes | Chạy bằng `java -jar` hoặc dùng ordinary JAR/classpath |
-| Consumer không compile với Boot JAR dependency | Primary artifact là executable JAR | Dùng module library hoặc classifier exec |
-| Build có JAR nhưng không chứa BOOT-INF | Plugin không được kích hoạt, skip hoặc đang xem ordinary JAR | Xem manifest, plugin log và effective POM |
-| JAR thiếu runtime class | Dependency bị exclude hoặc scope không phù hợp | Kiểm tra dependency tree và repackage config |
-| Spring Boot web server không start | Port conflict, cấu hình sai hoặc dependency thiếu | Kiểm tra port, logs và starter-web |
-| WAR standalone chạy được nhưng external server lỗi | Servlet container thiếu tương thích, initializer thiếu hoặc Tomcat scope sai | Kiểm tra Jakarta Servlet, initializer và provided |
-| `.jar.original` không được publish | Đó là tệp backup local | Muốn ordinary JAR như primary, dùng classifier exec |
-| `layout=NONE` không chạy qua java -jar | Không có bootstrap loader | Dùng layout JAR/WAR hoặc launcher khác |
-| WAR không có WEB-INF/lib-provided | Không có provided dependencies hoặc sai packaging/config | Xem POM và jar tf |
-| App CLI vừa in một dòng rồi tắt | Project non-web gọi close context | Hành vi đúng của demo |
-| `spring-boot:run` chạy được nhưng JAR không chạy | Runtime classpath khác archive, thiếu repackage hoặc excluded lib | Kiểm tra artifact thật |
-| CI build khác local | Java/Boot/plugin version, Maven profiles hoặc repositories khác | So sánh mvn -version, effective POM, dependency tree |
-| JAR nặng hơn mong đợi | Chứa nested runtime dependencies | Kiểm tra graph và dependencies thay vì xóa JAR tùy tiện |
+| `java -jar` reports no main manifest attribute | JAR not repackaged or missing manifest/main class | Check plugin execution and archive manifest |
+| Main class not found error | Multiple candidates or no valid `main` method | Set `mainClass` in Boot Plugin |
+| `repackage` cannot find source JAR/WAR | Goal ran before packaging or called directly too early | Run `package` first; check execution plan |
+| `repackage` runs twice | Starter parent already has execution and POM added a new one | Use inherited execution ID `repackage` |
+| Importing BOM alone produces no executable JAR | BOM does not configure plugins | Add Boot Maven Plugin with proper execution |
+| `java -cp executable.jar YourApp` fails to find class | Classes live in `BOOT-INF/classes` | Run with `java -jar` or use ordinary JAR/classpath |
+| Consumer fails to compile against Boot JAR dependency | Primary artifact is an executable JAR | Use a library module or `exec` classifier |
+| Build outputs JAR without `BOOT-INF` | Plugin not activated, skipped, or looking at ordinary JAR | Check manifest, plugin logs, and effective POM |
+| JAR missing runtime class | Dependency excluded or wrong scope | Check dependency tree and `repackage` config |
+| Spring Boot web server fails to start | Port conflict, bad config, or missing dependency | Check port, logs, and `starter-web` |
+| Standalone WAR runs but external server fails | Incompatible servlet container, missing initializer, or wrong Tomcat scope | Check Jakarta Servlet, initializer, and `provided` |
+| `.jar.original` is not published | It is a local backup file | To keep ordinary JAR as primary, use `exec` classifier |
+| `layout=NONE` fails on `java -jar` | No bootstrap loader | Use `JAR`/`WAR` layout or another launcher |
+| WAR lacks `WEB-INF/lib-provided` | No `provided` dependencies or wrong packaging/config | Check POM and `jar tf` |
+| CLI app prints one line and exits | Non-web project closes context | Expected demo behavior |
+| `spring-boot:run` works but JAR fails | Runtime classpath differs from archive, missing repackage, or excluded lib | Inspect the actual artifact |
+| CI build differs from local | Different Java/Boot/plugin versions, Maven profiles, or repositories | Compare `mvn -version`, effective POM, dependency tree |
+| JAR heavier than expected | Contains nested runtime dependencies | Inspect graph and dependencies instead of deleting JARs blindly |
 
-Một build `BUILD SUCCESS` chỉ chứng minh các goals được Maven thực thi đã thành công. Muốn xác nhận artifact thực sự chạy được, **chạy đúng JAR/WAR và kiểm tra output**.
+A `BUILD SUCCESS` build only proves the goals executed by Maven succeeded. To confirm the artifact actually runs, **execute the exact JAR/WAR and check its output**.
 
-## 18. Debug bằng Maven và JDK
+## 18. Debugging with Maven and JDK
 
-Những lệnh hữu ích:
+Useful commands:
 
 ```bash
 mvn -version
@@ -1053,93 +1053,93 @@ mvn clean package
 jar tf target/boot-repackage-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Để tra tham số goal:
+To inspect goal parameters:
 
 ```bash
 mvn help:describe -Dplugin=org.springframework.boot:spring-boot-maven-plugin -Dgoal=repackage -Ddetail
 ```
 
-Trong effective POM, tìm plugin ở build/plugins, version, execution ID `repackage` và các thuộc tính `classifier`, `attach`, `layout`. Trong build log tìm dấu hiệu Maven JAR/WAR Plugin **tạo archive trước** Spring Boot Plugin.
+In the effective POM, look for the plugin under `build/plugins`, its version, execution ID `repackage`, and attributes `classifier`, `attach`, `layout`. In the build log, verify the Maven JAR/WAR Plugin **created the archive before** the Spring Boot Plugin.
 
-Nếu cần log chi tiết:
+If verbose logs are needed:
 
 ```bash
 mvn -X clean package
 ```
 
-Log debug có thể chứa paths, repository URLs, tham số môi trường hoặc thông tin nội bộ; không chia sẻ công khai nguyên log khi chưa kiểm tra.
+Debug logs can reveal paths, repository URLs, environment arguments, or internal details; do not share raw logs publicly without reviewing them.
 
-### 18.1. Kiểm chứng một executable JAR cần gì?
+### 18.1. What Is Needed to Verify an Executable JAR?
 
-1. File JAR tồn tại ở target.
-2. Archive có `BOOT-INF/classes` và `BOOT-INF/lib`.
-3. Manifest có `Main-Class` là loader và `Start-Class` là application main.
-4. `java -jar ...` chạy được với JVM phù hợp.
-5. Startup output/behavior đúng (CLI demo in một dòng; WAR demo trả HTTP body).
-6. Những tests cần thiết đã chạy; không skip ngầm.
-7. Nếu publish classifier `exec`, đúng artifact classifier được install/deploy.
+1. The JAR file exists in `target`.
+2. The archive contains `BOOT-INF/classes` and `BOOT-INF/lib`.
+3. The manifest has `Main-Class` pointing to the loader and `Start-Class` pointing to the application main.
+4. `java -jar ...` runs on a suitable JVM.
+5. Startup output/behavior is correct (CLI demo prints one line; WAR demo returns HTTP body).
+6. Required tests actually ran without being silently skipped.
+7. If publishing an `exec` classifier, the exact classified artifact is installed/deployed.
 
-## 19. CI, bảo mật và tính tái lập
+## 19. CI, Security, and Reproducibility
 
-Ví dụ một job CI:
+Example CI job:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Vì `verify` nằm sau `package`, Boot Plugin repackage (nếu bound) đã chạy. Tuy nhiên một CI cần artifact chạy được nên thêm bước smoke test đối với executable JAR/WAR, đặc biệt khi thay dependencies, profiles hoặc Spring Boot version.
+Because `verify` follows `package`, Boot Plugin `repackage` (if bound) has run. Still, CI pipelines producing executable artifacts should include a smoke test against the executable JAR/WAR, especially when dependencies, profiles, or Spring Boot versions change.
 
 Checklist:
 
-- Ghim Spring Boot và JDK versions, quản lý plugin versions nhất quán.
-- Không cho test bị skip trong job kiểm tra chính.
-- Xác nhận goal repackage chỉ chạy đúng một lần ở phase dự kiến.
-- Đảm bảo archive input được tạo trước Boot Plugin.
-- Giữ classifier/attachment đúng với mục đích: app chạy độc lập hay module library.
-- Kiểm tra nested libraries, manifest, Start-Class và output.
-- Với WAR, kiểm thử ở embedded mode hoặc trên external container tương thích như kế hoạch triển khai.
-- Không đóng secrets, access tokens hoặc cấu hình nhạy cảm vào JAR/WAR resources.
-- Review dependency vulnerabilities và nâng phiên bản theo chính sách.
-- Khi cần reproducible builds, kiểm soát timestamp, contents, plugin versions, generated resources và môi trường.
+- Pin Spring Boot and JDK versions, and manage plugin versions consistently.
+- Disallow test skipping in primary verification jobs.
+- Confirm the `repackage` goal runs exactly once in the intended phase.
+- Ensure the input archive is created before the Boot Plugin runs.
+- Align `classifier`/attachment with purpose: standalone executable app or library module.
+- Inspect nested libraries, manifest, `Start-Class`, and output.
+- For WARs, test in embedded mode or on a compatible external container per deployment plan.
+- Do not embed secrets, access tokens, or sensitive configuration in JAR/WAR resources.
+- Review dependency vulnerabilities and upgrade versions per policy.
+- When reproducible builds are needed, control timestamps, contents, plugin versions, generated resources, and environment.
 
-Boot Plugin có `outputTimestamp` và cấu hình layer metadata, nhưng một giá trị timestamp **không tự bảo đảm** byte-for-byte reproducibility nếu đầu vào khác nhau.
+The Boot Plugin provides `outputTimestamp` and layer metadata configuration, yet a timestamp value **does not by itself guarantee** byte-for-byte reproducibility if inputs differ.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-1. Giải thích sự khác nhau giữa Maven JAR Plugin và goal `spring-boot:repackage`.
-2. Vì sao repackage cần ordinary JAR/WAR có trước? Lệnh `mvn spring-boot:repackage` có tự chạy package không?
-3. Dùng POM Java 17 của mục 7, chạy `mvn clean package`; xác minh 3 JUnit tests pass và executable JAR tồn tại.
-4. Dùng `jar tf` chỉ ra `BOOT-INF/classes/dev/course/BootRepackageApplication.class` và nested libraries trong `BOOT-INF/lib`.
-5. Chạy `java -jar ... --spring.main.banner-mode=off --logging.level.root=OFF`. Vì sao không cần thêm `-cp`?
-6. Chạy `InspectBootJar.java`, giải thích vì sao `Main-Class=JarLauncher` và `Start-Class=BootRepackageApplication`.
-7. Gỡ Boot Plugin khỏi `build/plugins` trong nhánh thử nghiệm, build lại và quan sát archive có gì khác.
-8. Khi không dùng starter parent mà chỉ import BOM, cần khai báo phần nào để repackage chạy tự động?
-9. Thêm `<classifier>exec</classifier>` rồi build lại. Hai JAR có vai trò gì khác nhau?
-10. Nếu đặt `attach=false` khi có classifier exec, quá trình install/deploy có tự đưa executable attachment đi không?
-11. Vì sao executable Boot JAR không dùng như ordinary dependency library? Khi nào nên tách module?
-12. So sánh `spring-boot:run` với `java -jar`. Hai lệnh có kiểm tra cùng archive không?
-13. Tạo project WAR của mục 12, chạy web server bằng `java -jar ...war`, gọi `/hello` và ghi HTTP response.
-14. Vì sao `spring-boot-starter-tomcat` cần scope provided khi deploy WAR vào external Tomcat?
-15. So sánh `BOOT-INF/lib` và `WEB-INF/lib-provided`.
-16. Spring Boot 3 WAR có deploy lên servlet container chỉ có `javax.servlet` được không? Vì sao?
-17. Nếu thay `layout=NONE`, kỳ vọng `java -jar` có còn như JAR layout không?
-18. `mvn -Pdev` và `--spring.profiles.active=dev` tác động lên hai tầng nào?
-19. Khi phát hành cả ordinary và executable artifact, nên xác minh những tọa độ/classifiers nào?
-20. Nếu một JAR khởi động tốt local nhưng CI fail, bạn sẽ kiểm tra JDK, profile, artifact, dependencies và log theo thứ tự nào?
+1. Explain the difference between the Maven JAR Plugin and the `spring-boot:repackage` goal.
+2. Why does `repackage` require an ordinary JAR/WAR to exist first? Does `mvn spring-boot:repackage` run `package` automatically?
+3. Using the Java 17 POM in Section 7, run `mvn clean package`; verify 3 JUnit tests pass and the executable JAR exists.
+4. Use `jar tf` to point out `BOOT-INF/classes/dev/course/BootRepackageApplication.class` and nested libraries in `BOOT-INF/lib`.
+5. Run `java -jar ... --spring.main.banner-mode=off --logging.level.root=OFF`. Why is `-cp` not needed?
+6. Run `InspectBootJar.java` and explain why `Main-Class=JarLauncher` and `Start-Class=BootRepackageApplication`.
+7. Remove the Boot Plugin from `build/plugins` on an experimental branch, rebuild, and observe how the archive changes.
+8. When not using the starter parent and only importing the BOM, what must be declared for `repackage` to run automatically?
+9. Add `<classifier>exec</classifier>` and rebuild. What distinct roles do the two JARs serve?
+10. If `attach=false` is set with the `exec` classifier, does `install`/`deploy` automatically publish the executable attachment?
+11. Why should a Boot executable JAR not be used directly as an ordinary library dependency? When should a module be split out?
+12. Compare `spring-boot:run` with `java -jar`. Do both commands test the same archive?
+13. Create the WAR project from Section 12, start the web server with `java -jar ...war`, call `/hello`, and record the HTTP response.
+14. Why does `spring-boot-starter-tomcat` need `provided` scope when deploying a WAR to external Tomcat?
+15. Compare `BOOT-INF/lib` and `WEB-INF/lib-provided`.
+16. Can a Spring Boot 3 WAR deploy to a servlet container that only supports `javax.servlet`? Why or why not?
+17. If changed to `layout=NONE`, will `java -jar` still work like the `JAR` layout?
+18. Which two layers do `mvn -Pdev` and `--spring.profiles.active=dev` act upon?
+19. When releasing both ordinary and executable artifacts, which coordinates/classifiers should be verified?
+20. If a JAR boots fine locally but fails on CI, in what order will you inspect JDK, profiles, artifact, dependencies, and logs?
 
-## 21. Tóm tắt
+## 21. Summary
 
-**Spring Boot Maven Plugin** tạo executable archives cho ứng dụng Spring Boot. Goal **`repackage`** nhận JAR/WAR đã được Maven đóng gói, thêm nested runtime dependencies, Spring Boot loader và manifest, để chạy bằng **`java -jar`**.
+The **Spring Boot Maven Plugin** creates executable archives for Spring Boot applications. The **`repackage`** goal takes a Maven-packaged JAR/WAR and adds nested runtime dependencies, the Spring Boot loader, and manifest entries so it can run with **`java -jar`**.
 
-Ba điểm cần ghi nhớ:
+Three key takeaways:
 
-- **Cơ chế:** Maven JAR/WAR Plugin tạo archive trước; Spring Boot Maven Plugin repackage sau. Repackage không thay compiler hoặc test runner.
-- **Cấu hình:** Starter parent đã chuẩn bị execution `repackage`; chỉ import BOM thì chưa có execution. Dùng `classifier=exec` khi muốn giữ ordinary JAR làm primary và thêm executable JAR.
-- **JAR và WAR:** executable JAR dùng `BOOT-INF/classes`, `BOOT-INF/lib`, `JarLauncher`; executable WAR dùng `WEB-INF/classes`, `WEB-INF/lib`, `WEB-INF/lib-provided`, `WarLauncher`. External WAR deployment cần initializer và compatible servlet container.
+- **Mechanism:** The Maven JAR/WAR Plugin builds the archive first; the Spring Boot Maven Plugin repackages it afterward. `repackage` does not replace the compiler or test runner.
+- **Configuration:** The starter parent preconfigures the `repackage` execution; importing the BOM alone provides no execution. Use `classifier=exec` when you need to keep the ordinary JAR as primary alongside an executable JAR.
+- **JAR and WAR:** Executable JARs use `BOOT-INF/classes`, `BOOT-INF/lib`, `JarLauncher`; executable WARs use `WEB-INF/classes`, `WEB-INF/lib`, `WEB-INF/lib-provided`, `WarLauncher`. External WAR deployment requires an initializer and a compatible servlet container.
 
-Trong project Java 17, ba tests xác nhận service, executable JAR in **`APP_READY: Xin chào, Lan!`**. Dự án WAR riêng chạy HTTP endpoint `/hello` trả **`Hello from WAR`**. Hãy kiểm chứng kết quả bằng archive thực tế, manifest, lệnh khởi chạy và output thay vì chỉ nhìn `BUILD SUCCESS`.
+In the Java 17 project, three tests verify the service, and the executable JAR prints **`APP_READY: Xin chào, Lan!`**. The separate WAR project serves HTTP endpoint `/hello` returning **`Hello from WAR`**. Always verify outcomes using the actual archive, manifest, launch command, and output rather than looking only at `BUILD SUCCESS`.
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
 - [Spring Boot 3.4 — Maven Plugin: Packaging Executable Archives](https://docs.spring.io/spring-boot/3.4/maven-plugin/packaging.html)
 - [Spring Boot 3.4 — Maven Plugin: Using the Plugin](https://docs.spring.io/spring-boot/3.4/maven-plugin/using.html)

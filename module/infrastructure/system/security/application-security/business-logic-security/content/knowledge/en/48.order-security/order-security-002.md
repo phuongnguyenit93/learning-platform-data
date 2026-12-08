@@ -1,24 +1,24 @@
-# Order item integrity — Bảo toàn tính toàn vẹn của dòng hàng
+# Order item integrity — Preserving line item integrity
 
-Một đơn hàng có thể thuộc đúng người dùng, đã được xác thực và chưa thanh toán nhưng vẫn bị khai thác nếu máy chủ chấp nhận giá, số lượng, thuộc tính hoặc quan hệ dòng hàng do trình duyệt tự quyết định. Người mua không cần chiếm tài khoản quản trị: họ chỉ cần sửa một trường JSON, gọi trực tiếp API cập nhật hoặc gửi đồng thời hai yêu cầu hợp lệ để tạo ra một đơn hàng vi phạm quy tắc nghiệp vụ.
+An order can belong to the right user, be authenticated, and still be unpaid, yet remain exploitable if the server accepts prices, quantities, attributes, or line-item relationships decided by the browser. A buyer does not need to compromise an admin account: they only need to modify a JSON field, call an update API directly, or send two valid requests concurrently to create an order that violates business rules.
 
-Trong chương **Order Security**, tính toàn vẹn của dòng hàng có nghĩa là mỗi dòng hàng luôn đại diện cho đúng thứ khách được phép mua, với cấu hình, số lượng, giá và điều kiện thương mại hợp lệ; mọi thay đổi phải giữ cho toàn bộ đơn hàng nhất quán. Đây là một phần của bảo mật logic nghiệp vụ: bảo vệ các bất biến bằng quyền theo đối tượng, chuyển trạng thái có kiểm soát, transaction, idempotency và kiểm thử cách kẻ tấn công ghép các thao tác.
+In the **Order Security** chapter, line item integrity means that each line item always represents the exact product the customer is allowed to buy, with valid configuration, quantity, price, and commercial terms; any modification must keep the entire order consistent. This is part of business logic security: protecting invariants with object-level authorization, controlled state transitions, transactions, idempotency, and testing how attackers compose operations.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định dữ liệu nào của dòng hàng là ý định của khách hàng, dữ liệu nào phải được máy chủ xác lập.
-- Viết bất biến cho quan hệ đơn hàng–dòng hàng, biến thể, số lượng, giá và tổng tiền.
-- Thiết kế luồng thêm, sửa, xóa dòng hàng có kiểm tra quyền và trạng thái.
-- Giải thích cách cập nhật đồng thời, yêu cầu lặp và thanh toán có thể phá vỡ một thiết kế tưởng như đúng.
-- Xây dựng tình huống kiểm thử chứng minh bất biến vẫn được giữ sau những thao tác bất thường.
+- Identify which line-item data represents customer intent and which must be established by the server.
+- Write invariants for order–line-item relationships, variants, quantities, prices, and totals.
+- Design add, update, and delete line-item flows with authorization and state checks.
+- Explain how concurrent updates, repeated requests, and payment flows can break a seemingly correct design.
+- Build test cases proving invariants still hold after abnormal operations.
 
-Ví dụ xuyên suốt là một cửa hàng bán hàng vật lý theo đơn vị nguyên, sử dụng tiền tệ có số chữ số thập phân đã cấu hình. Với hàng bán theo cân nặng, dịch vụ theo thời lượng hoặc hợp đồng cho phép công nợ, cần định nghĩa lại đơn vị và quy tắc tương ứng; không bê nguyên giới hạn của ví dụ sang mọi mô hình kinh doanh.
+The running example is a store selling physical goods in integer units using a currency with configured decimal places. For goods sold by weight, time-based services, or credit-enabled contracts, units and rules must be redefined accordingly; do not copy the example's constraints verbatim to every business model.
 
-## 2. Một cuộc tấn công bắt đầu từ dòng hàng
+## 2. An attack starts at the line item
 
-Giả sử giao diện gửi yêu cầu sau khi khách chọn áo màu xanh, cỡ M:
+Suppose the UI sends the following request after the customer selects a blue shirt, size M:
 
 ```http
 POST /orders/ord_701/items
@@ -35,9 +35,9 @@ Content-Type: application/json
 }
 ```
 
-Giá bán thực tế là 250.000 VND mỗi chiếc. Nếu backend ánh xạ toàn bộ JSON vào entity rồi lưu, người mua có thể mua hai chiếc với giá 1.000 VND. Việc các trường đều có kiểu dữ liệu hợp lệ không làm yêu cầu trở nên hợp lệ về nghiệp vụ.
+The actual selling price is 250,000 VND each. If the backend maps the entire JSON into the entity and saves it, the buyer can purchase two shirts for 1,000 VND. Valid data types on fields do not make a request valid in business logic.
 
-Một DTO nhận lệnh phù hợp hơn cho chức năng này chỉ chứa ý định khách được phép nêu:
+A more appropriate command DTO for this action contains only the intent the customer is allowed to state:
 
 ```json
 {
@@ -46,92 +46,92 @@ Một DTO nhận lệnh phù hợp hơn cho chức năng này chỉ chứa ý đ
 }
 ```
 
-Máy chủ tự xác định đơn hàng, chủ thể thực hiện, tenant, biến thể được bán, chính sách giá, tiền tệ, ưu đãi và số tiền cuối cùng. Các trường nhạy cảm ngoài hợp đồng API nên bị từ chối rõ ràng để dễ phát hiện tích hợp sai hoặc ý đồ sửa dữ liệu; điều cốt yếu là chúng không được ảnh hưởng đến dữ liệu có thẩm quyền.
+The server independently determines the order, acting subject, tenant, sellable variant, pricing policy, currency, promotions, and final amounts. Sensitive fields outside the API contract should be explicitly rejected to make misintegration or tampering attempts easy to detect; the essential requirement is that they never affect authoritative data.
 
-Sửa giá chỉ là một khả năng. Những đường tấn công thường gặp còn gồm:
+Price tampering is only one possibility. Common attack paths also include:
 
-| Thao tác của người tấn công | Sai lệch có thể tạo ra |
+| Attacker action | Discrepancy that can be created |
 | --- | --- |
-| Gửi `itemId` của đơn hàng khác | Sửa hàng của người khác hoặc chuyển giá trị giữa các đơn |
-| Dùng biến thể rẻ nhưng mô tả hoặc mã giao hàng của biến thể đắt | Thu tiền cho một sản phẩm, giao sản phẩm khác |
-| Gửi số lượng âm hoặc quá lớn | Giảm tổng tiền, tạo hoàn tiền sai hoặc làm tràn số |
-| Tách cùng một lựa chọn mua thành nhiều dòng | Vượt giới hạn số lượng hoặc nhận ưu đãi nhiều lần |
-| Sửa dòng quà tặng thành dòng mua bình thường hoặc ngược lại | Nhận hàng miễn phí ngoài điều kiện chương trình |
-| Sửa đơn sau khi được duyệt hoặc khi đang thanh toán | Giá trị được giao khác giá trị đã duyệt hoặc đã thu |
-| Gửi lại lệnh thêm hàng do retry hoặc cố ý | Tăng số lượng, tiêu thụ ưu đãi hoặc giữ tồn kho nhiều lần |
+| Sending an `itemId` from another order | Modifying another user's item or shifting value between orders |
+| Using a cheap variant with the description or fulfillment SKU of an expensive variant | Charging for one product while shipping another |
+| Sending a negative or excessively large quantity | Reducing the total, triggering wrongful refunds, or causing integer overflow |
+| Splitting the same purchase choice across multiple lines | Exceeding quantity limits or claiming promotions multiple times |
+| Editing a gift line into a normal purchase line or vice versa | Receiving free goods outside campaign conditions |
+| Editing the order after approval or during payment | Fulfilled value differs from approved or captured value |
+| Resending an add-item command due to retry or intent | Increasing quantity, consuming promotions, or reserving inventory multiple times |
 
-## 3. Ranh giới tin cậy và dữ liệu có thẩm quyền
+## 3. Trust boundaries and authoritative data
 
-### 3.1. Phân biệt ý định mua với dữ kiện thương mại
+### 3.1. Distinguishing purchase intent from commercial facts
 
-Một trường được gửi từ frontend vẫn là dữ liệu không đáng tin cậy dù giao diện không cho sửa. Mobile app, ứng dụng đối tác, trang quản trị và tác vụ nền cũng cần đi qua các quy tắc tương ứng.
+A field sent from the frontend remains untrusted data even if the UI disables editing. Mobile apps, partner apps, admin portals, and background jobs must also pass through corresponding rules.
 
-| Nhóm dữ liệu | Ví dụ | Nguồn có thẩm quyền |
+| Data group | Examples | Authoritative source |
 | --- | --- | --- |
-| Ý định mua | `variantId`, số lượng mong muốn, lựa chọn khắc tên | Khách được đề xuất; máy chủ xác thực và chuẩn hóa |
-| Danh tính và phạm vi | Người mua, tenant, chủ đơn | Ngữ cảnh xác thực và dữ liệu đơn hàng |
-| Danh tính hàng giao | SKU, biến thể, tập tùy chọn, đơn vị bán | Danh mục và quy tắc cấu hình sản phẩm |
-| Điều kiện thương mại | Đơn giá, bảng giá, mức giảm, tiền tệ | Chính sách giá và ưu đãi do máy chủ kiểm soát |
-| Giá trị dẫn xuất | Thành tiền, thuế, số tiền phải thu | Bộ tính tiền của hệ thống |
-| Trạng thái và phê duyệt | Khả năng chỉnh sửa, phiên bản đã duyệt | State machine và quyền của chủ thể |
-| Tham chiếu thanh toán, giữ hàng | Payment attempt, reservation | Các dịch vụ và bản ghi nội bộ đã được xác minh |
+| Purchase intent | `variantId`, desired quantity, engraving choice | Customer may propose; server validates and normalizes |
+| Identity and scope | Buyer, tenant, order owner | Authentication context and order data |
+| Fulfilled item identity | SKU, variant, option set, selling unit | Product catalog and configuration rules |
+| Commercial terms | Unit price, price list, discount amount, currency | Server-controlled pricing and promotion policies |
+| Derived values | Line total, tax, payable amount | System calculation engine |
+| State and approval | Editability, approved version | State machine and subject permissions |
+| Payment and reservation references | Payment attempt, reservation | Verified internal services and records |
 
-Người dùng có thể gửi mã coupon hoặc mã báo giá để yêu cầu áp dụng điều kiện thương mại. Máy chủ phải kiểm tra phạm vi, thời hạn, khả năng sử dụng và điều kiện thực tế; bản thân việc có mã không chứng minh người đó được hưởng điều kiện.
+Users can submit a coupon code or quote code to request commercial terms. The server must verify scope, expiration, eligibility, and actual conditions; possessing a code does not prove entitlement to the terms.
 
-### 3.2. Giá hiện tại và giá đã cam kết là hai khái niệm khác nhau
+### 3.2. Current price and committed price are two different concepts
 
-“Giá do máy chủ quyết định” không có nghĩa là mọi lần đọc đơn đều thay bằng giá danh mục hiện tại. Một đơn đã được chấp nhận có thể phải giữ giá đã cam kết, kể cả khi danh mục thay đổi sau đó.
+"Server-determined price" does not mean replacing the price with the current catalog price on every order read. An accepted order may need to keep its committed price even if the catalog changes afterward.
 
-Cần xác định chính sách rõ ràng:
+A clear policy must be defined:
 
-- Đơn nháp có thể dùng giá tạm tính và được định giá lại ở bước xác nhận.
-- Báo giá có thời hạn có thể giữ giá trong thời gian hiệu lực và cho một phạm vi sử dụng cụ thể.
-- Đơn đã thanh toán hoặc đã cam kết thường lưu snapshot để đối soát, giao hàng và xử lý trả hàng theo lịch sử.
+- Draft orders can use provisional prices and be repriced at confirmation.
+- Time-limited quotes can lock prices during their validity window for a specific usage scope.
+- Paid or committed orders typically store a snapshot for reconciliation, fulfillment, and historical returns.
 
-Snapshot cần đủ để giải thích kết quả: danh tính biến thể và cấu hình, đơn vị bán, tiền tệ, đơn giá, quy tắc hoặc phiên bản giá, phần giảm giá được phân bổ và dữ liệu tính thuế phù hợp. Trường nào được giữ nguyên, trường nào phải tính lại khi đổi số lượng là quyết định nghiệp vụ cần được mã hóa.
+The snapshot must suffice to explain the result: variant and configuration identity, selling unit, currency, unit price, pricing rule or version, allocated discount, and relevant tax calculation data. Which fields are preserved and which must be recalculated when quantity changes is a business decision that must be codified.
 
-Nếu dùng báo giá được ký, chữ ký chỉ bảo vệ tính toàn vẹn của dữ liệu được ký. Hệ thống vẫn phải kiểm tra người hoặc đơn được sử dụng, cấu hình hàng, số lượng, tiền tệ, hạn dùng, giới hạn số lần sử dụng và trạng thái thu hồi. Một báo giá hợp lệ không tự trở thành giấy phép phát lại vô hạn.
+If signed quotes are used, the signature only protects the integrity of the signed data. The system must still verify the authorized user or order, item configuration, quantity, currency, expiration, usage limit, and revocation status. A valid quote does not become a license for infinite replay.
 
-## 4. Các bất biến cần duy trì
+## 4. Invariants to maintain
 
-Một bất biến phải đúng ở mọi trạng thái đã commit, không chỉ đúng khi request đi qua controller chính.
+An invariant must hold in every committed state, not only when a request arrives through the primary controller.
 
-### 4.1. Quan hệ và phạm vi đối tượng
+### 4.1. Object relationships and scope
 
-1. Mỗi dòng hàng thuộc đúng một đơn hàng; người dùng không được đổi `orderId` hoặc `tenantId` bằng payload cập nhật.
-2. Chủ thể được phép thao tác với đơn, và dòng được sửa thực sự thuộc đơn đó.
-3. Quyền sửa có thể phụ thuộc vai trò, trạng thái, khu vực, hạn mức hoặc trường dữ liệu; quyền đọc đơn không mặc nhiên bao gồm quyền đổi giá.
-4. Người hỗ trợ điều chỉnh đơn phải có quyền riêng và dấu vết giải thích hành động.
+1. Each line item belongs to exactly one order; users cannot change `orderId` or `tenantId` via an update payload.
+2. The subject is allowed to operate on the order, and the modified line actually belongs to that order.
+3. Modification permissions may depend on role, state, region, limits, or specific fields; permission to read an order does not imply permission to change prices.
+4. Support staff adjusting orders must have separate permissions and an audit trail explaining the action.
 
-Đường dẫn `/orders/{orderId}/items/{itemId}` không tự bảo đảm quan hệ này. Backend phải đối chiếu cả hai định danh với dữ liệu lưu trữ.
+The URL path `/orders/{orderId}/items/{itemId}` does not guarantee this relationship by itself. The backend must verify both identifiers against stored data.
 
-### 4.2. Danh tính sản phẩm và cấu hình
+### 4.2. Product identity and configuration
 
-1. Biến thể phải thuộc sản phẩm và tập lựa chọn được phép bán.
-2. Giá, dữ liệu giao hàng và tồn kho phải nói về cùng một biến thể và cùng một cấu hình đã chuẩn hóa.
-3. Những thuộc tính khách không được tự chọn, chẳng hạn cờ “quà tặng hệ thống”, không lấy từ request.
-4. Bộ sản phẩm phải giữ đủ thành phần và số lượng theo định nghĩa hợp lệ.
+1. The variant must belong to a sellable product and allowed option set.
+2. Pricing, fulfillment data, and inventory must refer to the exact same variant and normalized configuration.
+3. Attributes customers cannot choose themselves, such as a "system gift" flag, must not be taken from the request.
+4. Product bundles must keep all required components and quantities per valid definitions.
 
-Nếu bán “bộ ba sản phẩm giá 300.000 VND”, không được cho xóa hai dòng thành phần mà vẫn giữ toàn bộ ưu đãi của bộ. Thay đổi thành phần phải bị từ chối hoặc chuyển cấu hình và định giá lại theo chính sách.
+If selling a "three-item bundle for 300,000 VND," users must not be allowed to delete two component lines while keeping the full bundle discount. Component changes must be rejected or converted and repriced under policy.
 
-### 4.3. Số lượng và giới hạn
+### 4.3. Quantities and limits
 
-Với ví dụ bán theo chiếc:
+For the per-unit sales example:
 
 ```text
-quantity là số nguyên
-1 <= quantity <= giới hạn của một dòng
-Tổng quantity của cùng lựa chọn mua <= giới hạn áp dụng cho đơn
-Tổng quantity trong phạm vi khách/chương trình <= giới hạn được công bố
+quantity is an integer
+1 <= quantity <= per-line limit
+Sum of quantity for the same purchase selection <= order-level limit
+Sum of quantity across customer/campaign scope <= published limit
 ```
 
-Quy ước `quantity = 0` cần nhất quán: bài này dùng lệnh xóa riêng và từ chối số lượng 0 ở lệnh đặt số lượng. Không để một endpoint hiểu 0 là xóa trong khi endpoint khác coi đó là một dòng miễn phí còn tồn tại.
+The `quantity = 0` convention must be consistent: this lesson uses a dedicated delete command and rejects quantity 0 in quantity-setting commands. Do not let one endpoint interpret 0 as delete while another treats it as an existing free line.
 
-Giới hạn phải kiểm tra sau chuẩn hóa và trên tổng phù hợp. Hai dòng cùng biến thể có số lượng 3 và 3 vẫn vượt giới hạn 5 nếu cùng thuộc một lựa chọn mua theo chính sách. Nếu giới hạn áp dụng trên nhiều đơn, kiểm tra riêng đơn hiện tại là chưa đủ; cần một cơ chế ghi nhận quyền sử dụng chung có kiểm soát đồng thời.
+Limits must be checked after normalization and across the appropriate total. Two lines of the same variant with quantities 3 and 3 still exceed a limit of 5 if both belong to the same purchase selection under policy. If a limit spans multiple orders, checking only the current order is insufficient; a shared entitlement-tracking mechanism with concurrency control is required.
 
-### 4.4. Tiền tệ và số tiền
+### 4.4. Currency and monetary amounts
 
-Trong mô hình giá chưa thuế minh họa:
+In the illustrative tax-exclusive pricing model:
 
 ```text
 gross_i = unit_price_minor_i * quantity_i
@@ -141,27 +141,27 @@ payable_i = net_i + tax_minor_i
 order_payable = sum(payable_i) + shipping_payable + fee_payable
 ```
 
-Các điều kiện đi kèm:
+Accompanying conditions:
 
-- Mọi số tiền tham gia phép cộng phải cùng tiền tệ và cùng quy ước đơn vị nhỏ nhất.
-- Giá và số lượng phải nằm trong miền giá trị mà hệ thống cho phép.
-- Phần giảm giá phân bổ của dòng phải từ 0 đến `gross_i` trong mô hình này.
-- Thuế và phí phải do quy tắc phía máy chủ quyết định.
-- Phép nhân, cộng và trừ không được âm thầm tràn kiểu số.
-- Tổng phần giảm giá phân bổ phải khớp mức giảm được phép áp dụng cho đơn theo quy tắc làm tròn đã định nghĩa.
+- All amounts participating in addition must share the same currency and smallest-unit convention.
+- Prices and quantities must stay within the system's permitted range.
+- A line's allocated discount must be between 0 and `gross_i` in this model.
+- Taxes and fees must be determined by server-side rules.
+- Multiplication, addition, and subtraction must never silently overflow numeric types.
+- The sum of allocated discounts must match the order-level discount permitted under defined rounding rules.
 
-Công thức trên không phải công thức chung cho mọi hệ thống thuế. Nếu giá đã bao gồm thuế, không được cộng thuế lần nữa. Thứ tự áp dụng ưu đãi, phí, thuế và cách làm tròn phải thống nhất trong toàn bộ luồng.
+The formula above is not universal for every tax system. If prices are tax-inclusive, tax must not be added a second time. The order of applying promotions, fees, taxes, and rounding rules must be consistent throughout the entire flow.
 
-### 4.5. Vòng đời và phiên bản
+### 4.5. Lifecycle and versioning
 
-1. Chỉ trạng thái được định nghĩa là có thể chỉnh sửa mới nhận lệnh thay đổi dòng hàng thông thường.
-2. Kết quả phê duyệt và thanh toán phải gắn với đúng phiên bản đơn hàng.
-3. Sửa cấu hình có ảnh hưởng giá phải làm mất hiệu lực hoặc cập nhật dữ liệu giá, phê duyệt và giữ hàng liên quan theo chính sách.
-4. Dòng đã giao hoặc đã thu tiền không bị sửa trực tiếp để “điều chỉnh lịch sử”; dùng quy trình sửa đổi, hủy, trả hàng hoặc hoàn tiền có truy vết.
+1. Only states defined as editable accept standard line-item modification commands.
+2. Approval and payment outcomes must be bound to the exact order version.
+3. Configuration edits affecting price must invalidate or update pricing, approval, and reservation data under policy.
+4. Shipped or captured lines must not be edited directly to "adjust history"; use audited amend, cancel, return, or refund workflows.
 
-## 5. Mô hình dữ liệu hỗ trợ bất biến
+## 5. Data model supporting invariants
 
-Một mô hình khái niệm có thể gồm:
+A conceptual model might include:
 
 ```text
 Order
@@ -174,23 +174,23 @@ OrderItem
   allocated_discount_minor, tax_minor, payable_minor
   price_snapshot_id, version
 
-OrderRevision hoặc PaymentSnapshot
+OrderRevision or PaymentSnapshot
   order_id, order_version, items_snapshot, payable_minor, currency
 ```
 
-`configuration_key` là định danh cấu hình do máy chủ tạo từ dữ liệu đã chuẩn hóa, không phải chuỗi khách tùy ý gửi. `line_kind` có thể phân biệt dòng mua, quà tặng và thành phần bộ sản phẩm.
+`configuration_key` is a server-generated configuration identifier derived from normalized data, not an arbitrary client-sent string. `line_kind` can distinguish purchased lines, gifts, and bundle components.
 
-Không phải hệ thống nào cũng nên đặt `UNIQUE(order_id, variant_id)`: cùng một biến thể có thể xuất hiện ở hai dòng với hai nội dung khắc tên khác nhau hoặc thuộc hai bộ sản phẩm khác nhau. Trước khi gộp dòng hay đặt ràng buộc duy nhất, phải xác định khóa tương đương về nghiệp vụ, chẳng hạn:
+Not every system should place `UNIQUE(order_id, variant_id)`: the same variant can appear on two lines with different engraving text or belong to two different bundles. Before merging lines or adding a unique constraint, define the business equivalence key, for example:
 
 ```text
 (order_id, variant_id, normalized_configuration, line_kind, bundle_instance)
 ```
 
-Một ràng buộc duy nhất trên khóa tương đương giúp chống tạo dòng trùng do cạnh tranh. Nếu khóa chứa trường cho phép `NULL`, cần xét kỹ cách hệ quản trị cơ sở dữ liệu xử lý tính duy nhất với `NULL`; không mặc nhiên cho rằng mọi dòng trùng đều bị chặn.
+A unique constraint on the equivalence key helps prevent duplicate lines from race conditions. If the key contains nullable fields, carefully check how the DBMS handles uniqueness with `NULL`; do not assume all duplicate lines are automatically blocked.
 
-### 5.1. Cơ sở dữ liệu chặn sai lệch cấu trúc
+### 5.1. Database prevention of structural discrepancies
 
-SQL dưới đây minh họa hai ràng buộc quan trọng, không phải lược đồ hoàn chỉnh:
+The SQL below illustrates two important constraints, not a complete schema:
 
 ```sql
 CREATE TABLE orders (
@@ -212,13 +212,13 @@ CREATE TABLE order_items (
 );
 ```
 
-Khóa ngoại ghép ngăn một dòng mang tenant A trỏ vào đơn thuộc tenant B. Nếu thiết kế chỉ lưu tenant trên bảng cha thì không cần sao chép cột này; chọn mô hình phù hợp rồi bảo đảm mọi truy vấn xác định đúng phạm vi.
+The composite foreign key prevents a line bearing tenant A from pointing to an order belonging to tenant B. If the design only stores tenant on the parent table, duplicating this column is unnecessary; choose the appropriate model and ensure every query scopes properly.
 
-`CHECK` về số lượng không thay thế việc kiểm tra giới hạn trên toàn đơn. Khóa ngoại cũng không chứng minh người đang gọi API có quyền sửa dữ liệu. Ràng buộc cơ sở dữ liệu là lớp bảo vệ cấu trúc, còn quy tắc liên dòng, quyền truy cập và trạng thái cần được thực thi tại luồng nghiệp vụ thích hợp.
+A `CHECK` on quantity does not replace order-wide limit checks. Foreign keys also do not prove the API caller has permission to modify the data. Database constraints are a structural defense layer, while cross-line rules, access permissions, and state rules must be enforced in the appropriate business flow.
 
-## 6. Thiết kế API theo lệnh nghiệp vụ
+## 6. Designing APIs around business commands
 
-Tránh đưa entity lưu trữ trực tiếp vào hợp đồng cập nhật. Thay vì cho phép `PATCH` mọi trường của dòng hàng, có thể dùng các lệnh có ý nghĩa rõ ràng:
+Avoid exposing storage entities directly in update contracts. Instead of allowing `PATCH` on every line-item field, use commands with clear intent:
 
 ```http
 POST   /orders/{orderId}/items
@@ -227,7 +227,7 @@ DELETE /orders/{orderId}/items/{itemId}
 POST   /orders/{orderId}/reprice
 ```
 
-Ví dụ lệnh đặt số lượng:
+Example set-quantity command:
 
 ```http
 PATCH /orders/701/items/9001/quantity
@@ -238,38 +238,38 @@ Content-Type: application/json
 { "quantity": 3 }
 ```
 
-`If-Match` minh họa điều kiện “chỉ thay đổi nếu đơn vẫn ở phiên bản tôi đã nhìn thấy”. Nếu dùng hợp đồng HTTP chuẩn cho điều kiện ETag, trường hợp điều kiện không thỏa phù hợp với `412 Precondition Failed`. Một API dùng trường `expectedVersion` trong body có thể quy định lỗi xung đột phiên bản theo hợp đồng riêng, thường là `409 Conflict`.
+`If-Match` expresses the condition "modify only if the order is still at the version I observed." Using standard HTTP conditional ETag semantics, a failed precondition maps to `412 Precondition Failed`. An API using `expectedVersion` in the body may define a version-conflict error per its contract, typically `409 Conflict`.
 
-Phân biệt hai ngữ nghĩa:
+Distinguish two semantics:
 
-- `setQuantity(3)` đặt trạng thái cuối mong muốn là 3; gọi lại khi dữ liệu không đổi sẽ cho cùng trạng thái số lượng.
-- `increaseQuantity(1)` thêm một đơn vị; gọi lại sẽ tiếp tục tăng nếu không có cơ chế chống lặp.
+- `setQuantity(3)` sets the desired final state to 3; re-invoking when data is unchanged yields the same quantity state.
+- `increaseQuantity(1)` adds one unit; re-invoking keeps incrementing unless deduplication is present.
 
-Ngay cả lệnh đặt số lượng cũng có thể phát sinh tác dụng phụ như sự kiện, tính lại ưu đãi hoặc giữ hàng. Vì vậy, ngữ nghĩa đặt giá trị không tự bảo đảm tất cả tác dụng phụ đã an toàn khi retry.
+Even a set-quantity command can trigger side effects such as events, promotion recalculation, or inventory holds. Thus, set-value semantics alone do not guarantee all side effects are retry-safe.
 
-## 7. Luồng cập nhật an toàn trong transaction
+## 7. Safe update flow inside a transaction
 
-Một cách triển khai tương đối dễ lý giải là mọi thao tác làm thay đổi nội dung đơn đều khóa bản ghi đơn cha trước. Luồng khái niệm:
+A relatively easy-to-reason-about implementation locks the parent order record first for any operation changing order contents. Conceptual flow:
 
 ```text
-1. Xác thực chủ thể và kiểm tra định dạng yêu cầu.
-2. Bắt đầu transaction.
-3. Đọc và khóa đơn trong phạm vi tenant/quyền được phép.
-4. Kiểm tra hoặc nhận quyền xử lý idempotency cho lệnh.
-   - Nếu lệnh đã hoàn tất với cùng nội dung: trả kết quả đã lưu.
-   - Nếu cùng khóa nhưng khác nội dung: từ chối.
-5. Với lệnh mới: kiểm tra phiên bản, quyền thao tác và trạng thái đơn.
-6. Tải dòng bằng cả order_id và item_id; xác thực quan hệ.
-7. Chuẩn hóa cấu hình; kiểm tra số lượng và giới hạn sau cập nhật.
-8. Lấy giá hoặc giữ snapshot theo chính sách; tính lại toàn đơn.
-9. Cập nhật dòng, tổng tiền, phiên bản và dữ liệu liên quan.
-10. Ghi kết quả idempotency và sự kiện outbox nếu cần.
-11. Commit; trả kết quả cùng phiên bản đơn mới.
+1. Authenticate subject and validate request format.
+2. Start transaction.
+3. Read and lock order within permitted tenant/permission scope.
+4. Check or claim idempotency handling for the command.
+   - If command already completed with same contents: return stored result.
+   - If same key with different contents: reject.
+5. For a new command: check version, operation permission, and order state.
+6. Load line item by both order_id and item_id; verify relationship.
+7. Normalize configuration; check quantity and post-update limits.
+8. Fetch pricing or retain snapshot per policy; recalculate entire order.
+9. Update line item, totals, version, and related data.
+10. Write idempotency result and outbox events if needed.
+11. Commit; return result with new order version.
 ```
 
-Bước trả kết quả lệnh đã hoàn tất cần diễn ra trước khi coi phiên bản cũ của chính lần retry là một lệnh mới bị xung đột. Tuy nhiên, việc trả kết quả đã lưu vẫn phải kiểm tra người gọi hiện tại có quyền nhận thông tin đó; idempotency key không phải cơ chế xác thực.
+Returning the result of an already-completed command must happen before treating the retry's old version as a conflicting new command. However, returning a stored result must still check that the current caller has permission to receive that information; an idempotency key is not an authentication mechanism.
 
-### 7.1. Truy vấn phải thể hiện đúng phạm vi
+### 7.1. Queries must express exact scope
 
 ```sql
 SELECT id, status, version, currency
@@ -286,23 +286,23 @@ WHERE id = :item_id
   AND tenant_id = :tenant_id;
 ```
 
-Đây là ví dụ quyền của người mua. Luồng hỗ trợ khách hàng hoặc quản trị cần chính sách quyền tương ứng, không bỏ điều kiện phạm vi một cách tùy tiện để dùng chung truy vấn.
+This is an example of buyer authorization. Customer support or admin flows require corresponding authorization policies; do not arbitrarily drop scope conditions to share a single query.
 
-Không tải dòng chỉ bằng `itemId` rồi tin rằng `orderId` trong URL là đúng. Một UUID khó đoán chỉ giảm khả năng đoán định danh; nó không thay thế kiểm tra quyền theo đối tượng.
+Do not load a line item solely by `itemId` and trust that the `orderId` in the URL is correct. An unpredictable UUID only reduces identifier guessing; it does not replace object-level authorization.
 
-### 7.2. Vì sao phải tính lại từ tập dòng hiện hành?
+### 7.2. Why recalculate from the current set of lines?
 
-Giả sử một đơn có ba dòng và mã giảm giá chỉ áp dụng khi tổng giá trước giảm đạt 1.000.000 VND. Khi khách xóa một dòng, tổng có thể xuống dưới ngưỡng. Nếu chỉ trừ thành tiền dòng bị xóa mà giữ nguyên giảm giá, đơn còn lại được hưởng ưu đãi không hợp lệ.
+Suppose an order has three lines and a discount code applies only when the pre-discount subtotal reaches 1,000,000 VND. When the customer deletes one line, the subtotal may drop below the threshold. Simply subtracting the deleted line's total while keeping the discount leaves the remaining order with an invalid promotion.
 
-Tính lại theo chính sách phải xem xét tập dòng sau thay đổi, ưu đãi liên dòng, quà tặng, phí vận chuyển, thuế và quy tắc làm tròn. Không suy ra tổng đơn mới chỉ bằng một phép cộng hoặc trừ cục bộ trừ khi đã chứng minh mô hình đó không có phụ thuộc liên dòng.
+Recalculation under policy must consider the post-change line set, cross-line promotions, gifts, shipping fees, taxes, and rounding rules. Do not derive a new order total via a local addition or subtraction unless the model is proven free of cross-line dependencies.
 
-### 7.3. Khóa đơn cha chỉ có hiệu lực nếu mọi đường ghi tuân thủ
+### 7.3. Locking the parent order only works if all write paths comply
 
-Hai request sửa hai dòng khác nhau có thể đồng thời đọc tổng cũ và ghi đè tổng của nhau. Khóa từng dòng riêng lẻ không tự bảo vệ tổng trên đơn cha.
+Two requests editing two different lines can concurrently read the old total and overwrite each other's totals. Locking individual lines does not protect the total on the parent order.
 
-Chiến lược khóa cha yêu cầu mọi thao tác làm thay đổi nội dung, tổng tiền hoặc trạng thái liên quan đều lấy cùng khóa theo thứ tự thống nhất: thêm, sửa, xóa, áp dụng coupon, xác nhận thanh toán và công cụ quản trị. Một job nền bỏ qua giao thức này có thể phá vỡ bảo đảm.
+A parent-locking strategy requires every operation modifying contents, totals, or related state to acquire the same lock in a consistent order: add, update, delete, apply coupon, confirm payment, and admin tools. A background job bypassing this protocol can break the guarantee.
 
-Một phương án khác là khóa lạc quan bằng cột `version`:
+An alternative is optimistic locking using a `version` column:
 
 ```sql
 UPDATE orders
@@ -314,20 +314,20 @@ WHERE id = :order_id
   AND status = 'DRAFT';
 ```
 
-Phải kiểm tra số hàng bị cập nhật. Nếu bằng 0, transaction chứa các thay đổi dòng trước đó phải rollback. Không được commit dòng mới rồi báo xung đột ở bản ghi đơn. Khi thử lại, đọc dữ liệu mới và tính lại toàn bộ quyết định cần thiết; không lặp mù quáng một tổng tiền đã tính từ dữ liệu cũ.
+The affected row count must be checked. If zero, the transaction containing earlier line changes must roll back. Never commit new lines and only report a conflict on the order record. When retrying, re-read fresh data and recompute all required decisions; never blindly replay a total computed from stale data.
 
-Khóa một đơn không bảo vệ giới hạn dùng chung giữa nhiều đơn, chẳng hạn “mỗi khách chỉ được mua một sản phẩm trong chương trình”. Giới hạn đó cần khóa, ghi nhận duy nhất hoặc cập nhật có điều kiện trên tài nguyên dùng chung tương ứng.
+Locking a single order does not protect limits shared across multiple orders, such as "one item per customer in this campaign." Such limits require locking, unique recording, or conditional updates on the corresponding shared resource.
 
-## 8. Ví dụ Java: kiểm tra số lượng và số tiền ở miền nghiệp vụ
+## 8. Java example: checking quantities and amounts in the domain
 
-Đoạn mã sau minh họa một phần nhỏ của miền nghiệp vụ bằng các kiểu Java cơ bản. Nó không bao gồm quyền truy cập, transaction, truy vấn giá hoặc bộ phân bổ ưu đãi.
+The snippet below illustrates a small part of the domain using basic Java types. It excludes access control, transactions, price lookup, and promotion allocation.
 
-Giả định: hàng bán theo đơn vị nguyên, giá chưa thuế, mọi số tiền là số nguyên theo đơn vị nhỏ nhất đã cấu hình, phần giảm giá và thuế đầu vào đã được máy chủ tính. Chẳng hạn, với VND trong cấu hình không có phần lẻ, `250_000` biểu diễn 250.000 VND; không mặc định rằng mọi tiền tệ đều nhân 100.
+Assumptions: goods sold in integer units, tax-exclusive pricing, all amounts as integers in the configured smallest currency unit, and input discount and tax already computed by the server. For example, with VND in a zero-decimal configuration, `250_000` represents 250,000 VND; do not assume every currency multiplies by 100.
 
 ```java
 public final class OrderItemRules {
     private static final int MAX_QUANTITY = 1_000;
-    // Giới hạn minh họa của sản phẩm/hệ thống, cần chốt theo nghiệp vụ.
+    // Illustrative product/system limit; must be finalized per business rules.
     private static final long MAX_UNIT_PRICE_MINOR = 1_000_000_000L;
     private static final long MAX_LINE_PAYABLE_MINOR = 2_000_000_000_000L;
 
@@ -338,7 +338,7 @@ public final class OrderItemRules {
             long payableMinor) {}
 
     public static int requireQuantity(long requested) {
-        // Kiểm tra trước khi ép kiểu để tránh mất dữ liệu.
+        // Validate before casting to prevent silent truncation/data loss.
         if (requested < 1 || requested > MAX_QUANTITY) {
             throw new IllegalArgumentException("Invalid quantity");
         }
@@ -379,17 +379,17 @@ public final class OrderItemRules {
 }
 ```
 
-Các tên `trusted...` chỉ diễn đạt hợp đồng của hàm. Đổi tên biến không tạo ra sự tin cậy: service gọi hàm phải thực sự lấy giá, ưu đãi và thuế từ nguồn có thẩm quyền.
+The `trusted...` names merely express the function's contract. Renaming variables does not create trust: the calling service must actually obtain prices, discounts, and taxes from authoritative sources.
 
-Khi tổng hợp nhiều dòng, phép cộng cũng cần kiểm tra tràn số và giới hạn tổng đơn. `Math.*Exact` phát hiện vượt miền của `long`, nhưng không thay thế mức trần nghiệp vụ thấp hơn nhiều. Tầng API cần ánh xạ lỗi miền hoặc lỗi số học sang phản hồi có kiểm soát và rollback khi cần, thay vì để thành lỗi máy chủ không được xử lý.
+When aggregating multiple lines, addition must also check for overflow and order total caps. `Math.*Exact` detects `long` range overflow, but does not replace much lower business ceilings. The API layer must map domain or arithmetic errors to controlled responses and roll back when needed, rather than letting them turn into unhandled server errors.
 
-Không dùng `float` hoặc `double` làm nguồn có thẩm quyền cho tiền. Khi phải tính tỷ lệ bằng số thập phân, cần quy định độ chính xác, thời điểm làm tròn, chế độ làm tròn và cách phân bổ phần dư. Hai phép tính riêng lẻ đều “làm tròn đúng” vẫn có thể tạo tổng chênh lệch nếu không có quy tắc phân bổ nhất quán.
+Do not use `float` or `double` as the authoritative representation for money. When percentages must be computed with decimals, specify precision, rounding point, rounding mode, and remainder allocation. Two individual calculations that each "round properly" can still produce differing totals without a consistent allocation rule.
 
-## 9. Dòng trùng, bộ sản phẩm và ưu đãi liên dòng
+## 9. Duplicate lines, bundles, and cross-line promotions
 
-### 9.1. Chuẩn hóa trước khi áp giới hạn
+### 9.1. Normalize before enforcing limits
 
-Giả sử chương trình cho mua tối đa 5 chiếc của một biến thể. Payload có thể cố tách thành:
+Suppose a campaign allows buying at most 5 units of a variant. A payload might try splitting into:
 
 ```json
 [
@@ -398,173 +398,173 @@ Giả sử chương trình cho mua tối đa 5 chiếc của một biến thể.
 ]
 ```
 
-Nếu hệ thống chỉ kiểm tra từng phần tử `quantity <= 5`, yêu cầu sẽ lọt qua. Hệ thống phải tính tổng trong phạm vi bị giới hạn, gồm cả các dòng đã có trong đơn. Nếu có thêm biến thể, bộ sản phẩm hoặc cấu hình khác nhau, phạm vi giới hạn có thể là sản phẩm gốc thay vì một dòng hay một SKU.
+If the system only checks `quantity <= 5` per element, the request slips through. The system must sum within the constrained scope, including lines already in the order. If there are multiple variants, bundles, or different configurations, the limit scope may be the parent product rather than a single line or SKU.
 
-Không tin `configurationKey` từ client để tách các nhóm. Phải chuẩn hóa tập tùy chọn và suy ra khóa phía máy chủ, nếu không hai cách biểu diễn tương đương có thể bị coi thành hai cấu hình độc lập.
+Do not trust `configurationKey` from the client to separate groups. Options must be normalized and the key derived server-side; otherwise two equivalent representations can be treated as two independent configurations.
 
-### 9.2. Ưu đãi không được tách khỏi điều kiện tạo ra nó
+### 9.2. Promotions must not be detached from the conditions that created them
 
-Với chương trình “mua hai tặng một”, dòng quà tặng phải liên kết với quyền lợi được máy chủ tính. Khi dòng mua giảm số lượng, cần tính lại quà được hưởng. Người dùng không được giữ dòng quà bằng cách gọi một endpoint sửa dòng độc lập.
+In a "buy two get one free" promotion, the gift line must be linked to the server-calculated entitlement. When the purchased line's quantity decreases, the entitled gift must be recalculated. Users must not be able to keep the gift line by calling an independent line-edit endpoint.
 
-Tương tự, một dòng được giảm nhờ coupon không được mang nguyên mức giảm sang sản phẩm khác sau khi đổi `variantId`. Các lựa chọn thiết kế có thể là cấm đổi sản phẩm trực tiếp trên dòng và yêu cầu xóa–thêm, hoặc xem việc đổi là một lệnh mới phải xác thực và định giá lại đầy đủ.
+Similarly, a line discounted by a coupon must not carry that discount over to another product after changing `variantId`. Design options include forbidding direct product replacement on a line (requiring delete-then-add) or treating the change as a new command that triggers full revalidation and repricing.
 
-### 9.3. Đổi số lượng có thể làm đổi đơn giá
+### 9.3. Changing quantity can change unit price
 
-Với bảng giá theo bậc, tăng từ 9 lên 10 sản phẩm có thể thay đổi giá cả dòng. Giảm về 1 sản phẩm có thể làm mất giá sỉ. Vì vậy, “chỉ đổi quantity, giữ nguyên mọi trường khác” không phải quy tắc an toàn mặc định.
+With tiered pricing, increasing from 9 to 10 items can change the price of the entire line. Decreasing back to 1 can forfeit wholesale pricing. Therefore, "only change quantity and keep everything else intact" is not a safe default rule.
 
-Nếu báo giá thực sự cam kết đơn giá độc lập với số lượng trong một khoảng, lưu và kiểm tra khoảng đó. Chính sách phải phân biệt giá đã cam kết với giá tạm tính để tránh cả lạm dụng lẫn việc vô tình phá cam kết với khách hàng.
+If a quote actually commits a unit price independent of quantity within a range, store and enforce that range. Policy must distinguish committed prices from provisional prices to prevent both abuse and unintentionally breaking commitments to customers.
 
-## 10. Idempotency cho lệnh làm thay đổi dòng hàng
+## 10. Idempotency for line-item mutation commands
 
-Client có thể gửi lại request sau timeout mà không biết request trước đã commit hay chưa. Nếu “thêm một sản phẩm” được thực hiện hai lần, hệ thống có thể giữ hàng, dùng coupon hoặc tăng số lượng hai lần.
+Clients can resend a request after a timeout without knowing whether the previous request committed. If "add one item" executes twice, the system could reserve stock, consume coupons, or increment quantity twice.
 
-Một bản ghi idempotency nên ràng buộc khóa với phạm vi được xác thực và dấu vân tay của lệnh:
+An idempotency record should bind the key to the authenticated scope and command fingerprint:
 
 ```text
 scope = tenant + actor + order + command_type
-key = khóa client gửi cho một ý định thao tác
-fingerprint = biểu diễn ổn định của command + payload + điều kiện phiên bản
-result = phiên bản/kết quả và phản hồi đã hoàn tất
+key = client-sent key for an operational intent
+fingerprint = stable representation of command + payload + version precondition
+result = resulting version/outcome and completed response
 ```
 
-Dấu vân tay được máy chủ tạo từ dữ liệu chuẩn hóa; không chỉ băm chuỗi JSON thô mà bỏ qua sự khác nhau về ngữ nghĩa hoặc thứ tự trường. Thông tin cần ảnh hưởng đến ý nghĩa lệnh phải được bao phủ.
+The fingerprint is server-generated from normalized data; do not simply hash raw JSON strings while ignoring semantic equivalence or field ordering. Information affecting command meaning must be covered.
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| Cùng phạm vi, khóa và nội dung; lệnh đã hoàn tất | Trả lại kết quả đã lưu, không chạy lại thay đổi |
-| Cùng khóa nhưng khác số lượng hoặc dòng đích | Báo xung đột sử dụng khóa |
-| Hai request cùng khóa đến đồng thời | Chỉ một request giành quyền xử lý; request còn lại nhận kết quả hoặc trạng thái đang xử lý theo hợp đồng |
-| Request cũ thất bại trước commit | Có thể thử lại theo chính sách; không để trạng thái “đã xong” giả |
-| Khóa thuộc người hoặc đơn khác | Không trả nhầm dữ liệu; kiểm tra phạm vi và quyền |
+| Same scope, key, and contents; command completed | Return stored result without re-running mutation |
+| Same key, different quantity or target line | Report key-usage conflict |
+| Two requests with same key arrive concurrently | Only one request claims execution; the other receives the result or in-progress status per contract |
+| Previous request failed before commit | Retries allowed per policy; no false "completed" state |
+| Key belongs to another user or order | Do not leak data; verify scope and permissions |
 
-Trong cùng cơ sở dữ liệu, cần ràng buộc duy nhất cho phạm vi và khóa, cùng transaction cho thay đổi đơn và kết quả idempotency. Mẫu “đọc chưa có khóa, sửa đơn, rồi mới ghi khóa” có thể thực hiện thay đổi hai lần khi hai request cạnh tranh.
+Within the same database, a unique constraint on scope and key is needed, along with a single transaction for the order change and idempotency result. A "read missing key, mutate order, then insert key" pattern can apply the mutation twice when two requests race.
 
-Thời gian giữ bản ghi cũng là một phần hợp đồng. Nếu khóa đã bị xóa mà khách vẫn phát lại lệnh tăng số lượng, hệ thống có thể xem đó là lệnh mới. Những thao tác chỉ được thực hiện một lần theo nghiệp vụ cần thêm định danh hoặc ràng buộc bền vững cho chính thao tác đó; không dựa hoàn toàn vào một cache chống lặp có thời hạn.
+Record retention duration is also part of the contract. If a key is purged and a customer replays an increment-quantity command, the system could treat it as a new command. Operations that must execute only once in business terms require a durable identifier or constraint for the operation itself, rather than relying solely on an expiring deduplication cache.
 
-## 11. Giữ tính toàn vẹn qua thanh toán và giao hàng
+## 11. Preserving integrity through payment and fulfillment
 
-### 11.1. Không để thanh toán nhìn thấy một phiên bản, giao hàng nhìn thấy phiên bản khác
+### 11.1. Never let payment see one version while fulfillment sees another
 
-Một luồng lỗi điển hình:
+A classic failure flow:
 
 ```text
-A. Dịch vụ thanh toán đọc đơn phiên bản 12, tổng 500.000 VND.
-B. Khách sửa dòng hàng thành phiên bản 13, tổng 5.000.000 VND.
-C. Thanh toán 500.000 VND thành công.
-D. Hệ thống đánh dấu đơn hiện tại là đã thanh toán và giao hàng phiên bản 13.
+A. Payment service reads order version 12, total 500,000 VND.
+B. Customer edits line item to version 13, total 5,000,000 VND.
+C. Payment of 500,000 VND succeeds.
+D. System marks current order as paid and fulfills version 13.
 ```
 
-Một thiết kế có thể chuyển đơn từ `DRAFT` sang `PAYMENT_PENDING` và tạo snapshot thanh toán trong cùng transaction được bảo vệ khỏi cập nhật đồng thời. Từ đó, lệnh sửa dòng thông thường bị chặn. Payment attempt gắn với `orderId`, phiên bản hoặc revision, tiền tệ và số tiền cụ thể.
+A design can transition the order from `DRAFT` to `PAYMENT_PENDING` and create a payment snapshot in the same concurrency-protected transaction. From that point on, standard line-edit commands are blocked. The payment attempt binds to `orderId`, version or revision, currency, and exact amount.
 
-Khi nhận kết quả thanh toán, phải đối chiếu với attempt và revision tương ứng, đồng thời xác minh nguồn thông báo theo cơ chế của tích hợp. Không chỉ lấy `orderId` trong callback để đánh dấu mọi phiên bản hiện tại là đã thanh toán.
+Upon receiving a payment result, reconcile it against the corresponding attempt and revision, and verify the notification source per the integration mechanism. Do not take only `orderId` from a callback and mark whatever the current version happens to be as paid.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> DRAFT: Thêm, sửa, xóa và tăng version
-    DRAFT --> PAYMENT_PENDING: Chốt revision và tạo payment attempt
-    PAYMENT_PENDING --> PAID: Xác nhận đúng attempt và revision
-    PAYMENT_PENDING --> DRAFT: Attempt đã chấm dứt an toàn, mở sửa
-    PAID --> FULFILLING: Giao theo revision đã cam kết
+    DRAFT --> DRAFT: Add, edit, delete, and increment version
+    DRAFT --> PAYMENT_PENDING: Lock revision and create payment attempt
+    PAYMENT_PENDING --> PAID: Confirm matching attempt and revision
+    PAYMENT_PENDING --> DRAFT: Attempt safely terminated, reopen editing
+    PAID --> FULFILLING: Fulfill per committed revision
     FULFILLING --> COMPLETED
 ```
 
-Sơ đồ được giản lược để tập trung vào dòng hàng. “Attempt đã chấm dứt an toàn” không có nghĩa là chỉ gắn cờ timeout nội bộ: cần chính sách xử lý giao dịch đến muộn hoặc thanh toán còn có thể thành công. Nếu đã mở sửa mà kết quả cũ đến sau, không tự động áp kết quả đó lên revision mới; phải đối soát theo quy trình đã định nghĩa.
+The diagram is simplified to focus on line items. "Attempt safely terminated" does not mean merely setting an internal timeout flag: a policy is needed for late-arriving transactions or payments that can still succeed. If editing was reopened and an old result arrives later, do not automatically apply that result to the new revision; reconcile it via a defined process.
 
-### 11.2. Tồn kho và dịch vụ ngoài transaction
+### 11.2. Inventory and out-of-transaction services
 
-Nếu tồn kho và đơn hàng cùng cơ sở dữ liệu, có thể phối hợp cập nhật trong transaction với kiểm tra số lượng khả dụng phù hợp. Nếu nằm ở dịch vụ riêng, transaction của đơn không tự bao phủ việc giữ hàng từ xa.
+If inventory and orders share the same database, updates can be coordinated inside a transaction with appropriate availability checks. If they reside in separate services, the order transaction does not automatically cover remote stock reservations.
 
-Trong trường hợp phân tán, cần trạng thái giữ hàng rõ ràng, định danh thao tác ổn định, retry idempotent và quy trình giải phóng hoặc bù trừ. Outbox có thể ghi ý định phát sự kiện cùng transaction của đơn; consumer vẫn cần chống xử lý lặp. Đơn không được coi là đủ điều kiện giao chỉ vì sự kiện đã được ghi vào outbox.
+In distributed setups, explicit reservation states, stable operation identifiers, idempotent retries, and release or compensation workflows are required. An outbox can record event-publishing intent in the order transaction; consumers still need duplicate handling. An order must not be considered eligible for shipment merely because an event was written to the outbox.
 
-Dữ liệu fulfillment phải xuất phát từ revision được chấp nhận, gồm cả biến thể và cấu hình; không lấy tên sản phẩm hiện tại để suy ra thứ cần giao khi danh mục đã thay đổi.
+Fulfillment data must originate from the accepted revision, including both variants and configurations; never read the current product name from the catalog to infer what to ship after the catalog has changed.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Business logic attack testing
 
-Mục tiêu là chứng minh các bất biến sau thao tác, kể cả khi request thất bại, chạy đồng thời hoặc bị gửi lại. Không chỉ kiểm tra mã HTTP; cần kiểm tra dữ liệu đã commit và tác dụng phụ.
+The goal is to prove invariants after operations, including failed, concurrent, or replayed requests. Do not check only HTTP status codes; inspect committed data and side effects.
 
-| Tình huống kiểm thử | Kết quả và bất biến cần kiểm tra |
+| Test scenario | Outcome and invariants to verify |
 | --- | --- |
-| Thêm các trường `unitPrice`, `approved`, `tenantId` vào request | Trường không được ghi theo ý client; giá và phạm vi không đổi trái phép |
-| Sửa dòng của người khác nhưng dùng `orderId` của mình | Từ chối theo hợp đồng; không dòng hoặc tổng tiền nào bị thay đổi |
-| Gửi `itemId` hợp lệ của đơn khác trong cùng tenant | Quan hệ đơn–dòng được kiểm tra, không cập nhật nhầm |
-| Gửi biến thể thuộc sản phẩm khác hoặc tập tùy chọn không hợp lệ | Không tạo dòng có giá và hàng giao không tương ứng |
-| Số lượng âm, 0, số lẻ, vượt kiểu số hoặc vượt giới hạn | Từ chối tại lớp phù hợp, không cắt cụt hoặc ép kiểu âm thầm |
-| Tách một biến thể thành nhiều dòng để vượt giới hạn | Giới hạn trên phạm vi đã chuẩn hóa vẫn được giữ |
-| Tăng số lượng ở giá sỉ rồi giảm còn một | Đơn giá và ưu đãi tuân theo chính sách sau thay đổi |
-| Xóa dòng làm mất ngưỡng coupon hoặc điều kiện quà tặng | Toàn đơn được tính lại; quyền lợi không hợp lệ bị loại bỏ |
-| Phát lại cùng lệnh thêm hàng với cùng idempotency key | Chỉ một thay đổi và một bộ tác dụng phụ hợp lệ |
-| Dùng lại cùng khóa với payload khác | Xung đột; không âm thầm dùng một trong hai nội dung |
-| Hai lệnh mới cùng sửa khi tổng lượng gần giới hạn | Tối đa lượng hợp lệ được commit; không vượt giới hạn vì kiểm tra trước ghi |
-| Hai request sửa hai dòng khác nhau cùng một lúc | Tổng đơn khớp tập dòng cuối, không mất cập nhật |
-| Sửa dòng song song với chốt thanh toán | Hoặc sửa thuộc revision được chốt, hoặc bị từ chối; không có revision lai |
-| Callback thanh toán cũ đến sau khi đơn đã đổi revision | Không đánh dấu revision mới đã thanh toán bằng attempt cũ |
-| Lỗi xảy ra sau khi đổi dòng nhưng trước khi cập nhật tổng | Transaction rollback; không tồn tại trạng thái lưu dở |
-| Công cụ quản trị hoặc job nền sửa cùng đơn | Vẫn giữ bất biến, phiên bản và giao thức khóa chung |
+| Add `unitPrice`, `approved`, `tenantId` fields to request | Fields are not written per client wishes; prices and scope do not change illegitimately |
+| Edit another user's line using own `orderId` | Rejected per contract; no lines or totals modified |
+| Send valid `itemId` of another order in same tenant | Order–line relationship checked; wrong line is not updated |
+| Send variant from another product or invalid option set | No line created with mismatched price and fulfillment item |
+| Negative, zero, fractional, numeric-overflow, or over-limit quantity | Rejected at appropriate layer; no silent truncation or casting |
+| Split one variant across multiple lines to bypass limit | Limit across normalized scope still holds |
+| Increase quantity to wholesale tier then reduce to one | Unit price and promotions obey policy after change |
+| Delete line breaking coupon threshold or gift condition | Entire order recalculated; invalid entitlements removed |
+| Replay same add-item command with same idempotency key | Only one mutation and one valid set of side effects |
+| Reuse same key with different payload | Conflict; neither payload silently wins |
+| Two new commands editing concurrently near total quantity limit | At most valid quantity committed; check-before-write does not exceed limit |
+| Two requests editing two different lines simultaneously | Order total matches final line set; no lost updates |
+| Edit line concurrently with payment finalization | Either edit belongs to finalized revision or is rejected; no hybrid revision |
+| Stale payment callback arrives after order changed revision | New revision is not marked paid by old attempt |
+| Failure occurs after editing line but before updating total | Transaction rolls back; no partially saved state exists |
+| Admin tools or background jobs edit same order | Invariants, versions, and shared locking protocol still hold |
 
-Để kiểm thử cạnh tranh có giá trị, đồng bộ hai luồng tại điểm cả hai chuẩn bị kiểm tra hoặc ghi, thay vì chỉ gửi hai request gần nhau rồi hy vọng chúng đụng độ. Sau khi hoàn tất, kiểm tra lại tổng tiền, số lượng, version, số bản ghi idempotency và hiệu ứng giữ hàng hoặc sự kiện tương ứng.
+For meaningful concurrency tests, synchronize two threads right as both prepare to check or write, instead of merely sending two requests close together and hoping they collide. Afterward, verify totals, quantities, version, idempotency record counts, and corresponding reservation or event effects.
 
-Ví dụ kiểm thử bất biến ở mức miền:
+Example domain-level invariant assertions:
 
 ```text
-Với mọi dòng hợp lệ trong mô hình giá chưa thuế:
+For every valid line in the tax-exclusive pricing model:
   gross = unitPrice * quantity
   0 <= discount <= gross
   payable = gross - discount + tax
   payable >= 0
 
-Với mọi chuỗi lệnh được chấp nhận:
-  mỗi dòng vẫn thuộc đúng đơn
-  tổng đơn bằng kết quả bộ tính tiền từ tập dòng hiện hành
-  thay đổi nội dung đơn tăng phiên bản theo hợp đồng
-  revision đã chốt không bị lệnh sửa nháp làm thay đổi
+For every accepted command sequence:
+  every line still belongs to the exact order
+  order total equals calculator output on current line set
+  order content changes increment version per contract
+  locked revision is not altered by draft-editing commands
 ```
 
-Có thể sinh nhiều chuỗi thao tác thêm–sửa–xóa–retry để tìm những tổ hợp ít xuất hiện trong kiểm thử từng endpoint. Các bất biến phải phù hợp với mô hình đã chọn, đặc biệt nếu có giá bao gồm thuế, hoàn tiền hoặc số lượng theo đơn vị phân số.
+Random add–edit–delete–retry command sequences can be generated to find combinations rarely covered by single-endpoint tests. Invariants must match the chosen model, especially if prices are tax-inclusive, or involve refunds or fractional-unit quantities.
 
-## 13. Quan sát, kiểm toán và xử lý sai lệch
+## 13. Observability, auditing, and discrepancy handling
 
-Dấu vết hữu ích cho một thay đổi dòng hàng gồm:
+Useful audit trails for a line-item change include:
 
-- Chủ thể, tenant, đơn và dòng liên quan.
-- Loại lệnh, correlation ID, định danh idempotency được ghi theo chính sách an toàn.
-- Phiên bản đơn trước và sau, trạng thái tại thời điểm xử lý.
-- Thay đổi số lượng, cấu hình, giá và lý do điều chỉnh có thẩm quyền.
-- Phiên bản quy tắc giá hoặc snapshot dùng để đưa ra kết quả.
-- Kết quả chấp nhận hoặc nhóm lý do từ chối.
+- Subject, tenant, order, and line item involved.
+- Command type, correlation ID, and idempotency identifier logged per security policy.
+- Order version before and after, and state at processing time.
+- Quantity, configuration, price changes, and authoritative adjustment reason.
+- Pricing rule version or snapshot used to produce the result.
+- Acceptance result or rejection reason category.
 
-Không ghi nguyên token xác thực, dữ liệu thanh toán hoặc thông tin cá nhân không cần thiết. Log không phải nơi lưu lại mọi payload để “phòng khi cần”. Bản ghi kiểm toán cho thay đổi đã commit nên nhất quán với transaction hoặc được phát qua cơ chế tin cậy, tránh ghi thành công cho thao tác sau đó đã rollback.
+Do not log raw authentication tokens, payment data, or unnecessary personal information. Logs are not a dumping ground for every payload "just in case." Audit records for committed changes should be consistent with the transaction or emitted via a reliable mechanism, avoiding logging success for operations that subsequently rolled back.
 
-Các dấu hiệu cần điều tra có thể là liên tục gửi trường giá bị cấm, dò dòng thuộc đơn khác, nhiều xung đột phiên bản bất thường hoặc sử dụng cùng khóa chống lặp với nội dung khác nhau. Tuy nhiên, retry và xung đột cũng có thể do kết nối kém hoặc nhiều tab cùng thao tác; cần ghép ngữ cảnh trước khi kết luận.
+Signals worth investigating include repeated attempts to send forbidden price fields, probing lines belonging to other orders, unusual spikes in version conflicts, or reusing an idempotency key with different payloads. However, retries and conflicts can also stem from poor connectivity or multiple open tabs; correlate context before drawing conclusions.
 
-Đối soát có thể phát hiện tổng đơn khác tổng tính lại hoặc reservation lệch với revision. Khi gặp sai lệch trên đơn đã thanh toán, không tự động tính theo giá danh mục hiện tại rồi ghi đè lịch sử. Cần giữ bằng chứng, chặn bước tiếp theo nếu chính sách yêu cầu và dùng quy trình sửa sai có truy vết.
+Reconciliation may detect an order total differing from the recomputed total, or a reservation diverging from the revision. When encountering discrepancies on a paid order, do not automatically reprice against the current catalog and overwrite history. Preserve evidence, halt downstream steps if policy requires, and use a traceable correction workflow.
 
-## 14. Những cách làm dễ tạo cảm giác an toàn giả
+## 14. Practices that create false security
 
-| Cách làm | Vì sao chưa đủ | Cách hoàn thiện |
+| Practice | Why it is insufficient | How to complete it |
 | --- | --- | --- |
-| Khóa ô giá trên giao diện | Client vẫn sửa được request | Giá do máy chủ xác lập và bảo vệ qua hợp đồng lệnh |
-| Chỉ kiểm tra đăng nhập | Người đã đăng nhập vẫn có thể nhắm vào dòng khác | Kiểm tra quyền trên đơn và quan hệ của dòng |
-| Dùng UUID khó đoán | Định danh có thể lộ qua nhiều đường | Không dựa vào độ khó đoán để thay quyền truy cập |
-| Chỉ thêm `@Min(1)` cho quantity | Không kiểm tra tổng lượng, bậc giá hoặc tràn số | Bất biến trong miền và kiểm soát lúc commit |
-| Bao mọi thứ bằng transaction | Hai transaction vẫn có thể đọc cùng trạng thái cũ | Dùng khóa hoặc kiểm soát phiên bản phù hợp |
-| Định giá lại từ danh mục khi đọc đơn cũ | Có thể phá snapshot và cam kết đã hình thành | Phân biệt giá tạm tính với giá được giữ theo revision |
-| Ký dữ liệu giá gửi xuống client | Chưa ngăn dùng sai phạm vi hoặc phát lại | Kiểm tra phạm vi, thời hạn, điều kiện và quyền sử dụng |
-| Chỉ chống lặp ở frontend | Nhiều tab, retry mạng và client khác vẫn gửi được | Idempotency có ràng buộc tại máy chủ |
-| Cập nhật item rồi cập nhật total ở hai transaction | Có khoảng dữ liệu không nhất quán đã commit | Ghi đồng bộ trong transaction hoặc mô hình trạng thái nhất quán được thiết kế rõ |
+| Locking price inputs in the UI | Clients can still tamper with requests | Server establishes prices and protects via command contracts |
+| Checking authentication only | Authenticated users can still target other lines | Check order permissions and line relationships |
+| Using unpredictable UUIDs | Identifiers can leak through many channels | Never rely on unpredictability as a substitute for access control |
+| Adding only `@Min(1)` on quantity | Does not check total quantity, price tiers, or overflow | Domain invariants and commit-time controls |
+| Wrapping everything in a transaction | Two transactions can still read the same stale state | Use locking or appropriate version control |
+| Repricing from catalog when reading old orders | Can break snapshots and formed commitments | Distinguish provisional pricing from revision-bound pricing |
+| Signing price data sent to the client | Does not prevent scope misuse or replay | Check scope, expiration, conditions, and usage rights |
+| Deduplicating only on the frontend | Multiple tabs, network retries, and other clients still send duplicates | Server-side idempotency with constraints |
+| Updating item then total in two transactions | Leaves an inconsistent committed window | Write atomically in one transaction or an explicitly designed consistent state model |
 
-## 15. Tự kiểm tra thiết kế trước khi triển khai
+## 15. Pre-implementation design self-check
 
-Một thiết kế bảo vệ dòng hàng cần trả lời được các câu hỏi cụ thể sau:
+A design protecting line items must be able to answer these specific questions:
 
-1. Khách được quyền đề xuất những trường nào, và mỗi trường nhạy cảm lấy từ nguồn có thẩm quyền nào?
-2. Bằng chứng nào cho thấy dòng đích thuộc đơn đích và người gọi được phép thực hiện đúng loại thay đổi đó?
-3. Số lượng được kiểm tra ở cấp dòng, cấu hình, sản phẩm hay khách hàng; kiểm tra đó còn đúng khi hai yêu cầu cùng chạy không?
-4. Khi thêm, sửa hoặc xóa một dòng, những giá, ưu đãi, thuế, phí và quà tặng nào phải tính lại?
-5. Khóa tương đương của dòng là gì; cách biểu diễn cấu hình khác nhau có thể vượt giới hạn hay tạo trùng không?
-6. Đơn nào còn được chỉnh sửa; phê duyệt và thanh toán đang tham chiếu phiên bản nào?
-7. Nếu request đã commit nhưng response bị mất, lần retry nhận được kết quả gì và có lặp tác dụng phụ không?
-8. Nếu dịch vụ tồn kho hoặc thanh toán xử lý chậm, hệ thống ngăn revision sai đi tiếp bằng cơ chế nào?
-9. Kiểm thử nào quan sát trạng thái đã commit để chứng minh các câu trả lời trên?
+1. Which fields is the customer allowed to propose, and from which authoritative source is each sensitive field derived?
+2. What evidence proves the target line belongs to the target order and the caller is permitted to perform that exact type of change?
+3. Are quantities checked at the line, configuration, product, or customer level; do those checks still hold when two requests run concurrently?
+4. When adding, editing, or deleting a line, which prices, promotions, taxes, fees, and gifts must be recalculated?
+5. What is the line equivalence key; can different configuration representations bypass limits or create duplicates?
+6. Which orders remain editable; which version are approvals and payments referencing?
+7. If a request committed but the response was lost, what result does a retry receive and do side effects repeat?
+8. If inventory or payment services process slowly, by what mechanism does the system prevent the wrong revision from advancing?
+9. Which tests inspect committed state to prove the answers above?
 
-Tính toàn vẹn của dòng hàng được hình thành từ các quy tắc đi cùng nhau: đúng đối tượng, đúng cấu hình, đúng lượng, đúng điều kiện thương mại và đúng revision. Khi mọi đường ghi đều giữ những bất biến này, việc sửa payload, đổi thứ tự gọi API hoặc gửi yêu cầu trùng sẽ không tạo ra một đơn hàng mà nghiệp vụ chưa từng cho phép.
+Line item integrity is formed by rules working together: the right object, right configuration, right quantity, right commercial terms, and right revision. When every write path upholds these invariants, modifying payloads, reordering API calls, or sending duplicate requests cannot produce an order the business never permitted.

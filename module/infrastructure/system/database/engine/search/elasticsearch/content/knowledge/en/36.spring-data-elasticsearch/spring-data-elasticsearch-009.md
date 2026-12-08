@@ -1,57 +1,57 @@
-# ReactiveElasticsearchClient và giới hạn khi sử dụng luồng phản ứng
+# ReactiveElasticsearchClient and Limits of Using Reactive Streams
 
-Spring Data Elasticsearch cung cấp API reactive dựa trên Project Reactor để ứng dụng có thể kết hợp thao tác Elasticsearch với các dịch vụ bất đồng bộ khác. Thay vì trả kết quả ngay trong lời gọi phương thức, API trả về `Mono<T>` hoặc `Flux<T>`. Ứng dụng xây dựng một pipeline xử lý và để framework như Spring WebFlux đăng ký pipeline khi cần thực thi.
+Spring Data Elasticsearch provides a reactive API based on Project Reactor so applications can compose Elasticsearch operations with other asynchronous services. Instead of returning results immediately upon method invocation, the API returns `Mono<T>` or `Flux<T>`. The application builds a processing pipeline and lets frameworks like Spring WebFlux subscribe to it when execution is needed.
 
-Reactive API hữu ích khi phần lớn luồng xử lý của ứng dụng đều bất đồng bộ: nhận HTTP request, gọi Elasticsearch, gọi dịch vụ khác, biến đổi dữ liệu và ghi response. Nó giúp tránh giữ một thread cho mỗi request trong lúc chờ I/O. Tuy nhiên, `Mono` và `Flux` không làm Elasticsearch xử lý nhanh hơn, không tự giới hạn số request đồng thời và không biến một kết quả search lớn thành luồng dữ liệu vô hạn từ server.
+The reactive API is useful when most of the application's processing flow is asynchronous: receiving HTTP requests, calling Elasticsearch, calling other services, transforming data, and writing responses. It avoids holding a thread per request while waiting on I/O. However, `Mono` and `Flux` do not make Elasticsearch execute faster, do not automatically bound concurrent requests, and do not turn a large search result into an infinite data stream from the server.
 
-Chủ đề này tập trung vào `ReactiveElasticsearchClient`, `ReactiveElasticsearchOperations`, `ReactiveElasticsearchTemplate`, reactive repositories, backpressure, bulk indexing, cancellation, lỗi và những giới hạn cần tính đến khi đưa luồng phản ứng vào production.
+This topic focuses on `ReactiveElasticsearchClient`, `ReactiveElasticsearchOperations`, `ReactiveElasticsearchTemplate`, reactive repositories, backpressure, bulk indexing, cancellation, errors, and the limitations to account for when taking reactive streams to production.
 
-## 1. Mô hình reactive trong Spring Data Elasticsearch
+## 1. The reactive model in Spring Data Elasticsearch
 
-Spring Data Elasticsearch dùng Project Reactor làm thư viện composition reactive. Hai kiểu dữ liệu quan trọng nhất là:
+Spring Data Elasticsearch uses Project Reactor as its reactive composition library. The two most important data types are:
 
-| Kiểu | Số phần tử | Ví dụ |
+| Type | Element count | Examples |
 |---|---:|---|
-| `Mono<T>` | 0 hoặc 1 | Lấy một document theo ID, lưu một document, đếm document |
-| `Flux<T>` | 0 đến nhiều | Tìm nhiều document, xử lý một luồng document, lưu nhiều document |
+| `Mono<T>` | 0 or 1 | Fetch one document by ID, save one document, count documents |
+| `Flux<T>` | 0 to many | Search multiple documents, process a document stream, save multiple documents |
 
-Một publisher thường chưa thực hiện I/O tại thời điểm được tạo. Nó mô tả công việc sẽ thực hiện khi có subscriber đăng ký. Vì vậy, đoạn code sau chỉ tạo pipeline:
+A publisher typically does not perform I/O at the moment it is created. It describes work to be executed when a subscriber subscribes. Therefore, the following snippet only constructs a pipeline:
 
 ```java
 Mono<Product> saved = operations.save(product);
 ```
 
-Khi framework subscribe vào `saved`, thao tác lưu mới được kích hoạt. Nếu không có subscriber, thao tác không chạy.
+When the framework subscribes to `saved`, the save operation is triggered. Without a subscriber, the operation does not run.
 
-### 1.1. Các lớp API
+### 1.1. API classes
 
-| Thành phần | Vai trò | Khi nào sử dụng |
+| Component | Role | When to use |
 |---|---|---|
-| `ReactiveElasticsearchClient` | Client reactive mức thấp, cung cấp các API Elasticsearch dạng `Publisher` | Khi cần thao tác client chuyên biệt chưa được abstraction cấp cao cung cấp |
-| `ReactiveElasticsearchOperations` | Interface thao tác document, search, script, SQL, index và cluster theo kiểu reactive | Lựa chọn chính cho service và repository adapter |
-| `ReactiveElasticsearchTemplate` | Implementation mặc định của `ReactiveElasticsearchOperations` | Dùng qua interface; Spring Data quản lý mapping và chuyển đổi object |
-| Reactive repositories | Repository tự sinh CRUD và query method, dùng operations ở bên dưới | Truy vấn CRUD và finder method phổ biến |
-| `Rest5Client` | HTTP client mức thấp được cấu hình bên dưới | Chủ yếu dành cho cấu hình transport; tránh gọi API đồng bộ trên event loop |
+| `ReactiveElasticsearchClient` | Low-level reactive client exposing Elasticsearch APIs as `Publisher` | When specialized client operations not yet provided by higher-level abstractions are needed |
+| `ReactiveElasticsearchOperations` | Interface for reactive document, search, script, SQL, index, and cluster operations | Primary choice for services and repository adapters |
+| `ReactiveElasticsearchTemplate` | Default implementation of `ReactiveElasticsearchOperations` | Used via the interface; Spring Data manages mapping and object conversion |
+| Reactive repositories | Auto-generated CRUD and query methods backed by operations | Common CRUD and finder methods |
+| `Rest5Client` | Underlying low-level HTTP client | Mainly for transport configuration; avoid calling synchronous APIs on the event loop |
 
-`ReactiveElasticsearchTemplate` là implementation dựa trên Elasticsearch Java client. Spring Data cung cấp `ReactiveElasticsearchOperations` làm cổng truy cập cấp cao; reactive repositories cũng dùng operations này ở bên dưới. Trong phần lớn ứng dụng, hãy inject interface operations hoặc repository thay vì tự quản lý client mức thấp.
+`ReactiveElasticsearchTemplate` is an implementation built on the Elasticsearch Java client. Spring Data provides `ReactiveElasticsearchOperations` as the high-level gateway; reactive repositories also use these operations underneath. In most applications, inject the operations interface or repository rather than managing the low-level client directly.
 
-`ReactiveElasticsearchClient` trong package `org.springframework.data.elasticsearch.client.elc` là client reactive mà Spring Data sử dụng. Nó khác với `co.elastic.clients.elasticsearch.ElasticsearchClient` đồng bộ. Cấu hình reactive hiện hành có thể expose cả `ReactiveElasticsearchClient`, `ReactiveElasticsearchOperations`, `Rest5Client` và `JsonpMapper`; việc một bean mức thấp tồn tại không có nghĩa nên gọi API blocking của nó trong reactive pipeline.
+`ReactiveElasticsearchClient` in package `org.springframework.data.elasticsearch.client.elc` is the reactive client used by Spring Data. It is distinct from the synchronous `co.elastic.clients.elasticsearch.ElasticsearchClient`. Current reactive configurations may expose `ReactiveElasticsearchClient`, `ReactiveElasticsearchOperations`, `Rest5Client`, and `JsonpMapper`; the presence of a low-level bean does not mean you should invoke its blocking APIs inside a reactive pipeline.
 
-### 1.2. Reactive không đồng nghĩa với mọi thao tác đều non-blocking
+### 1.2. Reactive does not mean every operation is non-blocking
 
-Một pipeline chỉ giữ được lợi ích reactive nếu các thành phần bên trong không chặn thread đang chạy pipeline. Nếu gọi JDBC đồng bộ, đọc file blocking hoặc `Rest5Client` đồng bộ ngay trong `map`, `flatMap` hay controller WebFlux, event-loop có thể bị giữ lại.
+A pipeline retains reactive benefits only if components inside do not block the thread running the pipeline. Calling synchronous JDBC, blocking file reads, or synchronous `Rest5Client` inside `map`, `flatMap`, or a WebFlux controller can stall the event loop.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Reactive I/O:** client trả `Mono`/`Flux` và dùng I/O bất đồng bộ để chờ response.
-- **Reactive composition:** các bước xử lý được nối bằng operator mà không tự chờ kết quả.
-- **Blocking call:** một phương thức giữ thread cho đến khi công việc hoàn thành, ví dụ `block()`, `Future.get()` hoặc API đồng bộ.
+- **Reactive I/O:** the client returns `Mono`/`Flux` and uses asynchronous I/O to await responses.
+- **Reactive composition:** processing steps are chained via operators without waiting synchronously for results.
+- **Blocking call:** a method that holds a thread until work completes, such as `block()`, `Future.get()`, or synchronous APIs.
 
-Chỉ sử dụng reactive khi toàn bộ đường đi có thể giữ được mô hình này hoặc có ranh giới cô lập rõ ràng cho phần blocking.
+Use reactive only when the entire path can maintain this model or when clear isolation boundaries exist for blocking parts.
 
-## 2. Phiên bản và dependency
+## 2. Versions and dependencies
 
-Phiên bản Spring Data Elasticsearch, Elasticsearch server và Spring Framework cần tương thích. Theo ma trận release train hiện hành tại thời điểm biên soạn:
+Versions of Spring Data Elasticsearch, Elasticsearch server, and Spring Framework must be compatible. According to the current release train matrix at the time of writing:
 
 | Spring Data Release Train | Spring Data Elasticsearch | Elasticsearch | Spring Framework |
 |---|---|---|---|
@@ -60,9 +60,9 @@ Phiên bản Spring Data Elasticsearch, Elasticsearch server và Spring Framewor
 | `2025.1` | `6.0.x` | `9.2.2` | `7.0.x` |
 | `2025.0` | `5.5.x` | `8.18.1` | `6.2.x` |
 
-Hãy kiểm tra ma trận phiên bản tại thời điểm nâng cấp. Với ứng dụng Spring Boot, ưu tiên dependency management của Boot. Với dự án Spring Data độc lập, dùng Spring Data Release Train BOM để lấy các module tương thích.
+Check the version matrix when upgrading. For Spring Boot applications, prefer Boot dependency management. For standalone Spring Data projects, use the Spring Data Release Train BOM to pull compatible modules.
 
-Ví dụ Maven dùng Spring Boot starters:
+Maven example using Spring Boot starters:
 
 ```xml
 <dependencies>
@@ -84,9 +84,9 @@ Ví dụ Maven dùng Spring Boot starters:
 </dependencies>
 ```
 
-`spring-boot-starter-webflux` cung cấp stack WebFlux cho HTTP endpoint. Nếu ứng dụng chỉ sử dụng reactive operations ở một thành phần khác, hãy thêm dependency theo đúng kiến trúc thay vì thêm WebFlux không cần thiết. Không tự thêm phiên bản Elasticsearch Java client khác với phiên bản được Spring Data quản lý nếu chưa xác minh compatibility.
+`spring-boot-starter-webflux` provides the WebFlux stack for HTTP endpoints. If the application only uses reactive operations in another component, add dependencies matching your architecture rather than adding WebFlux unnecessarily. Do not add a different version of the Elasticsearch Java client from the one managed by Spring Data without verifying compatibility.
 
-Với Spring Data độc lập, có thể import BOM:
+For standalone Spring Data, import the BOM:
 
 ```xml
 <dependencyManagement>
@@ -102,11 +102,11 @@ Với Spring Data độc lập, có thể import BOM:
 </dependencyManagement>
 ```
 
-Sau đó khai báo `spring-data-elasticsearch` không cần chỉ định version riêng. Spring Data Elasticsearch 6.x sử dụng client mới; `RestClient` cũ đã bị deprecated từ Spring Data Elasticsearch 6.0. Với stack reactive, dùng `ReactiveElasticsearchConfiguration` và `ReactiveElasticsearchClient` tương ứng.
+Then declare `spring-data-elasticsearch` without specifying a separate version. Spring Data Elasticsearch 6.x uses the newer client; the legacy `RestClient` is deprecated as of Spring Data Elasticsearch 6.0. For the reactive stack, use `ReactiveElasticsearchConfiguration` and `ReactiveElasticsearchClient` accordingly.
 
-## 3. Cấu hình ReactiveElasticsearchClient
+## 3. Configuring ReactiveElasticsearchClient
 
-Trong Spring Data Elasticsearch 6.x, cấu hình reactive kế thừa `ReactiveElasticsearchConfiguration`. Lớp này tạo các bean cần thiết cho reactive stack, bao gồm reactive client và operations template.
+In Spring Data Elasticsearch 6.x, reactive configuration extends `ReactiveElasticsearchConfiguration`. This class creates the beans needed for the reactive stack, including the reactive client and operations template.
 
 ```java
 import java.time.Duration;
@@ -134,13 +134,13 @@ public class ReactiveElasticsearchConfig extends ReactiveElasticsearchConfigurat
 }
 ```
 
-Các giá trị timeout chỉ là ví dụ. Chọn timeout theo latency mạng và workload thực tế. Trong production, dùng TLS với CA hoặc certificate fingerprint đã xác minh; không tắt kiểm tra certificate. Lấy credential từ secret manager hoặc biến môi trường được quản lý, không hard-code vào source code.
+Timeout values are examples only. Choose timeouts based on network latency and actual workloads. In production, use TLS with a verified CA or certificate fingerprint; do not disable certificate verification. Fetch credentials from a secret manager or managed environment variables; never hardcode them in source code.
 
-`ReactiveElasticsearchConfiguration` cho phép override thêm `jsonpMapper()` hoặc `transportOptions()` khi cần tùy chỉnh mapping và request. `ClientConfiguration` cũng hỗ trợ nhiều endpoint, SSL, proxy, path prefix, header và callback cấu hình HTTP client. Nếu dùng header supplier để làm mới token, hàm supplier chạy trước request và không được blocking trong reactive setup.
+`ReactiveElasticsearchConfiguration` also allows overriding `jsonpMapper()` or `transportOptions()` when custom mapping or request settings are needed. `ClientConfiguration` supports multiple endpoints, SSL, proxies, path prefixes, headers, and HTTP client configuration callbacks. When using a header supplier to refresh tokens, the supplier runs before requests and must not block in a reactive setup.
 
-### 3.1. Các bean có thể inject
+### 3.1. Injectable beans
 
-Sau khi cấu hình, ứng dụng có thể inject:
+Once configured, the application can inject:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -162,9 +162,9 @@ public class ProductSearchAdapter {
 }
 ```
 
-Thông thường chỉ cần `ReactiveElasticsearchOperations`. Giữ `ReactiveElasticsearchClient` cho trường hợp cần gọi API client cấp thấp hoặc một endpoint chưa được template abstraction hỗ trợ. Đừng inject `Rest5Client` rồi gọi API đồng bộ trong một controller WebFlux.
+Usually only `ReactiveElasticsearchOperations` is needed. Reserve `ReactiveElasticsearchClient` for calling low-level client APIs or endpoints not yet supported by the template abstraction. Do not inject `Rest5Client` and invoke synchronous APIs inside a WebFlux controller.
 
-Ví dụ gọi Search API trực tiếp qua `ReactiveElasticsearchClient`:
+Example calling the Search API directly via `ReactiveElasticsearchClient`:
 
 ```java
 import co.elastic.clients.elasticsearch.core.search.ResponseBody;
@@ -185,11 +185,11 @@ public Mono<ResponseBody<Product>> searchRaw(String text) {
 }
 ```
 
-Ở tầng client mức thấp, một lần gọi `search()` trả `Mono<ResponseBody<Product>>`, tức một response có kích thước bị giới hạn bởi `size`. `ReactiveElasticsearchOperations.search()` chuyển kết quả sang abstraction `Flux<SearchHit<T>>` tiện hơn cho mapping của Spring Data. Chọn client mức thấp khi cần kiểm soát request/response cụ thể; nếu chỉ cần thao tác document và search thông thường, operations template giảm lượng code mapping và chuyển đổi phải tự quản lý.
+At the low-level client layer, a `search()` call returns `Mono<ResponseBody<Product>>`, meaning a single response bounded by `size`. `ReactiveElasticsearchOperations.search()` adapts results into `Flux<SearchHit<T>>`, which is more convenient for Spring Data mapping. Choose the low-level client when specific request/response control is required; for standard document and search operations, the operations template reduces boilerplate mapping and conversion code.
 
 ### 3.2. Reactive repositories
 
-Nếu dùng repository, bật reactive repository scanning:
+When using repositories, enable reactive repository scanning:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -201,11 +201,11 @@ public class ReactiveRepositoryConfig {
 }
 ```
 
-Trong ứng dụng Spring Boot, repository scanning có thể được auto-configuration thực hiện theo package scan. Chỉ khai báo cấu hình thủ công khi cần chỉ rõ package hoặc tùy chỉnh infrastructure; tránh tạo hai cấu hình scan trùng nhau.
+In Spring Boot applications, repository scanning can be handled by auto-configuration via package scanning. Declare manual configuration only when targeting specific packages or customizing infrastructure; avoid creating duplicate scan configurations.
 
-## 4. Entity và Reactive Repository
+## 4. Entities and Reactive Repositories
 
-Spring Data mapping reactive dùng cùng metadata entity như imperative operations. Reactive chỉ thay đổi cách thực thi và kiểu trả về, không thay đổi cấu trúc document hoặc mapping Elasticsearch.
+Spring Data reactive mapping uses the same entity metadata as imperative operations. Reactive only changes execution style and return types; it does not change document structure or Elasticsearch mappings.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -242,7 +242,7 @@ public class Product {
 }
 ```
 
-Reactive repository có thể trả `Mono` cho kết quả tối đa một document và `Flux` cho nhiều document:
+Reactive repositories can return `Mono` for at most one document and `Flux` for multiple documents:
 
 ```java
 import org.springframework.data.repository.reactive.ReactiveCrudRepository;
@@ -259,7 +259,7 @@ public interface ProductRepository extends ReactiveCrudRepository<Product, Strin
 }
 ```
 
-Repository hỗ trợ query derivation, `Sort`, `Pageable` và custom query qua `@Query`. Ví dụ custom query:
+Repositories support query derivation, `Sort`, `Pageable`, and custom queries via `@Query`. Custom query example:
 
 ```java
 import org.springframework.data.elasticsearch.annotations.Query;
@@ -269,13 +269,13 @@ import org.springframework.data.elasticsearch.annotations.Query;
 Flux<Product> findActiveInCategory(String category);
 ```
 
-Với query JSON động hoặc phức tạp, kiểm tra kỹ placeholder và escaping. Không nối chuỗi đầu vào người dùng vào JSON Query DSL. Nếu cần kiểm soát cấu trúc query rõ hơn, dùng `ReactiveElasticsearchOperations` với `CriteriaQuery` hoặc `NativeQuery`.
+For dynamic or complex JSON queries, carefully verify placeholders and escaping. Never concatenate user input strings into JSON Query DSL. When tighter control over query structure is needed, use `ReactiveElasticsearchOperations` with `CriteriaQuery` or `NativeQuery`.
 
-## 5. Sử dụng ReactiveElasticsearchOperations
+## 5. Using ReactiveElasticsearchOperations
 
-`ReactiveElasticsearchOperations` là abstraction phù hợp khi cần nhiều hơn CRUD đơn giản. Nó cung cấp thao tác lưu, đọc, xóa, tìm kiếm, đếm, aggregation, script, SQL và index operations dưới dạng reactive.
+`ReactiveElasticsearchOperations` is the right abstraction when more than simple CRUD is required. It provides save, read, delete, search, count, aggregation, script, SQL, and index operations reactively.
 
-### 5.1. Lưu, đọc và xóa document
+### 5.1. Saving, reading, and deleting documents
 
 ```java
 import org.springframework.stereotype.Service;
@@ -305,11 +305,11 @@ public class ProductService {
 }
 ```
 
-`save` trả về entity đã lưu. Nếu ID được Elasticsearch tạo tự động, ID được gán trên object kết quả. `get` trả `Mono.empty()` khi không tìm thấy document; tầng service có thể chuyển empty thành lỗi nghiệp vụ bằng `switchIfEmpty`.
+`save` returns the saved entity. If the ID is auto-generated by Elasticsearch, the ID is populated on the returned object. `get` returns `Mono.empty()` when the document is not found; the service layer can convert empty to a business error using `switchIfEmpty`.
 
-### 5.2. Kết hợp nhiều thao tác
+### 5.2. Composing multiple operations
 
-Không cần `subscribe()` sau mỗi lời gọi. Hãy nối publisher bằng operator để toàn bộ chuỗi có chung vòng đời và lỗi được truyền về caller:
+Do not call `subscribe()` after every call. Chain publishers with operators so the whole chain shares one lifecycle and errors propagate to the caller:
 
 ```java
 public Mono<Product> createAndVerify(Product product) {
@@ -321,11 +321,11 @@ public Mono<Product> createAndVerify(Product product) {
 }
 ```
 
-`flatMap` dùng khi bước tiếp theo trả về publisher. `map` dùng cho phép biến đổi đồng bộ, nhanh và không blocking. Nếu các bước phụ thuộc kết quả trước, nối tuần tự bằng `flatMap` hoặc `concatMap` thay vì khởi chạy tất cả cùng lúc.
+`flatMap` is used when the next step returns a publisher. `map` is used for synchronous, fast, non-blocking transformations. When steps depend on previous results, chain them sequentially with `flatMap` or `concatMap` rather than launching all at once.
 
-### 5.3. CriteriaQuery cho điều kiện đơn giản
+### 5.3. CriteriaQuery for simple conditions
 
-Spring Data cung cấp `CriteriaQuery` để xây truy vấn mà không cần viết trực tiếp Query DSL JSON:
+Spring Data provides `CriteriaQuery` to build queries without writing raw Query DSL JSON:
 
 ```java
 import org.springframework.data.elasticsearch.core.query.Criteria;
@@ -350,11 +350,11 @@ public Flux<Product> findActiveAudioProducts() {
 }
 ```
 
-Các `Criteria` có thể kết hợp bằng AND hoặc OR. Trong Elasticsearch, AND thường được chuyển thành `must`, OR thành `should`. Với điều kiện lồng nhau hoặc Query DSL phức tạp, kiểm tra query được sinh ra và dùng API phù hợp.
+`Criteria` clauses can be combined with AND or OR. In Elasticsearch, AND typically translates to `must` and OR to `should`. For nested conditions or complex Query DSL, inspect the generated query and choose the appropriate API.
 
-### 5.4. NativeQuery cho Query DSL phức tạp
+### 5.4. NativeQuery for complex Query DSL
 
-`NativeQuery` cho phép dùng trực tiếp các kiểu Query DSL của Elasticsearch Java API Client:
+`NativeQuery` allows direct use of Elasticsearch Java API Client Query DSL types:
 
 ```java
 import org.springframework.data.elasticsearch.client.elc.NativeQuery;
@@ -384,13 +384,13 @@ return operations.search(nativeQuery, Product.class, IndexCoordinates.of("produc
     .map(SearchHit::getContent);
 ```
 
-`NativeQuery` triển khai interface `org.springframework.data.elasticsearch.core.query.Query`. Lambda trong `withQuery` dùng builder của Elasticsearch Java API Client, còn biến `nativeQuery` có kiểu Query của Spring Data. Không import đồng thời hai class cùng tên `Query`; nếu cần giữ cả hai trong một file, dùng tên đầy đủ cho một kiểu.
+`NativeQuery` implements the `org.springframework.data.elasticsearch.core.query.Query` interface. Lambdas inside `withQuery` use Elasticsearch Java API Client builders, whereas the `nativeQuery` variable has Spring Data's `Query` type. Do not import two classes both named `Query`; if both are needed in one file, use the fully qualified name for one of them.
 
-## 6. Đọc metadata của kết quả search
+## 6. Reading search result metadata
 
-`search()` trả `Flux<SearchHit<T>>`, mỗi hit có content cùng metadata như ID, score, sort values, highlight và inner hits.
+`search()` returns `Flux<SearchHit<T>>`, where each hit contains content plus metadata such as ID, score, sort values, highlights, and inner hits.
 
-Nếu cần cả metadata của toàn bộ response như tổng hit, quan hệ total hits, max score, aggregations hoặc execution duration, dùng `searchForHits()`:
+When full-response metadata is also needed—such as total hits, total hits relation, max score, aggregations, or execution duration—use `searchForHits()`:
 
 ```java
 import org.springframework.data.elasticsearch.core.ReactiveSearchHits;
@@ -412,25 +412,25 @@ public Flux<SearchHit<Product>> searchWithMetadata(Query query) {
 }
 ```
 
-`ReactiveSearchHits<T>` chứa metadata response và expose các hit qua `Flux<SearchHit<T>>`. Nếu chỉ cần document content, map `SearchHit::getContent`. Nếu cần score hoặc highlight, giữ lại `SearchHit<T>`.
+`ReactiveSearchHits<T>` holds response metadata and exposes hits via `Flux<SearchHit<T>>`. If only document content is needed, map `SearchHit::getContent`. If scores or highlights are needed, retain `SearchHit<T>`.
 
-## 7. Mono, Flux và cách ghép pipeline
+## 7. Mono, Flux, and pipeline composition
 
-Reactor cung cấp nhiều operator để phối hợp các nguồn dữ liệu bất đồng bộ.
+Reactor offers many operators to coordinate asynchronous data sources.
 
-| Operator | Công dụng | Ví dụ sử dụng |
+| Operator | Purpose | Example usage |
 |---|---|---|
-| `map` | Biến đổi một giá trị đồng bộ | Chuyển `SearchHit<Product>` thành `Product` |
-| `flatMap` | Nối một publisher bất đồng bộ | Lưu document rồi đọc lại |
-| `flatMapMany` | Từ `Mono<T>` chuyển sang nhiều phần tử | Từ metadata response lấy `Flux<SearchHit<T>>` |
-| `concatMap` | Xử lý từng phần tử theo thứ tự, chờ phần tử trước | Ghi event theo thứ tự nghiệp vụ |
-| `flatMap(mapper, concurrency)` | Xử lý song song có giới hạn | Gọi dịch vụ phụ cho một nhóm document |
-| `zip` | Kết hợp kết quả từ nhiều publisher | Đọc product và thông tin giá độc lập |
-| `switchIfEmpty` | Xử lý publisher hoàn tất mà không phát giá trị | Trả lỗi khi không tìm thấy document |
-| `onErrorResume` | Chọn luồng thay thế khi có lỗi | Fallback đọc cache khi backend tạm thời lỗi |
-| `then` | Chờ publisher hoàn tất rồi trả `Mono<Void>` hoặc publisher tiếp theo | Hoàn tất batch mà không cần phát từng entity |
+| `map` | Transform a value synchronously | Convert `SearchHit<Product>` to `Product` |
+| `flatMap` | Chain an asynchronous publisher | Save a document then read it back |
+| `flatMapMany` | Expand from `Mono<T>` to multiple elements | Extract `Flux<SearchHit<T>>` from response metadata |
+| `concatMap` | Process each element sequentially, waiting for the previous one | Write events in business order |
+| `flatMap(mapper, concurrency)` | Bounded parallel processing | Call a secondary service for a group of documents |
+| `zip` | Combine results from multiple publishers | Fetch product and independent pricing info |
+| `switchIfEmpty` | Handle a publisher completing without emitting a value | Return an error when document is not found |
+| `onErrorResume` | Select an alternative flow on error | Fall back to reading cache when backend temporarily fails |
+| `then` | Wait for publisher completion then return `Mono<Void>` or next publisher | Complete a batch without emitting individual entities |
 
-Ví dụ kết hợp hai thao tác độc lập:
+Example combining two independent operations:
 
 ```java
 public Mono<ProductView> getProductView(String id) {
@@ -444,11 +444,11 @@ public Mono<ProductView> getProductView(String id) {
 }
 ```
 
-`zip` chỉ hoàn tất khi các nguồn đều phát giá trị. Nếu một nguồn là `Mono.empty()`, kết quả zip cũng có thể hoàn tất empty; hãy xác định rõ hợp đồng empty/error của từng service.
+`zip` completes only when all sources emit values. If one source emits `Mono.empty()`, the zipped result can also complete empty; define clear empty/error contracts for each service.
 
-### 7.1. Giữ nguyên thứ tự khi cần
+### 7.1. Preserving order when needed
 
-`flatMap` có thể xử lý nhiều phần tử đồng thời và phát kết quả theo thứ tự hoàn thành. Nếu thứ tự quan trọng, dùng `concatMap`:
+`flatMap` can process multiple elements concurrently and emit results in completion order. When order matters, use `concatMap`:
 
 ```java
 public Flux<Product> saveInOrder(Flux<Product> products) {
@@ -456,11 +456,11 @@ public Flux<Product> saveInOrder(Flux<Product> products) {
 }
 ```
 
-`concatMap` chỉ bảo đảm thứ tự trong pipeline này. Nó không tự tạo transaction và không bảo đảm thứ tự giữa nhiều instance ứng dụng hoặc nhiều producer độc lập.
+`concatMap` only guarantees order within this pipeline. It does not create transactions and does not guarantee ordering across multiple application instances or independent producers.
 
-### 7.2. Giới hạn concurrency
+### 7.2. Limiting concurrency
 
-Không dùng `flatMap` mặc định trên một luồng không giới hạn nếu mỗi phần tử tạo thêm request Elasticsearch hoặc HTTP:
+Do not use default unbounded `flatMap` on a stream if every element triggers additional Elasticsearch or HTTP requests:
 
 ```java
 return productIds.flatMap(
@@ -469,19 +469,19 @@ return productIds.flatMap(
 );
 ```
 
-Tham số `8` giới hạn số inner publisher đồng thời do operator quản lý. Chọn concurrency dựa trên connection pool, khả năng cluster và latency thực tế. Tăng concurrency không luôn làm throughput tăng; khi node quá tải, nó có thể làm hàng đợi và latency tăng theo.
+The argument `8` caps the number of concurrent inner publishers managed by the operator. Choose concurrency based on connection pools, cluster capacity, and actual latency. Raising concurrency does not always raise throughput; when nodes saturate, queues and latency rise together.
 
-## 8. Backpressure và giới hạn của Flux
+## 8. Backpressure and limits of Flux
 
-Backpressure là cơ chế consumer báo cho upstream biết nó đang cần bao nhiêu phần tử. Trong Reactive Streams, subscriber gửi `request(n)` để thể hiện demand. Reactor truyền demand ngược qua chuỗi operator, và mỗi operator có thể thay đổi cách yêu cầu upstream.
+Backpressure is the mechanism by which a consumer signals upstream how many elements it needs. In Reactive Streams, a subscriber sends `request(n)` to express demand. Reactor propagates demand backward through the operator chain, and each operator can alter how upstream requests are made.
 
-Backpressure giúp điều phối tốc độ giữa các thành phần trong ứng dụng. Nó không tự động điều khiển mọi tài nguyên phía Elasticsearch.
+Backpressure helps pace components inside the application. It does not automatically govern every resource on the Elasticsearch side.
 
-### 8.1. `subscribe()` và `block()` có thể tạo demand không giới hạn
+### 8.1. `subscribe()` and `block()` can create unbounded demand
 
-Các dạng `subscribe()` phổ biến, `block()`, `blockFirst()`, `blockLast()` và chuyển sang `toIterable()`/`toStream()` thường yêu cầu upstream phát với demand không giới hạn (`Long.MAX_VALUE`). Vì vậy, đừng giả định rằng dùng `Flux` đồng nghĩa pipeline luôn có backpressure hữu hạn.
+Common forms of `subscribe()`, `block()`, `blockFirst()`, `blockLast()`, and conversions via `toIterable()`/`toStream()` typically request upstream to emit with unbounded demand (`Long.MAX_VALUE`). Therefore, do not assume using `Flux` means a pipeline automatically has bounded backpressure.
 
-Trong WebFlux, controller nên trả `Mono` hoặc `Flux` để framework quản lý subscription:
+In WebFlux, controllers should return `Mono` or `Flux` so the framework manages the subscription:
 
 ```java
 @RestController
@@ -506,19 +506,19 @@ public class ProductController {
 }
 ```
 
-Không gọi `subscribe()` trong controller hoặc service để khởi chạy một luồng riêng rồi trả response ngay. Cách đó tách thao tác khỏi vòng đời HTTP request, khiến caller không còn điều khiển được lỗi, cancellation và thời điểm hoàn tất.
+Do not call `subscribe()` inside a controller or service to launch a detached flow and immediately return a response. That detaches the operation from the HTTP request lifecycle, depriving the caller of error control, cancellation, and completion tracking.
 
-### 8.2. Flux từ search không phải luồng server vô hạn
+### 8.2. Flux from search is not an infinite server stream
 
-Elasticsearch Search API trả kết quả theo request với `size` và cơ chế phân trang. `ReactiveSearchOperations.search()` phát các `SearchHit` qua `Flux`; `ReactiveSearchHits` cũng cung cấp `Flux<SearchHit<T>>` bên cạnh metadata response.
+The Elasticsearch Search API returns results per request with `size` and pagination mechanisms. `ReactiveSearchOperations.search()` emits `SearchHit` objects via `Flux`; `ReactiveSearchHits` also provides `Flux<SearchHit<T>>` alongside response metadata.
 
-Điều này không có nghĩa server đợi consumer yêu cầu từng hit rồi mới thực hiện search tiếp theo. Một search response vẫn có kích thước do request quyết định; `Flux` kiểm soát cách các hit được tiêu thụ trong ứng dụng. Backpressure không thay thế `size`, `Pageable`, `search_after` hoặc Point in Time.
+This does not mean the server waits for the consumer to request one hit at a time before executing the next search. A search response still has a size determined by the request; `Flux` controls how hits are consumed within the application. Backpressure does not replace `size`, `Pageable`, `search_after`, or Point in Time.
 
-Với một truy vấn lấy 10.000 document, đặt `size` nhỏ hơn và lấy nhiều trang nếu cần. Với export dài, cân nhắc Point in Time (PIT) kết hợp `search_after` để duyệt ổn định, đóng PIT khi hoàn tất. `ReactiveSearchOperations` có các phương thức reactive `openPointInTime` và `closePointInTime`; theo dõi PIT ID mới được trả về qua `ReactiveSearchHits.getPointInTimeId()` khi API sử dụng PIT.
+For a query fetching 10,000 documents, set a smaller `size` and fetch multiple pages if needed. For long exports, consider Point in Time (PIT) combined with `search_after` for stable traversal, closing the PIT upon completion. `ReactiveSearchOperations` offers reactive `openPointInTime` and `closePointInTime` methods; track the newly returned PIT ID via `ReactiveSearchHits.getPointInTimeId()` when using PIT APIs.
 
-### 8.3. Điều chỉnh demand trong pipeline
+### 8.3. Tuning demand in the pipeline
 
-Các operator như `limitRate`, `buffer`, `window`, `flatMap` và `concatMap` thay đổi cách demand được truyền upstream.
+Operators such as `limitRate`, `buffer`, `window`, `flatMap`, and `concatMap` alter how demand is propagated upstream.
 
 ```java
 return operations.search(query, Product.class, IndexCoordinates.of("products"))
@@ -526,13 +526,13 @@ return operations.search(query, Product.class, IndexCoordinates.of("products"))
     .map(SearchHit::getContent);
 ```
 
-`limitRate(32)` chia demand downstream thành các batch nhỏ hơn trên publisher. Nó hữu ích khi upstream có thể đáp ứng demand theo phần tử; nó không thay đổi `size` của request Elasticsearch đã gửi. Để giới hạn số hit mà search trả về, hãy cấu hình page size trong Query.
+`limitRate(32)` splits downstream demand into smaller batches on the publisher. It is useful when upstream can satisfy element-by-element demand; it does not alter the `size` of the already dispatched Elasticsearch request. To limit how many hits search returns, configure page size in the `Query`.
 
-Không dùng `onBackpressureBuffer()` không giới hạn như một giải pháp mặc định. Nếu producer nhanh hơn consumer, buffer không giới hạn có thể tăng heap cho đến khi ứng dụng gặp áp lực bộ nhớ. Nếu cần buffer, hãy đặt giới hạn và chính sách xử lý khi đầy.
+Do not use unbounded `onBackpressureBuffer()` as a default solution. If the producer is faster than the consumer, an unbounded buffer can grow the heap until the application hits memory pressure. If buffering is needed, set a bound and an overflow policy.
 
-## 9. Bulk indexing với Flux
+## 9. Bulk indexing with Flux
 
-Reactive document operations hỗ trợ lưu một `Mono<T>` hoặc một `Flux<T>`. Với luồng lớn, overload `save(Flux<T>, Class<?>, int bulkSize)` gom document thành batch và gửi Bulk API.
+Reactive document operations support saving a `Mono<T>` or a `Flux<T>`. For large streams, the `save(Flux<T>, Class<?>, int bulkSize)` overload batches documents and dispatches Bulk API requests.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -544,23 +544,23 @@ public Mono<Void> importProducts(Flux<Product> source) {
 }
 ```
 
-Ở ví dụ trên, `250` là số document mục tiêu trong một bulk batch. Implementation sử dụng cơ chế buffer theo kích thước và timeout tối đa khoảng 200 ms để batch không phải chờ vô hạn khi nguồn phát chậm. Chọn batch size theo kích thước document, giới hạn request, throughput và khả năng của cluster.
+In the example above, `250` is the target number of documents per bulk batch. The implementation uses size-based buffering with a maximum timeout of around 200 ms so batches do not wait indefinitely when the source emits slowly. Choose batch size based on document size, request limits, throughput, and cluster capacity.
 
-### 9.1. Bulk không phải một transaction
+### 9.1. Bulk is not a transaction
 
-Khi batch được chia thành nhiều request, Spring Data gửi các request lần lượt. Nếu một request thất bại toàn bộ, các batch tiếp theo không được gửi. Nếu một số document trong batch thất bại, lỗi item được thu thập và có thể được báo bằng `BulkFailureException` sau khi xử lý các batch.
+When batches are split across multiple requests, Spring Data sends requests sequentially. If a request fails entirely, subsequent batches are not sent. If some documents within a batch fail, item errors are collected and may be reported via `BulkFailureException` after processing batches.
 
-Những document đã được ghi thành công ở các batch trước không bị rollback khi một batch sau thất bại. Ngay trong một bulk request, từng item cũng có thể thành công hoặc thất bại độc lập. Vì vậy:
+Documents written successfully in earlier batches are not rolled back when a later batch fails. Even within a single bulk request, individual items can succeed or fail independently. Therefore:
 
-- Không xem một `Flux` hoàn tất lỗi là bằng chứng không có document nào được ghi.
-- Đọc thông tin lỗi từng item để xác định document nào cần xử lý lại.
-- Dùng ID xác định và thao tác idempotent khi có thể.
-- Lưu checkpoint hoặc trạng thái import để có thể tiếp tục từ phần chưa thành công.
-- Không retry toàn bộ nguồn nếu các thao tác ghi trước đó có side effect hoặc tạo ID mới.
+- Do not treat a `Flux` completing with an error as proof that no documents were written.
+- Inspect per-item error details to identify which documents require reprocessing.
+- Use deterministic IDs and idempotent operations wherever possible.
+- Save checkpoints or import state so processing can resume from unfinished items.
+- Never retry the entire source if earlier writes had side effects or generated new IDs.
 
-### 9.2. Nguồn dữ liệu có sẵn trong bộ nhớ
+### 9.2. In-memory data sources
 
-Nếu nguồn dữ liệu là một collection đã có sẵn, có thể chuyển nó thành `Flux` và vẫn dùng overload có `bulkSize`:
+If the data source is an existing collection, convert it to a `Flux` and still use the `bulkSize` overload:
 
 ```java
 import java.util.List;
@@ -577,11 +577,11 @@ public Mono<Void> importExisting(List<Product> products) {
 }
 ```
 
-`BulkOptions` cũng xuất hiện trong các API bulk khác của Spring Data, nhưng overload reactive `save(Flux<T>, Class<?>, int)` dùng tham số `bulkSize` để chia batch. Giới hạn theo số byte cần được cân nhắc riêng khi document có kích thước rất khác nhau. Theo dõi kích thước request và lỗi 413 hoặc 429 thay vì chỉ tăng số document trong mỗi batch.
+`BulkOptions` also appears in other Spring Data bulk APIs, whereas the reactive `save(Flux<T>, Class<?>, int)` overload uses the `bulkSize` parameter for batching. Byte-size limits should be considered separately when document sizes vary widely. Monitor request payload sizes and `413` or `429` errors instead of simply increasing document counts per batch.
 
-## 10. Timeout, retry và xử lý lỗi
+## 10. Timeouts, retries, and error handling
 
-Reactive publisher truyền lỗi qua signal `onError`. Dùng các operator để đặt chính sách lỗi ở đúng tầng.
+Reactive publishers propagate failures via the `onError` signal. Use operators to apply error policies at the right layer.
 
 ### 10.1. Timeout
 
@@ -590,11 +590,11 @@ return operations.get(id, Product.class)
     .timeout(Duration.ofSeconds(2));
 ```
 
-`timeout` phát lỗi khi publisher không phát kết quả trong thời gian cho phép. Khi timeout, Reactor hủy subscription upstream. Tuy nhiên, cancellation không bảo đảm Elasticsearch đã dừng xử lý request ở phía server. Request có thể đã tới cluster và tiếp tục chạy sau khi ứng dụng ngừng chờ.
+`timeout` emits an error if the publisher does not emit a result within the allowed duration. On timeout, Reactor cancels the upstream subscription. However, cancellation does not guarantee Elasticsearch has stopped processing the request on the server side. The request may have already reached the cluster and continue running after the application stops waiting.
 
-Timeout ở Reactor cũng khác với timeout của HTTP transport hoặc search timeout phía Elasticsearch. Hãy chọn deadline của API nghiệp vụ và cấu hình transport phù hợp; với truy vấn dài, nên cân nhắc task bất đồng bộ thay vì giữ HTTP request mở quá lâu.
+Reactor timeouts also differ from HTTP transport timeouts or Elasticsearch-side search timeouts. Choose business API deadlines and transport timeouts appropriately; for long-running queries, consider asynchronous tasks instead of keeping HTTP requests open too long.
 
-### 10.2. Retry có giới hạn và backoff
+### 10.2. Bounded retries with backoff
 
 ```java
 import java.time.Duration;
@@ -612,25 +612,25 @@ public Mono<Product> findWithRetry(String id) {
 }
 ```
 
-`Retry.backoff(2, ...)` cho phép tối đa hai lần retry sau lần gọi ban đầu. Backoff tăng dần và jitter giúp các instance không đồng loạt gửi lại request tại cùng thời điểm.
+`Retry.backoff(2, ...)` allows at most two retries after the initial attempt. Exponential backoff and jitter prevent instances from resending requests simultaneously at the exact same instant.
 
-Chỉ retry lỗi có khả năng tạm thời như lỗi kết nối, một số lỗi gateway hoặc HTTP 429. Không retry tự động lỗi mapping, query sai, xác thực 401/403, index không tồn tại hoặc lỗi nghiệp vụ. Phân loại exception theo status và nguyên nhân thực tế của client.
+Only retry likely transient errors such as connection failures, certain gateway errors, or HTTP 429. Never automatically retry mapping errors, invalid queries, `401`/`403` authentication/authorization failures, missing indices, or business errors. Classify exceptions by actual client status and root cause.
 
-### 10.3. Retry có thể chạy lại side effect
+### 10.3. Retries can re-execute side effects
 
-`retryWhen` resubscribe vào publisher nguồn. Nếu publisher chứa nhiều thao tác ghi, một lần retry có thể chạy lại toàn bộ chuỗi. Vì vậy:
+`retryWhen` resubscribes to the source publisher. If the publisher contains multiple write operations, a retry can re-run the entire chain. Therefore:
 
-- Search/Get thường dễ retry hơn thao tác ghi.
-- Index document với ID xác định và payload ổn định có thể idempotent ở trạng thái document.
-- Index bằng ID tự sinh có thể tạo document trùng.
-- Update tăng counter, append array hoặc gọi dịch vụ gửi thông báo có thể thực hiện side effect nhiều lần.
-- Bulk có thể đã ghi một số item trước khi phát lỗi; cần retry theo item hoặc batch có thể đối soát.
+- Search/Get operations are generally safer to retry than write operations.
+- Indexing a document with a deterministic ID and stable payload can be idempotent at document state level.
+- Indexing with an auto-generated ID can create duplicate documents.
+- Updates that increment counters, append to arrays, or trigger notifications can execute side effects multiple times.
+- Bulk operations may have written some items before failing; retry per item or per reconcilable batch.
 
-Đặt retry tại ranh giới thao tác nhỏ nhất có thể, dùng idempotency key hoặc versioning khi cần, và không retry lỗi không rõ trạng thái mà không có chiến lược đối soát.
+Place retries at the smallest possible operation boundary, use idempotency keys or versioning when necessary, and do not retry ambiguous-state failures without a reconciliation strategy.
 
-### 10.4. Fallback và chuyển đổi lỗi
+### 10.4. Fallbacks and error translation
 
-`onErrorResume` có thể chuyển một lỗi tạm thời thành dữ liệu cache hoặc lỗi domain rõ ràng:
+`onErrorResume` can turn a transient error into cached data or an explicit domain exception:
 
 ```java
 public Mono<ProductView> getProductView(String id) {
@@ -643,13 +643,13 @@ public Mono<ProductView> getProductView(String id) {
 }
 ```
 
-Fallback chỉ nên dùng nếu dữ liệu thay thế có ý nghĩa với nghiệp vụ. Nếu cache không có dữ liệu, lỗi nên được truyền tiếp. Không chuyển mọi exception thành `Mono.empty()` vì caller sẽ không phân biệt được không tìm thấy document với cluster đang lỗi.
+Use fallbacks only if the alternative data is meaningful to the business. If the cache has no data, propagate the error. Do not convert every exception into `Mono.empty()`, as the caller will be unable to distinguish a missing document from a failing cluster.
 
-## 11. Cancellation và vòng đời request
+## 11. Cancellation and request lifecycles
 
-Khi client HTTP đóng kết nối hoặc downstream không còn cần kết quả, framework có thể cancel subscription. Cancellation được truyền qua pipeline đến publisher upstream. Reactor khuyến nghị để framework quản lý subscription thay vì tạo subscription độc lập trong service.
+When an HTTP client closes the connection or downstream no longer needs results, the framework can cancel the subscription. Cancellation propagates up the pipeline to the upstream publisher. Reactor recommends letting the framework manage subscriptions rather than creating independent subscriptions inside services.
 
-Ví dụ lưu pipeline và trả kết quả:
+Example returning the pipeline directly:
 
 ```java
 public Mono<Product> update(Product product) {
@@ -659,25 +659,25 @@ public Mono<Product> update(Product product) {
 }
 ```
 
-`doOnCancel` chỉ ghi nhận cancellation. Nó không phải thao tác rollback. Nếu request ghi đã tới Elasticsearch, document có thể vẫn được ghi dù caller đã ngắt kết nối. Khi kết quả không chắc chắn, hãy dùng GET hoặc đối soát theo ID để xác định trạng thái trước khi replay.
+`doOnCancel` only observes cancellation. It is not a rollback operation. If a write request has already reached Elasticsearch, the document may still be written even though the caller disconnected. When the outcome is uncertain, perform a GET or reconcile by ID to determine state before replaying.
 
-Với tác vụ export hoặc import dài, đừng gắn toàn bộ công việc vào vòng đời của một HTTP connection nếu người dùng có thể rời trang hoặc gateway timeout. Hãy tạo job có ID, lưu trạng thái, chạy nền theo cơ chế quản lý task và cung cấp API theo dõi tiến độ.
+For long export or import jobs, do not tie the entire job to the lifecycle of a single HTTP connection where users might leave the page or gateways might time out. Create a job with an ID, persist state, run it in the background under a task manager, and expose a status-tracking API.
 
-## 12. Tránh blocking trong reactive pipeline
+## 12. Avoiding blocking inside reactive pipelines
 
-Các lời gọi dưới đây thường là dấu hiệu cần xem lại thiết kế:
+The calls below are usually signs the design needs review:
 
 ```java
-// Không nên: block trong controller hoặc service WebFlux.
+// Avoid: blocking inside a WebFlux controller or service.
 Product product = operations.get(id, Product.class).block();
 
-// Không nên: tạo subscription tách khỏi request hiện tại.
+// Avoid: creating a subscription detached from the current request.
 operations.save(product).subscribe();
 ```
 
-`block()` giữ thread cho đến khi có kết quả. Gọi nó trên event loop có thể làm các request khác bị chậm. `subscribe()` bên trong service khiến service không còn trả lỗi hoặc cancellation của thao tác đó cho caller.
+`block()` holds a thread until a result arrives. Calling it on the event loop can slow down other requests. Calling `subscribe()` inside a service prevents the service from propagating errors or cancellation from that operation back to the caller.
 
-Hãy trả publisher:
+Return the publisher instead:
 
 ```java
 public Mono<Product> load(String id) {
@@ -685,7 +685,7 @@ public Mono<Product> load(String id) {
 }
 ```
 
-Nếu phải gọi một thư viện blocking không thể thay thế, cô lập nó trên bounded elastic scheduler:
+If calling an irreplaceable blocking library is unavoidable, isolate it on a bounded elastic scheduler:
 
 ```java
 public Mono<LegacyResult> callLegacyClient(String key) {
@@ -694,28 +694,28 @@ public Mono<LegacyResult> callLegacyClient(String key) {
 }
 ```
 
-Cách này chỉ chuyển blocking call sang worker thread phù hợp; nó không biến thư viện blocking thành non-blocking I/O. Giới hạn concurrency và thời gian chờ của phần legacy vẫn cần được kiểm soát.
+This only shifts the blocking call onto an appropriate worker thread; it does not convert a blocking library into non-blocking I/O. Concurrency and timeouts of the legacy component must still be controlled.
 
-## 13. Giới hạn về transaction và tính nhất quán
+## 13. Transaction and consistency limitations
 
-Reactive composition không tự tạo transaction. Elasticsearch bảo đảm thao tác ghi ở cấp document theo API tương ứng, nhưng Bulk API không cung cấp ACID transaction cho toàn bộ batch hoặc nhiều batch. Một luồng `Flux` gồm nhiều lần `save` cũng không trở thành một transaction chỉ vì các publisher được nối với nhau.
+Reactive composition does not create transactions. Elasticsearch guarantees write operations at the single-document level per API semantics, but the Bulk API does not provide ACID transactions across an entire batch or multiple batches. A `Flux` stream of multiple `save` calls does not become a transaction just because publishers are chained together.
 
-Nếu ứng dụng dùng relational database làm source of truth và Elasticsearch làm search projection, không thể giả định một `@Transactional` thông thường sẽ commit hoặc rollback đồng thời cả hai hệ thống.
+If an application uses a relational database as its source of truth and Elasticsearch as a search projection, you cannot assume a standard `@Transactional` will commit or roll back both systems simultaneously.
 
-Một mô hình phù hợp là transactional outbox:
+A suitable pattern is the transactional outbox:
 
-1. Ghi dữ liệu nghiệp vụ và outbox event trong cùng transaction của database nguồn.
-2. Worker đọc event và chuyển thành document Elasticsearch.
-3. Dùng document ID hoặc event ID ổn định để xử lý lặp an toàn.
-4. Ghi nhận checkpoint và trạng thái thành công/thất bại.
-5. Retry lỗi tạm thời có giới hạn; chuyển event không thể xử lý sang dead-letter hoặc hàng đợi điều tra.
-6. Có quy trình rebuild projection từ source of truth khi cần.
+1. Write business data and the outbox event within the same transaction of the source database.
+2. A worker reads events and transforms them into Elasticsearch documents.
+3. Use a stable document ID or event ID so repeated processing is safe.
+4. Record checkpoints and success/failure status.
+5. Retry transient errors with bounds; move unprocessable events to a dead-letter or investigation queue.
+6. Maintain a procedure to rebuild the projection from the source of truth when needed.
 
-Nếu cần nhiều document được cập nhật như một nghiệp vụ logic, thiết kế version, idempotency, event ordering và bước bù trừ. Đừng dựa vào việc hủy subscription để hoàn tác những document đã được Elasticsearch ghi thành công.
+When multiple documents must be updated as a logical unit, design versioning, idempotency, event ordering, and compensating steps. Never rely on subscription cancellation to undo documents already written by Elasticsearch.
 
-## 14. Kiểm thử reactive operations
+## 14. Testing reactive operations
 
-`StepVerifier` trong `reactor-test` cho phép kiểm tra signal của `Mono` và `Flux` mà không cần gọi `block()` trong test logic.
+`StepVerifier` in `reactor-test` lets you verify `Mono` and `Flux` signals without calling `block()` inside test logic.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -748,9 +748,9 @@ class ProductServiceTest {
 }
 ```
 
-`createServiceWithTestClient()` đại diện cho fixture của test. Với integration test, dùng Elasticsearch Testcontainers hoặc môi trường Elasticsearch kiểm thử có phiên bản tương thích. Không chỉ mock `ReactiveElasticsearchOperations` rồi kết luận mapping, analyzer, nested query và bulk semantics đã đúng.
+`createServiceWithTestClient()` represents a test fixture. For integration tests, use Elasticsearch Testcontainers or a test Elasticsearch environment at a compatible version. Do not just mock `ReactiveElasticsearchOperations` and conclude mappings, analyzers, nested queries, and bulk semantics are correct.
 
-### 14.1. Kiểm tra lỗi và cancellation
+### 14.1. Testing errors and cancellation
 
 ```java
 StepVerifier.create(service.findById("bad-request"))
@@ -764,138 +764,138 @@ StepVerifier.create(service.streamProducts())
     .verify();
 ```
 
-Kiểm thử cancellation giúp xác nhận pipeline phản ứng đúng khi downstream không còn nhu cầu. Với thao tác ghi, vẫn phải kiểm tra trạng thái document ở Elasticsearch vì cancel không chứng minh server chưa commit.
+Cancellation testing confirms the pipeline responds properly when downstream no longer has demand. For write operations, still verify document state in Elasticsearch because cancellation does not prove the server has not committed.
 
-### 14.2. Kiểm tra bulk import
+### 14.2. Testing bulk imports
 
-Trong integration test, tạo batch có một document vi phạm mapping và các document hợp lệ. Xác minh:
+In integration tests, build a batch containing one mapping-invalid document alongside valid documents. Verify:
 
-- Document hợp lệ có thể đã được index dù batch phát lỗi.
-- Exception chứa thông tin lỗi item.
-- Retry chỉ áp dụng cho lỗi có thể retry.
-- ID ổn định giúp tránh nhân đôi khi import lại.
-- Batch kế tiếp có được gửi hay không theo chính sách và loại lỗi.
+- Valid documents may still be indexed even though the batch emits an error.
+- The exception contains item-level error details.
+- Retries apply only to retryable errors.
+- Deterministic IDs prevent duplication on re-import.
+- Whether subsequent batches are sent aligns with policy and error type.
 
-Không chỉ assert rằng `StepVerifier` nhận `onError`; hãy kiểm tra trạng thái dữ liệu thực tế sau lỗi.
+Do not merely assert that `StepVerifier` receives `onError`; inspect actual data state after the error.
 
-## 15. Quan sát và vận hành
+## 15. Observability and operations
 
-Spring Data Elasticsearch tích hợp Observation để ghi nhận thời gian thao tác và tạo trace/metric. Với reactive template, observation bắt đầu khi subscription chạy và kết thúc khi publisher complete, error hoặc cancel.
+Spring Data Elasticsearch integrates Observation to record operation durations and emit traces/metrics. With the reactive template, observation starts when the subscription runs and ends when the publisher completes, errors, or cancels.
 
-Theo dõi ít nhất các chỉ số sau:
+Monitor at least the following metrics:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
-| Latency | p50, p95, p99 theo operation; timeout count |
-| Throughput | Số search/save/delete request mỗi giây |
-| Reactive pipeline | Số subscription đang chạy, cancellation, error signal |
-| Backpressure | Demand, buffer size, số phần tử bị drop hoặc overflow nếu dùng operator tương ứng |
-| Bulk | Batch size, byte size, thời gian mỗi batch, item failure count |
-| Elasticsearch | HTTP 429, shard failure, search timeout, indexing rejection, cluster health |
-| Application | Event-loop lag, heap, GC, bounded-elastic queue, connection pool pending |
+| Latency | p50, p95, p99 per operation; timeout count |
+| Throughput | Search/save/delete requests per second |
+| Reactive pipeline | Active subscriptions, cancellations, error signals |
+| Backpressure | Demand, buffer size, dropped or overflowed elements if using corresponding operators |
+| Bulk | Batch size, byte size, duration per batch, item failure count |
+| Elasticsearch | HTTP 429, shard failures, search timeouts, indexing rejections, cluster health |
+| Application | Event-loop lag, heap, GC, bounded-elastic queue, pending connection pool |
 
-`ReactiveElasticsearchTemplate` hỗ trợ observation convention. Mặc định, tên index được ghi ở high-cardinality trace key thay vì metric tag để tránh tạo quá nhiều time series khi ứng dụng có nhiều index hoặc index luân phiên. Có thể tùy chỉnh convention nếu tập index có số lượng nhỏ và cố định.
+`ReactiveElasticsearchTemplate` supports observation conventions. By default, index names are recorded on high-cardinality trace keys rather than metric tags to avoid creating excessive time series when an application has many indices or rotating indices. You can customize the convention if the index set is small and fixed.
 
-Không bật log toàn bộ request/response ở mức TRACE lâu dài trong production. Query và document có thể chứa dữ liệu nhạy cảm; bật logging có chọn lọc trong thời gian điều tra và làm sạch dữ liệu trước khi lưu.
+Do not leave full request/response TRACE logging enabled long-term in production. Queries and documents may contain sensitive data; enable logging selectively during investigations and sanitize data before storing.
 
-## 16. Những giới hạn thường gặp của reactive stack
+## 16. Common limitations of the reactive stack
 
-| Giới hạn | Hệ quả | Cách xử lý |
+| Limitation | Consequence | Resolution |
 |---|---|---|
-| `Flux` không tự giới hạn search page | Một response lớn vẫn có thể chiếm bộ nhớ | Đặt page size; dùng PIT và `search_after` cho export lớn |
-| Backpressure không điều khiển trực tiếp số shard hoặc query cost | Elasticsearch vẫn phải xử lý request đã nhận | Giới hạn concurrency, page size, timeout và query complexity |
-| `subscribe()` tạo luồng xử lý độc lập | Caller không kiểm soát được lỗi/cancel | Trả `Mono`/`Flux` cho framework hoặc caller |
-| `block()` giữ thread | Có thể làm nghẽn event loop | Giữ pipeline reactive; cô lập thư viện blocking bằng bounded elastic khi bắt buộc |
-| `flatMap` chạy song song | Thứ tự kết quả có thể thay đổi và tải tăng | Đặt concurrency; dùng `concatMap` nếu cần thứ tự |
-| Buffer không giới hạn | Heap tăng khi consumer chậm | Dùng buffer có giới hạn và chính sách overflow |
-| Bulk chia thành nhiều request | Có thể có partial success, không rollback | Đối soát từng item, ID ổn định, checkpoint và retry có chọn lọc |
-| Cancellation không bảo đảm server dừng ngay | Kết quả ghi có thể không rõ | Kiểm tra trạng thái theo ID và dùng idempotency |
-| Reactive không tạo transaction đa document | Một phần dữ liệu có thể đã commit | Dùng outbox, versioning, compensation và rebuild |
-| Trộn API đồng bộ và reactive | Blocking call làm giảm lợi ích của WebFlux | Chọn một mô hình rõ ràng hoặc tạo boundary cô lập |
+| `Flux` does not automatically bound search pages | A single large response can still consume memory | Set page size; use PIT and `search_after` for large exports |
+| Backpressure does not directly control shard count or query cost | Elasticsearch still has to process received requests | Bound concurrency, page size, timeouts, and query complexity |
+| `subscribe()` spawns an independent execution flow | Caller loses control over errors/cancellation | Return `Mono`/`Flux` to the framework or caller |
+| `block()` holds a thread | Can stall the event loop | Keep pipelines reactive; isolate blocking libraries on bounded elastic when unavoidable |
+| `flatMap` runs concurrently | Result ordering can shift and load increases | Bound concurrency; use `concatMap` if order is required |
+| Unbounded buffers | Heap grows when consumer is slow | Use bounded buffers with overflow policies |
+| Bulk splits into multiple requests | Partial success possible, no rollback | Reconcile per item, stable IDs, checkpoints, and selective retries |
+| Cancellation does not guarantee immediate server stop | Write outcome may be ambiguous | Check state by ID and use idempotency |
+| Reactive does not create multi-document transactions | Partial data may already be committed | Use outbox, versioning, compensation, and rebuilds |
+| Mixing synchronous and reactive APIs | Blocking calls erode WebFlux benefits | Pick one clear model or establish an isolation boundary |
 
-## 17. Khi nào nên dùng reactive và khi nào nên dùng imperative?
+## 17. When to use reactive vs imperative?
 
-| Tình huống | Lựa chọn gợi ý | Lý do |
+| Scenario | Recommended choice | Reason |
 |---|---|---|
-| Ứng dụng WebFlux gọi nhiều dịch vụ I/O bất đồng bộ | Reactive | Có thể giữ pipeline non-blocking xuyên suốt |
-| API cần stream kết quả có giới hạn cho caller | Reactive | `Flux` phối hợp tốt với WebFlux và cancellation |
-| Batch import từ nguồn phát dữ liệu theo luồng | Reactive | Có thể batch và giới hạn concurrency theo demand |
-| Ứng dụng Spring MVC đồng bộ, tải vừa phải | Imperative có thể phù hợp | Reactive không tự làm nghiệp vụ nhanh hơn |
-| Xử lý CPU-bound nặng | Tùy mô hình | Reactive không tăng năng lực CPU; cần giới hạn worker và đo tải |
-| Thư viện phụ thuộc JDBC hoặc client blocking | Imperative hoặc boundary riêng | Tránh blocking event loop |
-| Công việc quản trị index chạy theo lịch | Cả hai | Chọn theo stack hiện có và nhu cầu orchestration |
+| WebFlux application calling multiple async I/O services | Reactive | Keeps pipeline non-blocking end-to-end |
+| API needing to stream bounded results to callers | Reactive | `Flux` integrates well with WebFlux and cancellation |
+| Batch import from a streaming data source | Reactive | Can batch and bound concurrency by demand |
+| Synchronous Spring MVC app under moderate load | Imperative may fit better | Reactive does not inherently speed up business logic |
+| Heavy CPU-bound processing | Depends on model | Reactive does not increase CPU capacity; must bound workers and measure load |
+| Libraries depending on JDBC or blocking clients | Imperative or isolated boundary | Avoids blocking the event loop |
+| Scheduled index administration jobs | Either | Choose based on existing stack and orchestration needs |
 
-Không chuyển toàn bộ ứng dụng sang reactive chỉ để gọi một API Elasticsearch. Lợi ích xuất hiện khi nhiều thành phần có thể phối hợp non-blocking và nhóm hiểu cách vận hành Reactor.
+Do not convert an entire application to reactive merely to call one Elasticsearch API. Benefits emerge when multiple components coordinate non-blocking I/O and the team understands how to operate Reactor.
 
-## 18. Quy trình thiết kế một luồng reactive an toàn
+## 18. Workflow for designing a safe reactive flow
 
-Khi triển khai endpoint tìm kiếm hoặc import, có thể đi theo các bước:
+When implementing a search or import endpoint, follow these steps:
 
-1. Xác định hợp đồng: `Mono` cho kết quả đơn, `Flux` cho nhiều phần tử; xác định rõ empty, error và cancellation.
-2. Xác minh phiên bản Spring Data Elasticsearch, Spring Framework và Elasticsearch server tương thích.
-3. Cấu hình `ReactiveElasticsearchConfiguration`, TLS, credential và timeout.
-4. Dùng `ReactiveElasticsearchOperations` hoặc reactive repository cho truy cập dữ liệu.
-5. Chọn `CriteriaQuery` cho tiêu chí đơn giản, `NativeQuery` cho Query DSL phức tạp.
-6. Đặt `size` và cơ chế phân trang cho search; không trông chờ backpressure tự giảm kích thước response.
-7. Giới hạn `flatMap` concurrency, buffer và bulk size.
-8. Đặt timeout, phân loại lỗi và retry có giới hạn; chỉ retry thao tác an toàn.
-9. Đảm bảo tenant/security filter được thêm từ server-side context.
-10. Kiểm thử `Mono`, `Flux`, lỗi, cancellation, bulk partial success và mapping với Elasticsearch thật.
-11. Quan sát latency, event-loop lag, connection pool, batch failure và cluster rejection.
+1. Define the contract: `Mono` for single results, `Flux` for multiple elements; clearly define empty, error, and cancellation behavior.
+2. Verify Spring Data Elasticsearch, Spring Framework, and Elasticsearch server versions are compatible.
+3. Configure `ReactiveElasticsearchConfiguration`, TLS, credentials, and timeouts.
+4. Use `ReactiveElasticsearchOperations` or reactive repositories for data access.
+5. Choose `CriteriaQuery` for simple criteria, `NativeQuery` for complex Query DSL.
+6. Set `size` and pagination mechanisms for searches; do not rely on backpressure to shrink response sizes.
+7. Bound `flatMap` concurrency, buffers, and bulk sizes.
+8. Set timeouts, classify errors, and apply bounded retries; only retry safe operations.
+9. Ensure tenant/security filters are injected from server-side context.
+10. Test `Mono`, `Flux`, errors, cancellation, bulk partial success, and mappings against real Elasticsearch.
+11. Monitor latency, event-loop lag, connection pools, batch failures, and cluster rejections.
 
-## 19. Bài thực hành
+## 19. Hands-on exercise
 
-Một dịch vụ catalog dùng Spring WebFlux để tìm kiếm sản phẩm trên Elasticsearch. API cần tìm theo danh mục, trạng thái active và khoảng giá. Một luồng import nhận sản phẩm từ message source và ghi vào index theo batch.
+A catalog service uses Spring WebFlux to search products on Elasticsearch. The API needs to search by category, active status, and price range. An import stream receives products from a message source and writes them into the index in batches.
 
-Hãy thực hiện các nhiệm vụ sau:
+Complete the following tasks:
 
-1. Tạo `Product` entity với `@Document` và các field được map đúng kiểu.
-2. Cấu hình `ReactiveElasticsearchConfiguration` với HTTPS, credential từ môi trường và timeout phù hợp.
-3. Tạo `ReactiveProductRepository` với finder method trả `Flux<Product>` và `Mono<Product>`.
-4. Tạo service dùng `ReactiveElasticsearchOperations` để save, get, delete và count.
-5. Dùng `CriteriaQuery` tìm sản phẩm active theo category và khoảng giá.
-6. Dùng `searchForHits()` để đọc total hits, execution duration và các `SearchHit`.
-7. Tạo WebFlux controller trả `Mono`/`Flux` trực tiếp; không gọi `subscribe()` trong controller.
-8. Dùng `flatMap` với concurrency giới hạn để làm giàu kết quả từ dịch vụ giá; dùng `concatMap` cho một chuỗi cần giữ thứ tự.
-9. Import 10.000 sản phẩm bằng `save(Flux<Product>, Product.class, bulkSize)`; thử các batch size khác nhau.
-10. Tạo một document lỗi mapping giữa các document hợp lệ và kiểm tra partial success của bulk.
-11. Đặt timeout và retry có backoff cho lỗi 429 hoặc lỗi mạng tạm thời; xác minh lỗi mapping và authorization không bị retry.
-12. Hủy subscription giữa lúc đọc kết quả và quan sát cancellation; kiểm tra request đã gửi tới Elasticsearch có tiếp tục xử lý hay không.
-13. Dùng `StepVerifier` kiểm tra kết quả, empty, error và cancellation.
-14. Tạo dashboard theo dõi p95 latency, event-loop lag, concurrency, bulk failure, retry và cluster rejection.
-15. So sánh cùng workload với imperative `ElasticsearchOperations` và giải thích khi nào reactive đem lại lợi ích rõ rệt.
+1. Create a `Product` entity with `@Document` and fields mapped with the right types.
+2. Configure `ReactiveElasticsearchConfiguration` with HTTPS, credentials from environment variables, and appropriate timeouts.
+3. Create `ReactiveProductRepository` with finder methods returning `Flux<Product>` and `Mono<Product>`.
+4. Create a service using `ReactiveElasticsearchOperations` to save, get, delete, and count.
+5. Use `CriteriaQuery` to find active products by category and price range.
+6. Use `searchForHits()` to read total hits, execution duration, and `SearchHit` items.
+7. Create a WebFlux controller returning `Mono`/`Flux` directly; do not call `subscribe()` in the controller.
+8. Use `flatMap` with bounded concurrency to enrich results from a pricing service; use `concatMap` for a sequence requiring order preservation.
+9. Import 10,000 products using `save(Flux<Product>, Product.class, bulkSize)`; experiment with different batch sizes.
+10. Inject one mapping-invalid document among valid documents and inspect bulk partial success.
+11. Configure timeouts and backoff retries for HTTP 429 or transient network errors; verify mapping and authorization errors are not retried.
+12. Cancel a subscription mid-stream while reading results and observe cancellation; check whether a request already sent to Elasticsearch continues processing.
+13. Use `StepVerifier` to verify results, empty states, errors, and cancellation.
+14. Build a dashboard tracking p95 latency, event-loop lag, concurrency, bulk failures, retries, and cluster rejections.
+15. Compare the same workload with imperative `ElasticsearchOperations` and explain when reactive brings clear benefits.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. `Mono<T>` khác `Flux<T>` như thế nào?
-2. Vai trò của `ReactiveElasticsearchClient` và `ReactiveElasticsearchOperations` khác nhau ở đâu?
-3. Vì sao Spring Data khuyến nghị dùng operations abstraction cho phần lớn tác vụ?
-4. Vì sao `subscribe()` trong service thường là anti-pattern?
-5. Backpressure truyền demand từ subscriber về upstream như thế nào?
-6. Vì sao `subscribe()` và `block()` có thể tạo demand không giới hạn?
-7. `limitRate()` có thay đổi `size` của Elasticsearch Search API không?
-8. `ReactiveSearchHits` cung cấp những metadata nào ngoài các document?
-9. Vì sao `Flux<SearchHit<T>>` không có nghĩa Elasticsearch trả một luồng document vô hạn?
-10. Bulk `save(Flux<T>, ..., bulkSize)` chia batch như thế nào?
-11. Tại sao lỗi bulk không có nghĩa mọi document đều chưa được ghi?
-12. Cancellation khác rollback ở điểm nào?
-13. Vì sao retry một pipeline có side effect có thể gây ghi trùng?
-14. Khi nào dùng `concatMap` thay cho `flatMap`?
-15. Vì sao reactive không tự tạo transaction nhiều document?
-16. Khi nào nên dùng PIT và `search_after` thay vì tăng page size?
-17. Làm thế nào kiểm thử reactive publisher mà không cần `block()`?
-18. Khi nào nên giữ imperative stack thay vì chuyển sang reactive?
+1. How does `Mono<T>` differ from `Flux<T>`?
+2. How do the roles of `ReactiveElasticsearchClient` and `ReactiveElasticsearchOperations` differ?
+3. Why does Spring Data recommend the operations abstraction for most tasks?
+4. Why is `subscribe()` inside a service usually an anti-pattern?
+5. How does backpressure propagate demand from subscriber to upstream?
+6. Why can `subscribe()` and `block()` generate unbounded demand?
+7. Does `limitRate()` change the `size` of the Elasticsearch Search API?
+8. What metadata does `ReactiveSearchHits` provide beyond documents?
+9. Why does `Flux<SearchHit<T>>` not mean Elasticsearch returns an infinite stream of documents?
+10. How does bulk `save(Flux<T>, ..., bulkSize)` split batches?
+11. Why does a bulk error not mean zero documents were written?
+12. How does cancellation differ from rollback?
+13. Why can retrying a pipeline with side effects cause duplicate writes?
+14. When should `concatMap` be used instead of `flatMap`?
+15. Why does reactive not automatically create multi-document transactions?
+16. When should PIT and `search_after` be used instead of increasing page size?
+17. How do you test reactive publishers without calling `block()`?
+18. When should you keep an imperative stack instead of switching to reactive?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Spring Data Elasticsearch — Reactive Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/reactive-template.html) — API reactive template và cách sử dụng operations.
-- [Spring Data Elasticsearch — Reactive Repositories](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/repositories/reactive-elasticsearch-repositories.html) — `ReactiveCrudRepository`, `Flux`, `Mono`, finder method và cấu hình repository.
-- [Spring Data Elasticsearch — Client Configuration](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/clients.html) — `ReactiveElasticsearchConfiguration`, `ReactiveElasticsearchClient`, `Rest5Client` và timeout.
-- [Spring Data Elasticsearch — Version Compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html) — ma trận Spring Data, Elasticsearch và Spring Framework.
-- [Spring Data Elasticsearch — Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html) — query types, `CriteriaQuery`, `NativeQuery`, bulk và search result types.
-- [ReactiveDocumentOperations API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/ReactiveDocumentOperations.html) — chữ ký `save`, `saveAll`, bulk và các thao tác document.
-- [ReactiveSearchOperations API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/ReactiveSearchOperations.html) — search, searchForHits, PIT, count và aggregation.
-- [ReactiveSearchHits API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/ReactiveSearchHits.html) — metadata và `Flux<SearchHit<T>>`.
-- [ReactiveElasticsearchClient API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/client/elc/ReactiveElasticsearchClient.html) — các thao tác client cấp thấp trả về `Mono`.
-- [Project Reactor Reference Guide — Subscribe and Backpressure](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html) — subscription, cancellation, demand, `BaseSubscriber`, `limitRate` và backpressure.
-- [Project Reactor Reference Guide — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html) — `onErrorResume`, retry và cách xử lý lỗi trong pipeline.
+- [Spring Data Elasticsearch — Reactive Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/reactive-template.html) — reactive template API and using operations.
+- [Spring Data Elasticsearch — Reactive Repositories](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/repositories/reactive-elasticsearch-repositories.html) — `ReactiveCrudRepository`, `Flux`, `Mono`, finder methods, and repository configuration.
+- [Spring Data Elasticsearch — Client Configuration](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/clients.html) — `ReactiveElasticsearchConfiguration`, `ReactiveElasticsearchClient`, `Rest5Client`, and timeouts.
+- [Spring Data Elasticsearch — Version Compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html) — Spring Data, Elasticsearch, and Spring Framework matrix.
+- [Spring Data Elasticsearch — Elasticsearch Operations](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html) — query types, `CriteriaQuery`, `NativeQuery`, bulk, and search result types.
+- [ReactiveDocumentOperations API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/ReactiveDocumentOperations.html) — `save`, `saveAll`, bulk signatures, and document operations.
+- [ReactiveSearchOperations API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/ReactiveSearchOperations.html) — search, `searchForHits`, PIT, count, and aggregations.
+- [ReactiveSearchHits API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/ReactiveSearchHits.html) — metadata and `Flux<SearchHit<T>>`.
+- [ReactiveElasticsearchClient API](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/client/elc/ReactiveElasticsearchClient.html) — low-level client operations returning `Mono`.
+- [Project Reactor Reference Guide — Subscribe and Backpressure](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html) — subscription, cancellation, demand, `BaseSubscriber`, `limitRate`, and backpressure.
+- [Project Reactor Reference Guide — Error Handling](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html) — `onErrorResume`, retry, and handling errors in pipelines.

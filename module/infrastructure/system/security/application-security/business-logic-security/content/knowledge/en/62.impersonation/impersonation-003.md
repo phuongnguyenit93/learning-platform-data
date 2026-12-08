@@ -1,84 +1,84 @@
-# Impersonation consent — Sự chấp thuận khi truy cập dưới danh nghĩa người dùng
+# Impersonation consent — Consent when accessing on a user's behalf
 
-## 1. Quyền hỗ trợ không mặc nhiên là quyền trở thành khách hàng
+## 1. Support permissions do not automatically grant the right to become the customer
 
-Nhân viên hỗ trợ S cần kiểm tra vì sao người dùng U không xem được một hóa đơn. Hệ thống có tính năng “xem dưới danh nghĩa U”. Nếu S chỉ cần nhập user ID rồi hệ thống cấp toàn bộ quyền của U, một công cụ hỗ trợ có thể trở thành đường đọc dữ liệu ngoài phạm vi, thay đổi tài khoản hoặc thực hiện giao dịch mà U không hề biết.
+Support agent S needs to check why user U cannot view an invoice. The system has a "view as U" feature. If S only has to enter a user ID and the system grants all of U's permissions, a support tool can become an avenue for out-of-scope data reading, modifying accounts, or executing transactions without U's knowledge.
 
-**Impersonation consent** là sự chấp thuận cụ thể cho một chủ thể thực hiện một nhóm thao tác dưới ngữ cảnh của người dùng khác, trong phạm vi và thời gian đã xác định. Trong thiết kế an toàn, đây là một đối tượng nghiệp vụ có vòng đời và bằng chứng, không chỉ là một ô `consent=true` trong request.
+**Impersonation consent** is explicit consent allowing a principal to perform a set of actions under another user's context, within a defined scope and timeframe. In a secure design, this is a business object with a lifecycle and evidence, not merely a `consent=true` flag in a request.
 
-Ví dụ xuyên suốt bài học: U đồng ý để S xem một hóa đơn phục vụ phiếu hỗ trợ T. Phiên chỉ được đọc dữ liệu đã che thông tin nhạy cảm, không xuất hàng loạt, không sửa hồ sơ và không thanh toán. Chấp thuận có thời hạn, chỉ cho tạo một phiên, và U có thể thu hồi trước hạn.
+Running example throughout this lesson: U consents for S to view one invoice for support ticket T. The session may only read data with sensitive information masked, with no bulk exports, no profile edits, and no payments. Consent has an expiration, permits creating only a single session, and can be revoked by U before expiration.
 
-Mục tiêu là bảo vệ các bất biến: đúng người chấp thuận, đúng người hỗ trợ, đúng đối tượng, đúng hành động và đúng thời điểm. Các kiểm soát cần được nối với quyền theo đối tượng, state machine, giao dịch nguyên tử, idempotency và kiểm thử hành vi lạm dụng logic.
+The goal is to protect core invariants: the right approver, the right support agent, the right object, the right actions, and the right time window. Controls must connect with object-level authorization, state machines, atomic transactions, idempotency, and testing for logic abuse.
 
-## 2. Tách actor, subject và người có quyền chấp thuận
+## 2. Separating actor, subject, and authorized consent approver
 
-### 2.1. Actor không được biến mất khỏi ngữ cảnh bảo mật
+### 2.1. The actor must not disappear from the security context
 
-| Khái niệm | Trong ví dụ | Ý nghĩa |
+| Concept | In the example | Meaning |
 | --- | --- | --- |
-| Actor | Nhân viên S | Chủ thể thực sự đăng nhập và thao tác |
-| Subject | Người dùng U | Người có ngữ cảnh dữ liệu được dùng để hỗ trợ |
-| Consent approver | U hoặc người được phép phê duyệt theo chính sách | Chủ thể có quyền chấp thuận phạm vi được yêu cầu |
-| Tenant | Tổ chức chứa hóa đơn | Ranh giới dữ liệu và chính sách |
-| Impersonation session | Phiên I1 | Ngữ cảnh hỗ trợ có phạm vi và vòng đời riêng |
+| Actor | Support agent S | The principal actually logged in and operating |
+| Subject | User U | The user whose data context is used for support |
+| Consent approver | U or an approver authorized by policy | The principal authorized to approve the requested scope |
+| Tenant | Organization containing the invoice | Data and policy boundary |
+| Impersonation session | Session I1 | Support context with its own scope and lifecycle |
 
-Server phải giữ cả actor lẫn subject. Nếu chỉ thay `currentUserId` từ S thành U, các lớp phía sau có thể tưởng U đang tự thao tác, bỏ qua giới hạn hỗ trợ hoặc ghi audit sai người thực hiện.
+The server must retain both actor and subject. Simply replacing `currentUserId` from S to U may cause downstream layers to think U is acting directly, bypass support restrictions, or log the wrong actor in the audit trail.
 
-Sự chấp thuận không phải việc U đưa mật khẩu, mã MFA hay refresh token cho S. S phải dùng danh tính riêng và một phiên hỗ trợ riêng được hệ thống cấp. Không cần và không nên sao chép phiên đăng nhập thông thường của U để làm tính năng này.
+Consent is not U handing over their password, MFA codes, or refresh token to S. S must use their own identity and a dedicated support session issued by the system. Copying U's ordinary login session is neither necessary nor safe for building this feature.
 
-### 2.2. Ai được chấp thuận là một quy tắc theo đối tượng
+### 2.2. Who may grant consent is an object-level rule
 
-Với dữ liệu cá nhân của U, hệ thống có thể yêu cầu chính U xác nhận. Với dữ liệu của tổ chức, có thể cần người quản trị tenant đủ thẩm quyền hoặc thêm một bước phê duyệt. Chính sách phải nêu rõ người chấp thuận đang cho phép truy cập dưới danh nghĩa ai và vào dữ liệu nào.
+For U's personal data, the system may require U's own confirmation. For organizational data, a tenant administrator with sufficient authority or an additional approval step may be needed. Policy must state clearly under whose context the approver is granting access and to which data.
 
-Một quản trị viên có quyền hỗ trợ người dùng không mặc nhiên được chấp thuận mọi quyền của mọi thành viên. U cũng không thể cho S quyền vào dữ liệu mà bản thân U không được phép dùng. Sự chấp thuận không mở rộng quyền vượt ranh giới tenant hay vô hiệu hóa một lệnh cấm của tổ chức.
+An administrator authorized to support users cannot automatically approve every permission of every member. U also cannot grant S access to data that U themselves is not permitted to use. Consent never expands permissions across tenant boundaries or overrides an organizational ban.
 
-Nếu người chấp thuận khác subject, phải lưu cả hai danh tính và căn cứ thẩm quyền. Không ghi “U đã đồng ý” khi thực tế một quản trị viên khác quyết định theo chính sách của tổ chức.
+If the approver differs from the subject, both identities and the authority basis must be stored. Never record "U agreed" when in reality another administrator made the decision under organizational policy.
 
-### 2.3. Tách quyền trực tiếp và quyền hỗ trợ
+### 2.3. Separating direct permissions and support permissions
 
-S có thể có quyền quản trị trực tiếp khác, nhưng khi đang trong I1, các thao tác của I1 phải tuân thủ giới hạn hỗ trợ. Không hợp nhất quyền quản trị của S với quyền của U rồi chọn quyền rộng hơn ở từng endpoint.
+S may hold other direct administrative permissions, but while operating inside I1, I1's operations must obey support restrictions. Never merge S's admin permissions with U's permissions and pick the broader set at each endpoint.
 
-Nếu có thao tác quản trị độc lập, nó cần đường quyền và audit riêng. Không được gọi thao tác quản trị là hành động của U hoặc dùng nhãn hỗ trợ để che căn cứ quyền thực sự.
+If an independent administrative operation is required, it needs its own permission path and audit entry. Never label an admin action as U's action or use a support tag to mask the true authorization basis.
 
-## 3. Một sự chấp thuận có ý nghĩa phải chốt điều gì?
+## 3. What must meaningful consent lock down?
 
-### 3.1. Nội dung cần được người chấp thuận hiểu và kiểm chứng
+### 3.1. Content the approver needs to understand and verify
 
-Một màn hình chấp thuận nên cho thấy tối thiểu:
+A consent screen should show at minimum:
 
-- Ai sẽ truy cập: danh tính nhân viên hoặc chủ thể hỗ trợ được hệ thống xác minh.
-- Truy cập dưới ngữ cảnh của ai và trong tenant nào.
-- Mục đích hoặc phiếu hỗ trợ liên quan.
-- Được xem hoặc thao tác trên đối tượng nào, với nhóm hành động nào.
-- Dữ liệu nào vẫn bị che và những thao tác nào bị cấm.
-- Thời hạn quyền truy cập, giới hạn số phiên và cách thu hồi.
+- Who will access: the system-verified identity of the support agent or support principal.
+- Whose context will be accessed and within which tenant.
+- The related purpose or support ticket.
+- Which objects may be viewed or acted upon, and with which action groups.
+- Which data remains masked and which actions are prohibited.
+- Access duration, session count limits, and how to revoke.
 
-Không chỉ hiển thị câu “cho phép hỗ trợ tài khoản” trong khi backend cấp quyền sửa email, xuất dữ liệu và chuyển tiền. Việc đặt một nhãn “read-only” trên giao diện cũng không đủ nếu API phía sau vẫn nhận lệnh ghi.
+Do not display only "allow account support" while the backend grants permissions to edit emails, export data, and transfer funds. Putting a "read-only" label on the UI is also insufficient if backend APIs still accept write commands.
 
-Ví dụ nội dung có phạm vi cụ thể:
+Example of specifically scoped content:
 
 ```text
-Nhân viên hỗ trợ: S thuộc nhóm hỗ trợ đã được xác minh
-Phiếu hỗ trợ: T-108
-Subject: U, trong tenant A
-Đối tượng: hóa đơn INV-42
-Hành động: xem hóa đơn và thông tin chẩn đoán đã che dữ liệu nhạy cảm
-Không bao gồm: xuất hàng loạt, sửa tài khoản, thay thông tin thanh toán
-Thời hạn: mọi quyền của phiên phải kết thúc trước accessUntil
-Số lần khởi tạo phiên: tối đa một lần
-Thu hồi: người có quyền có thể kết thúc quyền truy cập sớm
+Support agent: S from verified support group
+Support ticket: T-108
+Subject: U, in tenant A
+Object: invoice INV-42
+Actions: view invoice and diagnostic info with sensitive data masked
+Excluded: bulk export, account edits, payment detail changes
+Duration: all session access must end before accessUntil
+Session activations: maximum one time
+Revocation: authorized parties can terminate access early
 ```
 
-Giá trị hiển thị phải được tạo từ dữ liệu server có thẩm quyền. Không để S tự đặt tên hiển thị giống một người hỗ trợ khác, tự khai đã có phiếu hợp lệ hoặc thay mô tả để che một scope rộng hơn.
+Displayed values must come from authoritative server data. Do not allow S to set a display name mimicking another agent, self-declare a valid ticket, or alter descriptions to conceal a broader scope.
 
-### 3.2. Một cờ đồng ý không thay thế bằng chứng
+### 3.2. A consent flag cannot replace evidence
 
-Các thông tin cần gắn với quyết định chấp thuận gồm:
+Information attached to a consent decision includes:
 
 ```text
 consentRequestId, revision
 tenantId, actorId, subjectId
-approverId và căn cứ quyền chấp thuận
+approverId and consent authority basis
 purpose, supportCaseId
 resourceScope, allowedActions, dataRestrictions
 approveBy, accessUntil, maxSessionDuration, maxActivations
@@ -86,142 +86,142 @@ approvedAt, approvalContext, approvedContentReference
 administrativeState
 ```
 
-`approveBy` giới hạn thời điểm còn được trả lời yêu cầu. `accessUntil` giới hạn quyền truy cập đã được chấp thuận. Nếu hệ thống dùng cả hai, phải đặt tên và kiểm tra riêng; chấp thuận lúc sát `approveBy` không tự tạo thêm thời gian vượt `accessUntil`.
+`approveBy` limits the deadline by which the request can still be answered. `accessUntil` limits the approved access window. If both are used, name and check them separately; approving right before `approveBy` does not automatically grant extra access time beyond `accessUntil`.
 
-Một bản chấp thuận phải gắn với revision và nội dung cụ thể. Nếu đổi actor, subject, tenant, phạm vi, nhóm hành động hoặc hạn truy cập, cần xét lại sự chấp thuận thay vì giữ nguyên một dấu “đã đồng ý”.
+A consent record must bind to a specific revision and content. If actor, subject, tenant, scope, action group, or access deadline changes, consent must be re-evaluated instead of keeping a prior "approved" mark.
 
-### 3.3. Sự chấp thuận phải là một quyết định chủ động
+### 3.3. Consent must be an affirmative decision
 
-Không coi im lặng, đóng hộp thoại, tiếp tục dùng ứng dụng hoặc một ô đã được chọn sẵn là câu trả lời chấp thuận cho phiên cụ thể. Nút từ chối và cách thu hồi cần rõ ràng, không tạo cảm giác người dùng buộc phải cho toàn quyền mới được hỗ trợ một lỗi nhỏ.
+Do not treat silence, closing a dialog, continuing to use the app, or a pre-checked box as consent for a specific session. Deny buttons and revocation instructions must be clear, avoiding pressuring users into granting full access just to get help with a minor bug.
 
-Xác nhận cần diễn ra trong phiên gốc hoặc một luồng xác thực độc lập đủ tin cậy của người có quyền chấp thuận. Với loại truy cập nhạy cảm, chính sách có thể yêu cầu xác thực lại trước khi đồng ý. Một liên kết trong email hoặc tin nhắn không tự chứng minh người bấm có quyền nếu chỉ cần sở hữu URL là phê duyệt được.
+Confirmation must happen within the primary session or a sufficiently trusted independent authentication flow of the authorized approver. For sensitive access, policy may require re-authentication before consenting. A link in an email or message does not prove the clicker has authority if mere possession of the URL suffices to approve.
 
-Đây là một quyết định nghiệp vụ cần được thực thi đúng, không chỉ là nội dung thông báo. Nếu người dùng chấp thuận xem INV-42, hệ thống không được diễn giải thành chấp thuận mọi hóa đơn hiện tại và tương lai.
+This is a business decision that must be enforced properly, not merely informational text. If a user consents to viewing INV-42, the system must not interpret that as consent for all current and future invoices.
 
-## 4. Mô hình đe dọa: sự chấp thuận có thể bị giả hoặc mở rộng ra sao?
+## 4. Threat model: how can consent be forged or expanded?
 
-| Hành vi | Kẽ hở | Biện pháp chính |
+| Action | Loophole | Primary defense |
 | --- | --- | --- |
-| Gửi `consent=true` từ công cụ hỗ trợ | Tin dữ liệu actor tự khai | Tra bản chấp thuận đã được xác thực ở backend |
-| Dùng I1 để tự chấp thuận I2 | Chỉ nhìn subject như người đang đăng nhập | Cấm endpoint chấp thuận chạy trong ngữ cảnh impersonation |
-| Đổi subject sau khi U đã đồng ý | Chấp thuận không gắn danh tính | Khóa nội dung theo actor, subject, tenant và revision |
-| Thay scope sau chấp thuận | Dấu đồng ý chỉ gắn request ID | Ràng buộc revision và nội dung đã được duyệt |
-| Phát lại đường dẫn xác nhận | Link có thể dùng nhiều lần hoặc dùng cho request khác | Challenge có hạn, gắn đúng nội dung, kiểm tra danh tính và xử lý một lần |
-| Mở nhiều phiên từ một lần đồng ý | Kiểm tra số phiên không nguyên tử | Tiêu thụ quyền kích hoạt trong transaction |
-| Dùng token sau khi U thu hồi | Token chứa bản sao quyền cũ | Kiểm tra trạng thái và phiên bản theo cam kết thu hồi |
-| Gọi API ghi khi UI chỉ đọc | Giới hạn chỉ nằm trên giao diện | Chính sách hành động tại mọi endpoint gây tác dụng |
-| Mang quyền sang tenant khác | Tách context không đầy đủ | Ràng buộc tenant và kiểm tra quyền trên từng đối tượng |
-| Ghi audit như U tự làm | Actor bị xóa khỏi context | Audit giữ actor, subject, consent và session |
+| Sending `consent=true` from support tool | Trusting self-declared actor data | Look up backend-verified consent record |
+| Using I1 to self-approve I2 | Treating subject as the logged-in user | Forbid approval endpoints from running in impersonation context |
+| Changing subject after U consented | Consent not bound to identity | Lock content to actor, subject, tenant, and revision |
+| Changing scope after consent | Approval flag bound only to request ID | Bind revision and approved content |
+| Replaying confirmation link | Link reusable or usable for another request | Time-limited challenge, bound to exact content, identity-checked, single-use |
+| Opening multiple sessions from one approval | Non-atomic session count check | Consume activation allowance inside a transaction |
+| Using token after U revokes | Token holds stale permission copy | Check status and version per revocation guarantee |
+| Calling write API when UI is read-only | Restrictions exist only in UI | Enforce action policy at every effect-producing endpoint |
+| Carrying permissions to another tenant | Incomplete context isolation | Bind tenant and check per-object permissions |
+| Logging audit as if U acted | Actor stripped from context | Audit preserves actor, subject, consent, and session |
 
-Một nguyên tắc đặc biệt quan trọng: **phiên truy cập dưới danh nghĩa U không phải phiên gốc của U để chấp thuận cho chính người hỗ trợ**. Nếu bỏ điều này, S có thể dùng I1 để đồng ý một phạm vi lớn hơn, gia hạn phiên hoặc tạo một chuỗi phiên không cần U tham gia nữa.
+A particularly critical rule: **a session acting under U's identity is not U's primary session for granting consent to the support agent**. If this rule is omitted, S can use I1 to approve a broader scope, extend the session, or chain sessions without U's involvement.
 
-Ngoài logic nghiệp vụ, trang xác nhận còn cần bảo vệ thao tác trước request giả từ website khác, giao diện bị nhúng đánh lừa và nội dung hỗ trợ được chèn không an toàn. Dù lớp giao diện đã bảo vệ, backend vẫn phải đối chiếu quyền và nội dung tại thời điểm ghi quyết định.
+Beyond business logic, the confirmation page must protect actions against cross-site request forgery, deceptive UI framing, and unsafe injection of support content. Even with UI protections in place, the backend must still verify permissions and content at the moment the decision is recorded.
 
-## 5. Các bất biến cần bảo vệ
+## 5. Invariants to protect
 
 ```text
-Actor là người thực hiện thực tế và luôn được giữ trong context.
-Subject, tenant và scope không được lấy tùy ý từ header hoặc payload.
+Actor is the real performer and is always preserved in context.
+Subject, tenant, and scope must never be taken arbitrarily from headers or payloads.
 
-Chấp thuận đến từ chủ thể đủ quyền trong ngữ cảnh được phép,
-không đến từ một phiên impersonation tự xác nhận.
+Consent comes from an authorized principal in a permitted context,
+not from an impersonation session self-confirming.
 
-Nội dung đã chấp thuận không được đổi âm thầm.
-Sự chấp thuận không cấp vượt quyền subject hoặc chính sách tenant.
+Approved content must not change silently.
+Consent does not grant beyond subject permissions or tenant policy.
 
-Phiên chỉ làm các hành động thuộc phạm vi hỗ trợ đã được cho phép.
-Một lần đồng ý với maxActivations = 1 không tạo nhiều phiên.
+Session performs only actions within the permitted support scope.
+One approval with maxActivations = 1 must not create multiple sessions.
 
-Thu hồi hoặc hết hạn ngăn mọi quyết định truy cập mới theo phiên đó.
-Retry không nhân phiên hoặc tác dụng nghiệp vụ.
-Audit giữ được quan hệ actor - subject - approver - consent - session.
+Revocation or expiration blocks all new access decisions under that session.
+Retries must not multiply sessions or business effects.
+Audit preserves the actor - subject - approver - consent - session relationship.
 ```
 
-Ở đây `maxActivations=1` nghĩa là một lần khởi tạo phiên trong suốt vòng đời chấp thuận, không chỉ tối đa một phiên đang hoạt động. Đóng I1 không tự trả lại một lượt để S tạo I2. Nếu nghiệp vụ cho phép nhiều lần mở lại, cần mô hình và nội dung chấp thuận khác, với giới hạn được định nghĩa rõ.
+Here, `maxActivations=1` means one session creation over the lifetime of the consent, not merely at most one concurrent active session. Closing I1 does not automatically refund an activation for S to create I2. If business rules allow multiple reopenings, a different consent model and wording with clearly defined limits are needed.
 
-Tập quyền hiệu lực cần bị ràng buộc đồng thời bởi chính sách cho nhân viên hỗ trợ, nội dung chấp thuận, quyền hiện hành của subject, chính sách tenant và quyền trên đối tượng. “Chính sách cho nhân viên hỗ trợ” là quyền được thao tác trong vai trò hỗ trợ, không phải yêu cầu S vốn có toàn bộ quyền đọc trực tiếp dữ liệu của U.
+The effective permission set must be simultaneously bounded by support-agent policy, consent terms, the subject's current permissions, tenant policy, and object-level permissions. "Support-agent policy" refers to authority to act in a support role, not a requirement that S already hold direct read access to all of U's data.
 
-## 6. Tách vòng đời chấp thuận khỏi vòng đời phiên
+## 6. Separating consent lifecycle from session lifecycle
 
-### 6.1. Chấp thuận có thể tồn tại trước khi có phiên
+### 6.1. Consent can exist before a session
 
-Một state machine tham khảo cho yêu cầu chấp thuận:
+A reference state machine for a consent request:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> APPROVED: Đúng người chấp thuận đúng revision
-    PENDING --> DENIED: Từ chối
-    PENDING --> CANCELLED: Hủy yêu cầu
-    PENDING --> EXPIRED: Quá hạn trả lời
-    APPROVED --> CONSUMED: Tạo phiên bằng một lượt kích hoạt
-    APPROVED --> REVOKED: Thu hồi trước khi mở phiên
-    APPROVED --> EXPIRED: Hết cửa sổ truy cập
-    CONSUMED --> REVOKED: Thu hồi quyền của phiên liên kết
+    PENDING --> APPROVED: Correct approver and matching revision
+    PENDING --> DENIED: Denied
+    PENDING --> CANCELLED: Request cancelled
+    PENDING --> EXPIRED: Response deadline passed
+    APPROVED --> CONSUMED: Session created using one activation
+    APPROVED --> REVOKED: Revoked before opening session
+    APPROVED --> EXPIRED: Access window elapsed
+    CONSUMED --> REVOKED: Linked session permission revoked
 ```
 
-`CONSUMED` không có nghĩa được bỏ qua việc kiểm tra thu hồi hoặc thời hạn sau đó. Nó ghi rằng lượt mở phiên đã được dùng. Mốc `accessUntil` và trạng thái hiện hành vẫn giới hạn phiên được tạo từ sự chấp thuận đó.
+`CONSUMED` does not mean subsequent revocation or expiration checks can be skipped. It records that the session-opening allowance has been used. `accessUntil` and current status still constrain the session created from that consent.
 
-Nếu nội dung thay đổi khi còn `PENDING`, cần revision mới và xác nhận lại đúng revision. Sau khi đã chấp thuận, nên giữ nội dung bất biến; tạo yêu cầu mới cho thay đổi phạm vi. Không sửa đối tượng cũ rồi giữ nguyên bằng chứng chấp thuận.
+If content changes while `PENDING`, a new revision and re-confirmation against that exact revision are required. Once approved, keep content immutable; create a new request for scope changes. Never mutate the old object and keep the original consent evidence.
 
-### 6.2. Phiên cũng có trạng thái riêng
+### 6.2. Sessions also have their own states
 
-Một phiên hỗ trợ có thể đi từ `ACTIVE` sang `ENDED`, `REVOKED` hoặc `EXPIRED`. Trạng thái kết thúc không được quay lại `ACTIVE` bằng refresh token hoặc retry một lệnh cũ.
+A support session can move from `ACTIVE` to `ENDED`, `REVOKED`, or `EXPIRED`. A terminal state must never revert to `ACTIVE` via refresh tokens or replaying an old command.
 
 ```text
 sessionExpiresAt = min(
     consent.accessUntil,
     startedAt + consent.maxSessionDuration,
     actorSessionExpiresAt,
-    các giới hạn bắt buộc khác của chính sách
+    other mandatory policy limits
 )
 
-Phiên hợp lệ về thời gian khi:
+Session is time-valid when:
     startedAt <= decisionAt < sessionExpiresAt
 ```
 
-Trong ví dụ, mọi quyền truy cập của I1 phải kết thúc trước `accessUntil`, không chỉ thao tác tạo I1. Nếu nghiệp vụ cần một mốc “phải mở phiên trước” riêng, đặt trường riêng và giải thích rõ; không dùng cùng một nhãn “hết hạn” cho hai ý nghĩa.
+In the example, all access by I1 must end before `accessUntil`, not just the action of creating I1. If business needs a separate "must start session before" deadline, define a distinct field and document it clearly; do not overload one "expiration" label with two meanings.
 
-Tác vụ nền có thể cập nhật trạng thái `EXPIRED` để hiển thị hoặc dọn dữ liệu. Nó không được là cơ chế duy nhất kết thúc quyền: endpoint vẫn phải so sánh thời gian dù tác vụ nền bị trễ.
+Background jobs can update status to `EXPIRED` for display or cleanup. They must not be the sole mechanism terminating access: endpoints must still compare timestamps even if background jobs lag.
 
-### 6.3. Chấp thuận lại phải tạo được căn cứ mới
+### 6.3. Renewing consent must establish a new basis
 
-Nếu I1 hết hạn mà việc hỗ trợ chưa xong, một lần chấp thuận mới có thể tạo I2 theo chính sách. I2 phải có căn cứ và thời hạn riêng. Không cập nhật `approvedAt` hoặc kéo dài `accessUntil` của I1 để làm như U đã luôn đồng ý.
+If I1 expires before support is finished, a new consent can create I2 per policy. I2 must have its own basis and expiration. Never update `approvedAt` or extend I1's `accessUntil` to make it appear as though U always consented.
 
-Nếu nhân viên được phân công đổi từ S sang S2, đó cũng là thay đổi chủ thể được truy cập. Không mặc định S2 được dùng lại consent dành cho S. Chính sách cấp cho một nhóm hỗ trợ thay vì cá nhân phải được biểu diễn, hiển thị và giới hạn ngay từ đầu, không suy ra sau khi đã được chấp thuận cho một người cụ thể.
+If the assigned agent changes from S to S2, that is also a change in the accessing principal. Do not assume S2 can reuse consent granted to S. Policies granting access to a support group rather than an individual must be explicitly modeled, displayed, and bounded from the start, not inferred after consent was given to a specific person.
 
-## 7. Xác nhận và khởi tạo phiên phải chống cạnh tranh
+## 7. Confirmation and session initialization must resist race conditions
 
-### 7.1. Endpoint chấp thuận chỉ nhận quyết định từ nguồn đúng
+### 7.1. Approval endpoint accepts decisions only from the right source
 
-Luồng chấp thuận có thể gồm:
+An approval flow may include:
 
-1. Xác thực người có quyền bằng phiên gốc hoặc cơ chế độc lập đã được chấp nhận.
-2. Từ chối ngữ cảnh đang impersonate và việc ủy quyền vòng ngoài chính sách.
-3. Tải yêu cầu theo tenant và phạm vi mà người đó có quyền xem.
-4. Hiển thị nội dung chuẩn hóa của đúng revision.
-5. Kiểm tra request còn `PENDING`, còn trong hạn trả lời và chưa bị thay thế.
-6. Ghi quyết định, danh tính, thời điểm và tham chiếu nội dung nguyên tử.
+1. Authenticate the authorized party using their primary session or an approved independent mechanism.
+2. Reject impersonation contexts and out-of-policy proxy delegations.
+3. Load the request scoped to the tenant and resources that party is authorized to view.
+4. Display normalized content of the exact revision.
+5. Verify the request is still `PENDING`, within the response deadline, and not superseded.
+6. Atomically record the decision, identity, timestamp, and content reference.
 
-Nếu dùng challenge cho trang xác nhận, challenge cần gắn với yêu cầu, revision và người được phép trả lời. Nó có thời hạn và chỉ được tiêu thụ theo quy tắc đã định. Không đặt một user ID cùng `approved=true` trong URL rồi coi việc mở URL là đồng ý.
+If using a challenge for the confirmation page, bind the challenge to the request, revision, and eligible responder. It must have an expiration and be consumed per defined rules. Never put a user ID with `approved=true` in a URL and treat opening the URL as consent.
 
-Đường dẫn hoặc challenge là phương tiện dẫn đến thao tác; nó không thay thế quyền của người chấp thuận. Việc gửi lại cùng xác nhận sau thành công có thể trả kết quả đã lưu, nhưng không được chấp thuận một revision mới hay tự tạo thêm phiên.
+Links or challenges are vehicles leading to the action; they do not replace the approver's authority. Resubmitting the same confirmation after success may return the stored result, but must never approve a new revision or automatically create additional sessions.
 
-### 7.2. Mẫu sai: kiểm tra rồi tạo phiên không nguyên tử
+### 7.2. Anti-pattern: non-atomic check-then-create session
 
 ```java
-// Hai request đồng thời có thể cùng vượt qua điều kiện này.
+// Two concurrent requests can both pass this condition.
 if (consent.isApproved() && consent.activationCount() == 0) {
     createImpersonationSession(consent);
     consent.markConsumed();
 }
 ```
 
-Hai tiến trình đều đọc thấy `activationCount=0` có thể tạo hai phiên. Tương tự, nếu phiên được tạo ở một nơi nhưng việc đánh dấu tiêu thụ ở nơi khác thất bại, actor có thể dùng lại consent.
+Two threads both reading `activationCount=0` can create two sessions. Similarly, if the session is created in one place but marking consumption in another fails, the actor can reuse the consent.
 
-### 7.3. Phác thảo xử lý khởi tạo phiên
+### 7.3. Sketch for session initialization handling
 
-Đoạn sau là mã giả theo phong cách Java, chưa phải mã chạy hoàn chỉnh của một framework:
+The following is Java-style pseudocode, not runnable framework code:
 
 ```java
 SessionResult startSupportSession(TrustedContext ctx, StartCommand command) {
@@ -257,19 +257,19 @@ SessionResult startSupportSession(TrustedContext ctx, StartCommand command) {
 }
 ```
 
-`TrustedContext` do hệ thống tạo từ danh tính đã xác thực. `canonicalHash(command)` được backend tính từ các tham số có ý nghĩa; dấu băm client gửi không phải bằng chứng nội dung không đổi. Cần có ràng buộc và khóa phù hợp để operation và lượt kích hoạt không bị nhân lên giữa các instance.
+`TrustedContext` is created by the system from the authenticated identity. `canonicalHash(command)` is computed by the backend from meaningful parameters; a client-supplied hash is not proof of unchanged content. Appropriate constraints and locks are required so operations and activations cannot be multiplied across instances.
 
-`currentSessionResult` chỉ trả phiên đã gắn với operation, sau khi kiểm tra quyền xem và trạng thái hiện hành. Nó không tạo phiên mới, không mở lại phiên đã kết thúc và không kéo dài thời hạn. Nếu cần cấp lại một token cho phiên còn hợp lệ, token mới vẫn bị giới hạn bởi chính `sessionExpiresAt` đã lưu; không lấy thời gian retry làm thời điểm bắt đầu mới.
+`currentSessionResult` returns only the session attached to the operation, after verifying view permissions and current status. It does not create a new session, reopen an ended session, or extend expiration. If a token must be re-issued for a still-valid session, the new token remains bounded by the originally stored `sessionExpiresAt`; never use retry time as a new start time.
 
-Trong ví dụ một lượt duy nhất, có thể dùng thêm ràng buộc duy nhất giữa consent và phiên được tạo. Nếu hệ thống cho nhiều lượt, mô hình đếm và ràng buộc phải phản ánh chính sách đó. Khóa trong một JVM không đủ bảo vệ giữa nhiều tiến trình.
+In the single-activation example, an additional unique constraint between consent and created session can be added. If the system allows multiple activations, counting models and constraints must reflect that policy. In-JVM locks do not protect across multiple processes.
 
-Phiên, trạng thái tiêu thụ, kết quả idempotency và audit nguồn phải được lưu nhất quán. Không cấp token sử dụng được trước khi việc tạo phiên được commit. Nếu chuyển sự kiện sang hệ thống khác, có thể ghi outbox trong cùng transaction và xử lý delivery lặp bằng event ID.
+The session, consumption state, idempotency result, and source audit must be saved consistently. Never issue a usable token before session creation commits. When forwarding events to other systems, write to an outbox in the same transaction and handle duplicate delivery via event ID.
 
-## 8. Quyền trong phiên: hẹp hơn tài khoản được hỗ trợ
+## 8. In-session permissions: narrower than the supported account
 
-### 8.1. Context phải phân biệt mode hỗ trợ
+### 8.1. Context must distinguish support mode
 
-Một context nội bộ có thể gồm:
+An internal context might contain:
 
 ```text
 mode: IMPERSONATION
@@ -282,104 +282,104 @@ allowedActions, resourceScope, dataRestrictions
 expiresAt
 ```
 
-Những giá trị này phải đến từ phiên do server cấp hoặc thông điệp nội bộ được xác thực và kiểm tra. Không tin các header như `X-Acting-User` do trình duyệt tùy ý gửi. Gateway chỉ được chuyển context sau khi loại bỏ dữ liệu giả từ bên ngoài và tạo ngữ cảnh theo cơ chế tin cậy đã định.
+These values must originate from a server-issued session or an authenticated and verified internal message. Never trust headers like `X-Acting-User` arbitrarily sent by a browser. Gateways may forward context only after stripping external spoofed data and building context via a defined trusted mechanism.
 
-Một token có chữ ký hợp lệ bảo vệ tính toàn vẹn một số claim; nó không tự chứng minh consent chưa bị thu hồi hoặc subject vẫn còn quyền. Phía nhận phải kiểm tra các điều kiện hiện hành theo mô hình nhất quán đã chọn.
+A token with a valid signature protects the integrity of certain claims; it does not prove the consent has not been revoked or that the subject still retains permissions. Receiving services must verify current conditions under the chosen consistency model.
 
-### 8.2. Kiểm tra từng hành động và đối tượng
+### 8.2. Per-action and per-object checks
 
-Quyết định cho phép có thể được diễn giải như sau:
-
-```text
-allow = actor đủ điều kiện hỗ trợ
-    AND session đang được phép dùng, chưa hết hạn
-    AND consent còn cho phép, đúng revision/căn cứ
-    AND action thuộc tập đã được chấp thuận
-    AND resource thuộc scope và tenant tương ứng
-    AND subject vẫn có quyền liên quan trên resource
-    AND chính sách tenant và các điều kiện nghiệp vụ đều cho phép
-```
-
-Không dùng quy tắc “nếu U có quyền thì S được quyền đó”. Với INV-42, U có thể được thanh toán nhưng consent chỉ cho xem. I1 phải bị từ chối thanh toán, kể cả endpoint đó không có nút trên giao diện hỗ trợ.
-
-Các thao tác thường cần bị cấm hoặc có quy trình chấp thuận riêng gồm đổi mật khẩu, đổi MFA, đổi địa chỉ nhận khôi phục, cấp API key, xuất dữ liệu hàng loạt, thay thông tin thanh toán, phê duyệt thay đổi đặc quyền và cấp thêm consent. Danh sách thực tế phụ thuộc nghiệp vụ; nguyên tắc là không suy ra toàn quyền từ nhãn “trở thành U”.
-
-Giới hạn dữ liệu cũng cần áp dụng ở backend. Cho xem một hóa đơn đã che dữ liệu không đồng nghĩa được tải bản gốc chứa thông tin chưa che bằng endpoint khác, truy cập file đính kèm hoặc theo một URL tài nguyên ngoài scope.
-
-### 8.3. Dịch vụ phía sau không được mất actor hoặc mode
-
-Nếu frontend gọi dịch vụ A rồi A gọi B bằng tài khoản kỹ thuật, B vẫn phải biết yêu cầu đang ở mode hỗ trợ và chịu scope nào. Không để A dùng quyền hệ thống rộng hơn để thực hiện một thao tác mà I1 không được phép.
-
-Context truyền đi cần được ràng buộc với dịch vụ nhận và mục đích sử dụng theo cơ chế nội bộ phù hợp. Một dịch vụ không được lấy `subjectId` từ payload không tin cậy rồi tự dựng lại một danh tính thông thường của U.
-
-## 9. Thu hồi, hết hạn và kết thúc phiên
-
-### 9.1. Thu hồi phải có tác dụng ở backend
-
-Khi U hoặc người có quyền thu hồi, hệ thống cần ghi quyết định tại nguồn có thẩm quyền và làm phiên liên quan không còn tạo quyết định truy cập mới. Việc xóa cookie ở giao diện của S chưa đủ nếu S giữ token hoặc kết nối khác.
-
-Trong cùng ranh giới dữ liệu, thao tác thu hồi và sử dụng phiên có thể phối hợp bằng khóa hoặc kiểm soát phiên bản nhất quán. Nếu thu hồi thắng trước điểm kiểm tra, thao tác mới bị từ chối. Nếu quyết định truy cập đã được chốt trước đó, cần xử lý theo hợp đồng của thao tác đó; không thể giả định đã thu hồi là có thể lấy lại mọi byte đã trả cho actor.
-
-Với nhiều dịch vụ, phải nêu rõ thời gian lan truyền và cách kiểm tra trạng thái. Xác minh token hoàn toàn offline không tự biết một sự kiện thu hồi vừa xảy ra. Phiên ngắn có thể giới hạn cửa sổ rủi ro, nhưng không chứng minh thu hồi tức thời toàn hệ thống.
-
-### 9.2. Token, cache và kết nối dài đều cần giới hạn
-
-Cache kết quả cho phép không được sống vượt hạn phiên. Nhưng TTL đến hạn chưa xử lý được thu hồi sớm, đổi quyền subject hoặc actor mất quyền hỗ trợ. Cần kiểm tra trạng thái, revision hoặc cơ chế vô hiệu hóa phù hợp.
-
-Một kết nối WebSocket đã mở hoặc luồng sự kiện đã đăng ký không được mặc định nhận dữ liệu mới mãi sau khi phiên bị thu hồi. Cần giới hạn đăng ký, kiểm tra trước khi cấp dữ liệu tiếp và kết thúc kết nối theo mô hình đã thiết kế. Với streaming hoặc export, phải phân biệt dữ liệu đã giao và phần còn có thể ngăn cung cấp.
-
-Logout khỏi mode hỗ trợ nên kết thúc hoặc làm mất khả năng dùng phiên theo hợp đồng, không chỉ ẩn banner. Thoát I1 phải trả actor về ngữ cảnh ban đầu của S, không để cookie hoặc tab khác giữ nhầm subject U.
-
-### 9.3. Gia hạn và truy cập khẩn cấp là các quyết định khác
-
-Gia hạn cần sự chấp thuận mới hoặc quy tắc cấp lại đã được duyệt trước và hiển thị đúng. Một refresh token không thay U nói đồng ý thêm thời gian.
-
-Nếu tổ chức có cơ chế truy cập khẩn cấp không đợi consent của subject, phải biểu diễn đó là một căn cứ riêng với quyền, phạm vi, thời hạn, lý do và audit tương ứng. Không ghi một bản consent giả rằng U đã đồng ý, không tự chuyển trạng thái yêu cầu bị từ chối thành đã chấp thuận.
-
-## 10. Yêu cầu đang chạy, hàng đợi và retry sau thu hồi
-
-### 10.1. Chốt rõ thời điểm kiểm tra quyền
-
-Một request có thể nhận vào trước khi U thu hồi, nhưng chỉ đọc dữ liệu sau đó vì phải chờ khóa hoặc hàng đợi. Nếu hợp đồng yêu cầu kiểm tra tại lúc quyết định cấp dữ liệu, không được dùng lại một kết quả “I1 hợp lệ” lấy từ đầu request.
+Authorization decisions can be expressed as:
 
 ```text
-10:05:00  S gửi yêu cầu xem INV-42.
-10:05:01  Request chờ truy vấn hoặc quyền xử lý.
-10:05:02  U thu hồi I1 tại nguồn có thẩm quyền.
-10:05:03  Điểm kiểm tra cấp dữ liệu phải quan sát phiên đã bị thu hồi.
+allow = actor is eligible for support
+    AND session is permitted for use, not expired
+    AND consent still permits, matching revision/basis
+    AND action is within the consented set
+    AND resource is within the corresponding scope and tenant
+    AND subject still holds relevant permission on the resource
+    AND tenant policy and all business conditions allow it
 ```
 
-Nếu một quyết định hợp lệ đã được chốt và response đang truyền trước thu hồi, không thể mặc định thu hồi sẽ xóa dữ liệu actor đã nhận. Với thao tác dài, nên chia thành các điểm cấp dữ liệu hoặc thực thi có giới hạn để còn khả năng ngăn phần tiếp theo theo chính sách.
+Do not apply the rule "if U has permission, then S has that permission". With INV-42, U may be permitted to pay, while consent allows only viewing. I1 must be denied payment, even if that endpoint has no button in the support UI.
 
-Không mô tả một kiểm tra trước khi chạy như bảo đảm rằng mọi tác dụng đều hoàn tất trước hạn. Mức bảo đảm phải khớp điểm quyết định, nguồn trạng thái và ranh giới hệ thống thực tế.
+Actions that normally must be blocked or have separate approval flows include changing passwords, changing MFA, changing recovery addresses, issuing API keys, bulk exporting data, changing payment details, approving privileged changes, and granting further consent. The exact list depends on business rules; the principle is never inferring full privileges from the label "becoming U".
 
-### 10.2. Công việc nền phải giữ căn cứ và giới hạn
+Data restrictions must also be enforced on the backend. Allowing a masked invoice view does not mean allowing downloads of the unmasked original via another endpoint, accessing attachments, or following an out-of-scope resource URL.
 
-Một công việc được tạo từ I1 cần giữ actor, subject, consent/session reference, nội dung và phạm vi liên quan. Không bỏ mode hỗ trợ khi đưa vào hàng đợi rồi cho consumer chạy bằng quyền hệ thống đầy đủ.
+### 8.3. Downstream services must not lose actor or mode
 
-Nếu công việc sẽ tạo một quyết định truy cập mới lúc thực thi, consumer cần kiểm tra lại quyền hiện hành tại điểm đó. Nếu sự kiện chỉ hoàn tất tác dụng của một quyết định đã được chốt hợp lệ, phải tham chiếu bằng chứng bền vững và nội dung đã chốt; không tin cờ `alreadyAuthorized=true` do client tự khai.
+If a frontend calls service A and A calls B using a technical account, B must still know the request is in support mode and under which scope. Do not let A use broader system privileges to execute an action prohibited to I1.
 
-Trong ví dụ I1 chỉ được xem INV-42, một yêu cầu export toàn bộ hóa đơn phải bị chặn ngay, dù tác vụ export chạy bất đồng bộ. Việc đặt tác vụ vào hàng đợi không biến một hành động ngoài scope thành được phép.
+Propagated context must be bound to the receiving service and intended purpose via an appropriate internal mechanism. A service must never read `subjectId` from an untrusted payload and reconstruct an ordinary identity for U.
 
-### 10.3. Read-only vẫn có rủi ro nghiệp vụ
+## 9. Revocation, expiration, and session termination
 
-Một endpoint đọc có thể cung cấp dữ liệu chưa che, mở một file liên quan, sinh link tải hoặc làm thay đổi trạng thái “đã xem”. Cần định nghĩa hành vi được chấp thuận theo ngữ nghĩa sản phẩm, không chỉ theo HTTP method hoặc việc câu SQL chính có phải `SELECT` hay không.
+### 9.1. Revocation must take effect on the backend
 
-Nếu I1 không được xuất dữ liệu, việc cho phép tạo một URL tải lâu dài có thể làm mất ý nghĩa của giới hạn đó. Mọi tài nguyên dẫn xuất phải chịu scope, hạn và khả năng thu hồi theo thiết kế, hoặc cần một quyết định cấp quyền riêng có nội dung rõ ràng.
+When U or an authorized party revokes consent, the system must record the decision at the authoritative source and prevent the linked session from producing new access decisions. Clearing cookies in S's UI is insufficient if S retains tokens or other connections.
 
-### 10.4. Retry chỉ phát lại đúng operation
+Within the same data boundary, revocation and session usage can coordinate using locks or consistent version checks. If revocation wins before the check point, new actions are denied. If an access decision was already finalized beforehand, handle it according to that operation's contract; you cannot assume revocation claws back every byte already returned to the actor.
 
-Sau khi một phiên hoặc thao tác kết thúc, retry có thể trả trạng thái đã lưu nếu actor có quyền xem. Nó không được kích hoạt lại phiên, tạo thêm một tác vụ hoặc đổi object theo payload mới.
+Across multiple services, state propagation delays and status check methods explicitly. Purely offline token verification cannot automatically know a revocation event just occurred. Short sessions limit the risk window, but do not prove system-wide immediate revocation.
 
-Không đặt idempotency chỉ theo subject rồi trả cùng kết quả cho mọi nhân viên hỗ trợ. Namespace và kiểm tra sở hữu phải bao gồm actor cùng loại thao tác hoặc một cách ràng buộc tương đương. Cùng key nhưng khác consent, session, subject hay nội dung phải bị xử lý là xung đột theo hợp đồng API.
+### 9.2. Tokens, caches, and long-lived connections all need limits
 
-Thời gian lưu chống trùng phải phù hợp cửa sổ retry và message có thể được phát lại. Khi idempotency record được dọn, các ràng buộc vòng đời như một lượt kích hoạt cho một consent vẫn phải ngăn tạo thêm phiên ngoài ý muốn.
+Cached allow results must not outlive the session expiration. Yet TTL expiration alone does not handle early revocation, subject permission changes, or actor loss of support eligibility. Check status, revision, or use appropriate invalidation mechanisms.
 
-## 11. Audit phải chứng minh được ai đồng ý và ai đã truy cập
+An open WebSocket connection or subscribed event stream must not keep receiving new data indefinitely after revocation. Bound subscriptions, re-check before delivering further data, and close connections per the designed model. For streaming or exports, distinguish already-delivered data from remaining data that can still be withheld.
 
-### 11.1. Ghi các quyết định theo đúng nghĩa
+Logging out of support mode should terminate or invalidate session usage per contract, not merely hide a banner. Exiting I1 must return the actor to S's original context without letting cookies or other tabs accidentally retain subject U.
 
-Các sự kiện có thể gồm:
+### 9.3. Extensions and emergency access are distinct decisions
+
+Extension requires fresh consent or pre-approved, properly displayed re-issuance rules. A refresh token does not substitute for U agreeing to additional time.
+
+If an organization has a break-glass emergency access mechanism that does not wait for subject consent, it must be represented as a distinct basis with corresponding permissions, scope, duration, reason, and audit. Never fabricate a fake consent record claiming U agreed, and never flip a denied request into an approved one.
+
+## 10. In-flight requests, queues, and retries after revocation
+
+### 10.1. Pin down the exact permission check timing
+
+A request might arrive before U revokes, yet read data afterward due to waiting on locks or queues. If the contract requires checking when deciding to serve data, do not reuse an "I1 valid" result captured at the start of the request.
+
+```text
+10:05:00  S sends request to view INV-42.
+10:05:01  Request waits on query or processing slot.
+10:05:02  U revokes I1 at the authoritative source.
+10:05:03  Data-serving checkpoint must observe the revoked session.
+```
+
+If a valid decision was finalized and the response is already streaming before revocation, do not assume revocation deletes data the actor already received. For long operations, divide into bounded delivery or execution checkpoints so policy can still block subsequent parts.
+
+Do not describe a pre-run check as a guarantee that all effects complete before expiration. Guarantees must match actual decision points, state sources, and system boundaries.
+
+### 10.2. Background jobs must preserve basis and limits
+
+A job created from I1 must preserve actor, subject, consent/session reference, content, and relevant scope. Never strip support mode when enqueueing and let consumers run with full system privileges.
+
+If the job will make a new access decision upon execution, the consumer must re-verify current permissions at that point. If the event only completes technical effects of an already-finalized valid decision, it must reference durable evidence and finalized content; never trust a client-asserted `alreadyAuthorized=true` flag.
+
+In the example where I1 may only view INV-42, a request to export all invoices must be blocked immediately, even if export runs asynchronously. Placing a task on a queue does not turn an out-of-scope action into a permitted one.
+
+### 10.3. Read-only still carries business risk
+
+A read endpoint can expose unmasked data, open related files, generate download links, or change "viewed" states. Define consented behavior by product semantics, not just HTTP method or whether the primary SQL statement is `SELECT`.
+
+If I1 is not permitted to export data, allowing it to generate a long-lived download URL can defeat that restriction. All derived resources must obey scope, expiration, and revocation by design, or require a separate authorization decision with clear terms.
+
+### 10.4. Retries only replay the exact operation
+
+After a session or operation ends, a retry may return stored status if the actor still has view permission. It must not reactivate the session, create another task, or switch objects per a new payload.
+
+Do not scope idempotency solely by subject and return the same result to any support agent. Key namespaces and ownership checks must include the actor and operation type, or an equivalent binding. Same key with a different consent, session, subject, or content must be treated as a conflict per API contract.
+
+Deduplication retention must suit retry windows and potential message redelivery. Once idempotency records are purged, lifecycle constraints such as single activation per consent must still prevent unintended extra sessions.
+
+## 11. Audit must prove who consented and who accessed
+
+### 11.1. Record decisions with accurate semantics
+
+Events may include:
 
 ```text
 CONSENT_REQUESTED
@@ -390,21 +390,21 @@ SUPPORT_ACCESS_AUTHORIZED / SUPPORT_ACCESS_DENIED
 SUPPORT_SESSION_ENDED / SUPPORT_SESSION_EXPIRED
 ```
 
-Một sự kiện chấp thuận cần liên kết đến đúng nội dung, revision và ngữ cảnh xác nhận. Một sự kiện truy cập cần liên kết đến consent và session thực sự được dùng, không chỉ ghi subject U.
+A consent event must link to the exact content, revision, and confirmation context. An access event must link to the actual consent and session used, not merely log subject U.
 
-| Nhóm bằng chứng | Dữ liệu quan trọng |
+| Evidence group | Key data |
 | --- | --- |
-| Chủ thể | actor, subject, approver, tenant |
-| Nội dung đồng ý | consent ID, revision, purpose, scope, actions, restrictions |
-| Thời hạn | approveBy, accessUntil, sessionExpiresAt |
-| Căn cứ | phương thức xác thực, quyền của approver, chính sách áp dụng |
-| Phiên | session ID, trạng thái, thời điểm bắt đầu và kết thúc |
-| Truy cập | action, resource ID, kết quả, thời điểm quyết định, mã lý do |
-| Tương quan | request ID, operation ID, support case ID |
+| Principals | actor, subject, approver, tenant |
+| Consent terms | consent ID, revision, purpose, scope, actions, restrictions |
+| Expiration | approveBy, accessUntil, sessionExpiresAt |
+| Basis | authentication method, approver authority, applicable policy |
+| Session | session ID, state, start and end timestamps |
+| Access | action, resource ID, outcome, decision timestamp, reason code |
+| Correlation | request ID, operation ID, support case ID |
 
-Không ghi “U đã tải dữ liệu” khi S là actor. Có thể ghi “S truy cập INV-42 dưới ngữ cảnh U theo consent C1”, rồi giữ định danh cấu trúc tương ứng.
+Never record "U downloaded data" when S was the actor. Record "S accessed INV-42 in U's context under consent C1" and retain the corresponding structured identifiers.
 
-### 11.2. Ví dụ bản ghi cấp quyền xem
+### 11.2. Example of a view-authorization record
 
 ```json
 {
@@ -426,118 +426,118 @@ Không ghi “U đã tải dữ liệu” khi S là actor. Có thể ghi “S tr
 }
 ```
 
-Đây là bằng chứng về quyết định cấp quyền theo schema minh họa. Nó không tự chứng minh actor đã nhận đầy đủ response hay thực sự đọc nội dung. Nếu cần theo dõi giao dữ liệu, ghi sự kiện có nghĩa riêng tại điểm có thể quan sát; không gộp mọi bước thành “truy cập thành công” thiếu định nghĩa.
+This is evidence of an authorization decision under the illustrative schema. It does not prove the actor received the full response or actually read the contents. If tracking data delivery is needed, emit a meaningful separate event at an observable point; do not lump every step into an ill-defined "access succeeded".
 
-Không lưu token, mật khẩu, mã MFA hoặc toàn bộ nội dung hóa đơn vào audit chỉ để chứng minh đã xem. Giữ tham chiếu và snapshot chính sách cần thiết, đồng thời bảo vệ quyền đọc audit theo tenant và vai trò.
+Do not store tokens, passwords, MFA codes, or entire invoice contents in audit logs just to prove viewing occurred. Keep necessary references and policy snapshots, while protecting audit read permissions by tenant and role.
 
-### 11.3. Giữ bằng chứng khỏi mất và sửa
+### 11.3. Protecting evidence from loss and tampering
 
-Các thay đổi quan trọng như chấp thuận, tiêu thụ lượt mở phiên và thu hồi cần được lưu cùng bằng chứng nguồn nhất quán. Một lệnh log gửi sau commit có thể mất khi tiến trình chết. Nếu gửi sang kho khác, có thể lưu outbox nguyên tử và khử trùng phía nhận theo event ID.
+Critical changes like consent approval, session activation consumption, and revocation must be saved atomically with source evidence. A log call fired post-commit can be lost if the process crashes. When shipping to another store, write atomically to an outbox and deduplicate at the receiver by event ID.
 
-Quyền sửa consent và quyền sửa audit không nên bị gộp tùy ý. Cần chính sách append, lưu giữ, sao lưu và đối soát phù hợp. Một bảng tên `audit_log` không tự chống được người có quyền xóa; một dấu băm trong cùng kho cũng không tự bảo vệ trước người có thể viết lại cả dữ liệu và dấu băm.
+Permission to modify consent and permission to modify audit logs must never be arbitrarily combined. Proper append, retention, backup, and reconciliation policies are needed. A table named `audit_log` does not protect against someone with delete privileges; a hash stored in the same database does not protect against someone who can rewrite both data and hash.
 
-Thông báo cho subject hoặc trang lịch sử phiên giúp người dùng nhận biết truy cập, nhưng không thay thế chấp thuận ban đầu. “Đã gửi thông báo” không phải bằng chứng rằng người nhận đã đồng ý.
+Notifying the subject or providing a session history page helps users stay aware of access, but does not replace prior consent. "Notification sent" is not proof that the recipient consented.
 
-## 12. Kiểm thử tình huống tấn công logic
+## 12. Testing logic attack scenarios
 
-### 12.1. Kiểm tra sự chấp thuận và ràng buộc nội dung
+### 12.1. Testing consent and content binding
 
-| Tình huống | Cách dựng | Điều cần xác nhận |
+| Scenario | Setup | What to verify |
 | --- | --- | --- |
-| Giả cờ đồng ý | S gửi `consent=true` mà không có consent hợp lệ | Không tạo phiên |
-| Sai người chấp thuận | Người không có quyền gọi endpoint approve | Không ghi quyết định được chấp thuận |
-| Sai tenant | Dùng consent hoặc invoice của tenant khác | Không truy cập và không lộ dữ liệu ngoài phạm vi |
-| Đổi revision | U xem revision 1, S sửa scope thành revision 2 | Chấp thuận revision 1 không áp dụng cho revision 2 |
-| Đổi actor | Consent cho S, nhân viên S2 thử dùng | Bị từ chối nếu consent chỉ cho S |
-| Đổi subject | Giữ consent ID nhưng gửi subject khác | Không thay đổi subject đã được gắn |
-| Hai câu trả lời đua nhau | Approve và deny cùng đến khi còn pending | Chỉ có một kết quả cuối hợp lệ, không tạo trạng thái mâu thuẫn |
-| Challenge bị phát lại | Dùng lại challenge cho yêu cầu hoặc revision khác | Không chấp thuận nội dung mới |
-| Tự chấp thuận | I1 gọi endpoint approve cho I2 | Bị từ chối dù subject có quyền khi đăng nhập trực tiếp |
-| Thay hạn | S tăng accessUntil sau khi U đã đồng ý | Không kéo dài quyền từ consent cũ |
+| Forged consent flag | S sends `consent=true` without valid consent | No session created |
+| Wrong approver | Unauthorized user calls approve endpoint | Approval decision is not recorded |
+| Wrong tenant | Using consent or invoice from another tenant | No access and no out-of-scope data leak |
+| Revision mismatch | U views revision 1, S edits scope to revision 2 | Revision 1 consent does not apply to revision 2 |
+| Actor swap | Consent for S, agent S2 tries to use it | Denied if consent is only for S |
+| Subject swap | Keep consent ID but submit different subject | Bound subject does not change |
+| Competing responses | Approve and deny arrive concurrently while pending | Only one valid final outcome, no conflicting state |
+| Replayed challenge | Reuse challenge for another request or revision | Does not approve new content |
+| Self-approval | I1 calls approve endpoint for I2 | Denied even though subject has permission when logged in directly |
+| Altered expiration | S extends accessUntil after U agreed | Does not prolong permissions from old consent |
 
-### 12.2. Kiểm tra phiên, scope và vòng đời
+### 12.2. Testing sessions, scope, and lifecycle
 
-| Tình huống | Cách dựng | Điều cần xác nhận |
+| Scenario | Setup | What to verify |
 | --- | --- | --- |
-| Hai lần mở đồng thời | Hai instance tạo phiên từ consent có một lượt | Chỉ một phiên được tạo và tiêu thụ lượt đúng một lần |
-| Retry mất response | Lần đầu đã tạo I1, gửi lại cùng key | Trả tham chiếu I1 theo trạng thái hiện hành, không tạo I2 |
-| Retry khác nội dung | Cùng key nhưng đổi consent hoặc subject | Xung đột, không lấy quyền từ kết quả cũ |
-| Phiên đã kết thúc | Retry lệnh start hoặc refresh I1 | Không mở lại và không kéo dài hạn |
-| Chỉ đọc nhưng gọi API ghi | I1 thử đổi email, thanh toán hoặc cấp API key | Backend từ chối, không chỉ UI ẩn nút |
-| Đối tượng ngoài scope | I1 cho INV-42 nhưng gọi INV-43 | Không truy cập dù U có quyền trực tiếp trên INV-43 |
-| Dữ liệu chưa che | Gọi endpoint tải gốc hoặc file liên quan | Restriction vẫn được áp dụng |
-| Actor mất quyền | S bị loại khỏi nhóm hỗ trợ trong lúc I1 còn thời gian | Hành động mới được xử lý theo kiểm tra quyền hiện hành |
-| Subject mất quyền | U bị gỡ quyền trên INV-42 | Consent không tiếp tục cấp quyền vượt subject |
-| Thu hồi trước cấp dữ liệu | Request chờ, U thu hồi, request tiếp tục | Điểm quyết định quan sát thu hồi theo cam kết nhất quán |
-| Token còn hạn | Giữ token sau khi I1 bị thu hồi | Không coi chữ ký và thời hạn token là đủ |
-| Kết nối dài | Thu hồi trong khi có subscription | Không cấp dữ liệu mới ngoài quy tắc kết thúc đã định |
-| Job chạy muộn | Tác vụ vào hàng đợi khi I1 còn hạn, chạy sau hạn | Kiểm tra đúng căn cứ tại bước thực thi |
-| Audit lỗi | Ép ghi audit nguồn thất bại lúc mở phiên | Không tạo một phiên thành công thiếu bằng chứng theo bất biến |
+| Concurrent activations | Two instances start sessions from single-use consent | Only one session created and allowance consumed exactly once |
+| Lost-response retry | First attempt created I1, retry with same key | Returns I1 reference under current state, does not create I2 |
+| Different-content retry | Same key but changed consent or subject | Conflict, does not borrow authority from old result |
+| Ended session | Retry start command or refresh I1 | Does not reopen or extend expiration |
+| Read-only calling write API | I1 attempts email, payout, or API key change | Backend denies, not just UI hiding buttons |
+| Out-of-scope object | I1 is for INV-42, requests INV-43 | No access even if U has direct permission on INV-43 |
+| Unmasked data | Call endpoint to download original or related file | Restrictions still enforced |
+| Actor loses permission | S removed from support group while I1 still has time | New actions handled according to current permission checks |
+| Subject loses permission | U's access to INV-42 is removed | Consent does not continue granting beyond subject |
+| Revocation before data delivery | Request waiting, U revokes, request resumes | Decision point observes revocation per consistency guarantee |
+| Unexpired token | Keep token after I1 is revoked | Token signature and expiration alone are not treated as sufficient |
+| Long-lived connection | Revoke while subscription is active | Does not deliver new data outside defined termination rules |
+| Delayed job | Task queued while I1 valid, runs after expiration | Checks exact basis at execution time |
+| Audit failure | Force source audit write failure on session open | Does not create a successful session lacking evidence per invariant |
 
-Với thời gian, kiểm tra ngay trước, đúng và ngay sau `approveBy`, `accessUntil`, `sessionExpiresAt`. Kết thúc không được tính vào khoảng. Dùng đồng hồ điều khiển được thay vì chờ thời gian thật; thêm kiểm thử round-trip để phát hiện mất độ chính xác qua database.
+For time checks, test immediately before, exactly at, and immediately after `approveBy`, `accessUntil`, and `sessionExpiresAt`. The end boundary is excluded from the interval. Use a controllable clock instead of waiting in real time; add round-trip tests to detect precision loss through the database.
 
-### 12.3. Kịch bản tự mở rộng sự chấp thuận
+### 12.3. Self-escalation consent scenario
 
 ```text
 Given:
-    U chấp thuận C1 cho S xem INV-42 trong một phiên ngắn
-    I1 hoạt động với actor=S, subject=U, mode=IMPERSONATION
+    U approves C1 for S to view INV-42 in a short session
+    I1 operates with actor=S, subject=U, mode=IMPERSONATION
 
 When:
-    S tạo yêu cầu C2 với scope rộng hơn và thời hạn dài hơn
-    S dùng I1 gọi endpoint chấp thuận C2
-    S thử bỏ header mode hoặc chỉ gửi subjectId=U
+    S creates request C2 with broader scope and longer duration
+    S uses I1 to call the approval endpoint for C2
+    S tries omitting the mode header or sending only subjectId=U
 
 Then:
-    endpoint dùng context tin cậy, không dùng header/payload tự khai
-    I1 không được coi là phiên gốc của U để chấp thuận
-    C2 không được chấp thuận bằng I1
-    C1 và I1 giữ nguyên phạm vi và thời hạn
-    audit ghi actor S và kết quả từ chối đúng nghĩa
+    endpoint uses trusted context, not self-declared headers/payloads
+    I1 is not treated as U's primary session for approval
+    C2 is not approved using I1
+    C1 and I1 retain their original scope and duration
+    audit records actor S and accurately reports the denial outcome
 ```
 
-Kịch bản này kiểm tra một lỗ hổng mà phép thử “người dùng U có quyền bấm đồng ý không?” dễ bỏ sót. Cần kiểm tra cả nguồn danh tính và mode, không chỉ subject ID.
+This scenario tests a vulnerability easily missed by checks asking only "does user U have permission to click approve?". Both identity origin and mode must be checked, not solely subject ID.
 
-Một kịch bản khác nên điều khiển hai lần start đồng thời và một lần revoke. Nếu revoke thắng trước điểm chốt, không tạo phiên mới; nếu phiên đã được tạo trước, thu hồi phải ngăn sử dụng tiếp theo đúng cam kết. Không được còn một phiên không có consent tương ứng do chỉ cập nhật được nửa transaction.
+Another scenario should coordinate two concurrent starts and one revocation. If revocation wins before the commit point, no new session is created; if the session was created earlier, revocation must prevent subsequent usage per contract. There must never remain a session lacking a corresponding consumed consent due to half-updated transactions.
 
-## 13. Những cách triển khai tạo cảm giác an toàn giả
+## 13. Implementations that create a false sense of security
 
-### “Khách hàng đã đồng ý hỗ trợ nói chung”
+### "The customer already agreed to general support"
 
-Một sự cho phép chung không tự xác định actor, đối tượng, hành động và thời hạn cho phiên cụ thể. Nếu hệ thống muốn hỗ trợ theo một chính sách thường trực, cần mô hình quyền rõ ràng với phạm vi và căn cứ riêng; không giả bằng chứng rằng U vừa chấp thuận phiên này.
+A general permission does not automatically specify the actor, object, actions, and duration for a specific session. If the system wants support under a standing policy, a clear authorization model with separate scope and basis is needed; never fabricate evidence claiming U just approved this session.
 
-### “Có banner đang impersonate nên đã an toàn”
+### "There's an impersonation banner, so it's safe"
 
-Banner giúp S nhận biết ngữ cảnh và giảm thao tác nhầm. Nó không ngăn gọi API trực tiếp, đổi header, xuất dữ liệu hoặc mất actor qua dịch vụ phía sau. Backend vẫn phải có context và chính sách riêng.
+A banner helps S recognize context and reduces accidental clicks. It does not stop direct API calls, header tampering, data exports, or losing the actor across downstream services. The backend still requires its own context and policies.
 
-### “Chữ ký consent hoặc token là đủ”
+### "A signed consent or token is enough"
 
-Tính toàn vẹn không thay thế quyền của người chấp thuận, trạng thái thu hồi, nội dung được hiểu và giới hạn tại endpoint. Một bằng chứng đúng chữ ký vẫn có thể đã hết hạn hoặc không bao phủ hành động đang yêu cầu.
+Integrity does not replace the approver's authority, revocation status, understood terms, and endpoint enforcement. Evidence with a valid signature can still be expired or fail to cover the requested action.
 
-### “Read-only không thể gây hại”
+### "Read-only can't cause harm"
 
-Đọc dữ liệu ngoài scope, bỏ che thông tin hoặc tạo link tải lâu dài đều có thể vượt quyền lợi đã được chấp thuận. Cần bảo vệ cả đối tượng, trường dữ liệu, tác vụ dẫn xuất và đường truy cập khác.
+Reading out-of-scope data, bypassing masking, or generating long-lived download links can all exceed the consented bounds. Objects, data fields, derived tasks, and alternate access paths must all be protected.
 
-### “Thu hồi là xóa cookie”
+### "Revocation means deleting cookies"
 
-Actor có thể giữ token, mở nhiều tab, có subscription hoặc job đang chờ. Thu hồi phải được thực thi tại nguồn quyền và mọi điểm sử dụng theo mức nhất quán đã định; xóa cookie chỉ xử lý một phần trạng thái giao diện.
+An actor may hold tokens, open multiple tabs, maintain subscriptions, or have queued jobs. Revocation must be enforced at the authoritative source and every point of use at the defined consistency level; deleting cookies handles only part of the UI state.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Thiết kế tính năng hỗ trợ xem một hóa đơn với các yêu cầu:
+Design a support feature to view an invoice with these requirements:
 
-1. Nhân viên được phân công S gửi yêu cầu hỗ trợ cho U trong tenant A.
-2. U chỉ cho xem INV-42 đã che dữ liệu, không cho xuất hoặc sửa tài khoản.
-3. Một lần đồng ý chỉ cho tạo một phiên có thời hạn và có thể thu hồi.
-4. Có nhiều instance, token, cache và hàng đợi công việc.
-5. S không được dùng phiên hỗ trợ để chấp thuận cho một phiên khác.
+1. Assigned agent S sends a support request for U in tenant A.
+2. U allows viewing only masked INV-42, with no exporting or account editing.
+3. One approval allows creating only one time-bounded, revocable session.
+4. Multiple instances, tokens, caches, and job queues exist.
+5. S must not use a support session to approve another session.
 
-Hãy mô hình hóa consent request, nội dung chấp thuận, session, idempotency và audit. Chỉ rõ ai có quyền đồng ý, thời điểm kiểm tra ở từng bước, cách cấp token bị giới hạn và cơ chế ngăn tạo hai phiên đồng thời.
+Model the consent request, consent terms, session, idempotency, and audit. Specify who is allowed to approve, verification timing at each step, how scoped tokens are issued, and the mechanism preventing two concurrent sessions.
 
-Sau đó dựng ba lịch sự kiện: scope bị sửa trong lúc U đang xem trang xác nhận; S tạo hai phiên đồng thời rồi retry; U thu hồi trong khi một yêu cầu đang chờ và một kết nối dài còn mở. Với mỗi lịch, xác định tác dụng nào được phép, tác dụng nào bị chặn và dữ liệu nào chứng minh kết quả.
+Next, construct three event timelines: scope is altered while U is viewing the confirmation page; S initiates two concurrent sessions and then retries; U revokes while a request is waiting and a long-lived connection is open. For each timeline, determine which effects are allowed, which are blocked, and what data proves the outcome.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Sự chấp thuận cho impersonation phải gắn với đúng chủ thể, nội dung, phạm vi và thời gian. Actor luôn là người thực hiện thực tế; subject không trở thành nguồn cấp toàn bộ quyền cho actor, và một phiên impersonation không được tự tạo sự chấp thuận dưới danh nghĩa subject.
+Consent for impersonation must bind to the right principals, terms, scope, and time window. The actor is always the real performer; the subject does not become a source granting full permissions to the actor, and an impersonation session must never fabricate consent in the subject's name.
 
-Backend cần quản lý consent và session như các đối tượng nghiệp vụ có state machine, quyền theo đối tượng và giao dịch chống cạnh tranh. Idempotency bảo vệ việc mở phiên và retry; kiểm tra scope bảo vệ từng hành động; thu hồi và hạn phiên giới hạn sử dụng tiếp; audit giữ bằng chứng ai đồng ý và ai đã truy cập.
+The backend must manage consent and sessions as business objects with state machines, object-level authorization, and race-resistant transactions. Idempotency protects session opening and retries; scope checks protect every action; revocation and session expiration bound ongoing use; audit logs preserve proof of who consented and who accessed.

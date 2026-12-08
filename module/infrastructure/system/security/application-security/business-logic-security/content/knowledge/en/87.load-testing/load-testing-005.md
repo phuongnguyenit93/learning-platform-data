@@ -1,211 +1,211 @@
-# Queue backlog load — Kiểm thử tải khi hàng đợi tồn đọng
+# Queue Backlog Load
 
-Bài học thuộc chương **Load Testing** của module bảo mật logic nghiệp vụ (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Trọng tâm là kiểm tra hệ thống xử lý bất đồng bộ khi công việc đến nhanh hơn khả năng xử lý, đồng thời bảo vệ các quy tắc về quyền, trạng thái, giá, thời hạn và số lần thực hiện nghiệp vụ.
+This lesson belongs to the **Load Testing** chapter of the business logic security module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). It focuses on testing asynchronous processing systems when work arrives faster than processing capacity, while protecting rules on authorization, state, pricing, expiration, and business execution count.
 
-Một API vẫn trả nhanh trong khi hàng đợi tăng không có nghĩa toàn bộ nghiệp vụ đang hoạt động tốt. Job có thể nằm chờ đến lúc báo giá hết hạn, quyền đã bị thu hồi hoặc đối tượng đã đổi version. Khi worker phục hồi, một lượng lớn job cũ có thể cùng được thực hiện, tạo tác động sai hoặc trùng.
+An API that still responds quickly while queues grow does not mean the entire business flow is healthy. Jobs can sit waiting until quotes expire, permissions are revoked, or target objects change version. When workers recover, a surge of old jobs may execute together, producing invalid or duplicate effects.
 
-Bài kiểm thử cần trả lời đồng thời hai câu hỏi:
+The test must answer two questions at once:
 
-- Hệ thống tiếp nhận, giới hạn và giải phóng tồn đọng như thế nào?
-- Trong và sau thời gian tồn đọng, từng thao tác nghiệp vụ có kết quả đúng theo hợp đồng không?
+- How does the system accept, bound, and drain backlog?
+- During and after backlog periods, does each business operation yield a contractually valid outcome?
 
-Sau bài học, bạn cần có thể thiết kế workload gây backlog có kiểm soát, đo thời gian chờ và thời gian phục hồi, đối soát các thao tác đã nhận, và phát hiện lỗi logic bị che khuất bởi chỉ số throughput.
+After this lesson, you should be able to design workloads that build controlled backlog, measure wait and recovery times, reconcile accepted operations, and uncover logic bugs masked by throughput metrics.
 
-## 1. Backlog là công việc nào đang tồn đọng?
+## 1. Which Work Is Actually Backlogged?
 
-### 1.1. Phân biệt message và thao tác nghiệp vụ
+### 1.1. Distinguish Messages from Business Operations
 
-Một thao tác phê duyệt đơn hàng có thể tạo nhiều message:
+One order approval operation can generate multiple messages:
 
 ```text
-API nhận command
-  → outbox chờ phát
-  → message gửi tới broker
-  → worker nhận và xử lý
-  → message được gửi lại nếu mất acknowledgement
-  → event kết quả gửi tới downstream
+API receives command
+  → outbox waiting to publish
+  → message sent to broker
+  → worker picks up and processes
+  → message redelivered if acknowledgement is lost
+  → outcome event sent downstream
 ```
 
-Một message bị giao lại ba lần vẫn có thể thuộc một thao tác nghiệp vụ. Ngược lại, một message batch có thể chứa nhiều thao tác.
+A message redelivered three times can still belong to one business operation. Conversely, a batch message can contain many operations.
 
-Vì vậy, cần đo hai lớp:
+Therefore, measure two layers:
 
-| Lớp | Đại lượng cần quan sát |
+| Layer | Quantities to Observe |
 |---|---|
-| Vận chuyển và xử lý message | Ready, in-flight/unacknowledged, delayed retry, DLQ, delivery rate |
-| Nghiệp vụ | Thao tác duy nhất đã nhận, đang chờ, thành công, bị từ chối, hết hạn hoặc chưa được giải quyết |
+| Message transport and handling | Ready, in-flight/unacknowledged, delayed retry, DLQ, delivery rate |
+| Business | Unique operations accepted, pending, succeeded, rejected, expired, or unresolved |
 
-Không cộng số message ở tất cả queue rồi gọi đó là số đơn hàng chưa hoàn tất nếu một thao tác có thể xuất hiện ở nhiều vị trí.
+Do not sum message counts across all queues and call that unfinished orders if a single operation can appear in multiple places.
 
-### 1.2. Những nơi backlog có thể bị ẩn
+### 1.2. Where Backlog Can Hide
 
-- Outbox chưa phát dù queue chính còn trống.
-- Message đã được worker lấy nhưng chưa xử lý xong.
-- Bộ đệm trong tiến trình hoặc executor.
-- Retry được lên lịch ở queue khác.
-- Job chờ quota của hệ thống ngoài.
-- Message đã vào DLQ nhưng thao tác nghiệp vụ chưa có kết quả.
-- Callback chưa được xử lý hoặc trạng thái chưa được đối soát.
+- Unpublished outbox rows even when the main queue is empty.
+- Messages fetched by workers but not yet finished.
+- In-process buffers or executor queues.
+- Retries scheduled in separate queues.
+- Jobs waiting on an external system's quota.
+- Messages routed to a DLQ while the business operation still has no outcome.
+- Unprocessed callbacks or unreconciled states.
 
-Queue chính bằng 0 chưa đủ để kết luận đã xử lý xong.
+A main queue depth of 0 is insufficient to conclude processing has finished.
 
-Với RabbitMQ, giới hạn độ dài queue không tính message đang unacknowledged; cách tính các trạng thái khác còn phụ thuộc loại queue. Do đó phải hiểu rõ ý nghĩa metric và cấu hình của broker đang dùng. [RabbitMQ: Queue Length Limit](https://www.rabbitmq.com/docs/maxlength).
+In RabbitMQ, queue length limits do not count unacknowledged messages; how other states are counted also depends on queue type. Understand your broker's exact metric semantics and configuration. [RabbitMQ: Queue Length Limit](https://www.rabbitmq.com/docs/maxlength).
 
-### 1.3. Định nghĩa backlog nghiệp vụ
+### 1.3. Defining Business Backlog
 
-Trong một phạm vi test, có thể định nghĩa:
+Within a test scope, define:
 
 ```text
-B(t) = số thao tác đã được nhận bền vững
-       nhưng chưa có kết quả nghiệp vụ cuối cùng tại thời điểm t
+B(t) = number of durably accepted operations
+       that do not yet have a final business outcome at time t
 ```
 
-Những thao tác bị cách ly vì lỗi vẫn có thể nằm trong phần chưa giải quyết. Việc chuyển message vào DLQ không tự làm nghiệp vụ hoàn tất.
+Quarantined error operations may still belong to the unresolved count. Moving a message to a DLQ does not complete the business operation.
 
-Một trạng thái `EXPIRED` chỉ là kết quả cuối hợp lệ nếu hệ thống đã ghi nhận hết hạn theo hợp đồng và không còn tác động trái phép tiếp tục chạy sau đó.
+An `EXPIRED` status is a valid terminal outcome only if the system recorded expiration per contract and no unauthorized side effects continue executing afterward.
 
-## 2. Vì sao backlog là vấn đề bảo mật logic nghiệp vụ?
+## 2. Why Is Backlog a Business Logic Security Concern?
 
-Khoảng cách giữa lúc nhận và lúc thực hiện tạo ra nhiều điều kiện thay đổi:
+The gap between admission and execution lets many conditions change:
 
-| Khi tiếp nhận | Trong lúc chờ | Rủi ro nếu worker dùng giả định cũ |
+| At Admission | While Waiting | Risk If Worker Uses Stale Assumptions |
 |---|---|---|
-| Đơn chờ phê duyệt | Đơn đã bị hủy | Thực hiện trên trạng thái không còn hợp lệ |
-| Báo giá còn hạn | Báo giá hết hạn | Dùng giá hoặc điều kiện không còn hiệu lực |
-| Actor có quyền | Quyền thay đổi | Thực hiện trái chính sách ủy quyền hiện hành |
-| Version là 7 | Dữ liệu chuyển sang version 8 | Dùng quyết định cho dữ liệu cũ |
-| Yêu cầu chưa được thực hiện | Client retry hoặc broker redeliver | Tạo tác động nhiều lần |
-| Còn hạn mức | Job khác đã dùng phần còn lại | Vượt hạn mức tổng |
-| Tenant có quota | Tenant khác tạo tải lớn | Mất công bằng hoặc bỏ qua giới hạn để xử lý nhanh |
+| Order pending approval | Order was cancelled | Executes on an invalid state |
+| Quote still valid | Quote expired | Applies expired price or terms |
+| Actor authorized | Permissions changed | Executes against current authorization policy |
+| Version is 7 | Data moved to version 8 | Applies decision to stale data |
+| Request not yet executed | Client retried or broker redelivered | Creates multiple effects |
+| Quota available | Other jobs consumed remaining quota | Exceeds total limit |
+| Tenant has quota | Another tenant creates heavy load | Starvation or bypassing limits to drain fast |
 
-Một cách tối ưu làm queue giảm nhanh nhưng bỏ kiểm tra quyền hoặc trạng thái là thất bại về nghiệp vụ. Tương tự, bỏ message cũ mà không cập nhật kết quả của các thao tác đã nhận có thể làm mất công việc.
+An optimization that drains queues faster by skipping authorization or state checks is a business failure. Likewise, dropping old messages without updating outcomes of accepted operations can silently lose work.
 
-Các bất biến quan trọng:
-
-```text
-Không có tác động nghiệp vụ từ chuyển trạng thái bị cấm.
-Không dùng dữ liệu đã mất hiệu lực ngoài hợp đồng.
-Một thao tác duy nhất không tạo tác động thành công trùng.
-Không vượt giới hạn tổng khi nhiều worker cùng xử lý.
-Mọi thao tác đã nhận phải có trạng thái truy vết được.
-Giới hạn tải không được tạo quyền vượt tenant hoặc bỏ guard.
-```
-
-## 3. Phân biệt command đang chờ với event đã xảy ra
-
-Đây là bước cần làm trước khi xác định expected.
-
-### 3.1. Command là ý định cần quyết định
-
-Ví dụ `ApproveOrder` hoặc `RequestRefund` yêu cầu hệ thống thực hiện một nghiệp vụ.
-
-Worker phải kiểm tra những điều kiện mà hợp đồng yêu cầu tại thời điểm thực hiện, chẳng hạn:
-
-- Đối tượng vẫn ở trạng thái cho phép.
-- Version hoặc dữ liệu cần phê duyệt còn phù hợp.
-- Quyết định ủy quyền còn áp dụng.
-- Hạn mức còn đủ.
-- Yêu cầu chưa được thực hiện trước đó.
-
-### 3.2. Event là sự kiện đã được ghi nhận
-
-Ví dụ `OrderApproved` có thể biểu diễn một quyết định đã commit. Consumer không nên tùy tiện phủ nhận sự kiện lịch sử chỉ vì actor hiện tại đã đổi quyền.
-
-Consumer cần xử lý đúng nguồn gốc event, thứ tự/version, tính idempotent và hợp đồng của tác động downstream. Nếu bước downstream cần một quyết định mới, quyết định đó phải được mô hình hóa riêng.
-
-Không áp cùng một quy tắc “kiểm tra lại mọi quyền hiện tại rồi bỏ message” cho cả command lẫn event. Việc đó có thể làm mất các sự kiện hợp lệ đã xảy ra.
-
-### 3.3. Chính sách quyền phải rõ ràng
-
-Một job có thể dùng:
-
-- Quyền hiện hành tại lúc thực hiện.
-- Một ủy quyền đã cấp có thời hạn và phạm vi cụ thể.
-- Một quyết định đã hoàn tất được biểu diễn thành event tin cậy.
-
-Hợp đồng quyết định cách xử lý khi role bị thu hồi hoặc token client hết hạn. Token hết hạn không tự đồng nghĩa mọi job đã nhận phải bị hủy; cũng không có nghĩa job được bỏ qua kiểm tra quyền.
-
-Nên truyền ngữ cảnh nguồn gốc có thể kiểm chứng và định danh cần thiết theo thiết kế. Không coi role hoặc tenant tùy ý trong payload là principal tin cậy.
-
-## 4. Mô hình tải và khả năng giải phóng backlog
-
-### 4.1. Chọn đúng đơn vị
-
-Trong mô hình đơn giản:
+Key invariants:
 
 ```text
-λ = số thao tác duy nhất được nhận bền vững mỗi giây
-μ = số thao tác đi đến kết quả cuối mỗi giây
-B = số thao tác chưa có kết quả cuối
+No business effects from forbidden state transitions.
+No using expired data outside contract terms.
+One unique operation produces no duplicate success effects.
+No exceeding aggregate limits when multiple workers execute concurrently.
+Every accepted operation retains a traceable status.
+Load limits must not grant cross-tenant access or bypass guards.
 ```
 
-Nếu các tốc độ gần như không đổi trong một khoảng:
+## 3. Distinguish Pending Commands from Occurred Events
+
+This step is required before defining expected outcomes.
+
+### 3.1. A Command Is an Intent Requiring a Decision
+
+For example, `ApproveOrder` or `RequestRefund` asks the system to execute a business action.
+
+Workers must verify contractually required conditions at execution time, such as:
+
+- The target object remains in a permitted state.
+- The version or approval payload still matches.
+- The authorization decision still applies.
+- Quota remains sufficient.
+- The request has not already been executed.
+
+### 3.2. An Event Is an Already-Recorded Occurrence
+
+For example, `OrderApproved` may represent an already-committed decision. Consumers should not arbitrarily negate historical events just because an actor's current permissions changed.
+
+Consumers must properly handle event provenance, ordering/versioning, idempotency, and downstream effect contracts. If downstream requires a fresh authorization decision, model that decision explicitly.
+
+Do not apply one blanket rule of "re-check all current permissions and drop message" to both commands and events. Doing so can lose valid events that already occurred.
+
+### 3.3. Authorization Policy Must Be Explicit
+
+A job may rely on:
+
+- Current permissions at execution time.
+- A granted delegation with explicit lifetime and scope.
+- A completed decision represented as a trusted event.
+
+The contract defines how to behave when a role is revoked or a client token expires. An expired token does not automatically mean every accepted job must cancel; nor does it mean jobs skip authorization checks.
+
+Propagate verifiable origin context and required identifiers by design. Never treat arbitrary role or tenant fields in a payload as a trusted principal.
+
+## 4. Load Model and Backlog Drain Capacity
+
+### 4.1. Choose the Right Units
+
+In a simple model:
+
+```text
+λ = unique operations durably accepted per second
+μ = operations reaching a terminal outcome per second
+B = operations without a terminal outcome
+```
+
+If rates stay roughly constant over an interval:
 
 ```text
 B(t + Δt) ≈ max(0, B(t) + (λ - μ) × Δt)
 ```
 
-Đây là xấp xỉ ở mức công việc tổng hợp. Nó chưa mô tả thứ tự, ưu tiên, retry, batch hoặc các nhóm job có chi phí khác nhau.
+This is an aggregate work approximation. It does not capture ordering, priorities, retries, batching, or heterogeneous job costs.
 
-Cần tách thêm `μ_success`, `μ_rejected` và `μ_expired`. Một hệ thống giải phóng queue bằng cách làm hết hạn mọi job không đạt cùng mục tiêu với hệ thống hoàn tất nghiệp vụ hợp lệ.
+Also separate `μ_success`, `μ_rejected`, and `μ_expired`. A system that empties queues by expiring every job does not meet the same objective as one completing valid business work.
 
-### 4.2. Ví dụ ước lượng
+### 4.2. Estimation Example
 
-Giả sử ban đầu không có backlog:
-
-```text
-Pha quá tải:
-  λ = 400 thao tác/giây
-  μ = 240 thao tác/giây
-  thời gian = 60 giây
-
-Backlog tăng xấp xỉ:
-  (400 - 240) × 60 = 9.600 thao tác
-```
-
-Khi giảm tải mới xuống 80 thao tác/giây, nếu khả năng xử lý vẫn là 240:
+Suppose initial backlog is zero:
 
 ```text
-Tốc độ giải phóng ròng:
-  240 - 80 = 160 thao tác/giây
+Overload phase:
+  λ = 400 operations/sec
+  μ = 240 operations/sec
+  duration = 60 seconds
 
-Thời gian giải phóng ước lượng:
-  9.600 / 160 = 60 giây
+Approximate backlog growth:
+  (400 - 240) × 60 = 9,600 operations
 ```
 
-Nếu ngừng hoàn toàn công việc mới:
+When new load drops to 80 operations/sec, if processing capacity remains 240:
 
 ```text
-9.600 / 240 = 40 giây
+Net drain rate:
+  240 - 80 = 160 operations/sec
+
+Estimated drain time:
+  9,600 / 160 = 60 seconds
 ```
 
-Những con số này chỉ đúng với giả định năng lực xử lý ổn định, không tăng retry hoặc phát sinh thêm nút thắt. Phải so sánh với quan sát thực tế.
+If new work stops completely:
 
-### 4.3. Backlog chia throughput không phải p95
+```text
+9,600 / 240 = 40 seconds
+```
 
-Trong điều kiện gần FIFO, chi phí tương tự và năng lực ổn định, `B/μ` có thể cho một ước lượng thô về thời gian giải phóng lượng việc đang đứng trước một vị trí.
+These figures hold only assuming steady capacity without rising retries or new bottlenecks. Compare them against actual observations.
 
-Nó không tự cho ra thời gian chờ trung bình, p95 hoặc p99 của mọi job. Prefetch, ưu tiên, nhiều consumer và job có chi phí khác nhau có thể làm trải nghiệm từng job rất khác.
+### 4.3. Backlog Divided by Throughput Is Not p95
 
-Nếu dùng quan hệ Little `L = λW`, phải giữ cùng ranh giới đo và điều kiện trung bình ổn định phù hợp. Không lấy độ sâu tức thời trong pha backlog tăng rồi suy ra p95 bằng công thức đó.
+Under near-FIFO conditions, uniform job cost, and steady capacity, `B/μ` gives a rough estimate of drain time for work ahead of a position.
 
-### 4.4. Không suy throughput tuyến tính theo số worker
+It does not automatically give mean, p95, or p99 wait times for every job. Prefetch, priorities, multiple consumers, and heterogeneous job costs can make individual job experiences differ sharply.
 
-Xấp xỉ `số worker / thời gian xử lý trung bình` chỉ hữu ích khi các worker hoạt động độc lập và không tranh nút thắt chung.
+If applying Little's law `L = λW`, preserve identical measurement boundaries and valid steady-state averages. Do not plug instantaneous queue depth during backlog buildup into that formula to deduce p95.
 
-Thêm worker có thể làm tăng:
+### 4.4. Do Not Assume Linear Throughput Scaling with Worker Count
 
-- Tranh chấp khóa hoặc xung đột version.
-- Sử dụng connection pool.
-- Rate limit của nhà cung cấp.
-- Retry và timeout.
-- Áp lực CPU, bộ nhớ hoặc I/O.
+Approximating `worker count / average processing time` helps only when workers run independently without shared bottlenecks.
 
-Đo kết quả nghiệp vụ duy nhất hoàn tất theo giây thay vì chỉ đếm số lần worker bắt đầu xử lý.
+Adding workers can increase:
 
-## 5. Metric cần thu thập
+- Lock contention or version conflicts.
+- Connection pool utilization.
+- Provider rate limiting.
+- Retries and timeouts.
+- CPU, memory, or I/O pressure.
 
-### 5.1. Ba loại độ trễ
+Measure unique completed business outcomes per second rather than counting how many times workers started processing.
+
+## 5. Metrics to Collect
+
+### 5.1. Three Latency Categories
 
 ```text
 admission_latency = responseAt - requestAt
@@ -214,28 +214,28 @@ processing_time   = terminalAt - processingStartedAt
 end_to_end        = terminalAt - acceptedAt
 ```
 
-Nếu có nhiều lần thử, cần ghi từng attempt và thời gian toàn bộ vòng đời. `processing_time` của một attempt không bao gồm toàn bộ thời gian retry.
+With multiple attempts, record both per-attempt and full-lifecycle durations. A single attempt's `processing_time` excludes overall retry elapsed time.
 
-Các mốc từ nhiều máy cần có cách xử lý lệch đồng hồ. Khi có thể, đo khoảng thời gian trong cùng nguồn hoặc ghi rõ sai số và cách đồng bộ.
+Timestamps across machines require clock-skew handling. Whenever possible, measure intervals from the same clock source or document skew bounds and synchronization.
 
-### 5.2. Dashboard tối thiểu
+### 5.2. Minimal Dashboard
 
-| Nhóm | Metric |
+| Group | Metrics |
 |---|---|
-| Tiếp nhận | Offered rate, request thực gửi, nhận bền vững, từ chối rõ ràng, kết quả chưa biết |
-| Queue | Ready, in-flight/unacknowledged, retry chờ, DLQ, tuổi công việc cũ nhất |
-| Worker | Active, thời gian xử lý, timeout, lỗi theo loại, số lần thử |
-| Nghiệp vụ | Thành công duy nhất, từ chối, hết hạn, hủy, chưa giải quyết |
-| Tính đúng | Tác động trùng, sai trạng thái, sai tenant, version cũ được thực hiện |
-| Phụ thuộc | DB/pool, khóa, độ trễ provider, quota và lỗi tích hợp |
-| Công bằng | Độ trễ và kết quả theo tenant hoặc nhóm tải |
-| Phục hồi | Tốc độ giảm backlog, thời gian drain, công việc còn lại sau tải |
+| Admission | Offered rate, actual requests sent, durably accepted, explicit rejections, unknown outcomes |
+| Queue | Ready, in-flight/unacknowledged, waiting retry, DLQ, oldest job age |
+| Worker | Active workers, processing duration, timeouts, errors by type, attempt counts |
+| Business | Unique successes, rejections, expirations, cancellations, unresolved |
+| Correctness | Duplicate effects, invalid states, wrong tenant, stale-version executions |
+| Dependencies | DB/pool usage, locks, provider latency, quota, integration errors |
+| Fairness | Latency and outcomes by tenant or load group |
+| Recovery | Backlog drain rate, drain time, remaining work post-load |
 
-Không gắn mọi operation ID thành nhãn metric có cardinality rất cao. Dùng metric tổng hợp để theo dõi tải, còn ID chi tiết nằm trong trace, log hoặc bảng đối soát theo phạm vi test.
+Do not turn every operation ID into a high-cardinality metric label. Use aggregate metrics to monitor load, while detailed IDs live in traces, logs, or test-scoped reconciliation tables.
 
-### 5.3. Tuổi công việc cần đo từ đúng điểm
+### 5.3. Measure Job Age from the Right Point
 
-Một retry được phát lại có thể có thời điểm enqueue mới nhưng vẫn là thao tác rất cũ. Vì vậy nên giữ:
+A redelivered retry may have a recent enqueue timestamp yet represent a very old operation. Therefore track:
 
 ```text
 operationAcceptedAt
@@ -244,128 +244,128 @@ attemptStartedAt
 terminalAt
 ```
 
-Đo tuổi thao tác từ lần nhận đầu, không chỉ tuổi message ở attempt gần nhất. Nếu không, retry có thể làm dashboard “trẻ hóa” giả tạo.
+Measure operation age from initial admission, not only from the latest attempt's message timestamp. Otherwise, retries can make dashboards appear artificially "young."
 
-## 6. Ma trận kịch bản gây backlog
+## 6. Backlog-Inducing Scenario Matrix
 
-| Kịch bản | Cách tạo tồn đọng | Điều cần kiểm tra |
+| Scenario | How Backlog Is Created | What to Verify |
 |---|---|---|
-| Baseline | Tải thấp hơn năng lực ổn định | Hợp đồng đúng và số liệu nền |
-| Step overload | Tăng arrival rate có giới hạn | Backpressure, tuổi job và dữ liệu được bảo vệ |
-| Consumer pause/resume | Tạm dừng worker rồi khôi phục | Job cũ, burst khi chạy lại, thời gian drain |
-| Downstream chậm | Tăng độ trễ hoặc giới hạn sandbox/fake | Retry, pool, timeout và tác động trùng |
-| Worker crash | Dừng sau một ranh giới đã chọn | Redelivery, idempotency và trạng thái dở dang |
-| Job không thể xử lý | Một nhóm lỗi vĩnh viễn có kiểm soát | Không retry vô hạn, DLQ truy vết được |
-| Nhiều tenant | Một tenant tải lớn, tenant khác tải nhỏ | Không vượt phạm vi hoặc làm đói nhóm còn lại |
-| Hot object | Nhiều job trên cùng đối tượng | Version, thứ tự và hạn mức tổng |
-| Redrive | Đưa công việc cách ly trở lại theo quy trình | Kiểm tra lại điều kiện và không tạo tác động trùng |
+| Baseline | Load below steady-state capacity | Contract correctness and baseline numbers |
+| Step overload | Bounded arrival-rate increase | Backpressure, job age, and protected data |
+| Consumer pause/resume | Pause workers then resume | Stale jobs, post-resume burst, drain time |
+| Slow downstream | Increase sandbox/fake latency or limits | Retries, pools, timeouts, duplicate effects |
+| Worker crash | Stop worker after a chosen boundary | Redelivery, idempotency, in-flight states |
+| Poison jobs | Controlled permanent-error group | No infinite retries, traceable DLQ |
+| Multi-tenant | One high-load tenant, others low-load | No scope leaks or starvation of small groups |
+| Hot object | Many jobs targeting the same object | Versioning, ordering, aggregate limits |
+| Redrive | Reprocess quarantined work per procedure | Re-check conditions and create no duplicate effects |
 
-Không trộn mọi lỗi ngay trong lần đầu. Chạy baseline, sau đó thay đổi một yếu tố để xác định nút thắt và loại vi phạm.
+Do not mix all faults on the first run. Run baseline first, then vary one factor at a time to pinpoint bottlenecks and violation classes.
 
-Workload nhiều đối tượng độc lập đo năng lực khác với workload nhiều request cùng tranh một đơn. Cần có cả hai nếu hệ thống có rủi ro contention, nhưng báo cáo riêng kết quả.
+Independent-object workloads measure capacity differently from same-order contention workloads. Include both when contention risk exists, and report their results separately.
 
-## 7. Kiểm tra dữ liệu và quyền đã thay đổi khi job đang chờ
+## 7. Verifying Data and Authorization Changes While Jobs Wait
 
-### 7.1. Chia nhóm có expected xác định
+### 7.1. Partition Groups with Explicit Expected Outcomes
 
-Ví dụ với command phê duyệt:
+For example, with an approval command:
 
-- Nhóm A: quyền, version và dữ liệu còn hợp lệ.
-- Nhóm B: đơn bị hủy trước khi worker được phép tiếp tục.
-- Nhóm C: version thay đổi và quyết định cũ không còn áp dụng.
-- Nhóm D: báo giá hết hạn theo chính sách lúc thực hiện.
-- Nhóm E: actor mất quyền, trong hợp đồng yêu cầu quyền hiện hành.
-- Nhóm F: cùng operation được giao lại nhiều lần.
+- Group A: permissions, version, and payload remain valid.
+- Group B: order cancelled before the worker is allowed to proceed.
+- Group C: version changed and the stale decision no longer applies.
+- Group D: quote expired per policy at execution time.
+- Group E: actor lost permissions under a contract requiring current permissions.
+- Group F: same operation redelivered multiple times.
 
-Dùng barrier hoặc điểm điều phối trong môi trường test để xác định điều kiện đã thay đổi trước khi thực hiện nhóm tương ứng. Không phụ thuộc hoàn toàn vào may rủi thời gian.
+Use barriers or coordination hooks in the test environment to ensure conditions changed before the corresponding group executes. Do not rely purely on timing luck.
 
-### 7.2. Kết quả cần kiểm tra
-
-```text
-Nhóm hợp lệ:
-  hoàn tất đúng một lần theo hợp đồng
-
-Nhóm bị hủy / mất hiệu lực:
-  kết quả từ chối, hết hạn hoặc hủy được ghi nhận rõ
-  không có chuyển trạng thái hoặc tác động thành công trái phép
-
-Nhóm giao lại:
-  không thêm tác động thành công
-  vẫn truy được về cùng thao tác
-```
-
-Nếu hợp đồng cho phép xử lý theo một ủy quyền đã cấp, expected phải phản ánh phạm vi và thời hạn của ủy quyền đó. Không dùng test để áp một chính sách khác với sản phẩm.
-
-### 7.3. Không tạo đường nhanh bỏ guard
-
-Trong pha backlog, kiểm tra rằng worker vẫn dùng nguồn dữ liệu và guard cần thiết. Những tối ưu như cache quyền, batch, giảm truy vấn hoặc chạy nhiều worker cần giữ tính đúng của quyết định.
-
-Có thể quan sát số quyết định từ chối theo nhóm và trạng thái thật sau xử lý. Chỉ đo số lần gọi hàm guard không đủ chứng minh guard áp dụng đúng dữ liệu.
-
-## 8. Retry, acknowledgement và prefetch
-
-### 8.1. Ack không phải bằng chứng nghiệp vụ đúng
-
-Một message được ack nghĩa là broker có thể kết thúc trách nhiệm của delivery theo giao thức đang dùng. Nó không tự chứng minh đơn đã được duyệt đúng người hoặc khoản hoàn không bị lặp.
-
-Trong luồng dùng transaction ứng dụng, cần quyết định rõ lúc nào có thể ack: kết quả nghiệp vụ hoặc bản ghi cần thiết để tiếp tục an toàn phải được lưu theo thiết kế.
-
-Nếu worker commit rồi chết trước ack, message có thể được giao lại. Nếu ack trước khi dữ liệu cần thiết được lưu, lỗi sau đó có thể làm mất công việc.
-
-### 8.2. Redelivery phải nằm trong workload
-
-RabbitMQ có thể requeue các delivery chưa được ack khi consumer mất kết nối. Tài liệu cũng lưu ý vòng requeue/redelivery tức thời có thể tiêu tốn tài nguyên; consumer cần chuẩn bị cho việc nhận lại message. [RabbitMQ: Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
-
-Kiểm tra ít nhất:
+### 7.2. Outcomes to Verify
 
 ```text
-Commit kết quả → mất kết nối trước ack → nhận lại
-Nhận message → lỗi trước commit → nhận lại
-Nhận lại cùng operation trên worker khác
+Valid group:
+  completes exactly once per contract
+
+Cancelled / invalidated group:
+  explicit rejection, expiration, or cancellation recorded
+  no unauthorized state transition or success effect
+
+Redelivered group:
+  no additional success effect
+  still traceable to the same operation
 ```
 
-Expected là tiếp tục hoặc trả kết quả đã có theo hợp đồng, không tạo tác động thành công mới.
+If the contract permits executing under a previously granted delegation, expected outcomes must reflect that delegation's scope and lifetime. Do not use tests to enforce a different policy than the product's.
 
-### 8.3. Prefetch có thể dời backlog vào consumer
+### 7.3. Never Build a Fast Path That Skips Guards
 
-Prefetch giới hạn delivery chưa ack theo phạm vi cấu hình. Tăng prefetch có thể làm queue ready giảm trong khi nhiều công việc vẫn chờ trong worker. [RabbitMQ: Channel Prefetch Setting](https://www.rabbitmq.com/docs/confirms#channel-qos-prefetch).
+During backlog phases, verify workers still consult required data sources and guards. Optimizations like permission caching, batching, query reduction, or scaling workers must preserve decision correctness.
 
-Vì vậy đo ready cùng unacknowledged, bộ nhớ worker, thời gian bắt đầu thực thi và tuổi thao tác. Không coi việc ready giảm nhờ lấy trước message là tăng throughput nghiệp vụ.
+Observe rejection counts by group and actual post-processing states. Measuring only guard-function invocation counts does not prove guards checked fresh authoritative data.
 
-Chọn cấu hình qua đo đạc với loại job thực tế. Prefetch cao không đảm bảo tăng số nghiệp vụ hoàn tất khi worker đang chờ cùng một DB pool hoặc provider quota.
+## 8. Retries, Acknowledgements, and Prefetch
 
-### 8.4. Phân loại lỗi để retry đúng
+### 8.1. Ack Is Not Proof of Correct Business Execution
 
-| Loại lỗi | Hành vi minh họa |
+An acknowledged message means the broker can end delivery responsibility under its protocol. It does not prove the order was approved by an authorized user or that a refund was not duplicated.
+
+In flows using application transactions, decide explicitly when to ack: business outcomes or durable continuation records must be persisted by design.
+
+If a worker commits then crashes before acking, the message may be redelivered. If it acks before persisting required data, subsequent errors can lose work.
+
+### 8.2. Redelivery Must Be Part of the Workload
+
+RabbitMQ can requeue unacknowledged deliveries when a consumer disconnects. Documentation also notes that tight requeue/redelivery loops can consume significant resources; consumers must handle redelivered messages safely. [RabbitMQ: Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+
+Test at least:
+
+```text
+Commit outcome → drop connection before ack → redeliver
+Receive message → fail before commit → redeliver
+Redeliver same operation on a different worker
+```
+
+Expect continuation or returning the existing outcome per contract, never creating a new success effect.
+
+### 8.3. Prefetch Can Shift Backlog into Consumers
+
+Prefetch caps unacknowledged deliveries per configured scope. Raising prefetch can shrink the ready queue while plenty of work still sits waiting inside workers. [RabbitMQ: Channel Prefetch Setting](https://www.rabbitmq.com/docs/confirms#channel-qos-prefetch).
+
+Therefore monitor ready alongside unacknowledged counts, worker memory, execution start times, and operation age. Do not mistake shrinking ready depth from aggressive prefetching for higher business throughput.
+
+Tune configuration by measuring real job types. High prefetch does not guarantee more completed business operations when workers wait on the same DB pool or provider quota.
+
+### 8.4. Classify Errors for Proper Retries
+
+| Error Type | Illustrative Behavior |
 |---|---|
-| Kết nối tạm thời | Retry có backoff và ngân sách |
-| Hết hạn nghiệp vụ | Ghi kết quả hết hạn, không retry như lỗi mạng |
-| Sai quyền hoặc trạng thái | Kết quả từ chối theo hợp đồng |
-| Dữ liệu không thể xử lý | Cách ly có lý do và liên kết operation |
-| Kết quả provider chưa biết | Đối soát/retry bằng định danh chống trùng phù hợp |
+| Transient connectivity | Retry with backoff and budget |
+| Business expiration | Record expired outcome; do not retry like network error |
+| Unauthorized or invalid state | Reject per contract |
+| Unprocessable data | Quarantine with reason and operation link |
+| Undetermined provider outcome | Reconcile/retry with proper deduplication identifier |
 
-Retry cần có số lần, khoảng thời gian và chính sách xử lý cuối. Nếu một lỗi vĩnh viễn được requeue liên tục, delivery rate có thể rất cao trong khi không có thêm thao tác nào hoàn tất.
+Retries need attempt caps, intervals, and terminal handling policy. If a permanent error requeues continuously, delivery rates can soar while zero additional operations complete.
 
-## 9. Thiết kế bộ phát tải mở bằng k6
+## 9. Designing an Open Load Generator with k6
 
-### 9.1. Vì sao cần arrival rate?
+### 9.1. Why Is Arrival Rate Needed?
 
-Với mô hình chỉ giữ một số client cố định, khi response chậm hơn, số request mới mỗi giây có thể tự giảm. Điều này dễ làm phép thử không tạo đủ áp lực để đánh giá backlog.
+In models keeping only a fixed number of synchronous clients, slower responses automatically reduce new requests per second. That often fails to create enough pressure to evaluate backlog behavior.
 
-Executor `constant-arrival-rate` của k6 khởi chạy iteration theo tốc độ mục tiêu độc lập với thời gian response, trong giới hạn VU có sẵn. Một iteration có thể gồm nhiều request; cần biết chính xác script phát bao nhiêu request. [Grafana k6: Constant Arrival Rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/).
+k6's `constant-arrival-rate` executor starts iterations at a target rate independently of response times, within available VUs. One iteration may make multiple requests; know exactly how many requests the script sends. [Grafana k6: Constant Arrival Rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/).
 
-### 9.2. Giả định của script minh họa
+### 9.2. Assumptions of the Illustrative Script
 
-- Chỉ dùng trên môi trường test đã dựng.
-- Fixture đã có các đơn độc lập ở trạng thái chờ, cùng version 7.
-- Actor trong token có quyền yêu cầu phê duyệt các đơn đó.
-- Endpoint bất đồng bộ minh họa là `POST /orders/{id}/approval-requests`.
-- Hợp đồng môi trường quy định 202 trả operation ID; 429 từ chối trước khi nhận bền vững.
-- Timeout hoặc lỗi gateway được coi là kết quả chưa biết, cần đối soát theo client operation ID.
-- Một iteration gửi đúng một request, không tự retry.
-- Script chỉ đo tiếp nhận; observer riêng đo worker và kết quả nghiệp vụ.
+- Runs strictly against a provisioned test environment.
+- Fixtures hold independent pending orders, all at version 7.
+- The token's actor is authorized to request approval for those orders.
+- Illustrative async endpoint is `POST /orders/{id}/approval-requests`.
+- Environment contract returns 202 with an operation ID; 429 rejects before durable acceptance.
+- Timeouts or gateway errors count as undetermined outcomes needing reconciliation by client operation ID.
+- Each iteration sends one request without automatic retries.
+- The script measures admission only; a separate observer tracks workers and business outcomes.
 
-Các tên endpoint, header và trường dữ liệu là thiết kế minh họa, cần thay bằng hợp đồng thực tế.
+Endpoint names, headers, and fields are illustrative designs; replace them with the real contract.
 
 ```javascript
 import http from 'k6/http';
@@ -473,39 +473,39 @@ export default function () {
 }
 ```
 
-### 9.3. Đọc đúng kết quả script
+### 9.3. Interpreting Script Results Accurately
 
-- `http_req_duration` là thời gian request tiếp nhận, không phải end-to-end của job.
-- `accepted_responses` là số response đủ điều kiện, chưa phải số thao tác duy nhất hoàn tất.
-- 429 là backpressure theo hợp đồng minh họa; vẫn cần đối soát không có công việc được nhận trái với response từ chối.
-- Timeout hoặc 503 có thể xuất hiện sau khi hệ thống đã nhận việc. Không tự gửi lại bằng operation ID mới.
-- Header test chỉ hỗ trợ liên kết dữ liệu, không thay thế xác thực hay cấp quyền.
-- Fixture cần đủ đối tượng cho không gian index được dùng. Không modulo về một tập nhỏ nếu mục tiêu là đo các đơn độc lập.
+- `http_req_duration` measures admission request time, not end-to-end job time.
+- `accepted_responses` counts valid HTTP acceptances, not completed unique operations.
+- 429 is backpressure per the illustrative contract; still reconcile that no work was accepted contrary to the rejection.
+- Timeouts or 503s may happen after the system accepted the work. Never resend with a new operation ID.
+- Test headers aid correlation only; they do not replace authentication or authorization.
+- Fixtures must have enough objects for the index space used. Do not modulo onto a small set if measuring independent orders.
 
-`iterationInTest` là định danh iteration theo scenario; khi dùng nhiều scenario, cần thêm tên scenario vào khóa. Chạy phân tán có thể có khoảng trống index, nên cách cấp fixture phải tương thích thay vì chỉ giả định một dãy cục bộ liên tục. [Grafana k6: Execution Context](https://grafana.com/docs/k6/latest/javascript-api/k6-execution/).
+`iterationInTest` is scenario-scoped; with multiple scenarios, include scenario name in keys. Distributed runs can leave gaps in indices, so fixture allocation must tolerate non-contiguous local sequences. [Grafana k6: Execution Context](https://grafana.com/docs/k6/latest/javascript-api/k6-execution/).
 
-### 9.4. Threshold của bộ phát không phải tiêu chí pass toàn bài
+### 9.4. Generator Thresholds Are Not Overall Pass Criteria
 
-Script chấp nhận cả response 202 lẫn 429 để mô tả hợp đồng tiếp nhận. Nếu hệ thống trả 429 cho mọi request, phần kiểm tra response có thể pass nhưng không tạo backlog nào.
+The script accepts both `202` and `429` to represent the admission contract. If the system returns `429` for every request, response checks can pass while creating zero backlog.
 
-Bài test tổng thể vẫn phải yêu cầu lượng nhận bền vững tối thiểu, độ sâu/tuổi backlog mục tiêu và kết quả nghiệp vụ phù hợp. Ngưỡng thời gian và VU trong script chỉ là ví dụ.
+The overall test must still require minimum durable acceptance volume, target backlog depth/age, and valid business outcomes. Durations and VU counts in the script are examples only.
 
-Trong k6, `dropped_iterations` có thể cho thấy không đủ VU hoặc iteration kéo dài khiến bộ phát không giữ được tốc độ mục tiêu. Khi metric này tăng, tải thực gửi khác tải dự kiến và phải được báo cáo. [Grafana k6: Dropped Iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
+In k6, `dropped_iterations` can indicate insufficient VUs or slow iterations keeping the generator from sustaining the target rate. When this rises, actual sent load differs from planned load and must be reported. [Grafana k6: Dropped Iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
 
-Không đặt sleep cuối iteration để điều chỉnh tốc độ của executor này. Muốn đo pha giảm tải và drain, điều phối các pha hoặc lần chạy riêng và tiếp tục observer sau khi bộ phát ngừng gửi.
+Do not add `sleep` at the end of iterations to throttle this executor. To measure ramp-down and drain phases, orchestrate separate phases or runs and keep observers running after the generator stops.
 
-## 10. Đối soát từng thao tác sau khi drain
+## 10. Per-Operation Reconciliation After Drain
 
-### 10.1. Không chỉ đối soát tổng đếm
+### 10.1. Do Not Reconcile Aggregate Counts Alone
 
-Trong phạm vi một test run, có thể yêu cầu:
+Within a test run, require:
 
 ```text
-Tập operation đã nhận bền vững
-  = tập operation có trạng thái truy vết được
+Set of durably accepted operations
+  = set of operations with traceable status
 ```
 
-Với các trạng thái loại trừ nhau tại một snapshot:
+With mutually exclusive states at a snapshot:
 
 ```text
 N_accepted_unique
@@ -516,21 +516,21 @@ N_accepted_unique
   + N_unresolved
 ```
 
-`N_unresolved` gồm thao tác đang chờ, đang xử lý, chờ retry hoặc đang cách ly chưa giải quyết. Không thay nó bằng phép cộng đơn giản các queue depth.
+`N_unresolved` covers operations waiting, running, waiting for retry, or quarantined without resolution. Never replace it by naively summing queue depths.
 
-Khi đã tới ranh giới drain theo hợp đồng, kiểm tra `N_unresolved` về mức cho phép, thường bằng 0 trong tình huống không cố ý để lại công việc cách ly.
+At the contractual drain boundary, verify `N_unresolved` reaches the allowed bound—usually 0 in scenarios not intentionally leaving quarantined work.
 
-Timeout phía client có thể tạo tập operation chưa biết đã được nhận hay chưa. Đối soát nhóm này theo client operation ID/key trước khi kết luận mất việc hoặc gửi thêm.
+Client-side timeouts can leave operations whose admission is unknown. Reconcile that group by client operation ID/key before concluding lost work or sending new requests.
 
-### 10.2. Oracle cần expected theo nhóm
+### 10.2. Oracles Need Per-Group Expected Outcomes
 
-Chỉ kiểm tra “mọi job có một trạng thái cuối” chưa đủ. Nếu mọi job hợp lệ đều bị hết hạn, queue vẫn có thể trống và phép đối soát số lượng vẫn cân.
+Checking only that "every job reached a terminal state" is insufficient. If every valid job expired, queues can still drain empty and counts still balance.
 
-Cần expected riêng cho các nhóm hợp lệ, bị hủy, stale version, hết hạn và replay. So sánh cả kết quả, dữ liệu được bảo vệ và tác động tương ứng.
+Define separate expected outcomes for valid, cancelled, stale-version, expired, and replay groups. Compare outcomes, protected data, and resulting side effects.
 
-### 10.3. Mẫu oracle bằng Java
+### 10.3. Java Oracle Example
 
-Đoạn mã dùng Java 17 trở lên và JUnit Jupiter. Đây là utility minh họa cho **command phê duyệt**, trong đó một thao tác thành công có đúng một tác động phê duyệt bền vững. Nó không tự chạy broker hoặc tạo tải.
+This snippet uses Java 17+ and JUnit Jupiter. It is an illustrative utility for an **approval command** where a successful operation produces exactly one durable approval effect. It does not run a broker or generate load itself.
 
 ```java
 import java.util.Map;
@@ -593,216 +593,216 @@ final class BacklogOutcomeAssertions {
 }
 ```
 
-Map phải được dựng từ các thao tác duy nhất đã nhận, lọc đúng test run. Khi query tạo map, không được âm thầm ghi đè các bản ghi trùng khóa rồi làm mất bằng chứng. Số `approvalEffects` phải đến từ nguồn có thể phát hiện tác động trùng.
+Build the maps from unique accepted operations filtered accurately to the test run. When building maps from queries, never silently overwrite duplicate keys and hide evidence. `approvalEffects` must come from a source capable of detecting duplicate effects.
 
-Expected được dựng từ hợp đồng và điều kiện nhóm test, không đọc lại status của SUT rồi chép sang. Utility này cũng chưa kiểm tra tổng tiền, version hoặc nguồn event; bổ sung những trường đó nếu chúng thuộc phạm vi cần bảo vệ.
+Expected outcomes are derived from the contract and test-group conditions, never copied from the SUT's observed statuses. This utility does not yet check monetary totals, versions, or event provenance; add those fields if within scope.
 
-## 11. Backpressure, giới hạn queue và sự thật về nhận bền vững
+## 11. Backpressure, Queue Limits, and the Truth About Durable Acceptance
 
-### 11.1. Nêu rõ điểm nhận trách nhiệm
+### 11.1. State the Point of Responsibility Explicitly
 
-Một hợp đồng có thể quy định API chỉ trả 202 sau khi lưu operation và outbox bền vững. Hợp đồng khác có thể dựa vào publisher confirm của broker.
+One contract may stipulate the API returns `202` only after durably persisting the operation and outbox record. Another may rely on broker publisher confirms.
 
-Phải kiểm tra đúng thiết kế:
+Verify the exact design:
 
-- Điều gì đã được lưu khi client nhận 202?
-- Nếu broker chưa nhận hoặc publish thất bại, operation ở trạng thái nào?
-- Worker có thể tìm lại công việc từ nguồn bền vững không?
-- Client truy vấn kết quả bằng định danh nào?
-- Một retry sau response chưa biết được gắn với cùng thao tác ra sao?
+- What has been persisted when the client receives `202`?
+- If the broker has not received it or publishing fails, what state is the operation in?
+- Can workers recover work from durable storage?
+- Which identifier does the client use to query outcomes?
+- How does a retry after an undetermined response link back to the same operation?
 
-Mã HTTP 202 không tự tạo bảo đảm bền vững. Bảo đảm đến từ implementation và hợp đồng đã được kiểm thử.
+An HTTP `202` code does not create durability by itself. Guarantees come from the tested implementation and contract.
 
-### 11.2. Queue đầy không được làm mất việc âm thầm
+### 11.2. Full Queues Must Not Silently Drop Work
 
-Broker có thể được cấu hình từ chối publish, loại message hoặc dead-letter khi chạm giới hạn. Chính sách khác nhau cho kết quả khác nhau.
+A broker may be configured to reject publishes, drop messages, or dead-letter when hitting limits. Different policies yield different results.
 
-Test cần xác nhận:
-
-```text
-Nếu việc chưa được nhận:
-  client nhận kết quả rõ theo hợp đồng
-
-Nếu việc đã được nhận:
-  vẫn có bản ghi truy vết và đường xử lý/khôi phục
-  không biến mất chỉ vì queue chạm giới hạn
-```
-
-Độ sâu giảm do loại message không phải throughput nghiệp vụ. Message vào DLQ cũng không phải thành công.
-
-### 11.3. Giới hạn theo tenant và nguồn tải
-
-Một tenant tải lớn không được làm actor vượt quyền hoặc dùng quota của tenant khác. Nếu thiết kế có mục tiêu công bằng, đo riêng độ trễ và tỷ lệ nhận của nhóm tải nhỏ.
-
-Rate limit ở ingress, giới hạn queue và quota downstream giải quyết các ranh giới khác nhau. Không giả định chỉ một trong số đó bảo vệ toàn bộ chuỗi.
-
-## 12. Idempotency phải bao phủ thời gian chờ và phục hồi
-
-Một job chờ lâu có thể được nhận lại sau:
-
-- Timeout của client.
-- Worker crash.
-- Broker redelivery.
-- Retry có độ trễ.
-- Redrive từ DLQ.
-- Khôi phục hệ thống sau sự cố.
-
-Nếu bản ghi chống trùng hết hạn trong khi cùng thao tác vẫn có thể được giao lại, có nguy cơ tác động bị tạo lại. Thiết kế cần xác định thời hạn giữ, ràng buộc nghiệp vụ bền vững và cách xử lý thao tác quá cũ.
-
-Không đơn giản chọn một TTL rồi coi an toàn với mọi lịch phục hồi. Cần kiểm tra quan hệ giữa:
+Tests must confirm:
 
 ```text
-thời gian tồn đọng tối đa dự kiến
-+ cửa sổ retry/redelivery
-+ cửa sổ redrive hoặc phục hồi
-+ chính sách lưu kết quả và ràng buộc nghiệp vụ
+If work was not accepted:
+  client receives an explicit contractual rejection
+
+If work was accepted:
+  a traceable record and processing/recovery path exist
+  it does not vanish simply because a queue hit its limit
 ```
 
-Đây là các đầu vào để thiết kế, không phải công thức bắt buộc cộng mọi khoảng trong mọi hệ thống.
+Queue depth dropping due to message eviction is not business throughput. Messages entering a DLQ are not successes either.
 
-Key mới vẫn phải chịu bất biến của đối tượng. Idempotency theo key không thay thế việc bảo vệ “đơn chỉ được duyệt hợp lệ một lần” hoặc “tổng hoàn không vượt số đã thu”.
+### 11.3. Limits by Tenant and Load Source
 
-## 13. Kế hoạch thực hành với các pha rõ ràng
+A high-volume tenant must not let actors bypass authorization or consume another tenant's quota. If the design promises fairness, separately measure latency and acceptance rates of low-volume groups.
 
-Một kế hoạch minh họa:
+Ingress rate limits, queue bounds, and downstream quotas protect different boundaries. Never assume one alone protects the entire pipeline.
 
-| Pha | Tải và điều kiện | Mục tiêu |
+## 12. Idempotency Must Cover Wait Times and Recovery Windows
+
+A long-waiting job may be redelivered after:
+
+- Client timeouts.
+- Worker crashes.
+- Broker redeliveries.
+- Delayed retries.
+- DLQ redrives.
+- System recovery after an outage.
+
+If deduplication records expire while the same operation can still be redelivered, duplicate effects can occur. Designs must define retention windows, durable business constraints, and handling for overly stale operations.
+
+Do not pick an arbitrary TTL and assume it covers every recovery schedule. Check the relationship among:
+
+```text
+maximum expected backlog duration
++ retry/redelivery window
++ redrive or recovery window
++ result retention policy and business constraints
+```
+
+These are design inputs, not a mandatory additive formula across every system.
+
+New keys must still obey object invariants. Key-based idempotency does not replace protections like "an order can be validly approved only once" or "total refunds never exceed captured amount."
+
+## 13. Execution Plan with Explicit Phases
+
+An illustrative plan:
+
+| Phase | Load and Conditions | Objective |
 |---|---|---|
-| Chuẩn bị | Fixture sạch, observer hoạt động, dependency ở cấu hình nền | Xác nhận nguồn đo và quyền |
-| Baseline | Tải dưới năng lực đã đo | Kiểm tra luồng hợp lệ và độ trễ nền |
-| Tạo backlog | Tăng tải hoặc tạm giảm consumer trong giới hạn | Đạt số lượng/tuổi công việc mục tiêu |
-| Biến đổi điều kiện | Hủy, đổi version hoặc hết hạn một số nhóm đã chọn | Kiểm tra quyết định lúc thực hiện |
-| Phục hồi | Khôi phục consumer/dependency, giảm tải mới | Đo tốc độ giải phóng và burst |
-| Drain | Ngừng hoặc giữ tải thấp đã định | Theo dõi tới ranh giới kết luận |
-| Đối soát | So tập operation, trạng thái và tác động | Phát hiện mất việc, trùng và sai expected |
+| Preparation | Clean fixtures, active observers, baseline dependencies | Verify telemetry sources and permissions |
+| Baseline | Load below measured capacity | Verify valid flow and baseline latency |
+| Build backlog | Raise load or temporarily scale down consumers within bounds | Reach target job count/age |
+| Mutate conditions | Cancel, bump version, or expire selected groups | Test execution-time decisions |
+| Recovery | Restore consumers/dependencies, lower new load | Measure drain rate and burst behavior |
+| Drain | Stop or hold defined low load | Observe until conclusion boundary |
+| Reconcile | Compare operation sets, states, and effects | Catch lost work, duplicates, and wrong outcomes |
 
-Những con số như 400 thao tác/giây hoặc backlog 9.600 trong bài chỉ để minh họa. Bắt đầu từ môi trường và giới hạn đã biết, rồi tăng có kiểm soát.
+Numbers like 400 operations/sec or 9,600 backlog in this lesson are illustrative. Start from known environment limits and ramp controllably.
 
-Đặt điểm dừng theo tài nguyên, tuổi job, số công việc chưa giải quyết hoặc vi phạm nghiệp vụ. Khi phải dừng sớm, giữ observer để biết công việc đã nhận còn đi đâu; không chỉ tắt bộ phát rồi bỏ qua phần tồn.
+Set abort thresholds on resources, job age, unresolved work, or business violations. When aborting early, keep observers running to see where accepted work goes rather than shutting down generators and ignoring backlog.
 
-Không cleanup queue, outbox hoặc ledger trước khi đối soát. Nếu cần hủy công việc test, làm theo cơ chế có trạng thái rõ và xác nhận không có tác động muộn ngoài ý muốn.
+Never clean up queues, outbox, or ledgers before reconciliation. If test work must be cancelled, do so through explicit stateful mechanisms and verify no unintended late effects occur.
 
-## 14. Tiêu chí pass/fail nên có hai nhóm
+## 14. Pass/Fail Criteria Should Have Two Groups
 
-### 14.1. Hiệu năng và phục hồi
+### 14.1. Performance and Recovery
 
-Ví dụ tiêu chí nội bộ cho một môi trường cụ thể:
+Illustrative internal criteria for a concrete environment:
 
-- Bộ phát đạt offered rate đã định hoặc báo rõ phần không gửi được.
-- Tiếp nhận đạt tỷ lệ tối thiểu theo mục tiêu từng pha.
-- Backlog và tuổi công việc không vượt giới hạn đã chốt.
-- End-to-end của nhóm hợp lệ đạt SLO.
-- Backlog được giải phóng trong cửa sổ phục hồi đã định.
-- Tenant tải nhỏ đạt mục tiêu riêng nếu có hợp đồng công bằng.
+- Generator achieved the defined offered rate or clearly reported unsent load.
+- Admission achieved minimum phase acceptance targets.
+- Backlog depth and job age stayed within agreed bounds.
+- Valid-group end-to-end latency met SLOs.
+- Backlog drained within the defined recovery window.
+- Low-load tenants met separate targets if fairness is contracted.
 
-### 14.2. Tính đúng nghiệp vụ
+### 14.2. Business Correctness
 
-- Không có tác động thành công trái quyền, trái trạng thái hoặc dữ liệu mất hiệu lực.
-- Không có tác động trùng theo operation/nghiệp vụ.
-- Không vượt tổng hạn mức khi nhiều worker cùng xử lý.
-- Không mất truy vết thao tác đã nhận.
-- Nhóm hợp lệ không bị chuyển hết thành từ chối để làm đẹp throughput.
-- Job hết hạn, bị hủy hoặc cách ly có kết quả và trách nhiệm xử lý rõ.
-- Retry/redrive không đi đường bỏ qua các kiểm soát.
+- Zero success effects violating authorization, state rules, or stale-data rules.
+- Zero duplicate effects per operation or business rule.
+- Zero aggregate quota overruns under multi-worker concurrency.
+- Zero loss of traceability for accepted operations.
+- Valid groups were not mostly converted to rejections to flatter throughput.
+- Expired, cancelled, or quarantined jobs have clear outcomes and ownership.
+- Retries/redrives never take paths bypassing controls.
 
-Một bài test fail về tính đúng dù p95 API rất thấp hoặc queue được dọn nhanh. Ngược lại, tính đúng được giữ nhưng thời gian drain vượt mục tiêu vẫn là vấn đề cần báo cáo riêng.
+A test fails correctness even if API p95 is tiny or queues empty fast. Conversely, intact correctness with drain times exceeding targets remains a distinct issue to report separately.
 
-## 15. Đọc các dấu hiệu dễ gây hiểu nhầm
+## 15. Interpreting Misleading Signals
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Possibility to Check |
 |---|---|
-| Ready giảm mạnh, unack tăng | Công việc chuyển vào consumer, chưa chắc xử lý nhanh hơn |
-| Ack rate cao, thành công nghiệp vụ thấp | Từ chối/hết hạn hoặc xử lý sai điểm ack |
-| Delivery rate tăng, backlog không giảm | Requeue/redelivery loop |
-| Queue chính trống, operation vẫn pending | Outbox, retry, DLQ hoặc trạng thái bị bỏ quên |
-| Throughput tăng khi thêm worker nhưng lỗi version tăng mạnh | Contention hoặc hot object |
-| API vẫn nhanh, end-to-end tăng | Tồn đọng bị che sau lớp tiếp nhận |
-| Tất cả job có trạng thái cuối nhưng tỷ lệ thành công giảm | Hết hạn hoặc từ chối hàng loạt |
-| Không có request mới nhưng backlog tăng | Retry, fan-out hoặc công việc nội bộ phát sinh |
-| Idempotency test tuần tự pass, crash test có tác động trùng | Khoảng trống giữa commit, tác động ngoài và ack |
-| Chỉ tenant lớn đạt throughput | Starvation hoặc phân bổ tài nguyên không phù hợp |
+| Ready drops sharply while unack rises | Work moved into consumers; not necessarily faster processing |
+| High ack rate, low business success | Mass rejections/expirations or acking at the wrong point |
+| Delivery rate rises while backlog stays flat | Requeue/redelivery loop |
+| Main queue empty, operations still pending | Outbox, retries, DLQ, or abandoned states |
+| Throughput rises with more workers while version errors spike | Contention or hot objects |
+| API stays fast while end-to-end grows | Backlog hidden behind the admission layer |
+| All jobs reach terminal states while success rate falls | Mass expirations or rejections |
+| Backlog grows with no new incoming requests | Retries, fan-out, or internally spawned work |
+| Sequential idempotency tests pass, crash tests duplicate effects | Gap between commit, external call, and ack |
+| Only high-volume tenant achieves throughput | Starvation or improper resource allocation |
 
-Không chọn một nguyên nhân chỉ từ một biểu đồ. Dùng tương quan thời gian, loại job và dữ liệu đối soát để xác định điều đã thực sự xảy ra.
+Never pick a single root cause from one chart. Correlate timelines, job classes, and reconciliation records to confirm what actually happened.
 
-## 16. Mẫu báo cáo kết quả
+## 16. Results Report Template
 
-Một báo cáo có thể gồm:
+A report may include:
 
 ```text
-Phạm vi:
-  Command/luồng nghiệp vụ, broker, worker, database và dependency liên quan
+Scope:
+  Commands/business flows, broker, workers, database, and related dependencies
 
-Cấu hình:
-  Số worker, prefetch, pool, giới hạn queue, retry và chính sách hết hạn
+Configuration:
+  Worker count, prefetch, pools, queue limits, retry and expiration policies
 
 Workload:
-  Offered rate, tải thực gửi, số operation duy nhất, mix tenant và hot object
+  Offered rate, actual sent load, unique operations, tenant mix, and hot objects
 
-Diễn biến:
-  Thời điểm tăng tải, tạo backlog, thay đổi điều kiện và phục hồi
+Timeline:
+  Timestamps of load ramp, backlog buildup, condition changes, and recovery
 
-Hiệu năng:
-  Admission latency, queue wait, end-to-end, tuổi công việc và thời gian drain
+Performance:
+  Admission latency, queue wait, end-to-end, job age, and drain time
 
-Đối soát:
+Reconciliation:
   Accepted unique = succeeded + rejected + expired + cancelled + unresolved
 
-Tính đúng:
-  Tác động trùng, sai trạng thái, sai quyền, version cũ và vượt hạn mức
+Correctness:
+  Duplicate effects, invalid states, unauthorized actions, stale versions, limit overruns
 
-Bằng chứng:
-  Operation IDs/correlation, snapshot, provider/ledger nếu thuộc phạm vi
+Evidence:
+  Operation IDs/correlations, snapshots, provider/ledger records if in scope
 
-Giới hạn:
-  Phần dùng fake, kết quả chưa biết, pha bị dừng sớm và đường chưa kiểm tra
+Limitations:
+  Mocked/faked parts, undetermined outcomes, early-stopped phases, untested paths
 ```
 
-Giữ các metric và kết quả theo cùng cửa sổ thời gian. Nếu còn operation chưa giải quyết, không báo “đã drain hoàn toàn” chỉ vì queue chính hết message.
+Align metrics and outcomes to the exact same time window. If unresolved operations remain, never report "fully drained" merely because the main queue has zero messages.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài tập 1: Tính backlog và thời gian phục hồi
+### Exercise 1: Compute Backlog and Recovery Time
 
-Với tốc độ nhận 300 thao tác/giây, tốc độ kết thúc 180 thao tác/giây trong 90 giây, ước lượng lượng tồn đọng tăng thêm.
+With an admission rate of 300 operations/sec and completion rate of 180 operations/sec over 90 seconds, estimate the accumulated backlog.
 
-Sau đó giảm nhận xuống 60 thao tác/giây. Tính thời gian giải phóng theo mô hình đơn giản và liệt kê ba điều kiện có thể làm số đo thực tế khác dự đoán.
+Then lower admission to 60 operations/sec. Calculate drain time under the simple model and list three conditions that could make real measurements diverge from the prediction.
 
-### Bài tập 2: Báo giá hết hạn khi chờ
+### Exercise 2: Quote Expiring While Queued
 
-Một nhóm command cần báo giá còn hiệu lực ở thời điểm thực hiện. Dựng backlog sao cho một phần báo giá hết hạn.
+A command group requires a quote valid at execution time. Build enough backlog that part of the quotes expire.
 
-Xác định cách chia nhóm expected, metric cần đo và cách chứng minh worker không dùng giá cũ. Nêu khác biệt nếu message là event của một quyết định đã commit.
+Define expected-outcome groups, metrics to measure, and how to prove workers never used expired prices. Explain what changes if the message is an event representing an already-committed decision.
 
-### Bài tập 3: Crash sau commit trước ack
+### Exercise 3: Crash After Commit Before Ack
 
-Dừng worker sau khi lưu kết quả nhưng trước ack. Cho message được giao lại và xác định các bằng chứng để kết luận không tạo tác động thành công lần hai.
+Stop a worker after persisting the outcome but before acking. Allow redelivery and specify the evidence needed to prove no second success effect occurred.
 
-Phân biệt điều fake trong bộ nhớ chứng minh được với điều cần broker/database thật.
+Distinguish what an in-memory fake proves from what requires a real broker/database.
 
-### Bài tập 4: Công bằng giữa tenant
+### Exercise 4: Cross-Tenant Fairness
 
-Tenant A tạo phần lớn tải, tenant B tạo ít request hợp lệ. Đề xuất mục tiêu độ trễ/kết quả cho B và cách giữ ranh giới tenant trong toàn bộ luồng.
+Tenant A generates most of the traffic while tenant B sends light valid requests. Propose latency/outcome goals for B and ways to preserve tenant isolation end-to-end.
 
-Không chỉ báo throughput tổng của cả hai tenant.
+Do not report only combined throughput across both tenants.
 
-### Bài tập 5: Queue trống nhưng chưa hoàn tất
+### Exercise 5: Empty Queue Yet Incomplete
 
-Sau pha phục hồi, queue chính bằng 0 nhưng còn operation pending và một số message trong DLQ. Thiết kế phép đối soát xác định công việc nào chưa được giải quyết.
+After recovery, the main queue is at 0 while pending operations and DLQ messages remain. Design a reconciliation check identifying which work remains unresolved.
 
-Giải thích vì sao việc đưa toàn bộ DLQ sang trạng thái “thành công” không phải một cách hoàn tất bài test.
+Explain why marking every DLQ item as "succeeded" is not a valid way to pass the test.
 
-## 18. Tiêu chí tự kiểm tra bài làm
+## 18. Self-Check Criteria
 
-- Phân biệt được message backlog và backlog thao tác nghiệp vụ.
-- Metric bao gồm outbox, in-flight, retry và công việc cách ly liên quan.
-- Có offered rate, tải thực gửi và số nhận bền vững.
-- Đo thời gian chờ và end-to-end, không chỉ API latency.
-- Có baseline, pha tạo tồn và pha phục hồi/drain.
-- Expected phản ánh đúng command/event và chính sách ủy quyền.
-- Có kiểm tra dữ liệu thay đổi, hết hạn, bị hủy và stale version.
-- Redelivery, retry và crash không tạo tác động trùng.
-- Đối soát từng operation, không chỉ tổng số message.
-- Tính đúng và hiệu năng có tiêu chí riêng, cùng được đánh giá.
-- Các trường hợp chưa kết luận và giới hạn môi trường được ghi rõ.
+- [ ] Distinguished message backlog from business-operation backlog.
+- [ ] Metrics cover outbox, in-flight, retries, and related quarantined work.
+- [ ] Reported offered rate, actual sent load, and durable acceptances.
+- [ ] Measured queue wait and end-to-end time, not API latency alone.
+- [ ] Included baseline, backlog-building, and recovery/drain phases.
+- [ ] Expected outcomes accurately reflect commands vs. events and authorization policy.
+- [ ] Tested mutated data, expirations, cancellations, and stale versions.
+- [ ] Redeliveries, retries, and crashes produce no duplicate effects.
+- [ ] Reconciled per operation, not solely aggregate message counts.
+- [ ] Correctness and performance have separate gates and are both evaluated.
+- [ ] Inconclusive cases and environment limitations are documented explicitly.
 
-Queue backlog load có giá trị khi chứng minh hệ thống vẫn giữ đúng hợp đồng nghiệp vụ trong thời gian chờ và lúc phục hồi. Một queue giảm nhanh chỉ là một tín hiệu; kết quả cần đạt là mọi thao tác đã nhận được xử lý hoặc kết thúc đúng chính sách, có thể truy vết và không tạo tác động trái phép.
+Queue backlog load proves its worth when the system preserves business contracts throughout waiting and recovery. A fast-emptying queue is only one signal; the true goal is that every accepted operation completes or terminates per policy, remains traceable, and creates zero unauthorized effects.

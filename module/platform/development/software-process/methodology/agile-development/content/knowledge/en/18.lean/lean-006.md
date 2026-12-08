@@ -1,885 +1,885 @@
-# Lean: Ra quyết định vào thời điểm có đủ thông tin cần thiết
+# Lean: Making Decisions When You Have Sufficient Information
 
-Một nhóm phát triển hệ thống đăng ký workshop vừa nhận đề xuất: “Phải tích hợp ngay cổng gửi SMS để xác nhận đăng ký”. Họ có thể ký hợp đồng, thiết kế bảng dữ liệu và triển khai SMS từ tuần đầu. Nhưng chưa ai biết học viên thực sự cần SMS, email hay chỉ một màn hình trạng thái rõ ràng. Nếu cam kết với một nhà cung cấp quá sớm, nhóm có thể trả phí và xây một chức năng ít giá trị; nếu cứ chờ dữ liệu cho đến sát ngày mở đăng ký, nhóm lại không đủ thời gian kiểm tra bảo mật, tích hợp và phát hành.
+A team developing a workshop registration system just received a proposal: "We must integrate an SMS gateway immediately to confirm registrations." They could sign a contract, design database tables, and implement SMS in week one. Yet nobody knows whether learners actually need SMS, email, or simply a clear status screen. If the team commits to a vendor too early, they may pay fees and build a low-value feature; if they keep waiting for data right up until registration opens, they will lack time for security checks, integration, and release.
 
-**Lean khuyến khích ra quyết định khi đã có đủ thông tin cần thiết, nhưng không trễ đến mức đánh mất cơ hội hoặc gây hại.** Nguyên tắc thường được diễn đạt là *decide as late as possible* hoặc *defer commitment*: trì hoãn những **cam kết khó đảo ngược** trong khi chủ động học hỏi, giữ các phương án còn khả thi và quyết định trước thời điểm chậm nhất vẫn có thể thực hiện một cách có trách nhiệm (*last responsible moment*).
+**Lean encourages making decisions when sufficient necessary information exists, yet not so late as to miss opportunities or cause harm.** The principle is commonly expressed as *decide as late as possible* or *defer commitment*: deferring **hard-to-reverse commitments** while actively learning, keeping viable options open, and deciding before the latest point where execution remains responsible (*last responsible moment*).
 
-Điều đó **không có nghĩa trì hoãn mọi quyết định**. Có những việc phải quyết ngay để bảo vệ dữ liệu, đáp ứng nghĩa vụ pháp lý hoặc giữ tiến độ phụ thuộc; những việc dễ đảo ngược có thể quyết nhanh, triển khai nhỏ và học qua phản hồi. Mục tiêu là **giảm lãng phí do chọn giải pháp khi còn mù mờ**, chứ không phải thay thế việc giao sản phẩm bằng vô số cuộc họp.
+That **does not mean deferring every decision**. Some things must be decided right away to protect data, meet legal obligations, or preserve dependent schedules; reversible choices can be decided quickly, implemented small, and learned from feedback. The goal is **reducing waste from picking solutions in the dark**, not replacing product delivery with endless meetings.
 
-Bài học thuộc mô-đun **AGILE_DEVELOPMENT**, hướng tới phát triển phần mềm thích ứng bằng phản hồi sớm, giao giá trị tăng dần và cải tiến liên tục. Những thực hành về user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc cung cấp phương tiện để **học đủ trước khi cam kết**, ra quyết định minh bạch và điều chỉnh khi dữ liệu thay đổi.
+This lesson belongs to the **AGILE_DEVELOPMENT** module, aiming for adaptive software development through early feedback, incremental value delivery, and continuous improvement. Practices around user stories, backlogs, Scrum, Kanban, XP, and workflow measurement provide the means to **learn enough before committing**, make transparent decisions, and adjust when data changes.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao Lean khuyến khích **trì hoãn cam kết khó đảo ngược** nhưng không cổ vũ chần chừ.
-2. Phân biệt **thời điểm bắt đầu tìm hiểu**, **thời điểm quyết định**, **thời điểm triển khai** và **thời điểm nhận phản hồi**.
-3. Nhận diện quyết định dễ đảo ngược, khó đảo ngược, có chi phí chuyển đổi lớn hoặc có hậu quả khẩn cấp.
-4. Xác định thông tin **đủ để quyết định** thay vì chờ “biết mọi thứ”.
-5. Đặt **mốc quyết định và điều kiện kích hoạt** dựa vào thời gian thực hiện, phụ thuộc, chi phí trì hoãn và rủi ro.
-6. Sử dụng thử nghiệm nhỏ, nguyên mẫu, lát cắt dọc, thiết kế giữ nhiều phương án và dữ liệu quan sát để giảm bất định.
-7. Phối hợp Product Owner, Developers, Scrum Master và các bên liên quan trong quyết định sản phẩm, kỹ thuật và quy trình.
-8. Đánh giá một tình huống workshop từ yêu cầu đến quyết định, tính toán kịch bản và rút ra bài học qua bài tập thực hành.
+1. Explain why Lean encourages **deferring hard-to-reverse commitments** without encouraging procrastination.
+2. Distinguish **start of discovery**, **commitment decision point**, **start of implementation**, and **real feedback point**.
+3. Identify reversible decisions, hard-to-reverse decisions, high switching-cost decisions, and urgent-consequence decisions.
+4. Determine what information is **sufficient to decide** instead of waiting to "know everything."
+5. Set **decision milestones and trigger conditions** based on lead time, dependencies, cost of delay, and risk.
+6. Use small experiments, prototypes, vertical slices, option-preserving design, and observational data to reduce uncertainty.
+7. Collaborate across Product Owner, Developers, Scrum Master, and stakeholders on product, technical, and process decisions.
+8. Evaluate a workshop scenario from request to decision, calculate scenarios, and extract lessons through practice exercises.
 
-## 2. Nguyên tắc Lean: trì hoãn cam kết, không trì hoãn học hỏi
+## 2. Lean principle: defer commitment, do not defer learning
 
-Trong các nguyên tắc Lean Software Development, *decide as late as possible* nhấn mạnh lợi ích của việc **giữ quyền lựa chọn** khi còn những thông tin quan trọng sẽ sớm được khám phá. Một quyết định sớm có thể tạo ra **chi phí của việc phải sửa lại** khi giả định ban đầu sai. Ngược lại, trì hoãn quá mức có thể gây **chi phí chờ đợi, mất cơ hội, rủi ro tích lũy** và khiến nhóm không còn thời gian làm đúng.
+Among the Lean Software Development principles, *decide as late as possible* emphasizes the benefit of **preserving choice** while important information will soon be uncovered. An early decision can create **rework costs** when initial assumptions prove wrong. Conversely, excessive delay can cause **waiting costs, lost opportunities, accumulating risk**, and leave the team without time to build properly.
 
-### 2.1. Bốn mốc không nên đánh đồng
+### 2.1. Four milestones not to conflate
 
-| Mốc | Ý nghĩa | Ví dụ đăng ký workshop |
+| Milestone | Meaning | Workshop registration example |
 | --- | --- | --- |
-| **Bắt đầu tìm hiểu** | Nhận diện vấn đề, rủi ro và câu hỏi chưa có bằng chứng | Phỏng vấn học viên về việc không biết trạng thái |
-| **Quyết định cam kết** | Chọn một phương án hoặc điều kiện triển khai có chi phí đổi hướng đáng kể | Ký hợp đồng SMS hoặc chốt dùng email cho giai đoạn đầu |
-| **Bắt đầu triển khai** | Thực hiện công việc tạo Increment hoặc thực hiện nghĩa vụ | Tích hợp thông báo, viết test, kiểm tra quyền dữ liệu |
-| **Nhận phản hồi thực** | Quan sát phần mềm hoạt động và kết quả người dùng | Đếm lượt hỏi lại, xem học viên hiểu trạng thái không |
+| **Start of discovery** | Identify problem, risks, and unanswered questions | Interviewing learners about not knowing their status |
+| **Commitment decision** | Pick an option or rollout condition with significant switching cost | Signing an SMS contract or choosing email for phase one |
+| **Start of implementation** | Execute work to create an Increment or fulfill obligations | Integrating notifications, writing tests, checking data rights |
+| **Real feedback** | Observe working software and user outcomes | Counting follow-up questions, checking if learners grasp status |
 
-Bốn mốc có thể gần nhau đối với thay đổi nhỏ. Với hợp đồng nhà cung cấp, thiết kế dữ liệu hoặc hạ tầng, chúng có thể cách nhau nhiều tuần.
+These four milestones may sit close together for small changes. For vendor contracts, data design, or infrastructure, they can span weeks apart.
 
-**Học sớm, cam kết đúng lúc, giao giá trị liên tục** là cách hiểu phù hợp hơn “để mọi việc tới phút cuối”.
+**Learn early, commit on time, deliver value continuously** is a far better framing than "leave everything until the last minute."
 
-### 2.2. Thời điểm muộn nhất còn có trách nhiệm
+### 2.2. Last responsible moment
 
-*Last responsible moment* là **thời điểm muộn nhất mà nhóm vẫn có đủ thời gian, năng lực và phương án dự phòng để quyết định và thực hiện an toàn**. Qua mốc đó, việc tiếp tục chờ có thể gây mất cơ hội hoặc buộc nhóm đánh đổi chất lượng.
+The *last responsible moment* is **the latest point at which the team still has enough time, capacity, and fallback options to decide and execute safely**. Past that threshold, waiting further can forfeit opportunities or force compromises in quality.
 
-Không tồn tại “ngày thứ N của dự án” là mốc chung cho mọi quyết định. Nó phụ thuộc vào:
+There is no universal "day N of a project" for every decision. It depends on:
 
-- **Thời hạn cần có kết quả:** ngày mở đăng ký, nghĩa vụ hợp đồng, đợt triển khai.
-- **Lead time thực tế:** tìm hiểu, mua sắm, phát triển, review, kiểm thử, triển khai.
-- **Mức bất định:** điều gì quan trọng còn chưa biết, thông tin mới sẽ đến khi nào.
-- **Khả năng đảo ngược:** đổi quyết định có mất dữ liệu, phí phạt hay công sức lớn không.
-- **Mức nguy hại nếu chậm:** lỗi bảo mật đang xảy ra, mất doanh thu, rủi ro pháp lý.
-- **Khả năng dự phòng:** có thể chuyển sang phương án đơn giản hơn nếu thử nghiệm thất bại không.
-- **Độ tin cậy của các ước lượng:** lịch nghỉ, phụ thuộc bên thứ ba, biến động công việc.
+- **Deadline when results are needed:** registration open date, contractual obligation, rollout window.
+- **Actual lead time:** discovery, procurement, development, review, testing, deployment.
+- **Uncertainty level:** what crucial unknowns remain, when new information will arrive.
+- **Reversibility:** does reversing lose data, incur penalty fees, or require major effort.
+- **Harm of delay:** active security bug, lost revenue, legal risk.
+- **Fallback capability:** can the team switch to a simpler option if an experiment fails.
+- **Estimate reliability:** holidays, third-party dependencies, workload variability.
 
-### 2.3. Một số hiểu lầm cần loại bỏ
+### 2.3. Misconceptions to clear away
 
-- **Sai:** “Chưa quyết định tức là chưa cần làm gì.” **Đúng:** có thể đang làm việc quan trọng nhất: phỏng vấn, thử nghiệm, chia nhỏ hoặc thiết kế ranh giới giữ tùy chọn mở.
-- **Sai:** “Cứ có thêm dữ liệu thì đợi tiếp.” **Đúng:** chỉ đợi nếu dữ liệu sắp có có khả năng **thay đổi lựa chọn** và giá trị của nó lớn hơn rủi ro trì hoãn.
-- **Sai:** “Lean nói phải quyết mọi thứ càng muộn càng tốt.” **Đúng:** quyết sớm những việc cần thiết, khó hồi phục khi trễ hoặc có rủi ro cấp bách; trì hoãn cam kết không cần thiết.
-- **Sai:** “Đã quyết là không được đổi.” **Đúng:** dùng bằng chứng mới để thích ứng, nhưng ghi rõ chi phí đổi hướng và trách nhiệm ra quyết định.
-- **Sai:** “Giữ nhiều lựa chọn nghĩa là triển khai tất cả.” **Đúng:** có thể giữ **phương án kỹ thuật khả thi** mà chưa phải trả toàn bộ chi phí xây dựng chúng.
+- **Wrong:** "Undecided means nothing needs doing yet." **Right:** the most important work may already be underway: interviews, experiments, slicing, or designing boundaries that keep options open.
+- **Wrong:** "As long as more data exists, keep waiting." **Right:** wait only if incoming data can **change the choice** and its value exceeds the risk of delay.
+- **Wrong:** "Lean says decide everything as late as possible." **Right:** decide early on urgent risks, hard-to-recover late items, or mandatory duties; defer unnecessary commitments.
+- **Wrong:** "Once decided, it cannot change." **Right:** use new evidence to adapt, while explicitly recording switching costs and decision accountability.
+- **Wrong:** "Keeping multiple options means implementing all of them." **Right:** one can preserve **viable technical options** without paying the full build cost for every one.
 
-## 3. Phân loại quyết định trước khi lựa chọn thời điểm
+## 3. Classifying decisions before choosing timing
 
-Không phải quyết định nào cũng cần cùng độ nghiên cứu.
+Not every decision warrants the same research depth.
 
-### 3.1. Quyết định dễ đảo ngược
+### 3.1. Easily reversible decisions
 
-Ví dụ:
-- Thử một cách diễn đạt của nút đăng ký cho nhóm người dùng nhỏ.
-- Điều chỉnh thứ tự hai câu hỏi trong khảo sát.
-- Thay đổi cách trình bày dashboard nội bộ khi có thể hoàn tác.
-- Thử WIP limit trên bảng Kanban trong một khoảng ngắn.
+Examples:
+- Testing phrasing on a registration button for a small user group.
+- Reordering two survey questions.
+- Changing layout of an internal dashboard when easily undone.
+- Testing a Kanban WIP limit for a short period.
 
-Nếu tác động nhỏ, chi phí đổi lại thấp và người dùng không chịu rủi ro đáng kể, nhóm có thể **quyết nhanh, triển khai nhỏ, quan sát và sửa**. Không cần hội đồng phê duyệt nhiều tầng.
+If impact is small, reversal cost is low, and users face no notable risk, the team can **decide quickly, implement small, observe, and adjust**. No multi-tier approval board is needed.
 
-### 3.2. Quyết định khó đảo ngược
+### 3.2. Hard-to-reverse decisions
 
-Ví dụ:
-- Ký hợp đồng nền tảng với mức cam kết dài hạn, phí rút lui lớn.
-- Chọn mô hình dữ liệu khiến việc chuyển đổi sau này tốn công và có nguy cơ mất dữ liệu.
-- Cam kết ngày phát hành công khai với đối tác khi phụ thuộc chưa được xác nhận.
-- Thiết kế lưu dữ liệu cá nhân theo cách khó thay đổi vì yêu cầu pháp lý.
-- Chuyển toàn bộ người dùng sang cơ chế đăng nhập mới không có kế hoạch quay lui.
+Examples:
+- Signing a platform contract with long-term lock-in and heavy exit fees.
+- Choosing a data model making later migration costly and risking data loss.
+- Committing a public release date to partners when dependencies remain unconfirmed.
+- Designing personal-data storage in ways hard to alter due to legal requirements.
+- Migrating all users to a new login flow without a rollback plan.
 
-Những quyết định này thường cần **thử nghiệm, đánh giá phụ thuộc, phương án dự phòng và người chịu trách nhiệm rõ**, đồng thời phải có hạn quyết định.
+These decisions usually require **experiments, dependency checks, fallback plans, and clear owners**, along with a firm decision deadline.
 
-### 3.3. Quyết định phải làm sớm vì nguy cơ nếu chậm
+### 3.3. Decisions that must happen early due to harm if delayed
 
-Không nên trì hoãn:
-- Chặn lỗ hổng đang làm lộ dữ liệu.
-- Khôi phục dịch vụ đang ngừng hoạt động gây thiệt hại.
-- Tuân thủ mốc pháp lý hoặc an toàn không thể lùi.
-- Đặt lịch đánh giá bảo mật nếu nó là điều kiện trước khi phát hành.
-- Mở đầu trao đổi với đối tác khi thời gian họ phản hồi kéo dài.
+Do not postpone:
+- Blocking a vulnerability actively exposing data.
+- Restoring an outage causing ongoing harm.
+- Meeting immovable legal or safety deadlines.
+- Scheduling a security assessment if it is a release prerequisite.
+- Starting partner discussions when partner turnaround takes long.
 
-Ở đây nguyên tắc Lean không biện hộ cho việc chờ đủ bằng chứng hoàn hảo. Nhóm có thể ra **quyết định giảm thiểu rủi ro ngay**, sau đó tiếp tục học hỏi để chọn giải pháp bền vững.
+Here the Lean principle does not justify waiting for perfect proof. The team can make an **immediate risk-mitigation decision**, then keep learning toward a sustainable solution.
 
-### 3.4. Ma trận lựa chọn chiến lược quyết định
+### 3.4. Decision strategy matrix
 
-| Tác động / khả năng đảo ngược | Dễ đảo ngược | Khó đảo ngược |
+| Impact / Reversibility | Easily reversible | Hard to reverse |
 | --- | --- | --- |
-| **Tác động nhỏ** | Quyết nhanh, thử nhỏ, xem lại | Xác định chi phí đổi, thử giới hạn trước khi cam kết |
-| **Tác động lớn** | Thử có kiểm soát, đặt guardrail và rollback | Thu bằng chứng sớm, đánh giá rủi ro/phụ thuộc, đặt mốc quyết định có dự phòng |
-| **Đang gây hại nghiêm trọng** | Ưu tiên ứng phó, kiểm soát tác động | Ưu tiên quyết định an toàn với người có trách nhiệm; không chờ thí nghiệm dài |
+| **Low impact** | Decide fast, test small, review | Assess switching cost, run bounded trial before committing |
+| **High impact** | Run controlled trial, set guardrails and rollback | Gather evidence early, assess risk/dependencies, set deadline with buffer |
+| **Currently causing severe harm** | Prioritize response, contain impact | Prioritize safety decision with accountable owner; do not wait for long studies |
 
-Đây là **khung thực hành**, không phải bảng chuẩn bắt buộc trong Lean. “Dễ đảo ngược” phải được đánh giá cả về kỹ thuật lẫn **niềm tin người dùng, hợp đồng, quyền riêng tư và chi phí vận hành**.
+This is a **practical framework**, not a mandatory Lean table. "Easily reversible" must be assessed technically as well as across **user trust, contracts, privacy, and operating costs**.
 
-## 4. “Đủ thông tin” là mức nào?
+## 4. How much information is "sufficient"?
 
-Câu hỏi khó nhất không phải “có nhiều dữ liệu chưa?” mà là **“Thông tin nào có thể làm thay đổi lựa chọn, và nếu chưa biết thì rủi ro khi quyết định là gì?”**
+The hardest question is not "do we have lots of data?" but **"What information could change our choice, and if unknown, what is the risk of deciding now?"**
 
-### 4.1. Phân biệt ba loại thông tin
+### 4.1. Distinguishing three kinds of information
 
-| Loại thông tin | Ví dụ | Ý nghĩa đối với quyết định |
+| Information type | Example | Meaning for the decision |
 | --- | --- | --- |
-| **Bắt buộc trước khi quyết** | Quy tắc xác nhận chỗ, nghĩa vụ bảo vệ dữ liệu, hạn ký hợp đồng | Thiếu có thể gây quyết định sai hoặc không hợp lệ |
-| **Có ích và có thể thu sớm** | Học viên thực sự cần kênh thông báo nào; khả năng tích hợp của nhà cung cấp | Thu bằng phỏng vấn, nguyên mẫu hoặc thử nhỏ |
-| **Có thể học sau bằng thay đổi an toàn** | Màu sắc thông báo nào dễ đọc hơn trong ngữ cảnh thực | Tránh giữ toàn bộ công việc chờ nghiên cứu chi tiết không quan trọng |
+| **Mandatory before deciding** | Seat confirmation rules, data protection obligations, contract deadlines | Missing it risks an invalid or wrong decision |
+| **Helpful and gatherable early** | Which notification channel learners truly need; vendor integration fit | Gather via interviews, prototypes, or small trials |
+| **Learnable later via safe changes** | Which notification color reads better in live context | Avoid stalling everything for minor details |
 
-Cần giữ **độ chắc chắn phù hợp mức độ hậu quả**. Một nút giao diện dễ đổi thường chỉ cần dữ liệu đủ dùng; một cơ chế xử lý thanh toán đòi hỏi đánh giá nghiêm túc hơn nhiều.
+Keep **certainty proportional to consequence**. A quick UI button wording only needs sufficient data; a payment-processing mechanism demands far deeper scrutiny.
 
-### 4.2. Bộ câu hỏi quyết định tối thiểu
+### 4.2. Minimum decision checklist of questions
 
-1. **Chính xác quyết định cần đưa ra là gì?** Không dùng nhãn mơ hồ như “chọn công nghệ tốt nhất”.
-2. **Các phương án còn khả thi là gì?** Bao gồm phương án đơn giản hơn hoặc chưa làm.
-3. **Tiêu chí thành công và rủi ro không được vượt là gì?**
-4. **Chưa biết điều gì có thể đảo chiều thứ tự các phương án?**
-5. **Có cách học rẻ và nhanh hơn việc triển khai toàn bộ không?**
-6. **Chậm thêm một tuần sẽ mất gì?**
-7. **Đến ngày nào phải quyết để còn đủ thời gian thực hiện và kiểm chứng?**
-8. **Ai có trách nhiệm quyết định và ai cần được tham vấn?**
-9. **Điều kiện nào khiến quyết định cần xem lại?**
+1. **What exact decision must be made?** Avoid vague labels like "choose the best tech."
+2. **What viable options exist?** Include simpler options or doing nothing yet.
+3. **What are success criteria and unbreachable risks?**
+4. **What unknown could reverse the ranking of options?**
+5. **Is there a cheaper, faster way to learn than building everything?**
+6. **What is lost by waiting one more week?**
+7. **By what date must we decide to leave enough time to implement and verify?**
+8. **Who owns the decision and who must be consulted?**
+9. **What conditions would trigger revisiting the decision?**
 
-Một quyết định có trách nhiệm có thể nói: “Chưa biết chắc 100%, nhưng đã biết các rủi ro trọng yếu, có đường quay lui và phương án phù hợp với mục tiêu; chờ thêm chưa chắc làm thay đổi lựa chọn.” Đó là **đủ thông tin**, không phải sự chắc chắn tuyệt đối.
+A responsible decision can state: "We aren't 100% certain, yet we know the key risks, have a fallback path, and have an option aligned with goals; waiting further is unlikely to change the choice." That is **sufficient information**, not absolute certainty.
 
-### 4.3. Phân biệt sự kiện, giả định và phán đoán
+### 4.3. Distinguishing facts, assumptions, and judgment
 
-Ví dụ:
+Example:
 
-- **Sự kiện quan sát:** 12 trong 20 người dùng thử hỏi lại trạng thái đăng ký.
-- **Giả định:** thêm SMS sẽ làm số người hỏi lại giảm đáng kể.
-- **Phán đoán:** thử cải thiện thông báo trên trang trước khi ký hợp đồng SMS là lựa chọn hợp lý.
-- **Điều còn thiếu:** những người dùng khác có cần thông báo khi không mở trang không?
+- **Observed fact:** 12 out of 20 trial users asked follow-up questions about registration status.
+- **Assumption:** adding SMS will substantially cut follow-up questions.
+- **Judgment:** testing clearer on-page status before signing an SMS contract is a sensible option.
+- **Missing piece:** do other users need notifications when not looking at the page?
 
-Việc ghi rõ các loại thông tin giúp nhóm tránh trình bày ý kiến cá nhân như bằng chứng thực nghiệm.
+Labeling types of information keeps teams from presenting personal opinions as empirical proof.
 
-## 5. Giá trị của thông tin và chi phí trì hoãn
+## 5. Value of information and cost of delay
 
-### 5.1. Vì sao học thêm có thể đáng giá?
+### 5.1. Why learning more can pay off
 
-Giả sử hai giải pháp đều có vẻ đáp ứng nhu cầu. Nếu thử nghiệm nhỏ cho thấy một giải pháp phù hợp hơn hẳn, nhóm tránh được chi phí tích hợp, bảo trì hoặc thay đổi dữ liệu của giải pháp kém phù hợp.
+Suppose two solutions both appear to meet needs. If a small test reveals one fits far better, the team avoids integration, maintenance, or data-migration costs of the worse option.
 
-**Giá trị thông tin (value of information)** không đơn giản là số lượng báo cáo được đọc. Giá trị đến từ việc **thông tin đó có thể thay đổi quyết định tốt hơn** và ngăn chi phí lựa chọn sai.
+**Value of information** is not merely the count of reports read. Value comes from whether **the information can improve the decision** and prevent costly wrong choices.
 
-Một thử nghiệm có thể đáng làm nếu:
-- Câu hỏi thực sự ảnh hưởng lựa chọn.
-- Có thể có câu trả lời trước mốc quyết định.
-- Chi phí thử tương xứng với hậu quả của việc chọn nhầm.
-- Kết quả được đo đủ tin cậy cho mục đích quyết định.
-- Không tạo rủi ro chất lượng, quyền riêng tư hoặc an toàn không chấp nhận được.
+An experiment may be worth doing if:
+- The question genuinely affects the choice.
+- An answer can arrive before the decision deadline.
+- Trial cost is proportional to the consequence of choosing wrong.
+- Results can be measured reliably enough for the decision.
+- It introduces no unacceptable quality, privacy, or safety risks.
 
-### 5.2. Chi phí trì hoãn là gì?
+### 5.2. What is cost of delay?
 
-**Cost of delay** là giá trị hoặc cơ hội có thể mất đi khi việc giao kết quả hoặc ra quyết định bị chậm. Nó có thể bao gồm:
-- Người dùng tiếp tục gặp vấn đề và phải thao tác thủ công.
-- Công việc hỗ trợ và sửa lỗi tiếp tục tiêu tốn năng lực.
-- Bỏ lỡ đợt mở bán, đối tác hoặc mốc thị trường.
-- Tiếp tục chịu rủi ro dữ liệu, bảo mật hoặc tuân thủ.
-- Mất cơ hội nhận phản hồi thật để điều chỉnh giải pháp.
+**Cost of delay** is value or opportunity lost when delivering results or making decisions is delayed. It can include:
+- Users continuing to struggle and rely on manual workarounds.
+- Support and bug fixing continuing to drain capacity.
+- Missing a launch window, partner commitment, or market milestone.
+- Continuing exposure to data, security, or compliance risk.
+- Losing chances for real feedback to tune the solution.
 
-Không phải mọi chi phí đều quy đổi đáng tin thành tiền. Nhóm có thể dùng **mức ảnh hưởng, bằng chứng và giới hạn thời gian** thay vì dựng các con số chính xác giả.
+Not all costs reliably convert to currency. Teams can use **impact level, evidence, and time bounds** instead of inventing fake precise numbers.
 
-### 5.3. Công thức suy nghĩ, không phải máy ra quyết định
+### 5.3. A thinking formula, not a decision machine
 
-Một phép cân nhắc đơn giản:
+A simple trade-off check:
 
 ~~~text
-Lợi ích tiềm năng của việc chờ thêm
-    = giảm rủi ro chọn sai + giữ khả năng đổi hướng
+Potential benefit of waiting longer
+    = lower risk of wrong choice + preserved pivot ability
 
-Chi phí tiềm năng của việc chờ thêm
-    = giá trị bị trì hoãn + nguy cơ trễ hạn
-    + chi phí cơ hội + rủi ro do chưa xử lý
+Potential cost of waiting longer
+    = delayed value + risk of missing deadline
+    + opportunity cost + unmitigated risk exposure
 
-Nên chờ khi thông tin sắp thu được có khả năng
-thay đổi lựa chọn đủ nhiều so với chi phí và rủi ro chờ.
+Wait when incoming information is likely to shift
+the choice enough to outweigh waiting costs and risks.
 ~~~
 
-Đây là **khung thảo luận định tính**. Không có phép tính này thay thế đánh giá bắt buộc về bảo mật, pháp lý hoặc tác động đến con người.
+This is a **qualitative discussion frame**. No such calculation replaces mandatory security, legal, or human-impact reviews.
 
-### 5.4. Ví dụ định lượng giả định
+### 5.4. Hypothetical quantitative example
 
-Một nhóm cân nhắc tích hợp SMS ngay hay thử thông báo rõ ràng trên giao diện trước:
+A team weighs integrating SMS right away vs. testing clear on-screen notifications first:
 
-- Cam kết tích hợp SMS ngay có thể làm phát sinh **12 ngày công**.
-- Một nguyên mẫu và đợt dùng thử nhỏ mất **3 ngày công**.
-- Nếu thử nghiệm chỉ ra không cần SMS, nhóm tránh được phần lớn 12 ngày công.
-- Nhưng nếu chờ ba ngày khiến lỡ một mốc hợp đồng quan trọng, chi phí thực tế có thể lớn hơn thời gian tiết kiệm.
+- Committing to SMS integration immediately could incur **12 person-days**.
+- A prototype and small trial cost **3 person-days**.
+- If the test shows SMS is unneeded, the team avoids most of those 12 person-days.
+- Yet if waiting three days misses a key contractual milestone, actual cost could outweigh saved effort.
 
-**Kết luận hợp lý:** cần hỏi có bao nhiêu thời gian trước hạn, kịch bản nào cần SMS thật, chi phí của việc chậm ba ngày và liệu dùng thử có đủ khả năng phân biệt phương án. Không thể kết luận “cứ thử ba ngày” chỉ vì 3 nhỏ hơn 12.
+**Sensible conclusion:** ask how much time remains before deadline, which scenarios truly need SMS, the cost of a three-day slip, and whether the trial can distinguish options. You cannot conclude "always test for three days" simply because 3 is less than 12.
 
-### 5.5. Ví dụ expected value với giả định công khai
+### 5.5. Expected value example with explicit assumptions
 
-Giả sử một nhóm đang phân vân giữa giải pháp A và B. Dựa trên đánh giá sơ bộ **giả định**, rủi ro nếu chọn sai có thể gây thêm **20 ngày công**, với khả năng nhóm tự ước lượng là **30%**. Giá trị tổn thất kỳ vọng ở mức sơ bộ là:
+Suppose a team is torn between solutions A and B. Based on preliminary **assumed** estimates, choosing wrong could cause **20 extra person-days** of rework, with a self-estimated **30%** probability. Preliminary expected loss is:
 
 ~~~text
-Tổn thất kỳ vọng ước tính = 0,30 × 20 = 6 ngày công
+Estimated expected loss = 0.30 × 20 = 6 person-days
 ~~~
 
-Một phép thử chi phí 2 ngày công **chỉ đáng xem xét**, chứ chưa tự động đáng làm: phép thử phải có khả năng phát hiện lựa chọn sai đủ tốt; chưa kể chi phí chờ đợi và giới hạn thời gian.
+A 2-person-day test is **worth considering**, not automatically worth running: the test must detect wrong choices reliably enough, aside from waiting costs and schedule limits.
 
-Nếu thử nghiệm chỉ phân biệt được những điều không ảnh hưởng lựa chọn, **giá trị thông tin có thể gần bằng không**. Các tỷ lệ nêu trên là số giả định minh họa tư duy, không phải dữ liệu dự báo thực tế.
+If the test only distinguishes details irrelevant to the choice, **the value of information may be near zero**. These percentages are hypothetical illustrations of thinking, not real forecast data.
 
-## 6. Xác định mốc quyết định từ thời gian thực hiện và rủi ro
+## 6. Determining decision milestones from lead time and risk
 
-### 6.1. Một cách ước lượng mốc muộn nhất
+### 6.1. One way to estimate the latest commit point
 
-Nếu các bước phải diễn ra **tuần tự**:
+If steps must run **sequentially**:
 
 ~~~text
-Mốc quyết định muộn nhất
-    ≈ Mốc cần kết quả
-      − thời gian mua sắm/tích hợp
-      − thời gian kiểm thử/chấp nhận
-      − khoảng dự phòng phù hợp
+Latest decision milestone
+    ≈ Target result date
+      − procurement/integration time
+      − testing/acceptance time
+      − appropriate buffer
 ~~~
 
-Ví dụ nhóm cần sẵn sàng trước ngày ra mắt. Theo ước lượng và phụ thuộc hiện biết:
-- Tích hợp nhà cung cấp sau khi ký: **10 ngày làm việc**.
-- Đánh giá an toàn và kiểm chứng sau tích hợp: **5 ngày làm việc**.
-- Khoảng đệm rủi ro: **3 ngày làm việc**.
+Suppose a team must be ready before launch day. Based on currently known estimates and dependencies:
+- Vendor integration after signing: **10 working days**.
+- Safety review and post-integration verification: **5 working days**.
+- Risk buffer: **3 working days**.
 
-Nếu các bước tuần tự, nhóm cần quyết định **ít nhất khoảng 18 ngày làm việc trước thời điểm cần kết quả**. Đây là mốc **ước lượng kèm giả định**, chưa tính lịch nghỉ và thay đổi phạm vi.
+If sequential, the team must decide **at least ~18 working days before the target result date**. This is an **estimate with assumptions**, excluding holidays and scope changes.
 
-Không được quy đổi máy móc 18 ngày làm việc thành 18 ngày lịch. Nếu các bước có thể chồng lấp, có thể rút ngắn; nếu có phụ thuộc hoặc chậm trễ nhà cung cấp, có thể phải quyết sớm hơn.
+Do not mechanically treat 18 working days as 18 calendar days. If steps can overlap, it may shrink; if vendor delays or dependencies exist, the decision may need to happen earlier.
 
-### 6.2. Mốc quyết định khác mốc bắt đầu học hỏi
+### 6.2. Decision point differs from start of learning
 
-Nếu phải ký trước mốc 18 ngày làm việc, nhóm nên khởi động các hoạt động có thể thu được thông tin **trước đó**:
-- Xác nhận người dùng nào cần nhận tin khi không mở ứng dụng.
-- Làm nguyên mẫu hai cách truyền đạt trạng thái.
-- Hỏi nhà cung cấp về bảo mật, giới hạn và chi phí.
-- Thử một luồng thông báo không cần gắn chặt với nhà cung cấp.
-- Xác định phương án dự phòng nếu tích hợp không thể hoàn tất.
+If signing must occur before the 18-working-day mark, the team should launch info-gathering activities **beforehand**:
+- Confirm which users need messages when off-app.
+- Prototype two ways of communicating status.
+- Ask vendors about security, limits, and pricing.
+- Test a notification flow decoupled from a specific vendor.
+- Define a fallback if integration cannot finish.
 
-Một nhóm làm theo Lean có thể **rất chủ động từ sớm** dù giữ lại quyết định cam kết cuối cùng.
+A Lean team can be **highly proactive early on** even while keeping final commitment open.
 
-### 6.3. Ba loại điều kiện kích hoạt cần theo dõi
+### 6.3. Three trigger conditions to monitor
 
-| Điều kiện | Ví dụ | Hành động |
+| Trigger | Example | Action |
 | --- | --- | --- |
-| **Theo bằng chứng** | Đủ phản hồi để nhận diện nhu cầu SMS khi người dùng ngoại tuyến | Chốt phương án theo tiêu chí đã thống nhất |
-| **Theo thời gian** | Còn 18 ngày làm việc trước ngày cần kết quả | Quyết định dựa trên dữ liệu tốt nhất hiện có và dự phòng |
-| **Theo rủi ro** | Xuất hiện lỗi xác nhận trùng trên production | Ưu tiên ứng phó ngay; không chờ đủ kết quả nghiên cứu thông báo |
+| **Evidence-based** | Enough feedback confirming SMS need when users go offline | Lock in option per agreed criteria |
+| **Time-based** | 18 working days left before target date | Decide using best available data and fallback |
+| **Risk-based** | Duplicate confirmation bug appears in production | Respond immediately; do not wait for notification study completion |
 
-Đặt mốc thời gian **và** điều kiện dựa trên bằng chứng giúp tránh tình trạng “chờ mãi vì chưa hoàn hảo”. Điều kiện rủi ro bảo vệ người dùng ngay cả khi kế hoạch ban đầu cho phép trì hoãn.
+Setting time triggers **alongside** evidence triggers prevents "waiting forever for perfection." Risk triggers protect users even when initial plans allow waiting.
 
-## 7. Giữ nhiều phương án khả thi mà không triển khai tất cả
+## 7. Keeping multiple viable options without building all of them
 
-Một cách giảm cam kết sớm là **set-based thinking/design**: tìm hiểu một số phương án trong thời gian giới hạn, loại dần phương án không phù hợp khi có bằng chứng, rồi hội tụ khi cần.
+One way to avoid premature commitment is **set-based thinking/design**: explore several options within a bounded period, eliminate unsuitable ones as evidence arrives, and converge when needed.
 
-### 7.1. Ví dụ các phương án thông báo
+### 7.1. Notification options example
 
-| Phương án | Giá trị có thể có | Bất định quan trọng | Cách thử rẻ |
+| Option | Potential value | Key uncertainty | Cheap test |
 | --- | --- | --- | --- |
-| **A. Trạng thái rõ trong trang** | Học viên tự kiểm tra khi mở trang | Có đủ cho người không quay lại trang? | Nguyên mẫu, quan sát dùng thử |
-| **B. Email** | Người dùng nhận lại thông tin không cần truy cập | Khả năng đến hộp thư, hiểu trạng thái | Gửi thử trên phạm vi nhỏ, kiểm tra nội dung |
-| **C. SMS** | Có thể tiếp cận khi không dùng email/app | Đồng ý nhận tin, chi phí, bảo mật, tích hợp | Khảo sát nhu cầu, đánh giá nhà cung cấp, thử kỹ thuật giới hạn |
-| **D. Không thêm kênh, cải tiến quy trình duyệt** | Loại bỏ nguyên nhân phải hỏi lại | Nhu cầu có đến từ chậm xử lý chứ không phải kênh? | Quan sát điều phối và thời gian phản hồi |
+| **A. Clear on-page status** | Learners check status when opening page | Enough for users who don't return to page? | Prototype, trial observation |
+| **B. Email** | Users get updates without visiting site | Inbox delivery, status clarity | Small-scope test send, content check |
+| **C. SMS** | Reaches users off email/app | Opt-in consent, cost, security, integration | Demand check, vendor review, bounded tech test |
+| **D. No new channel; improve review workflow** | Removes need to ask follow-up questions | Does demand stem from slow processing, not channel? | Observe coordination and response times |
 
-Nhóm không cần xây đầy đủ cả bốn phương án. Có thể:
-- Trình bày cùng một **trạng thái nghiệp vụ** qua một lớp giao diện dễ thay đổi.
-- Tách **quy tắc xác nhận chỗ** khỏi **kênh thông báo**, tránh khóa logic nghiệp vụ vào SMS.
-- Kiểm tra trước phương án ít chi phí và dễ đảo ngược.
-- Lựa chọn kênh thêm sau nếu người dùng thực sự cần.
+The team does not have to fully build all four. They can:
+- Expose the same **business status** through an easily modifiable UI layer.
+- Decouple **seat-confirmation rules** from **notification channels**, avoiding locking business logic into SMS.
+- Test low-cost, easily reversible options first.
+- Add extra channels later if users genuinely need them.
 
-### 7.2. Thiết kế giữ tùy chọn mở
+### 7.2. Option-preserving design
 
-Một số kỹ thuật hỗ trợ:
-- **Đường ranh giới mô-đun rõ:** phần xác định trạng thái không phụ thuộc trực tiếp vào từng kênh thông báo.
-- **Interface/adapter:** mô tả hành vi gửi thông báo ở ranh giới có thể thay đổi nhà cung cấp.
-- **Feature flag:** bật/tắt hoặc mở dần một tính năng khi có cách quản lý và rollback phù hợp.
-- **Trường dữ liệu có thể mở rộng:** tránh khóa nghiệp vụ vào một lựa chọn khi còn nhiều kịch bản đáng tin.
-- **Automated tests:** bảo vệ hành vi cốt lõi khi thay đổi giải pháp.
-- **Thử nghiệm ngắn:** kiểm tra kỹ thuật hoặc trải nghiệm trước khi cam kết lớn.
+Supporting techniques:
+- **Clear module boundaries:** status determination does not depend directly on individual notification channels.
+- **Interface/adapter:** describe notification sending at a boundary where providers can swap.
+- **Feature flags:** toggle or roll out gradually when backed by proper management and rollback.
+- **Extensible data fields:** avoid locking business rules into one choice while credible scenarios remain open.
+- **Automated tests:** protect core behavior when swapping solutions.
+- **Short experiments:** validate technical or UX questions before large commitments.
 
-Tuy nhiên, thiết kế để giữ tùy chọn **cũng có chi phí**. Không nên xây kiến trúc trừu tượng phức tạp cho mười nhà cung cấp giả định chưa có lý do sử dụng. Chỉ giữ những lựa chọn có **xác suất cần và chi phí đổi hướng đáng kể**.
+However, designing for optionality **also has costs**. Do not build intricate abstractions for ten hypothetical vendors with no reason to exist. Preserve optionality only where **likelihood of need and switching cost are significant**.
 
-### 7.3. Điểm hội tụ phải có tiêu chí
+### 7.3. Convergence points must have criteria
 
-Nhóm có thể loại một phương án khi:
-- Không đáp ứng tiêu chuẩn quyền riêng tư, an toàn hoặc pháp lý.
-- Không thể hoàn tất trong cửa sổ thời gian cần thiết.
-- Chi phí và rủi ro vận hành không tương xứng lợi ích dự kiến.
-- Dữ liệu thử cho thấy nhu cầu được đáp ứng tốt bằng cách đơn giản hơn.
-- Một phụ thuộc ngoài nhóm khiến nó không còn khả thi.
+The team can eliminate an option when:
+- It fails privacy, safety, or legal standards.
+- It cannot finish within the required window.
+- Operating costs and risks outweigh expected benefits.
+- Trial data shows a simpler approach meets the need well.
+- An external dependency renders it unviable.
 
-Sau khi loại, ghi rõ **vì sao** để không phải tranh luận lại từ đầu ở Sprint sau.
+Once dropped, document **why** so the same debate does not restart from scratch next Sprint.
 
-## 8. Học nhanh bằng thử nghiệm nhỏ trước khi cam kết lớn
+## 8. Learning fast through small tests before large commitments
 
-### 8.1. Chọn câu hỏi cần trả lời, không chỉ chọn tính năng để demo
+### 8.1. Pick the question to answer, not just a feature to demo
 
-Một phép thử tốt bắt đầu từ câu hỏi:
-> “Học viên phải nhắn hỏi lại vì không hiểu trạng thái hay vì không nhận được thông báo khi rời trang?”
+A good test starts from a question:
+> "Do learners send follow-up messages because they misunderstand status or because they get no updates after leaving the page?"
 
-Hai nguyên nhân dẫn đến hai giải pháp khác nhau. Nếu chỉ hỏi “Bạn có muốn SMS không?”, phản hồi có thể bị thiên lệch bởi mong muốn có thêm chức năng miễn phí.
+Two causes lead to two different solutions. Asking only "Do you want SMS?" invites bias toward wanting free extra features.
 
-Thử nghiệm có thể gồm:
-1. Phỏng vấn về **trải nghiệm thực trước đây**, không chỉ hỏi người dùng thích gì.
-2. Quan sát một mẫu người dùng tự thực hiện đăng ký với thông báo rõ hơn.
-3. Đo tỷ lệ hiểu đúng trạng thái và số lần phải hỏi lại.
-4. Kiểm thử khả năng cập nhật trạng thái đúng và quyền truy cập.
-5. Thu ý kiến về các tình huống ngoại tuyến hoặc thông báo muộn.
-6. Chốt quyết định dựa trên tiêu chí được công bố trước.
+Testing can include:
+1. Interviews about **real past experiences**, not just asking what users like.
+2. Observing a sample of users completing registration with clearer messages.
+3. Measuring rate of accurately understanding status and follow-up question count.
+4. Testing accurate status updates and access permissions.
+5. Gathering input on offline or delayed-notification situations.
+6. Locking the decision against pre-published criteria.
 
-### 8.2. Mẫu giả thuyết kiểm chứng
+### 8.2. Testable hypothesis template
 
 ~~~text
-QUYẾT ĐỊNH CẦN HỖ TRỢ:
-Có cần tích hợp SMS trong phiên bản đầu không?
+DECISION TO SUPPORT:
+Must SMS integration be included in version one?
 
-GIẢ THUYẾT:
-Thông báo trạng thái rõ và email khi thích hợp đủ giúp
-phần lớn học viên hiểu kết quả trong luồng thử nghiệm.
+HYPOTHESIS:
+Clear status messages and email where appropriate suffice for
+most learners to understand results in the test flow.
 
-ĐỐI TƯỢNG:
-Học viên thử nghiệm, có cả người ít sử dụng email.
+AUDIENCE:
+Trial learners, including infrequent email users.
 
-PHÉP THỬ:
-Cho người dùng thực hiện đăng ký với nguyên mẫu và
-quan sát họ diễn giải trạng thái, hành động tiếp theo.
+EXPERIMENT:
+Have users register with the prototype and
+observe how they interpret status and next actions.
 
-THÔNG TIN CẦN GHI:
-Số người hiểu đúng, trường hợp hỏi lại, lỗi gửi thông báo,
-người dùng cần thông báo khi không mở ứng dụng.
+DATA TO RECORD:
+Correct understanding count, follow-up questions, notification errors,
+users needing updates when off-app.
 
-GUARDRAIL:
-Không phát sinh xác nhận sai chỗ hoặc lộ dữ liệu cá nhân.
+GUARDRAILS:
+No over-confirmed seats or personal data leaks.
 
-MỐC QUYẾT ĐỊNH:
-Trước hạn bắt buộc để tích hợp, kiểm thử và phát hành.
+DECISION MILESTONE:
+Before mandatory deadline for integration, testing, and release.
 
-CÁCH DÙNG KẾT QUẢ:
-Nếu nhu cầu ngoại tuyến đáng kể, đánh giá kỹ SMS;
-nếu chưa, ưu tiên phương án đơn giản có thể mở rộng.
+HOW RESULTS WILL BE USED:
+If offline need is substantial, thoroughly evaluate SMS;
+if not, prioritize a simple extensible option.
 ~~~
 
-Ví dụ trên không đề xuất ngưỡng tỷ lệ có tính phổ quát. Nhóm cần đặt tiêu chí theo mục tiêu, mức độ rủi ro, tính đại diện của mẫu và tác động của sai lầm.
+The example above does not propose a universal percentage threshold. Teams must set criteria matching goals, risk level, sample representativeness, and error consequences.
 
-### 8.3. Không nhầm thử nghiệm với bằng chứng chắc chắn
+### 8.3. Do not confuse trials with conclusive proof
 
-Nếu 8/10 người dùng thử hiểu trạng thái, nhóm có **tín hiệu ban đầu** chứ không có bằng chứng rằng đúng 80% của toàn bộ người dùng sẽ hiểu. Cần xem người dùng được chọn thế nào, có tình huống đặc biệt nào chưa thử, có đồng thời nhiều thay đổi hay không.
+If 8/10 trial users understand the status, the team has an **initial signal**, not proof that exactly 80% of all users will understand. Check how users were sampled, whether edge cases went untested, and whether multiple variables changed together.
 
-Dữ liệu định tính có thể chỉ ra **nguyên nhân cần điều tra**; chỉ số định lượng hỗ trợ theo dõi khi định nghĩa và cỡ mẫu phù hợp. Quyết định có thể vẫn phải được đưa ra với bất định còn lại, nhưng cần **ghi lại bất định**, không biến suy đoán thành sự thật.
+Qualitative data points to **causes worth investigating**; quantitative metrics aid tracking when definitions and sample sizes fit. Decisions may still happen with remaining uncertainty, yet **record the uncertainty** rather than turning guesses into facts.
 
-## 9. Quy trình ra quyết định Lean có mốc kết thúc
+## 9. A Lean decision process with an endpoint
 
-### 9.1. Luồng quyết định minh họa
+### 9.1. Illustrative decision flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận diện vấn đề và quyết định cần đưa ra] --> B[Phân loại hậu quả, khả năng đảo ngược]
-    B --> C{Có nguy cơ đang gây hại hoặc nghĩa vụ cấp bách?}
-    C -->|Có| D[Ra quyết định bảo vệ người dùng và giảm thiểu rủi ro ngay]
-    C -->|Không| E[Liệt kê phương án và giả định còn thiếu]
-    E --> F[Đặt tiêu chí đủ thông tin và hạn quyết định]
-    F --> G{Thông tin mới có thể đảo chiều lựa chọn?}
-    G -->|Không| H[Quyết định theo bằng chứng hiện có]
-    G -->|Có, còn đủ thời gian| I[Thử nghiệm nhỏ, giữ tùy chọn khả thi]
-    I --> J[Đánh giá dữ liệu và chi phí tiếp tục chờ]
-    J --> K{Đủ bằng chứng hoặc đã tới hạn?}
-    K -->|Chưa| I
-    K -->|Rồi| H
-    D --> L[Thực hiện và kiểm tra kết quả]
+    A[Identify problem and decision needed] --> B[Classify consequences and reversibility]
+    B --> C{Ongoing harm or urgent obligation?}
+    C -->|Yes| D[Decide immediately to protect users and mitigate risk]
+    C -->|No| E[List options and missing assumptions]
+    E --> F[Set sufficient-info criteria and decision deadline]
+    F --> G{Can new info reverse the choice?}
+    G -->|No| H[Decide on existing evidence]
+    G -->|Yes, time allows| I[Run small test, keep viable options open]
+    I --> J[Evaluate data and cost of continuing to wait]
+    J --> K{Sufficient evidence or deadline reached?}
+    K -->|No| I
+    K -->|Yes| H
+    D --> L[Execute and verify results]
     H --> L
-    L --> M[Đối chiếu giả thuyết, cập nhật backlog và học hỏi]
+    L --> M[Compare against hypothesis, update backlog, learn]
 ~~~
 
-Vòng thử nghiệm phải có **giới hạn thời gian và tiêu chí dừng**. Nếu mỗi lần thất bại lại yêu cầu thêm một thí nghiệm mà không thay đổi quyết định, nhóm có thể đang né tránh trách nhiệm lựa chọn.
+Test loops must have **timeboxes and stop criteria**. If every failure leads to demanding one more test without altering decisions, the team may be dodging accountability for choosing.
 
-### 9.2. Chín bước thực hành
+### 9.2. Nine practical steps
 
-1. **Đặt tên quyết định cụ thể.** Ví dụ “có cam kết nhà cung cấp SMS cho phiên bản đầu không?”
-2. **Xác định ai chịu trách nhiệm.** Ai quyết giá trị sản phẩm, ai chấp thuận ràng buộc bảo mật, ai chọn thiết kế kỹ thuật?
-3. **Liệt kê 2–4 phương án thực sự khả thi.** Đừng chỉ ghi hai ý tưởng đối lập hình thức.
-4. **Đánh giá mức đảo ngược, tác động và deadline.**
-5. **Liệt kê giả định có thể thay đổi thứ tự lựa chọn.**
-6. **Chọn thông tin đủ và cách thu dữ liệu phù hợp chi phí.**
-7. **Đặt mốc quyết định trước last responsible moment**, có người theo dõi.
-8. **Quyết định, thực hiện lát cắt nhỏ, giữ chất lượng và quan sát thực tế.**
-9. **Đối chiếu kết quả, cập nhật quyết định/backlog và chia sẻ điều đã học.**
+1. **Name the specific decision.** E.g., "commit to an SMS vendor for release one?"
+2. **Identify who is accountable.** Who decides product value, security constraints, technical design?
+3. **List 2–4 genuinely viable options.** Avoid listing two token extremes.
+4. **Assess reversibility, impact, and deadline.**
+5. **List assumptions that could reorder options.**
+6. **Define sufficient info and cost-appropriate collection methods.**
+7. **Set the decision milestone before the last responsible moment**, with an owner tracking it.
+8. **Decide, deliver a small slice, keep quality, and observe live use.**
+9. **Compare results, update decisions/backlog, and share learnings.**
 
-### 9.3. Mẫu quyết định tối thiểu
+### 9.3. Minimum decision record template
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| **Decision ID** | Làm sao tìm lại quyết định? |
-| **Vấn đề và mục tiêu** | Vì sao phải quyết, gắn với người dùng/giá trị nào? |
-| **Các phương án** | Có thể chọn gì ngoài phương án đang được đề xuất? |
-| **Thông tin hiện có** | Điều gì là quan sát, điều gì chỉ là giả định? |
-| **Bất định trọng yếu** | Thông tin mới nào có thể làm đổi quyết định? |
-| **Rủi ro và điều kiện bắt buộc** | Điều gì không được đánh đổi? |
-| **Hạn quyết định** | Khi nào còn đủ thời gian để triển khai an toàn? |
-| **Người chịu trách nhiệm** | Ai quyết, ai phải được tham vấn? |
-| **Quyết định và lý do** | Vì sao phương án này được chọn ở thời điểm đó? |
-| **Điều kiện xem lại** | Dữ liệu hoặc sự kiện nào khiến cần đổi hướng? |
+| **Decision ID** | How to find this decision again? |
+| **Problem and goal** | Why must we decide; tied to which user/value? |
+| **Options** | What else could be chosen besides the proposed option? |
+| **Current info** | What is observation vs. assumption? |
+| **Critical uncertainty** | What new info could change the decision? |
+| **Risks and non-negotiables** | What cannot be traded off? |
+| **Decision deadline** | By when is there still time to implement safely? |
+| **Owner** | Who decides, who must be consulted? |
+| **Decision and rationale** | Why was this option selected at that time? |
+| **Review triggers** | What data or event requires changing course? |
 
-Biểu mẫu chỉ cần đủ rõ để quyết định được **truy vết**, không biến thành hồ sơ dài làm chậm một thay đổi nhỏ.
+The template only needs enough clarity for decisions to be **traceable**, without turning into heavy paperwork slowing down small changes.
 
-## 10. Tình huống xuyên suốt: chọn phương thức xác nhận workshop
+## 10. End-to-end scenario: choosing a workshop confirmation method
 
-### 10.1. Bối cảnh giả định
+### 10.1. Hypothetical context
 
-Nhóm đang phát triển sản phẩm đăng ký workshop. **Product Goal** là để học viên tự tìm buổi còn chỗ, gửi yêu cầu và hiểu kết quả, đồng thời điều phối viên kiểm soát sức chứa chính xác.
+A team is building a workshop registration product. The **Product Goal** is for learners to find open sessions, submit requests, and understand outcomes, while coordinators control capacity accurately.
 
-Trong một buổi họp, marketing đề xuất:
-> “Phải có SMS ngay từ bản đầu vì nhìn chuyên nghiệp và khách hàng lớn sẽ thích.”
+In a meeting, marketing proposes:
+> "We must have SMS from release one because it looks professional and big clients will love it."
 
-Developers cho biết tích hợp SMS cần:
-- Đánh giá và ký hợp đồng nhà cung cấp.
-- Kiểm tra quy định đồng ý nhận tin và dữ liệu liên hệ.
-- Tích hợp API, kiểm thử lỗi gửi lại, phát hiện trùng thông báo.
-- Thiết lập theo dõi sự cố và giới hạn chi phí.
-- Có phương án xử lý khi nhà cung cấp chậm hoặc không hoạt động.
+Developers note SMS integration requires:
+- Evaluating and signing a vendor contract.
+- Checking messaging opt-in rules and contact data policies.
+- Integrating APIs, testing retries, handling duplicate notices.
+- Setting up incident monitoring and cost caps.
+- Handling cases when the vendor is slow or down.
 
-Người dùng thử lại nói điều làm họ lo nhất là **nhầm giữa “đã tiếp nhận yêu cầu” và “đã được xác nhận chỗ”**.
+Trial users, however, say their biggest worry is **confusing "request received" with "seat confirmed."**
 
-### 10.2. Tách vấn đề ra khỏi giải pháp
+### 10.2. Separating problem from solution
 
-| Cấp độ | Phát biểu | Loại thông tin |
+| Level | Statement | Information type |
 | --- | --- | --- |
-| **Vấn đề người dùng** | Học viên không biết đã giữ được chỗ hay còn chờ | Cần kiểm chứng, có thể đo qua thử nghiệm |
-| **Giả thuyết giải pháp** | SMS sẽ giúp học viên hiểu và tin vào kết quả | Chưa được chứng minh |
-| **Giải pháp thay thế** | Thông báo trên trang, email, cải thiện quy trình duyệt | Cần so sánh |
-| **Ràng buộc** | Không xác nhận sai, không lộ dữ liệu, tuân thủ quyền liên hệ | Phải được bảo vệ |
-| **Quyết định** | Có cam kết tích hợp SMS trong đợt đầu hay không? | Được đưa ra sau khi cân nhắc bằng chứng và hạn |
+| **User problem** | Learners don't know if a seat is secured or pending | Verifiable, measurable via testing |
+| **Solution hypothesis** | SMS will help learners understand and trust results | Unproven |
+| **Alternative solutions** | On-page status, email, improved review workflow | Needs comparison |
+| **Constraints** | No false confirmations, no data leaks, contact consent compliance | Must be protected |
+| **Decision** | Commit to SMS integration in wave one or not? | Made after weighing evidence and deadlines |
 
-Nếu nhóm bỏ qua phân tách này, họ dễ coi “thêm SMS” là yêu cầu chắc chắn, trong khi vấn đề có thể được giải quyết với chi phí và rủi ro thấp hơn.
+Skipping this separation makes it easy to treat "add SMS" as a fixed requirement, when the problem might be solved at lower cost and risk.
 
-### 10.3. Kế hoạch học trước khi chốt
+### 10.3. Plan to learn before committing
 
-**Tuần khám phá giả định:**
+**Assumption-discovery week:**
 
-1. Product Owner làm rõ nhóm người dùng, hành vi mong muốn và yêu cầu trải nghiệm.
-2. Developers đề xuất phương án kỹ thuật tách trạng thái đăng ký khỏi kênh thông báo.
-3. Thiết kế một nguyên mẫu có “đã tiếp nhận” và “đã xác nhận” rõ ràng.
-4. Cho người dùng thực hiện luồng đăng ký và diễn giải kết quả bằng lời.
-5. Ghi những trường hợp người dùng không mở ứng dụng nên thực sự cần thông báo.
-6. Song song, kiểm tra khả năng ký hợp đồng, tích hợp và các yêu cầu pháp lý đối với SMS.
-7. Đến mốc quyết định, Product Owner cùng nhóm đánh giá theo Product Goal và rủi ro.
+1. Product Owner clarifies user segments, desired behaviors, and UX requirements.
+2. Developers propose a technical design decoupling enrollment status from notification channels.
+3. Build a prototype with explicit "received" and "confirmed" states.
+4. Have users walk through registration and explain outcomes aloud.
+5. Note situations where users leave the app and truly need alerts.
+6. In parallel, check contracting lead times, integration, and legal rules for SMS.
+7. At the decision milestone, Product Owner and team review against the Product Goal and risks.
 
-**Điểm Lean quan trọng:** nhóm **không chờ nghiên cứu xong mới bắt đầu mọi việc**. Họ có thể xây lát cắt đăng ký và kiểm thử tính đúng đắn của sức chứa trong khi chưa cam kết kênh thông báo trả phí.
+**Key Lean takeaway:** the team **does not wait for research to finish before starting everything**. They can build the registration slice and verify capacity accuracy before committing to a paid notification channel.
 
-### 10.4. Dữ liệu minh họa để ra quyết định
+### 10.4. Illustrative data to support the decision
 
-Trong một đợt dùng thử nhỏ **giả định**:
+In a **hypothetical** small trial:
 
-| Tín hiệu | Bản thông báo ban đầu | Bản làm rõ trạng thái |
+| Signal | Initial notification version | Clarified status version |
 | --- | ---: | ---: |
-| Người dùng thử | 20 | 20 |
-| Hiểu đúng “chờ xác nhận” | 9 | 16 |
-| Phải hỏi lại ban tổ chức | 11 | 4 |
-| Cần thông báo khi rời trang | Chưa hỏi rõ | 6 trường hợp được ghi nhận |
-| Tình huống xác nhận trùng | Có rủi ro chưa kiểm chứng hết | Cần kiểm thử độc lập |
+| Trial users | 20 | 20 |
+| Correctly understood "pending confirmation" | 9 | 16 |
+| Had to message organizers | 11 | 4 |
+| Needed alerts after leaving page | Not clearly asked | 6 cases noted |
+| Duplicate confirmation scenario | Unverified risk | Needs independent testing |
 
-Các tỷ lệ quan sát tương ứng: hiểu đúng tăng từ **45% lên 80%** và hỏi lại giảm từ **55% xuống 20%** trong hai nhóm thử. Không được khẳng định thay đổi hiển thị **là nguyên nhân duy nhất**, vì mẫu nhỏ và có thể khác về người dùng.
+Corresponding observed rates: comprehension rose from **45% to 80%** and follow-up questions dropped from **55% to 20%** across the two trial groups. One must not claim the UI change **was the sole cause**, given small samples and potential user differences.
 
-Bằng chứng ban đầu cho thấy **làm rõ trạng thái có ích**, nhưng sáu trường hợp cần thông báo khi rời trang cho thấy vẫn cần tìm hiểu **kênh, tần suất và thời điểm**. Nhóm có thể chọn thử email trước hoặc chỉ mở SMS cho một trường hợp thực sự cần, thay vì ký hợp đồng rộng ngay.
+Initial evidence suggests **clarifying status helps**, yet six off-page alert cases show **channel, frequency, and timing** still need exploring. The team may test email first or enable SMS only for a narrow verified case rather than signing a broad contract immediately.
 
-### 10.5. Đưa ra quyết định có điều kiện
+### 10.5. Making a conditional decision
 
-Một quyết định có thể được ghi:
+A decision can be recorded:
 
-> **Quyết định tạm thời:** Bản đầu sẽ ưu tiên trạng thái rõ trên giao diện, email nếu phù hợp quy trình và kiểm soát sức chứa. Chưa cam kết tích hợp SMS cho toàn bộ người dùng. Giữ ranh giới tích hợp thông báo có thể thay đổi nhà cung cấp.
+> **Provisional decision:** Release one will prioritize clear on-screen status, email where fitting workflow, and capacity controls. Do not commit to full-user SMS integration yet. Keep notification integration boundaries swappable across providers.
 >
-> **Lý do:** Vấn đề chính được xác nhận là hiểu sai trạng thái; dữ liệu hiện tại chưa chứng minh SMS là lựa chọn có giá trị nhất.
+> **Rationale:** The primary verified issue is status misunderstanding; current data does not yet prove SMS is the highest-value option.
 >
-> **Điều kiện xem lại:** Qua thử nghiệm tiếp, nếu nhóm người dùng mục tiêu thường cần thông báo khi không mở ứng dụng hoặc có nghĩa vụ dịch vụ phù hợp, đánh giá phương án SMS với bảo mật, chi phí, đồng ý nhận tin và thời hạn.
+> **Review triggers:** Through ongoing testing, if target users frequently need off-app alerts or a service obligation requires it, evaluate SMS covering security, cost, opt-in consent, and timelines.
 >
-> **Giới hạn:** Không hy sinh quy tắc xác nhận chỗ và bảo vệ dữ liệu trong mọi trường hợp.
+> **Boundary:** Never compromise seat-confirmation rules or data protection under any circumstances.
 
-Đây là **phương án cho tình huống minh họa**, không phải lời khuyên rằng sản phẩm thực tế nên dùng email thay SMS. Nếu có mốc kinh doanh bắt buộc với SMS và dữ liệu đủ, quyết định phải điều chỉnh cho phù hợp.
+This is an **illustrative scenario choice**, not advice that real products should pick email over SMS. If mandatory business deadlines for SMS exist alongside sufficient data, the decision must adjust accordingly.
 
-### 10.6. Học từ kết quả bàn giao
+### 10.6. Learning from delivered results
 
-Sau khi phát hành một Increment đạt Definition of Done, nhóm theo dõi:
-- Tỷ lệ học viên hiểu đúng trạng thái.
-- Tỷ lệ đăng ký hoàn tất, số lần hỏi lại.
-- Lỗi xác nhận trùng, tiết lộ sai dữ liệu hoặc thông báo sai.
-- Thời gian điều phối viên xử lý và xác nhận yêu cầu.
-- Phản hồi về trường hợp ngoại tuyến hoặc cần nhắc nhở.
+After releasing an Increment meeting Definition of Done, the team tracks:
+- Rate of learners accurately understanding status.
+- Registration completion rate, follow-up question counts.
+- Duplicate confirmation bugs, data disclosures, or wrong messages.
+- Coordinator time spent processing and confirming requests.
+- Feedback on offline or reminder scenarios.
 
-Nếu email và giao diện giải quyết đủ nhu cầu, việc không xây SMS có thể tránh lãng phí. Nếu người dùng cần SMS thật, kiến trúc giữ khả năng thay đổi sẽ giúp ra quyết định ở bước sau với thông tin tốt hơn.
+If email and UI satisfy demand, not building SMS avoided waste. If users truly need SMS, an adaptable architecture lets the team decide next with better data.
 
-## 11. Không chỉ sản phẩm: quyết định kỹ thuật và kiến trúc
+## 11. Not just product: technical and architectural decisions
 
-### 11.1. Khi nào nên quyết sớm?
+### 11.1. When to decide early?
 
-Một số quyết định kiến trúc có **chi phí đổi sau này rất cao** hoặc ảnh hưởng ngay đến an toàn:
-- Cơ chế phân quyền và ranh giới dữ liệu cá nhân.
-- Quy tắc không xác nhận vượt sức chứa.
-- Cơ chế sao lưu/phục hồi cho dữ liệu quan trọng.
-- Điều kiện kiểm toán hoặc tuân thủ bắt buộc.
-- Phương án ứng phó khi thành phần quan trọng gặp sự cố.
+Some architectural choices carry **very high late-change costs** or immediately affect safety:
+- Authorization mechanisms and personal-data boundaries.
+- Rules preventing over-capacity confirmations.
+- Backup/recovery for critical data.
+- Mandatory audit or compliance conditions.
+- Fallback behavior when critical components fail.
 
-Nhóm cần đánh giá rủi ro sớm, nhưng vẫn có thể tránh thiết kế phức tạp ngoài nhu cầu. Ví dụ nên định nghĩa **bất biến không xác nhận trùng** từ đầu, trong khi chưa nhất thiết phải chọn toàn bộ nền tảng giao thông báo cho các năm tiếp theo.
+Teams must evaluate risks early while avoiding needless complexity. For instance, define the **no-duplicate-confirmation invariant** from day one, without necessarily picking an entire multi-year notification platform yet.
 
-### 11.2. Khi nào giữ tùy chọn công nghệ?
+### 11.2. When to keep technical options open?
 
-Ví dụ nhóm chưa biết lượng đăng ký sẽ tăng đến đâu. Một cách tiếp cận là:
-1. Xác định **yêu cầu tải và tính đúng đắn hiện biết**.
-2. Dùng kiến trúc đơn giản đủ đáp ứng, có đo lường và kiểm thử.
-3. Thiết kế ranh giới hợp lý để có thể tối ưu hoặc thay đổi thành phần khi số liệu cho thấy cần.
-4. Chỉ cam kết hạ tầng chuyên dụng khi biết điểm nghẽn, chi phí và điều kiện chuyển đổi.
+Suppose the team does not yet know how high registration traffic will scale. One approach:
+1. Identify **currently known load and correctness requirements**.
+2. Use a simple architecture sufficient to meet them, backed by monitoring and tests.
+3. Design clean boundaries so components can be optimized or swapped when metrics show need.
+4. Commit to specialized infrastructure only when bottlenecks, costs, and migration paths are clear.
 
-Không nên vừa chưa có nhu cầu, vừa tốn nhiều Sprint xây hệ thống phân tán phức tạp chỉ vì “sau này chắc sẽ lớn”. Nhưng cũng không thể chờ sản phẩm sập khi tải tăng mới bắt đầu kiểm tra khả năng chịu tải.
+Do not spend multiple Sprints building a complex distributed system before demand exists just because "it might get huge later." Yet do not wait for production to crash under load before testing capacity.
 
-### 11.3. Architecture Decision Record (ADR) ngắn
+### 11.3. Short Architecture Decision Record (ADR)
 
 ~~~text
-ADR-07: Kênh thông báo cho đăng ký workshop
+ADR-07: Notification channels for workshop registration
 
-Bối cảnh:
-Người dùng hiểu sai trạng thái; nhu cầu thông báo ngoài ứng dụng chưa rõ.
+Context:
+Users misunderstand status; off-app notification demand remains unclear.
 
-Quyết định hiện tại:
-Giữ logic trạng thái độc lập kênh; chưa ký hợp đồng SMS dài hạn.
-Dùng phương thức thông báo đơn giản đã đáp ứng kiểm tra cần thiết.
+Current decision:
+Keep status logic channel-independent; defer long-term SMS contract.
+Use a simple notification method meeting required checks.
 
-Lựa chọn đã cân nhắc:
-Giao diện, email, SMS, cải tiến quy trình duyệt.
+Options considered:
+UI status, email, SMS, approval workflow improvements.
 
-Bằng chứng và giả định:
-Dùng thử nhỏ cho thấy thông báo rõ hơn giảm hỏi lại;
-chưa biết nhu cầu ngoại tuyến của toàn bộ người dùng.
+Evidence and assumptions:
+Small trial shows clearer UI messages cut follow-ups;
+full user base's off-app alert need remains unknown.
 
-Rủi ro:
-Thông báo chậm, quyền liên hệ, chi phí nhà cung cấp, lỗi gửi lặp.
+Risks:
+Delayed updates, contact consent, vendor cost, duplicate sends.
 
-Điều kiện xem lại:
-Nhu cầu ngoại tuyến được xác minh hoặc thời hạn hợp đồng bắt buộc.
+Review triggers:
+Offline need verified or mandatory contract deadline arrives.
 
-Người ra quyết định và người tham vấn:
-Product Owner về ưu tiên giá trị;
-Developers và chuyên môn bảo mật về thiết kế/ràng buộc.
+Decision-makers and consultants:
+Product Owner on value priority;
+Developers and security specialists on design/constraints.
 
-Ngày xem lại:
-Trước mốc tích hợp còn đủ thời gian triển khai và kiểm thử.
+Review date:
+Before integration cutoff leaving sufficient build and test time.
 ~~~
 
-ADR không tự quyết định thay nhóm. Giá trị của nó là **giữ bối cảnh và giả định**, để khi quyết định thay đổi, người sau hiểu vì sao ban đầu nhóm chọn phương án đó.
+An ADR does not decide on behalf of the team. Its value lies in **preserving context and assumptions**, so when decisions evolve, future teammates understand why the initial choice was made.
 
-## 12. Kết hợp với Scrum, Kanban và XP
+## 12. Combining with Scrum, Kanban, and XP
 
-### 12.1. Scrum: một Sprint là cơ hội học và thích ứng
+### 12.1. Scrum: each Sprint is a chance to learn and adapt
 
-Trong Scrum:
-- **Product Goal** giúp biết trạng thái sản phẩm cần hướng tới, tránh tối ưu giải pháp không liên quan.
-- **Product Backlog** được sắp thứ tự và cập nhật khi bằng chứng mới xuất hiện.
-- **Sprint Planning** giúp chọn một mục tiêu Sprint có giá trị, đồng thời ra quyết định dựa trên thông tin hiện biết.
-- **Daily Scrum** giúp Developers kiểm tra Sprint Goal, phát hiện blocker và điều chỉnh kế hoạch.
-- **Sprint Review** là dịp kiểm tra Increment, bối cảnh và phản hồi để thích ứng Product Backlog.
-- **Sprint Retrospective** giúp nhóm đánh giá cách quyết định, phối hợp và thử cải tiến.
+In Scrum:
+- **Product Goal** clarifies the target product state, avoiding optimizing irrelevant solutions.
+- **Product Backlog** is ordered and updated as new evidence emerges.
+- **Sprint Planning** selects a valuable Sprint Goal and decides based on known info.
+- **Daily Scrum** helps Developers inspect progress toward the Sprint Goal, spot blockers, and adapt plans.
+- **Sprint Review** inspects the Increment, context, and feedback to adapt the Product Backlog.
+- **Sprint Retrospective** helps review decision-making, collaboration, and test improvements.
 
-**Product Owner** chịu trách nhiệm tối đa hóa giá trị và quản lý hiệu quả Product Backlog; **Developers** chịu trách nhiệm kế hoạch kỹ thuật, chất lượng và Increment; **Scrum Master** giúp Scrum được thực hành hiệu quả. Không nên coi Product Owner là người tự chốt mọi lựa chọn kỹ thuật hoặc coi Developers có thể thay thế người quyết định ưu tiên sản phẩm.
+**Product Owner** is accountable for maximizing value and effective Product Backlog management; **Developers** own technical plans, quality, and the Increment; **Scrum Master** enables effective Scrum practice. Do not treat the Product Owner as unilaterally dictating technical details or Developers as replacing product prioritization.
 
-**Lưu ý:** Scrum không quy định mọi quyết định đều phải chờ Sprint Review. Nếu có đủ bằng chứng và cần ra quyết định sớm để bảo vệ người dùng, nhóm phải thích ứng phù hợp.
+**Note:** Scrum does not require every decision to wait for Sprint Review. When evidence warrants an early decision to protect users, the team must adapt appropriately.
 
-### 12.2. Kanban: giữ luồng minh bạch khi còn bất định
+### 12.2. Kanban: keeping flow transparent under uncertainty
 
-Kanban có thể hỗ trợ bằng:
-- **Định nghĩa luồng công việc** với điểm bắt đầu/kết thúc rõ.
-- Hiển thị hạng mục **discovery/thử nghiệm** và **delivery/triển khai** nếu đây là các loại công việc cần điều phối.
-- **WIP limits** để ngăn mở quá nhiều thử nghiệm hoặc thay đổi cùng lúc.
-- **Work item age** và blocked để thấy một quyết định hay thử nghiệm đang chờ lâu.
-- **Cycle time, throughput, SLE** để hình dung khả năng hoàn tất việc, không đánh đồng với giá trị.
-- Chính sách **expedite** rõ cho sự cố thực sự khẩn.
+Kanban supports by:
+- **Defining workflow** with clear start/end points.
+- Visualizing **discovery/experiment** and **delivery/implementation** items if both need coordination.
+- **WIP limits** to avoid opening too many experiments or changes simultaneously.
+- **Work item age** and blocked flags to spot stalled decisions or tests.
+- **Cycle time, throughput, SLE** to gauge completion capability without equating it to value.
+- Clear **expedite** policy for genuinely urgent incidents.
 
-Nếu nhóm “giữ lựa chọn mở” bằng cách bắt đầu triển khai ba phương án lớn cùng lúc, WIP tăng có thể làm chậm tất cả. Lean và Kanban cùng gợi ý **thử đủ để học, rồi hoàn tất những phần có ích** trước khi mở rộng.
+If a team "keeps options open" by launching three giant builds concurrently, rising WIP slows everything. Lean and Kanban alike suggest **test enough to learn, then finish useful parts** before expanding.
 
-### 12.3. XP: giảm chi phí đổi hướng bằng chất lượng kỹ thuật
+### 12.3. XP: lowering pivot cost through technical quality
 
-Các thực hành **test-driven development**, **pair programming**, **continuous integration**, **refactoring** và thiết kế đơn giản hỗ trợ khả năng thay đổi an toàn:
-- Kiểm thử hồi quy giúp thay phương án mà không làm hỏng quy tắc cũ.
-- Tích hợp thường xuyên giúp nhìn thấy vấn đề sớm.
-- Refactoring có chủ đích giữ code dễ thay đổi khi hiểu biết tăng.
-- Pairing giúp kiểm tra giả định kỹ thuật và chia sẻ kiến thức.
-- Phát hành lát cắt nhỏ giúp nhận phản hồi trước cam kết tiếp theo.
+**Test-driven development**, **pair programming**, **continuous integration**, **refactoring**, and simple design support safe changeability:
+- Regression tests allow swapping options without breaking existing rules.
+- Frequent integration surfaces issues early.
+- Intentional refactoring keeps code modifiable as understanding grows.
+- Pairing checks technical assumptions and shares knowledge.
+- Small-slice releases gather feedback before the next commitment.
 
-XP **không thay thế** trách nhiệm ra quyết định sản phẩm hoặc yêu cầu bảo mật. Nhưng khi chi phí thay đổi giảm, nhóm có thể **trì hoãn cam kết thiết kế lớn** mà vẫn tiếp tục giao giá trị từng phần.
+XP **does not replace** product decision accountability or security controls. Yet when change costs drop, teams can **defer heavy design commitments** while still delivering value incrementally.
 
-### 12.4. Liên hệ với user story và backlog
+### 12.4. Connecting to user stories and backlogs
 
-Một user story diễn đạt **ai cần gì và vì sao**; nó không tự chốt giải pháp. Ví dụ “học viên muốn biết trạng thái” có thể được đáp ứng bởi nhiều lựa chọn giao diện/kênh. Product Backlog cho phép Product Owner điều chỉnh thứ tự khi dữ liệu làm rõ giá trị.
+A user story expresses **who needs what and why**; it does not prescribe a solution. For example, "learners want to know their status" can be served by several UI/channel choices. Product Backlogs let the Product Owner reorder as data clarifies value.
 
-Một Product Backlog item có thể là một **thử nghiệm học hỏi** với câu hỏi và điều kiện hoàn tất rõ, nhưng không nên trình bày kết quả khám phá như đã giao chức năng người dùng. Cần phân biệt **học được điều gì** và **Increment nào đã đạt Definition of Done**.
+A Product Backlog item can represent a **learning experiment** with clear questions and completion criteria, yet discovery outcomes must not be presented as shipped user functionality. Distinguish **what was learned** from **which Increment met Definition of Done**.
 
-## 13. Phân biệt trì hoãn có trách nhiệm với do dự và làm việc dang dở
+## 13. Distinguishing responsible deferral from indecision and unfinished work
 
-### 13.1. Khi trì hoãn là hợp lý
+### 13.1. When deferring is sensible
 
-- Có câu hỏi cụ thể có thể thay đổi lựa chọn.
-- Có hoạt động thu dữ liệu với chi phí tương xứng và người chịu trách nhiệm.
-- Có mốc ra quyết định không vượt last responsible moment.
-- Các phương án còn khả thi đã được xác định.
-- Rủi ro nếu chậm nằm trong giới hạn chấp nhận.
-- Nhóm vẫn giao các phần việc độc lập có giá trị và thu phản hồi.
-- Tiêu chí dừng thử nghiệm đủ rõ để tránh nghiên cứu kéo dài vô hạn.
+- A specific question exists that can change the choice.
+- A cost-proportional data-gathering activity has an accountable owner.
+- A decision milestone exists prior to the last responsible moment.
+- Viable options are identified.
+- Delay risk sits within acceptable limits.
+- Independent valuable pieces still ship and collect feedback.
+- Experiment stop criteria are clear enough to avoid endless research.
 
-### 13.2. Khi trì hoãn trở thành lãng phí
+### 13.2. When deferring becomes waste
 
-- Không ai có quyền ra quyết định cuối cùng.
-- Nhóm liên tục yêu cầu thêm dữ liệu mà không nói dữ liệu đó đổi lựa chọn ra sao.
-- Bằng chứng đủ rõ nhưng vẫn không muốn chịu trách nhiệm.
-- Một phụ thuộc kéo dài khiến toàn bộ công việc bị chặn.
-- Không có thời hạn, người phụ trách hoặc điều kiện xem lại.
-- Quyết định bị hoãn đến khi không còn thời gian kiểm thử, phát hành an toàn.
-- “Giữ lựa chọn” bị hiểu thành xây trước mọi phương án, tăng chi phí và WIP.
+- Nobody holds final decision authority.
+- The team keeps demanding more data without explaining how it alters the choice.
+- Evidence is clear enough yet people avoid taking responsibility.
+- A lingering dependency blocks all work.
+- No deadline, owner, or review conditions exist.
+- Decisions stall until no time remains for testing and safe release.
+- "Keeping options" is misread as pre-building every option, inflating cost and WIP.
 
-### 13.3. Bảng nhận diện nhanh
+### 13.3. Quick recognition table
 
-| Câu nói | Khả năng là | Phản ứng hữu ích |
+| Statement | Likely nature | Useful response |
 | --- | --- | --- |
-| “Chưa biết email có đủ không; thứ Năm có kết quả thử, hạn ký còn hai tuần.” | Trì hoãn có kế hoạch | Theo dõi thử nghiệm và mốc quyết định |
-| “Cứ nghiên cứu thêm, chưa biết khi nào xong.” | Do dự không có điểm dừng | Xác định điều chưa biết, tiêu chí đủ, mốc cuối |
-| “Phải ký SMS ngay vì đối thủ có SMS.” | Cam kết sớm theo suy đoán | Hỏi nhu cầu, tác động, hợp đồng và lựa chọn khác |
-| “Lỗi đang làm mất dữ liệu nhưng cần khảo sát khách hàng trước.” | Trì hoãn nguy hiểm | Kích hoạt ứng phó ngay, giảm thiểu rủi ro |
-| “Làm cả SMS, email, push để chưa phải chọn.” | Tăng WIP/chi phí do hiểu sai tùy chọn | Giữ ranh giới thiết kế, thử giả thuyết, hội tụ có điều kiện |
-| “Tính năng nhỏ này dễ hoàn tác; giao thử có guardrail rồi đo.” | Quyết nhanh có kiểm soát | Làm rõ rollback, chất lượng và chỉ số học hỏi |
+| "Unsure if email suffices; trial finishes Thursday, contract cutoff in two weeks." | Planned deferral | Track experiment and decision milestone |
+| "Keep researching, not sure when it ends." | Open-ended indecision | Define unknowns, sufficiency criteria, hard cutoff |
+| "Sign SMS now because competitors have it." | Speculative early commitment | Ask about need, impact, contract, alternatives |
+| "Bug is losing data but let's survey customers first." | Dangerous delay | Trigger immediate incident response, mitigate risk |
+| "Build SMS, email, and push so we don't have to choose." | WIP/cost spike from misreading optionality | Keep design boundaries, test hypotheses, converge conditionally |
+| "This small feature is easy to undo; ship trial with guardrails and measure." | Controlled fast decision | Clarify rollback, quality, and learning metrics |
 
-**Đừng dùng “Lean” để che một quyết định khó về trách nhiệm.** Một quyết định cần người quyết, bằng chứng, thời điểm và cách kiểm chứng kết quả.
+**Never use "Lean" to hide tough accountability questions.** Decisions need an owner, evidence, timing, and result verification.
 
-## 14. Đo xem cách ra quyết định có đang cải thiện hay không
+## 14. Measuring whether decision-making is improving
 
-Không có một KPI duy nhất đo “độ Lean” của quyết định. Chỉ số có ích phải được đọc cùng giá trị người dùng, chất lượng, chi phí và thời gian chờ.
+No single KPI measures how "Lean" decisions are. Useful signals must be read alongside user value, quality, cost, and waiting time.
 
-| Tín hiệu | Câu hỏi | Cảnh báo |
+| Signal | Question | Caution |
 | --- | --- | --- |
-| **Thời gian từ nhận vấn đề đến quyết định** | Chúng ta có đang chờ quá lâu? | Nhanh không có nghĩa đúng |
-| **Số quyết định phải đảo ngược và nguyên nhân** | Có cam kết quá sớm, hay đang học thích ứng? | Đảo ngược không phải luôn là thất bại |
-| **Chi phí làm lại do giả định sai** | Cam kết sớm khiến phải bỏ bao nhiêu công việc? | Ước lượng chi phí có thể không đầy đủ |
-| **Thời gian chờ phụ thuộc** | Việc nào đứng vì chưa có người quyết? | Cần phân biệt chờ dữ liệu hợp lý và tắc nghẽn |
-| **WIP của thử nghiệm và delivery** | Có quá nhiều việc dang dở cùng lúc? | Giảm WIP không tự tạo giá trị |
-| **Cycle time và throughput** | Dòng công việc có cải thiện không? | Phụ thuộc cách định nghĩa luồng |
-| **Tỷ lệ giả thuyết được kiểm chứng** | Có học điều làm thay đổi ưu tiên không? | Nhiều thử nghiệm không chắc tốt hơn |
-| **Outcome sản phẩm** | Người dùng có hoàn thành việc tốt hơn không? | Phải xác định mẫu và bối cảnh |
-| **Quality guardrails** | Có lỗi dữ liệu, quyền truy cập, sự cố tăng không? | Không hy sinh an toàn để quyết/giao nhanh |
+| **Time from problem recognition to decision** | Are we waiting too long? | Fast does not equal right |
+| **Reversed decisions and causes** | Committing too early, or learning and adapting? | Reversing is not always failure |
+| **Rework cost from wrong assumptions** | How much work was discarded due to early commitment? | Cost estimates may be incomplete |
+| **Dependency wait time** | What work sits idle awaiting a decision? | Distinguish valid data waits from bottlenecks |
+| **Experiment and delivery WIP** | Is too much work open simultaneously? | Cutting WIP alone does not create value |
+| **Cycle time and throughput** | Is workflow improving? | Depends on workflow definitions |
+| **Rate of validated hypotheses** | Are we learning things that shift priority? | More tests do not guarantee better |
+| **Product outcomes** | Are users completing tasks better? | Must verify sample and context |
+| **Quality guardrails** | Did data bugs, access errors, or incidents rise? | Never sacrifice safety for speed of decision/delivery |
 
-Ví dụ đội rút thời gian quyết định nhà cung cấp từ bốn tuần xuống hai ngày nhưng thường phải chuyển nhà cung cấp sau đó sẽ không phải là cải tiến rõ ràng. Ngược lại, một quyết định mất ba tuần để xác minh giả thuyết quan trọng có thể phù hợp nếu nó tránh một cam kết lớn và không làm lỡ hạn.
+For example, cutting vendor-selection time from four weeks to two days only to switch vendors repeatedly later is no clear improvement. Conversely, spending three weeks validating a key assumption can pay off if it avoids a huge commitment without missing deadlines.
 
-### 14.1. Đánh giá bằng câu hỏi sau quyết định
+### 14.1. Post-decision review questions
 
-Sau một vòng sản phẩm, nhóm có thể hỏi:
-1. Giả định nào quan trọng nhất và dữ liệu nào đã thay đổi cách hiểu?
-2. Có quyết định nào **chốt quá sớm**, khiến sửa lại lớn?
-3. Có quyết định nào **chốt quá muộn**, khiến mất cơ hội hoặc phải giảm chất lượng?
-4. Chúng ta đã chờ dữ liệu quan trọng hay chỉ chờ sự chắc chắn không tồn tại?
-5. Có thể thiết kế thử nghiệm nhỏ hơn để biết sớm hơn không?
-6. Nếu gặp tình huống tương tự, **mốc và người quyết định** nên đổi thế nào?
+After a product cycle, a team can ask:
+1. Which assumption mattered most and what data changed our view?
+2. Was any decision **locked too early**, causing heavy rework?
+3. Was any decision **locked too late**, losing opportunity or forcing quality cuts?
+4. Did we wait for key data or chase nonexistent certainty?
+5. Could a smaller test have revealed this sooner?
+6. In a similar situation next time, how should **milestones and decision owners** change?
 
-## 15. Sai lầm thường gặp và cách điều chỉnh
+## 15. Common mistakes and how to adjust
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm nguyên tắc với “càng trễ càng tốt” | Trễ deadline, mất cơ hội, tăng rủi ro | Dùng last responsible moment và khoảng đệm thực tế |
-| Đánh đồng “chưa chốt giải pháp” với “chưa làm gì” | Chậm học, chậm giao Increment | Làm discovery và phần việc độc lập sớm |
-| Ký hợp đồng dài hạn dựa trên giả định | Chi phí chuyển đổi và lãng phí lớn | Thu bằng chứng phù hợp, kiểm tra điều khoản và phương án thay thế |
-| Chờ dữ liệu không thể có trước khi phát hành | Quyết định bị treo vô hạn | Tách điều phải biết trước và điều học an toàn sau |
-| Thử quá nhiều phương án đầy đủ | WIP tăng, chậm giao | Set-based exploration giới hạn, không phát triển toàn phần |
-| Không có người chịu trách nhiệm | Mọi người tranh luận lại cùng một câu hỏi | Phân định quyền quyết sản phẩm, kỹ thuật và tuân thủ |
-| Không ghi giả định hoặc điều kiện xem lại | Bằng chứng mới không chuyển thành hành động | Dùng decision log/ADR ngắn |
-| Dựa vào điểm số giả định quá chính xác | Tưởng đã có bằng chứng định lượng | Ghi nguồn, dải bất định và rủi ro |
-| Coi thử nghiệm trên mẫu nhỏ là chân lý | Phát hành quá rộng, gây lỗi | Xem giới hạn dữ liệu, thử theo giai đoạn và giữ guardrail |
-| Giữ lựa chọn bằng kiến trúc trừu tượng quá mức | Phát triển chậm và khó bảo trì | Giữ các ranh giới thay đổi có giá trị, tránh tối ưu tương lai tưởng tượng |
-| Trì hoãn xử lý lỗi nghiêm trọng | Ảnh hưởng người dùng, dữ liệu, uy tín | Ưu tiên ứng phó và quyết định bảo vệ ngay |
-| Bỏ kiểm thử để kịp hạn chốt | Chất lượng giảm, phải làm lại | Đặt hạn quyết định đủ sớm cho DoD, kiểm thử và phát hành |
-| Chỉ xem deadline, bỏ qua cost of delay | Chọn quá muộn hoặc quá sớm | Đọc cả giá trị thông tin và mất mát do chờ |
-| Chỉ đo tốc độ ra quyết định | Nhanh nhưng chọn sai mục tiêu | Đánh giá outcome, chất lượng và chi phí đổi hướng |
-| Không cập nhật backlog sau phản hồi | Tiếp tục xây theo giả định cũ | Có mốc kiểm tra, quyết định lại và thông báo minh bạch |
+| Mistaking principle for "as late as possible literally" | Missed deadlines, lost chances, rising risk | Use last responsible moment and realistic buffers |
+| Equating "solution undecided" with "do nothing" | Slow learning, slow Increment delivery | Run discovery and independent slices early |
+| Signing long-term contracts on assumptions | High switching cost and waste | Gather proportional proof, check terms and alternatives |
+| Waiting for data impossible to obtain pre-release | Decisions hang indefinitely | Separate pre-launch essentials from safe post-launch learning |
+| Building multiple full options in parallel | Rising WIP, slow delivery | Bounded set-based exploration, no full parallel builds |
+| No clear owner | Endless re-arguing the same question | Clarify product, technical, and compliance authority |
+| Skipping recording assumptions or review triggers | New evidence fails to drive action | Use concise decision logs / ADRs |
+| Treating speculative scores as exact truth | False sense of quantitative proof | Record sources, uncertainty ranges, and risks |
+| Treating small-sample trials as universal law | Premature broad rollout causing bugs | Respect data limits, stage rollouts, keep guardrails |
+| Preserving options via over-abstracted architecture | Slow development, hard maintenance | Keep boundaries at high-value risk points, avoid imaginary futures |
+| Delaying fixes for severe bugs | Harm to users, data, trust | Prioritize immediate mitigation and protective decisions |
+| Dropping tests to meet commit dates | Quality drops, rework ensues | Set decision cutoffs early enough for DoD, testing, and release |
+| Watching only deadlines, ignoring cost of delay | Deciding too late or too soon | Weigh info value against losses from waiting |
+| Measuring only decision speed | Fast yet aimed at wrong goals | Evaluate outcomes, quality, and switching cost |
+| Not updating backlog after feedback | Continuing on stale assumptions | Set checkpoints, re-prioritize, communicate transparently |
 
-## 16. Bài thực hành: quyết định đúng lúc trong nhóm Agile
+## 16. Practice exercise: timely decisions in an Agile team
 
-### 16.1. Bối cảnh và dữ kiện
+### 16.1. Context and facts
 
-Một nhóm sắp mở đăng ký workshop. Product Goal là để học viên tự tìm buổi còn chỗ, đăng ký và hiểu kết quả.
+A team is about to open workshop registration. The Product Goal is for learners to find open sessions, register, and understand results.
 
-Có ba đề xuất:
-- **A:** cải thiện trạng thái trên trang, công sức ước lượng **4 ngày công**.
-- **B:** tích hợp email cho một số thay đổi trạng thái, công sức ước lượng **7 ngày công**.
-- **C:** ký nhà cung cấp và tích hợp SMS, công sức ước lượng kỹ thuật **12 ngày công**, chưa gồm đàm phán và đánh giá bổ sung.
+Three proposals exist:
+- **A:** improve on-page status, estimated effort **4 person-days**.
+- **B:** integrate email for certain status changes, estimated effort **7 person-days**.
+- **C:** sign vendor and integrate SMS, estimated technical effort **12 person-days**, excluding negotiations and extra reviews.
 
-Giả định **hoàn toàn minh họa**:
-- Mốc cần có khả năng đăng ký hoạt động an toàn cách hiện tại **25 ngày làm việc**.
-- Phương án C, tính cả ký, triển khai, thử và khoảng đệm, cần **18 ngày làm việc** sau quyết định nếu các bước tuần tự.
-- Một đợt quan sát người dùng để làm rõ nhu cầu thông báo mất **3 ngày làm việc**.
-- Bên liên quan muốn “chốt ngay C để an tâm”.
-- Chưa có bằng chứng rằng SMS quan trọng hơn việc hiển thị trạng thái rõ.
-- Có lỗi tiềm ẩn về **xác nhận hai người vào cùng một suất cuối**, chưa được kiểm thử đủ.
+**Purely illustrative** assumptions:
+- Safe working registration is needed **25 working days** from now.
+- Option C—counting contracting, build, test, and buffer—needs **18 working days** after decision if sequential.
+- A user observation round to clarify alert needs takes **3 working days**.
+- Stakeholders want to "lock in C now for peace of mind."
+- There is no proof SMS matters more than clear on-page status.
+- A latent bug risks **confirming two people for the last single seat**, not yet adequately tested.
 
-### 16.2. Nhiệm vụ A – Phân loại quyết định (10 phút)
+### 16.2. Task A — Classify decisions (10 minutes)
 
-Với mỗi nội dung sau, xác định **dễ/khó đảo ngược** và **cần quyết sớm hay có thể chờ**:
+For each item, identify **easy/hard to reverse** and **decide early vs. can wait**:
 
-1. Cách diễn đạt câu “đã tiếp nhận” trên giao diện.
-2. Ký hợp đồng SMS dài hạn với phí rút lui lớn.
-3. Quy tắc bảo vệ không xác nhận vượt số chỗ.
-4. Chọn màu phụ cho một màn hình thử nghiệm.
-5. Quyết định trước một mốc hợp đồng không thể lùi.
+1. Wording of the "received" message on screen.
+2. Signing a long-term SMS contract with heavy exit fees.
+3. Rule preventing over-capacity seat confirmations.
+4. Picking a secondary color on an experimental screen.
+5. Deciding before an immovable contractual deadline.
 
-Viết **căn cứ** theo hậu quả, chi phí chuyển đổi và thời gian có dữ liệu mới. Không dùng quy tắc “kỹ thuật thì luôn chờ” hoặc “kinh doanh thì luôn quyết ngay”.
+Write **rationale** based on consequences, switching costs, and when new data arrives. Do not use rules like "technical always waits" or "business always decides now."
 
-### 16.3. Nhiệm vụ B – Tính cửa sổ ra quyết định (10 phút)
+### 16.3. Task B — Calculate the decision window (10 minutes)
 
-Theo dữ kiện ở phần 16.1, phương án C cần 18 ngày làm việc sau khi quyết định để hoàn thành an toàn, còn 25 ngày làm việc tới mốc cần kết quả.
+Per section 16.1, option C needs 18 working days after decision to finish safely, with 25 working days until needed.
 
-Câu hỏi:
+Questions:
 
-1. **Muộn nhất sau bao nhiêu ngày làm việc kể từ hiện tại** phải quyết C nếu muốn giữ đủ 18 ngày làm việc?
-2. Nếu làm thử nghiệm ba ngày làm việc ngay từ hôm nay, còn bao nhiêu ngày làm việc trước mốc quyết định muộn nhất?
-3. Có thể kết luận “chắc chắn chọn C” chỉ từ việc thời gian cho phép không?
-4. Nếu nhà cung cấp báo cần thêm 10 ngày làm việc và không thể rút ngắn, cần đổi điều gì?
+1. **At latest, after how many working days from now** must C be decided to keep 18 working days?
+2. If running a three-working-day experiment starting today, how many working days remain before the latest decision point?
+3. Can we conclude "definitely pick C" simply because time allows?
+4. If the vendor reports needing 10 extra working days that cannot shrink, what must change?
 
-**Gợi ý:** khoảng còn lại trước mốc quyết định muộn nhất là **25 − 18 = 7 ngày làm việc**. Thử nghiệm ba ngày để lại **4 ngày làm việc** trước mốc đó theo các giả định không phát sinh. Nếu lead time tăng 10 ngày thành 28 ngày, **25 − 28 = −3**, nghĩa là cách làm C không còn kịp theo kế hoạch hiện tại; cần xem giải pháp, phạm vi, mốc hoặc phương án dự phòng, không ép bỏ kiểm thử.
+**Hint:** slack before the latest decision milestone is **25 − 18 = 7 working days**. A three-day test leaves **4 working days** before that milestone assuming no surprises. If lead time jumps 10 days to 28 days, **25 − 28 = −3**, meaning approach C no longer fits the current plan; revisit solution, scope, milestone, or fallback—do not drop testing.
 
-### 16.4. Nhiệm vụ C – Chọn thông tin cần học (15 phút)
+### 16.4. Task C — Pick what to learn (15 minutes)
 
-Đề xuất một phép thử nhỏ để trả lời:
+Propose a small experiment answering:
 
-> “Thông báo nào giúp học viên hiểu đúng tình trạng mà không cần hỏi lại?”
+> "Which notification helps learners accurately understand their status without asking follow-ups?"
 
-Yêu cầu bài làm có:
-- Người dùng và bối cảnh thử.
-- Hai phương án có thể quan sát khác biệt.
-- Cách ghi hành vi, không chỉ hỏi mức độ thích.
-- Tín hiệu thành công và giới hạn dữ liệu.
-- Guardrail về quyền và dữ liệu.
-- Cách dùng kết quả để quyết A/B/C.
-- Mốc ra quyết định không muộn hơn cửa sổ đã tính.
+Requirements:
+- Trial users and context.
+- Two options showing observable difference.
+- How behavior is recorded, not just liking ratings.
+- Success signals and data limits.
+- Guardrails on permissions and data.
+- How results inform A/B/C.
+- Decision milestone no later than the calculated window.
 
-### 16.5. Nhiệm vụ D – Trả lời tình huống ưu tiên xung đột (15 phút)
+### 16.5. Task D — Handling conflicting priorities (15 minutes)
 
-Ngày thứ hai, Developers phát hiện lỗi có khả năng xác nhận hai người vào một chỗ, đồng thời marketing thúc giục ký SMS.
+On day two, Developers spot the bug that can double-confirm a single seat while marketing pushes to sign SMS.
 
-Hãy viết một quyết định ngắn làm rõ:
-1. Điều gì cần **kiểm tra hoặc xử lý ngay** vì nguy cơ người dùng?
-2. Điều gì có thể tiếp tục thử để **giữ lựa chọn**?
-3. Ai phụ trách quyết định giá trị sản phẩm và ai phụ trách giải pháp kỹ thuật?
-4. Có công việc nào cần dừng hoặc thay đổi thứ tự?
-5. Khi nào phải ra quyết định về SMS?
-6. Cách báo với bên liên quan mà không hứa ngày chưa có căn cứ?
+Write a short decision clarifying:
+1. What needs **immediate inspection or fixing** due to user risk?
+2. What can continue testing to **keep options open**?
+3. Who owns product value decisions and who owns technical solutions?
+4. Should any work stop or reorder?
+5. When must the SMS decision happen?
+6. How to update stakeholders without promising unverified dates?
 
-### 16.6. Nhiệm vụ E – Tính và diễn giải lợi ích của thông tin (10 phút)
+### 16.6. Task E — Calculating and interpreting value of information (10 minutes)
 
-Một nhóm **giả định** đánh giá rằng việc chọn sai một phương án kỹ thuật có khả năng 25%, gây 16 ngày công làm lại; thử nghiệm nhỏ chi phí 2 ngày công.
+A team **assumes** picking the wrong technical option has a 25% likelihood, causing 16 person-days of rework; a small trial costs 2 person-days.
 
-1. Tính tổn thất kỳ vọng sơ bộ nếu không có thêm thông tin.
-2. Có đủ dữ liệu để khẳng định nên luôn làm phép thử không?
-3. Nếu phép thử không có khả năng phân biệt hai lựa chọn, giá trị thông tin thực tế có thể thế nào?
-4. Nếu trì hoãn hai ngày khiến mất một cơ hội quan trọng, quyết định có thể đổi ra sao?
+1. Compute preliminary expected loss without extra info.
+2. Is there enough data to assert the trial should always run?
+3. If the trial cannot distinguish the two options, what is the real value of information?
+4. If a two-day delay misses a crucial opportunity, how might the decision change?
 
-**Gợi ý:** 0,25 × 16 = **4 ngày công kỳ vọng** theo giả định. Phải biết thử nghiệm đáng tin đến đâu, chi phí trì hoãn và các ràng buộc khác trước khi so sánh với 2 ngày công. Không biến kết quả phép nhân thành bằng chứng khoa học về xác suất 25% vốn chưa được kiểm chứng.
+**Hint:** 0.25 × 16 = **4 expected person-days** under the assumptions. You must know how reliable the test is, cost of delay, and other constraints before comparing against 2 person-days. Never turn that multiplication into scientific proof of an unverified 25% probability.
 
-### 16.7. Nhiệm vụ F – Viết decision record (10 phút)
+### 16.7. Task F — Write a decision record (10 minutes)
 
-Ghi quyết định dự kiến theo mẫu:
-- Mục tiêu người dùng.
-- Các lựa chọn và rủi ro.
-- Bằng chứng đã có và điều chưa biết.
-- Việc học sẽ làm ngay.
-- Mốc quyết định cuối.
-- Người chịu trách nhiệm.
-- Lý do lựa chọn.
-- Điều kiện xem lại và cách kiểm chứng sau bàn giao.
+Record the intended decision covering:
+- User goal.
+- Options and risks.
+- Known evidence and remaining unknowns.
+- Immediate learning activity.
+- Final decision milestone.
+- Accountable owner.
+- Rationale for choice.
+- Review triggers and post-delivery verification.
 
-Mời một thành viên khác đọc và hỏi: **“Nếu tôi tiếp quản sau ba tuần, có đủ thông tin để hiểu vì sao nhóm chọn như vậy không?”**
+Ask another teammate to read it and ask: **"If I took over in three weeks, would there be enough info to understand why the team chose this?"**
 
-### 16.8. Thang tự đánh giá
+### 16.8. Self-assessment rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Vững |
+| Criterion | Needs work | Proficient | Strong |
 | --- | --- | --- | --- |
-| **Hiểu nguyên tắc Lean** | Hiểu thành trì hoãn mọi thứ | Phân biệt học sớm và cam kết đúng lúc | Giải thích bằng giá trị thông tin, đảo ngược và cost of delay |
-| **Chọn thời điểm** | Không có hạn hoặc quyết định theo cảm giác | Có mốc theo lead time và rủi ro | Có dự phòng, phụ thuộc và điều kiện kích hoạt rõ |
-| **Đủ thông tin** | Chờ mọi dữ liệu hoặc quyết không cần bằng chứng | Xác định câu hỏi có thể đổi lựa chọn | Chọn phép thử có chi phí tương xứng, biết giới hạn dữ liệu |
-| **An toàn và chất lượng** | Để lỗi quan trọng chờ hoặc bỏ kiểm thử | Bảo vệ dữ liệu, DoD và ứng phó sự cố | Có guardrail, phương án quay lui và kiểm chứng sau phát hành |
-| **Cộng tác và cải tiến** | Không rõ ai quyết, không ghi lý do | Có trách nhiệm và decision log | Kết hợp Scrum/Kanban/XP và dùng phản hồi để đổi quyết định |
+| **Understand Lean principle** | Mistakes it for delaying everything | Distinguishes early learning and timely commit | Explains via value of info, reversibility, and cost of delay |
+| **Timing choice** | No cutoff or decides by gut feel | Sets milestones by lead time and risk | Includes buffers, dependencies, and clear trigger conditions |
+| **Sufficient info** | Waits for all data or decides without evidence | Identifies questions able to change choice | Picks cost-proportional tests, knows data limits |
+| **Safety and quality** | Lets critical bugs wait or skips testing | Protects data, DoD, and incident response | Has guardrails, rollback plan, and post-release checks |
+| **Collaboration and improvement** | Unclear decision owner, unrecorded rationale | Clear ownership and decision log | Combines Scrum/Kanban/XP and uses feedback to adapt choices |
 
-## 17. Mẫu sử dụng ngay
+## 17. Ready-to-use templates
 
-### 17.1. Mẫu quyết định Lean một trang
+### 17.1. One-page Lean decision template
 
 ~~~text
-MÃ QUYẾT ĐỊNH:
-Ngày ghi:
-Product Goal / kết quả cần đạt:
-Vấn đề cần quyết:
-Phương án 1:
-Phương án 2:
-Phương án khác / chưa làm:
-Mức đảo ngược và chi phí đổi hướng:
-Ràng buộc an toàn, pháp lý, chất lượng:
-Điều đã biết (nguồn bằng chứng):
-Giả định và bất định có thể đổi lựa chọn:
-Thông tin cần thu thêm / phương pháp:
-Chi phí thử và giá trị học kỳ vọng:
-Cost of delay nếu chờ:
-Mốc cần có kết quả:
-Lead time và khoảng dự phòng:
+DECISION ID:
+Date recorded:
+Product Goal / target outcome:
+Decision needed:
+Option 1:
+Option 2:
+Other option / do nothing yet:
+Reversibility and switching cost:
+Safety, legal, quality constraints:
+Known facts (evidence source):
+Assumptions and choice-reversing unknowns:
+Info needed / collection method:
+Trial cost and expected learning value:
+Cost of delay if waiting:
+Target result deadline:
+Lead time and buffer:
 LAST RESPONSIBLE MOMENT:
-Người chịu trách nhiệm quyết định:
-Người cần tham vấn:
-Quyết định / lý do / ngày quyết:
-Điều kiện xem lại hoặc rollback:
-Kết quả thực sau phát hành:
+Accountable decision-maker:
+People to consult:
+Decision / rationale / decision date:
+Review or rollback triggers:
+Actual post-release outcomes:
 ~~~
 
-### 17.2. Mẫu thẻ thử nghiệm nhỏ
+### 17.2. Small experiment card template
 
 ~~~text
-Câu hỏi cần học:
-Vì sao câu hỏi ảnh hưởng quyết định:
-Các phương án sẽ so sánh:
-Đối tượng và bối cảnh:
-Phương pháp và phạm vi thử:
-Cách chọn mẫu / giới hạn mẫu:
-Số liệu và phản hồi định tính:
-Guardrail chất lượng và quyền riêng tư:
-Điều kiện dừng thử:
-Hạn có kết quả:
-Hành động nếu giả thuyết đúng:
-Hành động nếu giả thuyết sai:
-Người ra quyết định tiếp:
+Learning question:
+Why the question affects the decision:
+Options to compare:
+Audience and context:
+Test method and scope:
+Sampling approach / sample limits:
+Quantitative metrics and qualitative feedback:
+Quality and privacy guardrails:
+Stop criteria:
+Result deadline:
+Action if hypothesis confirmed:
+Action if hypothesis falsified:
+Next decision owner:
 ~~~
 
-### 17.3. Mẫu trao đổi với stakeholder
+### 17.3. Stakeholder communication template
 
 ~~~text
-Nhu cầu đã ghi nhận:
-Product Goal liên quan:
-Những điều nhóm biết chắc:
-Những điều nhóm chưa biết:
-Rủi ro nếu quyết ngay:
-Rủi ro nếu đợi:
-Việc đang thực hiện để có thông tin:
-Ngày hoặc điều kiện ra quyết định:
-Phương án dự phòng:
-Ai chịu trách nhiệm:
-Lần cập nhật tiếp theo:
+Recorded need:
+Related Product Goal:
+What the team knows for sure:
+What the team does not yet know:
+Risk if deciding immediately:
+Risk if waiting:
+Work underway to gather info:
+Decision date or trigger condition:
+Fallback option:
+Accountable owner:
+Next update time:
 ~~~
 
-Các mẫu là công cụ hỗ trợ quyết định, **không phải thủ tục bắt buộc của Lean hay Scrum**. Với một thay đổi nhỏ dễ hoàn tác, một đoạn ghi chú rõ là đủ. Với quyết định rủi ro lớn, cần hồ sơ và đánh giá chuyên môn theo quy định thực tế.
+Templates support decisions—they are **not mandatory Lean or Scrum procedures**. For a small reversible change, a clear note suffices. For high-risk decisions, proper records and specialist reviews per real policies are required.
 
-## 18. Checklist áp dụng nguyên tắc đúng lúc
+## 18. Checklist for applying timely decision principles
 
-**Hiểu quyết định:**
+**Understanding the decision:**
 
-- [ ] Đã phân biệt vấn đề người dùng với giải pháp đang được đề xuất.
-- [ ] Biết quyết định nào dễ đảo ngược và quyết định nào có chi phí đổi hướng cao.
-- [ ] Có người chịu trách nhiệm cuối cùng về từng phạm vi quyết định.
-- [ ] Không trì hoãn việc xử lý nguy cơ đang gây hại, an toàn hoặc nghĩa vụ bắt buộc.
-- [ ] Nêu rõ các phương án thực sự khả thi, kể cả phương án đơn giản hơn.
+- [ ] Distinguished user problem from proposed solution.
+- [ ] Know which decisions are reversible vs. high switching cost.
+- [ ] Clear final owner for each decision scope.
+- [ ] Not delaying action on active harm, safety, or mandatory duties.
+- [ ] Explicitly listed genuinely viable options, including simpler ones.
 
-**Học hỏi và thời điểm:**
+**Learning and timing:**
 
-- [ ] Biết câu hỏi chưa được giải đáp nào có thể làm thay đổi lựa chọn.
-- [ ] Xác định thông tin phải biết trước và thông tin có thể học an toàn sau.
-- [ ] Có phép thử đủ nhỏ, chi phí phù hợp và tiêu chí dừng rõ.
-- [ ] Có mốc quyết định dựa trên deadline, lead time, phụ thuộc và khoảng đệm.
-- [ ] Theo dõi cả giá trị học thêm và chi phí của việc tiếp tục chờ.
-- [ ] Không đợi bằng chứng hoàn hảo khi chờ thêm không còn giá trị.
-- [ ] Có phương án dự phòng nếu giả định quan trọng sai hoặc thời hạn thay đổi.
+- [ ] Know which unanswered questions could alter the choice.
+- [ ] Separated must-know-beforehand info from safe post-launch learning.
+- [ ] Have small, cost-appropriate tests with clear stop criteria.
+- [ ] Have decision milestones grounded in deadlines, lead time, dependencies, and buffers.
+- [ ] Track both learning value and cost of continued waiting.
+- [ ] Do not wait for perfect proof when waiting further adds no value.
+- [ ] Have fallback options if key assumptions fail or deadlines shift.
 
-**Triển khai và kiểm chứng:**
+**Implementation and verification:**
 
-- [ ] Chưa cần chốt giải pháp lớn nhưng các lát cắt độc lập vẫn có thể được phát triển.
-- [ ] Giữ lựa chọn mở không đồng nghĩa xây đầy đủ nhiều giải pháp cùng lúc.
-- [ ] Các quyết định kỹ thuật tôn trọng DoD, kiểm thử và bảo vệ dữ liệu.
-- [ ] Product Backlog và ưu tiên được cập nhật khi có bằng chứng mới.
-- [ ] Dòng công việc và WIP được nhìn thấy để tránh thử nghiệm/triển khai dang dở tràn lan.
-- [ ] Kết quả được kiểm tra bằng outcome người dùng và quality guardrails, không chỉ số story hoặc tốc độ họp.
-- [ ] Decision log ghi lý do, giả định, người quyết và điều kiện xem lại.
-- [ ] Nhóm kiểm tra cả trường hợp quyết quá sớm lẫn quyết quá muộn để cải tiến cách làm.
+- [ ] Independent slices can move forward even before large solutions lock in.
+- [ ] Keeping options open does not mean building full parallel solutions.
+- [ ] Technical decisions respect DoD, testing, and data protection.
+- [ ] Product Backlog and priorities update when new evidence arrives.
+- [ ] Workflow and WIP stay visible to prevent sprawling unfinished trials/builds.
+- [ ] Outcomes are verified via user outcomes and quality guardrails, not just story counts or meeting speed.
+- [ ] Decision log captures rationale, assumptions, owner, and review triggers.
+- [ ] Team reviews both too-early and too-late decisions to improve ways of working.
 
-**Kết luận:** Trong Lean, **ra quyết định vào thời điểm có đủ thông tin cần thiết** là một khả năng cân bằng: **học càng sớm càng có ích, giữ những lựa chọn đáng giá trong lúc bất định, nhưng cam kết đủ sớm để giao kết quả an toàn và đúng thời cơ**. Khi nhóm kết hợp tư duy này với backlog ưu tiên theo giá trị, Sprint Review, dòng công việc Kanban, thực hành chất lượng XP và phản hồi người dùng, những quyết định không còn là lời đoán một lần mà trở thành **chuỗi lựa chọn có bằng chứng, trách nhiệm và khả năng thích ứng**.
+**Conclusion:** In Lean, **making decisions when sufficient information exists** is a balancing capability: **learn as early as useful, preserve worthwhile choices amid uncertainty, yet commit early enough to deliver safely and on time**. When combined with value-ordered backlogs, Sprint Reviews, Kanban workflow, XP quality practices, and user feedback, decisions cease to be one-off guesses and become **an evidence-based, accountable, and adaptive sequence of choices**.

@@ -1,52 +1,52 @@
-# Hàng đợi và ranh giới bất đồng bộ làm thay đổi nhu cầu
+# Queues and Asynchronous Boundaries Alter Demand
 
-Backpressure cho phép Subscriber điều tiết số phần tử mà Publisher được phép phát. Tuy nhiên, trong một pipeline thực tế, request không nhất thiết được truyền nguyên vẹn từ Subscriber cuối đến tận nguồn. Các toán tử có thể tạo hàng đợi, yêu cầu trước một lượng dữ liệu (prefetch), gom nhiều phần tử thành một kết quả hoặc xử lý nhiều Publisher con đồng thời. Những hàng đợi và ranh giới bất đồng bộ này giúp các phần của pipeline hoạt động độc lập, nhưng cũng làm thay đổi cách nhu cầu được truyền và lượng dữ liệu đang nằm trong bộ nhớ.
+Backpressure allows a Subscriber to regulate how many elements a Publisher is permitted to emit. However, in a real pipeline, requests do not necessarily travel unmodified from the final Subscriber all the way to the source. Operators may introduce queues, pre-request a batch of data (prefetch), group multiple elements into one result, or process multiple inner Publishers concurrently. These queues and asynchronous boundaries allow parts of a pipeline to operate independently, while also changing how demand propagates and how much data resides in memory.
 
-Bài học thuộc chương **Áp lực ngược** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java. Hiểu hàng đợi và ranh giới bất đồng bộ giúp dự đoán chính xác hơn tải đang chờ, giới hạn bộ nhớ và hành vi điều tiết của pipeline.
+This lesson belongs to the **Backpressure** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice Mono, Flux, operator composition, schedulers, error handling, and testing Java pipelines. Understanding queues and asynchronous boundaries helps predict pending load, memory bounds, and throttling behavior more accurately.
 
-Các đoạn mã minh họa API Reactor. Những tên như eventSource, log, metrics, Customer và blockingRepository đại diện cho thành phần của ứng dụng; một số import và khai báo miền được lược bỏ để tập trung vào hành vi của toán tử.
+The code snippets illustrate Reactor APIs. Names such as eventSource, log, metrics, Customer, and blockingRepository represent application components; some imports and domain declarations are omitted to focus on operator behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao toán tử tạo ranh giới bất đồng bộ thường cần hàng đợi giữa producer và consumer.
-- Phân biệt demand ở downstream với request được prefetch ở upstream.
-- Phân tích cách publishOn, flatMap và buffer làm thay đổi lượng dữ liệu được yêu cầu hoặc lưu giữ.
-- Chọn kích thước prefetch và giới hạn đồng thời dựa trên năng lực xử lý và bộ nhớ.
-- Chọn chính sách phù hợp khi nguồn phát không thể giảm tốc độ: buffer, drop, latest hoặc báo lỗi.
-- Kiểm thử hành vi demand và hủy bằng StepVerifier, đồng thời theo dõi hàng đợi khi vận hành.
+- Explain why operators that create asynchronous boundaries usually require a queue between producer and consumer.
+- Distinguish downstream demand from requests prefetched upstream.
+- Analyze how publishOn, flatMap, and buffer change the amount of data requested or retained.
+- Choose prefetch sizes and concurrency limits based on processing capacity and memory.
+- Select an appropriate policy when an emitting source cannot slow down: buffer, drop, latest, or error.
+- Test demand and cancellation behavior with StepVerifier, and monitor queues in production.
 
-## 1. Vì sao pipeline cần hàng đợi?
+## 1. Why does a pipeline need queues?
 
-Trong một chuỗi xử lý đồng bộ, phần tử thường đi lần lượt qua các toán tử. Khi một bước xử lý xong phần tử hiện tại, nó mới chuyển phần tử sang bước tiếp theo. Nếu không có ranh giới bất đồng bộ, các bước có thể phối hợp trực tiếp qua lời gọi và tín hiệu, không cần giữ một hàng đợi riêng chỉ để tách tốc độ thực thi.
+In a synchronous processing chain, elements typically flow sequentially through operators. Only after a step finishes the current element does it pass the element to the next step. Without an asynchronous boundary, steps can coordinate directly through calls and signals without maintaining a separate queue solely to decouple execution speeds.
 
-Khi một bước chuyển sang scheduler khác, producer và consumer có thể chạy trên các luồng khác nhau. Producer có thể phát phần tử trong khi consumer vẫn đang xử lý phần tử trước. Một hàng đợi nằm giữa hai phía sẽ tạm giữ các phần tử chờ xử lý:
+When a step switches to another scheduler, producer and consumer can run on different threads. The producer may emit elements while the consumer is still processing an earlier one. A queue between the two sides temporarily holds pending elements:
 
 ~~~text
 Producer
    |
-   |  phát phần tử theo demand / prefetch
+   |  emits elements per demand / prefetch
    v
 +--------------------+
-| Hàng đợi tại ranh  |
-| giới bất đồng bộ   |
+| Queue at async     |
+| boundary           |
 +--------------------+
    |
-   |  consumer lấy phần tử
+   |  consumer pulls elements
    v
-Consumer trên scheduler khác
+Consumer on another scheduler
 ~~~
 
-Hàng đợi giúp tách thời điểm phát và thời điểm xử lý. Nếu producer tạm thời nhanh hơn consumer, phần tử được giữ lại để consumer lấy sau. Nếu consumer nhanh hơn producer, consumer có thể phải chờ phần tử tiếp theo.
+A queue decouples emission time from processing time. If the producer is temporarily faster than the consumer, elements are retained for the consumer to pick up later. If the consumer is faster than the producer, the consumer may have to wait for the next element.
 
-Hàng đợi không làm tăng năng lực xử lý lâu dài. Nếu tốc độ đến trung bình cao hơn tốc độ tiêu thụ trong thời gian dài, số phần tử chờ sẽ tăng cho đến khi hàng đợi đầy hoặc bộ nhớ cạn. Backpressure cần phối hợp với hàng đợi để giới hạn lượng công việc đang chờ hoặc để áp dụng một chính sách khi nguồn không thể giảm tốc độ.
+Queues do not increase long-term processing capacity. If the average arrival rate exceeds the consumption rate over an extended period, the number of queued elements grows until the queue is full or memory runs out. Backpressure must work alongside queues to bound pending work or enforce a policy when the source cannot slow down.
 
-## 2. Demand thay đổi qua một ranh giới bất đồng bộ
+## 2. Demand changes across an asynchronous boundary
 
-Trong Reactive Streams, Subscriber cuối gửi request(n) về upstream. Với một chuỗi toán tử đồng bộ đơn giản, request có thể được truyền qua các toán tử theo cách tương đối trực tiếp. Khi có ranh giới bất đồng bộ, toán tử có thể yêu cầu trước một lượng phần tử để lấp hàng đợi của mình.
+In Reactive Streams, the final Subscriber sends request(n) upstream. Across a simple synchronous operator chain, requests can propagate relatively directly. Across an asynchronous boundary, an operator may pre-request a batch of elements to fill its queue.
 
-Ví dụ với Reactor:
+Example with Reactor:
 
 ~~~java
 Flux<Integer> pipeline =
@@ -56,18 +56,18 @@ Flux<Integer> pipeline =
         .map(value -> expensiveCalculation(value));
 ~~~
 
-publishOn chuyển việc xử lý các tín hiệu phía sau nó sang scheduler được chỉ định. Nó tạo ranh giới bất đồng bộ và dùng hàng đợi để chuyển phần tử từ phía upstream sang worker phía downstream. Tham số 16 là prefetch: lượng phần tử mà publishOn yêu cầu trước từ upstream cho hàng đợi của nó.
+publishOn switches processing of subsequent signals to the specified scheduler. It introduces an asynchronous boundary and uses a queue to transfer elements from upstream to the downstream worker. The parameter 16 is the prefetch: the number of elements publishOn pre-requests from upstream for its queue.
 
-Giả sử Subscriber cuối ban đầu chưa yêu cầu phần tử nào. publishOn vẫn có thể gửi request ban đầu để lấp hàng đợi, theo chính sách prefetch của nó. Khi consumer xử lý và lấy phần tử khỏi hàng đợi, toán tử tiếp tục yêu cầu thêm dữ liệu theo các đợt. Vì thế, số request quan sát ở phía nguồn có thể lớn hơn demand hiện tại mà Subscriber cuối đã gửi.
+Suppose the final Subscriber has initially requested zero elements. publishOn may still issue an initial request to fill its queue according to its prefetch policy. As the consumer processes and drains elements from the queue, the operator continues requesting more data in batches. Thus, the request count observed at the source can be larger than the current demand sent by the final Subscriber.
 
-Prefetch không có nghĩa Subscriber cuối đã tiêu thụ các phần tử đó. Nó chỉ cho biết toán tử đã xin phép upstream phát trước một lượng dữ liệu để giữ sẵn. Các phần tử đã được phát có thể vẫn đang nằm trong hàng đợi chờ downstream xử lý.
+Prefetch does not mean the final Subscriber has consumed those elements. It only indicates that the operator has asked upstream for permission to emit a batch in advance to keep ready. Already-emitted elements may still be sitting in the queue waiting for downstream processing.
 
-### publishOn và subscribeOn có vai trò khác nhau
+### publishOn and subscribeOn serve different roles
 
-- **publishOn** đổi scheduler dùng cho các tín hiệu phía downstream kể từ vị trí đặt toán tử. Nó tạo ranh giới chuyển dữ liệu bất đồng bộ và thường có hàng đợi cùng prefetch.
-- **subscribeOn** chỉ định scheduler thực hiện quá trình subscribe và yêu cầu nguồn ở phía upstream. Nó hữu ích để điều phối nơi nguồn bắt đầu hoạt động, đặc biệt khi nguồn có thao tác khởi tạo cần chạy trên scheduler phù hợp.
+- **publishOn** changes the scheduler used for downstream signals starting from where the operator is placed. It creates an asynchronous data-transfer boundary and typically includes a queue and prefetch.
+- **subscribeOn** specifies the scheduler that performs the subscription process and requests the upstream source. It is useful for controlling where the source begins executing, especially when source initialization must run on a suitable scheduler.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Customer> customer =
@@ -77,13 +77,13 @@ Mono<Customer> customer =
         .map(this::toCustomerView);
 ~~~
 
-Lời gọi repository chặn được thực hiện trên boundedElastic. Sau ranh giới publishOn, bước chuyển đổi view chạy trên parallel. Việc chọn scheduler cần dựa trên loại công việc: boundedElastic phù hợp để cô lập tác vụ có khả năng chặn; parallel thường phù hợp với phép tính CPU-bound ngắn. Không nên đặt publishOn chỉ vì muốn tăng tốc; mỗi ranh giới thêm vào có thể tạo hàng đợi và chi phí chuyển lịch.
+The blocking repository call executes on boundedElastic. After the publishOn boundary, the view transformation step runs on parallel. Scheduler selection should match the type of work: boundedElastic is suited for isolating potentially blocking tasks; parallel is typically suited for short CPU-bound computations. Do not insert publishOn just hoping to speed things up; every added boundary can introduce a queue and scheduling overhead.
 
-## 3. Prefetch và kích thước hàng đợi
+## 3. Prefetch and queue size
 
-Prefetch là lượng phần tử một toán tử yêu cầu trước để có sẵn dữ liệu khi downstream cần. Nó thường được biểu diễn bằng số phần tử, không phải số byte. Với phần tử có kích thước lớn hoặc không đồng đều, cùng một prefetch vẫn có thể tiêu thụ lượng bộ nhớ rất khác nhau.
+Prefetch is the number of elements an operator requests ahead of time so data is ready when downstream needs it. It is usually expressed as an element count, not byte size. With large or unevenly sized elements, the same prefetch count can still consume vastly different amounts of memory.
 
-Với publishOn, có thể chỉ định prefetch rõ ràng:
+With publishOn, prefetch can be specified explicitly:
 
 ~~~java
 Flux<Event> events =
@@ -92,47 +92,47 @@ Flux<Event> events =
         .map(this::enrich);
 ~~~
 
-Giá trị 32 cho phép publishOn yêu cầu trước tối đa một lượng phần tử theo cấu hình prefetch đó. Khi downstream tiêu thụ dữ liệu, toán tử sẽ tiếp tục yêu cầu thêm theo các đợt để duy trì mức dữ liệu sẵn sàng. Chi tiết ngưỡng bổ sung request là hành vi triển khai của toán tử; khi thiết kế ứng dụng, nên dựa vào hợp đồng và đo lường thay vì phụ thuộc vào một con số nội bộ cố định.
+The value 32 allows publishOn to pre-request up to a batch according to that prefetch configuration. As downstream consumes data, the operator continues requesting more in batches to keep data ready. Exact replenishment threshold details are operator implementation behavior; when designing applications, rely on contracts and measurements rather than depending on a fixed internal number.
 
-Prefetch lớn có thể giúp consumer ít phải chờ khi producer có thể phát nhanh, nhưng đồng thời làm tăng lượng dữ liệu có thể nằm trong hàng đợi. Prefetch nhỏ giảm lượng dữ liệu giữ sẵn nhưng có thể làm consumer thường xuyên chờ nguồn, nhất là khi độ trễ tạo phần tử cao.
+Large prefetch can reduce consumer waiting when the producer can emit fast, but increases the volume of data that can sit in the queue. Small prefetch reduces pre-held data, but can cause the consumer to wait frequently for the source, especially when element creation latency is high.
 
-### Ước lượng bộ nhớ
+### Memory estimation
 
-Một ước lượng ban đầu cho hàng đợi có thể dùng:
+An initial estimate for a queue can use:
 
 \[
-\text{Bộ nhớ hàng đợi} \approx
-\text{số phần tử đang giữ} \times
-\text{kích thước trung bình mỗi phần tử}
+\text{Queue memory} \approx
+\text{number of held elements} \times
+\text{average size per element}
 \]
 
-Ví dụ, nếu một ranh giới giữ khoảng 32 phần tử và mỗi phần tử chiếm trung bình 8 KB, phần payload có thể vào khoảng 256 KB cho hàng đợi đó. Đây chỉ là ước lượng: còn chi phí tham chiếu, cấu trúc hàng đợi, object graph và các hàng đợi khác trong pipeline.
+For example, if a boundary holds roughly 32 elements and each element averages 8 KB, the payload portion may be around 256 KB for that queue. This is only an estimate: there are also reference overheads, queue structures, object graphs, and other queues in the pipeline.
 
-Nếu pipeline có ba ranh giới bất đồng bộ, mỗi ranh giới có prefetch riêng, tổng lượng dữ liệu đang chờ có thể lớn hơn nhiều so với nhìn vào một tham số prefetch đơn lẻ. Khi phần tử chứa danh sách, mảng hoặc dữ liệu lớn, hãy đo kích thước object thực tế và cân nhắc giới hạn theo byte ở tầng ứng dụng nếu cần.
+If a pipeline has three asynchronous boundaries, each with its own prefetch, the total pending data can be much larger than looking at a single prefetch parameter suggests. When elements hold lists, arrays, or large payloads, measure actual object sizes and consider byte-based limits at the application layer if needed.
 
-## 4. Các toán tử có thể thay đổi nhu cầu
+## 4. Operators that can alter demand
 
-### buffer: một yêu cầu downstream có thể cần nhiều phần tử upstream
+### buffer: one downstream request can require many upstream elements
 
-buffer(n) gom tối đa n phần tử nguồn thành một List rồi phát List đó như một phần tử đầu ra. Đơn vị demand sau buffer là batch, còn đơn vị demand trước buffer là phần tử riêng lẻ.
+buffer(n) collects up to n source elements into a List and emits that List as a single output element. The unit of demand after buffer is a batch, whereas the unit of demand before buffer is an individual element.
 
 ~~~java
 Flux<List<Integer>> batches =
     Flux.range(1, 100)
-        .doOnRequest(n -> log.info("Nguồn nhận demand: {}", n))
+        .doOnRequest(n -> log.info("Source received demand: {}", n))
         .buffer(10)
-        .doOnRequest(n -> log.info("Demand theo batch: {}", n));
+        .doOnRequest(n -> log.info("Batch demand: {}", n));
 ~~~
 
-Nếu downstream yêu cầu một batch, buffer cần thu thập các phần tử để tạo batch đó. Trong trường hợp batch đầy đủ, một yêu cầu đầu ra có thể cần tối đa mười phần tử đầu vào. Nếu nguồn hoàn tất trước khi batch đầy, buffer có thể phát batch cuối chứa ít hơn mười phần tử.
+If downstream requests one batch, buffer must collect elements to form that batch. For a full batch, one output request can require up to ten input elements. If the source completes before the batch is full, buffer can emit a final batch containing fewer than ten elements.
 
-Điều này cho thấy không thể so sánh trực tiếp con số request ở hai phía nếu các toán tử đã thay đổi cấu trúc dữ liệu. Hãy xác định rõ đơn vị mà mỗi tầng tiêu thụ: một Event, một List<Event>, hay một nhóm kết quả.
+This demonstrates why request numbers on the two sides cannot be compared directly if operators have changed data structure. Identify the exact unit each stage consumes: a single Event, a List<Event>, or a group of results.
 
-buffer có thể giữ dữ liệu trong bộ nhớ khi downstream chưa yêu cầu batch tiếp theo. Với buffer theo thời gian hoặc theo điều kiện khác, cần hiểu thêm lúc nào batch được phát và batch cuối được xử lý ra sao. Không nên dùng batch lớn nếu mỗi phần tử có kích thước lớn hoặc thời gian xử lý batch không ổn định.
+buffer can hold data in memory while downstream has not requested the next batch. For time-based or condition-based buffers, you also need to understand when batches emit and how the final batch is handled. Avoid large batches if individual elements are large or batch processing times are erratic.
 
-### flatMap: nhiều Publisher con và nhiều hàng đợi
+### flatMap: multiple inner Publishers and multiple queues
 
-flatMap có thể đăng ký đồng thời vào nhiều Publisher con. Hai tham số quan trọng là concurrency và prefetch:
+flatMap can subscribe concurrently to multiple inner Publishers. Two key parameters are concurrency and prefetch:
 
 ~~~java
 Flux<OrderView> views =
@@ -144,18 +144,18 @@ Flux<OrderView> views =
         );
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- 8 giới hạn số Publisher con được đăng ký đồng thời.
-- 4 là prefetch cho mỗi Publisher con trong cách flatMap tiêu thụ các nguồn con.
+- 8 limits the number of concurrently subscribed inner Publishers.
+- 4 is the prefetch per inner Publisher in how flatMap consumes inner sources.
 
-Khi có nhiều Publisher con, mỗi nguồn có thể có dữ liệu đang chờ. Tổng lượng công việc đang hoạt động phụ thuộc vào concurrency, prefetch, tốc độ phản hồi và hàng đợi nội bộ của các toán tử liên quan. Tăng concurrency có thể tăng throughput khi các nguồn I/O độc lập, nhưng cũng tăng số kết nối và lượng công việc đang chờ. Tăng prefetch có thể giảm khoảng trống giữa các lần lấy dữ liệu, nhưng làm tăng dữ liệu được yêu cầu trước.
+When there are multiple inner Publishers, each source can have pending data. Total active work depends on concurrency, prefetch, response speed, and internal queues of the involved operators. Increasing concurrency can raise throughput when I/O sources are independent, but also increases connections and pending work. Increasing prefetch can reduce gaps between data fetches, but increases pre-requested data.
 
-Nếu cần giữ thứ tự đầu ra theo thứ tự nguồn, cân nhắc concatMap hoặc flatMapSequential theo yêu cầu nghiệp vụ. Các toán tử này có chính sách kết hợp và hàng đợi khác nhau. Chọn toán tử dựa trên yêu cầu thứ tự và mức đồng thời, không chỉ dựa trên throughput.
+If output order must match source order, consider concatMap or flatMapSequential according to business requirements. These operators have different combination and queuing policies. Choose the operator based on ordering requirements and concurrency level, not throughput alone.
 
-### limitRate: chia nhỏ request lớn
+### limitRate: splitting large requests
 
-limitRate giúp điều chỉnh cách request được truyền lên upstream:
+limitRate helps tune how requests are propagated upstream:
 
 ~~~java
 Flux<Event> events =
@@ -164,45 +164,45 @@ Flux<Event> events =
         .map(this::process);
 ~~~
 
-Khi downstream yêu cầu một lượng lớn dữ liệu, limitRate chia request upstream thành các đợt nhỏ hơn theo giới hạn đã cấu hình. Điều này hữu ích khi nguồn có thể đáp ứng demand lớn nhưng ứng dụng muốn tránh yêu cầu một lượng quá lớn cùng lúc.
+When downstream requests a large volume of data, limitRate splits the upstream request into smaller batches per the configured limit. This is useful when the source can satisfy large demand, yet the application wants to avoid requesting too much at once.
 
-limitRate không phải là một ranh giới scheduler và không thay thế giới hạn đồng thời của flatMap. Nó điều chỉnh cách truyền demand, trong khi publishOn điều phối thực thi qua ranh giới bất đồng bộ và flatMap điều khiển số Publisher con hoạt động đồng thời.
+limitRate is not a scheduler boundary and does not replace flatMap's concurrency limit. It adjusts how demand propagates, whereas publishOn coordinates execution across an asynchronous boundary and flatMap controls the number of concurrently active inner Publishers.
 
-## 5. Khi nguồn không thể giảm tốc độ
+## 5. When the source cannot slow down
 
-Backpressure hoạt động hiệu quả nhất khi nguồn có thể tuân theo request. Tuy nhiên, một số nguồn nóng (hot source) hoặc API callback bên ngoài có thể phát sự kiện theo nhịp riêng, bất kể subscriber đang sẵn sàng nhận bao nhiêu phần tử.
+Backpressure works best when the source can obey requests. However, some hot sources or external callback APIs emit events on their own schedule, regardless of how many elements the subscriber is ready to receive.
 
-Ví dụ: cảm biến gửi mẫu theo chu kỳ, message broker đẩy thông điệp theo tốc độ riêng hoặc callback nhận sự kiện từ thư viện không hỗ trợ Reactive Streams. Khi consumer chậm hơn producer, adapter cần có chính sách rõ ràng cho phần tử đến trong lúc không có demand.
+Examples: a sensor sending periodic samples, a message broker pushing messages at its own pace, or a callback receiving events from a library without Reactive Streams support. When the consumer is slower than the producer, the adapter needs a clear policy for elements arriving when there is no demand.
 
-Reactor cung cấp một số toán tử để chọn chính sách:
+Reactor provides several operators to select a policy:
 
-| Chính sách | Toán tử | Hành vi khi downstream không theo kịp |
+| Policy | Operator | Behavior when downstream cannot keep up |
 |---|---|---|
-| Giữ phần tử chờ xử lý | onBackpressureBuffer | Lưu phần tử vào hàng đợi; cần chọn giới hạn để tránh tăng bộ nhớ vô hạn |
-| Bỏ phần tử mới đến | onBackpressureDrop | Bỏ phần tử đến khi không có demand |
-| Giữ giá trị mới nhất | onBackpressureLatest | Giữ giá trị gần nhất để downstream nhận khi có demand trở lại |
-| Báo lỗi | onBackpressureError | Kết thúc bằng lỗi khi phần tử đến mà không có demand |
+| Hold pending elements | onBackpressureBuffer | Stores elements in a queue; a bound should be chosen to avoid unbounded memory growth |
+| Discard newly arrived elements | onBackpressureDrop | Drops elements arriving when there is no demand |
+| Keep newest value | onBackpressureLatest | Holds the most recent value for downstream to receive when demand returns |
+| Signal error | onBackpressureError | Terminates with an error when an element arrives without demand |
 
-Các toán tử onBackpressure* thường yêu cầu nguồn upstream không giới hạn rồi tự áp dụng chính sách ở phía sau. Điều này có nghĩa chúng không làm producer chậm lại. Chúng kiểm soát điều gì xảy ra với dữ liệu khi downstream chưa sẵn sàng.
+The onBackpressure* operators generally request upstream unboundedly and then apply their policy afterward. This means they do not slow the producer down. They control what happens to data when downstream is unready.
 
-### Buffer có giới hạn
+### Bounded buffer
 
 ~~~java
 Flux<MarketTick> ticks =
     hotMarketFeed()
         .onBackpressureBuffer(
             500,
-            dropped -> log.warn("Hàng đợi đầy, không giữ được tick {}", dropped)
+            dropped -> log.warn("Queue full, cannot retain tick {}", dropped)
         );
 ~~~
 
-Ví dụ dùng hàng đợi có giới hạn 500 phần tử. Khi vượt quá giới hạn, callback overflow được gọi; toán tử báo lỗi overflow theo chính sách của overload này. Ứng dụng cần quyết định xử lý lỗi đó ở tầng phù hợp, ví dụ phát cảnh báo, ngừng tiêu thụ hoặc chuyển sang nguồn thay thế.
+The example uses a queue bounded to 500 elements. When the bound is exceeded, the overflow callback is invoked; the operator signals an overflow error per this overload's policy. The application must decide how to handle that error at the appropriate layer—for example, raising an alert, stopping consumption, or switching to a fallback source.
 
-Không nên mặc định dùng buffer không giới hạn cho nguồn nóng. Nếu producer tiếp tục phát nhanh hơn consumer trong thời gian dài, hàng đợi sẽ tiếp tục tăng và có thể làm cạn heap. Hàng đợi hữu hạn buộc ứng dụng phải chọn hành vi khi đầy: báo lỗi, bỏ dữ liệu hoặc giảm tốc độ ở nguồn nếu nguồn có hỗ trợ.
+Do not default to an unbounded buffer for hot sources. If the producer keeps running faster than the consumer over a long time, the queue will keep growing and may exhaust the heap. A finite queue forces the application to choose a behavior when full: fail, drop data, or slow down at the source if supported.
 
-### Drop và latest
+### Drop and latest
 
-Với dữ liệu mà mỗi sự kiện đều quan trọng, bỏ dữ liệu có thể không chấp nhận được. Nhưng với dữ liệu trạng thái liên tục như vị trí hiện tại hoặc giá trị cảm biến mới nhất, giữ lại tất cả giá trị cũ đôi khi không hữu ích:
+For data where every event matters, dropping data may be unacceptable. Yet for continuous state data such as current position or the latest sensor reading, retaining every old value is sometimes unhelpful:
 
 ~~~java
 Flux<SensorReading> latestReadings =
@@ -210,59 +210,59 @@ Flux<SensorReading> latestReadings =
         .onBackpressureLatest();
 ~~~
 
-Nếu consumer đang bận, toán tử giữ giá trị mới nhất thay cho việc tích lũy mọi giá trị đến. Khi downstream có demand trở lại, nó nhận trạng thái mới nhất còn được giữ. Các giá trị trung gian có thể bị bỏ, nên chính sách này chỉ phù hợp khi nghiệp vụ cho phép mất các mẫu cũ.
+If the consumer is busy, the operator retains the newest value instead of accumulating every incoming one. When downstream has demand again, it receives the latest retained state. Intermediate values may be discarded, so this policy is only suitable when business rules permit losing older samples.
 
-onBackpressureDrop phù hợp khi sự kiện dư thừa có thể bị bỏ và hệ thống có thể ghi nhận số lượng bị bỏ. Đừng dùng drop để che giấu một consumer chậm trong luồng giao dịch hoặc audit cần tính đầy đủ.
+onBackpressureDrop fits when excess events can be discarded and the system can record the drop count. Do not use drop to mask a slow consumer in transaction or audit streams that require completeness.
 
-## 6. Hàng đợi đầy và cách chọn giới hạn
+## 6. Full queues and choosing bounds
 
-Hàng đợi đầy là dấu hiệu producer đã tạo dữ liệu nhanh hơn khả năng consumer xử lý trong một khoảng thời gian. Khi đó, hệ thống cần một quyết định có chủ đích:
+A full queue signals that the producer has generated data faster than the consumer could process it over some interval. At that point, the system needs an intentional decision:
 
-1. **Giảm tốc độ upstream:** nếu nguồn hỗ trợ demand hoặc có cơ chế pause/resume, truyền backpressure hoặc tạm ngừng phát.
-2. **Tăng năng lực consumer:** tối ưu xử lý, tăng concurrency có giới hạn hoặc phân bổ thêm worker khi tài nguyên phía sau cho phép.
-3. **Giữ dữ liệu có giới hạn:** chọn capacity phù hợp với burst mà hệ thống cần hấp thụ và đặt chính sách overflow.
-4. **Bỏ dữ liệu có chọn lọc:** chỉ dùng khi nghiệp vụ chấp nhận mất sự kiện, đồng thời đo số lượng bị bỏ.
-5. **Từ chối hoặc báo lỗi:** nếu không thể bảo đảm xử lý đúng hạn, kết thúc sớm và để tầng gọi quyết định retry hoặc fallback.
+1. **Slow down upstream:** if the source supports demand or has pause/resume mechanisms, propagate backpressure or pause emission.
+2. **Increase consumer capacity:** optimize processing, raise bounded concurrency, or allocate more workers if backend resources allow.
+3. **Hold bounded data:** choose capacity suited to the bursts the system must absorb and set an overflow policy.
+4. **Selectively drop data:** use only when business rules tolerate losing events, while metering drop counts.
+5. **Reject or fail:** if timely processing cannot be guaranteed, fail early and let the caller decide on retry or fallback.
 
-Một cách ước lượng capacity là xem producer nhanh hơn consumer bao nhiêu phần tử mỗi giây và hệ thống cần hấp thụ burst trong bao lâu:
+One way to estimate capacity is to look at how many more elements per second the producer emits than the consumer processes and how long the system must absorb a burst:
 
 \[
-\text{Capacity cần thiết} \approx
-(\text{tốc độ đến} - \text{tốc độ xử lý})
-\times \text{thời gian burst}
+\text{Required capacity} \approx
+(\text{arrival rate} - \text{processing rate})
+\times \text{burst duration}
 \]
 
-Giả sử producer có thể gửi 1.000 sự kiện/giây, consumer xử lý được 700 sự kiện/giây và hệ thống cần hấp thụ burst kéo dài 2 giây. Phần chênh lệch tích lũy ước tính là 600 sự kiện. Đây là mức tham khảo ban đầu; cần cộng biên an toàn, xem kích thước phần tử, thời gian xử lý thực tế và khả năng phục hồi sau burst.
+Suppose a producer can send 1,000 events/second, the consumer processes 700 events/second, and the system needs to absorb a burst lasting 2 seconds. The estimated accumulated difference is 600 events. This is an initial reference level; add a safety margin and examine element sizes, actual processing times, and post-burst recovery capacity.
 
-Nếu producer tiếp tục nhanh hơn consumer sau khi burst kết thúc, hàng đợi vẫn tăng. Không có capacity hữu hạn nào giải quyết được sự mất cân bằng kéo dài; cần điều chỉnh tốc độ hoặc năng lực xử lý.
+If the producer remains faster than the consumer after the burst ends, the queue continues to grow. No finite capacity can solve a sustained imbalance; either the emission rate or processing capacity must be adjusted.
 
-## 7. Phân biệt hàng đợi, prefetch và backpressure
+## 7. Distinguishing queue, prefetch, and backpressure
 
-Ba khái niệm có liên quan nhưng trả lời các câu hỏi khác nhau:
+Three related concepts answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Hàng đợi | Phần tử đã phát nhưng chưa xử lý đang được giữ ở đâu? | Queue tại publishOn hoặc buffer |
-| Prefetch | Toán tử yêu cầu trước bao nhiêu phần tử để có dữ liệu sẵn? | publishOn(scheduler, 16), flatMap(..., 8, 4) |
-| Backpressure | Subscriber báo khả năng tiêu thụ như thế nào? | request(n), cancel() |
+| Queue | Where are emitted-but-unprocessed elements held? | Queue at publishOn or buffer |
+| Prefetch | How many elements does an operator pre-request to keep data ready? | publishOn(scheduler, 16), flatMap(..., 8, 4) |
+| Backpressure | How does the Subscriber signal consumption capacity? | request(n), cancel() |
 
-Hàng đợi lưu phần tử. Prefetch quyết định lượng dữ liệu được yêu cầu trước để lấp hàng đợi hoặc phục vụ xử lý. Backpressure là cơ chế phối hợp nhu cầu giữa các thành phần. Chỉ tăng prefetch hoặc capacity mà không kiểm soát tốc độ đến và tốc độ xử lý có thể làm vấn đề bộ nhớ nghiêm trọng hơn.
+Queues store elements. Prefetch decides how much data is pre-requested to fill a queue or support processing. Backpressure is the mechanism coordinating demand between components. Simply increasing prefetch or capacity without controlling arrival and processing rates can worsen memory issues.
 
-Backpressure cũng không có nghĩa toàn bộ ứng dụng không thể có hàng đợi. Một pipeline có thể tuân thủ Reactive Streams ở ranh giới Publisher–Subscriber nhưng vẫn tích lũy dữ liệu trong các queue do toán tử, adapter, client hoặc hệ thống message broker quản lý. Cần quan sát cả pipeline lẫn các thành phần tích hợp.
+Backpressure also does not mean the entire application has no queues. A pipeline can comply with Reactive Streams at the Publisher–Subscriber boundary yet still accumulate data in queues managed by operators, adapters, clients, or message brokers. Monitor both the pipeline and integrated components.
 
-## 8. Quan sát queue và demand trong vận hành
+## 8. Observing queues and demand in operations
 
-Để xác định một ranh giới đang gây nghẽn, hãy quan sát các chỉ số tại cả upstream và downstream:
+To identify a boundary causing a bottleneck, observe metrics on both upstream and downstream sides:
 
-- **Số phần tử được yêu cầu:** theo dõi request qua doOnRequest ở các vị trí trước và sau ranh giới.
-- **Tốc độ phát và tốc độ xử lý:** so sánh số phần tử/giây ở hai phía của queue.
-- **Độ sâu hàng đợi:** đo số phần tử đang chờ nếu thành phần cung cấp metric này.
-- **Thời gian chờ:** đo thời gian một phần tử nằm trong queue trước khi được xử lý.
-- **Overflow và drop:** đếm số phần tử bị bỏ hoặc số lần queue đầy.
-- **Concurrency và prefetch:** ghi lại cấu hình thực tế của flatMap, publishOn và các toán tử liên quan.
-- **Bộ nhớ:** theo dõi heap, allocation rate và GC pause, nhất là khi phần tử chứa object graph lớn.
+- **Requested elements:** track requests via doOnRequest before and after boundaries.
+- **Emission and processing rates:** compare elements/second on both sides of the queue.
+- **Queue depth:** measure pending elements if the component exposes this metric.
+- **Wait time:** measure how long an element sits in a queue before being processed.
+- **Overflows and drops:** count dropped elements or queue-full occurrences.
+- **Concurrency and prefetch:** record actual configurations of flatMap, publishOn, and related operators.
+- **Memory:** monitor heap, allocation rate, and GC pauses, especially when elements hold large object graphs.
 
-Có thể đặt hook để quan sát demand và phần tử:
+You can attach hooks to observe demand and elements:
 
 ~~~java
 Flux<Event> pipeline =
@@ -273,13 +273,13 @@ Flux<Event> pipeline =
         .doOnNext(event -> metrics.recordProcessed());
 ~~~
 
-Ví dụ minh họa vị trí đo. Tên metrics đại diện cho API của ứng dụng. Hook trước publishOn đo phía nhận từ nguồn; hook sau publishOn đo phần tử đã đi qua ranh giới và tới bước xử lý phía sau. Nếu xử lý phía sau có thể lỗi, hủy hoặc bỏ phần tử ở toán tử tiếp theo, cần đặt thêm metric ở đúng điểm muốn thống kê.
+The example illustrates probe placement. The metrics names represent application APIs. The hook before publishOn measures receipts from the source; the hook after publishOn measures elements that crossed the boundary and reached subsequent processing. If subsequent processing can fail, cancel, or drop elements in a later operator, add metrics at the exact point you want to count.
 
-Không nên chỉ đo tổng số phần tử ở cuối pipeline. Nếu số lượng đầu ra giảm, nguyên nhân có thể là filter, drop, lỗi, cancel hoặc nguồn phát ít dữ liệu. Đặt chỉ số ở các ranh giới giúp phân biệt các trường hợp này.
+Do not measure only total element counts at the end of the pipeline. If output counts drop, the cause could be filtering, dropping, errors, cancellation, or a slow source. Placing metrics at boundaries helps distinguish these cases.
 
-## 9. Kiểm thử demand và ranh giới bất đồng bộ
+## 9. Testing demand and asynchronous boundaries
 
-StepVerifier cho phép tạo subscriber có demand ban đầu xác định. Có thể dùng doOnRequest để quan sát request mà một toán tử gửi về upstream.
+StepVerifier allows creating a subscriber with a deterministic initial demand. You can use doOnRequest to observe requests an operator sends upstream.
 
 ~~~java
 AtomicLong upstreamRequested = new AtomicLong();
@@ -298,9 +298,9 @@ StepVerifier.create(pipeline, 0)
 assertTrue(upstreamRequested.get() > 0);
 ~~~
 
-Subscriber cuối bắt đầu với demand bằng không. Tuy vậy, publishOn có thể prefetch từ nguồn theo cấu hình 8 phần tử để lấp hàng đợi. Kiểm thử chỉ xác nhận upstream đã nhận request; không nên dựa vào một con số nội bộ chính xác nếu phiên bản Reactor hoặc cấu trúc pipeline thay đổi.
+The final subscriber starts with zero demand. Even so, publishOn can prefetch from the source per its configuration of 8 elements to fill its queue. The test only asserts that upstream received requests; avoid relying on an exact internal number in case Reactor versions or pipeline structure change.
 
-Kiểm thử thay đổi đơn vị demand qua buffer:
+Testing demand-unit changes across buffer:
 
 ~~~java
 AtomicLong sourceDemand = new AtomicLong();
@@ -319,39 +319,39 @@ StepVerifier.create(batches, 0)
 assertTrue(sourceDemand.get() >= 4);
 ~~~
 
-Một yêu cầu batch cần nguồn cung cấp các phần tử để tạo batch. Ví dụ xác nhận demand đã truyền lên nguồn, đồng thời kiểm tra giá trị batch được phát. Nếu thay đổi toán tử hoặc cấu hình prefetch, hãy đánh giá lại ranh giới đang đo thay vì cố định giả định về tổng request.
+One batch request requires the source to supply elements to form the batch. The example verifies that demand propagated to the source while also checking the emitted batch values. If operators or prefetch settings change, re-evaluate the measured boundary instead of hardcoding assumptions about total requests.
 
-Với các nguồn nóng hoặc scheduler có thời gian thực thi riêng, hãy tránh kiểm thử bằng sleep. Dùng StepVerifier, TestPublisher hoặc scheduler ảo của Reactor khi phù hợp để điều khiển thời gian và tín hiệu một cách xác định.
+For hot sources or schedulers with their own execution timing, avoid testing with sleep. Use StepVerifier, TestPublisher, or Reactor's virtual scheduler where appropriate to control time and signals deterministically.
 
-## 10. Quy trình chọn queue và prefetch
+## 10. Process for choosing queues and prefetch
 
-Khi thêm một ranh giới bất đồng bộ vào pipeline, hãy lần lượt trả lời:
+When adding an asynchronous boundary to a pipeline, answer these in order:
 
-1. **Vì sao cần tách scheduler?** Xác định bước nào cần chạy trên luồng khác, ví dụ I/O chặn hay phép tính CPU.
-2. **Phần tử có kích thước bao nhiêu?** Đánh giá heap thực tế mà một queue có thể giữ.
-3. **Consumer cần bao nhiêu dữ liệu sẵn sàng?** Chọn prefetch nhỏ trước, sau đó đo thời gian chờ và throughput.
-4. **Có bao nhiêu ranh giới và Publisher con?** Tính đến tổng lượng queue có thể tồn tại, concurrency và prefetch của từng nhánh.
-5. **Nguồn có tuân theo request không?** Nếu có, để backpressure điều tiết. Nếu không, chọn buffer có giới hạn, drop, latest hoặc error theo nghiệp vụ.
-6. **Điều gì xảy ra khi queue đầy?** Xác định cách báo lỗi, retry, từ chối hoặc bỏ dữ liệu.
-7. **Đo ở đâu?** Theo dõi demand, tốc độ vào/ra, độ sâu queue, độ trễ chờ và bộ nhớ.
+1. **Why separate schedulers?** Identify which step needs to run on a different thread, such as blocking I/O or CPU computations.
+2. **How large is each element?** Assess the actual heap a queue could retain.
+3. **How much ready data does the consumer need?** Start with a small prefetch, then measure wait times and throughput.
+4. **How many boundaries and inner Publishers exist?** Account for the total queues that can exist, plus concurrency and prefetch of each branch.
+5. **Does the source obey requests?** If yes, let backpressure throttle. If not, choose a bounded buffer, drop, latest, or error per business requirements.
+6. **What happens when the queue is full?** Define how to fail, retry, reject, or drop data.
+7. **Where to measure?** Track demand, input/output rates, queue depth, wait latency, and memory.
 
-Không nên tăng prefetch chỉ để làm một benchmark ngắn nhanh hơn. Hãy thử cả tải ổn định, burst, consumer chậm, nguồn lỗi và tình huống hủy. Một cấu hình tốt cần giữ throughput phù hợp mà không làm độ trễ và bộ nhớ tăng mất kiểm soát.
+Do not increase prefetch just to make a short benchmark faster. Test steady load, bursts, slow consumers, source errors, and cancellation scenarios. A sound configuration maintains adequate throughput without letting latency and memory grow out of control.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercise
 
-Một hệ thống nhận 2.000 sự kiện đơn hàng mỗi giây từ một nguồn nóng. Dịch vụ làm giàu dữ liệu xử lý trung bình 1.500 sự kiện mỗi giây, nhưng có thể tăng lên 2.200 sự kiện mỗi giây trong thời gian ngắn. Mỗi sự kiện sau khi làm giàu chiếm trung bình 4 KB trong bộ nhớ. Client cuối đôi khi chỉ yêu cầu dữ liệu theo từng batch 50 phần tử.
+A system receives 2,000 order events per second from a hot source. An enrichment service processes 1,500 events per second on average, though it can burst to 2,200 events per second briefly. Each enriched event occupies an average of 4 KB in memory. Final clients sometimes request data only in batches of 50 elements.
 
-Hãy thiết kế pipeline và chính sách queue:
+Design the pipeline and queue policy:
 
-1. Chọn vị trí publishOn nếu bước làm giàu cần chạy trên scheduler riêng. Chọn prefetch ban đầu và giải thích tác động lên lượng dữ liệu chờ.
-2. Xác định có nên dùng buffer(50) để tạo batch cho client. Giải thích vì sao một demand cho batch khác với demand cho một sự kiện.
-3. Nếu dùng flatMap để gọi dịch vụ làm giàu bất đồng bộ, chọn concurrency và prefetch theo giới hạn kết nối cùng năng lực dịch vụ.
-4. Vì nguồn nóng không thể giảm tốc độ, chọn giữa buffer có giới hạn, drop, latest hoặc error. Giải thích ảnh hưởng nghiệp vụ của việc bỏ sự kiện.
-5. Ước lượng lượng bộ nhớ queue trong một burst và đề xuất metric để cảnh báo khi queue gần đầy.
-6. Viết một kiểm thử StepVerifier bắt đầu với demand bằng không, yêu cầu một batch và xác nhận nguồn nhận request qua ranh giới buffer.
+1. Choose where to place publishOn if the enrichment step must run on a separate scheduler. Pick an initial prefetch and explain its impact on pending data.
+2. Determine whether to use buffer(50) to build batches for the client. Explain why one request for a batch differs from demand for a single event.
+3. If using flatMap to call the enrichment service asynchronously, choose concurrency and prefetch based on connection limits and service capacity.
+4. Since the hot source cannot slow down, choose among a bounded buffer, drop, latest, or error. Explain the business impact of dropping events.
+5. Estimate queue memory during a burst and propose metrics to alert when the queue approaches capacity.
+6. Write a StepVerifier test starting with zero demand, requesting one batch, and asserting that the source receives requests across the buffer boundary.
 
-Một lời giải tốt cần làm rõ nơi dữ liệu được giữ, đơn vị demand ở từng tầng, chính sách khi queue đầy và cách hệ thống phục hồi sau burst. Không có một con số prefetch đúng cho mọi ứng dụng; hãy bắt đầu từ giới hạn tài nguyên và xác nhận bằng đo tải.
+A good solution clarifies where data is held, the unit of demand at each layer, the full-queue policy, and how the system recovers after a burst. There is no single prefetch number right for every application; start from resource limits and validate with load measurements.
 
-## Kết luận
+## Conclusion
 
-Hàng đợi tách tốc độ phát và tiêu thụ ở các ranh giới bất đồng bộ. Prefetch cho phép toán tử yêu cầu trước dữ liệu để duy trì công việc, còn các toán tử như buffer và flatMap làm thay đổi đơn vị demand hoặc lượng xử lý đồng thời. Khi nguồn không thể tuân theo request, ứng dụng phải chọn chính sách rõ ràng cho dữ liệu dư thừa: giữ có giới hạn, bỏ, giữ giá trị mới nhất hoặc báo lỗi. Hiểu các ranh giới này giúp kiểm soát bộ nhớ, độ trễ và backpressure xuyên suốt pipeline Reactor.
+Queues decouple emission and consumption rates at asynchronous boundaries. Prefetch lets operators pre-request data to keep work moving, while operators like buffer and flatMap change the unit of demand or degree of concurrency. When a source cannot obey requests, the application must choose an explicit policy for excess data: buffer with bounds, drop, keep the latest value, or signal an error. Understanding these boundaries helps control memory, latency, and backpressure throughout a Reactor pipeline.

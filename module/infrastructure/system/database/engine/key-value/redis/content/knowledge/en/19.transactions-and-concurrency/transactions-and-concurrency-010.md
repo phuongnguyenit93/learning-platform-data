@@ -1,23 +1,23 @@
-# Thiết kế thao tác an toàn khi có yêu cầu đồng thời
+# Designing Safe Operations Under Concurrent Requests
 
-## 1. Vì sao một lệnh Redis nhanh chưa đủ để tránh lỗi đồng thời?
+## 1. Why Is a Fast Redis Command Not Enough to Avoid Concurrency Bugs?
 
-Redis cung cấp các cấu trúc String, Hash, Set, Sorted Set và Streams với những lệnh như GET, INCR, HINCRBY, SADD, ZADD và XADD. Nhiều lệnh **được thực thi nguyên tử ở mức một lệnh trên một Redis primary**, nên rất thích hợp cho hệ thống Java có nhiều request cùng đến. Tuy nhiên, **một chuỗi gồm nhiều lệnh Redis riêng lẻ không tự trở thành một thao tác nghiệp vụ nguyên tử**.
+Redis provides String, Hash, Set, Sorted Set, and Streams data structures with commands such as GET, INCR, HINCRBY, SADD, ZADD, and XADD. Many commands **execute atomically at the single-command level on a Redis primary**, making them ideal for Java systems handling high concurrent request volume. However, **a sequence of multiple separate Redis commands does not automatically become an atomic business operation**.
 
-Xét chức năng bán vé: Redis lưu số vé còn lại dưới key **tickets:concert:42:available**, ban đầu bằng 1. Hai request A và B chạy đồng thời:
+Consider a ticketing feature: Redis stores remaining tickets under key **tickets:concert:42:available**, initially equal to 1. Two requests A and B run concurrently:
 
 ~~~text
 T0: Redis GET tickets:concert:42:available = 1
 
 Request A: GET -> 1        Request B: GET -> 1
-Request A: "còn vé"        Request B: "còn vé"
+Request A: "available"     Request B: "available"
 Request A: SET -> 0        Request B: SET -> 0
 
-Hai request cùng báo "đặt thành công"
-Nhưng hệ thống chỉ có đúng một vé ban đầu.
+Both requests report "booking succeeded"
+Yet the system only had one ticket to begin with.
 ~~~
 
-Vấn đề không phải Redis đã chạy **SET** nửa chừng. Mỗi SET đều nguyên tử, nhưng điều kiện “còn vé hay không?” được kiểm tra bằng GET ở **một thời điểm khác** với lúc SET. Trạng thái có thể thay đổi giữa hai lời gọi.
+The bug is not Redis executing **SET** halfway. Each SET is atomic, yet the condition "are tickets available?" was checked via GET at **a different point in time** than the SET. State can change between the two calls.
 
 ~~~mermaid
 sequenceDiagram
@@ -32,132 +32,132 @@ sequenceDiagram
     R-->>A: OK
     B->>R: SET stock 0
     R-->>B: OK
-    Note over A,B: Cả hai tưởng đặt được 1 vé
+    Note over A,B: Both believe they booked 1 ticket
 ~~~
 
-**Mục tiêu của bài học** là biết thiết kế một thao tác sao cho, dù có nhiều request, worker và client Redis hoạt động đồng thời, hệ thống vẫn duy trì **bất biến nghiệp vụ** và xử lý được lỗi mạng, retry, TTL, failover cùng các side effect ở hệ thống bên ngoài.
+**The goal of this lesson** is to design operations so that even with concurrent requests, workers, and Redis clients, the system upholds **business invariants** and handles network failures, retries, TTLs, failovers, and side effects in external systems.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Nhận diện **lost update**, **check-then-act**, ghi đè stale data và double processing.
-2. Phân biệt **atomic command**, **MULTI/EXEC**, **WATCH**, **Lua script** và **distributed lock**.
-3. Chọn cách kiểm soát đồng thời cho từng mô hình dữ liệu Redis.
-4. Xây dựng một thao tác trừ tồn kho có điều kiện, chống retry trùng bằng request ID.
-5. Triển khai mẫu Java Lettuce dùng optimistic locking, giới hạn retry và giải quyết trạng thái kết quả không chắc chắn.
-6. Hiểu ranh giới đảm bảo với Redis Cluster, TTL, eviction, replication và hệ thống khác Redis.
+1. Identify **lost updates**, **check-then-act**, stale-data overwrites, and double processing.
+2. Distinguish **atomic commands**, **MULTI/EXEC**, **WATCH**, **Lua scripts**, and **distributed locks**.
+3. Choose concurrency controls suited to each Redis data model.
+4. Build a conditional inventory deduction operation that resists duplicate retries using a request ID.
+5. Implement a Java Lettuce pattern using optimistic locking, bounded retries, and indeterminate-outcome resolution.
+6. Understand guarantee boundaries with Redis Cluster, TTL, eviction, replication, and systems outside Redis.
 
-## 2. Thiết kế từ bất biến nghiệp vụ, không từ tên lệnh Redis
+## 2. Design from Business Invariants, Not from Redis Command Names
 
-### 2.1. Bất biến (invariant) là gì?
+### 2.1. What Is an Invariant?
 
-**Bất biến** là điều kiện phải luôn đúng đối với trạng thái hợp lệ của nghiệp vụ, bất kể thứ tự request.
+An **invariant** is a condition that must always hold true over valid business state, regardless of request ordering.
 
-| Nghiệp vụ | Bất biến cần giữ | Rủi ro khi nhiều request |
+| Business Domain | Invariant to Preserve | Risk Under Concurrent Requests |
 | --- | --- | --- |
-| Bán vé | **available ≥ 0**, mỗi vé chỉ cấp một lần | Hai request cùng vượt tồn kho |
-| Ví điểm | Số dư không âm, không ghi nợ quá giới hạn | Hai lần trừ cùng đọc số dư cũ |
-| Đổi thông tin hồ sơ | Không mất cập nhật dựa trên bản đọc cũ | Last writer ghi đè thay đổi của writer khác |
-| Xếp hạng điểm cao nhất | Score chỉ tăng khi có kỷ lục mới | Request điểm thấp ghi đè score cao |
-| Xử lý thanh toán | Một request ID không phát sinh side effect hai lần | Timeout khiến retry thanh toán |
-| Cấp một slot lịch | Không có hai chủ sở hữu cho cùng slot | Check-then-create bị cạnh tranh |
-| Khóa công việc tạm thời | Chỉ chủ hợp lệ thao tác trong thời hạn được phép | Lock hết hạn trong khi worker cũ vẫn chạy |
+| Ticketing | **available ≥ 0**, each ticket issued at most once | Two requests oversell inventory |
+| Points wallet | Non-negative balance, never overdrawn | Two deductions read the same stale balance |
+| Profile update | No lost updates from stale reads | Last writer overwrites another writer's changes |
+| High-score leaderboard | Score increases only on a new personal best | Lower-score request overwrites higher score |
+| Payment processing | One request ID never triggers side effects twice | Timeout causes duplicate payment retry |
+| Schedule slot allocation | At most one owner per time slot | Check-then-create races |
+| Temporary job lock | Only valid owner acts within leased duration | Lock expires while stale worker still runs |
 
-Redis cung cấp công cụ để xây các bất biến, nhưng **ứng dụng phải phát biểu chính xác bất biến trước**. Ví dụ không nên chọn ZADD GT chỉ vì nó là lệnh nguyên tử nếu chính sách điểm cho phép giảm sau xử phạt. Khi đó “score luôn tăng” không còn là bất biến đúng.
+Redis provides building blocks to maintain invariants, yet **the application must state the invariant precisely first**. For instance, do not pick `ZADD GT` merely because it is atomic if business rules allow scores to drop after penalties—in that case, "scores always increase" is no longer a valid invariant.
 
-### 2.2. Ranh giới của tính nguyên tử
+### 2.2. Boundaries of Atomicity
 
-Redis thường xử lý một lệnh tại primary theo một thứ tự rõ ràng. Những điều sau cần được tách:
+Redis typically processes one command on a primary in a well-defined order. Keep these concerns distinct:
 
-- **Một lệnh nguyên tử:** các request khác không xen vào giữa các bước nội bộ của lệnh.
-- **Nhiều lệnh trong transaction Redis:** có thể nhóm để Redis thực thi liên tiếp trong EXEC, không bị lệnh khác chen giữa các lệnh đã xếp hàng.
-- **Điều kiện phụ thuộc trạng thái hiện tại:** phải đặt việc kiểm tra và thay đổi vào cùng đơn vị nguyên tử hoặc dùng cơ chế lạc quan như WATCH.
-- **Bền vững sau sự cố:** nguyên tử khi đang xử lý **không có nghĩa** bản ghi chắc chắn sống sót qua failover hoặc mất điện.
-- **Side effect bên ngoài Redis:** Redis không tự rollback một giao dịch SQL, API thanh toán hay email nếu một lệnh Redis thất bại.
+- **One atomic command:** other requests cannot interleave between internal steps of that command.
+- **Multiple commands in a Redis transaction:** can be grouped so Redis executes them consecutively inside EXEC without other commands interleaving between queued steps.
+- **Conditions depending on current state:** checks and updates must sit in the same atomic unit or use optimistic mechanisms like WATCH.
+- **Durability after failure:** atomicity during processing **does not mean** records are guaranteed to survive failover or power loss.
+- **Side effects outside Redis:** Redis does not automatically roll back a SQL transaction, payment API, or email if a Redis command fails.
 
-Đừng dùng từ “transaction” như lời bảo đảm bao trùm tất cả tính chất ACID của cơ sở dữ liệu quan hệ. Cần kiểm tra cụ thể **isolation**, xử lý lỗi, durability, phạm vi key và hành vi ứng dụng.
+Never treat the word "transaction" as a blanket guarantee covering all relational ACID properties. Always verify **isolation**, error handling, durability, key scope, and application behavior.
 
-### 2.3. An toàn (safety) khác khả năng tiến triển (liveness)
+### 2.3. Safety vs. Liveness
 
-Hai mục tiêu đều quan trọng:
+Both goals matter:
 
-- **Safety:** không bao giờ cấp hai vé cho một suất chỉ còn một vé, không giảm tồn kho dưới 0.
-- **Liveness:** request hợp lệ không bị chờ vô hạn, pending được xử lý, xung đột có chính sách retry và hệ thống có đường phục hồi.
+- **Safety:** never issue two tickets for a single remaining seat; never let stock drop below 0.
+- **Liveness:** valid requests do not wait forever, pending work progresses, conflicts have retry policies, and systems have recovery paths.
 
-Một khóa giữ mãi có thể hạn chế lỗi xung đột nhưng làm mọi request khác kẹt. Một vòng lặp CAS retry không giới hạn có thể tiếp tục tranh chấp mà không hoàn thành. Thiết kế đúng cần cả **bất biến** lẫn **thời gian chờ, retry budget và fallback**.
+A lock held indefinitely might prevent conflict errors while stalling every other request. An unbounded CAS retry loop can keep colliding without making progress. Proper designs pair **invariants** with **timeouts, retry budgets, and fallbacks**.
 
-## 3. Các kiểu lỗi đồng thời thường gặp
+## 3. Common Concurrency Failure Patterns
 
-### 3.1. Lost update: hai client dùng cùng bản đọc cũ
+### 3.1. Lost Update: Two Clients Use the Same Stale Read
 
 ~~~text
 Counter = 10
-A đọc 10, tính 11
-B đọc 10, tính 11
+A reads 10, computes 11
+B reads 10, computes 11
 A SET 11
 B SET 11
-Kết quả = 11, nhưng đã có 2 lần tăng -> mong đợi 12
+Result = 11, yet 2 increments occurred -> expected 12
 ~~~
 
-Giải pháp đơn giản nhất là **INCR**: chuyển phép đọc–cộng–ghi vào một lệnh Redis nguyên tử.
+The simplest solution is **INCR**: folding read–add–write into a single atomic Redis command.
 
-### 3.2. Check-then-act (TOCTOU)
+### 3.2. Check-Then-Act (TOCTOU)
 
 ~~~text
 IF GET available > 0:
     DECR available
-    báo thành công
+    report success
 ~~~
 
-Hai request đều có thể kiểm tra thành công trước khi trừ. **DECR** tự nó nguyên tử, nhưng không chứa điều kiện “chỉ trừ khi available ≥ 1”; kết quả có thể xuống **-1** nếu không có cơ chế chặn.
+Both requests can pass the check before either decrements. **DECR** itself is atomic, yet contains no condition "decrement only when available ≥ 1"; the value can fall to **-1** without a guard.
 
-Giải pháp cần **đọc điều kiện và ghi cùng một thao tác không bị xen vào**, chẳng hạn Lua hoặc WATCH/MULTI/EXEC.
+The fix requires **evaluating the condition and writing within one uninterrupted operation**, such as Lua or WATCH/MULTI/EXEC.
 
-### 3.3. Stale snapshot và ghi đè dữ liệu của người khác
+### 3.3. Stale Snapshots and Overwriting Others' Fields
 
-Giả sử một Hash:
+Consider a Hash:
 
 ~~~text
 user:42 -> {name: "An", city: "Ha Noi", _rev: 7}
 ~~~
 
-Client A lấy snapshot rồi đổi **name**; client B đổi **city**. Nếu cả hai ghi lại toàn bộ Hash từ snapshot cũ, giá trị từ client chạy sau có thể ghi đè thay đổi của client kia.
+Client A fetches a snapshot and changes **name**; Client B changes **city**. If both write back the entire Hash from stale snapshots, the later writer can overwrite the earlier writer's field change.
 
-Nếu hai field độc lập, dùng **HSET chỉ field cần sửa** giúp giảm phạm vi ghi đè. Nếu nhiều field tạo thành một bất biến chung, dùng **revision + CAS** để bảo đảm cập nhật chỉ diễn ra trên phiên bản đã đọc.
+When fields are independent, calling **HSET on only the modified field** narrows the overwrite scope. When multiple fields form a joint invariant, use **revision + CAS** so updates succeed only against the read version.
 
-### 3.4. Double processing khi retry sau timeout
+### 3.4. Double Processing on Retry After Timeout
 
 ~~~text
-A gửi INCR orders:processed
-Redis tăng thành công
-Phản hồi mất trên mạng
-A timeout và gửi INCR lần nữa
-Redis tăng lần hai
+A sends INCR orders:processed
+Redis increments successfully
+Reply is lost on the network
+A times out and sends INCR again
+Redis increments a second time
 ~~~
 
-Nguyên tử của INCR **không có nghĩa** một request HTTP chỉ được áp dụng một lần. Với thao tác có side effect không idempotent, cần **request ID** và nơi ghi nhận kết quả đã xử lý, có cùng ranh giới nguyên tử với thao tác thay đổi trạng thái liên quan.
+Atomicity of `INCR` **does not mean** an HTTP request applies only once. For operations with non-idempotent side effects, you need a **request ID** and a place to record processed outcomes sharing the same atomic boundary as the state mutation.
 
-### 3.5. Lock cũ tiếp tục làm việc sau khi hết hạn
+### 3.5. Stale Lock Holder Continues Working After Expiration
 
-Worker A giữ khóa với TTL 10 giây, nhưng bị tạm dừng 20 giây. Redis cho khóa hết hạn và worker B nhận khóa mới; worker A tỉnh dậy vẫn có thể ghi vào database nếu không có **fencing/version check** ở tài nguyên đích. Có khóa phân tán không tự làm mọi thao tác phía sau được an toàn.
+Worker A acquires a lock with a 10-second TTL, then pauses for 20 seconds. Redis expires the lock and Worker B acquires a fresh lock; Worker A wakes up and can still write to the database unless the target resource checks **fencing/versioning**. Holding a distributed lock does not automatically make all downstream actions safe.
 
-## 4. Chọn công cụ theo loại bất biến và mức cạnh tranh
+## 4. Choosing Tools by Invariant Type and Contention Level
 
-| Yêu cầu | Công cụ thường phù hợp | Ghi nhớ |
+| Requirement | Usually Appropriate Tool | Notes |
 | --- | --- | --- |
-| Cộng hoặc trừ không có điều kiện khác | **INCRBY/DECRBY**, **HINCRBY** | Một lệnh nguyên tử; chưa tự chặn số âm |
-| Thêm phần tử nếu chưa tồn tại | **SADD**, **SET NX** theo đúng phạm vi | Set member và Redis key có ngữ nghĩa khác nhau |
-| Giữ điểm cao nhất của một member | **ZADD GT** | Điều kiện trên score cùng member, không phải CAS version |
-| Cập nhật nhiều field của một Hash cùng lúc | **HSET nhiều cặp field/value** | Một lệnh nguyên tử, nhưng không tự bảo vệ expected revision |
-| Nhiều thao tác có trình tự xác định, không cần nhánh theo kết quả | **MULTI/EXEC** | Không có rollback tự động khi lỗi runtime |
-| Đọc dữ liệu, quyết định ở client rồi ghi nếu không ai sửa | **WATCH/MULTI/EXEC** | Optimistic locking, có thể abort rồi retry |
-| Kiểm tra điều kiện rồi ghi nhiều thao tác trong Redis | **Lua script / Redis Function** | Nguyên tử trong một lượt chạy; cần hạn chế thời gian chạy |
-| Ngăn xử lý lại cùng request ID | **Idempotency record + thao tác nguyên tử** | Cần xử lý timeout và giữ record đủ lâu |
-| Phối hợp công việc lâu, có side effect bên ngoài | **Lease/lock + fencing/idempotency** | SET NX PX không tự bảo vệ DB khỏi chủ khóa cũ |
-| Giao dịch liên quan database và Redis | **Outbox/inbox, state machine, bù trừ** | Redis transaction không bao trùm database bên ngoài |
+| Unconditional increment or decrement | **INCRBY/DECRBY**, **HINCRBY** | Single atomic command; does not block negative values itself |
+| Add element only if absent | **SADD**, **SET NX** per scope | Set members and Redis keys have distinct semantics |
+| Keep highest score for a member | **ZADD GT** | Score condition per member, not general version CAS |
+| Update multiple fields of one Hash together | **HSET multiple field/value pairs** | Atomic single command, does not check expected revision itself |
+| Fixed sequence of operations, no branching on results | **MULTI/EXEC** | No automatic rollback on runtime errors |
+| Read data, decide on client, write if unmodified | **WATCH/MULTI/EXEC** | Optimistic locking; can abort and retry |
+| Check condition then write multiple ops in Redis | **Lua script / Redis Function** | Atomic in one execution; keep runtime bounded |
+| Prevent re-processing the same request ID | **Idempotency record + atomic op** | Must handle timeouts and retain record long enough |
+| Coordinate long jobs with external side effects | **Lease/lock + fencing/idempotency** | SET NX PX does not protect DB from stale lock owners alone |
+| Transactions spanning DB and Redis | **Outbox/inbox, state machine, compensation** | Redis transactions do not cover external databases |
 
-**Nguyên tắc:** dùng giải pháp **đơn giản nhất thỏa bất biến**, không mặc định thêm distributed lock cho mọi lệnh. Nếu một **INCRBY** hoặc **ZADD GT** giải quyết trọn yêu cầu, khóa ngoài thường chỉ tăng contention và độ phức tạp.
+**Guiding rule:** pick **the simplest solution satisfying the invariant**; never slap a distributed lock onto every command by default. If `INCRBY` or `ZADD GT` fully satisfies the requirement, external locks only add contention and complexity.
 
-## 5. Các lệnh nguyên tử đã có sẵn: tận dụng trước khi tự viết transaction
+## 5. Built-In Atomic Commands: Use Them Before Writing Custom Transactions
 
 ### 5.1. INCR, DECR, HINCRBY
 
@@ -168,9 +168,9 @@ redis-cli -p 6379 INCRBY lab:conc:views 5
 redis-cli -p 6379 GET lab:conc:views
 ~~~
 
-Kết quả theo thứ tự: 11, 16, giá trị cuối 16. Hai client gọi INCR đồng thời trên cùng primary không cùng đọc 10 rồi ghi đè nhau như ví dụ GET/SET trước đó.
+Results in order: 11, 16, final value 16. Two clients calling `INCR` concurrently on the same primary do not read 10 and overwrite each other as in the earlier GET/SET example.
 
-Với một Hash:
+With a Hash:
 
 ~~~bash
 redis-cli -p 6379 HINCRBY lab:conc:stats clicks 1
@@ -178,22 +178,22 @@ redis-cli -p 6379 HINCRBY lab:conc:stats clicks 5
 redis-cli -p 6379 HGET lab:conc:stats clicks
 ~~~
 
-HINCRBY có thể khởi tạo field số nguyên khi chưa có và tăng nguyên tử. Tuy nhiên nếu tồn kho chỉ được phép **≥ 0**, gọi DECRBY tự do có thể vẫn đưa nó xuống âm. Nguyên tử **không đồng nghĩa kiểm tra tất cả quy tắc nghiệp vụ**.
+`HINCRBY` initializes an integer field if missing and increments atomically. Still, if stock must stay **≥ 0**, calling `DECRBY` freely can push it negative. Atomicity **does not mean enforcing every business rule automatically**.
 
-### 5.2. SET NX và XX với TTL
+### 5.2. SET NX and XX with TTL
 
 ~~~bash
-# Chỉ tạo key nếu key chưa tồn tại, hết hạn sau 30 giây.
+# Create key only if absent, expiring after 30 seconds.
 redis-cli -p 6379 SET lab:conc:claim:order-42 worker-A NX PX 30000
 redis-cli -p 6379 SET lab:conc:claim:order-42 worker-B NX PX 30000
 redis-cli -p 6379 PTTL lab:conc:claim:order-42
 ~~~
 
-Lần đầu thường trả OK, lần hai trả nil/null khi key vẫn tồn tại. **SET ... NX PX ...** kiểm tra key chưa có, gán value và TTL trong **một lệnh**; an toàn hơn chuỗi riêng **SETNX** rồi **EXPIRE** vì có cửa sổ crash giữa hai lệnh.
+The first call returns `OK`; the second returns nil/null while the key exists. **`SET ... NX PX ...`** checks absence, assigns value, and sets TTL in **one command**—safer than separate `SETNX` and `EXPIRE` which leave a crash window between commands.
 
-SET NX phù hợp tạo marker/key/lease theo điều kiện key vắng mặt. Nó không thay thế kiểm tra đúng chủ khóa khi **giải phóng** hay **gia hạn** khóa; không được DEL mù chỉ vì client từng giữ khóa.
+`SET NX` works well for conditional markers/keys/leases when a key is absent. It does not replace verifying the rightful lock owner when **releasing** or **renewing** a lock; never issue a blind `DEL` just because a client once held the lock.
 
-### 5.3. SADD, HSET và ZADD có điều kiện
+### 5.3. Conditional SADD, HSET, and ZADD
 
 ~~~bash
 redis-cli -p 6379 SADD lab:conc:members user-42
@@ -202,17 +202,17 @@ redis-cli -p 6379 HSET lab:conc:user:42 name An city Hue
 redis-cli -p 6379 ZADD lab:conc:highscore GT CH 120 user-42
 ~~~
 
-- **SADD** chỉ thêm member mới trong Set, trả 0 nếu member đã có.
-- **HSET** cập nhật các field đã chỉ định trong một lệnh; không phải write-back toàn bộ Hash cũ.
-- **ZADD GT CH** có thể bảo vệ tính chất score không giảm trong một primary, **nếu mọi writer đều tuân thủ quy tắc**. Trả 1 khi member mới được thêm hoặc score đã đổi; không phải báo lỗi nếu trả 0.
+- **SADD** inserts only new members into a Set, returning 0 if already present.
+- **HSET** updates specified fields in one command instead of writing back an entire stale Hash.
+- **ZADD GT CH** protects a non-decreasing score invariant on a single primary, **provided all writers obey the rule**. Returns 1 when a member is added or score changed; returning 0 is not an error.
 
-Các lệnh trên xử lý **một key mỗi lần**. Khi invariant liên quan **hai key** hoặc cần kiểm tra trạng thái ở client, phải chọn ranh giới nguyên tử rộng hơn.
+These commands act on **one key at a time**. When an invariant spans **two keys** or requires client-side state checks, choose a broader atomicity boundary.
 
-## 6. MULTI/EXEC: chạy nhiều lệnh liên tiếp, không tự đọc để rẽ nhánh
+## 6. MULTI/EXEC: Consecutive Execution Without Client Branching
 
-### 6.1. Cơ chế của giao dịch Redis
+### 6.1. How Redis Transactions Work
 
-Redis hỗ trợ:
+Redis supports:
 
 ~~~text
 MULTI
@@ -222,12 +222,12 @@ MULTI
 EXEC
 ~~~
 
-Sau **MULTI**, các lệnh hợp lệ được **xếp hàng** và thường trả phản hồi **QUEUED**. Khi client gọi **EXEC**, Redis thực thi các lệnh đã xếp theo thứ tự mà không cho lệnh từ client khác xen giữa các bước của transaction trên cùng primary. **DISCARD** hủy danh sách lệnh đang xếp và thoát trạng thái transaction.
+After **MULTI**, valid commands are **queued** and typically return **QUEUED**. When the client calls **EXEC**, Redis executes queued commands in order without allowing commands from other clients to interleave among the transaction's steps on the same primary. **DISCARD** drops the queued list and exits transaction mode.
 
-Ví dụ:
+Example:
 
 ~~~bash
-# Dùng redis-cli tương tác để tất cả dòng chạy trên CÙNG connection.
+# Use interactive redis-cli so all lines share the SAME connection.
 redis-cli -p 6379
 
 MULTI
@@ -236,89 +236,89 @@ HSET lab:conc:order:901 status accepted
 EXEC
 ~~~
 
-Hai lệnh Redis trong EXEC được thực thi liền nhau theo thứ tự. Nhưng **MULTI không tự biết** lệnh nào thỏa quy tắc nghiệp vụ: nó không giúp viết “GET stock, nếu > 0 mới DECR stock” bằng một nhánh điều kiện thuần Redis CLI trong cùng transaction.
+Both Redis commands inside `EXEC` run consecutively in order. However, **MULTI does not understand** business rules: it does not let you write "GET stock, only DECR stock if > 0" as pure Redis CLI conditional branching inside the same transaction.
 
-### 6.2. Không được dựa vào kết quả lệnh đang QUEUED
+### 6.2. Do Not Rely on Results of QUEUED Commands
 
-Ví dụ ý tưởng sai:
+Flawed concept:
 
 ~~~text
 MULTI
-GET stock              -> QUEUED, chưa trả số tồn
-IF stock > 0 ...        -> không phải cú pháp điều kiện giao dịch Redis
-DECR stock             -> QUEUED, sẽ chạy không điều kiện nếu được EXEC
+GET stock              -> QUEUED, does not return stock yet
+IF stock > 0 ...        -> not valid Redis transaction conditional syntax
+DECR stock             -> QUEUED, runs unconditionally on EXEC
 EXEC
 ~~~
 
-**GET trong MULTI không trả ngay giá trị để Java kiểm tra rồi quyết định xếp lệnh kế tiếp.** Kết quả của các lệnh chỉ được trả khi EXEC hoàn thành. Nếu cần quyết định dựa vào dữ liệu, phải đọc trước khi MULTI rồi **WATCH** để bảo đảm không ai thay đổi, hoặc chuyển logic sang Lua/Redis Function.
+**GET inside MULTI does not immediately return a value for Java to inspect before queuing the next command.** Results appear only when `EXEC` completes. When decisions depend on data, read before `MULTI` and use **WATCH** to guard against changes, or move the logic into Lua / Redis Functions.
 
-### 6.3. MULTI/EXEC không tự rollback khi lệnh đã chạy bị lỗi
+### 6.3. MULTI/EXEC Does Not Roll Back Failing Runtime Commands
 
-Redis transaction **không phải** một transaction SQL có rollback tổng quát. Cần phân biệt:
+Redis transactions are **not** SQL transactions with general rollback. Distinguish:
 
-| Thời điểm lỗi | Hành vi thường gặp |
+| Error Moment | Typical Behavior |
 | --- | --- |
-| Lệnh sai cú pháp/sai số đối số khi xếp hàng | Redis ghi nhận lỗi queueing; EXEC có thể từ chối toàn bộ transaction với **EXECABORT** |
-| Lệnh có cú pháp hợp lệ nhưng lỗi khi thực thi (ví dụ WRONGTYPE) | Lệnh đó trả error trong kết quả EXEC; **các lệnh khác vẫn có thể được thực thi** |
-| WATCH phát hiện key bị thay đổi | **EXEC abort**, không chạy các lệnh xếp hàng; client nhận kết quả abort/null theo giao thức |
-| Connection mất sau khi gửi EXEC | Client có thể **không biết** EXEC đã chạy hay chưa; không retry mù |
+| Syntax/argument error while queuing | Redis records queue error; EXEC can reject entire transaction with **EXECABORT** |
+| Syntactically valid command failing at execution (e.g., WRONGTYPE) | That command returns an error in the EXEC reply; **other commands can still execute** |
+| WATCH detects a modified key | **EXEC aborts**, skips queued commands; client receives protocol abort/null |
+| Connection drops after sending EXEC | Client may **not know** whether EXEC ran; never blindly retry |
 
-Ví dụ lỗi runtime:
+Runtime error example:
 
 ~~~text
 SET lab:conc:string hello
 MULTI
 INCR lab:conc:counter
-LPUSH lab:conc:string x      # WRONGTYPE tại thời điểm thực thi
+LPUSH lab:conc:string x      # WRONGTYPE at runtime
 INCR lab:conc:other
 EXEC
 ~~~
 
-Lệnh LPUSH lỗi vì key là String, nhưng hai lệnh INCR vẫn có thể thành công. **Không được cho rằng mọi ghi trước lỗi tự được hoàn tác**. Trong production, validate type/schema trước khi vào transaction và thiết kế khả năng sửa chữa khi nhận partial application theo ngữ nghĩa Redis.
+`LPUSH` errors because the key is a String, yet both `INCR` commands can succeed. **Never assume pre-error writes are undone.** In production, validate types/schemas beforehand and design repair paths for partial execution under Redis semantics.
 
-### 6.4. Kết quả EXEC cần được giải mã theo từng lệnh
+### 6.4. Decode EXEC Replies Per Command
 
-EXEC trả một tập phản hồi tương ứng thứ tự các lệnh đã xếp (hoặc trạng thái abort). Nếu Java chỉ kiểm tra “EXEC không ném exception”, có thể bỏ qua lỗi runtime được chứa bên trong kết quả từng lệnh.
+`EXEC` returns a collection of replies matching queued command order (or an abort status). If Java only checks "EXEC didn't throw an exception," runtime errors embedded inside individual command results can go unnoticed.
 
-Khi triển khai:
+When implementing:
 
-1. Ghi lại thứ tự command được queue.
-2. Xác định kiểu phản hồi từng command.
-3. Phân biệt **abort do WATCH** với **runtime error** và **timeout không chắc kết quả**.
-4. Chỉ xác nhận nghiệp vụ thành công khi các phản hồi cần thiết thỏa hợp đồng.
+1. Track the order of queued commands.
+2. Verify each command's expected reply type.
+3. Distinguish **WATCH abort** from **runtime error** and **ambiguous timeout**.
+4. Confirm business success only when all required replies match the contract.
 
-## 7. WATCH + MULTI/EXEC: optimistic locking và CAS
+## 7. WATCH + MULTI/EXEC: Optimistic Locking and CAS
 
-### 7.1. WATCH kiểm tra key có bị thay đổi giữa đọc và ghi không
+### 7.1. WATCH Verifies Keys Didn't Change Between Read and Write
 
-**WATCH** cho phép client đánh dấu một hoặc nhiều key cần giám sát. Nếu một key đã WATCH bị thay đổi trước khi EXEC, Redis khiến EXEC **abort** để tránh dựa trên snapshot đã cũ.
+**WATCH** marks one or more keys for monitoring. If any watched key changes before `EXEC`, Redis forces `EXEC` to **abort** so decisions are not applied over stale snapshots.
 
-Quy trình khái niệm:
+Conceptual workflow:
 
 ~~~mermaid
 flowchart TD
-    A["WATCH key"] --> B["GET/HGET dữ liệu hiện tại"]
-    B --> C{"Điều kiện nghiệp vụ đạt?"}
-    C -- "Không" --> D["UNWATCH + trả kết quả nghiệp vụ"]
-    C -- "Có" --> E["MULTI + xếp lệnh ghi"]
+    A["WATCH key"] --> B["GET/HGET current data"]
+    B --> C{"Business condition met?"}
+    C -- "No" --> D["UNWATCH + return business result"]
+    C -- "Yes" --> E["MULTI + queue writes"]
     E --> F["EXEC"]
-    F --> G{"EXEC bị abort?"}
-    G -- "Có" --> H["Backoff + đọc lại từ đầu"]
+    F --> G{"Did EXEC abort?"}
+    G -- "Yes" --> H["Backoff + re-read from start"]
     H --> A
-    G -- "Không" --> I["Xem toàn bộ phản hồi + hoàn tất"]
+    G -- "No" --> I["Inspect all replies + finish"]
 ~~~
 
-Điều kiện “key vẫn không đổi” được Redis kiểm tra **khi EXEC**, không cần giữ một mutex Java chung giữa các process. Hai request có thể cùng WATCH/GET, nhưng request chạy EXEC sau sẽ bị abort nếu request trước đã làm thay đổi key được WATCH.
+The "key remained unchanged" check runs in Redis **at EXEC time**, without holding a shared Java mutex across processes. Two requests can both WATCH/GET, and whichever calls EXEC second aborts if the first modified the watched key.
 
-### 7.2. Ví dụ bán một vé cuối bằng WATCH
+### 7.2. Example: Selling the Last Ticket with WATCH
 
-Trên một kết nối Redis tương tác, khởi tạo:
+On an interactive Redis connection, initialize:
 
 ~~~bash
 redis-cli -p 6379 SET lab:conc:stock 1
 ~~~
 
-Terminal A và B có thể dùng hai kết nối để tái hiện race:
+Terminals A and B can use two connections to reproduce the race:
 
 ~~~text
 Terminal A: WATCH lab:conc:stock
@@ -332,39 +332,39 @@ Terminal A: EXEC                              -> [0]
 
 Terminal B: MULTI
 Terminal B: DECR lab:conc:stock                -> QUEUED
-Terminal B: EXEC                              -> abort/null vì key đã đổi
+Terminal B: EXEC                              -> aborted/null because key changed
 ~~~
 
-Nếu B thực sự đọc lại sau khi A thắng, nó thấy stock=0 và phải từ chối nghiệp vụ thay vì thử DECR lần nữa. **WATCH không tự chặn số âm**: client vẫn có trách nhiệm kiểm tra stock trước MULTI và chỉ xếp lệnh nếu còn đủ.
+When B actually re-reads after A wins, it sees `stock=0` and must reject the booking instead of trying `DECR` again. **WATCH does not stop negative numbers itself**: the client remains responsible for checking stock before `MULTI` and queuing writes only when sufficient.
 
-### 7.3. WATCH theo key, không theo một field riêng trong Hash
+### 7.3. WATCH Tracks Keys, Not Individual Hash Fields
 
 ~~~bash
 WATCH lab:conc:user:42
 HGET lab:conc:user:42 _rev
 ~~~
 
-Nếu client khác cập nhật một field khác **trong cùng Hash key**, WATCH vẫn có thể khiến EXEC abort. Đó là vì Redis giám sát **key**, không phải field. Với entity “nóng” có nhiều trường độc lập, cách này có thể tạo nhiều **false contention** theo nghĩa nghiệp vụ (có thay đổi không liên quan nhưng transaction vẫn abort).
+If another client updates a different field **inside the same Hash key**, WATCH can still abort EXEC. That happens because Redis monitors **the key**, not the field. On a hot entity with independent fields, this can trigger **false business contention** (unrelated changes aborting transactions).
 
-Cách giảm contention:
+Ways to reduce contention:
 
-- Chỉ HSET field độc lập nếu không cần kiểm tra bất biến liên trường.
-- Tách những phần trạng thái độc lập sang các key riêng **khi hợp đồng nghiệp vụ cho phép**.
-- Hoặc đưa điều kiện chính xác trên từng field/revision vào Lua để không phải abort mọi thay đổi không liên quan.
+- Call `HSET` directly on independent fields if no cross-field invariant check is needed.
+- Split independent state into separate keys **when business contracts allow**.
+- Or place exact field/revision checks inside Lua so unrelated changes do not abort.
 
-### 7.4. WATCH có thể abort vì expire hoặc eviction
+### 7.4. WATCH Can Abort Due to Expiration or Eviction
 
-WATCH không chỉ quan tâm đến một lệnh SET/DEL thủ công. **Một key hết hạn hoặc bị eviction** có thể làm transaction WATCH abort; từ **Redis 6.0.9**, expiration được xử lý như thay đổi có thể khiến WATCH abort.
+WATCH does not respond only to manual `SET`/`DEL` commands. **A key expiring or getting evicted** can abort a WATCH transaction; starting in **Redis 6.0.9**, expiration is treated as a modification that can trigger WATCH abort.
 
-Vì vậy, khi làm CAS trên key có TTL:
+Thus, when doing CAS on keys with TTLs:
 
-- Đừng coi EXEC abort luôn là “một worker khác đã cập nhật dữ liệu nghiệp vụ”.
-- Sau abort, đọc lại trạng thái và phân biệt key biến mất với revision thay đổi.
-- Không tự tạo lại key rồi ghi với cùng revision cũ khi cần bảo vệ khỏi **ABA** (key xóa rồi tạo lại nhưng value trùng).
+- Do not assume every aborted EXEC means "another worker wrote a business update."
+- After an abort, re-read state and distinguish a vanished key from a changed revision.
+- Do not blindly recreate a missing key with the same old revision if **ABA** protection (deleted and recreated with matching value) is needed.
 
-### 7.5. Retrying WATCH phải có giới hạn
+### 7.5. Retrying WATCH Must Be Bounded
 
-Một vòng lặp CAS đúng không nên chạy mãi:
+A proper CAS loop must never run forever:
 
 ~~~text
 for attempt = 1..MAX_ATTEMPTS:
@@ -378,25 +378,25 @@ for attempt = 1..MAX_ATTEMPTS:
 return CONFLICT_OR_BUSY
 ~~~
 
-**Backoff có jitter** giảm khả năng nhiều worker cứ xung đột ở cùng nhịp. Nhưng khi một request đã gửi EXEC mà **timeout**, nó không giống abort có xác nhận: có thể EXEC đã thành công. Nếu request có side effect không idempotent, phải xác minh bằng **request ID/idempotency record** hoặc trả trạng thái không chắc chắn; không tự coi đó là conflict rồi thực hiện lại.
+**Jittered backoff** reduces the chance of workers repeatedly colliding in lockstep. However, when a request sends EXEC and **times out**, that differs from a confirmed abort: EXEC may have succeeded. For non-idempotent side effects, verify via **request ID / idempotency record** or return an indeterminate status instead of treating it as a conflict and rerunning.
 
-## 8. Lua script và Redis Function: điều kiện và ghi trong một lượt
+## 8. Lua Scripts and Redis Functions: Condition and Write in One Turn
 
-### 8.1. Khi nào nên đưa logic vào Redis?
+### 8.1. When Should Logic Move into Redis?
 
-Nếu thao tác cần kiểm tra điều kiện trước khi cập nhật, nhưng tất cả dữ liệu liên quan nằm trong Redis và phạm vi key đáp ứng ràng buộc, **Lua script** là lựa chọn ngắn gọn:
+When an operation must evaluate conditions right before updating, all needed data resides in Redis, and key placement obeys constraints, a **Lua script** is concise:
 
 ~~~text
 EVAL script numkeys key [key ...] arg [arg ...]
 ~~~
 
-Script có thể **GET**, kiểm tra bằng Lua, rồi **DECRBY/HSET/SET** trước khi nhường quyền xử lý cho lệnh client khác. Những lệnh Redis khác không xen vào giữa các bước script đang chạy trên cùng server.
+The script can **GET**, evaluate in Lua, and **DECRBY/HSET/SET** before yielding to other clients' commands. Other Redis commands cannot interleave among steps while the script runs on the server.
 
-Ví dụ mô tả:
+Illustrative example:
 
 ~~~lua
 -- KEYS[1]: stock key
--- ARGV[1]: số lượng đặt
+-- ARGV[1]: requested quantity
 local raw = redis.call('GET', KEYS[1])
 if not raw then return -2 end
 
@@ -411,62 +411,62 @@ redis.call('DECRBY', KEYS[1], qty)
 return 1
 ~~~
 
-Quy ước:
+Convention:
 
-- **1**: đã trừ kho thành công.
-- **0**: không đủ tồn kho, không trừ.
-- **-2**: key tồn kho chưa được khởi tạo.
-- **Error reply**: dữ liệu số/đầu vào không hợp lệ.
+- **1**: stock deducted successfully.
+- **0**: insufficient stock, nothing deducted.
+- **-2**: stock key uninitialized.
+- **Error reply**: invalid numeric data or input.
 
-Khi hai request cạnh tranh một vé, script chỉ cho phép request đầu thấy stock đủ và trừ thành 0; request sau thấy 0 rồi trả 0. Không có cửa sổ GET/DECRBY bị chen vào.
+When two requests race for the last ticket, the script lets only the first see sufficient stock and decrement to 0; the second sees 0 and returns 0. No interleaving window exists between `GET` and `DECRBY`.
 
-### 8.2. Giới hạn quan trọng của Lua
+### 8.2. Important Limitations of Lua
 
-- **Script chạy nguyên tử đối với các lệnh Redis khác**, nhưng nếu chạy quá lâu sẽ chặn nhiều thao tác khác trên server; tránh vòng lặp lớn và công việc nặng.
-- **Lỗi runtime không tự rollback các lệnh ghi đã thực hiện trước lỗi.** Phải validate key type/arguments/bất biến trước khi ghi và chú ý lỗi tài nguyên vẫn có thể xảy ra.
-- Không gọi network/SQL/API ngoài Redis ngay bên trong Lua chạy ở Redis; Redis script không phải môi trường giao dịch phân tán với các hệ thống đó.
-- Với Redis Cluster, các key được script truy cập phải tuân thủ ràng buộc **hash slot phù hợp** và khai báo key đúng cách; không suy diễn bằng cách tự xây tên key “ẩn” để né routing.
-- Script phải có kết quả/định nghĩa trường hợp lỗi rõ ràng, được version hóa và kiểm thử đồng thời trên server thực.
+- **Scripts execute atomically with respect to other Redis commands**, yet long scripts block other server operations; avoid large loops and heavy work.
+- **Runtime errors do not automatically roll back writes executed prior to the error.** Validate key types, arguments, and invariants before writing, and note resource errors can still happen.
+- Never make network/SQL/external API calls from inside Lua running in Redis; Redis scripts are not distributed transaction environments.
+- In Redis Cluster, keys accessed by scripts must obey **appropriate hash-slot constraints** and be properly declared; never construct "hidden" keys dynamically to dodge routing.
+- Scripts must define clear outcomes and error cases, be versioned, and be tested concurrently against a real server.
 
-### 8.3. EVALSHA và Redis Functions
+### 8.3. EVALSHA and Redis Functions
 
-Đối với script được dùng nhiều lần, client có thể nạp script và gọi bằng **EVALSHA** để không truyền lại toàn bộ mã mỗi request; nếu server chưa có script trong cache có thể nhận **NOSCRIPT** và cần nạp lại.
+For frequently executed scripts, clients can cache the script and call **EVALSHA** to avoid resending full source each request; if the server cache lacks the script, it returns **NOSCRIPT** and the client must reload it.
 
-Trên các phiên bản Redis hỗ trợ **Redis Functions** (Redis 7 trở lên), có thể đóng gói logic dùng chung và gọi bằng **FCALL**. Functions giúp quản lý code phía Redis theo cách khác với script cache; **không** tự biến một thao tác đa hệ thống thành transaction bền vững hoặc cho phép bỏ qua các ràng buộc hash slot.
+On Redis versions supporting **Redis Functions** (Redis 7+), shared logic can be packaged as libraries and invoked via **FCALL**. Functions manage server-side code differently from the script cache; they **do not** turn cross-system operations into durable transactions or bypass hash-slot restrictions.
 
-### 8.4. WATCH và Lua nên chọn cái nào?
+### 8.4. Choosing Between WATCH and Lua
 
-| Đặc điểm | WATCH/MULTI/EXEC | Lua/Redis Function |
+| Aspect | WATCH/MULTI/EXEC | Lua/Redis Function |
 | --- | --- | --- |
-| Quy tắc điều kiện nằm ở đâu? | Java đọc và quyết định | Redis kiểm tra/ghi ngay trong code server |
-| Xung đột | EXEC abort và có thể retry | Thao tác được tuần tự hóa theo lượt script |
-| Round trip | Nhiều bước WATCH, đọc, MULTI, EXEC | Thường một lời gọi EVAL/FCALL sau khi có code |
-| Công việc phức tạp trong Java | Dễ dùng dữ liệu/validation tầng ứng dụng | Chỉ nên xử lý logic ngắn, không gọi IO ngoài |
-| Runtime errors | Lệnh EXEC có thể lỗi từng phần | Lỗi script có thể để lại ghi trước lỗi |
-| Phạm vi atomic | Cùng Redis instance/slot hợp lệ | Cùng Redis instance/slot hợp lệ |
+| Where does conditional logic live? | Java reads and decides | Redis checks and writes directly on server |
+| Contention | EXEC aborts and retries | Operations serialize per script turn |
+| Round trips | Multiple: WATCH, read, MULTI, EXEC | Usually one EVAL/FCALL call once loaded |
+| Complex Java logic | Easy to integrate app validation/data | Keep logic short; no external I/O |
+| Runtime errors | EXEC commands can fail partially | Script errors can leave pre-error writes behind |
+| Atomicity scope | Same Redis instance / valid slot | Same Redis instance / valid slot |
 
-Với yêu cầu chỉ so sánh số và cập nhật vài key, **Lua** thường đơn giản. Với nghiệp vụ cần đọc dữ liệu rồi áp dụng thuật toán Java phức tạp, **WATCH** có thể dễ duy trì hơn, miễn có retry/fallback và idempotency đúng.
+For comparing numbers and updating a few keys, **Lua** is usually simpler. When business rules require reading data and running complex Java algorithms, **WATCH** can be easier to maintain, provided bounded retries, fallbacks, and idempotency exist.
 
-## 9. Idempotency: xử lý an toàn khi một request bị gửi lại
+## 9. Idempotency: Safely Handling Resent Requests
 
-### 9.1. Vì sao “một lần thực thi nguyên tử” chưa đủ?
+### 9.1. Why "One Atomic Execution" Is Not Enough
 
-Giả sử một request đặt hai vé có mã **req-901**. Server nhận request, trừ stock thành công, nhưng HTTP response bị mất. Client retry cùng request ID:
+Suppose a booking request for two tickets carries ID **req-901**. The server receives it, deducts stock, and loses the HTTP response. The client retries the same request ID:
 
 ~~~text
 Client -> Java -> Redis: request req-901, qty=2
-Redis trừ 2 và trả SUCCESS
-Java/crash/network làm response bị mất
-Client retry: req-901, qty=2
+Redis deducts 2 and returns SUCCESS
+Java/crash/network loses response
+Client retries: req-901, qty=2
 ~~~
 
-Nếu logic chỉ kiểm tra **stock còn đủ**, một request có thể trừ stock hai lần nếu lúc retry vẫn còn vé. **Idempotency** có nghĩa áp dụng lại **cùng một thao tác nghiệp vụ** không làm side effect bị nhân đôi, và có thể trả lại kết quả đã xác định trước đó.
+If logic only checks **enough stock remains**, one request can deduct stock twice if tickets remain on retry. **Idempotency** means reapplying **the same business operation** never duplicates side effects, and can return the previously determined outcome.
 
-Tạo một **idempotency key** duy nhất theo phạm vi nghiệp vụ, chẳng hạn **tenant + operation type + request ID**. Không dùng user ID làm request ID nếu một người được phép đặt nhiều lần.
+Create a unique **idempotency key** within the business scope—such as **tenant + operation type + request ID**. Never use user ID as request ID if one user is allowed to place multiple orders.
 
-### 9.2. Ghi nhận kết quả cùng ranh giới atomic với biến đổi Redis
+### 9.2. Record the Outcome Within the Same Atomic Boundary as Redis Mutations
 
-Mô hình:
+Model:
 
 ~~~text
 stock:{concert-42}          -> String "3"
@@ -475,33 +475,33 @@ idem:{concert-42}:requests -> Hash:
                               req-902 -> "DENIED"
 ~~~
 
-Hai key chứa cùng **hash tag {concert-42}** để có thể dùng chung một script trong Redis Cluster. Dùng Hash là một lựa chọn minh họa; hệ thống thực cần kiểm soát kích thước lịch sử request và retention.
+Both keys share **hash tag {concert-42}** so one script can access them in Redis Cluster. Using a Hash is illustrative; real systems must bound request-history size and retention.
 
-Pseudo-code:
+Pseudocode:
 
 ~~~text
 handle(requestId, qty):
-    if requestId đã có trong idem:
-        return kết quả đã lưu
-    if qty sai hoặc stock chưa khởi tạo:
-        return lỗi
+    if requestId already exists in idem:
+        return stored outcome
+    if qty invalid or stock uninitialized:
+        return error
     if stock < qty:
-        ghi kết quả DENIED theo chính sách
+        record DENIED per policy
         return DENIED
-    giảm stock qty
-    ghi kết quả OK với requestId
+    deduct qty from stock
+    record OK for requestId
     return OK
 ~~~
 
-Toàn bộ việc **kiểm tra request ID + kiểm tra tồn kho + ghi kết quả** phải nằm trong **cùng đơn vị xử lý nguyên tử** nếu muốn tránh hai request cùng ID chạy đồng thời đều được chấp nhận. Tách thành HGET request → GET stock → DECRBY stock → HSET request bằng các round trip độc lập vẫn có race condition.
+Checking **request ID + checking inventory + recording outcome** must all happen inside **the same atomic execution unit** to prevent two concurrent requests with the same ID from both being accepted. Splitting into independent round trips (`HGET request → GET stock → DECRBY stock → HSET request`) leaves a race condition.
 
-### 9.3. Script mẫu: giữ stock không âm và chống request trùng
+### 9.3. Sample Script: Keeping Stock Non-Negative and Blocking Duplicates
 
 ~~~lua
 -- KEYS[1]: stock:{concert-42}
 -- KEYS[2]: idem:{concert-42}:requests
--- ARGV[1]: request ID đã xác thực
--- ARGV[2]: số lượng vé, nguyên dương trong miền số an toàn
+-- ARGV[1]: validated request ID
+-- ARGV[2]: ticket quantity, positive integer in safe numeric range
 
 local requestId = ARGV[1]
 local qty = tonumber(ARGV[2])
@@ -522,7 +522,7 @@ end
 
 local existing = redis.call('HGET', KEYS[2], requestId)
 if existing then
-    -- 2 = đã xử lý request ID này; trả lại kết quả cũ.
+    -- 2 = request ID already processed; return prior outcome.
     return {2, existing}
 end
 
@@ -542,91 +542,91 @@ redis.call('HSET', KEYS[2], requestId, 'OK:' .. ARGV[2])
 return {1, 'OK:' .. ARGV[2]}
 ~~~
 
-**Giải thích quy ước phản hồi:**
+**Response convention:**
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| **{1, "OK:2"}** | Lần đầu xử lý request, đã trừ 2 vé |
-| **{0, "DENIED"}** | Lần đầu xử lý request nhưng không đủ tồn kho, đã lưu quyết định từ chối |
-| **{2, "OK:2"}** | Request ID đã xử lý trước, trả lại kết quả cũ mà không trừ tiếp |
-| **{2, "DENIED"}** | Request ID từng bị từ chối, không xét lại tồn kho cho cùng ID |
-| **Error reply** | Input/key không hợp lệ hoặc lỗi server; không coi là từ chối nghiệp vụ |
+| **{1, "OK:2"}** | First time processing request; deducted 2 tickets |
+| **{0, "DENIED"}** | First time processing request, insufficient stock; recorded denial |
+| **{2, "OK:2"}** | Request ID already processed earlier; returns old result without deducting again |
+| **{2, "DENIED"}** | Request ID previously denied; does not re-evaluate stock for the same ID |
+| **Error reply** | Invalid input/key or server error; not treated as a business denial |
 
-**Đây là mẫu hướng dẫn chứ không phải giao thức thanh toán production hoàn chỉnh.** Phần lớn lỗi dữ liệu được kiểm tra trước khi ghi, nhưng Redis Lua **không rollback** nếu xảy ra lỗi runtime, OOM hay lỗi ghi giữa **DECRBY** và **HSET**. Khi yêu cầu độ tin cậy cao hơn, cần kiểm soát cấu hình bộ nhớ, failover, persistence và khả năng đối soát/rebuild; thậm chí cần một hệ dữ liệu có transaction phù hợp hơn.
+**This is a teaching pattern, not a complete production payment protocol.** Most data errors are checked before writing, yet Redis Lua **does not roll back** on runtime errors, OOM, or write failures between **DECRBY** and **HSET**. When higher reliability is required, control memory config, failover, persistence, and reconciliation/rebuild capability—or use a data store with stronger transactional guarantees.
 
-Đồng thời, trong môi trường Lua Redis dùng số dấu phẩy động, các giá trị nguyên lớn cần giới hạn miền biểu diễn an toàn hoặc sử dụng chiến lược xử lý số khác. **Không** dùng script này cho giá trị tiền/đơn vị tài chính đòi hỏi chính xác hoặc tồn kho vượt miền đã kiểm tra.
+Additionally, because Redis Lua represents numbers as floating-point values, large integers must be constrained within exact safe ranges or handled differently. **Never** use this script for currency/financial units requiring exactness or quantities exceeding safe bounds.
 
-### 9.4. Ghi nhớ payload của một request ID
+### 9.4. Remember the Payload Associated with a Request ID
 
-Một hệ thực cần tránh:
+Real systems must prevent:
 
 ~~~text
-req-901, qty=2  -> lưu OK:2
-req-901, qty=5  -> bị xem như retry và trả OK:2
+req-901, qty=2  -> stored OK:2
+req-901, qty=5  -> treated as retry and returns OK:2
 ~~~
 
-Trường hợp thứ hai là **request ID bị tái sử dụng với payload khác**, không phải retry cùng yêu cầu. Nên lưu thêm **hash/canonical representation của payload** và kiểm tra bằng một thao tác nguyên tử. Nếu payload khác, trả lỗi **IDEMPOTENCY_KEY_REUSED** thay vì trả một kết quả không đúng với input mới.
+The second case is **reusing a request ID with a different payload**, not a valid retry. Store a **hash/canonical representation of the payload** and compare it atomically. If the payload differs, return **`IDEMPOTENCY_KEY_REUSED`** rather than returning a stale result for different inputs.
 
-Quy tắc chuẩn hóa phải bao gồm tenant, loại tác vụ, SKU, qty và những trường nghiệp vụ quan trọng; không dựa vào thứ tự JSON ngẫu nhiên khi tính hash.
+Canonicalization must include tenant, action type, SKU, qty, and key business fields; never hash uncanonicalized JSON with arbitrary key ordering.
 
-### 9.5. Retention của idempotency record
+### 9.5. Retention of Idempotency Records
 
-Nếu xóa record quá sớm, retry đến muộn có thể bị coi là request mới và trừ kho lần nữa. Với Hash nhiều request ID ở một key, **EXPIRE chỉ áp dụng cho toàn bộ key**, không tự xóa một field theo thời gian riêng biệt. Những phương án thường dùng:
+If records are purged too early, late retries look like fresh requests and deduct stock again. In a Hash holding many request IDs under one key, **EXPIRE applies to the entire key**, not individual fields on separate schedules. Common approaches:
 
-- Tạo **key riêng cho mỗi request ID** với TTL theo thời gian retry tối đa; bảo đảm thao tác stock + marker cùng slot nếu dùng script.
-- Dùng Hash và quy trình dọn field theo retention, cần một nguồn chứa timestamp/metadata và tránh xóa nhầm record còn cần.
-- Lưu idempotency trong database bền vững có unique constraint khi thời gian replay/đối soát dài hoặc có hệ khác Redis.
+- Create **one key per request ID** with a TTL covering the max retry window; ensure stock + marker share a slot when using scripts.
+- Use a Hash with retention cleanup jobs tracking timestamps/metadata carefully to avoid deleting active records.
+- Store idempotency in a durable database with unique constraints when replay/reconciliation horizons are long or external systems are involved.
 
-Chỉ dựa vào TTL vài giây trong khi client/hàng đợi có thể retry sau hàng giờ là thiết kế dễ gây double processing.
+Relying on a few-second TTL while clients or queues may retry hours later invites double processing.
 
-### 9.6. Những lỗi idempotency không giải quyết được
+### 9.6. Failures Idempotency Alone Cannot Solve
 
-Việc lưu request ID trong Redis cùng với thay đổi stock **không** làm transaction của **SQL database**, **cổng thanh toán**, **dịch vụ email** hoặc **bên vận chuyển** trở thành một phần của cùng atomic commit. Nếu side effect nằm ngoài Redis, dùng giao thức như **transactional outbox/inbox**, idempotency key được hệ thống đích công nhận, trạng thái xử lý trung gian và cơ chế đối soát.
+Storing a request ID in Redis alongside stock updates **does not** pull a **SQL database**, **payment gateway**, **email service**, or **shipping provider** into the same atomic commit. When side effects cross system boundaries, use **transactional outbox/inbox** patterns, idempotency keys recognized by downstream targets, intermediate states, and reconciliation.
 
-## 10. Distributed lock: chỉ dùng khi thao tác dài thực sự cần quyền sở hữu
+## 10. Distributed Locks: Only When Long Work Truly Needs Ownership
 
-### 10.1. Thuê khóa có TTL bằng SET NX PX
+### 10.1. Acquiring a TTL Lease via SET NX PX
 
-Nếu muốn chỉ một worker xử lý **một công việc dài** tại một thời điểm, có thể dùng một khóa tạm thời:
+If only one worker should execute **a long job** at a time, you can use a temporary lock:
 
 ~~~text
 SET lock:{job-42} <random-unique-token> NX PX 30000
 ~~~
 
-- **NX**: chỉ tạo khi key chưa tồn tại.
-- **PX 30000**: thời gian thuê 30 giây.
-- **Token riêng**: nhận diện đúng chủ sở hữu khóa ở thời điểm kiểm tra.
-- **Phản hồi OK**: đã lấy khóa tại primary; null/nil: khóa đang tồn tại, chưa lấy được.
+- **NX**: create only if the key does not exist.
+- **PX 30000**: 30-second lease duration.
+- **Unique token**: identifies the rightful owner at verification time.
+- **OK reply**: lock acquired on primary; null/nil: lock currently held elsewhere.
 
-Đừng lưu value chỉ là chuỗi cố định **"locked"**. Một worker phải nhận diện được khóa nó đã lấy, để không xóa khóa do người khác lấy sau khi TTL cũ hết hạn.
+Never store a static string like **"locked"**. A worker must identify the lock it acquired so it never deletes a lock acquired by someone else after the old TTL expires.
 
-### 10.2. Giải phóng có kiểm tra token
+### 10.2. Releasing with Token Verification
 
-Ví dụ Lua:
+Lua example:
 
 ~~~lua
 -- KEYS[1]: lock key
--- ARGV[1]: token của worker
+-- ARGV[1]: worker's token
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
 ~~~
 
-Không dùng:
+Never do:
 
 ~~~text
-GET lockKey            -> so sánh token trong Java
-DEL lockKey            -> xóa sau một round trip khác
+GET lockKey            -> compare token in Java
+DEL lockKey            -> delete in a separate round trip
 ~~~
 
-vì khóa có thể hết hạn và worker khác có thể nhận khóa **giữa GET và DEL**. Script kết hợp so sánh token và xóa trong một thao tác.
+because the lock can expire and another worker can acquire it **between GET and DEL**. The script combines token check and deletion in a single operation.
 
-Một số phiên bản Redis mới có các lệnh hỗ trợ xóa có điều kiện; khi triển khai thật, sử dụng cơ chế tương đương đã được kiểm chứng trên **đúng phiên bản server**. Mẫu Lua kiểm tra-token-và-DEL vẫn thể hiện bản chất cần bảo vệ.
+Some newer Redis versions offer conditional deletion commands; in real deployments, use an equivalent mechanism verified on **your exact server version**. The check-token-and-DEL Lua pattern illustrates the core protection required.
 
-### 10.3. Gia hạn lease cũng phải kiểm tra token
+### 10.3. Lease Renewal Must Also Check Token
 
-Không gia hạn bằng EXPIRE mù trên key lock; nếu key đã chuyển chủ sở hữu, worker cũ có thể gia hạn khóa của worker mới. Logic cần:
+Never renew blindly with `EXPIRE` on a lock key; if ownership switched, the stale worker would extend the new worker's lock. Logic needs:
 
 ~~~lua
 local ttl = tonumber(ARGV[2])
@@ -639,13 +639,13 @@ end
 return 0
 ~~~
 
-Ngoài kiểm tra token, cần giới hạn thời hạn thuê theo chính sách. Việc gia hạn nên xảy ra khi worker vẫn còn hợp lệ, có health/heartbeat và timeout; đừng để một tiến trình treo vẫn gia hạn vô hạn.
+Beyond token checks, cap maximum lease lifetime per policy. Renewals should occur only while the worker is healthy via heartbeats and timeouts; never let a wedged process renew indefinitely.
 
-### 10.4. Fencing token: bảo vệ tài nguyên đích khỏi worker cũ
+### 10.4. Fencing Tokens: Protecting Target Resources from Stale Workers
 
-Giả sử worker A lấy khóa, bị pause; khóa hết hạn, worker B lấy khóa và ghi dữ liệu; sau đó A tỉnh dậy cũng ghi. Dù A không còn khóa Redis, **nếu database không kiểm tra quyền ghi**, A vẫn có thể phá dữ liệu của B.
+Suppose Worker A acquires a lock and pauses; the lock expires, Worker B acquires a fresh lock and writes data; then A wakes up and writes too. Even though A no longer holds the Redis lock, **unless the database checks write authority**, A can still corrupt B's data.
 
-**Fencing token** là một số phiên bản/quyền sở hữu có thứ tự tăng dần; nơi chịu side effect chỉ chấp nhận thao tác có token mới hơn mức đã ghi nhận, và từ chối thao tác thuộc lease cũ.
+A **fencing token** is a monotonically increasing version/ownership number; the target resource accepts writes only with a token newer than previously recorded, rejecting writes from stale leases.
 
 ~~~mermaid
 sequenceDiagram
@@ -653,74 +653,74 @@ sequenceDiagram
     participant R as Redis lease
     participant B as Worker B (fence 102)
     participant D as Database/Resource
-    A->>R: Nhận lease, fence=101
-    Note over A: Dừng lâu vượt TTL
-    B->>R: Nhận lease mới, fence=102
-    B->>D: Write với fence=102
-    D-->>B: Chấp nhận
-    A->>D: Write với fence=101
-    D-->>A: Từ chối vì token cũ
+    A->>R: Acquire lease, fence=101
+    Note over A: Pauses past TTL
+    B->>R: Acquire new lease, fence=102
+    B->>D: Write with fence=102
+    D-->>B: Accepted
+    A->>D: Write with fence=101
+    D-->>A: Rejected (stale token)
 ~~~
 
-**Token ngẫu nhiên để chứng minh quyền xóa lock không phải fencing token có thứ tự.** Fencing cần một nguồn cấp số thứ tự đáng tin cậy và **đích phải kiểm tra token trong cùng transaction với ghi dữ liệu**. Một counter Redis đơn lẻ có thể mất cập nhật sau failover bất đồng bộ, làm token không đơn điệu theo yêu cầu; các hệ thống cần bảo đảm mạnh phải đánh giá nguồn phát token bền vững/đồng thuận phù hợp.
+**A random token proving lock-delete ownership is not an ordered fencing token.** Fencing requires a reliable monotonic sequence generator and **the target must verify the token within the same transaction as the write**. A single Redis counter can lose updates across asynchronous failovers, breaking monotonicity; systems needing strong safety must evaluate durable/consensus token sources.
 
-### 10.5. Khi nào không cần lock?
+### 10.5. When Locks Are Unnecessary
 
-Không nên dùng lock cho:
+Avoid locks for:
 
-- INCRBY một counter độc lập.
-- SADD một member vào Set.
-- ZADD GT để giữ điểm cao nhất.
-- Một Lua script ngắn đã kiểm tra đủ điều kiện và cập nhật nguyên tử.
+- `INCRBY` on an independent counter.
+- `SADD` of a member into a Set.
+- `ZADD GT` keeping highest score.
+- A short Lua script checking conditions and updating atomically.
 
-Lock phù hợp hơn khi **công việc cần tài nguyên ngoài Redis** kéo dài nhiều giây và yêu cầu phối hợp worker, nhưng khi đó phải có heartbeat, timeout, retry và bảo vệ side effect bằng fencing/idempotency.
+Locks make sense when **work needs external non-Redis resources** lasting multiple seconds and requiring worker coordination, alongside heartbeats, timeouts, retries, and fencing/idempotency on side effects.
 
-### 10.6. Khóa trên Redis primary không phải cam kết đồng thuận
+### 10.6. A Lock on a Redis Primary Is Not a Consensus Guarantee
 
-Redis replication thường bất đồng bộ: nếu master nhận **SET NX** thành công nhưng ghi chưa sang replica, khi failover hai worker có thể ở trạng thái đều tin rằng mình sở hữu lock trong những khoảng thời gian chồng lấp. Không xem một lock đơn node/primary-replica là distributed mutex có bảo đảm linearizability xuyên failover cho nghiệp vụ tối quan trọng.
+Redis replication is typically asynchronous: if a master acknowledges **`SET NX`** yet fails before replicating, failover can leave two workers believing they simultaneously hold the lock during overlapping windows. Never treat a single-node/primary-replica lock as a linearizable distributed mutex across failovers for critical business invariants.
 
-Các thuật toán nhiều instance độc lập như **Redlock** có những giả định và đánh đổi riêng, không thay thế việc fencing/kiểm soát tài nguyên đích khi cần safety mạnh. Đối với hệ thống đòi hỏi đồng thuận nghiêm ngặt, đánh giá cơ chế consensus/transaction thích hợp thay vì dựa vào TTL lock Redis một cách mặc định.
+Multi-instance algorithms like **Redlock** carry their own assumptions and trade-offs, and do not replace target-resource fencing when strong safety is required. For strict consensus needs, evaluate consensus/transactional engines rather than defaulting to Redis TTL locks.
 
-## 11. Redis Cluster, TTL và failover: những ranh giới không được bỏ qua
+## 11. Redis Cluster, TTL, and Failover: Boundaries That Cannot Be Ignored
 
-### 11.1. Atomicity chỉ có ý nghĩa trong phạm vi server/slot hợp lệ
+### 11.1. Atomicity Only Makes Sense Within Valid Server/Slot Scope
 
-Một Redis key nằm trên một trong **16.384 hash slot** của Cluster. Với các thao tác multi-key, transaction và script phải thỏa ràng buộc **cùng slot**:
+Every Redis key resides in one of Cluster's **16,384 hash slots**. Multi-key operations, transactions, and scripts must satisfy **same-slot** rules:
 
 ~~~text
-stock:{concert-42}:available   -> slot của "concert-42"
-idem:{concert-42}:requests    -> cùng slot
-stock:{concert-43}:available  -> có thể ở slot khác
+stock:{concert-42}:available   -> slot of "concert-42"
+idem:{concert-42}:requests    -> same slot
+stock:{concert-43}:available  -> may be in another slot
 ~~~
 
-Hash tag trong cặp dấu ngoặc nhọn giúp thiết kế các key cần cập nhật cùng nhau. Không dùng hash tag chung cho mọi tenant hoặc mọi concert chỉ để tránh CROSSSLOT: điều đó gom toàn bộ tải vào một master và không tạo giao dịch nguyên tử trên nhiều master.
+Hash tags in braces help colocate keys needing joint updates. Never apply one shared hash tag across all tenants or concerts just to avoid `CROSSSLOT`: that funnels all traffic onto one master and still never yields cross-master atomic transactions.
 
-Nếu có hai key thuộc các slot khác nhau:
+If two keys sit in different slots:
 
-- Lua multi-key và WATCH/MULTI/EXEC trên cả hai key có thể báo **CROSSSLOT** hoặc không được hỗ trợ như mong muốn.
-- Không tự chia thành **hai transaction** rồi gọi là một transaction toàn cục.
-- Cân nhắc thay đổi mô hình key, hoặc dùng database/giao thức giao dịch phân tán bên ngoài Redis khi cần invariant xuyên shard.
+- Multi-key Lua and WATCH/MULTI/EXEC across both can return **`CROSSSLOT`** or fail unsupported semantics.
+- Never split into **two transactions** and call the pair a global transaction.
+- Redesign keys, or use a database/distributed transaction protocol outside Redis when invariants span shards.
 
-### 11.2. Expiration và eviction có thể phá state machine
+### 11.2. Expiration and Eviction Can Break State Machines
 
-Một entity với revision, stock hoặc idempotency marker có thể:
+An entity holding a revision, stock count, or idempotency marker can:
 
-- **Hết TTL** giữa hai lần đọc hoặc trước khi retry.
-- **Bị evict** do maxmemory policy, nếu cấu hình cho phép.
-- **Được DEL** bởi một worker khác.
-- **Được tạo lại** với giá trị trùng trước đó nhưng thuộc thế hệ khác (**ABA**).
+- **Expire via TTL** between two reads or before a retry.
+- **Be evicted** under `maxmemory` policy if configured.
+- **Be deleted (`DEL`)** by another worker.
+- **Be recreated** with an identical value belonging to a different generation (**ABA**).
 
-Ví dụ **stock=5** có thể là stock của phiên bán hàng cũ, sau đó key mất và được tái tạo thành 5 cho phiên mới. CAS chỉ so sánh giá trị 5 không phân biệt được hai “thế hệ”. Khi điều này ảnh hưởng an toàn, cần thêm **generation/epoch ID** bền vững hơn, hoặc thao tác chỉ được thực hiện trong vòng đời key đã được quản lý.
+For example, **`stock=5`** could belong to an old sale session, vanish, and be recreated as `5` for a new session. Plain value-comparing CAS cannot distinguish the two "generations." When safety demands it, include a **generation/epoch ID** or manage keys strictly within controlled lifecycles.
 
-Nếu Redis đóng vai trò nguồn trạng thái quan trọng, không dùng eviction policy làm mất key tùy ý. Nếu Redis chỉ là cache có thể tái tạo từ database, hệ thống phải phát hiện cache miss và đi lại theo đường đúng, thay vì giả định một key bị mất có nghĩa số dư bằng 0 hoặc chưa từng xử lý request.
+If Redis holds critical state, never enable eviction policies that silently drop keys. If Redis is solely a cache rebuildable from a database, handle cache misses properly rather than assuming a missing key means zero balance or an unprocessed request.
 
-### 11.3. Replication và durability không giống serial execution
+### 11.3. Replication and Durability Differ from Serial Execution
 
-Redis xử lý các lệnh có thứ tự trên một primary, nhưng replication mặc định thường **bất đồng bộ**. Sau khi client nhận phản hồi thành công, ghi có thể chưa được replica xác nhận hoặc chưa bền vững trên disk tùy cấu hình persistence.
+Redis executes commands sequentially on one primary, yet default replication is **asynchronous**. Even after a client gets a success reply, writes may not yet be confirmed by replicas or flushed to disk depending on persistence settings.
 
-Một số lệnh như **WAIT** có thể đợi số lượng replica xác nhận dữ liệu đã nhận; những tính năng xác nhận AOF (nếu phiên bản hỗ trợ) có thể cải thiện mức đảm bảo lưu bền. Nhưng **chúng không tự biến Redis thành hệ thống đồng thuận mạnh và không làm transaction xuyên Redis–SQL trở nên nguyên tử**. Cần xác định RPO/RTO, replication/persistence và quy trình phục hồi với kịch bản failover thật.
+Commands like **WAIT** can wait for replicas to confirm receiving data; AOF acknowledgment features (where supported) can strengthen persistence guarantees. Still, **they do not turn Redis into a strongly consistent consensus system or make Redis–SQL transactions atomic**. Define RPO/RTO, replication/persistence, and recovery runbooks against real failover scenarios.
 
-### 11.4. Không ghép Redis transaction với API ngoài rồi gọi là nguyên tử
+### 11.4. Never Pair a Redis Transaction with an External API and Call It Atomic
 
 ~~~text
 MULTI
@@ -729,25 +729,25 @@ EXEC
 HTTP POST /charge-card
 ~~~
 
-Nếu Redis giảm kho xong nhưng POST thất bại, không có rollback tự động ở Redis. Nếu POST thành công nhưng client timeout và retry, có thể phát sinh phí trùng. Giải pháp là một **state machine** rõ ràng, ví dụ:
+If Redis decrements inventory and `POST` fails, Redis does not auto-roll back. If `POST` succeeds yet the client times out and retries, duplicate charges can happen. The fix is an explicit **state machine**, such as:
 
-1. Ghi trạng thái **PENDING** với request ID tại nguồn transaction chính.
-2. Ghi outbox cùng transaction nếu nguồn là database quan hệ.
-3. Consumer thực hiện side effect với idempotency key và lưu kết quả.
-4. Chuyển trạng thái **CONFIRMED/FAILED** có điều kiện theo phiên bản.
-5. Có timeout, reconciliation và tác vụ bù trừ cho trạng thái mắc kẹt.
+1. Write **PENDING** status with request ID at the primary transactional source.
+2. Write an outbox row in the same transaction if the source is a relational database.
+3. Consumer performs the side effect with an idempotency key and records the outcome.
+4. Conditionally transition to **CONFIRMED/FAILED** by version.
+5. Maintain timeouts, reconciliation, and compensation jobs for stuck states.
 
-Redis có thể cung cấp cache, reservation hoặc coordination trong kiến trúc này, nhưng không được xem như thay thế toàn bộ cơ chế giao dịch phân tán và đối soát.
+Redis can provide caching, reservation, or coordination in this architecture, without pretending to replace full distributed transactions and reconciliation.
 
-## 12. Java Lettuce: optimistic concurrency control bằng WATCH
+## 12. Java Lettuce: Optimistic Concurrency Control with WATCH
 
-### 12.1. Điều kiện chuẩn bị
+### 12.1. Prerequisites
 
-Ví dụ Java dùng Lettuce trên **Redis lab standalone** tại 127.0.0.1:6379, không có password/TLS. Trong ứng dụng thật cần kết nối bảo mật, pool/config phù hợp, kiểm soát thời gian chờ và dependency Lettuce được khóa phiên bản.
+This Java example uses Lettuce against **standalone lab Redis** at `127.0.0.1:6379` without password/TLS. Production requires secured connections, appropriate pooling/config, timeout controls, and version-pinned Lettuce dependencies.
 
-Một transaction Redis được ràng buộc với **connection**: trạng thái WATCH/MULTI/EXEC không phải trạng thái thread-local Java. **Không dùng chung một Redis connection đang trong MULTI cho nhiều request đồng thời**, vì lệnh của request khác có thể bị đưa vào transaction ngoài ý muốn. Với Lettuce, dùng một connection riêng trong phạm vi thao tác hoặc quản lý connection pool có isolation rõ ràng.
+A Redis transaction is bound to a **connection**: WATCH/MULTI/EXEC state is not Java thread-local state. **Never share a single Redis connection currently in MULTI across concurrent requests**, as commands from other requests would accidentally enter the transaction. With Lettuce, use a dedicated connection for the operation scope or a pool ensuring strict connection isolation.
 
-### 12.2. Ví dụ trừ tồn kho theo WATCH, có retry giới hạn
+### 12.2. Example: Deducting Stock with WATCH and Bounded Retries
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -825,17 +825,17 @@ public final class WatchInventoryDemo {
 }
 ~~~
 
-Với stock ban đầu bằng 2 và chạy lần lượt ba lời gọi trong demo, kết quả kỳ vọng là **RESERVED, RESERVED, OUT_OF_STOCK**. Nếu chạy nhiều tiến trình cùng lúc, một số lần thử có thể bị WATCH abort và retry; chỉ request quan sát stock đủ mới được phép xếp DECR.
+With initial stock 2 and three sequential calls in the demo, expected output is **RESERVED, RESERVED, OUT_OF_STOCK**. Under concurrent processes, some attempts may abort on WATCH and retry; only requests observing sufficient stock may queue DECR.
 
-**Các giới hạn quan trọng của demo:**
+**Important limitations of the demo:**
 
-- Đây là **ví dụ optimistic concurrency** trong Redis, **chưa phải API reservation có idempotency key**. Nếu mất phản hồi sau EXEC, retry request có thể trừ tiếp. Trong production nên dùng mã request và mẫu ở mục 9.
-- **Connection timeout tại EXEC** là trạng thái không chắc chắn, không phải WATCH abort có xác nhận. Không được xử lý mọi exception bằng cách retry vô điều kiện.
-- Khi **EXEC trả kết quả chứa lỗi runtime**, cần kiểm tra cụ thể từng phản hồi, không xem “không bị discard” là đủ cho mọi transaction đa lệnh.
-- Kiểu và overload của API Lettuce có thể khác giữa các major version; đối chiếu JavaDoc đúng phiên bản. Mẫu mã ưu tiên minh họa WATCH và kiểm tra kết quả.
-- Tạo/đóng connection trên mỗi attempt làm ví dụ dễ hiểu nhưng có chi phí lớn. Production nên sử dụng connection pool chuyên cho transaction và không chia sẻ kết nối đang có trạng thái transaction giữa request.
+- This is an **optimistic concurrency example** in Redis, **not an idempotent reservation API**. If the reply is lost after EXEC, retrying the request can deduct again. In production, use request IDs and the pattern in Section 9.
+- **Connection timeout at EXEC** is an uncertain state, not a confirmed WATCH abort. Never handle every exception by unconditionally retrying.
+- When **EXEC returns results containing runtime errors**, inspect every reply specifically rather than treating "not discarded" as sufficient for multi-command transactions.
+- Lettuce API types and overloads can vary across major versions; consult Javadoc for your exact version. The sample prioritizes demonstrating WATCH and result inspection.
+- Opening/closing a connection per attempt is easy to read yet expensive. Production should use a transaction-dedicated connection pool and never share connections holding transaction state across requests.
 
-### 12.3. Tại sao không đặt synchronized ở một Java instance?
+### 12.3. Why Not Put `synchronized` on a Single Java Instance?
 
 ~~~java
 public synchronized void updateStock() {
@@ -843,63 +843,63 @@ public synchronized void updateStock() {
 }
 ~~~
 
-**synchronized** chỉ điều phối các thread đi qua cùng một monitor trong **một JVM**. Nếu ứng dụng có nhiều replica/pod hoặc worker khác dùng Redis trực tiếp, chúng không chia sẻ monitor Java. Điều kiện và thao tác trên state Redis nên được bảo vệ tại **đúng ranh giới truy cập Redis** (atomic command, WATCH, Lua) hoặc tại nguồn transaction chính.
+**synchronized** only coordinates threads sharing one monitor inside **a single JVM**. When an application runs multiple replicas/pods or other workers touch Redis directly, they do not share Java monitors. Conditions and mutations on Redis state must be protected at **the Redis access boundary itself** (atomic commands, WATCH, Lua) or at the primary transactional source.
 
-### 12.4. Trường hợp nhiều request cạnh tranh cùng hot key
+### 12.4. High Contention on a Single Hot Key
 
-WATCH có thể abort liên tục trên một key rất nóng, nhất là khi mỗi client đọc/validate lâu trước EXEC. Khi đó:
+WATCH can repeatedly abort on a very hot key, especially when clients read/validate slowly before EXEC. In that case:
 
-- Rút ngắn thời gian giữa WATCH và EXEC.
-- Ưu tiên lệnh nguyên tử hoặc Lua ngắn cho điều kiện có thể xử lý ngay ở Redis.
-- Giới hạn retry, thêm backoff/jitter và trả BUSY/HTTP 409/429 theo hợp đồng API.
-- Chia dữ liệu thành nhiều key khi có **phạm vi nghiệp vụ độc lập**; tránh chia counter rồi không biết tổng còn đủ hay không.
-- Theo dõi **tỷ lệ conflict**, latency, lỗi timeout và phân bố hot key thay vì chỉ tăng số thread.
+- Shorten the window between WATCH and EXEC.
+- Prefer single atomic commands or short Lua scripts for checks executable inside Redis.
+- Bound retries, add backoff/jitter, and return BUSY/HTTP 409/429 per API contract.
+- Split data into multiple keys when **independent business scopes** exist; avoid sharding counters if you lose track of total availability.
+- Monitor **conflict rate**, latency, timeouts, and hot-key distribution rather than blindly adding threads.
 
-**Không tăng số retry lên vô hạn** để che giấu contention. Điều đó có thể làm CPU/network và latency tăng mạnh mà không cải thiện throughput thực.
+**Never increase retry counts infinitely** to mask contention. That spikes CPU, network, and latency without improving real throughput.
 
-## 13. Thực hành Redis CLI: tái hiện race, sửa bằng WATCH và Lua
+## 13. Redis CLI Practice: Reproducing Races, Fixing with WATCH and Lua
 
-**Phạm vi:** Redis standalone lab tại cổng **6379**, chỉ dùng key có tiền tố **lab:conc:**. Cần hai cửa sổ terminal riêng khi mô phỏng xung đột, bởi **WATCH/MULTI là trạng thái theo connection**. Không dùng DEL/SET dữ liệu production và không chạy thử nghiệm tải trên Redis chia sẻ.
+**Scope:** standalone lab Redis on port **6379**, using only keys prefixed **lab:conc:**. Two separate terminal windows are needed to simulate conflicts, since **WATCH/MULTI is per-connection state**. Never DEL/SET production data and never run load tests on shared Redis instances.
 
-### Bước 1 — Thấy lỗi đọc rồi ghi không được bảo vệ
+### Step 1 — Observe Unprotected Read-Then-Write Failure
 
-Khởi tạo:
+Initialize:
 
 ~~~bash
 redis-cli -p 6379 SET lab:conc:lab-stock 1
 ~~~
 
-Tại terminal A:
+In Terminal A:
 
 ~~~bash
 redis-cli -p 6379 GET lab:conc:lab-stock
 ~~~
 
-Tại terminal B, trước khi A ghi:
+In Terminal B, before A writes:
 
 ~~~bash
 redis-cli -p 6379 GET lab:conc:lab-stock
 ~~~
 
-Cả hai có thể thấy 1. Nếu cả hai quyết định “được bán một vé” rồi chạy:
+Both can observe `1`. If both decide "ticket available" and run:
 
 ~~~bash
 redis-cli -p 6379 DECR lab:conc:lab-stock
 ~~~
 
-hai lần từ A và B, kết quả lần lượt có thể là 0 rồi **-1**. Mỗi lệnh DECR riêng lẻ vẫn nguyên tử; lỗi là **không đưa điều kiện stock ≥ 1 vào cùng thao tác**.
+twice from A and B, the results become `0` and then **`-1`**. Each individual `DECR` remained atomic; the bug was **not keeping the `stock ≥ 1` check inside the same operation**.
 
-Không thực hiện một giao dịch thanh toán thật hoặc ghi database ngoài trong bước này. Đây là ví dụ cố ý vi phạm invariant trên key lab.
+Do not execute real payments or external database writes in this step. This intentionally demonstrates violating the invariant on a lab key.
 
-### Bước 2 — Mô phỏng WATCH với hai connection
+### Step 2 — Simulating WATCH Across Two Connections
 
-Đặt lại:
+Reset:
 
 ~~~bash
 redis-cli -p 6379 SET lab:conc:lab-stock 1
 ~~~
 
-Mở hai phiên **redis-cli tương tác**, mỗi phiên giữ một kết nối:
+Open two **interactive `redis-cli` sessions**, each holding one connection:
 
 ~~~text
 Terminal A:
@@ -918,22 +918,22 @@ Terminal A:
 Terminal B:
     MULTI
     DECR lab:conc:lab-stock            -> QUEUED
-    EXEC                              -> abort/null
+    EXEC                              -> aborted/null
 ~~~
 
-Kết quả mong đợi là **một request trừ thành công** và một request bị WATCH abort. Terminal B cần **bắt đầu một lần thử mới** (WATCH và GET lại); lúc đó stock=0 nên phải từ chối nghiệp vụ và UNWATCH thay vì tiếp tục DECR.
+Expected outcome: **one request deducts successfully** and one aborts on WATCH. Terminal B must **start a fresh attempt** (WATCH and GET again); seeing `stock=0`, it must reject the business request and UNWATCH rather than calling DECR.
 
-Không chạy các dòng WATCH và MULTI dưới dạng các lần gọi redis-cli tách rời: mỗi lần khởi chạy redis-cli mới là một connection khác, không giữ trạng thái WATCH của phiên trước.
+Do not run the WATCH and MULTI lines as separate `redis-cli` invocations: each CLI launch opens a separate connection and loses prior WATCH state.
 
-### Bước 3 — Cùng invariant bằng Lua, không cần nhiều round trip
+### Step 3 — Same Invariant with Lua, Fewer Round Trips
 
-Đặt lại stock thành 1:
+Reset stock to 1:
 
 ~~~bash
 redis-cli -p 6379 SET lab:conc:lab-stock 1
 ~~~
 
-Trên Redis lab, gọi script ngắn:
+On lab Redis, invoke the short script:
 
 ~~~bash
 redis-cli -p 6379 EVAL "local v=redis.call('GET',KEYS[1]); local n=tonumber(ARGV[1]); if not v or not n or n<1 or n~=math.floor(n) then return redis.error_reply('ERR invalid stock or qty') end; local s=tonumber(v); if not s or s<0 or s~=math.floor(s) then return redis.error_reply('ERR invalid stock') end; if s<n then return 0 end; redis.call('DECRBY',KEYS[1],n); return 1" 1 lab:conc:lab-stock 1
@@ -941,20 +941,20 @@ redis-cli -p 6379 EVAL "local v=redis.call('GET',KEYS[1]); local n=tonumber(ARGV
 redis-cli -p 6379 GET lab:conc:lab-stock
 ~~~
 
-Lần EVAL đầu trả **1**, lần thứ hai trả **0**, stock cuối là **0**. Nếu hai client thực sự chạy đồng thời, chúng vẫn được xử lý lần lượt trên primary; chỉ một lần có thể trừ vé cuối khi mọi writer tuân thủ cùng script.
+The first `EVAL` returns **1**, the second returns **0**, and final stock is **0**. If two clients run concurrently, they execute sequentially on the primary; only one can claim the last ticket when all writers use the same script.
 
-**Lưu ý:** script lab sử dụng số nhỏ an toàn, key đã khởi tạo là String nguyên hợp lệ, không tính đến idempotency theo request ID và sự cố failover. Những ràng buộc đó cần bổ sung ở hệ thống thật.
+**Note:** the lab script assumes safe small numbers and an initialized integer String, omitting request-ID idempotency and failover recovery. Production systems must add those safeguards.
 
-### Bước 4 — Thử retry idempotent với hai key cùng slot
+### Step 4 — Testing Idempotent Retries with Two Same-Slot Keys
 
-Khởi tạo riêng:
+Separate initialization:
 
 ~~~bash
 redis-cli -p 6379 DEL "lab:conc:{demo}:stock" "lab:conc:{demo}:idem"
 redis-cli -p 6379 SET "lab:conc:{demo}:stock" 3
 ~~~
 
-Script trong một dòng dưới đây là phiên bản rút gọn để thấy hành vi request ID; dữ liệu đầu vào do lab kiểm soát:
+The one-line script below is condensed to demonstrate request-ID behavior with lab-controlled inputs:
 
 ~~~bash
 redis-cli -p 6379 EVAL "local p=redis.call('HGET',KEYS[2],ARGV[1]); if p then return {2,p} end; local v=redis.call('GET',KEYS[1]); local n=tonumber(ARGV[2]); if not v or not n or n<1 or n~=math.floor(n) then return redis.error_reply('ERR invalid input') end; local s=tonumber(v); if not s or s<0 or s~=math.floor(s) then return redis.error_reply('ERR invalid stock') end; if s<n then redis.call('HSET',KEYS[2],ARGV[1],'DENIED'); return {0,'DENIED'} end; redis.call('DECRBY',KEYS[1],n); redis.call('HSET',KEYS[2],ARGV[1],'OK'); return {1,'OK'}" 2 "lab:conc:{demo}:stock" "lab:conc:{demo}:idem" req-901 2
@@ -963,11 +963,11 @@ redis-cli -p 6379 GET "lab:conc:{demo}:stock"
 redis-cli -p 6379 HGETALL "lab:conc:{demo}:idem"
 ~~~
 
-Lần đầu **{1, OK}**, lần thứ hai cùng req-901 **{2, OK}**, stock cuối là **1**: request trùng không trừ thêm. Điều này khác với việc chạy DECRBY hai lần.
+First call returns **{1, OK}**, second call with the same `req-901` returns **{2, OK}**, and final stock is **1**: the duplicate request did not deduct again. Contrast this with calling `DECRBY` twice.
 
-Để kiểm tra không đủ stock, gọi script trên với một request ID mới và qty=2; trả **{0, DENIED}** và stock giữ 1. Đối với production cần lưu payload hash cùng kết quả, kiểm tra kiểu key, chính sách hết hạn của dedupe và phương án khôi phục sau lỗi; đây mới chỉ là lab minh họa.
+To test insufficient stock, invoke the script with a new request ID and `qty=2`; it returns **{0, DENIED}** and stock stays `1`. Production requires storing a payload hash alongside the result, checking key types, defining dedup expiration, and recovery procedures; this is an illustrative lab only.
 
-### Bước 5 — Kiểm tra khóa bằng SET NX PX và giải phóng an toàn
+### Step 5 — Testing a Lock with SET NX PX and Safe Release
 
 ~~~bash
 redis-cli -p 6379 DEL "lab:conc:{demo}:lock"
@@ -978,17 +978,17 @@ redis-cli -p 6379 GET "lab:conc:{demo}:lock"
 redis-cli -p 6379 EVAL "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end; return 0" 1 "lab:conc:{demo}:lock" token-A
 ~~~
 
-Nếu chưa quá 30 giây:
+Before 30 seconds elapse:
 
-- SET token-A trả OK.
-- SET token-B trả null do key đã tồn tại.
-- Script giải phóng bằng **token-B** trả 0, không xóa khóa của A.
-- GET vẫn thấy token-A.
-- Script giải phóng bằng **token-A** trả 1, xóa khóa.
+- `SET token-A` returns `OK`.
+- `SET token-B` returns null because the key already exists.
+- The release script with **token-B** returns 0 without deleting A's lock.
+- `GET` still sees `token-A`.
+- The release script with **token-A** returns 1 and deletes the lock.
 
-Nếu TTL hết hạn trong lúc thử, kết quả có thể khác; đó cũng là một phần cần hiểu về lease. Token lab cố định chỉ để dễ quan sát; trong production phải dùng token độc nhất khó đoán cho mỗi lần acquire.
+If the TTL expires during the test, results will differ—which is part of understanding leases. Fixed lab tokens aid observation; production must generate unique unpredictable tokens per acquisition.
 
-### Bước 6 — Dọn đúng dữ liệu lab
+### Step 6 — Cleaning Up Only Lab Data
 
 ~~~bash
 redis-cli -p 6379 DEL lab:conc:lab-stock "lab:conc:{demo}:stock" "lab:conc:{demo}:idem" "lab:conc:{demo}:lock"
@@ -996,58 +996,58 @@ redis-cli -p 6379 DEL lab:conc:views lab:conc:stats lab:conc:claim:order-42 lab:
 redis-cli -p 6379 DEL lab:conc:java:stock
 ~~~
 
-Chỉ DEL các key thuộc bài lab mà bạn đã tạo. Không dùng FLUSHDB hoặc FLUSHALL để dọn một bài thực hành. Không suy ra các lệnh ví dụ phải chạy thành công trên Redis Cluster nhiều slot hoặc Redis chỉ đọc; cần môi trường thích hợp.
+Only `DEL` keys you created for the lab. Never use `FLUSHDB` or `FLUSHALL` to clean up an exercise. Never expect example commands to succeed verbatim on a multi-slot Redis Cluster or read-only Redis; use an appropriate environment.
 
-## 14. Kiểm thử cạnh tranh, lỗi sự cố và giám sát
+## 14. Concurrency Testing, Failure Injection, and Monitoring
 
-### 14.1. Chỉ test tuần tự là chưa đủ
+### 14.1. Sequential Tests Are Never Enough
 
-Một test gọi 10 request đặt vé **lần lượt** không chứng minh hệ thống an toàn khi 10 request **chạy đồng thời**. Nên có những nhóm test:
+A test sending 10 booking requests **sequentially** does not prove safety when 10 requests **run concurrently**. Include test suites for:
 
-| Nhóm test | Dữ liệu/thao tác | Invariant cần xác nhận |
+| Test Suite | Data / Operations | Invariant to Verify |
 | --- | --- | --- |
-| Cạnh tranh stock | 100 request, stock ban đầu 10, mỗi request qty=1 | **Tối đa 10 request thành công** và stock không âm |
-| Cùng request ID | 20 request đồng thời cùng ID | Tác động trừ kho không vượt quá một lần |
-| Khác request ID | 20 request hợp lệ khác ID | Mỗi ID được xử lý độc lập theo giới hạn stock |
-| WATCH conflict | Hai client cùng đọc revision rồi ghi | Một commit, client kia abort/retry hoặc có thông báo conflict |
-| Payload reuse | Một request ID gắn hai payload khác nhau | Trả lỗi tái sử dụng ID, không dùng kết quả sai |
-| Timeout sau EXEC/EVAL | Client không nhận phản hồi nhưng server có thể đã commit | Retry phải kiểm tra request ID, không trừ lần hai |
-| Redis key expire | Stock/marker hết hạn giữa thao tác | Không mặc định “key mất = request chưa xử lý” |
-| Eviction/failover | Ghi vừa thành công rồi primary chết | Có quy trình đối soát và RPO xác định |
-| Lock lease expire | Worker A chậm, B lấy khóa mới | Resource từ chối ghi với fencing token cũ |
-| Redis Cluster | Multi-key cùng slot và khác slot | Cùng slot hợp lệ; khác slot bị chặn/được xử lý theo kiến trúc |
+| Stock contention | 100 requests, initial stock 10, qty=1 each | **At most 10 succeed** and stock is non-negative |
+| Same request ID | 20 concurrent requests sharing one ID | Deduction happens at most once |
+| Distinct request IDs | 20 valid requests with distinct IDs | Each ID handled independently up to stock limit |
+| WATCH conflict | Two clients read same revision then write | One commits; other aborts/retries or reports conflict |
+| Payload reuse | One request ID attached to two payloads | Reject ID reuse rather than returning stale answer |
+| Timeout after EXEC/EVAL | Client loses reply though server may have committed | Retry checks request ID, never deducts twice |
+| Redis key expiry | Stock/marker expires mid-operation | Never silently treat missing key as "unprocessed" |
+| Eviction/failover | Write succeeds then primary dies | Reconciliation flow and defined RPO exist |
+| Lock lease expiry | Worker A stalls, B acquires new lock | Target resource rejects writes with stale fencing token |
+| Redis Cluster | Same-slot and cross-slot multi-key ops | Same-slot works; cross-slot blocked/handled per architecture |
 
-Khi triển khai kiểm thử, dùng môi trường lab và tạo **request ID duy nhất** cho những request khác nhau, cùng một request ID cho trường hợp retry. Thu thập cả **kết quả phản hồi HTTP**, **stock cuối**, **số operation ID đã commit** và **log lỗi**; chỉ nhìn số response 200 chưa đủ để biết số side effect.
+In testing, use a lab environment and generate **unique request IDs** for distinct requests while reusing the same ID for retries. Collect **HTTP responses**, **final stock**, **count of committed operation IDs**, and **error logs**; counting 200 responses alone does not verify side effects.
 
-### 14.2. Ngẫu nhiên hóa interleaving để bắt race
+### 14.2. Randomizing Interleaving to Expose Races
 
-Race có thể xuất hiện khi hai request tình cờ thực thi sát nhau. Để tăng cơ hội quan sát:
+Races appear when two requests happen to interleave closely. To increase detection:
 
-1. Cho nhiều worker bắt đầu đồng thời bằng barrier trong chương trình test.
-2. Ở phiên bản code cố ý sai, thêm độ trễ giữa GET và SET để phơi bày lost update.
-3. Chạy bản WATCH/Lua đúng trên cùng workload và đối chiếu invariant.
-4. Thử nhiều giá trị stock ban đầu, qty khác nhau, trường hợp stock=0 và request ID lặp.
-5. Kiểm tra cả lúc đang tải cao, lúc Redis bắt đầu timeout và lúc hủy/khởi động lại worker.
+1. Start multiple workers simultaneously using a barrier in test code.
+2. In an intentionally broken version, inject delay between GET and SET to expose lost updates.
+3. Run the correct WATCH/Lua implementation on the same workload and verify invariants.
+4. Vary initial stock, quantities, `stock=0`, and repeated request IDs.
+5. Test under load, simulated Redis timeouts, and worker cancellations/restarts.
 
-Không đặt độ trễ nhân tạo trong script Lua production để “tăng tính an toàn”; script chạy dài sẽ chặn Redis. Kỹ thuật tăng khoảng race chỉ dùng trong test đối với **code phía client**.
+Never add artificial sleeps inside production Lua scripts to "increase safety"; slow scripts stall Redis. Interleaving amplification belongs strictly in **client-side test harnesses**.
 
-### 14.3. Metrics quan trọng
+### 14.3. Key Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **CAS abort/conflict rate** | Tần suất WATCH bị invalidated; phát hiện hot key hoặc cạnh tranh cao |
-| **Transaction/Script latency p50/p95/p99** | Độ trễ và áp lực server khi dùng EXEC/EVAL |
-| **Retry count / max-attempt failures** | Ứng dụng mất bao nhiêu công sức vì contention |
-| **Idempotency duplicate-hit rate** | Bao nhiêu request ID được gửi lại |
-| **Unknown-outcome count** | Timeout ở điểm có thể đã commit, cần đối soát |
-| **Failed invariant checks** | Stock âm, revision không hợp lệ hoặc double booking; phải cảnh báo |
-| **Lock acquisition failure** | Cạnh tranh lock hoặc TTL không phù hợp |
-| **Lock lease age / renewal failure** | Khóa có thể đã hết hạn khi worker còn làm việc |
-| **Fencing reject count** | Resource phát hiện writer cũ đang cố ghi |
-| **Redis OOM/eviction/reconnect** | Nguy cơ mất trạng thái và lỗi đồng bộ |
-| **Replica lag / failover events** | Rủi ro lost update sau sự cố hạ tầng |
+| **CAS abort/conflict rate** | How often WATCH is invalidated; detects hot keys or high contention |
+| **Transaction/Script latency p50/p95/p99** | Latency and server pressure from EXEC/EVAL |
+| **Retry count / max-attempt failures** | Effort spent on contention |
+| **Idempotency duplicate-hit rate** | Frequency of resent request IDs |
+| **Unknown-outcome count** | Timeouts at ambiguous commit points needing reconciliation |
+| **Failed invariant checks** | Negative stock, invalid revision, or double booking; must alert |
+| **Lock acquisition failure** | Lock contention or poorly sized TTLs |
+| **Lock lease age / renewal failure** | Risk of locks expiring while workers remain active |
+| **Fencing reject count** | Target resource catching stale lock owners writing |
+| **Redis OOM/eviction/reconnect** | Risk of state loss and synchronization failures |
+| **Replica lag / failover events** | Lost-update exposure during infrastructure outages |
 
-Quan sát Redis bằng lệnh:
+Inspect Redis with:
 
 ~~~bash
 redis-cli -p 6379 INFO commandstats
@@ -1058,116 +1058,116 @@ redis-cli -p 6379 TYPE lab:conc:lab-stock
 redis-cli -p 6379 PTTL "lab:conc:{demo}:lock"
 ~~~
 
-**SLOWLOG** ghi nhận thời gian xử lý ở server theo cấu hình, không bao gồm toàn bộ thời gian client đợi network hay connection pool. Một ứng dụng cần kết hợp telemetry phía Java, Redis, database đích và hệ thống message để phân biệt contention với lỗi hạ tầng.
+**SLOWLOG** records server-side execution time per config, excluding client network or connection-pool wait times. Applications must combine telemetry across Java, Redis, target databases, and messaging systems to separate contention from infrastructure faults.
 
-### 14.4. Phân loại lỗi cho chính xác
+### 14.4. Classifying Errors Accurately
 
-| Tín hiệu | Diễn giải | Hành động thường phù hợp |
+| Signal | Interpretation | Usually Appropriate Action |
 | --- | --- | --- |
-| **EXEC abort do WATCH** | Dữ liệu WATCH đã thay đổi | Retry bounded với đọc lại trạng thái |
-| **Script trả 0 = OUT_OF_STOCK** | Bất biến từ chối một request hợp lệ | Trả kết quả nghiệp vụ, **không** retry mù |
-| **Idempotency record tồn tại** | Yêu cầu đã được nhận trước đó | Kiểm tra payload hash, trả kết quả đã ghi |
-| **EXEC/EVAL trả Redis error** | Lỗi cú pháp, dữ liệu, OOM hoặc quyền | Điều tra; có thể có side effect trước lỗi runtime |
-| **Timeout sau khi gửi ghi** | Không biết đã commit chưa | Trạng thái chưa xác định; kiểm tra marker/nguồn dữ liệu |
-| **CROSSSLOT** | Dữ liệu multi-key không cùng slot trong Cluster | Sửa mô hình key hoặc thay đổi kiến trúc |
-| **READONLY/MOVED/ASK** | Endpoint/route primary thay đổi | Cluster-aware client và topology refresh phù hợp |
-| **Lock token không khớp** | Client không còn sở hữu lease | Không DEL/renew/ghi resource như chủ hợp lệ |
-| **TTL key bất ngờ mất** | Expire/evict/xóa key | Fallback nguồn thật, không tự tái sử dụng revision cũ |
+| **EXEC aborts due to WATCH** | WATCHed data changed | Bounded retry with fresh state read |
+| **Script returns 0 = OUT_OF_STOCK** | Invariant denied a valid request | Return business outcome; **do not** blindly retry |
+| **Idempotency record exists** | Request already received previously | Verify payload hash; return stored result |
+| **EXEC/EVAL returns Redis error** | Syntax, data, OOM, or permission failure | Investigate; side effects may remain before runtime error |
+| **Timeout after sending write** | Unknown whether commit occurred | Indeterminate state; check marker / source of truth |
+| **CROSSSLOT** | Multi-key data spans slots in Cluster | Fix key model or change architecture |
+| **READONLY/MOVED/ASK** | Primary endpoint/route changed | Cluster-aware client and topology refresh |
+| **Lock token mismatch** | Client no longer owns the lease | Do not DEL/renew/write resource as valid owner |
+| **TTL key vanished unexpectedly** | Key expired/evicted/deleted | Fall back to source of truth; never reuse stale revision |
 
-Một HTTP endpoint nên phân biệt **409 Conflict** (trạng thái đã đổi hoặc yêu cầu xung đột), **hết tồn kho** (kết quả nghiệp vụ có thể dùng 409/422 theo hợp đồng), **429/503** (busy/unavailable) và **unknown outcome** cần truy vấn trạng thái. Không trả “thành công” chỉ vì Redis nhận được một lệnh; không trả “thất bại chắc chắn” khi chưa biết write đã commit hay chưa.
+An HTTP endpoint should distinguish **409 Conflict** (state changed or conflicting request), **out of stock** (business rejection using 409/422 per contract), **429/503** (busy/unavailable), and **unknown outcome** requiring status polling. Never return "success" merely because Redis accepted a command; never return "confirmed failure" when unsure whether the write committed.
 
-## 15. Checklist thiết kế và câu hỏi tự kiểm tra
+## 15. Design Checklist and Self-Check Questions
 
-### 15.1. Checklist trước khi đưa vào production
+### 15.1. Pre-Production Checklist
 
-| Câu hỏi | Điều cần được chứng minh |
+| Question | What Must Be Proven |
 | --- | --- |
-| Bất biến nào phải luôn đúng? | Phát biểu được bằng điều kiện kiểm tra cụ thể và test tự động |
-| Có thể giải bằng một lệnh Redis không? | Ưu tiên INCRBY, HINCRBY, SADD, ZADD GT hoặc SET NX đúng ngữ nghĩa |
-| Có read-modify-write không? | Phải có WATCH hoặc Lua/Function kiểm tra rồi ghi nguyên tử |
-| Nhiều key cùng cập nhật? | Kiểm tra cùng primary/slot và lỗi CROSSSLOT |
-| Ghi vào hệ thống ngoài Redis? | Có idempotency, outbox/inbox hoặc transaction/bù trừ tương ứng |
-| Request có thể được retry? | Có request ID, kiểm tra payload và retention đủ dài |
-| EXEC/EVAL có thể timeout? | Có nhánh **unknown outcome**, không retry ghi mù |
-| Key có TTL/eviction? | Có generation/coverage/rebuild; không hiểu key miss là trạng thái hợp lệ một cách ngầm định |
-| Có lock tạm thời? | Token riêng khi xóa/gia hạn, TTL hợp lý, cơ chế fencing tại đích nếu cần |
-| Phải xử lý failover? | Có RPO/RTO, persistence/replication và kế hoạch đối soát |
-| Redis Cluster? | Các key của một transaction/script đáp ứng ràng buộc slot |
-| Contention lớn? | Retry budget, jitter/backoff, telemetry và giới hạn in-flight |
-| Java client có chia connection? | Không interleave WATCH/MULTI/EXEC giữa các request |
-| Có test chạy đồng thời thực? | Kiểm tra kết quả cuối và mọi side effect, không chỉ HTTP status |
+| Which invariants must always hold? | Stated as concrete assertions and automated tests |
+| Can one Redis command solve it? | Prefer `INCRBY`, `HINCRBY`, `SADD`, `ZADD GT`, or `SET NX` with right semantics |
+| Is there a read-modify-write? | Guarded by WATCH or atomic Lua/Function check-and-write |
+| Are multiple keys updated together? | Verified same primary/slot and `CROSSSLOT` behavior |
+| Are writes sent outside Redis? | Idempotency, outbox/inbox, or matching transaction/compensation |
+| Can requests be retried? | Stable request ID, payload verification, sufficient retention |
+| Can EXEC/EVAL time out? | Explicit **unknown outcome** path; no blind write retries |
+| Do keys have TTL/eviction? | Generation IDs, coverage, rebuild; never silently treat misses as valid state |
+| Are temporary locks used? | Unique token for delete/renew, sensible TTL, fencing at target if needed |
+| Must failovers be handled? | Defined RPO/RTO, persistence/replication, reconciliation plan |
+| Using Redis Cluster? | Transaction/script keys satisfy slot constraints |
+| High contention? | Retry budget, jitter/backoff, telemetry, in-flight limits |
+| Does Java client share connections? | Never interleave WATCH/MULTI/EXEC across requests |
+| Are there real concurrency tests? | Verify final data state and all side effects, not just HTTP status |
 
-### 15.2. Những nhầm lẫn nguy hiểm
+### 15.2. Dangerous Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Redis chạy đơn luồng nên GET rồi SET luôn an toàn.” | Chỉ **mỗi lệnh** được xử lý nguyên tử; các request khác có thể chen giữa GET và SET. |
-| “DECR nguyên tử nên tồn kho không bao giờ âm.” | DECR có thể làm số âm; muốn stock ≥ 0 cần kiểm tra điều kiện nguyên tử. |
-| “MULTI có thể GET rồi IF ngay trong transaction.” | GET trả QUEUED trước EXEC; nhánh điều kiện không chạy như Java trong MULTI. |
-| “EXEC lỗi thì rollback toàn bộ.” | Lỗi runtime có thể để những lệnh khác vẫn chạy. |
-| “WATCH khóa key cho một client.” | WATCH là kiểm soát lạc quan; không ngăn client khác sửa key. |
-| “WATCH theo dõi từng field của Hash.” | WATCH theo dõi **Redis key**. |
-| “Lua script lỗi thì rollback các lệnh trước.” | Redis không tự rollback những ghi đã hoàn tất trong script trước lỗi. |
-| “Script Redis có thể gọi SQL như một transaction chung.” | Redis Lua/Function không tạo atomic commit với database ngoài Redis. |
-| “Timeout nghĩa là Redis chắc chắn không ghi.” | Phản hồi có thể bị mất sau khi ghi đã thành công. |
-| “INCR chỉ cần nguyên tử là tự chống retry trùng.” | Cùng request có thể tăng lần thứ hai; cần idempotency. |
-| “SET NX PX giải quyết mọi vấn đề phân tán.” | Cần kiểm tra token, lease expiration, failover và bảo vệ resource bằng fencing/idempotency. |
-| “Khóa đang nằm ở Redis thì worker cũ không thể ghi SQL.” | Worker cũ vẫn có thể tiếp tục sau khi lease hết hạn nếu DB không kiểm tra quyền. |
-| “Hai key khác slot có thể MULTI như một transaction chung.” | Redis Cluster áp dụng ràng buộc slot cho multi-key atomic operations. |
-| “WAIT luôn bảo đảm không mất ghi và không split brain.” | Xác nhận replica không tương đương đồng thuận và durability tuyệt đối. |
-| “CAS bị abort phải retry vô hạn.” | Retry cần giới hạn và phân biệt conflict với unknown outcome. |
+| "Redis is single-threaded so GET then SET is always safe." | Only **each individual command** is atomic; other requests interleave between GET and SET. |
+| "DECR is atomic so stock can never go negative." | DECR can turn negative; keeping `stock ≥ 0` needs an atomic condition check. |
+| "MULTI can GET and IF right inside the transaction." | GET returns QUEUED before EXEC; Java-style branching does not run inside MULTI. |
+| "If EXEC errors, everything rolls back." | Runtime errors can leave other commands executed. |
+| "WATCH locks the key for one client." | WATCH is optimistic control; it does not block other clients from modifying the key. |
+| "WATCH tracks individual Hash fields." | WATCH tracks the **Redis key**. |
+| "If a Lua script errors, prior commands roll back." | Redis does not automatically undo completed writes before a script error. |
+| "A Redis script can call SQL in one shared transaction." | Redis Lua/Functions do not create atomic commits with external databases. |
+| "A timeout means Redis definitely did not write." | The reply can be lost after the write succeeded. |
+| "INCR being atomic prevents duplicate retries." | Retrying the same request can increment a second time; idempotency is required. |
+| "SET NX PX solves all distributed problems." | Must handle token checks, lease expiration, failover, and resource fencing/idempotency. |
+| "As long as a Redis lock exists, an old worker can't write SQL." | A stale worker can resume after lease expiry unless DB checks authority. |
+| "Two keys in different slots can MULTI together." | Redis Cluster enforces slot rules for multi-key atomic operations. |
+| "WAIT always guarantees zero write loss and no split brain." | Replica acks do not equal consensus or absolute durability. |
+| "Aborted CAS must retry forever." | Retries must be bounded and distinguish conflicts from unknown outcomes. |
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-Check Questions
 
-1. Vì sao hai request **GET stock**, rồi **DECR stock** có thể vi phạm invariant stock ≥ 0 dù DECR nguyên tử?
-2. Muốn tăng một counter từ 10 lên 12 với hai request đồng thời, lệnh nào đơn giản hơn GET + SET?
-3. Nếu một Hash có **name** và **city** độc lập, vì sao HSET chỉ field cần sửa giảm nguy cơ lost update?
-4. **MULTI/EXEC** có tự rollback khi một lệnh runtime trả WRONGTYPE không?
-5. **WATCH** khác mutex/lock truyền thống như thế nào? WATCH theo key hay theo field?
-6. Hai client WATCH cùng key, cùng đọc stock=1. Client A EXEC trừ thành 0 trước, client B EXEC sẽ ra sao?
-7. Một Lua script kiểm tra GET stock rồi DECRBY trong cùng lượt xử lý giúp tránh race nào?
-8. Nếu Lua script đã DECRBY thành công rồi HSET idempotency marker bị lỗi, Redis có tự khôi phục stock không?
-9. Request **req-901** thành công nhưng client timeout và retry; vì sao một record theo request ID cần tồn tại đủ lâu?
-10. Hai request có **cùng ID nhưng qty khác nhau**, ứng dụng nên làm gì?
-11. Vì sao **SET lock NX PX** không đủ bảo đảm an toàn cho worker có side effect lâu hơn TTL?
-12. Token ngẫu nhiên để kiểm tra chủ khóa và **fencing token tăng dần** khác nhau thế nào?
-13. Nếu stock và idempotency Hash được cập nhật bởi một script trong Redis Cluster, chúng cần đáp ứng ràng buộc gì?
-14. Vì sao key hết hạn rồi tái tạo có thể gây ABA dù giá trị mới giống cũ?
-15. Khác biệt giữa WATCH abort được xác nhận và **network timeout sau EXEC** là gì?
-16. Khi nào nên dùng source-of-truth database với outbox thay vì cố bao toàn bộ nghiệp vụ trong Redis transaction?
+1. Why can two requests calling **GET stock** then **DECR stock** violate `stock ≥ 0` even though `DECR` is atomic?
+2. To increment a counter from 10 to 12 across two concurrent requests, which command is simpler than `GET + SET`?
+3. If a Hash has independent **name** and **city** fields, why does calling `HSET` on only the changed field reduce lost updates?
+4. Does **MULTI/EXEC** automatically roll back when a command returns `WRONGTYPE` at runtime?
+5. How does **WATCH** differ from a traditional mutex/lock? Does WATCH track keys or fields?
+6. Two clients WATCH the same key and both read `stock=1`. Client A runs `EXEC` first to decrement to 0; what happens when Client B runs `EXEC`?
+7. Which race does a Lua script checking `GET stock` and calling `DECRBY` in one execution prevent?
+8. If a Lua script succeeds on `DECRBY` and then errors on `HSET` for the idempotency marker, does Redis automatically restore stock?
+9. Request **req-901** succeeds, yet the client times out and retries; why must the request-ID record persist long enough?
+10. Two requests share **the same ID yet have different quantities**; what should the application do?
+11. Why is **`SET lock NX PX`** insufficient for a worker whose side effects may outlive the TTL?
+12. How do a random token for lock-owner deletion and a **monotonically increasing fencing token** differ?
+13. If stock and an idempotency Hash are updated by one script in Redis Cluster, what constraint must they satisfy?
+14. Why can an expiring and recreated key cause ABA even if the new value equals the old value?
+15. What is the difference between a confirmed WATCH abort and a **network timeout after EXEC**?
+16. When should you use a source-of-truth database with an outbox instead of trying to fit the entire workflow inside a Redis transaction?
 
-### 15.4. Gợi ý trả lời
+### 15.4. Suggested Answers
 
-1. Điều kiện kiểm tra không nguyên tử cùng DECR; hai request có thể cùng thấy stock=1.
-2. **INCR** hoặc **INCRBY** trên một key.
-3. Không gửi snapshot cũ của field không được sửa để ghi đè cập nhật của worker khác.
-4. Không; các lệnh khác vẫn có thể thực thi.
-5. WATCH không khóa, chỉ khiến EXEC abort nếu key đã thay đổi; theo key.
-6. EXEC của B abort, B phải đọc lại và đánh giá lại điều kiện.
-7. Chặn check-then-act/TOCTOU giữa GET và DECRBY.
-8. Không; cần thiết kế pre-validation, theo dõi lỗi và đối soát.
-9. Nếu record mất sớm, retry có thể bị coi là request mới và trừ lại.
-10. Từ chối việc tái sử dụng idempotency key với payload khác.
-11. Worker cũ có thể tiếp tục sau TTL; resource đích cần idempotency/fencing.
-12. Token ngẫu nhiên nhận diện đúng owner của một lease; fencing có thứ tự để resource từ chối owner cũ.
-13. Các key phải cùng hash slot; hash tag thích hợp có thể giúp bố trí.
-14. CAS chỉ so sánh value không nhận ra thế hệ/key đã thay đổi giữa hai lần.
-15. Abort xác nhận transaction chưa chạy; timeout có thể xảy ra sau khi đã commit.
-16. Khi phải phối hợp thanh toán, database, API bên ngoài hoặc cần commit/rollback bền vững xuyên hệ thống.
+1. The condition check is not atomic with `DECR`; both requests can observe `stock=1`.
+2. **`INCR`** or **`INCRBY`** on a single key.
+3. Avoids sending stale snapshots of unmodified fields to overwrite another worker's updates.
+4. No; other commands can still execute.
+5. WATCH does not lock; it aborts EXEC if the key changed; tracks by key.
+6. B's EXEC aborts; B must re-read and re-evaluate the condition.
+7. Eliminates the check-then-act / TOCTOU window between `GET` and `DECRBY`.
+8. No; requires pre-validation, error monitoring, and reconciliation.
+9. If the record expires early, retries look like fresh requests and deduct again.
+10. Reject reusing an idempotency key with a different payload.
+11. A stalled worker can resume after TTL expiry; target resources need idempotency/fencing.
+12. Random tokens identify the lease owner; ordered fencing lets resources reject stale owners.
+13. Keys must share the same hash slot; proper hash tags can arrange this.
+14. Value-only CAS cannot detect that the key generation changed in between.
+15. Abort confirms the transaction did not run; timeout may happen after commit.
+16. When coordinating payments, databases, external APIs, or requiring durable cross-system commits/rollbacks.
 
-### 15.5. Bài tập thiết kế
+### 15.5. Design Exercise
 
-Thiết kế API **POST /tickets/reservations** nhận **concertId**, **requestId**, **quantity** và principal của caller. Bất biến: stock không âm; cùng requestId/payload chỉ cấp vé một lần; khác payload cùng requestId bị từ chối; request timeout phải có đường tra cứu trạng thái.
+Design an endpoint **POST /tickets/reservations** accepting **concertId**, **requestId**, **quantity**, and caller principal. Invariants: stock stays non-negative; identical requestId/payload issues tickets at most once; identical requestId with different payload is rejected; timed-out requests must have a status-lookup path.
 
-Hãy xác định:
+Specify:
 
-1. Những key Redis và hash tag dùng cho inventory/idempotency nếu thao tác phải nguyên tử trong một Cluster slot.
-2. Cách validate quantity và payload trước khi ghi.
-3. Kết quả phân biệt **RESERVED**, **OUT_OF_STOCK**, **DUPLICATE**, **INVALID_REQUEST**, **UNKNOWN_OUTCOME**.
-4. Thời hạn giữ idempotency marker so với cửa sổ retry thực tế.
-5. Cách đối soát khi primary failover hoặc khi booking còn phải ghi SQL/thanh toán bên ngoài.
-6. Bộ test 100 request song song khi stock=10, với request ID trùng và khác nhau.
+1. Redis keys and hash tags for inventory/idempotency if operations must be atomic within one Cluster slot.
+2. How quantity and payload are validated before writing.
+3. Distinct outcomes **RESERVED**, **OUT_OF_STOCK**, **DUPLICATE**, **INVALID_REQUEST**, **UNKNOWN_OUTCOME**.
+4. Retention period of idempotency markers relative to actual retry windows.
+5. Reconciliation flow on primary failover or when bookings also write SQL / external payments.
+6. Test suite of 100 parallel requests at `stock=10`, mixing duplicate and distinct request IDs.
 
-Nếu chỉ có Redis làm dữ liệu phục vụ tạm thời, hãy nêu cách **rebuild** từ database có thẩm quyền. Nếu Redis giữ trạng thái chính, phải nêu cấu hình durability và mức mất dữ liệu có thể chấp nhận; không tuyên bố “an toàn tuyệt đối” chỉ vì Lua trả thành công.
+If Redis holds only transient serving data, state how to **rebuild** from the authoritative database. If Redis holds primary state, state the durability config and acceptable data-loss bounds; never claim "absolute safety" merely because Lua returned success.
 
-**Kết luận:** Thiết kế Redis an toàn trước yêu cầu đồng thời bắt đầu bằng **bất biến nghiệp vụ** và **ranh giới nguyên tử đúng**. Ưu tiên lệnh có sẵn khi đủ đáp ứng; dùng WATCH/MULTI/EXEC hoặc Lua/Function cho read-modify-write có điều kiện; kết hợp idempotency để chống retry và fencing khi khóa phải bảo vệ tài nguyên dài hạn. Đặc biệt, hãy tách **nguyên tử trên primary**, **bền vững qua failover** và **tính nhất quán với hệ thống bên ngoài** thành ba vấn đề cần giải quyết riêng, đồng thời đo contention, xác nhận kết quả sau timeout và kiểm thử với nhiều worker thực sự.
+**Conclusion:** Safe Redis design under concurrency begins with **business invariants** and **the right atomicity boundaries**. Prefer built-in single commands when sufficient; use WATCH/MULTI/EXEC or Lua/Functions for conditional read-modify-write; pair with idempotency against retries and fencing when locks guard long-lived external resources. Above all, treat **primary atomicity**, **failover durability**, and **cross-system consistency** as three distinct problems to solve independently, while measuring contention, confirming outcomes after timeouts, and testing with genuinely concurrent workers.

@@ -1,792 +1,792 @@
-# Xây dựng mục tiêu chung và trách nhiệm đối với kết quả
+# Building Shared Goals and Accountability for Outcomes
 
-Hãy tưởng tượng một nhóm phát triển tính năng đăng ký tài khoản cho nền tảng học trực tuyến. Đội giao diện cố hoàn tất các màn hình; đội backend cố giao đủ API; người kiểm thử cố đóng toàn bộ lỗi; người phụ trách sản phẩm cố hoàn thành kế hoạch phát hành. Mỗi bộ phận có thể báo cáo rằng mình làm tốt, nhưng người học vẫn không đăng ký được vì thông báo xác minh email đến muộn và không ai xem trải nghiệm từ đầu đến cuối là trách nhiệm của mình.
+Imagine a team building an account registration feature for an online learning platform. The UI group focuses on finishing all screens; the backend group focuses on delivering all APIs; testers focus on closing all logged bugs; the product lead focuses on completing the release plan. Every department can report doing well, yet learners still cannot register because email verification notifications arrive late and no one treats the end-to-end experience as their responsibility.
 
-Vấn đề ở đây không nhất thiết là thiếu nỗ lực. Các thành viên đang **tối ưu các phần việc riêng**, trong khi tổ chức chưa xác lập được một **mục tiêu chung có ý nghĩa với người dùng** và một cách rõ ràng để **cùng chịu trách nhiệm về kết quả**.
+The problem here is not necessarily a lack of effort. Members are **optimizing separate pieces of work**, while the organization has not established a **shared goal meaningful to users** or a clear way to **share accountability for outcomes**.
 
-Trong Agile, cộng tác hiệu quả bắt đầu khi mọi người hiểu **tại sao** cần làm, **kết quả nào** cần hướng tới, **ai có quyền quyết định điều gì**, và **sẽ ứng xử ra sao khi bằng chứng mới cho thấy kế hoạch chưa hiệu quả**. Mục tiêu chung không có nghĩa mọi người làm cùng một việc. Trách nhiệm chung không có nghĩa trách nhiệm cá nhân bị xóa nhòa hoặc một đội phải bảo đảm tuyệt đối hành vi của người dùng.
+In Agile, effective collaboration begins when everyone understands **why** work is needed, **what outcome** to pursue, **who holds decision authority for what**, and **how to respond when new evidence shows a plan is not working**. A shared goal does not mean everyone does the same work. Shared accountability does not mean individual responsibility disappears or that one team can absolutely guarantee user behavior.
 
-Bài học thuộc chương **Cộng tác và lãnh đạo** của module **AGILE_DEVELOPMENT**. Nó kết nối các giá trị Agile với phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; đồng thời vận dụng user story, backlog, Scrum, Kanban, XP và phép đo dòng công việc để xây dựng cách phối hợp hướng tới kết quả thực tế.
+This lesson belongs to the **Collaboration and Leadership** chapter of the **AGILE_DEVELOPMENT** module. It links Agile values with early feedback, incremental product delivery, and continuous improvement; and applies user stories, backlogs, Scrum, Kanban, XP, and flow metrics to build coordination aimed at real-world outcomes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mục tiêu chung, nhiệm vụ riêng, đầu ra bàn giao và kết quả cần đạt đối với người dùng.
-2. Viết một phát biểu mục tiêu có đối tượng, giá trị, thời hạn xem lại và tín hiệu kiểm chứng, cùng những ràng buộc cần bảo vệ.
-3. Kết nối mục tiêu sản phẩm với mục tiêu Sprint, backlog và quyết định hằng ngày mà không đánh đồng chúng.
-4. Làm rõ trách nhiệm cá nhân, trách nhiệm nhóm, quyền ra quyết định và sự phối hợp với người liên quan.
-5. Sử dụng các thực hành Scrum, Kanban và XP để kiểm tra tiến triển chung, xử lý phụ thuộc và điều chỉnh kế hoạch khi có phản hồi.
-6. Phân biệt **trách nhiệm đối với kết quả** với **đổ lỗi khi một chỉ số không đạt**, và xây dựng cách học từ kết quả ngoài dự kiến.
-7. Thiết kế một buổi thống nhất mục tiêu, một nhịp kiểm tra kết quả và cơ chế giải quyết xung đột ưu tiên cho nhóm phần mềm.
+1. Distinguish shared goals, individual tasks, delivered outputs, and desired user outcomes.
+2. Write a goal statement with target users, value, review cadence, verification signals, and guardrails to protect.
+3. Connect product goals with Sprint goals, backlogs, and daily decisions without equating them.
+4. Clarify individual responsibility, team accountability, decision rights, and stakeholder coordination.
+5. Use Scrum, Kanban, and XP practices to inspect shared progress, handle dependencies, and adapt plans upon feedback.
+6. Distinguish **accountability for outcomes** from **blaming when a metric misses**, and build ways to learn from unexpected results.
+7. Design a goal-alignment session, an outcome review cadence, and a priority-conflict resolution mechanism for a software team.
 
-## 1. Vì sao mục tiêu chung là nền tảng của cộng tác?
+## 1. Why Are Shared Goals the Foundation of Collaboration?
 
-Một tập hợp người cùng tham gia dự án chưa chắc là một nhóm có mục tiêu chung. Nếu mỗi người chỉ biết nhiệm vụ được giao, việc phối hợp có thể dừng ở mức **bàn giao giữa các bộ phận**. Khi xuất hiện thay đổi, các thành viên dễ hỏi “phần này thuộc ai?” thay vì “làm sao để người dùng đạt được điều cần thiết?”.
+A group of people working on the same project is not necessarily a team with a shared goal. If each person knows only their assigned tasks, coordination can stall at **handoffs across functions**. When change hits, members tend to ask "whose part is this?" instead of "how do we help users get what they need?"
 
-Mục tiêu chung đóng vai trò **tiêu chí để ra quyết định**. Khi một API chậm, một user story quá lớn, một lỗi nghiêm trọng xuất hiện hoặc một stakeholder đề nghị thêm tính năng, nhóm có thể đánh giá: phương án nào giúp tiến gần mục tiêu nhất trong những ràng buộc hiện có?
+A shared goal serves as **decision criteria**. When an API is slow, a user story is too big, a critical bug appears, or a stakeholder requests a new feature, the team can evaluate: which option brings us closest to the goal within current constraints?
 
-| Khi thiếu mục tiêu chung | Khi có mục tiêu chung được hiểu và sử dụng |
+| Without a Shared Goal | With an Understood and Active Shared Goal |
 |---|---|
-| “Tôi đã hoàn tất ticket, phần còn lại không thuộc tôi.” | “Luồng quan trọng chưa hoạt động; tôi có thể hỗ trợ gỡ điểm chặn nào?” |
-| Các bộ phận tranh luận ai chậm hơn | Nhóm xem phụ thuộc nào ngăn người dùng nhận giá trị |
-| Ưu tiên theo yêu cầu mới nhất hoặc người có tiếng nói lớn nhất | Ưu tiên theo mục tiêu, bằng chứng, rủi ro và quyền quyết định đã rõ |
-| Sprint Review chỉ kiểm tra số tính năng hoàn thành | Review kiểm tra Increment, điều đã học và lựa chọn tiếp theo |
-| Kết quả không đạt thì tìm cá nhân để quy trách | Nhóm xem giả định, quyết định, năng lực và điều kiện hệ thống cần cải thiện |
+| "I finished my ticket; the rest isn't my job." | "A critical flow isn't working; which blocker can I help clear?" |
+| Departments argue over who is slower | The team checks which dependency blocks user value |
+| Prioritizing by latest demand or loudest voice | Prioritizing by goal, evidence, risk, and clear decision authority |
+| Sprint Review only counts finished features | Review inspects the Increment, what was learned, and next choices |
+| Missed outcomes lead to hunting for someone to blame | The team examines assumptions, decisions, capabilities, and systemic improvements |
 
-**Mục tiêu chung không đòi hỏi mọi người đồng ý với mọi giải pháp.** Các thành viên có thể bất đồng về cách triển khai, mức rủi ro hoặc thứ tự công việc. Điều quan trọng là cùng hiểu vấn đề cần giải quyết và có cơ chế chọn phương án minh bạch.
+**A shared goal does not require everyone to agree on every solution.** Members may disagree on implementation, risk tolerance, or work order. What matters is sharing an understanding of the problem to solve and having a transparent way to select options.
 
-### 1.1. Mục tiêu chung là “điểm quy chiếu”, không phải khẩu hiệu
+### 1.1. A Shared Goal Is a "Reference Point," Not a Slogan
 
-Các câu như “trở thành đội xuất sắc”, “nâng cao trải nghiệm”, “đổi mới sáng tạo” có thể truyền cảm hứng nhưng chưa đủ để lựa chọn giữa hai yêu cầu mâu thuẫn.
+Phrases like "become an excellent team," "elevate experience," or "drive innovation" can inspire yet fall short when choosing between two competing requests.
 
-Thử đối chiếu:
+Compare:
 
-- **Khẩu hiệu:** “Cải thiện trải nghiệm học viên.”
-- **Đầu ra cần giao:** “Xây trang onboarding mới với bốn màn hình.”
-- **Mục tiêu chung có thể hành động:** “Giúp học viên mới đã đăng ký khóa tìm và bắt đầu bài học đầu tiên trong vòng bảy ngày dễ dàng hơn, đồng thời không tăng lỗi cấp quyền truy cập.”
+- **Slogan:** "Improve the learner experience."
+- **Output to deliver:** "Build a new onboarding flow with four screens."
+- **Actionable shared goal:** "Make it easier for newly enrolled learners to find and start their first lesson within seven days, without increasing access-permission errors."
 
-Mục tiêu thứ ba làm rõ **ai**, **khả năng nào cần cải thiện** và **điều không được đánh đổi**. Nó vẫn cho nhóm quyền lựa chọn giải pháp: nút bắt đầu rõ hơn, bớt bước, sửa thông báo lỗi, tối ưu tải trang hoặc một cách khác có bằng chứng tốt hơn.
+The third statement clarifies **who**, **what capability must improve**, and **what cannot be traded away**. It still leaves room for the team to choose the solution: clearer start button, fewer steps, fixed error messages, faster page loads, or another better-evidenced path.
 
-### 1.2. Phân biệt mục tiêu, hoạt động, đầu ra và kết quả
+### 1.2. Distinguishing Goals, Activities, Outputs, and Outcomes
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Mục tiêu (goal)** | Chúng ta muốn thay đổi điều gì, vì sao? | Học viên mới tự bắt đầu học thuận lợi hơn |
-| **Hoạt động (activity)** | Chúng ta đang làm gì? | Phỏng vấn người dùng, họp planning, viết kiểm thử |
-| **Đầu ra (output)** | Chúng ta đã tạo hoặc giao thứ gì? | Increment có nút “Bắt đầu học”, API xác thực, tài liệu hỗ trợ |
-| **Kết quả (outcome)** | Điều gì thực sự thay đổi cho người dùng? | Tỷ lệ tự hoàn thành bước bắt đầu học tăng, thời gian thao tác giảm |
-| **Tác động dài hạn (impact)** | Giá trị rộng hơn có hình thành không? | Người học duy trì học tập tốt hơn, giảm chi phí hỗ trợ hợp lý |
+| **Goal** | What do we want to change, and why? | Newly enrolled learners start learning more smoothly |
+| **Activity** | What are we doing? | User interviews, planning meetings, writing tests |
+| **Output** | What have we built or delivered? | Increment with "Start learning" button, verification API, help docs |
+| **Outcome** | What actually changed for users? | Self-completion rate for starting learning increases; task time drops |
+| **Long-term impact** | Does broader value materialize? | Better learner retention, reasonable reduction in support costs |
 
-Mục tiêu có thể mô tả **kết quả mong muốn**, nhưng không nên nhầm chính phát biểu mục tiêu với bằng chứng đã đạt. Một Increment hoàn tất theo Definition of Done (DoD) chứng minh năng lực đã được xây dựng đúng chuẩn; muốn biết người dùng nhận giá trị đến đâu vẫn phải kiểm tra kết quả sử dụng.
+A goal can describe a **desired outcome**, yet the goal statement itself should not be mistaken for proof of achievement. An Increment meeting the Definition of Done (DoD) proves the capability was built properly; knowing how much value users receive still requires checking usage outcomes.
 
-## 2. Đặc điểm của một mục tiêu chung hữu ích
+## 2. Characteristics of a Useful Shared Goal
 
-Một mục tiêu phát huy tác dụng khi các thành viên có thể sử dụng nó để lựa chọn công việc và kiểm tra tiến triển. Không nhất thiết dùng một khuôn mẫu duy nhất; hãy bảo đảm các thành phần quan trọng sau.
+A goal works when members can use it to select work and inspect progress. No single rigid template is required; ensure the following key elements are present.
 
-### 2.1. Có đối tượng và vấn đề rõ ràng
+### 2.1. Clear Target User and Problem
 
-“Tăng độ hài lòng” là quá rộng nếu không biết **ai** đang gặp vấn đề gì. Ví dụ: “người dùng mới trên điện thoại gặp khó khi xác minh email trong lần đăng ký đầu tiên” cho phép nhóm tìm bằng chứng và phân biệt khỏi vấn đề của người dùng đã có tài khoản.
+"Increase satisfaction" is too broad without knowing **who** faces what problem. For example: "new mobile users struggle to verify email during first-time registration" lets the team gather evidence and separate this from issues faced by returning account holders.
 
-Cần tránh giả định tất cả người dùng có trải nghiệm như nhau. Thiết bị, công nghệ hỗ trợ, loại tài khoản, điều kiện mạng và nhu cầu có thể tạo ra các trở ngại khác nhau.
+Avoid assuming all users share the same experience. Devices, assistive technologies, account types, network conditions, and needs can create different obstacles.
 
-### 2.2. Nói rõ kết quả mong muốn mà không khóa sớm giải pháp
+### 2.2. State Desired Outcome Without Locking In Solutions Too Early
 
-“Xây chatbot” là một phương án; “giúp người dùng tự giải quyết những lỗi đăng nhập thông thường” là một kết quả mong muốn. Khi mục tiêu được viết dưới dạng giải pháp, mọi phản hồi trái chiều dễ bị bỏ qua vì nhóm vẫn tập trung bảo vệ ý tưởng ban đầu.
+"Build a chatbot" is a solution option; "help users self-resolve common login errors" is a desired outcome. When a goal is written as a solution, contrary feedback is easily dismissed because the team focuses on defending the initial idea.
 
-Một mục tiêu tốt có thể để ngỏ nhiều giải pháp nhưng vẫn đủ cụ thể để định hướng việc ưu tiên. Nếu đã có một đầu ra bắt buộc bởi pháp luật, hợp đồng hoặc an toàn, hãy nêu rõ đó là **ràng buộc**, không giả vờ rằng nhóm được tùy ý bỏ đi.
+A good goal leaves multiple solutions open while staying specific enough to guide prioritization. If a specific output is legally, contractually, or safety-mandated, state it explicitly as a **constraint** rather than pretending the team is free to drop it.
 
-### 2.3. Có tín hiệu kiểm chứng và mốc xem lại
+### 2.3. Include Verification Signals and Review Checkpoints
 
-Đội cần thống nhất điều gì sẽ giúp biết mình tiến triển, ví dụ:
+The team should agree on what will indicate progress, such as:
 
-- Tỷ lệ người dùng hoàn tất tác vụ quan trọng.
-- Thời gian thực hiện hoặc số lần phải thử lại.
-- Tỷ lệ phải liên hệ hỗ trợ để hoàn thành.
-- Phản hồi trực tiếp khi quan sát người dùng.
-- Độ tin cậy của chức năng và số lỗi gây cản trở.
+- Completion rate of a critical user task.
+- Execution time or number of retries required.
+- Rate of users needing support contact to finish.
+- Direct feedback from observing users.
+- Feature reliability and number of blocking defects.
 
-Mỗi tín hiệu phải có định nghĩa, phạm vi và thời điểm kiểm tra phù hợp. Nếu tỷ lệ kích hoạt đo trong bảy ngày, không nên kết luận từ một cohort mới đăng ký chưa đủ bảy ngày. Một con số còn phải đi kèm bối cảnh và các giới hạn suy luận.
+Each signal needs an appropriate definition, scope, and inspection timing. If activation rate is measured over seven days, do not draw conclusions from a newly registered cohort before seven days have elapsed. A number must also carry context and inference limits.
 
-### 2.4. Có các ràng buộc về chất lượng và an toàn
+### 2.4. Include Quality and Safety Constraints
 
-Nhóm không được “đạt mục tiêu” bằng cách đưa ra quyết định gây hại. Ví dụ, giảm thời gian đăng ký bằng cách bỏ kiểm tra quyền truy cập có thể làm chỉ số nhanh hơn nhưng tạo rủi ro bảo mật. Cần làm rõ **guardrail**: chất lượng, bảo mật, quyền riêng tư, khả năng tiếp cận, tính đúng đắn nghiệp vụ và các nghĩa vụ bắt buộc.
+A team must not "hit the goal" by making harmful decisions. For instance, cutting registration time by skipping access checks might speed up a metric while creating security risk. Clarify **guardrails**: quality, security, privacy, accessibility, business correctness, and mandatory obligations.
 
-### 2.5. Trong vùng ảnh hưởng của nhóm, nhưng không hứa hẹn kết quả tuyệt đối
+### 2.5. Within the Team's Sphere of Influence, Without Promising Absolute Results
 
-Một đội có thể trực tiếp chọn phương án phát triển, kiểm thử, cải tiến trải nghiệm và đo phản hồi; đội không điều khiển hoàn toàn hành vi của người dùng hoặc biến động thị trường.
+A team directly controls development choices, testing, UX improvements, and feedback measurement; it does not completely control user behavior or market shifts.
 
-Hãy tách:
+Separate:
 
-1. **Cam kết về hành động và chất lượng:** nhóm kiểm soát tương đối trực tiếp, chẳng hạn tạo Increment đạt DoD, kiểm chứng một giả thuyết, theo dõi lỗi sau triển khai.
-2. **Mục tiêu về kết quả người dùng:** nhóm hướng tới và có trách nhiệm theo dõi, học hỏi, điều chỉnh; mức đạt được có thể chịu ảnh hưởng của các yếu tố ngoài nhóm.
+1. **Commitments on action and quality:** what the team controls relatively directly, such as producing an Increment meeting DoD, testing a hypothesis, or monitoring post-deployment defects.
+2. **Goals for user outcomes:** what the team aims for and is accountable for tracking, learning from, and adapting to; actual attainment can be influenced by external factors.
 
-Trách nhiệm hướng kết quả đòi hỏi **minh bạch và phản ứng có trách nhiệm khi thực tế khác dự đoán**. Nó không đòi hỏi che giấu dữ liệu để chứng minh lời hứa ban đầu luôn đúng.
+Outcome-oriented accountability demands **transparency and responsible action when reality differs from predictions**. It does not demand hiding data to prove initial promises were always right.
 
-### 2.6. Đủ ngắn để mọi thành viên hiểu giống nhau
+### 2.6. Short Enough That Everyone Interprets It the Same Way
 
-Mục tiêu quá dài, chứa nhiều đề tài không liên quan sẽ khó định hướng. Có thể dùng cấu trúc:
+Overly long goals packed with unrelated topics fail to guide decisions. A useful structure:
 
-> **Trong** [bối cảnh và giai đoạn], **giúp** [nhóm người dùng] **đạt được** [hành vi/kết quả mong muốn], **được kiểm chứng qua** [một vài tín hiệu], **trong khi bảo vệ** [ràng buộc quan trọng].
+> **During** [context and timeframe], **help** [user group] **achieve** [desired behavior/outcome], **verified by** [a few signals], **while protecting** [key constraints].
 
-Ví dụ:
+Example:
 
-> Trong giai đoạn cải thiện đăng ký, giúp học viên mới kích hoạt tài khoản và vào được bài đầu tiên dễ dàng hơn; kiểm tra tỷ lệ tự hoàn tất trong bảy ngày và lỗi xác minh; không làm giảm bảo mật hoặc khả năng truy cập.
+> During the registration-improvement phase, help new learners activate accounts and enter their first lesson more easily; track seven-day self-completion rate and verification errors; without reducing security or accessibility.
 
-Một mục tiêu như vậy nên được mọi người đọc và giải thích bằng từ ngữ của chính mình. Nếu mỗi bộ phận hiểu một ý khác nhau, nhóm cần làm rõ trước khi tạo thêm backlog item.
+Such a goal should be read and restated by everyone in their own words. If departments interpret it differently, the team must clarify before creating more backlog items.
 
-## 3. Kết nối mục tiêu ở các cấp độ mà không biến thành danh sách việc
+## 3. Connecting Goals Across Levels Without Turning Them Into Task Lists
 
-Một tổ chức có thể có định hướng kinh doanh, mục tiêu sản phẩm và những mục tiêu ngắn hạn. Cần biết **mối liên hệ giữa chúng**, đồng thời tránh ép mọi cấp độ vào một công thức giống nhau.
+An organization may have business direction, product goals, and short-term goals. It helps to see **how they link**, while avoiding forcing every level into an identical formula.
 
-### 3.1. Từ nhu cầu sản phẩm đến hành động hằng ngày
+### 3.1. From Product Need to Daily Action
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu và định hướng sản phẩm"] --> B["Mục tiêu sản phẩm"]
-    B --> C["Ưu tiên trong Product Backlog"]
-    C --> D["Mục tiêu Sprint hoặc mục tiêu luồng công việc"]
-    D --> E["Lát cắt chức năng / backlog item"]
-    E --> F["Công việc hằng ngày và kiểm thử"]
-    F --> G["Increment / thay đổi đạt chất lượng"]
-    G --> H["Phản hồi người dùng và kết quả quan sát"]
-    H -. "Điều chỉnh giả định và ưu tiên" .-> B
-    H -. "Điều chỉnh kế hoạch" .-> C
+    A["Product need and direction"] --> B["Product Goal"]
+    B --> C["Priorities in Product Backlog"]
+    C --> D["Sprint Goal or workflow goal"]
+    D --> E["Functional slice / backlog item"]
+    E --> F["Daily work and testing"]
+    F --> G["Quality Increment / change"]
+    G --> H["User feedback and observed outcomes"]
+    H -. "Adjust assumptions and priorities" .-> B
+    H -. "Adjust plan" .-> C
 ~~~
 
-Sơ đồ cho thấy một đường liên kết **có chủ đích**, không phải cơ cấu quản lý bắt buộc. Phản hồi có thể đến từ bất cứ bước nào: nghiên cứu người dùng có thể làm thay đổi giả thuyết ngay trước khi code; lỗi tích hợp có thể làm thay đổi kế hoạch Sprint; sự cố sản xuất có thể làm ưu tiên dịch chuyển tức thời.
+This diagram illustrates an **intentional link**, not a mandatory management hierarchy. Feedback can arrive from any step: user research can shift assumptions before coding; integration errors can alter a Sprint plan; production incidents can shift priorities immediately.
 
-### 3.2. Trong Scrum: Product Goal, Sprint Goal và Definition of Done
+### 3.2. In Scrum: Product Goal, Sprint Goal, and Definition of Done
 
-Scrum cung cấp ba *commitment* gắn với ba artifact:
+Scrum provides three *commitments* tied to three artifacts:
 
-| Artifact | Commitment | Câu hỏi giúp liên kết mục tiêu |
+| Artifact | Commitment | Question Linking Goals |
 |---|---|---|
-| **Product Backlog** | **Product Goal** | Sản phẩm muốn tiến tới trạng thái tương lai nào có giá trị? |
-| **Sprint Backlog** | **Sprint Goal** | Vì sao Sprint hiện tại có giá trị và chúng ta đang hướng tới kết quả chung nào? |
-| **Increment** | **Definition of Done** | Phần mềm phải đạt tiêu chuẩn chất lượng nào trước khi được xem là hoàn tất? |
+| **Product Backlog** | **Product Goal** | What valuable future state should the product advance toward? |
+| **Sprint Backlog** | **Sprint Goal** | Why is the current Sprint valuable, and what shared outcome are we aiming for? |
+| **Increment** | **Definition of Done** | What quality standard must software meet before being considered complete? |
 
-**Product Goal** định hướng dài hơn một Sprint. **Sprint Goal** là một mục tiêu chung của Sprint, giúp Developers linh hoạt điều chỉnh kế hoạch công việc trong khi vẫn giữ ý nghĩa Sprint. **Definition of Done** không phải mục tiêu kinh doanh; nó là cam kết về chất lượng của Increment.
+The **Product Goal** guides longer than a single Sprint. The **Sprint Goal** is a shared objective for the Sprint, giving Developers flexibility to adapt their work plan while preserving the Sprint's purpose. The **Definition of Done** is not a business target; it is a quality commitment for the Increment.
 
-Ví dụ:
+Example:
 
-| Cấp độ | Ví dụ |
+| Level | Example |
 |---|---|
-| Mục tiêu sản phẩm | Người dùng mới có thể tự đăng ký và truy cập khóa học đã mua một cách đáng tin cậy |
-| Mục tiêu Sprint | Người dùng mới có thể hoàn tất luồng xác minh email và mở khóa đã đăng ký trên môi trường tích hợp |
-| Backlog item | Tạo và xác minh liên kết email; xử lý hết hạn; hiển thị trạng thái truy cập |
-| Kế hoạch Developers | Hoàn thiện email service, tích hợp API, kiểm thử đầu-cuối, rà soát rủi ro bảo mật |
-| DoD | Luồng tích hợp hoạt động, kiểm thử liên quan đạt, tiêu chuẩn bảo mật/chất lượng được đáp ứng |
+| Product Goal | New users can reliably self-register and access purchased courses |
+| Sprint Goal | New users can complete email verification and open enrolled courses in the integrated environment |
+| Backlog items | Generate and verify email links; handle expiration; display access status |
+| Developers' plan | Finalize email service, integrate APIs, run end-to-end tests, review security risks |
+| DoD | Integrated flow works, relevant tests pass, security/quality standards are met |
 
-Ví dụ trên mô tả mối liên kết. Trong Scrum thực tế, **Scrum Team xác định Sprint Goal trong Sprint Planning**, Developers lựa chọn và lập kế hoạch thực hiện công việc, còn Product Owner hỗ trợ làm rõ giá trị và ưu tiên. Không nên thay Sprint Goal bằng câu “hoàn thành 20 story point” hoặc danh sách ticket không có một lý do chung.
+This example shows the linkage. In actual Scrum, **the Scrum Team crafts the Sprint Goal during Sprint Planning**, Developers select and plan execution work, and the Product Owner helps clarify value and priority. A Sprint Goal should not be replaced with "complete 20 story points" or a list of unrelated tickets lacking a common purpose.
 
-### 3.3. Trong Kanban: mục tiêu chung giúp điều chỉnh chính sách dòng công việc
+### 3.3. In Kanban: Shared Goals Guide Workflow Policy Adjustments
 
-Kanban không yêu cầu có Sprint Goal như Scrum. Đội vẫn cần định hướng về giá trị dịch vụ, kỳ vọng của khách hàng và cách công việc đi từ yêu cầu đến hoàn tất.
+Kanban does not require a Sprint Goal as Scrum does. A team still needs direction on service value, customer expectations, and how work moves from request to completion.
 
-Ví dụ một nhóm hỗ trợ lỗi đặt mục tiêu giảm thời gian người dùng phải chờ lỗi nghiêm trọng được khắc phục. Nhóm có thể:
+For example, a bug-support team sets a goal to reduce how long users wait for critical defects to be resolved. The team can:
 
-- Hiển thị rõ trạng thái của từng lỗi và những điểm đang bị chặn.
-- Giới hạn công việc đang thực hiện (work in progress, WIP) theo khả năng thực tế.
-- Ưu tiên hỗ trợ hoàn tất lỗi quan trọng thay vì mở thêm nhiều việc.
-- Theo dõi work item age, cycle time và các loại lỗi cần xử lý.
-- Kiểm tra việc thay đổi chính sách có thực sự cải thiện thời gian khắc phục và độ tin cậy không.
+- Make each defect's status and blocking points clearly visible.
+- Limit work in progress (WIP) to realistic capacity.
+- Prioritize helping finish critical defects rather than starting more items.
+- Track work item age, cycle time, and defect categories handled.
+- Check whether policy changes truly improved resolution time and reliability.
 
-Giảm cycle time là dấu hiệu cải thiện dòng công việc; nó **chưa tự chứng minh** người dùng gặp ít sự cố hơn. Nhóm phải nối số đo quy trình với kết quả dịch vụ cần đạt.
+Reducing cycle time signals improved workflow; it **does not automatically prove** users encounter fewer incidents. The team must connect process metrics to desired service outcomes.
 
-### 3.4. Trong XP: mục tiêu phải được hỗ trợ bằng năng lực thay đổi phần mềm
+### 3.4. In XP: Goals Must Be Supported by Ability to Change Software
 
-Nếu đội muốn phản hồi sớm nhưng tích hợp phải chờ ba tuần, kiểm thử hoàn toàn thủ công hoặc mỗi lần sửa lỗi đều gây hồi quy, khả năng theo đuổi mục tiêu sẽ bị hạn chế. Các thực hành kỹ thuật như tích hợp liên tục, kiểm thử tự động phù hợp, refactoring, phát hành nhỏ và lập trình cặp khi cần giúp đội **tạo bằng chứng sớm và thích ứng an toàn**.
+If a team wants early feedback yet integration takes three weeks, testing is purely manual, or every fix causes regressions, its ability to pursue goals is constrained. Technical practices such as continuous integration, appropriate automated testing, refactoring, small releases, and pairing when needed help teams **generate early evidence and adapt safely**.
 
-Mục tiêu chung giúp đội lựa chọn đầu tư kỹ thuật theo vấn đề đang cản trở giá trị: ví dụ “cần kiểm thử quyền truy cập đầu-cuối để có thể triển khai an toàn” thay vì “mọi người phải viết thêm thật nhiều test” mà không rõ mục đích.
+Shared goals help teams pick technical investments based on what is blocking value: e.g., "we need end-to-end access-control tests so we can deploy safely," rather than "everyone must write lots more tests" without clear purpose.
 
-## 4. Trách nhiệm chung và trách nhiệm riêng cần cùng tồn tại
+## 4. Shared Accountability and Individual Responsibility Must Coexist
 
-Hai cực đoan thường gây hại:
+Two extremes routinely cause harm:
 
-- **Chỉ có trách nhiệm cá nhân:** mỗi người xong phần mình rồi dừng, không ai quan tâm luồng sử dụng chung.
-- **Chỉ nói trách nhiệm tập thể:** mọi người “cùng chịu trách nhiệm” nhưng không rõ ai quyết định ưu tiên, ai hỗ trợ gỡ điểm chặn hoặc ai theo dõi kết quả.
+- **Individual responsibility only:** everyone finishes their own slice and stops; no one cares about the shared user flow.
+- **Collective accountability only:** everyone is "jointly responsible," yet no one knows who sets priorities, clears blockers, or tracks outcomes.
 
-Đội cần **trách nhiệm chung đối với giá trị và chất lượng của sản phẩm**, đi cùng **trách nhiệm cụ thể về quyết định và thực hiện**.
+A team needs **shared accountability for product value and quality**, paired with **specific responsibility for decisions and execution**.
 
-### 4.1. Phân biệt responsibility và accountability
+### 4.1. Distinguishing Responsibility and Accountability
 
-Trong quản trị, hai từ có thể được dùng khác nhau giữa các tổ chức. Để tránh tranh luận thuật ngữ, bài này dùng:
+In governance, these two words vary across organizations. To avoid terminology debates, this lesson uses:
 
-- **Responsibility (trách nhiệm thực hiện):** ai trực tiếp tổ chức hoặc thực hiện một phần việc; việc gì cần được hoàn thành và theo tiêu chuẩn nào.
-- **Accountability (trách nhiệm giải trình về kết quả/quyết định):** ai cần đứng ra làm rõ điều đã xảy ra, chịu trách nhiệm cho quyết định trong phạm vi quyền hạn, trình bày bằng chứng và điều chỉnh khi cần.
-- **Shared accountability (trách nhiệm giải trình chung):** mọi người cùng quan tâm kết quả toàn hệ thống, chủ động phối hợp và không đẩy vấn đề qua ranh giới chức năng.
+- **Responsibility:** who directly organizes or executes a piece of work; what needs completion and to what standard.
+- **Accountability:** who steps up to clarify what happened, answers for decisions within their authority, presents evidence, and adjusts when needed.
+- **Shared accountability:** everyone cares about whole-system outcomes, coordinates proactively, and refuses to toss issues across functional walls.
 
-Điều đó **không có nghĩa** mọi người có cùng quyền phê duyệt hoặc phải chịu trách nhiệm như nhau với những điều nằm ngoài quyền kiểm soát. Người chịu trách nhiệm về giá trị và người chịu trách nhiệm về kiến trúc/triển khai có vai trò khác nhau nhưng cần cùng hướng đến mục tiêu chung.
+This **does not mean** everyone holds equal approval power or bears equal blame for things outside their control. Those accountable for value and those accountable for architecture/implementation hold different roles while aligning toward a shared goal.
 
-### 4.2. Vai trò và trách nhiệm trong Scrum
+### 4.2. Roles and Accountabilities in Scrum
 
-Scrum định nghĩa một Scrum Team bao gồm Product Owner, Scrum Master và Developers. Mỗi accountability có ý nghĩa riêng:
+Scrum defines one Scrum Team consisting of a Product Owner, Scrum Master, and Developers. Each accountability carries distinct meaning:
 
-| Accountability | Trách nhiệm trọng tâm theo Scrum | Đóng góp vào mục tiêu chung |
+| Accountability | Core Responsibility in Scrum | Contribution to Shared Goal |
 |---|---|---|
-| **Scrum Team** | Chịu trách nhiệm tạo ra Increment có giá trị, hữu ích ở mỗi Sprint và quản lý các hoạt động liên quan đến sản phẩm | Cùng hướng tới Product Goal, kiểm tra tiến triển và thích ứng |
-| **Product Owner** | Chịu trách nhiệm tối đa hóa giá trị sản phẩm tạo ra từ công việc của Scrum Team và quản lý Product Backlog hiệu quả | Làm rõ Product Goal, giao tiếp các quyết định ưu tiên, cân nhắc giá trị và phản hồi |
-| **Developers** | Chịu trách nhiệm tạo bất kỳ khía cạnh nào của Increment có thể dùng được mỗi Sprint; lập kế hoạch Sprint, bảo đảm chất lượng và điều chỉnh kế hoạch | Phối hợp liên chức năng để tạo Increment đạt DoD, xử lý phụ thuộc và giữ tiến độ thực tế |
-| **Scrum Master** | Chịu trách nhiệm về hiệu quả của Scrum Team; giúp nhóm và tổ chức hiểu, thực hành Scrum | Huấn luyện cách hợp tác, nâng chất lượng thực nghiệm, giúp tháo trở ngại trong phạm vi phù hợp |
+| **Scrum Team** | Accountable for creating a valuable, useful Increment every Sprint and managing product-related activities | Aligns on Product Goal, inspects progress, and adapts |
+| **Product Owner** | Accountable for maximizing product value from the Scrum Team's work and effective Product Backlog management | Clarifies Product Goal, communicates priority decisions, weighs value and feedback |
+| **Developers** | Accountable for creating any aspect of a usable Increment each Sprint; planning Sprint work, ensuring quality, adapting the plan | Collaborates cross-functionally to build an Increment meeting DoD, handles dependencies, keeps realistic pace |
+| **Scrum Master** | Accountable for the Scrum Team's effectiveness; helps team and organization understand and practice Scrum | Coaches collaboration, raises empiricism quality, helps remove impediments within appropriate scope |
 
-Stakeholders, người dùng, chuyên gia bảo mật, pháp lý và vận hành có thể cung cấp thông tin, điều kiện hoặc quyết định thuộc thẩm quyền của họ. **Product Owner không phải người duy nhất làm mọi công việc liên quan giá trị**, và Scrum Master không phải người quản lý giao task cho Developers.
+Stakeholders, users, security specialists, legal counsel, and operations provide information, constraints, or decisions within their authority. **The Product Owner is not the only person doing value-related work**, and the Scrum Master is not a manager assigning tasks to Developers.
 
-Scrum Team **tự quản lý**: nội bộ đội quyết định ai làm gì, khi nào và bằng cách nào trong giới hạn đã thống nhất. Tự quản lý đi cùng trách nhiệm minh bạch, sự phối hợp và tuân thủ các yêu cầu chất lượng phù hợp; nó không có nghĩa bỏ qua vai trò, quyền quyết định hoặc các ràng buộc của tổ chức.
+The Scrum Team is **self-managing**: internally deciding who does what, when, and how within agreed limits. Self-management comes with transparency, coordination, and adherence to quality requirements; it never means ignoring roles, decision rights, or organizational constraints.
 
-### 4.3. Một bản đồ quyền quyết định đơn giản
+### 4.3. A Simple Decision Authority Map
 
-Trong những tổ chức không sử dụng Scrum hoặc có nhiều đội phụ thuộc, hãy ghi rõ quyền quyết định cho những vấn đề lặp lại. Có thể dùng bảng minh họa:
+In organizations not using Scrum or where multiple teams depend on one another, document decision rights for recurring issues. An illustrative table:
 
-| Quyết định | Ai chịu trách nhiệm ra quyết định? | Ai đóng góp bằng chứng? | Ranh giới |
+| Decision | Who Is Accountable for Deciding? | Who Contributes Evidence? | Boundaries |
 |---|---|---|---|
-| Xác định và sắp thứ tự ưu tiên trong Product Backlog | Product Owner nếu làm theo Scrum | Người dùng, stakeholders, Developers, chuyên gia domain | Product Goal, ngân sách và nghĩa vụ liên quan |
-| Chọn cách kỹ thuật để đạt Sprint Goal | Developers | Product Owner, chuyên gia kiến trúc/bảo mật khi cần | DoD, tiêu chuẩn kỹ thuật, ràng buộc an toàn |
-| Điều chỉnh kế hoạch trong ngày | Developers | Thành viên đang xử lý công việc, người hỗ trợ | Sprint Goal và chính sách làm việc |
-| Thay đổi một chính sách WIP của dịch vụ | Nhóm vận hành dòng công việc theo cơ chế đã thống nhất | Dữ liệu flow, người nhận dịch vụ, người quản lý phụ thuộc | Năng lực, mức ưu tiên khẩn cấp, chất lượng |
-| Chấp nhận rủi ro pháp lý vượt thẩm quyền nhóm | Vai trò được tổ chức trao thẩm quyền phù hợp | Chuyên gia pháp lý, bảo mật, Product Owner, kỹ sư | Luật, hợp đồng và kiểm soát bắt buộc |
+| Defining and ordering Product Backlog items | Product Owner if using Scrum | Users, stakeholders, Developers, domain specialists | Product Goal, budget, and relevant obligations |
+| Choosing technical approach to meet Sprint Goal | Developers | Product Owner, architecture/security specialists as needed | DoD, engineering standards, safety constraints |
+| Adjusting daily execution plan | Developers | Members handling work, supporting peers | Sprint Goal and working agreements |
+| Changing a service WIP policy | Team operating the workflow via agreed process | Flow data, service recipients, dependency managers | Capacity, urgent priorities, quality |
+| Accepting legal risk beyond team authority | Appropriate organizationally authorized role | Legal, security, Product Owner, engineers | Law, contracts, mandatory controls |
 
-Bảng trên là **cách thiết kế cơ chế phối hợp minh họa**, không phải quy tắc bắt buộc của Scrum hay một mô hình phân quyền áp dụng mọi tổ chức. Nếu quyền quyết định không đủ rõ, hãy làm rõ cùng người có thẩm quyền trước khi có xung đột.
+This table is an **illustrative coordination design**, not a mandatory Scrum rule or universal delegation model. If decision authority is unclear, clarify it with authorized roles before conflict erupts.
 
-### 4.4. Trách nhiệm chung không phải “cùng làm hết mọi việc”
+### 4.4. Shared Accountability Does Not Mean "Everyone Does Everything"
 
-Một kỹ sư frontend không nhất thiết phải tự viết hệ thống gửi email; một chuyên gia kiểm thử không nhất thiết quyết định ưu tiên sản phẩm. Nhưng mọi người cùng cần quan tâm **luồng người dùng đã hoạt động xuyên suốt chưa**.
+A frontend engineer need not personally build the email delivery service; a test specialist need not decide product priorities. Yet everyone must care whether **the user flow works end to end**.
 
-Khi email xác minh bị chặn:
+When verification emails stall:
 
-1. Thành viên nhận thấy vấn đề đưa bằng chứng lên bảng công việc hoặc trao đổi trực tiếp.
-2. Những người có chuyên môn liên quan phối hợp gỡ chặn, thay đổi kế hoạch nếu phù hợp.
-3. Product Owner cùng đội xem ảnh hưởng đến giá trị và ưu tiên.
-4. Nếu cần quyết định vượt thẩm quyền, nhóm chỉ rõ người có quyền quyết định và thời hạn phản hồi.
-5. Cả đội kiểm tra lại khả năng người dùng hoàn tất luồng, không chỉ đóng ticket của bộ phận email.
+1. The member noticing the issue surfaces evidence on the board or directly.
+2. Relevant specialists coordinate to unblock it, adjusting plans if appropriate.
+3. The Product Owner and team review impacts on value and priority.
+4. If a decision exceeds authority, the team identifies the decision owner and response deadline.
+5. The whole team re-verifies that users can complete the flow, rather than merely closing the email group's ticket.
 
-Hành vi này thể hiện **ownership chung đối với kết quả**, trong khi phần việc và quyết định cụ thể vẫn có người chịu trách nhiệm.
+This behavior demonstrates **shared ownership of outcomes**, while specific tasks and decisions retain clear owners.
 
-## 5. Lãnh đạo Agile tạo điều kiện để nhóm sở hữu mục tiêu
+## 5. Agile Leadership Enables Teams to Own Goals
 
-Lãnh đạo trong Agile không chỉ là đặt mục tiêu rồi giao cho đội thực hiện. Người lãnh đạo cần tạo điều kiện để **thông tin, quyền ra quyết định, năng lực và trách nhiệm** đi cùng nhau.
+Agile leadership is more than setting targets and handing them down. Leaders must align **information, decision authority, capability, and accountability**.
 
-### 5.1. Làm rõ “tại sao” và ranh giới, cho đội quyền chọn “bằng cách nào”
+### 5.1. Clarify the "Why" and Boundaries; Give the Team Choice Over "How"
 
-Giả sử mục tiêu là giảm số học viên không thể truy cập khóa đã thanh toán. Người quản lý có thể nêu vấn đề, mức độ ưu tiên và ràng buộc, đồng thời để nhóm chuyên môn đánh giá giải pháp: sửa lỗi phân quyền, thay đổi quy trình đồng bộ thanh toán hay cải thiện trạng thái chờ.
+Suppose the goal is reducing learners unable to access paid courses. A manager can state the problem, priority level, and constraints while letting domain specialists evaluate solutions: fixing permission bugs, changing payment sync workflows, or improving pending states.
 
-Trao quyền hiệu quả cần:
+Effective empowerment requires:
 
-- Mục tiêu có ý nghĩa và bối cảnh nghiệp vụ được chia sẻ.
-- Quyền quyết định phù hợp với chuyên môn và trách nhiệm.
-- Dữ liệu, người dùng, môi trường kiểm thử và công cụ cần thiết.
-- Ranh giới an toàn, pháp lý, ngân sách hoặc kiến trúc được làm rõ.
-- Kênh hỗ trợ khi nhóm vướng phụ thuộc vượt khả năng tự giải quyết.
+- Meaningful goals and shared business context.
+- Decision rights matched to expertise and accountability.
+- Required data, user access, test environments, and tools.
+- Explicit safety, legal, budget, or architectural boundaries.
+- Support channels when teams hit dependencies beyond their ability to resolve alone.
 
-Nếu đội bị yêu cầu chịu trách nhiệm về outcome nhưng không được đổi backlog, không gặp người dùng và không thể quyết định kỹ thuật, quyền hạn không tương xứng với trách nhiệm.
+If a team is held accountable for an outcome without authority to adjust the backlog, talk to users, or make technical calls, authority does not match accountability.
 
-### 5.2. Khuyến khích nêu sự thật, kể cả tin xấu
+### 5.2. Encourage Telling the Truth, Including Bad News
 
-Một mục tiêu chung vô dụng nếu không ai dám nói rằng giả thuyết đã sai hoặc tiến độ đang chậm. Lãnh đạo cần tạo môi trường mà thành viên có thể báo lỗi, nêu rủi ro và bất đồng trên cơ sở bằng chứng mà không sợ bị làm nhục hoặc trừng phạt tùy tiện.
+A shared goal is useless if no one dares say a hypothesis failed or progress is slipping. Leaders must build an environment where members report bugs, raise risks, and dissent based on evidence without fear of humiliation or arbitrary punishment.
 
-Ví dụ: khi phát hiện thiết kế mới khiến người dùng dùng trình đọc màn hình gặp khó khăn, thông tin đó nên được xem là **bằng chứng quan trọng để điều chỉnh**, không phải sự thất bại cá nhân cần che giấu.
+For instance: discovering a new design makes screen-reader use difficult should be treated as **crucial evidence for adaptation**, not a personal failure to hide.
 
-**An toàn tâm lý không đồng nghĩa thiếu trách nhiệm.** Nhóm vẫn cần kiểm tra chất lượng, giải trình quyết định, sửa lỗi và giữ những cam kết đã thống nhất. Khác biệt nằm ở cách xử lý: tìm nguyên nhân hệ thống và hành động sửa chữa thay vì tạo động lực giấu vấn đề.
+**Psychological safety does not mean lack of accountability.** Teams still must verify quality, explain decisions, fix defects, and uphold commitments. The difference lies in the response: seeking systemic causes and corrective actions instead of creating incentives to hide problems.
 
-### 5.3. Tránh vi quản lý và tránh bỏ mặc
+### 5.3. Avoid Both Micromanagement and Abandonment
 
-| Vi quản lý | Trao quyền có hỗ trợ | Bỏ mặc |
+| Micromanagement | Supported Empowerment | Abandonment |
 |---|---|---|
-| Lãnh đạo quyết định từng ticket và kỹ thuật | Lãnh đạo làm rõ mục tiêu, ranh giới và hỗ trợ gỡ phụ thuộc | Chỉ giao chỉ số rồi yêu cầu tự xoay xở |
-| Chỉ hỏi ai làm chậm | Hỏi phần nào đang cản mục tiêu và cần hỗ trợ gì | Không kiểm tra tiến triển hoặc rủi ro |
-| Phạt khi dự báo thay đổi | Đòi hỏi dự báo minh bạch và cập nhật khi có dữ liệu mới | Không có cơ chế ra quyết định khi bất định tăng |
+| Leader dictates every ticket and technical choice | Leader clarifies goals, boundaries, and helps clear dependencies | Hands over metrics and tells team to figure it out alone |
+| Asks only who is slowing down | Asks what is blocking the goal and what support is needed | Never checks progress or risks |
+| Punishes when forecasts change | Requires transparent forecasts updated with new data | No decision mechanism when uncertainty rises |
 
-Lãnh đạo phục vụ (servant leadership) thường được nhắc tới trong bối cảnh Agile: tập trung giúp người khác làm việc hiệu quả hơn, tháo cản trở và phát triển năng lực. Tên gọi không quan trọng bằng các hành vi quan sát được. Người lãnh đạo vẫn có thể cần đưa ra các quyết định khó khi lợi ích, nguồn lực hoặc an toàn xung đột.
+Servant leadership is often referenced in Agile: focusing on helping others work effectively, clearing obstacles, and growing capability. Labels matter less than observable behaviors. Leaders may still need to make tough calls when interests, resources, or safety collide.
 
-## 6. Cách xây dựng mục tiêu chung cùng nhóm
+## 6. How to Co-Create a Shared Goal with the Team
 
-Mục tiêu được “công bố” từ trên xuống có thể là định hướng cần thiết, nhưng để trở thành **điểm quy chiếu thực sự**, nhóm cần có cơ hội làm rõ, thách thức giả định và thống nhất cách dùng nó.
+Top-down goals can provide needed direction, yet to serve as a **genuine reference point**, the team needs opportunity to clarify, challenge assumptions, and agree on how to apply them.
 
-### 6.1. Quy trình sáu bước
+### 6.1. A Six-Step Process
 
-**Bước 1 — Bắt đầu từ vấn đề và bằng chứng hiện có.**
+**Step 1 — Start from the problem and existing evidence.**
 
-Thu thập tiếng nói người dùng, sự cố, dữ liệu hành vi, yêu cầu kinh doanh và bối cảnh vận hành. Nêu rõ dữ liệu nào đáng tin, dữ liệu nào mới là giả định. Không cần có mọi đáp án ngay từ đầu.
+Gather user voices, incidents, behavioral data, business demands, and operational context. Separate reliable data from mere assumptions. All answers need not exist upfront.
 
-**Bước 2 — Xác định đối tượng và thay đổi mong muốn.**
+**Step 2 — Define target users and desired change.**
 
-Chọn người dùng hoặc luồng dịch vụ cụ thể. Ví dụ: “Học viên mua khóa trên điện thoại có thể vào được bài đầu tiên mà không liên hệ hỗ trợ”.
+Pick a specific user group or service flow. Example: "Learners buying a course on mobile can reach the first lesson without contacting support."
 
-**Bước 3 — Làm rõ ràng buộc và những điểm được phép thay đổi.**
+**Step 3 — Clarify constraints and what may change.**
 
-Ghi ra điều không thể thương lượng: luật, bảo mật, DoD, hợp đồng, ngày cần đáp ứng yêu cầu bắt buộc. Phân biệt với những thứ đội được điều chỉnh: cách làm, mức chi tiết, thứ tự hạng mục, phương án triển khai.
+Document non-negotiables: laws, security, DoD, contracts, hard compliance dates. Contrast with what the team may adjust: execution method, detail level, item order, implementation options.
 
-**Bước 4 — Viết phát biểu mục tiêu, chọn tín hiệu và giả thuyết.**
+**Step 4 — Draft the goal statement, pick signals and hypotheses.**
 
-Ghi một mục tiêu ngắn, một hoặc vài chỉ số có định nghĩa, nguồn đo và mốc xem lại. Dùng baseline nếu có; nếu chưa có, nêu kế hoạch đo baseline trước khi đặt ngưỡng.
+Write a brief goal, one or a few metrics with clear definitions, data sources, and review timing. Use a baseline if available; if not, plan to measure a baseline before setting thresholds.
 
-**Bước 5 — Cùng lập bản đồ phụ thuộc và quyền quyết định.**
+**Step 5 — Jointly map dependencies and decision rights.**
 
-Xác định các công việc liên chức năng cần hoàn tất, ai có thể quyết định, ai cần được tham vấn và điểm chặn nào vượt phạm vi đội.
+Identify cross-functional work needed, who can decide, who must be consulted, and blockers outside the team's reach.
 
-**Bước 6 — Chọn bước nhỏ để kiểm chứng, sau đó kiểm tra lại.**
+**Step 6 — Pick a small step to validate, then inspect again.**
 
-Đưa một lát cắt tạo giá trị vào backlog hoặc chính sách dòng công việc, xác định chất lượng cần đạt và cách nhận phản hồi. Khi có dữ liệu mới, nhóm thống nhất lựa chọn tiếp theo.
+Put one value-creating slice into the backlog or workflow policy, define required quality, and specify how feedback will be gathered. Once fresh data arrives, align on the next choice.
 
-### 6.2. Mẫu mục tiêu và cam kết nhóm
+### 6.2. Team Goal and Commitment Template
 
 ~~~text
-NGƯỜI DÙNG / BỐI CẢNH:
-  [Ai? Đang cần hoàn thành việc gì?]
+USERS / CONTEXT:
+  [Who? What are they trying to accomplish?]
 
-MỤC TIÊU CHUNG:
-  [Thay đổi có ích nào chúng ta muốn tạo ra?]
+SHARED GOAL:
+  [What useful change do we want to create?]
 
-VÌ SAO QUAN TRỌNG:
-  [Bằng chứng của vấn đề, giá trị với người dùng và tổ chức]
+WHY IT MATTERS:
+  [Evidence of the problem, value for users and organization]
 
-KẾT QUẢ CẦN THEO DÕI:
-  [Chỉ số, định nghĩa, nguồn dữ liệu, baseline, thời điểm xem lại]
+OUTCOMES TO TRACK:
+  [Metric, definition, data source, baseline, review timing]
 
-RÀNG BUỘC / GUARDRAIL:
-  [Bảo mật, chất lượng, pháp lý, khả năng tiếp cận, ngân sách...]
+CONSTRAINTS / GUARDRAILS:
+  [Security, quality, legal, accessibility, budget...]
 
-PHẠM VI TỰ CHỦ:
-  [Quyết định nào đội được tự đưa ra? Điều gì cần tham vấn?]
+AUTONOMY SCOPE:
+  [Which decisions does the team make alone? What needs consultation?]
 
-LÁT CẮT ĐẦU TIÊN:
-  [Increment hoặc thử nghiệm nhỏ có thể kiểm chứng]
+FIRST SLICE:
+  [Small verifiable Increment or experiment]
 
-TRÁCH NHIỆM:
-  [Người quyết định giá trị, người tạo Increment,
-   người hỗ trợ phụ thuộc và người tổng hợp phản hồi]
+ACCOUNTABILITIES:
+  [Value decision owner, Increment builders,
+   dependency supporters, and feedback synthesizer]
 
-MỐC ĐÁNH GIÁ:
-  [Khi nào xem dữ liệu và chọn bước tiếp theo?]
+REVIEW CHECKPOINT:
+  [When to inspect data and choose next step?]
 
-NẾU GIẢ THUYẾT SAI:
-  [Nhóm sẽ điều chỉnh hoặc kiểm chứng điều gì tiếp?]
+IF HYPOTHESIS IS WRONG:
+  [What will the team adjust or test next?]
 ~~~
 
-Mẫu này nhằm giúp các bên hiểu giống nhau; không cần biến thành biểu mẫu dài bắt buộc trong mọi cuộc họp. Với một thay đổi nhỏ, một đoạn mô tả trong Product Backlog có thể là đủ.
+This template builds shared understanding; do not turn it into mandatory bureaucracy for every meeting. For a minor change, a short description inside the Product Backlog may suffice.
 
-### 6.3. Kiểm tra xem mục tiêu đã thực sự “chung” chưa
+### 6.3. Checking Whether the Goal Is Truly "Shared"
 
-Sau khi thống nhất, hãy hỏi ngẫu nhiên từng vai trò:
+After aligning, ask each role at random:
 
-1. Người dùng cần đạt điều gì?
-2. Thay đổi tiếp theo của chúng ta phục vụ mục tiêu đó như thế nào?
-3. Nếu xuất hiện yêu cầu gấp không liên quan mục tiêu, ai quyết định thứ tự ưu tiên?
-4. Chất lượng hoặc nghĩa vụ nào không được đánh đổi?
-5. Nếu dữ liệu không cải thiện, nhóm sẽ học hoặc thử điều gì?
+1. What do users need to achieve?
+2. How does our next change serve that goal?
+3. If an urgent unrelated request arrives, who decides priority order?
+4. What quality or obligations cannot be traded away?
+5. If data does not improve, what will the team learn or try next?
 
-Nếu các câu trả lời mâu thuẫn, cần làm rõ mục tiêu hoặc quyền quyết định. “Mọi người đã nghe trình bày” không đồng nghĩa “mọi người đã thống nhất cách dùng mục tiêu”.
+If answers conflict, clarify the goal or decision rights. "Everyone heard the presentation" does not equal "everyone agrees how to use the goal."
 
-## 7. Phối hợp hằng ngày theo mục tiêu thay vì theo phần việc riêng
+## 7. Daily Coordination Around Goals Instead of Isolated Tasks
 
-Một mục tiêu chung chỉ có tác dụng khi nó xuất hiện trong **lựa chọn công việc mỗi ngày**. Nếu mục tiêu chỉ nằm trên slide mở đầu quý, nhóm sẽ quay lại cách tối ưu ticket cá nhân.
+A shared goal only works when it shapes **daily work choices**. If a goal sits solely in a quarterly kickoff deck, the team reverts to optimizing individual tickets.
 
-### 7.1. Trong Sprint Planning
+### 7.1. In Sprint Planning
 
-Trước khi hỏi “đội làm được bao nhiêu story point?”, Scrum Team nên làm rõ:
+Before asking "how many story points can we take?", the Scrum Team should clarify:
 
-- Vì sao Sprint sắp tới có giá trị?
-- Chúng ta muốn đạt Sprint Goal nào có ý nghĩa?
-- Backlog item nào góp phần vào mục tiêu và điều nào tạo phụ thuộc?
-- Các rủi ro kỹ thuật/chất lượng nào có thể làm mục tiêu thất bại?
-- Developers có thể dự báo làm được phần nào và tổ chức công việc ra sao?
+- Why is the upcoming Sprint valuable?
+- What meaningful Sprint Goal do we want to achieve?
+- Which backlog items contribute to the goal, and which introduce dependencies?
+- What technical or quality risks could cause the goal to fail?
+- How much can Developers forecast, and how will they organize the work?
 
-Một danh sách việc đầy kín năng lực nhưng không có Sprint Goal có thể tạo nhiều đầu ra rời rạc và ít khả năng điều chỉnh khi thực tế thay đổi.
+A capacity-packed task list without a Sprint Goal yields disconnected outputs and poor adaptability when reality shifts.
 
-### 7.2. Trong Daily Scrum
+### 7.2. In the Daily Scrum
 
-Daily Scrum phục vụ Developers kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog khi cần. Nó không bắt buộc ba câu hỏi cố định hay là buổi báo cáo cá nhân cho quản lý.
+The Daily Scrum helps Developers inspect progress toward the Sprint Goal and adapt the Sprint Backlog as needed. It does not mandate three fixed questions, nor is it an individual status report to a manager.
 
-Ví dụ, nhóm có Sprint Goal: “Học viên mới có thể xác minh email và truy cập khóa học”. Khi phát hiện email gửi chậm, câu hỏi hữu ích là: “Điều đó ảnh hưởng mục tiêu thế nào? Ai hỗ trợ kiểm tra, chúng ta đổi kế hoạch hôm nay ra sao?”.
+For example, the team's Sprint Goal is: "New learners can verify email and access courses." When discovering emails are delayed, a useful question is: "How does this affect our goal? Who can help investigate, and how do we adapt today's plan?"
 
-Một câu hỏi yếu hơn là: “Hôm qua mỗi người đã hoàn thành mấy task?”. Thông tin task có thể hữu ích, nhưng chỉ khi giúp nhóm quyết định hành động tiếp theo.
+A weaker question is: "How many tasks did each person finish yesterday?" Task status can help, but only when it guides the team's next action.
 
-### 7.3. Trong Sprint Review
+### 7.3. In the Sprint Review
 
-Sprint Review không chỉ trình diễn những gì đã làm. Scrum Team và stakeholders cùng kiểm tra kết quả Sprint, bối cảnh sản phẩm và tiến triển tới Product Goal. Nhóm có thể mang đến:
+Sprint Review is more than demoing completed items. The Scrum Team and stakeholders inspect Sprint outcomes, product context, and progress toward the Product Goal. The team can bring:
 
-- Increment thực sự đạt DoD và có thể kiểm tra.
-- Phần nào của mục tiêu đã được hỗ trợ bởi phần mềm mới.
-- Dữ liệu phản hồi và điều chưa thể kết luận.
-- Rủi ro, cơ hội và thay đổi trong môi trường sử dụng.
-- Đề xuất điều chỉnh Product Backlog hoặc phương án kiểm chứng tiếp theo.
+- An Increment genuinely meeting DoD and ready for inspection.
+- Which parts of the goal are now supported by new software.
+- Feedback data and what cannot yet be concluded.
+- Risks, opportunities, and changes in the usage environment.
+- Proposed Product Backlog adjustments or next validation steps.
 
-Không phải Sprint nào cũng đủ thời gian cho một outcome dài hạn xuất hiện. Điều cần thiết là **trình bày bằng chứng đúng mức** thay vì tuyên bố chắc chắn từ một lần demo.
+Not every Sprint is long enough for a long-term outcome to emerge. What matters is **presenting evidence accurately** instead of claiming certainty from a single demo.
 
-### 7.4. Trong Sprint Retrospective
+### 7.4. In the Sprint Retrospective
 
-Retrospective tập trung tăng chất lượng và hiệu quả. Một mục tiêu chung cho phép xem lại không chỉ “ai đã giao tiếp thiếu tốt” mà còn **cơ chế phối hợp nào làm dòng giá trị chậm**.
+Retrospective focuses on improving quality and effectiveness. A shared goal allows reviewing not only "who communicated poorly" but **which coordination mechanisms slow the value stream**.
 
-Ví dụ: hai Sprint liên tiếp luồng đăng ký bị kẹt ở kiểm thử tích hợp. Nhóm thử chính sách “hợp đồng API phải có ví dụ đầu vào/đầu ra được hai phía xác nhận trước khi triển khai”, có người theo dõi và kiểm tra số lần làm lại ở Sprint sau.
+Example: for two consecutive Sprints, registration stalled in integration testing. The team tests a policy: "API contracts must include input/output examples confirmed by both sides before implementation," assigns an owner, and checks rework counts in the next Sprint.
 
-### 7.5. Trong hệ thống Kanban
+### 7.5. In a Kanban System
 
-Nhóm có thể dùng một buổi ngắn để nhìn bảng công việc và hỏi: “Việc nào gần hoàn tất nhưng bị chặn? Việc nào đã tồn tại quá lâu? Nếu mở việc mới, mục tiêu dịch vụ có đến người dùng nhanh hơn không?”.
+A team can use a brief sync around the board to ask: "Which nearly finished item is blocked? Which item has aged too long? If we start new work, will service goals reach users any faster?"
 
-Các quyết định ưu tiên giúp **hoàn tất công việc có giá trị** thay vì chỉ giữ mọi người luôn bận. Giới hạn WIP nên là chính sách được thử và điều chỉnh dựa trên dữ liệu, không phải con số áp cứng cho mọi loại công việc.
+Priority choices aim to **finish valuable work** rather than merely keeping everyone busy. WIP limits should be policies tested and tuned with data, not rigid numbers imposed across every work type.
 
-## 8. Xử lý phụ thuộc và xung đột ưu tiên
+## 8. Handling Dependencies and Priority Conflicts
 
-Mục tiêu chung không xóa bỏ phụ thuộc giữa hệ thống hoặc giữa các đội. Nó giúp các bên hiểu vì sao phụ thuộc cần được giải quyết và cái giá của việc chậm trễ.
+A shared goal does not eliminate dependencies between systems or teams. It helps parties see why dependencies matter and the real cost of delay.
 
-### 8.1. Bản đồ phụ thuộc theo luồng người dùng
+### 8.1. Mapping Dependencies Along User Flows
 
-Giả sử tính năng đăng ký cần các hệ thống:
+Suppose registration relies on multiple systems:
 
 ~~~mermaid
 flowchart LR
-    A["Người dùng đăng ký"] --> B["Dịch vụ tài khoản"]
-    B --> C["Dịch vụ gửi email"]
-    C --> D["Xác minh tài khoản"]
-    D --> E["Cấp quyền khóa học"]
-    E --> F["Người dùng bắt đầu học"]
+    A["User registers"] --> B["Account service"]
+    B --> C["Email service"]
+    C --> D["Account verification"]
+    D --> E["Grant course access"]
+    E --> F["User starts learning"]
 ~~~
 
-Nếu dịch vụ email đang tắc, luồng người dùng không hoàn tất dù frontend và backend mỗi bên đã “Done”. Bản đồ phụ thuộc giúp nhóm nêu rõ:
+If the email service stalls, the user flow fails even if frontend and backend both report "Done." A dependency map helps the team highlight:
 
-- Khả năng người dùng bị ảnh hưởng.
-- Người đang sở hữu phần việc hoặc dịch vụ liên quan.
-- Quyết định cần đưa ra và hạn cuối theo tác động thực tế.
-- Phương án khác nếu phụ thuộc không được giải quyết đúng dự báo.
-- Rủi ro về chất lượng khi chọn phương án thay thế.
+- Which user capability is affected.
+- Who owns the related work or service.
+- What decisions are needed and deadlines based on real impact.
+- Fallback options if the dependency slips past forecast.
+- Quality risks of taking an alternative path.
 
-### 8.2. Quy tắc xử lý bất đồng
+### 8.2. Rules for Resolving Disagreements
 
-Khi hai yêu cầu cạnh tranh, nhóm có thể dùng trình tự:
+When two requests compete, a team can follow this sequence:
 
-1. **Nhắc lại mục tiêu:** yêu cầu nào phục vụ đối tượng và vấn đề đang ưu tiên?
-2. **Đặt bằng chứng lên bàn:** tác động người dùng, dữ liệu lỗi, mức độ không chắc chắn, chi phí chậm trễ và phụ thuộc.
-3. **Làm rõ ràng buộc:** sự cố nghiêm trọng, nghĩa vụ pháp lý, chất lượng hoặc hợp đồng nào phải xử lý trước?
-4. **So sánh các lựa chọn:** làm ngay, hoãn, giảm phạm vi, thử một lát cắt, tách luồng khẩn cấp.
-5. **Xác định người có quyền quyết định:** tránh mọi người tranh luận vô hạn nhưng không ai có thẩm quyền kết luận.
-6. **Ghi lại lý do và thời điểm xem lại:** nếu giả định thay đổi, có thể điều chỉnh mà không tranh luận lại từ đầu.
+1. **Restate the goal:** which request serves our prioritized target users and problem?
+2. **Put evidence on the table:** user impact, defect data, uncertainty level, cost of delay, and dependencies.
+3. **Clarify constraints:** which severe incidents, legal obligations, quality rules, or contracts must come first?
+4. **Compare options:** build now, defer, reduce scope, test one slice, isolate an urgent stream.
+5. **Identify the decision owner:** avoid endless debate where no one holds authority to close.
+6. **Record rationale and revisit timing:** if assumptions shift, adapt without restarting the argument from scratch.
 
-Không cần sự đồng thuận tuyệt đối cho mọi quyết định. Cần một quyết định minh bạch, có người chịu trách nhiệm và có khả năng kiểm tra.
+Total consensus is not required for every decision. What is needed is a transparent decision with clear accountability and inspectability.
 
-### 8.3. Khi có nhiều mục tiêu xung đột
+### 8.3. When Multiple Goals Conflict
 
-Một sản phẩm vừa muốn tăng tỷ lệ đăng ký, vừa giảm lỗi bảo mật, vừa tiết kiệm chi phí. Các mục tiêu có thể cạnh tranh. Không nên giải quyết bằng khẩu hiệu “tất cả đều ưu tiên số một”.
+A product wants higher registration rates, fewer security flaws, and lower costs simultaneously. Goals can compete. Never resolve this with the slogan "everything is priority one."
 
-Hãy xác định **mục tiêu dẫn hướng** trong giai đoạn đang xét, các **guardrail bắt buộc** và điều gì có thể thương lượng. Khi xuất hiện rủi ro nghiêm trọng, thứ tự ưu tiên phải được đánh giá lại bởi đúng người có thẩm quyền. Mục tiêu chung là phương tiện ra quyết định trong bối cảnh thực, không phải lý do bỏ qua nghĩa vụ an toàn.
+Identify the **guiding goal** for the current period, **mandatory guardrails**, and what is negotiable. When severe risk surfaces, priorities must be reassessed by properly authorized roles. Shared goals are decision tools for real conditions, never an excuse to bypass safety obligations.
 
-## 9. Đo trách nhiệm đối với kết quả mà không tạo hành vi đối phó
+## 9. Measuring Outcome Accountability Without Gaming Behavior
 
-“Trách nhiệm với kết quả” dễ bị hiểu thành “thưởng hoặc phạt đội chỉ bằng một con số”. Điều đó khiến các thành viên cố tối ưu chỉ số bề mặt, che giấu dữ liệu xấu hoặc tránh nhận công việc rủi ro.
+"Outcome accountability" is easily misread as "reward or punish the team by a single number." That drives people to game surface metrics, hide bad news, or avoid risky work.
 
-### 9.1. Kết hợp ba lớp tín hiệu
+### 9.1. Combining Three Signal Layers
 
-| Lớp | Câu hỏi | Ví dụ đo | Quyết định hỗ trợ |
+| Layer | Question | Example Metrics | Decisions Supported |
 |---|---|---|---|
-| **Kết quả người dùng** | Người dùng có làm tốt hơn việc quan trọng không? | Tỷ lệ hoàn tất tác vụ, thời gian đạt giá trị đầu tiên, số lần cần hỗ trợ | Tiếp tục, thay đổi hoặc dừng giả thuyết sản phẩm |
-| **Năng lực giao hàng và dòng công việc** | Nhóm có đưa các Increment đạt chất lượng đến phản hồi đủ nhanh không? | Increment đạt DoD, cycle time, WIP, work item age, throughput | Tháo tắc nghẽn, giảm WIP, chia nhỏ công việc, tăng khả năng dự báo |
-| **Chất lượng, an toàn và tính bền vững** | Đội có đang tạo tác dụng phụ hoặc đẩy nợ sang tương lai không? | Sự cố, lỗi hồi quy, khả năng truy cập, thời gian khôi phục, phản hồi về tải công việc | Dừng phát hành, sửa rủi ro, đầu tư vào kỹ thuật hoặc cách phối hợp |
+| **User outcomes** | Can users perform important tasks better? | Task completion rate, time to first value, support contact rate | Continue, pivot, or stop a product hypothesis |
+| **Delivery & flow capability** | Does the team ship quality Increments to feedback fast enough? | Increments meeting DoD, cycle time, WIP, work item age, throughput | Clear bottlenecks, cut WIP, slice smaller, improve predictability |
+| **Quality, safety & sustainability** | Is the team creating side effects or pushing debt into the future? | Incidents, regression bugs, accessibility, recovery time, workload feedback | Halt releases, fix risks, invest in engineering or coordination |
 
-Đo lường không nên biến thành bảng xếp hạng cá nhân. Một kỹ sư không trực tiếp kiểm soát tỷ lệ chuyển đổi; số story point của hai đội không nhất thiết tương đương; cycle time phụ thuộc loại việc và điểm bắt đầu/kết thúc được định nghĩa.
+Measurement should not become an individual leaderboard. One engineer does not directly control conversion rate; story points across two teams are not inherently equivalent; cycle time depends on work type and defined start/end states.
 
-### 9.2. Tách mục tiêu kỳ vọng và kết quả quan sát
+### 9.2. Separating Target Aspirations from Observed Outcomes
 
-Giả sử đội đặt mục tiêu nâng tỷ lệ học viên kích hoạt tài khoản trong bảy ngày từ 40% lên 50%. Sau một bản phát hành, tỷ lệ quan sát là 46%.
+Suppose a team aims to raise seven-day account activation from 40% to 50%. After a release, observed rate is 46%.
 
-- **Mục tiêu:** 50% — mức đội mong muốn hướng tới trong giai đoạn này.
-- **Đầu ra:** Increment hướng dẫn xác minh đã được triển khai và đạt DoD.
-- **Kết quả quan sát:** 46% trong nhóm đo được.
-- **Câu hỏi tiếp theo:** Dữ liệu có đủ tin cậy và các nhóm người dùng có tương đương không? Có vấn đề nào chưa giải quyết? Cần làm gì tiếp?
+- **Target:** 50% — the level the team aimed toward in this cycle.
+- **Output:** Increment guiding email verification was deployed and met DoD.
+- **Observed outcome:** 46% in the measured cohort.
+- **Next questions:** Is data reliable and are user cohorts comparable? What issues remain unresolved? What next action is needed?
 
-Các con số trên chỉ là **ví dụ giả định**. Tăng từ 40% lên 46% là **6 điểm phần trăm**, nhưng chưa chứng minh tính năng mới gây ra toàn bộ mức tăng nếu môi trường sử dụng hoặc nhóm người dùng đồng thời thay đổi.
+These figures are **hypothetical examples**. Rising from 40% to 46% is **6 percentage points**, yet it does not prove the new feature caused the entire gain if usage conditions or user cohorts shifted simultaneously.
 
-Đội có thể chịu trách nhiệm cho việc đo đúng, công khai bất định và điều chỉnh quyết định, dù kết quả chưa đạt 50%.
+Teams can be accountable for measuring honestly, surfacing uncertainty, and adapting decisions, even if 50% was not yet reached.
 
-### 9.3. Trách nhiệm đối với quy trình ra quyết định
+### 9.3. Accountability for the Decision Process
 
-Khi outcome chưa đạt, một câu hỏi hữu ích hơn “ai phải chịu lỗi?” là:
+When an outcome misses, a better question than "who is to blame?" is:
 
-- Giả thuyết ban đầu là gì và dựa vào bằng chứng nào?
-- Đội có đủ quyền và dữ liệu để lựa chọn giải pháp không?
-- Phần mềm có thực sự đạt chuẩn chất lượng và được dùng đúng nhóm đối tượng không?
-- Có yếu tố nào ngoài dự kiến, như hành vi người dùng, mùa vụ hoặc hệ thống phụ thuộc?
-- Điều gì đã được phát hiện sớm, điều gì chỉ phát hiện muộn và vì sao?
-- Ai sẽ làm rõ lựa chọn tiếp theo và khi nào kiểm tra lại?
+- What was the initial hypothesis, and on what evidence did it rest?
+- Did the team have sufficient authority and data to choose solutions?
+- Did the software genuinely meet quality standards and reach the right audience?
+- Were unexpected factors present, such as user behavior, seasonality, or dependent systems?
+- What was spotted early, what was spotted only late, and why?
+- Who will clarify the next choice, and when will we check again?
 
-Đây là **trách nhiệm giải trình hướng học tập**. Nó vẫn có thể dẫn đến việc điều chỉnh vai trò, sửa quy trình hoặc đánh giá quyết định sai có thể phòng tránh; nhưng không đồng nhất mọi kết quả không đạt với sai phạm của một cá nhân.
+This is **learning-oriented accountability**. It can still result in adjusting roles, fixing processes, or reviewing preventable bad decisions; yet it does not equate every missed outcome with individual misconduct.
 
-### 9.4. Đừng dùng velocity như mục tiêu kết quả
+### 9.4. Do Not Use Velocity as an Outcome Target
 
-Velocity (nếu nhóm Scrum dùng story point) có thể hỗ trợ dự báo nội bộ theo cách ước lượng riêng của nhóm. Nó **không đo giá trị người dùng**, không phải bằng chứng chất lượng và không phù hợp để so sánh năng suất giữa những đội có cách chia việc khác nhau.
+Velocity (when Scrum teams use story points) can support internal forecasting based on a team's own estimation baseline. It **does not measure user value**, proves nothing about quality, and cannot compare productivity across teams with different slicing habits.
 
-Một nhóm hoàn thành ít story point hơn vì ưu tiên sửa lỗi bảo mật ngăn người dùng mất tài khoản vẫn có thể tạo giá trị rất cao. Hãy xem **mục tiêu chung, chất lượng Increment và kết quả người dùng** trước khi kết luận tiến triển.
+A team finishing fewer story points because it prioritized fixing a security flaw preventing account loss may still deliver immense value. Inspect **shared goals, Increment quality, and user outcomes** before judging progress.
 
-## 10. Tình huống xuyên suốt: khi mỗi bộ phận đều “hoàn thành”
+## 10. End-to-End Scenario: When Every Department Is "Done"
 
-> **Tình huống giả định phục vụ học tập.** Các tỷ lệ và thời gian dưới đây dùng để minh họa cách phối hợp và ra quyết định; không phải số liệu thực nghiệm hay tiêu chuẩn ngành.
+> **Hypothetical scenario for learning.** The percentages and durations below illustrate coordination and decision-making; they are not empirical data or industry benchmarks.
 
-Một nền tảng bán khóa học ghi nhận trong một giai đoạn có 1.000 người mới đăng ký; 400 người xác minh email và vào được trang khóa học trong bảy ngày, tương ứng **40%**. Bộ phận sản phẩm đề xuất bốn chức năng: màn hình chào mừng, hướng dẫn tương tác, email nhắc lại và chatbot trợ giúp.
+A course-selling platform records 1,000 new sign-ups in a period; 400 verify email and access their course page within seven days, or **40%**. Product proposes four features: welcome screen, interactive walkthrough, reminder emails, and support chatbot.
 
-### 10.1. Khi không có mục tiêu chung
+### 10.1. Without a Shared Goal
 
-Các bộ phận nhận KPI riêng:
+Departments receive separate KPIs:
 
-- Frontend: hoàn tất bốn màn hình.
-- Backend: giao đủ API.
-- QA: đóng các lỗi thuộc phạm vi kiểm thử đã nhận.
-- Product Owner: đạt 100% danh sách backlog được duyệt.
-- Vận hành: giữ tỷ lệ triển khai thành công.
+- Frontend: finish four screens.
+- Backend: deliver all APIs.
+- QA: close test tickets received.
+- Product Owner: complete 100% of approved backlog list.
+- Operations: maintain deployment success rate.
 
-Đến cuối giai đoạn, mọi KPI riêng đều “xanh”. Nhưng nhóm phát hiện email xác minh có thể đến trễ, gây hết hạn liên kết; học viên không hoàn thành đăng ký. Khi phản hồi xuất hiện, mỗi bộ phận chỉ ra rằng ticket của mình đã đóng đúng yêu cầu.
+At cycle end, every separate KPI is "green." Yet the team discovers verification emails can arrive late, expiring links; learners fail to complete registration. When feedback arrives, each department points out its tickets closed per spec.
 
-**Gốc vấn đề:** Đội chưa có một mục tiêu xuyên suốt luồng người dùng, chưa ai chủ động tập hợp dữ liệu kết quả, và các ranh giới trách nhiệm làm cho điểm chặn chung ít được ưu tiên.
+**Root problem:** The team lacked a goal spanning the user flow, no one actively aggregated outcome data, and functional boundaries left shared bottlenecks deprioritized.
 
-### 10.2. Cùng xây dựng mục tiêu
+### 10.2. Co-Creating the Goal
 
-Scrum Team cùng stakeholders làm rõ:
+The Scrum Team and stakeholders clarify:
 
-> **Mục tiêu sản phẩm cho giai đoạn cải thiện:** giúp học viên mới xác minh tài khoản và truy cập khóa học đã đăng ký thuận lợi hơn; hướng tới tăng tỷ lệ hoàn tất luồng trong bảy ngày từ mức quan sát 40% lên khoảng 50%, không làm giảm bảo mật và khả năng truy cập.
+> **Product improvement goal:** make it smoother for new learners to verify accounts and enter enrolled courses; aim to raise seven-day completion from the observed 40% toward ~50%, without reducing security or accessibility.
 
-Đội thống nhất:
+The team aligns:
 
-| Nội dung | Thỏa thuận minh họa |
+| Element | Illustrative Agreement |
 |---|---|
-| Đối tượng | Học viên mới có đăng ký hợp lệ |
-| Luồng quan trọng | Đăng ký → nhận email → xác minh → vào đúng khóa học |
-| Baseline | 400/1.000 = 40% trong cohort đủ thời gian quan sát |
-| Mục tiêu kết quả | Hướng tới khoảng 50% trong giai đoạn thử nghiệm |
-| Guardrail | Không lộ thông tin tài khoản; không tăng lỗi cấp quyền; khả năng truy cập không bị suy giảm |
-| Phạm vi linh hoạt | Có thể thay đổi thứ tự giải pháp, loại bỏ tính năng chưa cần thiết |
-| Quyền quyết định | Product Owner quản lý ưu tiên; Developers quyết định cách triển khai; chuyên gia bảo mật quyết định/cho ý kiến theo cơ chế thẩm quyền của tổ chức |
-| Mốc xem lại | Kiểm tra Increment và phản hồi trong Sprint Review; theo dõi cohort đủ bảy ngày khi có dữ liệu |
+| Target users | New learners with valid enrollments |
+| Critical flow | Register -> receive email -> verify -> enter right course |
+| Baseline | 400/1,000 = 40% in cohorts with full observation window |
+| Outcome target | Aim toward ~50% during experiment window |
+| Guardrails | Never leak account info; no spike in permission errors; no drop in accessibility |
+| Scope flexibility | Can reorder solutions and drop unneeded features |
+| Decision authority | Product Owner orders priorities; Developers decide implementation; security specialist advises/approves per organizational authority |
+| Review timing | Inspect Increment and feedback in Sprint Review; check full seven-day cohorts as data matures |
 
-Không phải ai cũng có quyền đổi Product Backlog một cách độc lập. Nhưng mọi người có thể chủ động cung cấp bằng chứng, phát hiện rủi ro và đề xuất điều chỉnh.
+Not everyone can independently alter the Product Backlog. Yet everyone can proactively contribute evidence, spot risks, and propose adjustments.
 
-### 10.3. Chọn một lát cắt để kiểm chứng
+### 10.3. Picking a Slice to Validate
 
-Qua quan sát, đội nhận thấy nhiều người bấm lại liên kết đã hết hạn mà không biết cách yêu cầu email mới. Thay vì bắt đầu cả chatbot và màn hình chào mừng, nhóm đưa một lát cắt nhỏ vào Sprint:
+Through observation, the team sees many users click expired links without knowing how to request a fresh email. Rather than starting both the chatbot and welcome screen, the team puts one small slice into the Sprint:
 
-**Sprint Goal minh họa:** “Người học có thể khôi phục quá trình xác minh tài khoản khi liên kết cũ hết hạn mà không cần liên hệ hỗ trợ”.
+**Illustrative Sprint Goal:** "Learners can recover account verification when an old link expires without contacting support."
 
-Developers chia việc theo luồng:
+Developers split work along the flow:
 
-1. Làm rõ trạng thái liên kết hết hạn.
-2. Cho phép yêu cầu liên kết mới với giới hạn bảo mật phù hợp.
-3. Gửi email, cập nhật trạng thái và tích hợp quyền truy cập.
-4. Kiểm thử trường hợp thành công, lỗi, liên kết đã dùng và yêu cầu lặp lại.
-5. Tạo Increment đạt DoD và có thể kiểm tra.
+1. Clarify expired-link status.
+2. Allow requesting a new link with proper security rate limits.
+3. Send email, update status, and integrate access rights.
+4. Test success, failure, reused-link, and repeat-request scenarios.
+5. Deliver an inspectable Increment meeting DoD.
 
-Khi dịch vụ gửi email chậm, người phụ trách giao diện chủ động hỗ trợ tái hiện lỗi và kiểm tra end-to-end, thay vì mở ngay màn hình mới không liên quan. Cách làm đó giúp nhóm hoàn tất **luồng có giá trị**, ngay cả khi có thành viên làm ít ticket mang tên chuyên môn của mình hơn dự kiến.
+When the email service lags, the frontend owner proactively helps reproduce the issue and test end-to-end instead of opening an unrelated screen. That approach helps finish **a valuable flow**, even if some members close fewer tickets tagged with their own specialty.
 
-### 10.4. Sử dụng dữ liệu để ra quyết định
+### 10.4. Using Data to Make Decisions
 
-Giả sử cohort đủ điều kiện ở giai đoạn sau có 1.100 học viên, trong đó 506 người hoàn tất luồng trong bảy ngày:
+Suppose a subsequent eligible cohort has 1,100 learners, with 506 completing the flow within seven days:
 
 \[
-\text{Tỷ lệ hoàn tất} = \frac{506}{1.100}\times 100\% = 46\%
+\text{Completion Rate} = \frac{506}{1,100}\times 100\% = 46\%
 \]
 
-So với baseline 40%, tỷ lệ **quan sát** tăng 6 điểm phần trăm. Đội **chưa đạt** mục tiêu minh họa 50%, nhưng có tín hiệu đáng quan tâm.
+Compared with the 40% baseline, the **observed** rate rose 6 percentage points. The team **did not yet hit** the illustrative 50% target, yet saw meaningful signal.
 
-Trong Sprint Review, Product Owner và stakeholders:
+In Sprint Review, the Product Owner and stakeholders:
 
-- Kiểm tra chất lượng và điều kiện phát hành của Increment đã hoàn tất.
-- Xem dữ liệu theo nhóm sử dụng điện thoại/máy tính và thời gian gửi email.
-- Kiểm tra có chiến dịch truyền thông hoặc thay đổi dữ liệu nào trùng giai đoạn hay không.
-- Nghe phản hồi của người dùng vẫn mắc ở bước xác minh.
-- Ưu tiên sửa thời gian gửi email và cách thông báo trạng thái trước khi xây chatbot.
+- Verify quality and release readiness of the finished Increment.
+- Slice data by mobile/desktop usage and email delivery latency.
+- Check whether marketing campaigns or data shifts coincided with the period.
+- Listen to feedback from users still stuck at verification.
+- Prioritize fixing email delivery speed and status messaging before building a chatbot.
 
-Không ai cần báo cáo “thất bại” chỉ vì outcome chưa đạt mục tiêu ngay lần đầu. Nhưng cả đội phải làm rõ **đã học được gì, lựa chọn nào thay đổi và ai sẽ thực hiện bước tiếp theo**.
+No one need report "failure" simply because an outcome missed its target on the first try. Yet the team must clarify **what was learned, which choices change, and who executes the next step**.
 
-### 10.5. So sánh hai cách quản trị
+### 10.5. Comparing Two Governance Approaches
 
-| Câu hỏi | Tối ưu theo bộ phận | Cùng sở hữu mục tiêu |
+| Question | Optimizing by Department | Shared Ownership of Goal |
 |---|---|---|
-| Thành công là gì? | Mỗi nhóm đóng hết ticket của mình | Người học hoàn tất luồng dễ hơn, phần mềm đạt chất lượng |
-| Khi email chậm | “Đó là việc của backend/nhà cung cấp.” | Xác định ảnh hưởng lên mục tiêu, cùng tháo chặn và điều chỉnh ưu tiên |
-| Khi phát hiện giả thuyết sai | Vẫn làm hết danh sách ban đầu | Xem lại giải pháp và Product Backlog |
-| Khi chỉ số chưa đạt | Tìm bộ phận gây chậm | Kiểm tra bằng chứng, quyền quyết định, giả định và hướng khắc phục |
-| Công việc kỹ thuật | Cố tối đa hóa ticket từng chuyên môn | Tạo Increment chạy được xuyên suốt với DoD đáng tin |
-| Vai trò lãnh đạo | Theo dõi số việc từng người hoàn thành | Làm rõ mục tiêu, giới hạn và giúp đội đủ điều kiện phối hợp |
+| What is success? | Each group closes its tickets | Learners complete flows more easily; quality software ships |
+| When email lags | "That's backend/vendor's problem." | Assess goal impact, unblock together, adjust priorities |
+| When hypothesis fails | Still finish original list | Revisit solution and Product Backlog |
+| When metrics miss | Hunt for the slow department | Examine evidence, decision rights, assumptions, and fixes |
+| Engineering work | Maximize tickets per specialty | Build reliable end-to-end Increments with trustworthy DoD |
+| Leadership role | Track tasks closed per individual | Clarify goals, limits, and equip the team to collaborate |
 
-## 11. Một buổi thống nhất mục tiêu chung có thể tổ chức như thế nào?
+## 11. How Can a Shared-Goal Alignment Session Be Structured?
 
-Đây là **kịch bản minh họa khoảng 75 phút** cho một nhóm phát triển sản phẩm. Có thể rút ngắn hoặc kéo dài theo phạm vi và mức độ bất định; không phải một sự kiện bắt buộc của Scrum.
+This is an **illustrative ~75-minute agenda** for a product development team. It can be shortened or extended based on scope and uncertainty; it is not a mandatory Scrum event.
 
-| Khoảng thời gian | Hoạt động | Sản phẩm của phần trao đổi |
+| Time Block | Activity | Output of Discussion |
 |---|---|---|
-| 0–10 phút | Nêu vấn đề người dùng, tác động và những bằng chứng đang có | Một vấn đề chung được hiểu |
-| 10–25 phút | Lắng nghe các góc nhìn: sản phẩm, phát triển, kiểm thử, vận hành, khách hàng | Giả định và trở ngại quan trọng |
-| 25–40 phút | Soạn phát biểu mục tiêu; xác định đối tượng và phạm vi | Một mục tiêu ngắn, dễ giải thích |
-| 40–50 phút | Chọn chỉ số kết quả, nguồn dữ liệu, baseline dự kiến và guardrail | Cách biết khi nào tiến triển hoặc gặp rủi ro |
-| 50–60 phút | Làm rõ quyền quyết định, phụ thuộc và lựa chọn cần tham vấn | Bản đồ trách nhiệm có thể hành động |
-| 60–70 phút | Chọn một lát cắt nhỏ hoặc thử nghiệm để kiểm chứng | Bước tiếp theo gắn với mục tiêu |
-| 70–75 phút | Nhắc lại quyết định và mốc xem lại | Người phụ trách, thời điểm và cách cập nhật |
+| 0–10 min | Present user problem, impact, and current evidence | Shared understanding of one problem |
+| 10–25 min | Hear perspectives: product, dev, test, ops, customer | Key assumptions and obstacles |
+| 25–40 min | Draft goal statement; define target users and scope | Short, explainable goal |
+| 40–50 min | Pick outcome signals, data sources, expected baseline, guardrails | How to tell progress or risk |
+| 50–60 min | Clarify decision rights, dependencies, consultation needs | Actionable accountability map |
+| 60–70 min | Select a small slice or experiment to verify | Next step tied to goal |
+| 70–75 min | Recap decisions and review checkpoint | Owners, timing, and update method |
 
-Trong buổi làm việc:
+During the session:
 
-- Bắt đầu bằng dữ liệu và tiếng nói người dùng, không bằng danh sách giải pháp yêu thích.
-- Mời người có chuyên môn hoặc góc nhìn khác nhau phát biểu trước khi người có quyền quyết định kết luận.
-- Ghi rõ đâu là giả định, đâu là ràng buộc bắt buộc và đâu là thông tin chưa có.
-- Tìm dấu hiệu hiểu khác nhau về từ “thành công”.
-- Tránh nhồi nhiều mục tiêu ngang hàng; nếu có xung đột, làm rõ ưu tiên và guardrail.
+- Start with data and user voices, not a wishlist of favorite solutions.
+- Invite diverse specialties and viewpoints to speak before decision owners conclude.
+- Mark clearly what is an assumption, what is a mandatory constraint, and what data is missing.
+- Watch for signs that people define "success" differently.
+- Avoid stuffing in multiple equal goals; if conflicts exist, clarify priority and guardrails.
 
-Sau buổi họp, mục tiêu cần xuất hiện ở nơi nhóm thực sự xem mỗi ngày: bảng công việc, Product Goal/Sprint Goal khi dùng Scrum, tài liệu sản phẩm hoặc báo cáo ngắn. Chỉ lưu mục tiêu trong biên bản cuộc họp không bảo đảm nó được sử dụng.
+After the meeting, the goal must live where the team looks daily: work board, Product Goal/Sprint Goal in Scrum, product docs, or brief reports. Leaving a goal buried in meeting minutes does not ensure its use.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-### Ngộ nhận 1: “Mục tiêu chung là hoàn thành toàn bộ backlog”
+### Misconception 1: "A shared goal means finishing the whole backlog"
 
-Backlog là tập các hạng mục có thể thay đổi theo điều nhóm học được. Hoàn thành hết một danh sách có thể không tạo ra kết quả người dùng nếu giả định ban đầu sai.
+A backlog is an evolving set of items responding to learning. Finishing an entire list can deliver zero user outcomes if initial assumptions were wrong.
 
-**Cách điều chỉnh:** Nêu rõ giá trị mục tiêu, cho phép Product Backlog được cập nhật có trách nhiệm khi xuất hiện thông tin mới.
+**Adjustment:** Clarify target value and allow responsible Product Backlog updates when new information emerges.
 
-### Ngộ nhận 2: “Chỉ cần OKR hoặc KPI là mọi người sẽ cùng hướng”
+### Misconception 2: "OKRs or KPIs alone align everyone"
 
-Một mục tiêu số được viết đẹp vẫn có thể không ai hiểu, không có quyền hành động hoặc khuyến khích tối ưu sai. OKR là công cụ có thể dùng trong tổ chức nhưng **không phải yêu cầu của Agile hay Scrum**.
+Well-written numeric targets can still be misunderstood, lack action authority, or incentivize wrong optimizations. OKRs are an optional organizational tool, **not a requirement of Agile or Scrum**.
 
-**Cách điều chỉnh:** Kiểm tra người dùng, ràng buộc, quyền quyết định và hành động phát sinh từ dữ liệu. Không coi việc điền đủ biểu mẫu là thành công.
+**Adjustment:** Check users, constraints, decision rights, and actions triggered by data. Do not treat filling out templates as success.
 
-### Ngộ nhận 3: “Chịu trách nhiệm kết quả nghĩa là bảo đảm KPI luôn đạt”
+### Misconception 3: "Outcome accountability means guaranteeing KPIs always hit"
 
-Outcome chịu ảnh hưởng của nhiều biến số. Một đội không thể hứa chắc hành vi của tất cả khách hàng nhưng có thể chịu trách nhiệm về chất lượng thực thi, bằng chứng, tốc độ học và việc điều chỉnh giải pháp.
+Outcomes depend on many variables. A team cannot guarantee all customer behaviors, yet can be accountable for execution quality, evidence, learning speed, and solution adaptation.
 
-**Cách điều chỉnh:** Phân biệt mục tiêu hướng tới với cam kết trong vùng kiểm soát; đánh giá quyết định dựa trên bằng chứng có sẵn tại thời điểm đưa ra.
+**Adjustment:** Distinguish aspirational outcomes from controllable commitments; evaluate decisions by evidence available when they were made.
 
-### Ngộ nhận 4: “Trách nhiệm chung thì không cần người sở hữu quyết định”
+### Misconception 4: "Shared accountability means no decision owner is needed"
 
-Nếu mọi người đều “có trách nhiệm”, nhưng không ai quyết ưu tiên hoặc giải quyết xung đột, công việc có thể đình trệ.
+If everyone is "responsible" yet no one sets priorities or resolves conflict, work stalls.
 
-**Cách điều chỉnh:** Nói rõ ai chịu trách nhiệm quyết định giá trị, ai quyết định kỹ thuật, ai cung cấp bằng chứng, ai xử lý việc vượt thẩm quyền.
+**Adjustment:** Specify who decides value, who decides technical approach, who supplies evidence, and who handles issues exceeding authority.
 
-### Ngộ nhận 5: “Tự quản lý nghĩa là không cần lãnh đạo”
+### Misconception 5: "Self-management means no leadership needed"
 
-Nhóm tự quản lý vẫn cần định hướng, nguồn lực, ranh giới và phối hợp với hệ thống tổ chức rộng hơn. Người lãnh đạo không phải giải quyết mọi ticket nhưng cần xử lý các trở ngại mà đội không thể tự tháo gỡ.
+Self-managing teams still need direction, resources, boundaries, and alignment with the wider organization. Leaders do not solve every ticket, yet must clear obstacles the team cannot remove itself.
 
-**Cách điều chỉnh:** Trao quyền cùng điều kiện thực hiện, hỗ trợ và trách nhiệm giải trình.
+**Adjustment:** Pair empowerment with execution conditions, support, and accountability.
 
-### Ngộ nhận 6: “Mọi người phải làm việc giống nhau để có mục tiêu chung”
+### Misconception 6: "Everyone must do identical work to share a goal"
 
-Chuyên môn khác nhau là nguồn sức mạnh. Trách nhiệm chung là **cùng sở hữu khả năng người dùng đạt mục tiêu**, không bắt buộc mọi người viết cùng loại code hoặc họp trong mọi quyết định.
+Distinct expertise is a strength. Shared accountability means **jointly owning users' ability to achieve the goal**, not forcing everyone to write the same code or join every meeting.
 
-**Cách điều chỉnh:** Phân chia phần việc theo năng lực nhưng thường xuyên kiểm tra luồng xuyên suốt.
+**Adjustment:** Split work by capability while regularly inspecting end-to-end flow.
 
-### Ngộ nhận 7: “Một khi đã thống nhất mục tiêu thì không được thay đổi”
+### Misconception 7: "Once a goal is agreed, it can never change"
 
-Agile coi trọng phản hồi và thích ứng, nhưng đổi mục tiêu liên tục không có lý do cũng làm mất sự tập trung. Cần phân biệt điều chỉnh phương án với thay đổi mục tiêu nền tảng.
+Agile values feedback and adaptation, yet constantly shifting goals without evidence destroys focus. Distinguish adapting the solution from changing foundational goals.
 
-**Cách điều chỉnh:** Có mốc và thẩm quyền xem lại, giải thích bằng chứng khiến mục tiêu cần sửa; giữ sự ổn định phù hợp để nhóm học từ một hướng đi.
+**Adjustment:** Set review checkpoints and authority to adjust, explaining evidence behind changes; maintain enough stability to learn from a direction.
 
-### Ngộ nhận 8: “Trách nhiệm với outcome là trách nhiệm của Product Owner”
+### Misconception 8: "Outcome accountability belongs solely to the Product Owner"
 
-Product Owner có trách nhiệm tối đa hóa giá trị và quản lý Product Backlog trong Scrum. Nhưng Developers, Scrum Master và những người liên quan đều góp phần tạo Increment có ích, thu thập phản hồi và tháo cản trở. Để đội phát triển chỉ quan tâm code là cách tách rời trách nhiệm giá trị khỏi năng lực thực thi.
+In Scrum, the Product Owner is accountable for maximizing value and managing the Product Backlog. Yet Developers, the Scrum Master, and stakeholders all help create useful Increments, gather feedback, and clear blockers. Letting devs care only about code divorces value responsibility from execution capability.
 
-**Cách điều chỉnh:** Giữ vai trò rõ ràng đồng thời duy trì sự hợp tác hướng tới Product Goal.
+**Adjustment:** Keep roles distinct while sustaining collaboration toward the Product Goal.
 
-### Ngộ nhận 9: “Mục tiêu tăng doanh thu luôn có ưu tiên cao hơn mọi thứ”
+### Misconception 9: "Revenue goals always outrank everything else"
 
-Doanh thu có thể là mục tiêu kinh doanh hợp lệ, nhưng giải pháp không được vi phạm an toàn, bảo mật, quyền riêng tư hoặc nghĩa vụ khác. Tối ưu ngắn hạn cũng có thể làm mất niềm tin dài hạn.
+Revenue can be a valid business goal, yet solutions must not violate safety, security, privacy, or other obligations. Short-term optimization can also erode long-term trust.
 
-**Cách điều chỉnh:** Đặt guardrail rõ và quản lý đánh đổi bởi đúng người có thẩm quyền.
+**Adjustment:** Set clear guardrails and let properly authorized roles manage trade-offs.
 
-### Ngộ nhận 10: “Mọi Sprint đều phải làm chỉ số outcome tăng”
+### Misconception 10: "Every Sprint must raise an outcome metric"
 
-Một số outcome có độ trễ dài hoặc chịu nhiễu; có Sprint tập trung vào an toàn, hạ tầng hay giảm rủi ro để tạo khả năng phát hành sau này.
+Some outcomes carry long lag or noise; some Sprints focus on safety, infrastructure, or risk reduction to enable future releases.
 
-**Cách điều chỉnh:** Theo dõi cả Increment đạt DoD, giả thuyết được kiểm chứng, năng lực dòng công việc, chất lượng và outcome khi đủ dữ liệu; tránh ép kết luận từ mẫu chưa trưởng thành.
+**Adjustment:** Track Increments meeting DoD, validated hypotheses, workflow capacity, quality, and outcomes once data matures; avoid forcing conclusions from immature samples.
 
-## 13. Kế hoạch cải tiến thử nghiệm trong bốn tuần
+## 13. Four-Week Trial Improvement Plan
 
-Nhóm đang có nhiều cuộc họp nhưng chưa gắn quyết định với kết quả có thể thử cách làm sau.
+Teams with many meetings that fail to link decisions to outcomes can try the following approach.
 
-| Tuần | Trọng tâm | Việc làm cụ thể | Bằng chứng cần có |
+| Week | Focus | Concrete Actions | Evidence Needed |
 |---|---|---|---|
-| **1 — Nhìn rõ thực tế** | Quan sát luồng người dùng và quyết định hiện tại | Chọn một luồng quan trọng, xem ba lần bàn giao hoặc thay đổi gần đây; ghi nơi phát sinh chờ đợi và lý do ưu tiên | Một vấn đề thật, baseline sơ bộ, điểm nghẽn trách nhiệm |
-| **2 — Thống nhất mục tiêu** | Cùng viết mục tiêu, guardrail và quyền quyết định | Tổ chức buổi ngắn với những vai trò liên quan; chọn một giả thuyết và một lát cắt kiểm chứng | Mục tiêu mà thành viên giải thích thống nhất, người quyết định và mốc xem lại |
-| **3 — Cùng hoàn tất** | Ưu tiên tạo Increment hoặc sửa dòng công việc | Chia công việc theo luồng, hỗ trợ chỗ bị chặn, dùng DoD và kiểm thử phù hợp | Một phần mềm chạy được hoặc một thử nghiệm dòng công việc có dữ liệu rõ |
-| **4 — Học và điều chỉnh** | Kiểm tra phản hồi và cách cộng tác | Xem người dùng, chỉ số, chất lượng, dự báo; chọn tiếp tục/đổi/dừng; phản tư về cơ chế phối hợp | Quyết định mới có bằng chứng, thay đổi backlog/chính sách và người chịu trách nhiệm |
+| **1 — See reality clearly** | Observe user flow and current decisions | Pick one critical flow; trace three recent handoffs or changes; note wait points and priority rationales | One real issue, rough baseline, accountability bottlenecks |
+| **2 — Align on goal** | Co-author goal, guardrails, decision rights | Hold a brief session with relevant roles; pick one hypothesis and one validation slice | Goal restated consistently by members, decision owners, review date |
+| **3 — Finish together** | Prioritize building Increment or fixing workflow | Split work along flow, unblock stalled spots, apply DoD and appropriate tests | One working build or one workflow experiment with clear data |
+| **4 — Learn & adapt** | Inspect feedback and collaboration | Review users, metrics, quality, forecasts; choose continue/pivot/stop; reflect on coordination | New evidence-backed decision, backlog/policy updates, named owners |
 
-Một cải tiến nhỏ được thực hiện và kiểm chứng có thể hữu ích hơn một đợt thay đổi toàn bộ cơ cấu không có phản hồi. Nếu phát hiện rào cản do quyền hạn hoặc phụ thuộc giữa nhiều đội, cần người lãnh đạo có khả năng giải quyết ở cấp phù hợp.
+One small executed and verified improvement beats an unvalidated org-wide restructuring. If authority gaps or multi-team dependencies surface, leaders able to act at the proper level must step in.
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài tập A — Từ KPI bộ phận sang mục tiêu chung
+### Exercise A — From Departmental KPIs to a Shared Goal
 
-Một nhóm có các chỉ tiêu:
+A team has these metrics:
 
-1. Frontend hoàn thành 12 màn hình.
-2. Backend hoàn thành 20 endpoint.
-3. QA đóng 50 ticket kiểm thử.
-4. Học viên vẫn không thể đăng ký và vào học theo luồng xuyên suốt.
+1. Frontend completes 12 screens.
+2. Backend completes 20 endpoints.
+3. QA closes 50 test tickets.
+4. Learners still cannot register and enter courses end to end.
 
-**Yêu cầu:** Viết lại một mục tiêu chung cho nhóm. Nêu hai kết quả người dùng có thể quan sát, hai guardrail và ba hành động phối hợp giúp nhóm tiến gần mục tiêu.
+**Prompt:** Rewrite one shared goal for the team. Name two observable user outcomes, two guardrails, and three collaborative actions moving the team toward the goal.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Mục tiêu có thể là “giúp học viên mới hoàn thành đăng ký và vào bài học đầu tiên thuận lợi trên thiết bị được hỗ trợ”. Kết quả: tỷ lệ người học tự hoàn tất luồng và thời gian từ đăng ký đến khi bắt đầu bài đầu. Guardrail: không tăng lỗi phân quyền, không suy giảm khả năng truy cập. Hành động phối hợp: tạo một lát cắt đầu-cuối trước khi mở thêm giao diện; kiểm thử tích hợp sớm; cùng hỗ trợ gỡ lỗi ở bước email hoặc thanh toán đang chặn luồng. Không cần dùng số màn hình hoặc endpoint như mục tiêu giá trị.
+A goal could be: "help new learners complete registration and enter their first lesson smoothly on supported devices." Outcomes: self-completion rate of the flow and time from registration to starting lesson one. Guardrails: no increase in permission errors, no loss of accessibility. Collaborative actions: build an end-to-end slice before adding more screens; run integration tests early; jointly debug email or payment steps blocking the flow. Screen or endpoint counts need not act as value targets.
 
 </details>
 
-### Bài tập B — Quyền quyết định khi có yêu cầu chen ngang
+### Exercise B — Decision Rights When Urgent Requests Interrupt
 
-Trong Sprint, một stakeholder đề nghị thêm báo cáo quản trị không liên quan trực tiếp Sprint Goal. Cùng lúc, Developers phát hiện lỗi xác minh email có thể khiến Sprint Goal không đạt. Stakeholder cho rằng báo cáo phải được làm ngay vì “lãnh đạo vừa yêu cầu”.
+Mid-Sprint, a stakeholder asks for an admin report unrelated to the Sprint Goal. Simultaneously, Developers find an email verification bug threatening the Sprint Goal. The stakeholder claims the report must happen immediately because "executives just asked for it."
 
-**Yêu cầu:** Ai cần tham gia quyết định? Nhóm nên kiểm tra những thông tin nào? Có những lựa chọn hợp lý nào?
+**Prompt:** Who must join the decision? What information should the team inspect? What reasonable options exist?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Developers đánh giá tiến triển Sprint Goal, phần việc và rủi ro chất lượng; Product Owner cùng Scrum Team xem giá trị và trao đổi ưu tiên với stakeholder. Nếu có nghĩa vụ hoặc rủi ro vượt thẩm quyền, tham vấn người có quyền quyết định. Các lựa chọn gồm hoãn báo cáo vào Product Backlog, giảm phạm vi không thiết yếu của Sprint để giữ Sprint Goal, hoặc xử lý yêu cầu khẩn thật sự thông qua cơ chế đã thống nhất. Không âm thầm hạ DoD hay bỏ Sprint Goal chỉ để đáp ứng yêu cầu mới nhất.
+Developers assess Sprint Goal progress, remaining work, and quality risks; the Product Owner and Scrum Team weigh value and negotiate priorities with the stakeholder. If obligations or risks exceed authority, consult the decision owner. Options include deferring the report to the Product Backlog, trimming non-essential Sprint scope to protect the Sprint Goal, or handling a truly critical request via agreed urgent-work policy. Never quietly lower DoD or abandon the Sprint Goal merely to satisfy the latest request.
 
 </details>
 
-### Bài tập C — Outcome chưa đạt thì đội phải làm gì?
+### Exercise C — What Should a Team Do When Outcomes Miss?
 
-Nhóm đặt mục tiêu tăng tỷ lệ kích hoạt tài khoản từ 40% lên 50%. Sau hai Sprint, Increment đã đạt DoD, dữ liệu đo đủ kỳ cho thấy tỷ lệ khoảng 43%. Người quản lý yêu cầu chỉ ra cá nhân chịu trách nhiệm vì không đạt 50%.
+A team targets raising account activation from 40% to 50%. After two Sprints, the Increment met DoD, and full-window data shows ~43%. A manager demands naming who is responsible for missing 50%.
 
-**Yêu cầu:** Phân biệt trách nhiệm giao hàng và trách nhiệm hướng kết quả. Nêu ít nhất bốn câu hỏi giúp đội chọn hành động tiếp theo mà vẫn giải trình rõ ràng.
+**Prompt:** Distinguish delivery accountability from outcome-oriented accountability. List at least four questions helping the team pick next steps while staying transparently accountable.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Đội có thể đã hoàn tất trách nhiệm tạo Increment đạt chất lượng, trong khi outcome chưa đạt kỳ vọng. Cần kiểm tra định nghĩa kích hoạt và chất lượng dữ liệu; tỉ lệ người dùng được tiếp xúc tính năng; các yếu tố cùng thay đổi; hành vi người dùng đang bị chặn; giả thuyết sản phẩm; chất lượng luồng đầu-cuối; và quyền điều chỉnh backlog của nhóm. Product Owner chịu trách nhiệm quản lý ưu tiên và giá trị trong Scrum; Developers chịu trách nhiệm chất lượng và cách tạo Increment; Scrum Master hỗ trợ hiệu quả Scrum. Không có cơ sở quy lỗi cá nhân chỉ từ một KPI tổng hợp.
+The team may have fulfilled accountability for building a quality Increment while the outcome missed expectations. Inspect activation definition and data quality; share of users exposed to the feature; concurrent changes; where user behavior stalls; product hypothesis; end-to-end flow quality; and the team's authority to adjust the backlog. In Scrum, the Product Owner is accountable for managing priorities and value; Developers are accountable for quality and Increment creation; the Scrum Master supports Scrum effectiveness. One aggregate KPI provides no basis for blaming an individual.
 
 </details>
 
-### Bài tập D — Thiết kế buổi thống nhất mục tiêu
+### Exercise D — Designing a Goal-Alignment Session
 
-Bạn tiếp nhận một nhóm có frontend, backend, QA, vận hành và Product Owner. Họ đều bận nhưng liên tục phải làm lại do hiểu khác nhau về từ “hoàn tất”.
+You inherit a team with frontend, backend, QA, ops, and a Product Owner. Everyone is busy yet continually redoes work due to differing definitions of "done."
 
-**Yêu cầu:** Soạn chương trình 45–60 phút nhằm tạo mục tiêu chung; nêu bốn đầu ra tối thiểu của buổi làm việc và một cách kiểm tra sau hai tuần.
+**Prompt:** Draft a 45–60 minute agenda to create a shared goal; list four minimum outputs and a way to verify impact after two weeks.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Có thể dành thời gian xem một luồng người dùng thực tế và các điểm bị chặn; thảo luận đối tượng/vấn đề; thống nhất mục tiêu có tín hiệu đo; làm rõ DoD và quyền quyết định; chọn lát cắt kiểm chứng. Bốn đầu ra: phát biểu mục tiêu, tiêu chí kiểm tra/guardrail, bản đồ phụ thuộc và người chịu trách nhiệm quyết định, mốc xem lại. Sau hai tuần, kiểm tra Increment hoặc thay đổi dòng công việc có làm giảm điểm chặn và cải thiện khả năng người dùng hoàn tất tác vụ không.
+Spend time walking through one real user flow and its stalls; discuss target users/problems; align on a goal with measurable signals; clarify DoD and decision rights; pick a validation slice. Four outputs: goal statement, verification criteria/guardrails, dependency map and decision owners, review checkpoint. After two weeks, check whether the Increment or workflow change reduced stalls and improved users' ability to complete tasks.
 
 </details>
 
-### Bài tập E — Phản biện một “mục tiêu chung” không có guardrail
+### Exercise E — Critiquing a "Shared Goal" Without Guardrails
 
-Một đội được giao mục tiêu “giảm thời gian hoàn tất thanh toán bằng mọi giá”. Một đề xuất là bỏ bước xác nhận thông tin cuối cùng. Khảo sát nhanh cho thấy một số người dùng thanh toán nhanh hơn, nhưng xuất hiện đơn đặt nhầm và yêu cầu hoàn tiền.
+A team receives the goal "cut checkout completion time at all costs." One proposal removes the final confirmation step. Quick tests show some users pay faster, yet mistaken orders and refund requests appear.
 
-**Yêu cầu:** Viết lại mục tiêu, bổ sung hai guardrail, nêu quyết định về thử nghiệm tiếp theo.
+**Prompt:** Rewrite the goal, add two guardrails, and state the next experiment decision.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answer</summary>
 
-Mục tiêu có thể là “giúp khách hoàn tất giao dịch mong muốn dễ hơn và nhanh hơn mà vẫn hiểu rõ số tiền, nội dung đơn và điều kiện thanh toán”. Guardrail: tỷ lệ đặt nhầm/hoàn tiền do lỗi trải nghiệm không tăng và không suy giảm các kiểm soát bảo mật. Đội nên xem dữ liệu phân nhóm và nguyên nhân thao tác nhầm; thử giải pháp xác nhận gọn, rõ đúng ngữ cảnh hoặc giảm các bước không quan trọng thay vì mặc định bỏ bước xác nhận. Với rủi ro cao, cần đánh giá bởi các vai trò có thẩm quyền phù hợp.
+A revised goal could be: "help shoppers complete intended purchases more easily and quickly while clearly understanding amounts, order details, and payment terms." Guardrails: mistaken-order/refund rates caused by UX errors do not rise, and security controls do not weaken. The team should inspect segmented data and causes of accidental clicks; test a concise, contextual confirmation or cut non-critical steps rather than blindly dropping confirmation. For high risks, properly authorized roles must review.
 
 </details>
 
-## 15. Bộ câu hỏi tự đánh giá nhóm
+## 15. Team Self-Assessment Questions
 
-Với mỗi câu, hãy đưa ra **một ví dụ có thật trong công việc gần đây**, thay vì trả lời đơn giản “có/không”.
+For each question, cite **one real example from recent work**, rather than answering simply "yes/no."
 
-1. Tất cả thành viên có thể diễn đạt mục tiêu hiện tại bằng ngôn ngữ của người dùng không?
-2. Mọi người có biết mục tiêu khác gì với danh sách ticket cần hoàn tất không?
-3. Nếu hai yêu cầu xung đột, nhóm có biết tiêu chí ưu tiên và ai có quyền quyết định không?
-4. Thành viên có thể nêu rủi ro đối với mục tiêu mà không cần đợi cuộc họp báo cáo cấp quản lý không?
-5. Khi một phần việc bị chặn, nhóm có cùng tập trung hoàn tất luồng giá trị hay mỗi người mở thêm việc riêng?
-6. Đội có Definition of Done đủ đáng tin để biết khả năng nào thực sự hoạt động không?
-7. Sprint Review hoặc nhịp xem lại sản phẩm có giúp thay đổi quyết định theo bằng chứng không?
-8. Dữ liệu về người dùng, dòng công việc và chất lượng có được đọc trong cùng một bối cảnh không?
-9. Các ràng buộc về bảo mật, khả năng truy cập, tuân thủ và vận hành đã rõ chưa?
-10. Khi một outcome không đạt, nhóm có tìm nguyên nhân và điều chỉnh giả thuyết thay vì giấu kết quả hay đổ lỗi ngay không?
-11. Người lãnh đạo có giúp tháo phụ thuộc và cung cấp quyền quyết định tương xứng trách nhiệm không?
-12. Nhóm có thể nêu một cải tiến cụ thể đã được thử, đo và giữ lại hoặc bỏ đi sau phản hồi không?
+1. Can every member state the current goal in user language?
+2. Does everyone know how a goal differs from a list of tickets to finish?
+3. When two requests conflict, does the team know prioritization criteria and who holds decision authority?
+4. Can members raise risks to the goal without waiting for management status meetings?
+5. When part of the work is blocked, does the team rally to finish the value flow or do people open separate tasks?
+6. Does the team have a trustworthy enough Definition of Done to know which capabilities truly work?
+7. Do Sprint Reviews or product check-ins drive evidence-based decision changes?
+8. Are user data, workflow data, and quality data read together in context?
+9. Are security, accessibility, compliance, and operational constraints clear?
+10. When an outcome misses, does the team look for causes and adjust hypotheses rather than hiding results or jumping to blame?
+11. Do leaders help remove dependencies and match decision authority to accountability?
+12. Can the team name one concrete improvement that was tried, measured, and kept or dropped after feedback?
 
-Nếu nhiều câu thiếu minh chứng, hãy chọn **một luồng người dùng** và **một quyết định lặp lại** để cải thiện trước. Tránh tổ chức thêm hàng loạt cuộc họp chỉ để chứng minh đang áp dụng Agile.
+If several items lack evidence, pick **one user flow** and **one recurring decision** to improve first. Avoid adding a string of meetings just to prove you are doing Agile.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **Mục tiêu chung giúp đội phối hợp và lựa chọn phương án.** Nó cần gắn với nhu cầu người dùng, kết quả mong muốn, bằng chứng và ràng buộc rõ ràng.
-- **Các thành viên không cần làm cùng một việc nhưng cần cùng quan tâm kết quả xuyên suốt.** Trách nhiệm chung đi cùng người chịu trách nhiệm cụ thể về quyết định, chuyên môn và chất lượng.
-- **Scrum phân biệt rõ các accountability.** Product Owner tối đa hóa giá trị và quản lý Product Backlog; Developers tạo Increment có thể sử dụng; Scrum Master nâng cao hiệu quả Scrum; Scrum Team cùng hướng tới Product Goal.
-- **Trách nhiệm đối với outcome là trách nhiệm học, quyết định và điều chỉnh dựa trên bằng chứng.** Kết quả người dùng không hoàn toàn nằm dưới quyền kiểm soát của một cá nhân.
-- **Lãnh đạo tạo điều kiện cho quyền tự chủ có trách nhiệm.** Mục tiêu, thông tin, quyền quyết định, nguồn lực, phản hồi và giới hạn an toàn phải đi cùng nhau.
-- **Scrum, Kanban và XP hỗ trợ những khía cạnh khác nhau của cùng hành trình:** tập trung mục tiêu và kiểm tra Increment, quản lý dòng công việc, duy trì năng lực kỹ thuật để học từ thay đổi sớm.
+- **Shared goals help teams coordinate and select options.** They should tie clearly to user needs, desired outcomes, evidence, and constraints.
+- **Members need not do identical work, yet must share care for end-to-end outcomes.** Shared accountability pairs with specific owners for decisions, expertise, and quality.
+- **Scrum clearly separates accountabilities.** The Product Owner maximizes value and manages the Product Backlog; Developers build usable Increments; the Scrum Master improves Scrum effectiveness; the Scrum Team aligns on the Product Goal.
+- **Outcome accountability means accountability for learning, deciding, and adapting on evidence.** User outcomes do not sit entirely under one individual's control.
+- **Leaders create conditions for responsible autonomy.** Goals, information, decision rights, resources, feedback, and safety limits must travel together.
+- **Scrum, Kanban, and XP support distinct facets of the same journey:** focusing on goals and inspecting Increments, managing workflow, and sustaining technical capability to learn from early change.
 
-Khi nhóm đang tranh luận nên làm gì tiếp, hãy trở lại ba câu hỏi: **“Chúng ta cùng muốn người dùng đạt điều gì? Ai có trách nhiệm và quyền đưa ra quyết định này? Bằng chứng nào sẽ khiến chúng ta giữ hoặc đổi hướng?”** Một nhóm trả lời được cả ba bằng những ví dụ thực tế đã có nền tảng để cộng tác hiệu quả và cùng chịu trách nhiệm về kết quả.
+When a team debates what to do next, return to three questions: **"What do we jointly want users to achieve? Who has accountability and authority for this decision? What evidence will lead us to stay the course or pivot?"** A team able to answer all three with real examples holds the foundation for effective collaboration and shared accountability for outcomes.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): các giá trị cộng tác, phản hồi thay đổi, phần mềm hoạt động được.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): cộng tác thường xuyên, nhóm tự tổ chức, nhịp phát triển bền vững và cải tiến liên tục.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Definition of Done, các accountability và các sự kiện Scrum.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): cách nhìn luồng giá trị, quản lý WIP và các chỉ số dòng công việc.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): values of collaboration, responding to change, and working software.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): frequent collaboration, self-organizing teams, sustainable pace, and continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Definition of Done, accountabilities, and Scrum events.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): value-stream view, managing WIP, and workflow metrics.

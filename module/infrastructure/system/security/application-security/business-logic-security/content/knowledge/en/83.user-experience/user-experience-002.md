@@ -1,236 +1,236 @@
-# Clear rule explanation — Giải thích rõ quy tắc nghiệp vụ
+# Clear rule explanation
 
-## 1. Vì sao giải thích quy tắc là một phần của bảo mật?
+## 1. Why is rule explanation part of security?
 
-Một hệ thống có thể kiểm tra quyền và trạng thái chính xác nhưng vẫn khiến người dùng liên tục thực hiện sai thao tác nếu giao diện chỉ báo “Không hợp lệ” hoặc “Có lỗi xảy ra”.
+A system can check permissions and state accurately yet still cause users to repeatedly perform invalid actions if the interface only reports "Invalid" or "An error occurred".
 
-Người dùng không biết mình thiếu quyền, đang thao tác nhầm tenant, dùng dữ liệu cũ hay chỉ cần chờ một yêu cầu đang xử lý. Họ có thể bấm nhiều lần, gửi lại bằng một lệnh mới, nhờ người khác cho mượn tài khoản hoặc tìm một đường thao tác khác không đúng quy trình.
+Users do not know whether they lack permission, are operating in the wrong tenant, are using stale data, or simply need to wait for an in-progress request. They might click multiple times, resubmit with a new command, ask someone else to lend them an account, or look for an alternative path outside the proper workflow.
 
-**Clear rule explanation** là việc giải thích quy tắc nghiệp vụ bằng ngôn ngữ phù hợp với người thực hiện, đúng với ngữ cảnh hiện tại và chỉ ra bước tiếp theo được phép.
+**Clear rule explanation** is explaining business rules in language appropriate for the actor, accurate to the current context, and indicating the permitted next steps.
 
-Trong bảo mật logic nghiệp vụ, giải thích tốt giúp:
+In business logic security, good explanations help:
 
-- Người dùng hiểu điều kiện trước khi đưa ra quyết định.
-- Giảm lỗi vô ý khi sửa giá, phê duyệt hoặc gửi lệnh có tác động.
-- Hướng người dùng đến luồng hợp lệ thay vì tìm cách vượt kiểm soát.
-- Phân biệt từ chối nghiệp vụ với lỗi hệ thống và kết quả chưa xác định.
-- Giữ nhất quán giữa điều giao diện nói và điều máy chủ thực thi.
+- Users understand conditions before making a decision.
+- Reduce accidental errors when modifying prices, approving, or submitting impactful commands.
+- Guide users toward valid flows instead of looking for ways to bypass controls.
+- Distinguish business rejections from system errors and undetermined outcomes.
+- Maintain consistency between what the interface states and what the server enforces.
 
-Giải thích trên giao diện không thay thế business invariants, quyền theo đối tượng, transaction hoặc idempotency. Nút bị vô hiệu hóa và thông báo rõ ràng vẫn phải đi cùng việc máy chủ từ chối request không hợp lệ, kể cả request được gửi trực tiếp ngoài giao diện.
+Explanations in the interface do not replace business invariants, object-level authorization, transactions, or idempotency. Disabled buttons and clear messages must still be accompanied by the server rejecting invalid requests, including requests sent directly outside the interface.
 
-## 2. Tình huống xuyên suốt: giải thích quyền phê duyệt hoàn tiền
+## 2. Walkthrough scenario: explaining refund approval permissions
 
-Giả sử ứng dụng có quy trình:
-
-~~~text
-Tạo yêu cầu hoàn tiền
-    -> Chờ phê duyệt
-    -> Đã phê duyệt
-    -> Xử lý thanh toán
-    -> Hoàn tất
-~~~
-
-Các quy tắc của ví dụ:
-
-1. Chỉ hoàn tiền đang chờ phê duyệt mới được duyệt.
-2. Người thực hiện phải có quyền trong đúng tenant và trên đúng đối tượng.
-3. Người tạo không được tự phê duyệt yêu cầu của mình.
-4. Số tiền phải nằm trong phạm vi thẩm quyền áp dụng.
-5. Nếu dữ liệu ảnh hưởng quyết định đã thay đổi, người phê duyệt phải xem xét lại.
-6. Gửi lại cùng một lệnh không được tạo thêm tác động ngoài quy định.
-
-Người dùng u-17 tạo hoàn tiền R-420 rồi mở màn hình duyệt.
-
-Thông báo quá ngắn:
+Suppose the application has the following workflow:
 
 ~~~text
-Bạn không thể thực hiện thao tác này.
+Create refund request
+    -> Pending approval
+    -> Approved
+    -> Payment processing
+    -> Completed
 ~~~
 
-Thông báo rõ hơn khi người đó có quyền xem quy tắc và yêu cầu:
+Rules of the example:
+
+1. Only refunds pending approval can be approved.
+2. The actor must have permission in the right tenant and on the right object.
+3. The creator must not self-approve their own request.
+4. The amount must fall within the applicable authority limit.
+5. If data affecting the decision has changed, the approver must review it again.
+6. Resubmitting the same command must not create additional effects outside the rules.
+
+User `u-17` creates refund `R-420` and then opens the approval screen.
+
+A message that is too brief:
 
 ~~~text
-Bạn là người tạo yêu cầu này nên không thể tự phê duyệt.
-
-Cần một người phê duyệt độc lập có thẩm quyền phù hợp.
-Bạn có thể gửi yêu cầu phân công người phê duyệt.
+You cannot perform this action.
 ~~~
 
-Bước “gửi yêu cầu phân công” chỉ được hiển thị nếu hệ thống thật sự có luồng đó và người dùng được phép sử dụng.
+A clearer message when that person has permission to view the rules and the request:
 
-Không hướng dẫn “đăng nhập bằng tài khoản khác” hoặc “nhờ người khác cho mượn quyền”. Quy tắc tách biệt nhiệm vụ liên quan đến người thao tác thực tế, không chỉ hai chuỗi user ID khác nhau.
+~~~text
+You are the creator of this request, so you cannot self-approve it.
 
-## 3. Năm thành phần của một lời giải thích có ích
+An independent approver with appropriate authority is required.
+You can submit a request to assign an approver.
+~~~
 
-Một lời giải thích thường cần trả lời năm câu hỏi.
+The "submit a request to assign an approver" step must only be shown if the system actually has that flow and the user is permitted to use it.
 
-| Thành phần | Câu hỏi của người dùng | Ví dụ |
+Do not instruct users to "log in with another account" or "ask someone else to lend permissions." Separation-of-duties rules apply to the actual human operator, not just two different user ID strings.
+
+## 3. Five components of a useful explanation
+
+An explanation typically needs to answer five questions.
+
+| Component | User's question | Example |
 |---|---|---|
-| Phạm vi | Quy tắc áp dụng cho thao tác và đối tượng nào? | Việc phê duyệt yêu cầu hoàn tiền đang mở |
-| Điều kiện | Tôi cần đáp ứng điều gì? | Người phê duyệt phải khác người tạo và có thẩm quyền phù hợp |
-| Kết quả hiện tại | Hệ thống đang cho phép, từ chối hay chưa xác định? | Chưa thể phê duyệt trong ngữ cảnh hiện tại |
-| Lý do được phép công khai | Điều kiện nào chưa đáp ứng? | Bạn là người tạo yêu cầu |
-| Bước tiếp theo | Tôi có thể làm gì đúng quy trình? | Gửi yêu cầu phân công người phê duyệt độc lập |
+| Scope | Which operation and object does the rule apply to? | Approving an open refund request |
+| Condition | What do I need to satisfy? | The approver must differ from the creator and have appropriate authority |
+| Current result | Is the system allowing, denying, or unable to determine? | Cannot approve in the current context |
+| Disclosable reason | Which condition is not met? | You are the creator of the request |
+| Next step | What can I do within the proper workflow? | Submit a request to assign an independent approver |
 
-Không phải lúc nào cũng được công khai toàn bộ lý do nội bộ. Nhưng ngay cả thông báo giới hạn chi tiết cũng nên nói đúng trạng thái và chỉ ra cách xử lý hợp lệ.
+It is not always permissible to disclose all internal reasons. However, even a message with limited detail should accurately state the current state and point to a valid course of action.
 
-### 3.1. Nói rõ điều kiện thay vì chỉ nêu khẩu hiệu
+### 3.1. State conditions clearly instead of just slogans
 
-“Tuân thủ chính sách phê duyệt” khó giúp người dùng hành động. “Người tạo không được tự phê duyệt yêu cầu” mô tả được điều kiện cụ thể.
+"Comply with approval policy" hardly helps users act. "The creator cannot self-approve the request" describes a concrete condition.
 
-Nếu điều kiện có nhiều phần, có thể chia thành các mục ngắn:
-
-~~~text
-Để phê duyệt, cần:
-- Yêu cầu còn ở trạng thái chờ phê duyệt.
-- Bạn có quyền phê duyệt yêu cầu này.
-- Bạn không phải người tạo yêu cầu.
-- Số tiền nằm trong phạm vi thẩm quyền của bạn.
-~~~
-
-Danh sách này chỉ nên bao gồm các điều kiện phù hợp để công khai cho người xem. Nó không phải danh sách toàn bộ logic phát hiện gian lận bên trong hệ thống.
-
-### 3.2. Phân biệt quy tắc với kết quả đánh giá
-
-Quy tắc: “Người tạo không được tự phê duyệt”.
-
-Kết quả đánh giá: “Bạn là người tạo yêu cầu này, vì vậy không thể phê duyệt”.
-
-Thông báo chỉ chứa quy tắc chung có thể khiến người dùng không hiểu nó liên quan gì đến mình. Thông báo chỉ chứa kết quả mà không có điều kiện lại có thể trông tùy tiện.
-
-Khi được phép, kết hợp cả hai với lượng thông tin vừa đủ.
-
-### 3.3. Không đổ lỗi hoặc suy đoán ý định
-
-Một yêu cầu sửa giá có thể bị từ chối vì dữ liệu cũ, không nhất thiết do cố tình gian lận. Không dùng thông điệp “Bạn đang cố sửa giá trái phép” nếu hệ thống chỉ biết giá client khác giá hiện tại.
-
-Có thể nói:
+If a condition has multiple parts, it can be split into short items:
 
 ~~~text
-Giá hiện tại khác với giá bạn đã xem.
-Hãy tải lại đơn hàng và kiểm tra giá trước khi tiếp tục.
+To approve, the following are required:
+- The request is still in pending approval state.
+- You have permission to approve this request.
+- You are not the creator of the request.
+- The amount is within your authority limit.
 ~~~
 
-Thông điệp mô tả dữ kiện và hướng xử lý, không kết luận về ý định của người dùng.
+This list should only include conditions appropriate to disclose to the viewer. It is not a list of all internal fraud detection logic in the system.
 
-## 4. Giải thích ở đúng thời điểm trong hành trình
+### 3.2. Distinguish the rule from the evaluation result
 
-### 4.1. Trước khi nhập hoặc bắt đầu thao tác
+Rule: "The creator cannot self-approve."
 
-Những điều kiện người dùng có thể chuẩn bị nên xuất hiện sớm:
+Evaluation result: "You are the creator of this request, so you cannot approve it."
 
-- Ai có thể gửi hoặc phê duyệt.
-- Trường dữ liệu nào bắt buộc.
-- Giá trị nhập là số tiền, phần trăm hay số lượng.
-- Khi nào cần người phê duyệt độc lập.
-- Tác động nào sẽ xảy ra khi xác nhận.
+A message containing only a general rule may leave users unsure how it applies to them. A message containing only the result without the condition can appear arbitrary.
 
-Ví dụ, nếu yêu cầu thay đổi giá phải có lý do, hãy hiển thị điều đó cùng trường nhập. Không chờ đến cuối mới báo “thiếu lý do” sau khi người dùng đã hoàn thành toàn bộ quy trình.
+When permitted, combine both with an appropriate amount of information.
 
-### 4.2. Trong khi nhập
+### 3.3. Do not blame or speculate about intent
 
-Giải thích nên gần dữ liệu liên quan và dựa trên quy tắc thật.
+A price modification request may be rejected due to stale data, not necessarily intentional fraud. Do not use the message "You are attempting to modify the price unauthorized" if the system only knows the client price differs from the current price.
+
+It can say:
 
 ~~~text
-Số tiền hoàn
-Nhập bằng VND. Số tiền không được lớn hơn phần còn có thể hoàn của giao dịch.
+The current price differs from the price you viewed.
+Please reload the order and check the price before continuing.
 ~~~
 
-Nếu được phép hiển thị giá trị còn có thể hoàn, có thể bổ sung số hiện tại. Tuy nhiên, giá trị này là một snapshot; máy chủ vẫn phải kiểm tra lại khi thực thi.
+The message describes the facts and how to proceed, without drawing conclusions about the user's intent.
 
-Không dùng một bản tính ở trình duyệt làm nguồn quyết định cuối cùng cho số tiền, chiết khấu hoặc quyền.
+## 4. Explaining at the right time in the journey
 
-### 4.3. Trước khi xác nhận tác động
+### 4.1. Before entering data or starting an operation
 
-Tóm tắt những dữ kiện quyết định cần thiết:
+Conditions that users can prepare for should appear early:
+
+- Who can submit or approve.
+- Which data fields are required.
+- Whether the entered value is an amount, percentage, or quantity.
+- When an independent approver is required.
+- What impact will occur upon confirmation.
+
+For example, if a price change request requires a reason, display that alongside the input field. Do not wait until the end to report "missing reason" after the user has completed the entire workflow.
+
+### 4.2. During input
+
+Explanations should be close to the relevant data and based on real rules.
 
 ~~~text
-Phê duyệt hoàn tiền 750.000 VND cho yêu cầu R-420.
-
-Hãy kiểm tra số tiền và thông tin người nhận trước khi xác nhận.
-Sau khi phê duyệt, yêu cầu sẽ được chuyển sang bước xử lý thanh toán.
+Refund amount
+Enter in VND. The amount cannot exceed the remaining refundable portion of the transaction.
 ~~~
 
-Chỉ dùng câu cuối nếu quy trình thực tế có bước chuyển đó. Không hứa “tiền sẽ về ngay” khi hệ thống chỉ ghi nhận một quyết định phê duyệt.
+If displaying the remaining refundable value is permitted, the current figure may be included. However, this value is a snapshot; the server must still re-verify it at execution time.
 
-Nếu dữ liệu đã đổi từ lần xem trước, phải làm rõ sự thay đổi và yêu cầu xem xét lại theo mức độ nhạy cảm của hành động.
+Do not use a browser-side calculation as the final source of decision for amounts, discounts, or permissions.
 
-### 4.4. Khi bị từ chối
+### 4.3. Before confirming impact
 
-Thông báo cần phân biệt:
-
-- Quy tắc nghiệp vụ chưa được đáp ứng.
-- Người dùng không có quyền.
-- Trạng thái hoặc dữ liệu đã thay đổi.
-- Hệ thống chưa đánh giá được điều kiện.
-- Lệnh trước đang xử lý hoặc chưa biết kết quả.
-
-Không gom các tình huống này vào “Thử lại sau”. Có tình huống retry không thay đổi gì; có tình huống retry bằng lệnh mới tạo rủi ro xử lý trùng.
-
-### 4.5. Sau khi gửi
-
-Cần tách “đã gửi”, “đang xử lý” và “đã hoàn tất”.
+Summarize the necessary decision facts:
 
 ~~~text
-Đã tiếp nhận yêu cầu phê duyệt.
-Bạn có thể theo dõi trạng thái tại mục Yêu cầu của tôi.
+Approve refund of 750,000 VND for request R-420.
+
+Please verify the amount and recipient details before confirming.
+After approval, the request will move to the payment processing step.
 ~~~
 
-Thông điệp này khác với:
+Only use the last sentence if the actual workflow has that transition. Do not promise "funds will arrive immediately" when the system only records an approval decision.
+
+If data has changed since the previous view, clarify the change and require re-review according to the sensitivity of the action.
+
+### 4.4. When rejected
+
+Messages need to distinguish:
+
+- Business rule not satisfied.
+- User lacks permission.
+- State or data has changed.
+- System could not evaluate the condition.
+- Previous command is processing or outcome is unknown.
+
+Do not lump these scenarios into "Try again later." In some scenarios, retrying changes nothing; in others, retrying with a new command risks duplicate processing.
+
+### 4.5. After submission
+
+Separate "submitted," "processing," and "completed."
 
 ~~~text
-Yêu cầu đã được phê duyệt.
+Approval request received.
+You can track the status in My Requests.
 ~~~
 
-Mỗi câu phải có bằng chứng tương ứng từ hệ thống. Không suy ra thành công chỉ vì nút đã được bấm hoặc request đã rời trình duyệt.
+This message differs from:
 
-## 5. Máy chủ là nguồn quyết định; giao diện là nơi giải thích
+~~~text
+Request has been approved.
+~~~
 
-Một kiến trúc có thể tách thành:
+Every statement must have corresponding evidence from the system. Do not infer success simply because a button was clicked or the request left the browser.
+
+## 5. The server is the source of decisions; the interface is where they are explained
+
+An architecture can be separated into:
 
 ~~~mermaid
 flowchart TD
-    A["Danh tính, tenant và đối tượng đã xác minh"] --> B["Policy và business invariants ở máy chủ"]
-    B --> C["Kết quả đánh giá nội bộ"]
-    C --> D["Ánh xạ mức chi tiết theo quyền người xem"]
-    D --> E["Mã công khai, tham số an toàn, bước tiếp theo"]
-    E --> F["Giao diện trình bày lời giải thích"]
-    F --> G["Người dùng gửi lệnh"]
-    G --> H["Máy chủ kiểm tra lại và thực thi nhất quán"]
-    H --> I["Kết quả thực tế và hướng phục hồi"]
+    A["Verified identity, tenant, and object"] --> B["Server-side policy and business invariants"]
+    B --> C["Internal evaluation result"]
+    C --> D["Map detail level by viewer permission"]
+    D --> E["Public code, safe parameters, next step"]
+    E --> F["Interface presents explanation"]
+    F --> G["User submits command"]
+    G --> H["Server re-verifies and executes consistently"]
+    H --> I["Actual outcome and recovery guidance"]
 ~~~
 
-### 5.1. Tránh hai bộ quy tắc độc lập
+### 5.1. Avoid two independent rule sets
 
-Nếu frontend tự định nghĩa “người có role MANAGER luôn được duyệt”, trong khi backend còn kiểm tra tenant, hạn mức, đại diện và người tạo, thông báo của frontend sẽ sai trong nhiều trường hợp.
+If the frontend defines on its own that "a user with the MANAGER role can always approve," while the backend also checks tenant, limits, delegation, and creator, frontend messages will be wrong in many cases.
 
-Có thể dùng cùng nguồn định nghĩa hoặc cùng cơ chế policy để phục vụ giải thích và thực thi. Một số validation đơn giản có thể xuất hiện ở cả client và server để hỗ trợ nhập liệu, nhưng máy chủ vẫn phải là nơi thực thi có thẩm quyền.
+The same definition source or policy mechanism can be used for both explanation and execution. Simple validation may appear on both client and server to assist input, but the server must remain the authoritative enforcement point.
 
-Không sao chép một phần policy thành nhiều chuỗi điều kiện rải rác rồi mặc định chúng luôn đồng bộ.
+Do not copy parts of a policy into scattered conditional branches and assume they will always stay in sync.
 
-### 5.2. Kết quả xem trước không cấp quyền
+### 5.2. Preview results do not grant permission
 
-API có thể trả allowedActions hoặc thông tin khả dụng để giúp giao diện. Dữ liệu đó không phải credential hay quyền có hiệu lực vĩnh viễn.
+An API may return `allowedActions` or availability info to assist the interface. That data is not a credential or permanently valid permission.
 
-Giữa thời điểm xem trước và thực thi:
+Between preview and execution:
 
-- Quyền có thể bị thu hồi.
-- Đối tượng có thể đổi trạng thái.
-- Số tiền có thể thay đổi.
-- Tenant hoặc chế độ đại diện có thể đổi.
-- Một lệnh khác có thể đã hoàn tất.
+- Permissions may be revoked.
+- The object may change state.
+- The amount may change.
+- Tenant or delegation mode may change.
+- Another command may have already completed.
 
-Vì vậy, nút đang hiển thị “có thể duyệt” không có nghĩa request cuối chắc chắn được chấp nhận. Cần diễn đạt khả dụng theo dữ liệu hiện tại và xử lý thay đổi một cách rõ ràng.
+Therefore, a button showing "can approve" does not mean the final request will certainly be accepted. Availability should be phrased according to current data, and changes should be handled clearly.
 
-### 5.3. Kiểm tra khả dụng không được tạo tác động nghiệp vụ
+### 5.3. Availability checks must not create business side effects
 
-Một endpoint xem trước không nên tiêu thụ hạn mức, phê duyệt hoặc gửi lệnh thanh toán chỉ để trả lời “có thể hay không”.
+A preview endpoint must not consume quotas, approve, or send payment commands just to answer "whether it is possible."
 
-Nó cũng cần kiểm tra quyền theo đối tượng, giới hạn dữ liệu công khai và kiểm soát lượng truy vấn phù hợp. Nếu không, chức năng giải thích có thể trở thành công cụ dò sự tồn tại, quyền hoặc ngưỡng kiểm soát.
+It must also check object-level permissions, limit disclosed data, and enforce appropriate rate controls. Otherwise, the explanation feature can become a probing tool for existence, permissions, or control thresholds.
 
-## 6. Hợp đồng dữ liệu để lời giải thích nhất quán
+## 6. Data contract for consistent explanations
 
-Một response minh họa sau khi máy chủ đã xác minh quyền xem yêu cầu:
+An illustrative response after the server has verified permission to view the request:
 
 ~~~json
 {
@@ -247,22 +247,22 @@ Một response minh họa sau khi máy chủ đã xác minh quyền xem yêu c�
 }
 ~~~
 
-Đây là hợp đồng ứng dụng tự định nghĩa. Các trường phục vụ những mục đích khác nhau:
+This is an application-defined contract. The fields serve different purposes:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| action | Hành động cụ thể đang được giải thích |
-| eligibility | Trạng thái đánh giá, không phải kết quả commit |
-| reasonCode | Mã công khai ổn định để client và hệ thống hỗ trợ hiểu tình huống |
-| messageKey | Khóa chọn nội dung đã được biên soạn và bản địa hóa |
-| messageParameters | Dữ liệu được phép dùng trong thông điệp |
-| allowedNextActions | Những bước tiếp theo phù hợp được máy chủ xác định |
-| evaluatedAt | Thời điểm đánh giá để theo dõi độ mới |
-| resourceVersion | Liên kết với snapshot đối tượng đã đánh giá |
+| `action` | The specific action being explained |
+| `eligibility` | Evaluation state, not commit result |
+| `reasonCode` | Stable public code for clients and support systems to understand the situation |
+| `messageKey` | Key selecting authored and localized content |
+| `messageParameters` | Data permitted for use in the message |
+| `allowedNextActions` | Appropriate next steps determined by the server |
+| `evaluatedAt` | Evaluation timestamp to track freshness |
+| `resourceVersion` | Links to the evaluated object snapshot |
 
-### 6.1. Phân biệt ba trạng thái đánh giá
+### 6.1. Distinguish three evaluation states
 
-Một mô hình có thể dùng:
+A model can use:
 
 ~~~text
 ALLOWED
@@ -270,31 +270,31 @@ NOT_ALLOWED
 UNAVAILABLE
 ~~~
 
-UNAVAILABLE biểu đạt rằng hệ thống chưa đánh giá được điều kiện. Không biến lỗi truy cập policy thành thông điệp “Bạn không đủ điều kiện” nếu chưa có quyết định như vậy.
+`UNAVAILABLE` expresses that the system could not evaluate the condition. Do not turn a policy access error into "You are not eligible" when no such decision was made.
 
-Ngược lại, NOT_ALLOWED là kết quả từ chối đã được đánh giá. Client không nên trình bày nó như lỗi mạng rồi retry tự động.
+Conversely, `NOT_ALLOWED` is an evaluated denial result. The client should not present it as a network error and automatically retry.
 
-Kết quả thực thi sau khi gửi lệnh cần mô hình riêng, vì ALLOWED không đồng nghĩa đã commit.
+Execution outcomes after submitting a command require a separate model, because `ALLOWED` does not mean committed.
 
-### 6.2. Mã công khai khác lý do nội bộ
+### 6.2. Public codes differ from internal reasons
 
-Một reason nội bộ có thể chứa tên rule, dữ kiện nhạy cảm hoặc dấu hiệu phát hiện lạm dụng. Cần ánh xạ nó sang mã công khai theo quyền và mục đích sử dụng.
+An internal reason may contain rule names, sensitive facts, or abuse detection signals. It must be mapped to a public code based on permissions and intended use.
 
-Không gửi toàn bộ decision object của policy engine ra trình duyệt rồi trông cậy frontend ẩn bớt. Dữ liệu đã gửi vẫn có thể bị đọc qua công cụ mạng.
+Do not send the entire decision object from the policy engine to the browser and rely on the frontend to hide parts of it. Data already sent can still be read via network inspection tools.
 
-Các thông tin kỹ thuật như resourceVersion phục vụ xử lý nhất quán, không cần hiện thành thông báo “Lỗi version 8”. Giao diện nên nói “Yêu cầu đã thay đổi” và hướng người dùng xem lại dữ liệu.
+Technical details like `resourceVersion` serve consistent processing and do not need to appear as "Version 8 error." The interface should say "The request has changed" and guide the user to review the data.
 
-### 6.3. Bước tiếp theo cũng phải có quyền
+### 6.3. Next steps also require permission
 
-allowedNextActions không nên chỉ là một danh sách gợi ý chung. Nếu người dùng không được phân công người duyệt, đừng hiển thị nút thực hiện thao tác đó như thể chắc chắn hợp lệ.
+`allowedNextActions` should not just be a generic suggestion list. If the user is not permitted to assign an approver, do not display a button to perform that action as if it were certainly valid.
 
-Khi bấm bước tiếp theo, máy chủ vẫn kiểm tra lại quyền và trạng thái. Metadata hướng dẫn không phải quyền thực thi.
+When clicking the next step, the server still re-verifies permissions and state. Guidance metadata is not execution authority.
 
-Client nên ánh xạ action ID từ tập đã biết sang giao diện. Không thực thi một URL hoặc đoạn script tùy ý nằm trong thông điệp lỗi.
+The client should map action IDs from a known set to UI elements. Do not execute an arbitrary URL or script snippet embedded in an error message.
 
-## 7. Ví dụ ánh xạ giải thích ở tầng Java
+## 7. Java-layer explanation mapping example
 
-Mã dưới đây là minh họa cách phân loại nội dung công khai, không phải một thư viện hoặc triển khai hoàn chỉnh.
+The code below illustrates how to classify public content; it is not a library or complete implementation.
 
 ~~~java
 enum Eligibility {
@@ -318,15 +318,15 @@ record PublicRuleExplanation(
 ) {}
 ~~~
 
-Một hàm ánh xạ có thể được tổ chức như sau:
+A mapping function can be structured as follows:
 
 ~~~java
 PublicRuleExplanation explain(
         InternalDecision decision,
         VerifiedViewer viewer) {
 
-    // Hợp đồng: đối tượng đã được kiểm tra quyền xem.
-    // Không truyền decision chi tiết trái quyền vào hàm này.
+    // Contract: the object has already been checked for view permission.
+    // Do not pass unauthorized detailed decisions into this function.
 
     if (decision.evaluationUnavailable()) {
         return explanations.unavailable(
@@ -368,286 +368,286 @@ PublicRuleExplanation explain(
 }
 ~~~
 
-Các kiểu InternalDecision, VerifiedViewer và explanations là hợp đồng minh họa của ứng dụng.
+The types `InternalDecision`, `VerifiedViewer`, and `explanations` are illustrative application contracts.
 
-Những điểm cần giữ:
+Points to preserve:
 
-- Viewer đến từ ngữ cảnh đã xác minh, không từ role do client tự gửi.
-- Không cho client tự chọn reason để nhận một câu hướng dẫn có lợi.
-- Nhánh chung không trả chi tiết nội bộ ngoài quyền.
-- RETRY_ELIGIBILITY_CHECK là thử đánh giá lại điều kiện, không tự gửi lại lệnh có tác động.
-- Quyết định cuối cùng vẫn được kiểm tra khi thực thi.
-- Một thao tác chưa đánh giá được không bị mô tả sai thành vi phạm của người dùng.
+- `Viewer` comes from verified context, not from a client-supplied role.
+- Do not let the client choose `reason` to receive a favorable guidance message.
+- The fallback branch does not return internal details beyond permissions.
+- `RETRY_ELIGIBILITY_CHECK` retries condition evaluation, not resubmitting an impactful command.
+- Final decisions are still checked at execution time.
+- An unevaluated operation is not misrepresented as a user rule violation.
 
-Nếu người gọi không được xem đối tượng, xử lý theo hợp đồng tài nguyên và quyền trước khi dựng các giải thích chi tiết trong ví dụ. Không dùng thông điệp này để xác nhận đối tượng trái quyền có tồn tại.
+If the caller is not permitted to view the object, handle it according to the resource and permission contract before constructing detailed explanations as in the example. Do not use this message to confirm the existence of an unauthorized object.
 
-## 8. Giải thích chính xác phạm vi, số tiền và thời gian
+## 8. Explaining scope, amounts, and deadlines accurately
 
-### 8.1. Quyền phụ thuộc ngữ cảnh
+### 8.1. Context-dependent permissions
 
-“Bạn có quyền phê duyệt” có thể bị hiểu là có quyền ở mọi tenant và mọi mức tiền.
+"You have approval permission" could be misunderstood as having permission across all tenants and all amounts.
 
-Khi được phép công khai, có thể nói:
-
-~~~text
-Bạn có thể phê duyệt yêu cầu này trong đơn vị đang chọn,
-nếu dữ liệu và trạng thái không thay đổi trước khi xác nhận.
-~~~
-
-Cần giúp người dùng nhận biết đơn vị hoặc tài khoản đang thao tác. Với chế độ đại diện, phải phân biệt người đang thao tác và chủ thể được đại diện, không khiến nhân viên tưởng mình đang dùng quyền trực tiếp của khách hàng cho mọi hành động.
-
-Không hiển thị tên tenant hoặc thông tin khách hàng chỉ từ ID client cung cấp trước khi kiểm tra quyền.
-
-### 8.2. Hạn mức phải nói rõ cách áp dụng
-
-Một thông báo “Vượt hạn mức” có thể thiếu nhiều thông tin:
-
-- Hạn mức cho mỗi giao dịch hay tổng trong một khoảng thời gian?
-- Tính trên số tiền gốc, số tiền còn có thể hoàn hay tổng đã sử dụng?
-- Đơn vị tiền tệ nào?
-- Có bao gồm yêu cầu đang chờ không?
-- Người dùng được phép biết giá trị cụ thể đến mức nào?
-
-Nếu đây là hạn mức nghiệp vụ công khai cho người dùng đó, có thể giải thích đúng phạm vi. Nếu là ngưỡng phát hiện lạm dụng nhạy cảm, không công khai chi tiết giúp né kiểm soát.
-
-Không gợi ý chia nhỏ giao dịch để lách hạn mức. Nếu quy trình có bước xin phê duyệt ở cấp phù hợp, hướng đến bước đó.
-
-### 8.3. Hiển thị đơn vị và biên rõ ràng
-
-“Số tiền tối đa 750.000 VND” cần nhất quán với việc có chấp nhận đúng 750.000 hay chỉ chấp nhận nhỏ hơn.
-
-Quy tắc tính toán dùng đơn vị chuẩn ở máy chủ; giao diện định dạng theo ngôn ngữ người dùng. Với VND trong các ví dụ này, giá trị 750000 được hiển thị là 750.000 VND.
-
-Không lấy chuỗi đã định dạng có dấu phân cách để làm nguồn tính toán nghiệp vụ. Khi hỗ trợ nhiều tiền tệ, cần giữ rõ currency và quy ước đơn vị.
-
-### 8.4. Thời hạn cần tránh mơ hồ
-
-Nếu yêu cầu phải xử lý trước một thời điểm, nên ghi ngày giờ và múi giờ phù hợp với người sử dụng.
-
-“Còn 5 phút” có thể hỗ trợ trải nghiệm nhưng không thay thế thời điểm có thẩm quyền ở máy chủ. Đồng hồ trình duyệt sai không được kéo dài quyền hoặc làm lệnh hợp lệ sau hạn.
-
-Không hứa thao tác sẽ được chấp nhận chỉ vì countdown trên màn hình chưa về 0. Khi thời gian hết hoặc dữ liệu đến trễ, cần giải thích đúng điều kiện hiện tại và bước tiếp theo.
-
-## 9. Mức độ minh bạch phải đi cùng giới hạn tiết lộ
-
-### 9.1. Có thể giải thích cụ thể khi đó là quy tắc người dùng cần biết
-
-Ví dụ:
-
-- Người tạo không tự phê duyệt.
-- Lý do thay đổi giá là bắt buộc.
-- Yêu cầu đã hủy không thể được duyệt.
-- Dữ liệu đã thay đổi nên cần xem lại.
-
-Những giải thích này giúp người dùng làm đúng quy trình.
-
-### 9.2. Không công khai cơ chế kiểm soát nhạy cảm
-
-Một bộ kiểm soát có thể xét mẫu hành vi, quan hệ giữa tài khoản hoặc nhiều tín hiệu nội bộ. Giải thích đầy đủ từng ngưỡng có thể trở thành hướng dẫn né phát hiện.
-
-Trong trường hợp cần giới hạn, có thể dùng thông điệp trung thực:
+When disclosure is permitted, it can say:
 
 ~~~text
-Hiện chưa thể thực hiện thao tác này.
-Bạn có thể liên hệ bộ phận hỗ trợ qua luồng được cung cấp để kiểm tra.
+You can approve this request in the selected unit,
+if data and state do not change before confirmation.
 ~~~
 
-Chỉ nói “Yêu cầu đang được kiểm tra bổ sung” nếu hệ thống thật sự đã tiếp nhận và đưa yêu cầu vào quy trình đó. Không dùng một câu nghe dễ chịu nhưng mô tả sai trạng thái.
+Help users recognize which unit or account they are operating in. In delegation mode, distinguish the operator from the represented principal, without making staff think they are exercising the customer's direct permissions for every action.
 
-Không gắn nhãn người dùng là gian lận từ một tín hiệu chưa được xác minh.
+Do not display tenant names or customer details solely from a client-supplied ID before checking permissions.
 
-### 9.3. Không tiết lộ sự tồn tại ngoài quyền
+### 8.2. Limits must state how they apply
 
-Người gọi không có quyền xem một hoàn tiền không nên nhận:
+An "Exceeds limit" message can leave out crucial details:
+
+- Is the limit per transaction or cumulative over a time window?
+- Is it calculated on the original amount, remaining refundable amount, or total used?
+- Which currency?
+- Does it include pending requests?
+- To what extent is the user permitted to know the exact value?
+
+If this is a public business limit for that user, the exact scope can be explained. If it is a sensitive abuse detection threshold, do not disclose details that help evade controls.
+
+Do not suggest splitting transactions to bypass limits. If the workflow has an escalation step for approval at the appropriate level, direct them to that step.
+
+### 8.3. Display units and boundaries clearly
+
+"Maximum amount 750,000 VND" must be consistent with whether exactly 750,000 is accepted or only strictly less than that.
+
+Calculation rules use canonical units on the server; the interface formats according to the user's locale. For VND in these examples, the value `750000` is displayed as `750,000 VND`.
+
+Do not parse formatted strings with separators as the source for business calculations. When supporting multiple currencies, keep the currency and unit conventions explicit.
+
+### 8.4. Deadlines must avoid ambiguity
+
+If a request must be processed before a cutoff time, include the date, time, and timezone appropriate for the user.
+
+"5 minutes remaining" can aid experience but does not replace the authoritative timestamp on the server. An incorrect browser clock must not extend permissions or make a command valid past the deadline.
+
+Do not promise an operation will be accepted just because the on-screen countdown has not reached 0. When time expires or data arrives late, explain the current condition and next step accurately.
+
+## 9. Transparency must be paired with disclosure limits
+
+### 9.1. Specific explanations are appropriate when users need to know the rule
+
+Examples:
+
+- The creator cannot self-approve.
+- A reason for price change is required.
+- Cancelled requests cannot be approved.
+- Data has changed and requires review.
+
+These explanations help users follow the workflow properly.
+
+### 9.2. Do not disclose sensitive control mechanisms
+
+A control suite may evaluate behavioral patterns, relationships between accounts, or multiple internal signals. Fully explaining every threshold can turn into a guide for evading detection.
+
+When restriction is needed, an honest message can be used:
 
 ~~~text
-Yêu cầu này đã được quản lý của tenant khác phê duyệt.
+This action cannot be performed right now.
+You can contact support through the provided channel for a check.
 ~~~
 
-Cần dùng phản hồi theo hợp đồng che giấu hoặc giới hạn tài nguyên của hệ thống. Sự rõ ràng ở đây là giúp người dùng hiểu phạm vi truy cập và kênh hỗ trợ phù hợp, không phải cung cấp mọi dữ kiện của đối tượng.
+Only say "The request is under additional review" if the system has actually accepted and routed the request into that workflow. Do not use a pleasant-sounding sentence that misstates the state.
 
-### 9.4. Giải thích mở rộng theo quyền
+Do not label a user as fraudulent based on an unverified signal.
 
-Có thể có nhiều mức nội dung:
+### 9.3. Do not disclose existence beyond permissions
 
-- Người dùng cuối thấy điều kiện và bước tiếp theo cần thiết.
-- Người phê duyệt được phép thấy dữ kiện quyết định phù hợp.
-- Nhân viên hỗ trợ có quyền thấy mã tra cứu và lịch sử giới hạn.
-- Nhóm điều tra có thẩm quyền xem bằng chứng chi tiết hơn.
-
-Không lấy màn hình của nhóm điều tra làm mẫu thông báo cho mọi người. Đồng thời, việc người hỗ trợ biết mã tra cứu không tự cấp quyền xem mọi hồ sơ.
-
-## 10. Thiết kế giao diện để lời giải thích được tìm thấy
-
-### 10.1. Không chỉ vô hiệu hóa nút
-
-Một nút mờ không cho biết nguyên nhân. Người dùng có thể nghĩ ứng dụng bị lỗi hoặc chưa tải xong.
-
-Nên có lời giải thích nhìn thấy được gần thao tác hoặc trong phần tóm tắt điều kiện. Không đặt thông tin duy nhất trong tooltip chỉ xuất hiện khi hover; người dùng bàn phím hoặc thiết bị chạm có thể không truy cập được theo cách đó.
-
-Ví dụ:
+A caller without permission to view a refund should not receive:
 
 ~~~text
-[Phê duyệt] — hiện không khả dụng
-
-Bạn là người tạo yêu cầu nên cần người phê duyệt độc lập.
-[Gửi yêu cầu phân công]
+This request has already been approved by a manager of another tenant.
 ~~~
 
-Việc hiển thị hoặc vô hiệu hóa nút là hỗ trợ trải nghiệm. Máy chủ vẫn kiểm tra quyền nếu có request gửi trực tiếp.
+Use responses following the system's resource-hiding or restriction contract. Clarity here means helping the user understand access scope and appropriate support channels, not providing every fact about the object.
 
-### 10.2. Không chỉ dùng màu hoặc biểu tượng
+### 9.4. Explanations scaled by permission
 
-Màu đỏ hoặc biểu tượng khóa không đủ để diễn đạt một quy tắc. Cần văn bản nêu ý nghĩa.
+There can be multiple levels of detail:
 
-Khi nội dung thay đổi sau một hành động, giao diện nên giúp người dùng nhận ra thông báo và liên hệ nó với trường hoặc thao tác liên quan. Với biểu mẫu dài, có thể có tóm tắt lỗi và liên kết tới vị trí cần xem.
+- End users see necessary conditions and next steps.
+- Approvers are permitted to see relevant decision facts.
+- Support staff have permission to see lookup codes and limited history.
+- Investigation teams have authority to view more detailed evidence.
 
-Không làm mất dữ liệu nhập hợp lệ chỉ vì một điều kiện khác bị từ chối. Nhưng cũng không giữ lại nội dung nhạy cảm ngoài nhu cầu hoặc tự gửi lại dữ liệu cũ sau khi ngữ cảnh đổi.
+Do not use the investigation team's screen as the message template for everyone. Likewise, support staff knowing a lookup code does not automatically grant permission to view all records.
 
-### 10.3. Bản địa hóa giữ nguyên ý nghĩa
+## 10. Designing the interface so explanations can be found
 
-Code nghiệp vụ nên ổn định; thông điệp được biên soạn cho ngôn ngữ người dùng. Không yêu cầu client phân tích câu tiếng Việt để quyết định retry hay đổi bước.
+### 10.1. Do not only disable the button
 
-Cần chú ý:
+A greyed-out button does not explain why. Users may think the application is broken or has not finished loading.
 
-- Đơn vị tiền tệ và cách viết số.
-- Ngày giờ và múi giờ.
-- Các từ “đã”, “đang”, “chưa” phản ánh trạng thái khác nhau.
-- Thuật ngữ thống nhất như “người tạo”, “người phê duyệt”, “yêu cầu”.
-- Văn phong rõ ràng, tránh tên bảng, exception hoặc nội dung kỹ thuật không cần thiết.
+There should be a visible explanation near the action or in the condition summary. Do not place the only information inside a hover-only tooltip; keyboard users or touch device users may not be able to access it that way.
 
-### 10.4. Dữ liệu động cần được trình bày an toàn
-
-Tên người nhận, ghi chú hoặc tên đơn vị có thể chứa dữ liệu từ người dùng. Khi đưa vào thông điệp, phải xử lý hiển thị theo ngữ cảnh, không chèn như HTML tin cậy.
-
-Không dùng raw exception message làm nội dung giao diện. Ngoài nguy cơ lộ nội bộ, nó thường khó hiểu và không có bước tiếp theo hữu ích.
-
-## 11. Hướng dẫn phục hồi mà không bỏ qua quy tắc
-
-### 11.1. Dữ liệu thay đổi
-
-Thông điệp nên cho biết cần xem lại:
+Example:
 
 ~~~text
-Thông tin yêu cầu đã thay đổi kể từ lần bạn mở màn hình.
-Hãy tải lại và kiểm tra số tiền, người nhận trước khi xác nhận lại.
+[Approve] — currently unavailable
+
+You are the creator of this request, so an independent approver is required.
+[Request approver assignment]
 ~~~
 
-Client không tự lấy version mới rồi duyệt trong nền. Việc người dùng đã đồng ý với dữ liệu cũ không mặc nhiên áp dụng cho dữ liệu mới.
+Showing or disabling the button supports UX. The server still checks permissions if a request is sent directly.
 
-### 11.2. Lệnh đang xử lý
+### 10.2. Do not rely solely on color or icons
 
-Nếu đã có command được tiếp nhận bền vững:
+Red color or a lock icon is insufficient to convey a rule. Text stating the meaning is required.
+
+When content changes after an action, the interface should help users notice the message and associate it with the relevant field or action. For long forms, an error summary with links to the areas needing review can help.
+
+Do not discard valid user input solely because another condition was rejected. However, do not retain sensitive content longer than needed or automatically resubmit old data after the context changes.
+
+### 10.3. Localization preserves meaning
+
+Business codes should remain stable; messages are authored for the user's language. Do not require the client to parse English/Vietnamese text strings to decide whether to retry or change steps.
+
+Pay attention to:
+
+- Currency units and number formatting.
+- Dates, times, and timezones.
+- Words like "completed," "in progress," and "not yet" reflecting different states.
+- Consistent terminology such as "creator," "approver," and "request."
+- Clear phrasing, avoiding table names, exceptions, or unnecessary technical content.
+
+### 10.4. Dynamic data must be rendered safely
+
+Recipient names, notes, or unit names may contain user-supplied data. When inserting them into messages, sanitize/escape according to display context, never injecting them as trusted HTML.
+
+Do not use raw exception messages as interface content. Beyond the risk of leaking internals, they are usually hard to understand and lack useful next steps.
+
+## 11. Guiding recovery without bypassing rules
+
+### 11.1. Data changed
+
+The message should indicate that review is needed:
 
 ~~~text
-Yêu cầu này đang được xử lý.
-Hãy theo dõi kết quả tại đây thay vì tạo yêu cầu mới.
+The request information has changed since you opened this screen.
+Please reload and check the amount and recipient before confirming again.
 ~~~
 
-Có thể cung cấp đường theo dõi trong phạm vi quyền. Không tạo key mới chỉ để vượt tình trạng đang xử lý.
+The client must not silently fetch the new version and approve in the background. The user's agreement to old data does not automatically apply to new data.
 
-### 11.3. Chưa xác định kết quả
+### 11.2. Command in progress
 
-Sau timeout, hệ thống có thể chưa biết tác động cuối cùng:
+If a command has been durably accepted:
 
 ~~~text
-Chưa xác định được kết quả của lần gửi vừa rồi.
-Hãy kiểm tra trạng thái yêu cầu trước khi thực hiện lại.
+This request is currently being processed.
+Please track the outcome here instead of creating a new request.
 ~~~
 
-Không nói “Gửi thất bại, bấm lại” nếu chưa biết lệnh đã tạo tác động hay chưa. Idempotency và đường tra cứu phải hỗ trợ lời hướng dẫn này.
+A tracking path within permission scope can be provided. Do not generate a new key just to bypass the in-progress state.
 
-### 11.4. Thiếu thẩm quyền
+### 11.3. Outcome undetermined
 
-Nếu có luồng hợp lệ:
+After a timeout, the system may not yet know the final effect:
 
 ~~~text
-Yêu cầu này cần người phê duyệt có thẩm quyền phù hợp.
-Bạn có thể gửi yêu cầu phân công theo quy trình.
+The outcome of your previous submission could not be determined.
+Please check the request status before trying again.
 ~~~
 
-Không hướng dẫn đổi vai trò, mượn tài khoản hoặc chia nhỏ số tiền. Một bước tiếp theo rõ ràng phải giữ nguyên mục đích của invariant.
+Do not say "Submission failed, click again" when it is unknown whether the command created an effect. Idempotency and lookup paths must support this guidance.
 
-### 11.5. Hệ thống chưa kiểm tra được quy tắc
+### 11.4. Insufficient authority
 
-Nếu đánh giá khả dụng bị lỗi trước khi có lệnh:
+If a valid flow exists:
 
 ~~~text
-Hiện chưa kiểm tra được điều kiện phê duyệt.
-Bạn có thể thử kiểm tra lại sau.
+This request requires an approver with appropriate authority.
+You can submit an assignment request through the workflow.
 ~~~
 
-Đừng đổ lỗi cho người dùng hoặc khẳng định họ không đủ điều kiện. Cần tách hành động kiểm tra lại khỏi việc gửi một lệnh có tác động.
+Do not suggest switching roles, borrowing accounts, or splitting the amount. A clear next step must preserve the purpose of the invariant.
 
-## 12. So sánh cách viết thông điệp
+### 11.5. System unable to check rules
 
-| Cách viết thiếu rõ ràng | Cách viết phù hợp hơn khi dữ kiện và quyền cho phép |
+If eligibility evaluation fails before a command exists:
+
+~~~text
+Approval conditions could not be checked right now.
+You can try checking again later.
+~~~
+
+Do not blame the user or assert they are ineligible. Separate the re-check action from submitting an impactful command.
+
+## 12. Comparing message phrasing
+
+| Unclear phrasing | More suitable phrasing when facts and permissions allow |
 |---|---|
-| Không hợp lệ | Bạn là người tạo yêu cầu nên không thể tự phê duyệt |
-| Forbidden | Tài khoản hiện tại không được thực hiện thao tác này trong phạm vi đang chọn |
-| Vượt hạn mức | Số tiền vượt phạm vi phê duyệt của bạn; cần người có thẩm quyền phù hợp |
-| Có lỗi, thử lại | Thông tin đã thay đổi; hãy tải lại và xem xét trước khi gửi lệnh mới |
-| Thành công | Đã tiếp nhận yêu cầu; quá trình xử lý chưa hoàn tất |
-| Gửi thất bại | Chưa xác định kết quả; hãy kiểm tra trạng thái trước khi thực hiện lại |
-| Bạn đang sửa giá trái phép | Giá hiện tại khác với giá đã xem; hãy tải lại và kiểm tra |
-| Đổi tài khoản để duyệt | Cần người phê duyệt độc lập thực hiện theo quy trình |
-| Liên hệ admin | Liên hệ qua luồng hỗ trợ được cung cấp và sử dụng mã tra cứu nếu có |
+| Invalid | You are the creator of this request, so you cannot self-approve |
+| Forbidden | The current account is not permitted to perform this action in the selected scope |
+| Exceeds limit | The amount exceeds your approval scope; an approver with appropriate authority is required |
+| Error, try again | Information has changed; please reload and review before submitting a new command |
+| Success | Request received; processing is not yet complete |
+| Submission failed | Outcome undetermined; please check status before trying again |
+| You are modifying the price unauthorized | The current price differs from the viewed price; please reload and check |
+| Switch account to approve | An independent approver is required to perform this per workflow |
+| Contact admin | Contact via the provided support channel and use the lookup code if available |
 
-Cột bên phải không phải mẫu để áp dụng máy móc. “Đã tiếp nhận” chỉ đúng khi đã tiếp nhận; “thông tin đã thay đổi” chỉ đúng khi đã xác định điều đó. Lời giải thích phải bắt đầu từ kết quả thật, không chọn một câu dễ nghe rồi gán cho mọi lỗi.
+The right column is not a template to apply mechanically. "Received" is only accurate when received; "information has changed" is only accurate when that has been determined. Explanations must start from the actual outcome, not pick a pleasant sentence and assign it to every error.
 
-## 13. Kiểm thử tính đúng và mức dễ hiểu
+## 13. Testing accuracy and comprehensibility
 
-Các tình huống dưới đây dùng để thiết kế kiểm thử cho một triển khai thực tế; mã minh họa trong bài chưa phải triển khai đã được chạy.
+The scenarios below are for designing tests for an actual implementation; the illustrative code in this lesson has not been executed as an implementation.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Người tạo mở màn hình duyệt | Lý do độc lập được giải thích đúng, máy chủ vẫn chặn request trực tiếp |
-| Người ngoài tenant đổi ID | Không lộ sự tồn tại, trạng thái hoặc lý do chi tiết của đối tượng |
-| Quyền bị thu hồi sau khi xem trước | Giao diện xử lý từ chối cuối cùng, không tin allowedActions cũ |
-| Số tiền thay đổi trước xác nhận | Yêu cầu xem lại dữ liệu mới, không tự nâng version rồi duyệt |
-| Không truy cập được policy | Hiển thị chưa đánh giá được, không kết luận người dùng sai quy tắc |
-| Lệnh đã tiếp nhận nhưng còn chạy | Không trình bày là hoàn tất hoặc khuyến khích tạo lệnh mới |
-| Response mất sau commit | Hướng tra cứu và replay đúng lệnh, không tạo tác động thứ hai |
-| Cùng lệnh được gửi nhiều lần | Thông điệp không làm người dùng tưởng có nhiều lần phê duyệt |
-| Người đang thao tác qua đại diện | Hiển thị đúng ngữ cảnh, không đánh đồng quyền đại diện với mọi quyền |
-| Tên người nhận chứa nội dung đặc biệt | Nội dung động được hiển thị an toàn, không thành mã thực thi |
-| Người dùng chỉ dùng bàn phím hoặc thiết bị chạm | Tìm được lý do, không phụ thuộc duy nhất vào hover |
-| Giao diện thay đổi trạng thái động | Thông báo mới được nhận biết và liên hệ đúng thao tác |
-| Ngôn ngữ hoặc múi giờ thay đổi | Số tiền, thời hạn và ý nghĩa trạng thái vẫn nhất quán |
-| Không có quyền phân công hoặc hỗ trợ | Không hiển thị bước tiếp theo mà người dùng không thể dùng |
-| Lý do nội bộ chứa tín hiệu nhạy cảm | Chỉ trả mã và mức giải thích công khai phù hợp |
-| Client sửa reasonCode hoặc allowedActions | Không thay đổi quyết định thực thi ở máy chủ |
+| Creator opens approval screen | Independence reason is explained accurately; server still blocks direct request |
+| Out-of-tenant user swaps ID | Does not leak existence, state, or detailed reason of the object |
+| Permission revoked after preview | Interface handles final rejection; does not trust stale `allowedActions` |
+| Amount changes before confirmation | Requires reviewing new data; does not auto-bump version and approve |
+| Policy inaccessible | Shows unable to evaluate; does not conclude user violated rules |
+| Command accepted but still running | Does not present as completed or encourage creating a new command |
+| Response lost after commit | Guides lookup and replay of same command; does not create a second effect |
+| Same command submitted multiple times | Message does not make user think multiple approvals occurred |
+| User acting via delegation | Displays accurate context; does not equate delegated authority with all permissions |
+| Recipient name contains special content | Dynamic content is rendered safely, not as executable code |
+| User relies on keyboard or touch device | Reason can be found; does not rely solely on hover |
+| Interface changes state dynamically | New message is noticeable and associated with the right action |
+| Language or timezone changes | Amounts, deadlines, and state meanings remain consistent |
+| No permission to assign or contact support | Does not display next steps the user cannot use |
+| Internal reason contains sensitive signals | Returns only appropriate public code and explanation level |
+| Client tampers with `reasonCode` or `allowedActions` | Does not alter execution decision on the server |
 
-Ngoài kiểm thử chức năng, có thể kiểm tra khả năng hiểu bằng những câu hỏi cụ thể:
+Beyond functional testing, comprehensibility can be tested with concrete questions:
 
-- Người dùng có nói lại được vì sao thao tác chưa thể thực hiện không?
-- Họ có biết bước tiếp theo hợp lệ là gì không?
-- Họ có phân biệt yêu cầu đã tiếp nhận với đã hoàn tất không?
-- Họ có hiểu cần xem lại dữ liệu trước khi xác nhận lại không?
+- Can users state in their own words why the action could not be performed?
+- Do they know what the valid next step is?
+- Do they distinguish a received request from a completed one?
+- Do they understand they need to review data before re-confirming?
 
-Không chỉ hỏi “Thông báo có dễ hiểu không?”. Quan sát lựa chọn tiếp theo sẽ cho thấy thông điệp có thực sự dẫn đến hành vi đúng hay không.
+Do not just ask "Is the message easy to understand?" Observing the next action taken will reveal whether the message actually leads to the right behavior.
 
-### 13.1. Đo hiệu quả mà không nới lỏng kiểm soát
+### 13.1. Measuring effectiveness without relaxing controls
 
-Có thể theo dõi số lần lặp lại cùng lỗi, số yêu cầu hỗ trợ về một quy tắc hoặc mức hoàn thành bước hợp lệ sau thông báo.
+One can track repeated occurrences of the same error, support requests about a rule, or completion rates of valid steps after a message.
 
-Các chỉ số này cần có bối cảnh. Tỷ lệ từ chối giảm có thể do giải thích tốt hơn, nhưng cũng có thể do kiểm soát bị lỗi hoặc người dùng bỏ cuộc. Không tối ưu trải nghiệm bằng cách âm thầm bỏ invariant.
+These metrics require context. A drop in rejection rates might mean better explanations, or it might mean broken controls or users giving up. Do not optimize UX by silently dropping invariants.
 
-Metric nên dùng mã lý do và action có tập giá trị giới hạn. Không đưa user ID, request ID hoặc toàn bộ thông điệp có dữ liệu động vào nhãn metric.
+Metrics should use bounded reason codes and actions. Do not put user IDs, request IDs, or full messages with dynamic data into metric labels.
 
-## 14. Checklist thiết kế lời giải thích quy tắc
+## 14. Rule explanation design checklist
 
-Trước khi đưa lời giải thích vào luồng sửa giá, phê duyệt, chuyển tiền hoặc thay đổi quyền, hãy xác định:
+Before adding rule explanations to price modification, approval, fund transfer, or permission change flows, determine:
 
-1. Quy tắc nào đang áp dụng và người dùng có cần biết trước khi thao tác không?
-2. Kết quả là được phép, bị từ chối hay chưa đánh giá được?
-3. Thông điệp có nói đúng hành động, đối tượng, số tiền và ngữ cảnh hiện tại không?
-4. Mức chi tiết có phù hợp quyền xem và không tiết lộ cơ chế kiểm soát nhạy cảm không?
-5. Bước tiếp theo có thật, có quyền thực hiện và giữ nguyên mục đích của quy tắc không?
-6. Giải thích xem trước có được tách khỏi quyết định thực thi cuối cùng không?
-7. Các thay đổi về version, quyền, tenant và đại diện có được xử lý rõ ràng không?
-8. Người dùng có tìm được lý do mà không phụ thuộc duy nhất vào màu, biểu tượng hoặc tooltip không?
-9. Nội dung động, bản địa hóa và cách viết trạng thái có an toàn, nhất quán không?
-10. Kiểm thử có đối chiếu thông điệp với kết quả nghiệp vụ và hành vi phục hồi thực tế không?
+1. Which rule applies and do users need to know it before acting?
+2. Is the result allowed, denied, or unevaluated?
+3. Does the message accurately state the action, object, amount, and current context?
+4. Is the detail level appropriate for viewing permissions and free of sensitive control mechanism leaks?
+5. Are the next steps real, permitted, and preserving the rule's intent?
+6. Are preview explanations separated from final execution decisions?
+7. Are changes in version, permission, tenant, and delegation handled clearly?
+8. Can users find the reason without relying solely on color, icons, or tooltips?
+9. Are dynamic content, localization, and state phrasing safe and consistent?
+10. Do tests cross-check messages against actual business outcomes and recovery behavior?
 
-Giải thích rõ quy tắc giúp người dùng đưa ra quyết định đúng và đi theo quy trình hợp lệ. Giá trị đó chỉ được giữ khi lời hướng dẫn phản ánh đúng policy, quyền theo đối tượng, state machine và kết quả thực tế mà máy chủ xác nhận.
+Clear rule explanations help users make right decisions and follow valid workflows. That value is only preserved when guidance accurately reflects policy, object-level permissions, the state machine, and actual outcomes confirmed by the server.

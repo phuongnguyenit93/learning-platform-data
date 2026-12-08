@@ -1,12 +1,12 @@
-# Maven dependencies và cấu trúc một khai báo dependency
+# Maven Dependencies and the Structure of a Dependency Declaration
 
-## 1. Vì sao Maven cần dependencies?
+## 1. Why Does Maven Need Dependencies?
 
-Trong Java, ứng dụng thường dùng các thư viện do bên khác phát triển: xử lý chuỗi, JSON, kết nối cơ sở dữ liệu, logging, kiểm thử hoặc HTTP client. Khi dùng `javac` thủ công, bạn phải tự tải JAR và ghép đường dẫn classpath. Maven thay việc đó bằng các khai báo có cấu trúc trong `pom.xml`.
+In Java, applications commonly use libraries developed by third parties: string processing, JSON, database connectivity, logging, testing, or HTTP clients. When using `javac` manually, you have to download JARs yourself and assemble the classpath. Maven replaces that with structured declarations in `pom.xml`.
 
-**Dependency (phụ thuộc)** là một artifact mà dự án cần để biên dịch, chạy hoặc kiểm thử. Bạn khai báo artifact bằng tọa độ Maven; Maven đọc metadata, tìm phiên bản phù hợp ở kho cục bộ/từ xa, tải những tệp cần thiết và đưa chúng vào classpath theo `scope`.
+A **dependency** is an artifact that a project needs in order to compile, run, or test. You declare the artifact using Maven coordinates; Maven reads the metadata, finds the matching version in local/remote repositories, downloads the required files, and places them on the classpath according to `scope`.
 
-Trong POM, một phụ thuộc trực tiếp được khai báo **bên trong `<dependencies>`** dưới dạng **`<dependency>`**:
+In a POM, a direct dependency is declared **inside `<dependencies>`** as a **`<dependency>`**:
 
 ```xml
 <dependencies>
@@ -18,75 +18,75 @@ Trong POM, một phụ thuộc trực tiếp được khai báo **bên trong `<d
 </dependencies>
 ```
 
-Đây là **đoạn POM**, không phải toàn bộ `pom.xml`. Sau khi được đặt bên trong phần tử `<project>` hợp lệ, nó nói rằng dự án cần thư viện `commons-lang3` phiên bản `3.17.0`. Vì không khai báo `scope` nên Maven dùng mặc định `compile`.
+This is a **POM snippet**, not a complete `pom.xml`. Once placed inside a valid `<project>` element, it states that the project needs the `commons-lang3` library version `3.17.0`. Because no `scope` is declared, Maven uses the default `compile`.
 
-Dòng chảy điển hình:
+Typical flow:
 
 ```text
 pom.xml: <dependencies>
       |
       v
-Đọc groupId + artifactId + version + type/classifier/scope
+Read groupId + artifactId + version + type/classifier/scope
       |
       v
-Tra local Maven repository
+Look up local Maven repository
       |
-      +-- Có artifact và metadata phù hợp --> Dùng cache
+      +-- Matching artifact and metadata present --> Use cache
       |
-      +-- Còn thiếu --> Tra remote repositories / mirror --> Tải về
-      |
-      v
-Đọc POM của artifact, xem phụ thuộc bắc cầu (transitive)
+      +-- Missing --> Look up remote repositories / mirrors --> Download
       |
       v
-Tạo cây dependency và classpath theo scope
+Read artifact's POM, inspect transitive dependencies
       |
-      +-- compile --> biên dịch mã chính
-      +-- test    --> biên dịch/chạy kiểm thử
-      +-- runtime --> chạy ứng dụng
+      v
+Build dependency tree and classpath by scope
+      |
+      +-- compile --> compile main code
+      +-- test    --> compile/run tests
+      +-- runtime --> run application
 ```
 
-Maven **không tải và sử dụng mọi artifact trên Internet**: nó xử lý đúng graph phụ thuộc do POM hiệu lực, các khai báo bắc cầu, scope, exclusion và luật chọn phiên bản quyết định. Những điểm đó bắt đầu từ việc khai báo một dependency đúng cách.
+Maven **does not download and use every artifact on the Internet**: it processes the exact dependency graph determined by the effective POM, transitive declarations, scopes, exclusions, and version selection rules. All of those begin with declaring a dependency properly.
 
-## 2. Bộ ba tọa độ Maven: groupId, artifactId, version
+## 2. The Maven Coordinate Trio: groupId, artifactId, version
 
-Một artifact thông thường được nhận diện bằng:
+A typical artifact is identified by:
 
 ```text
 groupId:artifactId:version
 org.apache.commons:commons-lang3:3.17.0
 ```
 
-Ba trường quan trọng:
+Three key fields:
 
-| Trường | Ý nghĩa | Giá trị trong ví dụ |
+| Field | Meaning | Value in Example |
 | --- | --- | --- |
-| `groupId` | Nhóm/tổ chức xuất bản artifact; thường có dạng tên miền đảo | `org.apache.commons` |
-| `artifactId` | Tên module/thư viện thuộc nhóm | `commons-lang3` |
-| `version` | Phiên bản artifact muốn dùng | `3.17.0` |
+| `groupId` | Group/organization publishing the artifact; usually follows reverse domain name format | `org.apache.commons` |
+| `artifactId` | Module/library name within the group | `commons-lang3` |
+| `version` | Version of the artifact to use | `3.17.0` |
 
-Đường dẫn lưu trữ trong repository Maven thường phản ánh tọa độ, ví dụ:
+The storage path in a Maven repository typically reflects the coordinates, for example:
 
 ```text
 org/apache/commons/commons-lang3/3.17.0/
   commons-lang3-3.17.0.jar
   commons-lang3-3.17.0.pom
-  (metadata/kiểm tra toàn vẹn khác nếu có)
+  (other metadata/integrity checks if present)
 ```
 
-`groupId` phân thành thư mục theo dấu chấm; `artifactId` và `version` xác định phần còn lại. Đây là cấu trúc của **artifact repository**, không phải cấu trúc thư mục mã nguồn `src/main/java`.
+`groupId` is split into directories by dots; `artifactId` and `version` determine the rest. This is the structure of an **artifact repository**, not the `src/main/java` source directory structure.
 
-Tuy thường nói ngắn là GAV, một dependency cũng có thể phân biệt bằng **`type` và `classifier`**. Đừng nhầm tọa độ Maven với tên Java package: artifact `commons-lang3` có Java package `org.apache.commons.lang3`, nhưng không bắt buộc mọi thư viện tuân theo phép biến đổi đơn giản ấy.
+Although often referred to briefly as GAV, a dependency can also be distinguished by **`type` and `classifier`**. Do not confuse Maven coordinates with Java package names: the `commons-lang3` artifact has the Java package `org.apache.commons.lang3`, but not every library is required to follow that simple transformation.
 
-### Version cố định và khả năng tái lập
+### Fixed Versions and Reproducibility
 
-Khai báo `<version>3.17.0</version>` giúp những máy khác nhau có cùng ý định chọn phiên bản. Không nên tùy tiện dùng các phiên bản động hoặc khoảng version trong một dự án cần build tái lập, bởi việc chọn artifact có thể thay đổi theo thời điểm và metadata ở repository.
+Declaring `<version>3.17.0</version>` ensures different machines share the same version selection intent. You should not arbitrarily use dynamic versions or version ranges in a project that requires reproducible builds, because artifact selection can change depending on the time and repository metadata.
 
-Version `1.0.0-SNAPSHOT` chỉ một bản đang phát triển; nội dung của SNAPSHOT có thể được cập nhật theo repository policy. Version release như `3.17.0` thường được kỳ vọng ổn định hơn. Một bản phát hành chỉ nên được thay thế bằng version mới thay vì ghi đè cùng tọa độ.
+A version like `1.0.0-SNAPSHOT` indicates an in-development build; the contents of a SNAPSHOT can be updated according to repository policy. Release versions such as `3.17.0` are normally expected to be more stable. A release should only be replaced by a new version rather than overwriting the same coordinates.
 
-## 3. Cấu trúc đầy đủ của phần tử dependency
+## 3. Full Structure of the dependency Element
 
-Ngoài GAV, Maven hỗ trợ nhiều trường điều khiển cách sử dụng phụ thuộc:
+Beyond GAV, Maven supports several fields that control how a dependency is used:
 
 ```xml
 <dependency>
@@ -106,21 +106,21 @@ Ngoài GAV, Maven hỗ trợ nhiều trường điều khiển cách sử dụng
 </dependency>
 ```
 
-**Đoạn này chỉ minh họa tất cả trường, không phải một dependency sẵn có để copy và build.** Các tọa độ `com.example:example-lib:1.2.3`, classifier `tests` và artifact cần loại trừ đều là ví dụ; một classifier chỉ hoạt động khi nhà phát hành thực sự cung cấp artifact tương ứng.
+**This snippet only illustrates all fields, not a real dependency ready to copy and build.** The `com.example:example-lib:1.2.3` coordinates, `tests` classifier, and excluded artifact are all examples; a classifier only works when the publisher actually provides the corresponding artifact.
 
-| Thành phần | Bắt buộc? | Ý nghĩa |
+| Element | Required? | Meaning |
 | --- | --- | --- |
-| `groupId` | Thông thường có | Nhóm xuất bản |
-| `artifactId` | Thông thường có | Tên artifact |
-| `version` | Cần có nguồn phiên bản | Có thể viết trực tiếp hoặc được cung cấp từ `dependencyManagement` |
-| `type` | Không; mặc định `jar` | Kiểu artifact, ví dụ `jar`, `pom`, `test-jar` |
-| `classifier` | Không | Phân loại biến thể artifact, ví dụ `sources` hoặc `tests` khi được xuất bản |
-| `scope` | Không; mặc định `compile` | Xác định phụ thuộc có mặt ở classpath nào, và ảnh hưởng truyền phụ thuộc |
-| `optional` | Không; mặc định `false` | Có nên truyền dependency này cho dự án tiêu thụ theo cách thông thường không |
-| `exclusions` | Không | Loại một số dependency bắc cầu theo `groupId` + `artifactId` |
-| `systemPath` | Chỉ dùng với `scope=system`; không khuyến nghị | Đường dẫn JAR trực tiếp trên máy, làm giảm khả năng tái lập |
+| `groupId` | Usually yes | Publishing group |
+| `artifactId` | Usually yes | Artifact name |
+| `version` | Needs a version source | Can be written directly or provided from `dependencyManagement` |
+| `type` | No; defaults to `jar` | Artifact type, e.g., `jar`, `pom`, `test-jar` |
+| `classifier` | No | Distinguishes an artifact variant, e.g., `sources` or `tests` when published |
+| `scope` | No; defaults to `compile` | Determines which classpaths the dependency is on, and affects dependency propagation |
+| `optional` | No; defaults to `false` | Whether this dependency should be propagated normally to consuming projects |
+| `exclusions` | No | Excludes specific transitive dependencies by `groupId` + `artifactId` |
+| `systemPath` | Only used with `scope=system`; not recommended | Direct path to a JAR on the machine, reducing reproducibility |
 
-Trong phần lớn dự án, **không cần viết đủ mọi trường**. Một khai báo chính xác thường chỉ cần `groupId`, `artifactId`, `version` hoặc version được quản lý, và `scope` nếu khác mặc định:
+In most projects, **there is no need to write every field**. An accurate declaration usually only needs `groupId`, `artifactId`, `version` or a managed version, and `scope` if different from the default:
 
 ```xml
 <dependency>
@@ -131,36 +131,36 @@ Trong phần lớn dự án, **không cần viết đủ mọi trường**. Mộ
 </dependency>
 ```
 
-`<optional>` và `<exclusions>` dành cho những nhu cầu có lý do cụ thể; đặt chúng theo thói quen có thể che mất thành phần thực sự cần.
+`<optional>` and `<exclusions>` are for needs with specific reasons; adding them out of habit can obscure what is actually needed.
 
-## 4. Hiểu scope trước khi thêm dependency
+## 4. Understanding Scope Before Adding a Dependency
 
-`scope` quyết định các classpath liên quan tới một dependency. Những scope thường gặp:
+`scope` determines the classpaths associated with a dependency. Common scopes:
 
-| Scope | Mã chính lúc compile | Lúc runtime thông thường | Trong test | Ghi chú |
+| Scope | Main code at compile | Normal runtime | In tests | Notes |
 | --- | --- | --- | --- | --- |
-| `compile` (mặc định) | Có | Có | Có | Phần lớn thư viện mà ứng dụng cần |
-| `provided` | Có | Thường không được đưa vào runtime dependency classpath bởi Maven | Có | Môi trường chạy dự kiến tự cung cấp API/thư viện |
-| `runtime` | Không trực tiếp ở compile của mã chính | Có | Có | Driver/implementation chỉ cần khi chạy |
-| `test` | Không | Không | Có | JUnit, mocking và công cụ test |
-| `system` | Gần với provided, nhưng lấy JAR từ `systemPath` | Không nên dựa vào Maven để phân phối | Tùy phạm vi tương ứng | Không khuyến nghị vì phụ thuộc đường dẫn máy |
-| `import` | Không phải classpath scope thông thường | Không | Không | Chỉ dùng cho POM kiểu `pom` trong `dependencyManagement` |
+| `compile` (default) | Yes | Yes | Yes | Most libraries that the application needs |
+| `provided` | Yes | Usually not placed on the runtime dependency classpath by Maven | Yes | Runtime environment is expected to supply the API/library itself |
+| `runtime` | Not directly on main code compile | Yes | Yes | Drivers/implementations only needed when running |
+| `test` | No | No | Yes | JUnit, mocking, and test tools |
+| `system` | Similar to provided, but takes JAR from `systemPath` | Should not rely on Maven for distribution | Depends on corresponding scope | Not recommended due to machine-path dependency |
+| `import` | Not a normal classpath scope | No | No | Only used for `pom`-type POMs in `dependencyManagement` |
 
-Bảng mô tả classpath điển hình khi dùng các plugin/lifecycle chuẩn. Những plugin đóng gói đặc biệt, môi trường application server hoặc custom classloader có thể làm chi tiết runtime khác đi.
+The table describes typical classpaths when using standard plugins/lifecycles. Specialized packaging plugins, application server environments, or custom classloaders can alter runtime details.
 
-Ví dụ cách chọn:
+Examples of how to choose:
 
-- `commons-lang3` được gọi từ `src/main/java` → `compile` (không ghi scope cũng được).
-- `junit-jupiter` chỉ xuất hiện trong `src/test/java` → `test`.
-- JDBC driver chỉ được tải theo tên qua cơ chế runtime, trong khi mã chính chỉ compile với API phù hợp → có thể dùng `runtime` nếu thiết kế thực sự không import lớp driver khi compile.
-- API do servlet container cung cấp → thường dùng `provided`; nếu chạy độc lập mà không có container, dependency này có thể thiếu.
-- Một BOM (Bill of Materials) → `type=pom`, `scope=import` trong `dependencyManagement`; BOM không tạo ra dependency runtime.
+- `commons-lang3` called from `src/main/java` → `compile` (omitting `scope` is also fine).
+- `junit-jupiter` only appears in `src/test/java` → `test`.
+- A JDBC driver only loaded by name at runtime, while main code compiles solely against the appropriate API → `runtime` can be used if the design truly does not import driver classes at compile time.
+- APIs supplied by a servlet container → usually use `provided`; if run standalone without a container, this dependency may be missing.
+- A BOM (Bill of Materials) → `type=pom`, `scope=import` in `dependencyManagement`; a BOM does not create runtime dependencies.
 
-**Lỗi phổ biến:** đặt JUnit scope `compile` khiến API kiểm thử xuất hiện không cần thiết trên classpath chính hoặc truyền tới dự án tiêu thụ. Đặt thư viện được mã chính trực tiếp import là `test` thì `mvn compile` có thể báo package/class không tồn tại.
+**Common mistake:** setting JUnit to `compile` scope causes testing APIs to appear unnecessarily on the main classpath or propagate to consuming projects. Setting a library directly imported by main code to `test` may cause `mvn compile` to report that the package/class does not exist.
 
-## 5. Ví dụ Maven Java 17 thực sự sử dụng hai dependency
+## 5. A Real Java 17 Maven Example Using Two Dependencies
 
-Tạo dự án sau để quan sát một thư viện phục vụ mã ứng dụng và một thư viện chỉ phục vụ kiểm thử.
+Create the following project to observe one library serving application code and one library serving only tests.
 
 ```text
 dependency-demo/
@@ -172,9 +172,9 @@ dependency-demo/
         └── java/dev/course/AppTest.java
 ```
 
-### 5.1. POM hoàn chỉnh
+### 5.1. Complete POM
 
-Tạo `dependency-demo/pom.xml`:
+Create `dependency-demo/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -192,14 +192,14 @@ Tạo `dependency-demo/pom.xml`:
     </properties>
 
     <dependencies>
-        <!-- Thu vien duoc ma chinh su dung: scope compile mac dinh -->
+        <!-- Library used by main code: default compile scope -->
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
             <version>3.17.0</version>
         </dependency>
 
-        <!-- Chi dung cho kiem thu: scope test -->
+        <!-- Used only for testing: test scope -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
@@ -230,11 +230,11 @@ Tạo `dependency-demo/pom.xml`:
 </project>
 ```
 
-Ở đây `<dependencies>` là khai báo **thư viện của dự án**; `<build><plugins>` là **công cụ mà Maven dùng để build/test/chạy ví dụ**. Hai khu vực có mục đích khác nhau. Maven Compiler Plugin với `maven.compiler.release=17` cần JDK hỗ trợ Java 17. Maven Surefire Plugin được ghim phiên bản để chạy JUnit Jupiter qua JUnit Platform; Exec Maven Plugin giúp khởi chạy chương trình cùng các dependency runtime của dự án mà không phải ghép classpath thủ công.
+Here `<dependencies>` declares the **project's libraries**; `<build><plugins>` are the **tools Maven uses to build/test/run the example**. The two sections serve different purposes. Maven Compiler Plugin with `maven.compiler.release=17` requires a JDK that supports Java 17. Maven Surefire Plugin has a pinned version to run JUnit Jupiter via JUnit Platform; Exec Maven Plugin launches the program with the project's runtime dependencies without having to assemble the classpath manually.
 
-### 5.2. Mã Java sử dụng dependency compile
+### 5.2. Java Code Using a Compile Dependency
 
-Tạo `src/main/java/dev/course/App.java`:
+Create `src/main/java/dev/course/App.java`:
 
 ```java
 package dev.course;
@@ -258,11 +258,11 @@ public final class App {
 }
 ```
 
-Trong đoạn mã trên, `StringUtils` thuộc JAR `commons-lang3`. `isBlank` kiểm tra `null`, chuỗi rỗng hoặc chỉ có khoảng trắng; `capitalize` viết hoa ký tự đầu của tên đã `strip`. Không cần tải file JAR bằng tay hoặc cấu hình classpath trong IDE: Maven đọc dependency để tạo classpath biên dịch.
+In the code above, `StringUtils` comes from the `commons-lang3` JAR. `isBlank` checks for `null`, empty strings, or whitespace-only strings; `capitalize` uppercases the first character of the stripped name. There is no need to download the JAR file manually or configure the classpath in an IDE: Maven reads the dependency to construct the compile classpath.
 
-### 5.3. Test dùng dependency test
+### 5.3. Tests Using a Test Dependency
 
-Tạo `src/test/java/dev/course/AppTest.java`:
+Create `src/test/java/dev/course/AppTest.java`:
 
 ```java
 package dev.course;
@@ -289,11 +289,11 @@ class AppTest {
 }
 ```
 
-Test dùng `@Test` và `assertEquals` từ JUnit Jupiter. Ba phép thử không phụ thuộc mạng, thời gian hay dữ liệu bên ngoài. Đây là ví dụ **đầy đủ**, không cần chèn thêm mã vào lớp khác.
+The tests use `@Test` and `assertEquals` from JUnit Jupiter. The three tests do not depend on the network, time, or external data. This is a **complete** example; no extra code needs to be inserted into other classes.
 
-### 5.4. Chạy build và kiểm chứng kết quả
+### 5.4. Running the Build and Verifying Results
 
-Trong thư mục `dependency-demo`, với JDK 17+ và Maven đã cài:
+Inside the `dependency-demo` directory, with JDK 17+ and Maven installed:
 
 ```bash
 mvn -version
@@ -301,17 +301,17 @@ mvn clean verify
 mvn -q -Dexec.mainClass=dev.course.App exec:java
 ```
 
-Lệnh đầu xác định Maven/JDK. Lệnh `clean verify` biên dịch mã chính, mã kiểm thử, chạy ba test và tạo JAR của dự án. Khi cả ba test đều đúng, Maven báo `BUILD SUCCESS` (các dòng log còn tùy môi trường). Lệnh cuối dùng Exec Maven Plugin để khởi chạy với classpath gồm các dependency phù hợp.
+The first command verifies Maven/JDK. The `clean verify` command compiles main code, test code, runs the three tests, and creates the project's JAR. When all three tests pass, Maven reports `BUILD SUCCESS` (other log lines depend on the environment). The last command uses Exec Maven Plugin to launch the program with a classpath containing the appropriate dependencies.
 
-**Stdout của chương trình Java** là:
+The **stdout of the Java program** is:
 
 ```text
 Xin chào, Maven!
 ```
 
-Lệnh `mvn -q` có thể vẫn in cảnh báo hoặc thông báo lỗi từ launcher/plugin tùy môi trường; phần trên là dòng do `App.main` in ra khi chạy thành công. Nếu dùng Maven Wrapper thì thay `mvn` bằng `./mvnw` hoặc `mvnw.cmd` theo hệ điều hành.
+The `mvn -q` command may still print warnings or error messages from the launcher/plugin depending on the environment; the line above is what `App.main` prints on a successful run. If using Maven Wrapper, replace `mvn` with `./mvnw` or `mvnw.cmd` depending on the operating system.
 
-Đầu ra build điển hình:
+Typical build output:
 
 ```text
 target/classes/dev/course/App.class
@@ -320,58 +320,58 @@ target/surefire-reports/
 target/dependency-demo-1.0.0-SNAPSHOT.jar
 ```
 
-Dependency JAR được Maven cache ở local repository, thường dưới `~/.m2/repository/org/apache/commons/commons-lang3/3.17.0/`, **không phải** trong `target/classes`. JAR thông thường do Maven Jar Plugin đóng gói **không tự gộp** commons-lang3 và JUnit thành một fat JAR. Vì thế:
+Dependency JARs are cached by Maven in the local repository, usually under `~/.m2/repository/org/apache/commons/commons-lang3/3.17.0/`, **not** in `target/classes`. A standard JAR packaged by Maven Jar Plugin **does not automatically bundle** commons-lang3 and JUnit into a fat JAR. Therefore:
 
 ```bash
 java -cp target/classes dev.course.App
 ```
 
-có thể báo `NoClassDefFoundError` đối với `StringUtils` nếu không có thư viện đó trên runtime classpath. Đừng coi đây là lỗi Maven không tải dependency: `java -cp target/classes` là lệnh gọi JVM độc lập, không nhờ Maven bổ sung các JAR. Chạy qua `exec:java` trong bài này để có classpath đúng; nếu muốn một executable/fat JAR, cần cấu hình plugin đóng gói phù hợp ở bài học riêng.
+may throw `NoClassDefFoundError` for `StringUtils` if that library is not on the runtime classpath. Do not treat this as a Maven failure to download the dependency: `java -cp target/classes` invokes the JVM standalone without asking Maven to supply the dependency JARs. Run via `exec:java` in this lesson to get the right classpath; if you want an executable/fat JAR, you need to configure an appropriate packaging plugin in a separate lesson.
 
-## 6. Direct dependency và transitive dependency
+## 6. Direct Dependencies and Transitive Dependencies
 
-Nếu bạn khai báo `A`, còn POM của `A` khai báo `B`, Maven có thể cần `B` dù POM dự án của bạn không viết trực tiếp `B`. Đây là **phụ thuộc bắc cầu (transitive dependency)**.
+If you declare `A`, and `A`'s POM declares `B`, Maven may need `B` even though your project's POM does not directly write `B`. This is a **transitive dependency**.
 
 ```text
-Ứng dụng (root)
+Application (root)
    |
-   +-- A (trực tiếp)
+   +-- A (direct)
          |
-         +-- B (bắc cầu)
+         +-- B (transitive)
                 |
-                +-- C (bắc cầu tiếp)
+                +-- C (further transitive)
 ```
 
-Maven phân giải graph theo metadata POM, scope, optional, exclusions và quy tắc xung đột phiên bản. Không phải mọi dependency trong POM của thư viện đều truyền qua: `test`, `provided`, `optional` và exclusions có thể khiến một cạnh graph không xuất hiện trong dự án tiêu thụ. Đây là lý do đôi khi chỉ nhìn `<dependencies>` của POM gốc chưa thấy hết các JAR có trong classpath.
+Maven resolves the graph according to POM metadata, scope, optional flags, exclusions, and version conflict rules. Not every dependency in a library's POM propagates through: `test`, `provided`, `optional`, and exclusions can prevent a graph edge from appearing in the consuming project. This is why looking only at the root POM's `<dependencies>` sometimes does not reveal all JARs on the classpath.
 
-Để xem cây thực tế của dự án ví dụ:
+To view the actual tree of the example project:
 
 ```bash
 mvn dependency:tree
 ```
 
-Hoặc lọc một dependency:
+Or filter for a single dependency:
 
 ```bash
 mvn dependency:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Đây là các goal của Maven Dependency Plugin; lần chạy đầu có thể cần tải plugin. Kết quả liệt kê phụ thuộc đang được phân giải cùng scope và những nhánh bắc cầu. Tùy phiên bản plugin và flag, cách hiển thị node bị loại do xung đột/duplicate có thể khác; đọc log thực tế thay vì dự đoán mọi dòng.
+These are goals of the Maven Dependency Plugin; the first run may need to download the plugin. The output lists resolved dependencies along with their scopes and transitive branches. Depending on the plugin version and flags, the display of nodes omitted due to conflicts/duplicates may vary; read the actual logs rather than predicting every line.
 
-### Khi có xung đột phiên bản
+### When Version Conflicts Occur
 
-Giả sử hai nhánh transitive cùng đòi một artifact ở hai phiên bản khác nhau. Maven mặc định sử dụng quy tắc **dependency mediation**, tiêu biểu là lựa chọn định nghĩa “gần dự án gốc” hơn; nếu hai đường đi có cùng độ sâu, thứ tự khai báo có thể quyết định. Không nên coi “Maven luôn tự chọn phiên bản mới nhất”.
+Suppose two transitive branches both require an artifact at two different versions. By default, Maven uses **dependency mediation** rules, notably selecting the definition "nearest to the root project"; if two paths have the same depth, declaration order may decide. Do not assume "Maven always automatically picks the latest version".
 
-Khi version bị chọn không như mong muốn, có thể khai báo artifact đó trực tiếp trong `<dependencies>` hoặc quản lý version qua `<dependencyManagement>`. Hãy kiểm tra compatibility; ép một version khác có thể gây lỗi `NoSuchMethodError` khi chạy dù vẫn compile thành công.
+When the chosen version is not what you want, you can declare that artifact directly in `<dependencies>` or manage the version via `<dependencyManagement>`. Always check compatibility; forcing a different version can cause `NoSuchMethodError` at runtime even when compilation succeeds.
 
-## 7. dependencyManagement khác dependencies
+## 7. dependencyManagement vs. dependencies
 
-Hai tên rất giống nhau nhưng chức năng khác nhau:
+The two names are very similar, but their functions differ:
 
-- **`<dependencies>`**: *thực sự yêu cầu* artifact tham gia vào dự án theo scope tương ứng.
-- **`<dependencyManagement>`**: *quản lý cấu hình mặc định/phiên bản* khi một dependency được yêu cầu ở nơi thích hợp; **không tự thêm thư viện vào classpath** chỉ vì có phần tử quản lý.
+- **`<dependencies>`**: *actually requires* the artifact to participate in the project under the corresponding scope.
+- **`<dependencyManagement>`**: *manages default configuration/versions* when a dependency is requested in the appropriate place; **does not automatically add a library to the classpath** merely because a management entry exists.
 
-Ví dụ **các đoạn con** để đặt dưới `<project>` của POM (cùng cấp, không phải POM đầy đủ):
+Example **child snippets** to place under `<project>` in a POM (at the same level, not a full POM):
 
 ```xml
 <dependencyManagement>
@@ -392,13 +392,13 @@ Ví dụ **các đoạn con** để đặt dưới `<project>` của POM (cùng 
 </dependencies>
 ```
 
-Trong cấu hình này, khai báo trực tiếp `commons-lang3` ở `<dependencies>` **có thể bỏ `version`** vì version đã có nguồn từ `dependencyManagement`. Nếu xóa khối `<dependencies>` mà chỉ để lại `dependencyManagement`, dự án **không tự phụ thuộc** vào commons-lang3.
+In this configuration, the direct declaration of `commons-lang3` in `<dependencies>` **can omit `version`** because the version already has a source from `dependencyManagement`. If you delete the `<dependencies>` block and leave only `dependencyManagement`, the project **does not automatically depend** on commons-lang3.
 
-Mẫu này rất hữu ích cho POM cha/multi-module: một nơi quyết định version, các module chỉ khai báo những thư viện thực sự sử dụng. Không nên đặt mọi dependency trong parent `<dependencies>` chỉ để “quản lý version”, vì có thể vô tình làm các module con nhận phụ thuộc không cần thiết.
+This pattern is very useful for parent/multi-module POMs: one place decides versions, and modules declare only the libraries they actually use. You should not put every dependency in the parent `<dependencies>` just to "manage versions", as that can accidentally give child modules unnecessary dependencies.
 
-### Dùng BOM (Bill of Materials)
+### Using a BOM (Bill of Materials)
 
-Một BOM là artifact kiểu POM chuyên cung cấp tập version đã phối hợp. Để nhập BOM, dùng **type `pom` và scope `import` trong `dependencyManagement`**:
+A BOM is a POM-type artifact dedicated to providing a coordinated set of versions. To import a BOM, use **type `pom` and scope `import` in `dependencyManagement`**:
 
 ```xml
 <dependencyManagement>
@@ -422,13 +422,13 @@ Một BOM là artifact kiểu POM chuyên cung cấp tập version đã phối h
 </dependencies>
 ```
 
-Ví dụ này dùng JUnit BOM cùng version với thư viện bài thực hành. BOM giúp quản lý version JUnit, nhưng **phần `junit-jupiter` trong `<dependencies>` vẫn cần** nếu dự án sử dụng JUnit Jupiter; BOM không tự bật test framework. Đừng dùng `scope=import` cho JAR thông thường ở `<dependencies>`.
+This example uses the JUnit BOM at the same version as the lab library. The BOM helps manage JUnit versions, but **the `junit-jupiter` entry in `<dependencies>` is still needed** if the project uses JUnit Jupiter; a BOM does not automatically enable the test framework. Do not use `scope=import` for regular JARs in `<dependencies>`.
 
-## 8. Optional và exclusions: kiểm soát phụ thuộc truyền sang dự án khác
+## 8. Optional and Exclusions: Controlling Dependencies Propagated to Other Projects
 
-### 8.1. optional không giống test scope
+### 8.1. optional Is Not the Same as test Scope
 
-Một thư viện có thể cung cấp nhiều tính năng, một số chỉ cần dependency khi người dùng bật tính năng ấy. Nhà phát triển thư viện có thể ghi:
+A library may offer several features, some of which only need a dependency when the user enables that feature. The library developer can write:
 
 ```xml
 <dependency>
@@ -439,13 +439,13 @@ Một thư viện có thể cung cấp nhiều tính năng, một số chỉ c�
 </dependency>
 ```
 
-Đây là **một tọa độ minh họa**, không phải ví dụ để tải trực tiếp. `optional=true` nói rằng **dự án tiêu thụ thư viện này không tự động nhận special-adapter theo đường phụ thuộc bắc cầu thông thường**; dự án cần tính năng đó có thể phải khai báo adapter trực tiếp.
+This is an **illustrative coordinate**, not an example to download directly. `optional=true` states that **a project consuming this library does not automatically receive special-adapter through normal transitive dependency resolution**; a project that needs that feature may have to declare the adapter directly.
 
-Với chính thư viện đang khai báo, dependency optional vẫn phục vụ build theo scope của nó. `optional` không phải cách bỏ qua dependency khi biên dịch chính thư viện, cũng không thay thế `scope=test`.
+For the declaring library itself, the optional dependency still serves the build according to its scope. `optional` is not a way to skip a dependency when compiling the library itself, nor does it replace `scope=test`.
 
-### 8.2. exclusions bỏ một nhánh phụ thuộc bắc cầu
+### 8.2. exclusions Remove a Transitive Dependency Branch
 
-Khi một thư viện đem theo dependency không phù hợp, có thể loại nó ở đúng cạnh:
+When a library brings in an unsuitable dependency, you can exclude it on that exact edge:
 
 ```xml
 <dependency>
@@ -461,19 +461,19 @@ Khi một thư viện đem theo dependency không phù hợp, có thể loại n
 </dependency>
 ```
 
-Đoạn trên chỉ giải thích cú pháp; các artifact `com.example` là **minh họa**, không có yêu cầu chúng tồn tại trên Maven Central. Một exclusion xác định artifact theo `groupId` và `artifactId`, không dựa trên version. Nó áp dụng cho đường phụ thuộc xuất phát từ dependency cụ thể đó; **không mặc định cấm artifact trên mọi đường khác**.
+The snippet above only explains syntax; the `com.example` artifacts are **illustrative**, with no requirement that they exist on Maven Central. An exclusion identifies an artifact by `groupId` and `artifactId`, not by version. It applies to dependency paths originating from that specific dependency; **it does not globally ban the artifact across all other paths**.
 
-Đừng dùng exclusion chỉ để xóa cảnh báo khi chưa hiểu thư viện nào cần artifact ấy. Nếu loại một dependency mà mã runtime của thư viện vẫn gọi nó, chương trình có thể lỗi `ClassNotFoundException` hoặc `NoClassDefFoundError`.
+Do not use exclusions just to silence warnings before understanding which library needs the artifact. If you exclude a dependency that the library's runtime code still calls, the program may fail with `ClassNotFoundException` or `NoClassDefFoundError`.
 
-## 9. type, classifier và phạm vi artifact
+## 9. type, classifier, and Artifact Variants
 
-Một khai báo không có `type` mặc định nhắm tới artifact kiểu `jar`. Nhưng dự án có thể xuất bản nhiều kiểu/sản phẩm:
+A declaration without `type` defaults to targeting a `jar`-type artifact. However, a project can publish multiple types/outputs:
 
-- `<type>pom</type>`: tham chiếu artifact POM, đặc biệt phổ biến với BOM ở `dependencyManagement`.
-- `<type>test-jar</type>`: một kiểu artifact kiểm thử được tạo/công bố đặc biệt; cần xác minh nhà xuất bản có cung cấp nó.
-- `<classifier>sources</classifier>`, `<classifier>tests</classifier>`: phân biệt biến thể của artifact khi nhà xuất bản đã tạo và upload biến thể đó.
+- `<type>pom</type>`: references a POM artifact, especially common with BOMs in `dependencyManagement`.
+- `<type>test-jar</type>`: a specially created/published test artifact type; you must verify that the publisher provides it.
+- `<classifier>sources</classifier>`, `<classifier>tests</classifier>`: distinguishes variants of an artifact when the publisher has built and uploaded those variants.
 
-Ví dụ cú pháp, **chỉ dùng khi nhà phát hành đã cung cấp tests JAR**:
+Syntax example, **only use when the publisher provides a tests JAR**:
 
 ```xml
 <dependency>
@@ -485,11 +485,11 @@ Ví dụ cú pháp, **chỉ dùng khi nhà phát hành đã cung cấp tests JAR
 </dependency>
 ```
 
-Không nên tùy tiện thêm `classifier=sources` để dùng thư viện runtime: sources JAR thường chứa mã nguồn, không phải các class đã biên dịch để chạy. Nếu không tìm thấy artifact biến thể, kiểm tra tọa độ đầy đủ (gồm type/classifier) và tài liệu của nhà xuất bản trước khi cho rằng repository bị lỗi.
+Do not arbitrarily add `classifier=sources` to use a library at runtime: a sources JAR usually contains source code, not compiled classes to run. If a variant artifact cannot be found, check the full coordinates (including type/classifier) and the publisher's documentation before assuming the repository is broken.
 
-## 10. system scope và systemPath: vì sao nên tránh?
+## 10. system Scope and systemPath: Why Avoid Them?
 
-Maven còn hỗ trợ `scope=system` với `systemPath`:
+Maven also supports `scope=system` with `systemPath`:
 
 ```xml
 <dependency>
@@ -501,25 +501,25 @@ Maven còn hỗ trợ `scope=system` với `systemPath`:
 </dependency>
 ```
 
-Đây là **đoạn minh họa cho một trường hợp không khuyến nghị**; nó chỉ hoạt động nếu JAR tồn tại đúng vị trí trên máy. Maven không tự tìm/tải file đó từ repository. Nó làm giảm khả năng build lại trên CI, trong repository khác hoặc khi file không được chia sẻ.
+This is an **illustrative snippet of a discouraged practice**; it only works if the JAR exists at that exact path on the machine. Maven does not look up or download that file from repositories. It reduces the ability to rebuild on CI, in other repositories, or when the file is not shared.
 
-Hướng tốt hơn là xuất bản artifact hợp pháp vào repository nội bộ hoặc, để thử nghiệm cục bộ, cài một JAR thật bằng Maven Install Plugin với tọa độ thích hợp. Sau đó dùng `<dependency>` thông thường. Không dùng `systemPath` như cách lâu dài để lách quản lý phiên bản và kho.
+A better approach is to publish the artifact properly to an internal repository or, for local testing, install a real JAR using Maven Install Plugin with appropriate coordinates. Then use a normal `<dependency>`. Do not use `systemPath` as a long-term workaround to bypass version and repository management.
 
-## 11. Maven tìm dependency như thế nào?
+## 11. How Does Maven Find a Dependency?
 
-Khi Maven gặp tọa độ artifact, nó:
+When Maven encounters artifact coordinates, it:
 
-1. Tạo yêu cầu dependency theo GAV và các thuộc tính phụ như type/classifier.
-2. Dùng **local repository** của môi trường Maven (thường ở `~/.m2/repository`) để tra bản đã có.
-3. Phân giải artifact/metadata còn thiếu từ remote repositories hiệu lực, có thể qua mirror được cấu hình trong `settings.xml`.
-4. Đọc POM của artifact để phát hiện phụ thuộc bắc cầu, áp dụng scope/optional/exclusions và luật chọn version.
-5. Thiết lập các classpath phù hợp cho compile, test, runtime và plugin/lifecycle.
+1. Creates a dependency request from GAV and additional attributes such as type/classifier.
+2. Uses the Maven environment's **local repository** (usually at `~/.m2/repository`) to look up existing copies.
+3. Resolves missing artifacts/metadata from effective remote repositories, possibly through mirrors configured in `settings.xml`.
+4. Reads the artifact's POM to discover transitive dependencies, applying scope/optional/exclusions and version selection rules.
+5. Constructs the appropriate classpaths for compile, test, runtime, and plugins/lifecycle.
 
-**Lưu ý:** thư viện mã chính không nằm ở `target/` chỉ vì được tải. `target/` chứa đầu ra build của **dự án hiện tại**, còn thư viện bên ngoài thường được cache trong local repository; runtime classpath phải bao gồm chúng theo cách thích hợp.
+**Note:** main code libraries do not live in `target/` merely because they were downloaded. `target/` holds build outputs of the **current project**, whereas external libraries are usually cached in the local repository; the runtime classpath must include them in an appropriate way.
 
-Một dependency khai báo đúng tọa độ nhưng vẫn không tải được có thể do sai version, cấu hình repository/mirror, chính sách SNAPSHOT/release, mạng, quyền truy cập hoặc cache. Đừng tự đổi tọa độ chỉ để làm biến mất lỗi trong khi chưa xác minh artifact đúng là sản phẩm cần dùng.
+A dependency with valid coordinates that still fails to download can be caused by a wrong version, repository/mirror configuration, SNAPSHOT/release policy, network, access permissions, or cache. Do not change coordinates just to make an error disappear without verifying that the artifact is actually the intended one.
 
-Các bước kiểm tra:
+Verification steps:
 
 ```bash
 mvn -version
@@ -527,70 +527,70 @@ mvn help:effective-pom
 mvn dependency:tree
 ```
 
-- `mvn -version` kiểm tra Maven/JDK thực sự đang chạy.
-- `help:effective-pom` cho thấy model sau khi kế thừa từ POM cha, profile và dependencyManagement.
-- `dependency:tree` cho thấy graph phụ thuộc đã phân giải, hữu ích khi có nhiều artifact bắc cầu hoặc xung đột scope/version.
+- `mvn -version` checks which Maven/JDK is actually running.
+- `help:effective-pom` shows the model after inheritance from parent POM, profiles, and dependencyManagement.
+- `dependency:tree` shows the resolved dependency graph, useful when there are many transitive artifacts or scope/version conflicts.
 
-Một số Maven plugin như Help/Dependency Plugin có thể cần được tải về trong lần gọi đầu. Không suy luận rằng lệnh thất bại do mã Java khi log chỉ báo Maven chưa tải được plugin.
+Some Maven plugins such as Help/Dependency Plugin may need to be downloaded on first invocation. Do not conclude that the command failed due to Java code when the log simply states Maven could not download the plugin.
 
-## 12. Các lỗi thường gặp khi khai báo dependency
+## 12. Common Mistakes When Declaring Dependencies
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `package org.apache.commons.lang3 does not exist` | Chưa khai báo commons-lang3, scope không phù hợp hoặc phân giải thất bại | Đối chiếu GAV, scope, repository và POM |
-| `Could not find artifact ...` | Sai tọa độ/version, repository không chứa artifact, offline/cache thiếu | Kiểm tra artifact ở kho thật và settings hiệu lực |
-| `Missing version for dependency` | Bỏ `version` nhưng không có version tương ứng trong dependencyManagement | Thêm version hoặc quản lý nó ở đúng cấp |
-| Test dùng JUnit không compile | Thiếu `junit-jupiter` hoặc test đặt nhầm ở `src/main/java` | Khai báo scope `test` và đặt test trong `src/test/java` |
-| `java -cp target/classes ...` lỗi `NoClassDefFoundError` | JVM không nhận JAR bên ngoài khi chạy trực tiếp | Dùng `exec:java` hoặc runtime classpath đúng |
-| Hai thư viện yêu cầu version khác nhau | Xung đột dependency bắc cầu và luật mediation | Xem `dependency:tree`, chọn version tương thích |
-| Thêm `<dependencyManagement>` nhưng không có thư viện | Quản lý version không tự thêm dependency | Thêm khai báo vào `<dependencies>` |
-| Bật `optional=true` rồi kỳ vọng thư viện không dùng dependency ấy | Hiểu nhầm optional với scope | Nhớ optional chủ yếu ảnh hưởng người tiêu thụ transitive |
-| Exclusion làm runtime lỗi | Loại artifact thực sự cần hoặc nhánh khác vẫn đưa nó vào | Kiểm tra graph và nhu cầu runtime |
-| Có `classifier=tests` nhưng Maven không tìm thấy artifact | Nhà phát hành không cung cấp artifact phân loại ấy | Kiểm tra artifact tồn tại và tọa độ đầy đủ |
-| Dùng `systemPath` để chỉ JAR cá nhân | File không có trên máy khác/CI | Đưa artifact vào repository và quản lý version |
-| Chỉ xem artifact đã có ở máy mình | Local repository chứa bản install/cache, CI không có | Thử môi trường/kho local sạch với remote repository phù hợp |
+| `package org.apache.commons.lang3 does not exist` | `commons-lang3` not declared, unsuitable scope, or resolution failure | Verify GAV, scope, repositories, and POM |
+| `Could not find artifact ...` | Wrong coordinates/version, repository lacks artifact, offline/missing cache | Check artifact in real repository and effective settings |
+| `Missing version for dependency` | Omitted `version` without a corresponding entry in `dependencyManagement` | Add `version` or manage it at the appropriate level |
+| Tests using JUnit do not compile | Missing `junit-jupiter` or tests placed mistakenly in `src/main/java` | Declare `test` scope and place tests in `src/test/java` |
+| `java -cp target/classes ...` fails with `NoClassDefFoundError` | JVM does not pick up external JARs when run directly | Use `exec:java` or a proper runtime classpath |
+| Two libraries require different versions | Transitive dependency conflict and mediation rules | Inspect `dependency:tree`, choose compatible version |
+| Added `<dependencyManagement>` but library is missing | Managing versions does not automatically add a dependency | Add the declaration to `<dependencies>` |
+| Enabled `optional=true` expecting the library not to use that dependency | Confusing `optional` with `scope` | Remember `optional` mainly affects transitive consumers |
+| Exclusion breaks runtime | Excluded a genuinely needed artifact or another branch still brings it in | Inspect the graph and runtime needs |
+| Set `classifier=tests` but Maven cannot find artifact | Publisher does not provide that classified artifact | Verify artifact existence and full coordinates |
+| Used `systemPath` to point to a personal JAR | File does not exist on other machines/CI | Put the artifact in a repository and manage versions |
+| Only checked that artifact exists on own machine | Local repository has installed/cached copy that CI lacks | Test with a clean environment/local repo and proper remote repositories |
 
-Ngoài ra, **đừng copy bừa một dependency tìm thấy trên Internet**. Kiểm tra nguồn xuất bản, phiên bản, giấy phép và rủi ro bảo mật. Khi cập nhật phiên bản, chạy kiểm thử và kiểm tra dependency tree trước khi đưa vào nhánh chính.
+Additionally, **do not blindly copy a dependency found on the Internet**. Check the publishing source, version, license, and security risks. When updating versions, run tests and inspect the dependency tree before merging into the main branch.
 
-## 13. Quy trình thêm một dependency mới có kiểm chứng
+## 13. Verified Workflow for Adding a New Dependency
 
-Trong dự án thực tế, bạn có thể theo quy trình:
+In a real project, you can follow this workflow:
 
-1. **Xác định nhu cầu**: thư viện cần cho mã chính, lúc chạy hay chỉ cho test?
-2. **Xác định nguồn đáng tin** và tọa độ chính xác: `groupId`, `artifactId`, `version`; xem có cần classifier/type không.
-3. **Chọn scope tối thiểu đúng**: mặc định compile khi mã chính sử dụng; test cho công cụ kiểm thử.
-4. **Khai báo trong `<dependencies>`**. Nếu dự án có parent/BOM, ưu tiên version được quản lý nhất quán.
-5. **Chạy build**: `mvn clean verify`; giải quyết lỗi tải artifact hoặc compiler/test nếu xuất hiện.
-6. **Xem cây phụ thuộc**: `mvn dependency:tree`; kiểm tra version bắc cầu và sự trùng lặp.
-7. **Chạy ứng dụng trong môi trường tương ứng**: kiểm tra runtime classpath, đặc biệt nếu dùng `provided`, `runtime` hoặc packaging riêng.
-8. **Review thay đổi POM** trước khi commit và cập nhật tài liệu nếu phụ thuộc gây ảnh hưởng lớn tới cách phân phối.
+1. **Identify the need**: is the library needed for main code, only at runtime, or only for tests?
+2. **Verify a trusted source** and exact coordinates: `groupId`, `artifactId`, `version`; check whether classifier/type is needed.
+3. **Choose the minimal correct scope**: default `compile` when used by main code; `test` for testing tools.
+4. **Declare in `<dependencies>`**. If the project has a parent/BOM, prefer consistently managed versions.
+5. **Run the build**: `mvn clean verify`; resolve artifact download, compiler, or test errors if they appear.
+6. **Inspect the dependency tree**: `mvn dependency:tree`; check transitive versions and duplicates.
+7. **Run the application in the corresponding environment**: verify the runtime classpath, especially if using `provided`, `runtime`, or custom packaging.
+8. **Review POM changes** before committing and update documentation if the dependency significantly impacts distribution.
 
-Với những thư viện bắt buộc ở runtime, một build test thành công **chưa chắc đủ** nếu bạn đóng JAR thường rồi chạy trực tiếp không kèm dependencies. Cần kiểm chứng đúng cách ứng dụng sẽ được phân phối/chạy trong môi trường mục tiêu.
+For libraries required at runtime, a passing test build **may not be enough** if you package a standard JAR and run it directly without dependencies. You must verify the actual way the application will be distributed/executed in the target environment.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-1. Viết một `<dependency>` dùng `org.apache.commons:commons-lang3:3.17.0` và giải thích chính xác ý nghĩa của GAV.
-2. Với POM demo, hãy nêu hai dependency trực tiếp và scope của từng thư viện. Vì sao JUnit không nên xuất hiện trên main/runtime classpath của ứng dụng?
-3. Chạy `mvn clean verify`. Phân biệt nơi lưu `App.class`, `AppTest.class` và JAR commons-lang3 mà Maven tải về.
-4. Đổi `commons-lang3` từ scope mặc định sang `test` (chỉ trong nhánh thử nghiệm), chạy `mvn compile`, quan sát và giải thích lỗi; khôi phục lại.
-5. Chạy `mvn dependency:tree` để tìm phụ thuộc trực tiếp và phụ thuộc bắc cầu của JUnit Jupiter.
-6. Di chuyển version commons-lang3 vào `dependencyManagement` rồi bỏ version ở khai báo trực tiếp. Chứng minh vẫn build được. Sau đó xóa khai báo trực tiếp, giải thích vì sao mã ứng dụng không còn thấy `StringUtils`.
-7. Giả sử một dependency trực tiếp A có nhánh bắc cầu B và bạn thêm exclusion B vào A. Nếu một nhánh trực tiếp C khác cũng phụ thuộc B, B có thể vẫn xuất hiện không? Vì sao?
-8. So sánh `optional=true` với `scope=test` và giải thích chúng giải quyết hai bài toán khác nhau.
-9. Một thành viên chỉ nhận được `commons-lang3-3.17.0-sources.jar` mà không biên dịch được mã. Họ đã hiểu sai về `classifier` và artifact ở điểm nào?
-10. Khi cần một phiên bản ổn định trên CI, vì sao nên tránh những cách chọn version không kiểm soát và không để `systemPath` trỏ tới thư viện chỉ tồn tại trên máy cá nhân?
+1. Write a `<dependency>` using `org.apache.commons:commons-lang3:3.17.0` and explain the exact meaning of GAV.
+2. In the demo POM, name the two direct dependencies and each library's scope. Why should JUnit not appear on the application's main/runtime classpath?
+3. Run `mvn clean verify`. Distinguish where `App.class`, `AppTest.class`, and the downloaded `commons-lang3` JAR are stored.
+4. Change `commons-lang3` from the default scope to `test` (only on an experimental branch), run `mvn compile`, observe and explain the error; then revert it.
+5. Run `mvn dependency:tree` to find the direct and transitive dependencies of JUnit Jupiter.
+6. Move the `commons-lang3` version into `dependencyManagement` and omit the version in the direct declaration. Prove it still builds. Then delete the direct declaration and explain why application code can no longer see `StringUtils`.
+7. Suppose a direct dependency A has a transitive branch B and you add an exclusion for B on A. If another direct branch C also depends on B, can B still appear? Why?
+8. Compare `optional=true` with `scope=test` and explain how they solve two different problems.
+9. A team member only received `commons-lang3-3.17.0-sources.jar` and cannot compile code. What did they misunderstand about `classifier` and artifacts?
+10. When needing a stable version on CI, why should you avoid uncontrolled version selection mechanisms and avoid pointing `systemPath` to a library that only exists on a personal machine?
 
-## 15. Kết luận và tài liệu chính thức
+## 15. Conclusion and Official Documentation
 
-Một dependency Maven bình thường có cấu trúc `<dependencies><dependency>...`. Hãy ghi nhớ:
+A standard Maven dependency has the structure `<dependencies><dependency>...`. Remember:
 
-- **GAV** mô tả artifact cần lấy; **type/classifier** có thể phân biệt biến thể.
-- **Scope** quyết định nơi dependency có mặt; **optional/exclusions** kiểm soát một phần hành vi bắc cầu.
-- **dependencies** thực sự thêm thư viện; **dependencyManagement/BOM** giúp quản lý phiên bản, nhưng không tự thêm classpath.
-- Maven dựa trên POM metadata, local/remote repositories và dependency graph để phân giải; kiểm tra `dependency:tree` khi kết quả không như kỳ vọng.
-- Đừng coi một JAR trong `target/` đã tự chứa toàn bộ dependencies: đóng gói và tạo runtime classpath là trách nhiệm cần xác nhận riêng.
+- **GAV** describes the artifact to fetch; **type/classifier** can distinguish variants.
+- **Scope** determines where the dependency is present; **optional/exclusions** partially control transitive behavior.
+- **dependencies** actually add libraries; **dependencyManagement/BOM** help manage versions, but do not automatically add to the classpath.
+- Maven relies on POM metadata, local/remote repositories, and the dependency graph for resolution; check `dependency:tree` when results do not match expectations.
+- Do not assume a JAR in `target/` already bundles all dependencies: packaging and constructing the runtime classpath are responsibilities that must be verified separately.
 
-Tài liệu tham khảo:
+References:
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference, Dependencies](https://maven.apache.org/pom.html#dependencies)
 - [Apache Maven — Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/)

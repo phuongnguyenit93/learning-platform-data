@@ -1,17 +1,17 @@
-# Xử lý lỗi biên dịch bằng failonerror và errorProperty
+# Handling Compilation Errors with failonerror and errorProperty
 
-Task `<javac>` của Apache Ant biên dịch mã nguồn Java. Khi compiler phát hiện lỗi, build cần có cách phản hồi rõ ràng: dừng ngay để không chạy các bước sau, hoặc ghi nhận trạng thái lỗi để thực hiện một số thao tác xử lý rồi mới dừng với thông báo phù hợp.
+Apache Ant's `<javac>` task compiles Java source code. When the compiler detects errors, the build needs a clear response: stop immediately so subsequent steps do not run, or record the error state to perform some handling operations before failing with an appropriate message.
 
-Hai thuộc tính quan trọng của task `<javac>` là `failonerror` và `errorProperty`:
+Two key attributes of the `<javac>` task are `failonerror` and `errorProperty`:
 
-- `failonerror` quyết định task có làm build thất bại ngay khi biên dịch có lỗi hay không.
-- `errorProperty` đặt một property khi quá trình biên dịch báo lỗi, để các bước sau có thể kiểm tra trạng thái đó.
+- `failonerror` determines whether the task fails the build immediately when compilation reports errors.
+- `errorProperty` sets a property when compilation reports errors, allowing subsequent steps to inspect that status.
 
-Hiểu đúng hai thuộc tính này giúp lựa chọn giữa fail-fast và xử lý lỗi có kiểm soát, đồng thời tránh một build báo thành công dù source vẫn còn lỗi biên dịch.
+Understanding these two attributes properly helps choose between fail-fast and controlled error handling, while avoiding a build reporting success even though sources still have compilation errors.
 
-## 1. Hành vi mặc định của javac
+## 1. Default Behavior of javac
 
-Một target compile cơ bản:
+A basic compile target:
 
 ```xml
 <target name="compile">
@@ -24,22 +24,22 @@ Một target compile cơ bản:
 </target>
 ```
 
-Theo mặc định, `failonerror` là `true`. Nếu compiler báo lỗi, task `<javac>` làm build thất bại ngay. Ant hiển thị các chẩn đoán của compiler và dừng thực hiện những task tiếp theo trong luồng hiện tại.
+By default, `failonerror` is `true`. If the compiler reports errors, the `<javac>` task fails the build immediately. Ant displays compiler diagnostics and halts execution of subsequent tasks in the current flow.
 
-Ví dụ, nếu `App.java` gọi một phương thức không tồn tại, compiler báo lỗi và target `compile` không hoàn tất. Các target phụ thuộc vào `compile`, chẳng hạn `test` hoặc `package`, cũng không được chạy.
+For example, if `App.java` calls a nonexistent method, the compiler reports an error and the `compile` target does not complete. Targets depending on `compile`, such as `test` or `package`, do not run either.
 
-Đây là hành vi phù hợp với phần lớn build thông thường: source không biên dịch được thì không nên tạo artifact phát hành.
+This is the appropriate behavior for most standard builds: if source code fails to compile, release artifacts should not be produced.
 
-## 2. Dùng failonerror để chọn cách phản hồi khi compile lỗi
+## 2. Using failonerror to Choose How to Respond to Compile Errors
 
-`failonerror` nhận giá trị `true` hoặc `false`:
+`failonerror` accepts `true` or `false`:
 
-| Giá trị | Hành vi khi compiler báo lỗi |
+| Value | Behavior When Compiler Reports Errors |
 |---|---|
-| `true` | Task javac làm build thất bại ngay; đây là mặc định |
-| `false` | Task không dừng build ngay chỉ vì lỗi biên dịch; các task tiếp theo trong target có thể tiếp tục |
+| `true` | The javac task fails the build immediately; this is the default |
+| `false` | The task does not stop the build immediately solely due to compilation errors; subsequent tasks in the target can continue |
 
-Ví dụ cho phép target tiếp tục sau lỗi compile:
+Example allowing a target to continue after a compile error:
 
 ```xml
 <target name="compile">
@@ -52,13 +52,13 @@ Ví dụ cho phép target tiếp tục sau lỗi compile:
 </target>
 ```
 
-Nếu source có lỗi, compiler vẫn in diagnostics. Tuy nhiên, vì `failonerror="false"`, lỗi biên dịch đó không tự làm target dừng tại task javac. Task `<echo>` phía sau vẫn có thể chạy.
+If sources have errors, the compiler still prints diagnostics. However, because `failonerror="false"`, that compilation error does not stop the target at the javac task itself. The subsequent `<echo>` task can still run.
 
-Điều này không có nghĩa compile thành công. Nó chỉ thay đổi thời điểm và cách build xử lý lỗi. Nếu không có bước kiểm tra bổ sung, build có thể kết thúc thành công dù class chưa được tạo đầy đủ. Vì vậy, khi dùng `failonerror="false"`, cần kết hợp `errorProperty` hoặc một cơ chế khác để không bỏ sót lỗi.
+This does not mean compilation succeeded. It only changes when and how the build handles the error. Without an additional check step, the build could finish successfully even though classes were not fully built. Therefore, when using `failonerror="false"`, pair it with `errorProperty` or another check so errors are never silently missed.
 
-## 3. Dùng errorProperty để ghi nhận compile failure
+## 3. Using errorProperty to Record Compile Failure
 
-Thuộc tính `errorProperty` nhận tên property mà Ant sẽ đặt khi compiler báo lỗi:
+The `errorProperty` attribute takes the name of a property Ant will set when the compiler reports errors:
 
 ```xml
 <target name="compile">
@@ -72,15 +72,15 @@ Thuộc tính `errorProperty` nhận tên property mà Ant sẽ đặt khi compi
 </target>
 ```
 
-Nếu compiler báo lỗi, Ant đặt property `compile.failed`. Nếu biên dịch thành công, property này không được đặt bởi lần gọi javac đó.
+If the compiler reports errors, Ant sets the `compile.failed` property. If compilation succeeds, this property is not set by that javac invocation.
 
-`errorProperty` chỉ là một dấu hiệu trạng thái. Nó không chứa toàn bộ thông báo lỗi, tên file, số dòng hoặc nội dung diagnostics. Các chi tiết compiler vẫn được in ra log; property giúp build quyết định bước tiếp theo.
+`errorProperty` is only a status marker. It does not contain the full error message, filename, line numbers, or diagnostic contents. Compiler details are still printed to the log; the property helps the build decide the next step.
 
-Một điểm quan trọng: điều kiện cổ điển `if` và `unless` của Ant kiểm tra property có tồn tại hay không, không kiểm tra giá trị boolean của property. Với `errorProperty`, ta tận dụng đúng ngữ nghĩa này: property chỉ được đặt khi compile lỗi, vì vậy có thể dùng `if="compile.failed"` hoặc `<fail if="compile.failed">` để phản ứng.
+An important point: Ant's classic `if` and `unless` conditions check whether a property exists, not the boolean value of the property. With `errorProperty`, we leverage this exact semantics: the property is set only when compilation fails, so we can use `if="compile.failed"` or `<fail if="compile.failed">` to react.
 
-## 4. Kết hợp failonerror=false và errorProperty để đưa ra thông báo riêng
+## 4. Combining failonerror=false and errorProperty to Emit Custom Messages
 
-Đây là mẫu thường dùng khi muốn compiler in diagnostics trước, sau đó Ant dừng với message của dự án:
+This is a common pattern when you want the compiler to print diagnostics first, and then have Ant stop with a project-specific message:
 
 ```xml
 <target name="compile">
@@ -98,21 +98,21 @@ Một điểm quan trọng: điều kiện cổ điển `if` và `unless` của 
 </target>
 ```
 
-**Trình tự thực hiện:**
+**Execution sequence:**
 
-1. Ant gọi compiler thông qua task `<javac>`.
-2. Nếu compiler báo lỗi, task đặt property `compile.failed` nhưng không dừng ngay vì `failonerror="false"`.
-3. Ant thực hiện task `<fail>` tiếp theo.
-4. Nếu `compile.failed` tồn tại, `<fail>` được kích hoạt và build thất bại với message riêng.
-5. Nếu property không tồn tại, `<fail>` không kích hoạt và thông báo compile thành công được in ra.
+1. Ant invokes the compiler via the `<javac>` task.
+2. If the compiler reports errors, the task sets the `compile.failed` property without stopping immediately because `failonerror="false"`.
+3. Ant executes the next `<fail>` task.
+4. If `compile.failed` exists, `<fail>` triggers and the build fails with the custom message.
+5. If the property does not exist, `<fail>` does not trigger and the compilation success message is printed.
 
-Message của `<fail>` có thể nêu module, source set hoặc giai đoạn đang biên dịch. Compiler diagnostics phía trên vẫn cung cấp chi tiết file và dòng lỗi.
+The `<fail>` message can mention the module, source set, or compilation phase. Compiler diagnostics above still provide file and line error details.
 
-Nếu chỉ cần build dừng với lỗi compiler mặc định, không cần đặt `failonerror="false"` và `errorProperty`; giữ mặc định `failonerror="true"` đơn giản hơn.
+If you only need the build to stop with default compiler errors, there is no need to set `failonerror="false"` and `errorProperty`; keeping the default `failonerror="true"` is simpler.
 
-## 5. Sơ đồ hai cách xử lý
+## 5. Diagram of the Two Handling Approaches
 
-**Fail-fast với mặc định:**
+**Fail-fast with the default:**
 
 ```text
 <javac failonerror="true">
@@ -127,7 +127,7 @@ Nếu chỉ cần build dừng với lỗi compiler mặc định, không cần 
  Next task  BUILD FAILED
 ```
 
-**Ghi nhận lỗi rồi dừng có kiểm soát:**
+**Record error then stop in a controlled way:**
 
 ```text
 <javac failonerror="false" errorProperty="compile.failed">
@@ -153,11 +153,11 @@ Nếu chỉ cần build dừng với lỗi compiler mặc định, không cần 
  Continue  BUILD FAILED
 ```
 
-Trong mẫu thứ hai, `<fail>` là điểm quyết định cuối cùng. Không nên bỏ bước fail hoặc một bước kiểm tra tương đương nếu compile failure phải làm pipeline thất bại.
+In the second pattern, `<fail>` is the final decision point. Do not omit the fail step or an equivalent check if compilation failure must fail the pipeline.
 
-## 6. Dùng errorProperty trong target compile riêng
+## 6. Using errorProperty in a Separate Compile Target
 
-Một build có thể tách `init`, `compile`, `test` và `package`. Khi đó target compile chịu trách nhiệm xác nhận compiler thành công trước khi target sau được phép chạy.
+A build may separate `init`, `compile`, `test`, and `package`. The compile target is then responsible for confirming compiler success before subsequent targets are allowed to run.
 
 ```xml
 <project name="sample-app" default="package" basedir=".">
@@ -190,13 +190,13 @@ Một build có thể tách `init`, `compile`, `test` và `package`. Khi đó ta
 </project>
 ```
 
-Khi compile lỗi, `<fail>` trong target compile dừng build. Vì `test` phụ thuộc `compile`, target test không được chạy; tương tự, package cũng không được thực hiện.
+When compilation fails, `<fail>` inside the compile target halts the build. Because `test` depends on `compile`, the test target does not run; similarly, package is not executed either.
 
-Đây là cách đưa quy tắc lỗi vào đúng ranh giới của bước biên dịch. Target phía sau không cần tự kiểm tra lại property compile failure.
+This places the failure rule right at the boundary of the compilation step. Downstream targets do not need to re-check the compile failure property themselves.
 
-## 7. Xử lý riêng main source và test source
+## 7. Handling Main Source and Test Source Separately
 
-Ứng dụng Java thường có hai nhóm source: mã nguồn chính và mã nguồn kiểm thử. Có thể dùng hai property lỗi riêng để thông báo chính xác nhóm nào thất bại.
+Java applications normally have two source groups: main source code and test source code. Two separate error properties can be used to report accurately which group failed.
 
 ```xml
 <project name="tested-app" default="verify" basedir=".">
@@ -250,42 +250,42 @@ Khi compile lỗi, `<fail>` trong target compile dừng build. Vì `test` phụ 
 </project>
 ```
 
-`main.compile.failed` và `test.compile.failed` giúp phân biệt lỗi biên dịch ứng dụng với lỗi biên dịch test. Classpath của test có cả class chính, test class và thư viện test. Trong dự án thực tế, cần cấu hình dependency test đúng với framework đang sử dụng.
+`main.compile.failed` and `test.compile.failed` distinguish application compilation errors from test compilation errors. The test classpath contains main classes, test classes, and test libraries. In a real project, configure test dependencies matching the framework in use.
 
-## 8. Phân biệt lỗi biên dịch với lỗi cấu hình compiler
+## 8. Distinguishing Compilation Errors from Compiler Configuration Errors
 
-`failonerror` và `errorProperty` được dùng để xử lý kết quả biên dịch do compiler báo về. Chúng không biến mọi vấn đề cấu hình Ant thành một compile failure có thể xử lý bằng property.
+`failonerror` and `errorProperty` handle compilation results reported by the compiler. They do not turn every Ant configuration issue into a compile failure handleable via a property.
 
-Ví dụ các vấn đề có thể khiến task thất bại theo cơ chế lỗi của Ant:
+Examples of issues that can fail the task via Ant's own error mechanism:
 
-- Không tìm thấy compiler hoặc JDK cần thiết.
-- `srcdir` hoặc `destdir` sai, không truy cập được.
-- Classpath hoặc cấu hình task không hợp lệ.
-- Adapter/compiler không thể khởi tạo hoặc gặp lỗi thực thi.
+- Required compiler or JDK not found.
+- Invalid or inaccessible `srcdir` or `destdir`.
+- Invalid classpath or task configuration.
+- Adapter/compiler unable to initialize or encountering an execution error.
 
-Trong các trường hợp này, Ant có thể ném lỗi task/build trực tiếp. Không nên giả định `failonerror="false"` sẽ che giấu tất cả lỗi môi trường, lỗi cấu hình hoặc lỗi nội bộ của compiler. `errorProperty` không phải một bộ bắt ngoại lệ tổng quát.
+In these cases, Ant may throw a task/build error directly. Do not assume `failonerror="false"` suppresses all environment errors, configuration errors, or internal compiler errors. `errorProperty` is not a general-purpose exception catcher.
 
-Vì vậy, hãy đọc diagnostics đầu tiên trong log. Nếu compiler chạy và báo lỗi source, `errorProperty` là cờ phù hợp. Nếu task không thể khởi tạo compiler hoặc truy cập thư mục, cần sửa cấu hình môi trường, đường dẫn hoặc classpath.
+Therefore, read the first diagnostics in the log. If the compiler ran and reported source errors, `errorProperty` is the right flag. If the task could not initialize the compiler or access directories, fix the environment configuration, paths, or classpath.
 
-## 9. Property lỗi có tính bất biến
+## 9. Error Properties Are Immutable
 
-Ant property có tính bất biến: khi đã được đặt, property không thể được gán lại giá trị khác bằng một lần khai báo thông thường sau đó.
+Ant properties are immutable: once set, a property cannot be reassigned a different value by a subsequent ordinary declaration.
 
-Điều này có ý nghĩa khi nhiều task `<javac>` dùng cùng một `errorProperty` trong một lần chạy build. Nếu lần compile đầu tiên đặt `compile.failed`, property đó vẫn tồn tại cho những lần kiểm tra tiếp theo trong cùng project. Một lần compile sau thành công không tự xóa cờ lỗi.
+This matters when multiple `<javac>` tasks share the same `errorProperty` within one build run. If the first compilation sets `compile.failed`, that property persists for subsequent checks in the same project. A later successful compilation does not automatically clear the error flag.
 
-Ví dụ không nên dùng lại một property chung cho các bước độc lập nếu cần phân biệt trạng thái:
+For example, do not reuse one shared property across independent steps if their states must be distinguished:
 
 ```xml
-<!-- Nên dùng property riêng cho từng nhóm source. -->
+<!-- Use separate properties for each source group. -->
 <javac ... errorProperty="main.compile.failed"/>
 <javac ... errorProperty="test.compile.failed"/>
 ```
 
-Nếu cần thực hiện nhiều lượt compile độc lập với trạng thái mới, có thể tách thành build invocation riêng hoặc thiết kế property theo từng bước. Không giả định Ant tự reset error property giữa các lần gọi task.
+If multiple independent compilation passes must run with fresh state, split them into separate build invocations or design per-step properties. Do not assume Ant automatically resets error properties between task calls.
 
-## 10. Kết hợp errorProperty với các bước xử lý sau lỗi
+## 10. Combining errorProperty with Post-Error Processing Steps
 
-Một lý do hợp lý để đặt `failonerror="false"` là cần chạy thêm một số thao tác chẩn đoán trước khi dừng. Ví dụ, có thể ghi thông tin về module hoặc lưu một báo cáo phụ trợ:
+One valid reason to set `failonerror="false"` is needing to run extra diagnostic steps before stopping. For example, logging module info or saving an auxiliary report:
 
 ```xml
 <target name="compile-module">
@@ -302,47 +302,47 @@ Một lý do hợp lý để đặt `failonerror="false"` là cần chạy thêm
 </target>
 ```
 
-Task sau javac chỉ nên thực hiện công việc an toàn khi compile lỗi, chẳng hạn ghi message hoặc lưu báo cáo. Không nên tiếp tục đóng gói, publish hoặc deploy class output không hoàn chỉnh rồi mới fail ở cuối.
+Tasks after javac should perform only safe work when compilation fails, such as logging messages or saving reports. Do not continue packaging, publishing, or deploying incomplete class outputs only to fail at the end.
 
-Nếu cần thu thập lỗi của nhiều module trước khi dừng, có thể ghi nhận cờ lỗi riêng cho từng module và tổng hợp ở một target cuối. Tuy nhiên, điều này phải được thiết kế rõ ràng để tránh một module lỗi nhưng module phụ thuộc vẫn dùng output không hợp lệ.
+If errors across multiple modules need to be collected before stopping, record separate error flags per module and aggregate them in a final target. However, design this carefully to avoid a failing module causing dependent modules to use invalid outputs.
 
-## 11. failonerror và errorProperty khác nhau thế nào?
+## 11. How Do failonerror and errorProperty Differ?
 
-| Thuộc tính | Vai trò | Có tự dừng build? | Dùng khi nào? |
+| Attribute | Role | Automatically Stops Build? | When to Use? |
 |---|---|---|---|
-| `failonerror="true"` | Chỉ định javac làm build thất bại ngay khi compile lỗi | Có | Build thông thường, muốn fail-fast |
-| `failonerror="false"` | Cho phép task tiếp tục sau compile error | Không chỉ vì compile error | Cần xử lý trạng thái trước khi dừng |
-| `errorProperty="compile.failed"` | Đặt cờ property nếu compiler báo lỗi | Không, tự nó không dừng build | Cần kiểm tra hoặc phân loại lỗi ở task tiếp theo |
-| `<fail if="compile.failed">` | Dừng build nếu cờ lỗi tồn tại | Có | Muốn message riêng hoặc đặt điểm dừng có chủ đích |
+| `failonerror="true"` | Instructs javac to fail the build immediately on compile errors | Yes | Standard builds wanting fail-fast |
+| `failonerror="false"` | Allows the task to continue after compile errors | Not solely due to compile errors | Need to process status before stopping |
+| `errorProperty="compile.failed"` | Sets a property flag if the compiler reports errors | No, does not stop the build by itself | Need to inspect or classify errors in subsequent tasks |
+| `<fail if="compile.failed">` | Stops the build if the error flag exists | Yes | Want a custom message or intentional stop point |
 
-Hai thuộc tính không thay thế nhau. `failonerror` điều khiển hành vi thất bại của task javac; `errorProperty` cung cấp thông tin trạng thái cho build script. Khi dùng `failonerror=false`, cần có bước xử lý cờ lỗi nếu compile failure vẫn phải làm build thất bại.
+These two attributes do not replace each other. `failonerror` controls failure behavior of the javac task; `errorProperty` provides status information to the build script. When using `failonerror=false`, include a step to process the error flag if compile failures must still fail the build.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Build dừng ngay, không chạy `<fail>` tùy chỉnh | `failonerror` đang là `true` | Đặt `failonerror="false"` nếu cần kiểm soát điểm dừng sau javac |
-| Build báo thành công dù compiler in lỗi | Dùng `failonerror="false"` nhưng không kiểm tra `errorProperty` | Thêm `<fail if="...">` hoặc một bước kiểm tra tương đương |
-| `<fail if="compile.failed">` không chạy | Tên property khác với `errorProperty` hoặc compiler không báo compile error | Kiểm tra chính tả property và diagnostics javac |
-| Build vẫn fail trước khi đến bước kiểm tra property | Lỗi task/cấu hình/compiler adapter thay vì compile error được ghi nhận | Kiểm tra JDK, `srcdir`, `destdir`, classpath và log lỗi gốc |
-| Lần compile sau vẫn bị xem là lỗi | Property đã được đặt từ lần compile trước và không tự bị xóa | Dùng property riêng cho từng compile step hoặc invocation |
-| Message không nêu module nào lỗi | Dùng một message chung cho nhiều source set | Đưa tên module/source set vào message |
+| Build stops immediately without running custom `<fail>` | `failonerror` is `true` | Set `failonerror="false"` if you need to control the stop point after javac |
+| Build reports success even though compiler printed errors | Using `failonerror="false"` without checking `errorProperty` | Add `<fail if="...">` or an equivalent check step |
+| `<fail if="compile.failed">` does not run | Property name differs from `errorProperty` or compiler did not report a compile error | Check property spelling and javac diagnostics |
+| Build still fails before reaching property check | Task/configuration/compiler adapter error instead of recorded compile error | Check JDK, `srcdir`, `destdir`, classpath, and original error log |
+| Later compilation is still treated as failed | Property was set by an earlier compilation and is not auto-cleared | Use separate properties per compile step or invocation |
+| Message does not state which module failed | One generic message used across multiple source sets | Include module/source set name in message |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-1. Tạo lớp Java có một lỗi cú pháp và chạy target compile với cấu hình mặc định. Quan sát Ant dừng ngay khi compiler báo lỗi.
-2. Đặt `failonerror="false"` và chạy lại. Quan sát compiler vẫn in diagnostics nhưng các task tiếp theo có thể chạy.
-3. Thêm `errorProperty="compile.failed"` rồi thêm `<fail if="compile.failed">` với message riêng.
-4. Sửa lỗi source và chạy lại. Khi compile thành công, property lỗi không được đặt trong invocation mới và target có thể tiếp tục.
-5. Tách main source và test source, dùng hai error property khác nhau để xác định nhóm compile lỗi.
-6. Thử sai đường dẫn `srcdir` để phân biệt lỗi cấu hình task với lỗi source do compiler báo.
-7. Tạo target `package` phụ thuộc `compile`, xác nhận package không chạy khi target compile kết thúc bằng `<fail>`.
-8. Viết message có tên module, source set và bước bị chặn để người đọc log có thể xác định nơi cần sửa.
+1. Create a Java class with a syntax error and run the compile target with default settings. Observe Ant stopping immediately when the compiler reports the error.
+2. Set `failonerror="false"` and run again. Observe the compiler still printing diagnostics while subsequent tasks can run.
+3. Add `errorProperty="compile.failed"` and then add `<fail if="compile.failed">` with a custom message.
+4. Fix the source error and run again. When compilation succeeds, the error property is not set in a new invocation and the target can continue.
+5. Separate main sources and test sources, using two different error properties to identify which group failed to compile.
+6. Test an invalid `srcdir` path to distinguish task configuration errors from source errors reported by the compiler.
+7. Create a `package` target depending on `compile`, confirming package does not run when the compile target ends with `<fail>`.
+8. Write messages containing the module name, source set, and blocked step so log readers can identify what needs fixing.
 
-## 14. Nguyên tắc áp dụng trong CI
+## 14. Principles for Applying in CI
 
-Với pipeline thông thường, giữ `failonerror="true"` để compile lỗi làm job thất bại ngay. Chỉ dùng `failonerror="false"` khi có nhu cầu rõ ràng phải thực hiện thêm thao tác sau khi compiler báo lỗi. Trong trường hợp đó, luôn khai báo `errorProperty` và có bước fail hoặc tổng hợp trạng thái trước khi target phụ thuộc tiếp tục.
+For normal pipelines, keep `failonerror="true"` so compilation errors fail the job immediately. Only use `failonerror="false"` when there is a clear need to run extra actions after the compiler reports errors. In that case, always declare `errorProperty` and include a fail or status-aggregation step before dependent targets continue.
 
-Đặt kiểm tra compile ở ranh giới giữa `compile` và `test`/`package`. Không cho bước phát hành sử dụng output không hoàn chỉnh. Giữ compiler diagnostics trong log và thêm message Ant có ngữ cảnh để phân biệt module hoặc source set bị lỗi.
+Place compile checks at the boundary between `compile` and `test`/`package`. Do not allow release steps to consume incomplete outputs. Keep compiler diagnostics in the log and add contextual Ant messages to distinguish the failing module or source set.
 
-Điều quan trọng là trạng thái build cuối cùng phải phản ánh đúng kết quả compiler. Một lần chạy Ant chỉ được xem là thành công khi tất cả nhóm source bắt buộc đã biên dịch thành công và các bước kiểm tra tiếp theo hoàn tất.
+What matters is that the final build status accurately reflects compiler results. An Ant run should only be considered successful when all required source groups have compiled cleanly and subsequent verification steps have completed.

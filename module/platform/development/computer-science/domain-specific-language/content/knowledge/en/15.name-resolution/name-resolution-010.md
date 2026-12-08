@@ -1,27 +1,27 @@
-# Chẩn đoán tên không hợp lệ trong DSL
+# Invalid-Name Diagnostics in a DSL
 
-Trong ngôn ngữ đặc tả miền (Domain-Specific Language, DSL), người dùng thường đặt tên cho biến, quy tắc, kiểu dữ liệu, hàm, trường, module hoặc tài nguyên miền. Khi một tên xuất hiện trong chương trình, hệ thống phải xác định tên đó chỉ đến đối tượng nào. Quá trình này được gọi là **phân giải tên** (*name resolution*).
+In a Domain-Specific Language (DSL), users typically name variables, rules, data types, functions, fields, modules, or domain resources. When a name appears in a program, the system must determine which object that name refers to. This process is called **name resolution**.
 
-Một tên có thể đúng về mặt ký tự nhưng vẫn không hợp lệ trong ngữ cảnh sử dụng. Ví dụ, tên có thể chưa được khai báo, nằm ngoài phạm vi nhìn thấy, bị trùng với một khai báo khác, tham chiếu đến sai loại đối tượng hoặc mơ hồ vì nhiều đối tượng cùng phù hợp. Một số tên còn sai ngay từ bước phân tích từ vựng, chẳng hạn chứa ký tự không được phép hoặc vi phạm quy tắc đặt tên.
+A name can be lexically valid yet still invalid in its usage context. For example, the name may be undeclared, outside the visible scope, duplicated by another declaration, referencing the wrong kind of object, or ambiguous because multiple objects match. Some names are already invalid at the lexical analysis stage, such as containing disallowed characters or violating naming rules.
 
-**Chẩn đoán tên không hợp lệ** (*invalid-name diagnostics*) là cơ chế phát hiện, phân loại và giải thích những vấn đề đó cho người dùng. Chẩn đoán tốt giúp người viết biết tên nào có vấn đề, lỗi xảy ra ở đâu, vì sao tên không được chấp nhận và có thể sửa bằng cách nào. Chẩn đoán cũng cần giúp compiler tiếp tục phân tích những phần độc lập để có thể báo nhiều lỗi hữu ích trong một lần chạy.
+**Invalid-name diagnostics** are the mechanism for detecting, classifying, and explaining those issues to users. Good diagnostics help authors know which name has a problem, where the error occurs, why the name is rejected, and how it can be fixed. Diagnostics must also help the compiler continue analyzing independent parts so multiple helpful errors can be reported in a single run.
 
-## 1. Tên và phân giải tên trong DSL
+## 1. Names and Name Resolution in a DSL
 
-### 1.1. Tên là gì?
+### 1.1. What Is a Name?
 
-Tên (*name*) là ký hiệu dùng để tham chiếu đến một khai báo hoặc thành phần trong mô hình. Tùy DSL, tên có thể đại diện cho:
+A **name** is a symbol used to reference a declaration or component in a model. Depending on the DSL, a name can represent:
 
-- Biến hoặc hằng số.
-- Kiểu dữ liệu hoặc type alias.
-- Hàm, toán tử hoặc bộ chuyển đổi.
-- Quy tắc, workflow hoặc hành động.
-- Thuộc tính của một đối tượng miền.
-- Module, namespace hoặc package.
-- Bảng, trường dữ liệu hoặc nguồn dữ liệu.
-- Tham số generic hoặc tham số hàm.
+- A variable or constant.
+- A data type or type alias.
+- A function, operator, or transformer.
+- A rule, workflow, or action.
+- A property of a domain object.
+- A module, namespace, or package.
+- A table, data field, or data source.
+- A generic parameter or function parameter.
 
-Ví dụ:
+For example:
 
 ~~~text
 let orderTotal = order.total
@@ -32,34 +32,34 @@ rule WeekendDiscount {
 }
 ~~~
 
-Trong ví dụ, orderTotal, order, total, WeekendDiscount, customer, tier và applyDiscount đều là những tên cần được hiểu theo các quy tắc khai báo và phạm vi của DSL.
+In this example, `orderTotal`, `order`, `total`, `WeekendDiscount`, `customer`, `tier`, and `applyDiscount` are all names that must be interpreted according to the DSL's declaration and scoping rules.
 
-### 1.2. Phân giải tên là gì?
+### 1.2. What Is Name Resolution?
 
-Phân giải tên là quá trình tìm đối tượng mà một tên tham chiếu đến. Bộ phân giải thường sử dụng:
+Name resolution is the process of finding the object that a name references. The resolver typically uses:
 
-- Văn bản tên và cấu trúc định danh.
-- Phạm vi hiện tại (scope).
-- Các khai báo có hiệu lực trong phạm vi đó.
-- Namespace hoặc module được import.
-- Loại đối tượng mà ngữ cảnh đang yêu cầu.
-- Quy tắc che khuất tên và ưu tiên tra cứu.
+- The name text and identifier structure.
+- The current scope.
+- Declarations effective in that scope.
+- Imported namespaces or modules.
+- The object kind required by the context.
+- Name shadowing and lookup precedence rules.
 
-Ví dụ, trong biểu thức:
+For example, in the expression:
 
 ~~~text
 customer.address.city
 ~~~
 
-hệ thống có thể phải phân giải lần lượt customer, sau đó xác định kiểu của nó, tìm thuộc tính address trong kiểu đó và cuối cùng tìm city trong kiểu của address.
+the system may need to resolve `customer` first, determine its type, locate the `address` property on that type, and finally look up `city` on the type of `address`.
 
-Nếu không tìm thấy một thành phần ở bất kỳ bước nào, hệ thống cần chỉ ra chính xác thành phần gây lỗi. Một thông báo chung như “không phân giải được biểu thức” sẽ không đủ hữu ích.
+If a segment is not found at any step, the system must pinpoint the exact failing segment. A generic message like "could not resolve expression" will not be sufficiently helpful.
 
-### 1.3. Tên hợp lệ phụ thuộc vào ngữ cảnh
+### 1.3. Name Validity Depends on Context
 
-Một tên có thể hợp lệ ở vị trí này nhưng không hợp lệ ở vị trí khác.
+A name may be valid in one position yet invalid in another.
 
-Ví dụ:
+For example:
 
 ~~~text
 type Customer
@@ -67,48 +67,48 @@ type Customer
 let customer: Customer
 ~~~
 
-Customer hợp lệ ở vị trí yêu cầu kiểu. Nhưng nếu một DSL có cú pháp gọi hàm và người dùng viết:
+`Customer` is valid in a position requiring a type. However, if a DSL has function-call syntax and the user writes:
 
 ~~~text
 Customer()
 ~~~
 
-thì việc có tìm thấy kiểu Customer chưa đủ để kết luận lời gọi hợp lệ. Ngữ cảnh có thể yêu cầu một hàm hoặc constructor có thể gọi được.
+finding the type `Customer` is not enough to conclude the call is valid. The context may require a callable function or constructor.
 
-Vì vậy, chẩn đoán tên cần phân biệt “không tìm thấy tên” với “đã tìm thấy tên nhưng không đúng loại đối tượng cần dùng”.
+Therefore, name diagnostics need to distinguish "name not found" from "name found, but not the required object kind".
 
-## 2. Các lớp lỗi liên quan đến tên
+## 2. Categories of Name-Related Errors
 
-Tên không hợp lệ có thể được phát hiện ở nhiều giai đoạn. Phân loại rõ giúp hệ thống đưa ra thông báo chính xác và tránh gộp mọi trường hợp vào một lỗi chung.
+Invalid names can be detected across multiple phases. Clear classification helps the system deliver accurate messages and avoid lumping every case into one generic error.
 
-| Nhóm lỗi | Ý nghĩa | Ví dụ |
+| Error Category | Meaning | Example |
 |---|---|---|
-| Lỗi từ vựng | Chuỗi ký tự không tạo thành định danh hợp lệ | customer-name trong DSL không cho phép dấu gạch ngang |
-| Tên chưa khai báo | Không có khai báo phù hợp trong phạm vi tra cứu | Dùng customerTier khi chưa khai báo |
-| Tên trùng | Có nhiều khai báo xung đột trong cùng phạm vi | Khai báo hai biến cùng tên trong một block |
-| Tên mơ hồ | Nhiều khai báo đều phù hợp với một tham chiếu | Hai module import cùng tên format |
-| Tên không truy cập được | Khai báo tồn tại nhưng không hiển thị ở ngữ cảnh hiện tại | Gọi thành phần private từ module khác |
-| Sai namespace | Tên được viết với đường dẫn namespace không hợp lệ | finance.tax.rate khi module finance không có tax |
-| Sai loại đối tượng | Tên tồn tại nhưng không đúng loại mà vị trí đó yêu cầu | Dùng biến như một kiểu dữ liệu |
-| Sai chữ ký | Tên hàm tồn tại nhưng không có overload phù hợp | Gọi round với số lượng đối số không hợp lệ |
-| Tên dành riêng | Tên xung đột với từ khóa hoặc tên hệ thống không được phép dùng | Khai báo biến tên when |
-| Sai chuẩn hóa hoặc ký tự | Tên có biểu diễn Unicode hoặc ký tự gây nhầm lẫn | Hai định danh nhìn giống nhau nhưng khác chuỗi chuẩn hóa |
+| Lexical error | Character sequence does not form a valid identifier | `customer-name` in a DSL disallowing hyphens |
+| Undeclared name | No matching declaration in lookup scopes | Using `customerTier` before declaring it |
+| Duplicate name | Multiple conflicting declarations in the same scope | Declaring two variables with the same name in a block |
+| Ambiguous name | Multiple declarations match a single reference equally well | Two imported modules both provide `format` |
+| Inaccessible name | Declaration exists but is not visible in current context | Calling a `private` component from another module |
+| Wrong namespace | Name written with an invalid namespace path | `finance.tax.rate` when module `finance` has no `tax` |
+| Wrong object kind | Name exists but is not the kind required by that position | Using a variable as a data type |
+| Wrong signature | Function name exists but no overload matches | Calling `round` with an invalid argument count |
+| Reserved name | Name conflicts with a keyword or disallowed system name | Declaring a variable named `when` |
+| Normalization or character error | Name has Unicode representations or confusing characters | Two identifiers look identical yet differ after normalization |
 
-Không phải mọi DSL đều có đủ các nhóm trên. Một ngôn ngữ nhỏ có thể chỉ cần lỗi từ vựng, chưa khai báo và khai báo trùng. Một DSL có module, plugin và hệ kiểu phong phú thường cần nhiều loại chẩn đoán hơn.
+Not every DSL has all of these categories. A small language may need only lexical, undeclared, and duplicate-declaration errors. A DSL with modules, plugins, and a rich type system typically needs more diagnostic categories.
 
-## 3. Lỗi định danh ở bước từ vựng
+## 3. Identifier Errors at the Lexical Stage
 
-### 3.1. Quy tắc định danh
+### 3.1. Identifier Rules
 
-Trước khi phân giải, lexer cần xác định chuỗi ký tự có phải một định danh hợp lệ hay không. Một quy tắc đơn giản có thể là:
+Before resolution, the lexer must determine whether a character sequence is a valid identifier. A simple rule might be:
 
 ~~~text
 identifier = letter, { letter | digit | "_" } ;
 ~~~
 
-Với quy tắc này, tên bắt đầu bằng chữ cái và phần tiếp theo có thể gồm chữ cái, chữ số hoặc dấu gạch dưới.
+With this rule, a name starts with a letter and subsequent characters can be letters, digits, or underscores.
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~text
 customer
@@ -117,7 +117,7 @@ order_total
 DiscountPolicy
 ~~~
 
-Ví dụ không hợp lệ theo quy tắc trên:
+Invalid examples under the rule above:
 
 ~~~text
 2customer
@@ -125,23 +125,23 @@ order-total
 customer name
 ~~~
 
-Thông báo lỗi nên giải thích quy tắc bị vi phạm, ví dụ: “Tên định danh không được bắt đầu bằng chữ số” thay vì chỉ báo “token không hợp lệ”.
+Error messages should explain the violated rule, such as "Identifier cannot start with a digit", rather than simply reporting "invalid token".
 
-### 3.2. Ký tự đặc biệt và dấu phân cách
+### 3.2. Special Characters and Separators
 
-Một DSL có thể cho phép một số ký tự đặc biệt trong tên, chẳng hạn dấu gạch ngang hoặc dấu chấm. Tuy nhiên, nếu dấu chấm cũng dùng để truy cập thuộc tính hoặc phân cách namespace, lexer và parser phải có quy tắc phân biệt rõ.
+A DSL may allow certain special characters in names, such as hyphens or dots. However, if dots are also used for property access or namespace separation, the lexer and parser must have clear disambiguation rules.
 
-Ví dụ:
+For example:
 
 ~~~text
 customer.address
 ~~~
 
-Có thể là một tên định danh có phân cấp, hoặc là phép truy cập thuộc tính address trên đối tượng customer. Chẩn đoán cần dựa trên cấu trúc cú pháp đã được xác định, không tự đoán ý định chỉ từ chuỗi ký tự.
+This could be a hierarchical identifier name or a property access `address` on object `customer`. Diagnostics must be based on defined syntactic structure rather than guessing intent solely from character strings.
 
-### 3.3. Từ khóa dành riêng
+### 3.3. Reserved Keywords
 
-Một số từ được dành riêng cho cú pháp:
+Some words are reserved for syntax:
 
 ~~~text
 rule
@@ -152,86 +152,86 @@ function
 import
 ~~~
 
-Nếu người dùng khai báo:
+If a user declares:
 
 ~~~text
 let when = 10
 ~~~
 
-parser có thể từ chối vì when là từ khóa. Diagnostic nên nêu tên từ khóa và có thể gợi ý tên thay thế như whenValue nếu phù hợp.
+the parser may reject it because `when` is a keyword. The diagnostic should name the keyword and may suggest an alternative name like `whenValue` if appropriate.
 
-Một DSL có thể dùng từ khóa theo ngữ cảnh, nghĩa là một từ chỉ là từ khóa ở một vị trí nhất định. Khi đó, thông báo lỗi cần phản ánh đúng ngữ cảnh thay vì tuyên bố từ đó luôn bị cấm.
+A DSL may use contextual keywords, meaning a word is a keyword only in specific positions. In that case, error messages must reflect the exact context rather than claiming the word is always forbidden.
 
-### 3.4. Unicode và ký tự nhìn giống nhau
+### 3.4. Unicode and Look-Alike Characters
 
-Nếu DSL hỗ trợ Unicode trong định danh, cần quy định:
+If the DSL supports Unicode in identifiers, specify:
 
-- Những nhóm ký tự Unicode nào được phép.
-- Có phân biệt chữ hoa và chữ thường không.
-- Chuỗi được chuẩn hóa theo dạng nào.
-- Cách xử lý ký tự kết hợp.
-- Có chấp nhận ký tự vô hình hoặc ký tự điều khiển không.
+- Which Unicode character classes are permitted.
+- Whether identifiers are case-sensitive.
+- Which normalization form strings undergo.
+- How combining characters are handled.
+- Whether invisible characters or control characters are accepted.
 
-Hai tên có thể nhìn giống nhau trên màn hình nhưng có chuỗi mã khác nhau. Ví dụ, một chữ cái có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng chữ cái cộng dấu kết hợp. Nếu không có quy tắc chuẩn hóa, người dùng có thể khó nhận ra vì sao hai tên không trùng nhau.
+Two names may look identical on screen while having different code-point sequences. For example, an accented letter can be represented as a precomposed code point or a base letter plus a combining mark. Without normalization rules, users may struggle to understand why two names do not match.
 
-Một số ký tự đồng hình (*homoglyph*) trong các bảng chữ cái khác nhau cũng có thể tạo tên trông giống tên chuẩn. Với DSL có quyền truy cập dữ liệu hoặc hành động quan trọng, hệ thống nên cảnh báo hoặc hạn chế những tên dễ gây nhầm lẫn.
+**Homoglyphs** from different scripts can also create names resembling standard names. For DSLs with access to sensitive data or critical actions, the system should warn about or restrict easily confused names.
 
-### 3.5. Chẩn đoán ở giai đoạn lexer
+### 3.5. Diagnostics at the Lexer Stage
 
-Lexer thường có vị trí nguồn chính xác cho token lỗi. Một diagnostic nên chứa:
+The lexer usually has the exact source location for an erroneous token. A diagnostic should include:
 
-- Mã lỗi ổn định, ví dụ LEX_INVALID_IDENTIFIER.
-- Vị trí bắt đầu và kết thúc của chuỗi lỗi.
-- Nội dung tên đã đọc được nếu có.
-- Quy tắc định danh liên quan.
-- Gợi ý sửa khi có thể xác định chắc chắn.
+- A stable error code, such as `LEX_INVALID_IDENTIFIER`.
+- Start and end positions of the offending text.
+- The identifier text read so far, if available.
+- The relevant identifier rule.
+- A fix suggestion when reliably determinable.
 
-Nếu lexer có thể phục hồi, nó nên bỏ qua phần token lỗi hoặc tạo token lỗi có kiểm soát để parser tiếp tục xử lý phần còn lại.
+If the lexer can recover, it should skip the erroneous token or emit a controlled error token so the parser can continue processing the rest of the input.
 
-## 4. Tên chưa được khai báo
+## 4. Undeclared Names
 
-### 4.1. Khái niệm
+### 4.1. Concept
 
-Tên chưa khai báo (*unresolved name* hoặc *undefined name*) xảy ra khi hệ thống không tìm thấy khai báo phù hợp trong tất cả phạm vi tra cứu được phép.
+An **unresolved name** (or **undefined name**) occurs when the system finds no matching declaration in any permitted lookup scope.
 
-Ví dụ:
+For example:
 
 ~~~text
 let total = order.amount
 let tax = taxRate * total
 ~~~
 
-Nếu taxRate chưa được khai báo, hệ thống cần báo tên này chưa được định nghĩa.
+If `taxRate` has not been declared, the system must report that this name is undefined.
 
-### 4.2. Phân biệt chưa khai báo với không truy cập được
+### 4.2. Distinguishing Undeclared from Inaccessible
 
-Hai trường hợp thường bị nhầm:
+Two cases are frequently confused:
 
-- Chưa khai báo: không có đối tượng phù hợp trong tập khai báo mà hệ thống biết.
-- Không truy cập được: có đối tượng phù hợp nhưng quy tắc visibility không cho phép dùng tại đây.
+- Undeclared: there is no matching object in the declarations known to the system.
+- Inaccessible: a matching object exists, yet visibility rules forbid using it here.
 
-Ví dụ, nếu finance.taxRate tồn tại nhưng là private, việc truy cập từ module bán hàng nên được chẩn đoán là lỗi quyền truy cập, không phải tên không tồn tại. Sự phân biệt này giúp người dùng biết cần khai báo thêm hay thay đổi phạm vi truy cập.
+For example, if `finance.taxRate` exists yet is `private`, accessing it from the sales module should be diagnosed as an access permission error rather than a non-existent name. This distinction helps users know whether to add a declaration or adjust access scope.
 
-### 4.3. Tên chưa khai báo do sai chính tả
+### 4.3. Undeclared Names Due to Typos
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~text
 let discount = customer.discoutRate
 ~~~
 
-Trong schema, thuộc tính có thể là discountRate. Hệ thống có thể đề xuất tên gần giống:
+In the schema, the property might be `discountRate`. The system can suggest a similarly spelled name:
 
 ~~~text
-Không tìm thấy thuộc tính "discoutRate" trên kiểu Customer.
-Có phải bạn muốn dùng "discountRate"?
+Property "discoutRate" not found on type Customer.
+Did you mean "discountRate"?
 ~~~
 
-Gợi ý chỉ nên xuất hiện khi có ứng viên đủ gần và đúng ngữ cảnh. Nếu có nhiều ứng viên tương đương, hãy liệt kê một số lựa chọn thay vì tự chọn một tên.
+Suggestions should appear only when there is a sufficiently close candidate fitting the context. If multiple comparable candidates exist, list several options instead of picking one automatically.
 
-### 4.4. Tra cứu theo phạm vi
+### 4.4. Scope-Based Lookup
 
-Khi tìm tên, hệ thống thường kiểm tra phạm vi hiện tại rồi lần lượt đến phạm vi cha hoặc các namespace được import.
+When searching for a name, the system usually checks the current scope and then walks up to parent scopes or imported namespaces.
 
 ~~~text
 module sales {
@@ -243,42 +243,42 @@ module sales {
 }
 ~~~
 
-Trong hàm calculate, tên taxRate được tìm thấy ở phạm vi module nếu quy tắc của DSL cho phép tham chiếu biến module từ bên trong hàm.
+Inside `calculate`, `taxRate` is found in the module scope if DSL rules allow referencing module variables from inside functions.
 
-Nếu không tìm thấy tên ở bất kỳ phạm vi hợp lệ nào, diagnostic nên mô tả nơi tra cứu có liên quan, chẳng hạn “Không tìm thấy taxRate trong hàm hoặc module sales”.
+If the name is not found in any valid scope, the diagnostic should describe the relevant lookup context, such as "Could not find `taxRate` in function or module `sales`".
 
-## 5. Khai báo trùng tên
+## 5. Duplicate Declarations
 
-### 5.1. Trùng trong cùng phạm vi
+### 5.1. Duplicates Within the Same Scope
 
-Khai báo trùng (*duplicate declaration*) xảy ra khi một phạm vi có nhiều khai báo cùng tên mà quy tắc DSL không cho phép.
+A **duplicate declaration** occurs when a single scope contains multiple declarations with the same name where DSL rules forbid it.
 
 ~~~text
 let discountRate = 0.10
 let discountRate = 0.15
 ~~~
 
-Diagnostic hữu ích nên chỉ ra cả khai báo mới và khai báo trước:
+A helpful diagnostic should point to both the new declaration and the prior declaration:
 
 ~~~text
-Tên "discountRate" đã được khai báo trong phạm vi này.
-Khai báo đầu tiên: dòng 1.
-Khai báo trùng: dòng 2.
+Name "discountRate" is already declared in this scope.
+First declaration: line 1.
+Duplicate declaration: line 2.
 ~~~
 
-Vị trí của khai báo đầu tiên giúp người dùng tìm nơi xung đột và quyết định nên đổi tên hay cập nhật khai báo hiện có.
+The location of the first declaration helps users find the conflict and decide whether to rename or update the existing declaration.
 
-### 5.2. Khai báo trùng giữa các loại tên
+### 5.2. Duplicates Across Name Kinds
 
-Một DSL có thể cho phép hoặc cấm một biến và một hàm cùng tên. Cần định nghĩa namespace của từng loại khai báo.
+A DSL may allow or forbid a variable and a function having the same name. The namespaces of each declaration kind must be defined.
 
-Ví dụ, nếu kiểu, hàm và biến nằm trong các namespace riêng, các tên giống nhau có thể không xung đột. Nếu chúng cùng nằm trong một namespace, hệ thống cần báo lỗi hoặc có quy tắc phân giải rõ ràng.
+For example, if types, functions, and variables reside in separate namespaces, identical names may not collide. If they share a single namespace, the system must report an error or provide clear resolution rules.
 
-Không nên để kết quả phụ thuộc vào thứ tự parser gặp khai báo.
+Results must not depend on the order in which the parser encounters declarations.
 
-### 5.3. Trùng tên trong module và import
+### 5.3. Colliding Names Across Modules and Imports
 
-Hai module có thể cùng xuất một tên:
+Two modules may both export the same name:
 
 ~~~text
 import sales.format
@@ -287,25 +287,25 @@ import finance.format
 let result = format(value)
 ~~~
 
-Nếu cả hai hàm đều được đưa vào cùng một namespace không có alias, lời gọi format có thể mơ hồ. Người dùng có thể giải quyết bằng tên đầy đủ:
+If both functions are brought into the same namespace without aliases, the call `format` can be ambiguous. Users can resolve this with qualified names:
 
 ~~~text
 sales.format(value)
 finance.format(value)
 ~~~
 
-Hoặc khai báo alias:
+Or declare aliases:
 
 ~~~text
 import sales.format as formatSales
 import finance.format as formatMoney
 ~~~
 
-Diagnostic cần cho biết những khai báo nào xung đột và đưa ra cách phân biệt.
+The diagnostic should indicate which declarations conflict and offer ways to disambiguate them.
 
-### 5.4. Cho phép che khuất tên hay không?
+### 5.4. Whether to Allow Name Shadowing
 
-Một số ngôn ngữ cho phép khai báo bên trong che khuất khai báo bên ngoài:
+Some languages allow an inner declaration to shadow an outer declaration:
 
 ~~~text
 let rate = 0.05
@@ -316,17 +316,17 @@ function calculate() {
 }
 ~~~
 
-Trong hàm, rate chỉ biến cục bộ. Đây là shadowing, không nhất thiết là lỗi.
+Inside the function, `rate` refers to the local variable. This is shadowing, not necessarily an error.
 
-DSL cần quy định shadowing có được phép không, có cần cảnh báo không và cách người dùng truy cập tên ở phạm vi ngoài. Nếu shadowing bị cấm, diagnostic nên nói rõ khai báo nào bị che khuất và tại sao.
+The DSL must specify whether shadowing is allowed, whether warnings are needed, and how users can access outer-scope names. If shadowing is forbidden, the diagnostic should state clearly which declaration is being shadowed and why.
 
-## 6. Tên mơ hồ
+## 6. Ambiguous Names
 
-### 6.1. Khi nào tên mơ hồ?
+### 6.1. When Is a Name Ambiguous?
 
-Tên mơ hồ (*ambiguous name*) xảy ra khi có từ hai khai báo trở lên cùng phù hợp với một tham chiếu và quy tắc phân giải không thể chọn duy nhất.
+An **ambiguous name** occurs when two or more declarations match a single reference equally well and resolution rules cannot pick one uniquely.
 
-Ví dụ:
+For example:
 
 ~~~text
 import sales.discount
@@ -335,47 +335,47 @@ import loyalty.discount
 apply discount to order
 ~~~
 
-Nếu cả hai module đều cung cấp một đối tượng tên discount và DSL không có quy tắc ưu tiên, tham chiếu này mơ hồ.
+If both modules provide an object named `discount` and the DSL lacks a precedence rule, this reference is ambiguous.
 
-### 6.2. Khác với khai báo trùng
+### 6.2. Difference from Duplicate Declarations
 
-Khai báo trùng là xung đột trong nơi định nghĩa. Tên mơ hồ là xung đột tại nơi sử dụng do nhiều ứng viên cùng phù hợp.
+A duplicate declaration is a conflict at the definition site. An ambiguous name is a conflict at the usage site because multiple candidates match equally.
 
-Một chương trình có thể chứa nhiều khai báo cùng tên trong các namespace khác nhau mà hoàn toàn hợp lệ. Lỗi chỉ xuất hiện khi người dùng tham chiếu bằng một tên ngắn không đủ để xác định đối tượng.
+A program can contain multiple declarations with the same name in different namespaces and still be completely valid. The error occurs only when the user references one with a short name insufficient to identify the object.
 
-### 6.3. Diagnostic cần liệt kê ứng viên
+### 6.3. Diagnostics Should List Candidates
 
-Ví dụ:
+For example:
 
 ~~~text
-Tham chiếu "discount" không xác định được duy nhất.
-Các ứng viên:
+Reference "discount" could not be uniquely resolved.
+Candidates:
   - sales.discount
   - loyalty.discount
-Hãy dùng tên đầy đủ hoặc import một tên bằng alias.
+Use a qualified name or import one name with an alias.
 ~~~
 
-Nên giới hạn danh sách nếu có quá nhiều ứng viên và sắp xếp theo mức độ liên quan. Tuy nhiên, không được bỏ qua ứng viên có thể làm thay đổi kết quả.
+Limit the list if there are too many candidates and sort by relevance. However, never omit candidates that could alter the outcome.
 
-### 6.4. Không giải quyết mơ hồ bằng thứ tự ngẫu nhiên
+### 6.4. Do Not Resolve Ambiguity by Arbitrary Order
 
-Chọn ứng viên đầu tiên theo thứ tự import hoặc thứ tự quét thư mục làm cho kết quả khó dự đoán. Một thay đổi không liên quan trong cấu hình có thể khiến chương trình gọi sang hàm khác.
+Selecting the first candidate by import order or directory scan order makes results unpredictable. An unrelated change in configuration could cause the program to call a different function.
 
-Nếu DSL có quy tắc ưu tiên, ví dụ local trước imported, quy tắc đó phải được định nghĩa công khai và ổn định. Khi vẫn còn nhiều ứng viên cùng mức ưu tiên, hệ thống nên báo lỗi.
+If the DSL has precedence rules, such as local before imported, those rules must be publicly specified and deterministic. When multiple candidates still remain at the same priority level, the system should report an error.
 
-## 7. Tên tồn tại nhưng không truy cập được
+## 7. Existing but Inaccessible Names
 
-### 7.1. Phạm vi truy cập
+### 7.1. Access Scope
 
-Một khai báo có thể tồn tại nhưng chỉ được dùng trong một phạm vi:
+A declaration may exist yet be usable only within a restricted scope:
 
-- private: chỉ trong thành phần sở hữu.
-- internal: trong một module hoặc package.
-- public: được phép truy cập từ bên ngoài theo hợp đồng.
+- `private`: only within the owning component.
+- `internal`: within a module or package.
+- `public`: accessible externally per contract.
 
-Đây là các mức minh họa; DSL có thể dùng từ khóa khác hoặc chỉ có một số mức.
+These are illustrative levels; a DSL may use different keywords or have only a subset of levels.
 
-Ví dụ:
+For example:
 
 ~~~text
 module finance {
@@ -389,126 +389,126 @@ module sales {
 }
 ~~~
 
-Nếu internalTaxRule là private, tham chiếu từ module sales không hợp lệ.
+If `internalTaxRule` is private, the reference from module `sales` is invalid.
 
-### 7.2. Chẩn đoán quyền truy cập
+### 7.2. Access-Permission Diagnostics
 
-Thông báo nên nói:
+The message should state:
 
-- Tên đã tìm thấy.
-- Vị trí khai báo.
-- Mức truy cập hiện tại.
-- Phạm vi đang thực hiện truy cập.
-- Cách sửa hợp lệ nếu có.
+- That the name was found.
+- The declaration location.
+- The current access level.
+- The scope attempting the access.
+- A valid fix if one exists.
 
-Ví dụ: “finance.internalTaxRule được khai báo private trong module finance và không thể gọi từ module sales. Hãy dùng API công khai được module finance cung cấp.”
+For example: "`finance.internalTaxRule` is declared `private` in module `finance` and cannot be called from module `sales`. Use the public API provided by module `finance`."
 
-### 7.3. Không làm lộ thông tin nhạy cảm
+### 7.3. Avoiding Exposure of Sensitive Information
 
-Trong môi trường nhiều người dùng hoặc nhiều module có quyền riêng, việc tiết lộ tên khai báo không truy cập được cũng có thể làm lộ cấu trúc nội bộ.
+In multi-user or multi-module environments with separate permissions, revealing the names of inaccessible declarations can also leak internal structure.
 
-Chính sách chẩn đoán cần cân bằng giữa khả năng sửa lỗi và bảo mật. Có thể hiển thị thông báo tổng quát cho người không có quyền xem metadata, trong khi công cụ quản trị có thêm chi tiết.
+Diagnostic policies must balance debuggability and security. A generic message may be shown to users lacking permission to inspect metadata, while administrative tooling receives fuller details.
 
-## 8. Tên sai loại đối tượng
+## 8. Wrong Object Kind
 
-### 8.1. Namespace theo loại tên
+### 8.1. Namespaces by Name Kind
 
-Một DSL có thể có các namespace riêng cho:
+A DSL can have separate namespaces for:
 
-- Kiểu dữ liệu.
-- Giá trị và biến.
-- Hàm.
-- Module.
-- Thuộc tính.
+- Data types.
+- Values and variables.
+- Functions.
+- Modules.
+- Properties.
 
-Ví dụ:
+For example:
 
 ~~~text
 type Customer
 let customer: Customer
 ~~~
 
-Nếu người dùng viết:
+If the user writes:
 
 ~~~text
 let another: customer
 ~~~
 
-thì customer là biến, không phải kiểu. Hệ thống đã tìm thấy tên nhưng sai loại đối tượng cho vị trí khai báo kiểu.
+then `customer` is a variable, not a type. The system found the name, yet it has the wrong object kind for a type declaration position.
 
-### 8.2. Dùng biến như hàm
+### 8.2. Using a Variable as a Function
 
 ~~~text
 let taxRate = 0.10
 taxRate(order.total)
 ~~~
 
-Tên taxRate tồn tại nhưng không phải hàm có thể gọi. Diagnostic nên nêu: “taxRate là một giá trị kiểu Decimal, không phải hàm. Có phải bạn định gọi calculateTax?”
+The name `taxRate` exists, yet it is not a callable function. The diagnostic should state: "`taxRate` is a value of type `Decimal`, not a function. Did you mean to call `calculateTax`?"
 
-### 8.3. Dùng hàm như giá trị
+### 8.3. Using a Function as a Value
 
-Một DSL có thể yêu cầu hàm phải được gọi trước khi dùng kết quả:
+A DSL may require calling a function before using its result:
 
 ~~~text
 let total = calculateTax
 ~~~
 
-Nếu DSL không hỗ trợ first-class function, tên hàm không thể được dùng như giá trị. Nếu có hỗ trợ, hệ thống cần xác định kiểu hàm và cách truyền tham số.
+If the DSL does not support first-class functions, a function name cannot be used as a value. If supported, the system needs to determine the function type and how parameters are passed.
 
-### 8.4. Phân biệt sai loại với sai chữ ký
+### 8.4. Distinguishing Wrong Kind from Wrong Signature
 
-Nếu tên không phải hàm, đó là lỗi sai loại đối tượng. Nếu tên là hàm nhưng không có overload nào nhận được các đối số đã truyền, đó là lỗi phân giải chữ ký.
+If a name is not a function, that is a wrong-object-kind error. If the name is a function yet no overload accepts the passed arguments, that is a signature resolution error.
 
-Hai lỗi này nên có mã và thông điệp khác nhau vì cách sửa khác nhau.
+These two errors should have distinct codes and messages because their fixes differ.
 
-## 9. Tên có qualifier và namespace không hợp lệ
+## 9. Qualified Names and Invalid Namespaces
 
-### 9.1. Tên đơn và tên đầy đủ
+### 9.1. Simple Names and Qualified Names
 
-Tên đơn:
+Simple name:
 
 ~~~text
 taxRate
 ~~~
 
-Tên có qualifier:
+Qualified name:
 
 ~~~text
 finance.taxRate
 ~~~
 
-Tên đầy đủ giúp tránh xung đột và làm rõ nguồn gốc. Tuy nhiên, mỗi thành phần trong đường dẫn đều phải được phân giải theo namespace tương ứng.
+Qualified names prevent conflicts and clarify origin. However, every segment in the path must resolve within its corresponding namespace.
 
-### 9.2. Thành phần đầu tiên không tồn tại
+### 9.2. First Segment Does Not Exist
 
 ~~~text
 finanace.taxRate
 ~~~
 
-Nếu module đúng là finance, lỗi nằm ở thành phần đầu tiên finanace. Diagnostic có thể gợi ý:
+If the right module is `finance`, the error lies at the first segment `finanace`. The diagnostic can suggest:
 
 ~~~text
-Không tìm thấy namespace "finanace".
-Có phải bạn muốn dùng "finance"?
+Namespace "finanace" not found.
+Did you mean "finance"?
 ~~~
 
-### 9.3. Namespace tồn tại nhưng thiếu thành phần tiếp theo
+### 9.3. Namespace Exists but Next Segment Is Missing
 
 ~~~text
 finance.tax
 ~~~
 
-Nếu namespace finance không xuất tên tax, hệ thống nên chỉ ra rằng tax không tồn tại bên trong finance, thay vì báo toàn bộ đường dẫn không hợp lệ.
+If the `finance` namespace does not export `tax`, the system should indicate that `tax` does not exist inside `finance`, instead of reporting the entire path as invalid.
 
-### 9.4. Truy cập thuộc tính và namespace
+### 9.4. Property Access and Namespaces
 
-Một dấu chấm có thể đại diện cho truy cập thuộc tính, namespace hoặc cả hai tùy cú pháp. Type checker nên phân biệt dựa trên kiểu của phần bên trái và grammar.
+A dot may represent property access, namespace qualification, or both depending on syntax. The type checker should distinguish them based on the type of the left-hand side and the grammar.
 
-Nếu customer là một biến kiểu Customer, customer.address có thể là thuộc tính. Nếu finance là namespace, finance.taxRate có thể là tên đầy đủ. Khi phần bên trái chưa phân giải được, các lỗi phía sau có thể chỉ là lỗi dây chuyền.
+If `customer` is a variable of type `Customer`, `customer.address` may be a property. If `finance` is a namespace, `finance.taxRate` may be a qualified name. When the left-hand side fails to resolve, subsequent errors may merely be cascading errors.
 
-### 9.5. Alias và import
+### 9.5. Aliases and Imports
 
-Khi người dùng import module bằng alias:
+When a user imports a module under an alias:
 
 ~~~text
 import finance.tax as tax
@@ -516,26 +516,26 @@ import finance.tax as tax
 tax.calculate(amount)
 ~~~
 
-Alias tax có phạm vi và quy tắc trùng tên riêng. Nếu alias xung đột với một biến cục bộ, hệ thống cần áp dụng quy tắc namespace hoặc báo lỗi rõ.
+The alias `tax` has its own scope and collision rules. If an alias conflicts with a local variable, the system must apply namespace rules or report a clear error.
 
-## 10. Tên hàm và overload
+## 10. Function Names and Overloading
 
-### 10.1. Tên hàm có thể có nhiều chữ ký
+### 10.1. A Function Name Can Have Multiple Signatures
 
-Một DSL có thể hỗ trợ overload:
+A DSL may support overloading:
 
 ~~~text
 function format(value: Date): String
 function format(value: Money): String
 ~~~
 
-Khi gọi format(order.total), hệ thống cần xác định kiểu của order.total và chọn chữ ký phù hợp.
+When calling `format(order.total)`, the system needs to determine the type of `order.total` and select the matching signature.
 
-### 10.2. Không có overload phù hợp
+### 10.2. No Matching Overload
 
-Nếu có tên hàm nhưng không có chữ ký nhận các đối số hiện tại, diagnostic cần nói tên hàm đã được tìm thấy nhưng danh sách tham số không phù hợp.
+If the function name exists yet no signature accepts the current arguments, the diagnostic should state that the function name was found but the argument list does not match.
 
-Ví dụ:
+For example:
 
 ~~~text
 function round(value: Decimal): Integer
@@ -544,195 +544,195 @@ function round(value: Decimal, scale: Integer): Decimal
 round("12.5")
 ~~~
 
-Tên round tồn tại, nhưng không có overload nhận String. Thông báo có thể là:
+The name `round` exists, yet there is no overload accepting `String`. The message could be:
 
 ~~~text
-Không có phiên bản "round" nhận đối số kiểu String.
-Các chữ ký được hỗ trợ:
+No version of "round" accepts an argument of type String.
+Supported signatures:
   round(Decimal): Integer
   round(Decimal, Integer): Decimal
 ~~~
 
-### 10.3. Quá nhiều overload phù hợp
+### 10.3. Too Many Matching Overloads
 
-Nếu nhiều overload cùng phù hợp sau khi áp dụng chuyển đổi ngầm, lời gọi có thể mơ hồ. Diagnostic cần liệt kê các chữ ký cạnh tranh và yêu cầu ép kiểu hoặc chỉ định tham số rõ ràng.
+If multiple overloads match equally after applying implicit conversions, the call can be ambiguous. The diagnostic should list the competing signatures and require explicit casting or explicit parameter specification.
 
-### 10.4. Sai số lượng tham số kiểu generic
+### 10.4. Wrong Generic Type-Parameter Count
 
-Với khai báo:
+Given the declaration:
 
 ~~~text
 Map<K, V>
 ~~~
 
-nếu người dùng viết Map<String>, số lượng đối số kiểu không phù hợp. Đây là lỗi arity của generic, không phải tên Map không tồn tại.
+if the user writes `Map<String>`, the number of type arguments does not match. This is a generic arity error, not that the name `Map` does not exist.
 
-Diagnostic nên nêu số lượng tham số kiểu cần có và số lượng đã cung cấp.
+The diagnostic should state the required number of type parameters and the number supplied.
 
-## 11. Thiết kế một diagnostic hữu ích
+## 11. Designing a Helpful Diagnostic
 
-### 11.1. Các thành phần cơ bản
+### 11.1. Core Components
 
-Một diagnostic về tên nên có:
+A name diagnostic should contain:
 
-1. **Mã lỗi:** định danh ổn định để IDE, CI và tài liệu tham chiếu.
-2. **Mức độ:** error, warning hoặc information.
-3. **Thông điệp:** mô tả trực tiếp vấn đề.
-4. **Vị trí nguồn:** dòng, cột hoặc khoảng ký tự gây lỗi.
-5. **Vị trí liên quan:** khai báo gốc hoặc các ứng viên khác.
-6. **Gợi ý sửa:** một hay nhiều cách khắc phục có căn cứ.
-7. **Ngữ cảnh:** module, scope hoặc loại đối tượng liên quan.
+1. **Error code:** a stable identifier for IDEs, CI, and documentation references.
+2. **Severity:** error, warning, or information.
+3. **Message:** direct description of the issue.
+4. **Source location:** line, column, or character span causing the error.
+5. **Related locations:** original declaration or other candidates.
+6. **Fix suggestions:** one or more well-grounded remedies.
+7. **Context:** relevant module, scope, or object kind.
 
-Một cấu trúc dữ liệu minh họa:
+An illustrative data structure:
 
 ~~~text
 Diagnostic {
     code: "NAME_NOT_FOUND"
     severity: Error
-    message: "Không tìm thấy tên 'taxRate'"
+    message: "Name 'taxRate' not found"
     primarySpan: source:12:18-12:25
     related: []
     suggestions: ["tax.rate", "taxAmount"]
 }
 ~~~
 
-Tên trường và định dạng trên chỉ là ví dụ. Điều quan trọng là diagnostic có dữ liệu có cấu trúc, không chỉ là một chuỗi văn bản khó xử lý.
+The field names and format above are only examples. What matters is that diagnostics contain structured data, not just a raw text string that is hard to process.
 
-### 11.2. Thông điệp nên ngắn và cụ thể
+### 11.2. Messages Should Be Concise and Specific
 
-Thông điệp tốt thường trả lời ba câu:
+Good messages usually answer three questions:
 
-- Tên nào có vấn đề?
-- Hệ thống mong đợi điều gì?
-- Người dùng có thể làm gì tiếp theo?
+- Which name has an issue?
+- What did the system expect?
+- What can the user do next?
 
-Ví dụ:
+For example:
 
-**Chưa đủ cụ thể:** “Name resolution failed.”
+**Too vague:** "Name resolution failed."
 
-**Cụ thể hơn:** “Không tìm thấy thuộc tính deliveryDate trên kiểu Order. Thuộc tính hiện có gồm createdAt, paidAt và shippedAt.”
+**More specific:** "Property `deliveryDate` not found on type `Order`. Available properties are `createdAt`, `paidAt`, and `shippedAt`."
 
-### 11.3. Vị trí nguồn chính xác
+### 11.3. Precise Source Location
 
-Diagnostic nên gắn với đúng phần tên gây lỗi, không tô sáng toàn bộ dòng hoặc toàn bộ biểu thức nếu không cần thiết.
+Diagnostics should attach to the exact offending name segment, avoiding highlighting the entire line or entire expression unnecessarily.
 
-Với tên có qualifier:
+For qualified names:
 
 ~~~text
 finance.tax.rate
         ^^^
 ~~~
 
-Nếu tax không tồn tại trong namespace finance, vị trí chính nên bao quanh tax. Nếu rate không tồn tại trong kiểu được phân giải từ finance.tax, vị trí chính nên bao quanh rate.
+If `tax` does not exist in namespace `finance`, the primary span should surround `tax`. If `rate` does not exist on the type resolved from `finance.tax`, the primary span should surround `rate`.
 
-### 11.4. Thông tin liên quan
+### 11.4. Related Information
 
-Với khai báo trùng, cần tham chiếu đến khai báo trước. Với tên mơ hồ, cần tham chiếu đến từng ứng viên. Với lỗi visibility, cần liên kết đến nơi khai báo và mức truy cập.
+For duplicate declarations, reference the earlier declaration. For ambiguous names, reference each candidate. For visibility errors, link to the declaration site and access level.
 
-Những vị trí liên quan giúp IDE hiển thị liên kết điều hướng và giúp người dùng sửa nhanh hơn.
+These related locations help IDEs show navigation links and help users fix issues faster.
 
-### 11.5. Mã lỗi ổn định
+### 11.5. Stable Error Codes
 
-Mã lỗi không nên phụ thuộc vào ngôn ngữ hiển thị hoặc câu chữ của thông báo. Ví dụ:
+Error codes should not depend on display language or message wording. For example:
 
-| Mã minh họa | Trường hợp |
+| Illustrative Code | Case |
 |---|---|
-| NAME_INVALID_IDENTIFIER | Định danh sai quy tắc |
-| NAME_NOT_FOUND | Không tìm thấy tên |
-| NAME_DUPLICATE | Khai báo trùng |
-| NAME_AMBIGUOUS | Tham chiếu mơ hồ |
-| NAME_NOT_VISIBLE | Tên tồn tại nhưng không truy cập được |
-| NAME_WRONG_KIND | Tên sai loại đối tượng |
-| NAME_BAD_QUALIFIER | Thành phần namespace hoặc qualifier sai |
-| NAME_NO_MATCHING_OVERLOAD | Không có chữ ký hàm phù hợp |
-| NAME_GENERIC_ARITY | Sai số lượng đối số kiểu |
+| `NAME_INVALID_IDENTIFIER` | Identifier violates syntax rules |
+| `NAME_NOT_FOUND` | Name not found |
+| `NAME_DUPLICATE` | Duplicate declaration |
+| `NAME_AMBIGUOUS` | Ambiguous reference |
+| `NAME_NOT_VISIBLE` | Name exists but is inaccessible |
+| `NAME_WRONG_KIND` | Name has wrong object kind |
+| `NAME_BAD_QUALIFIER` | Invalid namespace or qualifier segment |
+| `NAME_NO_MATCHING_OVERLOAD` | No matching function signature |
+| `NAME_GENERIC_ARITY` | Wrong number of type arguments |
 
-Mã ổn định giúp công cụ có thể lọc, nhóm và kiểm thử diagnostic mà không phải phân tích câu thông báo.
+Stable codes let tools filter, group, and test diagnostics without parsing prose messages.
 
-## 12. Gợi ý sửa tên
+## 12. Name-Fix Suggestions
 
-### 12.1. Tìm tên gần giống
+### 12.1. Finding Similar Names
 
-Khi không tìm thấy tên, hệ thống có thể tìm ứng viên có cách viết gần giống. Một số phương pháp:
+When a name is not found, the system can search for candidates spelled similarly. Some methods:
 
-- Khoảng cách Levenshtein.
-- So sánh tiền tố hoặc hậu tố.
-- So sánh theo từ trong tên camelCase hoặc snake_case.
-- Ưu tiên tên trong cùng scope hoặc cùng kiểu miền.
-- So sánh tên trong namespace đã import.
+- Levenshtein distance.
+- Prefix or suffix matching.
+- Word-by-word comparison in `camelCase` or `snake_case` names.
+- Prioritizing names in the same scope or domain type.
+- Comparing names in imported namespaces.
 
-Khoảng cách chuỗi chỉ là một tín hiệu. Tên gần giống nhưng sai loại hoặc không truy cập được có thể không phải gợi ý tốt.
+String distance is only one signal. A similarly spelled name of the wrong kind or inaccessible visibility may not be a good suggestion.
 
-### 12.2. Ưu tiên ứng viên theo ngữ cảnh
+### 12.2. Prioritizing Candidates by Context
 
-Ví dụ, nếu người dùng viết:
+For example, if the user writes:
 
 ~~~text
 order.shippedAt
 ~~~
 
-và kiểu Order có thuộc tính shippedOn, shippedBy, createdAt, hệ thống nên ưu tiên ứng viên cùng loại thuộc tính và cùng kiểu dữ liệu hơn một hàm toàn cục có tên gần giống.
+and the `Order` type has properties `shippedOn`, `shippedBy`, and `createdAt`, the system should prioritize candidates that are properties of matching data types over a similarly named global function.
 
-Có thể xếp hạng dựa trên:
+Ranking can be based on:
 
-1. Cùng namespace hoặc scope.
-2. Cùng loại khai báo.
-3. Khoảng cách tên.
-4. Kiểu dữ liệu và chữ ký phù hợp.
-5. Mức độ truy cập.
+1. Same namespace or scope.
+2. Same declaration kind.
+3. Name edit distance.
+4. Matching data type and signature.
+5. Accessibility level.
 
-### 12.3. Không tự sửa khi có nhiều khả năng
+### 12.3. Do Not Auto-Fix When Multiple Possibilities Exist
 
-Nếu có nhiều tên gần giống, diagnostic nên đưa ra lựa chọn thay vì tự động thay thế. Việc tự sửa sai có thể làm thay đổi hành vi chương trình.
+If multiple names are similarly spelled, the diagnostic should offer choices rather than automatically replacing the text. A wrong automatic fix can alter program behavior.
 
-Quick fix chỉ nên áp dụng tự động khi có một ứng viên duy nhất, có độ tin cậy cao và không làm thay đổi ngữ nghĩa ngoài ý định rõ ràng của người dùng.
+A quick fix should be applied automatically only when there is a single high-confidence candidate that does not alter semantics beyond the user's clear intent.
 
-### 12.4. Gợi ý thêm khai báo hoặc import
+### 12.4. Suggesting Adding a Declaration or Import
 
-Nếu tên tồn tại trong module chưa import, hệ thống có thể đề xuất thêm import:
+If a name exists in an unimported module, the system can suggest adding an import:
 
 ~~~text
-Không tìm thấy calculateTax trong phạm vi hiện tại.
-Hàm này được cung cấp bởi module finance.
-Gợi ý: import finance.calculateTax
+calculateTax not found in the current scope.
+This function is provided by module finance.
+Suggestion: import finance.calculateTax
 ~~~
 
-Chỉ đề xuất khi module thực sự có thể truy cập và không tạo xung đột tên mới.
+Suggest this only when the module is actually accessible and will not create a new name conflict.
 
-## 13. Phục hồi sau lỗi phân giải tên
+## 13. Recovery After Name Resolution Errors
 
-### 13.1. Vì sao cần phục hồi?
+### 13.1. Why Is Recovery Needed?
 
-Một compiler hoặc editor thường muốn hiển thị nhiều lỗi trong một lần phân tích. Nếu dừng ngay khi gặp tên đầu tiên chưa được khai báo, người dùng phải sửa từng lỗi theo nhiều vòng.
+A compiler or editor usually wants to display multiple errors in a single analysis pass. If it stops immediately at the first undeclared name, the user must fix errors one by one across multiple runs.
 
-Phục hồi giúp hệ thống tiếp tục xử lý những phần không phụ thuộc vào lỗi hiện tại.
+Recovery helps the system continue processing parts that do not depend on the current error.
 
-### 13.2. Error symbol
+### 13.2. Error Symbols
 
-Một cách thường dùng là tạo một ký hiệu lỗi (*error symbol*) thay cho tên chưa phân giải được. Ký hiệu này mang trạng thái lỗi và kiểu đặc biệt để các bước sau biết rằng nguyên nhân đã được báo.
+A common technique creates an **error symbol** in place of an unresolved name. This symbol carries an error state and a special type so subsequent steps know the root cause has already been reported.
 
-Ví dụ:
+For example:
 
 ~~~text
 let total = unknownPrice + tax
 let result = total * discountRate
 ~~~
 
-Nếu unknownPrice chưa được khai báo, resolver có thể tạo ErrorSymbol. Semantic analyzer tránh báo thêm nhiều lỗi vô nghĩa chỉ vì kiểu của unknownPrice chưa biết.
+If `unknownPrice` is undeclared, the resolver can create an `ErrorSymbol`. The semantic analyzer avoids reporting numerous meaningless extra errors simply because the type of `unknownPrice` is unknown.
 
-### 13.3. Tránh lỗi dây chuyền
+### 13.3. Avoiding Cascading Errors
 
-Một lỗi gốc có thể kéo theo nhiều lỗi phụ:
+One root error can trigger many secondary errors:
 
 ~~~text
 unknownCustomer.address.city
 ~~~
 
-Nếu unknownCustomer chưa tồn tại, không nên đồng thời báo address và city không tồn tại vì hệ thống chưa có kiểu của đối tượng gốc.
+If `unknownCustomer` does not exist, do not simultaneously report that `address` and `city` do not exist, because the system has no type for the root object yet.
 
-Nên báo lỗi ở thành phần đầu tiên không phân giải được, sau đó truyền trạng thái lỗi qua phần còn lại của biểu thức.
+Report the error at the first unresolvable segment, then propagate the error state through the rest of the expression.
 
-### 13.4. Tiếp tục phân tích phần độc lập
+### 13.4. Continuing Analysis of Independent Parts
 
 ~~~text
 let a = missingOne
@@ -740,23 +740,23 @@ let b = missingTwo
 let c = 10
 ~~~
 
-Hệ thống có thể báo hai lỗi tên chưa khai báo và vẫn xử lý c bình thường.
+The system can report two undeclared-name errors and still process `c` normally.
 
-### 13.5. Giới hạn phục hồi
+### 13.5. Limits of Recovery
 
-Phục hồi quá mạnh có thể tạo nhiều diagnostic sai. Nếu không thể xác định cấu trúc tiếp theo, parser hoặc resolver nên đồng bộ tại một ranh giới an toàn như dấu chấm phẩy, dấu đóng khối hoặc khai báo tiếp theo.
+Overly aggressive recovery can generate many spurious diagnostics. If the next construct cannot be identified, the parser or resolver should synchronize at a safe boundary such as a semicolon, closing brace, or next declaration.
 
-Mục tiêu là báo thêm lỗi độc lập mà không tạo ra một chuỗi lỗi giả từ cùng một nguyên nhân.
+The goal is to report additional independent errors without generating a chain of false errors from a single cause.
 
-## 14. Chẩn đoán theo pipeline compiler
+## 14. Diagnostics Across the Compiler Pipeline
 
-Một pipeline có thể phân chia trách nhiệm:
+A pipeline can divide responsibilities:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn DSL"] --> B["Lexer"]
+    A["DSL Source"] --> B["Lexer"]
     B --> C["Parser"]
-    C --> D["Tạo AST và scope"]
+    C --> D["AST & Scope Construction"]
     D --> E["Name Resolver"]
     E --> F["Type Checker"]
     F --> G["Diagnostic Collector"]
@@ -765,42 +765,42 @@ flowchart TD
     D -.-> G
     E -.-> G
     F -.-> G
-    G --> H["IDE / CLI / Báo cáo"]
+    G --> H["IDE / CLI / Report"]
 ~~~
 
 ### 14.1. Lexer
 
-Lexer chịu trách nhiệm phát hiện định danh sai cú pháp, ký tự không hợp lệ và lỗi token. Nó biết vị trí ký tự nhưng thường chưa biết tên có được khai báo hay không.
+The lexer is responsible for detecting malformed identifiers, invalid characters, and token errors. It knows character positions, yet usually does not know whether a name is declared.
 
 ### 14.2. Parser
 
-Parser phát hiện tên hoặc cấu trúc được đặt ở vị trí không hợp lệ theo grammar. Ví dụ, một từ khóa được dùng ở vị trí cần identifier có thể tạo lỗi cú pháp.
+The parser detects names or constructs placed in invalid positions according to the grammar. For example, a keyword used where an identifier is expected can produce a syntax error.
 
-### 14.3. Xây dựng scope
+### 14.3. Scope Construction
 
-Sau khi có cấu trúc khai báo, hệ thống xây dựng symbol table hoặc scope graph. Nó ghi nhận tên, loại khai báo, phạm vi, vị trí nguồn và quyền truy cập.
+Once declaration structure exists, the system builds a symbol table or scope graph. It records name, declaration kind, scope, source location, and access permissions.
 
-Khai báo trùng thường có thể được phát hiện trong giai đoạn này.
+Duplicate declarations can usually be detected in this phase.
 
-### 14.4. Name resolver
+### 14.4. Name Resolver
 
-Resolver tìm đối tượng cho mỗi tham chiếu. Nó phát hiện tên chưa khai báo, mơ hồ, sai namespace và không truy cập được.
+The resolver finds targets for each reference. It detects undeclared names, ambiguities, wrong namespaces, and inaccessible symbols.
 
-### 14.5. Type checker
+### 14.5. Type Checker
 
-Type checker có thể phát hiện tên đúng nhưng sai loại hoặc sai chữ ký. Ví dụ, một tên được phân giải thành biến kiểu Decimal nhưng lại được dùng như hàm.
+The type checker can detect valid names with the wrong kind or wrong signature. For example, a name resolved to a `Decimal` variable yet used as a function.
 
-### 14.6. Diagnostic collector
+### 14.6. Diagnostic Collector
 
-Một thành phần thu thập diagnostic có thể chuẩn hóa mã lỗi, vị trí, mức độ và dữ liệu liên quan. IDE, CLI hoặc API sau đó trình bày theo cách phù hợp.
+A diagnostic collector can standardize error codes, locations, severities, and related data. The IDE, CLI, or API then presents them appropriately.
 
-Tách việc tạo diagnostic khỏi việc hiển thị giúp cùng một compiler hỗ trợ nhiều công cụ mà không phải viết lại logic phát hiện lỗi.
+Separating diagnostic generation from presentation allows the same compiler to support multiple tools without rewriting error-detection logic.
 
-## 15. Symbol table và dữ liệu cần lưu cho chẩn đoán
+## 15. Symbol Tables and Data Needed for Diagnostics
 
-### 15.1. Symbol table
+### 15.1. Symbol Table
 
-Symbol table lưu thông tin về các khai báo đã được nhận diện:
+The symbol table stores information about recognized declarations:
 
 ~~~text
 Symbol {
@@ -814,62 +814,62 @@ Symbol {
 }
 ~~~
 
-Đây là mô hình khái niệm. Một implementation có thể dùng hash map, cây scope, đồ thị module hoặc cấu trúc chỉ mục khác.
+This is a conceptual model. An implementation can use hash maps, scope trees, module graphs, or another indexing structure.
 
-### 15.2. Scope graph
+### 15.2. Scope Graph
 
-Scope graph mô tả các quan hệ giữa phạm vi:
+The scope graph describes relationships between scopes:
 
-- Phạm vi con nhìn thấy khai báo từ phạm vi cha theo quy tắc.
-- Module import có thể đưa tên vào phạm vi hiện tại.
-- Namespace có thể chứa namespace con.
-- Một số phạm vi có thể bị giới hạn bởi quyền truy cập.
+- Child scopes see declarations from parent scopes per rules.
+- Module imports can bring names into the current scope.
+- Namespaces can contain child namespaces.
+- Some scopes may be restricted by access permissions.
 
-Đồ thị này giúp resolver tìm tên và giải thích vì sao một khai báo được hoặc không được nhìn thấy.
+This graph helps the resolver find names and explain why a declaration is or is not visible.
 
-### 15.3. Lưu vị trí khai báo
+### 15.3. Storing Declaration Locations
 
-Mỗi symbol nên giữ source span của nơi khai báo. Khi báo trùng hoặc tham chiếu đến tên không truy cập được, diagnostic có thể liên kết đến vị trí gốc.
+Each symbol should retain the source span of its declaration site. When reporting duplicates or references to inaccessible names, diagnostics can link to the original location.
 
-### 15.4. Lưu loại khai báo
+### 15.4. Storing Declaration Kinds
 
-Thông tin kind giúp phân biệt biến, hàm, kiểu, namespace và thuộc tính. Nếu một vị trí yêu cầu TypeSymbol nhưng resolver chỉ tìm thấy ValueSymbol, hệ thống có thể tạo lỗi sai loại thay vì lỗi không tìm thấy.
+Kind information distinguishes variables, functions, types, namespaces, and properties. If a position requires a `TypeSymbol` yet the resolver finds only a `ValueSymbol`, the system can emit a wrong-kind error instead of a not-found error.
 
-### 15.5. Phân biệt symbol công khai và nội bộ
+### 15.5. Separating Public and Internal Symbols
 
-Với module hoặc plugin, symbol table cần thể hiện symbol nào được export. Không nên đưa mọi khai báo nội bộ vào tập tra cứu công khai.
+For modules or plugins, the symbol table must indicate which symbols are exported. Do not put every internal declaration into the public lookup set.
 
-## 16. Chẩn đoán trong IDE và công cụ dòng lệnh
+## 16. Diagnostics in IDEs and Command-Line Tools
 
-### 16.1. Hiển thị trực tiếp trong editor
+### 16.1. Direct Display in Editors
 
-IDE có thể gạch chân phần tên lỗi, hiển thị thông điệp khi rê chuột và mở danh sách diagnostic. Nếu có quick fix, người dùng có thể chọn sửa tên, thêm import hoặc đổi qualifier.
+An IDE can underline erroneous name segments, show messages on hover, and open diagnostic lists. If quick fixes exist, users can choose to fix a name, add an import, or change a qualifier.
 
-### 16.2. Hoàn thành tên
+### 16.2. Name Completion
 
-Autocomplete có thể dùng cùng dữ liệu scope và symbol table để đề xuất những tên hợp lệ tại vị trí hiện tại.
+Autocomplete can use the same scope and symbol table data to suggest valid names at the current position.
 
-Nếu một tên bị thiếu, danh sách gợi ý nên lọc theo:
+If a name is incomplete or missing, the suggestion list should filter by:
 
-- Loại đối tượng được yêu cầu.
-- Phạm vi nhìn thấy.
-- Kiểu hoặc chữ ký phù hợp.
-- Quyền truy cập.
-- Namespace đang được import.
+- Required object kind.
+- Visible scope.
+- Matching type or signature.
+- Access permissions.
+- Imported namespaces.
 
-### 16.3. Điều hướng đến khai báo
+### 16.3. Navigating to Declarations
 
-Với tên đã phân giải, IDE có thể điều hướng đến nơi khai báo. Với tên trùng hoặc mơ hồ, IDE có thể mở các vị trí liên quan.
+For resolved names, an IDE can navigate to the declaration site. For duplicate or ambiguous names, the IDE can open related locations.
 
-### 16.4. Định dạng máy đọc được
+### 16.4. Machine-Readable Formats
 
-CLI hoặc language server có thể xuất diagnostic dạng JSON:
+A CLI or language server can output diagnostics as JSON:
 
 ~~~json
 {
   "code": "NAME_NOT_FOUND",
   "severity": "error",
-  "message": "Không tìm thấy tên 'taxRate'",
+  "message": "Name 'taxRate' not found",
   "range": {
     "start": { "line": 11, "character": 17 },
     "end": { "line": 11, "character": 24 }
@@ -877,57 +877,57 @@ CLI hoặc language server có thể xuất diagnostic dạng JSON:
 }
 ~~~
 
-Định dạng thực tế tùy giao thức. Nếu dùng Language Server Protocol, có thể ánh xạ diagnostic sang cấu trúc chuẩn của giao thức để editor hiển thị nhất quán.
+Actual format depends on the protocol. When using the Language Server Protocol, diagnostics can map to the protocol's standard structure so editors display them consistently.
 
-### 16.5. Chẩn đoán trong CI
+### 16.5. Diagnostics in CI
 
-Trong quy trình tích hợp liên tục, diagnostic nên có mã ổn định và vị trí nguồn để log có thể tìm kiếm, nhóm và liên kết với file. CI có thể đặt chính sách cảnh báo hoặc lỗi theo mã, nhưng quyết định đó thuộc cấu hình công cụ, không nên làm thay đổi ngữ nghĩa của compiler.
+In continuous integration workflows, diagnostics should have stable codes and source locations so logs can be searched, grouped, and linked to files. CI can enforce warning or error policies by code, though that decision belongs to tool configuration and should not alter compiler semantics.
 
-## 17. Quốc tế hóa thông báo lỗi
+## 17. Internationalizing Error Messages
 
-### 17.1. Tách mã lỗi khỏi thông điệp
+### 17.1. Separating Error Codes from Messages
 
-Mã lỗi như NAME_NOT_FOUND nên ổn định, còn câu thông báo có thể được dịch sang nhiều ngôn ngữ.
+Error codes like `NAME_NOT_FOUND` should remain stable, while message prose can be translated into multiple languages.
 
-### 17.2. Giữ nguyên tên trong diagnostic
+### 17.2. Keeping Names Verbatim in Diagnostics
 
-Tên do người dùng viết thường nên được hiển thị nguyên văn, kể cả khi thông điệp được bản địa hóa. Điều này giúp họ đối chiếu chính xác với mã nguồn.
+User-written names should generally be displayed verbatim, even when messages are localized. This helps users match them accurately against source code.
 
-### 17.3. Không dịch định danh kỹ thuật
+### 17.3. Do Not Translate Technical Identifiers
 
-Nếu tên module hoặc trường dữ liệu là customerTier, không nên tự dịch thành “hạng khách hàng” trong phần tên được trích dẫn. Có thể thêm nhãn mô tả bên cạnh nhưng cần giữ định danh gốc.
+If a module or data field is named `customerTier`, do not automatically translate it inside the quoted identifier. A descriptive label may be added alongside it, yet the original identifier must be preserved.
 
-### 17.4. Hỗ trợ văn bản Unicode
+### 17.4. Supporting Unicode Text
 
-Vị trí nguồn cần được quy đổi đúng giữa byte offset, code point, UTF-16 code unit hoặc đơn vị mà editor sử dụng. Nếu các thành phần dùng hệ đếm khác nhau, phần gạch chân có thể lệch khỏi tên thực tế.
+Source locations must convert accurately between byte offsets, code points, UTF-16 code units, or whichever unit the editor uses. If components use different counting systems, underlines may shift off the actual name.
 
-## 18. Bảo mật và độ tin cậy của phân giải tên
+## 18. Security and Reliability of Name Resolution
 
-### 18.1. Không để tên truy cập tùy ý tài nguyên
+### 18.1. Do Not Allow Names to Arbitrarily Access Resources
 
-Nếu DSL có thể tham chiếu file, URL, biến môi trường hoặc dịch vụ, việc phân giải tên cần tuân theo danh sách tài nguyên và quyền được cấp.
+If a DSL can reference files, URLs, environment variables, or services, name resolution must obey permitted resource lists and granted permissions.
 
-Tên hợp lệ về cú pháp không có nghĩa người dùng có quyền truy cập đối tượng đó.
+A syntactically valid name does not mean the user has permission to access that object.
 
-### 18.2. Phòng tránh nhầm lẫn Unicode
+### 18.2. Preventing Unicode Confusion
 
-Tên chứa ký tự đồng hình có thể được dùng để giả mạo tên hàm hoặc biến. Có thể áp dụng cảnh báo khi tên mới giống tên có sẵn về mặt hiển thị nhưng khác code point.
+Names containing homoglyphs can be used to spoof function or variable names. Warnings can be applied when a new name looks visually identical to an existing name while having different code points.
 
-### 18.3. Không tiết lộ symbol nhạy cảm
+### 18.3. Do Not Leak Sensitive Symbols
 
-Trong môi trường đa tenant, diagnostic không nên liệt kê tên của module hoặc biến mà người dùng không có quyền xem. Chính sách hiển thị cần xét quyền của người nhận diagnostic.
+In multi-tenant environments, diagnostics should not list names of modules or variables that the user lacks permission to view. Display policies must account for the diagnostic recipient's permissions.
 
-### 18.4. Giới hạn chi phí tìm kiếm
+### 18.4. Bounding Search Cost
 
-Gợi ý tên gần giống có thể phải so sánh với nhiều symbol. Với dự án lớn, nên giới hạn tập ứng viên, dùng chỉ mục và giới hạn số gợi ý để tránh làm editor chậm.
+Similar-name suggestions may need to compare against many symbols. In large projects, restrict the candidate set, use indices, and limit suggestion count to avoid slowing down the editor.
 
-### 18.5. Không thực thi mã khi gợi ý
+### 18.5. Do Not Execute Code When Suggesting
 
-Việc tạo gợi ý tên nên dựa trên metadata và symbol table. Không nên chạy hàm hoặc plugin chỉ để xem một tên có tồn tại hay không, vì việc đó có thể gây tác động phụ hoặc làm lộ dữ liệu.
+Generating name suggestions should rely on metadata and symbol tables. Never execute functions or plugins merely to check whether a name exists, as doing so can cause side effects or leak data.
 
-## 19. Ví dụ tổng hợp: chẩn đoán tên trong DSL bán hàng
+## 19. Comprehensive Example: Name Diagnostics in a Sales DSL
 
-Giả sử DSL có các khai báo:
+Suppose a DSL has the declarations:
 
 ~~~text
 module sales {
@@ -944,7 +944,7 @@ module finance {
 }
 ~~~
 
-Người dùng viết:
+A user writes:
 
 ~~~text
 import sales.Customer
@@ -958,108 +958,108 @@ rule MemberOffer {
 }
 ~~~
 
-Giả sử customer và order chưa được khai báo trong phạm vi rule, đồng thời thuộc tính đúng là discountRate.
+Suppose `customer` and `order` have not been declared in the rule scope, and the correct property name is `discountRate`.
 
-### 19.1. Chẩn đoán tên chưa khai báo
+### 19.1. Diagnosing Undeclared Names
 
-Hệ thống báo:
-
-~~~text
-NAME_NOT_FOUND: Không tìm thấy tên "customer" trong phạm vi của rule MemberOffer.
-NAME_NOT_FOUND: Không tìm thấy tên "order" trong phạm vi của rule MemberOffer.
-~~~
-
-Nếu DSL yêu cầu khai báo đầu vào của rule, người dùng cần khai báo hoặc bind hai đối tượng đó.
-
-### 19.2. Chẩn đoán thuộc tính sai chính tả
-
-Sau khi customer được khai báo là Customer, resolver tìm thuộc tính discoutRate và không thấy. Vì kiểu Customer có discountRate, hệ thống có thể gợi ý:
+The system reports:
 
 ~~~text
-NAME_NOT_FOUND: Không tìm thấy thuộc tính "discoutRate" trên kiểu Customer.
-Gợi ý: discountRate
+NAME_NOT_FOUND: Name "customer" not found in the scope of rule MemberOffer.
+NAME_NOT_FOUND: Name "order" not found in the scope of rule MemberOffer.
 ~~~
 
-### 19.3. Chẩn đoán sai kiểu đối số
+If the DSL requires declaring rule inputs, the user needs to declare or bind those two objects.
 
-Nếu order.total có kiểu Decimal trong khi calculateTax yêu cầu Money, tên hàm và thuộc tính đều có thể được phân giải thành công nhưng lời gọi vẫn không hợp lệ:
+### 19.2. Diagnosing a Misspelled Property
+
+Once `customer` is declared as `Customer`, the resolver looks up `discoutRate` and does not find it. Because `Customer` has `discountRate`, the system can suggest:
 
 ~~~text
-TYPE_ARGUMENT_MISMATCH: calculateTax yêu cầu Money nhưng nhận Decimal.
+NAME_NOT_FOUND: Property "discoutRate" not found on type Customer.
+Suggestion: discountRate
 ~~~
 
-Đây là lỗi kiểu ở bước sau phân giải tên, không phải lỗi tên không tồn tại.
+### 19.3. Diagnosing an Argument Type Mismatch
 
-### 19.4. Chẩn đoán import mơ hồ
+If `order.total` has type `Decimal` while `calculateTax` requires `Money`, both the function name and property resolve successfully, yet the call remains invalid:
 
-Nếu module khác cũng export applyDiscount, import không alias có thể làm lời gọi mơ hồ. Hệ thống cần chỉ ra cả hai module và yêu cầu tên đầy đủ hoặc alias.
+~~~text
+TYPE_ARGUMENT_MISMATCH: calculateTax expects Money but received Decimal.
+~~~
 
-Ví dụ này cho thấy một dòng DSL có thể chứa nhiều loại vấn đề. Diagnostic nên phân loại đúng từng lỗi để người dùng sửa theo nguyên nhân.
+This is a type error at a stage after name resolution, not a missing-name error.
 
-## 20. Những sai lầm thường gặp khi chẩn đoán tên
+### 19.4. Diagnosing an Ambiguous Import
 
-### 20.1. Gộp mọi lỗi thành “không tìm thấy”
+If another module also exports `applyDiscount`, importing without an alias can make the call ambiguous. The system must indicate both modules and require a qualified name or alias.
 
-Tên sai loại, tên private và tên mơ hồ có nguyên nhân khác nhau. Gộp chúng làm người dùng khó sửa và khiến IDE không thể cung cấp quick fix phù hợp.
+This example shows that a single DSL line can contain multiple kinds of issues. Diagnostics should classify each error accurately so users can fix them by root cause.
 
-### 20.2. Chỉ hiển thị tên mà không có vị trí
+## 20. Common Mistakes in Name Diagnostics
 
-Một file có thể dùng cùng một tên nhiều lần. Diagnostic cần chỉ ra lần tham chiếu cụ thể gây lỗi.
+### 20.1. Collapsing All Errors into "Not Found"
 
-### 20.3. Không chỉ ra khai báo liên quan
+Wrong-kind names, private names, and ambiguous names have different causes. Collapsing them makes fixing harder for users and prevents IDEs from offering appropriate quick fixes.
 
-Khi khai báo trùng, chỉ báo vị trí mới không đủ. Người dùng cần biết khai báo trước nằm ở đâu.
+### 20.2. Showing Only the Name Without a Location
 
-### 20.4. Đề xuất tên không đúng ngữ cảnh
+A file can use the same name multiple times. Diagnostics must pinpoint the exact offending reference.
 
-Một tên có cách viết gần giống nhưng sai loại hoặc không truy cập được có thể khiến người dùng sửa theo hướng không hợp lệ. Gợi ý phải xét cả scope, kind và kiểu.
+### 20.3. Failing to Point to Related Declarations
 
-### 20.5. Tạo nhiều lỗi dây chuyền
+For duplicate declarations, reporting only the new location is insufficient. Users need to know where the prior declaration resides.
 
-Nếu một đối tượng gốc không tồn tại, việc tiếp tục báo mọi thuộc tính con đều không tồn tại sẽ làm nhiễu danh sách diagnostic.
+### 20.4. Suggesting Out-of-Context Names
 
-### 20.6. Phụ thuộc thứ tự import
+A similarly spelled name with the wrong kind or inaccessible visibility can steer users toward invalid fixes. Suggestions must account for scope, kind, and type.
 
-Chọn một tên theo thứ tự nạp module khiến kết quả không ổn định. Cần quy tắc ưu tiên rõ hoặc báo mơ hồ.
+### 20.5. Generating Many Cascading Errors
 
-### 20.7. Bỏ qua chuẩn hóa tên
+If a root object does not exist, continuing to report that every child property does not exist clutters the diagnostic list.
 
-Nếu Unicode, chữ hoa thường hoặc ký tự đồng hình không được xử lý nhất quán, người dùng có thể gặp lỗi trùng hoặc không tìm thấy dù tên nhìn giống nhau.
+### 20.6. Depending on Import Order
 
-### 20.8. Thông báo lỗi chỉ dành cho compiler developer
+Selecting a name by module load order produces unstable results. Clear precedence rules or ambiguity errors are needed.
 
-Các thông báo như SymbolResolutionException hoặc UnknownBinding có thể hữu ích trong log nội bộ nhưng không giải thích đủ cho người viết DSL. Cần chuyển chúng thành diagnostic hướng người dùng.
+### 20.7. Ignoring Name Normalization
 
-## 21. Quy trình xây dựng chẩn đoán tên
+If Unicode, casing, or homoglyphs are handled inconsistently, users may encounter duplicate or not-found errors even when names look identical.
 
-Một quy trình triển khai có thể gồm:
+### 20.8. Messages Written Only for Compiler Developers
 
-1. **Định nghĩa quy tắc tên:** ký tự hợp lệ, từ khóa, chuẩn hóa và phân biệt hoa thường.
-2. **Xác định các loại symbol:** biến, hàm, kiểu, thuộc tính, namespace và module.
-3. **Mô hình hóa scope:** quan hệ cha-con, import, visibility và shadowing.
-4. **Xây dựng symbol table:** lưu tên, kind, type, scope và source span.
-5. **Triển khai resolver:** tra cứu tên theo quy tắc xác định.
-6. **Phân loại lỗi:** chưa khai báo, trùng, mơ hồ, không truy cập được, sai kind và sai chữ ký.
-7. **Tạo diagnostic có cấu trúc:** mã, mức độ, thông điệp, vị trí và thông tin liên quan.
-8. **Thêm gợi ý có kiểm soát:** so khớp tên, lọc theo ngữ cảnh và không tự sửa khi mơ hồ.
-9. **Thiết kế phục hồi:** dùng error symbol và tránh lỗi dây chuyền.
-10. **Tích hợp công cụ:** editor, CLI, language server và CI.
+Messages like `SymbolResolutionException` or `UnknownBinding` may help in internal logs yet do not explain enough to DSL authors. Translate them into user-facing diagnostics.
 
-## 22. Câu hỏi tự đánh giá
+## 21. Process for Building Name Diagnostics
 
-1. Phân giải tên khác phân tích cú pháp như thế nào?
-2. Phân biệt tên chưa khai báo, tên trùng và tên mơ hồ.
-3. Vì sao cần phân biệt tên không tồn tại với tên không truy cập được?
-4. Một tên có thể hợp lệ về ký tự nhưng sai ngữ cảnh như thế nào?
-5. Symbol table cần lưu những thông tin nào để tạo diagnostic hữu ích?
-6. Vì sao diagnostic cần mã lỗi ổn định và source span chính xác?
-7. Gợi ý tên gần giống nên xét những yếu tố nào ngoài khoảng cách chuỗi?
-8. Error symbol giúp tránh lỗi dây chuyền ra sao?
-9. Vì sao thứ tự import không nên quyết định ngẫu nhiên tên nào được chọn?
-10. Chẩn đoán tên cần phối hợp với type checker như thế nào?
+An implementation process can include:
 
-## Kết luận
+1. **Define naming rules:** valid characters, keywords, normalization, and case sensitivity.
+2. **Identify symbol kinds:** variables, functions, types, properties, namespaces, and modules.
+3. **Model scopes:** parent-child relationships, imports, visibility, and shadowing.
+4. **Build symbol tables:** store name, kind, type, scope, and source spans.
+5. **Implement the resolver:** look up names according to deterministic rules.
+6. **Classify errors:** undeclared, duplicate, ambiguous, inaccessible, wrong kind, and wrong signature.
+7. **Create structured diagnostics:** code, severity, message, location, and related information.
+8. **Add controlled suggestions:** name matching, context filtering, and never auto-fixing when ambiguous.
+9. **Design recovery:** use error symbols and avoid cascading errors.
+10. **Integrate tooling:** editors, CLI, language server, and CI.
 
-Chẩn đoán tên không hợp lệ là một phần thiết yếu của phân giải tên trong DSL. Lỗi có thể bắt nguồn từ định danh sai cú pháp, tên chưa khai báo, khai báo trùng, tham chiếu mơ hồ, quyền truy cập, namespace, loại đối tượng hoặc chữ ký hàm. Mỗi trường hợp cần được phân loại đúng để thông báo phản ánh nguyên nhân thực tế.
+## 22. Self-Assessment Questions
 
-Một diagnostic hữu ích có mã ổn định, thông điệp cụ thể, vị trí nguồn chính xác và liên kết đến khai báo hoặc ứng viên liên quan. Gợi ý sửa cần dựa trên scope, loại symbol và kiểu; cơ chế phục hồi cần tiếp tục phân tích phần độc lập mà không tạo lỗi dây chuyền. Khi resolver, symbol table, type checker và công cụ phát triển dùng chung một mô hình diagnostic có cấu trúc, người dùng có thể tìm và sửa lỗi tên nhanh hơn, đồng thời hệ thống giữ được hành vi phân giải nhất quán và dễ dự đoán.
+1. How does name resolution differ from syntactic parsing?
+2. Distinguish undeclared names, duplicate names, and ambiguous names.
+3. Why is it necessary to distinguish non-existent names from inaccessible names?
+4. How can a name be lexically valid yet invalid in context?
+5. What information must a symbol table store to generate helpful diagnostics?
+6. Why do diagnostics need stable error codes and precise source spans?
+7. What factors beyond string edit distance should similar-name suggestions consider?
+8. How do error symbols help avoid cascading errors?
+9. Why should import order not randomly decide which name is selected?
+10. How must name diagnostics coordinate with the type checker?
+
+## Conclusion
+
+Invalid-name diagnostics are an essential part of name resolution in a DSL. Errors can originate from malformed identifiers, undeclared names, duplicate declarations, ambiguous references, access permissions, namespaces, object kinds, or function signatures. Each case must be accurately classified so messages reflect the actual cause.
+
+A helpful diagnostic has a stable code, specific message, accurate source location, and links to related declarations or candidates. Fix suggestions should rely on scope, symbol kind, and type; recovery mechanisms should continue analyzing independent parts without generating cascading errors. When the resolver, symbol table, type checker, and developer tools share a single structured diagnostic model, users can find and fix name errors faster while the system maintains consistent and predictable resolution behavior.

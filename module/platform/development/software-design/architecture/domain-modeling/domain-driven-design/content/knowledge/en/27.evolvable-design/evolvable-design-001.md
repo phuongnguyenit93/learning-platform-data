@@ -1,18 +1,18 @@
-# Giao diện thể hiện rõ ý định sử dụng theo ngôn ngữ nghiệp vụ
+# Intention-Revealing Interfaces in Ubiquitous Language
 
-Trong Domain-Driven Design (DDD), thiết kế dễ thay đổi bắt đầu từ khả năng diễn đạt đúng nghiệp vụ. Một class có thể gọn và chạy nhanh, nhưng nếu người đọc phải lần theo nhiều hàm phụ mới hiểu một thao tác có ý nghĩa gì, giao diện của nó chưa truyền đạt tốt ý định sử dụng.
+In Domain-Driven Design (DDD), evolvable design begins with the ability to express the business domain accurately. A class may be concise and fast, but if readers have to trace through several helper methods to understand what an operation means, its interface does not communicate its intention well.
 
-Giao diện ở đây là phần API mà một thành phần công khai cho thành phần khác: phương thức public của Entity và Aggregate, interface của Repository, Domain Service, Application Service, Command và kiểu dữ liệu đi kèm. Tên và cách tổ chức các thành phần này nên dùng ngôn ngữ mà chuyên gia nghiệp vụ và đội phát triển cùng hiểu.
+Here, an interface is the API surface that one component exposes to another: public methods on Entities and Aggregates, Repository interfaces, Domain Services, Application Services, Commands, and their associated data types. The names and organization of these components should use the language shared by domain experts and the development team.
 
-Ví dụ, Order có thể cung cấp phương thức `setStatus(PLACED)`. Phương thức này cho biết field nào bị thay đổi, nhưng không nói rõ hành động nghiệp vụ, điều kiện hợp lệ hoặc hệ quả của việc đặt đơn. Phương thức `place()` diễn đạt ý định rõ hơn: người gọi yêu cầu đặt đơn; Aggregate tự kiểm tra đơn có được đặt hay không và thực hiện chuyển trạng thái hợp lệ.
+For example, `Order` might expose a `setStatus(PLACED)` method. That method tells you which field is being changed, but it does not clearly express the business action, validity conditions, or consequences of placing an order. A `place()` method reveals intention much better: the caller asks to place the order; the Aggregate checks whether the order can be placed and performs the valid state transition.
 
-Một giao diện thể hiện ý định tốt giúp người đọc hiểu cách dùng mà không cần biết chi tiết nội bộ. Nó cũng tạo điểm tập trung để thay đổi quy tắc nghiệp vụ, giảm việc sửa nhiều nơi khi mô hình phát triển và giúp kiểm thử tập trung vào hành vi có ý nghĩa.
+An intention-revealing interface helps readers understand how to use a component without knowing its internal details. It also creates a focal point for changing business rules, reduces edits across multiple places as the model evolves, and keeps tests focused on meaningful behavior.
 
-## 1. Giao diện trong mô hình domain là gì?
+## 1. What is an interface in a domain model?
 
-Một giao diện không chỉ là từ khóa `interface` của Java. Trong thiết kế hướng đối tượng, nó là tập hợp thao tác và dữ liệu mà một đối tượng hoặc module cho phép bên ngoài sử dụng.
+An interface is not just the Java `interface` keyword. In object-oriented design, it is the set of operations and data that an object or module makes available to the outside.
 
-Ví dụ:
+For example:
 
 ```java
 public class Order {
@@ -22,26 +22,26 @@ public class Order {
 }
 ```
 
-Ba phương thức public trên tạo thành một phần giao diện của Order. Người gọi biết có thể đặt, hủy và đổi địa chỉ giao hàng. Họ không cần truy cập trực tiếp các field trạng thái hoặc biết Aggregate lưu dữ liệu bằng cách nào.
+The three public methods above form part of `Order`'s interface. Callers know they can place, cancel, and change the shipping address. They do not need direct access to status fields or knowledge of how the Aggregate stores data.
 
-Trong DDD, giao diện này nên phản ánh mô hình nghiệp vụ và Ubiquitous Language. Nếu chuyên gia nghiệp vụ nói đặt đơn, giữ hàng, xác nhận thanh toán, tên API nên phản ánh đúng các khái niệm đó khi chúng thuộc trách nhiệm của đối tượng tương ứng.
+In DDD, this interface should reflect the domain model and Ubiquitous Language. If domain experts speak of placing an order, reserving stock, or confirming payment, API names should accurately reflect those concepts when they belong to the corresponding object's responsibility.
 
-### 1.1. Giao diện tốt nói rõ người gọi đang yêu cầu điều gì
+### 1.1. A good interface states clearly what the caller is asking for
 
-| Giao diện thiên về kỹ thuật | Giao diện thể hiện ý định |
+| Technical-leaning interface | Intention-revealing interface |
 |---|---|
 | `setStatus(PLACED)` | `place()` |
 | `setStatus(CANCELLED)` | `cancel(reason)` |
 | `updateAddress(address)` | `changeShippingAddress(address)` |
 | `setQuantity(lineId, quantity)` | `changeLineQuantity(lineId, quantity)` |
-| `process()` | `authorizePayment()` hoặc `capturePayment()` |
-| `validate()` | `confirmEligibility()` nếu đó là thuật ngữ nghiệp vụ thực |
+| `process()` | `authorizePayment()` or `capturePayment()` |
+| `validate()` | `confirmEligibility()` if that is the actual domain term |
 
-Tên ở cột phải không tự động tốt trong mọi ngữ cảnh. Chọn tên mà doanh nghiệp thực sự sử dụng và phản ánh đúng kết quả của thao tác. Ví dụ, authorize payment và capture payment là hai hành động thanh toán khác nhau; không nên dùng lẫn chỉ vì chúng đều là xử lý thanh toán.
+The names in the right column are not automatically good in every context. Choose the names the business actually uses and that accurately reflect the outcome of the operation. For example, authorizing payment and capturing payment are two distinct payment actions; they should not be conflated just because both involve payment processing.
 
-### 1.2. Giao diện không phải nơi phô bày cấu trúc dữ liệu
+### 1.2. An interface is not a place to expose data structures
 
-Một Aggregate có thể chứa nhiều field, collection và object con. Điều đó không có nghĩa người gọi cần được quyền đọc hoặc sửa tất cả chúng.
+An Aggregate may contain many fields, collections, and child objects. That does not mean callers should be allowed to read or modify all of them.
 
 ```java
 public class Order {
@@ -52,58 +52,58 @@ public class Order {
 }
 ```
 
-Nếu class cung cấp hàng loạt setter công khai, mọi caller có thể tự tổ hợp trạng thái. Aggregate khó bảo vệ invariant vì quy tắc bị phân tán ở các nơi gọi.
+If a class exposes a suite of public setters, every caller can assemble state on its own. The Aggregate struggles to protect invariants because rules are scattered across call sites.
 
-Giao diện có chủ đích chỉ công khai những hành vi cần thiết. Dữ liệu nội bộ được giữ kín hoặc chỉ cung cấp qua các giá trị đọc phù hợp.
+An intentional interface exposes only the behaviors that are needed. Internal data is kept private or exposed only through appropriate read values.
 
-## 2. Bắt đầu từ ngôn ngữ nghiệp vụ
+## 2. Start from the domain language
 
-Tên phương thức không nên được chọn chỉ vì nó thuận tay khi viết code. Nó cần xuất phát từ cách nghiệp vụ mô tả công việc, quyết định và kết quả.
+Method names should not be chosen simply because they are convenient to type. They must come from how the business describes work, decisions, and outcomes.
 
-### 2.1. Tìm động từ và danh từ trong trao đổi nghiệp vụ
+### 2.1. Look for verbs and nouns in domain conversations
 
-Khi phân tích một use case, hãy lắng nghe những câu như:
+When analyzing a use case, listen for sentences such as:
 
-- Nhân viên đặt đơn sau khi kiểm tra thông tin.
-- Khách hàng yêu cầu hủy đơn.
-- Kho giữ số lượng hàng cho đơn.
-- Bộ phận tài chính xác nhận khoản thanh toán.
-- Nhân viên giao nhận bàn giao kiện hàng cho đơn vị vận chuyển.
+- Staff place the order after verifying the information.
+- The customer requests to cancel the order.
+- The warehouse reserves inventory quantity for the order.
+- Finance confirms the payment.
+- Delivery staff hand over the parcel to the carrier.
 
-Các động từ đặt, yêu cầu hủy, giữ, xác nhận và bàn giao thường gợi ý hành vi hoặc sự kiện. Các danh từ đơn, số lượng giữ, khoản thanh toán và kiện hàng gợi ý khái niệm domain.
+The verbs place, request cancellation, reserve, confirm, and hand over often suggest behaviors or events. The nouns order, reserved quantity, payment, and parcel suggest domain concepts.
 
-Tuy nhiên, không phải động từ nào cũng trở thành phương thức của một Entity. Hãy xác định đối tượng có trách nhiệm và ranh giới Aggregate trước khi đặt API.
+However, not every verb becomes a method on an Entity. Identify the responsible object and Aggregate boundary before defining the API.
 
-### 2.2. Dùng cùng một thuật ngữ cho cùng một ý nghĩa
+### 2.2. Use the same term for the same meaning
 
-Nếu nghiệp vụ gọi một hành động là đặt đơn, code không nên lúc gọi `submit()`, lúc gọi `confirm()`, lúc gọi `activate()` nếu cả ba đều chỉ cùng một việc. Các tên khác nhau khiến người đọc tưởng có ba trạng thái hoặc quy trình khác nhau.
+If the business calls an action placing an order, the code should not call `submit()` in one place, `confirm()` in another, and `activate()` in another when all three refer to the same thing. Different names lead readers to think there are three different states or workflows.
 
-Ngược lại, nếu gửi yêu cầu đặt hàng và xác nhận đơn là hai bước khác nhau, đừng gộp chúng vào một phương thức chung chỉ để giảm số API. Ngôn ngữ cần phản ánh khác biệt có ý nghĩa.
+Conversely, if submitting an order request and confirming an order are two distinct steps, do not merge them into a single generic method just to reduce the number of APIs. The language must reflect meaningful distinctions.
 
-### 2.3. Tránh biệt ngữ kỹ thuật làm tên nghiệp vụ
+### 2.3. Avoid technical jargon as domain names
 
-Tên như `persistOrder()`, `executeOperation()`, `handleFlag()` mô tả cách triển khai hoặc quá chung chung. Chúng không giúp người đọc hiểu mục tiêu nghiệp vụ.
+Names like `persistOrder()`, `executeOperation()`, or `handleFlag()` describe implementation mechanics or are overly generic. They do not help readers understand the business goal.
 
-Repository có thể có `save(order)` vì trách nhiệm của nó là lưu trữ. Nhưng Aggregate nên có `place()` vì trách nhiệm của nó là thực hiện hành vi đặt đơn. Mỗi lớp cần tên phù hợp với vai trò của nó.
+A Repository may have `save(order)` because its responsibility is persistence. But the Aggregate should have `place()` because its responsibility is executing the order-placement behavior. Each layer needs names that fit its role.
 
-### 2.4. Xác nhận thuật ngữ với chuyên gia nghiệp vụ
+### 2.4. Validate terminology with domain experts
 
-Một tên có vẻ tự nhiên với lập trình viên chưa chắc có cùng ý nghĩa với doanh nghiệp. Hãy hỏi chuyên gia:
+A name that sounds natural to a developer may not carry the same meaning to the business. Ask domain experts:
 
-- Hành động này có đúng là đặt đơn không?
-- Sau hành động, đơn ở trạng thái nào?
-- Có khác xác nhận đơn không?
-- Ai có quyền thực hiện?
-- Điều kiện nào khiến thao tác bị từ chối?
-- Có phát sinh thông báo hoặc nghĩa vụ tiếp theo không?
+- Is this action actually placing an order?
+- After this action, what state is the order in?
+- Is this different from confirming an order?
+- Who has the authority to perform it?
+- What conditions cause the operation to be rejected?
+- Does it trigger any subsequent notifications or obligations?
 
-Câu trả lời giúp giao diện phản ánh đúng mô hình, thay vì chỉ thay tên phương thức cho đẹp.
+Their answers help the interface reflect the true model rather than merely renaming methods for aesthetics.
 
-## 3. Thay setter tổng quát bằng hành vi có ý nghĩa
+## 3. Replace generic setters with meaningful behavior
 
-Setter thường làm lộ cấu trúc nội bộ và cho phép thay đổi trạng thái mà không đi qua quy tắc domain. Không phải mọi setter đều sai: Value Object đơn giản hoặc DTO có thể cần thao tác gán dữ liệu. Nhưng với Aggregate Root, thay đổi trạng thái nghiệp vụ nên đi qua hành vi có ý nghĩa.
+Setters often expose internal structure and allow state changes without going through domain rules. Not every setter is wrong: simple Value Objects or DTOs may need data assignment operations. But for an Aggregate Root, business state changes should go through meaningful behavior.
 
-### 3.1. Ví dụ API khó hiểu
+### 3.1. Example of a confusing API
 
 ```java
 public class Order {
@@ -120,11 +120,11 @@ public class Order {
 }
 ```
 
-Caller phải tự biết cần gọi hai setter theo thứ tự nào. Nó cũng có thể đặt trạng thái thành CANCELLED mà không cung cấp lý do, hoặc đặt lại trạng thái thành DRAFT sau khi đơn đã giao.
+Callers have to know on their own which order to call the two setters in. They can also set the status to `CANCELLED` without providing a reason, or reset the status back to `DRAFT` after the order has already been delivered.
 
-Quy tắc đang nằm trong đầu người gọi thay vì được bảo vệ tại Aggregate.
+The rules live in the caller's head instead of being protected by the Aggregate.
 
-### 3.2. Đưa quy tắc vào hành vi domain
+### 3.2. Put the rules into domain behavior
 
 ```java
 public class Order {
@@ -147,13 +147,13 @@ public class Order {
 }
 ```
 
-Giờ đây, thao tác hủy đơn là một hành vi nguyên vẹn. Aggregate kiểm tra trạng thái hiện tại, yêu cầu lý do và thay đổi các field liên quan như một quyết định nghiệp vụ.
+Now, cancelling an order is a complete, cohesive behavior. The Aggregate checks the current state, requires a reason, and updates the related fields as a single business decision.
 
-Tên phương thức cũng giúp caller hiểu mục tiêu mà không phải biết có hai field được cập nhật.
+The method name also helps callers understand the goal without having to know that two fields are updated.
 
-### 3.3. Không tạo phương thức chỉ để bọc setter
+### 3.3. Do not create methods that merely wrap a setter
 
-Một phương thức có tên nghiệp vụ nhưng chỉ gán field mà không bảo vệ quy tắc có thể tạo cảm giác an toàn giả:
+A method with a business name that simply assigns a field without enforcing rules can create a false sense of safety:
 
 ```java
 public void cancel() {
@@ -161,29 +161,29 @@ public void cancel() {
 }
 ```
 
-Nếu hủy đơn cần kiểm tra trạng thái, lý do, hoàn tiền hoặc quyền hạn, phương thức này chưa thể hiện đầy đủ hành vi. Giao diện tốt phải dẫn đến hành vi đúng, không chỉ có tên đẹp.
+If cancelling an order requires checking status, reason, refund, or permissions, this method does not express the full behavior. A good interface must lead to correct behavior, not merely look nicely named.
 
-### 3.4. Giữ API nhỏ nhưng đủ diễn đạt
+### 3.4. Keep the API small yet expressive
 
-Không cần tạo phương thức cho từng field. Hãy cung cấp các thao tác nghiệp vụ mà caller thực sự cần.
+There is no need to create a method for every field. Provide the business operations that callers genuinely need.
 
-Ví dụ, thay vì công khai `setRecipientName`, `setStreet`, `setCity` và `setPostalCode`, Aggregate có thể cung cấp `changeShippingAddress(address)` nếu nghiệp vụ xem địa chỉ giao hàng là một đơn vị thay đổi.
+For example, instead of exposing `setRecipientName`, `setStreet`, `setCity`, and `setPostalCode`, the Aggregate can expose `changeShippingAddress(address)` if the business treats the shipping address as a single unit of change.
 
-## 4. Chọn tên phương thức rõ ràng và nhất quán
+## 4. Choose clear and consistent method names
 
-Một tên tốt giúp trả lời nhanh: ai đang làm gì, với đối tượng nào và mục đích nào?
+A good name quickly answers: who is doing what, to which object, and for what purpose?
 
-### 4.1. Ưu tiên động từ cụ thể
+### 4.1. Prefer specific verbs
 
-Những động từ chung như `process`, `handle`, `manage`, `update` và `do` thường che khuất ý nghĩa. Chỉ dùng khi ngữ cảnh thực sự đã làm rõ đối tượng và mục tiêu.
+Generic verbs like `process`, `handle`, `manage`, `update`, and `do` often obscure meaning. Use them only when the context genuinely makes the target and goal unmistakable.
 
-Ví dụ:
-- `payment.process()` không cho biết đang xác thực, ủy quyền hay thu tiền.
-- `payment.authorize()` nêu rõ bước ủy quyền thanh toán.
-- `payment.capture()` nêu rõ bước thu tiền đã được ủy quyền.
-- `shipment.dispatch()` diễn đạt việc xuất hoặc bàn giao hàng để vận chuyển nếu đó là thuật ngữ của doanh nghiệp.
+For example:
+- `payment.process()` does not tell you whether it is validating, authorizing, or capturing funds.
+- `payment.authorize()` states the payment authorization step explicitly.
+- `payment.capture()` states the step of capturing previously authorized funds.
+- `shipment.dispatch()` expresses dispatching or handing over goods for transport if that is the business's term.
 
-### 4.2. Dùng cặp tên nhất quán cho các chuyển đổi có quan hệ
+### 4.2. Use consistent naming pairs for related transitions
 
 ```java
 order.place();
@@ -192,26 +192,26 @@ order.cancel(reason);
 order.refund(refundAmount);
 ```
 
-Chỉ giữ những hành vi thực sự tồn tại trong quy trình. Không thêm phương thức chỉ để tạo một bộ tên đối xứng.
+Keep only the behaviors that truly exist in the workflow. Do not add methods solely to create a symmetrical set of names.
 
-### 4.3. Tránh boolean làm mơ hồ ý định
+### 4.3. Avoid booleans that obscure intent
 
-Một phương thức nhận boolean thường khiến lời gọi khó đọc:
+A method accepting a boolean often makes call sites hard to read:
 
 ```java
 order.changeAddress(address, true);
 ```
 
-Người đọc không biết true nghĩa là địa chỉ ưu tiên, địa chỉ thanh toán hay bỏ qua xác thực.
+Readers cannot tell whether `true` means preferred address, billing address, or skip validation.
 
-Có thể thay bằng phương thức riêng:
+It can be replaced with separate methods:
 
 ```java
 order.changeShippingAddress(address);
 order.changeBillingAddress(address);
 ```
 
-Nếu boolean thực sự là một lựa chọn của nghiệp vụ, dùng enum hoặc Value Object có tên rõ:
+If the boolean is genuinely a domain choice, use a clearly named enum or Value Object:
 
 ```java
 order.changeDeliveryPreference(
@@ -219,11 +219,11 @@ order.changeDeliveryPreference(
 );
 ```
 
-Không phải mọi boolean đều cần được thay thế. Câu hỏi là caller có thể hiểu lời gọi mà không phải tra định nghĩa tham số hay không.
+Not every boolean needs to be replaced. The question is whether callers can understand the call without looking up the parameter definition.
 
-### 4.4. Tránh overload gây hiểu nhầm
+### 4.4. Avoid misleading overloads
 
-Hai phương thức cùng tên nhưng khác tham số có thể hợp lý, nhưng đừng khiến chúng có semantics khác nhau đáng kể:
+Two methods with the same name but different parameters can be reasonable, but do not give them substantially different semantics:
 
 ```java
 order.cancel();
@@ -231,20 +231,20 @@ order.cancel(true);
 order.cancel("duplicate");
 ```
 
-Nếu các dạng hủy có quy tắc khác nhau, hãy dùng tên hoặc kiểu tham số biểu đạt rõ ý nghĩa:
+If different forms of cancellation have different rules, use method names or parameter types that express the meaning clearly:
 
 ```java
 order.cancelByCustomer(reason);
 order.cancelByOperations(reason, operatorId);
 ```
 
-Chỉ tách như vậy nếu hai hành động thực sự khác nhau về nghiệp vụ. Nếu chỉ khác dữ liệu bổ sung, một phương thức với kiểu tham số có tên có thể đủ.
+Split them like this only if the two actions genuinely differ in business rules. If only additional data differs, a single method with a named parameter type may suffice.
 
-## 5. Dùng kiểu dữ liệu diễn đạt ý nghĩa tham số
+## 5. Use data types that express parameter meaning
 
-Giao diện có thể có tên phương thức tốt nhưng vẫn khó hiểu nếu mọi tham số đều là String, int hoặc boolean. Primitive obsession khiến caller truyền nhầm giá trị và làm mất ngữ nghĩa của domain.
+An interface can have good method names and still be hard to understand if every parameter is a `String`, `int`, or `boolean`. Primitive obsession leads callers to pass values in the wrong order and strips away domain semantics.
 
-### 5.1. Vấn đề nhiều tham số cùng kiểu
+### 5.1. The problem of multiple parameters of the same type
 
 ```java
 order.changeAddress(
@@ -256,9 +256,9 @@ order.changeAddress(
 );
 ```
 
-Nếu thứ tự tham số bị đảo, compiler vẫn có thể chấp nhận vì tất cả đều là String. Caller cũng khó biết field nào bắt buộc hoặc có quy tắc chuẩn hóa nào.
+If the parameter order is swapped, the compiler will still accept it because all of them are `String`. Callers also struggle to know which fields are required or what normalization rules apply.
 
-### 5.2. Gom dữ liệu thành Value Object
+### 5.2. Group related data into a Value Object
 
 ```java
 public record ShippingAddress(
@@ -277,29 +277,29 @@ public record ShippingAddress(
 }
 ```
 
-Lời gọi trở nên rõ:
+The call becomes clear:
 
 ```java
 order.changeShippingAddress(newAddress);
 ```
 
-ShippingAddress có thể kiểm tra định dạng, chuẩn hóa và bảo vệ các quy tắc liên quan đến địa chỉ. Aggregate nhận một khái niệm nghiệp vụ hoàn chỉnh.
+`ShippingAddress` can validate formatting, normalize values, and protect address-related rules. The Aggregate receives a complete domain concept.
 
-### 5.3. Dùng Value Object cho các giá trị có quy tắc
+### 5.3. Use Value Objects for values with rules
 
-| Kiểu nguyên thủy | Kiểu domain có ý nghĩa |
+| Primitive type | Meaningful domain type |
 |---|---|
 | String | OrderId, CustomerId, ProductCode |
 | BigDecimal | Money, Percentage |
 | int | Quantity, RetryLimit |
 | String | EmailAddress, PostalCode |
-| Instant | DeliveryWindow hoặc BookingTime khi có semantics phù hợp |
+| Instant | DeliveryWindow or BookingTime when semantics fit |
 
-Không cần tạo Value Object cho mọi biến. Chỉ tạo khi kiểu đó có ngữ nghĩa, quy tắc xác thực, phép so sánh hoặc hành vi riêng có ích cho mô hình.
+There is no need to create a Value Object for every variable. Create one only when the type carries semantics, validation rules, comparisons, or dedicated behavior useful to the model.
 
-### 5.4. Dùng kiểu tham số để làm lời gọi dễ đọc
+### 5.4. Use parameter types to make calls readable
 
-Java không có named argument cho lời gọi phương thức. Record hoặc class tham số có thể làm rõ một nhóm tùy chọn:
+Java does not have named arguments for method calls. A record or parameter class can clarify a group of options:
 
 ```java
 public record RefundRequest(
@@ -315,15 +315,15 @@ payment.refund(new RefundRequest(
 ));
 ```
 
-Với một hoặc hai tham số đơn giản, không cần tạo wrapper class chỉ để tăng số lượng kiểu. Cân bằng giữa khả năng diễn đạt và độ phức tạp.
+With one or two simple parameters, do not create wrapper classes just to increase the number of types. Balance expressiveness against complexity.
 
-## 6. Đặt hành vi đúng đối tượng và đúng Aggregate
+## 6. Place behavior on the right object and Aggregate
 
-Tên rõ ràng không thể bù cho việc đặt hành vi sai nơi. Một giao diện dễ thay đổi cần phản ánh trách nhiệm của đối tượng và ranh giới Aggregate.
+Clear names cannot compensate for placing behavior in the wrong spot. An evolvable interface must reflect object responsibilities and Aggregate boundaries.
 
-### 6.1. Hành vi thuộc Aggregate Root
+### 6.1. Behavior belonging to the Aggregate Root
 
-Nếu quy tắc cần bảo vệ trạng thái nhất quán của Order, thao tác nên đi qua Order Root:
+If a rule must protect the consistent state of an `Order`, operations should go through the `Order` Root:
 
 ```java
 order.addLine(productId, quantity, agreedPrice);
@@ -331,11 +331,11 @@ order.changeLineQuantity(lineId, newQuantity);
 order.removeLine(lineId);
 ```
 
-Nếu OrderLine nằm bên trong Aggregate Order, caller không nên tải OrderLine riêng rồi sửa nó qua một repository riêng. Order Root kiểm soát việc thêm, đổi hoặc xóa dòng hàng để giữ invariant như số lượng hợp lệ, tổng tiền và trạng thái đơn.
+If `OrderLine` lives inside the `Order` Aggregate, callers should not load `OrderLine` separately and modify it through a separate repository. The `Order` Root controls adding, changing, or removing lines to preserve invariants such as valid quantities, order totals, and order status.
 
-### 6.2. Hành vi thuộc Entity con
+### 6.2. Behavior belonging to a child Entity
 
-Entity con có thể có hành vi riêng nếu hành vi đó không phá vỡ invariant của Aggregate và chỉ được gọi qua quyền truy cập phù hợp.
+A child Entity can have its own behavior if that behavior does not break Aggregate invariants and is invoked only through appropriate access paths.
 
 ```java
 public void changeLineQuantity(
@@ -348,11 +348,11 @@ public void changeLineQuantity(
 }
 ```
 
-Caller chỉ cần biết hành động thay đổi số lượng của dòng hàng trong Order. Nó không cần tự tìm line, sửa line rồi gọi một phương thức tính lại tổng.
+Callers only need to know the action of changing a line's quantity within the `Order`. They do not need to find the line themselves, modify it, and then remember to call a recalculation method.
 
-### 6.3. Dùng Domain Service khi hành vi không thuộc tự nhiên về một Entity
+### 6.3. Use a Domain Service when behavior does not naturally belong to an Entity
 
-Một số quy tắc cần nhiều đối tượng nhưng không thuộc rõ về một Entity cụ thể. Ví dụ, tính giá cuối cùng có thể phụ thuộc sản phẩm, số lượng, hạng khách hàng và chính sách khuyến mãi.
+Some rules involve multiple objects and do not clearly belong to a single Entity. For example, calculating the final price might depend on the product, quantity, customer tier, and promotional policy.
 
 ```java
 public interface PricingPolicy {
@@ -364,9 +364,9 @@ public interface PricingPolicy {
 }
 ```
 
-Tên quote và PriceQuote diễn đạt mục tiêu nghiệp vụ. Domain Service không nên trở thành lớp tiện ích chứa mọi phương thức không biết đặt ở đâu. Hãy đặt nó ở nơi có một quy tắc domain thực sự và một trách nhiệm rõ ràng.
+The names `quote` and `PriceQuote` express the business objective. A Domain Service should not become a utility class holding every method that lacked an obvious home. Place it where there is a genuine domain rule and a clear responsibility.
 
-### 6.4. Application Service điều phối, không thay Aggregate quyết định
+### 6.4. Application Services orchestrate; they do not decide for the Aggregate
 
 ```java
 public final class PlaceOrderUseCase {
@@ -382,13 +382,13 @@ public final class PlaceOrderUseCase {
 }
 ```
 
-Tên use case thể hiện mục tiêu của ứng dụng. Nó điều phối việc nạp và lưu; Aggregate quyết định hành vi đặt đơn có hợp lệ không. Giao diện của mỗi lớp nói rõ trách nhiệm riêng.
+The use case name expresses the application's goal. It orchestrates loading and saving; the Aggregate decides whether placing the order is valid. Each layer's interface states its own responsibility clearly.
 
-## 7. Thiết kế Repository bằng ngôn ngữ nghiệp vụ
+## 7. Design Repositories in the domain language
 
-Repository là một giao diện khác cần thể hiện đúng mục đích. Tên phương thức nên nói rõ Aggregate được tìm hoặc lưu theo tiêu chí nào.
+A Repository is another interface that must express its purpose accurately. Method names should state clearly which Aggregate is being retrieved or persisted and by what criteria.
 
-### 7.1. Tránh API repository quá tổng quát
+### 7.1. Avoid overly generic repository APIs
 
 ```java
 public interface OrderRepository {
@@ -398,9 +398,9 @@ public interface OrderRepository {
 }
 ```
 
-API này không thể hiện kiểu Aggregate, tiêu chí tìm kiếm hay kết quả. Caller phải biết quy ước ẩn bên trong và dễ truyền sai dữ liệu.
+This API does not express the Aggregate type, search criteria, or return type. Callers have to know hidden internal conventions and can easily pass invalid data.
 
-### 7.2. Dùng kiểu và tên có ngữ nghĩa
+### 7.2. Use meaningful types and names
 
 ```java
 public interface OrderRepository {
@@ -410,18 +410,18 @@ public interface OrderRepository {
 }
 ```
 
-Hợp đồng cho biết repository quản lý Order và hỗ trợ hai cách tìm có ý nghĩa. Việc lưu trữ cụ thể có thể đổi mà Application không cần biết.
+The contract communicates that the repository manages `Order` and supports two meaningful lookups. The underlying storage mechanism can change without the Application layer needing to know.
 
-### 7.3. Đừng đưa hành vi domain vào Repository
+### 7.3. Do not put domain behavior into a Repository
 
 ```java
-// Không phù hợp với repository contract
+// Inappropriate for a repository contract
 orders.placeOrder(orderId);
 orders.cancelOrder(orderId);
 orders.applyDiscount(orderId, discount);
 ```
 
-Repository nên cung cấp Aggregate, không thay Aggregate thực hiện nghiệp vụ. Thay vào đó, tải Aggregate rồi gọi hành vi tương ứng:
+A Repository should supply Aggregates, not execute business behavior in place of the Aggregate. Instead, load the Aggregate and invoke the corresponding behavior:
 
 ```java
 Order order = orders.findById(orderId)
@@ -431,11 +431,11 @@ order.applyDiscount(discount);
 orders.save(order);
 ```
 
-Cách này giúp invariant nằm trong Aggregate và tên hành vi được dùng thống nhất ở mọi caller.
+This keeps invariants inside the Aggregate and ensures behavior names are used consistently across all callers.
 
-### 7.4. Truy vấn đọc có thể có giao diện riêng
+### 7.4. Read queries can have a dedicated interface
 
-Nếu cần tìm kiếm, thống kê hoặc màn hình danh sách, Query Service có thể dùng tên truy vấn theo ngôn ngữ nghiệp vụ:
+If searches, statistics, or list screens are needed, a Query Service can use query names in the domain language:
 
 ```java
 public interface OrderQueries {
@@ -447,13 +447,13 @@ public interface OrderQueries {
 }
 ```
 
-Không cần ép mọi truy vấn vào Repository của Aggregate. Read model có thể có cấu trúc khác write model và được truy vấn qua một abstraction riêng.
+There is no need to force every query into the Aggregate's Repository. The read model can have a different structure from the write model and be queried through a separate abstraction.
 
-## 8. Giao diện Command và Query cũng cần thể hiện ý định
+## 8. Command and Query interfaces must also reveal intention
 
-CQRS phân biệt yêu cầu thay đổi trạng thái với yêu cầu đọc dữ liệu. Tên và kiểu của chúng nên thể hiện rõ hai mục tiêu này.
+CQRS distinguishes requests to change state from requests to read data. Their names and types should reflect these two goals clearly.
 
-### 8.1. Command biểu đạt ý định thay đổi
+### 8.1. Commands express the intent to change
 
 ```java
 public record CancelOrderCommand(
@@ -462,9 +462,9 @@ public record CancelOrderCommand(
 ) {}
 ```
 
-Tên Command là một yêu cầu cụ thể. Nó không nên là một túi field chung kiểu UpdateOrderCommand có thể thay đổi bất kỳ thuộc tính nào.
+A Command's name represents a specific request. It should not be a generic bag of fields like `UpdateOrderCommand` capable of mutating any arbitrary attribute.
 
-### 8.2. Query biểu đạt thông tin cần tìm
+### 8.2. Queries express the information sought
 
 ```java
 public record FindCustomerOrdersQuery(
@@ -474,17 +474,17 @@ public record FindCustomerOrdersQuery(
 ) {}
 ```
 
-Tên Query nói rõ dữ liệu cần lấy và tiêu chí. Query không nên thay đổi trạng thái nghiệp vụ. Nếu một thao tác vừa đọc vừa thay đổi, hãy tách mục tiêu hoặc giải thích rõ semantics.
+A Query's name states clearly what data is being retrieved and by what criteria. Queries should not mutate business state. If an operation both reads and mutates, separate the goals or make the semantics explicit.
 
-### 8.3. Tránh một phương thức làm quá nhiều việc
+### 8.3. Avoid one method that does too many things
 
 ```java
 orderService.process(orderId, "CANCEL", true);
 ```
 
-Caller không biết chuỗi CANCEL và boolean có ý nghĩa gì. Phương thức cũng có thể mở rộng thành một bộ xử lý mọi hành động, làm API khó hiểu.
+Callers cannot tell what the string `"CANCEL"` and the boolean mean. The method also tends to grow into a dispatcher for every action, making the API hard to understand.
 
-Thay bằng một use case có mục tiêu rõ:
+Replace it with a use case that has a clear goal:
 
 ```java
 cancelOrder.handle(
@@ -492,21 +492,21 @@ cancelOrder.handle(
 );
 ```
 
-Nếu các hành động có chung một quy trình kỹ thuật, có thể tái sử dụng nội bộ. Giao diện công khai vẫn nên phản ánh mục tiêu mà caller cần thực hiện.
+If multiple actions share a technical workflow, that logic can be reused internally. The public interface should still reflect the goal the caller wants to achieve.
 
-## 9. Biểu diễn kết quả và lỗi bằng ngôn ngữ domain
+## 9. Represent outcomes and errors in the domain language
 
-Giao diện không chỉ gồm tên thao tác; kiểu trả về và lỗi cũng cần giúp caller hiểu điều gì đã xảy ra.
+An interface consists not only of operation names; return types and errors must also help callers understand what happened.
 
-### 9.1. Tránh trả boolean cho kết quả có nhiều ý nghĩa
+### 9.1. Avoid returning a boolean for outcomes with multiple meanings
 
 ```java
 boolean result = order.place();
 ```
 
-Nếu false có thể nghĩa là đã đặt rồi, thiếu hàng, đơn bị khóa hoặc không đủ điều kiện, caller phải đoán nguyên nhân.
+If `false` could mean already placed, insufficient stock, order locked, or ineligible, the caller has to guess the cause.
 
-Có thể dùng exception domain cụ thể cho trường hợp vi phạm hoặc một kiểu kết quả có phân loại rõ:
+You can use specific domain exceptions for violations or a clearly categorized result type:
 
 ```java
 public sealed interface PlaceOrderResult {
@@ -517,45 +517,45 @@ public sealed interface PlaceOrderResult {
 }
 ```
 
-Chọn exception hay result type tùy semantics. Exception phù hợp với tình huống bất thường hoặc luồng từ chối theo quy ước của dự án; result type phù hợp khi nhiều kết quả là nhánh nghiệp vụ bình thường mà caller cần xử lý.
+Choosing an exception or a result type depends on semantics. Exceptions suit exceptional situations or rejections following project conventions; result types suit cases where multiple outcomes are normal business branches the caller must handle.
 
-### 9.2. Tên exception nên nói rõ điều kiện nghiệp vụ
+### 9.2. Exception names should state the violated business condition
 
-Các lỗi như IllegalStateException hoặc RuntimeException chung chung không giúp người gọi biết quy tắc nào bị vi phạm.
+Generic errors like `IllegalStateException` or `RuntimeException` do not tell the caller which rule was violated.
 
-Ví dụ:
-- OrderCannotBeCancelledException.
-- InsufficientAvailableQuantityException.
-- PaymentAlreadyCapturedException.
-- ShippingAddressNotServiceableException.
+For example:
+- `OrderCannotBeCancelledException`.
+- `InsufficientAvailableQuantityException`.
+- `PaymentAlreadyCapturedException`.
+- `ShippingAddressNotServiceableException`.
 
-Không cần tạo một exception class cho mọi câu thông báo. Tạo kiểu riêng khi caller hoặc lớp xử lý cần phân biệt loại lỗi đó.
+There is no need to create an exception class for every error message. Create a distinct type when callers or handlers need to distinguish that error category.
 
-### 9.3. Không để lỗi kỹ thuật trở thành ngôn ngữ domain
+### 9.3. Do not let technical errors become domain language
 
-SQLException, OptimisticLockingFailureException hoặc lỗi timeout là lỗi ở hạ tầng. Adapter hoặc Application boundary có thể chuyển chúng thành lỗi phù hợp với use case, nhưng không nên đổi tên tùy tiện thành một lỗi nghiệp vụ không đúng bản chất.
+`SQLException`, `OptimisticLockingFailureException`, or timeouts are infrastructure errors. Adapters or application boundaries can translate them into errors appropriate for the use case, but should not arbitrarily rename them into misleading domain errors.
 
-Ví dụ, database timeout không đồng nghĩa Order không hợp lệ. Giữ phân biệt giúp hệ thống phản hồi và retry đúng cách.
+For example, a database timeout does not mean the `Order` is invalid. Preserving the distinction allows the system to respond and retry appropriately.
 
-## 10. Giao diện rõ ý định giúp mô hình tiến hóa ra sao?
+## 10. How do intention-revealing interfaces help the model evolve?
 
-Khi quy tắc nghiệp vụ thay đổi, giao diện thể hiện ý định giúp xác định nơi cần sửa và những caller nào bị ảnh hưởng.
+When business rules change, intention-revealing interfaces help pinpoint where changes must be made and which callers are affected.
 
-### 10.1. Thay đổi quy tắc bên trong một hành vi
+### 10.1. Changing rules inside a behavior
 
-Giả sử trước đây Order có thể được hủy đến khi giao cho đơn vị vận chuyển. Sau này doanh nghiệp quyết định chỉ cho phép hủy trước khi đóng gói.
+Suppose previously an `Order` could be cancelled up until handover to the carrier. Later, the business decides to allow cancellation only before packing.
 
-Nếu mọi nơi tự gán status, nhóm phát triển phải tìm tất cả caller và sửa logic. Nếu caller đều gọi `order.cancel(reason)`, quy tắc có thể được cập nhật tại một điểm trong Aggregate.
+If status was assigned directly everywhere, the team has to find all callers and update the logic. If all callers invoke `order.cancel(reason)`, the rule can be updated in one place inside the Aggregate.
 
-### 10.2. Thêm một bước nghiệp vụ mà không làm lộ chi tiết
+### 10.2. Adding a business step without leaking details
 
-Có thể sau khi đặt đơn, hệ thống cần kiểm tra hạn mức hoặc ghi nhận sự kiện. Caller vẫn gọi `place()`. Aggregate hoặc Application Service phối hợp phần thay đổi theo đúng trách nhiệm; API công khai không cần thêm những thao tác kỹ thuật mà caller không nên tự điều khiển.
+Later, after placing an order, the system may need to check a credit limit or record an event. Callers still call `place()`. The Aggregate or Application Service coordinates the new behavior according to its responsibility; the public API does not need extra technical operations that callers should not control directly.
 
-Tuy nhiên, không nên giấu một quy trình dài và bất đồng bộ bên trong một phương thức đồng bộ nếu điều đó làm sai kỳ vọng của caller. Khi kết quả chỉ là yêu cầu đã được tiếp nhận, tên và kiểu trả về cần diễn đạt rõ trạng thái đó.
+However, do not hide a long-running asynchronous process inside a synchronous method if doing so violates caller expectations. When the outcome is merely that a request has been accepted, the name and return type should express that state clearly.
 
-### 10.3. Tách giao diện công khai khỏi implementation
+### 10.3. Separate public interfaces from implementations
 
-Java interface cho phép thay implementation mà giữ hợp đồng:
+Java interfaces allow swapping implementations while keeping the contract intact:
 
 ```java
 public interface OrderRepository {
@@ -564,28 +564,28 @@ public interface OrderRepository {
 }
 ```
 
-Một implementation dùng JPA có thể được thay bằng JDBC hoặc adapter khác. Application phụ thuộc vào ngôn ngữ và kiểu domain của hợp đồng, không phụ thuộc chi tiết lưu trữ.
+A JPA implementation can be replaced with JDBC or another adapter. The Application layer depends on the language and domain types of the contract, not on storage details.
 
-Abstraction chỉ hữu ích khi nó diễn đạt một nhu cầu thật. Không cần tạo interface cho mọi class nếu không có ranh giới thay thế, kiểm thử hoặc module cần bảo vệ.
+An abstraction is useful only when it expresses a real need. Do not create an interface for every class if there is no substitution boundary, testing need, or module boundary to protect.
 
-### 10.4. Đổi tên cũng là thay đổi hợp đồng
+### 10.4. Renaming is also a contract change
 
-Tên phương thức public có thể được dùng bởi nhiều module. Đổi tên một API nội bộ có thể làm hỏng caller khi compile; đổi tên một endpoint hoặc message contract có thể ảnh hưởng client độc lập.
+Public method names can be used by many modules. Renaming an internal API can break callers at compile time; renaming an endpoint or message contract can impact independent clients.
 
-Trước khi thay đổi, hãy xác định:
-- Ai đang sử dụng giao diện?
-- Nó là API nội bộ hay hợp đồng công khai?
-- Có thể giữ phương thức cũ và đánh dấu deprecated trong một giai đoạn không?
-- Có cần adapter chuyển tên hoặc semantics cũ sang mới không?
-- Test nào xác nhận hành vi trước và sau thay đổi?
+Before making a change, identify:
+- Who is using the interface?
+- Is it an internal API or a public contract?
+- Can the old method be kept and marked deprecated for a transition period?
+- Is an adapter needed to translate the old name or semantics to the new one?
+- Which tests verify behavior before and after the change?
 
-Không nên giữ alias cũ mãi mãi nếu nó làm mô hình khó hiểu, nhưng việc loại bỏ cần theo lộ trình phù hợp với phạm vi người dùng.
+Do not keep old aliases forever if they make the model confusing, but deprecate and remove them on a schedule suited to the consumer scope.
 
-## 11. Từ giao diện domain đến API bên ngoài
+## 11. From domain interfaces to external APIs
 
-Giao diện của Aggregate và API HTTP có liên quan nhưng không nhất thiết giống nhau.
+An Aggregate's interface and an HTTP API are related, but they do not have to be identical.
 
-### 11.1. Domain API nói ngôn ngữ nội bộ của Bounded Context
+### 11.1. Domain APIs speak the internal language of the Bounded Context
 
 ```java
 order.changeShippingAddress(address);
@@ -593,21 +593,21 @@ order.place();
 order.cancel(reason);
 ```
 
-Đây là API dành cho code nội bộ trong context Ordering. Nó dùng Value Object và khái niệm domain.
+This is an API for internal code inside the Ordering context. It uses Value Objects and domain concepts.
 
-### 11.2. HTTP API nói ngôn ngữ của hợp đồng client
+### 11.2. HTTP APIs speak the language of the client contract
 
-Client có thể gọi:
+Clients may call:
 
 ```http
 POST /api/orders/ORD-2048/place
 ```
 
-hoặc gửi request chứa dữ liệu cần thiết. Controller chuyển đổi dữ liệu giao thức thành Command và gọi use case. Không nên serialize Aggregate trực tiếp chỉ để tái sử dụng class.
+or send a request containing the required data. The controller converts protocol data into a Command and invokes the use case. Do not serialize the Aggregate directly just to reuse a class.
 
-### 11.3. Integration API cần contract ổn định
+### 11.3. Integration APIs require stable contracts
 
-Khi context Ordering thông báo cho Shipping, nó có thể phát Integration Event:
+When the Ordering context notifies Shipping, it may publish an Integration Event:
 
 ```java
 public record OrderReadyForFulfillment(
@@ -620,15 +620,15 @@ public record OrderReadyForFulfillment(
 ) {}
 ```
 
-Contract tích hợp dùng kiểu dữ liệu và semantics đã công bố. Shipping chuyển nó thành mô hình nội bộ của mình. Nó không cần tham chiếu class Order hoặc Value Object nội bộ của Ordering.
+The integration contract uses published data types and semantics. Shipping translates it into its own internal model. It does not need to reference Ordering's `Order` class or internal Value Objects.
 
-Ba giao diện có thể dùng từ ngữ liên quan nhưng phục vụ ba ranh giới khác nhau. Giữ ranh giới giúp domain thay đổi mà không buộc mọi client hoặc context khác thay đổi cùng lúc.
+The three interfaces may use related terminology, yet they serve three different boundaries. Maintaining those boundaries lets the domain evolve without forcing every client or context to change simultaneously.
 
-## 12. Kiểm thử giao diện thể hiện ý định
+## 12. Testing intention-revealing interfaces
 
-Một giao diện tốt cần được kiểm tra về hành vi và khả năng sử dụng, không chỉ kiểm tra phương thức có tồn tại.
+A good interface should be tested for behavior and usability, not just for method existence.
 
-### 12.1. Unit test tập trung vào hành vi nghiệp vụ
+### 12.1. Unit tests focused on business behavior
 
 ```java
 @Test
@@ -642,17 +642,17 @@ void cannotCancelAnOrderAfterShipment() {
 }
 ```
 
-Test thể hiện quy tắc theo ngôn ngữ nghiệp vụ: đơn đã gửi đi không thể hủy. Nó không cần biết Order lưu status trong enum hay một cấu trúc khác.
+The test expresses the rule in domain terms: a shipped order cannot be cancelled. It does not need to know whether `Order` stores status in an enum or another structure.
 
-### 12.2. Kiểm tra caller không phải thao tác field
+### 12.2. Verify callers do not manipulate fields directly
 
-Application test nên gọi use case và quan sát kết quả qua hành vi hoặc read model. Nếu caller phải gọi một chuỗi setter theo thứ tự để hoàn thành một mục tiêu, đó là dấu hiệu giao diện Aggregate có thể chưa đủ diễn đạt.
+Application tests should invoke use cases and observe outcomes via behavior or read models. If callers must invoke a sequence of setters in order to accomplish a goal, that is a sign the Aggregate's interface may not be expressive enough.
 
-### 12.3. Kiểm tra hợp đồng Repository và Service
+### 12.3. Test Repository and Service contracts
 
-Có thể dùng contract test để bảo đảm các implementation Repository có cùng semantics. Với service hoặc API công khai, kiểm thử compatibility giúp phát hiện việc đổi kiểu trả về, tên field hoặc ý nghĩa kết quả.
+Contract tests can ensure that different Repository implementations share the same semantics. For public services or APIs, compatibility tests help catch changes to return types, field names, or outcome meanings.
 
-### 12.4. Đọc code như một câu nghiệp vụ
+### 12.4. Read code like a business sentence
 
 ```java
 Order order = orders.findById(command.orderId())
@@ -663,94 +663,94 @@ order.place();
 orders.save(order);
 ```
 
-Nếu người đọc hiểu được trình tự và mục tiêu, giao diện đang truyền đạt khá tốt. Nếu phải mở nhiều lớp mới biết process() hoặc update() thực sự làm gì, cần xem lại tên và trách nhiệm.
+If readers understand the sequence and intent, the interface is communicating well. If they have to open multiple classes to figure out what `process()` or `update()` actually does, revisit the names and responsibilities.
 
-## 13. Những dấu hiệu giao diện đang che giấu ý định
+## 13. Signs that an interface is hiding intent
 
-Hãy xem xét thiết kế khi gặp các dấu hiệu sau:
+Re-examine the design when you encounter the following signs:
 
-- Nhiều phương thức setter công khai trên Aggregate Root.
-- Tên phương thức chung chung như process, execute hoặc update mà không có ngữ cảnh.
-- Một phương thức nhận nhiều boolean hoặc chuỗi mã lệnh.
-- Caller phải gọi nhiều phương thức theo đúng thứ tự nhưng thứ tự đó không được bảo vệ.
-- Caller tự kiểm tra trạng thái trước khi gọi hành vi, và nhiều caller lặp cùng một điều kiện.
-- Repository có các phương thức như approveOrder hoặc cancelOrder.
-- Mọi truy vấn và lệnh đều đi qua một service tổng quát.
-- Kiểu trả về chỉ là boolean dù nghiệp vụ có nhiều kết quả.
-- Tên code không trùng với thuật ngữ mà chuyên gia sử dụng.
-- Thay đổi một quy tắc đòi hỏi sửa nhiều caller.
+- Numerous public setter methods on an Aggregate Root.
+- Generic method names like `process`, `execute`, or `update` without context.
+- A method accepting multiple booleans or command-code strings.
+- Callers having to invoke multiple methods in a specific order, yet that order is not enforced.
+- Callers checking state manually before calling behavior, with multiple callers duplicating the same condition.
+- Repositories with methods like `approveOrder` or `cancelOrder`.
+- All queries and commands routed through a single generic service.
+- Return types consisting solely of `boolean` even though the business has multiple outcomes.
+- Code names that do not match the terms domain experts use.
+- Changing one rule requiring updates across many callers.
 
-Một dấu hiệu riêng lẻ chưa đủ kết luận thiết kế sai. Hãy kiểm tra ngữ cảnh và xem giao diện có khiến người gọi dễ sử dụng sai hay không.
+A single sign alone is not enough to conclude the design is wrong. Inspect the context and see whether the interface makes it easy for callers to misuse it.
 
-## 14. Quy trình thiết kế hoặc cải tiến giao diện
+## 14. Process for designing or refining an interface
 
-Có thể dùng các bước sau khi tạo một Aggregate, Domain Service hoặc Application Service mới.
+Use the following steps when creating a new Aggregate, Domain Service, or Application Service.
 
-1. **Mô tả mục tiêu bằng ngôn ngữ nghiệp vụ.** Viết một câu về hành động hoặc thông tin mà caller cần.
-2. **Xác định chủ thể chịu trách nhiệm.** Chọn Aggregate Root, Entity, Value Object, Domain Service, Repository hay Application Service phù hợp.
-3. **Tìm thuật ngữ chung.** Xác nhận động từ, danh từ, trạng thái và kết quả với chuyên gia nghiệp vụ.
-4. **Thiết kế phương thức theo ý định.** Dùng tên cụ thể và tránh lộ thao tác gán field.
-5. **Chọn kiểu tham số có ý nghĩa.** Dùng Value Object hoặc parameter object khi nó giúp tránh nhầm lẫn và gom quy tắc liên quan.
-6. **Định nghĩa kết quả và lỗi.** Làm rõ thành công, từ chối nghiệp vụ, dữ liệu không tồn tại và lỗi hạ tầng.
-7. **Giữ invariant ở đúng ranh giới.** Aggregate Root kiểm soát thay đổi thuộc Aggregate; Application Service điều phối use case.
-8. **Kiểm tra caller.** Đọc các lời gọi từ góc nhìn người sử dụng API; xem có thể hiểu mục tiêu mà không mở implementation không.
-9. **Đánh giá khả năng tiến hóa.** Xác định tác động nếu quy tắc, kiểu dữ liệu hoặc contract thay đổi.
-10. **Viết test theo hành vi.** Kiểm tra quy tắc nghiệp vụ và contract quan trọng, không chỉ kiểm tra setter đã gán field.
+1. **Describe the goal in domain language.** Write one sentence about the action or information the caller needs.
+2. **Identify the responsible subject.** Choose the appropriate Aggregate Root, Entity, Value Object, Domain Service, Repository, or Application Service.
+3. **Establish shared terminology.** Confirm verbs, nouns, states, and outcomes with domain experts.
+4. **Design methods around intent.** Use specific names and avoid exposing field assignments.
+5. **Choose meaningful parameter types.** Use Value Objects or parameter objects when they prevent mix-ups and group related rules.
+6. **Define outcomes and errors.** Clarify success, business rejections, missing data, and infrastructure errors.
+7. **Keep invariants at the right boundary.** The Aggregate Root controls changes within the Aggregate; the Application Service orchestrates the use case.
+8. **Review from the caller's perspective.** Read call sites as an API consumer; check whether the goal is clear without opening the implementation.
+9. **Assess evolvability.** Determine the impact if rules, data types, or contracts change.
+10. **Write behavior-focused tests.** Verify business rules and important contracts, not merely that setters assigned fields.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-**Đặt tên theo thao tác kỹ thuật.** Các tên như setStatus, persist hoặc process không nói rõ mục tiêu nghiệp vụ. Dùng động từ cụ thể phù hợp với vai trò của thành phần.
+**Naming after technical operations.** Names like `setStatus`, `persist`, or `process` do not state the business objective. Use specific verbs fitting the component's role.
 
-**Đổi tên setter nhưng không đưa quy tắc vào Aggregate.** Một phương thức place() chỉ gán status vẫn có thể cho phép trạng thái sai. Hành vi cần kiểm tra invariant và quản lý thay đổi liên quan.
+**Renaming a setter without putting rules into the Aggregate.** A `place()` method that only assigns a status can still permit invalid states. Behavior must enforce invariants and manage related changes.
 
-**Dồn mọi hành vi vào một Domain Service.** Service tổng quát khiến Aggregate trở thành túi dữ liệu. Đặt hành vi tại đối tượng có trách nhiệm; chỉ dùng Domain Service cho quy tắc không thuộc tự nhiên về một Entity.
+**Pushing all behavior into a Domain Service.** Generic services turn Aggregates into passive data bags. Place behavior on the responsible object; reserve Domain Services for rules that do not naturally belong to a single Entity.
 
-**Tạo Value Object cho mọi primitive.** Quá nhiều wrapper không có ngữ nghĩa làm API nặng nề. Chỉ tạo kiểu riêng khi nó biểu đạt khái niệm hoặc quy tắc hữu ích.
+**Creating Value Objects for every primitive.** Too many meaningless wrappers make the API heavy. Create a distinct type only when it represents a useful concept or rule.
 
-**Dùng boolean hoặc chuỗi mã lệnh để chọn hành vi.** Caller phải nhớ ý nghĩa của giá trị đặc biệt. Dùng phương thức riêng hoặc enum có tên khi nghiệp vụ có các lựa chọn rõ ràng.
+**Using booleans or command-code strings to select behavior.** Callers have to remember the meaning of magic values. Use dedicated methods or named enums when the business has distinct options.
 
-**Để caller tự điều phối thứ tự setter.** Quy tắc bị phân tán và dễ bị bỏ sót. Gom chuỗi thay đổi thành một hành vi nghiệp vụ nguyên vẹn.
+**Letting callers coordinate setter order themselves.** Rules become scattered and easy to miss. Bundle sequences of related changes into a cohesive domain behavior.
 
-**Dùng một tên cho các hành động khác nhau.** Ví dụ, authorize và capture payment không phải một việc. Giữ thuật ngữ phân biệt đúng quy trình.
+**Using one name for different actions.** For example, authorizing and capturing a payment are not the same thing. Keep terminology aligned with distinct workflow steps.
 
-**Làm giao diện quá trừu tượng.** Một interface tổng quát cho mọi thao tác có thể che giấu kiểu và ý nghĩa. Abstraction cần xuất phát từ nhu cầu thay thế hoặc ranh giới module thật.
+**Making interfaces overly abstract.** A generic interface for every operation can obscure types and meaning. Abstractions should arise from genuine substitution needs or module boundaries.
 
-**Đổi API công khai mà không xem xét caller.** Tên và kiểu là một phần của contract. Có kế hoạch tương thích hoặc migration trước khi loại bỏ API cũ.
+**Changing public APIs without considering callers.** Names and types are part of the contract. Plan compatibility or migration before removing an old API.
 
-**Đưa HTTP hoặc persistence detail vào domain interface.** Aggregate không nên nhận HttpServletRequest, JPA EntityManager hay DTO của một đối tác. Adapter chuyển đổi tại ranh giới.
+**Leaking HTTP or persistence details into domain interfaces.** Aggregates should not accept `HttpServletRequest`, JPA `EntityManager`, or a partner's DTO. Adapters translate at the boundary.
 
-## 16. Checklist đánh giá giao diện
+## 16. Interface review checklist
 
-**Ngôn ngữ và ý định**
-- Tên phương thức có dùng thuật ngữ nghiệp vụ đã thống nhất không?
-- Người đọc có hiểu mục tiêu của lời gọi mà không mở implementation không?
-- Tên có phân biệt các hành động gần giống nhau không?
-- Có từ chung chung hoặc mã chuỗi khó hiểu không?
+**Language and intent**
+- Do method names use agreed-upon business terminology?
+- Can readers understand the goal of a call without opening the implementation?
+- Do names distinguish similar actions from one another?
+- Are there vague generic words or cryptic string codes?
 
-**Trách nhiệm**
-- Hành vi có nằm đúng Aggregate hoặc Domain Service không?
-- Repository có chỉ tập trung vào nạp và lưu không?
-- Application Service có điều phối thay vì tự sửa trạng thái domain không?
-- Caller có đang phải tự bảo vệ invariant không?
+**Responsibilities**
+- Does behavior reside on the right Aggregate or Domain Service?
+- Does the Repository focus solely on loading and saving?
+- Does the Application Service orchestrate rather than mutating domain state directly?
+- Are callers forced to enforce invariants themselves?
 
-**Tham số và kết quả**
-- Tham số có kiểu và tên thể hiện ý nghĩa không?
-- Có nhiều primitive cùng kiểu dễ truyền nhầm không?
-- Boolean có làm lời gọi khó hiểu không?
-- Kết quả có biểu diễn đủ các nhánh nghiệp vụ cần xử lý không?
-- Lỗi có phân biệt domain rule với lỗi hạ tầng không?
+**Parameters and outcomes**
+- Do parameters have types and names that convey meaning?
+- Are there multiple primitives of the same type that are easy to pass in the wrong order?
+- Do booleans make calls hard to read?
+- Do return types represent all business outcomes that need handling?
+- Do errors distinguish domain rules from infrastructure failures?
 
-**Khả năng tiến hóa**
-- Quy tắc thay đổi có thể được cập nhật tập trung không?
-- Có thể thay implementation mà giữ contract không?
-- Đã xác định các caller bị ảnh hưởng khi đổi API chưa?
-- Test có bảo vệ hành vi và contract quan trọng không?
-- Có tránh tạo abstraction hoặc Value Object không mang lại ý nghĩa không?
+**Evolvability**
+- Can rule changes be updated centrally?
+- Can implementations be swapped while preserving the contract?
+- Have affected callers been identified when changing an API?
+- Do tests protect important behaviors and contracts?
+- Have meaningless abstractions or Value Objects been avoided?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Giao diện thể hiện rõ ý định sử dụng giúp mô hình domain trở nên dễ đọc, dễ dùng đúng và dễ thay đổi. Tên phương thức, kiểu tham số, kết quả và lỗi nên phản ánh ngôn ngữ nghiệp vụ đã thống nhất. Aggregate cung cấp hành vi như đặt, hủy hoặc thay đổi địa chỉ; Repository diễn đạt nhu cầu nạp và lưu; Domain Service thể hiện quy tắc không thuộc tự nhiên về một Entity; Application Service điều phối use case.
+Intention-revealing interfaces make a domain model easy to read, use correctly, and evolve. Method names, parameter types, outcomes, and errors should reflect the agreed-upon business language. Aggregates expose behaviors such as placing, cancelling, or changing an address; Repositories express loading and saving needs; Domain Services capture rules that do not belong naturally to a single Entity; Application Services orchestrate use cases.
 
-Một giao diện tốt không phơi bày các bước gán field để caller tự ghép thành hành vi. Nó cung cấp thao tác có ý nghĩa, bảo vệ invariant tại đúng ranh giới và giữ chi tiết triển khai bên trong. Khi quy tắc nghiệp vụ thay đổi, đội phát triển có thể tập trung sửa nơi chịu trách nhiệm thay vì tìm và sửa mọi caller đang thao tác trực tiếp lên trạng thái.
+A good interface does not expose raw field-assignment steps for callers to assemble into behavior. It provides meaningful operations, protects invariants at the right boundaries, and keeps implementation details encapsulated. When business rules change, the development team can focus edits on the responsible component rather than searching and updating every caller mutating state directly.
 
-Hãy bắt đầu từ cách doanh nghiệp nói về công việc, xác định đối tượng chịu trách nhiệm, rồi thiết kế API sao cho lời gọi đọc được như một câu nghiệp vụ. Đó là nền tảng thực tế để xây dựng phần mềm có thể tiến hóa mà không làm mất đi ý nghĩa của mô hình.
+Start from how the business talks about the work, identify the responsible object, and design the API so calls read like a domain sentence. That is a practical foundation for building software that can evolve without losing the meaning of its model.

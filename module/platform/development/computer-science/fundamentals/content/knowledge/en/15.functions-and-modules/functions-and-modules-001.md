@@ -1,69 +1,69 @@
-# Trừu tượng hóa bằng hàm và che giấu chi tiết xử lý
+# Function Abstraction and Information Hiding
 
-> **Chương:** Hàm và mô-đun  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối những khái niệm đó với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Functions and Modules  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting those concepts to how programs operate on operating systems, networks, databases, and real-world problems.
 
-Khi một chương trình lớn dần, vấn đề không chỉ là số dòng mã. Mỗi lần đọc một phần chương trình, người phát triển phải ghi nhớ những biến nào đang thay đổi, dữ liệu nào hợp lệ, đoạn mã nào tính toán, đoạn nào đọc/ghi bên ngoài và một thay đổi nhỏ có thể ảnh hưởng những nơi nào khác. **Hàm (function)** giúp kiểm soát độ phức tạp ấy bằng cách đặt tên cho một thao tác có ý nghĩa và cho phép những phần khác sử dụng thao tác thông qua **giao diện (interface)**, thay vì phải biết từng bước bên trong.
+As a program grows, the challenge is not only the number of lines of code. Every time a developer reads part of a program, they have to keep track of which variables are changing, what data is valid, which code performs computation, which code performs external reads/writes, and what other places a small change might affect. **Functions** help control that complexity by giving a meaningful operation a name and allowing other parts of the program to use it through an **interface**, rather than needing to know every internal step.
 
-Ví dụ, khi gọi `calculate_total(items)`, người dùng hàm muốn biết **tổng được tính theo quy tắc nào**, **đầu vào hợp lệ ra sao** và **kết quả có ý nghĩa gì**. Họ không nhất thiết cần biết hàm dùng vòng `for`, `sum`, quy hoạch động hay một thư viện số học. Việc tách “**làm gì**” khỏi “**làm như thế nào**” chính là trọng tâm của **trừu tượng hóa (abstraction)** và **che giấu chi tiết triển khai (information hiding)**.
+For example, when calling `calculate_total(items)`, the caller wants to know **what rules govern the total**, **what constitutes valid input**, and **what the result means**. They do not necessarily need to know whether the function uses a `for` loop, `sum`, dynamic programming, or a numerical library. Separating "**what it does**" from "**how it does it**" is the core of **abstraction** and **information hiding**.
 
-Che giấu chi tiết không có nghĩa code được bảo vệ như một bí mật. Một chương trình có thể công khai mã nguồn nhưng vẫn có giao diện được thiết kế tốt: người sử dụng chỉ cần dựa vào hợp đồng mà không phụ thuộc vào cấu trúc nội bộ. Ngược lại, một hàm mang tên đẹp nhưng làm thay đổi nhiều biến toàn cục hoặc có kết quả khó đoán **chưa tạo được trừu tượng hữu ích**.
+Hiding implementation details does not mean protecting code as a secret. A program can have open source code and still have a well-designed interface: users only need to rely on the contract without depending on internal structure. Conversely, a function with a nice name that mutates many global variables or produces unpredictable results **does not yet create a useful abstraction**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **trừu tượng hóa bằng hàm** và phân biệt giao diện công khai với phần hiện thực.
-2. Xác định **tiền điều kiện**, **hậu điều kiện**, giá trị trả về, tác dụng phụ và cách xử lý lỗi trong hợp đồng hàm.
-3. Chuyển một đoạn chương trình dài, lặp lại hoặc chứa nhiều trách nhiệm thành những hàm có tên và ranh giới rõ ràng.
-4. Phân biệt **tham số**, **đối số**, **biến cục bộ**, **giá trị trả về**, **trạng thái chia sẻ** và ảnh hưởng của kiểu dữ liệu có thể thay đổi.
-5. Giải thích cách **che giấu dữ liệu và thuật toán nội bộ** giúp giảm phụ thuộc giữa các phần chương trình.
-6. Nhận diện lợi ích và giới hạn của **hàm thuần**, **tính quyết định**, **tác dụng phụ** và **dependency injection**.
-7. Thiết kế giao diện hàm/mô-đun có thể kiểm thử, thay đổi cách xử lý mà không buộc mọi nơi gọi phải sửa.
-8. Phân tích rủi ro của trừu tượng hóa sai: hợp đồng mơ hồ, tham số ẩn, rò rỉ trạng thái, nuốt lỗi, sai số học và tối ưu làm đổi kết quả.
+1. Explain **function abstraction** and distinguish the public interface from the implementation.
+2. Identify **preconditions**, **postconditions**, return values, side effects, and error handling in a function contract.
+3. Refactor a long, duplicated, or multi-responsibility code block into functions with clear names and boundaries.
+4. Distinguish **parameters**, **arguments**, **local variables**, **return values**, **shared state**, and the effects of mutable data types.
+5. Explain how **hiding internal data and algorithms** reduces coupling between parts of a program.
+6. Recognize the benefits and limits of **pure functions**, **determinism**, **side effects**, and **dependency injection**.
+7. Design function/module interfaces that can be tested and whose implementation can change without forcing all callers to change.
+8. Analyze risks of bad abstraction: vague contracts, hidden parameters, state leakage, swallowed errors, arithmetic inaccuracies, and optimizations that alter results.
 
-## 2. Trừu tượng hóa: tập trung vào điều cần biết
+## 2. Abstraction: Focusing on What Needs to Be Known
 
-### 2.1. “Làm gì?” và “làm thế nào?”
+### 2.1. "What?" vs. "How?"
 
-Hãy so sánh hai cách diễn đạt:
+Compare these two expressions:
 
 ~~~text
-Cách diễn đạt chi tiết:
-  đặt biến total bằng 0
-  duyệt từng giá trị trong prices
-  thêm giá trị hiện tại vào total
-  trả total
+Detailed expression:
+  set total to 0
+  iterate over each value in prices
+  add the current value to total
+  return total
 
-Cách diễn đạt qua hàm:
+Function expression:
   total = calculate_subtotal(prices)
 ~~~
 
-Câu thứ hai **không xóa bỏ việc tính toán**. Nó thay cách nhìn: tại nơi gọi, ta dùng một **tên thao tác có ý nghĩa**, còn các bước cụ thể nằm phía sau giao diện của hàm.
+The second statement **does not eliminate the computation**. It changes the perspective: at the call site, we use a **meaningful operation name**, while the concrete steps sit behind the function's interface.
 
-Một trừu tượng tốt giúp người đọc giữ trong đầu **ít chi tiết hơn tại một thời điểm**. Khi cần sửa thuật toán bên trong `calculate_subtotal`, ta đi tới định nghĩa của hàm; khi chỉ cần hiểu luồng nghiệp vụ, ta nhìn tên hàm và hợp đồng của nó.
+A good abstraction helps the reader hold **fewer details in mind at one time**. When we need to modify the algorithm inside `calculate_subtotal`, we go to the function's definition; when we only need to understand the business flow, we look at the function name and its contract.
 
-### 2.2. Các tầng trừu tượng thường gặp
+### 2.2. Common Abstraction Layers
 
-Trong một ứng dụng:
+In an application:
 
 ~~~mermaid
 flowchart TD
-    A["Luồng nghiệp vụ: tạo báo cáo"] --> B["Hàm load_records()"]
-    A --> C["Hàm summarize(records)"]
-    A --> D["Hàm render_report(summary)"]
-    B --> E["Đọc file, mạng hoặc cơ sở dữ liệu"]
-    C --> F["Duyệt, lọc, cộng và nhóm dữ liệu"]
-    D --> G["Định dạng JSON, HTML hoặc văn bản"]
+    A["Business flow: generate report"] --> B["Function load_records()"]
+    A --> C["Function summarize(records)"]
+    A --> D["Function render_report(summary)"]
+    B --> E["Read files, network, or database"]
+    C --> F["Traverse, filter, sum, and group data"]
+    D --> G["Format as JSON, HTML, or text"]
 ~~~
 
-Ở tầng trên, ta thấy các **bước nghiệp vụ**. Ở tầng dưới, mỗi bước lại có thể dùng nhiều hàm xử lý dữ liệu. Người thiết kế quyết định **chi tiết nào cần công khai** qua tên, tham số, kết quả và lỗi.
+At the top layer, we see the **business steps**. At the lower layer, each step may use multiple data-processing functions. The designer decides **which details to expose** via names, parameters, results, and errors.
 
-**Không nên trừu tượng hóa mọi câu lệnh thành một hàm riêng.** Nếu một hàm chỉ bọc một phép cộng đơn giản, có tên không giúp hiểu thêm và được dùng đúng một lần, việc tách có thể làm người đọc phải nhảy qua nhiều định nghĩa mà không nhận được giá trị. Trừu tượng tốt xuất phát từ **ranh giới ý nghĩa**, không chỉ từ mục tiêu giảm số dòng trong một hàm.
+**You should not abstract every single statement into a separate function.** If a function merely wraps a simple addition, has a name that adds no clarity, and is used exactly once, splitting it out may force readers to jump across many definitions without gaining value. Good abstraction comes from **meaningful boundaries**, not merely from the goal of reducing line counts in a function.
 
-### 2.3. Hàm như một hộp đen có hợp đồng
+### 2.3. Functions as Black Boxes with a Contract
 
-Xét:
+Consider:
 
 ~~~python
 def is_even(number: int) -> bool:
@@ -74,133 +74,133 @@ assert is_even(4) is True
 assert is_even(-3) is False
 ~~~
 
-Người gọi chỉ cần biết: đưa vào một số nguyên, nhận về giá trị đúng/sai cho tính chẵn. Họ không cần phụ thuộc vào biểu thức `number % 2 == 0`; một hiện thực khác như `number & 1 == 0` cũng có thể đáp ứng cùng hợp đồng trong miền số nguyên đang xét.
+The caller only needs to know: pass in an integer, receive a boolean value indicating evenness. They do not need to depend on the expression `number % 2 == 0`; an alternative implementation like `number & 1 == 0` can also satisfy the same contract within the integer domain under consideration.
 
-Một **hộp đen** không phải lời bảo đảm rằng hàm sẽ chạy mãi đúng: người dùng vẫn cần biết đầu vào hợp lệ, chi phí, các trường hợp đặc biệt và tác dụng phụ. Che giấu **cách thực hiện** không đồng nghĩa che giấu **những thông tin cần để sử dụng đúng**.
+A **black box** is not a guarantee that the function will always work without conditions: users still need to know valid inputs, costs, edge cases, and side effects. Hiding **how it is implemented** does not mean hiding **the information needed to use it correctly**.
 
-### 2.4. Hàm và thủ tục
+### 2.4. Functions and Procedures
 
-Trong nhiều tài liệu, **hàm** thường nhấn mạnh việc **trả một giá trị**, còn **thủ tục** nhấn mạnh việc **thực hiện hành động**. Nhiều ngôn ngữ dùng cùng một cơ chế `function` hoặc `def` cho cả hai:
+In much of the literature, a **function** emphasizes **returning a value**, while a **procedure** emphasizes **performing an action**. Many languages use the same `function` or `def` construct for both:
 
 ~~~python
 def square(x: int) -> int:
-    return x * x  # Trả giá trị.
+    return x * x  # Returns a value.
 
 
 def log_message(message: str) -> None:
-    print(message)  # Tác dụng phụ: ghi ra đầu ra chuẩn.
+    print(message)  # Side effect: writes to standard output.
 ~~~
 
-Từ khóa `return` hay chú thích kiểu `None` không phải tiêu chí duy nhất để phân biệt hàm **thuần** và **có tác dụng phụ**. Một hàm trả `int` vẫn có thể ghi file hoặc sửa biến toàn cục; một hàm trả `None` có thể chỉ thực hiện kiểm tra rồi kết thúc. Khi thiết kế, cần xem **hành vi quan sát được** hơn là tên gọi.
+The `return` keyword or a `None` return type annotation is not the sole criterion for distinguishing **pure** functions from those **with side effects**. A function returning `int` can still write to a file or mutate a global variable; a function returning `None` might just perform a check and exit. When designing, examine **observable behavior** rather than just naming.
 
-## 3. Hợp đồng hàm: đầu vào, đầu ra và điều được bảo đảm
+## 3. Function Contracts: Inputs, Outputs, and Guarantees
 
-### 3.1. Giao diện không chỉ là chữ ký
+### 3.1. An Interface Is More Than a Signature
 
-**Chữ ký (signature)** thường cho biết tên hàm và thông tin tham số, có thể gồm kiểu và kiểu trả về. Nhưng hai hàm có chữ ký giống nhau vẫn có thể mang **ngữ nghĩa khác nhau**.
+A **signature** typically gives the function name and parameter information, possibly including types and return type. However, two functions with identical signatures can still have **different semantics**.
 
 ~~~python
 def average(numbers: list[int]) -> float:
     ...
 ~~~
 
-Chữ ký ấy chưa trả lời được:
+That signature does not answer:
 
-- Danh sách rỗng thì thế nào?
-- Kết quả có được phép có sai số dấu phẩy động không?
-- Hàm có sửa `numbers` không?
-- Có giới hạn kích thước dữ liệu không?
-- Nếu phép cộng quá lớn thì sao?
+- What happens for an empty list?
+- Is the result allowed to have floating-point rounding error?
+- Does the function modify `numbers`?
+- Is there a limit on data size?
+- What happens if the sum becomes very large?
 
-Một hợp đồng đầy đủ cần nêu ít nhất **miền đầu vào**, **kết quả mong đợi**, **trường hợp lỗi** và **tác dụng phụ**. Các yêu cầu về độ phức tạp, ổn định thứ tự, quyền truy cập hoặc thời gian phản hồi cũng có thể là một phần hợp đồng khi ứng dụng cần.
+A complete contract should state at least the **input domain**, **expected result**, **error cases**, and **side effects**. Requirements regarding complexity, order stability, access permissions, or response time can also be part of the contract when the application needs them.
 
-### 3.2. Tiền điều kiện và hậu điều kiện
+### 3.2. Preconditions and Postconditions
 
-**Tiền điều kiện (precondition)** là điều người gọi hoặc lớp bảo vệ bên ngoài phải bảo đảm trước khi gọi. **Hậu điều kiện (postcondition)** là điều hàm cam kết khi kết thúc thành công dưới tiền điều kiện đó.
+A **precondition** is what the caller or an outer guard layer must ensure before calling. A **postcondition** is what the function commits to when it completes successfully under that precondition.
 
-Ví dụ:
+For example:
 
 ~~~python
 def average_nonempty(numbers: list[int]) -> float:
-    """Tính trung bình số học của danh sách số nguyên không rỗng.
+    """Compute the arithmetic mean of a non-empty list of integers.
 
     Preconditions:
-        numbers chứa ít nhất một phần tử số nguyên.
-    Postconditions (nếu hoàn thành bình thường):
-        trả về tổng các phần tử chia số phần tử,
-        dưới ngữ nghĩa làm tròn của float Python.
+        numbers contains at least one integer element.
+    Postconditions (on normal completion):
+        returns the sum of elements divided by the number of elements,
+        under Python float rounding semantics.
     Side effects:
-        không thay đổi danh sách đầu vào.
+        does not modify the input list.
     """
     if not numbers:
-        raise ValueError("Cần ít nhất một giá trị")
+        raise ValueError("At least one value is required")
     return sum(numbers) / len(numbers)
 
 
 assert average_nonempty([2, 4, 6]) == 4.0
 ~~~
 
-Ở đây hàm **chủ động kiểm tra** điều kiện không rỗng và báo `ValueError` thay vì chia cho 0. Hàm không tự xác minh mọi phần tử là `int` ở runtime; chú thích kiểu trong Python **không tự chặn** một danh sách chứa giá trị không phù hợp. Nếu dữ liệu từ bên ngoài không tin cậy, cần kiểm tra/chuẩn hóa kiểu ở ranh giới thích hợp.
+Here the function **actively checks** the non-empty condition and raises `ValueError` instead of dividing by zero. The function does not verify that every element is an `int` at runtime; type annotations in Python **do not automatically reject** a list containing inappropriate values. If data from outside is untrusted, type checking/normalization must occur at the appropriate boundary.
 
-### 3.3. Diễn đạt bằng Hoare triple
+### 3.3. Expressing Contracts with Hoare Triples
 
-Trong logic chương trình, một hàm hoặc đoạn code C có thể được mô tả bởi:
+In program logic, a function or code block C can be described by:
 
 \[
 \{P\}\ C\ \{Q\}.
 \]
 
-Ở cách hiểu **đúng một phần**, biểu thức có nghĩa: nếu chạy C từ trạng thái thỏa P **và C kết thúc bình thường**, thì trạng thái cuối thỏa Q. Để kết luận **đúng toàn phần**, còn cần bảo đảm kết thúc dưới tiền điều kiện đã nêu.
+Under **partial correctness**, the expression means: if C is executed from a state satisfying P **and C terminates normally**, then the final state satisfies Q. To conclude **total correctness**, termination under the stated precondition must also be guaranteed.
 
-Với hàm tính tổng số nguyên:
+For a function summing integers:
 
 \[
-P:\ \texttt{values}\text{ là danh sách hữu hạn các số nguyên},
+P:\ \texttt{values}\text{ is a finite list of integers},
 \]
 
 \[
 Q:\ \texttt{result}=\sum_{i=0}^{n-1}\texttt{values}[i].
 \]
 
-Một thuật toán duyệt từ trái sang phải có thể chứng minh hậu điều kiện qua bất biến: sau khi xử lý i phần tử, `total` bằng tổng i phần tử đầu. Đặc tả hàm trở thành **điểm nối** giữa thiết kế thuật toán và tính đúng chương trình.
+A left-to-right traversal algorithm can prove the postcondition via an invariant: after processing i elements, `total` equals the sum of the first i elements. Function specification becomes the **bridge** between algorithm design and program correctness.
 
-### 3.4. Tác dụng phụ là phần của hợp đồng
+### 3.4. Side Effects Are Part of the Contract
 
-**Tác dụng phụ (side effect)** là thay đổi trạng thái có thể quan sát ngoài giá trị trả về, ví dụ:
+A **side effect** is an observable state change outside the return value, for example:
 
-- Ghi một tệp hoặc cập nhật cơ sở dữ liệu.
-- In log hoặc gửi yêu cầu mạng.
-- Thay đổi một danh sách được truyền vào.
-- Sửa biến toàn cục hoặc một đối tượng dùng chung.
-- Đọc thời gian hiện tại hoặc sinh số ngẫu nhiên làm kết quả phụ thuộc môi trường.
+- Writing a file or updating a database.
+- Printing logs or sending network requests.
+- Modifying a passed-in list.
+- Mutating a global variable or a shared object.
+- Reading the current time or generating random numbers, making the result environment-dependent.
 
-Không phải tác dụng phụ nào cũng xấu: một hàm lưu đơn hàng phải gây thay đổi dữ liệu. Vấn đề là **người gọi phải biết điều gì có thể xảy ra**; hàm mang tên `calculate_tax` mà âm thầm gửi email hoặc cập nhật bảng hóa đơn sẽ khiến giao diện trở nên khó đoán.
+Not all side effects are bad: a function that saves an order must cause a data change. The issue is that **the caller must know what can happen**; a function named `calculate_tax` that silently sends emails or updates an invoice table makes the interface unpredictable.
 
-### 3.5. Lỗi và trường hợp không có kết quả
+### 3.5. Errors and Missing-Result Cases
 
-Hãy phân biệt:
+Distinguish between:
 
-| Tình huống | Ý nghĩa | Một hợp đồng có thể chọn |
+| Situation | Meaning | Possible contract choice |
 | --- | --- | --- |
-| Có kết quả hợp lệ | Tính toán thành công | Trả giá trị |
-| Không tìm thấy | Một trạng thái bình thường của bài toán | Trả `None` hoặc kiểu `Option` |
-| Đầu vào không hợp lệ | Tiền điều kiện bị vi phạm | `ValueError`, lỗi xác thực, kiểu lỗi rõ ràng |
-| I/O thất bại | Mạng/đĩa/cơ sở dữ liệu không đáp ứng | Ngoại lệ hoặc kết quả lỗi có cấu trúc |
-| Hết tài nguyên | Không đủ RAM/thời gian | Báo lỗi, timeout hoặc hủy với chính sách cụ thể |
+| Valid result exists | Computation succeeded | Return the value |
+| Not found | A normal domain state of the problem | Return `None` or an `Option` type |
+| Invalid input | Precondition violated | `ValueError`, validation error, explicit error type |
+| I/O failure | Network/disk/database unavailable | Exception or structured error result |
+| Resource exhaustion | Out of RAM/time | Raise error, timeout, or cancel with a defined policy |
 
-Không có một cách dùng ngoại lệ hay `None` là “đúng nhất” trong mọi ngôn ngữ. Điều quan trọng là **nhất quán** và **không nhập nhằng lỗi với kết quả hợp lệ**. Nếu hàm tìm chỉ số có thể trả 0, không được dùng `if result:` để nhận biết có tìm thấy hay không trong Python.
+There is no single "most correct" way to use exceptions or `None` across all languages. What matters is **consistency** and **not conflating errors with valid results**. If an index-search function can return 0, you must not use `if result:` in Python to check whether an element was found.
 
-### 3.6. Đặc tả tường minh làm giảm phụ thuộc
+### 3.6. Explicit Specifications Reduce Coupling
 
-Giả sử một hàm cam kết trả **một danh sách mới, giữ thứ tự các phần tử hợp lệ**. Người gọi có thể phụ thuộc vào cam kết ấy mà **không phụ thuộc vào thuật toán lọc** bên trong. Ta có thể chuyển từ vòng lặp `for` sang list comprehension, generator rồi chuyển thành list, hoặc dùng thư viện tối ưu, miễn giữ đúng kết quả, thứ tự, kiểu trả về và quy tắc lỗi.
+Suppose a function promises to return **a new list, preserving the order of valid elements**. Callers can rely on that commitment **without depending on the internal filtering algorithm**. We can switch from a `for` loop to a list comprehension, a generator converted to a list, or an optimized library, as long as the result, order, return type, and error rules remain intact.
 
-Ngược lại, nếu người gọi tự đọc biến cục bộ, dựa vào chi tiết sắp xếp chưa được hứa hoặc sửa trực tiếp cấu trúc nội bộ, thay đổi bên trong dễ làm nhiều nơi hỏng. **Che giấu chi tiết xử lý chính là ngăn những phụ thuộc không cần thiết hình thành.**
+Conversely, if callers read local variables, rely on unpromised ordering details, or directly mutate internal structures, internal changes easily break many places. **Information hiding is precisely about preventing unnecessary dependencies from forming.**
 
-## 4. Từ đoạn mã lặp lại đến một hàm có ý nghĩa
+## 4. From Duplicated Code to a Meaningful Function
 
-### 4.1. Nhận diện công việc chung
+### 4.1. Identifying Common Work
 
-Giả sử một chương trình cần tính tổng các số **dương** trong nhiều danh sách:
+Suppose a program needs to sum **positive** numbers in multiple lists:
 
 ~~~python
 data_a = [3, -1, 5]
@@ -217,13 +217,13 @@ for number in data_b:
         total_b += number
 ~~~
 
-Hai khối lặp có cùng một **chính sách nghiệp vụ rõ ràng**: cộng các phần tử lớn hơn 0. Việc sao chép code làm tăng nguy cơ khi quy tắc thay đổi: có thể một nơi đổi điều kiện thành `>= 0`, nơi khác vẫn giữ cũ; hoặc một nơi thêm xử lý kiểu mà nơi khác không có.
+Both loops share a **clear business policy**: sum elements greater than 0. Copying code increases risk when rules change: one place might change the condition to `>= 0` while another keeps the old one; or one place adds type handling that another lacks.
 
-### 4.2. Đặt tên thao tác và tham số hóa phần thay đổi
+### 4.2. Naming the Operation and Parameterizing What Varies
 
 ~~~python
 def sum_positive(numbers: list[int]) -> int:
-    """Trả tổng các số nguyên lớn hơn 0, giữ nguyên đầu vào."""
+    """Return the sum of integers greater than 0, leaving input unchanged."""
     total = 0
     for number in numbers:
         if number > 0:
@@ -237,7 +237,7 @@ assert sum_positive([]) == 0
 assert sum_positive([-5, -1]) == 0
 ~~~
 
-Hàm mới có **một trách nhiệm có tên**, nhận dữ liệu cần xử lý và trả kết quả. Người gọi không cần giữ các biến `total_a`, `total_b` hay biết chi tiết vòng lặp:
+The new function has **a named responsibility**, accepts the data to process, and returns the result. Callers do not need to manage `total_a`, `total_b`, or know loop details:
 
 ~~~python
 totals = [
@@ -247,43 +247,43 @@ totals = [
 assert totals == [8, 11]
 ~~~
 
-### 4.3. Khi nào việc tách hàm là hợp lý?
+### 4.3. When Is Extracting a Function Reasonable?
 
-Tín hiệu tốt cho việc tách hàm gồm:
+Good signals for extracting a function include:
 
-- Một nhóm bước có **ý nghĩa độc lập**, có thể đặt tên rõ ràng.
-- Logic được sử dụng ở nhiều nơi và nên có **một nguồn sự thật**.
-- Một phần code cần **kiểm thử độc lập** hoặc có nhiều trường hợp biên.
-- Phần triển khai có khả năng thay đổi nhưng **hợp đồng sử dụng** nên ổn định.
-- Một đoạn code đang xử lý **nhiều mức trừu tượng** khiến người đọc khó thấy quy trình chính.
+- A group of steps has **independent meaning** and can be named clearly.
+- Logic is used in multiple places and should have **a single source of truth**.
+- Part of the code needs **independent testing** or has many edge cases.
+- The implementation is likely to change while the **usage contract** should remain stable.
+- A block of code mixes **multiple abstraction levels**, obscuring the main workflow.
 
-Tuy nhiên, số dòng ngắn không tự tạo chất lượng. Một chuỗi hàm `step1()`, `step2()`, `do_it()` chỉ di chuyển code vào nơi khác mà không làm rõ ý nghĩa, ràng buộc hoặc trách nhiệm.
+However, short line counts do not automatically create quality. A chain of `step1()`, `step2()`, `do_it()` merely moves code elsewhere without clarifying meaning, constraints, or responsibility.
 
-### 4.4. Một hàm không nhất thiết chỉ có một câu lệnh
+### 4.4. A Function Need Not Have Only One Statement
 
-“Single responsibility” trong thiết kế không có nghĩa mỗi hàm phải chỉ làm **một phép toán CPU**. Một hàm `parse_user_record` có thể cần kiểm tra nhiều trường, chuẩn hóa và tạo đối tượng; tất cả vẫn thuộc **một trách nhiệm** nếu chúng phục vụ cùng kết quả có ý nghĩa và cùng lý do thay đổi.
+"Single responsibility" in design does not mean every function must do only **one CPU operation**. A `parse_user_record` function may need to validate multiple fields, normalize them, and construct an object; all of these still belong to **one responsibility** if they serve the same meaningful outcome and share the same reason to change.
 
-Ngược lại, một hàm `handle_everything` vừa đọc dữ liệu, tính thuế, gửi email, ghi DB, định dạng giao diện và mở kết nối mạng có nhiều lý do để thay đổi. Nó khó kiểm thử và dễ tạo hiệu ứng phụ ngoài ý muốn. **Ranh giới dựa trên ý nghĩa và hợp đồng**, không dựa trên con số dòng.
+Conversely, a `handle_everything` function that reads data, calculates taxes, sends emails, writes to the DB, formats UI, and opens network connections has many reasons to change. It is hard to test and prone to unintended side effects. **Boundaries are based on meaning and contracts**, not line counts.
 
-## 5. Phân rã từ trên xuống: một luồng xử lý đơn hàng
+## 5. Top-Down Decomposition: An Order Checkout Flow
 
-### 5.1. Bắt đầu bằng ngôn ngữ của bài toán
+### 5.1. Start in the Problem's Domain Language
 
-Giả sử cần tính **tổng thanh toán sau một mức giảm giá phần trăm**, chưa bao gồm thuế, phí vận chuyển hoặc quy định khuyến mãi đặc biệt. Một mặt hàng có **đơn giá tính bằng đơn vị tiền nhỏ nhất (cents)** và **số lượng nguyên dương**. Phần trăm giảm là số nguyên từ 0 đến 100; số tiền giảm được **làm tròn xuống theo cents**. Đây là một mô hình minh họa, không phải quy tắc thanh toán phổ quát.
+Suppose we need to compute the **checkout total after a percentage discount**, excluding taxes, shipping, or special promotion rules. An item has a **unit price in the smallest currency unit (cents)** and a **positive integer quantity**. The discount percentage is an integer from 0 to 100; the discount amount is **rounded down to cents**. This is an illustrative model, not a universal payment rule.
 
-Ở tầng cao, có thể phát biểu:
+At a high level, we can state:
 
 ~~~text
 calculate_checkout_total(lines, discount_percent):
-    kiểm tra và chuẩn hóa các dòng hàng
-    tính tạm tính
-    tính số tiền giảm
-    trả tổng thanh toán
+    validate and normalize line items
+    compute subtotal
+    compute discount amount
+    return checkout total
 ~~~
 
-Người đọc có thể hiểu quy trình mà không biết các phép nhân, cộng hoặc làm tròn. Việc mô tả rõ **các bước ở cùng mức trừu tượng** giúp tìm đúng ranh giới hàm.
+Readers can understand the workflow without knowing the multiplications, additions, or rounding. Describing **steps at the same abstraction level** helps find the right function boundaries.
 
-### 5.2. Mô hình dữ liệu có tên
+### 5.2. Named Data Models
 
 ~~~python
 from dataclasses import dataclass
@@ -297,14 +297,14 @@ class LineItem:
 
 def validate_line(item: LineItem) -> None:
     if type(item.unit_price_cents) is not int or item.unit_price_cents < 0:
-        raise ValueError("Đơn giá phải là số nguyên không âm")
+        raise ValueError("Unit price must be a non-negative integer")
     if type(item.quantity) is not int or item.quantity <= 0:
-        raise ValueError("Số lượng phải là số nguyên dương")
+        raise ValueError("Quantity must be a positive integer")
 ~~~
 
-Kiểu `LineItem` đặt **tên cho hai khái niệm** thay vì truyền các cặp số dễ nhầm vị trí. `frozen=True` hạn chế việc gán lại thuộc tính của đối tượng sau khi tạo trong cách dùng thông thường; nó **không tự kiểm tra tiền điều kiện**, nên vẫn cần `validate_line`. Nó cũng không phải cơ chế bảo mật tuyệt đối hay bảo đảm bất biến với mọi kiểu thuộc tính lồng bên trong.
+The `LineItem` type gives **names to two concepts** instead of passing pairs of numbers whose positions are easy to mix up. `frozen=True` restricts attribute reassignment on the object after creation in ordinary usage; it **does not automatically enforce preconditions**, so `validate_line` is still needed. Nor is it an absolute security mechanism or an immutability guarantee for every nested attribute type.
 
-### 5.3. Tách các phép tính theo trách nhiệm
+### 5.3. Separating Computations by Responsibility
 
 ~~~python
 def subtotal_cents(items: list[LineItem]) -> int:
@@ -315,11 +315,11 @@ def subtotal_cents(items: list[LineItem]) -> int:
 
 def percentage_discount_cents(subtotal: int, percent: int) -> int:
     if type(subtotal) is not int or subtotal < 0:
-        raise ValueError("Subtotal phải là số nguyên không âm")
+        raise ValueError("Subtotal must be a non-negative integer")
     if type(percent) is not int or not (0 <= percent <= 100):
-        raise ValueError("Phần trăm giảm phải là số nguyên trong [0,100]")
+        raise ValueError("Discount percent must be an integer in [0,100]")
 
-    # Làm tròn xuống tới đơn vị cents theo quy tắc bài toán.
+    # Round down to cents according to the problem rule.
     return subtotal * percent // 100
 
 
@@ -342,47 +342,47 @@ assert calculate_checkout_total(cart, 10) == 5175
 assert calculate_checkout_total([], 0) == 0
 ~~~
 
-Hợp đồng và phần xử lý được chia thành ba thao tác:
+The contract and processing are divided into three operations:
 
-| Hàm | Người gọi cần biết | Chi tiết có thể thay đổi phía sau |
+| Function | What the caller needs to know | Details free to change behind the scenes |
 | --- | --- | --- |
-| `subtotal_cents` | Trả tổng đơn giá × số lượng, dữ liệu không hợp lệ bị từ chối | Dùng vòng lặp, `sum`, tính theo batch |
-| `percentage_discount_cents` | Tính giảm theo phần trăm nguyên và làm tròn xuống | Cách hiện thực phép nhân/chia nguyên |
-| `calculate_checkout_total` | Trả subtotal trừ discount theo quy tắc hai hàm trên | Cách phối hợp các bước xử lý |
+| `subtotal_cents` | Returns sum of unit price × quantity; invalid data is rejected | Using loop, `sum`, batch calculation |
+| `percentage_discount_cents` | Computes integer-percentage discount rounded down | How integer multiplication/division is implemented |
+| `calculate_checkout_total` | Returns subtotal minus discount per the two functions above | How the processing steps are orchestrated |
 
-Ví dụ này dùng **số nguyên cents** để tránh việc đưa sai số nhị phân của `float` vào các phép tính tiền đơn giản. Trong sản phẩm thật phải xác định thêm tiền tệ, thuế, hoàn tiền, chính sách làm tròn và trường hợp giá trị rất lớn; không nên mở rộng một hợp đồng minh họa sang mọi giao dịch.
+This example uses **integer cents** to avoid introducing binary `float` precision errors into simple money calculations. In a real product, currency, taxes, refunds, rounding policies, and very large values must also be specified; an illustrative contract should not be stretched blindly to all transactions.
 
-### 5.4. Luồng phụ thuộc được hiển thị rõ
+### 5.4. Making the Dependency Flow Explicit
 
 ~~~mermaid
 flowchart TD
     A["calculate_checkout_total(items, percent)"] --> B["subtotal_cents(items)"]
     B --> C["validate_line(item)"]
     A --> D["percentage_discount_cents(subtotal, percent)"]
-    B --> E["Tổng cents của các dòng"]
-    D --> F["Giảm giá theo quy tắc làm tròn"]
-    E --> G["Tổng thanh toán"]
+    B --> E["Sum of cents across lines"]
+    D --> F["Discount per rounding rule"]
+    E --> G["Checkout total"]
     F --> G
 ~~~
 
-**Che giấu chi tiết** không có nghĩa loại bỏ mọi phụ thuộc. `calculate_checkout_total` phụ thuộc **hợp đồng** của `subtotal_cents` và `percentage_discount_cents`; những phụ thuộc đó là **cần thiết và có chủ đích**. Điều cần tránh là việc hàm cấp trên biết cả tên biến tạm, cách duyệt, bảng cache hoặc cấu trúc nội bộ mà nó không cần sử dụng.
+**Information hiding** does not mean eliminating all dependencies. `calculate_checkout_total` depends on the **contracts** of `subtotal_cents` and `percentage_discount_cents`; those dependencies are **necessary and intentional**. What should be avoided is having the higher-level function know temporary variable names, traversal mechanics, cache tables, or internal structures it does not need to use.
 
-### 5.5. Khi thay đổi quy tắc, thay ở đúng nơi
+### 5.5. When Rules Change, Change in the Right Place
 
-Nếu sản phẩm đổi chính sách giảm giá từ “làm tròn xuống” sang “làm tròn theo quy tắc nửa lên”, phải sửa **hợp đồng và kiểm thử** của `percentage_discount_cents` trước khi sửa triển khai. Nếu chỉ đổi biểu thức bên trong mà giữ nguyên tài liệu “làm tròn xuống”, đã có **thay đổi ngữ nghĩa công khai**, không chỉ thay chi tiết cài đặt.
+If the product changes the discount policy from "round down" to "round half up", the **contract and tests** of `percentage_discount_cents` must be updated before changing the implementation. Changing the internal expression while leaving documentation saying "round down" is a **public semantic change**, not merely an implementation detail change.
 
-Ngược lại, thay vòng `sum` bằng một vòng `for` trong `subtotal_cents`, với cùng miền dữ liệu và cùng kết quả, thường là thay đổi **triển khai nội bộ**. Những nơi gọi không cần sửa.
+Conversely, replacing `sum` with a `for` loop in `subtotal_cents`, with the same data domain and identical results, is generally an **internal implementation** change. Callers do not need to be modified.
 
-## 6. Tham số, giá trị trả về và trạng thái: thiết kế đường biên rõ ràng
+## 6. Parameters, Return Values, and State: Designing Clear Boundaries
 
-### 6.1. Tham số khác đối số
+### 6.1. Parameters vs. Arguments
 
-Trong:
+In:
 
 ~~~python
 def repeat_text(text: str, times: int) -> str:
     if times < 0:
-        raise ValueError("times phải không âm")
+        raise ValueError("times must be non-negative")
     return text * times
 
 
@@ -390,11 +390,11 @@ result = repeat_text("CS", 3)
 assert result == "CSCSCS"
 ~~~
 
-`text` và `times` là **tham số (parameters)** trong định nghĩa hàm; `"CS"` và `3` là **đối số (arguments)** tại nơi gọi. Hàm nhận dữ liệu cần thiết thông qua tham số thay vì tự đọc một biến có tên cố định ở đâu đó trong chương trình.
+`text` and `times` are **parameters** in the function definition; `"CS"` and `3` are **arguments** at the call site. The function receives needed data via parameters instead of reading a fixed-name variable somewhere else in the program.
 
-Đưa phụ thuộc vào tham số giúp một hàm được dùng lại với nhiều dữ liệu, dễ kiểm thử và ít lệ thuộc vào bối cảnh gọi. Tuy nhiên, không nên gom mọi yếu tố của hệ thống vào một danh sách hai mươi tham số không có cấu trúc; khi các tham số thuộc cùng một khái niệm, có thể đóng gói bằng kiểu dữ liệu phù hợp.
+Passing dependencies via parameters allows a function to be reused across inputs, tested easily, and less coupled to calling context. However, you should not dump every system factor into an unstructured list of twenty parameters; when parameters belong to a single concept, encapsulate them in an appropriate data type.
 
-### 6.2. Biến cục bộ và phạm vi nhìn thấy
+### 6.2. Local Variables and Visibility Scope
 
 ~~~python
 def rectangle_area(width: int, height: int) -> int:
@@ -405,13 +405,13 @@ def rectangle_area(width: int, height: int) -> int:
 assert rectangle_area(3, 4) == 12
 ~~~
 
-`area` là **biến cục bộ** bên trong lời gọi hàm. Người gọi nhận **giá trị trả về**, không nên phụ thuộc vào tên `area` hoặc việc hàm có dùng biến tạm hay không. Nếu đổi thành `return width * height`, hợp đồng kết quả vẫn giữ.
+`area` is a **local variable** inside the function call. The caller receives the **return value** and should not depend on the name `area` or whether the function uses a temporary variable. Changing it to `return width * height` preserves the result contract.
 
-Phạm vi biến là một cơ chế giúp giảm va chạm tên và tránh vô tình sửa trạng thái của phần khác. Nhưng biến cục bộ có thể giữ **tham chiếu tới đối tượng dùng chung**, nên “biến cục bộ” không đồng nghĩa “dữ liệu chắc chắn chỉ riêng hàm thấy”.
+Variable scoping helps reduce name collisions and avoid accidentally modifying another component's state. However, a local variable can hold a **reference to a shared object**, so "local variable" does not guarantee "data visible only to this function."
 
-### 6.3. Tham chiếu và đối tượng có thể thay đổi
+### 6.3. References and Mutable Objects
 
-Trong Python, hàm nhận tham chiếu đến đối tượng được truyền. Nếu đối tượng là `list`, thao tác thay đổi tại chỗ có thể được người gọi nhìn thấy:
+In Python, a function receives a reference to the passed object. If the object is a `list`, in-place modifications can be observed by the caller:
 
 ~~~python
 def append_marker_in_place(items: list[str]) -> None:
@@ -431,19 +431,19 @@ assert names == ["A", "B", "DONE"]
 assert more_names == ["A", "B", "DONE", "DONE"]
 ~~~
 
-**Hai hợp đồng khác nhau**:
+**Two different contracts**:
 
-- `append_marker_in_place`: thay đổi chính danh sách được truyền vào và không trả danh sách mới.
-- `with_marker_copy`: tạo danh sách mới, không sửa danh sách đầu vào.
+- `append_marker_in_place`: mutates the passed-in list itself and does not return a new list.
+- `with_marker_copy`: creates a new list without modifying the input list.
 
-Tên hàm, tài liệu và kiểm thử phải thể hiện sự khác biệt. Không có quy tắc rằng “hàm luôn phải tránh biến đổi dữ liệu”: thuật toán sắp xếp tại chỗ và thao tác cập nhật có thể được thiết kế đúng. Nhưng việc thay đổi dữ liệu dùng chung phải **có chủ ý**, không gây bất ngờ.
+Function names, documentation, and tests must reflect this difference. There is no rule saying "functions must always avoid mutating data": in-place sorting algorithms and update operations can be well-designed. However, mutating shared data must be **intentional**, not surprising.
 
-### 6.4. Bẫy đối số mặc định mutable trong Python
+### 6.4. Mutable Default Argument Trap in Python
 
-Một lỗi điển hình:
+A classic bug:
 
 ~~~python
-# KHÔNG NÊN DÙNG nếu muốn một danh sách mới ở mỗi lời gọi:
+# AVOID if you want a fresh list on every call:
 def bad_collect(value, bucket=[]):
     bucket.append(value)
     return bucket
@@ -455,9 +455,9 @@ assert first is second
 assert second == [1, 2]
 ~~~
 
-Đối tượng danh sách mặc định được tạo khi **định nghĩa hàm**, không được tạo lại cho mỗi lời gọi. Vì vậy các lần gọi không truyền `bucket` chia sẻ cùng danh sách, làm trạng thái tồn tại **ngoài phạm vi một lời gọi**.
+The default list object is created when the **function is defined**, not recreated per call. Thus calls that omit `bucket` share the same list, causing state to persist **beyond the scope of a single call**.
 
-Cách viết nếu muốn mỗi lời gọi có danh sách mới:
+How to write it if each call should get a fresh list:
 
 ~~~python
 def collect(value, bucket=None):
@@ -471,11 +471,11 @@ assert collect(1) == [1]
 assert collect(2) == [2]
 ~~~
 
-Đây không phải quy tắc chung cho mọi ngôn ngữ; nó là đặc điểm của **cách Python đánh giá đối số mặc định**. Với các kiểu bất biến như số nguyên và chuỗi, đối số mặc định thường không gây chính lỗi chia sẻ mutable này, dù vẫn cần xem logic hàm.
+This is not a universal rule across all languages; it is a characteristic of **how Python evaluates default arguments**. With immutable types like integers and strings, default arguments typically do not cause this mutable-sharing bug, though function logic still matters.
 
-### 6.5. Kiểu trả về và tính rõ ràng
+### 6.5. Return Types and Clarity
 
-Một hàm có thể trả nhiều giá trị bằng tuple, hoặc một kiểu có tên:
+A function can return multiple values via a tuple, or a named type:
 
 ~~~python
 from typing import NamedTuple
@@ -489,7 +489,7 @@ class Stats(NamedTuple):
 
 def stats_nonempty(values: list[int]) -> Stats:
     if not values:
-        raise ValueError("Cần ít nhất một phần tử")
+        raise ValueError("At least one element is required")
     return Stats(min(values), max(values), len(values))
 
 
@@ -499,15 +499,15 @@ assert summary.maximum == 8
 assert summary.count == 3
 ~~~
 
-Tên trường giúp người gọi tránh nhầm `result[0]` với `result[1]`. Đối với giao diện công khai, một kiểu kết quả có cấu trúc thường dễ mở rộng, tài liệu hóa và kiểm thử hơn một tuple nhiều vị trí khó nhớ. Tuy nhiên, thay kiểu trả về của API hiện có có thể làm hỏng code gọi; cần phân biệt **thiết kế từ đầu** với **thay đổi sau khi đã phát hành**.
+Field names help callers avoid confusing `result[0]` with `result[1]`. For public interfaces, a structured result type is usually easier to extend, document, and test than a positional tuple with hard-to-remember slots. However, changing the return type of an existing API can break callers; distinguish **initial design** from **post-release changes**.
 
-## 7. Che giấu chi tiết trạng thái qua giao diện có kiểm soát
+## 7. Hiding State Details Behind a Controlled Interface
 
-### 7.1. Không cho người gọi phụ thuộc trực tiếp vào biểu diễn bên trong
+### 7.1. Prevent Callers from Depending Directly on Internal Representation
 
-Giả sử một hệ thống lưu số lượng hàng còn trong kho. Nếu công khai một danh sách hay dictionary mutable và cho mọi nơi sửa tùy ý, khó giữ bất biến “số lượng không âm”.
+Suppose a system stores inventory quantities. If it exposes a mutable list or dictionary for anyone to edit freely, it is hard to preserve the invariant "non-negative quantity."
 
-Thiết kế có thể dùng **một đối tượng với các thao tác có tên** thay vì cho người gọi gán trực tiếp biến trạng thái:
+The design can use **an object with named operations** instead of letting callers assign state variables directly:
 
 ~~~python
 class Stock:
@@ -518,7 +518,7 @@ class Stock:
     @staticmethod
     def _check_positive_or_zero(value: int) -> None:
         if type(value) is not int or value < 0:
-            raise ValueError("Số lượng phải là số nguyên không âm")
+            raise ValueError("Quantity must be a non-negative integer")
 
     @property
     def quantity(self) -> int:
@@ -546,72 +546,72 @@ stock.add(4)
 assert stock.quantity == 6
 ~~~
 
-Người gọi sử dụng `add`, `take` và thuộc tính đọc `quantity` mà không cần biết số lượng được lưu trong `_quantity`, trong một bản ghi DB hay được tính từ nhiều sự kiện. Bất biến **`quantity >= 0`** được duy trì nếu mọi cập nhật đi qua API đã kiểm tra, dùng đúng kiểu đầu vào và không có thay đổi ngoài những thao tác đó.
+Callers use `add`, `take`, and the read property `quantity` without needing to know whether the quantity is stored in `_quantity`, in a DB record, or computed from multiple events. The invariant **`quantity >= 0`** is maintained if all updates go through the validated API, use valid input types, and no mutations occur outside those operations.
 
-### 7.2. Bất biến biểu diễn và tính đóng gói
+### 7.2. Representation Invariants and Encapsulation
 
-**Bất biến biểu diễn (representation invariant)** là điều phải luôn đúng về trạng thái nội bộ của một đối tượng sau các thao tác công khai hoàn tất. Với `Stock`:
+A **representation invariant** is a condition that must always hold for an object's internal state after public operations complete. For `Stock`:
 
 \[
 I:\quad \texttt{quantity}\in\mathbb{Z}
 \ \land\ \texttt{quantity}\ge0.
 \]
 
-**Khởi tạo:** constructor từ chối số lượng âm và không phải số nguyên thông thường. **Duy trì:** `add` chỉ cộng giá trị không âm; `take` chỉ trừ khi còn đủ số lượng. **Kết luận:** người gọi có thể sử dụng API với kỳ vọng `quantity` vẫn không âm khi các thao tác hoàn tất bình thường.
+**Initialization:** the constructor rejects negative quantities and non-integers. **Preservation:** `add` only adds non-negative values; `take` only subtracts when sufficient quantity remains. **Conclusion:** callers can use the API expecting `quantity` to remain non-negative when operations complete normally.
 
-Nếu người gọi có thể sửa `_quantity` bằng kỹ thuật ngoài giao diện, lập luận “mọi thay đổi đi qua API” không còn đúng. Trong Python, dấu gạch dưới đầu tên là **quy ước về thuộc tính nội bộ**, không phải tường bảo mật hay cơ chế private cứng.
+If callers can modify `_quantity` by bypassing the interface, the argument that "all changes go through the API" no longer holds. In Python, a leading underscore is a **convention for internal attributes**, not a security wall or hard `private` mechanism.
 
-### 7.3. Che giấu chi tiết khác bảo mật
+### 7.3. Information Hiding Is Not Security
 
-Một API không phơi ra `_quantity` giúp **giảm sự lệ thuộc vào cách lưu trạng thái**, nhưng không ngăn kẻ tấn công sửa dữ liệu ngoài quy tắc nếu họ có quyền chạy mã trong cùng tiến trình hoặc truy cập trực tiếp cơ sở dữ liệu.
+An API that does not expose `_quantity` helps **reduce coupling to how state is stored**, but it does not stop an attacker from modifying data outside the rules if they can execute code in the same process or access the database directly.
 
-Để bảo vệ dữ liệu, hệ thống còn cần **xác thực, phân quyền, ràng buộc DB, giao dịch, cách ly tiến trình và kiểm soát quyền ở tầng phù hợp**. **Information hiding là nguyên tắc thiết kế phần mềm; access control là biện pháp thực thi quyền**. Chúng có thể hỗ trợ nhau nhưng không tương đương.
+To protect data, a system also needs **authentication, authorization, DB constraints, transactions, process isolation, and access controls at appropriate layers**. **Information hiding is a software design principle; access control is a permission enforcement measure.** They can complement each other, but they are not equivalent.
 
-### 7.4. Không dùng ví dụ đơn luồng để khẳng định an toàn đồng thời
+### 7.4. Do Not Use Single-Threaded Examples to Claim Concurrency Safety
 
-Hàm `Stock.take` minh họa bất biến của **một luồng thực thi nối tiếp**. Nếu nhiều tiến trình/luồng cùng đọc rồi cập nhật số lượng, một chuỗi kiểm tra–trừ có thể không nguyên tử dưới mô hình đồng thời. Trong hệ thống thực cần mutex, giao dịch cập nhật có điều kiện, mức cô lập và các cơ chế nhất quán phù hợp.
+`Stock.take` illustrates an invariant under **a single sequential thread of execution**. If multiple processes/threads concurrently read and update the quantity, a check-then-subtract sequence may not be atomic under concurrency. Real systems require mutexes, conditional update transactions, isolation levels, and appropriate consistency mechanisms.
 
-Không thể kết luận một thiết kế đã tránh bán vượt tồn kho chỉ vì đã che biến `_quantity`. **Trừu tượng hóa làm rõ ranh giới thao tác, nhưng tính nguyên tử phải được bảo đảm riêng.**
+You cannot conclude a design prevents overselling inventory merely because `_quantity` is hidden. **Abstraction clarifies operation boundaries, but atomicity must be guaranteed separately.**
 
-### 7.5. Che giấu cách lưu trữ để dễ thay đổi
+### 7.5. Hiding Storage for Easier Change
 
-Hôm nay `Stock` giữ một số nguyên trong RAM. Ngày mai có thể dùng một kho dữ liệu bền vững. Nếu người gọi chỉ phụ thuộc `take(amount)` và `quantity`, ta có cơ hội đổi **cơ chế lưu trữ** mà giảm tác động đến code khác.
+Today `Stock` keeps an integer in RAM. Tomorrow it might use a persistent data store. If callers depend only on `take(amount)` and `quantity`, we have a chance to swap the **storage mechanism** with minimal impact on other code.
 
-Tuy nhiên, thay bộ nhớ cục bộ bằng cơ sở dữ liệu làm phát sinh **độ trễ, lỗi kết nối, giao dịch và khả năng không thành công**. Nếu phiên bản mới có thể lỗi mạng, hợp đồng có thể cần mở rộng để mô tả các lỗi ấy. Không nên tuyên bố “che giấu mọi khác biệt” khi những khác biệt **đang ảnh hưởng hành vi quan sát được**.
+However, replacing local memory with a database introduces **latency, connection errors, transactions, and potential failure modes**. If the new version can fail over the network, the contract may need to expand to describe those errors. Do not claim to "hide all differences" when those differences **affect observable behavior**.
 
-## 8. Hàm trong mô-đun: đặt ranh giới lớn hơn một file
+## 8. Functions in Modules: Setting Boundaries Beyond One File
 
-### 8.1. Mô-đun là gì?
+### 8.1. What Is a Module?
 
-Một **mô-đun (module)** thường là đơn vị tổ chức code, tên, giao diện và phụ thuộc. Trong Python, một tệp `.py` thường là một mô-đun; trong ngôn ngữ khác, mô-đun có thể là package, namespace, thư viện hoặc đơn vị xuất/nhập định nghĩa với quy tắc riêng.
+A **module** is typically an organizational unit for code, names, interfaces, and dependencies. In Python, a `.py` file is usually a module; in other languages, a module may be a package, namespace, library, or compilation unit with its own import/export rules.
 
-Nếu một chương trình có những nhóm trách nhiệm như **quy tắc tính giá**, **lưu trữ dữ liệu** và **giao diện người dùng**, tách chúng thành các mô-đun giúp:
+If a program has distinct responsibility groups such as **pricing rules**, **data storage**, and **user interface**, separating them into modules helps:
 
-- Gom những hàm cùng chủ đề thành một nơi.
-- Công bố một tập tên **public API**.
-- Giữ những helper triển khai ở phía trong.
-- Thử riêng từng phần và theo dõi phụ thuộc.
-- Thay cách thực hiện mà không sửa toàn bộ dự án nếu hợp đồng còn phù hợp.
+- Group related functions in one place.
+- Publish a **public API** set of names.
+- Keep implementation helpers internal.
+- Test parts independently and track dependencies.
+- Change implementations without editing the entire project as long as contracts remain compatible.
 
-### 8.2. Minh họa hai mô-đun Python
+### 8.2. Illustration with Two Python Modules
 
-Giả sử đây là nội dung của **hai tệp riêng** trong một ví dụ cấu trúc dự án, không phải tệp cần tạo cho bài học này:
+Suppose these are the contents of **two separate files** in an example project structure, not files required to be created for this lesson:
 
 ~~~python
 # File: pricing.py
 
 def discount_amount(subtotal_cents: int, percent: int) -> int:
-    """Công khai: trả số cents giảm, làm tròn xuống."""
+    """Public: return discount cents, rounded down."""
     _validate_discount(subtotal_cents, percent)
     return subtotal_cents * percent // 100
 
 
 def _validate_discount(subtotal: int, percent: int) -> None:
-    """Helper nội bộ theo quy ước Python."""
+    """Internal helper by Python convention."""
     if type(subtotal) is not int or subtotal < 0:
-        raise ValueError("subtotal không hợp lệ")
+        raise ValueError("Invalid subtotal")
     if type(percent) is not int or not (0 <= percent <= 100):
-        raise ValueError("percent không hợp lệ")
+        raise ValueError("Invalid percent")
 ~~~
 
 ~~~python
@@ -627,68 +627,68 @@ if __name__ == "__main__":
     print(checkout(2500, 10))  # 2250
 ~~~
 
-Trong `app.py`, code chỉ dựa vào hàm công khai `discount_amount`, không gọi `_validate_discount`. Nếu thay cách xác minh hoặc cách tính nội bộ mà giữ nguyên hợp đồng, `app.py` có thể không cần sửa.
+In `app.py`, the code relies only on the public function `discount_amount` and does not call `_validate_discount`. If the internal validation or calculation changes while preserving the contract, `app.py` may not need any modification.
 
-**Dấu `_` trong Python là quy ước** cho tên nội bộ; về mặt kỹ thuật, người gọi vẫn có thể import trực tiếp helper. Sự ổn định của ranh giới phụ thuộc vào **thiết kế API và kỷ luật sử dụng**, không phải chỉ dựa vào một ký tự trong tên.
+**The `_` prefix in Python is a convention** for internal names; technically, callers can still import the helper directly. Boundary stability depends on **API design and usage discipline**, not solely on a character in a name.
 
-### 8.3. Import có hành vi thực thi
+### 8.3. Imports Execute Top-Level Code
 
-Khi import một mô-đun Python, các câu lệnh ở mức trên cùng của mô-đun có thể được thực thi trong quá trình nạp (với cơ chế cache module của runtime trong cùng tiến trình). Bởi vậy không nên đặt những tác dụng phụ lớn hoặc không mong muốn trong phần khởi tạo import:
+When importing a Python module, top-level statements in the module may execute during loading (subject to the runtime's module cache within the same process). Therefore, avoid placing heavy or unintended side effects in import-time initialization:
 
 ~~~python
-# Tránh làm điều này chỉ vì module được import:
+# Avoid doing this merely because the module was imported:
 # request_payment()
 # delete_old_files()
 # start_background_server()
 ~~~
 
-Những công việc có ảnh hưởng lớn nên được đặt trong **hàm có tên và được gọi tại điểm điều phối phù hợp**, hoặc một quy trình khởi động được đặc tả. Cấu trúc `if __name__ == "__main__":` giúp phân biệt chạy một tệp như chương trình chính với import nó như mô-đun trong Python.
+Operations with significant effects should be placed inside **named functions called at an appropriate coordination point**, or a specified startup sequence. The `if __name__ == "__main__":` guard separates running a file as the main program from importing it as a module in Python.
 
-### 8.4. Phụ thuộc một chiều giúp dễ thay thế
+### 8.4. Unidirectional Dependencies Aid Replaceability
 
-Một hệ thống đơn giản có thể có hướng phụ thuộc:
+A simple system might have the following dependency direction:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng / API"] --> B["Quy tắc nghiệp vụ"]
-    A --> C["Lớp điều phối I/O"]
+    A["Application / API"] --> B["Business rules"]
+    A --> C["I/O orchestration layer"]
     C --> D["Database adapter"]
-    B --> E["Hàm tính toán và kiểu dữ liệu"]
+    B --> E["Computation functions and data types"]
 ~~~
 
-Nếu lớp tính toán thuần lại import trực tiếp ứng dụng để đọc cấu hình, còn ứng dụng import nó để tính kết quả, có thể tạo **vòng phụ thuộc (circular dependency)** khó khởi tạo, kiểm thử và bảo trì.
+If the pure computation layer directly imports the application to read configuration while the application imports it to compute results, a **circular dependency** can arise that is hard to initialize, test, and maintain.
 
-Một nguyên tắc hữu ích là các tầng trừu tượng **không nên phụ thuộc vào chi tiết không cần thiết của tầng khác**. Tuy nhiên không phải mọi sơ đồ nhiều tầng đều tốt: với ứng dụng nhỏ, tách hàng chục mô-đun chỉ để thêm lớp chuyển tiếp vô nghĩa có thể làm code khó theo dõi hơn.
+A useful rule of thumb is that abstraction layers **should not depend on unnecessary details of other layers**. However, not every multi-layer diagram is beneficial: in a small application, splitting into dozens of modules just to add meaningless pass-through layers can make code harder to follow.
 
-### 8.5. Công khai vừa đủ
+### 8.5. Expose Just Enough
 
-Một mô-đun cung cấp càng nhiều tên và trạng thái mutable công khai, càng có nhiều cơ hội các nơi khác phụ thuộc vào chi tiết mà sau này muốn thay đổi. **Public API nên nhỏ và nhất quán**, nhưng đủ thông tin để dùng đúng:
+The more names and mutable state a module exposes publicly, the more chances other parts have to depend on details you later want to change. **A public API should be small and consistent**, yet informative enough to be used properly:
 
-| Nên công khai | Có thể giữ nội bộ |
+| Should be public | Can stay internal |
 | --- | --- |
-| Hàm mang ý nghĩa nghiệp vụ | Vòng lặp, helper chỉ phục vụ thuật toán |
-| Kiểu và cấu trúc dữ liệu được người gọi cần | Vùng cache tạm, chỉ số trung gian |
-| Ràng buộc đầu vào và lỗi quan sát được | Cách tổ chức các nhánh xử lý |
-| Cam kết thứ tự, độ chính xác và tác dụng phụ | Tối ưu hóa mà không đổi ngữ nghĩa |
-| Chi phí/giới hạn quan trọng đối với người gọi | Cấu trúc lưu trữ nếu không phải cam kết API |
+| Functions carrying business meaning | Loops, helpers serving only the algorithm |
+| Types and data structures callers need | Temporary caches, intermediate indices |
+| Input constraints and observable errors | How processing branches are structured |
+| Ordering, precision, and side-effect guarantees | Optimizations that do not alter semantics |
+| Costs/limits significant to callers | Storage structures unless promised in API |
 
-**Che giấu không có nghĩa viết tài liệu ít đi.** Giao diện càng nhỏ thì những thông tin đã chọn công khai — tiền điều kiện, hậu điều kiện, kiểu, lỗi, tính nhất quán — càng cần rõ ràng.
+**Hiding does not mean writing less documentation.** The smaller the interface, the clearer the chosen public information — preconditions, postconditions, types, errors, consistency — needs to be.
 
-## 9. Hàm thuần, tính quyết định và ranh giới với I/O
+## 9. Pure Functions, Determinism, and the I/O Boundary
 
-### 9.1. Hàm thuần là gì?
+### 9.1. What Is a Pure Function?
 
-Một **hàm thuần (pure function)** có hai tính chất cốt lõi trong mô hình đang xét:
+A **pure function** has two core properties in the model considered here:
 
-1. **Cùng đối số đầu vào, cùng kết quả**, không phụ thuộc trạng thái ẩn có thể thay đổi.
-2. **Không tạo tác dụng phụ quan sát được** bên ngoài kết quả trả về.
+1. **Same input arguments, same result**, without depending on hidden mutable state.
+2. **No observable side effects** beyond the return value.
 
-Ví dụ:
+For example:
 
 ~~~python
 def area_rectangle(width: int, height: int) -> int:
     if width < 0 or height < 0:
-        raise ValueError("Kích thước phải không âm")
+        raise ValueError("Dimensions must be non-negative")
     return width * height
 
 
@@ -696,9 +696,9 @@ assert area_rectangle(3, 5) == 15
 assert area_rectangle(3, 5) == 15
 ~~~
 
-Hàm này tính kết quả dựa trên tham số và không sửa trạng thái bên ngoài trong miền số nguyên đã định. Cách viết ấy cho phép người đọc **suy luận cục bộ**: không cần kiểm tra một biến toàn cục có thể thay đổi giữa hai lời gọi.
+This function computes its result from its parameters and modifies no external state within the defined integer domain. Writing it this way enables **local reasoning**: there is no need to check a global variable that might change between two calls.
 
-### 9.2. Một hàm có vẻ đơn giản nhưng có phụ thuộc ẩn
+### 9.2. A Function That Looks Simple but Has a Hidden Dependency
 
 ~~~python
 from datetime import date
@@ -708,9 +708,9 @@ def is_past_due_hidden(due_date: date) -> bool:
     return due_date < date.today()
 ~~~
 
-Kết quả của `is_past_due_hidden(d)` có thể khác vào ngày mai, dù đối số `due_date` giữ nguyên. Điều này không làm hàm vô dụng, nhưng thời gian hiện tại là **một phụ thuộc** chưa hiện trên giao diện hàm.
+The result of `is_past_due_hidden(d)` may differ tomorrow, even with the same `due_date` argument. This does not make the function useless, but the current time is **a dependency** not visible on the function's interface.
 
-Để tạo phần logic dễ kiểm tra:
+To make the logic easy to test:
 
 ~~~python
 from datetime import date
@@ -728,28 +728,28 @@ def check_past_due_now(due_date: date) -> bool:
     return is_past_due(due_date, date.today())
 ~~~
 
-`is_past_due` là phần **logic thuần**; `check_past_due_now` thực hiện việc **đọc đồng hồ hệ thống** ở ranh giới bên ngoài. Nếu ứng dụng quan tâm múi giờ, lịch kinh doanh hoặc timestamp thay vì date, hợp đồng phải bổ sung chính sách tương ứng; không tự coi “hôm nay” là khái niệm duy nhất trong mọi hệ thống.
+`is_past_due` is the **pure logic**; `check_past_due_now` performs **reading the system clock** at the outer boundary. If the application cares about time zones, business calendars, or timestamps instead of dates, the contract must add the corresponding policy; do not assume "today" is a single universal concept in all systems.
 
-### 9.3. Functional core, imperative shell
+### 9.3. Functional Core, Imperative Shell
 
-Một cách tổ chức hữu ích là:
+A useful organizational pattern is:
 
-- **Functional core:** các hàm nhận dữ liệu, tính toán và trả dữ liệu mà không làm I/O.
-- **Imperative shell:** phần đọc file, nhận HTTP, lấy dữ liệu DB, gọi đồng hồ, ghi kết quả hoặc gửi sự kiện.
+- **Functional core:** functions that receive data, compute, and return data without performing I/O.
+- **Imperative shell:** the layer reading files, handling HTTP, fetching from DB, reading the clock, writing results, or emitting events.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP/file/DB: lấy dữ liệu"] --> B["Chuẩn hóa đầu vào"]
-    B --> C["Các hàm nghiệp vụ thuần"]
-    C --> D["Tạo dữ liệu kết quả"]
-    D --> E["Ghi DB / trả HTTP / in báo cáo"]
+    A["HTTP/file/DB: fetch data"] --> B["Normalize input"]
+    B --> C["Pure business functions"]
+    C --> D["Build result data"]
+    D --> E["Write DB / return HTTP / print report"]
 ~~~
 
-Mục đích không phải “mọi chương trình đều phải thuần”. Một dịch vụ hữu ích phải tương tác với thế giới bên ngoài. Mục đích là **đưa phần tính toán vào vùng có hợp đồng rõ và dễ kiểm thử**, còn những tác dụng phụ cần thiết được **thực hiện có kiểm soát**.
+The goal is not "every program must be pure." A useful service must interact with the outside world. The goal is to **place computation in an area with clear contracts and easy testing**, while performing necessary side effects **in a controlled manner**.
 
-### 9.4. Dependency injection: biến phụ thuộc thành đầu vào
+### 9.4. Dependency Injection: Turning Dependencies into Inputs
 
-**Dependency injection** nghĩa là cung cấp phụ thuộc cho một thành phần từ bên ngoài, thay vì để nó tự tạo hoặc tự tìm phụ thuộc cứng trong nội bộ. Với hàm, đôi khi chỉ cần truyền **một callable**.
+**Dependency injection** means supplying a component's dependencies from the outside rather than letting it construct or look them up hard-coded internally. With functions, sometimes passing **a callable** suffices.
 
 ~~~python
 from collections.abc import Callable
@@ -767,19 +767,19 @@ def fake_fetch() -> list[int]:
 assert sum_external_values(fake_fetch) == 10
 ~~~
 
-Trong test, `fake_fetch` thay thế thao tác đọc file/DB. Trong ứng dụng thật, `fetch` có thể là một hàm truy vấn cơ sở dữ liệu với cùng hợp đồng. Người viết `sum_external_values` không cần biết chuỗi kết nối hay câu SQL; phụ thuộc **được chỉ ra ở tham số**, nhờ đó dễ kiểm thử.
+In tests, `fake_fetch` replaces file/DB reads. In the real application, `fetch` can be a database query function with the same contract. The author of `sum_external_values` does not need to know connection strings or SQL statements; the dependency **is declared in the parameter**, making testing straightforward.
 
-Nhưng dependency injection **không tự biến hàm thành thuần**: `fetch()` vẫn có thể làm I/O, báo lỗi hoặc trả dữ liệu thay đổi. Muốn suy luận thuần cho phép cộng, nên tách thêm `sum_values(values)` chỉ nhận dữ liệu đã được cung cấp.
+However, dependency injection **does not automatically make a function pure**: `fetch()` can still perform I/O, fail, or return changing data. To reason purely about addition, extract `sum_values(values)` taking already-provided data.
 
-### 9.5. Khi nào không cần một lớp trừu tượng?
+### 9.5. When Is an Abstraction Layer Unnecessary?
 
-Trong chương trình nhỏ, truyền một hàm hoặc một object rõ ràng đã đủ; tạo nhiều interface và adapter chỉ để gọi `a+b` có thể tăng độ phức tạp không cần thiết. Chọn mức trừu tượng dựa trên **những phụ thuộc thực sự cần thay thế, kiểm thử hoặc giữ ổn định**, không dựa vào mong muốn áp dụng mọi mẫu thiết kế.
+In small programs, passing a function or an explicit object is enough; creating multiple interfaces and adapters just to call `a+b` can add needless complexity. Choose the abstraction level based on **dependencies that genuinely need to be swapped, tested, or kept stable**, not from a desire to apply every design pattern.
 
-## 10. Thiết kế hành vi lỗi: chi tiết xử lý phải ẩn, lỗi quan trọng phải rõ
+## 10. Designing Error Behavior: Hide Processing Details, Make Important Errors Clear
 
-### 10.1. Phân biệt kết quả hợp lệ và lỗi
+### 10.1. Distinguishing Valid Results from Errors
 
-Giả sử hàm tìm vị trí xuất hiện đầu tiên của một giá trị:
+Suppose a function searches for the first occurrence index of a value:
 
 ~~~python
 def first_index(values: list[int], target: int) -> int | None:
@@ -793,36 +793,36 @@ assert first_index([5, 3, 5], 5) == 0
 assert first_index([5, 3, 5], 9) is None
 ~~~
 
-`0` là một **kết quả hợp lệ**: phần tử được tìm ở vị trí đầu tiên. Trong Python:
+`0` is a **valid result**: the element was found at the first position. In Python:
 
 ~~~python
 answer = first_index([5, 3, 5], 5)
-assert answer is not None  # Đúng.
-assert not bool(answer)     # 0 là falsy, nhưng không có nghĩa là "không tìm thấy".
+assert answer is not None  # Correct.
+assert not bool(answer)     # 0 is falsy, but does not mean "not found".
 ~~~
 
-Do đó `None` được dùng làm tín hiệu **không có kết quả**, thay vì dùng kiểm tra truthiness. Một API khác có thể chọn `-1`, `Option` hoặc một kiểu `Result`, nhưng phải xác định rõ để không nhập nhằng với miền giá trị thật.
+Therefore `None` is used to signal **no result**, rather than relying on truthiness checks. Another API might choose `-1`, `Option`, or a `Result` type, but it must specify clearly so it is not confused with the actual value domain.
 
-### 10.2. Báo lỗi thay vì âm thầm sửa hoặc nuốt lỗi
+### 10.2. Report Errors Instead of Silently Fixing or Swallowing Them
 
-Ví dụ parse số nguyên không âm từ chuỗi:
+Example parsing a non-negative integer from a string:
 
 ~~~python
 def parse_nonnegative_integer(text: str) -> int:
     if not isinstance(text, str):
-        raise TypeError("Cần chuỗi")
+        raise TypeError("String required")
 
     normalized = text.strip()
     if not normalized:
-        raise ValueError("Không được để trống")
+        raise ValueError("Cannot be empty")
 
     try:
         result = int(normalized, 10)
     except ValueError as exc:
-        raise ValueError("Chuỗi không biểu diễn số nguyên thập phân") from exc
+        raise ValueError("String does not represent a decimal integer") from exc
 
     if result < 0:
-        raise ValueError("Giá trị phải không âm")
+        raise ValueError("Value must be non-negative")
     return result
 
 
@@ -830,53 +830,53 @@ assert parse_nonnegative_integer(" 42 ") == 42
 assert parse_nonnegative_integer("0") == 0
 ~~~
 
-Hợp đồng ở đây dùng **quy tắc parse của `int(text,10)` trong Python** (với các hình thức chuỗi mà runtime chấp nhận), bỏ khoảng trắng đầu/cuối và từ chối số âm. Nếu ứng dụng yêu cầu **chỉ ASCII digits 0–9** hoặc cấm dấu `+`, phải đặc tả và kiểm tra bổ sung; tên `parse_nonnegative_integer` một mình không cho biết mọi quy tắc nhập liệu.
+The contract here uses **Python's `int(text,10)` parsing rules** (with the string forms the runtime accepts), strips leading/trailing whitespace, and rejects negative numbers. If the application requires **ASCII digits 0–9 only** or forbids a `+` sign, it must specify and validate additionally; the name `parse_nonnegative_integer` alone does not convey every input rule.
 
-Không nên viết:
+Avoid writing:
 
 ~~~python
 def bad_parse(text: str) -> int:
     try:
         return int(text)
     except Exception:
-        return 0  # Sai: lỗi nhập liệu bị ngụy trang thành số 0 hợp lệ.
+        return 0  # Wrong: invalid input disguised as a valid 0.
 ~~~
 
-Nếu người gọi dùng kết quả để tính giá, xác thực giới hạn hay ghi số lượng, việc coi mọi lỗi như 0 có thể tạo sai lệch nghiêm trọng. Một **hàm được trừu tượng hóa tốt không che giấu lỗi có ý nghĩa đối với người gọi**.
+If callers use the result to compute prices, enforce limits, or record quantities, treating every error as 0 can cause serious discrepancies. A **well-abstracted function does not hide errors that matter to the caller**.
 
-### 10.3. Không bắt rồi bỏ qua mọi exception
+### 10.3. Do Not Catch and Ignore All Exceptions
 
 ~~~python
-# Mẫu nguy hiểm:
+# Dangerous pattern:
 # try:
 #     save_order(order)
 # except Exception:
 #     pass
 ~~~
 
-Trong thực tế, `save_order` có thể thất bại vì mạng, kiểm tra ràng buộc, hết đĩa hoặc bug lập trình. Nuốt mọi lỗi rồi tiếp tục như thể đã lưu xong làm phá **hậu điều kiện nghiệp vụ**. Có thể cần **retry có giới hạn**, trả lỗi có cấu trúc, ghi log phù hợp hoặc hủy giao dịch, tùy đặc tả.
+In reality, `save_order` can fail due to network issues, constraint checks, full disk, or programming bugs. Swallowing every error and continuing as if saving succeeded violates the **business postcondition**. Depending on the specification, you may need **bounded retries**, structured error returns, proper logging, or transaction rollback.
 
-Nếu chuyển một ngoại lệ hạ tầng thành một lỗi nghiệp vụ có tên, nên **giữ ngữ cảnh cần thiết** và tránh rò rỉ thông tin nhạy cảm trong thông báo trả cho khách hàng.
+If translating an infrastructure exception into a named business error, **preserve necessary context** while avoiding leaking sensitive information in messages returned to clients.
 
-### 10.4. Lỗi như một phần của public API
+### 10.4. Errors as Part of the Public API
 
-Một giao diện hữu ích có thể ghi:
+A useful interface might state:
 
-> `lookup_user(user_id)` trả `User` nếu tìm thấy, `None` nếu ID hợp lệ nhưng không có người dùng, ném `InvalidIdError` nếu ID sai định dạng và `StorageUnavailableError` khi kho dữ liệu không đáp ứng.
+> `lookup_user(user_id)` returns `User` if found, `None` if the ID is valid but no user exists, raises `InvalidIdError` if the ID format is invalid, and raises `StorageUnavailableError` when the data store is unresponsive.
 
-Người dùng không cần biết hệ thống dùng câu SQL nào, nhưng **phải phân biệt không có dữ liệu với việc không thể truy vấn dữ liệu**. Nếu không, chương trình có thể hiểu nhầm “DB đang lỗi” là “người dùng không tồn tại”.
+Users do not need to know which SQL query the system runs, but they **must distinguish missing data from inability to query data**. Otherwise, the program could mistake "DB is down" for "user does not exist."
 
-### 10.5. Hợp đồng có thể gồm tính kết thúc và giới hạn tài nguyên
+### 10.5. Contracts Can Include Termination and Resource Limits
 
-Một hàm đệ quy trên đồ thị có chu trình có thể chạy mãi nếu không quản lý tập đỉnh đã thăm; một hàm xử lý tệp lớn có thể dùng hết RAM nếu đọc toàn bộ thay vì streaming. Không thể coi “che giấu xử lý” là lý do bỏ qua giới hạn quan trọng.
+A recursive function on a graph with cycles may run forever if it does not track visited vertices; a function processing large files may exhaust RAM if it reads everything at once instead of streaming. "Hiding implementation" cannot be an excuse to ignore critical limits.
 
-Với API phục vụ truy vấn mạng, giới hạn **timeout**, **số bản ghi tối đa**, **kích thước dữ liệu**, **retry** và **hủy yêu cầu** có thể là phần thiết yếu của hợp đồng. Người gọi cần biết khi nào một lời gọi **có thể chặn** hoặc **có thể thất bại** để thiết kế phần còn lại an toàn.
+For APIs serving network queries, limits on **timeouts**, **maximum records**, **payload size**, **retries**, and **cancellation** can be essential parts of the contract. Callers need to know when a call **may block** or **may fail** to design the rest safely.
 
-## 11. Kiểu dữ liệu và giao diện hàm có thể kiểm tra
+## 11. Data Types and Testable Function Interfaces
 
-### 11.1. Type hints giúp mô tả miền giá trị
+### 11.1. Type Hints Help Describe Value Domains
 
-Trong Python:
+In Python:
 
 ~~~python
 def find_nonnegative(values: list[int]) -> list[int]:
@@ -886,13 +886,13 @@ def find_nonnegative(values: list[int]) -> list[int]:
 assert find_nonnegative([-1, 0, 2]) == [0, 2]
 ~~~
 
-Các type hints `list[int]` có ích cho người đọc, IDE và công cụ phân tích tĩnh, nhưng Python không tự xác minh tất cả phần tử đầu vào ở runtime. Một lời gọi truyền `["a", "b"]` vẫn có thể tới thân hàm rồi gây lỗi khi so sánh với 0.
+Type hints like `list[int]` help readers, IDEs, and static analyzers, but Python does not automatically validate all input elements at runtime. A call passing `["a", "b"]` can still enter the function body and fail when comparing with 0.
 
-Do đó khi nhận dữ liệu từ file, HTTP hoặc cơ sở dữ liệu, cần **validation tại ranh giới tin cậy**, thay vì xem type hint là bằng chứng đầu vào chắc chắn đúng.
+Therefore, when receiving data from files, HTTP, or databases, **validation at trust boundaries** is necessary rather than treating type hints as proof of valid inputs.
 
-### 11.2. Kiểu trả về làm rõ kết quả không tồn tại
+### 11.2. Return Types Clarify Non-Existent Results
 
-`int | None` gợi ý rằng hàm có thể trả một số nguyên hoặc không có kết quả. Nhưng kiểu này **không nói hết** ý nghĩa: `None` là “không tìm thấy”, “chưa xử lý”, “không có quyền” hay “dịch vụ lỗi”? Nếu có nhiều trạng thái, nên cân nhắc kiểu kết quả có nhãn:
+`int | None` suggests the function can return an integer or no result. However, this type **does not tell the whole story**: does `None` mean "not found," "unprocessed," "unauthorized," or "service error"? When multiple states exist, consider a tagged result type:
 
 ~~~python
 from dataclasses import dataclass
@@ -922,11 +922,11 @@ assert isinstance(outcome, LookupFound)
 assert outcome.value == "Alice"
 ~~~
 
-Hai kiểu kết quả tạo **nhãn ngữ nghĩa** rõ hơn một giá trị đặc biệt. Nếu thêm trạng thái lỗi kết nối, có thể tạo kiểu tương ứng hoặc dùng ngoại lệ theo phong cách dự án. Việc chuyển từ API cũ trả `None` sang union kiểu mới là **thay đổi hợp đồng**, cần xem nơi gọi và kiểm thử.
+The two result types provide clearer **semantic tags** than a special sentinel value. If adding a connection error state, you can add a corresponding type or raise an exception per project conventions. Switching an existing API from returning `None` to a new type union is a **contract change** requiring inspection of callers and tests.
 
-### 11.3. Tổng quát hóa bằng tham số kiểu khi có quy luật chung
+### 11.3. Generalizing with Type Parameters When There Is a Common Pattern
 
-Một hàm “tìm phần tử đầu tiên thỏa điều kiện” có thể hoạt động với nhiều kiểu phần tử:
+A function that "finds the first element matching a condition" can work across many element types:
 
 ~~~python
 from collections.abc import Callable, Iterable
@@ -949,13 +949,13 @@ assert first_matching([3, 8, 11], lambda x: x > 5) == 8
 assert first_matching(["a", "bb"], lambda s: len(s) == 3) is None
 ~~~
 
-Ở đây, `first_matching` trừu tượng hóa **cơ chế duyệt và dừng khi thỏa**, còn `predicate` biểu diễn **điều kiện có thể thay đổi**. Đối với dữ liệu có thể có chính giá trị `None`, việc dùng `None` làm tín hiệu không tìm thấy có thể nhập nhằng. Khi cần hỗ trợ mọi T kể cả `None`, hãy dùng **sentinel riêng** hoặc kiểu kết quả có nhãn.
+Here, `first_matching` abstracts the **iteration and stop-on-match mechanism**, while `predicate` represents the **variable condition**. For data that might legitimately contain `None`, using `None` as the not-found signal becomes ambiguous. When all T including `None` must be supported, use a **dedicated sentinel** or a tagged result type.
 
-Không phải mọi thuật toán cần được làm generic. Tổng quát hóa quá mức có thể khiến hợp đồng khó hiểu, đòi nhiều callback và làm che khuất bài toán gốc. Chỉ nên tổng quát hóa những phần **thực sự chung và ổn định**.
+Not every algorithm needs to be made generic. Over-generalization can make contracts hard to read, require many callbacks, and obscure the original problem. Only generalize parts that are **genuinely common and stable**.
 
-### 11.4. Interface ở ngôn ngữ có kiểu tĩnh
+### 11.4. Interfaces in Statically Typed Languages
 
-Trong TypeScript, Java, C# hoặc C++, giao diện hàm có thể được kiểm tra theo hệ thống kiểu mạnh hơn so với type hints Python theo cấu hình thông thường. Ví dụ TypeScript:
+In TypeScript, Java, C#, or C++, function interfaces can be checked by a stronger static type system than Python's default type hints. For example in TypeScript:
 
 ~~~typescript
 type PriceLine = {
@@ -971,30 +971,30 @@ const total = lineTotal({ unitPriceCents: 2500, quantity: 2 });
 // total = 5000
 ~~~
 
-TypeScript kiểm tra cấu trúc kiểu trong quá trình phát triển nhưng kiểu **không tự xác minh ở runtime** một JSON từ mạng. `number` trong JavaScript/TypeScript còn dùng kiểu số dấu phẩy động thông dụng, nên nếu muốn tính tiền chính xác từng đơn vị với giá trị lớn và nhiều phép toán, phải xét phạm vi số nguyên an toàn, quy tắc làm tròn và biểu diễn phù hợp.
+TypeScript checks structural types during development, yet types **do not automatically validate at runtime** JSON arriving over the network. Furthermore, `number` in JavaScript/TypeScript uses standard floating-point numbers, so for exact per-unit monetary calculations with large values and many operations, safe integer ranges, rounding rules, and appropriate representations must be considered.
 
-**Kiểu dữ liệu là một lớp của hợp đồng, không thay thế toàn bộ hợp đồng.** Quy tắc “số lượng dương”, “người dùng có quyền” hoặc “dữ liệu phải được sắp xếp” thường cần validation, kiểu tinh hơn hoặc chứng minh riêng.
+**Data types are one layer of a contract, not a replacement for the entire contract.** Rules like "positive quantity," "user is authorized," or "data must be sorted" often require validation, finer-grained types, or separate proofs.
 
-### 11.5. Đặt tên theo đơn vị để tránh lỗi
+### 11.5. Naming with Units to Prevent Bugs
 
-`total`, `amount` và `time` là các tên dễ mơ hồ nếu không nói **đơn vị**. Trái lại, `price_cents`, `timeout_seconds`, `distance_meters` cho người gọi nhiều thông tin hơn.
+`total`, `amount`, and `time` are ambiguous names if they do not state **units**. By contrast, `price_cents`, `timeout_seconds`, and `distance_meters` give callers much clearer information.
 
-Trong API lớn, có thể định nghĩa **kiểu riêng cho đơn vị đo** thay vì chỉ dùng `int`/ `float`, để giảm khả năng truyền nhầm giữa cents và đồng, giây và mili giây. Đây là một dạng trừu tượng hóa có ý nghĩa: kiểu đặt tên cho một khái niệm và các quy tắc hợp lệ của nó.
+In large APIs, you can define **distinct types for units of measurement** instead of raw `int`/`float`, reducing the chance of mixing up cents and dollars, or seconds and milliseconds. This is a meaningful form of abstraction: a type naming a concept and its validity rules.
 
-## 12. Thay cách triển khai mà không phá vỡ hợp đồng
+## 12. Changing Implementation Without Breaking the Contract
 
-### 12.1. Thế nào là một thay đổi nội bộ?
+### 12.1. What Counts as an Internal Change?
 
-Giả sử API công khai:
+Suppose the public API is:
 
 ~~~python
 def contains_value(values: list[int], target: int) -> bool:
     return target in values
 ~~~
 
-Hợp đồng: nhận một danh sách số nguyên và một số nguyên, trả `True` nếu có phần tử bằng `target`, không sửa danh sách đầu vào.
+Contract: accepts a list of integers and an integer, returns `True` if an element equals `target`, without mutating the input list.
 
-Một phiên bản khác có thể dùng vòng lặp thủ công:
+Another version could use a manual loop:
 
 ~~~python
 def contains_value_loop(values: list[int], target: int) -> bool:
@@ -1004,79 +1004,79 @@ def contains_value_loop(values: list[int], target: int) -> bool:
     return False
 ~~~
 
-Hai cách có cùng kết quả, cùng trường hợp không tìm thấy và cùng tính không thay đổi dữ liệu trong mô hình. Nếu thay thế mà giữ đúng cam kết **bên ngoài**, đó là ví dụ thay **chi tiết xử lý**.
+Both approaches produce the same result, the same not-found case, and the same non-mutating behavior in the model. Replacing one with the other while keeping **external** promises intact is an example of changing **implementation details**.
 
-### 12.2. Một thay đổi trông nhỏ nhưng thực ra phá hợp đồng
+### 12.2. Changes That Look Small but Actually Break the Contract
 
-Giả sử phiên bản mới:
+Suppose the new version:
 
-- Chỉ kiểm tra 100 phần tử đầu để chạy nhanh.
-- Sắp xếp `values` tại chỗ trước khi tìm.
-- Trả chỉ số thay vì boolean.
-- Báo `True` khi không thể đọc dữ liệu.
-- Chuyển so sánh từ **phân biệt hoa thường** sang **không phân biệt** mà không thông báo.
+- Only checks the first 100 elements to run faster.
+- Sorts `values` in place before searching.
+- Returns an index instead of a boolean.
+- Returns `True` when data cannot be read.
+- Switches comparison from **case-sensitive** to **case-insensitive** without notice.
 
-Những thay đổi này ảnh hưởng **hành vi người gọi có thể quan sát**. Không được gọi chúng là “chỉ refactor” nếu đặc tả cũ không cho phép.
+These changes affect **behavior observable by the caller**. Do not call them "just a refactor" if the prior specification did not permit them.
 
-### 12.3. Tương thích ngược có nhiều mức
+### 12.3. Backward Compatibility Has Multiple Levels
 
-| Mức | Ví dụ | Rủi ro |
+| Level | Example | Risk |
 | --- | --- | --- |
-| Tương thích cú pháp | Tên, tham số và kiểu trả về còn như cũ | Chưa bảo đảm cùng ngữ nghĩa |
-| Tương thích ngữ nghĩa | Cùng kết quả, lỗi và tác dụng phụ theo hợp đồng | Cần kiểm thử và lập luận |
-| Tương thích hiệu năng | Không làm xấu các cam kết quan trọng về độ trễ, RAM | Thay thuật toán có thể tăng độ trễ |
-| Tương thích dữ liệu | Cùng schema, đơn vị, định dạng, thứ tự được cam kết | Đổi biểu diễn có thể làm mất dữ liệu |
-| Tương thích vận hành | Cùng yêu cầu cấu hình, quyền, kết nối, tài nguyên | Thay backend có thể cần hạ tầng mới |
+| Syntactic compatibility | Name, parameters, and return type stay unchanged | Does not guarantee identical semantics |
+| Semantic compatibility | Same results, errors, and side effects per contract | Requires tests and reasoning |
+| Performance compatibility | Does not degrade key latency or RAM guarantees | Changing algorithms can increase latency |
+| Data compatibility | Same schema, units, formats, committed ordering | Changing representation can lose data |
+| Operational compatibility | Same config, permissions, connections, resource needs | Swapping backend may require new infrastructure |
 
-Đôi khi giao diện kỹ thuật không thay, nhưng hệ thống mới phải gọi mạng và có thể timeout, còn bản cũ chỉ đọc RAM. Trong một ứng dụng có deadline nghiêm hoặc cần chạy offline, đó là thay đổi **quan trọng đối với người gọi**. Che giấu chi tiết chỉ thành công khi **giữ được những cam kết đáng kể**.
+Sometimes the technical signature does not change, yet the new system makes a network call that can time out while the old one read from RAM. In an application with strict deadlines or offline needs, that is a **significant change for callers**. Information hiding succeeds only when **material commitments are preserved**.
 
-### 12.4. Phiên bản hóa API và thay đổi có kiểm soát
+### 12.4. API Versioning and Controlled Evolution
 
-Nếu cần đổi hợp đồng, có thể:
+When a contract must change, you can:
 
-1. Thêm một API mới có tên/kiểu rõ để cùng tồn tại với bản cũ.
-2. Công bố thay đổi, ràng buộc và hướng di chuyển.
-3. Tạo kiểm thử hồi quy cho hành vi được giữ.
-4. Loại bỏ bản cũ sau một giai đoạn chuyển tiếp theo chính sách dự án.
+1. Add a new API with a clear name/type alongside the old one.
+2. Announce changes, constraints, and migration paths.
+3. Write regression tests for preserved behavior.
+4. Remove the old version after a transition period per project policy.
 
-Quy tắc đánh số phiên bản (ví dụ *semantic versioning*) chỉ có ích khi dự án **định nghĩa public API thực sự là gì**. Tăng số phiên bản không tự làm một thay đổi phá tương thích trở nên an toàn cho chương trình đang dùng.
+Versioning schemes (such as *semantic versioning*) only help when a project **defines what its public API actually is**. Bumping a version number does not automatically make a breaking change safe for existing consumers.
 
-### 12.5. Che giấu chi tiết là cam kết kiến trúc hai phía
+### 12.5. Information Hiding Is a Two-Sided Architectural Commitment
 
-Người **thiết kế** phải giữ giao diện ổn định trong phạm vi cam kết và tránh để thông tin triển khai rò rỉ không cần thiết. Người **sử dụng** phải tránh phụ thuộc vào chi tiết không được hứa: tên helper nội bộ, thứ tự duyệt không cam kết, khóa cache hay tốc độ dựa trên một hiện thực cụ thể.
+The **designer** must keep the interface stable within committed bounds and avoid leaking internal implementation details unnecessarily. The **consumer** must avoid depending on unpromised details: internal helper names, unguaranteed traversal orders, cache keys, or speeds tied to one specific implementation.
 
-Nếu cả hai phía tuân theo ranh giới ấy, việc đổi cách tính toán, lưu trữ và tối ưu có thể diễn ra với **ít thay đổi dây chuyền hơn**. Đây là lợi ích thực tế của abstraction và information hiding đối với bảo trì phần mềm.
+When both sides respect that boundary, changes to computation, storage, and optimization can happen with **fewer cascading edits**. That is the practical payoff of abstraction and information hiding for software maintenance.
 
-## 13. Trừu tượng hóa có chi phí: đừng để giao diện che mất độ phức tạp
+## 13. Abstraction Has a Cost: Do Not Let Interfaces Hide Complexity
 
-### 13.1. Hàm ngắn không đồng nghĩa thực thi rẻ
+### 13.1. A Short Function Does Not Mean Cheap Execution
 
-Xét:
+Consider:
 
 ~~~python
 def sorted_copy(values: list[int]) -> list[int]:
     return sorted(values)
 ~~~
 
-Thân hàm chỉ có **một dòng**, nhưng `sorted` phải thực hiện công việc sắp xếp. Với trường hợp so sánh tổng quát trên n phần tử dưới mô hình phù hợp, độ phức tạp có thể là **\(O(n\log n)\)** và cần bộ nhớ cho bản sao/cấu trúc tạm. Đổi tên thao tác thành `sorted_copy` không làm công việc biến mất.
+The function body is only **one line**, yet `sorted` has to sort the elements. For general comparison-based sorting of n elements under the standard model, complexity can be **\(O(n\log n)\)** and requires memory for the copy/temporary structures. Renaming the operation `sorted_copy` does not make the work disappear.
 
-Ngược lại, một hàm dài hơn để tính một giá trị cố định từ ba đối số có thể vẫn là \(O(1)\). **Đếm số dòng code hoặc số lời gọi hàm không phải cách phân tích độ phức tạp.**
+Conversely, a longer function computing a fixed expression from three arguments can still be \(O(1)\). **Counting lines of code or function calls is not complexity analysis.**
 
-### 13.2. Chi phí lời gọi và lợi ích bảo trì
+### 13.2. Call Overhead vs. Maintainability Benefits
 
-Một lời gọi hàm có thể liên quan đến:
+A function call can involve:
 
-- Chuẩn bị đối số và khung thực thi.
-- Kiểm tra hoặc chuyển đổi kiểu ở ranh giới.
-- Thực hiện code trong hàm và trả giá trị.
-- Cấp phát kết quả hoặc dữ liệu tạm.
-- Ghi log, đo thời gian, kiểm tra quyền, nếu hợp đồng yêu cầu.
+- Preparing arguments and an execution frame.
+- Type checking or conversion at the boundary.
+- Executing the function body and returning a value.
+- Allocating the result or temporary data.
+- Logging, timing, or permission checks if required by the contract.
 
-Trình biên dịch hoặc runtime có thể **inline** một hàm, giảm overhead lời gọi trong trường hợp phù hợp. Nhưng đó là **tối ưu hóa của công cụ**, không phải lý do bỏ qua hợp đồng API. Với chương trình thông thường, sự rõ ràng của hàm có thể đáng giá hơn vài phép gọi; còn trong đoạn xử lý hàng tỷ phần tử, cần đo hiệu năng sau khi thiết kế đúng.
+A compiler or runtime may **inline** a function, reducing call overhead where appropriate. That is a **tooling optimization**, not a reason to skip API contracts. For ordinary code, function clarity often outweighs a few calls; in hot loops processing billions of items, measure performance after getting the design right.
 
-### 13.3. Tổng chi phí qua nhiều lớp
+### 13.3. Total Cost Across Layers
 
-Giả sử `process_request` gọi `load_records`, `filter_records` rồi `save_result`. Một mô hình đơn giản:
+Suppose `process_request` calls `load_records`, `filter_records`, and then `save_result`. A simple model:
 
 \[
 T_{\mathrm{request}}
@@ -1086,27 +1086,27 @@ T_{\mathrm{request}}
 +T_{\mathrm{overhead}}.
 \]
 
-Nếu `filter_records` duyệt n phần tử một lần thì chi phí CPU có thể là \(O(n)\), nhưng `load_records` đọc n dòng từ mạng hoặc đĩa có thể chiếm phần lớn **thời gian vật lý**. Nếu `save_result` gọi cơ sở dữ liệu **một lần cho mỗi bản ghi**, số round trip có thể là O(n), kéo theo chi phí I/O cao.
+If `filter_records` scans n elements once, CPU work may be \(O(n)\), but `load_records` reading n rows from network or disk may dominate **wall-clock time**. If `save_result` calls the database **once per record**, the number of round trips can be O(n), incurring heavy I/O cost.
 
-Khi muốn tối ưu:
+When optimizing:
 
-1. **Đo ở ranh giới thực tế** và xác định nút thắt.
-2. Giữ hợp đồng đầu vào/đầu ra và tính đúng.
-3. Đổi thuật toán/cấu trúc dữ liệu bên trong, hoặc giảm I/O bằng batch/chỉ mục nếu phù hợp.
-4. Kiểm tra lại các tác dụng phụ, thứ tự và trường hợp lỗi.
+1. **Measure at real boundaries** to identify bottlenecks.
+2. Preserve input/output contracts and correctness.
+3. Change internal algorithms/data structures, or reduce I/O via batching/indexing where appropriate.
+4. Re-verify side effects, ordering, and error cases.
 
-Một API rõ có thể giúp thay đổi nội bộ; nhưng nếu giao diện buộc gọi DB từng bản ghi, ranh giới ấy **có thể cần thiết kế lại** để cho phép batch. Khi đó đây là thay đổi hợp đồng có chủ ý, không chỉ tối ưu bên trong.
+A clear API allows internal replacement; however, if the interface forces per-record DB calls, that boundary **may need redesign** to support batching. That is an intentional contract change, not purely an internal optimization.
 
-### 13.4. Trừu tượng hóa cũng tác động bộ nhớ
+### 13.4. Abstraction Also Affects Memory
 
-Một hàm có thể trả **danh sách mới** để tránh tác dụng phụ:
+A function may return a **new list** to avoid side effects:
 
 ~~~python
 def doubled_copy(values: list[int]) -> list[int]:
     return [x * 2 for x in values]
 ~~~
 
-Cách này dễ suy luận vì không thay đổi danh sách đầu vào, nhưng cần **\(O(n)\)** bộ nhớ cho danh sách kết quả, chưa kể đối tượng phần tử. Nếu dữ liệu rất lớn và người gọi chỉ cần duyệt một lần, có thể dùng generator:
+This is easy to reason about because it does not mutate the input list, but it requires **\(O(n)\)** memory for the result list plus element objects. If the data is huge and callers only iterate once, a generator can be used:
 
 ~~~python
 from collections.abc import Iterable, Iterator
@@ -1120,11 +1120,11 @@ def doubled_stream(values: Iterable[int]) -> Iterator[int]:
 assert list(doubled_stream([1, 2, 3])) == [2, 4, 6]
 ~~~
 
-Generator giữ trạng thái thực thi và chỉ tính khi được duyệt. Nhưng **hợp đồng thay đổi**: kết quả không phải list, có thể chỉ duyệt được một lần nếu nguồn cũng một lần, và lỗi trong quá trình xử lý có thể xuất hiện **khi duyệt**, không phải lúc tạo generator. Vì thế đổi list thành generator không phải luôn là refactor hoàn toàn trong suốt.
+The generator preserves execution state and computes lazily on iteration. However, **the contract changes**: the result is not a list, may be single-pass if the source is single-pass, and processing errors may surface **during iteration** rather than when the generator is created. Therefore, switching from a list to a generator is not always a completely transparent refactor.
 
-### 13.5. Cache/memoization thay đổi bối cảnh
+### 13.5. Caching/Memoization Changes Context
 
-Với **hàm thuần** trên đầu vào có thể làm khóa và kết quả không thay đổi theo thời gian, memoization có thể giảm tính toán lặp:
+For a **pure function** whose inputs are hashable keys and whose results do not change over time, memoization can eliminate repeated computation:
 
 ~~~python
 from functools import lru_cache
@@ -1133,27 +1133,27 @@ from functools import lru_cache
 @lru_cache(maxsize=128)
 def fibonacci(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n < 2:
         return n
     return fibonacci(n - 1) + fibonacci(n - 2)
 ~~~
 
-Trong phạm vi cache đủ giữ những trạng thái cần thiết và n không vượt giới hạn đệ quy, việc ghi nhớ tránh tính trùng bài toán con. Đổi lại, cache dùng thêm **bộ nhớ** và có chính sách loại bỏ giá trị. Với n lớn, lời gọi đệ quy vẫn có thể chạm giới hạn stack ngay cả khi memoization giảm tổng công việc.
+As long as the cache holds the needed states and n does not exceed the recursion limit, memoization avoids recomputing overlapping subproblems. In return, the cache uses extra **memory** and applies an eviction policy. For large n, recursive calls can still hit the stack limit even though memoization reduces total work.
 
-Nếu hàm phụ thuộc **thời gian, quyền người dùng hoặc trạng thái DB** mà không được đưa vào khóa/phiên bản, cache có thể trả **kết quả cũ hoặc không hợp lệ**. Giao diện tốt không che giấu điều kiện **hiệu lực dữ liệu** mà người gọi cần biết.
+If a function depends on **time, user permissions, or DB state** not included in the cache key/version, caching can return **stale or invalid results**. A good interface does not hide **data freshness** assumptions that callers need to know.
 
-### 13.6. Độ phức tạp thuộc về hợp đồng khi nó quyết định tính khả thi
+### 13.6. Complexity Belongs in the Contract When Feasibility Depends on It
 
-Nhiều API không hứa thời gian tuyệt đối, nhưng có hệ thống cần giới hạn n, deadline hoặc ngân sách bộ nhớ rõ ràng. Ví dụ một bộ giải tối ưu có thể mất thời gian mũ trên đầu vào lớn; giấu nó sau tên `optimize()` không khiến thuật toán phù hợp với một HTTP request timeout 2 giây.
+Many APIs do not promise exact timings, yet some systems have strict limits on n, deadlines, or memory budgets. For instance, an optimization solver might take exponential time on large inputs; hiding it behind `optimize()` does not make it suitable for a 2-second HTTP request timeout.
 
-Nếu một phương thức có thể chạy rất lâu, dùng nhiều RAM hoặc chặn I/O, nên ghi rõ **giới hạn, khả năng timeout, cách hủy và phạm vi sử dụng**. Che giấu chi tiết triển khai không được dẫn đến **che giấu rủi ro vận hành**.
+If a method can run very long, consume heavy RAM, or block on I/O, document **limits, timeout behavior, cancellation, and intended scope**. Hiding implementation details must not become **hiding operational risks**.
 
-## 14. Kiểm thử theo hợp đồng thay vì bám vào chi tiết cài đặt
+## 14. Testing by Contract Instead of Coupling to Implementation Details
 
-### 14.1. Unit test nên hỏi “đúng điều đã hứa chưa?”
+### 14.1. Unit Tests Should Ask "Did It Keep Its Promise?"
 
-Với `sum_positive`:
+For `sum_positive`:
 
 ~~~python
 def test_sum_positive() -> None:
@@ -1164,27 +1164,27 @@ def test_sum_positive() -> None:
 
     original = [4, -1, 2]
     assert sum_positive(original) == 6
-    assert original == [4, -1, 2]  # Không sửa đầu vào.
+    assert original == [4, -1, 2]  # Does not mutate input.
 ~~~
 
-Các bài kiểm tra này dựa vào **nghĩa đầu ra và side effect**. Chúng không giả định hàm phải dùng một vòng `for` cụ thể. Nếu sau này ta viết lại bằng `sum(x for x in numbers if x > 0)`, các test vẫn có ý nghĩa.
+These checks rely on **output semantics and side effects**. They do not assume the function uses a specific `for` loop. If we later rewrite it as `sum(x for x in numbers if x > 0)`, the tests remain valid.
 
-### 14.2. Các lớp kiểm thử nên bổ sung cho nhau
+### 14.2. Testing Layers Should Complement Each Other
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ |
+| Test type | Primary question | Example |
 | --- | --- | --- |
-| **Unit test** | Một hàm giữ hợp đồng không? | `percentage_discount_cents` làm tròn đúng |
-| **Property-based test** | Các thuộc tính chung có giữ trên nhiều dữ liệu? | Tổng số dương không âm |
-| **Integration test** | Các thành phần ghép lại có tương tác đúng? | Đọc đơn hàng, tính giá, ghi DB |
-| **Contract test** | Một adapter có đáp ứng giao diện đã công bố? | Kho lưu trữ thật/fake cùng quy tắc lỗi |
-| **Regression test** | Thay code có phá hành vi đã có? | Ca lỗi đã sửa không tái diễn |
-| **Performance test** | Thời gian/RAM/I/O có đáp ứng ngưỡng? | Batch 100.000 dòng trong giới hạn tài nguyên |
+| **Unit test** | Does a function uphold its contract? | `percentage_discount_cents` rounds accurately |
+| **Property-based test** | Do general invariants hold across many inputs? | Sum of positives is non-negative |
+| **Integration test** | Do combined components interact properly? | Load order, compute price, write DB |
+| **Contract test** | Does an adapter fulfill the published interface? | Real and fake stores share error rules |
+| **Regression test** | Did code changes break existing behavior? | Previously fixed bug does not recur |
+| **Performance test** | Do time/RAM/I/O meet thresholds? | 100,000-row batch within resource limits |
 
-**Unit test không thay thế integration test**: fake DB trả dữ liệu đúng không chứng minh câu SQL thật đúng hay giao dịch đã được commit. Ngược lại, integration test thường chậm hơn và khó cô lập nguyên nhân lỗi hơn.
+**Unit tests do not replace integration tests**: a fake DB returning expected data does not prove the real SQL query is right or that a transaction committed. Conversely, integration tests are usually slower and harder to isolate failures in.
 
-### 14.3. Test double cần mô phỏng đúng hợp đồng
+### 14.3. Test Doubles Must Accurately Model the Contract
 
-Dependency injection cho phép một adapter giả thay adapter thật:
+Dependency injection lets a fake adapter substitute for a real one:
 
 ~~~python
 from collections.abc import Callable
@@ -1202,11 +1202,11 @@ def fake_fetch() -> list[int]:
 assert count_positive_from(fake_fetch) == 2
 ~~~
 
-Tuy nhiên, một fake quá “hiền” có thể **không bao giờ ném lỗi mạng**, không trả dữ liệu trống hoặc không tạo tình huống trùng lặp như nguồn thật. Vì thế khi kiểm thử thành phần có I/O, cần cả **ca lỗi**, **timeout**, **không tìm thấy** và **kiểm thử tích hợp** với hạ tầng thích hợp.
+However, an overly "friendly" fake might **never raise network errors**, never return empty data, or never produce duplicates like a real source. Therefore, when testing I/O-dependent components, include **error cases**, **timeouts**, **not-found cases**, and **integration tests** against appropriate infrastructure.
 
-### 14.4. Kiểm thử thuộc tính giúp phát hiện bug không thấy ở ví dụ đơn lẻ
+### 14.4. Property Testing Helps Catch Bugs Missed by Single Examples
 
-Với `sum_positive` trên danh sách số nguyên, có các thuộc tính:
+For `sum_positive` on integer lists, properties include:
 
 \[
 \operatorname{sumPositive}(a\mathbin{+\!\!+}b)
@@ -1214,13 +1214,13 @@ Với `sum_positive` trên danh sách số nguyên, có các thuộc tính:
 +\operatorname{sumPositive}(b),
 \]
 
-trong đó \(+\!\!+\) là phép **nối dãy**, không phải cộng từng phần tử. Và:
+where \(+\!\!+\) is **sequence concatenation**, not element-wise addition. And:
 
 \[
 \operatorname{sumPositive}(a)\ge0.
 \]
 
-Ta có thể sinh nhiều danh sách nhỏ để kiểm tra cả hai tính chất:
+We can generate many small lists to check both properties:
 
 ~~~python
 from itertools import product
@@ -1233,125 +1233,125 @@ for n in range(5):
         assert sum_positive(a + [3, -7]) == sum_positive(a) + 3
 ~~~
 
-Việc vét cạn miền nhỏ là cách tìm phản ví dụ hiệu quả; nhưng **không chứng minh bằng thực nghiệm** cho mọi độ dài và mọi số nguyên. Muốn có chứng minh tổng quát, cần dựa trên tính chất phép cộng và điều kiện lọc.
+Exhaustively testing a small domain is effective for finding counterexamples; however, **empirical testing does not prove** correctness for all lengths and all integers. A general proof requires reasoning from properties of addition and the filter condition.
 
-### 14.5. Kiểm thử không nên dựa vào helper nội bộ không thuộc hợp đồng
+### 14.5. Tests Should Not Rely on Internal Helpers Outside the Contract
 
-Giả sử hàm công khai dùng helper `_normalize`. Nếu test yêu cầu helper ấy có đúng ba câu lệnh hoặc gọi `str.strip` một lần, một thay đổi triển khai vô hại có thể làm test báo lỗi. Điều này làm **giảm lợi ích information hiding**.
+Suppose a public function calls `_normalize`. If a test asserts that the helper has three statements or calls `str.strip` once, a harmless implementation change breaks the test. That **erodes the benefit of information hiding**.
 
-Nên ưu tiên kiểm thử **giá trị, ngoại lệ, side effect và những tính chất được cam kết**. Với thuật toán phức tạp, vẫn có thể kiểm thử helper nội bộ để khoanh vùng lỗi, nhưng cần hiểu chúng có thể thay đổi khi refactor.
+Prefer testing **values, exceptions, side effects, and promised properties**. For complex algorithms, testing internal helpers can help isolate bugs, provided you accept they may change during refactoring.
 
-### 14.6. Một số ca biên cần có khi thiết kế hàm
+### 14.6. Edge Cases to Consider When Designing Functions
 
-- Dữ liệu rỗng, một phần tử, nhiều phần tử.
-- Giá trị 0, âm, dương, trùng nhau.
-- Không có kết quả, có một kết quả, nhiều kết quả.
-- Đầu vào sai kiểu, thiếu trường, vượt giới hạn.
-- Lỗi từ thư viện/hệ thống: file không tồn tại, mất kết nối, timeout.
-- Tác dụng phụ bị thực hiện **hai lần** khi retry.
-- Đối tượng mutable được dùng chung giữa các lời gọi.
-- Khác biệt về Unicode, múi giờ, tiền tệ, độ dài bit khi thuộc miền dữ liệu.
+- Empty data, single element, many elements.
+- Zero, negative, positive, duplicate values.
+- No match, one match, multiple matches.
+- Wrong input types, missing fields, out-of-bounds values.
+- Library/system errors: missing file, lost connection, timeout.
+- Side effects executed **twice** on retry.
+- Mutable objects shared across calls.
+- Unicode, time zones, currencies, bit widths when within the data domain.
 
-Các ca này không phải danh sách bắt buộc giống nhau cho mọi bài toán. Hãy chọn từ **tiền điều kiện, hậu điều kiện và môi trường của API**; đó là ưu thế khi hợp đồng đã rõ.
+These are not an identical mandatory checklist for every problem. Derive cases from the **API's preconditions, postconditions, and environment**; that is the advantage of having an explicit contract.
 
-## 15. Che giấu chi tiết trong hệ thống thật: bảo mật, đồng thời và dữ liệu
+## 15. Information Hiding in Real Systems: Security, Concurrency, and Data
 
-### 15.1. Ranh giới hàm không phải ranh giới tin cậy
+### 15.1. A Function Boundary Is Not a Trust Boundary
 
-Một hàm `save_user(user)` có thể giấu câu SQL bên dưới, nhưng không tự làm cho dữ liệu an toàn. Tại nơi tiếp nhận dữ liệu từ nguồn không tin cậy, hệ thống vẫn cần:
+A `save_user(user)` function may hide the underlying SQL, but it does not automatically make data safe. At points accepting input from untrusted sources, the system still needs to:
 
-- Xác minh người gọi **đã được xác thực**.
-- Kiểm tra **quyền** trên đối tượng đang thao tác.
-- Kiểm tra/chuẩn hóa **định dạng và giới hạn kích thước** đầu vào.
-- Dùng **câu truy vấn tham số hóa**, không ghép trực tiếp dữ liệu vào cú pháp SQL.
-- Không để thông báo lỗi trả về lộ bí mật, token hoặc truy vấn nhạy cảm.
+- Verify the caller **is authenticated**.
+- Check **authorization** on the target object.
+- Validate/normalize input **format and size limits**.
+- Use **parameterized queries**, never concatenating raw input into SQL syntax.
+- Prevent returned error messages from leaking secrets, tokens, or sensitive queries.
 
-**Che giấu một câu SQL trong helper không ngăn SQL injection nếu helper vẫn ghép chuỗi sai.** Tính đúng và an toàn phải được bảo đảm ở tầng được phép xử lý các dữ liệu ấy.
+**Hiding a SQL statement inside a helper does not prevent SQL injection if the helper still builds strings unsafely.** Correctness and safety must be enforced at the layer authorized to handle that data.
 
-### 15.2. API trông đơn giản có thể chứa nhiều thao tác không nguyên tử
+### 15.2. A Simple-Looking API May Contain Multiple Non-Atomic Operations
 
-Ví dụ:
+For example:
 
 ~~~text
 reserve_stock(product_id, quantity):
-    đọc tồn kho
-    nếu còn đủ, trừ tồn kho
-    ghi đơn hàng
+    read stock
+    if sufficient, subtract stock
+    write order
 ~~~
 
-Người gọi nhìn thấy **một lời gọi hàm**, nhưng bên trong vẫn có thể gồm **nhiều câu lệnh DB**. Nếu hai yêu cầu chạy đồng thời hoặc một bước thất bại, thao tác có thể mất nhất quán.
+The caller sees **one function call**, yet internally there may be **multiple DB statements**. If two requests run concurrently or one step fails, the operation can lose consistency.
 
-Để cam kết “đặt hàng thành công thì tồn kho giảm đúng một lần và đơn hàng được ghi”, cần thiết kế **transaction**, **cơ chế cập nhật có điều kiện**, **idempotency** và xử lý retry theo hạ tầng. Một hàm gọi tên `reserve_stock` không tự đảm bảo tính nguyên tử.
+To guarantee "if ordering succeeds, stock decreases exactly once and the order is recorded," you need **transactions**, **conditional update mechanisms**, **idempotency**, and infrastructure-level retry handling. Naming a function `reserve_stock` does not make it atomic.
 
-### 15.3. Dấu vết kiểm toán và thông tin cần quan sát
+### 15.3. Audit Trails and Observability
 
-Che giấu chi tiết không có nghĩa **không cần log hoặc metrics**. Trong vận hành, có thể cần biết:
+Information hiding does not mean **suppressing logs or metrics**. In operations, you may need to know:
 
-- Một thao tác gọi DB mất bao lâu?
-- Bao nhiêu lần retry xảy ra?
-- Lỗi là do dữ liệu đầu vào, hạ tầng hay xung đột giao dịch?
-- Một yêu cầu có được thực hiện thành công hay không?
+- How long did a DB operation take?
+- How many retries occurred?
+- Was the error caused by input data, infrastructure, or transaction conflict?
+- Did a request succeed or fail?
 
-Thiết kế tốt giữ **chi tiết nội bộ khỏi giao diện nghiệp vụ không cần biết**, nhưng vẫn cung cấp **quan sát vận hành** có kiểm soát. Log phải tránh ghi mật khẩu, token và dữ liệu cá nhân không cần thiết; nếu có correlation ID, nó nên giúp truy vết mà không biến thành thông tin bí mật bị rò rỉ.
+Good design keeps **internal details out of unrelated business interfaces**, while still offering controlled **operational observability**. Logs must avoid recording passwords, tokens, or unnecessary personal data; if a correlation ID is used, it should aid tracing without leaking secrets.
 
-### 15.4. Thay đổi đối tượng trong khi nhiều luồng đang đọc
+### 15.4. Mutating Objects While Multiple Threads Are Reading
 
-Một hàm thuần trên danh sách số nguyên chỉ thực sự dễ suy luận nếu đầu vào **không bị thay đổi bất ngờ** trong lúc tính. Nếu luồng khác sửa cùng danh sách, kết quả có thể phụ thuộc thời điểm đọc, hoặc môi trường có thể phát sinh data race theo ngữ nghĩa ngôn ngữ.
+A pure function on a list of integers is only easy to reason about if the input **is not unexpectedly mutated** during computation. If another thread modifies the same list, results may depend on read timing, or the runtime may exhibit a data race under the language's semantics.
 
-Có thể áp dụng **snapshot bất biến**, **sở hữu dữ liệu một luồng**, **mutex**, **giao tiếp bằng thông điệp** hoặc cấu trúc concurrent đúng hợp đồng. Không nên coi việc “đưa logic vào hàm” đã tự tạo isolation.
+Use **immutable snapshots**, **single-thread ownership**, **mutexes**, **message passing**, or contract-compliant concurrent structures. Do not assume "putting logic in a function" creates isolation.
 
-### 15.5. Phân biệt ranh giới xử lý và ranh giới lưu trữ
+### 15.5. Distinguishing Processing Boundaries from Storage Boundaries
 
-Một hàm `get_summary()` có thể truy vấn DB rồi tổng hợp; nếu một tầng cache trả dữ liệu cũ, kết quả có thể khác dữ liệu nguồn hiện thời. Giao diện cần định nghĩa:
+A `get_summary()` function may query a DB and aggregate; if a cache layer serves stale data, the result may differ from current source data. The interface must define:
 
-- Có cần **freshness** hay chấp nhận trễ?
-- Một lời gọi có thể trả dữ liệu từ snapshot nào?
-- Khi không truy vấn được nguồn, trả lỗi hay dữ liệu cũ?
-- Thao tác đọc có phải tương thích với cập nhật đồng thời không?
+- Is strict **freshness** required, or is staleness acceptable?
+- From what snapshot can a call return data?
+- When the source cannot be queried, return an error or stale data?
+- Must reads stay consistent with concurrent updates?
 
-Đây là những điều người gọi **cần biết để sử dụng đúng**, dù thuật toán lưu trữ, cache key và câu SQL vẫn được che giấu. **Abstraction hữu ích che sự phức tạp không cần thiết, không che những rủi ro ảnh hưởng đến hợp đồng.**
+These are facts callers **need to know to use the API correctly**, even though storage algorithms, cache keys, and SQL queries remain hidden. **Useful abstraction hides unnecessary complexity, not risks that affect the contract.**
 
-## 16. Tình huống tổng hợp: phân tích nhật ký theo từng lớp hàm
+## 16. Synthesis Case Study: Layered Log Parsing
 
-### 16.1. Bài toán và đặc tả
+### 16.1. Problem and Specification
 
-Một công cụ cần đọc nhật ký để đếm yêu cầu thành công và thất bại. Mỗi dòng có dạng:
+A tool needs to read logs to count succeeded and failed requests. Each line has the form:
 
 ~~~text
 kind,count
 ~~~
 
-Hợp đồng của định dạng:
+Format contract:
 
-- `kind` là `ok` hoặc `error`, phân biệt chữ hoa/thường.
-- `count` là số nguyên thập phân **không âm**, viết bằng chữ số ASCII `0`–`9`, không có dấu cộng/trừ và tối đa 1.000.000.
-- Cho phép khoảng trắng ở đầu/cuối dòng và hai bên dấu phẩy; không cho trường thừa.
-- Một dòng dài quá 256 ký tự là không hợp lệ.
-- Luồng không có dòng nào cho hai tổng bằng 0. Một **dòng trống** bên trong luồng là **dòng sai định dạng**, không được tự động bỏ qua.
+- `kind` is `ok` or `error`, case-sensitive.
+- `count` is a **non-negative** decimal integer written with ASCII digits `0`–`9`, no plus/minus signs, and at most 1,000,000.
+- Whitespace is allowed at the start/end of the line and around the comma; no extra fields allowed.
+- A line longer than 256 characters is invalid.
+- An empty stream produces both totals as 0. A **blank line** inside the stream is a **malformed line**, not silently skipped.
 
-Đầu ra gồm tổng số `ok`, tổng số `error` dưới dạng số nguyên và tỷ lệ lỗi được định dạng tới một chữ số thập phân. Những tổng đếm cần **chính xác**; biểu diễn tỷ lệ phần trăm có thể bị làm tròn theo định dạng.
+Output consists of integer totals for `ok` and `error`, plus the error percentage formatted to one decimal place. Counts must be **exact**; the percentage representation may be rounded for formatting.
 
-### 16.2. Phân rã các trách nhiệm
+### 16.2. Decomposing Responsibilities
 
 ~~~mermaid
 flowchart TD
-    A["Luồng dòng: file hoặc danh sách"] --> B["parse_event_line(line)"]
+    A["Line stream: file or list"] --> B["parse_event_line(line)"]
     B --> C["Event(kind, count)"]
     C --> D["summarize_events(lines)"]
     D --> E["Summary(ok, error)"]
     E --> F["format_summary(summary)"]
-    F --> G["Báo cáo văn bản"]
+    F --> G["Text report"]
 ~~~
 
-Ta có ba nhóm hành vi có thể kiểm thử riêng:
+We have three independently testable behavior groups:
 
-1. **Phân tích một dòng:** cú pháp, kiểu, phạm vi và lỗi.
-2. **Tổng hợp nhiều dòng:** tính đúng các tổng, luồng rỗng và xử lý dòng sai.
-3. **Định dạng:** chuyển kết quả sang chuỗi mà không thay đổi tổng số nguyên.
+1. **Parsing one line:** syntax, types, range, and errors.
+2. **Summarizing multiple lines:** accurate totals, empty stream, and malformed-line handling.
+3. **Formatting:** rendering results to strings without altering integer totals.
 
-Mỗi nhóm có **một lý do thay đổi chính**. Nếu đổi cách hiển thị tỷ lệ, không cần sửa parser; nếu tối ưu cách duyệt, không cần sửa luật định dạng đầu vào.
+Each group has **one primary reason to change**. Changing percentage display does not require editing the parser; optimizing traversal does not alter input formatting rules.
 
-### 16.3. Kiểu dữ liệu và parser
+### 16.3. Data Types and Parser
 
 ~~~python
 from dataclasses import dataclass
@@ -1377,27 +1377,27 @@ class Summary:
 
 def parse_event_line(line: str) -> Event:
     if not isinstance(line, str):
-        raise TypeError("Bản ghi phải là chuỗi")
+        raise TypeError("Record must be a string")
     if len(line) > 256:
-        raise ValueError("Dòng quá dài")
+        raise ValueError("Line is too long")
 
     pieces = line.strip().split(",")
     if len(pieces) != 2:
-        raise ValueError("Cần đúng hai trường kind,count")
+        raise ValueError("Exactly two fields kind,count are required")
 
     kind, raw_count = (piece.strip() for piece in pieces)
     if re.fullmatch(r"[0-9]+", raw_count) is None:
-        raise ValueError("count phải là số nguyên thập phân không âm")
+        raise ValueError("count must be a non-negative decimal integer")
 
     count = int(raw_count)
     if count > 1_000_000:
-        raise ValueError("count vượt mức cho phép")
+        raise ValueError("count exceeds allowed limit")
 
     if kind == "ok":
         return Event("ok", count)
     if kind == "error":
         return Event("error", count)
-    raise ValueError("kind phải là ok hoặc error")
+    raise ValueError("kind must be ok or error")
 
 
 assert parse_event_line("ok,3") == Event("ok", 3)
@@ -1405,9 +1405,9 @@ assert parse_event_line(" error , 2 ") == Event("error", 2)
 assert parse_event_line("ok,0") == Event("ok", 0)
 ~~~
 
-`Event` biểu diễn bản ghi đã qua kiểm tra. `frozen=True` hạn chế gán lại thuộc tính trong cách sử dụng thông thường, nhưng **không tự bắt buộc mọi người gọi tạo Event đều đi qua `parse_event_line`**. Nếu bên ngoài tự tạo `Event("ok", -3)`, họ đã vi phạm quy tắc domain. Nếu cần bảo vệ mạnh hơn, đặt validation trong constructor hoặc dùng bộ tạo được kiểm soát.
+`Event` represents a validated record. `frozen=True` restricts attribute reassignment in normal use, but **does not automatically force every caller creating `Event` to go through `parse_event_line`**. If external code directly constructs `Event("ok", -3)`, it violates domain rules. If stronger protection is needed, put validation in the constructor or use a controlled factory.
 
-### 16.4. Tổng hợp và định dạng
+### 16.4. Summarizing and Formatting
 
 ~~~python
 from collections.abc import Iterable
@@ -1421,7 +1421,7 @@ def summarize_events(lines: Iterable[str]) -> Summary:
         try:
             event = parse_event_line(line)
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"Dòng {line_number} không hợp lệ") from exc
+            raise ValueError(f"Line {line_number} is invalid") from exc
 
         if event.kind == "ok":
             ok_total += event.count
@@ -1454,11 +1454,11 @@ assert summarize_events([]) == Summary(0, 0)
 assert format_summary(Summary(0, 0)).endswith("0.0%")
 ~~~
 
-`summarize_events` có thể nhận **generator hoặc luồng tệp**, không bắt buộc phải giữ toàn bộ đầu vào trong bộ nhớ. Theo mô hình phép cộng và thao tác số nguyên hằng số, thời gian là **\(O(n)\)** với n dòng và bộ nhớ cộng dồn là **\(O(1)\) ô** ngoài kích thước dòng đang xử lý. Với số nguyên có độ dài bit rất lớn, kích thước hai tổng vẫn tăng; phân tích cần tính thêm chi phí bit nếu muốn chính xác về byte.
+`summarize_events` can accept a **generator or file stream**, without requiring the entire input to reside in memory. Under a constant-cost integer addition and operation model, time is **\(O(n)\)** for n lines and accumulator memory is **\(O(1)\) slots** excluding the current line's size. For integers with very large bit widths, both totals still grow in bit size; byte-accurate analysis must account for bit costs.
 
-Nếu gặp dòng sai định dạng, hàm **ném lỗi**, không trả một bản tổng hợp một phần như thể đã xử lý hết. Đó là quyết định hợp đồng. Một ứng dụng khác có thể chọn bỏ dòng sai, nhưng phải công bố chính sách và đo số dòng bị bỏ; không nên thay đổi âm thầm bên trong parser.
+If it encounters a malformed line, the function **raises an error**, rather than returning a partial summary as if everything succeeded. That is a contract decision. Another application might skip malformed lines, but it would have to publish that policy and count skipped lines rather than silently altering the parser.
 
-### 16.5. Giữ thao tác đọc file ở ngoài logic thuần
+### 16.5. Keeping File Reading Outside Pure Logic
 
 ~~~python
 from pathlib import Path
@@ -1469,19 +1469,19 @@ def summarize_file(path: Path) -> Summary:
         return summarize_events(stream)
 ~~~
 
-Với cách chia này, `parse_event_line` kiểm thử bằng chuỗi, `summarize_events` kiểm thử bằng danh sách/generator và `format_summary` kiểm thử bằng một `Summary` biết trước. Chỉ `summarize_file` cần quyền truy cập file và phải xử lý lỗi I/O.
+With this split, `parse_event_line` is tested with strings, `summarize_events` with lists/generators, and `format_summary` with a known `Summary`. Only `summarize_file` needs file access and must handle I/O errors.
 
-**Ranh giới bảo mật vẫn phải được thiết kế riêng.** Nếu `path` đến từ đầu vào không tin cậy, hệ thống cần quy định file nào được phép đọc và xác minh quyền/truy cập. Một hàm che `Path.open` **không tự ngăn việc truy cập file ngoài phạm vi được phép**.
+**Security boundaries must still be designed separately.** If `path` comes from untrusted input, the system must specify which files may be read and verify permissions/access. A function wrapping `Path.open` **does not by itself prevent unauthorized file access**.
 
-### 16.6. Chứng minh qua bất biến và kiểm thử thuộc tính
+### 16.6. Proof via Invariant and Property Testing
 
-Ở đầu mỗi lần lặp trong `summarize_events`, bất biến hữu ích:
+At the start of each loop iteration in `summarize_events`, a useful invariant is:
 
-> `ok_total` bằng tổng `count` của các bản ghi `ok` đã parse thành công; `error_total` bằng tổng `count` của những bản ghi `error` đã parse thành công; cả hai tổng không âm.
+> `ok_total` equals the sum of `count` for all successfully parsed `ok` records; `error_total` equals the sum of `count` for all successfully parsed `error` records; both totals are non-negative.
 
-**Khởi tạo:** chưa có dòng, hai tổng bằng 0. **Duy trì:** mỗi dòng hợp lệ đóng góp vào chính xác một tổng. **Kết luận:** khi luồng hết mà không có lỗi, hai tổng đại diện cho toàn bộ bản ghi.
+**Initialization:** before any lines, both totals are 0. **Maintenance:** each valid line contributes to exactly one total. **Termination:** when the stream ends without error, both totals represent all records.
 
-Ta có thể kiểm tra thêm tính chất **ghép hai luồng bằng cộng hai kết quả**:
+We can also test the property of **combining two streams by adding their two results**:
 
 ~~~python
 def test_summary_contract() -> None:
@@ -1503,65 +1503,65 @@ def test_summary_contract() -> None:
 test_summary_contract()
 ~~~
 
-Đây là kiểm thử một trường hợp cụ thể và một thuộc tính có cơ sở từ phép cộng; nó không thay thế chứng minh cho mọi đầu vào. Nếu thay cách tổng hợp bằng query DB hay xử lý batch, hợp đồng đầu ra vẫn có thể được giữ. Nhưng nếu đổi định dạng đầu vào từ `ok,3` thành JSON, đó là **thay đổi hợp đồng**, trừ khi tạo lớp chuyển đổi tương thích.
+This tests one concrete case and a property grounded in addition; it does not replace a proof over all inputs. Changing the aggregation to a DB query or batch processing can still preserve the output contract. Changing the input format from `ok,3` to JSON, however, is a **contract change** unless a compatibility adapter is introduced.
 
-### 16.7. Điều gì được che giấu và điều gì phải công khai?
+### 16.7. What Is Hidden vs. What Must Be Public?
 
-| Có thể che trong implementation | Phải rõ ở API/hợp đồng |
+| Can be hidden in implementation | Must be clear in API/contract |
 | --- | --- |
-| Dùng `split`, regex hay parser khác | Định dạng hợp lệ và cách báo lỗi |
-| Dùng `for` hay phép gộp song song | Kết quả tổng phải chính xác |
-| Đọc file theo số byte/chunk thế nào | Encoding, chính sách dữ liệu không hợp lệ |
-| Lưu biến trung gian ra sao | Có biến đổi đầu vào không, có side effect không |
-| Cách kết xuất tỷ lệ phần trăm | Đơn vị, quy tắc làm tròn và trường hợp tổng 0 |
+| Using `split`, regex, or another parser | Valid format and error reporting |
+| Using `for` or parallel reduction | Totals must be exact |
+| File reading chunk/buffer size | Encoding, invalid-data policy |
+| How intermediate variables are stored | Input mutation, side effects |
+| How percentage is rendered | Units, rounding rule, zero-total case |
 
-**Bài học cốt lõi:** tách hàm không chỉ để rút ngắn chương trình. Nó tạo những ranh giới độc lập về **cú pháp đầu vào**, **tính toán nghiệp vụ** và **cách trình bày**, giúp mỗi phần có hợp đồng và kiểm thử riêng.
+**Core lesson:** decomposing into functions is not just about shortening a program. It creates independent boundaries for **input syntax**, **business computation**, and **presentation**, giving each part its own contract and tests.
 
-## 17. Ngộ nhận và dấu hiệu trừu tượng hóa chưa tốt
+## 17. Misconceptions and Signs of Poor Abstraction
 
-### 17.1. Những ngộ nhận phổ biến
+### 17.1. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng hơn |
+| Misconception | Better understanding |
 | --- | --- |
-| “Đưa code vào hàm là đã trừu tượng hóa tốt.” | Hàm phải có **ý nghĩa/hợp đồng rõ**, không chỉ đổi vị trí dòng mã. |
-| “Hàm càng ngắn càng tốt.” | Độ dài là tín hiệu để xem xét, **không phải thước đo duy nhất**; một hàm nhiều câu lệnh vẫn có thể làm đúng một trách nhiệm. |
-| “Hàm có tên rõ thì không cần tài liệu.” | Tên không thể diễn tả hết tiền điều kiện, lỗi, tác dụng phụ, đơn vị và giới hạn. |
-| “Signature quyết định toàn bộ hợp đồng.” | Hai hàm có cùng tham số/kiểu trả về có thể có hành vi rất khác nhau. |
-| “Hàm không trả giá trị thì không phải hàm.” | Nhiều ngôn ngữ dùng cùng cơ chế hàm cho thao tác thực hiện hành động và trả `None`/`void`. |
-| “Biến cục bộ chắc chắn không liên quan trạng thái chung.” | Một biến cục bộ có thể giữ tham chiếu tới danh sách/object được chia sẻ. |
-| “Type hint kiểm tra dữ liệu ở runtime.” | Trong Python, chú thích kiểu thông thường **không tự chặn** mọi giá trị sai kiểu. |
-| “Hàm có `@property` và tên `_private` thì bảo mật.” | Đây là cơ chế/quy ước thiết kế, không thay cho phân quyền và isolation. |
-| “Nếu không cho người gọi thấy DB thì thao tác đã nguyên tử.” | Nhiều bước bên trong một hàm vẫn có thể bị xen kẽ hoặc lỗi giữa chừng. |
-| “Mọi hàm tốt phải thuần.” | Hàm I/O và cập nhật trạng thái có thể cần thiết; điều quan trọng là side effect **rõ ràng và được quản lý**. |
-| “Có dependency injection nghĩa là không còn I/O.” | Phụ thuộc được truyền vào vẫn có thể gọi DB, đồng hồ hoặc mạng. |
-| “Tối ưu hóa nội bộ không bao giờ làm đổi API.” | Đổi kiểu, thứ tự, lỗi, đơn vị, độ tươi hoặc giới hạn có thể phá hợp đồng. |
-| “Không có exception nghĩa là hoạt động thành công.” | Hàm có thể nuốt lỗi và trả giá trị sai; cần hợp đồng xử lý lỗi rõ. |
-| “Unit test với fake DB đã chứng minh cả hệ thống đúng.” | Fake chưa kiểm tra SQL, giao dịch, phân quyền hay kết nối thật. |
-| “Hàm một dòng chắc chắn chạy \(O(1)\).” | Một dòng có thể gọi sort, đọc file lớn hoặc thực hiện nhiều truy vấn DB. |
-| “Che giấu chi tiết nghĩa là không được ghi log.” | Có thể che implementation khỏi người gọi nhưng vẫn **quan sát vận hành** có kiểm soát. |
-| “Đổi list thành generator không ảnh hưởng người gọi.” | Kiểu kết quả, thời điểm thực thi, số lần duyệt và thời điểm báo lỗi có thể đổi. |
-| “Một lỗi không tìm thấy cũng giống lỗi không đọc được DB.” | Hai trạng thái có ý nghĩa và hành động khắc phục khác nhau. |
+| "Putting code in a function is good abstraction." | A function must have a **clear meaning/contract**, not merely relocated lines. |
+| "Shorter functions are always better." | Length is a heuristic to inspect, **not the sole metric**; a multi-statement function can still have a single responsibility. |
+| "A well-named function needs no docs." | Names cannot express all preconditions, errors, side effects, units, and limits. |
+| "The signature defines the entire contract." | Two functions with identical parameters/return types can behave very differently. |
+| "A function returning no value isn't a function." | Many languages use the same function mechanism for action-performing procedures returning `None`/`void`. |
+| "Local variables never involve shared state." | A local variable can hold a reference to a shared list/object. |
+| "Type hints validate data at runtime." | In Python, standard type annotations **do not automatically reject** mistyped values. |
+| "Functions with `@property` and `_private` names are secure." | These are design mechanisms/conventions, not substitutes for authorization and isolation. |
+| "If the caller can't see the DB, the operation is atomic." | Multiple internal steps inside a function can still interleave or fail partway. |
+| "Every good function must be pure." | I/O and state-updating functions can be necessary; what matters is that side effects are **explicit and managed**. |
+| "Using dependency injection means no more I/O." | Injected dependencies can still call DBs, clocks, or networks. |
+| "Internal optimizations never change the API." | Changing types, order, errors, units, freshness, or limits can break the contract. |
+| "No exception means the operation succeeded." | A function may swallow errors and return bad values; an explicit error contract is needed. |
+| "Unit tests with a fake DB prove the whole system works." | Fakes do not verify real SQL, transactions, permissions, or connections. |
+| "A one-line function definitely runs in \(O(1)\)." | One line can invoke sorting, read a huge file, or execute many DB queries. |
+| "Information hiding means no logging." | Implementation can be hidden from callers while retaining controlled **operational observability**. |
+| "Changing a list to a generator doesn't affect callers." | Result type, execution timing, iteration count, and error timing can change. |
+| "A not-found error is the same as DB unreadable." | The two states have different meanings and different recovery actions. |
 
-### 17.2. Những “mùi” thiết kế cần xem xét
+### 17.2. Design "Smells" Worth Inspecting
 
-**God function:** một hàm vừa phân tích đầu vào, tính toán, ghi DB, gửi thông báo và tạo HTML. Nên xem liệu có thể chia theo các giai đoạn có hợp đồng riêng, nhưng không tách chỉ vì “quá 20 dòng”.
+**God function:** a single function parsing input, computing, writing DB, sending notifications, and rendering HTML. Consider splitting by stages with separate contracts, though do not split solely because it "exceeds 20 lines."
 
-**Flag điều khiển nhiều chế độ:** một hàm có nhiều boolean như `format(data, compact, json_mode, skip_invalid, send_mail)` có thể biểu diễn quá nhiều trách nhiệm. Khi các chế độ có ý nghĩa rõ và khác nhau, tách thành hàm `to_json`, `to_text` hoặc dùng cấu hình có tên có thể dễ hiểu hơn. Tuy nhiên, một flag nhỏ, trực quan và ổn định **không tự động là lỗi**.
+**Multi-mode control flags:** a function with many booleans like `format(data, compact, json_mode, skip_invalid, send_mail)` may bundle too many responsibilities. When modes have distinct meanings, splitting into `to_json`, `to_text`, or a named configuration can be clearer. However, a small, intuitive, stable flag is **not automatically an error**.
 
-**Phụ thuộc ẩn:** hàm đọc biến global, timezone mặc định, biến môi trường hoặc singleton mà người gọi không biết. Nên xét đưa dữ liệu hoặc phụ thuộc vào tham số, cấu hình được khai báo hoặc adapter.
+**Hidden dependencies:** a function reading global variables, default time zones, environment variables, or singletons unknown to callers. Consider turning data or dependencies into parameters, declared configuration, or adapters.
 
-**Primitive obsession:** cùng một cặp `str, int` dùng để biểu diễn quá nhiều khái niệm, chẳng hạn mã tiền tệ và số cents. Có thể dùng kiểu dữ liệu có tên và validation để giảm nhầm đơn vị.
+**Primitive obsession:** using the same `(str, int)` pair to represent multiple concepts like currency code and cents. Named data types with validation can prevent unit mix-ups.
 
-**Rò rỉ chi tiết triển khai:** người gọi phải truy cập `._cache`, sửa `._items`, biết khóa tạm hoặc thứ tự duyệt chưa được cam kết. Nên thêm thao tác công khai có ý nghĩa và bảo vệ bất biến.
+**Leaking implementation details:** callers having to read `._cache`, mutate `._items`, know temporary keys, or rely on unpromised traversal order. Add meaningful public operations and protect invariants.
 
-**Shotgun surgery:** đổi một quy tắc nghiệp vụ phải sửa hàng chục nơi. Đây có thể là dấu hiệu **quy tắc chưa được tập trung trong một hàm/mô-đun có tên** hoặc mọi nơi đang tự cài đặt lại.
+**Shotgun surgery:** changing one business rule forces edits in dozens of places. This often signals that **the rule is not centralized in a named function/module** or is being reimplemented everywhere.
 
-**Quá nhiều tầng bọc:** `run() → execute() → perform() → apply() → do_work()` mà mỗi hàm chỉ chuyển nguyên đối số và không bổ sung ý nghĩa, bảo đảm hay khả năng thay thế. Cách này có thể che mất luồng xử lý thay vì làm rõ nó.
+**Excessive wrapper layers:** `run() → execute() → perform() → apply() → do_work()` where each function simply forwards arguments without adding meaning, guarantees, or substitutability. This obscures flow instead of clarifying it.
 
-### 17.3. Một ví dụ “che giấu” sai vì còn phụ thuộc ngầm
+### 17.3. Example of Faulty "Hiding" Due to Implicit Dependency
 
 ~~~python
-# Thiết kế khó kiểm thử và dễ gọi sai.
+# Hard to test and easy to misuse.
 CURRENT_DISCOUNT_PERCENT = 10
 
 
@@ -1571,9 +1571,9 @@ def total_after_global_discount(subtotal_cents: int) -> int:
     )
 ~~~
 
-Nếu `CURRENT_DISCOUNT_PERCENT` thay đổi do cấu hình, lời gọi với cùng `subtotal_cents` có thể trả kết quả khác mà giao diện không cho người đọc thấy lý do. Trong môi trường nhiều luồng, trạng thái dùng chung còn làm khó kiểm soát hành vi.
+If `CURRENT_DISCOUNT_PERCENT` changes via configuration, calls with the same `subtotal_cents` can return different results without the interface showing why. In multithreaded environments, shared mutable state also makes behavior harder to control.
 
-Thiết kế rõ hơn:
+Clearer design:
 
 ~~~python
 def total_after_discount(
@@ -1589,44 +1589,44 @@ assert total_after_discount(1000, 10) == 900
 assert total_after_discount(1000, 20) == 800
 ~~~
 
-Giờ phụ thuộc vào mức giảm giá là **một đối số tường minh**. Nếu chính sách giảm giá bắt buộc đọc từ DB hoặc theo quyền người dùng, một lớp điều phối có thể lấy chính sách ấy rồi gọi phần tính toán. Không cần đưa câu SQL vào `total_after_discount` chỉ vì nó cần kết quả của một truy vấn.
+Now the discount rate dependency is **an explicit argument**. If the discount policy must be fetched from a DB or user permissions, an orchestration layer can fetch that policy and call the computation. There is no need to put SQL inside `total_after_discount` merely because it needs a query's output.
 
-### 17.4. Bộ câu hỏi để đánh giá một trừu tượng
+### 17.4. Questions to Evaluate an Abstraction
 
-Trước khi chấp nhận một hàm/mô-đun mới, hãy hỏi:
+Before accepting a new function/module, ask:
 
-1. **Tên** có diễn tả công việc có ý nghĩa, ở cùng mức trừu tượng với nơi gọi không?
-2. **Đầu vào** có chứa mọi phụ thuộc cần thiết, hay còn dữ liệu ẩn?
-3. **Đầu ra** có dễ hiểu, phân biệt kết quả hợp lệ với lỗi không?
-4. **Tác dụng phụ** có được nêu rõ và hợp lý với tên thao tác?
-5. Có thể **thay cách làm** bên trong mà phần lớn người gọi không phải sửa?
-6. Có thể **kiểm thử** bằng dữ liệu nhỏ, kể cả ca biên và ca lỗi?
-7. Các tiền điều kiện, hậu điều kiện và bất biến có thể được diễn đạt không?
-8. Có thông tin về **chi phí, độ tươi, giao dịch và tài nguyên** mà người gọi cần biết không?
-9. Ranh giới ấy có làm hệ thống **ít phụ thuộc hơn**, hay chỉ thêm nhiều lớp chuyển tiếp?
+1. Does the **name** express meaningful work at the same abstraction level as the caller?
+2. Do the **inputs** include all needed dependencies, or is there hidden data?
+3. Are the **outputs** clear, distinguishing valid results from errors?
+4. Are **side effects** explicitly stated and reasonable for the operation name?
+5. Can the internal **implementation change** without forcing most callers to update?
+6. Can it be **tested** with small inputs, including edge and error cases?
+7. Can preconditions, postconditions, and invariants be clearly stated?
+8. Is there information about **cost, freshness, transactions, and resources** callers need to know?
+9. Does this boundary make the system **less coupled**, or merely add pass-through layers?
 
-Không phải mọi câu hỏi cần một trang tài liệu riêng. Với hàm rất nhỏ và cục bộ, tên cùng chữ ký có thể đã đủ; với một **public API**, thao tác thanh toán hoặc hàm xử lý dữ liệu nhạy cảm, những cam kết phải rõ hơn nhiều.
+Not every question requires a separate page of documentation. For a tiny local helper, its name and signature may suffice; for a **public API**, payment operation, or sensitive-data handler, commitments must be far clearer.
 
-## 18. Bài tập thực hành, tự kiểm tra và tổng kết
+## 18. Practice Exercises, Self-Check, and Summary
 
-### Bài 1 — Viết hợp đồng trước khi viết code
+### Exercise 1 — Write the Contract Before Writing Code
 
-**Đề:** Thiết kế hàm `clamp(value, lower, upper)` trả về `value` nếu nó nằm trong khoảng \([lower,upper]\), trả `lower` khi nhỏ hơn lower, và `upper` khi lớn hơn upper.
+**Prompt:** Design a function `clamp(value, lower, upper)` that returns `value` if it lies in \([lower,upper]\), `lower` if less than lower, and `upper` if greater than upper.
 
-**Yêu cầu:** nêu tiền điều kiện, hậu điều kiện và ba trường hợp biên.
+**Task:** State preconditions, postconditions, and three edge cases.
 
-**Gợi ý đáp án:** xét ba đối số số nguyên, yêu cầu `lower <= upper`. Hậu điều kiện là:
+**Suggested answer:** assuming three integer arguments, require `lower <= upper`. The postcondition is:
 
 \[
 \texttt{lower}\le\texttt{result}\le\texttt{upper}
 \]
 
-và \(\texttt{result}\) bằng giá trị gần \(\texttt{value}\) nhất trong khoảng theo quy tắc kẹp. Một hiện thực:
+and \(\texttt{result}\) equals the value in the interval closest to \(\texttt{value}\) under the clamping rule. One implementation:
 
 ~~~python
 def clamp(value: int, lower: int, upper: int) -> int:
     if lower > upper:
-        raise ValueError("lower phải <= upper")
+        raise ValueError("lower must be <= upper")
     return min(max(value, lower), upper)
 
 
@@ -1636,13 +1636,13 @@ assert clamp(12, 0, 10) == 10
 assert clamp(5, 5, 5) == 5
 ~~~
 
-Nếu muốn hàm chặn mọi đối số sai kiểu ở runtime, cần thêm validation tương ứng; type hints không đủ.
+If the function must reject mistyped arguments at runtime, add corresponding validation; type hints are not enough.
 
-### Bài 2 — Tách code lặp lại thành một thao tác có tên
+### Exercise 2 — Extract Duplicated Code into a Named Operation
 
-**Đề:** Hai nơi trong chương trình đều đếm số phần tử lớn hơn một ngưỡng. Một nơi dùng vòng `for`, nơi khác dùng `while`. Hãy thiết kế một hàm dùng chung.
+**Prompt:** Two places in a program count elements greater than a threshold. One uses a `for` loop, the other a `while` loop. Design a shared function.
 
-**Gợi ý:**
+**Suggestion:**
 
 ~~~python
 def count_greater_than(values: list[int], threshold: int) -> int:
@@ -1653,11 +1653,11 @@ assert count_greater_than([2, 5, 1, 9], 4) == 2
 assert count_greater_than([], 4) == 0
 ~~~
 
-Hợp đồng: chỉ đếm số phần tử **lớn hơn nghiêm ngặt** ngưỡng, không sửa danh sách. Nếu bài toán đổi điều kiện thành `>=`, đó là thay đổi ngữ nghĩa cần cập nhật tài liệu và kiểm thử, không chỉ thay triển khai.
+Contract: counts only elements **strictly greater than** the threshold, without modifying the list. If the problem changes the condition to `>=`, that is a semantic change requiring updated documentation and tests, not just an implementation swap.
 
-### Bài 3 — Nhận diện tác dụng phụ
+### Exercise 3 — Identifying Side Effects
 
-**Đề:** Hai hàm sau có cùng hành vi quan sát không?
+**Prompt:** Do these two functions have the same observable behavior?
 
 ~~~python
 def sort_in_place(values: list[int]) -> None:
@@ -1668,117 +1668,117 @@ def sorted_result(values: list[int]) -> list[int]:
     return sorted(values)
 ~~~
 
-**Đáp án:** không. Hàm thứ nhất **sửa chính danh sách người gọi truyền vào**, hàm thứ hai **trả danh sách mới**. Kể cả khi hai danh sách cuối có cùng thứ tự giá trị, **hợp đồng về tác dụng phụ và kết quả trả về** khác nhau.
+**Answer:** No. The first **mutates the caller's passed-in list**, while the second **returns a new list**. Even though the final lists contain elements in the same order, their **contracts for side effects and return values** differ.
 
-### Bài 4 — Chỉ ra phụ thuộc ẩn
+### Exercise 4 — Pointing Out Hidden Dependencies
 
-**Đề:** Hàm `is_past_due_hidden(due_date)` đọc `date.today()`. Vì sao kết quả có thể khó kiểm thử? Hãy thiết kế lại.
+**Prompt:** `is_past_due_hidden(due_date)` reads `date.today()`. Why can the result be hard to test? Redesign it.
 
-**Gợi ý:** phụ thuộc đồng hồ là dữ liệu thay đổi theo thời gian và chưa được biểu diễn ở tham số. Dùng `is_past_due(due_date, today)` để test bằng một ngày cố định; phần điều phối bên ngoài lấy `date.today()` khi chạy thật. Đây là cách tách **quy tắc nghiệp vụ** khỏi **nguồn dữ liệu môi trường**.
+**Suggestion:** Depending on the clock introduces time-varying data not represented in parameters. Use `is_past_due(due_date, today)` to test with a fixed date; the outer coordinator fetches `date.today()` in production. This separates **business rules** from **environmental data sources**.
 
-### Bài 5 — Phân biệt không tìm thấy và lỗi
+### Exercise 5 — Distinguishing Not Found from Errors
 
-**Đề:** API `lookup_user(user_id)` đôi khi trả `None` vì ID không có trong DB, đôi khi vì kết nối DB thất bại. Thiết kế này có vấn đề gì?
+**Prompt:** `lookup_user(user_id)` sometimes returns `None` because the ID is not in the DB, and sometimes because the DB connection failed. What is wrong with this design?
 
-**Gợi ý:** người gọi không thể phân biệt **không tồn tại** với **không thể xác minh**. Nên trả `None` chỉ khi truy vấn thành công và không thấy, còn lỗi hạ tầng có thể được biểu diễn bằng ngoại lệ/kiểu kết quả riêng. Trong hệ thống phân quyền hoặc thanh toán, nhầm hai trạng thái có thể tạo hành vi sai.
+**Suggestion:** Callers cannot distinguish **non-existence** from **inability to verify**. Return `None` only when the query succeeded and found nothing, while infrastructure failures can be represented by a separate exception or result type. In authorization or payment systems, conflating the two can cause faulty behavior.
 
-### Bài 6 — Lỗi đối số mặc định mutable
+### Exercise 6 — Mutable Default Argument Bug
 
-**Đề:** Vì sao `bad_collect(1)` rồi `bad_collect(2)` có thể khiến cả hai biến kết quả trỏ tới cùng danh sách `[1,2]`?
+**Prompt:** Why can calling `bad_collect(1)` then `bad_collect(2)` leave both result variables pointing to the same list `[1,2]`?
 
-**Đáp án:** danh sách dùng làm default được tạo **một lần lúc định nghĩa hàm**, không tạo lại mỗi lần gọi. Khi muốn một danh sách mới, dùng `None` làm giá trị mặc định và tạo `[]` trong thân khi đối số không được cung cấp.
+**Answer:** The default list is created **once at function definition time**, not on each call. When a fresh list is desired, use `None` as the default and create `[]` in the body when no argument is supplied.
 
-### Bài 7 — Xây bất biến cho một giao diện có trạng thái
+### Exercise 7 — Building an Invariant for a Stateful Interface
 
-**Đề:** Với lớp `Stock` ở mục 7, hãy phát biểu bất biến và chứng minh `add` cùng `take` duy trì nó trong **mô hình đơn luồng**.
+**Prompt:** For `Stock` in Section 7, state the invariant and prove `add` and `take` preserve it in a **single-threaded model**.
 
-**Gợi ý:** \(quantity\in\mathbb Z\) và \(quantity\ge0\). Constructor từ chối giá trị âm; `add` chỉ cộng số không âm; `take` chỉ trừ số không âm nếu đủ hàng, còn không trả `False` và giữ trạng thái. **Điều chưa được chứng minh** là tính nguyên tử khi nhiều luồng/tiến trình chạy đồng thời; cần cơ chế đồng bộ/giao dịch riêng.
+**Suggestion:** \(quantity\in\mathbb Z\) and \(quantity\ge0\). The constructor rejects negative values; `add` only adds non-negative numbers; `take` only subtracts non-negative numbers if enough stock remains, otherwise returning `False` and preserving state. **What is not proven** is atomicity when multiple threads/processes run concurrently; separate synchronization/transaction mechanisms are needed.
 
-### Bài 8 — Thay đổi nào là refactor, thay đổi nào phá hợp đồng?
+### Exercise 8 — Refactor vs. Contract Break
 
-**Đề:** Một hàm lọc trả danh sách mới các phần tử hợp lệ theo **thứ tự xuất hiện ban đầu**. Xét bốn thay đổi:
+**Prompt:** A filter function returns a new list of valid elements in their **original order of appearance**. Consider four changes:
 
-1. Dùng list comprehension thay cho vòng lặp.
-2. Đảo ngược thứ tự kết quả.
-3. Đổi thành generator, chỉ tính khi duyệt.
-4. Dùng một thuật toán khác vẫn trả cùng danh sách và lỗi trên miền đầu vào.
+1. Use a list comprehension instead of a loop.
+2. Reverse the result order.
+3. Change to a generator, computing lazily during iteration.
+4. Use a different algorithm returning the same list and errors on the input domain.
 
-**Gợi ý:** (1) và (4) thường là **thay đổi triển khai** khi mọi cam kết khác giữ nguyên. (2) làm hỏng cam kết thứ tự. (3) đổi kiểu trả về, thời điểm tính toán và có thể đổi thời điểm ném lỗi; không coi là refactor hoàn toàn trong suốt nếu người gọi đang dựa vào list.
+**Suggestion:** (1) and (4) are generally **implementation changes** when all other guarantees hold. (2) breaks the ordering commitment. (3) changes return type, computation timing, and potentially error timing; it cannot be treated as a fully transparent refactor if callers expect a list.
 
-### Bài 9 — Thiết kế ranh giới mô-đun
+### Exercise 9 — Designing Module Boundaries
 
-**Đề:** Một chương trình xử lý dữ liệu khách hàng có các bước đọc CSV, chuẩn hóa số điện thoại, nhóm theo tỉnh, tính số lượng và xuất JSON. Hãy đề xuất các hàm và nơi đặt I/O.
+**Prompt:** A customer-data program reads CSV, normalizes phone numbers, groups by province, computes counts, and exports JSON. Propose functions and where to place I/O.
 
-**Gợi ý:** có thể dùng `load_rows(path)`, `normalize_phone(text)`, `group_by_province(rows)`, `count_groups(groups)`, `render_json(summary)`. Phần xử lý file và xuất dữ liệu nên nằm ở lớp điều phối; các hàm chuẩn hóa/tổng hợp có thể kiểm thử bằng dữ liệu bộ nhớ. Hợp đồng phải nêu **quy tắc chuẩn hóa**, giá trị thiếu và cách xử lý bản ghi lỗi, không chỉ phân chia tên hàm.
+**Suggestion:** You might use `load_rows(path)`, `normalize_phone(text)`, `group_by_province(rows)`, `count_groups(groups)`, and `render_json(summary)`. File reading and output belong in the orchestration layer; normalization and aggregation functions can be tested with in-memory data. Contracts must specify **normalization rules**, missing values, and malformed-record handling, not just split function names.
 
-### Bài 10 — Test một phần mềm phụ thuộc cơ sở dữ liệu
+### Exercise 10 — Testing Database-Dependent Code
 
-**Đề:** `count_positive_from(fetch)` trả số phần tử dương từ dữ liệu được fetch. Hãy viết hai loại test.
+**Prompt:** `count_positive_from(fetch)` returns the count of positive elements from fetched data. Write two types of tests.
 
-**Gợi ý:**
+**Suggestion:**
 
-- **Unit test:** truyền `lambda: [-2,0,5]`, kỳ vọng 1, không cần DB thật.
-- **Integration test:** chạy adapter đọc dữ liệu từ DB thử nghiệm trong điều kiện quyền truy cập, schema và transaction đã được thiết lập; kiểm tra chính sách không có dữ liệu và lỗi kết nối.
+- **Unit test:** pass `lambda: [-2,0,5]`, expect 1, no real DB required.
+- **Integration test:** run the adapter reading from a test DB under configured permissions, schema, and transactions; verify empty-data policies and connection failures.
 
-Test với lambda **không chứng minh** SQL thật hay cấu hình DB đã đúng. Integration test cũng không tự chứng minh mọi dữ liệu có thể xuất hiện.
+A test using a lambda **does not prove** real SQL or DB configuration is correct. Integration tests also do not automatically cover every possible data input.
 
-### Bài 11 — Tìm bug do đổi ranh giới dữ liệu
+### Exercise 11 — Finding a Bug from Changing Data Boundaries
 
-**Đề:** Một API báo cáo trả `Summary(ok, error)`. Bản mới đổi sang `dict` vì “dễ serialize JSON”. Có chắc mọi người gọi tiếp tục hoạt động không?
+**Prompt:** A reporting API returned `Summary(ok, error)`. The new version switches to a `dict` because it is "easy to JSON-serialize." Are all callers guaranteed to keep working?
 
-**Đáp án:** không. Code gọi có thể dùng `summary.ok`, kiểu annotation hoặc so sánh kiểu `Summary`. Đổi sang `dict` là thay đổi **cấu trúc đầu ra công khai**. Có thể giữ kiểu `Summary` ở tầng nghiệp vụ rồi chuyển sang JSON/dict ở **ranh giới HTTP**, hoặc công bố một API mới với lộ trình tương thích.
+**Answer:** No. Calling code might access `summary.ok`, rely on type annotations, or perform `isinstance(..., Summary)` checks. Switching to `dict` changes the **public output structure**. Keep `Summary` in the business layer and convert to JSON/dict at the **HTTP boundary**, or publish a new API with a compatibility migration path.
 
-### Bài 12 — Phân tích chi phí sau một lời gọi ngắn
+### Exercise 12 — Cost Analysis Behind a Short Call
 
-**Đề:** `def get_all_users(): return database.query("SELECT ...")` có một dòng. Nó có chắc là \(O(1)\) và dùng \(O(1)\) RAM?
+**Prompt:** `def get_all_users(): return database.query("SELECT ...")` is one line. Is it guaranteed to run in \(O(1)\) time and \(O(1)\) RAM?
 
-**Đáp án:** không. Chi phí phụ thuộc câu truy vấn, số bản ghi, chỉ mục, giao thức truyền, cách driver đọc kết quả và có tạo danh sách toàn bộ trong RAM hay không. Hàm một dòng chỉ là **giao diện gọi**, không phải cận tính toán. Người gọi cần biết những **giới hạn tài nguyên và lỗi quan trọng** ngay cả khi không biết câu SQL.
+**Answer:** No. Cost depends on the query, record count, indexes, transport protocol, how the driver reads results, and whether an entire list is materialized in RAM. A one-line function is only a **call interface**, not a computational bound. Callers need to know important **resource limits and failure modes** even without seeing the SQL.
 
-### 18.1. Tự đánh giá nhanh
+### 18.1. Quick Self-Assessment
 
-**1. Điểm khác biệt giữa abstraction và implementation?**  
-Abstraction phát biểu **thao tác có ý nghĩa và hợp đồng của nó**; implementation là **những bước cụ thể thực hiện thao tác**.
+**1. What is the difference between abstraction and implementation?**  
+Abstraction states **a meaningful operation and its contract**; implementation is the **concrete steps executing that operation**.
 
-**2. Che giấu chi tiết có phải ngăn người khác xem source code?**  
-Không. Đó là cách **giảm phụ thuộc vào nội bộ**, không phải cơ chế bảo vệ bí mật hay quyền truy cập.
+**2. Does information hiding prevent others from viewing source code?**  
+No. It is a way to **reduce dependencies on internals**, not a mechanism for secrecy or access control.
 
-**3. Một chữ ký hàm có đủ để chứng minh đúng không?**  
-Không. Cần quy định ngữ nghĩa, tiền điều kiện, hậu điều kiện, lỗi và tác dụng phụ; cần lập luận hoặc kiểm thử phù hợp để xác minh.
+**3. Is a function signature enough to prove correctness?**  
+No. Semantics, preconditions, postconditions, errors, and side effects must be specified; appropriate reasoning or testing is needed to verify them.
 
-**4. Hàm thuần có lợi gì?**  
-Kết quả chỉ phụ thuộc đầu vào và không có side effect, nên dễ suy luận cục bộ, kiểm thử, tái sử dụng và ghi nhớ kết quả khi điều kiện phù hợp.
+**4. What are the benefits of pure functions?**  
+Results depend only on inputs and produce no side effects, making them easy to reason about locally, test, reuse, and memoize under suitable conditions.
 
-**5. Vì sao đổi cách làm bên trong vẫn có thể làm hỏng API?**  
-Nếu đổi kết quả, kiểu, thứ tự, lỗi, side effect, độ tươi hoặc giới hạn quan trọng, người gọi có thể quan sát khác biệt và phá giả định của họ.
+**5. Why can changing internal implementation still break an API?**  
+If results, types, order, errors, side effects, freshness, or key limits change, callers can observe differences that violate their assumptions.
 
-**6. Vì sao function boundary không tạo transaction?**  
-Vì nhiều thao tác bên trong vẫn có thể bị xen kẽ hoặc lỗi; phải có cơ chế giao dịch và đồng bộ đúng ở hạ tầng.
+**6. Why does a function boundary not create a transaction?**  
+Because multiple internal steps can still interleave or fail; proper transaction and synchronization mechanisms must exist in infrastructure.
 
-**7. Khi nào nên truyền dependency vào hàm?**  
-Khi phụ thuộc như đồng hồ, file hoặc DB cần được làm rõ, thay thế trong test hoặc cấu hình theo môi trường, mà không gây phức tạp không cần thiết.
+**7. When should dependencies be passed into a function?**  
+When dependencies like clocks, files, or DBs need to be made explicit, swapped in tests, or configured per environment without adding needless complexity.
 
-**8. Một hàm không sửa biến toàn cục có chắc thuần không?**  
-Chưa chắc: nó có thể đọc thời gian, sinh random, sửa đối tượng được truyền vào hoặc thực hiện I/O.
+**8. Is a function that does not modify globals guaranteed to be pure?**  
+Not necessarily: it might read time, generate random values, mutate passed-in objects, or perform I/O.
 
-### 18.2. Checklist thiết kế một hàm
+### 18.2. Function Design Checklist
 
-Trước khi xem một hàm là giao diện ổn định, hãy trả lời:
+Before treating a function as a stable interface, answer:
 
-1. **Hàm làm gì?** Tên có truyền tải một hành động hoặc phép tính rõ nghĩa?
-2. **Ai gọi?** Những điều gì người gọi được phép giả định?
-3. **Đầu vào hợp lệ?** Miền giá trị, đơn vị, trường hợp rỗng, kiểu và giới hạn?
-4. **Đầu ra?** Giá trị, loại kết quả, thứ tự, làm tròn, trạng thái không có kết quả?
-5. **Lỗi?** Khi vi phạm tiền điều kiện hoặc hạ tầng thất bại thì sao?
-6. **Tác dụng phụ?** Có sửa dữ liệu, ghi DB, gửi mạng, đọc đồng hồ hoặc trạng thái ẩn?
-7. **Bất biến?** Những điều nào phải được giữ qua các thao tác?
-8. **Chi phí?** Thời gian, RAM, số truy vấn hoặc deadline có quan trọng đối với người gọi?
-9. **Khả năng thay thế?** Có thể đổi thuật toán hoặc storage mà phần lớn nơi gọi không cần sửa?
-10. **Bằng chứng đúng?** Có test biên, test lỗi, kiểm thử tích hợp và lập luận thích hợp?
+1. **What does it do?** Does the name convey a clear action or calculation?
+2. **Who calls it?** What are callers permitted to assume?
+3. **Valid inputs?** Value domains, units, empty cases, types, and bounds?
+4. **Outputs?** Values, result types, ordering, rounding, not-found states?
+5. **Errors?** What happens on precondition violations or infrastructure failures?
+6. **Side effects?** Does it mutate data, write DB, send network calls, read the clock, or depend on hidden state?
+7. **Invariants?** What conditions must hold across operations?
+8. **Costs?** Are time, RAM, query count, or deadlines critical to callers?
+9. **Replaceability?** Can the algorithm or storage change without editing most call sites?
+10. **Evidence of correctness?** Are there edge tests, error tests, integration tests, and sound reasoning?
 
-### 18.3. Kết luận
+### 18.3. Conclusion
 
-**Trừu tượng hóa bằng hàm** là cách chuyển một chuỗi bước xử lý thành **một thao tác được đặt tên, có đầu vào, đầu ra và hợp đồng rõ ràng**. Người gọi được phép quan tâm “hàm hứa làm gì” mà không cần phụ thuộc vào vòng lặp, biến tạm, cách lưu dữ liệu hoặc tối ưu bên trong. **Che giấu chi tiết xử lý** có giá trị vì nó giới hạn những giả định mà các phần chương trình tạo ra về nhau, từ đó giảm chi phí sửa đổi và tăng khả năng kiểm thử.
+**Function abstraction** turns a sequence of processing steps into **a named operation with clear inputs, outputs, and contracts**. Callers can focus on "what the function promises to do" without depending on loops, temporary variables, data storage, or internal optimizations. **Information hiding** is valuable because it limits the assumptions different parts of a program make about one another, reducing change cost and improving testability.
 
-Một hàm tốt không chỉ ngắn, và một mô-đun tốt không chỉ chứa nhiều hàm. Chất lượng nằm ở **ranh giới trách nhiệm**, **các tiền điều kiện và hậu điều kiện có thể hiểu/kiểm tra**, **việc kiểm soát trạng thái và tác dụng phụ**, cùng **sự phân biệt rõ giữa hợp đồng công khai và chi tiết có thể thay đổi**. Những lỗi, giới hạn tài nguyên, quy tắc về tính đúng và quyền truy cập ảnh hưởng người gọi **không được che giấu** chỉ để giao diện trông đơn giản.
+A good function is not merely short, and a good module is not merely full of functions. Quality lies in **responsibility boundaries**, **understandable and verifiable preconditions and postconditions**, **controlled state and side effects**, and **a clear separation between public contracts and changeable details**. Errors, resource limits, correctness rules, and access controls that affect callers **must not be hidden** just to make an interface look simple.
 
-Tư duy này kết nối **hàm và mô-đun** với các nền tảng lớn hơn của khoa học máy tính: logic diễn đạt hợp đồng, thuật toán tạo ra kết quả, cấu trúc dữ liệu lưu trạng thái, phân tích chi phí đánh giá khả năng sử dụng, và kỹ nghệ hệ thống bảo đảm các lời gọi làm việc an toàn với **hệ điều hành, mạng và cơ sở dữ liệu**. Khi thiết kế đúng ranh giới, ta có thể **thay đổi cách thực hiện** mà vẫn giữ lời hứa dành cho người sử dụng chương trình.
+This mindset connects **functions and modules** to broader foundations of computer science: logic expresses contracts, algorithms produce results, data structures hold state, cost analysis evaluates feasibility, and systems engineering ensures calls interact safely with **operating systems, networks, and databases**. With well-designed boundaries, we can **change how things are implemented** while keeping our promises to the program's users.

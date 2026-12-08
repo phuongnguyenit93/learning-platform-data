@@ -1,61 +1,61 @@
-# Kiểm tra khả năng tái lập của các plugin tham gia build trong Maven
+# Checking Reproducibility of Plugins Participating in a Maven Build
 
-## 1. Cùng source, cùng lệnh nhưng artifact khác byte: vấn đề nằm ở đâu?
+## 1. Same Source, Same Command, Yet Different Artifact Bytes: Where Does the Problem Lie?
 
-Một project Java có thể chạy `mvn clean package` hai lần, cả hai lần báo `BUILD SUCCESS`, tests xanh và cùng tạo file `target/demo-1.0.0.jar`. Tuy nhiên SHA-256 của hai JAR có thể khác nhau: ZIP entry có timestamp mới, manifest chứa thời gian build, resources chứa username hoặc một plugin sinh source với thứ tự không ổn định.
+A Java project can run `mvn clean package` twice, with both runs reporting `BUILD SUCCESS`, green tests, and producing `target/demo-1.0.0.jar`. Yet the SHA-256 hashes of the two JARs can differ: ZIP entries have fresh timestamps, the manifest embeds build time, resources contain the username, or a plugin generates sources in an unstable order.
 
-**Reproducible build** là việc có thể tạo **cùng byte output** từ cùng nguồn, hướng dẫn build và môi trường đầu vào đã xác định. Đây là một yêu cầu về **artifact identity**, không phải chỉ về behavior của chương trình.
+A **reproducible build** is the ability to produce **identical output bytes** from the same source, build instructions, and defined input environment. This is a requirement on **artifact identity**, not merely program behavior.
 
-Một vài mức độ cần phân biệt:
+Several levels must be distinguished:
 
-| Phép kiểm | Kết luận có thể rút ra | Chưa thể kết luận |
+| Check | Conclusion You Can Draw | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| `mvn test` xanh | Assertions đều đạt | JAR bytes không nhất thiết giống |
-| `mvn package` xanh | Packaging thành công | Output có thể còn timestamp động |
-| `artifact:check-buildplan` xanh | Không thấy known plugin issues trong plan đã xét | Không chứng minh mọi plugin và input đều deterministic |
-| Hai lần clean build, SHA-256 trùng | Những artifacts được so trùng bytes trên cùng môi trường | Có thể còn leak username/path/JDK khác |
-| Hai môi trường độc lập, cùng output | Bằng chứng mạnh hơn về reproducibility | Cần đánh giá phạm vi artifacts và reference |
+| `mvn test` green | Assertions all passed | JAR bytes are not necessarily identical |
+| `mvn package` green | Packaging succeeded | Output may still contain dynamic timestamps |
+| `artifact:check-buildplan` green | No known plugin issues found in the evaluated plan | Does not prove every plugin and input is deterministic |
+| Two clean builds, matching SHA-256 | Compared artifacts match byte-for-byte in the same environment | Leaks of username/path/other JDKs may remain |
+| Two independent environments, identical output | Stronger evidence of reproducibility | Must still assess artifact scope and reference |
 
-**Trọng tâm bài:** không chỉ thiết lập property `project.build.outputTimestamp`, mà cần kiểm tra **tất cả plugin goals thực sự tham gia build**, kiểm thử artifact output và điều tra khi bytes khác.
+**Focus of this lesson:** do not merely set the `project.build.outputTimestamp` property; you must audit **all plugin goals actually participating in the build**, test artifact outputs, and investigate when bytes differ.
 
-## 2. Những thành phần Maven nào có thể tạo bytes không ổn định?
+## 2. Which Maven Components Can Produce Unstable Bytes?
 
-| Thành phần/plugin | Output liên quan | Rủi ro |
+| Component/Plugin | Related Output | Risk |
 | --- | --- | --- |
-| Maven Compiler Plugin | Bytecode `.class` | JDK/compiler/annotation processor khác nhau |
-| Maven Resources Plugin | Copied/filtered resources | Time, env, hostname, absolute path hoặc encoding |
-| Maven JAR Plugin | Binary JAR và manifest | ZIP entry timestamps, metadata, archive ordering |
-| Maven Source Plugin | `-sources.jar` | Source line endings, timestamp ZIP, file order |
+| Maven Compiler Plugin | `.class` bytecode | Different JDK/compiler/annotation processors |
+| Maven Resources Plugin | Copied/filtered resources | Time, env, hostname, absolute path, or encoding |
+| Maven JAR Plugin | Binary JAR and manifest | ZIP entry timestamps, metadata, archive ordering |
+| Maven Source Plugin | `-sources.jar` | Source line endings, ZIP timestamps, file ordering |
 | Maven WAR Plugin | WAR | Archive metadata, web resources |
-| Maven Shade Plugin | Uber/fat JAR | Merge services, transformers, dependency order |
+| Maven Shade Plugin | Uber/fat JAR | Merging services, transformers, dependency order |
 | Maven Assembly Plugin | Distribution ZIP/TAR | Timestamps, file modes, ordering |
-| Maven Javadoc Plugin | API docs/Javadoc JAR | Doclet/JDK, comments, timestamp, generated HTML |
-| Source generator / annotation processor | Generated `.java`/resources | `Instant.now()`, random IDs, filesystem path |
-| Buildnumber / git metadata plugin | Properties, manifest | CI job ID hoặc giá trị Git không ổn định |
+| Maven Javadoc Plugin | API docs/Javadoc JAR | Doclet/JDK, comments, timestamps, generated HTML |
+| Source generator / annotation processor | Generated `.java`/resources | `Instant.now()`, random IDs, filesystem paths |
+| Buildnumber / git metadata plugin | Properties, manifest | CI job ID or unstable Git values |
 | Signing, obfuscation, container plugins | Signed artifact/image | Signature metadata, randomness, base image state |
 
-**Không được mặc định plugin mới luôn tạo output tái lập.** Plugin có thể hỗ trợ reproducible archives nhưng vẫn sinh một resource chứa `System.currentTimeMillis()` qua code generation hoặc filtering.
+**Do not assume a newer plugin always produces reproducible output.** A plugin may support reproducible archives yet still generate a resource containing `System.currentTimeMillis()` through code generation or filtering.
 
-Các artifact release có thể gồm binary JAR, sources JAR, Javadoc JAR, assembly ZIP, shaded JAR và signatures. Cần nói rõ **bộ nào đang được so sánh**.
+Release artifacts may include binary JARs, sources JARs, Javadoc JARs, assembly ZIPs, shaded JARs, and signatures. State clearly **which set is being compared**.
 
-## 3. Plugin execution plan: nguồn nào được đưa vào danh sách kiểm tra?
+## 3. Plugin Execution Plan: Which Sources Enter the Checklist?
 
-Một số plugins được bind bởi **default Maven lifecycle** theo packaging. Với `packaging=jar`, Maven gọi các goals như Resources, Compiler, Surefire và JAR ngay cả khi POM không khai báo mọi plugin bằng tay. Ngoài ra còn có:
-- `<build><plugins><executions>` gắn goals vào phase;
-- parent POM và `pluginManagement` quản lý versions/config;
-- các profiles đang bật như `release`, `ci`, `distribution`;
-- goals gọi trực tiếp bằng CLI;
-- plugins được dùng như build extensions hoặc gọi công cụ ngoài Maven.
+Some plugins are bound by the **default Maven lifecycle** based on packaging. With `packaging=jar`, Maven invokes goals from Resources, Compiler, Surefire, and JAR even if the POM does not declare every plugin manually. In addition, there are:
+- `<build><plugins><executions>` binding goals to phases;
+- parent POMs and `pluginManagement` managing versions/configs;
+- active profiles such as `release`, `ci`, `distribution`;
+- goals invoked directly via CLI;
+- plugins used as build extensions or invoking external tools outside Maven.
 
-### 3.1. Effective POM có ích nhưng không thay execution plan
+### 3.1. Effective POM Helps, Yet Does Not Replace the Execution Plan
 
 ```bash
 mvn -B -ntp help:effective-pom -Doutput=effective-pom.xml
 ```
 
-File này mô tả effective project model sau inheritance/profiles, hỗ trợ tìm versions, dependencies và plugin configuration. Nhưng **không phải tất cả plugin có tên trong model đều thật sự chạy**.
+This file describes the effective project model after inheritance/profiles, helping locate versions, dependencies, and plugin configurations. However, **not every plugin named in the model actually runs**.
 
-Một cấu hình:
+A configuration:
 
 ```xml
 <pluginManagement>
@@ -69,11 +69,11 @@ Một cấu hình:
 </pluginManagement>
 ```
 
-là **fragment** chốt plugin version, không phải execution mới. Tuy nhiên version đó có thể được dùng bởi JAR Plugin khi lifecycle `jar` packaging đã bind `jar:jar`.
+is a **fragment** pinning a plugin version, not a new execution. Still, that version can be picked up by JAR Plugin because the `jar` packaging lifecycle already binds `jar:jar`.
 
-### 3.2. Đọc build log cùng profile thực tế
+### 3.2. Read the Build Log with Actual Profiles
 
-Ví dụ log minh họa:
+Illustrative log example:
 
 ```text
 --- maven-resources-plugin:3.3.1:resources (...) @ repro-check-demo ---
@@ -83,11 +83,11 @@ Ví dụ log minh họa:
 --- maven-source-plugin:3.3.1:jar-no-fork (...) @ repro-check-demo ---
 ```
 
-Tùy Maven version, log thật có định dạng và execution ids khác. Điều phải ghi lại là **plugin GAV, goal, phase, profile và artifact output**. Nếu release có `javadoc:jar`, `shade:shade` hoặc `assembly:single`, cần kiểm **cả các goals đó**, không chỉ nhóm plugin build local.
+Depending on Maven version, real logs differ in formatting and execution IDs. What must be recorded are **plugin GAV, goal, phase, profile, and artifact output**. If a release runs `javadoc:jar`, `shade:shade`, or `assembly:single`, inspect **those goals too**, not only the local build plugin set.
 
-## 4. Property outputTimestamp và cơ chế archive tái lập
+## 4. The `outputTimestamp` Property and Reproducible Archive Mechanism
 
-Apache Maven hướng dẫn đặt một giá trị ổn định:
+Apache Maven recommends setting a stable value:
 
 ```xml
 <properties>
@@ -95,23 +95,23 @@ Apache Maven hướng dẫn đặt một giá trị ổn định:
 </properties>
 ```
 
-Đây chỉ là **POM fragment**, timestamp là giá trị minh họa cố định. Các archive-aware plugins có hỗ trợ có thể dùng nó để chuẩn hóa timestamps trong JAR/ZIP entries.
+This is only a **POM fragment**; the timestamp is an illustrative fixed value. Supporting archive-aware plugins can use it to normalize timestamps in JAR/ZIP entries.
 
-Maven JAR Plugin từ 3.2.0 có tham số `outputTimestamp`, mặc định đọc `${project.build.outputTimestamp}`. Maven Source Plugin cũng hỗ trợ tham số `outputTimestamp`. Các giá trị được hỗ trợ có dạng ISO 8601 có offset hoặc epoch seconds (tương tự `SOURCE_DATE_EPOCH`) theo tài liệu từng goal.
+Maven JAR Plugin since 3.2.0 has the `outputTimestamp` parameter, defaulting to `${project.build.outputTimestamp}`. Maven Source Plugin also supports the `outputTimestamp` parameter. Supported values take ISO 8601 with offset or epoch seconds (similar to `SOURCE_DATE_EPOCH`) per each goal's documentation.
 
-Không dùng một giá trị thay đổi theo mỗi build như:
+Do not use a value that changes on every build, such as:
 
 ```xml
 <project.build.outputTimestamp>${maven.build.timestamp}</project.build.outputTimestamp>
 ```
 
-vì mỗi lượt chạy sẽ có timestamp khác nhau, làm mất mục tiêu ổn định của archive metadata.
+because every run will receive a different timestamp, defeating the purpose of stabilizing archive metadata.
 
-### Cảnh báo về phiên bản Maven
+### Warning About Maven Versions
 
-Tài liệu Apache Maven hiện cho biết **Maven 3.10.0** và **Maven 4.0.0-beta-5** trở lên bật Reproducible Builds mode theo mặc định. Trong các dự án cần tái lập trên nhiều môi trường/version Maven, việc chỉ rõ một giá trị tĩnh ở POM vẫn rất hữu ích.
+Current Apache Maven documentation notes that **Maven 3.10.0** and **Maven 4.0.0-beta-5** and newer enable Reproducible Builds mode by default. In projects needing reproducibility across multiple environments/Maven versions, specifying a static value in the POM remains very useful.
 
-**Nhưng outputTimestamp không sửa nội dung động đã được plugin ghi vào resource.** Ví dụ:
+**However, `outputTimestamp` does not fix dynamic content already written into resources by a plugin.** For example:
 
 ```properties
 build.timestamp=2026-11-10T10:00:00Z
@@ -119,88 +119,88 @@ build.user=alice
 checkout.path=/home/alice/project
 ```
 
-Các bytes trên sẽ khác giữa các máy/giờ dù ZIP timestamps giống nhau. Nên tránh đưa thông tin như current time, hostname, username, working directory vào release artifact, hoặc chuẩn hóa bằng một giá trị ổn định theo source commit/release.
+The bytes above will differ across machines/times even if ZIP timestamps match. Avoid putting information like current time, hostname, username, or working directory into release artifacts, or normalize using a stable value tied to the source commit/release.
 
-## 5. Kiểm tra plugin bằng artifact:check-buildplan
+## 5. Checking Plugins with `artifact:check-buildplan`
 
-**Apache Maven Artifact Plugin 3.7.0** có goal:
+**Apache Maven Artifact Plugin 3.7.0** provides the goal:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-artifact-plugin:3.7.0:check-buildplan
 ```
 
-Goal này tính **execution plan** cho những tasks đã chọn và tìm plugin goals có **known Reproducible Builds issues**. Nó không tự tạo hai JAR để so.
+This goal computes the **execution plan** for the selected tasks and flags plugin goals with **known Reproducible Builds issues**. It does not build two JARs to compare.
 
-Theo tài liệu goal 3.7.0:
+Per goal 3.7.0 documentation:
 
-| Tham số | Nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `failOnNonReproducible` | Có fail khi plan chứa plugin có vấn đề reproducibility đã biết; mặc định `true` |
-| `tasks` | Danh sách phases/goals để xét build plan; mặc định `deploy` |
-| `outputTimestamp` | Giá trị timestamp plugin sử dụng khi chẩn đoán |
-| `diagnose` | Hỗ trợ xác định `outputTimestamp` hiệu dụng |
-| `pluginIssues` | File thay thế danh sách plugin issues mặc định |
+| `failOnNonReproducible` | Whether to fail if the plan contains a plugin with known reproducibility issues; default `true` |
+| `tasks` | List of phases/goals to inspect in the build plan; default `deploy` |
+| `outputTimestamp` | Timestamp value used by the plugin during diagnostics |
+| `diagnose` | Helps determine the effective `outputTimestamp` |
+| `pluginIssues` | File overriding the default plugin issues list |
 
-Có thể chạy:
+You can run:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-artifact-plugin:3.7.0:check-buildplan -Ddiagnose=true
 ```
 
-Nếu báo plugin version lỗi, ghi chính xác version/goal và nghiên cứu phiên bản hỗ trợ reproducible output. Sau khi nâng plugin, **vẫn phải so artifact bytes**, vì một plugin không bị flag có thể còn chịu ảnh hưởng từ input động.
+If an incompatible plugin version is reported, note the exact version/goal and research a version supporting reproducible output. After upgrading the plugin, **you must still compare artifact bytes**, because an unflagged plugin may still be affected by dynamic inputs.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-- Danh sách known issues **không phải catalogue đầy đủ tất cả bug**.
-- Kết quả chỉ áp dụng cho **execution plan đã kiểm**, không bao gồm mọi profile chưa kích hoạt hoặc third-party command ngoài Maven.
-- Một goal được khai báo trong `pluginManagement` nhưng không được bind/instantiate không tự là bước build.
-- Không dùng `-Dcheck.failOnNonReproducible=false` để lờ cảnh báo rồi tuyên bố build tái lập.
+- The known issues list **is not an exhaustive catalog of every bug**.
+- Results apply only to the **checked execution plan**, excluding inactive profiles or third-party commands outside Maven.
+- A goal declared in `pluginManagement` but not bound/instantiated is not automatically a build step.
+- Do not use `-Dcheck.failOnNonReproducible=false` to ignore warnings and claim the build is reproducible.
 
-Đối với release, kiểm plan có **đúng release profiles/goal chains**. Một build chỉ thực hiện `package` có thể bỏ sót plugin dùng riêng cho release ZIP, Javadoc hay signing.
+For releases, check the plan with **the exact release profiles/goal chains**. A build running only `package` may miss plugins used exclusively for release ZIPs, Javadoc, or signing.
 
-## 6. Kiểm tra output bằng artifact:compare
+## 6. Checking Outputs with `artifact:compare`
 
-Apache Maven đề xuất hai lượt:
+Apache Maven suggests two runs:
 
 ```bash
 mvn -B -ntp clean install
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ```
 
-**Giải thích:**
-1. Lượt đầu build và install artifact reference vào **local Maven repository** theo đúng GAV.
-2. Lượt thứ hai tạo lại artifact từ cùng checkout, rồi `artifact:compare` so current output với reference.
-3. Kết quả được ghi vào file `.buildcompare`, và compare có thể fail nếu bytes khác.
-4. `compare.fail` ở bản 3.7.0 mặc định `true`.
+**Explanation:**
+1. The first run builds and installs the reference artifact into the **local Maven repository** under the exact GAV.
+2. The second run rebuilds the artifact from the same checkout, then `artifact:compare` compares current outputs against the reference.
+3. Results are written to a `.buildcompare` file, and `compare` can fail if bytes differ.
+4. `compare.fail` in 3.7.0 defaults to `true`.
 
-Lệnh `install` **không** publish remote repository, nhưng vẫn có thể thay đổi artifact cùng GAV trong local Maven repo. Trong CI hoặc thí nghiệm cần tránh reference cũ, dùng local repo riêng cho task.
+The `install` command does **not** publish to a remote repository, yet it can still overwrite an artifact with the same GAV in the local Maven repo. In CI or experiments where stale references must be avoided, use a dedicated local repo for the task.
 
-Một số tham số cần lưu ý:
-- `reference.repo`: reference repository khi so với artifact đã publish.
-- `buildinfo.ignoreJavadoc`: mặc định **`true`**, nên Javadoc JAR có thể bị bỏ qua.
-- `buildinfo.ignore`, `buildinfo.skipModules`: loại artifact/module; khi dùng phải mô tả phạm vi ngoại lệ.
-- `compare.aggregate.only`: mode compare khi multi-module.
-- Goal `compare` không được đánh dấu thread-safe, nên không mặc định chạy `-T` khi cần chẩn đoán dễ hiểu.
+Several parameters to note:
+- `reference.repo`: reference repository when comparing against a published artifact.
+- `buildinfo.ignoreJavadoc`: defaults to **`true`**, so Javadoc JARs may be skipped.
+- `buildinfo.ignore`, `buildinfo.skipModules`: exclude artifacts/modules; when used, document the exception scope.
+- `compare.aggregate.only`: aggregate compare mode for multi-module builds.
+- Goal `compare` is not marked thread-safe, so avoid running with `-T` by default when clear diagnostics are needed.
 
-**Hai lần trên cùng máy match mới chỉ là local reproducibility**. Có thể cả hai artifact cùng nhúng đường dẫn `/home/alice/...` nên match tại máy Alice, nhưng khác máy Bob.
+**Two matching runs on the same machine only demonstrate local reproducibility.** Both artifacts might embed `/home/alice/...`, matching on Alice's machine yet differing on Bob's machine.
 
-Một remote reference ví dụ:
+An example remote reference:
 
 ```bash
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare -Dreference.repo=https://repo.example.org/releases/
 ```
 
-Đây là **URL mẫu**, không phải repository thật. Reference phải có GAV đúng, đáng tin và cùng release profile; không dùng một SNAPSHOT vừa được cập nhật để kết luận project không reproducible.
+This is a **sample URL**, not a real repository. The reference must have the right GAV, be trustworthy, and use the same release profile; do not use a recently updated SNAPSHOT to conclude a project is non-reproducible.
 
-## 7. Ví dụ Java 17 hoàn chỉnh: hai artifacts cần kiểm
+## 7. Complete Java 17 Example: Two Artifacts to Check
 
-Ta xây một Maven project:
-- Binary JAR chứa class Java và resource filtered ổn định;
-- Sources JAR được Maven Source Plugin attach;
-- JUnit 5 tests để kiểm logic;
-- Artifact Plugin để check buildplan/compare.
+We build a Maven project:
+- A binary JAR containing a Java class and a stably filtered resource;
+- A sources JAR attached by Maven Source Plugin;
+- JUnit 5 tests to verify logic;
+- Artifact Plugin to check the buildplan and compare.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 repro-check-demo/
@@ -213,7 +213,7 @@ repro-check-demo/
         └── java/com/example/repro/BuildInfoTest.java
 ```
 
-### 7.2. File pom.xml đầy đủ
+### 7.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -313,33 +313,33 @@ repro-check-demo/
 </project>
 ```
 
-Đây là **POM độc lập** của bài thực hành. Không cần ghép thêm các fragments minh họa khác.
+This is a **standalone POM** for the lab. Do not merge in other illustrative fragments.
 
-Điểm quan trọng:
-- `outputTimestamp` được chốt tại POM; JAR Plugin 3.4.2 hỗ trợ và lấy đúng property.
-- Source Plugin 3.3.1 tạo sources JAR qua `jar-no-fork` ở phase `package`, có hỗ trợ outputTimestamp.
-- Resources Plugin chỉ filter file `build-info.properties`, không biến mã nhị phân.
-- Filter uses delimiter `@...@` và `useDefaultDelimiters=false`; không vô tình thay các `${...}` khác trong tài nguyên.
-- `maven.compiler.release=17`, encoding UTF-8 và plugin versions được khai báo tường minh.
-- JUnit Jupiter dependency ở test scope. Artifact Plugin có thể được gọi qua tọa độ đầy đủ khi cần, không tự so mỗi lần `package`.
+Key points:
+- `outputTimestamp` is locked in the POM; JAR Plugin 3.4.2 supports and picks up the property.
+- Source Plugin 3.3.1 generates the sources JAR via `jar-no-fork` in the `package` phase and supports `outputTimestamp`.
+- Resources Plugin filters only `build-info.properties`, avoiding corruption of binary files.
+- Filtering uses `@...@` delimiters and `useDefaultDelimiters=false`, preventing accidental replacement of other `${...}` tokens in resources.
+- `maven.compiler.release=17`, UTF-8 encoding, and plugin versions are declared explicitly.
+- JUnit Jupiter is in `test` scope. Artifact Plugin can be called with fully-qualified coordinates when needed, rather than comparing automatically on every `package`.
 
-### 7.3. File src/main/resources/build-info.properties
+### 7.3. File `src/main/resources/build-info.properties`
 
 ```properties
 artifact=@project.artifactId@
 version=@project.version@
 ```
 
-Sau Resources Plugin filtering:
+After Maven Resources Plugin filtering:
 
 ```properties
 artifact=repro-check-demo
 version=1.0.0
 ```
 
-Hai giá trị đến từ POM đã chốt, nên nội dung resource ổn định. Tránh thêm `build.timestamp=@maven.build.timestamp@` hay `build.user=@env.USER@` nếu chúng phải nằm trong artifact reproducible.
+Both values come from the locked POM, keeping the resource content stable. Avoid adding `build.timestamp=@maven.build.timestamp@` or `build.user=@env.USER@` if it will sit inside a reproducible artifact.
 
-### 7.4. File src/main/java/com/example/repro/BuildInfo.java
+### 7.4. File `src/main/java/com/example/repro/BuildInfo.java`
 
 ```java
 package com.example.repro;
@@ -390,16 +390,16 @@ public final class BuildInfo {
 }
 ```
 
-Đây là **Java 17 compilable**. `identity()` đọc resource classpath, không dùng clock, user, path hay random ID. Các giá trị trong file properties minh họa chỉ chứa ASCII.
+This is **compilable Java 17**. `identity()` reads the classpath resource without using clocks, users, paths, or random IDs. Values in the illustrative properties file contain ASCII only.
 
-Stdout chính xác của chương trình:
+Exact program stdout:
 
 ```text
 repro-check-demo:1.0.0
 Hello, Maven!
 ```
 
-### 7.5. File src/test/java/com/example/repro/BuildInfoTest.java
+### 7.5. File `src/test/java/com/example/repro/BuildInfoTest.java`
 
 ```java
 package com.example.repro;
@@ -427,11 +427,11 @@ class BuildInfoTest {
 }
 ```
 
-Ba JUnit Jupiter tests, không có nguồn ngẫu nhiên. Khi build đúng, kỳ vọng 3 tests, 0 failures, 0 errors.
+Three JUnit Jupiter tests with no randomness. On a proper build, expect 3 tests, 0 failures, 0 errors.
 
-### 7.6. Lệnh build và chạy
+### 7.6. Build and Run Commands
 
-Từ thư mục `repro-check-demo`:
+From `repro-check-demo`:
 
 ```bash
 mvn -version
@@ -439,48 +439,48 @@ mvn -B -ntp clean verify
 java -cp target/classes com.example.repro.BuildInfo
 ```
 
-Kỳ vọng output Java:
+Expected Java output:
 
 ```text
 repro-check-demo:1.0.0
 Hello, Maven!
 ```
 
-Artifacts ở phase package:
+Artifacts produced in the `package` phase:
 
 ```text
 target/repro-check-demo-1.0.0.jar
 target/repro-check-demo-1.0.0-sources.jar
 ```
 
-Kiểm tra JAR có `com/example/repro/BuildInfo.class` và `build-info.properties` bằng:
+Verify the JAR contains `com/example/repro/BuildInfo.class` and `build-info.properties` using:
 
 ```bash
 jar tf target/repro-check-demo-1.0.0.jar
 ```
 
-**`jar tf` chỉ liệt kê entries**, không chứng minh bytes của hai JAR giống nhau.
+**`jar tf` only lists entries**; it does not prove two JARs are byte-for-byte identical.
 
-## 8. Thực hành kiểm soát plugin và artifact
+## 8. Practicing Plugin and Artifact Checks
 
-### 8.1. Rà plugin issues
+### 8.1. Scanning for Plugin Issues
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-artifact-plugin:3.7.0:check-buildplan
 ```
 
-Goal kiểm theo catalog và tasks/plan. Nếu không báo known issues, tiếp tục bước đo actual artifacts.
+This goal checks against the catalog and tasks/plan. If no known issues are reported, proceed to measuring actual artifacts.
 
-### 8.2. Đo qua Maven Artifact Plugin
+### 8.2. Measuring via Maven Artifact Plugin
 
 ```bash
 mvn -B -ntp clean install
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ```
 
-Đọc file `.buildcompare` mà plugin báo. Nếu mismatch, giữ log và các file reference/current để phân tích.
+Read the `.buildcompare` file reported by the plugin. On mismatch, keep the logs and reference/current files for analysis.
 
-### 8.3. Tự so hai JAR bằng SHA-256 trên Linux/macOS
+### 8.3. Manually Comparing Two JARs with SHA-256 on Linux/macOS
 
 ```bash
 mvn -B -ntp clean package
@@ -500,18 +500,18 @@ cmp -s /tmp/repro-first-sources.jar target/repro-check-demo-1.0.0-sources.jar \
   && echo MATCH_SOURCES || echo DIFFERENT_SOURCES
 ```
 
-Trên macOS không cài `sha256sum` có thể dùng `shasum -a 256`.
+On macOS without `sha256sum`, use `shasum -a 256`.
 
-Nếu hai artifacts thật sự trùng byte, các dòng kiểm có thể là:
+If both artifacts genuinely match byte-for-byte, the check lines output:
 
 ```text
 MATCH_JAR
 MATCH_SOURCES
 ```
 
-Đây là **output kỳ vọng có điều kiện**, không phải một SHA-256 được đo sẵn. Hai hash thực phụ thuộc source và toolchain.
+This is **conditional expected output**, not a pre-measured SHA-256. Actual hashes depend on source and toolchain.
 
-**Phải copy artifact trước lần `clean` thứ hai**; nếu không, bản đầu đã bị xóa khỏi `target`.
+**Copy the artifacts before the second `clean`**; otherwise, the first build's outputs are deleted from `target`.
 
 ### 8.4. Windows PowerShell
 
@@ -532,49 +532,49 @@ mvn -B -ntp clean package
 (Get-FileHash "target/repro-check-demo-1.0.0-sources.jar" -Algorithm SHA256).Hash
 ```
 
-So hash theo từng cặp. Nếu chỉ binary JAR trùng mà sources JAR khác, **không** nói tất cả release artifacts đều reproducible.
+Compare hashes pairwise. If only the binary JAR matches while the sources JAR differs, **do not** claim all release artifacts are reproducible.
 
-## 9. Khi byte khác, dùng diffoscope và xác định goal gây ra
+## 9. When Bytes Differ, Use `diffoscope` and Identify the Responsible Goal
 
-Nếu hai JAR khác bytes, đừng nâng tất cả plugins một cách mù quáng. Có thể dùng **diffoscope** (công cụ ngoài Maven, cần cài riêng) để phân tích nội dung archive:
+If two JARs differ in bytes, do not blindly upgrade every plugin. You can use **`diffoscope`** (an external tool outside Maven, installed separately) to inspect archive contents:
 
 ```bash
 diffoscope /tmp/repro-first.jar target/repro-check-demo-1.0.0.jar
 ```
 
-Bước tiếp theo:
+Next steps:
 
-1. Đọc `.buildcompare` để biết artifact nào khác.
-2. Kiểm archive entries, ZIP timestamps và `META-INF/MANIFEST.MF`.
-3. Nếu `build-info.properties` khác, xem **Maven Resources Plugin** và filtered inputs.
-4. Nếu `.class` khác, xem **JDK, Maven Compiler Plugin, annotation processors** và generated sources.
-5. Nếu binary JAR trùng nhưng sources JAR khác, xem **Maven Source Plugin**, EOL và filesystem order.
-6. Nếu plain JAR trùng nhưng shaded JAR khác, xem **Maven Shade Plugin** và resource transformers.
-7. Nếu distribution ZIP khác, xem **Assembly Plugin**, manifest, permissions, file order và extra resources.
-8. Nếu Javadoc JAR khác, xem **Javadoc Plugin/JDK doclet** và phạm vi mặc định của `artifact:compare`.
-9. Sau khi sửa plugin hoặc input, build lại từ `clean` và compare.
+1. Read `.buildcompare` to identify which artifact differs.
+2. Check archive entries, ZIP timestamps, and `META-INF/MANIFEST.MF`.
+3. If `build-info.properties` differs, inspect **Maven Resources Plugin** and filtered inputs.
+4. If `.class` differs, inspect **JDK, Maven Compiler Plugin, annotation processors**, and generated sources.
+5. If the binary JAR matches yet the sources JAR differs, inspect **Maven Source Plugin**, EOLs, and filesystem ordering.
+6. If a plain JAR matches yet the shaded JAR differs, inspect **Maven Shade Plugin** and resource transformers.
+7. If a distribution ZIP differs, inspect **Assembly Plugin**, manifests, permissions, file ordering, and extra resources.
+8. If the Javadoc JAR differs, inspect **Javadoc Plugin/JDK doclet** and the default scope of `artifact:compare`.
+9. After fixing the plugin or input, rebuild from `clean` and compare.
 
-**Maven `project.build.outputTimestamp` không thể sửa một file Java generated đã nhúng ngày giờ thật vào comment/resource.** Cần sửa plugin/code generator hoặc điều chỉnh stable input.
+**Maven `project.build.outputTimestamp` cannot fix a generated Java file that embeds the real date/time in a comment or resource.** Fix the plugin/code generator or adjust stable inputs.
 
-### Một bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Sự khác biệt | Plugin/input thường cần xem |
+| Difference | Plugin/Input Usually Involved |
 | --- | --- |
-| JAR timestamps khác | JAR/Source/Assembly/WAR/Shade archiver |
-| Manifest có `Build-Time` | Plugin sinh manifest hoặc custom metadata |
-| Resources khác | Filtering, environment, encoding |
-| Bytecode khác | JDK/compiler/annotation processor |
-| `.class` có đường dẫn absolute | Generator/compiler debug metadata |
-| `-sources.jar` khác | Source Plugin/source bytes/newlines |
-| `-javadoc.jar` khác | Javadoc tool/version/options |
-| Service files merge order khác | Shade transformers |
-| CI Linux khác máy Windows | EOL, filesystem case, platform tools |
-| SNAPSHOT dependency thay đổi | Dependency input không immutable |
-| Signature artifacts khác | Signing stage/time/nonce, phân biệt payload |
+| Different JAR timestamps | JAR/Source/Assembly/WAR/Shade archiver |
+| Manifest contains `Build-Time` | Plugin generating manifest or custom metadata |
+| Different resources | Filtering, environment, encoding |
+| Different bytecode | JDK/compiler/annotation processor |
+| `.class` contains absolute paths | Generator/compiler debug metadata |
+| `-sources.jar` differs | Source Plugin/source bytes/newlines |
+| `-javadoc.jar` differs | Javadoc tool/version/options |
+| Service file merge order differs | Shade transformers |
+| CI Linux differs from Windows machine | EOL, filesystem case, platform tools |
+| SNAPSHOT dependency changed | Non-immutable dependency input |
+| Signature artifacts differ | Signing stage/time/nonce; distinguish from payload |
 
-## 10. Multi-module và release profiles: đừng bỏ qua module cuối
+## 10. Multi-Module and Release Profiles: Do Not Skip the Final Module
 
-Ví dụ reactor:
+Reactor example:
 
 ```text
 platform/
@@ -584,38 +584,38 @@ platform/
 └── distribution/pom.xml
 ```
 
-`api` tạo library JAR, `service` có thể tạo shaded JAR, `distribution` tạo ZIP. Hash của API JAR trùng **không đủ** để kết luận distribution ZIP tái lập.
+`api` produces a library JAR, `service` may produce a shaded JAR, and `distribution` produces a ZIP. Matching hashes for the API JAR are **not enough** to conclude the distribution ZIP is reproducible.
 
-**Checklist multi-module:**
-- Chạy buildplan check ở root với đúng profile.
-- Dùng cùng release goals mà CI deploy.
-- Kiểm đủ các module và attached artifacts.
-- Không nhầm `pluginManagement` với một goal đã chạy.
-- Chú ý `artifact:compare` có thể sinh báo cáo từng module và aggregate.
-- Nếu dùng `-T` trong CI, kiểm tính thread-safe của các plugins và đo hiện tượng race.
-- Không dùng `-pl` chỉ chọn một module để tuyên bố toàn reactor đã đạt.
+**Multi-module checklist:**
+- Run the buildplan check at the root with the proper profile.
+- Use the exact same release goals that CI deploys.
+- Check all modules and attached artifacts.
+- Do not confuse `pluginManagement` with an executed goal.
+- Note that `artifact:compare` can emit per-module and aggregate reports.
+- If using `-T` in CI, verify thread-safety of plugins and check for race conditions.
+- Do not use `-pl` on a single module and claim the whole reactor passed.
 
-Ngoài Maven plugins, còn có các scripts/container tools bên ngoài, chúng cũng là input của build pipeline và cần được kiểm soát.
+Beyond Maven plugins, external scripts/container tools are also build pipeline inputs and must be controlled.
 
-## 11. Vì sao cần xây từ thư mục hoặc máy khác?
+## 11. Why Build from Another Directory or Machine?
 
-Cùng path, user và timezone tạo ra cùng metadata trong cả hai lượt build có thể làm bài test local **trùng hash nhưng vẫn bị environment leak**.
+Identical paths, user, and timezone produce identical metadata across both builds, which can make a local test **match hashes while still hiding environment leaks**.
 
-Để có bằng chứng mạnh hơn:
+For stronger evidence:
 
-1. Chốt **source commit** và version toolchain.
-2. Build từ thư mục A, giữ artifacts + checksums.
-3. Rebuild từ thư mục B có **đường dẫn khác**, hoặc runner/container/máy độc lập.
-4. Giữ source, dependencies, timestamp, Maven/JDK version, profiles và flags nhất quán.
-5. So mọi artifact được phát hành, bao gồm source/Javadoc/distribution theo phạm vi.
-6. Nếu khác, dùng diffoscope tìm đường dẫn/hostname/locale/JDK version bị nhúng.
-7. Ghi rõ những artifact được phép exclude, lý do và scope.
+1. Lock the **source commit** and toolchain versions.
+2. Build from directory A, keeping artifacts + checksums.
+3. Rebuild from directory B with a **different path**, or an independent runner/container/machine.
+4. Keep source, dependencies, timestamp, Maven/JDK versions, profiles, and flags consistent.
+5. Compare all published artifacts, including sources/Javadoc/distributions per scope.
+6. If they differ, use `diffoscope` to locate embedded paths/hostnames/locales/JDK versions.
+7. Document any allowed exclusions, rationale, and scope.
 
-Hai lần chạy trong một Docker image giống nhau trên cùng host cũng chỉ kiểm một phần; **independent reproducibility** đòi hỏi builder thứ hai và reference có thể xác minh độc lập.
+Two runs in the same Docker image on the same host are still only a partial check; **independent reproducibility** requires a second builder and an independently verifiable reference.
 
-## 12. CI pipeline đơn giản
+## 12. Simple CI Pipeline
 
-Một GitHub Actions workflow minh họa cho demo Java 17:
+An illustrative GitHub Actions workflow for the Java 17 demo:
 
 ```yaml
 name: Maven reproducibility
@@ -641,111 +641,111 @@ jobs:
         run: mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ```
 
-**Hạn chế minh bạch:**
-- Job kiểm lặp trên cùng runner, không phải independent rebuild.
-- `mvn install` ghi vào local repository của job, không deploy remote.
-- Nếu release dùng `-Prelease`, signing hoặc plugin tạo ZIP/Javadoc, cần kiểm đúng release execution.
-- Branch protection/required checks phải bật trong hệ thống Git hosting nếu muốn bắt buộc job xanh.
-- Với private repository cần quản lý credentials bằng secrets, không ghi vào POM hoặc log public.
+**Transparent limitations:**
+- The job checks repeatability on the same runner, not an independent rebuild.
+- `mvn install` writes to the job's local repository, not a remote deploy.
+- If releases use `-Prelease`, signing, or ZIP/Javadoc plugins, check the exact release execution.
+- Branch protection/required checks must be enabled in Git hosting to enforce a green job.
+- For private repositories, manage credentials via secrets rather than POMs or public logs.
 
-Không nên làm CI tự thay đổi source để che mismatch. CI nên trả nonzero exit status và giữ báo cáo cho developer sửa.
+Do not configure CI to mutate sources to hide mismatches. CI should return a nonzero exit code and preserve reports for developers to fix.
 
-## 13. Các lỗi thường gặp
+## 13. Common Issues
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Check-buildplan fail | Plugin version có issue đã biết | Upgrade và so output |
-| Check-buildplan pass, hash fail | Catalog không bao phủ input/plugin custom | So file, dùng diffoscope |
-| Hai JAR khác entry time | Archiver chưa dùng stable timestamp | Cấu hình outputTimestamp đúng |
-| OutputTimestamp dùng current time | Giá trị đổi giữa các build | Dùng stable release/commit value |
-| Resource chứa build.user/hostname | Filtering dynamic | Loại hoặc chuẩn hóa metadata |
-| Bytecode khác ở JDK khác | Toolchain không pin | Cố định JDK/vendor/update |
-| Binary JAR match, sources JAR fail | Source Plugin/line endings | Kiểm source artifact riêng |
-| Javadoc JAR bỏ qua | `buildinfo.ignoreJavadoc=true` mặc định | Điều chỉnh scope |
-| Plain JAR match, shaded JAR fail | Shade transformers/order | Kiểm shaded output |
-| Compare không tìm reference | Chưa install đúng GAV hoặc repo sai | Tạo reference đáng tin |
-| Compare dùng artifact stale | Local repository có GAV cũ | Dùng isolated local repo |
-| Build khác khi checkout path đổi | Absolute path bị nhúng | Sửa generator/metadata |
-| Cùng máy trùng, cross-OS khác | Encoding/EOL/file mode | Chuẩn hóa theo chính sách |
-| Release ZIP khác nhưng module JAR trùng | Assembly/extra resources | So distribution artifact |
-| Maven `-T` làm output biến động | Thread-safety/race | Điều tra parallel plugin |
-| Plugin chỉ ở management | Goal chưa instantiated | Xem lifecycle/actual executions |
-| SNAPSHOT đổi qua đêm | Dependency không immutable | Dùng release/lock inputs |
-| `install` bị nhầm là deploy | Lẫn local và remote repo | Dùng đúng lifecycle |
-| Fail flag bị tắt | Cổng kiểm tra không chặn | Tắt exceptions sau khi xử lý |
+| `check-buildplan` fails | Plugin version has known issue | Upgrade and compare output |
+| `check-buildplan` passes, hash fails | Catalog does not cover custom inputs/plugins | Compare files, use `diffoscope` |
+| Two JARs differ in entry time | Archiver not using a stable timestamp | Configure `outputTimestamp` properly |
+| `outputTimestamp` uses current time | Value changes across builds | Use a stable release/commit value |
+| Resource contains `build.user`/hostname | Dynamic filtering | Remove or normalize metadata |
+| Bytecode differs across JDKs | Toolchain unpinned | Pin JDK/vendor/update |
+| Binary JAR matches, sources JAR fails | Source Plugin/line endings | Inspect source artifact separately |
+| Javadoc JAR ignored | Default `buildinfo.ignoreJavadoc=true` | Adjust scope |
+| Plain JAR matches, shaded JAR fails | Shade transformers/ordering | Inspect shaded output |
+| `compare` cannot find reference | Right GAV not installed or wrong repo | Create a reliable reference |
+| `compare` uses stale artifact | Local repository has older GAV | Use an isolated local repo |
+| Build differs when checkout path changes | Absolute path embedded | Fix generator/metadata |
+| Same machine matches, cross-OS differs | Encoding/EOL/file modes | Normalize per policy |
+| Release ZIP differs while module JARs match | Assembly/extra resources | Compare distribution artifact |
+| Maven `-T` makes output fluctuate | Thread-safety/race condition | Investigate parallel plugins |
+| Plugin only in `pluginManagement` | Goal not instantiated | Check lifecycle/actual executions |
+| SNAPSHOT changes overnight | Non-immutable dependency | Use releases/lock inputs |
+| `install` confused with `deploy` | Mixing up local and remote repos | Use the right lifecycle phase |
+| Fail flag disabled | Check gate does not block | Re-enable enforcement after fixing |
 
-### Trình tự debug
+### Debugging Sequence
 
-1. Lưu source commit, plugin/JDK/Maven versions, profiles.
-2. Ghi SHA-256 từng artifact reference và current.
-3. Tách lỗi archive time, manifest, resource, class hoặc source JAR.
-4. Xác định goal sinh file đang khác.
-5. Xem version plugin và `outputTimestamp`.
-6. Tìm input động: clock, environment, random, filesystem path.
-7. Sửa đúng nguyên nhân, không chỉ đổi thứ tự XML.
-8. Build sạch hai lần và chạy artifact compare.
-9. Nếu cần, kiểm khác thư mục/máy.
-10. Ghi scope so sánh và những ngoại lệ chưa xử lý.
+1. Record source commit, plugin/JDK/Maven versions, and profiles.
+2. Record SHA-256 of each reference and current artifact.
+3. Isolate archive time, manifest, resource, class, or source JAR differences.
+4. Identify which goal generated the differing file.
+5. Check plugin version and `outputTimestamp`.
+6. Find dynamic inputs: clock, environment, randomness, filesystem paths.
+7. Fix the root cause, not merely XML element order.
+8. Clean build twice and run `artifact:compare`.
+9. If needed, test across different directories/machines.
+10. Document comparison scope and any unresolved exceptions.
 
-## 14. Bài tập
+## 14. Exercises
 
-1. Vì sao Maven `BUILD SUCCESS` không chứng minh JAR giống nhau từng byte?
-2. Hai bước `artifact:check-buildplan` và `artifact:compare` kiểm điều gì khác nhau?
-3. Tại sao check-buildplan xanh vẫn có thể chứa plugin generator phi tái lập?
-4. `project.build.outputTimestamp` ảnh hưởng ZIP metadata như thế nào?
-5. Vì sao không dùng `${maven.build.timestamp}` cho reproducible archive property?
-6. Compiler `release=17` đã bảo đảm bytecode trùng trên mọi JDK 17 chưa?
-7. Tại sao phải kiểm `-sources.jar` riêng?
-8. `artifact:compare` có thể bỏ qua Javadoc artifacts theo mặc định không?
-9. Vì sao phải copy JAR ra ngoài `target` trước build thứ hai?
-10. `Get-FileHash` và SHA-256 chỉ xác minh điều gì?
-11. Tại sao build ở hai working directory khác nhau là phép kiểm mạnh hơn?
-12. Nếu `build-info.properties` khác nhưng class giống, tìm ở plugin nào?
-13. Nếu plain JAR trùng nhưng shaded JAR khác, cần kiểm gì?
-14. `mvn install` có publish remote artifact không?
-15. Java `BuildInfo.main` ở ví dụ in những dòng nào?
+1. Why does Maven `BUILD SUCCESS` not prove JARs are byte-for-byte identical?
+2. What different things do `artifact:check-buildplan` and `artifact:compare` check?
+3. Why can a green `check-buildplan` still involve a non-reproducible generator plugin?
+4. How does `project.build.outputTimestamp` affect ZIP metadata?
+5. Why should `${maven.build.timestamp}` not be used for the reproducible archive property?
+6. Does compiler `release=17` guarantee identical bytecode across all JDK 17 builds?
+7. Why must `-sources.jar` be checked separately?
+8. Can `artifact:compare` ignore Javadoc artifacts by default?
+9. Why must JARs be copied outside `target` before the second build?
+10. What alone do `Get-FileHash` and SHA-256 verify?
+11. Why is building in two different working directories a stronger check?
+12. If `build-info.properties` differs while classes match, which plugin should you inspect?
+13. If a plain JAR matches while a shaded JAR differs, what should you inspect?
+14. Does `mvn install` publish artifacts remotely?
+15. What lines does `BuildInfo.main` print in the example?
 
-### Đáp án tóm tắt
+### Brief Answers
 
-- **1:** Build/test không đối chiếu timestamps và bytes.
-- **2:** Một bên rà known issues trong buildplan, một bên so actual artifact output.
-- **3:** Catalog chỉ chứa vấn đề đã biết, không đánh giá mọi input động.
-- **4:** Chuẩn hóa timestamp entries của supported archive plugins.
-- **5:** Giá trị đổi theo giờ invocation.
-- **6:** Chưa; JDK/compiler/processors cũng là inputs.
-- **7:** Sources JAR là release artifact độc lập.
-- **8:** Có, default `buildinfo.ignoreJavadoc=true`.
-- **9:** `clean` xóa artifacts lượt trước.
-- **10:** So bytes của các file được đo, không tự xác minh provenance.
-- **11:** Giúp phát hiện dữ liệu nhúng đường dẫn và môi trường.
-- **12:** Maven Resources Plugin và filtered values.
-- **13:** Shade transformers, merge order, inputs và timestamp.
-- **14:** Không, chỉ local repository.
-- **15:** `repro-check-demo:1.0.0` và `Hello, Maven!`.
+- **1:** Building/testing does not verify timestamps and bytes.
+- **2:** One checks known issues in the buildplan; the other compares actual artifact outputs.
+- **3:** The catalog only lists known issues and does not audit all dynamic inputs.
+- **4:** Normalizes entry timestamps for supported archive plugins.
+- **5:** Its value changes with invocation time.
+- **6:** No; JDK/compiler/processors are also inputs.
+- **7:** The sources JAR is an independent release artifact.
+- **8:** Yes, default `buildinfo.ignoreJavadoc=true`.
+- **9:** `clean` deletes previous build artifacts.
+- **10:** Compares bytes of the measured files; does not verify provenance on its own.
+- **11:** Helps detect embedded paths and environment data.
+- **12:** Maven Resources Plugin and filtered values.
+- **13:** Shade transformers, merge order, inputs, and timestamps.
+- **14:** No, only to the local repository.
+- **15:** `repro-check-demo:1.0.0` and `Hello, Maven!`.
 
-## 15. Checklist chất lượng trước release
+## 15. Pre-Release Quality Checklist
 
-- [ ] Source commit và release profiles được xác định.
-- [ ] Maven/JDK/compiler/plugin versions được chốt.
-- [ ] Dependencies dùng version immutable.
-- [ ] Có stable `project.build.outputTimestamp` khi cần.
-- [ ] Đã kiểm kê plugin executions thực sự từ lifecycle/profiles.
-- [ ] Đã chạy `artifact:check-buildplan` với đúng execution scope.
-- [ ] Known non-reproducible plugin issues đã được xử lý.
-- [ ] JAR/Source/WAR/Shade/Assembly/Javadoc output được đánh giá theo phạm vi release.
-- [ ] Resources và codegen không ghi clock/user/path ngẫu nhiên vào artifacts.
-- [ ] Đã so hai lần clean build bằng SHA-256 hoặc `artifact:compare`.
-- [ ] Đã đọc `.buildcompare` và nêu rõ những exclusions/ignore flags.
-- [ ] Các binary/source/Javadoc JAR cần phát hành được so riêng.
-- [ ] Signing, Docker/image và các công cụ ngoài Maven được xem xét.
-- [ ] Nếu muốn chứng minh độc lập, đã rebuild ở path/máy khác.
-- [ ] CI dùng đúng profile và lifecycle/goal chain của release.
-- [ ] Không đặt fail/skip flags để che kết quả không tái lập.
-- [ ] Báo cáo chỉ tuyên bố mức reproducibility đúng với bằng chứng.
+- [ ] Source commit and release profiles are identified.
+- [ ] Maven/JDK/compiler/plugin versions are locked.
+- [ ] Dependencies use immutable versions.
+- [ ] Stable `project.build.outputTimestamp` is set where needed.
+- [ ] Actual plugin executions from lifecycle/profiles are inventoried.
+- [ ] `artifact:check-buildplan` ran with the exact execution scope.
+- [ ] Known non-reproducible plugin issues are resolved.
+- [ ] JAR/Source/WAR/Shade/Assembly/Javadoc outputs are evaluated per release scope.
+- [ ] Resources and codegen do not write random clocks/users/paths into artifacts.
+- [ ] Two clean builds were compared via SHA-256 or `artifact:compare`.
+- [ ] `.buildcompare` was reviewed and any exclusions/ignore flags explicitly stated.
+- [ ] Binary/source/Javadoc JARs to be published are compared individually.
+- [ ] Signing, Docker/images, and non-Maven tools are accounted for.
+- [ ] When claiming independence, rebuilt in a different path/machine.
+- [ ] CI uses the exact release profile and lifecycle/goal chain.
+- [ ] Fail/skip flags are not set to hide non-reproducible results.
+- [ ] Reports claim only the level of reproducibility backed by evidence.
 
-**Kết luận:** Kiểm tra khả năng tái lập của các plugin Maven cần phối hợp **kiểm execution plan** và **đo artifact bytes**. `artifact:check-buildplan` chỉ ra known issues trong plugin plan, còn `artifact:compare` hoặc SHA-256 cho biết output hiện tại có trùng reference hay không. `project.build.outputTimestamp` hữu ích để ổn định archive metadata, nhưng không tự sửa input từ clock, username, filesystem hay plugin custom. Một release chỉ nên được gọi là reproducible trong phạm vi những artifacts và môi trường đã được kiểm chứng rõ ràng.
+**Conclusion:** Checking reproducibility of Maven plugins requires combining **execution plan inspection** and **artifact byte measurement**. `artifact:check-buildplan` flags known issues in the plugin plan, while `artifact:compare` or SHA-256 reveals whether current outputs match a reference. `project.build.outputTimestamp` helps stabilize archive metadata, yet does not automatically fix inputs from clocks, usernames, filesystems, or custom plugins. A release should only be called reproducible within the scope of artifacts and environments that were explicitly verified.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html)
 - [Apache Maven Artifact Plugin 3.7.0 — Goals](https://maven.apache.org/plugins/maven-artifact-plugin/plugin-info.html)

@@ -1,31 +1,31 @@
-# Circuit breaker, bulkhead và cô lập lỗi lan truyền
+# Circuit Breakers, Bulkheads, and Isolating Cascading Failures
 
-Trong một hệ thống gồm nhiều dịch vụ, một thành phần chậm hoặc ngừng hoạt động có thể ảnh hưởng tới những thành phần vẫn khỏe mạnh. Ví dụ, dịch vụ API nhận request từ người dùng, gọi service thanh toán, service hồ sơ và database. Nếu service thanh toán phản hồi rất chậm, các thread của API có thể bị giữ lại để chờ. Request mới tiếp tục đến, hàng đợi tăng, bộ nhớ và connection pool cạn dần. Cuối cùng, API có thể ngừng phục vụ cả những request không cần thanh toán.
+In a system composed of multiple services, a slow or down component can affect components that are otherwise healthy. For instance, an API service receives user requests and calls a payment service, a profile service, and a database. If the payment service responds very slowly, the API's threads can be tied up waiting. New requests continue arriving, queues grow, and memory and connection pools steadily drain. Eventually, the API may stop serving even requests that do not involve payments at all.
 
-**Circuit breaker** và **bulkhead** là hai mẫu thiết kế giúp giới hạn phạm vi của sự cố. Circuit breaker ngừng gọi một dependency đang có dấu hiệu lỗi để tránh lặp lại các request chắc chắn hoặc có khả năng thất bại. Bulkhead chia tài nguyên thành các vùng độc lập để một nhóm công việc không chiếm hết thread, connection, queue hoặc bộ nhớ của nhóm khác. Kết hợp với timeout, retry có kiểm soát và fallback, chúng giúp hệ thống suy giảm có giới hạn thay vì sụp đổ dây chuyền.
+**Circuit breakers** and **bulkheads** are two design patterns that limit the blast radius of incidents. A circuit breaker stops calling a dependency showing signs of failure to avoid repeating requests bound or likely to fail. A bulkhead partitions resources into isolated compartments so one workload group cannot exhaust all threads, connections, queues, or memory needed by another. Combined with timeouts, controlled retries, and fallbacks, they help systems degrade within bounds instead of collapsing in a chain reaction.
 
-Bài học thuộc chương **Chịu lỗi** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối tiến trình, luồng, đồng bộ, mạng và hệ phân tán để giải thích cách lỗi lan truyền qua dependency, cách giới hạn tài nguyên và cách thiết kế hành vi khi một thành phần không sẵn sàng.
+This lesson belongs to the **Fault Tolerance** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects processes, threads, synchronization, networking, and distributed systems to explain how faults propagate across dependencies, how to bound resources, and how to design behavior when a component is unavailable.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích failure propagation, cascading failure và overload feedback loop.
-- Phân biệt circuit breaker, bulkhead, timeout, retry và fallback.
-- Mô tả ba trạng thái Closed, Open và Half-Open của circuit breaker.
-- Chọn cửa sổ thống kê, ngưỡng lỗi, số request tối thiểu và thời gian mở phù hợp.
-- Thiết kế bulkhead bằng thread pool, semaphore, connection pool và bounded queue.
-- Kết hợp timeout, deadline, retry budget, exponential backoff và jitter.
-- Xác định thao tác nào an toàn để retry và khi nào cần idempotency.
-- Chọn fallback hoặc graceful degradation phù hợp với dữ liệu và nghiệp vụ.
-- Đọc metric, log và trace để phát hiện lỗi lan truyền.
-- Phân tích một chuỗi dependency và đề xuất ranh giới cô lập.
+- Explain failure propagation, cascading failure, and overload feedback loops.
+- Distinguish circuit breakers, bulkheads, timeouts, retries, and fallbacks.
+- Describe the three states—Closed, Open, and Half-Open—of a circuit breaker.
+- Choose appropriate statistical windows, failure thresholds, minimum call counts, and open durations.
+- Design bulkheads using thread pools, semaphores, connection pools, and bounded queues.
+- Combine timeouts, deadlines, retry budgets, exponential backoff, and jitter.
+- Determine which operations are safe to retry and when idempotency is required.
+- Select fallbacks or graceful degradation aligned with data and business semantics.
+- Read metrics, logs, and traces to detect propagating failures.
+- Analyze a dependency chain and propose isolation boundaries.
 
-## 1. Vì sao lỗi có thể lan truyền?
+## 1. Why can errors propagate?
 
-Trong hệ thống đơn giản, một thành phần lỗi có thể chỉ làm một chức năng ngừng hoạt động. Trong hệ thống phân tán, một request thường đi qua nhiều dịch vụ và tài nguyên dùng chung. Khi một dependency chậm hoặc lỗi, các thành phần gọi nó có thể giữ tài nguyên lâu hơn bình thường.
+In a simple system, a failing component may only disable a single feature. In a distributed system, one request typically traverses multiple services and shared resources. When a dependency slows down or fails, components calling it may hold onto resources longer than normal.
 
-### 1.1. Dependency và phạm vi lỗi
+### 1.1. Dependencies and failure scope
 
-Giả sử một request đi theo chuỗi:
+Suppose a request follows this chain:
 
 ```mermaid
 flowchart LR
@@ -36,249 +36,249 @@ flowchart LR
     O --> DB["Order database"]
 ```
 
-API phụ thuộc vào Profile và Order. Order phụ thuộc vào Payment và database. Nếu Payment chậm, Order có thể chờ lâu; API cũng chờ Order; cuối cùng thread và connection ở nhiều tầng bị giữ lại.
+API depends on Profile and Order. Order depends on Payment and the database. If Payment is slow, Order waits longer; API also waits on Order; eventually threads and connections across multiple layers are tied up.
 
-Dependency có thể là:
+A dependency can be:
 
-- Dịch vụ từ xa qua HTTP, RPC hoặc message broker.
-- Database, cache, object storage hoặc filesystem.
-- Thread pool, connection pool hoặc queue nội bộ.
-- Dịch vụ xác thực, DNS, logging hoặc hệ thống cấu hình.
-- Thiết bị hoặc tài nguyên phần cứng dùng chung.
+- A remote service over HTTP, RPC, or a message broker.
+- A database, cache, object storage, or filesystem.
+- A thread pool, connection pool, or internal queue.
+- An authentication service, DNS, logging, or configuration system.
+- Shared hardware devices or resources.
 
-Không chỉ lỗi “crash” mới nguy hiểm. Dependency trả lời rất chậm, trả dữ liệu không hợp lệ hoặc chỉ lỗi một phần cũng có thể làm caller tiêu tốn tài nguyên và kéo dài request.
+Crashes are not the only danger. A dependency responding very slowly, returning invalid data, or failing partially can also force callers to tie up resources and stretch request durations.
 
 ### 1.2. Cascading failure
 
-**Cascading failure** là tình huống một sự cố ban đầu làm nhiều thành phần khác suy giảm hoặc ngừng hoạt động theo dây chuyền.
+A **cascading failure** is a situation where an initial incident causes multiple other components to degrade or stop functioning in a chain reaction.
 
-Một chuỗi thường gặp:
+A common sequence:
 
-1. Database hoặc service phụ trợ bắt đầu chậm.
-2. Request ở caller giữ thread và connection lâu hơn.
-3. Số request đang chờ tăng, queue và memory tăng.
-4. Thread pool hoặc connection pool cạn.
-5. Request không liên quan tới dependency lỗi cũng bị chặn.
-6. Timeout và retry tạo thêm request tới hệ thống đang quá tải.
-7. Nhiều dịch vụ cùng suy giảm, làm recovery khó hơn.
+1. A database or auxiliary service begins running slowly.
+2. Caller requests hold threads and connections longer.
+3. Waiting request counts rise; queues and memory grow.
+4. Thread pools or connection pools are exhausted.
+5. Requests unrelated to the failing dependency are also blocked.
+6. Timeouts and retries generate extra requests into the overloaded system.
+7. Multiple services degrade together, making recovery harder.
 
-### 1.3. Vòng phản hồi quá tải
+### 1.3. Overload feedback loop
 
-Một hệ thống có thể rơi vào vòng phản hồi dương:
+A system can enter a positive feedback loop:
 
 ```mermaid
 flowchart TD
-    A["Dependency chậm hoặc lỗi"] --> B["Request giữ tài nguyên lâu"]
-    B --> C["Pool cạn và queue tăng"]
-    C --> D["Latency và timeout tăng"]
-    D --> E["Retry tạo thêm tải"]
+    A["Dependency slow or failing"] --> B["Requests hold resources longer"]
+    B --> C["Pools exhaust and queues grow"]
+    C --> D["Latency and timeouts rise"]
+    D --> E["Retries add extra load"]
     E --> A
 ```
 
-Khi latency tăng, thời gian một request chiếm thread cũng tăng. Nếu arrival rate không đổi, số request đồng thời có thể tăng theo định luật Little: `L = λ × W`, trong đó L là số công việc trung bình trong hệ thống, λ là tốc độ đến và W là thời gian trung bình trong hệ thống. Khi W tăng mà λ giữ nguyên, L tăng và cần nhiều tài nguyên hơn.
+As latency rises, the time each request occupies a thread also rises. If arrival rate stays constant, concurrency increases according to Little's Law: `L = λ × W`, where L is the average number of items in the system, λ is arrival rate, and W is average time spent in the system. When W grows while λ stays fixed, L increases and more resources are required.
 
-## 2. Các cơ chế bảo vệ và vai trò của chúng
+## 2. Protective mechanisms and their roles
 
-Circuit breaker và bulkhead giải quyết hai phần khác nhau của vấn đề. Timeout, retry và fallback bổ sung để kiểm soát thời gian chờ và hành vi khi thất bại.
+Circuit breakers and bulkheads solve two different parts of the problem. Timeouts, retries, and fallbacks complement them to control wait durations and failure behavior.
 
-| Cơ chế | Câu hỏi nó trả lời | Mục tiêu |
+| Mechanism | Question it answers | Goal |
 | --- | --- | --- |
-| Timeout/deadline | Chờ tối đa bao lâu? | Giới hạn thời gian giữ tài nguyên |
-| Retry | Có nên thử lại không? | Vượt qua lỗi tạm thời |
-| Circuit breaker | Có nên tiếp tục gọi dependency này lúc này không? | Ngừng tạo request tới dependency đang lỗi |
-| Bulkhead | Một nhóm công việc được dùng tối đa bao nhiêu tài nguyên? | Ngăn một nhóm chiếm hết tài nguyên |
-| Fallback | Khi thao tác chính thất bại, có thể trả gì? | Duy trì chức năng suy giảm có kiểm soát |
-| Rate limit/load shedding | Có nên nhận thêm công việc không? | Giữ hệ thống trong giới hạn năng lực |
+| Timeout / deadline | How long to wait at most? | Bound how long resources are held |
+| Retry | Should this be attempted again? | Overcome transient errors |
+| Circuit breaker | Should calls to this dependency continue right now? | Stop sending requests to a failing dependency |
+| Bulkhead | How many resources can a workload group consume at most? | Prevent one group from exhausting all resources |
+| Fallback | When the primary operation fails, what can be returned? | Maintain controlled degraded functionality |
+| Rate limit / load shedding | Should more work be accepted? | Keep the system within capacity limits |
 
-Không cơ chế nào thay thế hoàn toàn cơ chế còn lại. Circuit breaker không tự giải phóng một thread đang bị block nếu lời gọi không có timeout; bulkhead không làm dependency khỏe lại; retry không sửa được lỗi vĩnh viễn.
+No single mechanism replaces the others. A circuit breaker does not free an already-blocked thread if a call lacks a timeout; a bulkhead does not heal the dependency; retries cannot fix permanent errors.
 
-## 3. Circuit breaker là gì?
+## 3. What is a circuit breaker?
 
-**Circuit breaker** là mẫu thiết kế theo dõi kết quả gọi một dependency và tạm thời chặn các lời gọi mới khi tỷ lệ hoặc số lượng lỗi vượt ngưỡng. Tên gọi lấy cảm hứng từ cầu dao điện: khi phát hiện điều kiện bất thường, mạch được ngắt để tránh tiếp tục gây hại; sau một khoảng thời gian, hệ thống thử lại có kiểm soát.
+A **circuit breaker** is a design pattern that monitors call outcomes to a dependency and temporarily blocks new calls when the error rate or count exceeds a threshold. Its name comes from electrical circuit breakers: when abnormal conditions are detected, the circuit trips to prevent further damage; after a period, the system tests recovery in a controlled manner.
 
-### 3.1. Mục tiêu
+### 3.1. Goals
 
-- Tránh gọi lặp lại một dependency đang lỗi hoặc quá chậm.
-- Giảm số thread và connection bị giữ trong các lời gọi chắc chắn khó thành công.
-- Bảo vệ dependency khỏi lượng retry hoặc request mới quá lớn.
-- Cho hệ thống caller trả lỗi nhanh hoặc dùng fallback.
-- Tạo khoảng thời gian để dependency phục hồi.
+- Avoid repeatedly calling a dependency that is failing or overly slow.
+- Reduce threads and connections tied up in calls unlikely to succeed.
+- Shield the dependency from heavy retries or new incoming traffic.
+- Let the caller fail fast or invoke a fallback.
+- Give the dependency breathing room to recover.
 
-Circuit breaker thường được đặt quanh lời gọi tới một dependency cụ thể, không nhất thiết bao quanh toàn bộ ứng dụng.
+Circuit breakers are usually wrapped around calls to a specific dependency rather than wrapping the entire application indiscriminately.
 
-### 3.2. Circuit breaker không phải retry
+### 3.2. A circuit breaker is not a retry
 
-Retry thực hiện lại một thao tác sau lỗi được xem là tạm thời. Circuit breaker quyết định có cho phép bắt đầu lời gọi mới hay không dựa trên trạng thái và lịch sử kết quả.
+Retries re-execute an operation after an error considered transient. A circuit breaker decides whether a new call is allowed to start based on state and outcome history.
 
-Nếu retry không giới hạn, nó có thể làm quá tải nặng hơn. Nếu circuit breaker mở, lời gọi mới thường bị từ chối ngay mà không gọi dependency. Hai cơ chế cần phối hợp để retry không vượt qua mục tiêu bảo vệ.
+Unbounded retries can worsen overload. When a circuit breaker opens, new calls are typically rejected immediately without hitting the dependency. Both mechanisms must coordinate so retries do not defeat the protection.
 
-### 3.3. Circuit breaker không sửa dependency
+### 3.3. A circuit breaker does not fix the dependency
 
-Khi breaker mở, service phía sau vẫn có thể đang lỗi. Breaker chỉ cô lập caller khỏi việc tiếp tục gọi trong một khoảng thời gian; nó không restart, sửa dữ liệu hay khôi phục dependency.
+When a breaker is open, the downstream service may still be broken. The breaker merely isolates the caller from continuing to call it for a window; it does not restart, repair data, or restore the dependency.
 
-## 4. Ba trạng thái của circuit breaker
+## 4. Three states of a circuit breaker
 
-Mô hình phổ biến có ba trạng thái: **Closed**, **Open** và **Half-Open**.
+The common model has three states: **Closed**, **Open**, and **Half-Open**.
 
-### 4.1. Closed — cho phép gọi
+### 4.1. Closed — allow calls
 
-Ở trạng thái Closed, request được phép đi tới dependency. Breaker ghi nhận kết quả như thành công, lỗi hoặc timeout trong một cửa sổ thống kê.
+In the Closed state, requests flow through to the dependency. The breaker records outcomes such as success, failure, or timeout over a statistical window.
 
-Nếu tỷ lệ lỗi, số lỗi liên tiếp hoặc tỷ lệ slow call vượt ngưỡng theo cấu hình, breaker chuyển sang Open.
+If the failure rate, consecutive failure count, or slow-call rate exceeds configured thresholds, the breaker transitions to Open.
 
-### 4.2. Open — ngắt lời gọi
+### 4.2. Open — trip and short-circuit calls
 
-Ở trạng thái Open, breaker từ chối lời gọi mới ngay lập tức hoặc chuyển sang fallback. Dependency không nhận thêm request từ caller này trong thời gian breaker mở.
+In the Open state, the breaker rejects new calls immediately or routes to a fallback. The dependency receives no further requests from this caller while the breaker stays open.
 
-Sau thời gian chờ cấu hình (*open duration* hoặc *wait duration in open state*), breaker có thể chuyển sang Half-Open.
+After a configured wait period (*open duration* or *wait duration in open state*), the breaker transitions to Half-Open.
 
-### 4.3. Half-Open — thử phục hồi
+### 4.3. Half-Open — probe recovery
 
-Half-Open cho phép một số lượng nhỏ probe request đi tới dependency để kiểm tra nó đã phục hồi chưa.
+Half-Open allows a small number of probe requests through to check whether the dependency has recovered.
 
-- Nếu các probe thành công đủ điều kiện, breaker đóng lại.
-- Nếu probe thất bại hoặc chậm vượt ngưỡng, breaker mở lại.
-- Các request vượt quá số probe cho phép có thể bị từ chối hoặc fallback trong khi đang thử.
+- If enough probes succeed per policy, the breaker closes.
+- If probes fail or exceed latency thresholds, the breaker re-opens.
+- Requests beyond the allowed probe limit may be rejected or fall back while probing is underway.
 
-Half-Open giúp tránh việc hàng trăm request đồng loạt đổ vào dependency ngay khi hết thời gian Open.
+Half-Open prevents hundreds of requests from flooding the dependency simultaneously the moment the Open timer expires.
 
-### 4.4. Sơ đồ trạng thái
+### 4.4. State diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Tỷ lệ lỗi / slow call vượt ngưỡng
-    Open --> HalfOpen: Hết thời gian chờ
-    HalfOpen --> Closed: Probe thành công
-    HalfOpen --> Open: Probe thất bại
+    Closed --> Open: Failure / slow-call rate exceeds threshold
+    Open --> HalfOpen: Wait duration expires
+    HalfOpen --> Closed: Probes succeed
+    HalfOpen --> Open: Probes fail
 ```
 
-### 4.5. Ví dụ theo thời gian
+### 4.5. Timeline example
 
-Giả sử breaker theo dõi 20 lời gọi gần nhất:
+Suppose a breaker tracks the most recent 20 calls:
 
-1. Khi 20 lời gọi đều thành công, trạng thái vẫn Closed.
-2. Nếu 12 lời gọi thất bại và tỷ lệ lỗi vượt ngưỡng 50%, breaker mở.
-3. Trong 10 giây tiếp theo, lời gọi mới bị từ chối nhanh.
-4. Sau 10 giây, breaker chuyển Half-Open và cho phép 2 probe.
-5. Nếu cả hai probe thành công, breaker đóng lại; nếu có probe thất bại, breaker mở lại theo chính sách.
+1. While all 20 calls succeed, the state stays Closed.
+2. If 12 calls fail and the error rate exceeds the 50% threshold, the breaker opens.
+3. For the next 10 seconds, new calls fail fast.
+4. After 10 seconds, the breaker enters Half-Open and permits 2 probes.
+5. If both probes succeed, the breaker closes; if a probe fails, the breaker re-opens per policy.
 
-Đây là ví dụ minh họa. Ngưỡng, cửa sổ và số probe cần chọn theo lưu lượng, latency và đặc điểm dependency thực tế.
+This is an illustrative example. Thresholds, windows, and probe counts must be chosen according to actual traffic, latency, and dependency characteristics.
 
-## 5. Cấu hình ngưỡng circuit breaker
+## 5. Configuring circuit breaker thresholds
 
-Một breaker quá nhạy có thể mở do vài lỗi ngẫu nhiên; một breaker quá chậm có thể để nhiều request giữ tài nguyên trong lúc dependency đã suy giảm.
+An overly sensitive breaker may trip on a few random blips; an overly sluggish breaker lets many requests tie up resources while the dependency is already degraded.
 
 ### 5.1. Failure rate threshold
 
-**Failure rate** là tỷ lệ lời gọi được phân loại thất bại trong cửa sổ quan sát:
+**Failure rate** is the proportion of recorded calls classified as failures within the observation window:
 
 $$
 FailureRate = \frac{FailedCalls}{RecordedCalls} \times 100\%
 $$
 
-Ví dụ 8 lỗi trong 20 lời gọi được ghi nhận tạo failure rate 40%. Nếu ngưỡng là 50%, breaker chưa mở chỉ dựa trên metric này.
+For example, 8 failures out of 20 recorded calls gives a 40% failure rate. With a 50% threshold, the breaker does not open on this metric alone.
 
 ### 5.2. Minimum number of calls
 
-Không nên tính tỷ lệ trên một mẫu quá nhỏ. Một lỗi trong một lời gọi tạo tỷ lệ 100%, nhưng có thể chỉ là lỗi đơn lẻ.
+Rates should not be computed on tiny sample sizes. One failure in one call yields 100%, yet could just be a single transient glitch.
 
-**Minimum number of calls** quy định số mẫu tối thiểu trước khi breaker đánh giá failure rate. Nếu traffic thấp, cửa sổ có thể cần thời gian dài hơn hoặc dùng tín hiệu khác.
+**Minimum number of calls** specifies the minimum sample size required before the breaker evaluates failure rate. At low traffic volumes, the window may need a longer duration or alternate signals.
 
 ### 5.3. Sliding window
 
-Breaker thường dùng một trong hai kiểu cửa sổ:
+Breakers commonly use one of two window types:
 
-- **Count-based window:** ghi nhận kết quả của N lời gọi gần nhất.
-- **Time-based window:** ghi nhận kết quả trong một khoảng thời gian gần đây.
+- **Count-based window:** records the outcomes of the last N calls.
+- **Time-based window:** records outcomes over a recent time interval.
 
-Count-based phù hợp khi muốn đánh giá theo số mẫu; time-based giúp cửa sổ có ý nghĩa theo thời gian khi traffic biến động. Cả hai cần tránh quyết định trên quá ít mẫu.
+Count-based suits fixed-sample evaluation; time-based keeps the window meaningful over time when traffic fluctuates. Both must avoid tripping on too few samples.
 
 ### 5.4. Slow call rate
 
-Một dependency có thể vẫn trả lời thành công nhưng quá chậm. Nếu chỉ đếm exception, breaker có thể không nhận ra nó đang giữ thread và connection quá lâu.
+A dependency can still return success responses yet respond far too slowly. Counting only exceptions misses the fact that it is holding threads and connections too long.
 
-**Slow call rate** theo dõi tỷ lệ lời gọi vượt một ngưỡng thời gian. Ví dụ, nếu hơn 60% lời gọi mất trên 800 ms trong cửa sổ đủ mẫu, breaker có thể mở dù phần lớn lời gọi cuối cùng vẫn thành công.
+**Slow call rate** tracks the fraction of calls exceeding a duration threshold. For example, if over 60% of calls take more than 800 ms within a sufficiently large window, the breaker can open even if most calls eventually succeed.
 
-### 5.5. Open duration và probe limit
+### 5.5. Open duration and probe limit
 
-Thời gian Open quá ngắn có thể khiến breaker liên tục đóng/mở khi dependency chưa ổn định. Thời gian quá dài có thể làm caller từ chối request ngay cả khi dependency đã phục hồi.
+Too short an Open duration causes the breaker to flap open/closed before the dependency stabilizes. Too long an Open duration causes callers to reject requests even after the dependency has recovered.
 
-Half-Open cần giới hạn số probe đồng thời hoặc tổng số probe. Số lượng nhỏ giảm tải thử nghiệm nhưng cũng làm quá trình nhận biết phục hồi chậm hơn.
+Half-Open must bound concurrent probes or total probes. Small probe counts limit test traffic, though they take slightly longer to confirm recovery.
 
-### 5.6. Phân loại kết quả
+### 5.6. Classifying outcomes
 
-Không phải mọi lỗi đều phản ánh dependency đang lỗi:
+Not every error reflects an unhealthy dependency:
 
-- HTTP 5xx, connection reset và timeout thường là ứng viên tính là failure.
-- HTTP 4xx do input sai thường là lỗi nghiệp vụ/client, không nên làm breaker mở.
-- Lỗi validation cục bộ hoặc lỗi lập trình trong caller không nhất thiết phản ánh dependency.
-- Cancellation do client đã ngắt có thể cần được bỏ qua trong thống kê breaker.
+- HTTP 5xx, connection resets, and timeouts are typical candidates to count as failures.
+- HTTP 4xx caused by invalid input are business/client errors and should not trip the breaker.
+- Local validation errors or caller programming bugs do not necessarily reflect dependency health.
+- Cancellations caused by the upstream client disconnecting may need to be excluded from breaker statistics.
 
-Quy tắc phân loại phụ thuộc giao thức và thư viện. Nếu tính mọi exception là failure, lỗi do caller có thể làm breaker mở nhầm.
+Classification rules depend on protocol and libraries. Counting every exception as a failure lets caller-side errors falsely trip the breaker.
 
-## 6. Bulkhead là gì?
+## 6. What is a bulkhead?
 
-**Bulkhead** là mẫu thiết kế chia tài nguyên thành các vùng độc lập để sự cố hoặc tải cao ở một vùng không làm cạn tài nguyên của vùng khác. Tên gọi lấy từ các vách ngăn trong tàu: một khoang bị ngập không nhất thiết làm toàn bộ tàu chìm.
+A **bulkhead** is a design pattern that partitions resources into independent compartments so an outage or heavy load in one compartment does not exhaust resources in others. The name comes from ship hull bulkheads: one flooded compartment does not necessarily sink the entire ship.
 
-### 6.1. Mục tiêu
+### 6.1. Goals
 
-- Giới hạn số request đồng thời tới từng dependency.
-- Ngăn một nhóm request giữ hết thread hoặc connection.
-- Tách workload theo tenant, loại request hoặc mức ưu tiên.
-- Giữ một phần capacity cho chức năng quan trọng.
-- Giảm phạm vi ảnh hưởng khi một thành phần chậm hoặc lỗi.
+- Bound concurrent requests to each dependency.
+- Prevent one group of requests from tying up all threads or connections.
+- Separate workloads by tenant, request type, or priority.
+- Preserve reserved capacity for critical features.
+- Limit blast radius when a component slows down or fails.
 
-### 6.2. Ví dụ không có bulkhead
+### 6.2. Example without a bulkhead
 
-Một API dùng chung pool 100 thread cho ba dependency:
+An API shares a single 100-thread pool across three dependencies:
 
-| Dependency | Số lời gọi đang chờ |
+| Dependency | Pending calls |
 | --- | ---: |
-| Hồ sơ | 10 |
-| Thanh toán | 80 |
-| Tìm kiếm | 10 |
+| Profile | 10 |
+| Payment | 80 |
+| Search | 10 |
 
-Nếu 80 lời gọi thanh toán bị treo, chúng có thể chiếm phần lớn pool. Request hồ sơ hoặc tìm kiếm mới không còn thread để chạy, dù các dependency này vẫn khỏe.
+If those 80 payment calls hang, they can consume nearly the entire pool. New profile or search requests have no threads left to run, even though those dependencies are completely healthy.
 
-### 6.3. Ví dụ có bulkhead
+### 6.3. Example with a bulkhead
 
-Chia pool hoặc semaphore riêng:
+Assign separate pools or semaphores:
 
-| Dependency | Giới hạn đồng thời |
+| Dependency | Concurrency limit |
 | --- | ---: |
-| Hồ sơ | 30 |
-| Thanh toán | 20 |
-| Tìm kiếm | 20 |
-| Dự phòng/điều phối | 30 |
+| Profile | 30 |
+| Payment | 20 |
+| Search | 20 |
+| Reserve / coordination | 30 |
 
-Nếu thanh toán chậm, tối đa 20 lời gọi trong vùng đó bị giữ tài nguyên. Các vùng khác vẫn còn capacity. Số lượng trên chỉ là ví dụ; cần tính theo số CPU, thời gian giữ tài nguyên và giới hạn downstream.
+If payments slow down, at most 20 calls in that compartment tie up resources. Other compartments retain capacity. These numbers are illustrative; actual sizing must reflect CPU cores, resource hold times, and downstream limits.
 
-## 7. Các cách triển khai bulkhead
+## 7. Ways to implement bulkheads
 
-Bulkhead có thể được áp dụng ở nhiều tầng, từ một semaphore trong process tới ranh giới container hoặc cluster.
+Bulkheads can be applied at multiple layers, from in-process semaphores to container or cluster boundaries.
 
 ### 7.1. Thread-pool bulkhead
 
-Mỗi dependency hoặc nhóm workload dùng một thread pool riêng với số worker và queue riêng.
+Each dependency or workload group uses a dedicated thread pool with its own worker count and queue.
 
-Ưu điểm:
+Advantages:
 
-- Một dependency chậm không chiếm hết worker của dependency khác.
-- Có thể cấu hình timeout, queue và mức ưu tiên riêng.
-- Dễ quan sát số worker bận và queue theo vùng.
+- A slow dependency cannot exhaust workers belonging to other dependencies.
+- Timeouts, queues, and priorities can be configured independently.
+- Busy workers and queue depth are easy to observe per compartment.
 
-Chi phí:
+Costs:
 
-- Tăng số thread và memory stack.
-- Context switch và scheduling overhead có thể tăng.
-- Pool quá nhỏ làm throughput thấp; pool quá lớn lại gây oversubscription.
+- Increases thread counts and stack memory.
+- Context-switching and scheduling overhead can rise.
+- Too small a pool limits throughput; too large a pool causes oversubscription.
 
-Không nên tạo một thread pool không giới hạn cho mỗi request hoặc mỗi khách hàng. Pool cần số lượng worker và queue có giới hạn.
+Never spawn an unbounded thread pool per request or per customer. Pools require bounded worker counts and bounded queues.
 
 ### 7.2. Semaphore bulkhead
 
-Semaphore giới hạn số lời gọi đồng thời mà không nhất thiết tạo thread pool riêng. Trước khi gọi dependency, request phải lấy permit; khi hoàn tất hoặc thất bại, permit được trả lại.
+A semaphore limits concurrent calls without necessarily creating separate thread pools. Before calling the dependency, a request must acquire a permit; upon completion or failure, the permit is released.
 
 ```text
 if acquirePermit():
@@ -290,378 +290,378 @@ else:
     rejectFastOrFallback()
 ```
 
-Semaphore phù hợp khi runtime đã quản lý thread hoặc async task. Cần bảo đảm permit luôn được trả trong mọi nhánh, kể cả exception và cancellation. Nếu quên release, capacity sẽ giảm dần tới khi không còn lời gọi nào được phép.
+Semaphores suit runtimes that already manage threads or async tasks. Ensure permits are always released along every path, including exceptions and cancellations. Leaking permits gradually shrinks capacity until no calls are permitted.
 
 ### 7.3. Connection-pool bulkhead
 
-Mỗi dependency hoặc workload có thể có connection pool riêng với giới hạn tối đa. Khi một database hoặc service chậm, nó không chiếm toàn bộ connection dành cho các dependency khác.
+Each dependency or workload can have its own connection pool with a maximum size. When one database or service slows down, it cannot consume all connections reserved for other dependencies.
 
-Connection pool cần giới hạn:
+Connection pools must bound:
 
-- Tổng connection.
-- Thời gian chờ lấy connection.
-- Thời gian giữ connection.
-- Idle timeout và validation policy.
+- Total connections.
+- Wait time to acquire a connection.
+- Connection hold duration.
+- Idle timeouts and validation policies.
 
-Tăng pool size không luôn tăng throughput. Nếu database chỉ xử lý tốt 50 query đồng thời, mở 500 connection có thể làm queue và contention nặng hơn.
+Increasing pool size does not always increase throughput. If a database only handles 50 concurrent queries efficiently, opening 500 connections can worsen queuing and contention.
 
-### 7.4. Bounded queue và load shedding
+### 7.4. Bounded queues and load shedding
 
-Queue cần có giới hạn dung lượng. Khi queue đầy, hệ thống có thể từ chối sớm, trả lỗi có thể retry sau hoặc giảm chất lượng chức năng.
+Queues must have bounded capacity. When full, the system can reject early, return a retryable error, or degrade functionality.
 
-Queue không giới hạn có thể biến overload thành độ trễ rất lớn và tiêu thụ memory tới khi process bị OOM. Bounded queue tạo điểm kiểm soát rõ ràng.
+Unbounded queues turn overload into huge latency and consume memory until the process hits OOM. Bounded queues create an explicit control point.
 
-Load shedding loại bỏ công việc vượt năng lực trước khi nó tiêu tốn quá nhiều tài nguyên. Cần ưu tiên request quan trọng và tránh loại bỏ tùy tiện các thao tác đã bắt đầu có side effect.
+Load shedding drops excess work before it consumes substantial resources. Prioritize critical requests and avoid arbitrarily dropping operations that have already triggered side effects.
 
-### 7.5. Process, container và node isolation
+### 7.5. Process, container, and node isolation
 
-Với hệ thống lớn, có thể tách workload thành process, container, VM hoặc node riêng. Ranh giới này cung cấp giới hạn tài nguyên và miền lỗi khác nhau:
+At larger scale, workloads can be split into separate processes, containers, VMs, or nodes. These boundaries provide different resource limits and fault domains:
 
-- Process tách address space và giới hạn một số loại lỗi bộ nhớ.
-- Container/cgroup có thể đặt CPU, memory, PID và I/O limits.
-- VM tạo ranh giới kernel/guest riêng.
-- Node hoặc cluster riêng giảm ảnh hưởng từ lỗi phần cứng hoặc quá tải cục bộ.
+- Processes separate address spaces and contain certain memory faults.
+- Containers/cgroups enforce CPU, memory, PID, and I/O limits.
+- VMs establish separate guest kernels.
+- Dedicated nodes or clusters isolate hardware failures or local overload.
 
-Các ranh giới này có chi phí vận hành, mạng và đồng bộ dữ liệu. Container không tự động tạo fault isolation tuyệt đối vì vẫn có thể chia sẻ kernel, host network, storage hoặc control plane.
+These boundaries carry operational, networking, and data-sync costs. Containers do not automatically provide absolute fault isolation because they may still share kernels, host networks, storage, or control planes.
 
-## 8. Timeout, deadline và cancellation
+## 8. Timeouts, deadlines, and cancellation
 
-Circuit breaker cần được kết hợp với timeout. Nếu một lời gọi có thể chờ vô hạn, breaker có thể ngăn request mới nhưng các request đã chạy vẫn giữ thread, connection và memory.
+Circuit breakers must be paired with timeouts. If a call can wait forever, the breaker can stop new requests while already-running requests still tie up threads, connections, and memory.
 
 ### 8.1. Timeout
 
-**Timeout** là giới hạn thời gian chờ cho một thao tác cụ thể. Khi hết thời gian, caller ngừng chờ và xử lý kết quả như timeout/failure.
+A **timeout** is the maximum wait time for a specific operation. When it expires, the caller stops waiting and treats the outcome as a timeout/failure.
 
-Timeout cần được đặt cho:
+Timeouts should be configured for:
 
-- Lấy connection từ pool.
-- Thiết lập TCP/TLS connection.
-- Gửi request và nhận response.
-- Đọc/ghi database.
-- Chờ lock hoặc semaphore.
-- Chờ queue hoặc message.
+- Acquiring a connection from a pool.
+- Establishing TCP/TLS connections.
+- Sending requests and receiving responses.
+- Database reads/writes.
+- Waiting on locks or semaphores.
+- Waiting on queues or messages.
 
-Timeout ở từng tầng cần phối hợp. Nếu application timeout là 2 giây nhưng database query timeout là 10 giây, caller có thể bỏ cuộc trong khi query vẫn tiếp tục chiếm tài nguyên phía sau.
+Timeouts across layers must align. If an application timeout is 2 seconds while the database query timeout is 10 seconds, the caller may give up while the query keeps consuming backend resources.
 
 ### 8.2. Deadline
 
-**Deadline** là thời điểm tuyệt đối mà request phải hoàn tất. Một request có tổng ngân sách 1 giây có thể dùng:
+A **deadline** is an absolute point in time by which the request must finish. A request with a 1-second total budget might allocate:
 
-- 100 ms cho xác thực.
-- 500 ms cho truy vấn dependency.
-- 200 ms cho xử lý và serialize.
-- 200 ms dự phòng cho network và scheduling.
+- 100 ms for authentication.
+- 500 ms for dependency queries.
+- 200 ms for processing and serialization.
+- 200 ms buffer for networking and scheduling.
 
-Các service downstream nên nhận deadline còn lại thay vì mỗi tầng tự bắt đầu một timeout mới dài như nhau. Nếu mỗi tầng đặt timeout độc lập 1 giây, chuỗi 4 tầng có thể kéo dài gần 4 giây.
+Downstream services should receive the remaining deadline rather than each layer starting an independent full-length timeout. If every layer sets an independent 1-second timeout, a 4-layer chain can stretch to nearly 4 seconds.
 
 ### 8.3. Cancellation
 
-Khi client timeout hoặc hủy request, caller nên truyền cancellation tới các thao tác downstream nếu giao thức và runtime hỗ trợ. Nếu không, công việc có thể tiếp tục chạy và tiêu tốn tài nguyên dù kết quả không còn được sử dụng.
+When a client times out or cancels a request, the caller should propagate cancellation to downstream operations if the protocol and runtime support it. Otherwise, work can keep running and wasting resources even though the result is no longer needed.
 
-Cancellation cần an toàn với side effect. Hủy một thao tác ghi không có nghĩa chắc chắn server chưa ghi dữ liệu; caller cần kiểm tra trạng thái hoặc dùng idempotency key.
+Cancellation must handle side effects safely. Canceling a write call does not prove the server did not commit data; callers must check status or use idempotency keys.
 
-## 9. Retry có kiểm soát
+## 9. Controlled retries
 
-Retry có thể vượt qua lỗi tạm thời như packet loss ngắn, leader election hoặc một lần reset connection. Nhưng retry cũng tạo thêm tải và có thể khuếch đại sự cố.
+Retries can recover from transient errors such as brief packet loss, leader elections, or a connection reset. Yet retries also add load and can amplify incidents.
 
-### 9.1. Chỉ retry khi có lý do
+### 9.1. Retry only with good reason
 
-Trước khi retry, xác định:
+Before retrying, verify:
 
-- Lỗi có khả năng tạm thời hay vĩnh viễn?
-- Thao tác có idempotent không?
-- Request còn deadline không?
-- Dependency có đang quá tải hoặc breaker đang Open không?
-- Có retry ở nhiều tầng cùng lúc không?
+- Is the error likely transient or permanent?
+- Is the operation idempotent?
+- Does the request still have deadline remaining?
+- Is the dependency already overloaded or is the breaker Open?
+- Are multiple layers retrying simultaneously?
 
-Không nên retry lỗi validation, permission denied hoặc dữ liệu sai nếu không có thay đổi đầu vào.
+Do not retry validation errors, permission denied, or malformed inputs unless the input changes.
 
 ### 9.2. Exponential backoff
 
-Exponential backoff tăng thời gian chờ sau mỗi lần retry. Trong công thức, `n` bắt đầu từ 0 ở lần retry đầu tiên:
+Exponential backoff increases wait duration after each retry. In the formula, `n` starts at 0 on the first retry:
 
 $$
 delay_n = min(maxDelay, baseDelay \times 2^n)
 $$
 
-Ví dụ base delay 100 ms và max delay 1.600 ms:
+Example with base delay 100 ms and max delay 1,600 ms:
 
-| Lần retry | Delay trước jitter |
+| Retry attempt | Delay before jitter |
 | ---: | ---: |
 | 1 | 100 ms |
 | 2 | 200 ms |
 | 3 | 400 ms |
 | 4 | 800 ms |
-| 5 | 1.600 ms |
+| 5 | 1,600 ms |
 
-Giới hạn max delay và số lần retry để request không chờ vô hạn.
+Bound max delay and attempt counts so requests do not wait forever.
 
 ### 9.3. Jitter
 
-Nếu hàng nghìn client retry cùng lúc theo một lịch giống nhau, chúng có thể tạo một đợt tải đồng bộ (*thundering herd*). Jitter thêm biến thiên ngẫu nhiên vào thời gian chờ để phân tán request.
+If thousands of clients retry simultaneously on an identical schedule, they can create a synchronized load spike (*thundering herd*). Jitter adds random variation to wait times to spread requests out.
 
-Ví dụ full jitter chọn delay ngẫu nhiên trong khoảng từ 0 tới giá trị backoff hiện tại. Các chiến lược jitter khác có thể dùng khoảng hẹp hơn tùy yêu cầu.
+For instance, full jitter picks a random delay between 0 and the current backoff cap. Other jitter strategies may use narrower intervals as needed.
 
 ### 9.4. Retry budget
 
-**Retry budget** giới hạn tỷ lệ hoặc số lượng retry so với request gốc trong một khoảng thời gian. Khi budget cạn, hệ thống từ chối retry mới để không làm overload nặng hơn.
+A **retry budget** limits the ratio or count of retries relative to original requests over a time window. When the budget runs out, the system rejects new retries to avoid worsening overload.
 
-Có thể giới hạn số lần retry mỗi request và tổng retry rate của service. Cần tránh retry ở mọi tầng: nếu ba tầng đều retry 3 lần, một request gốc có thể tạo nhiều lần gọi downstream.
+You can cap retries per request as well as aggregate service retry rate. Avoid retrying at every layer: if three layers each retry 3 times, one original request can spawn many downstream calls.
 
 ### 9.5. Idempotency
 
-Một thao tác **idempotent** có thể thực hiện lặp lại mà kết quả nghiệp vụ cuối cùng không thay đổi sau lần thành công đầu tiên.
+An **idempotent** operation can be repeated without altering the final business outcome beyond the first successful execution.
 
-GET thường được thiết kế để không tạo side effect; POST tạo thanh toán hoặc đơn hàng có thể không idempotent nếu mỗi lần gọi tạo một giao dịch mới.
+GET requests are typically designed to have no side effects; POST requests creating payments or orders may not be idempotent if every call creates a new transaction.
 
-Với thao tác ghi, có thể dùng idempotency key hoặc request ID được lưu bền vững để server nhận ra lần gửi lại của cùng một ý định. Chỉ retry khi biết cách xử lý trường hợp response bị mất sau khi server đã thực hiện side effect.
+For writes, use persistent idempotency keys or request IDs so the server recognizes resends of the same intent. Retry only when you know how to handle responses lost after the server executed the side effect.
 
-## 10. Fallback và graceful degradation
+## 10. Fallbacks and graceful degradation
 
-Khi circuit breaker Open hoặc bulkhead từ chối lời gọi, ứng dụng cần quyết định hành vi thay thế. **Fallback** là kết quả hoặc đường xử lý dự phòng; **graceful degradation** là duy trì phần chức năng quan trọng trong khi tạm giảm hoặc bỏ một số chức năng phụ.
+When a circuit breaker is Open or a bulkhead rejects a call, the application must decide on alternate behavior. A **fallback** is a substitute outcome or execution path; **graceful degradation** preserves core functionality while temporarily reducing or dropping secondary features.
 
-### 10.1. Các dạng fallback
+### 10.1. Types of fallbacks
 
-- Trả dữ liệu cache gần nhất với timestamp rõ ràng.
-- Dùng giá trị mặc định an toàn cho chức năng không thiết yếu.
-- Trả thông tin một phần và đánh dấu phần chưa có.
-- Xếp công việc vào queue để xử lý bất đồng bộ nếu nghiệp vụ cho phép.
-- Trả lỗi có thể thử lại sau kèm mã hoặc thời gian gợi ý.
-- Tắt tạm chức năng phụ như gợi ý, phân tích hoặc nội dung cá nhân hóa.
+- Return the latest cached data with a clear timestamp.
+- Use safe default values for non-essential features.
+- Return partial information and mark missing sections.
+- Enqueue work for asynchronous processing if business rules permit.
+- Return a retryable error with a status code or suggested wait time.
+- Temporarily disable secondary features such as recommendations, analytics, or personalization.
 
-### 10.2. Fallback phải đúng ngữ nghĩa
+### 10.2. Fallbacks must be semantically valid
 
-Không phải dữ liệu cũ nào cũng an toàn:
+Not all stale data is safe:
 
-- Giá sản phẩm cũ có thể gây giao dịch sai.
-- Trạng thái thanh toán cũ có thể dẫn tới ghi nhận trùng.
-- Cache hồ sơ cũ có thể chấp nhận được nếu hiển thị rõ thời điểm cập nhật.
-- Giá trị mặc định cho quyền truy cập không được làm tăng quyền người dùng.
+- Stale product prices can cause incorrect transactions.
+- Stale payment statuses can lead to duplicate recording.
+- Stale profile cache may be acceptable if update timestamp is clearly shown.
+- Default values for access permissions must never elevate user privileges.
 
-Fallback phải được đánh giá theo tính nhất quán, độ mới dữ liệu, bảo mật và tác động nghiệp vụ.
+Fallbacks must be evaluated for consistency, data freshness, security, and business impact.
 
 ### 10.3. Fail fast
 
-Khi breaker Open hoặc bulkhead hết permit, fail fast giúp caller nhận kết quả sớm thay vì xếp hàng chờ một dependency đang lỗi. Lỗi trả về cần có ý nghĩa rõ, ví dụ service unavailable hoặc dependency overloaded, để client có thể xử lý phù hợp.
+When a breaker is Open or a bulkhead is out of permits, failing fast gives callers an immediate response rather than queuing behind a broken dependency. Returned errors should be clear, such as service unavailable or dependency overloaded, so clients can react appropriately.
 
-Không nên trả thành công giả nếu thao tác quan trọng chưa thực hiện. Nếu dùng fallback, response cần phân biệt dữ liệu dự phòng với dữ liệu chính thức khi điều đó quan trọng với người dùng.
+Never return fake success if a critical operation never executed. When using fallbacks, responses should distinguish fallback data from authoritative data whenever that matters to users.
 
-## 11. Kết hợp circuit breaker và bulkhead
+## 11. Combining circuit breakers and bulkheads
 
-Hai mẫu này bổ trợ nhau:
+These two patterns reinforce each other:
 
-- Bulkhead giới hạn số lời gọi đang chạy hoặc đang chờ.
-- Timeout giới hạn thời gian một lời gọi giữ tài nguyên.
-- Circuit breaker ngăn bắt đầu thêm lời gọi khi dependency có dấu hiệu lỗi.
-- Retry có budget chỉ thử lại lỗi tạm thời khi còn thời gian.
-- Fallback hoặc fail fast xác định response khi không thể gọi dependency.
+- Bulkheads bound how many calls are active or queued.
+- Timeouts bound how long a call holds resources.
+- Circuit breakers stop initiating additional calls when a dependency shows failure patterns.
+- Budgeted retries only retry transient errors when time remains.
+- Fallbacks or fail-fast dictate the response when the dependency cannot be called.
 
-### 11.1. Thứ tự xử lý
+### 11.1. Processing order
 
-Một luồng xử lý khái quát:
+A conceptual flow:
 
 ```mermaid
 flowchart TD
-    A["Request đến"] --> B["Kiểm tra deadline và chính sách"]
-    B --> C{"Circuit breaker cho phép?"}
-    C -- "Không" --> F["Fallback hoặc fail fast"]
-    C -- "Có" --> D{"Lấy bulkhead permit?"}
-    D -- "Không" --> F
-    D -- "Có" --> E["Gọi dependency với timeout còn lại"]
-    E --> G{"Kết quả"}
-    G -- "Thành công" --> H["Trả kết quả"]
-    G -- "Lỗi tạm thời và còn budget" --> I["Backoff + jitter rồi thử lại"]
+    A["Request arrives"] --> B["Check deadline and policy"]
+    B --> C{"Circuit breaker allows?"}
+    C -- "No" --> F["Fallback or fail fast"]
+    C -- "Yes" --> D{"Acquire bulkhead permit?"}
+    D -- "No" --> F
+    D -- "Yes" --> E["Call dependency with remaining timeout"]
+    E --> G{"Outcome"}
+    G -- "Success" --> H["Return result"]
+    G -- "Transient error and budget left" --> I["Backoff + jitter then retry"]
     I --> C
-    G -- "Lỗi khác" --> F
+    G -- "Other error" --> F
 ```
 
-Thứ tự thực tế phụ thuộc thư viện và mô hình đồng bộ/bất đồng bộ. Ví dụ, permit có thể được lấy trước khi kiểm tra breaker trong một số thiết kế; điều quan trọng là không giữ permit trong lúc chờ backoff và phải giải phóng permit sau mỗi lần gọi hoàn tất.
+Exact order depends on library conventions and sync/async models. For example, permits may be acquired before checking the breaker in some designs; what matters is never holding a permit while sleeping for backoff and always releasing permits after each attempt completes.
 
-### 11.2. Không giữ tài nguyên trong lúc retry delay
+### 11.2. Do not hold resources during retry delays
 
-Nếu một thread hoặc semaphore permit bị giữ trong suốt thời gian backoff, retry có thể làm bulkhead cạn dù không có request nào thực sự đang gọi dependency.
+If a thread or semaphore permit is held throughout backoff sleep, retries can exhaust the bulkhead even when zero calls are actively hitting the dependency.
 
-Thiết kế thường nên:
+Designs should normally:
 
-1. Thực hiện một attempt trong giới hạn timeout.
-2. Giải phóng connection/permit sau attempt.
-3. Chờ backoff mà không giữ tài nguyên downstream.
-4. Kiểm tra deadline, retry budget và breaker trước attempt tiếp theo.
+1. Execute one attempt within the remaining timeout.
+2. Release the connection/permit after the attempt.
+3. Wait through backoff without holding downstream resources.
+4. Re-check deadline, retry budget, and breaker before the next attempt.
 
-### 11.3. Phân vùng theo dependency và mức ưu tiên
+### 11.3. Partitioning by dependency and priority
 
-Không nhất thiết cần một pool riêng cho mọi endpoint. Có thể nhóm theo dependency hoặc loại tài nguyên chung. Tuy nhiên, các chức năng có mức quan trọng khác nhau nên có ngân sách rõ ràng để request nền không chiếm hết capacity của request tương tác.
+You do not necessarily need a separate pool for every endpoint. Workloads can be grouped by dependency or shared resource type. However, features of differing criticality should have explicit budgets so background jobs cannot starve interactive user requests.
 
-## 12. Ví dụ: service đơn hàng phụ thuộc thanh toán
+## 12. Example: an order service depending on payments
 
-Giả sử Order Service xử lý 500 request/s. Mỗi request cần gọi Payment Service; Payment bình thường trả lời trong 80 ms nhưng đang có sự cố khiến p99 tăng lên 5 giây và nhiều request timeout.
+Suppose Order Service handles 500 requests/s. Each request must call Payment Service; Payment normally replies in 80 ms, but an incident pushes p99 to 5 seconds and many calls time out.
 
-### 12.1. Nếu không có bảo vệ
+### 12.1. Without protection
 
-- 500 request/s tiếp tục tới Order.
-- Lời gọi Payment giữ worker khoảng 5 giây.
-- Theo định luật Little, số lời gọi đang chờ có thể tiến tới khoảng 2.500 nếu tốc độ đến và thời gian chờ duy trì như giả định.
-- Thread pool và connection pool bị chiếm.
-- Request xem trạng thái đơn hàng hoặc thao tác không cần thanh toán cũng bị ảnh hưởng nếu dùng chung pool.
-- Retry làm Payment nhận thêm tải khi đang suy giảm.
+- 500 requests/s keep arriving at Order.
+- Payment calls tie up workers for ~5 seconds.
+- By Little's Law, pending calls can approach ~2,500 if arrival rate and wait time persist as assumed.
+- Thread pools and connection pools fill up.
+- Requests checking order status or operations not needing payment also suffer if they share the pool.
+- Retries push extra load onto Payment while it is already degraded.
 
-Con số 2.500 là phép ước lượng minh họa: `L = λ × W = 500 × 5`. Thực tế còn phụ thuộc concurrency limit, queue, timeout, tỷ lệ lỗi và request mix.
+The figure 2,500 is an illustrative estimate: `L = λ × W = 500 × 5`. Actual behavior also depends on concurrency limits, queues, timeouts, error rates, and request mix.
 
-### 12.2. Thiết kế có bulkhead
+### 12.2. Design with a bulkhead
 
-Order Service dành tối đa 40 concurrent call và queue ngắn cho Payment. Request vượt giới hạn được từ chối sớm hoặc chuyển sang quy trình thanh toán bất đồng bộ nếu nghiệp vụ cho phép.
+Order Service allocates at most 40 concurrent calls and a short queue for Payment. Requests beyond that limit are rejected early or shifted to an asynchronous payment flow if business logic permits.
 
-Các request đọc trạng thái đơn hàng dùng pool hoặc semaphore riêng, nên không bị 40 lời gọi Payment chiếm hết worker.
+Order-status read requests use a separate pool or semaphore, so those 40 Payment calls cannot exhaust their workers.
 
-### 12.3. Thêm circuit breaker
+### 12.3. Adding a circuit breaker
 
-Breaker theo dõi failure rate và slow call rate của Payment. Khi vượt ngưỡng với đủ mẫu, nó chuyển Open trong một khoảng thời gian. Order Service ngừng gọi Payment, trả trạng thái “đang xử lý” hoặc lỗi có thể thử lại theo hợp đồng API.
+The breaker monitors Payment's failure rate and slow-call rate. Once thresholds are crossed with enough samples, it opens for a period. Order Service stops calling Payment, returning an "in processing" status or a retryable error per API contract.
 
-Sau thời gian Open, một số probe được phép đi qua. Nếu Payment phục hồi, breaker đóng lại. Nếu vẫn lỗi, breaker mở lại và tiếp tục bảo vệ caller.
+After the Open window, a few probes pass through. If Payment has recovered, the breaker closes. If still failing, it re-opens and continues protecting the caller.
 
-### 12.4. Quy trình thanh toán an toàn
+### 12.4. Safe payment flow
 
-Thanh toán có side effect nên không thể retry tùy tiện. Order Service cần idempotency key hoặc transaction ID ổn định cho cùng một ý định thanh toán. Nếu timeout xảy ra sau khi Payment đã trừ tiền nhưng response bị mất, caller cần truy vấn trạng thái theo ID hoặc gửi lại cùng idempotency key, tránh tạo giao dịch thứ hai.
+Payments have side effects and cannot be retried blindly. Order Service needs a stable idempotency key or transaction ID for the same payment intent. If a timeout occurs after Payment captured funds but the response was lost, the caller must query status by ID or resend with the same idempotency key, avoiding creating a second transaction.
 
-## 13. Quan sát và vận hành
+## 13. Observability and operations
 
-Circuit breaker và bulkhead chỉ hữu ích khi trạng thái của chúng có thể quan sát được. Cần theo dõi cả caller lẫn dependency.
+Circuit breakers and bulkheads are only useful when their states are observable. Monitor both caller and dependency.
 
-### 13.1. Metric cho circuit breaker
+### 13.1. Circuit breaker metrics
 
-- Trạng thái hiện tại: Closed, Open hoặc Half-Open.
-- Số lần chuyển trạng thái.
-- Failure rate và slow call rate.
-- Số lời gọi được cho phép, bị từ chối và probe.
-- Số lỗi theo loại: timeout, connection error, HTTP status, cancellation.
-- Thời gian breaker ở trạng thái Open.
+- Current state: Closed, Open, or Half-Open.
+- State transition counts.
+- Failure rate and slow-call rate.
+- Permitted, rejected, and probe call counts.
+- Errors by type: timeout, connection error, HTTP status, cancellation.
+- Time spent in Open state.
 
-### 13.2. Metric cho bulkhead
+### 13.2. Bulkhead metrics
 
-- Số worker đang hoạt động và số worker nhàn rỗi.
-- Số permit đang dùng và permit còn trống.
-- Queue depth, queue wait time và số lần queue đầy.
-- Số request bị reject bởi bulkhead.
-- Connection pool active/idle/pending.
-- Thread count, memory và context switch nếu phù hợp.
+- Active and idle workers.
+- In-use and available permits.
+- Queue depth, queue wait time, and queue-full counts.
+- Requests rejected by the bulkhead.
+- Connection pool active/idle/pending counts.
+- Thread counts, memory, and context switches where relevant.
 
-### 13.3. Metric cho dependency và request
+### 13.3. Dependency and request metrics
 
-- Request rate, success/error rate và latency percentile.
-- Timeout, retry attempt và retry budget exhaustion.
-- Deadline exceeded và cancellation.
-- Downstream saturation, CPU, memory, I/O và queue.
-- Fallback count và tỷ lệ response suy giảm.
+- Request rate, success/error rate, and latency percentiles.
+- Timeouts, retry attempts, and retry budget exhaustion.
+- Deadline exceeded and cancellation counts.
+- Downstream saturation, CPU, memory, I/O, and queues.
+- Fallback counts and degraded response ratio.
 
-### 13.4. Log và distributed trace
+### 13.4. Logs and distributed traces
 
-Log nên ghi dependency, operation, timeout, breaker state, attempt number và lý do fallback mà không ghi secret hoặc dữ liệu nhạy cảm.
+Logs should capture dependency, operation, timeout, breaker state, attempt number, and fallback reason without logging secrets or sensitive data.
 
-Distributed trace giúp thấy một request chờ bao lâu ở từng dependency, retry ở đâu và service nào tạo ra phần lớn latency. Cần giữ trace context qua RPC/message và tránh tạo quá nhiều span làm overhead tăng mạnh.
+Distributed traces reveal how long a request waited at each dependency, where retries occurred, and which service contributed most latency. Propagate trace context across RPC/messaging while avoiding excessive spans that drive up overhead.
 
-### 13.5. Cảnh báo theo hành vi
+### 13.5. Behavioral alerting
 
-Không nên chỉ cảnh báo khi breaker Open; một breaker có thể mở ngắn trong đợt deploy bình thường. Cần kết hợp:
+Do not alert merely because a breaker opened; a breaker may trip briefly during normal deployments. Combine signals:
 
-- Tỷ lệ lỗi và latency của dependency.
-- Số request bị breaker từ chối.
-- Bulkhead saturation kéo dài.
-- Retry rate tăng bất thường.
-- Error rate và SLO của chức năng đầu cuối.
+- Dependency error rate and latency.
+- Requests rejected by the breaker.
+- Sustained bulkhead saturation.
+- Unusual spikes in retry rate.
+- End-to-end feature error rate and SLOs.
 
-## 14. Kiểm thử khả năng cô lập lỗi
+## 14. Testing fault isolation
 
-Không nên chỉ kiểm tra đường thành công. Cần tạo tình huống dependency chậm, lỗi hoặc phục hồi để xác nhận hệ thống phản ứng đúng.
+Do not test only the happy path. Simulate slow, failing, and recovering dependencies to confirm the system responds properly.
 
-### 14.1. Các kịch bản thử
+### 14.1. Test scenarios
 
-- Dependency trả 5xx liên tục.
-- Dependency không phản hồi hoặc phản hồi sau timeout.
-- Kết nối bị reset giữa request và response.
-- Dependency thành công chậm hơn slow-call threshold.
-- Queue bulkhead đầy.
-- Một nhóm tenant tạo tải lớn hơn bình thường.
-- Dependency phục hồi sau một khoảng Open.
-- Response bị mất sau khi side effect đã hoàn tất.
+- Dependency consistently returns 5xx.
+- Dependency stops responding or responds past timeout.
+- Connections reset between request and response.
+- Dependency succeeds slower than the slow-call threshold.
+- Bulkhead queue fills up.
+- One tenant group sends heavier load than normal.
+- Dependency recovers after an Open period.
+- Response is lost after side effects already committed.
 
-### 14.2. Tiêu chí kiểm thử
+### 14.2. Verification criteria
 
-- Request không giữ thread/connection vô hạn.
-- Breaker chuyển Open đúng khi đủ mẫu và vượt ngưỡng.
-- Half-Open chỉ cho phép số probe đã cấu hình.
-- Bulkhead bảo vệ được pool của workload khác.
-- Retry có giới hạn và có backoff/jitter.
-- Permit/connection được giải phóng sau success, failure và cancellation.
-- Fallback không vi phạm tính đúng đắn nghiệp vụ.
-- Khi dependency phục hồi, hệ thống quay lại trạng thái bình thường mà không tạo burst lớn.
+- Requests do not hold threads/connections indefinitely.
+- Breaker transitions to Open accurately when sample minimums and thresholds are met.
+- Half-Open permits only the configured number of probes.
+- Bulkheads protect pools for unrelated workloads.
+- Retries are bounded and apply backoff/jitter.
+- Permits/connections are released across success, failure, and cancellation paths.
+- Fallbacks do not violate business correctness.
+- When the dependency recovers, the system returns to normal without a massive burst.
 
-### 14.3. Fault injection và chaos testing
+### 14.3. Fault injection and chaos testing
 
-Fault injection có thể thêm latency, drop request, reset connection hoặc làm một dependency trả lỗi trong môi trường thử nghiệm. Chaos testing mở rộng kiểm tra bằng cách tạo sự cố có kiểm soát trong một phạm vi và thời gian xác định.
+Fault injection can introduce latency, drop requests, reset connections, or force dependency errors in test environments. Chaos testing extends validation by injecting controlled faults within a defined scope and duration.
 
-Bắt đầu trong môi trường test hoặc một phạm vi nhỏ có thể quan sát. Đặt điều kiện dừng và theo dõi SLO để tránh gây sự cố ngoài phạm vi dự kiến.
+Start in test environments or a small observable blast radius. Set abort criteria and monitor SLOs to avoid causing unintended damage.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Circuit breaker tự sửa dependency.” | Nó ngừng gọi trong một thời gian và thử phục hồi; không sửa service hoặc dữ liệu. |
-| “Breaker Open nghĩa mọi request đều thất bại.” | Caller có thể dùng fallback hoặc một đường xử lý khác; chỉ lời gọi qua breaker bị chặn. |
-| “Bulkhead và circuit breaker là một.” | Bulkhead giới hạn tài nguyên; breaker chặn lời gọi dựa trên tín hiệu lỗi. |
-| “Timeout đã đủ để ngăn cascading failure.” | Timeout giới hạn thời gian chờ nhưng vẫn có thể tạo nhiều request đồng thời; cần bulkhead và load shedding. |
-| “Retry càng nhiều càng đáng tin cậy.” | Retry không giới hạn khuếch đại tải và có thể tạo duplicate side effect. |
-| “Mọi HTTP 4xx đều phải làm breaker mở.” | Lỗi client/input thường không phản ánh sức khỏe dependency; cần phân loại lỗi. |
-| “Half-Open cho mọi request đi qua.” | Nó chỉ cho phép một số probe giới hạn để kiểm tra phục hồi. |
-| “Thread pool lớn luôn tăng throughput.” | Pool quá lớn có thể gây oversubscription, queue và contention ở downstream. |
-| “Queue dài giúp không mất request.” | Queue không giới hạn có thể làm latency và memory tăng tới khi hệ thống sụp. |
-| “Fallback luôn có thể trả cache cũ.” | Dữ liệu cũ có thể sai hoặc không an toàn với thanh toán, quyền truy cập và nghiệp vụ nhạy cảm. |
-| “Client timeout nghĩa thao tác server chưa xảy ra.” | Server có thể đã hoàn tất side effect nhưng response bị mất; cần idempotency hoặc truy vấn trạng thái. |
-| “Container tự tạo fault isolation tuyệt đối.” | Container thường chia sẻ kernel và có thể chia sẻ network, storage hoặc control plane. |
+| "Circuit breakers fix the dependency." | They pause calls for a window and test recovery; they do not fix services or data. |
+| "Open breaker means all requests fail." | Callers can use fallbacks or alternate paths; only calls through that breaker are blocked. |
+| "Bulkhead and circuit breaker are the same." | Bulkheads cap resource allocation; breakers block calls based on error signals. |
+| "Timeouts alone prevent cascading failure." | Timeouts cap wait duration, yet many concurrent calls can still pile up; bulkheads and load shedding are also needed. |
+| "More retries always mean higher reliability." | Unbounded retries amplify load and can create duplicate side effects. |
+| "Every HTTP 4xx should open the breaker." | Client/input errors rarely reflect dependency health; classify errors carefully. |
+| "Half-Open lets all requests through." | It allows only a limited number of probes to test recovery. |
+| "Larger thread pools always raise throughput." | Oversized pools cause oversubscription, queuing, and downstream contention. |
+| "Long queues prevent losing requests." | Unbounded queues spike latency and memory until the system crashes. |
+| "Fallbacks can always serve stale cache." | Stale data can be wrong or unsafe for payments, permissions, and sensitive workflows. |
+| "Client timeout means the server never ran." | The server may have finished the side effect while the response was lost; use idempotency or status queries. |
+| "Containers guarantee total fault isolation." | Containers usually share a kernel and may share network, storage, or control planes. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Cascading failure là gì?
+**Question 1.** What is a cascading failure?
 
-**Trả lời:** Là sự cố ở một thành phần lan sang các thành phần phụ thuộc, khiến nhiều phần của hệ thống cùng suy giảm hoặc ngừng hoạt động.
+**Answer:** An incident in one component spreading across dependent components, causing multiple parts of the system to degrade or fail together.
 
-**Câu 2.** Ba trạng thái chính của circuit breaker là gì?
+**Question 2.** What are the three main states of a circuit breaker?
 
-**Trả lời:** Closed cho phép gọi và ghi nhận kết quả; Open chặn lời gọi mới; Half-Open cho phép một số probe kiểm tra khả năng phục hồi.
+**Answer:** Closed permits calls and records outcomes; Open blocks new calls; Half-Open allows a limited number of probes to test recovery.
 
-**Câu 3.** Vì sao circuit breaker cần minimum number of calls?
+**Question 3.** Why does a circuit breaker need a minimum number of calls?
 
-**Trả lời:** Để tránh mở breaker chỉ dựa trên tỷ lệ lỗi của một số mẫu quá nhỏ.
+**Answer:** To avoid tripping the breaker based on failure rates from too small a sample size.
 
-**Câu 4.** Bulkhead bảo vệ hệ thống bằng cách nào?
+**Question 4.** How does a bulkhead protect a system?
 
-**Trả lời:** Chia giới hạn thread, connection, permit hoặc queue theo dependency/workload để một vùng không chiếm hết tài nguyên của vùng khác.
+**Answer:** By partitioning thread, connection, permit, or queue limits per dependency/workload so one area cannot exhaust resources needed by others.
 
-**Câu 5.** Phân biệt timeout và deadline.
+**Question 5.** Distinguish timeout and deadline.
 
-**Trả lời:** Timeout giới hạn thời gian của một thao tác; deadline là thời điểm cuối cùng toàn bộ request phải hoàn tất và có thể được truyền qua nhiều tầng.
+**Answer:** A timeout caps the duration of a single operation; a deadline is the final absolute time by which the entire request must finish and can propagate across layers.
 
-**Câu 6.** Vì sao retry cần exponential backoff và jitter?
+**Question 6.** Why do retries need exponential backoff and jitter?
 
-**Trả lời:** Backoff giảm tốc độ thử lại theo thời gian; jitter phân tán thời điểm retry để tránh nhiều client đồng loạt tạo burst.
+**Answer:** Backoff reduces retry frequency over time; jitter disperses retry timestamps so many clients do not create synchronized bursts.
 
-**Câu 7.** Khi nào cần idempotency key?
+**Question 7.** When is an idempotency key needed?
 
-**Trả lời:** Khi retry thao tác có side effect, đặc biệt nếu caller có thể mất response sau khi server đã thực hiện thao tác.
+**Answer:** When retrying operations with side effects, especially if the caller might lose the response after the server executed the operation.
 
-**Câu 8.** Vì sao không nên giữ semaphore permit trong thời gian backoff?
+**Question 8.** Why should semaphore permits not be held during backoff waits?
 
-**Trả lời:** Vì permit sẽ bị chiếm dù không có lời gọi downstream đang chạy, làm bulkhead cạn capacity không cần thiết.
+**Answer:** Because permits stay occupied even while no downstream call is executing, needlessly starving the bulkhead's capacity.
 
-**Câu 9.** Nêu một rủi ro khi dùng fallback dữ liệu cache cũ.
+**Question 9.** Name one risk of falling back to stale cached data.
 
-**Trả lời:** Dữ liệu cũ có thể gây quyết định sai, ví dụ hiển thị trạng thái thanh toán hoặc giá không còn chính xác.
+**Answer:** Stale data can drive wrong decisions, such as showing outdated payment statuses or inaccurate prices.
 
-**Câu 10.** Những metric nào giúp xác nhận bulkhead đang bảo vệ đúng?
+**Question 10.** Which metrics confirm that a bulkhead is protecting properly?
 
-**Trả lời:** Active worker/permit, queue depth và wait time, số request bị reject, connection pool usage, latency và SLO của các workload khác.
+**Answer:** Active workers/permits, queue depth and wait time, rejected request counts, connection pool usage, and latencies/SLOs of unrelated workloads.
 
-## Ghi nhớ
+## Key takeaways
 
-Lỗi ở một dependency có thể giữ thread và connection, làm queue tăng, gây timeout và kích hoạt retry; vòng phản hồi đó dẫn tới cascading failure. Circuit breaker theo dõi kết quả lời gọi và chuyển giữa Closed, Open, Half-Open để ngừng gọi khi dependency suy giảm rồi thử phục hồi có giới hạn. Bulkhead chia tài nguyên thành các vùng riêng bằng thread pool, semaphore, connection pool, bounded queue hoặc ranh giới process/container.
+A fault in one dependency can tie up threads and connections, grow queues, trigger timeouts, and fuel retries; that feedback loop drives cascading failure. Circuit breakers monitor call outcomes and transition between Closed, Open, and Half-Open to stop calling degraded dependencies and probe recovery safely. Bulkheads partition resources using thread pools, semaphores, connection pools, bounded queues, or process/container boundaries.
 
-Timeout và deadline giới hạn thời gian giữ tài nguyên; retry cần có điều kiện, exponential backoff, jitter, retry budget và idempotency; fallback phải đúng ngữ nghĩa nghiệp vụ. Hãy kết hợp các cơ chế theo dependency, quan sát trạng thái breaker, mức sử dụng bulkhead, latency, error rate và retry rate. Kiểm thử cả lúc dependency lỗi, chậm, phục hồi và khi response bị mất sau side effect. Mục tiêu là giới hạn phạm vi ảnh hưởng và giữ các chức năng còn khỏe tiếp tục phục vụ.
+Timeouts and deadlines bound how long resources are held; retries require conditional filtering, exponential backoff, jitter, retry budgets, and idempotency; fallbacks must preserve business semantics. Combine mechanisms per dependency, observe breaker state, bulkhead utilization, latency, error rate, and retry rate. Test failure, slowness, recovery, and lost post-side-effect responses. The goal is containing blast radius so healthy features keep serving.

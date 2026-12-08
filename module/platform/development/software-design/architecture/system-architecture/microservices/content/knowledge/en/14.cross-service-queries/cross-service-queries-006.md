@@ -1,94 +1,94 @@
-# Phân trang, sắp xếp và lọc trên dữ liệu nhiều nguồn trong Microservices
+# Pagination, Sorting, and Filtering Across Multiple Data Sources in Microservices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong kiến trúc Microservices, dữ liệu về một nghiệp vụ thường được quản lý bởi nhiều bounded context: Order sở hữu đơn hàng, Payment sở hữu trạng thái thanh toán, Customer sở hữu hồ sơ người mua, Catalog sở hữu sản phẩm. Một màn hình quản trị lại có thể yêu cầu tìm tất cả đơn hàng **đã thanh toán**, của khách hàng ở một phân khúc nhất định, có sản phẩm thuộc nhóm Điện tử, sắp xếp giảm dần theo thời điểm thanh toán và phân trang 20 mục mỗi lần.
+In a Microservices architecture, business data is often managed across multiple bounded contexts: Order owns orders, Payment owns payment status, Customer owns buyer profiles, and Catalog owns products. Yet an admin screen may ask for all **paid** orders from customers in a specific segment, containing products in the Electronics category, sorted descending by payment timestamp and paginated 20 items at a time.
 
-Bài toán không chỉ là gọi vài API rồi ghép JSON. **Pagination, sorting và filtering xác định một tập kết quả logic cùng một thứ tự toàn cục**. Khi field lọc/sắp xếp thuộc nhiều service, việc lấy một trang cục bộ từ mỗi nguồn thường không đủ để tạo một trang toàn cục đúng. Cần quyết định query owner, cách join, consistency, cursor, authorization, chi phí và giới hạn dữ liệu.
+The challenge is not merely calling a few APIs and stitching JSON together. **Pagination, sorting, and filtering define a single logical result set with a global total order.** When filter/sort fields belong to different services, fetching a local page from each source usually fails to yield a valid global page. You must decide query ownership, join strategy, consistency, cursors, authorization, cost, and data limits.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt phân trang trong một nguồn với phân trang trên nhiều nguồn.
-2. Giải thích vì sao “mỗi service lấy page N, rồi merge” hoặc “lấy 20 Orders rồi lọc Payment” thường sai.
-3. Thiết kế thứ tự toàn phần có **unique tie-breaker** và phân biệt offset với keyset/cursor pagination.
-4. Sử dụng filter pushdown, batch enrichment, live fan-out, sorted-stream merge và materialized read model đúng ngữ nghĩa.
-5. Hiểu cursor đa nguồn cần **per-source consumed positions**, không được bỏ qua item đã fetch nhưng chưa sử dụng.
-6. Phân tích các mức nhất quán: live best-effort, snapshot, event-driven projection và read-your-writes.
-7. Thiết kế hợp đồng API có whitelist filter/sort, cursor opaque, page size, hasNext, count semantics, error và freshness metadata.
-8. Xử lý quyền truy cập, dữ liệu multi-tenant, partial failure, retry và timeout trong query liên dịch vụ.
-9. Đo cost/SLO và kiểm thử không lặp, không bỏ sót trên tập dữ liệu tĩnh; mô tả hạn chế khi dữ liệu thay đổi.
-10. Lập ADR lựa chọn giải pháp phù hợp mà không biến query layer thành một shared database cho mọi domain.
+1. Distinguish single-source pagination from multi-source pagination.
+2. Explain why "fetch page N from each service, then merge" or "fetch 20 Orders then filter Payment" is usually wrong.
+3. Design total orders with a **unique tie-breaker** and distinguish offset from keyset/cursor pagination.
+4. Apply filter pushdown, batch enrichment, live fan-out, sorted-stream merge, and materialized read models semantically.
+5. Understand why multi-source cursors require **per-source consumed positions**, never skipping fetched-but-unconsumed items.
+6. Analyze consistency levels: live best-effort, snapshot, event-driven projection, and read-your-writes.
+7. Design API contracts with filter/sort whitelists, opaque cursors, page size, `hasNext`, count semantics, errors, and freshness metadata.
+8. Handle access control, multi-tenant data, partial failures, retries, and timeouts in cross-service queries.
+9. Measure cost/SLOs and test for zero duplicates/skips on static datasets; document limits under concurrent changes.
+10. Write an ADR selecting an appropriate solution without turning the query layer into a shared database for all domains.
 
-**Phạm vi:** Bài thuộc nhóm **Truy vấn liên dịch vụ** của Software Design / System Architecture / Microservices. Ví dụ Order–Payment–Customer–Catalog minh họa cách một read API đáp ứng yêu cầu truy vấn; không ngụ ý các service có chung quyền ghi hoặc chung database.
+**Scope:** This lesson belongs to **Cross-Service Queries** under Software Design / System Architecture / Microservices. Order–Payment–Customer–Catalog examples illustrate how a read API satisfies query requirements; they do not imply services share write permissions or databases.
 
-## 1. Một yêu cầu tưởng đơn giản nhưng không đơn giản
+## 1. A Seemingly Simple Requirement That Is Not Simple
 
-Màn hình “Danh sách đơn hàng” có các điều kiện:
+An "Order List" screen specifies:
 
-- tenantId được suy ra từ identity đã xác thực;
-- createdAt nằm trong một khoảng ngày;
-- orderStatus=CONFIRMED;
-- paymentStatus=PAID;
-- customerSegment=LOYAL;
-- productCategory=ELECTRONICS;
-- sort=-paidAt,orderId;
-- limit=20 và có nextCursor;
-- có thể hiển thị tên khách hàng, tổng tiền và số sản phẩm.
+- `tenantId` derived from the authenticated identity;
+- `createdAt` within a date range;
+- `orderStatus=CONFIRMED`;
+- `paymentStatus=PAID`;
+- `customerSegment=LOYAL`;
+- `productCategory=ELECTRONICS`;
+- `sort=-paidAt,orderId`;
+- `limit=20` with `nextCursor`;
+- optionally displays customer name, total amount, and item count.
 
-Nguồn dữ liệu:
+Data sources:
 
-| Nguồn | Chủ sở hữu | Field minh họa |
+| Source | Owner | Illustrative Fields |
 |---|---|---|
-| Order | Order Service | orderId, tenantId, customerId, createdAt, orderStatus, totalAmount |
-| Payment | Payment Service | paymentId, orderId, status, paidAt, refundedAt |
-| Customer | Customer Service | customerId, displayName, customerSegment |
-| Catalog | Catalog Service | productId, category, productName |
-| Order lines | Order hoặc một aggregate liên quan | orderId, productId, quantity |
-| Query projection | Dịch vụ đọc nếu có | Các field đã tổng hợp/index nhằm phục vụ search |
+| Order | Order Service | `orderId`, `tenantId`, `customerId`, `createdAt`, `orderStatus`, `totalAmount` |
+| Payment | Payment Service | `paymentId`, `orderId`, `status`, `paidAt`, `refundedAt` |
+| Customer | Customer Service | `customerId`, `displayName`, `customerSegment` |
+| Catalog | Catalog Service | `productId`, `category`, `productName` |
+| Order lines | Order or related aggregate | `orderId`, `productId`, `quantity` |
+| Query projection | Read service if present | Aggregated/indexed fields serving search |
 
-Một cách làm sai dễ gặp:
+A common erroneous implementation:
 
 ~~~text
 1. GET Order?page=1&size=20
-2. Lấy 20 orderIds
-3. Hỏi Payment xem đơn nào PAID
-4. Hỏi Customer xem khách nào LOYAL
-5. Hỏi Catalog xem sản phẩm thuộc ELECTRONICS
-6. Lọc, sắp xếp rồi trả còn 3 items
+2. Take 20 orderIds
+3. Ask Payment which orders are PAID
+4. Ask Customer which customers are LOYAL
+5. Ask Catalog which products belong to ELECTRONICS
+6. Filter, sort, and return remaining 3 items
 ~~~
 
-Nếu 20 Orders đầu chỉ có 3 đơn thỏa điều kiện, còn 100 đơn thỏa điều kiện nằm ở những trang Order chưa đọc, kết quả trả 3 items là **không phải trang 1 đúng** của query toàn cục. Hơn nữa, sort theo paidAt sau khi chỉ đọc 20 orders sẽ không tìm được 20 orders có paidAt mới nhất trên toàn bộ dữ liệu.
+If only 3 of the first 20 Orders match while 100 matching orders sit on unread Order pages, returning 3 items is **not a valid first page** of the global query. Moreover, sorting by `paidAt` after reading only 20 orders fails to find the 20 orders with the latest `paidAt` across the whole dataset.
 
-### 1.1. Semantics chính xác của một page
+### 1.1. Exact Semantics of a Page
 
-Một cách hình thức:
+Formally:
 
 ~~~text
-D = tập entity thuộc phạm vi người gọi được phép đọc
+D = set of entities the caller is authorized to read
 
-F = bộ lọc đã chuẩn hóa trên những thuộc tính cần thiết
-K = thứ tự toàn phần có tie-breaker duy nhất
+F = normalized filter predicates over required attributes
+K = total order with a unique tie-breaker
 
-Filtered = {x ∈ D | F(x) đúng}
+Filtered = {x ∈ D | F(x) holds}
 Sorted = sort(Filtered, K)
-Page = đoạn liên tiếp của Sorted theo cursor/offset hợp lệ
+Page = contiguous slice of Sorted per valid cursor/offset
 ~~~
 
-Đây là **mô hình logic**, không yêu cầu dữ liệu phải lưu trong một DB. Tuy nhiên kiến trúc triển khai phải cung cấp bằng chứng rằng các item được trả phù hợp filter, order và cursor trong mức consistency đã công bố.
+This is a **logical model**; it does not mandate storing everything in one DB. However, the implementation architecture must ensure returned items honor filters, ordering, and cursors within the published consistency level.
 
-### 1.2. Không có JOIN toàn cục tự động
+### 1.2. No Automatic Global JOIN
 
-Trong một monolith với cùng database, có thể dùng JOIN, WHERE, ORDER BY, LIMIT. Khi mỗi service sở hữu database riêng, không được âm thầm giả định chúng có một transaction snapshot hay index toàn cục. Query aggregator có thể gọi API, subscribe events hoặc duy trì projection, nhưng phải quyết định ai chịu trách nhiệm cho **global membership, global sorting và page continuity**.
+In a monolith sharing one database, you can use `JOIN`, `WHERE`, `ORDER BY`, and `LIMIT`. When each service owns its own database, never silently assume a shared transaction snapshot or global index. A query aggregator may call APIs, subscribe to events, or maintain a projection, but must decide who owns **global membership, global sorting, and page continuity**.
 
-## 2. Phân biệt ba công việc: lọc, sắp xếp, phân trang
+## 2. Distinguishing Three Tasks: Filtering, Sorting, Pagination
 
-**Lọc (filtering):** Xác định entity nào thuộc kết quả. Ví dụ chỉ Orders mà Payment đã PAID, không chỉ những Orders có một payment attempt bất kỳ.
+**Filtering:** Determines which entities belong in the result set—for example, only Orders whose Payment is `PAID`, not merely Orders with any payment attempt.
 
-**Sắp xếp (sorting):** Định nghĩa quan hệ thứ tự giữa mọi entity trong tập kết quả. Ví dụ paidAt DESC, orderId ASC. Nếu paidAt ở Payment mà Order không biết, Order không thể tự sắp xếp đúng.
+**Sorting:** Defines the ordering relation across all matching entities—for instance, `paidAt DESC, orderId ASC`. If `paidAt` lives in Payment and Order lacks it, Order cannot sort globally on its own.
 
-**Phân trang (pagination):** Chọn một phần liên tục của kết quả đã lọc và sắp xếp. Một page chỉ có nghĩa khi filter và sort đã được xác định.
+**Pagination:** Selects a contiguous slice of the filtered and sorted results. A page is meaningful only once filtering and sorting are established.
 
-Thứ tự logic:
+Logical sequence:
 
 ~~~text
 Identify authorized universe
@@ -106,11 +106,11 @@ Optionally enrich display-only fields
 Return response and cursor
 ~~~
 
-Tối ưu hóa có thể đẩy một số bước xuống nguồn riêng hoặc chuyển sang index, nhưng **không được thay đổi semantics**. Trường nào chỉ dùng hiển thị thì có thể enrich sau pagination; trường quyết định filter hoặc sort thì không thể đơn giản bổ sung sau khi page đã chọn.
+Optimizations can push steps down to individual sources or precompute indexes without **changing semantics**. Display-only fields can be enriched after pagination; fields governing filtering or sorting cannot simply be tacked on after choosing the page.
 
-## 3. Offset pagination trong một nguồn
+## 3. Offset Pagination Within a Single Source
 
-Ví dụ truy vấn Order với createdAt thuộc Order:
+Example Order query where `createdAt` belongs to Order:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -121,24 +121,24 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20 OFFSET 40;
 ~~~
 
-### Ưu điểm
+### Advantages
 
-- Dễ triển khai và giải thích: page 1, page 2, page 3.
-- Có thể nhảy đến trang cụ thể.
-- Phù hợp với tập dữ liệu nhỏ/tương đối tĩnh và query index có thể đáp ứng SLO.
+- Easy to implement and explain: page 1, page 2, page 3.
+- Supports jumping to an arbitrary page number.
+- Works well for small/relatively static datasets where indexed queries meet SLOs.
 
-### Hạn chế
+### Limitations
 
-- Offset sâu có thể đắt vì DB cần xác định/skip nhiều records.
-- Nếu bản ghi mới được chèn lên đầu hoặc bản ghi trước đó bị xóa, page offset sau có thể lặp hoặc bỏ item.
-- OFFSET 40 trên Order khác hoàn toàn OFFSET 40 trên tập Order kết hợp Payment.
-- Với kết quả nhiều nguồn, cộng offset cục bộ không tạo vị trí toàn cục.
+- Deep offsets grow expensive as the DB scans/skips many rows.
+- Inserts at the top or prior deletions cause subsequent offset pages to duplicate or skip items.
+- `OFFSET 40` on Order differs completely from `OFFSET 40` on Order joined with Payment.
+- Across multiple sources, summing local offsets does not yield a global position.
 
-Ví dụ, khi trang 1 đã lấy Orders 1–20, một Order mới được thêm phía trước. Trang 2 OFFSET 20 có thể bắt đầu bằng Order 20 cũ: một item được lặp. Đây là đặc tính của vị trí tương đối trong tập đang thay đổi, không phải chỉ là lỗi lập trình.
+For example, after page 1 returns Orders 1–20, a new Order is inserted at the front. Page 2 (`OFFSET 20`) starts at old Order 20—duplicating an item. That is inherent to relative positioning on mutating sets, not merely a coding mistake.
 
-## 4. Keyset/seek pagination
+## 4. Keyset/Seek Pagination
 
-Thay vì bỏ qua số dòng cố định, dùng khóa cuối trang trước:
+Instead of skipping a fixed row count, seek from the previous page's final key:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -154,35 +154,35 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Query mẫu trên dùng cả createdAt và orderId theo thứ tự DESC. Đây là **keyset cursor**: trang kế tiếp là các bản ghi đứng sau vị trí xác định trong total order.
+This example uses both `createdAt` and `orderId` in `DESC` order. That is a **keyset cursor**: the next page holds records following the marked position in the total order.
 
-### Ưu điểm
+### Advantages
 
-- Thường tốt cho infinite scroll và dữ liệu lớn với index phù hợp.
-- Chèn record mới trước cursor ít làm shift vị trí đã xem.
-- Không cần duyệt từ đầu để skip offset rất sâu.
-- Cursor là một continuation token có thể mang metadata và snapshot context.
+- Generally ideal for infinite scroll and large datasets with matching indexes.
+- New inserts ahead of the cursor rarely shift already-viewed positions.
+- Avoids scanning from the start to skip deep offsets.
+- Cursors act as continuation tokens capable of carrying metadata and snapshot context.
 
-### Giới hạn
+### Limitations
 
-- Khó nhảy trực tiếp tới trang thứ 500 nếu chưa có điểm neo.
-- Nếu sort key của record thay đổi, item có thể di chuyển qua cursor, gây lặp/bỏ item trong live view.
-- Không tự đảm bảo snapshot bất biến.
-- Cursor cần giữ đủ thông tin để tái tạo đúng filter, sort, tenant scope và phiên bản contract.
+- Difficult to jump directly to page 500 without precomputed anchors.
+- If a record's sort key mutates, the item can cross the cursor, causing duplicates/skips in live views.
+- Does not guarantee an immutable snapshot by itself.
+- Cursors must encode enough context to reconstruct exact filters, sort, tenant scope, and contract version.
 
-### 4.1. Thứ tự phải toàn phần và duy nhất
+### 4.1. Total Order Must Be Strict and Unique
 
 ~~~sql
 ORDER BY created_at DESC
 ~~~
 
-không đủ nếu nhiều orders trùng createdAt. Database có thể thay đổi thứ tự các dòng trùng khóa giữa hai lần query. Nên có tie-breaker:
+is insufficient when multiple orders share the same `createdAt`. Databases can permute tied rows across queries. Include a tie-breaker:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-Trong tập nhiều nguồn có local IDs trùng nhau, có thể dùng:
+Across multiple sources that may have colliding local IDs, use:
 
 ~~~text
 GlobalSortKey = (
@@ -192,20 +192,20 @@ GlobalSortKey = (
 )
 ~~~
 
-Comparator phải quy định rõ NULLS FIRST/LAST, timezone, collation, case/accent rules và kiểu dữ liệu. Một timestamp lấy từ nhiều máy không mặc nhiên tạo causal order tuyệt đối giữa các events.
+Comparators must specify `NULLS FIRST`/`LAST`, timezone, collation, case/accent rules, and data types. Timestamps recorded on different hosts do not automatically establish absolute causal order across events.
 
-## 5. Vì sao phân trang ở từng nguồn rồi merge sai?
+## 5. Why Paginating Each Source Then Merging Fails
 
-Giả sử hai nguồn trả records giảm dần:
+Suppose two sources return records descending:
 
 ~~~text
-Nguồn A:
+Source A:
 A1 (12:00)
 A2 (11:58)
 A3 (11:55)
 A4 (11:30)
 
-Nguồn B:
+Source B:
 B1 (11:59)
 B2 (11:57)
 B3 (11:56)
@@ -215,31 +215,31 @@ Global:
 A1, B1, A2, B2, B3, A3, A4, B4
 ~~~
 
-Với pageSize=3:
+With `pageSize=3`:
 
-- Trang 1 đúng: A1, B1, A2.
-- Trang 2 đúng: B2, B3, A3.
+- Correct Page 1: `A1, B1, A2`.
+- Correct Page 2: `B2, B3, A3`.
 
-Nếu lấy page=2,size=3 ở cả A và B, ta nhận A4 và B4, thiếu toàn bộ phần tử đầu của trang 2 thật.
+Fetching `page=2,size=3` from both A and B yields `A4` and `B4`, skipping the entire start of true Page 2.
 
-### 5.1. Kể cả over-fetch cũng có giới hạn
+### 5.1. Even Over-Fetching Has Limits
 
-Có thể fetch 30 hoặc 100 items từ mỗi nguồn để có nhiều ứng viên hơn. Nhưng “lấy gấp 5 lần page size” chỉ là heuristic:
+Fetching 30 or 100 items from each source provides more candidates. Yet "fetch 5x page size" is only a heuristic:
 
-- Một nguồn có thể chứa hàng nghìn items mới hơn nguồn khác.
-- Filter có thể loại 99,9% candidates.
-- Một số items có quyền truy cập không hợp lệ và phải loại.
-- Sort key có thể không có trong nguồn đang paginate.
-- Cần xử lý trùng entity từ nhiều nguồn.
-- Khi page sâu, số records phải xét có thể không có giới hạn nhỏ.
+- One source may contain thousands of items newer than another source.
+- Filters can reject 99.9% of candidates.
+- Some items may fail authorization and get dropped.
+- The sort key may not even live in the paginated source.
+- Duplicate entities across sources must be deduplicated.
+- For deep pages, the number of candidates to inspect lacks a tight upper bound.
 
-Over-fetch có thể giảm round trips, nhưng không tự chứng minh pagination đúng cho mọi query.
+Over-fetching reduces round-trips but does not prove pagination correctness across arbitrary queries.
 
-## 6. Global sorting: chọn nơi có đủ dữ liệu
+## 6. Global Sorting: Choose Where Sufficient Data Lives
 
-### 6.1. Sort do owner chính quản lý
+### 6.1. Sort Owned by the Primary Domain
 
-Nếu API trả Orders theo Order.createdAt, Order có thể lọc và phân trang đúng theo các field của mình; Query API sau đó enrich tên khách hàng và trạng thái thanh toán **chỉ để hiển thị**.
+If the API sorts Orders by `Order.createdAt`, Order can filter and paginate accurately on its own fields; the Query API then enriches customer names and payment statuses **strictly for display**.
 
 ~~~mermaid
 sequenceDiagram
@@ -248,47 +248,47 @@ sequenceDiagram
     participant O as Order
     participant P as Payment
     participant C as Customer
-    U->>Q: List Orders theo createdAt
+    U->>Q: List Orders by createdAt
     Q->>O: Filter + keyset pagination
     O-->>Q: 20 Orders + cursor
-    par Enrichment song song
+    par Parallel enrichment
         Q->>P: Batch payment statuses
         P-->>Q: Payment statuses
     and
         Q->>C: Batch customer names
         C-->>Q: Customer names
     end
-    Q-->>U: 20 Orders theo thứ tự gốc
+    Q-->>U: 20 Orders in original order
 ~~~
 
-**Điều kiện:** Payment status và customer name không ảnh hưởng membership/order của query này. Nếu cần filter paymentStatus=PAID hoặc sort customerName, phải thiết kế khác.
+**Condition:** Payment status and customer name must not affect query membership or ordering. If you need `paymentStatus=PAID` filtering or sorting by `customerName`, a different design is required.
 
-### 6.2. Sort thuộc Payment
+### 6.2. Sort Owned by Payment
 
-Nếu client yêu cầu sort=-paidAt, Order Service không thể tự lấy top 20 theo paidAt nếu không có field được đồng bộ/index theo contract. Có thể:
+If the client requests `sort=-paidAt`, Order Service cannot fetch the top 20 by `paidAt` unless that field is synced/indexed under contract. Options:
 
-- Dùng Payment làm driving source, trả orderIds theo paidAt rồi join Order; vẫn cần áp Order filters và quyền.
-- Xây read model chứa paidAt và order fields cần thiết.
-- Chạy distributed join/materialization theo request, thường đắt và khó đảm bảo SLO.
-- Giới hạn tính năng sort nếu chưa có kiến trúc hỗ trợ đúng.
+- Use Payment as the driving source, fetching `orderId`s ordered by `paidAt` and joining Order; still must enforce Order filters and permissions.
+- Build a read model containing `paidAt` and required order fields.
+- Run a request-time distributed join/materialization, usually costly and hard to keep within SLOs.
+- Restrict the sort feature until proper architectural support exists.
 
-### 6.3. Sort theo giá trị tổng hợp
+### 6.3. Sorting by Computed Values
 
-Ví dụ sort theo netRevenue = capturedPayments - refunds. Định nghĩa netRevenue có thể thuộc Reporting/Finance. Để tìm top N toàn cục, cần tính cho **mọi ứng viên phù hợp** hoặc duy trì chỉ mục/materialization. Chỉ tính netRevenue cho 20 items đã lấy là sai về top N.
+For example, sorting by `netRevenue = capturedPayments - refunds`. The definition of `netRevenue` may belong to Reporting/Finance. To find the global top N, compute it across **all eligible candidates** or maintain an index/materialization. Computing `netRevenue` on only 20 pre-fetched items yields the wrong top N.
 
-### 6.4. Sort monetary values
+### 6.4. Sorting Monetary Values
 
-Sort totalAmount giữa nhiều currency cần quy tắc chuyển đổi hoặc lọc currency. Không so sánh 100 VND và 100 USD bằng giá trị số thuần. Cần amount, currency, FX rate semantics và thời điểm tỷ giá phù hợp.
+Sorting `totalAmount` across currencies requires conversion rules or currency filters. Never compare 100 VND and 100 USD as raw numbers. Define amount, currency, FX rate semantics, and effective rate timestamp.
 
-### 6.5. Stable sorting across versions
+### 6.5. Stable Sorting Across Versions
 
-Khi đổi collation, timezone interpretation hoặc cách tính field trong triển khai mới, cursor từ schema cũ có thể trở nên không tương thích. Cursor cần version và cơ chế xử lý index generation/schema generation.
+Changing collation, timezone rules, or field derivation during deployments can invalidate cursors from older schemas. Version cursors and handle index/schema generations explicitly.
 
-## 7. Filter pushdown và truy vấn liên nguồn
+## 7. Filter Pushdown and Cross-Source Queries
 
-**Filter pushdown** nghĩa là đưa một predicate xuống nguồn có thể đánh giá hiệu quả bằng index, thay vì truyền toàn bộ dữ liệu lên aggregator rồi lọc.
+**Filter pushdown** pushes predicates down to sources capable of evaluating them via indexes rather than pulling all rows up to the aggregator to filter.
 
-Ví dụ các điều kiện thuộc Order:
+For predicates owned by Order:
 
 ~~~text
 tenantId = T-5
@@ -296,9 +296,9 @@ createdAt >= 2026-11-01
 status = CONFIRMED
 ~~~
 
-hãy để Order lọc trong database. Lợi ích gồm ít bytes truyền, ít memory ở query layer, giảm fan-out và tận dụng index.
+let Order filter inside its database. Benefits include fewer bytes transferred, less aggregator memory, lower fan-out, and index usage.
 
-Nhưng với:
+However, for:
 
 ~~~text
 Order.status = CONFIRMED
@@ -307,96 +307,96 @@ AND Customer.segment = LOYAL
 AND Catalog.category = ELECTRONICS
 ~~~
 
-không một service riêng nào có đủ tất cả field. Có thể đẩy từng phần predicate xuống nguồn, nhưng cần một nơi xác định membership cuối cùng.
+no single service holds every field. Sub-predicates can be pushed down individually, while one place must determine final membership.
 
-### 7.1. Driving source
+### 7.1. Driving Source
 
-Nếu Payment.status=PAID rất hiếm, bắt đầu với tập payment orderIds có thể hiệu quả. Nếu Order date range chỉ có 30 records còn Payment có hàng triệu, bắt đầu với Order hợp lý hơn. Quyết định phụ thuộc selectivity, cardinality, index, network cost, quyền dữ liệu và tần suất query.
+If `Payment.status=PAID` is very selective, starting from Payment's `orderId`s can be efficient. If the Order date range matches 30 records while Payment holds millions, starting with Order makes more sense. The choice depends on selectivity, cardinality, indexes, network cost, permissions, and query frequency.
 
-Không chọn driving source chỉ dựa trên tên service hoặc một ước lượng cố định: data distribution theo tenant có thể rất khác nhau.
+Never pick a driving source purely by service name or static guesses: per-tenant data distributions vary dramatically.
 
-### 7.2. Cross-service filtering khó vì thiếu snapshot
+### 7.2. Cross-Service Filtering Suffers Without Snapshots
 
-Order được đọc lúc T1 và Payment tại T2. Một đơn có thể đổi trạng thái giữa T1/T2. Query layer đang tạo một mixed-time view nếu không có cơ chế snapshot liên miền.
+Order is read at T1 and Payment at T2. An order may change state between T1 and T2. Without cross-domain snapshot coordination, the query layer constructs a mixed-time view.
 
-Đối với dashboard, mixed-time/best-effort có thể chấp nhận. Với báo cáo kiểm toán yêu cầu ảnh chụp nhất quán, có thể cần materialization, checkpoint hoặc cơ chế phối hợp mạnh hơn.
+For dashboards, mixed-time/best-effort views may be fine. For audit reports requiring consistent snapshots, materialization, checkpoints, or stronger coordination may be required.
 
-### 7.3. Nên lọc khi nào?
+### 7.3. When Should Filtering Happen?
 
-- **Trước phân trang:** Mọi field quyết định item có thuộc kết quả không.
-- **Trước hoặc trong sắp xếp:** Mọi field quyết định order của kết quả.
-- **Sau phân trang:** Chỉ những field không ảnh hưởng membership/order và dùng để enrich hiển thị.
+- **Before pagination:** Any field deciding whether an item belongs in the result set.
+- **Before or during sorting:** Any field governing result order.
+- **After pagination:** Only display-only enrichment fields that affect neither membership nor order.
 
-Điều kiện bảo mật là một phần của universe hợp lệ, không thể xem nhẹ như một display filter.
+Security constraints define the authorized universe and must never be treated lightly as post-pagination display filters.
 
-## 8. Ba lựa chọn kiến trúc
+## 8. Three Architectural Options
 
-### A. Owner pagination + display-only enrichment
+### A. Owner Pagination + Display-Only Enrichment
 
-Order lọc, sắp xếp và tạo cursor; Query API gọi Payment/Customer để bổ sung thông tin hiển thị.
+Order filters, sorts, and issues cursors; Query API calls Payment/Customer to enrich display fields.
 
-**Phù hợp khi:**
+**Fits when:**
 
-- Filter và sort nằm ở Order.
-- Số items mỗi trang có giới hạn.
-- Enrichment có batch APIs hoặc cache đúng.
-- Display-only source failure có partial display contract.
+- Filters and sorts belong to Order.
+- Items per page are bounded.
+- Enrichment provides batch APIs or valid caches.
+- Display-only source failures have partial-display contracts.
 
-**Không phù hợp khi:** Payment, Customer hoặc Catalog quyết định filter/sort. Post-filtering sau owner page làm sai membership.
+**Fails when:** Payment, Customer, or Catalog determines filtering or sorting. Post-filtering after owner pagination corrupts membership.
 
-### B. Live fan-out và sorted-stream merge
+### B. Live Fan-Out and Sorted-Stream Merge
 
-Query API gọi nhiều nguồn, mỗi nguồn trả một stream đã sort theo **cùng comparator** và có local cursor. Query API merge thành global order.
+Query API calls multiple sources; each returns a stream sorted by **the same comparator** with local cursors. Query API merges into global order.
 
-**Phù hợp khi:**
+**Fits when:**
 
-- Nguồn chia partition/region cho cùng loại entity;
-- Mỗi nguồn có sort key tương thích;
-- Số nguồn giới hạn;
-- Query volume và data size cho phép fan-out;
-- Contract chấp nhận failure/freshness semantics được xác định.
+- Sources partition/shard the same entity type by region or shard;
+- Every source shares a compatible sort key;
+- Source count is bounded;
+- Query volume and dataset size tolerate fan-out;
+- Contracts define failure and freshness semantics.
 
-**Khó khi:**
+**Struggles when:**
 
-- Sort key khác nhau giữa nguồn;
-- Filter liên miền cần nhiều joins;
-- Deep pagination;
-- Quá nhiều nguồn/cursor state;
-- Nhiều instances đồng thời thay đổi dữ liệu.
+- Sort keys differ across sources;
+- Cross-domain filters require multi-way joins;
+- Deep pagination is needed;
+- Too many sources/cursor states exist;
+- Concurrent mutations occur across instances.
 
-### C. Materialized read model/search index
+### C. Materialized Read Model / Search Index
 
-Các domain phát events hoặc thay đổi qua cơ chế chuẩn; Projection Builder duy trì document/row chứa các field dùng cho search. API query một index có thể filter/sort/page toàn cục.
+Domains emit events or changes via formal contracts; a Projection Builder maintains documents/rows holding searchable fields. The API queries one index supporting global filtering, sorting, and pagination.
 
-**Phù hợp khi:**
+**Fits when:**
 
-- Filter/sort trải nhiều bounded contexts;
-- Full-text search, facets và aggregate counts;
-- Query volume cao;
-- Cần latency ổn định;
-- Có đội vận hành projection/replay;
-- Eventual consistency chấp nhận được cho đường đọc.
+- Filters/sorts span multiple bounded contexts;
+- Full-text search, facets, and aggregate counts are needed;
+- Query volume is high;
+- Predictable latency is required;
+- A team can operate projections and replays;
+- Eventual consistency fits the read path.
 
-**Đánh đổi:** Read model trễ so với nguồn, phải xử lý event trùng/sai thứ tự, index rebuild, schema evolution, quyền dữ liệu và retention.
+**Trade-offs:** Read model lags sources, must handle duplicate/out-of-order events, index rebuilds, schema evolution, access control, and retention.
 
-### Bảng so sánh
+### Comparison Table
 
-| Tiêu chí | Owner + enrichment | Live merge | Read model |
+| Criterion | Owner + Enrichment | Live Merge | Read Model |
 |---|---|---|---|
-| Filter/sort của một owner | Rất phù hợp | Có thể nhưng thừa | Phù hợp nếu đã có |
-| Filter theo nhiều domains | Không đủ nếu chỉ enrich | Có thể đắt | Thường phù hợp |
-| K-way merge dữ liệu cùng schema | Không bắt buộc | Phù hợp | Phù hợp |
-| Query latency | Thường khá tốt nếu batch | Phụ thuộc nhiều sources | Tối ưu bằng index |
-| Dữ liệu mới | Gần source | Nguồn đọc khác thời điểm | Eventual, cần lag metadata |
-| Chi phí vận hành | Thấp hơn | Truy vấn phức tạp | Cần pipeline/index |
-| Partial failure | Enrichment có thể tùy chọn | Có thể ảnh hưởng global page | Query vẫn chạy khi producer lỗi nếu index có sẵn |
-| Cursor toàn cục | Owner quản lý | Cần per-source state | Index quản lý |
-| Reporting/export | Giới hạn | Có thể đắt | Phù hợp hoặc tạo snapshot job |
-| Security | Owner auth + Query layer | Nhiều nguồn phải tuân policy | Index ACL/cache phải đúng |
+| Single-owner filter/sort | Excellent | Possible but overkill | Good if already present |
+| Multi-domain filtering | Insufficient via enrichment | Can be expensive | Usually suitable |
+| K-way merge of uniform schemas | Not required | Suitable | Suitable |
+| Query latency | Usually good if batched | Depends on multiple sources | Optimized via indexes |
+| Freshness | Near source | Sources read at differing times | Eventual, needs lag metadata |
+| Operational cost | Lower | Complex query logic | Needs pipeline/index |
+| Partial failure | Enrichment can be optional | Can affect global page | Queries still run if producer fails |
+| Global cursor | Managed by owner | Needs per-source state | Managed by index |
+| Reporting/export | Limited | Can be costly | Suitable or via snapshot job |
+| Security | Owner auth + Query layer | All sources enforce policy | Index ACL/cache must be sound |
 
-## 9. K-way merge trên sorted streams
+## 9. K-Way Merge on Sorted Streams
 
-Giả sử A, B, C đều cung cấp entity với cùng global sort key:
+Suppose A, B, and C each serve entities under the same global sort key:
 
 ~~~text
 A: A1(100), A2(97), A3(91)
@@ -404,53 +404,53 @@ B: B1(99),  B2(98), B3(90)
 C: C1(101), C2(96), C3(95)
 ~~~
 
-Thứ tự toàn cục:
+Global order:
 
 ~~~text
 C1(101), A1(100), B1(99), B2(98),
 A2(97), C2(96), C3(95), A3(91), B3(90)
 ~~~
 
-Với pageSize=4, trang đầu là C1, A1, B1, B2. Trang kế tiếp phải bắt đầu A2, C2, C3, A3.
+With `pageSize=4`, page 1 is `C1, A1, B1, B2`. Page 2 must start with `A2, C2, C3, A3`.
 
-### 9.1. Thuật toán khái niệm
+### 9.1. Conceptual Algorithm
 
-1. Fetch candidate head của mỗi nguồn theo cursor của nguồn đó.
-2. Đưa các heads vào priority queue với **global comparator**.
-3. Chọn phần tử đứng đầu toàn cục.
-4. Áp những predicate/ACL còn cần xử lý, dedup theo entity grain nếu cần.
-5. Đánh dấu phần tử đã được **tiêu thụ** trong tiến trình nguồn tương ứng.
-6. Nạp phần tử tiếp theo của nguồn đó.
-7. Lặp tới pageSize items hợp lệ hoặc hết các nguồn.
-8. Tạo cursor có đủ per-source positions và state cho các candidates chưa tiêu thụ.
+1. Fetch candidate head from each source using that source's cursor.
+2. Push heads into a priority queue ordered by the **global comparator**.
+3. Pop the globally leading candidate.
+4. Apply any remaining predicates/ACLs and deduplicate at the entity grain if needed.
+5. Mark the candidate **consumed** in its source's progress state.
+6. Load the next candidate from that source.
+7. Repeat until `pageSize` valid items are collected or all sources are exhausted.
+8. Build a cursor recording per-source consumed positions and state for unconsumed candidates.
 
-Độ phức tạp CPU của k-way merge khi streams đã sort vào khoảng O(n log k) cho n phần tử được xét và k nguồn. Nhưng latency thực phụ thuộc network, batch sizes, errors, filtering, dedup và timeouts.
+CPU complexity for k-way merge on sorted streams is roughly `O(n log k)` for `n` inspected elements and `k` sources. Actual latency depends on network hops, batch sizes, errors, filtering selectivity, deduplication, and timeouts.
 
-### 9.2. Lỗi quan trọng: fetch khác consume
+### 9.2. Critical Bug: Fetched Is Not Consumed
 
-Giả sử hệ thống fetch 3 items từ mỗi nguồn, tổng 9 items, nhưng chỉ xuất 4. Nếu nextCursor ghi vị trí **cuối batch đã fetch** ở A/B/C, các items chưa xuất A2, A3, C2, C3 có thể biến mất khỏi các trang sau.
+Suppose the system fetches 3 items per source (9 total) yet emits only 4. If `nextCursor` records the **end of the fetched batch** in A/B/C, un-emitted items `A2, A3, C2, C3` vanish from subsequent pages.
 
-Các cách đúng:
+Correct approaches:
 
-- Lưu **lastConsumedPosition** theo mỗi nguồn; request sau refetch từ vị trí đã thực sự tiêu thụ.
-- Hoặc lưu buffer chứa candidates đã fetch nhưng chưa tiêu thụ trong server-side cursor state, kèm vị trí tiếp theo và TTL.
-- Nếu một candidate bị loại vì filter hoặc dedup, cần cập nhật trạng thái xử lý có quy tắc rõ để không lặp vô hạn.
+- Store `lastConsumedPosition` per source; the next request re-fetches from what was actually consumed.
+- Or store a buffer of fetched-but-unconsumed candidates in server-side cursor state alongside next positions and a TTL.
+- If a candidate is rejected by filters or dedup, advance its consumed state explicitly to avoid infinite loops.
 
-**Không được đánh dấu các ứng viên chưa được xem là đã tiêu thụ chỉ vì chúng nằm trong batch HTTP nhận về.**
+**Never mark uninspected candidates as consumed merely because they arrived in an HTTP batch.**
 
-### 9.3. Phải có comparator tương thích
+### 9.3. Compatible Comparators Are Mandatory
 
-Một nguồn sort theo createdAt, nguồn khác sort theo paidAt, nguồn thứ ba sort theo displayName không thể merge heads thành một global ordering có ý nghĩa mà không tính lại key. Mỗi stream phải sắp theo **cùng tổng thứ tự** hoặc được materialize rồi sort lại theo tiêu chí chung.
+One source sorted by `createdAt`, another by `paidAt`, and a third by `displayName` cannot merge heads into a meaningful global order without recomputing keys. Each stream must sort by **the same total order**, or results must be materialized and re-sorted on shared criteria.
 
-### 9.4. Khi cần chứng minh hasNext
+### 9.4. Proving `hasNext`
 
-Với nguồn đơn giản, fetch pageSize+1 có thể cho biết còn item tiếp. Nhưng với filter cross-service, phần tử thứ pageSize+1 thô có thể bị filter loại. Để trả hasNext=true/false chính xác, query phải tìm được ít nhất một **item hợp lệ kế tiếp** hoặc chứng minh mọi nguồn đã hết theo semantics.
+With a simple source, fetching `pageSize + 1` reveals whether more items remain. With cross-service filtering, the raw `(pageSize + 1)`-th item may fail filters. To return accurate `hasNext=true/false`, the query must locate at least one **next valid item** or prove all sources are exhausted per semantics.
 
-Nếu quá deadline chưa thể biết, phải có error/partial/unknown contract; không tự trả false chỉ vì upstream chưa phản hồi.
+If the deadline expires before determining this, return an error/partial/unknown contract—never default to `false` merely because an upstream timed out.
 
-## 10. Cursor đa nguồn
+## 10. Multi-Source Cursors
 
-Cursor đơn nguồn có thể chỉ chứa last sort key. Cursor liên nguồn có thể cần:
+A single-source cursor may hold just the last sort key. A cross-source cursor may need:
 
 ~~~json
 {
@@ -467,62 +467,62 @@ Cursor đơn nguồn có thể chỉ chứa last sort key. Cursor liên nguồn 
 }
 ~~~
 
-Đây chỉ là dữ liệu logic để giải thích. Cursor public nên là **opaque token**, có integrity protection (ví dụ server ký), không để client tự chỉnh query positions. Nếu chứa dữ liệu nhạy cảm, có thể mã hóa hoặc giữ state phía server, chỉ trả opaque ID.
+This illustrates logical structure only. Public cursors should be **opaque tokens** with integrity protection (e.g., server signatures) so clients cannot tamper with positions. If carrying sensitive state, encrypt them or keep state server-side behind an opaque ID.
 
-### 10.1. Các ràng buộc quan trọng
+### 10.1. Essential Constraints
 
-- Cursor phải gắn với normalized filters, sort, tenant/identity scope và version.
-- Nếu đổi filter/sort, phải bắt đầu trang đầu hoặc từ chối cursor cũ.
-- Cursor có TTL; khi hết hạn trả lỗi contract rõ.
-- Cursor ký không thay thế authentication/authorization hiện tại.
-- Nếu có index generation hoặc snapshot ID, cần kiểm validity sau rollout/rebuild.
-- Khi có nhiều nguồn, giữ chính xác vị trí đã tiêu thụ và những items còn buffer.
-- Giới hạn kích thước cursor: không nhồi hàng nghìn documents vào HTTP header hoặc query string.
+- Bind cursors to normalized filters, sort, tenant/identity scope, and version.
+- When filters or sort change, restart from page 1 or reject the stale cursor.
+- Enforce a cursor TTL; return a clear contract error upon expiration.
+- Signed cursors do not replace current authentication/authorization checks.
+- Validate index generation or snapshot IDs across rollouts and rebuilds.
+- Across multiple sources, accurately preserve consumed positions and buffered candidates.
+- Bound cursor size: never stuff thousands of documents into HTTP headers or query strings.
 
-### 10.2. Stateful và stateless cursor
+### 10.2. Stateful vs. Stateless Cursors
 
-**Stateless:** Token chứa positions và metadata được ký/mã hóa nếu cần. Ít phụ thuộc store riêng nhưng token có thể lớn.
+**Stateless:** Token carries signed/encrypted positions and metadata. No external store dependency, though tokens can grow large.
 
-**Stateful:** Server lưu source positions, snapshot handles và pending buffers theo opaque session ID. Token nhỏ hơn nhưng cần cache/store bền phù hợp, TTL, cleanup, HA, xử lý session loss.
+**Stateful:** Server persists source positions, snapshot handles, and pending buffers under an opaque session ID. Smaller tokens, but requires durable storage/cache, TTLs, cleanup, HA, and session-loss handling.
 
-Nếu cursor state mất, không nên giả vờ tiếp tục chính xác. Trả CURSOR_EXPIRED hoặc lỗi phù hợp và yêu cầu client bắt đầu query mới.
+If cursor state is lost, never pretend to continue accurately. Return `CURSOR_EXPIRED` or an appropriate error prompting the client to restart the query.
 
-### 10.3. Cursor không cấp quyền
+### 10.3. Cursors Do Not Grant Authorization
 
-Một token pagination hợp lệ chỉ thể hiện vị trí và điều kiện của truy vấn. Nếu nhân viên bị thu hồi quyền xem Customer hoặc đổi tenant giữa hai trang, truy vấn tiếp phải kiểm quyền lại. Không coi cursor cũ là capability vô thời hạn.
+A valid pagination token only encodes query position and criteria. If an employee loses permission to view Customer or switches tenants between pages, the next query must re-check permissions. Never treat an old cursor as a perpetual capability token.
 
-## 11. Concurrent writes và nhất quán giữa trang
+## 11. Concurrent Writes and Cross-Page Consistency
 
-Dữ liệu liên tục thay đổi:
+Data mutates continuously:
 
-- Một Order mới chèn lên đầu danh sách;
-- Order bị hủy/xóa;
-- Payment chuyển từ PENDING sang PAID;
-- Customer đổi segment;
-- Product đổi category;
-- Một event đến projection muộn.
+- A new Order is inserted at the top;
+- An Order is canceled or deleted;
+- Payment transitions from `PENDING` to `PAID`;
+- Customer changes segment;
+- Product changes category;
+- An event reaches the projection late.
 
-### 11.1. Live best-effort pagination
+### 11.1. Live Best-Effort Pagination
 
-Mỗi page đọc dữ liệu tại thời điểm request. Keyset hạn chế vấn đề offset shift do insert phía trước, nhưng không đảm bảo mọi item xuất hiện đúng một lần khi **sort key hoặc membership thay đổi**.
+Each page reads data at request time. Keyset cursors mitigate offset shifts from preceding inserts, yet cannot guarantee every item appears exactly once when **sort keys or membership mutate**.
 
-Phù hợp với feeds/dashboard chấp nhận cập nhật động; UI có thể có nút refresh và thông báo dữ liệu đang thay đổi.
+Suited for live feeds/dashboards tolerating dynamic updates; UIs can offer refresh buttons and indicate live-changing data.
 
-### 11.2. Snapshot pagination
+### 11.2. Snapshot Pagination
 
-Trang đầu thiết lập một point-in-time view; các trang sau tham chiếu cùng snapshot trong thời hạn hợp lệ. Điều này giúp giữ tập kết quả ổn định **trong phạm vi snapshot có hiệu lực**, nhưng có chi phí retention, session state hoặc transaction/index snapshot.
+Page 1 establishes a point-in-time view; later pages reference the same snapshot within its validity window. This stabilizes results **while the snapshot remains valid**, at the cost of retention, session state, or transaction/index snapshots.
 
-Không gọi một keyset cursor bình thường là “snapshot” nếu không có hạ tầng thực sự giữ snapshot.
+Never label an ordinary keyset cursor a "snapshot" unless underlying infrastructure actually holds a snapshot.
 
-### 11.3. Snapshot liên dịch vụ khó hơn
+### 11.3. Cross-Service Snapshots Are Harder
 
-Một snapshot của Order không đóng băng Payment hoặc Customer. Đọc Order lúc 10:00:01 và Payment lúc 10:00:03 tạo một mixed-time view. Để có consistent snapshot liên miền cần cơ chế đồng bộ versions/checkpoints hoặc materialization tại một mốc hợp lệ.
+An Order snapshot does not freeze Payment or Customer. Reading Order at 10:00:01 and Payment at 10:00:03 creates a mixed-time view. Achieving a cross-domain consistent snapshot requires synchronizing versions/checkpoints or materializing at a valid milestone.
 
-Phần lớn dashboard không cần distributed strong snapshot; **eventual-consistent read model với metadata freshness** có thể phù hợp, nhưng phải ghi rõ bảo đảm thực tế.
+Most dashboards do not require distributed strong snapshots; an **eventually consistent read model with freshness metadata** often suffices, provided guarantees are stated honestly.
 
-### 11.4. Stable export
+### 11.4. Stable Exports
 
-Nếu người dùng cần một danh sách phục vụ kiểm toán hoặc export nhiều triệu records, có thể tạo **async report job**:
+When users need an audit listing or multi-million-row export, provide an **async report job**:
 
 ~~~text
 POST /reports/orders-export → 202 Accepted + jobId
@@ -531,15 +531,15 @@ GET /reports/{id}/status
 Download immutable export artifact when complete
 ~~~
 
-Một export snapshot có thể dễ đảm bảo tính nhất quán nội bộ hơn so với deep interactive pagination liên tục trên các nguồn đang biến động. Tuy nhiên snapshot này vẫn có giới hạn freshness tùy dữ liệu nguồn.
+An export snapshot achieves internal consistency more easily than deep interactive pagination across live-mutating sources, though freshness remains bounded by source updates.
 
-### 11.5. Read-your-writes
+### 11.5. Read-Your-Writes
 
-Nếu user vừa tạo Order O-101 và list index chưa thấy vì projection lag, UI có thể hiển thị kết quả create command hoặc GET riêng O-101 từ Order owner. Không tự giả định index đã cập nhật; cũng không dùng list stale để ra quyết định Refund/Payment.
+If a user just created Order O-101 and the list index lags, the UI can display the command result or fetch O-101 directly from the Order owner. Never assume the index has updated; never use a stale list to authorize Refunds or Payments.
 
-## 12. Materialized read model và CQRS
+## 12. Materialized Read Models and CQRS
 
-Một read model cho query có thể chứa:
+A query read model may hold:
 
 ~~~text
 OrderSearchDocument:
@@ -559,7 +559,7 @@ OrderSearchDocument:
     indexedAt
 ~~~
 
-### 12.1. Luồng cập nhật
+### 12.1. Update Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -579,70 +579,70 @@ sequenceDiagram
     X->>R: Upsert document
 ~~~
 
-Read model là bản sao phục vụ truy vấn; **không thay nguồn sự thật** của Order, Payment, Customer, Catalog.
+The read model is a query-serving copy; **it does not replace the sources of truth** in Order, Payment, Customer, and Catalog.
 
-### 12.2. Event đến sai thứ tự
+### 12.2. Out-of-Order Events
 
-PaymentAuthorized có thể đến trước OrderCreated do lag/retry. Projection cần chính sách:
+`PaymentAuthorized` may arrive before `OrderCreated` due to lag or retries. Projections need policies:
 
-- Tạo partial document rồi cập nhật sau?
-- Giữ event pending đến khi có Order?
-- Reconcile với source API?
-- Dùng aggregate version để tránh áp event cũ?
-- Đánh dấu missing data và theo dõi stuck projections?
+- Create a partial document and enrich later?
+- Park the event as pending until the Order arrives?
+- Reconcile against source APIs?
+- Use aggregate versions to reject stale events?
+- Flag missing data and monitor stuck projections?
 
-**Event đã nhận không có nghĩa tất cả field đều đầy đủ để đưa vào kết quả tìm kiếm.** Nếu index thiếu Payment status, phải xác định filter PAID có coi là false, unknown hay pending. Đó là contract.
+**Receiving an event does not mean every field is populated for search.** If the index lacks Payment status, define whether filtering `PAID` treats it as false, unknown, or pending. That belongs in the contract.
 
-### 12.3. Historical hay current attributes?
+### 12.3. Historical vs. Current Attributes
 
-Khách hàng đổi segment từ NEW sang LOYAL. Với danh sách orders lịch sử, filter segment có nghĩa:
+A customer upgrades from `NEW` to `LOYAL`. In historical order lists, does filtering by segment mean:
 
-- Segment **hiện tại** của khách hàng?
-- Segment **tại thời điểm đặt hàng**?
+- The customer's **current** segment?
+- The segment **at order placement time**?
 
-Tương tự category của sản phẩm có thể thay đổi sau khi đơn đã đặt. Một search index phải định nghĩa cách cập nhật các Orders liên quan hoặc lưu snapshot của thuộc tính theo thời điểm, không chỉ sao chép field mà không có semantics.
+Likewise, product categories can change after an order is placed. A search index must define whether to backfill affected Orders or preserve point-in-time snapshots, rather than copying fields without semantics.
 
-### 12.4. CQRS không bắt buộc event sourcing
+### 12.4. CQRS Does Not Mandate Event Sourcing
 
-CQRS tách read model và write model khi nhu cầu khác nhau. Projection cập nhật qua events là một phương án. Event sourcing lưu chuỗi event như nguồn sự thật của aggregate, là lựa chọn storage sâu hơn và không bắt buộc để xây query index.
+CQRS separates read models from write models when their shapes diverge. Event-updated projections are one implementation choice. Event sourcing stores the event stream as the aggregate's source of truth—a deeper storage choice not required for query indexes.
 
-### 12.5. Backfill và rebuild
+### 12.5. Backfill and Rebuild
 
-Khi schema search đổi, cần cách:
+When search schemas evolve, plan how to:
 
-- Rebuild từ nguồn dữ liệu hợp lệ hoặc event history;
-- Chạy idempotent upsert;
-- Dùng version/generation;
-- Theo dõi backlog và projection lag;
-- Đảm bảo replay không làm trạng thái quay về phiên bản cũ;
-- Đối chiếu count/checksum khi phù hợp;
-- Chuyển alias/index generation có kế hoạch;
-- Xử lý cursor đang tham chiếu index cũ;
-- Tôn trọng dữ liệu xóa và privacy retention.
+- Rebuild from valid source data or event history;
+- Execute idempotent upserts;
+- Track index versions/generations;
+- Monitor backlogs and projection lag;
+- Prevent replays from regressing state to older versions;
+- Reconcile counts/checksums where appropriate;
+- Swap aliases/index generations smoothly;
+- Handle cursors bound to older index generations;
+- Honor deletions and privacy retention.
 
-## 13. Full-text, facets và relevance sorting
+## 13. Full-Text Search, Facets, and Relevance Sorting
 
-Khi cần tìm tên khách hàng/sản phẩm, category, status và các facets, search engine hoặc RDBMS với index phù hợp có thể giúp thực hiện filter/sort/pagination trên một tập dữ liệu tổng hợp.
+When searching customer/product names, categories, statuses, and facets, a search engine or properly indexed RDBMS enables filtering, sorting, and pagination across an aggregated dataset.
 
-### 13.1. Relevance score
+### 13.1. Relevance Scores
 
-Sort theo search relevance khác sort theo createdAt. Điểm số có thể thay đổi khi index cập nhật, scoring statistics thay đổi, hoặc documents được thêm/xóa. Với deep pagination cần snapshot/PIT và unique tie-breaker nếu engine hỗ trợ. Không giả định relevance score là khóa bất biến.
+Sorting by search relevance differs from sorting by `createdAt`. Scores shift as indexes update, term statistics change, or documents are added/removed. Deep pagination requires snapshots/PIT and unique tie-breakers if supported. Never assume relevance scores are immutable keys.
 
-### 13.2. Deep pagination
+### 13.2. Deep Pagination
 
-Một số search engines giới hạn deep OFFSET/from+size hoặc có chi phí cao. Có thể dùng search_after/cursor và point-in-time theo khả năng của nền tảng. Export số lượng lớn thường phù hợp async job hơn là UI kéo liên tiếp hàng trăm nghìn trang.
+Many search engines restrict or penalize deep `OFFSET`/`from+size`. Use `search_after`/cursors with point-in-time contexts where supported. Large exports belong in async jobs rather than users paging through hundreds of thousands of UI pages.
 
-### 13.3. Facet counts
+### 13.3. Facet Counts
 
-Count theo category/paymentStatus/region phải áp cùng tenant và ACL filter như items. Không tiết lộ số records của những tenants khác qua facets. Counts có thể là exact, approximate hoặc lower bound; API phải công bố rõ.
+Counts by category/`paymentStatus`/region must apply the exact same tenant and ACL filters as returned items. Never leak record counts from other tenants through facets. State clearly whether counts are exact, approximate, or lower-bound.
 
 ### 13.4. Normalization
 
-Text search có thể khác nhau theo Unicode normalization, bỏ dấu tiếng Việt, case folding, stemming và tokenization. Filter theo tên An có thể match “An”, “Ân” hoặc chuỗi dài hơn tùy analyzer. Không gọi “contains” là cùng nghĩa trên mọi nguồn nếu analyzer khác nhau.
+Text search varies by Unicode normalization, Vietnamese diacritic folding, case folding, stemming, and tokenization. Filtering by "An" may match "An", "Ân", or longer substrings depending on the analyzer. Never treat `contains` as identical across sources with differing analyzers.
 
-## 14. Total count và hasNext
+## 14. Total Count and `hasNext`
 
-Một API danh sách có thể trả:
+A list API may return:
 
 ~~~json
 {
@@ -655,26 +655,26 @@ Một API danh sách có thể trả:
 }
 ~~~
 
-**Exact count** chỉ đúng theo tập kết quả, filter, ACL và thời điểm/snapshot đã định. Với kết quả phân tán, count có thể tốn kém; đếm toàn bộ records của Order và Payment rồi cộng lại là sai nếu có join hoặc duplicates.
+**Exact count** holds only within the defined result set, filters, ACLs, and snapshot/time. Across distributed results, counting can be costly; summing raw Order and Payment counts fails whenever joins or duplicates occur.
 
-Các lựa chọn:
+Options:
 
-- **EXACT:** Có bằng chứng tổng chính xác trong phạm vi snapshot/query.
-- **APPROXIMATE:** Giá trị ước lượng, cần giải thích sai số/semantics nếu công khai.
-- **GTE/lower-bound:** Tổng ít nhất N, không phải N chính xác.
-- **UNKNOWN:** Không trả count; dùng hasNext và nextCursor.
+- **`EXACT`:** Proven exact total within snapshot/query scope.
+- **`APPROXIMATE`:** Estimated value; explain error bounds/semantics if exposed.
+- **`GTE`/lower-bound:** Total is at least N, not exact N.
+- **`UNKNOWN`:** Omit count; rely on `hasNext` and `nextCursor`.
 
-### 14.1. hasNext không chỉ là raw buffer còn phần tử
+### 14.1. `hasNext` Is Not Just "Raw Buffer Has Items"
 
-Nếu filter liên nguồn loại phần lớn records, việc còn candidate ở một nguồn không chứng minh còn item **thỏa toàn bộ filter**. Để khẳng định hasNext, phải tìm được item hợp lệ tiếp theo hoặc có chứng cứ index đã xác định.
+If cross-source filters drop most records, having remaining candidates in one source does not prove another item **passes all filters**. To assert `hasNext`, find the next valid item or prove via index semantics.
 
-Nếu một nguồn bắt buộc lỗi, không được trả hasNext=false như thể toàn bộ tập kết quả đã duyệt xong.
+If a required source fails, never return `hasNext=false` as though the entire result set were exhausted.
 
-### 14.2. Đừng làm API đắt chỉ để hiển thị “Page 1 of 10.000”
+### 14.2. Don't Make APIs Expensive Just to Display "Page 1 of 10,000"
 
-UI có thể dùng infinite scroll và không hiển thị totalCount nếu chính xác total count quá tốn kém. Với nhu cầu xuất báo cáo/count thật, có thể cung cấp endpoint/jobs riêng hoặc approximate count theo contract.
+UIs can use infinite scroll without `totalCount` when exact counts are too costly. For real reporting or exact counts, offer dedicated endpoints/jobs or contracted approximate counts.
 
-## 15. Hợp đồng API đề xuất
+## 15. Proposed API Contract
 
 ~~~http
 GET /api/orders/search?limit=20&sort=-createdAt,orderId&status=CONFIRMED&paymentStatus=PAID
@@ -682,7 +682,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -711,25 +711,25 @@ Response minh họa:
 }
 ~~~
 
-### 15.1. Field contract
+### 15.1. Field Contract
 
-| Thành phần | Quy tắc |
+| Component | Rules |
 |---|---|
-| limit/pageSize | Default, min/max, không cho caller kéo vô hạn |
-| sort | Whitelist field và direction, luôn có tie-breaker |
-| filters | Kiểu dữ liệu, operators, null, timezone, normalization rõ |
-| cursor | Opaque, integrity-protected, versioned, expires, bound to query |
-| hasNext | Được tính từ tập đã filter/authorized, không phải raw upstream page |
-| totalCount | Exact/approx/unknown semantics |
-| consistency | LIVE_BEST_EFFORT, SNAPSHOT hoặc EVENTUAL theo thiết kế |
-| indexedAt/asOf | Thể hiện độ mới khi liên quan |
-| errors | Invalid cursor, expired cursor, unsupported filter, timeout, partial source |
-| tenant | Lấy từ identity đã xác thực và policy |
-| correlationId | Truy vết mà không lộ secrets/PII |
+| `limit`/`pageSize` | Default, min/max; prevent callers from pulling unbounded pages |
+| `sort` | Whitelisted fields and directions, always including a tie-breaker |
+| `filters` | Clear types, operators, nulls, timezones, and normalization |
+| `cursor` | Opaque, integrity-protected, versioned, expiring, bound to query |
+| `hasNext` | Computed over filtered/authorized set, not raw upstream pages |
+| `totalCount` | `EXACT`/`APPROX`/`UNKNOWN` semantics |
+| `consistency` | `LIVE_BEST_EFFORT`, `SNAPSHOT`, or `EVENTUAL` per design |
+| `indexedAt`/`asOf` | Exposes freshness where relevant |
+| `errors` | Invalid cursor, expired cursor, unsupported filter, timeout, partial source |
+| `tenant` | Derived from verified identity and policy |
+| `correlationId` | Enables tracing without leaking secrets/PII |
 
-### 15.2. Whitelist filter/sort
+### 15.2. Filter/Sort Whitelists
 
-Không đưa input sort của user làm SQL fragment trực tiếp. Server cần mapping từ tên API field đã duyệt tới query builder có parameterization.
+Never interpolate user sort input directly into SQL fragments. Map approved API field names to parameterized query builders.
 
 ~~~json
 {
@@ -743,28 +743,28 @@ Không đưa input sort của user làm SQL fragment trực tiếp. Server cần
 }
 ~~~
 
-Giới hạn số điều kiện, IN-list size, query length, date span, page size, number of sort fields và overall query timeout. Không cho caller nhúng SQL hoặc search DSL tùy ý vào public API.
+Cap filter clause count, `IN`-list size, query length, date span, page size, sort-field count, and overall query timeout. Never let callers pass raw SQL or arbitrary search DSLs into public APIs.
 
-### 15.3. Filter semantics khó cần ghi rõ
+### 15.3. Tricky Filter Semantics to Document
 
-- NULL paymentStatus nghĩa là chưa có attempt, unknown hay not applicable?
-- Một Order có nhiều payment attempts, status nào là final?
-- Sắp xếp tên theo locale nào, có phân biệt dấu tiếng Việt không?
-- Ngày 01/11 theo timezone user hay UTC?
-- Category ở thời điểm bán hay category hiện tại?
-- Currency có được so sánh lẫn nhau không?
-- Khi một dòng xuất hiện trong nhiều nguồn, dùng global entity ID nào để dedup?
-- Một order có 5 lines thì trả 1 row/order hay 5 rows/line?
+- Does `NULL` `paymentStatus` mean no attempt yet, unknown, or not applicable?
+- If an Order has multiple payment attempts, which status counts as final?
+- Which locale sorts names, and are Vietnamese diacritics distinguished?
+- Is `11/01` evaluated in the user's timezone or UTC?
+- Does category reflect purchase time or current catalog state?
+- Can differing currencies be compared against one another?
+- When an entry appears in multiple sources, which global entity ID deduplicates it?
+- Does a 5-line order return 1 row/order or 5 rows/line?
 
-**Entity grain phải được xác định** trước pagination, nếu không join one-to-many có thể nhân bản items và làm count sai.
+**Define entity grain** before pagination; otherwise one-to-many joins duplicate items and skew counts.
 
-## 16. Authorization là một filter bắt buộc
+## 16. Authorization Is a Mandatory Filter
 
-Mọi page phải được tính trong phạm vi records caller được phép đọc.
+Every page must be computed solely over records the caller is authorized to read.
 
-Nếu Query API lấy 20 Orders toàn công ty rồi lọc bỏ những Orders của tenant khác, client có thể nhận 2 items dù tenant mình còn nhiều Orders nằm sau. Thậm chí total count hoặc timing có thể lộ thông tin về tenants khác.
+If the Query API fetches 20 company-wide Orders and then drops other tenants' Orders, the client may receive 2 items even though its tenant owns many more Orders further down. Even total counts or response timings could leak cross-tenant information.
 
-Một mô hình đúng:
+Proper model:
 
 ~~~text
 effectiveFilter =
@@ -773,39 +773,39 @@ effectiveFilter =
     AND userRequestedFilters
 ~~~
 
-Ràng buộc cần nằm ở query boundary trước pagination, và các owner vẫn kiểm business authorization nơi cần thiết.
+Apply access constraints at the query boundary before pagination, while owners continue enforcing business authorization where required.
 
-### 16.1. Cursor không cấp quyền
+### 16.1. Cursors Do Not Grant Permissions
 
-Dù cursor được server ký, mỗi request phải xác thực danh tính, tenant và quyền **hiện tại**. Không cho user lấy cursor của tenant A rồi dùng với token của tenant B.
+Even with server-signed cursors, every request must validate **current** identity, tenant, and permissions. Prevent a user from replaying tenant A's cursor with tenant B's token.
 
-### 16.2. Cache theo người dùng/tenant
+### 16.2. Per-User/Tenant Caching
 
-Cache key phải bao gồm hoặc phân biệt identity/permission scope, filter, sort, cursor/snapshot và index version theo semantics. Không cache shared kết quả nhạy cảm chỉ theo URL khi nhiều tenants có cùng query string.
+Cache keys must include or isolate identity/permission scope, filters, sort, cursor/snapshot, and index version per semantics. Never share caches keyed only by URL across tenants issuing identical query strings.
 
-### 16.3. Search index chứa PII
+### 16.3. Search Indexes Containing PII
 
-Một projection có thể sao chép tên, email, số điện thoại, địa chỉ. Phải có data minimization, masking, ACL, retention, delete propagation và audit. Index dễ query không có nghĩa mọi field đều được phép expose.
+A projection may copy names, emails, phone numbers, and addresses. Enforce data minimization, masking, ACLs, retention, deletion propagation, and auditing. Easy queryability does not authorize broad field exposure.
 
-### 16.4. Thay đổi quyền giữa các lần lấy trang
+### 16.4. Permission Changes Between Pages
 
-Một user bị thu hồi quyền có thể đã có cursor và dữ liệu cũ trên UI. Server phải không tiếp tục tiết lộ dữ liệu sau khi quyền không còn hiệu lực. Nếu ACL đồng bộ qua event, cần xem độ trễ quyền có chấp nhận được không; với dữ liệu nhạy cảm có thể phải recheck owner/policy thay vì chỉ dùng projection stale.
+A user whose access is revoked may still hold a cursor and stale UI data. The server must stop disclosing restricted data once permissions expire. If ACLs sync via events, evaluate whether sync lag is acceptable; for sensitive data, recheck the owner/policy instead of relying solely on a stale projection.
 
-## 17. Partial failure và semantics của API
+## 17. Partial Failures and API Semantics
 
-Một Query API fan-out đến Order, Payment, Customer, Catalog có thể gặp timeout ở một dependency.
+A Query API fanning out to Order, Payment, Customer, and Catalog may hit a timeout on one dependency.
 
-### 17.1. Required source
+### 17.1. Required Source
 
-Nếu Payment.status là filter bắt buộc, không nhận dữ liệu Payment thì không chứng minh được các Orders trả ra có thỏa PAID hay không. Thường cần trả lỗi hoặc partial semantics được công bố rõ, **không trả complete success**.
+If `Payment.status` is a mandatory filter, failing to reach Payment leaves it unproven whether returned Orders are `PAID`. Return an error or explicitly contracted partial semantics—**never return complete success**.
 
-### 17.2. Optional enrichment
+### 17.2. Optional Enrichment
 
-Nếu Customer.displayName chỉ để hiển thị và không dùng filter/sort, có thể trả null/unavailable với cờ phù hợp khi Customer timeout, giữ nguyên danh sách Orders và cursor từ owner.
+If `Customer.displayName` is strictly for display (not filtering or sorting), returning `null`/unavailable with an appropriate flag on Customer timeout preserves the owner's Order list and cursor.
 
-### 17.3. Partial response
+### 17.3. Partial Response
 
-Một hệ thống có thể trả:
+A system might return:
 
 ~~~json
 {
@@ -819,17 +819,17 @@ Một hệ thống có thể trả:
 }
 ~~~
 
-Đây là contract ví dụ, không phải chuẩn bắt buộc. Nhiều sản phẩm nên fail fast với lỗi rõ hơn là trả một danh sách thiếu nhưng nhìn như đầy đủ. Nếu partial page được hỗ trợ, UI phải nhận biết và không tuyên bố “không còn kết quả”.
+This is an example contract, not a mandatory standard. Many products should fail fast with an explicit error rather than returning an incomplete list that looks complete. If partial pages are supported, the UI must recognize them and never claim "no more results."
 
-### 17.4. Overall deadline và retry
+### 17.4. Overall Deadlines and Retries
 
-Khi SLO API là 800 ms, không cấp 800 ms riêng cho từng trong 5 lời gọi tuần tự. Cần overall deadline, parallelism có giới hạn, per-dependency timeout và request budgets.
+With an 800 ms API SLO, never give each of 5 sequential calls an 800 ms timeout. Enforce overall deadlines, bounded parallelism, per-dependency timeouts, and request budgets.
 
-GET có thể idempotent, nhưng nhiều tầng retry khi source chậm vẫn gây overload. Không để Gateway, aggregator và SDK đều retry ba lần ngoài kiểm soát.
+GETs may be idempotent, yet multi-tier retries against slow sources still trigger overload. Never allow the Gateway, aggregator, and SDK to each retry three times unchecked.
 
-## 18. N+1 calls, batching và bounded concurrency
+## 18. N+1 Calls, Batching, and Bounded Concurrency
 
-Ví dụ một page có 20 orders:
+Example for a 20-order page:
 
 ~~~text
 1 Order list call
@@ -839,11 +839,11 @@ Ví dụ một page có 20 orders:
 = 81 network calls
 ~~~
 
-Nếu mỗi call có latency nhỏ nhưng tail latency lớn, 81 calls có thể gây p99 xấu và tăng tải đáng kể.
+Even with low average call latency, tail latency turns 81 calls into high p99 latency and heavy backend load.
 
 ### 18.1. Batch APIs
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /internal/payments/by-order-ids
@@ -852,23 +852,23 @@ Content-Type: application/json
 {"orderIds":["O-100","O-101","O-102"]}
 ~~~
 
-Batch API cần quy định max IDs, thứ tự output, item missing, lỗi từng ID, auth/tenant scope, semantics khi một order có nhiều payment attempts và timeout.
+Batch APIs must specify max IDs, output order, missing items, per-ID errors, auth/tenant scope, semantics when orders have multiple payment attempts, and timeouts.
 
-### 18.2. Dedup trước batch
+### 18.2. Deduplicate Before Batching
 
-Nếu 20 orders chỉ có 4 distinct customerIds, Query API nên batch get 4 customers thay vì 20 calls. Cache cần tôn trọng TTL, permission và privacy.
+If 20 orders reference only 4 distinct `customerId`s, the Query API should batch-fetch 4 customers instead of making 20 calls. Caches must honor TTLs, permissions, and privacy.
 
-### 18.3. Bounded concurrency
+### 18.3. Bounded Concurrency
 
-Có thể gọi Payment/Customer/Catalog song song, nhưng không tạo 1.000 in-flight requests không giới hạn. Dùng semaphore/bulkhead/connection pool limit và theo dõi resource saturation.
+Call Payment/Customer/Catalog in parallel, yet never spawn 1,000 unbounded in-flight requests. Apply semaphores, bulkheads, and connection pool limits while monitoring saturation.
 
-### 18.4. Batch endpoint không phải cửa hậu
+### 18.4. Batch Endpoints Are Not Backdoors
 
-Service sở hữu dữ liệu phải duy trì authorization. Không thiết kế batch get để caller nội bộ bất kỳ đọc toàn bộ Payment table mà không có kiểm soát.
+Data-owning services must uphold authorization. Never design batch endpoints that let an arbitrary internal caller dump the entire Payment table unchecked.
 
-## 19. Index và schema cho read model
+## 19. Indexes and Schemas for Read Models
 
-Ví dụ schema quan hệ phục vụ tìm kiếm:
+Example relational search schema:
 
 ~~~sql
 CREATE TABLE order_search (
@@ -888,7 +888,7 @@ CREATE TABLE order_search (
 );
 ~~~
 
-Index minh họa:
+Illustrative indexes:
 
 ~~~sql
 CREATE INDEX idx_order_search_created
@@ -898,23 +898,23 @@ CREATE INDEX idx_order_search_paid
 ON order_search (tenant_id, payment_status, paid_at DESC, order_id DESC);
 ~~~
 
-Tên kiểu và syntax có thể khác theo DB. Index phù hợp createdAt không nhất thiết tối ưu paidAt, totalAmount hoặc full-text search. Khi mở thêm sort/filter fields, phải xét write amplification, storage, selectivity, query plans và SLO.
+Types and syntax vary by database. An index tuned for `createdAt` does not automatically optimize `paidAt`, `totalAmount`, or full-text search. Expanding sortable/filterable fields requires weighing write amplification, storage, selectivity, query plans, and SLOs.
 
-### 19.1. One-to-many join
+### 19.1. One-to-Many Joins
 
-Một order có nhiều products hoặc payment attempts. Nếu query một dòng trên mỗi order line, pagination 20 rows có thể chỉ gồm 5 orders duy nhất. Cần xác định **entity grain** và semantics aggregation, ví dụ một document/order có productCategories[] và latestSuccessfulPaidAt.
+One order can have multiple products or payment attempts. Querying one row per order line can yield a 20-row page containing only 5 distinct orders. Define **entity grain** and aggregation semantics—e.g., one document per order carrying `productCategories[]` and `latestSuccessfulPaidAt`.
 
-### 19.2. Projection là bản sao
+### 19.2. Projections Are Copies
 
-Order, Payment, Customer, Catalog vẫn là owner. Read model chỉ giữ những field cần cho search. Không cho nhiều domain cùng ghi trực tiếp vào projection rồi coi nó là nguồn sự thật.
+Order, Payment, Customer, and Catalog remain owners. The read model stores only searchable fields. Never let multiple domains write directly into the projection and treat it as the source of truth.
 
-### 19.3. Projection reconciliation
+### 19.3. Projection Reconciliation
 
-Có thể đối chiếu số documents, version/watermarks, độ trễ và sample records với owners. Rebuild cần duy trì quyền dữ liệu, event schema evolution, duplicate handling và cursor behavior qua index generation.
+Reconcile document counts, versions/watermarks, lag, and sample records against owners. Rebuilds must preserve permissions, event schema evolution, deduplication, and cursor compatibility across index generations.
 
-## 20. Java ví dụ: API owner dùng keyset cursor
+## 20. Java Example: Owner API Using a Keyset Cursor
 
-Một port minh họa:
+An illustrative port:
 
 ~~~java
 import java.time.Instant;
@@ -953,11 +953,11 @@ public interface OrderQueryPort {
 }
 ~~~
 
-Application service dùng port để yêu cầu Order filtering/sorting mà Order có trách nhiệm. Adapter HTTP/DB triển khai SQL keyset và tạo opaque cursor ở API layer.
+The application service calls the port for Order-owned filtering/sorting. HTTP/DB adapters implement SQL keyset queries and encode opaque cursors at the API layer.
 
-Các yếu tố cần bổ sung khi triển khai thật: authenticated tenant context, validate limit, null handling, index, structured errors, logging không lộ thông tin nhạy cảm, snapshot semantics và token integrity.
+Production implementations must add authenticated tenant context, limit validation, null handling, indexes, structured errors, safe logging without sensitive leaks, snapshot semantics, and token integrity.
 
-### 20.1. Java pseudocode cho enrichment
+### 20.1. Java Pseudocode for Enrichment
 
 ~~~text
 getOrdersPage(query, principal):
@@ -977,9 +977,9 @@ getOrdersPage(query, principal):
     return result, orderPage.nextCursor
 ~~~
 
-**Không áp dụng pseudocode này nếu Payment/Customer dùng để lọc hoặc sort**, trừ khi filter/sort đã được owner/index phản ánh đúng trước khi page selection.
+**Do not apply this pseudocode if Payment/Customer drive filtering or sorting**, unless those filters/sorts are already accurately represented at the owner/index prior to page selection.
 
-## 21. Java pseudocode cho multi-source merge
+## 21. Java Pseudocode for Multi-Source Merge
 
 ~~~text
 Input:
@@ -1015,28 +1015,28 @@ build continuation:
 return result and validated continuation metadata
 ~~~
 
-Khi filter rất ít chọn lọc, thuật toán có thể cần xét nhiều hơn pageSize records để đủ một trang. Phải có query budget, không fetch vô hạn. Nếu budget hết trước khi xác định kết quả, trả failure/partial semantics rõ.
+When filters have low selectivity, the algorithm may examine far more than `pageSize` records to assemble one page. Enforce query budgets to avoid unbounded fetching. If the budget exhausts before completion, return clear failure/partial semantics.
 
-### 21.1. Cursor per-source đã tiêu thụ
+### 21.1. Per-Source Consumed Cursors
 
-Phân biệt:
+Distinguish:
 
-- **Fetched:** Item đã được kéo về memory.
-- **Considered:** Item đã được đưa qua comparator và filter.
-- **Emitted:** Item được đưa vào response.
-- **Consumed cursor:** Watermark mà từ đó lần sau có thể tiếp tục mà không bỏ items chưa xét.
+- **Fetched:** Item pulled into memory.
+- **Considered:** Item passed through the comparator and filters.
+- **Emitted:** Item included in the response.
+- **Consumed cursor:** Watermark from which the next call resumes without skipping unconsidered items.
 
-Một item đã xét nhưng bị loại bởi filter có thể được coi là consumed theo logic query đã định. Một item mới chỉ fetch thì **không** được bỏ qua. Nếu dùng server-side buffer, positions và buffers phải cùng một phiên bản state.
+An item considered and rejected by filters can be marked consumed per query rules. An item merely fetched must **not** be skipped. With server-side buffers, positions and buffered items must share one consistent state version.
 
-## 22. Một use case end-to-end: Orders search
+## 22. End-to-End Use Case: Orders Search
 
-### 22.1. Yêu cầu
+### 22.1. Requirements
 
-Support UI cần filter orderStatus, paymentStatus, customerSegment và productCategory; sort createdAt hoặc paidAt; pageSize=25; tenant isolation; search latency ổn định; Payment nghiệp vụ phải chính xác khi thao tác refund.
+Support UI needs filters on `orderStatus`, `paymentStatus`, `customerSegment`, and `productCategory`; sorting by `createdAt` or `paidAt`; `pageSize=25`; tenant isolation; predictable search latency; and authoritative Payment accuracy for refunds.
 
-### 22.2. Thiết kế gợi ý
+### 22.2. Suggested Design
 
-Chọn **Orders Query Service + materialized search index**, vì các filter/sort thuộc nhiều contexts:
+Choose **Orders Query Service + materialized search index**, since filters/sorts span multiple contexts:
 
 ~~~mermaid
 flowchart TD
@@ -1055,14 +1055,14 @@ flowchart TD
 
 ### 22.3. Ownership
 
-- Gateway: authentication, API quota và routing.
-- Query API: validate query, auth scope, cursor, cost budget và response contract.
-- Projection builder: event handling, idempotency, joins, versions, backfill.
-- Search index: filter/sort/paginate theo một tập document.
-- Order/Payment/Customer/Catalog: nguồn sự thật và business invariants.
-- UI: hiển thị freshness, đổi filter thì restart pagination, xử lý cursor expiry.
+- Gateway: authentication, API quotas, and routing.
+- Query API: query validation, auth scope, cursors, cost budgets, and response contracts.
+- Projection builder: event handling, idempotency, joins, versioning, and backfills.
+- Search index: filtering, sorting, and pagination over a unified document set.
+- Order/Payment/Customer/Catalog: sources of truth and business invariants.
+- UI: displays freshness, resets pagination on filter changes, handles cursor expiry.
 
-### 22.4. API response
+### 22.4. API Response
 
 ~~~http
 GET /api/orders/search?limit=25&sort=-paidAt,orderId&paymentStatus=PAID
@@ -1091,55 +1091,55 @@ Authorization: Bearer <access-token>
 }
 ~~~
 
-**Hợp đồng:** Search index có độ trễ. Khi nhân viên bấm Refund, Payment service phải xác minh trạng thái thực và authorization; không dùng paymentStatus trong một read model có thể stale để thực hiện giao dịch.
+**Contract:** The search index has lag. When an agent clicks Refund, Payment Service must re-verify live state and authorization; never execute financial actions based solely on `paymentStatus` in a potentially stale read model.
 
-### 22.5. Thay đổi filter/sort
+### 22.5. Changing Filters/Sort
 
-Khi user đổi từ sort=-paidAt sang sort=-createdAt, UI phải bỏ cursor cũ và bắt đầu truy vấn mới. Backend từ chối cursor gắn với query fingerprint cũ.
+When a user switches from `sort=-paidAt` to `sort=-createdAt`, the UI must discard the old cursor and start a fresh query. The backend rejects cursors tied to an outdated query fingerprint.
 
-### 22.6. Khi Payment event bị chậm
+### 22.6. When Payment Events Lag
 
-Sau PaymentAuthorized, Order vẫn có thể xuất hiện với paymentStatus=PENDING trong index một lúc. API nêu indexedAt; nếu UX cần read-your-writes, có thể overlay trạng thái nhận từ command result hoặc GET theo orderId tại owner.
+After `PaymentAuthorized`, an Order may briefly appear with `paymentStatus=PENDING` in the index. The API exposes `indexedAt`; if UX demands read-your-writes, overlay command results or fetch the individual `orderId` from the owner.
 
-## 23. Metrics và observability
+## 23. Metrics and Observability
 
 ### 23.1. Query API
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| p50/p95/p99 latency theo route và loại query | Trải nghiệm và SLO |
-| Requests/s và concurrency | Năng lực |
-| Query plan/cost và scanned records | Tìm truy vấn đắt |
-| PageSize thực tế, deep cursor usage | Đặc tính pagination |
-| Fan-out calls/query và bytes transferred | Chi phí liên dịch vụ |
-| Upstream timeouts/errors | Độ ổn định composition |
-| Cache hit/miss | Lợi ích và nguy cơ cache |
-| Cursor invalid/expired | Hạn chế UX và rollout |
-| Partial-result rate | Tình huống source lỗi |
-| Count query duration | Chi phí exact count |
+| p50/p95/p99 latency by route and query type | User experience and SLOs |
+| Requests/s and concurrency | Capacity |
+| Query plan/cost and scanned records | Identify expensive queries |
+| Actual `pageSize`, deep cursor usage | Pagination behavior |
+| Fan-out calls/query and bytes transferred | Cross-service cost |
+| Upstream timeouts/errors | Composition stability |
+| Cache hit/miss | Cache effectiveness and risk |
+| Invalid/expired cursors | UX friction and rollout issues |
+| Partial-result rate | Source failure impact |
+| Count query duration | Cost of exact counts |
 
 ### 23.2. Projection
 
-- Consumer lag, oldest event age;
+- Consumer lag and oldest event age;
 - Event delivery attempts/DLQ;
-- Projection indexedAt delay;
-- Failed joins hoặc partial documents;
+- Projection `indexedAt` lag;
+- Failed joins or partial documents;
 - Duplicate/out-of-order events;
-- Rebuild progress, index generation;
-- Chênh lệch dữ liệu khi đối soát với owners;
-- Document update throughput và index storage.
+- Rebuild progress and index generations;
+- Discrepancies during reconciliation with owners;
+- Document update throughput and index storage.
 
-### 23.3. Logging/tracing
+### 23.3. Logging/Tracing
 
-Trace query nên liên kết requestId, normalized query shape, route, source calls, index generation và consistency mode. Tránh log raw access token, dữ liệu PII hoặc query chứa email/số điện thoại ngoài chính sách. Không đưa orderId/customerId thành metric label cardinality lớn.
+Query traces should link `requestId`, normalized query shape, route, source calls, index generation, and consistency mode. Avoid logging raw access tokens, PII, or queries containing emails/phone numbers outside policy. Never put `orderId`/`customerId` into high-cardinality metric labels.
 
-### 23.4. Business outcome
+### 23.4. Business Outcomes
 
-Gateway/API response nhanh không có nghĩa search đúng. Cần kiểm thêm tỷ lệ duplicates/missing trên các kiểm thử tham chiếu, freshness SLO và quyền dữ liệu. Những metric này có thể đòi synthetic tests, sampling/reconciliation và kiểm chứng contract định kỳ.
+Fast Gateway/API responses do not prove search correctness. Also verify duplicate/missing rates in reference tests, freshness SLOs, and data authorization via synthetic checks, sampling/reconciliation, and periodic contract verification.
 
-## 24. Performance và capacity
+## 24. Performance and Capacity
 
-### 24.1. Latency budget minh họa
+### 24.1. Illustrative Latency Budget
 
 ~~~text
 Gateway overhead:                  20 ms
@@ -1151,186 +1151,186 @@ Reserve/variance budget:          75 ms
 Illustrative total sequential:   450 ms
 ~~~
 
-Đây là ví dụ, không phải SLA mặc định. Payment và Customer có thể chạy song song nếu độc lập, nhưng tổng latency vẫn phụ thuộc nhánh chậm nhất cùng overhead. Phải đo p95/p99 với traffic thật.
+Illustrative only, not a default SLA. Payment and Customer can run in parallel when independent, yet overall latency still depends on the slowest branch plus overhead. Measure p95/p99 under realistic traffic.
 
-### 24.2. Fan-out amplification
+### 24.2. Fan-Out Amplification
 
-Một public search tạo 4 upstream calls: 1.000 searches/s tạo khoảng 4.000 calls/s, chưa tính retry. Nếu mỗi item lại gọi một API riêng, số calls tăng theo pageSize. Cần batch, cache đúng, bounded concurrency và policy tránh quá tải owner services.
+One public search triggers 4 upstream calls: 1,000 searches/s produces ~4,000 calls/s before retries. Calling a separate API per item scales calls with `pageSize`. Apply batching, proper caching, bounded concurrency, and policies protecting owner services from overload.
 
-### 24.3. Index chọn theo workload
+### 24.3. Index Selection by Workload
 
-Index cho (tenantId, orderStatus, createdAt) không mặc nhiên phục vụ sort paidAt hoặc filter full-text tốt. Thêm index tăng storage và write amplification. Dùng query explain, thống kê selectivity và benchmark dữ liệu thực để chọn.
+An index on `(tenantId, orderStatus, createdAt)` does not automatically serve `paidAt` sorts or full-text filters well. Adding indexes increases storage and write amplification. Use query `EXPLAIN`, selectivity stats, and realistic benchmarks to choose.
 
-### 24.4. Very large queries
+### 24.4. Very Large Queries
 
-Nếu user muốn export 2 triệu Orders với nhiều joins, nên dùng async job/snapshot và download artifact theo TTL/permission, không kéo qua hàng trăm nghìn HTTP pages có cursor lâu sống.
+If a user wants to export 2 million Orders with multiple joins, use an async job/snapshot and TTL-guarded artifact downloads instead of paging through hundreds of thousands of HTTP pages with long-lived cursors.
 
-### 24.5. Query budget
+### 24.5. Query Budgets
 
-Giới hạn:
+Bound:
 
-- Page size và số filter clauses;
-- Số sort fields và field whitelist;
-- Độ dài full-text query và IN lists;
-- Khoảng ngày tối đa nếu cần;
-- Nguồn fan-out và số batch requests;
+- Page size and filter clause counts;
+- Sort-field count and whitelisted fields;
+- Full-text query length and `IN`-list sizes;
+- Maximum date span where needed;
+- Fan-out sources and batch request counts;
 - Overall query deadline;
 - Per-tenant concurrency;
-- Deep pagination;
-- Memory và CPU budget của aggregator;
-- Count query hoặc expensive facets.
+- Deep pagination depth;
+- Aggregator memory and CPU budgets;
+- Count queries or expensive facets.
 
-Khi quá giới hạn, trả lỗi contract rõ hoặc chuyển sang job, không lặng lẽ truncate kết quả rồi tuyên bố đầy đủ.
+When limits are exceeded, return a clear contract error or route to an async job—never silently truncate results while claiming completeness.
 
-## 25. Anti-pattern thường gặp
+## 25. Common Anti-Patterns
 
-**1. Mỗi service lấy page 2 rồi merge.** Local positions không biểu diễn global position.
+**1. Fetching page 2 from each service and merging.** Local positions do not correspond to global positions.
 
-**2. Lấy 20 Orders trước rồi filter Payment.** Loại records sau pagination làm trang thiếu.
+**2. Fetching 20 Orders first then filtering Payment.** Post-pagination filtering produces incomplete pages.
 
-**3. Sort chỉ 20 records đã fetch theo paidAt.** Không chứng minh là top 20 toàn cục.
+**3. Sorting only the 20 fetched records by `paidAt`.** Does not guarantee the global top 20.
 
-**4. Chỉ ORDER BY createdAt.** Khi timestamp trùng, thứ tự có thể đổi; cần unique tie-breaker.
+**4. Only `ORDER BY createdAt`.** Ties can permute results across requests; add a unique tie-breaker.
 
-**5. Cursor dùng lastFetched thay lastConsumed.** Bỏ qua ứng viên chưa được xét/trả.
+**5. Using `lastFetched` instead of `lastConsumed` in cursors.** Drops unconsidered/unemitted candidates.
 
-**6. OFFSET sâu cho mọi trường hợp.** Chi phí cao và nhạy concurrent insert/delete.
+**6. Using deep `OFFSET` everywhere.** High cost and vulnerable to concurrent inserts/deletes.
 
-**7. Gọi keyset là snapshot.** Keyset không tự đóng băng source hoặc sort key.
+**7. Calling a keyset cursor a snapshot.** Keyset pagination does not freeze sources or sort keys.
 
-**8. Tiếp tục cursor sau khi đổi filter/sort.** Positions thuộc query cũ.
+**8. Reusing a cursor after changing filters/sort.** Positions belong to the prior query.
 
-**9. TotalCount bằng tổng count nhiều nguồn.** Có thể đếm trùng hoặc không áp global filters.
+**9. Computing `totalCount` by summing multiple sources.** Risks double-counting or ignoring global filters.
 
-**10. Mixed-time joins nhưng mô tả “strongly consistent”.** Thiếu snapshot coordination.
+**10. Labeling mixed-time joins "strongly consistent."** Lacks snapshot coordination.
 
-**11. Coi projection là dữ liệu mới nhất tuyệt đối.** Eventual lag có thể làm filter kết quả chậm.
+**11. Treating projections as instantaneously fresh.** Eventual lag affects filtered results.
 
-**12. Query index dùng làm source of truth để refund.** Business decision phải kiểm owner.
+**12. Using the query index as source of truth for refunds.** Business actions must verify with owners.
 
-**13. N+1 synchronous HTTP calls không giới hạn.** Tail latency và downstream load tăng.
+**13. Unbounded N+1 synchronous HTTP calls.** Inflates tail latency and downstream load.
 
-**14. Cache không gắn tenant/ACL.** Có nguy cơ lộ dữ liệu giữa tenants.
+**14. Caching without tenant/ACL isolation.** Risks cross-tenant data leakage.
 
-**15. Thực thi ACL sau page selection.** Trang thiếu và có thể tiết lộ thông tin qua count/timing.
+**15. Enforcing ACLs after page selection.** Yields short pages and leaks existence via counts/timing.
 
-**16. Sort tiền khác currency bằng numeric field.** Sai semantics nghiệp vụ.
+**16. Sorting mixed currencies as plain numbers.** Violates business semantics.
 
-**17. Một order nhiều lines bị trả thành nhiều items vô ý.** Entity grain/count sai.
+**17. Returning multi-line orders as duplicate items inadvertently.** Breaks entity grain and counts.
 
-**18. Search relevance sort mà không có snapshot/tie-breaker.** Kết quả thay đổi giữa pages.
+**18. Sorting by search relevance without snapshots/tie-breakers.** Results shift across pages.
 
-**19. Cho user gửi raw SQL/sort expression.** Injection và query cost khó kiểm soát.
+**19. Accepting raw SQL/sort expressions from users.** Injection risk and unbounded query cost.
 
-**20. Silent partial page khi một source bắt buộc timeout.** Client hiểu sai completeness.
+**20. Silent partial pages when a required source times out.** Misleads clients on completeness.
 
-**21. Dùng quá nhiều index cho mọi tổ hợp filter tùy ý.** Write amplification và vận hành tăng.
+**21. Creating excessive indexes for arbitrary filter combinations.** Increases write amplification and operational burden.
 
-**22. Không có event dedup/ordering trong projection.** Data status có thể quay ngược.
+**22. Omitting event deduplication/ordering in projections.** Allows states to regress.
 
-**23. Không có cursor version/snapshot expiration.** Cursor cũ không tương thích sau rebuild.
+**23. Omitting cursor versions/snapshot expiration.** Old cursors break across index rebuilds.
 
-**24. Tối ưu performance mà bỏ correctness.** Response nhanh nhưng thiếu hoặc lặp records không đáp ứng yêu cầu.
+**24. Optimizing speed at the expense of correctness.** Fast responses with missing or duplicate records fail requirements.
 
-## 26. Kiểm thử tính đúng đắn
+## 26. Testing Correctness
 
-### 26.1. Tập dữ liệu tĩnh
+### 26.1. Static Datasets
 
-Tạo bộ dữ liệu nhỏ từ A, B, C với sort keys xen kẽ, có khóa trùng timestamp và global tie-breaker. Tính expected global result độc lập.
+Create small datasets from A, B, and C with interleaved sort keys, duplicate timestamps, and a global tie-breaker. Compute expected global results independently.
 
-Kiểm:
+Verify:
 
-1. Page 1, 2, 3 nối lại đúng global order.
-2. Không duplicates, không missing items.
-3. Source rỗng vẫn hoạt động.
-4. Một source có toàn bộ top-ranked items.
-5. Filter loại 90% items vẫn xử lý đúng.
-6. Dedup cùng entity ID từ hai nguồn.
-7. Buffered records không bị mất khi chuyển cursor.
-8. pageSize=1, pageSize=max và page cuối ít hơn limit.
-9. hasNext phản ánh item hợp lệ tiếp theo.
-10. Query filter thay đổi khiến cursor cũ bị từ chối.
+1. Concatenating pages 1, 2, 3 matches exact global order.
+2. Zero duplicates, zero missing items.
+3. Empty sources behave cleanly.
+4. One source holding all top-ranked items works properly.
+5. Filters rejecting 90% of items still return accurate pages.
+6. Duplicate entity IDs across sources deduplicate cleanly.
+7. Buffered records are never lost across cursor boundaries.
+8. `pageSize=1`, `pageSize=max`, and final partial pages work.
+9. `hasNext` reflects the existence of a next valid item.
+10. Changing query filters causes old cursors to be rejected.
 
-### 26.2. Concurrent updates
+### 26.2. Concurrent Updates
 
-1. Insert item mới trước cursor giữa hai trang.
-2. Xóa item đã xem.
-3. Update sort key của item sang phía trước cursor.
-4. Payment.status chuyển PENDING → PAID.
-5. CustomerSegmentChanged cập nhật projection chậm.
-6. Event out-of-order và duplicate.
-7. Snapshot/cursor hết hạn.
-8. Index generation đổi khi rollout.
+1. Insert a new item ahead of the cursor between pages.
+2. Delete an already-viewed item.
+3. Update an item's sort key ahead of the cursor.
+4. `Payment.status` transitions `PENDING` → `PAID`.
+5. `CustomerSegmentChanged` lags in reaching the projection.
+6. Out-of-order and duplicate events.
+7. Snapshot/cursor expiration.
+8. Index generation swap during rollout.
 
-Đánh giá theo mức consistency đã cam kết. Một live feed không có snapshot có thể không hứa hoàn hảo khi records thay đổi; nhưng không được khẳng định bảo đảm mạnh mà kiến trúc không cung cấp.
+Evaluate against promised consistency semantics. A live feed without snapshots cannot promise perfection during concurrent mutations—but never promise stronger guarantees than the architecture delivers.
 
-### 26.3. Auth/security
+### 26.3. Auth/Security
 
-1. Cursor tenant A dùng với identity tenant B.
-2. Quyền user bị thu hồi giữa các trang.
-3. API bị query với invalid field/operator.
-4. Query có IN list quá lớn hoặc wildcard text quá rộng.
-5. Cache trả nhầm kết quả user khác.
-6. Index chứa field PII không được cấp quyền.
-7. Count/facet tiết lộ dữ liệu ngoài tenant.
-8. Source failure không được che thành complete success.
+1. Tenant A's cursor replayed with tenant B's identity.
+2. User permissions revoked between pages.
+3. Queries using disallowed fields or operators.
+4. Oversized `IN` lists or overly broad wildcard text.
+5. Cache serving another user's results.
+6. Index exposing unauthorized PII fields.
+7. Counts/facets leaking cross-tenant data.
+8. Source failures masked as complete success.
 
-### 26.4. Reliability/performance
+### 26.4. Reliability/Performance
 
-1. Payment timeout khi chỉ là display enrichment.
-2. Payment timeout khi là required filter.
-3. One source trả 429/503.
-4. Overall deadline hết.
-5. Burst 1.000 searches/s.
-6. Một tenant có hàng triệu orders.
-7. Deep pagination hoặc export nhiều records.
-8. Projection lag dài và event replay.
-9. Query index rebuild hoặc failover.
-10. Connection pools và bounded fan-out bị saturation.
+1. Payment timeout during display-only enrichment.
+2. Payment timeout when used as a required filter.
+3. One source returning 429/503.
+4. Overall deadline exceeded.
+5. Burst of 1,000 searches/s.
+6. A single tenant with millions of orders.
+7. Deep pagination or large exports.
+8. Prolonged projection lag and event replays.
+9. Query index rebuild or failover.
+10. Connection pool and bounded fan-out saturation.
 
-## 27. Bài thực hành: tìm kiếm Orders liên domain
+## 27. Hands-On Lab: Cross-Domain Order Search
 
-**Bài toán:** Hệ thống có Order, Payment, Customer, Catalog. UI cần 25 đơn/trang, filter theo date, orderStatus, paymentStatus, customerSegment, productCategory; sort theo createdAt hoặc paidAt.
+**Problem:** The system has Order, Payment, Customer, and Catalog. The UI needs 25 orders/page filtered by date, `orderStatus`, `paymentStatus`, `customerSegment`, and `productCategory`, sorted by `createdAt` or `paidAt`.
 
-### Bước 1 — Xác định semantics
+### Step 1 — Define Semantics
 
-Viết một bảng gồm entity grain, mỗi field và owner, kiểu/filter operator, null semantics, global sort key, tenant/ACL, freshness expectation, page size, count semantics và response contract.
+Build a table listing entity grain, each field and owner, types/filter operators, null semantics, global sort key, tenant/ACL scope, freshness expectation, page size, count semantics, and response contract.
 
-### Bước 2 — Chứng minh cách sai
+### Step 2 — Prove the Naive Approach Wrong
 
-Tạo 50 Orders, trong đó chỉ một phần nhỏ thỏa PAID. Lấy 20 Orders đầu rồi filter PAID. So sánh với kết quả lọc PAID trên toàn bộ tập trước rồi lấy 20. Chỉ ra items bị bỏ và hasNext sai.
+Create 50 Orders where only a small subset is `PAID`. Fetch the first 20 Orders and then filter `PAID`. Compare against filtering `PAID` globally first and taking 20. Highlight dropped items and incorrect `hasNext`.
 
-### Bước 3 — Mô phỏng k-way merge
+### Step 3 — Simulate K-Way Merge
 
-Tạo ba sorted lists A/B/C xen kẽ, pageSize=4. Viết pseudocode merge. Lưu per-source lastConsumedPosition sau page 1. Truy vấn page 2 và chứng minh không bỏ candidates đã fetch nhưng chưa xuất.
+Construct three interleaved sorted lists A/B/C with `pageSize=4`. Write merge pseudocode. Persist per-source `lastConsumedPosition` after page 1. Fetch page 2 and prove no fetched-but-unemitted candidates are skipped.
 
-### Bước 4 — Thiết kế ba phương án
+### Step 4 — Design Three Options
 
 - Order owner pagination + enrichment;
-- Live query với distributed join/merge;
-- Materialized projection/index từ events.
+- Live query with distributed join/merge;
+- Event-driven materialized projection/index.
 
-So sánh correctness, latency, consistency, cost, observability, operation ownership và mức phức tạp.
+Compare correctness, latency, consistency, cost, observability, operational ownership, and complexity.
 
-### Bước 5 — Thiết kế API và cursor
+### Step 5 — Design API and Cursor
 
-Tạo request/response mẫu có filter, sort, nextCursor, hasNext, consistency/asOf và lỗi INVALID_CURSOR/EXPIRED. Mô tả cách ký cursor, gắn với tenant và query fingerprint.
+Draft sample request/response payloads with filters, sort, `nextCursor`, `hasNext`, `consistency`/`asOf`, and `INVALID_CURSOR`/`EXPIRED` errors. Describe cursor signing bound to tenant and query fingerprint.
 
-### Bước 6 — Projection design
+### Step 6 — Projection Design
 
-Xác định events và schema tài liệu. Thiết kế cách xử lý duplicate, out-of-order, missing Order khi PaymentAuthorized đến trước, customerSegment hiện tại hay lịch sử, rebuild và lag metrics.
+Specify events and document schema. Design handling for duplicates, out-of-order arrival, missing Order when `PaymentAuthorized` arrives first, current vs. historical `customerSegment`, rebuilds, and lag metrics.
 
-### Bước 7 — Failure injection
+### Step 7 — Fault Injection
 
-Mô phỏng Payment timeout, index stale, cursor expiry, tenant switch, event duplicate, index generation change và một source không phản hồi. Với mỗi trường hợp, ghi expected response và lý do.
+Simulate Payment timeout, stale index, cursor expiry, tenant switch, duplicate events, index generation changes, and an unresponsive source. Document expected responses and rationale for each.
 
-### Bước 8 — Load test và ADR
+### Step 8 — Load Testing and ADR
 
-Đo p95/p99, query cost, fan-out amplification, index lag, error và deep pagination. Viết ADR chọn giải pháp hợp lý cho workload. Nêu rõ các guarantee thực sự có và các giới hạn chấp nhận.
+Measure p95/p99, query cost, fan-out amplification, index lag, errors, and deep pagination. Write an ADR picking a workload-appropriate solution, stating real guarantees and accepted limits.
 
-**Đầu ra:** Bảng ownership/filter, global comparator, API/cursor contract, sơ đồ kiến trúc, test cases và ADR.
+**Deliverables:** ownership/filter table, global comparator, API/cursor contract, architecture diagram, test cases, and ADR.
 
-## 28. Mẫu ADR
+## 28. ADR Template
 
 ~~~text
 Title: Cross-Service Orders Search and Pagination
@@ -1374,71 +1374,71 @@ Consequences:
 - Revisit conditions:
 ~~~
 
-## 29. Câu hỏi ôn tập
+## 29. Review Questions
 
-1. Vì sao không được lấy page N của A và B rồi coi đó là page N của A∪B?
-2. Tại sao thứ tự logic phải là lọc trước, sắp xếp sau, rồi chọn trang?
-3. Khi nào có thể bổ sung CustomerName sau khi đã phân trang Orders?
-4. Vì sao filter Payment.status sau khi lấy 20 Orders đầu có thể sai?
-5. OFFSET có rủi ro gì khi dữ liệu được chèn/xóa giữa hai requests?
-6. Keyset pagination giúp giảm vấn đề nào và không giải quyết vấn đề nào?
-7. Vì sao createdAt cần tie-breaker orderId?
-8. Nếu nhiều nguồn có local IDs trùng nhau, global key nên thêm thành phần gì?
-9. K-way merge cần điều kiện gì về sort comparator của từng stream?
-10. Vì sao lastFetchedPosition khác lastConsumedPosition?
-11. Khi filter loại phần lớn candidates, hasNext có thể khó xác định ra sao?
-12. Cursor phải gắn với filter/sort/tenant bằng cách nào?
-13. Vì sao cursor ký hợp lệ không cấp quyền truy cập vô thời hạn?
-14. Khi nào một database snapshot không tạo snapshot toàn hệ thống?
-15. Projection lag ảnh hưởng kết quả tìm kiếm PAID như thế nào?
-16. Khi PaymentAuthorized đến trước OrderCreated, projection xử lý ra sao?
-17. CustomerSegment nên là hiện tại hay tại thời điểm đặt hàng?
-18. Vì sao computed totalProfit cần materialization khi sort top N?
-19. Exact total count khác approximate và unknown thế nào?
-20. Facet counts có thể làm lộ dữ liệu cross-tenant ra sao?
-21. Vì sao N+1 calls làm latency/availability xấu đi?
-22. Batch APIs cần authorization và item-level error semantics gì?
-23. Vì sao index cho createdAt không đủ cho mọi sort field?
-24. Search relevance score có thể làm cursor đổi hành vi giữa trang ra sao?
-25. Khi nào nên dùng async export thay deep pagination?
-26. Những trường hợp nào nên trả partial response?
-27. Nếu một required source timeout, vì sao không được trả complete success?
-28. Một order có nhiều payment attempts làm entity grain phức tạp ra sao?
-29. Tại sao không dùng stale projection trực tiếp để thực hiện Refund?
-30. Bạn sẽ chọn architecture nào nếu yêu cầu chỉ sort Order.createdAt nhưng display CustomerName?
-31. Bạn chọn gì nếu cần full-text filter CustomerName và sort Payment.paidAt trên hàng triệu Orders?
-32. Làm sao kiểm thử pagination không lặp/bỏ trên tập dữ liệu tĩnh?
-33. Với dữ liệu thay đổi, phải ghi rõ consistency contract nào?
-34. Tại sao data freshness metadata có thể quan trọng đối với UX?
-35. Những chỉ số nào chứng minh query layer không gây overload các domain owners?
+1. Why can you not fetch page N from A and B and treat that as page N of `A ∪ B`?
+2. Why must the logical order be filter first, sort second, then slice the page?
+3. When is enriching `CustomerName` after paginating Orders valid?
+4. Why is filtering `Payment.status` after fetching the first 20 Orders potentially wrong?
+5. What risks does `OFFSET` carry when rows are inserted or deleted between requests?
+6. Which problems does keyset pagination mitigate, and which does it not solve?
+7. Why does `createdAt` need an `orderId` tie-breaker?
+8. If multiple sources have overlapping local IDs, what component should the global sort key add?
+9. What requirement must each stream's sort comparator satisfy for k-way merge?
+10. Why does `lastFetchedPosition` differ from `lastConsumedPosition`?
+11. When filters reject most candidates, why is determining `hasNext` hard?
+12. How must a cursor be bound to filters, sort, and tenant?
+13. Why does a validly signed cursor not grant perpetual access rights?
+14. When does a single database snapshot fail to provide a system-wide snapshot?
+15. How does projection lag affect `PAID` search results?
+16. When `PaymentAuthorized` arrives before `OrderCreated`, how should a projection handle it?
+17. Should `CustomerSegment` reflect current state or order-placement time?
+18. Why does sorting top N by computed `totalProfit` require materialization?
+19. How do exact total counts differ from approximate and unknown counts?
+20. How can facet counts leak cross-tenant data?
+21. Why do N+1 calls degrade latency and availability?
+22. What authorization and per-item error semantics do batch APIs require?
+23. Why is an index on `createdAt` insufficient for every sort field?
+24. How can search relevance scores alter cursor behavior across pages?
+25. When should async exports replace deep pagination?
+26. When should partial responses be returned?
+27. When a required source times out, why must complete success never be returned?
+28. How does an order having multiple payment attempts complicate entity grain?
+29. Why must a stale projection never directly drive a Refund decision?
+30. Which architecture would you choose if sorting solely by `Order.createdAt` while displaying `CustomerName`?
+31. Which architecture fits full-text filtering on `CustomerName` and sorting by `Payment.paidAt` across millions of Orders?
+32. How do you test pagination for zero duplicates/skips on static datasets?
+33. Under mutating data, which consistency contract must be documented?
+34. Why can data freshness metadata matter for UX?
+35. Which metrics demonstrate the query layer is not overloading domain owners?
 
-## 30. Checklist trước khi triển khai
+## 30. Pre-Implementation Checklist
 
-- [ ] Xác định rõ entity grain, owner và kiểu dữ liệu của từng field.
-- [ ] Có một tập kết quả logic với filter và authorization áp trước page selection.
-- [ ] Global sort là total order có unique tie-breaker.
-- [ ] Không merge page N của từng nguồn như thể đó là page N toàn cục.
-- [ ] Chỉ enrich sau pagination nếu enrichment không thay đổi membership/order.
-- [ ] Đẩy filters tới owner/index khi có thể, không phá semantics.
-- [ ] Sort theo field liên domain được thực hiện trên đủ ứng viên hoặc trong projection.
-- [ ] Live merge dùng cùng comparator và đủ per-source cursor state.
-- [ ] Không advance cursor qua những candidates chỉ mới fetch.
-- [ ] Cursor có version, TTL, integrity, query fingerprint và tenant scope.
-- [ ] Mỗi request tiếp theo vẫn kiểm tra quyền hiện tại.
-- [ ] Consistency mode được công bố: LIVE, SNAPSHOT hoặc EVENTUAL.
-- [ ] Không gọi keyset cursor là snapshot nếu không có snapshot thực.
-- [ ] Projection có event dedup, versioning, rebuild, reconciliation và lag metrics.
-- [ ] Search result hiển thị indexedAt/asOf nếu freshness có tác động.
-- [ ] Facet/count semantics rõ: exact, approximate, lower-bound hoặc unknown.
-- [ ] hasNext phản ánh các records hợp lệ sau global filter.
-- [ ] Required source failure không bị che thành complete result.
-- [ ] Query có page size, filter/sort whitelist, timeout và cost budget.
-- [ ] Batch APIs, bounded concurrency và connection pools giảm N+1 calls.
-- [ ] Không cache thiếu tenant/ACL hoặc cursor/snapshot context.
-- [ ] Read model không thay thế source of truth của các domain.
-- [ ] Business action quan trọng được xác minh lại tại owner.
-- [ ] Đã thử static dataset, concurrent writes, duplicate event và cursor expiry.
-- [ ] Đã đo p95/p99 latency, fan-out, deep pagination cost và projection lag.
-- [ ] Có ADR mô tả lựa chọn, rủi ro, trade-off và điều kiện xem xét lại.
+- [ ] Clearly define entity grain, owners, and data types for every field.
+- [ ] Establish a single logical result set with filters and authorization applied before page selection.
+- [ ] Global sort is a total order with a unique tie-breaker.
+- [ ] Never merge page N from individual sources as though it were global page N.
+- [ ] Enrich after pagination only if enrichment alters neither membership nor order.
+- [ ] Push filters down to owners/indexes where possible without altering semantics.
+- [ ] Cross-domain sort fields are evaluated across all eligible candidates or in a projection.
+- [ ] Live merges use compatible comparators and complete per-source cursor state.
+- [ ] Never advance cursors past merely fetched candidates.
+- [ ] Cursors carry version, TTL, integrity protection, query fingerprint, and tenant scope.
+- [ ] Subsequent requests still enforce current permissions.
+- [ ] Consistency mode is declared: `LIVE`, `SNAPSHOT`, or `EVENTUAL`.
+- [ ] Never label a keyset cursor a snapshot without real snapshot support.
+- [ ] Projections have event dedup, versioning, rebuilds, reconciliation, and lag metrics.
+- [ ] Search results display `indexedAt`/`asOf` when freshness matters.
+- [ ] Facet/count semantics are explicit: exact, approximate, lower-bound, or unknown.
+- [ ] `hasNext` reflects valid records after global filtering.
+- [ ] Required source failures are never masked as complete results.
+- [ ] Queries enforce page size, filter/sort whitelists, timeouts, and cost budgets.
+- [ ] Batch APIs, bounded concurrency, and connection pools prevent N+1 calls.
+- [ ] Never cache without tenant/ACL isolation or cursor/snapshot context.
+- [ ] Read models never replace domain sources of truth.
+- [ ] Critical business actions re-verify preconditions at owners.
+- [ ] Tested on static datasets, concurrent writes, duplicate events, and cursor expiry.
+- [ ] Measured p95/p99 latency, fan-out, deep pagination cost, and projection lag.
+- [ ] An ADR documents choices, risks, trade-offs, and revisit triggers.
 
-**Kết luận:** Phân trang, sắp xếp và lọc trên dữ liệu nhiều nguồn chỉ có ý nghĩa khi hệ thống xác định được **membership và global ordering**. Nếu filter/sort thuộc một domain, phân trang ở domain owner rồi enrich hiển thị là đủ và đơn giản. Với sorted streams tương thích, dùng k-way merge và cursor theo vị trí đã tiêu thụ. Với filter/sort liên miền, volume lớn và nhiều kiểu tìm kiếm, **materialized read model/search index** thường thực tế hơn, nhưng phải quản lý eventual consistency, ACL, replay và freshness. Dù chọn cách nào, correctness của cursor, authorization, count, partial failures và query cost là một phần bắt buộc của **hợp đồng API**, không phải chi tiết phụ có thể bỏ qua.
+**Conclusion:** Pagination, sorting, and filtering across multiple data sources are meaningful only when the system accurately defines **membership and global ordering**. When filters and sorts belong to one domain, paginating at the domain owner and enriching display fields is simple and sufficient. For compatible sorted streams, use k-way merge with cursors tracking consumed positions. For cross-domain filters/sorts, high volume, and rich search, a **materialized read model/search index** is usually more practical—provided you manage eventual consistency, ACLs, replay, and freshness. Whichever approach you choose, cursor correctness, authorization, counts, partial failures, and query costs are mandatory parts of the **API contract**, not secondary details to skip.

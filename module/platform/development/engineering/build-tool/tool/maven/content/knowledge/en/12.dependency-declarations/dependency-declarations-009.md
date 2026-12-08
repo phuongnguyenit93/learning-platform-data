@@ -1,42 +1,42 @@
-# Thư viện JAR cục bộ: giới hạn của systemPath và cách quản lý qua kho Maven
+# Local JAR Libraries: Limitations of `systemPath` and Managing via Maven Repositories
 
-## 1. Tình huống: có file .jar nhưng không có trên Maven Central
+## 1. Scenario: Having a `.jar` File Not Available on Maven Central
 
-Một nhóm nhận thư viện Java dạng nhị phân từ đối tác, chẳng hạn `legacy-math-1.0.0.jar`. Bên cung cấp không phát hành nó lên Maven Central, nhưng ứng dụng cần import một class nằm trong JAR để biên dịch.
+A team receives a binary Java library from a partner, such as `legacy-math-1.0.0.jar`. The provider did not publish it to Maven Central, yet the application needs to import a class inside that JAR to compile.
 
-Một giải pháp nhanh thường thấy là đặt file trong thư mục `lib/` rồi khai báo dependency có `<scope>system</scope>` và `<systemPath>` trong `pom.xml`. Cách này có thể giúp dự án **biên dịch trên máy đã có file**, nhưng dễ khiến CI, máy đồng đội, IDE, container build và những module dùng lại thư viện bị lỗi.
+A common quick workaround is placing the file in a `lib/` folder and declaring a dependency with `<scope>system</scope>` and `<systemPath>` in `pom.xml`. This may let the project **compile on the machine that has the file**, yet easily breaks CI, teammates' machines, IDEs, container builds, and downstream modules reusing the library.
 
-Maven chính thức hỗ trợ `system` scope nhưng **không khuyến nghị sử dụng**. Hướng đi nên ưu tiên là quản lý nhị phân bằng tọa độ Maven `groupId:artifactId:version` (**GAV**) và kho artifact, thay vì ràng buộc POM với một vị trí trên đĩa cứng.
+Maven officially supports `system` scope, yet **discourages its use**. The preferred direction is managing binaries via Maven coordinates `groupId:artifactId:version` (**GAV**) and artifact repositories, rather than tying the POM to a disk location.
 
-Bài này hướng dẫn từ tình huống có JAR đơn lẻ tới cách quản lý tương thích Maven:
+This lesson walks from having a standalone JAR to Maven-compatible management:
 
-1. Hiểu `system` scope, `systemPath`, cách Maven tìm JAR và giới hạn thực tế.
-2. Phân biệt thư mục `lib/` của dự án, Maven local repository và remote repository.
-3. Đưa JAR không có trên Maven Central vào local repository bằng `maven-install-plugin:install-file`.
-4. Khai báo dependency Maven bình thường và tự kiểm chứng bằng mã Java 17.
-5. Xuất bản JAR của bên thứ ba lên repository nội bộ qua `maven-deploy-plugin:deploy-file` để CI/đồng đội có thể tải.
-6. Quản lý metadata POM, dependencies transitively, version, checksum, license và quyền truy cập.
-7. Chẩn đoán các lỗi thường gặp và lập kế hoạch thay thế dần `systemPath` trong dự án hiện có.
+1. Understand `system` scope, `systemPath`, how Maven locates JARs, and practical limitations.
+2. Distinguish the project's `lib/` directory, the Maven local repository, and remote repositories.
+3. Put a JAR absent from Maven Central into the local repository via `maven-install-plugin:install-file`.
+4. Declare a normal Maven dependency and verify with Java 17 code.
+5. Publish a third-party JAR to an internal repository via `maven-deploy-plugin:deploy-file` so CI/teammates can download it.
+6. Manage POM metadata, transitive dependencies, versions, checksums, licenses, and access permissions.
+7. Diagnose common errors and plan the gradual replacement of `systemPath` in existing projects.
 
-**Thông điệp chính:** local repository chỉ làm cho **một máy** phân giải được dependency. Remote repository có kiểm soát mới là cách phổ biến để **mọi môi trường build** truy cập cùng một artifact có phiên bản rõ ràng.
+**Key message:** a local repository only lets **one machine** resolve the dependency. A controlled remote repository is the standard way for **every build environment** to access the same artifact with a clear version.
 
-## 2. Ba cách đưa thư viện JAR vào một ứng dụng Maven
+## 2. Three Ways to Bring a JAR Library into a Maven Application
 
-| Cách | Maven lấy JAR từ đâu? | Dùng ở đâu? | Nhược điểm chính |
+| Approach | Where Does Maven Get the JAR? | Where Used? | Main Drawback |
 | --- | --- | --- | --- |
-| `scope=system` + `systemPath` | Đường dẫn file cố định trên máy | Tình huống tạm thời, rất hạn chế | Không qua Maven repository, build phụ thuộc đường dẫn; không có metadata dependency transitively |
-| `install:install-file` rồi dependency bình thường | Local Maven repository của máy | Phát triển/kiểm thử trên một máy | CI và máy khác không tự có bản JAR đó |
-| `deploy:deploy-file` lên kho riêng rồi dependency bình thường | Hosted remote repository được khai báo/được mirror | Nhóm phát triển, CI, artifact dùng chung | Cần quản lý kho, quyền publish, metadata, bảo mật và chính sách phiên bản |
+| `scope=system` + `systemPath` | Fixed file path on the machine | Temporary, very limited situations | Bypasses Maven repositories; build depends on file paths; lacks transitive dependency metadata |
+| `install:install-file` then normal dependency | Local Maven repository on the machine | Development/testing on a single machine | CI and other machines do not automatically have that JAR |
+| `deploy:deploy-file` to private repo then normal dependency | Declared/mirrored hosted remote repository | Development teams, CI, shared artifacts | Requires managing the repository, publish permissions, metadata, security, and version policy |
 
-Maven local repository thường nằm tại:
+The Maven local repository usually lives at:
 
 ~~~text
 ~/.m2/repository/
 ~~~
 
-trên Linux/macOS, và tương đương `%USERPROFILE%\.m2\repository` trên Windows. Đường dẫn thực tế có thể đổi qua Maven settings hoặc `-Dmaven.repo.local`.
+on Linux/macOS, and correspondingly `%USERPROFILE%\.m2\repository` on Windows. The actual path can be changed via Maven settings or `-Dmaven.repo.local`.
 
-Một dependency có GAV `dev.vendor:legacy-math:1.0.0` thường được lưu theo layout:
+A dependency with GAV `dev.vendor:legacy-math:1.0.0` is normally stored with the layout:
 
 ~~~text
 ~/.m2/repository/
@@ -48,11 +48,11 @@ Một dependency có GAV `dev.vendor:legacy-math:1.0.0` thường được lưu 
                 └── legacy-math-1.0.0.pom
 ~~~
 
-**Quan trọng:** thư mục `lib/` trong project **không phải** local Maven repository, dù đều là thư mục trên máy. Chép JAR vào `lib/` không tự biến nó thành dependency theo GAV. Cũng không nên tự chép file vào một đường dẫn đoán trước dưới `.m2/repository`, vì Maven repository còn có cấu trúc POM, metadata, checksum và trạng thái resolver.
+**Important:** a `lib/` directory inside the project is **not** a local Maven repository, even though both are folders on disk. Copying a JAR into `lib/` does not turn it into a GAV-addressed dependency. Nor should you manually copy files into a guessed path under `.m2/repository`, because a Maven repository also maintains POM structure, metadata, checksums, and resolver state.
 
-## 3. system scope và systemPath hoạt động như thế nào?
+## 3. How Do `system` Scope and `systemPath` Work?
 
-Ví dụ phụ thuộc trực tiếp vào JAR cục bộ:
+Example of directly depending on a local JAR:
 
 ~~~xml
 <dependencies>
@@ -66,152 +66,152 @@ Ví dụ phụ thuộc trực tiếp vào JAR cục bộ:
 </dependencies>
 ~~~
 
-Đây là một đoạn bên trong `<project>` của POM. Với project có file ở đường dẫn tương ứng, Maven có thể đưa JAR đó vào classpath biên dịch.
+This is a snippet inside `<project>` of a POM. On a project having the file at the matching path, Maven can place that JAR onto the compile classpath.
 
-Ý nghĩa:
+Meaning:
 
-- `groupId`, `artifactId`, `version` vẫn được khai báo, nhưng **Maven không tìm JAR qua repository** khi dependency mang `scope=system`.
-- `systemPath` chỉ rõ file vật lý trên đĩa. Với dependency hệ thống, Maven yêu cầu đường dẫn file được giải quyết thành đường dẫn tuyệt đối; sử dụng `${project.basedir}` giúp biến nó thành đường dẫn tuyệt đối cho dự án hiện tại.
-- Nếu file không tồn tại, đã đổi tên hoặc bị xóa, Maven không thể giải quyết dependency.
-- `system` làm dependency có mặt trong một số classpath biên dịch và chạy của **chính dự án khai báo**, nhưng nó không tự biến nhị phân thành một dependency có khả năng chia sẻ qua repository.
-- `system` scope không được sử dụng để quản lý các dependency transitively qua POM của thư viện như một dependency bình thường.
-- `systemPath` chỉ có ý nghĩa với `scope=system`; thêm nó bên cạnh `scope=compile` sẽ không buộc Maven dùng file đó.
+- `groupId`, `artifactId`, and `version` are still declared, yet **Maven does not look up the JAR in repositories** when the dependency carries `scope=system`.
+- `systemPath` points to the physical file on disk. For system dependencies, Maven requires the file path to resolve to an absolute path; using `${project.basedir}` turns it into an absolute path for the current project.
+- If the file does not exist, was renamed, or was deleted, Maven cannot resolve the dependency.
+- `system` makes the dependency available on certain compile and run classpaths of **the declaring project itself**, yet does not turn the binary into a repository-shareable dependency.
+- `system` scope is not used to manage transitive dependencies via a library's POM like a normal dependency.
+- `systemPath` only has meaning with `scope=system`; adding it alongside `scope=compile` will not force Maven to use that file.
 
-### 3.1. Những cảnh báo thường gặp
+### 3.1. Common Warnings
 
-Maven có thể đưa ra cảnh báo tương tự:
+Maven may emit a warning similar to:
 
 ~~~text
 'dependencies.dependency.systemPath' ... should not point at files within the project directory
 ~~~
 
-Vì khi file nằm trong dự án, đường dẫn của nó có thể không còn hợp lệ đối với project tiêu thụ POM này như một dependency. Văn bản log chính xác phụ thuộc Maven version và đường dẫn, nhưng bản chất cảnh báo là: **POM không di động**.
+Because when the file resides inside the project, its path may no longer be valid for another project consuming this POM as a dependency. Exact log wording depends on the Maven version and path, yet the essence of the warning is: **the POM is not portable**.
 
-Đừng hiểu việc `mvn package` thành công trên laptop là bằng chứng cách cấu hình `systemPath` phù hợp để chia sẻ hoặc đưa lên production.
+Do not treat `mvn package` succeeding on a laptop as proof that a `systemPath` configuration is suitable for sharing or promoting to production.
 
-### 3.2. Scope system khác compile, provided, runtime, test
+### 3.2. `system` Scope Differs from `compile`, `provided`, `runtime`, `test`
 
-| Scope | Đặc điểm quan trọng |
+| Scope | Key Characteristic |
 | --- | --- |
-| `compile` | Mặc định; Maven resolver lấy artifact từ repository; có thể tham gia dependency transitively theo quy tắc |
-| `provided` | Cần cho biên dịch/test; runtime container/JDK dự kiến cung cấp; không nằm trong runtime dependency classpath của Maven |
-| `runtime` | Không dùng để compile source chính, dùng ở runtime/test |
-| `test` | Phục vụ biên dịch/chạy tests; không cho runtime ứng dụng |
-| `system` | Dùng file JAR có đường dẫn cục bộ, bỏ qua phân giải qua repository; không nên dùng làm cơ chế phát hành |
-| `import` | Chỉ có ý nghĩa trong `dependencyManagement` cho dependency có `type=pom`, thường để nhập BOM |
+| `compile` | Default; Maven resolver fetches the artifact from repositories; can participate in transitive dependencies per rules |
+| `provided` | Needed for compilation/testing; runtime container/JDK expected to supply it; omitted from Maven's runtime dependency classpath |
+| `runtime` | Not used to compile main source; used at runtime/test |
+| `test` | Used for compiling/running tests; not for application runtime |
+| `system` | Uses a JAR file at a local path, bypassing repository resolution; should not be used as a distribution mechanism |
+| `import` | Meaningful only in `dependencyManagement` for `type=pom` dependencies, typically to import a BOM |
 
-Không dùng `system` chỉ vì thư viện là “thư viện riêng của công ty”; thư viện riêng **vẫn nên** được xuất bản ở private Maven repository và khai báo `compile`, `runtime` hoặc `test` theo nhu cầu thật.
+Do not use `system` merely because a library is "an internal company library"; internal libraries **should still** be published to a private Maven repository and declared as `compile`, `runtime`, or `test` per actual need.
 
-### 3.3. Lịch sử Java EE không áp dụng nguyên xi cho Java 17+
+### 3.3. Java EE History Does Not Apply Directly to Java 17+
 
-Một số tài liệu cũ từng minh họa `systemPath` trỏ đến các JAR nằm trong JDK, ví dụ `rt.jar` của Java 8. **Java 9 trở lên, trong đó có Java 17, không còn cấu trúc `rt.jar` như trước**. Không copy cấu hình `${java.home}/lib/rt.jar` từ dự án lịch sử sang dự án Java hiện đại. API thuộc JDK không cần tự khai báo dependency system; thư viện Java EE/Jakarta EE bên ngoài JDK cần dependency và scope phù hợp.
+Some older documentation illustrated `systemPath` pointing to JARs inside the JDK, such as Java 8's `rt.jar`. **Java 9 and later, including Java 17, no longer have the old `rt.jar` structure.** Do not copy `${java.home}/lib/rt.jar` configurations from legacy projects into modern Java projects. APIs belonging to the JDK do not need a `system` dependency declared; Java EE/Jakarta EE libraries outside the JDK need proper dependencies and scopes.
 
-## 4. Rủi ro của systemPath trong dự án thật
+## 4. Risks of `systemPath` in Real Projects
 
-### 4.1. Build phụ thuộc máy
+### 4.1. Machine-Dependent Builds
 
-Nếu đường dẫn là `C:\vendor\lib\legacy.jar`, máy Linux hoặc runner CI có thể không có file tương ứng. Ngay cả đường dẫn tương đối qua `${project.basedir}` cũng chỉ đúng với thư mục của project hiện tại.
+If the path is `C:\vendor\lib\legacy.jar`, Linux machines or CI runners may lack that file. Even a path relative to `${project.basedir}` is only valid relative to the current project's directory.
 
-Hai developer có thể cùng `pom.xml` nhưng file JAR tại cùng đường dẫn lại chứa **các byte khác nhau**, ví dụ một người được đối tác gửi bản vá ngoài phiên bản. Khi đó cả hai đều ghi `version=1.0.0` nhưng thực chất đang build trên hai nhị phân không giống nhau.
+Two developers can share the exact same `pom.xml` while the JAR at the same path contains **different bytes**—for instance, if one developer received an unversioned patch from a partner. Both record `version=1.0.0`, yet they are actually building against two different binaries.
 
-### 4.2. Không có metadata dependency như artifact từ kho
+### 4.2. No Dependency Metadata Like Repository Artifacts
 
-File `.jar` chỉ chứa bytecode và resource; bản thân nó không đảm bảo có POM mô tả các dependency transitively, license, version phối hợp hoặc dependency exclusions. `scope=system` không cung cấp cho Maven một artifact chuẩn để resolver truy được thông tin này.
+A `.jar` file contains only bytecode and resources; by itself it does not guarantee a POM describing transitive dependencies, licenses, coordinated versions, or dependency exclusions. `scope=system` does not give Maven a standard artifact for the resolver to query such information.
 
-Nếu `legacy-math.jar` thực sự cần `commons-io.jar` ở runtime, compiler có thể thấy class trong JAR nhưng khi chạy ứng dụng phát sinh `NoClassDefFoundError` vì dependency thứ hai không được khai báo hoặc không có trên classpath.
+If `legacy-math.jar` actually needs `commons-io.jar` at runtime, the compiler may see classes inside the JAR, yet running the application raises `NoClassDefFoundError` because the second dependency was neither declared nor present on the classpath.
 
-### 4.3. Dự án khác không tự dùng lại được
+### 4.3. Other Projects Cannot Automatically Reuse It
 
-Một module A khai báo system-scoped dependency không khiến module B phụ thuộc A **tự tải** file system path đó trên máy khác. POM của thư viện A chứa đường dẫn vốn mang nghĩa trên môi trường đã build A, không bảo đảm tiêu thụ được khi phát hành A.
+Module A declaring a system-scoped dependency does not cause module B depending on A to **automatically download** that system path file on another machine. Library A's POM contains a path meaningful in the environment that built A, without guaranteeing consumption when A is published.
 
-### 4.4. Khó triển khai, đóng gói và kiểm toán
+### 4.4. Difficult Deployment, Packaging, and Auditing
 
-Plugin đóng gói shaded/assembly, Docker image và plugin tạo runtime có cách xử lý dependency khác nhau. Không nên giả định system-scoped JAR tự động nằm trong fat JAR hoặc mọi kiểu package. Phải kiểm tra output thực tế và classpath runtime.
+Shaded/assembly packaging plugins, Docker images, and runtime-building plugins handle dependencies differently. Do not assume a system-scoped JAR automatically gets included in a fat JAR or every package format. Inspect actual output and runtime classpaths.
 
-Công cụ SBOM, vulnerability scanning và license compliance cũng làm việc tốt hơn khi artifact có định danh/version và provenance rõ ràng. JAR được copy tay dễ bị mất nguồn gốc, thiếu thông tin phiên bản và tạo lỗ hổng kiểm toán.
+SBOM, vulnerability scanning, and license compliance tools also work far better when artifacts have clear identifiers/versions and provenance. Manually copied JARs easily lose provenance, lack version data, and create audit gaps.
 
-### 4.5. Bảo mật và pháp lý
+### 4.5. Security and Legal Concerns
 
-Một file được gửi qua email hoặc trang tải không đáng tin có thể chứa mã độc hoặc lớp đã bị sửa. Trước khi đưa lên kho nội bộ: xác minh nhà cung cấp, license/quyền được phép phân phối nội bộ, chữ ký hoặc checksum từ nguồn tin cậy, rà soát vulnerability và lưu hồ sơ nguồn gốc. **Có checksum chỉ chứng minh file chưa thay đổi so với checksum tham chiếu, không chứng minh nhà phát hành đáng tin nếu cả hai đến từ cùng nguồn không đáng tin.**
+A file sent via email or downloaded from an untrusted site may contain malware or tampered classes. Before putting it into an internal repository: verify the vendor, license/internal distribution rights, signatures or checksums from a trusted source, scan for vulnerabilities, and record provenance. **Having a checksum only proves the file has not changed relative to that reference checksum; it does not prove the publisher is trustworthy if both came from the same untrusted source.**
 
-## 5. Cách 1: cài một JAR vào local Maven repository bằng install-file
+## 5. Approach 1: Installing a JAR into the Local Maven Repository with `install-file`
 
-Đây là giải pháp **đúng chuẩn tọa độ Maven** khi bạn cần kiểm thử trên một máy. Apache Maven Install Plugin cung cấp goal `install:install-file` cho các thư viện không có ở repository.
+This is a **Maven-coordinate-compliant** solution when you need to test on a single machine. Apache Maven Install Plugin provides the `install:install-file` goal for libraries absent from repositories.
 
-Lệnh ví dụ với Maven Install Plugin **3.2.0**:
+Example command with Maven Install Plugin **3.2.0**:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file -Dfile=vendor/build/legacy-math-1.0.0.jar -DgroupId=dev.vendor -DartifactId=legacy-math -Dversion=1.0.0 -Dpackaging=jar -DgeneratePom=true
 ~~~
 
-Đây là một lệnh một dòng, chạy ở thư mục chứa file JAR. Tham số:
+This is a single-line command run in the folder containing the JAR path. Parameters:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `-Dfile=...` | Đường dẫn JAR nhị phân cần cài |
-| `-DgroupId=dev.vendor` | Namespace artifact |
-| `-DartifactId=legacy-math` | Tên artifact |
-| `-Dversion=1.0.0` | Phiên bản được quản lý |
-| `-Dpackaging=jar` | Loại file/packaging |
-| `-DgeneratePom=true` | Tạo POM tối thiểu nếu không có POM đi kèm |
+| `-Dfile=...` | Path to the binary JAR to install |
+| `-DgroupId=dev.vendor` | Artifact namespace |
+| `-DartifactId=legacy-math` | Artifact name |
+| `-Dversion=1.0.0` | Managed version |
+| `-Dpackaging=jar` | File/packaging type |
+| `-DgeneratePom=true` | Generates a minimal POM if no POM accompanies it |
 
-Maven sẽ đưa artifact và POM metadata vào **local repository hiện tại**. Plugin `install-file` là cách được thiết kế cho JAR của bên thứ ba; **không** đồng nhất với `mvn install`: `mvn install` chạy lifecycle của dự án đang được build, còn `install-file` nhận một file nhị phân có sẵn.
+Maven places the artifact and POM metadata into the **current local repository**. `install-file` is designed for third-party JARs; do **not** equate it with `mvn install`: `mvn install` runs the lifecycle of the project being built, whereas `install-file` takes an existing binary file.
 
-Nếu đã có **POM thật từ nhà cung cấp**, ưu tiên dùng `-DpomFile` thay vì tạo POM tối thiểu:
+If you already have a **real POM from the vendor**, prefer `-DpomFile` over generating a minimal POM:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file -Dfile=vendor/build/legacy-math-1.0.0.jar -DpomFile=vendor/legacy-math-1.0.0.pom
 ~~~
 
-POM thật có thể mô tả GAV, license và các dependency mà nhị phân cần. Nhưng không được tự tin dùng POM lấy từ nguồn không xác thực: **phải kiểm tra metadata và tính tương thích với đúng JAR**. Nếu file POM của nhà cung cấp thiếu hoặc sai dependency, cần bổ sung theo bằng chứng thay vì mặc định Maven tự suy ra từ bytecode.
+A real POM can describe GAV, license, and dependencies required by the binary. Do not blindly trust a POM from an unverified source: **check metadata and compatibility against the exact JAR**. If the vendor's POM omits or misstates dependencies, supplement them with evidence rather than expecting Maven to infer them from bytecode.
 
-### 5.1. Tọa độ artifact quan trọng hơn tên file
+### 5.1. Artifact Coordinates Matter More Than the Filename
 
-File đầu vào `legacy-math-1.0.0.jar` được cài theo GAV mà bạn truyền; Maven dùng GAV để xây tên file trong repository. Không nên chọn GAV giả mạo của một artifact công khai: có thể tạo collision hoặc dependency confusion khi sau này thêm repository.
+The input file `legacy-math-1.0.0.jar` is installed under the GAV you pass; Maven uses GAV to construct the filename in the repository. Do not pick fake GAVs matching public artifacts: that can cause collisions or dependency confusion if repositories are added later.
 
-Quy tắc khuyến nghị:
+Recommended rules:
 
-- Chọn `groupId` trong namespace do tổ chức kiểm soát, ví dụ `com.example.vendor` hoặc `dev.company.thirdparty`, tùy chính sách.
-- Duy trì `artifactId` ổn định cho cùng thư viện.
-- Dùng `version` phản ánh đúng bản phát hành nhị phân; nếu vendor phát hành patch mới, dùng version mới thay vì âm thầm thay byte của release cũ.
-- Nếu có classifier `tests`, `sources` hoặc `native`, quản lý đúng classifier/extension thay vì đổi tên file tùy tiện.
+- Choose a `groupId` in a namespace controlled by your organization, such as `com.example.vendor` or `dev.company.thirdparty`, per policy.
+- Keep `artifactId` stable for the same library.
+- Use a `version` reflecting the exact binary release; if the vendor releases a new patch, use a new version rather than silently swapping bytes under the old release.
+- If classifiers such as `tests`, `sources`, or `native` exist, manage classifier/extension properly instead of renaming files arbitrarily.
 
-### 5.2. Không nên cài đi cài lại vào cùng GAV với byte khác
+### 5.2. Never Reinstall Different Bytes Under the Same GAV
 
-`install-file` có thể làm thay đổi artifact cục bộ của cùng một tọa độ. Nếu trên máy A file `dev.vendor:legacy-math:1.0.0` là một nhị phân và máy B là nhị phân khác, build không còn tái lập.
+`install-file` can overwrite the local artifact at the same coordinates. If on machine A `dev.vendor:legacy-math:1.0.0` is one binary and on machine B it is another binary, builds are no longer reproducible.
 
-Khi nhận một bản binary mới: kiểm tra checksum và nguồn, quyết định version mới, cập nhật POM consumer theo version mới; không âm thầm ghi đè version đã phát hành. Có thể ghi lại SHA-256 trong hồ sơ quản lý artifact hoặc cơ chế provenance của repository.
+When receiving a new binary: check its checksum and origin, decide on a new version, and update consumer POMs to the new version; never silently overwrite an existing release. You can record the SHA-256 in artifact management records or repository provenance metadata.
 
-### 5.3. Local repository không đồng bộ sang CI
+### 5.3. Local Repositories Do Not Sync to CI
 
-Sau khi cài thành công, project trên máy đó phân giải được dependency. Nhưng thư mục `~/.m2/repository` **không được commit vào Git và không được tự động chia sẻ** với CI.
+After successful installation, the project on that machine resolves the dependency. However, `~/.m2/repository` **is not committed to Git and is not automatically shared** with CI.
 
-Nếu CI chạy trên runner sạch, Maven sẽ không tìm được artifact chỉ có trong repository cục bộ của laptop. Đó không phải lỗi compile: đó là **thiếu nguồn phân phối artifact**. Cần deploy lên remote repository, hoặc trong trường hợp thử nghiệm đặc biệt phải có bước cài file hợp lệ và kiểm soát trên từng môi trường.
+When CI runs on a clean runner, Maven will not find an artifact that exists only in a laptop's local repository. That is not a compile error: it is a **missing artifact distribution source**. You must deploy to a remote repository, or in special testing cases have a controlled, verified file-installation step on each environment.
 
-## 6. Thực hành chạy được trên Java 17: tạo JAR và dùng qua local repository
+## 6. Runnable Practice on Java 17: Build a JAR and Consume It via the Local Repository
 
-Ví dụ có hai phần:
+The example has two parts:
 
-- **vendor:** tạo một JAR Java 17 thuần bằng `javac`/`jar`, giả lập file nhị phân do bên thứ ba giao.
-- **consumer:** ứng dụng Maven khai báo dependency chuẩn bằng GAV, không dùng `systemPath`.
+- **vendor:** builds a plain Java 17 JAR using `javac`/`jar`, simulating a binary delivered by a third party.
+- **consumer:** a Maven application declaring a standard GAV dependency without `systemPath`.
 
-Mục tiêu là tự chứng minh JAR được tìm qua local repository. Không cần JUnit hay thư viện ngoài; cần JDK 17+ và Maven có thể tải plugin trong lần đầu.
+The goal is to prove the JAR is found via the local repository. Neither JUnit nor external libraries are needed; JDK 17+ and Maven with ability to download plugins on first run are required.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 local-jar-lab/
 ├── vendor/
 │   ├── src/dev/vendor/LegacyMath.java
-│   └── build/                       (được tạo khi biên dịch)
+│   └── build/                       (created during compilation)
 └── consumer/
     ├── pom.xml
     └── src/main/java/dev/consumer/Main.java
 ~~~
 
-### 6.1. Viết class sẽ được đóng gói trong JAR
+### 6.1. Write the Class to Package into the JAR
 
-Tạo `vendor/src/dev/vendor/LegacyMath.java`:
+Create `vendor/src/dev/vendor/LegacyMath.java`:
 
 ~~~java
 package dev.vendor;
@@ -226,11 +226,11 @@ public final class LegacyMath {
 }
 ~~~
 
-Class có một phương thức `add` trả tổng hai số. Không dùng thư viện khác, nên JAR thử nghiệm này **không có dependency runtime bổ sung**.
+The class has an `add` method returning the sum of two numbers. Using no other libraries, this test JAR **has no additional runtime dependencies**.
 
-### 6.2. Dùng javac và jar để tạo nhị phân
+### 6.2. Use `javac` and `jar` to Build the Binary
 
-Chạy từ **`local-jar-lab`** trên Linux/macOS:
+Run from **`local-jar-lab`** on Linux/macOS:
 
 ~~~bash
 mkdir -p vendor/build/classes
@@ -239,15 +239,15 @@ jar --create --file vendor/build/legacy-math-1.0.0.jar -C vendor/build/classes .
 jar --list --file vendor/build/legacy-math-1.0.0.jar
 ~~~
 
-Lệnh `javac --release 17` tạo bytecode tương thích Java 17; `jar --create` nén nội dung thư mục classes. Lệnh `jar --list` cần hiển thị ít nhất:
+`javac --release 17` produces Java 17-compatible bytecode; `jar --create` archives the contents of the classes directory. `jar --list` should show at least:
 
 ~~~text
 dev/vendor/LegacyMath.class
 ~~~
 
-Nó có thể in thêm `META-INF/` và manifest, nên đoạn trên **không phải toàn bộ stdout cố định**.
+It may also print `META-INF/` and the manifest, so the snippet above is **not the entire fixed stdout**.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force .\vendor\build\classes | Out-Null
@@ -256,17 +256,17 @@ jar --create --file .\vendor\build\legacy-math-1.0.0.jar -C .\vendor\build\class
 jar --list --file .\vendor\build\legacy-math-1.0.0.jar
 ~~~
 
-Cần chạy **JDK 17+** vì `--release 17` không được JDK cũ hỗ trợ. Trên cả hai OS, nếu Java source không có lỗi, thư mục `vendor/build` chứa `legacy-math-1.0.0.jar`.
+You must run **JDK 17+** because `--release 17` is unsupported on older JDKs. On either OS, if the Java source has no errors, `vendor/build` contains `legacy-math-1.0.0.jar`.
 
-### 6.3. Cài JAR vào local repository
+### 6.3. Install the JAR into the Local Repository
 
-Đứng ở thư mục `local-jar-lab`:
+From the `local-jar-lab` directory:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-install-plugin:3.2.0:install-file -Dfile=vendor/build/legacy-math-1.0.0.jar -DgroupId=dev.vendor -DartifactId=legacy-math -Dversion=1.0.0 -Dpackaging=jar -DgeneratePom=true
 ~~~
 
-Lệnh này có thể chạy **không có POM ở thư mục hiện tại** vì goal `install-file` xử lý file nhị phân độc lập với project build. Thành công sẽ tạo artifact tại local repository, thường:
+This command can run **without a POM in the current directory** because `install-file` processes a binary file independently of a project build. Success creates the artifact in the local repository, usually:
 
 ~~~text
 ~/.m2/repository/dev/vendor/legacy-math/1.0.0/
@@ -274,11 +274,11 @@ Lệnh này có thể chạy **không có POM ở thư mục hiện tại** vì 
     legacy-math-1.0.0.pom
 ~~~
 
-Nếu có cấu hình local repository riêng trong `settings.xml` hoặc `-Dmaven.repo.local`, hãy kiểm tra đường dẫn thực tế thay vì mặc định luôn là `~/.m2/repository`.
+If you have a custom local repository configured in `settings.xml` or `-Dmaven.repo.local`, check the actual path instead of always assuming `~/.m2/repository`.
 
-### 6.4. POM của consumer — dependency bình thường
+### 6.4. Consumer POM — Standard Dependency
 
-Tạo `consumer/pom.xml` đầy đủ:
+Create the complete `consumer/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -327,11 +327,11 @@ Tạo `consumer/pom.xml` đầy đủ:
 </project>
 ~~~
 
-`<scope>` không có nên Maven dùng mặc định **`compile`**. Không có `<systemPath>`; Maven resolver chọn artifact dựa trên GAV từ local repository hoặc các remote repository được cấu hình. `exec-maven-plugin` dùng để chạy main class với dependency classpath, tránh tự ghép classpath khác nhau giữa Windows/Linux.
+`<scope>` is omitted, so Maven uses the default **`compile`**. There is no `<systemPath>`; Maven Resolver selects the artifact based on GAV from the local repository or configured remote repositories. `exec-maven-plugin` runs the main class with the dependency classpath, avoiding manual classpath assembly differences between Windows and Linux.
 
-### 6.5. Main.java và stdout
+### 6.5. `Main.java` and Stdout
 
-Tạo `consumer/src/main/java/dev/consumer/Main.java`:
+Create `consumer/src/main/java/dev/consumer/Main.java`:
 
 ~~~java
 package dev.consumer;
@@ -349,66 +349,66 @@ public final class Main {
 }
 ~~~
 
-Tại thư mục **`local-jar-lab/consumer`**:
+In the **`local-jar-lab/consumer`** directory:
 
 ~~~bash
 mvn -B -ntp clean package
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=dev.consumer.Main
 ~~~
 
-Goal `clean package` biên dịch và đóng gói project sau khi Maven resolver tìm được `dev.vendor:legacy-math:1.0.0`. Goal `exec:java` chạy class đã biên dịch và dùng dependency classpath của project. Dòng **ứng dụng in ra stdout** là:
+`clean package` compiles and packages the project after Maven Resolver finds `dev.vendor:legacy-math:1.0.0`. `exec:java` runs the compiled class using the project's dependency classpath. The line **printed to stdout by the application** is:
 
 ~~~text
 Local repository dependency OK: 12
 ~~~
 
-Log Maven có thêm thông tin plugin, build, thời gian và dependency; **đừng hiểu đó là toàn bộ stdout**.
+Maven logs include additional plugin, build, timing, and dependency info; **do not mistake those for the entire stdout**.
 
-Nếu `mvn clean package` báo `Could not find artifact dev.vendor:legacy-math:jar:1.0.0`, kiểm tra bước `install-file` đã thành công trên **cùng local repository** và GAV trong POM khớp tuyệt đối hay chưa.
+If `mvn clean package` reports `Could not find artifact dev.vendor:legacy-math:jar:1.0.0`, check whether the `install-file` step succeeded on the **same local repository** and whether the GAV in the POM matches exactly.
 
-### 6.6. Tự chứng minh systemPath không còn cần thiết
+### 6.6. Proving `systemPath` Is No Longer Needed
 
-Ở `consumer/pom.xml`, **không có**:
+In `consumer/pom.xml`, **without**:
 
 ~~~xml
 <scope>system</scope>
 <systemPath>...</systemPath>
 ~~~
 
-Vẫn biên dịch/chạy được. Đó là bằng chứng cho một máy: thư viện đã được Maven quản lý qua GAV. Muốn kiểm tra graph mà Maven thực sự đọc:
+it still compiles and runs. That is proof for one machine: the library is now managed by Maven via GAV. To inspect the graph Maven actually reads:
 
 ~~~bash
 mvn -B -ntp dependency:tree
 ~~~
 
-Trong cây dependency, tìm tọa độ tương đương:
+In the dependency tree, look for matching coordinates:
 
 ~~~text
 dev.vendor:legacy-math:jar:1.0.0:compile
 ~~~
 
-Đoạn trên là **mẫu nhận diện**, cách biểu diễn trong log có thể khác theo Maven Dependency Plugin và version. Vì thư viện mẫu chỉ chứa một class Java thuần, nó không có dependency transitively để đi kèm.
+The snippet above is an **identification pattern**; exact log formatting may vary by Maven Dependency Plugin and version. Because the sample library contains only a plain Java class, it brings no transitive dependencies along.
 
-### 6.7. Bài kiểm tra quan trọng: chạy trên runner sạch
+### 6.7. Crucial Test: Running on a Clean Runner
 
-`install-file` chỉ làm bài thử thành công **trên máy đã cài JAR**. Nếu consumer được build trong container/CI có local repository sạch và không có remote repository chứa `dev.vendor:legacy-math:1.0.0`, resolver sẽ không tìm được JAR; đây là hành vi đúng.
+`install-file` only makes the test succeed **on the machine where the JAR was installed**. If `consumer` is built inside a container/CI with a clean local repository and no remote repository hosting `dev.vendor:legacy-math:1.0.0`, the resolver will not find the JAR; that is expected behavior.
 
-`mvn -o` (offline) chỉ dùng artifact đã cache. Một build offline thành công trên laptop đã cài JAR **không chứng minh** đồng đội hay CI có thể tự tải artifact đó. Chứng cứ tái lập là build thành công từ **một máy/runner sạch** chỉ với cấu hình repository được quản lý và credentials hợp lệ, **không cần cài tay file JAR**.
+`mvn -o` (offline) uses only cached artifacts. An offline build passing on a laptop with the JAR installed **does not prove** teammates or CI can fetch that artifact automatically. Proof of reproducibility is a passing build on a **clean machine/runner** with only managed repository configuration and valid credentials, **without manually installing the JAR file**.
 
-## 7. Cách 2: phát hành JAR lên remote repository do tổ chức quản lý
+## 7. Approach 2: Publishing the JAR to an Organization-Managed Remote Repository
 
-Đối với thư viện dùng chung giữa developer, CI và các module, lựa chọn khuyến nghị là một **hosted Maven repository** có quản lý phân quyền và phiên bản. Các giải pháp thường gặp gồm Nexus Repository, Artifactory hoặc dịch vụ artifact repository tương thích Maven của cloud provider. Các sản phẩm đó là **ví dụ về hạ tầng**, không phải bắt buộc.
+For libraries shared across developers, CI, and modules, the recommended choice is a **hosted Maven repository** with access control and version management. Common solutions include Nexus Repository, Artifactory, or cloud-provider Maven-compatible artifact repository services. Those products are **infrastructure examples**, not mandatory choices.
 
-Quy trình:
+Workflow:
 
 ~~~text
-Nhà cung cấp / đối tác
+Vendor / partner
     |
     v
-file JAR đã xác minh nguồn gốc, checksum, license
+JAR file verified for origin, checksum, license
     |
     v
-Gắn GAV và POM metadata chính xác
+Attach accurate GAV and POM metadata
     |
     v
 maven-deploy-plugin:deploy-file
@@ -424,40 +424,40 @@ Developer Maven            CI Maven
 same GAV + same bytes + controlled version
 ~~~
 
-**Không nên upload thư viện proprietary lên Maven Central hoặc một kho public** nếu bạn không có quyền phát hành. Chọn repository **private**, có policy read/write và kiểm soát access.
+**Do not upload proprietary libraries to Maven Central or a public repository** if you do not have publishing rights. Use a **private** repository with read/write policies and access controls.
 
-### 7.1. deploy-file cho artifact do bên thứ ba cung cấp
+### 7.1. `deploy-file` for Third-Party Artifacts
 
-Khi repository nội bộ đã được quản trị viên tạo, dùng Maven Deploy Plugin. Ví dụ đầy đủ **dạng mẫu**, với domain `repo.example.invalid` cố ý **không hoạt động** và phải được thay bằng URL thật có quyền publish:
+Once the internal repository has been created by administrators, use Maven Deploy Plugin. Complete **template** example, where the `repo.example.invalid` domain is intentionally **non-functional** and must be replaced by a real URL with publish permissions:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file -Dfile=vendor/build/legacy-math-1.0.0.jar -DgroupId=dev.vendor -DartifactId=legacy-math -Dversion=1.0.0 -Dpackaging=jar -DgeneratePom=true -DrepositoryId=internal-thirdparty -Durl=https://repo.example.invalid/repository/third-party-releases/
 ~~~
 
-Tham số:
+Parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `-Dfile` | Tệp JAR đã xác minh |
-| `-DgroupId`, `-DartifactId`, `-Dversion` | Tọa độ artifact mà consumer dùng |
-| `-Dpackaging=jar` | Đóng gói loại JAR |
-| `-DgeneratePom=true` | Sinh POM tối thiểu nếu không có POM phù hợp |
-| `-DrepositoryId` | ID dùng ghép credentials trong `settings.xml` |
-| `-Durl` | URL **hosted** repository nhận upload (không phải trang giao diện hoặc URL proxy thông thường) |
+| `-Dfile` | Verified JAR file |
+| `-DgroupId`, `-DartifactId`, `-Dversion` | Artifact coordinates consumers will use |
+| `-Dpackaging=jar` | JAR packaging type |
+| `-DgeneratePom=true` | Generates a minimal POM if no matching POM exists |
+| `-DrepositoryId` | ID matched to credentials in `settings.xml` |
+| `-Durl` | **Hosted** repository URL accepting uploads (not a web UI page or normal proxy URL) |
 
-Đây là **lệnh publish có tác động lên repository từ xa**: trong môi trường thật chỉ chạy khi được phép phát hành và đã kiểm tra license, nội dung, version và quyền. Không chạy với URL tùy ý, không đưa mật khẩu lên command line, không publish binary chưa xác minh nguồn.
+This is a **publishing command that modifies a remote repository**: in real environments run it only when authorized to publish and after checking license, contents, version, and permissions. Do not run against arbitrary URLs, do not pass passwords on the command line, and do not publish binaries of unverified origin.
 
-Nếu đã có POM đúng do vendor cung cấp, dùng:
+If a valid vendor-supplied POM exists, use:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file -Dfile=vendor/build/legacy-math-1.0.0.jar -DpomFile=vendor/legacy-math-1.0.0.pom -DrepositoryId=internal-thirdparty -Durl=https://repo.example.invalid/repository/third-party-releases/
 ~~~
 
-Khi dùng `-DpomFile`, plugin có thể lấy GAV/packaging từ POM đó. Hãy kiểm tra POM và JAR **thuộc cùng phiên bản**, không tự tin mọi thông tin từ vendor đều chuẩn.
+When using `-DpomFile`, the plugin can extract GAV/packaging from that POM. Verify that the POM and JAR **belong to the same version**, and do not assume all vendor metadata is flawless.
 
-### 7.2. Credentials trong settings.xml
+### 7.2. Credentials in `settings.xml`
 
-Một mẫu cấu hình `~/.m2/settings.xml`:
+Sample `~/.m2/settings.xml` configuration:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -471,15 +471,15 @@ Một mẫu cấu hình `~/.m2/settings.xml`:
 </settings>
 ~~~
 
-Đây là **mẫu phần tử settings**, chưa bao gồm các cấu hình khác có thể tồn tại trên máy; không thay toàn bộ settings của công ty bằng ví dụ nếu đã có mirrors/proxies/profiles. `id` trong `<server>` cần khớp **chính xác** với `-DrepositoryId=internal-thirdparty`.
+This is a **settings element template**, omitting other configurations that may exist on the machine; do not replace an entire corporate `settings.xml` with this example if mirrors/proxies/profiles already exist. The `id` inside `<server>` must match `-DrepositoryId=internal-thirdparty` **exactly**.
 
-`MAVEN_REPO_USER` và `MAVEN_REPO_TOKEN` cần được CI/credential manager cấp an toàn; không commit `settings.xml` có secret thật vào Git. Maven hỗ trợ mã hóa/chuyển credentials theo cơ chế và phiên bản tương ứng, nhưng CI secret store/token ngắn hạn và nguyên tắc quyền tối thiểu vẫn quan trọng.
+`MAVEN_REPO_USER` and `MAVEN_REPO_TOKEN` should be provided securely by CI/credential managers; never commit a `settings.xml` containing real secrets to Git. Maven supports encrypting/passing credentials per its mechanisms and version, yet CI secret stores, short-lived tokens, and least privilege remain essential.
 
-### 7.3. Consumer cấu hình nơi tải artifact
+### 7.3. Consumer Configuration for Downloading Artifacts
 
-Nếu tổ chức đã dùng Maven mirror hoặc repository manager qua settings, consumer có thể **không cần thêm `<repositories>` vào POM**. Việc định tuyến repository thường nên được quản lý tập trung để tránh mỗi module có danh sách URL riêng.
+If the organization already configures a Maven mirror or repository manager via settings, the consumer may **not need to add `<repositories>` to the POM**. Repository routing is usually best managed centrally so each module does not maintain its own URL list.
 
-Nếu cần minh họa một repository cụ thể trong POM:
+If you need to illustrate a specific repository in a POM:
 
 ~~~xml
 <repositories>
@@ -496,39 +496,39 @@ Nếu cần minh họa một repository cụ thể trong POM:
 </repositories>
 ~~~
 
-Đây là đoạn dưới `<project>`, **không phải POM đầy đủ**. URL chỉ là placeholder cố ý không truy cập được; thay bằng repository **read URL** do đội hạ tầng cung cấp (có thể khác URL publish). Cấu hình này nói cho Maven biết nơi **đọc dependency**, còn cấu hình `-Durl` của `deploy-file` nói nơi **ghi artifact**.
+This is a snippet under `<project>`, **not a full POM**. The URL is an intentionally unreachable placeholder; replace it with the repository **read URL** provided by your infrastructure team (which may differ from the publish URL). This configuration tells Maven where to **read dependencies**, whereas `-Durl` in `deploy-file` tells it where to **write artifacts**.
 
-Ở nhiều tổ chức, repository manager tạo group/virtual repository để gộp proxy Maven Central và hosted nội bộ; người dùng chỉ cần một URL đọc thống nhất. Đừng trỏ mọi developer vào endpoint publish nếu policy của tổ chức tách quyền read/write.
+In many organizations, the repository manager creates a group/virtual repository combining a Maven Central proxy and internal hosted repos; users then need only a single unified read URL. Do not point every developer to the publish endpoint if organizational policy separates read and write permissions.
 
-### 7.4. settings.xml cho thông tin đọc
+### 7.4. `settings.xml` for Read Authentication
 
-Nếu repository đọc yêu cầu xác thực, `<server><id>` trong settings phải khớp `<repository><id>` tương ứng. Với cấu hình mirror, ID được Maven dùng cho credentials có thể là ID của **mirror**, không phải repository gốc. Khi gặp 401/403, kiểm tra ID và quyền thay vì đặt user/password trực tiếp trong `pom.xml`.
+If the read repository requires authentication, `<server><id>` in settings must match the corresponding `<repository><id>`. With a mirror configuration, the ID Maven uses for credentials may be the **mirror** ID rather than the original repository ID. When hitting 401/403, verify IDs and permissions instead of putting usernames/passwords directly in `pom.xml`.
 
-### 7.5. Vì sao không dùng distributionManagement để tải dependency?
+### 7.5. Why Not Use `distributionManagement` to Download Dependencies?
 
-`<distributionManagement>` trong POM **dùng để chỉ đích xuất bản artifact của chính project** khi gọi `mvn deploy`. Nó **không phải** danh sách repository để Maven tải dependencies.
+`<distributionManagement>` in a POM **specifies the publication destination for the project's own artifacts** when running `mvn deploy`. It is **not** a repository list for Maven to download dependencies from.
 
-Để tải artifact, Maven dùng `<repositories>`, active settings profiles, mirrors và cơ chế resolver. Để deploy artifact bên thứ ba đã có dưới dạng file, `deploy:deploy-file` nhận `repositoryId/url`. Hai luồng là hai việc khác nhau.
+To download artifacts, Maven uses `<repositories>`, active settings profiles, mirrors, and resolver rules. To deploy an existing third-party file, `deploy:deploy-file` takes `repositoryId`/`url`. The two flows are distinct operations.
 
-## 8. POM metadata và bài toán dependencies transitively
+## 8. POM Metadata and the Transitive Dependencies Problem
 
-### 8.1. generatePom chỉ tạo POM tối thiểu
+### 8.1. `generatePom` Only Creates a Minimal POM
 
-Khi `install:install-file` hoặc `deploy:deploy-file` được gọi với `-DgeneratePom=true`, plugin có thể tạo một POM tối thiểu với GAV/packaging. Điều này đủ để Maven biết tọa độ artifact nhưng **không tự suy ra dependencies transitively từ file .class**.
+When `install:install-file` or `deploy:deploy-file` is invoked with `-DgeneratePom=true`, the plugin can generate a minimal POM with GAV/packaging. This suffices for Maven to know the artifact's coordinates, yet **does not infer transitive dependencies from `.class` files**.
 
-Giả sử JAR thật cần một thư viện parser X tại runtime. Nếu chỉ publish JAR với POM tối thiểu, người dùng có thể compile thành công nhưng lỗi:
+Suppose a real JAR needs a parser library X at runtime. If you publish the JAR with only a minimal POM, users may compile cleanly yet fail with:
 
 ~~~text
 java.lang.NoClassDefFoundError: example/parser/Parser
 ~~~
 
-Đây là lỗi classpath runtime, không nhất thiết là lỗi resolver của JAR chính.
+This is a runtime classpath error, not necessarily a resolver error for the primary JAR.
 
-**Cách xử lý đúng:** tìm POM/metadata chính thức từ vendor, đọc tài liệu phần dependency của vendor và publish POM mô tả dependencies đúng, hoặc khai báo dependency cần thiết trực tiếp tại consumer khi chưa thể xây POM chuẩn. Không “đoán” tên artifact từ class name rồi publish metadata sai.
+**Proper handling:** obtain the official POM/metadata from the vendor, read the vendor's dependency documentation and publish a POM accurately describing dependencies, or declare needed dependencies directly in the consumer when a proper POM cannot yet be built. Do not "guess" artifact names from class names and publish inaccurate metadata.
 
-### 8.2. Ví dụ một POM metadata tự quản lý
+### 8.2. Example of a Self-Managed Metadata POM
 
-Nếu bên cung cấp **không có POM**, đội dự án có thể tạo metadata POM theo tài liệu vendor và quy trình kiểm chứng. Ví dụ minh họa với JAR **độc lập** từ phần thực hành:
+If the provider **supplies no POM**, the project team can author a metadata POM following vendor docs and verification procedures. Illustrative example for the **standalone** JAR from the hands-on exercise:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -546,48 +546,48 @@ Nếu bên cung cấp **không có POM**, đội dự án có thể tạo metada
 </project>
 ~~~
 
-Lưu file làm `vendor/legacy-math-1.0.0.pom`. Nó **không có `<dependencies>`** vì class `LegacyMath` trong bài tập không sử dụng thư viện khác.
+Save the file as `vendor/legacy-math-1.0.0.pom`. It **has no `<dependencies>`** because the `LegacyMath` class in the exercise uses no other libraries.
 
-Đối với **binary thật**, metadata có thể cần `dependencies`, `licenses`, `developers`, `scm` hoặc các thông tin provenance phù hợp. Không bịa license hợp lệ hoặc khai tên nhà sản xuất không có xác nhận. Nếu license chưa rõ và repository policy yêu cầu, **không publish** cho tới khi được xác minh.
+For **real binaries**, metadata may need `dependencies`, `licenses`, `developers`, `scm`, or appropriate provenance details. Never fabricate valid licenses or claim unverified publisher names. If the license is unclear and repository policy requires it, **do not publish** until verified.
 
-### 8.3. Một artifact và một nhãn version có ý nghĩa
+### 8.3. One Artifact and One Meaningful Version Label
 
-Nếu JAR đã publish với GAV `dev.vendor:legacy-math:1.0.0` và sau đó vendor gửi file đã thay đổi, đừng thay file của cùng release `1.0.0` một cách bí mật. Nên tạo version mới theo chính sách, ví dụ `1.0.1` hoặc version nội bộ đã được kiểm duyệt. Việc “release immutable” thường là chính sách repository, không phải bảo đảm tự động cho mọi kho.
+If a JAR was published as `dev.vendor:legacy-math:1.0.0` and the vendor later sends a modified file, do not secretly replace the file under the same `1.0.0` release. Create a new version per policy—such as `1.0.1` or an approved internal version. "Immutable releases" is typically a repository policy, not an automatic guarantee on every repository.
 
-Với artifact SNAPSHOT, semantics và metadata có thể khác release; không sử dụng `-SNAPSHOT` để tùy tiện phân phối binary production mà không có chính sách rõ ràng.
+For SNAPSHOT artifacts, semantics and metadata differ from releases; do not use `-SNAPSHOT` to arbitrarily distribute production binaries without a clear policy.
 
-## 9. Cách chuyển từ systemPath sang kho mà không làm vỡ dự án
+## 9. How to Migrate from `systemPath` to a Repository Without Breaking the Project
 
-### Bước 1: kiểm kê JAR và nơi sử dụng
+### Step 1: Inventory JARs and Usage Sites
 
-Tìm trong POM được kiểm soát nguồn:
+Search source-controlled POMs for:
 
 ~~~text
 <scope>system</scope>
 <systemPath>...</systemPath>
 ~~~
 
-Ghi lại file nào đang được dùng, version thật, publisher, SHA-256, license, module nào sử dụng và các dependencies liên quan. Kiểm tra tên JAR so với nội dung thực bằng `jar --list --file` hoặc công cụ phân tích phù hợp.
+Record which files are used, real versions, publishers, SHA-256 hashes, licenses, which modules use them, and related dependencies. Check JAR filenames against actual contents using `jar --list --file` or appropriate analysis tools.
 
-### Bước 2: xác minh nguồn và quyền dùng
+### Step 2: Verify Provenance and Usage Rights
 
-Yêu cầu vendor cung cấp thông tin version, checksum/chữ ký, license và POM/dependency list nếu có. Không upload JAR nhặt từ máy cá nhân khi chưa xác minh. Với binary proprietary, repository phải giữ private và có quyền hạn phù hợp.
+Request version info, checksums/signatures, license, and POM/dependency lists from the vendor if available. Do not upload unverified JARs picked off personal machines. For proprietary binaries, keep the repository private with proper access controls.
 
-### Bước 3: xác định GAV
+### Step 3: Determine GAV
 
-Chọn namespace nội bộ kiểm soát được; dùng một version cho một nội dung binary đã xác minh. Tránh trùng GAV với artifact public và tránh giả mạo tọa độ vendor chính thức nếu không có cơ sở.
+Choose a controlled internal namespace; use one version per verified binary content. Avoid colliding with public artifact GAVs and avoid spoofing official vendor coordinates without authorization.
 
-### Bước 4: thử local install trước
+### Step 4: Test Local Install First
 
-Chạy `install:install-file` trên môi trường phát triển và đổi POM consumer từ `systemPath` sang dependency thường. Chạy `mvn clean verify`; nếu ứng dụng cần chạy thật, kiểm tra runtime qua goal `exec:java` hoặc integration test tương ứng.
+Run `install:install-file` in development and switch the consumer POM from `systemPath` to a regular dependency. Run `mvn clean verify`; if the application must run, test runtime via `exec:java` or corresponding integration tests.
 
-### Bước 5: deploy lên hosted repository
+### Step 5: Deploy to a Hosted Repository
 
-Khi được phép, phát hành JAR và POM đúng bằng `deploy:deploy-file`. Tạo quyền read/write tách biệt và giữ log publish, checksum, người phê duyệt nếu quy trình yêu cầu.
+When authorized, publish the JAR and accurate POM with `deploy:deploy-file`. Separate read and write permissions and retain publish logs, checksums, and approver records if required by process.
 
-### Bước 6: xóa system scope khỏi consumer
+### Step 6: Remove `system` Scope from the Consumer
 
-**Trước:**
+**Before:**
 
 ~~~xml
 <dependency>
@@ -599,7 +599,7 @@ Khi được phép, phát hành JAR và POM đúng bằng `deploy:deploy-file`. 
 </dependency>
 ~~~
 
-**Sau:**
+**After:**
 
 ~~~xml
 <dependency>
@@ -609,130 +609,130 @@ Khi được phép, phát hành JAR và POM đúng bằng `deploy:deploy-file`. 
 </dependency>
 ~~~
 
-Không cần `<scope>compile</scope>` vì đây là mặc định, nhưng có thể khai báo rõ nếu quy tắc nhóm yêu cầu. Nếu thư viện chỉ phục vụ test thì dùng `<scope>test</scope>`; nếu container cung cấp ở runtime thì xem `provided` theo semantics thật. **Không chuyển mọi system-scoped dependency thành compile một cách máy móc.**
+`<scope>compile</scope>` is unnecessary because it is the default, though it can be written explicitly if team conventions require it. If the library only serves tests, use `<scope>test</scope>`; if supplied by the container at runtime, consider `provided` per real semantics. **Do not mechanically convert every system-scoped dependency to `compile`.**
 
-### Bước 7: kiểm tra build trên môi trường sạch
+### Step 7: Verify the Build in a Clean Environment
 
-Chạy trên runner/container mới có thông tin repository read:
+Run on a fresh runner/container configured for repository read access:
 
 ~~~bash
 mvn -B -ntp clean verify
 mvn -B -ntp dependency:tree
 ~~~
 
-Chứng cứ mong muốn: dependency được resolver phân giải qua GAV; không cần file `lib/` đã được copy riêng trên từng máy; build/test/run thành công theo các kiểm tra dự án thiết lập. Nếu CI không có quyền read repository, cần sửa phân quyền và settings, không quay lại `systemPath`.
+Expected evidence: dependencies resolve via GAV; no manually copied `lib/` files are needed per machine; build/test/run pass all project checks. If CI lacks repository read permissions, fix permissions and settings rather than reverting to `systemPath`.
 
-### Bước 8: loại bỏ các file/vết phụ thuộc thừa
+### Step 8: Clean Up Redundant Files and Dependency Traces
 
-Chỉ sau khi xác minh release và CI thành công, cập nhật tài liệu onboarding, bỏ bước “copy JAR vào lib” và quyết định có cần giữ JAR gốc trong kho lưu trữ nội bộ để audit hay không. Đừng xóa bản gốc khỏi nơi lưu giữ đã được phê duyệt; không tự động xóa file của các developer khác.
+Only after verifying releases and CI success, update onboarding docs, remove the "copy JAR into lib" step, and decide whether to retain original JARs in an internal archive for auditing. Do not delete originals from approved storage; do not automatically delete other developers' local files.
 
-## 10. Các lỗi phổ biến và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-### 10.1. Could not find artifact dev.vendor:legacy-math:jar:1.0.0
+### 10.1. `Could not find artifact dev.vendor:legacy-math:jar:1.0.0`
 
-**Nguyên nhân có thể:** chưa chạy `install-file` ở máy này; cài vào local repository khác; sai GAV; artifact chưa publish/không truy cập được từ remote; URL repo/proxy/mirror sai; CI không có credentials.
+**Possible causes:** `install-file` was not run on this machine; installed into a different local repository; wrong GAV; artifact not published/accessible from remote; wrong repo/proxy/mirror URL; CI lacks credentials.
 
-**Cách xử lý:** so `pom.xml` consumer với GAV đã cài/deploy; xác nhận repository path và trạng thái publish; kiểm tra settings, mirror, thông tin 401/403/404. Tránh sửa version ngẫu nhiên hoặc cài lại JAR khác nội dung với cùng GAV.
+**How to handle:** compare consumer `pom.xml` with installed/deployed GAV; verify repository path and publish status; check settings, mirrors, and 401/403/404 details. Avoid changing versions randomly or reinstalling different JAR contents under the same GAV.
 
-### 10.2. 'systemPath' should not point to files within the project directory
+### 10.2. `'systemPath' should not point to files within the project directory`
 
-**Nguyên nhân:** POM đang dùng `scope=system` và trỏ vào JAR nằm trong thư mục của dự án, gây POM khó tái sử dụng ở project khác.
+**Cause:** the POM uses `scope=system` pointing to a JAR inside the project directory, making the POM non-portable across other projects.
 
-**Cách xử lý:** chuyển sang repository theo hướng dẫn. Đổi `${project.basedir}/lib/...` thành đường dẫn absolute khác chỉ né một số cảnh báo, **không giải quyết** vấn đề không di động.
+**How to handle:** migrate to a repository as instructed. Changing `${project.basedir}/lib/...` to another absolute path only suppresses certain warnings and **does not solve** non-portability.
 
-### 10.3. The specified file ... not exists
+### 10.3. `The specified file ... not exists`
 
-**Nguyên nhân:** `systemPath` sai hoặc file đầu vào `-Dfile` cho `install-file` không tồn tại trong current working directory.
+**Cause:** wrong `systemPath` or input file `-Dfile` for `install-file` does not exist relative to the current working directory.
 
-**Cách xử lý:** kiểm tra bằng công cụ file của OS và working directory. Nếu file có khoảng trắng, quote đúng tham số/path theo shell. Đừng kết luận Maven Central lỗi khi Maven đang được chỉ dùng `systemPath`.
+**How to handle:** verify with OS file tools and check the working directory. If the path contains spaces, quote parameters/paths properly for your shell. Do not blame Maven Central when Maven was directed to use `systemPath`.
 
-### 10.4. JAR có trong lib nhưng Maven không tìm thấy
+### 10.4. JAR Is in `lib/`, Yet Maven Does Not Find It
 
-**Nguyên nhân:** Maven resolver không tự quét thư mục `lib/` cho dependency chuẩn.
+**Cause:** Maven Resolver does not automatically scan a `lib/` folder for standard dependencies.
 
-**Cách xử lý:** dùng `install:install-file` hoặc upload remote repository, không bổ sung thư mục vào POM bằng system scope như giải pháp lâu dài.
+**How to handle:** use `install:install-file` or upload to a remote repository; do not add the directory to the POM via `system` scope as a long-term solution.
 
-### 10.5. Cài được JAR nhưng IDE vẫn đỏ
+### 10.5. JAR Installed Successfully, Yet the IDE Still Shows Errors
 
-**Nguyên nhân:** IDE chưa reload Maven project, đang dùng local repository hoặc settings khác, sai `version` hoặc thiếu dependency metadata.
+**Cause:** IDE has not reloaded the Maven project, uses a different local repository or settings, has a mismatched `version`, or lacks dependency metadata.
 
-**Cách xử lý:** Maven reload/reimport, kiểm tra Maven home/settings/local repo của IDE, chạy `mvn dependency:tree` và `mvn compile` trên terminal để phân biệt lỗi IDE với lỗi Maven.
+**How to handle:** Maven reload/reimport, check the IDE's Maven home/settings/local repo, and run `mvn dependency:tree` and `mvn compile` in the terminal to separate IDE issues from Maven issues.
 
-### 10.6. NoClassDefFoundError khi chạy
+### 10.6. `NoClassDefFoundError` at Runtime
 
-**Nguyên nhân:** compiler thấy JAR chính nhưng runtime thiếu một thư viện transitively hoặc ứng dụng đóng gói thiếu dependency.
+**Cause:** compiler saw the primary JAR, yet runtime lacks a transitive library or the packaged application omitted dependencies.
 
-**Cách xử lý:** đối chiếu POM metadata thật, scope runtime, `dependency:tree` và nội dung package/distribution. Không sửa bằng cách nhét ngẫu nhiên nhiều JAR vào `lib/` rồi bỏ qua quản lý version.
+**How to handle:** inspect real POM metadata, runtime scope, `dependency:tree`, and package/distribution contents. Do not fix by stuffing random JARs into `lib/` while ignoring version management.
 
-### 10.7. JAR dùng được trên laptop nhưng CI không thấy
+### 10.7. JAR Works on a Laptop, Yet CI Cannot Find It
 
-**Nguyên nhân:** local repository mỗi máy khác nhau; `install-file` không đồng bộ artifact sang CI.
+**Cause:** each machine has a separate local repository; `install-file` does not sync artifacts to CI.
 
-**Cách xử lý:** publish artifact lên hosted remote repository, khai read URL/credentials đúng. Kiểm tra trên runner sạch để xác nhận build thực sự tái lập.
+**How to handle:** publish the artifact to a hosted remote repository and configure proper read URL/credentials. Test on a clean runner to confirm the build is truly reproducible.
 
-### 10.8. Deploy-file nhận HTTP 401/403
+### 10.8. `deploy-file` Receives HTTP 401/403
 
-**Nguyên nhân:** server ID không khớp, token hết hạn/không có quyền publish, endpoint repo chỉ cho read, hoặc credentials không được nạp.
+**Cause:** mismatched server ID, expired token or missing publish permission, read-only repo endpoint, or credentials not loaded.
 
-**Cách xử lý:** kiểm tra `-DrepositoryId`, `<servers><server><id>`, quyền và URL write; dùng secret store và principle of least privilege. Không dán token vào ticket hoặc repository.
+**How to handle:** check `-DrepositoryId`, `<servers><server><id>`, permissions, and write URL; use secret stores and least privilege. Never paste tokens into tickets or repositories.
 
-### 10.9. Deploy-file nhận HTTP 400/409
+### 10.9. `deploy-file` Receives HTTP 400/409
 
-**Nguyên nhân có thể:** policy kho không nhận overwrite release cùng version, đăng artifact nhầm snapshot vào releases, metadata thiếu hoặc artifact path không hợp lệ.
+**Possible causes:** repository policy disallows overwriting releases with the same version, deploying a snapshot into a releases repo, missing metadata, or invalid artifact path.
 
-**Cách xử lý:** kiểm tra chính sách repository và tọa độ/version. Nếu bản binary mới, dùng version mới; không cố bypass release immutability.
+**How to handle:** check repository policies and coordinates/version. If it is a new binary, use a new version; do not try to bypass release immutability.
 
-### 10.10. Máy CI tải dependency từ kho không đúng
+### 10.10. CI Downloads Dependencies from the Wrong Repository
 
-**Nguyên nhân:** `settings.xml` có `<mirrors>`, active profiles hoặc repository order khác, hoặc URL trong POM không đúng repository nhóm sử dụng.
+**Cause:** `settings.xml` has different `<mirrors>`, active profiles, or repository ordering, or the URL in the POM does not match the team's repository.
 
-**Cách xử lý:** đối chiếu `mvn help:effective-settings` và log resolver. Đừng đặt credentials trong `pom.xml`. Khi bật debug `-X`, phải lọc thông tin nhạy cảm trước khi chia sẻ log.
+**How to handle:** inspect `mvn help:effective-settings` and resolver logs. Do not place credentials in `pom.xml`. When enabling `-X` debug logging, scrub sensitive info before sharing logs publicly.
 
-### 10.11. Offline build chỉ chạy được trên một máy
+### 10.11. Offline Build Only Works on One Machine
 
-**Nguyên nhân:** `mvn -o` chỉ dùng artifacts cache. Máy đã `install-file` có JAR, máy khác không.
+**Cause:** `mvn -o` uses only cached artifacts. The machine that ran `install-file` has the JAR; others do not.
 
-**Cách xử lý:** bật online trên môi trường có quyền remote repo hoặc seed cache theo quy trình được phê duyệt; offline mode không thay thế phân phối artifact.
+**How to handle:** enable online access in environments permitted to reach remote repos or seed the cache through an approved process; offline mode is not an artifact distribution mechanism.
 
-### 10.12. System scope không có dependency transitive
+### 10.12. `system` Scope Lacks Transitive Dependencies
 
-**Nguyên nhân:** `system` bỏ qua cơ chế lấy artifact/POM metadata từ repository. JAR mà bạn dẫn vào không tự mô tả đủ dependencies cho consumer.
+**Cause:** `system` bypasses fetching artifact/POM metadata from repositories. The referenced JAR does not describe its dependencies for consumers.
 
-**Cách xử lý:** publish JAR cùng POM có dependency metadata chính xác; nếu chưa có, khai những dependencies thật sự cần trực tiếp và test runtime. Tránh phát hành POM “tự đoán” gây dependency graph sai.
+**How to handle:** publish the JAR alongside a POM containing accurate dependency metadata; until then, declare genuinely needed dependencies directly and test runtime. Avoid publishing "guessed" POMs that produce wrong dependency graphs.
 
-## 11. Quản lý repository và chuỗi cung ứng phần mềm
+## 11. Repository Management and the Software Supply Chain
 
-Khi nhóm bắt đầu quản lý những JAR bên ngoài Maven Central, nên đặt các quy tắc rõ ràng:
+When a team starts managing JARs outside Maven Central, establish clear rules:
 
-1. **Nguồn gốc:** lưu URL/bên phát hành, thông tin bản phát hành, SHA-256 và người phê duyệt khi thích hợp.
-2. **License:** xác minh quyền sử dụng, quyền phân phối nội bộ, các ràng buộc license; proprietary JAR thường không được phát hành public.
-3. **Phiên bản:** mỗi release GAV có bytes cố định theo chính sách; bản sửa lỗi dùng version mới.
-4. **Metadata:** ưu tiên vendor POM; nếu tự tạo, mô tả GAV/dependencies chính xác, không dựng giả.
-5. **Quyền:** tài khoản publish tách tài khoản read, token có thời hạn và quyền tối thiểu.
-6. **An ninh:** vulnerability/SBOM scanning nếu quy trình yêu cầu; ghi nhận trường hợp binary không có mã nguồn hoặc ký nhận từ vendor.
-7. **Repository:** phân biệt hosted, proxy, group/virtual; publish vào hosted đúng loại, resolve qua read URL do nhóm định nghĩa.
-8. **Tái lập:** build trên runner sạch, không phụ thuộc artifacts do một người đã cài local trước đó.
-9. **Audit:** giữ log publish và hồ sơ thay đổi; không xóa hoặc ghi đè artifact đã được build/deploy rộng rãi.
-10. **Thu hồi:** nếu phát hiện JAR lỗi nghiêm trọng, quy trình có khả năng ngừng cấp quyền, chặn phiên bản và chuyển sang version thay thế.
+1. **Provenance:** record URL/publisher, release details, SHA-256, and approver where appropriate.
+2. **License:** verify usage rights, internal distribution rights, and license obligations; proprietary JARs must generally not be published publicly.
+3. **Versioning:** each release GAV has immutable bytes per policy; bugfix builds use a new version.
+4. **Metadata:** prefer vendor POMs; if self-authored, state GAV/dependencies accurately without fabrication.
+5. **Permissions:** separate publish accounts from read accounts, using expiring tokens and least privilege.
+6. **Security:** vulnerability/SBOM scanning if required by workflow; note cases where binaries lack source code or vendor signatures.
+7. **Repositories:** distinguish hosted, proxy, and group/virtual repos; publish to the right hosted repo and resolve through the team-defined read URL.
+8. **Reproducibility:** build on clean runners without relying on artifacts someone previously installed locally.
+9. **Auditing:** retain publish logs and change records; do not delete or overwrite widely built/deployed artifacts.
+10. **Revocation:** if a critical defect is found in a JAR, have a process to revoke access, block the version, and migrate to a replacement version.
 
-**Lưu ý về file-based repository:** Maven có thể hỗ trợ URL `file://` trong một số tình huống, nhưng dùng thư mục chung qua network share hoặc commit một cấu trúc repository vào source tree thường tạo vấn đề quyền ghi, nhất quán và bảo trì. Với team/CI thực tế, ưu tiên repository manager có metadata và kiểm soát quyền.
+**Note on file-based repositories:** Maven can support `file://` URLs in some situations, yet using shared network folders or committing a repository directory into source control often creates write-permission, consistency, and maintenance problems. For real teams/CI, prefer a repository manager with metadata and access control.
 
-## 12. Khi nào systemPath vẫn có thể xuất hiện?
+## 12. When Might `systemPath` Still Appear?
 
-Một số codebase cũ hoặc SDK nhị phân có điều kiện phân phối đặc biệt vẫn dùng system scope. Nếu **bắt buộc** phải giữ trong ngắn hạn, hãy quản lý rủi ro:
+Some legacy codebases or binary SDKs with special distribution terms still use `system` scope. If **forced** to keep it short-term, manage the risk:
 
-- Ghi rõ lý do pháp lý/kỹ thuật và thời hạn loại bỏ.
-- Bảo đảm đường dẫn tồn tại trên mọi môi trường build được hỗ trợ; dùng `${project.basedir}` nếu tạm nằm trong project, đồng thời chấp nhận cảnh báo Maven.
-- Xác minh JAR có đúng checksum và version trên mỗi môi trường.
-- Kiểm tra runtime và packaging, vì compile thành công chưa đủ.
-- Không phát hành POM của một module có system path rồi giả định downstream tự giải quyết được nó.
-- Lập kế hoạch chuyển sang kho internal ngay khi quyền và hạ tầng cho phép.
+- Document the legal/technical reason and a removal deadline.
+- Ensure the path exists on every supported build environment; use `${project.basedir}` if temporarily inside the project while accepting Maven warnings.
+- Verify the JAR has the exact checksum and version on each environment.
+- Test runtime and packaging, because compilation success is insufficient.
+- Do not publish a module POM containing a system path assuming downstream consumers will resolve it automatically.
+- Plan migration to an internal repository as soon as rights and infrastructure allow.
 
-**Không nên:** dùng `systemPath` để né lỗi resolver vì nhập sai GAV; để file JAR trong Git không có hồ sơ license; tự xóa local Maven cache như cách sửa đầu tiên; hay đưa mật khẩu repository vào POM.
+**Do not:** use `systemPath` to work around resolver errors caused by mistyping GAV; keep JARs in Git without license records; clear the local Maven cache as a first-resort fix; or put repository passwords in POMs.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-**Bài 1 — xác định sai lầm:**
+**Exercise 1 — identify the flaw:**
 
 ~~~xml
 <dependency>
@@ -744,45 +744,45 @@ Một số codebase cũ hoặc SDK nhị phân có điều kiện phân phối �
 </dependency>
 ~~~
 
-Vì sao build có thể thành công trên máy A nhưng fail trên CI? **Đáp án:** JAR tại đường dẫn project có thể không tồn tại trong CI; Maven không tải system dependency từ repository. Scope này cũng không cung cấp cơ chế phân phối artifact có metadata chuẩn.
+Why can a build succeed on machine A yet fail on CI? **Answer:** the JAR at the project path may not exist in CI; Maven does not download system dependencies from repositories. This scope also lacks standard metadata-backed artifact distribution.
 
-**Bài 2 — đổi sang dependency bình thường:** Viết lại POM chỉ còn `groupId`, `artifactId`, `version`. Cần thao tác gì trước đó? **Đáp án:** install JAR vào local repo của môi trường cần chạy hoặc publish lên remote repo mà Maven có thể đọc; sau đó kiểm tra GAV và classpath.
+**Exercise 2 — switch to a standard dependency:** rewrite the POM leaving only `groupId`, `artifactId`, and `version`. What must happen beforehand? **Answer:** install the JAR into the local repo of the environment running the build, or publish it to a remote repo Maven can read; then verify GAV and classpath.
 
-**Bài 3 — GAV và layout:** Với `com.example.vendor:invoice-sdk:2.4.0`, chỉ ra đường dẫn dự kiến dưới `~/.m2/repository`. **Đáp án:** `com/example/vendor/invoice-sdk/2.4.0/invoice-sdk-2.4.0.jar` và POM cùng tọa độ nếu được cài/publish đúng.
+**Exercise 3 — GAV and layout:** for `com.example.vendor:invoice-sdk:2.4.0`, state the expected path under `~/.m2/repository`. **Answer:** `com/example/vendor/invoice-sdk/2.4.0/invoice-sdk-2.4.0.jar` and the POM at the same coordinates when installed/published properly.
 
-**Bài 4 — chứng minh tính cục bộ:** Chạy bài thực hành mục 6 trên máy có JAR đã được install, rồi xét máy chưa có JAR và không được truy cập remote. Kết quả khác nhau vì đâu? **Đáp án:** local repository không được chia sẻ tự động; machine/CI sạch cần remote repository hoặc bước cài được kiểm soát.
+**Exercise 4 — prove locality:** run the Section 6 practice on a machine where the JAR was installed, then consider a machine lacking the JAR and without remote access. Why do results differ? **Answer:** local repositories are not shared automatically; a clean machine/CI needs a remote repository or a controlled installation step.
 
-**Bài 5 — phân biệt install và deploy:** Lệnh nào dùng cho laptop, lệnh nào dùng để cả nhóm có thể download? **Đáp án:** `install:install-file` ghi local repo, `deploy:deploy-file` publish lên remote hosted repository.
+**Exercise 5 — distinguish `install` and `deploy`:** which command is for a laptop, and which allows the whole team to download? **Answer:** `install:install-file` writes to the local repo; `deploy:deploy-file` publishes to a remote hosted repository.
 
-**Bài 6 — metadata:** JAR A chạy cần JAR B, nhưng được publish bằng `generatePom=true` với POM tối thiểu. Điều gì xảy ra? **Đáp án:** Maven không tự suy ra dependency B; cần metadata thật/đúng hoặc dependency trực tiếp ở consumer.
+**Exercise 6 — metadata:** JAR A needs JAR B at runtime, yet A was published with `generatePom=true` producing a minimal POM. What happens? **Answer:** Maven does not infer dependency B; an accurate real POM or a direct dependency in the consumer is needed.
 
-**Bài 7 — bảo mật:** Đối tác gửi một JAR không có license document và không có checksum được đối chiếu. Có nên publish ngay lên repository công ty? **Đáp án:** không; xác minh nguồn gốc, license và tính toàn vẹn theo policy trước khi phân phối.
+**Exercise 7 — security:** a partner sends a JAR without license documentation and without a verified checksum. Should you publish it immediately to the company repository? **Answer:** no; verify origin, license, and integrity per policy before distributing.
 
-**Bài 8 — lỗi deploy:** `deploy-file` trả 403 dù bạn có thể tải các artifacts từ cùng URL. Vì sao? **Đáp án:** tài khoản có thể chỉ có quyền read; endpoint có thể không phải hosted write repository hoặc `repositoryId` không ghép đúng credentials trong settings.
+**Exercise 8 — deploy error:** `deploy-file` returns 403 even though you can download artifacts from the same URL. Why? **Answer:** the account may have read-only access; the endpoint may not be a hosted write repository, or `repositoryId` does not match credentials in settings.
 
-## 14. Checklist trước khi kết thúc chuyển đổi
+## 14. Checklist Before Finishing Migration
 
-- [ ] Đã xác định đúng file JAR, version, nhà phát hành và quyền sử dụng.
-- [ ] Đã lưu checksum/provenance và so với nguồn tin cậy.
-- [ ] Đã chọn GAV do tổ chức kiểm soát, không collision với artifact public.
-- [ ] Đã dùng `install:install-file` để thử trên máy phát triển.
-- [ ] Đã thay `scope=system` và `systemPath` bằng dependency GAV chuẩn trong POM consumer.
-- [ ] Đã xác nhận compile, test và runtime/classpath trên Java 17+ phù hợp.
-- [ ] Đã xác nhận POM metadata và các dependencies transitively quan trọng.
-- [ ] Nếu dùng chung trong team, đã publish lên remote hosted Maven repository có quyền hạn phù hợp.
-- [ ] Consumer/CI được cấu hình URL read, mirror và credentials an toàn.
-- [ ] Đã chạy thử với local repository sạch hoặc CI runner sạch, không cài JAR bằng tay.
-- [ ] Đã kiểm tra artifact bytes/version thống nhất, không ghi đè release một cách im lặng.
-- [ ] Đã cập nhật tài liệu dự án, loại bỏ bước copy JAR bằng tay nếu không còn cần.
-- [ ] Đã lưu báo cáo/quy trình thu hồi nếu phát hiện lỗ hổng hoặc license issue.
+- [ ] Identified the exact JAR file, version, publisher, and usage rights.
+- [ ] Recorded checksum/provenance and verified against a trusted source.
+- [ ] Chose an organization-controlled GAV without colliding with public artifacts.
+- [ ] Used `install:install-file` to test on a development machine.
+- [ ] Replaced `scope=system` and `systemPath` with a standard GAV dependency in the consumer POM.
+- [ ] Verified compile, test, and runtime/classpath on appropriate Java 17+.
+- [ ] Verified POM metadata and important transitive dependencies.
+- [ ] If shared across a team, published to a remote hosted Maven repository with proper permissions.
+- [ ] Configured consumer/CI with read URLs, mirrors, and secure credentials.
+- [ ] Tested with a clean local repository or clean CI runner, without manual JAR installation.
+- [ ] Verified consistent artifact bytes/versions without silently overwriting releases.
+- [ ] Updated project documentation and removed manual JAR-copying steps if no longer needed.
+- [ ] Kept revocation procedures/records in case a vulnerability or license issue is discovered.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-1. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): các dependency scope, đặc biệt `system` và cảnh báo không khuyến nghị.
-2. [Apache Maven — Guide to installing third-party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-local.html): cách đưa JAR vào Maven local repository.
-3. [Maven Install Plugin — install-file](https://maven.apache.org/plugins/maven-install-plugin/install-file-mojo.html): cú pháp và các tham số `file`, `groupId`, `artifactId`, `version`, `packaging`, `pomFile`.
-4. [Apache Maven — Guide to deploying third-party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-remote.html): triển khai artifact bên thứ ba lên remote repository.
-5. [Maven Deploy Plugin — deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): cấu hình `repositoryId`, `url`, `file` và `pomFile`.
-6. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): `servers`, `mirrors`, repositories, proxies, credentials và local repository.
-7. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): phân biệt local/remote repositories và cách Maven phân giải artifact.
-8. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `dependencies`, `dependencyManagement`, `repositories` và `distributionManagement`.
+1. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): dependency scopes, especially `system` and its deprecation/discouragement warning.
+2. [Apache Maven — Guide to installing third-party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-local.html): putting a JAR into the Maven local repository.
+3. [Maven Install Plugin — install-file](https://maven.apache.org/plugins/maven-install-plugin/install-file-mojo.html): syntax and parameters `file`, `groupId`, `artifactId`, `version`, `packaging`, and `pomFile`.
+4. [Apache Maven — Guide to deploying third-party JARs](https://maven.apache.org/guides/mini/guide-3rd-party-jars-remote.html): deploying third-party artifacts to a remote repository.
+5. [Maven Deploy Plugin — deploy-file](https://maven.apache.org/plugins/maven-deploy-plugin/deploy-file-mojo.html): configuring `repositoryId`, `url`, `file`, and `pomFile`.
+6. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): `servers`, `mirrors`, repositories, proxies, credentials, and local repository.
+7. [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html): distinguishing local/remote repositories and how Maven resolves artifacts.
+8. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): `dependencies`, `dependencyManagement`, `repositories`, and `distributionManagement`.

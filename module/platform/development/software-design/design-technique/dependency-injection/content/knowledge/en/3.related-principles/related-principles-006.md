@@ -1,20 +1,20 @@
-# Đa hình và khả năng thay thế thành phần qua hợp đồng
+# Polymorphism and Component Substitutability Through Contracts
 
-Trong chương **Nguyên lý liên quan** của module **Dependency Injection (DI)**, đa hình (*polymorphism*) giải thích vì sao một đối tượng có thể gọi cùng một hành vi thông qua một kiểu chung, dù bên dưới có nhiều cách triển khai. Nhưng **cùng triển khai một interface chưa đủ để hai thành phần thay thế được cho nhau**: cả hai còn phải tuân thủ **hợp đồng hành vi** mà bên sử dụng đang dựa vào.
+In the **Related Principles** chapter of the **Dependency Injection (DI)** module, *polymorphism* explains why an object can invoke the same behavior through a shared type even though multiple implementations exist underneath. However, **implementing the same interface is not enough for two components to be substitutable for each other**: both must also honor the **behavioral contract** that the consumer relies on.
 
-Đây là nền tảng để dùng **constructor injection** có ý nghĩa, tổ chức **composition root** rõ ràng, kiểm thử bằng **Java thuần** và về sau chọn DI container phù hợp. Bài học tập trung vào mối liên hệ giữa đa hình, hợp đồng, nguyên lý thay thế Liskov (LSP), Dependency Inversion (DIP), Inversion of Control (IoC) và vòng đời của đối tượng.
+This is the foundation for using **constructor injection** meaningfully, organizing a clear **composition root**, testing with **plain Java**, and later choosing an appropriate DI container. This lesson focuses on the relationship among polymorphism, contracts, the Liskov Substitution Principle (LSP), Dependency Inversion (DIP), Inversion of Control (IoC), and object lifecycles.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích được đa hình theo interface và cách lời gọi được phân phối đến triển khai thực tế.
-- Phân biệt **hợp đồng kiểu** (có phương thức đúng chữ ký) với **hợp đồng hành vi** (thực hiện đúng lời hứa về đầu vào, đầu ra, lỗi và tác dụng phụ).
-- Nhận biết một triển khai vi phạm khả năng thay thế theo LSP, dù mã vẫn biên dịch.
-- Lắp ghép nhiều triển khai bằng DI tại composition root và kiểm tra chung hợp đồng của chúng.
-- Hiểu khi nào nên tạo trừu tượng, khi nào chỉ cần một class cụ thể.
+- Explain interface-based polymorphism and how calls are dispatched to the actual implementation.
+- Distinguish a **type contract** (having methods with matching signatures) from a **behavioral contract** (fulfilling promises about inputs, outputs, errors, and side effects).
+- Spot an implementation that violates LSP substitutability even though the code compiles.
+- Wire multiple implementations using DI at the composition root and check their shared contract uniformly.
+- Understand when to introduce an abstraction and when a concrete class is sufficient.
 
-## 1. Đa hình: một điểm gọi, nhiều cách thực hiện
+## 1. Polymorphism: one call site, multiple implementations
 
-Giả sử hệ thống đặt thuê xe cần tính giảm giá theo những chính sách khác nhau. Phần điều phối chỉ cần biết hành vi **tính số tiền được giảm**, không cần biết chính sách cụ thể:
+Suppose a car rental booking system needs to calculate discounts under different policies. The orchestration code only needs to know the behavior **calculate discount amount**, without knowing the specific policy:
 
 ```java
 interface DiscountPolicy {
@@ -22,7 +22,7 @@ interface DiscountPolicy {
 }
 ```
 
-Hai lớp có thể hiện thực cùng hợp đồng:
+Two classes can implement the same contract:
 
 ```java
 class NoDiscountPolicy implements DiscountPolicy {
@@ -40,50 +40,50 @@ class WeeklyDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Khi một biến có kiểu `DiscountPolicy` tham chiếu đến một đối tượng `WeeklyDiscountPolicy`, câu lệnh `policy.discount(...)` sẽ gọi phiên bản ở `WeeklyDiscountPolicy`. Nếu biến tham chiếu đến `NoDiscountPolicy`, cùng câu lệnh đó sẽ gọi phiên bản còn lại. Đây là **đa hình theo subtype** với cơ chế **dynamic dispatch** của Java.
+When a variable of type `DiscountPolicy` references a `WeeklyDiscountPolicy` object, the statement `policy.discount(...)` invokes the version in `WeeklyDiscountPolicy`. If the variable references a `NoDiscountPolicy`, that same statement invokes the other version. This is **subtype polymorphism** via Java's **dynamic dispatch** mechanism.
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 | --- | --- |
-| Mã sử dụng biết điều gì? | Interface `DiscountPolicy` và hợp đồng của `discount(...)` |
-| Ai quyết định phương thức nào chạy? | Kiểu thực tế của đối tượng được gán vào tham chiếu tại thời điểm chạy |
-| Ai chọn đối tượng nào được cung cấp? | Mã lắp ghép, thường là composition root |
-| Hai triển khai có bắt buộc trả về cùng số tiền? | Không; kết quả có thể khác nhau theo chính sách, miễn giữ những bảo đảm chung của hợp đồng |
+| What does the calling code know? | The `DiscountPolicy` interface and the contract of `discount(...)` |
+| What determines which method executes? | The actual runtime type of the object assigned to the reference |
+| Who chooses which object is supplied? | Wiring code, typically the composition root |
+| Must two implementations return the exact same amount? | No; results can differ by policy, as long as shared contract guarantees hold |
 
-**Lưu ý:** Ví dụ trên mới cho thấy cú pháp đa hình. Nó chưa kiểm tra đầu vào nên chưa đầy đủ như một hợp đồng đáng tin cậy. Phần tiếp theo sẽ bổ sung những bảo đảm bắt buộc để các triển khai thực sự có thể thay thế nhau.
+**Note:** The example above only illustrates polymorphism syntax. It does not yet validate inputs and is therefore incomplete as a reliable contract. The next section adds the guarantees required for implementations to be genuinely substitutable.
 
-## 2. Khả năng thay thế không chỉ là có chung interface
+## 2. Substitutability is more than sharing an interface
 
-**Nguyên lý thay thế Liskov (Liskov Substitution Principle — LSP)** có thể diễn đạt thực dụng như sau:
+The **Liskov Substitution Principle (LSP)** can be stated pragmatically as follows:
 
-> Nếu chương trình sử dụng một trừu tượng `T` và một đối tượng cụ thể `S` được công bố là hiện thực `T`, việc dùng `S` ở vị trí `T` không được làm sai những thuộc tính đúng đắn mà bên sử dụng có quyền kỳ vọng từ hợp đồng của `T`.
+> If a program uses an abstraction `T` and a concrete object `S` is declared to implement `T`, using `S` in place of `T` must not invalidate the correctness properties that the consumer has the right to expect from `T`'s contract.
 
-Điều này đòi hỏi hơn việc Java chấp nhận phép gán `DiscountPolicy policy = new WeeklyDiscountPolicy()`. Tại một điểm gọi, bên sử dụng cần biết các điều kiện sau:
+This demands more than Java accepting the assignment `DiscountPolicy policy = new WeeklyDiscountPolicy()`. At a call site, the consumer needs to know the following conditions:
 
-| Thành phần hợp đồng | Câu hỏi cần trả lời | Hệ quả khi bị vi phạm |
+| Contract element | Question to answer | Consequence when violated |
 | --- | --- | --- |
-| **Tiền điều kiện (precondition)** | Những đầu vào nào là hợp lệ? | Triển khai mới đòi thêm điều kiện mà client không thể biết |
-| **Hậu điều kiện (postcondition)** | Khi thành công, kết quả đảm bảo điều gì? | Client nhận dữ liệu ngoài miền hợp lệ hoặc thiếu bảo đảm cần thiết |
-| **Bất biến (invariant)** | Điều gì phải luôn đúng đối với trạng thái liên quan? | Đối tượng rơi vào trạng thái mà thao tác tiếp theo không còn an toàn |
-| **Lỗi và tác dụng phụ** | Điều gì xảy ra khi thất bại; dữ liệu hoặc tài nguyên nào bị thay đổi? | Client xử lý lỗi sai, bị lỗi ngầm hoặc chịu tác dụng phụ ngoài dự kiến |
+| **Precondition** | Which inputs are valid? | A new implementation demands extra conditions the client cannot anticipate |
+| **Postcondition** | Upon success, what does the result guarantee? | The client receives out-of-range data or lacks required guarantees |
+| **Invariant** | What must always hold true for related state? | The object enters a state where subsequent operations are no longer safe |
+| **Errors and side effects** | What happens on failure; which data or resources are modified? | The client handles errors incorrectly, suffers silent bugs, or incurs unexpected side effects |
 
-Diễn đạt thông dụng của LSP là: **không tăng độ chặt của tiền điều kiện, không làm yếu hậu điều kiện**, và giữ những bất biến cùng bảo đảm hành vi mà hợp đồng đã cam kết. LSP không bắt các lớp có chung thuật toán hay luôn tạo cùng kết quả. Hợp đồng phải được mô tả ở độ trừu tượng phù hợp để cho phép các biến thể hợp lệ.
+A common phrasing of LSP is: **do not strengthen preconditions, do not weaken postconditions**, and preserve invariants and behavioral guarantees promised by the contract. LSP does not require classes to share an algorithm or always return the same output. Contracts must be specified at an appropriate level of abstraction to allow valid variants.
 
-### 2.1. Một hợp đồng cụ thể cho chính sách giảm giá
+### 2.1. A concrete contract for discount policies
 
-Ta quy ước `DiscountPolicy.discount(grossPrice, rentalDays)` như sau:
+We specify `DiscountPolicy.discount(grossPrice, rentalDays)` as follows:
 
-1. **Đầu vào hợp lệ:** `grossPrice >= 0` và `rentalDays >= 1`.
-2. **Đầu ra khi thành công:** một số tiền giảm trong khoảng `0 <= discount <= grossPrice`, đơn vị đồng.
-3. **Đầu vào không hợp lệ:** ném `IllegalArgumentException`, không tự ý tạo kết quả giả.
-4. **Tác dụng phụ:** không ghi cơ sở dữ liệu, không gửi thông báo và không thay đổi trạng thái dùng chung; với cùng tham số, cho cùng kết quả trong ví dụ này.
+1. **Valid input:** `grossPrice >= 0` and `rentalDays >= 1`.
+2. **Output on success:** a discount amount in the range `0 <= discount <= grossPrice`, in VND.
+3. **Invalid input:** throw `IllegalArgumentException`, do not silently fabricate a fake result.
+4. **Side effects:** do not write to a database, send notifications, or mutate shared state; for the same arguments, return the same result in this example.
 
-Hai chính sách **không giảm giá** và **giảm 10% từ 7 ngày** đều phù hợp với hợp đồng: kết quả có thể khác nhau, nhưng không âm, không vượt tổng tiền và chấp nhận cùng miền đầu vào hợp lệ.
+Both the **no discount** and **10% off starting at 7 days** policies satisfy this contract: their results may differ, yet neither is negative, neither exceeds gross price, and both accept the same valid input domain.
 
-Hợp đồng thực tế cũng cần mô tả đơn vị tiền, quy tắc làm tròn, ý nghĩa thời điểm tính giá và cách xử lý tràn số. Nếu bỏ qua những chi tiết có ảnh hưởng đến quyết định nghiệp vụ, interface có thể đúng về mặt kiểu nhưng thiếu bảo đảm để thay thế an toàn.
+Real-world contracts also need to specify currency units, rounding rules, pricing timestamp semantics, and overflow handling. Omitting details that affect business decisions can leave an interface syntactically valid yet lacking the guarantees needed for safe substitution.
 
-## 3. Java thuần: thay triển khai bằng constructor injection
+## 3. Plain Java: swapping implementations with constructor injection
 
-Ví dụ dưới đây dùng một file `PolymorphismContractsDemo.java`, tương thích **Java 11 trở lên**. Không cần Spring, CDI hay DI container. Thử biên dịch và chạy:
+The example below uses a single file `PolymorphismContractsDemo.java`, compatible with **Java 11 or later**. No Spring, CDI, or DI container needed. Compile and run:
 
 ```bash
 javac PolymorphismContractsDemo.java
@@ -105,7 +105,7 @@ public final class PolymorphismContractsDemo {
         long discount(long grossPrice, int rentalDays);
     }
 
-    // Các triển khai dùng cùng một bước kiểm tra đầu vào.
+    // Implementations share the same input validation step.
     private static void validateInput(long grossPrice, int rentalDays) {
         if (grossPrice < 0 || rentalDays < 1) {
             throw new IllegalArgumentException("Invalid discount input");
@@ -128,7 +128,7 @@ public final class PolymorphismContractsDemo {
         }
     }
 
-    // Cấu hình được xác thực một lần khi tạo.
+    // Configuration validated once at creation time.
     static final class RentalSettings {
         final long dailyPrice;
 
@@ -140,7 +140,7 @@ public final class PolymorphismContractsDemo {
         }
     }
 
-    // Service phụ thuộc vào hợp đồng, không tạo chính sách.
+    // Service depends on the contract, does not instantiate policies.
     static final class QuoteService {
         private final DiscountPolicy discountPolicy;
         private final RentalSettings settings;
@@ -157,7 +157,7 @@ public final class PolymorphismContractsDemo {
             long gross = Math.multiplyExact(settings.dailyPrice, rentalDays);
             long discount = discountPolicy.discount(gross, rentalDays);
 
-            // Phòng vệ tại ranh giới khi nhận plugin/adapter không tin cậy.
+            // Boundary defense when accepting untrusted plugins/adapters.
             if (discount < 0 || discount > gross) {
                 throw new IllegalStateException("Discount policy broke its contract");
             }
@@ -165,7 +165,7 @@ public final class PolymorphismContractsDemo {
         }
     }
 
-    // Cùng một bộ kiểm tra hợp đồng cho mọi triển khai.
+    // Shared contract check suite for every implementation.
     static void checkContract(DiscountPolicy policy) {
         for (int days : new int[] {1, 6, 7, 30}) {
             long gross = 350_000L * days;
@@ -191,7 +191,7 @@ public final class PolymorphismContractsDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root: quyết định chọn và ghép đối tượng.
+        // Composition root: decides selection and wires objects.
         RentalSettings settings = new RentalSettings(350_000L);
         DiscountPolicy noDiscount = new NoDiscountPolicy();
         DiscountPolicy weeklyDiscount = new WeeklyDiscountPolicy();
@@ -206,57 +206,57 @@ public final class PolymorphismContractsDemo {
                 || weeklyQuote.totalPrice(7) != 2_205_000L) {
             throw new AssertionError("Unexpected price");
         }
-        System.out.println("7 ngay - khong giam: "
+        System.out.println("7 days - no discount: "
                 + normalQuote.totalPrice(7) + " VND");
-        System.out.println("7 ngay - giam tuan: "
+        System.out.println("7 days - weekly discount: "
                 + weeklyQuote.totalPrice(7) + " VND");
         System.out.println("Contract checks: PASS");
     }
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
-7 ngay - khong giam: 2450000 VND
-7 ngay - giam tuan: 2205000 VND
+7 days - no discount: 2450000 VND
+7 days - weekly discount: 2205000 VND
 Contract checks: PASS
 ```
 
-Phân tích luồng:
+Flow analysis:
 
-1. `QuoteService` khai báo phụ thuộc `DiscountPolicy` qua **constructor**, nên không cần sửa mã khi đổi từ `NoDiscountPolicy` sang `WeeklyDiscountPolicy`.
-2. `main` làm **composition root**: quyết định tạo đối tượng nào và truyền vào consumer. Trong chương trình lớn, composition root có thể nằm ở khâu bootstrap thay vì luôn là `main`.
-3. `RentalSettings` là giá trị **cấu hình** bất biến; chính sách giảm giá là phụ thuộc **nghiệp vụ**. Hai thứ có vai trò khác nhau dù đều được đưa vào qua constructor.
-4. `Math.multiplyExact` ngăn phép nhân `long` tràn âm thầm bằng cách ném `ArithmeticException`. Hệ thống sản xuất còn cần một lựa chọn nhất quán về biểu diễn tiền và quy tắc làm tròn.
-5. `checkContract` chạy cùng tiêu chí cho mọi triển khai và `QuoteService` kiểm tra miền kết quả ở một ranh giới nhạy cảm. Các kiểm tra giúp phát hiện lỗi, nhưng **không chứng minh đầy đủ LSP** cho mọi đầu vào hay toàn bộ tác dụng phụ.
+1. `QuoteService` declares its `DiscountPolicy` dependency via **constructor**, so no code changes are needed when switching from `NoDiscountPolicy` to `WeeklyDiscountPolicy`.
+2. `main` acts as the **composition root**: deciding which objects to instantiate and pass into the consumer. In larger programs, the composition root may sit in bootstrap code rather than always in `main`.
+3. `RentalSettings` is an immutable **configuration** value; the discount policy is a **business** dependency. Both have different roles even though both are supplied via the constructor.
+4. `Math.multiplyExact` prevents silent `long` multiplication overflow by throwing `ArithmeticException`. Production systems also need consistent choices for currency representation and rounding rules.
+5. `checkContract` runs the same criteria across every implementation and `QuoteService` checks the result range at a sensitive boundary. These checks help detect bugs, yet **do not exhaustively prove LSP** for all inputs or all side effects.
 
-Sơ đồ dưới đây phân biệt phụ thuộc của **mã sử dụng** với quyền lựa chọn triển khai tại **composition root**:
+The diagram below distinguishes the **calling code's** dependencies from implementation selection at the **composition root**:
 
 ```mermaid
 flowchart TD
     Root["main / composition root"]
     Service["QuoteService"]
-    Port["DiscountPolicy (hợp đồng)"]
+    Port["DiscountPolicy (contract)"]
     No["NoDiscountPolicy"]
     Weekly["WeeklyDiscountPolicy"]
     Config["RentalSettings"]
 
     Root -->|"new + inject"| Service
-    Root -->|"chọn triển khai"| No
-    Root -->|"chọn triển khai"| Weekly
-    Root -->|"tạo giá trị"| Config
-    Service -->|"chỉ dùng hợp đồng"| Port
+    Root -->|"select implementation"| No
+    Root -->|"select implementation"| Weekly
+    Root -->|"create value"| Config
+    Service -->|"uses contract only"| Port
     Service --> Config
     No -. "implements" .-> Port
     Weekly -. "implements" .-> Port
 ```
 
-## 4. Những kiểu vi phạm khả năng thay thế
+## 4. Types of substitutability violations
 
-### 4.1. Tự ý thu hẹp miền đầu vào
+### 4.1. Arbitrarily narrowing the input domain
 
-Hợp đồng cho phép `rentalDays >= 1`, nhưng một triển khai lại chỉ chấp nhận từ 7 ngày:
+The contract allows `rentalDays >= 1`, yet one implementation only accepts 7 or more days:
 
 ```java
 class BrokenWeeklyPolicy implements DiscountPolicy {
@@ -270,87 +270,87 @@ class BrokenWeeklyPolicy implements DiscountPolicy {
 }
 ```
 
-Khi `QuoteService.totalPrice(3)` gọi chính sách này, một trường hợp hợp lệ theo interface trở thành lỗi. **Chữ ký phương thức khớp, nhưng hợp đồng bị phá vỡ.** Cách sửa là trả về `0` cho thuê dưới 7 ngày và chỉ ném lỗi khi đầu vào thực sự không hợp lệ theo hợp đồng chung.
+When `QuoteService.totalPrice(3)` calls this policy, a case valid under the interface turns into an error. **The method signature matches, yet the contract is broken.** The fix is to return `0` for rentals under 7 days and throw only when the input is genuinely invalid under the shared contract.
 
-### 4.2. Làm yếu hậu điều kiện
+### 4.2. Weakening postconditions
 
-Giả sử một triển khai trả về `grossPrice + 1` để thể hiện "phụ phí". Khoản đó không còn là **giảm giá**; kết quả vượt tổng tiền. Nếu hệ thống cần cả phụ phí, hãy tạo mô hình giá diễn tả rõ các thành phần hoặc hợp đồng mới phù hợp, thay vì ép một hành vi ngược nghĩa vào `DiscountPolicy`.
+Suppose an implementation returns `grossPrice + 1` to represent a "surcharge," or returns `-20_000`. That amount is no longer a **discount**; the result falls outside the promised bounds. If the system needs surcharges too, create a pricing model clearly representing components or a suitable new contract rather than forcing an opposite behavior into `DiscountPolicy`.
 
-### 4.3. Thay đổi ngữ nghĩa lỗi hoặc tạo tác dụng phụ bất ngờ
+### 4.3. Changing error semantics or introducing unexpected side effects
 
-Ví dụ một triển khai âm thầm trả về `0` khi đầu vào âm, trong khi hợp đồng yêu cầu `IllegalArgumentException`. Hoặc một triển khai đọc/ghi database mỗi khi tính giảm giá dù hợp đồng yêu cầu tính toán không có tác dụng phụ bên ngoài. Các thay đổi này có thể làm kiểm thử, xử lý lỗi hoặc tính nhất quán của bên gọi thất bại.
+For instance, an implementation silently returns `0` on negative input while the contract requires `IllegalArgumentException`. Or an implementation reads/writes a database on every discount calculation even though the contract requires computation free of external side effects. Such changes can break tests, error handling, or caller consistency.
 
-Nếu nghiệp vụ thật sự phải tra cứu chính sách từ xa, hãy **thiết kế lại hợp đồng một cách minh bạch**: ví dụ `RemotePricingService` có timeout, lỗi truy cập và khả năng không sẵn sàng. Khi đó bên sử dụng biết các trường hợp cần xử lý; không giả vờ một dịch vụ I/O là hàm thuần đơn giản.
+If the business genuinely requires looking up policies remotely, **redesign the contract transparently**: for example `RemotePricingService` with timeouts, access failures, and unavailability handling. Then callers know which cases to handle, instead of pretending an I/O service is a simple pure function.
 
-### 4.4. Trạng thái và vòng đời khác mong đợi
+### 4.4. Unexpected state and lifecycle
 
-Một implementation giữ bộ đếm, cache có thể thay đổi hoặc trạng thái khách hàng trong field dùng chung có thể cho kết quả khác giữa các lời gọi, hoặc gây đua dữ liệu khi cùng instance được nhiều thread dùng. Nếu hợp đồng giả định tính ổn định và không có trạng thái chia sẻ, việc thay một policy không trạng thái bằng policy như vậy có thể làm mất khả năng thay thế.
+An implementation holding a counter, mutable cache, or customer state in a shared field can return different results across calls, or cause data races when the same instance is used by multiple threads. If the contract assumes stability and no shared mutable state, replacing a stateless policy with such an implementation can break substitutability.
 
-Tính tương thích còn phụ thuộc vào phạm vi sử dụng: một adapter chỉ an toàn trong một request không thể tùy tiện trở thành singleton. **DI container có thể quản lý scope, nhưng không tự đảm bảo thread-safety hay bảo toàn hợp đồng.**
+Compatibility also depends on usage scope: an adapter only safe within a single request cannot arbitrarily become a singleton. **A DI container can manage scopes, yet does not automatically guarantee thread safety or preserve contracts.**
 
-## 5. Liên hệ đa hình, LSP, DIP, DI và IoC
+## 5. Relating polymorphism, LSP, DIP, DI, and IoC
 
-Các khái niệm hỗ trợ nhau nhưng giải quyết những câu hỏi khác nhau:
+These concepts support one another yet answer different questions:
 
-| Khái niệm | Câu hỏi chính | Vai trò trong ví dụ |
+| Concept | Core question | Role in the example |
 | --- | --- | --- |
-| **Đa hình** | Làm sao một điểm gọi dùng được nhiều triển khai? | `QuoteService` gọi `DiscountPolicy.discount(...)` |
-| **LSP** | Triển khai nào có thể thay thế mà vẫn giữ bảo đảm của client? | Mọi `DiscountPolicy` chấp nhận cùng miền đầu vào, bảo đảm đầu ra hợp lệ |
-| **DIP (Dependency Inversion Principle)** | Mã nguồn nên phụ thuộc vào đâu? | `QuoteService` phụ thuộc hợp đồng `DiscountPolicy`, không phụ thuộc class giảm giá cụ thể |
-| **DI (Dependency Injection)** | Đối tượng nhận phụ thuộc bằng cách nào? | `DiscountPolicy` được truyền qua constructor của `QuoteService` |
-| **IoC (Inversion of Control)** | Ai nắm quyền lựa chọn và tạo phụ thuộc? | Composition root quyết định đưa policy nào vào service |
-| **OCP (Open/Closed Principle)** | Có thể mở rộng hành vi mà ít sửa consumer không? | Thêm chính sách hợp lệ mới rồi đổi lắp ghép |
-| **ISP (Interface Segregation Principle)** | Hợp đồng có bắt client phụ thuộc vào hành vi nó không dùng? | `DiscountPolicy` chỉ cung cấp hành vi cần để báo giá |
+| **Polymorphism** | How can one call site work with multiple implementations? | `QuoteService` calls `DiscountPolicy.discount(...)` |
+| **LSP** | Which implementations can substitute while preserving client guarantees? | Every `DiscountPolicy` accepts the same input domain and guarantees valid output |
+| **DIP (Dependency Inversion Principle)** | What should source code depend on? | `QuoteService` depends on the `DiscountPolicy` contract, not concrete discount classes |
+| **DI (Dependency Injection)** | How does an object receive its dependencies? | `DiscountPolicy` is passed through `QuoteService`'s constructor |
+| **IoC (Inversion of Control)** | Who holds authority to choose and create dependencies? | The composition root decides which policy to supply to the service |
+| **OCP (Open/Closed Principle)** | Can behavior be extended with minimal edits to consumers? | Add a new valid policy and swap wiring |
+| **ISP (Interface Segregation Principle)** | Does the contract force clients to depend on behaviors they do not use? | `DiscountPolicy` exposes only the behavior needed for quoting |
 
-Nhìn theo chiều phụ thuộc của mã nguồn:
+Looking at source-code dependency direction:
 
 ```text
 QuoteService --> DiscountPolicy <-- NoDiscountPolicy
                               <-- WeeklyDiscountPolicy
 
-main / composition root --> tạo và nối các instance
+main / composition root --> creates and connects instances
 ```
 
-Đảo chiều phụ thuộc không có nghĩa đảo thứ tự chạy. Tại runtime, `QuoteService` vẫn gọi code thực tế của policy. Đổi chiều là đổi **điều mà mã nguồn phải biết**: consumer biết interface, còn triển khai đáp ứng interface đó.
+Inverting dependency direction does not mean inverting execution order. At runtime, `QuoteService` still invokes the policy's actual code. Reversing direction changes **what source code must know**: the consumer knows the interface, while implementations satisfy that interface.
 
-DI không bắt buộc phải có interface: ta vẫn có thể constructor-inject một class cụ thể như `RentalSettings`. Đa hình cũng có thể tồn tại mà không dùng DI, chẳng hạn consumer tự viết `new WeeklyDiscountPolicy()`. Tuy nhiên, khi phối hợp **đa hình + hợp đồng rõ + DI**, việc thay triển khai trở nên có chủ đích, kiểm thử được và ít gây ảnh hưởng lan truyền.
+DI does not require an interface: we can still constructor-inject a concrete class like `RentalSettings`. Polymorphism can also exist without DI, such as a consumer writing `new WeeklyDiscountPolicy()` itself. However, when combining **polymorphism + clear contracts + DI**, swapping implementations becomes intentional, testable, and minimally disruptive.
 
-## 6. Hợp đồng cần phản ánh nhu cầu của consumer
+## 6. Contracts should reflect consumer needs
 
-Không nên thiết kế một interface chỉ vì hai class có phương thức cùng tên. Hãy bắt đầu từ tác vụ mà consumer thực sự cần:
+Do not design an interface simply because two classes share a method name. Start from the task the consumer actually needs:
 
-- `QuoteService` cần **lấy số tiền giảm hợp lệ**, nên chỉ phụ thuộc `DiscountPolicy.discount(...)`.
-- Nếu một triển khai còn làm báo cáo và xuất hóa đơn, các chức năng đó nên nằm trong giao diện khác, vì `QuoteService` không sử dụng chúng.
-- Một hợp đồng hướng nghiệp vụ cần diễn đạt bằng kiểu và khái niệm nghiệp vụ; tránh lộ chi tiết như `ResultSet`, `HttpResponse` hoặc `Socket` nếu consumer không cần biết.
-- Các tình huống lỗi, việc gọi lặp, tính idempotent và thread-safety phải được mô tả nếu chúng ảnh hưởng đến cách consumer sử dụng.
+- `QuoteService` needs to **obtain a valid discount amount**, so it depends only on `DiscountPolicy.discount(...)`.
+- If an implementation also generates reports and prints invoices, those functions belong in separate interfaces, because `QuoteService` does not use them.
+- A business-oriented contract should be expressed in business types and concepts; avoid leaking details like `ResultSet`, `HttpResponse`, or `Socket` when the consumer does not need to know them.
+- Failure cases, repeated calls, idempotency, and thread safety must be specified if they affect how the consumer uses the contract.
 
-Ví dụ với hạ tầng lưu thông tin đặt thuê:
+Example with booking persistence infrastructure:
 
 ```java
 interface BookingRepository {
-    // Lưu thành công hoặc báo lỗi rõ ràng; không âm thầm bỏ qua.
+    // Persist successfully or signal an explicit error; never silently ignore.
     void save(Booking booking);
 }
 ```
 
-Một triển khai in-memory và một triển khai JDBC có thể cùng hiện thực `BookingRepository`, nhưng **mục đích** mới xác định hợp đồng của `save`: có được lưu trùng không, khi lỗi thì ném gì, có cần transaction không, có bảo đảm nhìn thấy dữ liệu sau khi lưu không? Nếu một adapter chỉ log ra console và không thật sự lưu, nó không thể tự nhận là repository thay thế hợp lệ chỉ vì có phương thức `save`.
+An in-memory implementation and a JDBC implementation can both implement `BookingRepository`, yet **intent** defines the contract of `save`: are duplicate saves allowed, what is thrown on failure, is a transaction required, and is saved data guaranteed to be visible afterward? If an adapter merely logs to the console without persisting anything, it cannot claim to be a valid substitutable repository just because it has a `save` method.
 
-Để hợp đồng luôn sát nhu cầu, người thiết kế nên hỏi: *Nếu ngày mai thay implementation, client đang dựa vào những điều gì ngoài chữ ký phương thức?*
+To keep contracts aligned with needs, designers should ask: *If we swap the implementation tomorrow, what is the client relying on beyond the method signature?*
 
-## 7. Kiểm thử hợp đồng giữa nhiều triển khai
+## 7. Contract testing across multiple implementations
 
-Trong ví dụ Java, `checkContract` là một **bộ kiểm tra dùng lại**. Cùng một danh sách quy tắc được áp dụng cho `NoDiscountPolicy`, `WeeklyDiscountPolicy` và bất kỳ implementation mới nào.
+In the Java example, `checkContract` is a **reusable verification suite**. The same list of rules is applied to `NoDiscountPolicy`, `WeeklyDiscountPolicy`, and any new implementation.
 
-Khi chuyển sang JUnit, có thể tổ chức một nhóm test chung cho mọi implementation thông qua hàm tạo đối tượng (*factory*), rồi kiểm tra riêng công thức của từng chính sách:
+When moving to JUnit, a shared test suite for all implementations can be organized via a *factory* method, alongside targeted tests for each policy's specific formula:
 
-| Tầng kiểm thử | Xác nhận điều gì? | Ví dụ |
+| Testing layer | What does it verify? | Example |
 | --- | --- | --- |
-| **Contract test chung** | Tất cả triển khai tuân thủ tiền điều kiện, hậu điều kiện, lỗi và bảo đảm chung | Kết quả luôn trong `[0, gross]`, dữ liệu âm bị từ chối |
-| **Test đặc thù triển khai** | Quy tắc riêng được thực hiện chính xác | `WeeklyDiscountPolicy` giảm 10% với 7 ngày; `NoDiscountPolicy` luôn trả 0 |
-| **Test consumer** | Consumer phối hợp đúng với hợp đồng, không cần hạ tầng thật | Tạo `QuoteService` bằng fake policy ghi nhận tham số để xác minh luồng gọi |
-| **Integration test** | Adapter hạ tầng thật giữ hợp đồng khi làm việc với hệ thống ngoài | Repository JDBC thực sự ghi và đọc dữ liệu; xử lý lỗi kết nối |
+| **Shared contract tests** | All implementations honor preconditions, postconditions, errors, and shared guarantees | Output always in `[0, gross]`, negative inputs rejected |
+| **Implementation-specific tests** | Specific rules are computed accurately | `WeeklyDiscountPolicy` discounts 10% at 7 days; `NoDiscountPolicy` always returns 0 |
+| **Consumer tests** | Consumer coordinates properly with the contract without real infrastructure | Instantiate `QuoteService` with a fake policy recording args to verify call flow |
+| **Integration tests** | Real infrastructure adapter honors the contract when talking to external systems | JDBC repository actually writes and reads data; handles connection errors |
 
-Ví dụ fake phục vụ test consumer có thể ghi lại đầu vào:
+A fake example for consumer testing can record inputs:
 
 ```java
 class RecordingDiscountPolicy implements DiscountPolicy {
@@ -369,16 +369,16 @@ class RecordingDiscountPolicy implements DiscountPolicy {
 }
 ```
 
-Trong một test Java thuần, truyền fake vào `new QuoteService(fake, settings)` rồi kiểm tra `lastGross`, `lastDays` để chắc rằng consumer gọi đúng hợp đồng. Fake trong ví dụ có trạng thái phục vụ test nên **không dùng chung giữa các test chạy đồng thời**. Test của fake không thay thế các bài test đối với chính sách thật.
+In a plain Java test, pass the fake into `new QuoteService(fake, settings)` and assert `lastGross` and `lastDays` to verify the consumer calls the contract properly. The fake in this example holds state for testing and therefore **must not be shared across concurrently running tests**. Tests using fakes do not replace tests for real policies.
 
-**Giới hạn của kiểm thử:** vài trường hợp điển hình không đủ chứng minh hai triển khai tương đương. Với quy tắc phức tạp, bổ sung test biên, test dựa trên thuộc tính (*property-based tests*), test với hệ thống ngoài và đánh giá thủ công hợp đồng theo quy trình nghiệp vụ.
+**Limits of testing:** a few representative cases cannot prove two implementations are equivalent. For complex rules, add boundary tests, *property-based tests*, tests against external systems, and manual contract reviews against business workflows.
 
-## 8. Chọn triển khai và quản lý vòng đời
+## 8. Implementation selection and lifecycle management
 
-Đa hình làm cho consumer có thể sử dụng nhiều triển khai; **composition root** quyết định triển khai nào sẽ được cấp. Có thể chọn policy từ cấu hình khởi động:
+Polymorphism enables a consumer to use multiple implementations; the **composition root** decides which implementation will be supplied. A policy can be selected from startup configuration:
 
 ```java
-// Minh họa mã bootstrap, không đặt trong QuoteService.
+// Bootstrap code illustration, not placed inside QuoteService.
 String mode = System.getenv().getOrDefault("DISCOUNT_MODE", "NONE");
 DiscountPolicy policy;
 switch (mode) {
@@ -394,58 +394,58 @@ switch (mode) {
 QuoteService service = new QuoteService(policy, new RentalSettings(350_000L));
 ```
 
-Điểm đáng chú ý là `QuoteService` không cần `switch` theo `DISCOUNT_MODE`. Khi nhu cầu thay đổi chính sách theo từng lần đặt thuê, việc chọn policy có thể trở thành quyết định của một **policy selector** hoặc nghiệp vụ riêng được khai báo rõ; không nhất thiết ép lựa chọn runtime theo từng request vào composition root khởi động.
+Notably, `QuoteService` does not need a `switch` on `DISCOUNT_MODE`. When policy selection varies per rental booking, choosing the policy can become the decision of an explicit **policy selector** or dedicated business component, rather than forcing per-request runtime selection into the startup composition root.
 
-Xét về vòng đời:
+Regarding lifecycles:
 
-| Thành phần | Lựa chọn thường hợp lý | Điều kiện kèm theo |
+| Component | Typically reasonable choice | Accompanying conditions |
 | --- | --- | --- |
-| `NoDiscountPolicy`, `WeeklyDiscountPolicy` không có trạng thái | Có thể dùng chung một instance | Phải thực sự không có trạng thái yêu cầu và an toàn cho nhiều thread |
-| `RentalSettings` bất biến | Tạo khi khởi động, chia sẻ | Chỉ hợp lý khi cấu hình không cần thay đổi trong thời gian chạy |
-| `QuoteService` không giữ trạng thái yêu cầu | Có thể dùng chung | Chính sách và phụ thuộc được tiêm cũng cần an toàn |
-| Fake ghi nhận tham số | Tạo mới theo từng test | Tránh dùng chung làm các bài test nhiễu nhau |
-| Repository với transaction/connection | Thiết kế theo tài nguyên, request hoặc transaction | Bảo đảm giải phóng tài nguyên và không chia sẻ connection sai cách |
+| Stateless `NoDiscountPolicy`, `WeeklyDiscountPolicy` | Can share a single instance | Must truly hold no request state and be safe for multiple threads |
+| Immutable `RentalSettings` | Create at startup, share | Only valid if configuration does not need runtime changes |
+| `QuoteService` holding no request state | Can share | Injected policies and dependencies must also be safe |
+| Fake recording arguments | Create fresh per test | Avoid sharing so tests do not interfere with one another |
+| Repository with transactions/connections | Design per resource, request, or transaction | Ensure resource cleanup and avoid improperly sharing connections |
 
-**Không đồng nhất khả năng thay thế về hành vi với khả năng thay thế về vòng đời.** Một class có thể tính đúng trong một luồng nhưng không đáp ứng kỳ vọng khi được dùng như singleton trong môi trường nhiều luồng.
+**Do not equate behavioral substitutability with lifecycle substitutability.** A class can compute accurately on a single thread yet fail expectations when used as a singleton in a multi-threaded environment.
 
-## 9. Khi nào nên và không nên trừu tượng hóa?
+## 9. When should and shouldn't you abstract?
 
-Tạo interface là hữu ích khi có một **điểm biến đổi rõ ràng** hoặc một **ranh giới giữa consumer và cơ chế bên ngoài**. Ví dụ, các chính sách giá khác nhau thực sự tồn tại; hoặc một adapter email/JDBC cần được thay bằng fake khi kiểm thử.
+Creating an interface is useful when there is a **clear point of variation** or a **boundary between the consumer and an external mechanism**. For example, genuinely different pricing policies exist, or an email/JDBC adapter must be swapped with a fake during testing.
 
-Không cần interface cho mọi class. Một `RentalSettings` bất biến hoặc một thuật toán nhỏ chỉ có một cách thực hiện ổn định có thể được truyền trực tiếp qua constructor. Thêm interface cho mỗi class sẽ làm tăng số lượng cấu trúc mà không tự động tăng khả năng thay thế.
+No interface is needed for every class. An immutable `RentalSettings` or a small algorithm with a single stable implementation can be passed directly via constructor. Adding an interface for every class increases structural overhead without automatically increasing substitutability.
 
-Trước khi tạo một trừu tượng, hãy tự hỏi:
+Before creating an abstraction, ask yourself:
 
-1. **Consumer cần bảo đảm cụ thể nào** về đầu vào, đầu ra, lỗi và tác dụng phụ?
-2. Có từ hai cách thực hiện có ý nghĩa hoặc một ranh giới I/O cần cô lập không?
-3. Một triển khai mới có giữ **toàn bộ hợp đồng** đó hay phải thêm ngoại lệ đặc biệt?
-4. Chọn triển khai và sở hữu vòng đời ở đâu: composition root, factory có chủ đích hay một thành phần nghiệp vụ?
-5. Có thể dùng **cùng bộ contract test** để phát hiện triển khai không tương thích không?
+1. **Which concrete guarantees does the consumer need** regarding inputs, outputs, errors, and side effects?
+2. Are there at least two meaningful implementations or an I/O boundary to isolate?
+3. Will a new implementation honor **that entire contract**, or require special-case exceptions?
+4. Where do implementation selection and lifecycle ownership live: composition root, intentional factory, or a business component?
+5. Can **the same contract test suite** detect incompatible implementations?
 
-Nếu câu 3 buộc client phải biết `instanceof` rồi xử lý từng loại, rất có thể hợp đồng đang trộn nhiều năng lực hoặc các implementation không thực sự thay thế được nhau. Khi đó nên chỉnh hợp đồng hoặc tách thành các vai trò phù hợp, thay vì đẩy ngoại lệ vào consumer.
+If question 3 forces the client to check `instanceof` and handle each subtype specially, the contract is likely mixing capabilities or implementations are not truly substitutable. In that case, revise the contract or split into appropriate roles instead of pushing special cases onto the consumer.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-assessment exercises
 
-**Bài 1 — Tiền điều kiện.** Interface `FileStorage.save(byte[])` cam kết nhận mọi mảng byte không null có kích thước tối đa 10 MB. Một adapter S3 chỉ nhận tối đa 1 MB và ném `UnsupportedOperationException` với dữ liệu lớn hơn. Nó có thay thế an toàn không?
+**Exercise 1 — Preconditions.** Interface `FileStorage.save(byte[])` promises to accept any non-null byte array up to 10 MB. An S3 adapter accepts at most 1 MB and throws `UnsupportedOperationException` on larger payloads. Is it safely substitutable?
 
-*Gợi ý:* Không, vì adapter thu hẹp miền đầu vào hợp lệ. Có thể thay cách upload (ví dụ multipart) để đáp ứng hợp đồng; nếu toàn hệ thống thật sự chỉ hỗ trợ 1 MB, điều chỉnh hợp đồng chung công khai và cập nhật consumer cho phù hợp.
+*Hint:* No, because the adapter narrows the valid input domain. Either change the upload strategy (e.g., multipart) to satisfy the contract, or if the whole system truly supports only 1 MB, update the public shared contract and adjust consumers accordingly.
 
-**Bài 2 — Hậu điều kiện.** `DiscountPolicy` cam kết số tiền giảm không vượt tổng tiền. Một triển khai trả `-20_000` để biểu thị phụ phí. Nên sửa gì?
+**Exercise 2 — Postconditions.** `DiscountPolicy` promises the discount amount does not exceed gross price. One implementation returns `-20_000` to represent a surcharge. What should be fixed?
 
-*Gợi ý:* Không sử dụng giá trị âm để lén đổi nghĩa "giảm giá". Tách phụ phí thành chính sách tương ứng, hoặc tạo một kiểu kết quả báo giá mô tả các khoản thành phần.
+*Hint:* Do not use negative values to covertly invert the meaning of "discount." Separate surcharges into an appropriate policy, or create a quote result type describing individual line items.
 
-**Bài 3 — DI và đa hình.** `QuoteService` khởi tạo `new WeeklyDiscountPolicy()` trong constructor của chính nó. Đoạn mã vẫn gọi qua interface, nhưng khó thay policy từ kiểm thử. Hãy sửa thiết kế.
+**Exercise 3 — DI and polymorphism.** `QuoteService` instantiates `new WeeklyDiscountPolicy()` inside its own constructor. The code still calls through an interface, yet swapping policies in tests is hard. Fix the design.
 
-*Gợi ý:* Nhận `DiscountPolicy` qua constructor; tại composition root, tạo policy và truyền vào `QuoteService`. Nếu có nhiều policy, đảm bảo chúng tuân thủ cùng hợp đồng.
+*Hint:* Accept `DiscountPolicy` via constructor; at the composition root, instantiate the policy and pass it into `QuoteService`. If multiple policies exist, ensure they satisfy the same contract.
 
-**Bài 4 — Scope.** Một policy chứa field `lastCustomerId` và cập nhật nó trong mỗi lời gọi. DI container đăng ký policy làm singleton. Những gì có thể xảy ra?
+**Exercise 4 — Scope.** A policy contains a `lastCustomerId` field and updates it on each call. The DI container registers the policy as a singleton. What can go wrong?
 
-*Gợi ý:* Dữ liệu các request có thể ghi đè nhau hoặc rò rỉ giữa khách hàng; cần loại bỏ trạng thái theo request khỏi policy dùng chung, hoặc quản lý scope và đồng bộ phù hợp.
+*Hint:* Request data can overwrite one another or leak across customers; remove per-request state from the shared policy, or manage scope and synchronization appropriately.
 
-**Bài 5 — Thiết kế hợp đồng.** Hai adapter `BookingRepository` đều có `save`, nhưng một adapter thực sự lưu dữ liệu, adapter kia chỉ in log và bỏ yêu cầu. Interface có làm hai adapter tương đương không?
+**Exercise 5 — Contract design.** Two `BookingRepository` adapters both have `save`, yet one actually persists data while the other only prints a log and drops the request. Does the interface make the two adapters equivalent?
 
-*Gợi ý:* Không. Khả năng thay thế phụ thuộc vào lời hứa **lưu thành công hoặc báo lỗi**, không chỉ chữ ký. Nếu chỉ muốn audit/log, đó là một vai trò khác.
+*Hint:* No. Substitutability depends on the promise to **persist successfully or report an error**, not just the signature. If you only want auditing/logging, that is a separate role.
 
 ---
 
-Đa hình cho phép gọi qua một kiểu chung; **LSP và hợp đồng hành vi** quyết định những triển khai nào thật sự có thể đứng sau kiểu đó. Kết hợp hợp đồng rõ ràng với **DIP, constructor injection và composition root** giúp mã sử dụng độc lập với cách tạo đối tượng. Kiểm thử hợp đồng bằng Java thuần là bước thực hành quan trọng trước khi mở rộng sang DI container, vốn chỉ hỗ trợ lắp ghép và quản lý vòng đời chứ không thay thế trách nhiệm thiết kế hợp đồng.
+Polymorphism allows calling through a shared type; **LSP and behavioral contracts** determine which implementations can genuinely stand behind that type. Combining clear contracts with **DIP, constructor injection, and a composition root** keeps calling code independent of object creation. Contract testing in plain Java is an important practical step before expanding to a DI container, which only assists with wiring and lifecycle management rather than replacing contract design responsibility.

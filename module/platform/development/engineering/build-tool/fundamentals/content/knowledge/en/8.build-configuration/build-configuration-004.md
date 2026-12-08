@@ -1,123 +1,123 @@
-# Nguồn cấu hình: tệp dự án, dòng lệnh, môi trường và cấu hình người dùng
+# Configuration Sources: Project Files, Command Line, Environment, and User Configuration
 
-Một dự án Java thường cần nhiều giá trị cấu hình: phiên bản Java, địa chỉ dịch vụ, cổng ứng dụng, repository tải thư viện, proxy, tùy chọn compiler, profile phát triển và thông tin xác thực. Nếu mọi giá trị đều được ghi cố định trong mã nguồn hoặc tệp build, dự án sẽ khó dùng trên máy khác và dễ làm lộ thông tin riêng.
+A Java project often needs many configuration values: Java version, service addresses, application port, library repositories, proxy, compiler options, development profiles, and authentication credentials. If every value were hard-coded in source code or build files, the project would be difficult to use on other machines and could easily expose private information.
 
-Build tool cung cấp nhiều nguồn cấu hình. Một số thuộc về chính dự án và được chia sẻ qua Git; một số chỉ dành cho một lần chạy; một số đến từ môi trường máy hoặc CI; một số được lưu trong hồ sơ người dùng trên từng máy.
+Build tools provide multiple configuration sources. Some belong to the project itself and are shared via Git; some apply only to a single invocation; some come from the machine or CI environment; and some are stored in the user's profile on each machine.
 
-Bài học này giải thích các nguồn cấu hình thường gặp, cách Maven và Gradle đọc chúng, cách truyền giá trị từ dòng lệnh hoặc biến môi trường, cách dùng cấu hình người dùng và cách kiểm soát thứ tự ưu tiên mà không làm mất tính tái lập của build.
+This lesson explains common configuration sources, how Maven and Gradle read them, how to pass values from the command line or environment variables, how to use user configuration, and how to control precedence without sacrificing build reproducibility.
 
-## 1. Vì sao có nhiều nguồn cấu hình?
+## 1. Why Are There Multiple Configuration Sources?
 
-Không phải mọi giá trị đều có cùng phạm vi sử dụng.
+Not every value has the same scope of use.
 
-Ví dụ, một dự án Java có thể cần:
+For example, a Java project may require:
 
-- Phiên bản Java và plugin build mà cả nhóm phải dùng thống nhất.
-- Địa chỉ database phát triển trên máy cá nhân.
-- URL repository nội bộ chỉ có trong mạng công ty.
-- Token để truy cập dịch vụ trong CI.
-- Tùy chọn bật/tắt một nhóm test trong một lần chạy.
-- Proxy và thư mục cache riêng của người dùng.
+- Java version and build plugins that the whole team must use consistently.
+- Development database address on a personal machine.
+- Internal repository URL available only inside the corporate network.
+- Tokens to access services in CI.
+- An option to enable or disable a group of tests for a single run.
+- A user's personal proxy and cache directory.
 
-Nếu đưa tất cả vào cùng một tệp dự án, ta dễ gặp một số vấn đề:
+Putting all of these into the same project file easily leads to several problems:
 
-- Máy cá nhân của mỗi thành viên có cấu hình khác nhau nhưng không rõ khác ở đâu.
-- Giá trị chỉ dùng nội bộ bị commit lên Git.
-- Thay đổi tạm thời cho một lần chạy lại làm bẩn cấu hình dự án.
-- Build trên CI không có đủ thông tin vì phụ thuộc vào một thiết lập cục bộ.
-- Người mới clone dự án không biết cần khai báo thêm giá trị nào.
+- Each team member's machine has different configuration without clarity on where differences lie.
+- Internal-only values get committed to Git.
+- Temporary changes for a single run pollute the project configuration.
+- CI builds lack necessary information because they depend on a local setup.
+- New developers cloning the project do not know which extra values must be declared.
 
-Vì vậy, cần chọn nguồn cấu hình dựa trên phạm vi và vòng đời của giá trị đó.
+Therefore, choose the configuration source based on the scope and lifecycle of each value.
 
-## 2. Bốn nhóm nguồn cấu hình chính
+## 2. Four Main Groups of Configuration Sources
 
-### 2.1. Tệp cấu hình của dự án
+### 2.1. Project Configuration Files
 
-Đây là các tệp được lưu cùng mã nguồn và thường được commit vào Git. Chúng mô tả những quy tắc mà cả nhóm cần chia sẻ, chẳng hạn:
+These are files stored alongside source code and usually committed to Git. They describe rules the whole team needs to share, such as:
 
-- Phiên bản plugin hoặc build tool.
-- Phiên bản Java mục tiêu.
-- Dependency của ứng dụng.
-- Cấu trúc module và source set.
-- Các task hoặc lifecycle cần thực hiện.
-- Giá trị mặc định không nhạy cảm.
+- Plugin or build tool versions.
+- Target Java version.
+- Application dependencies.
+- Module and source set structure.
+- Tasks or lifecycles to execute.
+- Non-sensitive default values.
 
-Ví dụ, Maven dùng **pom.xml**; Gradle dùng **build.gradle** hoặc **build.gradle.kts**, cùng với **settings.gradle** hoặc **settings.gradle.kts** để cấu hình cấu trúc dự án.
+For example, Maven uses **pom.xml**; Gradle uses **build.gradle** or **build.gradle.kts**, along with **settings.gradle** or **settings.gradle.kts** to configure project structure.
 
-Tệp dự án nên chứa các giá trị mặc định có thể chia sẻ. Nếu một giá trị thay đổi theo máy hoặc môi trường, nên cung cấp cơ chế ghi đè phù hợp.
+Project files should contain shareable default values. If a value varies by machine or environment, provide an appropriate override mechanism.
 
-### 2.2. Tham số dòng lệnh
+### 2.2. Command-Line Arguments
 
-Tham số dòng lệnh áp dụng cho một lần gọi build. Đây là cách thuận tiện để ghi đè giá trị mặc định hoặc yêu cầu build tool thực hiện một hành động cụ thể.
+Command-line arguments apply to a single build invocation. They provide a convenient way to override defaults or instruct the build tool to perform a specific action.
 
-Ví dụ:
+Examples:
 
-- Chọn profile Maven.
-- Ghi đè một project property của Gradle.
-- Bỏ qua test trong một lần chạy có chủ đích.
-- Chọn tệp settings hoặc chế độ offline.
-- Bật log chi tiết khi tìm lỗi.
+- Selecting a Maven profile.
+- Overriding a Gradle project property.
+- Skipping tests on an intentional run.
+- Selecting a settings file or offline mode.
+- Enabling verbose logging when troubleshooting.
 
-Tham số dòng lệnh có thể được đưa vào script CI hoặc terminal mà không cần sửa tệp build. Tuy nhiên, nếu một tham số quan trọng được dùng thường xuyên, nhóm nên ghi rõ trong tài liệu hoặc đưa vào cấu hình pipeline để tránh mỗi người tự nhớ một lệnh khác nhau.
+Command-line arguments can be placed in CI scripts or typed in the terminal without modifying build files. However, if an important argument is used regularly, the team should document it clearly or put it into pipeline configuration to avoid everyone memorizing different commands.
 
-### 2.3. Biến môi trường
+### 2.3. Environment Variables
 
-Biến môi trường được cung cấp bởi shell, hệ điều hành, container hoặc hệ thống CI. Chúng phù hợp với những giá trị phụ thuộc nơi chạy, chẳng hạn:
+Environment variables are provided by the shell, operating system, container, or CI system. They suit values that depend on where the build runs, such as:
 
-- Đường dẫn JDK.
-- Thư mục cache hoặc home của build tool.
-- Port ứng dụng.
-- URL của dịch vụ.
-- Token và mật khẩu được cấp qua secret store.
+- JDK path.
+- Build tool cache or home directory.
+- Application port.
+- Service URLs.
+- Tokens and passwords supplied via a secret store.
 
-Biến môi trường có thể được đọc bởi build tool, plugin hoặc chính ứng dụng. Không phải biến môi trường nào cũng tự động trở thành project property; mỗi công cụ có quy tắc riêng.
+Environment variables can be read by the build tool, plugins, or the application itself. Not every environment variable automatically becomes a project property; each tool has its own rules.
 
-### 2.4. Cấu hình người dùng hoặc cấu hình toàn máy
+### 2.4. User Configuration or Machine-Wide Configuration
 
-Đây là thiết lập được lưu ngoài repository, thường trong thư mục home của người dùng hoặc thư mục cài đặt công cụ. Ví dụ:
+These are settings stored outside the repository, typically in the user's home directory or the tool's installation directory. Examples:
 
-- Maven user settings trong **~/.m2/settings.xml**.
-- Gradle user properties trong **~/.gradle/gradle.properties**.
-- Cấu hình proxy.
-- Repository mirror nội bộ.
-- Thư mục cache và tùy chọn JVM.
-- Thông tin xác thực cho repository riêng.
+- Maven user settings in **~/.m2/settings.xml**.
+- Gradle user properties in **~/.gradle/gradle.properties**.
+- Proxy configuration.
+- Internal repository mirrors.
+- Cache directories and JVM options.
+- Authentication credentials for private repositories.
 
-Cấu hình người dùng hữu ích khi một thiết lập chỉ liên quan đến máy hoặc tài khoản của một người. Thành viên khác không cần nhận bản sao tệp cá nhân đó qua Git.
+User configuration is useful when a setting pertains only to one person's machine or account. Other team members do not need a copy of that personal file via Git.
 
-## 3. Cách chọn nguồn cấu hình phù hợp
+## 3. Choosing the Right Configuration Source
 
-Một nguyên tắc dễ áp dụng:
+An easy-to-apply rule of thumb:
 
-| Loại giá trị | Nguồn thường phù hợp |
+| Value Type | Usually Appropriate Source |
 |---|---|
-| Quy tắc build mà cả nhóm cần thống nhất | Tệp cấu hình dự án |
-| Giá trị mặc định không nhạy cảm | Tệp cấu hình dự án |
-| Ghi đè tạm thời cho một lần chạy | Dòng lệnh |
-| Giá trị khác nhau giữa dev, test, staging và production | Biến môi trường hoặc profile môi trường |
-| Token, mật khẩu, private key | Secret store hoặc biến môi trường được bảo vệ |
-| Proxy và mirror riêng của người dùng | Cấu hình người dùng |
-| Cache, thư mục home, JVM riêng của máy | Cấu hình người dùng hoặc biến môi trường |
+| Build rules the whole team must agree on | Project configuration files |
+| Non-sensitive default values | Project configuration files |
+| Temporary overrides for a single run | Command line |
+| Values that differ across dev, test, staging, and production | Environment variables or environment profiles |
+| Tokens, passwords, private keys | Secret store or protected environment variables |
+| User-specific proxy and mirrors | User configuration |
+| Machine-specific cache, home directory, JVM settings | User configuration or environment variables |
 
-Không nên đặt mật khẩu thật trong **pom.xml**, **build.gradle**, **gradle.properties** được commit hoặc script build được chia sẻ. Tệp dự án có thể chứa tên biến hoặc giá trị mặc định không nhạy cảm; giá trị bí mật được cấp lúc chạy từ môi trường an toàn.
+Do not put real passwords in **pom.xml**, **build.gradle**, committed **gradle.properties**, or shared build scripts. Project files can contain variable names or non-sensitive defaults; secret values are supplied at runtime from a secure environment.
 
-## 4. Nguồn cấu hình trong Maven
+## 4. Configuration Sources in Maven
 
-Maven sử dụng một số tệp và cơ chế khác nhau. Các thành phần quan trọng gồm:
+Maven uses several different files and mechanisms. Key components include:
 
-| Nguồn | Phạm vi | Nội dung thường dùng |
+| Source | Scope | Typical Contents |
 |---|---|---|
-| **pom.xml** | Dự án | Dependency, plugin, build, profile và property của dự án |
-| **.mvn/maven.config** | Dự án | Các tham số Maven mặc định cho repository |
-| **.mvn/jvm.config** | Dự án | Tùy chọn JVM dùng để chạy Maven |
-| **~/.m2/settings.xml** | Người dùng | Mirror, proxy, server credentials, local repository và profile người dùng |
-| **Maven installation/conf/settings.xml** | Toàn bộ cài đặt Maven | Settings mặc định của bản cài |
-| Dòng lệnh | Một lần chạy | Goal, phase, profile, system/user property và tùy chọn |
-| Biến môi trường | Máy hoặc tiến trình | Java home, Maven home, thông tin môi trường và giá trị được POM tham chiếu |
+| **pom.xml** | Project | Dependencies, plugins, build setup, profiles, and project properties |
+| **.mvn/maven.config** | Project | Default Maven CLI arguments for the repository |
+| **.mvn/jvm.config** | Project | JVM options used to run Maven |
+| **~/.m2/settings.xml** | User | Mirrors, proxies, server credentials, local repository, and user profiles |
+| **Maven installation/conf/settings.xml** | Entire Maven installation | Default settings for the installation |
+| Command line | Single invocation | Goals, phases, profiles, system/user properties, and options |
+| Environment variables | Machine or process | Java home, Maven home, environment info, and values referenced by POM |
 
-### 4.1. pom.xml: cấu hình chia sẻ của dự án
+### 4.1. pom.xml: Shared Project Configuration
 
-POM mô tả dự án, dependency, plugin và các quy tắc build. Ví dụ:
+The POM describes the project, dependencies, plugins, and build rules. Example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -138,21 +138,21 @@ POM mô tả dự án, dependency, plugin và các quy tắc build. Ví dụ:
 </project>
 ```
 
-Trong ví dụ:
+In this example:
 
-- **maven.compiler.release** xác định mức Java mà compiler nhắm đến khi plugin compiler được cấu hình theo property này.
-- **app.port** là property tùy chỉnh của dự án.
-- **project.build.sourceEncoding** khai báo encoding cho những plugin hỗ trợ property này.
+- **maven.compiler.release** specifies the Java level the compiler targets when the compiler plugin is configured with this property.
+- **app.port** is a custom project property.
+- **project.build.sourceEncoding** declares the encoding for plugins that support this property.
 
-Các giá trị này được chia sẻ cùng mã nguồn. Người phát triển có thể dùng mặc định 8080, còn CI hoặc môi trường chạy có thể cung cấp giá trị khác khi cần.
+These values are shared with the source code. Developers can use the default `8080`, while CI or runtime environments can supply another value when needed.
 
-Để sử dụng property trong cấu hình plugin hoặc phần khác của POM, Maven hỗ trợ biểu thức nội suy dạng ${app.port}. Ví dụ cấu hình plugin có thể tham chiếu property thay vì lặp lại giá trị cố định.
+To use a property inside plugin configuration or elsewhere in the POM, Maven supports interpolation expressions of the form `${app.port}`. For instance, plugin configuration can reference the property instead of repeating a fixed value.
 
-### 4.2. Profile trong Maven
+### 4.2. Profiles in Maven
 
-Profile cho phép chọn một nhóm cấu hình theo môi trường hoặc điều kiện. Profile có thể được khai báo trong POM hoặc trong settings.xml.
+Profiles allow selecting a group of configurations based on environment or conditions. Profiles can be declared in the POM or in `settings.xml`.
 
-Ví dụ profile trong POM:
+Example profile in POM:
 
 ```xml
 <profiles>
@@ -174,42 +174,42 @@ Ví dụ profile trong POM:
 </profiles>
 ```
 
-Kích hoạt profile bằng dòng lệnh:
+Activating profiles from the command line:
 
 ```bash
 ./mvnw -Pdev package
 ./mvnw -Pproduction verify
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd -Pdev package
 .\mvnw.cmd -Pproduction verify
 ```
 
-Profile chỉ được kích hoạt khi điều kiện tương ứng được thỏa mãn. Ngoài kích hoạt bằng **-P**, Maven còn hỗ trợ kích hoạt theo JDK, hệ điều hành, property hoặc sự tồn tại của file. Profile activeByDefault cũng có quy tắc riêng: khi một profile khác trong cùng POM được kích hoạt, profile mặc định có thể không còn được kích hoạt.
+A profile is only activated when its corresponding condition is satisfied. Besides activation via **-P**, Maven supports activation by JDK, operating system, property, or file existence. `activeByDefault` profiles also have specific rules: when another profile in the same POM is activated, the default profile may no longer be active.
 
-Không nên xem profile là cơ chế lưu secret. Profile phù hợp với việc chọn cấu hình build; thông tin xác thực nên nằm trong settings hoặc secret store.
+Do not treat profiles as a mechanism for storing secrets. Profiles are suitable for selecting build configurations; credentials belong in `settings` or a secret store.
 
-### 4.3. settings.xml: cấu hình người dùng và máy
+### 4.3. settings.xml: User and Machine Configuration
 
-Maven thường đọc settings từ hai vị trí:
+Maven typically reads settings from two locations:
 
-- Settings toàn cục trong thư mục cài Maven, thường là **MAVEN_HOME/conf/settings.xml**.
-- Settings của người dùng, thường là **~/.m2/settings.xml**.
+- Global settings in the Maven installation directory, usually **MAVEN_HOME/conf/settings.xml**.
+- User settings, usually **~/.m2/settings.xml**.
 
-Maven hợp nhất hai nguồn settings theo quy tắc của nó; settings người dùng có thể ghi đè các thiết lập toàn cục tương ứng. User settings phù hợp với thông tin riêng của từng máy hoặc tài khoản.
+Maven merges both settings sources according to its rules; user settings can override corresponding global settings. User settings are appropriate for information specific to a machine or account.
 
-Một số nội dung thường đặt trong settings.xml:
+Common contents placed in `settings.xml`:
 
-- Mirror để chuyển yêu cầu tải dependency qua repository nội bộ.
-- Proxy khi truy cập mạng.
-- Server credentials cho repository yêu cầu xác thực.
+- Mirrors to redirect dependency downloads through an internal repository.
+- Proxies for network access.
+- Server credentials for repositories requiring authentication.
 - Local repository path.
-- Profile chỉ dùng trên máy hoặc trong một môi trường nhất định.
+- Profiles used only on a specific machine or environment.
 
-Ví dụ cấu hình server:
+Example server configuration:
 
 ```xml
 <settings>
@@ -223,39 +223,39 @@ Ví dụ cấu hình server:
 </settings>
 ```
 
-Giá trị minh họa không phải thông tin xác thực thật. Trong thực tế, hãy dùng cơ chế mã hóa hoặc secret management phù hợp của Maven và môi trường; không commit settings cá nhân có mật khẩu vào repository.
+The placeholder values are illustrative, not real credentials. In practice, use Maven's and your environment's appropriate encryption or secret management mechanisms; never commit personal settings containing passwords into the repository.
 
-POM có thể khai báo repository với một id tương ứng. Maven dùng id đó để tìm cấu hình server credentials trong settings.xml. Điều này tách thông tin repository của dự án khỏi thông tin đăng nhập của người dùng.
+The POM can declare a repository with a matching `id`. Maven uses that `id` to look up server credentials in `settings.xml`. This separates project repository details from user login credentials.
 
-### 4.4. Property từ dòng lệnh
+### 4.4. Properties from the Command Line
 
-Maven cho phép truyền user property bằng **-D**:
+Maven allows passing user properties with **-D**:
 
 ```bash
 ./mvnw -Dapp.port=9090 package
 ./mvnw -DskipTests=true package
 ```
 
-Nếu POM hoặc plugin sử dụng property tương ứng, giá trị truyền từ dòng lệnh có thể ghi đè giá trị mặc định của dự án. Ví dụ **skipTests** là user property thường được Surefire Plugin hỗ trợ để bỏ qua việc chạy test trong một lần build.
+If the POM or a plugin uses the corresponding property, the command-line value can override the project default. For example, **skipTests** is a user property commonly supported by the Surefire Plugin to skip running tests during a build.
 
-Cần phân biệt **-D** với **-P**:
+Distinguish **-D** from **-P**:
 
-- **-Dname=value** đặt system/user property cho Maven và plugin.
-- **-Pprofile** kích hoạt một hoặc nhiều Maven profile.
+- **-Dname=value** sets a system/user property for Maven and plugins.
+- **-Pprofile** activates one or more Maven profiles.
 
-Chúng giải quyết hai nhu cầu khác nhau. Truyền một property không tự động kích hoạt profile có cùng tên.
+They address two different needs. Passing a property does not automatically activate a profile of the same name.
 
-Có thể chọn tệp settings khác cho một lần chạy:
+You can select a different settings file for a single run:
 
 ```bash
 ./mvnw -s ./config/ci-settings.xml verify
 ```
 
-Tùy chọn **-s** chọn user settings thay thế. Tùy chọn **-gs** chọn global settings thay thế. Không nên đưa file settings chứa credentials vào repository chỉ để tiện gọi lệnh; CI có thể tạo file settings tạm từ secret store.
+The **-s** option selects an alternate user settings file. The **-gs** option selects an alternate global settings file. Do not place settings files containing credentials into the repository just for command convenience; CI can generate a temporary settings file from a secret store.
 
-### 4.5. Biến môi trường trong Maven
+### 4.5. Environment Variables in Maven
 
-Maven cho phép tham chiếu biến môi trường từ POM bằng tiền tố **env.**. Ví dụ:
+Maven allows referencing environment variables from the POM using the **env.** prefix. Example:
 
 ```xml
 <properties>
@@ -263,37 +263,37 @@ Maven cho phép tham chiếu biến môi trường từ POM bằng tiền tố *
 </properties>
 ```
 
-Khi shell hoặc CI cung cấp biến APP_PORT, Maven có thể nội suy giá trị đó cho property. Nếu biến không tồn tại, không nên giả định Maven tự chọn giá trị mặc định phù hợp; hãy cung cấp default rõ ràng trong cấu hình hoặc kiểm tra biến trước khi chạy.
+When the shell or CI provides the `APP_PORT` variable, Maven can interpolate that value into the property. If the variable does not exist, do not assume Maven automatically chooses a sensible default; provide an explicit default in configuration or check the variable before running.
 
-Một số biến môi trường phổ biến:
+Some common environment variables:
 
-| Biến | Vai trò |
+| Variable | Role |
 |---|---|
-| **JAVA_HOME** | Chỉ đến JDK/JRE mà Maven dùng để khởi chạy |
-| **MAVEN_OPTS** | Tùy chọn JVM khi chạy Maven |
-| **MAVEN_HOME** | Vị trí cài Maven trong một số môi trường |
-| **M2_HOME** | Biến cũ vẫn có thể gặp trong môi trường hiện hữu |
-| **APP_PORT** | Ví dụ biến riêng do ứng dụng hoặc pipeline định nghĩa |
+| **JAVA_HOME** | Points to the JDK/JRE Maven uses to launch |
+| **MAVEN_OPTS** | JVM options when running Maven |
+| **MAVEN_HOME** | Maven installation location in some environments |
+| **M2_HOME** | Legacy variable still encountered in existing environments |
+| **APP_PORT** | Example custom variable defined by an application or pipeline |
 
-Các biến riêng như APP_PORT không có ý nghĩa đặc biệt với Maven cho đến khi POM, plugin hoặc ứng dụng đọc chúng.
+Custom variables like `APP_PORT` have no special meaning to Maven until the POM, a plugin, or the application reads them.
 
-## 5. Nguồn cấu hình trong Gradle
+## 5. Configuration Sources in Gradle
 
-Gradle cũng có nhiều lớp cấu hình, nhưng tên tệp và cách truyền property khác Maven.
+Gradle also has multiple configuration layers, though file names and property-passing mechanisms differ from Maven.
 
-| Nguồn | Phạm vi | Nội dung thường dùng |
+| Source | Scope | Typical Contents |
 |---|---|---|
-| **settings.gradle(.kts)** | Dự án | Tên dự án, module và cấu hình settings |
-| **build.gradle(.kts)** | Dự án | Plugin, dependency, task và quy tắc build |
-| **gradle.properties** trong project | Dự án | Project properties và một số thiết lập Gradle |
-| **GRADLE_USER_HOME/gradle.properties** | Người dùng | Property, proxy và tùy chọn riêng của máy |
-| **Gradle installation/gradle.properties** | Cài đặt | Thiết lập cho bản Gradle cài đặt |
-| Dòng lệnh | Một lần chạy | Project property, system property và task option |
-| Biến môi trường | Máy hoặc tiến trình | Gradle home, Java home, project property và thông tin môi trường |
+| **settings.gradle(.kts)** | Project | Project name, modules, and settings configuration |
+| **build.gradle(.kts)** | Project | Plugins, dependencies, tasks, and build rules |
+| **gradle.properties** in project | Project | Project properties and certain Gradle settings |
+| **GRADLE_USER_HOME/gradle.properties** | User | Properties, proxies, and machine-specific options |
+| **Gradle installation/gradle.properties** | Installation | Settings for the installed Gradle distribution |
+| Command line | Single invocation | Project properties, system properties, and task options |
+| Environment variables | Machine or process | Gradle home, Java home, project properties, and environment info |
 
-### 5.1. build.gradle: cấu hình build của dự án
+### 5.1. build.gradle: Project Build Configuration
 
-Ví dụ build.gradle:
+Example `build.gradle`:
 
 ```groovy
 plugins {
@@ -316,13 +316,13 @@ tasks.test {
 }
 ```
 
-Tệp này mô tả plugin, dependency, repository và cách chạy test. Vì được lưu cùng dự án, những quy tắc này có thể được chia sẻ qua Git.
+This file describes plugins, dependencies, repositories, and how tests are run. Because it is stored with the project, these rules can be shared via Git.
 
-Cấu hình cấu trúc dự án như include module thường nằm trong **settings.gradle** hoặc **settings.gradle.kts**. Gradle đọc settings để xác định những project nào thuộc build, sau đó đọc build script của các project tương ứng.
+Project structure configuration such as including modules usually resides in **settings.gradle** or **settings.gradle.kts**. Gradle reads settings to determine which projects belong to the build, then evaluates the build scripts of the corresponding projects.
 
 ### 5.2. gradle.properties
 
-Gradle hỗ trợ tệp **gradle.properties** ở một số vị trí. Các vị trí thường gặp:
+Gradle supports **gradle.properties** files in several locations. Common locations:
 
 ```text
 my-project/
@@ -335,13 +335,13 @@ User home:
 ~/.gradle/gradle.properties
 ```
 
-- Tệp trong project root phù hợp với property có thể chia sẻ cùng repository.
-- Tệp trong Gradle User Home phù hợp với property riêng của người dùng.
-- Tệp trong thư mục cài đặt Gradle có thể cung cấp cấu hình ở phạm vi bản cài.
+- The file in the project root is suitable for non-sensitive properties shareable in the repository.
+- The file in Gradle User Home is suitable for user-specific properties.
+- The file in the Gradle installation directory can provide installation-scoped configuration.
 
-Nếu cùng một property được khai báo ở nhiều tệp gradle.properties, Gradle có quy tắc ưu tiên giữa các vị trí. User-level gradle.properties trong GRADLE_USER_HOME có độ ưu tiên cao hơn tệp ở project root; project root có độ ưu tiên cao hơn tệp trong Gradle installation. Property truyền trực tiếp qua dòng lệnh có thể ghi đè giá trị được khai báo trong tệp.
+If the same property is declared in multiple `gradle.properties` files, Gradle applies precedence rules across locations. User-level `gradle.properties` in `GRADLE_USER_HOME` has higher precedence than the project root file; the project root has higher precedence than the Gradle installation file. Properties passed directly on the command line can override values declared in files.
 
-Ví dụ gradle.properties trong project:
+Example `gradle.properties` in the project:
 
 ```properties
 org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
@@ -349,19 +349,19 @@ org.gradle.parallel=true
 appPort=8080
 ```
 
-Hai property đầu điều chỉnh cách Gradle chạy; appPort là project property mà build script có thể đọc.
+The first two properties configure how Gradle runs; `appPort` is a project property that the build script can read.
 
-Không nên đặt token hoặc mật khẩu thật trong tệp gradle.properties được commit. Nếu cần giá trị bí mật, dùng biến môi trường hoặc secret store.
+Do not place real tokens or passwords in a committed `gradle.properties` file. If secret values are needed, use environment variables or a secret store.
 
-### 5.3. Truyền project property bằng -P
+### 5.3. Passing Project Properties with -P
 
-Gradle hỗ trợ project property từ dòng lệnh bằng **-P**:
+Gradle supports project properties from the command line with **-P**:
 
 ```bash
 ./gradlew -PappPort=9090 run
 ```
 
-Trong build script Groovy, có thể đọc property bằng:
+In a Groovy build script, the property can be read with:
 
 ```groovy
 def appPort = providers.gradleProperty('appPort').getOrElse('8080')
@@ -373,25 +373,25 @@ tasks.register('showAppPort') {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew -PappPort=9090 showAppPort
 ```
 
-giá trị 9090 được truyền cho lần build này. Nếu không có property, ví dụ dùng giá trị mặc định 8080.
+the value `9090` is passed for this build invocation. If the property is absent, the example uses the default value `8080`.
 
-Gradle cũng hỗ trợ project property qua system property có tiền tố **org.gradle.project.**:
+Gradle also supports project properties via system properties prefixed with **org.gradle.project.**:
 
 ```bash
 ./gradlew -Dorg.gradle.project.appPort=9090 run
 ```
 
-Cách này khác với một system property tùy ý. Tiền tố org.gradle.project. cho Gradle biết system property đó cần được chuyển thành project property.
+This differs from an arbitrary system property. The `org.gradle.project.` prefix tells Gradle to expose that system property as a project property.
 
-### 5.4. Đọc biến môi trường trong Gradle
+### 5.4. Reading Environment Variables in Gradle
 
-Build script có thể đọc biến môi trường qua API providers. Ví dụ:
+Build scripts can read environment variables via the `providers` API. Example:
 
 ```groovy
 def apiUrl = providers.environmentVariable('API_URL')
@@ -404,108 +404,108 @@ tasks.register('showApiUrl') {
 }
 ```
 
-Nếu biến API_URL có mặt, script dùng giá trị đó; nếu không, dùng địa chỉ local mặc định.
+If `API_URL` is present, the script uses that value; otherwise, it uses the default local address.
 
-Gradle cũng hỗ trợ quy ước biến môi trường **ORG_GRADLE_PROJECT_name** để cung cấp project property. Ví dụ, biến:
+Gradle also supports the **ORG_GRADLE_PROJECT_name** environment variable convention to supply project properties. For example, the variable:
 
 ```text
 ORG_GRADLE_PROJECT_appPort=9090
 ```
 
-có thể được đọc như project property **appPort**. Cơ chế này hữu ích trong CI vì pipeline có thể cấp property mà không cần ghi nó vào tệp dự án.
+can be read as the project property **appPort**. This mechanism is helpful in CI because pipelines can supply properties without writing them into project files.
 
-Các biến môi trường thường gặp khác:
+Other common environment variables:
 
-| Biến | Vai trò |
+| Variable | Role |
 |---|---|
-| **JAVA_HOME** | Chỉ đến Java installation được dùng khi khởi chạy Gradle |
-| **GRADLE_USER_HOME** | Thay đổi thư mục user home của Gradle |
-| **GRADLE_OPTS** | Tùy chọn JVM cho tiến trình Gradle client |
-| **ORG_GRADLE_PROJECT_name** | Cung cấp project property tên name |
-| **CI** | Thường được hệ thống CI đặt để báo build đang chạy trong môi trường CI; không phải property đặc biệt của mọi plugin |
+| **JAVA_HOME** | Points to the Java installation used to launch Gradle |
+| **GRADLE_USER_HOME** | Changes Gradle's user home directory |
+| **GRADLE_OPTS** | JVM options for the Gradle client process |
+| **ORG_GRADLE_PROJECT_name** | Supplies a project property named `name` |
+| **CI** | Commonly set by CI systems to indicate the build is running in a CI environment; not a special property for all plugins |
 
-### 5.5. Cấu hình JVM và system property
+### 5.5. JVM Configuration and System Properties
 
-Gradle phân biệt project property với JVM system property. Ví dụ:
+Gradle distinguishes project properties from JVM system properties. Examples:
 
-- **-PappPort=9090** đặt project property appPort.
-- **-Dorg.gradle.project.appPort=9090** đặt project property qua system property có tiền tố đặc biệt.
-- **-Dfile.encoding=UTF-8** truyền system property cho JVM theo cách Gradle hỗ trợ.
-- **org.gradle.jvmargs** trong gradle.properties cấu hình JVM dùng cho Gradle daemon.
+- **-PappPort=9090** sets the `appPort` project property.
+- **-Dorg.gradle.project.appPort=9090** sets a project property via a specially prefixed system property.
+- **-Dfile.encoding=UTF-8** passes a system property to the JVM in the way Gradle supports.
+- **org.gradle.jvmargs** in `gradle.properties` configures the JVM used by the Gradle daemon.
 
-Nếu một giá trị được dùng bởi build script, hãy chọn project property hoặc provider API phù hợp. Nếu nó điều chỉnh JVM, hãy dùng cơ chế JVM tương ứng. Không nên nhầm hai loại property chỉ vì cả hai đều có thể được truyền bằng tùy chọn dòng lệnh.
+If a value is consumed by the build script, choose a project property or the appropriate Provider API. If it tunes the JVM, use the corresponding JVM mechanism. Do not confuse the two property types simply because both can be passed via command-line flags.
 
-## 6. Thứ tự ưu tiên và cách ghi đè cấu hình
+## 6. Precedence Order and Configuration Overrides
 
-Nhiều nguồn có thể cung cấp cùng một giá trị. Khi đó, build tool cần có quy tắc để quyết định giá trị hiệu lực.
+Multiple sources can supply the same value. When that happens, the build tool needs rules to decide the effective value.
 
-Tuy nhiên, **không có một thứ tự ưu tiên duy nhất áp dụng cho mọi loại cấu hình của cả Maven và Gradle**. Profile, system property, project property, biến môi trường, settings và JVM option là các cơ chế khác nhau. Cần xét đúng loại property và đúng công cụ.
+However, **there is no single precedence order that applies to every configuration type in both Maven and Gradle**. Profiles, system properties, project properties, environment variables, settings, and JVM options are different mechanisms. Consider the specific property type and tool.
 
-### 6.1. Nguyên tắc thực tế
+### 6.1. Practical Design Convention
 
-Có thể dùng quy ước thiết kế sau cho dự án:
+You can apply the following design convention for a project:
 
-1. Tệp dự án cung cấp giá trị mặc định không nhạy cảm.
-2. Cấu hình người dùng cung cấp thiết lập riêng của máy như proxy, mirror hoặc cache.
-3. Môi trường cung cấp giá trị phụ thuộc nơi chạy và secret.
-4. Dòng lệnh ghi đè tạm thời khi cần thử nghiệm hoặc chẩn đoán.
+1. Project files provide non-sensitive default values.
+2. User configuration provides machine-specific settings such as proxies, mirrors, or caches.
+3. The environment provides runtime-dependent values and secrets.
+4. Command-line flags provide temporary overrides for testing or diagnostics.
 
-Đây là quy ước tổ chức cấu hình để dễ hiểu và bảo trì, không phải tuyên bố rằng mọi property của Maven hay Gradle luôn tuân theo chính xác thứ tự này.
+This is a configuration organization convention for readability and maintainability, not a claim that every Maven or Gradle property strictly follows this exact order.
 
-### 6.2. Một số quy tắc cụ thể trong Gradle
+### 6.2. Specific Rules in Gradle
 
-Đối với các tệp **gradle.properties**, Gradle tìm cấu hình ở user home, project root và thư mục cài đặt; user home có độ ưu tiên cao hơn project root, và project root cao hơn Gradle installation.
+For **gradle.properties** files, Gradle checks configuration in user home, project root, and the installation directory; user home has higher precedence than project root, and project root has higher precedence than the Gradle installation.
 
-Đối với project property, Gradle hỗ trợ nhiều cách cung cấp như:
+For project properties, Gradle supports multiple ways to supply values:
 
-- Tùy chọn dòng lệnh **-Pname=value**.
+- Command-line flag **-Pname=value**.
 - System property **-Dorg.gradle.project.name=value**.
-- Biến môi trường **ORG_GRADLE_PROJECT_name**.
-- Property trong gradle.properties.
+- Environment variable **ORG_GRADLE_PROJECT_name**.
+- Properties in `gradle.properties`.
 
-Khi cần xác định giá trị nào đang có hiệu lực, hãy xem loại property, nguồn cụ thể và tài liệu của phiên bản Gradle đang dùng. Nếu một giá trị quan trọng bị ghi đè ngoài ý muốn, kiểm tra cả tệp gradle.properties trong project lẫn tệp trong GRADLE_USER_HOME.
+When determining which value is in effect, check the property type, the specific source, and the documentation for your Gradle version. If an important value is unexpectedly overridden, inspect both the project's `gradle.properties` and the one in `GRADLE_USER_HOME`.
 
-### 6.3. Một số quy tắc cụ thể trong Maven
+### 6.3. Specific Rules in Maven
 
-Trong Maven:
+In Maven:
 
-- POM xác định cấu hình dự án.
-- Settings toàn cục và settings người dùng được hợp nhất; user settings có thể ghi đè thiết lập toàn cục tương ứng.
-- Profile được kích hoạt theo điều kiện hoặc qua **-P**.
-- User property truyền qua **-D** có thể được plugin hoặc biểu thức POM dùng để ghi đè giá trị mặc định.
-- Environment variable chỉ được dùng khi POM, plugin hoặc ứng dụng tham chiếu nó; không phải mọi biến đều tự động ghi đè mọi property.
+- The POM defines project configuration.
+- Global settings and user settings are merged; user settings can override corresponding global settings.
+- Profiles are activated by condition or via **-P**.
+- User properties passed via **-D** can be used by plugins or POM expressions to override default values.
+- Environment variables are used only when referenced by the POM, a plugin, or the application; not every variable automatically overrides every property.
 
-Nếu một giá trị xuất hiện trong POM, profile và command line, cần xem property đó được Maven model, plugin hay ứng dụng tiêu thụ như thế nào. Không nên áp dụng máy móc một thứ tự ưu tiên từ Gradle sang Maven.
+If a value appears in the POM, profiles, and command line, examine how that property is consumed by the Maven model, plugin, or application. Do not mechanically apply a Gradle precedence order to Maven.
 
-## 7. Ví dụ: cùng một dự án, nhiều môi trường
+## 7. Example: One Project, Multiple Environments
 
-Giả sử ứng dụng có property app.port và app.environment.
+Suppose an application has properties `app.port` and `app.environment`.
 
-Giá trị mặc định trong POM hoặc build script:
+Default values in the POM or build script:
 
-- Port: 8080.
-- Environment: development.
+- Port: `8080`.
+- Environment: `development`.
 
-Trên máy cá nhân, lập trình viên có thể đổi port để tránh trùng với ứng dụng khác. Trong CI, pipeline có thể cung cấp URL dịch vụ và token. Trong production, hệ thống triển khai cấp cấu hình riêng.
+On a personal machine, a developer might change the port to avoid conflicting with another app. In CI, the pipeline might supply service URLs and tokens. In production, the deployment system supplies dedicated configuration.
 
-Một bảng phân chia có thể là:
+A possible breakdown:
 
-| Giá trị | Local development | CI | Production |
+| Value | Local Development | CI | Production |
 |---|---|---|---|
-| Java toolchain | Theo cấu hình dự án | Cùng phiên bản được yêu cầu | Theo runtime được hỗ trợ |
-| Port | 8081 | Có thể không cần mở port cố định | Do môi trường cấp |
-| API URL | Local hoặc mock server | Endpoint test | Endpoint production |
-| Repository mirror | Cấu hình người dùng | Mirror của CI | Không cần cho runtime |
-| Access token | Không dùng hoặc token local | Secret của CI | Secret của hệ thống triển khai |
-| Log level | DEBUG | INFO | INFO/WARN |
+| Java toolchain | Per project configuration | Same required version | Per supported runtime |
+| Port | `8081` | May not need a fixed port | Provided by environment |
+| API URL | Local or mock server | Test endpoint | Production endpoint |
+| Repository mirror | User configuration | CI mirror | Not needed at runtime |
+| Access token | Unused or local token | CI secret | Deployment system secret |
+| Log level | `DEBUG` | `INFO` | `INFO`/`WARN` |
 
-Điểm quan trọng là build artifact nên được tạo theo quy tắc rõ ràng, còn giá trị môi trường cần thiết có thể được cung cấp lúc chạy. Không nên tạo một artifact khác nhau chỉ để thay đổi một URL hoặc token nếu ứng dụng có thể nhận cấu hình từ môi trường một cách an toàn.
+The key point is that build artifacts should be produced according to clear rules, while required environment values can be supplied at runtime. Do not build different artifacts merely to change a URL or token if the application can safely receive configuration from its environment.
 
-## 8. Ví dụ: chạy cùng một lệnh với cấu hình khác nhau
+## 8. Example: Running the Same Command with Different Configuration
 
 ### 8.1. Gradle
 
-Giả sử build.gradle có:
+Suppose `build.gradle` has:
 
 ```groovy
 def appPort = providers.gradleProperty('appPort')
@@ -519,25 +519,25 @@ tasks.register('showConfig') {
 }
 ```
 
-Có thể chạy với mặc định:
+Run with the default:
 
 ```bash
 ./gradlew showConfig
 ```
 
-Truyền project property trực tiếp:
+Pass a project property directly:
 
 ```bash
 ./gradlew -PappPort=9090 showConfig
 ```
 
-Hoặc cung cấp biến môi trường:
+Or supply an environment variable:
 
 ```bash
 APP_PORT=7070 ./gradlew showConfig
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:APP_PORT = '7070'
@@ -545,11 +545,11 @@ $env:APP_PORT = '7070'
 Remove-Item Env:APP_PORT
 ```
 
-Trong ví dụ này, build script chủ động chọn thứ tự đọc giá trị: project property trước, biến môi trường sau, cuối cùng là mặc định. Đây là logic do chính build script định nghĩa, vì vậy người đọc có thể hiểu rõ giá trị nào thắng trong ví dụ này.
+In this example, the build script explicitly chooses the lookup order: project property first, environment variable second, default last. Because this logic is defined by the build script itself, readers can clearly tell which value wins in this example.
 
 ### 8.2. Maven
 
-Trong POM, có thể khai báo property mặc định:
+In the POM, a default property can be declared:
 
 ```xml
 <properties>
@@ -557,13 +557,13 @@ Trong POM, có thể khai báo property mặc định:
 </properties>
 ```
 
-Nếu plugin hoặc cấu hình sử dụng property đó, có thể truyền giá trị khác:
+If a plugin or configuration uses that property, a different value can be passed:
 
 ```bash
 ./mvnw -Dapp.port=9090 package
 ```
 
-Để đọc biến môi trường, POM có thể tham chiếu:
+To read an environment variable, the POM can reference:
 
 ```xml
 <properties>
@@ -571,44 +571,44 @@ Nếu plugin hoặc cấu hình sử dụng property đó, có thể truyền gi
 </properties>
 ```
 
-Maven sẽ nội suy biến môi trường APP_PORT nếu có. Nếu muốn có fallback, hãy định nghĩa profile hoặc cơ chế mặc định phù hợp và kiểm tra giá trị hiệu lực trong build; không nên giả định biểu thức env tự động có default.
+Maven will interpolate the `APP_PORT` environment variable if present. If a fallback is desired, define an appropriate profile or default mechanism and verify the effective value during the build; do not assume `env` expressions automatically have a default.
 
-## 9. Cấu hình người dùng và repository nội bộ
+## 9. User Configuration and Internal Repositories
 
-Trong một nhóm phát triển, các máy có thể cần truy cập cùng một repository dependency nhưng đi qua proxy hoặc mirror khác nhau.
+In a development team, different machines may need to access the same dependency repositories through different proxies or mirrors.
 
-Maven thường cấu hình mirror, proxy và server credentials trong settings.xml. Gradle có thể sử dụng repository được khai báo trong build script hoặc settings, còn proxy và một số tùy chọn có thể được đặt trong gradle.properties của user home hoặc JVM system properties.
+Maven typically configures mirrors, proxies, and server credentials in `settings.xml`. Gradle can use repositories declared in build scripts or settings, while proxies and certain options can be placed in user home `gradle.properties` or JVM system properties.
 
-Ví dụ, một thành viên có thể cần proxy để truy cập Internet; thành viên khác không cần. Đây là cấu hình theo máy và không nên bắt buộc mọi người phải commit cùng một proxy vào project.
+For instance, one team member may need a proxy to reach the Internet while another does not. This is machine-specific configuration and should not force everyone to commit the same proxy into the project.
 
-Ngược lại, nếu dự án bắt buộc dùng một repository nội bộ để đảm bảo dependency được phân phối thống nhất, nhóm cần ghi rõ cách cấu hình repository và cung cấp hướng dẫn hoặc mirror phù hợp cho CI.
+Conversely, if a project requires an internal repository to guarantee consistent dependency distribution, the team should document how to configure the repository and supply appropriate instructions or mirrors for CI.
 
-Không nên đặt credentials trực tiếp trong URL repository hoặc build script. Với Maven, dùng server id trong settings.xml. Với Gradle, đọc credentials từ environment variable hoặc secret provider và chỉ sử dụng chúng trong task cần truy cập repository.
+Do not place credentials directly inside repository URLs or build scripts. In Maven, use a server `id` in `settings.xml`. In Gradle, read credentials from environment variables or a secret provider and use them only in tasks that need repository access.
 
-## 10. Cấu hình JVM và cấu hình ứng dụng là hai lớp khác nhau
+## 10. JVM Configuration and Application Configuration Are Two Separate Layers
 
-Một lỗi thường gặp là nhầm tùy chọn của build tool với cấu hình ứng dụng.
+A common mistake is confusing build tool options with application configuration.
 
-Ví dụ:
+Examples:
 
-- JAVA_HOME chọn Java installation dùng để khởi chạy công cụ.
-- GRADLE_OPTS hoặc MAVEN_OPTS truyền tùy chọn JVM cho tiến trình build tool.
-- org.gradle.jvmargs điều chỉnh JVM của Gradle daemon.
-- -PappPort=9090 truyền project property cho build script.
-- APP_PORT có thể được ứng dụng đọc khi khởi chạy.
-- -Dapp.mode=dev có thể là system property mà ứng dụng đọc bằng System.getProperty, tùy cách truyền đến tiến trình ứng dụng.
+- `JAVA_HOME` selects the Java installation used to launch the tool.
+- `GRADLE_OPTS` or `MAVEN_OPTS` passes JVM options to the build tool process.
+- `org.gradle.jvmargs` tunes the Gradle daemon's JVM.
+- `-PappPort=9090` passes a project property to the build script.
+- `APP_PORT` may be read by the application upon startup.
+- `-Dapp.mode=dev` may be a system property read by the application via `System.getProperty`, depending on how it is forwarded to the application process.
 
-Một giá trị có thể cần được chuyển tiếp từ build tool sang tiến trình ứng dụng. Việc đặt property cho Gradle không tự động làm cho ứng dụng Java nhìn thấy cùng property đó. Ví dụ, project property **appPort** trong Gradle chỉ có sẵn cho build script cho đến khi task run được cấu hình truyền giá trị đó vào process environment hoặc JVM arguments.
+A value may need to be forwarded from the build tool to the application process. Setting a property for Gradle does not automatically make that property visible to the Java application. For example, the `appPort` project property in Gradle is only available to the build script until the `run` task is configured to pass that value into the process environment or JVM arguments.
 
-Tương tự, Maven user property truyền vào Maven không mặc nhiên trở thành biến môi trường trong tiến trình Java do plugin khởi chạy. Cần cấu hình plugin để chuyển tiếp giá trị đúng cách.
+Similarly, a Maven user property passed to Maven does not by default become an environment variable inside a Java process launched by a plugin. Configure the plugin to forward the value properly.
 
-## 11. Cách tìm cấu hình đang có hiệu lực
+## 11. How to Find the Effective Configuration
 
-Khi build cho kết quả khác nhau giữa hai máy, hãy xác định nguồn cấu hình thực tế thay vì sửa ngẫu nhiên nhiều tệp.
+When a build produces different results on two machines, identify the actual configuration source instead of randomly editing multiple files.
 
-### 11.1. Với Maven
+### 11.1. With Maven
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./mvnw -v
@@ -617,16 +617,16 @@ Một số lệnh hữu ích:
 ./mvnw help:effective-settings
 ```
 
-- **-v** cho biết Maven và Java đang dùng.
-- **help:active-profiles** cho biết profile nào đang được kích hoạt.
-- **help:effective-pom** hiển thị POM sau khi kế thừa và hợp nhất cấu hình.
-- **help:effective-settings** hiển thị settings hiệu lực sau khi hợp nhất.
+- **-v** reports the Maven and Java versions in use.
+- **help:active-profiles** shows which profiles are active.
+- **help:effective-pom** displays the POM after inheritance and configuration merging.
+- **help:effective-settings** displays the effective settings after merging.
 
-Các goal help yêu cầu Maven Help Plugin có thể tải được. Kết quả effective settings hoặc POM có thể chứa đường dẫn nội bộ hoặc thông tin không nên chia sẻ công khai; hãy xem và che thông tin nhạy cảm trước khi gửi log.
+The `help` goals require the Maven Help Plugin to be downloadable. Output from `effective-settings` or `effective-pom` may contain internal paths or information that should not be shared publicly; inspect and mask sensitive details before sharing logs.
 
-### 11.2. Với Gradle
+### 11.2. With Gradle
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./gradlew --version
@@ -634,96 +634,95 @@ Một số lệnh hữu ích:
 ./gradlew tasks --all
 ```
 
-- **--version** cho biết phiên bản Gradle và JVM đang chạy.
-- **properties** hiển thị các property của project.
-- **tasks --all** liệt kê task, kể cả task không nằm trong nhóm mặc định.
+- **--version** reports the Gradle and JVM versions running.
+- **properties** displays the project's properties.
+- **tasks --all** lists tasks, including those not in the default groups.
 
-Lệnh properties có thể hiển thị giá trị mà nhóm không muốn đưa vào log. Không nên chạy hoặc chia sẻ đầu ra chứa secret trên hệ thống công khai. Nếu cần chẩn đoán một giá trị cụ thể, hãy viết task nhỏ chỉ in giá trị không nhạy cảm hoặc chỉ xác nhận biến có tồn tại.
+The `properties` command may display values that the team does not want in logs. Do not run or share output containing secrets on public systems. If you need to diagnose a specific value, write a small task that prints only non-sensitive values or merely confirms whether a variable exists.
 
-### 11.3. So sánh môi trường
+### 11.3. Comparing Environments
 
-Khi hai máy cho kết quả khác nhau, ghi lại tối thiểu:
+When two machines produce different results, record at a minimum:
 
-- Phiên bản Maven hoặc Gradle từ wrapper.
-- Phiên bản Java đang chạy build tool.
-- Phiên bản JDK/toolchain dùng để biên dịch.
-- Profile hoặc project property đang được truyền.
-- Các biến môi trường liên quan.
-- User settings hoặc user gradle.properties có ảnh hưởng.
-- Repository mirror và dependency cache nếu lỗi liên quan đến tải thư viện.
+- Maven or Gradle version from the wrapper.
+- Java version running the build tool.
+- JDK/toolchain version used for compilation.
+- Profiles or project properties being passed.
+- Relevant environment variables.
+- Influential user settings or user `gradle.properties`.
+- Repository mirrors and dependency caches if errors involve downloading libraries.
 
-Không cần thu thập toàn bộ biến môi trường của máy vì chúng có thể chứa secret. Chỉ kiểm tra những biến có liên quan trực tiếp đến build.
+Do not collect all environment variables on a machine, as they may contain secrets. Inspect only variables directly relevant to the build.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Máy cá nhân build được nhưng CI thất bại | CI thiếu biến môi trường hoặc user settings mà máy cá nhân có | Liệt kê rõ biến và cấu hình cần thiết; cung cấp qua CI secret hoặc cấu hình pipeline |
-| Gradle dùng giá trị property khác mong đợi | gradle.properties trong user home ghi đè project property | Kiểm tra GRADLE_USER_HOME và nguồn property được đọc |
-| Maven tải dependency từ repository khác | Mirror hoặc profile trong settings.xml đang được kích hoạt | Kiểm tra user/global settings và effective settings |
-| Profile Maven không được kích hoạt | Sai id, điều kiện activation không thỏa mãn hoặc thiếu -P | Kiểm tra active profiles và lệnh gọi Maven |
-| Ứng dụng không nhận được project property | Property chỉ tồn tại trong build script, chưa truyền sang tiến trình ứng dụng | Cấu hình task run hoặc plugin để chuyển tiếp qua argument, system property hoặc environment |
-| Secret xuất hiện trong Git hoặc log | Giá trị bí mật được ghi vào tệp dự án hoặc in ra log | Xóa secret khỏi cấu hình chia sẻ, thu hồi/đổi secret đã lộ và dùng secret store |
-| Máy dùng JDK khác nhau | JAVA_HOME hoặc cấu hình toolchain khác nhau | Xác định JDK cần dùng và cấu hình toolchain/CI rõ ràng |
-| Thay đổi một tệp cấu hình nhưng kết quả không đổi | Nguồn khác có độ ưu tiên cao hơn hoặc property không được đọc | Kiểm tra effective configuration và tên property chính xác |
+| Local machine builds, CI fails | CI lacks environment variables or user settings present on the personal machine | List required variables and settings explicitly; supply via CI secrets or pipeline config |
+| Gradle uses an unexpected property value | `gradle.properties` in user home overrides the project property | Check `GRADLE_USER_HOME` and where the property is read |
+| Maven downloads dependencies from a different repository | A mirror or profile in `settings.xml` is active | Inspect user/global settings and `effective-settings` |
+| Maven profile is not activated | Wrong id, activation condition unmet, or missing `-P` | Check active profiles and Maven invocation |
+| Application does not receive a project property | Property exists only in the build script, not forwarded to the app process | Configure the `run` task or plugin to forward via arguments, system properties, or environment |
+| Secret appears in Git or logs | Secret value written to project files or printed to logs | Remove secret from shared config, revoke/rotate exposed secret, and use a secret store |
+| Machines use different JDKs | `JAVA_HOME` or toolchain configuration differs | Specify the required JDK and configure toolchains/CI explicitly |
+| Changing a config file produces no effect | Another source has higher precedence or the property is not read | Inspect effective configuration and exact property names |
 
-## 13. Nguyên tắc tổ chức cấu hình dễ bảo trì
+## 13. Principles for Maintainable Configuration Organization
 
-### Giữ giá trị mặc định trong dự án
+### Keep Defaults in the Project
 
-Những gì cả nhóm cần biết và cần tái tạo nên được mô tả trong repository. Ví dụ: phiên bản plugin, Java release, dependency và cấu trúc build.
+Anything the team needs to know and reproduce should be described in the repository, such as plugin versions, Java release, dependencies, and build structure.
 
-### Để giá trị riêng của máy ở user configuration
+### Put Machine-Specific Values in User Configuration
 
-Proxy, mirror cá nhân, cache và đường dẫn riêng thường thuộc cấu hình người dùng. Tránh yêu cầu mọi thành viên sửa tệp dự án chỉ để phù hợp máy của họ.
+Proxies, personal mirrors, caches, and private paths generally belong in user configuration. Avoid requiring team members to modify project files just to suit their machines.
 
-### Đưa secret qua kênh an toàn
+### Supply Secrets Through Secure Channels
 
-Không commit mật khẩu, token hoặc private key. Dùng biến môi trường được bảo vệ, CI secret hoặc secret manager của môi trường chạy.
+Never commit passwords, tokens, or private keys. Use protected environment variables, CI secrets, or the deployment environment's secret manager.
 
-### Ghi rõ các biến bắt buộc
+### Document Required Variables
 
-README nên liệt kê tên biến, ý nghĩa, ví dụ giá trị giả và cách cấu hình trên hệ điều hành cần hỗ trợ. Không đưa giá trị bí mật thật vào ví dụ.
+The README should list variable names, meanings, dummy example values, and setup instructions for supported operating systems. Never put real secrets in examples.
 
-### Chọn tên property nhất quán
+### Choose Consistent Property Names
 
-Dùng tên rõ ràng như appPort, apiUrl hoặc APP_PORT. Tránh nhiều tên gần giống nhau cho cùng một ý nghĩa giữa POM, build script, pipeline và ứng dụng.
+Use clear names like `appPort`, `apiUrl`, or `APP_PORT`. Avoid multiple near-identical names for the same concept across the POM, build script, pipeline, and application.
 
-### Không phụ thuộc vào cấu hình ngầm
+### Do Not Rely on Implicit Configuration
 
-Nếu build chỉ thành công khi một tệp cá nhân tồn tại, hãy ghi rõ điều kiện đó hoặc chuyển thiết lập cần thiết vào quy trình chuẩn. Build CI nên tái tạo được từ repository và các biến đầu vào đã khai báo.
+If a build only succeeds when a personal file exists, document that requirement or move the needed setup into the standard workflow. CI builds should be reproducible from the repository and declared input variables.
 
-### Tránh ghi đè cùng một giá trị ở quá nhiều nơi
+### Avoid Overriding the Same Value in Too Many Places
 
-Nếu appPort xuất hiện trong POM, profile, environment, user settings và command line mà không có quy ước rõ, người đọc khó biết giá trị nào được sử dụng. Hãy xác định một nguồn mặc định và các nguồn ghi đè có chủ đích.
+If `appPort` appears in the POM, profiles, environment, user settings, and command line without a clear convention, readers cannot tell which value is used. Define one default source and intentional override sources.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Tệp dự án chứa quy tắc build và giá trị mặc định có thể chia sẻ.
-- Dòng lệnh phù hợp với ghi đè hoặc lựa chọn cho một lần chạy.
-- Biến môi trường phù hợp với giá trị phụ thuộc môi trường và secret được cấp an toàn.
-- Cấu hình người dùng phù hợp với proxy, mirror, cache và thiết lập riêng của máy.
-- Maven dùng POM, profile, settings.xml, user properties và environment interpolation.
-- Gradle dùng build/settings script, gradle.properties, project properties, system properties và environment variables.
-- Maven -D đặt property; -P kích hoạt profile.
-- Gradle -P đặt project property; ORG_GRADLE_PROJECT_name cung cấp project property qua môi trường.
-- Cấu hình người dùng có thể làm kết quả khác với cấu hình trong repository.
-- Không có một thứ tự ưu tiên duy nhất cho mọi loại cấu hình; cần xét cơ chế cụ thể của từng công cụ.
-- Build tool property không tự động trở thành cấu hình của tiến trình ứng dụng.
-- Secret không được ghi vào tệp chia sẻ hoặc log công khai.
+- Project files contain build rules and shareable defaults.
+- Command-line flags are appropriate for single-run overrides or selections.
+- Environment variables suit environment-dependent values and securely supplied secrets.
+- User configuration suits proxies, mirrors, caches, and machine-specific settings.
+- Maven uses POMs, profiles, `settings.xml`, user properties, and environment interpolation.
+- Gradle uses build/settings scripts, `gradle.properties`, project properties, system properties, and environment variables.
+- Maven `-D` sets properties; `-P` activates profiles.
+- Gradle `-P` sets project properties; `ORG_GRADLE_PROJECT_name` provides project properties via environment.
+- User configuration can cause results to differ from repository configuration.
+- There is no single precedence order for all configuration types; inspect each tool's specific mechanism.
+- Build tool properties do not automatically become configuration for the application process.
+- Secrets must never be written to shared files or public logs.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao không nên đặt mọi cấu hình của dự án trong một tệp duy nhất?
-2. Khi nào nên dùng tệp cấu hình dự án, dòng lệnh, biến môi trường và cấu hình người dùng?
-3. Maven dùng POM và settings.xml cho những mục đích khác nhau nào?
-4. Maven -D khác -P như thế nào?
-5. Gradle đọc project property từ -P và ORG_GRADLE_PROJECT_name ra sao?
-6. Vì sao gradle.properties trong user home có thể làm kết quả khác với máy khác?
-7. Tại sao settings.xml của Maven không nên chứa credentials thật trong repository?
-8. Vì sao một Gradle project property không tự động xuất hiện trong System.getenv của ứng dụng?
-9. Khi CI build thất bại vì thiếu cấu hình, nên kiểm tra những nguồn nào?
-10. Vì sao không thể áp dụng một thứ tự ưu tiên duy nhất cho mọi property của Maven và Gradle?
+1. Why shouldn't all project configuration be placed in a single file?
+2. When should you use project configuration files, command line, environment variables, and user configuration?
+3. For what different purposes does Maven use POMs and `settings.xml`?
+4. How does Maven `-D` differ from `-P`?
+5. How does Gradle read project properties from `-P` and `ORG_GRADLE_PROJECT_name`?
+6. Why can `gradle.properties` in user home produce different results from another machine?
+7. Why should Maven's `settings.xml` not contain real credentials in the repository?
+8. Why doesn't a Gradle project property automatically appear in the application's `System.getenv`?
+9. When a CI build fails due to missing configuration, which sources should you check?
+10. Why can't a single precedence order be applied to all properties in Maven and Gradle?
 
-Khi có thể xác định một giá trị nên nằm trong tệp dự án, dòng lệnh, biến môi trường hay cấu hình người dùng, đồng thời biết cách kiểm tra giá trị hiệu lực của Maven và Gradle, bạn đã nắm được nền tảng quản lý nguồn cấu hình trong quy trình build.
-
+When you can determine whether a value belongs in project files, the command line, environment variables, or user configuration—and know how to inspect effective values in Maven and Gradle—you have mastered the fundamentals of managing configuration sources in the build process.

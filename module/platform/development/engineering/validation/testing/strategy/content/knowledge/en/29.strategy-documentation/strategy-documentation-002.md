@@ -1,404 +1,404 @@
-# Mô tả bối cảnh, mục tiêu, phạm vi và giả định
+# Describing Context, Objectives, Scope, and Assumptions
 
-Một tài liệu chiến lược kiểm thử chỉ hữu ích khi người đọc hiểu sản phẩm đang được xây dựng trong hoàn cảnh nào, nhóm muốn đạt kết quả gì, phần nào nằm trong kế hoạch và những điều kiện nào đang được xem là đúng. Nếu thiếu các nội dung này, phần mô tả phương pháp và hoạt động kiểm thử dễ trở thành danh sách kỹ thuật rời rạc: người đọc không biết vì sao một luồng được ưu tiên, vì sao một môi trường được chọn hoặc kết luận kiểm thử áp dụng tới đâu.
+A test strategy document is only useful when readers understand the circumstances under which the product is being built, what outcomes the team wants to achieve, what falls inside the plan, and which conditions are currently assumed to be true. Without these elements, descriptions of testing methods and activities easily become a disconnected list of techniques: readers do not know why one flow is prioritized, why an environment was chosen, or how far test conclusions apply.
 
-Bối cảnh, mục tiêu, phạm vi và giả định tạo nên nền tảng để các phần còn lại của chiến lược có ý nghĩa. Chúng giúp nhóm thống nhất vấn đề cần giải quyết, xác định ranh giới trách nhiệm, chọn bằng chứng phù hợp và nhận biết khi nào chiến lược cần được xem xét lại.
+Context, objectives, scope, and assumptions form the foundation that gives meaning to the rest of the strategy. They help the team align on the problem to solve, define boundaries of responsibility, choose appropriate evidence, and recognize when the strategy needs to be revisited.
 
-## 1. Vai trò của bốn thành phần nền tảng
+## 1. Role of the Four Foundational Components
 
-Trong tài liệu chiến lược, bốn thành phần có quan hệ với nhau nhưng trả lời những câu hỏi khác nhau:
+In a strategy document, the four components are interrelated yet answer different questions:
 
-| Thành phần | Câu hỏi chính | Nội dung cần mô tả |
+| Component | Primary Question | Content to Describe |
 | --- | --- | --- |
-| Bối cảnh (context) | Chúng ta đang kiểm thử sản phẩm nào, trong hoàn cảnh nào và vì sao? | Sản phẩm, người dùng, nghiệp vụ, kiến trúc, tổ chức, môi trường và các yếu tố ảnh hưởng |
-| Mục tiêu (objectives) | Hoạt động kiểm thử cần tạo ra kết quả gì? | Kết quả mong muốn, tiêu chí đo, mức ưu tiên và điều kiện thành công |
-| Phạm vi (scope) | Những gì được kiểm tra và những gì nằm ngoài kế hoạch? | Sản phẩm, tính năng, nền tảng, loại kiểm thử, ranh giới và ngoại lệ |
-| Giả định (assumptions) | Điều gì đang được tạm xem là đúng để lập kế hoạch? | Điều kiện chưa được xác nhận, bằng chứng hiện có, người xác minh và tác động nếu sai |
+| Context | What product are we testing, under what circumstances, and why? | Product, users, business domain, architecture, organization, environment, and influencing factors |
+| Objectives | What outcomes do testing activities need to produce? | Desired outcomes, measurement criteria, priorities, and success conditions |
+| Scope | What is tested and what is outside the plan? | Products, features, platforms, test types, boundaries, and exclusions |
+| Assumptions | What is temporarily treated as true for planning? | Unconfirmed conditions, current evidence, validator, and impact if false |
 
-Các thành phần này cần được viết đủ cụ thể để một người mới tham gia dự án có thể hiểu quyết định kiểm thử mà không phải suy đoán ý định của người viết.
+These components need to be written concretely enough that someone new to the project can understand testing decisions without guessing the author's intent.
 
-## 2. Mô tả bối cảnh của sản phẩm
+## 2. Describing Product Context
 
-Bối cảnh giải thích môi trường kinh doanh và kỹ thuật mà sản phẩm hoạt động. Không cần chép toàn bộ tài liệu kiến trúc hoặc yêu cầu vào chiến lược. Hãy chọn những thông tin có ảnh hưởng đến rủi ro, cách kiểm thử, nguồn lực và quyết định phát hành.
+Context explains the business and technical environment in which the product operates. There is no need to copy entire architecture or requirements documents into the strategy. Select the information that affects risk, testing approach, resources, and release decisions.
 
-### 2.1. Bối cảnh nghiệp vụ
+### 2.1. Business context
 
-Mô tả sản phẩm hỗ trợ hoạt động nào, vấn đề nào cần giải quyết và những quy trình nghiệp vụ quan trọng. Có thể bao gồm:
+Describe what activities the product supports, what problems need solving, and which business processes are critical. This may include:
 
-- Sản phẩm hoặc dịch vụ đang được phát triển, nâng cấp hay thay thế.
-- Mục đích sử dụng và giá trị mà sản phẩm cung cấp.
-- Các hành trình nghiệp vụ trọng yếu, ví dụ đăng ký, đặt hàng, thanh toán, phê duyệt hoặc đối soát.
-- Quy tắc nghiệp vụ có hậu quả lớn nếu xử lý sai.
-- Mùa vụ, giờ cao điểm, thời hạn hoặc sự kiện làm thay đổi lưu lượng.
-- Yêu cầu pháp lý, hợp đồng, kiểm toán hoặc chính sách có liên quan.
-- Các hệ thống, đối tác hoặc quy trình bên ngoài mà sản phẩm phụ thuộc.
+- The product or service being developed, upgraded, or replaced.
+- Intended use and value delivered by the product.
+- Critical business journeys, such as registration, ordering, checkout, approval, or reconciliation.
+- Business rules with severe consequences if handled incorrectly.
+- Seasonality, peak hours, deadlines, or events that alter traffic.
+- Relevant legal, contractual, audit, or policy requirements.
+- External systems, partners, or processes the product depends on.
 
-Ví dụ, một nền tảng đặt hàng trực tuyến cần xử lý tìm kiếm sản phẩm, giỏ hàng, tính giá, thanh toán, giữ tồn kho, giao hàng và hoàn tiền. Một lỗi hiển thị mô tả sản phẩm có thể gây bất tiện; một lỗi tính giá hoặc ghi nhận thanh toán có thể gây thiệt hại tài chính và tranh chấp. Bối cảnh nghiệp vụ giúp giải thích vì sao các luồng tiền và tồn kho cần ưu tiên cao hơn một số trang nội dung ít sử dụng.
+For example, an online ordering platform must handle product search, shopping cart, pricing, payment, inventory reservation, delivery, and refunds. A product description display defect might cause inconvenience; a pricing or payment recording defect can cause financial loss and disputes. Business context helps explain why payment and inventory flows need higher priority than rarely visited content pages.
 
-### 2.2. Người dùng và các bên liên quan
+### 2.2. Users and stakeholders
 
-Xác định các nhóm người dùng và bên liên quan có ảnh hưởng đến chất lượng hoặc quyết định kiểm thử:
+Identify user groups and stakeholders who influence quality or testing decisions:
 
-- Người dùng cuối và nhóm người dùng có nhu cầu đặc biệt.
-- Nhân viên vận hành, hỗ trợ khách hàng và quản trị hệ thống.
-- Chủ sản phẩm, chuyên gia nghiệp vụ và người phê duyệt.
-- Nhóm phát triển, kiểm thử, nền tảng, bảo mật và dữ liệu.
-- Nhà cung cấp, đối tác tích hợp và đơn vị xử lý bên ngoài.
+- End users and user groups with special needs.
+- Operations staff, customer support, and system administrators.
+- Product owners, business experts, and approvers.
+- Development, testing, platform, security, and data teams.
+- Vendors, integration partners, and external processors.
 
-Không chỉ liệt kê tên nhóm. Hãy mô tả điều họ cần ở sản phẩm và cách nhu cầu đó tạo ra yêu cầu kiểm thử. Ví dụ, nhân viên hỗ trợ cần xem được lịch sử giao dịch chính xác; nhóm vận hành cần phát hiện queue bị tắc; người dùng cuối cần biết đơn hàng đang chờ hay đã được xác nhận.
+Do not merely list group names. Describe what they need from the product and how those needs create testing requirements. For example, support staff need to view accurate transaction history; operations teams need to detect backed-up queues; end users need to know whether an order is pending or confirmed.
 
-### 2.3. Bối cảnh kỹ thuật
+### 2.3. Technical context
 
-Chỉ nêu các đặc điểm kỹ thuật ảnh hưởng đến chiến lược:
+State only the technical characteristics that affect the strategy:
 
-- Kiến trúc tổng thể: ứng dụng đơn khối, dịch vụ phân tán, event-driven hoặc kiến trúc lai.
-- Thành phần quan trọng: giao diện, API, database, cache, broker, batch job và dịch vụ bên ngoài.
-- Nền tảng triển khai: cloud, on-premises, thiết bị biên hoặc ứng dụng di động.
-- Công nghệ, runtime, trình duyệt, hệ điều hành và phiên bản cần hỗ trợ.
-- Cách tích hợp, xác thực, phân quyền và trao đổi dữ liệu.
-- Cách phát hành: theo đợt, canary, blue-green, feature flag hoặc cập nhật trực tiếp.
-- Hạn chế đã biết: môi trường dùng chung, dữ liệu khó tạo, sandbox không đầy đủ hoặc phụ thuộc không ổn định.
+- Overall architecture: monolithic app, distributed services, event-driven, or hybrid architecture.
+- Key components: UI, APIs, databases, caches, brokers, batch jobs, and external services.
+- Deployment platforms: cloud, on-premises, edge devices, or mobile apps.
+- Technologies, runtimes, browsers, operating systems, and versions to support.
+- Integration, authentication, authorization, and data exchange mechanisms.
+- Release methods: phased rollout, canary, blue-green, feature flags, or direct updates.
+- Known constraints: shared environments, hard-to-create data, incomplete sandboxes, or unstable dependencies.
 
-Ví dụ, hệ thống xử lý thanh toán bất đồng bộ qua message broker cần kiểm thử thứ tự sự kiện, retry, giao nhận trùng và khả năng đối soát. Nếu chiến lược chỉ ghi “kiểm thử API” mà không mô tả kiến trúc bất đồng bộ, người đọc có thể bỏ qua các rủi ro quan trọng.
+For instance, a system processing payments asynchronously via a message broker requires testing event ordering, retries, duplicate delivery, and reconciliation capability. If the strategy only states "API testing" without describing the asynchronous architecture, readers may miss critical risks.
 
-### 2.4. Bối cảnh tổ chức và dự án
+### 2.4. Organizational and project context
 
-Chiến lược cũng cần phản ánh cách công việc được tổ chức:
+The strategy must also reflect how work is organized:
 
-- Các nhóm và vai trò chịu trách nhiệm.
-- Mô hình phối hợp giữa phát triển, kiểm thử, vận hành và bảo mật.
-- Nhịp phát hành, sprint, mốc bàn giao và các phụ thuộc.
-- Năng lực kiểm thử hiện có, kỹ năng, công cụ và ngân sách.
-- Quy trình quản lý thay đổi, lỗi, rủi ro và phê duyệt.
-- Những giới hạn về thời gian, môi trường, dữ liệu hoặc quyền truy cập.
+- Responsible teams and roles.
+- Collaboration model across development, testing, operations, and security.
+- Release cadence, sprints, handover milestones, and dependencies.
+- Available testing capacity, skills, tools, and budget.
+- Processes for managing changes, defects, risks, and approvals.
+- Constraints on time, environments, data, or access permissions.
 
-Thông tin này giúp chiến lược khả thi. Ví dụ, nếu nhóm không có môi trường hiệu năng riêng, tài liệu cần nói rõ cách đặt lịch sử dụng môi trường, giới hạn tải và cách ghi nhận rủi ro của phép đo.
+This information makes the strategy feasible. For example, if the team lacks a dedicated performance environment, the document must specify how to schedule environment usage, load limits, and how to record measurement risks.
 
-## 3. Viết bối cảnh có chọn lọc và có nguồn
+## 3. Writing Selective and Sourced Context
 
-Một phần bối cảnh tốt không phải là bản mô tả dài nhất. Nó tập trung vào thông tin làm thay đổi quyết định kiểm thử.
+A good context section is not the longest description. It focuses on information that changes testing decisions.
 
-Với mỗi thông tin, cân nhắc:
+For each piece of information, consider:
 
-1. Thông tin này ảnh hưởng đến rủi ro, phạm vi, phương pháp hoặc nguồn lực nào?
-2. Nó là dữ kiện đã xác minh, yêu cầu chính thức hay nhận định tạm thời?
-3. Nguồn nào là nguồn chuẩn và ai chịu trách nhiệm cập nhật?
-4. Thông tin có thời hạn hoặc phụ thuộc phiên bản không?
-5. Nếu thông tin thay đổi, phần nào của chiến lược phải xem xét lại?
+1. Which risks, scope, methods, or resources does this information affect?
+2. Is it a verified fact, a formal requirement, or a temporary observation?
+3. What is the authoritative source and who is responsible for updating it?
+4. Is the information time-bound or version-dependent?
+5. If this information changes, which parts of the strategy must be reviewed?
 
-Nên liên kết tới nguồn chuẩn như tài liệu yêu cầu, sơ đồ kiến trúc, risk register, hợp đồng API, quyết định kiến trúc hoặc kế hoạch phát hành. Tránh sao chép các đoạn dài rồi để chúng nhanh chóng lỗi thời.
+Link to authoritative sources such as requirements documents, architecture diagrams, risk registers, API contracts, architecture decisions, or release plans. Avoid copying long passages that quickly become stale.
 
-Ví dụ về cách ghi:
+Example of how to write it:
 
-> **Bối cảnh:** Checkout xử lý yêu cầu tạo đơn đồng bộ nhưng xác nhận thanh toán và cập nhật tồn kho diễn ra bất đồng bộ qua broker. Các luồng tạo đơn, ghi nhận thanh toán và giữ tồn kho có tác động tài chính trực tiếp. Sơ đồ kiến trúc và hợp đồng sự kiện là nguồn tham chiếu cho các ranh giới tích hợp. Nhóm cần kiểm thử retry, sự kiện trùng, trạng thái đến muộn và đối soát.
+> **Context:** Checkout handles order creation requests synchronously, while payment confirmation and inventory updates occur asynchronously via a broker. Order creation, payment recording, and inventory reservation flows have direct financial impact. Architecture diagrams and event contracts serve as references for integration boundaries. The team needs to test retries, duplicate events, late-arriving states, and reconciliation.
 
-Đoạn này nêu đặc điểm có ảnh hưởng trực tiếp tới cách kiểm thử và lý do ưu tiên.
+This passage states characteristics that directly affect testing approach and prioritization rationale.
 
-## 4. Xác định mục tiêu kiểm thử
+## 4. Defining Testing Objectives
 
-Mục tiêu kiểm thử mô tả kết quả mà chiến lược cần đạt để hỗ trợ quyết định về chất lượng. Mục tiêu không nên chỉ là hoạt động như “viết thêm test”, “chạy regression” hoặc “kiểm thử đầy đủ”. Những hoạt động đó là phương tiện; mục tiêu phải nói rõ giá trị cần đạt.
+Testing objectives describe the outcomes the strategy must achieve to support quality decisions. Objectives should not merely be activities like "write more tests", "run regression", or "test thoroughly". Those activities are means; objectives must specify the value to achieve.
 
-Ví dụ:
+Examples:
 
-- Bảo đảm các giao dịch thanh toán được ghi nhận đúng một lần trong điều kiện retry và giao nhận sự kiện trùng.
-- Phát hiện lỗi hồi quy ở các hành trình đặt hàng quan trọng trước khi phát hành.
-- Xác minh API tuân thủ hợp đồng được công bố cho các consumer đang được hỗ trợ.
-- Đo thời gian phản hồi ở tải dự kiến và xác định giới hạn suy giảm khi tải tăng.
-- Bảo đảm dữ liệu nhạy cảm không bị truy cập bởi vai trò không được phép.
-- Xác minh khả năng khôi phục dịch vụ và tính toàn vẹn dữ liệu trong tình huống lỗi đã xác định.
+- Ensure payment transactions are recorded exactly once under retry and duplicate event delivery conditions.
+- Detect regressions in critical ordering journeys before release.
+- Verify API compliance with published contracts for supported consumers.
+- Measure response times under expected load and identify degradation limits as load increases.
+- Ensure sensitive data cannot be accessed by unauthorized roles.
+- Verify service recoverability and data integrity under identified failure scenarios.
 
-### 4.1. Phân biệt mục tiêu, hoạt động và chỉ số
+### 4.1. Distinguishing objectives, activities, and metrics
 
-| Loại | Ví dụ | Cách sử dụng |
+| Category | Example | Usage |
 | --- | --- | --- |
-| Mục tiêu | Giảm rủi ro ghi nhận giao dịch trùng | Nêu kết quả chất lượng cần đạt |
-| Hoạt động | Viết integration test cho retry và duplicate delivery | Mô tả công việc thực hiện |
-| Chỉ số | Số lần test tạo nhiều ledger entry trong cùng khóa nghiệp vụ | Đo kết quả hoặc tín hiệu liên quan |
-| Tiêu chí thành công | Không có giao dịch logic trùng trong các tình huống đã xác định | Quy tắc kết luận dựa trên bằng chứng |
+| Objective | Reduce the risk of duplicate transaction recording | States the quality outcome to achieve |
+| Activity | Write integration tests for retries and duplicate delivery | Describes work performed |
+| Metric | Number of test runs creating multiple ledger entries for the same business key | Measures relevant outcomes or signals |
+| Success criterion | Zero duplicate logical transactions across defined scenarios | Rule for drawing conclusions based on evidence |
 
-Không nên dùng số lượng hoạt động làm bằng chứng trực tiếp cho mục tiêu. Viết 50 test không chứng minh rủi ro đã giảm nếu chúng không kiểm tra đúng cơ chế gây lỗi.
+Do not use activity counts as direct proof of achieving an objective. Writing 50 tests does not prove risk has been reduced if they do not examine the actual failure mechanisms.
 
-### 4.2. Viết mục tiêu theo kết quả có thể đánh giá
+### 4.2. Writing evaluable objectives
 
-Một mục tiêu có thể đánh giá thường nêu:
+An evaluable objective typically states:
 
-- Kết quả hoặc rủi ro cần kiểm soát.
-- Phạm vi sản phẩm hoặc nhóm người dùng liên quan.
-- Mức chất lượng hoặc tiêu chí cần đạt.
-- Cách thu thập bằng chứng.
-- Thời điểm hoặc mốc cần hoàn tất.
+- The outcome or risk to control.
+- Relevant product scope or user groups.
+- Quality level or criteria to meet.
+- How evidence will be collected.
+- Timing or milestone for completion.
 
-Ví dụ chưa rõ:
+Unclear example:
 
-> Kiểm tra hiệu năng tốt trước release.
+> Check good performance before release.
 
-Ví dụ cụ thể hơn:
+More specific example:
 
-> Trước release candidate, đo p95 và tỷ lệ lỗi của API tìm kiếm trong mô hình tải đại diện cho giờ cao điểm; xác minh p95 không vượt ngưỡng đã được chủ sản phẩm và service owner phê duyệt, đồng thời tỷ lệ lỗi không vượt giới hạn trong cửa sổ đo.
+> Before release candidate, measure p95 and error rate of the search API under a load model representative of peak hours; verify p95 does not exceed thresholds approved by the product owner and service owner, and error rate stays within limits during the measurement window.
 
-Giá trị ngưỡng cụ thể nên nằm trong tiêu chí chất lượng hoặc kế hoạch kiểm thử liên quan để có thể cập nhật mà không phải viết lại toàn bộ bối cảnh.
+Specific threshold values should reside in quality criteria or the related test plan so they can be updated without rewriting the entire context.
 
-### 4.3. Phân cấp mục tiêu
+### 4.3. Categorizing objectives
 
-Có thể nhóm mục tiêu theo các cấp:
+Objectives can be grouped by tier:
 
-- **Mục tiêu sản phẩm:** bảo vệ trải nghiệm và kết quả nghiệp vụ quan trọng.
-- **Mục tiêu chất lượng:** kiểm soát hiệu năng, độ tin cậy, bảo mật, khả năng sử dụng, tương thích và khả năng phục hồi.
-- **Mục tiêu quy trình:** tạo phản hồi đủ sớm, có thể truy nguyên và hỗ trợ quyết định.
-- **Mục tiêu phát hành:** cung cấp bằng chứng và điều kiện cần để quyết định triển khai.
+- **Product objectives:** protect key user experiences and business outcomes.
+- **Quality objectives:** control performance, reliability, security, usability, compatibility, and recoverability.
+- **Process objectives:** produce sufficiently early, traceable feedback to support decisions.
+- **Release objectives:** provide the evidence and conditions needed for deployment decisions.
 
-Không nên tạo quá nhiều mục tiêu ngang hàng. Hãy ưu tiên mục tiêu theo tác động và liên kết mỗi mục tiêu với một hoặc nhiều rủi ro, yêu cầu và bằng chứng.
+Avoid creating too many equal-priority objectives. Prioritize objectives by impact and link each to one or more risks, requirements, and pieces of evidence.
 
-## 5. Chọn chỉ số và tiêu chí thành công
+## 5. Selecting Metrics and Success Criteria
 
-Mục tiêu cần có cách đánh giá. Chỉ số phù hợp phải phản ánh kết quả cần quan tâm và có định nghĩa rõ.
+Objectives need an evaluation method. Appropriate metrics must reflect the outcomes of interest and have clear definitions.
 
-Một số nhóm chỉ số:
+Some metric groups:
 
-| Mục tiêu | Chỉ số/bằng chứng có thể dùng | Lưu ý |
+| Objective | Potential Metrics / Evidence | Notes |
 | --- | --- | --- |
-| Tính đúng đắn nghiệp vụ | Tỷ lệ giao dịch đúng, trạng thái cuối, tính toàn vẹn dữ liệu | Phải xác định oracle và tập giao dịch hợp lệ |
-| Hiệu năng | p95/p99 latency, throughput, error rate, tài nguyên | Nêu tải, dữ liệu, môi trường và thời lượng |
-| Độ tin cậy | Tỷ lệ yêu cầu thành công, thời gian gián đoạn, lỗi tái diễn | Nêu cửa sổ đo và định nghĩa “thành công” |
-| Bảo mật | Kết quả kiểm tra quyền, phát hiện theo mức độ, bằng chứng xử lý | Phạm vi quét và giới hạn công cụ phải rõ |
-| Khả năng phục hồi | RTO, RPO, thời gian phục hồi, tính toàn vẹn sau restore | Nêu loại sự cố và quy mô dữ liệu |
-| Khả năng sử dụng | Tỷ lệ hoàn thành tác vụ, thời gian, lỗi thao tác | Nêu nhóm người tham gia và kịch bản |
-| Chất lượng phản hồi | Thời gian phát hiện, thời gian phân loại failure | Phân biệt phản hồi đầu tiên với giải quyết cuối |
+| Business correctness | Correct transaction rate, final state, data integrity | Must define oracle and valid transaction set |
+| Performance | p95/p99 latency, throughput, error rate, resources | State load, data, environment, and duration |
+| Reliability | Successful request rate, downtime, recurring errors | State measurement window and "success" definition |
+| Security | Permission check results, findings by severity, remediation evidence | Scan scope and tool limits must be clear |
+| Recoverability | RTO, RPO, recovery time, post-restore integrity | State failure type and data scale |
+| Usability | Task completion rate, duration, user errors | State participant group and scenarios |
+| Feedback quality | Time to detect, time to triage failures | Distinguish initial response from final resolution |
 
-Không phải mọi mục tiêu đều cần một chỉ số số học. Một số tiêu chí có thể là điều kiện định tính nhưng phải có rubric, bằng chứng và người đánh giá rõ ràng.
+Not every objective requires a numerical metric. Some criteria can be qualitative conditions, provided they have clear rubrics, evidence, and evaluators.
 
-### 5.1. Chỉ số kết quả và chỉ số bảo vệ
+### 5.1. Outcome metrics and guardrail metrics
 
-Để tránh tối ưu sai mục tiêu, nên kết hợp:
+To avoid optimizing for the wrong goal, combine:
 
-- **Chỉ số kết quả:** phản ánh mục tiêu chính, ví dụ thời gian phản hồi hoặc tỷ lệ hoàn thành.
-- **Chỉ số bảo vệ:** phát hiện tác dụng phụ, ví dụ tỷ lệ lỗi, giao dịch trùng hoặc vi phạm quyền.
-- **Chỉ số chẩn đoán:** giải thích nguyên nhân, ví dụ queue lag, CPU, retry count hoặc lỗi phụ thuộc.
+- **Outcome metrics:** reflect the primary objective, such as response time or completion rate.
+- **Guardrail metrics:** detect side effects, such as error rates, duplicate transactions, or permission violations.
+- **Diagnostic metrics:** explain root causes, such as queue lag, CPU, retry counts, or dependency failures.
 
-Ví dụ, giảm p95 bằng cách từ chối nhiều yêu cầu có thể làm chỉ số latency đẹp hơn nhưng chất lượng sản phẩm giảm. Vì vậy, latency cần được xem cùng error rate và tỷ lệ hoàn thành nghiệp vụ.
+For example, lowering p95 by rejecting more requests can make latency metrics look better while degrading product quality. Therefore, latency must be viewed alongside error rate and business completion rate.
 
-### 5.2. Tránh mục tiêu không thể kiểm chứng
+### 5.2. Avoiding unverifiable objectives
 
-Những câu như “chất lượng cao”, “không có lỗi”, “hệ thống ổn định” hoặc “đảm bảo bảo mật” quá rộng nếu không có định nghĩa. Hãy làm rõ:
+Phrases like "high quality", "bug-free", "stable system", or "ensure security" are too broad without definitions. Clarify:
 
-- Phạm vi chức năng hoặc tài sản.
-- Loại lỗi hoặc rủi ro được xem xét.
-- Điều kiện và dữ liệu thử.
-- Mức ngưỡng hoặc quy tắc chấp nhận.
-- Bằng chứng và giới hạn của phương pháp.
+- Functional or asset scope.
+- Types of defects or risks considered.
+- Test conditions and data.
+- Thresholds or acceptance rules.
+- Evidence and method limitations.
 
-Không thể chứng minh một hệ thống “không có lỗi”. Có thể chứng minh các kiểm tra đã xác định được thực hiện trong phạm vi và điều kiện cụ thể, kết quả đạt tiêu chí, cùng các rủi ro còn lại.
+It is impossible to prove a system is "bug-free". What can be proven is that defined checks were executed under specific scope and conditions, results met criteria, alongside remaining risks.
 
-## 6. Xác định phạm vi kiểm thử
+## 6. Defining Testing Scope
 
-Phạm vi trả lời điều gì sẽ được kiểm tra, trong điều kiện nào và ở mức nào. Một phạm vi rõ giúp tránh kỳ vọng rằng chiến lược bao phủ mọi thứ hoặc ngược lại bỏ sót các khu vực quan trọng.
+Scope answers what will be tested, under what conditions, and at what level. Clear scope prevents expectations that the strategy covers everything or, conversely, omits critical areas.
 
-### 6.1. Phạm vi sản phẩm và chức năng
+### 6.1. Product and functional scope
 
-Liệt kê các thành phần, tính năng hoặc hành trình thuộc phạm vi. Có thể phân nhóm:
+List components, features, or journeys in scope. They can be grouped into:
 
-- Luồng nghiệp vụ trọng yếu.
-- API và hợp đồng tích hợp.
-- Thành phần xử lý dữ liệu và tác vụ nền.
-- Giao diện và nền tảng người dùng.
-- Quản trị, phân quyền và audit.
-- Cấu hình, migration và triển khai.
+- Critical business flows.
+- APIs and integration contracts.
+- Data processing components and background jobs.
+- User interfaces and platforms.
+- Administration, authorization, and auditing.
+- Configuration, migrations, and deployment.
 
-Không chỉ liệt kê tên module. Nên ghi rõ mức kiểm tra và hành vi cần xác minh. Ví dụ, “Payment API” có thể bao gồm tạo giao dịch, truy vấn trạng thái, retry, hoàn tiền và xử lý callback; mỗi luồng có rủi ro khác nhau.
+Do not only list module names. Specify verification depth and behaviors to check. For example, "Payment API" might include transaction creation, status queries, retries, refunds, and callback handling; each flow carries different risks.
 
-### 6.2. Phạm vi chất lượng
+### 6.2. Quality scope
 
-Xác định thuộc tính chất lượng sẽ được đánh giá:
+Identify quality attributes to be evaluated:
 
-- Tính đúng đắn và phù hợp chức năng.
-- Hiệu năng và khả năng mở rộng.
-- Độ tin cậy và tính sẵn sàng.
-- Bảo mật và quyền riêng tư.
-- Khả năng sử dụng và tiếp cận.
-- Tương thích và khả năng cài đặt.
-- Khả năng phục hồi và bảo trì.
+- Functional correctness and suitability.
+- Performance and scalability.
+- Reliability and availability.
+- Security and privacy.
+- Usability and accessibility.
+- Compatibility and installability.
+- Recoverability and maintainability.
 
-Không nhất thiết mọi thuộc tính đều được kiểm tra ở cùng mức cho mọi tính năng. Mức độ cần thiết phụ thuộc rủi ro, yêu cầu, loại sản phẩm và điều kiện sử dụng.
+Not all attributes must be tested at the same depth for every feature. The required level depends on risks, requirements, product type, and usage conditions.
 
-### 6.3. Phạm vi nền tảng và cấu hình
+### 6.3. Platform and configuration scope
 
-Nêu các tổ hợp được hỗ trợ hoặc được chọn để kiểm tra:
+State supported combinations or those selected for testing:
 
-- Trình duyệt, hệ điều hành, thiết bị và phiên bản.
-- Cấu hình server, container, runtime và database.
-- Khu vực triển khai, ngôn ngữ, múi giờ và cấu hình mạng.
-- Vai trò, nhóm quyền và loại tài khoản.
-- Phiên bản API, schema, client và phụ thuộc.
+- Browsers, operating systems, devices, and versions.
+- Server, container, runtime, and database configurations.
+- Deployment regions, locales, time zones, and network configurations.
+- Roles, permission groups, and account types.
+- Versions of APIs, schemas, clients, and dependencies.
 
-Nếu không kiểm tra mọi tổ hợp, ghi nguyên tắc chọn tổ hợp đại diện theo mức sử dụng, rủi ro và khác biệt kỹ thuật. Không để người đọc hiểu rằng danh sách đã chọn đồng nghĩa mọi tổ hợp đều được xác minh.
+If not testing every combination, document the principle for choosing representative combinations based on usage, risk, and technical differences. Do not let readers assume the selected list implies all combinations were verified.
 
-### 6.4. Phạm vi tầng và loại kiểm thử
+### 6.4. Test level and test type scope
 
-Chiến lược có thể xác định các tầng:
+The strategy can define levels:
 
-| Tầng/loại | Mục đích thường gặp | Phạm vi cần nêu |
+| Level / Type | Common Purpose | Scope to State |
 | --- | --- | --- |
-| Unit/component | Kiểm tra quy tắc cục bộ | Module, logic và nhóm giá trị biên |
-| Integration | Kiểm tra tương tác và lưu trữ | Ranh giới dịch vụ, database, broker và phụ thuộc |
-| Contract/API | Kiểm tra hợp đồng | Provider, consumer, schema, mã lỗi và tương thích |
-| System/E2E | Kiểm tra hành trình xuyên hệ thống | Hành trình quan trọng và trạng thái cuối |
-| Regression | Phát hiện tác động ngoài ý muốn | Bộ test chọn theo thay đổi và rủi ro |
-| Non-functional | Đo thuộc tính chất lượng | Hiệu năng, bảo mật, phục hồi, khả năng sử dụng... |
-| Exploratory/manual | Tìm hiểu hành vi và rủi ro chưa mô hình hóa | Charter, khu vực và điều kiện khám phá |
+| Unit / component | Verify local rules | Modules, logic, and boundary value groups |
+| Integration | Verify interactions and storage | Service boundaries, databases, brokers, and dependencies |
+| Contract / API | Verify contracts | Providers, consumers, schemas, error codes, and compatibility |
+| System / E2E | Verify cross-system journeys | Critical journeys and final states |
+| Regression | Detect unintended impacts | Test suites selected by change and risk |
+| Non-functional | Measure quality attributes | Performance, security, recovery, usability, etc. |
+| Exploratory / manual | Investigate unmodeled behaviors and risks | Charters, areas, and exploration conditions |
 
-Không cần mô tả mọi test case ở phần phạm vi. Hãy nêu loại bằng chứng và ranh giới; chi tiết trường hợp có thể nằm trong test plan hoặc test suite.
+There is no need to describe every test case in the scope section. State the types of evidence and boundaries; case details can reside in the test plan or test suites.
 
-## 7. Nêu rõ phần nằm ngoài phạm vi
+## 7. Explicitly Stating Out-of-Scope Items
 
-Phần ngoài phạm vi (out of scope) cần được ghi rõ để quản lý kỳ vọng và rủi ro. Một nội dung có thể bị loại khỏi đợt kiểm thử vì:
+Out-of-scope items must be clearly documented to manage expectations and risks. An item may be excluded from a test cycle because:
 
-- Không thuộc sản phẩm hoặc phiên bản đang bàn.
-- Được một nhóm hoặc nhà cung cấp khác kiểm tra.
-- Không có môi trường hoặc quyền truy cập trong giai đoạn hiện tại.
-- Có mức ưu tiên thấp hơn trong phạm vi nguồn lực đã thống nhất.
-- Chỉ được xác minh ở một giai đoạn hoặc chương trình riêng.
+- It does not belong to the product or version under discussion.
+- It is tested by another team or vendor.
+- Environments or access permissions are unavailable in the current phase.
+- It has lower priority within agreed resources.
+- It is verified in a separate phase or program.
 
-Với mỗi nội dung ngoài phạm vi quan trọng, nên ghi lý do, bên chịu trách nhiệm, bằng chứng thay thế nếu có và rủi ro còn lại.
+For each significant out-of-scope item, record the reason, responsible party, alternative evidence if any, and residual risk.
 
-Ví dụ:
+Example:
 
-| Nội dung ngoài phạm vi | Lý do | Rủi ro/biện pháp theo dõi |
+| Out-of-Scope Item | Reason | Risk / Follow-up Action |
 | --- | --- | --- |
-| Kiểm thử hiệu năng toàn vùng địa lý thứ hai | Hạ tầng vùng này chưa sẵn sàng trong release hiện tại | Chủ sở hữu nền tảng cung cấp kế hoạch kiểm tra trước khi mở rộng vùng |
-| Kiểm thử thiết bị di động đời rất cũ | Không nằm trong danh sách thiết bị được hỗ trợ | Product owner xác nhận phạm vi hỗ trợ và theo dõi phản hồi người dùng |
-| Kiểm thử xâm nhập độc lập bởi bên thứ ba | Được lên lịch trong đợt đánh giá riêng | Không mở rộng phát hành trước khi phê duyệt bảo mật bắt buộc hoàn tất |
+| Full-region performance testing for second geography | Region infrastructure is not ready in current release | Platform owner provides testing plan before region expansion |
+| Testing on very old mobile devices | Not on the supported device list | Product owner confirms support scope and monitors user feedback |
+| Independent third-party penetration testing | Scheduled in a separate assessment cycle | Do not expand release until mandatory security approval completes |
 
-Không nên ghi “không áp dụng” nếu thực tế chỉ là chưa có nguồn lực hoặc chưa có bằng chứng. Hai trường hợp có ý nghĩa khác nhau.
+Do not mark "not applicable" when the reality is merely lack of resources or lack of evidence. The two cases have different meanings.
 
-## 8. Xác định ranh giới và điểm bàn giao
+## 8. Defining Boundaries and Handover Points
 
-Phạm vi cần nêu ranh giới giữa trách nhiệm của nhóm kiểm thử và các bên liên quan:
+Scope must state the boundary between the testing team's responsibilities and those of stakeholders:
 
-- Thành phần nào do nhóm dự án sở hữu?
-- Thành phần nào do nhóm nền tảng hoặc nhà cung cấp quản lý?
-- Ai cung cấp sandbox, dữ liệu và tài khoản?
-- Ai xác minh hợp đồng của provider và ai xác minh consumer?
-- Những kiểm thử nào cần phối hợp với security, privacy, operations hoặc nghiệp vụ?
-- Kết quả nào được chấp nhận từ nhà cung cấp và cần xác minh độc lập đến đâu?
+- Which components does the project team own?
+- Which components are managed by platform teams or vendors?
+- Who provides sandboxes, data, and accounts?
+- Who verifies provider contracts and who verifies consumers?
+- Which tests require coordination with security, privacy, operations, or business?
+- What results are accepted from vendors, and how much independent verification is needed?
 
-Ranh giới không có nghĩa bỏ qua rủi ro ở thành phần bên ngoài. Nhóm có thể không kiểm thử nội bộ mã nguồn của nhà cung cấp nhưng vẫn cần kiểm tra hợp đồng, timeout, lỗi, giới hạn, retry và cách hệ thống xử lý khi phụ thuộc không sẵn sàng.
+Boundaries do not mean ignoring risks in external components. The team may not test the vendor's internal source code, yet still needs to test contracts, timeouts, errors, limits, retries, and how the system behaves when dependencies are unavailable.
 
-### Ví dụ ranh giới tích hợp
+### Integration boundary example
 
-Với cổng thanh toán bên ngoài:
+For an external payment gateway:
 
-- Nhà cung cấp chịu trách nhiệm vận hành hệ thống thanh toán của họ.
-- Nhóm sản phẩm kiểm thử cách tích hợp gửi yêu cầu, xác minh chữ ký callback, xử lý timeout, retry và đối soát.
-- Nhóm kiểm thử dùng sandbox để xác minh các trạng thái và lỗi được nhà cung cấp hỗ trợ.
-- Những hành vi không thể mô phỏng trong sandbox được ghi là giới hạn bằng chứng và có biện pháp vận hành tương ứng.
+- The provider is responsible for operating their payment system.
+- The product team tests how the integration sends requests, verifies callback signatures, handles timeouts, retries, and reconciles.
+- The testing team uses the sandbox to verify statuses and errors supported by the provider.
+- Behaviors that cannot be simulated in the sandbox are recorded as evidence limitations with corresponding operational controls.
 
-## 9. Phân biệt giả định, ràng buộc và phụ thuộc
+## 9. Distinguishing Assumptions, Constraints, and Dependencies
 
-Ba khái niệm này thường bị trộn lẫn nhưng cần được ghi riêng.
+These three concepts are often conflated but need to be recorded separately.
 
-| Khái niệm | Định nghĩa | Ví dụ | Cách quản lý |
+| Concept | Definition | Example | Management Approach |
 | --- | --- | --- | --- |
-| Giả định (assumption) | Điều được tạm xem là đúng để lập kế hoạch nhưng chưa được xác nhận đầy đủ | Sandbox mô phỏng đúng các mã lỗi chính của provider | Xác minh, ghi người phụ trách và đánh giá nếu sai |
-| Ràng buộc (constraint) | Giới hạn đã biết mà nhóm phải tuân theo | Chỉ có một môi trường staging dùng chung | Lập kế hoạch trong giới hạn hoặc xin thay đổi có thẩm quyền |
-| Phụ thuộc (dependency) | Đầu vào, dịch vụ hoặc hành động cần từ bên khác để hoàn thành công việc | Nhóm dữ liệu cung cấp fixture trước khi chạy integration test | Gán owner, mốc cần có và phương án khi trễ |
+| Assumption | Something temporarily treated as true for planning but not yet fully confirmed | Sandbox accurately simulates the provider's main error codes | Verify, assign owner, and assess if false |
+| Constraint | A known limit the team must abide by | Only one shared staging environment exists | Plan within limits or request authorized change |
+| Dependency | Input, service, or action needed from another party to complete work | Data team provides fixtures before running integration tests | Assign owner, due date, and fallback if delayed |
 
-Ví dụ, “staging sẽ luôn sẵn sàng” là giả định nếu chưa có cam kết. “Chỉ được dùng staging ngoài giờ cao điểm” là ràng buộc nếu đã được quy định. “Nhóm nền tảng cấp chứng thư trước ngày kiểm thử” là phụ thuộc.
+For example, "staging will always be available" is an assumption if there is no commitment. "Staging may only be used outside peak hours" is a constraint if mandated. "Platform team provisions certificates before test date" is a dependency.
 
-### 9.1. Viết giả định có thể kiểm chứng
+### 9.1. Writing verifiable assumptions
 
-Mỗi giả định quan trọng nên có:
+Each important assumption should have:
 
-- Mã hoặc tên nhận diện.
-- Phát biểu rõ điều đang được giả định.
-- Lý do và bằng chứng hiện có.
-- Mức độ quan trọng và hậu quả nếu sai.
-- Người hoặc nhóm xác minh.
-- Thời điểm cần xác minh.
-- Kế hoạch thay thế nếu giả định không đúng.
+- Identifying code or name.
+- Clear statement of what is being assumed.
+- Rationale and current evidence.
+- Criticality and consequences if wrong.
+- Verifying person or team.
+- Deadline for verification.
+- Fallback plan if the assumption proves false.
 
-Ví dụ:
+Example:
 
-| ID | Giả định | Vì sao quan trọng? | Cách xác minh | Owner / hạn |
+| ID | Assumption | Why It Matters | Verification Method | Owner / Due |
 | --- | --- | --- | --- | --- |
-| A-01 | Sandbox hỗ trợ callback thành công, thất bại và timeout | Quyết định phạm vi contract/integration test | Đối chiếu tài liệu và chạy thử ba tình huống | Integration owner / trước test cycle |
-| A-02 | Bộ dữ liệu tổng hợp đại diện phân bố đơn hàng giờ cao điểm | Ảnh hưởng kết quả load test | So sánh phân bố kích thước giỏ hàng và tần suất giao dịch | Data steward / trước performance test |
-| A-03 | Mọi consumer đang dùng phiên bản event schema được liệt kê | Ảnh hưởng tương thích khi phát hành | Kiểm tra inventory và contract test | Service owner / trước release candidate |
+| A-01 | Sandbox supports success, failure, and timeout callbacks | Determines contract/integration test scope | Cross-check docs and test all three scenarios | Integration owner / before test cycle |
+| A-02 | Synthetic dataset represents peak-hour order distribution | Affects load test results | Compare cart size distribution and transaction frequency | Data steward / before performance test |
+| A-03 | All consumers use listed event schema versions | Affects release compatibility | Check inventory and contract tests | Service owner / before release candidate |
 
-Giả định không được xác minh không tự trở thành sự thật theo thời gian. Nếu hết hạn mà chưa xác minh, cần nêu trạng thái và đánh giá tác động.
+Unverified assumptions do not automatically become true over time. If the deadline passes without verification, state the status and assess the impact.
 
-### 9.2. Đánh giá khi giả định sai
+### 9.2. Evaluating when an assumption is false
 
-Khi một giả định bị bác bỏ:
+When an assumption is disproven:
 
-1. Xác định phần chiến lược đang dựa vào giả định đó.
-2. Đánh giá tác động tới mục tiêu, phạm vi, dữ liệu, môi trường, lịch và rủi ro.
-3. Xác định có cần dừng kiểm thử hoặc giữ quyết định phát hành không.
-4. Tìm phương án thay thế hoặc thu hẹp kết luận.
-5. Cập nhật tài liệu, người chịu trách nhiệm và ngày hiệu lực.
+1. Identify parts of the strategy relying on that assumption.
+2. Assess impact on objectives, scope, data, environments, schedule, and risks.
+3. Determine whether to halt testing or hold the release decision.
+4. Find alternative options or narrow conclusions.
+5. Update the document, responsible person, and effective date.
 
-Ví dụ, nếu sandbox không hỗ trợ timeout thật, nhóm không thể kết luận hành vi retry đã được xác minh đầy đủ chỉ bằng sandbox. Có thể cần fault injection trong môi trường cô lập hoặc ghi rõ khoảng trống và yêu cầu bằng chứng bổ sung.
+For example, if the sandbox does not support real timeouts, the team cannot conclude retry behavior is fully verified using the sandbox alone. Fault injection in an isolated environment may be needed, or the gap must be clearly documented along with requests for additional evidence.
 
-## 10. Gắn mục tiêu và phạm vi với rủi ro
+## 10. Linking Objectives and Scope to Risks
 
-Mục tiêu và phạm vi nên có mối liên hệ tới rủi ro để tránh kiểm thử dàn trải.
+Objectives and scope should tie to risks to avoid scattered testing.
 
-Có thể lập ma trận:
+A matrix can be created:
 
-| Rủi ro | Mục tiêu kiểm thử | Phạm vi | Bằng chứng dự kiến |
+| Risk | Testing Objective | Scope | Expected Evidence |
 | --- | --- | --- | --- |
-| Giao dịch thanh toán bị ghi nhận trùng | Bảo đảm một giao dịch logic chỉ tạo một charge | Retry, duplicate callback, consumer restart | Integration test, trạng thái ledger và đối soát |
-| Người dùng truy cập dữ liệu tenant khác | Bảo vệ cô lập dữ liệu theo tenant | API đọc, tìm kiếm, export và quyền quản trị | Authorization tests, audit log và kiểm tra dữ liệu |
-| Tìm kiếm chậm giờ cao điểm | Đáp ứng mục tiêu độ trễ ở tải dự kiến | API tìm kiếm và luồng lọc phổ biến | Load test, p95, error rate và tài nguyên |
-| Mất trạng thái khi phụ thuộc gián đoạn | Phục hồi đúng sau timeout hoặc restart | Queue, database và luồng cập nhật trạng thái | Resilience test, replay, RTO/RPO khi áp dụng |
+| Payment transaction recorded twice | Ensure one logical transaction creates only one charge | Retries, duplicate callbacks, consumer restarts | Integration tests, ledger state, and reconciliation |
+| User accesses another tenant's data | Protect per-tenant data isolation | Read, search, export APIs, and admin permissions | Authorization tests, audit logs, and data checks |
+| Search is slow during peak hours | Meet latency targets under expected load | Search API and common filter flows | Load tests, p95, error rate, and resource usage |
+| State lost when dependency is disrupted | Recover properly after timeout or restart | Queues, databases, and state update flows | Resilience tests, replay, RTO/RPO where applicable |
 
-Ma trận này giúp người đọc thấy vì sao một hoạt động nằm trong phạm vi. Nếu một rủi ro quan trọng không có mục tiêu hoặc bằng chứng, cần quyết định bổ sung, chấp nhận khoảng trống có thẩm quyền hoặc thu hẹp phạm vi sản phẩm.
+This matrix shows readers why an activity is in scope. If a major risk lacks an objective or evidence, decide whether to add coverage, obtain authorized gap acceptance, or narrow product scope.
 
-## 11. Xác định giới hạn của chiến lược
+## 11. Identifying Strategy Limitations
 
-Không tài liệu chiến lược nào có thể bao phủ mọi tình huống. Hãy nêu giới hạn để kết luận được diễn giải đúng.
+No strategy document can cover every situation. State limitations so conclusions are interpreted accurately.
 
-Các giới hạn thường gặp:
+Common limitations:
 
-- Môi trường thử nghiệm khác production về quy mô hoặc cấu hình.
-- Sandbox không mô phỏng hết hành vi của nhà cung cấp.
-- Không thể kiểm thử một số lỗi hiếm hoặc sự kiện ở quy mô thực.
-- Một số nền tảng hoặc phiên bản không nằm trong phạm vi hỗ trợ.
-- Dữ liệu tổng hợp không phản ánh đầy đủ hành vi người dùng thực.
-- Kiểm thử bảo mật tự động không thay thế đánh giá chuyên sâu.
-- Phần kiểm thử thủ công bị giới hạn bởi thời gian và cỡ mẫu.
-- Một số phụ thuộc hoặc quyền truy cập chưa sẵn sàng.
+- Test environments differ from production in scale or configuration.
+- Sandboxes do not simulate all vendor behaviors.
+- Some rare errors or events cannot be tested at real scale.
+- Certain platforms or versions are outside the support scope.
+- Synthetic data does not fully reflect real user behavior.
+- Automated security testing does not replace deep assessments.
+- Manual testing is limited by time and sample size.
+- Certain dependencies or access rights are not yet ready.
 
-Với mỗi giới hạn đáng kể, ghi tác động tới kết luận và biện pháp bù đắp. Ví dụ, nếu load test chỉ chạy trên staging nhỏ hơn production, báo cáo cần nêu cấu hình, khác biệt và giới hạn suy rộng; không nên khẳng định chắc chắn hệ thống sẽ đạt cùng kết quả ở production.
+For each significant limitation, record its impact on conclusions and compensating controls. For instance, if load tests only run on staging smaller than production, the report must state configurations, differences, and extrapolation limits; do not claim with certainty that production will achieve identical results.
 
-## 12. Quản lý thay đổi bối cảnh, mục tiêu và phạm vi
+## 12. Managing Changes to Context, Objectives, and Scope
 
-Bối cảnh và phạm vi có thể thay đổi khi yêu cầu, kiến trúc, đối tác, người dùng hoặc lịch phát hành thay đổi. Tài liệu cần có cơ chế cập nhật.
+Context and scope can change as requirements, architecture, partners, users, or release schedules shift. The document needs an update mechanism.
 
-Các sự kiện kích hoạt xem xét:
+Events triggering review:
 
-- Thay đổi đáng kể về yêu cầu hoặc hành trình nghiệp vụ.
-- Thêm/bỏ dịch vụ, API, nhà cung cấp hoặc nền tảng.
-- Thay đổi dữ liệu, schema, lưu lượng hoặc nhóm người dùng.
-- Sự cố production hoặc near miss làm thay đổi hiểu biết về rủi ro.
-- Thay đổi luật, hợp đồng hoặc chính sách.
-- Môi trường, công cụ hoặc nguồn lực kiểm thử thay đổi.
-- Giả định quan trọng bị bác bỏ hoặc phụ thuộc trễ.
-- Phạm vi release hoặc tỷ lệ rollout thay đổi.
+- Significant changes to requirements or business journeys.
+- Adding/removing services, APIs, vendors, or platforms.
+- Changes to data, schemas, traffic, or user groups.
+- Production incidents or near misses altering risk understanding.
+- Changes to laws, contracts, or policies.
+- Changes to test environments, tools, or resources.
+- Key assumptions disproven or dependencies delayed.
+- Changes to release scope or rollout percentages.
 
-Quy trình cập nhật có thể gồm:
+An update process may include:
 
-1. Ghi nhận thay đổi và nguồn yêu cầu.
-2. Xác định phần bối cảnh, mục tiêu, phạm vi hoặc giả định bị ảnh hưởng.
-3. Phân tích tác động tới rủi ro, kế hoạch, nguồn lực và tiêu chí.
-4. Tham vấn và xin phê duyệt theo thẩm quyền.
-5. Cập nhật phiên bản tài liệu và thông báo nhóm liên quan.
-6. Kiểm tra các test, báo cáo và quyết định đang dựa trên phiên bản cũ.
+1. Recording the change and its source.
+2. Identifying affected parts of context, objectives, scope, or assumptions.
+3. Analyzing impact on risks, plans, resources, and criteria.
+4. Consulting and seeking authorized approval.
+5. Updating document version and notifying relevant teams.
+6. Checking existing tests, reports, and decisions based on the old version.
 
-Không nên sửa tài liệu âm thầm sau khi đã dùng nó để phê duyệt. Lịch sử thay đổi giúp biết quyết định nào được đưa ra dựa trên bối cảnh nào.
+Do not silently edit the document after it has been used for approval. Change history clarifies which decisions were made under which context.
 
-## 13. Cấu trúc đề xuất cho phần bối cảnh, mục tiêu, phạm vi và giả định
+## 13. Suggested Structure for Context, Objectives, Scope, and Assumptions
 
-Có thể dùng cấu trúc sau trong tài liệu chiến lược:
+The following structure can be used in a strategy document:
 
 ```text
 1. PURPOSE AND CONTEXT
@@ -433,126 +433,126 @@ Có thể dùng cấu trúc sau trong tài liệu chiến lược:
    - Approval and version history
 ```
 
-Không cần giữ nguyên tên mục nếu tổ chức đã có template. Điều quan trọng là mọi nội dung cần thiết đều có vị trí dễ tìm và được duy trì.
+There is no need to keep exact section titles if the organization already has a template. What matters is that all necessary content has a findable location and is maintained.
 
-## 14. Ví dụ tổng hợp: chiến lược kiểm thử cho nền tảng đặt hàng
+## 14. Comprehensive Example: Test Strategy for an Ordering Platform
 
-Giả sử một doanh nghiệp triển khai nền tảng đặt hàng trực tuyến mới, tích hợp cổng thanh toán và hệ thống quản lý kho.
+Suppose a business deploys a new online ordering platform integrating a payment gateway and an inventory management system.
 
-### Bối cảnh
+### Context
 
-- Khách hàng có thể duyệt sản phẩm, tạo giỏ hàng, thanh toán, theo dõi đơn và yêu cầu hủy/hoàn tiền.
-- Nhân viên hỗ trợ cần tra cứu lịch sử đơn và trạng thái thanh toán.
-- Checkout xử lý yêu cầu tạo đơn; thanh toán và cập nhật kho có các bước bất đồng bộ.
-- Dịch vụ phụ thuộc gồm payment provider, inventory service, notification service và hệ thống báo cáo.
-- Lưu lượng tăng mạnh vào các đợt khuyến mãi; dữ liệu đơn hàng tích lũy theo thời gian.
-- Nhóm phát triển triển khai theo sprint; phát hành qua pipeline CI/CD và rollout theo đợt.
+- Customers can browse products, create carts, pay, track orders, and request cancellations/refunds.
+- Support staff need to look up order history and payment status.
+- Checkout handles order creation requests; payment and inventory updates include asynchronous steps.
+- Dependent services include payment provider, inventory service, notification service, and reporting system.
+- Traffic surges during promotions; order data accumulates over time.
+- Development team works in sprints; releases via CI/CD pipeline and phased rollouts.
 
-### Mục tiêu
+### Objectives
 
-1. Xác minh giá, thuế, ưu đãi và tổng tiền nhất quán giữa giỏ hàng, thanh toán và hóa đơn.
-2. Bảo đảm retry hoặc callback trùng không tạo giao dịch logic trùng.
-3. Xác minh quyền truy cập đơn hàng theo người dùng và tenant.
-4. Đo hiệu năng tìm kiếm và checkout ở tải dự kiến.
-5. Xác minh hệ thống xử lý được timeout của provider và phục hồi trạng thái.
-6. Cung cấp bằng chứng đủ tin cậy cho quyết định release.
+1. Verify price, tax, discounts, and totals are consistent across cart, payment, and invoice.
+2. Ensure retries or duplicate callbacks do not create duplicate logical transactions.
+3. Verify order access permissions per user and tenant.
+4. Measure search and checkout performance under expected load.
+5. Verify the system handles provider timeouts and recovers state.
+6. Provide sufficiently reliable evidence for release decisions.
 
-### Phạm vi trong
+### In scope
 
-- Hành trình duyệt sản phẩm, giỏ hàng, tạo đơn, thanh toán, hủy và hoàn tiền.
-- API và hợp đồng giữa Checkout, Payment, Inventory và Notification.
-- Quy tắc tính giá, ưu đãi, thuế và trạng thái đơn.
-- Phân quyền khách hàng, nhân viên hỗ trợ và quản trị viên.
-- Kiểm thử chức năng, unit, integration, contract, E2E, hiệu năng và phục hồi theo rủi ro.
-- Các trình duyệt và thiết bị nằm trong ma trận hỗ trợ.
+- Journeys for product browsing, cart, order creation, payment, cancellation, and refund.
+- APIs and contracts among Checkout, Payment, Inventory, and Notification.
+- Rules for pricing, discounts, taxes, and order states.
+- Authorization for customers, support staff, and administrators.
+- Risk-based functional, unit, integration, contract, E2E, performance, and recovery testing.
+- Browsers and devices listed in the support matrix.
 
-### Phạm vi ngoài
+### Out of scope
 
-- Kiểm thử nội bộ mã nguồn của payment provider.
-- Đánh giá xâm nhập độc lập do bên thứ ba thực hiện trong chương trình riêng.
-- Kiểm thử trên thiết bị không thuộc danh sách hỗ trợ.
+- Testing internal source code of the payment provider.
+- Independent penetration assessment conducted by a third party in a separate program.
+- Testing on devices outside the supported list.
 
-Những nội dung ngoài phạm vi vẫn có chủ sở hữu và bằng chứng thay thế hoặc kế hoạch riêng. Không xem việc không kiểm thử provider nội bộ là miễn trừ kiểm tra hợp đồng tích hợp.
+Out-of-scope items still have owners and alternative evidence or separate plans. Not testing the provider's internals does not exempt testing integration contracts.
 
-### Giả định, ràng buộc và phụ thuộc
+### Assumptions, constraints, and dependencies
 
-| Loại | Nội dung | Cách xử lý |
+| Type | Content | Handling |
 | --- | --- | --- |
-| Giả định | Sandbox có thể mô phỏng callback thành công, từ chối và timeout | Xác minh trước integration cycle; nếu thiếu, dùng fault injection an toàn |
-| Giả định | Dữ liệu tổng hợp đại diện được phân bố giỏ hàng giờ cao điểm | Data steward so sánh phân bố trước load test |
-| Ràng buộc | Chỉ có một staging environment dùng chung | Lập lịch và cô lập dữ liệu theo test run |
-| Phụ thuộc | Inventory team cung cấp contract và test endpoint | Gán owner và mốc bàn giao trước contract testing |
+| Assumption | Sandbox can simulate success, declined, and timeout callbacks | Verify before integration cycle; if lacking, use safe fault injection |
+| Assumption | Synthetic data represents peak-hour cart distribution | Data steward compares distributions before load test |
+| Constraint | Only one shared staging environment exists | Schedule and isolate data per test run |
+| Dependency | Inventory team provides contract and test endpoint | Assign owner and handover milestone before contract testing |
 
-### Cách dùng ví dụ
+### How to use the example
 
-Người đọc có thể thấy bối cảnh dẫn tới mục tiêu, mục tiêu dẫn tới phạm vi, và giả định quyết định tính khả thi của bằng chứng. Nếu sandbox không mô phỏng được timeout, chiến lược phải cập nhật phương án kiểm tra hoặc nêu giới hạn; không thể coi giả định ban đầu là bằng chứng.
+Readers can see how context leads to objectives, objectives lead to scope, and assumptions determine evidence feasibility. If the sandbox cannot simulate timeouts, the strategy must update the verification method or state the limitation; initial assumptions cannot be treated as evidence.
 
-## 15. Rà soát chất lượng của phần nền tảng
+## 15. Quality Review of Foundational Sections
 
-Trước khi phê duyệt chiến lược, hãy kiểm tra:
+Before approving the strategy, check:
 
-- Bối cảnh có giải thích những yếu tố ảnh hưởng trực tiếp đến kiểm thử không?
-- Các hành trình và nhóm người dùng quan trọng đã được nêu chưa?
-- Mục tiêu có mô tả kết quả và cách đánh giá không?
-- Mỗi mục tiêu có liên kết với rủi ro, yêu cầu hoặc quyết định nào không?
-- Phạm vi trong và ngoài có rõ ràng, có lý do và chủ sở hữu không?
-- Nền tảng, cấu hình và loại kiểm thử được mô tả ở mức phù hợp không?
-- Ranh giới với nhà cung cấp và nhóm khác có rõ không?
-- Giả định được phân biệt với ràng buộc và phụ thuộc chưa?
-- Giả định quan trọng có người xác minh, thời hạn và phương án khi sai không?
-- Giới hạn bằng chứng và cách diễn giải kết quả có được ghi không?
-- Có cơ chế xem xét lại khi bối cảnh hoặc phạm vi thay đổi không?
+- Does context explain the factors directly influencing testing?
+- Have critical journeys and user groups been stated?
+- Do objectives describe outcomes and evaluation methods?
+- Is each objective linked to any risk, requirement, or decision?
+- Are in-scope and out-of-scope clearly defined with reasons and owners?
+- Are platforms, configurations, and test types described at an appropriate level?
+- Are boundaries with vendors and other teams clear?
+- Are assumptions distinguished from constraints and dependencies?
+- Do critical assumptions have verifiers, deadlines, and fallback plans?
+- Are evidence limitations and how to interpret results documented?
+- Is there a review mechanism when context or scope changes?
 
-## 16. Những lỗi thường gặp khi viết
+## 16. Common Writing Mistakes
 
-- **Chép mô tả sản phẩm chung chung:** không nêu yếu tố làm thay đổi quyết định kiểm thử.
-- **Mục tiêu chỉ là hoạt động:** “chạy regression” không nói kết quả chất lượng cần đạt.
-- **Dùng từ tuyệt đối:** “kiểm thử toàn bộ”, “không có lỗi”, “bảo đảm an toàn” mà không có định nghĩa và bằng chứng.
-- **Không ghi ngoài phạm vi:** người đọc mặc định mọi chức năng hoặc nền tảng đều được kiểm tra.
-- **Giả định ẩn:** kế hoạch phụ thuộc sandbox, dữ liệu hoặc quyền truy cập nhưng không ai xác minh.
-- **Nhầm giả định với ràng buộc:** một điều chưa xác nhận bị coi như giới hạn cố định hoặc ngược lại.
-- **Bỏ qua phụ thuộc:** không có owner và mốc bàn giao cho môi trường, dữ liệu hoặc dịch vụ ngoài.
-- **Không nêu giới hạn:** kết quả staging bị suy rộng thành cam kết production.
-- **Không cập nhật sau thay đổi:** chiến lược tiếp tục dựa vào kiến trúc hoặc yêu cầu cũ.
-- **Không liên kết mục tiêu với rủi ro:** phạm vi được chọn theo thói quen, không theo tác động.
+- **Copying generic product descriptions:** fails to state factors changing testing decisions.
+- **Activity-only objectives:** "run regression" does not state the quality outcome to achieve.
+- **Using absolute terms:** "complete testing", "zero bugs", "guaranteed security" without definitions and evidence.
+- **Omitting out-of-scope:** readers assume every feature or platform is tested.
+- **Hidden assumptions:** plan depends on sandboxes, data, or access rights without anyone verifying.
+- **Confusing assumptions with constraints:** an unconfirmed item treated as a fixed limit or vice versa.
+- **Ignoring dependencies:** lacking owners and handover milestones for environments, data, or external services.
+- **Omission of limitations:** staging results extrapolated into production guarantees.
+- **Failing to update after changes:** strategy continues relying on outdated architecture or requirements.
+- **Not linking objectives to risks:** scope chosen by habit rather than impact.
 
-## 17. Checklist hoàn thiện bối cảnh, mục tiêu, phạm vi và giả định
+## 17. Checklist for Completing Context, Objectives, Scope, and Assumptions
 
-- [ ] Mô tả sản phẩm, mục đích nghiệp vụ và các hành trình quan trọng.
-- [ ] Xác định nhóm người dùng và bên liên quan chính.
-- [ ] Nêu các đặc điểm kiến trúc, tích hợp và môi trường ảnh hưởng đến kiểm thử.
-- [ ] Ghi các điều kiện tổ chức, lịch phát hành và giới hạn nguồn lực liên quan.
-- [ ] Mục tiêu diễn đạt kết quả chất lượng, không chỉ hoạt động.
-- [ ] Mục tiêu có chỉ số hoặc tiêu chí đánh giá phù hợp.
-- [ ] Mục tiêu liên kết với yêu cầu, rủi ro và bằng chứng dự kiến.
-- [ ] Phạm vi trong nêu rõ chức năng, chất lượng, nền tảng và tầng kiểm thử.
-- [ ] Phạm vi ngoài có lý do, chủ sở hữu và cách xử lý rủi ro.
-- [ ] Ranh giới trách nhiệm với nhà cung cấp và nhóm khác được mô tả.
-- [ ] Giả định, ràng buộc và phụ thuộc được phân biệt.
-- [ ] Giả định quan trọng có cách xác minh, owner, hạn và phương án dự phòng.
-- [ ] Giới hạn của môi trường và bằng chứng được ghi rõ.
-- [ ] Có trigger và quy trình cập nhật khi bối cảnh hoặc phạm vi thay đổi.
+- [ ] Described product, business purpose, and critical journeys.
+- [ ] Identified user groups and key stakeholders.
+- [ ] Stated architectural, integration, and environmental traits affecting testing.
+- [ ] Recorded relevant organizational conditions, release schedule, and resource limits.
+- [ ] Objectives express quality outcomes, not merely activities.
+- [ ] Objectives have suitable metrics or evaluation criteria.
+- [ ] Objectives link to requirements, risks, and expected evidence.
+- [ ] In-scope specifies features, quality attributes, platforms, and test levels.
+- [ ] Out-of-scope has reasons, owners, and risk handling.
+- [ ] Responsibility boundaries with vendors and other teams are described.
+- [ ] Assumptions, constraints, and dependencies are distinguished.
+- [ ] Critical assumptions have verification methods, owners, deadlines, and fallback plans.
+- [ ] Environment and evidence limitations are clearly recorded.
+- [ ] Has triggers and update process when context or scope changes.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key Takeaways
 
-- Bối cảnh giải thích sản phẩm, người dùng, nghiệp vụ, kiến trúc và điều kiện tổ chức ảnh hưởng đến kiểm thử.
-- Mục tiêu mô tả kết quả chất lượng cần đạt; hoạt động và chỉ số là phương tiện để đánh giá.
-- Phạm vi cần nói rõ nội dung trong phạm vi, ngoài phạm vi, nền tảng, tầng kiểm thử và ranh giới trách nhiệm.
-- Giả định là điều chưa được xác minh đầy đủ; ràng buộc là giới hạn đã biết; phụ thuộc là đầu vào hoặc hành động cần từ bên khác.
-- Giả định quan trọng phải có bằng chứng, người xác minh, thời hạn và phương án nếu sai.
-- Mục tiêu và phạm vi nên liên kết với rủi ro để ưu tiên đúng khu vực.
-- Giới hạn môi trường và phép đo phải được ghi để tránh suy rộng kết luận.
-- Bối cảnh, mục tiêu, phạm vi và giả định cần được xem xét lại khi yêu cầu, kiến trúc, dữ liệu hoặc kế hoạch phát hành thay đổi.
+- Context explains the product, users, business domain, architecture, and organizational conditions influencing testing.
+- Objectives describe desired quality outcomes; activities and metrics are means of evaluation.
+- Scope must clarify in-scope, out-of-scope, platforms, test levels, and responsibility boundaries.
+- Assumptions are not yet fully verified; constraints are known limits; dependencies are inputs or actions needed from others.
+- Critical assumptions must have evidence, a verifier, a deadline, and a fallback plan if false.
+- Objectives and scope should link to risks to prioritize the right areas.
+- Environment and measurement limits must be documented to avoid over-extrapolating conclusions.
+- Context, objectives, scope, and assumptions must be revisited when requirements, architecture, data, or release plans change.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Bối cảnh, mục tiêu, phạm vi và giả định trả lời những câu hỏi khác nhau nào trong tài liệu chiến lược kiểm thử?
-2. Hãy mô tả ba yếu tố nghiệp vụ và ba yếu tố kỹ thuật có thể làm thay đổi ưu tiên kiểm thử của một sản phẩm.
-3. Phân biệt mục tiêu kiểm thử, hoạt động kiểm thử, chỉ số và tiêu chí thành công bằng một ví dụ.
-4. Vì sao mục tiêu “kiểm thử đầy đủ trước release” chưa đủ cụ thể để lập kế hoạch?
-5. Một phần chức năng được loại khỏi phạm vi do thiếu sandbox. Cần ghi những thông tin nào để người đọc hiểu rủi ro còn lại?
-6. Phân biệt giả định, ràng buộc và phụ thuộc bằng ví dụ từ một dự án tích hợp API.
-7. Nếu giả định sandbox mô phỏng đúng timeout bị bác bỏ, nhóm cần đánh giá và cập nhật những phần nào của chiến lược?
-8. Làm thế nào liên kết một rủi ro sản phẩm với mục tiêu, phạm vi và bằng chứng kiểm thử?
-9. Hãy viết phần bối cảnh, mục tiêu, phạm vi trong/ngoài và ba giả định cho một sản phẩm bạn biết.
-10. Những sự kiện nào nên kích hoạt việc rà soát lại bối cảnh, mục tiêu, phạm vi và giả định?
+1. What different questions do context, objectives, scope, and assumptions answer in a test strategy document?
+2. Describe three business factors and three technical factors that can shift a product's testing priorities.
+3. Distinguish between testing objective, testing activity, metric, and success criterion using an example.
+4. Why is the objective "thoroughly test before release" not specific enough for planning?
+5. A feature area is excluded from scope due to a missing sandbox. What details should be recorded so readers understand the residual risk?
+6. Distinguish assumptions, constraints, and dependencies with an example from an API integration project.
+7. If the assumption that the sandbox accurately simulates timeouts is disproven, which parts of the strategy need assessment and updating?
+8. How do you link a product risk to testing objectives, scope, and evidence?
+9. Write the context, objectives, in/out scope, and three assumptions for a product you know.
+10. What events should trigger a review of context, objectives, scope, and assumptions?

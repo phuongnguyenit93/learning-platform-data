@@ -1,81 +1,81 @@
-# Kiểm thử đơn vị, tích hợp, hợp đồng và toàn hệ thống
+# Unit, Integration, Contract, and System Testing
 
-Một nhóm phát triển có thể có hàng trăm bài kiểm thử đơn vị đều xanh nhưng người dùng vẫn không đặt hàng được vì ứng dụng kết nối sai cơ sở dữ liệu, trả về JSON khác hợp đồng hoặc lỗi xuất hiện khi nhiều thành phần chạy cùng nhau. Ngược lại, một kịch bản kiểm thử giao diện chạy thành công cũng chưa chứng minh mọi trường hợp biên của thuật toán tính phí đều đúng.
+A development team can have hundreds of passing unit tests while users still cannot place an order because the application connects to the wrong database, returns JSON that breaks the contract, or fails when multiple components run together. Conversely, a passing UI test scenario still does not prove that every boundary case of the fee calculation algorithm is correct.
 
-Trong chương **Bằng chứng kiểm thử** thuộc `CODE_QUALITY_FUNDAMENTALS`, chúng ta phân biệt **kiểm thử đơn vị (unit test)**, **kiểm thử tích hợp (integration test)**, **kiểm thử hợp đồng (contract test)** và **kiểm thử toàn hệ thống (system/end-to-end test)**. Mục tiêu là hiểu mỗi loại tạo ra bằng chứng gì để đánh giá mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không, thay vì chỉ đếm số lượng test.
+In the **Test Evidence** chapter of `CODE_QUALITY_FUNDAMENTALS`, we distinguish **unit testing**, **integration testing**, **contract testing**, and **system/end-to-end testing**. The goal is to understand what evidence each type produces to evaluate whether source code is **reliable, understandable, and easy to change**, rather than merely counting the number of tests.
 
-Sau bài học, bạn có thể xác định ranh giới của một phép kiểm thử, chọn loại phù hợp với rủi ro, xây ví dụ Java/JUnit 5 và giải thích vì sao một bộ test thành công vẫn có những điều chưa được kiểm chứng.
+After this lesson, you will be able to identify the boundary of a test, choose the type suited to the risk, build Java/JUnit 5 examples, and explain why a passing test suite still leaves things unverified.
 
-## 1. “Bằng chứng kiểm thử” nghĩa là gì?
+## 1. What does “test evidence” mean?
 
-**Kiểm thử** là hoạt động thực thi hoặc đánh giá một hệ thống với điều kiện và kỳ vọng xác định, rồi đối chiếu kết quả thực tế với kết quả mong đợi. Một ca kiểm thử có ý nghĩa thường phải trả lời được:
+**Testing** is the activity of executing or evaluating a system under defined conditions and expectations, then comparing actual results against expected results. A meaningful test case typically must answer:
 
-1. **Đối tượng nào được kiểm tra?** Một phương thức, một adapter, một API hay toàn bộ luồng đặt hàng?
-2. **Điều kiện đầu vào và môi trường là gì?** Dữ liệu mẫu, trạng thái ban đầu, cấu hình, phiên bản phụ thuộc?
-3. **Hành vi mong đợi là gì?** Giá trị trả về, lỗi, dữ liệu đã lưu hoặc tác dụng phụ quan sát được?
-4. **Cách quan sát và đối chiếu là gì?** Assertion, truy vấn trạng thái, phản hồi HTTP hay dấu vết sự kiện?
-5. **Điều gì vẫn nằm ngoài phạm vi?** Các thành phần thay bằng fake, tác động mạng, hiệu năng ở tải lớn, lỗi phân tán?
+1. **What target is being checked?** A method, an adapter, an API, or the entire order placement flow?
+2. **What are the input conditions and environment?** Sample data, initial state, configuration, dependency versions?
+3. **What is the expected behavior?** Return value, error, persisted data, or observable side effects?
+4. **How is it observed and verified?** Assertions, state queries, HTTP responses, or event traces?
+5. **What remains out of scope?** Components replaced by fakes, network effects, performance under heavy load, distributed failures?
 
-Ví dụ: kiểm thử xác nhận `ShippingFeePolicy.calculate(300_000, false)` trả về `0` là **bằng chứng cho quy tắc ở ngưỡng cụ thể**. Nó chưa cho biết yêu cầu HTTP có truyền đúng tổng tiền vào phương thức ấy, dữ liệu đơn hàng có được lưu hay email xác nhận có tới khách không.
+For example, a test confirming `ShippingFeePolicy.calculate(300_000, false)` returns `0` is **evidence for the rule at a specific threshold**. It does not yet tell us whether an HTTP request passes the right subtotal into that method, whether the order data is saved, or whether a confirmation email reaches the customer.
 
-> **Một ca kiểm thử chỉ chứng minh điều đã được quan sát trong những điều kiện đã thiết lập.** Kiểm thử giúp phát hiện lỗi và tăng mức tin cậy, nhưng không tự chứng minh toàn bộ hệ thống không còn lỗi.
+> **A test case only proves what was observed under the established conditions.** Testing helps detect defects and increase confidence, but it does not by itself prove that the entire system is defect-free.
 
-### Bốn phạm vi kiểm thử
+### Four testing scopes
 
-| Loại | Ranh giới thường được kiểm tra | Phụ thuộc thật hay thay thế? | Giá trị bằng chứng chính |
+| Type | Boundary typically checked | Real or substituted dependencies? | Primary evidence value |
 | --- | --- | --- | --- |
-| **Đơn vị (unit)** | Một đơn vị hành vi nhỏ, thường là phương thức/lớp | Thường cô lập hạ tầng; có thể dùng fake/stub khi cần | Logic cụ thể hoạt động đúng với đầu vào đã chọn |
-| **Tích hợp (integration)** | Sự kết nối giữa ít nhất hai thành phần hoặc với hạ tầng thật | Chạy những thành phần cần kiểm tra cùng nhau | Giao tiếp, ánh xạ dữ liệu, cấu hình và tác dụng phụ tại ranh giới đúng |
-| **Hợp đồng (contract)** | Giao diện và ngữ nghĩa mà hai bên độc lập đã thống nhất | Có thể dùng mock server và kiểm chứng riêng ở phía cung cấp | Bên tiêu thụ và bên cung cấp hiểu nhất quán về một API/hợp đồng |
-| **Toàn hệ thống / E2E** | Luồng nghiệp vụ từ điểm vào đến kết quả quan sát | Nhiều thành phần được lắp ghép như môi trường thực, có thể dùng sandbox cho bên ngoài | Chuỗi thành phần phối hợp để hoàn tất kịch bản đã chọn |
+| **Unit** | A small unit of behavior, usually a method/class | Infrastructure is typically isolated; fakes/stubs may be used when needed | Specific logic behaves correctly for chosen inputs |
+| **Integration** | The connection between at least two components or with real infrastructure | Runs the components under test together | Communication, data mapping, configuration, and side effects at the boundary are correct |
+| **Contract** | Interface and semantics agreed upon by two independent parties | May use a mock server and separate verification on the provider side | Consumer and provider share a consistent understanding of an API/contract |
+| **System / E2E** | Business flow from entry point to observable outcome | Many components assembled as in a real environment; sandboxes may be used for external parties | Chain of components collaborates to complete the chosen scenario |
 
-Đây là **cách phân loại theo mục đích và ranh giới**, không phải tên gọi tuyệt đối. Một test của một lớp nhưng kết nối cơ sở dữ liệu thật có thể được xem là integration test; một test của nhiều lớp thuần túy trong bộ nhớ vẫn có thể được coi là component/unit test theo quy ước nhóm.
+This is a **classification by purpose and boundary**, not an absolute naming rule. A test of one class that connects to a real database may be considered an integration test; a test of multiple pure in-memory classes may still be considered a component/unit test by team convention.
 
 ```mermaid
 flowchart TD
-    U["Unit: quy tắc tính phí"] --> I["Integration: repository ↔ hệ thống lưu trữ"]
+    U["Unit: fee calculation rules"] --> I["Integration: repository ↔ storage system"]
     I --> C["Contract: Checkout ↔ Order API"]
-    C --> E["System/E2E: khách đặt hàng thành công"]
+    C --> E["System/E2E: customer places order successfully"]
 ```
 
-Sơ đồ biểu diễn **những câu hỏi bổ sung nhau**, không bắt buộc mỗi bài test phải chạy lần lượt qua bốn bước. Kiểm thử hợp đồng có thể chạy độc lập với kiểm thử tích hợp và được đưa vào quy trình CI riêng.
+The diagram represents **complementary questions**, not a requirement that every test run sequentially through four steps. Contract testing can run independently of integration testing and be placed in a separate CI pipeline.
 
-## 2. Một hệ thống minh họa để so sánh
+## 2. An illustrative system for comparison
 
-Giả sử ứng dụng đặt hàng có yêu cầu:
+Suppose an ordering application has these requirements:
 
-- Khách VIP được miễn phí giao hàng.
-- Khách thường có tổng tiền hàng từ **300.000 VND** được miễn phí.
-- Khách thường có tổng tiền dưới ngưỡng phải trả **30.000 VND**.
-- Đơn hợp lệ được lưu và người dùng có thể xem lại chi tiết đơn.
-- Dịch vụ gửi xác nhận được gọi sau khi kết quả đặt hàng đã được ghi nhận theo quy trình đã thiết kế.
+- VIP customers receive free shipping.
+- Regular customers with a merchandise subtotal of **300,000 VND** or more receive free shipping.
+- Regular customers with a subtotal below the threshold pay **30,000 VND**.
+- Valid orders are persisted and users can view order details later.
+- The confirmation service is called after the order result has been recorded according to the designed workflow.
 
-Một cách tổ chức giản lược:
+A simplified structure:
 
 ```mermaid
 flowchart LR
-    UI["Giao diện đặt hàng"] --> API["Checkout API"]
+    UI["Order UI"] --> API["Checkout API"]
     API --> POLICY["ShippingFeePolicy"]
     API --> REPO["OrderRepository"]
-    REPO --> DB[("Cơ sở dữ liệu")]
+    REPO --> DB[("Database")]
     API --> NOTIFY["Notification adapter"]
-    NOTIFY --> OUT["Dịch vụ thông báo"]
+    NOTIFY --> OUT["Notification service"]
 ```
 
-Các loại test khác nhau quan sát những phần khác nhau của sơ đồ:
+Different types of tests observe different parts of the diagram:
 
-- Test **đơn vị** đặt câu hỏi: cách tính phí theo ba quy tắc có đúng không?
-- Test **tích hợp** đặt câu hỏi: `OrderRepository` có thực sự ghi và đọc đơn đúng ở hệ lưu trữ được chọn không?
-- Test **hợp đồng** đặt câu hỏi: API trả trường và mã lỗi đúng như client kỳ vọng và phía server cam kết không?
-- Test **toàn hệ thống** đặt câu hỏi: người dùng gửi một đơn từ giao diện và xem được kết quả xuyên qua cả chuỗi xử lý không?
+- **Unit** tests ask: is the fee calculation according to the three rules correct?
+- **Integration** tests ask: does `OrderRepository` actually write and read orders correctly in the chosen storage system?
+- **Contract** tests ask: does the API return fields and error codes matching what the client expects and the server commits to?
+- **System** tests ask: can a user submit an order from the UI and view the result across the entire processing chain?
 
-Không thể lấy một câu trả lời “đúng” ở câu hỏi này làm bằng chứng mặc định cho ba câu hỏi còn lại.
+A “correct” answer to one question cannot be taken as default evidence for the other three questions.
 
-## 3. Kiểm thử đơn vị: xác nhận quy tắc ở phạm vi nhỏ
+## 3. Unit testing: confirming rules at a small scope
 
-**Unit test** tập trung vào một đơn vị hành vi và cố gắng giảm ảnh hưởng của những thành phần không liên quan. Vì phạm vi nhỏ, unit test thường chạy nhanh, dễ lặp lại và giúp xác định lỗi gần với nơi phát sinh.
+**Unit tests** focus on a single unit of behavior and try to minimize the influence of unrelated components. Because the scope is small, unit tests usually run fast, are repeatable, and help locate defects close to where they originate.
 
-### 3.1. Ví dụ Java 17: quy tắc phí giao hàng
+### 3.1. Java 17 example: shipping fee policy
 
 ```java
 final class ShippingFeePolicy {
@@ -96,7 +96,7 @@ final class ShippingFeePolicy {
 }
 ```
 
-Có thể kiểm tra các trường hợp có ý nghĩa nghiệp vụ bằng JUnit 5:
+Business-meaningful cases can be checked with JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -130,49 +130,49 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Bộ kiểm thử này cung cấp bằng chứng về:
+This test suite provides evidence regarding:
 
-- **Giá trị biên:** phân biệt `299_999` với `300_000`, giúp phát hiện lỗi nhầm `>` và `>=`.
-- **Nhánh nghiệp vụ:** điều kiện VIP có tác dụng ngay cả khi đơn chưa đạt ngưỡng.
-- **Điều kiện đầu vào:** số âm bị từ chối rõ ràng.
+- **Boundary values:** distinguishing `299_999` from `300_000`, helping catch mistakes between `>` and `>=`.
+- **Business branches:** the VIP condition takes effect even when the order has not reached the threshold.
+- **Input preconditions:** negative numbers are explicitly rejected.
 
-Mã dùng `long` với đơn vị VND để giữ ví dụ đơn giản, không giải quyết đầy đủ bài toán tiền đa tiền tệ hoặc phép chia có làm tròn. Nếu hệ thống có nhiều loại tiền, cần một mô hình số tiền và quy tắc làm tròn phù hợp.
+The code uses `long` with VND units to keep the example simple; it does not fully solve multi-currency money problems or division with rounding. If the system supports multiple currencies, an appropriate monetary model and rounding rule are needed.
 
-**Bộ test này chưa kiểm chứng** dữ liệu trong HTTP request, trạng thái cơ sở dữ liệu, cấu hình triển khai, thông báo gửi ra ngoài, hành vi nhiều luồng hoặc thay đổi chính sách trong tương lai.
+**This test suite does not yet verify** data in HTTP requests, database state, deployment configuration, outbound notifications, multithreaded behavior, or future policy changes.
 
-### 3.2. Tác dụng của test double
+### 3.2. The role of test doubles
 
-Nếu một lớp cần gọi phụ thuộc ngoài, unit test có thể thay phụ thuộc bằng **test double**. Các cách gọi thường gặp:
+If a class needs to call an external dependency, a unit test can replace the dependency with a **test double**. Common terms:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Example |
 | --- | --- | --- |
-| **Stub** | Cung cấp kết quả định sẵn | Kho hàng giả trả “còn 5 sản phẩm” |
-| **Fake** | Có triển khai hoạt động đơn giản phục vụ test | Repository lưu dữ liệu trong một `Map` |
-| **Mock** | Cho phép đặt kỳ vọng và xác nhận các lời gọi/tương tác | Xác nhận `sendReceipt` được gọi đúng một lần |
-| **Spy** | Ghi nhận các lời gọi trên một đối tượng để quan sát | Ghi lại thứ tự gọi `save` và `send` |
-| **Dummy** | Chỉ để điền tham số nhưng không được sử dụng trong ca test | Đối tượng placeholder trong một nhánh không liên quan |
+| **Stub** | Provides predetermined return values | A fake inventory returning “5 items in stock” |
+| **Fake** | Has a simplified working implementation for testing | A repository storing data in a `Map` |
+| **Mock** | Allows setting expectations and verifying calls/interactions | Verifying `sendReceipt` was called exactly once |
+| **Spy** | Records calls on an object for observation | Recording the call order of `save` and `send` |
+| **Dummy** | Only fills parameters and is not used in the test case | A placeholder object in an unrelated branch |
 
-Tên gọi có thể được dùng khác nhau giữa các thư viện và nhóm. Điều quan trọng là phân biệt **đầu vào do test điều khiển** với **hành vi thật mà test đang kiểm tra**.
+Terminology may vary across libraries and teams. What matters is distinguishing **test-controlled inputs** from the **real behavior the test is verifying**.
 
-Ví dụ: một test dùng `FakeOrderRepository` trong bộ nhớ có thể xác nhận `CheckoutService` gọi `save` đúng dữ liệu. Nhưng nó **không chứng minh** lớp repository JDBC tạo được bảng, thực thi SQL hoặc ghi đúng transaction ở cơ sở dữ liệu thật.
+For example, a test using an in-memory `FakeOrderRepository` can verify that `CheckoutService` calls `save` with the right data. However, it **does not prove** that the JDBC repository class creates the table, executes SQL, or commits transactions properly in a real database.
 
-### 3.3. Tránh kiểm thử khóa chặt chi tiết triển khai
+### 3.3. Avoid locking tests tightly to implementation details
 
-Giả sử code được cải thiện từ hai phép `if` thành một biểu thức logic, nhưng hành vi bên ngoài không thay đổi. Test chỉ kiểm tra kết quả nên vẫn xanh. Test khẳng định số lần gọi từng helper private có thể thất bại dù người dùng không thấy khác biệt.
+Suppose code is refactored from two `if` statements into a single logical expression, without changing external behavior. Tests that only check outcomes stay green. Tests asserting exact call counts of private helpers may fail even though users observe no difference.
 
-Nên ưu tiên kiểm tra **hợp đồng quan sát được**: kết quả, lỗi, tác dụng phụ được yêu cầu và bất biến. Kiểm tra tương tác nội bộ chỉ khi **số lần gọi hoặc thứ tự gọi thực sự là một phần của hợp đồng**, chẳng hạn tránh gửi thanh toán hai lần.
+Prefer checking the **observable contract**: outputs, errors, required side effects, and invariants. Verify internal interactions only when **call count or call ordering is truly part of the contract**, such as avoiding sending a payment twice.
 
-## 4. Kiểm thử tích hợp: xác nhận những phần thật có làm việc cùng nhau
+## 4. Integration testing: confirming real parts work together
 
-**Integration test** kiểm tra ranh giới giữa các thành phần, ví dụ repository với cơ sở dữ liệu, adapter với hệ thống tệp, client HTTP với server hoặc bộ mã hóa/giải mã với dữ liệu thực.
+**Integration tests** check the boundaries between components, such as repository with database, adapter with filesystem, HTTP client with server, or encoder/decoder with real data.
 
-Một sai lầm thường gặp là gọi test “tích hợp” nhưng thay **mọi** thành phần có thể gây lỗi bằng mock. Khi đó test có thể chỉ xác minh rằng mock nhận đúng lời gọi, còn sự kết nối thật vẫn chưa được kiểm chứng.
+A common mistake is calling a test “integration” while replacing **every** failure-prone component with a mock. In that case, the test may only verify that the mock receives the expected calls, while the real connection remains unverified.
 
-### 4.1. Ví dụ: repository làm việc với hệ thống tệp thật
+### 4.1. Example: repository working with a real filesystem
 
-Để tạo ví dụ tự chứa và dễ quan sát, ta dùng một repository lưu mỗi đơn vào một tệp văn bản. Đây là **ví dụ về tích hợp với filesystem**, không phải thiết kế lưu đơn production: chưa hỗ trợ transaction nhiều bước, ghi nguyên tử hoặc nhiều tiến trình cập nhật đồng thời.
+To create a self-contained and easily observable example, we use a repository that saves each order into a text file. This is an **example of filesystem integration**, not a production order-storage design: it does not yet support multi-step transactions, atomic writes, or concurrent updates across processes.
 
-Mã Java 17 minh họa:
+Illustrative Java 17 code:
 
 ```java
 import java.io.IOException;
@@ -239,9 +239,9 @@ final class FileOrderRepository implements OrderRepository {
 }
 ```
 
-`record` cần Java 16 trở lên. Ví dụ hạn chế định dạng mã đơn để tránh nhận tùy ý một đường dẫn từ người gọi. `CREATE_NEW` báo lỗi nếu tệp đã tồn tại; đây là hành vi lưu đơn được chọn cho bài học, không mặc nhiên là quy tắc cho mọi repository.
+`record` requires Java 16 or later. The example restricts the order ID format to avoid accepting arbitrary paths from callers. `CREATE_NEW` throws an error if the file already exists; this is the storage behavior chosen for the lesson, not automatically a rule for every repository.
 
-Kiểm thử tích hợp dùng thư mục tạm thật do JUnit 5 quản lý:
+The integration test uses a real temporary directory managed by JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -282,40 +282,40 @@ class FileOrderRepositoryIntegrationTest {
 }
 ```
 
-Trong test này, **`FileOrderRepository`, Java NIO và filesystem thực sự tương tác**. Nếu dùng fake repository bằng `HashMap`, những lỗi như thiếu quyền ghi tệp, đường dẫn sai hoặc cách mã hóa dữ liệu sẽ không được phát hiện.
+In this test, **`FileOrderRepository`, Java NIO, and the real filesystem actually interact**. If a fake repository backed by a `HashMap` were used, defects like missing file write permissions, invalid paths, or data encoding issues would go undetected.
 
-Test vẫn có giới hạn: thư mục tạm trên máy chạy test không nhất thiết có cùng filesystem, quyền truy cập, dung lượng, hành vi sự cố hoặc tải với môi trường production. Tùy rủi ro, cần thêm kiểm thử lỗi I/O, đọc dữ liệu sai định dạng, hiệu năng hoặc khả năng phục hồi.
+The test still has limits: a temporary directory on the test runner does not necessarily have the same filesystem, permissions, capacity, failure behavior, or load as the production environment. Depending on risk, additional tests for I/O errors, malformed data reads, performance, or recoverability are needed.
 
-### 4.2. Nếu hệ thống dùng cơ sở dữ liệu
+### 4.2. If the system uses a database
 
-Với ứng dụng dùng PostgreSQL, MySQL hoặc cơ sở dữ liệu khác, integration test quan trọng cần chạy với **hệ lưu trữ thực và phiên bản/cấu hình phù hợp**, không chỉ thay `OrderRepository` bằng một fake. Những điều nên kiểm chứng gồm:
+For applications using PostgreSQL, MySQL, or another database, key integration tests need to run against **a real storage system with matching version/configuration**, not merely replace `OrderRepository` with a fake. Things that should be verified include:
 
-- Câu SQL thực thi đúng, bao gồm cú pháp riêng của hệ quản trị.
-- Ràng buộc `UNIQUE`, `NOT NULL` và khóa ngoại được thực thi.
-- Chuyển đổi kiểu dữ liệu, múi giờ, độ chính xác số tiền và mapping kết quả.
-- Ranh giới transaction, rollback, mức cô lập hoặc cạnh tranh khi có yêu cầu.
-- Migration schema có hoạt động với trạng thái dữ liệu được hỗ trợ không.
+- SQL statements execute properly, including dialect-specific syntax.
+- `UNIQUE`, `NOT NULL`, and foreign key constraints are enforced.
+- Data type conversions, time zones, monetary precision, and result mapping work properly.
+- Transaction boundaries, rollbacks, isolation levels, or contention behave as required.
+- Schema migrations work with supported data states.
 
-Một cơ sở dữ liệu nhúng có thể giúp test nhanh nhưng **không luôn tái hiện ngữ nghĩa của hệ production**. Với các rủi ro phụ thuộc tính năng riêng của database, chạy một instance cùng loại trong môi trường test thường đem lại bằng chứng mạnh hơn.
+An embedded database can make tests fast, but it **does not always reproduce production semantics**. For risks that depend on database-specific features, running an instance of the same database type in the test environment usually yields stronger evidence.
 
-### 4.3. Thiết lập và dọn dẹp test tích hợp
+### 4.3. Setting up and cleaning up integration tests
 
-Test tích hợp dễ bị ảnh hưởng bởi môi trường. Hãy tạo dữ liệu đầu vào có thể lặp lại, cô lập dữ liệu giữa các test và dọn tài nguyên đúng cách. Nếu test A chỉ xanh sau khi test B chạy trước, bằng chứng của từng test không đáng tin cậy.
+Integration tests are easily affected by the environment. Create repeatable input data, isolate data between tests, and clean up resources properly. If test A only passes after test B runs first, the evidence of each test is unreliable.
 
-Với repository filesystem bên trên, `@TempDir` cung cấp thư mục riêng cho test. Với cơ sở dữ liệu, có thể dùng transaction rollback, schema riêng hoặc container được khởi tạo rõ ràng. Chọn cơ chế dựa trên hành vi thật của ứng dụng: nếu test kiểm tra commit hoặc trigger sau commit, rollback toàn bộ test theo mặc định có thể che mất vấn đề.
+For the filesystem repository above, `@TempDir` provides a separate directory per test. For databases, transaction rollback, isolated schemas, or explicitly initialized containers can be used. Choose the mechanism based on real application behavior: if a test verifies commits or post-commit triggers, rolling back the whole test by default can mask issues.
 
-## 5. Kiểm thử hợp đồng: hai bên có thống nhất ý nghĩa giao tiếp không?
+## 5. Contract testing: do both sides agree on communication semantics?
 
-**Contract test** kiểm tra những điều một bên **cung cấp (provider)** cam kết và bên còn lại **tiêu thụ (consumer)** dựa vào. Đây là cấp độ đặc biệt hữu ích khi các đội hoặc dịch vụ phát triển, triển khai độc lập.
+**Contract tests** verify what a **provider** commits to and what a **consumer** relies on. This level is especially useful when teams or services develop and deploy independently.
 
-Giả sử `Checkout API` công bố endpoint:
+Suppose `Checkout API` exposes an endpoint:
 
 ```http
 GET /orders/ORD-101
 Accept: application/json
 ```
 
-Một phản hồi thành công trong hợp đồng minh họa:
+An illustrative success response in the contract:
 
 ```json
 {
@@ -326,144 +326,144 @@ Một phản hồi thành công trong hợp đồng minh họa:
 }
 ```
 
-Hợp đồng cần làm rõ nhiều hơn việc JSON parse được:
+A contract needs to clarify more than whether JSON is parseable:
 
-| Thành phần | Quy tắc có thể được kiểm chứng |
+| Component | Verifiable rule |
 | --- | --- |
-| **Đường dẫn/phương thức** | `GET /orders/{id}` lấy đơn hiện có |
-| **HTTP status** | `200` khi tìm thấy, `404` khi không tìm thấy (trong phạm vi quyền truy cập cho phép) |
-| **Tên trường và kiểu** | `id` là chuỗi, `totalVnd` là số nguyên không âm |
-| **Ý nghĩa dữ liệu** | `totalVnd` đã bao gồm những khoản nào? Đơn vị là VND, có làm tròn không? |
-| **Trạng thái** | `status` nhận các giá trị nào và ý nghĩa chuyển trạng thái ra sao? |
-| **Tính tương thích** | Trường nào bắt buộc, trường nào tùy chọn; có thể thêm trường mà không làm hỏng client? |
-| **Lỗi** | Mã lỗi công khai, kiểu JSON lỗi và quyền truy cập được xử lý thế nào? |
+| **Path/method** | `GET /orders/{id}` retrieves an existing order |
+| **HTTP status** | `200` when found, `404` when not found (within allowed access scope) |
+| **Field names and types** | `id` is a string, `totalVnd` is a non-negative integer |
+| **Data semantics** | What charges are included in `totalVnd`? Is the unit VND, and is there rounding? |
+| **Status** | Which values can `status` take and what are the state transition semantics? |
+| **Compatibility** | Which fields are required, which are optional; can fields be added without breaking clients? |
+| **Errors** | How are public error codes, error JSON formats, and access permissions handled? |
 
-### 5.1. Consumer test và provider verification
+### 5.1. Consumer tests and provider verification
 
-Một quy trình **consumer-driven contract testing** thường có hai phía:
+A **consumer-driven contract testing** workflow typically has two sides:
 
-1. **Consumer xác định kỳ vọng thực sự sử dụng.** Ví dụ client cần `id`, `totalVnd` và `status`, phản hồi `200` có đúng kiểu dữ liệu. Consumer chạy test với mock server theo hợp đồng này.
-2. **Provider kiểm chứng cùng hợp đồng trên triển khai API thật.** Provider thiết lập dữ liệu/trạng thái đầu vào, thực hiện yêu cầu và xác nhận phản hồi tuân thủ kỳ vọng. Các công cụ như Pact có thể hỗ trợ chia sẻ và xác minh hợp đồng giữa hai bên.
-3. **Quản lý phiên bản và quá trình phát hành.** Đội phát triển xác định phiên bản provider có tương thích với consumer đang dùng trước khi triển khai thay đổi gây ảnh hưởng.
+1. **The consumer defines the expectations it actually uses.** For instance, the client needs `id`, `totalVnd`, and `status`, and expects a `200` response with the right data types. The consumer runs tests against a mock server following this contract.
+2. **The provider verifies the same contract against the real API implementation.** The provider sets up input data/state, executes the requests, and asserts that responses adhere to expectations. Tools like Pact can help share and verify contracts between both sides.
+3. **Version and release management.** Development teams determine whether a provider version is compatible with active consumers before deploying breaking changes.
 
 ```mermaid
 flowchart LR
-    CONS["Consumer test"] --> CONTRACT["Hợp đồng được công bố"]
+    CONS["Consumer test"] --> CONTRACT["Published contract"]
     CONTRACT --> VERIFY["Provider verification"]
-    VERIFY --> PROVIDER["API provider thật"]
+    VERIFY --> PROVIDER["Real provider API"]
 ```
 
-**Chỉ chạy consumer test với mock server chưa chứng minh provider thật đáp ứng hợp đồng.** Ngược lại, chỉ kiểm tra provider trả một JSON mẫu chưa chứng minh consumer xử lý đúng những trường mà nó cần. Giá trị của contract testing là **cả hai phía cùng kiểm chứng một kỳ vọng**.
+**Running only consumer tests against a mock server does not prove the real provider fulfills the contract.** Conversely, checking only that the provider returns sample JSON does not prove the consumer handles the fields it needs correctly. The value of contract testing is that **both sides verify the same expectation**.
 
-Một **API schema** (ví dụ OpenAPI/JSON Schema) hỗ trợ xác định định dạng và kiểu dữ liệu. Tuy nhiên, định dạng hợp lệ chưa tự chứng minh ngữ nghĩa nghiệp vụ. Một API trả `totalVnd: 330000` có thể đúng schema nhưng sai nếu con số không bao gồm phí giao hàng theo hợp đồng.
+An **API schema** (such as OpenAPI/JSON Schema) helps define formats and data types. However, a valid format does not by itself prove business semantics. An API returning `totalVnd: 330000` can satisfy the schema while still being wrong if the number excludes shipping fees required by the contract.
 
-### 5.2. Contract test có khác integration test không?
+### 5.2. Is contract testing different from integration testing?
 
-Cả hai có thể cùng đi qua HTTP, nên tên loại không được quyết định chỉ bằng công cụ chạy test.
+Both can go over HTTP, so the category is not determined solely by the test runner tool.
 
-- Test gửi request từ client thật tới một server thật trong môi trường tích hợp để xác nhận toàn bộ đường truyền có thể xem là **integration test**.
-- Test xác nhận các kỳ vọng ổn định mà consumer và provider dùng để phối hợp phát hành là **contract test**.
-- Một ca test có thể cung cấp bằng chứng cho **cả hai**, nếu phạm vi được thiết kế phù hợp.
+- A test sending requests from a real client to a real server in an integration environment to verify the entire communication path can be viewed as an **integration test**.
+- A test verifying stable expectations that consumer and provider use to coordinate releases is a **contract test**.
+- A single test case can provide evidence for **both**, if its scope is designed appropriately.
 
-Contract test thường **không xác nhận toàn bộ quy trình nghiệp vụ**, dữ liệu đã được commit đúng ở mọi tình huống hoặc hệ thống có thể chịu tải lớn. Nó chỉ xác minh một tập điều kiện giao tiếp có chủ đích.
+Contract tests usually **do not verify the full business workflow**, whether data is committed properly in all scenarios, or whether the system handles heavy load. They verify an intentional set of communication conditions.
 
-### 5.3. Thay đổi tương thích và thay đổi phá vỡ hợp đồng
+### 5.3. Compatible changes versus contract-breaking changes
 
-Một thay đổi có thể trông nhỏ ở provider nhưng gây lỗi lớn phía consumer:
+A change that looks minor on the provider side can cause major failures on the consumer side:
 
-- Đổi tên `totalVnd` thành `amount` khi client đang yêu cầu trường cũ.
-- Đổi số nguyên sang chuỗi có ký hiệu tiền tệ.
-- Bỏ giá trị trạng thái mà client đang xử lý.
-- Đổi ý nghĩa `200` từ “đã lưu thành công” thành “đã đưa vào hàng đợi”.
-- Thay ngữ nghĩa xử lý lỗi, ví dụ trả `500` cho xung đột nghiệp vụ mà trước đây trả `409`.
+- Renaming `totalVnd` to `amount` while clients still expect the old field.
+- Changing an integer into a string with a currency symbol.
+- Removing a status value that the client currently handles.
+- Changing the meaning of `200` from “saved successfully” to “queued”.
+- Changing error semantics, such as returning `500` for a business conflict that previously returned `409`.
 
-Việc thêm một trường tùy chọn thường dễ tương thích hơn, nhưng còn tùy cách consumer parse: một client từ chối trường lạ có thể bị ảnh hưởng. **Khả năng tương thích phải được kiểm chứng theo hành vi consumer thực tế**, không chỉ suy đoán từ phiên bản API.
+Adding an optional field is usually easier to keep compatible, but it depends on how consumers parse responses: a client that rejects unknown fields can break. **Compatibility must be verified against actual consumer behavior**, not merely guessed from API versioning.
 
-## 6. Kiểm thử toàn hệ thống và end-to-end: luồng có thực sự hoàn thành?
+## 6. System and end-to-end testing: does the flow truly complete?
 
-**System test** đánh giá hệ thống được lắp ghép như một đơn vị theo yêu cầu đặt ra. **End-to-end (E2E) test** thường đi từ điểm vào gần với người dùng hoặc hệ tích hợp đến kết quả cuối qua nhiều thành phần.
+**System testing** evaluates the assembled system as a whole against stated requirements. **End-to-end (E2E) testing** typically runs from an entry point close to the user or integrating system through to the final outcome across multiple components.
 
-Hai thuật ngữ thường được dùng gần nhau nhưng không hoàn toàn đồng nhất. Một system test có thể kiểm tra một chức năng qua API mà không mở giao diện. Một E2E test có thể đi từ trình duyệt, qua backend và cơ sở dữ liệu, đến trang hiển thị kết quả.
+The two terms are often used closely together, though they are not identical. A system test may verify a feature through the API without opening a UI. An E2E test may go from a browser, through the backend and database, to the confirmation display page.
 
-Ví dụ kịch bản nghiệp vụ:
+Illustrative business scenario:
 
 ```gherkin
-Feature: Đặt hàng với phí giao hàng
+Feature: Order placement with shipping fee
 
-  Scenario: Khách thường đặt đơn đúng ngưỡng miễn phí
-    Given khách hàng đã đăng nhập
-    And giỏ hàng có tổng tiền hàng 300000 VND
-    When khách xác nhận đặt hàng
-    Then hệ thống hiển thị phí giao hàng 0 VND
-    And tổng tiền đơn phản ánh đúng quy tắc đã công bố
-    And đơn hàng được ghi nhận và có thể xem lại trong lịch sử
+  Scenario: Regular customer places an order at the free-shipping threshold
+    Given the customer is logged in
+    And the cart has a merchandise subtotal of 300000 VND
+    When the customer confirms the order
+    Then the system displays a shipping fee of 0 VND
+    And the order total reflects the published rules
+    And the order is recorded and viewable in history
 ```
 
-Đây là **đặc tả hành vi minh họa theo cú pháp Gherkin**. Để tự động chạy, dự án phải triển khai các step và thiết lập môi trường tương ứng. Một kịch bản viết bằng Gherkin chưa tự trở thành bằng chứng khi chưa được thực thi.
+This is an **illustrative behavior specification in Gherkin syntax**. To run automatically, the project must implement the step definitions and set up the corresponding environment. A scenario written in Gherkin does not automatically become evidence until it is executed.
 
-Nếu môi trường test dùng dịch vụ email giả hoặc cổng thanh toán sandbox, cần ghi rõ. Chạy toàn bộ ứng dụng trong môi trường test với sandbox có thể cho bằng chứng tốt về **luồng ứng dụng**, nhưng chưa chứng minh giao dịch thật và cấu hình production của nhà cung cấp bên ngoài đã được kiểm chứng.
+If the test environment uses a fake email service or a payment gateway sandbox, this must be stated explicitly. Running the entire application in a test environment with a sandbox can provide good evidence for the **application flow**, but it does not prove that real transactions and production configurations of external providers have been verified.
 
-### 6.1. E2E phát hiện điều gì mà unit test không thấy?
+### 6.1. What does E2E catch that unit tests miss?
 
-Ví dụ một thay đổi ở API khiến frontend gửi `subtotal` thay vì `subtotalVnd`. `ShippingFeePolicyTest` vẫn xanh vì nó gọi chính xác hàm tính phí; E2E có thể phát hiện dữ liệu không đi qua được từ giao diện đến backend.
+Suppose an API change causes the frontend to send `subtotal` instead of `subtotalVnd`. `ShippingFeePolicyTest` stays green because it calls the fee calculation method directly; E2E can catch that data fails to pass from the UI to the backend.
 
-Một luồng E2E cũng có thể phát hiện:
+An E2E flow can also uncover:
 
-- Cấu hình sai địa chỉ service, routing hoặc quyền truy cập.
-- Migration dữ liệu chưa chạy, schema không tương thích.
-- UI hiển thị sai đơn vị tiền hoặc thông báo.
-- Các thành phần riêng đều đúng nhưng quy trình nối chúng sai.
-- Lỗi gắn với session, xác thực, môi trường hoặc dữ liệu thực tế của hành trình người dùng.
+- Misconfigured service addresses, routing, or access permissions.
+- Unapplied data migrations or incompatible schemas.
+- UI displaying the wrong currency unit or message.
+- Individual components being correct while the workflow wiring them together is wrong.
+- Bugs tied to sessions, authentication, environment, or realistic user-journey data.
 
-### 6.2. Vì sao không viết mọi kiểm thử dưới dạng E2E?
+### 6.2. Why not write every test as E2E?
 
-E2E thường tốn thời gian thiết lập, dễ phụ thuộc môi trường và khó định vị nguyên nhân khi thất bại. Nếu một kịch bản thất bại vì trình duyệt không tải trang, ta chưa biết lỗi ở UI, API, database hay mạng.
+E2E tests usually take time to set up, depend heavily on the environment, and make root-cause diagnosis harder when they fail. If a scenario fails because the browser could not load the page, we do not immediately know whether the fault lies in the UI, API, database, or network.
 
-Một bộ E2E bao phủ mọi tổ hợp giá trị của quy tắc tính phí sẽ chậm và dễ gây nhiễu, trong khi nhiều trường hợp có thể kiểm tra bằng unit test trong vài mili giây. E2E nên tập trung vào **hành trình quan trọng, đường tích hợp có rủi ro và những lỗi chỉ xuất hiện khi ghép hệ thống**.
+An E2E suite covering every combination of fee calculation values would be slow and noisy, whereas many cases can be checked by unit tests in a few milliseconds. E2E should focus on **critical journeys, risky integration paths, and defects that only appear when the system is assembled**.
 
-Nếu người dùng cần kiểm chứng một kết quả qua UI, hãy viết assertion dựa trên kết quả người dùng quan sát được, tránh buộc test phụ thuộc vào selector hoặc thời điểm chờ không ổn định. Nên chờ một **điều kiện hoàn tất cụ thể** thay vì ngủ một khoảng thời gian cố định.
+When verifying an outcome through the UI, write assertions based on user-observable results rather than coupling tests to fragile selectors or timing. Wait for a **specific completion condition** instead of sleeping for a fixed duration.
 
-## 7. Chọn loại kiểm thử dựa trên lỗi muốn phát hiện
+## 7. Choosing test types based on the defects you want to detect
 
-Đặt câu hỏi: **“Nếu việc này bị sai, loại test nào cho bằng chứng trực tiếp với chi phí hợp lý?”**
+Ask: **“If this goes wrong, which type of test provides direct evidence at a reasonable cost?”**
 
-| Rủi ro | Bằng chứng chính nên có | Bằng chứng bổ sung khi cần |
+| Risk | Primary evidence to have | Supplementary evidence when needed |
 | --- | --- | --- |
-| Nhầm `>` với `>=` ở ngưỡng miễn phí | Unit test các giá trị biên | E2E một hành trình đại diện |
-| SQL lưu giá trị tiền sai cột hoặc sai độ chính xác | Integration test với database phù hợp | System test qua API |
-| Đổi tên trường JSON khiến ứng dụng di động không đọc được | Contract test cả consumer và provider | E2E/API integration |
-| Quy trình checkout gọi gửi xác nhận trước khi lưu | Unit/component test thứ tự điều phối có ý nghĩa nghiệp vụ | Integration hoặc E2E với phụ thuộc thật |
-| Người dùng đặt hàng nhưng không thấy đơn trong lịch sử | System/E2E test | Integration test repository và API |
-| Hai yêu cầu đồng thời cùng giữ một sản phẩm cuối | Concurrency/integration test tại nơi sở hữu tồn kho | Kiểm thử giao dịch và tải ở mức hệ thống |
-| Client retry thanh toán gây giao dịch trùng | Contract + integration về idempotency và trạng thái lỗi | E2E với sandbox hoặc môi trường kiểm chứng phù hợp |
-| Phiên bản mới không kết nối được dịch vụ ngoài | Integration test với cấu hình/phụ thuộc đại diện | Smoke test sau triển khai |
+| Mixing up `>` and `>=` at free-shipping threshold | Unit tests on boundary values | One representative E2E journey |
+| SQL saves monetary value in wrong column or precision | Integration test with matching database | System test via API |
+| Renaming JSON field breaks mobile app parsing | Contract tests for both consumer and provider | E2E/API integration |
+| Checkout flow sends confirmation before persisting | Unit/component test for business-meaningful orchestration order | Integration or E2E with real dependencies |
+| User places an order but does not see it in history | System/E2E test | Repository and API integration tests |
+| Two concurrent requests both reserve the last item | Concurrency/integration test where inventory is owned | System-level transaction and load testing |
+| Client payment retry causes duplicate charge | Contract + integration tests on idempotency and error states | E2E with sandbox or suitable verification environment |
+| New version fails to connect to external service | Integration test with representative configuration/dependency | Post-deployment smoke test |
 
-Một rủi ro quan trọng thường cần **nhiều mức bằng chứng**. Ví dụ quy tắc thanh toán đúng về công thức chưa đủ; còn cần xác định giao dịch, lưu kết quả và xử lý lỗi bên ngoài.
+A major risk often requires **multiple levels of evidence**. For instance, getting the payment formula right is not enough; you also need to verify transaction recording, persistence, and external error handling.
 
-### 7.1. Mô hình “kim tự tháp kiểm thử” là gợi ý, không phải quota
+### 7.1. The “test pyramid” is a guideline, not a quota
 
-Mô hình test pyramid thường khuyến nghị nhiều kiểm thử đơn vị nhanh, ít kiểm thử tích hợp hơn và số lượng E2E chọn lọc. Ý tưởng là nhận được phản hồi sớm, giảm chi phí chạy và thuận tiện xác định lỗi.
+The test pyramid model generally recommends many fast unit tests, fewer integration tests, and a selective set of E2E tests. The idea is to get early feedback, reduce execution cost, and locate defects easily.
 
-Tuy nhiên, **không có tỷ lệ cứng** áp dụng cho mọi dự án. Một thư viện thuật toán có thể cần rất nhiều unit test và ít E2E; một ứng dụng chủ yếu làm nhiệm vụ kết nối nhiều dịch vụ có thể cần nhiều integration/contract test hơn. Chọn cơ cấu dựa trên rủi ro, kiến trúc, khả năng kiểm soát môi trường và chi phí bảo trì test.
+However, **no rigid ratio** applies to every project. An algorithmic library may need lots of unit tests and few E2E tests; an application whose main job is wiring multiple services together may need more integration and contract tests. Choose the mix based on risk, architecture, environment controllability, and test maintenance cost.
 
 ```mermaid
 flowchart TB
-    E["Ít E2E chọn lọc: hành trình quan trọng"]
-    I["Integration + Contract: ranh giới cần tin cậy"]
-    U["Nhiều Unit: quy tắc và trường hợp biên"]
+    E["Few selective E2E: critical journeys"]
+    I["Integration + Contract: boundaries requiring trust"]
+    U["Many Unit: rules and boundary cases"]
     E --- I
     I --- U
 ```
 
-Sơ đồ thể hiện một **định hướng kinh tế kiểm thử**, không phải chỉ tiêu phần trăm bắt buộc.
+The diagram illustrates a **test economics guideline**, not a mandatory percentage target.
 
-## 8. Bằng chứng mạnh cần test đáng tin cậy
+## 8. Strong evidence requires reliable tests
 
-Một test xanh chỉ hữu ích nếu nó thực sự quan sát hành vi cần quan tâm và có thể chạy lặp lại trong điều kiện kiểm soát được.
+A passing test is only useful if it genuinely observes the behavior of interest and can be run repeatedly under controlled conditions.
 
-### 8.1. Kiểm tra kết quả thay vì chỉ gọi cho “có chạy”
+### 8.1. Check outcomes instead of just calling “to see it run”
 
-Ví dụ yếu:
+Weak example:
 
 ```java
 @Test
@@ -472,27 +472,27 @@ void checkoutDoesNotThrow() {
 }
 ```
 
-Nếu hợp đồng yêu cầu ghi đúng tổng tiền, lưu đơn và phản hồi trạng thái, việc “không ném exception” chưa đủ. Test cần assert kết quả hoặc tác dụng phụ quan sát được liên quan đến yêu cầu. Dĩ nhiên, một API **được thiết kế chỉ để không ném lỗi** vẫn có thể kiểm tra như vậy, nhưng đó phải là chủ đích.
+If the contract requires recording the right total, saving the order, and returning a status, “not throwing an exception” is insufficient. The test must assert the outcome or observable side effects related to the requirement. Of course, an API **designed specifically only not to throw errors** can be tested this way, but that must be intentional.
 
-### 8.2. Tránh test bất định (flaky)
+### 8.2. Avoid non-deterministic (flaky) tests
 
-Một test thất bại ngẫu nhiên vì phụ thuộc vào đồng hồ, thứ tự test, mạng hoặc lịch chạy luồng làm nhóm khó phân biệt lỗi sản phẩm thật với lỗi môi trường kiểm thử.
+A test that fails intermittently due to clocks, test ordering, network, or thread scheduling makes it hard for teams to distinguish real product bugs from test environment failures.
 
-Các cách giảm bất định gồm:
+Ways to reduce non-determinism include:
 
-- **Kiểm soát thời gian:** truyền `Clock` vào logic phụ thuộc thời gian thay vì đọc `Instant.now()` ở nhiều nơi không kiểm soát.
-- **Kiểm soát dữ liệu:** dùng fixture rõ ràng, không dựa vào dữ liệu còn sót từ lần chạy trước.
-- **Đợi sự kiện thực:** dùng `CountDownLatch`, future hoặc điều kiện chờ phù hợp thay vì `Thread.sleep` tùy đoán.
-- **Cô lập tài nguyên:** dùng thư mục, schema hoặc dữ liệu riêng cho các test chạy song song.
-- **Giới hạn phụ thuộc mạng:** thay phụ thuộc ngoài ở unit test; giữ các integration test cần mạng trong môi trường có thể kiểm soát.
+- **Control time:** pass a `Clock` into time-dependent logic instead of calling `Instant.now()` in uncontrolled places.
+- **Control data:** use explicit fixtures and do not rely on leftover data from previous runs.
+- **Wait for real events:** use `CountDownLatch`, futures, or proper wait conditions instead of arbitrary `Thread.sleep` guesses.
+- **Isolate resources:** use separate directories, schemas, or datasets for tests running in parallel.
+- **Limit network dependencies:** substitute external dependencies in unit tests; keep network-dependent integration tests in controllable environments.
 
-Không nên giải quyết flaky test chỉ bằng cách thử chạy lại vô hạn. Việc retry có thể phục vụ phân loại sự cố tạm thời, nhưng test cần được điều tra để hiểu nguyên nhân.
+Do not resolve flaky tests merely by retrying them indefinitely. Retrying can help triage transient incidents, but the test must be investigated to understand the root cause.
 
-### 8.3. Coverage không đồng nghĩa với chất lượng
+### 8.3. Coverage does not equal quality
 
-**Code coverage** đo phần mã được thực thi trong kiểm thử theo các tiêu chí như dòng lệnh hoặc nhánh. Nó giúp chỉ ra những phần chưa được chạm tới, nhưng không đo trực tiếp chất lượng assertion.
+**Code coverage** measures which parts of the code were executed during testing according to criteria like lines or branches. It helps reveal untouched areas, but it does not directly measure assertion quality.
 
-Ví dụ:
+For example:
 
 ```java
 @Test
@@ -501,100 +501,100 @@ void touchesShippingPolicy() {
 }
 ```
 
-Test này có thể tăng coverage nhưng không kiểm tra kết quả. Trong khi đó, một test ở giá trị biên với assertion đúng thường có giá trị cao hơn dù số dòng thực thi không nhiều.
+This test can increase coverage without checking the result. Meanwhile, a boundary test with proper assertions usually has much higher value even if it executes few lines.
 
-**Mutation testing** có thể hỗ trợ đánh giá sức mạnh test: công cụ cố tình thay đổi nhỏ trong mã, chẳng hạn đổi `>=` thành `>`, rồi xem bộ test có phát hiện sự thay đổi hay không. Nó cũng có giới hạn: kết quả phụ thuộc loại mutation, khả năng chạy test, chi phí thực thi và chất lượng mã được chọn. Không nên dùng một chỉ số duy nhất làm thước đo toàn bộ độ tin cậy.
+**Mutation testing** can help evaluate test strength: the tool intentionally introduces small changes in the code, such as changing `>=` to `>`, and checks whether the test suite detects the change. It also has limits: results depend on mutant types, test execution capability, runtime cost, and selected code quality. No single metric should be used as the sole measure of overall reliability.
 
-### 8.4. Kết quả kiểm thử phải gắn với phiên bản và điều kiện chạy
+### 8.4. Test results must be tied to version and execution conditions
 
-Báo cáo “150 test xanh” thiếu thông tin nếu không biết test nào, ở commit nào, trong môi trường nào và những thành phần nào bị thay thế.
+A report saying “150 passing tests” lacks information if we do not know which tests ran, on which commit, in which environment, and which components were substituted.
 
-Một báo cáo hữu ích nên thể hiện:
+A useful report should show:
 
-| Thông tin | Lý do cần |
+| Information | Why it is needed |
 | --- | --- |
-| Commit/build được kiểm tra | Kết quả gắn với phiên bản cụ thể |
-| Danh sách test/suite và số lượng pass/fail/skip | Biết những kiểm chứng nào đã chạy và những gì bị bỏ qua |
-| Môi trường và phiên bản phụ thuộc | Có thể tái hiện khi lỗi chỉ xuất hiện ở cấu hình nhất định |
-| Dữ liệu test và phạm vi | Hiểu mức đại diện của bằng chứng |
-| Cảnh báo flaky hoặc test bị vô hiệu hóa | Không nhầm kết quả xanh với kiểm tra đã hoàn chỉnh |
-| Liên kết log/artifact khi thất bại | Hỗ trợ chẩn đoán và khắc phục |
+| Commit/build tested | Ties results to a specific version |
+| List of tests/suites and pass/fail/skip counts | Shows which verifications ran and what was skipped |
+| Environment and dependency versions | Enables reproduction when bugs appear only under specific configurations |
+| Test data and scope | Clarifies how representative the evidence is |
+| Flaky warnings or disabled tests | Prevents confusing a green run with complete verification |
+| Links to logs/artifacts on failure | Supports diagnosis and remediation |
 
-Không phải mọi test cần ghi lại tất cả thông tin bằng tay; CI, công cụ test report và cấu hình môi trường có thể thu thập tự động.
+Not every test requires recording all this manually; CI, test reporting tools, and environment configuration can collect it automatically.
 
-## 9. Quy trình xây chiến lược kiểm thử cho một thay đổi
+## 9. Workflow for building a test strategy for a change
 
-Giả sử đội phát triển thay quy tắc “đơn từ 300.000 VND miễn phí vận chuyển” thành “đơn từ 350.000 VND miễn phí vận chuyển”.
+Suppose the development team changes the rule “orders from 300,000 VND get free shipping” to “orders from 350,000 VND get free shipping”.
 
-Một trình tự hợp lý:
+A reasonable sequence:
 
-1. **Làm rõ hợp đồng nghiệp vụ.** Ngưỡng áp dụng trước hay sau giảm giá? VIP có tiếp tục miễn phí không? Thời điểm hiệu lực là khi nào?
-2. **Viết unit test về quy tắc mới.** Dùng `349_999`, `350_000`, `350_001`; kiểm tra VIP và đầu vào không hợp lệ.
-3. **Xác định ranh giới bị ảnh hưởng.** Nếu API hoặc cơ sở dữ liệu có lưu phí và tổng tiền, chọn integration test kiểm tra mapping/ghi đọc đúng.
-4. **Xem hợp đồng client/provider.** Nếu thay đổi tên trường hoặc ý nghĩa phản hồi, cập nhật và kiểm chứng contract test từ cả hai phía. Nếu chỉ đổi ngưỡng mà cấu trúc API giữ nguyên, contract test định dạng có thể không thay đổi; vẫn cần kiểm chứng quy tắc ở mức thích hợp.
-5. **Chạy một hành trình quan trọng.** Đặt đơn ở ngưỡng mới và xác nhận số tiền hiển thị/lưu lại phù hợp. Không nhất thiết nhân toàn bộ bảng trường hợp biên lên E2E.
-6. **Xem xét các rủi ro ngoài luồng cơ bản.** Kiểm tra cách làm tròn, xung đột đồng thời, đơn hàng đang xử lý hoặc điều kiện triển khai theo yêu cầu thực tế.
-7. **Lưu bằng chứng chạy.** Gắn test result với phiên bản thay đổi; ghi rõ những phụ thuộc được giả lập và những phần chưa được kiểm chứng.
+1. **Clarify the business contract.** Does the threshold apply before or after discounts? Do VIPs still get free shipping? When does it take effect?
+2. **Write unit tests for the new rule.** Use `349_999`, `350_000`, `350_001`; check VIP and invalid inputs.
+3. **Identify affected boundaries.** If the API or database stores fees and totals, select integration tests checking proper mapping and persistence.
+4. **Review client/provider contracts.** If field names or response semantics change, update and verify contract tests on both sides. If only the threshold changes while API structure remains intact, format contract tests may not change; the rule still needs verification at an appropriate level.
+5. **Run a critical journey.** Place an order at the new threshold and confirm the displayed/saved amount matches. There is no need to multiply the entire boundary table into E2E tests.
+6. **Review risks outside the happy path.** Check rounding, concurrency conflicts, in-flight orders, or deployment conditions according to real requirements.
+7. **Record execution evidence.** Tie test results to the change version; note which dependencies were mocked and which parts remain unverified.
 
-Các bước này giúp nhóm **chọn bằng chứng phù hợp cho đúng mức rủi ro**, thay vì mặc định “thêm nhiều test hơn” là giải pháp duy nhất.
+These steps help the team **select appropriate evidence for the right risk level**, rather than defaulting to “add more tests” as the only answer.
 
-### Những dấu hiệu cần xem lại chiến lược
+### Signs that your strategy needs review
 
-- Unit test nhiều nhưng lỗi vẫn tập trung ở database hoặc cấu hình triển khai: tăng bằng chứng tích hợp tại nơi xảy ra lỗi.
-- Mỗi lần đổi API phải họp nhiều đội và chỉ phát hiện lỗi sau khi phát hành: xem xét contract testing cùng quy trình quản lý tương thích.
-- E2E rất chậm và khó xác định lỗi: tách bớt kiểm tra quy tắc xuống unit/component, giữ các hành trình hệ thống có giá trị cao.
-- Test thường xuyên thất bại vì dữ liệu môi trường bị chia sẻ: sửa cách cô lập fixture, không chỉ tăng timeout.
-- Có rủi ro hiệu năng hoặc bảo mật: bổ sung kiểm thử hiệu năng/bảo mật chuyên biệt; bốn loại kiểm thử trên **không tự bao phủ** mọi thuộc tính chất lượng.
+- Many unit tests exist, yet defects still concentrate in the database or deployment configuration: strengthen integration evidence where failures occur.
+- Every API change requires multi-team meetings and bugs are only discovered after release: consider contract testing along with compatibility management processes.
+- E2E tests are very slow and hard to diagnose: push rule checks down to unit/component tests and keep high-value system journeys.
+- Tests fail frequently due to shared environment data: fix fixture isolation rather than merely increasing timeouts.
+- Performance or security risks exist: add dedicated performance/security testing; the four test types above **do not automatically cover** every quality attribute.
 
-## 10. Những ngộ nhận cần tránh
+## 10. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Unit test xanh thì chức năng chắc chắn chạy được trên production.” | Unit test thường cô lập hạ tầng và chỉ kiểm tra các điều kiện đã chọn. |
-| “Dùng mock database là integration test.” | Nếu toàn bộ giao tiếp được giả lập, chưa kiểm chứng adapter với database thật. |
-| “Contract test chính là test toàn bộ luồng API.” | Contract test tập trung kỳ vọng giao tiếp; chưa bảo đảm quy trình nghiệp vụ hay môi trường triển khai hoàn chỉnh. |
-| “E2E xanh là không cần unit test.” | E2E có thể bỏ sót nhiều giá trị biên và khó xác định nguyên nhân khi lỗi. |
-| “100% coverage nghĩa là không còn bug.” | Coverage chỉ đo phần mã được chạy; assertion và tính đại diện mới quyết định giá trị bằng chứng. |
-| “Mọi dự án phải có cùng tỷ lệ unit/integration/E2E.” | Cơ cấu test phụ thuộc kiến trúc, rủi ro và chi phí chạy/bảo trì. |
-| “Test tích hợp cần gọi mọi dịch vụ bên ngoài thật.” | Có thể chọn ranh giới cần thật và dùng sandbox/stub ở nơi khác; phải ghi rõ điều đã kiểm chứng. |
-| “Một test xanh ở máy cá nhân chứng minh CI sẽ xanh.” | Môi trường, phiên bản phụ thuộc và dữ liệu có thể khác; cần kết quả trên hệ thống kiểm chứng mục tiêu. |
+| “Passing unit tests mean the feature will definitely work in production.” | Unit tests usually isolate infrastructure and only check chosen conditions. |
+| “Using a mock database is an integration test.” | If all communication is mocked, the adapter has not been verified against a real database. |
+| “Contract testing is testing the whole API flow.” | Contract testing focuses on communication expectations; it does not guarantee business workflows or full deployment environments. |
+| “Passing E2E means unit tests are unnecessary.” | E2E can miss many boundary values and makes root-cause diagnosis harder when failing. |
+| “100% coverage means zero bugs.” | Coverage only measures executed code; assertions and representativeness determine evidence value. |
+| “Every project must have the same unit/integration/E2E ratio.” | Test composition depends on architecture, risk, and execution/maintenance cost. |
+| “Integration tests must call every real external service.” | You can choose which boundaries must be real and use sandboxes/stubs elsewhere; document what was verified. |
+| “A test passing locally proves CI will pass.” | Environments, dependency versions, and data may differ; results on the target verification system are needed. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Câu 1.** Một test gọi trực tiếp `ShippingFeePolicy.calculate` với `subtotalVnd = 300_000` rồi assert trả `0`. Đây là loại test nào? Nó không kiểm chứng điều gì?
+**Question 1.** A test calls `ShippingFeePolicy.calculate` directly with `subtotalVnd = 300_000` and asserts it returns `0`. What type of test is this? What does it not verify?
 
-*Gợi ý:* Là unit test cho quy tắc phí. Nó chưa kiểm tra cách API truyền dữ liệu, cách repository lưu đơn và luồng giao diện.
+*Hint:* It is a unit test for the fee rule. It does not check how the API passes data, how the repository saves orders, or the UI flow.
 
-**Câu 2.** Một test cấu hình `OrderRepository` mock trả kết quả lưu thành công, sau đó xác nhận `CheckoutService` đã gọi `save`. Có thể khẳng định cơ sở dữ liệu production ghi đúng không?
+**Question 2.** A test configures a mock `OrderRepository` to return a successful save result, then verifies `CheckoutService` called `save`. Can we conclude the production database writes properly?
 
-*Gợi ý:* Không. Test chứng minh tương tác của mã gọi với mock. Muốn kiểm tra truy vấn, mapping và transaction cần kiểm thử với hạ tầng lưu trữ phù hợp.
+*Hint:* No. The test proves interaction between the caller code and the mock. Checking queries, mapping, and transactions requires testing against suitable storage infrastructure.
 
-**Câu 3.** Consumer test mong đợi trường `totalVnd` trong JSON, nhưng provider đổi tên trường thành `amount`. Loại kiểm thử nào giúp phát hiện vấn đề trước khi triển khai độc lập?
+**Question 3.** Consumer tests expect the `totalVnd` field in JSON, but the provider renames it to `amount`. Which type of testing catches this issue before independent deployment?
 
-*Gợi ý:* Contract test được kiểm chứng ở phía provider và consumer; nó cho biết thay đổi làm vỡ kỳ vọng giao tiếp.
+*Hint:* Contract testing verified on both provider and consumer sides; it shows that the change breaks communication expectations.
 
-**Câu 4.** Một E2E test từ màn hình checkout thành công với tổng 350.000 VND. Có cần unit test các giá trị 299.999, 300.000 và VIP không?
+**Question 4.** An E2E test from the checkout screen succeeds with a subtotal of 350,000 VND. Are unit tests for 299,999, 300,000, and VIP still needed?
 
-*Gợi ý:* Tùy yêu cầu, nhưng nên dùng unit test cho những trường hợp biên quan trọng vì E2E một hành trình chưa chứng minh toàn bộ quy tắc. Hãy kiểm tra theo ngưỡng chính sách đang có hiệu lực.
+*Hint:* Depending on requirements, unit tests should be used for important boundary cases because a single E2E journey does not prove the entire rule set. Check against the active policy thresholds.
 
-**Câu 5.** Tại sao test lưu rồi đọc đơn bằng `@TempDir` được xem là tích hợp với filesystem, còn test dùng `HashMap` giả repository không cung cấp cùng bằng chứng?
+**Question 5.** Why is a test that saves and reads an order using `@TempDir` considered filesystem integration, while a test using a `HashMap` fake repository does not provide the same evidence?
 
-*Gợi ý:* `@TempDir` khiến mã lưu/đọc thực sự sử dụng đường dẫn và API filesystem. Fake bằng `HashMap` bỏ qua các nguy cơ như file, quyền ghi, mã hóa và thao tác I/O.
+*Hint:* `@TempDir` causes the save/read code to actually use filesystem paths and APIs. A `HashMap` fake bypasses risks like files, write permissions, encoding, and I/O operations.
 
-**Câu 6.** Bộ kiểm thử có 100% line coverage nhưng test không có assertion. Điều gì có thể xảy ra?
+**Question 6.** A test suite has 100% line coverage, but tests contain no assertions. What can happen?
 
-*Gợi ý:* Mã được thực thi mà kết quả sai không bị phát hiện. Cần assertion theo hợp đồng và test dữ liệu có khả năng phân biệt hành vi đúng/sai.
+*Hint:* Code executes without wrong results being detected. Assertions matching the contract and test data capable of distinguishing right from wrong behavior are required.
 
-**Câu 7.** Khi hệ thống nhiều người dùng đôi lúc bán vượt tồn kho, nên bổ sung loại bằng chứng nào?
+**Question 7.** When a multi-user system occasionally oversells inventory, what type of evidence should be added?
 
-*Gợi ý:* Kiểm thử đồng thời và tích hợp trên cơ chế sở hữu tồn kho thật (ví dụ transaction/locking tại database), có thể bổ sung kiểm thử tải và E2E. Chỉ unit test tính phí không chạm tới rủi ro này.
+*Hint:* Concurrency and integration testing against the real inventory-owning mechanism (e.g., database transactions/locking), potentially supplemented by load and E2E testing. Unit testing fee calculation alone does not touch this risk.
 
-**Câu 8.** Contract test có thể xanh khi cả consumer và provider đồng ý `totalVnd` là một số, nhưng tổng tiền thực tế bị tính sai không?
+**Question 8.** Can a contract test pass when both consumer and provider agree `totalVnd` is a number, yet the actual total is calculated incorrectly?
 
-*Gợi ý:* Có. Kiểu và tên trường đúng không chứng minh công thức nghiệp vụ đúng. Cần unit/component test quy tắc và integration/system test kiểm tra số tiền qua luồng thích hợp.
+*Hint:* Yes. Correct field type and name do not prove the business formula is right. Unit/component tests for the rule and integration/system tests checking amounts across the appropriate flow are needed.
 
-## Ghi nhớ
+## Key takeaways
 
-**Kiểm thử đơn vị, tích hợp, hợp đồng và toàn hệ thống trả lời những câu hỏi khác nhau.** Unit test làm rõ logic ở phạm vi nhỏ; integration test kiểm chứng các ranh giới với thành phần thật; contract test bảo vệ thỏa thuận giữa các bên; system/E2E test quan sát hành trình đã lắp ghép. Một loại không tự thay thế hoàn toàn cho loại còn lại.
+**Unit, integration, contract, and system tests answer different questions.** Unit tests clarify small-scope logic; integration tests verify boundaries with real components; contract tests protect agreements between parties; system/E2E tests observe assembled journeys. One type does not automatically replace the others completely.
 
-Giá trị của kiểm thử nằm ở **hợp đồng được xác minh, dữ liệu và môi trường đại diện, assertion có ý nghĩa và khả năng tái hiện kết quả**. Để mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi, hãy bắt đầu từ rủi ro muốn phát hiện rồi chọn mức bằng chứng phù hợp; luôn ghi rõ **điều đã được kiểm chứng và điều vẫn chưa được kiểm chứng**.
+The value of testing lies in **verified contracts, representative data and environments, meaningful assertions, and reproducible results**. To make source code reliable, understandable, and easy to change, start from the risks you want to detect and choose the appropriate level of evidence; always explicitly state **what has been verified and what remains unverified**.

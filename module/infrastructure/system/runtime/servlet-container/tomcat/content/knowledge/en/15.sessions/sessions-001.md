@@ -1,39 +1,39 @@
-# HttpSession và dữ liệu gắn với người dùng
+# HttpSession and User-Bound Data
 
-HTTP là giao thức request/response: mỗi request có thể được xử lý độc lập. Tuy nhiên, ứng dụng web thường cần nhớ giỏ hàng, ngôn ngữ hiển thị hoặc trạng thái đăng nhập qua nhiều request. Trong Java Servlet, **`HttpSession`** cung cấp một vùng dữ liệu phía server gắn với một phiên làm việc, còn client thường giữ **session identifier** trong cookie để Tomcat tìm lại phiên đó ở request tiếp theo.
+HTTP is a request/response protocol: each request can be handled independently. However, web applications often need to remember a shopping cart, display language, or login state across multiple requests. In Java Servlet, **`HttpSession`** provides a server-side data region bound to a working session, while the client typically holds a **session identifier** in a cookie so Tomcat can look up that session on the next request.
 
-Trong Apache Tomcat, mỗi web application (Context) có một **Manager** chịu trách nhiệm tạo, tra cứu, hết hạn và có thể lưu hoặc sao chép session tùy cấu hình. `HttpSession` là API ứng dụng sử dụng; `StandardManager`, `PersistentManager` và các cluster manager là những implementation ở phía Tomcat. Hiểu sự tách biệt này giúp tránh lỗi mất phiên sau restart, session fixation, dữ liệu người dùng bị ghi chồng, rò rỉ bộ nhớ và sự cố khi chạy nhiều node.
+In Apache Tomcat, each web application (Context) has a **Manager** responsible for creating, looking up, expiring, and optionally persisting or replicating sessions depending on configuration. `HttpSession` is the API the application uses; `StandardManager`, `PersistentManager`, and the cluster managers are the Tomcat-side implementations. Understanding this separation helps prevent session loss after restarts, session fixation, overwritten user data, memory leaks, and issues when running multiple nodes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối liên hệ giữa HTTP request, `JSESSIONID`, `HttpSession` và session manager của Tomcat.
-- Phân biệt `request.getSession()` với `getSession(false)` và dùng các API session đúng mục đích.
-- Lưu thuộc tính vừa đủ, quản lý vòng đời và kiểm soát timeout của session.
-- Cấu hình cookie/session trong `web.xml`, Context và CookieProcessor; hiểu giới hạn của URL rewriting.
-- Giảm rủi ro session fixation, chiếm đoạt phiên, CSRF và lộ dữ liệu qua log hoặc URL.
-- Xử lý request đồng thời, dữ liệu mutable và tính nhất quán khi nhân bản session.
-- Phân biệt session trong RAM, persistence qua restart, clustering và session store bên ngoài.
-- Chẩn đoán mất session, tăng heap, lỗi serialization, lệch cookie path và lỗi failover.
+- Explain the relationship between an HTTP request, `JSESSIONID`, `HttpSession`, and Tomcat's session manager.
+- Distinguish `request.getSession()` from `getSession(false)` and use session APIs for their intended purpose.
+- Store only necessary attributes, manage session lifecycle, and control session timeouts.
+- Configure cookies/sessions in `web.xml`, Context, and CookieProcessor; understand the limitations of URL rewriting.
+- Reduce the risks of session fixation, session hijacking, CSRF, and data exposure via logs or URLs.
+- Handle concurrent requests, mutable data, and consistency during session replication.
+- Distinguish in-memory sessions, persistence across restarts, clustering, and external session stores.
+- Diagnose session loss, heap growth, serialization errors, cookie path mismatches, and failover failures.
 
-## 1. Session là gì và không phải là gì?
+## 1. What Is a Session and What Is It Not?
 
-`HttpSession` đại diện cho một phiên trao đổi giữa client và **một web application**. Nó không phải kết nối TCP, không phải phiên TLS và không phải đối tượng `HttpServletRequest`. Client có thể mở nhiều kết nối HTTP/1.1 hoặc HTTP/2 mà vẫn dùng cùng một session; ngược lại, một kết nối TCP không bảo đảm mọi request bên trong đều thuộc cùng một người dùng.
+`HttpSession` represents an exchange session between a client and **a single web application**. It is not a TCP connection, not a TLS session, and not an `HttpServletRequest` object. A client can open multiple HTTP/1.1 or HTTP/2 connections and still use the same session; conversely, a single TCP connection does not guarantee that every request inside it belongs to the same user.
 
-| Thành phần | Vai trò | Vòng đời điển hình |
+| Component | Role | Typical Lifecycle |
 |---|---|---|
-| HTTP request | Một lượt giao tiếp có method, URI, header và body | Được xử lý và kết thúc riêng |
-| Cookie `JSESSIONID` | Mang mã định danh để client gửi lại | Do trình duyệt quản lý theo thuộc tính cookie |
-| `HttpSession` | Tập thuộc tính phía server thuộc một Context | Từ khi tạo đến khi timeout, invalidate hoặc bị hủy bởi hệ thống |
-| `Session Manager` của Tomcat | Tạo ID, quản lý session, expiration, storage/replication nếu cấu hình | Gắn với Context và lifecycle của ứng dụng |
-| User account | Danh tính nghiệp vụ trong hệ thống xác thực | Có thể tồn tại lâu hơn nhiều session |
+| HTTP request | A single interaction with method, URI, headers, and body | Processed and completed independently |
+| `JSESSIONID` cookie | Carries the identifier so the client sends it back | Managed by the browser according to cookie attributes |
+| `HttpSession` | Server-side attribute collection belonging to a Context | From creation until timeout, invalidation, or system removal |
+| Tomcat `Session Manager` | Generates IDs, manages sessions, expiration, storage/replication if configured | Tied to the Context and application lifecycle |
+| User account | Business identity in the authentication system | Can outlive many sessions |
 
-Một session **không đồng nghĩa** với một người dùng đăng nhập. Ứng dụng có thể tạo session trước khi xác thực để nhớ lựa chọn giao diện. Một người dùng có thể đăng nhập bằng nhiều trình duyệt và tạo nhiều session. Các tab trong cùng trình duyệt thường chia sẻ cookie và do đó có thể truy cập cùng session, miễn là domain, path và các thuộc tính cookie cho phép.
+A session **is not synonymous** with a logged-in user. An application can create a session before authentication to remember UI preferences. One user can log in from multiple browsers and create multiple sessions. Tabs within the same browser typically share cookies and therefore can access the same session, provided domain, path, and cookie attributes permit it.
 
-### 1.1. Dữ liệu nằm ở đâu?
+### 1.1. Where Does the Data Live?
 
-Với Manager mặc định lưu session trong bộ nhớ, client thường chỉ giữ ID; Tomcat tra ID để lấy tập attribute trên server:
+With the default Manager storing sessions in memory, the client typically holds only the ID; Tomcat looks up the ID to retrieve the attribute set on the server:
 
 ```text
 Browser                                        Tomcat / Context: /catalog
@@ -41,7 +41,7 @@ Browser                                        Tomcat / Context: /catalog
   | GET /catalog/cart                                   |
   |---------------------------------------------------->|
   |                                      getSession(true)
-  |                                      Manager tạo session S1
+  |                                      Manager creates session S1
   |                                      S1: {locale: "vi"}
   | Set-Cookie: JSESSIONID=<opaque-id>; ...             |
   |<----------------------------------------------------|
@@ -49,50 +49,50 @@ Browser                                        Tomcat / Context: /catalog
   | Cookie: JSESSIONID=<opaque-id>                      |
   | GET /catalog/cart                                   |
   |---------------------------------------------------->|
-  |                                 Manager tra cứu S1 theo ID
-  |                                 Servlet đọc session attribute
+  |                                 Manager looks up S1 by ID
+  |                                 Servlet reads session attribute
   |<----------------------------------------------------|
 ```
 
-Cookie trong ví dụ **không chứa** `locale` hoặc dữ liệu giỏ hàng. Nội dung session nằm ở storage do Manager quản lý. Đừng đặt tên/email/mật khẩu hoặc đối tượng nghiệp vụ vào giá trị `JSESSIONID`; ID phải là chuỗi khó đoán được tạo bởi container và nên được coi như **bearer credential**: ai sở hữu ID hợp lệ có thể thử dùng phiên tương ứng.
+The cookie in the example **does not contain** `locale` or cart data. Session contents live in storage managed by the Manager. Do not put usernames/emails/passwords or business objects into the `JSESSIONID` value; the ID must be an unpredictable string generated by the container and should be treated as a **bearer credential**: anyone possessing a valid ID can attempt to use the corresponding session.
 
-## 2. Tạo và tìm session bằng Servlet API
+## 2. Creating and Finding Sessions with the Servlet API
 
-`HttpServletRequest` cung cấp hai cách lấy session quan trọng:
+`HttpServletRequest` provides two key ways to retrieve a session:
 
-| API | Ý nghĩa | Trường hợp sử dụng |
+| API | Meaning | Use Case |
 |---|---|---|
-| `request.getSession()` | Trả session hiện có; nếu không có thì **tạo mới** | Lưu lựa chọn người dùng hoặc tạo session sau xác thực |
-| `request.getSession(true)` | Tương đương `getSession()` | Khi chủ động muốn có session |
-| `request.getSession(false)` | Trả session hiện có, nếu không có trả `null` | Đọc dữ liệu tùy chọn, kiểm tra đăng nhập, logout |
-| `request.getRequestedSessionId()` | ID mà client gửi lên, nếu có | Chẩn đoán có kiểm soát, không log nguyên ID |
-| `request.isRequestedSessionIdValid()` | ID do client gửi có ánh xạ đến session hợp lệ không | Phân biệt cookie cũ với session hiện còn |
-| `request.isRequestedSessionIdFromCookie()` | Client gửi ID từ cookie? | Kiểm tra cơ chế tracking |
-| `request.isRequestedSessionIdFromURL()` | Client gửi ID qua URL? | Phát hiện đường dẫn chứa ID |
+| `request.getSession()` | Returns the existing session; if none exists, **creates a new one** | Saving user preferences or creating a session after authentication |
+| `request.getSession(true)` | Equivalent to `getSession()` | When you actively want a session |
+| `request.getSession(false)` | Returns the existing session, or `null` if none exists | Reading optional data, checking login status, logout |
+| `request.getRequestedSessionId()` | The ID sent by the client, if any | Controlled diagnostics; do not log the raw ID |
+| `request.isRequestedSessionIdValid()` | Whether the client-sent ID maps to a valid session | Distinguishing an old cookie from a currently active session |
+| `request.isRequestedSessionIdFromCookie()` | Did the client send the ID from a cookie? | Checking tracking mechanism |
+| `request.isRequestedSessionIdFromURL()` | Did the client send the ID via URL? | Detecting URLs containing IDs |
 
-**Hạn chế tạo session ngoài ý muốn.** Một endpoint health check, static resource hoặc API đọc công khai không cần session thường nên dùng `getSession(false)`. Gọi `getSession()` ở mọi request có thể tạo ra hàng loạt session vô ích, tăng heap và số cookie phát cho client/crawler.
+**Limit unintended session creation.** A health check endpoint, static resource, or public read API that does not need a session should generally use `getSession(false)`. Calling `getSession()` on every request can create swarms of useless sessions, increasing heap usage and the number of cookies issued to clients/crawlers.
 
-### 2.1. Các thuộc tính và phương thức chính của HttpSession
+### 2.1. Key Properties and Methods of HttpSession
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getId()` | Định danh session hiện tại; không dùng làm user ID nghiệp vụ |
-| `getAttribute(name)` | Lấy object gắn với khóa; trả `null` nếu không có |
-| `setAttribute(name, object)` | Đặt hoặc thay thế giá trị; `null` tương đương xóa theo Servlet API |
-| `removeAttribute(name)` | Bỏ attribute khỏi session |
-| `getAttributeNames()` | Liệt kê tên attribute |
-| `getCreationTime()` | Thời điểm tạo session, mili giây Unix epoch |
-| `getLastAccessedTime()` | Thời điểm container nhận request gần nhất liên kết với session |
-| `getMaxInactiveInterval()` | Ngưỡng không hoạt động tính bằng **giây** |
-| `setMaxInactiveInterval(seconds)` | Cấu hình ngưỡng không hoạt động cho session đó |
-| `isNew()` | Cho biết client chưa biết hoặc chưa tham gia lại session theo quy tắc API |
-| `invalidate()` | Làm mất hiệu lực session và unbind các attribute |
+| `getId()` | Current session identifier; do not use as a business user ID |
+| `getAttribute(name)` | Retrieves the object bound to the key; returns `null` if absent |
+| `setAttribute(name, object)` | Sets or replaces a value; `null` is equivalent to removal per the Servlet API |
+| `removeAttribute(name)` | Removes the attribute from the session |
+| `getAttributeNames()` | Lists attribute names |
+| `getCreationTime()` | Session creation time, in Unix epoch milliseconds |
+| `getLastAccessedTime()` | Timestamp when the container received the most recent request associated with the session |
+| `getMaxInactiveInterval()` | Inactivity threshold in **seconds** |
+| `setMaxInactiveInterval(seconds)` | Configures the inactivity threshold for that session |
+| `isNew()` | Indicates the client does not yet know about or has not rejoined the session per API rules |
+| `invalidate()` | Invalidates the session and unbinds its attributes |
 
-`isNew()` không phải là kiểm tra “người dùng chưa đăng nhập” và cũng không bảo đảm request này là request đầu tiên của một user. Một client từ chối cookie có thể khiến ứng dụng tạo session mới nhiều lần. `getLastAccessedTime()` phản ánh request được gắn với session, **không** được cập nhật chỉ vì một background thread gọi `getAttribute()`.
+`isNew()` is not a check for "user is not logged in" and does not guarantee this request is a user's first request. A client rejecting cookies can cause the application to create new sessions repeatedly. `getLastAccessedTime()` reflects requests bound to the session; it is **not** updated merely because a background thread calls `getAttribute()`.
 
-## 3. Ví dụ hoàn chỉnh: lưu lựa chọn ngôn ngữ
+## 3. Complete Example: Saving Language Preference
 
-Ví dụ sau sử dụng namespace `jakarta.servlet`, phù hợp với Tomcat 10.1 và 11. Với Tomcat 9, sử dụng `javax.servlet` và API tương ứng. Endpoint GET chỉ đọc, không tạo session vô ích; POST kiểm tra input rồi lưu một chuỗi nhỏ trong session.
+The following example uses the `jakarta.servlet` namespace, suitable for Tomcat 10.1 and 11. For Tomcat 9, use `javax.servlet` and the corresponding APIs. The GET endpoint only reads and does not create unnecessary sessions; POST validates input and stores a small string in the session.
 
 ```java
 package com.example.catalog.web;
@@ -153,43 +153,43 @@ public final class LanguagePreferenceServlet extends HttpServlet {
 }
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-1. `getSession(false)` cho phép GET trả giá trị mặc định khi client chưa có session.
-2. `getSession(true)` chủ động tạo session ở POST và container sẽ gửi cơ chế tracking phù hợp.
-3. Giá trị session là `String` nhỏ, được kiểm tra whitelist; không lưu nguyên request hoặc đối tượng chứa nhiều dữ liệu không cần thiết.
-4. `Cache-Control: no-store` giảm nguy cơ cache dữ liệu phiên; chính sách cache cần được xét theo loại response.
-5. Endpoint POST thay đổi trạng thái session vẫn cần CSRF protection trong ứng dụng dùng cookie authentication. Whitelist không thay thế CSRF defense.
+1. `getSession(false)` allows GET to return the default value when the client has no session yet.
+2. `getSession(true)` explicitly creates a session on POST, and the container sends the appropriate tracking mechanism.
+3. The session value is a small whitelist-checked `String`; do not store the entire request or objects containing large amounts of unnecessary data.
+4. `Cache-Control: no-store` reduces the risk of caching session data; cache policies should be evaluated per response type.
+5. A POST endpoint that mutates session state still requires CSRF protection in applications using cookie authentication. A whitelist does not replace CSRF defense.
 
-Ví dụ dùng `Set.of` của Java 9+; nếu chạy Java cũ, thay bằng cấu trúc tập hợp tương thích. Không lưu giá trị mặc định trên mọi GET chỉ để “giữ session sống”.
+The example uses Java 9+ `Set.of`; if running an older Java version, replace it with a compatible set structure. Do not save a default value on every GET just to "keep the session alive."
 
-## 4. Session lifecycle: tạo, truy cập, hết hạn, vô hiệu hóa
+## 4. Session Lifecycle: Creation, Access, Expiration, Invalidation
 
-Một phiên có vòng đời độc lập với request:
+A session has a lifecycle independent of individual requests:
 
 ```text
-Chưa có session
+No session yet
        |
        | getSession(true)
        v
    CREATED / ACTIVE
        |
-       +---- request với ID hợp lệ ---> sử dụng attribute
-       |                                 cập nhật last access
+       +---- request with valid ID ----> use attributes
+       |                                 update last access
        |
        +---- invalidate() -------------> INVALIDATED
        |
-       +---- hết thời gian idle -------> EXPIRED
+       +---- idle time elapsed --------> EXPIRED
        |
-       +---- Context stop/reload ------> có thể lưu, khôi phục
-                                         hoặc mất tùy Manager
+       +---- Context stop/reload ------> may be saved, restored,
+                                         or lost depending on Manager
 ```
 
-### 4.1. Timeout là thời gian *không hoạt động*
+### 4.1. Timeout Is *Inactivity* Time
 
-Timeout session không phải thời gian sống tuyệt đối kể từ khi tạo. Trong phần lớn cấu hình, session hết hạn nếu không nhận request gắn với nó trong một khoảng thời gian nhất định. Khi client vẫn gửi request đều đặn, session có thể tồn tại lâu hơn nhiều so với thời gian cấu hình.
+Session timeout is not an absolute lifetime measured from creation. In most configurations, a session expires if no request bound to it arrives within a specified period. As long as the client keeps sending requests regularly, the session can remain alive much longer than the configured duration.
 
-Ví dụ trong `WEB-INF/web.xml`:
+Example in `WEB-INF/web.xml`:
 
 ```xml
 <session-config>
@@ -197,20 +197,20 @@ Ví dụ trong `WEB-INF/web.xml`:
 </session-config>
 ```
 
-`session-timeout` tính bằng **phút**. Trong Java:
+`session-timeout` is measured in **minutes**. In Java:
 
 ```java
 HttpSession session = request.getSession();
-session.setMaxInactiveInterval(20 * 60); // giây
+session.setMaxInactiveInterval(20 * 60); // seconds
 ```
 
-Theo `HttpSession` API, khoảng thời gian `0` hoặc âm có nghĩa là session **không tự hết hạn do inactivity**; rất không phù hợp cho phiên đăng nhập thông thường. Không dùng nó để né lỗi logout ngẫu nhiên. Ngoài idle timeout, ứng dụng có yêu cầu bảo mật cao nên cân nhắc **absolute session lifetime** và thời hạn tái xác thực riêng.
+According to the `HttpSession` API, an interval of `0` or a negative value means the session **never expires due to inactivity**; this is highly inappropriate for normal login sessions. Do not use it to work around random logout bugs. Beyond idle timeout, high-security applications should consider a separate **absolute session lifetime** and re-authentication deadline.
 
-Tomcat kiểm tra expiration qua background processing, nên thời điểm xóa session thực tế không nhất thiết chính xác từng mili giây ngay khi vượt ngưỡng. Trong cùng request đang được xử lý, các quy tắc về thời gian truy cập và trạng thái session có thể phụ thuộc implementation/thiết lập activity check; không nên dùng timestamp này thay cho cơ chế khóa hoặc giao dịch.
+Tomcat checks expiration via background processing, so the actual removal time is not necessarily exact to the millisecond upon crossing the threshold. Within a request currently being processed, rules around access timestamps and session state can depend on implementation/activity check settings; do not use these timestamps in place of locking or transactions.
 
-### 4.2. Invalidate và logout
+### 4.2. Invalidate and Logout
 
-`invalidate()` làm session hiện tại mất hiệu lực và gỡ liên kết attribute. Gọi tiếp nhiều thao tác trên session đã invalidate có thể ném `IllegalStateException`.
+`invalidate()` renders the current session invalid and unbinds its attributes. Calling subsequent operations on an invalidated session can throw `IllegalStateException`.
 
 ```java
 HttpSession session = request.getSession(false);
@@ -221,34 +221,34 @@ response.setHeader("Cache-Control", "no-store");
 response.setStatus(HttpServletResponse.SC_NO_CONTENT);
 ```
 
-Đoạn trên thể hiện phần hủy session phía server, không phải toàn bộ quy trình logout: ứng dụng còn cần hủy access/refresh token hoặc security context liên quan nếu có, xử lý cookie theo đúng `name/path/domain`, và bảo vệ endpoint logout khỏi CSRF nếu cơ chế đăng nhập dựa trên cookie.
+This snippet illustrates server-side session destruction, not a complete logout flow: the application must also revoke related access/refresh tokens or security contexts if present, handle cookies with matching `name/path/domain`, and protect the logout endpoint against CSRF if login relies on cookies.
 
-Một browser có thể tiếp tục gửi cookie `JSESSIONID` đã hết hạn. Tomcat không thể dùng ID cũ để khôi phục phiên nếu Manager không có session tương ứng; servlet chỉ nhận session mới khi chủ động tạo lại.
+A browser may continue sending an expired `JSESSIONID` cookie. Tomcat cannot use the old ID to restore a session if the Manager has no matching session; the servlet only receives a new session when one is explicitly created.
 
-## 5. Session identifier, cookie và session tracking
+## 5. Session Identifier, Cookies, and Session Tracking
 
-Với HTTP session dựa trên cookie, Tomcat thường phát:
+With cookie-based HTTP sessions, Tomcat typically emits:
 
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: JSESSIONID=<random-opaque-id>; Path=/catalog; Secure; HttpOnly; SameSite=Lax
 ```
 
-Header trên là **minh họa** khi các thuộc tính tương ứng đã được cấu hình; không có nghĩa mọi Tomcat mặc định đều phát chính xác chuỗi đó. Browser gửi cookie ở request sau nếu domain, path, scheme và chính sách SameSite cho phép.
+The header above is **illustrative** of when the corresponding attributes are configured; it does not mean every default Tomcat setup emits that exact string. The browser sends the cookie on subsequent requests if domain, path, scheme, and SameSite policies permit it.
 
-| Thuộc tính cookie | Mục đích |
+| Cookie Attribute | Purpose |
 |---|---|
-| `Name` (thường `JSESSIONID`) | Tên cookie mà Context dùng để nhận session ID |
-| `Path` | Giới hạn URL path được phép gửi cookie; thường theo Context path |
-| `Domain` | Giới hạn host/domain; nên giữ phạm vi hẹp nếu không cần chia sẻ |
-| `Secure` | Chỉ gửi cookie qua kết nối bảo mật theo quy tắc browser |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua `document.cookie` |
-| `SameSite=Lax/Strict/None` | Giới hạn gửi cookie trong các ngữ cảnh cross-site |
-| `Max-Age/Expires` | Vòng đời cookie phía browser, khác với session timeout phía server |
+| `Name` (usually `JSESSIONID`) | Cookie name the Context uses to receive the session ID |
+| `Path` | Restricts URL paths allowed to receive the cookie; usually follows the Context path |
+| `Domain` | Restricts host/domain; keep scope narrow unless sharing is required |
+| `Secure` | Sends the cookie only over secure connections per browser rules |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via `document.cookie` |
+| `SameSite=Lax/Strict/None` | Restricts sending cookies in cross-site contexts |
+| `Max-Age/Expires` | Browser-side cookie lifetime, distinct from server-side session timeout |
 
-`HttpOnly` giảm nguy cơ JavaScript lấy ID từ cookie, **không** ngăn XSS gửi request dưới phiên đã đăng nhập. `Secure` cần HTTPS thực sự từ browser tới TLS endpoint. `SameSite` hỗ trợ chống CSRF nhưng không thay thế CSRF token, kiểm tra Origin/Referer theo chính sách hoặc các kiểm soát bổ sung.
+`HttpOnly` reduces the risk of JavaScript stealing the ID from the cookie, **not** the risk of XSS sending requests under the logged-in session. `Secure` requires real HTTPS from the browser to the TLS endpoint. `SameSite` helps mitigate CSRF but does not replace CSRF tokens, policy-based Origin/Referer checks, or additional controls.
 
-### 5.1. Cấu hình trong web.xml
+### 5.1. Configuration in web.xml
 
 ```xml
 <session-config>
@@ -261,11 +261,11 @@ Header trên là **minh họa** khi các thuộc tính tương ứng đã đư�
 </session-config>
 ```
 
-Ví dụ này thường đặt trong `WEB-INF/web.xml`, bên trong phần tử `web-app` có schema Servlet phù hợp. Chọn tracking mode `COOKIE` nghĩa là ứng dụng không dùng URL rewriting như kênh tracking session. `secure=true` yêu cầu trình duyệt truy cập qua HTTPS; nếu lab chỉ dùng HTTP thường, cookie có thể không quay lại và gây cảm giác “mất phiên”.
+This example is usually placed in `WEB-INF/web.xml`, inside a `web-app` element with the appropriate Servlet schema. Choosing tracking mode `COOKIE` means the application does not use URL rewriting as a session tracking channel. `secure=true` requires browser access over HTTPS; if a lab only uses plain HTTP, the cookie may not be sent back and may feel like "session loss."
 
-### 5.2. SameSite trong Tomcat
+### 5.2. SameSite in Tomcat
 
-Tomcat hỗ trợ cấu hình SameSite qua `CookieProcessor` ở cấp Context:
+Tomcat supports configuring SameSite via `CookieProcessor` at the Context level:
 
 ```xml
 <Context>
@@ -273,54 +273,54 @@ Tomcat hỗ trợ cấu hình SameSite qua `CookieProcessor` ở cấp Context:
 </Context>
 ```
 
-`SameSite=Lax` thường phù hợp với nhiều ứng dụng web; `Strict` hạn chế hơn và có thể ảnh hưởng các luồng điều hướng từ site khác. `SameSite=None` được dùng cho một số tình huống cross-site hợp lệ nhưng browser hiện đại thường yêu cầu cookie có `Secure`. Cần đánh giá SSO, iframe, OAuth redirect, CSRF và chính sách browser trước khi đổi.
+`SameSite=Lax` is usually appropriate for many web applications; `Strict` is more restrictive and can affect navigation flows coming from external sites. `SameSite=None` is used for certain legitimate cross-site scenarios, but modern browsers typically require the cookie to have `Secure`. Evaluate SSO, iframes, OAuth redirects, CSRF, and browser policies before changing it.
 
-Trong Context của Tomcat còn có các thuộc tính như `sessionCookieName`, `sessionCookiePath` và `sessionCookieDomain`. Nếu chúng được đặt, chúng có thể ghi đè cấu hình cookie trong ứng dụng. Không tùy tiện đặt path thành `/` cho mọi ứng dụng: hai Context cùng tên cookie có thể gây va chạm ID và lẫn hành vi tracking, dù bộ dữ liệu session phía server vẫn được quản lý riêng.
+Tomcat's Context also has attributes such as `sessionCookieName`, `sessionCookiePath`, and `sessionCookieDomain`. When set, they can override the application's cookie configuration. Do not arbitrarily set path to `/` for all applications: two Contexts sharing a cookie name can cause ID collisions and mixed tracking behavior, even though server-side session data sets are still managed separately.
 
-### 5.3. URL rewriting và `;jsessionid=...`
+### 5.3. URL Rewriting and `;jsessionid=...`
 
-Nếu không có cookie và ứng dụng/container cho phép URL-based tracking, mã session có thể xuất hiện trong URL:
+If cookies are absent and the application/container permits URL-based tracking, the session ID may appear in the URL:
 
 ```text
 /catalog/items;jsessionid=<opaque-session-id>
 ```
 
-Servlet API có `response.encodeURL(url)` và `response.encodeRedirectURL(url)` để chèn ID khi cần. Tuy nhiên, ID trên URL dễ bị ghi vào access log, history, bookmark, telemetry hoặc chuyển tiếp qua Referer, làm tăng nguy cơ lộ phiên. Với ứng dụng web production hiện đại, nên ưu tiên cookie HTTPS và giới hạn tracking mode `COOKIE` nếu không cần hỗ trợ môi trường từ chối cookie.
+The Servlet API provides `response.encodeURL(url)` and `response.encodeRedirectURL(url)` to insert the ID when needed. However, IDs in URLs are easily recorded in access logs, history, bookmarks, telemetry, or forwarded via `Referer`, increasing the risk of session exposure. For modern production web applications, prefer HTTPS cookies and restrict tracking mode to `COOKIE` if cookie-rejecting environments do not need to be supported.
 
-Không bao giờ tự ghép `JSESSIONID` vào query parameter hoặc xây session tracking tùy ý. Nếu bắt buộc dùng URL rewriting vì yêu cầu tương thích, phải đánh giá đầy đủ các kênh lộ dữ liệu và cơ chế bảo vệ.
+Never manually append `JSESSIONID` as a query parameter or build custom session tracking. If URL rewriting is strictly required for compatibility, thoroughly assess all exposure channels and protective controls.
 
-## 6. Session fixation và thay đổi ID sau xác thực
+## 6. Session Fixation and ID Rotation After Authentication
 
-**Session fixation** xảy ra khi kẻ tấn công khiến nạn nhân sử dụng một ID đã biết trước khi đăng nhập. Nếu ứng dụng giữ nguyên ID đó sau khi xác thực, kẻ tấn công có thể thử sử dụng ID tương tự để chiếm phiên.
+**Session fixation** occurs when an attacker causes a victim to use a known ID prior to logging in. If the application keeps that same ID after authentication, the attacker can attempt to use that same ID to hijack the session.
 
-Khi xác thực thành công, nên **xoay session ID** bằng `HttpServletRequest.changeSessionId()` (Servlet 3.1+). Phương thức này thay ID của session đang tồn tại mà không cần tự sao chép toàn bộ attribute.
+Upon successful authentication, you should **rotate the session ID** using `HttpServletRequest.changeSessionId()` (Servlet 3.1+). This method changes the ID of the existing session without manually copying all attributes.
 
 ```java
-// Chỉ chạy sau khi dịch vụ xác thực thực sự xác minh thông tin đăng nhập.
+// Run only after the authentication service has actually verified credentials.
 HttpSession session = request.getSession(true);
 request.changeSessionId();
 session.setAttribute("authenticatedUserId", verifiedUserId);
 ```
 
-`verifiedUserId` trong ví dụ là ID đã được **dịch vụ xác thực đáng tin cậy** trả về, không phải chuỗi do client tự khai. Đây là snippet minh họa bước xử lý sau authentication; một luồng login thực tế cần kiểm tra mật khẩu hoặc phương thức SSO, MFA/rate limiting tùy chính sách, session authorization, CSRF và audit. Không dùng mẫu này như một hệ thống đăng nhập hoàn chỉnh.
+`verifiedUserId` in the example is an ID returned by a **trusted authentication service**, not a client-asserted string. This snippet illustrates the post-authentication step; a real login flow needs password verification or an SSO method, MFA/rate limiting per policy, session authorization, CSRF, and auditing. Do not use this sample as a complete login system.
 
-Tomcat cũng có thể tích hợp xác thực do container quản lý. Với form authentication/SSO framework, kiểm tra cơ chế thay ID đã được framework/container thực hiện để tránh logic xung đột. Khi nâng quyền (privilege elevation), đổi mật khẩu hoặc có sự kiện bảo mật quan trọng, nên xem xét xoay ID hoặc buộc tái xác thực theo yêu cầu hệ thống.
+Tomcat can also integrate container-managed authentication. With form authentication or SSO frameworks, verify the ID rotation mechanism already performed by the framework/container to avoid conflicting logic. During privilege elevation, password changes, or significant security events, consider rotating the ID or forcing re-authentication according to system requirements.
 
-**Session ID không phải định danh người dùng:** không dùng nó làm khóa lâu dài của đơn hàng, lịch sử giao dịch hoặc dữ liệu cần tồn tại sau logout. Dùng user ID/tenant ID đã được xác thực tại tầng nghiệp vụ.
+**A session ID is not a user identifier:** do not use it as a long-term key for orders, transaction history, or data that must outlive logout. Use the authenticated user ID/tenant ID at the business layer.
 
-## 7. Đặt dữ liệu gì trong HttpSession?
+## 7. What Data Should Be Stored in HttpSession?
 
-`HttpSession.setAttribute()` nhận `Object`, nhưng việc cho phép lưu một object bất kỳ không có nghĩa mọi object đều phù hợp. Hãy lưu dữ liệu vừa đủ, dễ kiểm soát, có vòng đời rõ ràng:
+`HttpSession.setAttribute()` accepts `Object`, but allowing any object to be stored does not mean every object is appropriate. Store minimal, controllable data with a clear lifecycle:
 
-| Nên cân nhắc | Nên tránh | Vì sao |
+| Consider Storing | Avoid Storing | Why |
 |---|---|---|
-| User ID đã xác thực, locale, mã bước trong wizard | Mật khẩu, refresh token dạng rõ, private key | Thông tin nhạy cảm dễ rò rỉ qua memory/dump/persistence |
-| ID giỏ hàng thay vì toàn bộ dữ liệu | Kết nối JDBC, EntityManager, HTTP client, stream | Resource không serializable, khó cleanup và có vòng đời riêng |
-| DTO nhỏ và immutable khi thực sự cần | Hibernate entity graph rất lớn, cache toàn bộ dữ liệu | Tăng heap, chi phí serialization/replication và rủi ro stale data |
-| Trạng thái giao diện ngắn hạn | File upload lớn, byte array khổng lồ | Session memory phụ thuộc số người dùng đồng thời |
-| Khóa tham chiếu tới database | Object singleton chứa thread/pool | Dễ giữ tham chiếu qua reload và gây classloader leak |
+| Authenticated user ID, locale, wizard step code | Passwords, plaintext refresh tokens, private keys | Sensitive data easily leaks via memory/dumps/persistence |
+| Cart ID instead of the entire dataset | JDBC connections, EntityManager, HTTP clients, streams | Non-serializable resources, hard to clean up, own lifecycles |
+| Small, immutable DTOs when truly needed | Huge Hibernate entity graphs, full data caches | Increases heap, serialization/replication cost, and stale data risk |
+| Short-lived UI state | Large uploaded files, huge byte arrays | Session memory scales with concurrent users |
+| Reference keys to the database | Singleton objects holding threads/pools | Easily retains references across reloads and causes classloader leaks |
 
-Ví dụ:
+Example:
 
 ```java
 session.setAttribute("userId", authenticatedUserId);
@@ -330,11 +330,11 @@ String userId = (String) session.getAttribute("userId");
 session.removeAttribute("preferredLanguage");
 ```
 
-Không lưu vào `HttpSession` dữ liệu mà client có thể tự sửa rồi coi như đáng tin. Hãy lấy quyền truy cập và tenant từ security context đã xác thực; ở mỗi thao tác quan trọng, kiểm tra quyền với resource thực tế. Dữ liệu trong session cũng có thể **cũ** khi quyền hoặc trạng thái tài khoản thay đổi ở database.
+Do not store client-modifiable data in `HttpSession` and then treat it as trusted. Obtain permissions and tenant info from the authenticated security context; on every sensitive operation, check authorization against the actual resource. Data in the session can also become **stale** when permissions or account status change in the database.
 
-### 7.1. Serializable và tính tương thích
+### 7.1. Serializable and Compatibility
 
-Trong một instance dùng session thuần RAM, Tomcat có thể giữ reference tới object. Nhưng khi persistence, replication hoặc migration session được bật, attribute thường cần có khả năng **serialization** theo yêu cầu của Manager. Các kiểu dữ liệu tùy chỉnh nên có chiến lược versioning và tương thích khi deploy:
+In a single instance using purely in-RAM sessions, Tomcat can hold references to objects. However, when session persistence, replication, or migration is enabled, attributes generally need to support **serialization** as required by the Manager. Custom data types should have a versioning and deployment compatibility strategy:
 
 ```java
 import java.io.Serializable;
@@ -355,17 +355,17 @@ public final class CartSummary implements Serializable {
 }
 ```
 
-Không phải cứ thêm `implements Serializable` là an toàn: mọi trường được serialize phải phù hợp, thay đổi schema giữa các phiên bản ứng dụng có thể khiến deserialize thất bại và dữ liệu lưu từ nguồn không tin cậy có thể gây rủi ro bảo mật. Tối ưu hơn thường là lưu `cartId` rồi đọc trạng thái chính thức từ database/Redis theo yêu cầu.
+Merely adding `implements Serializable` is not automatically safe: every serialized field must be appropriate, schema changes between application versions can break deserialization, and storing data from untrusted sources can introduce security risks. Often a better approach is to store `cartId` and read authoritative state from the database/Redis on demand.
 
-### 7.2. Tránh dữ liệu bí mật và dữ liệu cá nhân quá mức
+### 7.2. Avoiding Secrets and Excessive Personal Data
 
-Session store có thể bị ghi ra file, sao chép sang node khác, giữ trong heap dump hoặc ghi log khi lỗi. Giới hạn dữ liệu nhận dạng cá nhân; mã hóa/bảo vệ đường truyền và storage; kiểm soát quyền đọc/backup; áp dụng chính sách retention và hủy phiên phù hợp. Không in session ID hoặc toàn bộ attribute trong log chẩn đoán production.
+Session stores may be written to files, replicated to other nodes, retained in heap dumps, or logged on errors. Limit personally identifiable information; encrypt/protect transport and storage; control read/backup permissions; apply appropriate retention and session destruction policies. Do not print session IDs or full attribute dumps in production diagnostic logs.
 
-## 8. Nhiều request cùng dùng một session: bài toán đồng thời
+## 8. Multiple Requests Sharing One Session: Concurrency Challenges
 
-Browser có thể gửi nhiều request song song bằng nhiều tab hoặc bằng AJAX. Cả hai request có thể lấy **cùng một `HttpSession`** cùng lúc. Servlet container bảo đảm thao tác nội bộ của session attribute map ở mức container cần thiết, nhưng **không** tự bảo đảm object bạn lưu trong attribute là thread-safe hay một chuỗi read-modify-write sẽ atomic.
+Browsers can send multiple parallel requests from multiple tabs or via AJAX. Both requests can obtain **the exact same `HttpSession`** simultaneously. The Servlet container guarantees internal thread safety of the session attribute map at the container level, but it does **not** automatically make objects you store in attributes thread-safe or make a read-modify-write sequence atomic.
 
-Ví dụ logic có race condition:
+Example of logic with a race condition:
 
 ```java
 Integer count = (Integer) session.getAttribute("viewCount");
@@ -373,30 +373,30 @@ int next = (count == null ? 0 : count) + 1;
 session.setAttribute("viewCount", next);
 ```
 
-Hai request cùng đọc `viewCount = 3` có thể cùng ghi thành 4, dù kết quả mong muốn là 5. Dùng một `AtomicInteger` lưu trong session có thể giải quyết race tại **một JVM**, nhưng nếu chỉ thay đổi nội bộ object bằng `incrementAndGet()`, cơ chế replication dựa trên thay đổi attribute có thể không biết để gửi bản cập nhật.
+Two requests reading `viewCount = 3` simultaneously can both write `4`, even though the expected result is `5`. Storing an `AtomicInteger` in the session can solve the race within **one JVM**, but mutating an object internally with `incrementAndGet()` may prevent attribute-change-based replication mechanisms from detecting and sending the update.
 
-Các hướng xử lý:
+Approaches to handle this:
 
-- Với biến đếm hoặc state có giao dịch quan trọng, đặt vào database/Redis có atomic command và consistency phù hợp; session chỉ lưu khóa tham chiếu.
-- Với state nhỏ, xây immutable snapshot và gọi `setAttribute()` sau khi thay đổi; vẫn cần chiến lược chống lost update khi có nhiều request đồng thời.
-- Một block `synchronized(session)` có thể phối hợp các thread dùng **cùng đối tượng session trong một JVM**, nhưng không là distributed lock và không bảo đảm đúng khi failover/replication.
-- Không giữ lock qua lời gọi network hoặc database lâu; dễ tăng độ trễ, deadlock và tạo điểm nghẽn cho mọi request trong một session.
+- For counters or transactional state, place them in a database/Redis with atomic commands and proper consistency; store only the reference key in the session.
+- For small state, build an immutable snapshot and call `setAttribute()` after modification; you still need a strategy to prevent lost updates under concurrent requests.
+- A `synchronized(session)` block can coordinate threads using **the same session object in one JVM**, but it is not a distributed lock and does not guarantee correctness across failover/replication.
+- Do not hold locks across long network or database calls; this increases latency, risks deadlocks, and creates a bottleneck for all requests in that session.
 
-Lập kế hoạch test với hai request cùng cập nhật giỏ hàng từ hai tab hoặc hai node. Không kết luận “Tomcat quản lý session nên mọi mutation tự an toàn”.
+Plan tests with two requests simultaneously updating the cart from two tabs or two nodes. Do not conclude "Tomcat manages sessions so all mutations are automatically safe."
 
-## 9. Listener và sự kiện session
+## 9. Session Listeners and Events
 
-Servlet API có những listener dành riêng cho vòng đời và attribute của session:
+The Servlet API provides listeners dedicated to session lifecycle and attributes:
 
-| Listener | Callback | Khi nào hữu ích |
+| Listener | Callbacks | When Useful |
 |---|---|---|
-| `HttpSessionListener` | `sessionCreated`, `sessionDestroyed` | Theo dõi số session, cleanup phụ trợ |
-| `HttpSessionAttributeListener` | `attributeAdded`, `attributeRemoved`, `attributeReplaced` | Quan sát thay đổi binding |
-| `HttpSessionBindingListener` | `valueBound`, `valueUnbound` trên chính object | Object cần biết khi được gắn/gỡ khỏi session |
-| `HttpSessionActivationListener` | `sessionWillPassivate`, `sessionDidActivate` | Phối hợp với persistence/replication khi session passivate/activate |
-| `HttpSessionIdListener` | `sessionIdChanged` | Quan sát thay đổi ID của session |
+| `HttpSessionListener` | `sessionCreated`, `sessionDestroyed` | Tracking session counts, auxiliary cleanup |
+| `HttpSessionAttributeListener` | `attributeAdded`, `attributeRemoved`, `attributeReplaced` | Observing binding changes |
+| `HttpSessionBindingListener` | `valueBound`, `valueUnbound` on the object itself | Object needs to know when it is bound/unbound from a session |
+| `HttpSessionActivationListener` | `sessionWillPassivate`, `sessionDidActivate` | Coordinating with persistence/replication when sessions passivate/activate |
+| `HttpSessionIdListener` | `sessionIdChanged` | Observing session ID changes |
 
-Ví dụ listener đếm creation/destruction ở cấp ứng dụng:
+Example application-level listener counting creation/destruction:
 
 ```java
 package com.example.catalog.web;
@@ -423,11 +423,11 @@ public final class SessionMetricsListener implements HttpSessionListener {
 }
 ```
 
-Các counter này là minh họa, chỉ sống trong instance listener và không phải metric cluster chính thức. Một tiến trình crash có thể không phát callback hủy session, và session có thể được tạo ở node khác; nếu cần metric production, sử dụng JMX/Micrometer/Prometheus với định nghĩa và nhãn phù hợp. Trong listener, tránh làm I/O chậm hoặc gọi hệ thống ngoài không có timeout.
+These counters are illustrative, live only in the listener instance, and are not official cluster metrics. A process crash may not fire destroy callbacks, and sessions may be created on other nodes; for production metrics, use JMX/Micrometer/Prometheus with proper definitions and labels. Inside listeners, avoid slow I/O or external system calls without timeouts.
 
-## 10. Tomcat quản lý session bằng Manager nào?
+## 10. Which Manager Does Tomcat Use to Manage Sessions?
 
-Trong Tomcat, mỗi Context có `org.apache.catalina.Manager`. Nếu không cấu hình Manager riêng, Tomcat tạo manager mặc định phù hợp cho phần lớn ứng dụng; implementation thường là `org.apache.catalina.session.StandardManager`.
+In Tomcat, each Context has an `org.apache.catalina.Manager`. If no custom Manager is configured, Tomcat creates a default manager suitable for most applications; the implementation is typically `org.apache.catalina.session.StandardManager`.
 
 ```text
 Tomcat Server
@@ -443,16 +443,16 @@ Tomcat Server
        |
        +-- Context /admin
              |
-             +-- Manager riêng
+             +-- Separate Manager
 ```
 
-Hai Context có session manager riêng, dù có thể dùng cùng hostname và JVM. Nhớ rằng cookie path/name có thể gây xung đột ở browser nếu được mở rộng quá mức; tránh cố ý dùng chung `JSESSIONID` của nhiều ứng dụng như cơ chế SSO. SSO thường cần identity provider, security framework hoặc cơ chế container có hợp đồng rõ ràng.
+Two Contexts have separate session managers, even if they share the same hostname and JVM. Remember that cookie path/name can collide in the browser if broadened excessively; avoid intentionally sharing `JSESSIONID` across multiple applications as an SSO mechanism. SSO typically requires an identity provider, a security framework, or a container mechanism with an explicit contract.
 
-### 10.1. StandardManager: hoạt động trong bộ nhớ, có persistence tùy chọn
+### 10.1. StandardManager: In-Memory Operation with Optional Persistence
 
-`StandardManager` lưu các session active trong RAM. Nó có cơ chế lưu session khi dừng/reload **bình thường** nếu cấu hình `pathname` khác rỗng; điều này không có nghĩa mọi ứng dụng tự động có session persistence.
+`StandardManager` keeps active sessions in RAM. It has a mechanism to save sessions during **normal** stop/reload if `pathname` is configured non-empty; this does not mean every application automatically has session persistence.
 
-Ví dụ một Context chọn lưu session khi restart bằng Java serialization:
+Example of a Context opting to persist sessions across restarts using Java serialization:
 
 ```xml
 <Context>
@@ -461,13 +461,13 @@ Ví dụ một Context chọn lưu session khi restart bằng Java serialization
 </Context>
 ```
 
-Đường dẫn tương đối được giải quyết theo vùng làm việc của Context. Bảo vệ file session như dữ liệu nhạy cảm và giới hạn quyền truy cập. Các session được khôi phục chỉ khi chưa hết hạn và attribute có thể deserialize. Một restart bất thường, crash hay `kill -9` không bảo đảm `StandardManager` kịp lưu state.
+Relative paths are resolved against the Context's work directory. Protect session files like sensitive data and restrict access permissions. Restored sessions are retained only if they have not expired and their attributes can be deserialized. An abnormal restart, crash, or `kill -9` does not guarantee `StandardManager` can save state in time.
 
-Nếu không muốn lưu session qua restart, có thể cấu hình `pathname=""` trong Manager, tùy phiên bản và cách cấu hình Context. Tài liệu Tomcat 10.1/11 mô tả `pathname` mặc định là `null`, tức không tự lưu session khi không cấu hình đường dẫn. **Không suy ra behavior từ bản cài đặt khác; hãy xác minh Context hiện có, log và tài liệu chính xác của phiên bản đích.**
+If you do not want to save sessions across restarts, you can configure `pathname=""` on the Manager, depending on the Tomcat version and Context configuration. Tomcat 10.1/11 documentation states that `pathname` defaults to `null`, meaning sessions are not automatically saved unless a path is configured. **Do not infer behavior from another installation; verify the active Context, logs, and exact documentation of the target version.**
 
-### 10.2. Giới hạn active session
+### 10.2. Limiting Active Sessions
 
-Tomcat Manager có thuộc tính `maxActiveSessions` để giới hạn số session đang active trong một Context. Giá trị `-1` trong tài liệu Tomcat 10.1 nghĩa là không đặt giới hạn số session ở cấp manager. Giá trị không giới hạn không đồng nghĩa máy có đủ RAM.
+Tomcat Manager has a `maxActiveSessions` attribute to limit the number of active sessions in a Context. A value of `-1` in Tomcat 10.1 documentation means no session count limit is set at the manager level. Unlimited does not mean the machine has infinite RAM.
 
 ```xml
 <Context>
@@ -477,11 +477,11 @@ Tomcat Manager có thuộc tính `maxActiveSessions` để giới hạn số ses
 </Context>
 ```
 
-Đây là **giá trị lab**, không phải khuyến nghị mặc định. Nếu chạm giới hạn, ứng dụng có thể không tạo thêm session mới, dẫn tới lỗi hoặc chức năng bị gián đoạn. Chọn ngưỡng dựa trên dữ liệu tải, footprint/session và chính sách bảo vệ dịch vụ.
+This is a **lab value**, not a default recommendation. If the limit is reached, the application may be unable to create new sessions, resulting in errors or disrupted functionality. Choose thresholds based on load data, footprint per session, and service protection policies.
 
-### 10.3. PersistentManager và session store
+### 10.3. PersistentManager and Session Stores
 
-`PersistentManager` có thể lưu hoặc swap session ít hoạt động sang `Store` phù hợp (file hoặc cơ sở dữ liệu theo implementation), giúp giảm số session giữ trong RAM và hỗ trợ một số kịch bản persistence. Cấu hình phức tạp hơn StandardManager và có giới hạn về serialization, tính nhất quán và hiệu năng.
+`PersistentManager` can save or swap less-active sessions to an appropriate `Store` (file-based or database-backed depending on implementation), reducing sessions held in RAM and supporting certain persistence scenarios. Configuration is more complex than StandardManager and carries limitations regarding serialization, consistency, and performance.
 
 ```text
 Context
@@ -494,11 +494,11 @@ Context
                 +-- File-based / database-backed store
 ```
 
-Theo tài liệu Tomcat 10.1, `PersistentManager` cần `Store` được khai báo và có điều kiện activity checking để xử lý swap session đúng. Không tự chọn một `FileStore` cho production chỉ vì nó có thể ghi file: số lượng file, I/O, backup, tính an toàn serialization và kịch bản lỗi cần được đánh giá. Persistence không thay thế database cho dữ liệu nghiệp vụ.
+According to Tomcat 10.1 documentation, `PersistentManager` requires a declared `Store` and proper activity-checking conditions to swap sessions correctly. Do not pick a `FileStore` for production merely because it can write files: file counts, I/O, backups, serialization safety, and failure scenarios must be evaluated. Persistence does not replace a database for business data.
 
-## 11. Session trên nhiều node: sticky sessions, replication và external store
+## 11. Sessions Across Multiple Nodes: Sticky Sessions, Replication, and External Stores
 
-Trong hệ thống đặt load balancer trước nhiều Tomcat, nếu mỗi node chỉ lưu session trong RAM thì client đi sang node khác có thể không tìm thấy ID cũ:
+In a system with a load balancer in front of multiple Tomcat nodes, if each node stores sessions only in RAM, a client routed to another node may not find its old ID:
 
 ```text
 Browser -- JSESSIONID=S1 --> Load Balancer
@@ -508,159 +508,159 @@ Browser -- JSESSIONID=S1 --> Load Balancer
                          v                 v
                       Tomcat A          Tomcat B
                       Manager A         Manager B
-                      S1 tồn tại        S1 không tồn tại
+                      S1 exists         S1 does not exist
 ```
 
-Các cách tiếp cận chính:
+Main approaches:
 
-| Cách | Ưu điểm | Hạn chế |
+| Approach | Advantages | Limitations |
 |---|---|---|
-| Sticky session/affinity | Dễ triển khai, request thường quay lại cùng node | Khi node chết, dữ liệu session trên node đó có thể mất |
-| Tomcat session replication | Cho phép failover nếu đồng bộ/replication hoạt động | Overhead mạng, serialization, đồng bộ và cấu hình cluster |
-| Persistent/distributed session store | Tách state khỏi một JVM; có thể phục vụ nhiều node | Cần thiết kế timeout, atomic update, HA, consistency và version dữ liệu |
-| Stateless authentication cho API phù hợp | Giảm phụ thuộc vào session RAM | Thu hồi token, rotation, bảo mật và trạng thái nghiệp vụ vẫn cần giải pháp riêng |
+| Sticky session/affinity | Easy to deploy; requests usually return to the same node | If a node dies, session data on that node can be lost |
+| Tomcat session replication | Enables failover if synchronization/replication works | Network overhead, serialization, synchronization, and cluster configuration |
+| Persistent/distributed session store | Decouples state from a single JVM; can serve multiple nodes | Requires designing timeouts, atomic updates, HA, consistency, and data versioning |
+| Stateless authentication for suitable APIs | Reduces reliance on in-RAM sessions | Token revocation, rotation, security, and business state still need dedicated solutions |
 
-Tomcat có `DeltaManager` (replicate delta sang các thành viên cluster) và `BackupManager` (replicate sang một node backup phù hợp). `DeltaManager` dễ triển khai ở cluster nhỏ nhưng tăng lưu lượng theo số node; tài liệu Tomcat lưu ý không nên mặc định dùng all-to-all cho cluster lớn. Thường cần đánh dấu ứng dụng `<distributable/>`, cấu hình Cluster, load balancer và kiểm thử failover đầy đủ.
+Tomcat includes `DeltaManager` (replicates deltas to cluster members) and `BackupManager` (replicates to an appropriate backup node). `DeltaManager` is easy to set up for small clusters, but traffic grows with node count; Tomcat docs advise against defaulting to all-to-all for large clusters. Typically, the app must be marked `<distributable/>`, and the Cluster, load balancer, and failover must be configured and thoroughly tested.
 
 ```xml
-<!-- Ví dụ khai báo trong WEB-INF/web.xml cho ứng dụng phân tán -->
+<!-- Example declaration in WEB-INF/web.xml for a distributed application -->
 <distributable/>
 ```
 
-`<distributable/>` **không tự động bật cluster**; đây là tín hiệu metadata của ứng dụng cho biết session có thể phân phối theo quy tắc Servlet. Tomcat vẫn cần Manager/Cluster thực tế, các node có ứng dụng tương thích, khả năng serialize attribute và cấu hình mạng/route.
+`<distributable/>` **does not automatically enable clustering**; it is application metadata signaling that sessions can be distributed per Servlet rules. Tomcat still needs an actual Manager/Cluster, compatible applications on all nodes, serializable attributes, and network/routing configuration.
 
-Trong một số cách triển khai replication của Tomcat, delta được phát hiện khi gọi `setAttribute()` hoặc `removeAttribute()`. Thay đổi field bên trong một object mutable mà không rebind attribute có thể không được gửi như mong muốn. Đừng coi `HttpSession` là distributed database: cần test tính đồng nhất của cart/account state và xử lý khi node mất kết nối giữa chừng.
+In some Tomcat replication implementations, deltas are detected when calling `setAttribute()` or `removeAttribute()`. Mutating a field inside a mutable object without rebinding the attribute may not propagate as expected. Do not treat `HttpSession` as a distributed database: test consistency of cart/account state and behavior when a node disconnects mid-flight.
 
-## 12. Tương quan với session authentication, CSRF và browser
+## 12. Relationship with Session Authentication, CSRF, and Browsers
 
-Khi login dùng cookie, browser tự đính kèm cookie cho các request phù hợp. Điều đó thuận tiện, nhưng là nguyên nhân dẫn đến rủi ro CSRF nếu một trang bên ngoài có thể khiến browser gửi request thay đổi trạng thái.
+When login uses cookies, the browser automatically attaches cookies to matching requests. This is convenient, but it introduces CSRF risks if an external page can cause the browser to send a state-changing request.
 
-Những nguyên tắc chính:
+Key principles:
 
-1. Dùng HTTPS cho toàn bộ luồng đăng nhập; đánh dấu cookie `Secure`, `HttpOnly` và chọn `SameSite` theo luồng thật.
-2. Thay ID khi xác thực hoặc nâng quyền; hủy session hoặc security context đúng cách khi logout.
-3. Dùng CSRF token hoặc biện pháp tương đương cho operation thay đổi trạng thái khi xác thực dựa trên cookie; không chỉ dựa vào `SameSite` hay CORS.
-4. Kiểm tra authorization cho từng resource; một session hợp lệ không có nghĩa user có quyền đối với mọi ID trong URL.
-5. Chọn idle timeout phù hợp và, với ứng dụng nhạy cảm, thêm absolute timeout/re-authentication.
-6. Không truyền session ID qua URL, analytics, log, query string hay hệ thống theo dõi lỗi.
-7. Không tin tưởng cookie name, user ID trong request header hoặc client-side storage như bằng chứng xác thực nếu chưa được kiểm tra.
+1. Use HTTPS for the entire login flow; mark cookies `Secure`, `HttpOnly`, and choose `SameSite` based on actual flows.
+2. Rotate the ID upon authentication or privilege elevation; invalidate the session or security context properly on logout.
+3. Use CSRF tokens or equivalent controls for state-changing operations when authentication is cookie-based; do not rely solely on `SameSite` or CORS.
+4. Check authorization for every resource; a valid session does not mean the user has permission for every ID in a URL.
+5. Choose an appropriate idle timeout and, for sensitive applications, add an absolute timeout/re-authentication.
+6. Do not transmit session IDs via URLs, analytics, logs, query strings, or error tracking systems.
+7. Do not trust cookie names, user IDs in request headers, or client-side storage as proof of authentication without server verification.
 
-Session cookie thường là **session cookie phía browser** (không đặt Max-Age cố định), nhưng browser có thể khôi phục tab/session sau restart tùy cấu hình. Vì vậy, “đóng trình duyệt” không được coi là cách logout chắc chắn; server phải có cơ chế invalidate và thời hạn phiên.
+Session cookies are typically **browser session cookies** (without a fixed Max-Age), though browsers may restore tabs/sessions after a restart depending on settings. Therefore, "closing the browser" cannot be relied upon as a guaranteed logout; the server must enforce invalidation and session expiration.
 
-## 13. Quan sát và tối ưu session trong production
+## 13. Observing and Optimizing Sessions in Production
 
-Các MBean Manager của Tomcat, metric ứng dụng và log cho phép quan sát sức khỏe session. Tên ObjectName/JMX attribute chi tiết phụ thuộc phiên bản và Context, nhưng các chỉ số thường quan trọng là:
+Tomcat Manager MBeans, application metrics, and logs allow observing session health. Exact ObjectName/JMX attribute names depend on version and Context, but common key metrics include:
 
-- `activeSessions`: số session hiện còn active.
-- `sessionCounter`: tổng session được tạo theo bộ đếm manager.
-- `expiredSessions`: số session hết hạn theo thống kê manager.
-- `rejectedSessions`: số lần từ chối tạo mới khi chạm giới hạn.
-- `maxActive` và `maxActiveSessions`: đỉnh session từng thấy và giới hạn cấu hình.
-- Heap, GC pause, thời gian serialize/deserialize, kích thước payload replication nếu sử dụng cluster.
-- Số request có cookie không hợp lệ, login/logout rate và lỗi 401/403 theo cách tổng hợp không làm lộ ID.
+- `activeSessions`: number of currently active sessions.
+- `sessionCounter`: total sessions created per manager counters.
+- `expiredSessions`: number of expired sessions per manager statistics.
+- `rejectedSessions`: number of new session creations rejected upon hitting limits.
+- `maxActive` and `maxActiveSessions`: peak sessions observed and configured limit.
+- Heap, GC pauses, serialize/deserialize durations, and replication payload sizes if clustering is used.
+- Count of requests with invalid cookies, login/logout rates, and 401/403 errors aggregated without exposing IDs.
 
-Không dùng số session làm số user online tuyệt đối: một user có thể có nhiều session, một session có thể thuộc user ẩn danh, và cluster có thể đếm nhiều bản sao. Nếu phải ước lượng active user, cần định nghĩa metric nghiệp vụ rõ ràng thay vì suy từ `HttpSession`.
+Do not use session count as an absolute count of online users: one user can have multiple sessions, a session can belong to an anonymous user, and clusters can count replicas. To estimate active users, define explicit business metrics instead of inferring from `HttpSession`.
 
-### 13.1. Dự toán footprint
+### 13.1. Estimating Footprint
 
-Giả sử một session giữ khoảng 8 KiB dữ liệu trung bình và có 30.000 session:
+Suppose each session holds roughly 8 KiB of data on average and there are 30,000 sessions:
 
 ```text
-30.000 × 8 KiB ≈ 234 MiB (chỉ phần dữ liệu ước lượng)
+30,000 × 8 KiB ≈ 234 MiB (estimated data portion only)
 ```
 
-Đây chỉ là **ví dụ số học**. Thực tế còn overhead của object graph, hashmap, session manager, string, reference, cache, GC và framework; heap thực tế có thể cao hơn nhiều. Nếu cluster có nhiều bản sao, tổng bộ nhớ toàn hệ thống tăng tương ứng. Cần đo heap histogram/heap dump hoặc profiler trên staging với tải gần thực tế.
+This is purely an **arithmetic example**. In reality, there is overhead from the object graph, hashmaps, session manager, strings, references, caches, GC, and frameworks; actual heap usage can be much higher. If a cluster maintains multiple replicas, total system memory grows accordingly. Measure with heap histograms/heap dumps or a profiler on staging under realistic load.
 
-### 13.2. Cần log gì?
+### 13.2. What Should Be Logged?
 
-Nên log các sự kiện tổng hợp: session created/expired/invalidation reason, lỗi serialization, manager startup/shutdown, cluster member join/leave và metric latency. Nếu cần liên kết request, dùng correlation ID độc lập; tránh log nguyên `JSESSIONID` hoặc raw `Cookie` header. Trước khi bật heap dump hoặc full debug log, xem xét chính sách bảo vệ dữ liệu vì session attribute có thể chứa thông tin người dùng.
+Log aggregated events: session created/expired/invalidation reason, serialization errors, manager startup/shutdown, cluster member join/leave, and latency metrics. When request correlation is needed, use an independent correlation ID; avoid logging raw `JSESSIONID` or raw `Cookie` headers. Before enabling heap dumps or full debug logging, review data protection policies because session attributes may contain user data.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Issues and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| F5 là “mất đăng nhập” | Client không gửi cookie vì `Secure`/HTTP, domain/path sai, SameSite hoặc proxy | Xem `Set-Cookie` và `Cookie` qua DevTools; xác minh HTTPS/host/context path |
-| Mỗi request có session ID mới | Gọi `getSession(true)` liên tục khi cookie bị từ chối/không quay lại | Dùng `getSession(false)` ở endpoint chỉ đọc và kiểm tra cookie tracking |
-| Logout rồi vẫn truy cập được | Security context/token khác chưa bị thu hồi hoặc cache response | Kiểm tra invalidate, token revocation, session store và `Cache-Control` |
-| Session mất khi restart | Chỉ có in-memory StandardManager, persistence không bật hoặc save/load lỗi | Kiểm tra Context Manager, `pathname`, log startup/shutdown |
-| Session biến mất khi chuyển node | Không có sticky session/replication hoặc cluster state chưa đồng bộ | Kiểm tra affinity, cluster manager, deployment symmetry và failover |
-| Serialization thất bại | Attribute không `Serializable`, class thay đổi giữa bản deploy hoặc cấu hình filter serialize | Tìm root cause trong log và kiểm tra class version của object |
-| Giỏ hàng bị ghi đè | Concurrent request có read-modify-write race | Test nhiều tab/node, dùng transaction/atomic store |
-| Heap tăng theo số phiên | Attribute lớn, không có timeout phù hợp hoặc session bị tạo cho crawler | Đo active sessions, heap retained size, tỷ lệ create/expire |
-| Cookie bị va chạm giữa hai ứng dụng | Cùng tên cookie và path quá rộng như `/` | Kiểm tra Cookie name/path/domain của từng Context |
-| Session ID vẫn giữ sau login | Không rotate ID khi thay đổi trạng thái xác thực | Kiểm tra framework/container và `changeSessionId()` |
-| Người dùng bị yêu cầu login lại ngẫu nhiên | Idle timeout, node restart, failover không có state, lỗi clock/replication | Ghép timestamp, node ID, Manager stats và request trace |
+| Refreshing (F5) "loses login" | Client is not sending cookie due to `Secure`/HTTP, wrong domain/path, SameSite, or proxy | Inspect `Set-Cookie` and `Cookie` in DevTools; verify HTTPS/host/context path |
+| Every request gets a new session ID | Calling `getSession(true)` repeatedly when cookies are rejected/not returned | Use `getSession(false)` on read-only endpoints and check cookie tracking |
+| Still able to access after logout | Security context/other tokens were not revoked, or response cached | Check invalidation, token revocation, session store, and `Cache-Control` |
+| Sessions lost on restart | In-memory StandardManager only, persistence disabled, or save/load failed | Check Context Manager, `pathname`, startup/shutdown logs |
+| Sessions vanish when switching nodes | No sticky session/replication, or cluster state not synchronized | Check affinity, cluster manager, deployment symmetry, and failover |
+| Serialization fails | Attribute is not `Serializable`, class changed between deploys, or serialize filter config | Find root cause in logs and check object class versions |
+| Shopping cart overwritten | Concurrent requests with read-modify-write race | Test with multiple tabs/nodes; use transactions/atomic store |
+| Heap grows with session count | Large attributes, inadequate timeout, or sessions created for crawlers | Measure active sessions, heap retained size, create/expire ratio |
+| Cookie collision between two apps | Same cookie name and overly broad path like `/` | Inspect Cookie name/path/domain per Context |
+| Session ID stays the same after login | ID not rotated on authentication state change | Check framework/container and `changeSessionId()` |
+| Users randomly asked to log in again | Idle timeout, node restart, stateless failover, clock/replication error | Correlate timestamps, node ID, Manager stats, and request traces |
 
-### 14.1. Quy trình điều tra có hệ thống
+### 14.1. Systematic Investigation Workflow
 
-1. Xác định URL, Context path, browser và node Tomcat phục vụ request.
-2. Trong DevTools, xác minh response có `Set-Cookie` đúng và request sau có gửi cookie trở lại không; tuyệt đối không chia sẻ raw cookie trong ticket.
-3. Kiểm tra session ID do client gửi có hợp lệ bằng API hoặc log nội bộ đã ẩn thông tin, tránh in ID ra ngoài.
-4. Kiểm tra `getSession(false)` có trả `null` không; xác minh endpoint không chủ động tạo session ngoài ý muốn.
-5. So sánh timeout trong `web.xml`, giá trị đặt bằng API và thời điểm request cuối cùng.
-6. Kiểm tra loại Manager, cấu hình persistence/cluster và log startup/shutdown/reload.
-7. Nếu lỗi khi multi-node, tái hiện có/không có affinity và kiểm tra dữ liệu session có được replicate hoặc lưu ngoài không.
-8. Nếu lỗi bộ nhớ, đo kích thước attribute graph và số lượng session, không chỉ tăng heap hoặc tăng timeout.
-9. Sửa đúng tầng: cookie, API, Manager, load balancer, storage hoặc code concurrent; kiểm thử lại và có rollback.
+1. Identify the URL, Context path, browser, and Tomcat node serving the request.
+2. In DevTools, verify the response has the correct `Set-Cookie` and subsequent requests send the cookie back; never share raw cookies in tickets.
+3. Check whether the client-sent session ID is valid using APIs or masked internal logs, avoiding printing raw IDs externally.
+4. Check if `getSession(false)` returns `null`; verify endpoints are not unintentionally creating sessions.
+5. Compare timeouts in `web.xml`, API-set values, and the timestamp of the last request.
+6. Check the Manager type, persistence/cluster configuration, and startup/shutdown/reload logs.
+7. If failing in multi-node setups, reproduce with/without affinity and verify whether session data is replicated or stored externally.
+8. For memory issues, measure attribute graph sizes and session counts rather than blindly increasing heap or timeouts.
+9. Fix at the right layer: cookie, API, Manager, load balancer, storage, or concurrent code; retest and keep a rollback plan.
 
-## 15. Bài thực hành: xác minh session cookie và timeout
+## 15. Hands-On Exercise: Verifying Session Cookies and Timeouts
 
-Trong môi trường lab, deploy `LanguagePreferenceServlet` ở mục 3 trong ứng dụng có Context path `/catalog`. Dùng cùng cookie jar để mô phỏng browser:
+In a lab environment, deploy `LanguagePreferenceServlet` from section 3 in an application with Context path `/catalog`. Use a single cookie jar to simulate a browser:
 
 ```bash
-# GET chưa có cookie: dùng giá trị mặc định, không tạo session mới.
+# GET without cookie: uses default value, does not create a new session.
 curl -i -c cookies.txt -b cookies.txt \
   http://localhost:8080/catalog/preferences/language
 
-# POST lưu lựa chọn: tạo session, kiểm tra Set-Cookie.
+# POST saves preference: creates session, check Set-Cookie.
 curl -i -c cookies.txt -b cookies.txt \
   -d 'language=en' \
   http://localhost:8080/catalog/preferences/language
 
-# GET có cookie: giá trị phải là en nếu session còn hợp lệ.
+# GET with cookie: value should be en if session is still valid.
 curl -i -c cookies.txt -b cookies.txt \
   http://localhost:8080/catalog/preferences/language
 ```
 
-**Lưu ý bảo mật:** `cookies.txt` chứa session ID thực; chỉ tạo trong thư mục lab không chia sẻ, không commit vào Git và xóa đúng cách khi kết thúc thử nghiệm. Với cấu hình `secure=true`, cần dùng HTTPS tương ứng; bài thực hành HTTP thuần chỉ phù hợp nếu lab cố ý không bật `Secure`.
+**Security note:** `cookies.txt` contains a real session ID; create it only in an unshared lab directory, do not commit it to Git, and delete it properly when finished. With `secure=true`, use HTTPS accordingly; plain HTTP labs are only appropriate if `Secure` is intentionally disabled in the lab.
 
-Thực hiện tiếp:
+Next steps:
 
-1. Đặt `<session-timeout>1</session-timeout>` trong `web.xml`, chờ hơn một phút không gửi request gắn với session rồi xác minh GET quay về `vi`. Thời gian expire có thể trễ do background sweep.
-2. Thử gọi hai POST đồng thời để thảo luận lost update nếu attribute là object mutable.
-3. Kiểm tra `HttpOnly`, `Secure`, `SameSite` và `Path` của cookie trong browser DevTools.
-4. Đặt một endpoint logout lab gọi `invalidate()`; xác minh request sau không còn attribute cũ.
-5. Trong staging, thử restart Context với StandardManager không persistence và so sánh với cấu hình `pathname`; ghi lại thay đổi và log.
-6. Nếu có hai node, thử chuyển route sau khi tạo session, kiểm tra kết quả khi không sticky và khi có giải pháp replication/store phù hợp.
+1. Set `<session-timeout>1</session-timeout>` in `web.xml`, wait more than one minute without sending a request bound to the session, and verify GET falls back to `vi`. Actual expiration time may lag due to the background sweep.
+2. Try sending two concurrent POSTs to observe lost updates if the attribute is a mutable object.
+3. Inspect `HttpOnly`, `Secure`, `SameSite`, and `Path` of the cookie in browser DevTools.
+4. Add a lab logout endpoint calling `invalidate()`; verify subsequent requests no longer retain the old attribute.
+5. On staging, test restarting the Context with StandardManager without persistence and compare against configuring `pathname`; record changes and logs.
+6. If two nodes are available, switch routes after creating a session, and compare behavior without stickiness versus with a proper replication/store solution.
 
-## 16. Checklist thiết kế session cho production
+## 16. Production Session Design Checklist
 
-- [ ] Chỉ tạo session khi thực sự cần; endpoint public/health check dùng `getSession(false)`.
-- [ ] Không dùng session ID làm user ID, token nghiệp vụ hoặc khóa dữ liệu lâu dài.
-- [ ] Cookie có HTTPS, `Secure`, `HttpOnly`, `Path`/`Domain` hẹp và `SameSite` được đánh giá theo luồng thực tế.
-- [ ] Không dùng URL-based session tracking trừ khi có yêu cầu tương thích đã chấp nhận rủi ro.
-- [ ] Xoay session ID sau authentication/privilege change; logout invalidate đúng phía server và token liên quan.
-- [ ] Có CSRF protection cho thao tác thay đổi trạng thái sử dụng cookie authentication.
-- [ ] Chỉ lưu attribute nhỏ, cần thiết; không lưu password, key, stream, JDBC connection hay object graph lớn.
-- [ ] Có thiết kế concurrency và consistency; không dựa vào `HttpSession` làm kho giao dịch.
-- [ ] Idle timeout và absolute/session re-authentication policy phù hợp yêu cầu bảo mật.
-- [ ] Đã xác định Manager đang dùng và hành vi khi reload/restart/crash.
-- [ ] Nếu chạy nhiều node, đã kiểm thử sticky/replication/external store và failover.
-- [ ] Theo dõi active/expired/rejected sessions, heap/GC và lỗi persistence/serialization.
-- [ ] Không log cookie/session ID hoặc dump session attributes ra nơi truy cập rộng.
-- [ ] Có thử nghiệm browser cookie, logout, timeout, concurrent tabs, restart và failover.
+- [ ] Create sessions only when genuinely needed; public/health check endpoints use `getSession(false)`.
+- [ ] Do not use session IDs as user IDs, business tokens, or long-term data keys.
+- [ ] Cookies use HTTPS, `Secure`, `HttpOnly`, narrow `Path`/`Domain`, and `SameSite` evaluated against real flows.
+- [ ] Do not use URL-based session tracking unless compatibility strictly requires it with accepted risk.
+- [ ] Rotate session IDs after authentication/privilege changes; logout properly invalidates server-side state and related tokens.
+- [ ] CSRF protection is enforced for state-changing operations using cookie authentication.
+- [ ] Store only small, necessary attributes; do not store passwords, keys, streams, JDBC connections, or large object graphs.
+- [ ] Design for concurrency and consistency; do not rely on `HttpSession` as a transactional store.
+- [ ] Idle timeout and absolute/session re-authentication policies match security requirements.
+- [ ] Identify the active Manager and its behavior on reload/restart/crash.
+- [ ] In multi-node deployments, test sticky routing/replication/external stores and failover.
+- [ ] Monitor active/expired/rejected sessions, heap/GC, and persistence/serialization errors.
+- [ ] Do not log cookies/session IDs or dump session attributes to widely accessible logs.
+- [ ] Test browser cookies, logout, timeouts, concurrent tabs, restarts, and failover.
 
-## 17. Tổng kết
+## 17. Summary
 
-- `HttpSession` là **state phía server theo Context**, còn `JSESSIONID` thường chỉ là khóa để client yêu cầu lấy lại state.
-- `getSession()` có thể tạo session; `getSession(false)` cho phép đọc mà không tạo mới.
-- Session timeout phụ thuộc **idle time** và khác vòng đời cookie browser; session có thể bị invalidate thủ công.
-- Sau xác thực cần xử lý session fixation, cookie security, CSRF và authorization; giữ session hợp lệ không tự động chứng minh có quyền thao tác.
-- Attribute trong session không mặc nhiên thread-safe, serializable hoặc replicate đúng khi thay đổi object tại chỗ.
-- Manager mặc định của Tomcat chủ yếu phục vụ state trong RAM; persistence và cluster cần cấu hình/kiểm thử riêng.
-- Giám sát, giới hạn kích thước state và phân biệt mất cookie với mất dữ liệu trên server là chìa khóa xử lý sự cố production.
+- `HttpSession` is **server-side state scoped per Context**, while `JSESSIONID` is typically just the key the client uses to reclaim that state.
+- `getSession()` can create a session; `getSession(false)` allows reading without creating a new one.
+- Session timeout depends on **idle time** and differs from browser cookie lifetime; sessions can be manually invalidated.
+- After authentication, address session fixation, cookie security, CSRF, and authorization; holding a valid session does not automatically prove permission to act.
+- Session attributes are not inherently thread-safe, serializable, or properly replicated when mutated in place.
+- Tomcat's default Manager primarily handles in-RAM state; persistence and clustering require dedicated configuration and testing.
+- Monitoring, limiting state size, and distinguishing cookie loss from server-side data loss are key to troubleshooting production incidents.
 
-## Tài liệu tham khảo
+## References
 
 - [Jakarta Servlet 6.0 — HttpSession API](https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSession.html)
 - [Apache Tomcat 10.1 — Manager Component](https://tomcat.apache.org/tomcat-10.1-doc/config/manager.html)
@@ -669,4 +669,4 @@ Thực hiện tiếp:
 - [Apache Tomcat 10.1 — Cookie Processor](https://tomcat.apache.org/tomcat-10.1-doc/config/cookie-processor.html)
 - [Apache Tomcat 10.1 — Clustering / Session Replication How-To](https://tomcat.apache.org/tomcat-10.1-doc/cluster-howto.html)
 
-Khi xem `HttpSession` là một cơ chế **quản lý state tạm thời có giới hạn**, thay vì kho dữ liệu hoặc bản thân danh tính người dùng, bạn có thể thiết kế trải nghiệm nhất quán cho nhiều request đồng thời và vận hành Tomcat an toàn hơn qua restart, deploy và failover.
+By treating `HttpSession` as a **bounded temporary state management mechanism**, rather than a database or user identity itself, you can design consistent experiences across concurrent requests and operate Tomcat safely across restarts, deployments, and failovers.

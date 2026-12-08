@@ -1,52 +1,52 @@
-# Đếm lần xuất hiện có chồng lấn hoặc không chồng lấn
+# Counting Overlapping and Non-Overlapping Occurrences
 
-Khi tìm một **chuỗi mẫu** P (*pattern*) trong **văn bản** T (*text*), câu hỏi “P xuất hiện bao nhiêu lần?” chưa hoàn toàn rõ ràng nếu một lần khớp có thể sử dụng chung ký tự với lần khớp khác. Hai ngữ nghĩa thường gặp là **đếm có chồng lấn** (*overlapping occurrences*) và **đếm không chồng lấn** (*non-overlapping occurrences*). Hai kết quả có thể khác nhau dù T và P không thay đổi.
+When searching for a **pattern** `P` in a **text** `T`, the question “how many times does `P` occur?” is ambiguous if one occurrence can share characters with another. The two standard semantics are **overlapping occurrences** and **non-overlapping occurrences**. Their counts can differ even when `T` and `P` stay identical.
 
-Ví dụ T=`"aaaaa"`, P=`"aaa"`: mẫu xuất hiện tại các vị trí bắt đầu **0, 1, 2**. Nếu **cho phép chồng lấn**, ta đếm **3** lần. Nếu **cấm chồng lấn**, các khoảng dài ba ký tự này giao nhau; tối đa chỉ chọn được **1** lần.
+For `T="aaaaa"`, `P="aaa"`: the pattern occurs at starting indices **0, 1, 2**. If **overlaps are allowed**, we count **3** occurrences. If **overlaps are disallowed**, these length-3 intervals intersect; at most **1** can be chosen.
 
-Ví dụ T=`"abababa"`, P=`"aba"`: có ba vị trí khớp **0, 2, 4**, nhưng có thể chọn hai đoạn rời nhau tại **0 và 4**. Vì vậy kết quả lần lượt là **3** và **2**.
+For `T="abababa"`, `P="aba"`: there are three matching positions **0, 2, 4**, from which two disjoint slices can be chosen at **0 and 4**. Thus the answers are **3** and **2**, respectively.
 
-Bài học làm rõ cách định nghĩa các khoảng khớp, hai quy tắc cập nhật vị trí tìm tiếp, vì sao chiến lược **tham lam chọn lần xuất hiện sớm nhất** là tối ưu khi cấm chồng lấn một mẫu cố định, phương pháp **KMP** với hai trạng thái sau khi khớp, việc xử lý văn bản dạng **stream**, vấn đề **Unicode/UTF-16**, cách phân biệt các bài toán đếm khác nhau và chương trình **Java 17+ hoàn chỉnh** với đầu ra đã đối chiếu.
+This lesson clarifies how match intervals are defined, both update rules for advancing the search position, why the **greedy earliest-match** strategy is optimal for non-overlapping occurrences of a single fixed pattern, the **KMP** method with two post-match state updates, **streaming** text handling, **Unicode/UTF-16** considerations, distinguishing related counting problems, and a **complete Java 17+ program** with verified output.
 
-## 1. Một lần xuất hiện được biểu diễn như thế nào?
+## 1. How Is an Occurrence Represented?
 
-Giả sử văn bản T dài n ký tự và mẫu P dài m ký tự, với **m>0**. Chỉ số bắt đầu i hợp lệ khi:
+Suppose text `T` has length `n` characters and pattern `P` has length `m` characters, with **`m>0`**. A starting index `i` is valid when:
 
 \[
 0\le i\le n-m
 \]
 
-và đoạn T từ i tới i+m−1 bằng P.
+and the slice of `T` from `i` to `i+m−1` equals `P`.
 
-Dùng quy ước **khoảng nửa mở**:
+Using **half-open interval** notation:
 
 \[
 \boxed{T[i,i+m)=P}.
 \]
 
-Một lần khớp tại vị trí i chiếm khoảng:
+A match at position `i` occupies the interval:
 
 \[
 \boxed{I_i=[i,i+m)}.
 \]
 
-Khoảng nửa mở chứa i nhưng **không chứa i+m**. Nhờ quy ước này, hai đoạn `[0,3)` và `[3,6)` **không** giao nhau, dù đoạn sau bắt đầu đúng nơi đoạn trước kết thúc.
+A half-open interval includes `i` and **excludes `i+m`**. Because of this, `[0,3)` and `[3,6)` are **disjoint**, even though the second starts right where the first ends.
 
-Tập tất cả các vị trí bắt đầu khớp:
+The set of all matching starting positions is:
 
 \[
 O(T,P)=\{i\mid 0\le i\le n-m,\ T[i,i+m)=P\}.
 \]
 
-### Có chồng lấn
+### Overlapping
 
-Mọi vị trí bắt đầu khác nhau đều được tính, kể cả nếu các khoảng giao nhau:
+Every distinct starting position is counted, even when intervals intersect:
 
 \[
 \boxed{count_{\mathrm{overlap}}=|O(T,P)|}.
 \]
 
-Chẳng hạn:
+For example:
 
 ~~~text
 T   = a a a a a
@@ -61,29 +61,29 @@ overlap starts = [0,1,2]
 overlap count = 3
 ~~~
 
-### Không chồng lấn
+### Non-Overlapping
 
-Chọn một tập con A của O sao cho mọi đôi lần khớp trong A không dùng chung vị trí ký tự. Với i<j, hai khoảng không chồng lấn khi:
+Choose a subset `A` of `O` such that no two chosen matches share any character index. For `i<j`, two intervals do not overlap iff:
 
 \[
 [i,i+m)\cap[j,j+m)=\varnothing
 \iff \boxed{j\ge i+m}.
 \]
 
-Nếu đề hỏi **số lần không chồng lấn tối đa**, ta tìm:
+When asked for the **maximum number of non-overlapping occurrences**, we seek:
 
 \[
 \boxed{count_{\mathrm{nonoverlap}}=
 \max_{\substack{A\subseteq O(T,P)\\ I_i\cap I_j=\varnothing\ (i\ne j)}}|A|}.
 \]
 
-Đối với **một mẫu P có độ dài cố định**, việc chọn các lần khớp từ trái sang phải, nhận ngay lần sớm nhất không giao với đoạn đã chọn, đạt đúng số lượng tối đa ấy. Đây là ý nghĩa “không chồng lấn” của bài và chương trình Java.
+For **a single fixed-length pattern `P`**, scanning left to right and greedily taking the earliest match not intersecting the previously chosen slice achieves this exact maximum. That is the meaning of “non-overlapping” in this lesson and its Java code.
 
-**Không nhầm** câu hỏi “tối đa chọn được bao nhiêu đoạn?” với “có bao nhiêu cách chọn một tập đoạn rời nhau?”. Câu hỏi thứ hai là bài tổ hợp khác.
+**Do not confuse** “what is the maximum number of disjoint intervals?” with “in how many ways can a disjoint subset of matches be chosen?”. The second is a different combinatorial counting problem.
 
-## 2. Các ví dụ làm rõ ngữ nghĩa
+## 2. Examples Clarifying the Semantics
 
-### Ví dụ A — "banana" và "ana"
+### Example A — `"banana"` and `"ana"`
 
 ~~~text
 text:   b a n a n a
@@ -96,9 +96,9 @@ overlapping positions:     [1,3] => 2
 non-overlapping positions: [1]   => 1
 ~~~
 
-Hai lần khớp tại `[1,4)` và `[3,6)` cùng dùng ký tự ở chỉ số 3 nên **chồng lấn**.
+The two matches at `[1,4)` and `[3,6)` share the character at index `3`, so they **overlap**.
 
-### Ví dụ B — "abababa" và "aba"
+### Example B — `"abababa"` and `"aba"`
 
 ~~~text
 index: 0 1 2 3 4 5 6
@@ -108,13 +108,13 @@ match [0,3)  : a b a
 match [2,5)  :     a b a
 match [4,7)  :         a b a
 
-tất cả: [0,2,4]
-không chồng lấn: [0,4]
+all:             [0,2,4]
+non-overlapping: [0,4]
 ~~~
 
-Đoạn [0,3) và [4,7) rời nhau. Đoạn [2,5) giao với cả hai, nên không thể chọn thêm.
+Slices `[0,3)` and `[4,7)` are disjoint. Slice `[2,5)` intersects both, so it cannot also be selected.
 
-### Ví dụ C — "aaaaaa" và "aa"
+### Example C — `"aaaaaa"` and `"aa"`
 
 ~~~text
 text length = 6
@@ -124,41 +124,41 @@ all starts: [0,1,2,3,4] => 5
 chosen:     [0,2,4]     => 3
 ~~~
 
-Đây là trường hợp cả hai cận trên đều đạt:
+Here both upper bounds are tight:
 
 \[
 n-m+1=5,\qquad \lfloor n/m\rfloor=3.
 \]
 
-### Ví dụ D — các đoạn sát cạnh nhau
+### Example D — Adjacent Slices
 
-Với T=`"abcabc"` và P=`"abc"`, các khoảng là `[0,3)` và `[3,6)`. Chúng **không giao nhau**; cả hai chế độ đều đếm **2**.
+For `T="abcabc"` and `P="abc"`, intervals are `[0,3)` and `[3,6)`. They are **disjoint**; both modes count **2**.
 
-Không được dùng điều kiện `nextStart > previousEnd`. Điều kiện đúng là **`nextStart >= previousEnd`**.
+Do not write `nextStart > previousEnd`. The proper condition is **`nextStart >= previousEnd`**.
 
-### Ví dụ E — mẫu dài một ký tự
+### Example E — Single-Character Pattern
 
-Với T=`"aaaa"`, P=`"a"`, các vị trí [0,1,2,3] đều độc lập. Hai cách đếm đều là **4**. Nói chung khi m=1, **không thể có hai khớp ở các vị trí khác nhau dùng chung ký tự**.
+For `T="aaaa"`, `P="a"`, positions `[0,1,2,3]` are independent. Both counts equal **4**. In general when `m=1`, **two matches at distinct positions can never share a character**.
 
-## 3. Vòng tìm kiếm dùng String.indexOf: chỉ khác bước nhảy
+## 3. Search Loop Using `String.indexOf`: Only the Jump Differs
 
-Trong Java, `String.indexOf(pattern,fromIndex)` tìm vị trí xuất hiện đầu tiên của P bắt đầu **không trước** `fromIndex`. Nếu không thấy, trả về -1.
+In Java, `String.indexOf(pattern,fromIndex)` finds the first occurrence of `P` starting **no earlier than** `fromIndex`, returning `-1` if absent.
 
-Sau khi tìm được một khớp bắt đầu tại **i**, phải cập nhật:
+After finding a match at **`i`**, update:
 
 \[
 \boxed{
 nextFrom =
 \begin{cases}
-i+1,&\text{cho phép chồng lấn},\\
-i+m,&\text{cấm chồng lấn}.
+i+1,&\text{overlapping allowed},\\
+i+m,&\text{overlapping disallowed}.
 \end{cases}
 }
 \]
 
-**Chú ý lấy i là vị trí vừa khớp thật sự**, không phải giá trị `fromIndex` trước khi gọi `indexOf`.
+**Be careful to use `i`, the actual matched position**, not the previous `fromIndex` before calling `indexOf`.
 
-Đây là phương thức Java minh họa (chương trình độc lập đầy đủ ở phần 9):
+Here is an illustrative Java method (full standalone program in Section 9):
 
 ~~~java
 static int countWithIndexOf(
@@ -185,99 +185,99 @@ static int countWithIndexOf(
 }
 ~~~
 
-Cách này rất dễ hiểu và phù hợp với nhiều bài thực hành. Nhưng nếu phải chứng minh cận thời gian **O(n+m)** trong mọi trường hợp, nên chọn một thuật toán có cận rõ ràng như **KMP** thay vì tự khẳng định chi phí của một lời gọi `String.indexOf` không phụ thuộc bản triển khai JVM.
+This is very readable and practical for many everyday tasks. However, if an **O(n+m) worst-case time bound** must be proven, choose an algorithm with an explicit guarantee like **KMP** rather than making assumptions about internal JVM `String.indexOf` implementations.
 
-### Tại sao m phải lớn hơn 0?
+### Why Must `m` Be Strictly Greater Than `0`?
 
-Nếu P rỗng, nó có thể được xem như khớp ở các **ranh giới** giữa ký tự, nhưng độ dài khớp bằng 0 nên quy tắc `i+m` không tiến con trỏ và có thể gây vòng lặp vô hạn. Bài này chọn hợp đồng **từ chối P rỗng**. Nếu đề khác quy định P rỗng xuất hiện n+1 lần ở n+1 ranh giới, cần xử lý riêng.
+If `P` were empty, it could be viewed as matching at **boundaries** between characters, yet its match length is `0`, so `i+m` would not advance the cursor and could loop infinitely. This lesson adopts the contract **rejecting empty `P`**. If a specification defines an empty pattern as matching `n+1` times at `n+1` boundaries, handle it separately.
 
-## 4. Tham lam không chồng lấn: chứng minh tối đa
+## 4. Non-Overlapping Greedy: Proof of Optimality
 
-Giả sử tất cả lần khớp của **cùng một mẫu P cố định** có chiều dài m. Ta liệt kê các vị trí khớp tăng dần:
+Assume all matches are of **the same fixed pattern `P`** of length `m`. List all matching start positions in ascending order:
 
 \[
 p_1<p_2<\cdots<p_k.
 \]
 
-Thuật toán tham lam:
+Greedy algorithm:
 
-1. Chọn vị trí khớp **sớm nhất** p1.
-2. Đặt `nextAllowed=p1+m`.
-3. Chọn vị trí nhỏ nhất tiếp theo có `start>=nextAllowed`.
-4. Lặp cho tới khi hết vị trí.
+1. Pick the **earliest** match `p1`.
+2. Set `nextAllowed=p1+m`.
+3. Pick the next smallest position satisfying `start>=nextAllowed`.
+4. Repeat until no positions remain.
 
-Vì mọi lần khớp dài bằng nhau, chọn **vị trí bắt đầu sớm nhất** cũng chính là chọn **vị trí kết thúc sớm nhất** trong các khoảng hiện còn khả thi.
+Because every match has the exact same length, choosing the **earliest start** is identical to choosing the **earliest finish** among remaining feasible intervals.
 
-### Chứng minh bằng phép trao đổi
+### Exchange Argument Proof
 
-Gọi A là một tập vị trí khớp rời nhau có số lượng tối đa K, và q là vị trí khớp được chọn đầu tiên trong A. Vị trí khớp sớm nhất toàn bộ là p1 nên `p1<=q`.
+Let `A` be any optimal set of disjoint matches of maximum size `K`, and let `q` be the first match chosen in `A`. Since `p1` is the earliest match overall, `p1<=q`.
 
-Ta thay q bằng p1. Hai lần khớp đều dài m, nên:
+Replace `q` with `p1`. Both matches have length `m`, so:
 
 \[
 p_1+m\le q+m.
 \]
 
-Mọi khớp được chọn sau q trong A đều bắt đầu ít nhất ở q+m, do đó vẫn bắt đầu ít nhất ở p1+m; chúng **không giao** với đoạn mới tại p1. Số lượng K không đổi và vẫn là tập hợp lệ.
+Every subsequent match in `A` starts at or after `q+m`, hence also starts at or after `p1+m`; none **intersects** the new slice at `p1`. The size `K` stays unchanged and the set remains valid.
 
-Vì thế **tồn tại một phương án tối ưu bắt đầu tại p1**. Sau khi chọn p1, phần còn lại chỉ được xét từ p1+m trở đi; áp dụng lập luận tương tự cho phần đuôi. Quy nạp cho thấy tham lam chọn lần khớp sớm nhất hợp lệ **tối đa hóa số lần không chồng lấn**.
+Therefore **there exists an optimal solution starting at `p1`**. After picking `p1`, the remainder is restricted to positions `≥p1+m`; applying the same argument inductively to the tail shows that greedily picking the earliest valid match **maximizes the non-overlapping count**.
 
-### Khi nào không được áp dụng chứng minh này?
+### When Does This Proof Not Apply?
 
-- Có **nhiều mẫu với độ dài khác nhau**, nên khớp bắt đầu sớm nhất có thể kết thúc rất muộn; khi đó bài chọn nhiều khoảng nhất thường ưu tiên **kết thúc sớm nhất**.
-- Mỗi lần khớp mang trọng số/điểm khác nhau, muốn tối đa **tổng điểm**; bài chọn khoảng có trọng số cần quy hoạch động hoặc thuật toán phù hợp.
-- Yêu cầu **đếm số tập hợp khớp rời nhau**, không phải số lượng lớn nhất.
-- Có thêm giới hạn tài nguyên, thời điểm, khoảng cách tối thiểu giữa các khớp hoặc mỗi khớp được chọn ảnh hưởng trạng thái tương lai.
-- Mẫu là regex có độ dài khớp biến đổi, nên không còn cùng m.
+- **Multiple patterns of differing lengths**, where the earliest-starting match might finish very late; maximizing disjoint interval count normally selects by **earliest finish**.
+- Matches have differing weights/scores and the goal is maximizing **total weight**; weighted interval scheduling needs dynamic programming or suitable algorithms.
+- Asking to **count the number of valid disjoint subsets**, not the maximum size.
+- Resource limits, time windows, minimum gaps between matches, or stateful selection effects.
+- Regex patterns with variable match lengths, breaking constant `m`.
 
-Với **một chuỗi mẫu cố định** được tìm chính xác, thuật toán tham lam vẫn là lựa chọn đúng và đơn giản nhất.
+For **a single fixed literal pattern** under exact matching, the greedy algorithm remains both optimal and simplest.
 
-## 5. Cận trên và quan hệ giữa hai kết quả
+## 5. Upper Bounds and Relation Between Both Counts
 
-Nếu m>0 và n là chiều dài văn bản:
+When `m>0` and text length is `n`:
 
 \[
 0\le count_{\mathrm{overlap}}
 \le\max(0,n-m+1).
 \]
 
-Bởi vì không thể bắt đầu một khớp hợp lệ ở vị trí >n−m.
+Because no valid match can start past `n−m`.
 
-Với các khoảng không chồng lấn, tổng chiều dài các đoạn đã chọn bằng số khớp nhân m và không thể vượt n:
+For non-overlapping slices, the sum of chosen lengths equals the match count times `m` and cannot exceed `n`:
 
 \[
 0\le count_{\mathrm{nonoverlap}}
 \le \left\lfloor\frac{n}{m}\right\rfloor.
 \]
 
-Vì các vị trí chọn không chồng lấn đều là **vị trí khớp thật sự** nên:
+Since every chosen non-overlapping position is an **actual match position**:
 
 \[
 \boxed{count_{\mathrm{nonoverlap}}\le count_{\mathrm{overlap}}}.
 \]
 
-Hai kết quả có thể bằng nhau khi:
+The two counts can be equal when:
 
-- Không có khớp nào.
-- Mẫu chỉ dài 1.
-- Các vị trí xuất hiện vốn đã cách nhau ít nhất m.
-- Mẫu không có khả năng tự chồng lấn (xem phần 8).
+- There are no matches.
+- The pattern has length `1`.
+- Occurrences are already spaced by at least `m`.
+- The pattern cannot overlap with itself (see Section 8).
 
-Hai kết quả không nhất thiết khác nhau chỉ vì P lặp ký tự. Điều quyết định vẫn là **các vị trí thực sự tồn tại trong T**.
+The two counts do not necessarily differ merely because `P` repeats characters. What decides is **which match positions actually occur in `T`**.
 
-## 6. KMP: tìm khớp trong O(n+m)
+## 6. KMP: Finding Matches in O(n+m)
 
-KMP (*Knuth–Morris–Pratt*) tiền xử lý mẫu P để không phải thử lại mọi vị trí bắt đầu trong T. Thuật toán lưu **prefix function** `pi[i]`:
+KMP (*Knuth–Morris–Pratt*) preprocesses pattern `P` to avoid retrying every starting position in `T`. It computes the **prefix function** `pi[i]`:
 
 \[
 \pi[i] =
-\text{độ dài tiền tố đúng dài nhất của }P[0..i]
-\text{cũng là hậu tố của }P[0..i].
+\text{length of the longest proper prefix of }P[0..i]
+\text{ that is also a suffix of }P[0..i].
 \]
 
-“Tiền tố đúng” là tiền tố ngắn hơn toàn bộ đoạn đang xét, nên \(\pi[0]=0\).
+“Proper prefix” means strictly shorter than the entire slice, so \(\pi[0]=0\).
 
-Với mẫu `"ababaca"`:
+For `"ababaca"`:
 
 ~~~text
 i       0 1 2 3 4 5 6
@@ -285,11 +285,11 @@ P[i]    a b a b a c a
 pi[i]   0 0 1 2 3 0 1
 ~~~
 
-Ở i=4, đoạn `"ababa"` có tiền tố và hậu tố `"aba"` dài 3, vì vậy pi[4]=3. Ở i=5 không có biên dương.
+At `i=4`, `"ababa"` has matching prefix and suffix `"aba"` of length `3`, so `pi[4]=3`. At `i=5`, no positive border exists.
 
-### Tính bảng pi
+### Computing `pi`
 
-Giữ `j` là độ dài biên hiện tại. Với i từ 1 tới m−1:
+Maintain `j` as the current border length. For `i` from `1` to `m−1`:
 
 ~~~text
 while j>0 and P[i] != P[j]:
@@ -301,11 +301,11 @@ if P[i] == P[j]:
 pi[i] = j
 ~~~
 
-Mỗi lần mismatch, KMP dùng một **biên ngắn hơn** đã được xác định; không cần thử lại toàn bộ tiền tố. Phân tích amortized cho thấy tính pi mất **O(m)** thời gian và **O(m)** bộ nhớ.
+On each mismatch, KMP falls back to a **known shorter border** instead of restarting from zero. Amortized analysis shows computing `pi` takes **O(m)** time and **O(m)** space.
 
-### Quét văn bản
+### Scanning the Text
 
-Giữ `j` là độ dài tiền tố P đang khớp với hậu tố phần T đã đọc. Với từng ký tự T[i]:
+Maintain `j` as the length of `P`'s prefix currently matching a suffix of the text read so far. For each `T[i]`:
 
 ~~~text
 while j>0 and T[i]!=P[j]:
@@ -319,109 +319,109 @@ if j==m:
     update j according to overlap policy
 ~~~
 
-Cả hai chế độ đều duyệt **từng ký tự T đúng một lần theo i tăng**, không cần điều khiển i nhảy lùi. Phần quan trọng nhất là cách **cập nhật j ngay sau khi vừa nhận một lần khớp đủ m ký tự**.
+Both modes scan **every character of `T` once in increasing `i`**, never moving `i` backward. The decisive step is how **`j` is updated right after matching all `m` characters**.
 
-## 7. Một dòng khác biệt quyết định chồng lấn
+## 7. One Line Decides Overlapping vs. Non-Overlapping
 
-Sau khi KMP nhận một khớp kết thúc ở i, vị trí bắt đầu là:
+Once KMP detects a match ending at `i`, the start index is:
 
 \[
 start=i-m+1.
 \]
 
-Khi đó j=m. Để chuẩn bị đọc T[i+1]:
+At that moment `j=m`. To prepare for reading `T[i+1]`:
 
-### Cho phép chồng lấn
+### Overlapping Allowed
 
 \[
 \boxed{j=\pi[m-1]}.
 \]
 
-Ta giữ độ dài **hậu tố dài nhất của mẫu vừa khớp cũng là tiền tố của mẫu**. Phần đã dùng ở khớp trước có thể hợp lệ làm phần mở đầu của một khớp **chồng lấn** mới.
+We retain the length of the **longest suffix of the matched pattern that is also a prefix of the pattern**. The portion already used in the previous match can validly serve as the beginning of a new **overlapping** match.
 
-### Không cho phép chồng lấn
+### Overlapping Disallowed
 
 \[
 \boxed{j=0}.
 \]
 
-Ta vừa chọn toàn bộ đoạn `[start,i+1)`. Nếu giữ một hậu tố không rỗng, phần đó nằm trong đoạn đã chọn; một khớp mới bắt đầu từ phần suffix sẽ **giao** với lần trước. Reset j=0 buộc mọi khớp mới bắt đầu từ **sau i**, đúng quy tắc không chồng lấn.
+We just selected the entire slice `[start,i+1)`. Keeping any non-empty suffix lies inside the already-selected slice; any new match reusing that suffix would **intersect** the previous match. Resetting `j=0` forces any subsequent match to start at **or after `i+1`**, enforcing non-overlap.
 
-### Ví dụ KMP cho mẫu "aaa"
+### KMP Example for Pattern `"aaa"`
 
-Với P=`"aaa"`:
+For `P="aaa"`:
 
 ~~~text
 pi = [0,1,2]
 T = "aaaaa"
 
-KMP đọc i=0,1,2: j=3 -> khớp ở start=0
+KMP reads i=0,1,2: j=3 -> match at start=0
 
 Overlap:
     j=pi[2]=2
-    đọc i=3 -> j=3 -> khớp ở start=1
+    read i=3 -> j=3 -> match at start=1
     j=2
-    đọc i=4 -> j=3 -> khớp ở start=2
-    kết quả [0,1,2]
+    read i=4 -> j=3 -> match at start=2
+    result [0,1,2]
 
 Non-overlap:
-    j=0 sau lần khớp start=0
-    chỉ còn hai ký tự T[3],T[4], không đủ "aaa"
-    kết quả [0]
+    j=0 after match at start=0
+    only two characters T[3],T[4] remain, insufficient for "aaa"
+    result [0]
 ~~~
 
-### Ví dụ KMP cho mẫu "aba"
+### KMP Example for Pattern `"aba"`
 
-Với P=`"aba"`, pi=[0,0,1]. Sau khi khớp đầu ở `start=0` của T=`"abababa"`:
+For `P="aba"`, `pi=[0,0,1]`. After the first match at `start=0` in `T="abababa"`:
 
-- Overlap giữ j=1; có thể nhận khớp ở 2 và 4.
-- Non-overlap reset j=0; khớp ở 2 không được phép dùng vì giao với `[0,3)`, chỉ nhận tiếp vị trí 4.
+- Overlap retains `j=1`, detecting matches at `2` and `4`.
+- Non-overlap resets `j=0`; the match at `2` is ineligible because it intersects `[0,3)`, leaving only position `4`.
 
-Kết quả:
+Result:
 
 ~~~text
 Overlap starts:     [0,2,4]
 Non-overlap starts: [0,4]
 ~~~
 
-### Nếu mẫu không có biên dương thì sao?
+### What If the Pattern Has No Positive Border?
 
-Khi \(\pi[m-1]=0\), hai chế độ KMP **đều reset j=0 sau mỗi khớp**. Đây không phải ngẫu nhiên: nếu hai lần xuất hiện của P chồng lấn, phần chung phải đồng thời là **hậu tố** của khớp trước và **tiền tố** của khớp sau. Nó tạo một **biên dương của P**.
+When \(\pi[m-1]=0\), both KMP modes **reset `j=0` after every match**. This is no coincidence: if two occurrences of `P` overlapped, their shared portion would simultaneously be a **suffix** of the earlier match and a **prefix** of the later match, creating a **positive border of `P`**.
 
-Vì vậy với \(\pi[m-1]=0\), **không thể có hai lần xuất hiện của P chồng lấn**, và hai cách đếm luôn bằng nhau. Chiều ngược không bắt buộc: \(\pi[m-1]>0\) chỉ cho biết P có **khả năng** tự chồng lấn, chứ không bảo đảm T thực sự có các khớp chồng lấn.
+Hence when \(\pi[m-1]=0\), **no two occurrences of `P` can ever overlap**, and both counts are always equal. The converse is not forced: \(\pi[m-1]>0\) only means `P` has the **potential** to self-overlap, not that `T` necessarily contains overlapping matches.
 
-## 8. Đếm trực tiếp, KMP, và cách kiểm tra độc lập
+## 8. Direct Counting, KMP, and Independent Verification
 
-Có ba lựa chọn triển khai:
+Three implementation options:
 
-| Phương pháp | Nguyên lý | Thời gian | Ghi chú |
+| Method | Principle | Time | Notes |
 |---|---|---|---|
-| Quét mọi vị trí | So sánh T[i..i+m) với P | O(nm) xấu nhất | Rất tốt làm oracle |
-| `String.indexOf` lặp lại | Lấy vị trí khớp kế, nhảy i+1 hoặc i+m | Phụ thuộc triển khai thư viện | Code ngắn và dễ đọc |
-| **KMP** | Prefix function + quét T một lần | **O(n+m)** | Rõ ràng cận và hỗ trợ stream |
+| Scan every position | Compare `T[i..i+m)` with `P` | O(nm) worst case | Great as an oracle |
+| Repeated `String.indexOf` | Find next match, jump `i+1` or `i+m` | Library-implementation dependent | Short and readable code |
+| **KMP** | Prefix function + single pass over `T` | **O(n+m)** | Explicit bounds and streaming support |
 
-Cả ba đều có thể trả **danh sách vị trí khớp** hoặc chỉ số lượng.
+All three can return either the **list of match positions** or only the count.
 
-Nếu chỉ cần số lần xuất hiện, giữ một biến đếm, không lưu mọi vị trí. Với KMP:
+If only the count is needed, keep a counter without storing positions. With KMP:
 
-- Xây pi **O(m)**.
-- Duyệt T **O(n)** amortized.
-- **O(m)** bộ nhớ cho pi, **O(1)** cho biến đếm.
-- Nếu lưu k vị trí, thêm **O(k)** bộ nhớ.
+- Compute `pi`: **O(m)**.
+- Scan `T`: **O(n)** amortized.
+- **O(m)** space for `pi`, **O(1)** for the counter.
+- Storing `k` positions adds **O(k)** space.
 
-Dù không chồng lấn, KMP vẫn quét toàn văn bản từng ký tự; reset j=0 **không làm tăng độ phức tạp**. Khác nhau chỉ là tập vị trí được nhận sau mỗi khớp.
+Even in non-overlapping mode, KMP still scans the text character by character; resetting `j=0` **never increases complexity**. The only difference is which match subset is accepted.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Tệp **SubstringOccurrenceDemo.java** sau cài:
+File **`SubstringOccurrenceDemo.java`** implements:
 
-- `prefixFunction`: tính `pi[]`.
-- `kmpStarts`: lấy các vị trí bắt đầu bằng KMP, tham số `allowOverlap`.
-- `indexOfStarts`: hiện thực ngắn hơn để kiểm tra lại cùng dữ liệu.
-- `StreamingCounter`: duy trì trạng thái KMP khi văn bản được cung cấp thành nhiều **chunk** mà không cần nối sẵn toàn bộ chuỗi.
-- `main`: chạy các ví dụ có/không chồng lấn, trường hợp mẫu dài hơn văn bản, text rỗng, chuỗi Unicode, stream nhiều chunk và từ chối mẫu rỗng.
+- `prefixFunction`: computes `pi[]`.
+- `kmpStarts`: computes starting positions with KMP, parameterized by `allowOverlap`.
+- `indexOfStarts`: shorter independent implementation verifying the same data.
+- `StreamingCounter`: preserves KMP state as text arrives in multiple **chunks** without concatenating the full string.
+- `main`: exercises overlapping/non-overlapping cases, pattern longer than text, empty text, Unicode strings, multi-chunk streaming, and empty-pattern rejection.
 
-**Chương trình hoàn chỉnh:**
+**Complete program:**
 
 ~~~java
 import java.util.ArrayList;
@@ -619,14 +619,14 @@ public class SubstringOccurrenceDemo {
 }
 ~~~
 
-Lưu đúng tên tệp và chạy bằng **JDK 17 trở lên**, trong terminal hỗ trợ Unicode. Chỉ rõ mã nguồn UTF-8 để tránh phụ thuộc bảng mã mặc định của trình biên dịch:
+Save under the exact filename and run with **JDK 17 or later** in a Unicode-capable terminal. Specify UTF-8 source encoding explicitly to avoid compiler default-encoding issues:
 
 ~~~bash
 javac -encoding UTF-8 SubstringOccurrenceDemo.java
 java SubstringOccurrenceDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 pi(ababaca): [0, 0, 1, 2, 3, 0, 1]
@@ -648,19 +648,19 @@ Empty pattern rejected: pattern must not be empty
 Sample cross-check: PASS
 ~~~
 
-### Vì sao mã chạy được và không bỏ sót khớp?
+### Why Does the Code Work Without Missing Matches?
 
-Ở **đầu mỗi lượt quét** một ký tự T[i], `j<m`. Nếu `j==m` sau khi so sánh, chương trình luôn đặt lại j **trước khi đọc ký tự tiếp theo**, nên `pattern.charAt(j)` không truy cập ngoài mảng.
+At the **start of each iteration** scanning `T[i]`, `j<m` holds. Whenever `j==m` after comparing, the code resets `j` **before reading the next character**, so `pattern.charAt(j)` never accesses out of bounds.
 
-Trong chế độ overlap, j được đặt thành `pi[m-1]`, luôn nhỏ hơn m. Trong chế độ non-overlap, j trở về 0. Điều này vừa an toàn chỉ số vừa thể hiện đúng chính sách chọn các khoảng.
+In overlap mode, `j` becomes `pi[m-1]`, always strictly less than `m`. In non-overlap mode, `j` becomes `0`. This keeps indexing safe while enforcing the interval policy.
 
-`indexOfStarts` không dùng bảng pi, nên so sánh kết quả của nó với `kmpStarts` là một kiểm tra hữu ích giữa hai cơ chế khác nhau. `List.copyOf` đóng băng danh sách vị trí trả về trước thay đổi ngẫu nhiên từ bên gọi.
+`indexOfStarts` uses no `pi` table, making comparing it against `kmpStarts` a meaningful cross-check between two distinct mechanisms. `List.copyOf` returns an unmodifiable list protecting against accidental caller mutation.
 
-`StreamingCounter` xử lý từng ký tự của chunk, không reset `matched` khi bắt đầu chunk mới. `consumed` đếm **số đơn vị UTF-16** của toàn bộ luồng đã đọc, nên chỉ số bắt đầu một khớp kết thúc tại ký tự hiện tại bằng `consumed-m+1`.
+`StreamingCounter` processes each character of a chunk without resetting `matched` between chunks. `consumed` tracks **total UTF-16 units** read across the stream so far, so the start index of a match finishing at the current character is `consumed-m+1`.
 
-## 10. Streaming: khớp qua biên chunk
+## 10. Streaming: Matching Across Chunk Boundaries
 
-Ví dụ chuỗi T=`"abababa"` được đưa tới thành ba phần:
+Suppose `T="abababa"` arrives in three parts:
 
 ~~~text
 chunk 1 = "ab"
@@ -669,31 +669,31 @@ chunk 3 = "ba"
 pattern = "aba"
 ~~~
 
-Nếu tìm riêng `"aba"` trong `"ab"`, ta chưa có kết quả. Nhưng hai ký tự `ab` đã khớp tiền tố dài 2 của mẫu. Khi đọc ký tự đầu của chunk 2 là `a`, KMP hoàn thành mẫu và báo vị trí **0**. Đây là một lần khớp **băng qua ranh giới chunk**.
+Searching `"aba"` inside `"ab"` alone yields nothing. Yet those two characters `ab` matched a length-2 prefix of the pattern. Reading the first `'a'` of chunk 2 completes the pattern and emits position **0**—a match **spanning a chunk boundary**.
 
-Tiếp tục duy trì cùng trạng thái:
+Continuing with the preserved state:
 
 ~~~text
 overlap positions    = [0,2,4]
 non-overlap positions= [0,4]
 ~~~
 
-Vì cả hai chế độ xử lý chuỗi **logic liên tục** theo đúng thứ tự ký tự, kết quả streaming phải giống kết quả tìm kiếm trên `String.join("",chunks)` — không cần tạo chuỗi nối đó trong triển khai thực tế.
+Because both modes process the **logically contiguous** character stream in order, streaming output must equal searching `String.join("",chunks)` — without ever allocating that joined string in production.
 
-### Điều gì sai nếu khởi tạo KMP lại ở mỗi chunk?
+### What Goes Wrong If KMP Re-Initializes at Every Chunk?
 
-Ta sẽ bỏ sót những lần khớp bắt đầu trong chunk trước nhưng kết thúc ở chunk sau. Nếu cố ghép phần đuôi chunk trước vào chunk sau, phải bảo đảm:
+You lose matches starting in an earlier chunk and ending in a later chunk. Attempting to stitch the tail of the previous chunk onto the next chunk requires ensuring:
 
-- Không tính lại khớp đã báo trước đó.
-- Chuyển đúng chỉ số tương đối sang chỉ số toàn luồng.
-- Với non-overlap, giữ thông tin **lần khớp đã chọn gần nhất** để không nhận đoạn giao nhau.
-- Không cắt sai đơn vị mã Unicode nếu đầu vào có surrogate pair.
+- Previously emitted matches are not re-counted.
+- Relative indices are translated to global stream offsets.
+- In non-overlap mode, the **most recently chosen match** is tracked so intersecting matches are not accepted.
+- Surrogate pairs are not sliced improperly when Unicode input is present.
 
-Giữ `matched` xuyên chunk đơn giản hơn và dùng **O(m)** bộ nhớ cho mẫu/pi. Nếu chỉ muốn **số lần** chứ không cần vị trí, có thể bỏ danh sách `starts` và chỉ tăng một biến đếm `long`.
+Carrying `matched` across chunks is simpler and uses only **O(m)** memory for pattern/`pi`. When only the **count** is needed rather than positions, omit the `starts` list and increment a single `long` counter.
 
-### Bộ nhớ khi chỉ đếm
+### Space When Counting Only
 
-Mã demo lưu mọi vị trí để minh họa. Nếu T rất lớn và mẫu xuất hiện hàng triệu lần, lưu toàn bộ vị trí tốn O(k) bộ nhớ. Bản count-only cần:
+The demo stores all positions for illustration. If `T` is huge and a pattern occurs millions of times, storing every position uses O(k) memory. A count-only matcher needs only:
 
 ~~~text
 int matched;
@@ -702,47 +702,47 @@ int[] pi;
 String pattern;
 ~~~
 
-Nó không cần lưu bất kỳ phần nào của văn bản đã đọc. Khi j==m, tăng `count`, cập nhật j theo chính sách rồi xử lý ký tự tiếp theo. Tổng bộ nhớ phụ là **O(m)**.
+It stores none of the previously read text. When `j==m`, increment `count`, update `j` per policy, and advance to the next character. Total auxiliary space is **O(m)**.
 
-## 11. Đúng đắn của hai chế độ KMP
+## 11. Correctness of Both KMP Modes
 
-### KMP cho phép chồng lấn tìm đủ mọi vị trí
+### Overlapping KMP Finds All Positions
 
-Bất biến của KMP: sau khi xử lý phần T đã đọc, j mô tả độ dài tiền tố P phù hợp với hậu tố phần văn bản ở trạng thái hiện tại. Khi sai ký tự, việc rút j theo `pi[j-1]` chỉ loại những độ dài tiền tố **không thể tiếp tục**; các khả năng còn hợp lệ được bảo toàn bởi các biên của mẫu.
+KMP invariant: after reading a prefix of `T`, `j` gives the length of `P`'s prefix matching the current suffix of the read text. On mismatch, falling back via `pi[j-1]` eliminates only prefix lengths that **cannot continue**; viable prefixes are preserved by pattern borders.
 
-Khi j=m, đúng m ký tự văn bản kết thúc tại i bằng P, nên báo vị trí i−m+1. Sau đó `j=pi[m-1]` lưu phần hậu tố của chính lần khớp vừa xong có thể làm **tiền tố của lần khớp tiếp theo**. Đây là cơ chế cho phép phát hiện mọi sự chồng lấn hợp lệ mà không đọc lại văn bản.
+When `j=m`, the last `m` text characters ending at `i` equal `P`, so `i-m+1` is recorded. Setting `j=pi[m-1]` retains the suffix of the completed match that can serve as the **prefix of the next match**, detecting all valid overlaps without re-reading text.
 
-Mỗi vị trí kết thúc được xử lý đúng một lần. Vì thế mỗi lần xuất hiện được đếm một lần và không bỏ sót.
+Every ending position is visited once, so each occurrence is counted once with none missed.
 
-### KMP không chồng lấn luôn nhận các khoảng rời nhau
+### Non-Overlapping KMP Always Picks Disjoint Intervals
 
-Giả sử KMP vừa nhận khớp bắt đầu tại `start=i-m+1`, kết thúc trước vị trí `i+1`. Reset j=0 xóa mọi tiền tố đang dựa trên ký tự **bên trong đoạn đã chọn**. Lần khớp sau phải bắt đầu ở **i+1 hoặc muộn hơn**, nên các khoảng không giao nhau.
+Suppose KMP accepts a match starting at `start=i-m+1` and ending before `i+1`. Resetting `j=0` discards any prefix relying on characters **inside the chosen slice**. The next match must begin at **`i+1` or later**, guaranteeing disjoint intervals.
 
-KMP vẫn tìm lần khớp sớm nhất trong phần T còn lại vì nó duyệt ký tự theo thứ tự và không bỏ sót khớp trong phần chưa dùng. Theo chứng minh tham lam phần 4, số đoạn được chọn là **lớn nhất có thể**.
+KMP still finds the earliest match in the remaining tail of `T` because it scans characters in order and misses no match inside the unused portion. By the greedy proof in Section 4, the resulting count is **maximum possible**.
 
-### Thời gian và bộ nhớ
+### Time and Space
 
-Với n là số đơn vị UTF-16 của T và m của P:
+With `n` UTF-16 units in `T` and `m` in `P`:
 
-- Tính pi: **O(m)**.
-- Tìm khớp bằng KMP: **O(n)** amortized.
-- Tổng: \(\boxed{O(n+m)}\).
-- Bộ nhớ pi: **O(m)**.
-- Lưu k vị trí: thêm **O(k)**.
-- Chỉ đếm: **O(m)** tổng bộ nhớ phụ.
+- Compute `pi`: **O(m)**.
+- Find matches via KMP: **O(n)** amortized.
+- Total: \(\boxed{O(n+m)}\).
+- Space for `pi`: **O(m)**.
+- Storing `k` positions: extra **O(k)**.
+- Count-only: **O(m)** total auxiliary space.
 
-Cả hai chế độ có cùng cận xấu nhất. Việc reset j sau lần khớp không thể làm thuật toán cần duyệt lại đoạn văn bản; i luôn tăng.
+Both modes share the same worst-case bounds. Resetting `j` after a match never causes text to be re-scanned; `i` always increases.
 
-## 12. Unicode: chỉ số của Java là UTF-16
+## 12. Unicode: Java Indices Are UTF-16
 
-Java `String` biểu diễn dữ liệu bằng **UTF-16 code units**, nên:
+Java `String` stores text as **UTF-16 code units**, so:
 
-- `String.length()` đếm số **đơn vị UTF-16**.
-- `String.charAt(i)` trả một đơn vị UTF-16.
-- `String.indexOf` trả offset UTF-16.
-- Mã KMP trong bài cũng trả offset UTF-16.
+- `String.length()` counts **UTF-16 units**.
+- `String.charAt(i)` returns one UTF-16 unit.
+- `String.indexOf` returns a UTF-16 offset.
+- KMP in this lesson also returns UTF-16 offsets.
 
-Ví dụ emoji `😀` dùng **hai code units**, do đó với T=`"a😀😀"`, P=`"😀"`:
+For example, emoji `😀` takes **two code units**, so for `T="a😀😀"`, `P="😀"`:
 
 ~~~text
 Code points:       a   😀   😀
@@ -750,9 +750,9 @@ Code-point index:  0    1    2
 UTF-16 offset:     0    1    3
 ~~~
 
-Danh sách vị trí KMP là **[1,3]**, không phải [1,2].
+The KMP position list is **[1,3]**, not `[1,2]`.
 
-Với T=`"😀😀😀"` và P=`"😀😀"`:
+For `T="😀😀😀"` and `P="😀😀"`:
 
 ~~~text
 UTF-16 length of T = 6
@@ -761,44 +761,44 @@ overlap starts = [0,2]
 nonOverlap starts = [0]
 ~~~
 
-Nếu bài yêu cầu vị trí theo **Unicode code point**, cần chạy KMP trên các giá trị `int` lấy từ `String.codePoints()`, hoặc tạo ánh xạ offset trước khi xuất. Nếu cần “ký tự nhìn thấy” theo **grapheme cluster**, lại phải phân đoạn Unicode riêng; ngay cả code point cũng chưa chắc tương ứng một ký tự hiển thị.
+If **Unicode code-point** positions are required, run KMP over `int` arrays from `String.codePoints()`, or precompute an offset mapping before output. If “visible characters” (**grapheme clusters**) are required, dedicated Unicode segmentation is necessary; even code points do not always align 1-to-1 with displayed characters.
 
-### Hoa/thường và chuẩn hóa
+### Case Sensitivity and Normalization
 
-KMP ở đây so sánh chính xác. `"A"` và `"a"` khác nhau; ký tự `é` được mã hóa thành một code point và chuỗi `e` cộng dấu kết hợp có thể hiển thị giống nhau nhưng khác ở cấp mã.
+KMP here performs exact comparisons. `"A"` and `"a"` differ; precomposed `é` and `e` plus combining mark can look identical while differing in code units.
 
-Nếu yêu cầu không phân biệt chữ hoa/thường hoặc chuẩn hóa Unicode, phải **biến đổi đồng nhất cả T và P**. Quá trình này có thể làm thay đổi chiều dài và offset; nếu cần trả chỉ số trên T gốc, phải lưu ánh xạ giữa văn bản biến đổi và văn bản ban đầu.
+If case-insensitivity or Unicode normalization is required, **transform both `T` and `P` uniformly**. Transformations can alter lengths and offsets; if indices in original `T` are required, maintain a mapping between transformed and original text.
 
-Không nên âm thầm lower-case rồi dùng các chỉ số cũ để cắt chuỗi gốc khi phép biến đổi làm độ dài thay đổi.
+Never silently lowercase and slice original text using transformed indices when length changes.
 
-## 13. Trường hợp biên và quy ước
+## 13. Edge Cases and Conventions
 
-| Dữ liệu / tình huống | Kết quả đúng theo bài |
+| Input / Scenario | Expected Result in This Lesson |
 |---|---|
-| T rỗng, P không rỗng | 0 lần ở cả hai chế độ |
-| P dài hơn T | 0 lần |
-| Không có lần khớp | 0 lần |
-| T bằng P, P không rỗng | 1 lần |
-| P dài một ký tự | Overlap = non-overlap |
-| T toàn ký tự giống nhau, P lặp ký tự đó | Có thể có chênh lệch lớn |
-| Hai khớp sát nhau, đầu sau bằng cuối trước | Không chồng lấn |
-| P rỗng | Mã **từ chối** bằng `IllegalArgumentException` |
-| T hoặc P null | `NullPointerException` do `Objects.requireNonNull` |
-| T/P chứa emoji | Vị trí là offset UTF-16 |
-| Streaming chia cắt giữa một lần khớp | KMP phải giữ `matched` qua chunk |
-| Chỉ cần count, số khớp rất lớn | Nên dùng biến long và không lưu vị trí |
-| So khớp không phân biệt hoa thường | Cần chính sách chuẩn hóa riêng |
-| Nhiều mẫu có chiều dài khác nhau | Cần xác định quy tắc cấm chồng lấn giữa các mẫu |
+| Empty `T`, non-empty `P` | 0 occurrences in both modes |
+| `P` longer than `T` | 0 occurrences |
+| No matches | 0 occurrences |
+| `T` equals `P`, non-empty `P` | 1 occurrence |
+| 1-character `P` | Overlap = non-overlap |
+| `T` all same char, `P` repeats that char | Can have a large difference |
+| Adjacent matches (second start = first end) | Non-overlapping |
+| Empty `P` | **Rejected** with `IllegalArgumentException` |
+| `null` `T` or `P` | `NullPointerException` via `Objects.requireNonNull` |
+| `T`/`P` containing emoji | Positions are UTF-16 offsets |
+| Streaming split mid-match | KMP must keep `matched` across chunks |
+| Count only, huge match count | Use `long` and omit position list |
+| Case-insensitive matching | Needs explicit normalization policy |
+| Multiple patterns of varying lengths | Needs a multi-pattern non-overlap policy |
 
-### Mẫu rỗng không có một cách đếm mặc định cho mọi đề
+### Empty Patterns Have No Universal Default Count
 
-Một số định nghĩa coi mẫu rỗng xuất hiện tại **n+1 ranh giới** của T. Nhưng khoảng dài 0 không dùng ký tự nào, và việc “cấm chồng lấn” trên các khoảng rỗng không nhất thiết có ý nghĩa như mẫu có m>0. Một số hệ thống chọn 0 hoặc 1 lần; một số từ chối.
+Some definitions treat an empty pattern as matching at **`n+1` boundaries** of `T`. Yet zero-length intervals consume no characters, so “disallowing overlap” on empty intervals lacks the same meaning as `m>0`. Some systems count 0 or 1; others reject empty patterns.
 
-Trong bài và Java demo, **m=0 là lỗi đầu vào**, giúp thuật toán tiến đều và cách giải thích các khoảng thống nhất. Nếu một đề khác chấp nhận mẫu rỗng, phải viết đặc tả và test riêng, không tùy tiện lấy nhánh xử lý m>0 để áp dụng.
+In this lesson and the Java demo, **`m=0` is invalid input**, keeping pointer progression and interval semantics uniform. If another specification allows empty patterns, implement and test it separately rather than reusing the `m>0` loop.
 
-## 14. Phân biệt ba câu hỏi đếm khác nhau
+## 14. Distinguishing Three Different Counting Questions
 
-Với T=`"aaaa"`, P=`"aa"`:
+For `T="aaaa"`, `P="aa"`:
 
 ~~~text
 T positions: 0 1 2 3
@@ -808,7 +808,7 @@ overlap count = 3
 maximum non-overlap count = 2, choose {0,2}
 ~~~
 
-Nhưng nếu hỏi “có bao nhiêu cách chọn một **tập con** các vị trí khớp không giao nhau?”, tính cả tập rỗng thì có:
+However, asking “how many ways can we choose a **subset** of mutually non-overlapping match positions?” (including the empty set) gives:
 
 ~~~text
 {}
@@ -818,45 +818,45 @@ Nhưng nếu hỏi “có bao nhiêu cách chọn một **tập con** các vị 
 {0,2}
 ~~~
 
-Tổng cộng **5 cách**. Đây không phải kết quả 2 và cũng không phải 3.
+Total **5 ways**. That is neither 2 nor 3.
 
-Nếu các lần khớp đều dài m, một DP đếm số cách chọn có thể xét tại mỗi vị trí “bỏ qua khớp này” hoặc “nhận khớp này và bỏ mọi khớp giao nó”. Tuy nhiên nếu có nhiều vị trí dẫn tới cùng lựa chọn, cần định nghĩa cách nhận diện **mỗi phương án** chính xác để tránh đếm trùng.
+With fixed-length `m` matches, a counting DP can decide at each index either “skip this match” or “take this match and skip intersecting ones.” Care is still needed when defining what constitutes distinct selections to avoid double-counting.
 
-Tương tự, với **regex**, một mẫu có thể khớp nhiều độ dài, có lookahead hoặc khớp chuỗi rỗng; semantics của `Matcher.find()` là một hợp đồng riêng. Không dùng trực tiếp công thức `i+m` với **m không cố định**.
+Similarly, with **regex**, a pattern can match variable lengths, use lookahead, or match empty strings; `Matcher.find()` has its own contract. Never apply `i+m` blindly when **`m` is not fixed**.
 
-Nếu có **nhiều literal patterns**, có thể dùng Aho–Corasick để tìm nhiều lần khớp, nhưng cách tối đa hóa số lần **không chồng lấn giữa các mẫu** cần mô hình khoảng (và quy tắc chọn theo kết thúc sớm nhất nếu tối đa số lượng). Đây là bài khác với một P cố định trong bài này.
+With **multiple literal patterns**, Aho–Corasick finds all matches, yet maximizing **mutually non-overlapping occurrences across patterns** becomes interval scheduling (selecting by earliest finish time to maximize count)—a different problem from single fixed `P`.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Không hỏi rõ có cho phép chồng lấn** trước khi đếm.
-2. **Dùng `from=i+m` khi cần đếm tất cả khớp**, bỏ các vị trí giao nhau.
-3. **Dùng `from=i+1` khi cần cấm chồng lấn**, đếm các đoạn bị trùng ký tự.
-4. **Dựa trên `from` cũ thay vì vị trí i vừa tìm được** để tính lần tìm tiếp.
-5. **Dùng `j=0` sau khớp KMP overlap**, bỏ khả năng hậu tố nối tiếp tiền tố.
-6. **Dùng `j=pi[m-1]` khi cấm chồng lấn**, nhận các khớp bắt đầu trong đoạn đã dùng.
-7. **Tăng i thêm m bên trong vòng KMP vốn đã tăng i**, gây bỏ sót ký tự.
-8. **Nhầm khoảng [start,end) với [start,end]**, coi hai khớp sát nhau là chồng lấn.
-9. **Không kiểm P rỗng**, có thể gây vòng lặp vô hạn hoặc nhầm số ranh giới.
-10. **Đánh đồng `String.length` với số Unicode code points**, khiến chỉ số emoji bị lệch.
-11. **Chuẩn hóa T mà không chuẩn hóa P** trong bài không phân biệt biểu diễn Unicode.
-12. **Làm mất offset gốc** khi chuẩn hóa, rồi dùng offset biến đổi để trích T gốc.
-13. **Xử lý mỗi chunk độc lập**, bỏ sót khớp ở ranh giới chunk.
-14. **Giữ một đoạn đuôi chunk và đếm lại** khớp đã được báo ở chunk trước.
-15. **Chỉ cần count nhưng lưu toàn bộ các vị trí**, lãng phí bộ nhớ.
-16. **Lấy `String.indexOf` và tự tuyên bố O(n+m)** mà không có phân tích thuật toán thực tế.
-17. **Áp greedy earliest-start cho nhiều mẫu chiều dài biến đổi**, không còn chứng minh tối ưu.
-18. **Nhầm “số lần không chồng lấn lớn nhất” với “số cách chọn”**, cho kết quả sai đề.
-19. **Bỏ qua T rỗng hoặc m>n** trong test.
-20. **Không thử các mẫu có tiền tố/hậu tố trùng mạnh** như `"aaa"`, `"aba"`, `"abab"`.
-21. **Đếm thành công KMP rồi không cập nhật j**, khiến lần quét tiếp theo truy cập `pattern.charAt(m)` ngoài phạm vi.
-22. **Không dùng cùng đơn vị chỉ số giữa KMP và chương trình xử lý đầu ra** (0-based/1-based, UTF-16/code point).
-23. **Không kiểm số khớp non-overlap ≤ overlap** khi debug.
-24. **Không phân biệt đếm số bước của vòng lặp với đếm số khớp**, nhất là khi không có khớp.
-25. **Không kiểm mẫu chỉ có một ký tự**, nơi hai chế độ bắt buộc bằng nhau.
+1. **Not clarifying whether overlaps are allowed** before counting.
+2. **Using `from=i+m` when all matches are requested**, missing intersecting positions.
+3. **Using `from=i+1` when overlaps are forbidden**, counting shared characters.
+4. **Computing the next start from old `from` instead of found `i`**.
+5. **Setting `j=0` after an overlap-mode KMP match**, losing prefix continuation.
+6. **Setting `j=pi[m-1]` in non-overlap mode**, accepting matches starting inside the already-used slice.
+7. **Incrementing `i` by `m` inside KMP's loop that already advances `i`**, skipping characters.
+8. **Confusing `[start,end)` with `[start,end]`**, treating adjacent matches as overlapping.
+9. **Not checking empty `P`**, risking infinite loops or boundary confusion.
+10. **Equating `String.length` with Unicode code points**, shifting emoji offsets.
+11. **Normalizing `T` without normalizing `P`** under normalization-insensitive search.
+12. **Losing original offsets** after normalization, then slicing original `T` with transformed indices.
+13. **Processing each chunk independently**, missing cross-boundary matches.
+14. **Keeping a chunk tail buffer and double-counting** a match already emitted in the prior chunk.
+15. **Storing every position when only the count is requested**, wasting memory.
+16. **Using `String.indexOf` and claiming O(n+m)** without verifying actual algorithmic complexity.
+17. **Applying greedy earliest-start to multiple variable-length patterns**, where the optimality proof fails.
+18. **Confusing “maximum non-overlapping count” with “number of disjoint subsets”**, solving the wrong problem.
+19. **Skipping empty `T` or `m>n`** in tests.
+20. **Omitting patterns with strong self-overlap** like `"aaa"`, `"aba"`, `"abab"`.
+21. **Counting a KMP match without updating `j`**, causing `pattern.charAt(m)` out-of-bounds on the next character.
+22. **Mismatched index units between KMP and the caller** (0-based vs. 1-based, UTF-16 vs. code point).
+23. **Failing to assert `nonOverlap <= overlap`** during debugging.
+24. **Confusing loop step count with match count**, especially when zero matches occur.
+25. **Failing to test 1-character patterns**, where both modes must agree.
 
-## 16. Kiểm chứng với oracle độc lập
+## 16. Verification with an Independent Oracle
 
-Với P không rỗng và T nhỏ, một oracle độc lập với KMP là **quét mọi vị trí bắt đầu**:
+For non-empty `P` and small `T`, an oracle independent of KMP **scans every starting position**:
 
 ~~~text
 all = []
@@ -865,7 +865,7 @@ for i from 0 to n-m:
         all.add(i)
 ~~~
 
-Kết quả `all` chính là danh sách overlap. Với non-overlap, từ `all` sắp tăng chọn tham lam:
+`all` is the overlapping list. For non-overlapping, filter `all` greedily in ascending order:
 
 ~~~text
 chosen = []
@@ -876,121 +876,121 @@ for i in all:
         nextAllowed = i + m
 ~~~
 
-Cần đối chiếu **toàn bộ danh sách vị trí**, không chỉ count, vì hai chương trình có thể cùng count nhưng sai một vài offset.
+Compare the **entire position list**, not just counts, because two buggy implementations can accidentally return the same count at wrong offsets.
 
-### Oracle DP kiểm số lần tối đa
+### DP Oracle for Maximum Non-Overlapping Count
 
-Với dữ liệu nhỏ, đặt `dp[i]` là số lần khớp không chồng lấn tối đa tính từ vị trí i. Có hai lựa chọn:
+On small inputs, let `dp[i]` be the maximum non-overlapping matches starting at or after index `i`. Two choices:
 
-- Bỏ qua i: `dp[i+1]`.
-- Nếu có khớp bắt đầu tại i: nhận nó và dùng `1+dp[i+m]`.
+- Skip `i`: `dp[i+1]`.
+- If a match starts at `i`: take it and add `1+dp[i+m]`.
 
-Do đó:
+Thus:
 
 \[
 \boxed{
 dp[i]=\max\left(dp[i+1],
-\ 1+dp[i+m]\ \text{nếu khớp tại i}\right).
+\ 1+dp[i+m]\ \text{if match at }i\right).
 }
 \]
 
-Với i lớn hơn n−m, `dp[i]=0`. So sánh count non-overlap của KMP với `dp[0]` để kiểm chứng quy tắc tham lam bằng một cơ chế **khác**.
+For `i>n−m`, `dp[i]=0`. Compare KMP's non-overlapping count against `dp[0]` to verify the greedy rule via an **independent** mechanism.
 
-### Bộ test nên có
+### Recommended Test Cases
 
-| T | P | Các vị trí overlap | Các vị trí non-overlap |
+| `T` | `P` | Overlapping Positions | Non-Overlapping Positions |
 |---|---|---|---|
-| `aaaaa` | `aaa` | 0,1,2 | 0 |
-| `banana` | `ana` | 1,3 | 1 |
-| `abababa` | `aba` | 0,2,4 | 0,4 |
-| `aaaaaa` | `aa` | 0,1,2,3,4 | 0,2,4 |
-| `abc` | `d` | không có | không có |
-| `a` | `aa` | không có | không có |
-| `aaaa` | `a` | 0,1,2,3 | 0,1,2,3 |
-| `😀😀😀` | `😀😀` | UTF-16: 0,2 | UTF-16: 0 |
+| `aaaaa` | `aaa` | `0,1,2` | `0` |
+| `banana` | `ana` | `1,3` | `1` |
+| `abababa` | `aba` | `0,2,4` | `0,4` |
+| `aaaaaa` | `aa` | `0,1,2,3,4` | `0,2,4` |
+| `abc` | `d` | none | none |
+| `a` | `aa` | none | none |
+| `aaaa` | `a` | `0,1,2,3` | `0,1,2,3` |
+| `😀😀😀` | `😀😀` | UTF-16: `0,2` | UTF-16: `0` |
 
-Nên sinh ngẫu nhiên T,P từ một bảng chữ cái nhỏ, so sánh **KMP**, **duyệt brute-force**, **String.indexOf** và **DP tối ưu non-overlap**. Với streaming, chia cùng một T ở các ranh giới chunk khác nhau và đối chiếu kết quả với xử lý toàn chuỗi.
+Randomly generate `T,P` over a small alphabet and cross-check **KMP**, **brute-force scan**, **`String.indexOf`**, and **optimal non-overlapping DP**. For streaming, split the same `T` at varying chunk boundaries and verify results match full-string processing.
 
-## 17. Bài tập tự luyện
+## 17. Practice Exercises
 
-**Bài 1.** Với T=`"aaaaa"`, P=`"aaa"`, có bao nhiêu lần xuất hiện nếu cho chồng lấn?
+**Exercise 1.** For `T="aaaaa"`, `P="aaa"`, how many occurrences exist if overlaps are allowed?
 
-*Đáp án:* **3**, tại các vị trí 0,1,2.
+*Answer:* **3**, at positions `0,1,2`.
 
-**Bài 2.** Cùng dữ liệu, nếu không cho chồng lấn, số lần lớn nhất là bao nhiêu?
+**Exercise 2.** On the same data without overlaps, what is the maximum count?
 
-*Đáp án:* **1**.
+*Answer:* **1**.
 
-**Bài 3.** T=`"abababa"`, P=`"aba"`: danh sách non-overlap là gì?
+**Exercise 3.** `T="abababa"`, `P="aba"`: what is the non-overlapping list?
 
-*Đáp án:* **[0,4]**; lần khớp tại 2 giao với lần tại 0.
+*Answer:* **`[0,4]`**; the match at `2` intersects the match at `0`.
 
-**Bài 4.** T=`"banana"`, P=`"ana"`: vì sao hai lần khớp không thể chọn cùng lúc?
+**Exercise 4.** `T="banana"`, `P="ana"`: why can't both matches be selected together?
 
-*Đáp án:* Các đoạn [1,4) và [3,6) giao tại chỉ số 3.
+*Answer:* Slices `[1,4)` and `[3,6)` intersect at index `3`.
 
-**Bài 5.** T=`"aaaaaa"`, P=`"aa"`: số lần hai chế độ?
+**Exercise 5.** `T="aaaaaa"`, `P="aa"`: counts under both modes?
 
-*Đáp án:* **5** overlapping, **3** non-overlapping.
+*Answer:* **5** overlapping, **3** non-overlapping.
 
-**Bài 6.** Một khớp `indexOf` bắt đầu tại 7, m=4. Tìm lần tiếp theo từ đâu?
+**Exercise 6.** An `indexOf` match starts at `7`, `m=4`. Where should the next search begin?
 
-*Đáp án:* **8** nếu cho chồng lấn; **11** nếu không.
+*Answer:* **8** if overlapping is allowed; **11** if not.
 
-**Bài 7.** Nếu P=`"aaa"`, prefix function là gì?
+**Exercise 7.** For `P="aaa"`, what is the prefix function?
 
-*Đáp án:* **[0,1,2]**.
+*Answer:* **`[0,1,2]`**.
 
-**Bài 8.** KMP cho chồng lấn cập nhật j sau full match như thế nào?
+**Exercise 8.** How does overlapping KMP update `j` after a full match?
 
-*Đáp án:* **`j=pi[m-1]`**.
+*Answer:* **`j=pi[m-1]`**.
 
-**Bài 9.** KMP không chồng lấn cập nhật j sau full match thế nào?
+**Exercise 9.** How does non-overlapping KMP update `j` after a full match?
 
-*Đáp án:* **`j=0`**.
+*Answer:* **`j=0`**.
 
-**Bài 10.** Nếu m=1, hai cách đếm có thể khác không?
+**Exercise 10.** If `m=1`, can the two counts ever differ?
 
-*Đáp án:* **Không**, vì các khớp ở vị trí khác nhau không thể dùng chung một đơn vị ký tự.
+*Answer:* **No**, because matches at distinct indices cannot share a single character unit.
 
-**Bài 11.** Với n=10,m=3, overlap count tối đa bao nhiêu?
+**Exercise 11.** With `n=10,m=3`, what is the maximum possible overlap count?
 
-*Đáp án:* **n−m+1=8**.
+*Answer:* **`n−m+1=8`**.
 
-**Bài 12.** Với n=10,m=3, non-overlap count không thể vượt bao nhiêu?
+**Exercise 12.** With `n=10,m=3`, what is the upper bound on non-overlapping count?
 
-*Đáp án:* **floor(10/3)=3**.
+*Answer:* **`floor(10/3)=3`**.
 
-**Bài 13.** Nếu pi[m−1]=0, P có thể xuất hiện chồng lấn với chính nó không?
+**Exercise 13.** If `pi[m−1]=0`, can `P` overlap with itself?
 
-*Đáp án:* **Không**; chồng lấn sẽ tạo một biên toàn mẫu dương, trái giả thiết.
+*Answer:* **No**; any overlap would form a positive border of the whole pattern, contradicting `pi[m−1]=0`.
 
-**Bài 14.** Mẫu rỗng trong chương trình được xử lý thế nào?
+**Exercise 14.** How are empty patterns handled in the program?
 
-*Đáp án:* Bị từ chối bằng `IllegalArgumentException`; muốn đếm các ranh giới phải đổi đặc tả.
+*Answer:* Rejected via `IllegalArgumentException`; counting empty boundaries requires a different specification.
 
-**Bài 15.** T=`"a😀😀"`, P=`"😀"`: vị trí Java trả là gì?
+**Exercise 15.** `T="a😀😀"`, `P="😀"`: what positions does Java return?
 
-*Đáp án:* Offset UTF-16 **[1,3]**.
+*Answer:* UTF-16 offsets **`[1,3]`**.
 
-**Bài 16.** Nếu T được gửi thành ba chunk `"ab"`, `"aba"`, `"ba"`, có thể đếm riêng từng chunk rồi cộng được không?
+**Exercise 16.** If `T` arrives as three chunks `"ab"`, `"aba"`, `"ba"`, can each chunk be counted separately and summed?
 
-*Đáp án:* **Không**; khớp có thể vượt biên chunk, cần giữ trạng thái KMP.
+*Answer:* **No**; matches can cross chunk boundaries, so KMP state must be retained.
 
-**Bài 17.** Độ phức tạp KMP trên T dài n, P dài m là gì?
+**Exercise 17.** What is KMP's complexity for `T` of length `n` and `P` of length `m`?
 
-*Đáp án:* **O(n+m)** thời gian, O(m) bộ nhớ cho pi nếu chỉ đếm.
+*Answer:* **O(n+m)** time, `O(m)` space for `pi` when counting only.
 
-**Bài 18.** Đếm **số cách chọn** các khớp không giao nhau có đồng nghĩa count non-overlap không?
+**Exercise 18.** Is counting **subsets** of disjoint matches the same as the non-overlapping count?
 
-*Đáp án:* **Không**. Count non-overlap là số khớp chọn tối đa; số cách chọn là một bài đếm tổ hợp/DP.
+*Answer:* **No**. Non-overlapping count is the maximum number of disjoint matches; subset counting is a combinatorial/DP counting problem.
 
-**Bài 19.** Nhiều mẫu độ dài khác nhau, muốn chọn nhiều đoạn không giao nhau, có luôn ưu tiên vị trí bắt đầu sớm nhất?
+**Exercise 19.** With multiple patterns of varying lengths, to select as many disjoint slices as possible, should we always pick the earliest start?
 
-*Đáp án:* **Không**. Với interval scheduling độ dài thay đổi, thường chọn đoạn **kết thúc sớm nhất**, không phải bắt đầu sớm nhất.
+*Answer:* **No**. For variable-length interval scheduling, pick the interval with the **earliest finish**, not the earliest start.
 
-**Bài 20.** Cách nào kiểm tra kết quả KMP non-overlap độc lập?
+**Exercise 20.** How can non-overlapping KMP results be verified independently?
 
-*Đáp án:* Quét mọi vị trí khớp bằng brute-force, chọn greedy trên danh sách ấy, và có thể đối chiếu count với DP `dp[i]`.
+*Answer:* Collect all matches via brute force, select greedily on that list, and optionally verify the count against `dp[i]`.
 
-**Tổng kết:** Một lần xuất hiện của mẫu P không rỗng tại i chiếm khoảng **[i,i+m)**. Với **cho phép chồng lấn**, đếm mọi vị trí khớp; với **cấm chồng lấn**, chọn các khoảng rời nhau, và với **một mẫu cố định**, tham lam lấy lần sớm nhất đạt số lượng tối đa. Khi dùng `String.indexOf`, sau khớp tại i hãy tìm tiếp từ **i+1** hoặc **i+m**. Khi dùng KMP, sau khi `j==m`, hãy đặt **`j=pi[m-1]` cho overlapping** hoặc **`j=0` cho non-overlapping**. Cả hai chế độ KMP có cận **O(n+m)**. Hãy xác định rõ chính sách mẫu rỗng, đơn vị chỉ số UTF-16, điều kiện ghép chunk và phân biệt **đếm số lần** với **đếm số cách chọn**.
+**Summary:** An occurrence of non-empty pattern `P` at `i` occupies **`[i,i+m)`**. For **overlapping** counting, include all matches; for **non-overlapping**, pick disjoint intervals, where for **one fixed pattern**, greedily choosing the earliest match maximizes the count. With `String.indexOf`, after matching at `i`, resume at **`i+1`** or **`i+m`**. With KMP, once `j==m`, set **`j=pi[m-1]` for overlapping** or **`j=0` for non-overlapping**. Both KMP modes run in **O(n+m)**. Always specify empty-pattern policy, UTF-16 index units, chunk-continuation rules, and distinguish **maximum occurrence count** from **subset counting**.

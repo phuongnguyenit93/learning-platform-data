@@ -1,541 +1,541 @@
-# Duy trì bảng thuật ngữ trong quá trình khám phá miền
+# Maintaining a Glossary During Domain Discovery
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của bảng thuật ngữ trong hoạt động khám phá miền và thiết kế ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL).
-- Phân biệt thuật ngữ, khái niệm, tên gọi, từ đồng nghĩa và những trường hợp một từ có nhiều nghĩa.
-- Xây dựng một mục thuật ngữ có định nghĩa, phạm vi áp dụng, ví dụ, quan hệ và thông tin quản lý cần thiết.
-- Tổ chức quy trình thu thập, xác minh, phê duyệt, công bố và cập nhật thuật ngữ cùng các bên liên quan.
-- Sử dụng bảng thuật ngữ để giữ sự nhất quán giữa trao đổi nghiệp vụ, mô hình miền, cú pháp và ngữ nghĩa của DSL.
+- Explain the role of a glossary in domain discovery and Domain-Specific Language (DSL) design.
+- Distinguish terms, concepts, names, synonyms, and cases where a single word has multiple meanings.
+- Construct a glossary entry with definition, scope of application, examples, relationships, and required governance metadata.
+- Organize a workflow to collect, verify, approve, publish, and update terms alongside stakeholders.
+- Use the glossary to maintain consistency across business communication, the domain model, DSL syntax, and DSL semantics.
 
-## 1. Bảng thuật ngữ là gì?
+## 1. What Is a Glossary?
 
-Bảng thuật ngữ (glossary) là tập hợp có tổ chức những thuật ngữ quan trọng trong một lĩnh vực, đi kèm định nghĩa và thông tin giúp người đọc hiểu đúng cách sử dụng chúng. Trong một dự án phần mềm, bảng thuật ngữ ghi lại những khái niệm mà các bên liên quan dùng khi mô tả nghiệp vụ, dữ liệu, quy trình và quy tắc.
+A **glossary** is an organized collection of important terms in a field, accompanied by definitions and information helping readers understand how to use them properly. In a software project, a glossary records the concepts stakeholders use when describing business operations, data, processes, and rules.
 
-Khi khám phá một miền để xây dựng DSL, nhóm phát triển thường làm việc với nhiều nguồn thông tin: phỏng vấn chuyên gia nghiệp vụ, tài liệu quy trình, biểu mẫu, màn hình ứng dụng, mã nguồn, cơ sở dữ liệu và các cuộc họp. Cùng một khái niệm có thể được gọi bằng nhiều tên; một tên có thể mang nhiều nghĩa; hoặc các nhóm khác nhau có thể dùng những từ gần giống nhau nhưng chỉ những khái niệm khác nhau. Nếu không ghi nhận và thống nhất cách hiểu, những khác biệt đó dễ đi vào mô hình miền và ngôn ngữ.
+When discovering a domain to build a DSL, the development team works with many information sources: business expert interviews, process documents, forms, application screens, source code, databases, and meetings. The same concept may be called by several names; one name may carry multiple meanings; or different teams may use similar-sounding words to refer to distinct concepts. Without recording and aligning understanding, those discrepancies easily leak into the domain model and language.
 
-Bảng thuật ngữ tạo ra một điểm tham chiếu chung. Khi một thành viên nhắc đến “đơn hàng”, người khác có thể tra cứu để biết thuật ngữ này chỉ đối tượng nào, thời điểm nào nó được tạo, trạng thái nào nó có thể có và nó khác “giỏ hàng” ra sao.
+A glossary establishes a shared reference point. When one team member mentions "order", others can look it up to learn which object it refers to, when it is created, which states it can hold, and how it differs from "cart".
 
-Bảng thuật ngữ không chỉ là danh sách từ và nghĩa từ điển. Một mục hữu ích cần thể hiện cách một thuật ngữ được hiểu và sử dụng trong bối cảnh cụ thể của dự án. Định nghĩa phải giúp người đọc phân biệt khái niệm đó với các khái niệm lân cận, hiểu cách áp dụng và tránh những cách dùng sai phổ biến.
+A glossary is not just a list of words and dictionary meanings. A useful entry must show how a term is understood and used within the project's specific context. The definition must help readers distinguish that concept from neighboring concepts, understand how to apply it, and avoid common misuses.
 
-## 2. Vì sao cần duy trì bảng thuật ngữ?
+## 2. Why Maintain a Glossary?
 
-### 2.1. Tạo cách hiểu chung giữa các bên liên quan
+### 2.1. Creating Shared Understanding Among Stakeholders
 
-Chuyên gia nghiệp vụ, lập trình viên, kiểm thử viên, nhà phân tích và người dùng cuối có thể xuất phát từ những cách nhìn khác nhau. Một thuật ngữ được sử dụng thường xuyên chưa chắc đã được mọi người hiểu giống nhau.
+Business experts, developers, testers, analysts, and end users often come from different viewpoints. A frequently used term is not necessarily understood the same way by everyone.
 
-Ví dụ, nhân viên bán hàng có thể gọi một yêu cầu mua hàng là “đơn hàng” ngay khi khách nhấn nút đặt mua. Bộ phận kho có thể chỉ gọi đó là đơn hàng sau khi hệ thống xác nhận thanh toán. Nếu hai nhóm không làm rõ thời điểm tạo và trạng thái của đơn, yêu cầu nghiệp vụ sẽ trở nên mơ hồ.
+For example, sales staff might call a purchase request an "order" as soon as the customer clicks place order. The warehouse team might call it an order only after the system confirms payment. If the two teams do not clarify creation timing and state, business requirements become ambiguous.
 
-Khi thuật ngữ được định nghĩa, các cuộc trao đổi có thể tập trung vào quy tắc thực tế thay vì liên tục tranh luận về cách gọi. Bảng thuật ngữ cũng giúp thành viên mới hiểu nhanh những từ chuyên môn của dự án.
+Once terms are defined, discussions can focus on actual rules instead of continually debating naming. A glossary also helps new team members quickly learn the project's specialized vocabulary.
 
-### 2.2. Phát hiện sự khác biệt và mâu thuẫn trong miền
+### 2.2. Uncovering Differences and Contradictions in the Domain
 
-Việc thu thập thuật ngữ là một kỹ thuật khám phá miền. Khi so sánh các cách gọi, nhóm có thể phát hiện:
+Collecting terms is itself a domain discovery technique. Comparing naming conventions helps the team uncover:
 
-- Hai từ khác nhau nhưng cùng chỉ một khái niệm.
-- Một từ được dùng cho hai khái niệm khác nhau.
-- Một khái niệm chưa có tên gọi ổn định.
-- Các nhóm có định nghĩa khác nhau cho cùng một từ.
-- Một quy trình đang gộp nhiều trạng thái hoặc đối tượng vốn cần được phân biệt.
+- Two different words referring to the same concept.
+- One word used for two different concepts.
+- A concept lacking a stable name.
+- Teams holding different definitions for the same word.
+- A workflow merging multiple states or objects that ought to be separated.
 
-Những khác biệt này là tín hiệu cần điều tra. Không nên tự động xóa khác biệt bằng cách chọn một từ duy nhất. Có thể các nhóm thực sự làm việc với các khái niệm khác nhau hoặc đang vận hành trong các ngữ cảnh riêng biệt.
+These differences are signals to investigate. Do not automatically erase differences by picking a single word. Teams may genuinely be working with distinct concepts or operating in separate contexts.
 
-### 2.3. Giữ mô hình miền nhất quán
+### 2.3. Keeping the Domain Model Consistent
 
-Mô hình miền mô tả các khái niệm quan trọng và quan hệ giữa chúng. Nếu tài liệu dùng “khách hàng”, mã nguồn dùng “người mua”, cơ sở dữ liệu dùng “account” nhưng không có quy ước ánh xạ, nhóm khó biết chúng có đại diện cho cùng một khái niệm hay không.
+A domain model describes key concepts and relationships between them. If documentation says "customer", source code says "buyer", and the database says "account" without a mapping convention, the team cannot easily tell whether they represent the same concept.
 
-Bảng thuật ngữ liên kết tên gọi với khái niệm đã được thống nhất. Nó hỗ trợ đặt tên cho lớp, thuộc tính, trạng thái, sự kiện, thao tác và quan hệ trong mô hình miền. Khi mô hình thay đổi, bảng thuật ngữ giúp nhóm kiểm tra xem định nghĩa và cách dùng liên quan có cần cập nhật hay không.
+The glossary links names to agreed concepts. It supports naming classes, attributes, states, events, operations, and relationships in the domain model. When the model changes, the glossary helps the team check whether related definitions and usages need updating.
 
-### 2.4. Là nền tảng cho từ vựng của DSL
+### 2.4. Serving as the Foundation for DSL Vocabulary
 
-DSL diễn đạt công việc bằng các khái niệm của miền. Từ khóa, tên trường, tên kiểu, tên hành động và thông báo lỗi đều cần phản ánh đúng cách hiểu đã thống nhất.
+A DSL expresses work using domain concepts. Keywords, field names, type names, action names, and error messages must all reflect the agreed understanding.
 
-Ví dụ, nếu bảng thuật ngữ phân biệt rõ “giỏ hàng” với “đơn hàng”, DSL nên dùng hai tên riêng cho hai đối tượng. Nếu cả hai cùng được gọi là order trong ngôn ngữ, người viết quy tắc có thể hiểu sai vòng đời của dữ liệu hoặc áp dụng hành động vào sai đối tượng.
+For example, if the glossary clearly separates "cart" from "order", the DSL should use two distinct names for the two objects. If both are called `order` in the language, rule authors may misunderstand data lifecycles or apply actions to the wrong object.
 
-Một bảng thuật ngữ tốt giúp nhóm quyết định:
+A good glossary helps the team decide:
 
-- Thuật ngữ nào nên trở thành từ khóa hoặc tên kiểu trong DSL.
-- Thuật ngữ nào là thuộc tính của một đối tượng.
-- Thuật ngữ nào mô tả trạng thái, sự kiện hoặc hành động.
-- Tên nào được chấp nhận như bí danh và tên nào cần tránh.
-- Những khái niệm nào chỉ có ý nghĩa trong một ngữ cảnh cụ thể.
+- Which terms should become keywords or type names in the DSL.
+- Which terms are attributes of an object.
+- Which terms describe states, events, or actions.
+- Which names are accepted as aliases and which names to avoid.
+- Which concepts make sense only within a specific context.
 
-### 2.5. Hỗ trợ tài liệu, kiểm thử và bảo trì
+### 2.5. Supporting Documentation, Testing, and Maintenance
 
-Định nghĩa rõ giúp viết yêu cầu, tiêu chí chấp nhận, kịch bản kiểm thử và hướng dẫn sử dụng nhất quán. Khi một thuật ngữ đổi nghĩa hoặc bị thay thế, nhóm có thể truy tìm tài liệu, biểu thức DSL và thành phần phần mềm chịu ảnh hưởng.
+Clear definitions make writing requirements, acceptance criteria, test scenarios, and user guides consistent. When a term changes meaning or is replaced, the team can trace affected documents, DSL expressions, and software components.
 
-Đối với DSL đã được sử dụng, thay đổi từ vựng có thể ảnh hưởng đến mã nguồn người dùng viết. Vì vậy, bảng thuật ngữ còn là một phần của quản lý thay đổi và tương thích ngược.
+For a DSL already in use, vocabulary changes can affect user-written code. Thus, the glossary is also part of change management and backward compatibility.
 
-## 3. Phân biệt các khái niệm liên quan
+## 3. Distinguishing Related Concepts
 
-### 3.1. Thuật ngữ và khái niệm
+### 3.1. Term and Concept
 
-**Khái niệm (concept)** là ý niệm về một đối tượng, sự kiện, thuộc tính, quan hệ hoặc quy tắc trong miền. **Thuật ngữ (term)** là tên gọi được dùng để biểu đạt khái niệm đó trong một ngôn ngữ hoặc cộng đồng.
+A **concept** is an idea of an object, event, attribute, relationship, or rule in the domain. A **term** is the name used to express that concept within a language or community.
 
-Một khái niệm có thể có nhiều thuật ngữ, ví dụ “khách hàng”, “người mua” và “buyer”. Ngược lại, một thuật ngữ như “tài khoản” có thể chỉ những khái niệm khác nhau trong kế toán, thương mại điện tử và quản lý người dùng. Vì vậy, cần quản lý cả khái niệm lẫn tên gọi, thay vì chỉ lưu một danh sách chuỗi từ.
+One concept can have multiple terms—for example, "khách hàng", "người mua", and "buyer". Conversely, a single term like "account" can refer to different concepts in accounting, e-commerce, and user management. Therefore, manage both concepts and names rather than storing only a list of word strings.
 
-### 3.2. Bảng thuật ngữ và từ điển
+### 3.2. Glossary and Dictionary
 
-Từ điển ngôn ngữ thông thường giải thích nghĩa của từ trong ngôn ngữ nói chung. Bảng thuật ngữ của dự án ghi lại ý nghĩa được chấp nhận trong một miền và một phạm vi cụ thể.
+A general language dictionary explains word meanings in everyday language. A project glossary records the accepted meaning within a specific domain and scope.
 
-Ví dụ, từ “hủy” trong ngôn ngữ thông thường có thể chỉ việc chấm dứt một hoạt động. Trong miền đơn hàng, “hủy đơn” cần được định nghĩa chính xác: ai được hủy, trước trạng thái nào, có cần hoàn tiền hay không và sự kiện nào được ghi nhận.
+For example, "cancel" in everyday language may mean ending an activity. In the order domain, "cancel order" must be defined precisely: who may cancel, prior to which state, whether a refund is required, and which event is recorded.
 
-### 3.3. Bảng thuật ngữ và mô hình miền
+### 3.3. Glossary and Domain Model
 
-Bảng thuật ngữ tập trung vào tên gọi và định nghĩa. Mô hình miền thể hiện thêm cấu trúc, thuộc tính, hành vi, quan hệ, ràng buộc và quy tắc giữa các khái niệm.
+A glossary focuses on names and definitions. A domain model additionally shows structure, attributes, behaviors, relationships, constraints, and rules among concepts.
 
-Ví dụ, bảng thuật ngữ có thể định nghĩa “Đơn hàng” là yêu cầu mua các sản phẩm được khách hàng gửi và hệ thống tiếp nhận. Mô hình miền có thể mô tả Đơn hàng gồm nhiều Dòng đơn hàng, thuộc về một Khách hàng, có Trạng thái đơn hàng và liên quan đến một hoặc nhiều Giao dịch thanh toán.
+For example, the glossary might define "Order" as a request to buy products submitted by a customer and accepted by the system. The domain model might specify that an Order consists of multiple Order Lines, belongs to one Customer, has an Order Status, and relates to one or more Payment Transactions.
 
-Bảng thuật ngữ giúp đặt tên và thống nhất ý nghĩa; mô hình miền giúp diễn tả cách các khái niệm cấu thành hệ thống. Hai tài sản này nên liên kết với nhau.
+The glossary helps name and align meaning; the domain model expresses how concepts compose the system. These two assets should link together.
 
-### 3.4. Bảng thuật ngữ và ngôn ngữ phổ biến thống nhất (Ubiquitous Language)
+### 3.4. Glossary and Ubiquitous Language
 
-Trong phương pháp Domain-Driven Design (DDD), Ubiquitous Language là ngôn ngữ chung được nhóm phát triển và chuyên gia miền sử dụng xuyên suốt quá trình trao đổi, mô hình hóa và triển khai. Bảng thuật ngữ là một công cụ quan trọng để ghi lại, giải thích và duy trì ngôn ngữ chung đó.
+In Domain-Driven Design (DDD), **Ubiquitous Language** is the shared language used by the development team and domain experts throughout communication, modeling, and implementation. A glossary is a vital tool for recording, explaining, and maintaining that shared language.
 
-Ngôn ngữ chung không chỉ tồn tại trong tài liệu. Nó cần xuất hiện nhất quán trong hội thoại, mô hình, mã nguồn, tên DSL và tài liệu vận hành. Nếu bảng thuật ngữ nói “Giao dịch thanh toán” nhưng mã và tài liệu vẫn dùng lẫn lộn “Payment”, “Phiếu thu” và “Đơn thanh toán” cho cùng khái niệm, ngôn ngữ chung chưa được áp dụng đầy đủ.
+A shared language does not live only in documentation. It must appear consistently in conversations, models, source code, DSL names, and operational docs. If the glossary says "Payment Transaction" while code and docs mix "Payment", "Receipt", and "Payment Slip" for the same concept, the ubiquitous language is not yet fully applied.
 
-### 3.5. Bảng thuật ngữ và từ vựng của một bounded context
+### 3.5. Glossary and the Vocabulary of a Bounded Context
 
-Trong DDD, bounded context là ranh giới trong đó một mô hình và cách dùng thuật ngữ có ý nghĩa nhất quán. Một thuật ngữ có thể có nghĩa khác nhau ở hai bounded context mà không nhất thiết là sai.
+In DDD, a **bounded context** is a boundary within which a model and terminology have consistent meaning. A term can have different meanings across two bounded contexts without necessarily being wrong.
 
-Ví dụ, “Khách hàng” trong ngữ cảnh bán hàng có thể là người đặt đơn; trong ngữ cảnh hỗ trợ, hồ sơ khách hàng có thể bao gồm người liên hệ, lịch sử yêu cầu và tổ chức mà họ đại diện. Nếu hai ngữ cảnh có mô hình khác nhau, bảng thuật ngữ cần ghi rõ phạm vi thay vì ép hai định nghĩa thành một.
+For example, "Customer" in the sales context may be the person placing an order; in the support context, a customer profile may include contacts, ticket history, and the organization they represent. If two contexts have different models, the glossary should record scope explicitly instead of forcing two definitions into one.
 
-Do đó, bảng thuật ngữ toàn dự án có thể đóng vai trò chỉ mục, nhưng mỗi định nghĩa quan trọng cần gắn với miền con hoặc bounded context tương ứng.
+Accordingly, a project-wide glossary can serve as an index, while each important definition should attach to its corresponding subdomain or bounded context.
 
-## 4. Cấu trúc của một mục thuật ngữ
+## 4. Structure of a Glossary Entry
 
-Không phải dự án nào cũng cần mọi trường dữ liệu. Tuy nhiên, một mục thuật ngữ nên có đủ thông tin để người đọc nhận biết khái niệm, hiểu phạm vi và biết cách sử dụng.
+Not every project needs every data field. However, a glossary entry should carry enough information for readers to identify the concept, understand its scope, and know how to use it.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| ID | Mã định danh ổn định của mục | ORD-001 |
-| Thuật ngữ chuẩn | Tên được ưu tiên sử dụng | Đơn hàng |
-| Định nghĩa | Ý nghĩa chính xác trong miền | Yêu cầu mua hàng được hệ thống tiếp nhận từ khách hàng |
-| Ngữ cảnh | Miền con hoặc bounded context | Bán hàng trực tuyến |
-| Loại khái niệm | Đối tượng, sự kiện, trạng thái, hành động, thuộc tính, quy tắc... | Đối tượng |
-| Từ đồng nghĩa | Các tên khác cùng chỉ khái niệm | Order |
-| Tên không khuyến nghị | Tên dễ gây nhầm lẫn hoặc không còn dùng | Phiếu mua |
-| Ví dụ | Trường hợp minh họa đúng | Đơn hàng ORD-2026-001 |
-| Phản ví dụ | Trường hợp dễ nhầm nhưng không thuộc khái niệm | Giỏ hàng chưa được gửi |
-| Quan hệ | Khái niệm liên quan | Có các Dòng đơn hàng |
-| Nguồn | Người hoặc tài liệu xác nhận | Chuyên gia nghiệp vụ bán hàng |
-| Chủ sở hữu | Người chịu trách nhiệm nội dung | Product Owner miền bán hàng |
-| Trạng thái | Tình trạng xử lý mục | Đã phê duyệt |
-| Phiên bản/ngày cập nhật | Dấu vết thay đổi | v1.2, 15/11/2026 |
+| ID | Stable identifier for the entry | ORD-001 |
+| Canonical term | Preferred name to use | Order |
+| Definition | Exact meaning in the domain | Purchase request accepted by the system from a customer |
+| Context | Subdomain or bounded context | Online sales |
+| Concept type | Object, event, state, action, attribute, rule, etc. | Object |
+| Synonyms | Other names referring to the same concept | Purchase order (in internal shorthand) |
+| Discouraged names | Confusing or deprecated names | Purchase slip |
+| Examples | Valid illustrative cases | Order ORD-2026-001 |
+| Counterexamples | Easily confused cases outside the concept | Unsubmitted shopping cart |
+| Relations | Related concepts | Contains Order Lines |
+| Source | Confirming person or document | Sales business expert |
+| Owner | Person accountable for the entry | Sales domain Product Owner |
+| Status | Entry processing state | Approved |
+| Version/updated date | Change trail | v1.2, 2026-11-15 |
 
-### 4.1. Định nghĩa cần ngắn gọn nhưng đủ phân biệt
+### 4.1. Definitions Should Be Concise Yet Discriminating
 
-Định nghĩa tốt thường:
+A good definition typically:
 
-- Nêu bản chất của khái niệm bằng ngôn ngữ rõ ràng.
-- Giải thích phạm vi hoặc điều kiện để một đối tượng được xem là thuộc khái niệm.
-- Phân biệt với các khái niệm gần nghĩa.
-- Tránh dùng chính thuật ngữ cần định nghĩa để giải thích vòng quanh.
-- Không đưa quy trình triển khai hoặc chi tiết kỹ thuật không cần thiết vào định nghĩa.
+- States the essence of the concept in clear language.
+- Explains the scope or condition for something to qualify as the concept.
+- Distinguishes it from near-meaning concepts.
+- Avoids circularly using the term being defined to explain itself.
+- Keeps unnecessary implementation steps or technical details out of the definition.
 
-Ví dụ chưa tốt:
+Poor example:
 
-> Đơn hàng là một order được tạo khi khách mua hàng.
+> An order is a purchase order created when a customer buys goods.
 
-Định nghĩa này chỉ thay từ tiếng Việt bằng tiếng Anh, chưa giải thích điều gì khiến một yêu cầu trở thành đơn hàng.
+This definition merely swaps wording without explaining what makes a request an order.
 
-Ví dụ rõ hơn:
+Clearer example:
 
-> Đơn hàng là bản ghi đại diện cho yêu cầu mua các sản phẩm mà khách hàng đã gửi và hệ thống bán hàng tiếp nhận. Đơn hàng có mã định danh, khách hàng đặt mua, các dòng hàng, tổng tiền và trạng thái xử lý. Giỏ hàng chưa được gửi chưa phải là đơn hàng.
+> An order is a record representing a request to purchase products submitted by a customer and accepted by the sales system. An order has an identifier, placing customer, order lines, total amount, and processing status. An unsubmitted cart is not yet an order.
 
-Định nghĩa thứ hai cho biết phạm vi, các đặc điểm quan trọng và một trường hợp không thuộc khái niệm.
+The second definition states scope, key characteristics, and one case outside the concept.
 
-### 4.2. Phân biệt định nghĩa với quy tắc nghiệp vụ
+### 4.2. Distinguishing Definitions from Business Rules
 
-Định nghĩa trả lời “khái niệm này là gì?”. Quy tắc nghiệp vụ trả lời “điều gì được phép, bắt buộc hoặc xảy ra trong hoàn cảnh nào?”.
+A definition answers "what is this concept?". A business rule answers "what is permitted, required, or happens under what circumstances?".
 
-Ví dụ:
+Examples:
 
-- Định nghĩa: “Đơn hàng đã xác nhận” là đơn hàng đã vượt qua bước kiểm tra và được hệ thống ghi nhận để xử lý.
-- Quy tắc: “Chỉ đơn hàng ở trạng thái Chờ xác nhận mới được xác nhận.”
+- Definition: "Confirmed order" is an order that has passed validation and been recorded by the system for processing.
+- Rule: "Only orders in `PendingConfirmation` status may be confirmed."
 
-Hai nội dung có liên quan nhưng không nên trộn lẫn. Một mục thuật ngữ có thể liên kết đến các quy tắc áp dụng cho khái niệm đó.
+The two are related but should not be mixed together. A glossary entry can link to the rules that apply to that concept.
 
-### 4.3. Ghi nhận nguồn và mức độ chắc chắn
+### 4.3. Recording Sources and Certainty
 
-Định nghĩa có thể bắt nguồn từ phỏng vấn, quy trình nội bộ, hợp đồng, quy định pháp lý, tài liệu sản phẩm hoặc hành vi hiện tại của phần mềm. Cần ghi nguồn để người đọc biết định nghĩa dựa trên bằng chứng nào và có thể xác minh ở đâu.
+Definitions may originate from interviews, internal procedures, contracts, regulations, product documentation, or current software behavior. Record the source so readers know what evidence backs the definition and where to verify it.
 
-Nếu các nguồn mâu thuẫn, hãy đánh dấu mục là đang tranh luận hoặc chờ xác nhận. Không nên biến một giả định của nhóm phát triển thành định nghĩa đã được nghiệp vụ phê duyệt.
+If sources conflict, mark the entry as disputed or pending confirmation. Do not turn a development team assumption into a business-approved definition.
 
-## 5. Nhận diện và xử lý các quan hệ giữa thuật ngữ
+## 5. Identifying and Handling Term Relationships
 
-### 5.1. Từ đồng nghĩa
+### 5.1. Synonyms
 
-Từ đồng nghĩa là những cách gọi khác nhau cùng chỉ một khái niệm trong một phạm vi nhất định. Ví dụ, một nhóm có thể gọi “mã đơn hàng”, nhóm khác gọi “số đơn”.
+Synonyms are different names referring to the same concept within a given scope. For example, one team may say "order ID" while another says "order number".
 
-Nhóm cần chọn một thuật ngữ chuẩn cho giao tiếp và DSL, sau đó ghi các tên còn lại làm bí danh hoặc tên tìm kiếm. Bí danh giúp người đọc tìm được mục cần thiết, nhưng không có nghĩa mọi tên đều nên xuất hiện trong cú pháp chính thức.
+The team should choose one canonical term for communication and the DSL, then list remaining names as aliases or search terms. Aliases help readers find the entry, though not every name belongs in formal syntax.
 
-Không nên kết luận hai từ là đồng nghĩa chỉ vì chúng thường được dùng thay thế nhau trong hội thoại. Hãy hỏi liệu chúng có cùng vòng đời, thuộc tính, quy tắc và hệ quả nghiệp vụ hay không.
+Do not conclude two words are synonyms solely because they are used interchangeably in conversation. Ask whether they share the same lifecycle, attributes, rules, and business consequences.
 
-### 5.2. Từ gần nghĩa nhưng khác khái niệm
+### 5.2. Near-Synonyms Representing Different Concepts
 
-Hai thuật ngữ có thể gần nhau nhưng không thể thay thế. Ví dụ:
+Two terms may be close yet non-interchangeable. Example:
 
-- Giỏ hàng là tập hợp sản phẩm khách đang cân nhắc mua.
-- Đơn hàng là yêu cầu mua đã được gửi và tiếp nhận.
-- Giao dịch thanh toán là hoạt động ghi nhận việc thu hoặc hoàn tiền.
+- Cart is the collection of items a customer is considering buying.
+- Order is a purchase request already submitted and accepted.
+- Payment transaction is an activity recording collection or refund of funds.
 
-Nếu gộp cả ba thành “đơn mua”, nhóm sẽ mất những ranh giới quan trọng về thời điểm, trạng thái và hành vi.
+Merging all three into "purchase order" erases critical boundaries of timing, state, and behavior.
 
-Để xử lý, hãy mô tả sự khác nhau bằng điều kiện nhận diện và ví dụ. Bảng so sánh ngắn thường hữu ích hơn một định nghĩa dài.
+To handle this, describe differences using identification criteria and examples. A brief comparison table is often more helpful than a long definition.
 
-### 5.3. Một thuật ngữ có nhiều nghĩa
+### 5.3. One Term with Multiple Meanings
 
-Khi một từ được dùng cho nhiều khái niệm, cần xác định đó là đa nghĩa thực sự hay chỉ là cách nói thiếu chính xác.
+When one word is used for multiple concepts, determine whether it is true polysemy or imprecise speech.
 
-Ví dụ, “tài khoản” có thể chỉ:
+For example, "account" may mean:
 
-- Hồ sơ đăng nhập của một người dùng.
-- Tài khoản kế toán ghi nhận số dư và phát sinh.
-- Tài khoản thanh toán tại một tổ chức tài chính.
+- A user's login profile.
+- An accounting ledger account recording balances and entries.
+- A financial payment account at a bank or institution.
 
-Đây là các khái niệm khác nhau, có thuộc tính và quy tắc khác nhau. Bảng thuật ngữ nên tạo các mục riêng, có ngữ cảnh và tên chuẩn đủ rõ như “Tài khoản người dùng”, “Tài khoản kế toán” và “Tài khoản thanh toán”.
+These are distinct concepts with different attributes and rules. The glossary should create separate entries with context and sufficiently clear canonical names such as "User Account", "Ledger Account", and "Payment Account".
 
-Nếu các nghĩa tồn tại trong các bounded context khác nhau, hãy giữ nguyên cách dùng địa phương khi nó có giá trị với người dùng của ngữ cảnh đó. Tại ranh giới tích hợp, cần định nghĩa ánh xạ để tránh hiểu nhầm.
+If meanings exist in different bounded contexts, preserve local usage when valuable to users in that context. At integration boundaries, define mappings to prevent misunderstandings.
 
-### 5.4. Quan hệ rộng hơn, hẹp hơn và thành phần
+### 5.4. Broader, Narrower, and Part-Whole Relationships
 
-Các thuật ngữ có thể biểu diễn quan hệ phân loại hoặc cấu thành:
+Terms can express taxonomic or compositional relationships:
 
-- “Phương thức thanh toán” là khái niệm rộng; “Thẻ ngân hàng” và “Chuyển khoản” là các loại cụ thể.
-- “Đơn hàng” gồm một hoặc nhiều “Dòng đơn hàng”.
-- “Địa chỉ giao hàng” là một loại địa chỉ được dùng cho mục đích giao nhận.
+- "Payment method" is a broader concept; "Bank card" and "Bank transfer" are specific subtypes.
+- "Order" consists of one or more "Order lines".
+- "Shipping address" is a type of address used for delivery purposes.
 
-Hãy ghi quan hệ có tên và chiều rõ ràng, ví dụ “là một loại của”, “bao gồm”, “thuộc về”, “được tạo từ” hoặc “phát sinh từ”. Tránh ghi đơn giản “liên quan đến” nếu mối quan hệ cụ thể đã biết.
+Record named, directional relationships such as "is a type of", "contains", "belongs to", "is created from", or "originates from". Avoid writing simply "relates to" when the specific relationship is known.
 
-### 5.5. Phân biệt đối tượng, trạng thái, sự kiện và hành động
+### 5.5. Distinguishing Objects, States, Events, and Actions
 
-Đây là nguồn gây nhầm lẫn thường gặp trong mô hình hóa miền:
+This is a frequent source of confusion in domain modeling:
 
-- **Đối tượng:** thứ có định danh hoặc được quản lý trong miền, ví dụ Đơn hàng.
-- **Trạng thái:** tình trạng của đối tượng tại một thời điểm, ví dụ Đang xử lý hoặc Đã giao.
-- **Sự kiện:** điều đã xảy ra và có ý nghĩa nghiệp vụ, ví dụ Đơn hàng đã được xác nhận.
-- **Hành động:** thao tác được yêu cầu thực hiện, ví dụ Xác nhận đơn hàng hoặc Hủy đơn hàng.
+- **Object:** something with identity or managed in the domain, e.g., Order.
+- **State:** condition of an object at a point in time, e.g., In Progress or Delivered.
+- **Event:** something that has happened with business significance, e.g., Order Confirmed.
+- **Action:** an operation requested to be performed, e.g., Confirm Order or Cancel Order.
 
-Các cách gọi có liên quan nhưng không đồng nghĩa. “Hủy đơn” là hành động; “Đơn hàng đã hủy” là trạng thái hoặc mô tả kết quả; “Yêu cầu hủy đơn được tiếp nhận” có thể là một sự kiện. Phân biệt chúng giúp thiết kế câu lệnh DSL và quy tắc chuyển trạng thái chính xác.
+These expressions are related but not synonymous. "Cancel order" is an action; "Cancelled order" is a state or outcome description; "Cancellation request received" may be an event. Separating them helps design DSL statements and state transition rules accurately.
 
-## 6. Quy trình xây dựng và duy trì bảng thuật ngữ
+## 6. Process for Building and Maintaining a Glossary
 
-Quy trình dưới đây có thể áp dụng cho dự án mới hoặc dự án đang có hệ thống và tài liệu lâu năm. Nhóm có thể lặp lại các bước khi phát hiện khái niệm mới hoặc khi phạm vi miền thay đổi.
+The process below works for greenfield projects or projects with longstanding systems and documentation. The team can iterate steps as new concepts emerge or domain scope shifts.
 
-### Bước 1: Xác định phạm vi và người dùng
+### Step 1: Define Scope and Audience
 
-Trước khi thu thập từ ngữ, cần xác định:
+Before collecting words, determine:
 
-- Miền hoặc miền con nào đang được khám phá?
-- Bảng thuật ngữ phục vụ ai: chuyên gia nghiệp vụ, nhóm phát triển, người viết DSL hay người vận hành?
-- Tài liệu sẽ dùng trong hội thoại, thiết kế, triển khai hay tất cả các giai đoạn?
-- Có những bounded context nào cần tách riêng?
+- Which domain or subdomain is being discovered?
+- Whom does the glossary serve: business experts, developers, DSL authors, or operators?
+- Will the document be used in conversations, design, implementation, or all stages?
+- Which bounded contexts must be kept separate?
 
-Không nên bắt đầu bằng mục tiêu thu thập tất cả từ ngữ của doanh nghiệp. Hãy giới hạn theo bài toán và nhóm người dùng để bảng thuật ngữ có thể được xác minh và duy trì.
+Do not start with the goal of collecting every word across the enterprise. Bound it to the problem space and user groups so the glossary can be verified and maintained.
 
-### Bước 2: Thu thập thuật ngữ từ nhiều nguồn
+### Step 2: Collect Terms from Multiple Sources
 
-Các nguồn thường hữu ích gồm:
+Commonly useful sources include:
 
-| Nguồn | Có thể tìm thấy | Cần chú ý |
+| Source | What Can Be Found | Caution |
 |---|---|---|
-| Phỏng vấn chuyên gia | Từ ngữ thực tế, cách giải thích, ngoại lệ | Một người có thể dùng thuật ngữ theo thói quen riêng |
-| Workshop mô hình hóa | Điểm bất đồng và cách gọi đang được thương lượng | Ghi lại cả câu hỏi chưa được giải quyết |
-| Quy trình và chính sách | Định nghĩa chính thức, điều kiện và trách nhiệm | Tài liệu có thể đã lỗi thời |
-| Biểu mẫu và màn hình | Tên trường, nhãn, trạng thái mà người dùng nhìn thấy | Nhãn giao diện có thể bị rút gọn |
-| Mã nguồn và API | Tên lớp, hàm, trường dữ liệu và enum | Tên kỹ thuật hiện tại không nhất thiết phản ánh đúng nghiệp vụ |
-| Cơ sở dữ liệu và báo cáo | Cấu trúc dữ liệu và tên gọi lịch sử | Tên cột có thể được đặt vì lý do kỹ thuật |
-| Hợp đồng và quy định | Thuật ngữ có ý nghĩa pháp lý hoặc ràng buộc | Cần xác định nguồn có thẩm quyền và phạm vi áp dụng |
-| Khiếu nại và hỗ trợ | Cách người dùng mô tả vấn đề thực tế | Cách gọi có thể mang tính địa phương hoặc không chính xác |
+| Expert interviews | Actual wording, explanations, exceptions | One person may use terms idiosyncratically |
+| Modeling workshops | Disagreements and negotiated naming | Record unresolved questions too |
+| Procedures and policies | Official definitions, conditions, responsibilities | Documents may be outdated |
+| Forms and screens | Field names, labels, statuses visible to users | UI labels may be abbreviated |
+| Source code and APIs | Class, function, field, and enum names | Current technical names may not reflect business reality |
+| Databases and reports | Data structures and historical names | Column names may exist for technical reasons |
+| Contracts and regulations | Legally significant or binding terms | Identify authoritative sources and scope |
+| Complaints and support | How users describe real problems | Wording may be localized or imprecise |
 
-Khi thu thập, ghi nguyên văn cách gọi và câu nói có ngữ cảnh. Đừng vội chuẩn hóa mọi từ ngay trong buổi phỏng vấn, vì cách gọi ban đầu có thể chứa thông tin quan trọng về cách các nhóm hiểu công việc.
+During collection, record exact phrasing and contextual sentences. Do not rush to standardize every word during the interview, as initial phrasing can hold valuable clues about how teams understand the work.
 
-### Bước 3: Tạo danh sách thuật ngữ ứng viên
+### Step 3: Build a Candidate Term List
 
-Tập hợp các từ, cụm từ và cách diễn đạt lặp lại. Có thể bắt đầu từ danh từ chỉ đối tượng, động từ chỉ hành động, tên trạng thái, sự kiện, thuộc tính, vai trò và quy tắc.
+Gather recurring words, phrases, and expressions. You can start from nouns for objects, verbs for actions, and names for states, events, attributes, roles, and rules.
 
-Mỗi ứng viên nên có nguồn ghi nhận và ngữ cảnh xuất hiện. Nếu chưa biết định nghĩa, hãy đánh dấu là “chưa xác minh” thay vì đoán.
+Each candidate should carry its recording source and occurrence context. If the definition is unknown, mark it "unverified" instead of guessing.
 
-### Bước 4: Gom nhóm và tìm khái niệm trùng hoặc mơ hồ
+### Step 4: Group and Spot Duplicates or Ambiguities
 
-So sánh các ứng viên để xác định:
+Compare candidates to identify:
 
-- Những tên có vẻ là từ đồng nghĩa.
-- Những từ có nhiều nghĩa.
-- Những khái niệm chưa có tên.
-- Những tên gần nhau nhưng khác ranh giới.
-- Những định nghĩa mâu thuẫn giữa các nguồn.
+- Names that appear to be synonyms.
+- Words with multiple meanings.
+- Concepts without names yet.
+- Close names with different boundaries.
+- Conflicting definitions across sources.
 
-Có thể tổ chức workshop với chuyên gia để xem xét ví dụ thực tế. Hãy hỏi “trường hợp nào được tính là X?” và “trường hợp nào chắc chắn không phải X?” thay vì chỉ hỏi “X nghĩa là gì?”.
+Hold workshops with experts to examine real cases. Ask "what cases count as X?" and "what cases are definitely not X?" rather than asking only "what does X mean?".
 
-### Bước 5: Viết định nghĩa và ví dụ
+### Step 5: Write Definitions and Examples
 
-Chọn thuật ngữ chuẩn, viết định nghĩa, ghi bí danh, ngữ cảnh, ví dụ và phản ví dụ. Nếu có nhiều nghĩa hợp lệ, tạo các mục riêng và ghi rõ phạm vi.
+Choose a canonical term, write the definition, and record aliases, context, examples, and counterexamples. If multiple valid meanings exist, create separate entries and state scope clearly.
 
-Định nghĩa cần được kiểm tra bằng tình huống thực tế. Một định nghĩa có thể nghe hợp lý nhưng không phân loại được các trường hợp biên hoặc mâu thuẫn với quy trình hiện tại.
+Definitions should be tested against real situations. A definition may sound plausible yet fail to classify boundary cases or conflict with current processes.
 
-### Bước 6: Xác nhận với người có thẩm quyền trong miền
+### Step 6: Validate with Domain Authorities
 
-Chuyên gia miền hoặc chủ sở hữu nghiệp vụ cần xác nhận định nghĩa và ranh giới. Nhóm phát triển có thể đề xuất cách diễn đạt rõ ràng, nhưng không nên tự quyết định ý nghĩa nghiệp vụ chỉ dựa trên tên biến hoặc cấu trúc cơ sở dữ liệu.
+Domain experts or business owners must confirm definitions and boundaries. The development team may propose clearer wording, yet should not decide business meaning based solely on variable names or database schemas.
 
-Nếu chưa đạt đồng thuận, hãy ghi nhận các cách hiểu, người đưa ra, bằng chứng và quyết định còn chờ. Một mục “đang tranh luận” minh bạch có giá trị hơn một mục được đánh dấu phê duyệt khi chưa ai xác nhận.
+If consensus is not yet reached, record the interpretations, proponents, evidence, and pending decision. A transparent "disputed" entry is more valuable than an entry marked approved without anyone confirming it.
 
-### Bước 7: Công bố và áp dụng
+### Step 7: Publish and Adopt
 
-Đặt bảng thuật ngữ ở nơi các thành viên có thể tìm thấy và cập nhật. Liên kết mục thuật ngữ với mô hình miền, yêu cầu, tài liệu API, mã nguồn hoặc đặc tả DSL có liên quan.
+Place the glossary where team members can find and update it. Link glossary entries to the domain model, requirements, API docs, source code, or DSL specifications.
 
-Khi đặt tên thành phần mới, hãy tra cứu thuật ngữ chuẩn trước. Nếu cần thuật ngữ mới, tạo yêu cầu bổ sung thay vì để mỗi người tự đặt tên.
+When naming new components, look up canonical terms first. If a new term is needed, submit an addition request rather than letting everyone invent names independently.
 
-### Bước 8: Theo dõi thay đổi và rà soát định kỳ
+### Step 8: Track Changes and Review Periodically
 
-Bảng thuật ngữ phải thay đổi khi hiểu biết về miền thay đổi. Cần ghi người đề xuất, lý do, nội dung trước và sau, ngày hiệu lực, người phê duyệt và các tài sản chịu ảnh hưởng.
+The glossary must evolve as domain understanding evolves. Record the proposer, rationale, before-and-after content, effective date, approver, and affected assets.
 
-Rà soát khi có quy trình mới, thay đổi chính sách, tích hợp hệ thống, mở rộng miền, phát hiện thuật ngữ mơ hồ hoặc chuẩn bị phát hành phiên bản DSL mới.
+Review when new workflows appear, policies change, systems integrate, the domain expands, ambiguous terms are discovered, or a new DSL release is prepared.
 
-## 7. Vòng đời và trạng thái của thuật ngữ
+## 7. Term Lifecycle and Statuses
 
-Một quy trình trạng thái đơn giản có thể gồm:
+A simple status workflow might include:
 
 ~~~text
-Ứng viên
+Candidate
    |
    v
-Đang định nghĩa
+Defining
    |
    v
-Chờ xác nhận -----> Cần làm rõ
-   |                    |
-   v                    |
-Đã phê duyệt <----------+
+Pending Confirmation -----> Needs Clarification
+   |                              |
+   v                              |
+Approved <------------------------+
    |
    v
-Đang sử dụng
+In Use
    |
    v
-Không khuyến nghị / Đã lỗi thời
+Deprecated / Obsolete
    |
    v
-Đã ngừng sử dụng
+Retired
 ~~~
 
-Ý nghĩa các trạng thái:
+Meaning of statuses:
 
-- **Ứng viên:** thuật ngữ được ghi nhận nhưng chưa có định nghĩa được xác nhận.
-- **Đang định nghĩa:** nhóm đang làm rõ khái niệm, phạm vi và ví dụ.
-- **Chờ xác nhận:** định nghĩa đã được soạn và cần người có thẩm quyền duyệt.
-- **Cần làm rõ:** còn bất đồng hoặc thiếu bằng chứng; cần bổ sung thông tin.
-- **Đã phê duyệt:** định nghĩa được chấp nhận trong ngữ cảnh đã ghi.
-- **Đang sử dụng:** thuật ngữ đã được áp dụng trong tài liệu, mô hình hoặc DSL.
-- **Không khuyến nghị/Đã lỗi thời:** không nên dùng cho nội dung mới, nhưng vẫn cần tra cứu để hiểu tài liệu cũ.
-- **Đã ngừng sử dụng:** thuật ngữ không còn được dùng trong phạm vi hiện tại; thông tin lịch sử vẫn được lưu để truy vết.
+- **Candidate:** term recorded without a confirmed definition yet.
+- **Defining:** team is clarifying concept, scope, and examples.
+- **Pending confirmation:** definition drafted and awaiting authorized approval.
+- **Needs clarification:** disagreements or missing evidence remain; more info required.
+- **Approved:** definition accepted within the documented context.
+- **In use:** term adopted in documentation, models, or the DSL.
+- **Deprecated/Obsolete:** should not be used for new content, though still needed for understanding legacy docs.
+- **Retired:** term no longer used in current scope; historical info kept for traceability.
 
-Không phải mục nào cũng phải đi qua mọi trạng thái. Một thuật ngữ có thể được phê duyệt ngay khi có đủ bằng chứng; một thuật ngữ khác có thể bị loại bỏ nếu chỉ là cách gọi sai. Trạng thái cần phản ánh đúng mức độ chắc chắn và tình trạng áp dụng.
+Not every entry must pass through every status. One term may be approved immediately with strong evidence; another may be discarded if it was simply a misnomer. Status should reflect actual certainty and adoption state.
 
-Không xóa mục đã lỗi thời nếu tài liệu, cấu hình hoặc mã DSL cũ vẫn có thể tham chiếu đến nó. Hãy giữ ID và thông tin chuyển đổi để hỗ trợ tra cứu và di chuyển.
+Do not delete obsolete entries if old docs, configurations, or DSL code may still reference them. Keep the ID and migration info to support lookup and transition.
 
-## 8. Ví dụ bảng thuật ngữ cho miền bán hàng trực tuyến
+## 8. Example Glossary for an Online Sales Domain
 
-Giả sử nhóm đang khám phá miền bán hàng trực tuyến để thiết kế một DSL mô tả quy tắc xử lý đơn hàng. Bảng sau minh họa một phần từ vựng ban đầu:
+Suppose a team is discovering an online sales domain to design a DSL describing order processing rules. The table below illustrates part of an initial vocabulary:
 
-| Thuật ngữ chuẩn | Định nghĩa ngắn | Bí danh/tên cần phân biệt | Quan hệ |
+| Canonical Term | Short Definition | Aliases / Names to Distinguish | Relations |
 |---|---|---|---|
-| Khách hàng | Cá nhân hoặc tổ chức thực hiện hoạt động mua hàng trong hệ thống | Người mua | Có thể tạo Giỏ hàng và Đơn hàng |
-| Giỏ hàng | Tập hợp sản phẩm khách đang lựa chọn trước khi gửi yêu cầu mua | Cart | Có các Dòng giỏ hàng |
-| Dòng giỏ hàng | Một mục sản phẩm và số lượng trong Giỏ hàng | Cart item | Tham chiếu Sản phẩm |
-| Đơn hàng | Yêu cầu mua đã được khách gửi và hệ thống tiếp nhận | Order; không đồng nhất với Giỏ hàng | Có các Dòng đơn hàng |
-| Dòng đơn hàng | Một mục sản phẩm, số lượng và giá được ghi nhận trong Đơn hàng | Order line | Thuộc về một Đơn hàng |
-| Giao dịch thanh toán | Bản ghi một lần xử lý thu, xác nhận hoặc hoàn tiền | Payment transaction | Có thể liên quan đến Đơn hàng |
-| Trạng thái đơn hàng | Giá trị mô tả giai đoạn xử lý hiện tại của Đơn hàng | Order status | Thay đổi thông qua sự kiện hoặc hành động hợp lệ |
-| Yêu cầu hủy đơn | Đề nghị chấm dứt việc xử lý Đơn hàng được gửi bởi chủ thể có quyền | Cancellation request | Có thể được chấp nhận hoặc từ chối |
-| Hủy đơn hàng | Hành động chuyển Đơn hàng sang trạng thái hủy theo các điều kiện cho phép | Cancel order | Có thể phát sinh sự kiện Đơn hàng đã hủy |
+| Customer | Individual or organization conducting purchases in the system | Buyer | Can create Cart and Order |
+| Cart | Collection of items a customer selects before submitting a purchase request | Shopping cart | Contains Cart Lines |
+| Cart line | An item product and quantity inside a Cart | Cart item | References Product |
+| Order | Purchase request submitted by customer and accepted by system | Purchase order; distinct from Cart | Contains Order Lines |
+| Order line | A product item, quantity, and price recorded in an Order | Order item | Belongs to one Order |
+| Payment transaction | Record of one collection, authorization, or refund processing attempt | Payment record | May relate to an Order |
+| Order status | Value describing the current processing stage of an Order | Status | Changes via valid events or actions |
+| Cancellation request | Proposal to terminate Order processing submitted by an authorized party | Cancel request | May be accepted or rejected |
+| Cancel order | Action transitioning an Order to cancelled state under permitted conditions | Order cancellation | May emit Order Cancelled event |
 
-### 8.1. Phân tích các ranh giới quan trọng
+### 8.1. Analyzing Key Boundaries
 
-**Giỏ hàng và Đơn hàng:** Giỏ hàng thường có thể được chỉnh sửa trong khi khách lựa chọn. Đơn hàng được tạo khi một điều kiện tiếp nhận đã xảy ra, chẳng hạn khách gửi yêu cầu và hệ thống ghi nhận. Định nghĩa chính xác cần theo quy trình thực tế của tổ chức.
+**Cart and Order:** A cart can usually be modified while the customer shops. An order is created once an acceptance condition occurs—for example, the customer submits the request and the system records it. Exact definitions must follow the organization's actual workflow.
 
-**Đơn hàng và Giao dịch thanh toán:** Một đơn hàng có thể có nhiều lần thử thanh toán, một giao dịch thanh toán có thể thất bại, và việc hoàn tiền có thể phát sinh giao dịch riêng. Vì vậy, không nên dùng “thanh toán” như một trạng thái duy nhất bao trùm mọi hoạt động tài chính nếu mô hình cần phân biệt các lần giao dịch.
+**Order and Payment Transaction:** An order can have multiple payment attempts, a payment transaction can fail, and refunds can spawn separate transactions. Therefore, do not use "payment" as a single catch-all status covering all financial activity when the model needs to distinguish individual transactions.
 
-**Yêu cầu hủy và Hủy đơn:** Yêu cầu hủy là đề nghị cần được xem xét hoặc xử lý. Hủy đơn là hành động được thực hiện khi điều kiện cho phép. Hai khái niệm này khác nhau nếu hệ thống hỗ trợ phê duyệt, từ chối hoặc xử lý hủy tự động.
+**Cancellation Request and Cancel Order:** A cancellation request is a proposal needing review or processing. Cancelling an order is the action executed when conditions permit. These two concepts differ if the system supports approval, rejection, or automated cancellation handling.
 
-### 8.2. Ví dụ một mục thuật ngữ đầy đủ
+### 8.2. Example Complete Glossary Entry
 
 ~~~yaml
 id: ORD-001
-term: Đơn hàng
-context: Bán hàng trực tuyến
+term: Order
+context: Online sales
 conceptType: business-object
 definition: >
-  Yêu cầu mua các sản phẩm do khách hàng gửi và hệ thống bán hàng tiếp nhận.
-  Đơn hàng có mã định danh, các dòng hàng, thông tin khách hàng,
-  tổng tiền và trạng thái xử lý.
+  A request to purchase products submitted by a customer and accepted by
+  the sales system. An order has an identifier, order lines, customer details,
+  total amount, and processing status.
 synonyms:
-  - Order
+  - Purchase order
 avoid:
-  - Giỏ hàng
+  - Cart
 examples:
-  - Đơn hàng ORD-2026-001 đã được tiếp nhận.
+  - Order ORD-2026-001 has been accepted.
 counterExamples:
-  - Giỏ hàng khách đang chỉnh sửa nhưng chưa gửi.
+  - A cart a customer is still editing and has not submitted.
 relations:
-  - has-part: Dòng đơn hàng
-  - placed-by: Khách hàng
+  - has-part: Order line
+  - placed-by: Customer
 status: approved
-owner: Product Owner miền bán hàng
-source: Workshop khám phá quy trình đặt hàng
+owner: Sales domain Product Owner
+source: Order workflow discovery workshop
 updatedAt: 2026-11-15
 ~~~
 
-Đây là cấu trúc dữ liệu minh họa, không phải một chuẩn YAML bắt buộc. Dự án có thể dùng Markdown, bảng tính, hệ thống quản lý tri thức hoặc công cụ mô hình hóa, miễn là thông tin có thể tìm kiếm, cập nhật và truy vết.
+This is an illustrative data structure, not a mandatory YAML standard. A project may use Markdown, spreadsheets, a knowledge management system, or modeling tools, provided information is searchable, updatable, and traceable.
 
-## 9. Sử dụng bảng thuật ngữ khi thiết kế DSL
+## 9. Using the Glossary During DSL Design
 
-### 9.1. Chuyển thuật ngữ thành tên trong ngôn ngữ
+### 9.1. Translating Terms into Language Names
 
-Khi một khái niệm đã được xác nhận, nhóm có thể quyết định cách biểu diễn nó trong DSL:
+Once a concept is confirmed, the team can decide how to represent it in the DSL:
 
-| Vai trò trong miền | Cách biểu diễn có thể có trong DSL |
+| Role in Domain | Possible DSL Representation |
 |---|---|
-| Đối tượng | Kiểu hoặc thực thể, ví dụ Order |
-| Thuộc tính | Trường, ví dụ order.total |
-| Trạng thái | Giá trị enum hoặc điều kiện, ví dụ order.status |
-| Sự kiện | Sự kiện miền, ví dụ OrderConfirmed |
-| Hành động | Lệnh hoặc thao tác, ví dụ cancel order |
-| Quy tắc | Biểu thức điều kiện và kết quả, ví dụ when ... then ... |
+| Object | Type or entity, e.g. `Order` |
+| Attribute | Field, e.g. `order.total` |
+| State | Enum value or condition, e.g. `order.status` |
+| Event | Domain event, e.g. `OrderConfirmed` |
+| Action | Command or operation, e.g. `cancel order` |
+| Rule | Conditional expression and outcome, e.g. `when ... then ...` |
 
-Tên cụ thể phụ thuộc vào thiết kế ngôn ngữ, nhưng ý nghĩa của chúng phải khớp với bảng thuật ngữ. Một từ khóa không nên mang nghĩa khác với cách chuyên gia miền đã xác nhận mà không có lý do và tài liệu rõ ràng.
+Specific names depend on language design, yet their meanings must match the glossary. A keyword should not carry a different meaning from what domain experts confirmed without clear justification and documentation.
 
-### 9.2. Giữ nhất quán giữa cú pháp và ngữ nghĩa
+### 9.2. Maintaining Consistency Between Syntax and Semantics
 
-Giả sử bảng thuật ngữ định nghĩa “Đơn hàng đã xác nhận” là đơn hàng đã vượt qua kiểm tra và được chấp nhận để xử lý. DSL có thể cung cấp điều kiện:
+Suppose the glossary defines "Confirmed order" as an order that passed validation and was accepted for processing. The DSL might offer the condition:
 
 ~~~text
 when order.status is CONFIRMED
 then ...
 ~~~
 
-Ngữ nghĩa của CONFIRMED phải khớp với định nghĩa đó. Nếu một nhóm hiểu CONFIRMED là “đã thanh toán”, trong khi nhóm khác hiểu là “đã được chấp nhận”, cùng một điều kiện có thể tạo ra hành vi sai.
+The semantics of `CONFIRMED` must match that definition. If one team interprets `CONFIRMED` as "paid" while another interprets it as "accepted", the same condition can produce wrong behavior.
 
-Khi DSL có tên tiếng Anh còn bảng thuật ngữ dùng tiếng Việt, cần ghi ánh xạ hai chiều. Việc dịch không nên chỉ dựa trên từ điển; cần xác minh rằng hai tên đại diện cho cùng một khái niệm trong đúng ngữ cảnh.
+When a DSL uses English names while the glossary uses Vietnamese, maintain a bidirectional mapping. Translation should not rely solely on a dictionary; verify that both names represent the exact same concept in the right context.
 
-### 9.3. Tránh quá tải tên và từ đồng nghĩa trong cú pháp
+### 9.3. Avoiding Name Overloading and Synonymous Keywords in Syntax
 
-Một bảng thuật ngữ có thể lưu nhiều bí danh để hỗ trợ tìm kiếm, nhưng DSL thường nên có một tên chuẩn cho mỗi khái niệm trong một ngữ cảnh. Nếu mọi từ đồng nghĩa đều được chấp nhận như từ khóa, ngôn ngữ sẽ có nhiều cách viết cho cùng một ý nghĩa, làm tăng gánh nặng tài liệu và bảo trì.
+A glossary may store multiple aliases to assist lookup, yet a DSL should usually have one canonical name per concept within a context. Accepting every synonym as a keyword gives the language multiple ways to write the same meaning, increasing documentation and maintenance burden.
 
-Nếu cần hỗ trợ tên cũ, hãy quy định rõ tên đó là bí danh tương thích, tên đã lỗi thời hay tên chỉ được dùng trong một bounded context. Cung cấp thông báo hoặc công cụ chuyển đổi khi người dùng cần thay thế tên cũ.
+If legacy names must be supported, specify clearly whether a name is a compatibility alias, deprecated name, or scoped to one bounded context. Provide warnings or migration tools when users need to replace old names.
 
-### 9.4. Tạo thông báo lỗi có ý nghĩa nghiệp vụ
+### 9.4. Producing Business-Meaningful Error Messages
 
-Bảng thuật ngữ giúp thông báo lỗi dùng đúng khái niệm mà người dùng hiểu. Ví dụ, thay vì báo “invalid object state”, công cụ có thể báo “Không thể hủy Đơn hàng đã giao” nếu đây là cách diễn đạt đã được xác nhận.
+A glossary helps error messages use concepts users understand. For example, instead of reporting "invalid object state", the tool can report "Cannot cancel a Delivered Order" if that matches the confirmed phrasing.
 
-Thông báo cần nói rõ khái niệm, điều kiện vi phạm và hướng xử lý. Tên trong thông báo phải nhất quán với tên trong cú pháp và tài liệu.
+Messages should clearly state the concept, violated condition, and corrective direction. Names in messages must stay consistent with names in syntax and documentation.
 
-### 9.5. Duy trì liên kết giữa thuật ngữ và đặc tả
+### 9.5. Maintaining Links Between Terms and Specifications
 
-Có thể gắn ID thuật ngữ vào tài liệu DSL, đặc tả kiểu, kiểm thử và mã nguồn. Khi định nghĩa đổi, nhóm có thể tìm các thành phần phụ thuộc.
+Term IDs can be attached to DSL docs, type specs, tests, and source code. When a definition changes, the team can locate dependent components.
 
-Ví dụ, mục ORD-001 có thể được tham chiếu trong:
+For instance, entry `ORD-001` can be referenced in:
 
-- Đặc tả kiểu Order.
-- Tài liệu cú pháp truy cập thuộc tính của đơn hàng.
-- Quy tắc xác nhận và hủy đơn.
-- Bộ kiểm thử trạng thái đơn hàng.
-- Hướng dẫn viết quy tắc DSL cho chuyên viên nghiệp vụ.
+- The `Order` type specification.
+- Syntax docs for accessing order attributes.
+- Rules for confirming and cancelling orders.
+- Order state test suites.
+- DSL rule-authoring guides for business specialists.
 
-Liên kết này biến bảng thuật ngữ thành một phần của hệ thống tri thức dự án thay vì một tài liệu rời rạc.
+These links turn the glossary into part of the project's knowledge system rather than an isolated document.
 
-## 10. Quản trị và phân công trách nhiệm
+## 10. Governance and Role Assignment
 
-Bảng thuật ngữ chỉ duy trì được khi có người chịu trách nhiệm. Mọi thành viên có thể đề xuất thuật ngữ, nhưng quyền xác nhận ý nghĩa nghiệp vụ cần thuộc về người có hiểu biết và thẩm quyền phù hợp.
+A glossary stays alive only when someone is accountable for it. Any member can propose a term, yet authority to confirm business meaning must belong to people with appropriate knowledge and mandate.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Chuyên gia miền | Giải thích khái niệm, cung cấp ví dụ và xác nhận ý nghĩa nghiệp vụ |
-| Product Owner hoặc chủ sở hữu nghiệp vụ | Quyết định định nghĩa và ưu tiên khi có xung đột trong phạm vi phụ trách |
-| Business Analyst | Thu thập thuật ngữ, ghi nhận nguồn, soạn định nghĩa và điều phối xác nhận |
-| Kiến trúc sư hoặc người thiết kế DSL | Đảm bảo cách biểu diễn trong mô hình và ngôn ngữ phản ánh đúng thuật ngữ |
-| Lập trình viên | Áp dụng tên chuẩn trong mã, kiểu, API và thông báo lỗi |
-| Kiểm thử viên | Dùng định nghĩa và ví dụ để xây dựng trường hợp kiểm thử |
-| Người quản lý tài liệu | Duy trì cấu trúc, lịch sử thay đổi, khả năng tìm kiếm và công bố |
+| Domain expert | Explain concepts, provide examples, and confirm business meaning |
+| Product Owner or business owner | Decide definitions and priorities when conflicts arise within their scope |
+| Business Analyst | Collect terms, log sources, draft definitions, and coordinate confirmation |
+| Architect or DSL designer | Ensure representations in models and language accurately reflect terms |
+| Developer | Apply canonical names in code, types, APIs, and error messages |
+| Tester | Use definitions and examples to construct test cases |
+| Documentation maintainer | Maintain structure, change history, searchability, and publication |
 
-Trong nhóm nhỏ, một người có thể đảm nhận nhiều vai trò. Điều quan trọng là phải phân biệt người đề xuất, người xác minh nội dung và người chịu trách nhiệm công bố.
+In small teams, one person may hold multiple roles. What matters is separating the proposer, the content verifier, and the publication maintainer.
 
-### 10.1. Quy tắc quản trị tối thiểu
+### 10.1. Minimal Governance Rules
 
-Một quy trình đơn giản nên quy định:
+A lightweight process should specify:
 
-1. Ai có thể đề xuất thuật ngữ mới hoặc sửa định nghĩa.
-2. Những trường thông tin nào bắt buộc.
-3. Ai xác nhận ý nghĩa theo từng miền.
-4. Cách xử lý bất đồng và định nghĩa chưa chắc chắn.
-5. Cách ghi phiên bản, ngày hiệu lực và lịch sử thay đổi.
-6. Cách thông báo cho người đang sử dụng thuật ngữ bị đổi hoặc ngừng dùng.
+1. Who can propose new terms or edit definitions.
+2. Which fields are mandatory.
+3. Who confirms meaning per domain.
+4. How disagreements and uncertain definitions are handled.
+5. How versions, effective dates, and change history are recorded.
+6. How users are notified when terms are renamed or retired.
 
-Không nên biến quy trình thành thủ tục nặng nề khiến mọi chỉnh sửa nhỏ đều bị đình trệ. Mức phê duyệt nên tương ứng với ảnh hưởng của thay đổi.
+Do not turn the process into heavy bureaucracy that stalls minor edits. Approval rigor should match the impact of the change.
 
-## 11. Quản lý thay đổi, phiên bản và tương thích
+## 11. Change Management, Versioning, and Compatibility
 
-### 11.1. Khi nào cần sửa một mục?
+### 11.1. When Should an Entry Be Revised?
 
-Một mục cần được xem xét khi:
+An entry should be reviewed when:
 
-- Phạm vi khái niệm được làm rõ sau workshop hoặc triển khai thử nghiệm.
-- Quy trình nghiệp vụ hoặc chính sách thay đổi.
-- Phát hiện thuật ngữ đang gộp hai khái niệm.
-- Một tên gây hiểu nhầm hoặc không còn được người dùng chấp nhận.
-- Bounded context mới sử dụng cùng một từ với nghĩa khác.
-- DSL cần thêm tên, kiểu hoặc trạng thái mới.
+- Concept scope is clarified after a workshop or pilot deployment.
+- Business workflows or policies change.
+- A term is discovered to conflate two concepts.
+- A name causes misunderstanding or is no longer accepted by users.
+- A new bounded context uses the same word with a different meaning.
+- The DSL needs new names, types, or states.
 
-### 11.2. Phân loại mức độ thay đổi
+### 11.2. Classifying Change Severity
 
-| Loại thay đổi | Ví dụ | Ảnh hưởng có thể có |
+| Change Type | Example | Potential Impact |
 |---|---|---|
-| Sửa diễn đạt | Làm rõ câu chữ nhưng không đổi nghĩa | Thấp, chủ yếu ảnh hưởng tài liệu |
-| Bổ sung ví dụ | Thêm trường hợp biên đã xác minh | Thấp đến trung bình |
-| Bổ sung bí danh | Ghi nhận một cách gọi khác | Có thể ảnh hưởng tìm kiếm và nhập liệu |
-| Đổi tên chuẩn | Thay tên đang dùng bằng tên mới | Ảnh hưởng mã DSL, tài liệu và người dùng |
-| Thay đổi định nghĩa | Điều chỉnh ranh giới hoặc bản chất khái niệm | Có thể ảnh hưởng mô hình, quy tắc và dữ liệu |
-| Tách hoặc hợp nhất khái niệm | Chia một mục thành hai hoặc gộp hai mục | Ảnh hưởng lớn đến mô hình và khả năng tương thích |
-| Ngừng sử dụng | Không còn dùng thuật ngữ trong phạm vi hiện tại | Cần hướng dẫn thay thế và giữ dấu vết lịch sử |
+| Wording refinement | Clarify phrasing without changing meaning | Low, mainly affects documentation |
+| Adding examples | Add verified edge cases | Low to medium |
+| Adding aliases | Record an alternative name | May affect search and input |
+| Renaming canonical term | Replace existing name with new name | Affects DSL code, docs, and users |
+| Changing definition | Adjust boundaries or essence of concept | May affect models, rules, and data |
+| Splitting or merging concepts | Split one entry into two or merge two | Major impact on models and compatibility |
+| Retiring | Term no longer used in current scope | Needs migration guidance and historical trace |
 
-Đổi tên chuẩn không nhất thiết có nghĩa khái niệm đã đổi. Ngược lại, giữ nguyên tên nhưng thay đổi định nghĩa có thể là thay đổi ngữ nghĩa rất lớn. Cần ghi riêng hai việc này.
+Renaming a canonical term does not necessarily mean the concept changed. Conversely, keeping the same name while changing the definition can be a major semantic change. Record these two separately.
 
-### 11.3. Giữ lịch sử và ID ổn định
+### 11.3. Preserving History and Stable IDs
 
-Mỗi khái niệm nên có một ID ổn định để tham chiếu. Tên gọi có thể đổi theo thời gian, nhưng ID giúp liên kết lịch sử và các tài liệu phụ thuộc không bị đứt gãy.
+Every concept should have a stable ID for referencing. Names may change over time, yet IDs keep historical links and dependent documents intact.
 
-Khi tách một khái niệm thành hai, giữ mục cũ ở trạng thái đã thay thế và liên kết đến các mục mới. Khi hợp nhất, ghi rõ các mục cũ chuyển về mục nào. Không tái sử dụng ID đã ngừng dùng cho một khái niệm hoàn toàn khác.
+When splitting one concept into two, keep the old entry in a superseded state linking to the new entries. When merging, note which entry the old entries merged into. Never reuse a retired ID for an unrelated concept.
 
-### 11.4. Tương thích với DSL đã phát hành
+### 11.4. Compatibility with Released DSLs
 
-Nếu DSL đã có người sử dụng, thay đổi tên có thể làm chương trình cũ không phân tích được. Nhóm nên:
+If a DSL already has users, renaming can break parsing of existing programs. The team should:
 
-- Đánh giá các biểu thức DSL đang dùng tên cũ.
-- Quyết định có giữ bí danh tương thích trong một khoảng thời gian hay không.
-- Đánh dấu tên cũ là không khuyến nghị và đưa ra hướng thay thế.
-- Cung cấp thông báo cảnh báo hoặc công cụ chuyển đổi nếu phù hợp.
-- Xác định phiên bản DSL mà thay đổi có hiệu lực.
-- Cập nhật ví dụ, tài liệu, parser, kiểm thử và thông báo lỗi.
+- Assess DSL expressions currently using the old name.
+- Decide whether to retain a compatibility alias for a period of time.
+- Mark the old name deprecated and provide replacement guidance.
+- Emit warning diagnostics or provide migration tooling if appropriate.
+- Specify the DSL version where the change takes effect.
+- Update examples, documentation, parser, tests, and error messages.
 
-Ví dụ, DSL phiên bản 1 chấp nhận buyer, còn phiên bản 2 chuẩn hóa thành customer. Nếu hai tên cùng chỉ một khái niệm trong cùng ngữ cảnh, phiên bản 2 có thể tạm chấp nhận buyer như bí danh đã lỗi thời, đồng thời cảnh báo người dùng chuyển sang customer.
+For example, DSL version 1 accepted `buyer`, whereas version 2 standardized on `customer`. If both refer to the same concept in the same context, version 2 can temporarily accept `buyer` as a deprecated alias while warning users to switch to `customer`.
 
-## 12. Lựa chọn cách lưu trữ và công cụ
+## 12. Choosing Storage and Tooling
 
-Không có công cụ duy nhất phù hợp với mọi dự án. Điều quan trọng là bảng thuật ngữ dễ tìm, có lịch sử thay đổi, có người chịu trách nhiệm và có thể liên kết với các tài sản khác.
+No single tool fits every project. What matters is that the glossary is easy to find, tracks change history, has clear ownership, and links to other assets.
 
-| Cách lưu trữ | Phù hợp khi | Điểm cần cân nhắc |
+| Storage Approach | Best Suited When | Considerations |
 |---|---|---|
-| Markdown trong Git | Nhóm kỹ thuật quản lý bằng pull request và muốn xem lịch sử | Cần quy ước cấu trúc và cách tìm kiếm |
-| Bảng tính | Nhóm nhỏ cần lọc, sắp xếp và cùng chỉnh sửa nhanh | Khó biểu diễn quan hệ phức tạp và lịch sử định nghĩa |
-| Wiki hoặc hệ thống tri thức | Nhiều nhóm cần tra cứu và liên kết tài liệu | Cần quyền sở hữu và quy trình cập nhật |
-| Công cụ mô hình hóa | Cần quản lý quan hệ giữa khái niệm và mô hình | Có thể tốn công thiết lập và đào tạo |
-| Kho thuật ngữ chuyên dụng | Cần quản lý đa ngôn ngữ, quy trình duyệt và API | Cần đánh giá tích hợp, chi phí và mức phù hợp |
+| Markdown in Git | Technical teams manage via pull requests and want history | Needs structure conventions and searchability |
+| Spreadsheets | Small teams need fast filtering, sorting, and co-editing | Hard to represent complex relations and definition history |
+| Wiki or knowledge base | Multiple teams need lookup and doc linking | Needs ownership and update discipline |
+| Modeling tools | Need to manage relationships between concepts and models | Can require setup and training effort |
+| Dedicated terminology repos | Need multilingual management, approval workflows, and APIs | Evaluate integration, cost, and fit |
 
-Một dự án nhỏ có thể bắt đầu bằng Markdown hoặc bảng tính. Khi số lượng thuật ngữ và nhóm sử dụng tăng, có thể chuyển sang kho tri thức có tìm kiếm, phân quyền, phiên bản và liên kết.
+A small project can start with Markdown or spreadsheets. As term count and user groups grow, migrate to a knowledge repository supporting search, permissions, versioning, and linking.
 
-### 12.1. Cấu trúc thư mục gợi ý
+### 12.1. Suggested Directory Structure
 
 ~~~text
 domain-knowledge/
@@ -552,128 +552,128 @@ domain-knowledge/
     └── migration-guide.md
 ~~~
 
-Đây chỉ là một cách tổ chức. Dự án có thể đặt thuật ngữ cạnh mô hình miền hoặc quản lý trong một hệ thống tài liệu tập trung. Tránh sao chép định nghĩa sang nhiều nơi mà không có nguồn chuẩn, vì các bản sao sẽ dần khác nhau.
+This is only one way to organize. A project can place terminology alongside the domain model or manage it in a centralized documentation system. Avoid copying definitions across many places without a single source of truth, as copies gradually diverge.
 
-## 13. Tiêu chí đánh giá chất lượng bảng thuật ngữ
+## 13. Criteria for Evaluating Glossary Quality
 
-Một bảng thuật ngữ hữu ích có thể được xem xét qua các tiêu chí sau:
+A useful glossary can be evaluated against the following criteria:
 
-| Tiêu chí | Dấu hiệu đạt yêu cầu |
+| Criterion | Sign of Quality |
 |---|---|
-| Có phạm vi | Người đọc biết bảng áp dụng cho miền hoặc ngữ cảnh nào |
-| Định nghĩa rõ | Có thể xác định trường hợp thuộc và không thuộc khái niệm |
-| Nhất quán | Các thuật ngữ liên quan không mâu thuẫn hoặc trùng nghĩa không giải thích |
-| Có ngữ cảnh | Các từ đa nghĩa được tách hoặc gắn với bounded context |
-| Có nguồn | Biết ai hoặc tài liệu nào xác nhận định nghĩa |
-| Có người sở hữu | Có người chịu trách nhiệm xử lý đề xuất thay đổi |
-| Có trạng thái | Phân biệt mục ứng viên, đang tranh luận và đã phê duyệt |
-| Có lịch sử | Truy được ai thay đổi, thay đổi gì và vì sao |
-| Có khả năng tìm kiếm | Người dùng tra cứu được cả tên chuẩn và bí danh |
-| Được áp dụng | Mô hình, tài liệu và DSL sử dụng thuật ngữ theo quy ước |
+| Scoped | Readers know which domain or context the glossary applies to |
+| Clear definitions | Cases inside and outside the concept can be determined |
+| Consistent | Related terms do not contradict or overlap without explanation |
+| Contextualized | Polysemous words are split or tied to bounded contexts |
+| Sourced | Clear who or which document confirmed the definition |
+| Owned | Someone is accountable for processing change proposals |
+| Status-tracked | Distinguishes candidates, disputed entries, and approved entries |
+| Versioned | Traceable who changed what and why |
+| Searchable | Users can look up both canonical names and aliases |
+| Adopted | Models, documents, and the DSL follow term conventions |
 
-Có thể theo dõi thêm các chỉ số vận hành như số mục chưa xác nhận, số yêu cầu thay đổi đang chờ, số thuật ngữ trùng lặp được phát hiện và thời gian xử lý một đề xuất. Các chỉ số này giúp nhận biết bảng thuật ngữ có được duy trì hay chỉ tồn tại trên giấy.
+You can also track operational metrics such as count of unverified entries, pending change requests, duplicate terms found, and turnaround time per proposal. These metrics show whether the glossary is actively maintained or exists only on paper.
 
-Không nên đánh giá chất lượng chỉ bằng số lượng thuật ngữ. Một bảng có ít mục nhưng định nghĩa chính xác và được sử dụng thường xuyên có thể hữu ích hơn một danh sách rất dài không ai xác nhận.
+Do not measure quality solely by term count. A smaller glossary with accurate definitions used consistently is far more valuable than an exhaustive list nobody confirms.
 
-## 14. Những lỗi thường gặp khi duy trì bảng thuật ngữ
+## 14. Common Mistakes When Maintaining a Glossary
 
-### 14.1. Chỉ thu thập từ mà không xác minh nghĩa
+### 14.1. Collecting Words Without Verifying Meaning
 
-Danh sách tên gọi không giải quyết được sự mơ hồ. Mỗi thuật ngữ quan trọng cần định nghĩa, ví dụ và nguồn xác nhận.
+A list of names does not resolve ambiguity. Each key term needs a definition, examples, and a confirmation source.
 
-### 14.2. Ép mọi nhóm dùng một từ cho mọi ngữ cảnh
+### 14.2. Forcing Every Team to Use One Word Across All Contexts
 
-Các bounded context có thể có mô hình và cách dùng từ riêng. Hãy thống nhất tại ranh giới tích hợp, đồng thời giữ các định nghĩa địa phương khi chúng phản ánh đúng công việc của nhóm.
+Bounded contexts may have distinct models and wordings. Align at integration boundaries while preserving local definitions when they accurately reflect a team's work.
 
-### 14.3. Nhầm tên kỹ thuật với khái niệm nghiệp vụ
+### 14.3. Confusing Technical Names with Business Concepts
 
-Tên cột, tên lớp hoặc tên API có thể phản ánh lịch sử triển khai. Không nên mặc nhiên coi chúng là định nghĩa chuẩn. Cần so sánh với cách chuyên gia mô tả nghiệp vụ và hành vi thực tế.
+Column names, class names, or API names can reflect implementation history. Do not treat them as canonical definitions by default. Compare them with how experts describe the business and actual behavior.
 
-### 14.4. Định nghĩa vòng quanh hoặc quá rộng
+### 14.4. Circular or Overly Broad Definitions
 
-Nếu định nghĩa chỉ lặp lại từ đang giải thích, người đọc không hiểu thêm điều gì. Nếu định nghĩa bao gồm quá nhiều trường hợp, nó không còn giúp phân biệt khái niệm.
+If a definition merely repeats the term being explained, readers learn nothing new. If a definition encompasses too many cases, it stops helping distinguish the concept.
 
-### 14.5. Không ghi ví dụ và phản ví dụ
+### 14.5. Omitting Examples and Counterexamples
 
-Các từ gần nghĩa thường chỉ được phân biệt rõ khi có tình huống cụ thể. Ví dụ và phản ví dụ giúp chuyên gia kiểm tra định nghĩa và giúp người mới hiểu ranh giới.
+Near-synonyms are often separated clearly only through concrete scenarios. Examples and counterexamples help experts test definitions and help newcomers grasp boundaries.
 
-### 14.6. Không chỉ định chủ sở hữu
+### 14.6. Failing to Assign Owners
 
-Khi không ai chịu trách nhiệm, mục đang tranh luận sẽ tồn tại mãi và các thay đổi không được cập nhật. Mỗi miền cần người có thẩm quyền xác nhận.
+Without accountability, disputed entries linger forever and changes go unrecorded. Each domain needs someone with confirmation authority.
 
-### 14.7. Không lưu lịch sử và trạng thái lỗi thời
+### 14.7. Not Retaining History and Deprecated Statuses
 
-Xóa tên cũ có thể khiến người đọc không hiểu tài liệu, dữ liệu hoặc mã DSL cũ. Hãy giữ mục lịch sử và liên kết đến tên thay thế.
+Deleting old names can prevent readers from understanding legacy docs, data, or DSL code. Keep historical entries and link to replacement names.
 
-### 14.8. Bảng thuật ngữ tách rời khỏi công việc hằng ngày
+### 14.8. Disconnecting the Glossary from Daily Work
 
-Nếu thành viên không tra cứu hoặc cập nhật bảng khi viết yêu cầu, mô hình và mã nguồn, bảng sẽ nhanh chóng lỗi thời. Hãy đưa việc tra cứu và đề xuất thuật ngữ vào quy trình phát triển thông thường.
+If team members do not consult or update the glossary when writing requirements, models, and code, it quickly goes stale. Integrate glossary lookup and term proposals into regular development workflows.
 
-## 15. Ví dụ xử lý một bất đồng thuật ngữ
+## 15. Example: Resolving a Terminology Disagreement
 
-Trong một workshop, nhóm bán hàng dùng từ “khách mua” để chỉ người tạo đơn. Nhóm chăm sóc khách hàng dùng “khách hàng” để chỉ hồ sơ có thông tin liên hệ và lịch sử hỗ trợ. Nhóm kỹ thuật có một bảng users dùng chung cho người mua, nhân viên và quản trị viên.
+In a workshop, the sales team uses "buyer" to refer to the person creating an order. Customer support uses "customer" to refer to a profile with contact details and support history. Engineering has a single `users` table shared across buyers, staff, and administrators.
 
-Nếu nhóm chọn ngay một tên duy nhất là “Khách hàng”, ba cách hiểu có thể bị trộn lẫn. Cách xử lý có hệ thống gồm:
+If the team immediately picks a single name "Customer", three distinct interpretations risk getting conflated. A systematic approach includes:
 
-1. Ghi lại từng cách dùng cùng nguồn và câu ví dụ.
-2. Hỏi nhóm bán hàng: đối tượng này có phải người hoặc tổ chức đứng tên đặt mua không?
-3. Hỏi nhóm chăm sóc: hồ sơ hỗ trợ có bao gồm người liên hệ chưa từng đặt hàng không?
-4. Hỏi nhóm kỹ thuật: users đại diện cho danh tính đăng nhập hay đối tượng nghiệp vụ?
-5. So sánh vòng đời, định danh, thuộc tính và hành vi của từng đối tượng.
-6. Xác định có một khái niệm chung hay nhiều khái niệm được liên kết.
-7. Ghi các mục riêng nếu ranh giới khác nhau, đồng thời mô tả quan hệ và ánh xạ.
+1. Record each usage along with its source and sample sentence.
+2. Ask sales: is this object the person or organization named on the purchase order?
+3. Ask support: do support profiles include contacts who have never placed an order?
+4. Ask engineering: does `users` represent login identities or business objects?
+5. Compare lifecycles, identifiers, attributes, and behaviors of each object.
+6. Determine whether there is one shared concept or multiple linked concepts.
+7. Create separate entries if boundaries differ, while describing relationships and mappings.
 
-Kết quả có thể là:
+The outcome might be:
 
-- **Người dùng hệ thống:** danh tính có thể đăng nhập và sử dụng chức năng.
-- **Khách hàng mua hàng:** cá nhân hoặc tổ chức thực hiện hoạt động mua trong miền bán hàng.
-- **Hồ sơ hỗ trợ:** tập hợp thông tin được nhóm chăm sóc sử dụng để quản lý liên hệ và yêu cầu.
+- **System User:** identity capable of logging in and using features.
+- **Purchasing Customer:** individual or organization conducting purchasing activities in the sales domain.
+- **Support Profile:** collection of information used by support to manage contacts and tickets.
 
-Ba khái niệm có thể liên kết trong một số trường hợp, nhưng không mặc nhiên đồng nhất. Khi thiết kế DSL, nhóm cần quyết định quy tắc nào áp dụng cho Khách hàng mua hàng, quy tắc nào áp dụng cho Người dùng hệ thống và cách biểu diễn một người có nhiều vai trò.
+These three concepts may link in certain situations, yet are not identical by default. When designing the DSL, the team must decide which rules apply to Purchasing Customer, which apply to System User, and how to represent one person holding multiple roles.
 
-Ví dụ này cho thấy bảng thuật ngữ không chỉ giải quyết cách viết. Nó giúp nhóm khám phá cấu trúc thực tế của miền và phát hiện các ranh giới mô hình.
+This example shows that a glossary does more than standardize spelling. It helps the team discover actual domain structure and uncover model boundaries.
 
-## 16. Checklist thực hành cho một lần cập nhật
+## 16. Practical Checklist for an Update
 
-Khi đề xuất thuật ngữ mới hoặc sửa mục hiện có, người phụ trách có thể dùng các câu hỏi sau:
+When proposing a new term or revising an existing entry, the maintainer can use the following questions:
 
-1. Thuật ngữ này thuộc miền con hoặc bounded context nào?
-2. Khái niệm mà thuật ngữ biểu đạt là gì?
-3. Có thuật ngữ nào hiện có chỉ cùng khái niệm không?
-4. Có từ nào giống tên này nhưng mang nghĩa khác không?
-5. Định nghĩa có chỉ ra ranh giới và trường hợp không thuộc không?
-6. Có ví dụ và phản ví dụ thực tế không?
-7. Nguồn nào xác nhận nội dung và ai có quyền phê duyệt?
-8. Thuật ngữ này là đối tượng, thuộc tính, trạng thái, sự kiện, hành động hay quy tắc?
-9. Những mô hình, tài liệu, API, biểu thức DSL và kiểm thử nào chịu ảnh hưởng?
-10. Có cần bí danh, tên thay thế hoặc kế hoạch chuyển đổi không?
-11. Trạng thái, ID, ngày hiệu lực và lịch sử đã được cập nhật chưa?
-12. Người sử dụng có thể tìm thấy và hiểu cách dùng thuật ngữ sau khi công bố không?
+1. Which subdomain or bounded context does this term belong to?
+2. What concept does the term express?
+3. Is there already an existing term referring to the same concept?
+4. Is there a similar-sounding word carrying a different meaning?
+5. Does the definition indicate boundaries and excluded cases?
+6. Are there real-world examples and counterexamples?
+7. Which source confirms the content and who has approval authority?
+8. Is this term an object, attribute, state, event, action, or rule?
+9. Which models, docs, APIs, DSL expressions, and tests are affected?
+10. Are aliases, replacement names, or a migration plan needed?
+11. Have status, ID, effective date, and history been updated?
+12. Can users locate and understand how to use the term after publication?
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1: Viết một mục thuật ngữ
+### Exercise 1: Write a Glossary Entry
 
-Chọn một khái niệm trong miền đăng ký khóa học, chẳng hạn “Học viên”, “Lớp học”, “Buổi học” hoặc “Đăng ký”. Hãy viết mục thuật ngữ gồm tên chuẩn, định nghĩa, ngữ cảnh, từ đồng nghĩa, ví dụ, phản ví dụ, quan hệ và nguồn xác nhận.
+Pick a concept in a course registration domain, such as "Student", "Class", "Session", or "Enrollment". Write a glossary entry including canonical name, definition, context, synonyms, examples, counterexamples, relationships, and confirmation source.
 
-Sau đó, nhờ một người khác đọc định nghĩa và phân loại ba tình huống. Nếu hai người phân loại khác nhau, hãy điều chỉnh định nghĩa để ranh giới rõ hơn.
+Then ask someone else to read the definition and classify three scenarios. If the two of you classify them differently, refine the definition to sharpen its boundaries.
 
-### Bài 2: Phân biệt từ đồng nghĩa và đa nghĩa
+### Exercise 2: Distinguish Synonyms and Polysemy
 
-Một nhóm dùng “tài khoản” để chỉ hồ sơ đăng nhập; nhóm khác dùng “tài khoản” để chỉ tài khoản ghi sổ kế toán. Hãy xác định đây là từ đồng nghĩa, từ đa nghĩa hay cùng một khái niệm. Đề xuất cách ghi hai mục trong bảng thuật ngữ và giải thích vì sao.
+One team uses "account" to mean a login profile; another team uses "account" to mean an accounting ledger account. Determine whether this is synonymy, polysemy, or a single concept. Propose how to record two entries in the glossary and explain why.
 
-### Bài 3: Phân biệt hành động, sự kiện và trạng thái
+### Exercise 3: Distinguish Actions, Events, and States
 
-Với các cụm từ “Xác nhận đơn hàng”, “Đơn hàng đã xác nhận” và “Đơn hàng đang chờ xác nhận”, hãy phân loại đâu là hành động, sự kiện hoặc trạng thái. Có thể cần tách “hành động xác nhận” và “sự kiện đã xác nhận” nếu hệ thống ghi nhận việc xảy ra.
+For the phrases "Confirm order", "Order confirmed", and "Order awaiting confirmation", classify which is an action, event, or state. You may need to separate the "confirmation action" from the "confirmed event" if the system records the occurrence.
 
-### Bài 4: Xử lý thay đổi tên trong DSL
+### Exercise 4: Handling a Rename in a DSL
 
-Một DSL đang dùng tên buyer, nhưng nhóm nghiệp vụ thống nhất thuật ngữ chuẩn mới là “Khách hàng” và tên DSL được chọn là customer. Hãy lập kế hoạch cập nhật bảng thuật ngữ, tài liệu, parser, ví dụ, kiểm thử và người dùng đang có biểu thức cũ. Xác định có cần giữ buyer như bí danh tương thích trong một phiên bản hay không.
+A DSL currently uses the name `buyer`, but the business team agrees on the new canonical term "Customer" and chooses the DSL identifier `customer`. Create a plan to update the glossary, documentation, parser, examples, tests, and users holding legacy expressions. Decide whether to keep `buyer` as a compatibility alias for one release.
 
-### Bài 5: Tìm ranh giới giữa các ngữ cảnh
+### Exercise 5: Finding Boundaries Across Contexts
 
-Trong hệ thống bệnh viện giả định, từ “bệnh nhân” xuất hiện trong tiếp nhận, khám bệnh, thanh toán và chăm sóc sau khám. Hãy tìm xem mỗi ngữ cảnh có cần cùng một định nghĩa hay có những khái niệm riêng như “người đến khám”, “hồ sơ bệnh án” và “người thanh toán”. Nêu cách bảng thuật ngữ ghi nhận các ranh giới và ánh xạ.
+In a hypothetical hospital system, the word "patient" appears across intake, clinical examination, billing, and post-visit care. Examine whether each context needs the same definition or distinct concepts such as "visitor", "medical record", and "payer". State how the glossary records those boundaries and mappings.
 
-## Kết luận
+## Conclusion
 
-Duy trì bảng thuật ngữ là hoạt động liên tục trong khám phá miền. Bảng ghi lại khái niệm, tên gọi chuẩn, định nghĩa, ngữ cảnh, ví dụ, quan hệ, nguồn và trạng thái để các bên liên quan có thể dùng chung một cách hiểu. Việc quản lý đồng nghĩa, đa nghĩa, ranh giới giữa các khái niệm và lịch sử thay đổi giúp mô hình miền rõ ràng hơn. Khi thiết kế DSL, bảng thuật ngữ trở thành cơ sở để đặt tên cho kiểu, trường, trạng thái, sự kiện, hành động và thông báo lỗi. Một bảng thuật ngữ có giá trị khi được xác minh bởi người hiểu miền, có chủ sở hữu, được cập nhật theo thay đổi và được sử dụng thực tế trong tài liệu, mô hình, mã nguồn và ngôn ngữ.
+Maintaining a glossary is an ongoing activity in domain discovery. The glossary records concepts, canonical names, definitions, contexts, examples, relationships, sources, and statuses so stakeholders share a common understanding. Managing synonyms, polysemy, conceptual boundaries, and change history clarifies the domain model. During DSL design, the glossary becomes the basis for naming types, fields, states, events, actions, and error messages. A glossary delivers real value when verified by domain-knowledgeable people, assigned clear ownership, updated alongside changes, and actively used across documentation, models, source code, and the language itself.

@@ -1,169 +1,169 @@
-# Ánh xạ tệp vào bộ nhớ và những chi phí không tự biến mất
+# Memory-Mapped Files and Costs That Do Not Disappear
 
-Ánh xạ tệp vào bộ nhớ (memory-mapped file, thường gọi là mmap) cho phép chương trình truy cập nội dung tệp qua một vùng địa chỉ ảo như thể dữ liệu nằm trong bộ nhớ. Cách này giúp làm việc với tệp lớn bằng thao tác đọc và ghi trên con trỏ hoặc lát cắt, đồng thời cho phép nhiều tiến trình chia sẻ các trang dữ liệu của cùng một tệp.
+Memory-mapped files (often called `mmap`) allow a program to access file contents through a region of virtual addresses as if the data lived in memory. This lets programs work with large files using pointer or slice reads and writes, while allowing multiple processes to share data pages of the same file.
 
-Tuy nhiên, ánh xạ tệp không biến ổ đĩa thành RAM và cũng không làm chi phí I/O biến mất. Khi chương trình chạm tới một trang chưa có trong RAM, hệ điều hành có thể phải xử lý page fault, đọc trang từ thiết bị lưu trữ và cập nhật page table. Khi ghi, dữ liệu bẩn còn cần được ghi ngược về tệp theo chính sách của hệ điều hành. Hiệu năng vẫn phụ thuộc vào mẫu truy cập, page cache, bộ nhớ khả dụng, thiết bị lưu trữ và cách đồng bộ.
+However, memory mapping does not turn a disk into RAM and does not make I/O costs vanish. When a program touches a page not yet in RAM, the operating system may have to handle a page fault, read the page from storage, and update page tables. On writes, dirty pages still must be written back to the file under OS policies. Performance still depends on access patterns, the page cache, available memory, storage devices, and synchronization mechanisms.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Memory mapping mở rộng cách nhìn đó sang dữ liệu ngoài bộ nhớ: cấu trúc có thể được truy cập bằng địa chỉ, nhưng chi phí trang, I/O và tính nhất quán vẫn phải được tính trong thiết kế.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while developing skills to read invariants and evaluate time and space complexity to select appropriate structures. Memory mapping extends that perspective to external-memory data: structures can be accessed by address, yet page costs, I/O, and consistency must still be accounted for in design.
 
-## 1. Memory mapping hoạt động như thế nào?
+## 1. How Does Memory Mapping Work?
 
-Thông thường, để đọc một tệp, chương trình gọi API đọc dữ liệu vào buffer do chương trình quản lý. Với memory mapping, chương trình yêu cầu hệ điều hành ánh xạ một vùng của tệp vào không gian địa chỉ ảo của tiến trình. Sau đó, chương trình đọc hoặc ghi các địa chỉ trong vùng này.
+Normally, to read a file, a program calls an API to read data into an application-managed buffer. With memory mapping, the program asks the OS to map a region of the file into the process's virtual address space. Afterward, the program reads or writes addresses within that region.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
-Tệp trên thiết bị lưu trữ
+File on storage device
           |
           v
       Page cache
           |
           v
-Ánh xạ trang vào địa chỉ ảo của tiến trình
+Map pages into process virtual addresses
           |
           v
-Load / store qua con trỏ hoặc lát cắt
+Load / store via pointers or slices
 ~~~
 
-Ánh xạ thường được thiết lập theo vùng địa chỉ ảo trước khi toàn bộ nội dung tệp được đưa vào RAM. Hệ điều hành nạp các trang theo nhu cầu hoặc theo cơ chế đọc trước. Vì vậy, một vùng tệp rất lớn có thể được ánh xạ mà không cần nạp tất cả các byte ngay lúc gọi hàm mapping.
+The mapping is usually set up across a virtual address range before the whole file is brought into RAM. The OS loads pages on demand or via read-ahead. Thus, a very large file region can be mapped without loading every byte at the time of the mapping call.
 
-### 1.1. Địa chỉ ảo không phải địa chỉ vật lý
+### 1.1. Virtual Addresses Are Not Physical Addresses
 
-Con trỏ mà chương trình nhận được là địa chỉ ảo. Page table của hệ điều hành và phần cứng MMU ánh xạ các trang ảo sang trang vật lý hoặc xác định rằng trang chưa hiện diện trong RAM.
+Pointers received by the program are virtual addresses. The OS page tables and MMU hardware translate virtual pages to physical pages or determine that a page is not yet resident in RAM.
 
-Khi truy cập một địa chỉ:
+When accessing an address:
 
-1. CPU tra TLB để tìm ánh xạ trang gần đây.
-2. Nếu không có ánh xạ trong TLB, phần cứng hoặc hệ điều hành tra page table.
-3. Nếu trang đã hiện diện và quyền truy cập hợp lệ, thao tác tiếp tục.
-4. Nếu trang chưa hiện diện, CPU phát sinh page fault để hệ điều hành xử lý.
+1. The CPU checks the TLB for a recent page translation.
+2. If absent from the TLB, hardware or OS walks the page table.
+3. If the page is present and permissions are valid, the access proceeds.
+4. If the page is not present, the CPU raises a page fault for the OS to handle.
 
-Page fault không phải lúc nào cũng có nghĩa phải đọc đĩa. Trang có thể đã nằm trong page cache hoặc có thể được tạo bằng thao tác ánh xạ bộ nhớ khác. Nhưng với trang tệp chưa có trong RAM, hệ điều hành thường phải khởi động I/O để lấy dữ liệu từ tệp.
+A page fault does not always require a disk read. The page might already sit in the page cache or be backed by another memory mapping. Yet for a file page absent from RAM, the OS usually must initiate I/O to fetch data from the file.
 
-### 1.2. Demand paging
+### 1.2. Demand Paging
 
-Với demand paging, trang được nạp khi có truy cập đầu tiên. Một chương trình chỉ đọc một phần nhỏ của tệp có thể chỉ khiến một phần trang tương ứng được đưa vào RAM. Nếu chương trình quét toàn bộ tệp, cuối cùng hầu hết các trang có thể được đọc.
+With demand paging, pages are loaded on first access. A program reading only a small fraction of a file may bring only those corresponding pages into RAM. If the program scans the whole file, eventually most pages may be read.
 
-Demand paging giúp tránh nạp dữ liệu không dùng tới, nhưng lần chạm đầu tiên vào một trang có thể chậm hơn nhiều so với lần truy cập sau khi trang đã ở trong RAM. Độ trễ này phụ thuộc page cache, thiết bị lưu trữ, tải hệ thống và việc hệ điều hành có thể thực hiện I/O bất đồng bộ hay không.
+Demand paging avoids loading unused data, yet the first touch on a page can be much slower than subsequent accesses once the page is in RAM. Latency depends on the page cache, storage device, system load, and whether the OS performs asynchronous read-ahead.
 
-## 2. Page fault và các chi phí phát sinh
+## 2. Page Faults and Resulting Costs
 
-Một page fault xảy ra khi CPU truy cập trang mà ánh xạ hiện tại không đáp ứng được thao tác. Hệ điều hành kiểm tra nguyên nhân rồi xử lý hoặc báo lỗi. Với tệp được ánh xạ, có thể phân biệt:
+A page fault occurs when the CPU accesses a page whose current mapping cannot satisfy the operation. The OS checks the cause and handles it or raises an error. For mapped files, we distinguish:
 
-- **Minor fault:** cần xử lý ánh xạ hoặc cấp phát trang nhưng không phải đọc dữ liệu từ thiết bị lưu trữ. Ví dụ, trang đã có trong page cache nhưng chưa được ánh xạ vào page table của tiến trình.
-- **Major fault:** cần chờ I/O để lấy nội dung trang từ thiết bị lưu trữ.
-- **Fault do truy cập không hợp lệ:** địa chỉ nằm ngoài vùng ánh xạ hoặc thao tác vi phạm quyền; tiến trình có thể nhận tín hiệu hoặc ngoại lệ như SIGSEGV.
+- **Minor fault:** requires updating mappings or allocating pages without reading data from storage. For instance, the page is already in the page cache but not yet mapped into the process's page table.
+- **Major fault:** requires waiting for I/O to fetch page contents from storage.
+- **Invalid access fault:** address lies outside the mapped region or violates permissions; the process may receive a signal or exception such as SIGSEGV.
 
-Tên gọi và bộ đếm chi tiết có thể khác nhau theo hệ điều hành. Điều quan trọng là không gộp mọi page fault thành một loại chi phí duy nhất.
+Exact names and counters vary across operating systems. What matters is not lumping all page faults into a single cost.
 
-### 2.1. Chi phí của lần truy cập đầu tiên
+### 2.1. Cost of First Access
 
-Giả sử một tệp có 10 GiB nhưng chương trình chỉ đọc một vùng nhỏ. Mapping vùng tệp có thể nhanh vì hệ điều hành chủ yếu thiết lập metadata ánh xạ. Khi chương trình chạm vào trang đầu tiên, có thể phát sinh fault và I/O. Các trang tiếp theo có thể được đọc trước theo cơ chế readahead.
+Suppose a file is 10 GiB yet a program reads only a small region. Mapping the file region can be fast because the OS mainly sets up mapping metadata. When the program touches the first page, a fault and I/O can occur. Subsequent pages may be fetched ahead via readahead.
 
-Do đó, thời gian của thao tác mapping không phản ánh thời gian thực sự để đọc dữ liệu. Một benchmark chỉ đo thời gian gọi hàm mapping có thể cho kết quả rất thấp nhưng bỏ qua toàn bộ chi phí phát sinh khi chạm vào trang.
+Therefore, the time spent calling the mapping function does not reflect the actual time to read data. A benchmark measuring only the mapping call can show tiny numbers while ignoring all the costs incurred when touching pages.
 
-### 2.2. Chi phí khi RAM chịu áp lực
+### 2.2. Cost Under RAM Pressure
 
-Page cache sử dụng RAM để giữ các trang tệp đã đọc. Khi bộ nhớ bị áp lực, hệ điều hành có thể thu hồi các trang sạch vì có thể đọc lại từ tệp. Trang bẩn cần được ghi ra trước khi có thể tái sử dụng an toàn.
+The page cache uses RAM to retain read file pages. Under memory pressure, the OS can reclaim clean pages since they can be re-read from the file. Dirty pages must be written out before they can be safely reused.
 
-Nếu chương trình truy cập một tập trang lớn hơn bộ nhớ khả dụng và liên tục quay lại các trang đã bị thu hồi, nó có thể tạo ra nhiều major fault và I/O lặp lại. Hiện tượng này có thể làm hiệu năng giảm mạnh dù chương trình chỉ dùng cú pháp đọc mảng thông thường.
+If a program accesses a set of pages larger than available memory and repeatedly revisits evicted pages, it can trigger many major faults and repeated I/Os. Performance can plummet even though the program merely uses ordinary array-read syntax.
 
-### 2.3. TLB và page table
+### 2.3. TLB and Page Tables
 
-Ngoài I/O, mapping còn có chi phí dịch địa chỉ. Truy cập nhiều trang có thể gây TLB miss; hệ điều hành phải duy trì page table và metadata cho vùng ánh xạ. Với dữ liệu lớn, số trang và số ánh xạ có thể đáng kể.
+Beyond I/O, mapping incurs address-translation overhead. Touching many pages can cause TLB misses; the OS must maintain page tables and metadata for mapped regions. For huge datasets, page and mapping counts can be substantial.
 
-Huge pages có thể giảm số mục page table và TLB miss trong một số workload, nhưng yêu cầu căn chỉnh, cấp phát và chính sách hệ điều hành phù hợp. Không nên giả định huge pages luôn có lợi: chúng có thể tăng lãng phí bộ nhớ hoặc làm giảm tính linh hoạt khi chỉ truy cập các vùng nhỏ.
+Huge pages can cut page-table entries and TLB misses in some workloads, yet require suitable alignment, allocation, and OS policies. Do not assume huge pages always help: they can raise memory waste or reduce flexibility when accessing only small regions.
 
-## 3. Ánh xạ tệp không đồng nghĩa với nạp toàn bộ tệp
+## 3. Mapping a File Does Not Mean Loading the Whole File
 
-Một điểm dễ nhầm là nghĩ rằng gọi mmap sẽ đọc toàn bộ tệp vào RAM. Thực tế, hệ điều hành thường tạo vùng ánh xạ trước, còn việc nạp trang diễn ra khi trang được truy cập hoặc được đọc trước.
+A common misconception is thinking an `mmap` call reads the entire file into RAM. In reality, the OS usually establishes the address mapping first, while page loading occurs on access or via readahead.
 
-| Giai đoạn | Việc có thể xảy ra | Chi phí cần tính |
+| Phase | What can happen | Costs to count |
 |---|---|---|
-| Mở tệp | Kiểm tra quyền, metadata và handle | System call, tra cứu filesystem |
-| Tạo mapping | Tạo vùng địa chỉ ảo và metadata ánh xạ | System call, page table metadata |
-| Truy cập trang lần đầu | Page fault, tra page cache hoặc đọc thiết bị | CPU, I/O, độ trễ fault |
-| Truy cập lại | Dùng trang còn trong RAM, có thể có TLB hit | Truy cập bộ nhớ và cache |
-| Ghi vào trang | Đánh dấu trang bẩn, copy-on-write tùy chế độ | RAM, fault, ghi lại sau đó |
-| Đồng bộ / đóng mapping | Có thể yêu cầu ghi dữ liệu và giải phóng ánh xạ | I/O, chờ ghi, cập nhật metadata |
+| Open file | Check permissions, metadata, and handles | System call, filesystem lookup |
+| Create mapping | Create virtual address range and mapping metadata | System call, page table metadata |
+| First page access | Page fault, page cache lookup, or device read | CPU, I/O, fault latency |
+| Subsequent access | Uses page still in RAM, potentially TLB hit | Memory and cache accesses |
+| Page write | Marks page dirty, copy-on-write depending on mode | RAM, faults, later writeback |
+| Sync / unmap | May flush dirty data and tear down mapping | I/O, write wait, metadata updates |
 
-Mapping giúp thay đổi cách chương trình tiếp cận dữ liệu. Nó không loại bỏ việc hệ điều hành phải quản lý trang và thiết bị lưu trữ.
+Mapping changes how a program addresses data. It does not eliminate the OS's need to manage pages and storage devices.
 
-## 4. Mẫu truy cập quyết định hiệu năng
+## 4. Access Patterns Dictate Performance
 
-Hai chương trình ánh xạ cùng một tệp có thể có hiệu năng rất khác nhau vì cách truy cập trang khác nhau.
+Two programs mapping the same file can show vastly different performance because their page access patterns differ.
 
-### 4.1. Quét tuần tự
+### 4.1. Sequential Scans
 
-Nếu chương trình đọc các byte hoặc bản ghi theo thứ tự tăng dần, hệ điều hành có thể nhận ra mẫu truy cập tuần tự và đọc trước các trang tiếp theo. Mỗi trang được sử dụng nhiều trước khi chuyển sang trang khác, nên số fault và I/O thường dễ dự đoán hơn.
+If a program reads bytes or records in ascending order, the OS can detect the sequential pattern and prefetch upcoming pages. Each page is heavily used before moving on, so faults and I/O are more predictable.
 
-Ví dụ, quét mảng số nguyên trong vùng ánh xạ:
+For instance, scanning an integer array in a mapped region:
 
 ~~~text
 for i from 0 to count - 1:
     process(mapped_array[i])
 ~~~
 
-Nếu bản ghi liên tiếp và thao tác xử lý tận dụng locality, mapping có thể phù hợp với kiểu quét này. Tuy nhiên, nếu mỗi phần tử dẫn tới một truy cập ngẫu nhiên ở nơi khác, lợi ích của quét tuần tự có thể giảm.
+If records are contiguous and processing exploits locality, mapping can suit this kind of scan. However, if every element triggers a random access elsewhere, sequential scan benefits diminish.
 
-### 4.2. Truy cập ngẫu nhiên
+### 4.2. Random Access
 
-Nếu chương trình đọc một phần tử ngẫu nhiên ở mỗi bước, mỗi truy cập có thể chạm một trang mới. Khi tập trang làm việc lớn hơn RAM, trang bị thu hồi có thể phải đọc lại khi được truy cập lần sau.
+If a program reads a random element at each step, each access can touch a new page. When the working set exceeds RAM, evicted pages may have to be re-read on the next visit.
 
-Ví dụ, tìm kiếm nhị phân trên một tệp rất lớn đã sắp xếp có số lần truy cập theo O(log n), nhưng mỗi bước có thể chạm một trang khác nhau. Số phép so sánh nhỏ không đồng nghĩa số I/O nhỏ. Với dữ liệu ngoài bộ nhớ, cây B-tree hoặc cấu trúc phân cấp theo block có thể giảm số lần truy cập trang/khối.
+For example, binary search on a huge sorted file takes O(log n) accesses, yet each step can hit a different page. Few comparisons do not mean few I/Os. For external-memory data, B-trees or block-aligned hierarchical structures can cut page/block accesses.
 
-### 4.3. Stride lớn
+### 4.3. Large Strides
 
-Truy cập cách nhau một khoảng lớn có thể khiến mỗi lần chỉ sử dụng một phần nhỏ của trang đã nạp. Nếu stride khiến truy cập rơi vào các trang khác nhau, băng thông đọc được sử dụng kém hiệu quả và số fault có thể tăng.
+Striding across wide intervals can use only a tiny fraction of each loaded page. If strides land on distinct pages, read bandwidth is poorly utilized and fault counts can rise.
 
-### 4.4. Readahead và gợi ý mẫu truy cập
+### 4.4. Readahead and Access Hints
 
-Một số hệ điều hành cho phép chương trình gợi ý rằng vùng ánh xạ sẽ được đọc tuần tự, ngẫu nhiên hoặc sẽ được dùng trong thời gian gần. Gợi ý có thể giúp điều chỉnh readahead hoặc chính sách giữ trang, nhưng thường không phải cam kết bắt buộc của hệ điều hành.
+Some operating systems let programs hint that a mapped region will be read sequentially, randomly, or used soon. Hints can guide readahead or page retention policies, though they are typically advisory rather than strict OS guarantees.
 
-Chỉ nên dùng gợi ý sau khi đo workload. Gợi ý sai có thể khiến hệ thống đọc trước quá nhiều dữ liệu hoặc thu hồi trang có ích.
+Use hints only after measuring the workload. Wrong hints can make the system prefetch excessive unused data or evict useful pages.
 
-## 5. Mô hình I/O ngoài bộ nhớ
+## 5. The External-Memory I/O Model
 
-Khi dữ liệu lớn hơn RAM, phân tích độ phức tạp chỉ theo số phép toán CPU là chưa đủ. Mô hình I/O thường giả định:
+When data exceeds RAM, complexity analysis by CPU operations alone is insufficient. The I/O model typically assumes:
 
-- RAM chứa được M phần tử hoặc một số block.
-- Thiết bị lưu trữ chuyển dữ liệu theo block có B phần tử.
-- Một lần chuyển block giữa thiết bị và RAM được tính là một I/O.
+- RAM holds M elements or a number of blocks.
+- Storage transfers data in blocks of B elements.
+- One block transfer between device and RAM counts as one I/O.
 
-Trong mô hình này, quét N phần tử liên tiếp cần khoảng:
+In this model, scanning N contiguous elements needs roughly:
 
 ~~~text
 O(N / B) I/O
 ~~~
 
-Đọc từng phần tử rải rác có thể cần tới O(N) I/O nếu mỗi phần tử nằm ở một block khác nhau. Vì vậy, cấu trúc dữ liệu ngoài bộ nhớ cố gắng tận dụng mỗi block đọc được càng nhiều dữ liệu hữu ích càng tốt.
+Reading scattered elements one by one can require up to O(N) I/Os if each sits in a different block. Therefore, external-memory structures aim to extract as much useful data as possible from every block read.
 
-### 5.1. Tìm kiếm nhị phân và B-tree
+### 5.1. Binary Search and B-Trees
 
-Tìm kiếm nhị phân trên mảng đã sắp xếp cần O(log N) lần truy cập phần tử theo mô hình RAM. Nhưng khi mảng nằm trên đĩa, mỗi bước có thể gây một lần đọc block; số I/O có thể là O(log N).
+Binary search on a sorted array needs O(log N) element accesses in the RAM model. Yet when the array resides on disk, each step can cause a block read; I/O count can be O(log N).
 
-B-tree tăng hệ số phân nhánh để một nút vừa với một block hoặc trang lưu trữ. Mỗi lần đọc một nút có thể loại bỏ một phần lớn miền khóa. Chiều cao xấp xỉ O(log_B N), nên tìm kiếm cần O(log_B N) I/O trong mô hình phù hợp.
+A B-tree raises the branching factor so one node fits a storage block or page. Reading a node eliminates a large fraction of the key space. Height is roughly O(log_B N), so searches take O(log_B N) I/Os in an appropriate model.
 
-Mapping một tệp chứa các nút B-tree giúp chương trình truy cập nút bằng con trỏ hoặc offset, nhưng việc chạm vào một nút chưa ở RAM vẫn có thể gây page fault và I/O. Lợi ích của B-tree đến từ việc tổ chức dữ liệu theo block, không phải chỉ từ việc dùng mmap.
+Mapping a file holding B-tree nodes lets the program access nodes via pointers or offsets, yet touching a node not in RAM still causes page faults and I/O. A B-tree's benefit comes from organizing data by blocks, not merely from using `mmap`.
 
-### 5.2. Quét và truy vấn theo block
+### 5.2. Scans and Block Queries
 
-Nếu workload chủ yếu quét toàn bộ dữ liệu, bố trí các bản ghi liên tiếp và đọc theo block thường hiệu quả. Nếu workload tìm khóa hoặc cập nhật một phần nhỏ, chỉ mục nhiều tầng giúp tránh đọc các block không liên quan.
+If a workload mainly scans all data, contiguous record layout and block reads are usually efficient. If a workload looks up keys or updates small portions, multi-level indexes avoid reading unrelated blocks.
 
-Mô hình I/O giúp so sánh các cấu trúc theo số lần chuyển block, trong khi độ phức tạp RAM mô tả số phép toán khi dữ liệu đã nằm trong bộ nhớ. Cả hai góc nhìn đều cần thiết.
+The I/O model compares structures by block transfers, while RAM complexity counts operations once data is in memory. Both views are necessary.
 
-## 6. Đọc và ghi qua vùng ánh xạ
+## 6. Reading and Writing via Mapped Regions
 
-Các hệ điều hành cung cấp API khác nhau, nhưng quy trình phổ biến gồm:
+Operating systems provide different APIs, though the common workflow includes:
 
-1. Mở tệp với quyền đọc hoặc ghi thích hợp.
-2. Xác định kích thước và kiểm tra tệp có đủ dài cho vùng cần ánh xạ.
-3. Tạo mapping cho offset và độ dài mong muốn.
-4. Truy cập dữ liệu qua địa chỉ trong vùng ánh xạ.
-5. Nếu có ghi, đồng bộ theo yêu cầu và chính sách lưu trữ.
-6. Bỏ mapping và đóng handle khi không còn dùng.
+1. Open the file with appropriate read or write permissions.
+2. Determine size and verify the file is long enough for the region to map.
+3. Create the mapping for the desired offset and length.
+4. Access data via addresses inside the mapped region.
+5. If writing, sync per requirements and storage policy.
+6. Unmap and close handles when no longer needed.
 
-Pseudocode khái quát:
+High-level pseudocode:
 
 ~~~text
 file = open(path, READ_ONLY)
@@ -177,16 +177,16 @@ unmap(mapping)
 close(file)
 ~~~
 
-Đây là luồng khái niệm, không phải API dùng chung cho mọi hệ điều hành. Trên POSIX có mmap, munmap và msync; trên Windows có CreateFileMapping, MapViewOfFile, UnmapViewOfFile và các API flush tương ứng. Cần kiểm tra giá trị trả về, lỗi hệ thống và quy tắc căn chỉnh của nền tảng.
+This is a conceptual flow, not a cross-OS standard API. POSIX has `mmap`, `munmap`, and `msync`; Windows has `CreateFileMapping`, `MapViewOfFile`, `UnmapViewOfFile`, and corresponding flush APIs. Always check return values, system errors, and platform alignment rules.
 
-### 6.1. Offset phải căn theo trang
+### 6.1. Offsets Must Be Page-Aligned
 
-API mapping thường yêu cầu offset bắt đầu phải là bội số của granularity hoặc kích thước trang quy định. Nếu ứng dụng muốn ánh xạ dữ liệu bắt đầu tại offset O không căn chỉnh, có thể:
+Mapping APIs usually require the starting offset to be a multiple of the required allocation granularity or page size. If an application wants to map data starting at an unaligned offset O, it can:
 
-1. Tính offset nền đã căn xuống.
-2. Tính độ lệch bên trong vùng ánh xạ.
-3. Ánh xạ độ dài đủ bao phủ phần dữ liệu cần đọc.
-4. Cộng độ lệch vào con trỏ trả về để lấy địa chỉ logic.
+1. Compute the base offset aligned downward.
+2. Compute the delta inside the mapped region.
+3. Map a length large enough to cover the requested data.
+4. Add the delta to the returned pointer to get the logical pointer.
 
 ~~~text
 aligned_offset = floor(O / page_granularity) * page_granularity
@@ -195,206 +195,206 @@ mapping_length = delta + requested_length
 logical_pointer = mapping_base + delta
 ~~~
 
-Không được giả định mọi hệ điều hành đều dùng cùng kích thước trang hoặc cùng granularity cho offset mapping. Lấy giá trị từ API nền tảng và kiểm tra phép tính độ dài không tràn.
+Do not assume every OS uses the same page size or mapping offset granularity. Query values from platform APIs and check length calculations against integer overflow.
 
-### 6.2. Ánh xạ một phần tệp
+### 6.2. Mapping Part of a File
 
-Với tệp rất lớn, có thể ánh xạ từng cửa sổ (window) thay vì ánh xạ toàn bộ. Ứng dụng giữ một vùng nhỏ, xử lý dữ liệu trong vùng đó, bỏ mapping rồi chuyển sang cửa sổ tiếp theo.
+For very large files, windows can be mapped instead of the whole file. An application maps a small window, processes data inside it, unmaps it, and moves to the next window.
 
-Cách này giúp giới hạn không gian địa chỉ ảo và vùng làm việc, đặc biệt hữu ích trong tiến trình có giới hạn địa chỉ. Đổi lại, chương trình phải quản lý ranh giới block, bản ghi nằm qua hai cửa sổ và thời điểm bỏ mapping. Không được giữ con trỏ tới vùng đã unmap.
+This bounds virtual address space and working set, proving especially useful in address-constrained processes. In return, the program must manage block boundaries, records spanning two windows, and unmapping timing. Never retain pointers to an unmapped region.
 
-## 7. Ghi, dirty pages và tính bền vững
+## 7. Writes, Dirty Pages, and Durability
 
-Khi mapping cho phép ghi, thao tác store thường cập nhật trang trong bộ nhớ và đánh dấu trang bẩn. Hệ điều hành có thể ghi trang đó ra tệp sau, theo chính sách writeback. Vì vậy, lệnh ghi vào con trỏ không nhất thiết có nghĩa dữ liệu đã nằm an toàn trên thiết bị lưu trữ.
+When a mapping permits writes, store operations update pages in memory and mark them dirty. The OS may flush those pages to the file later under writeback policies. Consequently, writing through a pointer does not mean data is safely on the storage device.
 
-### 7.1. Shared mapping và private mapping
+### 7.1. Shared Mapping vs. Private Mapping
 
-Trên các API kiểu POSIX, có hai chế độ phổ biến:
+On POSIX-like APIs, two common modes exist:
 
-- **Shared mapping:** thay đổi có thể được chia sẻ với các mapping khác của cùng tệp và được ghi ra tệp theo chính sách hệ thống.
-- **Private mapping:** thay đổi của tiến trình thường dùng cơ chế copy-on-write và không được ghi ngược vào tệp gốc.
+- **Shared mapping:** changes can be shared with other mappings of the same file and written back to the file under system policy.
+- **Private mapping:** process modifications typically use copy-on-write and are not written back to the underlying file.
 
-Tên gọi và hành vi chi tiết tùy API. Không được dùng private mapping nếu mục tiêu là cập nhật tệp dùng chung, và không được giả định shared mapping tự động cung cấp giao dịch nguyên tử.
+Exact names and behavior depend on the API. Do not use a private mapping when aiming to update a shared file, and do not assume a shared mapping automatically grants atomic transactions.
 
-### 7.2. Flush không đồng nghĩa với giao dịch
+### 7.2. Flushing Does Not Equal Transactions
 
-Một API đồng bộ mapping có thể yêu cầu hệ điều hành đẩy các trang bẩn xuống tầng lưu trữ. Tuy nhiên, điều đó không tự động bảo đảm:
+A mapping sync API can ask the OS to push dirty pages to storage. However, that does not automatically guarantee:
 
-- Nhiều trường được ghi như một giao dịch nguyên tử.
-- Metadata filesystem và nội dung tệp được ghi theo thứ tự ứng dụng mong muốn.
-- Dữ liệu sống sót qua mọi kiểu mất điện hoặc lỗi phần cứng.
-- Tiến trình khác không nhìn thấy trạng thái cập nhật dở dang.
+- Multiple fields are written as an atomic transaction.
+- Filesystem metadata and file contents persist in the order the application expects.
+- Data survives all power losses or hardware faults.
+- Other processes cannot observe half-finished updates.
 
-Nếu cần độ bền sau sự cố, phải thiết kế thứ tự ghi, flush, journal hoặc write-ahead log, kiểm tra bảo đảm của filesystem và thiết bị. Nếu cần cập nhật nguyên tử, có thể dùng bản ghi có version/checksum, ghi vào vùng mới rồi công bố con trỏ hoặc dùng cơ chế giao dịch phù hợp.
+When crash durability is required, design write ordering, flushes, journals, or write-ahead logs, and verify filesystem and device guarantees. For atomic updates, use versioned/checksummed records, write to a new region then publish a pointer, or use an appropriate transaction mechanism.
 
-### 7.3. Cạnh tranh khi ghi
+### 7.3. Write Contention
 
-Hai tiến trình cùng ghi một vùng ánh xạ có thể ghi đè dữ liệu của nhau. Nếu cập nhật nhiều trường phụ thuộc nhau, một tiến trình đọc giữa chừng có thể thấy trạng thái không nhất quán. Cần khóa, atomic operation, giao thức versioning hoặc phân vùng quyền ghi.
+Two processes writing to the same mapped region can overwrite each other's data. If updating multiple interdependent fields, a concurrent reader may observe an inconsistent state. Locks, atomic operations, versioning protocols, or write partitioning are needed.
 
-Atomic operation trên một từ máy không tự làm cho một cấu trúc nhiều trường trở thành giao dịch nguyên tử. Cần xác định đơn vị cập nhật và bất biến phải được giữ.
+An atomic operation on a single machine word does not turn a multi-field structure into an atomic transaction. Identify the update unit and invariants that must hold.
 
-## 8. Các rủi ro về kích thước và vòng đời tệp
+## 8. File Size and Lifecycle Risks
 
-### 8.1. Tệp bị thu ngắn trong khi đang ánh xạ
+### 8.1. File Truncated While Mapped
 
-Nếu một tiến trình khác thu ngắn tệp trong khi vùng của tiến trình hiện tại vẫn được ánh xạ, truy cập tới các trang nằm sau kích thước mới có thể gây lỗi. Trên một số hệ thống POSIX, truy cập vùng trang tương ứng có thể phát sinh SIGBUS. Hành vi cụ thể phụ thuộc hệ điều hành và filesystem.
+If another process truncates a file while the current process's mapping remains active, accessing pages past the new size can trigger errors. On some POSIX systems, accessing those pages raises SIGBUS. Exact behavior depends on OS and filesystem.
 
-Vì vậy, cần giao thức phối hợp giữa tiến trình đọc và tiến trình thay đổi kích thước. Một cách an toàn là ghi dữ liệu vào tệp mới rồi đổi tên hoặc công bố phiên bản mới theo cơ chế phù hợp, thay vì thu ngắn tệp đang được người khác ánh xạ.
+Therefore, coordinate protocols between readers and resizers. A safe pattern is writing data to a new file and renaming or publishing the new version via an appropriate mechanism, instead of truncating a file mapped by others.
 
-### 8.2. Tệp bị thay thế hoặc thay đổi đồng thời
+### 8.2. File Replaced or Modified Concurrently
 
-Mapping thường gắn với đối tượng tệp đã mở, nhưng hành vi khi tệp bị đổi tên, thay thế hoặc sửa từ tiến trình khác có khác biệt theo hệ điều hành và filesystem. Không nên dựa vào đường dẫn hiện tại để suy ra mapping đang trỏ tới phiên bản nội dung nào.
+Mappings usually attach to an open file object, yet behavior when a file is renamed, replaced, or edited by another process varies across OSes and filesystems. Do not rely on the current file path to infer which content version an active mapping points to.
 
-Nếu ứng dụng cần snapshot nhất quán, nên dùng định danh phiên bản, khóa hoặc cơ chế publish file bất biến; tiến trình đọc giữ handle tới phiên bản đã mở.
+If an application needs consistent snapshots, use version identifiers, locks, or immutable file publication; readers hold handles to the opened version.
 
-### 8.3. Tệp rỗng và kích thước không hợp lệ
+### 8.3. Empty Files and Invalid Sizes
 
-Tệp có kích thước 0 thường không thể được ánh xạ với độ dài 0 theo cách giống một vùng dữ liệu thông thường trên mọi API. Cần xử lý riêng trường hợp tệp rỗng, kiểm tra offset + length không vượt kích thước tệp và tránh tràn số khi tính vùng ánh xạ.
+Zero-byte files usually cannot be mapped with length 0 like an ordinary data region across all APIs. Handle empty files explicitly, verify `offset + length` does not exceed file size, and prevent integer overflow when computing mapping regions.
 
-### 8.4. Con trỏ không được sống lâu hơn mapping
+### 8.4. Pointers Must Not Outlive the Mapping
 
-Sau khi bỏ mapping, mọi con trỏ, slice hoặc tham chiếu tới dữ liệu trong vùng đó đều không còn hợp lệ. Không lưu chúng vào cấu trúc khác để dùng sau khi unmap. Nếu cần giữ dữ liệu, sao chép phần cần thiết sang vùng có vòng đời dài hơn.
+After unmapping, all pointers, slices, or references into that region become invalid. Do not store them in other structures for use after unmapping. If data must be retained, copy the needed portion into memory with a longer lifetime.
 
-## 9. Định dạng dữ liệu và tính di động
+## 9. Data Formats and Portability
 
-Memory mapping cho phép đọc byte của tệp như vùng nhớ, nhưng không tự biến byte thành cấu trúc dữ liệu có định dạng ổn định.
+Memory mapping lets you read file bytes like memory, yet does not automatically turn bytes into stable data structures.
 
 ### 9.1. Endianness
 
-Một số nguyên nhiều byte có thứ tự byte khác nhau giữa các kiến trúc. Nếu tệp được tạo trên máy little-endian và đọc trên máy big-endian, diễn giải trực tiếp có thể sai. Định dạng tệp nên quy định byte order rõ ràng và chuyển đổi khi cần.
+Multi-byte integers differ in byte order across architectures. If a file is created on a little-endian machine and read on a big-endian machine, direct interpretation can fail. File formats should specify byte order explicitly and convert when needed.
 
-### 9.2. Padding và alignment của struct
+### 9.2. Struct Padding and Alignment
 
-Không nên mặc định layout struct trong RAM trùng với layout trong tệp. Trình biên dịch có thể chèn padding, thay đổi alignment hoặc sắp xếp trường theo ABI. Định dạng bền vững nên mô tả offset, độ rộng và cách mã hóa từng trường, thay vì ghi thẳng một struct native không có quy ước.
+Do not assume in-RAM struct layout matches file layout. Compilers can insert padding, alter alignment, or arrange fields per ABI. Durable formats should specify exact offsets, widths, and field encodings rather than dumping native structs directly without convention.
 
-### 9.3. Con trỏ không phải offset tệp
+### 9.3. Pointers Are Not File Offsets
 
-Địa chỉ ảo của một tiến trình không có ý nghĩa khi tệp được ánh xạ tại địa chỉ khác trong tiến trình khác hoặc lần chạy khác. Không lưu con trỏ native vào tệp để tham chiếu dữ liệu khác trong cùng tệp.
+A process's virtual address has no meaning when the file is mapped at a different address in another process or another run. Do not store native pointers inside a file to reference other data in the same file.
 
-Thay vào đó, lưu offset tương đối từ đầu vùng hoặc từ một cấu trúc gốc:
+Instead, store offsets relative to the start of the region or a root structure:
 
 ~~~text
 record_offset = 4096
 field_address = mapping_base + record_offset
 ~~~
 
-Offset vẫn có ý nghĩa khi mapping được đặt ở địa chỉ ảo khác, miễn là định dạng và kích thước tệp không đổi. Cần kiểm tra offset nằm trong giới hạn trước khi cộng vào base để tránh truy cập ngoài vùng.
+Offsets remain meaningful when the mapping lands at a different virtual address, provided the format and file size stay unchanged. Validate that offsets lie within bounds before adding to the base to avoid out-of-bounds reads.
 
-### 9.4. Versioning định dạng
+### 9.4. Format Versioning
 
-Tệp có thể tồn tại lâu hơn phiên bản chương trình tạo ra nó. Nên có magic number, version, kích thước header, byte order và quy tắc xử lý trường không biết. Khi thay đổi layout, chương trình cần phát hiện phiên bản không tương thích thay vì diễn giải nhầm byte.
+Files can outlive the program version that created them. Include magic numbers, versions, header sizes, byte orders, and rules for handling unknown fields. When layouts change, programs must detect incompatible versions rather than misinterpreting bytes.
 
-## 10. So sánh mmap với buffered I/O
+## 10. Comparing `mmap` vs. Buffered I/O
 
-Không có phương án nào luôn nhanh hơn. Hai cách có chi phí khác nhau:
+Neither option is always faster. They carry different cost profiles:
 
-| Tiêu chí | Memory mapping | Buffered I/O |
+| Criterion | Memory mapping | Buffered I/O |
 |---|---|---|
-| Cách truy cập | Load/store qua địa chỉ ảo | Gọi read/write trên buffer |
-| Nạp dữ liệu | Thường theo trang khi chạm tới | Theo yêu cầu đọc vào buffer |
-| Chi phí lần đầu | Có thể phát sinh page fault | Có system call và I/O trong read |
-| Truy cập ngẫu nhiên | Thuận tiện qua offset/pointer, nhưng vẫn chịu page fault | Cần seek/pread hoặc lớp cache |
-| Quét tuần tự | Có thể tận dụng readahead và page cache | Có thể dùng buffer lớn và đọc trước |
-| Quản lý vòng đời | Phải quản lý mapping và con trỏ | Quản lý buffer do ứng dụng cấp |
-| Ghi dữ liệu | Dirty pages và writeback | Buffering, write và flush |
-| Xử lý lỗi | Fault có thể xuất hiện khi chạm trang | Lỗi thường được trả về từ lời gọi I/O |
-| Không gian địa chỉ | Cần vùng địa chỉ ảo đủ lớn | Có thể xử lý bằng buffer nhỏ |
+| Access style | Load/store via virtual addresses | Read/write calls on buffers |
+| Data loading | Typically per page on touch | Explicitly read into buffers |
+| First-access cost | Can trigger page faults | System call and I/O in read |
+| Random access | Convenient via offsets/pointers, yet still incurs page faults | Needs seek/pread or caching layer |
+| Sequential scan | Can leverage readahead and page cache | Can use large buffers and prefetching |
+| Lifecycle management | Must manage mappings and pointers | Manage app-allocated buffers |
+| Data writes | Dirty pages and writeback | Buffering, writes, and flushes |
+| Error handling | Faults can occur on page touch | Errors typically return from I/O calls |
+| Address space | Needs sufficiently large virtual address space | Can process with small buffers |
 
-Memory mapping có thể giảm số lần sao chép dữ liệu giữa kernel và buffer ứng dụng trong một số đường đi, nhưng không phải mọi truy cập đều zero-copy theo nghĩa tuyệt đối. CPU vẫn phải đọc dữ liệu qua cache hierarchy; trang có thể cần được nạp; dữ liệu có thể phải chuyển đổi hoặc sao chép cho định dạng ứng dụng.
+Memory mapping can reduce data copies between kernel and application buffers on some paths, yet not every access is strictly zero-copy. The CPU still reads data through the cache hierarchy; pages may need loading; data may need conversion or copying into application structures.
 
-Buffered I/O cho phép kiểm soát kích thước buffer, xử lý lỗi đọc theo từng lời gọi và giới hạn lượng dữ liệu giữ trong RAM. Với workload tuần tự, đọc theo block lớn có thể rất hiệu quả. Với workload ngẫu nhiên, mmap thuận tiện về API nhưng không loại bỏ độ trễ I/O.
+Buffered I/O lets you control buffer sizes, handle read errors per call, and cap RAM usage. For sequential workloads, reading in large blocks can be very efficient. For random workloads, `mmap` offers a convenient API without removing I/O latency.
 
-## 11. Khi nào nên dùng memory mapping?
+## 11. When to Use Memory Mapping?
 
-Memory mapping đáng cân nhắc khi:
+Memory mapping is worth considering when:
 
-- Tệp có cấu trúc truy cập theo offset và có thể ánh xạ thành vùng địa chỉ.
-- Có nhiều truy vấn ngẫu nhiên hoặc nhiều lần đọc lại cùng vùng, tận dụng page cache.
-- Cần chia sẻ vùng dữ liệu đọc giữa nhiều tiến trình.
-- Dữ liệu lớn và ứng dụng chỉ chạm vào một phần tệp trong mỗi lần chạy.
-- Có thể quản lý rõ vòng đời mapping, kích thước tệp và quyền truy cập.
+- The file is structured for offset-based access and maps cleanly to an address region.
+- There are many random queries or repeated reads of the same region, leveraging the page cache.
+- Read-only data regions need to be shared across multiple processes.
+- Data is large and the application touches only part of the file per run.
+- Mapping lifecycles, file sizes, and access permissions can be cleanly managed.
 
-Buffered I/O có thể phù hợp hơn khi:
+Buffered I/O may fit better when:
 
-- Ứng dụng quét tuần tự và muốn kiểm soát rõ kích thước buffer.
-- Cần xử lý tệp lớn trên không gian địa chỉ hạn chế.
-- Tệp thường xuyên bị thay đổi kích thước hoặc thay thế.
-- Cần xử lý lỗi I/O theo từng thao tác thay vì xử lý fault tại điểm truy cập bộ nhớ.
-- Định dạng cần giải mã theo luồng và không có truy cập theo offset thuận tiện.
+- The application scans sequentially and wants explicit control over buffer sizes.
+- Large files must be processed in constrained virtual address spaces.
+- Files are frequently resized or replaced.
+- I/O errors must be handled per operation rather than as faults at memory-access sites.
+- Formats require streaming decoding without convenient offset access.
 
-Một ứng dụng có thể kết hợp cả hai: dùng mmap cho chỉ mục hoặc vùng dữ liệu truy cập ngẫu nhiên, dùng buffered I/O cho luồng tuần tự hoặc ghi log.
+An application can combine both: use `mmap` for indexes or randomly accessed regions, and buffered I/O for sequential streams or log writes.
 
-## 12. Đo hiệu năng đúng cách
+## 12. Measuring Performance Properly
 
-Benchmark memory mapping cần tách các trạng thái:
+Benchmarks for memory mapping should separate states:
 
-1. **Cold cache:** dữ liệu chưa có trong page cache; đo được nhiều chi phí I/O hơn.
-2. **Warm cache:** dữ liệu đã được đọc gần đây và còn trong RAM; kết quả chủ yếu phản ánh truy cập bộ nhớ, TLB và CPU.
-3. **First touch:** đo riêng thời gian chạm trang lần đầu sau mapping.
-4. **Steady state:** đo sau khi mapping và dữ liệu đã được truy cập theo workload đại diện.
-5. **Writeback:** nếu có ghi, đo cả thời gian ghi và thời gian flush/sync, không chỉ thời gian store vào vùng nhớ.
+1. **Cold cache:** data is not yet in the page cache; measures more true I/O cost.
+2. **Warm cache:** data was recently read and sits in RAM; results mostly reflect memory, TLB, and CPU accesses.
+3. **First touch:** separately measure first-touch time right after mapping.
+4. **Steady state:** measure after mapping and data have been exercised under a representative workload.
+5. **Writeback:** if writing, measure both store time and flush/sync time, not memory stores alone.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Thời gian tạo mapping.
-- Số minor fault và major fault.
-- Byte đọc/ghi từ thiết bị.
-- Page cache và RSS của tiến trình.
-- TLB miss, cache miss nếu công cụ hỗ trợ.
-- Thông lượng và độ trễ p50, p95, p99.
-- Thời gian flush và độ trễ công bố phiên bản mới.
+- Mapping creation time.
+- Minor and major fault counts.
+- Bytes read/written from storage devices.
+- Page cache and process RSS.
+- TLB misses and cache misses if tools support them.
+- Throughput and p50, p95, p99 latencies.
+- Flush duration and new-version publication latency.
 
-Không nên xóa page cache trên máy dùng chung hoặc môi trường production chỉ để tạo benchmark cold-cache. Dùng dữ liệu, máy thử nghiệm và phương pháp cô lập phù hợp; ghi rõ cache state để người khác có thể diễn giải kết quả.
+Do not drop the page cache on shared machines or production environments just to fabricate cold-cache benchmarks. Use isolated test machines, datasets, and methodologies, and document cache state so others can interpret results.
 
-## 13. Các lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-### Cho rằng mapping đã nạp toàn bộ tệp
+### Assuming Mapping Loaded the Entire File
 
-Mapping thường chỉ thiết lập vùng địa chỉ và metadata. Dữ liệu có thể được nạp khi chạm trang. Hãy đo first-touch và page fault thay vì chỉ đo thời gian gọi API mapping.
+Mapping typically only sets up address ranges and metadata. Data can be loaded lazily when pages are touched. Measure first-touch and page faults instead of only timing the mapping API call.
 
-### Cho rằng truy cập con trỏ luôn là RAM access
+### Assuming Pointer Access Is Always RAM Access
 
-Một load có thể gây page fault và I/O nếu trang chưa hiện diện. Số phép toán CPU thấp không đồng nghĩa số I/O thấp.
+A load can trigger a page fault and I/O if the page is absent. Low CPU operation counts do not imply low I/O counts.
 
-### Dùng mẫu truy cập ngẫu nhiên trên dữ liệu lớn mà không đo
+### Using Random Access on Large Data Without Measuring
 
-Truy cập ngẫu nhiên có thể làm page cache hoạt động kém và gây fault liên tục. Hãy đo số trang, working set, locality và so sánh với B-tree hoặc chỉ mục theo block.
+Random access can defeat the page cache and cause continuous faults. Measure page counts, working set, and locality, and compare against B-trees or block-oriented indexes.
 
-### Không kiểm tra kích thước tệp
+### Failing to Validate File Size
 
-Offset hoặc length sai có thể tạo mapping không hợp lệ. Tệp bị thu ngắn trong lúc mapping còn sống có thể gây lỗi khi truy cập. Hãy kiểm tra kích thước, đồng bộ vòng đời và không giả định nội dung luôn ổn định.
+Invalid offsets or lengths can create broken mappings. Files truncated while mappings are active can crash accesses. Verify sizes, synchronize lifecycles, and never assume contents remain static.
 
-### Ghi nhưng không đồng bộ theo yêu cầu
+### Writing Without Required Synchronization
 
-Store vào mapping không đồng nghĩa dữ liệu đã bền vững. Nếu cần bảo đảm sau sự cố, phải thiết kế flush, thứ tự ghi và giao thức phục hồi.
+Storing into a mapping does not guarantee durability. If crash safety is needed, design flushes, write ordering, and recovery protocols.
 
-### Lưu con trỏ native trong tệp
+### Storing Native Pointers in Files
 
-Con trỏ chỉ có ý nghĩa trong không gian địa chỉ của một tiến trình tại một thời điểm. Dùng offset tương đối và kiểm tra phạm vi để dữ liệu có thể được ánh xạ ở địa chỉ khác.
+Pointers only make sense in one process's address space at one moment. Use relative offsets with bounds checks so data can map at any address.
 
-### Dùng mapping sau khi đã unmap
+### Using a Mapping After Unmapping
 
-Con trỏ tới vùng đã bỏ mapping không còn hợp lệ. Cần kiểm soát ownership và vòng đời để không có luồng nào tiếp tục đọc hoặc ghi vùng đó.
+Pointers into unmapped regions are invalid. Enforce ownership and lifetimes so no thread keeps reading or writing that region.
 
-### Bỏ qua định dạng và byte order
+### Ignoring Formats and Byte Order
 
-Ánh xạ không tự xử lý endianness, padding hoặc versioning. Định dạng tệp phải được định nghĩa độc lập với layout native của chương trình.
+Mapping does not handle endianness, padding, or versioning automatically. File formats must be specified independently of a program's native memory layout.
 
-## 14. Quy trình thiết kế hệ thống dùng tệp ánh xạ
+## 14. Design Workflow for Systems Using Mapped Files
 
-1. **Xác định workload:** quét tuần tự, truy cập ngẫu nhiên, đọc lặp, ghi hay chia sẻ nhiều tiến trình?
-2. **Thiết kế layout tệp:** bản ghi cố định, offset, index, byte order và version.
-3. **Chọn đơn vị mapping:** toàn tệp hay cửa sổ; kiểm tra page alignment và không gian địa chỉ.
-4. **Chọn chính sách truy cập:** đọc-only, shared writable hay private copy-on-write.
-5. **Xác định bất biến:** ranh giới bản ghi, offset hợp lệ, version và trạng thái dữ liệu.
-6. **Thiết kế đồng bộ:** khóa, atomic operation, publish phiên bản, flush và phục hồi.
-7. **Quản lý vòng đời:** mở, map, truy cập, unmap, đóng tệp; không để con trỏ sống quá mapping.
-8. **Phân tích I/O:** số trang, số block, locality, readahead và working set.
-9. **Benchmark:** cold/warm cache, first-touch, steady-state và writeback trên dữ liệu đại diện.
-10. **So sánh phương án:** mmap, buffered I/O và cấu trúc ngoài bộ nhớ như B-tree/CSR tùy truy vấn.
+1. **Define the workload:** sequential scan, random access, repeated reads, writes, or multi-process sharing?
+2. **Design the file layout:** fixed records, offsets, indexes, byte order, and version.
+3. **Choose the mapping unit:** whole file or windows; verify page alignment and address space.
+4. **Choose access policy:** read-only, shared writable, or private copy-on-write.
+5. **Define invariants:** record boundaries, valid offsets, versions, and data states.
+6. **Design synchronization:** locks, atomics, version publication, flushes, and recovery.
+7. **Manage lifecycles:** open, map, access, unmap, close; never let pointers outlive mappings.
+8. **Analyze I/O:** page counts, block counts, locality, readahead, and working set.
+9. **Benchmark:** cold/warm cache, first-touch, steady-state, and writeback on representative datasets.
+10. **Compare options:** `mmap`, buffered I/O, and external-memory structures such as B-trees/CSR depending on queries.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Memory mapping cho phép truy cập nội dung tệp qua địa chỉ ảo và thường nạp trang theo nhu cầu. Nó làm API truy cập giống thao tác trên mảng, nhưng không biến thiết bị lưu trữ thành RAM: page fault, I/O, page cache, page table, TLB và writeback vẫn tồn tại. Mẫu truy cập tuần tự, ngẫu nhiên và stride lớn tạo ra chi phí rất khác nhau.
+Memory mapping lets programs access file contents through virtual addresses and typically loads pages on demand. It gives APIs an array-like feel without turning storage devices into RAM: page faults, I/O, page caches, page tables, TLBs, and writeback still exist. Sequential, random, and large-stride access patterns yield dramatically different costs.
 
-Khi dùng mmap, cần quản lý page alignment, kích thước tệp, cửa sổ mapping, vòng đời con trỏ, quyền ghi, đồng bộ và định dạng byte độc lập với địa chỉ tiến trình. Với dữ liệu ngoài bộ nhớ, hãy phân tích cả số phép toán CPU lẫn số lần chuyển block; B-tree hoặc cấu trúc theo block có thể giảm I/O tốt hơn chỉ thay buffered I/O bằng mmap. Chọn cách truy cập bằng benchmark có phân biệt cold cache, warm cache và writeback để không nhầm chi phí được trì hoãn với chi phí đã biến mất.
+When using `mmap`, manage page alignment, file size, mapping windows, pointer lifetimes, write permissions, synchronization, and process-independent byte formats. For external-memory data, analyze both CPU operations and block transfers; B-trees or block-aligned structures can reduce I/O far better than simply swapping buffered I/O for `mmap`. Choose access methods via benchmarks distinguishing cold cache, warm cache, and writeback so deferred costs are not mistaken for eliminated costs.

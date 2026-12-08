@@ -1,405 +1,405 @@
-# Kiểm tra mức bao phủ hành vi bằng kiểm thử
+# Reviewing Behavior Coverage Through Testing
 
-## Mục tiêu
+## Objective
 
-Một bộ kiểm thử có thể đạt tỷ lệ bao phủ dòng lệnh cao nhưng vẫn bỏ sót những hành vi quan trọng mà người dùng và hệ thống phụ thuộc. Ví dụ, test có thể chạy qua một Controller và một application service mà chỉ kiểm tra response thành công; các trường hợp thiếu quyền, dữ liệu sai, trạng thái không hợp lệ hoặc tác dụng phụ bị lặp vẫn chưa được xác minh.
+A test suite can achieve high line coverage and still miss critical behaviors that users and systems depend on. For example, tests might execute through a Controller and an application service while checking only the success response; cases involving missing permissions, invalid inputs, invalid states, or duplicated side effects remain unverified.
 
-Kiểm tra mức bao phủ hành vi (behavior coverage) bắt đầu từ những điều hệ thống phải làm và những tình huống có thể xảy ra, sau đó đối chiếu chúng với các kiểm thử đã có. Cách tiếp cận này giúp đánh giá bộ test theo hợp đồng nghiệp vụ và HTTP, thay vì chỉ theo số dòng code đã chạy.
+Reviewing behavior coverage starts from what the system must do and what scenarios can occur, then maps those against existing tests. This approach evaluates the test suite by business and HTTP contracts rather than solely by lines of code executed.
 
-Trong ứng dụng Model–View–Controller, hành vi cần bao phủ trải dài từ request, Controller, application service và domain model đến persistence, View hoặc response body. Bài học này trình bày cách lập danh mục hành vi, xây dựng ma trận truy vết, chọn trường hợp kiểm thử, đo lường và phát hiện khoảng trống.
+In a Model–View–Controller application, behaviors requiring coverage span from requests, Controllers, application services, and domain models to persistence, Views, or response bodies. This lesson covers building a behavior catalog, creating a traceability matrix, selecting test cases, measuring coverage, and identifying gaps.
 
-Sau khi học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt behavior coverage với line coverage, branch coverage và requirement coverage.
-- Chuyển yêu cầu và quy tắc nghiệp vụ thành các tình huống kiểm thử có thể quan sát.
-- Xây dựng ma trận actor–action–state–result và liên kết test với hành vi.
-- Chọn test bằng phân vùng tương đương, giá trị biên, decision table và state transition.
-- Đánh giá bao phủ ở Controller, service, domain, persistence, View và security.
-- Dùng unit test, MVC test, integration test và end-to-end test đúng tầng.
-- Phát hiện test chỉ chạy code nhưng không kiểm tra kết quả hoặc tác dụng phụ.
-- Dùng coverage report và mutation testing như tín hiệu bổ trợ.
-- Đề xuất tiêu chí review và quality gate phù hợp với rủi ro.
+- Distinguish behavior coverage from line coverage, branch coverage, and requirement coverage.
+- Translate requirements and business rules into observable test scenarios.
+- Build an actor–action–state–result matrix and link tests to behaviors.
+- Select tests using equivalence partitioning, boundary values, decision tables, and state transitions.
+- Evaluate coverage across Controller, service, domain, persistence, View, and security.
+- Apply unit tests, MVC tests, integration tests, and end-to-end tests at the right layers.
+- Spot tests that merely execute code without verifying results or side effects.
+- Use coverage reports and mutation testing as supporting signals.
+- Propose review criteria and risk-appropriate quality gates.
 
-## 1. Behavior coverage là gì?
+## 1. What is behavior coverage?
 
-Behavior coverage là mức độ mà bộ kiểm thử xác minh các hành vi đã xác định của hệ thống. Một hành vi mô tả cách ứng dụng phản ứng với một tình huống cụ thể, gồm tác nhân, điều kiện ban đầu, hành động và kết quả mong đợi.
+Behavior coverage is the degree to which a test suite verifies the defined behaviors of a system. A behavior describes how the application reacts to a specific scenario, consisting of an actor, preconditions, an action, and an expected outcome.
 
-Ví dụ, với chức năng hủy đơn hàng:
+For example, for an order cancellation feature:
 
-- Chủ đơn hàng được hủy đơn đang chờ.
-- Người khác không được hủy đơn.
-- Đơn đã giao không thể hủy.
-- Đơn không tồn tại trả về kết quả phù hợp.
-- Request bị từ chối không thay đổi dữ liệu.
-- Hủy thành công tạo audit record hoặc event theo hợp đồng.
+- The order owner can cancel a pending order.
+- Other users cannot cancel the order.
+- A shipped order cannot be cancelled.
+- A nonexistent order returns an appropriate error result.
+- A rejected request does not mutate data.
+- A successful cancellation records an audit log or event per contract.
 
-Một test chỉ gọi method cancel() và nhận về không có exception chưa chứng minh các hành vi này được bảo vệ. Test cần xác nhận trạng thái đơn hàng, quyền truy cập, response và side effect theo từng tình huống.
+A test that merely calls cancel() and gets no exception does not prove these behaviors are protected. Tests must assert order state, access permissions, responses, and side effects per scenario.
 
-### Hành vi cần có thể quan sát
+### Behaviors must be observable
 
-Một hành vi tốt để đưa vào danh mục phải có kết quả có thể xác nhận. Kết quả có thể là:
+A good behavior for the catalog must have a verifiable outcome. Outcomes can be:
 
-- HTTP status, header và response body.
-- View được chọn và dữ liệu được đưa vào Spring Model.
-- Trạng thái domain trước và sau thao tác.
-- Bản ghi được tạo, cập nhật hoặc không thay đổi.
-- Event, message hoặc audit record được phát ra.
-- Hành động bị từ chối.
-- Lỗi được chuyển thành response an toàn.
-- Tương tác giữa các request hoặc giữa nhiều người dùng.
+- HTTP status, headers, and response body.
+- Selected View and attributes placed in the Spring Model.
+- Domain state before and after the operation.
+- Records created, updated, or left unchanged.
+- Events, messages, or audit records emitted.
+- Rejected actions.
+- Errors translated into safe responses.
+- Interactions across requests or between multiple users.
 
-Behavior coverage không phải một con số chuẩn duy nhất do mọi công cụ tự động tính. Đây là cách đánh giá có hệ thống xem các hành vi quan trọng đã được kiểm tra đến đâu. Nhóm có thể định nghĩa chỉ số riêng, nhưng phải nói rõ mẫu số gồm những hành vi nào.
+Behavior coverage is not a single standard number calculated automatically by every tool. It is a systematic way to assess how thoroughly important behaviors are verified. A team can define its own metric, but must specify which behaviors make up the denominator.
 
-## 2. Phân biệt các loại coverage
+## 2. Distinguishing coverage types
 
-Các loại coverage trả lời những câu hỏi khác nhau và bổ sung cho nhau.
+Different coverage metrics answer different questions and complement one another.
 
-| Loại coverage | Câu hỏi | Ví dụ |
+| Coverage type | Question | Example |
 |---|---|---|
-| Line coverage | Dòng code nào đã được thực thi? | Dòng gọi repository đã chạy |
-| Statement coverage | Câu lệnh nào đã được thực thi? | Lệnh cập nhật trạng thái đã chạy |
-| Branch coverage | Các nhánh điều kiện nào đã được đi qua? | Nhánh owner và non-owner |
-| Condition coverage | Các điều kiện Boolean riêng lẻ đã nhận true/false chưa? | isOwner và isAdmin |
-| Method coverage | Method nào đã được gọi? | Controller method detail được gọi |
-| Requirement coverage | Yêu cầu nào đã có test liên kết? | Yêu cầu hủy đơn có test |
-| Behavior coverage | Tình huống và kết quả nghiệp vụ nào đã được xác minh? | Chủ đơn hủy được; người khác bị từ chối |
-| Mutation testing | Test có phát hiện các thay đổi sai trong code không? | Bỏ điều kiện owner làm test thất bại |
+| Line coverage | Which lines of code executed? | The line calling repository ran |
+| Statement coverage | Which statements executed? | State update statement ran |
+| Branch coverage | Which conditional branches were taken? | Owner and non-owner branches |
+| Condition coverage | Did individual Boolean conditions evaluate to true/false? | isOwner and isAdmin |
+| Method coverage | Which methods were called? | Controller detail method was called |
+| Requirement coverage | Which requirements have linked tests? | Cancel-order requirement has tests |
+| Behavior coverage | Which scenarios and business outcomes are verified? | Owner can cancel; non-owner is rejected |
+| Mutation testing | Do tests catch intentional bugs introduced into code? | Removing owner check causes a test to fail |
 
-### Vì sao line coverage cao vẫn có thể bỏ sót lỗi?
+### Why can high line coverage still miss bugs?
 
-Giả sử code:
+Suppose the code is:
 
     if (order.isPending() && accessPolicy.isOwner(actor, order)) {
         order.cancel();
     }
 
-Một test chỉ dùng đơn đang chờ và chủ sở hữu có thể chạy qua mọi dòng. Tuy nhiên, nó chưa chứng minh:
+A test using only a pending order and the owner may execute every line. However, it has not proven:
 
-- Đơn đã giao bị từ chối.
-- Người không sở hữu đơn bị từ chối.
-- Khi một điều kiện sai, trạng thái không thay đổi.
-- Hai điều kiện kết hợp đúng trong các trường hợp khác nhau.
+- Shipped orders are rejected.
+- Non-owners are rejected.
+- When one condition is false, state does not change.
+- Both conditions combine properly across cases.
 
-Một test có thể đạt line coverage 100% mà vẫn thiếu các tổ hợp điều kiện hoặc hành vi quan trọng. Ngược lại, một số dòng code có thể không được thực thi trong test nhưng thuộc mã xử lý nền tảng hoặc trường hợp không thể xảy ra. Vì vậy, không nên dùng một tỷ lệ duy nhất làm đại diện cho chất lượng.
+A test suite can reach 100% line coverage while missing important condition combinations or behaviors. Conversely, some lines may stay unexecuted in tests while belonging to boilerplate or unreachable cases. Therefore, never treat a single percentage as a proxy for quality.
 
-### Coverage không đồng nghĩa chất lượng test
+### Coverage does not equal test quality
 
-Test cần có assertion đủ mạnh. Một test gọi endpoint rồi chỉ kiểm tra status 200 có thể không phát hiện response thiếu dữ liệu, sai owner hoặc ghi sai trạng thái. Coverage report cho biết code đã chạy; assertion và test design mới xác định điều gì đã được kiểm chứng.
+Tests need strong assertions. A test calling an endpoint and asserting only status 200 can miss missing response fields, wrong owners, or wrong persisted states. Coverage reports show what code ran; assertions and test design determine what was actually verified.
 
-## 3. Xác định đơn vị hành vi
+## 3. Defining units of behavior
 
-Trước khi viết test, hãy chia chức năng thành các hành vi có phạm vi rõ ràng. Có thể dùng mẫu:
+Before writing tests, break a feature down into clearly scoped behaviors. You can use the template:
 
     Actor + Preconditions + Action + Expected outcome
 
-Ví dụ:
+Example:
 
-| Thành phần | Giá trị |
+| Element | Value |
 |---|---|
-| Actor | Alice, chủ đơn hàng |
-| Preconditions | Đơn hàng đang ở trạng thái PENDING |
-| Action | Gửi yêu cầu hủy đơn |
-| Expected outcome | Đơn chuyển sang CANCELLED; response thành công; audit event được ghi |
+| Actor | Alice, order owner |
+| Preconditions | Order is in PENDING status |
+| Action | Submit cancel-order request |
+| Expected outcome | Order transitions to CANCELLED; success response; audit event recorded |
 
-Một tình huống khác:
+Another scenario:
 
-| Thành phần | Giá trị |
+| Element | Value |
 |---|---|
-| Actor | Bob, không phải chủ đơn |
-| Preconditions | Đơn hàng của Alice đang PENDING |
-| Action | Bob gửi yêu cầu hủy |
-| Expected outcome | Request bị từ chối; trạng thái và audit log nghiệp vụ không thay đổi |
+| Actor | Bob, not the order owner |
+| Preconditions | Alice's order is PENDING |
+| Action | Bob submits cancel request |
+| Expected outcome | Request rejected; order state and business audit log unchanged |
 
-Mỗi hành vi cần làm rõ:
+Each behavior should clarify:
 
-- Ai thực hiện?
-- Tài nguyên nào bị tác động?
-- Trạng thái ban đầu là gì?
-- Điều kiện nào phải đúng?
-- Hành động được yêu cầu là gì?
-- Kết quả thành công hoặc thất bại ra sao?
-- Có side effect nào được phép xảy ra?
-- Kết quả được quan sát ở HTTP, domain hay persistence?
+- Who performs it?
+- Which resource is affected?
+- What is the initial state?
+- Which preconditions must hold?
+- What action is requested?
+- What is the success or failure outcome?
+- Which side effects are permitted?
+- Is the outcome observed at HTTP, domain, or persistence?
 
-### Phân biệt hành vi chính và hành vi phụ
+### Distinguishing primary and secondary behaviors
 
-Hành vi chính là kết quả mà use case cam kết. Hành vi phụ có thể gồm log, metric, audit hoặc notification. Không phải mọi chi tiết nội bộ đều cần một test riêng; hãy kiểm tra side effect nếu nó ảnh hưởng đến tính đúng đắn, bảo mật, khả năng truy vết hoặc hợp đồng tích hợp.
+Primary behaviors are the outcomes committed by the use case. Secondary behaviors may include logs, metrics, audits, or notifications. Not every internal detail needs its own test; verify side effects when they affect correctness, security, traceability, or integration contracts.
 
-## 4. Xây dựng danh mục hành vi
+## 4. Building a behavior catalog
 
-Danh mục hành vi là tập hợp các tình huống cần được kiểm thử cho một chức năng hoặc module. Có thể lấy thông tin từ:
+A behavior catalog is the set of scenarios requiring tests for a feature or module. Sources include:
 
-- User story và acceptance criteria.
-- Use case và business rule.
-- API contract hoặc form contract.
-- State machine và domain invariant.
-- Security policy.
-- Error handling policy.
-- Event và integration contract.
-- Incident đã xảy ra.
-- Những thay đổi gần đây hoặc vùng code có rủi ro cao.
+- User stories and acceptance criteria.
+- Use cases and business rules.
+- API contracts or form contracts.
+- State machines and domain invariants.
+- Security policies.
+- Error handling policies.
+- Event and integration contracts.
+- Past incidents.
+- Recent changes or high-risk code areas.
 
-Đừng chỉ đọc Controller để tạo danh sách. Một endpoint có thể gọi nhiều use case; cùng một use case có thể được gọi từ API, form, job hoặc message handler.
+Do not read only Controllers to build the list. One endpoint can invoke multiple use cases; the same use case can be invoked from APIs, forms, jobs, or message handlers.
 
-### Ví dụ danh mục cho chức năng hủy đơn
+### Example catalog for order cancellation
 
-| ID | Hành vi | Mức rủi ro |
+| ID | Behavior | Risk level |
 |---|---|---|
-| ORD-CAN-01 | Chủ đơn hủy đơn PENDING thành công | Cao |
-| ORD-CAN-02 | Người khác không hủy được đơn | Rất cao |
-| ORD-CAN-03 | Không hủy được đơn SHIPPED | Cao |
-| ORD-CAN-04 | ID không tồn tại trả lỗi phù hợp | Trung bình |
-| ORD-CAN-05 | Request thiếu CSRF token với session auth | Cao |
-| ORD-CAN-06 | Request bị từ chối không cập nhật dữ liệu | Rất cao |
-| ORD-CAN-07 | Hủy thành công ghi audit/event đúng semantics | Cao |
-| ORD-CAN-08 | Gửi lại request không tạo side effect trùng | Cao |
+| ORD-CAN-01 | Owner cancels PENDING order successfully | High |
+| ORD-CAN-02 | Non-owner cannot cancel order | Critical |
+| ORD-CAN-03 | SHIPPED order cannot be cancelled | High |
+| ORD-CAN-04 | Nonexistent ID returns appropriate error | Medium |
+| ORD-CAN-05 | Request missing CSRF token under session auth | High |
+| ORD-CAN-06 | Rejected request does not update data | Critical |
+| ORD-CAN-07 | Successful cancellation records audit/event with right semantics | High |
+| ORD-CAN-08 | Retried request does not duplicate side effects | High |
 
-Danh mục nên được review cùng người hiểu nghiệp vụ và người chịu trách nhiệm bảo mật. Một hành vi chưa được ghi nhận rất dễ bị bỏ khỏi test suite.
+The catalog should be reviewed with domain experts and security owners. An unrecorded behavior is easily omitted from the test suite.
 
-## 5. Ma trận truy vết yêu cầu – hành vi – test
+## 5. Requirement–behavior–test traceability matrix
 
-Ma trận truy vết (traceability matrix) liên kết yêu cầu với hành vi và test thực thi. Nó giúp trả lời hai câu hỏi:
+A traceability matrix links requirements to behaviors and executable tests. It helps answer two questions:
 
-1. Mỗi yêu cầu quan trọng đã có test chưa?
-2. Mỗi test đang bảo vệ hành vi hoặc rủi ro nào?
+1. Does every important requirement have tests?
+2. Which behavior or risk does each test protect?
 
-Ví dụ:
+Example:
 
-| Requirement | Behavior ID | Test | Tầng |
+| Requirement | Behavior ID | Test | Layer |
 |---|---|---|---|
-| Chủ đơn được hủy khi PENDING | ORD-CAN-01 | cancelPendingOrderByOwner | Application |
-| Người khác không được hủy | ORD-CAN-02 | rejectsCancellationByNonOwner | Policy + MVC |
-| Không hủy đơn đã giao | ORD-CAN-03 | rejectsCancellationAfterShipment | Domain |
-| Đơn không tồn tại trả 404 | ORD-CAN-04 | missingOrderReturnsNotFound | MVC |
-| CSRF bắt buộc | ORD-CAN-05 | postWithoutCsrfIsRejected | Security MVC |
-| Request bị từ chối không ghi dữ liệu | ORD-CAN-06 | deniedCancelDoesNotPersist | Persistence integration |
-| Audit event được ghi | ORD-CAN-07 | successfulCancelPublishesAudit | Application integration |
-| Retry không lặp tác dụng phụ | ORD-CAN-08 | repeatedCancelIsIdempotent | Integration |
+| Owner can cancel when PENDING | ORD-CAN-01 | cancelPendingOrderByOwner | Application |
+| Non-owners cannot cancel | ORD-CAN-02 | rejectsCancellationByNonOwner | Policy + MVC |
+| Cannot cancel shipped orders | ORD-CAN-03 | rejectsCancellationAfterShipment | Domain |
+| Nonexistent order returns 404 | ORD-CAN-04 | missingOrderReturnsNotFound | MVC |
+| CSRF required | ORD-CAN-05 | postWithoutCsrfIsRejected | Security MVC |
+| Rejected request writes no data | ORD-CAN-06 | deniedCancelDoesNotPersist | Persistence integration |
+| Audit event recorded | ORD-CAN-07 | successfulCancelPublishesAudit | Application integration |
+| Retry does not repeat side effects | ORD-CAN-08 | repeatedCancelIsIdempotent | Integration |
 
-Có thể một hành vi cần nhiều test ở các tầng khác nhau. Ví dụ, policy test xác nhận người không sở hữu bị từ chối; MVC test xác nhận lỗi được chuyển thành status phù hợp; persistence test xác nhận dữ liệu không đổi.
+A single behavior may require tests across multiple layers. For example, a policy test confirms non-owners are denied; an MVC test confirms the error maps to the right status; a persistence test confirms data stays unchanged.
 
-### Đừng biến ma trận thành danh sách method
+### Do not turn the matrix into a method list
 
-Một test method có thể xác minh nhiều assertion, nhưng tên method không tự chứng minh hành vi đã được kiểm tra. Hãy ghi rõ điều kiện và kết quả. Một hành vi có thể cần test parameterized hoặc test theo state transition.
+A test method can assert multiple conditions, yet a method name alone does not prove a behavior was verified. Document preconditions and outcomes explicitly. One behavior might require parameterized tests or state-transition tests.
 
-### Trạng thái truy vết
+### Traceability statuses
 
-Có thể dùng các trạng thái:
+You can use these statuses:
 
-- Covered: có test chạy và assertion đủ để xác minh.
-- Partial: có test nhưng thiếu một nhánh, actor hoặc kết quả quan trọng.
-- Missing: chưa có test.
-- Deferred: được hoãn có lý do và có người chịu trách nhiệm.
-- Not applicable: không áp dụng, kèm lý do.
+- Covered: test runs with sufficient assertions to verify the behavior.
+- Partial: test exists but misses an important branch, actor, or outcome.
+- Missing: no test yet.
+- Deferred: postponed with documented rationale and an assigned owner.
+- Not applicable: does not apply, with rationale.
 
-Không đánh dấu Covered chỉ vì có test trùng tên với yêu cầu.
+Never mark Covered merely because a test shares the requirement's name.
 
-## 6. Chọn test bằng phân vùng tương đương
+## 6. Selecting tests via equivalence partitioning
 
-Phân vùng tương đương (equivalence partitioning) chia đầu vào thành các nhóm mà hệ thống dự kiến xử lý theo cùng quy tắc. Thay vì thử mọi giá trị, chọn đại diện cho mỗi nhóm.
+Equivalence partitioning divides inputs into groups expected to be handled by the same rule. Instead of trying every value, choose a representative from each partition.
 
-Ví dụ trường số lượng bản sách phải là số nguyên không âm:
+For example, a book-copy count field must be a non-negative integer:
 
-| Phân vùng | Ví dụ | Kết quả |
+| Partition | Example | Outcome |
 |---|---:|---|
-| Số âm | -1 | Từ chối |
-| Số 0 | 0 | Chấp nhận |
-| Số dương hợp lệ | 4 | Chấp nhận |
-| Vượt giới hạn nghiệp vụ | 1000000 | Từ chối nếu có giới hạn |
-| Không phải số nguyên | abc | Lỗi binding/conversion |
-| Thiếu giá trị | Không gửi field | Lỗi binding/validation |
+| Negative integer | -1 | Rejected |
+| Zero | 0 | Accepted |
+| Valid positive integer | 4 | Accepted |
+| Exceeds business limit | 1000000 | Rejected if limit exists |
+| Not an integer | abc | Binding/conversion error |
+| Missing value | Field omitted | Binding/validation error |
 
-Một test đại diện cho mỗi phân vùng giúp phát hiện các nhóm lỗi khác nhau. Nếu quy tắc thay đổi theo loại actor hoặc trạng thái tài nguyên, cần chia phân vùng theo các điều kiện đó nữa.
+One representative test per partition catches distinct classes of bugs. If rules vary by actor type or resource state, partition along those dimensions as well.
 
-### Không gộp các phân vùng chỉ vì chúng đều thất bại
+### Do not merge partitions just because they all fail
 
-Số âm, giá trị sai định dạng và giá trị vượt giới hạn đều có thể bị từ chối, nhưng tầng xử lý và response có thể khác nhau. Nếu contract yêu cầu lỗi validation theo field, test phải phân biệt đúng loại lỗi.
+Negative numbers, malformed values, and out-of-range values may all be rejected, yet the handling layer and response can differ. If the contract requires field-level validation errors, tests must distinguish the exact error type.
 
-## 7. Chọn test bằng giá trị biên
+## 7. Selecting tests via boundary values
 
-Lỗi thường xuất hiện tại ranh giới giữa hợp lệ và không hợp lệ. Với một giới hạn từ 0 đến 100, các giá trị đáng kiểm tra gồm:
+Defects frequently appear at the boundary between valid and invalid. For a range from 0 to 100, values worth testing include:
 
-- -1: ngay dưới giới hạn dưới.
-- 0: giới hạn dưới.
-- 1: ngay trên giới hạn dưới.
-- 99: ngay dưới giới hạn trên.
-- 100: giới hạn trên.
-- 101: ngay trên giới hạn trên.
+- -1: just below lower bound.
+- 0: lower bound.
+- 1: just above lower bound.
+- 99: just below upper bound.
+- 100: upper bound.
+- 101: just above upper bound.
 
-Nếu có quy tắc ngày, thời gian, kích thước file hoặc số lần retry, hãy kiểm tra ngay trước, đúng tại và ngay sau ranh giới.
+For date, time, file size, or retry-count rules, test just before, exactly at, and just after the boundary.
 
-### Ví dụ với thời hạn hủy
+### Example with a cancellation window
 
-Giả sử người dùng được hủy đơn trong vòng 15 phút kể từ khi đặt:
+Suppose users may cancel an order within 15 minutes of placing it:
 
-| Thời điểm | Kết quả theo chính sách giả định |
+| Timestamp | Outcome under assumed policy |
 |---|---|
-| 14 phút 59 giây | Được hủy |
-| Đúng 15 phút | Xác định rõ chính sách inclusive/exclusive |
-| 15 phút 1 giây | Bị từ chối |
+| 14 minutes 59 seconds | Allowed to cancel |
+| Exactly 15 minutes | Clarify inclusive/exclusive policy |
+| 15 minutes 1 second | Rejected |
 
-Không tự suy đoán toán tử ở biên. Acceptance criteria phải xác định thời điểm đúng 15 phút thuộc phía nào, rồi test phải cố định semantics đó.
+Never guess boundary operators. Acceptance criteria must define which side exact 15 minutes falls on, and tests must pin down that exact semantics.
 
-## 8. Dùng decision table cho nhiều điều kiện
+## 8. Using decision tables for multiple conditions
 
-Khi kết quả phụ thuộc nhiều điều kiện Boolean, decision table giúp liệt kê các tổ hợp có ý nghĩa.
+When outcomes depend on multiple Boolean conditions, decision tables enumerate meaningful combinations.
 
-Ví dụ chính sách hủy đơn:
+Example order cancellation policy:
 
-- A: actor là chủ đơn hoặc có quyền quản trị.
-- B: đơn ở trạng thái PENDING.
-- C: request thỏa điều kiện thời hạn.
+- A: actor is owner or has admin permission.
+- B: order is in PENDING status.
+- C: request satisfies time-window condition.
 
-| A | B | C | Kết quả |
+| A | B | C | Outcome |
 |---|---|---|---|
-| Đúng | Đúng | Đúng | Cho phép hủy |
-| Sai | Đúng | Đúng | Từ chối quyền |
-| Đúng | Sai | Đúng | Từ chối trạng thái |
-| Đúng | Đúng | Sai | Từ chối thời hạn |
-| Sai | Sai | Đúng | Từ chối theo policy đã định |
-| Sai | Đúng | Sai | Từ chối quyền/thời hạn |
-| Đúng | Sai | Sai | Từ chối trạng thái/thời hạn |
-| Sai | Sai | Sai | Từ chối |
+| True | True | True | Allow cancellation |
+| False | True | True | Reject for permission |
+| True | False | True | Reject for status |
+| True | True | False | Reject for time window |
+| False | False | True | Reject per defined policy |
+| False | True | False | Reject for permission/time window |
+| True | False | False | Reject for status/time window |
+| False | False | False | Reject |
 
-Bảng trên minh họa các tổ hợp; response ưu tiên khi nhiều điều kiện cùng sai cần được định nghĩa theo chính sách bảo mật và error contract. Test không nhất thiết phải kiểm tra mọi tổ hợp nếu một số tổ hợp không thể xảy ra, nhưng cần giải thích lý do loại trừ.
+The table illustrates combinations; precedence when multiple conditions fail simultaneously must follow security policy and the error contract. Tests do not strictly need every combination if certain combinations are impossible, though exclusions must be explained.
 
-### MC/DC và condition coverage
+### MC/DC and condition coverage
 
-Với logic an toàn hoặc quyết định quan trọng, có thể dùng Modified Condition/Decision Coverage (MC/DC) để chứng minh mỗi điều kiện Boolean có thể độc lập làm thay đổi kết quả quyết định. Đây là kỹ thuật mạnh hơn branch coverage trong một số bối cảnh, nhưng không thay thế kiểm thử hành vi nghiệp vụ đầy đủ.
+For safety-critical or high-stakes decision logic, Modified Condition/Decision Coverage (MC/DC) proves each Boolean condition can independently affect the decision outcome. It is stronger than branch coverage in some contexts, though it does not replace full business behavior testing.
 
-## 9. Dùng state transition để kiểm thử vòng đời nghiệp vụ
+## 9. Using state transitions to test business lifecycles
 
-Nhiều domain object có trạng thái và chỉ cho phép một số chuyển đổi. Test cần xác minh chuyển đổi hợp lệ và chuyển đổi bị cấm.
+Many domain objects have states and allow only specific transitions. Tests must verify both permitted and forbidden transitions.
 
-Ví dụ đơn hàng:
+Order example:
 
     PENDING -> CONFIRMED -> SHIPPED -> DELIVERED
         |
         +----> CANCELLED
 
-Một bảng chuyển đổi có thể là:
+A transition table can look like:
 
-| Trạng thái hiện tại | Hành động | Trạng thái sau | Kết quả |
+| Current state | Action | Next state | Outcome |
 |---|---|---|---|
-| PENDING | Confirm | CONFIRMED | Hợp lệ |
-| PENDING | Cancel | CANCELLED | Hợp lệ nếu actor có quyền |
-| CONFIRMED | Ship | SHIPPED | Hợp lệ |
-| SHIPPED | Deliver | DELIVERED | Hợp lệ |
-| SHIPPED | Cancel | Không đổi | Từ chối |
-| DELIVERED | Cancel | Không đổi | Từ chối |
-| CANCELLED | Ship | Không đổi | Từ chối |
+| PENDING | Confirm | CONFIRMED | Valid |
+| PENDING | Cancel | CANCELLED | Valid if actor has permission |
+| CONFIRMED | Ship | SHIPPED | Valid |
+| SHIPPED | Deliver | DELIVERED | Valid |
+| SHIPPED | Cancel | Unchanged | Rejected |
+| DELIVERED | Cancel | Unchanged | Rejected |
+| CANCELLED | Ship | Unchanged | Rejected |
 
-Test state transition nên xác nhận:
+State transition tests should assert:
 
-- Trạng thái mới đúng.
-- Trạng thái cũ không bị thay đổi khi transition thất bại.
-- Event chỉ phát khi transition thành công.
-- Transition không hợp lệ trả lỗi đúng.
-- Request lặp hoặc đồng thời không làm trạng thái quay lui.
+- The new state is correct.
+- The prior state stays unchanged when a transition fails.
+- Events emit only when transitions succeed.
+- Invalid transitions return the right error.
+- Repeated or concurrent requests do not regress state.
 
-## 10. Áp dụng behavior coverage vào từng lớp MVC
+## 10. Applying behavior coverage to each MVC layer
 
-Mỗi tầng có thể có hành vi riêng, nhưng không nên kiểm tra mọi thứ ở Controller test.
+Each layer has distinct behaviors, and not everything should be tested via Controller tests.
 
-### Controller và HTTP boundary
+### Controller and HTTP boundary
 
-Bao phủ:
+Cover:
 
-- URL và HTTP method.
-- Path variable, query parameter, header và body.
-- Binding và validation.
-- Authentication và authorization ở ranh giới web.
-- Status, redirect, response body và content type.
-- View name và model attributes.
+- URLs and HTTP methods.
+- Path variables, query parameters, headers, and bodies.
+- Binding and validation.
+- Authentication and authorization at the web boundary.
+- Statuses, redirects, response bodies, and content types.
+- View names and model attributes.
 - Error mapping.
 
 ### Application service
 
-Bao phủ:
+Cover:
 
-- Use case thành công.
-- Các điều kiện từ chối.
-- Trình tự phối hợp domain/repository.
-- Transaction và side effect.
-- Quy tắc idempotency.
-- Các lỗi từ dependency.
+- Successful use case execution.
+- Rejection conditions.
+- Domain/repository coordination sequence.
+- Transactions and side effects.
+- Idempotency rules.
+- Failures from dependencies.
 
 ### Domain model
 
-Bao phủ:
+Cover:
 
-- Invariant.
-- State transition hợp lệ.
-- State transition bị cấm.
-- Boundary và decision rule.
-- Kết quả tính toán.
+- Invariants.
+- Valid state transitions.
+- Forbidden state transitions.
+- Boundaries and decision rules.
+- Calculation results.
 
 ### Persistence
 
-Bao phủ:
+Cover:
 
-- Lưu và đọc trạng thái đúng.
-- Query giới hạn owner/tenant.
-- Constraint và uniqueness.
-- Transaction rollback khi lỗi.
-- Optimistic locking hoặc concurrency behavior nếu có.
+- Accurate saving and loading of state.
+- Owner/tenant-scoped queries.
+- Constraints and uniqueness.
+- Transaction rollback on errors.
+- Optimistic locking or concurrency behavior where applicable.
 
 ### View
 
-Bao phủ:
+Cover:
 
-- Dữ liệu cần thiết được render.
-- Trạng thái empty, loading hoặc error nếu có.
-- Validation message hiển thị đúng.
-- Hành động chỉ hiện khi phù hợp với quyền.
-- Nội dung không tin cậy được escape.
-- Form gửi đúng field và token cần thiết.
+- Required data is rendered.
+- Empty, loading, or error states where present.
+- Validation messages display properly.
+- Actions appear only when matching permissions.
+- Untrusted content is escaped.
+- Forms submit required fields and tokens.
 
-Ẩn nút trong View không thay thế authorization ở server. Cần có test trực tiếp gọi endpoint với actor không có quyền.
+Hiding buttons in the View does not replace server-side authorization. Add tests calling endpoints directly with unauthorized actors.
 
-## 11. Xây dựng ma trận behavior cho một endpoint MVC
+## 11. Building a behavior matrix for an MVC endpoint
 
-Ví dụ endpoint POST /orders/{id}/cancel:
+Example endpoint POST /orders/{id}/cancel:
 
-| Nhóm | Tình huống | Kết quả cần xác minh |
+| Category | Scenario | Outcome to verify |
 |---|---|---|
-| Thành công | Chủ đơn, PENDING | Redirect hoặc response thành công; trạng thái CANCELLED |
-| Authentication | Anonymous | Login redirect hoặc 401 theo client type |
-| Authorization | User khác | 403/404 theo policy; không đổi dữ liệu |
-| State | SHIPPED | Conflict; không đổi dữ liệu |
-| Resource | ID không tồn tại | 404 theo contract |
-| Input | ID sai định dạng | Binding/conversion error phù hợp |
-| CSRF | Thiếu token với session auth | Bị security filter từ chối |
-| Persistence | Lỗi khi lưu | Transaction rollback |
-| Side effect | Hủy thành công | Audit/event theo hợp đồng |
-| Retry | Gửi lại request | Không tạo side effect trùng ngoài semantics |
+| Success | Order owner, PENDING | Redirect or success response; state CANCELLED |
+| Authentication | Anonymous | Login redirect or 401 by client type |
+| Authorization | Another user | 403/404 per policy; data unchanged |
+| State | SHIPPED | Conflict; data unchanged |
+| Resource | Nonexistent ID | 404 per contract |
+| Input | Malformed ID | Appropriate binding/conversion error |
+| CSRF | Missing token under session auth | Rejected by security filter |
+| Persistence | Error while saving | Transaction rolled back |
+| Side effect | Successful cancellation | Audit/event per contract |
+| Retry | Request resubmitted | No duplicate side effects beyond semantics |
 
-Từ ma trận này, nhóm có thể quyết định test ở tầng nào. Không cần một end-to-end test cho mọi tổ hợp; nhiều quy tắc nên được kiểm thử nhanh ở domain hoặc application layer, còn một số luồng đại diện được kiểm tra xuyên suốt MVC.
+From this matrix, the team decides which layer hosts each test. An end-to-end test is not needed for every combination; many rules belong in fast domain or application tests, while representative flows run end-to-end across MVC.
 
-## 12. Chọn đúng tầng kiểm thử
+## 12. Choosing the right testing layer
 
-Một chiến lược hợp lý thường có nhiều tầng:
+A sound strategy spans multiple layers:
 
-| Tầng | Phạm vi | Loại hành vi phù hợp |
+| Layer | Scope | Suitable behaviors |
 |---|---|---|
-| Unit test | Method/domain/policy | Rule, boundary, transition, decision |
-| Application test | Use case và dependency giả lập | Orchestration, quyền, side effect |
-| MVC slice test | Controller và Spring MVC infrastructure | Mapping, binding, validation, response |
-| Security integration test | Filter chain và security config | Authentication, authorization, CSRF |
-| Persistence integration test | ORM và database | Query, constraint, transaction |
-| End-to-end test | Browser/API đến hệ thống | Luồng người dùng quan trọng |
+| Unit test | Method/domain/policy | Rules, boundaries, transitions, decisions |
+| Application test | Use case and fake/mock dependencies | Orchestration, permissions, side effects |
+| MVC slice test | Controller and Spring MVC infrastructure | Mapping, binding, validation, responses |
+| Security integration test | Filter chain and security config | Authentication, authorization, CSRF |
+| Persistence integration test | ORM and database | Queries, constraints, transactions |
+| End-to-end test | Browser/API to full system | Critical user journeys |
 
-### Tránh dồn toàn bộ behavior coverage vào E2E
+### Avoid dumping all behavior coverage into E2E
 
-End-to-end test có chi phí cao, dễ chậm và dễ flaky. Nếu một domain rule có thể được kiểm tra bằng unit test, hãy kiểm tra ở đó. E2E nên xác nhận một số hành trình đại diện và tích hợp quan trọng.
+End-to-end tests are expensive, slower, and more prone to flakiness. If a domain rule can be verified with a unit test, verify it there. E2E should confirm representative journeys and critical integrations.
 
-### Không chỉ có unit test
+### Do not rely solely on unit tests
 
-Unit test không chứng minh route được map đúng, template render đúng, security filter được cấu hình hoặc transaction database hoạt động. Cần test ở ranh giới nơi hành vi được công bố.
+Unit tests do not prove routes map properly, templates render properly, security filters are configured, or database transactions work. Test at the boundaries where behaviors are exposed.
 
-## 13. Ví dụ unit test cho domain behavior
+## 13. Example unit test for domain behavior
 
-Giả sử Order có thể hủy khi ở trạng thái PENDING:
+Suppose Order can cancel only when PENDING:
 
     public class Order {
         private final UUID id;
@@ -424,7 +424,7 @@ Giả sử Order có thể hủy khi ở trạng thái PENDING:
         }
     }
 
-Test hành vi hợp lệ:
+Testing valid behavior:
 
     @Test
     void pendingOrderCanBeCancelled() {
@@ -437,7 +437,7 @@ Test hành vi hợp lệ:
         assertEquals(OrderStatus.CANCELLED, order.status());
     }
 
-Test hành vi bị cấm:
+Testing forbidden behavior:
 
     @Test
     void shippedOrderCannotBeCancelled() {
@@ -452,11 +452,11 @@ Test hành vi bị cấm:
         assertEquals(OrderStatus.SHIPPED, order.status());
     }
 
-Test thứ hai không chỉ xác nhận có exception mà còn xác nhận trạng thái không đổi. Đây là assertion về hành vi quan trọng.
+The second test asserts not only that an exception is thrown, but also that state remains unchanged. That is an essential behavioral assertion.
 
-## 14. Ví dụ application service test
+## 14. Example application service test
 
-Use case cần tải đơn, kiểm tra quyền và yêu cầu domain hủy. Khi quyền bị từ chối, repository không được lưu và event không được phát.
+The use case loads the order, checks permissions, and asks the domain to cancel. When permission is denied, the repository must not save and events must not publish.
 
     @Test
     void nonOwnerCannotCancelOrder() {
@@ -479,11 +479,11 @@ Use case cần tải đơn, kiểm tra quyền và yêu cầu domain hủy. Khi 
         assertEquals(OrderStatus.PENDING, order.status());
     }
 
-Test này bao phủ một hành vi application: actor không có quyền bị từ chối trước khi ghi dữ liệu hoặc phát event. Nó không thay thế test cho access policy; policy cần test riêng các tổ hợp owner, admin, tenant và action.
+This test covers one application behavior: unauthorized actors are rejected before persistence writes or event publication. It does not replace access-policy tests; the policy needs dedicated tests across owner, admin, tenant, and action combinations.
 
-## 15. Ví dụ MVC test với MockMvc
+## 15. Example MVC test with MockMvc
 
-MockMvc giúp kiểm tra HTTP contract và Spring MVC mapping mà không cần khởi chạy server thật cho mỗi test.
+MockMvc verifies HTTP contracts and Spring MVC mappings without booting a full server per test.
 
     @WebMvcTest(OrderController.class)
     class OrderControllerTest {
@@ -506,11 +506,11 @@ MockMvc giúp kiểm tra HTTP contract và Spring MVC mapping mà không cần k
         }
     }
 
-Ví dụ giả định Controller dùng form login và Post/Redirect/Get. Nếu endpoint là REST API, response có thể là 200, 202 hoặc 204 theo contract. Nếu test chỉ dùng @WithMockUser, nó tạo security context giả và không kiểm tra quy trình login/session thật.
+This assumes the Controller uses form login and Post/Redirect/Get. For REST APIs, responses might be 200, 202, or 204 per contract. When tests use `@WithMockUser`, they inject a mock security context and do not test real login/session flows.
 
-### Test request bị từ chối
+### Testing rejected requests
 
-Có thể kiểm tra anonymous và user thiếu quyền:
+Test anonymous and unauthorized users:
 
     @Test
     void anonymousRequestIsNotAllowed() throws Exception {
@@ -527,9 +527,9 @@ Có thể kiểm tra anonymous và user thiếu quyền:
                 .andExpect(status().isForbidden());
     }
 
-Status cụ thể phụ thuộc cấu hình AuthenticationEntryPoint và AccessDeniedHandler. Hãy kiểm tra đúng contract của ứng dụng.
+Specific statuses depend on AuthenticationEntryPoint and AccessDeniedHandler configuration. Verify against the application's actual contract.
 
-### Test CSRF riêng
+### Testing CSRF separately
 
     @Test
     @WithMockUser(username = "alice", roles = "USER")
@@ -538,11 +538,11 @@ Status cụ thể phụ thuộc cấu hình AuthenticationEntryPoint và AccessD
                 .andExpect(status().isForbidden());
     }
 
-Test này xác nhận security filter chain từ chối request thiếu token. Nó không xác nhận object-level authorization; đó là hành vi cần test riêng.
+This test confirms the security filter chain rejects requests missing a token. It does not verify object-level authorization; that is a separate behavior requiring its own test.
 
-## 16. Kiểm thử response và View behavior
+## 16. Testing response and View behavior
 
-Với server-rendered MVC, status 200 chưa đủ. Cần xác nhận đúng View và Model attributes:
+In server-rendered MVC, status 200 is not enough. Verify the exact View and Model attributes:
 
     mockMvc.perform(get("/orders/42"))
             .andExpect(status().isOk())
@@ -550,64 +550,64 @@ Với server-rendered MVC, status 200 chưa đủ. Cần xác nhận đúng View
             .andExpect(model().attributeExists("order"))
             .andExpect(model().attribute("canCancel", true));
 
-Có thể bổ sung template integration test để xác nhận:
+Template integration tests can additionally verify:
 
-- Tên đơn và trạng thái được render.
-- Nút hủy xuất hiện khi canCancel là true.
-- Nút không xuất hiện khi canCancel là false.
-- Validation error được hiển thị cạnh field.
-- Nội dung người dùng nhập được escape.
+- Order name and status render properly.
+- The cancel button appears when canCancel is true.
+- The button does not appear when canCancel is false.
+- Validation errors render next to fields.
+- User-entered content is escaped.
 
-Nếu dùng Thymeleaf, test render template thực tế để phát hiện lỗi biểu thức hoặc fragment. Controller slice test có thể kiểm tra model và view name nhưng chưa chắc xác nhận mọi chi tiết HTML cuối cùng.
+When using Thymeleaf, test rendering real templates to catch expression or fragment errors. Controller slice tests verify models and view names, but may miss final HTML rendering bugs.
 
-## 17. Kiểm thử persistence và transaction behavior
+## 17. Testing persistence and transaction behavior
 
-Các hành vi liên quan database cần test với repository hoặc database phù hợp.
+Database-related behaviors require tests with an appropriate repository or database.
 
-Ví dụ:
+Examples:
 
-- Hủy đơn thành công được lưu.
-- Request bị từ chối không ghi dữ liệu.
-- Exception trong transaction làm rollback.
-- Unique constraint được thực thi.
-- Query không trả dữ liệu của tenant khác.
-- Optimistic lock phát hiện cập nhật đồng thời.
-- Retry không tạo bản ghi audit hoặc event trùng.
+- Successful order cancellation is persisted.
+- Rejected requests write no data.
+- Exceptions inside a transaction trigger rollback.
+- Unique constraints are enforced.
+- Queries never return another tenant's data.
+- Optimistic locks detect concurrent updates.
+- Retries do not create duplicate audit records or events.
 
-Một unit test mock repository chỉ xác nhận code yêu cầu gọi save hoặc không gọi save. Nó không chứng minh SQL, mapping, transaction hoặc constraint hoạt động. Với những hành vi đó, dùng integration test với database thật hoặc Testcontainers phù hợp.
+A unit test mocking a repository only verifies whether code asked to call save or not. It does not prove SQL, mappings, transactions, or constraints work. Use integration tests with a real database or Testcontainers for those behaviors.
 
-### Kiểm tra rollback
+### Testing rollback
 
-Có thể cố tình làm một dependency thất bại sau thao tác ghi trong cùng transaction, sau đó đọc lại database để xác nhận dữ liệu đã rollback. Test phải chạy qua Spring transaction proxy; tự tạo service bằng new sẽ không kiểm tra được annotation transaction.
+You can intentionally fail a dependency after a write within the same transaction, then re-read the database to confirm rollback. The test must execute through the Spring transaction proxy; instantiating the service directly with `new` will not test transaction annotations.
 
-## 18. Kiểm thử hành vi bảo mật
+## 18. Testing security behaviors
 
-Security behavior thường có rủi ro cao và cần được đưa rõ vào danh mục.
+Security behaviors carry high risk and belong explicitly in the catalog.
 
-Bao phủ:
+Cover:
 
-- Anonymous và authenticated user.
-- Role/authority đủ và thiếu.
-- Owner và non-owner.
-- Tenant đúng và tenant khác.
-- Quyền đọc khác quyền sửa/xóa.
-- Field nhạy cảm không thể bị mass assignment.
-- CSRF token hợp lệ và thiếu.
-- Session logout và timeout.
-- Không lộ dữ liệu khi trả 403/404.
-- Request bị từ chối không gây side effect.
+- Anonymous vs. authenticated users.
+- Sufficient vs. insufficient roles/authorities.
+- Owner vs. non-owner.
+- Correct tenant vs. other tenant.
+- Read permission distinct from edit/delete permission.
+- Sensitive fields immune to mass assignment.
+- Valid vs. missing CSRF tokens.
+- Session logout and timeout.
+- No data leaks on 403/404 responses.
+- Rejected requests produce zero side effects.
 
-Một ma trận actor–resource–action giúp tránh chỉ test role. Ví dụ hai user cùng role USER nhưng chỉ owner mới được sửa tài nguyên.
+An actor–resource–action matrix helps avoid testing only roles. For example, two users both hold role USER, yet only the owner may modify the resource.
 
-### Test không được dựa vào giao diện
+### Tests must not rely on the UI
 
-Ẩn nút không có nghĩa endpoint an toàn. Hãy gọi trực tiếp endpoint bằng MockMvc hoặc API test với actor không có quyền. Đồng thời kiểm tra dữ liệu không đổi sau request bị từ chối.
+Hiding a button does not secure an endpoint. Call endpoints directly using MockMvc or API tests with unauthorized actors. Also verify data stays unchanged after rejected requests.
 
-## 19. Đo coverage tự động bằng JaCoCo
+## 19. Measuring coverage automatically with JaCoCo
 
-JaCoCo có thể tạo báo cáo coverage cho Java code. Với Maven, có thể thêm plugin JaCoCo vào build để thu thập execution data và tạo report.
+JaCoCo generates coverage reports for Java code. In Maven, add the JaCoCo plugin to collect execution data and produce reports.
 
-Ví dụ cấu hình rút gọn:
+Condensed configuration example:
 
     <plugin>
         <groupId>org.jacoco</groupId>
@@ -629,47 +629,47 @@ Ví dụ cấu hình rút gọn:
         </executions>
     </plugin>
 
-Chạy:
+Run:
 
     mvn clean verify
 
-Báo cáo HTML thường nằm dưới target/site/jacoco/index.html. Đường dẫn có thể thay đổi theo module hoặc cấu hình build.
+HTML reports typically appear under target/site/jacoco/index.html. Paths may vary by module or build setup.
 
-JaCoCo cung cấp thông tin về instruction, line, branch, complexity và các class/method chưa được thực thi. Nó không tự biết một acceptance criterion hoặc business behavior đã được kiểm chứng hay chưa.
+JaCoCo reports instruction, line, branch, complexity, and unexecuted classes/methods. It cannot tell whether an acceptance criterion or business behavior has been verified.
 
-### Dùng coverage làm tín hiệu
+### Using coverage as a signal
 
-Có thể đặt ngưỡng cho branch hoặc line coverage ở module quan trọng, nhưng không nên chọn ngưỡng chỉ để đạt một con số đẹp. Đánh giá:
+Thresholds for branch or line coverage can be set on critical modules, though thresholds should not be picked merely for a flattering number. Evaluate:
 
-- Mã nghiệp vụ quan trọng có test chưa?
-- Các nhánh từ chối có được xác minh không?
-- Thay đổi mới có làm giảm coverage không?
-- Test có assertion đủ mạnh không?
-- Có phần code chưa test nhưng rủi ro thấp và có lý do rõ không?
+- Does critical business code have tests?
+- Are rejection branches verified?
+- Do new changes decrease coverage?
+- Are assertions strong enough?
+- Are uncovered sections low-risk with clear rationale?
 
-Không loại bỏ test hoặc viết test vô nghĩa chỉ để làm report đạt ngưỡng.
+Never delete tests or write meaningless tests just to satisfy a threshold.
 
-## 20. Mutation testing để đánh giá sức mạnh của test
+## 20. Mutation testing to evaluate test strength
 
-Mutation testing tạo ra các thay đổi nhỏ có chủ ý trong code, gọi là mutants. Ví dụ:
+Mutation testing introduces small intentional faults into code, called mutants. Examples:
 
-- Đổi toán tử lớn hơn thành lớn hơn hoặc bằng.
-- Đổi AND thành OR.
-- Bỏ điều kiện kiểm tra owner.
-- Thay số lượng cộng thêm 1 thành cộng thêm 2.
-- Bỏ lời gọi publish event.
-- Thay status code hoặc nhánh xử lý lỗi.
+- Changing greater-than to greater-than-or-equal.
+- Changing AND to OR.
+- Removing an owner check.
+- Changing plus 1 to plus 2 on a quantity.
+- Removing an event publish call.
+- Altering a status code or error branch.
 
-Nếu test thất bại khi mutant được đưa vào, mutant bị killed. Nếu test vẫn xanh, mutant sống sót (survived) và có thể chỉ ra một khoảng trống trong test suite hoặc một thay đổi không ảnh hưởng hành vi.
+If tests fail when a mutant is introduced, the mutant is killed. If tests still pass, the mutant survived and may signal a gap in the test suite or a change with no behavioral impact.
 
-Mutation score thường được tính:
+Mutation score is typically calculated as:
 
     mutation score =
         killed mutants / (valid mutants - excluded mutants) * 100%
 
-Cần loại trừ mutant tương đương (equivalent mutants) và phân tích các mutant bị timeout hoặc không chạy. Một mutation score cao không tự chứng minh mọi hành vi đã được bao phủ, nhưng giúp đánh giá test có phát hiện các lỗi nhỏ có ý nghĩa hay không.
+Exclude equivalent mutants and analyze timed-out or unrun mutants. A high mutation score does not prove all behaviors are covered, yet it gauges whether tests detect meaningful small defects.
 
-### Ví dụ
+### Example
 
 Code:
 
@@ -677,196 +677,196 @@ Code:
         reserve(quantity);
     }
 
-Mutant có thể đổi quantity lớn hơn 0 thành quantity lớn hơn hoặc bằng 0. Nếu test chỉ kiểm tra quantity bằng 1, mutant vẫn sống. Bổ sung test quantity bằng 0 sẽ phát hiện sai lệch ở biên.
+A mutant may change quantity greater than 0 to quantity greater than or equal to 0. If tests only pass quantity 1, the mutant survives. Adding a test with quantity 0 catches the boundary discrepancy.
 
-Mutation testing nên tập trung vào domain rule, authorization và logic có rủi ro cao trước khi áp dụng rộng cho toàn repository.
+Focus mutation testing on domain rules, authorization, and high-risk logic before applying it broadly across an entire repository.
 
-## 21. Phát hiện khoảng trống trong bộ test
+## 21. Detecting gaps in the test suite
 
-Một cách review thực tế là đi từ hành vi đến test và từ test quay lại hành vi.
+A practical review walks from behavior to test and back from test to behavior.
 
-### Từ hành vi đến test
+### From behavior to test
 
-Với mỗi dòng trong behavior catalog, hỏi:
+For each row in the behavior catalog, ask:
 
-- Có test cụ thể không?
-- Test chạy ở tầng nào?
-- Có điều kiện ban đầu đúng không?
-- Assertion xác nhận đúng kết quả không?
-- Có xác nhận trạng thái hoặc side effect không?
-- Test có thể thất bại nếu hành vi bị phá không?
+- Is there a concrete test?
+- Which layer does the test run at?
+- Are preconditions set accurately?
+- Do assertions verify the exact outcome?
+- Are state changes or side effects verified?
+- Would the test fail if the behavior broke?
 
-### Từ test đến hành vi
+### From test to behavior
 
-Với mỗi test, hỏi:
+For each test, ask:
 
-- Nó bảo vệ yêu cầu nào?
-- Nó có trùng với test khác không?
-- Nó chỉ kiểm tra implementation detail hay hành vi?
-- Nó có assertion có ý nghĩa không?
-- Có thể loại bỏ test mà không mất bằng chứng nào không?
+- Which requirement does it protect?
+- Does it duplicate another test?
+- Does it test implementation details or observable behavior?
+- Does it have meaningful assertions?
+- Could the test be removed without losing any proof?
 
-Test không truy được về hành vi hoặc rủi ro nào có thể là test thừa, nhưng cần xem xét trước khi xóa vì nó có thể bảo vệ một contract kỹ thuật quan trọng.
+A test that cannot be traced to any behavior or risk may be redundant, though review carefully before deleting since it might guard an important technical contract.
 
-### Dấu hiệu của test yếu
+### Signs of weak tests
 
-- Chỉ assert response không null.
-- Chỉ kiểm tra status 200 cho mọi tình huống.
-- Không kiểm tra state sau thao tác.
-- Không xác nhận side effect hoặc sự vắng mặt của side effect.
-- Dùng cùng một actor cho cả positive và negative path.
-- Không có dữ liệu ở trạng thái biên.
-- Mock mọi dependency nên không kiểm tra integration cần thiết.
-- Test phụ thuộc thứ tự chạy hoặc dùng dữ liệu dùng chung không được reset.
-- Assertion không phân biệt được kết quả đúng và một số kết quả sai.
+- Asserting only that response is non-null.
+- Asserting only status 200 across all cases.
+- Not checking post-operation state.
+- Not checking side effects or the absence of side effects.
+- Using the same actor for both positive and negative paths.
+- No boundary-state data.
+- Mocking every dependency and skipping necessary integration checks.
+- Tests depending on execution order or unreset shared data.
+- Assertions unable to distinguish valid outcomes from some invalid ones.
 
-## 22. Ưu tiên coverage theo rủi ro
+## 22. Prioritizing coverage by risk
 
-Không phải hành vi nào cũng có cùng mức độ quan trọng. Khi thời gian hạn chế, ưu tiên theo tác động và khả năng xảy ra.
+Not every behavior carries equal importance. When time is limited, prioritize by impact and likelihood.
 
-Có thể đánh giá:
+Consider:
 
-- Impact: Nếu sai, hậu quả là gì?
-- Likelihood: Khả năng lỗi xuất hiện cao đến đâu?
-- Exposure: Chức năng được dùng thường xuyên hoặc mở ra bên ngoài không?
-- Change frequency: Code thay đổi thường xuyên không?
-- Complexity: Có nhiều điều kiện, trạng thái hoặc tích hợp không?
-- Detectability: Lỗi có dễ được phát hiện trước khi gây thiệt hại không?
+- Impact: If broken, what is the consequence?
+- Likelihood: How probable is a bug?
+- Exposure: Is the feature heavily used or externally exposed?
+- Change frequency: Does the code change often?
+- Complexity: Are there many conditions, states, or integrations?
+- Detectability: Would failures be caught easily before causing damage?
 
-Ví dụ:
+Example:
 
-| Hành vi | Rủi ro | Ưu tiên test |
+| Behavior | Risk | Test priority |
 |---|---|---|
-| Authorization trên tài nguyên riêng tư | Rất cao | Bắt buộc |
-| Tính tổng tiền hoặc tồn kho | Rất cao | Bắt buộc |
-| Transaction và rollback | Cao | Cao |
-| Validation form cơ bản | Trung bình–cao | Cao |
-| Empty state của trang nội dung | Thấp–trung bình | Theo mức sử dụng |
-| Căn lề một nhãn trang trí | Thấp | Visual test chọn lọc |
+| Authorization on private resources | Critical | Mandatory |
+| Calculating totals or stock | Critical | Mandatory |
+| Transactions and rollback | High | High |
+| Basic form validation | Medium–high | High |
+| Empty state on content page | Low–medium | By usage |
+| Alignment of a decorative label | Low | Selective visual test |
 
-Không dùng risk score để bỏ qua yêu cầu pháp lý, bảo mật hoặc acceptance criteria bắt buộc. Risk-based testing giúp ưu tiên chiều sâu, không xóa trách nhiệm kiểm thử.
+Never use risk scores to skip legal, security, or mandatory acceptance criteria. Risk-based testing prioritizes depth rather than eliminating testing responsibility.
 
-## 23. Coverage trong thay đổi và code review
+## 23. Coverage in changes and code reviews
 
-Mỗi pull request có thể ghi rõ:
+Every pull request can specify:
 
-- Hành vi nào được thêm hoặc thay đổi?
-- Behavior ID hoặc acceptance criteria nào liên quan?
-- Test mới nằm ở tầng nào?
-- Có test positive và negative path không?
-- Có thay đổi contract HTTP, View hoặc event không?
-- Có ảnh hưởng security, transaction hoặc data migration không?
-- Coverage report có giảm ở vùng code quan trọng không?
-- Có khoảng trống nào được chấp nhận và ai chịu trách nhiệm?
+- Which behaviors were added or changed?
+- Which Behavior IDs or acceptance criteria are involved?
+- Which layer do new tests belong to?
+- Are both positive and negative paths tested?
+- Did HTTP, View, or event contracts change?
+- Are security, transactions, or data migrations affected?
+- Did coverage drop in critical code areas?
+- Are any gaps accepted, and who owns them?
 
-Reviewer nên kiểm tra test có thể phát hiện lỗi thực tế. Không chỉ đếm số test method hoặc nhìn tỷ lệ coverage tổng.
+Reviewers should check whether tests can catch real bugs rather than merely counting test methods or looking at aggregate coverage percentages.
 
-### Khi hành vi thay đổi
+### When behavior changes
 
-Nếu sản phẩm chủ ý đổi hành vi, hãy cập nhật:
+If product behavior changes intentionally, update:
 
-1. Acceptance criteria hoặc behavior catalog.
-2. Traceability matrix.
-3. Test kỳ vọng cũ.
-4. Test mới cho behavior mới.
-5. Tài liệu API/View hoặc runbook liên quan.
+1. Acceptance criteria or the behavior catalog.
+2. The traceability matrix.
+3. Tests expecting the old behavior.
+4. New tests for the new behavior.
+5. Related API/View docs or runbooks.
 
-Không sửa expected result chỉ để làm test xanh nếu chưa xác nhận thay đổi là đúng theo yêu cầu.
+Never edit expected results just to make tests pass without confirming the change aligns with requirements.
 
-## 24. Giữ test ổn định và có thể lặp lại
+## 24. Keeping tests stable and repeatable
 
-Một bộ test behavior chỉ hữu ích nếu có thể chạy ổn định.
+A behavior test suite is useful only when it runs reliably.
 
-- Mỗi test tự chuẩn bị dữ liệu cần thiết.
-- Không phụ thuộc thứ tự test.
-- Reset repository hoặc database giữa test.
-- Dùng clock giả lập cho quy tắc thời gian.
-- Tránh sleep cố định để chờ async; dùng Awaitility hoặc cơ chế đồng bộ có timeout.
-- Không gọi dịch vụ production thật trong test.
-- Dùng fixture thể hiện rõ actor, resource và state.
-- Kiểm tra race condition bằng test concurrency có đồng bộ.
-- Ghi nhận lý do khi một test bị disabled hoặc flaky.
+- Each test prepares its own needed data.
+- No dependence on test execution order.
+- Reset repositories or databases between tests.
+- Use fake clocks for time-based rules.
+- Avoid fixed sleeps to wait for async work; use Awaitility or bounded synchronization.
+- Never call real production services in tests.
+- Use fixtures showing actor, resource, and state clearly.
+- Test race conditions with synchronized concurrency tests.
+- Document reasons whenever a test is disabled or flaky.
 
-Với quy tắc thời gian, inject Clock giúp test thời điểm biên có tính xác định. Với ID ngẫu nhiên, giữ ID trong biến để assertion và trace rõ ràng.
+For time-based rules, injecting a Clock makes boundary timestamps deterministic. For random IDs, capture IDs in variables for clear assertions and tracing.
 
-## 25. Quy trình đánh giá behavior coverage
+## 25. Behavior coverage review workflow
 
-Có thể áp dụng quy trình sau trong design review:
+You can follow this workflow during design review:
 
-1. Chọn use case hoặc thay đổi cần đánh giá.
-2. Đọc acceptance criteria, business rule và API/View contract.
-3. Liệt kê actor, resource, state và action.
-4. Xác định positive, negative, boundary và error scenarios.
-5. Bổ sung security, persistence và side effect behaviors.
-6. Gán ID cho từng hành vi và mức rủi ro.
-7. Liên kết mỗi hành vi với test hiện có hoặc test cần viết.
-8. Xác định tầng test phù hợp cho từng hành vi.
-9. Đọc assertion để xác nhận test thực sự chứng minh kết quả.
-10. Xem line/branch coverage để tìm code chưa được thực thi.
-11. Dùng mutation testing cho vùng logic quan trọng khi phù hợp.
-12. Ghi rõ missing, partial hoặc deferred behaviors.
-13. Đề xuất test bổ sung trước khi chấp nhận thay đổi có rủi ro cao.
-14. Cập nhật ma trận khi contract hoặc nghiệp vụ thay đổi.
+1. Select the use case or change to evaluate.
+2. Read acceptance criteria, business rules, and API/View contracts.
+3. List actors, resources, states, and actions.
+4. Identify positive, negative, boundary, and error scenarios.
+5. Add security, persistence, and side-effect behaviors.
+6. Assign IDs and risk levels to each behavior.
+7. Link each behavior to existing tests or tests to write.
+8. Determine the appropriate test layer per behavior.
+9. Read assertions to ensure tests actually prove outcomes.
+10. Check line/branch coverage to spot unexecuted code.
+11. Apply mutation testing on critical logic where appropriate.
+12. Explicitly mark missing, partial, or deferred behaviors.
+13. Request additional tests before approving high-risk changes.
+14. Update the matrix when contracts or business rules change.
 
-## 26. Ví dụ review tổng hợp
+## 26. Comprehensive review example
 
-Một pull request thêm chức năng cập nhật số lượng sách trong ứng dụng MVC. Reviewer không nên chỉ xem Controller có test GET và POST hay chưa.
+A pull request adds book-quantity updates to an MVC app. The reviewer should not check only whether the Controller has GET and POST tests.
 
-Danh mục hành vi có thể là:
+A behavior catalog might be:
 
-| ID | Hành vi | Test phù hợp |
+| ID | Behavior | Appropriate test |
 |---|---|---|
-| BOOK-QTY-01 | Số lượng hợp lệ được cập nhật | Application + MVC |
-| BOOK-QTY-02 | Số lượng bằng 0 được chấp nhận | Boundary unit + MVC |
-| BOOK-QTY-03 | Số lượng âm bị từ chối | Validation + domain |
-| BOOK-QTY-04 | ID không tồn tại trả 404 | MVC |
-| BOOK-QTY-05 | User không có quyền không cập nhật được | Security + application |
-| BOOK-QTY-06 | Dữ liệu không đổi khi validation thất bại | Persistence integration |
-| BOOK-QTY-07 | Hai View hiển thị số lượng mới | MVC/template integration |
-| BOOK-QTY-08 | Hai request cập nhật đồng thời không làm mất dữ liệu theo policy | Concurrency integration |
+| BOOK-QTY-01 | Valid quantity is updated | Application + MVC |
+| BOOK-QTY-02 | Zero quantity is accepted | Boundary unit + MVC |
+| BOOK-QTY-03 | Negative quantity is rejected | Validation + domain |
+| BOOK-QTY-04 | Nonexistent ID returns 404 | MVC |
+| BOOK-QTY-05 | Unauthorized user cannot update | Security + application |
+| BOOK-QTY-06 | Data stays unchanged on validation failure | Persistence integration |
+| BOOK-QTY-07 | Both Views display the new quantity | MVC/template integration |
+| BOOK-QTY-08 | Concurrent update requests lose no data per policy | Concurrency integration |
 
-Reviewer kiểm tra test BOOK-QTY-07 phải tải cả hai View sau khi cập nhật và xác nhận nội dung phản ánh cùng nguồn dữ liệu. Chỉ assert hai endpoint trả 200 chưa chứng minh yêu cầu đó.
+The reviewer checks that the BOOK-QTY-07 test loads both Views after updating and verifies content reflects the same data source. Simply asserting both endpoints return 200 does not prove that requirement.
 
-Nếu code có branch cho số lượng âm và dương nhưng test chỉ gửi số dương, branch report có thể phát hiện nhánh chưa chạy. Tuy nhiên, behavior catalog mới giải thích vì sao cần test số âm và kết quả dữ liệu không đổi.
+If code branches on negative vs. positive quantities while tests only send positive values, branch reports can spot the uncovered branch. Still, the behavior catalog explains why testing negative quantities and unchanged persistence state matters.
 
-## 27. Checklist đánh giá mức bao phủ hành vi
+## 27. Behavior coverage assessment checklist
 
-### Danh mục và truy vết
+### Catalog and traceability
 
-- Yêu cầu và business rule quan trọng đã được chuyển thành hành vi cụ thể.
-- Mỗi hành vi có actor, precondition, action và expected outcome.
-- Hành vi có ID hoặc cách tham chiếu ổn định.
-- Mỗi hành vi được liên kết với test và tầng test.
-- Missing/partial/deferred có lý do và owner.
+- Critical requirements and business rules have been translated into concrete behaviors.
+- Each behavior has an actor, preconditions, action, and expected outcome.
+- Behaviors have stable IDs or references.
+- Each behavior is linked to tests and test layers.
+- Missing/partial/deferred items have rationale and owners.
 
-### Thiết kế test
+### Test design
 
-- Có positive và negative path.
-- Có phân vùng tương đương và giá trị biên.
-- Decision table hoặc state transition được dùng khi có nhiều điều kiện/trạng thái.
-- Security, error và side effect behaviors được bao phủ.
-- Assertion kiểm tra kết quả và dữ liệu sau thao tác.
-- Test không chỉ xác nhận code đã chạy.
+- Positive and negative paths exist.
+- Equivalence partitioning and boundary values are covered.
+- Decision tables or state transitions are used when multiple conditions/states exist.
+- Security, error, and side-effect behaviors are covered.
+- Assertions verify post-operation results and state.
+- Tests verify more than code execution.
 
-### Các tầng MVC
+### MVC layers
 
-- Controller mapping, binding, validation và response được kiểm tra.
-- Application use case và domain invariant được kiểm tra.
-- Persistence, transaction và concurrency được kiểm tra khi liên quan.
-- View render và form contract được kiểm tra.
-- Authentication, authorization và CSRF được kiểm tra.
-- Integration và E2E bao phủ các luồng đại diện.
+- Controller mapping, binding, validation, and responses are tested.
+- Application use cases and domain invariants are tested.
+- Persistence, transactions, and concurrency are tested where relevant.
+- View rendering and form contracts are tested.
+- Authentication, authorization, and CSRF are tested.
+- Integration and E2E cover representative journeys.
 
-### Chất lượng bộ test
+### Test suite quality
 
-- Test độc lập, ổn định và có thể lặp lại.
-- Coverage report được dùng để tìm vùng code chưa chạy.
-- Mutation testing được cân nhắc cho logic rủi ro cao.
-- Không chạy theo 100% coverage bằng assertion yếu.
-- Pull request nêu rõ behavior coverage và khoảng trống còn lại.
+- Tests are independent, stable, and repeatable.
+- Coverage reports are used to find unexecuted code.
+- Mutation testing is considered for high-risk logic.
+- 100% coverage is not chased with weak assertions.
+- Pull requests clearly state behavior coverage and remaining gaps.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra mức bao phủ hành vi bắt đầu từ câu hỏi hệ thống phải phản ứng thế nào trong từng tình huống. Danh mục hành vi và ma trận truy vết liên kết yêu cầu với test; phân vùng tương đương, giá trị biên, decision table và state transition giúp chọn tình huống có ý nghĩa. Trong MVC, cần kiểm tra từ HTTP boundary đến application/domain, persistence và View, đặt mỗi hành vi ở tầng test phù hợp.
+Reviewing behavior coverage begins with asking how the system must react in each scenario. A behavior catalog and traceability matrix connect requirements to tests; equivalence partitioning, boundary values, decision tables, and state transitions select meaningful cases. In MVC, testing must span from the HTTP boundary to application/domain, persistence, and View, placing each behavior at the appropriate test layer.
 
-Line và branch coverage cho biết code đã được thực thi đến đâu; mutation testing cho biết test có phát hiện một số thay đổi sai hay không. Các tín hiệu này bổ sung cho việc review assertion và traceability. Một bộ test có độ bao phủ hành vi tốt chứng minh được cả đường thành công, đường từ chối, trạng thái sau thao tác và side effect quan trọng, từ đó tạo cơ sở đáng tin cậy hơn cho design review và thay đổi hệ thống.
+Line and branch coverage reveal how much code executed; mutation testing reveals whether tests catch certain injected faults. These signals supplement reviewing assertions and traceability. A test suite with strong behavior coverage proves success paths, rejection paths, post-operation state, and key side effects, establishing a more trustworthy basis for design reviews and system changes.

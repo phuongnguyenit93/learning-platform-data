@@ -1,22 +1,22 @@
-# Mã hóa URI, query string và thân request
+# URI, Query String, and Request Body Encoding
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt request target, URI path, query string, request parameter và request body.
-- Giải thích percent-encoding và cách mã hóa ký tự Unicode thành byte UTF-8 trước khi biểu diễn trong URI.
-- Phân biệt cách mã hóa một path segment, query parameter và dữ liệu form application/x-www-form-urlencoded.
-- Hiểu cách Tomcat giải mã URI bằng URIEncoding, cùng tác động của useBodyEncodingForURI.
-- Thiết lập character encoding của request đúng thời điểm trong Servlet API.
-- Phân biệt body dạng form, JSON, multipart và dữ liệu nhị phân.
-- Chọn đúng API để đọc parameter hoặc body, tránh đọc body hai lần và tránh lỗi sai encoding.
-- Cấu hình giới hạn request, parameter, header và multipart phù hợp với tải và yêu cầu bảo mật.
-- Điều tra các lỗi mojibake, dấu tiếng Việt sai, 400 Bad Request, thiếu parameter và request body bị cắt hoặc bị từ chối.
+- Distinguish request target, URI path, query string, request parameters, and request body.
+- Explain percent-encoding and how Unicode characters are encoded as UTF-8 bytes before appearing in a URI.
+- Distinguish encoding rules for a path segment, query parameters, and `application/x-www-form-urlencoded` form data.
+- Understand how Tomcat decodes URIs with `URIEncoding`, along with the effects of `useBodyEncodingForURI`.
+- Set request character encoding at the right time in the Servlet API.
+- Distinguish form, JSON, multipart, and binary request bodies.
+- Choose the proper API to read parameters or bodies without double-reading or encoding errors.
+- Configure request, parameter, header, and multipart limits suited to workload and security requirements.
+- Troubleshoot mojibake, corrupted Vietnamese diacritics, `400 Bad Request`, missing parameters, and truncated or rejected request bodies.
 
-## 2. Cấu trúc một HTTP request
+## 2. Structure of an HTTP Request
 
-Một request HTTP thường có request line, các header và phần body tùy phương thức/nội dung. Với HTTP/1.1, ví dụ:
+An HTTP request normally comprises a request line, headers, and an optional body depending on method and payload. In HTTP/1.1, for example:
 
 ~~~http
 POST /shop/search?q=tomcat&page=2 HTTP/1.1
@@ -27,17 +27,17 @@ Content-Length: 21
 keyword=Apache+Tomcat
 ~~~
 
-Các phần có ý nghĩa khác nhau:
+Each part has a distinct role:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Request target / URI | /shop/search?q=tomcat&page=2 | Đường dẫn tài nguyên và phần query |
-| Path | /shop/search | Xác định tài nguyên hoặc endpoint |
-| Query string | q=tomcat&page=2 | Dữ liệu nằm sau dấu ? trong URI |
-| Header | Content-Type: ... | Mô tả metadata của request |
-| Body | keyword=Apache+Tomcat | Dữ liệu gửi trong phần thân request |
+| Request target / URI | `/shop/search?q=tomcat&page=2` | Resource path and query portion |
+| Path | `/shop/search` | Identifies the resource or endpoint |
+| Query string | `q=tomcat&page=2` | Data after `?` in the URI |
+| Header | `Content-Type: ...` | Request metadata |
+| Body | `keyword=Apache+Tomcat` | Data carried in the request body |
 
-Query string và body đều có thể mang dữ liệu dạng parameter, nhưng chúng đi qua các quy tắc mã hóa và thời điểm phân tích khác nhau. Không nên gọi chung tất cả là “URL encoding”.
+Both query strings and bodies can carry parameter-style data, yet they follow different encoding rules and parsing stages. Avoid loosely referring to everything as "URL encoding".
 
 ~~~mermaid
 flowchart TD
@@ -56,78 +56,78 @@ flowchart TD
     B --> BIN[Binary stream]
 ~~~
 
-## 3. Percent-encoding và Unicode
+## 3. Percent-Encoding and Unicode
 
-### 3.1. Vì sao URI cần percent-encoding?
+### 3.1. Why Do URIs Require Percent-Encoding?
 
-URI có một tập ký tự được phép xuất hiện trực tiếp và một tập ký tự có ý nghĩa phân cách cú pháp, chẳng hạn /, ?, &, = và #. Khi dữ liệu cần chứa ký tự không phù hợp hoặc ký tự có thể bị hiểu nhầm là dấu phân cách, client biểu diễn byte của dữ liệu bằng dạng percent-encoded:
+A URI allows a specific set of characters directly and reserves another set as syntax delimiters, such as `/`, `?`, `&`, `=`, and `#`. When data contains disallowed characters or characters that could be mistaken for delimiters, the client encodes the data bytes in percent-encoded form:
 
 ~~~text
 %HH
 ~~~
 
-HH là hai chữ số hexadecimal biểu diễn một byte. Percent-encoding làm cho dữ liệu có thể được truyền trong URI; nó không mã hóa bí mật và không thay thế HTTPS.
+`HH` represents two hexadecimal digits for one byte. Percent-encoding makes data safe to transport inside a URI; it is not encryption and does not replace HTTPS.
 
-Ví dụ:
+Examples:
 
-| Ký tự | Byte UTF-8 | Biểu diễn percent-encoded |
+| Character | UTF-8 bytes | Percent-encoded form |
 |---|---|---|
-| dấu cách | 20 | %20 |
-| Đ | C4 90 | %C4%90 |
-| à | C3 A0 | %C3%A0 |
-| ẵ | E1 BA B5 | %E1%BA%B5 |
-| % | 25 | %25 |
-| & | 26 | %26 khi dùng làm dữ liệu trong giá trị parameter |
+| space | `20` | `%20` |
+| `Đ` | `C4 90` | `%C4%90` |
+| `à` | `C3 A0` | `%C3%A0` |
+| `ẵ` | `E1 BA B5` | `%E1%BA%B5` |
+| `%` | `25` | `%25` |
+| `&` | `26` | `%26` when used as data inside a parameter value |
 
-Quy tắc quan trọng: mã hóa ký tự Unicode thành byte theo một charset, thường là UTF-8, rồi biểu diễn từng byte bằng %HH. Không lấy mã Unicode dạng U+... rồi đặt trực tiếp sau dấu %.
+Key rule: encode Unicode characters into bytes using a charset—normally UTF-8—and then represent each byte as `%HH`. Never take a Unicode code point `U+...` and put it directly after `%`.
 
-Ví dụ, chuỗi Đà Nẵng có thể được biểu diễn trong một URI bằng:
+For example, the string `Đà Nẵng` can be represented in a URI as:
 
 ~~~text
 %C4%90%C3%A0%20N%E1%BA%B5ng
 ~~~
 
-### 3.2. Phân biệt URI path, query và form encoding
+### 3.2. Distinguishing URI Path, Query, and Form Encoding
 
-Không phải mọi thành phần của URI đều dùng cùng quy tắc xử lý:
+Not all URI parts share identical encoding rules:
 
-- **Path segment:** là một phần giữa hai dấu /. Ký tự phân cách path phải được bảo vệ nếu nó là dữ liệu của một segment.
-- **Query component:** bắt đầu sau ?, có cú pháp URI riêng; các dấu & và = thường được dùng để phân tách cặp tên/giá trị theo quy ước ứng dụng.
-- **Form URL encoding:** quy tắc của application/x-www-form-urlencoded, thường dùng khi gửi HTML form. Trong quy tắc này, dấu cách được biểu diễn bằng +.
+- **Path segment:** a slice between two `/` delimiters. Path delimiter characters must be escaped when appearing as data inside a segment.
+- **Query component:** starts after `?`, with its own URI syntax; `&` and `=` commonly separate key/value pairs by application convention.
+- **Form URL encoding:** rules for `application/x-www-form-urlencoded`, typically used by HTML forms. Under this format, spaces are encoded as `+`.
 
-Ví dụ với giá trị Đà Nẵng:
+Example with `Đà Nẵng`:
 
 ~~~text
-URI component dùng percent-encoding: %C4%90%C3%A0%20N%E1%BA%B5ng
+URI component using percent-encoding: %C4%90%C3%A0%20N%E1%BA%B5ng
 Form parameter:                   %C4%90%C3%A0+N%E1%BA%B5ng
 ~~~
 
-Trong một URI query component thuần, dấu + là ký tự hợp lệ và không tự động có nghĩa là dấu cách theo cú pháp URI tổng quát. Nhưng khi query được xử lý theo quy ước form parameter, + được giải mã thành dấu cách. Đây là lý do cần xác định đang xử lý URI thô hay dữ liệu application/x-www-form-urlencoded.
+In a pure URI query component, `+` is an ordinary valid character and does not automatically mean space under general URI syntax. When a query is parsed according to form-parameter conventions, however, `+` decodes to a space. This is why it matters whether you are handling a raw URI or `application/x-www-form-urlencoded` data.
 
-### 3.3. Ví dụ một request có dấu tiếng Việt
+### 3.3. Example Request with Vietnamese Diacritics
 
-Client có thể gửi:
+A client may send:
 
 ~~~http
 GET /shop/search?q=%C4%90%C3%A0%20N%E1%BA%B5ng HTTP/1.1
 Host: example.com
 ~~~
 
-Khi Tomcat giải mã query theo UTF-8, ứng dụng nhận giá trị parameter q là Đà Nẵng.
+When Tomcat decodes the query using UTF-8, the application receives parameter `q` as `Đà Nẵng`.
 
-Nếu dùng form GET, client cũng có thể tạo query:
+With a GET form submission, a client might also generate:
 
 ~~~text
 /shop/search?q=%C4%90%C3%A0+N%E1%BA%B5ng
 ~~~
 
-Trong quy ước form, dấu + đại diện cho dấu cách. Không nên tự giải mã query string nhiều lần vì có thể biến dữ liệu %2F thành dấu / hoặc thay đổi ý nghĩa của %25.
+Under form rules, `+` represents a space. Never decode a query string multiple times, as repeated decoding can turn `%2F` into `/` or alter `%25`.
 
-## 4. Mã hóa path và query trong Java
+## 4. Encoding Paths and Queries in Java
 
-### 4.1. URLEncoder dành cho form parameter
+### 4.1. URLEncoder Is for Form Parameters
 
-java.net.URLEncoder tạo chuỗi theo định dạng application/x-www-form-urlencoded. Với Java 8 trở lên, nên truyền rõ charset:
+`java.net.URLEncoder` produces strings formatted as `application/x-www-form-urlencoded`. On Java 8 and later, explicitly specify the charset:
 
 ~~~java
 import java.io.UnsupportedEncodingException;
@@ -141,17 +141,17 @@ public class QueryEncodingExample {
 }
 ~~~
 
-Kết quả cho Đà Nẵng có dạng:
+The output for `Đà Nẵng` looks like:
 
 ~~~text
 %C4%90%C3%A0+N%E1%BA%B5ng
 ~~~
 
-Không dùng URLEncoder để mã hóa toàn bộ URL hoặc mặc định dùng nó cho path segment. Nó là bộ mã hóa HTML form; quy tắc dấu cách thành + có thể không phù hợp với path.
+Do not pass an entire URL to `URLEncoder`, and do not use it by default for path segments. It is an HTML form encoder; turning spaces into `+` is often wrong for URI path segments.
 
-### 4.2. URLDecoder cũng là bộ giải mã form
+### 4.2. URLDecoder Is Also a Form Decoder
 
-java.net.URLDecoder giải mã dữ liệu theo application/x-www-form-urlencoded. Dấu + được chuyển thành dấu cách:
+`java.net.URLDecoder` decodes `application/x-www-form-urlencoded` data, turning `+` into a space:
 
 ~~~java
 import java.io.UnsupportedEncodingException;
@@ -165,27 +165,27 @@ public class QueryDecodingExample {
 }
 ~~~
 
-Không gọi URLDecoder trên một giá trị đã được Servlet container giải mã qua request.getParameter(). Làm vậy có thể gây double-decoding và thay đổi dữ liệu hợp lệ.
+Never call `URLDecoder` on a value already decoded by the Servlet container via `request.getParameter()`. Doing so causes double-decoding and corrupts legitimate data.
 
-### 4.3. Mã hóa từng thành phần, không mã hóa cả URL
+### 4.3. Encode Each Component, Not the Entire URL
 
-Giả sử endpoint là:
+Suppose the endpoint is:
 
 ~~~text
 https://example.com/files/{fileName}?download=true
 ~~~
 
-Nếu fileName chứa dấu cách, dấu #, ? hoặc ký tự Unicode, chỉ mã hóa giá trị của path segment đó bằng URI builder phù hợp. Tương tự, query parameter phải được mã hóa theo từng giá trị. Không mã hóa cả chuỗi URL vì các dấu phân cách như :, /, ?, & và = cần giữ đúng vai trò cú pháp.
+If `fileName` contains spaces, `#`, `?`, or Unicode characters, encode only that path segment's value using an appropriate URI builder. Likewise, encode query parameters individually by value. Never encode the entire URL string, because delimiters like `:`, `/`, `?`, `&`, and `=` must retain their syntactic meaning.
 
-Khi dùng thư viện xây dựng URI, hãy chọn API nhận riêng scheme, authority, path segment và query parameter. Tránh nối chuỗi dữ liệu do người dùng cung cấp trực tiếp vào URL.
+When using a URI builder library, use APIs that accept scheme, authority, path segments, and query parameters separately. Avoid concatenating user-provided strings directly into URLs.
 
-## 5. Tomcat giải mã URI như thế nào?
+## 5. How Does Tomcat Decode URIs?
 
 ### 5.1. URIEncoding
 
-HTTP Connector dùng thuộc tính URIEncoding để xác định charset giải mã các byte URI sau khi xử lý các chuỗi %HH. Thuộc tính này ảnh hưởng đến việc giải mã URI, gồm path và query string.
+The HTTP Connector uses the `URIEncoding` attribute to select the charset used to decode URI bytes after processing `%HH` sequences. This applies to decoding the URI, including path and query string.
 
-Trên Tomcat 10.1, mặc định URIEncoding là UTF-8. Nên khai báo rõ trong cấu hình để hành vi nhất quán giữa các môi trường:
+In Tomcat 10.1, `URIEncoding` defaults to `UTF-8`. Declare it explicitly in configuration for consistency across environments:
 
 ~~~xml
 <Connector
@@ -194,20 +194,20 @@ Trên Tomcat 10.1, mặc định URIEncoding là UTF-8. Nên khai báo rõ trong
     URIEncoding="UTF-8" />
 ~~~
 
-Nếu client gửi byte UTF-8 nhưng Tomcat giải mã bằng charset khác, ứng dụng có thể nhận chuỗi mojibake, ví dụ Đà Nẵng biến thành chuỗi ký tự sai. Việc thay encoding ở tầng Servlet sau khi URI đã được giải mã không sửa lại được dữ liệu path đã bị giải mã sai.
+If a client sends UTF-8 bytes while Tomcat decodes using a different charset, the application receives mojibake—for example, `Đà Nẵng` turning into garbled characters. Changing encoding later at the Servlet layer after the URI has already been decoded cannot repair a misdecoded path.
 
 ### 5.2. useBodyEncodingForURI
 
-useBodyEncodingForURI là thuộc tính tương thích với hành vi cũ của Tomcat 4.1. Khi bật, Tomcat dùng encoding của request body để giải mã query parameter thay cho URIEncoding.
+`useBodyEncodingForURI` is a compatibility setting from Tomcat 4.1. When enabled, Tomcat uses the request body's encoding to decode query parameters instead of `URIEncoding`.
 
-Thuộc tính này:
+Characteristics:
 
-- Mặc định là false.
-- Chỉ ảnh hưởng query string, không ảnh hưởng path.
-- Có thể làm cùng một request phụ thuộc vào encoding của body hoặc cấu hình setCharacterEncoding.
-- Khi không biết request character encoding, tài liệu Tomcat nêu charset mặc định cho trường hợp này là ISO-8859-1; URIEncoding không thay đổi fallback đó.
+- Defaults to `false`.
+- Affects only the query string, not the path.
+- Can cause identical requests to depend on body encoding or `setCharacterEncoding` calls.
+- When the request character encoding is unset, Tomcat documentation notes the fallback charset in this mode is `ISO-8859-1`; `URIEncoding` does not override that fallback.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -217,48 +217,48 @@ Ví dụ:
     useBodyEncodingForURI="false" />
 ~~~
 
-Với ứng dụng mới, giữ useBodyEncodingForURI="false" và thống nhất URI ở UTF-8 thường dễ vận hành hơn. Request body có thể khai báo charset riêng; không nên để charset của body quyết định cách giải mã query string.
+For modern applications, keeping `useBodyEncodingForURI="false"` and standardizing URIs on UTF-8 is far easier to operate. Request bodies may declare their own charset; do not let body charset dictate how query strings are decoded.
 
-### 5.3. Path và query không giống request body
+### 5.3. Path and Query Differ from Request Body
 
-| Nguồn dữ liệu | Cách Tomcat/Servlet xử lý |
+| Data source | How Tomcat/Servlet handles it |
 |---|---|
-| URI path | HTTP Connector giải mã URI theo URIEncoding và quy tắc xử lý path |
-| Query string thô | Có thể đọc bằng getQueryString(); Servlet container không giải mã chuỗi trả về |
-| Query parameter | Được container phân tích và giải mã thành giá trị qua getParameter() |
-| Form body | Container phân tích body theo application/x-www-form-urlencoded; charset body cần được thiết lập đúng |
-| JSON/text body | Ứng dụng đọc body bằng Reader hoặc InputStream và xử lý theo Content-Type/charset |
-| Binary body | Đọc bằng getInputStream(); không chuyển thành String nếu nội dung là byte nhị phân |
+| URI path | HTTP Connector decodes the URI per `URIEncoding` and path-handling rules |
+| Raw query string | Readable via `getQueryString()`; the Servlet container does not decode the returned string |
+| Query parameters | Parsed and decoded by the container into values accessible via `getParameter()` |
+| Form body | Container parses the body as `application/x-www-form-urlencoded`; body charset must be set properly |
+| JSON/text body | Application reads body via `Reader` or `InputStream` according to `Content-Type`/charset |
+| Binary body | Read via `getInputStream()`; never convert binary bytes into a `String` |
 
-## 6. Request URI trong Servlet API
+## 6. Request URI in the Servlet API
 
-Với request:
+For the request:
 
 ~~~http
 GET /shop/search?q=%C4%90%C3%A0+N%E1%BA%B5ng HTTP/1.1
 Host: example.com
 ~~~
 
-Các API có mục đích khác nhau:
+Different APIs return different representations:
 
-| API | Dữ liệu nhận được |
+| API | Returned data |
 |---|---|
-| getRequestURI() | URI path của request theo dạng container nhận được; Servlet API quy định container không decode chuỗi này |
-| getQueryString() | Query string thô, không được container decode |
-| getParameter("q") | Giá trị parameter đã được container phân tích và giải mã |
-| getParameterValues("tag") | Tất cả giá trị nếu parameter xuất hiện nhiều lần |
-| getParameterMap() | Bản đồ tên parameter tới mảng giá trị |
-| getContentType() | MIME type của request body |
-| getCharacterEncoding() | Charset đang dùng để đọc body; có thể là null nếu chưa được chỉ định |
-| getContentLengthLong() | Kích thước body theo byte, hoặc -1 nếu không biết |
+| `getRequestURI()` | Request URI path as received; the Servlet API specifies the container does not decode this string |
+| `getQueryString()` | Raw query string, not decoded by the container |
+| `getParameter("q")` | Parsed and decoded parameter value |
+| `getParameterValues("tag")` | All values if a parameter appears multiple times |
+| `getParameterMap()` | Map of parameter names to value arrays |
+| `getContentType()` | MIME type of the request body |
+| `getCharacterEncoding()` | Charset used for reading the body; may be `null` if unspecified |
+| `getContentLengthLong()` | Body size in bytes, or `-1` if unknown |
 
-Không dùng getQueryString() như thể nó đã là Map parameter. Nếu tự parse chuỗi thô, ứng dụng phải tự xử lý dấu phân cách, percent-encoding, charset và trường hợp parameter lặp. Khi cần parameter HTTP thông thường, dùng API getParameter* của Servlet.
+Do not treat `getQueryString()` as if it were already a parameter map. Parsing the raw string yourself forces you to handle delimiters, percent-encoding, charsets, and repeated keys. For standard HTTP parameters, use the Servlet `getParameter*` APIs.
 
-## 7. Thiết lập encoding cho request body
+## 7. Configuring Encoding for the Request Body
 
-### 7.1. Content-Type và charset
+### 7.1. Content-Type and Charset
 
-Header Content-Type mô tả kiểu dữ liệu của body. Với nội dung văn bản, tham số charset cho biết cách chuyển byte thành ký tự:
+The `Content-Type` header describes the body's media format. For text payloads, a `charset` parameter specifies how bytes map to characters:
 
 ~~~http
 Content-Type: application/x-www-form-urlencoded; charset=UTF-8
@@ -268,20 +268,20 @@ Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 Content-Type: text/plain; charset=UTF-8
 ~~~
 
-Content-Encoding là khái niệm khác: nó mô tả phép mã hóa nội dung như gzip. Không nhầm Content-Encoding: gzip với charset UTF-8.
+`Content-Encoding` is a separate concept describing content coding such as `gzip`. Do not confuse `Content-Encoding: gzip` with charset `UTF-8`.
 
-Kích thước body và Content-Length được tính bằng byte, không phải số ký tự Java. Một ký tự Unicode có thể chiếm nhiều byte trong UTF-8.
+Body size and `Content-Length` are measured in bytes, not Java character counts. A single Unicode character can span multiple bytes in UTF-8.
 
-### 7.2. setCharacterEncoding phải gọi trước khi đọc
+### 7.2. setCharacterEncoding Must Be Called Before Reading
 
-Servlet API yêu cầu gọi request.setCharacterEncoding(...) trước khi:
+The Servlet API requires calling `request.setCharacterEncoding(...)` before:
 
-- Đọc request parameter bằng getParameter, getParameterValues hoặc getParameterMap.
-- Đọc body dạng ký tự bằng getReader().
+- Reading request parameters via `getParameter`, `getParameterValues`, or `getParameterMap`.
+- Reading character body data via `getReader()`.
 
-Nếu đã đọc parameter hoặc gọi getReader() trước, thay đổi encoding sau đó không còn hiệu lực cho request đó. Vì vậy, nên thiết lập encoding ở Filter chạy sớm nhất hoặc dùng cấu hình encoding mặc định ở cấp web application.
+If parameters have already been read or `getReader()` has already been called, changing encoding afterward has no effect for that request. Configure encoding in the earliest Filter or via web application-level default encoding configuration.
 
-Ví dụ Filter:
+Example Filter:
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -299,7 +299,7 @@ public class RequestEncodingFilter implements Filter {
 
     @Override
     public void init(FilterConfig config) throws ServletException {
-        // Không cần cấp phát tài nguyên trong ví dụ này.
+        // No resource allocation needed in this example.
     }
 
     @Override
@@ -314,20 +314,20 @@ public class RequestEncodingFilter implements Filter {
 
     @Override
     public void destroy() {
-        // Không có tài nguyên cần giải phóng.
+        // No resources to release.
     }
 }
 ~~~
 
-Filter phải được chạy trước các Filter, listener hoặc thành phần khác có thể đọc parameter/body. Nếu ứng dụng dùng Tomcat 9, thay namespace jakarta.servlet bằng javax.servlet; ví dụ trên dùng namespace Jakarta cho Tomcat 10 trở lên.
+This Filter must execute ahead of any Filter, listener, or component that might read parameters or the body. On Tomcat 9, replace `jakarta.servlet` with `javax.servlet`; the snippet above uses Jakarta namespaces for Tomcat 10 and later.
 
-Nếu thứ tự Filter là điều kiện bắt buộc, hãy khai báo mapping và thứ tự trong web.xml theo cấu hình của ứng dụng; không dựa vào thứ tự quét annotation để quyết định Filter nào đọc request trước.
+When Filter order matters, declare mappings and order explicitly in `web.xml` per application configuration; do not rely on annotation-scanning order to decide which Filter reads the request first.
 
-### 7.3. Cấu hình mặc định ở cấp web application
+### 7.3. Web Application-Level Default Configuration
 
-Với Servlet API hỗ trợ, có thể đặt encoding mặc định cho request của một web application bằng ServletContext.setRequestCharacterEncoding("UTF-8") trong quá trình khởi tạo ứng dụng. Cách này giảm nhu cầu gọi setCharacterEncoding lặp lại trong từng Servlet.
+In supported Servlet APIs, you can set the default request encoding for a web application using `ServletContext.setRequestCharacterEncoding("UTF-8")` during application initialization. This avoids calling `setCharacterEncoding` repeatedly in every Servlet.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -347,13 +347,13 @@ public class ApplicationEncodingListener
 }
 ~~~
 
-Encoding đặt trực tiếp cho request có độ ưu tiên cao hơn cấu hình mặc định của web application. Nếu một request đặc biệt cần charset khác, hãy xác định rõ quy tắc của endpoint đó và bảo đảm nó được thiết lập trước khi đọc dữ liệu.
+Encoding set explicitly on a request takes precedence over the web application's default. If a special endpoint requires a different charset, document that endpoint's rule and ensure it is set before reading data.
 
-## 8. Xử lý các loại request body
+## 8. Handling Different Request Body Types
 
 ### 8.1. application/x-www-form-urlencoded
 
-Đây là kiểu body thường được tạo khi HTML form gửi dữ liệu theo phương thức POST:
+This is the body format typically generated when an HTML form submits via POST:
 
 ~~~http
 POST /shop/search HTTP/1.1
@@ -363,7 +363,7 @@ Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 q=%C4%90%C3%A0+N%E1%BA%B5ng&tag=java&tag=tomcat
 ~~~
 
-Servlet có thể đọc:
+A Servlet can read:
 
 ~~~java
 request.setCharacterEncoding("UTF-8");
@@ -372,18 +372,18 @@ String query = request.getParameter("q");
 String[] tags = request.getParameterValues("tag");
 ~~~
 
-Kết quả:
+Result:
 
-- query là Đà Nẵng.
-- tags chứa hai giá trị java và tomcat.
+- `query` is `Đà Nẵng`.
+- `tags` contains two values: `java` and `tomcat`.
 
-Khi một tên parameter xuất hiện nhiều lần, getParameter() trả về một giá trị; dùng getParameterValues() nếu cần tất cả giá trị. Đừng giả định mỗi parameter chỉ có một giá trị.
+When a parameter name appears multiple times, `getParameter()` returns one value; use `getParameterValues()` to retrieve all values. Never assume a parameter can have only one value.
 
-Tomcat phân tích form body để cung cấp request parameters. Việc gọi getParameter() có thể kích hoạt quá trình parse body. Nếu ứng dụng đọc trực tiếp body trước bằng getInputStream() hoặc getReader(), việc lấy parameter từ body có thể bị ảnh hưởng.
+Tomcat parses form bodies to populate request parameters. Calling `getParameter()` triggers body parsing. If the application reads the body directly beforehand using `getInputStream()` or `getReader()`, parameter extraction from the body can be affected.
 
 ### 8.2. application/json
 
-JSON thường được gửi với:
+JSON is typically sent with:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -392,7 +392,7 @@ Content-Type: application/json
 {"customer":"Nguyễn An","note":"Giao hàng tại Đà Nẵng"}
 ~~~
 
-JSON không phải form parameter. Gọi request.getParameter("customer") không làm Tomcat tự parse JSON body. Ứng dụng cần đọc body rồi dùng JSON library:
+JSON is not a form parameter payload. Calling `request.getParameter("customer")` does not make Tomcat parse a JSON body. The application must read the body and parse it with a JSON library:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -416,23 +416,23 @@ public class OrderServlet extends HttpServlet {
             json = reader.lines().collect(Collectors.joining("\n"));
         }
 
-        // Chuyển json thành DTO bằng thư viện JSON của ứng dụng.
+        // Convert json to a DTO using the application's JSON library.
         response.setStatus(HttpServletResponse.SC_ACCEPTED);
     }
 }
 ~~~
 
-JSON trao đổi giữa các hệ thống phải dùng UTF-8 theo RFC 8259. Không cần giải mã JSON bằng URLDecoder; ký tự % hoặc + trong JSON là dữ liệu văn bản thông thường, trừ khi chính nội dung JSON quy định một ý nghĩa khác.
+JSON exchanged between systems must use UTF-8 per RFC 8259. Do not decode JSON with `URLDecoder`; `%` or `+` characters inside JSON are ordinary text unless the JSON payload itself specifies otherwise.
 
 ### 8.3. multipart/form-data
 
-multipart/form-data thường dùng cho upload file. Mỗi part có header và body riêng; request có thể chứa text field lẫn file:
+`multipart/form-data` is typically used for file uploads. Each part has its own headers and body; a single request can contain both text fields and files:
 
 ~~~http
 Content-Type: multipart/form-data; boundary=----Boundary123
 ~~~
 
-Servlet hỗ trợ multipart qua @MultipartConfig hoặc <multipart-config> trong web.xml:
+Servlets support multipart via `@MultipartConfig` or `<multipart-config>` in `web.xml`:
 
 ~~~java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -444,70 +444,70 @@ import jakarta.servlet.http.HttpServlet;
     maxRequestSize = 20 * 1024 * 1024
 )
 public class UploadServlet extends HttpServlet {
-    // Xử lý Part bằng request.getPart(...) hoặc request.getParts().
+    // Process Part via request.getPart(...) or request.getParts().
 }
 ~~~
 
-Đây là giới hạn ví dụ cho một ứng dụng; cần chọn theo nghiệp vụ, dung lượng đĩa tạm, bộ nhớ, reverse proxy và chính sách upload. Không dựa riêng vào maxPostSize để giới hạn toàn bộ file upload.
+These limits are examples for an application; size them according to business needs, temporary disk space, memory, reverse proxy limits, and upload policies. Do not rely solely on `maxPostSize` to limit total file uploads.
 
-### 8.4. Binary body
+### 8.4. Binary Body
 
-Khi body là PDF, ảnh, archive hoặc dữ liệu nhị phân, đọc bằng getInputStream():
+When the body is a PDF, image, archive, or binary payload, read via `getInputStream()`:
 
 ~~~java
 import jakarta.servlet.ServletInputStream;
 
 try (ServletInputStream input = request.getInputStream()) {
-    // Đọc hoặc stream byte tới nơi lưu trữ an toàn.
+    // Read or stream bytes to controlled storage.
 }
 ~~~
 
-Không chuyển byte tùy ý thành String theo UTF-8. Làm vậy có thể làm hỏng dữ liệu và tạo thêm bản sao lớn trong heap. Với upload lớn, ưu tiên streaming và giới hạn dung lượng ở nhiều lớp.
+Never convert arbitrary binary bytes into a UTF-8 `String`. Doing so corrupts data and allocates large duplicate copies on the heap. For large uploads, prefer streaming and enforce size limits across multiple layers.
 
-### 8.5. getReader và getInputStream loại trừ nhau
+### 8.5. getReader and getInputStream Are Mutually Exclusive
 
-Theo Servlet API, một request chỉ được chọn một trong hai cách đọc body:
+Under the Servlet API, a single request may choose only one body-reading method:
 
-- getReader() để đọc dữ liệu ký tự theo request character encoding.
-- getInputStream() để đọc dữ liệu byte.
+- `getReader()` for character data decoded with the request character encoding.
+- `getInputStream()` for raw byte data.
 
-Không gọi cả hai trên cùng request. Với JSON hoặc text, gọi setCharacterEncoding trước getReader. Với file hoặc dữ liệu nhị phân, dùng getInputStream.
+Never call both on the same request. For JSON or text, call `setCharacterEncoding` before `getReader`. For files or binary data, use `getInputStream`.
 
-## 9. Các giới hạn liên quan đến URI, parameter và body
+## 9. Limits Related to URI, Parameters, and Body
 
-Giới hạn cần đặt ở đúng tầng. Một thuộc tính có chữ “size” không nhất thiết giới hạn toàn bộ request body.
+Limits must be placed at the proper layer. An attribute containing the word "size" does not necessarily cap the entire request body.
 
-| Thuộc tính Connector (Tomcat 10.1) | Phạm vi | Giá trị mặc định thường gặp |
+| Connector attribute (Tomcat 10.1) | Scope | Common default |
 |---|---|---:|
-| URIEncoding | Charset giải mã byte URI sau percent-decoding | UTF-8 |
-| maxHttpRequestHeaderSize | Tổng kích thước request line và headers theo byte; request target/query nằm trong request line | 8 KiB qua maxHttpHeaderSize |
-| maxParameterCount | Tổng parameter từ query và body form/multipart; vượt giới hạn thì parameter dư bị bỏ qua | 10.000 |
-| maxPostSize | Số byte body được chuyển thành request parameter khi parse form/multipart | 2 MiB |
-| maxPartCount | Số part tối đa trong multipart request | 50 |
-| maxPartHeaderSize | Số byte header tối đa cho mỗi multipart part | 512 byte |
-| maxSwallowSize | Lượng body Tomcat bỏ qua khi upload đã bị hủy nhưng client vẫn tiếp tục gửi | 2 MiB |
+| `URIEncoding` | Charset decoding URI bytes after percent-decoding | UTF-8 |
+| `maxHttpRequestHeaderSize` | Combined byte size of request line and headers; request target/query count in the request line | 8 KiB via `maxHttpHeaderSize` |
+| `maxParameterCount` | Total parameters from query and form/multipart bodies; excess parameters are ignored | 10,000 |
+| `maxPostSize` | Body bytes parsed into request parameters for form/multipart parsing | 2 MiB |
+| `maxPartCount` | Maximum parts in a multipart request | 50 |
+| `maxPartHeaderSize` | Maximum header bytes per multipart part | 512 bytes |
+| `maxSwallowSize` | Body bytes Tomcat discards when an upload is rejected yet the client keeps sending | 2 MiB |
 
-Các mặc định có thể thay đổi theo phiên bản. Luôn đọc HTTP Connector Configuration Reference của đúng nhánh Tomcat đang triển khai.
+Defaults can change across versions. Always consult the HTTP Connector Configuration Reference for the exact Tomcat branch you run.
 
-### 9.1. maxPostSize không phải giới hạn chung của mọi POST body
+### 9.1. maxPostSize Is Not a General Limit for All POST Bodies
 
-maxPostSize giới hạn lượng body Tomcat chuyển thành parameter khi parse application/x-www-form-urlencoded hoặc phần dữ liệu dùng tạo parameter trong multipart/form-data. Nó không phải giới hạn tổng dung lượng của mọi POST request.
+`maxPostSize` limits how much body data Tomcat converts into parameters when parsing `application/x-www-form-urlencoded` or parameter-forming portions of `multipart/form-data`. It is not a total payload limit for every POST request.
 
-Ví dụ, JSON body được ứng dụng đọc trực tiếp bằng getInputStream() không tự động bị giới hạn tổng kích thước chỉ nhờ maxPostSize. Với API JSON hoặc upload file, cần có giới hạn ở reverse proxy, application filter/controller, multipart configuration hoặc tầng lưu trữ tương ứng.
+For example, a JSON body read directly by an application via `getInputStream()` is not automatically bounded in total size just by `maxPostSize`. For JSON APIs or file uploads, enforce limits at the reverse proxy, application filter/controller, multipart configuration, or storage layer.
 
-### 9.2. Query string dài
+### 9.2. Long Query Strings
 
-Query string là một phần của request line. Vì vậy, query quá dài có thể chạm maxHttpRequestHeaderSize dù body rỗng. Tăng giới hạn này làm tăng bộ nhớ dành cho request header; Tomcat tái sử dụng các buffer/processor nên không nên đặt giá trị rất lớn nếu chưa tính concurrency và heap.
+The query string is part of the request line. Consequently, an overly long query string can hit `maxHttpRequestHeaderSize` even when the body is empty. Raising this limit increases memory reserved for request headers; since Tomcat reuses buffers/processors, avoid setting huge values without calculating concurrency and heap impact.
 
-### 9.3. Parameter count và multipart
+### 9.3. Parameter Count and Multipart
 
-maxParameterCount áp dụng cho parameter từ query string và body form/multipart. Trong Tomcat 10.1, parameter vượt ngưỡng có thể bị bỏ qua; FailedRequestFilter có thể được dùng để từ chối request vượt giới hạn thay vì để ứng dụng nhận dữ liệu thiếu.
+`maxParameterCount` applies across parameters from query strings and form/multipart bodies. In Tomcat 10.1, excess parameters may be dropped; `FailedRequestFilter` can be configured to reject requests exceeding limits instead of passing incomplete parameters to the application.
 
-maxPartCount là giới hạn bổ sung cho số part multipart. Multipart có thể tạo áp lực đáng kể lên bộ nhớ và vùng lưu trữ tạm; hãy giới hạn số part, kích thước file, tổng request, header mỗi part và số request đồng thời.
+`maxPartCount` adds a cap on multipart part counts. Multipart requests can place substantial pressure on memory and temporary disk; limit part counts, per-file size, total request size, per-part headers, and concurrent requests.
 
-### 9.4. Ví dụ cấu hình Connector
+### 9.4. Connector Configuration Example
 
-Ví dụ dưới đây làm rõ encoding và một số giới hạn; các con số là giá trị minh họa cần điều chỉnh theo tải:
+The following highlights encoding and related limits; numbers are illustrative values to tune for your workload:
 
 ~~~xml
 <Connector
@@ -524,89 +524,89 @@ Ví dụ dưới đây làm rõ encoding và một số giới hạn; các con s
     maxPartHeaderSize="512" />
 ~~~
 
-Hai thuộc tính encodedSolidusHandling và encodedReverseSolidusHandling kiểm soát cách xử lý %2F và %5C trong path. Ví dụ đặt reject để từ chối path có separator được mã hóa; cần kiểm tra ứng dụng có hợp lệ khi nhận các giá trị này hay không trước khi áp dụng. Trong Tomcat 10.1, mặc định encodedSolidusHandling là reject còn encodedReverseSolidusHandling là decode. Nếu muốn thay đổi hành vi, hãy khai báo tường minh và kiểm thử.
+`encodedSolidusHandling` and `encodedReverseSolidusHandling` control how `%2F` and `%5C` in paths are handled. Setting `reject` rejects paths with encoded separators; verify whether your application legitimately expects them before applying. In Tomcat 10.1, `encodedSolidusHandling` defaults to `reject` and `encodedReverseSolidusHandling` defaults to `decode`. To change behavior, declare it explicitly and test.
 
-Không tăng maxHttpRequestHeaderSize, maxParameterCount hoặc giới hạn multipart chỉ để làm một request lỗi biến mất. Xác định dữ liệu thực sự cần thiết, giới hạn ở mức nhỏ nhất đáp ứng nghiệp vụ và kiểm tra tác động bộ nhớ.
+Never raise `maxHttpRequestHeaderSize`, `maxParameterCount`, or multipart limits merely to make a failing request go away. Identify what data is legitimately needed, set the tightest limit that satisfies business requirements, and assess memory impact.
 
-## 10. An toàn khi xử lý URI
+## 10. Security in URI Handling
 
-### 10.1. Tránh double-decoding
+### 10.1. Avoid Double-Decoding
 
-Ví dụ một client gửi:
+Suppose a client sends:
 
 ~~~text
 %252F
 ~~~
 
-Giải mã một lần tạo ra %2F; giải mã lần hai tạo ra /. Nếu proxy, Tomcat và ứng dụng mỗi nơi giải mã một lần, cùng một request có thể bị hiểu thành các đường dẫn khác nhau.
+Decoding once produces `%2F`; decoding a second time produces `/`. If a proxy, Tomcat, and application each decode once, the same request can be interpreted as different paths.
 
-Nguyên tắc:
+Principles:
 
-- Chỉ giải mã tại một lớp có trách nhiệm rõ ràng.
-- Không gọi URLDecoder trên parameter đã được Servlet container giải mã.
-- Không decode lại getRequestURI() một cách tùy tiện.
-- Xác thực và phân quyền sau khi đường dẫn đã được canonicalize theo cùng một quy tắc.
+- Decode at only one clearly designated layer.
+- Never call `URLDecoder` on parameters already decoded by the Servlet container.
+- Never arbitrarily re-decode `getRequestURI()`.
+- Perform authentication and authorization after paths are canonicalized under a single consistent rule.
 
-### 10.2. Encoded slash và backslash
+### 10.2. Encoded Slash and Backslash
 
-Trong path, %2F là dấu / được mã hóa; %5C là dấu \ được mã hóa. Hai giá trị này có thể làm thay đổi ranh giới path segment nếu được decode.
+In paths, `%2F` is an encoded `/`, and `%5C` is an encoded `\`. Both can alter path segment boundaries if decoded.
 
-Tomcat HTTP Connector có:
+Tomcat's HTTP Connector provides:
 
-- encodedSolidusHandling: reject, decode hoặc passthrough cho %2F.
-- encodedReverseSolidusHandling: kiểm soát %5C, với các chế độ theo tài liệu phiên bản.
+- `encodedSolidusHandling`: `reject`, `decode`, or `passthrough` for `%2F`.
+- `encodedReverseSolidusHandling`: controls `%5C`, with modes documented per Tomcat version.
 
-Nếu dùng passthrough, ứng dụng chịu trách nhiệm xử lý phần percent-decoding còn lại. Chỉ bật khi hiểu rõ toàn bộ chuỗi proxy → Tomcat → framework → ứng dụng. Không để proxy và ứng dụng chuẩn hóa path theo hai quy tắc khác nhau.
+With `passthrough`, the application assumes responsibility for remaining percent-decoding. Enable it only if you understand the entire proxy → Tomcat → framework → application chain. Never allow a proxy and application to normalize paths using conflicting rules.
 
-### 10.3. Ký tự không hợp lệ và relaxedPathChars/relaxedQueryChars
+### 10.3. Invalid Characters and relaxedPathChars / relaxedQueryChars
 
-HTTP Connector mặc định từ chối một số ký tự không hợp lệ trong request target. relaxedPathChars và relaxedQueryChars có thể cho phép thêm một tập ký tự nhất định để tương thích với client cũ.
+By default, the HTTP Connector rejects disallowed characters in the request target. `relaxedPathChars` and `relaxedQueryChars` permit additional characters for compatibility with legacy clients.
 
-Chỉ bật các ký tự thật sự cần thiết. Cấu hình relaxed quá rộng có thể làm khác biệt cách parse giữa proxy, WAF và Tomcat, từ đó tạo ra khả năng bypass định tuyến, kiểm tra path hoặc quy tắc bảo vệ ở lớp mạng. Nếu cần nới lỏng, hãy xác định ký tự cụ thể, giới hạn phạm vi và kiểm thử cùng toàn bộ lớp mạng.
+Enable only characters that are strictly required. Overly permissive relaxation can create parsing mismatches across proxies, WAFs, and Tomcat, potentially enabling routing bypasses, path checks evasion, or network-layer rule circumvention. When relaxation is unavoidable, pinpoint the exact characters, limit scope, and test through every network layer.
 
-### 10.4. Không đặt bí mật trong query string
+### 10.4. Never Put Secrets in Query Strings
 
-Query string thường xuất hiện trong access log, browser history, hệ thống analytics và header Referer tùy chính sách trình duyệt. Không đặt password, access token hoặc dữ liệu nhạy cảm trong query chỉ vì parameter tiện đọc. Dùng header Authorization, cookie được bảo vệ hoặc body theo thiết kế API phù hợp.
+Query strings routinely appear in access logs, browser history, analytics tools, and `Referer` headers depending on browser policies. Never put passwords, access tokens, or sensitive values in query parameters out of convenience. Use `Authorization` headers, protected cookies, or request bodies as appropriate for your API design.
 
-## 11. Các lỗi thường gặp và cách điều tra
+## 11. Common Errors and Investigation Guide
 
-| Triệu chứng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Likely cause | What to check |
 |---|---|---|
-| Tiếng Việt hiển thị thành ký tự sai trong path | Client encode bằng charset khác UTF-8 hoặc Tomcat dùng URIEncoding không khớp | Kiểm tra byte %HH, Connector URIEncoding và request thực tế |
-| Path đúng nhưng query parameter sai | Query dùng charset khác hoặc useBodyEncodingForURI làm thay đổi cách decode | Kiểm tra URIEncoding, useBodyEncodingForURI, Content-Type và Filter encoding |
-| Form POST sai dấu tiếng Việt | setCharacterEncoding được gọi sau getParameter hoặc charset body không thống nhất | Đặt encoding trong Filter sớm nhất; kiểm tra Content-Type của client |
-| JSON body rỗng khi gọi getParameter | JSON không phải form parameter | Đọc body bằng getReader/getInputStream và parse JSON |
-| Body bị đọc thiếu hoặc parameter không có | Ứng dụng đã đọc InputStream/Reader trước khi container parse form | Chọn một cách đọc; kiểm tra thứ tự gọi API |
-| Dấu + biến thành dấu cách | Dữ liệu được xử lý theo form decoding | Xác định giá trị là URI thô hay form parameter; encode dấu cộng thành %2B khi là dữ liệu |
-| 400 Bad Request với %2F hoặc %5C | Chính sách encoded separator từ chối path | Kiểm tra encodedSolidusHandling và encodedReverseSolidusHandling |
-| 400 với ký tự đặc biệt trong path/query | Request target chứa ký tự không được parser chấp nhận | Kiểm tra percent-encoding; chỉ cân nhắc relaxed chars khi có yêu cầu rõ |
-| Query dài bị từ chối | Request line vượt maxHttpRequestHeaderSize | Rút gọn query hoặc điều chỉnh giới hạn sau khi đánh giá heap |
-| Parameter bị thiếu khi gửi form lớn | Vượt maxPostSize hoặc maxParameterCount | Kiểm tra log, FailedRequestFilter và giới hạn parse |
-| Upload multipart bị lỗi | Vượt maxPartCount, maxPartHeaderSize, file/request limit hoặc giới hạn proxy | Đối chiếu Connector, @MultipartConfig, proxy và dung lượng tạm |
-| Body lớn bị cắt khi request bị hủy | maxSwallowSize hoặc client tiếp tục gửi sau khi server từ chối | Kiểm tra log upload và cấu hình swallow; không xem đây là body-size limit chung |
+| Vietnamese diacritics garbled in path | Client encoded with non-UTF-8 charset or Tomcat `URIEncoding` mismatches | Inspect `%HH` bytes, Connector `URIEncoding`, and actual request |
+| Path is fine but query parameters are corrupted | Query used a different charset or `useBodyEncodingForURI` altered decoding | Check `URIEncoding`, `useBodyEncodingForURI`, `Content-Type`, and encoding Filter |
+| Form POST has garbled Vietnamese characters | `setCharacterEncoding` called after `getParameter` or inconsistent body charset | Set encoding in the earliest Filter; inspect client `Content-Type` |
+| JSON body empty when calling `getParameter` | JSON is not form parameters | Read body via `getReader`/`getInputStream` and parse JSON |
+| Partial body read or missing parameters | Application read `InputStream`/`Reader` before container parsed form | Pick one reading method; inspect API call order |
+| `+` turns into a space | Data was processed with form decoding | Confirm whether data is raw URI or form param; encode literal plus as `%2B` |
+| `400 Bad Request` with `%2F` or `%5C` | Encoded separator policy rejected the path | Inspect `encodedSolidusHandling` and `encodedReverseSolidusHandling` |
+| 400 with special characters in path/query | Request target contains characters rejected by parser | Verify percent-encoding; consider relaxed chars only if strictly justified |
+| Long query rejected | Request line exceeds `maxHttpRequestHeaderSize` | Shorten query or adjust limit after assessing heap impact |
+| Parameters missing on large forms | Exceeded `maxPostSize` or `maxParameterCount` | Inspect logs, `FailedRequestFilter`, and parsing limits |
+| Multipart upload fails | Exceeded `maxPartCount`, `maxPartHeaderSize`, file/request limits, or proxy limits | Check Connector, `@MultipartConfig`, proxy, and temp disk space |
+| Large body truncated on aborted request | `maxSwallowSize` or client continued sending after server rejected | Check upload logs and swallow settings; do not treat as general body limit |
 
-Khi điều tra, ghi lại request method, raw URI, Content-Type, Content-Length, charset, Tomcat version và các thuộc tính Connector liên quan. Nếu cần log request, che dữ liệu cá nhân, token và nội dung body nhạy cảm.
+When investigating, record request method, raw URI, `Content-Type`, `Content-Length`, charset, Tomcat version, and relevant Connector attributes. If logging requests, redact personal data, tokens, and sensitive body payloads.
 
-## 12. Ví dụ kiểm thử end-to-end
+## 12. End-to-End Testing Examples
 
-### 12.1. Kiểm tra query parameter UTF-8
+### 12.1. Testing UTF-8 Query Parameters
 
-Gửi:
+Send:
 
 ~~~sh
 curl --get "http://localhost:8080/shop/search" \
   --data-urlencode "q=Đà Nẵng"
 ~~~
 
---data-urlencode tạo query parameter theo quy tắc form encoding. Servlet đọc:
+`--data-urlencode` encodes the query parameter using form encoding rules. The Servlet reads:
 
 ~~~java
 String q = request.getParameter("q");
 ~~~
 
-Giá trị mong đợi là Đà Nẵng.
+Expected value is `Đà Nẵng`.
 
-### 12.2. Kiểm tra form POST UTF-8
+### 12.2. Testing UTF-8 Form POST
 
 ~~~sh
 curl -X POST "http://localhost:8080/shop/search" \
@@ -614,9 +614,9 @@ curl -X POST "http://localhost:8080/shop/search" \
   --data-urlencode "q=Đà Nẵng"
 ~~~
 
-Đảm bảo Filter encoding chạy trước lần đọc parameter đầu tiên. Kết quả mong đợi giống với query test.
+Ensure the encoding Filter runs before the first parameter read. The expected result matches the query test.
 
-### 12.3. Kiểm tra JSON UTF-8
+### 12.3. Testing UTF-8 JSON
 
 ~~~sh
 curl -X POST "http://localhost:8080/api/orders" \
@@ -624,42 +624,42 @@ curl -X POST "http://localhost:8080/api/orders" \
   --data-binary '{"customer":"Nguyễn An","note":"Đà Nẵng"}'
 ~~~
 
-Servlet đọc JSON bằng getReader() hoặc getInputStream() và chuyển thành DTO bằng JSON library. Không dùng getParameter() để đọc field JSON.
+The Servlet reads JSON via `getReader()` or `getInputStream()` and deserializes to a DTO with a JSON library. Do not use `getParameter()` to read JSON fields.
 
-### 12.4. Kiểm tra path chứa Unicode
+### 12.4. Testing a Path Containing Unicode
 
-Gửi request có path segment đã percent-encode:
+Send a request with a percent-encoded path segment:
 
 ~~~text
 GET /files/%C4%90%C3%A0%20N%E1%BA%B5ng.pdf HTTP/1.1
 ~~~
 
-Kiểm tra getRequestURI(), mapping của ứng dụng và giá trị path info theo API đang dùng. Đừng giải mã lại chuỗi URI nhiều lần; path có thể đã được container chuẩn hóa khi ánh xạ đến Servlet.
+Inspect `getRequestURI()`, application mappings, and path info according to your API. Never re-decode the URI multiple times; the path may already be normalized by the container during Servlet mapping.
 
-## 13. Quy trình thiết kế encoding nhất quán
+## 13. Consistent Encoding Design Workflow
 
-Khi xây dựng một endpoint mới, hãy thống nhất quy tắc ở cả client, proxy và ứng dụng:
+When building a new endpoint, standardize encoding across client, proxy, and application:
 
-1. Chọn UTF-8 cho URI và nội dung văn bản trao đổi.
-2. Mã hóa từng path segment hoặc query value bằng URI builder phù hợp; không nối chuỗi tùy tiện.
-3. Giữ URIEncoding="UTF-8" cho HTTP Connector và xác định rõ useBodyEncodingForURI.
-4. Với form body, gửi Content-Type có charset phù hợp và thiết lập request encoding trước khi parse parameter.
-5. Với JSON, đọc body và parse bằng JSON library; không coi JSON field là Servlet parameter.
-6. Với multipart, đặt giới hạn file, tổng request, số part, header part và dung lượng tạm.
-7. Với binary, dùng InputStream và xử lý streaming.
-8. Không decode dữ liệu nhiều lần; chuẩn hóa path trước khi kiểm tra quyền.
-9. Giới hạn request line, header, parameter và body ở đúng tầng.
-10. Kiểm thử ký tự Unicode, dấu +, %, &, =, /, %2F, %5C, parameter lặp và request lớn.
+1. Standardize on UTF-8 for URIs and textual payloads.
+2. Encode each path segment or query value using a proper URI builder; avoid arbitrary string concatenation.
+3. Keep `URIEncoding="UTF-8"` on the HTTP Connector and explicitly configure `useBodyEncodingForURI`.
+4. For form bodies, send `Content-Type` with a matching charset and set request encoding before parsing parameters.
+5. For JSON, read the body and parse with a JSON library; do not treat JSON fields as Servlet parameters.
+6. For multipart, enforce limits on file size, total request size, part count, part headers, and temp storage.
+7. For binary payloads, use `InputStream` and stream processing.
+8. Never decode data multiple times; normalize paths before authorization checks.
+9. Enforce request line, header, parameter, and body limits at the proper tiers.
+10. Test Unicode characters, `+`, `%`, `&`, `=`, `/`, `%2F`, `%5C`, repeated parameters, and large payloads.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Mã hóa URI, query string và request body là ba phần liên quan nhưng không đồng nhất. URI dùng percent-encoding để biểu diễn byte trong path và query; form URL encoding dùng thêm quy tắc dấu cách thành +; request body lại phụ thuộc Content-Type, charset và cách ứng dụng đọc dữ liệu.
+URI, query string, and request body encoding are related yet distinct concerns. URIs use percent-encoding to represent bytes in paths and queries; form URL encoding adds the space-to-`+` rule; request bodies depend on `Content-Type`, charset, and how the application reads the stream.
 
-Tomcat dùng URIEncoding để giải mã URI và mặc định UTF-8 trong nhánh 10.1. useBodyEncodingForURI là tùy chọn tương thích chỉ tác động query string. Với Servlet, setCharacterEncoding phải chạy trước khi đọc parameter hoặc Reader. Form body có thể được container chuyển thành parameter; JSON và binary cần được ứng dụng đọc trực tiếp theo đúng kiểu dữ liệu.
+Tomcat uses `URIEncoding` to decode URIs, defaulting to UTF-8 in the 10.1 branch. `useBodyEncodingForURI` is a compatibility option affecting only the query string. In Servlets, `setCharacterEncoding` must execute before reading parameters or calling `getReader()`. Form bodies can be parsed into parameters by the container, whereas JSON and binary payloads must be read directly by the application according to their media types.
 
-Để xử lý HTTP ổn định và an toàn, cần thống nhất encoding xuyên suốt client, proxy, Connector và ứng dụng; đặt giới hạn theo đúng loại dữ liệu; tránh double-decoding; và kiểm tra cách chuẩn hóa path trước khi thực hiện định tuyến hoặc phân quyền.
+Reliable and secure HTTP processing requires consistent encoding across client, proxy, Connector, and application, appropriately scoped limits per payload type, zero double-decoding, and unified path normalization prior to routing or access control.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
 - Apache Tomcat 10.1 - HTTP Connector Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 - Apache Tomcat 11 - HTTP Connector Configuration: https://tomcat.apache.org/tomcat-11.0-doc/config/http.html

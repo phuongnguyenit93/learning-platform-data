@@ -1,23 +1,23 @@
-# Tối ưu hóa trong biên dịch và thông dịch DSL
+# Optimization in DSL Compilation and Interpretation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục tiêu của tối ưu hóa trong compiler và interpreter của một DSL.
-- Phân biệt tối ưu hóa mã nguồn, cây cú pháp, biểu diễn trung gian và hành vi lúc chạy.
-- Mô tả pipeline tối ưu hóa và vai trò của các optimization pass.
-- Hiểu các kỹ thuật như constant folding, constant propagation, dead code elimination, common subexpression elimination và inlining.
-- Nhận biết các kỹ thuật tối ưu luồng điều khiển, vòng lặp, bộ nhớ và runtime.
-- Giải thích vì sao tối ưu hóa phải bảo toàn ngữ nghĩa chương trình.
-- Chọn chiến lược tối ưu dựa trên số liệu đo, đặc điểm DSL và chi phí thực thi.
-- Kiểm thử tính tương đương, đo hiệu năng và xử lý vấn đề khi tối ưu hóa làm thay đổi hành vi.
+- Explain the goals of optimization in a DSL compiler and interpreter.
+- Distinguish optimizations across source code, syntax trees, intermediate representations, and runtime behavior.
+- Describe an optimization pipeline and the role of optimization passes.
+- Understand techniques such as constant folding, constant propagation, dead code elimination, common subexpression elimination, and inlining.
+- Recognize control-flow, loop, memory, and runtime optimization techniques.
+- Explain why optimizations must preserve program semantics.
+- Choose optimization strategies based on measured metrics, DSL characteristics, and execution costs.
+- Test equivalence, measure performance, and troubleshoot when optimizations alter behavior.
 
-## 1. Tối ưu hóa là gì?
+## 1. What Is Optimization?
 
-Tối ưu hóa (optimization) là quá trình biến đổi chương trình hoặc cách thực thi chương trình nhằm cải thiện một hay nhiều thuộc tính như tốc độ, mức sử dụng bộ nhớ, dung lượng mã, mức tiêu thụ năng lượng hoặc độ trễ. Trong ngữ cảnh biên dịch và thông dịch DSL, tối ưu hóa thường được thực hiện sau khi nguồn đã được phân tích thành AST hoặc một biểu diễn trung gian (Intermediate Representation, IR).
+Optimization is the process of transforming a program or how a program is executed to improve one or more properties such as speed, memory usage, code size, energy consumption, or latency. In the context of DSL compilation and interpretation, optimization is typically performed after the source has been parsed into an AST or an intermediate representation (IR).
 
-Ví dụ, một DSL quy tắc có thể chứa:
+For example, a rule DSL might contain:
 
 ~~~text
 let subtotal = order.quantity * order.unitPrice
@@ -26,22 +26,22 @@ let total = subtotal + shipping
 return total
 ~~~
 
-Nếu shipping luôn bằng 0 và phép cộng không có tác dụng phụ, compiler có thể rút gọn:
+If `shipping` is always `0` and addition has no side effects, the compiler can simplify this to:
 
 ~~~text
 let subtotal = order.quantity * order.unitPrice
 return subtotal
 ~~~
 
-Chương trình sau có ít phép tính hơn nhưng vẫn phải tạo ra cùng kết quả và giữ nguyên các hành vi quan sát được.
+The resulting program performs fewer operations while still producing the same result and preserving observable behavior.
 
-Tối ưu hóa không đơn thuần là làm mã ngắn hơn. Mã ngắn hơn có thể chạy chậm hơn; mã có ít phép toán hơn có thể dùng nhiều bộ nhớ hơn; một phép biến đổi có vẻ hiển nhiên có thể làm thay đổi thứ tự tác dụng phụ hoặc cách xử lý lỗi. Vì vậy, mọi tối ưu hóa phải được đánh giá bằng cả tính đúng đắn và lợi ích thực tế.
+Optimization is not merely making code shorter. Shorter code can run slower; code with fewer operations can use more memory; an apparently obvious transformation can change side-effect ordering or error handling. Therefore, every optimization must be evaluated on both correctness and practical benefit.
 
-## 2. Vì sao DSL cần tối ưu hóa?
+## 2. Why Does a DSL Need Optimization?
 
-Một DSL thường được thiết kế để giải quyết một nhóm tác vụ cụ thể: mô tả quy tắc nghiệp vụ, truy vấn dữ liệu, cấu hình quy trình, định nghĩa giao diện, tính toán tài chính hoặc điều khiển thiết bị. Dù cú pháp có thể ngắn gọn, chương trình DSL vẫn có thể tạo ra lượng công việc lớn khi thực thi.
+A DSL is typically designed to solve a specific set of tasks: describing business rules, querying data, configuring workflows, defining UIs, performing financial calculations, or controlling devices. Although the syntax may be concise, a DSL program can still generate substantial work at execution time.
 
-Ví dụ, một DSL truy vấn có thể mô tả:
+For example, a query DSL might describe:
 
 ~~~text
 from orders
@@ -50,83 +50,83 @@ select customerId, total
 order by total descending
 ~~~
 
-Compiler có thể phân tích truy vấn và chọn cách thực thi phù hợp: lọc sớm, chỉ đọc các cột cần thiết, dùng chỉ mục hoặc đẩy phép lọc xuống hệ quản trị dữ liệu. Đây là tối ưu hóa dựa trên ngữ nghĩa của DSL và khả năng của backend.
+The compiler can analyze the query and choose an efficient execution strategy: filtering early, reading only required columns, using indexes, or pushing filters down to the database management system. This is optimization grounded in DSL semantics and backend capabilities.
 
-Các mục tiêu thường gặp:
+Common goals include:
 
-- **Tốc độ thực thi:** giảm số phép tính, số lần gọi hàm hoặc số lần truy cập dữ liệu.
-- **Độ trễ:** giảm thời gian phản hồi của một yêu cầu, đặc biệt với hệ thống tương tác.
-- **Thông lượng:** tăng số chương trình hoặc tác vụ có thể xử lý trong một đơn vị thời gian.
-- **Bộ nhớ:** giảm cấp phát, giảm bản sao dữ liệu hoặc tái sử dụng cấu trúc.
-- **Kích thước mã:** giảm bytecode, mã máy hoặc gói triển khai.
-- **Chi phí runtime:** giảm số lần dispatch, tra cứu, chuyển đổi kiểu hoặc gọi dịch vụ.
-- **Khả năng mở rộng:** giúp chương trình lớn vẫn chạy ổn định khi dữ liệu hoặc số quy tắc tăng.
+- **Execution speed:** reducing operation counts, function calls, or data accesses.
+- **Latency:** reducing response time for a single request, especially in interactive systems.
+- **Throughput:** increasing the number of programs or tasks processed per unit time.
+- **Memory:** reducing allocations, data copies, or reusing structures.
+- **Code size:** shrinking bytecode, machine code, or deployment bundles.
+- **Runtime overhead:** reducing dispatches, lookups, type conversions, or service calls.
+- **Scalability:** keeping large programs running steadily as data volume or rule count grows.
 
-Không phải mục tiêu nào cũng có thể tối ưu đồng thời. Chẳng hạn, inlining có thể tăng tốc lời gọi hàm nhưng làm mã lớn hơn. Caching có thể giảm thời gian tính toán nhưng tăng bộ nhớ và tạo yêu cầu invalidation.
+Not all goals can be optimized simultaneously. For instance, inlining can speed up function calls while increasing code size. Caching can reduce computation time while increasing memory usage and creating invalidation requirements.
 
-## 3. Tối ưu hóa ở những giai đoạn nào?
+## 3. At Which Stages Does Optimization Occur?
 
-Compiler hoặc interpreter có thể tối ưu hóa ở nhiều tầng:
+A compiler or interpreter can optimize across multiple layers:
 
 ~~~text
 DSL source
     |
     v
-Lexer và Parser
+Lexer and Parser
     |
     v
 AST
     |  AST simplification
     v
-Semantic analysis và type checking
+Semantic analysis and type checking
     |
     v
 Intermediate Representation (IR)
     |  IR optimization passes
     v
-Backend hoặc bytecode
+Backend or bytecode
     |  code generation / bytecode optimization
     v
 Runtime
     |  caching, specialization, JIT
     v
-Thực thi
+Execution
 ~~~
 
-### 3.1. Tối ưu hóa ở mức nguồn
+### 3.1. Source-Level Optimization
 
-Ở mức nguồn, công cụ có thể chuẩn hóa cú pháp hoặc loại bỏ cấu trúc không cần thiết trước khi tạo IR. Tuy nhiên, biến đổi mã nguồn có thể làm mất comment, định dạng hoặc vị trí gốc. Nếu DSL hỗ trợ formatter hay IDE, nên giữ metadata để ánh xạ kết quả về nguồn ban đầu.
+At the source level, tools can normalize syntax or remove redundant constructs before creating IR. However, modifying source code can lose comments, formatting, or original positions. If the DSL supports a formatter or IDE, retain metadata to map results back to the original source.
 
-### 3.2. Tối ưu hóa AST
+### 3.2. AST Optimization
 
-AST chứa cấu trúc có ý nghĩa như biểu thức cộng, lời gọi hàm, câu lệnh điều kiện và vòng lặp. Một số phép đơn giản hóa có thể thực hiện trực tiếp trên AST, chẳng hạn thay biểu thức số học hằng bằng literal kết quả.
+The AST holds meaningful constructs such as addition expressions, function calls, conditionals, and loops. Certain simplifications can run directly on the AST, such as replacing constant arithmetic expressions with the resulting literal.
 
-### 3.3. Tối ưu hóa IR
+### 3.3. IR Optimization
 
-IR là dạng biểu diễn độc lập hơn với cú pháp DSL và có cấu trúc thuận tiện cho phân tích dữ liệu. Đây thường là nơi thực hiện nhiều optimization pass vì các phép biến đổi có thể dùng chung cho nhiều cú pháp nguồn và nhiều backend.
+IR is more independent of DSL syntax and structured conveniently for data-flow analysis. This is typically where most optimization passes live because transformations can be shared across multiple source syntaxes and backends.
 
-### 3.4. Tối ưu hóa bytecode hoặc mã máy
+### 3.4. Bytecode or Machine-Code Optimization
 
-Backend có thể chọn lệnh máy, thanh ghi, cách bố trí dữ liệu hoặc chuỗi lệnh phù hợp với kiến trúc đích. Một số tối ưu hóa chỉ có ý nghĩa khi biết đặc điểm CPU hoặc runtime.
+The backend can select machine instructions, registers, data layouts, or instruction sequences tailored to the target architecture. Some optimizations make sense only once CPU or runtime characteristics are known.
 
-### 3.5. Tối ưu hóa lúc chạy
+### 3.5. Runtime Optimization
 
-Interpreter có thể theo dõi kiểu dữ liệu và hành vi thực tế để tối ưu các điểm nóng. JIT compiler có thể biên dịch những đoạn được thực thi thường xuyên thành mã máy chuyên biệt.
+An interpreter can observe actual data types and runtime behavior to optimize hot spots. A JIT compiler can compile frequently executed segments into specialized machine code.
 
-## 4. Điều kiện quan trọng nhất: bảo toàn ngữ nghĩa
+## 4. The Most Important Condition: Preserving Semantics
 
-Một phép tối ưu hóa hợp lệ phải giữ nguyên hành vi mà chương trình được phép quan sát. Điều này thường được gọi là semantic preservation hoặc semantics-preserving transformation.
+A valid optimization must preserve the program's observable behavior. This is commonly called semantic preservation or a semantics-preserving transformation.
 
-Hành vi quan sát được có thể bao gồm:
+Observable behavior can include:
 
-- Giá trị kết quả.
-- Thứ tự tác dụng phụ như ghi dữ liệu, gửi thông báo hoặc gọi dịch vụ.
-- Ngoại lệ và lỗi được phát sinh.
-- Thứ tự đánh giá biểu thức nếu nó có tác dụng phụ.
-- Kết quả phụ thuộc thời gian, trạng thái hoặc dữ liệu bên ngoài.
-- Hành vi đồng thời và đồng bộ nếu DSL hỗ trợ thực thi song song.
+- Return values.
+- Order of side effects such as writing data, sending notifications, or calling services.
+- Exceptions and errors raised.
+- Evaluation order of expressions if they have side effects.
+- Results depending on time, state, or external data.
+- Concurrency and synchronization behavior if the DSL supports parallel execution.
 
-Ví dụ:
+For example:
 
 ~~~text
 let a = chargeCard(order)
@@ -134,72 +134,72 @@ let b = writeAuditLog(order)
 return b
 ~~~
 
-Không thể loại bỏ lời gọi chargeCard chỉ vì biến a không được dùng. Lời gọi có tác dụng phụ và có thể thay đổi trạng thái thanh toán.
+The call to `chargeCard` cannot be removed simply because variable `a` is unused. That call has side effects and alters payment state.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 let unused = 10 * 20
 return order.total
 ~~~
 
-Nếu phép nhân chỉ là phép tính thuần túy và không thể phát sinh lỗi quan sát được, biểu thức gán unused có thể bị loại bỏ.
+If multiplication is pure and cannot raise observable errors, the assignment to `unused` can be removed.
 
-### 4.1. Hàm thuần túy và tác dụng phụ
+### 4.1. Pure Functions and Side Effects
 
-Hàm thuần túy (pure function) có kết quả chỉ phụ thuộc vào đối số và không làm thay đổi trạng thái bên ngoài. Hàm thuần túy dễ tối ưu hơn vì compiler có thể tính trước, gộp hoặc loại bỏ lời gọi khi chứng minh được kết quả không cần thiết.
+A pure function's output depends solely on its arguments and causes no external state mutations. Pure functions are easier to optimize because the compiler can precompute, merge, or eliminate calls when the result is proven unnecessary.
 
-Hàm có tác dụng phụ (side effect) có thể đọc hoặc ghi trạng thái bên ngoài, thực hiện I/O, ném lỗi, thay đổi dữ liệu hoặc gọi hệ thống khác. Compiler phải bảo toàn các hành vi đó.
+Functions with side effects can read or write external state, perform I/O, throw errors, mutate data, or call external systems. The compiler must preserve those behaviors.
 
-Ví dụ:
+For example:
 
 ~~~text
 tax = calculateTax(amount)
 log("tax calculated")
 ~~~
 
-Nếu calculateTax là hàm thuần túy, compiler có thể tính trước khi amount là hằng. Nhưng log không thể bị xóa chỉ vì giá trị trả về của nó không được dùng.
+If `calculateTax` is pure, the compiler can precompute it when `amount` is constant. However, `log` cannot be removed merely because its return value is unused.
 
-### 4.2. Thứ tự đánh giá
+### 4.2. Evaluation Order
 
-Giả sử DSL quy định đánh giá đối số từ trái sang phải:
+Suppose a DSL specifies left-to-right evaluation of arguments:
 
 ~~~text
 combine(nextValue(), updateCounter())
 ~~~
 
-Đổi thứ tự hai lời gọi có thể làm kết quả khác nếu cả hai thay đổi trạng thái. Một tối ưu hóa chỉ được hoán đổi phép tính khi chứng minh được chúng độc lập hoặc không có tác dụng phụ ảnh hưởng lẫn nhau.
+Swapping the order of the two calls can produce different results if both mutate state. An optimization may reorder computations only when they are proven independent or free of mutually interfering side effects.
 
-### 4.3. Số học dấu phẩy động
+### 4.3. Floating-Point Arithmetic
 
-Các phép tính dấu phẩy động có thể bị ảnh hưởng bởi thứ tự kết hợp và làm tròn:
+Floating-point operations can be affected by associativity and rounding:
 
 ~~~text
 (a + b) + c
 a + (b + c)
 ~~~
 
-Hai biểu thức có thể cho kết quả khác nhau do độ chính xác hữu hạn. Vì vậy, compiler không được tùy tiện đổi thứ tự phép toán nếu DSL yêu cầu tuân thủ ngữ nghĩa IEEE hoặc kết quả số học chính xác theo quy tắc đã công bố.
+These two expressions can yield different results due to finite precision. Therefore, the compiler must not arbitrarily reorder operations if the DSL requires IEEE compliance or exact numeric semantics under published rules.
 
-### 4.4. Tràn số và chia cho không
+### 4.4. Overflow and Division by Zero
 
-Tối ưu hóa phép tính hằng cần biết quy tắc của DSL đối với tràn số, chia cho không và phép toán không hợp lệ. Ví dụ, nếu phép chia cho 0 phải phát lỗi tại runtime, compiler không nên biến đổi hoặc loại bỏ biểu thức theo cách làm mất lỗi đó.
+Constant expression optimization must know the DSL's rules for overflow, division by zero, and invalid operations. For instance, if division by zero must throw a runtime error, the compiler should not transform or drop the expression in a way that suppresses that error.
 
-### 4.5. Giả định về dữ liệu và môi trường
+### 4.5. Assumptions About Data and Environment
 
-Một phép biến đổi chỉ đúng khi các giả định của nó đúng. Nếu compiler giả định một trường không thể null nhưng dữ liệu runtime có thể null, tối ưu hóa truy cập thuộc tính có thể làm chương trình lỗi. Các giả định cần được bảo đảm bằng type system, schema, validation hoặc guard lúc chạy.
+A transformation is valid only when its assumptions hold. If the compiler assumes a field can never be `null` while runtime data can be `null`, optimizing property access can break the program. Assumptions must be guaranteed by the type system, schema, validation, or runtime guards.
 
-## 5. Biểu diễn trung gian và optimization pass
+## 5. Intermediate Representation and Optimization Passes
 
-IR là biểu diễn của chương trình sau khi đã được phân tích. Một IR có thể gần với AST, dạng ba địa chỉ, bytecode, control-flow graph hoặc SSA (Static Single Assignment).
+IR is the program representation after analysis. An IR can be close to an AST, three-address form, bytecode, a control-flow graph, or SSA (Static Single Assignment).
 
-Ví dụ, biểu thức:
+For example, the expression:
 
 ~~~text
 total = quantity * unitPrice + shipping
 ~~~
 
-có thể được chuyển thành IR dạng ba địa chỉ:
+can be lowered to three-address IR:
 
 ~~~text
 t1 = quantity * unitPrice
@@ -207,11 +207,11 @@ t2 = t1 + shipping
 total = t2
 ~~~
 
-Mỗi lệnh thực hiện một thao tác đơn giản. Điều này giúp compiler phân tích phụ thuộc và biến đổi từng bước.
+Each instruction performs one simple operation. This helps the compiler analyze dependencies and apply step-by-step transformations.
 
-### 5.1. Control-flow graph
+### 5.1. Control-Flow Graph
 
-Control-flow graph (CFG) biểu diễn các khối lệnh cơ bản (basic block) và cạnh chuyển điều khiển giữa chúng.
+A control-flow graph (CFG) represents basic blocks and control-transfer edges between them.
 
 ~~~text
           [Entry]
@@ -227,11 +227,11 @@ Control-flow graph (CFG) biểu diễn các khối lệnh cơ bản (basic block
           [Exit]
 ~~~
 
-CFG giúp compiler xác định nhánh nào có thể đến được, biến nào được định nghĩa ở đâu và những phép tính nào có thể di chuyển giữa các khối.
+The CFG helps the compiler determine which branches are reachable, where variables are defined, and which computations can move across blocks.
 
 ### 5.2. Static Single Assignment
 
-Trong dạng SSA, mỗi biến chỉ được gán một lần. Các giá trị mới nhận tên phiên bản khác nhau:
+In SSA form, each variable is assigned only once. New values receive distinct version names:
 
 ~~~text
 x1 = 10
@@ -239,7 +239,7 @@ x2 = x1 + 5
 x3 = x2 * 2
 ~~~
 
-Nếu nhiều nhánh tạo ra các giá trị khác nhau cho cùng một biến, SSA có thể dùng nút phi (phi node) để hợp nhất giá trị tại điểm nhập luồng.
+If multiple branches produce different values for the same variable, SSA can use a phi node to merge values at the join point.
 
 ~~~text
 if condition:
@@ -249,96 +249,96 @@ else:
 x3 = phi(x1, x2)
 ~~~
 
-SSA giúp phân tích định nghĩa và sử dụng biến rõ ràng hơn, hỗ trợ constant propagation, dead code elimination và nhiều tối ưu hóa khác.
+SSA clarifies variable definitions and uses, supporting constant propagation, dead code elimination, and many other optimizations.
 
-### 5.3. Optimization pass
+### 5.3. Optimization Passes
 
-Một optimization pass là một bước phân tích hoặc biến đổi IR. Ví dụ:
+An optimization pass is an IR analysis or transformation step. Examples include:
 
-- Constant folding: tính trước biểu thức hằng.
-- Constant propagation: truyền giá trị hằng đến nơi sử dụng.
-- Dead code elimination: loại bỏ lệnh không ảnh hưởng kết quả.
-- Common subexpression elimination: dùng lại kết quả biểu thức giống nhau.
-- Loop invariant code motion: đưa phép tính không đổi ra khỏi vòng lặp.
+- Constant folding: precomputing constant expressions.
+- Constant propagation: substituting constant values at use sites.
+- Dead code elimination: removing instructions that cannot affect results.
+- Common subexpression elimination: reusing results of identical expressions.
+- Loop-invariant code motion: hoisting invariant computations out of loops.
 
-Các pass thường chạy theo chuỗi. Một pass có thể làm lộ cơ hội cho pass khác, nên thứ tự và số lần chạy cần được thiết kế có chủ đích.
+Passes typically run in sequence. One pass can expose opportunities for another, so ordering and iteration count must be designed intentionally.
 
-## 6. Constant folding
+## 6. Constant Folding
 
-Constant folding (gấp hằng) là tính trước biểu thức mà mọi toán hạng đều đã biết tại thời điểm biên dịch.
+Constant folding precomputes expressions whose operands are all known at compile time.
 
-Trước:
+Before:
 
 ~~~text
 timeout = 60 * 5
 threshold = 100 + 20
 ~~~
 
-Sau:
+After:
 
 ~~~text
 timeout = 300
 threshold = 120
 ~~~
 
-Compiler không cần thực hiện phép nhân hoặc cộng đó mỗi lần chương trình chạy.
+The compiler eliminates the need to execute those multiplications or additions on every program run.
 
-### 6.1. Biểu thức lồng nhau
+### 6.1. Nested Expressions
 
 ~~~text
 limit = (10 + 5) * (8 - 2)
 ~~~
 
-Có thể rút gọn thành:
+Can be simplified to:
 
 ~~~text
 limit = 90
 ~~~
 
-Compiler thường duyệt AST theo kiểu hậu tự: tối ưu các nút con trước, rồi mới xét nút cha.
+Compilers typically traverse the AST in post-order: optimize child nodes first, then evaluate the parent node.
 
-### 6.2. Literal và kiểu
+### 6.2. Literals and Types
 
-Constant folding phải tuân thủ kiểu và quy tắc số học của DSL. Nếu 10 là Integer còn 2.5 là Decimal, kết quả có thể là Decimal. Nếu kiểu Money yêu cầu đơn vị tiền tệ, không thể chỉ tính số học trên phần số mà bỏ qua đơn vị.
+Constant folding must obey the DSL's type and arithmetic rules. If `10` is `Integer` and `2.5` is `Decimal`, the result may be `Decimal`. If `Money` requires a currency unit, arithmetic cannot operate solely on the numeric part while ignoring the unit.
 
-### 6.3. Biểu thức hằng có thể phát lỗi
+### 6.3. Constant Expressions That May Error
 
 ~~~text
 ratio = 10 / 0
 ~~~
 
-Compiler cần biết DSL quy định chia cho không như thế nào. Có thể báo lỗi ngay lúc biên dịch nếu đây là lỗi chắc chắn và ngữ nghĩa cho phép phát hiện sớm. Nếu ngôn ngữ quy định ngoại lệ phải xảy ra khi thực thi, compiler phải bảo toàn thời điểm và hành vi lỗi.
+The compiler must know how the DSL defines division by zero. It may report a compile-time error if this is definitely an error and semantics permit early detection. If the language specifies that exceptions must occur at runtime, the compiler must preserve the timing and error behavior.
 
-### 6.4. Giới hạn của constant folding
+### 6.4. Limits of Constant Folding
 
-Không thể tính trước một biểu thức phụ thuộc dữ liệu runtime:
+An expression depending on runtime data cannot be precomputed:
 
 ~~~text
 discount = order.total * rate
 ~~~
 
-trừ khi compiler có bằng chứng order.total và rate là hằng tại thời điểm biên dịch. Việc một biến thường có cùng giá trị trong ví dụ không đủ để coi nó là hằng.
+unless the compiler has proof that `order.total` and `rate` are compile-time constants. A variable merely happening to have the same value in examples is not enough to treat it as constant.
 
-## 7. Constant propagation
+## 7. Constant Propagation
 
-Constant propagation (lan truyền hằng) thay các lần sử dụng biến bằng giá trị hằng khi compiler chứng minh biến vẫn giữ giá trị đó.
+Constant propagation replaces uses of a variable with a constant value when the compiler proves the variable holds that value.
 
-Trước:
+Before:
 
 ~~~text
 let limit = 100
 let accepted = order.quantity <= limit
 ~~~
 
-Sau khi truyền hằng:
+After constant propagation:
 
 ~~~text
 let accepted = order.quantity <= 100
 ~~~
 
-Nếu sau đó có constant folding hoặc simplification khác, compiler có thể tối ưu thêm.
+If constant folding or other simplifications follow, the compiler can optimize further.
 
-### 7.1. Khi giá trị không còn là hằng
+### 7.1. When a Value Is No Longer Constant
 
 ~~~text
 let limit = 100
@@ -347,15 +347,15 @@ if urgent:
 check(order.quantity <= limit)
 ~~~
 
-Sau nhánh điều kiện, limit không còn một giá trị hằng duy nhất trong mọi đường đi. Compiler cần phân tích luồng điều khiển để biết giá trị có thể là 100 hoặc 50.
+After the conditional branch, `limit` no longer holds a single constant value across all paths. The compiler needs control-flow analysis to know the value can be `100` or `50`.
 
-### 7.2. Kết hợp với SSA
+### 7.2. Combining with SSA
 
-SSA giúp mỗi phiên bản của biến có một định nghĩa rõ ràng. Nếu một phiên bản được gán literal hằng, compiler có thể truyền hằng đến mọi nơi sử dụng phiên bản đó, miễn là không có biến đổi làm mất giả định.
+SSA gives each version of a variable a single clear definition. If a version is assigned a constant literal, the compiler can propagate that constant to all uses of that version, provided no transformation invalidates the assumption.
 
-### 7.3. Hằng theo cấu hình
+### 7.3. Configuration Constants
 
-Một DSL cấu hình có thể có giá trị được xác định lúc biên dịch theo profile:
+A configuration DSL may define values resolved at compile time per profile:
 
 ~~~text
 constant MAX_RETRIES = 3
@@ -363,13 +363,13 @@ if retryCount < MAX_RETRIES:
     retry()
 ~~~
 
-Nếu profile và constant đã cố định, compiler có thể truyền giá trị 3. Nhưng nếu cùng một artifact được dùng cho nhiều profile, không nên gắn cứng một cấu hình vào artifact dùng chung.
+If the profile and constant are fixed, the compiler can propagate the value `3`. However, if the same artifact is shared across multiple profiles, avoid hardcoding one profile's constant into the shared artifact.
 
-## 8. Dead code elimination
+## 8. Dead Code Elimination
 
-Dead code elimination (DCE) loại bỏ câu lệnh hoặc phép tính không ảnh hưởng đến kết quả quan sát được của chương trình.
+Dead code elimination (DCE) removes statements or computations that cannot affect the program's observable output.
 
-Ví dụ:
+For example:
 
 ~~~text
 let temporary = 10 * 2
@@ -377,23 +377,23 @@ let result = order.total
 return result
 ~~~
 
-Nếu temporary không được sử dụng và phép nhân không có tác dụng phụ, compiler có thể xóa phép tính:
+If `temporary` is unused and the multiplication has no side effects, the compiler can remove the computation:
 
 ~~~text
 let result = order.total
 return result
 ~~~
 
-### 8.1. Mã không thể tới được
+### 8.1. Unreachable Code
 
 ~~~text
 return result
 log("This line cannot run")
 ~~~
 
-Nếu return kết thúc hàm, lời gọi log phía sau không thể được thực thi. Compiler có thể loại bỏ khối mã không thể tới được, đồng thời phát cảnh báo nếu phù hợp.
+If `return` terminates the function, the subsequent `log` call can never execute. The compiler can eliminate the unreachable code block and emit a warning if appropriate.
 
-### 8.2. Nhánh điều kiện luôn đúng hoặc luôn sai
+### 8.2. Always-True or Always-False Conditional Branches
 
 ~~~text
 if true:
@@ -402,9 +402,9 @@ else:
     reject(order)
 ~~~
 
-Nếu true là hằng và điều kiện không có tác dụng phụ, compiler có thể giữ nhánh approve và loại nhánh reject.
+If `true` is constant and the condition has no side effects, the compiler can keep the `approve` branch and drop the `reject` branch.
 
-### 8.3. Không được xóa tác dụng phụ
+### 8.3. Never Remove Side Effects
 
 ~~~text
 sendNotification(customer)
@@ -412,11 +412,11 @@ let unused = 5
 return success
 ~~~
 
-Biến unused có thể bị xóa, nhưng sendNotification không thể bị xóa chỉ vì không dùng giá trị trả về.
+The variable `unused` can be removed, but `sendNotification` cannot be removed simply because its return value is unused.
 
-### 8.4. Dead store elimination
+### 8.4. Dead Store Elimination
 
-Một giá trị được ghi vào biến rồi bị ghi đè trước khi đọc có thể là dead store:
+A value written to a variable and overwritten before being read can be a dead store:
 
 ~~~text
 status = "NEW"
@@ -424,20 +424,20 @@ status = "PAID"
 return status
 ~~~
 
-Nếu phép gán đầu tiên không có tác dụng phụ và không bị quan sát bởi closure, callback hoặc cơ chế khác, có thể loại bỏ phép gán status = "NEW".
+If the first assignment has no side effects and cannot be observed by closures, callbacks, or other mechanisms, `status = "NEW"` can be eliminated.
 
-## 9. Common subexpression elimination
+## 9. Common Subexpression Elimination
 
-Common subexpression elimination (CSE) phát hiện cùng một biểu thức được tính nhiều lần và dùng lại kết quả khi điều đó an toàn.
+Common subexpression elimination (CSE) detects when the same expression is computed multiple times and reuses the result when safe to do so.
 
-Trước:
+Before:
 
 ~~~text
 let a = order.quantity * order.unitPrice
 let b = order.quantity * order.unitPrice + 10000
 ~~~
 
-Sau:
+After:
 
 ~~~text
 let product = order.quantity * order.unitPrice
@@ -445,37 +445,37 @@ let a = product
 let b = product + 10000
 ~~~
 
-Compiler tránh tính lại phép nhân.
+The compiler avoids recomputing the multiplication.
 
-### 9.1. Điều kiện an toàn
+### 9.1. Safety Conditions
 
-Hai biểu thức giống nhau về cú pháp chưa chắc có cùng kết quả nếu chúng đọc trạng thái thay đổi hoặc gọi hàm có tác dụng phụ.
+Syntactically identical expressions do not necessarily yield identical results if they read mutable state or call functions with side effects.
 
-Ví dụ:
+For example:
 
 ~~~text
 let a = currentTime()
 let b = currentTime()
 ~~~
 
-Hai lời gọi có thể trả về thời điểm khác nhau. Không được gộp chúng nếu hàm không được xác định là thuần túy hoặc có kết quả ổn định.
+The two calls can return different timestamps. Do not merge them unless the function is known to be pure or have stable output.
 
-### 9.2. CSE cục bộ và toàn cục
+### 9.2. Local and Global CSE
 
-- **CSE cục bộ:** tìm biểu thức lặp trong cùng một basic block.
-- **CSE toàn cục:** tìm biểu thức có thể dùng chung giữa nhiều block trong CFG.
+- **Local CSE:** finds repeated expressions within the same basic block.
+- **Global CSE:** finds expressions that can be shared across multiple blocks in a CFG.
 
-CSE toàn cục cần phân tích luồng dữ liệu và kiểm tra xem biến đầu vào có bị thay đổi giữa hai vị trí không.
+Global CSE requires data-flow analysis and verifying that input variables are not modified between the two sites.
 
-### 9.3. Chi phí lưu kết quả
+### 9.3. Cost of Saving Results
 
-Giữ một kết quả trung gian cũng có chi phí: cần thanh ghi hoặc bộ nhớ, có thể làm tăng áp lực thanh ghi. Nếu biểu thức rẻ nhưng giá trị trung gian sống quá lâu, tính lại đôi khi nhanh hơn lưu và tải.
+Holding an intermediate result also has a cost: it occupies a register or memory and can increase register pressure. If an expression is cheap while the intermediate value lives too long, recomputing can sometimes be faster than storing and reloading.
 
-## 10. Copy propagation và đơn giản hóa đại số
+## 10. Copy Propagation and Algebraic Simplification
 
-### 10.1. Copy propagation
+### 10.1. Copy Propagation
 
-Nếu một biến chỉ sao chép giá trị từ biến khác, compiler có thể thay nơi sử dụng bằng biến gốc:
+If a variable merely copies a value from another variable, the compiler can replace uses with the original variable:
 
 ~~~text
 let a = order.total
@@ -483,47 +483,47 @@ let b = a
 return b
 ~~~
 
-Có thể rút gọn:
+Can simplify to:
 
 ~~~text
 return order.total
 ~~~
 
-Chỉ thực hiện nếu không có thay đổi giá trị, alias hoặc tác dụng phụ làm mất tính tương đương.
+Perform only when no mutation, aliasing, or side effect breaks equivalence.
 
-### 10.2. Đại số cơ bản
+### 10.2. Basic Algebraic Identities
 
-Một số phép biến đổi thường gặp:
+Some common transformations:
 
-| Biểu thức | Dạng rút gọn có thể có |
+| Expression | Possible Simplified Form |
 |---|---|
-| x + 0 | x |
-| x * 1 | x |
-| x - 0 | x |
-| x * 0 | 0 |
-| x / 1 | x |
-| true and x | x |
-| false or x | x |
+| `x + 0` | `x` |
+| `x * 1` | `x` |
+| `x - 0` | `x` |
+| `x * 0` | `0` |
+| `x / 1` | `x` |
+| `true and x` | `x` |
+| `false or x` | `x` |
 
-Các quy tắc này chỉ đúng khi phù hợp với kiểu và ngữ nghĩa của DSL.
+These rules hold only when consistent with the DSL's types and semantics.
 
-### 10.3. Cẩn thận với tác dụng phụ
+### 10.3. Caution with Side Effects
 
 ~~~text
 calculateAndLog() * 0
 ~~~
 
-Không thể thay toàn bộ biểu thức thành 0 nếu calculateAndLog có tác dụng phụ hoặc có thể phát lỗi. Compiler có thể loại bỏ kết quả phép nhân nhưng vẫn phải giữ lời gọi hàm theo đúng thứ tự.
+The entire expression cannot be replaced with `0` if `calculateAndLog` has side effects or can raise an error. The compiler may discard the multiplication result but must still preserve the function call in order.
 
-### 10.4. Cẩn thận với số học dấu phẩy động
+### 10.4. Caution with Floating-Point Arithmetic
 
-x * 0 không phải lúc nào cũng có thể thay bằng số 0 theo đúng ngữ nghĩa dấu phẩy động, do NaN, vô cực và dấu của zero. Compiler phải theo chính sách số học của DSL và mức tối ưu hóa được chọn.
+`x * 0` cannot always be replaced with `0` under strict floating-point semantics due to `NaN`, infinity, and signed zero. The compiler must follow the DSL's arithmetic policy and selected optimization level.
 
-## 11. Tối ưu hóa luồng điều khiển
+## 11. Control-Flow Optimization
 
-Luồng điều khiển xác định thứ tự thực hiện các khối lệnh. Tối ưu hóa ở tầng này có thể giảm nhánh, loại bỏ block không cần thiết hoặc hợp nhất các đường đi tương đương.
+Control flow determines the execution order of instruction blocks. Optimizing at this layer can reduce branches, eliminate unnecessary blocks, or merge equivalent paths.
 
-### 11.1. Constant branch elimination
+### 11.1. Constant Branch Elimination
 
 ~~~text
 if environment == "production":
@@ -532,9 +532,9 @@ else:
     disableCache()
 ~~~
 
-Nếu environment là constant của bản build hiện tại, compiler có thể giữ nhánh tương ứng. Nếu artifact cần chạy ở nhiều môi trường, không thể cố định nhánh theo một giá trị cụ thể.
+If `environment` is a compile-time constant for the current build, the compiler can retain the matching branch. If the artifact must run across multiple environments, do not hardcode the branch to a single value.
 
-### 11.2. Branch simplification
+### 11.2. Branch Simplification
 
 ~~~text
 if condition:
@@ -543,31 +543,31 @@ else:
     result = false
 ~~~
 
-Có thể thay bằng:
+Can be replaced with:
 
 ~~~text
 result = condition
 ~~~
 
-Biến đổi này yêu cầu condition được đánh giá đúng một lần và giữ nguyên thứ tự đánh giá.
+This transformation requires `condition` to be evaluated exactly once while preserving evaluation order.
 
-### 11.3. Hợp nhất block
+### 11.3. Block Merging
 
-Nếu một block chỉ chuyển tiếp đến block khác và không có hành động cần thiết, compiler có thể hợp nhất chúng để giảm cạnh CFG và đơn giản hóa phân tích.
+If one block unconditionally jumps to another with no needed intermediate action, the compiler can merge them to reduce CFG edges and simplify analysis.
 
-### 11.4. Loại bỏ nhánh không thể tới
+### 11.4. Unreachable Branch Elimination
 
-Nếu CFG chứng minh một block không thể được đi tới từ entry, block đó có thể bị loại bỏ. Cần cẩn thận với nhãn, breakpoint, metadata hoặc cấu trúc mà debugger cần giữ.
+If the CFG proves a block cannot be reached from entry, that block can be removed. Take care with labels, breakpoints, metadata, or constructs a debugger needs to retain.
 
-## 12. Tối ưu hóa vòng lặp
+## 12. Loop Optimization
 
-Vòng lặp có thể thực hiện cùng một công việc nhiều lần, nên thường là nơi có tiềm năng tối ưu lớn.
+Loops execute the same work repeatedly, making them prime candidates for significant optimization.
 
-### 12.1. Loop invariant code motion
+### 12.1. Loop-Invariant Code Motion
 
-Loop invariant là biểu thức có kết quả không đổi giữa các lần lặp. Nếu biểu thức không phụ thuộc biến thay đổi trong vòng lặp và không có tác dụng phụ, có thể đưa nó ra ngoài.
+A loop invariant is an expression whose result remains constant across iterations. If an expression depends on no variable modified inside the loop and has no side effects, it can be hoisted outside.
 
-Trước:
+Before:
 
 ~~~text
 for item in items:
@@ -576,7 +576,7 @@ for item in items:
         flag(item)
 ~~~
 
-Sau:
+After:
 
 ~~~text
 threshold = baseLimit * multiplier
@@ -585,11 +585,11 @@ for item in items:
         flag(item)
 ~~~
 
-Compiler cần chứng minh baseLimit và multiplier không thay đổi trong vòng lặp và phép nhân không có tác dụng phụ hoặc hành vi lỗi bị thay đổi.
+The compiler must prove that `baseLimit` and `multiplier` do not change inside the loop and that the multiplication introduces no altered side effects or error behavior.
 
-### 12.2. Induction variable simplification
+### 12.2. Induction Variable Simplification
 
-Biến quy nạp là biến thay đổi theo quy luật cố định qua mỗi lần lặp, ví dụ i tăng một đơn vị. Compiler có thể thay phép tính lặp lại bằng cập nhật đơn giản hơn.
+An induction variable changes by a fixed pattern on each iteration, such as `i` incrementing by one. The compiler can replace repeated multiplications with simpler updates.
 
 ~~~text
 for i from 0 to n:
@@ -597,39 +597,39 @@ for i from 0 to n:
     use(index)
 ~~~
 
-Backend có thể duy trì index bằng cách cộng thêm 4 sau mỗi vòng thay vì nhân i với 4 ở mỗi vòng. Phép biến đổi phải giữ đúng giới hạn và hành vi tràn số.
+The backend can maintain `index` by adding `4` each iteration instead of multiplying `i` by `4` on every iteration. The transformation must preserve bounds and overflow behavior.
 
-### 12.3. Loop unrolling
+### 12.3. Loop Unrolling
 
-Loop unrolling mở rộng thân vòng lặp để giảm chi phí kiểm tra điều kiện và nhảy:
+Loop unrolling expands the loop body to reduce condition checks and jumps:
 
 ~~~text
 for i from 0 to 3:
     process(items[i])
 ~~~
 
-Có thể chuyển thành các lệnh process riêng cho từng phần tử nếu compiler biết chính xác số lần lặp và việc mở rộng không làm thay đổi tác dụng phụ.
+Can be expanded into separate `process` calls per element if the compiler knows the exact iteration count and expansion does not alter side effects.
 
-Unrolling có thể tăng kích thước mã và áp lực cache lệnh. Với vòng lặp lớn hoặc số lần lặp không xác định, unrolling quá mức có thể làm chậm chương trình.
+Unrolling increases code size and instruction-cache pressure. For large loops or unknown iteration counts, excessive unrolling can slow the program down.
 
 ### 12.4. Vectorization
 
-Vectorization thực hiện cùng một phép toán trên nhiều phần tử bằng lệnh SIMD hoặc primitive collection. Ví dụ, tính tổng các giá trị số có thể xử lý nhiều phần tử trong một lần.
+Vectorization applies the same operation across multiple elements using SIMD instructions or collection primitives. For example, summing numeric values can process multiple elements at once.
 
-Không phải mọi vòng lặp đều vector hóa được. Nếu mỗi vòng phụ thuộc kết quả vòng trước hoặc có nhánh phức tạp, compiler có thể không áp dụng được. Với số học dấu phẩy động, vectorization có thể thay đổi thứ tự tính toán nên phải phù hợp chính sách độ chính xác.
+Not every loop can be vectorized. If each iteration depends on the previous iteration's result or contains complex branches, the compiler may be unable to apply it. For floating-point arithmetic, vectorization can alter evaluation order and must conform to precision policy.
 
-### 12.5. Loop fusion và loop fission
+### 12.5. Loop Fusion and Loop Fission
 
-- **Loop fusion:** gộp hai vòng lặp cùng duyệt dữ liệu để giảm chi phí lặp và cải thiện locality.
-- **Loop fission:** tách một vòng lặp thành nhiều vòng khi việc tách giúp vector hóa, song song hóa hoặc cải thiện truy cập bộ nhớ.
+- **Loop fusion:** merges two loops iterating over the same data to reduce loop overhead and improve locality.
+- **Loop fission:** splits one loop into multiple loops when splitting enables vectorization, parallelization, or better memory access.
 
-Hai phép biến đổi đều cần phân tích phụ thuộc dữ liệu và thứ tự tác dụng phụ.
+Both transformations require data-dependence analysis and preserving side-effect order.
 
-## 13. Function inlining và tối ưu lời gọi
+## 13. Function Inlining and Call Optimization
 
-Inlining thay lời gọi hàm bằng phần thân hàm tại vị trí gọi.
+Inlining replaces a function call with the function's body at the call site.
 
-Trước:
+Before:
 
 ~~~text
 function addTax(amount):
@@ -638,85 +638,85 @@ function addTax(amount):
 total = addTax(subtotal)
 ~~~
 
-Sau inlining:
+After inlining:
 
 ~~~text
 total = subtotal * 1.1
 ~~~
 
-Inlining có thể loại bỏ chi phí gọi hàm và mở ra cơ hội constant folding hoặc CSE. Nhưng nó cũng có thể:
+Inlining eliminates call overhead and exposes opportunities for constant folding or CSE. However, it can also:
 
-- Làm mã lớn hơn.
-- Tăng thời gian biên dịch.
-- Làm tăng áp lực thanh ghi.
-- Làm giảm hiệu quả instruction cache.
-- Làm stack trace và debug khó theo dõi hơn nếu metadata không được giữ.
+- Increase code size.
+- Increase compilation time.
+- Increase register pressure.
+- Degrade instruction-cache effectiveness.
+- Make stack traces and debugging harder to follow if metadata is not preserved.
 
-### 13.1. Khi nào nên inline?
+### 13.1. When to Inline
 
-Các hàm nhỏ, được gọi thường xuyên hoặc có đối số hằng có thể là ứng viên tốt. Hàm lớn hoặc chỉ được gọi một lần có thể không đáng inline.
+Small functions, frequently called functions, or calls with constant arguments are good candidates. Large functions or functions called only once may not be worth inlining.
 
-### 13.2. Hàm đệ quy
+### 13.2. Recursive Functions
 
-Inlining hàm đệ quy cần giới hạn để tránh mở rộng vô hạn. Compiler có thể inline một số mức đầu, hoặc không inline nếu lợi ích không rõ.
+Inlining recursive functions must be bounded to prevent infinite expansion. The compiler can inline a few initial levels, or skip inlining if benefits are unclear.
 
-### 13.3. Hàm có tác dụng phụ
+### 13.3. Functions with Side Effects
 
-Inlining không được phép thay đổi số lần gọi, thứ tự thực hiện hoặc hành vi lỗi của hàm. Việc thay thân hàm vào chỗ gọi không tự động làm các phép biến đổi bên trong an toàn.
+Inlining must not change how many times a function executes, its execution order, or its error behavior. Substituting the body at the call site does not automatically make transformations inside safe.
 
-## 14. Tối ưu hóa bộ nhớ và dữ liệu
+## 14. Memory and Data Optimization
 
-Trong DSL thao tác với collection, object hoặc dữ liệu nghiệp vụ, chi phí bộ nhớ có thể lớn hơn chi phí phép toán.
+In DSLs operating on collections, objects, or business data, memory costs can exceed arithmetic costs.
 
-### 14.1. Loại bỏ cấp phát tạm
+### 14.1. Eliminating Temporary Allocations
 
 ~~~text
 result = filter(items, predicate).map(transform)
 ~~~
 
-Một cách thực thi đơn giản có thể tạo collection trung gian sau filter rồi tạo collection thứ hai sau map. Compiler hoặc runtime có thể kết hợp hai bước thành một vòng duyệt để tránh collection tạm nếu semantics cho phép.
+A naive execution might allocate an intermediate collection after `filter` and a second collection after `map`. The compiler or runtime can fuse the two steps into a single pass to avoid temporary collections if semantics allow.
 
-### 14.2. Escape analysis
+### 14.2. Escape Analysis
 
-Escape analysis xác định object có thoát khỏi phạm vi tạo ra nó hay không. Nếu object chỉ được dùng bên trong một hàm và không được lưu ra ngoài, runtime có thể tối ưu cấp phát hoặc thời gian sống của nó.
+Escape analysis determines whether an object escapes the scope in which it was created. If an object is used only within a function and never stored outside, the runtime can optimize its allocation or lifetime.
 
-Một số runtime có thể loại bỏ allocation hoặc đặt dữ liệu ở vùng nhớ phù hợp hơn. Kỹ thuật cụ thể phụ thuộc ngôn ngữ chủ và runtime.
+Some runtimes can eliminate the allocation or place data in a more suitable memory region. Exact techniques depend on the host language and runtime.
 
-### 14.3. Object layout và locality
+### 14.3. Object Layout and Locality
 
-Truy cập các trường được bố trí gần nhau trong bộ nhớ có thể cải thiện cache locality. Với DSL xử lý dữ liệu lớn, lựa chọn cấu trúc hàng, cột, map hoặc array có thể ảnh hưởng đáng kể đến tốc độ.
+Accessing fields laid out contiguously in memory improves cache locality. For data-intensive DSLs, choosing row, column, map, or array representations can significantly affect speed.
 
-### 14.4. Copy elimination
+### 14.4. Copy Elimination
 
-Nếu một giá trị lớn được sao chép nhưng không cần bản sao độc lập, runtime có thể dùng tham chiếu hoặc move semantics khi mô hình sở hữu dữ liệu cho phép. Không được loại bỏ bản sao nếu người dùng có thể quan sát việc thay đổi một bản làm thay đổi bản kia.
+If a large value is copied without needing an independent copy, the runtime can use references or move semantics when the data ownership model permits. Do not eliminate a copy if users can observe mutations to one copy affecting the other.
 
 ### 14.5. Caching
 
-Caching giữ kết quả tính toán hoặc tra cứu để dùng lại. Cần xác định:
+Caching stores computation or lookup results for reuse. You must define:
 
-- Key của cache.
-- Thời hạn và chính sách loại bỏ.
-- Dữ liệu nào làm kết quả mất hiệu lực.
-- Có an toàn khi chạy đồng thời không.
-- Bộ nhớ tối đa dành cho cache.
+- Cache key.
+- Expiration and eviction policy.
+- Which data invalidates the result.
+- Concurrency safety.
+- Maximum memory allocated to the cache.
 
-Cache thiếu invalidation đúng có thể trả về dữ liệu cũ và làm sai ngữ nghĩa, dù tốc độ nhanh hơn.
+A cache lacking proper invalidation can return stale data and violate semantics, even if it runs faster.
 
-## 15. Tối ưu hóa riêng cho DSL
+## 15. DSL-Specific Optimizations
 
-Một lợi thế của DSL là compiler biết ý nghĩa miền của câu lệnh. Nhờ vậy, nó có thể tối ưu hóa ở mức cao hơn các phép toán máy thông thường.
+One advantage of a DSL is that the compiler knows the domain meaning of statements. As a result, it can optimize at a higher level than general-purpose machine operations.
 
-### 15.1. Query optimization
+### 15.1. Query Optimization
 
-Với DSL truy vấn, compiler có thể:
+For query DSLs, the compiler can:
 
-- Đẩy filter gần nguồn dữ liệu hơn (predicate pushdown).
-- Chỉ chọn các cột cần thiết (projection pruning).
-- Đổi thứ tự join dựa trên ước lượng kích thước.
-- Dùng index hoặc partition pruning.
-- Gộp các bước biến đổi tương thích.
+- Push filters closer to the data source (predicate pushdown).
+- Select only needed columns (projection pruning).
+- Reorder joins based on size estimates.
+- Use indexes or partition pruning.
+- Fuse compatible transformation steps.
 
-Ví dụ:
+For example:
 
 ~~~text
 from orders
@@ -724,35 +724,35 @@ where status == "PAID"
 select customerId, total
 ~~~
 
-Nếu backend hỗ trợ lọc tại nguồn, compiler có thể gửi điều kiện xuống database thay vì tải toàn bộ bảng rồi mới lọc trong interpreter.
+If the backend supports source-side filtering, the compiler can send the condition down to the database instead of loading the entire table and filtering in the interpreter.
 
-### 15.2. Rule engine optimization
+### 15.2. Rule Engine Optimization
 
-Với DSL quy tắc, compiler có thể:
+For rule DSLs, the compiler can:
 
-- Nhóm các điều kiện dùng chung.
-- Sắp xếp điều kiện thuần túy theo chi phí và khả năng loại sớm, nếu thứ tự không quan sát được.
-- Tạo chỉ mục theo thuộc tính thường được so sánh.
-- Chia nhóm rule theo loại sự kiện hoặc trường dữ liệu.
-- Tránh đánh giá lại điều kiện bất biến.
+- Group shared conditions.
+- Order pure conditions by cost and early-rejection likelihood, if order is unobservable.
+- Build indexes on frequently compared properties.
+- Partition rules by event type or data field.
+- Avoid re-evaluating invariant conditions.
 
-Không được đổi thứ tự điều kiện nếu chúng có tác dụng phụ, phát lỗi khác nhau hoặc DSL quy định đánh giá tuần tự.
+Do not reorder conditions if they have side effects, raise different errors, or if the DSL mandates sequential evaluation.
 
-### 15.3. Workflow optimization
+### 15.3. Workflow Optimization
 
-Với DSL quy trình, compiler có thể loại bỏ bước không thể tới, gộp các bước thuần túy hoặc tính trước biểu thức cấu hình. Tuy nhiên, không thể bỏ một bước gửi email, ghi audit hoặc gọi dịch vụ chỉ vì nó không tạo giá trị trả về.
+For workflow DSLs, the compiler can eliminate unreachable steps, fuse pure steps, or precompute configuration expressions. However, it cannot drop a step that sends an email, writes an audit log, or calls a service just because it produces no return value.
 
-### 15.4. Tối ưu hóa theo schema
+### 15.4. Schema-Driven Optimization
 
-Nếu schema cho biết trường có kiểu cố định và chỉ mục sẵn có, compiler có thể chọn đường truy cập hiệu quả. Nếu schema thay đổi theo phiên bản, artifact tối ưu hóa cần gắn với phiên bản hoặc có cơ chế kiểm tra tương thích.
+If a schema specifies fixed field types and available indexes, the compiler can choose efficient access paths. If schemas evolve across versions, optimized artifacts must be tied to schema versions or checked for compatibility.
 
-## 16. Tối ưu hóa trong interpreter
+## 16. Optimizations Inside an Interpreter
 
-Interpreter thường thực thi AST hoặc bytecode trực tiếp. Dù không tạo mã máy trước, interpreter vẫn có nhiều cơ hội tối ưu.
+Interpreters typically execute AST or bytecode directly. Even without emitting machine code upfront, an interpreter still has many optimization opportunities.
 
-### 16.1. Biên dịch AST sang bytecode
+### 16.1. Compiling AST to Bytecode
 
-Thay vì duyệt AST và dispatch theo loại nút mỗi lần, interpreter có thể biên dịch AST sang bytecode gọn hơn:
+Instead of traversing the AST and dispatching on node type each time, an interpreter can compile the AST to more compact bytecode:
 
 ~~~text
 LOAD order.quantity
@@ -761,103 +761,103 @@ MULTIPLY
 STORE subtotal
 ~~~
 
-Bytecode giảm chi phí đi qua cấu trúc AST và có thể được tối ưu trước khi thực thi.
+Bytecode reduces AST traversal overhead and can be optimized prior to execution.
 
-### 16.2. Dispatch hiệu quả
+### 16.2. Efficient Dispatch
 
-Interpreter có thể giảm chi phí chọn handler cho từng opcode bằng cách tổ chức dispatch phù hợp, gom các thao tác hoặc dùng cơ chế thực thi tối ưu của ngôn ngữ chủ.
+An interpreter can reduce opcode handler dispatch overhead by organizing dispatch efficiently, batching operations, or leveraging optimal host-language execution constructs.
 
-### 16.3. Inline cache
+### 16.3. Inline Caches
 
-Nếu một biểu thức thường truy cập cùng một kiểu object hoặc cùng một trường, runtime có thể cache thông tin tra cứu. Ví dụ, order.total thường truy cập thuộc tính total trên object kiểu Order. Inline cache có thể ghi nhớ vị trí trường hoặc đường truy cập.
+If an expression repeatedly accesses the same object type or field, the runtime can cache lookup details. For instance, `order.total` repeatedly accesses the `total` property on an `Order` object. An inline cache can remember the field offset or access path.
 
-Nếu kiểu object thay đổi, cache cần kiểm tra guard và cập nhật hoặc quay về đường thực thi tổng quát.
+If the object type changes, the cache must check a guard and update or fall back to the general path.
 
 ### 16.4. Specialization
 
-Runtime có thể tạo phiên bản chuyên biệt của phép toán dựa trên kiểu thường gặp:
+The runtime can generate specialized versions of an operation based on common types:
 
-- Đường nhanh cho Integer + Integer.
-- Đường nhanh cho Money + Money.
-- Đường tổng quát khi kiểu không biết trước.
+- Fast path for `Integer + Integer`.
+- Fast path for `Money + Money`.
+- General path when types are unknown ahead of time.
 
-Specialization phải có guard để xác nhận giả định còn đúng. Nếu không, chương trình có thể chạy sai khi dữ liệu có kiểu khác.
+Specialization must include guards to confirm the assumption still holds. Otherwise, the program can misbehave when encountering data of a different type.
 
-## 17. JIT compilation và tối ưu hóa dựa trên profile
+## 17. JIT Compilation and Profile-Guided Optimization
 
-Just-in-time compilation (JIT) biên dịch một phần chương trình thành mã máy trong lúc chạy. JIT thường phù hợp khi một số đoạn được thực thi lặp lại nhiều lần.
+Just-in-time compilation (JIT) compiles parts of a program to machine code at runtime. JIT is typically beneficial when segments execute repeatedly.
 
-### 17.1. Interpreter và JIT
+### 17.1. Interpreter and JIT
 
-Một runtime có thể:
+A runtime can:
 
-1. Bắt đầu thực thi bằng interpreter.
-2. Thu thập số lần gọi hàm hoặc số lần chạy vòng lặp.
-3. Xác định vùng nóng (hot spot).
-4. Biên dịch vùng nóng thành mã máy.
-5. Thực thi mã máy khi các giả định còn đúng.
-6. Quay lại interpreter hoặc deoptimize nếu giả định bị vi phạm.
+1. Start execution using an interpreter.
+2. Collect function call counts or loop iteration counts.
+3. Identify hot spots.
+4. Compile hot spots to machine code.
+5. Execute machine code while assumptions remain valid.
+6. Fall back to the interpreter or deoptimize if an assumption is violated.
 
-### 17.2. Profile-guided optimization
+### 17.2. Profile-Guided Optimization
 
-Profile-guided optimization (PGO) dùng dữ liệu chạy thực tế để định hướng tối ưu. Profile có thể cho biết:
+Profile-guided optimization (PGO) uses actual execution data to guide optimization. Profiles can reveal:
 
-- Hàm nào được gọi thường xuyên.
-- Nhánh nào thường được chọn.
-- Kiểu nào xuất hiện tại một vị trí.
-- Vòng lặp nào chạy nhiều vòng.
-- Truy cập dữ liệu nào chiếm nhiều thời gian.
+- Which functions are called frequently.
+- Which branches are taken most often.
+- Which types appear at a given site.
+- Which loops execute many iterations.
+- Which data accesses consume the most time.
 
-Compiler có thể dùng thông tin đó để ưu tiên inlining, specialization hoặc bố trí nhánh.
+The compiler can use this data to prioritize inlining, specialization, or branch layout.
 
-### 17.3. Guard và deoptimization
+### 17.3. Guards and Deoptimization
 
-Giả sử JIT tối ưu biểu thức dựa trên giả định order luôn có kiểu Order. Mã máy chuyên biệt có thể kiểm tra guard trước khi truy cập trường. Nếu guard thất bại, runtime quay về đường tổng quát hoặc hủy phiên bản chuyên biệt.
+Suppose the JIT optimizes an expression assuming `order` always has type `Order`. Specialized machine code checks a guard before accessing fields. If the guard fails, the runtime falls back to the general path or invalidates the specialized code.
 
-Deoptimization giúp giữ tính đúng đắn khi giả định runtime không còn đúng. Cơ chế này cần ánh xạ trạng thái mã máy về trạng thái interpreter để tiếp tục thực thi.
+Deoptimization preserves correctness when runtime assumptions no longer hold. This mechanism requires mapping machine-code state back to interpreter state to continue execution.
 
-### 17.4. Chi phí JIT
+### 17.4. JIT Costs
 
-JIT có chi phí khởi động, bộ nhớ cho mã máy và thời gian biên dịch. Với chương trình chạy một lần hoặc rất ngắn, chi phí này có thể lớn hơn lợi ích. Không phải DSL nào cũng cần JIT; bytecode interpreter hoặc compiler ahead-of-time có thể phù hợp hơn.
+JIT incurs startup overhead, memory for machine code, and compilation time. For one-off or very short programs, these costs can outweigh the benefits. Not every DSL needs a JIT; a bytecode interpreter or ahead-of-time compiler may be more suitable.
 
-## 18. Các mức tối ưu hóa
+## 18. Optimization Levels
 
-Compiler thường cung cấp các mức tối ưu hóa để cân bằng tốc độ biên dịch, tốc độ thực thi và khả năng debug.
+Compilers typically provide optimization levels to balance compilation speed, execution speed, and debuggability.
 
-| Mức | Mục tiêu thường gặp | Đặc điểm |
+| Level | Common Goal | Characteristics |
 |---|---|---|
-| O0 | Dễ debug, biên dịch nhanh | Ít hoặc không tối ưu |
-| O1 | Tối ưu cơ bản | Constant folding, propagation, DCE đơn giản |
-| O2 | Tối ưu mạnh hơn | CSE, tối ưu CFG, vòng lặp và inlining có chọn lọc |
-| O3 | Ưu tiên hiệu năng | Có thể thêm vectorization, unrolling và inlining mạnh |
-| Os | Giảm kích thước | Ưu tiên mã nhỏ |
-| Oz | Giảm kích thước tối đa theo compiler | Có thể hy sinh tốc độ để giảm dung lượng |
+| O0 | Easy debugging, fast compilation | Minimal or no optimization |
+| O1 | Basic optimization | Constant folding, propagation, simple DCE |
+| O2 | Stronger optimization | CSE, CFG optimization, loop opts, selective inlining |
+| O3 | Prioritize performance | May add vectorization, unrolling, and aggressive inlining |
+| Os | Reduce size | Prioritizes smaller code |
+| Oz | Maximum size reduction per compiler | May sacrifice speed to reduce footprint |
 
-Tên và nội dung các mức không phải chuẩn thống nhất giữa mọi compiler. Một DSL có thể đặt tên profile khác hoặc chỉ cung cấp vài lựa chọn.
+Level names and contents are not uniform across all compilers. A DSL may name profiles differently or offer only a few options.
 
-### 18.1. Mức debug
+### 18.1. Debug Level
 
-Ở chế độ debug, công cụ có thể giữ biến, vị trí nguồn và ranh giới câu lệnh để breakpoint và stepping hoạt động dễ dự đoán.
+In debug mode, tools can retain variables, source locations, and statement boundaries so breakpoints and stepping behave predictably.
 
-### 18.2. Mức production
+### 18.2. Production Level
 
-Ở chế độ production, compiler có thể tối ưu mạnh hơn, nhưng cần giữ source map và metadata đủ để log hoặc stack trace vẫn hữu ích.
+In production mode, the compiler can optimize more aggressively, while retaining enough source maps and metadata so logs and stack traces remain useful.
 
-### 18.3. Tối ưu theo kích thước
+### 18.3. Optimizing for Size
 
-Với DSL được nhúng vào thiết bị hoặc gửi qua mạng, kích thước bytecode và thời gian tải có thể quan trọng hơn tốc độ tối đa. Khi đó, loại bỏ mã lặp và tránh inlining quá mức có thể là lựa chọn tốt.
+For DSLs embedded on devices or sent over a network, bytecode size and load time can matter more than peak execution speed. Eliminating duplicate code and avoiding excessive inlining can be good choices.
 
-## 19. Thứ tự và tương tác giữa các optimization pass
+## 19. Ordering and Interaction Among Optimization Passes
 
-Các pass có thể tạo cơ hội cho nhau. Ví dụ:
+Passes can create opportunities for one another. For example:
 
-1. Constant propagation thay biến bằng hằng.
-2. Constant folding tính biểu thức mới thành literal.
-3. Branch simplification loại nhánh không thể tới.
-4. Dead code elimination xóa các lệnh chỉ còn ở nhánh bị loại.
+1. Constant propagation replaces variables with constants.
+2. Constant folding simplifies new expressions to literals.
+3. Branch simplification removes unreachable branches.
+4. Dead code elimination deletes instructions left solely in removed branches.
 
 ~~~text
-Trước:
+Before:
 limit = 10
 if limit > 5:
     result = 2 * 3
@@ -865,158 +865,158 @@ else:
     result = 99
 return result
 
-Sau một số pass:
+After several passes:
 return 6
 ~~~
 
-### 19.1. Pass manager
+### 19.1. Pass Manager
 
-Pass manager quản lý thứ tự chạy, điều kiện chạy và thông tin phân tích được tái sử dụng. Một pass có thể khai báo nó làm thay đổi CFG hoặc dữ liệu, để các phân tích phụ thuộc được tính lại khi cần.
+A pass manager coordinates execution order, run conditions, and reused analysis info. A pass can declare that it invalidates the CFG or data-flow info so dependent analyses are recomputed when needed.
 
-### 19.2. Chạy lặp đến điểm cố định
+### 19.2. Iterating to a Fixed Point
 
-Một số pass được chạy nhiều lần cho đến khi không còn biến đổi mới hoặc đạt giới hạn số vòng. Đây là cách tìm trạng thái ổn định (fixed point).
+Some passes run repeatedly until no further transformations occur or an iteration limit is reached. This finds a stable state (fixed point).
 
-Không nên lặp vô hạn. Compiler cần giới hạn vòng lặp, phát hiện pass dao động và ghi lại lý do dừng.
+Never loop indefinitely. The compiler must cap iterations, detect oscillating passes, and log termination reasons.
 
-### 19.3. Tránh pass xung đột
+### 19.3. Avoiding Conflicting Passes
 
-Một pass có thể làm mất cấu trúc mà pass khác cần. Ví dụ, inlining có thể giúp constant propagation nhưng làm mã lớn hơn và gây khó cho một số phân tích. Pass manager cần sắp xếp và giới hạn phạm vi để cân bằng lợi ích.
+One pass may destroy a structure needed by another pass. For instance, inlining can help constant propagation while bloating code and hindering other analyses. The pass manager must sequence and scope passes to balance net benefit.
 
-## 20. Chi phí và đánh đổi của tối ưu hóa
+## 20. Costs and Trade-offs of Optimization
 
-Không có phép tối ưu nào luôn có lợi. Cần đánh giá theo workload thực tế.
+No optimization is universally beneficial. Evaluate against real workloads.
 
-| Kỹ thuật | Lợi ích có thể có | Chi phí hoặc rủi ro |
+| Technique | Potential Benefit | Cost or Risk |
 |---|---|---|
-| Constant folding | Giảm phép tính runtime | Tốn thời gian biên dịch; phải đúng quy tắc số học |
-| CSE | Tránh tính lại | Tăng thời gian sống của giá trị và áp lực thanh ghi |
-| DCE | Giảm lệnh và mã | Cần phân tích tác dụng phụ chính xác |
-| Inlining | Giảm chi phí gọi | Tăng kích thước mã |
-| Loop unrolling | Giảm chi phí nhánh | Mã lớn, instruction cache kém |
-| Vectorization | Tăng thông lượng phép toán | Yêu cầu phụ thuộc dữ liệu và ngữ nghĩa số học phù hợp |
-| Caching | Giảm tính toán hoặc tra cứu | Bộ nhớ, invalidation và tính nhất quán |
-| JIT | Tăng tốc vùng nóng | Chi phí khởi động, biên dịch và quản lý mã |
+| Constant folding | Fewer runtime operations | Compile time; must obey arithmetic rules |
+| CSE | Avoids recomputation | Extends value lifetimes and register pressure |
+| DCE | Fewer instructions and smaller code | Requires accurate side-effect analysis |
+| Inlining | Reduces call overhead | Increases code size |
+| Loop unrolling | Reduces branch overhead | Larger code, worse instruction-cache locality |
+| Vectorization | Higher operation throughput | Requires compatible data dependencies and numeric semantics |
+| Caching | Reduces computation or lookups | Memory, invalidation, and consistency |
+| JIT | Accelerates hot paths | Startup, compilation, and code-management overhead |
 
 ### 20.1. Amdahl's Law
 
-Nếu chỉ tối ưu một phần nhỏ của chương trình, mức tăng tốc tổng thể sẽ bị giới hạn bởi phần còn lại. Ví dụ, nếu 80% thời gian chạy nằm ở truy vấn dữ liệu và chỉ 20% nằm ở biểu thức DSL, tăng tốc biểu thức lên gấp đôi không làm toàn bộ hệ thống nhanh gấp đôi.
+Optimizing only a small fraction of a program limits overall speedup by the remaining fraction. For example, if 80% of runtime is spent in data queries and only 20% in DSL expressions, doubling expression speed will not double overall system speed.
 
-Do đó, cần đo để tìm nút thắt cổ chai (bottleneck) trước khi chọn kỹ thuật.
+Therefore, measure to find bottlenecks before choosing techniques.
 
-### 20.2. Thời gian biên dịch và thời gian chạy
+### 20.2. Compile Time vs. Runtime
 
-Một compiler có thể dành thêm thời gian tối ưu để giảm thời gian chạy. Điều đó phù hợp với chương trình được chạy hàng nghìn lần, nhưng có thể không phù hợp với một rule chỉ được thực thi một lần.
+A compiler may spend more time optimizing to reduce execution time. This makes sense for programs run thousands of times, but may not pay off for a rule executed once.
 
-### 20.3. Bộ nhớ và cache
+### 20.3. Memory and Cache
 
-Tối ưu hóa bằng cache hoặc inlining có thể giảm thời gian xử lý nhưng tăng bộ nhớ. Với thiết bị giới hạn tài nguyên, mục tiêu tối ưu phải phản ánh cả RAM, flash và năng lượng.
+Optimizations via caching or inlining can reduce processing time while increasing memory usage. On resource-constrained devices, optimization objectives must account for RAM, flash, and energy.
 
-## 21. Debugging và khả năng quan sát sau tối ưu hóa
+## 21. Debugging and Observability After Optimization
 
-Tối ưu hóa có thể làm cấu trúc mã thực thi khác đáng kể so với nguồn DSL. Một biểu thức có thể bị gộp, biến bị loại bỏ hoặc hàm bị inline.
+Optimization can make the executed code structure differ substantially from the DSL source. Expressions can be merged, variables eliminated, or functions inlined.
 
-Để hỗ trợ debugging, compiler nên giữ metadata:
+To support debugging, the compiler should preserve metadata:
 
-- Source span của biểu thức và câu lệnh.
-- Ánh xạ từ IR hoặc bytecode về vị trí nguồn.
-- Thông tin tên biến và phạm vi.
-- Ranh giới hàm và thông tin inline.
-- ID của optimization pass hoặc lý do biến đổi nếu cần phân tích.
+- Source spans of expressions and statements.
+- Mappings from IR or bytecode back to source locations.
+- Variable names and scope information.
+- Function boundaries and inlining info.
+- Optimization pass IDs or transformation reasons if analysis is needed.
 
-### 21.1. Source map
+### 21.1. Source Maps
 
-Source map ánh xạ lệnh IR/bytecode hoặc vị trí mã máy về dòng và cột trong nguồn DSL. Khi runtime phát lỗi, công cụ có thể hiển thị vị trí người viết nhận ra thay vì chỉ vị trí trong mã sinh ra.
+Source maps map IR/bytecode instructions or machine-code positions back to lines and columns in DSL source. When runtime throws an error, tools can show a location the author recognizes rather than only a generated-code position.
 
-### 21.2. Tối ưu hóa và breakpoint
+### 21.2. Optimization and Breakpoints
 
-Nếu một câu lệnh bị loại bỏ hoặc gộp với câu lệnh khác, breakpoint có thể không còn ánh xạ một-một. Debugger cần quy tắc rõ ràng: breakpoint đặt tại câu lệnh nguồn có thể dừng ở lệnh tương ứng gần nhất hoặc được báo là không thể đặt chính xác.
+If a statement is eliminated or merged with another, breakpoints may no longer map one-to-one. The debugger needs explicit rules: a breakpoint on a source statement can stop at the nearest corresponding instruction or report that it cannot be placed precisely.
 
-### 21.3. Chẩn đoán tối ưu hóa
+### 21.3. Optimization Diagnostics
 
-Một chế độ explain hoặc optimization report có thể cho biết:
+An explain mode or optimization report can indicate:
 
-- Pass nào đã thay đổi IR.
-- Biểu thức nào được gấp hằng.
-- Hàm nào được inline.
-- Vòng lặp nào được vector hóa.
-- Tại sao một tối ưu hóa không được áp dụng.
+- Which passes modified the IR.
+- Which expressions were constant-folded.
+- Which functions were inlined.
+- Which loops were vectorized.
+- Why an optimization was not applied.
 
-Thông tin này hữu ích cho nhà phát triển DSL, nhưng không nhất thiết phải hiển thị cho người dùng nghiệp vụ thông thường.
+This information helps DSL developers, though it need not be exposed to everyday business users.
 
-## 22. Kiểm thử tính đúng đắn của tối ưu hóa
+## 22. Testing Optimization Correctness
 
-Một chương trình tối ưu phải giữ kết quả và các hành vi quan sát được theo ngữ nghĩa của DSL.
+An optimized program must preserve results and observable behaviors under DSL semantics.
 
-### 22.1. Kiểm thử trước và sau biến đổi
+### 22.1. Before-and-After Transformation Testing
 
-Chạy cùng đầu vào qua chương trình chưa tối ưu và đã tối ưu, so sánh kết quả và các tác dụng phụ được phép quan sát.
+Run identical inputs through unoptimized and optimized programs, comparing results and permitted observable side effects.
 
-Ví dụ:
+For example:
 
 ~~~text
 source program -> interpreter without optimization -> result A
 source program -> optimized IR -> interpreter or backend -> result B
 ~~~
 
-Kết quả cần tương đương theo định nghĩa của DSL.
+Results must be equivalent according to the DSL definition.
 
-### 22.2. Differential testing
+### 22.2. Differential Testing
 
-Nếu DSL có interpreter tham chiếu và backend tối ưu, chạy cùng chương trình trên cả hai để so sánh. Khác biệt có thể chỉ ra lỗi trong pass, runtime hoặc đặc tả ngữ nghĩa.
+If the DSL has a reference interpreter and an optimizing backend, run identical programs on both and compare. Discrepancies can expose bugs in passes, runtime, or semantic specifications.
 
-### 22.3. Property-based testing
+### 22.3. Property-Based Testing
 
-Sinh nhiều biểu thức ngẫu nhiên theo grammar và kiểm tra rằng kết quả trước/sau tối ưu tương đương. Cần giới hạn kích thước, tránh chỉ tạo biểu thức hằng và bao phủ cả kiểu, nhánh, lỗi và tác dụng phụ.
+Generate many random expressions conforming to the grammar and verify equivalence before and after optimization. Bound expression size, avoid generating only constant expressions, and cover types, branches, errors, and side effects.
 
-### 22.4. Kiểm thử tác dụng phụ
+### 22.4. Testing Side Effects
 
-Không chỉ so sánh giá trị cuối. Hãy ghi lại thứ tự lời gọi, số lần ghi dữ liệu, log hoặc sự kiện. Nếu tối ưu hóa làm mất hoặc đổi thứ tự tác dụng phụ, đó là lỗi dù kết quả cuối tình cờ giống nhau.
+Do not compare only final return values. Record call order, write counts, logs, or events. If an optimization drops or reorders a side effect, that is a bug even if the final value happens to match.
 
-### 22.5. Kiểm thử số học
+### 22.5. Arithmetic Testing
 
-Bao gồm:
+Include:
 
-- Giá trị âm và dương.
-- Giá trị lớn gần giới hạn kiểu.
-- Tràn số theo quy tắc DSL.
-- Chia cho không.
-- NaN và vô cực nếu có floating point.
-- Làm tròn và độ chính xác.
-- Giá trị tiền tệ và đơn vị đo.
+- Negative and positive values.
+- Large values near type bounds.
+- Overflow per DSL rules.
+- Division by zero.
+- `NaN` and infinity if floating point exists.
+- Rounding and precision.
+- Currency values and measurement units.
 
-### 22.6. Benchmark
+### 22.6. Benchmarking
 
-Benchmark đo hiệu năng trên workload đại diện. Cần:
+Benchmarks measure performance on representative workloads. You should:
 
-- Dùng dữ liệu có kích thước và phân bố gần thực tế.
-- Chạy nhiều lần và tính thống kê phù hợp.
-- Tách thời gian parse, compile, warm-up và execute.
-- Tránh benchmark bị ảnh hưởng bởi cache hoặc tác vụ nền không kiểm soát.
-- Đo cả thời gian, bộ nhớ và kích thước mã khi cần.
+- Use data with realistic sizes and distributions.
+- Run multiple iterations and compute appropriate statistics.
+- Separate parse, compile, warm-up, and execution times.
+- Prevent benchmarks from being skewed by caches or uncontrolled background tasks.
+- Measure time, memory, and code size as needed.
 
-Một tối ưu hóa chỉ nên được giữ nếu lợi ích đo được đủ lớn và không làm tăng rủi ro bảo trì quá mức.
+An optimization should be retained only if measured gains are substantial enough and do not overly increase maintenance risk.
 
-## 23. Quy trình áp dụng tối ưu hóa
+## 23. Process for Applying Optimizations
 
-Một quy trình thực tế có thể gồm:
+A practical process can include:
 
-1. Xác định mục tiêu: thời gian chạy, độ trễ, bộ nhớ, kích thước hay thông lượng.
-2. Đo baseline trên workload đại diện.
-3. Xác định bottleneck bằng profiler hoặc thống kê runtime.
-4. Chọn một phép tối ưu phù hợp với nguyên nhân đã xác định.
-5. Viết hoặc bật pass với phạm vi nhỏ.
-6. Kiểm tra điều kiện bảo toàn ngữ nghĩa.
-7. Chạy kiểm thử tương đương và kiểm thử hồi quy.
-8. Đo lại hiệu năng và chi phí bộ nhớ.
-9. So sánh kết quả với baseline.
-10. Ghi lại giả định, lợi ích, giới hạn và điều kiện vô hiệu hóa tối ưu.
+1. Define the objective: runtime, latency, memory, size, or throughput.
+2. Measure the baseline on a representative workload.
+3. Identify bottlenecks with a profiler or runtime statistics.
+4. Pick an optimization matching the identified cause.
+5. Implement or enable the pass with a narrow scope.
+6. Verify semantics-preservation conditions.
+7. Run equivalence and regression tests.
+8. Re-measure performance and memory cost.
+9. Compare results against the baseline.
+10. Document assumptions, gains, limits, and invalidation conditions.
 
-Không nên áp dụng nhiều biến đổi cùng lúc mà không biết biến đổi nào tạo ra lợi ích hoặc gây lỗi. Thực hiện từng thay đổi có thể đo lường giúp việc điều tra dễ hơn.
+Avoid enabling multiple transformations at once without knowing which one delivers gains or introduces bugs. Making one measurable change at a time makes investigation easier.
 
-## 24. Ví dụ tổng hợp: tối ưu một quy tắc DSL
+## 24. End-to-End Example: Optimizing a DSL Rule
 
-Xét chương trình:
+Consider the program:
 
 ~~~text
 rule "bulk_discount" {
@@ -1035,47 +1035,47 @@ rule "bulk_discount" {
 }
 ~~~
 
-Giả sử:
+Suppose:
 
-- minimumQuantity và unitDiscount là hằng trong rule.
-- Các phép toán trên kiểu dữ liệu này thuần túy và không gây tác dụng phụ.
-- order.quantity và order.unitPrice không thay đổi trong quá trình đánh giá rule.
-- Điều kiện true không có tác dụng phụ.
-- Ngữ nghĩa số học cho phép các phép biến đổi được áp dụng.
+- `minimumQuantity` and `unitDiscount` are constants within the rule.
+- Operations on these data types are pure and have no side effects.
+- `order.quantity` and `order.unitPrice` do not mutate while evaluating the rule.
+- The condition `true` has no side effects.
+- Numeric semantics permit the applied transformations.
 
-Compiler có thể lần lượt:
+The compiler can sequentially apply:
 
-### 24.1. Constant folding
+### 24.1. Constant Folding
 
-Tính trước unused:
+Precompute `unused`:
 
 ~~~text
 unused = 10 * 2
 ~~~
 
-thành:
+to:
 
 ~~~text
 unused = 20
 ~~~
 
-### 24.2. Dead code elimination
+### 24.2. Dead Code Elimination
 
-Vì unused không được dùng và phép tính thuần túy, loại bỏ khai báo đó.
+Because `unused` is unused and the computation is pure, remove that declaration.
 
-### 24.3. Constant propagation
+### 24.3. Constant Propagation
 
-Thay minimumQuantity bằng 10 và unitDiscount bằng 5 tại nơi sử dụng.
+Replace `minimumQuantity` with `10` and `unitDiscount` with `5` at use sites.
 
-### 24.4. Common subexpression elimination
+### 24.4. Common Subexpression Elimination
 
-Gộp hai biểu thức order.quantity * order.unitPrice thành một kết quả dùng chung.
+Merge the two `order.quantity * order.unitPrice` expressions into a single shared result.
 
-### 24.5. Constant branch elimination
+### 24.5. Constant Branch Elimination
 
-Vì điều kiện if true luôn đúng và không có tác dụng phụ, loại bỏ nhánh else.
+Because `if true` is always true and has no side effects, eliminate the `else` branch.
 
-Một dạng rút gọn minh họa:
+An illustrative simplified form:
 
 ~~~text
 rule "bulk_discount" {
@@ -1088,105 +1088,105 @@ rule "bulk_discount" {
 }
 ~~~
 
-Ví dụ này chỉ minh họa các bước biến đổi. Compiler thực tế phải xem xét kiểu Money, phần trăm, làm tròn, tràn số và quy tắc nghiệp vụ trước khi gộp biểu thức hoặc tính trước giá trị.
+This example only illustrates the transformation steps. A real compiler must check `Money` types, percentages, rounding, overflow, and business rules before merging expressions or precomputing values.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-### 25.1. Tối ưu trước khi đo
+### 25.1. Optimizing Before Measuring
 
-Tối ưu một đoạn mã không phải bottleneck có thể làm compiler phức tạp mà không cải thiện hệ thống. Hãy đo trước và xác định phần chiếm thời gian.
+Optimizing a segment that is not a bottleneck complicates the compiler without improving the system. Measure first to identify where time is spent.
 
-### 25.2. Cho rằng biểu thức giống nhau luôn có thể gộp
+### 25.2. Assuming Syntactically Identical Expressions Can Always Be Merged
 
-Hai lời gọi cùng tên có thể đọc thời gian, trạng thái hoặc dữ liệu bên ngoài. Cần biết tính thuần túy và tác dụng phụ trước khi dùng CSE.
+Two calls with the same name might read time, state, or external data. Know purity and side effects before applying CSE.
 
-### 25.3. Loại bỏ lệnh chỉ vì kết quả không được dùng
+### 25.3. Eliminating Instructions Merely Because Their Result Is Unused
 
-Lệnh có thể ghi dữ liệu, gửi thông báo hoặc phát lỗi. DCE phải dựa trên tác dụng quan sát được, không chỉ dựa trên việc biến kết quả có được tham chiếu hay không.
+An instruction may write data, send notifications, or raise errors. DCE must rely on observable effects, not merely whether the result variable is referenced.
 
-### 25.4. Đổi thứ tự phép toán số thực
+### 25.4. Reordering Floating-Point Operations
 
-Tái kết hợp phép cộng hoặc nhân có thể làm thay đổi kết quả dấu phẩy động. Cần tuân thủ chế độ độ chính xác của DSL.
+Reassociating addition or multiplication can change floating-point results. Obey the DSL's precision mode.
 
-### 25.5. Inline quá nhiều
+### 25.5. Over-Inlining
 
-Inlining không giới hạn làm mã lớn, tăng thời gian biên dịch và có thể giảm hiệu năng cache. Cần có ngưỡng và dữ liệu profile.
+Unbounded inlining bloats code, increases compile time, and can hurt cache performance. Enforce thresholds and use profile data.
 
-### 25.6. Tối ưu dựa trên giả định không được bảo vệ
+### 25.6. Optimizing on Unguarded Assumptions
 
-Nếu JIT giả định một thuộc tính luôn có kiểu cụ thể, cần guard hoặc cơ chế deoptimization khi giả định sai.
+If the JIT assumes a property always has a specific type, guards or a deoptimization mechanism are required if the assumption fails.
 
-### 25.7. Bỏ metadata debug
+### 25.7. Dropping Debug Metadata
 
-Mã tối ưu nhưng không thể truy ngược lỗi về nguồn DSL sẽ khó vận hành. Cần giữ source map và thông tin chẩn đoán phù hợp.
+Optimized code where runtime errors cannot be traced back to DSL source is hard to operate. Preserve source maps and diagnostic info appropriately.
 
-### 25.8. Benchmark không đại diện
+### 25.8. Unrepresentative Benchmarks
 
-Một microbenchmark có thể làm một pass trông rất nhanh nhưng không phản ánh workload thực. Cần đo trên dữ liệu và đường chạy đại diện.
+A microbenchmark can make a pass look very fast without reflecting real workloads. Measure on representative data and execution paths.
 
-## 26. Bài tập tự kiểm tra
+## 26. Self-Check Exercises
 
-### Bài 1: Constant folding
+### Exercise 1: Constant Folding
 
-Cho biểu thức:
+Given the expression:
 
 ~~~text
 limit = (20 + 5) * 4 - 10
 ~~~
 
-Hãy thực hiện constant folding và xác định kết quả nếu tất cả toán hạng là Integer và không có tràn số.
+Perform constant folding and determine the result assuming all operands are `Integer` and no overflow occurs.
 
-### Bài 2: Constant propagation
+### Exercise 2: Constant Propagation
 
 ~~~text
 let rate = 5
 let discount = order.total * rate / 100
 ~~~
 
-Hãy viết dạng IR sau khi truyền hằng rate. Nêu điều kiện để phép biến đổi hợp lệ.
+Write the IR form after propagating constant `rate`. State the conditions required for this transformation to be valid.
 
-### Bài 3: Dead code elimination
+### Exercise 3: Dead Code Elimination
 
 ~~~text
 let temporary = calculate()
 return order.total
 ~~~
 
-Khi nào có thể xóa temporary và lời gọi calculate? Khi nào chỉ có thể xóa phép gán mà vẫn phải giữ lời gọi?
+When can both `temporary` and the call to `calculate` be removed? When can only the assignment be removed while retaining the call?
 
-### Bài 4: Common subexpression elimination
+### Exercise 4: Common Subexpression Elimination
 
 ~~~text
 a = order.quantity * order.price
 b = order.quantity * order.price + fee
 ~~~
 
-Hãy viết dạng dùng chung kết quả. Nêu điều kiện để CSE an toàn nếu order có thể bị thay đổi.
+Write the form sharing the common result. State the conditions for CSE to be safe if `order` can be mutated.
 
-### Bài 5: Tối ưu vòng lặp
+### Exercise 5: Loop Optimization
 
-Một biểu thức phụ thuộc vào biến cấu hình không đổi trong suốt vòng lặp. Hãy mô tả cách đưa biểu thức ra ngoài vòng lặp và điều kiện cần chứng minh.
+An expression depends on a configuration variable that remains constant throughout a loop. Describe how to hoist the expression out of the loop and what conditions must be proven.
 
-### Bài 6: Inlining
+### Exercise 6: Inlining
 
-Một hàm có ba phép toán đơn giản nhưng được gọi hàng nghìn lần. Hãy nêu lợi ích và chi phí có thể có khi inline. Vì sao cần xem xét kích thước mã?
+A function contains three simple operations but is called thousands of times. List potential benefits and costs of inlining it. Why must code size be considered?
 
-### Bài 7: Tác dụng phụ
+### Exercise 7: Side Effects
 
-Hai điều kiện trong rule lần lượt gọi logDecision() và checkLimit(). Hãy giải thích vì sao không thể tự ý đổi thứ tự đánh giá nếu DSL cho phép hàm có tác dụng phụ.
+Two conditions in a rule sequentially call `logDecision()` and `checkLimit()`. Explain why evaluation order cannot be arbitrarily swapped if the DSL permits side effects.
 
-### Bài 8: Số học dấu phẩy động
+### Exercise 8: Floating-Point Arithmetic
 
-Hãy giải thích vì sao (a + b) + c có thể khác a + (b + c) với floating point. Một DSL nên công bố điều gì để compiler biết có thể tái kết hợp phép toán hay không?
+Explain why `(a + b) + c` can differ from `a + (b + c)` with floating point. What should a DSL specify so the compiler knows whether operations can be reassociated?
 
-### Bài 9: Interpreter và JIT
+### Exercise 9: Interpreter and JIT
 
-Hãy mô tả cách runtime xác định một hàm là hot spot, biên dịch nó bằng JIT và dùng guard để bảo đảm giả định kiểu vẫn đúng.
+Describe how a runtime identifies a function as a hot spot, JIT-compiles it, and uses guards to verify type assumptions remain valid.
 
-### Bài 10: Đánh giá một tối ưu hóa
+### Exercise 10: Evaluating an Optimization
 
-Một pass làm thời gian chạy giảm 8% nhưng thời gian biên dịch tăng 40% và kích thước mã tăng 25%. Hãy nêu các thông tin cần biết trước khi quyết định bật pass mặc định.
+A pass reduces runtime by 8% but increases compile time by 40% and code size by 25%. List what information is needed before deciding to enable this pass by default.
 
-## Kết luận
+## Conclusion
 
-Tối ưu hóa trong biên dịch và thông dịch DSL là quá trình biến đổi AST, IR, bytecode hoặc cách thực thi để cải thiện tốc độ, độ trễ, bộ nhớ và các chi phí khác. Những kỹ thuật phổ biến gồm constant folding, constant propagation, dead code elimination, common subexpression elimination, đơn giản hóa luồng điều khiển, tối ưu vòng lặp, inlining, tối ưu bộ nhớ và specialization lúc chạy. Mọi biến đổi phải bảo toàn ngữ nghĩa, bao gồm kết quả, tác dụng phụ, thứ tự đánh giá và hành vi lỗi. Compiler nên tối ưu dựa trên phân tích và số liệu đo, giữ metadata phục vụ debug, đồng thời kiểm thử tương đương trước và sau biến đổi. Một chiến lược tốt cân bằng lợi ích runtime với chi phí biên dịch, bộ nhớ, kích thước mã và khả năng bảo trì.
+Optimization in DSL compilation and interpretation is the process of transforming AST, IR, bytecode, or execution strategies to improve speed, latency, memory, and other costs. Common techniques include constant folding, constant propagation, dead code elimination, common subexpression elimination, control-flow simplification, loop optimization, inlining, memory optimization, and runtime specialization. Every transformation must preserve semantics, including results, side effects, evaluation order, and error behavior. Compilers should optimize based on analysis and measurements, retain debugging metadata, and test equivalence before and after transformation. A sound strategy balances runtime gains against compile time, memory, code size, and maintainability.

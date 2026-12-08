@@ -1,62 +1,62 @@
-# Lấy thread dump, heap dump và bản ghi Java Flight Recorder trên Alibaba Cloud
+# Capturing Thread Dumps, Heap Dumps, and Java Flight Recorder Recordings on Alibaba Cloud
 
-## 1. Tại sao cần chẩn đoán JVM khi vận hành ứng dụng Java?
+## 1. Why Are JVM Diagnostics Needed When Operating Java Applications?
 
-Trong `CLOUD_PROVIDERS_ALIBABA`, ứng dụng Java có thể chạy trực tiếp trên **Elastic Compute Service (ECS)** hoặc dưới dạng container trên **Container Service for Kubernetes (ACK)**, kết nối đến cơ sở dữ liệu qua **VPC** và được giám sát bởi log, metric, trace. Khả năng triển khai, mở rộng và kiểm soát chi phí chỉ thực sự hữu ích khi đội vận hành còn có thể **thu thập bằng chứng kỹ thuật lúc sự cố đang xảy ra**.
+In `CLOUD_PROVIDERS_ALIBABA`, Java applications can run directly on **Elastic Compute Service (ECS)** or as containers on **Container Service for Kubernetes (ACK)**, connecting to databases over **VPC** and monitored via logs, metrics, and traces. Deployment, scaling, and cost control are only truly effective when operations teams can **capture technical evidence while an incident is actively unfolding**.
 
-Bài học thuộc chương **Triển khai và tối ưu ứng dụng Java**, tập trung vào ba loại chứng cứ từ JVM:
+This lesson in the **Java Deployment and Optimization** chapter focuses on three types of JVM diagnostic evidence:
 
-- **Thread dump:** ảnh chụp trạng thái các luồng tại một thời điểm, hữu ích khi API treo, request timeout, deadlock, khóa cạnh tranh hoặc CPU tăng.
-- **Heap dump:** ảnh chụp các đối tượng trên Java heap, hữu ích khi nghi memory leak, tăng heap không giải thích được hoặc `OutOfMemoryError: Java heap space`.
-- **Java Flight Recorder (JFR):** bản ghi sự kiện JVM theo khoảng thời gian, hữu ích để tìm nguồn CPU, GC pause, allocation rate, I/O và thay đổi hành vi trong lúc chịu tải.
+- **Thread dump:** a point-in-time snapshot of thread states, useful when APIs hang, requests time out, deadlocks occur, locks contend, or CPU spikes.
+- **Heap dump:** a snapshot of objects on the Java heap, useful when suspecting memory leaks, unexplained heap growth, or `OutOfMemoryError: Java heap space`.
+- **Java Flight Recorder (JFR):** a time-windowed recording of JVM events, useful for locating CPU hotspots, GC pauses, allocation rates, I/O, and behavioral changes under load.
 
-Kết quả cần đạt là biết **chọn đúng bằng chứng**, chuẩn bị quyền truy cập và nơi lưu file, chạy lệnh trên ECS/ACK, tải file về để phân tích và bảo vệ dữ liệu chẩn đoán.
+The objective is knowing how to **choose the right evidence**, prepare access permissions and storage paths, execute commands on ECS/ACK, download files for analysis, and protect sensitive diagnostic data.
 
-### 1.1. Chọn công cụ theo triệu chứng
+### 1.1. Choosing Tools by Symptom
 
-| Triệu chứng | Ưu tiên thu thập | Điều muốn xác định | Tác động dự kiến |
+| Symptom | Priority Collection | What to Identify | Expected Impact |
 | --- | --- | --- | --- |
-| API treo, request chờ nhiều giây | 3–5 thread dump cách nhau vài giây + metric độ trễ | Luồng đang BLOCKED, WAITING, gọi I/O, giữ lock hay chạy vòng lặp | Thấp đến trung bình tùy số luồng |
-| CPU JVM cao nhưng heap ổn định | JFR 2–5 phút + thread dump/CPU metric | Phương thức tiêu thụ CPU, lock contention, hot method | JFR thường thấp; profile có overhead cao hơn default |
-| Heap tăng đều qua nhiều giờ | Heap dump theo hai mốc + GC/heap metric + JFR | Đối tượng bị giữ sống và chuỗi tham chiếu giữ chúng | Heap dump **cao**, có thể Full GC và dừng đáng kể |
-| `OutOfMemoryError` do heap | Tự động heap dump lúc OOME; kiểm tra GC và log | Loại đối tượng chiếm bộ nhớ; root giữ tham chiếu | Dung lượng dump lớn, cần chuẩn bị trước |
-| Pod bị `OOMKilled` | Kubernetes events + cgroup/RSS + metric + bản JFR/dump có sẵn | Vượt giới hạn bộ nhớ container, có thể do native memory | JVM có thể bị kill trước khi kịp tạo dump |
-| GC pause, latency giật cục | JFR + GC log + metric p95/p99 | Độ dài/tần suất GC, mức allocation | Phụ thuộc cấu hình sự kiện |
-| Ứng dụng dùng virtual thread | `Thread.dump_to_file` + JFR virtual-thread events | Tắc nghẽn carrier thread, pinning, backlog | Cần đúng JDK hỗ trợ và event config |
+| API hangs, requests stall for seconds | 3–5 thread dumps spaced seconds apart + latency metrics | Threads `BLOCKED`, `WAITING`, doing I/O, holding locks, or looping | Low to moderate depending on thread count |
+| High JVM CPU with stable heap | 2–5 min JFR + thread dumps / CPU metrics | CPU-consuming methods, lock contention, hot methods | JFR is generally low; `profile` has higher overhead than `default` |
+| Heap grows steadily over hours | Two timestamped heap dumps + GC/heap metrics + JFR | Retained objects and reference chains keeping them alive | Heap dump is **high**, may trigger Full GC and noticeable pauses |
+| `OutOfMemoryError` on heap | Auto heap dump on OOME; inspect GC and logs | Object types consuming memory; retaining GC roots | Large dump files; prepare disk capacity beforehand |
+| Pod `OOMKilled` | Kubernetes events + cgroup/RSS + metrics + pre-kill JFR/dumps | Exceeded container memory limit, possibly from native memory | JVM may be killed before writing a dump |
+| GC pauses, jittery latency | JFR + GC logs + p95/p99 metrics | GC duration/frequency, allocation pressure | Depends on enabled event config |
+| App uses virtual threads | `Thread.dump_to_file` + JFR virtual-thread events | Carrier thread starvation, pinning, backlog | Requires supporting JDK and event configuration |
 
-**Không coi “RAM tăng” đồng nghĩa “heap leak”.** Bộ nhớ process còn gồm metaspace, thread stack, direct buffer, code cache, JNI/native allocator, bộ đệm agent; vì vậy cần xem **heap used**, **RSS/working set**, giới hạn container và GC cùng một mốc thời gian.
+**Do not equate "rising RAM" with "heap leak."** Process memory also includes metaspace, thread stacks, direct buffers, code cache, JNI/native allocators, and agent buffers; evaluate **heap used**, **RSS/working set**, container limits, and GC over the same timestamp window.
 
 ```mermaid
 flowchart TD
-    A["Phát hiện sự cố từ log, metric, trace"] --> B{"Triệu chứng chính?"}
-    B -->|Treo/timeout/lock| C["Thread dump liên tiếp"]
-    B -->|Heap tăng / Java heap OOME| D["Heap dump + GC metric"]
-    B -->|CPU/GC/I-O bất thường| E["JFR theo khoảng thời gian"]
-    B -->|OOMKilled| F["Pod events + RSS + cgroup; tìm bản ghi trước khi bị kill"]
-    C --> G["Phân tích + đối chiếu theo thời gian"]
+    A["Detect incident from logs, metrics, traces"] --> B{"Primary symptom?"}
+    B -->|Hang / timeout / lock| C["Consecutive thread dumps"]
+    B -->|Heap growth / Java heap OOME| D["Heap dump + GC metrics"]
+    B -->|Abnormal CPU / GC / I-O| E["Time-windowed JFR"]
+    B -->|OOMKilled| F["Pod events + RSS + cgroups; check pre-kill recordings"]
+    C --> G["Analyze + correlate on timeline"]
     D --> G
     E --> G
     F --> G
-    G --> H["Xác định giả thuyết, kiểm chứng sửa lỗi và so sánh lại"]
+    G --> H["Form hypothesis, verify fix, and re-compare"]
 ```
 
-## 2. Điều kiện tiên quyết và các giới hạn quan trọng
+## 2. Prerequisites and Important Constraints
 
-Các ví dụ sử dụng **Java 21 HotSpot**, Linux, Spring Boot, tài khoản Alibaba Cloud có quyền tương ứng, và giả định tiến trình Java là PID 1 bên trong container. Đây là **giả định cần xác minh**, không phải quy luật cho mọi image.
+Examples use **Java 21 HotSpot**, Linux, Spring Boot, an Alibaba Cloud account with appropriate permissions, and assume the Java process runs as PID 1 inside containers. These are **assumptions to verify**, not universal rules across all images.
 
-**Trước khi thu thập trong môi trường sản xuất:**
+**Before collecting diagnostics in production:**
 
-1. Xác định đúng ứng dụng, namespace/Pod hoặc ECS instance, version Java, thời điểm sự cố, request/trace ID và giới hạn tài nguyên.
-2. Đảm bảo người thực hiện có quyền hợp lệ (RAM/SSH với ECS, Kubernetes RBAC với ACK) và quyền đọc file chẩn đoán. Không dùng tài khoản root hoặc quyền cluster-admin như giải pháp mặc định.
-3. Kiểm tra **`jcmd` có được đóng trong runtime hay không**. Nhiều image JRE, distroless và `jlink` không có `jcmd`/`jfr`; thiếu công cụ không đồng nghĩa JVM không hỗ trợ chức năng.
-4. Đảm bảo `jcmd` chạy trong cùng máy/PID namespace có thể tiếp cận JVM, dưới **effective UID/GID phù hợp**, phiên bản JDK/tool tương thích và cơ chế Attach không bị vô hiệu hóa. Đường dẫn `/tmp` phục vụ Attach và nơi xuất file phải có quyền ghi khi cần.
-5. Chuẩn bị dung lượng/IO cho `.hprof`, `.jfr` và log. Tệp heap dump có thể lớn hàng GB; đừng đưa trực tiếp lên filesystem root của container vốn có thể chỉ đọc hoặc quota thấp.
-6. Tạo cơ chế chuyển file qua kênh được kiểm soát, đặt thời hạn giữ và chính sách xóa. HPROF/JFR/thread dump có thể chứa URL, token, tên người dùng, chuỗi truy vấn, dữ liệu request hoặc dữ liệu cá nhân.
-7. Ghi lại thời gian theo UTC hoặc timezone chuẩn của nhóm và cùng nhãn phát hành (commit, image digest). Thu thập từ replica đang có triệu chứng; replica khỏe có thể chỉ dùng làm đối chứng.
+1. Identify the exact application, namespace/Pod or ECS instance, Java version, incident window, request/trace IDs, and resource limits.
+2. Ensure the operator holds valid permissions (RAM/SSH for ECS, Kubernetes RBAC for ACK) and read access to diagnostic files. Never use root or cluster-admin accounts as a default shortcut.
+3. Check **whether `jcmd` is packaged in the runtime**. Many JRE, distroless, and `jlink` images omit `jcmd`/`jfr`; missing tools do not mean the JVM lacks the feature.
+4. Ensure `jcmd` runs in the same host/PID namespace able to reach the JVM, under a **compatible effective UID/GID**, matching JDK/tool version, and with Attach enabled. `/tmp` (for Attach) and output paths must be writable where needed.
+5. Prepare storage/I/O for `.hprof`, `.jfr`, and logs. Heap dumps can reach gigabytes; never write directly to a container root filesystem that may be read-only or tightly quota-capped.
+6. Establish controlled file-transfer channels, retention deadlines, and deletion policies. HPROF/JFR/thread dumps can contain URLs, tokens, usernames, query strings, request payloads, or personal data.
+7. Record timestamps in UTC or the team's standard timezone along with release labels (commit, image digest). Collect from the replica exhibiting symptoms; healthy replicas serve only as controls.
 
-### 2.1. Quy trình xác minh JVM trên máy có JDK
+### 2.1. Verifying the JVM on a Host with JDK Tools
 
-Trên ECS hoặc trong container **có công cụ**, dùng shell của Linux:
+On ECS or inside a container **with diagnostic tools**, run in a Linux shell:
 
 ```bash
 java -version
@@ -64,24 +64,24 @@ command -v jcmd
 id
 ps -eo pid,user,args | grep '[j]ava'
 
-# Trên Linux/ECS, jcmd -l có thể liệt kê JVM cùng máy.
-# Trong container, có thể phải lấy PID từ ps.
+# On Linux/ECS, jcmd -l lists JVMs on the host.
+# Inside containers, you may need the PID from ps.
 jcmd -l
 
-# Đổi 1 thành PID thật nếu java không phải PID 1.
+# Replace 1 with the actual PID if Java is not PID 1.
 jcmd 1 VM.version
 jcmd 1 VM.command_line
 jcmd 1 help
 ```
 
-Nếu `jcmd 1` báo không tìm thấy PID, sai quyền, hoặc không thể attach, dừng và kiểm tra process namespace, user, cơ chế Attach, `/tmp` và runtime trước khi chạy lệnh tạo dump nặng.
+If `jcmd 1` reports PID not found, permission errors, or attach failure, stop and inspect process namespaces, users, Attach mechanisms, `/tmp`, and runtime before running heavy dump commands.
 
-## 3. Chuẩn bị nơi lưu chẩn đoán trong ACK
+## 3. Preparing Diagnostic Storage in ACK
 
-Trong kiến trúc production, image ứng dụng có thể chạy bằng UID 10001 và root filesystem ở chế độ read-only. Khi cần ghi dump, mount riêng một volume có đủ dung lượng cho **kịch bản dự kiến**. Ví dụ sau là **đoạn cấu hình Pod**, đặt vào `spec.template.spec` của một Deployment; nó không phải manifest Deployment độc lập:
+In production architectures, application images often run as UID 10001 with a read-only root filesystem. When dumps are needed, mount a dedicated volume sized for **expected scenarios**. The snippet below is a **Pod spec fragment** placed inside a Deployment's `spec.template.spec`, not a standalone Deployment manifest:
 
 ```yaml
-# spec.template.spec trong Deployment
+# spec.template.spec inside a Deployment
 securityContext:
   runAsNonRoot: true
   runAsUser: 10001
@@ -89,7 +89,7 @@ securityContext:
   fsGroup: 10001
 containers:
   - name: java-api
-    image: <registry>/<namespace>/java-api@sha256:<digest-thuc>
+    image: <registry>/<namespace>/java-api@sha256:<actual-digest>
     securityContext:
       allowPrivilegeEscalation: false
       readOnlyRootFilesystem: true
@@ -117,60 +117,60 @@ volumes:
       sizeLimit: 256Mi
 ```
 
-Giá trị `4Gi`, `2Gi`, `5Gi` chỉ để minh họa. **Ước lượng kích thước heap dump dựa trên heap thực tế** và kiểm tra node disk, quota, I/O, eviction threshold trước khi chọn. `emptyDir` trên disk tồn tại trong vòng đời Pod, **mất khi Pod bị xóa hoặc di chuyển sang node khác**; không coi đây là nơi lưu dài hạn. Bản dump phải được sao chép sang kho bảo mật trước khi Pod bị thay thế.
+Values `4Gi`, `2Gi`, and `5Gi` are illustrative. **Estimate heap dump size from actual heap sizing** and check node disk, quotas, I/O, and eviction thresholds before choosing sizes. Disk-backed `emptyDir` lives only for the Pod's lifetime and **is lost when the Pod is deleted or rescheduled**; never treat it as long-term storage. Copy dumps to secure storage before replacing the Pod.
 
-Không mount một volume ghi được lên mọi đường dẫn chỉ để tiện chẩn đoán; `/tmp` và `/diagnostics` thường đủ nếu ứng dụng được thiết kế phù hợp. Với dump lớn hoặc cần giữ qua lần restart/đổi Pod, xem xét PVC hoặc kênh xuất ra OSS/SLS qua quy trình có kiểm soát, xem kỹ hiệu năng, quyền truy cập, mã hóa và chi phí lưu trữ.
+Do not mount writable volumes across arbitrary paths merely for diagnostic convenience; `/tmp` and `/diagnostics` are usually sufficient for well-designed apps. For large dumps or retention across Pod restarts, consider a PVC or controlled export to OSS/SLS after reviewing performance, access controls, encryption, and storage costs.
 
-### 3.1. Lưu ý về image có công cụ chẩn đoán
+### 3.1. Notes on Images with Diagnostic Tools
 
-Một image runtime JRE nhỏ thường **không có `jcmd`**. Có ba cách chuẩn bị:
+Small JRE runtime images typically **lack `jcmd`**. Three preparation options exist:
 
-- Dùng **biến thể image chẩn đoán** cùng phiên bản Java/distribution, có công cụ JDK trong môi trường được phép; thiết kế trước pipeline đổi image và quay lại phiên bản chuẩn.
-- Tạo JFR từ **JVM startup flags**, để thu thập được các sự kiện đã cấu hình dù runtime không có CLI `jcmd`. Nếu cần kích hoạt giữa chừng vẫn phải có cơ chế chẩn đoán tương ứng.
-- Dùng `kubectl debug` và ephemeral container trên ACK **khi chính sách cho phép**. Đây là lựa chọn điều tra chuyên sâu, không đảm bảo `jcmd` attach thành công chỉ vì debug container nhìn thấy PID.
+- Use a **diagnostic image variant** of the exact same Java version/distribution containing JDK tools in authorized environments; pre-plan the pipeline to swap in and revert to the standard image.
+- Enable JFR via **JVM startup flags** so configured events are recorded even without the `jcmd` CLI. Mid-run triggering still requires an integrated diagnostic mechanism.
+- Use `kubectl debug` with ephemeral containers on ACK **when policy allows**. This is an advanced investigation path and does not guarantee `jcmd` attach succeeds merely because the debug container sees the PID.
 
-Với ephemeral container, namespace, UID/GID, `/tmp`, mount namespace, Attach socket, khả năng nhìn tiến trình và quyền RBAC đều phải được kiểm tra; volume gắn cho ứng dụng cũng có thể không tự xuất hiện trong ephemeral container. `kubectl debug` cần quyền đối với subresource `pods/ephemeralcontainers`. Tránh hướng dẫn sao chép `jcmd` từ một distribution/JDK không tương thích vào container đang chạy.
+With ephemeral containers, namespaces, UID/GID, `/tmp`, mount namespaces, Attach sockets, process visibility, and RBAC permissions must all be verified; application volume mounts may not automatically appear inside the ephemeral container. `kubectl debug` requires permissions on the `pods/ephemeralcontainers` subresource. Avoid copying `jcmd` from an incompatible distribution/JDK into a running container.
 
-## 4. Thu thập thread dump
+## 4. Collecting Thread Dumps
 
-Thread dump cho thấy stack của các luồng và trạng thái chờ tại thời điểm ghi. Một bản dump có thể chỉ là khoảnh khắc bình thường; để tìm luồng thực sự treo, nên lấy **nhiều snapshot trong cùng một cửa sổ sự cố**.
+Thread dumps show thread call stacks and wait states at capture time. A single dump may reflect only a normal transient moment; to catch genuinely wedged threads, take **multiple snapshots during the incident window**.
 
-### 4.1. Trên ECS: `jcmd Thread.print`
+### 4.1. On ECS: `jcmd Thread.print`
 
-Giả sử ứng dụng được chạy bằng tài khoản `app` và PID là `2481`:
+Suppose the app runs as user `app` with PID `2481`:
 
 ```bash
 ps -eo pid,user,%cpu,%mem,args | grep '[j]ava'
 sudo -u app jcmd 2481 VM.version
 
-# Luồng, stack và thông tin lock.
+# Threads, stacks, and lock info.
 sudo -u app jcmd 2481 Thread.print -l \
   > /srv/diagnostics/threads-01.txt
 
-# Lấy thêm bản 02 và 03 sau khoảng 5–10 giây khi sự cố còn xảy ra.
+# Capture snapshots 02 and 03 ~5–10 seconds apart while the issue persists.
 sudo -u app jcmd 2481 Thread.print -l \
   > /srv/diagnostics/threads-02.txt
 ```
 
-Thư mục `/srv/diagnostics` phải tồn tại, đủ dung lượng và được bảo vệ; việc chuyển hướng `>` chạy dưới shell của người dùng gọi lệnh, nên người dùng đó cần quyền ghi vào thư mục đích. Nếu không có quyền, dùng thư mục được ủy quyền rồi chuyển file theo chính sách.
+`/srv/diagnostics` must exist, have sufficient free space, and be access-restricted; because `>` redirection runs under the invoking user's shell, that user needs write permissions on the destination directory. Otherwise write to an authorized directory and move files per policy.
 
-`jstack` vẫn có thể gặp trong runbook cũ, nhưng với HotSpot hiện đại nên ưu tiên `jcmd Thread.print` khi có thể. Dùng `jcmd <pid> help Thread.print` để xác minh option của JVM đang chạy.
+`jstack` may still appear in legacy runbooks, but prefer `jcmd Thread.print` on modern HotSpot. Run `jcmd <pid> help Thread.print` to verify options on the active JVM.
 
-**Phương án dự phòng qua signal:** trên HotSpot/Linux, tín hiệu `SIGQUIT` (thường viết `kill -3`) yêu cầu JVM in thread dump ra standard output/error mà JVM đang sử dụng.
+**Signal fallback:** on HotSpot/Linux, sending `SIGQUIT` (`kill -3`) instructs the JVM to print a thread dump to its configured standard output/error.
 
 ```bash
-# Chạy bằng user có quyền gửi signal đến tiến trình.
+# Run as a user permitted to signal the process.
 kill -QUIT 2481
 
-# Đọc log service/journal tương ứng với nơi stdout/stderr được thu gom.
+# Read the service log/journal where stdout/stderr is collected.
 journalctl -u java-api.service --since "10 minutes ago"
 ```
 
-Lệnh signal cần PID chính xác và JVM có signal handler mặc định; có thể không hoạt động như mong đợi nếu cấu hình handler hoặc `-Xrs` khác. Không gửi `SIGKILL` hoặc `SIGTERM` vì mục đích lấy thread dump.
+Signaling requires the exact PID and default JVM signal handlers; it may not work as expected if custom handlers or `-Xrs` are configured. Never send `SIGKILL` or `SIGTERM` to collect a thread dump.
 
-### 4.2. Trên ACK: chẩn đoán đúng Pod
+### 4.2. On ACK: Diagnosing the Target Pod
 
-Các lệnh dưới đây dùng **Bash trên máy quản trị đã cấu hình kubectl**, thay namespace và Pod theo thực tế:
+Commands below run in **Bash on an admin machine with `kubectl` configured**; replace namespace and Pod with actual values:
 
 ```bash
 NS="learning"
@@ -181,7 +181,7 @@ kubectl get pod -n "$NS" "$POD" -o wide
 kubectl describe pod -n "$NS" "$POD"
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- jcmd 1 VM.version
 
-# Ghi trực tiếp trong container để dễ chuyển file.
+# Write directly inside the container for reliable transfer.
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
   jcmd 1 Thread.dump_to_file -format=text /diagnostics/threads-01.txt
 
@@ -189,9 +189,9 @@ kubectl cp -n "$NS" -c "$CTN" \
   "$POD:/diagnostics/threads-01.txt" ./threads-01.txt
 ```
 
-`Thread.dump_to_file` phù hợp để xem **virtual threads** trên JDK hỗ trợ cú pháp này. Lệnh có thể trả về không được hỗ trợ ở một số JVM/phiên bản; khi đó dùng `jcmd 1 Thread.print -l` và thu kết quả văn bản. Lệnh `kubectl cp` thường cần chương trình `tar` trong container đích; image tối giản có thể không có nên phải chuẩn bị phương án xuất file khác (ví dụ tác vụ quản trị được cấp quyền sao chép từ volume).
+`Thread.dump_to_file` works well for inspecting **virtual threads** on JDKs supporting it. If an image/JVM returns unsupported, use `jcmd 1 Thread.print -l` and capture the text output. `kubectl cp` typically requires `tar` inside the target container; minimal images may omit it, requiring an alternative export path (such as an authorized copy task from the volume).
 
-Nếu ứng dụng chạy với JRE không có `jcmd` nhưng image có `kill`, có thể thử:
+If running a JRE without `jcmd` where `kill` is present, you can try:
 
 ```bash
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- kill -QUIT 1
@@ -199,19 +199,19 @@ kubectl logs -n "$NS" "$POD" -c "$CTN" --timestamps \
   --since=10m > thread-from-stdout.log
 ```
 
-Tín hiệu vào PID 1 chỉ đúng khi **Java là PID 1**. Với init wrapper hoặc shell entrypoint, xác định PID Java trước. Nếu distroless không có shell/`kill`, lệnh exec dự phòng này cũng không dùng được.
+Signaling PID 1 works only when **Java is PID 1**. With init wrappers or shell entrypoints, find the Java PID first. In distroless images without a shell or `kill`, this exec fallback is unavailable.
 
-### 4.3. Đọc thread dump và tránh suy diễn
+### 4.3. Reading Thread Dumps Without Jumping to Conclusions
 
-Tìm các dấu hiệu:
+Look for these signs:
 
-- **`BLOCKED`:** luồng đang chờ Java monitor/lock, xem luồng nào đang giữ khóa và có tạo tranh chấp kéo dài hay không.
-- **`WAITING` / `TIMED_WAITING`:** thường hoàn toàn bình thường ở pool worker, queue, scheduler. Chỉ coi bất thường khi ngữ cảnh và nhiều snapshot cho thấy không có tiến triển.
-- **`RUNNABLE`:** có thể thực sự chạy CPU hoặc đang trong một lời gọi I/O native; cần đối chiếu CPU metric, stack và JFR.
-- **Deadlock:** nhận biết thông báo deadlock/lock owner (nếu JVM báo), xác định chu trình giữ và đợi khóa.
-- **I/O hoặc pool chờ lâu:** tìm stack JDBC, HTTP client, lock contention, thread pool queue và giới hạn connection pool.
+- **`BLOCKED`:** thread waiting on a Java monitor/lock; check which thread owns the lock and whether contention persists.
+- **`WAITING` / `TIMED_WAITING`:** often completely normal for worker pools, queues, and schedulers. Treat as abnormal only when context and multiple snapshots show zero progress.
+- **`RUNNABLE`:** may be actively using CPU or blocked inside a native I/O call; correlate with CPU metrics, stack frames, and JFR.
+- **Deadlock:** check JVM deadlock/lock-owner reports if present, tracing the cycle of held and awaited locks.
+- **Long I/O or pool waits:** look for JDBC, HTTP client, lock contention, thread pool queues, and connection pool bounds in stacks.
 
-Ví dụ một luồng đang chờ lock:
+Example of a thread waiting on a lock:
 
 ```text
 "request-worker-17" #121 ... BLOCKED
@@ -220,47 +220,47 @@ Ví dụ một luồng đang chờ lock:
     at com.example.OrderController.checkout(OrderController.java:41)
 ```
 
-Ví dụ này cho biết điểm chờ tại `reserve()`; nó **chưa chứng minh** phương thức đó là nguyên nhân gốc. Cần xem owner, thời gian giữ lock, transaction và log/trace liên quan.
+This snippet shows the thread waiting at `reserve()`; it **does not yet prove** that method is the root cause. Check the lock owner, hold duration, transactions, and related logs/traces.
 
-Với Java 21 virtual threads, ưu tiên:
+For Java 21 virtual threads, prefer:
 
 ```bash
 jcmd 2481 Thread.dump_to_file -format=json \
   /srv/diagnostics/threads-virtual.json
 ```
 
-Kiểm tra khả năng hỗ trợ bằng `jcmd 2481 help Thread.dump_to_file`. Dump virtual-thread có đặc điểm khác dump truyền thống và **không cung cấp đầy đủ mọi thông tin lock/JNI**; có thể cần cả hai dạng khi phân tích.
+Verify support via `jcmd 2481 help Thread.dump_to_file`. Virtual-thread dumps differ from traditional dumps and **do not include all lock/JNI details**; both formats may be needed during analysis.
 
-## 5. Thu thập heap dump
+## 5. Collecting Heap Dumps
 
-Heap dump HPROF chứa graph các đối tượng Java ở thời điểm thu thập. Trong số ba kỹ thuật, thao tác này thường **tốn tài nguyên và nhạy cảm nhất**.
+An HPROF heap dump captures the Java object graph at collection time. Among the three techniques, it is typically the **most resource-intensive and sensitive**.
 
-### 5.1. Ưu tiên kiểm tra số liệu nhẹ trước
+### 5.1. Start with Lightweight Metrics First
 
 ```bash
-# Không ghi dump: xem tổng quan heap của JVM.
+# Does not write a dump: inspect JVM heap summary.
 jcmd 2481 GC.heap_info
 
-# Native Memory Tracking chỉ hữu ích nếu JVM đã bật NMT từ trước.
+# Native Memory Tracking works only if NMT was enabled at startup.
 jcmd 2481 VM.native_memory summary
 ```
 
-`VM.native_memory` không hoạt động đầy đủ nếu không bật NMT khi JVM khởi động (`-XX:NativeMemoryTracking=summary` hoặc `detail`, tùy nhu cầu). NMT có overhead và chỉ phản ánh các phạm vi native memory mà HotSpot theo dõi; không thay thế RSS của hệ điều hành.
+`VM.native_memory` is unavailable unless NMT was enabled at JVM launch (`-XX:NativeMemoryTracking=summary` or `detail`, as needed). NMT incurs overhead and tracks only HotSpot-managed native memory; it does not replace OS RSS.
 
-`GC.class_histogram` cho thống kê số lượng/kích thước đối tượng theo class:
+`GC.class_histogram` reports instance counts and sizes by class:
 
 ```bash
 jcmd 2481 GC.class_histogram > /srv/diagnostics/class-histogram.txt
 ```
 
-Lệnh histogram cũng có thể có **tác động cao và yêu cầu GC**; không gọi liên tục trong thời gian cao điểm chỉ vì nó sinh ra file nhỏ hơn heap dump.
+Histograms can also have **high impact and trigger GC**; do not run them repeatedly during peak load merely because the output file is smaller than a heap dump.
 
-### 5.2. Tạo HPROF có chủ đích trên ECS
+### 5.2. Deliberate HPROF Generation on ECS
 
-Trước khi chạy, kiểm tra `df -h` trên volume đích, dung lượng heap cực đại, log hiện tại, tải của instance và tác động chấp nhận được. Với PID `2481`:
+Before running, check `df -h` on the destination volume, max heap size, current logs, instance load, and acceptable pause impact. For PID `2481`:
 
 ```bash
-# JDK 21, chạy dưới user được cấp quyền phù hợp.
+# JDK 21, run under an appropriately authorized user.
 sudo -u app jcmd 2481 GC.heap_dump \
   /srv/diagnostics/heap-incident-01.hprof
 
@@ -268,22 +268,22 @@ ls -lh /srv/diagnostics/heap-incident-01.hprof
 sha256sum /srv/diagnostics/heap-incident-01.hprof
 ```
 
-Theo mặc định, `GC.heap_dump` yêu cầu full GC trừ khi chọn các option đặc biệt như `-all`; có thể khiến service tạm dừng và mất đáng kể thời gian/disk I/O. `-all` đưa cả đối tượng unreachable vào dump, thường làm việc phân tích leak khó hơn; chỉ dùng khi có mục tiêu điều tra cụ thể. Một số phiên bản hỗ trợ nén `-gz=1`, xem `jcmd <pid> help GC.heap_dump` để kiểm chứng trước khi dùng.
+By default, `GC.heap_dump` triggers a full GC unless flags like `-all` are passed; this can pause the service and consume substantial time and disk I/O. `-all` includes unreachable objects in the dump, which often complicates leak analysis; use it only for targeted investigations. Some versions support compression (`-gz=1`); verify options with `jcmd <pid> help GC.heap_dump`.
 
-**Không mặc định lấy hai heap dump liên tiếp trong giờ cao điểm.** Với memory leak tăng chậm, lựa chọn thời điểm và đối chiếu theo một khoảng quan sát đủ dài; có thể trước hết lấy JFR/GC metric và kiểm tra histograms ở giai đoạn thử nghiệm.
+**Do not routinely take two consecutive heap dumps during peak hours.** For slow memory leaks, space snapshots across a sufficient observation window; start with JFR/GC metrics and test histograms in staging first.
 
-### 5.3. Tạo heap dump trên ACK
+### 5.3. Generating Heap Dumps on ACK
 
 ```bash
 NS="learning"
 POD="java-api-7f48bd8d7c-abcde"
 CTN="java-api"
 
-# Chạy trên Pod còn đủ memory, disk và có quyền ghi /diagnostics.
+# Run on a Pod with sufficient memory, disk, and write access to /diagnostics.
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
   jcmd 1 GC.heap_dump /diagnostics/heap-incident.hprof
 
-# Phải kiểm tra dung lượng và quyền trước khi tải.
+# Verify file size and permissions before copying.
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
   ls -lh /diagnostics/heap-incident.hprof
 
@@ -291,11 +291,11 @@ kubectl cp -n "$NS" -c "$CTN" \
   "$POD:/diagnostics/heap-incident.hprof" ./heap-incident.hprof
 ```
 
-`kubectl cp` không hoạt động với image không có `tar`. Đồng thời cần tránh đẩy dump nhiều GB qua đường mạng hạn chế băng thông khi ứng dụng đang chịu tải. Có thể dùng PVC, một job xuất file được cấp quyền hoặc tải file lên **OSS bucket nội bộ có mã hóa/giới hạn quyền** thông qua quy trình đã chuẩn bị; tuyệt đối không hardcode AccessKey trong Pod hay shell history.
+`kubectl cp` fails in images without `tar`. Also avoid pulling multi-gigabyte dumps across constrained links while the app serves traffic. Use a PVC, an authorized export job, or upload to an **encrypted, access-restricted internal OSS bucket** via a prepared workflow; never hardcode AccessKeys in Pods or shell history.
 
-### 5.4. Tạo heap dump tự động khi Java ném `OutOfMemoryError`
+### 5.4. Automatic Heap Dump on Java `OutOfMemoryError`
 
-Có thể cấu hình JVM lúc startup:
+Configure at JVM startup:
 
 ```bash
 -XX:+HeapDumpOnOutOfMemoryError
@@ -303,17 +303,17 @@ Có thể cấu hình JVM lúc startup:
 -XX:+ExitOnOutOfMemoryError
 ```
 
-Trong deployment container, các option trên có thể đặt qua `JAVA_TOOL_OPTIONS` hoặc lệnh chạy Java, sau khi xác minh Java runtime thực tế hỗ trợ. Cần bảo đảm thư mục tồn tại, có quyền ghi và đủ dung lượng. Flag `HeapDumpOnOutOfMemoryError` kích hoạt khi JVM gặp OOME phù hợp (ví dụ Java heap space); **kernel/container OOMKill không bảo đảm JVM có cơ hội ghi HPROF**, và `ExitOnOutOfMemoryError` làm JVM kết thúc sau OOME — cần quan sát và chính sách restart/rollout phù hợp.
+In container deployments, pass these via `JAVA_TOOL_OPTIONS` or the Java launch command after confirming runtime support. Ensure the directory exists, is writable, and has enough quota. `HeapDumpOnOutOfMemoryError` triggers on eligible Java OOMEs (such as Java heap space); **kernel/container OOMKills do not guarantee the JVM gets to write an HPROF**, and `ExitOnOutOfMemoryError` exits the JVM afterward—requiring proper observability and restart/rollout policies.
 
-Không nên bật dump quá lớn trên mọi replica mà không thiết kế quota, retention và khả năng tiêu thụ hết ephemeral storage.
+Avoid enabling large automatic dumps across every replica without capacity quotas, retention limits, and protection against exhausting ephemeral storage.
 
-## 6. Thu thập Java Flight Recorder (JFR)
+## 6. Collecting Java Flight Recorder (JFR)
 
-JFR ghi sự kiện JVM qua thời gian, liên kết stack với hoạt động CPU, allocation, GC, socket/file I/O, exception và synchronization. JFR được tích hợp trong HotSpot/JDK hiện đại; với runtime cắt bằng `jlink` phải kiểm tra module `jdk.jfr` và công cụ tương ứng.
+JFR records JVM events over time, linking call stacks with CPU, allocations, GC, socket/file I/O, exceptions, and synchronization. JFR is built into modern HotSpot/JDK; for `jlink`-trimmed runtimes, check that the `jdk.jfr` module and tools are included.
 
-### 6.1. Thu JFR theo yêu cầu trên ECS
+### 6.1. On-Demand JFR on ECS
 
-Ví dụ PID `2481`, ghi trong 2 phút bằng profile:
+Example for PID `2481`, recording 2 minutes with `profile`:
 
 ```bash
 sudo -u app jcmd 2481 JFR.start \
@@ -322,16 +322,16 @@ sudo -u app jcmd 2481 JFR.start \
 
 sudo -u app jcmd 2481 JFR.check
 
-# Tiến hành tái hiện/quan sát sự cố trong cửa sổ ghi.
-# Sau khi 2 phút kết thúc và JVM đã ghi file:
+# Reproduce or observe the incident during the recording window.
+# After 2 minutes complete and the JVM flushes the file:
 ls -lh /srv/diagnostics/incident.jfr
 ```
 
-`settings=default` phù hợp hơn cho giám sát kéo dài với overhead thấp; `settings=profile` ghi nhiều sự kiện phục vụ phân tích ngắn hạn, overhead lớn hơn. Đặt tên file tuyệt đối, ở volume có quyền ghi. Lệnh `JFR.start` có `duration=2m` sẽ kết thúc theo thời lượng và xuất file khi hoàn tất; đừng tìm file ngay sau khi chạy lệnh rồi kết luận ghi thất bại.
+`settings=default` suits longer low-overhead monitoring; `settings=profile` captures richer events for short-term diagnosis at higher overhead. Specify an absolute filename on a writable volume. `JFR.start` with `duration=2m` completes after the duration and writes the file at the end; do not check immediately after starting and assume it failed.
 
-### 6.2. Bắt đầu, dump giữa chừng và dừng JFR trên ACK
+### 6.2. Starting, Mid-Run Dumping, and Stopping JFR on ACK
 
-Ví dụ dùng phiên ghi tùy ý tên `triage`, giới hạn kích thước buffer trên disk:
+Example using an open recording named `triage` capped on disk:
 
 ```bash
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
@@ -340,7 +340,7 @@ kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
   jcmd 1 JFR.check
 
-# Sau khi có đủ dữ liệu trong khoảng tái hiện lỗi:
+# Once enough data is captured during reproduction:
 kubectl exec -n "$NS" "$POD" -c "$CTN" -- \
   jcmd 1 JFR.dump name=triage \
   filename=/diagnostics/triage-incident.jfr
@@ -352,13 +352,13 @@ kubectl cp -n "$NS" -c "$CTN" \
   "$POD:/diagnostics/triage-incident.jfr" ./triage-incident.jfr
 ```
 
-`JFR.dump` **sao chép nội dung phiên đang ghi ra file mà không tự dừng phiên**; vì vậy lệnh `JFR.stop` ở bước sau giúp giải phóng tài nguyên. `JFR.stop` không kèm `filename` có thể không lưu thêm file, nên cần xác minh bản dump đã có kích thước hợp lệ trước khi dừng nếu còn nghi ngờ.
+`JFR.dump` **copies the active recording to disk without stopping it**; the subsequent `JFR.stop` frees recording resources. `JFR.stop` without `filename` may not write an extra file, so verify the dumped file has a valid size before stopping if in doubt.
 
-Trong production, nên ghi nhãn artifact theo timestamp, release, Pod/instance và khu vực; không ghi đè bản của sự cố trước.
+In production, label artifacts with timestamp, release, Pod/instance, and region/zone; never overwrite artifacts from prior incidents.
 
-### 6.3. Ghi JFR từ lúc JVM khởi động
+### 6.3. Recording JFR from JVM Startup
 
-Khi container dùng runtime không chứa `jcmd` nhưng JVM có module JFR, có thể cấu hình khi start:
+When a container runtime omits `jcmd` while the JVM still includes JFR, configure at startup:
 
 ```bash
 java \
@@ -366,136 +366,135 @@ java \
   -jar app.jar
 ```
 
-Ví dụ này dùng cấu hình **vòng đệm** theo thời gian/kích thước. JFR lưu data trong repository nội bộ trong lúc JVM chạy; để xuất một file `.jfr` từ phiên đang hoạt động thường vẫn cần `jcmd JFR.dump` hoặc cơ chế ứng dụng/điều khiển JFR đã thiết kế từ trước. Nếu JVM bị kill đột ngột, **không bảo đảm** có file hoàn chỉnh. Cần bảo đảm thư mục repository JFR mặc định (thường dưới `/tmp`) được cấp dung lượng/quyền; có thể cấu hình `JFR.configure repositorypath=...` khi dùng công cụ phù hợp.
+This configures a time- and size-bounded **ring buffer**. JFR stores data in an internal repository while running; extracting a `.jfr` file from a live session still typically requires `jcmd JFR.dump` or a pre-designed app/management trigger. If the JVM is killed abruptly, **a complete file is not guaranteed**. Ensure the default JFR repository directory (often under `/tmp`) has space and permissions; configure `JFR.configure repositorypath=...` when using appropriate tooling.
 
-Với ghi trong một khoảng cố định từ lúc startup, có thể thêm `duration=...` và `filename=...` vào `-XX:StartFlightRecording` theo cú pháp JDK; trước khi áp dụng kiểm thử trên đúng distribution/phiên bản đang chạy.
+To record a fixed startup window, `duration=...` and `filename=...` can be added to `-XX:StartFlightRecording` per JDK syntax; test on the exact distribution and version first.
 
-## 7. Xem và phân tích dữ liệu đã tải về
+## 7. Inspecting and Analyzing Downloaded Data
 
-Tài liệu chẩn đoán có giá trị khi liên kết được với timeline và metric của **đúng replica/digest**. Mỗi loại cần cách đọc khác nhau.
+Diagnostic files are valuable when correlated with timelines and metrics of the **exact replica/digest**. Each format is read differently.
 
-### 7.1. Phân tích thread dump
+### 7.1. Analyzing Thread Dumps
 
-So sánh các snapshot cùng incident:
+Compare snapshots from the same incident:
 
-1. Nhóm theo thread name, thread ID và stack prefix; tìm stack lặp lại qua nhiều lần.
-2. Kiểm tra deadlock/lock owner, `java.util.concurrent` lock, connection pool, HTTP client, database driver.
-3. Đối chiếu với p95/p99 latency, CPU và request count: nhiều luồng chờ database có thể là hệ quả của query chậm hoặc network, không nhất thiết lỗi đồng bộ Java.
-4. Nếu dùng virtual threads, đối chiếu JFR events như `jdk.VirtualThreadPinned` hoặc `jdk.VirtualThreadSubmitFailed` khi chúng được bật trong recording config.
+1. Group by thread name, thread ID, and stack prefix; look for stacks repeating across snapshots.
+2. Check deadlocks/lock owners, `java.util.concurrent` locks, connection pools, HTTP clients, and database drivers.
+3. Correlate with p95/p99 latency, CPU, and request rates: many threads waiting on the database may reflect slow queries or networking rather than a Java synchronization bug.
+4. When using virtual threads, correlate JFR events such as `jdk.VirtualThreadPinned` or `jdk.VirtualThreadSubmitFailed` when enabled in the recording config.
 
-Ví dụ, 80 luồng WAITING ở connection pool khi DB slow query và pool size 20 có thể là **sự cố phụ thuộc database**. Tăng thread pool một cách mù quáng có thể khiến hàng đợi lớn hơn.
+For example, 80 threads `WAITING` on a connection pool during slow DB queries with a pool size of 20 points to a **database dependency issue**. Blindly enlarging the thread pool only creates a longer queue.
 
-### 7.2. Phân tích HPROF
+### 7.2. Analyzing HPROF
 
-Dùng **Eclipse Memory Analyzer Tool (MAT)** hoặc công cụ chuyên dụng, trên máy phân tích có đủ RAM/disk:
+Use **Eclipse Memory Analyzer Tool (MAT)** or a specialized tool on an analysis machine with ample RAM and disk:
 
-- Xem **Dominator Tree**, retained heap, histogram và **Paths to GC Roots** để tìm ai đang giữ đối tượng.
-- So sánh đối tượng tăng giữa các mốc đo và log/GC pattern; chú ý `Map` cache không giới hạn, event listener không hủy, `ThreadLocal`, byte arrays, response buffers.
-- Đối chiếu object graph với code và lifetime mong đợi. Nhiều đối tượng cùng class chưa đủ chứng minh rò rỉ; chúng có thể là cache hợp lệ hoặc đang chờ GC.
-- HPROF chủ yếu phản ánh Java heap. Nếu RSS tăng mà Java heap ổn định, kiểm tra direct memory, mmap, native allocation, thread stack và agent; có thể cần NMT, JFR native/event hoặc công cụ OS chuyên sâu.
+- Inspect **Dominator Tree**, retained heap, histogram, and **Paths to GC Roots** to see what holds objects alive.
+- Compare object growth across snapshots alongside logs/GC patterns; watch for unbounded `Map` caches, unregistered event listeners, `ThreadLocal`s, byte arrays, and response buffers.
+- Cross-check the object graph against code and expected lifetimes. High instance counts of one class do not prove a leak; they may be valid caches or uncollected garbage.
+- HPROF primarily captures the Java heap. If RSS climbs while Java heap stays flat, investigate direct memory, mmap, native allocations, thread stacks, and agents via NMT, JFR native/events, or deeper OS tools.
 
-**Ví dụ:** MAT cho thấy `ConcurrentHashMap` giữ 1,2 triệu `SessionCacheEntry` qua một singleton bean, mỗi entry giữ byte array 8 KiB. Giả thuyết là thiếu eviction/TTL; cần chứng minh bằng retention path, tình huống workload và thử sửa trong staging trước khi kết luận.
+**Example:** MAT shows a `ConcurrentHashMap` holding 1.2 million `SessionCacheEntry` objects via a singleton bean, each holding an 8 KiB byte array. The hypothesis is missing eviction/TTL; verify the retention path, workload behavior, and a staging fix before concluding.
 
-### 7.3. Phân tích JFR
+### 7.3. Analyzing JFR
 
-JDK chứa lệnh `jfr` để xem file offline:
+The JDK includes the `jfr` CLI for offline inspection:
 
 ```bash
 jfr summary ./triage-incident.jfr
 
-# Chỉ hiện một số loại sự kiện thông dụng đã bật trong recording.
+# Print common event types enabled in the recording.
 jfr print \
   --events jdk.ExecutionSample,jdk.CPULoad,jdk.GarbageCollection \
   ./triage-incident.jfr
 
-# Ví dụ dành cho ứng dụng dùng virtual threads, khi event có dữ liệu.
+# Example for virtual-thread apps when events are populated.
 jfr print \
   --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed \
   ./triage-incident.jfr
 ```
 
-Để phân tích trực quan, mở `.jfr` bằng **JDK Mission Control (JMC)** để xem flame graph/call tree, allocation, GC pause, locks và I/O. Không phải recording nào cũng có tất cả events; phụ thuộc `default`, `profile`, sampling, ngưỡng sự kiện và custom `.jfc`. Một event không xuất hiện **chưa chứng minh** hiện tượng không xảy ra.
+For visual analysis, open `.jfr` in **JDK Mission Control (JMC)** to inspect flame graphs/call trees, allocations, GC pauses, locks, and I/O. Not every recording contains every event; it depends on `default`, `profile`, sampling, thresholds, and custom `.jfc` configs. An absent event **does not prove** the phenomenon did not occur.
 
-Giải thích theo mốc thời gian: CPU peak lúc 14:10, execution sample tập trung tại một hàm tính toán, latency tăng và GC không tăng là bằng chứng mạnh hơn so với chỉ nhìn một stack trace.
+Build a timeline explanation: a CPU spike at 14:10 with execution samples clustered in one computation method, rising latency, and flat GC provides far stronger evidence than a single stack trace.
 
-## 8. Tích hợp runbook với Alibaba Cloud
+## 8. Integrating the Runbook with Alibaba Cloud
 
-Quy trình có thể chuẩn hóa để phù hợp nhiều nền tảng triển khai của module.
+The workflow can be standardized across the module's deployment platforms.
 
-| Thành phần | Vai trò trong điều tra | Ghi chú vận hành |
+| Component | Role in Investigation | Operational Notes |
 | --- | --- | --- |
-| **ECS** | Xác định instance, PID, user, cpu/memory/disk, chạy `jcmd` hoặc signal | SSH/Session Manager theo policy, hạn chế root, giữ file ở ổ đĩa mã hóa |
-| **ACK** | Xác định Pod/replica, events, resource limits, exec/cp/debug | RBAC, namespace, image digest và volume dùng cho dump |
-| **ACR** | Tra lại image/digest và JDK distribution của replica | Tránh tái build từ một tag có thể bị cập nhật |
-| **VPC** | Khoanh vùng network, connection timeouts, dịch vụ phụ thuộc | Kết hợp metric từ DB/load balancer/network thay vì chỉ suy từ stack |
-| **CloudMonitor / ARMS** | Theo dõi CPU, memory, latency, GC, trace và cảnh báo | Tên tính năng/phạm vi metric phụ thuộc dịch vụ/gói đang dùng |
-| **Simple Log Service (SLS)** | Thu thập log sự cố, timestamp, message từ ứng dụng/Pod nếu đã cấu hình | Log chuẩn giúp tương quan thread dump với request ID |
-| **OSS** | Lưu artifact chẩn đoán đã mã hóa khi cần chia sẻ/giữ lại | Bucket private, IAM/RAM tối thiểu, kiểm soát tải xuống, lifecycle |
-| **RAM / KMS** | Hạn chế quyền đọc/ghi artifact và secret | Tách quyền thu thập với quyền phân tích/đọc dữ liệu nhạy cảm |
+| **ECS** | Identify instance, PID, user, CPU/memory/disk; run `jcmd` or signal | SSH/Session Manager per policy, limit root, store files on encrypted disks |
+| **ACK** | Identify Pod/replica, events, resource limits; exec/cp/debug | RBAC, namespace, image digest, and dump volume |
+| **ACR** | Trace the replica's exact image/digest and JDK distribution | Avoid rebuilding from a mutable tag |
+| **VPC** | Isolate networking, connection timeouts, dependent services | Combine DB/load balancer/network metrics rather than guessing from stacks |
+| **CloudMonitor / ARMS** | Track CPU, memory, latency, GC, traces, and alerts | Feature names/metric scope depend on service/edition |
+| **Simple Log Service (SLS)** | Collect incident logs, timestamps, and messages from apps/Pods if configured | Standardized logs help correlate thread dumps with request IDs |
+| **OSS** | Store encrypted diagnostic artifacts when sharing/retaining | Private buckets, least-privilege IAM/RAM, download controls, lifecycle |
+| **RAM / KMS** | Restrict artifact read/write and secret access | Separate collection privileges from sensitive-data analysis access |
 
-Trên ACK, tổng hợp thời gian **Pod restart, OOMKilled, pending, image pull failure**, JVM GC/RSS và request latency trước khi kết luận root cause. Thread dump của một Pod khác hoặc một Pod đã khởi động lại có thể không đại diện cho thời điểm lỗi.
+On ACK, assemble a unified timeline of **Pod restarts, `OOMKilled`, pending states, image pull failures**, JVM GC/RSS, and request latency before declaring root cause. A thread dump from another Pod or a newly restarted Pod may not reflect the failure state.
 
-## 9. Bảo vệ và quản lý artifact chẩn đoán
+## 9. Securing and Managing Diagnostic Artifacts
 
-Thread dump, HPROF và JFR là dữ liệu vận hành có thể rất nhạy cảm. Áp dụng quy tắc tương ứng với dữ liệu ứng dụng:
+Thread dumps, HPROF files, and JFR recordings are potentially highly sensitive operational data. Apply protections matching application data standards:
 
-1. **Đặt quyền đọc tối thiểu** trên file và nơi lưu; không gắn file dump lên issue công khai, kênh chat rộng hoặc bucket OSS public.
-2. **Mã hóa khi truyền và khi lưu**, dùng cơ chế quản lý khóa/secret được tổ chức phê duyệt. Ưu tiên truyền qua VPC/private network khi có thể.
-3. **Không ghi credential trong command history**; artifact dump có thể chứa giá trị secret trong Java heap, vì vậy người đọc dump phải được cấp quyền cụ thể.
-4. Ghi **metadata**: mốc thời gian UTC, instance/Pod, image digest, JDK vendor/version, incident ID, lệnh đã chạy, checksum, người thu thập và vị trí lưu.
-5. Đặt thời hạn lưu, dọn `emptyDir`/PVC/OSS theo quy trình, xác minh quyền xóa; cân nhắc tác động chi phí OSS, mạng và ổ disk.
-6. Không lặp lại thao tác heap dump trong vòng giám sát nóng nếu chưa đánh giá ảnh hưởng đến latency/availability.
+1. **Enforce least-privilege read access** on files and storage locations; never attach dumps to public issues, broad chat channels, or public OSS buckets.
+2. **Encrypt in transit and at rest** using organization-approved key/secret management. Prefer VPC/private network transfers where possible.
+3. **Never record credentials in command history**; dumps can contain secrets inside the Java heap, so analysts must be explicitly authorized.
+4. Record **metadata**: UTC timestamp, instance/Pod, image digest, JDK vendor/version, incident ID, exact command run, checksum, collector identity, and storage location.
+5. Set retention expirations, clean up `emptyDir`/PVC/OSS per procedure, verify deletion permissions, and factor in OSS, network, and disk costs.
+6. Avoid repeating heap dumps during hot incident loops without evaluating latency and availability impact.
 
-Đối với bản dump nhiều GB, tính thêm chi phí network, băng thông ra/vào, lưu trữ và thời gian phân tích; việc tải dump đồng thời của mọi replica có thể làm hệ thống chịu sự cố nặng hơn.
+For multi-gigabyte dumps, consider network egress, bandwidth, storage, and parsing time; pulling dumps simultaneously from every replica can worsen an active outage.
 
-## 10. Các lỗi thường gặp khi thu thập
+## 10. Common Collection Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh/xử lý |
+| Symptom | Possible Cause | How to Verify / Resolve |
 | --- | --- | --- |
-| `jcmd: command not found` | Runtime JRE/distroless không chứa công cụ | Dùng image chẩn đoán tương thích hoặc JFR từ startup |
-| `Could not attach to target VM` | Sai UID/GID, namespace, `/tmp`, JVM không cho Attach | `id`, `ps`, securityContext, writable `/tmp`, `VM.version`, runtime flags |
-| `No such process` với PID 1 | Java không phải PID 1 hoặc đã restart | Lấy PID từ `ps`; kiểm tra restart count, container đúng |
-| `Permission denied` khi tạo file | Volume root-owned hoặc filesystem read-only | `fsGroup`, UID, volumeMount, quyền thư mục |
-| `No space left on device` | `emptyDir`, node disk, PVC hoặc quota đầy | Ước lượng heap, kiểm tra disk/ephemeral-storage, dùng volume phù hợp |
-| `kubectl cp` lỗi `tar: not found` | Image tối giản thiếu `tar` | Xuất qua volume/Job có công cụ hoặc cơ chế sao chép được phê duyệt |
-| HPROF rất lớn, service dừng lâu | Full GC, serialization và IO | Thu lúc tải phù hợp; hạn chế số replica thao tác đồng thời |
-| Không có HPROF dù `OOMKilled` | Kernel kill trực tiếp container | Xem Pod events/cgroup RSS; chuẩn bị continuous JFR/metric |
-| JFR file trống hoặc không tồn tại | Recording chưa kết thúc, đường dẫn sai, thiếu quyền, JVM bị kill | `JFR.check`, `JFR.dump`, kiểm tra disk/repository |
-| Không thấy event muốn phân tích | `default.jfc`/`profile.jfc` không bật event hoặc threshold quá cao | `JFR.check verbose=true`, kiểm tra `.jfc` và metadata file |
-| Thread dump không cho thấy deadlock | Chỉ có snapshot tức thời hoặc lock nằm ngoài monitor Java | Lấy nhiều mẫu, kết hợp JFR/trace/DB và native metrics |
-| OOM do native memory | Heap ổn định nhưng RSS vẫn tăng | NMT, direct buffer, thread count, JNI và resource limits |
+| `jcmd: command not found` | JRE/distroless runtime lacks CLI tools | Use a compatible diagnostic image or startup JFR flags |
+| `Could not attach to target VM` | Mismatched UID/GID, namespace, `/tmp`, or Attach disabled | Check `id`, `ps`, `securityContext`, writable `/tmp`, `VM.version`, runtime flags |
+| `No such process` on PID 1 | Java is not PID 1 or already restarted | Find PID via `ps`; check restart count and target container |
+| `Permission denied` creating file | Root-owned volume or read-only filesystem | Check `fsGroup`, UID, `volumeMount`, directory permissions |
+| `No space left on device` | `emptyDir`, node disk, PVC, or quota exhausted | Estimate heap size, check disk/`ephemeral-storage`, use an adequate volume |
+| `kubectl cp` fails with `tar: not found` | Minimal image omits `tar` | Export via volume/Job with tools or an approved copy mechanism |
+| Huge HPROF, long service pause | Full GC, serialization, and disk I/O | Collect under controlled load; limit simultaneous dumps across replicas |
+| No HPROF despite `OOMKilled` | Kernel killed container directly | Inspect Pod events/cgroup RSS; set up continuous JFR/metrics |
+| JFR file empty or missing | Recording still running, wrong path, missing permissions, JVM killed | Check `JFR.check`, `JFR.dump`, disk/repository space |
+| Expected event missing in JFR | Event disabled or threshold too high in `default.jfc`/`profile.jfc` | Run `JFR.check verbose=true`, inspect `.jfc` and recording metadata |
+| Thread dump shows no deadlock | Point-in-time snapshot or lock outside Java monitors | Take multiple samples; combine JFR/traces/DB and native metrics |
+| OOM due to native memory | Heap flat while RSS grows | Inspect NMT, direct buffers, thread count, JNI, and resource limits |
 
-## 11. Bài tập thực hành có nghiệm thu
+## 11. Hands-On Exercise with Acceptance Criteria
 
-**Bối cảnh:** một dịch vụ Spring Boot Java 21 phục vụ `GET /orders` trên ECS hoặc ACK đang xuất hiện ba hiện tượng trong môi trường **staging**: request chậm do tranh chấp lock, memory tăng do cache thiếu giới hạn và CPU tăng khi xử lý batch. Dùng tải thử có kiểm soát; không cố ý tạo deadlock hoặc OOM trên production.
+**Context:** a Java 21 Spring Boot service serving `GET /orders` on ECS or ACK exhibits three symptoms in **staging**: slow requests due to lock contention, rising memory from an unbounded cache, and CPU spikes during batch jobs. Use controlled test load; never intentionally trigger deadlocks or OOMs in production.
 
-**Nhiệm vụ A — thread dump:**
+**Task A — Thread dumps:**
 
-1. Xác định đúng PID/Pod và quyền truy cập.
-2. Ghi ba thread dump cách nhau 5–10 giây trong lúc request chậm; nếu dùng virtual threads, thêm bản `Thread.dump_to_file`.
-3. Chỉ ra ít nhất hai stack lặp lại, trạng thái của chúng, lock hoặc điểm I/O liên quan và lý do giả thuyết cần đối chiếu thêm với metric/trace.
+1. Verify the target PID/Pod and access permissions.
+2. Capture three thread dumps 5–10 seconds apart during slow requests; if using virtual threads, also capture `Thread.dump_to_file`.
+3. Identify at least two repeating stacks, their states, involved locks or I/O points, and why the hypothesis requires corroboration from metrics/traces.
 
-**Nhiệm vụ B — heap dump:**
+**Task B — Heap dump:**
 
-1. Xác minh disk quota, mức heap, quyền ghi thư mục `/diagnostics` hoặc `/srv/diagnostics`.
-2. Tạo một HPROF trong staging, lấy checksum và chuyển về máy phân tích có quyền.
-3. Mở bằng MAT, ghi `retained size` của nhóm nghi ngờ, GC roots, và đề xuất cách kiểm tra cache TTL/eviction.
+1. Verify disk quota and heap usage, plus write permissions on `/diagnostics` or `/srv/diagnostics`.
+2. Capture an HPROF in staging, record its checksum, and transfer it to an authorized analysis machine.
+3. Open it in MAT, record the `retained size` of the suspect group and its GC roots, and propose how to validate cache TTL/eviction.
 
-**Nhiệm vụ C — JFR:**
+**Task C — JFR:**
 
-1. Ghi `profile` trong 2 phút dưới tải thử, tải file `.jfr`.
-2. Dùng `jfr summary` và JMC xác định ba loại sự kiện có dữ liệu, một vị trí CPU hot và tương quan với p95 latency/GC.
-3. Chạy lại sau sửa lỗi với cùng tải, so sánh CPU, latency, allocations và thời gian GC; không kết luận từ một mẫu ngắn duy nhất.
+1. Record a 2-minute `profile` under test load and download the `.jfr` file.
+2. Using `jfr summary` and JMC, identify three populated event types, one CPU hotspot, and correlations with p95 latency/GC.
+3. Re-run after fixing under identical load and compare CPU, latency, allocations, and GC time; never draw conclusions from a single short sample.
 
-**Tiêu chí hoàn thành:** có đủ ba artifact (thread text/JSON, HPROF và JFR), metadata nguồn gốc và checksum; chỉ rõ tác động của mỗi lệnh, phân biệt heap OOME với OOMKilled, giải thích các phát hiện bằng bằng chứng; file được lưu ở vị trí giới hạn quyền và có kế hoạch xóa sau điều tra.
+**Completion criteria:** all three artifacts (thread text/JSON, HPROF, and JFR) with provenance metadata and checksums; documented impact of each command, distinction between heap OOME and `OOMKilled`, evidence-backed findings, restricted file storage, and a post-investigation deletion plan.
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle JDK 21: `jcmd` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) — cú pháp, tác động và option của `Thread.print`, `GC.heap_dump`, `JFR.start/dump/stop`.
-- [Oracle JDK 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — `Thread.dump_to_file` và JFR events cho virtual threads.
-- [Oracle JDK 21: `jfr` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html) — `summary`, `print`, `view` đối với recording.
-- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — debug Pod và ephemeral containers.
-- [Kubernetes: Ephemeral Containers](https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/) — điều kiện và giới hạn container debug.
-- [Alibaba Cloud: Integrate ECS with CloudMonitor](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/monitor-alibaba-cloud-ecs-instances-in-cloudmonitor) — giám sát ECS, tích hợp log và metrics.
-- [Eclipse Memory Analyzer](https://eclipse.dev/mat/) — phân tích retained heap, dominator tree và GC roots.
-
+- [Oracle JDK 21: `jcmd` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) — syntax, impact, and options for `Thread.print`, `GC.heap_dump`, and `JFR.start/dump/stop`.
+- [Oracle JDK 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html) — `Thread.dump_to_file` and virtual thread JFR events.
+- [Oracle JDK 21: `jfr` command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jfr.html) — `summary`, `print`, and `view` for recordings.
+- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Pod debugging and ephemeral containers.
+- [Kubernetes: Ephemeral Containers](https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/) — conditions and limitations of debug containers.
+- [Alibaba Cloud: Integrate ECS with CloudMonitor](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/monitor-alibaba-cloud-ecs-instances-in-cloudmonitor) — ECS monitoring, log integration, and metrics.
+- [Eclipse Memory Analyzer](https://eclipse.dev/mat/) — analyzing retained heap, dominator trees, and GC roots.

@@ -1,95 +1,95 @@
-# Kiểm tra mô-đun, transport và mức hỗ trợ trước khi thêm giao thức mở rộng
+# Checking Modules, Transports, and Support Levels Before Adding Extended Protocols
 
-Trong chương **HTTP/2 và mở rộng** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, việc thêm một protocol như HTTP/2, h2c, WebSocket over HTTP/2, gRPC hay HTTP/3 không chỉ là đặt tên một handler mới trong `ChannelPipeline`. Mỗi tính năng cần có **module và phiên bản phù hợp**, loại **transport** đúng, cơ chế **thương lượng giao thức**, codec có khả năng xử lý wire format thực tế và mức trưởng thành đủ để vận hành dưới tải.
+In the **HTTP/2 and Extensions** chapter of module **RUNTIME_NETWORK_ENGINE_NETTY**, adding a protocol such as HTTP/2, h2c, WebSocket over HTTP/2, gRPC, or HTTP/3 is more than dropping a new handler name into `ChannelPipeline`. Each capability requires the **right module and version**, the right **transport**, a **protocol negotiation** mechanism, a codec handling the real wire format, and sufficient operational maturity under load.
 
-Đề bài của bài học là **“Kiểm tra mô-đun, transport và mức hỗ trợ trước khi thêm giao thức mở rộng”**. Trọng tâm không phải tự triển khai toàn bộ HTTP/2/HTTP/3, mà là một **quy trình xác minh năng lực** trước khi bật tính năng, tránh các tình huống: class biên dịch được nhưng runtime thiếu native library; TLS kết nối được nhưng không thương lượng `h2`; có HTTP/2 frame codec nhưng chưa có stream/multiplex flow control; hoặc dùng incubator HTTP/3 mà tưởng đã được bảo đảm giống HTTP/2.
+This lesson is titled **"Checking Modules, Transports, and Support Levels Before Adding Extended Protocols."** Rather than implementing all of HTTP/2/HTTP/3 from scratch, the focus is a **capability verification workflow** before enabling a feature—avoiding failures where classes compile yet native libraries are missing at runtime; TLS connects yet never negotiates `h2`; an HTTP/2 frame codec lacks stream/multiplex flow control; or an incubator HTTP/3 module is assumed to offer the same stability guarantees as HTTP/2.
 
-Phạm vi dịch vụ **RUNTIME_NETWORK_ENGINE_NETTY** bao gồm client/server mạng bất đồng bộ, `EventLoop`, `Channel`, pipeline, codec, TCP/UDP transports, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`. Vì vậy bài kết hợp cả góc nhìn **dependency**, **runtime**, **security**, **quản lý tài nguyên** và **interoperability**. Ví dụ dùng **Java 11+ và Netty 4.1.x**; mọi phiên bản triển khai cụ thể phải được chọn và kiểm thử theo môi trường dự án.
+The scope of **RUNTIME_NETWORK_ENGINE_NETTY** covers asynchronous network clients/servers, `EventLoop`, `Channel`, pipelines, codecs, TCP/UDP transports, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing. Accordingly, this lesson blends **dependencies**, **runtime**, **security**, **resource management**, and **interoperability**. Examples use **Java 11+ and Netty 4.1.x**; exact deployment versions must be chosen and verified against your target project environment.
 
-> **Quy tắc cốt lõi:** Có class trong classpath **không đồng nghĩa** transport/ALPN đã hoạt động; một kết nối thương lượng được `h2` **không đồng nghĩa** ứng dụng đã triển khai đầy đủ stream flow control, limits, graceful shutdown và extensions; chạy được trong `EmbeddedChannel` **không chứng minh** tính tương thích qua TLS, proxy và mạng thật.
+> **Core rule:** Having a class on the classpath **does not mean** transport/ALPN works; negotiating `h2` **does not mean** the application implements full stream flow control, limits, graceful shutdown, and extensions; passing inside `EmbeddedChannel` **does not prove** compatibility over real TLS, proxies, and networks.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Liệt kê những yếu tố phải kiểm tra trước khi thêm giao thức bên cạnh HTTP/1.1 vào Netty.
-2. Phân biệt HTTP/2 qua TLS (`h2`), HTTP/2 cleartext (`h2c`) và HTTP/3 qua QUIC.
-3. Xác định vai trò của `netty-codec-http2`, `netty-codec-http`, `netty-handler`, `netty-transport` và các module native.
-4. Hiểu vì sao **phiên bản API**, **dependency resolution** và **native runtime artifact** phải được kiểm tra riêng.
-5. Phân biệt NIO, Epoll, KQueue với TLS provider và protocol codec: chúng thuộc những trục năng lực khác nhau.
-6. Dùng `ApplicationProtocolNegotiationHandler`, ALPN và `Http2FrameCodec`/`Http2MultiplexHandler` trong pipeline có nhánh HTTP/1.1.
-7. Chỉ ra khi nào h2c prior knowledge, h2c HTTP/1.1 Upgrade, RFC 8441 extended CONNECT và QUIC cần bước kiểm chứng riêng.
-8. Phân loại một tính năng là thiếu module, chỉ thử nghiệm, hỗ trợ có điều kiện hoặc đủ điều kiện production theo bằng chứng.
-9. Thiết kế preflight fail-fast, fallback rõ ràng và các bài kiểm thử phù hợp với từng giao thức.
-10. Nhận diện các giới hạn flow control, concurrent streams, HPACK memory, TLS, `ByteBuf` ownership và rủi ro downgrade khi rollout.
+1. List what must be verified before adding protocols alongside HTTP/1.1 in Netty.
+2. Distinguish HTTP/2 over TLS (`h2`), cleartext HTTP/2 (`h2c`), and HTTP/3 over QUIC.
+3. Identify the roles of `netty-codec-http2`, `netty-codec-http`, `netty-handler`, `netty-transport`, and native modules.
+4. Explain why **API versions**, **dependency resolution**, and **native runtime artifacts** must be verified separately.
+5. Separate NIO, Epoll, and KQueue from TLS providers and protocol codecs: they are orthogonal capability axes.
+6. Use `ApplicationProtocolNegotiationHandler`, ALPN, and `Http2FrameCodec`/`Http2MultiplexHandler` in pipelines alongside an HTTP/1.1 branch.
+7. Recognize when h2c prior knowledge, h2c HTTP/1.1 Upgrade, RFC 8441 extended CONNECT, and QUIC require dedicated verification steps.
+8. Classify a feature as missing module, experimental, conditionally supported, or production-ready based on evidence.
+9. Design fail-fast preflight checks, explicit fallbacks, and appropriate tests per protocol.
+10. Spot limits in flow control, concurrent streams, HPACK memory, TLS, `ByteBuf` ownership, and downgrade risks during rollout.
 
-## 2. Trước hết, xác định chính xác giao thức muốn thêm
+## 2. First, Identify the Exact Protocol You Want to Add
 
-Cụm từ “thêm HTTP/2” chưa đủ để chọn pipeline. Phải nêu rõ **phía client/server**, **network scheme**, **cách negotiation**, **wire format**, **tính năng mở rộng** và **hành vi fallback**.
+Saying "add HTTP/2" is not enough to pick a pipeline. You must specify **client/server role**, **network scheme**, **negotiation method**, **wire format**, **extensions**, and **fallback behavior**.
 
-| Trường hợp | Transport nền | Cách bắt đầu giao thức | Cần gì ngoài HTTP/1.1? |
+| Case | Underlying transport | How protocol starts | Needed beyond HTTP/1.1? |
 | --- | --- | --- | --- |
-| HTTP/1.1 plaintext | TCP | HTTP/1.1 start-line | `HttpServerCodec` hoặc `HttpClientCodec` |
-| HTTPS HTTP/1.1 | TCP + TLS | TLS và HTTP/1.1 | `SslHandler` + HTTP/1.1 codec |
-| HTTPS HTTP/2 (`h2`) | TCP + TLS | ALPN chọn `h2` | HTTP/2 codec, TLS ALPN, stream handler |
-| Cleartext HTTP/2 prior knowledge | TCP plaintext | Client gửi connection preface HTTP/2 ngay | HTTP/2 decoder/encoder từ byte đầu |
-| HTTP/1.1 Upgrade sang h2c | TCP plaintext | HTTP/1.1 Upgrade rồi chuyển sang HTTP/2 | Upgrade negotiation + HTTP/2 handler |
-| gRPC HTTP/2 | Thường TCP + HTTP/2 (TLS hoặc môi trường hỗ trợ plaintext) | HTTP/2 + gRPC framing/metadata | gRPC library, deadline, status/trailers, flow control |
-| WebSocket qua HTTP/1.1 | TCP (TLS nếu wss) | HTTP/1.1 Upgrade | WebSocket handshake/frame codec |
-| WebSocket qua HTTP/2 | HTTP/2 connection | Extended CONNECT theo RFC 8441 | Hỗ trợ SETTINGS/extended CONNECT cụ thể |
-| HTTP/3 | QUIC trên UDP, có TLS 1.3 tích hợp | QUIC handshake và ALPN `h3` | QUIC + HTTP/3 stack, native/optional dependencies tùy bản |
+| Plaintext HTTP/1.1 | TCP | HTTP/1.1 start-line | `HttpServerCodec` or `HttpClientCodec` |
+| HTTPS HTTP/1.1 | TCP + TLS | TLS and HTTP/1.1 | `SslHandler` + HTTP/1.1 codec |
+| HTTPS HTTP/2 (`h2`) | TCP + TLS | ALPN selects `h2` | HTTP/2 codec, TLS ALPN, stream handlers |
+| Cleartext HTTP/2 prior knowledge | Plaintext TCP | Client sends HTTP/2 connection preface immediately | HTTP/2 decoder/encoder from byte zero |
+| HTTP/1.1 Upgrade to h2c | Plaintext TCP | HTTP/1.1 Upgrade then switch to HTTP/2 | Upgrade negotiation + HTTP/2 handler |
+| gRPC HTTP/2 | Usually TCP + HTTP/2 (TLS or supported plaintext) | HTTP/2 + gRPC framing/metadata | gRPC library, deadlines, status/trailers, flow control |
+| WebSocket over HTTP/1.1 | TCP (TLS for wss) | HTTP/1.1 Upgrade | WebSocket handshake/frame codec |
+| WebSocket over HTTP/2 | HTTP/2 connection | Extended CONNECT per RFC 8441 | Specific SETTINGS/extended CONNECT support |
+| HTTP/3 | QUIC over UDP with integrated TLS 1.3 | QUIC handshake and ALPN `h3` | QUIC + HTTP/3 stack, native/optional dependencies per release |
 
-Những trường hợp này **không thay thế cho nhau**. `h2c` không phải “h2 nhưng tắt SSL” trong mọi pipeline; prior knowledge và HTTP/1.1 Upgrade là hai đường khởi tạo khác nhau. HTTP/3 không phải đưa `Http2FrameCodec` lên `NioDatagramChannel`.
+These options **are not interchangeable**. `h2c` is not simply "h2 with SSL turned off" in every pipeline; prior knowledge and HTTP/1.1 Upgrade are distinct startup paths. HTTP/3 is not putting `Http2FrameCodec` onto `NioDatagramChannel`.
 
-### 2.1. Câu hỏi đầu vào tối thiểu
+### 2.1. Minimum Input Questions
 
-Trước khi sửa code, nhóm phải trả lời được:
+Before modifying code, the team must answer:
 
-- Endpoint là server hay client? Dùng public Internet, mạng nội bộ, mesh hay proxy?
-- Protocol bắt buộc hay tùy chọn: `h2-only`, `h2-or-http/1.1`, `h2c`, `h3`?
-- Có cần TLS, ALPN, client authentication và chứng chỉ hợp lệ không?
-- Nếu client chỉ nói HTTP/1.1 hoặc ALPN không chọn được `h2`, fail hay fallback?
-- Có request streaming, bidirectional streaming, gRPC hoặc WebSocket extension không?
-- OS/container/CPU architecture là gì? Module native nào có sẵn tại runtime?
-- Những limit nào phải hỗ trợ: streams, headers, frame bytes, decoded data, worker queue?
-- Proxy, CDN, ingress và load balancer có chuyển tiếp giao thức này end-to-end hay chỉ proxy về HTTP/1.1?
+- Is the endpoint a server or client? Exposed to public Internet, internal network, mesh, or behind a proxy?
+- Is the protocol mandatory or optional: `h2-only`, `h2-or-http/1.1`, `h2c`, `h3`?
+- Are TLS, ALPN, client authentication, and valid certificates required?
+- If a client speaks only HTTP/1.1 or ALPN fails to select `h2`, fail or fall back?
+- Are request streaming, bidirectional streaming, gRPC, or WebSocket extensions needed?
+- What OS/container/CPU architecture runs in production? Which native modules are available at runtime?
+- What limits must be enforced: streams, headers, frame bytes, decoded data, worker queues?
+- Do proxies, CDNs, ingress, and load balancers forward this protocol end-to-end or proxy down to HTTP/1.1?
 
-**Không** bỏ qua các câu hỏi trên để chạy theo thông điệp “HTTP/2 nhanh hơn”. Trong nhiều deployment, HTTPS client nói h2 với proxy nhưng backend chỉ dùng HTTP/1.1; khi đó backend Netty **không tự nhận HTTP/2 frame**.
+**Do not** skip these questions just to chase "HTTP/2 is faster." In many deployments, HTTPS clients speak h2 to a proxy while the backend uses only HTTP/1.1; in that case, the Netty backend **never receives HTTP/2 frames**.
 
-## 3. Mô hình kiểm tra năng lực theo nhiều tầng
+## 3. Multi-Layered Capability Verification Model
 
-Một feature thực sự sẵn sàng khi đi qua tất cả các tầng bên dưới:
+A feature is genuinely ready only after passing all layers below:
 
 ```mermaid
 flowchart TD
-    A["Feature yêu cầu: h2 / h2c / extended CONNECT / h3"] --> B{"Module/version có phù hợp?"}
-    B -->|"Không"| X["Không bật: thiếu dependency"]
-    B -->|"Có"| C{"OS, EventLoop, Channel phù hợp?"}
-    C -->|"Không"| Y["Không bật: transport không tương thích"]
-    C -->|"Có"| D{"TLS/ALPN/Upgrade/QUIC handshake được?"}
-    D -->|"Không"| Z["Fail-fast hoặc fallback theo policy"]
-    D -->|"Có"| E{"Codec/stream extension có hiện thực?"}
-    E -->|"Không"| V["Chỉ handshake được, chưa hỗ trợ feature"]
-    E -->|"Có"| F{"Limits, security, tests, observability đạt?"}
-    F -->|"Không"| Q["Thử nghiệm/canary, chưa production"]
-    F -->|"Có"| G["Enable feature + giám sát + rollback"]
+    A["Requested feature: h2 / h2c / extended CONNECT / h3"] --> B{"Module/version suitable?"}
+    B -->|"No"| X["Do not enable: missing dependency"]
+    B -->|"Yes"| C{"OS, EventLoop, Channel match?"}
+    C -->|"No"| Y["Do not enable: incompatible transport"]
+    C -->|"Yes"| D{"TLS/ALPN/Upgrade/QUIC handshake works?"}
+    D -->|"No"| Z["Fail-fast or fallback per policy"]
+    D -->|"Yes"| E{"Codec/stream extension implemented?"}
+    E -->|"No"| V["Handshake only; feature unsupported"]
+    E -->|"Yes"| F{"Limits, security, tests, observability pass?"}
+    F -->|"No"| Q["Experimental/canary only, not production"]
+    F -->|"Yes"| G["Enable feature + monitor + rollback plan"]
 ```
 
-Có thể gọi đây là **capability gate**: mỗi gate phải có bằng chứng, người chịu trách nhiệm và hành vi khi không đạt. Một lần `Class.forName(...)` thành công chỉ kiểm tra một phần của gate thứ nhất.
+Think of this as a **capability gate**: every gate needs concrete evidence, an owner, and defined failure behavior. A successful `Class.forName(...)` verifies only part of the first gate.
 
-### 3.1. Năm mức hỗ trợ nên phân biệt
+### 3.1. Five Support Levels to Distinguish
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 | --- | --- | --- |
-| **Không có** | Module/class cần thiết không hiện diện | Runtime thiếu `netty-codec-http2` |
-| **Có API** | Class và method tồn tại, chưa xác minh kết nối thật | `Http2FrameCodecBuilder` load được |
-| **Runtime khả dụng** | Codec/TLS provider/native transport khởi tạo và negotiation được | ALPN chọn `h2` |
-| **Tương thích giao thức** | Truyền được request/response/streams/extension với peer mục tiêu | Client HTTP/2 gửi nhiều stream thành công |
-| **Sẵn sàng vận hành** | Đã có limits, security, fault tests, metrics, SLO, rollback | Canary đúng tải, không leak, không downgrade sai |
+| **Unavailable** | Required module/class missing | Runtime lacks `netty-codec-http2` |
+| **API present** | Classes and methods exist; no real connection verified | `Http2FrameCodecBuilder` loads |
+| **Runtime usable** | Codec/TLS provider/native transport initializes and negotiates | ALPN selects `h2` |
+| **Protocol compatible** | Exchanges requests/responses/streams/extensions with target peer | HTTP/2 client succeeds across multiple streams |
+| **Production ready** | Limits, security, fault tests, metrics, SLOs, rollback in place | Canary holds under load without leaks or bad downgrades |
 
-“Có API” là điều kiện cần, **không phải kết luận production-ready**. Netty incubator module có thể đem lại API dùng được nhưng chưa có cùng cam kết ổn định/khả năng tương thích như các module ổn định được dự án lựa chọn.
+"API present" is a necessary condition, **not proof of production readiness**. A Netty incubator module may expose usable APIs without the same stability/compatibility guarantees as chosen stable modules.
 
-### 3.2. Bằng chứng tương ứng
+### 3.2. Corresponding Evidence
 
 ```text
 Dependency:
@@ -111,57 +111,57 @@ Operations:
   limits, timeouts, chaos tests, metrics, rollout and rollback
 ```
 
-## 4. Mô-đun Netty cần xem trước khi bật HTTP/2
+## 4. Netty Modules to Inspect Before Enabling HTTP/2
 
-Tên module được chọn phải khớp **release family và phiên bản** đang dùng. Dưới đây là chức năng chính, không phải tuyên bố mọi module đều bắt buộc cho mọi chương trình.
+Chosen module names must match your active **release family and version**. Below are their primary roles—not a claim every module is mandatory for every program.
 
-| Module hoặc thành phần | Vai trò | Khi nào cần |
+| Module or component | Role | When needed |
 | --- | --- | --- |
-| `netty-common` | Futures, utility, reference counting | Phần nền của Netty |
-| `netty-buffer` | `ByteBuf` và allocator | Body, frame, data buffers |
-| `netty-transport` | `Channel`, `EventLoop`, transport cơ sở | TCP/NIO và pipeline |
-| `netty-handler` | TLS `SslHandler`, pipeline handlers | HTTPS/h2 qua TLS |
-| `netty-codec` | Codec infrastructure | Dependency của nhiều codec |
-| `netty-codec-http` | HTTP/1.x codec và HTTP object APIs | Fallback HTTP/1.1, upgrade/conversion |
+| `netty-common` | Futures, utilities, reference counting | Netty foundation |
+| `netty-buffer` | `ByteBuf` and allocators | Body, frame, data buffers |
+| `netty-transport` | `Channel`, `EventLoop`, base transports | TCP/NIO and pipelines |
+| `netty-handler` | TLS `SslHandler`, pipeline handlers | HTTPS/h2 over TLS |
+| `netty-codec` | Codec infrastructure | Dependency of many codecs |
+| `netty-codec-http` | HTTP/1.x codecs and HTTP object APIs | HTTP/1.1 fallback, upgrade/conversion |
 | `netty-codec-http2` | HTTP/2 codec, frames, multiplex, HPACK | HTTP/2/h2c |
-| `netty-transport-native-epoll` | Linux native epoll Channel/EventLoop | Tùy chọn transport native trên Linux |
-| `netty-transport-native-kqueue` | Native kqueue Channel/EventLoop | Tùy chọn trên OS được hỗ trợ |
-| `netty-tcnative-*` | TLS/OpenSSL/BoringSSL integration | Tùy provider/TLS yêu cầu, không phải luôn bắt buộc |
-| QUIC/HTTP3 incubator modules | QUIC transport và HTTP/3 codec | Chỉ khi thực sự triển khai HTTP/3 stack tương thích |
-| gRPC client/server library | gRPC framing, services, metadata/deadlines | Khi cần gRPC, không chỉ raw HTTP/2 |
-| WebSocket extension-specific codec | Handshake/extended CONNECT/WebSocket frames | Khi cần WebSocket trên H2/H3 và phiên bản hỗ trợ |
+| `netty-transport-native-epoll` | Linux native epoll Channel/EventLoop | Optional native transport on Linux |
+| `netty-transport-native-kqueue` | Native kqueue Channel/EventLoop | Optional on supported OSes |
+| `netty-tcnative-*` | TLS/OpenSSL/BoringSSL integration | Per provider/TLS requirements, not always mandatory |
+| QUIC/HTTP3 incubator modules | QUIC transport and HTTP/3 codecs | Only when deploying a compatible HTTP/3 stack |
+| gRPC client/server library | gRPC framing, services, metadata/deadlines | When gRPC is needed, beyond raw HTTP/2 |
+| WebSocket extension-specific codecs | Handshake/extended CONNECT/WebSocket frames | When WebSocket over H2/H3 is needed and supported by version |
 
-Các dependency có thể được kéo transitively. Không nên khai báo mọi module một cách máy móc chỉ vì chúng xuất hiện trong bảng; mục tiêu là **biết cái nào được resolve thật sự**, vì sao có mặt và có chạy được trên target runtime không.
+Dependencies may arrive transitively. Do not declare every module blindly just because it appears in this table; the goal is **knowing what actually resolved**, why it is present, and whether it runs on the target runtime.
 
-### 4.1. HTTP/2 không chỉ cần HttpServerCodec
+### 4.1. HTTP/2 Needs More Than HttpServerCodec
 
-`HttpServerCodec` hiểu wire format HTTP/1.1. HTTP/2 có **binary framing, stream IDs, HPACK headers, SETTINGS, flow control**; phải dùng HTTP/2 codec như `Http2FrameCodec` hoặc các building blocks tương đương của phiên bản Netty lựa chọn.
+`HttpServerCodec` understands the HTTP/1.1 wire format. HTTP/2 uses **binary framing, stream IDs, HPACK headers, SETTINGS, and flow control**; you must use an HTTP/2 codec such as `Http2FrameCodec` or equivalent building blocks in your chosen Netty version.
 
-Sai:
+Wrong:
 
 ```java
 pipeline.addLast(new HttpServerCodec());
-// Sau đó hy vọng socket tự hiểu HTTP/2 binary frames.
+// Then expecting the socket to understand HTTP/2 binary frames.
 ```
 
-Đúng hướng: thương lượng/nhận diện protocol **trước**, rồi gắn pipeline HTTP/1.1 hoặc HTTP/2 tương ứng. Một HTTP/2 stream có thể được chuyển về HTTP object abstraction bằng `Http2StreamFrameToHttpObjectCodec` khi phù hợp.
+Right direction: negotiate/detect the protocol **first**, then attach the matching HTTP/1.1 or HTTP/2 pipeline. An HTTP/2 stream can be bridged to HTTP object abstractions via `Http2StreamFrameToHttpObjectCodec` where appropriate.
 
-### 4.2. Native transport không phải module HTTP/2
+### 4.2. Native Transport Is Not an HTTP/2 Module
 
-`EpollDatagramChannel`/`EpollSocketChannel` và `NioSocketChannel` nói về I/O transport, không tự thêm HEADERS/DATA frame encoding. Ngược lại, `netty-codec-http2` không có nghĩa dự án đã có `EpollEventLoopGroup` hoặc QUIC.
+`EpollDatagramChannel`/`EpollSocketChannel` and `NioSocketChannel` concern I/O transport; they do not add HEADERS/DATA frame encoding. Conversely, having `netty-codec-http2` does not mean the project has `EpollEventLoopGroup` or QUIC.
 
-### 4.3. Cẩn trọng với gRPC
+### 4.3. Be Careful with gRPC
 
-Ứng dụng Java gRPC thường sử dụng thư viện gRPC đã cung cấp HTTP/2 semantics, status, metadata, trailers và serialization. Nếu dùng `grpc-netty-shaded`, phần Netty trong đó có thể được relocated; **không** trộn class không relocated vào pipeline nội bộ của bản shaded rồi kỳ vọng chúng cùng một type. Nếu dùng `grpc-netty` unshaded, kiểm tra compatibility matrix với Netty của ứng dụng.
+Java gRPC applications typically use the gRPC library, which provides HTTP/2 semantics, statuses, metadata, trailers, and serialization. If using `grpc-netty-shaded`, its bundled Netty classes may be relocated; **do not** pass non-relocated classes into the shaded internal pipeline expecting type compatibility. If using unshaded `grpc-netty`, check its compatibility matrix against your application's Netty version.
 
-## 5. Phiên bản: kiểm soát BOM và dependency graph
+## 5. Versions: Controlling BOMs and Dependency Graphs
 
-Phần lớn lỗi khó chẩn đoán xảy ra khi code build thành công nhưng runtime có **nhiều phiên bản Netty không đồng nhất**. Một số dependency có thể vô tình được kéo từ HTTP client, RPC framework, Spring stack, security module hoặc native transport.
+Many hard-to-diagnose failures happen when code compiles cleanly yet the runtime classpath contains **mismatched Netty versions**. Transitive dependencies often get pulled in by HTTP clients, RPC frameworks, Spring stacks, security modules, or native transports.
 
-### 5.1. Maven BOM — mẫu cấu trúc
+### 5.1. Maven BOM — Sample Structure
 
 ```xml
-<!-- POM MẪU: thay phiên bản placeholder bằng bản đã được xác minh. -->
+<!-- SAMPLE POM: replace placeholder with a validated version. -->
 <dependencyManagement>
   <dependencies>
     <dependency>
@@ -186,9 +186,9 @@ Phần lớn lỗi khó chẩn đoán xảy ra khi code build thành công nhưn
 </dependencies>
 ```
 
-BOM giúp quản lý **các module Netty thuộc phạm vi BOM** về cùng family/version. Nó không tự bảo đảm version của `netty-tcnative`, gRPC, incubator QUIC/HTTP3 hay mọi native classifier tương thích. Những thứ đó phải kiểm theo **compatibility matrix của chính release** đang chọn.
+The BOM aligns **Netty modules covered by that BOM** to the same family/version. It does not automatically align `netty-tcnative`, gRPC, QUIC/HTTP3 incubator modules, or all native classifiers. Verify those against **the compatibility matrix of your chosen release**.
 
-### 5.2. Gradle platform — mẫu cấu trúc
+### 5.2. Gradle Platform — Sample Structure
 
 ```groovy
 def nettyVersion = "REPLACE_WITH_VALIDATED_NETTY_VERSION"
@@ -200,36 +200,36 @@ dependencies {
 }
 ```
 
-Không cần thêm một `netty-all` từ version khác vào một dự án đã resolve nhiều module Netty chi tiết. Tránh đưa hai BOM xung đột mà không xem dependency resolution.
+Do not add `netty-all` from a different version into a project already resolving granular Netty modules. Avoid importing two conflicting BOMs without inspecting dependency resolution.
 
-### 5.3. Các kiểm tra version cần thực hiện
+### 5.3. Version Checks to Perform
 
-- Build graph có bao nhiêu phiên bản `io.netty:*`?
-- Có xung đột giữa compile classpath và runtime classpath không?
-- Có `NoSuchMethodError`, `NoClassDefFoundError` hay `LinkageError` do module không tương thích không?
-- Native libraries có đúng OS/architecture/classifier không?
-- HTTP/3/QUIC incubator có compatibility matrix riêng so với Netty release đang dùng không?
-- Có security updates/CVE đã được vendor/maintainer sửa trong phiên bản target không?
-- JDK đang chạy có TLS ALPN và cipher suites phù hợp không?
-- CI và production có cùng dependency set hay chỉ cùng mã nguồn?
+- How many versions of `io.netty:*` exist in the build graph?
+- Are there conflicts between compile classpath and runtime classpath?
+- Are there `NoSuchMethodError`, `NoClassDefFoundError`, or `LinkageError` from incompatible modules?
+- Do native libraries match the target OS/architecture/classifier?
+- Do HTTP/3/QUIC incubator modules have a separate compatibility matrix for your Netty release?
+- Are security updates/CVEs patched by maintainers in your target version?
+- Does the running JDK have compatible TLS ALPN and cipher suites?
+- Do CI and production share the exact resolved dependency set rather than just source code?
 
-Trong build review, có thể dùng `mvn dependency:tree` hoặc Gradle `dependencies`/`dependencyInsight` để **quan sát** resolved graph. Đây là bài thực hành cho người học; Worker không chạy build hay đọc file ngoài hai đích trong STEP 4.
+During build reviews, use `mvn dependency:tree` or Gradle `dependencies`/`dependencyInsight` to **inspect** the resolved graph. This is a learner exercise; the STEP 4 worker does not run builds or read files outside the target outputs.
 
-### 5.4. Tránh đoán phiên bản “mới nhất”
+### 5.4. Never Guess the "Latest" Version
 
-Netty 4.1.x, các release family khác, tcnative và incubator artifacts có version cadence khác nhau. Không tự lấy số version của `netty-codec-http2` để thay vào `netty-incubator-codec-http3` hoặc `netty-tcnative-boringssl-static`. Chọn phiên bản cụ thể sau khi đối chiếu tài liệu phát hành, compatibility matrix và chạy integration test.
+Netty 4.1.x, other release families, `tcnative`, and incubator artifacts follow separate release cadences. Never copy the version number from `netty-codec-http2` onto `netty-incubator-codec-http3` or `netty-tcnative-boringssl-static`. Select explicit versions after checking release notes, compatibility matrices, and integration tests.
 
-## 6. Transport: chọn EventLoopGroup và Channel đúng family
+## 6. Transport: Match EventLoopGroup and Channel Families
 
-HTTP/2 chạy trên TCP bất kể dùng Java NIO hay native TCP transport; transport ảnh hưởng cách I/O được dispatch, không thay đổi HTTP/2 wire semantics.
+HTTP/2 runs over TCP regardless of whether you use Java NIO or native TCP transports; transport changes I/O dispatch, not HTTP/2 wire semantics.
 
-| I/O transport TCP | EventLoopGroup | Socket Channel | Môi trường |
+| TCP I/O transport | EventLoopGroup | Socket Channel | Environment |
 | --- | --- | --- | --- |
-| Java NIO | `NioEventLoopGroup` | `NioSocketChannel` / `NioServerSocketChannel` | Nhiều nền tảng |
-| Linux native Epoll | `EpollEventLoopGroup` | `EpollSocketChannel` / `EpollServerSocketChannel` | Linux và native module phù hợp |
-| Native KQueue | `KQueueEventLoopGroup` | `KQueueSocketChannel` / `KQueueServerSocketChannel` | Các OS được bản Netty native kqueue hỗ trợ |
+| Java NIO | `NioEventLoopGroup` | `NioSocketChannel` / `NioServerSocketChannel` | Cross-platform |
+| Linux native Epoll | `EpollEventLoopGroup` | `EpollSocketChannel` / `EpollServerSocketChannel` | Linux with matching native module |
+| Native KQueue | `KQueueEventLoopGroup` | `KQueueSocketChannel` / `KQueueServerSocketChannel` | OSes supported by Netty native kqueue |
 
-**Không trộn family**:
+**Never mix families**:
 
 ```text
 NioEventLoopGroup    ↔ NioSocketChannel
@@ -237,7 +237,7 @@ EpollEventLoopGroup  ↔ EpollSocketChannel
 KQueueEventLoopGroup ↔ KQueueSocketChannel
 ```
 
-Sai:
+Wrong:
 
 ```java
 new Bootstrap()
@@ -245,37 +245,37 @@ new Bootstrap()
     .channel(EpollSocketChannel.class);
 ```
 
-Ngay cả khi code compile, registration có thể thất bại vì transport event loop không tương thích với Channel class. Mỗi family cần module/native binary và availability riêng.
+Even if the code compiles, registration fails because the event loop transport does not match the Channel class. Each family needs its own module/native binary and availability check.
 
-### 6.1. Epoll.isAvailable và KQueue.isAvailable
+### 6.1. Epoll.isAvailable and KQueue.isAvailable
 
-Với build có module native tương ứng, Netty cung cấp `Epoll.isAvailable()` hoặc `KQueue.isAvailable()` để kiểm tra runtime. Khi false, có thể xem nguyên nhân không khả dụng bằng API tương ứng; đừng mặc định OS là Linux thì Epoll chắc chắn sẵn sàng hoặc macOS thì luôn có KQueue binary đúng kiến trúc.
+When the corresponding native module is present, Netty provides `Epoll.isAvailable()` and `KQueue.isAvailable()` for runtime checks. When false, you can inspect the unavailability cause via the corresponding API; never assume Linux always has Epoll ready or macOS always has a matching-architecture KQueue binary.
 
-Nếu ứng dụng đa nền tảng **không** đóng gói module native cho mọi OS, tránh tham chiếu class native trực tiếp trong code được load trên môi trường thiếu class. Có thể tách profile/factory hoặc dùng reflection/probe có xử lý class-not-found.
+If a cross-platform application **does not** bundle native modules for every OS, avoid referencing native classes directly in code loaded on systems lacking them. Separate factory/profile classes or probe via reflection handling missing classes cleanly.
 
-### 6.2. HTTP/2 và TLS provider là hai trục độc lập
+### 6.2. HTTP/2 and TLS Provider Are Independent Axes
 
-NIO + JDK TLS provider có thể hỗ trợ ALPN/HTTP/2 nếu JDK/runtime tương thích. Epoll không tự “cung cấp ALPN”; ALPN thuộc TLS provider. Native Epoll có thể mang lợi thế performance hoặc socket options nhưng không thay thế:
+NIO + the JDK TLS provider can support ALPN/HTTP/2 if the JDK/runtime supports it. Epoll does not "provide ALPN"; ALPN belongs to the TLS provider. Native Epoll may offer performance or socket options, yet does not replace:
 
 - `SslHandler`/`SslContext`.
-- JDK hoặc OpenSSL-compatible TLS engine hỗ trợ ALPN.
-- HTTP/2 frame codec.
-- HTTP/2 stream multiplexing và flow control.
+- An ALPN-capable JDK or OpenSSL-compatible TLS engine.
+- An HTTP/2 frame codec.
+- HTTP/2 stream multiplexing and flow control.
 
-### 6.3. HTTP/3 không chỉ là “chọn DatagramChannel”
+### 6.3. HTTP/3 Is Not Simply "Choosing DatagramChannel"
 
-HTTP/3 yêu cầu QUIC: reliable streams, TLS 1.3 integration, stream multiplexing, congestion control, connection IDs và HTTP/3 frames. Không thay `NioSocketChannel` bằng `NioDatagramChannel` rồi giữ `Http2FrameCodec` để nhận HTTP/3. Cần một QUIC/HTTP3 stack có version, native runtime, platform và interoperability được kiểm chứng riêng.
+HTTP/3 requires QUIC: reliable streams, TLS 1.3 integration, stream multiplexing, congestion control, connection IDs, and HTTP/3 frames. Never swap `NioSocketChannel` for `NioDatagramChannel` while keeping `Http2FrameCodec` expecting HTTP/3. You need a dedicated QUIC/HTTP3 stack with verified versions, native runtime, platform support, and interoperability.
 
-## 7. TLS và ALPN: điều kiện quan trọng của h2 qua HTTPS
+## 7. TLS and ALPN: Key Prerequisite for h2 Over HTTPS
 
-Với HTTP/2 qua TLS, client và server thương lượng HTTP application protocol bằng **ALPN** trong TLS handshake. Những tên phổ biến:
+For HTTP/2 over TLS, client and server negotiate the HTTP application protocol using **ALPN** during the TLS handshake. Common names:
 
 ```text
 h2       = HTTP/2 over TLS
 http/1.1 = HTTP/1.1 over TLS
 ```
 
-Quá trình:
+Flow:
 
 ```mermaid
 sequenceDiagram
@@ -283,52 +283,52 @@ sequenceDiagram
     participant S as Netty TLS server
     C->>S: ClientHello + ALPN [h2, http/1.1]
     S-->>C: TLS handshake + ALPN selected h2
-    Note over C,S: TLS handshake hợp lệ, có chứng chỉ/trust
+    Note over C,S: Valid TLS handshake with cert/trust
     C->>S: HTTP/2 connection preface + SETTINGS
     S-->>C: SETTINGS + HTTP/2 frames
     C->>S: HEADERS / DATA on stream 1
     S-->>C: HEADERS / DATA / END_STREAM
 ```
 
-**ALPN chọn được h2 chưa có nghĩa HTTP/2 initialization thành công.** Sau TLS phải trao đổi preface/SETTINGS, tuân thủ frame formats, HPACK, stream rules và flow control.
+**ALPN selecting `h2` does not mean HTTP/2 initialization succeeded.** After TLS, both sides must exchange preface/SETTINGS and obey frame formats, HPACK, stream rules, and flow control.
 
-### 7.1. Các điều kiện TLS cần rà soát
+### 7.1. TLS Conditions to Review
 
-1. `netty-handler` có mặt, tạo được `SslContext` và `SslHandler`.
-2. TLS provider (`JDK` hoặc `OPENSSL`) thực sự có ALPN.
-3. Phiên bản JDK và cipher/TLS policies phù hợp HTTP/2 qua TLS; tránh các TLS 1.2 cấu hình bị HTTP/2 hạn chế.
-4. Certificate chain, trust store, hostname verification và SNI đúng khi client kết nối.
-5. ApplicationProtocolConfig quảng bá đúng các protocol hỗ trợ.
-6. `ApplicationProtocolNegotiationHandler` gắn HTTP/1.1/H2 pipeline **dựa vào kết quả ALPN**, không cố decode nhầm.
-7. TLS handshake failure, ALPN mismatch và downgrade được log/metric theo policy.
+1. `netty-handler` is present, and `SslContext`/`SslHandler` can be created.
+2. The TLS provider (`JDK` or `OPENSSL`) actually supports ALPN.
+3. The JDK version and cipher/TLS policies satisfy HTTP/2 over TLS requirements; avoid TLS 1.2 configurations forbidden by HTTP/2.
+4. Certificate chains, trust stores, hostname verification, and SNI are valid on clients.
+5. `ApplicationProtocolConfig` advertises the intended supported protocols.
+6. `ApplicationProtocolNegotiationHandler` installs the HTTP/1.1 or H2 pipeline **based on the ALPN outcome**, never misdecoding bytes.
+7. TLS handshake failures, ALPN mismatches, and downgrades are logged/metered per policy.
 
-### 7.2. JDK provider và OpenSSL provider
+### 7.2. JDK Provider and OpenSSL Provider
 
-Không nên giả định ALPN chỉ chạy với native OpenSSL: JDK hiện đại có hỗ trợ ALPN. Cũng không nên giả định mọi tổ hợp JDK/Netty/OpenSSL runtime đều hoạt động giống nhau.
+Do not assume ALPN works only with native OpenSSL: modern JDKs support ALPN. Nor assume every JDK/Netty/OpenSSL combination behaves identically.
 
-Ở Netty 4.1, có thể kiểm tra khả năng ALPN của JDK provider qua API `SslProvider.isAlpnSupported(SslProvider.JDK)` trong phiên bản đang dùng, hoặc kiểm tra `OpenSsl.isAvailable()` và `OpenSsl.isAlpnSupported()` khi dùng OpenSSL. Đây là **khả năng provider**, không thay cho một TLS handshake tới peer thật.
+In Netty 4.1, you can probe JDK ALPN capability with `SslProvider.isAlpnSupported(SslProvider.JDK)` in your version, or check `OpenSsl.isAvailable()` and `OpenSsl.isAlpnSupported()` when using OpenSSL. These reflect **provider capability**, not a replacement for a real TLS handshake against a peer.
 
-### 7.3. Không fallback âm thầm khi h2 là yêu cầu bắt buộc
+### 7.3. Never Fall Back Silently When h2 Is Required
 
-Ví dụ API có yêu cầu “h2-only” vì streaming hoặc gRPC contract, nhưng ALPN chỉ chọn `http/1.1`. Không tự chuyển request gRPC sang HTTP/1.1 thông thường rồi coi thành công. Cấu hình phải phân biệt:
+Suppose an API mandates "h2-only" for streaming or gRPC contracts, yet ALPN selects `http/1.1`. Never silently route gRPC onto plain HTTP/1.1 pretending it succeeded. Configuration must distinguish:
 
-- **Required**: không chọn được `h2` thì fail connection/startup.
-- **Preferred**: chọn `h2` khi khả dụng, fallback `http/1.1` theo chính sách tương thích.
-- **Disabled**: chỉ HTTP/1.1.
+- **Required**: if `h2` is not selected, fail the connection/startup.
+- **Preferred**: choose `h2` when available, fall back to `http/1.1` under compatibility policy.
+- **Disabled**: HTTP/1.1 only.
 
-Không cho phép fallback làm mất yêu cầu bảo mật, authentication hoặc semantics của giao thức mở rộng.
+Never permit fallbacks that weaken security, authentication, or extended protocol semantics.
 
-### 7.4. TLS negotiation khác h2c
+### 7.4. TLS Negotiation Differs from h2c
 
-`h2c` là HTTP/2 trên cleartext TCP. Nó không dùng ALPN qua TLS; thay vào đó có prior knowledge hoặc HTTP/1.1 Upgrade. Đừng trộn `h2` và `h2c` vào cùng đường nhận diện chỉ bằng string protocol name mà bỏ qua việc socket có TLS hay không.
+`h2c` is HTTP/2 over cleartext TCP. It does not use ALPN over TLS; instead it uses prior knowledge or HTTP/1.1 Upgrade. Never merge `h2` and `h2c` into one detection path based solely on a protocol string while ignoring whether the socket uses TLS.
 
-## 8. h2c: prior knowledge và Upgrade không tương đương
+## 8. h2c: Prior Knowledge and Upgrade Are Not Equivalent
 
-Hai cách thiết lập HTTP/2 trên cleartext TCP:
+Two ways to establish HTTP/2 over cleartext TCP:
 
-### 8.1. h2c prior knowledge
+### 8.1. h2c Prior Knowledge
 
-Client biết trước server nói HTTP/2 plaintext, gửi HTTP/2 client connection preface ngay từ đầu:
+The client knows beforehand that the server speaks plaintext HTTP/2 and sends the HTTP/2 client connection preface immediately:
 
 ```text
 PRI * HTTP/2.0\r\n
@@ -338,37 +338,37 @@ SM\r\n
 ... followed by HTTP/2 SETTINGS
 ```
 
-Endpoint `h2c prior knowledge` phải có HTTP/2 decoder/handler ngay từ đầu. Nếu server chỉ có `HttpServerCodec` sẽ parse không đúng bytes prefaced HTTP/2. Không dựa vào việc thấy chữ `PRI` để kết luận đây là request HTTP/1.1 thông thường.
+An `h2c prior knowledge` endpoint needs an HTTP/2 decoder/handler from byte zero. A server with only `HttpServerCodec` will fail to parse prefaced HTTP/2 bytes. Do not see `PRI` and mistake it for an ordinary HTTP/1.1 request.
 
-### 8.2. HTTP/1.1 Upgrade lên h2c
+### 8.2. HTTP/1.1 Upgrade to h2c
 
-Client bắt đầu bằng HTTP/1.1 request mang `Upgrade: h2c` và các headers theo protocol. Server xử lý thủ tục HTTP/1.1 Upgrade trước rồi chuyển pipeline sang HTTP/2.
+The client starts with an HTTP/1.1 request carrying `Upgrade: h2c` and protocol headers. The server runs the HTTP/1.1 Upgrade procedure first and then switches the pipeline to HTTP/2.
 
-Các Netty building blocks thường gặp:
+Common Netty building blocks:
 
 - `CleartextHttp2ServerUpgradeHandler`.
 - `HttpServerUpgradeHandler`.
 - `Http2ServerUpgradeCodec`.
-- `Http2FrameCodec` hoặc HTTP/2 connection handler tương ứng.
+- `Http2FrameCodec` or corresponding HTTP/2 connection handler.
 
-Chọn API và thứ tự pipeline theo **bản Netty đã kiểm chứng**. Không tự xóa `HttpServerCodec` giữa lúc còn bytes chưa giải mã, tránh parser desync và mất message.
+Choose APIs and pipeline order per your **verified Netty version**. Never remove `HttpServerCodec` manually while undecoded bytes remain, avoiding parser desynchronization and lost messages.
 
-### 8.3. Khi nào không bật h2c?
+### 8.3. When Not to Enable h2c?
 
-Với public Internet và dữ liệu nhạy cảm, dùng TLS là mặc định an toàn hơn; h2c có thể phù hợp trong trusted network hoặc giữa proxy/backend nếu security boundary được xác định rõ. Không xem h2c như tương đương HTTPS h2 về bảo mật. Proxy có thể nói h2 với client và h2c với upstream, nhưng đó là hai kết nối độc lập cần policy.
+On the public Internet or for sensitive data, TLS is the safe default; h2c may fit trusted networks or proxy-to-backend hops with well-defined security boundaries. Never treat h2c as equivalent to HTTPS `h2` in security. A proxy can speak `h2` to clients and `h2c` upstream, yet those are two separate connections requiring explicit policies.
 
-## 9. Ví dụ Netty: TLS/ALPN chọn HTTP/2 hoặc HTTP/1.1
+## 9. Netty Example: TLS/ALPN Selecting HTTP/2 or HTTP/1.1
 
-Ví dụ Java sau là một **server loopback phục vụ mục đích học**. Nó kiểm tra JDK ALPN, mở TLS server trên `127.0.0.1:9443` và chọn pipeline theo ALPN:
+The Java example below is a **loopback learning server**. It checks JDK ALPN, opens a TLS server on `127.0.0.1:9443`, and selects the pipeline via ALPN:
 
-- Khi negotiation là `h2`: `Http2FrameCodecBuilder.forServer()` + `Http2MultiplexHandler`, mỗi stream có `Http2StreamFrameToHttpObjectCodec` và `HttpObjectAggregator`.
-- Khi negotiation là `http/1.1`: `HttpServerCodec` + `HttpObjectAggregator`.
-- `GET /health` trả body `OK`; paths khác trả 404. Handler không block EventLoop.
-- Dùng `SelfSignedCertificate` **chỉ cho local demo**; production dùng chứng chỉ/trust chain hợp lệ, TLS policy và key rotation.
+- When `h2` is negotiated: `Http2FrameCodecBuilder.forServer()` + `Http2MultiplexHandler`, each stream receiving `Http2StreamFrameToHttpObjectCodec` and `HttpObjectAggregator`.
+- When `http/1.1` is negotiated: `HttpServerCodec` + `HttpObjectAggregator`.
+- `GET /health` returns body `OK`; other paths return 404. Handler never blocks the EventLoop.
+- Uses `SelfSignedCertificate` **for local demo only**; production requires valid cert/trust chains, TLS policies, and key rotation.
 
-Ví dụ cần các Netty modules HTTP/2, HTTP/1.x, handler, transport, buffer và JDK TLS có ALPN. Mã tách một `HealthHandler` theo stream/Channel, không chia sẻ mutable request state.
+The example requires Netty HTTP/2, HTTP/1.x, handler, transport, buffer modules, and an ALPN-capable JDK TLS. It instantiates `HealthHandler` per stream/Channel, sharing no mutable request state.
 
-### 9.1. Mã AlpnHttp2Server.java
+### 9.1. Code AlpnHttp2Server.java
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -443,7 +443,7 @@ public final class AlpnHttp2Server {
                     }
                 })
                 .bind("127.0.0.1", 9443)
-                .sync() // Chỉ main thread được chờ.
+                .sync() // Only main thread may wait.
                 .channel();
 
             System.out.println(
@@ -527,7 +527,7 @@ public final class AlpnHttp2Server {
             HttpUtil.setContentLength(response, body.length);
 
             boolean keepAlive = HttpUtil.isKeepAlive(req);
-            // HTTP/2 KHÔNG dùng Connection/keep-alive header.
+            // HTTP/2 does NOT use Connection/keep-alive headers.
             if (!http2Stream) {
                 HttpUtil.setKeepAlive(response, keepAlive);
             }
@@ -555,12 +555,12 @@ public final class AlpnHttp2Server {
 }
 ```
 
-### 9.2. Tại sao cần cả FrameCodec và MultiplexHandler?
+### 9.2. Why Are Both FrameCodec and MultiplexHandler Needed?
 
-`Http2FrameCodec` xử lý connection-level HTTP/2 frame/flow-control state. `Http2MultiplexHandler` cung cấp child stream channels cho từng HTTP/2 stream phía remote; `Http2StreamFrameToHttpObjectCodec` chuyển stream frames thành HTTP object abstraction khi ứng dụng muốn xử lý kiểu `FullHttpRequest`.
+`Http2FrameCodec` handles connection-level HTTP/2 frame and flow-control state. `Http2MultiplexHandler` provides child stream channels for each remote HTTP/2 stream; `Http2StreamFrameToHttpObjectCodec` converts stream frames into HTTP object abstractions when the application wants `FullHttpRequest` handling.
 
 ```text
-TCP Channel (một connection)
+TCP Channel (one connection)
   └─ SslHandler
        └─ HTTP/2 connection:
             Http2FrameCodec
@@ -573,22 +573,22 @@ TCP Channel (một connection)
                     HttpObjectAggregator → HealthHandler
 ```
 
-Các stream channel là abstraction của Netty, **không** phải mỗi stream có một TCP socket riêng. Tài nguyên connection-level như HPACK dynamic table, SETTINGS và HTTP/2 flow control vẫn phải được giới hạn.
+Stream channels are Netty abstractions, **not** separate TCP sockets per stream. Connection-level resources such as HPACK dynamic tables, SETTINGS, and HTTP/2 flow control still need bounds.
 
-### 9.3. Phạm vi thực tế của ví dụ
+### 9.3. Practical Scope of the Example
 
-- Chứng chỉ tự ký chỉ cho demo; client phải xác nhận nó trong lab thay vì vô hiệu certificate verification ở production.
-- Endpoint `GET /health` có body rất nhỏ; chưa triển khai request/response streaming lớn, server push, priority scheduling, WebSocket extension, graceful drain hoặc overload policies.
-- Pipeline HTTP/1.1 và HTTP/2 dùng cùng route logic nhưng **không dùng cùng wire decoder**.
-- Với client h2-only, không cho phép âm thầm fallback sang HTTP/1.1. Ví dụ này chủ động cho phép cả hai vì mục đích minh họa.
-- Việc Netty chuyển HTTP/2 stream frames thành HTTP objects là tiện ích, không xóa nghĩa vụ hỗ trợ HTTP/2 headers, trailers, flow control và lifecycle.
+- Self-signed certificate is for demos only; clients in lab tests should trust it explicitly rather than disabling certificate verification in production.
+- `GET /health` has a tiny body; it does not implement large request/response streaming, server push, priority scheduling, WebSocket extensions, graceful draining, or overload policies.
+- HTTP/1.1 and HTTP/2 pipelines share route logic yet **do not share wire decoders**.
+- For h2-only clients, do not allow silent fallback to HTTP/1.1. This example intentionally permits both for illustration.
+- Netty converting HTTP/2 stream frames into HTTP objects is a convenience, not an exemption from honoring HTTP/2 headers, trailers, flow control, and lifecycle.
 
 
-## 10. Runtime capability probe: phát hiện khả năng, không đoán từ cấu hình
+## 10. Runtime Capability Probe: Detect Capabilities Instead of Guessing from Config
 
-Một bước preflight tốt phải chạy được **trên chính runtime** dự định triển khai. Câu hỏi “dependency có trong `pom.xml`” không đủ: lúc đóng gói fat jar, container image hoặc chạy với một `ClassLoader` khác, class và native binary có thể khác build machine.
+A good preflight step runs **on the exact runtime** slated for deployment. Checking "the dependency is in `pom.xml`" is insufficient: during fat-jar packaging, container builds, or execution under another `ClassLoader`, classes and native binaries can differ from the build machine.
 
-### 10.1. Những dấu hiệu nên đo
+### 10.1. Signals to Measure
 
 ```text
 Classpath:
@@ -608,15 +608,15 @@ Optional transports:
   KQueue class present and isAvailable?
 
 Protocol acceptance:
-  TLS handshake thật chọn h2 hay http/1.1?
-  SETTINGS/frames và HTTP request thành công?
+  Real TLS handshake picks h2 or http/1.1?
+  SETTINGS/frames and HTTP requests succeed?
 ```
 
-Các nhóm đầu kiểm tra **khả năng kỹ thuật cục bộ**; nhóm cuối kiểm tra **đường dữ liệu thật**. Đừng biến một Boolean `h2ClassPresent=true` thành kết luận “HTTP/2 production-ready”.
+The first groups check **local technical capability**; the final group checks the **real data path**. Never turn a boolean `h2ClassPresent=true` into a conclusion that "HTTP/2 is production-ready."
 
-### 10.2. Mã CapabilityProbe.java
+### 10.2. Code CapabilityProbe.java
 
-Ví dụ này có thể biên dịch khi dự án đã có `netty-handler` và các module cơ sở. Các module tùy chọn như Epoll, KQueue và HTTP/2 được kiểm tra **theo tên class** để tránh ép buộc mọi class native phải có mặt ngay lúc load ứng dụng.
+This example compiles whenever `netty-handler` and core modules are present. Optional modules like Epoll, KQueue, and HTTP/2 are probed **by class name** to avoid forcing every native class to exist at startup.
 
 ```java
 import io.netty.handler.ssl.OpenSsl;
@@ -658,7 +658,7 @@ public final class CapabilityProbe {
         System.out.println("os.arch = "
             + System.getProperty("os.arch"));
 
-        // Bằng chứng class tồn tại, chưa phải frame-level test.
+        // Proves class exists, not a frame-level test.
         System.out.println("HTTP/2 codec class = "
             + classPresent(
                 "io.netty.handler.codec.http2.Http2FrameCodecBuilder"));
@@ -685,24 +685,24 @@ public final class CapabilityProbe {
 }
 ```
 
-Đây là **probe**, không phải chương trình tự động sửa dependencies hoặc tự động kích hoạt giao thức. Nó không thay thế tests về TLS certificates, ALPN, cipher support, peer interoperability và stream flow control.
+This is a **probe**, not a program that auto-fixes dependencies or auto-enables protocols. It does not replace tests for TLS certificates, ALPN, cipher support, peer interoperability, or stream flow control.
 
-### 10.3. Cách hiểu kết quả probe
+### 10.3. How to Interpret Probe Results
 
-| Kết quả | Kết luận hợp lệ | Không được kết luận |
+| Output | Valid conclusion | Invalid conclusion |
 | --- | --- | --- |
-| HTTP/2 codec class có mặt | Bytecode của codec có thể load | Peer đã giao tiếp HTTP/2 thành công |
-| JDK ALPN true | Provider có khả năng ALPN | TLS handshake với client chắc chắn chọn h2 |
-| OpenSSL available true | Native TLS provider đã load thành công | Native TLS policy phù hợp mọi certificate/cipher |
-| Epoll available false | Không chọn Epoll cho runtime này | HTTP/2 không thể chạy trên NIO |
-| Version identify liệt kê modules | Có thông tin release Netty được nhận diện | Toàn bộ native/incubator dependencies đã tương thích |
-| `ClassNotFoundException`/`LinkageError` | Thiếu class hoặc thiếu liên kết tương thích | Nên tự động fallback và bỏ qua requirement của feature |
+| HTTP/2 codec class present | Codec bytecode can load | Peers can communicate over HTTP/2 |
+| JDK ALPN true | Provider supports ALPN | TLS handshake with clients will definitely pick h2 |
+| OpenSSL available true | Native TLS provider loaded cleanly | Native TLS policy satisfies all certs/ciphers |
+| Epoll available false | Do not pick Epoll on this runtime | HTTP/2 cannot run on NIO |
+| `Version.identify` lists modules | Shows detected Netty releases | All native/incubator dependencies are compatible |
+| `ClassNotFoundException`/`LinkageError` | Missing class or broken linkage | Should silently fall back and ignore feature requirement |
 
-Nếu ứng dụng được phép dùng NIO và JDK TLS, `Epoll.isAvailable()==false` không nhất thiết là blocker. Ngược lại, nếu “native Linux Epoll” là yêu cầu cứng cho mục tiêu vận hành đã cam kết, phải fail startup hoặc chặn rollout thay vì im lặng đổi transport.
+If the application permits NIO and JDK TLS, `Epoll.isAvailable()==false` need not block startup. Conversely, if "native Linux Epoll" is a hard requirement for committed operational targets, fail startup or block rollout rather than silently switching transports.
 
-### 10.4. Kết quả cần hiển thị khi startup
+### 10.4. Startup Summary Worth Printing
 
-Một log/startup summary hữu ích:
+A helpful startup log/summary:
 
 ```text
 feature.http2.required=true
@@ -719,28 +719,28 @@ feature.http3.enabled=false
 feature.h2ExtendedConnect.enabled=false
 ```
 
-Những trường này là **ví dụ cấu hình**, không phải output mặc định của Netty hay số limit được khuyên dùng cho mọi workload. Log phải khớp giá trị thực tế đã nạp. Đừng in private keys, bearer tokens hoặc certificate secrets.
+These fields are **example configuration output**, not Netty default output or universal limit recommendations. Logs must match actual loaded values. Never print private keys, bearer tokens, or certificate secrets.
 
-## 11. Kiểm chứng TLS/ALPN bằng client và server thật
+## 11. Verifying TLS/ALPN with Real Client and Server
 
-Một self-check chỉ khởi tạo `SslContext` chưa đủ. Cần tạo TLS connection và xem peer đã chọn protocol nào. Với server demo `AlpnHttp2Server` ở trên:
+A self-check that only instantiates `SslContext` is insufficient. Establish a real TLS connection and observe which protocol the peer selects. Against the `AlpnHttp2Server` demo above:
 
-### 11.1. Thử bằng curl có HTTP/2 support
+### 11.1. Testing with HTTP/2-Capable curl
 
 ```bash
-# Lab tự ký: -k chỉ dùng khi biết rõ certificate demo.
+# Self-signed lab: use -k only when you know the demo cert.
 curl -vk --http2 https://127.0.0.1:9443/health
 
-# Ép HTTP/1.1 để kiểm tra nhánh fallback.
+# Force HTTP/1.1 to test the fallback branch.
 curl -vk --http1.1 https://127.0.0.1:9443/health
 
-# Xem build curl có hỗ trợ HTTP/2 không.
+# Check if your curl build supports HTTP/2.
 curl -V
 ```
 
-Trong verbose output, tìm kết quả ALPN (chẳng hạn `server accepted h2` hoặc tương đương tùy curl) và xác nhận status/body. `--http2` yêu cầu curl build hỗ trợ HTTP/2; nếu client thiếu tính năng, lỗi ở client chưa chứng minh Netty server không hỗ trợ h2.
+In verbose output, look for the ALPN outcome (such as `server accepted h2` or equivalent depending on curl) and confirm status/body. `--http2` requires a curl build with HTTP/2 support; a client lacking that feature does not prove the Netty server lacks h2 support.
 
-### 11.2. Thử ALPN trực tiếp bằng OpenSSL CLI
+### 11.2. Testing ALPN Directly with OpenSSL CLI
 
 ```bash
 openssl s_client \
@@ -749,69 +749,69 @@ openssl s_client \
   -alpn h2,http/1.1
 ```
 
-Kết quả TLS handshake có thể cho biết selected ALPN protocol; tuy nhiên `s_client` không tự tạo HTTP/2 HEADERS/DATA request hợp lệ chỉ vì ALPN chọn h2. Cần HTTP/2 client thật hoặc test frame-level để kiểm tra đường dữ liệu.
+The TLS handshake output shows the selected ALPN protocol; however `s_client` does not automatically emit valid HTTP/2 HEADERS/DATA requests just because ALPN chose `h2`. Use a real HTTP/2 client or frame-level test to verify the data path.
 
-### 11.3. Kết quả cần ghi nhận
+### 11.3. Outcomes to Record
 
-| Đường test | Điều cần thấy |
+| Test path | What must be observed |
 | --- | --- |
-| HTTPS + h2 | TLS thành công, ALPN `h2`, HTTP/2 request/response hợp lệ |
-| HTTPS + HTTP/1.1 | TLS thành công, ALPN/fallback `http/1.1`, response đúng |
-| TLS không tin cậy | Client production từ chối chứng chỉ không hợp lệ |
-| TLS provider thiếu ALPN | Fail startup hoặc chỉ mở protocol được phép theo policy |
-| Client h2-only nhưng server chỉ h1 | Fail rõ ràng, không gửi request nhầm protocol |
-| Keep-alive nhiều requests | Không ghép nhầm response hoặc giữ state sai |
-| Proxy TLS termination | Xác định ALPN ở hop client-proxy và protocol ở hop proxy-backend riêng |
+| HTTPS + h2 | TLS succeeds, ALPN `h2`, valid HTTP/2 request/response |
+| HTTPS + HTTP/1.1 | TLS succeeds, ALPN/fallback `http/1.1`, correct response |
+| Untrusted TLS | Production client rejects invalid certificates |
+| TLS provider lacks ALPN | Fails startup or enables only allowed protocols per policy |
+| h2-only client against h1-only server | Fails clearly; never sends wrong protocol requests |
+| Keep-alive multiple requests | Does not mismatch responses or corrupt state |
+| Proxy TLS termination | Verify ALPN on client-proxy hop and protocol on proxy-backend hop separately |
 
-Không sử dụng `curl -k` như chính sách mặc định cho production. Demo certificate tự ký chỉ giúp kiểm tra luồng xử lý trong local lab.
+Never use `curl -k` as a default production practice. Self-signed demo certs only validate local lab flows.
 
-### 11.4. Thử h2c ở endpoint h2c riêng
+### 11.4. Testing h2c on a Dedicated h2c Endpoint
 
 ```bash
-# Chỉ dùng với server đã cấu hình h2c prior knowledge:
+# Use only with a server configured for h2c prior knowledge:
 curl -v --http2-prior-knowledge http://127.0.0.1:PORT/health
 ```
 
-Đây **không** phải cách kiểm tra HTTPS h2/ALPN trên port 9443 của ví dụ. Nếu server cấu hình **chỉ HTTP/1.1 Upgrade h2c** mà client dùng prior knowledge, kết nối có thể thất bại dù server có h2c Upgrade support. Cần ghi rõ endpoint chấp nhận cách nào.
+This is **not** how you test HTTPS h2/ALPN on port 9443 of the example. If a server configures **only HTTP/1.1 Upgrade h2c** and a client uses prior knowledge, the connection can fail despite h2c Upgrade support. Document explicitly which mode each endpoint accepts.
 
-## 12. Mức hỗ trợ của các extension: không đánh đồng
+## 12. Support Levels of Extensions: Do Not Equate Them
 
-Không phải tính năng gắn nhãn “HTTP/2” nào cũng tự động hoạt động nhờ `netty-codec-http2`.
+Not everything labeled "HTTP/2" works automatically simply by adding `netty-codec-http2`.
 
-| Tính năng | Netty HTTP/2 codec cơ bản đã đủ? | Cần xác minh thêm |
+| Feature | Is core Netty HTTP/2 codec enough? | What else must be verified |
 | --- | --- | --- |
-| HTTP/2 HEADERS/DATA | Có nền tảng frame/stream APIs | TLS/h2c negotiation, stream handler, limits |
-| Multiplex nhiều streams | Có building blocks | Application routing, flow control, stream close/reset |
-| HTTP/2 server push | Chỉ có phần protocol primitives | Ứng dụng support, peer policy, thị trường/browser support |
-| gRPC qua HTTP/2 | **Chưa** | gRPC library, metadata, trailers, serialization, deadlines |
-| WebSocket qua HTTP/1.1 | Không liên quan H2 codec | HTTP/1 Upgrade và WebSocket frame handlers |
-| WebSocket qua HTTP/2 (RFC 8441) | **Chưa chắc** | Extended CONNECT, SETTINGS negotiation, WebSocket frame codec |
-| HTTP/2 cleartext h2c Upgrade | Chưa | HTTP/1.1 Upgrade handlers và đúng wiring |
-| HTTP/3 | **Không** | QUIC + HTTP/3 codec/runtime, TLS1.3/ALPN h3 |
-| QUIC DATAGRAM extension | **Không** | QUIC capability và extension negotiation |
-| Custom HTTP/2 frame extension | Không mặc nhiên | Parser/encoder/negotiated semantics và interop |
+| HTTP/2 HEADERS/DATA | Provides frame/stream API foundation | TLS/h2c negotiation, stream handlers, limits |
+| Multiplexing multiple streams | Provides building blocks | Application routing, flow control, stream close/reset |
+| HTTP/2 server push | Protocol primitives only | App support, peer policy, browser/market support |
+| gRPC over HTTP/2 | **No** | gRPC library, metadata, trailers, serialization, deadlines |
+| WebSocket over HTTP/1.1 | Unrelated to H2 codec | HTTP/1 Upgrade and WebSocket frame handlers |
+| WebSocket over HTTP/2 (RFC 8441) | **Not guaranteed** | Extended CONNECT, SETTINGS negotiation, WebSocket frame codec |
+| Cleartext HTTP/2 h2c Upgrade | No | HTTP/1.1 Upgrade handlers and proper wiring |
+| HTTP/3 | **No** | QUIC + HTTP/3 codec/runtime, TLS 1.3/ALPN h3 |
+| QUIC DATAGRAM extension | **No** | QUIC capability and extension negotiation |
+| Custom HTTP/2 frame extensions | Not by default | Parser/encoder/negotiated semantics and interop |
 
-### 12.1. “Support” có thể là nhiều cấp
+### 12.1. "Support" Comes in Multiple Tiers
 
-Một thư viện có thể:
-- Chỉ cung cấp codec cho một số frame types.
-- Có handler nhưng còn ở giai đoạn incubator hoặc feature flag.
-- Hỗ trợ client nhưng chưa hỗ trợ server hoặc ngược lại.
-- Chạy được trên một OS nhưng thiếu native binary trên OS khác.
-- Bật giao thức nhưng chưa có load tests, cancellation, graceful drain.
-- Hỗ trợ giao thức cơ sở nhưng không hỗ trợ extension cụ thể.
+A library might:
+- Provide codecs for only certain frame types.
+- Offer handlers still marked incubator or behind feature flags.
+- Support client side without server side, or vice versa.
+- Run on one OS while missing native binaries on another.
+- Enable the protocol without load tests, cancellation, or graceful draining.
+- Support the base protocol without a specific extension.
 
-Do đó không viết trong tài liệu kiến trúc “Netty hỗ trợ WebSocket over H2” mà không nêu **module, version, scope, API và bài test xác minh**.
+Therefore never write in an architecture doc "Netty supports WebSocket over H2" without specifying **module, version, scope, API, and verification tests**.
 
-### 12.2. Server push không phải mục tiêu mặc định
+### 12.2. Server Push Is Not a Default Requirement
 
-HTTP/2 có cơ chế server push trong một số phiên bản/deployment, nhưng nhiều browser và hệ sinh thái hiện đại đã hạn chế hoặc bỏ hỗ trợ tính năng này. Không lấy việc có API push làm điều kiện bắt buộc phải bật. Kiểm tra client population, cache/proxy behavior và tính hữu ích thực tế trước khi đầu tư.
+HTTP/2 defines server push in some versions/deployments, yet modern browsers and ecosystems largely restrict or dropped support for it. Never treat push API presence as a requirement to enable. Evaluate client populations, cache/proxy behavior, and actual benefit before investing in it.
 
-## 13. HTTP/2 stream lifecycle và resource limits
+## 13. HTTP/2 Stream Lifecycle and Resource Limits
 
-Hỗ trợ HTTP/2 binary frames mới chỉ là bước đầu. Một TCP connection có thể mang nhiều HTTP/2 streams, mỗi stream có state, buffers, headers, deadlines và response writer.
+Supporting HTTP/2 binary frames is only the first step. One TCP connection can carry many HTTP/2 streams, each with its own state, buffers, headers, deadlines, and response writer.
 
-### 13.1. Những trạng thái cần phân biệt
+### 13.1. States to Distinguish
 
 ```text
 TCP/TLS connection
@@ -822,113 +822,113 @@ TCP/TLS connection
   → GOAWAY / close connection
 ```
 
-`RST_STREAM` thường kết thúc một stream cụ thể; nó không nhất thiết yêu cầu đóng toàn bộ connection. `GOAWAY` liên quan connection-level draining. Nếu application cứ đóng TCP socket cho mọi lỗi request hoặc mọi RST_STREAM thì sẽ làm hại các streams khác.
+`RST_STREAM` normally ends one specific stream; it does not require closing the entire connection. `GOAWAY` relates to connection-level draining. Closing the TCP socket on every request error or `RST_STREAM` harms sibling streams.
 
-### 13.2. Các SETTINGS và giới hạn quan trọng
+### 13.2. Important SETTINGS and Limits
 
-| Tài nguyên/cấu hình | Tác dụng |
+| Resource/setting | Effect |
 | --- | --- |
-| `SETTINGS_MAX_CONCURRENT_STREAMS` | Giới hạn số stream đồng thời do peer khởi tạo |
-| `SETTINGS_MAX_HEADER_LIST_SIZE` | Giới hạn tổng kích thước header list theo protocol semantics |
-| `SETTINGS_HEADER_TABLE_SIZE` | Giới hạn state của HPACK dynamic table |
-| `SETTINGS_INITIAL_WINDOW_SIZE` | Điều tiết per-stream flow-control window |
-| `SETTINGS_MAX_FRAME_SIZE` | Giới hạn kích thước payload của một HTTP/2 frame |
-| Connection flow-control window | Giới hạn tổng DATA bytes chưa được consumed |
-| Application max request bytes | Chặn body nhiều DATA frames nhưng tổng quá lớn |
-| Per-stream deadlines | Ngăn long-lived stream giữ state vô hạn |
-| Per-connection/tenant quotas | Ngăn nhiều stream/channel đồng thời chiếm resource |
+| `SETTINGS_MAX_CONCURRENT_STREAMS` | Limits concurrent peer-initiated streams |
+| `SETTINGS_MAX_HEADER_LIST_SIZE` | Limits total header list size per protocol semantics |
+| `SETTINGS_HEADER_TABLE_SIZE` | Limits HPACK dynamic table state |
+| `SETTINGS_INITIAL_WINDOW_SIZE` | Regulates per-stream flow-control window |
+| `SETTINGS_MAX_FRAME_SIZE` | Limits payload size of a single HTTP/2 frame |
+| Connection flow-control window | Limits total unconsumed DATA bytes |
+| Application max request bytes | Blocks bodies spanning many DATA frames that total too much |
+| Per-stream deadlines | Prevents long-lived streams from holding state forever |
+| Per-connection/tenant quotas | Stops many concurrent streams/channels from exhausting resources |
 
-Các SETTINGS có directionality, default values và wire semantics theo HTTP/2 specification; không lấy một con số đặt cho stream rồi suy rằng đã cap toàn connection. Hãy kiểm tra API setter của `Http2Settings`, codec builder và HTTP/2 frame listener trong đúng Netty release.
+SETTINGS have directionality, defaults, and wire semantics defined by the HTTP/2 spec; do not pick one per-stream number and assume the entire connection is capped. Check `Http2Settings` setters, codec builders, and HTTP/2 frame listeners in your exact Netty release.
 
-### 13.3. HPACK và header memory
+### 13.3. HPACK and Header Memory
 
-HTTP/2 dùng **HPACK** để nén header fields. HPACK không phải nén HTTP response body như gzip, và cũng không tương đương `Content-Encoding`. Một peer có thể tạo headers kích thước/độ sâu đáng kể, do vậy cần header-list size limit, dynamic table limit và parsing CPU budget.
+HTTP/2 uses **HPACK** to compress header fields. HPACK is not HTTP response body compression like gzip, nor equivalent to `Content-Encoding`. A peer can craft headers of substantial decoded size/depth, so enforce header-list size limits, dynamic table bounds, and parsing CPU budgets.
 
-Không cho phép một HTTP/2 request có hàng nghìn headers hoặc giá trị cực lớn chỉ vì body `Content-Length` bằng 0. Header parse limits phải được kiểm tra trước khi chuyển sang handler nghiệp vụ.
+Never allow an HTTP/2 request with thousands of headers or giant values merely because body `Content-Length` is 0. Enforce header parse limits before handing off to business handlers.
 
-### 13.4. Stream flow control khác Channel.isWritable
+### 13.4. Stream Flow Control Differs from Channel.isWritable
 
-HTTP/2 có **flow control cho DATA frames theo stream và connection**. `Channel.isWritable()` phản ánh pressure của Netty Channel/outbound buffer, nhưng không thay thế hoàn toàn HTTP/2 stream windows hoặc application demand.
+HTTP/2 enforces **flow control for DATA frames per stream and per connection**. `Channel.isWritable()` reflects Netty Channel/outbound buffer pressure, without fully replacing HTTP/2 stream windows or application demand.
 
-Nếu consumer chưa xử lý DATA, đừng lập tức mở rộng/acknowledge window một cách vô hạn rồi tiếp tục cấp phát buffer. Kết hợp:
-- Quota DATA bytes per stream và toàn connection.
-- Bounded business executor / reactive demand.
-- Backpressure từ người nhận xuống HTTP/2 stream producer.
-- Outbound writability và flow-control window.
-- Deadline, cancellation và RST_STREAM khi bỏ stream.
+If the consumer has not processed DATA, do not immediately expand/acknowledge the window endlessly and keep allocating buffers. Combine:
+- DATA byte quotas per stream and across the connection.
+- Bounded business executors / reactive demand.
+- Backpressure from the receiver down to the HTTP/2 stream producer.
+- Outbound writability and flow-control windows.
+- Deadlines, cancellation, and `RST_STREAM` when dropping streams.
 
-### 13.5. HTTP/2 streams không phải TCP sockets riêng
+### 13.5. HTTP/2 Streams Are Not Separate TCP Sockets
 
-`Http2MultiplexHandler` có thể biểu diễn từng stream qua child stream Channel. Nhưng N streams cùng chia sẻ một TCP connection và nhiều tài nguyên connection-level, nên **per-stream limit không thể thay thế per-connection/global limit**.
+`Http2MultiplexHandler` represents each stream as a child stream Channel. Yet N streams share one TCP connection and connection-level resources, so **per-stream limits cannot replace per-connection/global limits**.
 
-Ví dụ:
+Example:
 
 ```text
-100 streams trên một connection
+100 streams on one connection
   × 64 KiB app buffers / stream
   = 6.25 MiB logical buffers / connection
 
-1000 connections tương tự
-  = khoảng 6.1 GiB logical buffers
+1000 similar connections
+  = ~6.1 GiB logical buffers
 ```
 
-Đây là ước lượng minh họa; còn allocator, TLS, HPACK và queued tasks. Chỉ dùng `MAX_CONCURRENT_STREAMS` mà không cap decoded body/global bytes vẫn có nguy cơ OOM.
+That is an illustrative estimate before allocators, TLS, HPACK, and queued tasks. Relying only on `MAX_CONCURRENT_STREAMS` without capping decoded bodies/global bytes still risks OOM.
 
-## 14. WebSocket over HTTP/2: kiểm tra RFC 8441 thực sự được bật
+## 14. WebSocket over HTTP/2: Verify RFC 8441 Is Actually Enabled
 
-HTTP/1.1 WebSocket thường dùng `Upgrade: websocket`, nhưng WebSocket trên HTTP/2 sử dụng **extended CONNECT** theo RFC 8441. Không thể chỉ gắn `WebSocketServerProtocolHandler` cho HTTP/1.1 vào HTTP/2 stream rồi khẳng định RFC 8441 tự hoạt động.
+HTTP/1.1 WebSockets normally use `Upgrade: websocket`, whereas WebSocket over HTTP/2 uses **extended CONNECT** per RFC 8441. You cannot simply drop HTTP/1.1's `WebSocketServerProtocolHandler` onto an HTTP/2 stream expecting RFC 8441 to work automatically.
 
-### 14.1. Điều kiện bắt buộc cần xác minh
+### 14.1. Mandatory Conditions to Verify
 
-1. HTTP/2 connection được thiết lập đúng.
-2. Peer quảng bá `SETTINGS_ENABLE_CONNECT_PROTOCOL` theo RFC 8441 trước khi sử dụng extended CONNECT.
-3. Library/handler thực sự parse và tạo extended CONNECT với `:protocol` phù hợp, không chỉ HEADERS thường.
-4. Dòng WebSocket frames được truyền đúng trên HTTP/2 stream sau handshake.
-5. Origin/authentication, masking theo ứng dụng giao thức, fragmentation, close handshake và flow control được xử lý đúng.
-6. Proxy/ingress không strip hoặc từ chối extended CONNECT.
-7. Client và server đều hỗ trợ cùng extension; không phải mọi browser/proxy/library đồng đều.
+1. The HTTP/2 connection is properly established.
+2. The peer advertises `SETTINGS_ENABLE_CONNECT_PROTOCOL` per RFC 8441 before using extended CONNECT.
+3. The library/handler genuinely parses and generates extended CONNECT with `:protocol`, not just ordinary HEADERS.
+4. WebSocket frames flow accurately on the HTTP/2 stream after the handshake.
+5. Origin/authentication, protocol masking rules, fragmentation, close handshakes, and flow control are handled properly.
+6. Proxies/ingress do not strip or reject extended CONNECT.
+7. Both client and server support the extension; browser/proxy/library support varies.
 
-### 14.2. Test handshake extension chứ không chỉ HTTP/2
+### 14.2. Test the Extension Handshake, Not Just HTTP/2
 
-Một test chỉ kiểm tra ALPN `h2` rồi GET `/health` thành công **không chứng minh WebSocket over H2**. Phải tạo extended CONNECT thật và xác minh giao tiếp hai chiều, stream close, invalid handshake, flow-control pressure, proxy compatibility.
+A test verifying ALPN `h2` followed by `GET /health` **does not prove WebSocket over H2**. Execute a real extended CONNECT and verify bidirectional messaging, stream close, invalid handshakes, flow-control pressure, and proxy compatibility.
 
-### 14.3. Fallback khi peer không có extension
+### 14.3. Fallback When the Peer Lacks the Extension
 
-Nếu ứng dụng cần WebSocket và client chỉ hỗ trợ HTTP/1.1 Upgrade, hệ thống có thể có endpoint h1 WebSocket riêng khi policy cho phép. Không tự biến HTTP/2 request thường thành WebSocket hoặc âm thầm hạ cấp bảo mật. Với extension bắt buộc, fail rõ ràng thay vì giả lập kết nối không tương thích.
+If an application needs WebSockets and clients support only HTTP/1.1 Upgrade, expose a separate h1 WebSocket endpoint when policy permits. Never silently convert an ordinary HTTP/2 request into WebSocket or weaken security. When the extension is mandatory, fail explicitly rather than faking an incompatible connection.
 
-## 15. gRPC trên HTTP/2: có frame codec chưa phải có gRPC
+## 15. gRPC Over HTTP/2: Having a Frame Codec Does Not Give You gRPC
 
-gRPC thường sử dụng HTTP/2 như transport, nhưng nó thêm application contract: service/method paths, message framing, serialization (thường protobuf), metadata, deadline, status và trailers.
+gRPC typically uses HTTP/2 as transport while layering an application contract on top: service/method paths, message framing, serialization (usually protobuf), metadata, deadlines, statuses, and trailers.
 
-Một request gRPC hợp lệ không chỉ là `POST` với một HTTP/2 DATA frame. Cần:
-- gRPC method routing và content-type (ví dụ `application/grpc`).
+A valid gRPC call is more than a `POST` with an HTTP/2 DATA frame. It needs:
+- gRPC method routing and content-type (e.g., `application/grpc`).
 - Message framing (compressed flag + length + serialized message).
-- gRPC compression negotiation nếu sử dụng, **khác** HTTP `Content-Encoding` tùy giao thức.
-- `grpc-status` trong trailing metadata.
-- Deadline, cancellation và stream resets.
-- Flow-control và backpressure tương thích message consumer.
-- TLS/ALPN hoặc h2c theo contract deployment.
+- gRPC compression negotiation if used, **distinct** from HTTP `Content-Encoding` depending on protocol.
+- `grpc-status` in trailing metadata.
+- Deadlines, cancellation, and stream resets.
+- Flow control and backpressure compatible with message consumers.
+- TLS/ALPN or h2c per deployment contract.
 
-### 15.1. grpc-netty và grpc-netty-shaded
+### 15.1. grpc-netty and grpc-netty-shaded
 
-Nếu dùng gRPC Java, phân biệt:
+When using gRPC Java, distinguish:
 
-| Loại | Hệ quả |
+| Artifact | Consequence |
 | --- | --- |
-| `grpc-netty` | Dùng Netty unshaded; cần quản lý version compatibility với các module Netty còn lại |
-| `grpc-netty-shaded` | Netty được relocate; không coi classes trong package shaded là cùng type với classes unshaded |
+| `grpc-netty` | Uses unshaded Netty; requires managing version compatibility with all other Netty modules |
+| `grpc-netty-shaded` | Netty is relocated; classes in the shaded package are not the same types as unshaded classes |
 
-Đừng truyền một `io.netty.channel.ChannelHandler` từ application vào pipeline nội bộ dùng relocated Netty classes mà không có adapter/hợp đồng hỗ trợ. Kiểm tra dependency graph và gRPC release notes trước khi chọn cách tích hợp.
+Never pass an application `io.netty.channel.ChannelHandler` into an internal pipeline expecting relocated Netty classes without a supported adapter/contract. Review the dependency graph and gRPC release notes before choosing an integration approach.
 
-### 15.2. “Cùng nói HTTP/2” chưa đủ liên thông
+### 15.2. "Both Speak HTTP/2" Is Not Enough for Interoperability
 
-Một client HTTP/2 generic có thể gửi HEADERS/DATA đến Netty, nhưng không tự hiểu protobuf messages, gRPC status/trailers. Interoperability phải test bằng gRPC client/service stub hoặc conformance tool phù hợp, không chỉ curl `--http2`.
+A generic HTTP/2 client can send HEADERS/DATA to Netty without understanding protobuf messages or gRPC statuses/trailers. Interoperability must be tested using gRPC client/service stubs or proper conformance tools, not `curl --http2` alone.
 
-## 16. HTTP/3 và QUIC: mô-đun, transport và mức trưởng thành riêng
+## 16. HTTP/3 and QUIC: Separate Modules, Transport, and Maturity
 
-HTTP/3 là giao thức sử dụng **QUIC trên UDP** với TLS 1.3 tích hợp và ALPN (thường là `h3`). Nó không phải một cấu hình khác của `Http2FrameCodec`.
+HTTP/3 uses **QUIC over UDP** with integrated TLS 1.3 and ALPN (typically `h3`). It is not an alternate configuration of `Http2FrameCodec`.
 
-### 16.1. Tại sao HTTP/3 cần đường kiểm tra riêng?
+### 16.1. Why Does HTTP/3 Need Its Own Verification Path?
 
 ```text
 HTTP/2 over TLS:
@@ -944,50 +944,50 @@ HTTP/3:
     → HTTP/3 request streams
 ```
 
-HTTP/2 dùng HPACK cho headers, HTTP/3 dùng QPACK. HTTP/2 SETTINGS và HTTP/3 SETTINGS không thể coi là cùng một byte format. QUIC stream handling khác TCP HTTP/2 stream framing.
+HTTP/2 uses HPACK for headers; HTTP/3 uses QPACK. HTTP/2 SETTINGS and HTTP/3 SETTINGS do not share the same wire format. QUIC stream handling differs from TCP HTTP/2 stream framing.
 
-### 16.2. Các artifact được kiểm theo release riêng
+### 16.2. Artifacts Must Be Verified Per Release
 
-Trong hệ sinh thái Netty có các dự án/artefact QUIC và HTTP/3 ở dạng incubator trong một số dòng phát hành, chẳng hạn `netty-incubator-codec-quic` và `netty-incubator-codec-http3`. **Không mặc định** chúng có cùng số version, mức ổn định hoặc classifier của các module Netty 4.1.x thông thường.
+The Netty ecosystem includes QUIC and HTTP/3 projects/artifacts as incubator modules in certain release lines, such as `netty-incubator-codec-quic` and `netty-incubator-codec-http3`. **Never assume** they share the exact version number, stability tier, or classifiers of standard Netty 4.1.x modules.
 
-Trước khi bật HTTP/3:
+Before enabling HTTP/3:
 
-- Xem compatibility matrix chính thức của codec QUIC/HTTP3 với Netty release đã chọn.
-- Xác nhận native libraries/architecture/OS và TLS 1.3 capability.
-- Kiểm tra server/client support, ALPN `h3`, certificate/trust/SNI.
-- Xác minh HTTP/3 control streams, SETTINGS, QPACK limits và request streams.
-- Kiểm tra UDP policy, NAT/firewall, MTU, retransmission, congestion/backpressure.
-- Có phương án dự phòng HTTP/2/HTTP/1.1 **theo contract**, không giả định mạng nào cũng cho UDP.
-- Benchmark và fault-test trên hệ thống triển khai.
+- Check the official compatibility matrix of the QUIC/HTTP3 codecs against your chosen Netty release.
+- Verify native libraries/architecture/OS and TLS 1.3 capability.
+- Verify server/client support, ALPN `h3`, certificates/trust/SNI.
+- Verify HTTP/3 control streams, SETTINGS, QPACK limits, and request streams.
+- Check UDP policies, NATs/firewalls, MTU, retransmission, and congestion/backpressure.
+- Keep an HTTP/2/HTTP/1.1 fallback **per contract**; never assume every network allows UDP.
+- Benchmark and fault-test in the target deployment environment.
 
-### 16.3. Quản lý Alt-Svc và fallback
+### 16.3. Managing Alt-Svc and Fallback
 
-Một HTTP service có thể quảng bá HTTP/3 availability bằng `Alt-Svc` hoặc cơ chế discovery tương ứng. Tuy nhiên, một header quảng bá `h3` không chứng minh HTTP/3 UDP endpoint thực sự reachable. Đừng quảng bá production capability chưa được triển khai/giám sát; nếu UDP bị chặn cần fallback phù hợp với client và policy.
+An HTTP service can advertise HTTP/3 availability via `Alt-Svc` or related discovery. Still, advertising `h3` does not prove the HTTP/3 UDP endpoint is actually reachable. Never advertise production capabilities that are unimplemented or unmonitored; if UDP is blocked, fall back cleanly per client and policy.
 
-### 16.4. Không tự đồng nhất sự hiện diện của class với support
+### 16.4. Never Equate Class Presence with Support
 
-Nếu một incubator jar có mặt nhưng binary native không load, kết quả thực tế vẫn là **không chạy được**. Nếu handshake QUIC thành công nhưng HTTP/3 codec chưa tương thích version, chưa thể coi là hỗ trợ HTTP/3. Hệ thống nên phân loại rõ “experimental” hoặc “disabled” cho đến khi qua conformance và load tests.
+If an incubator jar is present yet its native binary fails to load, the runtime outcome is still **unusable**. If the QUIC handshake succeeds yet the HTTP/3 codec mismatches versions, HTTP/3 is not supported. Classify it explicitly as "experimental" or "disabled" until conformance and load tests pass.
 
-## 17. Quyết định bật tính năng: fail-fast, fallback và rollback
+## 17. Feature-Enablement Decisions: Fail-Fast, Fallback, and Rollback
 
-Một thiết kế an toàn tách hai loại quyết định:
+A safe design separates two decisions:
 
-1. **Startup capability gate:** runtime có những thành phần tối thiểu không? Ví dụ module HTTP/2 và ALPN.
-2. **Per-connection negotiation:** client/server thực sự thống nhất protocol gì? Ví dụ chọn `h2` hay `http/1.1`.
+1. **Startup capability gate:** does the runtime possess the minimum components? For example, the HTTP/2 module and ALPN.
+2. **Per-connection negotiation:** what protocol do client and server actually agree on? For example, `h2` or `http/1.1`.
 
-### 17.1. Các mode rõ nghĩa
+### 17.1. Well-Defined Modes
 
-| Mode | Hành vi |
+| Mode | Behavior |
 | --- | --- |
-| `DISABLED` | Không quảng bá hoặc khởi tạo feature |
-| `PREFERRED` | Thử feature, fallback qua protocol khác **được phép** |
-| `REQUIRED` | Không có module/transport/negotiation ⇒ fail rõ, không hạ cấp ngầm |
-| `EXPERIMENTAL` | Chỉ bật cho cohort/lab, dùng metrics và guardrails |
-| `CANARY` | Bật có giới hạn cho subset traffic, có nút rollback |
+| `DISABLED` | Neither advertise nor initialize feature |
+| `PREFERRED` | Attempt feature; fall back to another **permitted** protocol |
+| `REQUIRED` | Missing module/transport/negotiation ⇒ fail clearly, no silent downgrade |
+| `EXPERIMENTAL` | Enable only for lab/cohorts with metrics and guardrails |
+| `CANARY` | Enable for a bounded traffic subset with a rollback switch |
 
-Không nên ghép một biến `http2Enabled=true` với cơ chế “tự fallback bất kể feature đang cần” vì sẽ tạo bất ngờ khi client gRPC hoặc streaming protocol không tương thích HTTP/1.1.
+Do not pair a single `http2Enabled=true` flag with "auto-fallback regardless of required feature," which causes surprises when gRPC or streaming clients incompatible with HTTP/1.1 connect.
 
-### 17.2. Pseudocode cho capability contract
+### 17.2. Capability Contract Pseudocode
 
 ```java
 enum Mode {
@@ -1023,30 +1023,30 @@ final class CapabilityDecision {
 }
 ```
 
-Pseudocode chỉ kiểm tra local capability của HTTPS h2; production còn phải test TLS provider actual handshake, cert/trust, ALPN outcome, security limits và các extensions bắt buộc. Không dùng `transportAvailable` chung chung nếu bạn không biết đó là TCP NIO, native TCP hay QUIC UDP.
+This pseudocode checks only local HTTPS h2 capabilities; production must also verify real TLS provider handshakes, certs/trust, ALPN outcomes, security limits, and required extensions. Never use a vague `transportAvailable` boolean without knowing whether it refers to TCP NIO, native TCP, or QUIC UDP.
 
-### 17.3. Rollback không được biến thành protocol confusion
+### 17.3. Rollback Must Not Cause Protocol Confusion
 
-Nếu đang chạy HTTP/2 mà codec gặp lỗi connection, đừng lấy các byte HTTP/2 còn trong socket để parse lại như HTTP/1.1 nhằm “cứu” request; chúng là wire protocols khác nhau. Fallback phải xảy ra **trong negotiation** hoặc kết nối mới, không bằng tự đoán lại parser giữa một stream đã bị hỏng.
+If HTTP/2 is running and the codec hits a connection error, never take leftover HTTP/2 bytes from the socket and reparse them as HTTP/1.1 to "save" the request; they are incompatible wire protocols. Fallback must happen **during negotiation** or on a new connection, never by swapping parsers mid-stream on a corrupted socket.
 
-### 17.4. Feature flag và deployment
+### 17.4. Feature Flags and Deployment
 
-Một rollout có thể:
-1. Giữ HTTP/1.1 làm baseline.
-2. Bật capability probe và metrics nhưng chưa cho traffic h2.
-3. Bật h2 trong canary (TLS/ALPN) với giới hạn số connections.
-4. Tăng tải nếu handshake, status, latency, stream resets và memory ổn định.
-5. Bật extension như gRPC/WebSocket CONNECT chỉ sau khi qua test riêng.
-6. Có công tắc dừng quảng bá h2, drain sessions và rollback routing khi cần.
+A staged rollout might:
+1. Keep HTTP/1.1 as baseline.
+2. Enable capability probes and metrics without routing h2 traffic yet.
+3. Enable h2 in canary (TLS/ALPN) with capped connections.
+4. Ramp traffic while handshakes, statuses, latency, stream resets, and memory stay healthy.
+5. Enable extensions such as gRPC/WebSocket CONNECT only after dedicated tests pass.
+6. Keep a kill switch to stop advertising h2, drain sessions, and roll back routing if needed.
 
-Không tắt protocol đột ngột mà bỏ qua requests/streams đang mở. Sử dụng graceful shutdown và semantics như GOAWAY cho HTTP/2 khi phù hợp.
+Never shut off a protocol abruptly ignoring open requests/streams. Use graceful shutdown and semantics like HTTP/2 GOAWAY where appropriate.
 
 
-## 18. EmbeddedChannel: smoke test module và pipeline HTTP/2
+## 18. EmbeddedChannel: Smoke-Testing HTTP/2 Modules and Pipelines
 
-`EmbeddedChannel` cho phép khởi tạo Netty handlers không mở cổng TCP thật. Đây là bước xác minh tốt cho **API/codec wiring** trước integration test. Tuy nhiên nó **không** thay thế TLS handshake, ALPN, TCP transport, h2c upgrade hoặc HTTP/2 frame interoperability end-to-end.
+`EmbeddedChannel` instantiates Netty handlers without opening real TCP ports. It is a good verification step for **API/codec wiring** prior to integration tests. However, it **does not** substitute for TLS handshakes, ALPN, TCP transport, h2c upgrades, or end-to-end HTTP/2 frame interoperability.
 
-### 18.1. Mã Http2PipelineSmokeTest.java
+### 18.1. Code Http2PipelineSmokeTest.java
 
 ```java
 import io.netty.channel.Channel;
@@ -1084,136 +1084,136 @@ public final class Http2PipelineSmokeTest {
 
             connection.runPendingTasks();
 
-            // Kiểm tra API/cấu trúc pipeline, KHÔNG phải
-            // bằng chứng HTTP/2 request đã xử lý thành công.
+            // Checks API/pipeline structure, NOT proof
+            // that HTTP/2 requests are processed cleanly.
             System.out.println("HTTP/2 pipeline constructed");
         } finally {
-            // Release các frames/buffers thử nghiệm còn lại.
+            // Release any remaining test frames/buffers.
             connection.finishAndReleaseAll();
         }
     }
 }
 ```
 
-### 18.2. Smoke test này chứng minh gì?
+### 18.2. What Does This Smoke Test Prove?
 
-- Có thể load và khởi tạo `Http2FrameCodecBuilder`/`Http2MultiplexHandler` trên classpath thực tế.
-- Handler HTTP/2 được gắn lên `EmbeddedChannel`.
-- Pipeline per-stream có converter và aggregator được cấu hình trong initializer.
-- Test giải phóng messages còn trong queue khi kết thúc.
+- `Http2FrameCodecBuilder`/`Http2MultiplexHandler` load and initialize on the actual classpath.
+- HTTP/2 handlers attach cleanly to `EmbeddedChannel`.
+- The per-stream pipeline includes converter and aggregator in its initializer.
+- Queued test messages are cleaned up on completion.
 
-Nó **không chứng minh**:
-- TLS hoặc ALPN hỗ trợ `h2`.
-- Client gửi HTTP/2 preface/SETTINGS hợp lệ và server decode được.
-- WebSocket extended CONNECT hoặc gRPC hoạt động.
-- Nhiều streams flow control đúng.
-- Native transport có thể register socket trên OS đích.
+It **does not prove**:
+- TLS or ALPN support for `h2`.
+- That clients send valid HTTP/2 preface/SETTINGS and the server decodes them.
+- That WebSocket extended CONNECT or gRPC works.
+- That multiple streams flow-control properly.
+- That native transports can register sockets on the target OS.
 
-### 18.3. Những test nâng cao nên thêm
+### 18.3. Advanced Tests to Add
 
-Một bộ HTTP/2 frame-level test thực sự nên dùng **hai endpoint codec** (client/server), trao đổi các `ByteBuf` outbound giữa hai `EmbeddedChannel` và mô phỏng:
+A real HTTP/2 frame-level test should wire **two codec endpoints** (client/server), exchanging outbound `ByteBuf`s between two `EmbeddedChannel`s to exercise:
 
-1. Client gửi HTTP/2 connection preface/SETTINGS.
-2. Server đáp SETTINGS, hai phía ACK theo protocol.
-3. Client tạo HEADERS trên stream hợp lệ, gửi DATA có END_STREAM.
-4. Server nhận stream, trả HEADERS và DATA.
-5. Client nhận response trên đúng stream.
-6. Tạo đồng thời 2–3 streams, response hoàn thành đảo thứ tự nhưng không nhầm stream ID.
-7. Gửi `RST_STREAM` cho một stream, xác nhận stream khác tiếp tục.
-8. Tạo header vượt limit và kiểm tra protocol error/cleanup.
-9. Khi flow-control window hết, không tiếp tục sinh output vô hạn.
-10. GOAWAY giúp connection drain đúng, không mở stream mới trái protocol.
+1. Client sending HTTP/2 connection preface/SETTINGS.
+2. Server replying with SETTINGS and both sides ACKing per protocol.
+3. Client opening HEADERS on a valid stream and sending DATA with END_STREAM.
+4. Server receiving the stream and returning HEADERS and DATA.
+5. Client receiving the response on the right stream.
+6. Opening 2–3 concurrent streams whose responses complete out of order without mixing stream IDs.
+7. Sending `RST_STREAM` on one stream and confirming the sibling stream continues.
+8. Sending oversized headers and verifying protocol error/cleanup.
+9. Exhausting the flow-control window and verifying output stops growing unboundedly.
+10. Verifying GOAWAY drains cleanly and rejects invalid new streams.
 
-Việc trao đổi bytes phải dựa trên Netty handler semantics của phiên bản lựa chọn; không tự tạo bytes HTTP/2 tùy tiện rồi coi frame hợp lệ. `finishAndReleaseAll` chỉ giải phóng queued messages của test, không thay thế owner cleanup cho buffers đã được lấy ra từ queue.
+Byte exchanges must reflect the Netty handler semantics of your chosen version; never craft arbitrary HTTP/2 bytes and assume frames are valid. `finishAndReleaseAll` frees only queued messages left in the test, not buffers already pulled out by the test owner.
 
-## 19. Kế hoạch integration test và interoperability
+## 19. Integration Test and Interoperability Plan
 
-Codec-level test chỉ là bước đầu. Đối với một feature được bật qua TLS, CI cần kiểm tra **kết nối thật** với JDK/OS và các client hiện diện trong hệ thống.
+Codec-level tests are only the start. For features enabled over TLS, CI must verify **real connections** against the target JDK/OS and clients present in your system.
 
-### 19.1. Ma trận test theo giao thức
+### 19.1. Protocol Test Matrix
 
-| Kịch bản | Môi trường | Kết quả cần assert |
+| Scenario | Environment | Assertion required |
 | --- | --- | --- |
-| HTTPS h2 thành công | TLS/ALPN client có HTTP/2 | Selected `h2`, request/response hợp lệ |
-| HTTPS HTTP/1.1 fallback | Client chỉ hỗ trợ HTTP/1.1 | Response đúng khi policy cho phép |
-| H2 required nhưng peer chỉ H1 | Client/server config bắt buộc | Fail rõ, không gửi request nhầm |
-| Certificate sai hostname/trust | Client production verifier | TLS fail, không bỏ verification |
-| Native unavailable | Linux/macOS artifact thiếu | Fail-fast hoặc NIO fallback theo mode |
-| Version mismatch | Runtime classpath có conflict | Báo rõ dependency issue, không silently ignore |
-| HTTP/2 SETTINGS mismatch | Test peer giới hạn thấp | Application tôn trọng giới hạn/không OOM |
-| Nhiều concurrent streams | HTTP/2 client thực | Data đúng stream, không starvation |
-| Stream cancellation | Một stream RST | Các streams còn lại không bị đóng nhầm |
-| GOAWAY/drain | Rolling deploy/shutdown | Đang chạy có deadline và cleanup |
-| h2c prior knowledge | Cleartext endpoint chuyên biệt | Preface/SETTINGS hợp lệ |
-| h2c Upgrade | HTTP/1.1 Upgrade endpoint | Upgrade đúng, không parser desync |
-| WebSocket RFC 8441 | Peer extension-aware | SETTINGS + extended CONNECT + bidirectional data |
-| gRPC | gRPC client/stub | Metadata, trailers, deadlines, streaming và status |
-| HTTP/3 | QUIC/HTTP3 client | Handshake `h3` và request streams thật |
-| Proxy/CDN | Đường mạng production-like | Mỗi hop dùng protocol đã kỳ vọng |
-| Backpressure/load | Slow client/large bodies | CPU/memory/queues trong giới hạn |
-| Unsupported extension | Peer không quảng bá capability | Không phát extension trái hợp đồng |
+| HTTPS h2 succeeds | HTTP/2-capable TLS/ALPN client | Selected `h2`, valid request/response |
+| HTTPS HTTP/1.1 fallback | HTTP/1.1-only client | Valid response when policy permits |
+| H2 required, peer H1-only | Strict client/server config | Fails clearly, no wrong-protocol requests sent |
+| Bad cert hostname/trust | Production-mode client verifier | TLS fails; never disable verification |
+| Native unavailable | Missing Linux/macOS artifact | Fail-fast or NIO fallback per mode |
+| Version mismatch | Conflicting runtime classpath | Reports dependency error clearly, never silently ignores |
+| HTTP/2 SETTINGS mismatch | Low-limit test peer | App respects limits / no OOM |
+| Many concurrent streams | Real HTTP/2 client | Data stays per-stream, no starvation |
+| Stream cancellation | One stream RST | Sibling streams not accidentally closed |
+| GOAWAY/drain | Rolling deploy/shutdown | In-flight streams get deadlines and cleanup |
+| h2c prior knowledge | Dedicated cleartext endpoint | Valid preface/SETTINGS |
+| h2c Upgrade | HTTP/1.1 Upgrade endpoint | Clean upgrade, no parser desync |
+| WebSocket RFC 8441 | Extension-aware peer | SETTINGS + extended CONNECT + bidirectional data |
+| gRPC | gRPC client/stub | Metadata, trailers, deadlines, streaming, status |
+| HTTP/3 | QUIC/HTTP3 client | `h3` handshake and real request streams |
+| Proxy/CDN | Production-like network path | Each hop uses expected protocol |
+| Backpressure/load | Slow clients/large bodies | CPU/memory/queues remain bounded |
+| Unsupported extension | Peer omits capability | Extension never emitted contrary to contract |
 
-### 19.2. Tách compatibility test theo môi trường
+### 19.2. Splitting Compatibility Tests by Environment
 
-Cấu hình CI có thể chia:
+CI jobs can be split into:
 
 ```text
 Job A: Pure Java NIO + JDK TLS, HTTP/1.1/h2
-Job B: Linux native Epoll (nếu mục tiêu production)
-Job C: macOS/KQueue (nếu là platform target)
+Job B: Linux native Epoll (if production target)
+Job C: macOS/KQueue (if target platform)
 Job D: h2c prior knowledge + Upgrade
 Job E: Proxy/ingress interoperability
 Job F: gRPC / WebSocket extended CONNECT
-Job G: QUIC/HTTP3 native (khi feature được bật)
+Job G: QUIC/HTTP3 native (when feature is enabled)
 ```
 
-Đừng kết luận Epoll/KQueue hoạt động chỉ vì `NioEventLoopGroup` đã pass trong CI. Nếu HTTP/3 là experimental, tách job và feature flag để không vô tình tăng phạm vi phụ thuộc của toàn service.
+Do not conclude Epoll/KQueue works just because `NioEventLoopGroup` passed in CI. When HTTP/3 is experimental, isolate its CI job and feature flag so it does not widen the entire service's dependency footprint accidentally.
 
-### 19.3. Test bất đồng bộ không được block EventLoop
+### 19.3. Asynchronous Tests Must Never Block the EventLoop
 
-Trong test lẫn production, không gọi `ChannelFuture.sync()`, `Future.get()`, `Thread.sleep()`, JDBC blocking hay HTTP client đồng bộ từ một handler chạy trên EventLoop. Dùng listeners/`CompletableFuture` được quản lý đúng hoặc bounded executor.
+In both tests and production, never call `ChannelFuture.sync()`, `Future.get()`, `Thread.sleep()`, blocking JDBC, or synchronous HTTP clients from inside an EventLoop handler. Use listeners, properly managed `CompletableFuture`s, or bounded executors.
 
-Khi dùng `EmbeddedChannel`, chạy pending/scheduled tasks bằng test harness; không tạo test timing phụ thuộc sleep ngẫu nhiên. Đo latency và queue wait trong integration test riêng.
+With `EmbeddedChannel`, drive pending/scheduled tasks via the test harness; avoid flaky timing tests built on arbitrary sleeps. Measure latency and queue waits in dedicated integration tests.
 
-## 20. Bảo mật và bảo vệ tài nguyên trước khi bật HTTP/2 extension
+## 20. Security and Resource Protections Before Enabling HTTP/2 Extensions
 
-Một ứng dụng mới chỉ hỗ trợ HTTP/1.1 có thể gặp profile tải khác sau khi bật multiplexing: ít TCP connections hơn, nhưng **nhiều streams hơn trên một connection**. Điều đó thay đổi điểm tập trung tài nguyên và failure domains.
+An application upgrading from HTTP/1.1 sees a shifted load profile after enabling multiplexing: fewer TCP connections, yet **many more streams per connection**. That shifts resource concentration and failure domains.
 
-### 20.1. Các giới hạn tối thiểu
+### 20.1. Minimum Limits
 
-- Connection cap theo server, account và tenant.
+- Connection caps per server, account, and tenant.
 - HTTP/2 concurrent stream cap.
-- Header-list size và HPACK table budget.
-- Frame size và tổng DATA bytes per stream.
+- Header-list size and HPACK table budget.
+- Frame size and total DATA bytes per stream.
 - Per-connection/global in-flight decoded bytes.
-- Business executor threads + bounded queue; không để `CallerRunsPolicy` block EventLoop.
-- Per-stream deadline, request body deadline và idle/keep-alive policy.
-- TLS handshake timeout, cipher/protocol policy và certificate verification.
-- RST_STREAM/GOAWAY/PING/SETTINGS rate budget theo threat model.
-- Outbound pending bytes và HTTP/2 flow-control windows.
-- Metrics để phát hiện stream reset floods, queue saturation và slow consumers.
+- Bounded business executor threads + bounded queue; never let `CallerRunsPolicy` block the EventLoop.
+- Per-stream deadlines, request body deadlines, and idle/keep-alive policies.
+- TLS handshake timeouts, cipher/protocol policies, and certificate verification.
+- `RST_STREAM`/`GOAWAY`/`PING`/`SETTINGS` rate budgets per threat model.
+- Outbound pending bytes and HTTP/2 flow-control windows.
+- Metrics to detect stream-reset floods, queue saturation, and slow consumers.
 
-### 20.2. Rapid reset và frame-level abuse
+### 20.2. Rapid Reset and Frame-Level Abuse
 
-Một peer có thể mở/đóng nhiều streams nhanh chóng hoặc gửi frames/headers bất thường để tạo CPU/churn. Chỉ giới hạn số streams **đang mở** không tự giới hạn số lần mở streams mỗi giây.
+A peer can open/close streams rapidly or send malformed frames/headers to burn CPU and cause churn. Capping **currently open** streams does not cap how many streams are opened per second.
 
-Vì vậy cần kiểm tra bản vá security của Netty/proxy, giới hạn rates phù hợp, xử lý reset/invalid frames và giám sát hoạt động bất thường. Không tự tìm cách “cải thiện hiệu năng” bằng cách vô hiệu các validations trong codec.
+Hence verify Netty/proxy security patches, set appropriate rate limits, handle invalid/reset frames cleanly, and monitor anomalies. Never "boost performance" by disabling codec validations.
 
-### 20.3. H2C và ranh giới tin cậy
+### 20.3. H2C and Trust Boundaries
 
-Không mở một h2c endpoint public chỉ vì dữ liệu có thể “được TLS terminate ở proxy” nếu đường đi thực tế còn những đoạn không được bảo vệ hoặc không xác thực. Xác định rõ:
-- Client → ingress: TLS gì, ALPN gì?
-- Ingress → backend: HTTP/1.1, h2, h2c hay gRPC?
-- Ai thực hiện authorization, client identity và rate limits?
-- Header nào được tin từ proxy? Có được client giả mạo không?
-- Đường fallback có thay đổi các security controls không?
+Never expose a public h2c endpoint assuming traffic is "TLS-terminated at the proxy" if unprotected or unauthenticated segments remain along the path. Clarify:
+- Client → ingress: which TLS, which ALPN?
+- Ingress → backend: HTTP/1.1, h2, h2c, or gRPC?
+- Who enforces authorization, client identity, and rate limits?
+- Which headers from the proxy are trusted? Can clients spoof them?
+- Do fallback paths alter security controls?
 
-### 20.4. Reference counting qua stream/channel
+### 20.4. Reference Counting Across Streams/Channels
 
-HTTP/2 DATA frames mang `ByteBuf` và có ownership. Khi đưa buffer sang worker async:
+HTTP/2 DATA frames carry `ByteBuf`s with ownership. When handing buffers off to async workers:
 
 ```java
-// SKELETON: giả sử data là ByteBuf từ frame inbound.
+// SKELETON: assuming data is a ByteBuf from an inbound frame.
 int n = data.readableBytes();
 if (!reserveBytesForStream(n)) {
     rejectStream();
@@ -1223,122 +1223,122 @@ if (!reserveBytesForStream(n)) {
 byte[] snapshot = new byte[n];
 data.getBytes(data.readerIndex(), snapshot);
 
-// Sau callback, inbound frame có thể được release.
-// Worker chỉ dùng snapshot; trả reservation đúng một lần.
+// After callback, inbound frame may be released.
+// Worker uses only snapshot; releases reservation once.
 submitBounded(snapshot);
 ```
 
-Các phương thức `reserveBytesForStream`, `rejectStream`, `submitBounded` là điểm mở rộng của ứng dụng, không có sẵn trong Netty. Nếu chọn `retain()` thay cho snapshot, phải định nghĩa owner release đúng cho success, failure, cancellation, RST_STREAM và connection close.
+`reserveBytesForStream`, `rejectStream`, and `submitBounded` are application extension points, not built into Netty. If using `retain()` instead of snapshotting, define explicit owner releases across success, failure, cancellation, `RST_STREAM`, and connection close.
 
-### 20.5. SETTINGS và HTTP/2 không thay thế authorization
+### 20.5. SETTINGS and HTTP/2 Do Not Replace Authorization
 
-MAX_CONCURRENT_STREAMS chỉ hạn chế khả năng tạo stream, không kiểm soát người dùng có quyền gọi API nào. Header validation, authentication, authorization, content validation, tenant quotas và audit vẫn là trách nhiệm ứng dụng/gateway.
+`MAX_CONCURRENT_STREAMS` caps stream creation, not which APIs a user is allowed to call. Header validation, authentication, authorization, content validation, tenant quotas, and auditing remain application/gateway responsibilities.
 
-## 21. Telemetry: làm sao biết feature đang hoạt động thật?
+## 21. Telemetry: How Do You Know the Feature Actually Works?
 
-Ngoài log `feature.enabled=true`, cần metrics của **negotiation và data path**:
+Beyond logging `feature.enabled=true`, collect metrics on **negotiation and the data path**:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `tls_handshake_total{result=...}` | TLS success/failure |
-| `alpn_selected_total{protocol=...}` | Số kết nối thật chọn h2/h1 |
-| `http2_connection_active` | Số HTTP/2 connections |
-| `http2_stream_active` | Streams đang mở |
-| `http2_stream_open_total` | Tốc độ mở streams |
-| `http2_rst_stream_total` | Stream resets theo reason/class |
-| `http2_goaway_total` | Connection drain/error |
+| `tls_handshake_total{result=...}` | TLS successes/failures |
+| `alpn_selected_total{protocol=...}` | Real connections selecting h2/h1 |
+| `http2_connection_active` | Active HTTP/2 connections |
+| `http2_stream_active` | Currently open streams |
+| `http2_stream_open_total` | Stream open rate |
+| `http2_rst_stream_total` | Stream resets by reason/class |
+| `http2_goaway_total` | Connection drains/errors |
 | `http2_header_list_rejected_total` | Oversized/invalid headers |
-| `http2_inflight_data_bytes` | DATA bytes đang được ứng dụng giữ |
-| `http2_flow_control_stall_seconds` | Thời gian thiếu credit/writable |
+| `http2_inflight_data_bytes` | DATA bytes currently retained by app |
+| `http2_flow_control_stall_seconds` | Time spent lacking credit/writability |
 | `http2_frame_decode_errors_total` | Malformed/unsupported frames |
-| `http2_request_latency_seconds` | Latency theo route/operation |
+| `http2_request_latency_seconds` | Latency per route/operation |
 | `transport_selected_total{family=...}` | NIO/Epoll/KQueue usage |
-| `http3_quic_handshake_total` | QUIC/HTTP3 capability thật |
-| `feature_fallback_total{from=...,to=...}` | Fallback theo policy |
-| `feature_startup_rejected_total` | Fail-fast vì thiếu capability |
+| `http3_quic_handshake_total` | Real QUIC/HTTP3 handshakes |
+| `feature_fallback_total{from=...,to=...}` | Policy-driven fallbacks |
+| `feature_startup_rejected_total` | Fail-fast rejections due to missing capability |
 
-Tách `h2`, `h2c` và `h3` trong telemetry. Không gộp mọi giao thức thành `http2=true` vì lỗi ALPN và lỗi QUIC có cách khắc phục khác nhau.
+Separate `h2`, `h2c`, and `h3` in telemetry. Never lump all protocols under `http2=true`, because ALPN errors and QUIC errors require completely different fixes.
 
-### 21.1. Cardinality và dữ liệu nhạy cảm
+### 21.1. Cardinality and Sensitive Data
 
-Dùng label có cardinality thấp: protocol, transport, error class, route template, status class. Không dùng từng stream ID, request ID, IP, token hoặc raw path làm label time-series. Log có correlation ID được kiểm soát và không ghi raw body/headers chứa bí mật.
+Use low-cardinality labels: protocol, transport, error class, route template, status class. Never use individual stream IDs, request IDs, IPs, tokens, or raw paths as time-series labels. Keep controlled correlation IDs in logs and avoid logging raw bodies or secret-bearing headers.
 
-### 21.2. Các tín hiệu rollback
+### 21.2. Rollback Signals
 
-Nên có rollback khi:
-- Tỷ lệ ALPN mismatch tăng mạnh so với baseline.
-- TLS handshake failures tăng sau khi bật h2.
-- RST_STREAM/GOAWAY bất thường.
-- Stream latency p99 và queue wait tăng.
-- HPACK/decoded bytes và direct memory tăng không hội tụ.
-- Proxy chỉ hỗ trợ h1 ở backend, gây reset/502.
-- HTTP/3 UDP bị chặn trên phần lớn đường mạng hoặc native crashes.
+Roll back when:
+- ALPN mismatch rates jump above baseline.
+- TLS handshake failures spike after enabling h2.
+- `RST_STREAM`/`GOAWAY` rates become abnormal.
+- Stream p99 latency and queue wait climb.
+- HPACK/decoded bytes and direct memory grow unboundedly.
+- Proxies support only h1 upstream, causing resets/502s.
+- HTTP/3 UDP is blocked across most network paths or native code crashes.
 
-Quyết định rollback nên dựa trên SLO/baseline có số đo, không chỉ phát hiện một lỗi đơn lẻ trong môi trường lab.
+Base rollback decisions on measured SLOs/baselines rather than a single isolated error in a lab.
 
-## 22. Chẩn đoán sự cố thường gặp
+## 22. Troubleshooting Common Failures
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| `NoClassDefFoundError: ...http2...` | Thiếu codec hoặc sai packaging | Runtime classpath/dependency graph |
-| `NoSuchMethodError` trên Netty class | Trộn versions | BOM, dependency resolution, shaded jars |
-| Native Epoll/KQueue unavailable | OS/classifier/native library không khớp | `isAvailable()`, nguyên nhân runtime |
-| TLS thành công nhưng chọn http/1.1 | Peer không offer h2 / ALPN config | ClientHello, provider, ALPN logs |
-| TLS handshake thất bại | Cert/trust/cipher/provider | TLS stack diagnostics |
-| h2 preface bị coi là HTTP/1.1 | Sai protocol selection | ALPN/h2c routing, decoder ordering |
-| `PROTOCOL_ERROR` sau negotiation | Framing/SETTINGS/headers sai | HTTP/2 frame logs và conformance tests |
-| HEADERS hợp lệ nhưng không thấy application request | Thiếu stream routing/converter | Multiplex handler, stream initializer |
-| Một stream bị reset kéo theo cả connection | Cleanup scope sai | RST_STREAM vs GOAWAY policy |
-| P99 cao dù h2 multiplex | EventLoop block, windows/queues | Profiling, flow-control metrics |
-| Memory tăng theo số streams | Không giới hạn decoded ByteBuf/business state | Stream/global byte quotas |
-| h2c Upgrade không hoạt động | Endpoint chỉ support prior knowledge | Upgrade handler order, request headers |
-| WebSocket h2 không hoạt động | Thiếu RFC 8441/SETTINGS support | Extended CONNECT handshake tests |
-| gRPC nhận HTTP/2 200 nhưng client lỗi | Không đúng gRPC framing/trailers | gRPC library/status metadata |
-| HTTP/3 class hiện diện nhưng không chạy | QUIC/native/UDP/ALPN h3 thiếu | QUIC runtime/OS/firewall tests |
-| Client thấy 502 sau proxy | Giao thức từng hop khác kỳ vọng | Ingress/upstream protocol settings |
-| Security scanner báo CVE codec | Release chưa được vá | Vendor security advisory và upgrade plan |
+| `NoClassDefFoundError: ...http2...` | Missing codec or bad packaging | Runtime classpath/dependency graph |
+| `NoSuchMethodError` on Netty class | Mixed versions | BOM, dependency resolution, shaded jars |
+| Native Epoll/KQueue unavailable | OS/classifier/native binary mismatch | `isAvailable()`, runtime cause |
+| TLS succeeds yet chooses http/1.1 | Peer didn't offer h2 / ALPN config | ClientHello, provider, ALPN logs |
+| TLS handshake fails | Cert/trust/cipher/provider | TLS stack diagnostics |
+| h2 preface parsed as HTTP/1.1 | Wrong protocol selection | ALPN/h2c routing, decoder ordering |
+| `PROTOCOL_ERROR` after negotiation | Broken framing/SETTINGS/headers | HTTP/2 frame logs and conformance tests |
+| Valid HEADERS yet no app request seen | Missing stream routing/converter | Multiplex handler, stream initializer |
+| One reset stream kills entire connection | Wrong cleanup scope | RST_STREAM vs GOAWAY policy |
+| High p99 despite h2 multiplexing | Blocked EventLoop, windows/queues | Profiling, flow-control metrics |
+| Memory grows with stream count | Unbounded decoded ByteBuf/business state | Stream/global byte quotas |
+| h2c Upgrade fails | Endpoint supports only prior knowledge | Upgrade handler order, request headers |
+| WebSocket h2 fails | Missing RFC 8441/SETTINGS support | Extended CONNECT handshake tests |
+| gRPC gets HTTP/2 200 then client errors | Missing gRPC framing/trailers | gRPC library/status metadata |
+| HTTP/3 classes present yet fails to run | Missing QUIC/native/UDP/ALPN h3 | QUIC runtime/OS/firewall tests |
+| Client sees 502 behind proxy | Hop protocols diverge from expectations | Ingress/upstream protocol settings |
+| Security scanner flags codec CVE | Unpatched release | Vendor security advisories and upgrade plan |
 
-### 22.1. Tách ba kiểu lỗi quan trọng
+### 22.1. Separate Three Key Failure Classes
 
 ```text
 Dependency failure:
-  class không có / linkage sai
-  → giải quyết build/runtime artifacts
+  missing class / linkage mismatch
+  → fix build/runtime artifacts
 
 Negotiation failure:
-  TLS/ALPN/h2c/QUIC chưa đồng ý protocol
-  → giải quyết endpoint/peer/provider configuration
+  TLS/ALPN/h2c/QUIC failed to agree on protocol
+  → fix endpoint/peer/provider configuration
 
 Protocol/data failure:
-  HEADERS/DATA/flow-control/extension không đúng
-  → giải quyết codec logic, limits, application semantics
+  invalid HEADERS/DATA/flow-control/extension
+  → fix codec logic, limits, application semantics
 ```
 
-Không dùng một handler `exceptionCaught` chung để ghi mọi lỗi là “Network disconnected”; thông tin này không đủ để biết có nên rollback feature, đổi provider hay sửa stream handler.
+Never use one catch-all `exceptionCaught` logging every error as "Network disconnected"; that hides whether you need to roll back a feature, switch providers, or fix a stream handler.
 
-## 23. Checklist trước khi bật một giao thức mới
+## 23. Checklist Before Enabling a New Protocol
 
-Bảng sau dùng làm mẫu đánh giá/review. Cột “bằng chứng” nên được điền bằng kết quả test, deployment manifest hoặc runbook; không chỉ là “đã xem”.
+Use the table below as a review template. The "Expected evidence" column should be populated with test results, deployment manifests, or runbooks—not merely "looked at it."
 
-| Hạng mục | Câu hỏi PASS/FAIL | Bằng chứng mong đợi |
+| Item | PASS/FAIL question | Expected evidence |
 | --- | --- | --- |
-| Protocol contract | H2 TLS, h2c hay H3? Fallback ra sao? | Tài liệu endpoint + mode |
-| Dependency | Các module cần thiết có ở runtime không? | Resolved dependency tree/image |
-| Version | Netty modules tương thích với nhau không? | BOM + compatibility review |
-| Native | OS/arch/classifier phù hợp không? | Availability probe trên target |
-| TLS | ALPN, cert, trust, cipher policy đúng? | TLS integration test |
-| Handshake | Peer thực sự chọn protocol mong muốn? | ALPN/Upgrade/QUIC traces |
-| Codec | Decode/encode HEADERS/DATA chính xác? | Frame-level tests |
-| Streams | Multiplex/reset/GOAWAY hoạt động? | Concurrent stream tests |
-| Extension | Peer quảng bá và thực hiện extension? | Feature-specific interop test |
-| Memory | Có stream/connection/global quota? | Load/invariant tests |
-| CPU | Không block EventLoop? | Profiling + executor metrics |
-| Security | Có parser limits, DoS mitigations, auth? | Threat review + negative tests |
-| Observability | Có counters cho selected protocol/errors? | Dashboard/alerts |
-| Deployment | Proxy/network chấp nhận protocol? | End-to-end test |
-| Rollback | Có cách disable/drain khi lỗi? | Runbook + thử canary rollback |
+| Protocol contract | H2 TLS, h2c, or H3? What fallback? | Endpoint spec + mode |
+| Dependencies | Are required modules present at runtime? | Resolved dependency tree/image |
+| Versions | Are Netty modules mutually compatible? | BOM + compatibility review |
+| Native | Do OS/arch/classifiers match? | Availability probe on target |
+| TLS | Are ALPN, cert, trust, cipher policies valid? | TLS integration test |
+| Handshake | Does peer actually select intended protocol? | ALPN/Upgrade/QUIC traces |
+| Codec | Do HEADERS/DATA decode/encode cleanly? | Frame-level tests |
+| Streams | Do multiplex/reset/GOAWAY work? | Concurrent stream tests |
+| Extensions | Do peers advertise and honor extensions? | Feature-specific interop tests |
+| Memory | Are stream/connection/global quotas enforced? | Load/invariant tests |
+| CPU | Is the EventLoop kept non-blocking? | Profiling + executor metrics |
+| Security | Are parser limits, DoS mitigations, auth in place? | Threat review + negative tests |
+| Observability | Are counters tracking selected protocols/errors? | Dashboards/alerts |
+| Deployment | Do proxies/networks pass the protocol? | End-to-end tests |
+| Rollback | Is there a disable/drain path on errors? | Runbook + canary rollback drill |
 
-### 23.1. Mẫu quyết định kiến trúc
+### 23.1. Sample Architecture Decision Record
 
 ```text
 Feature: HTTPS HTTP/2 server endpoint /api
@@ -1359,125 +1359,125 @@ Rollback path: disable h2 advertisement; drain connections
 Decision: ENABLE CANARY ONLY
 ```
 
-Các giá trị chỉ là ví dụ để người học hiểu **hình thức bằng chứng**, không phải khẳng định về workspace hoặc deployment thật. Khi cần `h2-only`, mode phải là REQUIRED và không có fallback HTTP/1.1.
+Values above are an example showing **the shape of evidence**, not claims about any real workspace or deployment. Where `h2-only` is needed, mode must be `REQUIRED` with no HTTP/1.1 fallback.
 
-### 23.2. Khi nào trả BLOCKER thay vì tự chọn protocol khác?
+### 23.2. When to Raise a BLOCKER Instead of Silently Switching Protocols?
 
-Trong vận hành thực tế, cần chặn enable nếu:
-- Module/protocol runtime bắt buộc thiếu.
-- ALPN/handshake không thể xác minh.
-- Có xung đột dependency hoặc native crash.
-- Feature extension không có implementation đã kiểm tra.
-- Chưa xác định được limits cho traffic public.
-- Không có đường rollback cho thay đổi có rủi ro cao.
+In real operations, block enablement if:
+- A mandatory runtime module/protocol is missing.
+- ALPN/handshake cannot be verified.
+- Dependency conflicts or native crashes occur.
+- A requested extension has no verified implementation.
+- Limits are undefined for public traffic.
+- A high-risk change lacks a rollback path.
 
-Đó là blocker của **rollout protocol**, khác với trạng thái hoàn tất **bài Markdown** trong quy trình tạo nội dung.
+That is a **protocol rollout** blocker, distinct from completing a **Markdown lesson** in content authoring.
 
-## 24. Những sai lầm thường gặp khi thêm mở rộng
+## 24. Common Mistakes When Adding Extensions
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ thêm `netty-codec-http2` rồi gọi đó là HTTP/2 server | Thiếu negotiation/stream handler | Kiểm tra ALPN, frame codec, multiplex |
-| Gắn `HttpServerCodec` cho binary HTTP/2 | Parse sai frame/preface | Chọn pipeline theo protocol |
-| Coi Epoll là điều kiện bắt buộc để hỗ trợ h2 | Bỏ lỡ NIO/JDK capability | Tách transport và TLS/protocol |
-| Ghép NioEventLoopGroup với EpollSocketChannel | Registration error | Group/Channel cùng family |
-| Coi OpenSSL là cách duy nhất có ALPN | Đưa native dependency thừa | Kiểm tra JDK TLS ALPN thật |
-| Tin rằng ALPN chọn h2 là request đã chạy | Bỏ qua SETTINGS/stream tests | Integration H2 data path |
-| Dùng h2c Upgrade handler cho prior knowledge mà không test | Sai handshake | Test hai h2c modes riêng |
-| Coi HTTP/3 là HTTP/2 qua UDP | Wire format sai hoàn toàn | QUIC + HTTP/3 stack |
-| Dùng incubator codec nhưng không khóa compatibility | Runtime/crash không dự đoán | Pin version + native classifier |
-| Trộn grpc-netty-shaded với unshaded types | Class incompatibility | Phân biệt dependency packaging |
-| Coi WebSocket h1 Upgrade là RFC 8441 | Extended CONNECT thất bại | Kiểm tra SETTINGS và handler |
-| Bỏ qua SETTINGS/HPACK limits | Header CPU/memory attack | Layered protocol limits |
-| Chỉ cap per-stream, không cap connection/global | Nhiều streams gây OOM | Per-stream + connection + global budgets |
-| Chặn EventLoop khi xử lý nhiều H2 streams | Head-of-line ở EventLoop | Bounded offload, async callbacks |
-| Close toàn connection cho mọi RST_STREAM | Ảnh hưởng stream khác | Phân biệt stream-level/connection-level |
-| Silent fallback dù h2 required | Phá contract gRPC/streaming | REQUIRED fail-fast |
-| Dùng `curl -k` trong production | Mất certificate verification | Chỉ lab, production dùng trust |
-| Không test qua proxy | Backend h1 dù client h2 | Test protocol từng hop |
-| Chỉ test EmbeddedChannel | Không thấy TLS/network/native issues | Test socket TLS/ALPN thực |
-| Không đo ALPN outcome | Không biết feature có được dùng | Metrics selected protocols |
-| Bật server push mặc định | Không tương thích/không lợi ích | Đánh giá peer support và UX |
-| Không có rollback/drain | Mất requests khi disable | Canary + GOAWAY/shutdown policy |
+| Adding only `netty-codec-http2` and calling it an HTTP/2 server | Missing negotiation/stream handlers | Verify ALPN, frame codec, multiplex |
+| Installing `HttpServerCodec` for binary HTTP/2 | Misparses frames/preface | Select pipeline per protocol |
+| Treating Epoll as mandatory for h2 | Misses NIO/JDK capabilities | Separate transport from TLS/protocol |
+| Pairing `NioEventLoopGroup` with `EpollSocketChannel` | Registration error | Match group/Channel family |
+| Thinking OpenSSL is the only way to get ALPN | Unnecessary native dependencies | Probe actual JDK TLS ALPN |
+| Assuming ALPN choosing h2 means requests work | Skips SETTINGS/stream testing | Integration-test H2 data path |
+| Using h2c Upgrade handler for prior knowledge untested | Broken handshake | Test both h2c modes separately |
+| Treating HTTP/3 as HTTP/2 over UDP | Completely wrong wire format | QUIC + HTTP/3 stack |
+| Using incubator codecs without pinning compatibility | Unpredictable runtime crashes | Pin versions + native classifiers |
+| Mixing `grpc-netty-shaded` with unshaded types | Class incompatibility | Respect dependency packaging |
+| Treating h1 WebSocket Upgrade as RFC 8441 | Extended CONNECT fails | Check SETTINGS and handlers |
+| Skipping SETTINGS/HPACK limits | Header CPU/memory attacks | Layered protocol limits |
+| Capping per-stream without connection/global caps | Many streams cause OOM | Per-stream + connection + global budgets |
+| Blocking EventLoop across multiple H2 streams | Head-of-line on EventLoop | Bounded offload, async callbacks |
+| Closing whole connection on every `RST_STREAM` | Disrupts sibling streams | Separate stream-level vs connection-level |
+| Silent fallback when h2 is required | Breaks gRPC/streaming contracts | `REQUIRED` fail-fast |
+| Using `curl -k` in production | Disables certificate verification | Lab only; production uses proper trust |
+| Not testing through proxies | Backend runs h1 despite client h2 | Test protocol at each hop |
+| Testing only `EmbeddedChannel` | Misses TLS/network/native bugs | Test real TLS/ALPN sockets |
+| Not measuring ALPN outcomes | Blind to actual protocol usage | Track selected protocol metrics |
+| Enabling server push by default | Incompatible/unhelpful | Evaluate peer support and UX |
+| Missing rollback/drain plan | Drops active requests on disable | Canary + GOAWAY/shutdown policy |
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-**Bài 1 — Lập danh sách module.** Với một server Netty chỉ có `netty-codec-http` và `netty-handler`, xác định những thiếu sót để hỗ trợ h2. Phân biệt dependency cần thêm với cấu hình pipeline cần đổi.
+**Exercise 1 — Inventory missing modules.** Given a Netty server with only `netty-codec-http` and `netty-handler`, identify what is missing to support `h2`. Distinguish dependencies to add from pipeline configuration changes.
 
-**Bài 2 — Ba protocol contracts.** Viết mô tả endpoint cho HTTPS h2, h2c prior knowledge và h2c HTTP/1.1 Upgrade. Nêu rõ bytes đầu tiên/negotiation tương ứng.
+**Exercise 2 — Three protocol contracts.** Write endpoint specifications for HTTPS `h2`, h2c prior knowledge, and h2c HTTP/1.1 Upgrade. State the initial byte sequences/negotiation for each.
 
-**Bài 3 — Dependency alignment.** Dùng Maven BOM hoặc Gradle platform trong dự án thử nghiệm. Quan sát resolved graph và giải thích vì sao compile version khác runtime version có thể tạo `NoSuchMethodError`.
+**Exercise 3 — Dependency alignment.** Configure a Maven BOM or Gradle platform in a test project. Inspect the resolved graph and explain why mismatched compile vs runtime versions can throw `NoSuchMethodError`.
 
-**Bài 4 — Native compatibility.** Chạy `CapabilityProbe` trên Linux và OS khác. Giải thích vì sao Epoll không available không tự phủ định HTTP/2 trên Java NIO.
+**Exercise 4 — Native compatibility.** Run `CapabilityProbe` on Linux and another OS. Explain why Epoll being unavailable does not prevent HTTP/2 from running on Java NIO.
 
-**Bài 5 — JDK ALPN.** Dùng `SslProvider.isAlpnSupported(SslProvider.JDK)` và một TLS handshake loopback, so sánh provider capability với selected ALPN thực tế.
+**Exercise 5 — JDK ALPN.** Use `SslProvider.isAlpnSupported(SslProvider.JDK)` alongside a loopback TLS handshake, comparing provider capability against the actual negotiated ALPN protocol.
 
-**Bài 6 — ALPN fallback.** Cấu hình server chấp nhận h2 và HTTP/1.1. Thử hai client tương ứng; ghi response protocol và xác minh route `/health` hoạt động.
+**Exercise 6 — ALPN fallback.** Configure a server accepting both `h2` and `HTTP/1.1`. Test two matching clients; record response protocols and verify `/health` works on both.
 
-**Bài 7 — h2-only.** Chuyển chính sách sang REQUIRED, gửi client chỉ hỗ trợ HTTP/1.1. Chứng minh hệ thống fail rõ ràng và không tạo successful fake response.
+**Exercise 7 — h2-only.** Switch policy to `REQUIRED` and connect an HTTP/1.1-only client. Prove the system fails cleanly without returning a misleading fake success response.
 
-**Bài 8 — HTTP/2 pipeline.** Khởi tạo `Http2FrameCodecBuilder.forServer()` + `Http2MultiplexHandler`. Tạo test request có HEADERS/DATA và phản hồi bằng stream channel tương ứng.
+**Exercise 8 — HTTP/2 pipeline.** Initialize `Http2FrameCodecBuilder.forServer()` + `Http2MultiplexHandler`. Send a test request with HEADERS/DATA and respond on the corresponding stream channel.
 
-**Bài 9 — h2c modes.** Thử endpoint prior knowledge và endpoint Upgrade riêng, kiểm tra khả năng hoặc giới hạn hỗ trợ của Netty version đang dùng.
+**Exercise 9 — h2c modes.** Test separate prior-knowledge and Upgrade endpoints, checking the capabilities and boundaries of your pinned Netty version.
 
-**Bài 10 — Flow control.** Tạo hai HTTP/2 streams, một downstream đọc rất chậm và một downstream nhanh. Đo per-stream/connection window, pending bytes và fairness.
+**Exercise 10 — Flow control.** Open two HTTP/2 streams, one with a very slow downstream consumer and one fast. Measure per-stream/connection windows, pending bytes, and fairness.
 
-**Bài 11 — HPACK/header limits.** Gửi một header list vượt configured bound. Đảm bảo bị từ chối theo policy mà không tạo body/application state vô hạn.
+**Exercise 11 — HPACK/header limits.** Send a header list exceeding the configured bound. Ensure it is rejected per policy without creating unbounded body/application state.
 
-**Bài 12 — Stream reset.** Hủy stream A bằng RST_STREAM, để stream B tiếp tục. Assert chỉ tài nguyên của A được cleanup.
+**Exercise 12 — Stream reset.** Cancel stream A with `RST_STREAM` while letting stream B proceed. Assert only A's resources are cleaned up.
 
-**Bài 13 — Graceful GOAWAY.** Khi server đang drain, thông báo GOAWAY và chờ active streams trong deadline trước khi đóng connection. Test không mở thêm stream trái policy.
+**Exercise 13 — Graceful GOAWAY.** While the server drains, emit GOAWAY and wait for active streams within a deadline before closing the connection. Verify no new streams open against policy.
 
-**Bài 14 — WebSocket extended CONNECT.** Lập checklist RFC 8441, bao gồm SETTINGS enable và proxy support. Chỉ claim hỗ trợ khi extended CONNECT thật đã test thành công.
+**Exercise 14 — WebSocket extended CONNECT.** Draft an RFC 8441 checklist covering SETTINGS enablement and proxy support. Claim support only once real extended CONNECT tests pass.
 
-**Bài 15 — gRPC.** Tạo một gRPC service dùng gRPC Java. Xác định vai trò HTTP/2 transport so với status/trailers, protobuf và deadlines của gRPC.
+**Exercise 15 — gRPC.** Build a gRPC service with gRPC Java. Identify the role of HTTP/2 transport relative to gRPC statuses/trailers, protobuf, and deadlines.
 
-**Bài 16 — HTTP/3 readiness.** Xác minh QUIC/HTTP3 codec version, native artifact, TLS 1.3, ALPN h3 và đường UDP trên môi trường mục tiêu. Soạn rollout plan có fallback và đo handshake failures.
+**Exercise 16 — HTTP/3 readiness.** Verify QUIC/HTTP3 codec versions, native artifacts, TLS 1.3, ALPN `h3`, and UDP reachability in your target environment. Draft a rollout plan with fallback and handshake-failure metrics.
 
-**Bài 17 — Security review.** Liệt kê DoS threats của HTTP/2 như high stream churn, header compression abuse, PING floods và slow consumers; ghép mỗi threat với quota/metric cụ thể.
+**Exercise 17 — Security review.** List HTTP/2 DoS threats such as high stream churn, header compression abuse, PING floods, and slow consumers; pair each threat with a specific quota/metric.
 
-**Bài 18 — Version conflict.** Mô phỏng dependency graph có hai version Netty khác nhau trong lab; giải thích cách xác định nguyên nhân và sửa tại nguồn, thay vì bắt `LinkageError` rồi bỏ qua.
+**Exercise 18 — Version conflict.** Simulate a dependency graph with two conflicting Netty versions in a lab; explain how to trace the root cause and fix it at the source instead of catching and ignoring `LinkageError`.
 
-**Bài 19 — Proxy hops.** Client thương lượng h2 với reverse proxy, proxy gửi HTTP/1.1 tới backend. Ghi rõ protocol ở từng hop và giải thích backend vì sao không nhận binary HTTP/2 frames.
+**Exercise 19 — Proxy hops.** Client negotiates `h2` with a reverse proxy, which forwards HTTP/1.1 to the backend. Document the protocol per hop and explain why the backend never receives binary HTTP/2 frames.
 
-**Bài 20 — Canary và rollback.** Viết ADR theo mẫu phần 23.2, định nghĩa các điều kiện rollback dựa trên ALPN, p99 latency, GOAWAY, RST_STREAM và memory. Thử disable protocol và graceful drain.
+**Exercise 20 — Canary and rollback.** Write an ADR following section 23.1's style, defining rollback triggers based on ALPN, p99 latency, GOAWAY, `RST_STREAM`, and memory. Practice disabling the protocol and draining gracefully.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao có `Http2FrameCodecBuilder` trên classpath chưa đủ để claim HTTP/2 sẵn sàng?
-2. Những trục năng lực nào cần kiểm tra ngoài codec module?
-3. `h2` khác `h2c` ở cơ chế khởi tạo kết nối như thế nào?
-4. h2c prior knowledge khác HTTP/1.1 Upgrade ở byte sequence đầu và pipeline ra sao?
-5. `ApplicationProtocolNegotiationHandler` có vai trò gì?
-6. Tại sao Epoll không phải điều kiện bắt buộc cho HTTP/2?
-7. Tại sao JDK TLS provider có thể hỗ trợ ALPN mà không cần OpenSSL native?
-8. Vì sao một ALPN handshake thành công chưa chứng minh HEADERS/DATA hợp lệ?
-9. `Http2FrameCodec` và `Http2MultiplexHandler` khác nhau ở trách nhiệm nào?
-10. Một HTTP/2 stream Channel có tương đương một TCP socket không?
-11. Vì sao stream-level quota không thay thế connection/global budget?
-12. `SETTINGS_MAX_CONCURRENT_STREAMS` kiểm soát tài nguyên gì và chưa kiểm soát tài nguyên gì?
-13. HPACK khác gzip `Content-Encoding` như thế nào?
-14. `RST_STREAM` và `GOAWAY` ảnh hưởng phạm vi nào?
-15. Tại sao phải kiểm tra flow-control windows ngoài `Channel.isWritable()`?
-16. HTTP/2 binary codec có tự cung cấp gRPC status/trailers không?
-17. WebSocket RFC 8441 yêu cầu extension negotiation gì?
-18. HTTP/1.1 Upgrade WebSocket có thể thay thế extended CONNECT của HTTP/2 không?
-19. Vì sao HTTP/3 cần QUIC và HTTP/3 codec riêng?
-20. Incubator module có thể bị ảnh hưởng bởi những dạng version/native mismatch nào?
-21. `grpc-netty-shaded` khác `grpc-netty` về classpath/types ra sao?
-22. Khi nào nên fail-fast, khi nào được fallback HTTP/1.1?
-23. Vì sao fallback giữa chừng trên socket đã gửi HTTP/2 frames là nguy hiểm?
-24. `EmbeddedChannel` xác minh được gì và không xác minh được gì?
-25. Những metrics nào chứng minh rằng production traffic thực sự sử dụng h2?
-26. Nếu client h2 với proxy nhưng backend h1, chuyện đó có nghĩa backend hỗ trợ h2 không?
-27. Vì sao phải kiểm tra native classifier theo OS/architecture?
-28. HTTP/2 support có bắt buộc server push không?
-29. Điều gì nên chặn rollout khi chưa có byte/CPU quota?
-30. Làm thế nào xây một quyết định có bằng chứng trước khi bật extension ở production?
+1. Why is having `Http2FrameCodecBuilder` on the classpath insufficient to claim HTTP/2 is ready?
+2. Which capability axes must be checked beyond the codec module?
+3. How do `h2` and `h2c` differ in connection startup?
+4. How do h2c prior knowledge and HTTP/1.1 Upgrade differ in initial byte sequences and pipelines?
+5. What role does `ApplicationProtocolNegotiationHandler` play?
+6. Why is Epoll not mandatory for HTTP/2?
+7. Why can the JDK TLS provider support ALPN without native OpenSSL?
+8. Why does a successful ALPN handshake not prove HEADERS/DATA work properly?
+9. How do `Http2FrameCodec` and `Http2MultiplexHandler` differ in responsibility?
+10. Is an HTTP/2 stream Channel equivalent to a TCP socket?
+11. Why do stream-level quotas not replace connection/global budgets?
+12. What resource does `SETTINGS_MAX_CONCURRENT_STREAMS` control, and what does it leave uncontrolled?
+13. How does HPACK differ from gzip `Content-Encoding`?
+14. What scope do `RST_STREAM` and `GOAWAY` affect?
+15. Why must flow-control windows be checked in addition to `Channel.isWritable()`?
+16. Does the binary HTTP/2 codec automatically provide gRPC statuses/trailers?
+17. What extension negotiation does WebSocket RFC 8441 require?
+18. Can HTTP/1.1 WebSocket Upgrade substitute for HTTP/2 extended CONNECT?
+19. Why does HTTP/3 need QUIC and its own HTTP/3 codec?
+20. What version/native mismatches can affect incubator modules?
+21. How does `grpc-netty-shaded` differ from `grpc-netty` regarding classpath/types?
+22. When should you fail fast vs fall back to HTTP/1.1?
+23. Why is falling back mid-stream on a socket that already carried HTTP/2 frames dangerous?
+24. What does `EmbeddedChannel` verify, and what does it fail to verify?
+25. Which metrics prove production traffic actually uses `h2`?
+26. If clients speak `h2` to a proxy while the backend speaks `h1`, does that mean the backend supports `h2`?
+27. Why must native classifiers be checked against OS/architecture?
+28. Does HTTP/2 support require server push?
+29. What should block a rollout if byte/CPU quotas are missing?
+30. How do you build an evidence-backed decision before enabling an extension in production?
 
-**Kết luận:** Để thêm HTTP/2 hoặc một giao thức mở rộng vào Netty, hãy bắt đầu bằng **protocol contract**, sau đó kiểm tra **dependency và version**, **transport và TLS/ALPN/QUIC**, **codec và stream semantics**, cuối cùng là **security, memory, flow control, interoperability, observability và rollback**. Không đồng nhất “có API” với “có hỗ trợ hoàn chỉnh”. NIO/Epoll/KQueue là lựa chọn I/O transport; HTTP/2 và HTTP/3 là các giao thức riêng; WebSocket extended CONNECT hay gRPC có hợp đồng bổ sung. Một capability gate rõ ràng cùng kiểm thử trên runtime đích giúp tránh bật một tính năng chỉ hoạt động trong demo nhưng gây lỗi, tắc EventLoop hoặc giữ bộ nhớ vô hạn khi vận hành.
+**Conclusion:** To add HTTP/2 or an extended protocol to Netty, start with the **protocol contract**, then verify **dependencies and versions**, **transports and TLS/ALPN/QUIC**, **codecs and stream semantics**, and finally **security, memory, flow control, interoperability, observability, and rollback**. Never equate "API exists" with "fully supported." NIO/Epoll/KQueue are I/O transport choices; HTTP/2 and HTTP/3 are distinct protocols; WebSocket extended CONNECT and gRPC add extra contracts. Clear capability gates paired with testing on the target runtime prevent shipping features that pass demos yet fail, stall EventLoops, or leak unbounded memory in production.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — Http2FrameCodecBuilder](https://netty.io/4.1/api/io/netty/handler/codec/http2/Http2FrameCodecBuilder.html)

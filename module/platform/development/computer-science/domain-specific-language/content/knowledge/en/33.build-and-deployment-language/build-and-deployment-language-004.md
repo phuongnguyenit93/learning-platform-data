@@ -1,10 +1,10 @@
-# Môi trường triển khai
+# Deployment Environments
 
-Một ứng dụng có thể chạy trên máy phát triển, môi trường kiểm thử, hệ thống staging và production. Mỗi nơi có tài nguyên, endpoint, thông tin xác thực, chính sách mạng, giới hạn vận hành và dữ liệu khác nhau. **Môi trường triển khai (deployment environment)** là tập hợp những điều kiện và tài nguyên mà ứng dụng hoặc thành phần được cài đặt, cấu hình và vận hành trong đó.
+An application can run on a developer workstation, a test environment, a staging system, and production. Each location has different resources, endpoints, credentials, network policies, operational limits, and data. A **deployment environment** is the set of conditions and resources in which an application or component is installed, configured, and operated.
 
-Trong ngữ cảnh **DSL xây dựng và triển khai**, môi trường là một khái niệm quan trọng vì cùng một ứng dụng thường cần được xây dựng, kiểm tra và phát hành qua nhiều giai đoạn. DSL có thể mô tả môi trường đích, tài nguyên cần có, cấu hình riêng, dependency, chính sách và cách triển khai. Toolchain đọc các khai báo đó để validate, tạo deployment plan, sinh manifest hoặc gọi nền tảng triển khai.
+In the context of **build and deployment DSLs**, environments are a key concept because the same application typically needs to be built, verified, and released across multiple stages. A DSL can describe target environments, required resources, environment-specific configurations, dependencies, policies, and deployment methods. Toolchains read those declarations to validate, generate deployment plans, emit manifests, or invoke deployment platforms.
 
-Ví dụ, một DSL có thể khai báo các môi trường:
+For example, a DSL might declare environments:
 
 ~~~text
 environment "development" {
@@ -20,74 +20,74 @@ environment "production" {
 }
 ~~~
 
-Hai môi trường dùng cùng một ứng dụng nhưng có cấu hình khác nhau. Development có thể ưu tiên phản hồi nhanh và khả năng quan sát; production cần tính sẵn sàng, bảo mật, kiểm soát thay đổi và khả năng phục hồi.
+Both environments use the same application but have different configurations. Development can prioritize fast feedback and observability; production requires availability, security, change control, and resilience.
 
-Môi trường triển khai không chỉ là một tên như dev hoặc prod. Nó bao gồm target platform, account/project, region, cluster, namespace, network, identity, secrets, quota, policy, dependency và trạng thái hiện tại. DSL cần mô hình hóa các yếu tố đó đủ rõ để một deployment có thể được kiểm tra, tái hiện và kiểm soát.
+A deployment environment is not just a name like `dev` or `prod`. It encompasses the target platform, account/project, region, cluster, namespace, network, identity, secrets, quotas, policies, dependencies, and current state. The DSL must model these factors clearly enough that a deployment can be validated, reproduced, and controlled.
 
-## 1. Môi trường triển khai là gì?
+## 1. What Is a Deployment Environment?
 
-**Deployment environment** là ngữ cảnh nơi một phiên bản ứng dụng hoặc một nhóm tài nguyên được triển khai và vận hành. Một môi trường thường có:
+A **deployment environment** is the context where an application version or group of resources is deployed and operated. An environment typically includes:
 
-- Nền tảng đích như máy ảo, container platform, Kubernetes, cloud service hoặc máy chủ nội bộ.
-- Account, subscription, project hoặc tenant của nền tảng.
-- Region, zone, cluster, namespace và network.
-- Tài nguyên như CPU, memory, storage, database, queue và load balancer.
-- Cấu hình ứng dụng như endpoint, feature flag, log level và replica count.
-- Identity, role, credential và secret provider.
-- Chính sách bảo mật, compliance, network và resource quota.
-- Dữ liệu, dependency và dịch vụ bên ngoài.
-- Quy trình release, rollout, health check, monitoring và rollback.
+- Target platform such as virtual machines, container platforms, Kubernetes, cloud services, or on-premises servers.
+- Platform account, subscription, project, or tenant.
+- Region, zone, cluster, namespace, and network.
+- Resources such as CPU, memory, storage, databases, queues, and load balancers.
+- Application configuration such as endpoints, feature flags, log levels, and replica counts.
+- Identities, roles, credentials, and secret providers.
+- Security, compliance, network, and resource quota policies.
+- Data, dependencies, and external services.
+- Release, rollout, health check, monitoring, and rollback workflows.
 
-Một môi trường có thể là hệ thống lâu dài như production, môi trường dùng chung như staging, hoặc môi trường tạm thời được tạo cho một pull request.
+An environment can be a long-lived system like production, a shared environment like staging, or an ephemeral environment created for a pull request.
 
-### 1.1. Môi trường không chỉ là file cấu hình
+### 1.1. An Environment Is More Than a Configuration File
 
-File cấu hình chỉ mô tả một phần của môi trường. Ví dụ, file có thể khai báo service cần một database endpoint, nhưng database đó phải thực sự tồn tại, có thể truy cập, có schema tương thích và cấp quyền phù hợp.
+Configuration files only describe part of an environment. For example, a file may declare that a service needs a database endpoint, but that database must actually exist, be reachable, have a compatible schema, and grant appropriate permissions.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-- **Environment definition:** mô tả môi trường mong muốn và các thuộc tính của nó.
-- **Environment configuration:** giá trị cấu hình áp dụng cho ứng dụng trong môi trường.
-- **Environment state:** tài nguyên và trạng thái thực tế đang tồn tại.
-- **Deployment target:** đích cụ thể mà một lần triển khai sẽ tác động tới.
+- **Environment definition:** describes the desired environment and its properties.
+- **Environment configuration:** configuration values applied to the application in that environment.
+- **Environment state:** actual resources and state currently existing.
+- **Deployment target:** the specific destination that a deployment run will act upon.
 
-Một DSL có thể mô tả definition và configuration. Tooling có thể truy vấn target để quan sát state trước khi tạo plan.
+A DSL can describe definitions and configurations. Tooling can query targets to observe state before generating a plan.
 
-### 1.2. Môi trường và target
+### 1.2. Environments and Targets
 
-Một environment có thể chứa nhiều target. Ví dụ production có thể có:
+One environment can contain multiple targets. For example, production may include:
 
-- Cluster cho API.
-- Cluster cho background workers.
-- Database cluster.
+- An API cluster.
+- A background workers cluster.
+- A database cluster.
 - Object storage.
-- CDN.
+- A CDN.
 
-Ngược lại, cùng một target platform có thể phục vụ nhiều environment thông qua account, namespace hoặc project khác nhau. Cần định nghĩa rõ identity của môi trường và cách ánh xạ nó tới target.
+Conversely, a single target platform can serve multiple environments via distinct accounts, namespaces, or projects. Environment identities and how they map to targets must be clearly defined.
 
-### 1.3. Môi trường có vòng đời
+### 1.3. Environments Have a Lifecycle
 
-Môi trường có thể được tạo, cập nhật, khóa, chuyển trạng thái, sao lưu, phục hồi và xóa. Với môi trường tạm thời, vòng đời thường ngắn và gắn với branch hoặc pull request. Với production, thay đổi cần có phê duyệt, audit và quy trình phục hồi.
+Environments can be created, updated, locked, transitioned, backed up, restored, and deleted. For ephemeral environments, lifecycles are typically short and tied to a branch or pull request. For production, changes require approvals, audits, and recovery procedures.
 
-## 2. Các loại môi trường phổ biến
+## 2. Common Environment Types
 
-Tên môi trường không phải tiêu chuẩn bắt buộc. Một tổ chức có thể dùng dev, test, QA, staging, pre-production, production hoặc tên riêng. Điều quan trọng là mục tiêu, dữ liệu, quyền và chính sách của từng môi trường được xác định rõ.
+Environment names are not mandatory standards. Organizations may use `dev`, `test`, `QA`, `staging`, `pre-production`, `production`, or custom names. What matters is that the purpose, data, permissions, and policies of each environment are clearly defined.
 
-| Môi trường | Mục tiêu chính | Đặc điểm thường gặp |
+| Environment | Primary goal | Common characteristics |
 |---|---|---|
-| Local | Phát triển trên máy cá nhân | Nhanh, dễ reset, dữ liệu giả |
-| Development | Tích hợp công việc đang phát triển | Thay đổi thường xuyên, log chi tiết |
-| Test/QA | Kiểm thử chức năng và tích hợp | Dữ liệu kiểm thử, kiểm soát phiên bản |
-| Staging | Diễn tập release gần production | Cấu hình và topology tương tự production |
-| Pre-production | Kiểm tra cuối trước release | Quy trình phê duyệt và dữ liệu hạn chế |
-| Production | Phục vụ người dùng thật | Bảo mật, sẵn sàng và kiểm soát nghiêm ngặt |
-| Preview/Ephemeral | Kiểm tra một thay đổi cụ thể | Tạo tự động, tồn tại ngắn hạn |
+| Local | Personal machine development | Fast, easy to reset, synthetic data |
+| Development | Integrating work in progress | Frequent changes, verbose logs |
+| Test/QA | Functional and integration testing | Test data, version control |
+| Staging | Release rehearsal close to production | Configuration and topology similar to production |
+| Pre-production | Final checks before release | Approval workflows and restricted data |
+| Production | Serving real users | Strict security, availability, and change control |
+| Preview/Ephemeral | Testing a specific change | Provisioned automatically, short-lived |
 
-### 2.1. Local environment
+### 2.1. Local Environment
 
-Local environment thường chạy trên máy developer hoặc container local. Nó giúp thử nhanh mà không cần triển khai lên hạ tầng dùng chung.
+A local environment usually runs on a developer's machine or local containers. It enables fast iteration without deploying to shared infrastructure.
 
-Ví dụ:
+Example:
 
 ~~~text
 environment "local" {
@@ -105,77 +105,77 @@ environment "local" {
 }
 ~~~
 
-Local environment nên dùng dữ liệu giả hoặc dữ liệu đã được làm sạch. Credential local không nên được tái sử dụng cho staging hoặc production.
+Local environments should use mock or sanitized data. Local credentials should never be reused for staging or production.
 
-### 2.2. Development environment
+### 2.2. Development Environment
 
-Development environment hỗ trợ tích hợp nhiều nhánh công việc. Nó có thể dùng dịch vụ dùng chung, database riêng theo team hoặc tài nguyên được tạo tự động.
+A development environment supports integrating multiple branches of work. It may use shared services, per-team databases, or automatically provisioned resources.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Cho phép deploy thường xuyên.
-- Log và tracing chi tiết.
-- Có thể bật feature flag thử nghiệm.
-- Dữ liệu có thể được reset.
-- Quyền thao tác rộng hơn production nhưng vẫn có giới hạn.
+- Permits frequent deployments.
+- Detailed logs and tracing.
+- May enable experimental feature flags.
+- Data can be reset.
+- Broader operational permissions than production, though still bounded.
 
-### 2.3. Test và QA environment
+### 2.3. Test and QA Environments
 
-Test environment được dùng để chạy automated test, integration test, regression test hoặc kiểm thử thủ công. Điều quan trọng là trạng thái môi trường có thể tái lập.
+Test environments are used to run automated tests, integration tests, regression tests, or manual testing. Reproducible environment state is critical.
 
-Một test environment nên:
+A test environment should:
 
-- Dùng dependency và schema version được pin.
-- Có dữ liệu fixture rõ ràng.
-- Có cách reset hoặc tạo mới.
-- Không dùng dữ liệu production nhạy cảm nếu chưa được xử lý phù hợp.
-- Cung cấp endpoint và identity riêng cho test runner.
+- Use pinned dependency and schema versions.
+- Have clear fixture data.
+- Provide a way to reset or recreate state.
+- Avoid sensitive production data unless appropriately sanitized.
+- Provide dedicated endpoints and identities for test runners.
 
-### 2.4. Staging environment
+### 2.4. Staging Environment
 
-Staging mô phỏng production để phát hiện vấn đề trước khi phát hành. Nó nên tương đồng về nền tảng, network, policy, deployment mechanism và observability.
+Staging simulates production to catch issues prior to release. It should mirror production in platform, network, policies, deployment mechanisms, and observability.
 
-Staging không nhất thiết có cùng quy mô tài nguyên production. Nếu khác biệt về quota hoặc topology có thể ảnh hưởng hành vi, cần ghi nhận để hiểu giới hạn của kết quả kiểm thử.
+Staging does not necessarily have the same resource scale as production. Where quota or topology differences could affect behavior, document them to understand the limits of test findings.
 
-### 2.5. Production environment
+### 2.5. Production Environment
 
-Production phục vụ người dùng thật và dữ liệu thật. Mọi khai báo và thao tác ở đây cần được kiểm soát theo policy của tổ chức.
+Production serves real users and real data. Every declaration and operation here must be governed by organizational policy.
 
-Production thường yêu cầu:
+Production typically requires:
 
-- Identity riêng và quyền tối thiểu.
-- Secret được quản lý tập trung.
-- Network và data access được giới hạn.
-- Deployment có plan, audit và phê duyệt.
-- Health check, metrics, logs và alert.
-- Rollout có kiểm soát.
-- Backup, recovery và rollback strategy.
-- Quota và capacity planning.
+- Dedicated identities and least-privilege permissions.
+- Centrally managed secrets.
+- Restricted network and data access.
+- Deployments with plans, audits, and approvals.
+- Health checks, metrics, logs, and alerts.
+- Controlled rollouts.
+- Backup, recovery, and rollback strategies.
+- Quotas and capacity planning.
 
-### 2.6. Preview và ephemeral environment
+### 2.6. Preview and Ephemeral Environments
 
-Ephemeral environment được tạo cho một thay đổi cụ thể, ví dụ branch hoặc pull request. Nó có thể tự động tạo namespace, database tạm, endpoint preview và dữ liệu fixture.
+An ephemeral environment is created for a specific change, such as a branch or pull request. It can automatically provision a namespace, temporary database, preview endpoint, and fixture data.
 
-Khi pull request đóng hoặc hết thời hạn, môi trường được thu hồi. DSL nên mô tả owner, expiry, resource limits và cleanup policy để tránh tài nguyên bị bỏ quên.
+When the pull request closes or expires, the environment is reclaimed. The DSL should describe owner, expiry, resource limits, and cleanup policy to avoid orphaned resources.
 
-## 3. Phân biệt build environment, test environment và deployment environment
+## 3. Distinguishing Build, Test, and Deployment Environments
 
-Các môi trường này liên quan nhưng có mục tiêu khác nhau.
+These environments are related but serve different purposes.
 
-| Khái niệm | Dùng để làm gì? | Ví dụ |
+| Concept | Purpose | Example |
 |---|---|---|
-| Build environment | Biên dịch, đóng gói artifact | JDK, compiler, build container |
-| Test environment | Thực thi test và xác minh hành vi | Test database, mock service, test cluster |
-| Deployment environment | Chạy artifact sau khi phát hành | Staging cluster, production account |
-| Runtime environment | Cung cấp điều kiện khi process đang chạy | OS, runtime, env vars, mounted secrets |
+| Build environment | Compiling and packaging artifacts | JDK, compiler, build container |
+| Test environment | Executing tests and verifying behavior | Test database, mock services, test cluster |
+| Deployment environment | Running released artifacts | Staging cluster, production account |
+| Runtime environment | Providing execution conditions while process runs | OS, runtime, env vars, mounted secrets |
 
-Build environment có thể khác deployment environment. Ví dụ ứng dụng được build trên Linux CI rồi chạy trong container Linux tối giản. Toolchain cần pin compiler, dependency và build image để artifact có thể tái lập.
+The build environment can differ from the deployment environment. For instance, an application built on Linux CI may run inside a minimal Linux container. Toolchains need pinned compilers, dependencies, and build images so artifacts are reproducible.
 
-### 3.1. Build once, promote many
+### 3.1. Build Once, Promote Many
 
-Một nguyên tắc release phổ biến là xây dựng artifact một lần, sau đó promote cùng artifact qua test, staging và production. Điều này giúp tránh việc mỗi môi trường nhận một binary khác nhau do build lại với dependency hoặc thời điểm khác nhau.
+A common release principle is building an artifact once, then promoting that exact artifact through test, staging, and production. This avoids each environment receiving a different binary built at different times or with different dependencies.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
@@ -186,21 +186,21 @@ flowchart LR
     E --> F[Production]
 ~~~
 
-Môi trường có thể cung cấp configuration riêng khi chạy, nhưng artifact nên được định danh bằng version, digest hoặc checksum.
+Environments can supply distinct configurations at runtime, while the artifact itself is identified by version, digest, or checksum.
 
-### 3.2. Khi nào cần build theo target?
+### 3.2. When Per-Target Builds Are Needed
 
-Một số ứng dụng cần artifact khác nhau theo kiến trúc CPU, OS, runtime hoặc target platform. Khi đó target phải là một phần của build specification. Cần phân biệt khác biệt bắt buộc về binary với khác biệt cấu hình môi trường.
+Some applications need different artifacts per CPU architecture, OS, runtime, or target platform. In that case, the target must be part of the build specification. Distinguish mandatory binary differences from environment configuration differences.
 
-### 3.3. Runtime configuration
+### 3.3. Runtime Configuration
 
-Runtime configuration được nạp khi ứng dụng khởi động hoặc trong quá trình chạy. Nó có thể bao gồm endpoint, secret reference, feature flag và giới hạn tài nguyên. Thay đổi runtime configuration có thể yêu cầu reload hoặc restart tùy ứng dụng.
+Runtime configuration is loaded when the application starts or during execution. It can include endpoints, secret references, feature flags, and resource limits. Changing runtime configuration may require a reload or restart depending on the application.
 
-## 4. Mô hình hóa môi trường trong DSL
+## 4. Modeling Environments in a DSL
 
-DSL xây dựng và triển khai có thể cung cấp một construct riêng để khai báo environment.
+A build and deployment DSL can provide a dedicated construct for declaring environments.
 
-Ví dụ:
+Example:
 
 ~~~text
 environment "staging" {
@@ -218,39 +218,39 @@ environment "staging" {
 }
 ~~~
 
-Khai báo này kết hợp identity của môi trường, platform, account, region, cluster, namespace và application deployment.
+This declaration combines environment identity, platform, account, region, cluster, namespace, and application deployment.
 
-### 4.1. Environment identity
+### 4.1. Environment Identity
 
-Tên environment cần ổn định và duy nhất trong phạm vi được quy định. Không nên dùng display name thay cho identity nếu tên hiển thị có thể thay đổi.
+Environment names must be stable and unique within the defined scope. Do not use display names as identities if display names can change.
 
-Identity có thể gồm:
+An identity can consist of:
 
-- Tên logic như staging.
-- Organization hoặc project.
+- Logical name such as `staging`.
+- Organization or project.
 - Account/subscription.
 - Region.
-- Cluster hoặc namespace.
-- Environment ID do nền tảng quản lý.
+- Cluster or namespace.
+- Platform-managed environment ID.
 
-### 4.2. Environment metadata
+### 4.2. Environment Metadata
 
-Metadata có thể mô tả:
+Metadata can describe:
 
-- Owner hoặc team chịu trách nhiệm.
-- Mục đích sử dụng.
+- Owner or responsible team.
+- Intended purpose.
 - Cost center.
 - Expiration date.
 - Data classification.
 - Criticality.
 - Compliance scope.
-- Liên kết tới dashboard hoặc runbook.
+- Links to dashboards or runbooks.
 
-Metadata hỗ trợ governance và vận hành nhưng không thay thế authorization.
+Metadata supports governance and operations, though it does not replace authorization.
 
-### 4.3. Environment type
+### 4.3. Environment Types
 
-DSL có thể phân loại môi trường:
+A DSL can classify environments:
 
 ~~~text
 environment "production" {
@@ -259,31 +259,31 @@ environment "production" {
 }
 ~~~
 
-Environment type có thể kích hoạt policy mặc định như yêu cầu phê duyệt, cấm debug mode hoặc bắt buộc backup. Policy cần được enforce ở compiler, deployment controller hoặc nền tảng, không chỉ dựa vào tên environment.
+Environment type can trigger default policies such as requiring approval, forbidding debug mode, or mandating backups. Policies must be enforced by the compiler, deployment controller, or platform rather than relying solely on the environment name.
 
-### 4.4. Environment capability
+### 4.4. Environment Capabilities
 
-Không phải mọi môi trường đều hỗ trợ mọi tính năng. Một target có thể hỗ trợ autoscaling, một target khác chỉ hỗ trợ fixed replicas. DSL nên mô tả capability hoặc backend profile để checker xác nhận tính năng được dùng có sẵn.
+Not every environment supports every feature. One target may support autoscaling while another only supports fixed replicas. The DSL should describe capabilities or backend profiles so checkers confirm used features are available.
 
-## 5. Target platform và topology
+## 5. Target Platforms and Topology
 
-Deployment environment gắn với một hoặc nhiều nền tảng đích.
+A deployment environment is bound to one or more target platforms.
 
-Các loại target thường gặp:
+Common target types:
 
-- Máy chủ vật lý hoặc máy ảo.
-- Container runtime.
-- Kubernetes cluster.
-- Cloud application platform.
-- Serverless runtime.
-- Database hoặc managed data service.
-- Edge device hoặc on-premises appliance.
+- Physical servers or virtual machines.
+- Container runtimes.
+- Kubernetes clusters.
+- Cloud application platforms.
+- Serverless runtimes.
+- Databases or managed data services.
+- Edge devices or on-premises appliances.
 
-### 5.1. Platform abstraction
+### 5.1. Platform Abstraction
 
-DSL có thể cung cấp khái niệm trung lập như Service, Database, Network và Storage. Backend chuyển các khái niệm đó thành resource cụ thể trên nền tảng.
+A DSL can offer neutral concepts such as `Service`, `Database`, `Network`, and `Storage`. Backends translate these concepts into concrete platform resources.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "catalog" {
@@ -292,11 +292,11 @@ service "catalog" {
 }
 ~~~
 
-Backend Kubernetes có thể sinh Deployment và Service. Backend khác có thể sinh container service hoặc VM configuration. Cần xác định rõ những semantics nào được bảo toàn giữa các backend.
+A Kubernetes backend might emit a `Deployment` and `Service`. Another backend might emit a container service or VM configuration. Clearly define which semantics are preserved across backends.
 
-### 5.2. Platform-specific configuration
+### 5.2. Platform-Specific Configuration
 
-Khi cần tính năng riêng của platform, DSL có thể cung cấp extension block:
+When platform-specific features are needed, a DSL can provide extension blocks:
 
 ~~~text
 service "catalog" {
@@ -309,41 +309,41 @@ service "catalog" {
 }
 ~~~
 
-Extension cần được validate theo target. Nếu backend khác không hiểu block này, toolchain nên báo unsupported configuration hoặc bỏ qua theo một contract được khai báo rõ.
+Extensions must be validated against the target. If another backend does not understand the block, the toolchain should report unsupported configuration or ignore it per an explicitly declared contract.
 
 ### 5.3. Topology
 
-Topology mô tả cách các thành phần được bố trí và kết nối:
+Topology describes how components are laid out and connected:
 
-- Một hay nhiều region.
+- Single or multiple regions.
 - Availability zones.
-- Cluster và namespace.
-- Public/private subnet.
+- Clusters and namespaces.
+- Public/private subnets.
 - Database placement.
-- Service-to-service network.
-- Replication và failover.
+- Service-to-service networking.
+- Replication and failover.
 
-Topology ảnh hưởng latency, availability, security và chi phí. DSL có thể biểu diễn topology như một graph thay vì chỉ là danh sách tài nguyên.
+Topology affects latency, availability, security, and cost. A DSL can represent topology as a graph rather than a flat list of resources.
 
-### 5.4. Region và availability zone
+### 5.4. Regions and Availability Zones
 
-Region là vùng địa lý của provider; availability zone là một vùng lỗi độc lập trong region theo mô hình provider. Một ứng dụng quan trọng có thể phân bố replica qua nhiều zone. Không nên giả định tên zone hoặc khả năng cross-zone giống nhau giữa các provider.
+A region is a provider's geographic area; an availability zone is an independent failure domain within a region per the provider's model. Critical applications can distribute replicas across multiple zones. Never assume zone names or cross-zone capabilities are identical across providers.
 
-## 6. Cấu hình riêng cho từng môi trường
+## 6. Per-Environment Configuration
 
-Cùng một ứng dụng thường cần giá trị khác nhau theo môi trường:
+The same application often needs different values per environment:
 
-- Số replica.
-- CPU và memory.
-- Endpoint database.
-- Log level.
-- Feature flag.
-- Timeout và retry.
+- Replica counts.
+- CPU and memory.
+- Database endpoints.
+- Log levels.
+- Feature flags.
+- Timeouts and retries.
 - Public/private access.
-- Cache size.
-- Autoscaling threshold.
+- Cache sizes.
+- Autoscaling thresholds.
 
-Ví dụ cấu hình gốc và override:
+Base configuration and override example:
 
 ~~~text
 application "orders-api" {
@@ -364,41 +364,41 @@ environment "production" {
 }
 ~~~
 
-### 6.1. Base configuration
+### 6.1. Base Configuration
 
-Base configuration chứa những thuộc tính dùng chung giữa các môi trường. Nó giảm lặp và giúp cấu hình nhất quán.
+Base configuration holds properties shared across environments. It reduces duplication and keeps configuration consistent.
 
-### 6.2. Environment overlay
+### 6.2. Environment Overlays
 
-Overlay chỉ chứa những giá trị khác biệt. Khi áp dụng, engine merge overlay với base theo quy tắc được định nghĩa.
+Overlays contain only differing values. When applied, the engine merges overlays with the base according to defined rules.
 
-### 6.3. Tránh copy toàn bộ cấu hình
+### 6.3. Avoid Copying Entire Configurations
 
-Nếu mỗi môi trường có một bản sao độc lập, thay đổi schema hoặc policy có thể chỉ được cập nhật ở một nơi. Base plus overlay giúp giảm drift giữa các cấu hình, nhưng cần merge semantics rõ ràng.
+If each environment keeps an independent copy, schema or policy updates might only be applied in one place. Base-plus-overlay reduces configuration drift, though it requires clear merge semantics.
 
-### 6.4. Không để override tùy ý
+### 6.4. Disallow Arbitrary Overrides
 
-Một số field cần bị khóa theo policy, ví dụ encryption, audit, network exposure hoặc backup. Environment overlay không nên có quyền vô hiệu hóa policy bắt buộc.
+Some fields must be locked by policy, such as encryption, auditing, network exposure, or backups. Environment overlays should not be permitted to disable mandatory policies.
 
-## 7. Profiles, overlays và precedence
+## 7. Profiles, Overlays, and Precedence
 
-Khi có nhiều lớp cấu hình, engine cần xác định thứ tự áp dụng.
+When multiple configuration layers exist, the engine must define application order.
 
-Ví dụ nguồn:
+Example sources:
 
-1. Schema default.
-2. Module default.
+1. Schema defaults.
+2. Module defaults.
 3. Application base.
 4. Environment overlay.
 5. Deployment-specific values.
 6. Runtime environment variables.
 7. Explicit deployment parameters.
 
-Thứ tự này chỉ là ví dụ. Hợp đồng thực tế phải nêu rõ nguồn nào thắng khi cùng khai báo một field.
+This order is illustrative. The actual contract must state clearly which source wins when the same field is declared in multiple places.
 
-### 7.1. Merge theo field
+### 7.1. Field-Level Merging
 
-Object có thể được merge đệ quy:
+Objects can be merged recursively:
 
 ~~~text
 base:
@@ -411,40 +411,40 @@ production:
         memory = "1Gi"
 ~~~
 
-Kết quả có thể là cpu giữ nguyên và memory đổi thành 1Gi.
+The result keeps `cpu` intact while changing `memory` to `1Gi`.
 
-### 7.2. Merge list
+### 7.2. List Merging
 
-List có thể replace, append, union hoặc merge theo key. Không nên dùng một quy tắc chung cho mọi thuộc tính. Ví dụ allowlist network có thể cần replace để tránh giữ lại entry cũ ngoài ý muốn.
+Lists can replace, append, union, or merge by key. Avoid applying one universal rule to every property. For example, a network allowlist may require replacement to avoid unintentionally retaining old entries.
 
-### 7.3. Null, absent và delete
+### 7.3. Null, Absent, and Delete
 
-Overlay cần phân biệt:
+Overlays must distinguish:
 
-- Không khai báo field: giữ giá trị base.
-- Khai báo null: đặt null nếu schema cho phép.
-- Delete/unset: xóa giá trị kế thừa nếu DSL hỗ trợ.
+- Field omitted: retain base value.
+- Declared `null`: set to `null` if the schema allows.
+- Delete/unset: remove an inherited value if the DSL supports it.
 
 ### 7.4. Provenance
 
-Tooling có thể lưu nguồn của mỗi giá trị cuối cùng:
+Tooling can track the source of each effective value:
 
-| Field | Giá trị hiệu lực | Nguồn |
+| Field | Effective value | Source |
 |---|---|---|
-| replicas | 5 | production overlay |
-| image | orders-api:4.2 | release artifact |
-| logLevel | warn | production policy |
-| memory | 1Gi | production overlay |
+| `replicas` | `5` | `production overlay` |
+| `image` | `orders-api:4.2` | `release artifact` |
+| `logLevel` | `warn` | `production policy` |
+| `memory` | `1Gi` | `production overlay` |
 
-Provenance giúp giải thích vì sao môi trường nhận giá trị khác với file base.
+Provenance helps explain why an environment received a value different from the base file.
 
-## 8. Secrets, credentials và identity
+## 8. Secrets, Credentials, and Identity
 
-Mỗi môi trường có thể cần credential khác nhau để truy cập database, cloud API, registry hoặc dịch vụ bên ngoài.
+Each environment may need different credentials to access databases, cloud APIs, registries, or external services.
 
-Không nên ghi password, token, private key hoặc credential thật vào source DSL được commit.
+Never write real passwords, tokens, private keys, or credentials into committed DSL sources.
 
-Ví dụ:
+Example:
 
 ~~~text
 environment "production" {
@@ -456,47 +456,47 @@ environment "production" {
 }
 ~~~
 
-### 8.1. Secret reference
+### 8.1. Secret References
 
-Secret reference lưu định danh của secret trong secret manager. Giá trị thực được resolve trong môi trường có quyền phù hợp.
+A secret reference stores the identifier of a secret in a secret manager. The actual value is resolved in an environment with appropriate permissions.
 
-### 8.2. Identity thay cho credential tĩnh
+### 8.2. Identity Instead of Static Credentials
 
-Khi nền tảng hỗ trợ, workload identity hoặc managed identity giúp service nhận quyền từ identity được cấp cho workload mà không phải nhúng access key dài hạn.
+Where supported by the platform, workload identity or managed identity grants services permissions from a workload-assigned identity without embedding long-lived access keys.
 
-### 8.3. Tách build identity và runtime identity
+### 8.3. Separating Build Identity and Runtime Identity
 
-Build pipeline có thể cần quyền đọc source, package registry và artifact repository. Runtime workload cần quyền truy cập database hoặc service. Hai identity nên có scope riêng.
+A build pipeline may need permissions to read sources, package registries, and artifact repositories. A runtime workload needs permissions to access databases or services. The two identities should have separate scopes.
 
-### 8.4. Secret theo môi trường
+### 8.4. Per-Environment Secrets
 
-Development, staging và production nên dùng secret riêng. Không nên copy credential production sang môi trường thử nghiệm. Nếu cần dữ liệu tương tự production, hãy dùng dữ liệu đã mask hoặc synthetic.
+Development, staging, and production should use separate secrets. Never copy production credentials into test environments. If production-like data is needed, use masked or synthetic data.
 
 ### 8.5. Rotation
 
-Secret có thể được rotate. Cần xác định ứng dụng đọc secret lúc khởi động hay theo cơ chế refresh. Deployment DSL có thể mô tả restart/reload policy khi secret version thay đổi.
+Secrets can be rotated. Determine whether the application reads secrets at startup or via a refresh mechanism. A deployment DSL can specify restart/reload policies when a secret version changes.
 
 ### 8.6. Redaction
 
-Lệnh render, plan và log không được in giá trị secret. Chỉ hiển thị reference hoặc trạng thái đã resolve theo cách an toàn.
+Render, plan, and log commands must never print secret values. Display only references or safely resolved statuses.
 
-## 9. Network và connectivity
+## 9. Networking and Connectivity
 
-Một deployment chỉ hoạt động nếu các thành phần có thể kết nối theo policy.
+A deployment only works if components can connect according to policy.
 
-DSL có thể mô tả:
+A DSL can describe:
 
-- Public và private subnet.
-- Ingress và egress rule.
-- DNS zone.
+- Public and private subnets.
+- Ingress and egress rules.
+- DNS zones.
 - Service discovery.
-- Load balancer.
-- Firewall hoặc security group.
-- Private endpoint.
+- Load balancers.
+- Firewalls or security groups.
+- Private endpoints.
 - TLS termination.
-- Network policy giữa các workload.
+- Network policies between workloads.
 
-Ví dụ:
+Example:
 
 ~~~text
 network "application" {
@@ -516,31 +516,31 @@ service "orders-api" {
 }
 ~~~
 
-### 9.1. Network segmentation
+### 9.1. Network Segmentation
 
-Tách network theo lớp ứng dụng giúp giảm khả năng một workload bị xâm nhập có thể truy cập mọi tài nguyên. Chỉ mở các luồng cần thiết.
+Segmenting networks by application tier reduces the ability of a compromised workload to reach every resource. Open only necessary flows.
 
-### 9.2. Ingress và egress
+### 9.2. Ingress and Egress
 
-Ingress mô tả traffic đi vào workload; egress mô tả traffic đi ra. Cần xác định source/destination, protocol, port và direction rõ ràng.
+Ingress describes inbound traffic to a workload; egress describes outbound traffic. Clearly specify sources/destinations, protocols, ports, and direction.
 
-### 9.3. DNS và service discovery
+### 9.3. DNS and Service Discovery
 
-Endpoint có thể thay đổi theo environment. Thay vì hardcode địa chỉ IP, DSL có thể tham chiếu service name hoặc DNS record do platform quản lý.
+Endpoints can vary by environment. Rather than hardcoding IP addresses, the DSL can reference service names or platform-managed DNS records.
 
 ### 9.4. TLS
 
-Production thường yêu cầu TLS cho traffic bên ngoài và có thể cả traffic nội bộ. DSL có thể tham chiếu certificate hoặc secret, nhưng việc cấp phát và rotation certificate thuộc provider hoặc certificate manager.
+Production typically requires TLS for external traffic and often internal traffic as well. The DSL can reference certificates or secrets, while certificate issuance and rotation belong to a provider or certificate manager.
 
-### 9.5. Kiểm tra connectivity
+### 9.5. Connectivity Checks
 
-Static validation có thể kiểm tra rule và reference. Một deployment preflight có thể kiểm tra DNS, route, port hoặc endpoint thực tế. Không nên coi cấu hình network hợp lệ là bằng chứng dịch vụ đích đang reachable.
+Static validation can verify rules and references. A deployment preflight can check actual DNS, routes, ports, or endpoints. Do not treat valid network configuration as proof that a target service is reachable.
 
-## 10. Tài nguyên, quota và capacity
+## 10. Resources, Quotas, and Capacity
 
-Môi trường có giới hạn tài nguyên. Một khai báo có thể hợp lệ về cú pháp nhưng không thể triển khai vì thiếu CPU, memory, IP, storage hoặc quota.
+Environments have resource limits. A declaration can be syntactically valid yet fail to deploy due to insufficient CPU, memory, IPs, storage, or quota.
 
-Ví dụ:
+Example:
 
 ~~~text
 service "orders-api" {
@@ -554,21 +554,21 @@ service "orders-api" {
 }
 ~~~
 
-### 10.1. Request và limit
+### 10.1. Requests and Limits
 
-Một số platform phân biệt tài nguyên được yêu cầu và mức tối đa. Request ảnh hưởng scheduling; limit kiểm soát mức sử dụng. Semantics chính xác phụ thuộc platform.
+Some platforms distinguish requested resources from maximum limits. Requests affect scheduling; limits cap consumption. Exact semantics depend on the platform.
 
-### 10.2. Quota
+### 10.2. Quotas
 
-Quota có thể giới hạn tổng CPU, memory, storage, số IP hoặc số resource. Tooling có thể truy vấn quota hiện tại để đánh giá plan.
+Quotas can restrict total CPU, memory, storage, IP count, or resource counts. Tooling can query current quotas to evaluate a plan.
 
-### 10.3. Capacity planning
+### 10.3. Capacity Planning
 
-Capacity planning xem xét tải dự kiến, peak traffic, số replica, overhead và khả năng tăng trưởng. Không nên chỉ nhân replicas với memory request mà bỏ qua sidecar, daemon, cache và hệ thống nền.
+Capacity planning considers expected load, peak traffic, replica counts, overhead, and growth headroom. Do not simply multiply replicas by memory request while ignoring sidecars, daemons, caches, and system overhead.
 
 ### 10.4. Autoscaling
 
-DSL có thể mô tả min/max replicas và metric:
+A DSL can declare min/max replicas and metrics:
 
 ~~~text
 autoscaling {
@@ -578,13 +578,13 @@ autoscaling {
 }
 ~~~
 
-Checker cần xác nhận min không lớn hơn max, metric được platform hỗ trợ và quota có thể đáp ứng giới hạn tối đa.
+The checker must verify `min` does not exceed `max`, the metric is supported by the platform, and quotas can accommodate the maximum bound.
 
-## 11. Dependency giữa các thành phần môi trường
+## 11. Dependencies Between Environment Components
 
-Ứng dụng thường phụ thuộc database, queue, cache, object storage, secret manager hoặc service bên ngoài.
+Applications commonly depend on databases, queues, caches, object storage, secret managers, or external services.
 
-Ví dụ:
+Example:
 
 ~~~text
 database "orders" {
@@ -599,15 +599,15 @@ service "orders-api" {
 }
 ~~~
 
-### 11.1. Dependency graph
+### 11.1. Dependency Graphs
 
-Toolchain có thể xây graph từ reference và dependency declaration. Graph giúp xác định thứ tự provisioning, readiness và cleanup.
+Toolchains can build graphs from references and dependency declarations. Graphs determine provisioning order, readiness, and cleanup.
 
-### 11.2. Dependency readiness
+### 11.2. Dependency Readiness
 
-Tài nguyên đã được tạo chưa chắc đã sẵn sàng. Database có thể cần khởi tạo schema, queue cần policy hoặc service cần pass health check.
+A created resource is not necessarily ready. A database may need schema initialization, a queue may need policies, or a service may need to pass health checks.
 
-DSL có thể định nghĩa readiness condition:
+A DSL can define readiness conditions:
 
 ~~~text
 waitFor database.orders {
@@ -616,28 +616,28 @@ waitFor database.orders {
 }
 ~~~
 
-### 11.3. Dependency cycle
+### 11.3. Dependency Cycles
 
-Nếu service A chờ B và B chờ A, rollout có thể deadlock. Checker nên phát hiện cycle khi quan hệ được mô hình hóa tĩnh.
+If service A waits for B and B waits for A, rollouts can deadlock. Checkers should detect cycles when relationships are modeled statically.
 
-### 11.4. External dependency
+### 11.4. External Dependencies
 
-Một API bên ngoài có thể không thuộc quyền quản lý của DSL. Khai báo nên mô tả endpoint, timeout, TLS và health expectation, nhưng không giả định toolchain có thể provision hoặc sửa hệ thống bên ngoài.
+An external API may lie outside the DSL's management authority. Declarations should describe endpoints, timeouts, TLS, and health expectations, without assuming the toolchain can provision or modify the external system.
 
-## 12. Artifact và version trong môi trường
+## 12. Artifacts and Versions in Environments
 
-Deployment environment nên nhận artifact đã được xác định rõ, không phụ thuộc vào tag thay đổi tùy ý.
+Deployment environments should receive well-identified artifacts, not depend on mutable tags.
 
-Artifact có thể là:
+Artifacts can be:
 
-- Container image.
-- JAR, WAR hoặc binary.
-- Static site bundle.
-- Serverless package.
-- Database migration bundle.
-- Configuration package.
+- Container images.
+- JARs, WARs, or binaries.
+- Static site bundles.
+- Serverless packages.
+- Database migration bundles.
+- Configuration packages.
 
-Ví dụ:
+Example:
 
 ~~~text
 artifact "orders-api" {
@@ -650,35 +650,35 @@ environment "staging" {
 }
 ~~~
 
-### 12.1. Immutable artifact
+### 12.1. Immutable Artifacts
 
-Artifact bất biến được nhận diện bằng version hoặc digest. Nếu tag có thể trỏ tới nội dung mới, deploy cùng tag không bảo đảm deploy cùng binary.
+Immutable artifacts are identified by version or digest. If a tag can point to new contents, deploying the same tag does not guarantee deploying the same binary.
 
-### 12.2. Build metadata
+### 12.2. Build Metadata
 
-Artifact có thể gắn:
+Artifacts can carry:
 
 - Source commit.
 - Build number.
-- Compiler và toolchain version.
+- Compiler and toolchain versions.
 - Dependency lockfile hash.
 - Build timestamp.
 - SBOM.
-- Signature hoặc provenance attestation.
+- Signature or provenance attestation.
 
-Metadata giúp truy vết artifact được tạo từ source và quy trình nào.
+Metadata traces which source and pipeline produced the artifact.
 
-### 12.3. Promote cùng artifact
+### 12.3. Promoting the Same Artifact
 
-Một artifact đã kiểm thử ở staging nên được promote lên production theo cùng digest. Environment configuration thay đổi theo target nhưng binary không bị build lại.
+An artifact tested in staging should be promoted to production by the exact same digest. Environment configuration changes per target, while the binary is not rebuilt.
 
 ### 12.4. Compatibility
 
-Một artifact có thể yêu cầu runtime version, database schema version hoặc platform capability tối thiểu. Checker nên xác nhận những điều kiện này trước khi deploy.
+An artifact may require minimum runtime versions, database schema versions, or platform capabilities. Checkers should verify these requirements before deployment.
 
-## 13. Build và deployment pipeline theo môi trường
+## 13. Build and Deployment Pipelines Across Environments
 
-Một pipeline thường đi qua build, test, staging và production.
+A pipeline typically flows through build, test, staging, and production.
 
 ~~~mermaid
 flowchart TD
@@ -695,31 +695,31 @@ flowchart TD
     K --> L[Health monitoring]
 ~~~
 
-### 13.1. Build stage
+### 13.1. Build Stage
 
-Build stage compile và package source, tạo artifact và metadata. Nó nên chạy trong môi trường được pin version để kết quả có thể tái lập.
+The build stage compiles and packages sources, producing artifacts and metadata. It should run in a version-pinned environment so results are reproducible.
 
-### 13.2. Test stage
+### 13.2. Test Stage
 
-Test stage xác minh unit, integration, contract và security behavior. Test environment cần dependency phù hợp và dữ liệu có thể reset.
+The test stage verifies unit, integration, contract, and security behavior. Test environments need appropriate dependencies and resettable data.
 
-### 13.3. Staging stage
+### 13.3. Staging Stage
 
-Staging xác nhận artifact và cấu hình hoạt động trên topology gần production. Có thể chạy smoke test, migration rehearsal, load test hoặc acceptance test.
+Staging verifies the artifact and configuration behave on a production-like topology. Smoke tests, migration rehearsals, load tests, or acceptance tests can run here.
 
-### 13.4. Production stage
+### 13.4. Production Stage
 
-Production deployment có thể yêu cầu phê duyệt, change window, rollout strategy và monitoring. Policy cần xác định điều kiện được phép tiếp tục hoặc dừng.
+Production deployment may require approvals, change windows, rollout strategies, and monitoring. Policies must define conditions allowing progression or halting.
 
-### 13.5. Pipeline là workflow có trạng thái
+### 13.5. Pipelines as Stateful Workflows
 
-Mỗi stage có thể thành công, thất bại, bị hủy hoặc chờ phê duyệt. DSL pipeline nên mô hình hóa trạng thái và điều kiện chuyển tiếp, thay vì chỉ là danh sách lệnh không có trạng thái.
+Each stage can succeed, fail, be cancelled, or await approval. A pipeline DSL should model states and transition conditions rather than being a stateless command list.
 
-## 14. Environment promotion
+## 14. Environment Promotion
 
-Promotion là quá trình đưa cùng một artifact hoặc release candidate từ môi trường có mức rủi ro thấp sang môi trường có mức rủi ro cao hơn.
+Promotion is the process of advancing the same artifact or release candidate from a lower-risk environment to a higher-risk environment.
 
-Ví dụ:
+Example:
 
 ~~~text
 release "orders-4.2" {
@@ -742,53 +742,53 @@ release "orders-4.2" {
 }
 ~~~
 
-### 14.1. Promotion gate
+### 14.1. Promotion Gates
 
-Gate là điều kiện phải đạt trước khi chuyển môi trường:
+Gates are conditions that must pass before advancing environments:
 
-- Test pass.
-- Security scan đạt policy.
-- Artifact signature hợp lệ.
-- Migration rehearsal thành công.
-- Staging smoke test pass.
-- Approval được cấp.
-- Change window đang mở.
+- Tests pass.
+- Security scans meet policy.
+- Artifact signature is valid.
+- Migration rehearsal succeeds.
+- Staging smoke tests pass.
+- Approval is granted.
+- Change window is open.
 
-### 14.2. Không build lại khi promote
+### 14.2. Do Not Rebuild During Promotion
 
-Nếu build lại ở từng môi trường, artifact có thể khác nhau dù source revision giống nhau. Promote cùng artifact giúp bảo đảm binary đã kiểm thử chính là binary được phát hành.
+If rebuilt per environment, artifacts can differ despite identical source revisions. Promoting the same artifact ensures the tested binary is the released binary.
 
-### 14.3. Environment-specific config
+### 14.3. Environment-Specific Config
 
-Configuration có thể được resolve theo môi trường khi promote. Cần ghi lại version hoặc hash của config đã dùng cho mỗi release để truy vết.
+Configuration can be resolved per environment during promotion. Record the version or hash of configuration used for each release for traceability.
 
-### 14.4. Promotion record
+### 14.4. Promotion Records
 
-Một promotion record có thể chứa artifact digest, environment source/target, approver, timestamp, config revision và verification result.
+A promotion record can contain artifact digest, source/target environments, approver, timestamp, config revision, and verification results.
 
-## 15. Validation và preflight trước deployment
+## 15. Validation and Preflight Before Deployment
 
-Trước khi thay đổi môi trường, toolchain nên kiểm tra càng nhiều điều kiện có thể xác minh càng tốt.
+Before modifying an environment, the toolchain should validate as many verifiable conditions as possible.
 
-Các lớp validation:
+Validation layers:
 
-1. Parse DSL và kiểm tra syntax.
-2. Resolve reference và type-check.
-3. Validate schema và environment overlay.
-4. Kiểm tra target capability.
-5. Kiểm tra artifact tồn tại và digest.
-6. Kiểm tra policy, identity và permission.
-7. Kiểm tra quota và resource constraints.
-8. Kiểm tra dependency và readiness expectation.
-9. Tạo plan và hiển thị tác động.
+1. Parse the DSL and check syntax.
+2. Resolve references and type-check.
+3. Validate schemas and environment overlays.
+4. Verify target capabilities.
+5. Verify artifact existence and digest.
+6. Check policies, identities, and permissions.
+7. Check quotas and resource constraints.
+8. Check dependencies and readiness expectations.
+9. Generate a plan and display impact.
 
-Ví dụ:
+Example:
 
 ~~~text
 deploy plan --environment staging
 ~~~
 
-Kết quả plan có thể cho biết:
+Plan output might show:
 
 ~~~text
 Environment: staging
@@ -808,25 +808,25 @@ Preflight:
 No changes have been applied.
 ~~~
 
-### 15.1. Static validation
+### 15.1. Static Validation
 
-Static validation chỉ cần DSL source, schema và metadata. Nó có thể phát hiện sai cú pháp, reference thiếu, field sai kiểu hoặc policy vi phạm.
+Static validation requires only DSL source, schemas, and metadata. It detects syntax errors, missing references, mistyped fields, or policy violations.
 
-### 15.2. Environment-aware validation
+### 15.2. Environment-Aware Validation
 
-Validation có thể cần kết nối target để đọc capability, quota, permission hoặc trạng thái tài nguyên. Kết quả phụ thuộc snapshot môi trường và có thể thay đổi trước lúc apply.
+Validation may need to connect to the target to read capabilities, quotas, permissions, or resource states. Results depend on an environment snapshot and can change before apply.
 
-### 15.3. Validation không phải guarantee
+### 15.3. Validation Is Not a Guarantee
 
-Preflight thành công không bảo đảm deploy sẽ thành công. Tài nguyên có thể thay đổi, network có thể lỗi hoặc service bên ngoài có thể unavailable sau bước kiểm tra. Cần xử lý lỗi trong lúc apply và verify sau deployment.
+A passing preflight does not guarantee deployment will succeed. Resources can change, networks can fail, or external services can become unavailable after checks. Handle errors during apply and verify after deployment.
 
-### 15.4. Read-only preflight
+### 15.4. Read-Only Preflight
 
-Nếu chỉ kiểm tra, tool nên dùng quyền đọc và không tạo hoặc sửa resource. Những thao tác có side effect cần được phân biệt rõ trong CLI và DSL.
+When only validating, tools should use read permissions and avoid creating or modifying resources. Operations with side effects must be clearly separated in the CLI and DSL.
 
-## 16. Deployment plan và apply
+## 16. Deployment Plan and Apply
 
-Plan mô tả thay đổi dự kiến; apply thực hiện thay đổi lên target.
+`plan` describes intended changes; `apply` executes changes against the target.
 
 ~~~mermaid
 flowchart TD
@@ -843,47 +843,47 @@ flowchart TD
 
 ### 16.1. Plan
 
-Plan nên mô tả resource nào được tạo, cập nhật, thay thế hoặc xóa. Với thay đổi quan trọng, cần hiển thị tác động như downtime, data migration hoặc quyền truy cập.
+A plan should describe which resources will be created, updated, replaced, or deleted. For significant changes, display impacts such as downtime, data migrations, or access permissions.
 
-### 16.2. Plan review
+### 16.2. Plan Review
 
-Người review cần thấy:
+Reviewers need to see:
 
-- Environment và target identity.
+- Environment and target identity.
 - Artifact digest.
 - Configuration revision.
 - Resource changes.
-- Policy result.
+- Policy results.
 - Approval requirements.
-- Thay đổi có destructive hay không.
+- Whether changes are destructive.
 
-### 16.3. Plan có thể stale
+### 16.3. Plans Can Become Stale
 
-Nếu trạng thái môi trường đổi sau khi plan được tạo, plan có thể không còn đúng. Tooling nên gắn plan với state version hoặc fingerprint và yêu cầu tính lại khi phát hiện thay đổi đáng kể.
+If environment state changes after a plan is generated, the plan may no longer be valid. Tooling should bind plans to a state version or fingerprint and require recalculation if significant drift is detected.
 
 ### 16.4. Apply
 
-Apply nên có thể theo dõi progress, cancellation, retry và partial failure. Nếu một phần tài nguyên đã được cập nhật trước khi lỗi xảy ra, cần biết state nào đã thay đổi và cách tiếp tục hoặc phục hồi.
+Apply should support progress tracking, cancellation, retries, and partial failure handling. If some resources were updated before an error occurred, track which state changed and how to resume or recover.
 
 ### 16.5. Idempotency
 
-Apply lặp lại nên hội tụ về desired state theo semantics của tool. Idempotency giúp retry sau lỗi mạng hoặc process restart, nhưng không có nghĩa mọi action đều không có tác động lặp. Migration hoặc action một lần cần cơ chế tracking riêng.
+Repeated apply operations should converge toward the desired state per tool semantics. Idempotency supports retrying after network errors or process restarts, though it does not mean every action is harmless to repeat. Migrations or one-shot actions require separate tracking mechanisms.
 
-## 17. Deployment strategies
+## 17. Deployment Strategies
 
-Chiến lược rollout quyết định cách phiên bản mới được đưa tới người dùng.
+Rollout strategies determine how a new version reaches users.
 
 ### 17.1. Recreate
 
-Dừng phiên bản cũ rồi tạo phiên bản mới. Cách này đơn giản nhưng có thể gây downtime.
+Stop the old version, then create the new version. This is simple but can cause downtime.
 
-### 17.2. Rolling update
+### 17.2. Rolling Update
 
-Thay từng nhóm instance. Trong thời gian rollout, phiên bản cũ và mới có thể chạy đồng thời. Cần kiểm tra tương thích API và database schema giữa hai phiên bản.
+Replace groups of instances incrementally. During rollout, old and new versions run simultaneously. Verify API and database schema compatibility between the two versions.
 
-### 17.3. Blue-green deployment
+### 17.3. Blue-Green Deployment
 
-Hai môi trường hoặc nhóm tài nguyên song song được duy trì. Phiên bản mới được triển khai vào nhóm inactive, kiểm tra xong rồi chuyển traffic.
+Two parallel environments or resource groups are maintained. The new version is deployed to the inactive group, verified, and then traffic is switched.
 
 ~~~mermaid
 flowchart LR
@@ -894,31 +894,31 @@ flowchart LR
     V --> S[Switch traffic]
 ~~~
 
-### 17.4. Canary deployment
+### 17.4. Canary Deployment
 
-Chỉ một phần traffic được gửi tới phiên bản mới. Nếu metrics và error rate đạt điều kiện, tỷ lệ traffic tăng dần.
+Only a fraction of traffic is routed to the new version. If metrics and error rates meet criteria, the traffic share increases gradually.
 
-### 17.5. Feature flag
+### 17.5. Feature Flags
 
-Feature flag tách việc deploy code khỏi việc bật tính năng. Flag có thể được cấu hình theo environment, tenant hoặc nhóm người dùng. Cần có owner, expiry và quy tắc xóa flag cũ.
+Feature flags decouple deploying code from enabling features. Flags can be configured by environment, tenant, or user group. Owners, expiry, and rules to remove stale flags are needed.
 
-### 17.6. Strategy theo khả năng ứng dụng
+### 17.6. Strategy Matched to Application Capabilities
 
-Không phải ứng dụng nào cũng hỗ trợ rolling hoặc blue-green an toàn. Stateful workload, singleton job hoặc schema migration có thể cần chiến lược riêng.
+Not every application safely supports rolling or blue-green deployments. Stateful workloads, singleton jobs, or schema migrations may require dedicated strategies.
 
-## 18. Health check và readiness
+## 18. Health Checks and Readiness
 
-Sau khi deploy, cần xác định service đã sẵn sàng phục vụ hay chưa.
+After deployment, verify whether the service is ready to serve requests.
 
-Các loại check thường gặp:
+Common check types:
 
-- Liveness: process còn hoạt động không?
-- Readiness: service có thể nhận traffic không?
-- Startup: ứng dụng đã hoàn tất khởi tạo chưa?
-- Dependency health: database, queue hoặc service cần thiết có hoạt động không?
-- Synthetic check: một luồng nghiệp vụ quan trọng có chạy được không?
+- Liveness: is the process still running?
+- Readiness: can the service accept traffic?
+- Startup: has the application finished initializing?
+- Dependency health: are required databases, queues, or services working?
+- Synthetic checks: does a critical business flow succeed?
 
-Ví dụ:
+Example:
 
 ~~~text
 service "orders-api" {
@@ -931,23 +931,23 @@ service "orders-api" {
 }
 ~~~
 
-### 18.1. Liveness và readiness khác nhau
+### 18.1. Liveness and Readiness Differ
 
-Liveness phát hiện process bị treo hoặc không thể phục hồi. Readiness xác định có nên gửi traffic vào instance. Nếu liveness phụ thuộc trực tiếp vào database tạm thời unavailable, platform có thể restart mọi instance liên tục.
+Liveness detects hung or unrecoverable processes. Readiness determines whether to route traffic to an instance. If liveness directly depends on a temporarily unavailable database, the platform might continuously restart every instance.
 
-### 18.2. Startup probe
+### 18.2. Startup Probes
 
-Ứng dụng khởi động lâu có thể cần startup probe để tránh bị đánh dấu unhealthy trước khi hoàn tất initialization.
+Slow-starting applications may need startup probes to avoid being marked unhealthy before initialization completes.
 
-### 18.3. Health check không nên tiết lộ thông tin
+### 18.3. Health Checks Must Not Expose Sensitive Information
 
-Endpoint health công khai không nên trả credential, connection string hoặc chi tiết nội bộ. Có thể cung cấp endpoint sâu hơn cho monitoring nội bộ với quyền phù hợp.
+Public health endpoints must not return credentials, connection strings, or internal details. Deeper endpoints can be provided for internal monitoring under appropriate access controls.
 
-## 19. Database migration trong môi trường triển khai
+## 19. Database Migrations in Deployment Environments
 
-Deployment ứng dụng thường cần thay đổi schema database. Migration là một phần của release và có thể ảnh hưởng tương thích giữa phiên bản cũ và mới.
+Application deployments often require database schema changes. Migrations are part of a release and can affect compatibility between old and new versions.
 
-Ví dụ:
+Example:
 
 ~~~text
 deployment "orders-api" {
@@ -958,116 +958,116 @@ deployment "orders-api" {
 }
 ~~~
 
-### 19.1. Expand and contract
+### 19.1. Expand and Contract
 
-Một cách giảm rủi ro:
+A risk-reducing approach:
 
-1. Expand: thêm column hoặc table mới mà phiên bản cũ vẫn hoạt động.
-2. Deploy code có thể đọc/ghi cấu trúc mới.
-3. Migrate dữ liệu.
-4. Xác nhận mọi consumer đã chuyển đổi.
-5. Contract: xóa cấu trúc cũ trong release sau.
+1. Expand: add new columns or tables while the old version continues working.
+2. Deploy code capable of reading/writing the new structure.
+3. Migrate data.
+4. Confirm all consumers have transitioned.
+5. Contract: remove old structures in a later release.
 
-### 19.2. Migration một lần
+### 19.2. Run-Once Migrations
 
-Migration cần được tracking theo version hoặc identifier để không chạy lặp ngoài ý muốn. Nếu deploy retry, engine phải biết migration nào đã hoàn tất.
+Migrations must be tracked by version or identifier so they do not re-run unintentionally. If deployment retries, the engine must know which migrations already completed.
 
-### 19.3. Backup và recovery
+### 19.3. Backup and Recovery
 
-Thay đổi schema có thể không rollback dễ dàng. Cần backup hoặc phương án phục hồi trước migration có rủi ro.
+Schema changes may not roll back easily. Backups or recovery plans are needed prior to risky migrations.
 
-### 19.4. Staging rehearsal
+### 19.4. Staging Rehearsal
 
-Chạy migration trên staging với dataset có quy mô và hình dạng phù hợp giúp ước lượng thời gian, lock và tác động. Dữ liệu staging cần được quản lý theo policy.
+Running migrations on staging with a dataset of realistic scale and shape helps estimate duration, locks, and impact. Staging data must be managed per policy.
 
-## 20. Observability trong từng môi trường
+## 20. Per-Environment Observability
 
-Môi trường triển khai cần khả năng quan sát để biết ứng dụng đang hoạt động ra sao.
+Deployment environments need observability to see how applications behave.
 
-Ba nhóm dữ liệu chính:
+Three main telemetry pillars:
 
-- Logs: sự kiện và thông tin chẩn đoán.
-- Metrics: số liệu định lượng như request rate, latency, error rate và saturation.
-- Traces: đường đi của request qua nhiều service.
+- Logs: events and diagnostic details.
+- Metrics: quantitative measures such as request rate, latency, error rate, and saturation.
+- Traces: request paths across multiple services.
 
-### 20.1. Environment labels
+### 20.1. Environment Labels
 
-Log, metric và trace nên có nhãn environment, service, version và region để phân biệt dữ liệu giữa staging và production.
+Logs, metrics, and traces should carry environment, service, version, and region labels to separate staging and production data.
 
-### 20.2. Alert policy
+### 20.2. Alert Policies
 
-Ngưỡng alert có thể khác theo môi trường. Development có thể ít alert hơn; production cần alert cho SLO, error budget, availability và resource saturation.
+Alert thresholds can vary by environment. Development may have fewer alerts; production needs alerts for SLOs, error budgets, availability, and resource saturation.
 
-### 20.3. Không log secret
+### 20.3. Do Not Log Secrets
 
-Environment-specific logging không được làm lộ token, password, PII hoặc request body nhạy cảm. Redaction cần được áp dụng trước khi dữ liệu tới log sink.
+Environment-specific logging must not expose tokens, passwords, PII, or sensitive request bodies. Redaction should be applied before data reaches log sinks.
 
-### 20.4. Deployment marker
+### 20.4. Deployment Markers
 
-Ghi lại thời điểm deploy, artifact digest và configuration revision giúp liên hệ thay đổi với sự thay đổi metrics hoặc lỗi.
+Recording deployment timestamps, artifact digests, and configuration revisions helps correlate changes with shifts in metrics or errors.
 
-## 21. Drift và reconciliation
+## 21. Drift and Reconciliation
 
-Drift là khác biệt giữa cấu hình mong muốn được mô tả trong DSL và trạng thái thực tế của môi trường.
+Drift is divergence between desired configuration described in the DSL and the actual state of the environment.
 
-Ví dụ:
+Examples:
 
-- DSL khai báo replicas = 4, nhưng operator thay thủ công thành 2.
-- DSL yêu cầu private network, nhưng firewall rule được mở rộng.
-- Artifact digest mong muốn khác digest đang chạy.
-- Secret reference đã đổi version nhưng workload chưa reload.
+- DSL declares `replicas = 4`, but an operator manually changed it to `2`.
+- DSL requires a private network, but firewall rules were broadened.
+- Desired artifact digest differs from the running digest.
+- A secret reference updated versions, but the workload has not reloaded.
 
-### 21.1. Drift detection
+### 21.1. Drift Detection
 
-Tool có thể đọc state hiện tại, chuẩn hóa về model và so sánh với desired state. Kết quả cần phân biệt thay đổi được quản lý bởi DSL với tài nguyên ngoài phạm vi.
+Tools can read current state, normalize it to the model, and compare with desired state. Results should distinguish DSL-managed changes from out-of-scope resources.
 
 ### 21.2. Reconciliation
 
-Reconciliation đưa actual state về gần desired state. Có thể chạy tự động hoặc theo yêu cầu.
+Reconciliation brings actual state back toward desired state. It can run automatically or on demand.
 
-### 21.3. Drift không phải lúc nào cũng cần tự sửa
+### 21.3. Drift Should Not Always Be Auto-Remediated
 
-Một thay đổi ngoài DSL có thể là hotfix khẩn cấp hoặc thay đổi đã được phê duyệt. Cần policy xác định có cảnh báo, yêu cầu review hay tự reconcile.
+An out-of-band change might be an emergency hotfix or an approved change. Policies must specify whether to alert, require review, or auto-reconcile.
 
 ### 21.4. Ownership
 
-Mỗi resource nên có owner hoặc controller rõ ràng. Nếu hai công cụ cùng quản lý một field, chúng có thể liên tục ghi đè lẫn nhau.
+Each resource should have a clear owner or controller. If two tools manage the same field, they can continuously overwrite each other.
 
-## 22. Rollback và recovery
+## 22. Rollback and Recovery
 
-Rollback đưa ứng dụng hoặc cấu hình về một trạng thái trước đó. Không phải mọi thay đổi đều có thể rollback đơn giản.
+Rollback returns an application or configuration to a previous state. Not all changes can be rolled back simply.
 
-### 22.1. Rollback artifact
+### 22.1. Artifact Rollback
 
-Nếu artifact mới lỗi, có thể deploy lại digest trước đó. Cần giữ artifact và metadata đủ lâu để rollback.
+If a new artifact fails, the previous digest can be redeployed. Retain artifacts and metadata long enough to support rollbacks.
 
-### 22.2. Rollback configuration
+### 22.2. Configuration Rollback
 
-Configuration revision trước có thể được áp dụng lại nếu schema và runtime vẫn tương thích.
+Previous configuration revisions can be reapplied if schemas and runtimes remain compatible.
 
-### 22.3. Database migration
+### 22.3. Database Migrations
 
-Migration có thể không đảo ngược an toàn. Expand-contract giúp giữ tương thích trong giai đoạn chuyển đổi. Với dữ liệu đã bị biến đổi, rollback có thể cần restore hoặc forward fix.
+Migrations may not reverse safely. Expand-contract preserves compatibility during transitions. For altered data, rollback may require restoring backups or applying a forward fix.
 
-### 22.4. Rollback trigger
+### 22.4. Rollback Triggers
 
-Trigger có thể gồm:
+Triggers can include:
 
-- Error rate vượt ngưỡng.
-- Readiness thất bại.
-- Latency tăng mạnh.
-- Synthetic transaction thất bại.
-- SLO burn rate vượt policy.
+- Error rate exceeding thresholds.
+- Readiness failures.
+- Latency spikes.
+- Failing synthetic transactions.
+- SLO burn rate exceeding policy.
 
-### 22.5. Recovery plan
+### 22.5. Recovery Plans
 
-Môi trường quan trọng cần có backup, restore procedure, recovery time objective (RTO) và recovery point objective (RPO). DSL có thể mô tả policy hoặc tham chiếu runbook, nhưng cần kiểm thử restore thực tế.
+Critical environments require backups, restore procedures, recovery time objectives (RTO), and recovery point objectives (RPO). The DSL can declare policies or reference runbooks, though actual restore testing is essential.
 
-## 23. Bảo mật và governance theo môi trường
+## 23. Security and Governance by Environment
 
-Mỗi môi trường có mức rủi ro khác nhau. Policy cần gắn với environment classification và được enforce ở nơi có thẩm quyền.
+Each environment carries a different risk level. Policies must be bound to environment classification and enforced at authoritative boundaries.
 
-Ví dụ:
+Example:
 
 ~~~text
 policy "production-baseline" {
@@ -1083,31 +1083,31 @@ environment "production" {
 }
 ~~~
 
-### 23.1. Separation of duties
+### 23.1. Separation of Duties
 
-Người viết source, người review và người phê duyệt production có thể là các vai trò khác nhau. Toolchain nên lưu lại danh tính và quyết định phê duyệt.
+Source authors, reviewers, and production approvers may be distinct roles. Toolchains should record identities and approval decisions.
 
-### 23.2. Least privilege
+### 23.2. Least Privilege
 
-Deployment identity chỉ nên có quyền trên target và resource cần thiết. Developer không nhất thiết cần quyền trực tiếp thay đổi production.
+Deployment identities should only hold permissions on required targets and resources. Developers do not necessarily need direct permission to modify production.
 
-### 23.3. Data classification
+### 23.3. Data Classification
 
-Environment có thể được phân loại theo loại dữ liệu được xử lý. Production có thể chứa dữ liệu nhạy cảm; test nên dùng synthetic hoặc masked data.
+Environments can be classified by the type of data processed. Production may hold sensitive data; test should use synthetic or masked data.
 
-### 23.4. Audit trail
+### 23.4. Audit Trails
 
-Ghi lại ai đã deploy artifact nào, vào môi trường nào, dùng config revision nào, plan nào và approval nào.
+Record who deployed which artifact, to which environment, using which config revision, which plan, and which approval.
 
-### 23.5. Policy as code
+### 23.5. Policy as Code
 
-Policy có thể được mô tả bằng DSL hoặc rule engine để kiểm tra tự động. Ví dụ cấm public database, yêu cầu encryption hoặc bắt buộc resource owner.
+Policies can be expressed in a DSL or rule engine for automated checks. For instance, forbidding public databases, requiring encryption, or mandating resource owners.
 
-## 24. Ephemeral environment và cleanup
+## 24. Ephemeral Environments and Cleanup
 
-Ephemeral environment giúp kiểm thử một thay đổi trong môi trường cô lập.
+Ephemeral environments help test a single change in isolation.
 
-Ví dụ:
+Example:
 
 ~~~text
 environment "preview-pr-482" {
@@ -1122,29 +1122,29 @@ environment "preview-pr-482" {
 
 ### 24.1. Isolation
 
-Mỗi preview environment nên có namespace, database/schema hoặc resource identity riêng để tránh ghi đè dữ liệu của preview khác.
+Each preview environment should have its own namespace, database/schema, or resource identity to avoid overwriting another preview's data.
 
-### 24.2. Cost limit
+### 24.2. Cost Limits
 
-Preview có thể tạo nhiều tài nguyên cùng lúc. Cần giới hạn replicas, storage, lifetime và số environment đang tồn tại.
+Previews can spin up many resources simultaneously. Cap replicas, storage, lifetimes, and concurrent active environments.
 
-### 24.3. Automatic cleanup
+### 24.3. Automatic Cleanup
 
-Khi branch hoặc pull request đóng, controller có thể xóa resource. Cleanup nên dựa vào owner tag hoặc environment ID, không dựa vào tên gần đúng.
+When a branch or pull request closes, controllers can delete resources. Cleanup should rely on owner tags or environment IDs rather than approximate name matching.
 
-### 24.4. Cleanup protection
+### 24.4. Cleanup Protection
 
-Production và môi trường dùng chung cần protection để tránh bị xóa bởi quy tắc TTL. Cleanup command cần xác minh target identity và policy.
+Production and shared environments need protection against accidental deletion by TTL rules. Cleanup commands must verify target identity and policy.
 
-### 24.5. Dữ liệu preview
+### 24.5. Preview Data
 
-Preview nên dùng fixture hoặc dữ liệu đã mask. Không sao chép dữ liệu production nhạy cảm vào môi trường tạm nếu không có quy trình được phê duyệt.
+Previews should use fixtures or masked data. Never copy sensitive production data into temporary environments without an approved process.
 
-## 25. Multi-environment và multi-region
+## 25. Multi-Environment and Multi-Region
 
-Một ứng dụng có thể triển khai ở nhiều region hoặc nhiều account.
+An application can deploy across multiple regions or accounts.
 
-Ví dụ:
+Example:
 
 ~~~text
 environment "production-asia" {
@@ -1160,62 +1160,62 @@ environment "production-europe" {
 }
 ~~~
 
-### 25.1. Shared configuration
+### 25.1. Shared Configuration
 
-Một phần cấu hình được chia sẻ, ví dụ artifact, application port và policy. Một phần khác phụ thuộc region, như endpoint, data residency và capacity.
+Some configuration is shared, such as artifacts, application ports, and policies. Other parts depend on region, such as endpoints, data residency, and capacity.
 
-### 25.2. Data residency
+### 25.2. Data Residency
 
-Một số hệ thống phải giữ dữ liệu trong region hoặc jurisdiction cụ thể. DSL có thể mô tả placement policy và checker xác nhận resource không bị triển khai sai vùng.
+Some systems must keep data within a specific region or jurisdiction. The DSL can express placement policies while checkers confirm resources are not deployed in disallowed regions.
 
 ### 25.3. Failover
 
-Multi-region có thể dùng active-active hoặc active-passive. Cần mô tả replication, routing, failover trigger và trạng thái database. Không nên coi chỉ có hai environment definition là đã có disaster recovery.
+Multi-region setups can be active-active or active-passive. Specify replication, routing, failover triggers, and database state. Do not assume having two environment definitions alone constitutes disaster recovery.
 
-### 25.4. Configuration consistency
+### 25.4. Configuration Consistency
 
-Tooling có thể so sánh các environment để phát hiện policy hoặc version bị lệch. Khác biệt có chủ đích cần được khai báo thành overlay thay vì chỉnh sửa thủ công.
+Tooling can compare environments to detect drifting policies or versions. Intentional differences should be declared as overlays rather than manual edits.
 
-## 26. Kiểm thử và xác minh môi trường
+## 26. Testing and Verifying Environments
 
-Một environment definition cần được kiểm tra cả về cấu trúc lẫn hành vi.
+An environment definition needs both structural and behavioral verification.
 
-### 26.1. Static validation
+### 26.1. Static Validation
 
-- Environment name và identity hợp lệ.
-- Target reference tồn tại trong catalog.
-- Region và platform được hỗ trợ.
-- Configuration đúng schema.
-- Required secret reference được khai báo.
-- Resource constraint hợp lệ.
-- Không có dependency cycle.
+- Environment names and identities are valid.
+- Target references exist in the catalog.
+- Regions and platforms are supported.
+- Configurations match the schema.
+- Required secret references are declared.
+- Resource constraints are valid.
+- No dependency cycles exist.
 
-### 26.2. Integration validation
+### 26.2. Integration Validation
 
-- Credential có thể xác thực.
-- Network route hoạt động.
-- Database endpoint reachable.
-- Artifact có thể pull hoặc download.
-- Permission đủ cho deployment operation.
+- Credentials authenticate successfully.
+- Network routes work.
+- Database endpoints are reachable.
+- Artifacts can be pulled or downloaded.
+- Permissions suffice for deployment operations.
 
-### 26.3. Post-deployment verification
+### 26.3. Post-Deployment Verification
 
-- Workload đã sẵn sàng.
-- Health check pass.
-- Synthetic request thành công.
-- Metrics và logs xuất hiện.
-- Dependency được kết nối.
-- Version đang chạy khớp artifact digest mong muốn.
+- Workloads are ready.
+- Health checks pass.
+- Synthetic requests succeed.
+- Metrics and logs appear.
+- Dependencies are connected.
+- Running version matches the desired artifact digest.
 
-### 26.4. Environment contract tests
+### 26.4. Environment Contract Tests
 
-Contract test có thể xác nhận một environment cung cấp đúng endpoint, protocol, schema và capability mà ứng dụng cần. Điều này hữu ích khi nhiều team sở hữu các service khác nhau.
+Contract tests confirm an environment provides the endpoints, protocols, schemas, and capabilities an application expects. This is valuable when different teams own different services.
 
-## 27. DSL và cách tổ chức file môi trường
+## 27. DSL and Organizing Environment Files
 
-Có nhiều cách tổ chức source:
+There are several ways to organize source files:
 
-### 27.1. Một file cho mỗi môi trường
+### 27.1. One File per Environment
 
 ~~~text
 environments/
@@ -1224,9 +1224,9 @@ environments/
     production.dsl
 ~~~
 
-Cách này dễ nhìn nhưng có thể lặp cấu hình.
+This is easy to read but can duplicate configuration.
 
-### 27.2. Base và overlay
+### 27.2. Base and Overlays
 
 ~~~text
 environments/
@@ -1236,9 +1236,9 @@ environments/
     production.overlay.dsl
 ~~~
 
-Cách này giảm lặp và làm rõ phần khác biệt.
+This reduces duplication and highlights differences.
 
-### 27.3. Module theo domain
+### 27.3. Modules by Domain
 
 ~~~text
 deploy/
@@ -1252,19 +1252,19 @@ deploy/
         production.dsl
 ~~~
 
-Chia theo domain giúp ownership rõ hơn trong project lớn.
+Splitting by domain clarifies ownership in large projects.
 
-### 27.4. Manifest và lockfile
+### 27.4. Manifests and Lockfiles
 
-Manifest có thể khai báo module, provider và version. Lockfile ghi lại dependency đã resolve. Điều này giúp build/deploy có kết quả ổn định hơn.
+Manifests can declare modules, providers, and versions. Lockfiles record resolved dependencies. This makes builds/deployments more consistent.
 
-### 27.5. Không chứa secret trong file source
+### 27.5. No Secrets in Source Files
 
-File môi trường nên tham chiếu secret provider hoặc variable source được quản lý. Không commit secret thật vào repository.
+Environment files should reference secret providers or managed variable sources. Never commit real secrets to repositories.
 
-## 28. CLI và thao tác với môi trường
+## 28. CLI and Environment Operations
 
-Toolchain có thể cung cấp các lệnh:
+A toolchain can provide commands such as:
 
 ~~~text
 dsl env list
@@ -1276,78 +1276,78 @@ dsl env diff staging production
 dsl env destroy preview-pr-482
 ~~~
 
-Tên lệnh chỉ là ví dụ. Mỗi lệnh cần nêu rõ:
+Command names are examples. Each command should clearly state:
 
 - Environment identity.
-- Target được truy cập.
-- Quyền cần thiết.
-- Có side effect hay không.
-- Output và exit code.
+- Target accessed.
+- Required permissions.
+- Whether it has side effects.
+- Output and exit codes.
 
-### 28.1. Explicit target
+### 28.1. Explicit Targets
 
-Với thao tác có tác động, nên yêu cầu environment hoặc target rõ ràng. Dùng default production ngầm có thể gây nhầm lẫn nguy hiểm.
+For impactful operations, require an explicit environment or target. Implicitly defaulting to production can cause dangerous mistakes.
 
-### 28.2. Dry run
+### 28.2. Dry Run
 
-Dry run có thể tạo plan mà không apply. Cần nói rõ mức độ mô phỏng: một số tool vẫn truy vấn API hoặc tạo temporary resource trong quá trình dry run.
+Dry runs can generate plans without applying changes. Clarify simulation fidelity: some tools still query APIs or create temporary resources during dry runs.
 
 ### 28.3. Confirmation
 
-Thao tác phá hủy hoặc tác động production có thể yêu cầu xác nhận, approval token hoặc policy gate. Confirmation nên hiển thị target identity đầy đủ để tránh thao tác nhầm môi trường.
+Destructive operations or production changes may require confirmation, an approval token, or a policy gate. Confirmations should show the full target identity to avoid acting on the wrong environment.
 
 ### 28.4. Status
 
-Status nên hiển thị artifact version, config revision, rollout state, health và thời điểm deploy gần nhất.
+Status should display artifact version, config revision, rollout state, health, and the most recent deployment timestamp.
 
-## 29. Những lỗi thiết kế thường gặp
+## 29. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi môi trường chỉ là tên dev/prod | Thiếu target, identity và policy | Mô hình hóa account, region, cluster và owner |
-| Build lại artifact ở từng môi trường | Binary khác nhau giữa các stage | Build once, promote cùng digest |
-| Copy toàn bộ cấu hình cho mỗi môi trường | Dễ drift và khó cập nhật | Dùng base plus overlay |
-| Ghi secret vào DSL source | Rò rỉ credential qua Git hoặc log | Dùng secret reference và workload identity |
-| Dùng chung credential mọi môi trường | Tăng phạm vi ảnh hưởng khi lộ secret | Identity và secret riêng theo environment |
-| Chọn target ngầm | Deploy nhầm môi trường | Yêu cầu target rõ và hiển thị identity |
-| Chỉ validate cú pháp | Thiếu quota, permission hoặc connectivity | Bổ sung environment-aware preflight |
-| Coi preflight là bảo đảm | State có thể đổi trước apply | Kiểm tra lại và xử lý lỗi lúc apply |
-| Không có rollout strategy | Có thể gây downtime | Chọn strategy phù hợp workload |
-| Không kiểm tra readiness | Traffic tới instance chưa sẵn sàng | Health/readiness checks |
-| Migration không tương thích | Phiên bản cũ hoặc mới có thể lỗi | Expand-contract và rehearsal |
-| Không lưu artifact digest | Khó biết binary đang chạy | Pin digest và ghi release metadata |
-| Không có drift detection | Thay đổi thủ công không được phát hiện | So sánh desired và actual state |
-| Ephemeral resource không cleanup | Tốn chi phí và tăng attack surface | Owner, TTL và cleanup policy |
-| Staging khác production quá nhiều | Test không phản ánh release thật | Giữ topology/policy tương đồng |
-| Cùng một tool quản lý resource không có ownership | Controller ghi đè lẫn nhau | Xác định resource owner rõ ràng |
+| Treating an environment as just a `dev`/`prod` name | Lacks target, identity, and policy | Model account, region, cluster, and owner |
+| Rebuilding artifacts per environment | Different binaries across stages | Build once, promote the same digest |
+| Copying entire configurations per environment | Prone to drift and hard to update | Use base plus overlays |
+| Writing secrets into DSL sources | Credential leaks via Git or logs | Use secret references and workload identities |
+| Sharing credentials across all environments | Expanded blast radius on secret leak | Separate identities and secrets per environment |
+| Implicit target selection | Deploying to the wrong environment | Require explicit target and show identity |
+| Syntax-only validation | Missing quotas, permissions, or connectivity | Add environment-aware preflight |
+| Treating preflight as a guarantee | State can change before apply | Re-check and handle errors during apply |
+| Missing rollout strategy | Can cause downtime | Choose a strategy suited to the workload |
+| Skipping readiness checks | Traffic sent to unready instances | Add health/readiness checks |
+| Incompatible migrations | Old or new versions fail | Use expand-contract and rehearsals |
+| Not saving artifact digests | Hard to know which binary is running | Pin digests and record release metadata |
+| Missing drift detection | Manual changes go unnoticed | Compare desired and actual state |
+| Uncleaned ephemeral resources | Wasted cost and expanded attack surface | Enforce owner, TTL, and cleanup policies |
+| Staging differs too much from production | Tests do not reflect real releases | Keep topology/policies aligned |
+| Unowned shared resources | Controllers overwrite each other | Define clear resource ownership |
 
-## 30. Quy trình thiết kế môi trường triển khai bằng DSL
+## 30. Workflow for Designing Deployment Environments with a DSL
 
-Khi xây dựng mô hình environment, có thể thực hiện theo các bước:
+When building an environment model, follow these steps:
 
-1. **Xác định environment classes:** local, development, test, staging, production và preview.
-2. **Định nghĩa identity:** organization, account, project, region, cluster và namespace.
-3. **Mô tả target capability:** platform, runtime, network và resource type được hỗ trợ.
-4. **Xác định application topology:** service, database, queue, storage và dependency.
-5. **Thiết kế base configuration:** các thuộc tính dùng chung và schema version.
-6. **Thiết kế overlay:** giá trị riêng theo environment, merge semantics và precedence.
-7. **Quản lý identity và secrets:** workload identity, secret reference, rotation và redaction.
-8. **Định nghĩa network policy:** ingress, egress, DNS, TLS và service discovery.
-9. **Đặt resource constraints:** requests, limits, quota và autoscaling.
-10. **Pin artifact và dependency:** digest, toolchain, module và lockfile.
-11. **Thiết kế deployment pipeline:** build, test, promote, approval và apply.
-12. **Chọn rollout strategy:** recreate, rolling, blue-green hoặc canary.
-13. **Định nghĩa readiness và observability:** health check, metrics, logs, traces và alerts.
-14. **Thiết kế drift và recovery:** reconciliation, rollback, backup và disaster recovery.
-15. **Thiết kế lifecycle:** tạo, cập nhật, expiry và cleanup.
-16. **Xây validation:** static, environment-aware, preflight và post-deployment verification.
-17. **Kiểm thử và audit:** environment contract tests, policy tests và deployment records.
+1. **Identify environment classes:** local, development, test, staging, production, and preview.
+2. **Define identity:** organization, account, project, region, cluster, and namespace.
+3. **Describe target capabilities:** supported platforms, runtimes, networks, and resource types.
+4. **Define application topology:** services, databases, queues, storage, and dependencies.
+5. **Design base configuration:** shared properties and schema version.
+6. **Design overlays:** per-environment values, merge semantics, and precedence.
+7. **Manage identities and secrets:** workload identity, secret references, rotation, and redaction.
+8. **Define network policies:** ingress, egress, DNS, TLS, and service discovery.
+9. **Set resource constraints:** requests, limits, quotas, and autoscaling.
+10. **Pin artifacts and dependencies:** digests, toolchains, modules, and lockfiles.
+11. **Design the deployment pipeline:** build, test, promote, approval, and apply.
+12. **Choose rollout strategies:** recreate, rolling, blue-green, or canary.
+13. **Define readiness and observability:** health checks, metrics, logs, traces, and alerts.
+14. **Design drift and recovery:** reconciliation, rollback, backups, and disaster recovery.
+15. **Design lifecycle:** creation, updates, expiry, and cleanup.
+16. **Build validation:** static, environment-aware, preflight, and post-deployment verification.
+17. **Test and audit:** environment contract tests, policy tests, and deployment records.
 
-Mỗi environment nên có owner, mục đích, dữ liệu được phép, target identity và quy trình thay đổi được tài liệu hóa.
+Every environment should have a documented owner, purpose, allowed data, target identity, and change process.
 
-## 31. Ví dụ tổng hợp: triển khai một ứng dụng qua ba môi trường
+## 31. Comprehensive Example: Deploying an Application Across Three Environments
 
-Giả sử một hệ thống có API orders, database PostgreSQL và background worker.
+Suppose a system consists of an orders API, a PostgreSQL database, and a background worker.
 
 ~~~text
 artifact "orders-api" {
@@ -1415,19 +1415,19 @@ environment "production" {
 }
 ~~~
 
-Đây là cú pháp minh họa; một DSL thực tế cần schema và grammar tương ứng.
+This syntax is illustrative; an actual DSL requires corresponding schemas and grammars.
 
 ### 31.1. Development
 
-Developer có thể deploy nhanh, dùng database riêng, bật log chi tiết và ít replica. Secret chỉ cấp quyền vào dữ liệu development.
+Developers can deploy quickly, use dedicated databases, enable verbose logging, and run few replicas. Secrets only grant access to development data.
 
 ### 31.2. Staging
 
-Staging dùng cùng artifact digest, database staging và secret staging. Nó chạy smoke test, contract test và kiểm tra rollout trước production.
+Staging uses the same artifact digests, a staging database, and staging secrets. It runs smoke tests, contract tests, and rollout verification prior to production.
 
 ### 31.3. Production
 
-Production dùng cùng artifact digest đã được xác minh, nhưng có resource sizing, secret, policy và rollout strategy riêng. Deployment có thể yêu cầu approval và theo dõi metrics trong canary window.
+Production uses the exact verified artifact digests, with its own resource sizing, secrets, policies, and rollout strategy. Deployment can require approval and monitor metrics during the canary window.
 
 ### 31.4. Promotion
 
@@ -1443,27 +1443,27 @@ flowchart LR
     H --> I[Monitor and record release]
 ~~~
 
-Artifact digest không đổi giữa các stage. Configuration revision và promotion record được lưu riêng cho từng environment.
+Artifact digests remain unchanged across stages. Configuration revisions and promotion records are stored separately per environment.
 
-## 32. Tiêu chí của một mô hình môi trường tốt
+## 32. Criteria for a Good Environment Model
 
-Một mô hình environment tốt làm rõ ứng dụng được triển khai ở đâu, bằng identity nào, với artifact nào, configuration nào và theo policy nào. Nó cho phép phân biệt trạng thái mong muốn với trạng thái thực tế, tạo plan trước khi apply và xác minh kết quả sau deployment.
+A good environment model clarifies where the application is deployed, under which identity, with which artifacts, which configuration, and under which policies. It distinguishes desired state from actual state, generates plans before applying, and verifies outcomes after deployment.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Environment có identity và owner rõ ràng không?
-- Build, test, staging và production có mục tiêu riêng không?
-- Cùng artifact digest có được promote qua các môi trường không?
-- Configuration dùng base và overlay với precedence xác định không?
-- Secret và identity có được tách riêng theo môi trường không?
-- Target platform và capability có được kiểm tra không?
-- Network, quota, dependency và readiness có được mô hình hóa không?
-- Preflight có phân biệt kiểm tra tĩnh và kiểm tra trạng thái thật không?
-- Plan có gắn với snapshot hoặc fingerprint của target không?
-- Rollout, migration và rollback có chiến lược phù hợp không?
-- Drift có được phát hiện và xử lý theo ownership policy không?
-- Ephemeral environment có TTL và cleanup không?
-- Metrics, logs, traces và deployment marker có đủ để vận hành không?
-- Audit record có thể truy vết artifact, config, approver và target không?
+- Do environments have clear identities and owners?
+- Do build, test, staging, and production have distinct goals?
+- Is the exact same artifact digest promoted across environments?
+- Does configuration use base and overlays with defined precedence?
+- Are secrets and identities separated per environment?
+- Are target platforms and capabilities verified?
+- Are networks, quotas, dependencies, and readiness modeled?
+- Does preflight distinguish static checks from live-state checks?
+- Are plans bound to target snapshots or fingerprints?
+- Do rollout, migration, and rollback have appropriate strategies?
+- Is drift detected and handled according to ownership policies?
+- Do ephemeral environments have TTLs and cleanup?
+- Are metrics, logs, traces, and deployment markers sufficient for operations?
+- Can audit records trace artifacts, configs, approvers, and targets?
 
-Môi trường triển khai là ngữ cảnh kết hợp giữa nền tảng, tài nguyên, cấu hình, identity, policy và trạng thái vận hành. Khi DSL mô tả các yếu tố đó bằng những khai báo có kiểu, reference rõ ràng và quy tắc promotion xác định, toolchain có thể xây dựng, kiểm tra và triển khai ứng dụng nhất quán qua nhiều môi trường. Điều này giúp release có thể tái lập, thay đổi có thể review và trạng thái production có thể quan sát, kiểm soát và phục hồi.
+A deployment environment is a context combining platform, resources, configuration, identity, policies, and operational state. When a DSL describes those elements with typed declarations, explicit references, and deterministic promotion rules, toolchains can build, test, and deploy applications consistently across multiple environments. This makes releases reproducible, changes reviewable, and production state observable, controllable, and recoverable.

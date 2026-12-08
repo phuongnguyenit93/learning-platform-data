@@ -1,161 +1,161 @@
-# Đặt tiêu chí chấp nhận cho tính đúng đắn, chất lượng và hiệu năng
+# Setting Acceptance Criteria for Correctness, Quality, and Performance
 
-Một truy vấn Elasticsearch trả về HTTP 200 chưa đủ để kết luận tính năng tìm kiếm đã hoạt động đúng. Kết quả có thể thiếu document, xếp hạng không phù hợp, aggregation đếm sai phạm vi, dữ liệu cập nhật chưa hiển thị hoặc độ trễ tăng mạnh khi nhiều người dùng truy cập đồng thời. Một đợt kiểm thử chỉ ghi nhận request thành công sẽ bỏ sót phần lớn những vấn đề này.
+An Elasticsearch query returning HTTP 200 is not enough to conclude a search feature works properly. Results may miss documents, rank poorly, miscount aggregation scopes, fail to surface updated data, or suffer steep latency spikes under concurrent traffic. A test pass that only verifies request success misses most of these defects.
 
-Tiêu chí chấp nhận (acceptance criteria) mô tả bằng điều kiện có thể quan sát và đo lường để quyết định một tính năng Elasticsearch đã đạt yêu cầu hay chưa. Tiêu chí cần bao phủ ba mặt:
+Acceptance criteria define observable, measurable conditions for deciding whether an Elasticsearch feature meets requirements. Criteria must span three dimensions:
 
-- **Tính đúng đắn:** hệ thống trả về đúng tập dữ liệu, trường, thứ tự, số liệu tổng hợp và trạng thái nhất quán theo hợp đồng đã xác định.
-- **Chất lượng tìm kiếm:** kết quả phù hợp với ý định truy vấn, tài liệu hữu ích xuất hiện đủ sớm trong danh sách và hành vi tìm kiếm ổn định trên bộ truy vấn đại diện.
-- **Hiệu năng:** hệ thống đáp ứng độ trễ, thông lượng và mức sử dụng tài nguyên đã cam kết trong một tải được mô tả rõ.
+- **Correctness:** the system returns the right datasets, fields, ordering, aggregated numbers, and consistent state according to the defined contract.
+- **Search quality:** results align with query intent, useful documents appear early enough in the list, and search behavior remains stable across a representative query set.
+- **Performance:** the system meets committed latency, throughput, and resource usage targets under a clearly described load.
 
-Các tiêu chí phải gắn với trường hợp sử dụng, dữ liệu kiểm thử, cấu hình cluster và cách đo. Một con số như “search phải nhanh” hoặc “kết quả phải chính xác” không thể làm điều kiện nghiệm thu vì không xác định được cách chứng minh.
+Criteria must tie back to specific use cases, test datasets, cluster configurations, and measurement methods. Statements like "search must be fast" or "results must be accurate" cannot serve as acceptance criteria because there is no way to prove they are met.
 
-## 1. Viết tiêu chí chấp nhận có thể kiểm chứng
+## 1. Writing verifiable acceptance criteria
 
-Một tiêu chí tốt trả lời được: kiểm thử tính năng nào, trên dữ liệu nào, trong điều kiện nào, đo bằng chỉ số gì và ngưỡng đạt là bao nhiêu.
+Good criteria answer: which feature is tested, on which dataset, under which conditions, measured by which metric, and against what passing threshold.
 
-### 1.1. Cấu trúc của một tiêu chí
+### 1.1. Structure of a criterion
 
-Có thể dùng cấu trúc sau:
+You can use the following structure:
 
-| Thành phần | Nội dung cần mô tả |
+| Component | What to describe |
 |---|---|
-| Đối tượng | API, index, alias, truy vấn hoặc luồng ingest được kiểm thử |
-| Điều kiện đầu vào | Mapping, analyzer, dữ liệu, quyền và trạng thái cluster |
-| Hành động | Request hoặc chuỗi thao tác cụ thể |
-| Kết quả mong đợi | ID, field, thứ tự, aggregation hoặc trạng thái phải quan sát được |
-| Phép đo | Assertion, metric, log hoặc báo cáo đánh giá |
-| Ngưỡng | Giá trị tối thiểu/tối đa hoặc điều kiện chính xác |
-| Môi trường | Phiên bản Elasticsearch, số node, shard, replica và tài nguyên |
-| Phạm vi | Bộ dữ liệu, truy vấn, tải và thời gian chạy |
-| Bằng chứng | Request, response, kết quả đo, phiên bản cấu hình và log liên quan |
+| Target | API, index, alias, query, or ingest pipeline under test |
+| Preconditions | Mapping, analyzer, data, permissions, and cluster state |
+| Action | Specific request or sequence of operations |
+| Expected outcome | Observable IDs, fields, ordering, aggregations, or state |
+| Measurement | Assertion, metric, log, or evaluation report |
+| Threshold | Minimum/maximum value or exact match condition |
+| Environment | Elasticsearch version, node count, shards, replicas, and resources |
+| Scope | Dataset, queries, load, and run duration |
+| Evidence | Requests, responses, measurements, config versions, and relevant logs |
 
-Ví dụ, tiêu chí “tìm kiếm sản phẩm nhanh” chưa đủ rõ. Có thể viết thành:
+For example, "product search is fast" is too vague. Instead, write:
 
-> Với bộ dữ liệu kiểm thử gồm 2 triệu sản phẩm, index đã hoàn tất ingest và refresh, cụm có 3 data node theo cấu hình chuẩn của môi trường staging, khi chạy workload tìm kiếm hỗn hợp ở mức 100 request/giây trong 20 phút ổn định, p95 latency phải không vượt quá 250 ms, p99 không vượt quá 500 ms và tỷ lệ lỗi request dưới 0,1%.
+> With a 2-million-product test dataset, after ingestion and refresh complete on a 3-data-node cluster matching standard staging sizing, running the mixed search workload at 100 requests/second over a 20-minute steady-state window must achieve p95 latency ≤ 250 ms, p99 ≤ 500 ms, and request error rate < 0.1%.
 
-Các con số trong ví dụ chỉ là ngưỡng minh họa. Khi đưa vào dự án, cần lấy yêu cầu sản phẩm, SLO hiện hành và baseline của hạ tầng làm căn cứ. Nếu không ghi rõ dataset, workload và cấu hình cluster, kết quả đo không thể so sánh đáng tin cậy.
+Numbers in this example are illustrative thresholds. In a real project, base thresholds on product requirements, existing SLOs, and infrastructure baselines. Without documenting dataset, workload, and cluster configuration, measurements cannot be compared reliably.
 
-### 1.2. Phân biệt yêu cầu, tiêu chí chấp nhận và bước kiểm thử
+### 1.2. Distinguishing requirements, acceptance criteria, and test steps
 
-- **Yêu cầu:** người dùng có thể tìm sản phẩm theo tên và mã sản phẩm.
-- **Tiêu chí chấp nhận:** tìm theo mã chính xác phải trả về đúng một sản phẩm; tìm theo tên phải trả về các sản phẩm liên quan theo bộ đánh giá relevance đã thống nhất.
-- **Bước kiểm thử:** gửi truy vấn mã chính xác, kiểm tra ID và số hit; sau đó chạy bộ truy vấn tên và tính nDCG@10.
+- **Requirement:** users can search products by name and product code.
+- **Acceptance criterion:** searching by exact code must return exactly one product; searching by name must return relevant products meeting the agreed relevance evaluation threshold.
+- **Test step:** send an exact-code query and verify ID and hit count; then run the name query suite and compute nDCG@10.
 
-Yêu cầu diễn đạt mục tiêu. Tiêu chí chấp nhận xác định trạng thái đạt. Bước kiểm thử mô tả thao tác tạo bằng chứng cho trạng thái đó.
+Requirements express goals. Acceptance criteria define passing states. Test steps specify the actions that produce evidence for those states.
 
-### 1.3. Đặt ngưỡng theo mức độ quan trọng
+### 1.3. Setting thresholds by criticality
 
-Không phải mọi API đều cần cùng ngưỡng. Truy vấn tra cứu mã đơn hàng có thể yêu cầu kết quả chính xác tuyệt đối; tìm kiếm toàn văn có thể chấp nhận thứ tự tương đối nếu các tài liệu phù hợp vẫn nằm trong top K; dashboard phân tích có thể chấp nhận số liệu gần đúng ở aggregation cardinality nếu yêu cầu nghiệp vụ cho phép.
+Not every API needs the same threshold. Order-code lookups may demand exact results; full-text search may tolerate relative ordering as long as relevant items stay in the top K; analytics dashboards may allow approximate cardinality counts if business rules permit.
 
-Hãy phân loại:
+Categorize accordingly:
 
-- **Bắt buộc chính xác:** quyền truy cập, tenant isolation, định danh, trạng thái thanh toán, số lượng nghiệp vụ cần đối soát chính xác.
-- **Được phép xấp xỉ:** xếp hạng tìm kiếm, vector ANN, cardinality aggregation hoặc thống kê ước lượng khi sản phẩm đã chấp thuận sai số.
-- **Có giới hạn thời gian:** thời gian dữ liệu mới xuất hiện sau ingest, thời gian hoàn tất reindex, thời gian phục hồi sau node failure.
-- **Có giới hạn tải:** latency, throughput, error rate và mức sử dụng tài nguyên trong workload đã mô tả.
+- **Must be exact:** access control, tenant isolation, identifiers, payment statuses, business counts requiring exact reconciliation.
+- **Approximation permitted:** search ranking, vector ANN, `cardinality` aggregations, or estimated statistics where error margins are approved by product.
+- **Time-bounded:** time until newly ingested data appears in search, reindex completion time, recovery time after node failures.
+- **Load-bounded:** latency, throughput, error rates, and resource consumption under a specified workload.
 
-Không áp dụng một ngưỡng chung cho các loại dữ liệu có hậu quả sai khác nhau. Một kết quả tìm kiếm gợi ý chưa tối ưu có mức ảnh hưởng khác với việc trả nhầm đơn hàng của tenant khác.
+Do not apply a uniform threshold across data with vastly different failure consequences. Suboptimal product recommendations have very different impact from leaking another tenant's orders.
 
-## 2. Chuẩn bị môi trường và dữ liệu kiểm thử
+## 2. Preparing test environments and data
 
-Một kết quả kiểm thử chỉ có ý nghĩa khi môi trường và dữ liệu đủ đại diện, có thể tái tạo.
+Test results are only meaningful when environments and datasets are representative and reproducible.
 
-### 2.1. Ghi lại cấu hình môi trường
+### 2.1. Recording environment configuration
 
-Mỗi báo cáo kiểm thử nên ghi ít nhất:
+Every test report should record at least:
 
-- Phiên bản Elasticsearch và phiên bản client.
-- Số node, vai trò node và cấu hình CPU, RAM, heap.
-- Số primary shard, replica và cách phân bổ shard.
-- Mapping, analyzer, normalizer, ingest pipeline và template.
-- Alias hoặc data stream được truy vấn.
-- Các setting ảnh hưởng đến search/indexing như refresh interval, query cache, thread pool và giới hạn truy vấn.
-- Snapshot hoặc mã phiên bản bộ dữ liệu.
-- Trạng thái cluster, shard allocation và tình trạng tải nền.
+- Elasticsearch version and client version.
+- Node count, node roles, and CPU, RAM, and heap sizing.
+- Primary shard count, replica count, and shard allocation.
+- Mappings, analyzers, normalizers, ingest pipelines, and templates.
+- Queried aliases or data streams.
+- Settings affecting search/indexing such as refresh interval, query cache, thread pools, and query limits.
+- Dataset snapshot or version identifier.
+- Cluster health, shard allocation, and background load status.
 
-Không so sánh hai lần benchmark nếu một lần chạy trên cluster ba node, một lần trên một node; hoặc nếu số shard, replica, heap và dataset khác nhau mà không ghi nhận. Những khác biệt này có thể lớn hơn ảnh hưởng của thay đổi code đang được đánh giá.
+Never compare two benchmark runs if one ran on a 3-node cluster and the other on 1 node, or if shard counts, replicas, heap, and datasets changed without notation. Those differences can dwarf the effect of the code change being evaluated.
 
-### 2.2. Xây dựng bộ dữ liệu đại diện
+### 2.2. Building representative datasets
 
-Bộ dữ liệu cần có cả bản ghi phổ biến và các trường hợp biên. Với một hệ thống tìm kiếm sản phẩm, có thể gồm:
+Datasets need both common records and boundary cases. For a product search system, include:
 
-| Nhóm dữ liệu | Ví dụ cần có | Mục đích |
+| Data group | Examples to include | Purpose |
 |---|---|---|
-| Văn bản phổ biến | Tên sản phẩm thông dụng | Đánh giá truy vấn thường gặp |
-| Văn bản hiếm | Tên ít xuất hiện, thuật ngữ chuyên ngành | Kiểm tra khả năng tìm đúng tài liệu |
-| Dấu và Unicode | Tiếng Việt có dấu, không dấu, ký tự đặc biệt | Kiểm tra analyzer và chuẩn hóa |
-| Định danh | SKU, mã đơn hàng, ID | Kiểm tra exact match |
-| Trường thiếu | Không có mô tả, ảnh hoặc thuộc tính tùy chọn | Kiểm tra missing/null |
-| Giá trị biên | Giá 0, số lớn, ngày sát ranh giới | Kiểm tra kiểu dữ liệu và range |
-| Quan hệ lồng nhau | Danh sách biến thể hoặc thuộc tính | Kiểm tra nested query/aggregation |
-| Nhiều tenant | Cùng tên hoặc mã ở tenant khác nhau | Kiểm tra lọc và cách ly dữ liệu |
-| Dữ liệu trùng | Nhiều tài liệu có nội dung gần giống | Kiểm tra duplicate và ranking |
-| Dữ liệu cập nhật | Một document thay đổi nhiều lần | Kiểm tra version và độ trễ hiển thị |
+| Common text | Everyday product names | Evaluate frequent queries |
+| Rare text | Low-frequency names, domain jargon | Verify precision on niche items |
+| Diacritics and Unicode | Accented/unaccented Vietnamese, special characters | Verify analyzers and normalization |
+| Identifiers | SKUs, order codes, IDs | Verify exact matching |
+| Missing fields | Missing descriptions, images, or optional attributes | Verify missing/`null` behavior |
+| Boundary values | Zero price, huge numbers, boundary dates | Verify types and range queries |
+| Nested relationships | Variant or attribute lists | Verify nested queries/aggregations |
+| Multi-tenant | Identical names or codes across tenants | Verify filtering and data isolation |
+| Duplicate-like data | Near-identical documents | Verify deduplication and ranking |
+| Updated data | Documents updated repeatedly | Verify versioning and visibility lag |
 
-Không chỉ tạo dữ liệu ngẫu nhiên. Dataset phải phản ánh phân bố thực tế: độ dài văn bản, số lượng field, tỷ lệ giá trị thiếu, cardinality, độ lệch giữa các tenant và tần suất cập nhật. Dữ liệu sản xuất chỉ nên được dùng sau khi đã xử lý thông tin nhạy cảm và được phép theo chính sách của tổ chức.
+Do not rely purely on random generation. Datasets must mirror realistic distributions: text lengths, field counts, missing-value rates, cardinalities, tenant skew, and update rates. Production data should only be used after scrubbing sensitive information and receiving organizational approval.
 
-### 2.3. Tạo bộ truy vấn chuẩn và nhãn liên quan
+### 2.3. Building benchmark queries and relevance labels
 
-Để đánh giá chất lượng tìm kiếm, cần một tập truy vấn đại diện và một tập nhãn cho biết document nào phù hợp với từng truy vấn. Tập này thường được gọi là relevance judgments hoặc qrels.
+To evaluate search quality, maintain a representative query set and labels indicating which documents are relevant to each query—commonly called relevance judgments or qrels.
 
-Ví dụ:
+Example:
 
-| Query ID | Truy vấn | Document phù hợp | Mức liên quan |
+| Query ID | Query | Relevant documents | Relevance ratings |
 |---|---|---|---:|
 | Q01 | tai nghe bluetooth | P100, P105, P108 | 3, 2, 1 |
 | Q02 | SKU-A100 | P100 | 3 |
 | Q03 | điện thoại pin lâu | P210, P215 | 3, 2 |
 | Q04 | áo khoác chống nước | P330, P331 | 3, 2 |
-| Q05 | sản phẩm không tồn tại | Không có | 0 |
+| Q05 | sản phẩm không tồn tại | None | 0 |
 
-Có thể dùng thang điểm 0-3: 0 là không liên quan, 1 là liên quan yếu, 2 là phù hợp và 3 là rất phù hợp. Người gán nhãn cần có hướng dẫn thống nhất. Nếu nhiều người đánh giá, nên kiểm tra mức độ đồng thuận và xử lý các trường hợp bất đồng trước khi dùng qrels làm chuẩn nghiệm thu.
+A 0–3 scale works well: 0 is irrelevant, 1 is weakly relevant, 2 is relevant, and 3 is highly relevant. Assessors need consistent guidelines. With multiple assessors, measure agreement and adjudicate disagreements before using qrels as acceptance criteria.
 
-Không dùng chính thứ tự kết quả hiện tại của Elasticsearch để tự tạo nhãn chuẩn. Làm như vậy sẽ biến kết quả đang được kiểm thử thành đáp án của chính nó.
+Never generate ground-truth labels directly from Elasticsearch's current result ordering. Doing so turns the system under test into its own answer key.
 
-### 2.4. Quản lý fixture và khả năng tái tạo
+### 2.4. Managing fixtures and reproducibility
 
-Bộ dữ liệu, qrels, truy vấn, mapping và ngưỡng phải được quản lý phiên bản. Một báo cáo cần chỉ ra đúng phiên bản của từng thành phần. Khi dữ liệu chuẩn thay đổi, cần ghi lý do và đánh giá lại baseline; không âm thầm thay qrels để làm cho một lần chạy đạt.
+Datasets, qrels, queries, mappings, and thresholds must be versioned. Reports must cite the exact version of every artifact. When benchmark datasets change, document the reason and re-establish baselines; never silently edit qrels to make a run pass.
 
-Với kiểm thử tích hợp, tạo index riêng cho mỗi test run hoặc dùng tên index có mã run. Sau kiểm thử, xóa fixture theo vòng đời đã định. Tránh để test chạy trên index dùng chung với người dùng hoặc job khác.
+For integration tests, create a fresh index per test run or include a run ID in index names. Clean up fixtures per lifecycle policy afterward. Avoid running tests on shared indices touched by other users or jobs.
 
-## 3. Tiêu chí cho tính đúng đắn của dữ liệu và truy vấn
+## 3. Acceptance criteria for data and query correctness
 
-Tính đúng đắn phải được kiểm tra từ lúc dữ liệu được ghi vào index cho đến khi API trả kết quả.
+Correctness must be verified from the moment data enters the index until the API returns results.
 
-### 3.1. Mapping và kiểu dữ liệu
+### 3.1. Mappings and field types
 
-Các tiêu chí nên bao gồm:
+Criteria should cover:
 
-- Trường định danh được ánh xạ đúng kiểu, thường là **keyword** khi cần so khớp chính xác.
-- Trường văn bản được ánh xạ **text** với analyzer đúng mục đích; multi-field được tạo khi cần cả full-text và exact filter/sort.
-- Số tiền, số lượng và điểm số dùng kiểu số phù hợp; không để số thập phân nghiệp vụ bị chuyển thành kiểu không phù hợp.
-- Ngày giờ có format rõ ràng và timezone được thống nhất.
-- Trường nested được truy vấn bằng nested query khi cần giữ quan hệ giữa các thuộc tính trong cùng phần tử.
-- Dynamic mapping không tự tạo kiểu sai khi dữ liệu đầu vào không đồng nhất.
-- Trường bắt buộc và quy tắc reject/quarantine dữ liệu lỗi được xác định.
+- Identifier fields are mapped appropriately, usually as **keyword** when exact matching is needed.
+- Text fields are mapped as **text** with purpose-built analyzers; multi-fields are created when both full-text search and exact filtering/sorting are required.
+- Monetary amounts, quantities, and scores use suitable numeric types; avoid converting business decimals into imprecise types.
+- Dates specify clear formats and consistent timezones.
+- Nested fields are queried with `nested` queries when relationships within the same array element must hold.
+- Dynamic mapping cannot infer inconsistent types on heterogeneous input.
+- Required fields and reject/quarantine rules for malformed data are defined.
 
-Có thể kiểm tra mapping:
+Inspect mappings with:
 
-~~~http
+```http
 GET /products-v1/_mapping
-~~~
+```
 
-Và kiểm tra khả năng tương thích kiểu trường trên nhiều index:
+And check field type compatibility across multiple indices:
 
-~~~http
+```http
 POST /products-*/_field_caps?fields=product_id,name,name.keyword,price,created_at
-~~~
+```
 
-Tiêu chí có thể là: mọi backing index mà alias đọc tới phải có kiểu tương thích cho các trường được sort, filter và aggregate. Nếu một index ánh xạ **price** thành keyword còn index khác ánh xạ thành double, truy vấn range hoặc aggregation có thể lỗi hoặc cho kết quả không đồng nhất.
+A criterion might state: every backing index read through an alias must share compatible types for all sorted, filtered, and aggregated fields. If one index maps **price** as `keyword` and another maps it as `double`, range queries or aggregations can fail or yield inconsistent outcomes.
 
-### 3.2. Analyzer và chuẩn hóa văn bản
+### 3.2. Analyzers and text normalization
 
-Analyzer quyết định văn bản được tách token và chuẩn hóa ra sao. Vì vậy, cần kiểm thử cả cấu hình analyzer lẫn kết quả truy vấn thực tế.
+Analyzers govern how text is tokenized and normalized. Therefore, verify both analyzer configurations and live query outputs.
 
-Ví dụ kiểm tra analyzer:
+Example analyzer check:
 
-~~~http
+```http
 POST /products-v1/_analyze
 Content-Type: application/json
 
@@ -163,23 +163,23 @@ Content-Type: application/json
   "analyzer": "standard",
   "text": "Tai nghe Bluetooth chống ồn"
 }
-~~~
+```
 
-Tiêu chí có thể kiểm tra:
+Criteria to verify:
 
-- Chuỗi đầu vào được tách thành token theo quy tắc đã chọn.
-- Quy tắc lowercase, stemming, synonym hoặc stop words cho kết quả dự kiến.
-- Chuỗi tiếng Việt có dấu và không dấu được xử lý theo yêu cầu sản phẩm.
-- Tokenizer không làm mất mã định danh hoặc ký tự có ý nghĩa.
-- Thay đổi analyzer không làm hỏng truy vấn đang được hỗ trợ.
+- Input strings tokenize according to the chosen rules.
+- Lowercasing, stemming, synonyms, and stopword rules yield expected results.
+- Accented and unaccented Vietnamese strings behave according to product requirements.
+- Tokenizers do not strip identifiers or meaningful characters.
+- Analyzer changes do not break existing supported queries.
 
-Không mặc định rằng bỏ dấu tiếng Việt luôn đúng. Tìm kiếm không dấu có thể hữu ích nhưng cần thiết kế analyzer hoặc trường chuẩn hóa riêng, sau đó kiểm thử va chạm từ và mức độ phù hợp. Ví dụ, hai tên khác nhau có thể trở nên giống nhau sau khi bỏ dấu; tiêu chí phải xác định cách xếp hạng hoặc hiển thị trong trường hợp đó.
+Do not assume stripping Vietnamese diacritics is always right. Accent-insensitive search can be helpful, yet it requires a dedicated analyzer or normalized field tested for term collisions and relevance impact. For instance, two distinct names may collapse into the same form once accents are stripped; criteria must define how ranking or display behaves in such cases.
 
-### 3.3. Kết quả truy vấn và điều kiện lọc
+### 3.3. Query results and filter conditions
 
-Với truy vấn có đáp án xác định, kiểm tra tập ID trả về, không chỉ kiểm tra số hit. Ví dụ:
+For queries with deterministic answers, verify the returned ID set rather than only checking hit counts. Example:
 
-~~~http
+```http
 POST /products-v1/_search
 Content-Type: application/json
 
@@ -200,38 +200,38 @@ Content-Type: application/json
     { "sku": "asc" }
   ]
 }
-~~~
+```
 
-Các assertion nên xác nhận:
+Assertions should verify:
 
-1. Chỉ ID mong đợi xuất hiện.
-2. Không có document thuộc tenant khác.
-3. Các filter về trạng thái, thời gian và phân quyền được áp dụng.
-4. Trường bắt buộc có mặt và có kiểu/giá trị đúng.
-5. Tổng số hit đúng nếu yêu cầu đếm chính xác.
-6. Thứ tự ổn định khi sort theo khóa đã xác định.
+1. Only expected IDs appear.
+2. Zero documents from other tenants appear.
+3. Status, time, and authorization filters apply properly.
+4. Required fields are present with accurate types/values.
+5. Total hits match when exact counting is required.
+6. Ordering is deterministic when sorting on the defined key.
 
-Nếu dùng **track_total_hits** với giới hạn mặc định hoặc một ngưỡng số lượng, response có thể chỉ cho biết tổng hit là ít nhất một giá trị. Khi cần so sánh chính xác tổng số, bật đếm chính xác trong test hoặc kiểm tra quan hệ của total hits; không diễn giải giá trị lower bound thành tổng tuyệt đối.
+When using **track_total_hits** with its default cap or a bounded limit, the response may return only a lower bound. When exact totals are required, enable exact counting in tests or assert the `total.relation`; never interpret a lower bound as an exact total.
 
-### 3.4. Pagination và tính ổn định của kết quả
+### 3.4. Pagination and result stability
 
-Kiểm thử pagination cần đảm bảo không bỏ sót hoặc lặp document giữa các trang. Với offset pagination, kiểm tra các trang trong phạm vi hỗ trợ và giới hạn **index.max_result_window**. Với tập dữ liệu lớn, ưu tiên PIT kết hợp **search_after**.
+Pagination tests must ensure no documents are skipped or duplicated across pages. For offset pagination, test pages within supported limits and `index.max_result_window`. For large datasets, prefer PIT combined with **search_after**.
 
-Tiêu chí ví dụ:
+Example criteria:
 
-- Hợp của ID ở mọi trang bằng đúng tập ID kỳ vọng.
-- Không có ID xuất hiện lặp giữa các trang.
-- Sort có tie-breaker ổn định khi nhiều document có cùng giá trị sort.
-- PIT được đóng khi hoàn tất và không bị giữ lâu hơn thời hạn cần thiết.
-- Nếu PIT hết hạn, ứng dụng trả lỗi có thể xử lý và khởi tạo lại phiên phân trang theo hợp đồng API.
+- Union of IDs across all pages equals the expected ID set.
+- Zero duplicate IDs appear across pages.
+- Sorts include a deterministic tie-breaker when multiple documents share sort values.
+- PIT contexts close upon completion and are not held longer than necessary.
+- When a PIT expires, the application returns a handleable error and reinitializes pagination per the API contract.
 
-Không kiểm thử phân trang chỉ bằng cách kiểm tra trang đầu. Lỗi sort hoặc tie-breaker thường chỉ xuất hiện khi nhiều document có cùng giá trị hoặc khi dữ liệu thay đổi trong lúc client đang lật trang.
+Never test pagination on the first page alone. Sorting or tie-breaker defects typically appear only when multiple documents tie or when underlying data updates mid-pagination.
 
-### 3.5. Aggregation và thống kê
+### 3.5. Aggregations and statistics
 
-Aggregation cần được kiểm tra bằng tập dữ liệu nhỏ có thể tính đáp án độc lập. Ví dụ, tổng số sản phẩm theo trạng thái, tổng doanh thu theo ngày hoặc số sản phẩm theo danh mục.
+Verify aggregations on small datasets where answers can be calculated independently—for instance, product counts by status, daily revenue totals, or counts per category.
 
-~~~http
+```http
 POST /products-v1/_search
 Content-Type: application/json
 
@@ -254,57 +254,57 @@ Content-Type: application/json
     }
   }
 }
-~~~
+```
 
-Kiểm tra:
+Verify:
 
-- Bucket có đúng key và document count không.
-- Tổng hoặc trung bình có đúng với cách tính độc lập không.
-- Filter của aggregation có cùng phạm vi với nghiệp vụ không.
-- Pipeline aggregation có xử lý đúng bucket thiếu và giá trị null không.
-- Kết quả có bị giới hạn bởi size hoặc số bucket không.
+- Buckets contain expected keys and document counts.
+- Sums or averages match independent calculations.
+- Aggregation filters match the intended business scope.
+- Pipeline aggregations handle empty buckets and `null` values properly.
+- Results are not silently truncated by `size` or bucket caps.
 
-Một số aggregation có tính xấp xỉ hoặc phân phối tính toán giữa shard. Ví dụ, **cardinality** ước lượng số giá trị duy nhất; **terms** trên nhiều shard có thể có sai số bucket. Nếu tiêu chí yêu cầu số chính xác, phải chọn phương pháp phù hợp hoặc đặt giới hạn sai số được chấp thuận. Với composite aggregation, kiểm tra pagination qua toàn bộ bucket bằng **after_key**, tránh chỉ xác minh trang đầu.
+Some aggregations are approximate or distributed across shards. For example, **cardinality** estimates unique counts, and **terms** across shards can incur bucket-count error. If exact counts are required, pick an exact method or specify an acceptable error margin. For `composite` aggregations, paginate across all buckets via **after_key** rather than inspecting only the first page.
 
-### 3.6. Ingest, cập nhật và xóa
+### 3.6. Ingest, updates, and deletes
 
-Kiểm thử luồng ghi cần xác nhận:
+Write-flow tests must verify:
 
-- Document hợp lệ được index vào đúng index hoặc alias.
-- Document không hợp lệ bị từ chối hoặc chuyển sang luồng xử lý lỗi theo hợp đồng.
-- Retry cùng sự kiện không tạo bản ghi trùng.
-- Sự kiện cũ không ghi đè phiên bản mới nếu hệ thống dùng external versioning.
-- Bulk response được kiểm tra từng item; HTTP 200 không đồng nghĩa mọi item thành công.
-- Cập nhật và xóa có thể quan sát được trong khoảng thời gian nhất quán đã cam kết.
-- Tombstone hoặc chính sách xóa không làm dữ liệu cũ sống lại khi sự kiện được replay.
+- Valid documents index into the right index or alias.
+- Invalid documents are rejected or routed to error handling per contract.
+- Retrying the same event creates no duplicates.
+- Stale events do not overwrite newer versions when external versioning is used.
+- Bulk responses are inspected per item; HTTP 200 does not mean every item succeeded.
+- Updates and deletes become visible within the committed consistency window.
+- Tombstones or deletion policies prevent old data from resurrecting during event replays.
 
-Elasticsearch là near-real-time. Nếu kiểm thử cần chờ document xuất hiện trong search ngay sau khi index, có thể dùng **refresh=wait_for** trong test hoặc chờ theo điều kiện có timeout. Tránh ép refresh sau từng document trong benchmark vì sẽ làm sai lệch hiệu năng so với vận hành bình thường.
+Elasticsearch is near-real-time. When tests need documents immediately searchable after indexing, use **refresh=wait_for** in tests or poll with a bounded timeout. Avoid forcing refreshes after every document in performance benchmarks, as that distorts behavior relative to normal operation.
 
-## 4. Tiêu chí chất lượng và độ phù hợp của kết quả tìm kiếm
+## 4. Criteria for search quality and relevance
 
-Một kết quả đúng về mặt cú pháp vẫn có thể không hữu ích với người dùng. Đánh giá relevance cần dùng truy vấn đại diện, nhãn liên quan và chỉ số xếp hạng.
+A syntactically valid result can still be unhelpful to users. Evaluating relevance requires representative queries, relevance labels, and ranking metrics.
 
-### 4.1. Chọn chỉ số phù hợp
+### 4.1. Choosing the right metrics
 
-| Chỉ số | Ý nghĩa | Phù hợp khi |
+| Metric | Meaning | Best suited when |
 |---|---|---|
-| Precision@K | Tỷ lệ kết quả trong top K được gán là liên quan | Muốn hạn chế kết quả không phù hợp |
-| Recall@K | Tỷ lệ tài liệu liên quan được tìm thấy trong top K | Muốn tránh bỏ sót tài liệu |
-| MRR | Nghịch đảo thứ hạng của kết quả liên quan đầu tiên, lấy trung bình | Người dùng thường chọn kết quả đầu tiên phù hợp |
-| nDCG@K | Đánh giá thứ hạng có xét mức độ liên quan theo thang điểm | Có nhiều mức relevance và thứ tự quan trọng |
-| Zero-result rate | Tỷ lệ truy vấn không trả kết quả | Theo dõi truy vấn không có hit |
-| Query success rate | Tỷ lệ truy vấn có ít nhất một kết quả đáp ứng tiêu chí | Theo dõi khả năng đáp ứng nhu cầu cơ bản |
+| Precision@K | Share of top-K results labeled relevant | Limiting irrelevant results is critical |
+| Recall@K | Share of all relevant documents found in top K | Avoiding missed documents is critical |
+| MRR | Average reciprocal rank of the first relevant result | Users typically click the first good match |
+| nDCG@K | Graded ranking quality accounting for position | Multiple relevance grades and ordering matter |
+| Zero-result rate | Share of queries returning zero hits | Tracking empty-result queries |
+| Query success rate | Share of queries returning at least one acceptable result | Tracking baseline fulfillment |
 
 Precision@K:
 
 \[
-Precision@K = \frac{\text{số kết quả liên quan trong top K}}{K}
+Precision@K = \frac{\text{relevant results in top K}}{K}
 \]
 
 Recall@K:
 
 \[
-Recall@K = \frac{\text{số tài liệu liên quan trong top K}}{\text{tổng tài liệu liên quan}}
+Recall@K = \frac{\text{relevant documents in top K}}{\text{total relevant documents}}
 \]
 
 MRR:
@@ -313,374 +313,374 @@ MRR:
 MRR = \frac{1}{|Q|}\sum_{q \in Q}\frac{1}{rank_q}
 \]
 
-Trong đó, \(rank_q\) là vị trí của kết quả liên quan đầu tiên cho truy vấn \(q\). Nếu không có kết quả phù hợp, đóng góp của truy vấn đó bằng 0.
+Where \(rank_q\) is the position of the first relevant result for query \(q\). If no relevant result appears, that query contributes 0.
 
-nDCG@K hữu ích khi nhãn relevance có nhiều cấp. Nó so sánh discounted cumulative gain của thứ tự thực tế với thứ tự lý tưởng; tài liệu rất phù hợp xuất hiện sớm sẽ đóng góp nhiều điểm hơn tài liệu chỉ liên quan yếu.
+nDCG@K works well when relevance labels have multiple grades. It compares the discounted cumulative gain of the actual ordering against the ideal ordering; highly relevant documents appearing early contribute much more than weakly relevant ones.
 
-Không chọn một chỉ số duy nhất cho mọi sản phẩm. Một trang tìm kiếm thương mại có thể quan tâm cả Precision@10 và Recall@50; hệ thống tra cứu hỗ trợ nhân viên có thể ưu tiên Recall@20; tính năng gợi ý nhanh có thể ưu tiên MRR.
+Do not pick one metric for every product. A commercial search page may track both Precision@10 and Recall@50; an internal support lookup tool may prioritize Recall@20; autocomplete/quick-suggest may prioritize MRR.
 
-### 4.2. Đặt ngưỡng relevance
+### 4.2. Setting relevance thresholds
 
-Ví dụ tiêu chí cho một sản phẩm tìm kiếm:
+Example criteria for a search product:
 
-- nDCG@10 trên bộ truy vấn chuẩn không thấp hơn 0,82.
-- Recall@50 không thấp hơn 0,93.
-- MRR không giảm quá 2% so với baseline đã duyệt.
-- Zero-result rate trên truy vấn có đáp án không vượt quá 1%.
-- Các truy vấn mã định danh chính xác luôn trả đúng document trong top 1.
+- Mean nDCG@10 across the benchmark query set ≥ 0.82.
+- Recall@50 ≥ 0.93.
+- MRR drops by no more than 2% compared to the approved baseline.
+- Zero-result rate on queries with known answers ≤ 1%.
+- Exact-identifier queries always return the right document in rank 1.
 
-Các ngưỡng trên chỉ là ví dụ. Cần phân nhóm truy vấn theo intent và đặt ngưỡng theo nhóm. Không nên để một nhóm truy vấn phổ biến che khuất nhóm truy vấn hiếm nhưng có ý nghĩa nghiệp vụ lớn.
+These thresholds are examples only. Group queries by intent and set per-group thresholds. Never let a high-volume query group mask regressions in a smaller but business-critical query cohort.
 
-### 4.3. Kiểm tra thay đổi ranking
+### 4.3. Validating ranking changes
 
-Khi thay đổi analyzer, synonym, boost, function score hoặc script score, cần chạy cùng bộ truy vấn và qrels trước/sau thay đổi. Báo cáo nên thể hiện:
+Whenever changing analyzers, synonyms, boosts, `function_score`, or `script_score`, run the exact same query set and qrels before and after the change. Reports should present:
 
-- Chỉ số tổng thể và theo từng nhóm intent.
-- Những query có cải thiện lớn.
-- Những query bị giảm điểm.
-- Những document liên quan bị tụt khỏi top K.
-- Tác động đến latency và CPU của truy vấn.
+- Overall metrics and per-intent-group metrics.
+- Queries with major gains.
+- Queries with regressions.
+- Relevant documents pushed out of top K.
+- Impact on query latency and CPU.
 
-Không chấp nhận một thay đổi chỉ vì một vài truy vấn mẫu trông có vẻ tốt hơn. Cần đánh giá toàn bộ tập truy vấn chuẩn và kiểm tra các trường hợp hồi quy.
+Never accept a change just because a handful of sample queries look better. Evaluate the entire benchmark query suite and inspect regressions.
 
-### 4.4. Kiểm thử vector và hybrid search
+### 4.4. Testing vector and hybrid search
 
-Với vector search, kết quả ANN có thể khác kết quả tìm kiếm exact vì thuật toán tìm kiếm láng giềng gần đúng tối ưu hiệu năng. Có thể tạo một tập truy vấn nhỏ, tính kết quả exact làm baseline rồi so sánh tập ANN bằng Recall@K.
+For vector search, ANN results can differ from exact kNN results because approximate algorithms optimize speed. You can build a small query set, compute exact results as a baseline, and evaluate ANN using Recall@K.
 
-Với hybrid search, đánh giá riêng:
+For hybrid search, evaluate separately:
 
-1. Kết quả lexical.
-2. Kết quả vector.
-3. Kết quả kết hợp sau fusion hoặc reranking.
+1. Lexical results.
+2. Vector results.
+3. Combined results after fusion or reranking.
 
-Tiêu chí phải đo chất lượng cuối cùng người dùng nhận được. Không kết luận hybrid tốt hơn chỉ vì số lượng hit tăng; kết quả mới có thể làm giảm precision hoặc đẩy tài liệu rất phù hợp xuống thấp.
+Criteria must evaluate the final quality delivered to users. Do not assume hybrid is better merely because hit counts rise; added candidates may lower precision or push highly relevant documents downward.
 
-## 5. Tiêu chí hiệu năng và khả năng mở rộng
+## 5. Performance and scalability criteria
 
-Hiệu năng cần được đánh giá trong workload gần với cách hệ thống được sử dụng. Một truy vấn chạy đơn lẻ trên index nhỏ không đại diện cho hệ thống có nhiều shard, nhiều tenant và cập nhật liên tục.
+Performance must be evaluated under workloads resembling real usage. Running a lone query on a tiny index does not represent a multi-shard, multi-tenant system undergoing continuous updates.
 
-### 5.1. Chỉ số cần đo
+### 5.1. Metrics to measure
 
-| Chỉ số | Cách hiểu | Vai trò trong nghiệm thu |
+| Metric | Interpretation | Role in acceptance |
 |---|---|---|
-| Throughput | Số request hoàn thành mỗi giây | Xác nhận năng lực xử lý |
-| p50 latency | Một nửa request nhanh hơn giá trị này | Thể hiện trải nghiệm điển hình |
-| p95 latency | 95% request có latency thấp hơn hoặc bằng | Phát hiện đuôi độ trễ |
-| p99 latency | 99% request có latency thấp hơn hoặc bằng | Theo dõi request rất chậm |
-| Error rate | Tỷ lệ request lỗi hoặc timeout | Đo độ ổn định |
-| Rejection rate | Tỷ lệ request bị từ chối do giới hạn hoặc quá tải | Phát hiện saturation |
-| CPU và heap | Tài nguyên xử lý và bộ nhớ JVM | Xác định áp lực trên node |
-| Disk I/O và merge | Tải đọc/ghi và công việc hợp nhất segment | Phát hiện nghẽn storage/indexing |
-| Indexing lag | Độ trễ từ nguồn đến khi dữ liệu có thể tìm kiếm | Đánh giá freshness |
-| Queue/rejected tasks | Hàng đợi và tác vụ bị từ chối | Phát hiện backpressure |
+| Throughput | Requests completed per second | Confirms processing capacity |
+| p50 latency | Half of requests complete faster than this | Represents typical experience |
+| p95 latency | 95% of requests complete at or below this | Exposes latency tail |
+| p99 latency | 99% of requests complete at or below this | Tracks slowest requests |
+| Error rate | Share of requests failing or timing out | Measures stability |
+| Rejection rate | Share of requests rejected due to limits or overload | Detects saturation |
+| CPU and heap | Compute and JVM memory consumption | Identifies node pressure |
+| Disk I/O and merges | Read/write load and segment merge activity | Detects storage/indexing bottlenecks |
+| Indexing lag | Delay from source until data becomes searchable | Evaluates freshness |
+| Queues/rejected tasks | Queued and rejected thread pool tasks | Detects backpressure |
 
-Không dùng trung bình latency làm chỉ số duy nhất. Một số request cực chậm có thể bị che khuất khi phần lớn request nhanh. p95 và p99 giúp thể hiện tail latency.
+Never use mean latency as the sole metric. A few extremely slow requests can be hidden when most requests are fast. p95 and p99 surface tail latency.
 
-### 5.2. Mô tả workload
+### 5.2. Describing the workload
 
-Một workload cần mô tả:
+A workload specification must describe:
 
-- Tỷ lệ truy vấn full-text, exact match, filter, aggregation, vector/hybrid search.
-- Kích thước page và số hit trả về.
-- Tỷ lệ đọc/ghi và kích thước Bulk batch.
-- Số tenant và phân bố request giữa các tenant.
-- Cardinality của field được aggregate.
-- Mức concurrency hoặc request rate mục tiêu.
-- Thời lượng warm-up, steady state và soak.
-- Mô hình cache: cold cache hay warm cache.
-- Tần suất refresh, rollover và các tác vụ nền.
+- Share of full-text, exact match, filter, aggregation, and vector/hybrid queries.
+- Page size and returned hit counts.
+- Read/write ratio and Bulk batch size.
+- Tenant count and request distribution across tenants.
+- Cardinality of aggregated fields.
+- Target concurrency or arrival rate.
+- Warm-up, steady-state, and soak durations.
+- Cache model: cold cache vs. warm cache.
+- Refresh frequency, rollovers, and background jobs.
 
-Nếu workload thực tế có 70% full-text, 20% filter và 10% aggregation, một benchmark chỉ chạy exact match sẽ không thể đại diện cho tải sản phẩm.
+If real traffic is 70% full-text, 20% filters, and 10% aggregations, a benchmark running only exact matches cannot represent production load.
 
-### 5.3. Quy trình benchmark có thể tái tạo
+### 5.3. Reproducible benchmark procedure
 
-Một lượt benchmark nên theo trình tự:
+A benchmark run should follow this sequence:
 
-1. Tạo cluster với cấu hình đã ghi nhận.
-2. Nạp đúng snapshot dataset và chờ indexing hoàn tất.
-3. Chờ refresh, kiểm tra số lượng document và trạng thái shard.
-4. Chạy warm-up để ổn định cache và JVM.
-5. Chạy workload trong thời gian steady state đã định.
-6. Thu latency percentile, throughput, error, CPU, heap, disk và rejection.
-7. Chạy lặp lại đủ số lần để đánh giá độ biến động.
-8. So sánh với baseline trên cùng điều kiện.
-9. Lưu workload, cấu hình, kết quả và mã phiên bản.
+1. Provision a cluster matching the documented configuration.
+2. Load the exact dataset snapshot and wait for indexing to finish.
+3. Wait for refresh, verify document counts, and check shard states.
+4. Run warm-up to stabilize caches and the JVM.
+5. Run the workload for the defined steady-state window.
+6. Collect latency percentiles, throughput, errors, CPU, heap, disk, and rejections.
+7. Repeat enough times to assess run-to-run variance.
+8. Compare against the baseline under identical conditions.
+9. Archive workloads, configurations, results, and version identifiers.
 
-Không trộn thời gian nạp dữ liệu với thời gian đo search nếu mục tiêu là đo latency truy vấn. Nếu cần đánh giá tải hỗn hợp, hãy định nghĩa riêng workload đọc/ghi đồng thời và báo cáo cả indexing throughput lẫn search latency.
+Do not mix data-loading time with search measurement windows if the goal is measuring query latency. To evaluate mixed load, explicitly define a concurrent read/write workload and report both indexing throughput and search latency.
 
-### 5.4. Ngưỡng hiệu năng ví dụ
+### 5.4. Example performance thresholds
 
-| Tiêu chí | Ngưỡng minh họa |
-|---|---:|
+| Criterion | Illustrative threshold |
+|---|---|
 | Search p95 | ≤ 250 ms |
 | Search p99 | ≤ 500 ms |
-| Throughput ổn định | ≥ 100 request/giây |
-| Request error rate | < 0,1% |
-| Rejection | 0 trong giai đoạn steady state |
-| Heap sau warm-up | Không tăng liên tục qua các chu kỳ GC |
-| Freshness | 99% cập nhật xuất hiện trong search trong 5 giây |
-| Soak test | Không có xu hướng tăng latency hoặc heap không giới hạn |
+| Sustained throughput | ≥ 100 requests/second |
+| Request error rate | < 0.1% |
+| Rejections | 0 during steady state |
+| Post-warmup heap | No continuous upward trend across GC cycles |
+| Freshness | 99% of updates searchable within 5 seconds |
+| Soak test | No unbounded upward trend in latency or heap |
 
-Đây là ví dụ cho một hệ thống cụ thể, không phải chuẩn chung của Elasticsearch. Ngưỡng cần được xác định từ SLO, phần cứng, kích thước dữ liệu và mức độ quan trọng của tính năng.
+These are examples for a specific system, not universal Elasticsearch standards. Derive thresholds from SLOs, hardware, dataset size, and feature criticality.
 
-### 5.5. Kiểm thử tải, stress và soak
+### 5.5. Load, stress, and soak testing
 
-- **Load test:** chạy tải dự kiến để xác nhận hệ thống đáp ứng SLO.
-- **Stress test:** tăng tải vượt dự kiến để xác định điểm bão hòa và cách hệ thống suy giảm.
-- **Spike test:** tăng tải đột ngột để kiểm tra khả năng hấp thụ burst.
-- **Soak test:** duy trì tải lâu để phát hiện heap tăng dần, cache churn, merge backlog hoặc tài nguyên bị rò rỉ.
+- **Load test:** run expected traffic to confirm the system meets SLOs.
+- **Stress test:** push past expected traffic to identify saturation points and degradation behavior.
+- **Spike test:** apply sudden bursts to test burst absorption.
+- **Soak test:** sustain load over long periods to detect climbing heap, cache churn, merge backlogs, or resource leaks.
 
-Khi stress test, cần xác định hành vi chấp nhận được: request có thể bị từ chối có kiểm soát, timeout trong giới hạn, client retry có backoff và cluster phục hồi sau khi tải giảm. Một cluster không bao giờ trả lỗi trong thử nghiệm ngắn nhưng mất khả năng phục hồi sau tải cao vẫn chưa đạt yêu cầu vận hành.
+In stress tests, define acceptable overload behavior: controlled rejections, bounded timeouts, client retries with backoff, and cluster recovery once traffic drops. A cluster that never returns errors in a brief test yet fails to recover after high load still fails operational readiness.
 
-## 6. Tiêu chí độ bền, freshness và phục hồi
+## 6. Durability, freshness, and recovery criteria
 
-Tìm kiếm thường là bản chiếu của dữ liệu ở hệ thống nguồn. Vì vậy, tiêu chí chấp nhận cần xác định thời gian dữ liệu được cập nhật và cách xử lý lỗi.
+Search indices typically mirror a source-of-truth system. Acceptance criteria must define visibility timelines and error-handling guarantees.
 
-### 6.1. Độ trễ hiển thị dữ liệu mới
+### 6.1. New-data visibility lag
 
-Định nghĩa rõ các mốc:
+Define clear timestamps:
 
-- Thời điểm transaction nguồn commit.
-- Thời điểm event được phát ra.
-- Thời điểm consumer xử lý.
-- Thời điểm Bulk item thành công.
-- Thời điểm document xuất hiện trong search sau refresh.
+- Source transaction commit time.
+- Event emission time.
+- Consumer processing time.
+- Bulk item success time.
+- Time document becomes searchable after refresh.
 
-Freshness có thể đo bằng:
+Freshness can be measured as:
 
 \[
 Freshness\ lag = t_{searchable} - t_{source\ commit}
 \]
 
-Ví dụ tiêu chí: 99% sự kiện tạo/cập nhật hợp lệ xuất hiện trong kết quả search trong vòng 5 giây ở tải bình thường; p99 freshness lag không vượt quá 15 giây trong workload cao đã định nghĩa.
+Example criterion: 99% of valid create/update events appear in search results within 5 seconds under normal load; p99 freshness lag ≤ 15 seconds under the defined peak workload.
 
-Đo từ thời điểm nguồn commit giúp bao gồm toàn bộ pipeline. Nếu chỉ đo thời gian Bulk request, ta bỏ qua độ trễ queue, consumer và refresh.
+Measuring from source commit captures the entire pipeline. Measuring only Bulk request duration ignores queue, consumer, and refresh delays.
 
-### 6.2. Retry và xử lý lỗi từng phần
+### 6.2. Retries and partial failures
 
-Kiểm thử các trường hợp:
+Test these scenarios:
 
-- Bulk request timeout sau khi một phần item đã được xử lý.
-- Một item lỗi mapping trong batch có nhiều item hợp lệ.
-- Consumer xử lý lại cùng event sau restart.
-- Event cũ đến sau event mới.
-- Elasticsearch trả 429 do quá tải.
-- Mất kết nối trong lúc client gửi request.
+- Bulk request times out after part of the batch has been processed.
+- One item fails mapping inside a batch containing valid items.
+- Consumer reprocesses the same event after a restart.
+- An older event arrives after a newer event.
+- Elasticsearch returns 429 due to overload.
+- Connection drops while the client is sending a request.
 
-Tiêu chí cần xác nhận item lỗi được phân loại, retry có backoff, DLQ lưu được nguyên nhân, event lặp không tạo dữ liệu sai và event cũ không ghi đè phiên bản mới. Đừng chỉ kiểm tra HTTP status của Bulk request; phải kiểm tra kết quả từng item.
+Criteria must ensure failed items are classified, retries use backoff, DLQs capture failure reasons, duplicate events never corrupt data, and stale events never overwrite newer versions. Never check only the HTTP status of Bulk requests; inspect per-item outcomes.
 
-### 6.3. Partial results và timeout
+### 6.3. Partial results and timeouts
 
-Nếu search chạy trên nhiều shard, response có thể có shard lỗi hoặc timeout. Tiêu chí phải xác định endpoint nào được phép trả kết quả một phần và endpoint nào cần báo lỗi khi không đủ dữ liệu.
+When searches span multiple shards, responses can include failed or timed-out shards. Criteria must specify which endpoints may return partial results and which must return errors on incomplete data.
 
-Ví dụ:
+Examples:
 
-- Search gợi ý có thể trả kết quả một phần nếu response thể hiện rõ trạng thái partial.
-- Báo cáo tài chính hoặc tra cứu cần tính đầy đủ có thể yêu cầu tất cả shard thành công.
-- Khi timeout, ứng dụng phải trả trạng thái và thông báo phù hợp, không giả định một response thiếu shard là kết quả đầy đủ.
+- Autocomplete/suggestions may return partial results if the response clearly flags partial status.
+- Financial reports or lookups requiring completeness may require all shards to succeed.
+- On timeout, the application must return an appropriate status and message rather than treating a shard-incomplete response as full data.
 
-Kiểm thử bằng cách tạo điều kiện shard không khả dụng trong môi trường thử nghiệm hoặc mô phỏng lỗi ở tầng client. Xác minh cả response Elasticsearch và cách ứng dụng chuyển đổi trạng thái đó thành hợp đồng API.
+Test by making shards unavailable in a test environment or simulating failures at the client layer. Verify both the Elasticsearch response and how the application maps it into the API contract.
 
-### 6.4. Reindex và chuyển alias
+### 6.4. Reindexing and alias cutover
 
-Một thay đổi mapping hoặc analyzer có thể yêu cầu tạo index mới và reindex. Tiêu chí chấp nhận nên gồm:
+Mapping or analyzer changes may require creating a new index and reindexing. Acceptance criteria should include:
 
-- Số lượng document sau reindex phù hợp với nguồn và phạm vi.
-- ID không bị mất hoặc nhân đôi trong alias đọc.
-- Các truy vấn chuẩn vẫn đạt tiêu chí correctness và relevance.
-- Freshness được duy trì trong giai đoạn đồng bộ delta.
-- Chuyển alias có thể hoàn tất theo kế hoạch và có đường rollback.
-- Index cũ chỉ được xóa sau khi xác minh trạng thái và chính sách lưu giữ.
+- Post-reindex document counts match source counts and scope.
+- No IDs are lost or duplicated under the read alias.
+- Benchmark queries still pass correctness and relevance criteria.
+- Freshness is maintained during delta synchronization.
+- Alias cutover executes per plan with a tested rollback path.
+- Old indices are deleted only after verifying health and retention policies.
 
-Đừng chỉ nghiệm thu việc alias đã trỏ sang index mới. Cần kiểm tra dữ liệu, truy vấn và latency sau chuyển đổi.
+Do not sign off merely because an alias points to the new index. Verify data integrity, queries, and latency after cutover.
 
-## 7. Kiểm thử bảo vệ dữ liệu và phân quyền
+## 7. Data protection and authorization testing
 
-Một kết quả search có thể đúng về nội dung nhưng sai về phạm vi truy cập. Đối với hệ thống nhiều tenant, kiểm thử cách ly dữ liệu là tiêu chí correctness bắt buộc.
+A search result can be accurate in content yet violate access scope. For multi-tenant systems, data isolation testing is a mandatory correctness criterion.
 
-Các trường hợp cần có:
+Cases to cover:
 
-- User của tenant A không thấy document của tenant B.
-- Filter tenant được áp dụng trên search, aggregation, suggest và endpoint phụ.
-- Alias hoặc index pattern không mở rộng quyền ngoài phạm vi được cấp.
-- Truy vấn do người dùng cung cấp không thể bỏ qua điều kiện tenant.
-- API key hoặc role chỉ có quyền đọc/ghi cần thiết.
-- Trường nhạy cảm bị loại khỏi response theo hợp đồng field-level access.
+- Users of tenant A never see documents belonging to tenant B.
+- Tenant filters apply across search, aggregations, suggest, and auxiliary endpoints.
+- Aliases or index patterns never broaden access beyond granted scopes.
+- User-supplied queries cannot bypass tenant conditions.
+- API keys or roles grant only necessary read/write privileges.
+- Sensitive fields are stripped from responses per field-level access contracts.
 
-Tiêu chí cách ly thường là tuyệt đối: số document trái quyền trong response phải bằng 0. Không được áp dụng tỷ lệ lỗi cho điều kiện này. Nên kiểm thử cả query trực tiếp và đường đi qua ứng dụng, vì ứng dụng có thể là nơi bổ sung tenant filter.
+Isolation criteria are typically absolute: unauthorized documents in responses must equal 0. Never apply an error budget percentage to tenant isolation. Test both direct queries and application pathways, as the application layer often injects tenant filters.
 
-## 8. Xây dựng bộ test theo tầng
+## 8. Building a layered test suite
 
-Không phải mọi tiêu chí đều cần chạy trên cluster đầy đủ. Chia test theo tầng giúp phản hồi nhanh và kiểm soát chi phí.
+Not every criterion needs to run on a full cluster. Layering tests keeps feedback fast and manages cost.
 
-| Tầng kiểm thử | Mục tiêu | Ví dụ |
+| Test layer | Objective | Examples |
 |---|---|---|
-| Unit | Kiểm tra logic tạo query, mapping contract và chuẩn hóa đầu vào | DTO, query builder, tenant filter |
-| Component | Kiểm tra serializer, ingest pipeline hoặc adapter | Document được chuyển thành JSON đúng |
-| Integration | Kiểm tra hành vi thực tế với Elasticsearch | Mapping, analyzer, query, aggregation, pagination |
-| System/E2E | Kiểm tra toàn luồng từ API hoặc nguồn dữ liệu đến kết quả | Ingest → refresh → search |
-| Relevance evaluation | Đánh giá chất lượng ranking trên qrels | nDCG@10, Recall@50, MRR |
-| Performance | Kiểm tra tải và tài nguyên | Load, stress, spike, soak |
-| Resilience | Kiểm tra timeout, retry, shard failure và phục hồi | Bulk partial failure, node restart |
+| Unit | Verify query-building logic, mapping contracts, and input normalization | DTOs, query builders, tenant filters |
+| Component | Verify serializers, ingest pipelines, or adapters | Documents serialize to valid JSON |
+| Integration | Verify real behavior with Elasticsearch | Mappings, analyzers, queries, aggregations, pagination |
+| System/E2E | Verify end-to-end flow from API or source to search output | Ingest → refresh → search |
+| Relevance evaluation | Evaluate ranking quality on qrels | nDCG@10, Recall@50, MRR |
+| Performance | Verify load and resource behavior | Load, stress, spike, soak |
+| Resilience | Verify timeouts, retries, shard failures, and recovery | Bulk partial failures, node restarts |
 
-Unit test có thể mock client để kiểm tra query builder, nhưng không chứng minh analyzer hoặc scoring hoạt động như mong muốn. Những hành vi phụ thuộc Elasticsearch cần có integration test với phiên bản gần môi trường triển khai.
+Unit tests can mock the client to verify query builders, but they do not prove analyzers or scoring work as intended. Behaviors relying on Elasticsearch require integration tests against a version aligned with deployment.
 
-### 8.1. Tách test dữ liệu chính xác khỏi test relevance
+### 8.1. Separating exact data tests from relevance tests
 
-Test correctness thường có đáp án xác định: ID A phải có, ID B phải vắng mặt, aggregation phải bằng 7. Test relevance có thể cho phép nhiều thứ tự hợp lý và dùng metric trên cả tập qrels. Trộn hai loại test sẽ khiến assertion quá cứng hoặc quá lỏng.
+Correctness tests usually have deterministic answers: ID A must be present, ID B must be absent, aggregation equals 7. Relevance tests permit multiple valid orderings and evaluate metrics over an entire qrels suite. Mixing the two makes assertions either too brittle or too loose.
 
-### 8.2. Tránh test không ổn định
+### 8.2. Avoiding flaky tests
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Test chạy song song trên cùng index.
-- Không chờ refresh nhưng đã kiểm tra search.
-- Sort không có tie-breaker.
-- Dataset được tạo ngẫu nhiên nhưng không cố định seed.
-- Dùng timestamp hiện tại khiến ranh giới thời gian thay đổi.
-- Phụ thuộc vào scoring float chính xác tuyệt đối.
-- Không dọn dữ liệu sau test.
-- Cluster dùng chung bị job khác tạo tải.
+- Parallel tests sharing the same index.
+- Querying search without waiting for refresh.
+- Sorting without a tie-breaker.
+- Randomly generated datasets without a fixed seed.
+- Using current timestamps, shifting time-range boundaries.
+- Asserting exact floating-point scores.
+- Skipping post-test cleanup.
+- Background jobs running on shared clusters.
 
-Hãy cô lập index, dùng fixture có seed cố định, kiểm tra điều kiện refresh có timeout và so sánh score bằng tolerance hợp lý nếu điểm số là số thực. Với kết quả có thứ tự, ưu tiên kiểm tra thứ tự theo tiêu chí nghiệp vụ hoặc metric relevance thay vì so sánh điểm số float tuyệt đối.
+Isolate indices, use fixed-seed fixtures, wait on refresh with bounded timeouts, and compare floating-point scores using reasonable tolerances. When ordering matters, assert business-defined ordering or relevance metrics rather than exact float scores.
 
-## 9. Ví dụ bộ tiêu chí chấp nhận cho tìm kiếm sản phẩm
+## 9. Example acceptance criteria suite for product search
 
-Giả sử ứng dụng có API tìm kiếm sản phẩm, dữ liệu được đồng bộ từ cơ sở dữ liệu sang Elasticsearch. Có thể xây một bộ tiêu chí như sau:
+Suppose an application exposes a product search API synced from a database to Elasticsearch. An acceptance suite could look like:
 
-| ID | Nhóm | Tiêu chí | Cách xác minh |
+| ID | Category | Criterion | Verification method |
 |---|---|---|---|
-| AC-01 | Correctness | SKU chính xác trả đúng một sản phẩm | So sánh ID và total hits |
-| AC-02 | Correctness | Chỉ trả sản phẩm active thuộc tenant hiện tại | Assertion trên mọi hit |
-| AC-03 | Correctness | Filter khoảng giá và thời gian đúng biên | Bộ fixture có giá trị sát ranh giới |
-| AC-04 | Correctness | Aggregation theo category khớp kết quả tính độc lập | So sánh bucket và doc_count |
-| AC-05 | Pagination | Không trùng hoặc thiếu ID qua các trang | Hợp ID trang so với tập chuẩn |
-| AC-06 | Freshness | 99% cập nhật searchable trong 5 giây | Đo từ source commit đến search |
-| AC-07 | Relevance | nDCG@10 đạt ngưỡng đã duyệt | Chạy qrels phiên bản cố định |
-| AC-08 | Relevance | Recall@50 đạt ngưỡng đã duyệt | Chạy tập truy vấn chuẩn |
-| AC-09 | Performance | p95/p99 đạt SLO ở tải mục tiêu | Load test workload chuẩn |
-| AC-10 | Performance | Error rate và rejection dưới ngưỡng | Client metrics và node stats |
-| AC-11 | Reliability | Bulk partial failure được phân loại và retry đúng | Fault injection |
-| AC-12 | Isolation | Không có document trái tenant | Kiểm tra cả search và aggregation |
+| AC-01 | Correctness | Exact SKU returns exactly one product | Compare ID and total hits |
+| AC-02 | Correctness | Returns only active products in current tenant | Assert every hit |
+| AC-03 | Correctness | Price and time range filters match exact boundaries | Fixtures with boundary values |
+| AC-04 | Correctness | Category aggregation matches independent count | Compare buckets and `doc_count` |
+| AC-05 | Pagination | No duplicate or missing IDs across pages | Union page IDs vs. expected set |
+| AC-06 | Freshness | 99% of updates searchable within 5 seconds | Measure source commit to search |
+| AC-07 | Relevance | nDCG@10 meets approved threshold | Run versioned qrels |
+| AC-08 | Relevance | Recall@50 meets approved threshold | Run benchmark query set |
+| AC-09 | Performance | p95/p99 meet SLOs at target load | Standard workload load test |
+| AC-10 | Performance | Error and rejection rates below threshold | Client metrics and node stats |
+| AC-11 | Reliability | Bulk partial failures classified and retried properly | Fault injection |
+| AC-12 | Isolation | Zero cross-tenant documents | Check both search and aggregations |
 
-### 9.1. Ví dụ test case cụ thể
+### 9.1. Concrete test case examples
 
-**AC-01 — SKU chính xác**
+**AC-01 — Exact SKU**
 
 Given:
 
-- Index có sản phẩm P100 với SKU-A100.
-- Index có sản phẩm P200 với SKU-A200.
-- Cả hai document đều thuộc tenant A và đang active.
+- Index contains product P100 with `SKU-A100`.
+- Index contains product P200 with `SKU-A200`.
+- Both documents belong to tenant A and are active.
 
 When:
 
-- Gửi truy vấn exact match cho SKU-A100.
+- Send exact-match query for `SKU-A100`.
 
 Then:
 
-- Chỉ P100 xuất hiện.
-- Total hits bằng 1.
-- Document có đúng tenant và trạng thái.
-- Request không trả lỗi shard hoặc timeout.
+- Only P100 appears.
+- Total hits equal 1.
+- Document has expected tenant and status.
+- Request returns no shard errors or timeouts.
 
 **AC-05 — Pagination**
 
 Given:
 
-- Có 2.500 document trong phạm vi tenant A.
-- Mỗi document có entity_id duy nhất.
-- Sort theo entity_id và sử dụng PIT.
+- 2,500 documents exist within tenant A.
+- Every document has a unique `entity_id`.
+- Sort by `entity_id` using PIT.
 
 When:
 
-- Đọc lần lượt các trang 500 document.
+- Read sequential pages of 500 documents.
 
 Then:
 
-- Có đúng 2.500 ID duy nhất.
-- Không có ID trùng giữa các trang.
-- Tập ID bằng tập dữ liệu chuẩn.
-- PIT được đóng sau khi đọc xong.
+- Exactly 2,500 unique IDs returned.
+- Zero duplicate IDs across pages.
+- Resulting ID set equals the reference dataset.
+- PIT closes after reading completes.
 
 **AC-07 — Relevance**
 
 Given:
 
-- Bộ qrels có 100 truy vấn, mỗi truy vấn được gán nhãn relevance.
-- Dataset, analyzer và cấu hình ranking đã được version hóa.
+- A qrels set of 100 queries with relevance labels per query.
+- Versioned dataset, analyzers, and ranking configuration.
 
 When:
 
-- Chạy toàn bộ query set qua search API.
+- Execute the full query set against the search API.
 
 Then:
 
-- Tính nDCG@10 cho từng truy vấn và trung bình theo tập.
-- Kết quả trung bình đạt ngưỡng nghiệm thu.
-- Không nhóm intent quan trọng nào giảm dưới ngưỡng riêng.
-- Báo cáo liệt kê query có mức giảm lớn để review.
+- Compute nDCG@10 per query and mean across the set.
+- Mean score meets acceptance threshold.
+- No critical intent group drops below its own threshold.
+- Report lists top regressed queries for review.
 
 **AC-09 — Performance**
 
 Given:
 
-- Cluster và dataset đúng cấu hình benchmark.
-- Workload gồm full-text, filter, exact match và aggregation theo tỷ lệ đã mô tả.
-- Hệ thống đã warm-up.
+- Cluster and dataset match benchmark sizing.
+- Workload blends full-text, filters, exact matches, and aggregations at documented ratios.
+- System is warmed up.
 
 When:
 
-- Chạy tải mục tiêu trong thời gian steady state.
+- Run target load over steady state.
 
 Then:
 
-- p95 và p99 nằm trong SLO.
-- Throughput đạt mục tiêu.
-- Error/rejection nằm dưới ngưỡng.
-- Heap, CPU, disk và queue không cho thấy xu hướng bão hòa kéo dài.
+- p95 and p99 stay within SLOs.
+- Throughput meets target.
+- Errors/rejections stay below thresholds.
+- Heap, CPU, disk, and queues show no sustained saturation trend.
 
-## 10. Đo lường và lưu bằng chứng
+## 10. Measuring and archiving evidence
 
-Một tiêu chí chỉ có thể nghiệm thu khi bằng chứng đủ để người khác lặp lại phép đo.
+A criterion can only be signed off when evidence allows others to reproduce the measurement.
 
-### 10.1. Bằng chứng cho correctness
+### 10.1. Evidence for correctness
 
-Lưu:
+Archive:
 
-- Request và response đã loại bỏ thông tin nhạy cảm.
-- Tập ID mong đợi và ID thực tế.
-- Mapping, analyzer và pipeline version.
-- Số lượng nguồn, số lượng đích và checkpoint.
-- Kết quả từng item trong Bulk khi kiểm thử ingest.
-- Assertion thất bại, query ID và dữ liệu fixture liên quan.
+- Sanitized requests and responses.
+- Expected ID sets vs. actual IDs.
+- Mapping, analyzer, and pipeline versions.
+- Source counts, target counts, and checkpoints.
+- Per-item Bulk outcomes when testing ingestion.
+- Failed assertions, query IDs, and relevant fixtures.
 
-### 10.2. Bằng chứng cho relevance
+### 10.2. Evidence for relevance
 
-Lưu:
+Archive:
 
-- Phiên bản query set và qrels.
-- Phiên bản analyzer, synonym và ranking configuration.
-- Metric tổng thể và metric theo nhóm intent.
-- Bảng query có cải thiện hoặc suy giảm.
-- Quy tắc xử lý query không có tài liệu liên quan.
+- Query set and qrels versions.
+- Analyzer, synonym, and ranking configuration versions.
+- Overall and per-intent-group metrics.
+- Table of improved and regressed queries.
+- Rules handling queries with zero relevant documents.
 
-### 10.3. Bằng chứng cho performance
+### 10.3. Evidence for performance
 
-Lưu:
+Archive:
 
-- Workload script và seed.
-- Cấu hình cluster và dataset.
-- Warm-up, steady-state duration, concurrency và request rate.
-- p50, p95, p99, throughput và error rate.
-- CPU, heap, GC, disk I/O, indexing pressure, thread pool queue/rejections và shard distribution.
-- Baseline, kết quả hiện tại và độ chênh lệch.
+- Workload scripts and seeds.
+- Cluster and dataset configurations.
+- Warm-up, steady-state duration, concurrency, and request rates.
+- p50, p95, p99, throughput, and error rates.
+- CPU, heap, GC, disk I/O, indexing pressure, thread pool queues/rejections, and shard distribution.
+- Baseline, current results, and deltas.
 
-Nếu benchmark dùng Elasticsearch Rally, cần lưu track, challenge, pipeline, tham số và kết quả summary để lần chạy sau dùng cùng workload. Rally giúp chuẩn hóa benchmark, nhưng không tự quyết định SLO sản phẩm; nhóm dự án vẫn phải xác định ngưỡng chấp nhận.
+If benchmarking with Elasticsearch Rally, archive the track, challenge, pipeline, flags, and summary report so future runs use identical workloads. Rally standardizes benchmarks, yet it does not define product SLOs; the project team must establish acceptance thresholds.
 
-### 10.4. Báo cáo kết quả
+### 10.4. Result report
 
-Có thể lưu báo cáo theo cấu trúc:
+Reports can be stored in a structured format:
 
 ~~~json
 {
@@ -711,83 +711,82 @@ Có thể lưu báo cáo theo cấu trúc:
 }
 ~~~
 
-Các giá trị chỉ minh họa. Báo cáo thật phải kèm ngưỡng kỳ vọng, workload, thời gian đo và bằng chứng tương ứng. Không ghi PASS chỉ vì các chỉ số nhìn có vẻ tốt; quyết định phải được tính từ tiêu chí đã duyệt.
+Values are illustrative. Real reports must include expected thresholds, workloads, measurement durations, and supporting evidence. Never mark `PASS` simply because numbers look good; compute decisions strictly from approved criteria.
 
-## 11. Quy trình nghiệm thu và xử lý khi không đạt
+## 11. Acceptance workflow and handling failures
 
-Một quy trình ngắn, có thể lặp lại:
+A concise, repeatable workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Chốt yêu cầu và SLO"] --> B["Viết acceptance criteria"]
-    B --> C["Version hóa dataset, qrels và workload"]
-    C --> D["Chuẩn bị cluster và cấu hình"]
-    D --> E["Chạy correctness và integration tests"]
-    E --> F{"Correctness đạt?"}
-    F -->|Không| G["Phân tích lỗi dữ liệu hoặc truy vấn"]
+    A["Finalize requirements and SLOs"] --> B["Write acceptance criteria"]
+    B --> C["Version dataset, qrels, and workload"]
+    C --> D["Prepare cluster and configuration"]
+    D --> E["Run correctness and integration tests"]
+    E --> F{"Correctness passed?"}
+    F -->|No| G["Investigate data or query bugs"]
     G --> E
-    F -->|Có| H["Chạy relevance evaluation"]
-    H --> I{"Relevance đạt?"}
-    I -->|Không| J["Review analyzer và ranking"]
+    F -->|Yes| H["Run relevance evaluation"]
+    H --> I{"Relevance passed?"}
+    I -->|No| J["Review analyzers and ranking"]
     J --> H
-    I -->|Có| K["Chạy load, stress và soak"]
-    K --> L{"Performance đạt?"}
-    L -->|Không| M["Phân tích query, shard và tài nguyên"]
+    I -->|Yes| K["Run load, stress, and soak"]
+    K --> L{"Performance passed?"}
+    L -->|No| M["Analyze queries, shards, and resources"]
     M --> K
-    L -->|Có| N["Lưu bằng chứng và quyết định nghiệm thu"]
+    L -->|Yes| N["Archive evidence and sign-off decision"]
 ~~~
 
-Khi một tiêu chí không đạt:
+When a criterion fails:
 
-1. Ghi lại query, dataset, cấu hình và thời điểm tái hiện.
-2. Phân loại lỗi: mapping, analyzer, query logic, relevance, freshness, cluster hoặc client.
-3. Tái hiện trên môi trường cô lập.
-4. Thay đổi một yếu tố mỗi lần khi phân tích nguyên nhân.
-5. Chạy lại test bị ảnh hưởng và bộ regression liên quan.
-6. Cập nhật baseline hoặc ngưỡng chỉ khi có quyết định được duyệt và có lý do rõ ràng.
+1. Record the query, dataset, configuration, and timestamp to reproduce.
+2. Categorize the failure: mapping, analyzer, query logic, relevance, freshness, cluster, or client.
+3. Reproduce in an isolated environment.
+4. Change one factor at a time during root-cause analysis.
+5. Re-run affected tests and related regression suites.
+6. Update baselines or thresholds only with an approved decision and clear rationale.
 
-Không hạ ngưỡng chỉ để làm cho build xanh. Nếu yêu cầu hoặc hạ tầng thay đổi, hãy cập nhật tiêu chí trước khi chạy nghiệm thu và lưu lịch sử thay đổi.
+Never lower thresholds just to turn a build green. If requirements or infrastructure change, update criteria prior to running acceptance and keep a change log.
 
-## 12. Checklist trước khi ký nghiệm thu
+## 12. Pre-sign-off checklist
 
-**Yêu cầu và dữ liệu**
+**Requirements and data**
 
-- [ ] Mỗi yêu cầu quan trọng có tiêu chí đo lường được.
-- [ ] Dataset, query set và qrels được version hóa.
-- [ ] Có dữ liệu biên, dữ liệu trùng, missing/null và nhiều tenant.
-- [ ] Mapping, analyzer, pipeline và alias được ghi nhận.
+- [ ] Every critical requirement has measurable criteria.
+- [ ] Datasets, query sets, and qrels are versioned.
+- [ ] Boundary cases, duplicates, missing/`null`, and multiple tenants are covered.
+- [ ] Mappings, analyzers, pipelines, and aliases are documented.
 
-**Tính đúng đắn**
+**Correctness**
 
-- [ ] ID, field, filter và sort đúng theo hợp đồng.
-- [ ] Pagination không thiếu hoặc trùng document.
-- [ ] Aggregation được đối chiếu với kết quả độc lập.
-- [ ] Bulk item failure, retry, update và delete được kiểm tra.
-- [ ] Freshness và partial-result behavior đạt yêu cầu.
-- [ ] Tenant isolation không có sai lệch.
+- [ ] IDs, fields, filters, and sorting match the contract.
+- [ ] Pagination has zero missing or duplicate documents.
+- [ ] Aggregations are reconciled against independent calculations.
+- [ ] Bulk item failures, retries, updates, and deletes are tested.
+- [ ] Freshness and partial-result behavior meet requirements.
+- [ ] Tenant isolation has zero breaches.
 
-**Chất lượng tìm kiếm**
+**Search quality**
 
-- [ ] Có qrels do người có thẩm quyền nghiệp vụ đánh giá.
-- [ ] Chỉ số relevance phù hợp với intent.
-- [ ] Có đánh giá hồi quy trước/sau thay đổi analyzer hoặc ranking.
-- [ ] Vector/hybrid search có baseline và tiêu chí riêng.
+- [ ] Qrels are labeled by domain-qualified assessors.
+- [ ] Relevance metrics match search intents.
+- [ ] Regression evaluations run before and after analyzer or ranking changes.
+- [ ] Vector/hybrid search has dedicated baselines and criteria.
 
-**Hiệu năng và vận hành**
+**Performance and operations**
 
-- [ ] Workload đại diện cho traffic thực tế.
-- [ ] Cluster và dataset benchmark được cố định.
-- [ ] Có warm-up, steady state và đủ lần chạy lặp.
-- [ ] p95/p99, throughput, error và rejection đạt SLO.
-- [ ] CPU, heap, GC, disk, queue và shard được ghi nhận.
-- [ ] Stress/soak test có kết quả và giới hạn chấp nhận.
+- [ ] Workloads represent real traffic.
+- [ ] Benchmark clusters and datasets are fixed.
+- [ ] Warm-up, steady state, and sufficient repetitions are executed.
+- [ ] p95/p99, throughput, errors, and rejections meet SLOs.
+- [ ] CPU, heap, GC, disk, queues, and shards are recorded.
+- [ ] Stress/soak tests include outcomes and acceptable limits.
 
-**Bằng chứng**
+**Evidence**
 
-- [ ] Báo cáo lưu request, response và assertion.
-- [ ] Có cấu hình, phiên bản dữ liệu và workload.
-- [ ] Mọi tiêu chí thất bại có owner và hướng xử lý.
-- [ ] Quyết định PASS/FAIL dựa trên ngưỡng đã duyệt.
+- [ ] Reports archive requests, responses, and assertions.
+- [ ] Configurations, data versions, and workloads are attached.
+- [ ] Every failed criterion has an owner and remediation plan.
+- [ ] PASS/FAIL decisions derive strictly from approved thresholds.
 
-Một tính năng Elasticsearch chỉ nên được nghiệm thu khi các điều kiện đúng dữ liệu, phù hợp kết quả và hiệu năng cùng đạt trên bộ kiểm thử đại diện. Tiêu chí rõ ràng giúp nhóm phát hiện hồi quy sớm, so sánh các lần triển khai công bằng và giải thích quyết định nghiệm thu bằng bằng chứng có thể tái tạo.
-
+An Elasticsearch feature should be accepted only when data correctness, result relevance, and performance criteria all pass on a representative test suite. Clear criteria help teams catch regressions early, compare releases fairly, and justify sign-off decisions with reproducible evidence.

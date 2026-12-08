@@ -1,36 +1,36 @@
-# Cấu trúc JAR và kiểm tra các lớp, tài nguyên được đóng gói
+# JAR Structure and Inspecting Packaged Classes and Resources
 
-## 1. Học được gì từ một file JAR?
+## 1. What Can You Learn from a JAR File?
 
-Sau khi chạy `mvn package`, một project Java thường tạo file `target/<artifactId>-<version>.jar`. Việc Maven báo `BUILD SUCCESS` **không tự chứng minh** JAR ấy chứa đúng class, tài nguyên, manifest hay dependency mà ứng dụng cần để chạy.
+After running `mvn package`, a Java project usually produces `target/<artifactId>-<version>.jar`. Maven reporting `BUILD SUCCESS` **does not automatically prove** that the JAR contains the exact classes, resources, manifest, or dependencies the application needs to run.
 
-Những câu hỏi nên trả lời trước khi phát hành:
+Questions to answer before releasing:
 
-- File `demo/archive/App.class` có thực sự nằm trong JAR không?
-- `src/main/resources/config/app.properties` được đóng dưới đường dẫn `config/app.properties` hay nằm nhầm chỗ?
-- JAR có `META-INF/MANIFEST.MF` và `Main-Class` đúng cho `java -jar` không?
-- Test classes, test fixtures, file bí mật và dữ liệu chỉ dùng khi phát triển có lọt vào artifact không?
-- JAR được build là **plain JAR** hay một loại fat/uber JAR, Spring Boot executable JAR, modular JAR?
-- Nếu mã chạy trong IDE nhưng fail khi dùng JAR, cần kiểm tra **đường dẫn tài nguyên**, **runtime classpath** hay **binary compatibility**?
-- Có thể chuyển các câu hỏi ấy thành một bước tự động fail build ở phase `verify` không?
+- Is `demo/archive/App.class` actually inside the JAR?
+- Is `src/main/resources/config/app.properties` packaged under `config/app.properties` or in the wrong place?
+- Does the JAR have `META-INF/MANIFEST.MF` and the right `Main-Class` for `java -jar`?
+- Have test classes, test fixtures, secret files, or development-only data leaked into the artifact?
+- Is the built JAR a **plain JAR** or some kind of fat/uber JAR, Spring Boot executable JAR, or modular JAR?
+- If the code runs in the IDE yet fails when using the JAR, should you check **resource paths**, **runtime classpath**, or **binary compatibility**?
+- Can those checks be turned into an automated step that fails the build in the `verify` phase?
 
-Bài này trả lời bằng kiến thức cấu trúc JAR, lệnh JDK, Maven Resources/JAR Plugins, Java `JarFile` API và một dự án **Java 17+ có thể biên dịch, chạy và tự kiểm tra JAR cuối**.
+This lesson answers these using JAR structure knowledge, JDK tools, Maven Resources/JAR Plugins, the Java `JarFile` API, and a **Java 17+ project that compiles, runs, and self-verifies the final JAR**.
 
-## 2. JAR là một archive dựa trên ZIP
+## 2. A JAR Is a ZIP-Based Archive
 
-**JAR (Java ARchive)** là định dạng gói dựa trên ZIP, chứa những **entries** với tên là đường dẫn tương đối tính từ gốc archive. JAR có thể lưu:
+**JAR (Java ARchive)** is a ZIP-based packaging format containing **entries** whose names are paths relative to the archive root. A JAR can store:
 
-- Bytecode Java: `*.class`.
-- Tài nguyên: `*.properties`, `*.xml`, `*.json`, text, ảnh và file khác.
+- Java bytecode: `*.class`.
+- Resources: `*.properties`, `*.xml`, `*.json`, text, images, and other files.
 - Manifest: `META-INF/MANIFEST.MF`.
-- Metadata Maven: thường có `META-INF/maven/<groupId>/<artifactId>/pom.xml` và `pom.properties`.
-- Metadata service provider: `META-INF/services/...` nếu dùng `ServiceLoader`.
-- Entry cho multi-release JAR: `META-INF/versions/<N>/...` khi có cấu hình thích hợp.
-- Metadata liên quan chữ ký JAR: một số file dưới `META-INF/` như `*.SF`, `*.RSA` hoặc `*.EC` nếu JAR được ký.
+- Maven metadata: usually `META-INF/maven/<groupId>/<artifactId>/pom.xml` and `pom.properties`.
+- Service provider metadata: `META-INF/services/...` when using `ServiceLoader`.
+- Multi-release JAR entries: `META-INF/versions/<N>/...` when appropriately configured.
+- JAR signature metadata: files under `META-INF/` such as `*.SF`, `*.RSA`, or `*.EC` if the JAR is signed.
 
-Không phải mọi JAR đều có đủ những nhóm trên. Một **library JAR** có thể không có `Main-Class`; một executable JAR có thể có; một plain JAR cũng không tự chứa tất cả dependencies.
+Not every JAR contains all of these groups. A **library JAR** might lack `Main-Class`; an executable JAR might have one; and a plain JAR does not automatically contain all dependencies.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ~~~text
 example.jar
@@ -51,11 +51,11 @@ example.jar
     └── readme.txt
 ~~~
 
-Đây là sơ đồ **minh họa**, không phải output cố định của mọi phiên bản Maven plugin. File JAR cũng có thể chứa các entry chỉ biểu thị thư mục như `META-INF/` hoặc `demo/`.
+This is an **illustrative diagram**, not a fixed output across every Maven plugin version. A JAR file may also contain directory-only entries such as `META-INF/` or `demo/`.
 
-## 3. Java package và JAR entry là hai cách viết của cùng một vị trí
+## 3. Java Packages and JAR Entries Are Two Ways of Writing the Same Location
 
-Một Java class:
+A Java class:
 
 ~~~java
 package demo.archive;
@@ -67,26 +67,26 @@ public final class App {
 }
 ~~~
 
-có tên Java đầy đủ là `demo.archive.App`. Nếu biên dịch bằng cấu hình Maven chuẩn, các vị trí tương ứng là:
+has the fully qualified Java name `demo.archive.App`. When compiled with standard Maven configuration, the corresponding locations are:
 
-| Vai trò | Giá trị |
+| Role | Value |
 | --- | --- |
-| Source Java | `src/main/java/demo/archive/App.java` |
+| Java source | `src/main/java/demo/archive/App.java` |
 | Java binary name | `demo.archive.App` |
-| Output compiler | `target/classes/demo/archive/App.class` |
-| Entry trong main JAR | `demo/archive/App.class` |
+| Compiler output | `target/classes/demo/archive/App.class` |
+| Entry in main JAR | `demo/archive/App.class` |
 
-**Không** tìm `demo.archive.App.class`, `src/main/java/demo/archive/App.java` hoặc `target/classes/demo/archive/App.class` như tên entry trong archive. JAR lưu đường dẫn tương đối từ classes directory.
+**Do not** look for `demo.archive.App.class`, `src/main/java/demo/archive/App.java`, or `target/classes/demo/archive/App.class` as entry names inside the archive. A JAR stores paths relative to the classes directory.
 
-Tên entry có phân biệt chữ hoa/chữ thường. `demo/archive/App.class` và `demo/archive/app.class` là hai tên khác nhau. Dấu phân cách trong ZIP/JAR entry là `/`, kể cả khi filesystem Windows thể hiện bằng `\`.
+Entry names are case-sensitive. `demo/archive/App.class` and `demo/archive/app.class` are two distinct names. The path separator in ZIP/JAR entries is `/`, even when the Windows filesystem displays `\`.
 
-### Những class file được compiler sinh thêm
+### Additional Class Files Generated by the Compiler
 
-Java compiler có thể tạo `Outer$Nested.class`, `Outer$1.class` hoặc những file `$...class` từ nested/anonymous classes. Một source file Java không bắt buộc sinh đúng một `.class`. Khi kiểm tra class API/binary, sử dụng `javap` thay vì đếm file.
+The Java compiler can generate `Outer$Nested.class`, `Outer$1.class`, or `$...class` files from nested/anonymous classes. One Java source file does not necessarily produce just one `.class` file. When inspecting class API/binary details, use `javap` instead of counting files.
 
-## 4. Tài nguyên trong JAR đi qua Maven Resources Plugin
+## 4. Resources in a JAR Flow Through the Maven Resources Plugin
 
-Đường đi tiêu chuẩn:
+Standard path:
 
 ~~~text
 src/main/resources/config/app.properties
@@ -104,44 +104,44 @@ package: jar:jar
 JAR entry: config/app.properties
 ~~~
 
-Trong project Maven Java thông thường:
+In a typical Java Maven project:
 
-- `src/main/java` là mã Java chính, biên dịch thành `target/classes`.
-- `src/main/resources` cung cấp **main resources**, thường được copy/filter vào `target/classes`.
-- `src/test/java` biên dịch thành `target/test-classes`.
-- `src/test/resources` cung cấp **test resources**, thường copy vào `target/test-classes`.
-- Maven JAR Plugin mặc định lấy nội dung từ `${project.build.outputDirectory}`, thường là `target/classes`, chứ không lấy cả `target/test-classes`.
+- `src/main/java` holds main Java code, compiled into `target/classes`.
+- `src/main/resources` provides **main resources**, usually copied/filtered into `target/classes`.
+- `src/test/java` compiles into `target/test-classes`.
+- `src/test/resources` provides **test resources**, usually copied into `target/test-classes`.
+- By default, the Maven JAR Plugin pulls content from `${project.build.outputDirectory}`, typically `target/classes`, rather than also taking `target/test-classes`.
 
-Vì vậy, `src/main/resources/config/app.properties` trở thành `config/app.properties` ở **gốc classpath/JAR**, không mang prefix `src/main/resources/`.
+Therefore, `src/main/resources/config/app.properties` becomes `config/app.properties` at the **classpath/JAR root**, without the `src/main/resources/` prefix.
 
-**Cảnh báo quan trọng:** Nếu unit test đọc được `fixtures/sample.txt` từ `src/test/resources` thì **không có nghĩa** resource này nằm trong main JAR. Surefire dùng test classpath, vốn khác classpath khi triển khai một JAR ứng dụng.
+**Important warning:** If a unit test can read `fixtures/sample.txt` from `src/test/resources`, that **does not mean** the resource is inside the main JAR. Surefire uses the test classpath, which differs from the classpath when deploying an application JAR.
 
-## 5. Phân biệt library JAR, executable JAR và fat JAR
+## 5. Distinguishing Library JAR, Executable JAR, and Fat JAR
 
-| Loại | Mục đích | Điểm cần kiểm tra |
+| Type | Purpose | Points to Check |
 | --- | --- | --- |
-| **Plain library JAR** | Được dependency khác sử dụng qua classpath | Class/resource/API đúng; không cần `Main-Class` |
-| **Plain executable JAR** | Có thể chạy `java -jar` nếu đủ runtime dependencies | `Main-Class`, main class, resources, classpath |
-| **Uber/fat JAR** | Gộp code project và nhiều dependencies | Resource merging, duplicate classes, service descriptors |
-| **Spring Boot executable JAR** | Dùng loader/bố cục chuyên biệt | `BOOT-INF/classes`, `BOOT-INF/lib`, launcher, manifest |
-| **Modular JAR** | Mang Java module descriptor | `module-info.class` và module exports/requires |
-| **Multi-release JAR** | Có class/resource biến thể theo JDK version | `Multi-Release: true`, `META-INF/versions/<N>` |
+| **Plain library JAR** | Consumed as a dependency via classpath | Correct classes/resources/API; `Main-Class` not needed |
+| **Plain executable JAR** | Can run `java -jar` if runtime dependencies are supplied | `Main-Class`, main class, resources, classpath |
+| **Uber/fat JAR** | Combines project code and multiple dependencies | Resource merging, duplicate classes, service descriptors |
+| **Spring Boot executable JAR** | Uses specialized loader/layout | `BOOT-INF/classes`, `BOOT-INF/lib`, launcher, manifest |
+| **Modular JAR** | Carries a Java module descriptor | `module-info.class` and module exports/requires |
+| **Multi-release JAR** | Has class/resource variants per JDK version | `Multi-Release: true`, `META-INF/versions/<N>` |
 
-Một plain JAR mặc định do Maven JAR Plugin tạo **không tự biến các dependency JAR thành nội dung trong archive**. Maven có thể tải dependency để compile/test nhưng khi chạy ngoài Maven vẫn phải cung cấp runtime classpath đúng.
+A default plain JAR produced by the Maven JAR Plugin **does not automatically turn dependency JARs into archive entries**. Maven can download dependencies for compilation/testing, yet running outside Maven still requires supplying the proper runtime classpath.
 
-Với library JAR, việc thiếu `Main-Class` **không phải lỗi**. Với executable JAR yêu cầu chạy bằng `java -jar`, thiếu attribute này có thể là lỗi cấu hình manifest.
+For a library JAR, omitting `Main-Class` **is not an error**. For an executable JAR intended to run via `java -jar`, missing that attribute may be a manifest configuration error.
 
-## 6. Ví dụ Java 17 hoàn chỉnh để kiểm tra đóng gói
+## 6. Complete Java 17 Example to Verify Packaging
 
-Ta tạo một project có:
+We create a project containing:
 
-1. `App.java` là ứng dụng chạy bằng `java -jar`.
-2. `ArchiveInspector.java` dùng JDK `JarFile` API kiểm tra entries và manifest.
-3. `config/app.properties` và `docs/readme.txt` là **main resources**.
-4. `AppTest.java` dùng JUnit Jupiter; `fixtures/sample.txt` là **test resource**.
-5. Maven Exec Plugin chạy `ArchiveInspector` ở phase `verify` để kiểm tra **artifact đã package**, không chỉ thư mục output.
+1. `App.java`, an application runnable via `java -jar`.
+2. `ArchiveInspector.java`, using the JDK `JarFile` API to inspect entries and the manifest.
+3. `config/app.properties` and `docs/readme.txt` as **main resources**.
+4. `AppTest.java` using JUnit Jupiter; `fixtures/sample.txt` as a **test resource**.
+5. Maven Exec Plugin running `ArchiveInspector` in the `verify` phase to inspect **the packaged artifact**, not just output directories.
 
-Cấu trúc trước build:
+Pre-build structure:
 
 ~~~text
 jar-structure-lab/
@@ -160,7 +160,7 @@ jar-structure-lab/
         └── resources/fixtures/sample.txt
 ~~~
 
-**Giới hạn của ví dụ:** Vì `ArchiveInspector.java` đặt trong `src/main/java` để dễ chạy và không cần build một module khác, bản thân class kiểm tra này **cũng sẽ nằm trong main JAR**. Ở sản phẩm thật, có thể chuyển verifier sang plugin hoặc project kiểm thử artifact riêng.
+**Limitation of this example:** Because `ArchiveInspector.java` is placed in `src/main/java` for easy execution without building a separate module, the inspector class itself **will also end up in the main JAR**. In a real product, the verifier can be moved to a plugin or a separate artifact-testing project.
 
 ### 6.1. `pom.xml`
 
@@ -245,15 +245,15 @@ jar-structure-lab/
 </project>
 ~~~
 
-Các điểm đáng chú ý:
+Notable points:
 
-- Packaging `jar` khiến Maven bind `jar:jar` tại phase `package` trong default lifecycle.
-- Resources Plugin chuẩn bị main/test resources. Compiler Plugin biên dịch Java 17. Surefire chạy JUnit tests.
-- JAR Plugin ghi `Main-Class: demo.archive.App` vào manifest.
-- Exec Plugin gắn `exec:java` tại `verify`, **sau phase `package`**, và truyền đường dẫn JAR vừa tạo cho chương trình kiểm tra.
-- Nếu verifier phát hiện thiếu class/resource hoặc manifest sai rồi ném exception, Maven build có thể kết thúc `BUILD FAILURE`, chặn artifact không đạt yêu cầu.
-- `project.build.outputTimestamp` là một input của tính năng reproducible archive trong công cụ Maven hỗ trợ; nó không tự bảo đảm mọi byte trong JAR cố định nếu nội dung build khác nhau.
-- Các plugin/version được pin cho bài học, không phải một lời khẳng định rằng chúng là bản mới nhất mãi mãi.
+- Packaging `jar` causes Maven to bind `jar:jar` to the `package` phase in the default lifecycle.
+- Resources Plugin prepares main/test resources. Compiler Plugin compiles Java 17. Surefire runs JUnit tests.
+- JAR Plugin writes `Main-Class: demo.archive.App` into the manifest.
+- Exec Plugin binds `exec:java` at `verify`, **after the `package` phase**, passing the newly created JAR path to the verification program.
+- If the verifier detects a missing class/resource or wrong manifest and throws an exception, the Maven build ends in `BUILD FAILURE`, blocking substandard artifacts.
+- `project.build.outputTimestamp` is an input to reproducible archive support in compatible Maven tools; it does not guarantee every byte in the JAR stays fixed if build contents change.
+- Plugin versions are pinned for this lesson, not a claim that they will remain the latest forever.
 
 ### 6.2. `src/main/resources/config/app.properties`
 
@@ -274,7 +274,7 @@ This file belongs to the application JAR.
 fixture-ok
 ~~~
 
-**Phân loại:** Hai file đầu là **main resources**, phải xuất hiện trong JAR. File `fixtures/sample.txt` là **test resource**, chỉ nên xuất hiện trong test output ở demo này.
+**Classification:** The first two files are **main resources** and must appear in the JAR. `fixtures/sample.txt` is a **test resource** and should only appear in test output in this demo.
 
 ### 6.5. `src/main/java/demo/archive/App.java`
 
@@ -314,19 +314,19 @@ public final class App {
 }
 ~~~
 
-**Vì sao dùng `getResourceAsStream`?**
+**Why use `getResourceAsStream`?**
 
-Đường dẫn `/config/app.properties` tính từ classpath root. Khi ứng dụng chạy từ JAR, JVM có thể đọc entry bên trong archive trực tiếp mà không phải extract toàn bộ JAR.
+The path `/config/app.properties` resolves from the classpath root. When the application runs from a JAR, the JVM can read entries inside the archive directly without extracting the entire JAR.
 
-Cách không nên dùng cho resource được đóng gói:
+Approach to avoid for packaged resources:
 
 ~~~java
 new java.io.File("src/main/resources/config/app.properties");
 ~~~
 
-Đường dẫn trên phụ thuộc source tree ở máy phát triển. Bản deploy có thể chỉ có JAR và hoàn toàn không có `src/main/resources`.
+That path depends on the source tree on the development machine. Deployed environments may have only the JAR and no `src/main/resources` directory at all.
 
-Với hai giá trị ASCII trong ví dụ, `Properties.load(InputStream)` là phù hợp. Nếu muốn dùng file properties UTF-8 có ký tự tiếng Việt, cần chủ động chọn `Properties.load(Reader)` cùng `InputStreamReader(input, StandardCharsets.UTF_8)`; đừng giả định mọi phiên bản/hình thức API tự xử lý UTF-8 giống nhau.
+With the two ASCII values in this example, `Properties.load(InputStream)` is suitable. If you want to use a UTF-8 properties file with Vietnamese characters, explicitly choose `Properties.load(Reader)` with `InputStreamReader(input, StandardCharsets.UTF_8)`; do not assume all API versions/overloads handle UTF-8 identically.
 
 ### 6.6. `src/test/java/demo/archive/AppTest.java`
 
@@ -362,7 +362,7 @@ class AppTest {
 }
 ~~~
 
-**Điều hai test này chứng minh:** main resource và test fixture được tìm thấy trên **test runtime classpath**. Chúng chưa chứng minh main JAR chứa resource đúng hoặc không chứa test fixture. Vì vậy cần bước kiểm tra artifact thực ở `verify`.
+**What these two tests prove:** the main resource and test fixture are found on the **test runtime classpath**. They do not prove the main JAR contains the right resources or excludes the test fixture. That is why an actual artifact check in `verify` is needed.
 
 ### 6.7. `src/main/java/demo/archive/ArchiveInspector.java`
 
@@ -434,49 +434,49 @@ public final class ArchiveInspector {
 }
 ~~~
 
-Chương trình kiểm tra chính các **entry names của JAR artifact**, thay vì kiểm tra thư mục `target/classes`. Nó sử dụng những API Java 17 tiêu chuẩn:
+This program checks the **entry names of the JAR artifact** itself, rather than checking `target/classes`. It uses standard Java 17 APIs:
 
-- `JarFile` mở archive.
-- `JarFile.getManifest()` lấy manifest nếu có.
-- `Manifest.getMainAttributes()` lấy main attributes.
-- `JarFile.getJarEntry("path")` trả entry nếu có hoặc `null` nếu vắng mặt.
-- `try-with-resources` đóng file handle khi kết thúc, nhất là quan trọng trên Windows.
+- `JarFile` opens the archive.
+- `JarFile.getManifest()` retrieves the manifest if present.
+- `Manifest.getMainAttributes()` retrieves main attributes.
+- `JarFile.getJarEntry("path")` returns the entry if present or `null` if absent.
+- `try-with-resources` closes the file handle upon completion, which is especially important on Windows.
 
-Phần audit này chỉ kiểm tra **tồn tại/không tồn tại** của entries và `Main-Class`. Nó không kiểm tra chữ ký, nội dung resource, toàn bộ binary dependencies, vulnerability hay behavior runtime. Những gate đó có thể được bổ sung theo nhu cầu.
+This audit only checks **presence/absence** of entries and `Main-Class`. It does not check signatures, resource contents, all binary dependencies, vulnerabilities, or runtime behavior. Those gates can be added as needed.
 
-## 7. Chạy build chuẩn và so kết quả
+## 7. Running a Clean Build and Comparing Results
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 mvn -version
 mvn -B -ntp clean verify
 ~~~
 
-Luồng chính:
+Main flow:
 
 ~~~text
 clean
-  └── xóa target cũ
+  └── deletes old target
 process-resources
-  └── copy config/app.properties và docs/readme.txt
+  └── copies config/app.properties and docs/readme.txt
 compile
-  └── tạo App.class và ArchiveInspector.class
+  └── creates App.class and ArchiveInspector.class
 process-test-resources
-  └── copy fixtures/sample.txt vào target/test-classes
+  └── copies fixtures/sample.txt into target/test-classes
 test-compile
-  └── biên dịch AppTest.class
+  └── compiles AppTest.class
 test
-  └── Surefire/JUnit: 2 test PASS
+  └── Surefire/JUnit: 2 tests PASS
 package
-  └── jar:jar tạo target/jar-structure-lab-1.0.0.jar
+  └── jar:jar creates target/jar-structure-lab-1.0.0.jar
 verify
-  └── exec:java (verify-jar-entries) kiểm tra JAR
+  └── exec:java (verify-jar-entries) inspects JAR
 ~~~
 
-Đây là **sơ đồ các goal quan trọng**, không phải toàn bộ log Maven. Với các file đã mô tả và môi trường Maven/JDK phù hợp, test và audit có thể PASS.
+This is a **diagram of key goals**, not the full Maven log. With the files described and an appropriate Maven/JDK environment, tests and audit can PASS.
 
-**Stdout dự kiến của ArchiveInspector bên trong log Maven:**
+**Expected stdout of ArchiveInspector inside the Maven log:**
 
 ~~~text
 main=demo.archive.App
@@ -489,45 +489,45 @@ fixtures/sample.txt=false
 audit=PASS
 ~~~
 
-Đừng hiểu các dòng này là nội dung của `App.main`. Đây là chương trình **kiểm tra cấu trúc JAR** in ra. Sau build, chạy riêng ứng dụng:
+Do not mistake these lines for the output of `App.main`. They are printed by the **JAR structure verification program**. After the build, run the application separately:
 
 ~~~bash
 java -jar target/jar-structure-lab-1.0.0.jar
 ~~~
 
-**Stdout chính xác của App.main:**
+**Exact stdout of App.main:**
 
 ~~~text
 name=jar-lab
 mode=plain
 ~~~
 
-Ứng dụng demo không có dependency runtime bên ngoài Java standard library. JUnit chỉ có scope `test` và Maven plugins không phải Java runtime dependencies cần để chạy `App.main`.
+The demo application has no runtime dependencies outside the Java standard library. JUnit is `test`-scoped only, and Maven plugins are not Java runtime dependencies needed to execute `App.main`.
 
-### Vì sao chọn verify, không chỉ package?
+### Why Choose verify, Not Just package?
 
 ~~~bash
 mvn -B -ntp clean package
 ~~~
 
-đã tạo JAR nhưng **không đi tới phase `verify`**, nên execution `verify-jar-entries` của ví dụ chưa chạy. Nếu packaging audit là quality gate bắt buộc trước khi publish, pipeline nên chạy ít nhất `mvn clean verify` (cùng những checks khác phù hợp).
+creates the JAR yet **does not reach the `verify` phase**, so the example's `verify-jar-entries` execution has not run yet. If a packaging audit is a mandatory quality gate before publishing, the pipeline should run at least `mvn clean verify` (along with other appropriate checks).
 
-## 8. Liệt kê JAR entries bằng jar tf
+## 8. Listing JAR Entries with jar tf
 
-JDK có công cụ `jar`. Hai cú pháp có chức năng liệt kê tương đương:
+The JDK includes the `jar` tool. Two listing syntaxes are functionally equivalent:
 
 ~~~bash
 jar tf target/jar-structure-lab-1.0.0.jar
 jar --list --file target/jar-structure-lab-1.0.0.jar
 ~~~
 
-Trong cú pháp `jar tf`:
+In `jar tf` syntax:
 
-- `t` yêu cầu **table/list**.
-- `f` chỉ định archive được đọc từ file.
-- Lệnh chỉ liệt kê entries, không chạy chương trình.
+- `t` requests **table/list**.
+- `f` specifies the archive is read from a file.
+- The command only lists entries; it does not run the program.
 
-Một trích đoạn kết quả có thể là:
+An excerpt of the output might be:
 
 ~~~text
 META-INF/
@@ -543,9 +543,9 @@ docs/readme.txt
 ...
 ~~~
 
-Dấu `...` là ký hiệu rút gọn cho những entries bổ sung có thể tồn tại, **không phải một entry thật**. Maven Archiver có thể thêm metadata dưới `META-INF/maven/...`.
+The `...` is shorthand denoting additional entries that may exist, **not an actual entry**. Maven Archiver may add metadata under `META-INF/maven/...`.
 
-Bạn cần tìm chính xác:
+You want to see specifically:
 
 ~~~text
 demo/archive/App.class
@@ -553,16 +553,16 @@ config/app.properties
 docs/readme.txt
 ~~~
 
-Và mong đợi **không** có trong main JAR:
+And expect **not** to see in the main JAR:
 
 ~~~text
 demo/archive/AppTest.class
 fixtures/sample.txt
 ~~~
 
-Các file test lại có thể có trong `target/test-classes`; sự vắng mặt của chúng trong main artifact là đúng.
+Test files can still exist in `target/test-classes`; their absence from the main artifact is correct.
 
-### Lọc entries khi output dài
+### Filtering Entries When Output Is Long
 
 Linux/macOS:
 
@@ -578,11 +578,11 @@ jar tf target/jar-structure-lab-1.0.0.jar |
     Select-String 'demo/archive/'
 ~~~
 
-Khi viết kiểm tra tự động, dùng **exact entry names** thay vì chỉ tìm một substring mơ hồ: `App.class` có thể xuất hiện dưới nhiều packages hoặc tên gần giống.
+When writing automated checks, use **exact entry names** rather than matching a vague substring: `App.class` could appear under multiple packages or similar names.
 
-## 9. Giải nén JAR để đọc manifest hoặc resource
+## 9. Extracting a JAR to Read the Manifest or Resources
 
-Nếu cần kiểm tra bytes nội dung và archive đã tin cậy:
+If you need to inspect byte contents and the archive is trusted:
 
 ~~~bash
 mkdir inspected-jar
@@ -590,7 +590,7 @@ cd inspected-jar
 jar --extract --file ../target/jar-structure-lab-1.0.0.jar
 ~~~
 
-Sau đó có thể mở:
+Then you can open:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -612,42 +612,42 @@ Get-Content META-INF/MANIFEST.MF
 Get-Content config/app.properties
 ~~~
 
-**An toàn:** Chỉ giải nén JAR tin cậy vào **thư mục trống được kiểm soát**; không extract một archive không tin cậy vào thư mục chứa file quan trọng. Đừng sửa nội dung đã extract rồi nghĩ mình đã sửa JAR gốc. Muốn sửa ứng dụng, sửa nguồn/resource configuration và build lại.
+**Safety:** Only extract trusted JARs into a **controlled empty directory**; do not extract an untrusted archive into a directory containing important files. Do not edit extracted contents and assume you modified the original JAR. To modify the application, edit source/resource configuration and rebuild.
 
-Nếu mục tiêu chỉ là xem danh sách entries, ưu tiên `jar tf` vì không cần tạo file mới.
+If the goal is solely to view the entry list, prefer `jar tf` because it creates no new files.
 
-## 10. Manifest và vai trò của Main-Class
+## 10. Manifest and the Role of Main-Class
 
-Đường dẫn chuẩn:
+Standard path:
 
 ~~~text
 META-INF/MANIFEST.MF
 ~~~
 
-Phần cơ bản của manifest executable JAR có thể là:
+The essential part of an executable JAR manifest may be:
 
 ~~~text
 Manifest-Version: 1.0
 Main-Class: demo.archive.App
 ~~~
 
-Manifest có thể có attributes khác do Maven Archiver/plugin version ghi vào. Thứ tự fields và line endings không nên được hard-code như một hợp đồng nếu không có yêu cầu cụ thể.
+The manifest may include other attributes written by Maven Archiver/the plugin version. Field ordering and line endings should not be hardcoded as a contract unless specifically required.
 
-`Main-Class` là tên Java class đầy đủ, **dùng dấu chấm**, không phải entry path:
+`Main-Class` is a fully qualified Java class name **using dots**, not an entry path:
 
 ~~~text
 Main-Class: demo.archive.App
 ~~~
 
-Đúng; còn giá trị sau không phù hợp:
+is valid, whereas the following value is unsuitable:
 
 ~~~text
 Main-Class: demo/archive/App.class
 ~~~
 
-Khi chạy `java -jar file.jar`, JVM đọc manifest để tìm entry point. Khi thư viện chỉ được thêm vào classpath của một ứng dụng khác, manifest **không nhất thiết cần Main-Class**.
+When running `java -jar file.jar`, the JVM reads the manifest to locate the entry point. When a library is simply added to another application's classpath, the manifest **does not necessarily need `Main-Class`**.
 
-Trong POM demo, JAR Plugin cấu hình:
+In the demo POM, the JAR Plugin configures:
 
 ~~~xml
 <archive>
@@ -657,40 +657,40 @@ Trong POM demo, JAR Plugin cấu hình:
 </archive>
 ~~~
 
-Đây là **đoạn cấu hình con của plugin**, không phải POM độc lập.
+This is a **plugin sub-configuration snippet**, not a standalone POM.
 
-### Lỗi thiếu Main-Class
+### Missing Main-Class Error
 
-Nếu JAR là executable theo thiết kế nhưng không có manifest entry point, khi gọi `java -jar` có thể gặp thông điệp dạng:
+If a JAR is designed to be executable yet lacks a manifest entry point, invoking `java -jar` may produce a message like:
 
 ~~~text
-no main manifest attribute, in target/jar-structure-lab-1.0.0.jar
+no main manifest attribute, in target/jar-artifact-lab-1.0.0.jar
 ~~~
 
-Lúc đó cần kiểm tra Maven JAR Plugin `archive.manifest.mainClass`, manifest bị post-process thay đổi hoặc bạn đang chạy nhầm artifact. Không mặc định thêm Main-Class cho mọi library JAR.
+In that case, check the Maven JAR Plugin `archive.manifest.mainClass`, check if a post-processing step altered the manifest, or check if you are running the wrong artifact. Do not add `Main-Class` by default to every library JAR.
 
-### Manifest metadata không thay thế classpath
+### Manifest Metadata Does Not Replace Classpath
 
-- `Manifest-Version` là version của định dạng manifest.
-- `Main-Class` chỉ định runtime entry point.
-- `Implementation-Version` có thể chứa version implementation.
-- `Class-Path` có thể tham chiếu relative JARs theo manifest classpath rules.
-- `Multi-Release` dùng cho cấu trúc multi-release JAR.
+- `Manifest-Version` is the manifest format version.
+- `Main-Class` specifies the runtime entry point.
+- `Implementation-Version` can hold the implementation version.
+- `Class-Path` can reference relative JARs per manifest classpath rules.
+- `Multi-Release` is used for multi-release JAR structure.
 
-Một `Class-Path: lib/helper.jar` **không có nghĩa** `helper.jar` đã được nhúng vào main JAR; nó là một tham chiếu theo runtime/distribution layout phù hợp.
+A `Class-Path: lib/helper.jar` entry **does not mean** `helper.jar` is embedded inside the main JAR; it is a reference matching an appropriate runtime/distribution layout.
 
-## 11. Quan sát class binary bằng javap
+## 11. Inspecting Class Binaries with javap
 
-`jar tf` chỉ thấy **tên entry**. Muốn xem chữ ký phương thức và binary details:
+`jar tf` only shows **entry names**. To view method signatures and binary details:
 
 ~~~bash
 javap -classpath target/jar-structure-lab-1.0.0.jar demo.archive.App
 javap -classpath target/jar-structure-lab-1.0.0.jar demo.archive.ArchiveInspector
 ~~~
 
-Trong `javap`, tham số cuối là **Java binary class name** có dấu chấm; không phải archive path.
+In `javap`, the final argument is the **Java binary class name** with dots, not an archive path.
 
-Các tùy chọn hữu ích:
+Useful options:
 
 ~~~bash
 javap -classpath target/jar-structure-lab-1.0.0.jar -public demo.archive.App
@@ -698,86 +698,86 @@ javap -classpath target/jar-structure-lab-1.0.0.jar -s demo.archive.App
 javap -classpath target/jar-structure-lab-1.0.0.jar -verbose demo.archive.App
 ~~~
 
-- `-public` xem public API.
-- `-s` xem JVM type descriptors.
-- `-verbose` xem major/minor bytecode version, constant pool và thông tin class file chi tiết.
+- `-public` views the public API.
+- `-s` views JVM type descriptors.
+- `-verbose` views major/minor bytecode version, constant pool, and detailed class file info.
 
-`javap` không phải source-code decompiler hoàn chỉnh. Nó giúp đối chiếu API/class version khi `NoSuchMethodError`, `NoClassDefFoundError`, `UnsupportedClassVersionError` hoặc mismatch runtime xuất hiện.
+`javap` is not a full source-code decompiler. It helps verify API/class versions when `NoSuchMethodError`, `NoClassDefFoundError`, `UnsupportedClassVersionError`, or runtime mismatches occur.
 
-## 12. Classpath resource và đường dẫn tìm kiếm
+## 12. Classpath Resources and Lookup Paths
 
-Hai biểu thức có ý nghĩa khác nhau về dấu `/`:
+Two expressions differ in their handling of the leading `/`:
 
 ~~~java
 App.class.getResourceAsStream("/config/app.properties");
 ~~~
 
-và:
+and:
 
 ~~~java
 App.class.getClassLoader()
         .getResourceAsStream("config/app.properties");
 ~~~
 
-Với `Class.getResourceAsStream`, dấu `/` đầu trỏ từ classpath root. Không có dấu `/` đầu, đường dẫn sẽ được giải quyết **tương đối với package của class**.
+With `Class.getResourceAsStream`, a leading `/` resolves from the classpath root. Without a leading `/`, the path resolves **relative to the class's package**.
 
-Ví dụ từ `demo.archive.App`:
+For example, from `demo.archive.App`:
 
 ~~~java
 App.class.getResourceAsStream("config/app.properties");
 ~~~
 
-có thể tìm `demo/archive/config/app.properties`, không phải `config/app.properties`. Nếu JAR chỉ chứa entry `config/app.properties`, kết quả là `null`.
+may look for `demo/archive/config/app.properties`, not `config/app.properties`. If the JAR only contains the entry `config/app.properties`, the result is `null`.
 
-Với `ClassLoader.getResourceAsStream`, đường dẫn được truyền thường **không** có dấu `/` đầu.
+With `ClassLoader.getResourceAsStream`, the path passed normally **does not** have a leading `/`.
 
-Một số resource URLs có dạng:
+Some resource URLs look like:
 
 ~~~text
 jar:file:/path/to/app.jar!/config/app.properties
 ~~~
 
-Đây là URL ví dụ, không phải file path thật. Đừng tự chuyển resource URL từ JAR thành `new File(url.getPath())`: entry nằm **bên trong archive**. Dùng `getResourceAsStream` hoặc các API JAR/ZIP phù hợp.
+This is an example URL, not a real file path. Never convert a resource URL from a JAR into `new File(url.getPath())`: the entry lives **inside the archive**. Use `getResourceAsStream` or appropriate JAR/ZIP APIs.
 
-## 13. Vì sao test thấy resource còn ứng dụng sau deploy không thấy?
+## 13. Why Do Tests See a Resource While the Deployed App Does Not?
 
-Maven có hai output directories quan trọng:
+Maven has two important output directories:
 
 ~~~text
 target/classes/        compiled main classes + main resources
 target/test-classes/   compiled test classes + test resources
 ~~~
 
-Test classpath của Surefire thường gồm cả hai directories và các dependencies trong test scope. Main JAR mặc định lấy classes/resources chính ở `target/classes`.
+Surefire's test classpath typically includes both directories plus test-scope dependencies. By default, the main JAR takes main classes/resources from `target/classes`.
 
-Trong ví dụ:
+In the example:
 
-- `AppTest.readsTestFixture` thành công vì `fixtures/sample.txt` có mặt trên test classpath.
-- `java -jar ...` không nên dựa vào `fixtures/sample.txt`, vì entry đó không nằm trong main JAR.
-- `App.main` đọc `config/app.properties` vì đó là main resource.
+- `AppTest.readsTestFixture` succeeds because `fixtures/sample.txt` is present on the test classpath.
+- `java -jar ...` should not rely on `fixtures/sample.txt`, since that entry is not inside the main JAR.
+- `App.main` reads `config/app.properties` because it is a main resource.
 
-Nếu một resource cần cho production mà đang nằm ở `src/test/resources`, hãy đặt nó vào `src/main/resources` hoặc thiết kế packaging riêng có chủ đích. Không nên giải quyết bằng việc package toàn bộ test files vào JAR chính.
+If a resource needed for production currently sits in `src/test/resources`, move it to `src/main/resources` or design intentional packaging for it. Do not solve this by packaging all test files into the main JAR.
 
-## 14. Maven JAR Plugin đóng gói dữ liệu từ đâu?
+## 14. Where Does the Maven JAR Plugin Package Data From?
 
-Maven JAR Plugin có goal `jar:jar`, được bind vào phase `package` cho packaging `jar` theo lifecycle mapping thông dụng.
+The Maven JAR Plugin has the `jar:jar` goal, bound to the `package` phase for `jar` packaging under standard lifecycle mapping.
 
-Hai parameters:
+Two parameters:
 
-- `classesDirectory` mặc định là `${project.build.outputDirectory}`, thường `target/classes`.
-- `outputDirectory` mặc định là `${project.build.directory}`, thường `target`.
+- `classesDirectory` defaults to `${project.build.outputDirectory}`, typically `target/classes`.
+- `outputDirectory` defaults to `${project.build.directory}`, typically `target`.
 
-Trong demo, artifact tên:
+In the demo, the artifact is named:
 
 ~~~text
 target/jar-structure-lab-1.0.0.jar
 ~~~
 
-Nếu đặt `<finalName>`, classifiers hoặc tạo nhiều attached artifacts, tên file có thể khác. Khi kiểm tra một build release, **phải xác định chính xác artifact nào được upload/deploy** trước khi audit.
+If `<finalName>`, classifiers, or multiple attached artifacts are configured, filenames may differ. When inspecting a release build, **identify the exact artifact being uploaded/deployed** before auditing.
 
-### Includes và excludes
+### Includes and Excludes
 
-Một đoạn POM minh họa bên trong Maven JAR Plugin:
+Illustrative POM snippet inside the Maven JAR Plugin:
 
 ~~~xml
 <configuration>
@@ -787,17 +787,17 @@ Một đoạn POM minh họa bên trong Maven JAR Plugin:
 </configuration>
 ~~~
 
-Pattern ở đây tính tương đối từ `classesDirectory`, **không** phải từ `src/main/resources`. Khi một file bị loại bởi JAR Plugin, nó có thể vẫn tồn tại trong `target/classes`, nhưng không có trong JAR.
+Patterns here are relative to `classesDirectory`, **not** `src/main/resources`. When a file is excluded by the JAR Plugin, it can still exist in `target/classes` while being absent from the JAR.
 
-Vì vậy:
+Therefore:
 
-- Có file trong source **chưa chứng minh** Resources Plugin copy nó.
-- Có file trong `target/classes` **chưa chứng minh** Maven JAR Plugin đóng nó.
-- Chỉ đọc **JAR artifact** mới xác nhận nội dung cuối.
+- Having a file in source **does not prove** the Resources Plugin copied it.
+- Having a file in `target/classes` **does not prove** the Maven JAR Plugin packaged it.
+- Only inspecting the **JAR artifact** confirms the final contents.
 
-## 15. Thử cố ý loại resource để kiểm tra gate verify
+## 15. Intentionally Excluding a Resource to Test the verify Gate
 
-Trong `maven-jar-plugin` của demo, tạm thêm:
+In the demo's `maven-jar-plugin`, temporarily add:
 
 ~~~xml
 <excludes>
@@ -805,32 +805,32 @@ Trong `maven-jar-plugin` của demo, tạm thêm:
 </excludes>
 ~~~
 
-Rồi chạy:
+Then run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Kết quả kỳ vọng:
+Expected result:
 
-1. Maven vẫn biên dịch Java và chạy JUnit tests thành công.
-2. Maven JAR Plugin loại `docs/readme.txt` khỏi archive.
-3. `ArchiveInspector` đọc artifact, in `docs/readme.txt=false` và ném `IllegalStateException`.
-4. Exec Plugin làm build `FAILURE` tại phase `verify`.
+1. Maven still compiles Java and passes JUnit tests.
+2. Maven JAR Plugin excludes `docs/readme.txt` from the archive.
+3. `ArchiveInspector` reads the artifact, prints `docs/readme.txt=false`, and throws `IllegalStateException`.
+4. The Exec Plugin causes the build to end in `FAILURE` at the `verify` phase.
 
-Đây là **bài thử âm có chủ đích**, không phải cấu hình khuyến nghị cho JAR thật. Khôi phục POM gốc sau bài thử.
+This is an **intentional negative test**, not a recommended configuration for a real JAR. Restore the original POM after the test.
 
-Điểm cần học: nếu một resource là hợp đồng của artifact, **unit tests dùng output classes chưa đủ** để kiểm tra nó có thực sự được package.
+Key takeaway: if a resource is part of the artifact contract, **unit tests using output classes alone are not enough** to verify that it is actually packaged.
 
-## 16. Resource filtering có thể thay nội dung JAR
+## 16. Resource Filtering Can Alter JAR Contents
 
-Resources Plugin hỗ trợ thay placeholder trong tài nguyên khi bật filtering. Ví dụ file nguồn:
+The Resources Plugin supports replacing placeholders in resources when filtering is enabled. Example source file:
 
 ~~~properties
 app.version=@project.version@
 ~~~
 
-với cấu hình minh họa:
+with an illustrative configuration:
 
 ~~~xml
 <build>
@@ -843,22 +843,22 @@ với cấu hình minh họa:
 </build>
 ~~~
 
-Đây là đoạn **minh họa riêng**, không có trong demo runnable ở trên. Nếu cấu hình filtering và delimiters phù hợp, `@project.version@` có thể được thay bằng version của POM trong output dưới `target/classes`, rồi được đóng vào JAR.
+This is a **separate illustrative snippet**, not present in the runnable demo above. With appropriate filtering and delimiters, `@project.version@` can be replaced by the POM version in the output under `target/classes`, then packaged into the JAR.
 
-**Cẩn thận với file nhị phân:** không bật filtering cho tất cả images, keystores hoặc JARs; có thể gây hỏng bytes. Trong dự án thật, nên chọn resource groups/file patterns phù hợp và xác định encoding.
+**Beware of binary files:** do not enable filtering across all images, keystores, or JARs; it can corrupt bytes. In real projects, select appropriate resource groups/file patterns and specify the encoding.
 
-Khi cần chẩn đoán resource “bị sửa trong JAR”:
+When diagnosing a resource that “was altered in the JAR”:
 
-1. Đọc resource nguồn.
-2. Đọc bản `target/classes` sau processing.
-3. Đọc entry tương ứng trong JAR.
-4. Nếu khác ngoài dự kiến, xem Maven Resources Plugin filtering, include/exclude/overwrite và plugin post-processing.
+1. Read the source resource.
+2. Read the copy in `target/classes` after processing.
+3. Read the corresponding entry inside the JAR.
+4. If it differs unexpectedly, inspect Maven Resources Plugin filtering, include/exclude/overwrite, and post-processing plugins.
 
-Không nhầm biến đổi trong output với việc Maven tự sửa file nguồn.
+Do not confuse transformations in the output with Maven modifying source files.
 
-## 17. Plain JAR không tự nhúng mọi Maven dependency
+## 17. A Plain JAR Does Not Automatically Embed All Maven Dependencies
 
-Giả sử project có:
+Suppose a project has:
 
 ~~~xml
 <dependency>
@@ -868,44 +868,44 @@ Giả sử project có:
 </dependency>
 ~~~
 
-Maven có thể resolve Commons Lang để ứng dụng biên dịch và test. Nhưng Maven JAR Plugin thường tạo JAR từ **compiled project classes/resources**; nó không tự copy tất cả dependency class files vào main JAR.
+Maven can resolve Commons Lang so the application compiles and passes tests. Yet the Maven JAR Plugin normally builds a JAR from **compiled project classes/resources**; it does not automatically copy all dependency class files into the main JAR.
 
-Hệ quả:
+Consequences:
 
-- `mvn package` có thể PASS.
-- `jar tf app.jar` không có Commons Lang classes.
-- `java -jar app.jar` có thể gặp `NoClassDefFoundError` nếu runtime không cung cấp Commons Lang đúng cách.
+- `mvn package` can PASS.
+- `jar tf app.jar` lacks Commons Lang classes.
+- `java -jar app.jar` may throw `NoClassDefFoundError` if the runtime does not supply Commons Lang properly.
 
-Có các hướng phân phối:
+Distribution options include:
 
-- Giao main JAR cùng dependency JARs và startup classpath rõ ràng.
-- Dùng manifest `Class-Path` trỏ relative paths tới external libraries theo đúng layout.
-- Dùng Maven Shade Plugin (uber JAR) khi yêu cầu một archive chứa nhiều dependencies.
-- Dùng packaging/launcher phù hợp của framework, như Spring Boot executable JAR.
+- Shipping the main JAR alongside dependency JARs and an explicit startup classpath.
+- Using manifest `Class-Path` pointing relative paths to external libraries in a matching layout.
+- Using Maven Shade Plugin (uber JAR) when a single archive containing dependencies is required.
+- Using framework-specific packaging/launchers, such as a Spring Boot executable JAR.
 
-**Không nhầm Maven dependency resolution với đóng gói dependency vào cùng một ZIP.** Đây là hai bước riêng.
+**Do not confuse Maven dependency resolution with packaging dependencies into the same ZIP.** These are two separate steps.
 
-### Khác nhau giữa java -cp và java -jar
+### Difference Between java -cp and java -jar
 
-Cách gọi class trực tiếp:
+Invoking a class directly:
 
 ~~~bash
 java -cp target/jar-structure-lab-1.0.0.jar demo.archive.App
 ~~~
 
-không đòi hỏi manifest phải có `Main-Class` vì tên class được cung cấp tường minh.
+does not require the manifest to contain `Main-Class` because the class name is given explicitly.
 
-Cách gọi:
+Invoking:
 
 ~~~bash
 java -jar target/jar-structure-lab-1.0.0.jar
 ~~~
 
-dùng manifest entry point. Không đặt một `-cp` tùy ý cạnh `-jar` rồi mặc định nó được dùng làm user classpath như khi không có `-jar`; đọc đúng Java launcher semantics và distribution strategy.
+uses the manifest entry point. Do not pass an arbitrary `-cp` alongside `-jar` expecting it to act as the user classpath as it does without `-jar`; understand Java launcher semantics and distribution strategies properly.
 
-## 18. Spring Boot, fat JAR và multi-release: không audit nhầm cấu trúc
+## 18. Spring Boot, Fat JAR, and Multi-Release: Do Not Audit the Wrong Structure
 
-Bố cục một Spring Boot executable JAR có thể là:
+The layout of a Spring Boot executable JAR might be:
 
 ~~~text
 BOOT-INF/
@@ -916,9 +916,9 @@ META-INF/MANIFEST.MF
 org/springframework/boot/loader/...
 ~~~
 
-Đây là **sơ đồ minh họa**, thay đổi tùy phiên bản Boot/packaging. Nếu test bắt buộc tìm `demo/archive/App.class` tại root, nó có thể báo sai với artifact dùng loader riêng. Phải **phân loại packaging** trước khi chọn expected entries.
+This is an **illustrative diagram**, varying by Boot version/packaging. If a test insists on finding `demo/archive/App.class` at the root, it may report false failures for an artifact using a specialized loader. You must **classify the packaging type** before selecting expected entries.
 
-Một multi-release JAR có thể có:
+A multi-release JAR may contain:
 
 ~~~text
 com/example/Feature.class
@@ -926,20 +926,20 @@ META-INF/versions/11/com/example/Feature.class
 META-INF/versions/17/com/example/Feature.class
 ~~~
 
-và manifest `Multi-Release: true`. Khi runtime chọn variant, cần xét Java version. `jar tf` liệt kê các entries vật lý nhưng không tự mô phỏng đầy đủ quyết định class loading của runtime.
+and manifest `Multi-Release: true`. When selecting variants at runtime, the Java version matters. `jar tf` lists physical entries but does not fully simulate runtime class-loading decisions.
 
-Một modular JAR có thể chứa `module-info.class`; với `jar --describe-module --file ...`, JDK có thể hiện module descriptor hoặc thông tin automatic module tùy JAR. Demo ở mục 6 là non-modular JAR.
+A modular JAR may contain `module-info.class`; with `jar --describe-module --file ...`, the JDK can display the module descriptor or automatic module info depending on the JAR. The demo in Section 6 is a non-modular JAR.
 
-## 19. META-INF/maven, ServiceLoader và chữ ký
+## 19. META-INF/maven, ServiceLoader, and Signatures
 
-Maven-created JAR thường có metadata dưới:
+A Maven-created JAR usually has metadata under:
 
 ~~~text
 META-INF/maven/demo.archive/jar-structure-lab/pom.xml
 META-INF/maven/demo.archive/jar-structure-lab/pom.properties
 ~~~
 
-`pom.properties` có thể chứa:
+`pom.properties` may contain:
 
 ~~~properties
 groupId=demo.archive
@@ -947,21 +947,21 @@ artifactId=jar-structure-lab
 version=1.0.0
 ~~~
 
-Các entry này hỗ trợ nhận diện Maven coordinates, nhưng không thay thế `Main-Class`, binary class version hoặc runtime classpath.
+These entries help identify Maven coordinates, but do not replace `Main-Class`, binary class versions, or runtime classpath.
 
-Nếu dùng `java.util.ServiceLoader`, Java tìm file:
+When using `java.util.ServiceLoader`, Java looks for files:
 
 ~~~text
 META-INF/services/<fully-qualified-service-interface>
 ~~~
 
-với danh sách implementation classes. Khi tạo uber JAR, merge ServiceLoader metadata có thể cần resource transformer phù hợp; chỉ ghép class files có thể bỏ mất provider declarations.
+listing implementation classes. When creating an uber JAR, merging `ServiceLoader` metadata may require an appropriate resource transformer; simply merging class files can drop provider declarations.
 
-Nếu JAR có chữ ký, các entries dưới `META-INF` có thể có phần `*.SF` và certificate/signature files. Công cụ `jarsigner -verify` phục vụ kiểm tra chữ ký; **có manifest không đồng nghĩa JAR đã được ký**.
+If a JAR is signed, entries under `META-INF` may include `*.SF` and certificate/signature files. The `jarsigner -verify` tool verifies signatures; **having a manifest does not mean the JAR is signed**.
 
-## 20. Dùng JarFile để kiểm tra nội dung entry thực tế
+## 20. Using JarFile to Inspect Actual Entry Contents
 
-`JarFile.getJarEntry(name)` chỉ kiểm tra một entry tồn tại. Nếu muốn **đọc nội dung resource thực trong JAR**, có thể dùng:
+`JarFile.getJarEntry(name)` only checks whether an entry exists. To **read the actual contents of a resource inside a JAR**, you can use:
 
 ~~~java
 try (JarFile jar = new JarFile("app.jar")) {
@@ -976,25 +976,25 @@ try (JarFile jar = new JarFile("app.jar")) {
 }
 ~~~
 
-Đây là **mảnh code minh họa** đặt trong một ngữ cảnh có import `java.util.jar.JarFile` và file `app.jar` hợp lệ, không phải phần chạy trong demo ở mục 6. Với archive không tin cậy hoặc entry rất lớn, không nên đọc toàn bộ bytes vào RAM mà không đặt giới hạn; dùng stream và giới hạn kích thước phù hợp.
+This is an **illustrative code snippet** assuming an import of `java.util.jar.JarFile` and a valid `app.jar`, not part of the runnable demo in Section 6. For untrusted archives or very large entries, do not read all bytes into RAM without bounds; use streams and appropriate size limits.
 
-Nếu cần kiểm tra dữ liệu JSON/properties, dùng parser tương ứng trên bytes entry, không kiểm tra bằng string substring mơ hồ. Đừng quên case sensitivity của entry path.
+When validating JSON/properties data, run the appropriate parser on the entry bytes rather than relying on vague string substring checks. Also keep entry path case sensitivity in mind.
 
-## 21. Lệnh kiểm tra JDK ngoài jar
+## 21. JDK Inspection Commands Beyond jar
 
-Các công cụ bổ sung:
+Additional tools:
 
-| Công cụ | Công việc | Không thể chứng minh |
+| Tool | What It Does | What It Cannot Prove |
 | --- | --- | --- |
-| `jar tf` / `jar --list` | Liệt kê entries | Class load/runtime behavior đúng |
-| `jar xf` / `jar --extract` | Giải nén | Build có đúng dependencies |
-| `javap` | Xem class API/descriptors/bytecode details | Source code hoàn chỉnh |
-| `jdeps` | Phân tích static dependencies | Mọi dependency qua reflection/dynamic loading |
-| `jarsigner -verify` | Kiểm tra JAR signature khi có signing | Business logic an toàn |
-| `java -jar` | Chạy theo manifest entry point | Archive có đúng mọi expected test policies |
-| `JarFile` API | Kiểm tra manifest và archive entries bằng Java | Security, licensing hay dependency vulnerabilities |
+| `jar tf` / `jar --list` | Lists entries | Proper class loading/runtime behavior |
+| `jar xf` / `jar --extract` | Extracts files | Whether build has correct dependencies |
+| `javap` | Shows class API/descriptors/bytecode details | Complete source code |
+| `jdeps` | Analyzes static dependencies | Dependencies loaded via reflection/dynamic loading |
+| `jarsigner -verify` | Checks JAR signature when signed | Safe business logic |
+| `java -jar` | Runs via manifest entry point | Whether archive meets all expected test policies |
+| `JarFile` API | Checks manifest and archive entries in Java | Security, licensing, or dependency vulnerabilities |
 
-Ví dụ:
+Examples:
 
 ~~~bash
 jdeps target/jar-structure-lab-1.0.0.jar
@@ -1002,267 +1002,267 @@ jar --describe-module --file target/jar-structure-lab-1.0.0.jar
 javap -classpath target/jar-structure-lab-1.0.0.jar -verbose demo.archive.App
 ~~~
 
-Khi kiểm tra binary compatibility, `javap -s` còn hiển thị JVM descriptors hữu ích đối với lỗi `NoSuchMethodError`. Tuy nhiên `javap` không chạy class để chứng minh mọi code path hoạt động.
+When checking binary compatibility, `javap -s` also prints JVM descriptors useful for debugging `NoSuchMethodError`. However, `javap` does not run classes to prove every code path works.
 
-## 22. Vì sao clean build hữu ích khi kiểm tra archive?
+## 22. Why Clean Builds Are Useful When Inspecting Archives
 
-Một file cũ trong `target` có thể làm bạn đọc nhầm kết quả. Ví dụ:
+Stale files in `target` can cause you to misread results. For instance:
 
-- Class đã xóa khỏi source nhưng class file cũ còn dưới `target/classes`.
-- Resource đã chuyển đường dẫn nhưng bản cũ chưa được dọn.
-- JAR Plugin phát hiện input không đổi và không tái tạo JAR, trong khi plugin khác vừa post-process artifact.
-- Pipeline upload nhầm file từ một lần build trước.
-- Developer kiểm tra JAR có classifier khác với artifact deploy thật.
+- A class deleted from source still has an old class file under `target/classes`.
+- A resource was moved, yet the old copy was not cleaned up.
+- The JAR Plugin sees unchanged inputs and skips recreating the JAR while another plugin has post-processed the artifact.
+- The pipeline uploads a file left over from a previous build.
+- A developer inspects a JAR with a different classifier than the actually deployed artifact.
 
-Để chẩn đoán:
+To diagnose:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Lệnh này giúp giảm ảnh hưởng của stale files. Không phải mọi lần build đều phải clean, nhưng **clean build là chuẩn kiểm tra tốt** cho bài thực hành artifact và nhiều quy trình release.
+This command reduces interference from stale files. Not every build needs `clean`, but **clean builds are a sound verification standard** for artifact labs and many release pipelines.
 
-Nếu Maven JAR Plugin có tương tác đặc biệt với plugin post-process như Shade, có tham số `forceCreation` trong JAR Plugin để cưỡng bức tạo lại JAR. Chỉ cấu hình khi hiểu nguyên nhân thực tế; không bật mù quáng để che execution-order bug.
+If the Maven JAR Plugin has special interactions with a post-processing plugin like Shade, the JAR Plugin offers the `forceCreation` parameter to force JAR regeneration. Configure it only when you understand the root cause; do not turn it on blindly to mask an execution-order bug.
 
-## 23. Reproducible JAR và timestamp entries
+## 23. Reproducible JARs and Entry Timestamps
 
-Hai JAR có cùng class names/resources chưa chắc có cùng SHA-256, vì:
+Two JARs with the same class names and resources do not necessarily share the same SHA-256 hash, because:
 
-- Timestamp ZIP entries khác.
-- Byte order hoặc thứ tự entries khác.
-- Manifest/build metadata ghi thời gian/username/machine khác.
-- Resource filtering nhúng environment-specific value.
-- Compiler/JDK/plugin versions khác.
-- Generated sources không deterministic.
+- ZIP entry timestamps differ.
+- Byte ordering or entry ordering differs.
+- Manifest/build metadata records different times/usernames/machines.
+- Resource filtering embeds environment-specific values.
+- Compiler/JDK/plugin versions differ.
+- Generated sources are non-deterministic.
 
-Trong POM ví dụ:
+In the example POM:
 
 ~~~xml
 <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
 ~~~
 
-Maven JAR Plugin/Archiver hỗ trợ dùng timestamp này cho archive entries. Đây là **một thành phần** của reproducible builds, không phải cam kết tự động mọi bytes sẽ giống nhau.
+The Maven JAR Plugin/Archiver supports using this timestamp for archive entries. It is **one component** of reproducible builds, not an automatic guarantee that every byte will be identical.
 
-Trên Linux/macOS có thể tính hash:
+On Linux/macOS you can compute the hash:
 
 ~~~bash
 sha256sum target/jar-structure-lab-1.0.0.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 target/jar-structure-lab-1.0.0.jar
 ~~~
 
-Muốn so sánh hai build, phải cùng commit/inputs, toolchain, plugin version và điều kiện build phù hợp. Một checksum khác không đủ để kết luận artifact sai nếu đầu vào đã khác.
+To compare two builds, they must share the same commit/inputs, toolchain, plugin versions, and build conditions. A different checksum alone is insufficient to conclude an artifact is broken if the inputs differed.
 
-## 24. Khi gặp lỗi ClassNotFoundException hoặc NoClassDefFoundError
+## 24. When Encountering ClassNotFoundException or NoClassDefFoundError
 
-Một quy trình hợp lý:
+A sensible troubleshooting workflow:
 
-1. Đọc class name và **cause chain** trong stack trace.
-2. Nếu class thuộc chính project, kiểm tra `target/classes/<package-path>.class`.
-3. Dùng `jar tf` xác minh class entry có trong **JAR đang chạy**.
-4. Nếu có entry, dùng `javap -classpath ...` xác minh binary name/method signatures/bytecode version.
-5. Nếu class thuộc third-party library, kiểm tra dependency graph và **runtime classpath/distribution**, không chỉ JAR chính.
-6. Kiểm tra version JDK chạy và `UnsupportedClassVersionError` nếu có.
-7. Với manifest, kiểm tra đúng `Main-Class` và loader strategy.
-8. Với Spring Boot/uber JAR, xem layout và plugin đóng gói tương ứng.
-9. Rebuild từ clean rồi chạy **đúng artifact mới**, không chạy một file copy cũ ở thư mục deploy.
+1. Read the class name and **cause chain** in the stack trace.
+2. If the class belongs to the project itself, check `target/classes/<package-path>.class`.
+3. Use `jar tf` to verify the class entry is present in the **JAR being executed**.
+4. If the entry exists, use `javap -classpath ...` to verify binary name/method signatures/bytecode version.
+5. If the class belongs to a third-party library, inspect the dependency graph and **runtime classpath/distribution**, not just the main JAR.
+6. Check the running JDK version and look for `UnsupportedClassVersionError` if applicable.
+7. For the manifest, verify `Main-Class` and the loader strategy.
+8. For Spring Boot/uber JARs, check the corresponding layout and packaging plugin.
+9. Rebuild from clean and run **the newly built artifact**, not an old copy in a deployment folder.
 
-**Phân biệt:** `ClassNotFoundException` thường phát sinh khi một cơ chế yêu cầu tìm class bằng tên; `NoClassDefFoundError` là lỗi linkage/definition khi runtime không định nghĩa được một class cần thiết. Cả hai đều có thể liên quan classpath, nhưng không mặc nhiên có cùng root cause.
+**Distinction:** `ClassNotFoundException` usually arises when a mechanism explicitly asks to load a class by name; `NoClassDefFoundError` is a linkage/definition error when the runtime cannot define a required class. Both can relate to the classpath, yet do not necessarily share the same root cause.
 
-## 25. Khi resource có trong JAR nhưng ứng dụng báo thiếu
+## 25. When a Resource Exists in the JAR Yet the Application Reports It Missing
 
-Kiểm tra theo tầng:
+Inspect layer by layer:
 
-| Tầng | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Source | File có đúng `src/main/resources/config/app.properties`? |
-| Processing | File có trong `target/classes/config/app.properties` sau `process-resources`? |
-| Packaging | `jar tf` có entry `config/app.properties`? |
-| Lookup | Code dùng `getResourceAsStream("/config/app.properties")` hay đường dẫn tương đối sai? |
-| ClassLoader | Runtime có nạp class/JAR đúng theo packaging strategy? |
-| Artifact | Có đang chạy đúng file JAR/version/classifier của lần build hiện tại? |
-| Content | Nếu file được filter, bytes/value có đúng kỳ vọng? |
+| Source | Is the file at `src/main/resources/config/app.properties`? |
+| Processing | Is the file in `target/classes/config/app.properties` after `process-resources`? |
+| Packaging | Does `jar tf` show entry `config/app.properties`? |
+| Lookup | Does code use `getResourceAsStream("/config/app.properties")` or a wrong relative path? |
+| ClassLoader | Does the runtime load classes/JARs according to the packaging strategy? |
+| Artifact | Are you running the right JAR file/version/classifier from the current build? |
+| Content | If filtered, do the bytes/values match expectations? |
 
-Nếu thiếu ngay ở `target/classes`, tìm lỗi ở Resources Plugin/configuration. Nếu `target/classes` có nhưng JAR không có, tìm lỗi ở JAR Plugin/excludes/post-processing. Nếu entry tồn tại mà Java trả `null`, tập trung vào resource lookup path/class loader.
+If missing already in `target/classes`, look for issues in Resources Plugin/configuration. If present in `target/classes` yet missing from the JAR, look at JAR Plugin/excludes/post-processing. If the entry exists yet Java returns `null`, focus on the resource lookup path/class loader.
 
-## 26. Những sai lầm phổ biến
+## 26. Common Misconceptions
 
-| Nhầm lẫn | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “Có `BUILD SUCCESS` tức JAR đủ mọi tài nguyên.” | Build có thể chưa có artifact audit; packaging rules có thể loại resource |
-| “Có file trong `target/classes` là JAR chắc chắn chứa.” | JAR Plugin có `includes/excludes` và classesDirectory |
-| “JAR chứa nguyên đường dẫn `src/main/java`.” | JAR chứa entry tương đối từ compiled classes directory |
-| “Mọi JAR phải có `Main-Class`.” | Library JAR không nhất thiết executable |
-| “Main-Class tự nhúng dependencies.” | Manifest không làm plain JAR thành fat JAR |
-| “Test có thể đọc fixture thì JAR runtime cũng đọc được.” | Test resources thường thuộc `target/test-classes` |
-| “Resource từ JAR nên đọc bằng `new File`.” | Dùng classpath/resource stream APIs |
-| “`jar tf` chứng minh class ABI/runtime hợp lệ.” | Chỉ liệt kê entry names; cần `javap`/runtime tests |
-| “JAR không có `.java` là lỗi.” | Main JAR thường phân phối `.class`, sources JAR là artifact khác |
-| “META-INF/maven chứng minh JAR runnable.” | Maven metadata không thay thế `Main-Class` |
-| “Spring Boot JAR phải có class ở root như JAR thường.” | BOOT-INF layout khác |
-| “Có manifest nghĩa là JAR đã ký.” | Signing là quy trình khác; dùng jarsigner |
-| “Artifact audit chỉ kiểm tra những file phải có.” | Còn cần kiểm tra file không được phép đóng gói |
-| “Cứ extract archive không tin cậy vào project là được.” | Có rủi ro ghi đè/tạo file nguy hiểm; cần isolation |
-| “Maven package và verify giống nhau.” | Custom audit ở `verify` không chạy khi chỉ đến `package` |
+| “`BUILD SUCCESS` means the JAR has all resources.” | The build may lack an artifact audit; packaging rules might exclude resources |
+| “If a file is in `target/classes`, the JAR definitely has it.” | JAR Plugin has `includes/excludes` and `classesDirectory` |
+| “JARs preserve full `src/main/java` paths.” | JARs store entries relative to the compiled classes directory |
+| “Every JAR must have `Main-Class`.” | Library JARs do not need to be executable |
+| “`Main-Class` automatically bundles dependencies.” | Manifest does not turn a plain JAR into a fat JAR |
+| “If tests read a fixture, the JAR runtime can too.” | Test resources normally live in `target/test-classes` |
+| “Resources from a JAR should be read with `new File`.” | Use classpath/resource stream APIs |
+| “`jar tf` proves class ABI/runtime validity.” | It only lists entry names; use `javap`/runtime tests |
+| “A JAR without `.java` files is broken.” | Main JARs normally ship `.class` files; sources JARs are separate artifacts |
+| “`META-INF/maven` proves a JAR is runnable.” | Maven metadata does not substitute for `Main-Class` |
+| “Spring Boot JARs put classes at the root like plain JARs.” | `BOOT-INF` layout is different |
+| “Having a manifest means the JAR is signed.” | Signing is a separate step; use `jarsigner` |
+| “Artifact audits only check required files.” | They should also check for forbidden files |
+| “Extracting an untrusted archive into the project is fine.” | Risks overwriting/creating dangerous files; isolate extractions |
+| “Maven `package` and `verify` are the same.” | Custom audits at `verify` do not run when stopping at `package` |
 
-## 27. Tình huống thực tế và cách ra quyết định
+## 27. Real-World Scenarios and Decision Making
 
-### 27.1. Ứng dụng chạy trong IDE nhưng báo resource not found khi dùng JAR
+### 27.1. App Runs in IDE Yet Reports Resource Not Found from JAR
 
-Ưu tiên `jar tf` và kiểm tra `getResourceAsStream` path. Nếu resource không nằm trong archive, kiểm tra Resources Plugin và JAR Plugin. Không sửa bằng cách hard-code đường dẫn source tree.
+Prioritize `jar tf` and check the `getResourceAsStream` path. If the resource is absent from the archive, check Resources Plugin and JAR Plugin. Do not fix by hardcoding source-tree paths.
 
-### 27.2. JAR chạy local nhưng fail khi deploy lên server
+### 27.2. JAR Runs Locally Yet Fails When Deployed to Server
 
-Kiểm tra JDK version, manifest, runtime dependencies, packaging layout, file paths và biến môi trường. Main JAR không tự chứa dependencies; nếu dùng script deployment, đối chiếu đúng file JAR được copy.
+Check JDK version, manifest, runtime dependencies, packaging layout, file paths, and environment variables. The main JAR does not inherently bundle dependencies; if using deployment scripts, verify the exact JAR files copied.
 
-### 27.3. CI xanh nhưng phát hành JAR thiếu file license
+### 27.3. CI Is Green Yet Released JAR Is Missing the License File
 
-Viết archive gate ở `verify`, đọc **JAR cuối** và fail khi thiếu license. Đừng chỉ kiểm tra license file ở Git repo. Khi plugin packaging có classifier, audit đúng artifact phát hành.
+Write an archive gate in `verify`, inspect the **final JAR**, and fail when the license is missing. Do not check only the license file in the Git repo. When packaging plugins produce classifiers, audit the actual released artifact.
 
-### 27.4. JAR vô tình chứa test fixtures hoặc secrets
+### 27.4. JAR Accidentally Contains Test Fixtures or Secrets
 
-Tìm nguyên nhân tại resource placement và includes/excludes. Chuyển test fixture sang `src/test/resources`. Với secrets, **không lưu trong resources/project** và dùng secret manager/runtime injection theo chính sách tổ chức; không chỉ đưa vào exclude list rồi coi như rủi ro đã được xử lý.
+Trace the cause in resource placement and includes/excludes. Move test fixtures to `src/test/resources`. For secrets, **do not store them in resources/the project**; use a secret manager/runtime injection per organizational policy—do not merely add them to an exclude list and consider the risk resolved.
 
-### 27.5. Hai bản JAR cùng code nhưng checksum khác
+### 27.5. Two JARs with Identical Code Have Different Checksums
 
-So toolchain, timestamp, metadata, resource filtering và nội dung generated files. Dùng reproducible build configuration và kiểm tra bytes/entries thay vì chỉ tên JAR.
+Compare toolchains, timestamps, metadata, resource filtering, and generated file contents. Use reproducible build configuration and compare bytes/entries rather than just JAR filenames.
 
-### 27.6. Một JAR có nhiều class cùng tên
+### 27.6. A JAR Contains Duplicate Classes with the Same Name
 
-Có thể do shading, duplicate resources hoặc multiple dependencies. Kiểm tra packaging plugin và Maven dependency mediation; đừng giả định tên entry tồn tại là class loader chắc chắn chọn đúng implementation.
+Could be caused by shading, duplicate resources, or multiple dependencies. Inspect packaging plugins and Maven dependency mediation; do not assume that entry presence guarantees the class loader picks the right implementation.
 
-## 28. Bài tập tự kiểm tra có đáp án
+## 28. Self-Check Exercises with Answers
 
-1. **Class `demo.archive.App` thường có entry name gì?**  
-   **Đáp án:** `demo/archive/App.class`.
+1. **What entry name does class `demo.archive.App` normally have?**  
+   **Answer:** `demo/archive/App.class`.
 
-2. **Vì sao không thấy `src/main/java/demo/archive/App.java` trong main JAR?**  
-   **Đáp án:** Main JAR thông thường chứa compiled `.class`, không tự chứa source `.java`.
+2. **Why isn't `src/main/java/demo/archive/App.java` visible in the main JAR?**  
+   **Answer:** A normal main JAR contains compiled `.class` files, not `.java` sources.
 
-3. **Resource `src/main/resources/config/app.properties` thường có entry name gì?**  
-   **Đáp án:** `config/app.properties`.
+3. **What entry name does resource `src/main/resources/config/app.properties` normally have?**  
+   **Answer:** `config/app.properties`.
 
-4. **Resource trong `src/test/resources` có đi vào main JAR theo mặc định?**  
-   **Đáp án:** Không; thường đi vào `target/test-classes`.
+4. **Do resources in `src/test/resources` go into the main JAR by default?**  
+   **Answer:** No; they normally go into `target/test-classes`.
 
-5. **Lệnh JDK liệt kê JAR entries?**  
-   **Đáp án:** `jar tf file.jar` hoặc `jar --list --file file.jar`.
+5. **JDK command to list JAR entries?**  
+   **Answer:** `jar tf file.jar` or `jar --list --file file.jar`.
 
-6. **File manifest nằm đâu?**  
-   **Đáp án:** `META-INF/MANIFEST.MF`.
+6. **Where is the manifest file located?**  
+   **Answer:** `META-INF/MANIFEST.MF`.
 
-7. **Tên class trong manifest Main-Class dùng dấu `/` hay dấu `.`?**  
-   **Đáp án:** Dấu `.`, ví dụ `demo.archive.App`.
+7. **Does the class name in manifest `Main-Class` use `/` or `.`?**  
+   **Answer:** `.`, for example `demo.archive.App`.
 
-8. **Library JAR thiếu Main-Class có nhất thiết lỗi?**  
-   **Đáp án:** Không.
+8. **Is a library JAR missing `Main-Class` necessarily an error?**  
+   **Answer:** No.
 
-9. **Goal Maven nào thường tạo main JAR ở phase package?**  
-   **Đáp án:** `maven-jar-plugin:jar` với packaging `jar`.
+9. **Which Maven goal normally creates the main JAR in the `package` phase?**  
+   **Answer:** `maven-jar-plugin:jar` with `jar` packaging.
 
-10. **JAR Plugin lấy input mặc định từ thư mục nào?**  
-    **Đáp án:** `${project.build.outputDirectory}`, thường `target/classes`.
+10. **From which directory does the JAR Plugin take input by default?**  
+    **Answer:** `${project.build.outputDirectory}`, typically `target/classes`.
 
-11. **Thấy resource trong target/classes có chứng minh nó trong JAR?**  
-    **Đáp án:** Chưa; cần kiểm tra includes/excludes và JAR entries.
+11. **Does seeing a resource in `target/classes` prove it is in the JAR?**  
+    **Answer:** Not yet; you must check includes/excludes and JAR entries.
 
-12. **Một JAR không có Commons Lang class dù Maven dependency đã khai báo. Tại sao?**  
-    **Đáp án:** Plain JAR thường không đóng dependencies; cần distribution/classpath hoặc fat JAR strategy.
+12. **A JAR lacks Commons Lang classes even though the Maven dependency is declared. Why?**  
+    **Answer:** Plain JARs do not bundle dependencies; you need a distribution/classpath or fat JAR strategy.
 
-13. **`Class.getResourceAsStream("/config/app.properties")` tìm từ đâu?**  
-    **Đáp án:** Từ classpath root.
+13. **Where does `Class.getResourceAsStream("/config/app.properties")` search from?**  
+    **Answer:** From the classpath root.
 
-14. **`Class.getResourceAsStream("config/app.properties")` từ `demo.archive.App` có gì khác?**  
-    **Đáp án:** Tìm tương đối với package, tức `demo/archive/config/app.properties`.
+14. **How is `Class.getResourceAsStream("config/app.properties")` from `demo.archive.App` different?**  
+    **Answer:** It searches relative to the package, i.e., `demo/archive/config/app.properties`.
 
-15. **Muốn xem bytecode/API dùng lệnh gì?**  
-    **Đáp án:** `javap -classpath file.jar demo.archive.App`.
+15. **What command displays bytecode/API?**  
+    **Answer:** `javap -classpath file.jar demo.archive.App`.
 
-16. **Vì sao `mvn clean package` không chạy auditor trong demo?**  
-    **Đáp án:** Auditor được bind vào phase `verify`, đứng sau `package`.
+16. **Why does `mvn clean package` not run the auditor in the demo?**  
+    **Answer:** The auditor is bound to the `verify` phase, which comes after `package`.
 
-17. **Thêm exclude `docs/readme.txt` sẽ làm gì trong demo?**  
-    **Đáp án:** Resource thiếu trong JAR; auditor ở verify làm build FAIL.
+17. **What will adding an exclude for `docs/readme.txt` do in the demo?**  
+    **Answer:** The resource is missing from the JAR; the auditor at `verify` makes the build FAIL.
 
-18. **Main JAR của demo có chứa `AppTest.class`?**  
-    **Đáp án:** Không; đó là test class.
+18. **Does the demo's main JAR contain `AppTest.class`?**  
+    **Answer:** No; that is a test class.
 
-19. **Có thể đọc resource entry bằng Java API nào?**  
-    **Đáp án:** `JarFile.getJarEntry` + `JarFile.getInputStream`, hoặc classpath resource stream khi JAR ở runtime classpath.
+19. **Which Java API can read a resource entry?**  
+    **Answer:** `JarFile.getJarEntry` + `JarFile.getInputStream`, or a classpath resource stream when the JAR is on the runtime classpath.
 
-20. **`META-INF/maven/.../pom.properties` có phải Main-Class?**  
-    **Đáp án:** Không, đó là Maven artifact metadata.
+20. **Is `META-INF/maven/.../pom.properties` the `Main-Class`?**  
+    **Answer:** No, that is Maven artifact metadata.
 
-21. **JAR có thể chứa `META-INF/versions/17` để làm gì?**  
-    **Đáp án:** Có thể là multi-release variant cho Java 17 khi manifest/runtime hỗ trợ.
+21. **Why might a JAR contain `META-INF/versions/17`?**  
+    **Answer:** It can hold a multi-release variant for Java 17 when supported by the manifest/runtime.
 
-22. **Spring Boot executable JAR có layout giống plain JAR?**  
-    **Đáp án:** Không nhất thiết; thường có `BOOT-INF/classes` và `BOOT-INF/lib`.
+22. **Does a Spring Boot executable JAR have the same layout as a plain JAR?**  
+    **Answer:** Not necessarily; it normally has `BOOT-INF/classes` and `BOOT-INF/lib`.
 
-23. **`jar tf` có chứng minh class run thành công không?**  
-    **Đáp án:** Không; còn runtime classpath, bytecode version, dependency linkage và behavior.
+23. **Does `jar tf` prove a class runs successfully?**  
+    **Answer:** No; runtime classpath, bytecode version, dependency linkage, and behavior still matter.
 
-24. **Nếu JAR thiếu resource nhưng `target/classes` có, nghi gì?**  
-    **Đáp án:** Includes/excludes, classesDirectory, artifact path hoặc post-processing.
+24. **If the JAR lacks a resource that `target/classes` has, what do you suspect?**  
+    **Answer:** Includes/excludes, `classesDirectory`, artifact path, or post-processing.
 
-25. **Khi mã deploy thiếu resource chỉ có trong src/test/resources, nên làm gì?**  
-    **Đáp án:** Chuyển resource runtime sang main resources hoặc thiết kế packaging đúng, không nhúng test tree tùy tiện.
+25. **When deployed code lacks a resource only present in `src/test/resources`, what should you do?**  
+    **Answer:** Move the runtime resource to main resources or design proper packaging, rather than arbitrarily embedding the test tree.
 
-26. **Một JAR có manifest có chắc được ký không?**  
-    **Đáp án:** Không. Signing là một quy trình riêng, kiểm tra bằng jarsigner khi phù hợp.
+26. **Is a JAR with a manifest guaranteed to be signed?**  
+    **Answer:** No. Signing is a separate process, verified with `jarsigner` when appropriate.
 
-27. **Hai JAR có cùng entry list nhưng SHA-256 khác có thể do đâu?**  
-    **Đáp án:** Khác timestamps, metadata, thứ tự entry, compiled bytes hoặc resource content.
+27. **Why might two JARs with identical entry lists have different SHA-256 hashes?**  
+    **Answer:** Different timestamps, metadata, entry order, compiled bytes, or resource contents.
 
-28. **Vì sao nên chạy clean verify khi điều tra JAR sai?**  
-    **Đáp án:** Giảm tác động của stale classes/resources và chạy packaging gate.
+28. **Why run `clean verify` when investigating a faulty JAR?**  
+    **Answer:** Reduces interference from stale classes/resources and runs the packaging gate.
 
-29. **`java -cp file.jar demo.archive.App` và `java -jar file.jar` khác nhau thế nào?**  
-    **Đáp án:** Cách đầu chỉ định class trực tiếp, cách sau dùng manifest entry point.
+29. **How do `java -cp file.jar demo.archive.App` and `java -jar file.jar` differ?**  
+    **Answer:** The first specifies the class directly; the second uses the manifest entry point.
 
-30. **Nguyên tắc chung trước khi phát hành JAR?**  
-    **Đáp án:** Kiểm tra **chính artifact sẽ phát hành**, gồm class/resources/manifest, đúng packaging và đúng runtime dependencies.
+30. **What is the general rule before releasing a JAR?**  
+    **Answer:** Verify **the exact artifact to be released**, including classes/resources/manifest, proper packaging, and proper runtime dependencies.
 
-## 29. Checklist kiểm tra artifact
+## 29. Artifact Inspection Checklist
 
-- [ ] Xác định JAR đang kiểm tra là library, plain executable, fat/uber, Spring Boot hay modular.
-- [ ] Xác định đúng file artifact, version, classifier và đường dẫn deploy.
-- [ ] Dùng `mvn -B -ntp clean verify` từ trạng thái sạch với đúng Maven/JDK.
-- [ ] Dùng `jar tf` xác minh những class entries bắt buộc.
-- [ ] Kiểm tra package path và chữ hoa/thường trong entry names.
-- [ ] Kiểm tra main resources và classpath-relative resource paths.
-- [ ] Bảo đảm test classes và test resources không lọt vào main JAR ngoài ý muốn.
-- [ ] Kiểm tra manifest và `Main-Class` khi artifact được thiết kế executable.
-- [ ] Nếu cần, chạy `java -jar` và đối chiếu stdout/trạng thái process.
-- [ ] Dùng `javap` khi cần kiểm tra bytecode version và class APIs.
-- [ ] Kiểm tra dependencies của plain JAR được cung cấp ở runtime.
-- [ ] Nếu dùng Shade/Boot packaging, audit đúng layout dành riêng cho loại đó.
-- [ ] Kiểm tra includes/excludes và resource filtering thực tế.
-- [ ] Có kiểm tra **entry phải có** và **entry phải vắng mặt**.
-- [ ] Không chứa secrets, test-only data hoặc file tạm trong artifact.
-- [ ] Nếu yêu cầu reproducibility, kiểm tra metadata/timestamps và checksums.
-- [ ] Không giải nén archive không tin cậy vào thư mục quan trọng.
-- [ ] Đặt packaging audit ở `verify` hoặc gate tương đương trước deploy.
-- [ ] Xác minh từ build log rằng audit thật sự chạy và có test report phù hợp.
-- [ ] Ghi lại chính sách artifact thành tự động hóa có thể tái lập.
+- [ ] Identify whether the JAR under inspection is a library, plain executable, fat/uber, Spring Boot, or modular JAR.
+- [ ] Identify the exact artifact file, version, classifier, and deploy path.
+- [ ] Run `mvn -B -ntp clean verify` from a clean state with the proper Maven/JDK.
+- [ ] Use `jar tf` to verify mandatory class entries.
+- [ ] Check package paths and case sensitivity in entry names.
+- [ ] Check main resources and classpath-relative resource paths.
+- [ ] Ensure test classes and test resources do not leak into the main JAR unintentionally.
+- [ ] Check the manifest and `Main-Class` when the artifact is designed to be executable.
+- [ ] If applicable, run `java -jar` and check stdout/process status.
+- [ ] Use `javap` when inspecting bytecode versions and class APIs is needed.
+- [ ] Verify plain JAR dependencies are supplied at runtime.
+- [ ] If using Shade/Boot packaging, audit the layout specific to that packaging type.
+- [ ] Check actual includes/excludes and resource filtering.
+- [ ] Check both **entries that must be present** and **entries that must be absent**.
+- [ ] Confirm no secrets, test-only data, or temporary files are in the artifact.
+- [ ] If reproducibility is required, verify metadata/timestamps and checksums.
+- [ ] Do not extract untrusted archives into important directories.
+- [ ] Place packaging audits in `verify` or an equivalent pre-deploy gate.
+- [ ] Confirm from build logs that the audit actually ran and has matching test reports.
+- [ ] Codify artifact policy into reproducible automation.
 
-## 30. Tài liệu chính thức
+## 30. Official Documentation
 
-- [Oracle Java 17 — jar Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): `jar tf`, `--list`, `--extract`, modular/multi-release JAR.
+- [Oracle Java 17 — jar Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html): `jar tf`, `--list`, `--extract`, modular/multi-release JARs.
 - [Oracle Java 17 — JAR File Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/jar/jar.html): archive entries, manifest, signatures, multi-release behavior.
-- [Oracle Java 17 — JarFile API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html): đọc manifest và entries bằng Java.
-- [Oracle Java 17 — javap Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): xem class files/API/bytecode version.
-- [Apache Maven — Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): tạo JAR từ Maven project.
-- [Apache Maven — jar:jar Goal](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): `classesDirectory`, `outputDirectory`, `includes`/`excludes` và `outputTimestamp`.
-- [Apache Maven — JAR Includes/Excludes](https://maven.apache.org/plugins/maven-jar-plugin/examples/include-exclude.html): pattern tương đối với classes directory.
-- [Apache Maven — Maven Resources Plugin](https://maven.apache.org/plugins/maven-resources-plugin/): copy main/test resources.
+- [Oracle Java 17 — JarFile API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html): reading manifest and entries in Java.
+- [Oracle Java 17 — javap Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html): viewing class files/APIs/bytecode versions.
+- [Apache Maven — Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/): creating JARs from Maven projects.
+- [Apache Maven — jar:jar Goal](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): `classesDirectory`, `outputDirectory`, `includes`/`excludes`, and `outputTimestamp`.
+- [Apache Maven — JAR Includes/Excludes](https://maven.apache.org/plugins/maven-jar-plugin/examples/include-exclude.html): patterns relative to classes directory.
+- [Apache Maven — Maven Resources Plugin](https://maven.apache.org/plugins/maven-resources-plugin/): copying main/test resources.
 - [Apache Maven — Resources Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): placeholder processing.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `compile`, `test`, `package` và `verify`.
-- [Apache Maven — Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): kiểm thử đơn vị và reports.
-- [MojoHaus — Exec Maven Plugin](https://www.mojohaus.org/exec-maven-plugin/): chạy Java main trong Maven build goal.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `compile`, `test`, `package`, and `verify`.
+- [Apache Maven — Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): unit testing and reports.
+- [MojoHaus — Exec Maven Plugin](https://www.mojohaus.org/exec-maven-plugin/): running Java main in a Maven build goal.
 
-**Kết luận:** Một file JAR đúng phải có **đúng class entries, đúng resource paths, manifest phù hợp, không lộ test data/secrets và có runtime dependencies theo packaging strategy**. Hãy kiểm tra archive thực tế bằng `jar tf`, `javap` và `JarFile`, chứ không chỉ suy luận từ source tree hoặc `target/classes`. Khi nội dung JAR là điều kiện bắt buộc, gắn một bước audit vào Maven `verify` sẽ làm lỗi packaging được phát hiện trước khi phát hành.
+**Conclusion:** A valid JAR file must have **the right class entries, the right resource paths, an appropriate manifest, no leaked test data/secrets, and runtime dependencies matching the packaging strategy**. Inspect the actual archive using `jar tf`, `javap`, and `JarFile` rather than inferring from the source tree or `target/classes`. When JAR contents are a strict requirement, attaching an audit step to Maven `verify` catches packaging bugs before release.

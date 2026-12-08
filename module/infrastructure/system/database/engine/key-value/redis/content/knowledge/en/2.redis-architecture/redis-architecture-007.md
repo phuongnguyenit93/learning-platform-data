@@ -1,123 +1,123 @@
-# Vai trò hệ điều hành, CPU, RAM và ổ đĩa trong kiến trúc xử lý Redis
+# Role of the Operating System, CPU, RAM, and Disk in Redis Processing Architecture
 
-Redis là hệ thống dữ liệu khóa–giá trị hoạt động chủ yếu trong bộ nhớ, hỗ trợ các cấu trúc String, Hash, Set, Sorted Set, List và Streams. Ở mức ứng dụng, ta thường thấy Redis qua những lệnh như `GET`, `SET`, `HGET` hoặc `ZADD`. Ở mức hạ tầng, tốc độ và khả năng phục hồi của các lệnh đó phụ thuộc trực tiếp vào **hệ điều hành, CPU, RAM, thiết bị lưu trữ và mạng**.
+Redis is a key-value data system operating primarily in memory, supporting String, Hash, Set, Sorted Set, List, and Streams structures. At the application level, we interact with Redis through commands like `GET`, `SET`, `HGET`, or `ZADD`. At the infrastructure level, the speed and recoverability of those commands depend directly on **the operating system, CPU, RAM, storage devices, and network**.
 
-Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, việc hiểu kiến trúc xử lý này giúp thiết kế cache, TTL, persistence, replication, Redis Cluster và Java client phù hợp; đồng thời giúp phân biệt nguyên nhân khi ứng dụng gặp chậm, hết bộ nhớ hoặc mất dữ liệu sau sự cố.
+Within module `DATABASE_ENGINE_KEY_VALUE_REDIS`, understanding this processing architecture helps design caches, TTLs, persistence, replication, Redis Cluster, and Java clients properly, while helping isolate root causes when applications experience slowness, out-of-memory errors, or data loss after an incident.
 
-**Mục tiêu học tập:** sau bài này, bạn có thể giải thích đường đi của một lệnh Redis qua hệ điều hành và event loop, phân biệt nhiệm vụ của CPU/RAM/đĩa, mô tả chi phí của snapshot và AOF, dự trù tài nguyên và kiểm tra các chỉ số vận hành tương ứng.
+**Learning objectives:** After this lesson, you will be able to explain a Redis command's path through the OS and event loop, distinguish the responsibilities of CPU/RAM/disk, describe snapshot and AOF costs, plan resources, and inspect corresponding operational metrics.
 
-## 1. Bức tranh tổng thể: Redis đứng trên hệ điều hành
+## 1. Big Picture: Redis Runs on Top of the Operating System
 
-Một lệnh Redis không đi thẳng từ ứng dụng vào RAM. Hệ điều hành cung cấp socket, TCP/IP, lập lịch tiến trình, quản lý bộ nhớ ảo, hệ thống tệp và thao tác I/O. Redis dùng các khả năng đó để tiếp nhận yêu cầu, thao tác dữ liệu và ghi trạng thái cần lưu bền.
+A Redis command does not go straight from the application into RAM. The operating system provides sockets, TCP/IP, process scheduling, virtual memory management, filesystems, and I/O operations. Redis relies on those capabilities to accept requests, manipulate data, and write state needed for durability.
 
 ```mermaid
 flowchart TB
-    Client["Ứng dụng Java / client Redis"] -->|"TCP: lệnh RESP"| OSNet["Hệ điều hành: network stack, socket buffers"]
-    OSNet --> Loop["Redis: event loop, nhận yêu cầu và trả phản hồi"]
-    Loop -->|"Thực thi phần lớn lệnh"| CPU["CPU: xử lý lệnh, cấu trúc dữ liệu"]
-    CPU <-->|"Đọc/ghi keyspace"| RAM["RAM: key, value, metadata, buffers"]
-    Loop -->|"Tác vụ nền khi cần"| BG["Background jobs / tiến trình con"]
-    RAM -->|"Snapshot RDB qua tiến trình con"| BG
-    BG -->|"Ghi tệp, rewrite"| FS["Hệ điều hành: page cache, filesystem, I/O"]
-    Loop -->|"AOF: ghi dữ liệu theo chính sách"| FS
-    FS --> Disk[("SSD / HDD / volume lưu trữ")]
-    OSNet -->|"Phản hồi TCP"| Client
+    Client["Java app / Redis client"] -->|"TCP: RESP commands"| OSNet["OS: network stack, socket buffers"]
+    OSNet --> Loop["Redis: event loop, receives requests and sends replies"]
+    Loop -->|"Executes most commands"| CPU["CPU: command processing, data structures"]
+    CPU <-->|"Reads/writes keyspace"| RAM["RAM: keys, values, metadata, buffers"]
+    Loop -->|"Background tasks when needed"| BG["Background jobs / child processes"]
+    RAM -->|"RDB snapshot via child process"| BG
+    BG -->|"File writes, rewrite"| FS["OS: page cache, filesystem, I/O"]
+    Loop -->|"AOF: writes data per policy"| FS
+    FS --> Disk[("SSD / HDD / storage volume")]
+    OSNet -->|"TCP replies"| Client
 ```
 
-Sơ đồ có tính khái quát: việc phân công I/O mạng, AOF và tác vụ nền có thể thay đổi theo phiên bản và cấu hình. Điểm quan trọng là **đa số thao tác trên keyspace diễn ra trong RAM**, còn đĩa được dùng chủ yếu cho lưu bền và khôi phục, không phải để đọc lại dữ liệu từ đĩa trong mỗi lệnh `GET`.
+This diagram is conceptual: network I/O, AOF, and background task delegation vary by version and configuration. The key point is that **most operations on the keyspace take place in RAM**, while disk is used primarily for persistence and recovery—not for reading data back from disk on every `GET` command.
 
-| Thành phần | Vai trò chính với Redis | Dấu hiệu trục trặc thường gặp |
+| Component | Primary Role in Redis | Common Failure / Bottleneck Signs |
 | --- | --- | --- |
-| **Hệ điều hành** | Socket/TCP, lịch CPU, bộ nhớ ảo, page cache, filesystem, tiến trình | Nhiều context switch, thiếu file descriptor, swap, áp lực cgroup |
-| **CPU** | Giải mã lệnh, tìm khóa, cập nhật cấu trúc dữ liệu, chạy script, mã hóa/phân phối dữ liệu | Lệnh lớn, event loop bị chặn, CPU bị giới hạn, p99 latency tăng |
-| **RAM** | Giữ keyspace và các cấu trúc đang phục vụ, client buffers, replication buffers | OOM, eviction, fragmentation, tăng RSS, fork khó thành công |
-| **Đĩa** | Chứa snapshot RDB, AOF và các bản sao phục vụ khôi phục | `fsync` chậm, hết dung lượng, rewrite lâu, lỗi persistence |
-| **Mạng** | Chuyển yêu cầu/phản hồi, replication, trao đổi cluster | RTT cao, packet loss, băng thông hoặc kết nối bị nghẽn |
+| **Operating System** | Sockets/TCP, CPU scheduling, virtual memory, page cache, filesystem, processes | High context switches, file descriptor exhaustion, swapping, cgroup throttling |
+| **CPU** | Decoding commands, key lookups, updating data structures, running scripts, encoding/delivering data | Large commands, stalled event loop, CPU throttling, rising p99 latency |
+| **RAM** | Holds active keyspace and structures, client buffers, replication buffers | OOM, eviction, fragmentation, growing RSS, `fork` failures |
+| **Disk** | Stores RDB snapshots, AOF logs, and recovery files | Slow `fsync`, out of disk space, prolonged rewrites, persistence errors |
+| **Network** | Carries requests/replies, replication traffic, cluster communication | High RTT, packet loss, saturated bandwidth or connection limits |
 
-## 2. Hệ điều hành: nền tảng cho networking và event loop
+## 2. Operating System: Foundation for Networking and the Event Loop
 
-### 2.1. Socket, TCP và cơ chế chờ I/O hiệu quả
+### 2.1. Sockets, TCP, and Efficient I/O Readiness
 
-Redis nhận lệnh từ client thông qua kết nối mạng, thường là TCP. Hệ điều hành đảm nhiệm việc nhận gói tin, tập hợp thành luồng byte, lưu vào socket buffers và thông báo cho Redis khi socket sẵn sàng đọc/ghi.
+Redis receives client commands over network connections, typically TCP. The operating system handles receiving packets, reassembling byte streams, storing them in socket buffers, and notifying Redis when a socket is ready to read or write.
 
-Thay vì cần một luồng riêng chỉ để chờ từng kết nối, Redis sử dụng kiến trúc **event loop** và cơ chế báo sự kiện I/O do hệ điều hành cung cấp, chẳng hạn `epoll` trên Linux hoặc `kqueue` trên một số hệ Unix. Event loop đăng ký và xử lý nhiều socket có dữ liệu sẵn sàng.
+Instead of dedicating a separate thread merely to wait on each connection, Redis uses an **event loop** architecture and OS-provided I/O event notification mechanisms such as `epoll` on Linux or `kqueue` on some Unix systems. The event loop registers and services sockets that have data ready.
 
-Một đường đi đơn giản:
+A simplified path:
 
-1. Ứng dụng Java gửi lệnh `GET product:42` qua kết nối Redis.
-2. TCP/IP stack của hệ điều hành nhận byte và đưa dữ liệu vào vùng đệm socket.
-3. Redis nhận sự kiện socket có thể đọc, phân tích giao thức Redis (RESP) và xác định lệnh.
-4. Redis tra khóa trong cấu trúc dữ liệu tại RAM, tạo phản hồi.
-5. Redis và hệ điều hành gửi phản hồi qua socket về client.
+1. A Java application sends `GET product:42` over a Redis connection.
+2. The OS TCP/IP stack receives bytes and places them into socket buffers.
+3. Redis receives a socket-readable event, parses the Redis protocol (RESP), and identifies the command.
+4. Redis looks up the key in in-memory data structures and builds a reply.
+5. Redis and the OS send the reply back over the socket to the client.
 
-Thời gian mà client quan sát được gồm **network round trip + thời gian chờ trong Redis + thời gian thực thi + truyền/đọc phản hồi**. Việc Redis xử lý nhanh ở server không bảo đảm độ trễ client thấp nếu mạng hoặc ứng dụng đang nghẽn.
+Client-observed latency equals **network round trip + Redis queue wait + execution time + reply transmission/reading**. Fast server-side processing in Redis does not guarantee low client latency if the network or application is congested.
 
-### 2.2. File descriptor, kết nối và bộ đệm
+### 2.2. File Descriptors, Connections, and Buffers
 
-Mỗi socket tiêu thụ tài nguyên hệ điều hành, thường gồm **file descriptor (FD)** và bộ đệm. Nhiều client kết nối cùng lúc làm tăng số FD và mức dùng RAM, ngay cả khi từng client gửi ít lệnh.
+Every socket consumes OS resources, typically including a **file descriptor (FD)** and buffers. Many simultaneous client connections increase FD counts and RAM consumption even if each client sends few commands.
 
-Những tham số/cấu hình liên quan:
+Related settings and configurations:
 
-- `maxclients` giới hạn số kết nối client Redis chấp nhận; mức thực tế còn phụ thuộc giới hạn FD của tiến trình do hệ điều hành cấp.
-- `tcp-backlog` và thiết lập networking của hệ điều hành ảnh hưởng hàng đợi kết nối; cần phân biệt với giới hạn kết nối đã được accept.
-- `timeout` và `tcp-keepalive` có thể giúp quản lý kết nối nhàn rỗi hoặc phát hiện kết nối chết, tùy yêu cầu ứng dụng.
-- Client pool cho Java giúp tái sử dụng kết nối khi thư viện/client và kiểu sử dụng yêu cầu; không nên liên tục mở TCP connection cho mỗi thao tác ngắn.
+- `maxclients` caps how many client connections Redis accepts; the effective limit also depends on the process FD limit granted by the OS.
+- `tcp-backlog` and OS networking settings affect the connection accept queue; distinguish this from the limit on already-accepted connections.
+- `timeout` and `tcp-keepalive` help manage idle connections or detect dead peers, depending on application needs.
+- Java client pools enable connection reuse where the client library and usage pattern call for it; do not repeatedly open a new TCP connection for every short operation.
 
-Trong ứng dụng Spring/Lettuce, cách dùng kết nối thường có cơ chế chia sẻ kết nối an toàn theo thiết kế client; pooling chỉ cần cho các trường hợp thích hợp như kết nối blocking hoặc yêu cầu cô lập. Không nên mở pool thật lớn với suy nghĩ càng nhiều kết nối sẽ càng tăng tốc.
+In Spring/Lettuce applications, connections are typically shared safely according to the client's design; pooling is needed only for specific cases like blocking connections or isolation requirements. Avoid configuring huge pools under the assumption that more connections automatically yield higher speed.
 
-### 2.3. CPU scheduling và tiến trình con
+### 2.3. CPU Scheduling and Child Processes
 
-Hệ điều hành phân phối thời gian CPU giữa Redis, tiến trình ứng dụng, kernel và những dịch vụ khác. Nếu Redis chạy trên VM hoặc container có giới hạn CPU, tiến trình có thể **bị throttle** dù máy vật lý còn tài nguyên.
+The OS allocates CPU time among Redis, application processes, the kernel, and other services. If Redis runs inside a VM or container with CPU limits, the process can be **throttled** even while the physical host still has idle capacity.
 
-Hệ điều hành cũng tham gia xử lý `fork` khi Redis tạo tiến trình con cho snapshot RDB hoặc AOF rewrite. `fork` tạo không gian địa chỉ ảo cho tiến trình con và dùng *copy-on-write* để giảm việc sao chép ngay lập tức; tuy nhiên việc tạo process và quản lý các trang bộ nhớ vẫn có chi phí.
+The OS also handles `fork` when Redis spawns a child process for RDB snapshots or AOF rewrites. `fork` creates a virtual address space for the child and uses *copy-on-write* to avoid copying all memory upfront; however, creating the process and managing page tables still carry measurable overhead.
 
-## 3. CPU: xử lý lệnh nhanh nhưng không phải mọi việc đều song song
+## 3. CPU: Fast Command Processing, Not Everything Parallel
 
-### 3.1. “Redis single-threaded” nghĩa là gì?
+### 3.1. What Does "Redis Single-Threaded" Mean?
 
-Trong kiến trúc Redis truyền thống, **phần lớn lệnh trên keyspace được thực thi tuần tự trên luồng xử lý chính**. Vì mỗi lệnh chỉ cần thao tác trên cấu trúc dữ liệu trong RAM, Redis tránh được nhiều chi phí locking khi thực thi lệnh.
+In traditional Redis architecture, **most commands on the keyspace execute sequentially on the main processing thread**. Because each command manipulates in-memory structures alone, Redis avoids significant locking overhead during command execution.
 
-Điều này **không có nghĩa Redis chỉ dùng đúng một luồng hoặc một core cho mọi hoạt động**:
+This **does not mean Redis uses strictly one thread or one core for everything**:
 
-- Redis có các tác vụ nền như giải phóng bộ nhớ bất đồng bộ trong một số tình huống, lưu AOF và các hoạt động duy trì khác.
-- Một số phiên bản/cấu hình hỗ trợ I/O threads cho những phần việc mạng; việc thực thi phần lớn lệnh trên keyspace vẫn được tuần tự hóa qua đường xử lý chính.
-- Snapshot RDB hoặc AOF rewrite có thể tạo tiến trình con; hệ điều hành có thể lập lịch tiến trình con trên core khác.
+- Redis has background tasks such as asynchronous memory freeing in certain cases, AOF flushing, and other maintenance work.
+- Certain versions/configurations support I/O threads for parts of network processing; execution of most keyspace commands remains serialized along the main path.
+- RDB snapshots or AOF rewrites can spawn child processes; the OS can schedule a child process onto another CPU core.
 
-Vì vậy, thêm CPU core **có thể** giúp tác vụ nền, I/O hoặc nhiều instance Redis, nhưng không tự động tăng tuyến tính khả năng xử lý một lệnh hay một hot key bị giới hạn bởi luồng thực thi chính.
+Therefore, adding CPU cores **can** help background tasks, I/O, or multiple Redis instances, yet will not linearly speed up a single heavy command or a single hot key bottlenecked on the main execution thread.
 
-### 3.2. Độ phức tạp thuật toán ảnh hưởng trực tiếp đến độ trễ
+### 3.2. Algorithmic Complexity Directly Affects Latency
 
-Không phải mọi lệnh Redis đều O(1). Ví dụ:
+Not all Redis commands are O(1). For example:
 
-| Lệnh / mẫu thao tác | Chi phí cần để ý | Ảnh hưởng nếu dùng sai |
+| Command / Access Pattern | Cost to Watch | Impact If Misused |
 | --- | --- | --- |
-| `GET key` / `SET key value` | Thông thường có chi phí trung bình thấp; còn phụ thuộc kích thước giá trị và truyền mạng | Value lớn vẫn làm tăng copy/serialization/network |
-| `HGET hash field` | Truy xuất một trường trong Hash | Thường hiệu quả hơn trả về cả Hash |
-| `HGETALL big_hash` | O(N) theo số trường | Có thể tạo phản hồi lớn, chiếm CPU và mạng |
-| `SMEMBERS big_set` | O(N) theo số phần tử | Tăng thời gian phục vụ và kích thước phản hồi |
-| `KEYS pattern` | Quét keyspace O(N) | Có thể chặn event loop trên dữ liệu lớn |
-| `SCAN cursor` | Duyệt tăng dần theo các đợt | Giảm thời gian chặn mỗi đợt nhưng tổng số việc vẫn lớn |
-| Lua script hoặc Redis Function lâu | Thời gian xử lý của script | Có thể ngăn các lệnh khác được thực thi trong khoảng đó |
+| `GET key` / `SET key value` | Usually low average cost; still depends on value size and network transfer | Large values still increase copy, serialization, and network cost |
+| `HGET hash field` | Reads one field from a Hash | Usually far more efficient than returning the whole Hash |
+| `HGETALL big_hash` | O(N) in field count | Can generate huge replies, consuming CPU and network |
+| `SMEMBERS big_set` | O(N) in member count | Increases serving time and reply size |
+| `KEYS pattern` | O(N) keyspace scan | Can block the event loop on large datasets |
+| `SCAN cursor` | Incremental traversal across batches | Reduces per-call blocking, though total work remains large |
+| Long Lua script or Redis Function | Script execution time | Can prevent other commands from executing in the meantime |
 
-`ZADD`, `ZREM`, các lệnh Sorted Set, Stream hay tập hợp có độ phức tạp phụ thuộc số phần tử/kiểu thao tác; khi thiết kế leaderboard, queue hoặc cache, cần xem độ phức tạp **của đúng lệnh đang dùng**.
+`ZADD`, `ZREM`, and Sorted Set, Stream, or Set commands have complexities depending on element counts and operation types; when designing leaderboards, queues, or caches, check the complexity **of the exact command used**.
 
-Ví dụ:
+Example:
 
 ```redis
-# Đọc một trường thay vì toàn bộ Hash lớn
+# Read one field instead of an entire large Hash
 HGET user:42:profile displayName
 
-# Tìm danh sách top 10 trong Sorted Set thay vì tải toàn bộ leaderboard
+# Fetch top 10 in a Sorted Set instead of loading the entire leaderboard
 ZREVRANGE leaderboard:season:7 0 9 WITHSCORES
 ```
 
-Nếu một lệnh tốn 200 ms trên luồng thực thi chính, các request khác có thể phải đợi trong khoảng đó, kể cả khi chúng chỉ cần `GET` một key nhỏ. Đây là lý do cần theo dõi **p95/p99 latency** và slow log, thay vì chỉ nhìn throughput trung bình.
+If one command spends 200 ms on the main execution thread, other requests may have to wait during that window even if they only need to `GET` a tiny key. This is why you must monitor **p95/p99 latency** and slow logs rather than watching average throughput alone.
 
-### 3.3. Khi CPU trở thành nút thắt
+### 3.3. When CPU Becomes the Bottleneck
 
-Những nguyên nhân thường gặp: lệnh O(N), hot key, Lua script lâu, mã hóa/giải mã giá trị lớn, số lượng lệnh quá cao, xử lý giao thức và băng thông mạng. Tạo snapshot hoặc rewrite trong thời điểm tải cao còn khiến Redis và tiến trình nền cạnh tranh CPU.
+Common causes: O(N) commands, hot keys, long Lua scripts, encoding/decoding large values, very high command rates, protocol parsing, and network bandwidth. Snapshotting or rewriting during peak traffic also forces Redis and background processes to compete for CPU.
 
-Có thể kiểm tra:
+You can inspect:
 
 ```bash
 redis-cli INFO cpu
@@ -126,151 +126,151 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY DOCTOR
 ```
 
-`SLOWLOG` ghi thời gian thực thi lệnh theo cách Redis đo tại server; nó **không bao gồm mọi yếu tố của network latency**. Vì vậy slow log trống không chứng minh toàn bộ request client đang nhanh. Phải so sánh với metric ở ứng dụng và mạng.
+`SLOWLOG` records command execution time as measured by Redis on the server; it **does not include all components of network latency**. An empty slow log therefore does not prove client requests are fast end-to-end. Always compare with application and network metrics.
 
-## 4. RAM: nơi chứa dữ liệu đang phục vụ
+## 4. RAM: Where Active Data Lives
 
-RAM là yếu tố khác biệt lớn của Redis so với nhiều cơ sở dữ liệu dựa trên ổ đĩa. Keyspace trong RAM bao gồm tên khóa, kiểu dữ liệu, các giá trị, bảng tra cứu và metadata phục vụ expiration/eviction.
+RAM is what sets Redis apart from many disk-based databases. The keyspace in RAM holds key names, data types, values, lookup tables, and metadata for expiration and eviction.
 
-Một cấu hình Redis dùng RAM cho nhiều nhóm:
+A running Redis instance uses RAM across several categories:
 
-| Nhóm sử dụng RAM | Ví dụ |
+| RAM Usage Category | Examples |
 | --- | --- |
-| Dữ liệu và metadata của keyspace | String, Hash, Set, Sorted Set, Stream, TTL |
-| Bộ đệm network | Input/output buffers của client và các kết nối |
-| Replication | Buffer cho việc đồng bộ và truyền thay đổi đến replica |
-| Memory allocator | Overhead cấp phát và fragmentation |
-| Chi phí nền | Copy-on-write khi tạo RDB hoặc rewrite, dữ liệu tạm và các tác vụ liên quan |
+| Keyspace data and metadata | String, Hash, Set, Sorted Set, Stream, TTL |
+| Network buffers | Client and connection input/output buffers |
+| Replication | Buffers for synchronization and streaming changes to replicas |
+| Memory allocator | Allocation overhead and fragmentation |
+| Background costs | Copy-on-write during RDB or AOF rewrite, temporary structures, and related work |
 
-### 4.1. `used_memory` khác `used_memory_rss`
+### 4.1. `used_memory` Differs from `used_memory_rss`
 
-`used_memory` là mức sử dụng bộ nhớ theo bộ cấp phát mà Redis theo dõi; `used_memory_rss` là dung lượng resident theo hệ điều hành. Hai con số có thể khác nhau do fragmentation, hành vi allocator, page cache không nằm cùng phạm vi đo hoặc cách hệ điều hành quản lý bộ nhớ.
+`used_memory` is memory consumption tracked by Redis via its allocator; `used_memory_rss` is the resident set size reported by the operating system. The two figures can diverge due to fragmentation, allocator behavior, page cache outside the same accounting scope, or OS memory management.
 
-Ví dụ, ứng dụng xóa nhiều key lớn nhưng RSS không giảm ngay về mức mong đợi vì allocator giữ lại vùng đã cấp phát để tái sử dụng. Ngược lại, một tiến trình có nhiều bộ nhớ ảo được ánh xạ không có nghĩa mọi trang đều đang cư trú trong RAM vật lý.
+For example, an application deletes many large keys yet RSS does not immediately fall as expected because the allocator retains freed arenas for reuse. Conversely, a process with large mapped virtual memory does not necessarily keep every page resident in physical RAM.
 
 ```bash
 redis-cli INFO memory
 redis-cli MEMORY STATS
 redis-cli MEMORY DOCTOR
 
-# Đo footprint ước lượng cho một key cụ thể
+# Measure estimated footprint of a specific key
 redis-cli MEMORY USAGE user:42:profile
 ```
 
-Các chỉ số như `used_memory`, `used_memory_rss`, `mem_fragmentation_ratio` và `allocator_*` giúp nhận diện mức tiêu thụ và hiệu ứng phân mảnh; cần đọc chúng trong ngữ cảnh tổng bộ nhớ và cách Redis được triển khai.
+Metrics such as `used_memory`, `used_memory_rss`, `mem_fragmentation_ratio`, and `allocator_*` help diagnose consumption and fragmentation effects; interpret them in the context of total memory and how Redis is deployed.
 
-### 4.2. `maxmemory` và eviction
+### 4.2. `maxmemory` and Eviction
 
-`maxmemory` là giới hạn Redis dùng để quyết định khi nào áp dụng chính sách thu hồi bộ nhớ hoặc báo lỗi trên một số thao tác; **không phải một giới hạn cứng cho mọi byte RAM thực tế của cả tiến trình**. Redis có thể cần bộ nhớ cho hệ thống, client buffers, replication và công việc nền ngoài phần dữ liệu được tính để eviction.
+`maxmemory` is the threshold Redis uses to decide when to apply an eviction policy or reject certain allocating operations; it is **not a hard cap on every byte of physical RAM used by the process**. Redis may require additional memory for OS overhead, client buffers, replication, and background tasks outside the dataset tracked for eviction.
 
-| Chính sách | Hành vi chính | Phù hợp khi |
+| Policy | Main Behavior | Suitable When |
 | --- | --- | --- |
-| `noeviction` | Từ chối các thao tác cấp phát bị giới hạn thay vì tự loại bỏ key | Dữ liệu không được phép mất do eviction, client biết xử lý lỗi |
-| `allkeys-lru` / `allkeys-lfu` | Chọn key để loại bỏ theo ước lượng sử dụng gần đây/tần suất | Cache có nguồn dữ liệu tái tạo |
-| `volatile-ttl` | Chỉ chọn key có TTL, ưu tiên những key sắp hết hạn | Tập key có TTL phù hợp và có thể loại bỏ |
+| `noeviction` | Rejects memory-allocating writes when at limit instead of evicting keys | Data must not be silently evicted; client handles write errors |
+| `allkeys-lru` / `allkeys-lfu` | Selects keys to evict by approximate recency or frequency | Cache backed by a reconstructible data source |
+| `volatile-ttl` | Evicts only keys with TTLs, prioritizing shortest remaining TTL | Workload has TTL-tagged keys safe to discard |
 
-Redis không dùng ổ đĩa như một tầng cache tự động khi `maxmemory` đầy. **Key bị eviction khỏi Redis không còn được truy vấn trở lại từ RDB/AOF như một “bản trên đĩa”.** Với dữ liệu lâu dài không thể tái tạo, cần đánh giá nguồn dữ liệu chính và chính sách retention thích hợp.
+Redis does not treat disk as an automatic overflow tier when `maxmemory` is full. **A key evicted from Redis cannot be queried back from RDB/AOF like an "on-disk page."** For durable data that cannot be reconstructed, evaluate your authoritative data store and retention policies carefully.
 
-### 4.3. Swap, memory pressure, NUMA và giới hạn container
+### 4.3. Swap, Memory Pressure, NUMA, and Container Limits
 
-Hệ điều hành có thể swap các trang bộ nhớ ít được dùng ra ổ đĩa. Điều này đặc biệt bất lợi cho Redis: một lệnh vốn dựa vào truy cập RAM nhanh có thể phải chờ page fault để kéo dữ liệu từ đĩa, tạo các đợt độ trễ rất cao.
+The OS can swap infrequently accessed memory pages out to disk. This is especially harmful to Redis: a command expecting fast RAM access may hit a page fault and wait to pull data back from disk, causing severe latency spikes.
 
-Một số yếu tố vận hành đáng chú ý:
+Operational factors worth noting:
 
-- **Swap:** cần quan sát hoạt động swap-in/swap-out và major page faults; không nên coi swap là cách thường xuyên mở rộng dung lượng keyspace Redis.
-- **Transparent Huge Pages (THP), trên Linux:** có thể làm tăng chi phí bộ nhớ/latency với một số workload liên quan `fork` và copy-on-write; Redis thường có khuyến nghị cấu hình hệ điều hành tương ứng. Cần kiểm tra trên phiên bản OS và môi trường thực tế.
-- **Memory overcommit, trên Linux:** ảnh hưởng khả năng `fork` cho RDB/AOF rewrite; nếu không cấu hình phù hợp, tiến trình có thể gặp lỗi fork dù tổng bộ nhớ chưa thực sự dùng hết.
-- **NUMA:** trên máy nhiều socket, vị trí CPU và trang RAM có thể ảnh hưởng độ trễ truy cập; cân nhắc locality khi khối lượng công việc lớn.
-- **Container/cgroup:** OOM killer có thể dừng tiến trình nếu vượt giới hạn container, kể cả khi máy host còn RAM. Giới hạn container và `maxmemory` phải được thiết kế cùng nhau.
+- **Swap:** Watch swap-in/swap-out activity and major page faults; never treat swap as a normal way to expand Redis keyspace capacity.
+- **Transparent Huge Pages (THP) on Linux:** Can amplify memory/latency overhead during `fork` and copy-on-write under some workloads; Redis generally provides corresponding OS configuration guidance. Verify on your exact OS version and environment.
+- **Memory overcommit on Linux:** Affects `fork` success for RDB/AOF rewrites; if misconfigured, `fork` can fail even when total memory is not fully exhausted.
+- **NUMA:** On multi-socket hosts, CPU and RAM placement can affect memory access latency; consider locality under heavy workloads.
+- **Containers / cgroups:** The OOM killer can terminate the process if it exceeds container limits, even when the host machine still has free RAM. Container limits and `maxmemory` must be sized together.
 
-Những thiết lập kernel nêu trên là vấn đề vận hành phụ thuộc hạ tầng; không nên áp dụng một giá trị sysctl hàng loạt khi chưa kiểm tra hướng dẫn của phiên bản Redis, hệ điều hành và nền tảng triển khai.
+These kernel settings are infrastructure-dependent operational topics; never apply blanket `sysctl` values without checking guidance for your Redis version, OS, and deployment platform.
 
-## 5. Ổ đĩa: nơi lưu trạng thái để có thể phục hồi
+## 5. Disk: Storing State for Recovery
 
-**Redis vẫn đọc và xử lý keyspace chủ yếu trong RAM khi bật persistence.** Ổ đĩa lưu thông tin cần thiết cho khởi động lại hoặc phục hồi, chứ không tự thay RAM bằng cơ chế truy xuất từng key từ SSD.
+**Redis still reads and processes the keyspace primarily in RAM when persistence is enabled.** Disk stores information needed for restarts or recovery rather than replacing RAM with per-key SSD lookups.
 
-### 5.1. RDB: snapshot
+### 5.1. RDB: Snapshots
 
-RDB tạo ảnh chụp dữ liệu tại một thời điểm, thường nhờ tác vụ `BGSAVE`. Trong môi trường hỗ trợ `fork`, tiến trình con ghi snapshot trong khi tiến trình chính tiếp tục xử lý request. Bản snapshot được hoàn tất và thay thế theo quy trình an toàn của Redis.
+RDB creates a point-in-time snapshot, typically via `BGSAVE`. In environments supporting `fork`, a child process writes the snapshot while the parent continues serving requests. The completed snapshot atomically replaces the prior one following Redis's safe persistence workflow.
 
-**Tác động tài nguyên:** CPU cho tiến trình con, I/O ghi tệp, bộ nhớ và chi phí copy-on-write trong lúc keyspace bị sửa. Những thay đổi sau snapshot gần nhất có thể không có trong bản khôi phục nếu hệ thống crash trước snapshot kế tiếp.
+**Resource impact:** CPU for the child process, file write I/O, memory, and copy-on-write overhead while the keyspace is mutated. Changes after the latest snapshot may be absent upon recovery if the system crashes before the next snapshot completes.
 
-### 5.2. AOF: nhật ký thay đổi
+### 5.2. AOF: Append-Only Log of Mutations
 
-AOF lưu thông tin các thao tác ghi để dựng lại trạng thái khi Redis khởi động. Việc ghi và đồng bộ dữ liệu xuống thiết bị lưu trữ phụ thuộc `appendfsync`:
+AOF records write operations to reconstruct state when Redis starts up. Writing and syncing data to storage depends on `appendfsync`:
 
-| Chính sách | Cách hoạt động ở mức ý tưởng | Đánh đổi |
+| Policy | Conceptual Behavior | Trade-off |
 | --- | --- | --- |
-| `always` | Yêu cầu đồng bộ với mỗi thao tác ghi liên quan | Giảm cửa sổ mất dữ liệu, tăng áp lực I/O và độ trễ |
-| `everysec` | Đồng bộ định kỳ, thường khoảng mỗi giây | Cân bằng phổ biến; vẫn có thể mất các ghi rất gần lúc crash |
-| `no` | Để hệ điều hành quyết định lịch đồng bộ | Ít kiểm soát hơn với thời điểm dữ liệu thực sự bền vững |
+| `always` | Requests sync on every relevant write operation | Shrinks data-loss window; increases I/O pressure and latency |
+| `everysec` | Syncs periodically, roughly once per second | Common balance; writes right before a crash can still be lost |
+| `no` | Lets the OS schedule flushing | Less control over when data is actually durable on disk |
 
-`write()` vào file không đồng nghĩa mọi byte đã nằm an toàn trên thiết bị vật lý: dữ liệu có thể đang ở **page cache của hệ điều hành**. `fsync()` yêu cầu đồng bộ theo ngữ nghĩa filesystem/hệ điều hành và chính sách lưu trữ; bản thân lệnh này vẫn phụ thuộc trạng thái thiết bị và hạ tầng.
+Calling `write()` on a file does not mean all bytes are safely on physical media: data may sit in the **OS page cache**. `fsync()` requests synchronization according to filesystem/OS semantics and storage policies; the call itself still depends on underlying device and infrastructure behavior.
 
-AOF được **rewrite** để tránh lịch sử thao tác tăng mãi. Trên các phiên bản Redis mới, AOF có thể có tệp nền và các tệp tăng dần đi cùng metadata/manifest. Khi backup, cần dùng quy trình phù hợp định dạng và phiên bản, không mặc định chỉ cần chép một file đơn lẻ.
+AOF undergoes **rewrites** to prevent unbounded log growth. In newer Redis versions, AOF may consist of base and incremental files alongside a manifest. Backups must follow procedures matching your format and version rather than assuming copying a single file suffices.
 
-### 5.3. Đĩa chậm ảnh hưởng gì đến Redis?
+### 5.3. How Does a Slow Disk Affect Redis?
 
-Độ trễ `fsync`, disk queue, throughput, dung lượng trống và filesystem đều quan trọng. Đĩa nghẽn có thể khiến thao tác lưu bền kéo dài hoặc tác động đến độ trễ theo đường xử lý AOF, dù bản thân tra cứu khóa vẫn diễn ra trong RAM.
+`fsync` latency, disk queues, throughput, free space, and filesystem behavior all matter. A congested disk can prolong persistence tasks or affect latency along the AOF path, even though key lookups themselves happen in RAM.
 
-Ngoài ra, RDB/AOF rewrite kéo dài làm tiến trình con tồn tại lâu hơn. Nếu dữ liệu liên tục thay đổi, nhiều trang bộ nhớ bị copy-on-write trong thời gian đó, khiến **I/O chậm gián tiếp làm RAM tăng**.
+Furthermore, a slow RDB or AOF rewrite keeps the child process alive longer. If data changes continuously, more memory pages undergo copy-on-write over that window, causing **slow I/O to indirectly increase RAM consumption**.
 
-Một hệ thống có SSD nhanh nhưng hết dung lượng vẫn gặp lỗi persistence. Cần theo dõi dung lượng trống, lỗi ghi, thời gian lưu nền và diễn tập restore. Replication nâng tính sẵn sàng nhưng không thay thế backup độc lập và không bảo đảm mọi ghi vừa được xác nhận đều tồn tại sau failover.
+Even a system with a fast SSD fails persistence if it runs out of disk space. Monitor free space, write errors, background save duration, and practice restore drills. Replication improves availability, yet does not replace independent backups or guarantee every acknowledged write survives failover.
 
-## 6. CPU, RAM và đĩa liên quan nhau như thế nào khi `BGSAVE` chạy?
+## 6. How CPU, RAM, and Disk Interact During `BGSAVE`
 
-Giả sử Redis đang có dữ liệu trong RAM và ứng dụng liên tục cập nhật các key:
+Suppose Redis holds data in RAM while the application continuously updates keys:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
-    participant Parent as Redis chính
+    participant App as Application
+    participant Parent as Main Redis process
     participant Child as Redis child (BGSAVE)
-    participant OS as Hệ điều hành/RAM
-    participant Disk as Ổ đĩa
+    participant OS as OS / RAM
+    participant Disk as Disk
     App->>Parent: SET session:42 value
-    Parent->>OS: Cập nhật dữ liệu RAM
-    Parent->>Child: fork để tạo snapshot
-    Note over Parent,Child: Ban đầu chia sẻ nhiều trang qua copy-on-write
-    Child->>Disk: Ghi trạng thái snapshot RDB
+    Parent->>OS: Update data in RAM
+    Parent->>Child: fork to create snapshot
+    Note over Parent,Child: Initially share pages via copy-on-write
+    Child->>Disk: Write RDB snapshot state
     App->>Parent: SET session:42 newValue
-    Parent->>OS: Ghi trang bị thay đổi, phát sinh copy-on-write
-    OS-->>Parent: Có thể tăng lượng RAM cần dùng
-    Disk-->>Child: Snapshot hoàn tất
-    Child-->>Parent: Báo kết quả
+    Parent->>OS: Write modified page, triggering copy-on-write
+    OS-->>Parent: May increase total RAM used
+    Disk-->>Child: Snapshot complete
+    Child-->>Parent: Report status
 ```
 
-**Điều xảy ra đồng thời:**
+**What happens concurrently:**
 
-1. **CPU:** tiến trình chính tiếp tục thực thi lệnh; tiến trình con tiêu thụ CPU cho việc tạo snapshot.
-2. **RAM:** lúc `fork` các trang thường được chia sẻ; khi tiến trình chính thay đổi dữ liệu, trang tương ứng có thể được sao chép theo cơ chế copy-on-write.
-3. **Đĩa:** child ghi bản snapshot; tốc độ ghi và khả năng đáp ứng của filesystem quyết định công việc nền hoàn tất nhanh hay chậm.
-4. **Hệ điều hành:** tạo và lên lịch tiến trình, quản lý bộ nhớ ảo/COW, page cache và thực hiện I/O.
+1. **CPU:** The parent process keeps executing commands; the child consumes CPU to serialize and write the snapshot.
+2. **RAM:** At `fork`, pages are generally shared; when the parent mutates data, affected pages can be copied via copy-on-write.
+3. **Disk:** The child writes the snapshot; write throughput and filesystem responsiveness determine how quickly the background job finishes.
+4. **OS:** Creates and schedules processes, manages virtual memory/COW, page cache, and executes disk I/O.
 
-Với workload có nhiều thay đổi và snapshot/rewrite kéo dài, bộ nhớ tăng thêm có thể đáng kể. Đây là một trong các lý do cần **headroom RAM**, không phân bổ toàn bộ RAM của host cho `maxmemory`.
+With heavy write workloads and slow snapshots/rewrites, extra memory growth can be substantial. This is one key reason to reserve **RAM headroom** rather than allocating 100% of host RAM to `maxmemory`.
 
-Ví dụ định tính: hai Redis instance cùng giữ 2 GiB dữ liệu nhưng có thể cần mức RAM dự phòng khác nhau nếu instance A chỉ đọc cache còn instance B liên tục ghi, tạo RDB/AOF rewrite và có nhiều replica/client.
+Qualitative illustration: two Redis instances each holding 2 GiB of data may need very different RAM headroom if Instance A is a read-mostly cache while Instance B handles heavy writes, runs RDB/AOF rewrites, and serves multiple replicas and clients.
 
-## 7. Khi nào nút thắt nằm ở CPU, RAM, đĩa hay mạng?
+## 7. When Is the Bottleneck CPU, RAM, Disk, or Network?
 
-Một triệu lệnh `GET` nhỏ không tương đương một triệu lệnh truyền những giá trị nhiều MB; cũng không tương đương hàng nghìn lệnh quét một cấu trúc lớn. Nên xem triệu chứng và các phép đo cùng nhau:
+One million tiny `GET`s are not equivalent to one million multi-megabyte transfers, nor to thousands of scans over a huge structure. Evaluate symptoms and measurements together:
 
-| Triệu chứng | Khả năng liên quan | Nên kiểm tra đầu tiên |
+| Symptom | Likely Cause | Check First |
 | --- | --- | --- |
-| P99 tăng, CPU luồng chính gần bão hòa | Lệnh nặng, script lâu, hot key, nhiều lệnh nhỏ | `INFO cpu`, `SLOWLOG`, `INFO commandstats`, profile ứng dụng |
-| `used_memory` tăng, xảy ra eviction | Dữ liệu tăng, TTL không phù hợp, giới hạn bộ nhớ | `INFO memory`, `INFO stats`, cấu hình `maxmemory-policy` |
-| RSS lớn hơn mức mong đợi | Fragmentation, allocator, memory overhead, hoạt động nền | `INFO memory`, RSS của OS, lịch sử fork/rewrite |
-| Redis bị kill khi snapshot | Container hết RAM, COW, giới hạn cgroup, áp lực host | Log OOM của OS/container, headroom, thời điểm `BGSAVE` |
-| Latency tăng khi AOF fsync hoặc rewrite | Storage I/O chậm, page cache/writeback, competing I/O | `INFO persistence`, latency event, disk metrics |
-| Client chậm nhưng slow log ít lệnh | Network RTT, client pool, phản hồi lớn, TCP hoặc queue | P95/p99 client, RTT, số kết nối, bytes in/out |
-| Replica trễ primary | Network, CPU, I/O hoặc áp lực trên replica | `INFO replication`, lưu lượng và backlog |
+| Rising p99, main-thread CPU near saturation | Heavy commands, long scripts, hot keys, high small-command rate | `INFO cpu`, `SLOWLOG`, `INFO commandstats`, application profiles |
+| `used_memory` rising, evictions occurring | Data growth, missing/improper TTLs, memory cap | `INFO memory`, `INFO stats`, `maxmemory-policy` config |
+| RSS larger than expected | Fragmentation, allocator retention, memory overhead, background jobs | `INFO memory`, OS RSS, fork/rewrite history |
+| Redis killed during snapshot | Container out of RAM, COW, cgroup limit, host pressure | OS/container OOM logs, RAM headroom, `BGSAVE` timing |
+| Latency spikes during AOF fsync or rewrite | Slow storage I/O, page cache writeback, competing I/O | `INFO persistence`, latency events, disk metrics |
+| Slow client despite clean slow log | Network RTT, client pool queuing, large replies, TCP or queuing | Client p95/p99, RTT, connection count, bytes in/out |
+| Replica lagging behind primary | Network, CPU, I/O, or load on replica | `INFO replication`, traffic and replication backlog |
 
-**Không suy luận chỉ từ một chỉ số.** Ví dụ CPU Redis thấp nhưng p99 cao có thể do hệ điều hành throttling CPU, swap, network hoặc client bị nghẽn. Đĩa vẫn có thể là nguyên nhân tăng latency dù Redis không đọc bản ghi từ đĩa cho từng `GET`.
+**Never diagnose from a single metric.** Low Redis CPU paired with high p99 could stem from OS CPU throttling, swap, networking, or client-side bottlenecks. Disk can also cause latency spikes even though Redis does not read keys from disk on each `GET`.
 
-### Các lệnh Redis quan sát hữu ích
+### Useful Redis Observability Commands
 
 ```bash
-# Tài nguyên Redis
+# Redis resources
 redis-cli INFO cpu
 redis-cli INFO memory
 redis-cli INFO stats
@@ -278,13 +278,13 @@ redis-cli INFO clients
 redis-cli INFO persistence
 redis-cli INFO replication
 
-# Thời gian lệnh và sự kiện độ trễ
+# Command timings and latency events
 redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 redis-cli LATENCY DOCTOR
 
-# Cấu hình giới hạn và lưu bền (có thể bị hạn chế bởi ACL)
+# Limits and persistence config (may be restricted by ACL)
 redis-cli CONFIG GET maxmemory
 redis-cli CONFIG GET maxmemory-policy
 redis-cli CONFIG GET appendonly
@@ -292,61 +292,61 @@ redis-cli CONFIG GET appendfsync
 redis-cli CONFIG GET save
 ```
 
-`LATENCY DOCTOR` có ích khi đã bật hệ thống giám sát latency event phù hợp; thiếu sự kiện không có nghĩa hệ thống chắc chắn không bị chậm. Số liệu `INFO` có cách đo và trường hiển thị thay đổi theo phiên bản, vì vậy cần đọc metric cùng tài liệu phiên bản Redis đang triển khai.
+`LATENCY DOCTOR` is helpful when appropriate latency event monitoring is enabled; zero recorded events do not guarantee the absence of slowdowns. `INFO` field names and collection methods can vary by version, so read metrics alongside documentation for your deployed Redis version.
 
-### Công cụ hệ điều hành (ví dụ Linux)
+### OS Tools (Linux Examples)
 
 ```bash
-# CPU, chạy chờ, swap và bộ nhớ (các công cụ tùy hệ thống)
+# CPU, run queue, swap, and memory (availability varies by system)
 vmstat 1 5
 free -h
 
-# Nếu có gói sysstat: xem thời gian phản hồi và tải trên thiết bị lưu trữ
+# If sysstat is installed: storage device response times and load
 iostat -xz 1 3
 
-# Dung lượng phân vùng và số lượng socket
+# Filesystem usage and socket counts
 df -h
 ss -s
 
-# Giới hạn file descriptor của shell (không nhất thiết là của dịch vụ Redis)
+# Shell file descriptor limit (not necessarily the Redis service limit)
 ulimit -n
 
-# Thiết lập kernel liên quan đến fork và bộ nhớ (Linux)
+# Kernel settings related to fork and memory (Linux)
 sysctl vm.overcommit_memory
 cat /sys/kernel/mm/transparent_hugepage/enabled
 ```
 
-Lệnh `ulimit -n` trong shell chỉ phản ánh giới hạn của shell đó; Redis chạy qua systemd/Kubernetes có thể có giới hạn riêng. Tương tự, quan sát tài nguyên từ bên trong container có thể không phản ánh toàn bộ host. Các lệnh trên để **quan sát**, không phải hướng dẫn thay đổi cấu hình kernel ngay trên máy production.
+`ulimit -n` in a shell reflects only that shell's limit; Redis managed via systemd or Kubernetes can have separate limits. Likewise, observing resources inside a container may not reflect the entire host. These commands are for **observation**, not instructions to tweak kernel parameters directly on production machines.
 
-## 8. Ví dụ thiết kế tài nguyên cho hai loại workload
+## 8. Resource Design Examples for Two Workload Types
 
-### Trường hợp A — Redis làm cache sản phẩm
+### Case A — Redis as a Product Cache
 
-Yêu cầu: nhiều lượt đọc, phần lớn key có TTL và dữ liệu có thể lấy lại từ database nguồn. Khi RAM đầy, được phép bỏ một số cache entry để giảm tải.
+Requirements: read-heavy traffic, most keys carry a TTL, and data can be rebuilt from the source database. When RAM fills up, evicting some cache entries to relieve load is acceptable.
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```conf
-# Chỉ để minh họa trên instance cache riêng
+# Illustrative only on a dedicated cache instance
 maxmemory 4gb
 maxmemory-policy allkeys-lfu
 ```
 
-Điểm cần làm khi triển khai:
+Implementation considerations:
 
-- Dự trù RAM host/container lớn hơn `maxmemory` để còn chỗ cho OS, buffer, allocator và tác vụ nền.
-- Chọn TTL và cách invalidation để tránh cache cũ và cache stampede.
-- Quan sát cache hit ratio, `evicted_keys` và độ trễ khi cache miss.
-- Nếu cache có thể tái tạo từ nguồn, cân nhắc persistence dựa trên thời gian làm nóng lại cache và mục tiêu phục hồi; không mặc nhiên cần AOF.
+- Provision host/container RAM larger than `maxmemory` to leave room for the OS, buffers, allocator, and background tasks.
+- Design TTLs and invalidation strategies to avoid stale caches and cache stampedes.
+- Monitor cache hit ratio, `evicted_keys`, and latency during cache misses.
+- If the cache can be reconstructed from source, weigh persistence based on cache warm-up time and recovery goals; AOF is not mandatory by default.
 
-### Trường hợp B — Redis giữ trạng thái cần khôi phục
+### Case B — Redis Holding Recoverable State
 
-Yêu cầu: bộ đếm hoặc trạng thái phiên quan trọng hơn cache, một số ghi không được phép mất do eviction. Hệ thống chấp nhận giới hạn mất dữ liệu theo chính sách đã đánh giá và có backup/restore.
+Requirements: counters or session state more critical than transient cache; writes must not be silently dropped via eviction. The system accepts a bounded data-loss window per evaluated policy and maintains backup/restore procedures.
 
-Ví dụ:
+Example:
 
 ```conf
-# Chỉ để minh họa: điều chỉnh theo workload, RAM và mục tiêu RPO/RTO
+# Illustrative only: tune to workload, RAM, and RPO/RTO targets
 maxmemory 4gb
 maxmemory-policy noeviction
 save 300 10
@@ -354,51 +354,51 @@ appendonly yes
 appendfsync everysec
 ```
 
-Cấu hình trên giúp lưu snapshot và AOF nhưng **không bảo đảm tuyệt đối không mất dữ liệu**. Với `appendfsync everysec`, các cập nhật sát thời điểm sự cố vẫn có thể chưa được đồng bộ; với `noeviction`, thao tác cần cấp phát mới có thể bị từ chối khi chạm giới hạn. Ứng dụng Java phải xử lý lỗi ghi và retry có kiểm soát, thay vì giả định Redis luôn trả `OK`.
+This configuration enables snapshots and AOF, yet **does not guarantee zero data loss**. With `appendfsync everysec`, updates right before a crash may still be un-synced; with `noeviction`, operations requiring new allocations are rejected once the limit is reached. Java applications must handle write errors and perform controlled retries rather than assuming Redis always returns `OK`.
 
-Nếu chứa dữ liệu cần cam kết giao dịch rất chặt chẽ, cần xem xét hệ thống lưu trữ chính có ngữ nghĩa transaction/durability đáp ứng nghiệp vụ; Redis có thể đóng vai trò lớp tăng tốc hoặc trạng thái bổ trợ.
+If data requires strict transactional durability guarantees, evaluate a primary storage system whose transaction and durability semantics meet business needs; Redis can serve as an acceleration layer or supplementary state store.
 
-Hai ví dụ đều dùng `4gb` để làm rõ cú pháp, **không phải khuyến nghị dùng 4 GB cho mọi máy**. Giới hạn phù hợp phải dựa trên số key, phân bố kích thước, client buffers, replication, độ tăng trưởng và mức memory headroom trong lúc fork.
+Both examples use `4gb` purely to show syntax, **not as a universal recommendation for every machine**. Proper limits depend on key count, size distribution, client buffers, replication, growth rate, and RAM headroom during forks.
 
-## 9. Mô hình thử nghiệm để kiểm chứng kiến trúc
+## 9. Experimental Model to Verify Architecture Behavior
 
-Trên một instance Redis thực hành **tách biệt production**, có thể quan sát thay đổi RAM, CPU và persistence trước/sau các thao tác:
+On a lab Redis instance **isolated from production**, you can observe RAM, CPU, and persistence changes before and after operations:
 
 ```bash
-# 1. Quan sát trạng thái ban đầu
+# 1. Inspect baseline state
 redis-cli INFO memory
 redis-cli INFO persistence
 redis-cli INFO cpu
 
-# 2. Ghi một số dữ liệu nhỏ
+# 2. Write small sample data
 redis-cli SET lab:architecture:counter 0
 redis-cli INCR lab:architecture:counter
 redis-cli HSET lab:architecture:user:42 name Mai score 100
 redis-cli EXPIRE lab:architecture:user:42 600
 
-# 3. Xem keyspace và TTL
+# 3. Inspect keyspace and TTL
 redis-cli GET lab:architecture:counter
 redis-cli HGETALL lab:architecture:user:42
 redis-cli TTL lab:architecture:user:42
 redis-cli MEMORY USAGE lab:architecture:user:42
 
-# 4. Xem kết quả thống kê sau ghi
+# 4. Inspect post-write metrics
 redis-cli INFO memory
 redis-cli INFO cpu
 redis-cli INFO persistence
 ```
 
-Có thể thử tạo một snapshot bằng `BGSAVE` **chỉ trên instance thực hành** rồi theo dõi `rdb_bgsave_in_progress`, `rdb_last_bgsave_status`, `rdb_last_save_time` và dấu vết memory/RSS trong lúc dữ liệu thay đổi. Sau đó khởi động lại instance theo quy trình an toàn để quan sát restore.
+You can also trigger a snapshot with `BGSAVE` **only on a lab instance** and monitor `rdb_bgsave_in_progress`, `rdb_last_bgsave_status`, `rdb_last_save_time`, and memory/RSS traces while mutating data. Then restart the instance cleanly to observe restoration.
 
-Lưu ý: shutdown có kiểm soát có thể dẫn đến hành vi lưu khác với crash/mất nguồn. Không dùng thao tác tắt tiến trình đột ngột trên Redis đang phục vụ thật để chứng minh persistence.
+Note: a controlled shutdown can trigger persistence behavior that differs from a crash or power loss. Never abruptly kill a live production Redis process to demonstrate persistence.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao tăng RAM có thể cải thiện độ ổn định của Redis ngay cả khi `used_memory` chưa chạm `maxmemory`?
-2. Vì sao một lệnh `HGETALL` trả dữ liệu rất lớn có thể khiến các lệnh `GET` đơn giản của client khác bị chậm?
-3. Khi `BGSAVE` chạy, CPU, RAM, đĩa và hệ điều hành tương tác thế nào? Vì sao COW có thể làm tăng mức RAM?
-4. `appendfsync everysec` đã bật thì lệnh `SET` được xác nhận có luôn bền vững sau khi máy mất nguồn không?
-5. Redis có CPU thấp và slow log trống, nhưng Java client vẫn có p99 latency cao. Bạn sẽ đo thêm những gì ở network, hệ điều hành và ứng dụng?
-6. `maxmemory` bằng giới hạn RAM của container có thể gây ra rủi ro gì khi Redis fork hoặc các client buffers tăng?
+1. Why can adding RAM improve Redis stability even when `used_memory` has not hit `maxmemory`?
+2. Why can an `HGETALL` returning a huge payload slow down simple `GET` commands from other clients?
+3. When `BGSAVE` runs, how do CPU, RAM, disk, and the OS interact? Why can COW increase RAM usage?
+4. With `appendfsync everysec` enabled, is an acknowledged `SET` command always durable after sudden power loss?
+5. Redis shows low CPU and an empty slow log, yet a Java client experiences high p99 latency. What else should you measure across network, OS, and application?
+6. What risks arise if `maxmemory` equals the container's RAM limit when Redis forks or client buffers grow?
 
-**Kết luận:** hệ điều hành cung cấp socket, scheduling và quản lý bộ nhớ/I/O; **CPU** thực thi lệnh và tác vụ nền; **RAM** giữ keyspace để Redis có độ trễ thấp; **ổ đĩa** lưu snapshot và nhật ký phục vụ khôi phục. Một vấn đề ở bất kỳ lớp nào đều có thể ảnh hưởng những lớp khác. Hiểu mối liên hệ đó giúp cấu hình Redis đúng với workload, chọn RDB/AOF và eviction hợp lý, đồng thời chẩn đoán hiệu năng dựa trên bằng chứng.
+**Conclusion:** The operating system provides sockets, scheduling, and memory/I/O management; **CPU** executes commands and background work; **RAM** holds the keyspace for low latency; **disk** stores snapshots and logs for recovery. An issue at any layer can ripple across the others. Understanding these relationships helps you configure Redis properly for your workload, choose appropriate RDB/AOF and eviction policies, and diagnose performance issues based on evidence.

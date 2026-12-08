@@ -1,23 +1,23 @@
-# Tìm khóa nhỏ nhất, lớn nhất, tiền nhiệm và kế nhiệm
+# Finding Minimum, Maximum, Predecessor, and Successor Keys
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Cây tìm kiếm nhị phân
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time/space complexity to choose the right structure for each problem.  
+> **Chapter:** Binary Search Trees
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao thứ tự inorder của cây tìm kiếm nhị phân (BST) trả khóa theo thứ tự tăng dần khi cây tuân đúng bất biến.
-2. Tìm khóa **nhỏ nhất** và **lớn nhất** bằng cách đi theo nhánh trái hoặc nhánh phải.
-3. Xác định **kế nhiệm (successor)** và **tiền nhiệm (predecessor)** của một khóa trong thứ tự sắp xếp.
-4. Cài đặt các thao tác khi nút có **liên kết parent** và khi chỉ có root/left/right.
-5. Xử lý đúng cây rỗng, khóa không tồn tại, nút cực trị và nút có/không có cây con phù hợp.
-6. Phân tích chi phí theo chiều cao cây h, phân biệt cây cân bằng với cây lệch.
+1. Explain why inorder traversal of a binary search tree (BST) yields keys in ascending order when the tree obeys the invariant.
+2. Find the **minimum** and **maximum** keys by following the left or right branch.
+3. Determine the **successor** and **predecessor** of a key in sorted order.
+4. Implement these operations both when nodes store a **parent link** and when only root/left/right are available.
+5. Handle empty trees, absent keys, extreme nodes, and nodes with or without the relevant subtrees.
+6. Analyze cost in terms of tree height h, distinguishing balanced trees from skewed trees.
 
-## 1. Bài toán: đứng trước hay đứng sau một khóa?
+## 1. The Problem: What Comes Before or After a Key?
 
-Một cây tìm kiếm nhị phân lưu các mã số:
+A binary search tree stores ID numbers:
 
 ~~~text
                  50
@@ -29,26 +29,26 @@ Một cây tìm kiếm nhị phân lưu các mã số:
              35 45   65
 ~~~
 
-Nếu cần tìm mã nhỏ nhất, ta không phải duyệt toàn bộ cây. Nếu cần tìm mã đứng ngay sau **40** theo thứ tự tăng dần, kết quả là **45**. Nếu cần tìm mã đứng ngay trước **35**, kết quả là **30**.
+To find the smallest ID, we do not need to traverse the entire tree. To find the ID immediately after **40** in ascending order, the answer is **45**. To find the ID immediately before **35**, the answer is **30**.
 
-Các khái niệm:
+Key concepts:
 
-- **Minimum (nhỏ nhất):** khóa đầu tiên theo thứ tự tăng dần.
-- **Maximum (lớn nhất):** khóa cuối cùng theo thứ tự tăng dần.
-- **Successor (kế nhiệm):** khóa nhỏ nhất **lớn hơn** khóa đang xét.
-- **Predecessor (tiền nhiệm):** khóa lớn nhất **nhỏ hơn** khóa đang xét.
+- **Minimum:** the first key in ascending order.
+- **Maximum:** the last key in ascending order.
+- **Successor:** the smallest key **greater than** the given key.
+- **Predecessor:** the largest key **smaller than** the given key.
 
-Với các khóa phân biệt trong cây ví dụ, thứ tự inorder là:
+With distinct keys in the example tree, the inorder sequence is:
 
 ~~~text
 20 -> 30 -> 35 -> 40 -> 45 -> 50 -> 60 -> 65 -> 70 -> 80
 ~~~
 
-Do đó:
+Therefore:
 
-| Khóa đang xét | Tiền nhiệm | Kế nhiệm |
+| Key | Predecessor | Successor |
 | ---: | ---: | ---: |
-| 20 | Không có | 30 |
+| 20 | None | 30 |
 | 30 | 20 | 35 |
 | 35 | 30 | 40 |
 | 40 | 35 | 45 |
@@ -57,32 +57,32 @@ Do đó:
 | 60 | 50 | 65 |
 | 65 | 60 | 70 |
 | 70 | 65 | 80 |
-| 80 | 70 | Không có |
+| 80 | 70 | None |
 
-**Điểm cốt lõi:** successor/predecessor là hàng xóm của khóa trong **thứ tự sắp xếp**, không nhất thiết là con trực tiếp của nút.
+**Key insight:** successor/predecessor are neighbors of a key in **sorted order**, not necessarily direct children of the node.
 
-## 2. Bất biến BST và thứ tự inorder
+## 2. BST Invariant and Inorder Traversal
 
-Với BST chứa các khóa phân biệt, bất biến là:
+For a BST with distinct keys, the invariant is:
 
-- Mọi khóa trong cây con trái của nút x **nhỏ hơn x**.
-- Mọi khóa trong cây con phải của nút x **lớn hơn x**.
-- Hai cây con cũng phải thỏa bất biến BST.
+- Every key in the left subtree of node x is **smaller than x**.
+- Every key in the right subtree of node x is **greater than x**.
+- Both subtrees must also satisfy the BST invariant.
 
 ~~~text
                 x
               /   \
-       mọi khóa   mọi khóa
+       all keys   all keys
          < x        > x
 ~~~
 
-Khi duyệt **inorder (Left - Node - Right)**:
+During **inorder traversal (Left - Node - Right)**:
 
-1. Duyệt toàn bộ cây con trái.
-2. Xử lý nút hiện tại.
-3. Duyệt toàn bộ cây con phải.
+1. Traverse the entire left subtree.
+2. Process the current node.
+3. Traverse the entire right subtree.
 
-Vì mọi khóa trái nhỏ hơn nút và mọi khóa phải lớn hơn nút, kết quả inorder của BST có khóa phân biệt là **dãy tăng dần**.
+Because all left keys are smaller than the node and all right keys are greater than the node, the inorder result of a BST with distinct keys is an **ascending sequence**.
 
 ~~~python
 def inorder_values(root):
@@ -99,67 +99,67 @@ def inorder_values(root):
         current = current.right
 ~~~
 
-Với cây ở phần 1, generator trả lần lượt:
+For the tree in Section 1, the generator yields sequentially:
 
 ~~~text
 20, 30, 35, 40, 45, 50, 60, 65, 70, 80
 ~~~
 
-Ta sẽ dùng tính chất này để suy ra min, max, successor và predecessor mà **không cần tạo toàn bộ danh sách inorder**.
+We will use this property to derive min, max, successor, and predecessor **without materializing the full inorder list**.
 
-## 3. Tìm khóa nhỏ nhất và lớn nhất
+## 3. Finding the Minimum and Maximum Keys
 
-### 3.1. Khóa nhỏ nhất nằm ở đâu?
+### 3.1. Where Does the Minimum Key Live?
 
-Trong BST, nếu một nút có con trái, tất cả khóa ở cây con trái đều nhỏ hơn khóa của nó. Muốn tìm khóa nhỏ nhất, tiếp tục đi trái cho đến khi **không còn con trái**:
+In a BST, if a node has a left child, all keys in the left subtree are smaller than its key. To find the minimum key, keep going left until **there is no left child**:
 
 ~~~text
                  50
                /
              30
             /
-          20   <- nhỏ nhất
+          20   <- minimum
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 minimum(node):
-    nếu node == null:
-        trả null
+    if node == null:
+        return null
 
     while node.left != null:
         node = node.left
 
-    trả node
+    return node
 ~~~
 
-### 3.2. Khóa lớn nhất
+### 3.2. Maximum Key
 
-Đối xứng, đi theo nhánh phải đến nút không còn con phải:
+Symmetrically, follow the right branch until reaching a node with no right child:
 
 ~~~text
                  50
                    \
                     70
                       \
-                       80   <- lớn nhất
+                       80   <- maximum
 ~~~
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 maximum(node):
-    nếu node == null:
-        trả null
+    if node == null:
+        return null
 
     while node.right != null:
         node = node.right
 
-    trả node
+    return node
 ~~~
 
-### 3.3. Cài đặt Python
+### 3.3. Python Implementation
 
 ~~~python
 def minimum_node(node):
@@ -180,9 +180,9 @@ def maximum_node(node):
     return node
 ~~~
 
-Hàm trả **nút**, không chỉ trả khóa. Nhờ vậy, mã gọi có thể tiếp tục hỏi successor/predecessor hoặc đọc payload gắn với nút.
+These functions return the **node**, not just the key. That way, the caller can query its successor/predecessor or read the payload attached to the node.
 
-### 3.4. Ví dụ
+### 3.4. Example
 
 ~~~python
 smallest = minimum_node(root)
@@ -192,22 +192,22 @@ assert smallest.key == 20
 assert largest.key == 80
 ~~~
 
-Nếu root là None, cả hai hàm trả None, vì cây không có khóa nhỏ nhất hoặc lớn nhất.
+If `root` is None, both functions return None, because an empty tree has no minimum or maximum key.
 
-**Lưu ý:** Gọi minimum_node(subtree_root) tìm nhỏ nhất trong **cây con bắt đầu tại nút đó**, không nhất thiết là nhỏ nhất của toàn cây. Muốn tìm cực trị toàn cây, truyền root.
+**Note:** Calling `minimum_node(subtree_root)` finds the minimum within the **subtree rooted at that node**, not necessarily the global minimum of the whole tree. To find global extrema, pass `root`.
 
-## 4. Kế nhiệm: nút đứng ngay sau trong thứ tự tăng dần
+## 4. Successor: The Node Immediately Following in Ascending Order
 
-Cho nút x. **Successor(x)** là khóa nhỏ nhất lớn hơn x, nếu tồn tại.
+Given node x, **Successor(x)** is the smallest key greater than x, if it exists.
 
-Có đúng hai tình huống:
+There are exactly two cases:
 
-1. x có cây con phải: successor là **nút nhỏ nhất trong cây con phải**.
-2. x không có cây con phải: successor là **tổ tiên gần nhất mà x nằm trong cây con trái của tổ tiên ấy**.
+1. x has a right subtree: the successor is the **minimum node in the right subtree**.
+2. x has no right subtree: the successor is the **nearest ancestor such that x lies in that ancestor's left subtree**.
 
-### 4.1. Trường hợp có cây con phải
+### 4.1. Case with a Right Subtree
 
-Xét nút 40:
+Consider node 40:
 
 ~~~text
         40
@@ -215,13 +215,13 @@ Xét nút 40:
       35  45
 ~~~
 
-Mọi khóa trong cây con phải lớn hơn 40. Khóa nhỏ nhất trong cây con phải chính là khóa đứng ngay sau 40:
+Every key in the right subtree is greater than 40. The smallest key in the right subtree is precisely the key immediately after 40:
 
 ~~~text
 successor(40) = minimum(40.right) = 45
 ~~~
 
-Nếu cây con phải phức tạp:
+If the right subtree is more complex:
 
 ~~~text
           40
@@ -233,11 +233,11 @@ Nếu cây con phải phức tạp:
          45  <- successor
 ~~~
 
-Không phải 60 (con phải trực tiếp), mà là **45**, nút trái nhất của cây con phải.
+It is not 60 (the direct right child), but **45**, the leftmost node of the right subtree.
 
-### 4.2. Trường hợp không có cây con phải
+### 4.2. Case Without a Right Subtree
 
-Xét nút 45 trong cây ví dụ. Nút này không có con phải:
+Consider node 45 in the example tree. This node has no right child:
 
 ~~~text
                  50
@@ -249,38 +249,38 @@ Xét nút 45 trong cây ví dụ. Nút này không có con phải:
                35  45
 ~~~
 
-Để tìm khóa lớn hơn 45 gần nhất, ta đi ngược lên các tổ tiên:
+To find the nearest key greater than 45, we climb up the ancestors:
 
-- 45 là con phải của 40: 40 nhỏ hơn 45, bỏ qua.
-- 40 là con phải của 30: 30 nhỏ hơn 45, tiếp tục.
-- 30 là con trái của 50: 50 lớn hơn 45; đây là successor.
+- 45 is the right child of 40: 40 is smaller than 45, skip.
+- 40 is the right child of 30: 30 is smaller than 45, continue.
+- 30 is the left child of 50: 50 is greater than 45; this is the successor.
 
 ~~~text
 successor(45) = 50
 ~~~
 
-**Quy tắc trèo lên:** Khi đang ở con phải, tổ tiên đó nhỏ hơn nút hiện tại và không thể là successor. Dừng tại tổ tiên đầu tiên mà nút hiện tại nằm trong nhánh trái của nó.
+**Climbing rule:** While we are on a right child, that ancestor is smaller than the current node and cannot be the successor. Stop at the first ancestor where the current node lies in its left branch.
 
-### 4.3. Nếu nút là cực đại
+### 4.3. If the Node Is the Maximum
 
-Nút 80 không có cây con phải và mọi lần trèo lên đều đi từ nhánh phải. Không tồn tại tổ tiên lớn hơn nó:
+Node 80 has no right subtree, and every step upward comes from a right branch. No ancestor greater than it exists:
 
 ~~~text
 successor(80) = None
 ~~~
 
-Đây không phải lỗi. Nút lớn nhất **không có successor**.
+This is not a bug. The maximum node **has no successor**.
 
-## 5. Tiền nhiệm: nút đứng ngay trước trong thứ tự tăng dần
+## 5. Predecessor: The Node Immediately Preceding in Ascending Order
 
-**Predecessor(x)** là khóa lớn nhất nhỏ hơn x, nếu tồn tại. Quy tắc đối xứng với successor:
+**Predecessor(x)** is the largest key smaller than x, if it exists. The rule is symmetric to successor:
 
-1. Nếu x có cây con trái: predecessor là **nút lớn nhất trong cây con trái**.
-2. Nếu x không có cây con trái: predecessor là **tổ tiên gần nhất mà x nằm trong cây con phải của tổ tiên ấy**.
+1. If x has a left subtree: the predecessor is the **maximum node in the left subtree**.
+2. If x has no left subtree: the predecessor is the **nearest ancestor such that x lies in that ancestor's right subtree**.
 
-### 5.1. Trường hợp có cây con trái
+### 5.1. Case with a Left Subtree
 
-Xét nút 40:
+Consider node 40:
 
 ~~~text
         40
@@ -288,13 +288,13 @@ Xét nút 40:
       35
 ~~~
 
-Khóa lớn nhất trong cây con trái là 35:
+The largest key in the left subtree is 35:
 
 ~~~text
 predecessor(40) = maximum(40.left) = 35
 ~~~
 
-Nếu cây con trái có nhiều nút:
+If the left subtree has multiple nodes:
 
 ~~~text
              50
@@ -306,11 +306,11 @@ Nếu cây con trái có nhiều nút:
             35
 ~~~
 
-Để tìm predecessor của 50, đi vào cây con trái rồi đi phải đến hết. Kết quả là **40**, vì 40 là khóa lớn nhất trong cây con trái của 50.
+To find the predecessor of 50, enter its left subtree and go right all the way. The result is **40**, because 40 is the largest key in the left subtree of 50.
 
-### 5.2. Trường hợp không có cây con trái
+### 5.2. Case Without a Left Subtree
 
-Xét nút 35. Nó không có con trái:
+Consider node 35. It has no left child:
 
 ~~~text
                  50
@@ -322,30 +322,30 @@ Xét nút 35. Nó không có con trái:
                35
 ~~~
 
-Trèo lên:
+Climb up:
 
-- 35 là con trái của 40: 40 lớn hơn 35, bỏ qua.
-- 40 là con phải của 30: 30 nhỏ hơn 35; đây là predecessor.
+- 35 is the left child of 40: 40 is greater than 35, skip.
+- 40 is the right child of 30: 30 is smaller than 35; this is the predecessor.
 
 ~~~text
 predecessor(35) = 30
 ~~~
 
-**Quy tắc trèo lên:** Khi đang ở con trái, tổ tiên đó lớn hơn nút hiện tại và không thể là predecessor. Dừng tại tổ tiên đầu tiên mà nút hiện tại nằm trong nhánh phải của nó.
+**Climbing rule:** While on a left child, that ancestor is greater than the current node and cannot be the predecessor. Stop at the first ancestor where the current node lies in its right branch.
 
-### 5.3. Nếu nút là cực tiểu
+### 5.3. If the Node Is the Minimum
 
-Nút 20 là nhỏ nhất. Nó không có con trái và khi trèo lên luôn nằm trong nhánh trái của các tổ tiên. Do đó:
+Node 20 is the minimum. It has no left subtree and while climbing upward it always lies in the left branch of its ancestors. Hence:
 
 ~~~text
 predecessor(20) = None
 ~~~
 
-## 6. Cài đặt với liên kết parent
+## 6. Implementation with Parent Links
 
-Một BST có thể lưu liên kết từ nút con về **parent**. Khi đó, sau khi xử lý cây con phải/trái, ta có thể trèo ngược lên tổ tiên mà không cần quay lại root.
+A BST can store a link from each child node back to its **parent**. Then, after checking the right/left subtree, we can climb directly up the ancestors without starting over from the root.
 
-Mô hình nút:
+Node model:
 
 ~~~python
 class Node:
@@ -359,18 +359,18 @@ class Node:
         self.parent = parent
 ~~~
 
-### 6.1. Tìm successor với parent
+### 6.1. Finding Successor with `parent`
 
 ~~~python
 def successor(node):
     if node is None:
         return None
 
-    # Có cây con phải: lấy nút nhỏ nhất của cây con đó.
+    # Has right subtree: return the minimum node in that subtree.
     if node.right is not None:
         return minimum_node(node.right)
 
-    # Không có cây con phải: trèo lên đến khi rời nhánh phải.
+    # No right subtree: climb up until leaving a right branch.
     current = node
     ancestor = current.parent
 
@@ -381,23 +381,23 @@ def successor(node):
     return ancestor
 ~~~
 
-Khi vòng lặp kết thúc:
+When the loop ends:
 
-- Nếu ancestor khác None, nó là tổ tiên đầu tiên mà current nằm ở nhánh trái.
-- Nếu ancestor là None, ta đã trèo qua root mà không tìm được tổ tiên phù hợp; node ban đầu là cực đại.
+- If `ancestor` is not None, it is the first ancestor for which `current` is in the left branch.
+- If `ancestor` is None, we climbed past the root without finding a qualifying ancestor; the starting node is the maximum.
 
-### 6.2. Tìm predecessor với parent
+### 6.2. Finding Predecessor with `parent`
 
 ~~~python
 def predecessor(node):
     if node is None:
         return None
 
-    # Có cây con trái: lấy nút lớn nhất trong cây con đó.
+    # Has left subtree: return the maximum node in that subtree.
     if node.left is not None:
         return maximum_node(node.left)
 
-    # Không có cây con trái: trèo lên đến khi rời nhánh trái.
+    # No left subtree: climb up until leaving a left branch.
     current = node
     ancestor = current.parent
 
@@ -408,34 +408,34 @@ def predecessor(node):
     return ancestor
 ~~~
 
-### 6.3. Trực quan hai vòng trèo lên
+### 6.3. Visualizing Both Climbing Loops
 
 ~~~text
 SUCCESSOR:
     while current == ancestor.right:
-        trèo lên
-    trả ancestor đầu tiên còn lại
+        climb up
+    return first remaining ancestor
 
 PREDECESSOR:
     while current == ancestor.left:
-        trèo lên
-    trả ancestor đầu tiên còn lại
+        climb up
+    return first remaining ancestor
 ~~~
 
-Hai thuật toán đối xứng:
+The two algorithms are symmetric:
 
-| Thao tác | Nếu có cây con | Nếu không có cây con | Điều kiện trèo lên |
+| Operation | If subtree exists | If subtree does not exist | Climbing condition |
 | --- | --- | --- | --- |
-| **Successor** | minimum(node.right) | Tìm tổ tiên | Khi current là con phải |
-| **Predecessor** | maximum(node.left) | Tìm tổ tiên | Khi current là con trái |
+| **Successor** | `minimum(node.right)` | Search ancestors | While `current` is a right child |
+| **Predecessor** | `maximum(node.left)` | Search ancestors | While `current` is a left child |
 
-## 7. Cài đặt khi không có parent pointer
+## 7. Implementation Without a Parent Pointer
 
-Không phải BST nào cũng lưu liên kết parent. Ta vẫn có thể tìm predecessor/successor bằng cách **đi từ root**, giữ lại ứng viên phù hợp.
+Not every BST stores parent links. We can still find predecessor/successor by **descending from the root** and keeping track of the best candidate.
 
-### 7.1. Successor theo khóa
+### 7.1. Successor by Key
 
-Giả sử các khóa phân biệt và key phải tồn tại trong cây:
+Assume distinct keys and that `key` must exist in the tree:
 
 ~~~python
 def find_successor(root, key):
@@ -444,28 +444,28 @@ def find_successor(root, key):
 
     while current is not None:
         if key < current.key:
-            # current lớn hơn key; có thể là successor.
+            # current is greater than key; could be the successor.
             candidate = current
             current = current.left
         elif key > current.key:
             current = current.right
         else:
-            # Đã tìm thấy nút có key.
+            # Found the node with key.
             if current.right is not None:
                 return minimum_node(current.right)
             return candidate
 
-    return None  # Không tìm thấy key.
+    return None  # key not found.
 ~~~
 
-Nếu key nhỏ hơn current.key, successor có thể là current, nhưng còn có thể có khóa gần hơn trong cây con trái; vì vậy ta **ghi nhận current rồi tiếp tục sang trái**. Nếu key lớn hơn current.key, current và toàn bộ cây con trái đều nhỏ hơn key, nên đi phải.
+If `key` is smaller than `current.key`, the successor could be `current`, yet there might be a closer key in the left subtree; so we **record `current` and continue left**. If `key` is greater than `current.key`, `current` and its entire left subtree are smaller than `key`, so we go right.
 
-Khi tìm thấy key:
+When `key` is found:
 
-- Có cây con phải: trả min của cây con phải.
-- Không có cây con phải: ứng viên đã ghi nhận là tổ tiên gần nhất lớn hơn key.
+- Right subtree exists: return the minimum of the right subtree.
+- No right subtree: the recorded candidate is the nearest ancestor greater than `key`.
 
-### 7.2. Predecessor theo khóa
+### 7.2. Predecessor by Key
 
 ~~~python
 def find_predecessor(root, key):
@@ -474,7 +474,7 @@ def find_predecessor(root, key):
 
     while current is not None:
         if key > current.key:
-            # current nhỏ hơn key; có thể là predecessor.
+            # current is smaller than key; could be the predecessor.
             candidate = current
             current = current.right
         elif key < current.key:
@@ -487,33 +487,33 @@ def find_predecessor(root, key):
     return None
 ~~~
 
-Nếu key lớn hơn current.key, current có thể là predecessor, nhưng một khóa lớn hơn nữa mà vẫn nhỏ hơn key có thể nằm trong cây con phải; vì vậy tiếp tục sang phải và giữ current làm ứng viên. Nếu key nhỏ hơn current.key, ta đi trái.
+If `key` is greater than `current.key`, `current` could be the predecessor, yet an even larger key still smaller than `key` might lie in the right subtree; so we continue right and keep `current` as the candidate. If `key` is smaller than `current.key`, we go left.
 
-### 7.3. Vì sao ứng viên không bị mất?
+### 7.3. Why Is the Candidate Never Lost?
 
-Với successor, mỗi lần đi trái do key < current.key, current là một khóa lớn hơn key. Nếu về sau tìm được một khóa lớn hơn key nhưng nhỏ hơn current, nó sẽ nằm trong vùng tìm kiếm bên trái; candidate được thay bằng khóa gần hơn. Nếu không còn khóa phù hợp, candidate gần nhất được giữ lại.
+For successor, every time we go left because `key < current.key`, `current` is a key greater than `key`. If we later find a key greater than `key` yet smaller than `current`, it will lie in the left search region, and `candidate` is updated to that closer key. If no more suitable key exists, the nearest `candidate` is preserved.
 
-Predecessor đối xứng: mỗi lần đi phải do key > current.key, current là ứng viên nhỏ hơn key; tiếp tục tìm ở vùng phải để có thể tìm khóa lớn hơn nhưng vẫn nhỏ hơn key.
+Predecessor is symmetric: every time we go right because `key > current.key`, `current` is a candidate smaller than `key`; we keep searching the right region to possibly find a larger key that is still smaller than `key`.
 
-**Điều kiện:** Hai hàm này trả None nếu key không tồn tại. Chúng không tự trả successor/predecessor cho một giá trị tùy ý không có trong cây; đó là bài toán lower_bound/upper_bound và cần hợp đồng riêng.
+**Condition:** Both functions return None if `key` does not exist. They do not automatically return the successor/predecessor of an arbitrary absent value; that is the `lower_bound`/`upper_bound` problem and requires a separate contract.
 
-## 8. Tìm successor/predecessor cho một giá trị chưa có trong cây
+## 8. Finding Successor/Predecessor for a Value Not in the Tree
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-- **Successor của một nút tồn tại:** tìm khóa nhỏ nhất lớn hơn khóa của nút đó.
-- **Lower bound của một giá trị x:** tìm khóa nhỏ nhất **lớn hơn hoặc bằng x**, dù x có trong cây hay không.
+- **Successor of an existing node:** find the smallest key strictly greater than that node's key.
+- **Lower bound of a value x:** find the smallest key **greater than or equal to x**, whether x is in the tree or not.
 
-Tương tự:
+Similarly:
 
-- **Predecessor của một nút tồn tại:** tìm khóa lớn nhất nhỏ hơn khóa của nút.
-- **Strict predecessor của một giá trị x:** tìm khóa lớn nhất **nhỏ hơn x**.
+- **Predecessor of an existing node:** find the largest key strictly smaller than that node's key.
+- **Strict predecessor of a value x:** find the largest key **smaller than x**.
 
-Nếu đề bài cho một giá trị không tồn tại, cần biết muốn so sánh theo quy tắc nào. Ta có thể tìm ứng viên trong một lượt đi từ root:
+If a problem supplies a value that may not exist, we must know which comparison rule is expected. We can find the candidate in a single pass from `root`:
 
 ~~~python
 def lower_bound(root, key):
-    """Nút có khóa nhỏ nhất >= key; None nếu không có."""
+    """Node with smallest key >= key; None if none exists."""
     current = root
     candidate = None
 
@@ -528,7 +528,7 @@ def lower_bound(root, key):
 
 
 def strict_predecessor_of_value(root, key):
-    """Nút có khóa lớn nhất < key; None nếu không có."""
+    """Node with largest key < key; None if none exists."""
     current = root
     candidate = None
 
@@ -542,10 +542,10 @@ def strict_predecessor_of_value(root, key):
     return candidate
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
-Các khóa: 20, 30, 35, 40, 45, 50, 60, 65, 70, 80
+Keys: 20, 30, 35, 40, 45, 50, 60, 65, 70, 80
 
 lower_bound(42)                 -> 45
 strict_predecessor_of_value(42) -> 40
@@ -553,11 +553,11 @@ lower_bound(45)                 -> 45
 strict_predecessor_of_value(45) -> 40
 ~~~
 
-**Lower bound** dùng điều kiện lớn hơn hoặc bằng; successor của khóa đang tồn tại dùng điều kiện **lớn hơn nghiêm ngặt**. Đừng thay hai hợp đồng cho nhau.
+**Lower bound** uses greater-than-or-equal-to; successor of an existing key uses **strictly greater than**. Do not swap the two contracts.
 
-## 9. Cài đặt BST có parent pointer đầy đủ cho ví dụ
+## 9. Complete BST Implementation with Parent Pointers for Examples
 
-Để các hàm ở phần 6 có thể chạy trên cùng một mô hình, ta thêm phép tìm và chèn khóa. Bài này quy ước **mỗi khóa chỉ có một nút**; nếu chèn khóa đã có, cập nhật value tại nút cũ.
+So the functions in Section 6 can run on the same model, we add key search and insertion. This lesson uses the convention **one node per key**; inserting an existing key updates the value at the existing node.
 
 ~~~python
 def find_node(root, key):
@@ -601,9 +601,9 @@ for key in (50, 30, 70, 20, 40, 60, 80, 35, 45, 65):
     root = bst_insert(root, key, str(key))
 ~~~
 
-Vì mỗi nút mới nhận parent ngay khi gắn vào cây, liên kết cha-con hai chiều được giữ nhất quán. Nút root được tạo đầu tiên có parent bằng None.
+Because each new node receives its `parent` as soon as it is attached, bidirectional parent–child links stay consistent. The first root node created has `parent` equal to None.
 
-### 9.1. Kiểm tra các kết quả quan trọng
+### 9.1. Verifying Key Results
 
 ~~~python
 assert minimum_node(root).key == 20
@@ -626,16 +626,16 @@ assert find_successor(root, 999) is None
 assert find_predecessor(root, 999) is None
 ~~~
 
-### 9.2. Kiểm tra bất biến parent
+### 9.2. Checking the Parent Invariant
 
-Với cây có parent pointer, ngoài bất biến thứ tự BST còn phải giữ:
+For a tree with parent pointers, in addition to the BST ordering invariant, we must maintain:
 
-1. Root có parent bằng None.
-2. Nếu node.left tồn tại, node.left.parent phải chính là node.
-3. Nếu node.right tồn tại, node.right.parent phải chính là node.
-4. Khi thay đổi liên kết con, phải cập nhật cả liên kết parent tương ứng.
+1. Root has `parent` equal to None.
+2. If `node.left` exists, `node.left.parent` must be `node` itself.
+3. If `node.right` exists, `node.right.parent` must be `node` itself.
+4. Whenever a child link changes, the corresponding parent link must also be updated.
 
-Một hàm kiểm tra minh họa:
+An illustrative check function:
 
 ~~~python
 def assert_parent_links(node, expected_parent=None, lower=None, upper=None):
@@ -657,11 +657,11 @@ def assert_parent_links(node, expected_parent=None, lower=None, upper=None):
 assert_parent_links(root)
 ~~~
 
-Hàm trên giả định cây có khóa phân biệt và các khóa được so sánh theo thứ tự thông thường. Hai giới hạn lower/upper được truyền xuống đệ quy nên kiểm tra được thứ tự của **toàn bộ cây con**, không chỉ các con trực tiếp; đồng thời nó xác minh mỗi liên kết parent trỏ về đúng nút cha.
+The function above assumes distinct keys compared using standard ordering. Two bounds `lower`/`upper` are passed down recursively so it checks ordering across **entire subtrees**, not just direct children; at the same time it verifies that every `parent` link points to the right parent node.
 
-**Lưu ý khi xóa hoặc xoay cây:** Phần bài này chưa cài delete/rotation. Nếu một thao tác thay cấu trúc cây, mọi parent pointer liên quan phải được cập nhật cùng lúc; nếu không, successor/predecessor dựa trên parent có thể trèo nhầm nhánh hoặc trả sai nút.
+**Note on deletion or tree rotation:** This lesson does not implement delete/rotation. If an operation modifies tree structure, all affected parent pointers must be updated together; otherwise, parent-based successor/predecessor can climb along the wrong branch or return the wrong node.
 
-## 10. Theo dõi từng bước trên cây ví dụ
+## 10. Step-by-Step Trace on the Example Tree
 
 ~~~text
                  50
@@ -673,48 +673,48 @@ Hàm trên giả định cây có khóa phân biệt và các khóa được so 
              35 45   65
 ~~~
 
-### 10.1. Minimum và maximum
+### 10.1. Minimum and Maximum
 
-- Từ root 50, đi trái: 30 → 20. Không còn trái, nên min = **20**.
-- Từ root 50, đi phải: 70 → 80. Không còn phải, nên max = **80**.
+- From root 50, go left: 30 → 20. No more left child, so min = **20**.
+- From root 50, go right: 70 → 80. No more right child, so max = **80**.
 
-### 10.2. Successor của 40
+### 10.2. Successor of 40
 
-40 có cây con phải là 45. Đi trái nhất trong cây con phải:
+40 has right subtree 45. Go as far left as possible in the right subtree:
 
 ~~~text
 40.right = 45
 minimum(45) = 45
 ~~~
 
-Vậy successor(40) = **45**.
+Thus `successor(40) = 45`.
 
-### 10.3. Successor của 45
+### 10.3. Successor of 45
 
-45 không có cây con phải. Trèo:
-
-~~~text
-45 -> parent 40   (45 là con phải, tiếp tục)
-40 -> parent 30   (40 là con phải, tiếp tục)
-30 -> parent 50   (30 là con trái, dừng)
-~~~
-
-Vậy successor(45) = **50**.
-
-### 10.4. Predecessor của 60
-
-60 không có cây con trái. Trèo:
+45 has no right subtree. Climb:
 
 ~~~text
-60 -> parent 70   (60 là con trái, tiếp tục)
-70 -> parent 50   (70 là con phải, dừng)
+45 -> parent 40   (45 is right child, continue)
+40 -> parent 30   (40 is right child, continue)
+30 -> parent 50   (30 is left child, stop)
 ~~~
 
-Vậy predecessor(60) = **50**.
+Thus `successor(45) = 50`.
 
-### 10.5. Predecessor của 50
+### 10.4. Predecessor of 60
 
-50 có cây con trái. Đi vào cây con trái rồi đi phải đến cuối:
+60 has no left subtree. Climb:
+
+~~~text
+60 -> parent 70   (60 is left child, continue)
+70 -> parent 50   (70 is right child, stop)
+~~~
+
+Thus `predecessor(60) = 50`.
+
+### 10.5. Predecessor of 50
+
+50 has a left subtree. Enter the left subtree and go right to the end:
 
 ~~~text
 50.left = 30
@@ -722,23 +722,23 @@ Vậy predecessor(60) = **50**.
 40.right = 45
 ~~~
 
-Vậy predecessor(50) = **45**.
+Thus `predecessor(50) = 45`.
 
-## 11. Độ phức tạp theo chiều cao h
+## 11. Complexity in Terms of Height h
 
-Gọi **h** là chiều cao BST, tính theo số nút trên đường dài nhất từ root đến lá.
+Let **h** be the BST height, counted as the number of nodes on the longest path from the root to a leaf.
 
-| Thao tác | Với parent pointer | Không có parent pointer |
+| Operation | With parent pointer | Without parent pointer |
 | --- | --- | --- |
-| Tìm min/max từ một nút | O(h) | O(h) |
-| Tìm successor/predecessor của nút | O(h) | O(h) nếu có thể truy cập đường đi hoặc bắt đầu từ root |
-| Tìm nút theo khóa từ root | O(h) | O(h) |
-| Tìm successor/predecessor của khóa từ root | O(h) | O(h) |
-| Bộ nhớ phụ của thao tác lặp | O(1) | O(1) |
+| Find min/max from a node | O(h) | O(h) |
+| Find successor/predecessor of a node | O(h) | O(h) if path is accessible or starting from root |
+| Find node by key from root | O(h) | O(h) |
+| Find successor/predecessor of a key from root | O(h) | O(h) |
+| Auxiliary space for iterative ops | O(1) | O(1) |
 
-### 11.1. Cây cân bằng
+### 11.1. Balanced Trees
 
-Nếu cây được cân bằng hợp lý, chiều cao thường là **O(log n)**:
+If the tree is reasonably balanced, height is typically **O(log n)**:
 
 ~~~text
                8
@@ -748,11 +748,11 @@ Nếu cây được cân bằng hợp lý, chiều cao thường là **O(log n)*
           2   6  10  14
 ~~~
 
-Tìm min, max, successor hoặc predecessor cần đi qua một đường có độ dài tối đa O(log n).
+Finding min, max, successor, or predecessor traverses a path of length at most O(log n).
 
-### 11.2. Cây lệch
+### 11.2. Skewed Trees
 
-Nếu chèn dữ liệu đã tăng dần vào BST không tự cân bằng:
+If ascending data is inserted into a non-self-balancing BST:
 
 ~~~text
 10
@@ -766,17 +766,17 @@ Nếu chèn dữ liệu đã tăng dần vào BST không tự cân bằng:
             50
 ~~~
 
-Chiều cao có thể **h = O(n)**. Tìm min/max hoặc successor/predecessor trong trường hợp xấu nhất cũng O(n).
+Height can be **h = O(n)**. Finding min/max or successor/predecessor in the worst case is also O(n).
 
-Do đó, **BST không tự bảo đảm O(log n)**. Muốn bảo đảm chiều cao logarithmic, cần dùng biến thể tự cân bằng như AVL tree hoặc red-black tree, hoặc một cấu trúc có bảo đảm cân bằng tương đương.
+Therefore, **a BST does not automatically guarantee O(log n)**. To guarantee logarithmic height, a self-balancing variant such as an AVL tree or red-black tree, or a structure with equivalent balance guarantees, is needed.
 
-### 11.3. Parent pointer đổi điều gì?
+### 11.3. What Does a Parent Pointer Change?
 
-Parent pointer cho phép một thao tác successor/predecessor bắt đầu từ **nút đã biết** rồi trèo lên trực tiếp. Nó không làm chiều cao cây nhỏ đi, nên thời gian xấu nhất vẫn O(h). Đổi lại, mỗi nút cần thêm một tham chiếu parent và mọi phép xoay/xóa/chuyển con phải duy trì liên kết này.
+A parent pointer allows a successor/predecessor operation to start directly from a **known node** and climb up. It does not shrink tree height, so worst-case time remains O(h). In exchange, each node needs an extra `parent` reference, and every rotation/deletion/relinking must maintain this link.
 
-## 12. Đi liên tiếp bằng successor: một cách tạo iterator inorder
+## 12. Stepping Sequentially via Successor: A Way to Build an Inorder Iterator
 
-Nếu cây có parent pointer, ta có thể bắt đầu tại nút nhỏ nhất rồi lặp qua successor:
+If the tree has parent pointers, we can start at the minimum node and loop via `successor`:
 
 ~~~python
 def inorder_by_successor(root):
@@ -786,7 +786,7 @@ def inorder_by_successor(root):
         current = successor(current)
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~python
 assert list(inorder_by_successor(root)) == [
@@ -794,17 +794,17 @@ assert list(inorder_by_successor(root)) == [
 ]
 ~~~
 
-Một lời gọi successor riêng lẻ có thể mất **O(h)**. Tuy nhiên, nếu đi qua toàn bộ cây theo successor, tổng số lần đi xuống cây con phải và trèo lên qua các cạnh là **O(n)**: mỗi cạnh chỉ được đi qua một số lần hằng số trong toàn bộ chuỗi.
+A single call to `successor` can take **O(h)**. However, when stepping through the entire tree via `successor`, the total number of descents into right subtrees and climbs along edges is **O(n)**: each edge is traversed a constant number of times across the entire sequence.
 
-Vì vậy, duyệt toàn cây theo cách này có **O(n) thời gian tổng**, tương đương inorder traversal thông thường. Nó hữu ích khi cần:
+Thus, traversing the whole tree this way takes **O(n) total time**, equivalent to standard inorder traversal. It is useful when you need to:
 
-- Bắt đầu từ một nút bất kỳ và đi tới các khóa kế tiếp.
-- Duyệt một khoảng khóa mà không cần dựng toàn bộ danh sách.
-- Cài iterator tăng dần trên BST có parent pointer.
+- Start from an arbitrary node and step to subsequent keys.
+- Traverse a key range without building a full list.
+- Implement an ascending iterator on a BST with parent pointers.
 
-### 12.1. Tìm nút đầu tiên trong một khoảng
+### 12.1. Finding the First Node in a Range
 
-Giả sử cần liệt kê các khóa trong đoạn **[low, high]**:
+Suppose we need to list keys in the interval **[low, high]**:
 
 ~~~python
 def range_values(root, low, high):
@@ -815,23 +815,23 @@ def range_values(root, low, high):
         node = successor(node)
 ~~~
 
-Chi phí gồm tìm lower bound O(h) và đi qua k nút kết quả; với parent pointer, phần duyệt tuần tự O(k) tổng cộng. Tổng thời gian là **O(h + k)**, chưa tính chi phí xử lý/so sánh khóa nếu khóa phức tạp.
+The cost includes finding the lower bound in O(h) and stepping through k output nodes; with parent pointers, the sequential traversal takes O(k) total. Total time is **O(h + k)**, excluding complex key processing/comparison cost.
 
-Nếu cây không có parent pointer, có thể dùng inorder iterator với stack và dừng khi khóa vượt high; cũng đạt O(h + k) cho cách cài đặt thích hợp.
+If the tree has no parent pointers, an inorder iterator with a stack can be used and stopped once keys exceed `high`; with an appropriate implementation, this also achieves O(h + k).
 
-## 13. Khóa trùng và quy tắc so sánh
+## 13. Duplicate Keys and Comparison Rules
 
-Các thuật toán ở trên giả định **khóa phân biệt** và quy tắc BST nghiêm ngặt:
+The algorithms above assume **distinct keys** and the strict BST rule:
 
 ~~~text
-mọi khóa trái < key(node) < mọi khóa phải
+all left keys < key(node) < all right keys
 ~~~
 
-Nếu cho phép khóa trùng, phải chọn chính sách trước khi định nghĩa predecessor/successor:
+If duplicate keys are allowed, a policy must be chosen before defining predecessor/successor:
 
-### 13.1. Lưu số lần xuất hiện tại một nút
+### 13.1. Store Occurrence Count at One Node
 
-Một cách phổ biến là mỗi khóa chỉ có một nút, nhưng nút giữ **count**:
+A common approach has one node per key, with the node storing **count**:
 
 ~~~text
 Node:
@@ -841,72 +841,72 @@ Node:
     right
 ~~~
 
-Thứ tự giữa **các khóa phân biệt** vẫn là strict. Successor của khóa x là khóa phân biệt nhỏ nhất lớn hơn x, không phải một bản sao khác của chính x. Nếu ứng dụng cần duyệt từng lần xuất hiện, iterator có thể trả key lặp count lần.
+Ordering among **distinct keys** remains strict. The successor of key x is the smallest distinct key greater than x, not another copy of x itself. If an application needs to iterate every occurrence, the iterator can yield `key` `count` times.
 
-### 13.2. Dùng khóa ghép để phân biệt bản ghi
+### 13.2. Use a Composite Key to Distinguish Records
 
-Nếu mỗi bản ghi cần vị trí riêng, có thể dùng khóa tổng hợp:
+If each record needs its own node, a composite key can be used:
 
 ~~~text
 (business_key, unique_id)
 ~~~
 
-Comparator sắp theo business_key trước, rồi unique_id. Khi đó hai bản ghi có cùng business_key vẫn khác nhau trong BST. Nhưng successor/predecessor sẽ theo **khóa ghép**; muốn tìm hàng xóm theo business_key thuần phải định nghĩa lại thao tác.
+The comparator orders by `business_key` first, then `unique_id`. Two records with the same `business_key` then remain distinct in the BST. However, successor/predecessor will follow the **composite key**; finding neighbors purely by `business_key` requires redefining the operation.
 
-### 13.3. Comparator phải nhất quán
+### 13.3. The Comparator Must Be Consistent
 
-BST không bắt buộc chỉ lưu số nguyên. Nó có thể lưu chuỗi hoặc đối tượng miễn là có một quy tắc so sánh nhất quán. Các thao tác tìm kiếm, chèn, min/max, successor và predecessor phải dùng **cùng comparator**.
+A BST is not restricted to storing integers. It can store strings or objects as long as there is a consistent comparison rule. Search, insertion, min/max, successor, and predecessor must all use the **same comparator**.
 
-Không trộn:
+Do not mix:
 
-- Chèn theo thứ tự chữ thường hóa.
-- Tìm kiếm theo thứ tự phân biệt hoa/thường.
-- Successor theo một comparator khác.
+- Inserting with case-normalized ordering.
+- Searching with case-sensitive ordering.
+- Finding successor with a different comparator.
 
-Nếu comparator thay đổi giữa các thao tác, cây có thể không còn thỏa bất biến và các kết quả không đáng tin cậy.
+If the comparator changes across operations, the tree may no longer satisfy the invariant and results become unreliable.
 
-## 14. Các trường hợp biên và hợp đồng trả về
+## 14. Edge Cases and Return Contracts
 
-| Trường hợp | Minimum | Maximum | Successor | Predecessor |
+| Case | Minimum | Maximum | Successor | Predecessor |
 | --- | --- | --- | --- | --- |
-| Cây rỗng | None | None | None nếu không có nút | None nếu không có nút |
-| Một nút x | x | x | None | None |
-| Nút nhỏ nhất | — | — | Có thể có | None |
-| Nút lớn nhất | — | — | None | Có thể có |
-| Nút có cây con phải | — | — | Min của cây con phải | — |
-| Nút không có cây con phải | — | — | Trèo tổ tiên | — |
-| Nút có cây con trái | — | — | — | Max của cây con trái |
-| Nút không có cây con trái | — | — | — | Trèo tổ tiên |
-| Khóa không tồn tại | Không áp dụng | Không áp dụng | Hàm theo khóa trong bài trả None | Hàm theo khóa trong bài trả None |
+| Empty tree | None | None | None if no node | None if no node |
+| Single node x | x | x | None | None |
+| Minimum node | — | — | May exist | None |
+| Maximum node | — | — | None | May exist |
+| Node with right subtree | — | — | Min of right subtree | — |
+| Node without right subtree | — | — | Climb ancestors | — |
+| Node with left subtree | — | — | — | Max of left subtree |
+| Node without left subtree | — | — | — | Climb ancestors |
+| Absent key | Not applicable | Not applicable | Key-based function here returns None | Key-based function here returns None |
 
-API có thể chọn phát sinh exception thay vì trả None. Điều quan trọng là phân biệt rõ:
+An API may choose to raise an exception instead of returning None. What matters is clearly distinguishing:
 
-- **Không có nút kết quả** vì khóa là cực trị.
-- **Không tìm thấy khóa đầu vào**.
-- **Cây rỗng**.
+- **No result node** because the key is an extreme value.
+- **Input key not found**.
+- **Empty tree**.
 
-Nếu các trường hợp này cần xử lý khác nhau, trả kiểu kết quả có trạng thái riêng thay vì gom tất cả thành None.
+If these cases require different handling, return a result type with an explicit status rather than collapsing all of them to None.
 
-## 15. Lỗi phổ biến khi tìm predecessor/successor
+## 15. Common Mistakes When Finding Predecessor/Successor
 
-1. **Successor luôn là con phải:** Sai. Nếu có cây con phải, successor là nút nhỏ nhất trong cây con đó; nếu không, phải trèo tổ tiên.
-2. **Predecessor luôn là con trái:** Sai. Nếu có cây con trái, predecessor là nút lớn nhất trong cây con đó.
-3. **Lấy con trực tiếp thay vì cực trị của cây con:** Có thể bỏ qua nhiều khóa gần hơn nằm sâu bên dưới.
-4. **Tìm tổ tiên đầu tiên bất kỳ:** Phải xét đúng hướng. Successor dừng khi rời nhánh trái; predecessor dừng khi rời nhánh phải.
-5. **Dùng sai điều kiện trèo:** Successor trèo khi current là con phải; predecessor trèo khi current là con trái.
-6. **Không xử lý nút cực trị:** Min không có predecessor; max không có successor.
-7. **Nhầm successor của nút với lower_bound của giá trị không tồn tại:** Hai hợp đồng khác nhau, nhất là ở dấu bằng.
-8. **Giả định BST luôn cân bằng:** Cây lệch có thể làm thao tác O(n).
-9. **Parent pointer không được cập nhật:** Khi xoay hoặc xóa, liên kết cha sai khiến thuật toán trèo nhầm.
-10. **So sánh value thay vì key:** Cấu trúc BST được sắp theo key; payload không nhất thiết có thứ tự.
-11. **Cho phép khóa trùng mà không định nghĩa chính sách:** Kết quả predecessor/successor trở nên mơ hồ.
-12. **Dùng comparator khác nhau giữa insert và search:** Phá bất biến thứ tự của cây.
-13. **Duyệt inorder rồi lưu list chỉ để lấy successor một lần:** Có thể tốn O(n) bộ nhớ và thời gian, trong khi BST cho phép tìm trực tiếp O(h).
-14. **Gọi successor nhiều lần từ root mà không giữ nút hiện tại:** Có thể lặp lại tìm kiếm O(h) cho mỗi phần tử; dùng parent pointer hoặc inorder iterator để duyệt toàn bộ hiệu quả hơn.
+1. **Successor is always the right child:** False. If a right subtree exists, the successor is the minimum node in that subtree; otherwise, you must climb ancestors.
+2. **Predecessor is always the left child:** False. If a left subtree exists, the predecessor is the maximum node in that subtree.
+3. **Picking a direct child instead of the subtree extremum:** Skips closer keys lying deeper down.
+4. **Stopping at just any first ancestor:** Direction matters. Successor stops when leaving a left branch; predecessor stops when leaving a right branch.
+5. **Wrong climbing condition:** Successor climbs while `current` is a right child; predecessor climbs while `current` is a left child.
+6. **Failing to handle extreme nodes:** Min has no predecessor; max has no successor.
+7. **Confusing node successor with `lower_bound` of an absent value:** The two contracts differ, especially at equality.
+8. **Assuming a BST is always balanced:** A skewed tree can make operations O(n).
+9. **Parent pointers not updated:** During rotation or deletion, stale parent links make climbing go wrong.
+10. **Comparing value instead of key:** The BST is ordered by key; payloads need not be ordered.
+11. **Allowing duplicate keys without defining a policy:** Predecessor/successor results become ambiguous.
+12. **Using different comparators between insert and search:** Breaks the tree's ordering invariant.
+13. **Running inorder into a list just to get one successor:** Wastes O(n) space and time when a BST finds it directly in O(h).
+14. **Calling key-based successor repeatedly from root without keeping the current node:** Repeats an O(h) search per element; use parent pointers or an inorder iterator for efficient full traversal.
 
-## 16. Kiểm thử các thao tác
+## 16. Testing the Operations
 
-Với cây ví dụ, có thể kiểm tra:
+On the example tree, we can verify:
 
 ~~~python
 assert minimum_node(root).key == 20
@@ -934,7 +934,7 @@ for key, (pred_key, succ_key) in expected.items():
     assert (None if succ is None else succ.key) == succ_key
 ~~~
 
-### 16.1. Cây rỗng và cây một nút
+### 16.1. Empty Tree and Single Node
 
 ~~~python
 assert minimum_node(None) is None
@@ -949,7 +949,7 @@ assert successor(one) is None
 assert predecessor(one) is None
 ~~~
 
-### 16.2. Khóa không tồn tại
+### 16.2. Non-Existent Keys
 
 ~~~python
 assert find_node(root, 999) is None
@@ -960,7 +960,7 @@ assert lower_bound(root, 42).key == 45
 assert strict_predecessor_of_value(root, 42).key == 40
 ~~~
 
-### 16.3. Kiểm tra parent sau chèn
+### 16.3. Checking Parent Links After Insertion
 
 ~~~python
 assert root.parent is None
@@ -969,11 +969,11 @@ assert root.right.parent is root
 assert_parent_links(root)
 ~~~
 
-Các đoạn trên là **mã kiểm thử minh họa** cho lớp Node và các hàm đã định nghĩa trong bài. Khi triển khai BST có xóa hoặc xoay, cần bổ sung kiểm thử parent pointer sau từng kiểu thay đổi cấu trúc.
+The snippets above are **illustrative tests** for the `Node` class and the functions defined in this lesson. When implementing a BST with deletion or rotation, add parent-pointer checks after every kind of structural change.
 
-## 17. Bài tập tự luyện
+## 17. Practice Exercises
 
-Cho cây:
+Given the tree:
 
 ~~~text
                  50
@@ -985,50 +985,50 @@ Cho cây:
              35 45   65
 ~~~
 
-**Bài 1.** Tìm minimum và maximum của cây. Nêu đường đi từ root.
+**Exercise 1.** Find the minimum and maximum of the tree. State the path from the root.
 
-**Bài 2.** Tìm successor của 30, 40, 50 và 70. Phân loại trường hợp có cây con phải và trường hợp phải trèo tổ tiên.
+**Exercise 2.** Find the successor of 30, 40, 50, and 70. Classify which cases have a right subtree and which require climbing ancestors.
 
-**Bài 3.** Tìm predecessor của 30, 40, 60 và 80. Giải thích từng bước.
+**Exercise 3.** Find the predecessor of 30, 40, 60, and 80. Explain each step.
 
-**Bài 4.** Một nút x có cây con phải nhưng cây con phải không có con trái. Successor của x là nút nào?
+**Exercise 4.** A node x has a right subtree, and that right subtree has no left child. Which node is the successor of x?
 
-**Bài 5.** Một nút x không có cây con phải, cha của x là p và x là con phải của p. p có thể là successor của x không? Vì sao?
+**Exercise 5.** A node x has no right subtree, its parent is p, and x is the right child of p. Can p be the successor of x? Why?
 
-**Bài 6.** Một nút x không có cây con trái, khi trèo lên gặp tổ tiên p mà nhánh đi xuống x là nhánh phải của p. p có thể là predecessor của x không?
+**Exercise 6.** A node x has no left subtree; while climbing up, it encounters ancestor p where the branch descending toward x is the right branch of p. Can p be the predecessor of x?
 
-**Bài 7.** Tìm lower_bound(42) và strict_predecessor_of_value(42) trong cây ví dụ.
+**Exercise 7.** Find `lower_bound(42)` and `strict_predecessor_of_value(42)` in the example tree.
 
-**Bài 8.** Nếu root là None, kết quả minimum/maximum/successor/predecessor nên là gì theo API của bài?
+**Exercise 8.** If `root` is None, what should minimum/maximum/successor/predecessor return under the lesson's API?
 
-**Bài 9.** Nếu chèn lần lượt 10, 20, 30, 40 vào BST không cân bằng, chiều cao là bao nhiêu theo số nút? Tìm maximum mất bao nhiêu bước?
+**Exercise 9.** If 10, 20, 30, 40 are inserted sequentially into an unbalanced BST, what is the height in nodes? How many steps does finding the maximum take?
 
-**Bài 10.** Vì sao parent pointer giúp successor bắt đầu từ nút hiện tại nhưng không làm thời gian xấu nhất giảm từ O(h) xuống O(1)?
+**Exercise 10.** Why does a parent pointer allow successor to start from the current node without reducing worst-case time from O(h) to O(1)?
 
-**Bài 11.** Nếu hai nút có cùng key được phép tồn tại, cần quy định điều gì trước khi định nghĩa predecessor/successor?
+**Exercise 11.** If two nodes with the same key are allowed to exist, what must be specified before defining predecessor/successor?
 
-**Bài 12.** Nếu chỉ cần duyệt tất cả khóa tăng dần, so sánh inorder dùng stack với lặp từ minimum rồi gọi successor.
+**Exercise 12.** When only ascending traversal of all keys is needed, compare stack-based inorder with iterating from minimum via successor.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Min = **20**, đi 50 → 30 → 20. Max = **80**, đi 50 → 70 → 80.
-2. successor(30)=35 (có cây con phải, lấy min của cây con phải); successor(40)=45; successor(50)=60; successor(70)=80.
-3. predecessor(30)=20; predecessor(40)=35; predecessor(60)=50 (không có trái, trèo lên qua nhánh trái rồi gặp 50 khi 70 là con phải); predecessor(80)=70.
-4. Chính **con phải trực tiếp** của x, vì nó cũng là nút nhỏ nhất trong cây con phải khi không có nhánh trái.
-5. **Không.** p nhỏ hơn x vì x nằm trong cây con phải của p; phải tiếp tục trèo lên.
-6. **Có.** p nhỏ hơn x vì x nằm trong cây con phải của p; đây là điều kiện dừng để p là predecessor.
-7. lower_bound(42)=**45**; strict predecessor=**40**.
-8. Theo API minh họa, đều trả **None**.
-9. Cây lệch phải có h=**4**; maximum đi qua 10 → 20 → 30 → 40, tức O(h) và 4 nút được xét.
-10. Parent pointer loại bỏ nhu cầu tìm đường từ root, nhưng có thể phải trèo qua nhiều tổ tiên; đường dài nhất vẫn O(h).
-11. Quy tắc xử lý khóa trùng: đếm tại một nút, đặt bản sao về một phía với bất biến rõ ràng, hoặc dùng khóa ghép có unique ID; đồng thời định nghĩa successor theo khóa hay theo bản ghi.
-12. Cả hai có thể O(n) tổng. Inorder dùng stack O(h); đi bằng successor cần parent pointer và có O(n) tổng khi quét toàn cây, nhưng mỗi lần successor riêng lẻ vẫn có thể O(h).
+1. Min = **20**, path 50 → 30 → 20. Max = **80**, path 50 → 70 → 80.
+2. `successor(30)=35` (has right subtree, take min of right subtree); `successor(40)=45`; `successor(50)=60`; `successor(70)=80`.
+3. `predecessor(30)=20`; `predecessor(40)=35`; `predecessor(60)=50` (no left child, climb through left branch then meet 50 where 70 is a right child); `predecessor(80)=70`.
+4. The **direct right child** of x itself, because it is also the smallest node in the right subtree when there is no left branch.
+5. **No.** p is smaller than x because x lies in the right subtree of p; you must keep climbing up.
+6. **Yes.** p is smaller than x because x lies in the right subtree of p; that is the stopping condition for p to be the predecessor.
+7. `lower_bound(42)=45`; `strict predecessor=40`.
+8. Under the sample API, all return **None**.
+9. The right-skewed tree has h=**4**; maximum visits 10 → 20 → 30 → 40, which is O(h) and 4 nodes examined.
+10. Parent pointers eliminate the need to search from the root, but you may still have to climb through many ancestors; the longest path remains O(h).
+11. The duplicate-key policy: counting at one node, placing copies on one side with a clear invariant, or using a composite key with a unique ID; and whether successor is defined per key or per record.
+12. Both can take O(n) total. Inorder uses an O(h) stack; stepping by successor requires parent pointers and takes O(n) total when scanning the whole tree, though an individual successor call can still take O(h).
 
 </details>
 
-## Ghi nhớ
+## Summary
 
-Trong BST có khóa phân biệt, inorder tạo dãy tăng dần. **Minimum** là nút trái nhất; **maximum** là nút phải nhất. **Successor** của một nút là minimum trong cây con phải nếu cây con đó tồn tại, nếu không thì trèo lên đến tổ tiên đầu tiên mà nút đang ở nhánh trái. **Predecessor** đối xứng: maximum trong cây con trái, hoặc trèo lên đến tổ tiên đầu tiên mà nút đang ở nhánh phải.
+In a BST with distinct keys, inorder yields an ascending sequence. **Minimum** is the leftmost node; **maximum** is the rightmost node. The **successor** of a node is the minimum in its right subtree if that subtree exists; otherwise, climb up to the first ancestor for which the node is in the left branch. **Predecessor** is symmetric: the maximum in its left subtree, or climb up to the first ancestor for which the node is in the right branch.
 
-Các thao tác này tốn **O(h)** thời gian. Cây cân bằng có h = O(log n), nhưng BST lệch có thể h = O(n). Parent pointer giúp đi ngược lên từ nút đã biết nhưng cần duy trì liên kết cha-con đúng. Hãy xác định rõ khóa có tồn tại hay không, quy tắc xử lý khóa trùng và khác biệt giữa successor của một nút với lower bound của một giá trị tùy ý.
+These operations take **O(h)** time. Balanced trees have h = O(log n), whereas skewed BSTs can have h = O(n). Parent pointers allow climbing directly from a known node, but require maintaining bidirectional parent–child links. Always clarify whether the key exists, the duplicate-key policy, and the difference between a node's successor and the lower bound of an arbitrary value.

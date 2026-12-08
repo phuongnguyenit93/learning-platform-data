@@ -1,62 +1,62 @@
-# On_failure, ignore_failure và quản lý tài liệu lỗi
+# On_failure, ignore_failure, and Managing Failed Documents
 
-## 1. Vì sao ingest pipeline cần chiến lược xử lý lỗi?
+## 1. Why do ingest pipelines need an error-handling strategy?
 
-Ingest pipeline biến đổi document trước khi Elasticsearch ghi document vào index. Một pipeline có thể parse log, chuẩn hóa timestamp, đổi kiểu dữ liệu, tách trường, làm giàu metadata hoặc loại bỏ dữ liệu không cần thiết.
+An ingest pipeline transforms documents before Elasticsearch writes them to an index. A pipeline can parse logs, normalize timestamps, convert data types, split fields, enrich metadata, or drop unnecessary data.
 
-Trong dữ liệu thực tế, đầu vào không luôn sạch:
+In real-world data, inputs are not always clean:
 
-- Một log có timestamp sai định dạng.
-- Một trường bắt buộc bị thiếu.
-- Nội dung không khớp pattern Grok.
-- Giá trị số chứa ký tự không hợp lệ.
-- Pipeline enrichment không tìm được dữ liệu tham chiếu.
-- Một processor chạy được với phần lớn document nhưng thất bại với một số bản ghi ngoại lệ.
+- A log has a malformed timestamp.
+- A required field is missing.
+- Content does not match a Grok pattern.
+- A numeric value contains invalid characters.
+- An enrichment pipeline finds no reference data.
+- A processor works for most documents but fails on exceptional records.
 
-Nếu không thiết kế xử lý lỗi, một document lỗi có thể làm hỏng lần ghi của chính nó. Với Bulk API, các document khác trong cùng request vẫn có thể thành công, vì vậy ứng dụng phải đọc kết quả từng item.
+Without error handling, a failing document can fail its own write operation. With the Bulk API, other documents in the same request may still succeed, so the application must read each item's result.
 
-Elasticsearch cung cấp ba cơ chế quan trọng:
+Elasticsearch provides three key mechanisms:
 
-- `ignore_failure`: bỏ qua lỗi của một processor và tiếp tục pipeline.
-- `on_failure` ở processor: chạy các processor xử lý lỗi ngay tại processor đó.
-- `on_failure` ở pipeline: xử lý lỗi chưa được xử lý trong pipeline.
+- `ignore_failure`: ignores an error from one processor and continues the pipeline.
+- Processor-level `on_failure`: runs error-handling processors directly on that processor.
+- Pipeline-level `on_failure`: handles errors not yet handled within the pipeline.
 
-Các cơ chế này có mục tiêu khác nhau. Bài này hướng dẫn cách chọn cơ chế, ghi nhận lỗi, mô phỏng tình huống thất bại và quản lý document lỗi bằng quarantine/dead-letter queue (DLQ).
+These mechanisms serve different goals. This lesson explains how to choose a mechanism, record errors, simulate failure cases, and manage failed documents using quarantine indices or a dead-letter queue (DLQ).
 
-Bài thuộc chương **Ingest pipeline** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Ingest pipeline** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module covers document indexing, full-text search, and analytics—from mapping, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard management, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi processor, lỗi pipeline và lỗi ghi document.
-2. Chọn đúng giữa `ignore_failure` và `on_failure`.
-3. Xử lý lỗi ở phạm vi processor hoặc toàn pipeline.
-4. Đọc metadata lỗi trong `_ingest`.
-5. Dùng Simulate API để kiểm tra đường thành công và thất bại.
-6. Phân tích lỗi ở từng item của Bulk API.
-7. Thiết kế quarantine index hoặc DLQ ở tầng ứng dụng.
-8. Phân loại lỗi có thể retry và lỗi dữ liệu không thể retry.
-9. Tránh retry vô hạn, duplicate document và mất dấu lỗi.
-10. Tích hợp pipeline và giám sát lỗi với Java/Spring.
+1. Distinguish processor errors, pipeline errors, and document write errors.
+2. Choose properly between `ignore_failure` and `on_failure`.
+3. Handle errors at the processor scope or across the entire pipeline.
+4. Read error metadata inside `_ingest`.
+5. Use the Simulate API to test success and failure paths.
+6. Analyze per-item errors from the Bulk API.
+7. Design a quarantine index or application-layer DLQ.
+8. Classify retryable errors versus non-retryable data errors.
+9. Avoid infinite retries, duplicate documents, and lost error context.
+10. Integrate pipelines and monitor errors with Java/Spring.
 
-## 2. Vòng đời xử lý một document
+## 2. Document processing lifecycle
 
-Một request ghi document có thể đi qua các giai đoạn:
+A document write request can pass through the following stages:
 
 ```text
 Index / Create / Bulk request
           |
           v
-   Chọn ingest pipeline
+   Select ingest pipeline
           |
           v
-    Chạy processors
+     Run processors
           |
     +-----+-------------------+
     |                         |
     v                         v
- Thành công                 Processor lỗi
+ Success                 Processor error
     |                         |
     |                 +-------+--------+
     |                 |                |
@@ -64,7 +64,7 @@ Index / Create / Bulk request
     |            ignore_failure     on_failure
     |                 |                |
     |                 v                v
-    |             Tiếp tục         Chạy handler
+    |             Continue         Run handler
     |                                  |
     +------------------+---------------+
                        |
@@ -72,56 +72,56 @@ Index / Create / Bulk request
                Mapping / validation
                        |
                        v
-                 Ghi vào shard
+                 Write to shard
                        |
                        v
                   Item response
 ```
 
-Sơ đồ cho thấy ingest error handling chỉ kiểm soát lỗi phát sinh trong quá trình chạy processor. Sau khi pipeline hoàn tất, document vẫn có thể bị từ chối bởi mapping hoặc lỗi ghi shard.
+The diagram shows that ingest error handling only governs errors raised while running processors. Once the pipeline finishes, the document can still be rejected by mapping validation or shard write errors.
 
-### 2.1. Lỗi processor
+### 2.1. Processor errors
 
-Ví dụ processor `convert` không thể đổi chuỗi `"unknown"` thành kiểu số. Đây là lỗi trong lúc pipeline thực thi. Processor có thể:
+For example, the `convert` processor cannot turn the string `"unknown"` into a numeric type. This is an error during pipeline execution. The processor can:
 
-- Bỏ qua lỗi bằng `ignore_failure`.
-- Chạy handler cục bộ bằng `on_failure`.
-- Để lỗi nổi lên pipeline để pipeline-level `on_failure` xử lý.
+- Ignore the error using `ignore_failure`.
+- Run a local handler using `on_failure`.
+- Let the error bubble up to the pipeline so pipeline-level `on_failure` handles it.
 
-### 2.2. Lỗi pipeline
+### 2.2. Pipeline errors
 
-Pipeline thất bại khi một processor phát sinh lỗi không được bỏ qua hoặc xử lý tại chỗ, hoặc khi chính handler xử lý lỗi cũng thất bại. Pipeline-level `on_failure` có thể xử lý lỗi chưa được processor-level handler giải quyết.
+A pipeline fails when a processor throws an error that is neither ignored nor handled locally, or when the error handler itself fails. Pipeline-level `on_failure` can handle errors not resolved by processor-level handlers.
 
-### 2.3. Lỗi sau ingest
+### 2.3. Post-ingest errors
 
-Một document có thể vượt qua ingest nhưng thất bại ở bước mapping hoặc ghi shard. Ví dụ field `price` được pipeline giữ dưới dạng chuỗi trong khi mapping yêu cầu `long`. Lỗi mapping không phải lỗi processor nên `on_failure` của ingest pipeline không bắt được.
+A document can pass ingestion yet fail at the mapping or shard write step. For example, a `price` field is left as a string by the pipeline while the mapping requires `long`. Mapping errors are not processor errors, so ingest pipeline `on_failure` cannot catch them.
 
-Đây là ranh giới quan trọng khi thiết kế DLQ: phải kết hợp error handling trong pipeline với việc kiểm tra kết quả ghi từ Index/Bulk API.
+This is a critical boundary when designing a DLQ: you must combine pipeline error handling with checking write results from the Index/Bulk API.
 
-## 3. Ba cơ chế xử lý lỗi
+## 3. Three error-handling mechanisms
 
-| Cơ chế | Phạm vi | Hành vi khi processor lỗi | Khi nên dùng |
+| Mechanism | Scope | Behavior when processor fails | When to use |
 |---|---|---|---|
-| `ignore_failure: true` | Một processor | Bỏ qua lỗi và tiếp tục processor kế tiếp | Bước phụ trợ, dữ liệu tùy chọn |
-| `on_failure` của processor | Một processor | Chạy handler tại chỗ rồi tiếp tục pipeline nếu handler thành công | Có thể fallback hoặc đánh dấu lỗi cục bộ |
-| `on_failure` của pipeline | Toàn pipeline | Bắt lỗi processor chưa được xử lý ở cấp processor | Chuẩn hóa error metadata, route/quarantine hoặc fallback chung |
+| `ignore_failure: true` | One processor | Ignores error and continues to next processor | Auxiliary steps, optional data |
+| Processor `on_failure` | One processor | Runs local handler and then continues pipeline if handler succeeds | When local fallback or error marking is possible |
+| Pipeline `on_failure` | Whole pipeline | Catches processor errors not handled at processor level | Standardizing error metadata, routing/quarantining, or shared fallback |
 
-### 3.1. Thứ tự lựa chọn
+### 3.1. Decision order
 
-Với mỗi processor, hãy quyết định rõ:
+For each processor, decide explicitly:
 
-1. Lỗi có chấp nhận được không?
-2. Nếu chấp nhận, có cần đánh dấu document để theo dõi không?
-3. Nếu không chấp nhận, có thể khôi phục bằng giá trị fallback không?
-4. Nếu không thể khôi phục, cần giữ nguyên payload và đưa vào quarantine/DLQ không?
+1. Is the error acceptable?
+2. If acceptable, should the document be flagged for tracking?
+3. If not acceptable, can it recover using a fallback value?
+4. If unrecoverable, should the raw payload be preserved and sent to quarantine/DLQ?
 
-Không nên bật `ignore_failure` hàng loạt chỉ để pipeline không báo lỗi. Điều đó có thể làm document thiếu trường quan trọng nhưng vẫn được index như dữ liệu hợp lệ.
+Do not enable `ignore_failure` across the board just to stop the pipeline from reporting errors. Doing so can cause documents missing critical fields to be indexed as valid data.
 
-## 4. Dùng ignore_failure cho bước không bắt buộc
+## 4. Using ignore_failure for non-essential steps
 
-`ignore_failure` nhận giá trị boolean. Khi đặt `true`, lỗi của processor đó được bỏ qua và pipeline tiếp tục với processor kế tiếp.
+`ignore_failure` takes a boolean value. When set to `true`, errors from that processor are ignored and the pipeline continues to the next processor.
 
-Ví dụ parse trường `optional_tag`. Trường này không bắt buộc, nên dữ liệu sai có thể bị bỏ qua:
+Example parsing an `optional_tag` field. This field is optional, so invalid data can be skipped:
 
 ```http
 PUT _ingest/pipeline/catalog-optional-tag
@@ -146,34 +146,34 @@ PUT _ingest/pipeline/catalog-optional-tag
 }
 ```
 
-Nếu `optional_tag` thiếu, `ignore_missing` làm processor bỏ qua theo cấu hình. Nếu field có giá trị nhưng convert thất bại, `ignore_failure` cho phép pipeline tiếp tục.
+If `optional_tag` is missing, `ignore_missing` makes the processor skip per configuration. If the field has a value yet conversion fails, `ignore_failure` allows the pipeline to continue.
 
-### 4.1. Khi nào phù hợp?
+### 4.1. When is it appropriate?
 
-- Enrichment phụ không ảnh hưởng tính đúng đắn cốt lõi.
-- Trường mô tả tùy chọn có thể thiếu.
-- Một phép chuẩn hóa bổ sung có thể thất bại mà document vẫn dùng được.
-- Pipeline có logic khác để xử lý hoặc bỏ qua field tùy chọn.
+- Secondary enrichment that does not affect core correctness.
+- Optional descriptive fields that may be omitted.
+- Supplementary normalization that can fail while leaving the document usable.
+- Pipelines with other logic to handle or disregard the optional field.
 
-### 4.2. Rủi ro của việc bỏ qua im lặng
+### 4.2. Risks of silent skipping
 
-Nếu processor thất bại nhưng pipeline vẫn index document:
+If a processor fails yet the pipeline still indexes the document:
 
-- Field đích có thể không tồn tại hoặc giữ giá trị ban đầu.
-- Downstream query/aggregation có thể thấy dữ liệu không đồng nhất.
-- Không có dấu hiệu rõ ràng để phân biệt document đã xử lý đầy đủ và document bị bỏ qua một bước.
+- The target field may not exist or may retain its original value.
+- Downstream queries/aggregations may observe inconsistent data.
+- There is no clear sign distinguishing fully processed documents from documents where a step was skipped.
 
-Với bước tùy chọn nhưng cần đo chất lượng, hãy thêm cờ hoặc bộ đếm ở ứng dụng. Nếu cần ghi nhận ngay trong document, cân nhắc processor-level `on_failure` thay vì bỏ qua hoàn toàn.
+For optional steps whose quality still matters, add flags or counters in the application. If you need to record the failure directly on the document, consider processor-level `on_failure` instead of ignoring silently.
 
-### 4.3. Không dùng ignore_failure cho validation bắt buộc
+### 4.3. Do not use ignore_failure for required validation
 
-Không dùng `ignore_failure` cho các trường như tenant ID, document ID, trạng thái thanh toán hoặc timestamp nghiệp vụ bắt buộc nếu downstream phụ thuộc vào chúng. Hãy để document lỗi thất bại rõ ràng hoặc chuyển sang quarantine với lý do.
+Do not use `ignore_failure` for fields such as tenant ID, document ID, payment status, or mandatory business timestamps if downstream logic depends on them. Let invalid documents fail clearly or route them to quarantine with a reason.
 
-## 5. Dùng on_failure ở cấp processor
+## 5. Using on_failure at the processor level
 
-Processor-level `on_failure` cho phép xử lý lỗi gần nơi phát sinh. Các processor trong handler chạy khi processor chính thất bại. Nếu handler hoàn tất, pipeline có thể tiếp tục với processor kế tiếp.
+Processor-level `on_failure` lets you handle errors close to where they occur. Processors inside the handler run when the main processor fails. If the handler finishes, the pipeline can continue with the next processor.
 
-Ví dụ chuyển lỗi convert thành trạng thái cần kiểm tra:
+Example turning a conversion failure into a status needing review:
 
 ```http
 PUT _ingest/pipeline/catalog-price-guard
@@ -216,15 +216,15 @@ PUT _ingest/pipeline/catalog-price-guard
 }
 ```
 
-Nếu convert thành công, các processor trong `on_failure` không chạy. Nếu convert thất bại, handler ghi thông tin lỗi và đánh dấu document. Processor `set` tiếp theo vẫn được chạy sau khi handler thành công.
+If `convert` succeeds, the processors inside `on_failure` do not run. If `convert` fails, the handler records error details and flags the document. The subsequent `set` processor still runs once the handler succeeds.
 
-### 5.1. Vì sao cần tag?
+### 5.1. Why are tags needed?
 
-`tag` giúp nhận diện processor trong error metadata. Trong pipeline lớn, nhiều processor có thể cùng loại, ví dụ nhiều `date` hoặc `convert`. Tag như `parse-event-time` hoặc `convert-price` giúp log và dashboard dễ phân tích.
+`tag` helps identify the processor in error metadata. In large pipelines, multiple processors can share the same type, such as multiple `date` or `convert` processors. Tags like `parse-event-time` or `convert-price` make logs and dashboards easier to analyze.
 
-### 5.2. Fallback giá trị
+### 5.2. Fallback values
 
-Nếu có giá trị mặc định hợp lệ, handler có thể gán fallback:
+If a valid default exists, the handler can assign a fallback:
 
 ```json
 {
@@ -235,17 +235,17 @@ Nếu có giá trị mặc định hợp lệ, handler có thể gán fallback:
 }
 ```
 
-Chỉ dùng fallback khi giá trị mặc định đúng theo nghiệp vụ. Không thay một giá tiền sai thành 0 hoặc một ngày sai thành thời điểm hiện tại chỉ để tránh lỗi.
+Use fallbacks only when the default value makes business sense. Never replace an invalid price with `0` or an invalid date with the current timestamp merely to avoid errors.
 
-### 5.3. Handler cũng có thể thất bại
+### 5.3. Handlers can also fail
 
-Nếu processor trong `on_failure` thất bại, pipeline vẫn có thể thất bại. Vì vậy handler cần ngắn, đơn giản và dùng các processor ít phụ thuộc dữ liệu đầu vào. Tránh gọi enrichment hoặc parse phức tạp bên trong error handler nếu chính các bước đó có thể gặp lại lỗi tương tự.
+If a processor inside `on_failure` fails, the pipeline can still fail. Keep handlers short, simple, and reliant on processors with minimal dependence on input data. Avoid calling enrichment or complex parsing inside an error handler if those steps could encounter the same failure.
 
-## 6. Dùng on_failure ở cấp pipeline
+## 6. Using on_failure at the pipeline level
 
-Pipeline-level `on_failure` là handler chung cho lỗi processor không được xử lý tại chỗ.
+Pipeline-level `on_failure` serves as a shared handler for processor errors not handled locally.
 
-Ví dụ:
+Example:
 
 ```http
 PUT _ingest/pipeline/orders-normalize
@@ -307,63 +307,63 @@ PUT _ingest/pipeline/orders-normalize
 }
 ```
 
-Khi processor thất bại mà không có handler cục bộ hoặc ignore, pipeline-level handler ghi trạng thái và thông tin lỗi. Nếu handler chạy thành công, document tiếp tục đến bước ghi index. Đây là chiến lược **ghi nhận lỗi nhưng vẫn giữ document trong index đích**; chỉ phù hợp khi ứng dụng chấp nhận document ở trạng thái failed/quarantine trong cùng index.
+When a processor fails without a local handler or ignore setting, the pipeline-level handler writes the status and error metadata. If the handler succeeds, the document proceeds to indexing. This is a **mark error but keep document in target index** strategy; it is only suitable when the application tolerates failed/quarantined documents inside the same index.
 
-### 6.1. Processor-level và pipeline-level phối hợp
+### 6.1. Combining processor-level and pipeline-level handlers
 
-Giả sử processor convert price có handler riêng:
+Suppose the price conversion processor has its own handler:
 
-- Nếu convert thất bại, processor-level `on_failure` chạy.
-- Nếu handler cục bộ thành công, lỗi đó đã được xử lý; pipeline tiếp tục.
-- Pipeline-level `on_failure` dành cho lỗi khác chưa được xử lý tại processor.
+- If `convert` fails, processor-level `on_failure` runs.
+- If the local handler succeeds, that error is considered handled; the pipeline continues.
+- Pipeline-level `on_failure` catches other errors not handled at the processor level.
 
-Thiết kế như vậy cho phép xử lý riêng một số field tùy chọn và vẫn có một nơi ghi nhận lỗi tổng quát.
+This design lets you handle specific optional fields individually while maintaining a centralized place to record general failures.
 
-### 6.2. Pipeline handler không phải transaction rollback
+### 6.2. Pipeline handlers are not transaction rollbacks
 
-Không giả định mọi thay đổi document trước khi processor thất bại sẽ tự động được rollback. Hãy thiết kế pipeline sao cho handler có thể xác định field nào đã được tạo và field nào còn thiếu. Với bước biến đổi có nhiều side effect hoặc dữ liệu quan trọng, hãy giữ bản raw payload riêng trước khi biến đổi.
+Do not assume modifications made to a document before a processor failed will automatically roll back. Design the pipeline so handlers can determine which fields were already created and which are missing. For transformations with significant side effects or critical data, keep a separate raw payload before transforming.
 
-## 7. Đọc metadata lỗi trong _ingest
+## 7. Reading error metadata in _ingest
 
-Trong error handler, Elasticsearch cung cấp metadata để mô tả lỗi:
+Inside an error handler, Elasticsearch provides metadata describing the failure:
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| `_ingest.on_failure_message` | Thông điệp lỗi |
-| `_ingest.on_failure_processor_type` | Loại processor gây lỗi |
-| `_ingest.on_failure_processor_tag` | Tag của processor nếu được khai báo |
-| `_ingest.on_failure_pipeline` | Pipeline liên quan đến lỗi |
-| `_ingest.timestamp` | Thời điểm ingest |
+| `_ingest.on_failure_message` | Error message |
+| `_ingest.on_failure_processor_type` | Type of processor that caused the error |
+| `_ingest.on_failure_processor_tag` | Tag of the processor if declared |
+| `_ingest.on_failure_pipeline` | Pipeline involved in the error |
+| `_ingest.timestamp` | Ingest timestamp |
 
-Có thể đưa metadata vào field document bằng Mustache template trong processor `set`. Các giá trị này là metadata trong ngữ cảnh ingest; không phải field tự động có sẵn trong document sau khi index.
+You can write this metadata into document fields using Mustache templates in a `set` processor. These values are metadata in the ingest context; they are not fields automatically stored in the document after indexing.
 
-### 7.1. Không nhầm metadata với payload
+### 7.1. Do not confuse metadata with payload
 
-`_ingest.on_failure_message` chỉ có ý nghĩa trong ngữ cảnh xử lý lỗi. Nếu muốn tra cứu, thống kê hoặc gửi DLQ sau khi index, phải copy giá trị cần thiết sang field thường như `ingest.error.message`.
+`_ingest.on_failure_message` only exists inside the error-handling context. If you want to search, aggregate, or forward it to a DLQ after indexing, copy the needed values into regular fields such as `ingest.error.message`.
 
-### 7.2. Không ghi lỗi quá nhiều hoặc quá nhạy cảm
+### 7.2. Do not log excessive or overly sensitive error details
 
-Thông điệp lỗi có thể chứa một phần dữ liệu đầu vào hoặc tên field. Không đưa token, secret, password hoặc payload nhạy cảm vào error message, log hoặc quarantine index. Hạn chế quyền đọc error index và đặt retention phù hợp.
+Error messages may include part of the input data or field names. Do not store tokens, secrets, passwords, or sensitive payloads inside error messages, logs, or quarantine indices. Restrict read access to error indices and configure appropriate retention policies.
 
-## 8. Chọn hành vi sau khi lỗi
+## 8. Choosing post-error behavior
 
-Một pipeline có thể chọn một trong các hành vi:
+A pipeline can choose one of the following behaviors:
 
-| Hành vi | Kết quả | Khi nên dùng |
+| Behavior | Outcome | When to use |
 |---|---|---|
-| Ignore | Tiếp tục mà không xử lý lỗi riêng | Lỗi tùy chọn, có thể bỏ qua |
-| Mark and continue | Ghi trạng thái/lý do rồi index | Document vẫn hữu ích nhưng cần review |
-| Fallback | Gán giá trị mặc định hợp lệ rồi tiếp tục | Có fallback đúng nghiệp vụ |
-| Quarantine | Đưa document lỗi sang vùng lưu riêng | Không muốn dữ liệu lỗi vào index chính |
-| Fail request | Để item thất bại và trả lỗi cho caller | Dữ liệu bắt buộc phải hợp lệ |
+| Ignore | Continues without dedicated error handling | Optional error, safe to skip |
+| Mark and continue | Writes status/reason and indexes | Document remains useful but needs review |
+| Fallback | Assigns valid default value and continues | When a business-valid fallback exists |
+| Quarantine | Routes failed document to separate storage | Do not want invalid data inside the main index |
+| Fail request | Fails the item and returns error to caller | Data is required to be valid |
 
-Đừng chọn hành vi chỉ dựa trên việc muốn giảm số lỗi hiển thị. Chọn theo khả năng sử dụng dữ liệu sau ingest và mức độ rủi ro khi dữ liệu sai.
+Do not pick a behavior solely to reduce visible error counts. Choose based on post-ingest usability of the data and the risk posed by bad data.
 
-## 9. Kiểm thử pipeline bằng Simulate API
+## 9. Testing pipelines with the Simulate API
 
-Simulate API cho phép chạy pipeline trên document mẫu mà không ghi vào index. Dùng nó để kiểm tra cả trường hợp thành công và thất bại trước khi gắn pipeline vào ingestion production.
+The Simulate API runs pipelines on sample documents without indexing them. Use it to verify both success and failure cases before attaching a pipeline to production ingestion.
 
-### 9.1. Mô phỏng pipeline đã lưu
+### 9.1. Simulating a stored pipeline
 
 ```http
 POST _ingest/pipeline/orders-normalize/_simulate?verbose=true
@@ -387,16 +387,16 @@ POST _ingest/pipeline/orders-normalize/_simulate?verbose=true
 }
 ```
 
-`verbose=true` giúp xem kết quả sau từng processor. Kiểm tra:
+`verbose=true` reveals the result after each processor. Check:
 
-- Document hợp lệ có `created_at` và `total` được chuẩn hóa.
-- Document lỗi có `ingest.status` là `failed`.
-- Error metadata đã được copy vào các field dự kiến.
-- Pipeline có tiếp tục tới các processor tiếp theo như mong muốn không.
+- Valid documents have `created_at` and `total` normalized.
+- Failed documents have `ingest.status` set to `failed`.
+- Error metadata is copied into expected fields.
+- Whether the pipeline continues to subsequent processors as intended.
 
-### 9.2. Mô phỏng pipeline inline
+### 9.2. Simulating an inline pipeline
 
-Có thể truyền định nghĩa pipeline trực tiếp để thử nghiệm:
+You can pass a pipeline definition directly to test it:
 
 ```http
 POST _ingest/pipeline/_simulate
@@ -435,60 +435,60 @@ POST _ingest/pipeline/_simulate
 }
 ```
 
-Inline simulate phù hợp khi đang thiết kế pipeline. Khi pipeline ổn định, lưu bằng Put Pipeline API và kiểm thử lại theo ID đã lưu.
+Inline simulation fits well during pipeline design. Once stable, store it with the Put Pipeline API and retest using the stored ID.
 
-### 9.3. Ma trận test tối thiểu
+### 9.3. Minimum test matrix
 
-| Input | Kỳ vọng |
+| Input | Expectation |
 |---|---|
-| Field hợp lệ | Processor thành công |
-| Field thiếu và `ignore_missing: true` | Bỏ qua processor |
-| Field sai nhưng `ignore_failure: true` | Pipeline tiếp tục, không có handler riêng |
-| Field sai với processor-level `on_failure` | Handler cục bộ chạy |
-| Processor không có handler cục bộ thất bại | Pipeline-level handler chạy |
-| Handler thất bại | Pipeline/request thất bại |
-| Document hợp lệ nhưng sai mapping đích | Ingest có thể thành công, bước index thất bại |
+| Valid field | Processor succeeds |
+| Missing field with `ignore_missing: true` | Processor is skipped |
+| Invalid field with `ignore_failure: true` | Pipeline continues without dedicated handler |
+| Invalid field with processor-level `on_failure` | Local handler runs |
+| Processor without local handler fails | Pipeline-level handler runs |
+| Handler fails | Pipeline/request fails |
+| Valid document failing target mapping | Ingest may succeed, indexing step fails |
 
-Simulate kiểm tra logic ingest, không chứng minh mapping/index write sẽ thành công. Cần thêm integration test ghi vào index có mapping thực tế.
+Simulate tests ingest logic; it does not prove mapping or index writes will succeed. Add integration tests writing to an index with realistic mappings.
 
-## 10. Ranh giới của on_failure: ingest, mapping và storage
+## 10. Boundaries of on_failure: ingest, mapping, and storage
 
-`on_failure` không phải bộ bắt mọi lỗi của thao tác index. Cần phân biệt các giai đoạn:
+`on_failure` does not catch every error in an indexing operation. Distinguish the stages:
 
-| Giai đoạn | Ví dụ | Ingest on_failure có bắt được? |
+| Stage | Example | Caught by ingest on_failure? |
 |---|---|---|
-| Processor execution | Grok không match, convert không hợp lệ, date parse thất bại | Có, nếu lỗi không bị ignore/handle trước đó |
-| Error handler execution | Processor trong on_failure cũng thất bại | Handler có thể làm pipeline thất bại |
-| Mapping parse | Chuỗi không chuyển được thành kiểu mapping đích | Không |
-| Shard/write | Primary shard unavailable, disk watermark hoặc lỗi ghi | Không |
-| Request construction | Bulk NDJSON sai cấu trúc hoặc request thiếu metadata | Không phải lỗi processor |
+| Processor execution | Grok no match, invalid convert, date parse failure | Yes, if not previously ignored/handled |
+| Error handler execution | Processor inside `on_failure` also fails | Handler can fail the pipeline |
+| Mapping parse | String cannot be parsed as target mapping type | No |
+| Shard/write | Primary shard unavailable, disk watermark, or write error | No |
+| Request construction | Malformed Bulk NDJSON or missing request metadata | Not a processor error |
 
-Vì vậy, pipeline-level on_failure có thể ghi nhận lỗi parse/transform nhưng không thay thế việc đọc Bulk response. Ứng dụng phải quan sát từng item và xử lý lỗi ghi sau ingest riêng.
+Thus, pipeline-level `on_failure` can record parse/transform errors, but it does not replace reading the Bulk response. Applications must inspect every item and handle post-ingest write failures separately.
 
-### 10.1. Pipeline mặc định và pipeline cuối
+### 10.1. Default pipeline and final pipeline
 
-Index có thể cấu hình `index.default_pipeline` để áp dụng pipeline mặc định. Request có thể chỉ định pipeline rõ ràng. `index.final_pipeline` chạy như pipeline cuối theo cấu hình index và không thể bị request bỏ qua bằng cách chọn pipeline khác.
+An index can configure `index.default_pipeline` to apply a default pipeline. Requests can specify a pipeline explicitly. `index.final_pipeline` runs as the final pipeline per index configuration and cannot be bypassed by requests choosing another pipeline.
 
-Khi debug, kiểm tra pipeline nào thực sự chạy và thứ tự pipeline. Tránh vô tình chạy cùng một bước chuẩn hóa hai lần giữa default, request-level và final pipeline.
+When debugging, check which pipelines actually ran and their execution order. Avoid accidentally running the same normalization step twice across default, request-level, and final pipelines.
 
-### 10.2. Bảo toàn payload gốc
+### 10.2. Preserving the original payload
 
-Nếu pipeline ghi đè field nguồn trước khi gặp lỗi, thông tin ban đầu có thể khó phục hồi. Với luồng quan trọng, cân nhắc lưu raw payload ở hệ thống nguồn hoặc field riêng được bảo vệ, đồng thời giữ correlation ID để truy vết.
+If a pipeline overwrites source fields before hitting an error, original values can be hard to recover. For critical flows, consider storing raw payloads in the source system or a protected field, while retaining a correlation ID for tracing.
 
-## 11. Quarantine document lỗi
+## 11. Quarantining failed documents
 
-Quarantine là vùng lưu riêng cho document không thể đưa vào index nghiệp vụ ở trạng thái hợp lệ. Mục tiêu là giữ lại payload và thông tin lỗi để người vận hành có thể sửa, phân tích hoặc replay sau này.
+Quarantine is a separate storage area for documents that cannot enter the business index in a valid state. The goal is to preserve payloads and error information so operators can fix, analyze, or replay them later.
 
-Có hai cách phổ biến:
+Two common approaches:
 
-1. Pipeline handler đổi target index sang quarantine khi ingest processor thất bại.
-2. Ứng dụng đọc Bulk item failure rồi ghi record lỗi vào DLQ riêng.
+1. A pipeline handler changes the target index to a quarantine index when an ingest processor fails.
+2. The application reads Bulk item failures and writes failed records to a separate DLQ.
 
-Hai cách có thể phối hợp. Cách thứ hai bao phủ cả lỗi xảy ra sau ingest như mapping hoặc shard write.
+Both approaches can work together. The second approach also covers post-ingest errors such as mapping or shard write failures.
 
-### 11.1. Route từ pipeline-level on_failure
+### 11.1. Routing from pipeline-level on_failure
 
-Ví dụ pipeline ghi nhận lỗi và đổi target index:
+Example pipeline recording errors and switching the target index:
 
 ```http
 PUT _ingest/pipeline/orders-route-failure
@@ -550,11 +550,11 @@ PUT _ingest/pipeline/orders-route-failure
 }
 ```
 
-Khi processor thất bại và handler hoàn tất, document được chuyển tới index quarantine theo target index đã đặt. Tạo trước `orders-quarantine` với mapping phù hợp và cấp quyền ghi cho ingest role. Kiểm thử hành vi đổi `_index` trên đúng phiên bản cluster và pipeline chain của hệ thống.
+When a processor fails and the handler completes, the document is routed to the quarantine index per the assigned target index. Pre-create `orders-quarantine` with an appropriate mapping and grant write permissions to the ingest role. Test changing `_index` on your exact cluster version and pipeline chain.
 
-### 11.2. Quarantine index cần mapping riêng
+### 11.2. Quarantine indices need their own mapping
 
-Quarantine thường cần giữ payload không đồng nhất. Có thể dùng mapping có kiểm soát:
+Quarantine often needs to hold heterogeneous payloads. You can use a controlled mapping:
 
 ```http
 PUT /orders-quarantine
@@ -583,59 +583,59 @@ PUT /orders-quarantine
 }
 ```
 
-Với payload tùy ý, cân nhắc giữ raw payload dưới một object có mapping phù hợp hoặc lưu ở durable object storage và chỉ lưu reference. Tránh để document lỗi tạo hàng nghìn field động không kiểm soát.
+For arbitrary payloads, consider storing the raw payload under an appropriately mapped object or in durable object storage and keeping only a reference. Avoid letting failed documents explode into thousands of uncontrolled dynamic fields.
 
-### 11.3. Giới hạn của pipeline quarantine
+### 11.3. Limitations of pipeline quarantine
 
-Pipeline quarantine chỉ xử lý được lỗi đã đi vào handler. Nếu handler thất bại, mapping của quarantine index không tương thích, hoặc shard quarantine không ghi được, item vẫn thất bại. Ứng dụng phải kiểm tra Bulk response và có DLQ bền vững ở ngoài luồng ghi chính cho trường hợp đó.
+Pipeline quarantine only handles errors that enter the handler. If the handler fails, the quarantine index's mapping is incompatible, or the quarantine shard cannot be written, the item still fails. Applications must check Bulk responses and maintain a durable DLQ outside the primary write path for such cases.
 
-## 12. Dead-letter queue ở tầng ứng dụng
+## 12. Application-layer dead-letter queue
 
-DLQ là nơi lưu lại item không thể xử lý thành công để sửa và phát lại sau. DLQ có thể là một index riêng, message broker, database hoặc object storage. Chọn nơi lưu dựa trên độ bền, dung lượng, khả năng replay và quyền truy cập.
+A DLQ stores items that could not be processed successfully so they can be repaired and replayed later. A DLQ can be a dedicated index, message broker, database, or object storage. Choose storage based on durability, capacity, replayability, and access control.
 
-Một DLQ record nên có:
+A DLQ record should contain:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `source_system` | Hệ thống phát sinh |
-| `source_event_id` | ID ổn định của event gốc |
-| `target_index` | Index dự kiến ghi |
-| `document_id` | ID document |
-| `raw_payload` hoặc `payload_ref` | Payload gốc hoặc reference |
-| `pipeline_id` | Pipeline được gọi |
-| `pipeline_version` | Version/revision logic ingest |
-| `error_type` | Loại lỗi |
-| `error_reason` | Thông tin lỗi đã được lọc dữ liệu nhạy cảm |
-| `http_status` | Status của item nếu có |
-| `attempt_count` | Số lần thử |
-| `first_failed_at` | Thời điểm lỗi đầu tiên |
-| `last_attempt_at` | Lần thử gần nhất |
-| `correlation_id` | ID truy vết end-to-end |
-| `state` | pending, retrying, resolved hoặc discarded |
+| `source_system` | Originating system |
+| `source_event_id` | Stable ID of the original event |
+| `target_index` | Intended destination index |
+| `document_id` | Document ID |
+| `raw_payload` or `payload_ref` | Original payload or reference |
+| `pipeline_id` | Invoked pipeline |
+| `pipeline_version` | Version/revision of ingest logic |
+| `error_type` | Error classification |
+| `error_reason` | Sanitized error details |
+| `http_status` | Item status if available |
+| `attempt_count` | Number of attempts |
+| `first_failed_at` | Timestamp of first failure |
+| `last_attempt_at` | Timestamp of most recent attempt |
+| `correlation_id` | End-to-end tracing ID |
+| `state` | `pending`, `retrying`, `resolved`, or `discarded` |
 
-DLQ phải đủ thông tin để tái tạo request, nhưng không được biến thành nơi lưu trữ secret hoặc dữ liệu nhạy cảm không cần thiết.
+The DLQ must hold enough details to reconstruct the request, without becoming an unnecessary repository of secrets or sensitive data.
 
-### 12.1. Tại sao cần DLQ ở ứng dụng?
+### 12.1. Why is an application-layer DLQ needed?
 
-Pipeline-level on_failure có thể xử lý lỗi processor rồi ghi vào quarantine. Nhưng mapping error, shard error, timeout hoặc lỗi khi ghi chính quarantine index có thể xảy ra sau đó. Ứng dụng nhìn thấy các lỗi item này qua Bulk response.
+Pipeline-level `on_failure` can handle processor errors and route to quarantine. However, mapping errors, shard errors, timeouts, or failures writing to the quarantine index itself can happen afterward. The application sees these item errors through the Bulk response.
 
-DLQ ở ứng dụng là nơi cuối cùng bảo đảm item thất bại không bị mất khi request nguồn đã được xác nhận xử lý.
+An application-layer DLQ is the last line of defense ensuring failed items are not lost once the upstream message has been acknowledged.
 
-### 12.2. Quy trình xử lý
+### 12.2. Processing workflow
 
 ```text
 Bulk request
     |
     v
-Đọc response từng item
+Read per-item responses
     |
     +----------------------+
     |                      |
     v                      v
-Item thành công       Item thất bại
+Item succeeded         Item failed
     |                      |
     v                      v
-ACK source         Phân loại error
+ACK source          Classify error
                            |
               +------------+-----------+
               |                        |
@@ -643,56 +643,56 @@ ACK source         Phân loại error
         Retryable                 Permanent
               |                        |
               v                        v
-       Retry có giới hạn          Ghi DLQ
+       Bounded retry              Write DLQ
               |                        |
               v                        v
-        Thành công?                Review/fix
+         Succeeded?                Review/fix
               |                        |
               v                        v
           ACK source                 Replay
 ```
 
-Không ACK hoặc xóa message nguồn trước khi biết item đã được index thành công hoặc đã được lưu bền vững vào DLQ.
+Do not ACK or delete the source message until you know the item was indexed successfully or durably persisted to the DLQ.
 
-## 13. Phân loại lỗi và chính sách retry
+## 13. Classifying errors and retry policies
 
-Không phải lỗi nào cũng nên retry.
+Not every error should be retried.
 
-| Nhóm lỗi | Ví dụ | Hành động |
+| Error group | Examples | Action |
 |---|---|---|
-| Dữ liệu không hợp lệ | Ngày sai format, số không parse được, thiếu field bắt buộc | Không retry nguyên trạng; quarantine/DLQ và sửa dữ liệu |
-| Pipeline definition | Processor sai cấu hình, pipeline không tồn tại | Dừng retry, sửa cấu hình rồi replay |
-| Mapping conflict | Chuỗi không phù hợp kiểu field hoặc object/scalar conflict | Sửa mapping hoặc transform, rồi replay |
-| Tạm thời ở cluster | Rejected execution, shard relocation, node unavailable | Retry có backoff và giới hạn |
-| Hạ tầng/network | Timeout, connection reset, gateway unavailable | Retry idempotent; xác định kết quả có thể đã commit hay chưa |
-| Quota/resource | Disk watermark, circuit breaker, thread pool queue đầy | Giảm tốc độ, xử lý nguyên nhân rồi retry |
-| Authorization | Credential hết hạn hoặc thiếu quyền | Sửa credential/role; không retry liên tục khi chưa đổi điều kiện |
+| Invalid data | Malformed date, unparseable number, missing required field | Do not retry as-is; quarantine/DLQ and fix data |
+| Pipeline definition | Misconfigured processor, missing pipeline | Stop retrying, fix configuration, then replay |
+| Mapping conflict | String incompatible with field type or object/scalar conflict | Fix mapping or transform, then replay |
+| Transient cluster errors | Rejected execution, shard relocation, node unavailable | Retry with backoff and cap |
+| Infrastructure/network | Timeout, connection reset, gateway unavailable | Idempotent retry; determine whether write may already have committed |
+| Quota/resource | Disk watermark, circuit breaker, full thread pool queue | Throttle rate, fix root cause, then retry |
+| Authorization | Expired credentials or missing privileges | Fix credentials/roles; do not retry continuously without changing conditions |
 
-### 13.1. Exponential backoff và jitter
+### 13.1. Exponential backoff and jitter
 
-Một chính sách retry thường dùng:
+A common retry policy:
 
 ```text
 delay = min(max_delay, base_delay * 2^attempt) + random_jitter
 ```
 
-Ví dụ: tăng dần khoảng chờ 1s, 2s, 4s, 8s rồi giới hạn ở mức tối đa. Jitter giúp nhiều worker không cùng retry tại một thời điểm sau khi cluster phục hồi.
+For example, progressively waiting 1s, 2s, 4s, 8s up to a cap. Jitter prevents multiple workers from retrying simultaneously right as the cluster recovers.
 
-Giới hạn số lần retry và thời gian giữ message. Khi vượt ngưỡng, chuyển DLQ để người vận hành xem xét.
+Cap the number of retries and retention window. Once limits are exceeded, move to the DLQ for operator review.
 
-### 13.2. Không retry lỗi dữ liệu vô hạn
+### 13.2. Do not retry data errors infinitely
 
-Nếu `created_at` chứa `yesterday-ish` nhưng pipeline chỉ chấp nhận ISO8601, retry cùng payload sẽ thất bại lặp lại. Cần sửa dữ liệu hoặc thay logic parser trước khi replay.
+If `created_at` contains `yesterday-ish` while the pipeline only accepts ISO8601, retrying the exact same payload will fail repeatedly. Fix the data or adjust parser logic before replaying.
 
-### 13.3. Xử lý timeout không rõ kết quả
+### 13.3. Handling ambiguous timeouts
 
-Khi client timeout, server có thể đã ghi document nhưng response bị mất. Nếu retry bằng ID ngẫu nhiên, có thể tạo duplicate. Dùng ID ổn định từ nguồn hoặc idempotency key; chọn thao tác index/create phù hợp semantics nghiệp vụ.
+When a client times out, the server may have already written the document while the response was lost. Retrying with a random ID can create duplicates. Use stable IDs from the source or an idempotency key; select `index`/`create` semantics matching business rules.
 
-## 14. Bulk API: phải kiểm tra từng item
+## 14. Bulk API: inspect every single item
 
-Bulk API xử lý nhiều thao tác trong một request. Một số item có thể thành công trong khi item khác thất bại. HTTP status của toàn request không đủ để kết luận tất cả item thành công.
+The Bulk API processes multiple operations in one request. Some items can succeed while others fail. The HTTP status of the overall request is insufficient to conclude all items succeeded.
 
-Ví dụ:
+Example:
 
 ```http
 POST /_bulk?pipeline=orders-normalize
@@ -704,34 +704,34 @@ POST /_bulk?pipeline=orders-normalize
 {"order_id":"o-102","created_at":"2026-05-11T10:00:00Z","total":"500.00"}
 ```
 
-Đọc response:
+Reading the response:
 
-- Trường top-level `errors` cho biết có ít nhất một item thất bại.
-- Mảng `items` có kết quả theo từng thao tác.
-- Mỗi item có status, index, ID và error nếu thất bại.
-- Một item được pipeline-level on_failure đánh dấu rồi index vào quarantine có thể vẫn là item thành công về mặt ghi; cần kiểm tra field trạng thái hoặc target index để phân biệt dữ liệu nghiệp vụ và quarantine.
+- The top-level `errors` field indicates whether at least one item failed.
+- The `items` array contains per-operation results.
+- Each item includes `status`, `index`, `id`, and `error` if it failed.
+- An item marked by pipeline-level `on_failure` and indexed into quarantine may still appear as a write-level success; check status fields or target index to distinguish valid business data from quarantined documents.
 
-### 14.1. Ví dụ phân loại response
+### 14.1. Example response classification
 
-| Item | Kết quả | Hành động |
+| Item | Result | Action |
 |---|---|---|
-| `o-100` | Ghi vào orders thành công | ACK |
-| `o-101` | Processor failure không được handler xử lý | Lưu DLQ, sửa payload/pipeline |
-| `o-102` | Ghi thành công | ACK |
+| `o-100` | Written to `orders` successfully | ACK |
+| `o-101` | Unhandled processor failure | Store in DLQ, fix payload/pipeline |
+| `o-102` | Written successfully | ACK |
 
-Nếu pipeline route `o-101` sang quarantine và thao tác ghi quarantine thành công, response item có thể báo thành công. Ứng dụng vẫn phải đọc metadata trạng thái hoặc index đích để ghi nhận đây là document lỗi đã được cách ly.
+If the pipeline routed `o-101` to quarantine and the quarantine write succeeded, the item response may report success. The application must still read status metadata or the target index to record that this was a quarantined failure document.
 
-### 14.2. Không chỉ kiểm tra errors
+### 14.2. Do not check only errors
 
-Khi `errors` là true, duyệt từng item để biết item nào lỗi. Không gửi lại toàn bộ Bulk request theo cách mù quáng; những item đã thành công có thể bị ghi lại hoặc tạo side effect lần nữa.
+When `errors` is `true`, iterate over every item to identify which ones failed. Do not blindly resend the entire Bulk request; items that already succeeded would be rewritten or trigger duplicate side effects.
 
-Khi `errors` là false, vẫn nên kiểm tra trạng thái nghiệp vụ nếu pipeline có chiến lược mark-and-continue hoặc quarantine routing.
+When `errors` is `false`, still verify business status if your pipeline uses a mark-and-continue or quarantine routing strategy.
 
-## 15. Tích hợp Java API Client
+## 15. Java API Client integration
 
-Java API Client trả về Bulk response có cờ lỗi tổng thể và danh sách item. Ứng dụng cần giữ mapping giữa ID nguồn và payload để có thể ghi DLQ đúng document.
+The Java API Client returns a `BulkResponse` containing an overall error flag and the list of items. Applications should maintain a mapping between source IDs and payloads so the right document can be written to the DLQ.
 
-Ví dụ:
+Example:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -786,26 +786,26 @@ public class OrderIngestService {
 }
 ```
 
-Đây là ví dụ minh họa luồng bulk. Với batch nhiều event, tạo operations từ toàn bộ batch và giữ map ID → payload gốc. Bảo đảm thao tác ghi DLQ là durable trước khi ACK message nguồn. Nếu DLQ cũng lỗi, giữ message ở nguồn hoặc chuyển sang cơ chế lưu bền khác; không bỏ payload.
+This illustrates a bulk flow. For multi-event batches, build operations from the full batch and retain an ID → original payload map. Ensure DLQ writes are durable before ACKing source messages. If the DLQ itself fails, hold the source message or fall back to another durable store; never drop payloads.
 
-### 15.1. Phân biệt lỗi đã quarantine và lỗi item thất bại
+### 15.1. Distinguishing quarantined failures from failed items
 
-Nếu pipeline tự route document sang quarantine index, Bulk item có thể thành công vì document đã được ghi vào một index. Ứng dụng cần kiểm tra target index hoặc trạng thái failure đã được gắn để cập nhật số liệu quarantine.
+If the pipeline routes documents to a quarantine index, the Bulk item may succeed because the document was written to an index. The application must inspect the target index or attached failure status to update quarantine metrics.
 
-Nếu processor failure không được xử lý, mapping error hoặc shard write error làm item thất bại, lưu item vào DLQ ứng dụng. Không suy ra mọi lỗi từ `response.errors()`; cũng không suy ra mọi item thành công đều là dữ liệu nghiệp vụ hợp lệ.
+If an unhandled processor failure, mapping error, or shard write error fails the item, persist the item to the application DLQ. Do not infer every failure solely from `response.errors()`, nor assume every succeeding item represents valid business data.
 
-## 16. Tổ chức Spring service và worker replay
+## 16. Structuring Spring services and replay workers
 
-Trong ứng dụng Spring Boot, tách trách nhiệm để luồng ingest và luồng phục hồi có thể kiểm thử độc lập:
+In a Spring Boot application, separate responsibilities so the ingest flow and recovery flow can be tested independently:
 
-- `IngestPipelineService`: chọn pipeline và gửi Index/Bulk request.
-- `BulkResponseHandler`: duyệt từng item và phân loại lỗi.
-- `FailedDocumentRepository`: lưu DLQ bền vững.
-- `RetryPolicy`: quyết định lỗi nào được retry và lịch backoff.
-- `ReplayWorker`: đọc DLQ, chạy lại sau khi pipeline/mapping được sửa.
-- `IngestMetrics`: ghi metrics và correlation ID.
+- `IngestPipelineService`: selects pipelines and dispatches Index/Bulk requests.
+- `BulkResponseHandler`: iterates over items and classifies errors.
+- `FailedDocumentRepository`: persists the DLQ durably.
+- `RetryPolicy`: decides which errors are retryable and defines backoff schedules.
+- `ReplayWorker`: reads the DLQ and replays records after pipelines/mappings are fixed.
+- `IngestMetrics`: records metrics and correlation IDs.
 
-Ví dụ cấu trúc service:
+Example service structure:
 
 ```java
 @Service
@@ -845,201 +845,201 @@ public class FailedDocumentReplayService {
 }
 ```
 
-Skeleton này minh họa trách nhiệm. Trong implementation, replay phải cập nhật attempt count theo cách atomic, dùng lease/lock hoặc claim state để nhiều worker không xử lý cùng một record đồng thời. Chỉ đánh dấu resolved sau khi xác nhận item đích thành công hoặc đã được cách ly theo chính sách.
+This skeleton illustrates responsibilities. In production implementations, replay must update attempt counts atomically and use leases/locks or claim states so multiple workers do not process the same record concurrently. Only mark resolved after confirming the target item succeeded or was quarantined per policy.
 
-### 16.1. Version hóa pipeline
+### 16.1. Pipeline versioning
 
-Pipeline có thể thay đổi sau khi DLQ đã lưu nhiều document. Lưu pipeline ID và version/revision trong DLQ record. Khi replay, quyết định rõ:
+Pipelines may change after the DLQ has accumulated many documents. Store pipeline ID and version/revision inside DLQ records. When replaying, explicitly decide:
 
-- Dùng pipeline hiện tại sau khi đã sửa.
-- Dùng pipeline version tương thích với event cũ.
-- Chuyển payload qua bước migration trước khi replay.
+- Use the current pipeline after it has been fixed.
+- Use a pipeline version compatible with older events.
+- Pass payloads through a migration step before replaying.
 
-Không replay tự động toàn bộ DLQ bằng pipeline mới nếu schema nguồn đã thay đổi mà chưa đánh giá tác động.
+Do not blindly replay the entire DLQ through a new pipeline if the source schema has changed without assessing impact.
 
-### 16.2. Idempotency và duplicate
+### 16.2. Idempotency and duplicates
 
-Dùng ID document ổn định hoặc event ID để replay không tạo duplicate. Nếu mỗi lần retry tạo ID mới, cùng một event có thể được index nhiều lần.
+Use stable document IDs or event IDs so replays do not create duplicates. If every retry generates a new ID, the same event can be indexed multiple times.
 
-Phân biệt `index` và `create`: `index` ghi đè document cùng ID, còn `create` thất bại nếu ID đã tồn tại. Chọn theo semantics nghiệp vụ và xử lý trường hợp timeout không rõ kết quả.
+Distinguish `index` and `create`: `index` overwrites a document with the same ID, whereas `create` fails if the ID already exists. Choose based on business semantics and handle ambiguous timeout outcomes.
 
-## 17. Quan sát và vận hành ingest failure
+## 17. Observing and operating ingest failures
 
-Không chỉ đếm số request lỗi. Theo dõi cả tỷ lệ thành công, thời gian xử lý, loại processor lỗi và tuổi của DLQ.
+Do not count failed requests alone. Also track success rates, processing times, failing processor types, and DLQ age.
 
-Có thể xem ingest node statistics:
+View ingest node statistics:
 
 ```http
 GET _nodes/stats/ingest
 ```
 
-Thông tin thống kê thường gồm số lần chạy, thời gian xử lý, số đang chạy và số thất bại theo pipeline/processor. Cấu trúc chi tiết tùy phiên bản Elasticsearch.
+Statistics typically include execution count, processing time, current in-flight count, and failure counts per pipeline/processor. Exact structures vary by Elasticsearch version.
 
-### 17.1. Metrics nên thu thập
+### 17.1. Metrics to collect
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `ingest_documents_total` | Tổng document gửi ingest |
-| `ingest_processor_failures_total` | Số processor failure |
-| `ingest_pipeline_failures_total` | Số pipeline failure |
-| `ingest_quarantine_total` | Số document được route vào quarantine |
-| `bulk_item_failures_total` | Số Bulk item thất bại sau khi xử lý |
-| `dlq_pending_total` | Số record đang chờ xử lý |
-| `dlq_oldest_age_seconds` | Tuổi của record DLQ cũ nhất |
-| `dlq_replay_attempts_total` | Số lần replay |
-| `dlq_replay_resolved_total` | Số record đã phục hồi |
-| `ingest_latency_seconds` | Thời gian xử lý ingest |
+| `ingest_documents_total` | Total documents sent to ingest |
+| `ingest_processor_failures_total` | Number of processor failures |
+| `ingest_pipeline_failures_total` | Number of pipeline failures |
+| `ingest_quarantine_total` | Number of documents routed to quarantine |
+| `bulk_item_failures_total` | Number of Bulk items failed after processing |
+| `dlq_pending_total` | Number of pending DLQ records |
+| `dlq_oldest_age_seconds` | Age of the oldest DLQ record |
+| `dlq_replay_attempts_total` | Number of replay attempts |
+| `dlq_replay_resolved_total` | Number of recovered records |
+| `ingest_latency_seconds` | Ingest processing duration |
 
-Các metric ví dụ là tên ở tầng ứng dụng, không phải tên metric mặc định của Elasticsearch.
+These example metric names are application-level names, not default Elasticsearch metric names.
 
-### 17.2. Alert cần thiết
+### 17.2. Essential alerts
 
-- Tỷ lệ pipeline failure tăng đột ngột.
-- Processor cụ thể thất bại liên tục sau khi deploy pipeline mới.
-- DLQ pending vượt ngưỡng hoặc oldest age quá cao.
-- Quarantine index tăng bất thường.
-- Retry rate tăng nhưng resolved rate không tăng.
-- Ingest latency hoặc Bulk item rejection tăng.
+- Sudden spike in pipeline failure rate.
+- Specific processor failing continuously after deploying a new pipeline.
+- Pending DLQ count exceeding threshold or oldest age too high.
+- Quarantine index growing abnormally.
+- Retry rate climbing while resolved rate does not.
+- Ingest latency or Bulk item rejections rising.
 
-### 17.3. Log có thể truy vết
+### 17.3. Traceable logging
 
-Ghi ít nhất:
+Log at minimum:
 
-- Correlation ID và source event ID.
-- Document ID và target index.
+- Correlation ID and source event ID.
+- Document ID and target index.
 - Pipeline ID/version.
-- Processor type/tag nếu có.
-- Error type và error reason đã được làm sạch.
-- Attempt count và quyết định retry.
+- Processor type/tag if available.
+- Error type and sanitized error reason.
+- Attempt count and retry decision.
 
-Không log toàn bộ raw payload nếu payload có thông tin cá nhân, bí mật hoặc dữ liệu nghiệp vụ nhạy cảm. Dùng reference tới kho lưu an toàn nếu cần điều tra.
+Do not log full raw payloads if payloads contain PII, secrets, or sensitive business data. Store a reference to a secure vault if investigation is needed.
 
-## 18. Bảo mật và quản lý vòng đời quarantine/DLQ
+## 18. Security and lifecycle management for quarantine/DLQ
 
-Quarantine index và DLQ thường chứa payload lỗi chưa được chuẩn hóa. Chúng có thể chứa dữ liệu nhạy cảm hoặc dữ liệu chưa qua validation, vì vậy cần bảo vệ như dữ liệu nguồn.
+Quarantine indices and DLQs often hold unnormalized failed payloads. They can contain sensitive or unvalidated data, so protect them just like source data.
 
-- Chỉ cấp quyền đọc quarantine cho nhóm vận hành được ủy quyền.
-- Tách quyền ghi DLQ khỏi quyền đọc DLQ nếu phù hợp.
-- Không cấp quyền replay trực tiếp cho người dùng cuối.
-- Đặt retention và chính sách xóa rõ ràng.
-- Mã hóa dữ liệu theo yêu cầu nền tảng.
-- Redact secret và field nhạy cảm khỏi error message.
-- Theo dõi ai xem, tải xuống, sửa hoặc replay record.
-- Kiểm tra payload trước khi replay vào index nghiệp vụ.
+- Grant quarantine read privileges only to authorized operations teams.
+- Separate DLQ write access from DLQ read access where appropriate.
+- Do not grant direct replay permissions to end users.
+- Define clear retention and deletion policies.
+- Encrypt data per platform requirements.
+- Redact secrets and sensitive fields from error messages.
+- Audit who views, downloads, edits, or replays records.
+- Validate payloads before replaying into business indices.
 
-Không dùng quarantine làm kho lưu trữ lâu dài thay thế hệ thống nguồn. Xác định thời hạn xử lý, quy trình giải quyết và quy tắc discard có audit.
+Do not use quarantine as a long-term archive replacing source systems. Define resolution SLAs, remediation workflows, and audited discard rules.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Pipeline không dừng dù convert thất bại | Processor có `ignore_failure: true` | Kiểm tra xem lỗi có thực sự cần fail hay không; bỏ ignore nếu field bắt buộc. |
-| Pipeline-level on_failure không chạy | Processor đã được ignore hoặc xử lý bằng handler cục bộ | Kiểm tra cấu hình ở đúng processor và thứ tự pipeline. |
-| Document được index nhưng thiếu field | Handler đánh dấu rồi tiếp tục, hoặc lỗi bị ignore | Định nghĩa trạng thái quarantine/review và lọc khỏi truy vấn nghiệp vụ. |
-| Error message không được lưu | Không copy `_ingest` metadata vào field document | Dùng `set` trong handler để lưu metadata cần thiết. |
-| on_failure handler cũng thất bại | Handler phụ thuộc field thiếu hoặc processor phức tạp | Rút gọn handler, dùng field ổn định và test riêng. |
-| Mapping error không vào pipeline on_failure | Mapping chạy sau ingest | Đọc Bulk item error và xử lý ở application DLQ. |
-| Bulk HTTP thành công nhưng có item lỗi | Bulk xử lý từng operation độc lập | Kiểm tra top-level `errors` và từng `items`. |
-| Replay tạo duplicate | ID mới được tạo mỗi lần retry | Dùng event ID/document ID ổn định và thao tác idempotent. |
-| DLQ tăng liên tục | Lỗi dữ liệu cố định hoặc pipeline version sai | Phân loại permanent/transient, sửa nguyên nhân trước replay. |
-| Quarantine index cũng thất bại | Mapping, permission hoặc shard của quarantine có vấn đề | Tạo mapping/permission trước, kiểm tra response và có DLQ bền khác. |
-| Retry gây quá tải cluster | Nhiều worker retry cùng lúc | Exponential backoff, jitter, giới hạn concurrency và batch size. |
-| Error log chứa dữ liệu nhạy cảm | Log nguyên payload hoặc error message | Redact field, hạn chế quyền và dùng payload reference an toàn. |
+| Pipeline does not stop even though `convert` fails | Processor has `ignore_failure: true` | Check if the error truly needs to fail; remove ignore on required fields. |
+| Pipeline-level `on_failure` does not run | Processor was ignored or handled by a local handler | Check configuration on the specific processor and pipeline order. |
+| Document indexed yet missing fields | Handler marked and continued, or error was ignored | Define quarantine/review status and exclude from business queries. |
+| Error message not saved | `_ingest` metadata was not copied to document fields | Use `set` inside the handler to store needed metadata. |
+| `on_failure` handler also fails | Handler depends on missing fields or complex processors | Simplify handler, use stable fields, and test independently. |
+| Mapping error bypasses pipeline `on_failure` | Mapping runs after ingest | Read Bulk item errors and handle in application DLQ. |
+| Bulk HTTP succeeds yet items fail | Bulk processes operations independently | Check top-level `errors` and each item in `items`. |
+| Replay creates duplicates | New ID generated on each retry | Use stable event ID/document ID and idempotent operations. |
+| DLQ grows continuously | Permanent data error or wrong pipeline version | Separate permanent/transient errors and fix root cause before replay. |
+| Quarantine index also fails | Quarantine mapping, permissions, or shards have issues | Pre-create mapping/permissions, check responses, and keep another durable DLQ. |
+| Retries overload the cluster | Multiple workers retry simultaneously | Use exponential backoff, jitter, concurrency limits, and batch sizing. |
+| Error logs expose sensitive data | Logged raw payloads or unfiltered error messages | Redact fields, restrict access, and use safe payload references. |
 
-## 20. Checklist trước khi phát hành pipeline
+## 20. Pre-release pipeline checklist
 
-**Thiết kế xử lý lỗi**
+**Error-handling design**
 
-- Processor nào được phép ignore?
-- Processor nào cần handler cục bộ?
-- Pipeline có catch-all on_failure không?
-- Handler có thể thất bại không?
-- Có giữ được raw payload/correlation ID?
-- Document mark-and-continue có bị truy vấn như dữ liệu hợp lệ không?
+- Which processors are allowed to ignore errors?
+- Which processors need local handlers?
+- Does the pipeline have a catch-all `on_failure`?
+- Could the handler itself fail?
+- Are raw payloads/correlation IDs preserved?
+- Could mark-and-continue documents be queried as valid data?
 
-**Kiểm thử**
+**Testing**
 
-- Đã simulate input hợp lệ và input sai?
-- Đã bật verbose để kiểm tra từng processor?
-- Đã kiểm thử processor-level và pipeline-level on_failure?
-- Đã test handler failure?
-- Đã integration test mapping và shard write?
-- Đã test Bulk request có cả item thành công và thất bại?
+- Simulated both valid and invalid inputs?
+- Enabled verbose mode to inspect each processor?
+- Tested processor-level and pipeline-level `on_failure`?
+- Tested handler failures?
+- Integration tested mapping and shard writes?
+- Tested Bulk requests mixing succeeding and failing items?
 
 **Quarantine/DLQ**
 
-- Quarantine index có mapping và permission phù hợp?
-- DLQ có giữ payload/reference, error type, pipeline version và correlation ID?
-- Có retry limit, backoff và jitter?
-- Replay có idempotent?
-- Có xử lý khi DLQ store bị lỗi?
-- Có trạng thái pending/retrying/resolved/discarded?
+- Does the quarantine index have proper mappings and permissions?
+- Does the DLQ preserve payload/reference, error type, pipeline version, and correlation ID?
+- Are retry limits, backoff, and jitter configured?
+- Are replays idempotent?
+- Is failure to write to the DLQ store handled?
+- Are `pending`/`retrying`/`resolved`/`discarded` states tracked?
 
-**Vận hành và bảo mật**
+**Operations and security**
 
-- Có metrics processor/pipeline failure?
-- Có alert DLQ backlog và oldest age?
-- Payload lỗi có thể chứa secret/PII không?
-- Quyền đọc và replay có được giới hạn?
-- Có retention, audit và quy trình discard?
+- Are processor/pipeline failure metrics collected?
+- Are alerts set for DLQ backlog and oldest age?
+- Could error payloads contain secrets or PII?
+- Are read and replay permissions restricted?
+- Are retention, auditing, and discard procedures in place?
 
-## 21. Bài tập thực hành và câu hỏi tự kiểm tra
+## 21. Practice exercises and self-check questions
 
-### Bài tập 1 — So sánh ignore_failure và on_failure
+### Exercise 1 — Comparing ignore_failure and on_failure
 
-Tạo pipeline convert `quantity` sang integer. Gửi ba document: giá trị hợp lệ, field thiếu và giá trị không thể convert. Chạy ba biến thể:
+Create a pipeline converting `quantity` to integer. Send three documents: a valid value, a missing field, and an unconvertible value. Run three variants:
 
-1. Không cấu hình handler.
-2. Dùng `ignore_failure`.
-3. Dùng processor-level `on_failure`.
+1. No handler configured.
+2. Using `ignore_failure`.
+3. Using processor-level `on_failure`.
 
-So sánh kết quả simulate và giải thích field nào được giữ lại.
+Compare simulation results and explain which fields are retained.
 
-### Bài tập 2 — Pipeline-level error handler
+### Exercise 2 — Pipeline-level error handler
 
-Tạo pipeline parse `created_at` và convert `total`. Cố ý làm sai từng field. Ghi `ingest.error.message`, processor type/tag và pipeline name. Xác định lỗi nào đã được handler cục bộ xử lý và lỗi nào đi tới pipeline handler.
+Create a pipeline parsing `created_at` and converting `total`. Deliberately break each field. Record `ingest.error.message`, processor type/tag, and pipeline name. Determine which errors are handled locally and which reach the pipeline handler.
 
-### Bài tập 3 — Quarantine route
+### Exercise 3 — Quarantine routing
 
-Tạo index quarantine có mapping phù hợp. Dùng pipeline-level on_failure để ghi metadata và đổi `_index`. Xác nhận document lỗi được ghi vào quarantine, còn document hợp lệ đi vào index chính.
+Create a quarantine index with an appropriate mapping. Use pipeline-level `on_failure` to record metadata and change `_index`. Confirm failed documents land in quarantine while valid documents enter the main index.
 
-### Bài tập 4 — Bulk item failures
+### Exercise 4 — Bulk item failures
 
-Gửi một Bulk request có ba item: một thành công, một lỗi ingest chưa xử lý và một lỗi mapping. Đọc từng item response và lưu hai item lỗi vào DLQ. Không replay item đã thành công.
+Send a Bulk request with three items: one succeeding, one unhandled ingest error, and one mapping error. Inspect every item response and store the two failed items in the DLQ. Do not replay the item that already succeeded.
 
-### Bài tập 5 — Retry và idempotency
+### Exercise 5 — Retries and idempotency
 
-Mô phỏng một lỗi tạm thời và một lỗi dữ liệu cố định. Thiết kế backoff có jitter, retry limit và trạng thái DLQ. Replay bằng ID ổn định, sau đó chứng minh không tạo duplicate.
+Simulate a transient error and a permanent data error. Design backoff with jitter, a retry cap, and DLQ states. Replay using stable IDs, then verify no duplicates are created.
 
-### Bài tập 6 — Monitoring
+### Exercise 6 — Monitoring
 
-Thu thập ingest node stats, số quarantine, DLQ pending và oldest age. Tạo cảnh báo khi pipeline failure tăng hoặc DLQ tồn đọng quá lâu.
+Collect ingest node stats, quarantine counts, pending DLQ count, and oldest age. Create alerts for rising pipeline failures or aging DLQ backlogs.
 
-### Câu hỏi
+### Questions
 
-1. `ignore_failure` khác processor-level `on_failure` thế nào?
-2. Pipeline-level `on_failure` bắt những lỗi nào?
-3. Vì sao mapping error không được ingest `on_failure` bắt?
-4. Khi nào nên mark-and-continue?
-5. Vì sao handler cần đơn giản và ít phụ thuộc input?
-6. Các trường metadata `_ingest.on_failure_*` có tự được lưu vào document không?
-7. Simulate API khác integration test ghi index thật ở điểm nào?
-8. Vì sao phải đọc từng Bulk item?
-9. Khi nào route document vào quarantine index?
-10. DLQ cần giữ những metadata nào để replay?
-11. Lỗi nào không nên retry nguyên trạng?
-12. Exponential backoff và jitter giải quyết vấn đề gì?
-13. Vì sao cần ID ổn định khi replay?
-14. Quarantine/DLQ cần bảo vệ như thế nào?
+1. How does `ignore_failure` differ from processor-level `on_failure`?
+2. Which errors does pipeline-level `on_failure` catch?
+3. Why are mapping errors not caught by ingest `on_failure`?
+4. When should mark-and-continue be used?
+5. Why should handlers be simple with minimal dependence on input?
+6. Are `_ingest.on_failure_*` metadata fields automatically persisted onto the document?
+7. How does the Simulate API differ from integration testing against a real index?
+8. Why must every Bulk item be inspected?
+9. When should documents be routed to a quarantine index?
+10. What metadata should a DLQ retain for replay?
+11. Which errors should not be retried unchanged?
+12. What problems do exponential backoff and jitter solve?
+13. Why are stable IDs needed when replaying?
+14. How should quarantine/DLQ storage be protected?
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official references
 
-- [Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines): cấu trúc và cách vận hành pipeline.
-- [Handling pipeline failures](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines#handling-pipeline-failures): `ignore_failure` và `on_failure`.
-- [Simulate pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate): mô phỏng pipeline.
-- [Put pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-put-pipeline): tạo và cập nhật pipeline.
-- [Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk): xử lý nhiều thao tác và đọc item response.
-- [Ingest node stats](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): theo dõi thống kê node, bao gồm ingest.
-- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): tích hợp Bulk API từ Java.
+- [Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines): pipeline structure and operations.
+- [Handling pipeline failures](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines#handling-pipeline-failures): `ignore_failure` and `on_failure`.
+- [Simulate pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate): simulating pipelines.
+- [Put pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-put-pipeline): creating and updating pipelines.
+- [Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk): processing multiple operations and reading item responses.
+- [Ingest node stats](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-nodes-stats): monitoring node statistics including ingest.
+- [Java API Client](https://www.elastic.co/docs/reference/elasticsearch/clients/java): Bulk API integration from Java.
 
-**Ghi nhớ:** `ignore_failure` bỏ qua lỗi của một processor; processor-level `on_failure` xử lý lỗi ngay tại chỗ; pipeline-level `on_failure` bắt lỗi processor chưa được xử lý. Ingest handler không bắt mapping hoặc shard-write failure, vì vậy phải đọc từng Bulk item. Giữ payload gốc, ghi metadata lỗi, quarantine hoặc DLQ theo chính sách, retry có giới hạn với backoff và jitter, dùng ID ổn định khi replay và bảo vệ DLQ như dữ liệu nguồn.
+**Remember:** `ignore_failure` ignores a single processor's error; processor-level `on_failure` handles errors locally; pipeline-level `on_failure` catches unhandled processor errors. Ingest handlers do not catch mapping or shard-write failures, so inspect every Bulk item. Preserve original payloads, record error metadata, quarantine or DLQ per policy, retry within limits using backoff and jitter, use stable IDs on replay, and protect DLQs like source data.

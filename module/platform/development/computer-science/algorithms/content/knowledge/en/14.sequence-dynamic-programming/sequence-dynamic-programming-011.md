@@ -1,28 +1,28 @@
-# Đường đi trên bảng với các trạng thái bị chặn
+# Grid Paths with Blocked States
 
-**Đường đi trên bảng với các trạng thái bị chặn** là một dạng bài toán **quy hoạch động (dynamic programming, DP)**: các ô hoặc trạng thái được tổ chức thành bảng, một số vị trí không được phép sử dụng, và ta cần tính **số đường đi**, **khả năng tới đích**, **chi phí nhỏ nhất**, hoặc **một đường đi hợp lệ**. Dạng thường gặp nhất là bảng chữ nhật `R × C`, bắt đầu ở góc trên trái, kết thúc ở góc dưới phải, chỉ đi **sang phải** hoặc **xuống dưới**.
+**Grid paths with blocked states** is a class of **dynamic programming (DP)** problems: cells or states are arranged in a table, certain positions are forbidden, and we need to compute the **number of paths**, **reachability**, **minimum cost**, or **a valid path**. The most common form is an `R × C` rectangular grid, starting at the top-left corner, ending at the bottom-right corner, moving only **right** or **down**.
 
-Khác với lưới không có vật cản, một trạng thái bị chặn phải **cắt mọi đường đi đi vào nó**. Khi tính DP, không được để giá trị cũ hoặc giá trị mặc định của ô ấy lan sang các ô sau. Đồng thời, cần phân biệt:
+Unlike an unobstructed grid, a blocked state must **sever every path entering it**. During DP computation, neither stale nor default values from that cell may propagate to subsequent cells. At the same time, distinguish carefully among:
 
-- **Ô bị chặn:** bản thân ô không hợp lệ để đứng hoặc đi qua.
-- **Ô không bị chặn nhưng không thể đến:** ô hợp lệ về địa hình, nhưng mọi đường từ điểm xuất phát đều bị ngăn.
-- **Ô có thể đến:** có ít nhất một đường hợp lệ từ điểm xuất phát tới ô.
-- **Ô có đường đi nhưng chi phí cao:** với bài toán tối ưu, ô ấy hợp lệ dù không nằm trên đường tối ưu.
+- **Blocked cell:** the cell itself is invalid to stand on or pass through.
+- **Unblocked but unreachable cell:** valid terrain, yet every path from the start is blocked.
+- **Reachable cell:** at least one valid path reaches it from the start.
+- **Reachable cell with high cost:** in optimization problems, it is valid even if it does not lie on an optimal path.
 
-Bài này trình bày mô hình trạng thái, công thức chuyển, chứng minh đúng, xử lý biên, nén bộ nhớ, đếm số đường đi bằng `BigInteger`, tìm đường đi chi phí nhỏ nhất và phục dựng đường đi trong Java 17+. Trọng tâm là **đọc đúng trạng thái hợp lệ, không cho trạng thái bị chặn đóng góp vào đáp án**.
+This lesson covers state modeling, transition formulas, correctness proofs, boundary handling, memory compression, path counting with `BigInteger`, minimum-cost path finding, and path reconstruction in Java 17+. The focus is on **reading only valid states and preventing blocked states from contributing to the answer**.
 
-## 1. Đặc tả và giả thiết chuyển động
+## 1. Specification and Movement Assumptions
 
-Cho bảng `blocked[R][C]`:
+Given grid `blocked[R][C]`:
 
-- `blocked[r][c] = true`: ô tại hàng `r`, cột `c` bị chặn, không được đi vào.
-- `blocked[r][c] = false`: ô có thể sử dụng.
-- Điểm xuất phát `S=(0,0)`, đích `T=(R-1,C-1)`.
-- Một bước hợp lệ từ `(r,c)` chỉ đi đến **`(r,c+1)`** hoặc **`(r+1,c)`**, nếu ô đích nằm trong bảng và không bị chặn.
-- Không đi lên, trái hoặc chéo; không đứng lại để tạo thêm đường đi.
-- Mỗi đường đi là một **chuỗi bước** hợp lệ từ S đến T. Hai chuỗi bước khác nhau được tính là hai đường đi, ngay cả khi tổng chi phí bằng nhau.
+- `blocked[r][c] = true`: cell at row `r`, column `c` is blocked and cannot be entered.
+- `blocked[r][c] = false`: cell is usable.
+- Start `S=(0,0)`, target `T=(R-1,C-1)`.
+- A valid step from `(r,c)` goes only to **`(r,c+1)`** or **`(r+1,c)`**, provided the target cell is inside the grid and unblocked.
+- No moving up, left, or diagonally; no staying in place to create extra paths.
+- Each path is a valid **sequence of moves** from S to T. Two distinct move sequences count as two distinct paths, even if their total costs are equal.
 
-Ví dụ:
+Example:
 
 ```text
 S  .  .
@@ -31,52 +31,52 @@ S  .  .
 
 S = (0,0)
 T = (2,2)
-# = ô bị chặn
-. = ô có thể đi
+# = blocked cell
+. = open cell
 ```
 
-Có đúng hai đường đi hợp lệ:
+There are exactly two valid paths:
 
 ```text
 RRDD: (0,0) -> (0,1) -> (0,2) -> (1,2) -> (2,2)
 DDRR: (0,0) -> (1,0) -> (2,0) -> (2,1) -> (2,2)
 ```
 
-Ở đây `R` trong chuỗi bước nghĩa là **right** (sang phải), `D` nghĩa là **down** (xuống). Ký hiệu `R` trong `R × C` lại biểu thị **số hàng**; hai ý nghĩa được phân biệt theo ngữ cảnh.
+Here `R` in the move sequence stands for **right**, and `D` for **down**. The symbol `R` in `R × C` denotes the **number of rows**; context distinguishes the two meanings.
 
-Với lưới không có vật cản, mọi đường từ `(0,0)` tới `(R-1,C-1)` gồm đúng `R-1` bước xuống và `C-1` bước phải. Số cách là `binomial(R+C-2,R-1)`. Có vật cản thì **không thể chỉ dùng công thức này** mà bỏ qua vị trí bị chặn.
+On an unobstructed grid, every path from `(0,0)` to `(R-1,C-1)` consists of `R-1` down steps and `C-1` right steps, giving `binomial(R+C-2,R-1)` ways. With obstacles, **you cannot just apply this formula** and ignore blocked positions.
 
-## 2. Định nghĩa trạng thái đếm đường đi
+## 2. State Definition for Counting Paths
 
-Đặt `ways[r][c]` là **số đường đi hợp lệ từ S đến ô `(r,c)`**, với giả thiết chỉ đi phải/xuống.
+Let `ways[r][c]` be the **number of valid paths from S to cell `(r,c)`**, assuming only right/down moves.
 
-Công thức:
+Formula:
 
 ```text
-Nếu ô (r,c) bị chặn:
+If cell (r,c) is blocked:
     ways[r][c] = 0
 
-Nếu (r,c) = (0,0) và không bị chặn:
+If (r,c) = (0,0) and unblocked:
     ways[0][0] = 1
 
-Nếu (r,c) không bị chặn và khác S:
+If (r,c) is unblocked and not S:
     ways[r][c] =
         (r > 0 ? ways[r-1][c] : 0)
       + (c > 0 ? ways[r][c-1] : 0)
 ```
 
-**Vì sao cộng hai nguồn?** Mỗi đường đi tới ô `(r,c)` khác S có **bước cuối** từ đúng một trong hai ô:
+**Why add the two sources?** Every path to `(r,c)` other than S takes its **last step** from exactly one of two cells:
 
-1. Từ `(r-1,c)` đi xuống, nếu `r>0`.
-2. Từ `(r,c-1)` đi sang phải, nếu `c>0`.
+1. From `(r-1,c)` moving down, if `r>0`.
+2. From `(r,c-1)` moving right, if `c>0`.
 
-Hai tập đường này **không giao nhau** vì bước cuối khác nhau. Mỗi đường hợp lệ tới ô trước có thể nối thêm một bước vào ô hiện tại khi ô hiện tại không bị chặn. Do đó số đường đến ô hiện tại bằng **tổng** số đường từ hai ô trước. Nếu ô hiện tại bị chặn, **không đường nào được kết thúc hoặc đi xuyên qua ô đó**, nên giá trị phải là 0 bất kể hai ô trước có bao nhiêu đường.
+These two path sets are **disjoint** because their last steps differ. Every valid path to a predecessor can extend by one step into the current cell when the current cell is unblocked. Thus the count at the current cell equals the **sum** of paths from both predecessors. If the current cell is blocked, **no path may end at or pass through it**, so its value must be 0 regardless of how many paths reached its predecessors.
 
-**Vì sao khởi tạo bằng 1 ở S?** Có một cách bắt đầu tại S mà chưa thực hiện bước nào: **đường rỗng** tới chính điểm xuất phát. Giá trị 1 là đơn vị đếm giúp các ô cạnh S nhận đúng một đường đầu tiên. Nếu S bị chặn thì `ways[0][0]=0`, không phải 1.
+**Why initialize S to 1?** There is one way to start at S without taking any step: the **empty path** to the starting cell itself. The value 1 acts as the counting identity so cells adjacent to S receive one initial path. If S is blocked, `ways[0][0]=0`, not 1.
 
-## 3. Bảng ví dụ và cách điền
+## 3. Example Table and Filling Process
 
-Xét lưới 3 × 3 có vật cản ở giữa:
+Consider a `3 × 3` grid with a center obstacle:
 
 ```text
 blocked:            ways:
@@ -85,34 +85,34 @@ blocked:            ways:
 .  .  .             1  1  2
 ```
 
-Diễn giải theo thứ tự từ trên xuống dưới, trái sang phải:
+Reading top-to-bottom, left-to-right:
 
-- `ways[0][0]=1`: điểm bắt đầu không bị chặn.
-- Hàng đầu không có nguồn từ trên, nên `ways[0][1]=1`, `ways[0][2]=1`.
-- `ways[1][0]=1`: đến từ ô `(0,0)`.
-- `ways[1][1]=0`: ô bị chặn; **không** cộng `ways[0][1]` và `ways[1][0]`.
+- `ways[0][0]=1`: start cell is unblocked.
+- First row has no source above, so `ways[0][1]=1`, `ways[0][2]=1`.
+- `ways[1][0]=1`: reached from `(0,0)`.
+- `ways[1][1]=0`: blocked cell; do **not** add `ways[0][1]` and `ways[1][0]`.
 - `ways[1][2]=ways[0][2]+ways[1][1]=1+0=1`.
 - `ways[2][1]=ways[1][1]+ways[2][0]=0+1=1`.
 - `ways[2][2]=ways[1][2]+ways[2][1]=1+1=2`.
 
-Đáp án là **2** đường, đúng với hai chuỗi `RRDD` và `DDRR` ở trên. Điều này cũng minh họa rằng **trạng thái bị chặn không đóng góp đường đi cho trạng thái khác**.
+The answer is **2** paths, matching `RRDD` and `DDRR` above. This also illustrates that **a blocked state contributes no paths to other states**.
 
-### Không thể tới không đồng nghĩa bị chặn
+### Unreachable does not mean blocked
 
-Xét bảng:
+Consider the grid:
 
 ```text
 S  #  .
 #  .  T
 ```
 
-Các ô `(0,2)`, `(1,1)`, `(1,2)` không bị chặn nhưng đều **không có đường từ S tới**. Giá trị DP của chúng vẫn bằng **0**, trong khi `blocked=false`. Đừng biến mọi ô có `ways=0` thành vật cản: một trạng thái có thể hợp lệ nhưng không thể tiếp cận.
+Cells `(0,2)`, `(1,1)`, and `(1,2)` are unblocked yet **have no path from S**. Their DP values are still **0**, while `blocked=false`. Do not conflate every cell with `ways=0` as an obstacle: a state can be valid yet unreachable.
 
-Tương tự, nếu đích không bị chặn nhưng mọi đường tới đích đều bị cắt, **số đường bằng 0**; đây không phải một lỗi tính toán.
+Similarly, if the destination is unblocked yet all paths to it are cut off, **the path count is 0**; that is not a calculation error.
 
-## 4. Cài đặt DP hai chiều và bất biến
+## 4. 2D DP Implementation and Invariant
 
-Giả mã:
+Pseudocode:
 
 ```text
 ALGORITHM COUNT_PATHS_2D(blocked)
@@ -140,19 +140,19 @@ ALGORITHM COUNT_PATHS_2D(blocked)
 END ALGORITHM
 ```
 
-**Bất biến khi điền bảng:** trước khi tính ô `(r,c)` theo thứ tự hàng trước, cột sau, mọi trạng thái từ **hàng trước** và từ **cột bên trái ở hàng hiện tại** đã có số đường đúng; các trạng thái bị chặn trong vùng đã xử lý đều có giá trị 0.
+**Table-filling invariant:** before computing `(r,c)` in row-major order, every state from the **previous row** and from **columns to the left in the current row** already holds its exact path count; blocked states in the processed region hold 0.
 
-Mỗi ô chỉ phụ thuộc vào **phía trên** và **bên trái**, nên thứ tự duyệt là một **thứ tự topo** của đồ thị phụ thuộc. Không có đường đi nào quay về ô cũ vì tổng `r+c` tăng đúng 1 sau mỗi bước. Bởi vậy, quy hoạch động có thể giải trong **một lần duyệt**, không cần tìm kiếm lặp hoặc thuật toán đường đi tổng quát.
+Each cell depends only on **above** and **left**, so this scan order is a **topological order** of the dependency graph. No path can return to an earlier cell because `r+c` increases by 1 on every move. Therefore DP solves the problem in a **single pass** without iterative search or general shortest-path algorithms.
 
-**Chứng minh đúng bằng quy nạp:** xét chỉ số `r+c`. Cơ sở là S, có một đường rỗng nếu không bị chặn. Giả sử tất cả ô có tổng chỉ số nhỏ hơn `r+c` đã đúng. Mỗi đường tới ô `(r,c)` không bị chặn có bước cuối duy nhất từ trên hoặc trái, hai ô này có tổng chỉ số nhỏ hơn. Tổng số đường đúng bằng công thức truy hồi. Nếu bị chặn, không thể tồn tại đường hợp lệ tới ô ấy, nên bằng 0. Quy nạp chứng minh mọi ô và đặc biệt ô đích đúng.
+**Proof of correctness by induction:** induct on `r+c`. Base case is S, having one empty path if unblocked. Assume all cells with smaller coordinate sum than `r+c` are correct. Every path to an unblocked cell `(r,c)` has a unique last step from above or left, both having smaller coordinate sum. The total count matches the recurrence. If blocked, no valid path can reach that cell, so 0 is exact. By induction, all cells—and specifically the target—are correct.
 
-**Tính kết thúc:** hai vòng chạy qua hữu hạn `R*C` ô, không có đệ quy; thuật toán luôn dừng khi bảng hợp lệ.
+**Termination:** two loops iterate over finitely many `R*C` cells without recursion; the algorithm always terminates for valid grids.
 
-## 5. Rút gọn bộ nhớ xuống một hàng
+## 5. Compressing Memory Down to a Single Row
 
-Để tính số đường tới ô `(r,c)`, ta chỉ cần giá trị **ô trên từ hàng trước** và **ô trái vừa tính ở hàng hiện tại**. Không cần lưu tất cả các hàng DP, nếu chỉ yêu cầu **số đường tới đích**.
+To compute paths to `(r,c)`, we need only the **cell above from the previous row** and the **cell to the left just computed on the current row**. Storing all DP rows is unnecessary if only **the path count to the target** is required.
 
-Dùng mảng một chiều `ways[c]` dài C:
+Use a 1D array `ways[c]` of length `C`:
 
 ```text
 ALGORITHM COUNT_PATHS_1D(blocked)
@@ -177,87 +177,87 @@ ALGORITHM COUNT_PATHS_1D(blocked)
 END ALGORITHM
 ```
 
-**Vì sao hướng trái → phải bắt buộc trong công thức này?** Trước khi xử lý ô `(r,c)`:
+**Why is left-to-right mandatory here?** Right before processing `(r,c)`:
 
-- `ways[c]` còn giữ **số đường từ ô phía trên `(r-1,c)`** (hàng trước).
-- `ways[c-1]` đã được xử lý trong **hàng hiện tại**, nên là số đường từ ô bên trái.
-- Vì vậy `ways[c] += ways[c-1]` tương ứng với công thức 2D.
+- `ways[c]` still holds **the path count from above `(r-1,c)`** (previous row).
+- `ways[c-1]` has already been processed in the **current row**, holding the path count from the left.
+- Hence `ways[c] += ways[c-1]` matches the 2D recurrence.
 
-Khi gặp ô bị chặn, phải đặt **`ways[c]=0` ngay lập tức**, kể cả khi ô đó trước đây có nhiều đường từ hàng trên. Nếu chỉ `continue` mà không xóa ô, các ô ở hàng tiếp theo có thể đọc **số đường cũ từ một trạng thái giờ bị cấm** và đếm đường đi xuyên vật cản.
+Upon hitting a blocked cell, you must set **`ways[c]=0` immediately**, even if that column previously had many paths from the row above. If you merely `continue` without clearing the cell, cells in the next row would read **stale counts from a forbidden state** and count paths straight through obstacles.
 
-### Ví dụ trạng thái 1D
+### 1D state example
 
-Với vật cản giữa lưới 3 × 3:
+With a center obstacle on the `3 × 3` grid:
 
 ```text
-Khởi tạo:         [1, 0, 0]
-Sau hàng 0 (...): [1, 1, 1]
-Sau hàng 1 (.#.): [1, 0, 1]
-Sau hàng 2 (...): [1, 1, 2]
+Init:             [1, 0, 0]
+After row 0 (...): [1, 1, 1]
+After row 1 (.#.): [1, 0, 1]
+After row 2 (...): [1, 1, 2]
 ```
 
-Trên hàng 1, tại cột 1 bị chặn, giá trị `ways[1]` trước đó là 1 nhưng **phải bị thay bằng 0**. Tại cột 2, phép tính dựa vào `ways[2]` của hàng trên (1) và `ways[1]` của hàng hiện tại (0), thu được 1.
+On row 1, column 1 is blocked; `ways[1]` was 1 yet **must be overwritten with 0**. At column 2, the sum uses `ways[2]` from above (1) and `ways[1]` from the current row (0), giving 1.
 
-**Độ phức tạp số học:** cả bản 2D và 1D đều thực hiện O(RC) ô DP, mỗi ô chỉ cộng tối đa hai số; bản 2D có O(RC) **vị trí lưu**, bản 1D có O(C). Nếu dùng số nguyên tùy ý như `BigInteger`, thời gian của một phép cộng và số bit cần lưu tăng theo độ lớn của số đường; vì thế O(RC) là **số bước/cộng số học**, không mặc định là số phép bit hằng thời gian.
+**Arithmetic complexity:** both 2D and 1D evaluate `O(RC)` DP cells, adding at most two numbers per cell; 2D stores `O(RC)` entries while 1D stores `O(C)`. When using arbitrary-precision integers like `BigInteger`, addition time and bit storage scale with path count magnitude; thus `O(RC)` counts **steps/arithmetic additions**, not automatically constant-time bit operations.
 
-## 6. Số đường có thể vượt giới hạn số nguyên
+## 6. Path Counts Can Exceed Integer Limits
 
-Khi không có vật cản, số đường từ góc trên trái tới góc dưới phải là:
+Without obstacles, the number of paths from top-left to bottom-right is:
 
 ```text
 Choose(R + C - 2, R - 1)
 ```
 
-Với bảng đủ lớn, giá trị này tăng rất nhanh và có thể vượt `int`, `long`. Đếm bằng `int` rồi tràn sẽ dẫn đến số âm hoặc số không chính xác, mặc dù công thức DP đúng.
+For moderately large grids, this grows rapidly and exceeds `int` and `long`. Counting in `int` and overflowing yields negative or wrong numbers despite a right DP recurrence.
 
-Có ba lựa chọn theo đặc tả:
+There are three choices depending on specification:
 
-1. **Đếm chính xác:** dùng `java.math.BigInteger`. Đây là cách trong ví dụ Java bên dưới.
-2. **Đếm theo modulo M:** nếu đề bài yêu cầu kết quả `count mod M`, thực hiện cộng có kiểm soát modulo M. Không tự thêm modulo khi bài cần giá trị chính xác.
-3. **Bảo đảm giới hạn đầu vào:** chỉ dùng `long` nếu chứng minh/đặc tả bảo đảm kết quả không vượt giới hạn, hoặc kiểm tra tràn và báo lỗi phù hợp.
+1. **Exact count:** use `java.math.BigInteger`. That is used in the Java example below.
+2. **Count modulo M:** if the problem specifies `count mod M`, perform additions modulo M carefully. Never add modulo on your own when exact counts are required.
+3. **Guaranteed input bounds:** use `long` only when proven/specified not to overflow, or use overflow checks and report errors appropriately.
 
-**Không dùng `double` để lưu số đường chính xác**, vì số nguyên lớn không được biểu diễn chính xác bằng kiểu số thực dấu phẩy động.
+**Never use `double` to store exact path counts**, since large integers cannot be represented exactly in floating point.
 
-## 7. Khả năng đi đến đích: DP Boolean
+## 7. Reachability: Boolean DP
 
-Nếu bài chỉ hỏi **có tồn tại ít nhất một đường đi hay không**, ta không cần đếm chính xác mọi đường. Định nghĩa:
+If the problem only asks **whether at least one path exists**, we do not need to count all paths exactly. Define:
 
-`reachable[r][c] = true` khi có đường hợp lệ từ S đến ô `(r,c)`.
+`reachable[r][c] = true` when a valid path exists from S to `(r,c)`.
 
-Công thức:
+Formula:
 
 ```text
-Nếu ô bị chặn:
+If blocked:
     reachable[r][c] = false
 
-Nếu ô là S và không bị chặn:
+If cell is S and unblocked:
     reachable[0][0] = true
 
-Nếu ô khác S không bị chặn:
+If cell is unblocked and not S:
     reachable[r][c] =
         (r > 0 AND reachable[r-1][c])
         OR
         (c > 0 AND reachable[r][c-1])
 ```
 
-Đây là **cùng đồ thị phụ thuộc** với bài đếm, nhưng thay phép cộng số đường bằng **OR**. Với bài tồn tại đường, ô không thể tới và ô bị chặn đều có `reachable=false`; tuy nhiên, vẫn cần giữ **lưới blocked riêng** nếu phải phân biệt lý do.
+This has the **same dependency graph** as counting, replacing addition with **OR**. For reachability, unreachable cells and blocked cells both have `reachable=false`; however, keep the **separate `blocked` grid** if you need to tell the two reasons apart.
 
-Có thể nén Boolean DP xuống một hàng và quét trái → phải. Dù vậy, vì chỉ có hai hướng đi và trạng thái đơn điệu theo hàng/cột, việc dùng `BigInteger` để đếm rồi kiểm tra `count.signum()>0` cũng cho kết quả tồn tại đường — nhưng thường tốn tài nguyên hơn khi chỉ cần Boolean.
+Boolean DP can be compressed to one row scanned left-to-right. Even though with two moves and monotone state, counting with `BigInteger` and checking `count.signum()>0` also answers reachability—it usually costs far more resources than needed when only a Boolean is wanted.
 
-## 8. Đường đi chi phí nhỏ nhất với trạng thái bị chặn
+## 8. Minimum-Cost Path with Blocked States
 
-Một biến thể quan trọng: mỗi ô không bị chặn `(r,c)` có **chi phí đi vào `cost[r][c]`**, và cần tìm đường từ S đến T có **tổng chi phí nhỏ nhất**. Trong bài này, chi phí là số nguyên **không âm** và **bao gồm chi phí của cả ô xuất phát lẫn ô đích**.
+An important variant: each unblocked cell `(r,c)` has an **entry cost `cost[r][c]`**, and we want a path from S to T with **minimum total cost**. Here costs are **non-negative** integers and **include both the start cell and the destination cell**.
 
-Định nghĩa `best[r][c]` là **chi phí nhỏ nhất của một đường hợp lệ** từ S đến `(r,c)`. Nếu không có đường hoặc ô bị chặn, dùng **UNREACHABLE** riêng; **không dùng 0**, vì chi phí tối ưu có thể thật sự bằng 0.
+Define `best[r][c]` as the **minimum cost of a valid path** from S to `(r,c)`. When unreachable or blocked, use a distinct **UNREACHABLE** marker; **never use 0**, since an optimal cost could genuinely be 0.
 
 ```text
-Nếu ô (r,c) bị chặn:
+If (r,c) is blocked:
     best[r][c] = UNREACHABLE
 
-Nếu ô là S và không bị chặn:
+If (r,c) is S and unblocked:
     best[0][0] = cost[0][0]
 
-Nếu ô khác S và không bị chặn:
+If (r,c) is unblocked and not S:
     candidates <- all reachable predecessors
                   among best[r-1][c], best[r][c-1]
 
@@ -268,9 +268,9 @@ Nếu ô khác S và không bị chặn:
     END IF
 ```
 
-**Không cộng vào một giá trị vô cực bằng mã số mà không kiểm tra.** Ví dụ nếu dùng `Integer.MAX_VALUE` biểu diễn UNREACHABLE, phép `INF + cost` có thể tràn rồi tạo ra một số âm cực nhỏ, vô tình biến một ô không thể tới thành ô có đường rất “rẻ”. Mã Java dùng `null` **chỉ trong bảng nội bộ** để biểu diễn không tới được, và `BigInteger` cho chi phí để không phát sinh tràn số.
+**Never add to a numeric infinity sentinel without checking.** For instance, using `Integer.MAX_VALUE` as UNREACHABLE and computing `INF + cost` overflows into a huge negative number, turning an unreachable cell into a seemingly very "cheap" path. The Java code uses `null` **internally inside the table** for unreachable, and `BigInteger` for costs so overflow never occurs.
 
-### Ví dụ với vật cản giữa
+### Example with center obstacle
 
 ```text
 blocked:           cost:
@@ -279,59 +279,59 @@ blocked:           cost:
 .  .  .            5  2  1
 ```
 
-Chỉ có hai đường:
+Only two paths exist:
 
-| Chuỗi bước | Các ô đi qua, tính cả S và T | Tổng chi phí |
+| Move sequence | Visited cells, including S and T | Total cost |
 | --- | --- | ---: |
 | `RRDD` | `1 + 2 + 3 + 1 + 1` | **8** |
 | `DDRR` | `1 + 4 + 5 + 2 + 1` | 13 |
 
-Vậy chi phí nhỏ nhất là **8**, và một đường tối ưu là `RRDD`. Con số 8 **không phải số đường đi**; số đường đi ở cùng ví dụ là **2**. Không nhầm kết quả của DP đếm với DP tối ưu.
+Thus the minimum cost is **8**, and an optimal path is `RRDD`. The number 8 **is not the number of paths**; the path count on the same example is **2**. Do not confuse counting DP with optimization DP.
 
-### Truy vết đường đi chi phí nhỏ nhất
+### Reconstructing a minimum-cost path
 
-Để xuất chuỗi bước, ta có thể lưu `parent[r][c]`:
+To output the move sequence, store `parent[r][c]`:
 
-- `'D'`: đến ô hiện tại **từ phía trên** (bước cuối đi xuống).
-- `'R'`: đến ô hiện tại **từ bên trái** (bước cuối sang phải).
-- Không có parent ở S, ô bị chặn và ô không thể tới.
+- `'D'`: arrived at the current cell **from above** (last step went down).
+- `'R'`: arrived at the current cell **from the left** (last step went right).
+- No parent at S, blocked cells, or unreachable cells.
 
-Khi cả hai nguồn có cùng chi phí, chương trình chọn **nguồn trên trước** để kết quả xác định. Quy tắc này chỉ là phá hòa giữa các đường **đều tối ưu**, không ảnh hưởng tổng chi phí nhỏ nhất.
+When both sources tie in cost, the program prefers the **source above** for deterministic output. This only breaks ties among **equally optimal** paths and does not affect minimum total cost.
 
-Từ T, lần theo parent về S và **đảo ngược** chuỗi bước đã ghi. Vì mỗi bước ngược giảm `r+c` đúng 1, quy trình chắc chắn kết thúc khi parent hợp lệ.
+From T, trace `parent` back to S and **reverse** the recorded move string. Since every backward step decreases `r+c` by 1, the loop is guaranteed to stop when parents are valid.
 
-**Lưu ý quan trọng:** nén mảng chi phí xuống một hàng có thể giữ đúng **chi phí tối ưu**, nhưng nếu còn phải phục dựng một đường, không được tự động cho rằng giá trị cuối là đủ. Chương trình dưới đây giữ bảng `best` và `parent` 2D cho bài có yêu cầu xuất đường đi.
+**Important note:** compressing the cost array to a single row can preserve **optimal cost**, yet if you also must reconstruct a path, do not assume the final row alone holds enough data. The program below keeps 2D `best` and `parent` tables when path reconstruction is required.
 
-## 9. Chứng minh đúng của bài chi phí nhỏ nhất
+## 9. Proof of Correctness for Minimum-Cost Path
 
-Mọi đường tới ô `(r,c)` khác S đều đi từ ô trên hoặc ô trái ở bước cuối. Do đó một đường tới ô này có dạng:
+Any path to `(r,c)` other than S arrives from above or from the left on its final step. Thus a path to this cell has the form:
 
-`(đường tới một ô trước) + (bước đi vào ô hiện tại)`.
+`(path to a predecessor cell) + (step into current cell)`.
 
-Trong mọi đường hợp lệ đến từ cùng một ô trước, nếu phần đường trước **không tối ưu**, ta có thể thay nó bằng đường tới ô trước có chi phí nhỏ hơn mà vẫn giữ bước cuối hợp lệ; tổng chi phí toàn đường giảm. Vì vậy, chỉ cần xét **chi phí tối ưu của mỗi ô trước**.
+Among all valid paths coming through the same predecessor, if the prefix path were **not optimal**, replacing it with a cheaper path to that predecessor keeps the last step valid while lowering total cost. Therefore we only need the **optimal cost of each predecessor**.
 
-Với mỗi ô không bị chặn:
+For each unblocked cell:
 
 `best[r][c] = cost[r][c] + min(best[top],best[left])`
 
-với min chỉ xét những nguồn **reachable**. Nếu không có nguồn nào reachable, ô hiện tại không thể tới. Đây là **cấu trúc con tối ưu (optimal substructure)**.
+where `min` inspects only **reachable** sources. If neither source is reachable, the current cell is unreachable. This is **optimal substructure**.
 
-**Quy nạp theo r+c** tương tự bài đếm: S đúng theo định nghĩa; các ô phụ thuộc vào ô có tổng chỉ số nhỏ hơn đã được giải đúng; lựa chọn nhỏ nhất trong các nguồn hợp lệ tạo đường tối ưu. Vật cản có giá trị UNREACHABLE nên không được đi qua. Đến T, kết quả là chi phí tối ưu hoặc trạng thái không tồn tại đường.
+**Induction on `r+c`** mirrors counting: S is accurate by definition; cells depend on cells with smaller coordinate sum already solved accurately; taking the minimum among valid predecessors yields an optimal path. Obstacles stay UNREACHABLE and cannot be traversed. At T, the result is either the optimal cost or no-path.
 
-Với di chuyển chỉ phải/xuống, đồ thị trạng thái là **DAG** vì mỗi bước tăng `r+c`. Bản DP không cần Dijkstra. Nếu cho phép đi **lên, xuống, trái, phải** thì có thể xuất hiện chu trình; công thức phụ thuộc chỉ trên/trái **không còn đủ**, và bài toán đường đi tối thiểu phải được giải bằng mô hình đồ thị/thủ tục phù hợp với trọng số và điều kiện bài toán.
+With right/down moves only, the state graph is a **DAG** because each step increases `r+c`. DP needs no Dijkstra here. If moving **up, down, left, right** were permitted, cycles could occur; the above/left recurrence would **no longer suffice**, requiring a graph model/algorithm matching the weights and problem rules.
 
-## 10. Java 17+: đếm 2D, đếm 1D và tìm đường rẻ nhất
+## 10. Java 17+: 2D Counting, 1D Counting, and Cheapest Path
 
-Chương trình đầy đủ sau sử dụng:
+The complete program below uses:
 
-- `boolean[][] blocked` cho bản đồ vật cản.
-- `BigInteger` cho số đường đi chính xác, kể cả khi vượt `long`.
-- `BigInteger[][] best` và `char[][] parent` cho chi phí tối thiểu cùng một đường tối ưu.
-- `Optional<Route>` cho kết quả có/không đường; không dùng một chi phí đặc biệt để giả vờ không có nghiệm.
-- Kiểm tra bảng chữ nhật, ô `null`, chi phí không âm và kích thước tương ứng.
-- Hướng quét từ trên xuống, trái sang phải; cập nhật ô bị chặn **trước** khi cộng/tối ưu.
+- `boolean[][] blocked` for the obstacle map.
+- `BigInteger` for exact path counts, even beyond `long`.
+- `BigInteger[][] best` and `char[][] parent` for minimum cost and one optimal path.
+- `Optional<Route>` for path-found / no-path instead of using a magic cost sentinel to pretend there is no solution.
+- Checks for rectangular grids, `null` rows/arrays, non-negative costs, and matching dimensions.
+- Top-to-bottom, left-to-right scan; handling blocked cells **before** adding/optimizing.
 
-Tạo tệp **`BlockedGridPathsDemo.java`**:
+Create file **`BlockedGridPathsDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -458,16 +458,16 @@ public class BlockedGridPathsDemo {
                 BigInteger left = c > 0 ? best[r][c - 1] : null;
 
                 if (up == null && left == null) {
-                    continue; // Ô mở nhưng không thể đến.
+                    continue; // Open cell but unreachable.
                 }
 
                 if (up != null &&
                         (left == null || up.compareTo(left) <= 0)) {
                     best[r][c] = up.add(current);
-                    parent[r][c] = 'D'; // Bước cuối đi xuống.
+                    parent[r][c] = 'D'; // Last step went down.
                 } else {
                     best[r][c] = left.add(current);
-                    parent[r][c] = 'R'; // Bước cuối sang phải.
+                    parent[r][c] = 'R'; // Last step went right.
                 }
             }
         }
@@ -557,14 +557,14 @@ public class BlockedGridPathsDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac BlockedGridPathsDemo.java
 java BlockedGridPathsDemo
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 center2D=2
@@ -581,113 +581,113 @@ tieCount=2
 tieMin=3 moves=RD
 ```
 
-### Giải thích các kết quả
+### Explaining the results
 
-- `center2D` và `center1D` đều bằng **2**: hai phiên bản lưu trữ khác nhau nhưng cùng công thức đếm.
-- `centerMin=8 moves=RRDD`: đường phía trên chi phí 8, đường phía dưới chi phí 13; vì vậy chương trình chọn chuỗi `RRDD`.
-- `noPathCount=0`: cả ô ngay bên phải và ngay phía dưới S đều bị chặn. Đích không bị chặn nhưng **không thể tiếp cận**; `cheapestPath` trả `none`.
-- `startBlocked=0`: ô xuất phát không được đi vào, nên không có đường.
-- `oneCellCount=1`: với bảng một ô không bị chặn, đường rỗng từ S đến chính T được tính là một đường. Chi phí tối ưu bằng chi phí ô duy nhất là 7, với `moves=(empty)`.
-- `emptyGrid` và `zeroColumns` trả 0 vì không có ô bắt đầu và đích. Mã chấp nhận bảng không có hàng hoặc có hàng nhưng không có cột.
-- `tieCount=2`: lưới 2 × 2 toàn ô mở có hai chuỗi `RD`, `DR`. Mọi chi phí ô đều là 1, nên chi phí nhỏ nhất bằng 3 cho cả hai. Vì phá hòa **ưu tiên nguồn trên**, chương trình phục dựng `RD`.
+- `center2D` and `center1D` are both **2**: different storage layouts, identical counting formula.
+- `centerMin=8 moves=RRDD`: upper route costs 8, lower route costs 13; thus the program chooses `RRDD`.
+- `noPathCount=0`: both the cell right of S and below S are blocked. Target is unblocked yet **unreachable**; `cheapestPath` returns `none`.
+- `startBlocked=0`: the start cell cannot be entered, so zero paths exist.
+- `oneCellCount=1`: for a single unblocked cell, the empty path from S to T itself counts as one path. Optimal cost equals the single cell's cost 7, with `moves=(empty)`.
+- `emptyGrid` and `zeroColumns` return 0 because no start and end cells exist. The code accepts grids with 0 rows or rows with 0 columns.
+- `tieCount=2`: an open `2 × 2` grid has two sequences `RD`, `DR`. All cell costs are 1, so minimum cost is 3 for both. Because tie-breaking **prefers the source above**, the program reconstructs `RD`.
 
-**Chi phí và giới hạn:** đếm hai chiều giữ O(RC) đối tượng `BigInteger`; đếm một chiều giữ O(C) tham chiếu `BigInteger`. Tìm đường tối ưu có phục dựng dùng O(RC) cho hai bảng `best` và `parent`. Phần đếm và tối ưu đều đi qua O(RC) ô; chi phí phép cộng số lớn phụ thuộc số bit của số đường/chi phí.
+**Costs and limits:** 2D counting holds `O(RC)` `BigInteger` objects; 1D counting holds `O(C)` `BigInteger` references. Optimal path with reconstruction uses `O(RC)` for `best` and `parent`. Both counting and optimization visit `O(RC)` cells; big-integer addition cost scales with bit length of path counts/costs.
 
-## 11. Khi một chiều chưa đủ để phục dựng đường
+## 11. When One Dimension Is Not Enough to Reconstruct a Path
 
-Đối với bài **chỉ đếm số cách** hoặc **chỉ tìm chi phí nhỏ nhất**, công thức dựa trên trên/trái cho phép nén về một hàng. Nhưng nếu cần xuất **đường đi cụ thể**, chỉ lưu mảng `best[c]` thường làm mất thông tin về **ô trước** đã tạo ra giá trị tối ưu ở các hàng cũ.
+For **counting only** or **minimum cost only**, the above/left recurrence compresses to one row. However, if a **specific path** must be output, keeping only `best[c]` discards which **predecessor** produced optimal values on earlier rows.
 
-Những cách xử lý:
+Options to handle this:
 
-1. **Giữ bảng parent 2D**, như Java ở trên, cùng bảng chi phí hoặc với đủ thông tin để phục dựng.
-2. **Lưu toàn bộ bảng DP** khi kích thước cho phép; từ ô đích truy ngược theo các trạng thái đạt công thức tối ưu.
-3. **Tính lại các phần DP** khi phục dựng, đánh đổi thêm thời gian để giảm bộ nhớ; phải thiết kế/chứng minh riêng.
-4. Nếu chỉ cần **một đường bất kỳ** thay vì đường tối ưu, có thể lưu predecessor tại lần đầu reachable cho từng ô, nhưng vẫn cần đủ thông tin để tái dựng đường; không được tự nhận rằng mảng đếm một chiều đã lưu sẵn đường.
+1. **Keep a 2D `parent` table**, as in the Java above, alongside costs or enough info for reconstruction.
+2. **Store the full DP table** when sizes allow; trace backwards from the target across states satisfying the optimal transition.
+3. **Recompute portions of DP** during reconstruction, trading extra time for less memory; must be designed and proved separately.
+4. If only **any valid path** is needed rather than an optimal one, record a predecessor the first time each cell becomes reachable, though enough info must still be kept to rebuild the path; do not assume the 1D count array stores a path already.
 
-**Không nhầm “có ít bộ nhớ” với “đủ dữ liệu cho mọi dạng đầu ra”.** Việc nén DP phải căn cứ đồng thời vào **công thức chuyển** và **kết quả mà đề bài yêu cầu xuất**.
+**Do not confuse "uses little memory" with "retains enough data for every output type".** DP compression must match both the **transition recurrence** and the **requested outputs**.
 
-## 12. Các trường hợp biên và biến thể
+## 12. Edge Cases and Variants
 
-| Trường hợp | Đếm đường đi | Tìm chi phí nhỏ nhất |
+| Case | Path count | Minimum cost |
 | --- | --- | --- |
-| Bảng rỗng hoặc 0 cột | 0 | Không có đường. |
-| S hoặc T bị chặn | 0 | Không có đường. |
-| Bảng 1 × 1, ô mở | 1 đường rỗng | Chi phí của chính ô đó. |
-| Ô mở nhưng mọi đường đến đều bị chặn | 0 tại ô đó | UNREACHABLE tại ô đó. |
-| Một hàng hoặc một cột, mọi ô mở | 1 | Tổng chi phí các ô trên đường duy nhất. |
-| Tất cả ô mở | Hệ số tổ hợp `C(R+C-2,R-1)` | DP min từ trên/trái. |
-| Có nhiều đường cùng rẻ nhất | Đếm mọi đường hợp lệ, không chỉ tối ưu | Phá hòa tùy quy tắc nếu cần xuất một đường. |
-| Cho phép đi chéo | Cần thêm trạng thái `(r-1,c-1)` vào công thức | Cũng cần xét đường chéo và điều kiện ô hợp lệ. |
-| Cho phép di chuyển bốn hướng | Công thức hai nguồn trên/trái không đủ | Mô hình đồ thị có thể có chu trình; chọn thuật toán phù hợp. |
+| Empty grid or 0 columns | 0 | No path. |
+| S or T blocked | 0 | No path. |
+| `1 × 1` grid, open cell | 1 empty path | Cost of that single cell. |
+| Open cell yet all paths to it blocked | 0 at that cell | UNREACHABLE at that cell. |
+| Single row or single column, all open | 1 | Sum of cell costs along the unique path. |
+| All cells open | Binomial `C(R+C-2,R-1)` | Min DP from above/left. |
+| Multiple cheapest paths | Count all valid paths, not just optimal ones | Break ties per rule if returning one path. |
+| Diagonal moves allowed | Add `(r-1,c-1)` to recurrence | Also check diagonal and cell validity. |
+| Four-directional movement allowed | Two-source above/left formula is insufficient | Graph may have cycles; pick suitable algorithm. |
 
-### Vật cản động
+### Dynamic obstacles
 
-Nếu một vật cản được thêm hoặc xóa **sau khi đã tính DP**, không thể chỉ sửa `ways[r][c]` ở ô đó rồi coi các ô phía sau vẫn đúng. Mọi trạng thái có thể **phụ thuộc** vào ô thay đổi có khả năng bị ảnh hưởng. Với bài chỉ đi phải/xuống, vùng ảnh hưởng nằm ở các ô có hàng/cột **không nhỏ hơn** tọa độ thay đổi, dù không phải ô nào cũng nhất thiết đổi giá trị.
+If an obstacle is added or removed **after DP was computed**, you cannot just patch `ways[r][c]` at that cell and assume later cells stay valid. Every state that can **depend** on the changed cell may be affected. With right/down movement only, the affected region consists of cells with row and column **no smaller than** the changed coordinates, though not every cell's value necessarily changes.
 
-Nếu có rất nhiều truy vấn bật/tắt vật cản, chạy lại O(RC) cho mỗi truy vấn có thể đắt. Khi ấy cần tìm cấu trúc dữ liệu hoặc thuật toán cập nhật phù hợp với kích thước, số truy vấn và dạng di chuyển. Không được áp dụng nguyên xi một bảng DP tĩnh cho dữ liệu đã thay đổi mà không cập nhật phụ thuộc.
+If there are many queries toggling obstacles, rerunning `O(RC)` per query can be slow. Then look for data structures or update algorithms suited to grid size, query count, and move rules. Never apply a static DP table verbatim to mutated data without updating dependencies.
 
-### Nhiều điểm xuất phát hoặc đích
+### Multiple starts or targets
 
-Nếu đề bài cho nhiều điểm bắt đầu, có thể khởi tạo số đường của mỗi nguồn phù hợp, nhưng cần xác định **có đếm đường đi độ dài 0 ở từng nguồn không**, có được đi qua các nguồn khác hay không, và liệu các nguồn có thể nhận đóng góp từ những nguồn phía trước không. Tương tự, nhiều điểm đích cần xác định cách tổng hợp đầu ra. Công thức cơ bản ở bài này giả định **duy nhất S=(0,0)** và **duy nhất T=(R-1,C-1)**.
+If a problem gives multiple starting points, you can initialize path counts at each valid source, yet must clarify **whether 0-step paths at each source count**, whether paths may pass through other sources, and whether sources can receive contributions from earlier sources. Likewise, multiple targets require defining how outputs aggregate. The basic formula here assumes a **unique `S=(0,0)`** and **unique `T=(R-1,C-1)`**.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-1. **Không gán 0 khi gặp ô bị chặn.** Trong DP nén một hàng, giá trị còn lưu từ hàng trước có thể khiến thuật toán đếm đường xuyên vật cản.
-2. **Khởi tạo S=1 dù S bị chặn.** Phải xét `blocked[0][0]`; nếu S bị chặn thì không có đường.
-3. **Trả 1 với mọi bảng 1×1.** Chỉ đúng khi ô duy nhất không bị chặn; nếu bị chặn, số đường là 0.
-4. **Không phân biệt ô bị chặn và ô không thể tới.** Cả hai có `ways=0`, nhưng tính hợp lệ về địa hình khác nhau.
-5. **Cộng nhầm từ ô dưới hoặc ô phải** trong công thức từ S tới T khi chỉ được di chuyển xuống/phải.
-6. **Duyệt một hàng 1D từ phải sang trái.** Ô `ways[c-1]` chưa phải giá trị hàng hiện tại, phá công thức.
-7. **Đếm cả ô chéo** dù đề chỉ cho đi phải và xuống; sẽ thừa đường đi.
-8. **Quên kiểm tra ranh giới hàng/cột**, dẫn đến chỉ số âm hoặc vượt mảng.
-9. **Dùng 0 làm dấu UNREACHABLE trong bài chi phí.** Chi phí hợp lệ có thể bằng 0; phải dùng một trạng thái phân biệt.
-10. **Cộng với INF không kiểm tra**, làm tràn số hoặc tạo “chi phí âm tốt nhất” từ trạng thái không thể tới.
-11. **Dùng `int` cho số đường khi kết quả lớn** và âm thầm tràn.
-12. **Nhầm số đường với chi phí đường đi**: cùng một bảng có thể có hai đường nhưng đường tối ưu chi phí 8.
-13. **Bỏ qua chi phí ô xuất phát** khi đặc tả yêu cầu tính tất cả ô đi qua.
-14. **Tuyên bố DP một chiều có thể phục dựng đường mà không lưu gì thêm.** Giá trị cuối không chứa đủ thông tin về các bước đã chọn.
-15. **Cho phép đi bốn hướng nhưng vẫn dùng công thức DAG hai nguồn.** Khi có chu trình, công thức và thứ tự quét phải được xem lại.
-16. **Không kiểm tra bảng ragged** (các hàng dài khác nhau) mà vẫn dùng `C=blocked[0].length`.
-17. **Xử lý mỗi ô bị chặn như chỉ có chi phí rất cao**: một ô bị chặn là **không hợp lệ**, không phải được phép đi qua nếu không còn lựa chọn nào khác.
+1. **Not assigning 0 when encountering a blocked cell.** In 1D DP, stale values from the previous row let the algorithm count paths straight through obstacles.
+2. **Initializing `S=1` even when S is blocked.** Must check `blocked[0][0]`; if S is blocked, zero paths exist.
+3. **Returning 1 for every `1×1` grid.** True only when the sole cell is open; if blocked, count is 0.
+4. **Conflating blocked cells with unreachable cells.** Both have `ways=0`, yet terrain validity differs.
+5. **Adding from below or right wrongly** in an S-to-T recurrence when moves are only down/right.
+6. **Iterating 1D row right-to-left.** `ways[c-1]` is not yet the current row's value, breaking the formula.
+7. **Counting diagonal neighbors** when only right and down moves are allowed; overcounts paths.
+8. **Forgetting row/column bounds checks**, causing negative indices or out-of-bounds access.
+9. **Using 0 as UNREACHABLE in cost problems.** Valid costs can equal 0; use a distinct state.
+10. **Adding to INF unchecked**, overflowing or creating "best negative cost" paths from unreachable states.
+11. **Using `int` for path counts when results are large**, overflowing silently.
+12. **Confusing path count with path cost**: the same grid can have 2 paths while the optimal path costs 8.
+13. **Omitting the start cell's cost** when the spec includes all traversed cells.
+14. **Claiming 1D DP can reconstruct a path without extra storage.** The final values lack information about chosen steps.
+15. **Allowing 4-directional moves while keeping the two-source DAG formula.** With cycles, the recurrence and scan order must be reconsidered.
+16. **Not validating ragged grids** (rows of different lengths) while assuming `C=blocked[0].length`.
+17. **Treating blocked cells as merely very high cost**: a blocked cell is **invalid**, not permissible as a last resort.
 
-## 14. Bài tập tự luyện có lời giải
+## 14. Self-Practice Exercises with Solutions
 
-**Câu 1.** Với lưới 3 × 3 có ô giữa `(1,1)` bị chặn, chỉ đi phải/xuống, có bao nhiêu đường từ `(0,0)` tới `(2,2)`? **Đáp án:** 2 đường, `RRDD` và `DDRR`; không đường nào đi qua ô giữa.
+**Question 1.** On a `3 × 3` grid with center cell `(1,1)` blocked, moving only right/down, how many paths go from `(0,0)` to `(2,2)`? **Answer:** 2 paths, `RRDD` and `DDRR`; neither passes through the center cell.
 
-**Câu 2.** Trong cùng lưới, vì sao `ways[1][1]=0` dù cả ô trên và ô trái đều có một đường? **Đáp án:** vì chính ô `(1,1)` bị chặn; không đường hợp lệ nào được đi vào ô đó.
+**Question 2.** In that same grid, why is `ways[1][1]=0` even though both the cell above and cell to the left have 1 path? **Answer:** because cell `(1,1)` itself is blocked; no valid path may enter it.
 
-**Câu 3.** Với `blocked=[[false,true],[true,false]]`, đích không bị chặn. Số đường bằng bao nhiêu? **Đáp án:** 0. Cả hai bước đầu tiên đều dẫn tới vật cản nên không thể rời S một cách hợp lệ.
+**Question 3.** With `blocked=[[false,true],[true,false]]`, the destination is open. What is the path count? **Answer:** 0. Both first moves lead to obstacles, so leaving S validly is impossible.
 
-**Câu 4.** Vì sao `ways[c]=0` ngay khi xử lý vật cản là bắt buộc trong bản một chiều? **Đáp án:** vì giá trị `ways[c]` còn chứa số đường của ô ở hàng trước; giữ nó sẽ lan những đường bị cấm qua các ô phía dưới hoặc bên phải.
+**Question 4.** Why is `ways[c]=0` mandatory right when encountering an obstacle in the 1D version? **Answer:** because `ways[c]` still holds the path count of the cell in the row above; keeping it would propagate forbidden paths down or to the right.
 
-**Câu 5.** Một bảng 1 × 1 có ô duy nhất mở. Số đường từ S tới T là bao nhiêu? **Đáp án:** 1 đường có 0 bước. Nếu ô ấy bị chặn, số đường bằng 0.
+**Question 5.** A `1 × 1` grid has one open cell. How many paths go from S to T? **Answer:** 1 path with 0 steps. If that cell is blocked, path count is 0.
 
-**Câu 6.** Bảng 3 × 4 không có vật cản, chỉ đi xuống/phải. Số đường là bao nhiêu? **Đáp án:** `C(5,2)=10`, vì phải chọn vị trí cho hai bước xuống trong tổng 5 bước.
+**Question 6.** An unobstructed `3 × 4` grid, moving down/right only. How many paths exist? **Answer:** `C(5,2)=10`, choosing positions for two down steps out of 5 total steps.
 
-**Câu 7.** Với bảng chi phí và vật cản giữa ở mục 8, tại sao đường rẻ nhất là `RRDD`? **Đáp án:** tổng `1+2+3+1+1=8`, còn đường `DDRR` có tổng `1+4+5+2+1=13`. Không có đường khác.
+**Question 7.** With the cost table and center obstacle in Section 8, why is the cheapest path `RRDD`? **Answer:** sum `1+2+3+1+1=8`, whereas `DDRR` sums to `1+4+5+2+1=13`. No other paths exist.
 
-**Câu 8.** Nếu mọi ô có chi phí 0, có thể dùng `best=0` để biểu diễn không có đường? **Đáp án:** không. Một đường hợp lệ cũng có chi phí 0, nên cần UNREACHABLE riêng.
+**Question 8.** If every cell has cost 0, can `best=0` represent "no path"? **Answer:** no. A valid path also has cost 0, so a distinct UNREACHABLE marker is required.
 
-**Câu 9.** Nếu chỉ cần số đường chính xác trong bảng rất lớn, nên chọn kiểu số gì trong Java? **Đáp án:** `BigInteger` nếu không có giới hạn đủ nhỏ; nếu đề yêu cầu modulo thì làm đúng phép đếm modulo đã nêu.
+**Question 9.** If exact path counts are needed on a huge grid, what numeric type should Java use? **Answer:** `BigInteger` if no small bound is guaranteed; if the problem specifies modulo, perform exact modular counting as requested.
 
-**Câu 10.** Đếm bằng bảng 2D và một hàng 1D khác nhau về độ phức tạp ra sao? **Đáp án:** cùng O(RC) ô DP; bản 2D giữ O(RC) giá trị, bản 1D giữ O(C) giá trị, chưa tính độ dài bit của số lớn.
+**Question 10.** How do 2D table counting and 1D single-row counting compare in complexity? **Answer:** same `O(RC)` DP cells; 2D stores `O(RC)` values, 1D stores `O(C)` values, excluding big-integer bit lengths.
 
-**Câu 11.** Một bài cho phép đi sang trái, phải, lên và xuống. Có thể dùng công thức `ways[r][c]=ways[r-1][c]+ways[r][c-1]` không? **Đáp án:** không. Đồ thị có thể có chu trình và có thêm nguồn đi vào ô; cần đặc tả “đường” có cho đi lại không và chọn mô hình thuật toán phù hợp.
+**Question 11.** A problem allows moving left, right, up, and down. Can you use `ways[r][c]=ways[r-1][c]+ways[r][c-1]`? **Answer:** no. The graph can have cycles and additional incoming neighbors; specify whether "path" allows revisiting cells and choose a suitable algorithmic model.
 
-**Câu 12.** Nếu đề yêu cầu **chuỗi bước của đường rẻ nhất**, chỉ giữ `best[c]` cuối cùng đủ không? **Đáp án:** không mặc nhiên. Cần lưu parent/đường truy vết hoặc tổ chức tính lại DP để phục dựng.
+**Question 12.** If the problem asks for the **move string of the cheapest path**, is keeping only the final `best[c]` enough? **Answer:** not automatically. You need `parent`/traceback info or DP recomputation to reconstruct it.
 
-## 15. Checklist khi giải đường đi có trạng thái bị chặn
+## 15. Checklist for Solving Grid Paths with Blocked States
 
-1. **Mô hình:** xác định số hàng/cột, ô bị chặn, ô xuất phát/đích, hướng di chuyển.
-2. **Định nghĩa kết quả:** đếm đường, kiểm tra reachable, tối thiểu chi phí hay cần xuất một đường?
-3. **Điều kiện khởi tạo:** S bị chặn phải cho 0 đường/không có đường; S hợp lệ có một đường rỗng tới chính nó.
-4. **Công thức:** chỉ lấy từ **các trạng thái tiền nhiệm hợp lệ**. Đếm dùng cộng; tồn tại dùng OR; tối ưu dùng min.
-5. **Vật cản:** đặt 0 cho đếm/false cho reachable/UNREACHABLE cho min; không cho giá trị cũ lan qua ô bị chặn.
-6. **Thứ tự duyệt:** với chỉ đi phải/xuống, trên xuống và trái sang phải là thứ tự topo.
-7. **Nén 1D:** đọc ô trên **hàng cũ** và ô trái **hàng mới**; cập nhật vật cản đúng lúc.
-8. **Miền số:** số đường có thể vượt `long`; chi phí không thể tới phải có trạng thái riêng, tránh tràn.
-9. **Phục dựng:** nếu cần đường đi, chuẩn bị parent hoặc chiến lược truy vết đúng từ đầu.
-10. **Độ phức tạp:** đếm đủ thời gian O(RC) phép chuyển, bộ nhớ theo lựa chọn 2D/1D và chi phí số lớn.
-11. **Kiểm thử biên:** rỗng, 1×1, chặn S/T, chặn cả hai bước đầu, không có vật cản, một hàng/cột và nhiều đường cùng tối ưu.
+1. **Model:** identify rows/columns, blocked cells, start/end cells, and allowed move directions.
+2. **Output definition:** path count, reachability check, minimum cost, or outputting a path?
+3. **Initialization:** blocked S must give 0 paths / no path; valid S has one empty path to itself.
+4. **Formula:** draw only from **valid predecessor states**. Counting sums; existence ORs; optimization takes min.
+5. **Obstacles:** set 0 for counting / false for reachable / UNREACHABLE for min; never let stale values leak through a blocked cell.
+6. **Traversal order:** with right/down moves only, top-to-bottom and left-to-right is topological order.
+7. **1D compression:** read above from **old row** and left from **new row**; clear blocked cells on time.
+8. **Numeric range:** path counts can exceed `long`; unreachable costs need a distinct marker to avoid overflow.
+9. **Reconstruction:** if a path is needed, plan `parent` or traceback strategy from the start.
+10. **Complexity:** account for `O(RC)` transition steps, memory from 2D/1D choice, and big-integer cost.
+11. **Edge tests:** empty, `1×1`, blocked S/T, both initial steps blocked, no obstacles, single row/column, and tied optimal paths.
 
-**Ghi nhớ:** DP trên bảng với vật cản đúng khi mỗi trạng thái được tính từ **những tiền nhiệm thật sự hợp lệ**, và **ô bị chặn không phát sinh hay chuyển tiếp đường đi**. Đếm bằng một hàng giúp tiết kiệm bộ nhớ, nhưng phải xóa giá trị ô bị chặn đúng lúc. Với bài toán tối ưu, cần phân biệt **chi phí 0** và **không có đường**, đồng thời lưu thông tin truy vết nếu đề bài yêu cầu xuất đường đi.
+**Key Takeaway:** Grid DP with obstacles is correct when every state is computed from **genuinely valid predecessors**, and **blocked cells neither originate nor forward paths**. Single-row counting saves memory, provided blocked cells are cleared immediately. For optimization problems, distinguish **cost 0** from **no path**, and store reconstruction info whenever the problem asks to output a path.

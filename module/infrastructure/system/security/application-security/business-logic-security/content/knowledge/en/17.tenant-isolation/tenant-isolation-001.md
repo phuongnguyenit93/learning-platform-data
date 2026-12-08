@@ -1,219 +1,219 @@
-# Tenant identity resolution: xác định tenant trước khi xử lý nghiệp vụ
+# Tenant identity resolution: identifying the tenant before business processing
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Tenant Isolation** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **tenant identity resolution** là quá trình xác định tenant mà một request hoặc công việc đang yêu cầu thao tác, rồi kiểm chứng rằng nguồn gọi được phép hoạt động trong ngữ cảnh đó.
+In the **Tenant Isolation** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **tenant identity resolution** is the process of determining which tenant a request or job is requesting to operate on, and verifying that the calling source is permitted to act in that context.
 
-Tenant có thể là một tổ chức, cửa hàng hoặc đơn vị khách hàng dùng chung nền tảng. Nếu xác định sai tenant, một phép kiểm tra nghiệp vụ tưởng như hợp lệ có thể chạy trên dữ liệu, quyền hoặc hạn mức của tổ chức khác.
+A tenant can be an organization, store, or customer unit sharing the platform. If the tenant is resolved incorrectly, a seemingly valid business check may execute against another organization's data, permissions, or quotas.
 
-Ví dụ, một nhân viên có quyền duyệt hoàn tiền ở tenant A không được sử dụng quyền đó để duyệt refund của tenant B chỉ bằng cách đổi đường dẫn hoặc header.
+For example, an employee with permission to approve refunds in tenant A must not be able to use that permission to approve a refund in tenant B simply by changing the path or a header.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tenant selector, tenant đã được nhận diện và tenant context đã được kiểm chứng.
-- Xác định nguồn nào được cung cấp gợi ý tenant và nguồn nào có thẩm quyền ràng buộc tenant.
-- Giải quyết rõ trường hợp host, path, token hoặc message không thống nhất.
-- Tạo ngữ cảnh tenant bất biến cho từng lần thực thi và giữ đúng ngữ cảnh qua các lớp.
-- Ngăn nhầm tenant trong thread pool, kết nối cơ sở dữ liệu, cache, worker và retry.
-- Kiểm thử các tình huống giả tenant, thiếu tenant hoặc kế thừa ngữ cảnh cũ.
+- Distinguish between a tenant selector, an identified tenant, and a verified tenant context.
+- Determine which sources may provide a tenant hint and which sources have the authority to bind a tenant.
+- Clearly resolve cases where the host, path, token, or message conflict.
+- Create an immutable tenant context for each execution and preserve the correct context across layers.
+- Prevent tenant mix-ups in thread pools, database connections, caches, workers, and retries.
+- Test scenarios involving spoofed tenants, missing tenants, or inherited stale contexts.
 
-## 2. Ba câu hỏi thường bị gộp thành một
+## 2. Three questions that are often conflated
 
-| Câu hỏi | Ví dụ | Điều còn phải kiểm tra |
+| Question | Example | What still must be checked |
 |---|---|---|
-| Caller đang chọn tenant nào? | Path chứa tenant-b | Caller có được chọn tenant-b không |
-| Định danh đó ánh xạ tới tenant nội bộ nào? | Slug beta ánh xạ tới tenant-id-42 | Ánh xạ có hợp lệ, tenant còn hoạt động không |
-| Caller được hoạt động trong tenant đó không? | Membership của caller ở tenant-id-42 đang active | Có quyền thực hiện action trên đối tượng cụ thể không |
+| Which tenant is the caller selecting? | The path contains tenant-b | Is the caller allowed to select tenant-b? |
+| Which internal tenant does that identifier map to? | Slug beta maps to tenant-id-42 | Is the mapping valid, and is the tenant still active? |
+| Is the caller allowed to operate in that tenant? | The caller's membership in tenant-id-42 is active | Does the caller have permission to perform the action on the specific object? |
 
-Một giá trị xuất hiện trong URL, subdomain hay body mới là dữ liệu đầu vào. Nó chưa phải quyền hoạt động trong tenant.
+A value appearing in a URL, subdomain, or body is merely input data. It is not yet permission to operate in the tenant.
 
-Ngược lại, xác định được tenant hợp lệ và có membership vẫn chưa cho phép mọi hành động. Sau đó còn phải kiểm tra quyền theo action, object scope, trạng thái, hạn mức và các bất biến nghiệp vụ.
+Conversely, resolving a valid tenant and having a membership still does not permit every action. Permissions by action, object scope, state, quotas, and business invariants must still be checked afterward.
 
 ### 2.1. Tenant selector
 
-Selector là cách chỉ ra tenant mong muốn, ví dụ:
+A selector is a way of indicating the desired tenant, for example:
 
 ~~~text
 /tenants/acme/refunds
 acme.example.test
 X-Requested-Tenant: acme
-tenantId trong một command
+tenantId in a command
 ~~~
 
-Tùy hợp đồng endpoint, một số selector được chấp nhận, số khác bị từ chối hoặc không được dùng để định tuyến.
+Depending on the endpoint contract, some selectors are accepted, while others are rejected or not used for routing.
 
-Người dùng có nhiều membership có thể hợp lệ khi chủ động chọn tenant khác. Vấn đề bảo mật nằm ở việc server kiểm chứng lựa chọn đó, không phải ở việc mọi selector do client gửi đều bị cấm.
+A user with multiple memberships may legitimately select a different tenant proactively. The security issue lies in the server verifying that choice, not in prohibiting every client-sent selector.
 
-### 2.2. Định danh tenant chuẩn
+### 2.2. Canonical tenant identifier
 
-Hệ thống nên ánh xạ selector về một định danh nội bộ ổn định:
+The system should map the selector to a stable internal identifier:
 
 ~~~text
 tenant slug / custom domain / external organization reference
-    → bản ghi tenant có thẩm quyền
+    → authoritative tenant record
     → canonical tenantId
 ~~~
 
-Tên hiển thị hoặc slug có thể đổi. Định danh nội bộ và các quan hệ nghiệp vụ cần giữ được ý nghĩa qua việc đổi tên.
+Display names or slugs may change. Internal identifiers and business relationships must retain their meaning across renames.
 
-Không tự suy ra tenant chỉ bằng cách so tên công ty, miền email hoặc cắt một đoạn chuỗi từ objectId.
+Do not infer a tenant simply by comparing company names, email domains, or slicing a substring from an objectId.
 
-### 2.3. Tenant context đã được kiểm chứng
+### 2.3. Verified tenant context
 
-Một context có thể chứa:
+A context can contain:
 
 ~~~text
 canonical tenantId
-principal đang được xác thực
-nguồn ràng buộc/chọn tenant
-membership hoặc thẩm quyền dịch vụ được dùng
-phiên bản/hiệu lực liên quan
-requestId hoặc operationId phục vụ liên kết
+authenticated principal
+tenant binding/selection source
+membership or service authority used
+relevant version/validity
+requestId or operationId for correlation
 ~~~
 
-Context này được tạo bởi luồng tin cậy, không phải đối tượng bind trực tiếp từ JSON.
+This context is created by a trusted flow, not an object bound directly from JSON.
 
-Nên có một điểm rõ ràng chuyển từ dữ liệu “tenant được yêu cầu” sang “tenant được phép dùng”. Các lớp xử lý nghiệp vụ nhận context đã kiểm chứng và không tự diễn giải lại header.
+There should be a clear transition point from “requested tenant” data to “authorized tenant” context. Business processing layers receive the verified context and do not reinterpret headers on their own.
 
-## 3. Mối đe dọa khi xác định tenant sai
+## 3. Threats from incorrect tenant resolution
 
-| Lỗi | Hệ quả nghiệp vụ có thể xảy ra |
+| Flaw | Possible business consequence |
 |---|---|
-| Tin tenantId từ body | Ghi đối tượng hoặc giữ chỗ trong tenant khác |
-| Dùng role của tenant A sau khi path đổi sang B | Duyệt, sửa giá hoặc cấp quyền sai tổ chức |
-| Không kiểm tra nguồn tenant mâu thuẫn | Các lớp dùng tenant khác nhau cho policy và dữ liệu |
-| Thiếu tenant thì dùng tenant mặc định | Request lỗi được xử lý vào một tổ chức ngoài ý định |
-| Context cũ còn trong thread pool | Request của B dùng dữ liệu hoặc quyền của A |
-| Kết nối DB giữ schema/session tenant của lần trước | Truy vấn chạy trong không gian dữ liệu sai |
-| Cache tenant mapping hoặc membership cũ | Alias, domain hoặc quyền đã đổi nhưng tiếp tục áp dụng |
-| Worker tin tenant trong message không xác minh | Công việc tác động tới dữ liệu ngoài thẩm quyền |
-| Chỉ scope bảng chính, bỏ scope đối tượng liên quan | Refund thuộc A trỏ payment hoặc người nhận thuộc B |
+| Trusting tenantId from body | Writing objects or creating reservations in another tenant |
+| Using tenant A's role after path changes to B | Approving, modifying prices, or granting permissions in the wrong organization |
+| Not checking conflicting tenant sources | Different layers use different tenants for policy and data |
+| Falling back to a default tenant when missing | Malformed requests get processed into an unintended organization |
+| Stale context remaining in thread pool | B's request uses A's data or permissions |
+| DB connection retaining previous schema/session tenant | Queries run in the wrong data space |
+| Stale tenant mapping or membership cache | Changed aliases, domains, or permissions continue to apply |
+| Worker trusting tenant in message without verification | Jobs affect data outside their authority |
+| Scoping only the main table, omitting related objects | A refund belonging to A points to a payment or recipient belonging to B |
 
-Những lỗi này có thể không tạo exception. Dữ liệu vẫn hợp lệ về kiểu và trạng thái nhưng bị xử lý dưới sai biên tổ chức.
+These flaws may not raise an exception. The data remains valid in type and state but is processed across the wrong organizational boundary.
 
-## 4. Xác định hợp đồng nguồn tenant cho từng loại endpoint
+## 4. Defining the tenant source contract for each endpoint type
 
-Không nên để mỗi controller tùy ý thử các nguồn theo kiểu:
+Each controller should not arbitrarily try sources in a pattern like:
 
 ~~~text
-Nếu header có tenant thì dùng header,
-không có thì dùng path,
-không có thì lấy token,
-không có nữa thì lấy tenant đầu tiên của user.
+If header has tenant, use header,
+otherwise use path,
+otherwise take from token,
+otherwise take the user's first tenant.
 ~~~
 
-Thứ tự fallback như vậy có thể làm dữ liệu do caller kiểm soát ghi đè một ràng buộc có thẩm quyền.
+Such a fallback order can allow caller-controlled data to override an authoritative binding.
 
-Thay vào đó, cần quy định loại nguồn và ý nghĩa của chúng.
+Instead, the types of sources and their semantics must be specified.
 
-| Nguồn | Vai trò có thể có | Kiểm chứng cần thiết |
+| Source | Possible role | Required verification |
 |---|---|---|
-| Path hoặc query | Selector tenant caller muốn dùng | Ánh xạ và kiểm tra quyền hoạt động |
-| Host/subdomain | Selector hoặc ràng buộc của route | Host được hỗ trợ, mapping có thẩm quyền; vẫn cần quyền caller |
-| Claim đã xác minh | Có thể ràng buộc tenant theo hợp đồng token | Ý nghĩa claim, issuer, mục đích sử dụng và mapping phù hợp |
-| Session server | Tenant đang chọn hoặc một ràng buộc phiên | Session tin cậy và quyền còn hiệu lực |
-| Header từ gateway | Ngữ cảnh được gateway xác nhận | Nguồn gateway được xác thực, ngăn caller tự chèn |
-| Body | Dữ liệu nghiệp vụ hoặc selector theo thiết kế | Không tự trở thành thẩm quyền tenant |
-| Message/job | Tenant mục tiêu đã lưu | Nguồn message, quyền producer, binding operation |
-| Registry nhà cung cấp | Mapping tài khoản tích hợp tới tenant | Xác thực nguồn sự kiện và mapping duy nhất phù hợp |
+| Path or query | Tenant selector the caller wants to use | Mapping and permission check to operate |
+| Host/subdomain | Route selector or binding | Supported host, authoritative mapping; still requires caller permission |
+| Verified claim | Can bind tenant per token contract | Claim semantics, issuer, intended use, and appropriate mapping |
+| Server session | Currently selected tenant or a session binding | Trusted session and still-valid permission |
+| Header from gateway | Context confirmed by gateway | Authenticated gateway source, preventing caller injection |
+| Body | Business data or selector by design | Does not automatically become tenant authority |
+| Message/job | Stored target tenant | Message source, producer permission, operation binding |
+| Provider registry | Mapping from integration account to tenant | Event source authentication and unique matching mapping |
 
-### 4.1. Tenant trong token phải có ngữ nghĩa cụ thể
+### 4.1. Tenant in a token must have specific semantics
 
-Một claim về tổ chức có thể biểu thị:
+An organization claim can represent:
 
-- Tenant ứng dụng mà token được phép dùng.
-- Tổ chức gốc của danh tính.
-- Tenant đang chọn trong một phiên đa tổ chức.
-- Một định danh tổ chức của nhà cung cấp danh tính cần mapping.
+- The application tenant the token is permitted to access.
+- The identity's home organization.
+- The currently selected tenant in a multi-organization session.
+- An identity provider's organization identifier requiring mapping.
 
-Các nghĩa này không tương đương.
+These meanings are not equivalent.
 
-Ví dụ, home organization của người dùng không nhất thiết là tenant ứng dụng duy nhất mà họ được tham gia. Server phải hiểu đúng hợp đồng nguồn danh tính và ánh xạ về tenant nội bộ.
+For example, a user's home organization is not necessarily the only application tenant they are permitted to join. The server must correctly understand the identity source contract and map it to the internal tenant.
 
-Không chỉ đọc một claim có tên trông giống tenant rồi dùng như canonical tenantId của ứng dụng.
+Do not simply read a claim whose name looks like tenant and use it as the application's canonical tenantId.
 
-### 4.2. Selector khác ràng buộc
+### 4.2. Selectors differ from bindings
 
-Giả sử token được thiết kế để chỉ hoạt động trong tenant A. Caller chọn B trong path. Đây là mâu thuẫn với ràng buộc của token và phải bị chặn theo hợp đồng.
+Suppose a token is designed to operate only in tenant A. The caller selects B in the path. This conflicts with the token's binding and must be blocked per contract.
 
-Nếu token chỉ xác định danh tính, còn caller có membership A và B, path B có thể là lựa chọn hợp lệ sau khi server kiểm chứng membership B.
+If the token only identifies the identity, and the caller holds memberships in A and B, path B can be a valid selection after the server verifies membership in B.
 
-Vì vậy, quy tắc không phải là “mọi trường có chữ tenant phải bằng nhau”. Cần phân loại rõ trường nào ràng buộc tenant, trường nào chọn tenant và trường nào chỉ mô tả nguồn gốc danh tính.
+Therefore, the rule is not “every field containing the word tenant must be equal.” It is necessary to classify clearly which fields bind a tenant, which select a tenant, and which merely describe the origin of the identity.
 
-### 4.3. Không có tenant cũng là một trạng thái cần đặc tả
+### 4.3. No tenant is also a state requiring specification
 
-Một số endpoint như đăng nhập, liệt kê các tổ chức caller được tham gia hoặc quản trị nền tảng có thể không dùng cùng hợp đồng tenant như endpoint nghiệp vụ.
+Some endpoints such as login, listing organizations the caller belongs to, or platform administration may not use the same tenant contract as business endpoints.
 
-Hãy mô hình hóa chúng riêng. Không dùng tenantId=null để khiến repository nghiệp vụ bỏ điều kiện tenant và truy vấn mọi dữ liệu.
+Model them separately. Do not use `tenantId=null` to cause a business repository to drop the tenant condition and query all data.
 
-Với endpoint bắt buộc có tenant, thiếu hoặc không giải quyết được tenant phải kết thúc xử lý trước hiệu ứng nghiệp vụ.
+For endpoints requiring a tenant, a missing or unresolvable tenant must terminate processing before any business side effects.
 
-## 5. Một pipeline xác định tenant có kiểm chứng
+## 5. A verified tenant resolution pipeline
 
-Một luồng cho endpoint nghiệp vụ có thể gồm:
+A flow for a business endpoint can consist of:
 
 ~~~text
-Hợp đồng route do server xác định
-    → xác thực caller
-    → đọc các nguồn tenant được hợp đồng cho phép
-    → chuẩn hóa và ánh xạ về canonical tenantId
-    → kiểm tra các ràng buộc có thẩm quyền không mâu thuẫn
-    → kiểm tra tenant được phép nhận loại thao tác này
-    → kiểm tra membership hoặc thẩm quyền dịch vụ
-    → tạo TenantContext đã kiểm chứng
-    → kiểm tra quyền action/object và thực hiện nghiệp vụ
+Server-determined route contract
+    → authenticate caller
+    → read tenant sources allowed by the contract
+    → normalize and map to canonical tenantId
+    → verify authoritative bindings do not conflict
+    → verify tenant is permitted to receive this operation class
+    → verify membership or service authority
+    → construct verified TenantContext
+    → check action/object permissions and execute business logic
 ~~~
 
-### 5.1. Chọn hợp đồng trước, không để input chọn chế độ tin cậy
+### 5.1. Choose the contract first; do not let input choose the trust mode
 
-Ví dụ server có thể định nghĩa:
+For example, the server can define:
 
 ~~~text
 TenantPathApi:
-  selector chính là path
-  token bound-tenant, nếu có, phải khớp
-  header tenant từ Internet không được ghi đè
+  primary selector is path
+  token bound-tenant, if present, must match
+  tenant header from the Internet cannot override
 
 TenantHostApi:
-  host ánh xạ tenant qua registry
-  selector bổ sung, nếu được hỗ trợ, phải nhất quán
+  host maps tenant via registry
+  additional selector, if supported, must be consistent
 
 InternalJobApi:
-  principal dịch vụ được xác thực
-  tenant và operation được ràng buộc qua job/ủy nhiệm tin cậy
+  authenticated service principal
+  tenant and operation are bound via trusted job/delegation
 ~~~
 
-Client không được gửi mode=internal để khiến request đi vào một nhánh tin cậy cao hơn.
+Clients must not be able to send `mode=internal` to cause a request to enter a higher-trust branch.
 
-### 5.2. Không fallback sau một selector không hợp lệ
+### 5.2. Do not fall back after an invalid selector
 
-Nếu path chứa tenant không tồn tại, không được âm thầm chuyển sang tenant trong session hoặc tenant đầu tiên trong danh sách membership.
+If the path contains a nonexistent tenant, do not silently fall back to the session tenant or the first tenant in the membership list.
 
-Tương tự, nếu token bound-tenant mâu thuẫn với path, không chọn nguồn “ưu tiên cao hơn” rồi bỏ qua mâu thuẫn. Request phải đáp ứng hợp đồng nhất quán trước khi tiếp tục.
+Similarly, if a token bound-tenant conflicts with the path, do not pick a “higher-priority” source and ignore the conflict. The request must satisfy a consistent contract before proceeding.
 
-Fallback chỉ được dùng nếu chính sách route định nghĩa rõ trường hợp thiếu nguồn và nguồn thay thế có ý nghĩa tương ứng. Nó không phải cách phục hồi từ input bị sai hoặc có dấu hiệu giả mạo.
+Fallback may only be used if the route policy explicitly defines the missing-source case and the alternative source has matching semantics. It is not a way to recover from malformed input or signs of spoofing.
 
-### 5.3. So sánh canonical tenantId
+### 5.3. Compare canonical tenantIds
 
-Host có thể dùng custom domain, path dùng slug, còn token dùng một external organization reference. Không so sánh trực tiếp ba chuỗi khác định dạng.
+The host may use a custom domain, the path a slug, and the token an external organization reference. Do not compare three differently formatted strings directly.
 
-Ánh xạ từng nguồn được chấp nhận theo đúng namespace của nó, rồi kiểm tra quan hệ giữa các canonical tenantId.
+Map each accepted source according to its own namespace, then check the relationship between the canonical tenantIds.
 
-Nếu slug được đổi tên hoặc domain được thu hồi, mapping cũ không được tiếp tục cấp quyền ngoài thời hạn/chính sách đã định.
+If a slug is renamed or a domain is revoked, old mappings must not continue granting access beyond the defined grace period/policy.
 
-### 5.4. Registry và membership là dữ liệu nền để giải quyết tenant
+### 5.4. Registry and membership are foundational data for tenant resolution
 
-Một số dữ liệu control plane phải được đọc trước khi có tenant context đầy đủ, như mapping domain → tenant hoặc membership của principal đã xác thực.
+Some control plane data must be read before a full tenant context exists, such as domain → tenant mappings or the authenticated principal's memberships.
 
-Điều đó không có nghĩa mọi repository nghiệp vụ được chạy ở chế độ toàn nền tảng. Giới hạn các lookup nền này theo mục đích, dữ liệu và quyền cần thiết.
+That does not mean every business repository should run in platform-wide mode. Scope these foundational lookups by purpose, data, and necessary permissions.
 
-Nếu endpoint chỉ có resourceId, cần lookup được giới hạn hoặc phép join với các tenant caller được phép dùng. Không nạp toàn bộ entity nhạy cảm trên toàn nền tảng, trả thông tin ra ngoài, rồi mới suy ra tenant để kiểm tra.
+If an endpoint only has a resourceId, a scoped lookup or a join with tenants the caller is permitted to access is required. Do not load entire sensitive entities platform-wide, leak information externally, and only then infer the tenant to check.
 
-## 6. Java minh họa bước resolution
+## 6. Java illustration of the resolution step
 
-Mã dưới đây dùng interface giả định và không phải chương trình độc lập.
+The code below uses hypothetical interfaces and is not a standalone program.
 
-Đầu vào principal đã qua xác thực; contract đến từ cấu hình route phía server. EdgeEvidence chỉ có giá trị khi nguồn gateway và thông tin đính kèm đã được xác minh theo giao thức triển khai.
+The principal input is already authenticated; the contract comes from server-side route configuration. EdgeEvidence is only valid when the gateway source and attached information have been verified according to the deployment protocol.
 
 ~~~java
 TenantContext resolveTenant(
@@ -252,111 +252,111 @@ TenantContext resolveTenant(
 }
 ~~~
 
-Các helper cần thực hiện đúng hợp đồng:
+Helpers must strictly uphold the contract:
 
-- selectors không tin mọi header có tên liên quan tenant.
-- tenantRegistry không chọn một tenant bất kỳ khi mapping không duy nhất.
-- bindings phân biệt claim ràng buộc tenant với thuộc tính chỉ mô tả tổ chức gốc.
-- tenantStatus chặn những thao tác không được phép trong trạng thái tenant hiện tại.
-- tenantAccess dùng membership hoặc thẩm quyền dịch vụ đúng loại caller, không chỉ so email domain.
-- tenantContexts tạo kiểu context nội bộ không được bind trực tiếp từ payload.
+- selectors does not trust arbitrary headers with tenant-related names.
+- tenantRegistry does not pick an arbitrary tenant when a mapping is non-unique.
+- bindings distinguishes tenant-binding claims from attributes merely describing a home organization.
+- tenantStatus blocks operations not permitted in the tenant's current state.
+- tenantAccess uses membership or service authority matching the caller type, not merely email domain comparison.
+- tenantContexts creates an internal context type that cannot be bound directly from a payload.
 
-Ví dụ không coi constructor riêng tư hoặc tên kiểu Verified là biện pháp xác thực đầy đủ. Giá trị phải thực sự được tạo qua đường kiểm chứng được kiểm soát.
+For example, do not treat a private constructor or a `Verified` type name as sufficient authentication. The value must genuinely be produced through a controlled verification path.
 
-Nếu nguồn membership hoặc registry không đủ tin cậy/không truy cập được, không tạo context hợp lệ bằng dữ liệu mặc định. Tùy hợp đồng, trả lỗi tạm thời hoặc chặn thao tác.
+If the membership or registry source is untrusted/unavailable, do not fabricate a valid context with default data. Depending on the contract, return a temporary error or block the operation.
 
-### 6.1. Những gì resolver chưa cho phép
+### 6.1. What the resolver does not yet authorize
 
-Resolver xác nhận ngữ cảnh tenant. Command handler vẫn phải kiểm tra:
+The resolver confirms the tenant context. The command handler must still verify:
 
 ~~~text
-actor được thực hiện action nào
-đối tượng có thuộc canonical tenantId này không
-scope nội bộ của actor trong tenant
-trạng thái, revision và hạn mức
-phân tách nhiệm vụ nếu có
-idempotency và các bất biến khi ghi
+which action the actor is allowed to perform
+whether the object belongs to this canonical tenantId
+the actor's internal scope within the tenant
+state, revision, and quotas
+separation of duties if applicable
+idempotency and write invariants
 ~~~
 
-Một người active trong tenant A vẫn có thể chỉ được xem branch-a và không được approve.
+An active user in tenant A may still only be allowed to view branch-a and not approve.
 
-### 6.2. Tenant bị khóa hoặc đang kết thúc sử dụng
+### 6.2. Suspended or offboarding tenants
 
-Chính sách cần nói rõ các loại thao tác còn được phép, như chỉ đọc phục vụ xuất dữ liệu, đối soát nghĩa vụ đã phát sinh hoặc quản trị việc đóng tenant.
+Policy must clarify which classes of operations remain permitted, such as read-only for data export, reconciliation of incurred obligations, or administering tenant closure.
 
-Không tạo một fallback cho phép toàn bộ nghiệp vụ khi tenant không còn active. Ngược lại, không bỏ qua việc ghi nhận một kết quả tài chính đã xảy ra chỉ vì luồng nghiệp vụ mới đã bị khóa; xử lý đó cần thẩm quyền và hành động riêng.
+Do not create a fallback allowing all business operations when a tenant is no longer active. Conversely, do not omit recording a financial outcome that already occurred simply because new business flows are locked; handling that requires dedicated authority and actions.
 
-## 7. Xử lý mâu thuẫn giữa các nguồn
+## 7. Handling conflicts between sources
 
-Bảng sau giả định các nguồn đã được phân loại theo hợp đồng, không phải mọi trường chứa tenant đều có cùng ý nghĩa.
+The following table assumes sources have been classified by contract, rather than treating every field containing tenant as having the same meaning.
 
-| Tình huống | Kết quả phù hợp |
+| Scenario | Appropriate outcome |
 |---|---|
-| Token chỉ được dùng ở A, path chọn B | Chặn do mâu thuẫn ràng buộc |
-| Token chỉ định danh user, user có membership B, path chọn B | Có thể tạo context B nếu các điều kiện khác hợp lệ |
-| Host ánh xạ A, path cũng ánh xạ A qua slug khác | Có thể hợp lệ sau chuẩn hóa canonical ID |
-| Host ràng buộc A, path chọn B | Chặn theo hợp đồng host-bound |
-| API host trung tính, path chọn B | Kiểm tra B theo hợp đồng path-based |
-| Path A hợp lệ, body cố ghi tenantId=B | Không để body đổi context; từ chối dữ liệu không hợp lệ theo command |
-| Header tenant từ Internet không được hỗ trợ | Bỏ qua hoặc từ chối theo hợp đồng, không dùng làm thẩm quyền |
-| Không có selector trong endpoint bắt buộc chọn tenant | Không dùng tenant đầu tiên hoặc context cũ |
-| Slug/domain không có mapping duy nhất hợp lệ | Không đoán tenant |
-| Membership ở A bị thu hồi nhưng token vẫn còn claim cũ | Xử lý theo cam kết kiểm chứng/thu hồi, không mặc định claim cũ luôn đủ |
+| Token may only be used in A, path selects B | Block due to binding conflict |
+| Token only identifies user, user has membership B, path selects B | May create context B if other conditions hold |
+| Host maps to A, path also maps to A via different slug | May be valid after canonical ID normalization |
+| Host binds A, path selects B | Block per host-bound contract |
+| Neutral API host, path selects B | Verify B per path-based contract |
+| Path A is valid, body tries to write tenantId=B | Do not let body change context; reject invalid data per command |
+| Unsupported tenant header from Internet | Ignore or reject per contract, do not use as authority |
+| Missing selector in tenant-required endpoint | Do not use first tenant or stale context |
+| Slug/domain lacks a valid unique mapping | Do not guess the tenant |
+| Membership in A revoked while token still holds old claim | Handle per verification/revocation commitment, do not assume old claim is always sufficient |
 
-Không cần tiết lộ cho caller tenant khác có tồn tại hay không. Response và log nội bộ có thể có độ chi tiết khác nhau theo quyền xem.
+Do not disclose to the caller whether another tenant exists. Responses and internal logs may have different levels of detail depending on viewing permissions.
 
-## 8. Host, custom domain và header qua proxy
+## 8. Host, custom domains, and proxy headers
 
-### 8.1. Host là đầu vào cần kiểm chứng
+### 8.1. Host is an input requiring verification
 
-Một host hợp lệ về cú pháp chưa chứng minh caller thuộc tenant tương ứng.
+A syntactically valid host does not prove the caller belongs to the corresponding tenant.
 
-Nếu định tuyến theo subdomain hoặc custom domain:
+If routing by subdomain or custom domain:
 
-- Chỉ chấp nhận các dạng host được ứng dụng hỗ trợ.
-- Dùng cơ chế phân tích/chuẩn hóa host phù hợp, không tự cắt chuỗi tùy ý.
-- Tra registry do hệ thống quản lý.
-- Có quy trình xác minh và quản lý vòng đời custom domain.
-- Kiểm tra membership/thẩm quyền sau khi giải quyết tenant.
-- Từ chối host không biết thay vì dùng một tenant mặc định.
+- Only accept host formats supported by the application.
+- Use appropriate host parsing/normalization mechanisms, not arbitrary string slicing.
+- Look up in a system-managed registry.
+- Have a verification and lifecycle management process for custom domains.
+- Check membership/authority after resolving the tenant.
+- Reject unknown hosts instead of using a default tenant.
 
-DNS hoặc khả năng đưa tên host vào request không tự cấp quyền trên dữ liệu tenant.
+DNS or the ability to put a hostname into a request does not automatically grant access to tenant data.
 
-Cần thống nhất cách xử lý các dạng biểu diễn tương đương, cổng và tên miền quốc tế nếu sản phẩm hỗ trợ. Không để gateway và application ánh xạ cùng request sang hai tenant khác nhau do chuẩn hóa khác nhau.
+Unify the handling of equivalent representations, ports, and internationalized domain names if supported by the product. Do not let the gateway and application map the same request to two different tenants due to inconsistent normalization.
 
-### 8.2. Custom domain có vòng đời riêng
+### 8.2. Custom domains have their own lifecycle
 
-Khi tenant bỏ custom domain, domain được chuyển chủ hoặc mapping được thay đổi, cần thu hồi/invalidate mapping và cache liên quan.
+When a tenant removes a custom domain, a domain changes ownership, or a mapping changes, revoke/invalidate the mapping and related caches.
 
-Không để một mapping cũ tiếp tục định tuyến sang dữ liệu tenant trước chỉ vì nó từng hợp lệ.
+Do not let an old mapping continue routing to the previous tenant's data just because it was once valid.
 
-Định danh tenant ổn định nên độc lập với việc thay domain. Job, receipt và quan hệ dữ liệu không nên dựa duy nhất vào tên miền có thể đổi chủ.
+Stable tenant identifiers should be independent of domain changes. Jobs, receipts, and data relationships should not rely solely on domain names that can change owners.
 
-### 8.3. Header chỉ tin được khi nguồn ghi đáng tin cậy
+### 8.3. Headers are only trustworthy when the writer source is trusted
 
-Nếu gateway truyền canonical tenantId vào header, cần:
+If the gateway passes canonical tenantId in a header, it is necessary to:
 
 ~~~text
-Ngăn caller tự chèn header tin cậy
-    → gateway kiểm chứng theo hợp đồng
-    → gateway ghi ngữ cảnh đã xác nhận
-    → application xác thực nguồn/giao thức gateway
-    → application áp dụng kiểm tra thẩm quyền cần thiết
+Prevent callers from injecting trusted headers
+    → gateway verifies per contract
+    → gateway writes confirmed context
+    → application authenticates gateway source/protocol
+    → application applies required authority checks
 ~~~
 
-Việc đặt tên header là X-Verified-Tenant không làm nó đáng tin cậy. Cũng cần ngăn đường truy cập trực tiếp vào application bỏ qua gateway nhưng vẫn tự gửi header đó.
+Naming a header `X-Verified-Tenant` does not make it trustworthy. Direct paths to the application that bypass the gateway while sending that header must also be blocked.
 
-Thông tin forwarded host chỉ được dùng theo chính sách proxy tin cậy. Không mặc định tin mọi X-Forwarded-* do Internet gửi vào.
+Forwarded host information may only be used per trusted proxy policy. Do not implicitly trust every `X-Forwarded-*` sent from the Internet.
 
-Một mạng nội bộ chung chưa tự chứng minh mọi dịch vụ trong mạng có quyền giả ngữ cảnh của mọi tenant.
+A shared internal network does not automatically prove every service on the network is authorized to impersonate the context of every tenant.
 
-## 9. Giữ tenant context ổn định trong một lần thực thi
+## 9. Keeping tenant context stable within an execution
 
-### 9.1. Context nên bất biến theo request
+### 9.1. Context should be immutable per request
 
-Sau khi resolve thành công, các lớp nên dùng cùng canonical tenantId. Không để repository đọc header, service đọc session và policy đọc token theo ba cách khác nhau.
+After successful resolution, layers should use the same canonical tenantId. Do not let the repository read headers, the service read session, and policy read tokens in three different ways.
 
-Một dạng context nội bộ có thể là:
+An internal context structure can look like:
 
 ~~~java
 record TenantContext(
@@ -368,23 +368,23 @@ record TenantContext(
 }
 ~~~
 
-Đây chỉ là mô hình dữ liệu minh họa. Trong triển khai, cần kiểm soát nơi tạo context để payload không thể tự tạo một context “đã xác minh”.
+This is only an illustrative data model. In implementation, control where the context is constructed so payloads cannot fabricate a “verified” context.
 
-Nếu quyền thay đổi giữa request, áp dụng cam kết về độ mới và kiểm chứng của hệ thống. Việc context bất biến không có nghĩa mọi quyền trong đó có hiệu lực vô hạn.
+If permissions change mid-request, apply the system's freshness and verification commitments. Context immutability does not mean every permission inside it remains valid indefinitely.
 
-### 9.2. Chuyển tenant ở giao diện không được sửa request đang chạy
+### 9.2. Switching tenants in the UI must not mutate an in-flight request
 
-Một user có thể mở tab A cho tenant A và tab B cho tenant B. Nếu server chỉ dùng một biến activeTenant trong session chung, đổi tenant ở tab B có thể làm form cũ của tab A gửi dữ liệu vào B.
+A user may open tab A for tenant A and tab B for tenant B. If the server only uses a single `activeTenant` variable in a shared session, switching tenants in tab B can cause an old form in tab A to submit data into B.
 
-Cần ràng buộc request với tenant đích theo hợp đồng, ví dụ path/context được xác minh. Nếu session có active tenant, kiểm tra tính nhất quán thay vì âm thầm chuyển ý nghĩa request.
+Bind the request to the target tenant per contract, such as a verified path/context. If the session holds an active tenant, check consistency rather than silently altering the request's meaning.
 
-Sau khi request bắt đầu, không đọc lại một biến chọn tenant có thể thay đổi để quyết định nơi ghi từng câu lệnh.
+Once a request begins, do not re-read a mutable tenant selection variable to decide where each statement writes.
 
-### 9.3. ThreadLocal không tự giải quyết lifecycle và bất đồng bộ
+### 9.3. ThreadLocal does not automatically handle lifecycle and async
 
-Nếu dùng context gắn với thread, phải gỡ/khôi phục nó khi xử lý xong kể cả khi có exception.
+If using a thread-bound context, remove/restore it when processing finishes, even when an exception occurs.
 
-Một pattern minh họa:
+An illustrative pattern:
 
 ~~~java
 try (var scope = tenantScope.openVerified(tenantContext)) {
@@ -392,32 +392,32 @@ try (var scope = tenantScope.openVerified(tenantContext)) {
 }
 ~~~
 
-tenantScope trong ví dụ phải đóng đúng cách, khôi phục context trước đó nếu có hoặc loại bỏ context của request hiện tại theo hợp đồng.
+`tenantScope` in the example must close properly, restoring any prior context or clearing the current request's context per contract.
 
-Không để một worker thread xử lý tenant A xong rồi giữ nguyên A cho request B. Cũng không mặc định ThreadLocal tự truyền đúng qua executor, callback hoặc luồng xử lý bất đồng bộ.
+Do not let a worker thread finish processing tenant A and leave A set for request B. Nor assume `ThreadLocal` propagates properly across executors, callbacks, or asynchronous processing flows.
 
-Truyền context tường minh là một lựa chọn giúp nhìn rõ phụ thuộc. Nếu framework quản lý context, vẫn cần kiểm chứng việc lan truyền và dọn dẹp trong các đường async, lỗi và hủy.
+Passing context explicitly is an option that makes dependencies visible. If the framework manages context, propagation and cleanup must still be verified across async, error, and cancellation paths.
 
-Thiếu context tại repository nghiệp vụ phải bị phát hiện; không diễn giải nó thành quyền toàn nền tảng.
+A missing context at a business repository must be detected; do not interpret it as platform-wide access.
 
-## 10. Đưa canonical tenantId tới đúng kho dữ liệu
+## 10. Propagating canonical tenantId to the right data store
 
-### 10.1. Mô hình lưu trữ khác nhau vẫn cần cùng một nguồn quyết định
+### 10.1. Different storage models still require a single decision source
 
-| Mô hình | Tenant context được dùng để làm gì |
+| Model | What tenant context is used for |
 |---|---|
-| Chung bảng, có tenant_id | Ràng buộc mọi dòng đọc/ghi và quan hệ liên quan |
-| Schema riêng | Chọn schema từ registry/cấu hình tin cậy |
-| Database riêng | Chọn kết nối từ registry/cấu hình tin cậy |
-| Kết hợp nhiều mô hình | Định tuyến theo canonical tenantId và loại dữ liệu |
+| Shared table, with tenant_id | Constraining all row reads/writes and related relationships |
+| Dedicated schema | Selecting schema from trusted registry/configuration |
+| Dedicated database | Selecting connection from trusted registry/configuration |
+| Hybrid models | Routing by canonical tenantId and data type |
 
-Không xây tên schema, chuỗi kết nối hoặc địa chỉ dịch vụ trực tiếp từ input client. Mapping tới hạ tầng là dữ liệu cấu hình có thẩm quyền.
+Do not construct schema names, connection strings, or service addresses directly from client input. Infrastructure mappings are authoritative configuration data.
 
-Tách database cũng không ngăn lỗi nếu resolver chọn nhầm database. Chung bảng cũng không thể an toàn nếu một đường query bỏ điều kiện tenant.
+Database separation also does not prevent bugs if the resolver picks the wrong database. Shared tables also cannot be safe if a query path omits the tenant condition.
 
-### 10.2. Đọc và ghi đều phải bị ràng buộc
+### 10.2. Both reads and writes must be constrained
 
-Ví dụ query khái niệm:
+Conceptual query example:
 
 ~~~sql
 SELECT *
@@ -426,157 +426,157 @@ WHERE tenant_id = :verified_tenant_id
   AND id = :refund_id;
 ~~~
 
-verified_tenant_id lấy từ context đã kiểm chứng, không từ một trường allowedTenant do client gửi.
+`verified_tenant_id` comes from the verified context, not from an `allowedTenant` field sent by the client.
 
-Với INSERT, server xác lập tenant_id theo context. Với UPDATE/DELETE, điều kiện ghi phải giữ biên tenant và kiểm tra số dòng tác động theo hợp đồng.
+For INSERT, the server sets `tenant_id` from context. For UPDATE/DELETE, write conditions must preserve the tenant boundary and check affected row counts per contract.
 
-Không nạp dữ liệu tenant khác rồi trả lỗi sau khi đã phát notification, ghi audit nhạy cảm hoặc tạo job.
+Do not load another tenant's data and only return an error after sending notifications, writing sensitive audits, or creating jobs.
 
-### 10.3. Đối tượng liên quan phải cùng biên phù hợp
+### 10.3. Related objects must share the appropriate boundary
 
-Một refund có tenant_id=A nhưng payment_id trỏ sang payment của B là dữ liệu mâu thuẫn dù query refund đã lọc đúng tenant.
+A refund with `tenant_id=A` whose `payment_id` points to B's payment is inconsistent data even if the refund query filtered by tenant properly.
 
-Có thể dùng khóa/constraint phù hợp, chẳng hạn quan hệ tham chiếu theo cặp tenant_id và payment_id, kết hợp kiểm tra nghiệp vụ.
+Appropriate keys/constraints can be used, such as referential relationships on the `(tenant_id, payment_id)` pair, combined with business checks.
 
-Nếu hệ thống cho phép một quan hệ xuyên tenant, đó phải là loại quan hệ có thẩm quyền và quy tắc riêng; không được hình thành do thiếu kiểm tra liên kết.
+If the system allows a cross-tenant relationship, it must be an authoritative relationship type with dedicated rules; it must not arise from missing link checks.
 
-Biết canonical tenantId giải quyết điểm xuất phát. Nó không tự làm mọi foreign key và phép join tuân thủ tenant isolation.
+Knowing the canonical tenantId solves the starting point. It does not automatically make all foreign keys and joins enforce tenant isolation.
 
-### 10.4. Kết nối pool có trạng thái phải được kiểm soát
+### 10.4. Stateful connection pools must be controlled
 
-Nếu tenant được gắn vào schema hoặc biến session của DB, connection tái sử dụng có thể còn trạng thái của tenant trước.
+If tenant is attached to a DB schema or session variable, a reused connection may retain the previous tenant's state.
 
-Cần thiết lập đúng ngữ cảnh và dọn/khôi phục theo cơ chế cơ sở dữ liệu, thư viện kết nối và transaction đang dùng. Nếu có cơ chế scope theo transaction phù hợp, vẫn phải kiểm chứng khi commit, rollback, exception và tái sử dụng connection.
+Set the context properly and clear/restore it according to the database, connection library, and transaction mechanism in use. Even with a transaction-scoped mechanism, verify behavior across commit, rollback, exceptions, and connection reuse.
 
-Không dùng giả định “request luôn mở connection mới” làm lớp bảo vệ duy nhất.
+Do not rely on the assumption “every request opens a new connection” as the sole layer of protection.
 
-### 10.5. Cache và idempotency phải phân biệt tenant
+### 10.5. Caches and idempotency must distinguish tenants
 
-Các đối tượng có cùng ID cục bộ ở hai tenant không được dùng chung cache entry:
+Objects with the same local ID in two tenants must not share a cache entry:
 
 ~~~text
-Cache key phù hợp với mô hình:
+Model-appropriate cache key:
   tenantId + resourceType + resourceId
 ~~~
 
-Còn cần các chiều quyền, phiên bản hoặc projection nếu nội dung cache phụ thuộc chúng. Có tenant trong key không thay kiểm tra quyền người nhận response.
+Permission, version, or projection dimensions are also needed if cached content depends on them. Having tenant in the key does not replace checking the response recipient's permissions.
 
-Receipt/idempotency cũng phải giữ đúng phạm vi tenant, caller và action theo thiết kế. Một khóa giống nhau ở A và B không được khiến caller B nhận kết quả bí mật của A.
+Receipts/idempotency must also preserve the tenant, caller, and action scope by design. The same key in A and B must not cause caller B to receive A's confidential result.
 
-Khi resolver cache mapping alias/domain hoặc membership, cần vô hiệu hóa/độ mới phù hợp. Không cache một kết luận “được hoạt động trong tenant” vô thời hạn.
+When the resolver caches alias/domain mappings or memberships, appropriate invalidation/freshness is required. Do not cache an “authorized in tenant” conclusion indefinitely.
 
-## 11. Worker, message và retry
+## 11. Workers, messages, and retries
 
-### 11.1. Ghi tenant chuẩn trước khi enqueue
+### 11.1. Record canonical tenant before enqueueing
 
-Khi command được chấp nhận, job/outbox nên chứa định danh đã được server xác lập:
+When a command is accepted, the job/outbox should contain server-established identifiers:
 
 ~~~text
 canonical tenantId
-operationId ổn định
-loại command/event
-resourceId và revision liên quan
-người khởi tạo và nguồn thẩm quyền cần giữ
-phiên bản schema của message
+stable operationId
+command/event type
+resourceId and relevant revision
+initiator and authority source to retain
+message schema version
 ~~~
 
-Việc tạo ý định công việc cần nhất quán với transaction nghiệp vụ liên quan.
+Creating the job intent must be consistent with the associated business transaction.
 
-Không lưu duy nhất slug hoặc domain rồi resolve lại theo tên hiện tại khi worker chạy. Tên có thể đã đổi hoặc được chuyển sang tổ chức khác.
+Do not store only a slug or domain and re-resolve it by current name when the worker runs. The name may have changed or been transferred to another organization.
 
-Nếu có di chuyển/ghép tenant, phải có quy trình và mapping chuyển đổi được quản lý riêng, không tự diễn giải mọi job cũ sang tenant mới.
+If tenants are migrated/merged, there must be a separately managed process and transition mapping, rather than automatically reinterpreting all old jobs onto the new tenant.
 
-### 11.2. Tenant trong message chưa đủ làm bằng chứng
+### 11.2. Tenant in a message is insufficient as proof
 
-Consumer cần xác minh:
+Consumers must verify:
 
-- Message đến từ nguồn/producer được phép theo giao thức.
-- Producer có quyền tạo loại công việc trong tenant đó.
-- Operation và resource thực sự thuộc tenant được khai.
-- Context cho worker phù hợp với quyền dịch vụ và chính sách công việc.
-- Payload không thể đổi tenant/đối tượng ngoài ý định đã ghi.
+- The message originates from an authorized source/producer per protocol.
+- The producer is permitted to create that job type in that tenant.
+- The operation and resource genuinely belong to the declared tenant.
+- The worker context matches the service permissions and job policy.
+- The payload cannot alter the tenant/object outside the recorded intent.
 
-Một producer nội bộ được xác thực không mặc nhiên được tạo công việc cho mọi tenant.
+An authenticated internal producer is not implicitly permitted to create jobs for every tenant.
 
-Nếu message được giao lại, retry/dead-letter vẫn giữ canonical tenantId và operationId. Không bỏ tenant khi chuyển sang đường xử lý lỗi hoặc chọn một tenant mặc định để “cho job chạy tiếp”.
+If a message is redelivered, retries/dead-letters still retain canonical tenantId and operationId. Do not drop the tenant when moving to an error path or pick a default tenant to “keep the job running.”
 
-### 11.3. Không mang nguyên token người dùng làm trạng thái lâu dài
+### 11.3. Do not carry raw user tokens as long-lived state
 
-Công việc bất đồng bộ cần mô hình thẩm quyền rõ: kiểm tra khi nhận, điều kiện kiểm tra lại khi thực thi và quyền dịch vụ được ủy nhiệm.
+Asynchronous jobs require a clear authority model: checks at acceptance, re-checks at execution, and delegated service permissions.
 
-Không lưu nguyên thông tin xác thực của người dùng vào message chỉ để worker hoạt động giống request gốc.
+Do not store raw user credentials in messages merely so workers act like the original request.
 
-Nếu membership người khởi tạo thay đổi, job tiếp tục hay bị chặn phụ thuộc chính sách công việc. Trong mọi trường hợp, worker không được đổi sang tenant khác để khắc phục lỗi quyền.
+If the initiator's membership changes, whether the job continues or is blocked depends on job policy. In no case may a worker switch to another tenant to work around a permission error.
 
-## 12. Webhook và mapping tenant từ hệ thống ngoài
+## 12. Webhooks and tenant mapping from external systems
 
-Một callback thanh toán thường không mang danh tính người dùng ứng dụng. Cần giải quyết tenant theo nguồn tích hợp đã được kiểm chứng.
+A payment callback typically carries no application user identity. The tenant must be resolved via a verified integration source.
 
-Một pipeline có thể là:
+A pipeline can be:
 
 ~~~text
-Nhận gợi ý external account / operation
-    → chọn ngữ cảnh kiểm chứng từ cấu hình tin cậy
-    → xác thực nguồn và tính toàn vẹn sự kiện
-    → đối chiếu provider account, môi trường và operation
-    → ánh xạ về canonical tenantId
-    → tạo context dịch vụ bị giới hạn
-    → nạp đúng operation trong tenant
-    → kiểm tra số tiền, currency, trạng thái và xử lý trùng
+Receive external account / operation hint
+    → select verification context from trusted configuration
+    → authenticate event source and integrity
+    → match provider account, environment, and operation
+    → map to canonical tenantId
+    → construct restricted service context
+    → load matching operation within tenant
+    → verify amount, currency, status, and handle duplicates
 ~~~
 
-### 12.1. Gợi ý để tìm khóa kiểm chứng chưa phải tenant đã xác nhận
+### 12.1. Hints for locating verification keys are not yet confirmed tenants
 
-Một field accountId chưa được xác minh có thể được dùng để tìm một tập cấu hình kiểm chứng giới hạn. Chỉ sau khi xác minh và đối chiếu theo hợp đồng nhà cung cấp, nó mới góp phần ràng buộc tenant.
+An unverified `accountId` field may be used to look up a bounded set of verification configurations. Only after verification and matching per provider contract does it contribute to binding the tenant.
 
-Không nhận tenantId từ callback rồi dùng ngay để sửa payment. Một chữ ký hợp lệ về nguồn cũng phải được đối chiếu với đúng account/operation; không chỉ chứng minh “sự kiện có vẻ đến từ nhà cung cấp”.
+Do not accept `tenantId` from a callback and immediately use it to update a payment. A valid source signature must also be matched against the right account/operation; not merely prove “the event appears to come from the provider.”
 
-Nếu phải gọi lại nhà cung cấp để xác nhận, dùng cấu hình endpoint/tài khoản đã quản lý, không dùng URL tùy ý từ payload.
+If calling back to the provider to confirm, use managed endpoint/account configuration, not an arbitrary URL from the payload.
 
-### 12.2. Namespace và quan hệ mapping phải đủ phân biệt
+### 12.2. Namespaces and mapping relationships must be sufficiently distinct
 
-Một external account reference có thể cần được hiểu theo bộ:
+An external account reference may need to be interpreted as the tuple:
 
 ~~~text
 provider + environment + external account
 ~~~
 
-Không trộn môi trường thử nghiệm với production hoặc hai nhà cung cấp có cùng chuỗi accountId.
+Do not mix sandbox environments with production or two providers sharing the same accountId string.
 
-Nếu một provider account dùng chung cho nhiều tenant, accountId chưa đủ xác định tenant. Cần operation reference do server tạo và quan hệ được lưu, hoặc một căn cứ được xác thực khác phù hợp.
+If a provider account is shared across multiple tenants, `accountId` is insufficient to identify the tenant. A server-generated operation reference and stored relationship, or another appropriate verified basis, is required.
 
-Mapping mơ hồ phải dừng xử lý/chuyển đối soát, không chọn tenant đầu tiên.
+Ambiguous mappings must halt processing/route to reconciliation, not pick the first tenant.
 
-### 12.3. Sự kiện đến muộn vẫn thuộc operation gốc
+### 12.3. Late-arriving events still belong to the original operation
 
-Nếu domain, slug hoặc membership đã đổi sau khi gửi thanh toán, callback vẫn phải được đối chiếu với canonical tenantId và operation đã lưu.
+If the domain, slug, or membership changed after sending a payment, the callback must still be matched against the stored canonical tenantId and operation.
 
-Việc tenant không còn nhận giao dịch mới không có nghĩa được bỏ qua kết quả tài chính đã xảy ra. Luồng đối soát phải có thẩm quyền phù hợp để ghi nhận và xử lý nghĩa vụ, đồng thời không mở lại toàn bộ quyền nghiệp vụ cho tenant.
+A tenant no longer accepting new transactions does not mean ignoring an already-occurred financial outcome. The reconciliation flow must have appropriate authority to record and process the obligation without reopening all business permissions for the tenant.
 
-## 13. Xử lý lỗi và ghi dấu quá trình resolution
+## 13. Error handling and recording the resolution trail
 
-### 13.1. Lỗi resolution phải kết thúc trước hiệu ứng nghiệp vụ
+### 13.1. Resolution failures must terminate before business side effects
 
-Với endpoint bắt buộc có tenant, các tình huống sau không được tạo context dùng được:
+For endpoints requiring a tenant, the following situations must not produce a usable context:
 
 ~~~text
-thiếu selector theo hợp đồng
-selector không hợp lệ hoặc mapping mơ hồ
-ràng buộc tenant mâu thuẫn
-membership/thẩm quyền không hợp lệ
-tenant không cho phép loại thao tác
-nguồn kiểm chứng bắt buộc chưa xác định được
+missing selector per contract
+invalid selector or ambiguous mapping
+conflicting tenant bindings
+invalid membership/authority
+tenant disallows operation class
+required verification source unavailable
 ~~~
 
-Không tạo refund, reservation, outbox hoặc job rồi mới phát hiện tenant không hợp lệ.
+Do not create refunds, reservations, outbox records, or jobs and only then discover the tenant is invalid.
 
-Nếu nguồn membership bị lỗi tạm thời, không dùng tenant mặc định hoặc dữ liệu rỗng để cho phép. Phân biệt nội bộ lỗi phụ thuộc với việc caller không có quyền, đồng thời giữ response ngoài phù hợp chính sách tiết lộ.
+If the membership source fails temporarily, do not use a default tenant or empty data to permit access. Internally distinguish dependency errors from unauthorized callers while keeping external responses consistent with disclosure policy.
 
-### 13.2. Không biến lỗi thành công cụ dò tenant
+### 13.2. Do not turn errors into tenant enumeration tools
 
-Caller không được biết mọi chi tiết về tenant hoặc membership ngoài phạm vi.
+Callers must not learn details about out-of-scope tenants or memberships.
 
-Response có thể dùng thông báo an toàn và mã tham chiếu. Nhân viên có quyền điều tra mới xem các reason code như:
+Responses may use safe messages and reference codes. Staff authorized to investigate view reason codes such as:
 
 ~~~text
 TENANT_SELECTOR_MISSING
@@ -587,190 +587,190 @@ TENANT_OPERATION_NOT_ALLOWED
 TENANT_AUTHORITY_SOURCE_UNAVAILABLE
 ~~~
 
-Các mã là ví dụ thiết kế, không phải chuẩn bắt buộc.
+These codes are design examples, not a mandatory standard.
 
-Endpoint liệt kê tenant phải chỉ trả các tenant caller được phép thấy theo chính sách, không trở thành danh bạ toàn nền tảng. Việc phân biệt các lỗi và giới hạn tần suất tra cứu cần được thiết kế nhất quán.
+Tenant listing endpoints must only return tenants the caller is permitted to see per policy, not become a platform-wide directory. Error differentiation and lookup rate limiting must be designed consistently.
 
-### 13.3. Dữ liệu quan sát cần phân biệt requested và resolved
+### 13.3. Observability data must distinguish requested from resolved
 
-Một bản ghi resolution có thể chứa:
+A resolution record can contain:
 
 ~~~text
-resolutionId, requestId hoặc operationId
-principal đã xác thực
-loại hợp đồng endpoint
-loại selector và nguồn đã được xác nhận
-canonical tenantId nếu giải quyết được
-tham chiếu authority/membership và phiên bản
-kết quả, reason code, thời điểm
+resolutionId, requestId, or operationId
+authenticated principal
+endpoint contract type
+selector type and confirmed source
+canonical tenantId if resolved
+authority/membership reference and version
+outcome, reason code, timestamp
 ~~~
 
-Không ghi raw token, bí mật webhook hoặc toàn bộ header chỉ để truy vết tenant.
+Do not log raw tokens, webhook secrets, or entire headers just for tenant tracing.
 
-Giữ được nguồn giúp điều tra vì sao policy và repository đã dùng tenant đó. Một dòng tenant=A không giải thích được A đến từ path, gateway, mapping tích hợp hay context còn sót.
+Retaining the source helps investigate why policy and repository used that tenant. A line `tenant=A` does not explain whether A came from path, gateway, integration mapping, or leftover context.
 
-Log ghi tenantId không thay thế kiểm chứng; nhãn “verified” chỉ có ý nghĩa nếu đường xử lý thực sự đã xác minh nguồn.
+Logging `tenantId` does not replace verification; a “verified” label is only meaningful if the processing path actually verified the source.
 
-## 14. Kiểm thử tenant identity resolution
+## 14. Testing tenant identity resolution
 
-### 14.1. Ma trận đầu vào và nguồn tin cậy
+### 14.1. Input and trust source matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What must be verified |
 |---|---|
-| Token bound-tenant A, path B | Không tạo context B hoặc fallback sang một tenant khác |
-| Token định danh user, membership B hợp lệ, path B | Có thể resolve B theo hợp đồng đa tenant |
-| Caller có quyền duyệt ở A, chỉ được xem ở B | Resolve B không mang theo quyền duyệt của A |
-| Host và path là hai alias hợp lệ của cùng tenant | So sánh canonical ID, không từ chối chỉ vì chuỗi khác |
-| Host ràng buộc A, path B | Chặn mâu thuẫn trước hiệu ứng nghiệp vụ |
-| Caller tự gửi header mang tên verified tenant | Không có thêm độ tin cậy chỉ vì tên header |
-| Truy cập thẳng application để né gateway | Không dùng được ngữ cảnh gateway chưa xác minh |
-| Path/host không resolve được | Không chọn tenant đầu tiên hoặc tenant mặc định |
-| User có nhiều membership nhưng endpoint thiếu selector bắt buộc | Không đoán ý định |
-| Membership chỉ là lời mời đang chờ hoặc đã thu hồi | Không coi là quyền hoạt động active |
-| Source membership lỗi | Không tự cấp quyền bằng fallback |
-| Body cố đổi tenantId sau resolution | Không thay context hoặc tenant_id được ghi |
-| ID đối tượng thuộc tenant khác | Resolution không thay cho kiểm tra object binding; đối tượng không được xử lý |
-| Tenant bị khóa với nghiệp vụ mới | Không mở giao dịch mới bằng luồng thông thường |
-| Context không có tại repository nghiệp vụ | Lỗi rõ ràng, không truy vấn toàn nền tảng |
-| Alias/domain đổi chủ hoặc bị thu hồi | Cache/mapping không tiếp tục mở dữ liệu tenant cũ |
-| Job retry sau khi slug đổi | Giữ đúng canonical tenantId và operation gốc |
-| Producer/message không đủ thẩm quyền tenant | Không thực thi chỉ vì payload có tenantId |
-| Webhook có account/operation không khớp | Không chọn tenant theo một field tùy ý |
-| Hai tenant có cùng resourceId cục bộ | Không nhầm query, cache hoặc receipt |
+| Token bound-tenant A, path B | Does not create context B or fall back to another tenant |
+| User-identity token, valid membership B, path B | Can resolve B per multi-tenant contract |
+| Caller has approval rights in A, read-only in B | Resolving B does not carry A's approval rights |
+| Host and path are two valid aliases of same tenant | Compares canonical ID, does not reject solely on string difference |
+| Host binds A, path B | Blocks conflict before business side effects |
+| Caller sends header named verified tenant | Gains no extra trust solely from header name |
+| Accessing application directly to bypass gateway | Unverified gateway context cannot be used |
+| Unresolvable path/host | Does not pick first tenant or default tenant |
+| User has multiple memberships but endpoint lacks required selector | Does not guess intent |
+| Membership is pending invitation or revoked | Not treated as active operating authority |
+| Membership source fails | Does not grant access via fallback |
+| Body attempts to change tenantId after resolution | Does not alter context or written `tenant_id` |
+| Object ID belongs to another tenant | Resolution does not replace object binding check; object is not processed |
+| Tenant locked for new business | Does not open new transactions via normal flow |
+| Missing context at business repository | Explicit error, does not query platform-wide |
+| Alias/domain transferred or revoked | Cache/mapping does not continue opening old tenant data |
+| Job retries after slug change | Preserves canonical tenantId and original operation |
+| Producer/message lacks tenant authority | Does not execute solely because payload has tenantId |
+| Webhook has mismatched account/operation | Does not pick tenant from an arbitrary field |
+| Two tenants share the same local resourceId | Does not mix up queries, caches, or receipts |
 
-### 14.2. Kiểm thử không có hiệu ứng sau resolution thất bại
+### 14.2. Testing zero side effects after failed resolution
 
-Chuẩn bị hai tenant A và B, mỗi tenant có payment và refund riêng. Dùng caller chỉ có thẩm quyền ở A rồi yêu cầu xử lý B bằng selector giả/mâu thuẫn.
+Prepare two tenants A and B, each with its own payments and refunds. Use a caller with authority only in A and request processing B using a spoofed/conflicting selector.
 
-Đọc lại dữ liệu qua một đường kiểm thử có quyền quan sát phù hợp:
-
-~~~text
-refund của A không đổi
-refund của B không đổi
-không có reservation mới ở cả hai tenant
-không có decision nghiệp vụ mới
-không có outbox/job thực hiện request bị chặn
-không có receipt tiết lộ kết quả của tenant kia
-~~~
-
-Security event về lần thử có thể được ghi theo thiết kế.
-
-Không chỉ assert response code. Một handler có thể trả lỗi sau khi đã enqueue công việc sai tenant; ca kiểm thử phải phát hiện phần hiệu ứng đó.
-
-### 14.3. Kiểm thử rò context trong thread pool
-
-Dùng một pool có một worker để buộc tái sử dụng thread:
-
-1. Xử lý request của A và tạo một exception sau khi context được gắn.
-2. Kết thúc request bằng đường dọn dẹp bình thường của framework.
-3. Chạy request kế tiếp thiếu tenant context, nếu endpoint bắt buộc có tenant.
-4. Xác nhận request thứ hai bị chặn, không thừa hưởng A.
-5. Chạy request hợp lệ của B.
-6. Xác nhận policy, repository và audit đều dùng B.
-
-Kiểm thử thêm callback hoặc tác vụ async theo cơ chế framework đang dùng. Một ca chạy đồng bộ thành công không chứng minh context được truyền đúng qua executor khác.
-
-### 14.4. Kiểm thử connection pool có trạng thái tenant
-
-Nếu kiến trúc dùng schema/session context của DB, có thể giới hạn pool còn một connection trong kiểm thử:
+Read data back through a test path with appropriate observability permissions:
 
 ~~~text
-Request A thiết lập ngữ cảnh A.
-Một đường xử lý lỗi/rollback xảy ra.
-Connection quay về pool.
-Request B lấy lại connection.
+A's refunds unchanged
+B's refunds unchanged
+no new reservations in either tenant
+no new business decisions
+no outbox/jobs executing the blocked request
+no receipts leaking the other tenant's outcome
 ~~~
 
-Xác nhận B chỉ thấy và ghi vào B, đồng thời request thiếu context không dùng trạng thái của A.
+A security event for the attempt may be recorded by design.
 
-Kiểm thử trên cơ chế thực tế. Mock repository không phát hiện trạng thái còn sót trong connection.
+Do not assert only the response code. A handler can return an error after already enqueueing a wrong-tenant job; the test case must catch that side effect.
 
-### 14.5. Kiểm thử cache và định danh cục bộ
+### 14.3. Testing context leaks in thread pools
 
-Tạo cùng resourceId=42 ở A và B với giá trị phân biệt được. Đọc A trước để làm nóng cache, rồi đọc B.
+Use a single-worker pool to force thread reuse:
 
-Kết quả B phải thuộc B và tuân thủ quyền actor trong B. Không chỉ kiểm tra objectId vì nó cố ý giống nhau.
+1. Process A's request and throw an exception after context is attached.
+2. End the request via the framework's normal cleanup path.
+3. Run a subsequent request missing tenant context, if the endpoint requires a tenant.
+4. Confirm the second request is blocked and does not inherit A.
+5. Run a valid request for B.
+6. Confirm policy, repository, and audit all use B.
 
-Lặp ý tưởng đó với idempotency key giống nhau ở hai tenant để phát hiện receipt hoặc kết quả bị dùng chéo.
+Also test callbacks or async tasks under the framework mechanism in use. A passing synchronous run does not prove context propagates properly across different executors.
 
-### 14.6. Kiểm thử mapping thay đổi
+### 14.4. Testing tenant-stateful connection pools
 
-Tạo job với canonical tenant A rồi thay slug/domain của A. Nếu một alias cũ được chuyển theo chính sách sang tenant B, job cũ vẫn phải tham chiếu A hoặc bị chặn theo một quy trình migration rõ ràng.
-
-Không được resolve lại alias cũ rồi thực thi job của A vào B.
-
-Với webhook, kiểm thử account dùng chung nhiều tenant để xác nhận operation reference thực sự phân biệt được tenant; không chỉ thử mô hình mỗi tenant có một account riêng.
-
-## 15. Tình huống thực hành: hai tab, hai tenant
-
-Lan có membership ở A và B. Lan được approve trong A nhưng chỉ có quyền READ ở B. Cả hai tenant đều có refundId cục bộ là 42.
-
-Chuỗi thao tác:
+If the architecture uses DB schema/session context, restrict the pool to one connection in tests:
 
 ~~~text
-1. Tab A mở refund 42 của tenant A.
-2. Tab B chuyển lựa chọn tenant trong session sang B.
-3. Tab A gửi form approve cũ.
+Request A sets context A.
+An error/rollback path occurs.
+Connection returns to the pool.
+Request B acquires the connection.
 ~~~
 
-Một thiết kế lỗi có thể:
+Confirm B only sees and writes to B, and requests missing context do not use A's state.
+
+Test against the real mechanism. Mock repositories do not detect stale state remaining on a connection.
+
+### 14.5. Testing caches and local identifiers
+
+Create the same `resourceId=42` in A and B with distinguishable values. Read A first to warm the cache, then read B.
+
+B's result must belong to B and obey the actor's permissions in B. Do not check only objectId since it is intentionally identical.
+
+Repeat that idea with identical idempotency keys across two tenants to detect cross-used receipts or results.
+
+### 14.6. Testing mapping changes
+
+Create a job with canonical tenant A, then change A's slug/domain. If an old alias is transferred by policy to tenant B, the old job must still reference A or be blocked under an explicit migration workflow.
+
+Never re-resolve the old alias and execute A's job into B.
+
+For webhooks, test multi-tenant shared accounts to verify that the operation reference genuinely distinguishes tenants; do not only test a one-account-per-tenant model.
+
+## 15. Practice scenario: two tabs, two tenants
+
+Lan holds memberships in A and B. Lan can approve in A but only has READ permission in B. Both tenants have a local refundId of 42.
+
+Action sequence:
 
 ~~~text
-Đọc activeTenant từ session → B.
-Đọc role của Lan không giữ scope tenant → APPROVER.
-Nạp refund 42 trong B.
-Approve sai đối tượng.
+1. Tab A opens refund 42 of tenant A.
+2. Tab B switches the tenant selection in session to B.
+3. Tab A submits the old approve form.
 ~~~
 
-Có hai lớp sai độc lập: không giữ đúng tenant đích của request và dùng quyền A trong B.
-
-Thiết kế phù hợp cần:
-
-- Request biểu đạt/ràng buộc tenant đích theo hợp đồng, chẳng hạn đường dẫn tenant A.
-- Resolver xác minh lựa chọn và các binding liên quan.
-- Context không bị đổi bởi thao tác ở tab khác trong lúc xử lý.
-- Policy lấy thẩm quyền của Lan trong chính tenant đã resolve.
-- Query nạp refund theo cặp tenant và định danh đối tượng.
-- Command kiểm tra version, trạng thái và các bất biến trước khi commit.
-
-Nếu hợp đồng coi session đang chọn B là binding bắt buộc, request cũ của A có thể bị từ chối để người dùng chọn lại. Nếu path là selector hợp lệ và session không phải binding, server có thể xử lý A sau kiểm chứng. Trong cả hai thiết kế, không được âm thầm chuyển nội dung form A thành thao tác ở B.
-
-Hãy thử thêm body có tenantId=B hoặc một header giả chỉ tới B. Các trường đó không được thay đổi tenant đã được quyết định theo hợp đồng.
-
-## 16. Khung đặc tả resolver
-
-Trước khi triển khai, hãy ghi rõ:
+A flawed design might:
 
 ~~~text
-Loại endpoint và caller:
-Có bắt buộc tenant không:
-Selector được chấp nhận:
-Nguồn nào là binding có thẩm quyền:
-Namespace và mapping tới canonical tenantId:
-Cách chuẩn hóa và phát hiện mơ hồ/mâu thuẫn:
-
-Membership hoặc service authority cần có:
-Trạng thái tenant cho phép loại thao tác:
-Độ mới và hành vi khi nguồn kiểm chứng lỗi:
-Kiểu TenantContext và nơi được phép tạo:
-
-Cách truyền context qua app/async/DB:
-Quy tắc cache, job, retry và webhook:
-Biên query/ghi dữ liệu sau resolution:
-Cleanup khi exception, rollback, hủy và tái sử dụng tài nguyên:
-Log an toàn và ca kiểm thử chéo tenant:
+Read activeTenant from session → B.
+Read Lan's role without keeping tenant scope → APPROVER.
+Load refund 42 in B.
+Approve the wrong object.
 ~~~
 
-## 17. Câu hỏi tự kiểm tra
+There are two independent flaws: failing to preserve the request's target tenant and using A's permission in B.
 
-1. Tenant selector khác thẩm quyền hoạt động trong tenant như thế nào?
-2. Vì sao home organization trong một danh tính không tự bằng tenant hiện tại của ứng dụng?
-3. Khi token bound-tenant khác path, tại sao chọn một nguồn theo ưu tiên là chưa đủ?
-4. Trường hợp nào user được chọn tenant khác một cách hợp lệ?
-5. Một request thiếu context có thể vô tình trở thành truy vấn toàn nền tảng ở đâu?
-6. Thread pool và connection pool của bạn dọn trạng thái tenant như thế nào khi có exception?
-7. Vì sao job nên lưu canonical tenantId thay vì chỉ slug/domain?
-8. Một chữ ký webhook hợp lệ còn cần được đối chiếu với account và operation ra sao?
-9. Quyền action trong tenant A có thể bị dùng nhầm ở B qua những bộ nhớ đệm hoặc mô hình role nào?
+An appropriate design requires:
 
-Một resolver có thể tin cậy phải tạo ra **một tenant đích đã được kiểm chứng cho đúng lần thực thi**, rồi giữ ngữ nghĩa đó qua các lớp. Mọi quyền theo đối tượng, transaction và cơ chế chống trùng sau đó đều phải hoạt động bên trong đúng biên tenant ấy.
+- The request expresses/binds the target tenant per contract, such as tenant A's path.
+- The resolver verifies the selection and associated bindings.
+- Context is not altered by actions in another tab during processing.
+- Policy fetches Lan's authority in the exact resolved tenant.
+- Queries load the refund by `(tenant, objectId)` pair.
+- Commands verify version, state, and invariants before committing.
+
+If the contract treats the session's selected B as a mandatory binding, the old request for A may be rejected so the user re-selects. If the path is a valid selector and the session is not a binding, the server may process A after verification. In either design, tab A's form contents must never be silently converted into an operation on B.
+
+Also test adding a body with `tenantId=B` or a forged header pointing to B. Those fields must not alter the tenant determined by contract.
+
+## 16. Resolver specification template
+
+Before implementing, document:
+
+~~~text
+Endpoint and caller type:
+Is tenant required:
+Accepted selectors:
+Authoritative binding source:
+Namespace and mapping to canonical tenantId:
+Normalization and ambiguity/conflict detection:
+
+Required membership or service authority:
+Tenant states permitting operation class:
+Freshness and behavior when verification source fails:
+TenantContext type and allowed creation points:
+
+Context propagation across app/async/DB:
+Cache, job, retry, and webhook rules:
+Query/write data boundaries after resolution:
+Cleanup on exception, rollback, cancellation, and resource reuse:
+Safe logging and cross-tenant test cases:
+~~~
+
+## 17. Self-check questions
+
+1. How does a tenant selector differ from authority to operate within a tenant?
+2. Why does a home organization in an identity not automatically equal the application's current tenant?
+3. When a bound-tenant token differs from the path, why is picking one source by priority insufficient?
+4. When is a user legitimately permitted to select a different tenant?
+5. Where can a request missing context accidentally become a platform-wide query?
+6. How do your thread pool and connection pool clean up tenant state when an exception occurs?
+7. Why should jobs store canonical tenantId rather than only slug/domain?
+8. How must a valid webhook signature still be matched against account and operation?
+9. Through which caches or role models can action permissions in tenant A be misused in B?
+
+A trustworthy resolver must produce **one verified target tenant for the exact execution**, then preserve those semantics across layers. All subsequent object permissions, transactions, and deduplication mechanisms must operate inside that exact tenant boundary.

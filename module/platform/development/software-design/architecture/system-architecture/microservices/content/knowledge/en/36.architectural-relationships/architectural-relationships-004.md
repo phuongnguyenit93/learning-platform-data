@@ -1,55 +1,55 @@
-# CQRS và Event Sourcing như lựa chọn bổ sung theo nhu cầu
+# CQRS and Event Sourcing as Optional Complements Based on Need
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Một ứng dụng thường phải phục vụ hai loại công việc khác nhau. Đường ghi bảo vệ quy tắc nghiệp vụ, kiểm tra trạng thái và xử lý cạnh tranh; đường đọc cần truy vấn nhanh, lọc theo nhiều chiều và trả dữ liệu phù hợp với màn hình. Mô hình quan hệ được chuẩn hóa có thể rất tốt cho giao dịch nhưng không thuận tiện cho mọi kiểu truy vấn. Một document tối ưu cho tìm kiếm lại không nhất thiết phù hợp để kiểm soát transaction và invariant.
+An application typically serves two distinct types of workloads. The write path protects business rules, validates state, and handles contention; the read path requires fast queries, multi-dimensional filtering, and shapes tailored to UI screens. A normalized relational model can excel at transactions yet prove awkward for every query pattern. Conversely, a document optimized for search is not necessarily suited for enforcing transactions and invariants.
 
-**CQRS (Command Query Responsibility Segregation)** tách trách nhiệm xử lý lệnh thay đổi trạng thái khỏi trách nhiệm phục vụ truy vấn. **Event Sourcing** lưu lịch sử thay đổi dưới dạng sự kiện bất biến để dựng lại trạng thái bằng cách áp dụng chúng theo thứ tự hợp lệ.
+**CQRS (Command Query Responsibility Segregation)** separates the responsibility for handling state-changing commands from serving queries. **Event Sourcing** stores change history as immutable events so state can be reconstructed by applying them in valid order.
 
-Hai ý tưởng có thể kết hợp, nhưng không bắt buộc đi cùng nhau:
+These two ideas can be combined, though they do not have to be used together:
 
-- CQRS có thể dùng một database quan hệ duy nhất, với command model và query model khác nhau trong cùng ứng dụng.
-- Event Sourcing có thể tồn tại mà không cần nhiều read databases hay query services riêng.
-- Có thể kết hợp cả hai khi cần lịch sử nghiệp vụ đầy đủ, nhiều read models và khả năng tái dựng dữ liệu.
-- Cũng có thể không dùng cả hai nếu CRUD với database quan hệ đáp ứng tốt yêu cầu.
+- CQRS can operate over a single relational database with distinct command and query models inside one application.
+- Event Sourcing can exist without separate read databases or dedicated query services.
+- Both can be combined when full business history, multiple read models, and data reconstruction are required.
+- Neither needs to be used if CRUD with a relational database already meets requirements well.
 
-Bài này thuộc nhóm **Quan hệ kiến trúc**. Mục tiêu là xem đây là các lựa chọn có lợi ích, chi phí và điều kiện áp dụng cụ thể, không phải mặc định cho mọi microservice.
+This lesson belongs to the **Architectural Relationships** group. The goal is to treat these as architectural options with specific benefits, costs, and applicability conditions—not defaults for every microservice.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Command, Query, CQRS, Event Sourcing, Domain Event và Event Log.
-2. Thiết kế write model bảo vệ invariant và read model tối ưu truy vấn.
-3. Hiểu eventual consistency, projection lag và read-your-writes.
-4. Phân biệt event store với message broker, transactional outbox và audit log.
-5. Thiết kế aggregate stream, event identity, sequence, concurrency và idempotency.
-6. Dựng projections, snapshots, replay và xử lý schema evolution.
-7. Nhận diện rủi ro về dữ liệu, quyền riêng tư, vận hành và disaster recovery.
-8. Chọn CQRS riêng, Event Sourcing riêng, kết hợp hoặc CRUD truyền thống.
-9. Xây lộ trình chuyển đổi từng phần thay vì rewrite toàn hệ thống.
+1. Distinguish Command, Query, CQRS, Event Sourcing, Domain Event, and Event Log.
+2. Design a write model protecting invariants and read models optimized for queries.
+3. Understand eventual consistency, projection lag, and read-your-writes.
+4. Distinguish an event store from a message broker, transactional outbox, and audit log.
+5. Design aggregate streams, event identity, sequencing, concurrency, and idempotency.
+6. Build projections, snapshots, replay mechanisms, and handle schema evolution.
+7. Identify data, privacy, operational, and disaster recovery risks.
+8. Choose CQRS alone, Event Sourcing alone, both combined, or traditional CRUD.
+9. Plan an incremental migration rather than a full system rewrite.
 
-Ví dụ xuyên suốt là nền tảng thương mại điện tử gồm Order, Payment, Inventory, Search và Reporting. Các ví dụ Java, SQL, JSON và broker chỉ mang tính minh họa; cần điều chỉnh theo domain và công nghệ thực tế.
+The running example is an e-commerce platform covering Order, Payment, Inventory, Search, and Reporting. Java, SQL, JSON, and broker snippets are illustrative and should be adapted to real domains and technologies.
 
-## 2. Hai loại nhu cầu: ghi và đọc
+## 2. Two Types of Demand: Writes and Reads
 
-Một yêu cầu ghi biểu đạt ý định thay đổi trạng thái:
+A write request expresses intent to change state:
 
-- Tạo đơn hàng.
-- Hủy đơn.
-- Xác nhận thanh toán.
-- Giữ hàng.
-- Thay đổi địa chỉ giao hàng.
+- Create an order.
+- Cancel an order.
+- Confirm payment.
+- Reserve stock.
+- Change a shipping address.
 
-Một yêu cầu đọc lấy thông tin mà không thay đổi trạng thái:
+A read request retrieves information without mutating state:
 
-- Tìm đơn theo khách hàng.
-- Xem tổng tiền theo tháng.
-- Lọc đơn theo trạng thái, vùng và ngày.
-- Xem dashboard tồn kho.
-- Tìm sản phẩm theo từ khóa.
+- Look up orders by customer.
+- View monthly revenue totals.
+- Filter orders by status, region, and date.
+- View an inventory dashboard.
+- Search products by keyword.
 
-Trong CRUD đơn giản, cùng một model và database thường xử lý cả hai. Điều này hợp lý khi quy mô và độ phức tạp vừa phải. Khi nhu cầu đọc tăng, bảng chuẩn hóa có thể cần nhiều joins, index và truy vấn phức tạp. Khi nhu cầu ghi tăng, việc thêm các trường phục vụ dashboard có thể làm transaction model phình to và tạo coupling.
+In simple CRUD, the same model and database handle both. This makes sense when scale and complexity are moderate. As read demands grow, normalized tables may require heavy joins, indexes, and complex queries. As write demands grow, adding dashboard-specific fields can bloat transactional models and introduce coupling.
 
-CQRS đặt ranh giới rõ hơn:
+CQRS draws a sharper boundary:
 
 ~~~text
 Command side                         Query side
@@ -62,15 +62,15 @@ Validate invariants                  Optimize read shape
 Update write state                   Serve read models
 ~~~
 
-Command và Query không chỉ là hai endpoint khác nhau. Chúng có **mục đích, mô hình dữ liệu và quy tắc xử lý khác nhau**.
+Commands and Queries are not merely different endpoints. They have **distinct purposes, data models, and processing rules**.
 
-## 3. CQRS là gì?
+## 3. What Is CQRS?
 
-CQRS tách mô hình thực thi lệnh (command model) khỏi mô hình phục vụ truy vấn (query model).
+CQRS separates the command execution model from the query serving model.
 
 ### 3.1. Command
 
-Command biểu đạt một ý định thay đổi trạng thái:
+A command expresses an intent to change state:
 
 ~~~json
 {
@@ -82,13 +82,13 @@ Command biểu đạt một ý định thay đổi trạng thái:
 }
 ~~~
 
-Command thường có mục tiêu nghiệp vụ rõ; có thể bị từ chối vì invariant hoặc trạng thái hiện tại; có thể cần authorization và optimistic concurrency; khi thành công tạo thay đổi trạng thái và có thể phát domain event. Command chưa phải sự kiện đã xảy ra.
+A command typically has a clear business objective; it can be rejected due to invariants or current state; it may require authorization and optimistic concurrency; on success, it updates state and may emit domain events. A command is not yet an event that has occurred.
 
-Ví dụ `CancelOrder` là yêu cầu. Chỉ sau khi domain xác nhận đơn có thể hủy, hệ thống mới phát `OrderCancelled`.
+For instance, `CancelOrder` is a request. Only after the domain verifies the order can be cancelled does the system emit `OrderCancelled`.
 
 ### 3.2. Query
 
-Query yêu cầu dữ liệu, không làm thay đổi domain state:
+A query requests data without altering domain state:
 
 ~~~json
 {
@@ -100,11 +100,11 @@ Query yêu cầu dữ liệu, không làm thay đổi domain state:
 }
 ~~~
 
-Query có thể đọc từ projection, dùng denormalized documents, trả dữ liệu tổng hợp, cache hoặc search index, và tối ưu riêng cho latency/pagination/filtering. Query có thể ghi cache metrics nhưng không được thay đổi sự thật nghiệp vụ.
+Queries may read from projections, use denormalized documents, return aggregated data, caches, or search indexes, and optimize independently for latency, pagination, and filtering. Queries may record cache metrics, though they must never modify business facts.
 
-### 3.3. CQRS không đồng nghĩa microservices
+### 3.3. CQRS Does Not Imply Microservices
 
-Có thể áp dụng CQRS trong một monolith:
+CQRS can be applied inside a monolith:
 
 ~~~text
 Application
@@ -114,28 +114,28 @@ Application
   └─ One relational database
 ~~~
 
-Hoặc tách thành nhiều deployment:
+Or split across deployments:
 
 ~~~text
 Command API -> Write model -> Database
 Query API   -> Read model  -> Search/SQL/Cache
 ~~~
 
-Tách deployment làm tăng network, consistency và vận hành. Không cần tạo hai service riêng chỉ để nói rằng hệ thống dùng CQRS.
+Splitting deployments adds network, consistency, and operational overhead. Do not create two separate services just to claim the system uses CQRS.
 
-## 4. Write model bảo vệ invariant
+## 4. Write Models Protect Invariants
 
-Write model phải bảo vệ quy tắc quan trọng của domain. Với Order:
+The write model must enforce critical domain rules. For Order:
 
-- Không thanh toán một đơn đã hủy.
-- Không hoàn tất đơn nếu chưa giữ được hàng.
-- Không hủy sau khi đã giao, trừ quy trình return riêng.
-- Không đổi currency sau khi đã capture tiền.
-- Không áp cùng một logical payment capture hai lần.
+- Do not pay for a cancelled order.
+- Do not complete an order unless inventory has been reserved.
+- Do not cancel after shipment, except through a separate return flow.
+- Do not change currency after capturing funds.
+- Do not apply the same logical payment capture twice.
 
-Các quy tắc này phải nằm trong domain model/transaction boundary có thẩm quyền, không phụ thuộc read model có thể trễ.
+These rules must live inside the authoritative domain model and transaction boundary, never relying on a potentially lagging read model.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~java
 public Order cancel(CancelReason reason, long expectedVersion) {
@@ -153,11 +153,11 @@ public Order cancel(CancelReason reason, long expectedVersion) {
 }
 ~~~
 
-Đây là minh họa. Production cần xác định transaction, authorization, idempotency key, audit và side effects. Read model hiển thị nút Cancel không bảo đảm command sẽ thành công; write model vẫn phải kiểm tra trạng thái thực.
+This is illustrative. Production requires explicit transactions, authorization, idempotency keys, auditing, and side-effect handling. A read model showing a Cancel button does not guarantee the command will succeed; the write model must still check authoritative state.
 
-## 5. Read model tối ưu cho từng cách đọc
+## 5. Read Models Optimized per Access Pattern
 
-Một Order domain model có thể được chuẩn hóa thành orders, order_items, payments, shipments, customers và addresses. Nhưng màn hình lịch sử đơn có thể cần một document tổng hợp:
+An Order domain model might be normalized into `orders`, `order_items`, `payments`, `shipments`, `customers`, and `addresses`. Yet an order history screen may need a single combined document:
 
 ~~~json
 {
@@ -175,15 +175,15 @@ Một Order domain model có thể được chuẩn hóa thành orders, order_it
 }
 ~~~
 
-Read model có thể nằm ở PostgreSQL view, Elasticsearch/OpenSearch, Redis, document database hoặc warehouse. Một domain có thể có nhiều projections: customer order history, operations dashboard, finance daily revenue, search index và inventory availability.
+Read models can reside in PostgreSQL views, Elasticsearch/OpenSearch, Redis, document databases, or data warehouses. One domain may feed multiple projections: customer order history, operations dashboard, daily finance revenue, search index, and inventory availability.
 
-Mỗi projection cần owner, schema, rebuild strategy và freshness target. Không cố tạo một read model duy nhất cho mọi truy vấn.
+Each projection needs an owner, schema, rebuild strategy, and freshness target. Avoid forcing one read model to satisfy every query.
 
-### 5.1. Denormalization có nghĩa vụ cập nhật
+### 5.1. Denormalization Carries an Update Obligation
 
-Read model có thể lặp customer display name hoặc payment status để query nhanh. Khi nguồn thay đổi, projection phải được cập nhật. Cần xác định event nào cập nhật field, event đến trễ xử lý ra sao, có giữ historical value tại thời điểm order không, nguồn rebuild là gì và độ stale chấp nhận được.
+Read models may duplicate customer display names or payment statuses for fast queries. When sources change, projections must update. Define which events update which fields, how late events are handled, whether historical values at order time are preserved, the rebuild source, and acceptable staleness.
 
-## 6. Luồng CQRS cơ bản
+## 6. Basic CQRS Flow
 
 ~~~mermaid
 flowchart LR
@@ -198,61 +198,61 @@ flowchart LR
     Q --> R
 ~~~
 
-Trình tự:
+Sequence:
 
-1. Client gửi command.
-2. Command handler xác thực và gọi domain logic.
-3. Write store commit trạng thái.
-4. Sự kiện được phát sau commit theo cơ chế đáng tin cậy.
-5. Projection handler cập nhật read store.
-6. Query API đọc từ read store.
+1. Client sends a command.
+2. Command handler validates and invokes domain logic.
+3. Write store commits state.
+4. Events are reliably published after commit.
+5. Projection handler updates the read store.
+6. Query API reads from the read store.
 
-Bước phát sự kiện và cập nhật projection có thể bất đồng bộ. Response của command không nhất thiết đồng nghĩa read model đã cập nhật.
+Event emission and projection updates can be asynchronous. A command response does not necessarily mean the read model has updated.
 
-### 6.1. CQRS với cùng database
+### 6.1. CQRS with the Same Database
 
 ~~~text
 Command handler -> normalized write tables
 Query handler   -> read-optimized views/materialized views
 ~~~
 
-Đây là CQRS hợp lệ nếu command/query models tách biệt về trách nhiệm. Nó giảm consistency overhead so với hai datastore, nhưng vẫn có thể gặp locking, view refresh và workload contention.
+This is valid CQRS when command and query models separate responsibilities. It lowers consistency overhead compared to two datastores, though locking, view refreshes, and workload contention can still occur.
 
-### 6.2. CQRS với hai datastore
+### 6.2. CQRS with Two Datastores
 
-Khi read workload khác write workload rõ rệt, có thể dùng write store cho transaction/constraints/aggregate state và read store cho search/denormalized documents/reporting. Event/outbox truyền thay đổi, projection consumer đồng bộ read model.
+When read and write workloads diverge significantly, use a write store for transactions, constraints, and aggregate state, and a read store for search, denormalized documents, and reporting. Events/outboxes propagate changes while projection consumers sync read models.
 
-Lợi ích là tối ưu độc lập; chi phí là eventual consistency, duplicated data, replay và operational burden.
+The benefit is independent optimization; costs include eventual consistency, duplicated data, replays, and operational overhead.
 
-## 7. Eventual consistency và trải nghiệm người dùng
+## 7. Eventual Consistency and User Experience
 
-Nếu command commit lúc 10:00:00 nhưng projection xử lý lúc 10:00:02, query trong hai giây đó có thể trả dữ liệu cũ.
+If a command commits at 10:00:00 and the projection processes at 10:00:02, queries during those two seconds may return stale data.
 
-Đây là **eventual consistency**: nếu không còn cập nhật mới và pipeline hoạt động bình thường, read model cuối cùng sẽ hội tụ theo nguồn. Không phải use case nào cũng chấp nhận cùng độ trễ.
+This is **eventual consistency**: assuming no further updates and healthy pipelines, read models eventually converge to the source. Not every use case tolerates the same delay.
 
-| Use case | Consistency thường cần |
+| Use Case | Typical Consistency Needed |
 |---|---|
-| Dashboard doanh thu | Vài giây/phút có thể chấp nhận |
-| Search sản phẩm | Propagation delay nhỏ có thể chấp nhận |
-| Xem đơn ngay sau khi tạo | Read-your-writes hoặc command response |
-| Kiểm tra số dư để cho phép thanh toán | Nguồn authoritative |
-| Tồn kho để tránh oversell | Command kiểm tra nguồn có thẩm quyền |
-| Analytics theo ngày | Eventual với watermark |
-| Trạng thái fraud/risk | Theo chính sách và độ trễ rủi ro |
+| Revenue dashboard | Seconds/minutes delay acceptable |
+| Product search | Small propagation delay acceptable |
+| Viewing order immediately after creation | Read-your-writes or command response |
+| Checking balance to authorize payment | Authoritative source |
+| Stock check to prevent oversell | Command verifies authoritative source |
+| Daily analytics | Eventual with watermarks |
+| Fraud/risk status | Per policy and risk tolerance |
 
-### 7.1. Read-your-writes
+### 7.1. Read-Your-Writes
 
-Sau khi tạo đơn, người dùng mong thấy đơn vừa tạo. Có thể trả summary từ command response, query write store cho request tiếp theo, đưa version/position vào response và đợi projection đạt mốc đó, dùng session affinity/read-your-writes token, hoặc hiển thị trạng thái “đang đồng bộ” có thời hạn.
+After placing an order, users expect to see it immediately. Options include returning a summary in the command response, querying the write store on the immediate follow-up request, returning a version/position token and waiting until the projection catches up, using session affinity/read-your-writes tokens, or displaying a time-bounded "syncing" state.
 
-Không ép mọi query đọc write database vì sẽ làm mất lợi ích read scaling và tạo coupling.
+Avoid routing every query to the write database, as that forfeits read scaling and reintroduces coupling.
 
-### 7.2. Projection lag phải được đo
+### 7.2. Projection Lag Must Be Measured
 
-Theo dõi source event position, last applied position, oldest unapplied event age, processing errors, thời gian từ command commit tới read visibility, backlog/throughput và rebuild progress. Khi query trả dữ liệu cũ, phân biệt lag bình thường, consumer lỗi, event quarantine và source event bị mất.
+Track source event position, last applied position, oldest unapplied event age, processing errors, time from command commit to read visibility, backlog/throughput, and rebuild progress. When queries return stale data, distinguish normal lag, failing consumers, quarantined events, and lost source events.
 
-## 8. CQRS không bắt buộc Event Sourcing
+## 8. CQRS Does Not Require Event Sourcing
 
-Có thể lưu write state trong relational database và phát event qua outbox:
+Write state can live in a relational database with events published via an outbox:
 
 ~~~text
 Command
@@ -263,11 +263,11 @@ Command
   -> read projector updates search document
 ~~~
 
-Write database vẫn là nguồn sự thật. Event chỉ thông báo thay đổi để đồng bộ projections. Mô hình này mang lại nhiều lợi ích CQRS mà không cần quản lý event store làm primary database. Nó phù hợp khi cần nhiều read models nhưng không cần tái dựng mọi trạng thái lịch sử từ đầu.
+The write database remains the source of truth. Events merely signal changes to synchronize projections. This pattern provides many CQRS benefits without managing an event store as the primary database. It suits cases needing multiple read models without reconstructing all historical states from scratch.
 
-## 9. Event Sourcing là gì?
+## 9. What Is Event Sourcing?
 
-Event Sourcing lưu **chuỗi sự kiện đã xảy ra** làm nguồn sự thật cho aggregate. Trạng thái hiện tại được tính bằng cách áp sự kiện theo thứ tự hợp lệ.
+Event Sourcing stores the **sequence of occurred events** as the source of truth for an aggregate. Current state is computed by applying events in valid order.
 
 ~~~text
 OrderCreated
@@ -277,7 +277,7 @@ InventoryReserved
 OrderCompleted
 ~~~
 
-Thay vì chỉ lưu row hiện tại:
+Instead of storing only the current row:
 
 ~~~json
 {
@@ -287,7 +287,7 @@ Thay vì chỉ lưu row hiện tại:
 }
 ~~~
 
-event-sourced model lưu history có nghĩa nghiệp vụ:
+an event-sourced model stores business-meaningful history:
 
 ~~~json
 [
@@ -298,42 +298,42 @@ event-sourced model lưu history có nghĩa nghiệp vụ:
 ]
 ~~~
 
-Đây là ví dụ giản lược; event thật cần metadata, version, identity và payload theo domain.
+This is a simplified illustration; real events need domain-appropriate metadata, versions, identities, and payloads.
 
-### 9.1. Event mô tả sự thật
+### 9.1. Events Describe Facts
 
-Phân biệt:
+Distinguish:
 
-- Command: `CapturePayment` — yêu cầu capture tiền.
-- Event: `PaymentCaptured` — xác nhận tiền đã được capture.
-- Query: `GetPaymentStatus` — hỏi trạng thái.
-- Projection: Payment Summary — cách nhìn được tính từ dữ liệu.
+- Command: `CapturePayment` — request to capture funds.
+- Event: `PaymentCaptured` — confirmation that funds were captured.
+- Query: `GetPaymentStatus` — status lookup.
+- Projection: Payment Summary — derived view of data.
 
-Event nên được phát khi điều được mô tả đã thực sự xảy ra theo contract. Không đặt tên một command chưa được xác nhận thành event thành công.
+Events should be emitted once what they describe has actually happened per contract. Never name an unconfirmed command as a success event.
 
-### 9.2. Event bất biến
+### 9.2. Immutable Events
 
-Thông thường event lịch sử không bị sửa trực tiếp. Nếu cần sửa nghiệp vụ, ghi correction/compensation event có provenance. Điều này giúp giữ audit và khả năng giải thích trạng thái qua thời gian.
+Normally, historical events are not edited directly. When business corrections are needed, append correction/compensation events with provenance. This preserves auditability and state explainability over time.
 
-Bất biến không có nghĩa giữ PII vô hạn. Retention, deletion, encryption và crypto-erasure cần được thiết kế cùng event store.
+Immutability does not mean keeping PII indefinitely. Retention, deletion, encryption, and crypto-erasure must be designed into the event store.
 
-## 10. Event Store khác Message Broker
+## 10. Event Store vs. Message Broker
 
-| Thành phần | Vai trò | Khả năng thường cần |
+| Component | Role | Typical Capabilities Needed |
 |---|---|---|
-| Event Store | Lưu stream lịch sử theo aggregate | Append, read stream, version/concurrency, snapshots |
-| Message Broker | Phân phối messages tới consumers | Topics/queues, partitions, consumer groups, retention |
-| Transactional Outbox | Ghi event cùng transaction DB | Bảo đảm state và publication không tách rời |
-| Audit Log | Ghi hoạt động/actor để kiểm toán | Integrity, access control, retention |
-| CDC Log | Phản ánh thay đổi transaction DB | LSN/offset, schema mapping, snapshot |
+| Event Store | Stores historical streams per aggregate | Append, read stream, version/concurrency, snapshots |
+| Message Broker | Distributes messages to consumers | Topics/queues, partitions, consumer groups, retention |
+| Transactional Outbox | Writes events within DB transactions | Ensures state and publication stay atomic |
+| Audit Log | Records actions/actors for compliance | Integrity, access control, retention |
+| CDC Log | Reflects DB transaction changes | LSN/offset, schema mapping, snapshots |
 
-Kafka topic retention 7 ngày không tự động là event store lưu lịch sử nghiệp vụ 7 năm. Compaction có thể giữ latest record theo key nhưng mất transitions trước. Event store chuyên dụng có thể hỗ trợ đọc stream và optimistic concurrency theo aggregate.
+A Kafka topic with 7-day retention is not automatically a 7-year business-history event store. Compaction may keep only the latest record per key while losing prior transitions. Dedicated event stores support stream reads and per-aggregate optimistic concurrency.
 
-Nếu dùng broker làm event history, phải xác minh retention, compaction, ordering, archive, replay semantics, schema compatibility và backup/restore.
+If using a broker as event history, verify retention, compaction, ordering, archiving, replay semantics, schema compatibility, and backup/restore.
 
-## 11. Aggregate stream và consistency boundary
+## 11. Aggregate Streams and Consistency Boundaries
 
-Trong Event Sourcing, aggregate thường là đơn vị có invariant và stream riêng.
+In Event Sourcing, an aggregate is typically the unit with its own invariants and stream.
 
 ~~~text
 orders/ord-9001:
@@ -344,15 +344,15 @@ orders/ord-9001:
   version 5 OrderCompleted
 ~~~
 
-Command load stream hoặc snapshot + events, dựng state, kiểm tra invariant, rồi append event mới với expected version.
+A command loads the stream (or snapshot + subsequent events), reconstructs state, validates invariants, and appends new events at the expected version.
 
-### 11.1. Aggregate không nên quá lớn
+### 11.1. Aggregates Should Not Be Too Large
 
-Aggregate quá lớn khiến mọi thay đổi phải tuần tự hóa trên cùng stream, tạo contention. Aggregate quá nhỏ làm invariant cần kiểm qua nhiều streams, khó đảm bảo transaction nhất quán. Chọn boundary theo consistency requirement và ownership; không biến Order, Customer, Payment, Inventory thành một aggregate chỉ vì chúng liên quan trong checkout.
+Oversized aggregates serialize every change on a single stream, causing contention. Undersized aggregates force invariants across multiple streams, making transactional consistency hard to guarantee. Choose boundaries by consistency needs and ownership; do not merge Order, Customer, Payment, and Inventory into one aggregate just because they participate in checkout.
 
-### 11.2. Cross-aggregate workflows
+### 11.2. Cross-Aggregate Workflows
 
-Checkout gồm Order, Payment, Inventory. Thường không có transaction event-store toàn cục bao trùm tất cả. Có thể dùng saga/process manager:
+Checkout spans Order, Payment, and Inventory. Typically, no global event-store transaction covers all of them. Use a saga or process manager:
 
 ~~~mermaid
 flowchart TD
@@ -366,11 +366,11 @@ flowchart TD
     H --> I[OrderCompensated]
 ~~~
 
-Mỗi domain sở hữu stream của mình. Process manager theo dõi correlation và phát command tới bước tiếp theo. Compensation là hành động nghiệp vụ mới, không xóa event cũ.
+Each domain owns its own stream. The process manager tracks correlation and issues commands to the next step. Compensation is a new business action, not deleting prior events.
 
-## 12. Concurrency và optimistic locking
+## 12. Concurrency and Optimistic Locking
 
-Hai command có thể cùng load aggregate version 10 rồi cùng muốn append version 11. Chỉ một command nên thành công.
+Two commands might load an aggregate at version 10 and both attempt to append version 11. Only one should succeed.
 
 ~~~text
 append(
@@ -380,28 +380,28 @@ append(
 )
 ~~~
 
-Nếu stream đã lên version 11, store từ chối append; command handler phải reload và quyết định lại.
+If the stream has already reached version 11, the store rejects the append; the command handler must reload and re-evaluate.
 
-### 12.1. Không tự động retry mọi conflict
+### 12.1. Do Not Blindly Retry Every Conflict
 
-Conflict có thể là cạnh tranh vô hại hoặc hai ý định không thể cùng đúng. Ví dụ CancelOrder và CompleteOrder đến gần nhau. Retry mù có thể làm một lệnh thành công trên state không còn hợp lệ. Phải chạy lại domain validation.
+Conflicts may reflect benign races or mutually exclusive intents—such as `CancelOrder` and `CompleteOrder` arriving together. Blind retries could let one command succeed on an invalid state. Domain validation must re-run.
 
-### 12.2. Idempotent commands
+### 12.2. Idempotent Commands
 
-Client có thể gửi lại command vì timeout dù server đã commit. Dùng idempotency key/command ID và lưu kết quả theo contract. Event ID de-dup là lớp khác; logical payment operation cần business identity riêng.
+Clients may resend commands after timeouts even when the server committed. Use idempotency keys/command IDs and store outcomes per contract. Event ID deduplication is a separate layer; logical payment operations need their own business identities.
 
-## 13. Transactional Outbox khi chưa dùng Event Sourcing
+## 13. Transactional Outbox Without Event Sourcing
 
-Nếu write store là relational DB, rủi ro phổ biến là dual write:
+When the write store is a relational DB, a common hazard is dual writes:
 
 ~~~text
 1. UPDATE orders
 2. PUBLISH OrderUpdated to broker
 ~~~
 
-Nếu DB commit thành công nhưng publish thất bại, projection không cập nhật. Nếu publish thành công nhưng DB rollback, consumer nhận event không có trạng thái tương ứng.
+If the DB commits but publishing fails, projections go stale. If publishing succeeds and the DB rolls back, consumers receive events without backing state.
 
-Transactional outbox ghi domain row và outbox row trong cùng DB transaction:
+Transactional outbox writes domain and outbox rows in the same DB transaction:
 
 ~~~sql
 BEGIN;
@@ -419,13 +419,13 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Publisher đọc outbox và gửi broker; sau đó đánh dấu đã publish hoặc quản lý offset. Publisher có thể gửi lặp nếu crash giữa publish và mark-sent, nên consumers vẫn phải idempotent.
+A publisher reads the outbox and sends to the broker, then marks rows published or tracks offsets. Publishers can resend if they crash between publishing and marking, so consumers must still be idempotent.
 
-Outbox cho phép event-driven projections mà không cần chuyển toàn bộ domain sang Event Sourcing.
+An outbox enables event-driven projections without moving an entire domain to Event Sourcing.
 
-## 14. Projector và read models
+## 14. Projectors and Read Models
 
-Projector tiêu thụ event rồi cập nhật một mô hình đọc:
+A projector consumes events and updates a read model:
 
 ~~~text
 OrderCreated
@@ -439,35 +439,35 @@ OrderHistoryProjector
 customer_order_history
 ~~~
 
-Một domain có thể có nhiều projectors độc lập: Search, Customer History, Revenue Aggregation, Operations Dashboard và Notification Preferences.
+One domain can have many independent projectors: Search, Customer History, Revenue Aggregation, Operations Dashboard, and Notification Preferences.
 
-Mỗi projection cần owner, mục đích, event types/schema versions hỗ trợ, idempotency/ordering behavior, checkpoint/offset, rebuild strategy, freshness SLO, deletion policy, validation và monitoring.
+Each projection needs an owner, purpose, supported event types/schema versions, idempotency/ordering behavior, checkpoints/offsets, rebuild strategy, freshness SLO, deletion policy, validation, and monitoring.
 
-### 14.1. Projection không phải nguồn sự thật
+### 14.1. Projections Are Not the Source of Truth
 
-Nếu search index báo đơn PAID nhưng Payment domain xác nhận FAILED, xử lý discrepancy theo nguồn authoritative. Không sửa payment bằng cách cập nhật document search. Projection có thể rebuild; domain state cần quy trình correction chính thức.
+If a search index shows an order as `PAID` while the Payment domain confirms `FAILED`, resolve the discrepancy from the authoritative source. Never fix a payment by patching a search document. Projections can be rebuilt; domain state requires formal correction processes.
 
-### 14.2. Nhiều projections có thể khác nhau
+### 14.2. Multiple Projections May Differ
 
-Finance projection tính net revenue; operations projection tính orders awaiting fulfillment; customer projection ẩn thông tin nội bộ. Chúng có schema, latency và quyền truy cập khác nhau. Không cố tạo một bảng universal read model.
+Finance projections calculate net revenue; operations projections list orders awaiting fulfillment; customer projections hide internal fields. Each has different schemas, latencies, and access controls. Avoid creating one universal read-model table.
 
-## 15. Replay và snapshot
+## 15. Replay and Snapshots
 
-Một lợi ích của Event Sourcing là dựng lại state/projection từ event history. Replay cần:
+A key benefit of Event Sourcing is rebuilding state or projections from event history. Replay requires:
 
-- Event history đầy đủ và có integrity.
-- Schema cũ có thể decode/upcast.
-- Reducer có tính xác định.
-- Duplicate events được xử lý.
-- Ordering/sequence được kiểm.
-- Không gọi lại side effects như charge tiền/gửi email.
-- Target rebuild được tách biệt.
-- Checkpoints cho phép resume.
-- Validation trước cutover.
+- Complete, intact event history.
+- Old schemas that can be decoded/upcast.
+- Deterministic reducers.
+- Duplicate event handling.
+- Sequence/ordering checks.
+- Suppressing external side effects such as charging cards or sending emails.
+- Isolated rebuild targets.
+- Checkpoints for resumability.
+- Validation prior to cutover.
 
-### 15.1. Snapshot
+### 15.1. Snapshots
 
-Nếu aggregate có hàng triệu events, snapshot lưu state tại một version:
+If an aggregate accumulates millions of events, a snapshot stores state at a version so only newer events need loading:
 
 ~~~text
 Snapshot at aggregate version 10,000
@@ -475,21 +475,21 @@ Snapshot at aggregate version 10,000
   = current aggregate state
 ~~~
 
-Snapshot là cache của phép tính, không thay event history làm nguồn sự thật. Nếu snapshot hỏng hoặc projector đổi semantics, có thể cần rebuild từ history hoặc snapshot khác đã xác minh.
+A snapshot is a computation cache, not a replacement for event history as the source of truth. If a snapshot is corrupted or projector semantics change, you may need to rebuild from history or another verified snapshot.
 
-### 15.2. Replay projection mới
+### 15.2. Replaying a New Projection
 
-Có thể chạy projector v2 vào shadow read store, đọc event history, catch up tới high watermark, validate và đổi read pointer. Đường replay cần consumer group/job riêng, quota và quyền hạn chế; không reset offsets của live consumer đang thực hiện side effects.
+You can run projector v2 against a shadow read store, read event history, catch up to a high watermark, validate, and swap the read pointer. Replay paths need dedicated consumer groups/jobs, quotas, and restricted permissions; never reset offsets on live consumers that trigger external side effects.
 
-## 16. Schema evolution và upcasting
+## 16. Schema Evolution and Upcasting
 
-Event sống lâu hơn một phiên bản code:
+Events outlive individual code versions:
 
-- `OrderCreated v1` có customer ID và items.
-- v2 thêm currency.
-- v3 thêm tax breakdown và shipping method.
+- `OrderCreated v1` includes customer ID and items.
+- v2 adds currency.
+- v3 adds tax breakdown and shipping method.
 
-Projector mới cần đọc được các phiên bản cũ:
+New projectors must read older versions:
 
 ~~~text
 Stored Event v1/v2/v3
@@ -517,79 +517,79 @@ CanonicalOrderCreated normalize(EventEnvelope event) {
 }
 ~~~
 
-Nếu v1 thiếu currency và không có historical source đáng tin, không gán currency hiện tại. Đánh dấu không thể tái tính chính xác hoặc dùng nguồn tham chiếu có provenance.
+If v1 lacked currency and no reliable historical source exists, do not guess using today's currency. Mark it as unable to reconstruct accurately or pull from a provenance-backed reference.
 
-### 16.1. Upcast khác sửa event gốc
+### 16.1. Upcasting vs. Editing Original Events
 
-Upcaster chuyển đổi khi đọc, giữ nguyên history gốc. Correction event biểu diễn sự thật sửa đổi có audit. Sửa trực tiếp event lịch sử có thể phá integrity, signature và audit trail; chỉ thực hiện event-store migration khi có kế hoạch và bằng chứng đầy đủ.
+Upcasters transform on read while leaving original history intact. Correction events represent audited revisions to facts. Modifying historical events in place breaks integrity, signatures, and audit trails; perform event-store migrations only with thorough plans and evidence.
 
-## 17. CQRS/Event Sourcing trong nhiều services
+## 17. CQRS and Event Sourcing Across Multiple Services
 
-Microservices có thể dùng event-driven communication mà không cần Event Sourcing. Ví dụ Order dùng SQL và outbox, phát OrderCreated; Payment dùng SQL, nhận command và phát PaymentAuthorized.
+Microservices can use event-driven communication without Event Sourcing. For instance, Order uses SQL and an outbox to emit `OrderCreated`; Payment uses SQL, receives commands, and emits `PaymentAuthorized`.
 
-Nếu một domain dùng Event Sourcing, các service khác vẫn có thể consume integration events và duy trì DB riêng. Không nên chia sẻ event store giữa mọi services; mỗi domain giữ ownership và invariant của mình.
+If one domain uses Event Sourcing, other services can still consume its integration events and maintain their own DBs. Never share an event store across multiple services; each domain retains its own ownership and invariants.
 
-### 17.1. Domain event và integration event
+### 17.1. Domain Events vs. Integration Events
 
-- **Domain event:** sự thật bên trong domain, có thể chứa chi tiết cần cho domain model.
-- **Integration event:** contract công bố cho hệ thống khác, ổn định và có chủ đích.
-- **Event store record:** bản ghi lịch sử để tái dựng aggregate.
-- **Broker message:** bản tin phân phối, có thể retry/duplicate/expire.
+- **Domain event:** internal domain fact, possibly containing details specific to the domain model.
+- **Integration event:** stable, intentionally designed contract published for other systems.
+- **Event store record:** historical record used to reconstruct an aggregate.
+- **Broker message:** distribution envelope subject to retries, duplicates, and expiry.
 
-Không phát mọi internal event ra ngoài. Contract công khai cần kiểm soát PII, schema evolution, versioning và compatibility.
+Do not publish every internal event externally. Public contracts require PII control, schema evolution, versioning, and compatibility.
 
-### 17.2. Chuyển đổi contract
+### 17.2. Contract Translation
 
-Integration event có thể được map từ domain event qua publisher/anti-corruption layer. Điều này tránh để consumer phụ thuộc cấu trúc nội bộ aggregate. Nếu domain model đổi, integration contract vẫn có thể giữ ổn định.
+Integration events can be mapped from domain events via a publisher or anti-corruption layer. This prevents consumers from coupling to internal aggregate structures. If the domain model evolves, the integration contract can remain stable.
 
-## 18. Khi nào nên dùng CQRS?
+## 18. When to Use CQRS
 
-CQRS hữu ích khi read workload khác rõ write workload, nhiều màn hình/report cần data shapes khác nhau, read scaling cần độc lập, query joins phức tạp có thể materialize trước, hoặc write model cần bảo vệ invariant chặt còn read model cần tối ưu UX.
+CQRS helps when read workloads diverge markedly from write workloads, multiple screens/reports need distinct data shapes, read scaling must be independent, complex query joins benefit from pre-materialization, or the write model must strictly protect invariants while read models optimize UX.
 
-Không cần CQRS chỉ vì ứng dụng có GET và POST endpoint; mọi ứng dụng đều có đọc và ghi. Cũng không cần read database riêng nếu SQL queries và indexes đã đáp ứng.
+Do not adopt CQRS merely because an app has `GET` and `POST` endpoints; every app reads and writes. Nor do you need a separate read database if SQL queries and indexes already perform adequately.
 
-## 19. Khi nào nên dùng Event Sourcing?
+## 19. When to Use Event Sourcing
 
-Event Sourcing có thể phù hợp khi:
+Event Sourcing may fit when:
 
-- Lịch sử nghiệp vụ là một phần quan trọng của sản phẩm/audit.
-- Cần giải thích tại sao state hiện tại được tạo ra.
-- Nhiều projections cần cùng historical stream.
-- Có nhu cầu replay/backfill/rebuild thường xuyên.
-- Domain transitions có ý nghĩa và event model ổn định.
-- Team đủ năng lực vận hành event store, schema evolution và replay.
+- Business history is central to the product or compliance audits.
+- Explaining why current state exists is required.
+- Multiple projections consume the same historical stream.
+- Replay/backfill/rebuild occurs frequently.
+- Domain transitions are meaningful and event models are stable.
+- The team has the operational skill to run event stores, schema evolution, and replays.
 
-Không nên dùng chỉ vì muốn có audit log. Database audit trail, append-only ledger hoặc CDC có thể đáp ứng với độ phức tạp thấp hơn.
+Do not adopt it solely to get an audit log. Database audit trails, append-only ledgers, or CDC can fulfill audit needs with lower complexity.
 
-### 19.1. Tín hiệu không phù hợp
+### 19.1. Signals It Is a Poor Fit
 
-- Domain đơn giản, CRUD đủ dùng.
-- Lịch sử không cần lưu hoặc có thể lưu audit riêng.
-- Team chưa có năng lực xử lý event schema/ordering/replay.
-- Data deletion/retention khó tương thích với event history.
-- Transaction xuyên nhiều aggregate cần consistency mạnh mà thiết kế chưa giải quyết.
-- RTO không cho phép rebuild và chưa có snapshot/backup phù hợp.
-- Lợi ích kinh doanh chưa bù chi phí vận hành.
+- Simple domains where CRUD suffices.
+- History is unneeded or can live in a separate audit log.
+- Team lacks maturity in event schemas, ordering, and replay.
+- Data deletion/retention conflicts with immutable event histories.
+- Multi-aggregate transactions need strong consistency without a clear design.
+- RTO targets disallow long rebuilds without adequate snapshots/backups.
+- Business value does not justify operational cost.
 
-## 20. Ma trận lựa chọn
+## 20. Selection Matrix
 
-| Nhu cầu | CRUD truyền thống | CQRS | Event Sourcing | Kết hợp CQRS + ES |
+| Need | Traditional CRUD | CQRS | Event Sourcing | CQRS + ES Combined |
 |---|---|---|---|---|
-| CRUD đơn giản | Rất phù hợp | Có thể dư thừa | Thường dư thừa | Dư thừa |
-| Nhiều read shapes | Có thể cần joins/views | Phù hợp | Không bắt buộc | Phù hợp |
-| Read/write scale khác nhau | Có thể tách bằng replica | Phù hợp | Không tự giải quyết | Phù hợp |
-| Lịch sử nghiệp vụ đầy đủ | Audit bổ sung | Không tự có | Phù hợp | Phù hợp |
-| Replay projections | Từ DB/CDC/outbox | Có thể | Phù hợp nếu history đủ | Phù hợp |
-| Strong transaction invariants | RDBMS phù hợp | Write side giữ invariant | Aggregate stream concurrency | Cần thiết kế aggregate |
-| Nhiều projections | CDC/outbox | Phù hợp | Rất phù hợp | Rất phù hợp |
-| Vận hành đơn giản | Thường tốt nhất | Phức tạp hơn | Phức tạp hơn | Cao nhất |
-| Audit/explainability | Audit log riêng | Không tự có | Lịch sử sự kiện | Lịch sử + read models |
+| Simple CRUD | Very suitable | Likely overkill | Usually overkill | Overkill |
+| Multiple read shapes | May need joins/views | Suitable | Not required | Suitable |
+| Divergent read/write scale | Read replicas may suffice | Suitable | Does not solve alone | Suitable |
+| Full business history | Separate audit trail | Not automatic | Suitable | Suitable |
+| Replaying projections | From DB/CDC/outbox | Possible | Suitable if history suffices | Suitable |
+| Strong transaction invariants | RDBMS fits well | Write side enforces invariants | Aggregate stream concurrency | Requires aggregate design |
+| Many projections | CDC/outbox | Suitable | Very suitable | Very suitable |
+| Operational simplicity | Usually best | More complex | More complex | Highest complexity |
+| Audit/explainability | Separate audit log | Not automatic | Event history | History + read models |
 
-Bảng là hướng dẫn, không phải công thức. Một hệ thống có thể dùng CRUD cho Catalog, CQRS cho Search và Event Sourcing cho Ledger mà vẫn hợp lý.
+This table is a guide, not a rigid rule. A system can sensibly use CRUD for Catalog, CQRS for Search, and Event Sourcing for a Ledger.
 
-## 21. Thiết kế API và command handling
+## 21. API Design and Command Handling
 
-Một command endpoint có thể là:
+A command endpoint might look like:
 
 ~~~http
 POST /orders/ord-9001/cancel
@@ -615,7 +615,7 @@ Response:
 }
 ~~~
 
-202 Accepted có nghĩa yêu cầu được chấp nhận xử lý theo contract; không mặc định mọi side effects đã hoàn tất. Nếu command xử lý đồng bộ và transaction đã commit, có thể trả trạng thái rõ hơn. API phải mô tả idempotency, error mapping và consistency expectations.
+`202 Accepted` indicates the request was accepted for processing per contract; it does not imply all side effects have completed. If a command processes synchronously and commits its transaction, a more definitive status can be returned. APIs must document idempotency, error mappings, and consistency expectations.
 
 ### 21.1. Query API
 
@@ -623,15 +623,15 @@ Response:
 GET /customers/customer-17/orders?status=PAID&page=1&pageSize=20
 ~~~
 
-Nếu projection trễ, response có thể chứa watermark/version hoặc freshness metadata khi sản phẩm cần. Không tiết lộ internal offsets nếu không có ích cho client.
+If projections lag, responses may include a watermark/version or freshness metadata when needed by the product. Avoid exposing internal offsets unless useful to clients.
 
-### 21.2. Command validation ở server
+### 21.2. Server-Side Command Validation
 
-Read model có thể hiển thị một action nhưng không phải authorization source. Command handler vẫn phải kiểm tenant, permissions, current state, limits và business rules. Không tin client đã đọc trạng thái hợp lệ vài giây trước.
+A read model may display an available action, yet it is not an authorization source. Command handlers must still verify tenant scope, permissions, current state, limits, and business rules. Never trust that a client read valid state seconds earlier.
 
-## 22. Event identity, ordering và idempotency
+## 22. Event Identity, Ordering, and Idempotency
 
-Một event envelope nên có metadata:
+An event envelope should carry metadata:
 
 ~~~json
 {
@@ -650,21 +650,21 @@ Một event envelope nên có metadata:
 }
 ~~~
 
-Các trường giúp nhận diện event, aggregate, version, schema và chuỗi nhân quả. Không dựa timestamp để đảm bảo thứ tự vì clock skew và event đến trễ.
+These fields identify the event, aggregate, version, schema, and causal chain. Never rely on timestamps for ordering due to clock skew and late arrivals.
 
-### 22.1. Idempotent projector
+### 22.1. Idempotent Projectors
 
-Projector phải có thể nhận lại event mà không tạo state sai. Dùng processed-event inbox với unique event ID, version guard hoặc upsert theo aggregate sequence.
+Projectors must tolerate re-delivery without corrupting state. Use a processed-event inbox with unique event IDs, version guards, or upserts keyed by aggregate sequence.
 
-Với projection cộng dồn (doanh thu), duplicate phải được xử lý trước khi cộng. Với projection latest-state, sequence guard ngăn event cũ ghi đè mới. Event ID de-dup không thay thế business uniqueness như PSP transaction ID.
+For additive projections (revenue), deduplicate before summing. For latest-state projections, sequence guards prevent stale events from overwriting newer state. Event ID dedup does not replace business uniqueness such as PSP transaction IDs.
 
-### 22.2. Poison events
+### 22.2. Poison Events
 
-Event không decode hoặc vi phạm invariant cần quarantine, retry có giới hạn hoặc dừng partition theo policy. Không bỏ qua âm thầm rồi vẫn báo projection healthy. Lưu reason, event identity và cách xử lý có audit, nhưng bảo vệ payload nhạy cảm.
+Events that fail decoding or violate invariants require quarantine, bounded retries, or partition halting per policy. Never silently skip them and report the projection healthy. Audit reasons, event identities, and resolutions while protecting sensitive payloads.
 
-## 23. Tách Event Sourcing khỏi external side effects
+## 23. Separating Event Sourcing from External Side Effects
 
-Replay `PaymentCaptured` để cập nhật báo cáo là hợp lý. Replay command capture tiền có thể thu tiền lần nữa.
+Replaying `PaymentCaptured` to update reports makes sense. Replaying a capture-payment command could charge customers again.
 
 ~~~text
 Live command:
@@ -681,114 +681,114 @@ Projection:
   -> no outbound command
 ~~~
 
-Dùng workload identity riêng cho replay, không cấp PSP/email/shipping credentials, giới hạn network egress và không subscribe vào command topics. Đừng chỉ dựa vào một cờ chế độ replay trong handler có side effects.
+Use a dedicated workload identity for replays without PSP/email/shipping credentials, restrict network egress, and do not subscribe to command topics. Do not rely solely on a replay flag inside a handler that triggers side effects.
 
-## 24. Transaction boundary và saga
+## 24. Transaction Boundaries and Sagas
 
-Event Sourcing không tạo transaction toàn cục miễn phí. Nếu Order stream append thành công nhưng Payment stream thất bại, cần workflow quản lý trạng thái chưa hoàn tất.
+Event Sourcing does not provide free global transactions. If the Order stream appends successfully while the Payment stream fails, a workflow must manage incomplete state.
 
-Saga/process manager có thể theo dõi correlation ID, gửi command tiếp theo khi event phù hợp đến, lưu process state/checkpoint, retry có giới hạn, phát compensation, hỗ trợ timeout và manual intervention.
+A saga/process manager can track correlation IDs, dispatch follow-up commands on matching events, persist process state/checkpoints, perform bounded retries, trigger compensations, and support timeouts and manual intervention.
 
-Ví dụ payment đã capture nhưng inventory reservation thất bại. Hệ thống có thể yêu cầu refund/void theo trạng thái provider. Refund là hành động mới có thể thất bại; phải theo dõi tới terminal outcome và đối soát ledger. Compensation không xóa side effect cũ.
+For example, payment is captured, then inventory reservation fails. The system requests a refund/void based on provider state. A refund is itself a new action that can fail; it must be tracked to a terminal outcome and reconciled with the ledger. Compensation does not erase prior side effects.
 
-## 25. Snapshot và event retention
+## 25. Snapshots and Event Retention
 
-Event stream dài có thể làm aggregate load chậm. Snapshot lưu state tại version N, rồi load event sau N.
+Long event streams can slow aggregate loading. Snapshots store state at version N, then only events after N are loaded.
 
-Cần xác minh snapshot có checksum/schema/projector version, tương thích reducer hiện tại, cutoff là last-applied hay next-to-read, event history sau cutoff còn đầy đủ, backup snapshot độc lập đã thử restore, deletion/correction events được áp và có thể fallback replay từ history nếu snapshot lỗi.
+Verify that snapshots have checksums/schema/projector versions, match current reducers, clearly distinguish last-applied vs. next-to-read cutoffs, retain full post-cutoff event history, have tested independent snapshot backups, reflect deletion/correction events, and fall back to history replay if corrupted.
 
-Retention là quyết định domain, legal và privacy. Không giữ raw personal data vô hạn chỉ vì Event Sourcing thuận tiện. Cần data minimization, encryption, deletion/tombstone hoặc crypto-erasure phù hợp; replay phải không hồi sinh dữ liệu đã xóa hợp lệ.
+Retention is a domain, legal, and privacy decision. Never store raw personal data indefinitely just for Event Sourcing convenience. Apply data minimization, encryption, deletion/tombstones, or crypto-erasure; replays must never resurrect legitimately deleted data.
 
-## 26. Operational complexity và observability
+## 26. Operational Complexity and Observability
 
-CQRS/ES tăng số thành phần cần giám sát:
+CQRS/ES expands the number of components requiring monitoring:
 
-| Thành phần | Metric/health cần theo dõi |
+| Component | Metrics / Health to Monitor |
 |---|---|
-| Command API | latency, rejection, validation failures |
-| Event store | append/read latency, storage, backup |
-| Event publisher | outbox age, publish failures, duplicates |
-| Broker | lag, partition skew, retention, disk |
-| Projector | processing rate, errors, checkpoint age |
-| Read store | write errors, query latency, stale data |
-| Snapshot job | duration, coverage, checksum, failures |
-| Saga/process manager | stuck workflows, retries, compensation age |
-| Schema registry/upcasters | decode failures, unsupported versions |
+| Command API | Latency, rejections, validation failures |
+| Event store | Append/read latency, storage, backups |
+| Event publisher | Outbox age, publish failures, duplicates |
+| Broker | Lag, partition skew, retention, disk |
+| Projector | Processing rate, errors, checkpoint age |
+| Read store | Write errors, query latency, stale data |
+| Snapshot job | Duration, coverage, checksums, failures |
+| Saga/process manager | Stuck workflows, retries, compensation age |
+| Schema registry/upcasters | Decode failures, unsupported versions |
 
-Một hệ thống có command API xanh nhưng projection lag hàng giờ vẫn có thể làm sản phẩm sai. SLO nên tách write availability, read freshness và workflow completion.
+A system with a green Command API can still fail users if projections lag by hours. SLOs should separate write availability, read freshness, and workflow completion.
 
-### 26.1. Alert theo business impact
+### 26.1. Alert on Business Impact
 
-- Order đã thanh toán nhưng read model không cập nhật trong SLA.
-- Projection lag khiến customer portal hiển thị sai trạng thái.
-- Event store không append được và command path mất khả năng ghi.
-- Saga stuck ở payment/inventory compensation.
-- Event schema mới không được consumer hỗ trợ.
-- Replay không đạt catch-up ETA hoặc có quarantine events.
+- Order paid, yet read model does not update within SLA.
+- Projection lag causes customer portal to show stale statuses.
+- Event store fails appends, halting command writes.
+- Sagas stuck in payment/inventory compensation.
+- New event schema unsupported by consumers.
+- Replay misses catch-up ETA or accumulates quarantined events.
 
-CPU/broker lag là bằng chứng chẩn đoán; alert nên nêu capability và tác động.
+CPU/broker lag are diagnostic evidence; alerts should state the affected capability and business impact.
 
-## 27. Disaster recovery và rebuild
+## 27. Disaster Recovery and Rebuilding
 
-CQRS read models thường có thể dựng lại từ write source/events nếu history đầy đủ. Cần phân biệt event store là domain source of truth, broker chỉ giữ một phần history, outbox có thể đã được dọn, read database có backup riêng, projection có thể chứa bug trong logic cũ và archive/snapshot có thể không restore được.
+CQRS read models can generally be rebuilt from write sources/events if history is complete. Distinguish that the event store is the domain source of truth, a broker only holds bounded history, outboxes may have been pruned, read databases have separate backups, projections may carry bugs from old logic, and archives/snapshots might fail restoration.
 
-Runbook rebuild:
+Rebuild runbook:
 
-1. Xác định source authoritative và khoảng lịch sử.
-2. Xác minh retention/archive/snapshot.
-3. Tạo shadow target.
-4. Chạy projector version được kiểm soát, idempotent.
-5. Theo dõi checkpoints, lag và quarantine.
-6. Catch up live events.
-7. Reconcile counts, state, financial invariants và privacy deletion.
-8. Cutover read pointer.
-9. Giữ rollback target và giám sát sau chuyển đổi.
+1. Identify the authoritative source and history range.
+2. Verify retention/archives/snapshots.
+3. Provision a shadow target.
+4. Run a controlled, idempotent projector version.
+5. Monitor checkpoints, lag, and quarantine.
+6. Catch up to live events.
+7. Reconcile counts, states, financial invariants, and privacy deletions.
+8. Cut over the read pointer.
+9. Retain a rollback target and monitor post-cutover.
 
-Không reset live consumer offsets hoặc chạy lại handler có side effects để rebuild read model.
+Never reset live consumer offsets or re-run side-effecting handlers to rebuild a read model.
 
-## 28. Bảo mật và quyền riêng tư
+## 28. Security and Privacy
 
-Event history có thể chứa nhiều dữ liệu nhạy cảm hơn read model hiện tại. Kiểm soát cần có:
+Event histories can hold more sensitive data than current read models. Required controls:
 
-- Access control theo domain/stream và purpose.
-- Encryption at rest/in transit.
-- Không đưa secrets, tokens hoặc payment card data vào event.
+- Access controls scoped by domain/stream and purpose.
+- Encryption at rest and in transit.
+- No secrets, tokens, or payment card data in events.
 - PII minimization/tokenization.
-- Retention/deletion policy áp dụng cho archive, snapshot và projection.
-- Audit truy cập và replay production.
-- Workload identity riêng cho projector/replay.
-- Tenant isolation khi đọc stream và dựng projection.
-- Data residency khi replicate cross-region.
-- Bảo vệ event schema và signing keys.
+- Retention/deletion policies applied across archives, snapshots, and projections.
+- Auditing of production access and replays.
+- Separate workload identities for projectors/replays.
+- Tenant isolation when reading streams and building projections.
+- Data residency checks during cross-region replication.
+- Protection of event schemas and signing keys.
 
-Một read model có thể che field nhạy cảm trong khi event stream vẫn chứa chúng. Quyền truy cập event store cần được đánh giá riêng, không kế thừa tự động từ quyền đọc API.
+A read model might mask sensitive fields while the event stream still contains them. Evaluate event-store access independently rather than inheriting API read permissions.
 
-## 29. CQRS mà không Event Sourcing
+## 29. CQRS Without Event Sourcing
 
-Ví dụ Order dùng PostgreSQL làm nguồn sự thật:
+Example of Order using PostgreSQL as the source of truth:
 
-1. Command handler validate và update orders.
-2. Cùng transaction ghi outbox event.
-3. Publisher phát integration events.
-4. Search projector tạo index.
-5. Finance projector tổng hợp doanh thu.
-6. Customer projector tạo lịch sử đơn.
-7. Query APIs đọc projections phù hợp.
-8. Nếu event history retention không đủ, dùng DB backup/CDC để rebuild latest-state views.
+1. Command handler validates and updates `orders`.
+2. Same transaction inserts an outbox event.
+3. Publisher emits integration events.
+4. Search projector builds indexes.
+5. Finance projector aggregates revenue.
+6. Customer projector maintains order history.
+7. Query APIs read appropriate projections.
+8. If event history retention is insufficient, use DB backups/CDC to rebuild latest-state views.
 
-Lợi ích: write model đơn giản, transaction SQL/constraints, read models độc lập, không cần giữ event history vô hạn. Hạn chế: không thể tự dựng mọi lịch sử từ outbox ngắn hạn; cần archive nếu reporting cần lịch sử lâu dài.
+Benefits: simple write model, SQL transactions/constraints, independent read models, no infinite event history required. Limitation: full historical states cannot be reconstructed from a short-lived outbox; archive events if reporting needs long history.
 
-Đây thường là bước phù hợp khi nhu cầu chính là query optimization và nhiều read models.
+This is often the right step when the primary need is query optimization and multiple read models.
 
-## 30. Event Sourcing với CQRS đơn giản
+## 30. Event Sourcing with Simple CQRS
 
-Một domain ledger có thể lưu stream sự kiện làm nguồn sự thật và có một API đọc aggregate state bằng snapshot + events. Có thể chưa cần nhiều read databases hay query services riêng.
+A ledger domain can store an event stream as the source of truth and expose a read API computed via snapshots + events. Multiple read databases or separate query services may not be necessary yet.
 
-Lợi ích là lịch sử và khả năng giải thích state. Chi phí vẫn gồm event schema evolution, concurrency, snapshots, replay, retention và operational tooling. Không cần dựng CQRS phân tán nếu read needs còn đơn giản.
+The benefit is full history and explainability. Costs still include event schema evolution, concurrency, snapshots, replay, retention, and operational tooling. Do not build distributed CQRS if read needs remain simple.
 
-## 31. Khi nào kết hợp cả hai?
+## 31. When to Combine Both?
 
-Kết hợp có giá trị khi domain có lịch sử nghiệp vụ quan trọng, nhiều read models cần cùng history, cần replay/backfill/rebuild, read traffic khác write traffic rõ, team đủ năng lực vận hành event store và event contract có semantics ổn định.
+Combining both adds value when domain history is critical, multiple read models share the same history, replay/backfill/rebuild is needed, read and write traffic differ markedly, the team can operate event stores, and event contracts have stable semantics.
 
 ~~~mermaid
 flowchart LR
@@ -805,201 +805,201 @@ flowchart LR
     Q3[Finance Query] --> R3
 ~~~
 
-Mỗi projection có lifecycle độc lập; event store giữ nguồn lịch sử. Các projectors cần version, checkpoints và replay policy.
+Each projection has an independent lifecycle; the event store holds history. Projectors need versions, checkpoints, and replay policies.
 
-## 32. Migration từng phần, không rewrite toàn bộ
+## 32. Incremental Migration, Not Full Rewrites
 
-### Giai đoạn 1 — Tách query handlers
+### Phase 1 — Separate Query Handlers
 
-Giữ một DB, tách command/query code và định nghĩa query-specific DTO. Đo query latency và coupling.
+Keep one DB, separate command/query code, and define query-specific DTOs. Measure query latency and coupling.
 
-### Giai đoạn 2 — Tạo read projection
+### Phase 2 — Create Read Projections
 
-Dùng SQL views/materialized views hoặc bảng đọc riêng. Xác định owner, refresh và consistency behavior.
+Use SQL views/materialized views or separate read tables. Define owners, refresh schedules, and consistency behavior.
 
-### Giai đoạn 3 — Thêm outbox
+### Phase 3 — Add an Outbox
 
-Ghi event cùng transaction domain DB. Dùng publisher và consumers idempotent. Đây là bước tạo event-driven integration mà chưa chuyển sang Event Sourcing.
+Write events in the same domain DB transaction. Use a publisher and idempotent consumers. This creates event-driven integration without switching to Event Sourcing.
 
-### Giai đoạn 4 — Tách datastore nếu cần
+### Phase 4 — Split Datastores If Needed
 
-Đưa search/reporting/read models sang datastore phù hợp. Thêm lag monitoring và read-your-writes path cho use case cần.
+Move search/reporting/read models to suitable datastores. Add lag monitoring and read-your-writes paths where required.
 
-### Giai đoạn 5 — Thử Event Sourcing ở domain có lợi ích rõ
+### Phase 5 — Pilot Event Sourcing Where Clearly Beneficial
 
-Chọn ledger hoặc workflow cần lịch sử đầy đủ. Thiết kế aggregate stream, event contracts, snapshots, upcasters, replay và DR trước khi đưa production.
+Pick a ledger or workflow needing complete history. Design aggregate streams, event contracts, snapshots, upcasters, replays, and DR before going to production.
 
-### Giai đoạn 6 — Mở rộng theo bằng chứng
+### Phase 6 — Expand Based on Evidence
 
-Chỉ mở rộng nếu giảm coupling hoặc đáp ứng requirement đã đo. Giữ CRUD cho domain không hưởng lợi.
+Expand only if coupling drops or measured requirements demand it. Keep CRUD for domains that gain no benefit.
 
-## 33. Case study: Order Service dùng CQRS không Event Sourcing
+## 33. Case Study: Order Service Using CQRS Without Event Sourcing
 
-### Bối cảnh
+### Context
 
-Order Service dùng PostgreSQL, dashboard và search query ngày càng nặng. Nhiều consumers cần order updates nhưng domain chỉ cần trạng thái hiện tại và audit cơ bản.
+Order Service uses PostgreSQL, and dashboard/search queries are growing heavy. Multiple consumers need order updates, yet the domain only requires current state and basic auditing.
 
-### Thiết kế
+### Design
 
-- Giữ orders và order_items làm write model.
+- Keep `orders` and `order_items` as the write model.
 - Command handlers enforce state transitions.
-- Transaction ghi outbox.
-- Publisher phát integration events.
-- Search projector tạo document.
-- Finance projector tổng hợp doanh thu.
-- Customer projector tạo lịch sử đơn.
-- Query APIs đọc projections phù hợp.
-- Nếu event history retention không đủ, dùng DB backup/CDC để rebuild latest-state views.
+- Transactions write to the outbox.
+- Publisher emits integration events.
+- Search projector builds documents.
+- Finance projector aggregates revenue.
+- Customer projector builds order history.
+- Query APIs read appropriate projections.
+- If event retention is insufficient, use DB backups/CDC to rebuild latest-state views.
 
-### Trade-off
+### Trade-offs
 
-Đạt read scaling và query-specific models mà không cần event store primary. Nhưng không thể tự dựng mọi lịch sử từ outbox ngắn hạn; cần archive nếu reporting yêu cầu lịch sử lâu dài.
+Achieves read scaling and query-specific models without a primary event store. However, arbitrary past states cannot be reconstructed from a short-lived outbox; archive events if reporting requires long history.
 
-## 34. Case study: Payment Ledger dùng Event Sourcing
+## 34. Case Study: Payment Ledger Using Event Sourcing
 
-### Bối cảnh
+### Context
 
-Payment cần biết mọi transition, authorization, capture, void, refund, chargeback và correction. Audit và đối soát là yêu cầu quan trọng.
+Payment must track every transition: authorization, capture, void, refund, chargeback, and correction. Auditing and reconciliation are top requirements.
 
-### Thiết kế
+### Design
 
-- Payment intent là aggregate có stream.
+- Payment intent is an aggregate with its own stream.
 - Commands validate idempotency/business identity.
-- Event store append với expected version.
-- External PSP calls được điều phối bằng process manager, lưu outcome event sau khi xác nhận.
-- Finance projection tính ledger views.
-- Operations projection hiển thị pending/unknown outcomes.
-- Reconciliation so event history với PSP settlement.
-- Snapshot giảm thời gian load aggregate.
-- Replay projectors không gọi lại PSP.
+- Event store appends using expected version.
+- External PSP calls are coordinated by a process manager, persisting outcome events upon confirmation.
+- Finance projection computes ledger views.
+- Operations projection surfaces pending/unknown outcomes.
+- Reconciliation compares event history against PSP settlements.
+- Snapshots reduce aggregate load times.
+- Projection replays never re-call the PSP.
 
-### Rủi ro
+### Risks
 
-Timeout PSP có thể tạo unknown outcome; không suy rằng chưa charge. Event history giúp truy vết, nhưng không thay provider reconciliation và ledger controls. Refund là hành động mới cần command riêng, không phải xóa capture event.
+PSP timeouts can leave unknown outcomes; never assume no charge occurred. Event history aids tracing, though it does not replace provider reconciliation and ledger controls. Refunds are new actions requiring their own commands rather than deleting capture events.
 
-## 35. Những lỗi thường gặp
+## 35. Common Mistakes
 
-1. Nghĩ CQRS và Event Sourcing là một kỹ thuật duy nhất.
-2. Tách read/write databases dù chưa có nhu cầu.
-3. Gọi mọi HTTP GET/POST là CQRS.
-4. Dùng event bus ngắn retention như event store dài hạn.
-5. Đưa commands và events vào cùng semantics/topic mà không phân biệt.
-6. Cho query model quyết định invariant tài chính.
-7. Không có read-your-writes và khiến user thấy trạng thái cũ.
-8. Không đo projection lag.
-9. Projector không idempotent, redelivery làm sai dữ liệu.
-10. Dựa timestamp để sắp thứ tự aggregate.
-11. Aggregate quá lớn gây contention.
-12. Aggregate quá nhỏ làm invariant xuyên stream khó bảo vệ.
-13. Dùng Event Sourcing chỉ để có audit log.
-14. Sửa historical events tại chỗ không có provenance.
-15. Không có upcasters cho event schema cũ.
-16. Replay kích hoạt lại payment/email/shipping side effects.
-17. Không có snapshot/checkpoint và RTO không đạt.
-18. Coi eventual consistency là chấp nhận được cho mọi use case.
-19. Một projection duy nhất phục vụ tất cả queries.
-20. Không có owner hoặc rebuild strategy cho read model.
-21. Dùng Event Sourcing nhưng không có event-store backup/restore.
-22. Bỏ qua privacy deletion và làm sống lại PII.
-23. Không phân biệt domain event và integration event.
-24. Tạo saga không có timeout, compensation hoặc manual recovery.
-25. Tự động retry conflict mà không chạy lại domain validation.
-26. Chỉ test happy path, bỏ duplicate/out-of-order/crash cases.
-27. Tách microservices để “đúng kiến trúc” dù tăng vận hành vô ích.
-28. Không có cách đối soát projection với nguồn authoritative.
+1. Assuming CQRS and Event Sourcing are a single technique.
+2. Splitting read/write databases without genuine need.
+3. Calling every HTTP GET/POST pair CQRS.
+4. Using a short-retention event bus as a long-term event store.
+5. Mixing commands and events under the same semantics/topics without distinction.
+6. Letting query models enforce financial invariants.
+7. Lacking read-your-writes and showing users stale states.
+8. Not measuring projection lag.
+9. Non-idempotent projectors where redelivery corrupts data.
+10. Relying on timestamps to order aggregate changes.
+11. Oversized aggregates causing contention.
+12. Undersized aggregates making cross-stream invariants hard to guard.
+13. Using Event Sourcing solely to obtain an audit log.
+14. Editing historical events in place without provenance.
+15. Missing upcasters for older event schemas.
+16. Replays re-triggering payment/email/shipping side effects.
+17. Missing snapshots/checkpoints causing missed RTOs.
+18. Treating eventual consistency as acceptable for every use case.
+19. One projection serving every query.
+20. Lacking owners or rebuild strategies for read models.
+21. Using Event Sourcing without event-store backup/restore.
+22. Neglecting privacy deletions and resurrecting PII on replay.
+23. Failing to distinguish domain events from integration events.
+24. Creating sagas without timeouts, compensation, or manual recovery.
+25. Automatically retrying conflicts without re-running domain validation.
+26. Testing only happy paths while skipping duplicates, out-of-order, and crash cases.
+27. Splitting microservices for "architectural purity" despite useless operational overhead.
+28. Having no way to reconcile projections against authoritative sources.
 
-## 36. Bài tập thực hành
+## 36. Practice Exercises
 
-### Bài A — Chọn mô hình
+### Exercise A — Choosing a Model
 
-Catalog có CRUD đơn giản, Search cần filter nhiều chiều, Finance cần lịch sử mọi lần thay đổi giá. Chọn mô hình cho từng capability: CRUD, CQRS, Event Sourcing hoặc kết hợp. Nêu source of truth và retention.
+Catalog has simple CRUD, Search needs multi-dimensional filtering, and Finance needs a complete history of price changes. Choose a model per capability: CRUD, CQRS, Event Sourcing, or a combination. State the source of truth and retention.
 
-### Bài B — Read-your-writes
+### Exercise B — Read-Your-Writes
 
-Client tạo Order thành công nhưng Customer History projection mất 3 giây mới cập nhật. Thiết kế response/consistency token hoặc query path để user thấy đơn ngay mà không buộc mọi read vào write DB.
+A client creates an Order successfully, yet the Customer History projection takes 3 seconds to update. Design a response/consistency token or query path so the user sees the order immediately without routing all reads to the write DB.
 
-### Bài C — Outbox dual-write
+### Exercise C — Outbox Dual-Write
 
-Service update SQL thành công nhưng broker publish thất bại. Thiết kế outbox transaction, publisher retry và consumer idempotency. Mô tả crash window sau publish trước mark-sent.
+A service updates SQL successfully, yet broker publishing fails. Design the outbox transaction, publisher retries, and consumer idempotency. Describe the crash window between publishing and marking sent.
 
-### Bài D — Event sequence conflict
+### Exercise D — Event Sequence Conflict
 
-Hai command cùng load Order version 10; một command Cancel, một Complete. Thiết kế expected-version append và xử lý conflict sao cho không có trạng thái terminal sai.
+Two commands both load Order version 10; one is Cancel, one is Complete. Design expected-version appends and conflict handling so no invalid terminal state occurs.
 
-### Bài E — Replay an toàn
+### Exercise E — Safe Replay
 
-Rebuild Search index từ lịch sử 200 triệu events. Thiết kế shadow index, snapshot/cutoff, consumer group, throttle, checkpoints, upcasters, delete events, validation và alias cutover. Nêu cách ngăn email/payment side effects.
+Rebuild a Search index from 200 million historical events. Design the shadow index, snapshot/cutoff, consumer group, throttling, checkpoints, upcasters, delete events, validation, and alias cutover. Explain how email/payment side effects are prevented.
 
-### Bài F — Payment unknown outcome
+### Exercise F — Unknown Payment Outcome
 
-PSP đã nhận capture nhưng response timeout; Payment Service chưa biết kết quả. Nêu command/event states, reconciliation và lý do không được retry capture mù. Phân biệt event history với PSP ledger.
+A PSP receives a capture, yet the response times out; Payment Service does not know the outcome. Specify command/event states, reconciliation, and why blind capture retries are forbidden. Distinguish event history from the PSP ledger.
 
-### Bài G — Event schema evolution
+### Exercise G — Event Schema Evolution
 
-OrderCreated v1 không có currency; v2 có currency. Projection v3 cần báo cáo theo currency. Xác định nguồn lịch sử có thể hỗ trợ upcast và khi nào phải đánh dấu dữ liệu không đủ căn cứ.
+`OrderCreated v1` lacks currency; v2 adds currency. Projection v3 needs reporting by currency. Identify historical sources that could support upcasting and when to mark data as having insufficient evidence.
 
-### Bài H — Saga compensation
+### Exercise H — Saga Compensation
 
-Payment authorized nhưng Inventory reserve thất bại. Thiết kế process manager, void/refund command, compensation outcome và stuck workflow alert. Nêu vì sao compensation không xóa event cũ.
+Payment is authorized, yet Inventory reservation fails. Design the process manager, void/refund commands, compensation outcomes, and stuck-workflow alerts. Explain why compensation does not erase prior events.
 
-### Bài I — So sánh TCO
+### Exercise I — Comparing TCO
 
-CQRS + ES làm tăng event store, broker, projection workers, schema registry, monitoring và on-call. Xây bảng lợi ích/chi phí so với CRUD + outbox, gồm audit, replay, read scaling và RTO.
+CQRS + ES adds an event store, broker, projection workers, schema registry, monitoring, and on-call duties. Build a cost/benefit table against CRUD + outbox covering auditing, replay, read scaling, and RTO.
 
-### Bài J — Lộ trình migration
+### Exercise J — Migration Roadmap
 
-Monolith Order có PostgreSQL và báo cáo chậm. Thiết kế lộ trình tách query handlers, read projections, outbox và chỉ cân nhắc Event Sourcing khi có requirement cụ thể.
+An Order monolith runs PostgreSQL and suffers slow reports. Design a roadmap splitting query handlers, read projections, and an outbox, considering Event Sourcing only if specific requirements warrant it.
 
-## 37. Checklist thiết kế và vận hành
+## 37. Design and Operations Checklist
 
-### Trước khi chọn mô hình
+### Before Selecting a Model
 
-- [ ] Có requirement rõ cho read/write separation hoặc event history.
-- [ ] CRUD hiện tại đã được đo và có bằng chứng không đáp ứng.
-- [ ] Domain ownership và aggregate boundaries được xác định.
-- [ ] Invariants và consistency requirements được ghi.
-- [ ] Đã so chi phí vận hành và complexity.
-- [ ] Có retention, privacy và audit requirements.
-- [ ] Có RPO/RTO và backup/replay strategy.
+- [ ] Clear requirements exist for read/write separation or event history.
+- [ ] Current CRUD has been measured with evidence of inadequacy.
+- [ ] Domain ownership and aggregate boundaries are defined.
+- [ ] Invariants and consistency requirements are documented.
+- [ ] Operational costs and complexity have been compared.
+- [ ] Retention, privacy, and audit requirements are established.
+- [ ] RPO/RTO and backup/replay strategies exist.
 
-### Khi triển khai CQRS
+### When Implementing CQRS
 
-- [ ] Command model kiểm invariant và authorization.
-- [ ] Query model tối ưu cho use cases cụ thể.
-- [ ] Read model có owner/schema/rebuild strategy.
-- [ ] Event/outbox publication đáng tin.
-- [ ] Projection idempotent và theo dõi lag.
-- [ ] Read-your-writes cho trải nghiệm cần thiết.
-- [ ] Không dùng stale projection để quyết định giao dịch quan trọng.
-- [ ] Contract và integration tests bảo vệ consumers.
+- [ ] Command models enforce invariants and authorization.
+- [ ] Query models are optimized for specific use cases.
+- [ ] Read models have owners, schemas, and rebuild strategies.
+- [ ] Event/outbox publication is reliable.
+- [ ] Projections are idempotent and track lag.
+- [ ] Read-your-writes is supported where UX requires it.
+- [ ] Stale projections are never used for critical transaction decisions.
+- [ ] Contract and integration tests protect consumers.
 
-### Khi triển khai Event Sourcing
+### When Implementing Event Sourcing
 
-- [ ] Event là sự thật đã xảy ra, phân biệt với command.
-- [ ] Event identity, aggregate sequence và schema version rõ.
-- [ ] Optimistic concurrency và idempotency được kiểm.
-- [ ] Event store/archive có retention và backup/restore.
-- [ ] Snapshots có cutoff, checksum và version.
-- [ ] Upcasters hỗ trợ event versions cần thiết.
-- [ ] Replay không có external side effects.
-- [ ] Corrections/deletions/privacy được xử lý.
-- [ ] Projections có checkpoints và reconciliation.
-- [ ] Saga có timeout, compensation và manual recovery.
+- [ ] Events represent facts that occurred, distinct from commands.
+- [ ] Event identity, aggregate sequence, and schema version are explicit.
+- [ ] Optimistic concurrency and idempotency are enforced.
+- [ ] Event stores/archives have retention and backup/restore plans.
+- [ ] Snapshots have cutoffs, checksums, and versions.
+- [ ] Upcasters support all required event versions.
+- [ ] Replays trigger no external side effects.
+- [ ] Corrections/deletions/privacy are handled.
+- [ ] Projections have checkpoints and reconciliation.
+- [ ] Sagas have timeouts, compensation, and manual recovery.
 
-### Vận hành
+### Operations
 
-- [ ] Monitor command latency/rejections và event-store health.
-- [ ] Monitor outbox age, broker lag, projection freshness.
-- [ ] Alert theo user/business impact.
-- [ ] Replay có quota/throttle và audit.
-- [ ] DR drill đo được RTO/RPO.
-- [ ] Có quy trình cutover/rollback.
-- [ ] Có ownership cho event schema và projection lifecycle.
+- [ ] Monitor command latency/rejections and event-store health.
+- [ ] Monitor outbox age, broker lag, and projection freshness.
+- [ ] Alert on user/business impact.
+- [ ] Replays have quotas/throttles and auditing.
+- [ ] DR drills measure RTO/RPO.
+- [ ] Cutover/rollback procedures exist.
+- [ ] Event schemas and projection lifecycles have owners.
 
-## 38. Ghi nhớ cốt lõi
+## 38. Key Takeaways
 
-**CQRS tách trách nhiệm ghi và đọc; Event Sourcing lưu lịch sử sự kiện làm nguồn sự thật.** Chúng liên quan nhưng khác nhau. CQRS có thể dùng với database quan hệ và transactional outbox. Event Sourcing có thể dùng với một read model đơn giản. Kết hợp cả hai khi lịch sử nghiệp vụ, replay và nhiều read models tạo ra giá trị đủ lớn.
+**CQRS separates write and read responsibilities; Event Sourcing stores event history as the source of truth.** They are related yet distinct. CQRS works well with relational databases and transactional outboxes. Event Sourcing can work with a single simple read model. Combine both when business history, replay, and multiple read models deliver sufficient value.
 
-Đừng chọn mô hình vì nó phổ biến hoặc vì hệ thống có nhiều microservices. Hãy bắt đầu từ invariant, query patterns, audit needs, consistency, data retention và khả năng vận hành. Nếu CRUD đáp ứng yêu cầu, giữ nó đơn giản. Nếu read workload cần tối ưu độc lập, thêm CQRS có kiểm soát. Nếu lịch sử nghiệp vụ thực sự là nguồn sự thật cần truy vết và tái dựng, cân nhắc Event Sourcing với event store, schema evolution, snapshots, idempotency và DR được thiết kế ngay từ đầu.
+Do not adopt a pattern because it is popular or because a system uses microservices. Start from invariants, query patterns, audit needs, consistency, data retention, and operational capacity. If CRUD satisfies requirements, keep it simple. If read workloads require independent optimization, add CQRS selectively. If business history is genuinely the source of truth needing traceability and reconstruction, consider Event Sourcing with event stores, schema evolution, snapshots, idempotency, and DR designed from the start.
 
-Một kiến trúc thành công phải bảo đảm **command được kiểm tra đúng, read model đủ mới theo contract, event history đáng tin và mọi projection có thể được vận hành, đối soát, khôi phục**.
+A successful architecture ensures **commands are validated properly, read models stay fresh per contract, event history is trustworthy, and every projection can be operated, reconciled, and recovered**.

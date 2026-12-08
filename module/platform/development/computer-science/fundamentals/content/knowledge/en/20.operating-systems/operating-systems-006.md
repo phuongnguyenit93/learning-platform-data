@@ -1,65 +1,65 @@
-# Tệp, thư mục, đường dẫn và bộ mô tả tài nguyên
+# Files, Directories, Paths, and Resource Descriptors
 
-> **Chương:** Hệ điều hành  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Operating Systems  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs operate across operating systems, networking, databases, and real-world engineering problems.
 
-Khi một chương trình gọi `open("logs/app.log", "a")`, điều gì thực sự xảy ra? Chuỗi `"logs/app.log"` chỉ là **tên đường dẫn**. Hệ điều hành phải xác định thư mục nào là `logs`, tìm đối tượng mang tên `app.log`, kiểm tra quyền và trạng thái của đối tượng, thiết lập một **lần mở** để chương trình có thể ghi, rồi trả về một **tay nắm tài nguyên**. Khi ứng dụng thực hiện `write`, nó tác động qua tay nắm này chứ không nhất thiết tìm lại đường dẫn từ đầu.
+When a program calls `open("logs/app.log", "a")`, what actually happens? The string `"logs/app.log"` is only a **path name**. The operating system must resolve which directory is `logs`, locate the entry named `app.log`, check permissions and object state, create an **open file instance** so the program can write, and return a **resource handle**. When the application executes `write`, it acts through that handle rather than resolving the path from scratch again.
 
-Từ ví dụ ngắn đó, ta gặp bốn ý tưởng cốt lõi:
+From that brief example, four core ideas emerge:
 
-1. **Tệp** (*file*) là một trừu tượng lưu/trao đổi dữ liệu có metadata; không chỉ là “một cái tên”.
-2. **Thư mục** (*directory*) tổ chức các tên và quan hệ tới các đối tượng trong hệ thống tệp.
-3. **Đường dẫn** (*path*) là một biểu thức dùng để **tra cứu tên** trong một không gian tên, có ngữ cảnh như thư mục làm việc, điểm gắn kết và liên kết ký hiệu.
-4. **Bộ mô tả tài nguyên** (*file descriptor*, thường gọi tắt **FD**) là một định danh để tiến trình tham chiếu đến **tài nguyên đang mở**; trên POSIX, FD là số nguyên nhỏ và có thể tham chiếu tới tệp, pipe, socket hoặc thiết bị.
+1. A **file** is an abstraction for storing/exchanging data with metadata, not merely "a name."
+2. A **directory** organizes names and links to objects inside a filesystem.
+3. A **path** is an expression used for **name lookup** in a namespace, shaped by context such as working directory, mount points, and symbolic links.
+4. A **file descriptor** (often abbreviated **FD**) is a per-process identifier referencing an **open resource**; on POSIX, an FD is a small integer that may refer to a file, pipe, socket, or device.
 
-Sự khác nhau giữa **tên**, **đối tượng** và **lần mở** là chìa khóa để hiểu vì sao đổi tên tệp đang mở không nhất thiết làm thao tác đọc hiện tại thất bại; tại sao hai tiến trình có thể mở cùng một tệp nhưng có vị trí đọc riêng; và vì sao xóa một tên tệp chưa luôn có nghĩa dữ liệu lập tức biến mất khỏi mọi tiến trình.
+Distinguishing **names**, **objects**, and **open instances** explains why renaming an open file does not break active reads, why two processes opening the same file keep separate read positions, and why deleting a filename does not always erase data from every running process immediately.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tệp thường, thư mục, liên kết cứng, liên kết ký hiệu, thiết bị và các đối tượng I/O khác.
-- Đọc và tự giải thích đường dẫn **tuyệt đối, tương đối**, các thành phần `.`, `..` và thư mục làm việc hiện tại.
-- Phân biệt **đường dẫn văn bản**, **tên trong thư mục**, **đối tượng hệ thống tệp** và **file descriptor**.
-- Giải thích `open`, `read`, `write`, `lseek`, `close`, `rename`, `unlink`, `stat`, `fsync` ở mức khái niệm POSIX.
-- Hiểu sự khác nhau giữa **FD của tiến trình** và **open file description** được kernel quản lý, bao gồm chia sẻ offset sau `dup` hoặc `fork`.
-- Biết cách xử lý **lỗi, quyền truy cập, race condition, symlink, path traversal, giới hạn tài nguyên và độ bền dữ liệu**.
-- Liên hệ khái niệm với Python, hệ điều hành, cơ sở dữ liệu, xử lý log, tải dữ liệu mạng và thiết kế ứng dụng an toàn.
+- Distinguish regular files, directories, hard links, symbolic links, devices, and other I/O objects.
+- Read and interpret **absolute and relative paths**, `.`, `..`, and the current working directory.
+- Distinguish a **path string**, **directory entry**, **filesystem object**, and **file descriptor**.
+- Explain `open`, `read`, `write`, `lseek`, `close`, `rename`, `unlink`, `stat`, and `fsync` at a conceptual POSIX level.
+- Understand the difference between a **process FD** and a kernel-managed **open file description**, including shared offsets after `dup` or `fork`.
+- Handle **errors, permissions, race conditions, symlinks, path traversal, resource limits, and data durability**.
+- Connect these concepts to Python, operating systems, databases, logging, network transfers, and secure software design.
 
-## 1. Tệp là một trừu tượng, không đồng nhất với tên hay vùng đĩa
+## 1. A File Is an Abstraction, Not Identical to Its Name or Disk Blocks
 
-Một tệp thường (*regular file*) có thể được nhìn dưới nhiều góc:
+A regular file can be viewed from several perspectives:
 
-| Góc nhìn | Đối tượng quan tâm | Ví dụ |
+| Perspective | Object of Interest | Example |
 |---|---|---|
-| Người dùng | Tên và nội dung | `notes.txt` chứa ghi chú |
-| Chương trình | Dãy byte và thao tác I/O | `read(fd, buffer, n)` |
-| Hệ thống tệp | Metadata và vùng dữ liệu | Kích thước, quyền, chủ sở hữu, khối dữ liệu |
-| Kernel | Đối tượng mở và trạng thái I/O | Chế độ mở, offset, tham chiếu |
-| Thiết bị lưu trữ | Khối/sector và trạng thái ghi | Dữ liệu trên SSD/HDD |
+| User | Name and contents | `notes.txt` holding notes |
+| Program | Byte sequence and I/O calls | `read(fd, buffer, n)` |
+| Filesystem | Metadata and data extents | Size, permissions, owner, data blocks |
+| Kernel | Open instance and I/O state | Access mode, offset, reference counts |
+| Storage device | Blocks/sectors and write state | Bytes on SSD/HDD |
 
-Điểm xuất phát đúng là: **không nên đồng nhất một file với một đường dẫn cụ thể**. Một đối tượng dữ liệu có thể có nhiều tên, một tên có thể được thay đổi để trỏ tới đối tượng khác, và một tiến trình có thể tiếp tục dùng đối tượng qua handle đã mở ngay cả khi tên thay đổi.
+The right starting point is: **never equate a file with one specific path string**. One data object can carry multiple names, a name can be swapped to point to a different object, and a process can keep reading/writing an object via an open handle even after its name changes.
 
-### 1.1. Nội dung và metadata
+### 1.1. Contents and Metadata
 
-Với tệp thường, nội dung thường được mô hình hóa như một **dãy byte**:
+For regular files, contents are typically modeled as a **sequence of bytes**:
 
 \[
 F=b_0,b_1,\ldots,b_{n-1}.
 \]
 
-Kích thước logic là \(n\) byte. Bên cạnh đó, hệ thống tệp lưu hoặc quản lý **metadata** như:
+Logical size is \(n\) bytes. Alongside bytes, the filesystem manages **metadata** such as:
 
-- Loại đối tượng: tệp thường, thư mục, symlink, v.v.
-- Kích thước logic và các thời điểm liên quan.
-- Chủ sở hữu, nhóm, quyền hoặc ACL.
-- Thông tin nhận diện đối tượng trong một hệ thống tệp.
-- Vị trí hoặc cấu trúc ánh xạ tới dữ liệu lưu trữ.
-- Thông tin mở rộng tùy hệ thống, như extended attributes.
+- Object type: regular file, directory, symlink, etc.
+- Logical size and timestamps.
+- Owner, group, permissions, or ACLs.
+- Object identifier within a filesystem.
+- Block or extent mappings locating storage data.
+- System-specific attributes such as extended attributes.
 
-Không phải mọi hệ thống tệp lưu **cùng tập metadata** hay có cùng độ chính xác thời gian. Ví dụ inode là cách diễn đạt quen thuộc trên nhiều hệ thống kiểu Unix, nhưng không phải mô hình vật lý phổ quát cho mọi hệ thống lưu trữ.
+Not every filesystem stores the **exact same metadata fields** or timestamp resolution. For example, inodes are standard across Unix-like filesystems, yet are not the universal physical format of every storage system.
 
-### 1.2. Vì sao nội dung là byte chứ không phải “văn bản”?
+### 1.2. Why Are Contents Bytes Rather Than "Text"?
 
-Giả sử chương trình Python ghi:
+Suppose a Python program encodes text:
 
 ~~~python
 text = "Xin chào"
@@ -67,21 +67,21 @@ raw = text.encode("utf-8")
 assert isinstance(raw, bytes)
 ~~~
 
-Đĩa lưu **byte**; việc giải nghĩa chúng thành chuỗi phụ thuộc **encoding**. Một `"á"` trong Unicode không nhất thiết chiếm một byte trong UTF-8. Tệp `.txt` không tự mang một cam kết chắc chắn rằng nội dung luôn hợp lệ theo encoding mà chương trình chọn.
+Disks store **bytes**; interpreting bytes as characters depends on **encoding**. A Unicode `"á"` does not occupy a single byte in UTF-8. A `.txt` file carries no guarantee that its bytes are valid under whichever encoding a reader assumes.
 
-Các tệp ảnh, database, chương trình thực thi và dữ liệu nén cũng là byte, nhưng được hiểu theo **định dạng nội dung** khác nhau. **Phần mở rộng tên tệp** như `.txt`, `.png` chỉ là một quy ước tên phổ biến, không tự quyết định kernel phải đọc và hiểu nội dung thế nào.
+Images, databases, executables, and compressed archives are all byte sequences interpreted by distinct **content formats**. **Filename extensions** like `.txt` or `.png` are conventions, not rules telling the kernel how bytes must be parsed.
 
-### 1.3. Tệp không nhất thiết tương ứng một vùng vật lý liền kề
+### 1.3. A File Need Not Occupy Contiguous Physical Storage
 
-Hệ thống tệp có thể phân mảnh dữ liệu, dùng extent, indirect blocks, copy-on-write, sparse file hoặc nén. Một tệp 1 GiB theo kích thước logic chưa chắc chiếm đúng 1 GiB khối vật lý, và cũng không thể suy ra nó nằm liên tục trên đĩa.
+Filesystems can fragment allocations or use extents, indirect blocks, copy-on-write, sparse holes, or compression. A 1 GiB logical file does not necessarily occupy 1 GiB of physical blocks, nor sit contiguously on disk.
 
-Vì vậy, **mô hình byte logic** hữu ích cho lập trình, còn ánh xạ dữ liệu xuống thiết bị là trách nhiệm của hệ thống tệp và tầng lưu trữ.
+Thus the **logical byte-stream model** simplifies programming, while mapping bytes onto storage blocks belongs to the filesystem and storage stack.
 
-## 2. Thư mục: không gian tên có cấu trúc
+## 2. Directories: Structured Namespaces
 
-Một **thư mục** tổ chức **tên của các mục bên trong** và mối liên hệ tới những đối tượng tương ứng. Trong mô hình hệ thống tệp kiểu Unix, có thể hình dung thư mục như tập các mục `tên → đối tượng`; phần biểu diễn thực tế được tối ưu riêng bởi mỗi hệ thống tệp.
+A **directory** organizes **names of entries inside it** and links each name to its target object. In Unix-like filesystems, conceptually think of a directory as mapping `name → object`; on-disk representations vary per filesystem.
 
-Ví dụ:
+Example:
 
 ~~~text
 /
@@ -98,44 +98,44 @@ Ví dụ:
 └── tmp
 ~~~
 
-Các thư mục `home`, `learner`, `projects`, `logs` tạo **cấu trúc phân cấp**. Một đường dẫn như `/home/learner/projects/app.py` dẫn từ gốc qua từng tên thành phần tới một tệp thường.
+`home`, `learner`, `projects`, and `logs` form a **hierarchy**. `/home/learner/projects/app.py` walks from root through each component to a regular file.
 
-### 2.1. Thư mục cũng là một đối tượng của hệ thống tệp
+### 2.1. A Directory Is Also a Filesystem Object
 
-Thư mục không chỉ là “một đoạn chuỗi đứng trước tên file”. Nó có metadata riêng, quyền truy cập riêng và có thể bị tạo, đổi tên hoặc xóa theo các quy tắc đặc biệt. Trong POSIX, `mkdir` tạo thư mục; `rmdir` xóa **thư mục rỗng**. Gọi `unlink` lên một thư mục thường không thay thế `rmdir` theo những quy tắc API phổ biến.
+A directory is not merely "a string prefix in front of a filename." It carries its own metadata, permissions, and special operations. On POSIX, `mkdir` creates directories and `rmdir` removes **empty directories**; calling `unlink` on a directory normally fails under standard rules.
 
-### 2.2. Một tên không bằng một đối tượng
+### 2.2. One Name Does Not Equal One Object
 
-Trong thư mục `/home/learner`, tên `notes.txt` có thể:
+Inside `/home/learner`, the entry `notes.txt` can:
 
-- Được đổi thành `archive.txt`.
-- Được xóa khỏi thư mục.
-- Được thay bằng một mục khác mang cùng tên.
-- Có thêm một **hard link** mang tên khác (nếu hệ thống tệp cho phép).
+- Be renamed to `archive.txt`.
+- Be unlinked from the directory.
+- Be replaced atomically by another file taking the same name.
+- Have another **hard link** under a different name (where supported).
 
-Đối tượng có thể tồn tại độc lập với từng **tên riêng lẻ** trong một khoảng thời gian. Điều này quan trọng với xử lý log, ghi tệp tạm và đồng thời.
+Objects exist independently of **any single filename**. This matters deeply for log rotation, temporary files, and concurrency.
 
-### 2.3. Thư mục không nhất thiết nằm trên cùng thiết bị
+### 2.3. Directories Do Not Always Live on the Same Device
 
-Một cây tên thống nhất có thể bao gồm nhiều **filesystem được mount** dưới các vị trí khác nhau. Ví dụ `/mnt/archive` có thể là điểm gắn một hệ thống tệp khác. Cấu trúc tên có vẻ liền mạch không bảo đảm mọi đối tượng thuộc cùng hệ thống tệp vật lý.
+One unified tree can span multiple **mounted filesystems**. For instance, `/mnt/archive` can mount a separate filesystem. A seamless path hierarchy does not guarantee all paths live on the same physical disk.
 
-## 3. Đường dẫn: một phép tra cứu theo tên
+## 3. Paths: Name-Lookup Expressions
 
-**Đường dẫn** (*pathname*) mô tả cách tìm đối tượng bằng các thành phần tên và dấu phân cách. Nó **không phải địa chỉ bộ nhớ RAM** và cũng không phải số inode được mã hóa thẳng vào chuỗi.
+A **pathname** describes how to locate an object using name components and separators. It is **not a RAM address** and not an inode number baked into a string.
 
-### 3.1. Đường dẫn tuyệt đối
+### 3.1. Absolute Paths
 
-Trên POSIX, một đường dẫn bắt đầu bằng `/` thường được hiểu là **tuyệt đối** đối với root của không gian tên hiện hành của tiến trình:
+On POSIX, a path starting with `/` is **absolute** relative to the process's current namespace root:
 
 ~~~text
 /home/learner/projects/app.py
 ~~~
 
-Các thành phần được tra lần lượt từ gốc hiện hành. Root này có thể bị ảnh hưởng bởi **mount namespace**, `chroot` hoặc cơ chế cô lập khác; không nhất thiết mọi tiến trình trên cùng máy đều nhìn thấy một cây thư mục giống hệt nhau.
+Components resolve step-by-step from that root. That root itself can differ across **mount namespaces**, `chroot`, or sandboxes; not every process on the host sees an identical directory tree.
 
-### 3.2. Đường dẫn tương đối
+### 3.2. Relative Paths
 
-Đường dẫn không bắt đầu từ root được diễn giải tương đối với một **thư mục cơ sở**, thường là **current working directory (CWD)**:
+Paths not anchored at root resolve relative to a **base directory**, normally the **current working directory (CWD)**:
 
 ~~~text
 projects/app.py
@@ -143,18 +143,18 @@ projects/app.py
 logs/app.log
 ~~~
 
-Nếu CWD đang là `/home/learner`, đường dẫn `projects/app.py` hướng tới `/home/learner/projects/app.py`.
+If CWD is `/home/learner`, `projects/app.py` resolves to `/home/learner/projects/app.py`.
 
-Nếu CWD chuyển thành `/tmp`, **cùng chuỗi** `projects/app.py` sẽ tìm dưới `/tmp`. Vì vậy một tên tương đối **chưa chỉ định đối tượng đầy đủ nếu thiếu ngữ cảnh thư mục cơ sở**.
+If CWD switches to `/tmp`, the **exact same string** `projects/app.py` looks under `/tmp`. Hence a relative path **does not identify an object uniquely without its base directory context**.
 
-### 3.3. `.` và `..`
+### 3.3. `.` and `..`
 
-Trong hệ thống kiểu POSIX:
+On POSIX-style systems:
 
-- `.`: thư mục hiện tại trong quá trình giải đường dẫn.
-- `..`: đi lên thư mục cha theo ngữ nghĩa tra cứu đường dẫn.
+- `.`: current directory during path traversal.
+- `..`: parent directory per path-resolution semantics.
 
-Ví dụ khi CWD là `/home/learner/projects`:
+For instance, with CWD `/home/learner/projects`:
 
 ~~~text
 ./app.py          → /home/learner/projects/app.py
@@ -162,13 +162,13 @@ Ví dụ khi CWD là `/home/learner/projects`:
 ../logs/app.log   → /home/learner/logs/app.log
 ~~~
 
-Nhưng **đơn giản hóa chuỗi** bằng cách loại `..` trước khi truy cập tệp không phải lúc nào tương đương **giải đường dẫn thật**, vì đường dẫn có thể chứa **symlink, mount point hoặc chính sách namespace**. Đây là chỗ dễ tạo lỗi bảo mật.
+However, **string normalization** collapsing `folder/..` before access does **not always match actual OS path resolution** when `folder` is a symlink or mount point—a frequent source of security bugs.
 
-### 3.4. Dấu `/` và `\` không giống nhau trên mọi hệ điều hành
+### 3.4. `/` and `\` Differ Across Operating Systems
 
-Trên POSIX, dấu `/` là dấu phân tách các thành phần đường dẫn; dấu gạch ngược `\` thường không phải dấu phân tách của kernel. Trên Windows, có các kiểu đường dẫn **drive letter, UNC, rooted path và đường dẫn tương đối với ổ đĩa**, với những quy tắc riêng.
+On POSIX, `/` separates path components; `\` is normally just a regular character in kernel names. On Windows, **drive letters, UNC paths, rooted paths, and drive-relative paths** follow distinct Win32 rules.
 
-Ví dụ Windows:
+Windows examples:
 
 ~~~text
 C:\Users\Learner\notes.txt
@@ -176,92 +176,92 @@ C:notes.txt
 \\server\share\data.csv
 ~~~
 
-`C:\Users\Learner\notes.txt` là kiểu đường dẫn tuyệt đối trên ổ C phổ biến. **`C:notes.txt` không đồng nghĩa `C:\notes.txt`**: dạng đầu có thể được diễn giải **tương đối với thư mục hiện hành của ổ C** theo quy tắc Win32. Đường dẫn UNC bắt đầu bằng hai dấu gạch ngược thường biểu diễn tài nguyên chia sẻ mạng.
+`C:\Users\Learner\notes.txt` is an absolute path on drive C. **`C:notes.txt` is NOT the same as `C:\notes.txt`**: the first resolves **relative to drive C's current directory** under Win32 rules. UNC paths starting with `\\` identify network shares.
 
-**Không nên trộn cú pháp POSIX và Windows để suy ra một quy tắc duy nhất**. Khi lập trình đa nền tảng, hãy dùng API đường dẫn của ngôn ngữ và hiểu đúng ngữ nghĩa của nền tảng đích.
+**Never blend POSIX and Windows syntax into one naive rule.** Use language path libraries (`pathlib`) while respecting target OS semantics.
 
-### 3.5. Chữ hoa, Unicode và tên có dấu cách
+### 3.5. Case Sensitivity, Unicode, and Spaces
 
-Hệ thống tệp khác nhau ở cách **so sánh tên**, case sensitivity, Unicode normalization và các tên được dành riêng. Ví dụ `Report.txt` và `report.txt` có thể là hai tên khác nhau trên một filesystem này, nhưng được so sánh như cùng tên trên filesystem khác theo cấu hình.
+Filesystems differ in **name comparison**, case sensitivity, Unicode normalization, and reserved names. `Report.txt` and `report.txt` may denote two distinct files on one filesystem yet collide as the same name on a case-insensitive filesystem.
 
-Không nên dựa vào việc “máy tôi chạy được” để khẳng định quy tắc tên portable. Một ứng dụng nhiều nền tảng cần kiểm thử ký tự Unicode, dấu cách, dấu chấm cuối, tên đặc biệt, độ dài đường dẫn và **trùng tên theo quy tắc so sánh** của filesystem đích.
+Never rely on "it worked on my laptop" for portable filenames. Test spaces, Unicode normalization, trailing dots, reserved names, max path lengths, and **case collisions** on target filesystems.
 
-## 4. Quá trình phân giải đường dẫn (*pathname resolution*)
+## 4. Pathname Resolution
 
-Khi ứng dụng gọi:
+When an application calls:
 
 ~~~c
 open("/home/learner/projects/app.py", O_RDONLY);
 ~~~
 
-kernel phải tra lần lượt **mỗi thành phần**. Mô hình khái niệm:
+the kernel walks **each component** sequentially:
 
 ~~~text
 root "/"
    |
-   +-- tìm "home"     → thư mục home
+   +-- look up "home"     → home directory
            |
-           +-- tìm "learner"  → thư mục learner
+           +-- look up "learner"  → learner directory
                    |
-                   +-- tìm "projects" → thư mục projects
+                   +-- look up "projects" → projects directory
                            |
-                           +-- tìm "app.py" → đối tượng đích
+                           +-- look up "app.py" → target object
 ~~~
 
-Mỗi bước có thể cần kiểm tra **quyền tra cứu thư mục**, tìm metadata/cấu trúc chỉ mục, xử lý mount hoặc symlink và xác định đối tượng. **Việc đi qua đường dẫn** không nhất thiết nghĩa là đọc nội dung của các thư mục như một file text.
+Each step checks **directory search permissions**, looks up directory entries, handles mounts or symlinks, and resolves the next object. **Traversing a directory** does not mean reading it as a text file.
 
-### 4.1. Phần đầu và thành phần cuối
+### 4.1. Prefix vs. Final Component
 
-Đối với đường dẫn `/home/learner/projects/app.py`:
+In `/home/learner/projects/app.py`:
 
-- Thư mục cha là `/home/learner/projects`.
-- Tên cuối là `app.py`.
+- Parent directory is `/home/learner/projects`.
+- Final component is `app.py`.
 
-Nhiều thao tác khác nhau xử lý **thành phần cuối** khác nhau: `open` thông thường theo symlink khi phù hợp, `lstat` lấy metadata **của chính symlink** thay vì đích, `unlink` xóa **mục tên** cuối, không tự đi xóa đối tượng symlink đang trỏ tới.
+Operations treat the **final component** differently: `open` normally follows trailing symlinks, `lstat` inspects **the symlink itself**, and `unlink` removes the **directory entry**, not the target object referenced by a symlink.
 
-### 4.2. Quyền thực thi trên thư mục có nghĩa gì?
+### 4.2. What Does Execute Permission on a Directory Mean?
 
-Trên POSIX, bit **execute/search** của một thư mục cho phép **đi qua và tra tên** trong thư mục đó theo quy tắc quyền; bit **read** cho phép liệt kê tên trong thư mục trong các điều kiện liên quan.
+On POSIX, a directory's **execute/search (`x`)** bit permits **traversing and looking up names** inside it; the **read (`r`)** bit permits listing entry names.
 
-Vì thế, có thể xảy ra tình huống **biết chính xác tên tệp và đủ quyền traverse** nên truy cập được tệp, dù không được phép **liệt kê toàn bộ tên trong thư mục**. Ngược lại, quyền đọc tệp không đủ nếu một thành phần thư mục cha không cho phép tra cứu.
+Thus you can access a file given its exact filename with `x` permission even without `r` permission to list the directory. Conversely, read permission on the file fails if a parent directory lacks search permission.
 
-### 4.3. Thành phần tên không tồn tại
+### 4.3. Missing Path Components
 
-Nếu `projects` tồn tại nhưng `missing.txt` không có, `open` chỉ để đọc thường thất bại với lỗi **ENOENT** trong POSIX. Nếu mở để tạo bằng `O_CREAT` và các điều kiện hợp lệ, kernel có thể tạo tên đích trong thư mục cha.
+If `projects` exists yet `missing.txt` does not, read-only `open` fails with **`ENOENT`** on POSIX. With `O_CREAT` and valid permissions, the kernel creates the entry inside the parent directory.
 
-Phải phân biệt **“tệp không tồn tại”** với **“đường dẫn không thể truy cập”**: một ứng dụng có thể nhận lỗi quyền **EACCES**, một thành phần trung gian không phải thư mục **ENOTDIR**, liên kết vòng **ELOOP**, hay lỗi khác.
+Distinguish **"file does not exist"** from **"path inaccessible"**: failures include permission denied (**`EACCES`**), intermediate component not a directory (**`ENOTDIR`**), symlink loop (**`ELOOP`**), and others.
 
-### 4.4. Một đường dẫn không nhất thiết là chuỗi định danh bền vững
+### 4.4. A Path String Is Not a Permanent Identifier
 
-Ngay sau khi một tiến trình tra `/data/report.txt`, tiến trình khác có thể **rename/unlink/tạo lại** mục tên đó. Lần tra tiếp theo **cùng chuỗi** có thể dẫn tới một đối tượng khác. Muốn giữ đúng đối tượng đã mở, thao tác thông qua **descriptor/handle đang sở hữu** thường rõ hơn việc liên tục tra lại cùng chuỗi tên.
+Right after resolving `/data/report.txt`, another process can **rename, unlink, or replace** it. Re-resolving **the same string** later can open a completely different object. Holding an **open descriptor/handle** pins the actual opened object far more reliably than repeatedly reopening paths.
 
-## 5. Liên kết cứng, inode và đồng nhất đối tượng
+## 5. Hard Links, Inodes, and Object Identity
 
-Trên nhiều filesystem kiểu Unix, một **inode** lưu metadata và thông tin để truy cập dữ liệu của đối tượng; mục thư mục ánh xạ **tên → số inode** trong phạm vi filesystem tương ứng.
+In Unix-style filesystems, an **inode** holds metadata and block-location info for an object; directory entries map **name → inode number** within that filesystem.
 
-Ví dụ:
+Example:
 
 ~~~text
 Directory /data:
     report.txt ───────┐
                       v
-                 [inode #1201] → dữ liệu
+                 [inode #1201] → data
                       ^
     latest.txt ───────┘
 ~~~
 
-Hai tên có thể trỏ tới **cùng một đối tượng** bằng một **hard link**. Dù tên khác nhau, thay đổi nội dung qua một hard link có thể thấy qua hard link còn lại vì chúng cùng tham chiếu **một tệp dữ liệu**.
+Two names can point to **the exact same object** via a **hard link**. Edits through either name mutate **the single shared data object**.
 
-### 5.1. Ví dụ POSIX minh họa
+### 5.1. Illustrative POSIX Example
 
 ~~~text
-Tạo report.txt
-Tạo hard link latest.txt → cùng inode
-Ghi thêm dữ liệu vào latest.txt
-Đọc report.txt → thấy dữ liệu mới
+Create report.txt
+Create hard link latest.txt → same inode
+Append data via latest.txt
+Read report.txt → observes new data
 ~~~
 
-Lệnh shell thường dùng trong môi trường Unix:
+Typical Unix shell commands:
 
 ~~~sh
 printf 'hello\n' > report.txt
@@ -270,52 +270,52 @@ printf 'world\n' >> latest.txt
 cat report.txt
 ~~~
 
-Kết quả kỳ vọng về mặt nội dung:
+Expected output:
 
 ~~~text
 hello
 world
 ~~~
 
-Đây là **ví dụ để hiểu**; bài học không chạy shell. Không nên tạo hard link tùy ý trên tệp sản xuất vì nó có thể tạo **nhiều tên cùng thay một dữ liệu**, gây bất ngờ khi bảo trì.
+This is an **illustrative example**; avoid creating ad-hoc hard links on production files where shared aliasing surprises maintainers.
 
-### 5.2. Số liên kết và xóa tên
+### 5.2. Link Count and Unlinking
 
-Trên filesystem hỗ trợ hard link và link count, metadata có thể lưu số mục tên đang tham chiếu tới inode. Khi gọi `unlink("report.txt")`, hệ thống **xóa một mục tên** và giảm số liên kết; dữ liệu vẫn có thể truy cập qua `latest.txt`.
+Filesystems supporting hard links track how many directory entries reference an inode. `unlink("report.txt")` **removes one name** and decrements the link count; data stays reachable via `latest.txt`.
 
-Khi link count về 0, dữ liệu của inode chưa nhất thiết được giải phóng **ngay lập tức** nếu vẫn còn một **open file description/FD** đang tham chiếu tới nó; kernel có thể trì hoãn thu hồi đến khi không còn người dùng hợp lệ. Chi tiết được hiện thực tùy hệ thống.
+Even when link count hits 0, data blocks are not freed **immediately** while an **open file description/FD** still references the inode; the kernel defers reclamation until no valid references remain. Exact implementation varies by OS.
 
-### 5.3. Giới hạn của hard link
+### 5.3. Limits of Hard Links
 
-Trong các filesystem kiểu POSIX, hard link thông thường:
+Under standard POSIX rules, ordinary hard links:
 
-- Không được tạo từ một filesystem sang một filesystem khác.
-- Không cho người dùng bình thường tạo hard link tùy ý tới **thư mục**, nhằm tránh phá cấu trúc cây và chu trình khó kiểm soát.
-- Được quản lý theo quyền và các chính sách bảo vệ hard link hiện hành của kernel.
+- Cannot cross from one filesystem/mount to another.
+- Cannot normally be created arbitrarily to **directories** by regular users, avoiding cycles in the tree.
+- Remain subject to kernel hard-link protection policies and permissions.
 
-Không nên cho rằng số inode **duy nhất trên toàn hệ thống**. Một cách nhận diện đối tượng thường phải xem cả **device/filesystem ID** và **inode ID** tại thời điểm quan sát; ngay cả cặp ấy cũng có thể được **tái sử dụng sau khi đối tượng bị xóa**.
+Never treat an inode number as **globally unique across the system**. Identifying a file uniquely requires checking both **device/filesystem ID** and **inode number** at the time—and even that pair can be **reused after deletion**.
 
-## 6. Liên kết ký hiệu (*symbolic link*): một mục tên trỏ bằng đường dẫn
+## 6. Symbolic Links: Directory Entries Pointing by Path
 
-**Symlink** là một đối tượng lưu một **chuỗi đích đường dẫn**, được hệ thống phân giải theo quy tắc khi sử dụng. Nó khác hard link:
+A **symlink** stores a **target pathname string** resolved when traversed. Unlike a hard link:
 
 ~~~text
 /data/current.log  --symlink--> /var/log/app-2026.log
                                     |
                                     v
-                                 [tệp đích]
+                              [target file]
 ~~~
 
-Thay vì hai tên trực tiếp cùng tham chiếu một inode của tệp thường, symlink có **đối tượng riêng** chứa tên đường dẫn đích. Đích có thể:
+Instead of two names referencing one inode directly, the symlink is its **own object** storing a target path. Targets may:
 
-- Là đường dẫn tuyệt đối hoặc tương đối.
-- Không tồn tại tại thời điểm tạo symlink (symlink “dangling”).
-- Trỏ qua filesystem/mount point khác.
-- Trỏ tới một symlink khác.
+- Be absolute or relative paths.
+- Not exist at symlink creation time ("dangling" symlink).
+- Cross to another filesystem/mount point.
+- Chain to another symlink.
 
-### 6.1. Đường dẫn tương đối bên trong symlink
+### 6.1. Relative Paths Inside Symlinks
 
-Giả sử:
+Suppose:
 
 ~~~text
 /srv/app/
@@ -325,110 +325,110 @@ Giả sử:
 └── current -> releases/v2
 ~~~
 
-Khi phân giải `/srv/app/current/config.json`, nội dung symlink `releases/v2` thường được hiểu **tương đối với thư mục chứa symlink** (`/srv/app`) trong quy tắc POSIX, không phải tương đối với CWD của tiến trình. Vì vậy nó hướng tới `/srv/app/releases/v2/config.json`.
+When resolving `/srv/app/current/config.json`, the symlink payload `releases/v2` resolves **relative to the directory containing the symlink** (`/srv/app`) under POSIX rules—not the process's CWD—resolving to `/srv/app/releases/v2/config.json`.
 
-### 6.2. `stat` và `lstat`
+### 6.2. `stat` vs. `lstat`
 
-Trên POSIX:
+On POSIX:
 
-- `stat(path)` thường **theo symlink thành phần cuối** để lấy thông tin **đích**.
-- `lstat(path)` lấy thông tin **của chính symlink ở thành phần cuối**.
+- `stat(path)` normally **follows a trailing symlink** and returns metadata of the **target**.
+- `lstat(path)` returns metadata **of the trailing symlink itself**.
 
-Do đó, nếu muốn biết một tên là symlink hay không, kiểm tra `stat` rồi kết luận “đây không phải symlink” có thể sai, vì `stat` có thể trả thông tin của tệp đích.
+Never call `stat`, see a regular file, and conclude "the path wasn't a symlink."
 
-### 6.3. Đổi đích và race condition
+### 6.3. Target Swapping and Race Conditions
 
-Nếu một ứng dụng kiểm tra symlink rồi **mở lại bằng đường dẫn**, tiến trình khác có thể đổi mục tên hoặc symlink ở giữa hai bước. Bước kiểm tra và bước sử dụng có thể nói về **hai đối tượng khác nhau**.
+If an application inspects a symlink and then **reopens via the pathname string**, another process can swap the symlink between steps—check and use operate on **two different objects**.
 
-Đó là một dạng lỗi **time-of-check to time-of-use (TOCTOU)**, sẽ được phân tích cùng các cách dùng descriptor-relative API an toàn hơn.
+This is a **time-of-check to time-of-use (TOCTOU)** race, mitigated using descriptor-relative APIs covered later.
 
-### 6.4. Đường dẫn symlink và `..`
+### 6.4. Symlinks and `..`
 
-Một quy tắc “xóa thành phần `folder/..` khỏi chuỗi trước khi mở” có thể cho kết quả khác quá trình phân giải thật nếu `folder` là symlink dẫn tới vị trí khác. Vì thế **chuẩn hóa từ vựng** (*lexical normalization*) và **tra cứu thực tế qua filesystem** là hai thao tác cần phân biệt.
+Lexically stripping `folder/..` from a string before opening diverges from filesystem lookup if `folder` is a symlink pointing elsewhere. Always distinguish **lexical normalization** from **real filesystem path resolution**.
 
-## 7. Mount point, namespace và hệ thống tệp ảo
+## 7. Mount Points, Namespaces, and Virtual Filesystems
 
-Hệ điều hành thường cung cấp một giao diện truy cập nhiều loại tài nguyên thông qua một cây tên. Một hệ thống tệp có thể được **gắn** (*mount*) tại một thư mục.
+Operating systems expose diverse resources under one unified namespace tree by **mounting** filesystems onto directories.
 
 ~~~text
 /
 ├── home
-├── proc        ← có thể là filesystem ảo
+├── proc        ← virtual filesystem
 ├── tmp
 └── mnt
-    └── backup  ← có thể là filesystem khác được mount tại đây
+    └── backup  ← another filesystem mounted here
 ~~~
 
-Trong Linux, ví dụ các filesystem ảo:
+Linux virtual filesystems include:
 
-- **procfs** như `/proc`: cung cấp thông tin về tiến trình và kernel qua các tên/tệp ảo.
-- **sysfs** như `/sys`: cung cấp mô hình thiết bị và thuộc tính kernel.
-- **tmpfs**: lưu dữ liệu theo cơ chế dựa nhiều vào bộ nhớ và swap, không tương đương một tệp thường trên SSD.
+- **procfs** (`/proc`): exposes live process and kernel state as virtual files.
+- **sysfs** (`/sys`): exposes device and kernel attributes.
+- **tmpfs**: stores data primarily in memory and swap rather than a persistent disk filesystem.
 
-Đọc một tệp trong procfs không nhất thiết giống đọc byte đã được lưu bền vững trên đĩa; nội dung có thể **được kernel tạo theo trạng thái hiện tại**.
+Reading from `procfs` does not read static bytes saved on disk; the kernel **generates contents dynamically from current state**.
 
 ### 7.1. Virtual File System (VFS)
 
-**VFS** là tầng trừu tượng cho phép ứng dụng gọi những thao tác như `open/read/write/stat` mà không nhất thiết biết dữ liệu được lưu bằng ext4, XFS, tmpfs, NFS hay một loại filesystem khác.
+The **VFS** abstraction lets applications invoke uniform `open/read/write/stat` APIs regardless of whether backing storage uses ext4, XFS, tmpfs, NFS, or another filesystem.
 
 ~~~text
-Ứng dụng
+Application
    |
    v
 open/read/write/stat
    |
    v
-VFS của hệ điều hành
+OS VFS Layer
    |
-   +── filesystem trên đĩa
-   +── filesystem mạng
-   +── filesystem ảo
-   +── các driver hoặc tầng tích hợp khác
+   +── disk filesystems
+   +── network filesystems
+   +── virtual filesystems
+   +── drivers / special layers
 ~~~
 
-**Tính thống nhất API không bảo đảm mọi đối tượng có hành vi y hệt.** Đọc dữ liệu từ mạng có thể bị trễ hoặc lỗi kết nối; filesystem ảo có thể tạo nội dung theo yêu cầu; một filesystem có thể có những ràng buộc atomicity và durability riêng.
+**API uniformity does not guarantee identical semantics.** Network filesystems suffer connection drops and latency; virtual filesystems synthesize dynamic state; filesystems vary in atomicity and durability rules.
 
-### 7.2. Mount namespace và container
+### 7.2. Mount Namespaces and Containers
 
-Trên Linux, **mount namespace** có thể khiến các tiến trình nhìn thấy **những cây mount khác nhau**. Một container có thể thấy `/app/config.json` như đường dẫn tuyệt đối, nhưng vị trí và nguồn dữ liệu của nó khác với cách máy chủ nhìn cùng chuỗi đường dẫn.
+On Linux, **mount namespaces** give different processes **distinct mount trees**. Inside a container, `/app/config.json` is an absolute path pointing to a completely different filesystem layer than the host sees at the same string.
 
-Đường dẫn tuyệt đối vì thế **tuyệt đối trong một không gian tên cụ thể**, không phải mã định danh không đổi trên toàn hệ thống và mọi tiến trình.
+An absolute path is therefore **absolute only within a specific namespace**, not a universal machine-wide identifier.
 
-### 7.3. Rename không phải lúc nào đi qua mount được
+### 7.3. `rename` Cannot Always Cross Mounts
 
-Trên POSIX, `rename` trong cùng filesystem thường được thiết kế như thao tác thay đổi tên có tính nguyên tử theo ranh giới ngữ nghĩa filesystem. Nhưng nếu nguồn và đích thuộc **hai filesystem khác nhau**, yêu cầu đổi tên trực tiếp thường thất bại với lỗi **EXDEV**; ứng dụng có thể phải sao chép rồi xóa, không còn là một thao tác đổi tên nguyên tử.
+On POSIX, `rename` within the same filesystem atomically updates directory entries. Between **two separate mounted filesystems**, `rename` fails with **`EXDEV`**; copying and deleting is no longer a single atomic operation.
 
-Đây là một ví dụ vì sao việc một cây tên **trông liền mạch** không có nghĩa những thao tác trên toàn cây đều có cùng bảo đảm.
+This illustrates why a **seemingly unified tree** does not carry uniform transactional guarantees everywhere.
 
-## 8. Bộ mô tả tệp (*file descriptor*): tay nắm tài nguyên của tiến trình
+## 8. File Descriptors: Per-Process Resource Handles
 
-Trong giao diện POSIX, `open` thành công thường trả về một **số nguyên không âm** gọi là **file descriptor**, viết tắt `fd`. FD dùng để tham chiếu tới một **mục trong bảng descriptor của tiến trình**.
+In POSIX, a successful `open` returns a **non-negative integer** called a **file descriptor** (`fd`), indexing an **entry in the process's FD table**.
 
-Ví dụ minh họa:
+Example:
 
 ~~~c
 int fd = open("notes.txt", O_RDONLY);
 if (fd < 0) {
-    /* Xử lý lỗi và errno. */
+    /* Handle error and inspect errno. */
 }
 ~~~
 
-Giá trị FD có thể là 3, 4, 5... nhưng **không được giả định** tên tệp luôn ánh xạ tới cùng một số FD. Số nguyên đó có nghĩa trong **ngữ cảnh bảng descriptor của tiến trình hiện tại** và trong **khoảng đời descriptor đang còn mở**.
+`fd` might be `3`, `4`, `5`, ...—never assume a filename always maps to a fixed FD number. That integer is meaningful only within the **current process's FD table** while **still open**.
 
-### 8.1. FD khác đường dẫn và inode
+### 8.1. FDs Differ from Paths and Inodes
 
-| Khái niệm | Là gì? | Có thể thay đổi ra sao? |
+| Concept | What Is It? | How Can It Change? |
 |---|---|---|
-| **Đường dẫn** | Chuỗi dùng để tra cứu đối tượng theo tên | Cùng chuỗi có thể dẫn tới tệp khác sau rename/unlink |
-| **Mục thư mục** | Quan hệ tên → đối tượng ở một thư mục | Có thể thêm, xóa, đổi tên |
-| **Đối tượng tệp** | Nội dung/metadata của tệp trong hệ thống tệp | Có thể được mở qua nhiều tên |
-| **Open file description** | Trạng thái **một lần mở** do kernel duy trì | Chứa offset, file status flags và thông tin tới đối tượng |
-| **File descriptor** | Chỉ số trong **bảng FD của tiến trình** | Có thể `dup`, `close`, bị tái sử dụng |
+| **Path** | String for name lookup | Same string can resolve to a new file after rename/unlink |
+| **Directory entry** | Name → object binding in a directory | Can be added, removed, renamed |
+| **File object** | Stored contents and metadata | Can be opened via multiple names |
+| **Open file description (OFD)** | Kernel state for **one open session** | Holds offset, status flags, and file object pointer |
+| **File descriptor** | Index in **process FD table** | Can be `dup`'d, closed, and reused |
 
-Sơ đồ theo cách diễn giải của POSIX/Linux:
+POSIX/Linux conceptual relationship:
 
 ~~~text
-Tiến trình A
+Process A
   FD table
     fd=3 ────────┐
                  v
@@ -437,7 +437,7 @@ Tiến trình A
           - access/status flags
                  |
                  v
-              [file object] ← tên /data/notes.txt
+              [file object] ← name /data/notes.txt
                  ^
                  |
           [open file description #2]
@@ -447,51 +447,51 @@ Tiến trình A
                  |
     fd=4 ────────┘
 
-Tên đường dẫn không phải một phần bắt buộc của
-hoạt động read/write sau khi FD đã được tạo.
+Pathname resolution is not repeated during
+read/write calls after the FD is open.
 ~~~
 
-Hai open file description cùng trỏ tới một **tệp**, nhưng có thể giữ **vị trí đọc/ghi khác nhau**. Đó là điều mà sơ đồ “FD là địa chỉ tệp” thường diễn giải thiếu.
+Two open file descriptions pointing to the same **file object** keep **separate offsets**. Models treating an FD simply as "the file's address" miss this middle layer.
 
-### 8.2. Bảng FD là theo tiến trình
+### 8.2. FD Tables Are Per-Process
 
-Giá trị `fd=3` trong tiến trình A và `fd=3` trong tiến trình B có thể chỉ tới **hai tài nguyên hoàn toàn khác nhau**. Số FD không phải mã định danh toàn cục của tài nguyên.
+`fd=3` in Process A and `fd=3` in Process B can reference **completely unrelated resources**. FDs are not global system IDs.
 
-Khi một tiến trình đóng descriptor, kernel có thể tái sử dụng **cùng số FD** cho một lần mở khác. Một số FD từng đại diện tệp nhật ký có thể sau đó đại diện socket mạng; dùng lại số FD cũ sau `close` là lỗi quản lý vòng đời.
+Once a process closes an FD, the kernel can reassign **the exact same integer** on the next open. Number `3` might refer to a log file one second and a network socket the next; writing to a stale FD after `close` is a severe lifecycle bug.
 
-### 8.3. Trên Windows dùng “handle”
+### 8.3. Windows Uses Handles
 
-API Windows thường nói đến **handle** cho đối tượng hệ điều hành, ví dụ handle của tệp hoặc tiến trình. Handle và FD POSIX **không đồng nhất về kiểu, quy tắc và sở hữu** dù đều phục vụ ý tưởng “tham chiếu tài nguyên đang mở”.
+Windows APIs use **handles** referencing OS objects like files or processes. Windows handles and POSIX FDs **differ in type, rules, and inheritance**, even though both abstract open resources.
 
-Trong các runtime đa nền tảng, ví dụ Python hoặc thư viện C, có thể có **lớp bọc** cung cấp giao diện tệp đồng nhất; bên dưới nó có thể dùng FD POSIX hoặc handle Windows. Khi cần thao tác ở mức thấp, phải xét nền tảng đích.
+Cross-platform runtimes like Python or C `stdio` wrap POSIX FDs or Windows handles underneath uniform APIs, yet low-level code must respect target-platform contracts.
 
-## 9. `open`: từ đường dẫn tới một lần mở
+## 9. `open`: From Path String to Open Instance
 
-Trong POSIX, `open(path, flags, mode)` thực hiện những công việc khái niệm:
+On POSIX, `open(path, flags, mode)` performs conceptually:
 
-1. **Phân giải đường dẫn** theo namespace của tiến trình.
-2. Kiểm tra các quyền và điều kiện liên quan.
-3. Mở đối tượng hiện có hoặc tạo tệp khi flag cho phép.
-4. Thiết lập **open file description** với offset và status flags.
-5. Cấp một **file descriptor** trong bảng FD của tiến trình.
-6. Trả FD thành công hoặc báo lỗi nếu một bước thất bại.
+1. **Resolve the path** in the process's namespace.
+2. Check permissions and open constraints.
+3. Locate the existing object or create it if flags permit.
+4. Allocate an **open file description** with offset and status flags.
+5. Allocate an **FD slot** in the process's FD table.
+6. Return the FD or report an error.
 
-### 9.1. Các chế độ mở POSIX thông dụng
+### 9.1. Common POSIX Open Flags
 
-| Flag | Ý nghĩa chính | Chú ý |
+| Flag | Primary Meaning | Notes |
 |---|---|---|
-| `O_RDONLY` | Mở để đọc | Không cấp quyền ghi qua FD đó |
-| `O_WRONLY` | Mở để ghi | Không cấp quyền đọc qua FD đó |
-| `O_RDWR` | Mở để đọc/ghi | Vẫn chịu kiểm tra quyền và các điều kiện khác |
-| `O_CREAT` | Tạo tệp nếu chưa tồn tại | Thường truyền thêm `mode`; còn chịu `umask`/ACL |
-| `O_EXCL` cùng `O_CREAT` | Yêu cầu việc tạo thất bại nếu tên đích đã tồn tại | Hữu ích để tạo tên mới chống ghi đè theo hợp đồng |
-| `O_TRUNC` | Có thể làm tệp thường bị cắt về kích thước 0 khi mở để ghi | Dễ gây mất dữ liệu nếu dùng nhầm |
-| `O_APPEND` | Khi ghi, định vị tại cuối tệp theo ngữ nghĩa append | Không tự biến nhiều lời gọi write thành một bản ghi giao dịch |
-| `O_CLOEXEC` | Đặt close-on-exec tại thời điểm mở (ở nền tảng hỗ trợ) | Giảm nguy cơ làm lộ FD qua chương trình con |
+| `O_RDONLY` | Open read-only | Disallows writes via this FD |
+| `O_WRONLY` | Open write-only | Disallows reads via this FD |
+| `O_RDWR` | Open read/write | Still subject to object/process permissions |
+| `O_CREAT` | Create file if absent | Takes `mode`; affected by `umask`/ACLs |
+| `O_EXCL` with `O_CREAT` | Fail if target name already exists | Atomic create-if-absent check |
+| `O_TRUNC` | Truncate regular file to 0 bytes on writable open | Easy to cause data loss if misused |
+| `O_APPEND` | Position writes at end of file per append semantics | Does not turn multiple writes into a DB transaction |
+| `O_CLOEXEC` | Atomically set close-on-exec at open time | Prevents leaking FDs into child `exec`s |
 
-Chỉ định `O_WRONLY | O_CREAT | O_TRUNC` phù hợp với **mở để tạo hoặc ghi đè từ đầu**, không phù hợp với yêu cầu **giữ dữ liệu cũ và thêm dòng**.
+`O_WRONLY | O_CREAT | O_TRUNC` fits **creating or overwriting from byte 0**, never **keeping old lines and appending**.
 
-### 9.2. Mã Python dùng API cấp thấp
+### 9.2. Low-Level Python Example
 
 ~~~python
 import os
@@ -513,13 +513,13 @@ finally:
     os.close(fd)
 ~~~
 
-Ví dụ này **tạo hoặc ghi đè** `example.txt` tại **CWD**. Đừng chạy trên một tên tệp đang chứa dữ liệu quan trọng; `O_TRUNC` có thể xóa nội dung hiện có trước khi ghi dòng mới.
+This **creates or overwrites** `example.txt` in **CWD**. Never run it against important files; `O_TRUNC` erases existing content immediately upon open.
 
-Vòng `while` xử lý **partial write**: một lời gọi `write` không bắt buộc ghi toàn bộ bộ đệm trong mọi trường hợp. Một lỗi hệ điều hành như hết dung lượng có thể khiến `os.write` ném ngoại lệ. `finally` đóng descriptor theo đường bình thường của ví dụ, nhưng **đóng thành công không tự bảo đảm dữ liệu đã bền vững trên thiết bị**.
+The `while` loop handles **partial writes**: a single `write` call is not required to accept the whole buffer at once. Errors like disk-full raise `OSError`. `finally` closes the FD cleanly, though **closing never guarantees data is durable on disk**.
 
-### 9.3. Tạo an toàn khi tên chưa tồn tại
+### 9.3. Exclusive Creation When Name Must Not Exist
 
-Nếu yêu cầu là **chỉ tạo khi chưa có**, có thể dùng:
+To **create only if absent**:
 
 ~~~python
 import os
@@ -528,7 +528,7 @@ flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
 try:
     fd = os.open("new-record.txt", flags, 0o600)
 except FileExistsError:
-    print("Tên đã tồn tại; không ghi đè.")
+    print("Name already exists; not overwriting.")
 else:
     try:
         os.write(fd, b"first version\n")
@@ -536,52 +536,52 @@ else:
         os.close(fd)
 ~~~
 
-Trên filesystem thông thường có hỗ trợ đúng ngữ nghĩa POSIX, việc kết hợp `O_CREAT | O_EXCL` giúp **kiểm tra tên tồn tại và tạo tệp trong cùng thao tác mở** thay vì tách “kiểm tra trước” và “tạo sau”. Điều này quan trọng đối với race condition. Khi chạy trên filesystem mạng hoặc môi trường có ngữ nghĩa đặc biệt, cần xác minh bảo đảm thực tế của nền tảng.
+On compliant POSIX filesystems, `O_CREAT | O_EXCL` combines **existence check and file creation atomically** inside one `open`, preventing TOCTOU races between check and create. Verify guarantees on network or specialized filesystems.
 
-### 9.4. Kiểu `mode` khi tạo
+### 9.4. `mode` When Creating Files
 
-Trong lời gọi `os.open(..., 0o600)`, `0o600` là một **mode quyền kiểu POSIX**: chủ sở hữu được đọc/ghi, nhóm và người khác không được cấp quyền qua các bit ấy.
+In `os.open(..., 0o600)`, `0o600` specifies **POSIX permission bits**: owner read/write, none for group/others.
 
-**Không khẳng định** quyền thực tế luôn đúng chính xác `0600`: `umask`, ACL, quyền thư mục cha, filesystem hoặc chính sách khác có thể ảnh hưởng. Quan trọng hơn, đối với một file **đã tồn tại**, `mode` dùng cho `O_CREAT` không tự thay quyền hiện tại của nó.
+**Do not assume** actual resulting permissions always equal `0600`: `umask`, default ACLs, parent directories, and mount options apply. Crucially, on an **existing file**, `mode` passed with `O_CREAT` does not overwrite its existing permissions.
 
-## 10. `read`, `write` và **file offset**
+## 10. `read`, `write`, and the **File Offset**
 
-Một **open file description** của tệp thường thường có **vị trí hiện tại** (*file offset*): nơi lần đọc/ghi tuần tự tiếp theo bắt đầu. Offset thường đo bằng **byte**, không phải số dòng, ký tự Unicode hay số bản ghi.
+An **open file description** for a regular file maintains a **current position** (*file offset*): where sequential reads/writes start next. Offsets count **bytes**, never text lines, Unicode code points, or records.
 
-Giả sử nội dung tệp là:
+Suppose a file contains:
 
 ~~~text
 abcdef
 ~~~
 
-Nếu offset ban đầu là 0:
+Starting at offset 0:
 
-| Lời gọi | Kết quả đọc | Offset sau |
+| Call | Bytes Read | Resulting Offset |
 |---|---|---:|
 | `read(fd,2)` | `ab` | 2 |
 | `read(fd,3)` | `cde` | 5 |
 | `read(fd,2)` | `f` | 6 |
-| `read(fd,2)` | Trả 0 byte tại EOF | 6 |
+| `read(fd,2)` | Returns 0 bytes at EOF | 6 |
 
-Đây là minh họa đối với **tệp thường không thay đổi nội dung trong quá trình đọc**. Trên pipe/socket/thiết bị, hành vi offset và EOF khác nhau.
+This applies to **regular files not modified externally during reads**. Pipes, sockets, and devices follow different offset/EOF semantics.
 
-### 10.1. EOF không phải một byte có giá trị đặc biệt trong file
+### 10.1. EOF Is Not a Special Sentinel Byte Inside Files
 
-Trong POSIX, `read(fd,buf,n)` trả **số byte thực đọc**. Trả 0 với yêu cầu đọc có kích thước dương từ **tệp thường đang ở cuối** thường biểu diễn **EOF**. Không có một “ký tự EOF” bắt buộc nằm ở cuối mọi tệp.
+In POSIX, `read(fd, buf, n)` returns **actual bytes read**. Returning `0` on a positive-count read at the end of a regular file represents **EOF**. Files do not end with a mandatory "EOF character."
 
-### 10.2. Đọc ngắn (*short read*)
+### 10.2. Short Reads
 
-Gọi `read(..., 4096)` có thể trả **ít hơn 4096 byte** mà không phải lỗi, đặc biệt khi nguồn là pipe, socket hoặc thiết bị. Trong một số tình huống trên tệp thường, đọc cũng có thể ngắn hơn yêu cầu, chẳng hạn sắp tới EOF.
+`read(..., 4096)` can validly return **fewer than 4096 bytes**, especially on pipes, sockets, or devices, as well as near EOF on regular files.
 
-Muốn đọc **đúng N byte** cho giao thức, ứng dụng phải lặp và xử lý EOF/lỗi theo hợp đồng, không tự giả định một lần `read` luôn đủ.
+To read **exactly `N` bytes** for a protocol, loop until `N` bytes arrive or EOF/error occurs; never assume one `read` suffices.
 
-### 10.3. Ghi ngắn (*partial write*)
+### 10.3. Partial Writes
 
-`write(fd,buf,n)` có thể ghi ít hơn n byte. Điều này quan trọng với socket, pipe, tệp đầy hoặc trường hợp gián đoạn. Ứng dụng cần theo dõi số byte đã ghi và tiếp tục phần còn lại, trừ khi yêu cầu nghiệp vụ cho phép ghi một phần.
+`write(fd, buf, n)` can write fewer than `n` bytes on sockets, pipes, full disks, or interrupts. Track bytes written and advance the slice rather than rewriting from byte 0.
 
-**Cẩn trọng:** một lời gọi `write` thất bại sau khi có tác dụng một phần là vấn đề khác với yêu cầu “không được ghi bất kỳ byte nào nếu không đủ toàn bộ”. Thông thường **write không phải giao dịch nguyên tử của cả tài liệu**.
+**Caution:** failing after a partial write differs from an all-or-nothing guarantee. **File `write` is normally not a whole-document atomic transaction.**
 
-### 10.4. Mẫu đọc tới EOF bằng Python
+### 10.4. Reading to EOF in Python
 
 ~~~python
 import os
@@ -600,55 +600,55 @@ def read_all_bytes(path: str) -> bytes:
         os.close(fd)
 ~~~
 
-Mẫu này đọc cho đến khi **tệp trả EOF**, xử lý trường hợp mỗi lần nhận ít hơn kích thước yêu cầu. Nó vẫn có giới hạn: nối mọi dữ liệu vào RAM có thể khiến **hết bộ nhớ với tệp rất lớn**; khi đó nên xử lý **streaming** hoặc giới hạn kích thước.
+This reads until **EOF**, handling short reads cleanly. Note the memory caveat: joining chunks into RAM **can exhaust memory on huge files**; stream or bound sizes instead.
 
-### 10.5. `lseek`: thay đổi vị trí
+### 10.5. `lseek`: Repositioning the Offset
 
-Với một tệp thường hỗ trợ seek:
+On seekable regular files:
 
 ~~~c
-lseek(fd, 0, SEEK_SET);  /* về đầu */
-lseek(fd, 5, SEEK_CUR);  /* tiến từ offset hiện tại */
-lseek(fd, 0, SEEK_END);  /* tới vị trí cuối */
+lseek(fd, 0, SEEK_SET);  /* rewind to start */
+lseek(fd, 5, SEEK_CUR);  /* advance from current offset */
+lseek(fd, 0, SEEK_END);  /* move to end of file */
 ~~~
 
-`SEEK_SET`, `SEEK_CUR`, `SEEK_END` chọn **mốc tính offset**. Đối với pipe hoặc socket, `lseek` thường không dùng được và có thể lỗi **ESPIPE** vì chúng không có vị trí seek như tệp thường.
+`SEEK_SET`, `SEEK_CUR`, and `SEEK_END` specify the **reference anchor**. Pipes and sockets do not support random offsets and return **`ESPIPE`**.
 
-### 10.6. `pread` và `pwrite`
+### 10.6. `pread` and `pwrite`
 
-Các API như `pread(fd,buf,n,offset)` hoặc `pwrite(...,offset)` trên nền tảng phù hợp cho phép thao tác **ở offset chỉ định** mà không dùng/cập nhật offset tuần tự của open file description theo ngữ nghĩa cơ bản.
+`pread(fd, buf, n, offset)` and `pwrite(..., offset)` on supporting platforms read/write **at an explicit offset** without touching the OFD's shared sequential offset.
 
-Điều này hữu ích khi nhiều luồng đọc các vùng khác nhau của một tệp chung. Tuy nhiên, việc ghi đồng thời lên **cùng byte**, kết hợp với `O_APPEND`, hoặc giả định về atomicity/durability vẫn phải xem đúng ngữ nghĩa của nền tảng.
+This helps when multiple threads read disparate slices of one shared FD. Concurrent writes to **overlapping bytes**, interactions with `O_APPEND`, and durability guarantees still follow platform contracts.
 
-## 11. Hai lần `open`, `dup` và **offset chia sẻ**
+## 11. Two `open`s vs. `dup` and **Shared Offsets**
 
-Một trong những khác biệt quan trọng nhất:
+One crucial distinction:
 
-> **Mở cùng một đường dẫn hai lần** thường tạo **hai open file description khác nhau**; **nhân bản một FD bằng `dup`** tạo **hai FD cùng tham chiếu một open file description**.
+> **Opening the same path twice** creates **two distinct open file descriptions**; **duplicating an FD with `dup`** creates **two FDs referencing one shared open file description**.
 
-### 11.1. Hai lần `open` độc lập
+### 11.1. Two Independent `open` Calls
 
 ~~~text
 open("data.bin") → fd=3 → OFD A (offset 0) ──┐
-                                             ├──> cùng file object
+                                             ├──> same file object
 open("data.bin") → fd=4 → OFD B (offset 0) ──┘
 ~~~
 
-Nếu đọc 2 byte bằng fd 3, offset của **OFD A** tiến lên 2; offset của **OFD B** không bị thay đổi chỉ vì lần đọc này.
+Reading 2 bytes via `fd=3` advances **OFD A**'s offset to 2 without moving **OFD B**'s offset.
 
-### 11.2. Một lần `open`, rồi `dup`
+### 11.2. One `open`, Followed by `dup`
 
 ~~~text
 open("data.bin") → fd=3 ──┐
-                         ├──> OFD A (offset chung) → file object
-dup(3)          → fd=4 ──┘
+                          ├──> OFD A (shared offset) → file object
+dup(3)           → fd=4 ──┘
 ~~~
 
-Nếu đọc bằng fd 3 và sau đó đọc bằng fd 4, hai lần đọc **tiếp nối trên cùng offset**.
+Reading via `fd=3` then `fd=4` **advances the exact same shared offset**.
 
-### 11.3. Ví dụ Python về offset dùng chung
+### 11.3. Python Example Showing Shared Offsets
 
-Giả sử `sample.bin` chứa chính xác các byte `abcdef` và không tiến trình nào sửa trong lúc chạy:
+Assuming `sample.bin` contains `abcdef` with no concurrent writes:
 
 ~~~python
 import os
@@ -665,91 +665,91 @@ finally:
     os.close(fd1)
 ~~~
 
-Đây là **kỳ vọng của ví dụ POSIX**, không phải báo cáo đã chạy test. Cần tạo tệp mẫu một cách chủ động nếu muốn thử.
+These are **expected POSIX semantics** if you create `sample.bin` first.
 
-### 11.4. Bảng so sánh
+### 11.4. Comparison Table
 
-| Tình huống | Cùng đối tượng tệp? | Cùng open file description? | Offset có dùng chung? |
+| Scenario | Same File Object? | Same Open File Description? | Shared Offset? |
 |---|---|---|---|
-| `open(path)` hai lần, cùng đối tượng đích | Có, trong điều kiện tên không đổi | Không | Không |
-| `dup(fd)` | Có | Có | Có |
-| `fork()` kế thừa FD từ cha | Có | Có, với các FD được kế thừa | Có |
-| Hai tiến trình mở độc lập cùng tên | Có nếu tên dẫn tới cùng đối tượng | Không theo mặc định | Không |
-| Hard link khác tên, mỗi tên mở riêng | Có | Không | Không |
+| Calling `open(path)` twice, unchanged target | Yes | No | No |
+| `dup(fd)` | Yes | Yes | Yes |
+| `fork()` inheriting parent's FD | Yes | Yes, for inherited FDs | Yes |
+| Two processes independently opening same name | Yes if pointing to same object | No by default | No |
+| Hard links with different names, opened separately | Yes | No | No |
 
-**Lưu ý:** chia sẻ offset **không phải chia sẻ con trỏ tệp Python riêng** một cách tùy tiện; Python có thể có **buffering của mỗi object**. Nếu kết hợp hai `file object` với `dup` hoặc xen kẽ thao tác cấp cao/cấp thấp, kết quả còn chịu ảnh hưởng của buffer người dùng.
+**Note:** sharing kernel offsets **does not sync independent Python user-space file buffers**. Mixing two buffered Python file wrappers around `dup` FDs causes buffer divergence.
 
-### 11.5. File status flags và FD flags
+### 11.5. File Status Flags vs. FD Flags
 
-Trong POSIX, những **file status flags** như `O_APPEND` thường gắn với **open file description** và có thể chia sẻ qua descriptor được nhân bản. Những **descriptor flags** như `FD_CLOEXEC` lại thuộc về **mục FD cụ thể**, không tự coi là một phần của offset chung.
+On POSIX, **file status flags** like `O_APPEND` belong to the **open file description** and are shared across `dup` copies. **Descriptor flags** like `FD_CLOEXEC` belong to **each individual FD table slot**, independent across `dup` copies.
 
-Vì vậy, “hai FD trỏ cùng OFD” không có nghĩa **mọi thuộc tính của hai mục FD đều giống nhau**.
+Thus two FDs sharing an OFD do **not** share every FD-table attribute.
 
-## 12. `fork`, `exec` và tính kế thừa descriptor
+## 12. `fork`, `exec`, and Descriptor Inheritance
 
-Trong mô hình POSIX:
+In POSIX:
 
-- `fork()` tạo tiến trình con với bảng FD ban đầu được **sao chép về mặt ánh xạ**, các FD tương ứng thường tham chiếu tới **cùng open file description** của tiến trình cha.
-- `exec` thay thế hình ảnh chương trình của tiến trình, và những FD **không bị đặt close-on-exec** có thể vẫn được mở trong chương trình mới.
+- `fork()` copies the parent's FD table mappings into the child so inherited FDs point to the **same open file descriptions**.
+- `exec` replaces the process's program image; FDs **not marked close-on-exec** remain open inside the new program.
 
-### 12.1. Vì sao `fork` gây chia sẻ offset?
+### 12.1. Why Does `fork` Share Offsets?
 
 ~~~text
-Trước fork:
+Before fork:
 Parent fd3 → OFD #7, offset 10
 
-Sau fork:
+After fork:
 Parent fd3 ─┐
             ├→ OFD #7, offset 10
 Child  fd3 ─┘
 ~~~
 
-Nếu cha đọc thêm 5 byte qua FD ấy, offset chung có thể tiến lên 15; khi con đọc tiếp qua FD kế thừa, nó không bắt đầu lại từ offset 10. Tùy lập lịch hai tiến trình, **thứ tự các thao tác** có thể khác nhau.
+If parent reads 5 bytes, the shared offset becomes 15; child reads pick up from 15 rather than 10. Interleaved ordering depends on scheduling.
 
-### 12.2. Close-on-exec
+### 12.2. Close-on-Exec
 
-Một chương trình mở file bí mật rồi khởi chạy chương trình con có thể **vô tình để chương trình con kế thừa quyền truy cập** nếu descriptor không được đóng hoặc đặt close-on-exec theo đúng cơ chế.
+Opening a secret file and spawning a child process risks **accidentally leaking file access** unless FDs close or carry `CLOEXEC`.
 
-Các cách giảm nguy cơ trong POSIX/Linux:
+Good practices on POSIX/Linux:
 
-- Mở với `O_CLOEXEC` khi hỗ trợ, để cờ được đặt **ngay cùng thao tác tạo FD**.
-- Sử dụng API cấp cao tạo descriptor **non-inheritable** mặc định khi phù hợp.
-- Chỉ truyền những FD được phép vào chương trình con.
+- Open with **`O_CLOEXEC`** so the flag is set **atomically at FD creation**.
+- Rely on modern non-inheritable defaults where supported.
+- Pass only explicitly authorized FDs across `exec`.
 
-Trong Python hiện đại, nhiều FD mới được tạo **không kế thừa theo mặc định**, nhưng không được suy rằng mọi thư viện, mọi handle Windows hoặc mọi cách spawn tiến trình đều có cùng chính sách. Kiểm tra API cụ thể.
+Modern Python marks most newly created FDs non-inheritable by default, yet verify behavior across native libraries, Windows handles, and subprocess APIs.
 
-### 12.3. Tại sao tránh “mở rồi mới bật CLOEXEC” trong mã có nhiều luồng?
+### 12.3. Why Avoid "Open First, Then Set CLOEXEC" in Multithreaded Apps?
 
-Nếu chương trình đồng thời có luồng đang khởi chạy tiến trình con, một khoảng giữa **mở FD** và **bật cờ CLOEXEC** có thể tạo race cho việc kế thừa. Dùng thao tác **tạo FD cùng cờ close-on-exec** giảm kiểu race đó theo hợp đồng hệ thống.
+If another thread calls `fork`/`exec` during the window between **`open`** and **`fcntl(FD_CLOEXEC)`**, the new child inherits the FD unexpectedly. Atomic **`O_CLOEXEC`** closes that race window.
 
-### 12.4. Vòng đời và sở hữu
+### 12.4. Lifetime and Ownership
 
-Một FD trong bảng của cha và FD tương ứng ở con có thể tham chiếu cùng OFD, nhưng **đóng FD ở cha không trực tiếp đóng mục FD của con**. Kernel quản lý tham chiếu tới đối tượng mở; khi mọi tham chiếu phù hợp biến mất, tài nguyên có thể được giải phóng.
+Closing an inherited FD in the parent **does not close the child's FD slot**. The kernel frees the underlying OFD only once all referencing FDs across all processes close.
 
-## 13. `close`, vòng đời tài nguyên và giới hạn FD
+## 13. `close`, Resource Lifecycles, and FD Limits
 
-`close(fd)` giải phóng **mục descriptor của tiến trình**, giảm các tham chiếu liên quan và cho phép số FD được tái sử dụng. Nó không nhất thiết **xóa tệp trên đĩa** và không bảo đảm **mọi dữ liệu đã được ghi bền vững**.
+`close(fd)` releases **the process's FD slot**, decrements kernel reference counts, and makes the integer available for reuse. It neither **deletes the file** nor guarantees **all bytes flushed durably to disk**.
 
-### 13.1. Rò rỉ descriptor (*FD leak*)
+### 13.1. FD Leaks
 
-Mỗi lần xử lý request mà chương trình mở một tệp/socket nhưng quên đóng, số FD còn mở có thể tăng dần:
+If every request opens a file or socket without closing it, open FDs climb monotonically:
 
 ~~~text
-Request 1 → open → fd3 (quên close)
-Request 2 → open → fd4 (quên close)
-Request 3 → open → fd5 (quên close)
+Request 1 → open → fd3 (forgot close)
+Request 2 → open → fd4 (forgot close)
+Request 3 → open → fd5 (forgot close)
 ...
-Cuối cùng → hết hạn mức tài nguyên
+Eventually → resource limit exhausted
 ~~~
 
-Trên POSIX/Linux, hai lỗi thường gặp:
+Two classic POSIX errors:
 
-- **EMFILE:** tiến trình đạt giới hạn số FD mở của mình.
-- **ENFILE:** giới hạn hệ thống đối với các mô tả/tệp đang mở hoặc tài nguyên liên quan theo hệ điều hành.
+- **`EMFILE`:** per-process open FD limit reached.
+- **`ENFILE`:** system-wide open-file table limit reached.
 
-Thông điệp “Too many open files” thường liên quan một trong các giới hạn ấy, không có nghĩa ổ đĩa thiếu dung lượng chứa byte dữ liệu.
+"Too many open files" indicates descriptor exhaustion, **not disk capacity exhaustion**.
 
-### 13.2. `with` trong Python
+### 13.2. Python `with` Statement
 
 ~~~python
 from pathlib import Path
@@ -758,123 +758,122 @@ path = Path("notes.txt")
 with path.open("r", encoding="utf-8") as stream:
     first_line = stream.readline()
 
-# Khi rời khối bình thường hoặc do ngoại lệ, context manager
-# sẽ cố đóng stream theo hợp đồng của nó.
+# On normal exit or exception, context manager closes stream.
 ~~~
 
-Khối `with` là cách thuận tiện để quản lý **vòng đời file object**. Tuy nhiên, nó không tự thay thế **xử lý lỗi khi đọc/ghi/đóng**, cũng không tự cung cấp `fsync`.
+`with` manages **file-object closure** cleanly, yet does not replace read/write/close error handling or call `fsync`.
 
-### 13.3. Không sử dụng FD sau `close`
+### 13.3. Never Use an FD After `close`
 
 ~~~text
 fd = open(A)  → fd 3
-close(fd)     → fd 3 đã không còn sở hữu A
-fd2 = open(B) → kernel có thể tái sử dụng số 3
+close(fd)     → fd 3 no longer owns A
+fd2 = open(B) → kernel may reuse integer 3
 ~~~
 
-Nếu một thành phần vẫn giữ số nguyên `3` cũ và gọi `write(3,...)`, nó có thể ghi vào **B** thay vì A. Đây là lý do phải quản lý rõ **sở hữu, thời điểm đóng, và không tái sử dụng descriptor đã đóng**.
+If stale code writes to integer `3`, it corrupts **B** instead of A. Enforce strict ownership and invalidate handles immediately on close.
 
-### 13.4. Không tự retry `close` một cách mù quáng
+### 13.4. Never Blindly Retry `close`
 
-Trong một số hệ điều hành, `close` có thể báo lỗi liên quan dữ liệu ghi muộn, nhưng descriptor đã có thể **được giải phóng** để tái sử dụng. Gọi lại `close(fd)` bằng **số cũ** mà không biết trạng thái có thể đóng nhầm một FD khác được cấp lại. Cần tuân thủ **hợp đồng close cụ thể của nền tảng**, kiểm tra lỗi ghi/đồng bộ trước đó khi cần và không dùng retry bừa.
+On some OSes, `close` may report deferred I/O errors while **having already freed the FD slot** for reuse. Calling `close(fd)` a second time on a failed close risks closing a brand-new FD opened concurrently by another thread. Follow target OS `close` contracts and flush/sync beforehand where errors matter.
 
-### 13.5. Tệp còn tồn tại khi mọi FD đóng?
+### 13.5. Does a File Persist After All FDs Close?
 
-Nếu đối tượng vẫn có mục tên trong thư mục, đóng hết FD **không xóa tệp**. Nếu **mọi tên đã bị unlink** và không còn tham chiếu mở cần giữ, hệ thống tệp có thể thu hồi vùng dữ liệu. **Tồn tại tên**, **còn handle** và **còn dữ liệu vật lý** là ba khái niệm khác nhau.
+If directory entries still point to it, closing all FDs **leaves the file intact**. Once **all directory names are unlinked** and **all open references close**, the filesystem reclaims its space. **Existing name**, **open handle**, and **on-disk data** are three separate states.
 
-## 14. Descriptor cho stdin, stdout, stderr, pipe và socket
+## 14. Descriptors for `stdin`, `stdout`, `stderr`, Pipes, and Sockets
 
-Tên “file descriptor” dễ khiến người mới tưởng nó chỉ mở **regular file**. Trên POSIX, nhiều tài nguyên I/O khác có thể được thao tác qua FD.
+The name "file descriptor" misleads beginners into thinking it only refers to **regular files**. On POSIX, FDs handle diverse I/O objects.
 
-### 14.1. Ba luồng chuẩn
+### 14.1. Three Standard Streams
 
-Theo quy ước POSIX phổ biến khi chương trình được khởi chạy bình thường:
+By POSIX convention on normal process launch:
 
-| FD | Tên | Mục đích thông dụng |
+| FD | Name | Conventional Purpose |
 |---:|---|---|
-| **0** | `stdin` | Dữ liệu đầu vào |
-| **1** | `stdout` | Dữ liệu đầu ra thông thường |
-| **2** | `stderr` | Thông báo lỗi/diagnostic |
+| **0** | `stdin` | Standard input stream |
+| **1** | `stdout` | Normal standard output |
+| **2** | `stderr` | Diagnostic / error messages |
 
-Tuy nhiên, ba FD này có thể **được chuyển hướng hoặc đóng**. Một chương trình không nên giả định `stdout` luôn là màn hình hoặc `stdin` luôn là bàn phím.
+Any of these three can be **redirected or closed**. Never assume `stdout` is a screen or `stdin` is a keyboard.
 
-### 14.2. Chuyển hướng bằng shell
+### 14.2. Shell Redirection
 
 ~~~sh
 program < input.txt > output.txt 2> errors.txt
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- FD 0 nhận dữ liệu từ `input.txt`.
-- FD 1 ghi tới `output.txt`.
-- FD 2 ghi tới `errors.txt`.
+- FD 0 reads from `input.txt`.
+- FD 1 writes to `output.txt`.
+- FD 2 writes to `errors.txt`.
 
-Shell tạo hoặc mở các tài nguyên rồi thiết lập bảng FD phù hợp trước khi chương trình chạy. Chương trình có thể dùng cùng lời gọi `read(0,...)` hoặc `write(1,...)` mà không cần biết đầu kia là terminal hay tệp thường.
+The shell sets up FDs before launching the program, so `read(0, ...)` and `write(1, ...)` work identically whether attached to terminals or files.
 
-### 14.3. Pipe: luồng byte giữa các tiến trình
+### 14.3. Pipes: Byte Streams Between Processes
 
 ~~~sh
 producer | consumer
 ~~~
 
-Trong pipeline shell thông thường, `stdout` của producer nối với **đầu ghi pipe**, còn `stdin` của consumer nối với **đầu đọc**.
+The producer's `stdout` connects to the **pipe write end**, and the consumer's `stdin` connects to the **pipe read end**:
 
 ~~~text
 Producer                 Kernel pipe                Consumer
-  fd1 --write--> [buffer chứa byte có thứ tự] --read--> fd0
+  fd1 --write--> [ordered byte buffer] --read--> fd0
 ~~~
 
-Pipe không có offset seek tùy ý như tệp thường. Khi không còn đầu ghi nào, đầu đọc có thể quan sát **EOF** sau khi dữ liệu còn lại đã được đọc hết. Nếu không còn đầu đọc, ghi có thể gây **EPIPE/SIGPIPE** theo giao diện POSIX và xử lý tín hiệu.
+Pipes do not support random `lseek`. When all writers close and buffered bytes drain, readers observe **EOF**. When all readers close, writes trigger **`EPIPE` / `SIGPIPE`** per POSIX rules.
 
-### 14.4. Socket: descriptor cho giao tiếp mạng
+### 14.4. Sockets: Descriptors for Network I/O
 
-Socket trên POSIX thường được đại diện bằng FD. Ví dụ:
+POSIX sockets also appear as FDs:
 
 ~~~text
-Ứng dụng server
+Server application
     |
     v
 socket() → bind()/listen()/accept()
     |
     v
-FD của kết nối đã accept
+Accepted connection FD
     |
-    +── read/recv → dữ liệu vào
-    +── write/send → dữ liệu ra
+    +── read/recv → incoming bytes
+    +── write/send → outgoing bytes
 ~~~
 
-Đầu kia có thể là một tiến trình khác qua mạng, không phải byte trong file trên đĩa. Với **TCP**, luồng dữ liệu là **byte stream**, không bảo tồn ranh giới các lần `send` như “mỗi lần send là một message” theo API cấp cao. Ứng dụng phải có **giao thức phân khung** nếu cần chia message.
+The peer lives across the network, not on disk. Over **TCP**, data forms an **unframed byte stream**, preserving no boundaries between `send` calls. Applications need explicit **framing protocols** for messages.
 
-### 14.5. Vì sao một giao diện FD thống nhất hữu ích?
+### 14.5. Why Is a Unified FD Interface Useful?
 
-Nó cho phép nhiều chương trình kết hợp:
+It allows programs to:
 
-- Đọc dữ liệu từ tệp **hoặc** từ pipe bằng những thao tác I/O gần giống nhau.
-- Gửi đầu ra ứng dụng vào tệp hoặc chương trình khác.
-- Xây event loop theo dõi nhiều FD sẵn sàng đọc/ghi bằng cơ chế thích hợp như `select/poll/epoll/kqueue`, tùy OS.
+- Read files **or** pipes via uniform I/O calls.
+- Pipe output cleanly into files or downstream commands.
+- Multiplex many FDs in an event loop via `select`/`poll`/`epoll`/`kqueue`.
 
-**Nhưng tính tương tự API không xóa khác biệt ngữ nghĩa:** không phải FD nào cũng `seek` được, không phải nguồn nào cũng có kích thước, và đọc từ socket không có nghĩa đọc hết một “gói” hoặc một record.
+**Yet API similarity never erases semantic differences:** pipes/sockets cannot `seek`, streams lack fixed sizes, and socket `recv` does not align to whole messages.
 
-## 15. File object của ngôn ngữ và FD của kernel: không phải một
+## 15. Language File Objects vs. Kernel FDs
 
-Trong Python:
+In Python:
 
 ~~~python
 with open("notes.txt", "r", encoding="utf-8") as f:
     line = f.readline()
 ~~~
 
-`f` là một **file object/stream object** ở tầng runtime. Nó bao bọc một tài nguyên cấp thấp hơn và có thể cung cấp:
+`f` is a **runtime file/stream object** wrapping an OS resource and adding:
 
-- **Giải mã ký tự** từ byte sang chuỗi theo encoding.
-- **Buffering** để giảm số lời gọi hệ điều hành.
-- Phương thức `readline`, `read`, `write`, `flush`, `close`.
-- Chế độ text hoặc binary và quy tắc xử lý newline.
+- **Character decoding/encoding** between bytes and strings.
+- **User-space buffering** to cut syscall count.
+- Methods such as `readline`, `read`, `write`, `flush`, `close`.
+- Text/binary modes and newline translation.
 
-Trên nền tảng hỗ trợ, `f.fileno()` thường trả về **FD cấp thấp** tương ứng. Nhưng không phải mọi đối tượng có giao diện file-like đều có FD thật: ví dụ `io.StringIO` là stream trong bộ nhớ và không cần FD hệ điều hành.
+Where supported, `f.fileno()` returns the underlying **kernel FD**. Memory streams like `io.StringIO` mimic file APIs with **no kernel FD**.
 
-### 15.1. Text mode và binary mode
+### 15.1. Text Mode vs. Binary Mode
 
 ~~~python
 with open("example.txt", "rb") as stream:
@@ -884,74 +883,72 @@ with open("example.txt", "r", encoding="utf-8") as stream:
     text = stream.read()            # str
 ~~~
 
-Ở chế độ binary, chương trình nhận byte. Ở chế độ text, lớp `TextIOWrapper` của Python giải mã byte theo encoding được chọn và có thể xử lý newline theo chế độ. **Byte offset và vị trí ký tự text không đồng nhất** khi encoding có ký tự nhiều byte.
+Binary mode returns raw `bytes`; text mode wraps `TextIOWrapper` to decode characters and handle newlines. **Byte offsets and character counts diverge** under multi-byte encodings like UTF-8.
 
-### 15.2. `tell` ở chế độ text
+### 15.2. `tell()` in Text Mode
 
-Trên stream text Python, `tell()` có thể trả một **cookie vị trí opaque** để dùng với `seek`, không nhất thiết đơn giản là “số ký tự Unicode đã đọc” hoặc một offset byte mà bạn được tùy tiện cộng trừ.
+On Python text streams, `tell()` returns an **opaque position cookie** valid for `seek()`, not a simple character index you can add/subtract freely.
 
-Vì vậy, nếu ứng dụng cần xử lý offset byte chính xác (ví dụ định dạng tệp nhị phân hoặc giao thức mạng), hãy dùng **binary mode** và quản lý byte offset theo hợp đồng.
+Whenever doing exact byte offsets (binary formats or protocols), open in **binary mode** and manage byte offsets directly.
 
-### 15.3. Buffer người dùng và offset kernel
+### 15.3. User Buffers vs. Kernel Offsets
 
-Một thao tác `f.read(1)` có thể khiến runtime thực hiện `read(fd, 8192)` để nạp **buffer** rồi mới trả 1 ký tự/byte cho người gọi. Offset kernel của open file description có thể vì thế tiến xa hơn lượng dữ liệu mà ứng dụng đã **tiêu thụ về mặt file object**.
+A single `f.read(1)` may trigger a kernel `read(fd, 8192)` to fill the Python **read buffer** before handing back 1 byte/character. Thus the kernel OFD offset advances far ahead of what Python consumers read.
 
-Nếu sau đó một thành phần khác dùng trực tiếp `os.read(f.fileno(),1)`, nó có thể đọc từ **offset kernel sau lần nạp buffer**, không phải ngay sau ký tự mà `f.read(1)` đã trả. Không trộn **buffered I/O và unbuffered I/O** trên cùng open file description nếu không hiểu đồng bộ trạng thái.
+Calling raw `os.read(f.fileno(), 1)` afterward reads from the **kernel's ahead offset**, skipping buffered bytes. Never mix **buffered and unbuffered I/O** on one FD carelessly.
 
-### 15.4. `flush` là gì?
+### 15.4. What Does `flush()` Do?
 
-`f.flush()` yêu cầu đẩy **buffer của file object/runtime** xuống tầng bên dưới. Nó không bảo đảm dữ liệu đã vào thiết bị lưu trữ bền vững. Để yêu cầu đồng bộ sâu hơn ở tầng OS, trên POSIX có thể cần `os.fsync(f.fileno())` sau khi `flush`, với các giả định và giới hạn riêng.
+`f.flush()` pushes **user-space runtime buffers** down to the OS. It **does not guarantee disk durability**. On POSIX, persistence additionally requires `os.fsync(f.fileno())` after `flush()`, subject to hardware and filesystem contracts.
 
-## 16. Quyền tệp, quyền thư mục, ACL và `umask`
+## 16. File Permissions, Directory Permissions, ACLs, and `umask`
 
-Trên POSIX, nhiều đối tượng có quyền **read (r)**, **write (w)** và **execute (x)** cho ba nhóm chủ thể:
+On POSIX, objects carry **read (`r`)**, **write (`w`)**, and **execute (`x`)** bits for three scopes:
 
-1. **Owner** (chủ sở hữu).
-2. **Group** (nhóm).
-3. **Others** (những người dùng khác).
+1. **Owner**.
+2. **Group**.
+3. **Others**.
 
-Ví dụ:
+Example:
 
 ~~~text
 -rw-r-----   1 learner staff  2048 notes.txt
 ~~~
 
-Đây là cách hiển thị kiểu Unix:
+Unix notation breakdown:
 
-- `-`: tệp thường.
-- `rw-` cho chủ sở hữu: đọc/ghi.
-- `r--` cho nhóm: chỉ đọc.
-- `---` cho người khác: không được cấp quyền bởi các bit ấy.
+- `-`: regular file.
+- `rw-` for owner: read/write.
+- `r--` for group: read-only.
+- `---` for others: none of these bits granted.
 
-### 16.1. Trên thư mục, bit `x` không nghĩa “chạy thư mục”
+### 16.1. Directory `x` Does Not Mean "Run Directory"
 
-| Bit trên thư mục | Ý nghĩa khái quát |
+| Bit on Directory | General Meaning |
 |---|---|
-| `r` | Đọc danh sách các tên trong thư mục |
-| `w` | Thay đổi các mục tên trong thư mục, khi kết hợp điều kiện truy cập phù hợp |
-| `x` | **Search/traverse**: tra cứu tên và đi qua thư mục |
+| `r` | List entry names inside the directory |
+| `w` | Add, remove, or rename directory entries (with appropriate traverse/sticky rules) |
+| `x` | **Search/traverse**: look up names and traverse through the directory |
 
-Để **xóa một tệp bằng `unlink`**, quyền quyết định thường gắn với **thư mục cha** (và những quy tắc bổ sung như sticky bit), không phải đơn thuần quyền ghi vào nội dung của tệp.
+Unlinking a file with `unlink` is governed primarily by **write + traverse permissions on the parent directory** (plus sticky bits), not write permission on the file's contents.
 
-Vì vậy, một tệp có thể **không cho phép người dùng ghi nội dung**, nhưng người dùng có đủ quyền trên thư mục cha có thể **xóa tên tệp đó** theo chính sách filesystem.
+Hence a user denied write access to a file itself may still **delete its directory entry** if granted write access to its parent directory.
 
-### 16.2. `umask` ảnh hưởng quyền khi tạo
+### 16.2. `umask` Shapes Newly Created Modes
 
-Giả sử chương trình tạo tệp bằng mode yêu cầu `0666` trong môi trường POSIX thông thường và `umask=0022`. Khi áp dụng các bit quyền truyền thống:
+If a program creates a file requesting `0666` under a standard POSIX `umask=0022`:
 
 \[
 0666\ \&\ \neg 0022=0644.
 \]
 
-Kết quả có thể là owner đọc/ghi, group và others đọc. Đây là ví dụ **quyền cơ sở**; ACL mặc định, filesystem và các chính sách khác có thể ảnh hưởng kết quả thực. **Không dùng `umask` như cơ chế thay thế toàn bộ kiểm tra quyền và ACL.**
+This yields owner read/write, group/others read. That applies **to newly created base bits**; default ACLs, filesystems, and OS policies interact too. Never rely on `umask` alone as your entire permission architecture.
 
-### 16.3. ACL, nhóm, năng lực đặc quyền
+### 16.3. ACLs, Groups, and Capabilities
 
-Các hệ điều hành hiện đại còn có **Access Control Lists (ACL)**, vai trò, group membership, capabilities, sandbox, MAC policy và các cơ chế khác. Việc gọi `open` thành công phụ thuộc **quyền thực tế của tiến trình tại thời điểm kiểm tra**, không chỉ nhìn ba nhóm bit hiển thị trong `ls -l`.
+Modern OSes also enforce **Access Control Lists (ACLs)**, supplementary groups, capabilities, sandboxes, and MAC policies. Whether `open` succeeds depends on **effective process credentials at check time**, not solely the summary bits printed by `ls -l`.
 
-### 16.4. TOCTOU trong kiểm tra quyền
-
-Đoạn mã:
+### 16.4. TOCTOU in Permission Checks
 
 ~~~python
 import os
@@ -961,42 +958,42 @@ if os.access(path, os.W_OK):
         f.write("data")
 ~~~
 
-không bảo đảm an toàn. Giữa lúc `access` kiểm tra và `open` thực hiện, đường dẫn có thể đổi đối tượng; hiệu lực quyền cũng có thể khác. Thay vì **kiểm tra rồi tin rằng không đổi**, thường nên **thử đúng thao tác cần thực hiện và xử lý lỗi**, đồng thời dùng API an toàn theo descriptor nếu bài toán liên quan ranh giới tin cậy.
+is unsafe across trust boundaries. Between `os.access` and `open`, the target path or effective credentials may swap. Rather than **checking then assuming nothing changed**, **attempt the operation directly and handle errors**, pairing with descriptor-based checks where needed.
 
-## 17. `stat`, `fstat` và metadata của đối tượng
+## 17. `stat`, `fstat`, and Object Metadata
 
-Các API metadata phổ biến của POSIX:
+Common POSIX metadata calls:
 
-- `stat(path)`: tra tên, theo symlink cuối nếu phù hợp, trả metadata đích.
-- `lstat(path)`: lấy metadata của symlink cuối nếu đó là symlink.
-- `fstat(fd)`: lấy metadata của **đối tượng đã được mở** qua FD, không cần tra lại tên.
+- `stat(path)`: resolves path, follows trailing symlinks, returns target metadata.
+- `lstat(path)`: inspects a trailing symlink itself instead of following it.
+- `fstat(fd)`: inspects the **already opened object** via FD with zero path re-lookup.
 
-### 17.1. Vì sao `fstat(fd)` đặc biệt hữu ích?
+### 17.1. Why Is `fstat(fd)` Particularly Valuable?
 
-Giả sử bạn mở `/data/input.bin`, sau đó một tiến trình khác đổi tên tệp hoặc thay mục tên `input.bin` bằng một tệp khác. `fstat(fd)` vẫn mô tả **đối tượng mà FD đang tham chiếu**, trong khi `stat("/data/input.bin")` có thể mô tả **đối tượng mới**.
+Suppose you open `/data/input.bin`, then another process swaps `input.bin` for a new file. `fstat(fd)` still describes **the exact file object your FD holds**, whereas `stat("/data/input.bin")` now describes the **replacement object**.
 
-### 17.2. Kích thước tệp và độ bền dữ liệu
+### 17.2. File Size vs. Physical Allocation and Durability
 
-Trường `st_size` thường biểu thị **kích thước logic** của tệp thường theo byte. Nó không trực tiếp nói:
+`st_size` normally reports **logical byte length** of a regular file. It does **not** tell you:
 
-- Bao nhiêu byte dữ liệu được phân bổ vật lý.
-- Dữ liệu đã được `fsync` chưa.
-- Tệp có liên tục trên thiết bị không.
-- Ứng dụng khác có đang ghi thêm không.
+- Actual physical blocks allocated.
+- Whether bytes have been `fsync`ed.
+- Physical contiguity on disk.
+- Whether another writer is appending concurrently.
 
-Đối với sparse file, kích thước logic có thể rất lớn trong khi số khối vật lý thực sự cấp phát ít hơn.
+Sparse files can show huge `st_size` while consuming far fewer physical blocks.
 
-### 17.3. Timestamps không phải đồng hồ giao dịch hoàn hảo
+### 17.3. Timestamps Are Not Perfect Transaction Clocks
 
-Metadata có thể có **mtime** (thời điểm nội dung thay đổi), **ctime** trên POSIX (thời điểm trạng thái inode thay đổi), và **atime** (lần truy cập) tùy filesystem/chính sách mount.
+Metadata tracks **`mtime`** (content modified), **`ctime`** on POSIX (inode status/metadata changed), and **`atime`** (last accessed) depending on mount/FS rules.
 
-**Không nhầm `ctime` với “creation time”** trên POSIX. Một số hệ thống cung cấp **birth/creation time** qua trường riêng; không có bảo đảm cùng tên trường trên mọi nền tảng.
+**Never mistake `ctime` for "creation time"** on POSIX. Some systems expose **birth/creation time** via a separate field without uniform cross-OS naming.
 
-Thời gian metadata có độ phân giải và độ chính xác khác nhau, và có thể bị ảnh hưởng bởi chính sách cập nhật, đồng hồ hệ thống hoặc cache. Để thiết kế thứ tự sự kiện nghiệp vụ, cần dùng **cơ chế phiên bản/giao dịch** phù hợp thay vì chỉ dựa vào `mtime`.
+Timestamps vary in resolution and update policy and can jump with clock adjustments. Never rely on `mtime` alone for business ordering; use explicit **versioning or transactions**.
 
-### 17.4. Kiểm tra loại đối tượng
+### 17.4. Verifying Object Type After Open
 
-Trong Python:
+In Python:
 
 ~~~python
 import os
@@ -1011,93 +1008,91 @@ finally:
     os.close(fd)
 ~~~
 
-Ví dụ trên kiểm tra đối tượng **sau khi đã mở**, giúp ràng buộc bước kiểm tra với chính đối tượng FD. Nó vẫn không tự bảo đảm tệp không bị **tiến trình khác ghi đổi nội dung** khi ứng dụng đang đọc; cần mô hình đồng bộ hoặc snapshot nếu yêu cầu tính nhất quán cao.
+This binds type validation to **the exact open FD** (avoiding opening a FIFO/device blocking indefinitely on wrong expectations if paired with nonblocking open flags where appropriate). It still does not stop **concurrent writes while reading**; use locking or snapshots where consistency matters.
 
-## 18. `rename`, `unlink` và “xóa tệp đang mở”
+## 18. `rename`, `unlink`, and "Deleting an Open File"
 
-Thao tác đổi tên và xóa tên xảy ra trong **không gian tên thư mục**.
+Renames and unlinks operate inside **directory namespaces**.
 
-### 18.1. `rename` là đổi mục tên
+### 18.1. `rename` Swaps Directory Entries
 
-Trên cùng filesystem theo quy tắc POSIX phù hợp, `rename("temp.txt","current.txt")` đổi tên hoặc **thay tên đích** theo điều kiện API. Nó không nhất thiết sao chép toàn bộ byte dữ liệu qua một tệp mới.
+Within the same POSIX filesystem, `rename("temp.txt", "current.txt")` atomically swaps the directory entry without copying file bytes.
 
-Nếu một tiến trình đã mở `current.txt` trước khi tên ấy bị thay thế, descriptor hiện có vẫn có thể giữ **đối tượng cũ**, còn tiến trình mở tên `current.txt` sau thao tác có thể nhận **đối tượng mới**.
+Processes already holding an FD to the old `current.txt` keep accessing the **old object**, while processes opening `current.txt` afterward see the **new object**:
 
 ~~~text
-Trước:
+Before:
   current.txt → File A
   temp.txt    → File B
-  FD cũ ───────> File A
+  Old FD ──────> File A
 
-Sau rename(temp.txt, current.txt):
+After rename(temp.txt, current.txt):
   current.txt → File B
-  FD cũ ───────> File A (nếu còn tham chiếu hợp lệ)
+  Old FD ──────> File A (while valid references exist)
 ~~~
 
-Khác với một số quy tắc Windows, POSIX cho phép nhiều trường hợp rename/unlink tệp đang mở. **Không suy rằng mọi nền tảng hỗ trợ y hệt**: chế độ chia sẻ handle, quyền và loại filesystem có thể làm rename/xóa thất bại.
+Unlike stricter Windows sharing defaults, POSIX permits renaming/unlinking open files routinely. Never assume identical open-file rename/delete behavior across OSes and file sharing modes.
 
-### 18.2. `unlink` xóa tên, không phải “lệnh xóa mọi byte ngay”
-
-Giả sử:
+### 18.2. `unlink` Removes a Name, Not Bytes Instantly
 
 ~~~text
 fd = open("/tmp/work.dat")
 unlink("/tmp/work.dat")
-read(fd, ...)  # có thể còn đọc được từ đối tượng đang mở trên POSIX
+read(fd, ...)  # still succeeds on POSIX while fd remains open
 close(fd)
 ~~~
 
-Trên filesystem kiểu POSIX, sau `unlink`, đường dẫn cũ không còn dùng để mở mới, nhưng FD cũ có thể vẫn tham chiếu tới tệp đã mở. Khi không còn **mục tên** và **tham chiếu mở**, kernel/filesystem mới có thể thu hồi dữ liệu theo cơ chế quản lý tài nguyên.
+On POSIX, after `unlink`, new `open`s cannot find the path, yet existing FDs keep reading/writing the unlinked inode until all **links and open references drop**, allowing space reclamation.
 
-**Điều này không phải xóa bảo mật dữ liệu (secure erase).** Thiết bị và filesystem có thể giữ những bản sao hoặc khối cũ trong snapshot, backup, cache, journal hay cơ chế wear-leveling; `unlink` chỉ nói về không gian tên và vòng đời đối tượng trong giao diện hệ điều hành.
+**Note: `unlink` is NOT secure erasure.** Snapshots, backups, caches, journals, and SSD wear-leveling can retain old copies; `unlink` only manages namespace and OS object lifetimes.
 
-### 18.3. Tại sao log rotation khó hơn tưởng tượng?
+### 18.3. Why Log Rotation Is Trickier Than It Looks
 
-Một ứng dụng đang giữ FD tới `app.log`. Công cụ rotation đổi tên:
+An app holds an open FD to `app.log`. A log rotator executes:
 
 ~~~text
 app.log  → app.log.1
 ~~~
 
-Sau khi đổi tên, ứng dụng **vẫn có thể ghi tiếp qua FD cũ** vào đối tượng giờ có tên `app.log.1`, chứ không tự đổi sang file `app.log` mới.
+After renaming, the app **keeps writing via its old FD** into what is now named `app.log.1`, never switching to a newly created `app.log` automatically.
 
-Muốn chuyển sang file mới, chương trình phải **đóng/mở lại** hoặc sử dụng một giao thức rotation phù hợp. Cách “copy-truncate” có những rủi ro mất/ghi trùng dữ liệu khi có ghi đồng thời; không thể coi đổi tên là tự giải quyết toàn bộ vòng đời log.
+To switch files cleanly, the app must **reopen** on rotation signal or follow a coordinated protocol. Naive "copy-truncate" risks losing or duplicating lines under concurrent writes.
 
-### 18.4. Rename không tự bảo đảm durability
+### 18.4. `rename` Alone Does Not Guarantee Durability
 
-Trong nhiều thiết kế tệp bền vững, ứng dụng:
+Durable file replacement patterns typically:
 
-1. Ghi nội dung mới vào **tệp tạm cùng filesystem**.
-2. Đồng bộ nội dung tệp tạm khi yêu cầu.
-3. **Rename** tệp tạm sang tên chính thức.
-4. Đồng bộ **thư mục cha** nếu nền tảng/filesystem yêu cầu để tăng bảo đảm metadata tồn tại sau mất điện.
+1. Write full new contents into a **temp file on the same filesystem**.
+2. Sync the temp file as required.
+3. **Rename** temp over target.
+4. Sync the **parent directory** where required so directory entry updates survive crashes.
 
-Điều này sẽ được giải thích kỹ ở phần atomicity và durability. **Rename nguyên tử về tên** không tự bảo đảm dữ liệu đã được lưu an toàn trên thiết bị.
+**Atomic name replacement** alone does not prove bytes hit non-volatile storage safely.
 
-## 19. Atomicity, consistency và durability: ba câu hỏi khác nhau
+## 19. Atomicity, Consistency, and Durability: Three Distinct Questions
 
-Khi ghi tệp, thường có ba câu hỏi:
+When writing files, separate three properties:
 
-1. **Atomicity (nguyên tử):** người quan sát khác có thấy trạng thái “nửa chừng” không?
-2. **Consistency (nhất quán):** nội dung có thỏa quy tắc định dạng/bất biến ứng dụng không?
-3. **Durability (bền vững):** sau mất điện hoặc crash, thay đổi đã được ghi nhận còn tồn tại không?
+1. **Atomicity:** can another reader observe a "half-written" state?
+2. **Consistency:** do contents satisfy formatting and application invariants?
+3. **Durability:** after power loss or crash, do committed changes persist?
 
-Ba thuộc tính này **không tự đồng nghĩa**.
+None of these three **automatically implies the others**.
 
-### 19.1. Một `write` không phải giao dịch tài liệu
+### 19.1. A Plain `write` Is Not a Whole-File Transaction
 
-Nếu chương trình ghi một file JSON mới bằng:
+Writing JSON with:
 
 ~~~python
 with open("settings.json", "w", encoding="utf-8") as f:
     f.write('{"enabled": true, "port": 8080}')
 ~~~
 
-nó có thể **truncate tệp cũ ngay khi mở**. Nếu crash sau khi truncate nhưng trước khi ghi đủ nội dung, `settings.json` có thể rỗng hoặc không hoàn chỉnh. Dù một lời gọi `write` thành công, những lỗi khác vẫn có thể xảy ra ở lớp buffer, ghi đĩa hoặc cập nhật metadata.
+**truncates the existing file right on open**. Crashing before writing finishes leaves `settings.json` empty or truncated.
 
-### 19.2. Ghi vào tệp tạm rồi thay tên
+### 19.2. Write Temp File Then Replace
 
-Một chiến lược phổ biến để giảm cửa sổ quan sát nội dung không hoàn chỉnh là **viết tệp tạm trong cùng thư mục/filesystem**, đóng hoặc đồng bộ nó theo yêu cầu, rồi **`os.replace`**:
+A standard pattern to prevent exposing partial files is **writing a temp file in the same directory/filesystem**, syncing, and calling **`os.replace`**:
 
 ~~~python
 from pathlib import Path
@@ -1124,69 +1119,69 @@ def replace_text_file(path: Path, text: str) -> None:
         raise
 ~~~
 
-**Phạm vi của ví dụ:**
+**Scope notes:**
 
-- `mkstemp` tạo tệp tạm với tên mới và FD được mở, tránh kiểu “đoán tên rồi mở” dễ race.
-- Tệp tạm nằm **cùng thư mục** để giảm rủi ro đổi tên qua filesystem.
-- `flush` đẩy buffer Python xuống hệ điều hành; `fsync` yêu cầu đồng bộ dữ liệu/metadata liên quan của tệp qua API.
-- `os.replace` thay mục tên theo bảo đảm nền tảng.
+- `mkstemp` creates a unique temp file atomically with an open FD, avoiding guess-and-open races.
+- Placing it in **`path.parent`** ensures same-filesystem `os.replace`.
+- `flush` pushes Python buffers to OS; `fsync` requests flushing file data/metadata to storage.
+- `os.replace` swaps the directory entry per platform semantics.
 
-Đây **không phải thư viện atomic write hoàn chỉnh, portable và crash-safe cho mọi filesystem**. Để nâng cao bảo đảm **tồn tại tên sau mất điện** trên POSIX phù hợp, thường cần còn **đồng bộ thư mục cha**; trên Windows hoặc filesystem mạng, ngữ nghĩa và quyền chia sẻ có thể khác. Mã chưa xử lý giữ nguyên mode/owner/ACL/extended attributes của tệp cũ, các lỗi khi cleanup hoặc hai writer đồng thời.
+This is **not a complete crash-safe atomic library for every OS/FS**. On POSIX, durable renames also typically `fsync` the **parent directory FD**; Windows and network filesystems have distinct locking/replace semantics; and this snippet does not preserve original permissions/ACLs/xattrs or serialize two concurrent writers.
 
-### 19.3. `fsync` làm được gì?
+### 19.3. What Does `fsync` Guarantee?
 
-Trên POSIX, `fsync(fd)` yêu cầu đồng bộ dữ liệu và metadata cần thiết của tệp theo hợp đồng hệ điều hành/filesystem; nó khác `flush` của runtime. Nhưng mức bảo đảm cuối cùng còn phụ thuộc thiết bị, cache ghi, filesystem, cấu hình và cách xử lý lỗi.
+On POSIX, `fsync(fd)` requests synchronizing dirty file data and required file metadata down to storage per OS/FS contracts—unlike Python `flush`. Final durability still depends on hardware write caches, filesystem mount options, and error handling.
 
-`fsync` cho **tệp** không nhất thiết làm thay đổi **tên thư mục** mới được ghi bền vững trên mọi filesystem; một số quy trình yêu cầu `fsync` thư mục sau rename hoặc tạo file.
+`fsync` on a **file** does not flush **parent directory rename entries** across all filesystems; sync parent directories explicitly where power-loss name durability matters.
 
-### 19.4. Atomic `rename` có nghĩa gì?
+### 19.4. What Does Atomic `rename` Mean?
 
-Trong phạm vi cùng filesystem và điều kiện POSIX thích hợp, thao tác rename thay tên thường có tính **atomic đối với tra cứu tên**: bên quan sát thấy tên đích trỏ tới đối tượng trước hoặc sau, không phải một chuỗi tên chưa hoàn chỉnh do rename đang dở.
+Within one filesystem under compliant POSIX semantics, `rename` is **atomic for name lookups**: concurrent lookups see either the old object or the complete new object, never a missing gap or half-written file.
 
-Điều này **không** có nghĩa:
+It does **not** mean:
 
-- Toàn bộ chuỗi **ghi tệp tạm → fsync → rename → fsync thư mục** là một giao dịch phân tán.
-- Nội dung tệp mới chắc chắn có mặt sau mất điện nếu chưa đồng bộ phù hợp.
-- Hai tiến trình cập nhật không thể **lost update** khi cùng thay một tên.
-- Một tiến trình đã mở tệp cũ sẽ tự chuyển FD sang tệp mới.
+- The sequence `write temp → fsync → rename → fsync dir` forms a distributed transaction.
+- New contents survive power loss without proper sync steps.
+- Concurrent updaters avoid **lost updates**.
+- Processes holding the old FD magically switch to the new file.
 
-### 19.5. `O_APPEND` và ghi log đồng thời
+### 19.5. `O_APPEND` and Concurrent Logging
 
-Trên POSIX phù hợp, `O_APPEND` khiến việc chọn vị trí cuối tệp và thao tác ghi có **quan hệ nguyên tử** đối với cách định vị ghi append theo hợp đồng của filesystem. Nhưng:
+On POSIX filesystems, `O_APPEND` couples seeking to EOF and writing so concurrent writers do not overwrite each other's offsets per filesystem contract. Still:
 
-- Một **bản ghi log ứng dụng** có thể được phát bằng **nhiều** lời gọi `write`.
-- Các luồng/tiến trình có thể ghi xen kẽ các phần của bản ghi nếu không có giao thức phù hợp.
-- Filesystem mạng có thể có giới hạn hoặc cách mô phỏng append khiến bảo đảm khác.
-- **Atomic append không đồng nghĩa durable append**.
+- One **application log record** might span **multiple** `write` calls.
+- Multiple processes can interleave fragments across separate writes unless coordinated.
+- Network filesystems (e.g., NFS) may emulate append with weaker guarantees.
+- **Atomic append is not durable append.**
 
-Vì vậy, nếu cần log không cắt đôi hoặc thứ tự đáng tin cậy, nên thiết kế **một writer/giao thức log** rõ ràng, không chỉ bật `O_APPEND` rồi suy ra mọi cấp độ bảo đảm.
+For uncorrupted ordered logs, rely on **a dedicated writer/protocol**, not `O_APPEND` alone.
 
-## 20. Lỗi I/O thường gặp và cách phân loại
+## 20. Common I/O Errors and Classification
 
-Thao tác file là **tương tác với tài nguyên ngoài**, nên nhiều tình huống có thể khiến syscall thất bại hoặc chỉ hoàn tất một phần.
+File calls **cross into external OS/hardware state**, so syscalls fail or finish partially in many ways.
 
-| Lỗi POSIX điển hình | Ý nghĩa khái quát | Tình huống minh họa |
+| Typical POSIX Error | General Meaning | Illustrative Scenario |
 |---|---|---|
-| **ENOENT** | Không tìm thấy thành phần đường dẫn hoặc đích cần có | Mở file chưa tồn tại để đọc |
-| **EACCES** | Không đủ quyền truy cập | Thiếu quyền traverse/đọc/ghi |
-| **EPERM** | Thao tác không được phép bởi chính sách/quy tắc liên quan | Thay metadata bị cấm |
-| **ENOTDIR** | Thành phần trung gian cần là thư mục nhưng không phải | `file.txt/child` |
-| **EISDIR** | Đối tượng là thư mục trong thao tác yêu cầu tệp khác | Mở thư mục để ghi nội dung như file thường |
-| **EEXIST** | Tên đã tồn tại trong thao tác yêu cầu tạo mới | `O_CREAT|O_EXCL` |
-| **EBADF** | FD không hợp lệ hoặc không phù hợp với thao tác | Gọi read trên FD đã đóng |
-| **EMFILE** | Tiến trình hết hạn mức FD | Rò rỉ descriptor |
-| **ENFILE** | Hạn mức bảng/tài nguyên file mức hệ thống | Quá nhiều tài nguyên mở |
-| **ENOSPC** | Không còn đủ chỗ trên thiết bị/filesystem | Ghi tệp khi đĩa đầy |
-| **EDQUOT** | Vượt quota | Người dùng/nhóm hết quota |
-| **EINTR** | Lời gọi bị ngắt bởi signal trong điều kiện tương ứng | I/O đang chờ |
-| **EPIPE** | Ghi vào pipe không có bên đọc theo quy tắc | Consumer đã đóng đầu đọc |
-| **ESPIPE** | Seek trên tài nguyên không hỗ trợ | `lseek` trên pipe |
-| **EXDEV** | Thao tác yêu cầu cùng filesystem nhưng đích khác filesystem | Rename qua mount |
-| **ELOOP** | Quá nhiều cấp liên kết hoặc vòng lặp symlink | Symlink cycle |
+| **`ENOENT`** | Path component or target missing | Opening non-existent file to read |
+| **`EACCES`** | Insufficient access permissions | Missing directory search or read/write rights |
+| **`EPERM`** | Operation forbidden by policy/ownership | Unauthorized metadata modification |
+| **`ENOTDIR`** | Expected directory component is not a directory | `file.txt/child` |
+| **`EISDIR`** | Object is a directory where non-directory required | Opening a directory for file write |
+| **`EEXIST`** | Name already exists under exclusive create | `O_CREAT \| O_EXCL` collision |
+| **`EBADF`** | Invalid FD or mode mismatch | Calling `read` on a closed FD |
+| **`EMFILE`** | Process FD limit exhausted | Descriptor leak |
+| **`ENFILE`** | System-wide open-file limit exhausted | Machine-wide descriptor exhaustion |
+| **`ENOSPC`** | No space left on filesystem/device | Writing onto a full disk or inode exhaustion |
+| **`EDQUOT`** | Disk quota exceeded | User/group quota exhausted |
+| **`EINTR`** | Syscall interrupted by signal | Blocking I/O interrupted |
+| **`EPIPE`** | Writing to pipe with no readers | Consumer closed pipe read end |
+| **`ESPIPE`** | Seek on unseekable resource | `lseek` on a pipe or socket |
+| **`EXDEV`** | Cross-filesystem operation disallowed | `rename` across two mounts |
+| **`ELOOP`** | Too many symlink levels or cycle | Symlink cycle |
 
-**Lưu ý:** lỗi chính xác, thời điểm báo lỗi và mã errno có thể khác theo syscall, filesystem và OS. Không dùng bảng như một lời hứa “một trường hợp chỉ có đúng một errno”. Chẳng hạn “không thấy file” có thể do thư mục cha không truy cập được và hệ điều hành trả lỗi quyền thay vì lộ sự tồn tại của tên.
+**Note:** exact error codes depend on OS, syscall, and filesystem. For example, an inaccessible parent directory can yield `EACCES` rather than leaking whether a file exists (`ENOENT`).
 
-### 20.1. Xử lý ngoại lệ Python
+### 20.1. Python Exception Handling
 
 ~~~python
 from pathlib import Path
@@ -1196,73 +1191,71 @@ def read_configuration(path: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    # Không nuốt mọi OSError thành "không có cấu hình":
-    # lỗi quyền, lỗi I/O và lỗi decode cần chính sách riêng.
+    # Never swallow all OSError into "no config":
+    # permissions, I/O errors, and decoding failures need distinct policies.
 ~~~
 
-Với hàm này, `None` có ý nghĩa **không tìm được file theo API này**, không phải một kết quả chung cho “mọi lỗi”. Nếu ứng dụng cần phân biệt “file không tồn tại” với “đang lỗi đĩa”, không được bắt `except Exception: return None` vì nó có thể che lỗi nghiêm trọng.
+Here `None` specifically means **file missing**, never hiding permission or disk errors behind broad `except Exception: return None`.
 
-### 20.2. Thử lại không phải lúc nào an toàn
+### 20.2. Retries Are Not Always Safe
 
-Một `read` có thể bị gián đoạn trước khi hoàn tất. Nhưng với `write`, nếu đã ghi **một phần** mà ứng dụng thử lại **nguyên cả bộ đệm**, dữ liệu có thể bị nhân đôi phần đã ghi. Phải dựa vào **số byte đã được xác nhận** hoặc hợp đồng thao tác để xác định phần còn thiếu.
+Interrupted `read`s can retry cleanly. Yet if `write` accepted **partial bytes** and an app retries the **entire buffer**, bytes duplicate. Always resume from **confirmed written offsets**.
 
-Trên mạng/filesystem từ xa, mất phản hồi sau một thao tác không luôn cho biết thao tác **đã được ghi hay chưa**. Cần thiết kế **idempotency, transaction hoặc cơ chế xác nhận** ở cấp nghiệp vụ khi dữ liệu phải đúng tuyệt đối.
+On network/remote storage, timing out after a write does not prove the write failed remotely. Critical workflows require **idempotency, transactions, or explicit acknowledgments**.
 
-## 21. Path traversal và ranh giới tin cậy
+## 21. Path Traversal and Trust Boundaries
 
-Giả sử web service lưu ảnh tải lên trong thư mục:
+Suppose a web server stores uploads under:
 
 ~~~text
 /srv/uploads/
 ~~~
 
-API nhận tên file từ người dùng rồi nối thành đường dẫn:
+An API builds paths via naive string concatenation:
 
 ~~~python
 root = "/srv/uploads"
 path = root + "/" + user_supplied_name
 ~~~
 
-Nếu người dùng gửi `../../private/secrets.txt`, kết quả có thể **thoát ra khỏi thư mục dự định** khi được giải bằng các thành phần `..`. Kiểu lỗi này gọi là **path traversal**.
+Submitting `../../private/secrets.txt` escapes the intended root once resolved. That vulnerability is **path traversal**.
 
-### 21.1. Chặn bằng `startswith` thường không đủ
+### 21.1. `startswith` Prefix Checks Are Insufficient
 
-Một cách làm dễ sai:
+A brittle check:
 
 ~~~python
 if candidate_path.startswith("/srv/uploads"):
     open(candidate_path, "rb")
 ~~~
 
-Chuỗi `/srv/uploads-private/file.txt` cũng bắt đầu bằng `/srv/uploads` nhưng **không phải một file bên trong thư mục `/srv/uploads`**. Ngoài ra, `..`, symlink, case rules và namespace có thể khiến **kiểm tra tiền tố chuỗi** không tương đương kiểm tra cấu trúc đường dẫn thực.
+`/srv/uploads-private/file.txt` starts with `"/srv/uploads"` yet sits completely outside `/srv/uploads/`! Combined with `..`, symlinks, and case rules, raw string prefix matching fails badly.
 
-### 21.2. Chuẩn hóa đường dẫn và giới hạn của nó
+### 21.2. Path Normalization and Its Limits
 
-Hàm `Path.resolve()` hoặc `realpath()` có thể giúp **phân giải symlink/đường dẫn theo trạng thái tại thời điểm gọi**. Nhưng nếu sau đó ứng dụng **mở lại bằng chuỗi đường dẫn**, một tác nhân khác có thể thay đổi cây thư mục giữa **check** và **use**.
+`Path.resolve()` or `realpath()` resolves symlinks and `..` **at the instant called**. Reopening the resulting path string afterward remains vulnerable if another actor swaps a directory/symlink in between:
 
-Do đó:
+> **Verifying "path sits inside root" at check time does not guarantee "the opened target sits inside root" when directory trees can mutate concurrently.**
 
-> **Kiểm tra “đường dẫn đang nằm dưới root” tại một thời điểm không luôn bảo đảm “đối tượng được mở sau đó nằm dưới root” nếu cây tên có thể thay đổi đồng thời.**
+This is **filesystem-level TOCTOU**.
 
-Đây là vấn đề **TOCTOU ở cấp filesystem**.
+### 21.3. Shrinking Attack Surface
 
-### 21.3. Cách giảm bề mặt tấn công
+Whenever an API only needs a **single filename** rather than arbitrary subpaths:
 
-Nếu chức năng chỉ cần một **tên file đơn** chứ không phải một đường dẫn con tùy ý, hãy:
+1. Require input to be a **single filename component**.
+2. Reject `.`, `..`, path separators, and disallowed characters.
+3. Prefer **server-generated IDs** (e.g., UUIDs) over user-supplied names.
+4. Open relative to a **trusted directory FD**.
+5. Disallow trailing symlinks where needed (`O_NOFOLLOW`).
+6. Validate object type **after open** via `fstat`.
+7. Run services under **least-privilege OS accounts**.
 
-1. Ràng buộc input phải là **một thành phần tên**.
-2. Loại tên `.`, `..`, dấu phân cách, ký tự không cho phép.
-3. Dùng **ID do server tạo** thay cho tên do người dùng kiểm soát khi phù hợp.
-4. Mở tương đối với **descriptor của thư mục tin cậy**.
-5. Giới hạn symlink ở thành phần cuối nếu yêu cầu.
-6. Kiểm tra loại đối tượng **sau khi mở** bằng `fstat`.
-7. Chạy dịch vụ với quyền OS **tối thiểu**.
+Server-generated fixed identifiers are far simpler and safer than ad-hoc string sanitization filters.
 
-Không có một danh sách ký tự bị cấm duy nhất áp dụng cho mọi hệ điều hành/encoding. Cách đơn giản nhất thường là **thiết kế tên an toàn có định dạng cố định**, ví dụ UUID do server sinh, thay vì cố “làm sạch” bất kỳ đường dẫn người dùng nhập.
+### 21.4. `openat` and Directory FDs
 
-### 21.4. `openat` và directory FD
-
-Trên nhiều hệ POSIX, họ API *descriptor-relative* cho phép chỉ định **thư mục cơ sở bằng FD** và tên tương đối. Trên Python ở nền tảng có hỗ trợ:
+On POSIX, *descriptor-relative* APIs resolve paths starting from an **open directory FD**. In Python on supporting OSes:
 
 ~~~python
 import os
@@ -1298,29 +1291,29 @@ def open_trusted_record(root: str, name: str) -> int:
         raise
 ~~~
 
-Ví dụ có **phạm vi giới hạn rõ**:
+**Explicit scope of this example:**
 
-- Chỉ cho một tên dạng `ABC_123.txt`; **không cho dấu `/` hoặc thư mục lồng**.
-- `dirfd` trỏ vào thư mục cơ sở đã mở, nên đường dẫn tên file không bị phụ thuộc CWD đang thay đổi.
-- `O_NOFOLLOW` có thể ngăn việc theo **symlink cuối cùng** trên nền tảng hỗ trợ.
-- `fstat(fd)` kiểm tra loại đối tượng được **mở thật**.
-- **Người gọi nhận FD và chịu trách nhiệm đóng nó** bằng `os.close`.
+- Accepts only single-segment `ABC_123.txt` names; **disallows `/` and nested directories**.
+- `dirfd` pins the opened base directory regardless of process CWD shifts.
+- `O_NOFOLLOW` blocks trailing **symlinks** on supporting platforms.
+- `fstat(fd)` verifies the **actually opened object**.
+- **Caller owns the returned FD** and must close it with `os.close`.
 
-Mã này **không phải sandbox filesystem tổng quát**: nó không kiểm soát mọi mount, hard link, quyền nội dung, thay đổi dữ liệu sau mở hoặc hệ thống có API/flag khác. Thư mục `root` phải được ứng dụng lựa chọn và bảo vệ thích hợp. Đối với đường dẫn con phức tạp, Linux còn có các API như `openat2` với các ràng buộc phân giải `RESOLVE_BENEATH`, `RESOLVE_IN_ROOT` hoặc `RESOLVE_NO_SYMLINKS` theo thiết kế cụ thể; không nên giả định Python `open` đơn giản cung cấp toàn bộ bảo đảm ấy.
+This is **not a universal filesystem sandbox**: it does not defend against hostile `root` paths, mounts, hard links inside `root`, or concurrent edits after open. For nested paths on Linux, newer APIs like `openat2` expose flags such as `RESOLVE_BENEATH`, `RESOLVE_IN_ROOT`, and `RESOLVE_NO_SYMLINKS`; never assume plain Python `open()` enforces those guarantees.
 
-### 21.5. Symlink race và `O_NOFOLLOW`
+### 21.5. Symlink Races and `O_NOFOLLOW`
 
-`O_NOFOLLOW` với `open` thường tập trung vào **thành phần đường dẫn cuối**, không tự bảo vệ mọi symlink trong **các thành phần trung gian**. Đó là lý do ví dụ chỉ nhận một tên file không chứa dấu phân cách và mở nó tương đối với dirfd tin cậy.
+`O_NOFOLLOW` on `open` typically applies only to the **final path component**, not symlinks inside **intermediate directories**. That is why the snippet restricts input to a single separator-free filename opened via `dirfd`.
 
-Nếu nhận một đường dẫn nhiều cấp, ứng dụng cần thiết kế cách **duyệt từng thành phần bằng descriptor** hoặc dùng API kernel có ràng buộc phân giải mạnh hơn, thay vì chỉ kiểm tra symlink của phần cuối.
+Handling multi-component paths safely requires **stepping component-by-component with `dirfd`** or strict kernel resolution flags.
 
-## 22. Tài nguyên tạm, tệp được mở và vòng đời ứng dụng
+## 22. Temporary Files, Open Files, and App Lifecycles
 
-Tệp tạm thường xuất hiện trong thao tác giải nén, tải lên, xuất báo cáo hoặc thay thế dữ liệu bền vững.
+Temp files appear in archive extraction, uploads, exports, and atomic file replacement.
 
-### 22.1. Tại sao không đoán tên `/tmp/data.tmp`?
+### 22.1. Why Never Predict `/tmp/data.tmp`?
 
-Nếu nhiều tiến trình cùng tạo `/tmp/data.tmp`, chúng có thể **đè nhau**; trong một thư mục nhiều người dùng có quyền ghi, kẻ khác có thể tạo sẵn tên hoặc symlink trước khi ứng dụng mở. Một cách an toàn hơn là dùng **API tạo tệp tạm nguyên tử với tên mới**:
+Hardcoding `/tmp/data.tmp` collides across processes and lets attackers pre-create a symlink in shared writable `/tmp` directories. Use **atomic unique temp-file APIs**:
 
 ~~~python
 import tempfile
@@ -1332,108 +1325,108 @@ with tempfile.TemporaryFile(mode="w+b") as stream:
     assert data == b"temporary content"
 ~~~
 
-Mô hình này quản lý một **tệp tạm qua file object** mà không cần ứng dụng tự đoán tên. Cách tạo/xóa tên thực tế tùy OS và triển khai Python, ví dụ có thể dùng tệp không tên hoặc tên sẽ được xóa khi đóng.
+`TemporaryFile` manages an **unlinked or auto-cleaned temp file** without exposing guessable names. Exact OS mechanics vary across POSIX and Windows.
 
-### 22.2. `NamedTemporaryFile` có khác gì?
+### 22.2. How Does `NamedTemporaryFile` Differ?
 
-`tempfile.NamedTemporaryFile` cung cấp **tên tệp tạm** có thể dùng bởi phần mềm khác; nhưng việc **mở lại, xóa khi đóng và chia sẻ file đang mở** có khác biệt quan trọng giữa POSIX và Windows. Khi một công cụ ngoài cần đọc tệp bằng tên, cần đọc hợp đồng tham số xóa và cách đóng/mở của nền tảng, không suy mọi hệ thống cho mở lại giống nhau.
+`tempfile.NamedTemporaryFile` gives a **visible path** for external tools; however, **reopening, delete-on-close, and concurrent sharing** behave differently between POSIX and Windows. Check platform semantics (e.g., `delete_on_close` vs. `delete`) rather than assuming external processes can reopen an open temp file identically everywhere.
 
-### 22.3. Dùng tên tạm không có nghĩa dữ liệu tự biến mất khi crash
+### 22.3. Using Temp Names Does Not Guarantee Crash Cleanup
 
-Một tệp tạm có tên tồn tại trên đĩa có thể còn sót sau khi tiến trình crash, trừ khi cơ chế OS/filesystem hoặc công cụ quản lý đã bảo đảm xóa/thu hồi. Cần chính sách **dọn dẹp định kỳ, hạn mức dung lượng và kiểm tra dữ liệu nhạy cảm** cho thư mục tạm.
+Named temp files left by a hard-killed process stay on disk until swept unless unlinked immediately on POSIX. Design **periodic temp cleanup, size quotas, and sensitive-data hygiene** for temp directories.
 
-### 22.4. Vòng đời yêu cầu ứng dụng
+### 22.4. Upload Request Lifecycle
 
 ~~~text
 HTTP upload
    |
    v
-Nhận byte từ socket FD
+Receive bytes from socket FD
    |
    v
-Ghi dần vào tệp tạm (FD riêng)
+Stream into temp file (separate FD)
    |
    v
-Kiểm tra kích thước/định dạng/điều kiện nghiệp vụ
+Validate size, format, and business invariants
    |
    v
-Đồng bộ nếu cần → rename/đăng ký tên chính thức
+Sync if needed → rename/publish target name
    |
    v
-Ghi metadata nghiệp vụ → phản hồi client
+Record business metadata → respond to client
 ~~~
 
-Trong luồng này có **nhiều ranh giới lỗi**: socket có thể ngắt giữa chừng, tệp đầy, định dạng sai, rename thất bại, dữ liệu nghiệp vụ chưa được ghi, hoặc client không nhận phản hồi dù server đã hoàn tất. Không thể coi toàn bộ luồng là một syscall `write` nguyên tử.
+This pipeline spans **multiple failure boundaries**: socket disconnects, disk full, invalid payload, failed rename, DB commit failure, or lost HTTP responses after commit. Never treat the whole flow as a single atomic `write`.
 
-## 23. File, database, WAL và giao dịch
+## 23. Files, Databases, WALs, and Transactions
 
-Cơ sở dữ liệu cũng dùng những cơ chế lưu trữ mà hệ điều hành cung cấp: mở tệp, đọc/ghi khối/trang, đồng bộ, đổi tên, khóa, memory mapping hoặc direct I/O theo kiến trúc.
+Databases build on OS storage primitives: opening files, block/page reads and writes, syncing, renames, locks, `mmap`, or direct I/O.
 
-### 23.1. Database không phải “chỉ một file JSON lớn”
+### 23.1. A Database Is Not "Just One Big JSON File"
 
-Một database cần giải quyết những yêu cầu như:
+A database solves:
 
-- Nhiều người dùng cập nhật đồng thời.
-- Ràng buộc toàn vẹn và transaction.
-- Phục hồi sau crash.
-- Chỉ mục để đọc nhanh theo khóa.
-- Duy trì thứ tự và khả năng quan sát dữ liệu hợp lệ.
+- Concurrent multi-user updates.
+- Integrity constraints and transactions.
+- Crash recovery.
+- Keyed indexes for fast queries.
+- Visibility ordering and consistency guarantees.
 
-Chỉ dùng `open`, `read`, `write` chưa tự đáp ứng các yêu cầu ấy.
+Plain `open`, `read`, and `write` alone provide none of these automatically.
 
-### 23.2. Write-ahead logging (WAL)
+### 23.2. Write-Ahead Logging (WAL)
 
-Một kỹ thuật phổ biến là **ghi trước thông tin đủ để phục hồi** vào **write-ahead log** theo quy tắc của database, rồi quản lý thời điểm áp dụng/công bố các thay đổi dữ liệu.
+Databases commonly append recovery records into a **write-ahead log** before publishing/overwriting main data pages:
 
 ~~~text
-Transaction muốn đổi dữ liệu
+Transaction wants to modify data
        |
        v
-Ghi thông tin log/phục hồi cần thiết
+Write required recovery log records
        |
        v
-Đồng bộ log tại điểm bắt buộc theo chính sách durability
+Sync log at required durability point
        |
        v
-Xác nhận giao dịch / áp dụng cập nhật theo giao thức
+Commit transaction / apply updates per protocol
        |
        v
-Sau crash, dùng log để phục hồi trạng thái nhất quán
+After crash, replay/undo via log to restore consistency
 ~~~
 
-Đây là sơ đồ **khái niệm**, không mô tả một WAL engine cụ thể. Quy tắc “ghi trước” liên quan **thứ tự các cập nhật** để có thể phục hồi; cần thiết kế chính xác cho undo/redo, checkpoint và commit.
+This is a **conceptual WAL model**, not any single engine's implementation. Ordering log syncs before main-page updates enables clean undo/redo recovery and checkpointing.
 
-### 23.3. Tại sao một FD không tự là transaction?
+### 23.3. Why Isn't an FD Already a Transaction?
 
-FD chỉ giúp truy cập tài nguyên đang mở. Nó không tự cung cấp:
+An FD only accesses one open object. It provides zero:
 
-- Isolation giữa hai transaction.
-- Atomic commit trên nhiều bản ghi/tệp.
-- Rollback nghiệp vụ.
-- Bảo đảm mọi máy đã nhận bản sao.
+- Isolation between transactions.
+- Multi-record or multi-file atomic commits.
+- Business rollback.
+- Cross-machine replication.
 
-Ứng dụng phải dùng **database transaction** hoặc giao thức đặc biệt cho yêu cầu cần các thuộc tính đó. Việc tệp có `O_APPEND` hoặc `fsync` không tự tạo một giao dịch ACID hoàn chỉnh.
+Use **database transactions** or dedicated protocols whenever ACID properties matter; `O_APPEND` or `fsync` does not turn a flat file into an ACID database.
 
-### 23.4. File lock và giới hạn
+### 23.4. File Locks and Limits
 
-Trong các hệ thống kiểu Unix có thể có **advisory locks** như `flock` hoặc `fcntl`-based locking. Chúng có thể giúp phối hợp giữa những tiến trình **cùng tuân thủ quy tắc khóa**, nhưng nhiều loại khóa **không ngăn một tiến trình không tuân thủ** ghi trực tiếp vào file.
+Unix systems offer **advisory locks** (`flock`, `fcntl`), coordinating **cooperating processes** without stopping uncooperative processes from writing straight to the file.
 
-Ngữ nghĩa **khóa theo tiến trình, theo open file description, theo byte-range** và cách tương tác với `fork`, `close`, filesystem mạng khác nhau. Chọn một API khóa mà không hiểu phạm vi sở hữu hoặc việc release có thể gây deadlock hoặc race.
+Lock scoping **per process, per OFD, or per byte range** varies sharply across `fork`, `close`, and network filesystems. Using file locks without understanding release and inheritance rules causes silent races or deadlocks.
 
-### 23.5. Memory mapping
+### 23.5. Memory Mapping (`mmap`)
 
-`mmap` có thể ánh xạ nội dung tệp hoặc bộ nhớ vào không gian địa chỉ tiến trình để đọc/ghi như truy cập memory theo những chế độ hỗ trợ. Nhưng:
+`mmap` maps file pages directly into virtual memory so reads/writes look like memory access. Still:
 
-- Có thể phát sinh page fault khi trang chưa sẵn sàng.
-- Không loại bỏ yêu cầu đồng bộ và nhất quán.
-- Tương tác với thay đổi kích thước tệp đồng thời có thể nguy hiểm hoặc gây lỗi theo OS.
-- Không có nghĩa các byte đã được ghi bền vững ngay khi CPU STORE vào một địa chỉ ánh xạ.
+- Page faults trigger on untouched pages.
+- Cross-thread/process synchronization remains required.
+- Concurrent truncation causes faults/errors depending on OS.
+- Memory stores are not guaranteed persisted immediately to disk without explicit sync contracts (`msync`/flush rules).
 
-`mmap` là một cơ chế **ánh xạ**, không tự biến bộ nhớ của ứng dụng thành dữ liệu transaction-safe.
+`mmap` is a **mapping mechanism**, never an automatic transaction engine.
 
-## 24. Chi phí truy cập tệp: từ đường dẫn tới dữ liệu
+## 24. File Access Costs: From Path Lookup to Bytes
 
-Độ trễ của một thao tác `open → read → close` có nhiều thành phần:
+Total latency of `open → read → close` includes:
 
 \[
 T_{\text{total}}
@@ -1444,216 +1437,216 @@ T_{\text{total}}
 +T_{\text{overhead}}.
 \]
 
-Đây là **phân rã khái niệm**, không phải đẳng thức đo chính xác mọi pipeline I/O: các công việc có thể chồng lấp, được cache hoặc bị trì hoãn.
+This is a **conceptual breakdown**, not an additive identity across overlapped/cached pipelines.
 
-### 24.1. Phân giải đường dẫn dài
+### 24.1. Long Path Resolution
 
-Một đường dẫn có k thành phần có thể cần xử lý các bước tra cứu tên:
+A path with `k` components resolves `k` steps:
 
 ~~~text
 /a/b/c/d/file
 ~~~
 
-Trong mô hình đơn giản, số thành phần phải xét tỷ lệ với **k**; nhưng chi phí thật phụ thuộc **cache dentry/inode, cấu trúc chỉ mục thư mục, symlink, mount và filesystem mạng**. Không được suy “một đường dẫn có 5 thành phần luôn mất đúng 5 lần đọc đĩa”.
+While lookup work scales with `k` in uncached models, real costs depend heavily on **dentry/inode caches, directory indexes, symlinks, mounts, and network FS round-trips**. Never claim "5 path components always equals 5 disk reads."
 
-### 24.2. Dentry/inode cache và page cache
+### 24.2. Dentry/Inode Caches and the Page Cache
 
-Kernel có thể cache:
+The kernel caches:
 
-- **Kết quả tra tên** của thư mục.
-- **Metadata** của các đối tượng.
-- **Trang dữ liệu** đã đọc.
+- **Directory lookup entries (dentries)**.
+- **Object metadata (inodes)**.
+- **File data pages (page cache)**.
 
-Lần đọc thứ hai có thể nhanh hơn rất nhiều vì không cần yêu cầu từ SSD/HDD. Do đó benchmark “đọc file từ đĩa” có thể thực tế chỉ đo **đọc từ page cache**, trừ khi thí nghiệm kiểm soát được trạng thái cache và phương pháp đo.
+A second read hits RAM instead of SSD/HDD. Benchmarks claiming to test "disk reads" often measure **warm page cache** unless caches are flushed/controlled cleanly.
 
-### 24.3. Sequential và random I/O
+### 24.3. Sequential vs. Random I/O
 
-Đọc tuần tự giúp nhiều filesystem và tầng lưu trữ có cơ hội **readahead/prefetch**. Đọc ngẫu nhiên nhiều vùng nhỏ có thể tạo nhiều lần lookup và I/O hơn, tùy thiết bị, cache và cách phân bổ dữ liệu.
+Sequential reads trigger filesystem **readahead/prefetch**. Scattered small random reads cause extra lookups and queue trips depending on device and caching.
 
-Trên SSD, khác biệt so với HDD về seek cơ học rất lớn, nhưng **random I/O vẫn có overhead** về yêu cầu, flash translation layer, queue và cache; không tự trở thành miễn phí.
+While SSDs eliminate mechanical HDD seek penalties, **random I/O still pays overhead** across syscalls, Flash Translation Layers, queues, and cache misses.
 
-### 24.4. Gom thao tác I/O
+### 24.4. Batching I/O Calls
 
-Đọc từng byte bằng một syscall:
-
-~~~text
-read(fd, 1) × 1.000.000 lần
-~~~
-
-có thể tốn overhead kernel/user nhiều hơn đọc bằng các khối:
+Issuing one-byte syscalls:
 
 ~~~text
-read(fd, 64 KiB) cho đến EOF
+read(fd, 1) × 1,000,000 calls
 ~~~
 
-nhưng kích thước khối tối ưu phụ thuộc dữ liệu, nguồn và độ trễ mục tiêu. Với stream mạng, đọc đến đủ message cần xem **framing và backpressure**, không chỉ cố giảm số syscall.
-
-### 24.5. Chi phí tạo nhiều tệp nhỏ
-
-Lưu mỗi sự kiện vào một file riêng có thể làm tăng:
-
-- Số lượng directory entries và metadata.
-- Chi phí lookup/create/unlink.
-- Số lần đồng bộ tên và dữ liệu.
-- Khả năng gây nhiều I/O ngẫu nhiên.
-
-Với log, batch hoặc append theo định dạng có thể hiệu quả hơn; với hệ thống cần truy vấn theo khóa, một **database/index** có thể phù hợp. Chọn cấu trúc lưu trữ dựa trên **mẫu truy cập và bảo đảm cần thiết**, không chỉ độ dễ viết của `open`.
-
-## 25. Một bài toán thực tế: xuất báo cáo an toàn và dễ kiểm chứng
-
-Giả sử một dịch vụ cần tạo báo cáo CSV cho mỗi yêu cầu, với điều kiện:
-
-1. Dữ liệu nguồn phải được xác định và kiểm tra.
-2. Không ghi đè báo cáo của yêu cầu khác.
-3. Trong quá trình tạo, người đọc không thấy file báo cáo **nửa chừng**.
-4. Nếu quá trình lỗi, báo cáo cũ (nếu có) không bị phá bởi thao tác đang dở.
-5. Tài nguyên tạm phải được đóng và dọn.
-
-### 25.1. Thiết kế theo trách nhiệm
+burns orders of magnitude more kernel boundary overhead than buffered blocks:
 
 ~~~text
-Lấy dữ liệu từ database
-          |
-          v
-Tạo CSV trong bộ nhớ hoặc stream theo từng dòng
-          |
-          v
-Tạo tên báo cáo an toàn (ID do server cấp)
-          |
-          v
-Tạo tệp tạm trong thư mục xuất đã tin cậy
-          |
-          v
-Ghi dữ liệu → flush/fsync nếu chính sách yêu cầu
-          |
-          v
-Đổi tên/tạo bản công bố theo hợp đồng
-          |
-          v
-Ghi metadata nghiệp vụ và trả URL/ID
+read(fd, 64 KiB) until EOF
 ~~~
 
-### 25.2. Bảng rủi ro và biện pháp
+Optimal block sizes depend on source, latency targets, and framing/backpressure on network streams.
 
-| Rủi ro | Nguồn gốc | Biện pháp thiết kế |
+### 24.5. The Cost of Millions of Tiny Files
+
+Storing every tiny event in its own file inflates:
+
+- Directory entries and inode metadata.
+- Lookup/create/unlink syscall rates.
+- Metadata sync overhead.
+- Random I/O pressure.
+
+Logs often benefit from batched/append formats, while keyed queries belong in a **database/index**. Pick storage layouts by **access patterns and invariants**, not just `open()` simplicity.
+
+## 25. Practical Problem: Safe, Verifiable Report Exports
+
+Suppose a service generates CSV reports per request requiring:
+
+1. Validated source query data.
+2. No overwriting another request's report.
+3. Readers never observe a **half-written** report.
+4. Failures leave any existing prior report uncorrupted.
+5. Temp resources always close and clean up.
+
+### 25.1. Responsibility Flow
+
+~~~text
+Query validated data from database
+          |
+          v
+Format CSV rows incrementally / bounded stream
+          |
+          v
+Assign safe server-generated report ID
+          |
+          v
+Create temp file inside trusted export directory
+          |
+          v
+Write bytes → flush/fsync per durability policy
+          |
+          v
+Rename / publish under target contract
+          |
+          v
+Record business metadata and return URL/ID
+~~~
+
+### 25.2. Risk and Mitigation Table
+
+| Risk | Root Cause | Design Mitigation |
 |---|---|---|
-| Người dùng chọn `../../secret` | Path traversal | Chỉ cho ID/tên cố định, path handling an toàn |
-| Hai yêu cầu cùng dùng tên tạm | Race tạo tệp | `mkstemp`, `O_EXCL` hoặc cơ chế sinh ID riêng |
-| Crash giữa lúc ghi | File không hoàn chỉnh | Tạo tệp tạm rồi công bố bằng rename/replace khi phù hợp |
-| Ghi đã xong nhưng mất điện | Buffer/cache chưa được đồng bộ | Chính sách fsync tệp/thư mục và kiểm tra lỗi |
-| Tệp rất lớn | Hết RAM hoặc đầy đĩa | Stream, hạn mức và xử lý ENOSPC |
-| Một request quên đóng FD | FD leak | Context manager/finally và kiểm thử lỗi |
-| Hai writer cập nhật cùng report | Lost update | Versioning, lock hoặc transaction thích hợp |
-| File xuất chứa dữ liệu nhạy cảm | Quyền quá rộng | Mode/ACL tối thiểu, cách ly người dùng, kiểm soát tải xuống |
+| User sends `../../secret` | Path traversal | Accept only fixed IDs/names and safe path/dirfd handling |
+| Two requests pick same temp name | File creation race | `mkstemp`, `O_EXCL`, or unique server IDs |
+| Mid-write crash | Truncated output | Write temp file, then atomic rename/replace |
+| Crash/power loss right after write | Unflushed caches/buffers | File and parent-dir `fsync` per durability policy |
+| Massive report size | RAM or disk exhaustion | Streaming writes, size caps, `ENOSPC` handling |
+| Leaked FDs on exceptions | Missing close paths | Context managers/`finally` and failure tests |
+| Two writers overwrite same report | Lost updates | Versioning, locks, or DB transactions |
+| Sensitive report contents | Overly broad modes | Least-privilege modes/ACLs and authorized downloads |
 
-### 25.3. Phân biệt hai kiểu đặt tên
+### 25.3. Two Naming Strategies
 
-**Kiểu A — mỗi yêu cầu có tên riêng** (`report-<ID>.csv`): dễ tránh ghi đè nếu ID duy nhất và thao tác tạo có kiểm tra tồn tại.
+**Strategy A — unique name per request** (`report-<ID>.csv`): avoids overwrites cleanly with unique IDs and exclusive creation checks.
 
-**Kiểu B — cập nhật `latest.csv`**: có thể dùng thay tên tệp được tạo hoàn chỉnh, nhưng người đọc mở tệp **trước hoặc sau rename** có thể thấy những phiên bản khác nhau; phải chấp nhận và ghi rõ chính sách versioning.
+**Strategy B — updating `latest.csv`**: publishes via atomic rename, yet readers opening `latest.csv` **before vs. after the rename** observe different versions; document versioning expectations explicitly.
 
-### 25.4. Khi nào nên dùng object storage thay vì filesystem nội bộ?
+### 25.4. When to Prefer Object Storage Over Local Filesystems
 
-Nếu dịch vụ chạy trên nhiều máy hoặc cần chia sẻ file lớn, object storage có thể cung cấp **API đặt object theo key**, tính bền vững và điều kiện cập nhật theo hợp đồng dịch vụ. Tuy nhiên object key không đồng nhất với POSIX path, và những thao tác như rename/append có thể không tồn tại hoặc có ngữ nghĩa khác.
+Across multiple servers or large shared media, object storage exposes **keyed object PUT/GET APIs**, durability guarantees, and conditional updates per cloud contract. Object keys are **not POSIX paths**, and local `rename`/`append` semantics often do not exist or behave differently.
 
-Không được bê nguyên mô hình `rename` trong filesystem cục bộ để suy rằng object storage hỗ trợ một phép đổi tên nguyên tử giống hệt.
+Never assume object storage implements local POSIX `rename` semantics identically.
 
-## 26. Những ngộ nhận cần loại bỏ
+## 26. Misconceptions to Eliminate
 
-| Ngộ nhận | Vì sao không đúng | Cách nghĩ chuẩn |
+| Misconception | Why It Is Wrong | Correct Mental Model |
 |---|---|---|
-| “File là đường dẫn.” | Đường dẫn chỉ là cách tra tên | Tách tên, đối tượng, lần mở |
-| “Hai tên khác nhau luôn là hai tệp khác nhau.” | Hard link có thể trỏ cùng inode | So sánh theo nhận diện đối tượng trong phạm vi hợp lệ |
-| “Symlink giống hard link.” | Symlink lưu đường dẫn đích riêng | Hiểu cách phân giải symlink |
-| “Đường dẫn tuyệt đối giống nhau trên mọi tiến trình.” | Namespace/mount và OS khác nhau | Gắn đường dẫn với môi trường giải |
-| “`..` chỉ là chuỗi có thể xóa tùy ý.” | Symlink/mount có thể đổi kết quả | Phân biệt normalize và resolve |
-| “Mở file trả số inode.” | POSIX open trả FD theo tiến trình | FD → OFD → file object |
-| “FD 3 luôn là log của ứng dụng.” | Số FD có thể tái sử dụng | Quản lý đời và sở hữu |
-| “Hai lần open cùng tên chia offset.” | Thường tạo OFD riêng | Phân biệt open với dup/fork |
-| “Dup tạo copy độc lập của offset.” | Dup chia sẻ OFD | Đọc một FD có thể đẩy offset cho FD kia |
-| “`close` xóa file.” | Close đóng FD, không xóa tên | `unlink` tác động tới mục tên |
-| “`unlink` luôn xóa dữ liệu ngay.” | FD/hard link còn có thể tham chiếu | Phân biệt link count và open refs |
-| “Mọi FD đều seek được.” | Pipe/socket không có offset seek kiểu regular file | Kiểm tra loại tài nguyên |
-| “`read(n)` luôn trả đủ n byte.” | Có thể short read/EOF | Lặp theo hợp đồng giao thức |
-| “`write(n)` luôn ghi đủ n byte.” | Có thể partial write/lỗi | Xử lý số byte ghi thực |
-| “`flush` nghĩa là an toàn khi mất điện.” | Flush thường chỉ ở tầng runtime | Hiểu fsync và metadata |
-| “Rename atomic nghĩa là durable.” | Bảo đảm tên khác độ bền đĩa | Phân biệt atomicity/durability |
-| “O_APPEND biến mọi log record thành nguyên tử.” | Record có thể nhiều write, filesystem khác nhau | Thiết kế writer/giao thức |
-| “Quyền ghi file quyết định duy nhất việc xóa tên.” | Quyền thư mục cha, sticky bit và chính sách khác | Hiểu quyền trên directory |
-| “`stat(path)` luôn mô tả chính đối tượng đã open.” | Tên có thể đổi giữa hai lần gọi | Dùng `fstat(fd)` khi cần giữ cùng đối tượng |
-| “`ctime` là ngày tạo trên POSIX.” | Thường là thời điểm metadata thay đổi | Xem trường creation/birth riêng |
-| “Chỉ cần kiểm tra prefix để khóa thư mục.” | Path traversal/symlink/TOCTOU | Ràng buộc tên, dirfd và API phân giải |
-| “`O_NOFOLLOW` bảo vệ mọi thành phần của đường dẫn.” | Thường chỉ cản symlink cuối | Xử lý intermediate components riêng |
-| “Tạo tên tạm bằng timestamp là đủ an toàn.” | Có thể đụng độ/race | API tạo tệp tạm nguyên tử |
-| “Có FD là có quyền làm mọi thao tác.” | Access mode, loại đối tượng, policy còn giới hạn | Dùng đúng quyền/loại |
-| “File lớn bằng 1 GiB chắc chắn chiếm 1 GiB đĩa.” | Sparse/compression/dedup | Phân biệt logic size và physical usage |
-| “Có file API nghĩa là có transaction.” | Không tự có isolation/rollback | Dùng DB/protocol phù hợp |
-| “Một path chứa file là nơi file thật trên SSD.” | Cache/VFS/mount/memory FS có thể khác | Hiểu tầng trừu tượng |
+| "A file is its path string." | Paths are just lookup expressions | Separate names, objects, opens, and FDs |
+| "Two different names are always two files." | Hard links can point to one inode | Compare object identities in valid scope |
+| "Symlinks work just like hard links." | Symlinks store separate target paths | Understand symlink resolution rules |
+| "Absolute paths mean the exact same file everywhere." | Namespaces, mounts, and OSes differ | Resolve within process mount namespace |
+| "`..` can always be stripped lexically." | Symlinks and mounts shift targets | Separate lexical normalization from OS resolution |
+| "`open` returns the inode number." | POSIX `open` returns a process FD | FD → OFD → file object |
+| "FD 3 is always the app log." | Closed FDs get reused | Track explicit ownership and lifetimes |
+| "Opening the same name twice shares the offset." | Separate `open`s create distinct OFDs | Separate `open` from `dup`/`fork` |
+| "`dup` makes an independent offset copy." | `dup` shares one OFD | Reading one FD advances the shared offset |
+| "`close` deletes the file." | `close` frees the FD slot, not the name | `unlink` removes directory entries |
+| "`unlink` always wipes data immediately." | Open FDs or hard links keep it alive | Separate link count from open references |
+| "Every FD supports `lseek`." | Pipes and sockets lack file offsets | Check resource type before seeking |
+| "`read(n)` always returns `n` bytes." | Short reads and EOF occur | Loop per protocol contract |
+| "`write(n)` always writes `n` bytes." | Partial writes and errors occur | Check returned byte counts |
+| "`flush` means safe across power loss." | `flush` pushes runtime buffers only | Understand `fsync` and metadata sync |
+| "Atomic `rename` equals durable." | Name swap differs from disk persistence | Separate atomicity from durability |
+| "`O_APPEND` makes every log record atomic." | Multi-write records and NFS vary | Design structured log writers/protocols |
+| "File write bits govern `unlink`." | Parent dir write/traverse & sticky bits govern | Understand directory permissions |
+| "`stat(path)` describes the open FD object." | Path may swap between calls | Use `fstat(fd)` to inspect the open object |
+| "`ctime` is file creation date on POSIX." | `ctime` tracks inode metadata change time | Look for dedicated birth/creation fields |
+| "Prefix checking locks down a directory." | Symlinks, `..`, fake prefixes, TOCTOU | Constrain single names, `dirfd`, and kernel flags |
+| "`O_NOFOLLOW` guards every path segment." | Guards only the trailing component | Validate intermediate components or use `dirfd` |
+| "Timestamps make safe temp filenames." | Collisions and races occur | Use atomic temp-file creation APIs |
+| "Holding an FD grants every operation." | Open mode, object type, and policy constrain | Honor open flags and object contracts |
+| "A 1 GiB file occupies 1 GiB of SSD blocks." | Sparse holes, compression, dedup differ | Separate logical `st_size` from physical usage |
+| "Using file APIs gives DB transactions." | Files lack multi-record isolation/rollback | Use a DB or explicit WAL protocols |
+| "A file path maps straight to SSD blocks." | Page cache, VFS, mounts, tmpfs interpose | Understand filesystem abstraction layers |
 
-## 27. Quy trình thiết kế chức năng làm việc với tệp và tài nguyên
+## 27. Design Workflow for File & Resource Features
 
-Khi triển khai một chức năng **đọc cấu hình, ghi nhật ký, nhận upload hoặc tạo báo cáo**, hãy trả lời theo thứ tự:
+When building features that **read config, append logs, accept uploads, or export reports**, step through:
 
-**Bước 1 — Xác định loại tài nguyên.** Đó là regular file, thư mục, socket, pipe, thiết bị, object storage hay dữ liệu CSDL? Không áp dụng `lseek` hoặc ngữ nghĩa rename của regular file cho socket/object storage mà không có hợp đồng.
+**Step 1 — Identify resource type.** Regular file, directory, socket, pipe, device, object storage, or DB row? Never apply `lseek` or rename semantics blindly to sockets or object storage.
 
-**Bước 2 — Xác định nguồn tên.** Đường dẫn đến từ cấu hình **đáng tin**, tên do ứng dụng sinh hay dữ liệu người dùng nhập? Nếu không tin cậy, cần đặt **ranh giới namespace và validation**.
+**Step 2 — Identify path origin.** Trusted config, server-generated ID, or untrusted user input? Untrusted inputs demand **namespace isolation and strict validation**.
 
-**Bước 3 — Xác định thư mục cơ sở.** Tránh phụ thuộc CWD thay đổi bất ngờ. Nếu là chức năng nhạy cảm, cân nhắc dùng **dirfd** hoặc API theo capability thay vì chỉ nối chuỗi.
+**Step 3 — Pin base directory.** Avoid fragile dependence on mutable CWD. Use **`dirfd`** or capability APIs where crossing trust boundaries.
 
-**Bước 4 — Chọn thao tác và chế độ mở.** Đọc, tạo mới, ghi đè, append hay mở hai chiều? Phân biệt `O_CREAT|O_EXCL`, `O_TRUNC` và `O_APPEND` theo yêu cầu chính xác.
+**Step 4 — Pick open flags cleanly.** Read, exclusive create, overwrite, append, or read/write? Separate `O_CREAT|O_EXCL`, `O_TRUNC`, and `O_APPEND` intentionally.
 
-**Bước 5 — Chọn quyền tối thiểu.** Dùng tài khoản ứng dụng có quyền hạn phù hợp; không tạo file có quyền quá rộng, không cấp toàn quyền chỉ để “sửa nhanh lỗi permission”.
+**Step 5 — Apply least privilege.** Run under scoped OS accounts; avoid wide permissions or `0777` workarounds.
 
-**Bước 6 — Quy định vòng đời.** Thành phần nào sở hữu FD? Ai chịu trách nhiệm `close`? FD có được truyền cho tiến trình con không? Khi ngoại lệ, cleanup có chạy không?
+**Step 6 — Define FD ownership and lifetime.** Who opens, who closes, does it inherit across `exec`, and do exception paths clean up?
 
-**Bước 7 — Xác định ngữ nghĩa I/O.** Có phải đọc **đúng N byte** hay đọc tới EOF? Kết quả có thể partial không? Có cần `seek` hoặc `pread`? Có dùng buffer text/binary?
+**Step 7 — Specify I/O semantics.** Fixed `N` bytes or read-to-EOF? Short reads/writes? Random seek or `pread`? Text vs. binary mode?
 
-**Bước 8 — Quy định đồng thời.** Có nhiều reader/writer không? Có phiên bản tệp, locking, atomic creation, append semantics, transaction hay protocol tránh lost update không?
+**Step 8 — Handle concurrency.** Concurrent readers/writers? Versioning, locking, exclusive create, append framing, or transactions to prevent lost updates?
 
-**Bước 9 — Phân biệt tính nguyên tử và độ bền.** Có cần tránh file nửa chừng khi công bố? Có cần bền vững sau mất điện? Khi nào cần `flush`, `fsync`, rename và đồng bộ metadata thư mục?
+**Step 9 — Separate atomicity from durability.** Need temp-file + replace to hide partial states? Need `fsync` on file and parent directory against power loss?
 
-**Bước 10 — Xử lý các lỗi có ý nghĩa.** Tách không tồn tại, thiếu quyền, hết dung lượng/quota, lỗi kết nối, sai encoding, dữ liệu không hợp lệ và timeout. Không bắt mọi lỗi thành “file không tìm thấy”.
+**Step 10 — Classify errors meaningfully.** Distinguish missing files, permissions, full disk/quota, disconnects, bad encodings, invalid payloads, and timeouts.
 
-**Bước 11 — Kiểm thử cả ca biên.** Tệp rỗng, đường dẫn dài, symlink, không quyền, nhiều tiến trình, crash giữa chừng, dữ liệu lớn, input Unicode và thay thế tên khi FD đang mở.
+**Step 11 — Test edge cases.** Empty files, long paths, symlinks, denied permissions, concurrency, crashes, huge inputs, Unicode, and file replacement mid-read.
 
-**Bước 12 — Đo lường theo mục tiêu.** Phân tích số syscall, byte truy cập, cache, metadata operations, giới hạn FD và chi phí đồng bộ. Chọn file, DB hoặc object storage theo mẫu sử dụng.
+**Step 12 — Measure against workload.** Count syscalls, cache hits, metadata ops, FD limits, and sync overhead; pick files, DBs, or object storage accordingly.
 
-### 27.1. Bảng lựa chọn nhanh
+### 27.1. Quick Decision Table
 
-| Nhu cầu | Thiết kế nên cân nhắc |
+| Need | Suitable Design |
 |---|---|
-| Đọc file cấu hình nhỏ | Context manager, encoding rõ, lỗi đọc phân loại |
-| Đọc file nhị phân lớn | Stream theo block, giới hạn bộ nhớ, kiểm tra EOF |
-| Tạo file với tên duy nhất | `O_CREAT|O_EXCL` hoặc API temp file an toàn |
-| Công bố phiên bản file hoàn chỉnh | Tệp tạm cùng filesystem + replace, đồng bộ theo yêu cầu |
-| Cập nhật bản ghi từ nhiều người dùng | CSDL/transaction hoặc giao thức đồng bộ rõ |
-| Ghi log append từ nhiều nơi | Writer tập trung, định dạng record, xử lý rotation và durability |
-| Chạy chương trình con | Quản lý stdin/stdout/stderr, chỉ kế thừa FD được phép |
-| Mở file thuộc thư mục được phép | Tên giới hạn + dirfd + chống symlink phù hợp |
-| Truyền byte qua mạng | Socket, framing, xử lý short read/write, timeout |
-| Lưu tệp trên nhiều máy | Xem object storage/distributed filesystem và bảo đảm riêng |
+| Read small config file | Context manager, explicit encoding, classified error handling |
+| Read huge binary file | Chunked streaming, bounded RAM, EOF loop |
+| Create file without overwriting | `O_CREAT \| O_EXCL` or safe temp APIs |
+| Publish complete updated file | Same-FS temp file + replace + required sync |
+| Multi-user record updates | DB transactions or explicit coordination protocol |
+| Multi-source log appending | Centralized writer/framed records, rotation & durability plan |
+| Spawn child subprocess | Controlled stdin/stdout/stderr, `CLOEXEC` hygiene |
+| Open file in trusted dir | Allowlisted single name + `dirfd` + `O_NOFOLLOW` + `fstat` |
+| Network byte transfers | Sockets, framing, short-read/write loops, timeouts |
+| Shared files across servers | Object storage / distributed FS with documented contracts |
 
-### 27.2. Tư duy hợp đồng: dữ liệu vào, đầu ra, tác dụng phụ
+### 27.2. Contract Thinking: Inputs, Outputs, Side Effects
 
-Đối với một hàm `save_report(report_id, contents)`, cần trả lời:
+For `save_report(report_id, contents)`:
 
-- **Tiền điều kiện:** `report_id` hợp lệ? `contents` có giới hạn kích thước? Người gọi có quyền?
-- **Tác dụng phụ:** tên nào được tạo/thay, dữ liệu nào được ghi, có thay metadata không?
-- **Hậu điều kiện thành công:** tệp xuất có đủ nội dung và cách công bố như hợp đồng không?
-- **Hậu điều kiện thất bại:** có giữ bản cũ không? Tệp tạm có thể còn không?
-- **Đồng thời:** hai yêu cầu cùng ID được quyết định thế nào?
-- **Durability:** “đã lưu” nghĩa là trong bộ nhớ kernel, qua `fsync`, hay đã commit ở hệ phân tán?
-- **Nguồn sự thật:** metadata của báo cáo lưu trên DB hay filesystem? Hai nơi cập nhật có nhất quán không?
+- **Preconditions:** valid `report_id`? Bounded `contents`? Caller authorized?
+- **Side effects:** which names created/replaced, bytes written, metadata altered?
+- **Success postconditions:** complete file published per contract?
+- **Failure postconditions:** prior file untouched? Temp artifacts cleaned up?
+- **Concurrency:** two concurrent calls for the same ID?
+- **Durability:** OS cache, `fsync`, or replicated store?
+- **Source of truth:** DB metadata vs. filesystem state kept consistent?
 
-Nhìn `open/read/write` như những **thao tác có hợp đồng và hiệu ứng** sẽ hữu ích hơn việc coi chúng chỉ là cú pháp API.
+Treating `open/read/write` as **stateful contracts** beats treating them as bare API syntax.
 
-## 28. Bài tập vận dụng
+## 28. Practice Exercises
 
-Các bài tập dùng mô hình **POSIX/Linux thông thường**, trừ khi đề chỉ rõ Windows hoặc Python. Nếu một hiện thực đặc biệt có ngữ nghĩa khác, hãy dựa trên phạm vi được nêu trong bài. Các ví dụ đều là **bài suy luận**, không yêu cầu truy cập file thật.
+Unless Windows or Python is specified, use **standard POSIX/Linux semantics**. These are **analytical exercises** requiring no filesystem mutations.
 
-**Bài 1 — Tên hay đối tượng?** Vì sao `/data/report.txt` không phải bản thân đối tượng tệp? Nếu đổi tên thành `/data/report-old.txt`, dữ liệu có nhất thiết được sao chép sang một inode khác không?
+**Exercise 1 — Name or Object?** Why isn't `/data/report.txt` itself the file object? If renamed to `/data/report-old.txt`, must data be copied to a new inode?
 
-**Bài 2 — Thư mục và đường dẫn.** Với cây:
+**Exercise 2 — Directories and Paths.** Given:
 
 ~~~text
 /home/minh/
@@ -1664,161 +1657,161 @@ Các bài tập dùng mô hình **POSIX/Linux thông thường**, trừ khi đ�
 └── note.txt
 ~~~
 
-và CWD=`/home/minh/docs`, hãy xác định đích của `../note.txt`, `./lesson.txt` và `../logs/today.log`.
+with CWD=`/home/minh/docs`, resolve `../note.txt`, `./lesson.txt`, and `../logs/today.log`.
 
-**Bài 3 — CWD.** Cùng chuỗi `data.csv` có thể dẫn tới hai tệp khác nhau giữa hai lần chạy chương trình không? Hãy nêu hai ngữ cảnh.
+**Exercise 3 — CWD.** Can the exact same string `data.csv` open two different files across two runs? Name two contexts causing that.
 
-**Bài 4 — Windows path.** Tại sao `C:report.txt` không nên được coi giống `C:\report.txt` trong cách diễn giải đường dẫn Win32?
+**Exercise 4 — Windows Paths.** Why must `C:report.txt` not be treated identically to `C:\report.txt` under Win32 rules?
 
-**Bài 5 — Phần mở rộng.** Nếu một tệp có tên `photo.jpg` nhưng nội dung là văn bản UTF-8, hệ điều hành có buộc nó trở thành ảnh JPEG hợp lệ không?
+**Exercise 5 — Extensions.** If a file named `photo.jpg` contains UTF-8 text, does the OS force its contents to become a valid JPEG?
 
-**Bài 6 — Hard link.** Hai tên `a.txt` và `b.txt` cùng là hard link tới một tệp. Sau khi ghi `"new"` thông qua `b.txt`, đọc qua `a.txt` sẽ thấy gì? Sau khi `unlink("a.txt")`, tên `b.txt` có biến mất không?
+**Exercise 6 — Hard Links.** `a.txt` and `b.txt` are hard links to one file. Writing `"new"` via `b.txt` reveals what when reading `a.txt`? After `unlink("a.txt")`, does `b.txt` vanish?
 
-**Bài 7 — Symlink.** `/app/current` là symlink có nội dung `releases/v2` và nằm trong `/app`. `/app/current/config.json` được giải tới đâu nếu các thư mục tồn tại?
+**Exercise 7 — Symlinks.** `/app/current` is a symlink storing `releases/v2` inside `/app`. Where does `/app/current/config.json` resolve assuming targets exist?
 
-**Bài 8 — Metadata symlink.** Cần xem thông tin của **chính symlink cuối** mà không theo đích, nên dùng `stat` hay `lstat` trong POSIX?
+**Exercise 8 — Symlink Metadata.** To inspect **the trailing symlink itself** without dereferencing the target, call `stat` or `lstat` on POSIX?
 
-**Bài 9 — Mount.** Nếu `/mnt/archive` là một filesystem khác, `rename("/tmp/new","/mnt/archive/new")` có thể gặp lỗi gì? Vì sao không nên mô tả nó như một lần đổi tên nguyên tử trên cùng filesystem?
+**Exercise 9 — Mounts.** If `/mnt/archive` is a separate filesystem, what error can `rename("/tmp/new", "/mnt/archive/new")` fail with? Why isn't it a single atomic FS rename?
 
-**Bài 10 — FD khác inode.** Một tiến trình mở `notes.txt` và nhận fd=3. FD=3 có phải số inode trên đĩa và có dùng làm ID toàn hệ thống được không?
+**Exercise 10 — FDs Differ from Inodes.** A process opens `notes.txt` and receives `fd=3`. Is `3` the disk inode number, and can it serve as a global system-wide ID?
 
-**Bài 11 — Chế độ mở.** Muốn ghi đè tệp cũ từ đầu, bộ flag nào phù hợp hơn: `O_WRONLY|O_CREAT|O_TRUNC` hay `O_WRONLY|O_APPEND`? Nguy cơ chính của lựa chọn ghi đè là gì?
+**Exercise 11 — Open Flags.** To overwrite an old file from byte 0, which flag combination fits: `O_WRONLY|O_CREAT|O_TRUNC` or `O_WRONLY|O_APPEND`? What is the chief risk of overwriting?
 
-**Bài 12 — Tạo mới không ghi đè.** Muốn chỉ tạo `report.txt` khi tên chưa tồn tại, vì sao việc `exists(path)` rồi `open(path, O_CREAT)` có race? Cặp flag nào giải quyết bước kiểm tra–tạo phù hợp hơn?
+**Exercise 12 — Exclusive Creation.** Why does checking `exists(path)` before `open(path, O_CREAT)` suffer a race? Which flag pair resolves check-and-create safely?
 
-**Bài 13 — Offset tuần tự.** File chứa chính xác `abcdefgh`, offset ban đầu 0. Đọc 3 byte rồi 2 byte từ một FD sẽ cho chuỗi gì và offset cuối bao nhiêu?
+**Exercise 13 — Sequential Offset.** A file holds `abcdefgh`, starting at offset 0. Reading 3 bytes then 2 bytes on one FD yields which strings and what final offset?
 
-**Bài 14 — EOF.** Với một tệp thường đã đọc đến cuối, `read(fd, buffer, 100)` trả 0 có nghĩa trong file có một byte `0x00` ở cuối không? Giải thích.
+**Exercise 14 — EOF.** On a regular file at EOF, `read(fd, buffer, 100)` returns 0. Does that mean the file ends with a `0x00` byte? Explain.
 
-**Bài 15 — Đọc ngắn.** Trên socket TCP, ứng dụng yêu cầu `recv(4096)` nhưng nhận 500 byte. Có thể kết luận kết nối đã đóng không? Ứng dụng nên làm gì nếu giao thức yêu cầu tổng 4096 byte?
+**Exercise 15 — Short Reads.** On a TCP socket, `recv(4096)` returns 500 bytes. Can you conclude the connection closed? What must the app do if the protocol needs 4096 bytes?
 
-**Bài 16 — Ghi ngắn.** Một lần `write(fd, payload, 1000)` trả đã ghi 600 byte. Nếu ứng dụng lập tức thử lại **đầy đủ 1000 byte**, lỗi logic nào có thể xuất hiện?
+**Exercise 16 — Partial Writes.** `write(fd, payload, 1000)` returns `600`. If the app immediately retries **all 1000 bytes**, what corruption occurs?
 
-**Bài 17 — Hai lần open.** Mở hai lần độc lập cùng tệp chứa `abcdef`, tạo fd1 và fd2. Đọc 2 byte bằng fd1, rồi 2 byte bằng fd2. Trong điều kiện không ai khác thay đổi nội dung, kết quả mỗi lần là gì?
+**Exercise 17 — Two Independent Opens.** Independently open `abcdef` twice as `fd1` and `fd2`. Read 2 bytes from `fd1`, then 2 bytes from `fd2`. Without external edits, what does each return?
 
-**Bài 18 — Dup.** Mở `abcdef` một lần thành fd1 rồi `dup(fd1)` thành fd2. Đọc 2 byte bằng fd1, rồi 2 byte bằng fd2. Kết quả khác Bài 17 thế nào?
+**Exercise 18 — `dup`.** Open `abcdef` once as `fd1`, then `fd2 = dup(fd1)`. Read 2 bytes from `fd1`, then 2 bytes from `fd2`. How does this differ from Exercise 17?
 
-**Bài 19 — Fork.** Sau `fork`, cha và con kế thừa FD từ cùng một lần open tệp thường. Vì sao đọc từ FD của cha có thể ảnh hưởng offset đọc sau đó của con?
+**Exercise 19 — `fork`.** After `fork`, parent and child inherit an FD from one regular-file `open`. Why can parent reads shift where child reads start?
 
-**Bài 20 — Close-on-exec.** Nếu ứng dụng server mở một FD trỏ tới dữ liệu bí mật rồi chạy chương trình con, cờ `O_CLOEXEC` có vai trò gì? Nó có tự đóng FD khi `fork` không?
+**Exercise 20 — Close-on-Exec.** If a server opens a secret FD then launches a subprocess, what does `O_CLOEXEC` do? Does it close the FD on `fork` itself?
 
-**Bài 21 — Close và tái sử dụng.** Vì sao ghi lại vào FD 3 sau khi đã `close(3)` là nguy hiểm nếu một luồng khác có thể vừa mở socket mới?
+**Exercise 21 — Close and Reuse.** Why is writing to `fd=3` after `close(3)` dangerous if another thread just opened a socket?
 
-**Bài 22 — Standard streams.** Trong shell, `program < in.txt > out.txt 2> err.txt` liên hệ ba FD 0, 1, 2 với tài nguyên nào?
+**Exercise 22 — Standard Streams.** In `program < in.txt > out.txt 2> err.txt`, what resources attach to FDs 0, 1, and 2?
 
-**Bài 23 — Pipe.** Vì sao `lseek` không dùng giống regular file trên pipe? Khi mọi đầu ghi pipe đều đóng và dữ liệu đã được đọc hết, đầu đọc có thể quan sát gì?
+**Exercise 23 — Pipes.** Why doesn't `lseek` work on pipes like on regular files? When all pipe writers close and buffered bytes drain, what do readers observe?
 
-**Bài 24 — TCP stream.** Nếu một bên gọi `send` hai lần với `"ABC"` và `"DEF"`, bên nhận TCP có chắc nhận đúng hai lần `recv` với `"ABC"` rồi `"DEF"` không?
+**Exercise 24 — TCP Stream.** A sender calls `send("ABC")` then `send("DEF")`. Is the TCP receiver guaranteed two `recv` calls returning `"ABC"` then `"DEF"`?
 
-**Bài 25 — Text/binary.** Vì sao `tell()` trong file text Python không nên được hiểu tùy tiện là “số ký tự Unicode đã đọc”? Khi xử lý offset byte, nên chọn mode nào?
+**Exercise 25 — Text vs. Binary.** Why shouldn't `tell()` on a Python text stream be treated casually as "Unicode characters read"? Which mode fits exact byte offsets?
 
-**Bài 26 — Quyền thư mục.** Người dùng có quyền đọc file nhưng không có quyền search/traverse trên một thư mục cha. Có thể chắc chắn mở file bằng đường dẫn tuyệt đối ấy thành công không?
+**Exercise 26 — Directory Permissions.** A user holds read rights on a file yet lacks search (`x`) rights on a parent directory. Will opening via absolute path succeed?
 
-**Bài 27 — Xóa tên.** Vì sao quyền ghi trên thư mục cha quan trọng đối với `unlink("file")`, ngay cả khi bản thân tệp có mode chỉ đọc?
+**Exercise 27 — Unlinking.** Why do parent directory write permissions govern `unlink("file")` even when the file itself is read-only?
 
-**Bài 28 — `stat` và `fstat`.** Một tiến trình mở `/data/current` rồi tiến trình khác thay mục tên `current` bằng đối tượng mới. Lần `stat("/data/current")` và `fstat(fd)` có chắc mô tả cùng đối tượng không?
+**Exercise 28 — `stat` vs. `fstat`.** A process opens `/data/current`, then another process replaces `current` with a new file. Do `stat("/data/current")` and `fstat(fd)` still describe the same object?
 
-**Bài 29 — `ctime`.** Trên POSIX, tại sao không thể luôn diễn giải `st_ctime` là thời điểm tệp được tạo lần đầu?
+**Exercise 29 — `ctime`.** On POSIX, why shouldn't `st_ctime` always be interpreted as original creation timestamp?
 
-**Bài 30 — Log rotation.** Ứng dụng đang ghi qua FD tới `app.log`. Tiến trình khác rename nó thành `app.log.1` rồi tạo `app.log` mới. Những lần ghi tiếp qua FD cũ thường đi đâu trên POSIX?
+**Exercise 30 — Log Rotation.** An app writes to `app.log` via an open FD. Another tool renames it to `app.log.1` and creates a new `app.log`. Where do the app's next writes via its existing FD land on POSIX?
 
-**Bài 31 — Unlink tệp đang mở.** Sau khi `unlink` đường dẫn cuối của một tệp, tại sao tiến trình còn FD hợp lệ vẫn có thể đọc tệp cũ?
+**Exercise 31 — Unlinking Open Files.** After unlinking the last name of a file, why can a process holding an open FD keep reading it?
 
-**Bài 32 — Atomicity.** Khi mở trực tiếp `settings.json` bằng `"w"` rồi ghi nội dung mới, crash giữa chừng có thể tạo vấn đề gì? Viết thứ tự bước khái niệm để công bố tệp mới đầy đủ hơn.
+**Exercise 32 — Atomicity.** Opening `settings.json` directly with `"w"` and crashing mid-write causes what failure? Outline steps to publish the new file safely.
 
-**Bài 33 — Durability.** Phân biệt `file.flush()`, `os.fsync(fd)` và `os.replace(old,new)`. Nếu cần tăng bảo đảm metadata sau đổi tên tồn tại qua mất điện trên POSIX thích hợp, có thể còn cần thao tác nào?
+**Exercise 33 — Durability.** Distinguish `file.flush()`, `os.fsync(fd)`, and `os.replace(old, new)`. Which extra sync step helps name durability survive power loss on POSIX?
 
-**Bài 34 — `O_APPEND`.** Tại sao hai tiến trình cùng dùng `O_APPEND` chưa đủ để khẳng định mỗi **bản ghi log dài** là một thao tác nguyên tử?
+**Exercise 34 — `O_APPEND`.** Why doesn't `O_APPEND` on two processes guarantee that multi-write **long log records** stay unbroken?
 
-**Bài 35 — Lỗi FD.** Phân biệt **EMFILE**, **ENFILE**, **ENOSPC** và **EDQUOT**. Một ứng dụng có hàng nghìn socket bị quên đóng sẽ dễ liên quan lỗi nào?
+**Exercise 35 — FD Errors.** Distinguish **`EMFILE`**, **`ENFILE`**, **`ENOSPC`**, and **`EDQUOT`**. Which triggers first when leaking thousands of sockets?
 
-**Bài 36 — TOCTOU.** Một ứng dụng kiểm tra `path.startswith("/srv/uploads")` rồi mở file. Nêu hai cách có thể dẫn tới truy cập ngoài thư mục mong muốn và một hướng thiết kế tốt hơn.
+**Exercise 36 — TOCTOU.** An app checks `path.startswith("/srv/uploads")` then opens the file. Give two escape flaws and a stronger design.
 
-**Bài 37 — Tên file không tin cậy.** Nếu ứng dụng chỉ cần tên dạng `ABC_123.txt` trong một thư mục cố định, tại sao nhận một **single filename** với allowlist và mở tương đối với dirfd thường dễ kiểm soát hơn chấp nhận đường dẫn con tùy ý?
+**Exercise 37 — Untrusted Filenames.** When only single names like `ABC_123.txt` in a fixed folder are needed, why is an allowlisted **single filename** + `dirfd` far safer than arbitrary subpaths?
 
-**Bài 38 — Sparse file.** Một tệp có kích thước logic 2 GiB có nhất thiết sử dụng đủ 2 GiB dung lượng khối vật lý không? Nêu một cơ chế có thể gây khác biệt.
+**Exercise 38 — Sparse Files.** Must a 2 GiB logical file consume 2 GiB of physical storage blocks? Name one mechanism causing differences.
 
-**Bài 39 — Database.** Vì sao `fsync` một file log không tự thay thế transaction, isolation và rollback của một database nhiều người dùng?
+**Exercise 39 — Databases.** Why doesn't `fsync`ing a log file automatically replace database transactions, isolation, and rollback?
 
-**Bài 40 — Thiết kế upload.** Một dịch vụ nhận file qua mạng rồi công bố ở tên chính thức. Hãy phác thảo các bước để giảm rủi ro path traversal, nội dung nửa chừng, rò rỉ FD và sai quyền. Nêu một giới hạn mà thiết kế ấy vẫn cần giải quyết thêm.
+**Exercise 40 — Upload Pipeline.** Sketch an upload-and-publish pipeline mitigating path traversal, half-written reads, FD leaks, and bad permissions, and name one remaining challenge it still needs to solve.
 
-### Đáp án và lập luận đối chiếu
+### Answers and Explanations
 
-1. `/data/report.txt` là **chuỗi tên dùng tra cứu**; đối tượng dữ liệu và metadata do filesystem quản lý có thể được tham chiếu bằng hard link hoặc FD. Đổi tên trong cùng filesystem thông thường **thay mục tên**, không đòi sao chép nội dung sang inode khác.
-2. Từ CWD=`/home/minh/docs`: `../note.txt` → **`/home/minh/note.txt`**; `./lesson.txt` → **`/home/minh/docs/lesson.txt`**; `../logs/today.log` → **`/home/minh/logs/today.log`**.
-3. **Có.** Với CWD=`/srv/app`, `data.csv` chỉ `/srv/app/data.csv`; với CWD=`/tmp`, nó chỉ `/tmp/data.csv`. Ngoài CWD, các mount/namespace hoặc thay đổi mục tên cũng có thể làm kết quả khác.
-4. Trên Win32, **`C:report.txt`** có thể được diễn giải tương đối với **thư mục hiện hành của ổ C**, còn **`C:\report.txt`** là đường dẫn bắt đầu từ **gốc ổ C**. Không thể bỏ dấu phân cách rồi cho rằng nghĩa giống nhau.
-5. **Không.** Phần mở rộng `.jpg` chỉ là **tên**; định dạng thực được xác định bởi **nội dung byte và quy tắc bộ giải mã ứng dụng**, không phải tên file tự biến byte thành JPEG hợp lệ.
-6. Vì hai hard link cùng chỉ tới **một đối tượng dữ liệu**, nội dung mới ghi qua `b.txt` có thể đọc qua `a.txt` theo ngữ nghĩa lưu trữ/đồng bộ phù hợp. `unlink("a.txt")` xóa **một tên**, không tự xóa `b.txt`.
-7. Nội dung symlink `releases/v2` được giải **tương đối với thư mục chứa symlink** `/app`, nên đích là **`/app/releases/v2/config.json`**.
-8. Dùng **`lstat`** để lấy metadata của **chính symlink cuối**. `stat` thông thường theo symlink cuối rồi trả metadata của tệp đích.
-9. Có thể lỗi **EXDEV**, vì nguồn và đích ở **khác filesystem**. Một thao tác rename trực tiếp không thể giả định có bảo đảm atomicity qua hai filesystem; copy rồi unlink là chuỗi thao tác riêng.
-10. **Không.** FD=3 là chỉ số bảng **descriptor của tiến trình**, có thể được tái sử dụng và không phải số inode. Tiến trình khác có FD=3 nhưng có thể trỏ tài nguyên khác.
-11. **`O_WRONLY|O_CREAT|O_TRUNC`** phù hợp khi chủ ý tạo hoặc ghi đè từ đầu. Nguy cơ là `O_TRUNC` làm nội dung cũ về **0 byte ngay khi mở thành công**, nên crash hoặc chọn sai tên có thể gây mất dữ liệu.
-12. Giữa `exists(path)` và `open`, tiến trình khác có thể **tạo tên trước**; đó là TOCTOU. Sử dụng **`O_CREAT|O_EXCL`** cùng chế độ mở thích hợp giúp **kiểm tra tồn tại và tạo trong một thao tác mở** theo hợp đồng nền tảng.
-13. Lần đầu trả **`abc`**, offset trở thành 3. Lần hai trả **`de`**, offset trở thành **5**.
-14. **Không.** Trả 0 byte với yêu cầu đọc có kích thước dương từ regular file tại cuối nghĩa là **EOF**, không phải trong file có thêm byte NUL `0x00`. Nếu có byte NUL, nó là dữ liệu có giá trị 0 và vẫn tính là **một byte được đọc**.
-15. **Không thể kết luận chỉ từ 500 byte**: TCP có thể trả dữ liệu đang sẵn có ít hơn yêu cầu khi kết nối vẫn mở. Nếu giao thức cần 4096 byte, ứng dụng **lặp recv**, cộng dồn byte, xử lý EOF, lỗi, timeout và giới hạn kích thước.
-16. Có **600 byte đã được ghi**. Thử lại toàn bộ 1000 byte có thể **ghi trùng 600 byte đầu**, làm hỏng định dạng hoặc nhân đôi dữ liệu. Phải tiếp tục từ **vị trí còn thiếu** theo hợp đồng thao tác.
-17. Hai `open` độc lập tạo **offset riêng**. Đọc bằng fd1 trả **`ab`**, offset fd1=2; đọc bằng fd2 cũng trả **`ab`**, offset fd2=2.
-18. `dup` cho **hai FD cùng open file description**. Lần đầu trả **`ab`**, offset chung lên 2; lần hai bằng fd2 trả **`cd`**, offset chung lên 4.
-19. Sau `fork`, những FD được kế thừa thường **trỏ tới cùng open file description** của cha. Vị trí đọc thuộc về OFD ấy, nên các lần đọc của cha/con có thể dùng **cùng offset đang tiến lên**; thứ tự phụ thuộc lịch thực thi.
-20. `O_CLOEXEC` đặt **close-on-exec ngay khi FD được tạo**, nhằm tránh descriptor không chủ ý còn mở khi chương trình bị **thay bằng exec**. Nó **không tự đóng FD ngay khi fork**; fork thường kế thừa FD trước khi exec xử lý close-on-exec.
-21. Kernel có thể **cấp lại số FD=3** cho socket mới. Mã giữ số 3 cũ rồi `write(3,...)` có thể ghi **vào socket khác** thay vì file trước đây. Đây là lỗi **use-after-close** ở mức descriptor.
-22. **FD 0** đọc từ `in.txt`; **FD 1** ghi tới `out.txt`; **FD 2** ghi tới `err.txt`. Những FD đó không còn nhất thiết tham chiếu terminal.
-23. Pipe là **luồng byte có bộ đệm**, không cung cấp truy cập ngẫu nhiên theo vị trí như regular file; `lseek` thường lỗi **ESPIPE**. Khi tất cả đầu ghi đã đóng và dữ liệu đệm đã hết, đầu đọc có thể nhận **EOF**, tức lần đọc yêu cầu dữ liệu trả 0 byte.
-24. **Không chắc.** TCP là **byte stream**, không bảo toàn ranh giới giữa các lần `send`. Bên nhận có thể nhận `ABCDEF` một lần, nhận nhiều mảnh, hoặc kết hợp khác mà **thứ tự byte vẫn được giữ** theo TCP. Giao thức ứng dụng cần delimiter, độ dài hoặc framing thích hợp.
-25. Stream text có **decoder, buffering và xử lý newline**; cookie của `tell()` không nên xem là đếm ký tự đơn thuần. Nếu cần offset byte chính xác, dùng **binary mode** và làm việc trên `bytes`.
-26. **Không chắc, thường thất bại** nếu thiếu quyền **search/traverse** trên thành phần thư mục cha. Đủ quyền đọc bản thân tệp không thay thế quyền **đi qua đường dẫn** theo quy tắc filesystem.
-27. `unlink` sửa **mục tên trong thư mục cha**, nên quyền viết/traverse thư mục và những cơ chế như **sticky bit** quan trọng. Quyền ghi **nội dung tệp** không phải điều kiện duy nhất quyết định xóa tên.
-28. **Không chắc.** `stat("/data/current")` phân giải **tên hiện tại** có thể chỉ file mới; `fstat(fd)` mô tả **đối tượng FD đã giữ từ trước**, có thể là file cũ.
-29. Trên POSIX, `ctime` thường là **thời điểm metadata/trạng thái inode thay đổi**, ví dụ chmod hoặc thay link count; không đồng nghĩa thời điểm tạo. Một số filesystem có trường **birth/creation time** riêng.
-30. FD cũ thường vẫn tham chiếu **đối tượng file cũ**, hiện có thể mang tên `app.log.1`. Những lần ghi tiếp **qua FD cũ** có thể vào file đã bị rename; cần mở lại để chuyển sang file `app.log` mới.
-31. `unlink` xóa **mục tên**, nhưng file còn được giữ bởi **open file description/FD** hợp lệ. Kernel có thể tiếp tục cho truy cập qua FD đến khi tài nguyên không còn tham chiếu cần thiết; tên cũ không mở mới được.
-32. Mở `"w"` có thể **truncate file cũ**, nên crash giữa chừng khiến file trống hoặc chứa nội dung mới chưa hoàn chỉnh. Một thiết kế là **tạo file tạm cùng filesystem → ghi đủ → flush/fsync nếu cần → replace/rename tên chính thức → đồng bộ metadata thư mục theo yêu cầu**.
-33. `flush` đẩy **buffer runtime**; `fsync` yêu cầu **đồng bộ tệp với tầng lưu trữ** theo hợp đồng; `replace` thay **mục tên**, không tự bảo đảm dữ liệu durable. Trên POSIX/filesystem phù hợp có thể cần **mở FD thư mục cha và fsync thư mục** để tăng bảo đảm tên mới bền vững.
-34. `O_APPEND` hỗ trợ **đặt vị trí ghi cuối tệp cùng thao tác ghi** theo ngữ nghĩa nền tảng. Một record lớn có thể được phát qua **nhiều write**, nên các tiến trình có thể xen kẽ các đoạn record; filesystem mạng có thể có giới hạn riêng. Dùng **writer/giao thức log phù hợp**.
-35. **EMFILE:** hết FD theo giới hạn tiến trình. **ENFILE:** giới hạn tài nguyên file mở cấp hệ thống. **ENOSPC:** hết không gian lưu trữ. **EDQUOT:** vượt quota. Quên đóng socket dễ gây **EMFILE** trước, dù nguyên nhân chính xác phải xem trạng thái và giới hạn hệ thống.
-36. Thứ nhất **prefix giả** như `/srv/uploads-private`; thứ hai `..` hoặc **symlink thay đổi giữa check/use**. Cách tốt hơn: nhận **tên đơn có allowlist**, mở **tương đối với dirfd tin cậy**, dùng hạn chế symlink/loại file phù hợp, đồng thời chạy với quyền tối thiểu.
-37. Single filename giới hạn tránh **traversal qua nhiều thành phần và `..`**. Khi dùng dirfd tin cậy, thao tác không phụ thuộc CWD; `O_NOFOLLOW` và `fstat` có thể ràng buộc đối tượng cuối. Dù vậy vẫn phải kiểm soát **quyền thư mục, nội dung và dữ liệu đổi đồng thời**.
-38. **Không nhất thiết.** Sparse file có những khoảng logic chưa được cấp phát khối; filesystem còn có thể **nén hoặc dedup**. Kích thước logic `st_size` không luôn bằng byte đã cấp phát vật lý.
-39. `fsync` giúp đồng bộ dữ liệu/tệp; nó không tự quy định **isolation, thứ tự commit, rollback, khóa nhiều bản ghi hay phục hồi trạng thái nghiệp vụ**. Database cần giao thức transaction/WAL hoặc cơ chế khác cho các bảo đảm ấy.
-40. Một luồng thiết kế: **xác thực và cấp ID do server tạo → mở thư mục lưu với quyền hạn chế → tạo tệp tạm an toàn → stream byte theo khối và giới hạn kích thước → kiểm tra định dạng/quyền → flush/fsync nếu cần → công bố bằng rename/replace hoặc giao thức lưu trữ phù hợp → cleanup/close mọi nhánh lỗi → trả metadata/ID**. Vẫn cần giải quyết **nhiều writer cạnh tranh, đồng bộ metadata DB với file, khả năng phục hồi sau crash và quản lý dữ liệu nhạy cảm** theo yêu cầu sản phẩm.
+1. `/data/report.txt` is a **name-lookup string**; the underlying object and metadata can also be referenced by hard links or FDs. Renaming within the same filesystem **updates directory entries** without copying bytes to another inode.
+2. From `/home/minh/docs`: `../note.txt` → **`/home/minh/note.txt`**; `./lesson.txt` → **`/home/minh/docs/lesson.txt`**; `../logs/today.log` → **`/home/minh/logs/today.log`**.
+3. **Yes.** With CWD=`/srv/app`, `data.csv` resolves to `/srv/app/data.csv`; with CWD=`/tmp`, it resolves to `/tmp/data.csv`. Mounts, namespaces, or renames also shift targets.
+4. On Win32, **`C:report.txt`** resolves relative to **drive C's current directory**, whereas **`C:\report.txt`** starts at **drive C's root**. Never treat them identically.
+5. **No.** `.jpg` is just part of the **filename**; real format comes from **byte contents and decoder rules**, not the extension.
+6. Because both hard links point to **one shared data object**, `"new"` written via `b.txt` is visible via `a.txt` under consistent I/O. `unlink("a.txt")` drops **one directory entry**, leaving `b.txt` intact.
+7. Symlink payload `releases/v2` resolves **relative to the symlink's directory** `/app`, resolving to **`/app/releases/v2/config.json`**.
+8. Call **`lstat`** to read metadata of **the symlink itself**. `stat` follows the trailing symlink to its target.
+9. **`EXDEV`**, because source and destination span **different filesystems**. No atomic single-step cross-mount rename exists; copying then unlinking is multi-step.
+10. **No.** `fd=3` is a reusable **per-process FD index**, not an inode number. Another process's `fd=3` can point elsewhere entirely.
+11. **`O_WRONLY|O_CREAT|O_TRUNC`** intentionally creates or truncates from byte 0. Its risk is `O_TRUNC` erasing old contents **immediately on open**, losing prior data on crashes or wrong paths.
+12. Another process can create the file between `exists()` and `open()` (TOCTOU). **`O_CREAT|O_EXCL`** checks existence and creates atomically inside one `open` per platform contract.
+13. First read returns **`abc`**, offset becomes `3`. Second read returns **`de`**, offset becomes **`5`**.
+14. **No.** Returning 0 bytes on a positive read at end-of-file signals **EOF**, not an extra `0x00` byte. An actual `0x00` byte in the file counts as 1 returned byte.
+15. **No**: TCP delivers available bytes without closing. If the protocol requires 4096 bytes, **loop `recv`**, accumulate bytes, and handle EOF, errors, timeouts, and size caps.
+16. **600 bytes were already written**. Retrying all 1000 bytes **duplicates the first 600 bytes**, corrupting output. Resume from offset 600.
+17. Two independent `open`s have **independent offsets**. `fd1` returns **`ab`** (offset 2); `fd2` also returns **`ab`** (offset 2).
+18. `dup` shares **one open file description**. `fd1` returns **`ab`** (shared offset 2); `fd2` returns **`cd`** (shared offset 4).
+19. Inherited FDs after `fork` **point to the same parent OFD**, sharing its offset. Parent reads advance the shared offset for subsequent child reads, interleaved by scheduling.
+20. `O_CLOEXEC` sets **close-on-exec at FD creation**, closing the FD automatically upon **`exec`**. It does **not** close the FD on `fork` itself before `exec`.
+21. The kernel can **reassign integer `3`** to the newly opened socket. Writing to stale `3` transmits garbage onto **the new socket** instead of the closed file (**use-after-close**).
+22. **FD 0** reads `in.txt`; **FD 1** writes `out.txt`; **FD 2** writes `err.txt`, rather than terminals.
+23. Pipes are **buffered byte streams** lacking random offsets; `lseek` returns **`ESPIPE`**. Once all writers close and bytes drain, readers see **EOF** (0-byte return).
+24. **Not guaranteed.** TCP is a **byte stream**, preserving byte order without preserving `send` boundaries. Receivers may get `"ABCDEF"` at once or split arbitrarily; use explicit framing.
+25. Text streams decode bytes, buffer chunks, and translate newlines, making `tell()` an opaque cookie. Use **binary mode** (`bytes`) for exact byte offsets.
+26. **Usually fails** (`EACCES`) when lacking **search/traverse (`x`)** permission on a parent directory. File read rights never bypass parent traversal checks.
+27. `unlink` mutates **the parent directory**, so parent directory write/traverse rights and **sticky bits** apply regardless of file read-only mode.
+28. **No guarantee.** `stat("/data/current")` resolves the **current path** (the new file), while `fstat(fd)` inspects the **already opened FD target** (the old file).
+29. On POSIX, `ctime` tracks **inode metadata/status changes** (`chmod`, link count changes), not creation. Look for dedicated birth/creation fields where supported.
+30. The old FD still references the **old file object** now named `app.log.1`, so writes keep going into `app.log.1` until reopened.
+31. `unlink` drops the **directory entry**, yet open FDs keep kernel references alive so reads succeed until all handles close; new `open`s by that path fail.
+32. `"w"` truncates upfront, leaving empty/corrupted files on crash. Safer sequence: **same-FS temp file → full write → flush/fsync → replace/rename → sync parent directory where needed**.
+33. `flush` pushes **runtime buffers**; `fsync` flushes **file data/metadata to disk**; `replace` atomically swaps **directory entries**. Syncing the **parent directory FD** on POSIX helps new entries survive power loss.
+34. `O_APPEND` makes each individual write append atomically at EOF per FS rules, yet a huge record split across **multiple `write`s** can interleave with other writers (and network FSs differ). Use a single writer or framed protocol.
+35. **`EMFILE`**: process FD limit; **`ENFILE`**: system open-file limit; **`ENOSPC`**: out of storage/inodes; **`EDQUOT`**: quota exceeded. Leaking sockets typically hits **`EMFILE`** first.
+36. Fake prefix (`/srv/uploads-private`) and `..` / TOCTOU symlink swaps. Better: allowlisted **single name**, **`dirfd`** open, `O_NOFOLLOW`, `fstat`, least privilege.
+37. Single allowlisted filenames exclude **`/` and `..` traversal**, `dirfd` removes CWD races, and `O_NOFOLLOW`/`fstat` pin the target object—still requiring directory/concurrency hygiene.
+38. **No.** Sparse holes, filesystem compression, or deduplication allow `st_size` to exceed physical block usage.
+39. `fsync` flushes file bytes; it never provides **multi-record isolation, commit ordering, locking, or rollback**. Databases require transaction/WAL engines.
+40. Pipeline: **authenticate + generate server ID → open upload dir safely → unique temp file → bounded chunked streaming + size caps → validate payload/type → flush/fsync → atomic rename/publish → close/cleanup all failure paths → return metadata**. Must still handle **concurrent writers, DB/filesystem consistency, crash recovery, and PII protection** per product rules.
 
-## 29. Checklist tự đánh giá
+## 29. Self-Assessment Checklist
 
-- [ ] Tôi phân biệt được **tên file, đường dẫn, đối tượng file, lần mở và FD**.
-- [ ] Tôi hiểu **regular file** thường có nội dung là dãy byte; encoding thuộc lớp diễn giải.
-- [ ] Tôi mô tả được vai trò **directory entries** trong không gian tên.
-- [ ] Tôi phân biệt đường dẫn **tuyệt đối/tương đối**, CWD, `.` và `..`.
-- [ ] Tôi biết đường dẫn POSIX và Windows có những quy tắc khác nhau.
-- [ ] Tôi hiểu **normalize chuỗi** không luôn bằng **resolve đường dẫn thật**.
-- [ ] Tôi biết **hard link** và **symlink** khác nhau về quan hệ với đối tượng đích.
-- [ ] Tôi giải thích được một tên bị unlink mà FD cũ vẫn dùng được trong POSIX.
-- [ ] Tôi hiểu **mount point, namespace và VFS** làm thay đổi ngữ cảnh phân giải.
-- [ ] Tôi biết FD là **số nguyên theo tiến trình** trong POSIX, không phải số inode.
-- [ ] Tôi phân biệt **FD** với **open file description** và **file offset**.
-- [ ] Tôi suy luận đúng offset **độc lập sau hai lần open** và **chia sẻ sau dup/fork**.
-- [ ] Tôi hiểu `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC` và `O_APPEND`.
-- [ ] Tôi có thể viết một vòng lặp xử lý **partial read/write** và EOF đúng ngữ nghĩa.
-- [ ] Tôi biết `lseek` không áp dụng giống nhau cho **tệp thường, pipe và socket**.
-- [ ] Tôi hiểu **fd 0/1/2** và chuyển hướng stdin/stdout/stderr.
-- [ ] Tôi biết socket có thể là FD nhưng TCP là **byte stream**, không bảo tồn message boundaries.
-- [ ] Tôi phân biệt **file object Python**, **buffering**, **text mode**, **binary mode** và FD kernel.
-- [ ] Tôi biết `flush` không tự đồng nghĩa **fsync/durability**.
-- [ ] Tôi giải thích được quyền `r/w/x` của file **khác quyền của thư mục**.
-- [ ] Tôi biết `umask`, ACL và quyền kernel có thể ảnh hưởng kết quả `open`.
-- [ ] Tôi phân biệt `stat`, `lstat` và `fstat` khi symlink/tên thay đổi.
-- [ ] Tôi phân biệt `rename`, `unlink` và `close`.
-- [ ] Tôi biết vì sao **log rotation** có thể cần mở lại FD.
-- [ ] Tôi phân biệt **atomic rename** với **đồng bộ bền vững sau mất điện**.
-- [ ] Tôi biết cách dùng **tệp tạm và thao tác thay tên** để giảm file nửa chừng.
-- [ ] Tôi phân loại được lỗi **ENOENT, EACCES, EMFILE, ENOSPC, EEXIST, EXDEV**.
-- [ ] Tôi nhận ra rủi ro **TOCTOU, path traversal và symlink race**.
-- [ ] Tôi biết **dirfd và descriptor-relative API** hỗ trợ kiểm soát namespace ra sao.
-- [ ] Tôi quản lý đúng **vòng đời, close-on-exec, cleanup và tránh FD leak**.
-- [ ] Tôi hiểu file API không tự bảo đảm **giao dịch CSDL hoặc đồng bộ liên máy**.
-- [ ] Tôi biết phân tích **metadata, cache, sequential/random I/O và chi phí syscall**.
-- [ ] Tôi có thể thiết kế chức năng upload/xuất báo cáo với **quyền tối thiểu, giới hạn tài nguyên và kế hoạch lỗi**.
+- [ ] I distinguish **filename, path, file object, open session, and FD**.
+- [ ] I understand **regular files** store raw bytes while encoding sits in an interpretation layer.
+- [ ] I can describe the role of **directory entries** in namespaces.
+- [ ] I distinguish **absolute/relative paths**, CWD, `.`, and `..`.
+- [ ] I know POSIX and Windows path rules differ.
+- [ ] I know **string normalization** differs from **real path resolution**.
+- [ ] I distinguish **hard links** and **symlinks** by how they reference targets.
+- [ ] I can explain why an old FD survives `unlink` on POSIX.
+- [ ] I understand how **mount points, namespaces, and VFS** shape resolution context.
+- [ ] I know POSIX FDs are **per-process integers**, not inode numbers.
+- [ ] I distinguish **FDs**, **open file descriptions**, and **file offsets**.
+- [ ] I correctly trace **independent offsets after two `open`s** vs. **shared offsets after `dup`/`fork`**.
+- [ ] I understand `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, and `O_APPEND`.
+- [ ] I can write loops handling **partial reads/writes** and EOF cleanly.
+- [ ] I know `lseek` differs across **regular files, pipes, and sockets**.
+- [ ] I understand **FDs 0/1/2** and shell redirection.
+- [ ] I know sockets use FDs yet TCP is an unframed **byte stream**.
+- [ ] I separate **Python file objects, buffering, text/binary modes**, and kernel FDs.
+- [ ] I know `flush` alone does not guarantee **`fsync`/durability**.
+- [ ] I explain why file `r/w/x` permissions **differ from directory `r/w/x` permissions**.
+- [ ] I know `umask`, ACLs, and kernel policies affect `open`.
+- [ ] I separate `stat`, `lstat`, and `fstat` under symlinks and renames.
+- [ ] I separate `rename`, `unlink`, and `close`.
+- [ ] I know why **log rotation** requires reopening FDs.
+- [ ] I separate **atomic rename** from **power-loss durability**.
+- [ ] I know how **temp files + replace** prevent half-written files.
+- [ ] I can classify **`ENOENT`, `EACCES`, `EMFILE`, `ENOSPC`, `EEXIST`, `EXDEV`**.
+- [ ] I recognize **TOCTOU, path traversal, and symlink race** risks.
+- [ ] I understand how **`dirfd` and descriptor-relative APIs** anchor namespaces.
+- [ ] I enforce **FD lifetimes, `CLOEXEC`, cleanup, and leak prevention**.
+- [ ] I know file APIs never automatically provide **DB transactions or cross-host sync**.
+- [ ] I analyze **metadata, caches, sequential/random I/O, and syscall overhead**.
+- [ ] I design upload/export flows with **least privilege, resource caps, and clean error handling**.
 
-**Điểm cốt lõi:** một **đường dẫn** là cách tìm một đối tượng theo **không gian tên**, còn **file descriptor** là cách một tiến trình tham chiếu **tài nguyên đã mở**. Hệ điều hành tách biệt tên, đối tượng dữ liệu, open file description và bảng FD để quản lý **quyền, offset, vòng đời và chia sẻ**. Nhờ đó cùng API đọc/ghi có thể làm việc với file, pipe và socket; nhưng từng tài nguyên có **hợp đồng khác nhau** về EOF, seek, buffering, atomicity và lỗi. Khi thiết kế phần mềm thực tế, hãy bảo vệ việc **giải đường dẫn**, quản lý **sở hữu FD**, phân biệt **tính nguyên tử với độ bền dữ liệu**, và ghi rõ các điều kiện **đồng thời, quyền và giới hạn tài nguyên**. Đây là cơ sở để hiểu vì sao một thao tác `open/read/write/close` ngắn trong mã nguồn có thể liên quan sâu tới filesystem, kernel, bảo mật, mạng và cơ sở dữ liệu.
+**Key takeaway:** A **path** resolves an object in a **namespace**, whereas a **file descriptor** lets a process access an **open resource**. Operating systems separate names, data objects, open file descriptions, and FD tables to manage **permissions, offsets, lifetimes, and sharing**. That lets uniform read/write calls work across files, pipes, and sockets, yet each resource carries **distinct contracts** for EOF, seeking, buffering, atomicity, and errors. In real systems, guard **path resolution**, own **FD lifetimes**, separate **atomicity from durability**, and enforce **concurrency, permission, and resource limits**—explaining why a tiny `open/read/write/close` sequence touches filesystems, the kernel, security, networking, and databases alike.

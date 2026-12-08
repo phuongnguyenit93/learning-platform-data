@@ -1,11 +1,11 @@
-# Kiểm tra phần dư, độ nhạy và kết quả có vẻ hội tụ sai
+# Checking Residuals, Sensitivity, and Apparent False Convergence
 
-> **Chủ đề:** Computer Science Algorithms → **Thuật toán số**.  
-> **Mục tiêu:** Không kết luận một nghiệm số đã đúng chỉ vì phần dư nhỏ hoặc bước lặp bằng không. Bài học phân biệt **sai số nghiệm**, **phần dư**, **sai số lùi**, **độ điều kiện**; giải thích hội tụ giả do nghiệm bội, phép tính mất chữ số, số học dấu phẩy động, phương trình gián đoạn, sai nhánh, hệ tuyến tính kém điều kiện. Thực hành với các phép chẩn đoán, bisection giữ khoảng, Newton có bảo vệ, kiểm thử độc lập và **bốn chương trình Java 17 chạy được**.
+> **Topic:** Computer Science Algorithms → **Numerical Algorithms**.  
+> **Goal:** Do not conclude a numerical solution is accurate merely because the residual is small or the iteration step is zero. This lesson distinguishes **solution error**, **residual**, **backward error**, and **conditioning**; explains false convergence caused by multiple roots, digit-losing calculations, floating-point arithmetic, discontinuous equations, wrong branches, and ill-conditioned linear systems. Practice with diagnostics, bracketed bisection, safeguarded Newton, independent testing, and **four runnable Java 17 programs**.
 
-## 1. Đừng chỉ nhìn chữ “CONVERGED”
+## 1. Do Not Look Only at the Word “CONVERGED”
 
-Xét phương trình một biến `f(x)=0` và kết quả máy tính trả `xHat`. Một log như:
+Consider a single-variable equation `f(x)=0` and a machine-returned result `xHat`. A log such as:
 
 ```text
 iteration=100
@@ -14,257 +14,257 @@ step=0.0
 status=CONVERGED
 ```
 
-**Chưa đủ** để khẳng định xHat gần một nghiệm mà bài toán cần. Nó có thể có phần dư nhỏ chỉ vì hệ số của f rất nhỏ; bước bằng0 chỉ vì double không thể biểu diễn bước bé hơn; hoặc giá trị f(xHat) bị làm tròn thành0 do mất chữ số.
+is **insufficient** to assert that xHat is close to a root required by the problem. Its residual may be small simply because f's coefficients are tiny; its step may be 0 simply because double cannot represent a smaller step; or f(xHat) may have rounded to 0 due to cancellation.
 
-Trước khi công nhận nghiệm cần trả lời:
+Before accepting a solution, answer:
 
-1. Có **nghiệm nào** trong miền đang xét, và máy có chọn **đúng nhánh** không?
-2. Residual được tính **ổn định** và đúng đơn vị không?
-3. Bài toán có **nhạy** đến mức một residual bé vẫn tương ứng error lớn không?
-4. Bước lặp đang tiến gần nghiệm hay chỉ **stagnate** vì floating-point?
-5. Có **bất biến hoặc định lý** nào chặn sai số nghiệm không?
-6. Nếu không kết luận được, API có trả `STAGNATED`, `NONFINITE`, `MAX_ITER` thay vì “success” không?
+1. Does **any root** exist in the domain considered, and did the machine pick the **right branch**?
+2. Is the residual computed **stably** and in the right units?
+3. Is the problem **sensitive** enough that a small residual still corresponds to a large error?
+4. Are iterates approaching a root or merely **stagnating** due to floating point?
+5. Is there an **invariant or theorem** bounding the solution error?
+6. When inconclusive, does the API return `STAGNATED`, `NONFINITE`, `MAX_ITER` instead of “success”?
 
-Bài tập trung vào **kiểm nghiệm hậu điều kiện** của thuật toán số. Nó không đánh đồng “chương trình không báo exception” với “nghiệm chính xác”.
+This lesson focuses on **postcondition verification** of numerical algorithms. It does not equate “program threw no exception” with “accurate solution”.
 
-### 1.1. Các ký hiệu
+### 1.1. Notation
 
-- x* — nghiệm toán học đích của `f(x*)=0`.
-- x̂ — nghiệm gần đúng (*approximate solution*) máy trả.
-- `r=f(x̂)` — phần dư toán học; `rHat` — phần dư tính thực tế bằng floating-point.
-- `e=x̂−x*` — sai số nghiệm (*forward error*).
-- `tolX` — ngưỡng sai số ở biến x; `tolF` — ngưỡng độ lớn của f; chúng có thể **khác đơn vị**.
-- Với `Ax=b`, x*, x̂ là vectơ; `r=b−Ax̂` và dùng một chuẩn phù hợp.
+- x* — target mathematical root of `f(x*)=0`.
+- x̂ — approximate solution returned by the machine.
+- `r=f(x̂)` — mathematical residual; `rHat` — actual residual computed in floating point.
+- `e=x̂−x*` — solution error (*forward error*).
+- `tolX` — error threshold on variable x; `tolF` — magnitude threshold on f; they can have **different units**.
+- For `Ax=b`, x*, x̂ are vectors; `r=b−Ax̂` using an appropriate norm.
 
-Trong thực tế x* thường **không biết**, nên không thể tính `|e|` trực tiếp. Cần **chặn sai số**, nghiệm oracle, hoặc đánh giá độ điều kiện để hiểu độ tin cậy.
+In practice x* is usually **unknown**, so `|e|` cannot be computed directly. One needs **error bounds**, oracle solutions, or conditioning assessment to judge reliability.
 
-## 2. Forward error, residual, backward error
+## 2. Forward Error, Residual, Backward Error
 
-### 2.1. Sai số tiến — chất lượng biến cần tìm
+### 2.1. Forward Error — Quality of the Sought Variable
 
-Với một nghiệm vô hướng:
+For a scalar solution:
 
 `eAbs=|x̂−x*|`.
 
-Nếu x* khác0:
+If x* is nonzero:
 
 `eRel=|x̂−x*|/|x*|`.
 
-Nếu x*=0, mẫu số của eRel bằng0 và **sai số tương đối theo định nghĩa này không tồn tại**. Khi nghiệm gần0, ngưỡng tuyệt đối và scaleX phải được cân nhắc.
+If x*=0, the denominator of eRel is 0 and **relative error by this definition does not exist**. When the root is near 0, absolute thresholds and scaleX must be considered.
 
-### 2.2. Residual — độ thỏa phương trình
+### 2.2. Residual — How Well the Equation Is Satisfied
 
 `residual=|f(x̂)|`.
 
-Nó đo mức độ x̂ thỏa **phương trình**, không trực tiếp đo khoảng cách đến nghiệm. Đơn vị của residual là đơn vị đầu ra f, không bắt buộc giống đơn vị của x.
+It measures how closely x̂ satisfies **the equation**, not directly the distance to the root. The unit of residual is the output unit of f, not necessarily the unit of x.
 
-Nếu f được nhân với 10^9, **tập nghiệm không đổi**, nhưng residual nhân với 10^9. Do đó dùng `tolF=1e-10` tuyệt đối cho mọi phương trình mà không xét scale là không ổn.
+If f is multiplied by 10^9, **the solution set does not change**, yet the residual multiplies by 10^9. Hence using an absolute `tolF=1e-10` for all equations regardless of scale is unsound.
 
-### 2.3. Backward error — nhiễu bài toán
+### 2.3. Backward Error — Problem Perturbation
 
-Một cách hiểu đơn giản: x̂ là nghiệm đúng của một bài toán đầu vào bị nhiễu nhỏ cỡ nào?
+One simple interpretation: x̂ is the exact solution of an input problem perturbed by how much?
 
-Với `f(x)=0`, đặt:
+For `f(x)=0`, set:
 
 `δ=−f(x̂)`.
 
-Khi đó x̂ giải đúng phương trình nhiễu:
+Then x̂ exactly solves the perturbed equation:
 
 `f(x)+δ=0`.
 
-Với hệ tuyến tính `Ax=b`, phần dư r=b−Ax̂ cho:
+For a linear system `Ax=b`, residual r=b−Ax̂ gives:
 
 `Ax̂=b−r`.
 
-Như vậy x̂ là nghiệm chính xác của hệ có vế phải đã thay thành b−r. **Bài toán bị nhiễu ít** không đảm bảo nghiệm cũng đổi ít nếu hệ **kém điều kiện**.
+Thus x̂ is the exact solution of a system whose right-hand side was replaced by b−r. **A small problem perturbation** does not guarantee the solution changed little if the system is **ill-conditioned**.
 
-### 2.4. Thước đo không hoán đổi được
+### 2.4. Non-Interchangeable Metrics
 
-| Thước đo | Câu hỏi | Hạn chế |
+| Metric | Question | Limitation |
 |---|---|---|
-| Forward error | x̂ cách x* bao xa? | x* thường chưa biết |
-| Relative forward error | Error so với quy mô x*? | Không định nghĩa khi x*=0 |
-| Residual | f(x̂) gần0 tới đâu? | Có thể nhỏ dù error lớn |
-| Backward error | Bài toán phải nhiễu bao nhiêu để x̂ là nghiệm đúng? | Không trực tiếp nói error khi bài toán nhạy |
-| Error bound | Có chứng minh được giới hạn error không? | Cần giả thiết, ví dụ bracket/đạo hàm |
+| Forward error | How far is x̂ from x*? | x* is usually unknown |
+| Relative forward error | Error relative to scale of x*? | Undefined when x*=0 |
+| Residual | How close is f(x̂) to 0? | Can be small even when error is large |
+| Backward error | How much must the problem change for x̂ to be exact? | Does not directly state error when problem is sensitive |
+| Error bound | Can an error limit be proven? | Requires assumptions, e.g., bracket/derivative |
 
-## 3. Độ nhạy của nghiệm là thuộc tính bài toán
+## 3. Solution Sensitivity Is a Problem Property
 
-Nếu f khả vi gần nghiệm đơn x*, `f'(x*)≠0`, tuyến tính hóa cho:
+If f is differentiable near a simple root x*, `f'(x*)≠0`, linearization gives:
 
 `f(x̂)≈f'(x*)·(x̂−x*)`.
 
-Do đó:
+Hence:
 
 `|x̂−x*|≈|f(x̂)|/|f'(x*)|`.
 
-Đạo hàm càng nhỏ, cùng residual càng dễ tương ứng error lớn. Đạo hàm rất lớn thì residual lớn không tự chứng minh error x lớn.
+The smaller the derivative, the more easily a small residual corresponds to a large error. When the derivative is huge, a large residual does not by itself prove large x error.
 
-### 3.1. Chặn error từ derivative lower bound
+### 3.1. Error Bound from a Derivative Lower Bound
 
-Giả sử f liên tục trên đoạn nối x̂ và một nghiệm x*, khả vi trong đoạn trong. Nếu biết:
+Suppose f is continuous on the segment joining x̂ and a root x*, and differentiable in its interior. If we know:
 
 `|f'(x)|≥m>0`
 
-cho **mọi x trên đoạn đó**, định lý giá trị trung bình cho:
+for **all x on that segment**, the Mean Value Theorem gives:
 
 `|x̂−x*| ≤ |f(x̂)|/m`.
 
-Đây là chặn có **giả thiết rõ ràng**. Nếu chỉ kiểm `|f'(x̂)|` tại đúng một điểm, chưa chắc đó là chặn dưới hợp lệ trên cả đoạn. Với nghiệm bội, f' có thể bằng0 ngay tại nghiệm nên không có m>0 cho đoạn chứa nó.
+This is a bound with **explicit assumptions**. Checking `|f'(x̂)|` at just one point does not guarantee it holds as a lower bound across the whole segment. At multiple roots, f' can be 0 right at the root so no m>0 exists on any segment containing it.
 
-### 3.2. Ví dụ hàm rất phẳng
+### 3.2. Very Flat Function Example
 
 `f(x)=10^-15·(x−1,000,000)`.
 
-Nghiệm đúng x*=1,000,000. Tại x̂=0:
+Exact root x*=1,000,000. At x̂=0:
 
 `|f(0)|=10^-9`,
 
-nhưng `|0−1,000,000|=1,000,000`.
+yet `|0−1,000,000|=1,000,000`.
 
-Một hệ thống chỉ kiểm `|f(x̂)|≤10^-8` sẽ nhận nghiệm **sai rất xa**. Chặn đạo hàm m=10^-15 cũng chỉ cho `e≤10^6`, đúng là không đảm bảo độ chính xác x.
+A system checking only `|f(x̂)|≤10^-8` will accept a solution **vastly off**. The derivative bound m=10^-15 likewise only gives `e≤10^6`, rightly offering no x precision guarantee.
 
-### 3.3. Ví dụ hàm rất dốc
+### 3.3. Very Steep Function Example
 
 `g(x)=10^12·(x−1)`.
 
-Tại x̂≈1+10^-9, error theo x khoảng10^-9, residual khoảng10^3. Một `tolF=10^-8` sẽ từ chối dù sai số x có thể hợp yêu cầu ứng dụng.
+At x̂≈1+10^-9, error in x is about 10^-9, while residual is about 10^3. A `tolF=10^-8` will reject it even though x accuracy may fit application requirements.
 
-### 3.4. Điều kiện số và scale
+### 3.4. Condition Number and Scale
 
-Độ điều kiện là tính chất của **ánh xạ từ dữ liệu đến nghiệm**. Độ ổn định của **thuật toán** là câu hỏi khác: nó có làm tăng sai số bất thường so với mức nhạy vốn có của bài toán không? Không thể kết luận “thuật toán sai” chỉ từ error lớn trong một bài toán cực nhạy; nhưng cũng không thể dùng conditioning để biện minh cho việc bỏ kiểm hậu điều kiện.
+Conditioning is a property of the **mapping from data to solution**. Algorithm **stability** is a separate question: does it inflate error unreasonably beyond the problem's inherent sensitivity? One cannot blame “buggy algorithm” purely from large error on an ultra-sensitive problem; yet neither can conditioning excuse skipping postcondition checks.
 
-## 4. Nghiệm bội khiến phần dư giảm nhanh hơn error
+## 4. Multiple Roots Make Residuals Shrink Faster Than Error
 
-Với:
+With:
 
 `f(x)=(x−1)²`,
 
-nghiệm x*=1 có bội2 và `f'(1)=0`.
+root x*=1 has multiplicity 2 and `f'(1)=0`.
 
-Nếu x̂=1.001, ta có:
+If x̂=1.001, we have:
 
 `|x̂−x*|≈10^-3`,
 
 `|f(x̂)|≈10^-6`.
 
-Residual nhỏ hơn error **ba bậc**. Nếu đặt `tolF=10^-5` và yêu cầu error x<10^-5, phép kiểm residual-only sẽ **báo nhầm**.
+The residual is **three orders of magnitude** smaller than the error. If `tolF=10^-5` is used and x error <10^-5 is required, a residual-only check will **falsely pass**.
 
-Tổng quát gần nghiệm bội m:
+In general near a root of multiplicity m:
 
 `f(x)≈c(x−x*)^m`
 
 ⇒ `|x−x*|≈(|f(x)|/|c|)^(1/m)`.
 
-Không dùng giả thiết tuyến tính gần nghiệm khi f' bằng0.
+Do not use linear assumptions near a root when f' equals 0.
 
-### 4.1. Nghiệm bội chẵn không nhất thiết đổi dấu
+### 4.1. Even-Multiplicity Roots Need Not Change Sign
 
-Trên [0,2], `f(x)=(x−1)²` có f(0)=f(2)=1>0 nhưng vẫn có nghiệm1. Một bisection chuẩn có điều kiện **đổi dấu** sẽ từ chối khoảng này; đó **không phải chứng minh vô nghiệm**.
+On [0,2], `f(x)=(x−1)²` has f(0)=f(2)=1>0 yet still has root 1. Standard bisection requiring **sign change** will reject this interval; that is **not a proof of no root**.
 
-### 4.2. Newton gần nghiệm bội
+### 4.2. Newton Near a Multiple Root
 
-Với f=(x−1)², từ x≠1:
+For f=(x−1)², from x≠1:
 
 `xNew=x−(x−1)²/[2(x−1)]=(x+1)/2`.
 
-Sai số chỉ giảm một nửa mỗi vòng, tức hội tụ tuyến tính thay vì bậc hai. Nếu solver giả định cứ Newton là “gấp đôi chữ số đúng” thì sẽ đặt điều kiện dừng/chi phí sai.
+Error is only halved per iteration, i.e., linear convergence rather than quadratic. A solver assuming Newton always “doubles correct digits” will misconfigure stopping criteria and budgets.
 
-### 4.3. Nhiều nghiệm và sai nhánh
+### 4.3. Multiple Roots and Wrong Branches
 
-`f(x)=(x−2)(x−5)` có hai nghiệm. Một ứng dụng cần x trong [4,6] không được nhận x≈2 dù residual bằng0. Hậu điều kiện phải kiểm **nhánh hoặc miền vật lý**, không chỉ giá trị f.
+`f(x)=(x−2)(x−5)` has two roots. An application requiring x in [4,6] must not accept x≈2 even though its residual is 0. Postconditions must check the **branch or physical domain**, not just f values.
 
-## 5. Hệ tuyến tính: residual nhỏ và error lớn cùng tồn tại
+## 5. Linear Systems: Small Residual and Large Error Coexist
 
-Cho:
+Given:
 
 `A=diag(1,10^-12)`,
 
 `b=(1,10^-12)`.
 
-Nghiệm đúng `x*=(1,1)`.
+Exact solution `x*=(1,1)`.
 
-Đặt nghiệm thử `x̂=(1,1000)`:
+Take trial solution `x̂=(1,1000)`:
 
 `Ax̂=(1,10^-9)`,
 
 `r=b−Ax̂=(0,−9.99·10^-10)`.
 
-Theo chuẩn vô cực `||v||∞=max_i |v_i|`:
+In the infinity norm `||v||∞=max_i |v_i|`:
 
 `||r||∞=9.99·10^-10`,
 
-nhưng:
+yet:
 
 `||x̂−x*||∞=999`.
 
-Đây là một ví dụ rõ về **false confidence** từ residual-only.
+This is a clear example of **false confidence** from residual-only checks.
 
-### 5.1. Số điều kiện của ma trận
+### 5.1. Matrix Condition Number
 
-Chuẩn ma trận vô cực:
+Infinity matrix norm:
 
 `||A||∞=max_i Σ_j |a_ij|`.
 
-Với A khả nghịch:
+For invertible A:
 
 `κ∞(A)=||A||∞·||A^-1||∞`.
 
-Trong ví dụ, `||A||∞=1` và `A^-1=diag(1,10^12)`, nên:
+In the example, `||A||∞=1` and `A^-1=diag(1,10^12)`, so:
 
 `κ∞(A)=10^12`.
 
-Nói cách khác, bài toán có thể khuếch đại nhiễu dữ liệu đáng kể theo một phương.
+In other words, the problem can amplify data perturbations dramatically along one direction.
 
-### 5.2. Bound error từ residual
+### 5.2. Bounding Error from Residual
 
-Do `Ax*=b`, `r=b−Ax̂`:
+Since `Ax*=b`, `r=b−Ax̂`:
 
 `A(x*−x̂)=r`,
 
-nên:
+so:
 
 `||x*−x̂||≤||A^-1||·||r||`.
 
-Khi b≠0, x*≠0:
+When b≠0, x*≠0:
 
 `||x*−x̂||/||x*|| ≤ κ(A)·||r||/||b||`.
 
-Trong ví dụ, vế phải là:
+In the example, the right-hand side is:
 
 `10^12·(9.99·10^-10)/1=999`.
 
-Chặn error **không nhỏ**, phù hợp với kết quả sai999.
+The error bound is **not small**, matching the error of 999.
 
-### 5.3. Backward residual đã chuẩn hóa
+### 5.3. Normalized Backward Residual
 
-Một thước đo normwise backward error:
+A normwise backward error metric:
 
 `η=||r||/(||A||·||x̂||+||b||)`,
 
-nếu mẫu khác0. Tại x̂=(1,1000):
+when denominator is nonzero. At x̂=(1,1000):
 
 `η=9.99·10^-10/(1000+1)≈9.980·10^-13`.
 
-η nhỏ nhưng error lớn999: **backward accuracy** và **forward accuracy** không giống nhau khi κ lớn. Không nói đơn giản “κ·η là luôn chặn forward error” nếu chưa chỉ rõ điều kiện và cách chuẩn hóa; bound ở mục5.2 dùng relative residual `||r||/||b||`.
+η is tiny yet error is huge (999): **backward accuracy** and **forward accuracy** are not the same when κ is large. Do not loosely state “κ·η is always a forward error bound” without specifying conditions and normalization; the bound in 5.2 uses relative residual `||r||/||b||`.
 
-### 5.4. Khi kiểm Ax≈b
+### 5.4. When Checking Ax≈b
 
-Một quy trình tốt:
+A sound workflow:
 
-1. Tính `r=b−Ax̂` đủ ổn định; nếu cần, đánh giá residual ở precision cao hơn phép giải.
-2. Lưu `||r||`, relative residual khi b≠0 và normwise backward eta.
-3. Ước lượng hoặc chặn κ(A), kiểm rank/khả nghịch.
-4. Kiểm ràng buộc nghiệm (không âm, tổng1, thuộc miền...).
-5. Nếu κ lớn, tăng precision hoặc dùng phương pháp ổn định hơn; không hứa sai số nghiệm chỉ từ residual.
+1. Compute `r=b−Ax̂` stably; if needed, evaluate residual at higher precision than the solve.
+2. Record `||r||`, relative residual when b≠0, and normwise backward eta.
+3. Estimate or bound κ(A), check rank/invertibility.
+4. Verify solution constraints (non-negativity, sum to 1, domain membership...).
+5. If κ is large, raise precision or use a more stable method; never promise solution accuracy from residual alone.
 
-Với least squares, normal equations `AᵀA` có thể làm điều kiện xấu đi theo bình phương κ₂(A) khi A đầy đủ hạng cột; QR/SVD là lựa chọn đáng xem xét.
+For least squares, normal equations `AᵀA` can square κ₂(A) when A has full column rank; QR/SVD is worth considering.
 
-## 6. Java 17 — chẩn đoán residual và conditioning
+## 6. Java 17 — Diagnosing Residuals and Conditioning
 
-Chương trình này có nghiệm tham chiếu **biết trước** để so forward error trong demo. Khi giải bài thực tế chưa có nghiệm chuẩn, forward error phải được **chặn/ước lượng**, không tự tính từ một nghiệm không tồn tại trong code.
+This program includes **known reference solutions** to compare forward errors in the demo. In real problems lacking a known true solution, forward error must be **bounded/estimated**, not computed from a nonexistent truth in code.
 
-Lưu **ResidualConditionNumberDemo.java**:
+Save as **ResidualConditionNumberDemo.java**:
 
 ```java
 import java.util.Locale;
@@ -315,7 +315,7 @@ public class ResidualConditionNumberDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ResidualConditionNumberDemo.java
@@ -335,61 +335,61 @@ linear backward eta=9.980e-13
 linear forward bound=9.990e+02
 ```
 
-**Đọc kết quả:** Cùng một số `r` nhỏ có thể không cho biết error x. Chỉ khi thêm conditioning, chặn error hoặc nghiệm oracle, thông tin chất lượng mới đủ.
+**Reading the output:** The same small `r` tells us nothing about x error alone. Only by adding conditioning, error bounds, or oracle checks is quality information complete.
 
-## 7. Phần dư tính bằng máy cũng có thể sai
+## 7. Machine-Computed Residuals Can Also Be Wrong
 
-Cùng một đa thức:
+Same polynomial:
 
 `p(x)=(x−1)²=x²−2x+1`.
 
-Toán học nói hai dạng tương đương. Nhưng với double `x=1.0+1e-8`:
+Mathematically the two forms are equivalent. Yet in double for `x=1.0+1e-8`:
 
-- Dạng khai triển `x*x−2*x+1` có thể tính ra **0.0**.
-- Dạng nhân tử `(x−1)*(x−1)` tính được khoảng **10^-16**.
+- Expanded form `x*x−2*x+1` can evaluate to **0.0**.
+- Factored form `(x−1)*(x−1)` evaluates to roughly **10^-16**.
 
-Đây là **catastrophic cancellation**: phép trừ các số gần nhau làm mất chữ số có nghĩa; kết quả nhỏ có thể bị xóa hoàn toàn bởi làm tròn trong các số hạng cỡ1.
+This is **catastrophic cancellation**: subtracting nearly equal numbers loses significant digits; small results can be wiped out completely by rounding in terms of magnitude ~1.
 
-### 7.1. Vì sao fHat(x)==0 không phải chứng chỉ f(x)==0?
+### 7.1. Why Is fHat(x)==0 Not Proof That f(x)==0?
 
-Một phép đánh giá floating có thể trả0 do triệt tiêu dù giá trị đa thức tại **số double x đang lưu** khác0. Nếu điều kiện dừng chỉ `f(x)==0.0`, nó sẽ báo thành công giả. Kiểm residual cần **công thức ổn định**, thậm chí một cách tính độc lập hoặc precision cao hơn khi cần.
+A floating-point evaluation can return 0 due to cancellation even when the polynomial's value at the **stored double x** is nonzero. If the stopping condition is merely `f(x)==0.0`, it reports false success. Residual checking needs **stable formulas**, or even an independent computation or higher precision when necessary.
 
-### 7.2. Horner có đủ không?
+### 7.2. Is Horner Enough?
 
-Horner giảm số phép nhân của đa thức, thường hữu ích. Nhưng gần nghiệm bội, chính Horner vẫn có thể bị triệt tiêu. Nếu biểu thức dạng tích nhân tử đã biết và ổn định gần nghiệm, có thể ưu tiên dạng tích để kiểm residual.
+Horner reduces multiplications for polynomials and is often helpful. Yet near a multiple root, even Horner can suffer cancellation. If a factored product form is known and stable near the root, prefer the factored form for residual checks.
 
-### 7.3. Chú ý dữ liệu gốc
+### 7.3. Note on Original Data
 
-`1.0+1e-8` đã được làm tròn thành một số double. Dạng nhân tử chỉ bảo toàn residual **tốt hơn tại giá trị double ấy**; nó không khôi phục phần sai số của dữ liệu thập phân nếu thông tin đó đã mất trước khi tính.
+`1.0+1e-8` has already been rounded to a double. The factored form only preserves the residual **better at that double value**; it does not recover decimal input error lost prior to evaluation.
 
-## 8. Hàm sơ cấp ổn định: expm1 và log1p
+## 8. Stable Elementary Functions: expm1 and log1p
 
-Với x rất nhỏ:
+For tiny x:
 
-`exp(x)−1` và `log(1+x)` dễ làm mất chữ số khi exp(x) hoặc1+x bị làm tròn quá gần1.
+`exp(x)−1` and `log(1+x)` easily lose digits when exp(x) or 1+x rounds too close to 1.
 
-Java có:
+Java provides:
 
-- `Math.expm1(x)`: tính `exp(x)−1` ổn định hơn quanh x≈0.
-- `Math.log1p(x)`: tính `log(1+x)` ổn định hơn quanh x≈0.
+- `Math.expm1(x)`: evaluates `exp(x)−1` more stably near x≈0.
+- `Math.log1p(x)`: evaluates `log(1+x)` more stably near x≈0.
 
-Với x=10^-12, tính theo biểu thức ngây thơ có thể cho:
+With x=10^-12, naive expressions can produce:
 
 `Math.exp(x)-1 ≈ 1.000089×10^-12`,
 
 `Math.log(1+x) ≈ 1.000089×10^-12`.
 
-Trong khi phiên bản chuyên dụng cho gần0 cho khoảng:
+Whereas the specialized near-zero functions yield around:
 
 `Math.expm1(x) ≈ 1.000000×10^-12`,
 
 `Math.log1p(x) ≈ 1.000000×10^-12`.
 
-Một solver dùng f bị đánh giá sai có thể tạo **bước Newton sai** vì công thức `x−f/f'` phụ thuộc trực tiếp chất lượng f.
+A solver using poorly evaluated f can take **wrong Newton steps** because `x−f/f'` directly depends on f's accuracy.
 
-## 9. Java 17 — kiểm residual theo hai biểu thức độc lập
+## 9. Java 17 — Checking Residuals via Two Independent Expressions
 
-Lưu **StableResidualEvaluationDemo.java**:
+Save as **StableResidualEvaluationDemo.java**:
 
 ```java
 import java.util.Locale;
@@ -428,7 +428,7 @@ public class StableResidualEvaluationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 StableResidualEvaluationDemo.java
@@ -448,97 +448,97 @@ log(1+delta)=1.000089e-12
 log1p(delta)=1.000000e-12
 ```
 
-**Ý nghĩa:** Nếu một oracle chỉ dùng chính biểu thức khai triển, nó có thể tái hiện cùng lỗi và không phát hiện hội tụ giả. Dùng hai biểu thức có cấu trúc số học khác nhau giúp chẩn đoán vấn đề.
+**Significance:** If an oracle uses the exact same expanded formula, it can reproduce the same bug and miss false convergence. Using two expressions with different numerical structures helps diagnose the issue.
 
-## 10. Dừng do floating-point stagnation
+## 10. Stopping Due to Floating-Point Stagnation
 
-`double` là định dạng hữu hạn. Tại1:
+`double` is a finite format. At 1:
 
 `Math.ulp(1.0)=2.220446049250313e-16`.
 
-Vì thế:
+Hence:
 
 `1.0+1e-20==1.0`
 
-là true. Bước thực khác0 nhưng máy không biểu diễn được giá trị mới.
+is true. The mathematical step is nonzero yet the machine cannot represent the new value.
 
-Nếu solver viết:
+If a solver writes:
 
 ```text
 if (newX == oldX) return CONVERGED
 ```
 
-thì có thể gọi một số chưa phải nghiệm là “đã hội tụ”. Trạng thái đúng thường là `STAGNATED` nếu chưa đạt chặn sai số hợp lệ.
+it can call a non-root “converged”. The proper status is normally `STAGNATED` unless a valid error bound has been met.
 
-### 10.1. ULP là gì?
+### 10.1. What Is ULP?
 
-**ULP** (*unit in the last place*) mô tả khoảng cách giữa các giá trị floating có thể biểu diễn gần x. Khi x lớn hơn, khoảng cách thường lớn hơn.
+**ULP** (*unit in the last place*) describes spacing between representable floating-point values near x. As |x| grows, spacing generally grows.
 
-`Double.MIN_VALUE` **không phải epsilon máy tại1**; nó là số subnormal dương nhỏ nhất. Dùng `Math.ulp(x)` hoặc `Math.nextUp(x)` khi muốn xem giới hạn độ phân giải gần x.
+`Double.MIN_VALUE` **is not machine epsilon at 1**; it is the smallest positive subnormal number. Use `Math.ulp(x)` or `Math.nextUp(x)` to inspect resolution limits near x.
 
-### 10.2. Khi bước bằng0 mà residual vẫn khác0
+### 10.2. When Step Is 0 While Residual Remains Nonzero
 
-Ví dụ cần giải x−2=0, nhưng x=1 được cập nhật bằng một bước chỉ10^-20. Double trả lại x=1, residual vẫn bằng1. Kiểm `step==0` sẽ gắn success sai. Phải kiểm **residual và step** cùng nhau, và phân biệt thiếu tiến triển với đáp ứng mục tiêu.
+For example, solving x−2=0 when x=1 is updated by a tiny step of 10^-20. Double returns x=1, residual stays 1. Checking `step==0` alone falsely reports success. Check **residual and step** together, distinguishing lack of progress from meeting the target.
 
-### 10.3. Dừng đúng không chỉ là tolerance
+### 10.3. Proper Stopping Is More Than Tolerance
 
-Một thuật toán còn phải biết khi nào trả:
+An algorithm must also know when to return:
 
-- `NONFINITE`: NaN/Infinity, miền hàm sai.
-- `SAME_SIGN`: không có bracket đổi dấu, không suy vô nghiệm.
-- `STAGNATED`: máy không còn giá trị mới.
-- `MAX_ITER`: hết số vòng cho phép.
-- `WRONG_BRANCH`: x ngoài miền ứng dụng.
-- `BRACKET_WIDTH`: có chặn độ rộng đạt ngưỡng, với giả thiết đúng.
-- `HEURISTIC_CONVERGED`: step và residual đạt tiêu chí, **chưa được chứng nhận sai số x**.
+- `NONFINITE`: NaN/Infinity, invalid function domain.
+- `SAME_SIGN`: no opposite-sign bracket, do not infer no root.
+- `STAGNATED`: machine has no new representable value.
+- `MAX_ITER`: allowed iterations exhausted.
+- `WRONG_BRANCH`: x outside application domain.
+- `BRACKET_WIDTH`: width bound meets threshold, under proper assumptions.
+- `HEURISTIC_CONVERGED`: step and residual meet criteria, **x error not certified**.
 
-## 11. Tại sao bracket có giá trị hơn residual-only?
+## 11. Why Is a Bracket More Valuable Than Residual-Only?
 
-Nếu f **liên tục** trên [a,b] và `f(a),f(b)` trái dấu, định lý giá trị trung gian bảo đảm ít nhất một nghiệm bên trong. Chia đôi đoạn và giữ nửa có đổi dấu, ta luôn duy trì bracket có nghiệm **trong số học thực**.
+If f is **continuous** on [a,b] and `f(a),f(b)` have opposite signs, the Intermediate Value Theorem guarantees at least one root inside. Bisecting and keeping the opposite-sign half preserves a root-containing bracket **in real arithmetic**.
 
-Với midpoint m và một nghiệm x* trong [a,b]:
+For midpoint m and a root x* in [a,b]:
 
 `|m−x*|≤(b−a)/2`.
 
-Đây là **chặn sai số theo x** dựa vào bracket, không cần suy từ residual của một hàm có thể rất phẳng.
+This is a **bracket-based x error bound**, without needing to infer from the residual of a potentially very flat function.
 
-### 11.1. Số bước chia đôi
+### 11.1. Bisection Step Count
 
-Độ rộng ban đầu L0. Sau k lần chia đôi lý tưởng:
+Initial width L0. After k ideal halvings:
 
 `L_k=L0/2^k`.
 
-Muốn sai số midpoint ≤ε:
+To have midpoint error ≤ε:
 
 `L_k/2≤ε`
 
-⇒ `k≥ceil(log2(L0/(2ε)))` khi L0>2ε.
+⇒ `k≥ceil(log2(L0/(2ε)))` when L0>2ε.
 
-Ví dụ f(x)=x²−3 trên [1,2], chọn ε=10^-13. Sau **43 vòng** bisection double demo đạt nửa độ rộng≤10^-13.
+For example, f(x)=x²−3 on [1,2], pick ε=10^-13. After **43 iterations**, double bisection in the demo attains half-width≤10^-13.
 
-### 11.2. Bracket phải thỏa tính liên tục
+### 11.2. Bracket Must Satisfy Continuity
 
-Phản ví dụ:
+Counterexample:
 
-`f(x)=1/(x−1)` trên [0,2].
+`f(x)=1/(x−1)` on [0,2].
 
-f(0)=-1, f(2)=1, trái dấu nhưng **không có nghiệm** vì f không xác định tại1. Midpoint1 cho Infinity. Thuật toán đúng trả `NONFINITE`, không coi đây là root.
+f(0)=-1, f(2)=1, opposite signs yet **no root exists** because f is undefined at 1. Midpoint 1 produces Infinity. A proper algorithm returns `NONFINITE` instead of treating this as a root.
 
-### 11.3. SAME_SIGN không có nghĩa vô nghiệm
+### 11.3. SAME_SIGN Does Not Mean No Root
 
-f(x)=(x−1)² trên [0,2] có nghiệm1 nhưng hai đầu cùng dương. Bisection chuẩn từ chối vì thiếu **chứng nhận đổi dấu**; nó không được xuất một phán quyết không có nghiệm.
+f(x)=(x−1)² on [0,2] has root 1 yet both endpoints are positive. Standard bisection rejects for lacking a **sign-change certificate**; it must not issue a no-root verdict.
 
-### 11.4. Midpoint kề nhau
+### 11.4. Adjacent Midpoints
 
-Khi a và b là hai double kế tiếp nhau, `a+(b−a)/2` có thể làm tròn thành chính a hoặc b. Nếu bracket chưa đạt tolerance, phải trả `STAGNATED` hoặc chuyển precision; không lặp vô hạn.
+When a and b are adjacent doubles, `a+(b−a)/2` can round to a or b. If the bracket has not met tolerance, return `STAGNATED` or switch precision; never loop infinitely.
 
-### 11.5. Lưu ý về chứng nhận trong máy
+### 11.5. Note on Machine Certification
 
-Giới hạn midpoint từ bracket là **một định lý toán học** nếu f liên tục và dấu endpoint đúng. Nếu đánh giá f bằng double bị sai dấu, “bracket” lưu trên máy có thể không còn chứa nghiệm. Để chứng nhận nghiêm ngặt cần đánh giá dấu có sai số được khống chế, ví dụ interval arithmetic hướng làm tròn.
+The bracket midpoint bound is a **mathematical theorem** when f is continuous and endpoint signs are accurate. If double evaluation of f produces a wrong sign, the stored “bracket” may no longer enclose a root. Strict certification requires controlled sign evaluation, such as directed-rounding interval arithmetic.
 
-## 12. Java 17 — bisection với nhiều trạng thái dừng
+## 12. Java 17 — Bisection with Multiple Stopping Statuses
 
-Lưu **ResidualBracketValidationDemo.java**:
+Save as **ResidualBracketValidationDemo.java**:
 
 ```java
 import java.util.Locale;
@@ -649,7 +649,7 @@ public class ResidualBracketValidationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 ResidualBracketValidationDemo.java
@@ -670,65 +670,65 @@ adjacent doubles status=STAGNATED
 short budget status=MAX_ITER
 ```
 
-**Chú ý:** `FLOATING_ZERO` chỉ bảo đảm phép **đánh giá double** bằng0, không phải chứng minh f toán học bằng0. `BRACKET_WIDTH` có ý nghĩa chặn error dưới **giả thiết f liên tục và dấu bracket đáng tin**.
+**Important:** `FLOATING_ZERO` only guarantees that **double evaluation** equals 0, not a proof that mathematical f equals 0. `BRACKET_WIDTH` carries an error-bound meaning under **assumptions of continuous f and reliable bracket signs**.
 
-## 13. Newton có thể lặp mãi mà không đi đến nghiệm
+## 13. Newton Can Loop Forever Without Reaching a Root
 
-Newton cập nhật:
+Newton updates:
 
 `xNew=x−f(x)/f'(x)`.
 
-Gần nghiệm đơn đủ trơn với seed tốt, tốc độ rất nhanh. Nhưng:
+Near a sufficiently smooth simple root with a good seed, it is very fast. Yet:
 
-- Nếu f'=0, không thể chia.
-- Nếu f' gần0, bước có thể rất lớn và ra ngoài miền.
-- Nếu phương trình có nhiều nghiệm, seed có thể đưa tới sai nhánh.
-- Nếu làm tròn khiến xNew==x, chưa có chứng minh đúng nghiệm.
-- Nếu xuất hiện chu kỳ, số vòng tăng mà error không giảm.
+- If f'=0, division is impossible.
+- If f' is near 0, the step can be huge and leave the domain.
+- If the equation has multiple roots, the seed may lead to the wrong branch.
+- If rounding makes xNew==x, that is no proof of an accurate root.
+- If a cycle occurs, iterations climb without reducing error.
 
-### 13.1. Chu kỳ 0↔1
+### 13.1. Cycle 0↔1
 
-Xét:
+Consider:
 
 `f(x)=x³−2x+2`, `f'(x)=3x²−2`.
 
-Từ x0=0:
+From x0=0:
 
 `f(0)=2`, f'(0)=-2 ⇒ x1=1.
 
-Từ x1=1:
+From x1=1:
 
 `f(1)=1`, f'(1)=1 ⇒ x2=0.
 
-Dãy đi `0→1→0→1...`. Nếu chỉ kiểm maxIter rồi gắn nhãn `CONVERGED`, đó là báo cáo sai.
+The sequence goes `0→1→0→1...`. Merely checking maxIter and labeling it `CONVERGED` would be false reporting.
 
-### 13.2. Safeguard bằng bracket
+### 13.2. Safeguarding with a Bracket
 
-Nếu có bracket [a,b] đổi dấu hợp lệ, một biến thể an toàn:
+Given a valid sign-changing bracket [a,b], a safeguarded variant:
 
-1. Tính fx, kiểm hữu hạn.
-2. Dùng dấu fx để **cập nhật bracket**.
-3. Tính bước Newton nếu đạo hàm hữu hạn và khác0.
-4. Nếu bước ra ngoài bracket, không hữu hạn hoặc không đổi x, chọn **midpoint**.
-5. Nếu không còn ứng viên double khác hai đầu, trả `STAGNATED`.
-6. Thành công thực dụng chỉ khi **cả residual và step** đạt ngưỡng hợp lý.
-7. Nếu width bracket đủ nhỏ, có thể trả `BRACKET_WIDTH` với điều kiện bảo toàn nghiệm như bisection.
+1. Compute fx, check finiteness.
+2. Use the sign of fx to **update the bracket**.
+3. Compute the Newton step if derivative is finite and nonzero.
+4. If the step leaves the bracket, is non-finite, or does not change x, pick **midpoint**.
+5. If no double candidate differs from both endpoints, return `STAGNATED`.
+6. Practical success only when **both residual and step** meet reasonable thresholds.
+7. If bracket width is narrow enough, return `BRACKET_WIDTH` with bisection's root-preservation assumptions.
 
-Dùng `residualOK && stepOK` an toàn hơn `residualOK || stepOK` cho một kiểm tra heuristic, nhưng **vẫn không tự chứng minh** forward error nhỏ khi f kém điều kiện.
+Using `residualOK && stepOK` is safer than `residualOK || stepOK` as a heuristic check, yet **still does not prove** small forward error when f is ill-conditioned.
 
-### 13.3. Ngưỡng phải phù hợp thang đo
+### 13.3. Thresholds Must Match Scale
 
-Một kiểm tra bước minh họa cho x không thứ nguyên:
+An illustrative step check for dimensionless x:
 
 `stepLimit=absXTol+relXTol·max(1,|x|)`.
 
-Đây không phải quy tắc bắt buộc cho mọi đại lượng có đơn vị. Tol của f phải được thiết kế riêng theo **đơn vị f** và độ lớn residual tham chiếu.
+This is not a mandatory rule for all quantities with units. Tol for f must be designed specifically around **f's units** and reference residual magnitude.
 
-## 14. Java 17 — Newton dao động và Newton có bảo vệ
+## 14. Java 17 — Oscillating Newton and Safeguarded Newton
 
-Chương trình sau so hai thuật toán: Newton thuần từ x0=0 của f=x³−2x+2 tạo chu kỳ; safeguarded Newton tìm nghiệm thực của x³−x−1 trong [0,2] và buộc một lần fallback đầu tiên vì bước Newton x0=0 đưa tới -1, ra ngoài bracket.
+The program below compares two algorithms: plain Newton from x0=0 on f=x³−2x+2 enters a cycle; safeguarded Newton finds the real root of x³−x−1 in [0,2] and forces one initial fallback because Newton's step from x0=0 jumps to -1, outside the bracket.
 
-Lưu **GuardedNewtonDiagnosticsDemo.java**:
+Save as **GuardedNewtonDiagnosticsDemo.java**:
 
 ```java
 import java.util.Locale;
@@ -860,7 +860,7 @@ public class GuardedNewtonDiagnosticsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 GuardedNewtonDiagnosticsDemo.java
@@ -880,519 +880,519 @@ floating step stopped=true
 nonzero residual at 1 for x-2=true
 ```
 
-**Quan trọng:** `HEURISTIC_CONVERGED` báo tiêu chí thực dụng; không có nghĩa đã chứng nhận nghiệm đúng 12 chữ số. Với các seed khác, solver có thể trả `BRACKET_WIDTH`, `FLOATING_ZERO` hoặc `STAGNATED` khi gần nghiệm. **STAGNATED không phải PASS** trừ khi có một phép kiểm error độc lập thỏa yêu cầu.
+**Important:** `HEURISTIC_CONVERGED` reports a practical criterion; it does not mean a 12-digit exact root is certified. With other seeds, the solver may return `BRACKET_WIDTH`, `FLOATING_ZERO`, or `STAGNATED` near the root. **STAGNATED is not a PASS** unless an independent error check meets requirements.
 
-## 15. Secant, lặp điểm bất động và hệ giải lặp
+## 15. Secant, Fixed-Point Iteration, and Iterative Linear Solvers
 
 ### 15.1. Secant
 
-Secant không cần đạo hàm phân tích:
+Secant needs no analytical derivative:
 
 `x(k+1)=x_k−f(x_k)(x_k−x(k−1))/(f(x_k)−f(x(k−1)))`.
 
-Nếu mẫu nhỏ do hai giá trị f gần nhau, bước có thể vô hạn/lớn. Phải kiểm hữu hạn, miền hợp lệ, residual và tiến triển. Secant không bảo toàn bracket nếu không bổ sung safeguard.
+If the denominator is small due to two close f values, the step can blow up. Must check finiteness, valid domain, residual, and progress. Secant does not preserve a bracket without added safeguards.
 
-### 15.2. Fixed point
+### 15.2. Fixed Point
 
-Với `x_new=g(x_old)`, bước nhỏ chỉ là bằng chứng về error nếu **có giả thiết đặc biệt**. Ví dụ, nếu g co trên một đoạn bất biến I với hằng số `q<1`, thì trong số học thực:
+With `x_new=g(x_old)`, a small step is error evidence only under **special assumptions**. For instance, if g is a contraction on an invariant interval I with constant `q<1`, then in real arithmetic:
 
 `|x_n−x*|≤q/(1−q)·|x_n−x(n−1)|`.
 
-Nếu q≥1, I không bất biến, hoặc bước bằng0 do làm tròn, không được dùng bound này để chứng nhận error.
+If q≥1, I is not invariant, or the step is 0 due to rounding, never use this bound to certify error.
 
-### 15.3. Jacobi/Gauss–Seidel và hệ tuyến tính
+### 15.3. Jacobi/Gauss–Seidel and Linear Systems
 
-Các phương pháp giải lặp Ax=b có thể có iterate changes nhỏ nhưng residual chưa đạt; hoặc residual nhỏ ở hệ kém điều kiện mà error vẫn lớn. Ngoài chuẩn bước, phải đo `||b−Ax̂||`, điều kiện và mục tiêu tiền xử lý (*preconditioning*) theo bài toán.
+Iterative solvers for Ax=b can exhibit small iterate changes before residuals converge; or small residuals on ill-conditioned systems while error remains large. Beyond step norms, measure `||b−Ax̂||`, conditioning, and **preconditioning** goals per problem.
 
-### 15.4. Iterative refinement
+### 15.4. Iterative Refinement
 
-Có thể giải thêm một hệ `AΔx=r` để hiệu chỉnh x̂. Hiệu quả phụ thuộc κ(A), quality của phép giải và residual, thường tính residual ở precision cao hơn. **Không** khẳng định refinement luôn cứu được một hệ gần suy biến.
+An extra system `AΔx=r` can be solved to refine x̂. Effectiveness depends on κ(A), solve quality, and residual accuracy, typically computing residuals at higher precision. **Never** claim refinement always rescues a near-singular system.
 
-## 16. Cách chọn điều kiện dừng đúng thang đo
+## 16. How to Choose Scale-Appropriate Stopping Criteria
 
-Một cấu trúc phổ biến là:
+A common structure is:
 
 `stepOK: |xNew−xOld|≤absXTol+relXTol·scaleX`;
 
 `residualOK: |fHat(xNew)|≤absFTol+relFTol·scaleF`.
 
-Các scale phải có ý nghĩa:
+Scales must be meaningful:
 
-- `scaleX` có đơn vị của x; trong ví dụ không thứ nguyên thường `max(1,|x|)`.
-- `scaleF` có đơn vị của f; có thể lấy quy mô từ dữ liệu đầu vào, nghiệm dự kiến hoặc chuẩn của hệ.
-- Nếu nghiệm gần0, cần `absXTol` vì relative-only trở nên vô nghĩa.
-- Nếu f được nhân hệ số, `fTol` cần điều chỉnh tương ứng khi muốn quy tắc bất biến theo scale.
-- Nếu mô hình đo đạc có noise, tăng số vòng không tự tạo thêm độ chính xác dữ liệu.
+- `scaleX` carries units of x; in dimensionless examples commonly `max(1,|x|)`.
+- `scaleF` carries units of f; can come from input scale, expected output, or system norm.
+- If the root is near 0, `absXTol` is required since relative-only breaks down.
+- If f is scaled by a constant, `fTol` must adjust accordingly when scale invariance is desired.
+- If measurement models carry noise, running more iterations cannot create precision absent from the data.
 
-**Điều kiện OR là nguy hiểm:** `stepOK || residualOK` chấp nhận false convergence nếu chỉ một đại lượng đánh lừa. Dùng AND phù hợp hơn cho **heuristic**; nhưng nếu f rất phẳng, cả step và residual nhỏ vẫn chưa chắc error x nhỏ, nên phải kiểm conditioning/interval khi cần.
+**OR conditions are dangerous:** `stepOK || residualOK` accepts false convergence if either check is fooled. Using AND is safer for **heuristics**; yet if f is very flat, both small step and small residual still fail to ensure small x error, so check conditioning/intervals when needed.
 
-## 17. Cây quyết định chẩn đoán một kết quả đáng ngờ
+## 17. Decision Tree for Diagnosing a Suspicious Result
 
 ```text
-Có nghiệm đích/miền hợp lệ chưa?
-  Không -> xác định nhánh, kiểm domain trước
-  Có   -> xHat nằm trong miền không?
-             Không -> WRONG_BRANCH
-             Có   -> fHat(xHat) hữu hạn không?
-                        Không -> NONFINITE
-                        Có   -> residual có ổn định/được scale đúng không?
-                                   Không -> UNRELIABLE_RESIDUAL
-                                   Có   -> có bound error được chứng minh?
-                                              Có và bound<=tolX -> CERTIFIED
-                                              Không -> kiểm condition, step, residual
-                                                        Cả hai đạt -> HEURISTIC
-                                                        Step không đổi -> STAGNATED
-                                                        Quá budget -> MAX_ITER
+Is target root/valid domain defined?
+  No  -> identify branch, check domain first
+  Yes -> is xHat inside domain?
+           No  -> WRONG_BRANCH
+           Yes -> is fHat(xHat) finite?
+                    No  -> NONFINITE
+                    Yes -> is residual stable and properly scaled?
+                             No  -> UNRELIABLE_RESIDUAL
+                             Yes -> is there a proven error bound?
+                                      Yes and bound<=tolX -> CERTIFIED
+                                      No  -> check condition, step, residual
+                                               Both met -> HEURISTIC
+                                               Step unchanged -> STAGNATED
+                                               Over budget -> MAX_ITER
 ```
 
-Đây là cấu trúc **chẩn đoán**, không phải một chương trình giải tổng quát. Tùy thuật toán, `SAME_SIGN`, `DIVERGED`, `INVALID_DOMAIN` cũng cần trạng thái riêng.
+This is a **diagnostic** structure, not a universal solver. Depending on the algorithm, `SAME_SIGN`, `DIVERGED`, `INVALID_DOMAIN` also need distinct statuses.
 
-### 17.1. Status trả về nên có dữ liệu gì?
+### 17.1. What Data Should the Returned Status Include?
 
 `Result {estimate, status, residual, step, iterations, bracket, errorBound, conditionEstimate, evaluations}`.
 
-Không cần mọi trường trong mọi thuật toán, nhưng người dùng nên biết **nguyên nhân** dừng. Một số `double` không kèm status không phân biệt thành công với hết ngân sách.
+Not every field is needed in every algorithm, yet callers should know **why** it stopped. A lone `double` without status cannot distinguish success from budget exhaustion.
 
-### 17.2. Phân biệt chứng nhận và kiểm thử
+### 17.2. Distinguishing Certification from Testing
 
-Kiểm thử 5.000 case có nghiệm chuẩn giúp bắt lỗi triển khai, **không chứng minh** phương pháp luôn hội tụ trên tất cả input. Với f gián đoạn hoặc dữ liệu đối kháng, giả thiết toán học có thể không tồn tại.
+Testing 5,000 cases with reference roots catches implementation bugs, **without proving** a method always converges on all inputs. For discontinuous f or adversarial inputs, mathematical hypotheses may not hold.
 
-## 18. Oracle độc lập và phép kiểm biến hình
+## 18. Independent Oracles and Metamorphic Checks
 
-### 18.1. Phương trình có nghiệm biết trước
+### 18.1. Equations with Known Roots
 
-Sinh:
+Generate:
 
-`f(x)=s(x−r)` với s khác0.
+`f(x)=s(x−r)` with nonzero s.
 
-Nghiệm đúng là r. Dùng bracket `[r−3,r+2]`, kiểm solver giữ bracket chứa r và midpoint gần r trong giới hạn halfWidth. Sinh cả s dương, âm và nhiều độ lớn.
+The exact root is r. Use bracket `[r−3,r+2]`, check the solver keeps r bracketed and the midpoint stays near r within halfWidth. Vary positive s, negative s, and magnitudes.
 
-### 18.2. Căn bình phương
+### 18.2. Square Roots
 
-Sinh A>0, f(x)=x²−A. Oracle double là `Math.sqrt(A)`. Nếu dùng bracket `[0,high]` với high lớn hơn √A và f liên tục, bisection phải thu hẹp tới nghiệm dương.
+Generate A>0, f(x)=x²−A. The double oracle is `Math.sqrt(A)`. Using bracket `[0,high]` with high above √A and continuous f, bisection must narrow onto the positive root.
 
-### 18.3. Hàm mũ và log
+### 18.3. Exponentials and Logs
 
-Sinh `T=exp(r)`, giải `exp(x)−T=0`, so nghiệm với `log(T)`. Gần T≈1 nên dùng `expm1/log1p` nếu muốn giảm cancellation.
+Generate `T=exp(r)`, solve `exp(x)−T=0`, compare root with `log(T)`. Near T≈1 use `expm1/log1p` to reduce cancellation.
 
-### 18.4. Kiểm solver Newton
+### 18.4. Testing Newton Solvers
 
-Chọn f=x³−x−1 với nghiệm thực ≈1.324717957244746. Dùng nhiều seed trong [0,2] nhưng **không bắt mọi seed phải trả cùng một trạng thái**. Một vài seed có thể `STAGNATED` sát nghiệm vì giới hạn double; vẫn phải gắn nhãn đúng, kiểm x và residual theo oracle độc lập để chẩn đoán. Không biến `STAGNATED` thành `HEURISTIC_CONVERGED`.
+Pick f=x³−x−1 with real root ≈1.324717957244746. Try many seeds in [0,2] while **not forcing every seed to return the exact same status**. Some seeds may hit `STAGNATED` right beside the root due to double limits; still label honestly, verify x and residual against an independent oracle for diagnostics. Never rewrite `STAGNATED` into `HEURISTIC_CONVERGED`.
 
-### 18.5. Kiểm biến đổi scale
+### 18.5. Scale Transformation Checks
 
-Nhân f với c≠0 không làm đổi nghiệm. Nếu đổi c làm kết luận từ residual-only đảo ngược, cần xem lại việc chọn tolF. Với phương trình tuyến tính, kiểm scale từng hàng và normwise backward error.
+Multiplying f by c≠0 leaves roots unchanged. If scaling c flips a residual-only verdict, revisit tolF selection. For linear systems, test row scaling and normwise backward error.
 
-### 18.6. Kiểm hai cách tính residual
+### 18.6. Comparing Two Residual Formulations
 
-Với p(x)=(x−1)², so:
+For p(x)=(x−1)², compare:
 
 - `(x−1)*(x−1)`;
 - `x*x−2*x+1`.
 
-Nếu hai kết quả lệch tương đối lớn, cảnh báo cancellation. Có thể bổ sung BigDecimal/interval với dữ liệu đầu vào được bảo toàn chính xác.
+If the two differ substantially in relative terms, warn of cancellation. BigDecimal/intervals with exact input preservation can supplement when needed.
 
-## 19. Bảng trường hợp biên
+## 19. Edge Cases Table
 
-| Tình huống | Diễn giải cần đúng |
+| Situation | Proper interpretation |
 |---|---|
-| f=10^-15(x−10^6), x̂=0 | Residual nhỏ, error rất lớn |
-| f=10^12(x−1), x̂≈1+10^-9 | Residual lớn, error có thể nhỏ |
-| f=(x−1)² gần1 | Residual bậc hai, error bậc một |
-| f=(x−1)² trên [0,2] | SAME_SIGN nhưng tồn tại nghiệm |
-| f=(x−2)(x−5) | Hai nghiệm, phải chọn đúng nhánh |
-| p=x²−2x+1 gần1 | Dạng khai triển có thể trả0 giả |
-| exp(x)−1, log(1+x) với x rất nhỏ | Dùng expm1/log1p |
-| A=diag(1,10^-12), x̂=(1,1000) | Residual≈10^-9, error999 |
-| κ(A)≈10^12 | Backward error nhỏ không đủ xác nhận forward error |
-| 1+1e-20 trong double | Không đổi dù có bước toán học |
-| Hai double kề nhau có root thực ở giữa | STAGNATED, không tự chứng nhận |
-| f=1/(x−1) trên [0,2] | Đổi dấu nhưng gián đoạn, không có root |
-| f=x²−3 trên [1,2] | Bisection có bound theo bracket |
-| Newton x³−2x+2 seed0 | Chu kỳ 0↔1 |
-| Newton đạo hàm0 | Không chia; fallback |
-| f/df trả NaN/Infinity | NONFINITE hoặc invalid-domain |
-| maxIter rất nhỏ | MAX_ITER |
-| Nghiệm gần0 | Không dùng relative-only |
-| Noise của dữ liệu lớn | Residual cực nhỏ không tăng độ chính xác vật lý |
+| f=10^-15(x−10^6), x̂=0 | Tiny residual, huge error |
+| f=10^12(x−1), x̂≈1+10^-9 | Large residual, error can be small |
+| f=(x−1)² near 1 | Quadratic residual, linear error |
+| f=(x−1)² on [0,2] | SAME_SIGN yet root exists |
+| f=(x−2)(x−5) | Two roots, must select right branch |
+| p=x²−2x+1 near 1 | Expanded form can return false 0 |
+| exp(x)−1, log(1+x) for tiny x | Use expm1/log1p |
+| A=diag(1,10^-12), x̂=(1,1000) | Residual≈10^-9, error 999 |
+| κ(A)≈10^12 | Small backward error insufficient for forward error |
+| 1+1e-20 in double | Unchanged despite mathematical step |
+| Adjacent doubles bracketing a real root | STAGNATED, not self-certified |
+| f=1/(x−1) on [0,2] | Sign change across discontinuity, no root |
+| f=x²−3 on [1,2] | Bisection has bracket-based bound |
+| Newton x³−2x+2 seed 0 | Cycle 0↔1 |
+| Newton derivative 0 | Do not divide; fallback |
+| f/df returns NaN/Infinity | NONFINITE or invalid-domain |
+| Very small maxIter | MAX_ITER |
+| Root near 0 | Do not use relative-only |
+| High data noise | Tiny residual does not improve physical accuracy |
 
-## 20. Những lỗi dễ gây hội tụ giả
+## 20. Pitfalls Causing False Convergence
 
-### Lỗi 1 — Chỉ nhìn residual nhỏ
+### Pitfall 1 — Looking Only at Small Residual
 
-Hàm phẳng có thể cho residual10^-9 khi error x=10^6.
+A flat function can give residual 10^-9 when x error is 10^6.
 
-### Lỗi 2 — Chỉ nhìn bước nhỏ
+### Pitfall 2 — Looking Only at Small Step
 
-Bước có thể nhỏ vì làm tròn hoặc bị clamp.
+The step can be small due to rounding or clamping.
 
-### Lỗi 3 — Dùng residualOK OR stepOK
+### Pitfall 3 — Using residualOK OR stepOK
 
-Một trong hai phép kiểm sai vẫn khiến status thành công.
+One fooled check still marks status as success.
 
-### Lỗi 4 — Gọi fHat(x)==0 là root toán học
+### Pitfall 4 — Calling fHat(x)==0 a Mathematical Root
 
-Kết quả floating có thể bằng0 do cancellation.
+Floating-point evaluation can hit 0 due to cancellation.
 
-### Lỗi 5 — Không kiểm nghiệm bội
+### Pitfall 5 — Failing to Check Multiple Roots
 
-Residual giảm nhanh hơn error; derivative tại nghiệm có thể bằng0.
+Residuals shrink faster than error; derivative at the root can be 0.
 
-### Lỗi 6 — Không kiểm đúng nhánh
+### Pitfall 6 — Failing to Check the Right Branch
 
-Nghiệm khác vẫn cho residual0 nhưng có thể ngoài miền yêu cầu.
+Another root still gives 0 residual yet lies outside the required domain.
 
-### Lỗi 7 — Dùng ngưỡng fTol tuyệt đối cho mọi scale
+### Pitfall 7 — Using Absolute fTol for Every Scale
 
-Nhân f với hệ số không đổi nghiệm nhưng làm đổi residual.
+Multiplying f by a factor leaves roots unchanged while shifting residuals.
 
-### Lỗi 8 — Dùng derivative tại một điểm làm chặn toàn đoạn
+### Pitfall 8 — Using Derivative at One Point as an Interval Bound
 
-Bound error cần giả thiết `|f'|≥m>0` trên đoạn liên quan.
+Error bounds need `|f'|≥m>0` across the whole relevant segment.
 
-### Lỗi 9 — Không kiểm độ điều kiện κ(A)
+### Pitfall 9 — Failing to Check Condition Number κ(A)
 
-Hệ κ lớn có thể có residual nhỏ và nghiệm sai lớn.
+High-κ systems can have tiny residuals and huge solution errors.
 
-### Lỗi 10 — Coi backward η nhỏ là forward error nhỏ
+### Pitfall 10 — Treating Small Backward η as Small Forward Error
 
-Hai khái niệm khác nhau khi input nhạy.
+Two distinct concepts when inputs are sensitive.
 
-### Lỗi 11 — Bình phương κ bằng normal equations mà không cân nhắc
+### Pitfall 11 — Squaring κ via Normal Equations Unwittingly
 
-Least squares kém điều kiện nên xem xét QR/SVD.
+Ill-conditioned least squares should consider QR/SVD.
 
-### Lỗi 12 — Đánh giá r=b−Ax bằng precision không đủ
+### Pitfall 12 — Evaluating r=b−Ax with Insufficient Precision
 
-Sai số residual cũng cần kiểm khi các thành phần lớn triệt tiêu.
+Residual computation itself needs checks when large components cancel.
 
-### Lỗi 13 — Chỉ dùng đúng một cách tính f trong test
+### Pitfall 13 — Using Only One Expression for f in Tests
 
-Một oracle dùng chung công thức cancellation có thể bỏ lọt lỗi.
+An oracle sharing the same canceling formula can let bugs slip through.
 
-### Lỗi 14 — Cho rằng Horner sửa mọi triệt tiêu
+### Pitfall 14 — Assuming Horner Fixes All Cancellation
 
-Không đúng gần nghiệm bội và dữ liệu gần suy biến.
+Not true near multiple roots or near-singular data.
 
-### Lỗi 15 — Không dùng expm1/log1p khi thích hợp
+### Pitfall 15 — Failing to Use expm1/log1p When Appropriate
 
-Có thể mất chữ số có nghĩa gần0.
+Can lose significant digits near 0.
 
-### Lỗi 16 — Quên kiểm NaN/Infinity
+### Pitfall 16 — Forgetting NaN/Infinity Checks
 
-Các phép so với NaN thường cho false, làm bỏ qua kiểm dừng.
+Comparisons with NaN usually yield false, silently skipping stop checks.
 
-### Lỗi 17 — Xem Double.MIN_VALUE là epsilon tại1
+### Pitfall 17 — Treating Double.MIN_VALUE as Epsilon at 1
 
-Sai; dùng `Math.ulp(1.0)` để hiểu bước biểu diễn.
+Wrong; use `Math.ulp(1.0)` for representable step spacing.
 
-### Lỗi 18 — Vẫn lặp khi newX==oldX
+### Pitfall 18 — Continuing Loops When newX==oldX
 
-Nếu chưa đạt bound, phải STAGNATED thay vì lặp vô hạn.
+Without a met bound, return STAGNATED instead of looping indefinitely.
 
-### Lỗi 19 — Kết luận đổi dấu luôn có nghiệm
+### Pitfall 19 — Concluding Sign Change Always Means a Root
 
-Thiếu giả thiết liên tục, ví dụ 1/(x−1).
+Lacks continuity assumption, e.g., 1/(x−1).
 
-### Lỗi 20 — Kết luận không đổi dấu là vô nghiệm
+### Pitfall 20 — Concluding No Sign Change Means No Root
 
-Nghiệm bội chẵn có thể không đổi dấu.
+Even-multiplicity roots may not change sign.
 
-### Lỗi 21 — Quên xét f(a)==0 hoặc f(b)==0
+### Pitfall 21 — Forgetting to Check f(a)==0 or f(b)==0
 
-Nghiệm có thể nằm ở đầu mút theo phép đánh giá.
+A root may sit at an endpoint per evaluation.
 
-### Lỗi 22 — Midpoint `(a+b)/2` có thể overflow
+### Pitfall 22 — Midpoint `(a+b)/2` Overflowing
 
-Với b-a hữu hạn, dùng `a+(b-a)/2`; input cực trị cần guard riêng.
+For finite b-a, use `a+(b-a)/2`; extreme inputs need dedicated guards.
 
-### Lỗi 23 — Nhân f(a)*f(b) để kiểm đổi dấu
+### Pitfall 23 — Multiplying f(a)*f(b) to Check Sign Change
 
-Có thể overflow/underflow; so dấu sau khi kiểm hữu hạn.
+Can overflow/underflow; compare signs after checking finiteness.
 
-### Lỗi 24 — Chia Newton cho derivative0
+### Pitfall 24 — Dividing by Zero Derivative in Newton
 
-Phải fallback hoặc báo lỗi.
+Must fall back or report an error.
 
-### Lỗi 25 — Bỏ qua chu kỳ Newton
+### Pitfall 25 — Ignoring Newton Cycles
 
-f=x³−2x+2, seed0 tạo 0→1→0.
+f=x³−2x+2, seed 0 produces 0→1→0.
 
-### Lỗi 26 — Hết maxIter nhưng vẫn trả CONVERGED
+### Pitfall 26 — Returning CONVERGED When maxIter Runs Out
 
-Trạng thái phải là MAX_ITER nếu chưa đạt tiêu chí phù hợp.
+Status must be MAX_ITER if criteria were not met.
 
-### Lỗi 27 — Chia relative error cho x*=0
+### Pitfall 27 — Dividing Relative Error by x*=0
 
-Định nghĩa không hợp lệ, cần absolute tolerance.
+Invalid definition, requires absolute tolerance.
 
-### Lỗi 28 — Chọn aTol nhỏ hơn khả năng biểu diễn double
+### Pitfall 28 — Choosing aTol Smaller Than Double Resolution
 
-Có thể stagnate ở precision hiện tại.
+Can stagnate at current precision.
 
-### Lỗi 29 — Không tách noise dữ liệu và error thuật toán
+### Pitfall 29 — Failing to Separate Data Noise from Algorithm Error
 
-Không thể dùng nhiều vòng hơn để tạo thông tin chính xác hơn dữ liệu.
+More iterations cannot conjure precision beyond the input data.
 
-### Lỗi 30 — In nhiều chữ số rồi coi là error bound
+### Pitfall 30 — Printing Many Digits as an Error Bound
 
-Format output khác với chứng minh sai số.
+Output formatting differs from error proof.
 
-### Lỗi 31 — Không trả status
+### Pitfall 31 — Omitting Status
 
-Một số x không cho biết solver đã chứng nhận, heuristic hay thất bại.
+A bare number x does not tell whether the solver certified, heuristically converged, or failed.
 
-### Lỗi 32 — Không kiểm bước Newton có nằm trong miền
+### Pitfall 32 — Failing to Check Whether Newton Steps Stay in Domain
 
-Bước ngoài miền có thể sang nghiệm khác hoặc làm f không xác định.
+Stepping out of domain can land on another root or make f undefined.
 
-### Lỗi 33 — Nhầm test ngẫu nhiên với chứng minh tất cả input
+### Pitfall 33 — Confusing Randomized Tests with Universal Proof
 
-Test chỉ xác nhận các case đã chạy và bất biến triển khai.
+Tests only verify exercised cases and implementation invariants.
 
-### Lỗi 34 — Chuyển dữ liệu đã mất bit sang BigDecimal rồi nghĩ đã phục hồi
+### Pitfall 34 — Passing Already-Truncated Double into BigDecimal Thinking Data Is Recovered
 
-Phải lưu dữ liệu gốc đúng precision từ đầu.
+Original data must be stored at exact precision from the outset.
 
-### Lỗi 35 — Không kiểm ổn định của residual tính lại
+### Pitfall 35 — Failing to Check Stability of Re-Evaluated Residuals
 
-Có thể đánh giá sai ở cả bước giải lẫn bước hậu kiểm.
+Errors can hide in both solving and postcondition checking.
 
-### Lỗi 36 — Quên giới hạn tài nguyên và xử lý lỗi rõ
+### Pitfall 36 — Forgetting Resource Caps and Clear Error Handling
 
-Cần maxIterations/evaluations/time/precision và thông điệp chính xác.
+Need maxIterations/evaluations/time/precision and accurate messages.
 
-## 21. Bài tập có đáp án
+## 21. Exercises with Answers
 
-### Bài 1 — Sai số tiến
+### Exercise 1 — Forward Error
 
 x*=100, x̂=100.01, forward error?
 
-**Đáp án:** 0.01.
+**Answer:** 0.01.
 
-### Bài 2 — Sai số tương đối
+### Exercise 2 — Relative Error
 
-Cùng bài1, relative error?
+Same as Exercise 1, relative error?
 
-**Đáp án:** 0.01/100=10^-4.
+**Answer:** 0.01/100=10^-4.
 
-### Bài 3 — Nghiệm0
+### Exercise 3 — Zero Root
 
-Relative error `|x̂−x*|/|x*|` có nghĩa khi x*=0 không?
+Is relative error `|x̂−x*|/|x*|` meaningful when x*=0?
 
-**Đáp án:** Không; chia0.
+**Answer:** No; divides by 0.
 
-### Bài 4 — Hàm phẳng
+### Exercise 4 — Flat Function
 
 `f=10^-15(x−10^6)`, x̂=0, residual?
 
-**Đáp án:** 10^-9.
+**Answer:** 10^-9.
 
-### Bài 5 — Error hàm phẳng
+### Exercise 5 — Flat Function Error
 
-Cùng bài4, error x?
+Same as Exercise 4, error in x?
 
-**Đáp án:** 10^6.
+**Answer:** 10^6.
 
-### Bài 6 — Hệ số scale
+### Exercise 6 — Scale Factor
 
-Nhân f với10^9 có đổi nghiệm không?
+Does multiplying f by 10^9 change the root?
 
-**Đáp án:** Không (với hệ số khác0), nhưng residual nhân10^9.
+**Answer:** No (for nonzero factor), yet residual scales by 10^9.
 
-### Bài 7 — Chặn đạo hàm
+### Exercise 7 — Derivative Bound
 
-|f'|≥2 trên đoạn chứa x̂,x*, residual≤10^-6, error≤?
+|f'|≥2 on segment containing x̂,x*, residual≤10^-6, error≤?
 
-**Đáp án:** 5×10^-7.
+**Answer:** 5×10^-7.
 
-### Bài 8 — Nghiệm bội
+### Exercise 8 — Multiple Root
 
-f=(x−1)², x̂=1.001, residual xấp xỉ?
+f=(x−1)², x̂=1.001, approximate residual?
 
-**Đáp án:** 10^-6.
+**Answer:** 10^-6.
 
-### Bài 9 — Error nghiệm bội
+### Exercise 9 — Multiple Root Error
 
-Cùng bài8, error x?
+Same as Exercise 8, error in x?
 
-**Đáp án:** 10^-3.
+**Answer:** 10^-3.
 
-### Bài 10 — Derivative nghiệm bội
+### Exercise 10 — Multiple Root Derivative
 
-f'(1) của (x−1)²?
+f'(1) of (x−1)²?
 
-**Đáp án:** 0.
+**Answer:** 0.
 
-### Bài 11 — Bracket nghiệm bội
+### Exercise 11 — Multiple Root Bracket
 
-f=(x−1)² có đổi dấu trên [0,2] không?
+Does f=(x−1)² change sign on [0,2]?
 
-**Đáp án:** Không, dù tồn tại nghiệm1.
+**Answer:** No, even though root 1 exists.
 
-### Bài 12 — Số điều kiện ma trận
+### Exercise 12 — Matrix Condition Number
 
 A=diag(1,10^-12), κ∞?
 
-**Đáp án:** 10^12.
+**Answer:** 10^12.
 
-### Bài 13 — Residual hệ
+### Exercise 13 — System Residual
 
-A ở bài12, x̂=(1,1000), b=(1,10^-12), ||r||∞?
+A from Exercise 12, x̂=(1,1000), b=(1,10^-12), ||r||∞?
 
-**Đáp án:** 9.99×10^-10.
+**Answer:** 9.99×10^-10.
 
-### Bài 14 — Error hệ
+### Exercise 14 — System Error
 
-Nghiệm đúng (1,1), x̂=(1,1000), error infinity?
+Exact solution (1,1), x̂=(1,1000), infinity error?
 
-**Đáp án:** 999.
+**Answer:** 999.
 
-### Bài 15 — Backward eta
+### Exercise 15 — Backward Eta
 
 `||r||=9.99e-10, ||A||=1, ||x̂||=1000, ||b||=1`, eta?
 
-**Đáp án:** khoảng9.980×10^-13.
+**Answer:** roughly 9.980×10^-13.
 
-### Bài 16 — Backward accuracy đủ chưa?
+### Exercise 16 — Is Backward Accuracy Enough?
 
-η≈10^-12, κ≈10^12 có bảo đảm forward error nhỏ?
+Do η≈10^-12 and κ≈10^12 guarantee small forward error?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 17 — Cancellation
+### Exercise 17 — Cancellation
 
-p=(x−1)² nên đánh giá gần x=1 theo dạng nào?
+Which form should p=(x−1)² be evaluated in near x=1?
 
-**Đáp án:** dạng nhân tử có thể ổn định hơn x²−2x+1.
+**Answer:** factored form can be more stable than x²−2x+1.
 
-### Bài 18 — exp gần0
+### Exercise 18 — exp Near 0
 
-Dùng hàm nào cho exp(x)−1 gần0?
+Which function for exp(x)−1 near 0?
 
-**Đáp án:** `Math.expm1(x)`.
+**Answer:** `Math.expm1(x)`.
 
-### Bài 19 — log gần0
+### Exercise 19 — log Near 0
 
-Dùng hàm nào cho log(1+x) gần0?
+Which function for log(1+x) near 0?
 
-**Đáp án:** `Math.log1p(x)`.
+**Answer:** `Math.log1p(x)`.
 
-### Bài 20 — ULP
+### Exercise 20 — ULP
 
-`Math.ulp(1.0)` khoảng bao nhiêu?
+Approximately how much is `Math.ulp(1.0)`?
 
-**Đáp án:** 2.220446049250313×10^-16.
+**Answer:** 2.220446049250313×10^-16.
 
-### Bài 21 — Stagnation
+### Exercise 21 — Stagnation
 
-`1.0+1e-20==1.0` là true hay false trong double?
+Is `1.0+1e-20==1.0` true or false in double?
 
-**Đáp án:** true, không chứng minh đã đạt nghiệm.
+**Answer:** true, does not prove root reached.
 
-### Bài 22 — IVT
+### Exercise 22 — IVT
 
-Đổi dấu có đảm bảo nghiệm nếu hàm không liên tục không?
+Does sign change guarantee a root if the function is discontinuous?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 23 — Đổi dấu qua gián đoạn
+### Exercise 23 — Sign Change Across Discontinuity
 
-`1/(x−1)` có nghiệm trong [0,2] không?
+Does `1/(x−1)` have a root in [0,2]?
 
-**Đáp án:** Không, dù endpoint trái dấu.
+**Answer:** No, even though endpoints have opposite signs.
 
-### Bài 24 — Bracket bound
+### Exercise 24 — Bracket Bound
 
-Khoảng dài 2×10^-5, midpoint error bound?
+Interval length 2×10^-5, midpoint error bound?
 
-**Đáp án:** 10^-5 tới một nghiệm được giữ trong bracket.
+**Answer:** 10^-5 to a root enclosed in the bracket.
 
-### Bài 25 — Newton cycle
+### Exercise 25 — Newton Cycle
 
-f=x³−2x+2, seed0, hai bước tiếp?
+f=x³−2x+2, seed 0, next two steps?
 
-**Đáp án:** 1 rồi0.
+**Answer:** 1 then 0.
 
-### Bài 26 — Derivative0
+### Exercise 26 — Zero Derivative
 
-Newton có thể chia f/f' khi f'=0 không?
+Can Newton divide f/f' when f'=0?
 
-**Đáp án:** Không; cần fallback/return failure.
+**Answer:** No; needs fallback/failure return.
 
-### Bài 27 — AND/OR
+### Exercise 27 — AND/OR
 
-Tại sao dùng `residualOK || stepOK` nguy hiểm?
+Why is `residualOK || stepOK` dangerous?
 
-**Đáp án:** chỉ một phép kiểm lỏng có thể báo success giả.
+**Answer:** a single fooled check can report false success.
 
-### Bài 28 — MAX_ITER
+### Exercise 28 — MAX_ITER
 
-Hết số vòng mà không đạt bound, trả status gì?
+Iterations exhausted before meeting bound, which status?
 
-**Đáp án:** MAX_ITER.
+**Answer:** MAX_ITER.
 
-### Bài 29 — Sai nhánh
+### Exercise 29 — Wrong Branch
 
-f=(x−2)(x−5), miền cần [4,6]; nhận x≈2 vì residual0?
+f=(x−2)(x−5), needed domain [4,6]; accept x≈2 because residual is 0?
 
-**Đáp án:** Không; phải chọn nghiệm5.
+**Answer:** No; must select root 5.
 
-### Bài 30 — Độ chính xác mô hình
+### Exercise 30 — Model Accuracy
 
-Dữ liệu chỉ đáng tin tới0.01, residual10^-15 có tăng độ chính xác vật lý?
+Data reliable only to 0.01; does residual 10^-15 increase physical accuracy?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 31 — Precision
+### Exercise 31 — Precision
 
-BigDecimal nhận một double đã sai có khôi phục dữ liệu ban đầu không?
+Does BigDecimal given an already-wrong double recover the original data?
 
-**Đáp án:** Không, cần đầu vào chính xác từ đầu.
+**Answer:** No, exact input is required from the start.
 
-### Bài 32 — Kết quả STAGNATED gần nghiệm
+### Exercise 32 — STAGNATED Result Near Root
 
-Có nên tự đổi status STAGNATED thành CONVERGED vì x gần oracle trong một test không?
+Should STAGNATED be rewritten as CONVERGED simply because x is close to an oracle in one test?
 
-**Đáp án:** Không; test chỉ xác nhận sai số trên case đó, status vẫn phản ánh lý do dừng của solver.
+**Answer:** No; the test only verifies error on that case, while status still reflects why the solver stopped.
 
-## 22. Checklist chẩn đoán
+## 22. Diagnostic Checklist
 
-1. Đã xác định nghiệm/nhánh ứng dụng cần?
-2. Đã kiểm miền xác định?
-3. Đã phân biệt forward error, residual, backward error?
-4. Nếu nghiệm gần0, đã chọn absolute tolerance?
-5. Residual có được scale đúng đơn vị không?
-6. Đã đánh giá f bằng công thức ổn định chưa?
-7. Đã kiểm cancellation/underflow/overflow?
-8. Đã thử residual bằng biểu thức độc lập?
-9. Có xem đạo hàm/độ nhạy gần nghiệm?
-10. Bound |f|/m có giả thiết |f'|≥m trên cả đoạn?
-11. Có kiểm nghiệm bội với derivative0?
-12. Có kiểm đúng nhánh khi đa nghiệm?
-13. Có chặn `step` và `residual` **đồng thời**?
-14. Có phân biệt heuristic và chứng nhận toán học?
-15. Có kiểm `Math.ulp(x)` khi tolerance rất nhỏ?
-16. Nếu newX==oldX, có báo STAGNATED khi chưa đủ bound?
-17. Có kiểm NaN/Infinity?
-18. Có giới hạn maxIter, số lần gọi f và thời gian?
-19. Bisection có kiểm liên tục/đổi dấu?
-20. SAME_SIGN có được hiểu chỉ là không có bracket?
-21. Bisection có kiểm f tại midpoint hữu hạn?
-22. Khi midpoint kề endpoint, có dừng rõ ràng?
-23. Có lưu bracket và halfWidth?
-24. Newton có chặn bước ngoài miền và derivative0?
-25. Có kiểm chu kỳ 0→1→0?
-26. Với hệ Ax=b, có tính `||r||` và backward eta?
-27. Có ước lượng κ(A) để hiểu error?
-28. Có tránh hứa forward accuracy chỉ từ residual nhỏ?
-29. Có xem lại precision dùng để tính residual hệ?
-30. Có so với oracle nghiệm biết trước?
-31. Có thử nghiệm đa thức khai triển vs nhân tử?
-32. Có thử expm1/log1p gần0?
-33. Có thử sign bracket ở hàm gián đoạn?
-34. Có thử ngưỡng quá chặt, maxIter nhỏ và double liền kề?
-35. Có báo status và lý do không hội tụ?
-36. Có xem giới hạn noise dữ liệu/mô hình trước khi hứa chữ số?
+1. Identified the root/branch required by the application?
+2. Checked the function's domain?
+3. Distinguished forward error, residual, and backward error?
+4. Selected absolute tolerance when roots can be near 0?
+5. Scaled residuals properly in the right units?
+6. Evaluated f using a numerically stable formula?
+7. Checked for cancellation/underflow/overflow?
+8. Verified residuals with an independent expression?
+9. Checked derivatives/sensitivity near the root?
+10. Ensured bound |f|/m assumes |f'|≥m across the whole segment?
+11. Checked for multiple roots with zero derivative?
+12. Verified the right branch when multiple roots exist?
+13. Required `step` and `residual` **simultaneously**?
+14. Distinguished heuristics from mathematical certification?
+15. Checked `Math.ulp(x)` when tolerances are tiny?
+16. If newX==oldX, reported STAGNATED when bounds are unmet?
+17. Checked for NaN/Infinity?
+18. Capped maxIter, f call counts, and execution time?
+19. Checked continuity/sign change in bisection?
+20. Understood SAME_SIGN means only lack of a bracket?
+21. Verified f at midpoint is finite in bisection?
+22. Stopped cleanly when midpoint is adjacent to an endpoint?
+23. Recorded bracket and halfWidth?
+24. Guarded Newton against leaving domain and zero derivative?
+25. Checked for cycles like 0→1→0?
+26. For systems Ax=b, computed `||r||` and backward eta?
+27. Estimated κ(A) to understand error?
+28. Avoided promising forward accuracy from small residual alone?
+29. Checked precision used when computing system residuals?
+30. Compared against known-root oracles?
+31. Tested expanded vs. factored polynomials?
+32. Tested expm1/log1p near 0?
+33. Tested sign brackets on discontinuous functions?
+34. Tested overly tight tolerances, small maxIter, and adjacent doubles?
+35. Reported status and non-convergence reasons?
+36. Respected data/model noise limits before promising digit accuracy?
 
-**Kết luận:** Một kết quả số “có vẻ hội tụ” chỉ đáng tin khi **nhánh nghiệm hợp lệ, residual được tính ổn định và đúng scale, độ nhạy được kiểm tra, trạng thái dừng được hiểu đúng**, và — nếu ứng dụng đòi hỏi — có **chặn sai số nghiệm**. Residual nhỏ, backward error nhỏ, hoặc `xNew==xOld` **đều chưa đủ** để kết luận forward error nhỏ. Bracket với giả thiết liên tục/dấu đúng cho chặn theo độ rộng; các thuật toán nhanh như Newton phải có bảo vệ và status trung thực; với hệ kém điều kiện, luôn báo giới hạn chất lượng thay vì chỉ báo một con số đẹp.
+**Conclusion:** A numerical result that “appears converged” is trustworthy only when **the root branch is valid, the residual is computed stably and scaled properly, sensitivity has been checked, stopping status is interpreted accurately**, and — when the application demands it — there is a **root error bound**. Small residual, small backward error, or `xNew==xOld` **are none of them sufficient** to conclude small forward error. Brackets with valid continuity/sign assumptions provide width-based bounds; fast algorithms like Newton require safeguards and honest statuses; for ill-conditioned systems, always report quality limits instead of merely printing a pretty number.

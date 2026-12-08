@@ -1,143 +1,143 @@
-# Thuật toán, chương trình và thiết bị tính toán không phải là một khái niệm
+# Algorithms, Programs, and Computing Devices Are Not the Same Concept
 
-> **Chương:** Mô hình tính toán  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với chương trình chạy trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Models of Computation  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to programs running on operating systems, networks, databases, and real-world problems.
 
-Khi dùng điện thoại để tìm đường, ta thường nói “máy tính toán đường đi”. Nhưng ở đây có ít nhất ba câu hỏi khác nhau: **phương pháp nào được dùng để tìm đường?**, **phần mềm nào hiện thực phương pháp đó?**, và **thiết bị nào thực thi phần mềm?**. Trả lời mỗi câu hỏi cần một khái niệm riêng.
+When using a phone for navigation, people often say "the device computes the route." Yet at least three different questions are involved here: **which method is used to find the route?**, **which software implements that method?**, and **which device executes the software?**. Answering each question requires a distinct concept.
 
-Một **thuật toán** mô tả cách giải quyết vấn đề bằng các bước có quy tắc; một **chương trình** biểu diễn các chỉ dẫn có thể được thực thi trong môi trường phần mềm xác định; còn một **thiết bị tính toán** là hệ thống vật lý thực hiện những phép biến đổi thông tin theo cơ chế của nó. Ba thứ liên quan chặt chẽ nhưng **không đồng nhất**. Việc phân biệt chúng giúp học đúng bản chất của thuật toán, hiểu tại sao cùng mã nguồn có thể chạy khác nhau trên những máy khác nhau, và xác định nguyên nhân khi hệ thống cho kết quả sai hoặc chạy chậm.
+An **algorithm** describes how to solve a problem through rule-governed steps; a **program** expresses instructions executable in a specific software environment; and a **computing device** is the physical system carrying out those information transformations according to its mechanisms. The three are closely related yet **not identical**. Distinguishing them helps learners grasp the true nature of algorithms, understand why the same source code can behave differently on different machines, and pinpoint causes when a system produces wrong outputs or runs slowly.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **bài toán, đặc tả, thuật toán, chương trình, quá trình thực thi, thiết bị tính toán** và **mô hình tính toán**.
-2. Dùng một bài toán cụ thể để tách các bước thuật toán khỏi mã nguồn, ngôn ngữ lập trình và CPU.
-3. Giải thích được quan hệ “một bài toán – nhiều thuật toán”, “một thuật toán – nhiều cách cài đặt”, “một chương trình – nhiều lần chạy/môi trường”.
-4. Phân tích ba tầng **tính đúng đắn của phương pháp**, **tính đúng đắn của triển khai** và **điều kiện vận hành thực tế**.
-5. Phân biệt phép đếm bước trừu tượng, thời gian thực thi, bộ nhớ, năng lượng và chi phí I/O.
-6. Liên hệ với hệ điều hành, mạng, cơ sở dữ liệu, máy ảo, trình thông dịch và các loại thiết bị tính toán.
+1. Distinguish **problem, specification, algorithm, program, execution, computing device**, and **model of computation**.
+2. Use a concrete problem to separate algorithmic steps from source code, programming languages, and CPUs.
+3. Explain the relationships "one problem – many algorithms," "one algorithm – many implementations," and "one program – many runs/environments."
+4. Analyze three layers: **correctness of the method**, **correctness of implementation**, and **real operational conditions**.
+5. Distinguish abstract step counts, execution time, memory, energy, and I/O costs.
+6. Connect these ideas to operating systems, networks, databases, virtual machines, interpreters, and types of computing devices.
 
-## 1. Bắt đầu từ bài toán, trước khi có thuật toán
+## 1. Starting from the Problem, Before Any Algorithm
 
-Xét yêu cầu: “Tìm **ước chung lớn nhất** của hai số nguyên không âm \(a,b\), với điều kiện không đồng thời bằng 0”.
+Consider the requirement: "Find the **greatest common divisor** of two non-negative integers \(a,b\), not both zero."
 
-Đó là một **bài toán**. Để làm rõ, ta viết **đặc tả** (*specification*):
+That is a **problem**. To make it precise, we write a **specification**:
 
-| Thành phần | Quy định |
+| Component | Requirement |
 |---|---|
-| Đầu vào | Hai số nguyên không âm \(a,b\) |
-| Tiền điều kiện | \(a\ge0,\ b\ge0,\ a+b>0\) |
-| Đầu ra | Số nguyên dương \(d=\gcd(a,b)\) |
-| Tính đúng đắn | \(d\) chia hết cả \(a\) và \(b\); mọi ước chung dương của \(a,b\) đều không lớn hơn \(d\) |
-| Trường hợp biên | \(\gcd(a,0)=a\) khi \(a>0\), và \(\gcd(0,b)=b\) khi \(b>0\) |
-| Ngoài miền | Cặp \((0,0)\) và số âm không thuộc phạm vi đặc tả này |
+| Input | Two non-negative integers \(a,b\) |
+| Precondition | \(a\ge0,\ b\ge0,\ a+b>0\) |
+| Output | Positive integer \(d=\gcd(a,b)\) |
+| Correctness | \(d\) divides both \(a\) and \(b\); every positive common divisor of \(a,b\) is at most \(d\) |
+| Edge cases | \(\gcd(a,0)=a\) when \(a>0\), and \(\gcd(0,b)=b\) when \(b>0\) |
+| Out of domain | Pair \((0,0)\) and negative integers are outside the scope of this specification |
 
-Một đặc tả nói **cần tính cái gì và thế nào mới được xem là đúng**. Nó không quyết định cách tính. Ta có thể liệt kê các ước của từng số rồi tìm ước chung lớn nhất, hoặc dùng **thuật toán Euclid** nhanh gọn hơn. Cả hai đều có thể đáp ứng cùng đặc tả.
+A specification tells **what needs to be computed and what counts as right**. It does not dictate how to compute it. We could list all divisors of each number and find the largest common one, or use the faster, cleaner **Euclidean algorithm**. Both can satisfy the same specification.
 
-Điều này cho thấy **bài toán không phải thuật toán**. Tương tự, “sắp xếp một dãy số theo thứ tự tăng dần” là bài toán; sắp xếp chèn, sắp xếp trộn và sắp xếp nhanh là những phương pháp giải khác nhau, mỗi phương pháp có yêu cầu và chi phí riêng.
+This shows **a problem is not an algorithm**. Similarly, "sort a sequence of numbers in ascending order" is a problem; insertion sort, merge sort, and quicksort are different solution methods, each with its own requirements and costs.
 
-## 2. Phân biệt sáu khái niệm thường bị trộn lẫn
+## 2. Distinguishing Six Commonly Confused Concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ về ƯCLN |
+| Concept | Main question | GCD example |
 |---|---|---|
-| **Bài toán** (*problem*) | Muốn đạt kết quả gì? | Tìm ƯCLN của \(a,b\) |
-| **Đặc tả** (*specification*) | Đầu vào hợp lệ, đầu ra đúng là gì? | \(\gcd(a,b)\) theo các điều kiện ở mục 1 |
-| **Thuật toán** (*algorithm*) | Những bước trừu tượng nào biến đầu vào thành đầu ra? | Lặp phép chia lấy dư theo Euclid |
-| **Chương trình** (*program*) | Các bước ấy được diễn đạt để môi trường phần mềm thực thi như thế nào? | Hàm Python dùng `while` và `%` |
-| **Lần thực thi** (*execution*) | Chỉ dẫn đã thực sự chạy với đầu vào/trạng thái nào? | Gọi hàm với `a=48, b=18` |
-| **Thiết bị tính toán** (*computing device*) | Hệ thống vật lý nào thực hiện công việc? | Laptop, điện thoại, vi điều khiển |
+| **Problem** | What outcome do we want? | Find the GCD of \(a,b\) |
+| **Specification** | What are valid inputs and correct outputs? | \(\gcd(a,b)\) per the conditions in Section 1 |
+| **Algorithm** | Which abstract steps turn input into output? | Repeated remainder division per Euclid |
+| **Program** | How are those steps expressed for a software environment to execute? | A Python function using `while` and `%` |
+| **Execution** | With which concrete input/state did the instructions actually run? | Calling the function with `a=48, b=18` |
+| **Computing device** | Which physical system performs the work? | Laptop, smartphone, microcontroller |
 
-Thêm một khái niệm quan trọng:
+One more important concept:
 
-**Mô hình tính toán** (*model of computation*) là tập hợp các giả định và quy tắc trừu tượng về **trạng thái**, **phép toán cho phép**, **cách biến đổi trạng thái** và đôi khi **chi phí của mỗi phép toán**. Máy Turing, máy thanh ghi (RAM model), ôtômát hữu hạn và mạch Boolean là các ví dụ, mỗi mô hình thích hợp với những câu hỏi khác nhau.
+A **model of computation** is a set of abstract assumptions and rules regarding **state**, **allowed operations**, **how state changes**, and sometimes **the cost of each operation**. Turing machines, register machines (RAM model), finite automata, and Boolean circuits are examples, each suited to different questions.
 
-Ví dụ với thuật toán Euclid:
+For example, with Euclid's algorithm:
 
-- Thuật toán nói “thay cặp \((a,b)\) bằng \((b,a\bmod b)\) cho đến khi \(b=0\)”.
-- Chương trình Python quyết định cách viết vòng lặp, kiểm tra kiểu dữ liệu và trả kết quả.
-- Trình thông dịch/runtime, hệ điều hành và phần cứng phối hợp để các thao tác thực sự diễn ra.
-- Mô hình chi phí có thể coi một phép lấy dư là **một bước**, hoặc tính chi phí theo số bit của các số nguyên.
+- The algorithm says "replace pair \((a,b)\) with \((b,a\bmod b)\) until \(b=0\)."
+- The Python program decides how to write the loop, check types, and return the result.
+- The interpreter/runtime, OS, and hardware coordinate so operations actually happen.
+- A cost model might count one modulo operation as **one step**, or measure cost by the bit length of the integers.
 
-Đổi **mô hình chi phí** có thể làm phân tích thời gian khác đi; điều đó không có nghĩa thuật toán toán học đã đổi.
+Changing the **cost model** can alter the time analysis; it does not mean the mathematical algorithm changed.
 
-## 3. Thuật toán là phương pháp, chưa phải một tệp mã nguồn
+## 3. An Algorithm Is a Method, Not Yet a Source File
 
-Trong cách hiểu nhập môn, thuật toán là một **quy trình có các bước xác định rõ**, nhận dữ liệu thuộc miền đầu vào và tạo kết quả theo đặc tả. Với thuật toán giải bài toán trên mọi đầu vào hợp lệ, ta còn yêu cầu **kết thúc sau hữu hạn bước**.
+In an introductory sense, an algorithm is a **procedure with well-defined steps** taking data in an input domain and producing an output per specification. For algorithms solving a problem across all valid inputs, we also require **termination after finitely many steps**.
 
-Những thuộc tính cần xem xét:
+Properties to consider:
 
-1. **Đầu vào, đầu ra:** mỗi bước xử lý loại thông tin nào, trả về cái gì?
-2. **Tính xác định của quy tắc:** từ trạng thái hiện tại có thể biết bước tiếp theo hợp lệ là gì.
-3. **Tính hữu hạn của mô tả:** quy tắc phải được mô tả đủ ngắn gọn, rõ ràng để áp dụng.
-4. **Tính đúng đắn:** kết quả thỏa đặc tả trên mọi đầu vào hợp lệ.
-5. **Tính dừng:** quy trình hoàn tất, nếu bài toán và đặc tả yêu cầu một kết quả cuối cùng.
-6. **Chi phí:** quy trình có thể dùng bao nhiêu phép toán, bộ nhớ hoặc tài nguyên.
+1. **Inputs, outputs:** what kind of information does each step process and return?
+2. **Determinacy of rules:** from the current state, it is clear what valid next step applies.
+3. **Finiteness of description:** rules must be described concisely and clearly enough to apply.
+4. **Correctness:** outputs satisfy the specification across all valid inputs.
+5. **Termination:** the procedure finishes, if the problem and specification require a final result.
+6. **Cost:** how many operations, memory, or resources the procedure may consume.
 
-**Lưu ý về tính dừng:** một *chương trình* có thể chủ ý chạy mãi, chẳng hạn máy chủ phục vụ yêu cầu liên tục. Không nên kết luận “chương trình không dừng là không phải chương trình”; tính dừng cần đánh giá cho **tác vụ có đặc tả kết thúc**, hoặc cho từng yêu cầu cụ thể.
+**Note on termination:** a *program* may intentionally run forever, such as a server handling continuous requests. One must not conclude "a non-terminating program is not a program"; termination should be evaluated for **tasks specified to finish**, or per individual request.
 
-Thuật toán có thể được diễn đạt bằng lời tự nhiên chính xác, **mã giả**, sơ đồ luồng, hệ phương trình hoặc một ngôn ngữ hình thức. Không phải thuật toán nào cũng gắn với Python, Java, C++ hay một dòng CPU cụ thể.
+An algorithm can be expressed in precise natural language, **pseudocode**, flowcharts, equations, or a formal language. Algorithms are not inherently tied to Python, Java, C++, or a specific CPU family.
 
-### 3.1. Mã giả của thuật toán Euclid
+### 3.1. Pseudocode of Euclid's Algorithm
 
 ~~~text
 EUCLID(a, b)
-  Điều kiện: a >= 0, b >= 0, a + b > 0
-  Trong khi b != 0:
+  Condition: a >= 0, b >= 0, a + b > 0
+  While b != 0:
       r <- a mod b
       a <- b
       b <- r
-  Trả về a
+  Return a
 ~~~
 
-Đây là **mô tả thuật toán**, chưa phải chương trình hoàn chỉnh trong một ngôn ngữ cụ thể. Nó cố ý bỏ các chi tiết như cú pháp ngoại lệ, cách phân bổ biến, kiểu số nguyên của runtime và cách in kết quả.
+This is an **algorithm description**, not yet a complete program in a specific language. It intentionally omits details like exception syntax, variable allocation, runtime integer types, and output printing.
 
-### 3.2. Truy vết trên một đầu vào
+### 3.2. Tracing on an Input
 
-Tìm \(\gcd(48,18)\). Mỗi vòng lặp tính \(r=a\bmod b\), rồi cập nhật \((a,b)\leftarrow(b,r)\):
+Find \(\gcd(48,18)\). Each iteration computes \(r=a\bmod b\), then updates \((a,b)\leftarrow(b,r)\):
 
-| Trạng thái trước bước | \(a\) | \(b\) | \(r=a\bmod b\) | Trạng thái sau bước |
+| State before step | \(a\) | \(b\) | \(r=a\bmod b\) | State after step |
 |---|---:|---:|---:|---|
 | 1 | 48 | 18 | 12 | (18, 12) |
 | 2 | 18 | 12 | 6 | (12, 6) |
 | 3 | 12 | 6 | 0 | (6, 0) |
 
-Khi \(b=0\), kết quả là **6**. Chương trình chưa cần chạy để ta kiểm tra bằng tay rằng 6 chia hết cả 48 và 18, còn ước chung dương lớn hơn 6 không tồn tại.
+When \(b=0\), the result is **6**. Without running any code, we can verify by hand that 6 divides both 48 and 18, and no larger positive common divisor exists.
 
-### 3.3. Vì sao thuật toán đúng?
+### 3.3. Why Is the Algorithm Correct?
 
-Với \(b>0\), phép chia có dư cho:
+For \(b>0\), Euclidean division gives:
 
 \[
 a=qb+r,\qquad 0\le r<b.
 \]
 
-Một số \(d\) chia hết cả \(a,b\) khi và chỉ khi nó chia hết cả \(b,r=a-qb\). Do đó:
+A number \(d\) divides both \(a,b\) if and only if it divides both \(b\) and \(r=a-qb\). Therefore:
 
 \[
 \gcd(a,b)=\gcd(b,a\bmod b).
 \]
 
-Đây là **bất biến quan trọng**: thay cặp \((a,b)\) bằng \((b,a\bmod b)\) **không đổi ƯCLN**.
+This is the **crucial invariant**: replacing \((a,b)\) with \((b,a\bmod b)\) **does not change the GCD**.
 
-Mỗi khi \(b>0\), số dư mới \(r\) thỏa \(0\le r<b\). Vì \(b\) là số nguyên không âm giảm nghiêm ngặt qua những vòng liên tiếp có lấy dư, không thể giảm vô hạn mà vẫn dương. Cuối cùng \(b=0\); lúc đó \(\gcd(a,0)=a\) với \(a>0\). Thuật toán vừa **duy trì điều đúng**, vừa **có lý do để dừng**.
+Whenever \(b>0\), the new remainder \(r\) satisfies \(0\le r<b\). Because \(b\) is a non-negative integer strictly decreasing across successive remainder steps, it cannot decrease forever while staying positive. Eventually \(b=0\); at that point \(\gcd(a,0)=a\) with \(a>0\). The algorithm both **preserves correctness** and **has a reason to halt**.
 
-Đây là lập luận về **thuật toán trừu tượng**, chưa nói một chương trình cụ thể có sai kiểu, tràn số, lỗi dữ liệu hay lỗi hệ thống hay không.
+This is an argument about the **abstract algorithm**; it does not yet state whether a concrete program has type bugs, overflow, bad data, or system failures.
 
-## 4. Chương trình là cách hiện thực quy tắc để có thể chạy
+## 4. A Program Is an Implementation of Rules So They Can Run
 
-Một chương trình biểu diễn các chỉ dẫn, dữ liệu và quy ước sử dụng một **ngôn ngữ/môi trường thực thi**. Chương trình có thể triển khai một hay nhiều thuật toán, đồng thời còn chứa:
+A program expresses instructions, data, and conventions using a **language/execution environment**. A program may implement one or more algorithms, while also containing:
 
-- Kiểm tra và chuyển đổi đầu vào.
-- Giao diện người dùng, đọc/ghi tệp, gọi dịch vụ mạng.
-- Xử lý lỗi, ghi log, cấu hình và quản lý tài nguyên.
-- Đóng gói thành thư viện, ứng dụng, dịch vụ hoặc chương trình nhúng.
+- Input validation and conversion.
+- User interface, file I/O, network service calls.
+- Error handling, logging, configuration, and resource management.
+- Packaging as a library, application, service, or embedded firmware.
 
-Các phần này rất quan trọng trong sản phẩm, nhưng không phải mọi bước trong đó đều thuộc **thuật toán cốt lõi** đang được phân tích.
+These parts are essential in a product, yet not every step in them belongs to the **core algorithm** being analyzed.
 
-### 4.1. Một cài đặt Python của thuật toán Euclid
+### 4.1. A Python Implementation of Euclid's Algorithm
 
 ~~~python
 def gcd_euclid(a: int, b: int) -> int:
-    """ƯCLN của hai số nguyên không âm, không đồng thời bằng 0."""
+    """GCD of two non-negative integers, not both zero."""
     if type(a) is not int or type(b) is not int:
         raise TypeError("a and b must be integers")
     if a < 0 or b < 0 or (a == 0 and b == 0):
@@ -154,189 +154,189 @@ assert gcd_euclid(7, 0) == 7
 assert gcd_euclid(0, 7) == 7
 ~~~
 
-Trong Python, biểu thức `a, b = b, a % b` tính các biểu thức ở vế phải trước khi gán lại hai biến; nhờ đó, phép chia lấy dư sử dụng đúng `a,b` **của vòng lặp hiện tại**. Nếu tự thay thành hai lệnh gán riêng theo thứ tự sai, chương trình có thể không còn hiện thực thuật toán Euclid.
+In Python, `a, b = b, a % b` evaluates the right-hand side expressions before assigning both variables; thus the remainder uses the `a,b` **from the current iteration**. Replacing this with two separate assignments in the wrong order can break the implementation of Euclid's algorithm.
 
-Các kiểm tra đầu vào và loại ngoại lệ trong ví dụ là **quyết định thiết kế của hàm Python này**. Đặc tả ở mục 1 chỉ quy định **miền hợp lệ**; khi xây dựng một API thực tế, ta cần bổ sung hợp đồng lỗi rõ ràng và thống nhất với lớp gọi hàm.
+Input checks and exception types in this example are **design decisions of this Python function**. The specification in Section 1 only defines the **valid domain**; when building a real API, a clear error contract consistent with callers is needed.
 
-### 4.2. Cùng thuật toán, một hình thức triển khai khác
+### 4.2. Same Algorithm, Different Implementation Form
 
 ~~~python
 def gcd_euclid_recursive(a: int, b: int) -> int:
-    """Chỉ nhận a, b nguyên không âm, không đồng thời bằng 0."""
+    """Accepts only non-negative integers a, b, not both zero."""
     if b == 0:
         return a
     return gcd_euclid_recursive(b, a % b)
 ~~~
 
-Hai đoạn mã áp dụng **cùng quy tắc Euclid**. Khác biệt là cách điều khiển:
+Both snippets apply **the same Euclidean rule**. The difference is control flow:
 
-- Bản **lặp** dùng `while` và cập nhật biến.
-- Bản **đệ quy** gọi lại hàm và dựa vào ngăn xếp lời gọi.
+- The **iterative** version uses `while` and updates variables.
+- The **recursive** version calls itself and relies on the call stack.
 
-Với cùng đầu vào hợp lệ, chúng nhằm tính cùng một ƯCLN, nhưng cách dùng bộ nhớ và cách xử lý giới hạn độ sâu lời gọi có thể khác nhau. Bản đệ quy ở đây cố ý **không lặp lại** lớp kiểm tra đầu vào; người gọi phải tuân thủ tiền điều kiện ghi trong docstring.
+On the same valid inputs, they aim to compute the same GCD, yet memory usage and handling of call-depth limits differ. The recursive version intentionally **does not repeat** the input validation layer; callers must satisfy the preconditions stated in the docstring.
 
-**Hai chương trình khác nhau không nhất thiết là hai thuật toán khác nhau.** Còn nếu thay Euclid bằng phương pháp thử từng ước, đó là thay **phương pháp** giải bài toán.
+**Two different programs are not necessarily two different algorithms.** By contrast, replacing Euclid with trial division over every divisor changes the **solution method**.
 
-### 4.3. Chương trình, tệp mã và tiến trình
+### 4.3. Program, Source File, and Process
 
-Cần phân biệt thêm:
+We should also distinguish:
 
-| Tên gọi | Vai trò |
+| Term | Role |
 |---|---|
-| **Mã nguồn** | Văn bản và cấu trúc chương trình do lập trình viên viết |
-| **Mã máy / bytecode** | Biểu diễn phù hợp với CPU hoặc một máy ảo/runtime cụ thể |
-| **Chương trình** | Các chỉ dẫn và dữ liệu được tổ chức để thực hiện công việc |
-| **Tiến trình** (*process*) | Một thực thể đang được hệ điều hành quản lý trong quá trình chạy, có trạng thái và tài nguyên |
-| **Luồng** (*thread*) | Dòng thực thi trong một tiến trình, có thể chia sẻ bộ nhớ tiến trình |
+| **Source code** | Text and program structure written by developers |
+| **Machine code / bytecode** | Representation suited for a CPU or a specific virtual machine/runtime |
+| **Program** | Organized instructions and data built to perform tasks |
+| **Process** | A running instance managed by the OS, with state and resources |
+| **Thread** | Execution flow inside a process, potentially sharing process memory |
 
-Một tệp chương trình có thể được chạy **nhiều lần** và tạo **nhiều tiến trình khác nhau**; các tiến trình có thể nhận đầu vào, trạng thái bộ nhớ và điều kiện môi trường khác nhau. **Chương trình tĩnh không đồng nghĩa với lần thực thi cụ thể**.
+One program file can be run **multiple times** to create **multiple distinct processes**; those processes may receive different inputs, memory states, and environmental conditions. **A static program is not synonymous with a specific execution run.**
 
-## 5. Thiết bị tính toán là hệ thống vật lý thực hiện phép biến đổi thông tin
+## 5. A Computing Device Is a Physical System Transforming Information
 
-Một **thiết bị tính toán** là hệ thống vật lý có khả năng thực hiện những phép toán và thay đổi trạng thái theo thiết kế của nó. Trong máy tính đa dụng, những thành phần thường gặp gồm:
+A **computing device** is a physical system capable of executing operations and changing states per its design. In a general-purpose computer, common components include:
 
-| Thành phần | Vai trò thường gặp |
+| Component | Typical role |
 |---|---|
-| **CPU** | Thực thi các chỉ lệnh máy, tính toán và điều khiển |
-| **RAM** | Lưu dữ liệu và trạng thái chương trình cần truy cập trong khi chạy |
-| **Bộ nhớ lưu trữ** | Giữ dữ liệu, tệp, chương trình lâu dài theo khả năng của thiết bị |
-| **Thiết bị I/O** | Nhận dữ liệu và đưa kết quả ra ngoài: bàn phím, màn hình, cảm biến, thiết bị mạng... |
-| **Bus, bộ điều khiển, bộ nhớ đệm** | Hỗ trợ truyền, lưu tạm và phối hợp truy cập thông tin |
+| **CPU** | Executes machine instructions, computes, and controls flow |
+| **RAM** | Stores data and program state needing fast access during execution |
+| **Persistent storage** | Holds data, files, and programs long-term within device capacity |
+| **I/O devices** | Receive inputs and emit outputs: keyboard, screen, sensors, network adapters... |
+| **Buses, controllers, caches** | Support transfer, buffering, and coordination of information access |
 
-Một smartphone, máy chủ và vi điều khiển đều có thể là thiết bị tính toán, nhưng khác về tập lệnh, dung lượng bộ nhớ, năng lượng, ngoại vi và hệ điều hành/runtime. GPU, FPGA và mạch số chuyên dụng cũng thực hiện tính toán, dù **cách lập trình** và khả năng linh hoạt không giống CPU đa dụng.
+A smartphone, server, and microcontroller are all computing devices, yet differ in instruction sets, memory capacity, power, peripherals, and OS/runtime. GPUs, FPGAs, and dedicated digital circuits also compute, even though **how they are programmed** and their flexibility differ from general-purpose CPUs.
 
-Một thiết bị tính toán **không bắt buộc phải chạy chương trình được lưu trữ như laptop**. Mạch số tổ hợp cố định có thể tính đầu ra từ tín hiệu vào; một thiết bị chuyên dụng có thể hiện thực một chức năng bằng phần cứng. Ngược lại, cùng một CPU có thể thực thi nhiều chương trình khác nhau theo yêu cầu.
+A computing device **does not have to run stored programs like a laptop**. Fixed combinational logic circuits can compute outputs from input signals; a dedicated appliance can implement a function directly in hardware. Conversely, a single CPU can run many different programs on demand.
 
-### 5.1. Từ mã nguồn đến chuyển trạng thái vật lý
+### 5.1. From Source Code to Physical State Transitions
 
-Luồng khái niệm thường gặp đối với một ứng dụng là:
+A common conceptual flow for an application is:
 
 ~~~text
-BÀI TOÁN + ĐẶC TẢ
+PROBLEM + SPECIFICATION
         │
         ▼
-     THUẬT TOÁN
-        │   chọn cấu trúc dữ liệu, mô tả bước xử lý
+     ALGORITHM
+        │   choose data structures, describe processing steps
         ▼
-  CHƯƠNG TRÌNH / MÃ NGUỒN
-        │   biên dịch, thông dịch, JIT... tùy môi trường
+  PROGRAM / SOURCE CODE
+        │   compile, interpret, JIT... depending on environment
         ▼
-  CHỈ DẪN ĐƯỢC THỰC THI
-        │   runtime, hệ điều hành, thư viện, thiết bị
+  EXECUTABLE INSTRUCTIONS
+        │   runtime, OS, libraries, device
         ▼
-  TRẠNG THÁI THẬT CỦA MÁY
-        │   thanh ghi, bộ nhớ, I/O, thời gian
+  REAL MACHINE STATE
+        │   registers, memory, I/O, time
         ▼
-       KẾT QUẢ
+       OUTPUT
         │
-        └── so sánh với ĐẶC TẢ
+        └── compare against SPECIFICATION
 ~~~
 
-Sơ đồ mô tả **các tầng khái niệm**, không phải đường đi bắt buộc theo đúng số bước của mọi hệ thống. Có chương trình được biên dịch trước, có chương trình được thông dịch, có máy ảo, có hệ thống nhúng không dùng hệ điều hành đa dụng và có phần cứng chuyên dụng thực hiện trực tiếp một phần thuật toán.
+The diagram depicts **conceptual layers**, not a mandatory path with exact identical steps for every system. Some programs are ahead-of-time compiled, some interpreted, some run in virtual machines, some run on embedded systems without a general OS, and some specialized hardware executes parts of an algorithm directly.
 
-### 5.2. Một dòng mã nguồn không đồng nghĩa một lệnh CPU
+### 5.2. One Line of Source Code Is Not One CPU Instruction
 
-Ví dụ `a % b` có thể trông là một phép toán trong mã nguồn. Khi chạy thực tế, môi trường có thể phải kiểm tra kiểu dữ liệu, chọn cách xử lý số nguyên, thực hiện nhiều chỉ lệnh máy và xử lý các trường hợp ngoại lệ.
+For example, `a % b` looks like a single operation in source code. At runtime, the environment may have to check data types, select an integer representation handler, execute multiple machine instructions, and check for exceptional cases.
 
-Ngược lại, một chỉ lệnh máy có thể thực hiện nhiều thao tác ở mức bit. Vì thế **đếm dòng mã không phải cách đáng tin cậy để suy ra thời gian hoặc số lệnh CPU**.
+Conversely, a single machine instruction might perform multiple bit-level operations. Hence **counting lines of source code is not a reliable way to infer CPU time or instruction count**.
 
-Ở mức trừu tượng của thuật toán Euclid, ta có thể tính “một phép chia lấy dư” là một bước. Ở mức thực thi, chi phí của phép ấy còn tùy kích thước số, tập lệnh, runtime, bộ nhớ và điều kiện thiết bị.
+At Euclid's algorithm abstraction level, we can count "one remainder division" as one step. At execution level, that operation's cost also depends on operand magnitude, instruction set, runtime, memory, and device conditions.
 
-## 6. Mô hình tính toán khác thiết bị thật ở đâu?
+## 6. How Does a Model of Computation Differ from a Real Device?
 
-Mô hình tính toán cho phép ta **đặt giả định rõ ràng** để suy luận về điều một quy trình có thể làm và chi phí phải bỏ ra.
+A model of computation lets us **state explicit assumptions** to reason about what a procedure can do and how much it costs.
 
-### 6.1. Một số mô hình tiêu biểu
+### 6.1. Representative Models
 
-| Mô hình | Đặc điểm khái quát | Phù hợp khi học |
+| Model | General traits | Suitable when studying |
 |---|---|---|
-| **Ôtômát hữu hạn** (*finite automaton*) | Có số trạng thái hữu hạn; nhận ký hiệu và chuyển trạng thái | Bộ nhận dạng chuỗi, giao thức đơn giản, trạng thái |
-| **Máy Turing** | Có bộ điều khiển hữu hạn và băng nhớ lý tưởng có thể mở rộng không giới hạn | Khả năng tính toán, bài toán quyết định, giới hạn tính được |
-| **Máy RAM / máy thanh ghi trừu tượng** | Truy cập các ô nhớ đánh địa chỉ và thực hiện phép toán cơ bản theo mô hình | Phân tích thuật toán và cấu trúc dữ liệu |
-| **Mạch Boolean** | Các cổng logic kết nối thành mạch biến đổi bit | Phần cứng số, phép toán logic, độ sâu mạch |
+| **Finite automaton** | Finite states; reads symbols and transitions | String recognizers, simple protocols, state machines |
+| **Turing machine** | Finite control and idealized tape extendable without bound | Computability, decision problems, limits of what is computable |
+| **RAM / abstract register machine** | Accesses addressed memory cells and performs model-defined basic operations | Algorithm and data structure analysis |
+| **Boolean circuits** | Logic gates wired into bit-transforming circuits | Digital hardware, logic operations, circuit depth |
 
-Các mô hình **không chỉ khác tên gọi**; chúng khác về dạng trạng thái, phép toán và tài nguyên lý tưởng hóa. Ví dụ, máy Turing lý thuyết có bộ nhớ tiềm năng không bị giới hạn bởi một dung lượng RAM vật lý cố định. Thiết bị thật luôn chịu giới hạn vật lý về bộ nhớ, thời gian và năng lượng.
+Models **differ by more than just names**; they differ in state structure, operations, and idealized resources. For example, a theoretical Turing machine has potential memory not capped by a fixed physical RAM size. Real devices always face physical limits on memory, time, and energy.
 
-### 6.2. Hai câu hỏi khác nhau: “có tính được không?” và “tốn bao nhiêu?”
+### 6.2. Two Different Questions: "Is It Computable?" vs. "How Much Does It Cost?"
 
-**Khả năng tính được** (*computability*) hỏi liệu tồn tại một thủ tục tính kết quả theo quy tắc cho trước hay không, dưới một mô hình tính toán. **Độ phức tạp tính toán** hỏi thủ tục cần bao nhiêu tài nguyên khi kích thước đầu vào tăng.
+**Computability** asks whether a procedure exists that computes the output under given rules in a model of computation. **Computational complexity** asks how many resources the procedure requires as input size grows.
 
-Ví dụ:
+Examples:
 
-- Bài toán ƯCLN của hai số nguyên không âm trong miền đã nêu **tính được** bằng Euclid.
-- Một thuật toán có thể tính đúng nhưng **rất chậm** trên đầu vào lớn.
-- Có những câu hỏi tổng quát về hành vi của chương trình mà **không tồn tại thuật toán giải đúng cho mọi chương trình và mọi đầu vào**, tiêu biểu là **bài toán dừng** (*halting problem*) trong mô hình máy Turing.
+- The GCD problem for two non-negative integers in the stated domain is **computable** via Euclid.
+- An algorithm can compute correctly yet be **very slow** on large inputs.
+- There exist general questions about program behavior for which **no algorithm solves every program and every input**, notably the **halting problem** in the Turing machine model.
 
-Sự tồn tại của giới hạn tính được không có nghĩa một máy cụ thể bị “hỏng”. Đó là giới hạn lý thuyết đối với **một lớp bài toán và một mô hình**.
+The existence of computability limits does not mean a specific machine is "broken." It is a theoretical limit for **a class of problems and a model**.
 
-### 6.3. Giả định chi phí một đơn vị và chi phí theo bit
+### 6.3. Unit-Cost vs. Bit-Cost Assumptions
 
-Trong mô hình phân tích đơn giản, phép cộng, so sánh hoặc lấy dư có thể được xem là **một phép toán cơ bản**. Điều này hữu ích khi các giá trị nằm trong kiểu nguyên có độ rộng cố định và thao tác được coi là hằng số.
+In a simple analysis model, addition, comparison, or remainder may be treated as **one basic operation**. This is useful when values stay within fixed-width integer types and operations take constant time.
 
-Nhưng số nguyên tùy ý lớn có thể chứa hàng triệu bit. Phép cộng hay chia lấy dư trên các số ấy không nhất thiết tốn cùng thời gian với số 8 bit. Khi phân tích nghiêm ngặt, có thể phải tính **độ dài bit của toán hạng** và thuật toán số học dùng để thực hiện phép toán.
+However, arbitrarily large integers can contain millions of bits. Adding or taking remainders on such numbers does not necessarily take the same time as 8-bit numbers. Under rigorous analysis, one may need to account for **operand bit length** and the arithmetic algorithm executing the operation.
 
-Do đó, với \(a,b>0\), ta có thể phát biểu cận \(O(1+\log\min(a,b))\) cho **số lần lấy dư** trong Euclid; cách viết này vẫn có nghĩa khi số nhỏ hơn bằng 1. Đây là cận về **số vòng lặp**, chưa phải công thức thời gian thực thi tính đến chi phí từng phép chia số lớn. Trường hợp một số đầu vào bằng 0 cần xét riêng; không viết \(\log 0\).
+Thus, for \(a,b>0\), we can state a bound of \(O(1+\log\min(a,b))\) for the **number of remainder steps** in Euclid; this expression remains well-defined when the smaller integer equals 1. That is a bound on **loop iterations**, not a runtime formula factoring in big-integer division cost. The case where one input is 0 must be handled separately; never write \(\log 0\).
 
-## 7. Một bài toán có thể có nhiều thuật toán
+## 7. One Problem Can Have Many Algorithms
 
-Xét bài toán sắp xếp \(n\) phần tử theo thứ tự tăng dần.
+Consider the problem of sorting \(n\) elements in ascending order.
 
-| Thuật toán | Ý tưởng cốt lõi | Độ phức tạp thời gian thường nêu |
+| Algorithm | Core idea | Commonly stated time complexity |
 |---|---|---|
-| **Sắp xếp chèn** (*insertion sort*) | Lần lượt chèn phần tử vào đoạn đầu đã sắp xếp | Tệ nhất \(\Theta(n^2)\); gần tuyến tính trên dữ liệu đã có thứ tự phù hợp |
-| **Sắp xếp trộn** (*merge sort*) | Chia đôi, sắp xếp từng nửa và trộn | \(\Theta(n\log n)\) với cách cài đặt chuẩn |
-| **Sắp xếp nhanh** (*quicksort*) | Chọn chốt, phân hoạch và đệ quy | Kỳ vọng thường \(O(n\log n)\) với giả định phù hợp; trường hợp xấu \(\Theta(n^2)\) |
+| **Insertion sort** | Repeatedly insert each element into the sorted prefix | Worst-case \(\Theta(n^2)\); near-linear on suitably ordered data |
+| **Merge sort** | Split in half, sort each half, and merge | \(\Theta(n\log n)\) with standard implementation |
+| **Quicksort** | Choose pivot, partition, and recurse | Expected often \(O(n\log n)\) under suitable assumptions; worst-case \(\Theta(n^2)\) |
 
-Ba cách có thể tạo **cùng một dãy kết quả** nhưng khác cách tổ chức phép so sánh và di chuyển phần tử. Đó là **ba thuật toán** khác nhau, ngay cả khi viết bằng cùng một ngôn ngữ và chạy trên cùng một CPU.
+All three produce **the same sorted sequence** yet organize comparisons and element moves differently. They are **three distinct algorithms**, even when written in the same language and run on the same CPU.
 
-Một chương trình sắp xếp thực tế có thể chọn **nhiều thuật toán con** tùy kích thước, dạng dữ liệu hoặc tình trạng bộ nhớ. Do vậy, cũng không có ánh xạ một–một bắt buộc giữa “chương trình” và “thuật toán”.
+A real sorting program may switch among **multiple sub-algorithms** depending on size, data shape, or memory availability. Hence there is no mandatory one-to-one mapping between "program" and "algorithm."
 
-### 7.1. Cùng thuật toán, nhiều chương trình
+### 7.1. Same Algorithm, Many Programs
 
-Một thuật toán tìm kiếm nhị phân có thể được hiện thực bằng Python, Java, C++ hoặc một mạch số chuyên dụng. Cả những chi tiết sau cũng tạo ra các cách cài đặt khác nhau:
+Binary search can be implemented in Python, Java, C++, or a specialized digital circuit. Even the following choices create different implementations:
 
-- Dùng vòng lặp hay đệ quy.
-- Dùng mảng liên tiếp hay một giao diện truy cập dữ liệu khác.
-- Xử lý chỉ số bằng số nguyên 32 bit, 64 bit hoặc số nguyên lớn.
-- Trả về vị trí đầu tiên, một vị trí bất kỳ hoặc vị trí chèn, **nếu đặc tả khác nhau**.
+- Iterative loop vs. recursion.
+- Contiguous array vs. another data access interface.
+- Indexing with 32-bit integers, 64-bit integers, or big integers.
+- Returning the first matching index, any matching index, or an insertion index, **if the specification differs**.
 
-Điểm cuối quan trọng: thay đổi **hợp đồng kết quả** có thể làm bài toán hoặc yêu cầu khác đi; không nên tuyên bố hai chương trình “cài đặt cùng thuật toán” chỉ vì đều có tên `binary_search`.
+The final point is crucial: changing the **output contract** can change the problem or requirements; do not claim two programs "implement the same algorithm" merely because both are named `binary_search`.
 
-### 7.2. Cùng chương trình, nhiều thiết bị
+### 7.2. Same Program, Many Devices
 
-Một chương trình có thể chạy trên laptop hoặc máy chủ nếu runtime, hệ điều hành, kiến trúc và các thư viện tương thích. Trên hai môi trường:
+A program can run on a laptop or server if the runtime, OS, architecture, and libraries are compatible. Across two environments:
 
-- Kết quả logic trên đầu vào hợp lệ có thể được kỳ vọng giống nhau.
-- Thời gian chạy, mức tiêu thụ năng lượng và bộ nhớ có thể khác nhau.
-- Hành vi phụ thuộc cấu hình, số thực, phiên bản thư viện, tài nguyên hoặc thiết bị I/O có thể khác nếu chưa được cố định bằng hợp đồng.
+- Logical results on valid inputs are expected to match.
+- Runtime, energy consumption, and memory footprint may differ.
+- Behavior depending on configuration, floating point, library versions, resources, or I/O devices can differ unless pinned down by contract.
 
-Không nên đồng nhất “chạy được ở hai nơi” với “có hiệu năng, độ tin cậy và mọi hành vi quan sát giống hệt”.
+Do not equate "runs in two places" with "identical performance, reliability, and every observable behavior."
 
-## 8. Phân biệt tính đúng đắn ở ba tầng
+## 8. Distinguishing Correctness Across Three Layers
 
-Khi kết quả sai, cần biết **tầng nào đang sai** thay vì gọi chung là “thuật toán hỏng”.
+When an output is wrong, identify **which layer failed** instead of broadly blaming "a broken algorithm."
 
-| Tầng | Câu hỏi kiểm tra | Ví dụ lỗi |
+| Layer | Check question | Example bug |
 |---|---|---|
-| **Đặc tả/thuật toán** | Phương pháp có giải đúng vấn đề đã nêu cho mọi đầu vào hợp lệ không? | Dùng tìm kiếm nhị phân trên dãy chưa sắp xếp nhưng bỏ qua tiền điều kiện |
-| **Triển khai/chương trình** | Mã có hiện thực đúng phương pháp và xử lý đúng kiểu dữ liệu không? | Gán biến theo thứ tự sai trong Euclid |
-| **Thực thi/môi trường** | Hệ thống có đủ tài nguyên, nhận đúng dữ liệu, vận hành ổn định không? | Hết bộ nhớ, mất kết nối CSDL, đứt mạng |
+| **Specification / algorithm** | Does the method solve the stated problem for all valid inputs? | Using binary search on an unsorted sequence while ignoring preconditions |
+| **Implementation / program** | Does code faithfully realize the method and handle types properly? | Assigning variables in wrong order in Euclid |
+| **Execution / environment** | Does the system have enough resources, valid data, and stable operation? | Out of memory, lost DB connection, network drop |
 
-Ngoài ra, **đặc tả có thể sai hoặc thiếu**: chương trình xử lý hoàn toàn đúng theo yêu cầu cũ nhưng không đáp ứng nhu cầu người dùng mới. Đó là vấn đề xác định yêu cầu, không thể sửa chỉ bằng tăng tốc thuật toán.
+In addition, **the specification itself may be wrong or incomplete**: the program faithfully meets an old requirement yet fails actual user needs. That is a requirements-definition issue, which cannot be fixed merely by speeding up the algorithm.
 
-### 8.1. Một ví dụ lỗi triển khai thuật toán Euclid
+### 8.1. Example of an Implementation Bug in Euclid's Algorithm
 
 ~~~python
 def wrong_gcd(a, b):
     while b != 0:
         a = b
-        b = a % b    # Sai: a đã bị gán thành b.
+        b = a % b    # Bug: a was already overwritten with b.
     return a
 ~~~
 
-Với `a=48, b=18`, sau lệnh `a=b` thì `a` đã là 18, do đó `a % b` bằng **0** và hàm trả 18. **Quy tắc Euclid đúng**, nhưng **chương trình này sai** vì phá vỡ yêu cầu tính số dư từ cặp \((a,b)\) cũ.
+For `a=48, b=18`, after `a=b`, `a` is already 18, so `a % b` equals **0** and the function returns 18. **Euclid's rule is right**, yet **this program is wrong** because it breaks the requirement to compute the remainder from the old \((a,b)\) pair.
 
-Một phiên bản đúng có thể giữ biến trung gian:
+A correct version preserves an intermediate variable:
 
 ~~~python
 def gcd_with_temp(a, b):
@@ -347,217 +347,217 @@ def gcd_with_temp(a, b):
     return a
 ~~~
 
-Ví dụ này cho thấy tại sao kiểm thử chương trình bằng đầu vào cụ thể và chứng minh bất biến cho thuật toán **bổ sung cho nhau**: một bên phát hiện lỗi triển khai, bên kia cho biết quy tắc nào cần được giữ.
+This example shows why testing a program on concrete inputs and proving algorithm invariants **complement each other**: one catches implementation mistakes, while the other tells which rules must be preserved.
 
-### 8.2. Kiểm thử chưa thay thế chứng minh, chứng minh chưa thay thế kiểm thử
+### 8.2. Testing Does Not Replace Proof; Proof Does Not Replace Testing
 
-- **Chứng minh thuật toán** giúp khẳng định quy tắc trừu tượng đúng trên cả miền đã xác định, nếu chứng minh hợp lệ.
-- **Kiểm thử chương trình** giúp phát hiện lỗi cài đặt, xử lý đầu vào và tương tác thực tế; vài ca thử không bảo đảm mọi đầu vào đều đúng.
-- **Đánh giá hệ thống** xem xét độ trễ, tải, tài nguyên, lỗi mạng, khôi phục và tính nhất quán theo điều kiện vận hành.
+- **Algorithm proof** establishes that abstract rules hold across the defined domain, provided the proof is valid.
+- **Program testing** uncovers implementation bugs, input-handling mistakes, and real interactions; a few test cases do not guarantee correctness for all inputs.
+- **System evaluation** examines latency, load, resources, network faults, recovery, and consistency under operating conditions.
 
-Một thuật toán đã được chứng minh đúng vẫn có thể bị cài đặt sai. Ngược lại, chương trình chạy đúng trên 10 ví dụ không chứng minh phương pháp giải đúng cho mọi đầu vào.
+An algorithm proven correct can still be implemented wrongly. Conversely, a program passing 10 examples does not prove the solution method is right for all inputs.
 
-## 9. Chạy một chương trình gồm những gì?
+## 9. What Does Running a Program Involve?
 
-Để hiểu một lần gọi `gcd_euclid(48, 18)`, ta phải phân biệt các tầng:
+To understand a single call `gcd_euclid(48, 18)`, we must distinguish the layers:
 
-1. **Mã nguồn:** hàm Python ghi quy tắc và hợp đồng đầu vào.
-2. **Môi trường thực thi:** Python runtime đánh giá câu lệnh, quản lý đối tượng và thực hiện các phép toán.
-3. **Hệ điều hành:** thông thường tạo/quản lý tiến trình, cấp quyền truy cập tài nguyên và điều phối CPU, bộ nhớ và I/O.
-4. **Phần cứng:** CPU, RAM và các thành phần khác thực hiện các thao tác vật lý cần thiết.
-5. **Đầu ra quan sát:** giá trị 6 được trả về cho nơi gọi; có thể tiếp tục được lưu, hiển thị hoặc truyền đi.
+1. **Source code:** the Python function stating rules and input contract.
+2. **Execution environment:** the Python runtime evaluating statements, managing objects, and executing operations.
+3. **Operating system:** typically creates/manages the process, grants resource access, and schedules CPU, memory, and I/O.
+4. **Hardware:** CPU, RAM, and other components performing required physical operations.
+5. **Observed output:** the value 6 returned to the caller; it may then be stored, displayed, or transmitted.
 
-Đây là hình dung thông dụng cho một ứng dụng Python trên máy đa dụng. Trong một thiết bị nhúng nhỏ, chương trình có thể chạy trực tiếp trên phần cứng mà không có hệ điều hành phổ biến; trong một dịch vụ đám mây, chương trình có thể chạy trong máy ảo hoặc container, thêm các lớp quản lý tài nguyên.
+This is the usual picture for a Python application on a general-purpose machine. On a small embedded device, a program might run bare-metal on hardware without a mainstream OS; in a cloud service, it may run inside a virtual machine or container adding extra resource-management layers.
 
-### 9.1. Biên dịch, thông dịch, máy ảo
+### 9.1. Compilation, Interpretation, Virtual Machines
 
-| Cơ chế | Ý nghĩa khái quát |
+| Mechanism | General meaning |
 |---|---|
-| **Biên dịch trước** | Chuyển mã nguồn thành một biểu diễn có thể thực thi trong môi trường đích trước khi chạy |
-| **Thông dịch** | Môi trường đọc/đánh giá chỉ dẫn trong quá trình chạy |
-| **Bytecode + máy ảo** | Chuyển chương trình sang tập chỉ dẫn trung gian rồi cho runtime thực thi |
-| **JIT** (*just-in-time compilation*) | Biên dịch một phần mã trong lúc chương trình chạy |
+| **Ahead-of-time compilation** | Translates source code into a target-executable representation before running |
+| **Interpretation** | Runtime reads and evaluates instructions during execution |
+| **Bytecode + virtual machine** | Translates program to an intermediate instruction set executed by a runtime |
+| **JIT** (*just-in-time compilation*) | Compiles portions of code while the program is running |
 
-Đây là **các chiến lược triển khai và thực thi**, không phải sự phân loại cứng thành bốn loại ngôn ngữ tách biệt. Một hệ sinh thái có thể dùng nhiều cơ chế cùng lúc. Chẳng hạn, việc một chương trình được biên dịch không cho biết nó dùng thuật toán sắp xếp nào; còn việc một chương trình được thông dịch không có nghĩa thuật toán của nó kém chính xác.
+These are **implementation and execution strategies**, not a rigid partition into four mutually exclusive types of languages. One ecosystem may combine several mechanisms at once. For instance, knowing a program is compiled does not tell which sorting algorithm it uses; knowing a program is interpreted does not mean its algorithm is less accurate.
 
-### 9.2. Tiến trình và luồng có thể thay đổi kết quả quan sát
+### 9.2. Processes and Threads Can Change Observed Results
 
-Nếu chương trình tính một hàm thuần từ một đầu vào cố định, ta mong đợi cùng đầu vào cho cùng kết quả theo hợp đồng. Nhưng một ứng dụng thực có thể đọc **đồng hồ, dữ liệu mạng, tệp thay đổi theo thời gian, trạng thái cơ sở dữ liệu hoặc biến dùng chung của nhiều luồng**.
+If a program computes a pure function of fixed input, we expect identical inputs to produce identical outputs per contract. A real application, however, may read **clocks, network data, files changing over time, database state, or variables shared across threads**.
 
-Ví dụ, hai luồng cùng đọc bộ đếm rồi tăng lên một mà không đồng bộ có thể gây **mất cập nhật**. Điều đó không chứng minh phép cộng số học sai; nó cho thấy **lịch thực thi và việc chia sẻ trạng thái** là một phần của bài toán hệ thống, nằm ngoài mô hình thuật toán cộng hai số độc lập.
+For example, two threads reading a counter and incrementing without synchronization can cause a **lost update**. That does not prove integer addition is broken; it shows **execution scheduling and shared state** belong to the systems problem, outside an isolated two-number addition model.
 
-## 10. Chi phí thuật toán không đồng nghĩa với thời gian đồng hồ
+## 10. Algorithm Cost Is Not Wall-Clock Time
 
-Khi nói thuật toán có độ phức tạp \(O(n)\) hay \(O(\log n)\), ta đang mô tả **tốc độ tăng của một đại lượng chi phí đã được định nghĩa**, theo kích thước đầu vào \(n\).
+Saying an algorithm has \(O(n)\) or \(O(\log n)\) complexity describes **the growth rate of a defined cost metric** with respect to input size \(n\).
 
-Ví dụ:
+Examples:
 
-| Mục tiêu đánh giá | Thước đo | Điều không tự suy ra |
+| Evaluation target | Metric | What it does not imply automatically |
 |---|---|---|
-| Số bước thuật toán | Số so sánh, phép lấy dư, lượt lặp | Thời gian mili giây trên một máy |
-| Thời gian thực thi | Độ trễ hoặc thời gian CPU đo được | Chứng minh thuật toán đúng |
-| Dung lượng bộ nhớ | Số ô nhớ/byte sử dụng thêm | Tốc độ chạy chắc chắn nhanh hơn |
-| Tương tác I/O | Số lần đọc đĩa, gọi API, truyền gói | Tổng thời gian nếu không biết độ trễ và kích thước |
-| Năng lượng | Năng lượng tiêu thụ theo tải và thiết bị | Một thứ tự thuật toán tốt hơn trên mọi phần cứng |
+| Algorithmic steps | Comparisons, modulo ops, loop iterations | Milliseconds on a specific machine |
+| Execution time | Measured latency or CPU time | Proof of algorithm correctness |
+| Memory footprint | Additional cells/bytes used | Guaranteed faster runtime |
+| I/O interactions | Disk reads, API calls, packets sent | Total time without knowing latency and payload sizes |
+| Energy | Energy consumed by load and device | Better algorithmic order across all hardware |
 
-**Lớp tăng trưởng** là công cụ so sánh rất mạnh vì tách các hằng số và chi tiết máy khỏi xu hướng khi đầu vào tăng. Nhưng nó không thay thế đo thực nghiệm khi phải chọn cấu hình sản xuất.
+**Growth classes** are powerful comparative tools because they separate constants and machine details from trends as input grows. Yet they do not replace empirical benchmarking when choosing production setups.
 
-### 10.1. Ví dụ cùng thuật toán trên hai thiết bị
+### 10.1. Example: Same Algorithm on Two Devices
 
-Giả sử cả điện thoại A và máy chủ B đều xử lý một dãy \(n\) phần tử bằng cùng thuật toán quét tuyến tính, đúng **n lượt kiểm tra** trong trường hợp giá trị không xuất hiện. Số lượt kiểm tra giống nhau theo mô hình thuật toán. Nhưng thời gian có thể khác vì:
+Suppose phone A and server B both process an \(n\)-element sequence with the same linear scan algorithm, taking exactly **n checks** when the value is absent. Check counts are identical under the algorithm model. Yet wall-clock time can differ because:
 
-- Tốc độ và đặc tính CPU khác nhau.
-- Dữ liệu có sẵn trong bộ nhớ đệm hay phải lấy từ RAM/đĩa.
-- Hệ điều hành xếp lịch, quản lý năng lượng và tài nguyên khác.
-- Chương trình được biên dịch, tối ưu hóa hoặc cài đặt khác.
-- Tác vụ đo có bao gồm nạp dữ liệu hoặc truyền mạng hay không.
+- CPU speeds and microarchitectures differ.
+- Data may reside in cache vs. needing retrieval from RAM/disk.
+- OS scheduling, power management, and resource allocation differ.
+- Programs may be compiled, optimized, or implemented differently.
+- Measured tasks may or may not include data loading or network transfer.
 
-Vì vậy, “thuật toán A cần ít bước hơn” là một nhận định cần chỉ rõ **mô hình bước**, còn “chương trình X nhanh hơn trên thiết bị Y” cần **thử nghiệm có điều kiện và phép đo đáng tin cậy**.
+Thus, "algorithm A takes fewer steps" is a statement requiring a clear **step model**, while "program X is faster on device Y" requires **controlled experiments and reliable measurements**.
 
-### 10.2. Ví dụ khi giới hạn vật lý thay đổi lời giải khả thi
+### 10.2. Example: When Physical Limits Change Feasible Solutions
 
-Một thuật toán tạo ra bảng \(2^n\) phần tử có thể được mô tả bằng mã rất ngắn, nhưng dung lượng lưu kết quả tăng theo hàm mũ. Với \(n\) lớn, thiết bị không có đủ bộ nhớ để chứa bảng. Ta có thể phải đổi thuật toán để xử lý theo luồng, cắt tỉa trường hợp hoặc chỉ tính phần cần thiết.
+An algorithm generating a table of \(2^n\) elements can be described in very short code, yet storage for the output grows exponentially. For large \(n\), the device lacks enough memory to hold the table. We may need to switch algorithms to stream data, prune branches, or compute only needed parts.
 
-**Khả năng mô tả một phương pháp trên giấy không bảo đảm khả năng chạy phương pháp ấy với mọi đầu vào trên một thiết bị hữu hạn**.
+**Being able to write a method down on paper does not guarantee it can run on all inputs on a finite device.**
 
-## 11. Ví dụ hệ thống thực: tính phí và tạo đơn hàng
+## 11. Real-System Example: Pricing and Order Creation
 
-Giả sử một dịch vụ thương mại điện tử nhận yêu cầu:
+Suppose an e-commerce service receives a request:
 
-> “Với giỏ hàng gồm các món và số lượng, tính tổng tiền; áp dụng giảm giá hợp lệ; lưu đơn hàng và gửi xác nhận”.
+> "Given a cart of items and quantities, compute total price; apply valid discounts; save the order and send confirmation."
 
-Ta có thể phân tách như sau:
+We can separate layers as follows:
 
-| Lớp | Câu hỏi / ví dụ |
+| Layer | Questions / examples |
 |---|---|
-| **Đặc tả** | Số lượng có âm không? Giá làm tròn ở bước nào? Mã giảm giá có điều kiện gì? |
-| **Thuật toán** | Duyệt từng dòng hàng, cộng `price × quantity`, áp dụng quy tắc giảm giá |
-| **Chương trình** | Hàm tính tiền; API HTTP; mã kiểm tra dữ liệu; mã truy cập CSDL; xử lý lỗi |
-| **Lần thực thi** | Yêu cầu cụ thể lúc 10:00 có giỏ hàng, dữ liệu khuyến mại và trạng thái tồn kho xác định |
-| **Thiết bị** | Máy chủ CPU/RAM/đĩa chạy dịch vụ, thiết bị người dùng, hệ thống mạng |
-| **Mô hình tính toán** | Đếm phép cộng/nhân, mô hình truy cập bộ nhớ hoặc mô hình giao dịch phân tán |
+| **Specification** | Can quantities be negative? At which step is price rounded? What conditions govern promo codes? |
+| **Algorithm** | Iterate line items, sum `price × quantity`, apply discount rules |
+| **Program** | Pricing function; HTTP API; validation code; DB access code; error handling |
+| **Execution** | Specific request at 10:00 with concrete cart, promo data, and inventory state |
+| **Device** | Server CPU/RAM/disk running the service, user device, network infrastructure |
+| **Model of computation** | Counting additions/multiplications, memory access model, or distributed transaction model |
 
-Ngay cả khi thuật toán cộng tiền đúng, đơn hàng vẫn có thể sai vì:
+Even when the summation algorithm is right, the order can still go wrong due to:
 
-- **Lỗi đặc tả:** yêu cầu không nói rõ cách làm tròn tiền.
-- **Lỗi triển khai:** mã cộng nhầm số lượng hoặc dùng kiểu số không phù hợp.
-- **Lỗi dữ liệu:** bảng giá bị cập nhật giữa các bước và chương trình không có ảnh chụp dữ liệu nhất quán.
-- **Lỗi hệ thống:** CSDL mất kết nối, ghi đơn thành công nhưng phản hồi mạng bị mất.
-- **Lỗi tích hợp:** yêu cầu được gửi lại sau timeout nhưng không có cơ chế chống tạo trùng theo hợp đồng.
+- **Specification bug:** requirements fail to specify currency rounding rules.
+- **Implementation bug:** code adds wrong quantities or uses an unsuitable numeric type.
+- **Data bug:** price tables are updated mid-step while the program lacks a consistent snapshot.
+- **System bug:** DB drops connection, saving the order succeeds while the network response is lost.
+- **Integration bug:** request is retried after timeout without an idempotency mechanism per contract.
 
-Những lỗi này có cách xử lý khác nhau. Dùng thuật toán tính tổng nhanh hơn **không sửa được lỗi giao dịch tạo trùng**; tăng CPU **không giải quyết được quy tắc làm tròn thiếu rõ ràng**.
+Each bug class requires a different fix. Using a faster summation algorithm **will not fix duplicate-order transaction bugs**; upgrading the CPU **will not resolve ambiguous rounding rules**.
 
-### 11.1. Kết nối với cơ sở dữ liệu
+### 11.1. Database Connections
 
-Nếu hàm quét \(n\) món hàng, phần tính tổng đơn giản thường đếm được \(O(n)\) lần xử lý dòng. Nhưng truy vấn cơ sở dữ liệu để lấy giá và lưu đơn có thể chịu chi phí I/O, chỉ mục, khóa, giao dịch và độ trễ mạng.
+If a function scans \(n\) line items, simple summation counts \(O(n)\) row operations. Yet querying a database for prices and saving orders incurs I/O, index, locking, transaction, and network latency costs.
 
-Một hệ quản trị có thể thay kế hoạch thực thi truy vấn mà **không làm thay đổi đặc tả nghiệp vụ**. Khi phân tích hiệu năng, cần phân biệt **chi phí thuật toán ở lớp ứng dụng** và **chi phí truy vấn ở lớp CSDL**.
+A DBMS can switch query execution plans **without altering the business specification**. When analyzing performance, distinguish **application-layer algorithmic cost** from **database-layer query cost**.
 
-### 11.2. Kết nối với mạng
+### 11.2. Network Connections
 
-Nếu kết quả tính toán được trả qua HTTP, thời gian phản hồi bao gồm cả truyền mạng và xử lý máy chủ. Hai chương trình chạy cùng thuật toán có thể cho **kết quả số học giống nhau** nhưng độ trễ khác do vị trí máy chủ, tải và kết nối.
+If results return over HTTP, response time includes both network transmission and server processing. Two programs running the same algorithm can produce **identical arithmetic outputs** yet different latencies due to server location, load, and connectivity.
 
-Để so sánh có cơ sở, hãy cố định đầu vào và mô tả ranh giới phép đo: chỉ thời gian trong hàm tính tiền, toàn bộ xử lý API hay thời gian từ lúc thiết bị gửi yêu cầu đến khi nhận được trả lời.
+For valid comparisons, fix inputs and state measurement boundaries: time inside the pricing function alone, full API handling, or round-trip time from client request to response receipt.
 
-## 12. Có thể học và sử dụng thuật toán mà không có máy tính?
+## 12. Can Algorithms Be Learned and Used Without a Computer?
 
-**Có.** Một người dùng giấy bút để thực hiện thuật toán Euclid là đang **thi hành các bước của thuật toán**, dù không có CPU điện tử. Quy trình chia lấy dư là độc lập về mặt toán học với phương tiện thực hiện.
+**Yes.** A person using pencil and paper to carry out Euclid's algorithm is **executing the algorithm's steps**, even without an electronic CPU. The remainder-division procedure is mathematically independent of the medium executing it.
 
-Ngược lại, một mạch cộng số nhị phân thực hiện phép cộng bằng cổng logic, dù người dùng không thấy chương trình Python hay một tệp thực thi. Điều đó chứng tỏ **tính toán không đồng nghĩa tuyệt đối với “chạy chương trình trên máy đa dụng”**.
+Conversely, a binary adder circuit performs addition via logic gates without a user seeing a Python program or an executable file. That shows **computation is not strictly synonymous with "running a program on a general-purpose computer."**
 
-Tuy vậy, việc hai cách làm cùng cho kết quả trên một vài ví dụ **chưa chứng minh** chúng cùng thuật toán hoặc cùng mô hình tính toán. Cần xem các bước xử lý, miền đầu vào, tính đúng đắn và tài nguyên yêu cầu.
+Still, two approaches yielding identical answers on a few examples **does not prove** they share the same algorithm or model of computation. One must inspect the steps, input domain, correctness, and required resources.
 
-### 12.1. Một vấn đề có thể dùng nhiều mức trừu tượng
+### 12.1. One Problem Across Multiple Abstraction Levels
 
-Với thao tác **cộng hai số**:
+For **adding two numbers**:
 
-- Ở mức toán học: phép cộng được xác định bằng các quy tắc số học.
-- Ở mức thuật toán: có thể dùng phép cộng theo cột với nhớ khi làm bằng tay.
-- Ở mức chương trình: biểu thức `x + y` hoặc một hàm cộng các mảng chữ số.
-- Ở mức CPU: các chỉ lệnh và mạch số hỗ trợ xử lý giá trị.
-- Ở mức vật lý: chuyển trạng thái điện của transistor và các thành phần điện tử.
+- At the mathematical level: addition is defined by arithmetic rules.
+- At the algorithmic level: column-wise addition with carries can be used by hand.
+- At the program level: expression `x + y` or a digit-array addition function.
+- At the CPU level: instructions and digital circuits processing values.
+- At the physical level: electrical state transitions in transistors and electronic components.
 
-Không mức nào có thể tự thay thế tất cả mức còn lại. Giải thích phép cộng ở mức transistor thường quá chi tiết nếu câu hỏi chỉ là **tính đúng của thuật toán cộng theo cột**; còn chỉ dùng công thức toán học là chưa đủ nếu câu hỏi là **tràn số trên vi điều khiển 8 bit**.
+No single level replaces all others. Explaining addition at the transistor level is overly detailed if the question is simply **correctness of column addition**; relying solely on mathematical formulas is insufficient if the question is **overflow on an 8-bit microcontroller**.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Điều cần sửa |
+| Misconception | Correction |
 |---|---|
-| “Thuật toán chính là mã nguồn.” | Thuật toán là quy tắc trừu tượng; mã nguồn là một cách hiện thực quy tắc |
-| “Mỗi bài toán chỉ có một thuật toán.” | Nhiều thuật toán khác nhau có thể thỏa cùng đặc tả |
-| “Hai chương trình khác nhau luôn là hai thuật toán.” | Chúng có thể viết khác nhau nhưng dùng cùng phương pháp |
-| “Một chương trình chỉ có một thuật toán.” | Ứng dụng thường kết hợp nhiều thuật toán và phần xử lý hệ thống |
-| “Máy tính nhanh hơn nghĩa là thuật toán tốt hơn.” | Phải tách độ phức tạp của phương pháp khỏi đặc tính thiết bị |
-| “Chạy đúng vài ca là thuật toán đã được chứng minh đúng.” | Kiểm thử hữu hạn có thể bỏ sót đầu vào khác |
-| “Chứng minh thuật toán đúng thì chương trình chắc chắn không lỗi.” | Mã có thể triển khai sai, dữ liệu hoặc môi trường có thể bất thường |
-| “Mỗi dòng mã là một lệnh CPU.” | Có nhiều tầng biên dịch, runtime và thực thi |
-| “Mọi chương trình đều phải kết thúc.” | Dịch vụ và tác vụ tương tác có thể chủ ý chạy lâu dài |
-| “Có thể chạy trên máy thật nên mọi kích thước đầu vào đều giải được.” | Thiết bị có bộ nhớ, thời gian và năng lượng hữu hạn |
-| “Ký hiệu O tự nó là thời gian chạy thực tế.” | O chặn một hàm chi phí theo mô hình đã chọn |
-| “Máy Turing là một thiết bị phần cứng thông thường.” | Máy Turing là mô hình toán học lý tưởng hóa |
+| "An algorithm is source code." | An algorithm is an abstract rule; source code is one implementation of it |
+| "Each problem has only one algorithm." | Multiple distinct algorithms can satisfy the same specification |
+| "Two different programs are always two algorithms." | They can be written differently yet use the same method |
+| "One program has only one algorithm." | Applications typically combine many algorithms and system handling |
+| "A faster computer means a better algorithm." | Separate method complexity from device characteristics |
+| "Passing a few tests proves the algorithm is correct." | Finite testing can miss other inputs |
+| "Proving the algorithm correct guarantees a bug-free program." | Code can be misimplemented, or data/environment can misbehave |
+| "Every line of code is one CPU instruction." | Multiple compilation, runtime, and execution layers sit in between |
+| "Every program must terminate." | Services and interactive tasks may intentionally run long-term |
+| "Running on a real machine means all input sizes are solvable." | Devices have finite memory, time, and energy |
+| "Big-O notation itself is actual runtime." | Big-O bounds a cost function under a chosen model |
+| "A Turing machine is an ordinary hardware device." | A Turing machine is an idealized mathematical model |
 
-## 14. Quy trình phân tích một hệ thống từ ý tưởng đến thực thi
+## 14. Process for Analyzing a System from Idea to Execution
 
-Khi được giao xây dựng một chức năng, có thể đi theo thứ tự:
+When tasked with building a feature, follow this sequence:
 
-1. **Phát biểu bài toán:** cần giải quyết nhu cầu nào?
-2. **Đặc tả rõ ràng:** đầu vào/đầu ra, trường hợp biên, điều kiện lỗi và tính chất cần bảo đảm.
-3. **Chọn thuật toán:** xem tính đúng đắn, tính dừng, dữ liệu phù hợp, độ phức tạp và đánh đổi.
-4. **Thiết kế cấu trúc dữ liệu:** cách biểu diễn thông tin ảnh hưởng khả năng truy cập và chi phí.
-5. **Cài đặt chương trình:** dùng ngôn ngữ, thư viện và môi trường phù hợp với thiết bị đích.
-6. **Kiểm thử và kiểm chứng:** so sánh kết quả với đặc tả; kiểm tra cả ca biên và lỗi cài đặt.
-7. **Đo trên môi trường thật:** thời gian, RAM, I/O, năng lượng và khả năng chịu lỗi khi cần.
-8. **Điều chỉnh ở đúng tầng:** thay thuật toán nếu bậc tăng trưởng là nút thắt; tối ưu mã hoặc môi trường nếu chi phí triển khai mới là nguyên nhân; sửa đặc tả nếu yêu cầu chưa đúng.
+1. **State the problem:** what need must be solved?
+2. **Write a clear specification:** inputs/outputs, edge cases, error conditions, and required invariants.
+3. **Choose an algorithm:** examine correctness, termination, data fit, complexity, and trade-offs.
+4. **Design data structures:** how information is represented impacts access patterns and cost.
+5. **Implement the program:** use a language, libraries, and environment suited to the target device.
+6. **Test and verify:** compare results against the specification; test edge cases and implementation faults.
+7. **Measure in the real environment:** time, RAM, I/O, energy, and fault tolerance as needed.
+8. **Tune at the right layer:** swap algorithms if growth order is the bottleneck; optimize code or environment if implementation cost is the cause; fix the specification if requirements were off.
 
-Quy trình này không phải một đường thẳng cố định: kết quả đo hoặc kiểm thử có thể buộc ta quay lại điều chỉnh đặc tả, thuật toán hay lựa chọn cấu trúc dữ liệu.
+This workflow is not a rigid straight line: benchmark or test results may require revisiting the specification, algorithm, or data structure choice.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Phân loại.** Với tác vụ tìm số lớn nhất trong một danh sách: “tìm số lớn nhất”, “duyệt và giữ giá trị lớn nhất hiện có”, “hàm Python dùng `for`”, “laptop đang chạy hàm” tương ứng với những khái niệm nào?
+**Exercise 1 — Classification.** For finding the largest number in a list: what concepts do "find the maximum number," "scan while keeping the largest value seen so far," "a Python function using `for`," and "a laptop running the function" correspond to?
 
-**Bài 2 — Cùng thuật toán.** Hai hàm tính ƯCLN, một hàm dùng vòng lặp và một hàm dùng đệ quy, đều lặp quy tắc \((a,b)\mapsto(b,a\bmod b)\). Chúng có nhất thiết là hai thuật toán khác nhau không? Nêu hai khác biệt thực thi có thể xảy ra.
+**Exercise 2 — Same Algorithm.** Two GCD functions—one iterative, one recursive—both repeat \((a,b)\mapsto(b,a\bmod b)\). Are they necessarily two different algorithms? Name two execution differences that can occur.
 
-**Bài 3 — Lỗi thuật toán hay triển khai?** Trong ví dụ `wrong_gcd`, vì sao `wrong_gcd(48,18)` trả 18? Lỗi này thuộc tầng nào? Hãy sửa bằng một biến tạm.
+**Exercise 3 — Algorithm Bug or Implementation Bug?** In the `wrong_gcd` example, why does `wrong_gcd(48,18)` return 18? Which layer does this bug belong to? Fix it with a temporary variable.
 
-**Bài 4 — Đặc tả còn thiếu.** Chương trình tìm kiếm trả vị trí 3 khi một giá trị xuất hiện ở các vị trí 1, 3 và 5. Có phải chương trình sai không? Cần biết thêm điều gì từ đặc tả?
+**Exercise 4 — Missing Specification.** A search program returns index 3 when a value appears at indices 1, 3, and 5. Is the program wrong? What more must we learn from the specification?
 
-**Bài 5 — Đếm bước khác đo thời gian.** Một thuật toán thực hiện 100 phép so sánh trên máy A và máy B; máy A chạy nhanh hơn B. Có mâu thuẫn với việc “số bước thuật toán bằng nhau” không? Hãy nêu ba yếu tố có thể ảnh hưởng thời gian.
+**Exercise 5 — Step Counting vs. Timing.** An algorithm executes 100 comparisons on machine A and machine B; machine A finishes faster than B. Does that contradict "equal algorithmic step counts"? Name three factors that can influence execution time.
 
-**Bài 6 — Tính đúng và tài nguyên.** Một chương trình liệt kê toàn bộ \(2^n\) tập con của tập \(n\) phần tử. Nó tạo ra đúng kết quả cho \(n=5\), nhưng hết bộ nhớ ở \(n=30\). Điều này khẳng định hoặc bác bỏ điều gì về thuật toán và thiết bị?
+**Exercise 6 — Correctness and Resources.** A program enumerates all \(2^n\) subsets of an \(n\)-element set. It produces right answers for \(n=5\), yet runs out of memory at \(n=30\). What does this confirm or refute about the algorithm and the device?
 
-**Bài 7 — Mô hình tính toán.** Hãy giải thích vì sao máy Turing lý thuyết không thể được đồng nhất với laptop của bạn, dù cả hai đều dùng để diễn đạt ý tưởng tính toán.
+**Exercise 7 — Model of Computation.** Explain why a theoretical Turing machine cannot be equated with your laptop, even though both express computational ideas.
 
-**Bài 8 — CSDL và mạng.** API tạo đơn hàng tính tổng tiền đúng nhưng nhận phản hồi timeout và người dùng gửi lại, dẫn đến hai đơn giống nhau. Đây có nhất thiết là lỗi thuật toán cộng tiền không? Bạn cần kiểm tra những tầng nào?
+**Exercise 8 — Databases and Networks.** An order-creation API computes total price accurately, yet times out and the user retries, creating two identical orders. Is this necessarily a bug in the price-summation algorithm? Which layers must you inspect?
 
-**Bài 9 — Nhiều thuật toán cho một bài toán.** Hãy nêu hai thuật toán sắp xếp và so sánh ngắn trường hợp nào có độ phức tạp \(n^2\), trường hợp nào thường \(n\log n\). Điều gì vẫn phải kiểm tra trước khi chọn thuật toán trong hệ thống thật?
+**Exercise 9 — Multiple Algorithms for One Problem.** Name two sorting algorithms and briefly compare when complexity is \(n^2\) vs. typically \(n\log n\). What still needs checking before picking an algorithm in a real system?
 
-**Bài 10 — Viết mô hình phân tích.** Với đoạn mã duyệt một mảng để tìm giá trị lớn nhất, hãy nêu: miền đầu vào, tiền điều kiện, một bất biến có thể dùng để chứng minh đúng, số lần xét phần tử và lý do không suy ra thời gian mili giây chỉ từ số lần ấy.
+**Exercise 10 — Writing an Analysis Model.** For code scanning an array to find the maximum value, state: input domain, precondition, an invariant usable to prove correctness, number of element inspections, and why milliseconds cannot be inferred solely from that count.
 
-### Gợi ý và lời giải
+### Hints and Solutions
 
-1. “Tìm số lớn nhất” là **bài toán**; “duyệt và giữ giá trị lớn nhất” là **thuật toán**; hàm Python là **chương trình**; laptop là **thiết bị tính toán**. Lần chạy cụ thể còn có đầu vào và trạng thái thực thi.
-2. Không nhất thiết: đó có thể là **hai cài đặt của cùng thuật toán**. Bản đệ quy dùng ngăn xếp lời gọi và chịu giới hạn độ sâu của runtime; bản lặp dùng biến cập nhật trong vòng lặp. Chi phí bộ nhớ và overhead lời gọi có thể khác.
-3. Sau `a=b`, biến `a` thành 18, rồi `b=a%b=18%18=0`. Hàm trả 18. Đây là **lỗi triển khai**. Sửa bằng `r=a%b; a=b; b=r`.
-4. Chưa đủ để kết luận sai. Nếu đặc tả yêu cầu **một vị trí bất kỳ** chứa giá trị thì 3 có thể hợp lệ; nếu yêu cầu **vị trí đầu tiên** thì sai. Phải đọc hợp đồng đầu ra.
-5. Không mâu thuẫn. Các yếu tố gồm tập lệnh/CPU, runtime, bộ nhớ đệm, tải hệ điều hành, cách nạp dữ liệu và I/O. Số phép so sánh là **một thước đo trừu tượng**.
-6. Với \(n=5\), kết quả đúng trong trường hợp đã thử; \(2^{30}\) tập con rất lớn nên thiết bị hữu hạn có thể hết bộ nhớ. Chưa đủ bằng chứng để kết luận thuật toán sai về toán học; cần xem yêu cầu, mức tiêu thụ bộ nhớ và thiết kế khả thi.
-7. Máy Turing là **mô hình toán học** có băng nhớ lý tưởng có thể mở rộng không giới hạn khi cần; laptop có bộ nhớ và các giới hạn phần cứng hữu hạn, thực thi thông qua CPU, RAM, hệ điều hành/runtime.
-8. Không nhất thiết. Cần kiểm tra **đặc tả tạo đơn**, hợp đồng thử lại/idempotency, **chương trình và giao dịch CSDL**, xử lý timeout và truyền mạng.
-9. Ví dụ sắp xếp chèn có trường hợp xấu nhất \(\Theta(n^2)\); sắp xếp trộn chuẩn có \(\Theta(n\log n)\). Còn phải xét dữ liệu, bộ nhớ, tính ổn định nếu cần, chi phí truy cập, ràng buộc môi trường và việc triển khai.
-10. Miền ví dụ: danh sách **không rỗng** gồm các số có thể so sánh; bất biến: sau khi duyệt \(k\) phần tử, biến `best` là giá trị lớn nhất trong \(k\) phần tử ấy; số phần tử được xem là \(n\), số so sánh giá trị có thể là \(n-1\) nếu khởi tạo bằng phần tử đầu. Thời gian thực tế còn phụ thuộc phép so sánh, bộ nhớ và thiết bị.
+1. "Find the maximum number" is the **problem**; "scan while keeping the largest value" is the **algorithm**; the Python function is the **program**; the laptop is the **computing device**. A specific run also has concrete input and execution state.
+2. Not necessarily: they can be **two implementations of the same algorithm**. The recursive version uses the call stack and is subject to runtime depth limits; the iterative version updates variables in a loop. Memory footprint and call overhead can differ.
+3. After `a=b`, `a` becomes 18, then `b=a%b=18%18=0`. The function returns 18. This is an **implementation bug**. Fix with `r=a%b; a=b; b=r`.
+4. Insufficient to call it wrong. If the specification asks for **any index** holding the value, 3 is valid; if it asks for the **first index**, it is wrong. Check the output contract.
+5. No contradiction. Factors include CPU/instruction set, runtime, cache, OS load, data loading, and I/O. Comparison count is **an abstract metric**.
+6. At \(n=5\), output is right on the tested case; \(2^{30}\) subsets is huge, so a finite device can run out of memory. Not enough evidence to call the mathematical algorithm wrong; review requirements, memory usage, and feasible designs.
+7. A Turing machine is a **mathematical model** with an idealized tape extendable without bound as needed; a laptop has finite memory and hardware limits, executing via CPU, RAM, OS/runtime.
+8. Not necessarily. Inspect the **order-creation specification**, retry/idempotency contract, **program and DB transactions**, timeout handling, and network delivery.
+9. For instance, insertion sort has worst-case \(\Theta(n^2)\); standard merge sort has \(\Theta(n\log n)\). One must also check data shape, memory, stability if required, access costs, environment constraints, and implementation.
+10. Example domain: **non-empty** list of comparable numbers; invariant: after scanning \(k\) elements, variable `best` holds the maximum among those \(k\) elements; \(n\) elements examined, and value comparisons can be \(n-1\) if initialized with the first element. Actual runtime also depends on comparison cost, memory, and device.
 
-## 16. Checklist tự đánh giá
+## 16. Self-Assessment Checklist
 
-- [ ] Tôi có thể tách **bài toán** khỏi **đặc tả** và **thuật toán**.
-- [ ] Tôi hiểu một **chương trình** là cài đặt trong môi trường thực thi, còn **tiến trình** là một lần chạy được hệ thống quản lý.
-- [ ] Tôi diễn đạt được cùng một thuật toán bằng mã giả và mã nguồn cụ thể.
-- [ ] Tôi phân biệt **thiết bị vật lý** với **mô hình tính toán** trừu tượng.
-- [ ] Tôi biết một bài toán có thể có nhiều thuật toán và một thuật toán có nhiều cách cài đặt.
-- [ ] Tôi giải thích được tính đúng đắn của thuật toán Euclid bằng bất biến và điều kiện dừng.
-- [ ] Tôi phân biệt lỗi **yêu cầu**, **thuật toán**, **triển khai**, **dữ liệu** và **vận hành**.
-- [ ] Tôi không dùng số dòng mã để suy ra chính xác số lệnh máy hoặc thời gian chạy.
-- [ ] Tôi biết ký hiệu độ phức tạp phụ thuộc **mô hình chi phí**, còn hiệu năng thật cần phép đo.
-- [ ] Tôi thấy được giới hạn thiết bị hữu hạn và lý do phải tính cả bộ nhớ, năng lượng và I/O.
-- [ ] Tôi liên hệ được các tầng với ứng dụng có hệ điều hành, mạng và cơ sở dữ liệu.
+- [ ] I can separate **problem** from **specification** and **algorithm**.
+- [ ] I understand a **program** is an implementation in an execution environment, while a **process** is a system-managed running instance.
+- [ ] I can express the same algorithm in pseudocode and concrete source code.
+- [ ] I distinguish **physical devices** from abstract **models of computation**.
+- [ ] I know one problem can have many algorithms and one algorithm can have many implementations.
+- [ ] I can explain Euclid's correctness via invariant and termination condition.
+- [ ] I distinguish **requirement**, **algorithm**, **implementation**, **data**, and **operational** bugs.
+- [ ] I do not use source-line counts to infer exact machine instructions or runtime.
+- [ ] I know complexity notation depends on the **cost model**, while real performance requires measurement.
+- [ ] I recognize finite-device limits and why memory, energy, and I/O must be accounted for.
+- [ ] I can relate layers to applications involving operating systems, networks, and databases.
 
-**Điểm cốt lõi:** **thuật toán** trả lời *giải như thế nào*; **chương trình** trả lời *diễn đạt các bước ấy để môi trường thực thi ra sao*; **thiết bị tính toán** trả lời *hệ thống vật lý nào thực hiện công việc*. Cần thêm **đặc tả** để biết kết quả đúng, **mô hình tính toán** để suy luận về các bước và tài nguyên, và **đánh giá thực tế** để biết giải pháp vận hành thế nào trong thế giới hữu hạn.
+**Key takeaway:** an **algorithm** answers *how to solve*; a **program** answers *how to express those steps for an execution environment*; a **computing device** answers *which physical system performs the work*. We also need a **specification** to know what is right, a **model of computation** to reason about steps and resources, and **real-world evaluation** to know how the solution behaves in a finite world.

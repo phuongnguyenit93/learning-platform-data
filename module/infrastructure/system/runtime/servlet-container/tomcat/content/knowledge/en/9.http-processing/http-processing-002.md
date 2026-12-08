@@ -1,18 +1,18 @@
-# Phân tích header, body và giới hạn giao thức
+# Header, Body Parsing, and Protocol Limits
 
-HTTP request đi vào Tomcat gồm phần dòng yêu cầu hoặc pseudo-header, các header mô tả request và phần body nếu có. Tomcat phải phân tích cú pháp, xác định ranh giới giữa header và body, kiểm tra giới hạn giao thức rồi mới chuyển request đến Servlet. Ứng dụng tiếp tục đọc body, chuyển dữ liệu thành parameter hoặc multipart part và tạo response.
+An HTTP request entering Tomcat consists of a request line or pseudo-headers, headers describing the request, and a body if present. Tomcat must parse the syntax, determine the boundary between headers and body, enforce protocol limits, and only then pass the request to a Servlet. The application then reads the body, converts data into parameters or multipart parts, and produces a response.
 
-Hiểu rõ cấu trúc này giúp chẩn đoán các lỗi 400, 413, 414, 431, lỗi upload, sai encoding, request bị proxy từ chối và các vấn đề bảo mật như HTTP request smuggling. Cần xem giới hạn ở cả reverse proxy, Tomcat Connector và ứng dụng, vì mỗi lớp kiểm soát một phần khác nhau của request.
+Understanding this structure helps diagnose 400, 413, 414, and 431 errors, upload failures, encoding mismatches, proxy rejections, and security issues such as HTTP request smuggling. Limits must be evaluated across the reverse proxy, Tomcat Connector, and application, because each layer controls a different part of the request.
 
-## 1. Cấu trúc một HTTP request
+## 1. Structure of an HTTP Request
 
-Với HTTP/1.1, request thường có ba phần:
+In HTTP/1.1, a request typically has three parts:
 
-1. Request line: method, request-target và phiên bản HTTP.
-2. Header fields: các dòng metadata mô tả request.
-3. Body: dữ liệu gửi lên, nếu request có nội dung.
+1. Request line: method, request-target, and HTTP version.
+2. Header fields: metadata lines describing the request.
+3. Body: payload data sent by the client, if the request carries content.
 
-Ví dụ:
+Example:
 
 ```http
 POST /orders?source=web HTTP/1.1
@@ -25,53 +25,53 @@ Content-Length: 42
 {"productId":42,"quantity":1,"note":"new"}
 ```
 
-Request line cho biết client muốn thực hiện hành động nào và tài nguyên nào được yêu cầu. Header mô tả hostname, định dạng body, định dạng response mong muốn, thông tin xác thực và các đặc tính kết nối. Body mang dữ liệu nghiệp vụ.
+The request line indicates what action the client wants to perform and which resource is targeted. Headers describe the hostname, body format, expected response format, authentication credentials, and connection characteristics. The body carries business payload data.
 
-Một request có thể không có body, chẳng hạn GET thông thường. Ngược lại, POST, PUT và PATCH thường mang body nhưng giao thức không buộc mọi request thuộc các method này phải có nội dung.
+A request may have no body, such as a typical GET. Conversely, POST, PUT, and PATCH commonly carry a body, though the protocol does not require every request using those methods to include content.
 
-Tomcat nhận byte từ socket, phân tích HTTP ở tầng Connector/Coyote, sau đó tạo đối tượng request của Servlet API. Servlet thường làm việc với HttpServletRequest, không trực tiếp phân tích dòng HTTP thô.
+Tomcat reads bytes from the socket, parses HTTP at the Connector/Coyote layer, and constructs the Servlet API request object. Servlets normally interact with `HttpServletRequest` rather than parsing raw HTTP lines directly.
 
-## 2. Header: cú pháp và cách diễn giải
+## 2. Headers: Syntax and Interpretation
 
-Một header field có dạng:
+A header field has the form:
 
 ```text
 field-name: field-value
 ```
 
-Tên header không phân biệt chữ hoa/chữ thường theo HTTP. Ví dụ Content-Type, content-type và CONTENT-TYPE biểu diễn cùng một tên field. Giá trị có quy tắc riêng tùy header; không được giả định mọi giá trị đều không phân biệt hoa thường.
+Header names are case-insensitive in HTTP. For example, `Content-Type`, `content-type`, and `CONTENT-TYPE` represent the same field name. Values follow rules specific to each header; do not assume all header values are case-insensitive.
 
-Một số header thường gặp:
+Common headers:
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| Host | Xác định hostname/authority của request HTTP/1.1 |
-| Content-Type | Mô tả định dạng và có thể cả charset của body |
-| Content-Length | Cho biết độ dài body tính bằng byte |
-| Transfer-Encoding | Chỉ định cách mã hóa truyền tải body trong HTTP/1.1, ví dụ chunked |
-| Content-Encoding | Mô tả mã hóa nội dung, ví dụ gzip |
-| Accept | Các định dạng response client chấp nhận |
-| Accept-Encoding | Các kiểu nén response client hỗ trợ |
-| Authorization | Thông tin xác thực gửi đến server |
-| Cookie | Cookie client gửi lại |
-| Connection | Tùy chọn quản lý kết nối hop-by-hop trong HTTP/1.x |
-| Expect | Cơ chế kỳ vọng từ client, thường gặp 100-continue |
-| Origin | Origin của trang khởi tạo request, thường dùng trong CORS |
-| Forwarded, X-Forwarded-* | Metadata do proxy thêm để truyền thông tin client hoặc giao thức gốc |
+| Host | Identifies the hostname/authority of an HTTP/1.1 request |
+| Content-Type | Describes the media format and potentially charset of the body |
+| Content-Length | Specifies the body length in bytes |
+| Transfer-Encoding | Specifies the transfer coding of the body in HTTP/1.1, e.g., `chunked` |
+| Content-Encoding | Describes content encoding/compression, e.g., `gzip` |
+| Accept | Response media formats accepted by the client |
+| Accept-Encoding | Compression encodings supported by the client for the response |
+| Authorization | Authentication credentials sent to the server |
+| Cookie | Cookies sent back by the client |
+| Connection | Hop-by-hop connection management options in HTTP/1.x |
+| Expect | Client expectations, commonly `100-continue` |
+| Origin | Origin of the page initiating the request, commonly used in CORS |
+| Forwarded, X-Forwarded-* | Proxy-added metadata conveying original client or protocol details |
 
-Không phải header nào cũng được ứng dụng sử dụng trực tiếp. Connector và container có thể tiêu thụ hoặc chuẩn hóa một số header trước khi Servlet đọc request.
+Not every header is consumed directly by the application. The Connector and container may consume or normalize certain headers before a Servlet reads the request.
 
-### Header lặp lại
+### Repeated Headers
 
-Một số header có thể xuất hiện nhiều lần và được diễn giải như một tập giá trị. Tuy nhiên, không phải header nào cũng có thể ghép bằng dấu phẩy. Ví dụ Set-Cookie trong response cần giữ thành nhiều field riêng; ghép thành một chuỗi phân tách bằng dấu phẩy có thể làm sai ý nghĩa cookie.
+Some headers may appear multiple times and be interpreted as a list of values. However, not all headers can be folded with commas. For example, `Set-Cookie` in a response must remain separate header fields; folding them into a comma-separated string can corrupt cookie parsing.
 
-Các header liên quan đến framing như Content-Length và Transfer-Encoding cần được xử lý đặc biệt. Giá trị trùng lặp hoặc mâu thuẫn có thể khiến proxy và backend hiểu ranh giới body khác nhau. Không nên tự ghép hoặc sửa các header framing trong Filter nếu chưa hiểu đầy đủ quy tắc HTTP.
+Framing-related headers such as `Content-Length` and `Transfer-Encoding` require special handling. Duplicate or conflicting values can cause a proxy and backend to disagree on body boundaries. Do not manually merge or rewrite framing headers inside a Filter without a thorough understanding of HTTP rules.
 
-## 3. HTTP/1.1 và HTTP/2 biểu diễn header khác nhau
+## 3. How HTTP/1.1 and HTTP/2 Represent Headers Differently
 
-HTTP/1.1 gửi request line và header dưới dạng văn bản. HTTP/2 dùng frame nhị phân và một nhóm pseudo-header để biểu diễn thông tin tương đương.
+HTTP/1.1 sends the request line and headers as plain text. HTTP/2 uses binary frames and a set of pseudo-headers to convey equivalent metadata.
 
-Ví dụ pseudo-header của HTTP/2:
+Example HTTP/2 pseudo-headers:
 
 ```text
 :method: POST
@@ -81,46 +81,46 @@ Ví dụ pseudo-header của HTTP/2:
 content-type: application/json
 ```
 
-Các pseudo-header bắt đầu bằng dấu hai chấm và phải đứng trước regular header fields. :method, :scheme, :authority và :path mang thông tin tương đương method, scheme, authority/host và request-target của HTTP/1.1.
+Pseudo-headers begin with a colon and must precede regular header fields. `:method`, `:scheme`, `:authority`, and `:path` correspond to the HTTP/1.1 method, scheme, authority/host, and request-target.
 
-Một số khác biệt quan trọng:
+Key differences:
 
-- HTTP/2 không dùng request line dạng văn bản.
-- HTTP/2 không dùng Transfer-Encoding: chunked; body được truyền trong DATA frames.
-- HTTP/2 có cơ chế multiplex nhiều stream trên một kết nối.
-- Header được nén bằng HPACK; không nên phân tích HTTP/2 như một chuỗi dòng văn bản.
-- Tên header trong HTTP/2 phải ở dạng chữ thường.
-- Một số header hop-by-hop của HTTP/1.x, chẳng hạn Connection, không được dùng theo cách tương tự trong HTTP/2.
+- HTTP/2 does not use a text-based request line.
+- HTTP/2 does not use `Transfer-Encoding: chunked`; bodies are transmitted in DATA frames.
+- HTTP/2 multiplexes multiple streams over a single connection.
+- Headers are compressed with HPACK; do not inspect HTTP/2 as line-oriented text.
+- Header names in HTTP/2 must be lowercase.
+- Hop-by-hop HTTP/1.x headers such as `Connection` are not used the same way in HTTP/2.
 
-Tomcat có thể phục vụ HTTP/1.1 và HTTP/2 tùy Connector, TLS/ALPN và cấu hình phiên bản. Nếu reverse proxy nhận HTTP/2 rồi chuyển tiếp HTTP/1.1 đến Tomcat, proxy sẽ chuyển đổi cách biểu diễn request. Khi điều tra, cần biết protocol ở cả chặng client-to-proxy và proxy-to-Tomcat.
+Tomcat can serve HTTP/1.1 and HTTP/2 depending on the Connector, TLS/ALPN, and version configuration. If a reverse proxy receives HTTP/2 and forwards HTTP/1.1 to Tomcat, the proxy translates the request representation. When troubleshooting, verify the protocol used on both the client-to-proxy and proxy-to-Tomcat hops.
 
-## 4. Body và các kiểu dữ liệu thường gặp
+## 4. Body and Common Data Types
 
-Body là phần nội dung sau header separator. Content-Type cho biết cách diễn giải body; đây là thông tin khác với Content-Encoding.
+The body is the content following the header separator. `Content-Type` indicates how to interpret the body; this is distinct from `Content-Encoding`.
 
-| Content-Type | Cách dùng thường gặp | Ví dụ |
+| Content-Type | Common usage | Example |
 |---|---|---|
-| application/json | API JSON | Object hoặc array JSON |
-| application/x-www-form-urlencoded | Form HTML đơn giản | name=Lan&role=admin |
-| multipart/form-data | Upload file và nhiều form field | File cùng metadata |
-| text/plain | Văn bản thuần | Nội dung text |
-| application/xml | Dữ liệu XML | XML document |
-| application/octet-stream | Dữ liệu nhị phân | File hoặc blob |
+| application/json | JSON APIs | JSON object or array |
+| application/x-www-form-urlencoded | Simple HTML forms | `name=Lan&role=admin` |
+| multipart/form-data | File uploads and multi-field forms | Files with metadata |
+| text/plain | Plain text | Text content |
+| application/xml | XML data | XML document |
+| application/octet-stream | Binary data | Files or blobs |
 
-Content-Encoding mô tả cách body được mã hóa hoặc nén khi truyền, ví dụ gzip. charset trong Content-Type mô tả cách giải mã ký tự cho những định dạng văn bản hỗ trợ charset. Độ dài body luôn được tính bằng byte, không phải số ký tự.
+`Content-Encoding` describes how the body was encoded or compressed in transit, such as `gzip`. The `charset` parameter in `Content-Type` describes character decoding for text formats that support charsets. Body length is always measured in bytes, not character counts.
 
-Ví dụ một ký tự Unicode có thể chiếm nhiều byte trong UTF-8. Vì vậy, không được tính Content-Length bằng số ký tự Java của một chuỗi nếu chưa chuyển chuỗi sang byte theo encoding thực tế.
+For example, a single Unicode character can occupy multiple bytes in UTF-8. Therefore, never calculate `Content-Length` from a Java `String`'s character count without first encoding the string into bytes using the actual charset.
 
-### Đọc body trong Servlet
+### Reading the Body in a Servlet
 
-Servlet API cung cấp hai cách đọc body dạng nội dung:
+The Servlet API provides two ways to read body content:
 
-- request.getInputStream() để đọc byte, phù hợp JSON, file hoặc dữ liệu nhị phân.
-- request.getReader() để đọc nội dung ký tự theo character encoding.
+- `request.getInputStream()` to read raw bytes, suitable for JSON, files, or binary data.
+- `request.getReader()` to read character content according to the character encoding.
 
-Không được dùng cả hai cách tùy tiện cho cùng request. Khi ứng dụng cần đọc body, nên quyết định một cách đọc và thực hiện nhất quán. Với form URL-encoded, việc gọi getParameter() có thể khiến container parse body thành parameter; Filter đọc body trước đó có thể làm nội dung không còn sẵn cho phần xử lý sau nếu không có cơ chế caching/wrapping phù hợp.
+Do not mix both approaches arbitrarily for the same request. When an application reads the body, choose one reading method and apply it consistently. For URL-encoded forms, calling `getParameter()` can trigger the container to parse the body into parameters; a Filter that reads the body beforehand can leave the content unavailable downstream unless an appropriate caching/wrapping mechanism is used.
 
-Ví dụ đọc JSON dạng byte:
+Example reading JSON as bytes:
 
 ```java
 protected void doPost(
@@ -139,15 +139,15 @@ protected void doPost(
     byte[] body = request.getInputStream().readAllBytes();
     String json = new String(body, StandardCharsets.UTF_8);
 
-    // Parse JSON bằng thư viện ứng dụng.
+    // Parse JSON using the application's library.
 }
 ```
 
-Đoạn mã minh họa cách đọc; trong production cần giới hạn số byte trước khi giữ toàn bộ body trong bộ nhớ. Với request lớn, hãy đọc theo stream và áp dụng giới hạn ở cả proxy lẫn ứng dụng.
+This snippet illustrates the reading approach; in production, enforce a byte limit before buffering an entire body in memory. For large requests, stream the input and enforce size limits at both the proxy and the application.
 
-### Đọc body dạng ký tự
+### Reading the Body as Characters
 
-Nếu dùng getReader(), hãy đặt encoding trước khi đọc:
+If using `getReader()`, set the encoding before reading:
 
 ```java
 request.setCharacterEncoding("UTF-8");
@@ -155,20 +155,20 @@ request.setCharacterEncoding("UTF-8");
 try (BufferedReader reader = request.getReader()) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý từng dòng.
+        // Process each line.
     }
 }
 ```
 
-Nếu đã đọc body hoặc lấy parameter trước khi đặt encoding, việc đổi encoding sau đó có thể không còn tác dụng. Query string và body form có thể chịu quy tắc encoding khác nhau; cấu hình URI encoding của Connector và encoding của request body cần được kiểm tra riêng.
+If the body has already been read or parameters fetched before setting the encoding, changing the encoding afterward may have no effect. Query strings and form bodies can follow different encoding rules; Connector URI encoding and request body encoding must be verified separately.
 
-## 5. Content-Length, chunked và ranh giới body
+## 5. Content-Length, Chunked Transfer, and Body Boundaries
 
-Với HTTP/1.1, server phải biết chính xác nơi body kết thúc. Hai cơ chế phổ biến là Content-Length và Transfer-Encoding: chunked.
+In HTTP/1.1, the server must know exactly where the body ends. Two common mechanisms are `Content-Length` and `Transfer-Encoding: chunked`.
 
 ### Content-Length
 
-Ví dụ:
+Example:
 
 ```http
 POST /upload HTTP/1.1
@@ -179,13 +179,13 @@ Content-Length: 5
 HELLO
 ```
 
-Giá trị 5 là số byte body. Nếu client khai báo độ dài lớn hơn số byte thực gửi, server có thể tiếp tục chờ dữ liệu cho đến khi timeout hoặc kết nối đóng. Nếu khai báo nhỏ hơn, phần byte còn lại có thể bị diễn giải như dữ liệu của request tiếp theo trên kết nối persistent hoặc gây lỗi giao thức.
+The value `5` is the body size in bytes. If a client declares a length larger than the bytes actually sent, the server may wait for remaining data until a timeout or connection close. If it declares a smaller length, remaining bytes may be interpreted as part of the next request on a persistent connection or trigger a protocol error.
 
 ### Transfer-Encoding: chunked
 
-Chunked encoding truyền body thành nhiều chunk. Mỗi chunk bắt đầu bằng kích thước viết ở hệ hexadecimal, tiếp theo là CRLF, dữ liệu chunk và CRLF. Chunk kích thước 0 đánh dấu kết thúc body; sau đó có thể có trailer fields.
+Chunked encoding transmits the body in multiple chunks. Each chunk starts with its size in hexadecimal, followed by CRLF, the chunk payload, and CRLF. A zero-sized chunk marks the end of the body; optional trailer fields may follow.
 
-Ví dụ:
+Example:
 
 ```http
 POST /stream HTTP/1.1
@@ -200,32 +200,32 @@ pedia
 
 ```
 
-Body sau giải mã là Wikipedia. Ứng dụng Servlet thường đọc nội dung đã được Connector xử lý; ứng dụng không tự phân tích từng chunk framing.
+The decoded body is `Wikipedia`. Servlet applications normally read content already decoded by the Connector; the application does not parse chunk framing itself.
 
-Không gửi đồng thời Content-Length và Transfer-Encoding theo cách mâu thuẫn. Sự khác biệt trong cách proxy và backend ưu tiên hai header này là một nguồn phổ biến của HTTP request smuggling. Proxy nên chuẩn hóa framing và loại bỏ header không còn hợp lệ khi chuyển tiếp; Tomcat và proxy cần được cập nhật và cấu hình nhất quán.
+Do not send `Content-Length` and `Transfer-Encoding` together in conflicting ways. Differences in how proxies and backends prioritize these two headers are a common cause of HTTP request smuggling. Proxies should normalize framing and strip invalid headers before forwarding; Tomcat and proxies must be kept patched and configured consistently.
 
-### HTTP/2 không dùng chunked
+### HTTP/2 Does Not Use Chunked
 
-HTTP/2 xác định độ dài và kết thúc stream qua framing của giao thức. Transfer-Encoding: chunked không phải cơ chế body của HTTP/2. Khi proxy chuyển đổi HTTP/2 sang HTTP/1.1, proxy phải tự tạo framing HTTP/1.1 đúng cách cho backend.
+HTTP/2 determines stream length and termination through protocol framing. `Transfer-Encoding: chunked` is not an HTTP/2 body mechanism. When a proxy translates HTTP/2 to HTTP/1.1, the proxy must generate valid HTTP/1.1 framing for the backend.
 
-## 6. Header và giới hạn kích thước trong Tomcat
+## 6. Headers and Size Limits in Tomcat
 
-Header quá lớn có thể chiếm bộ nhớ, tăng chi phí parse và tạo điều kiện cho request gây quá tải. Tomcat Connector có các thuộc tính để giới hạn kích thước header và số lượng header. Tên thuộc tính và default có thể thay đổi theo phiên bản Tomcat; hãy dùng tài liệu của đúng phiên bản đang chạy.
+Oversized headers consume memory, increase parsing cost, and open denial-of-service vectors. Tomcat Connectors expose attributes to limit header size and header count. Attribute names and defaults can vary across Tomcat versions; consult the documentation for your exact running version.
 
-Các giới hạn thường cần xem:
+Common limits to review:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| maxHttpRequestHeaderSize | Giới hạn kích thước request header, thường bao gồm request line theo cách tính của parser |
-| maxHttpResponseHeaderSize | Giới hạn kích thước response header |
-| maxHeaderCount | Giới hạn số lượng header fields được chấp nhận |
-| maxTrailerSize | Giới hạn kích thước trailer fields khi protocol/Connector hỗ trợ |
-| maxParameterCount | Giới hạn số lượng request parameters được parse |
-| maxCookieCount | Giới hạn số lượng cookie theo hỗ trợ của phiên bản |
+| maxHttpRequestHeaderSize | Limits request header size, typically including the request line as counted by the parser |
+| maxHttpResponseHeaderSize | Limits response header size |
+| maxHeaderCount | Limits the number of accepted header fields |
+| maxTrailerSize | Limits trailer field size where supported by protocol/Connector |
+| maxParameterCount | Limits the number of parsed request parameters |
+| maxCookieCount | Limits the number of cookies where supported by version |
 
-Trong một số phiên bản hoặc tài liệu cũ, có thể gặp tên maxHttpHeaderSize cho giới hạn header tổng hợp. Không sao chép cấu hình từ một phiên bản khác mà chưa kiểm tra thuộc tính còn được hỗ trợ và cách nó tương tác với các giới hạn request/response riêng.
+In some older versions or documentation, `maxHttpHeaderSize` appears as a combined header limit. Do not copy configuration from another version without verifying whether the attribute is still supported and how it interacts with separate request/response limits.
 
-Ví dụ minh họa giới hạn header:
+Illustrative header limit configuration:
 
 ```xml
 <Connector
@@ -236,30 +236,30 @@ Ví dụ minh họa giới hạn header:
     maxHeaderCount="100" />
 ```
 
-Các giá trị trên chỉ là ví dụ cấu hình, không phải khuyến nghị mặc định. Tăng giới hạn để xử lý cookie hoặc header lớn có thể làm tăng bộ nhớ cần thiết trên mỗi kết nối và che giấu vấn đề thiết kế header. Hãy xác định header nào lớn bất thường trước khi tăng giới hạn.
+These values are illustrative only, not default recommendations. Raising limits to accommodate large cookies or headers increases per-connection memory requirements and can mask header design issues. Identify which header is unusually large before raising limits.
 
-### Khi header vượt giới hạn
+### When Headers Exceed Limits
 
-Tùy phiên bản, protocol và lớp từ chối request, client có thể nhận 400 hoặc 431, hoặc kết nối bị đóng trước khi response HTTP hoàn chỉnh được gửi. Nếu reverse proxy có giới hạn thấp hơn Tomcat, request sẽ bị proxy từ chối trước khi tới backend. Cần kiểm tra log ở cả hai tầng để xác định nơi phát sinh lỗi.
+Depending on the Tomcat version, protocol, and the layer rejecting the request, the client may receive 400 or 431, or the connection may close before a complete HTTP response is sent. If a reverse proxy has a lower limit than Tomcat, the request will be rejected by the proxy before reaching the backend. Inspect logs at both tiers to identify where rejection occurred.
 
-## 7. Giới hạn body, parameter và multipart
+## 7. Body, Parameter, and Multipart Limits
 
-Một nhầm lẫn phổ biến là coi maxPostSize như giới hạn tổng dung lượng body. Trong Tomcat, thuộc tính này kiểm soát lượng dữ liệu POST được container parse để chuyển thành request parameters trong các trường hợp phù hợp. Nó không phải giới hạn tổng quát cho mọi body JSON, binary hoặc upload.
+A common misconception is treating `maxPostSize` as a total body size limit. In Tomcat, this attribute controls the amount of POST data the container parses into request parameters in applicable scenarios. It is not a general limit for all JSON, binary, or upload bodies.
 
-Các thuộc tính và cơ chế liên quan:
+Related attributes and mechanisms:
 
-| Thuộc tính / cơ chế | Phạm vi |
+| Attribute / mechanism | Scope |
 |---|---|
-| maxPostSize | Giới hạn dữ liệu POST được container parse thành parameters |
-| maxParameterCount | Giới hạn số request parameters |
-| maxPartCount | Giới hạn số multipart parts ở các phiên bản hỗ trợ |
-| maxPartHeaderSize | Giới hạn header của từng multipart part ở các phiên bản hỗ trợ |
-| maxSwallowSize | Số byte Tomcat có thể đọc bỏ khi request bị hủy hoặc từ chối trong lúc body còn dữ liệu |
-| maxSavePostSize | Dữ liệu POST được lưu tạm trong một số cơ chế xác thực như FORM hoặc CLIENT-CERT |
-| maxRequestSize trong MultipartConfig | Giới hạn tổng request multipart theo cấu hình Servlet |
-| maxFileSize trong MultipartConfig | Giới hạn kích thước một file multipart |
+| maxPostSize | Limits POST data parsed into parameters by the container |
+| maxParameterCount | Limits the number of request parameters |
+| maxPartCount | Limits the number of multipart parts in supported versions |
+| maxPartHeaderSize | Limits per-part header size in supported versions |
+| maxSwallowSize | Bytes Tomcat will read and discard when a request is aborted or rejected while body data remains |
+| maxSavePostSize | POST data temporarily buffered during authentication mechanisms such as `FORM` or `CLIENT-CERT` |
+| maxRequestSize in MultipartConfig | Limits total multipart request size per Servlet configuration |
+| maxFileSize in MultipartConfig | Limits the size of a single multipart file |
 
-Ví dụ cấu hình upload trong Servlet:
+Example Servlet upload configuration:
 
 ```java
 @WebServlet("/documents")
@@ -277,22 +277,22 @@ public class DocumentServlet extends HttpServlet {
             throws IOException, ServletException {
 
         Part file = request.getPart("document");
-        // Xác thực loại file, tên file và lưu vào vùng lưu trữ an toàn.
+        // Validate file type, filename, and store in a safe storage location.
     }
 }
 ```
 
-Đây là giới hạn tại Servlet API cho multipart. Vẫn cần giới hạn body ở reverse proxy và kiểm tra các giới hạn Connector liên quan. maxRequestSize tính tổng request multipart, bao gồm phần overhead của multipart, nên không nên đặt bằng đúng kích thước file tối đa mà không tính phần metadata.
+These are Servlet API limits for multipart requests. You still need body limits at the reverse proxy and must check related Connector limits. `maxRequestSize` applies to the entire multipart request, including multipart overhead, so it should not be set equal to the maximum file size without accounting for metadata.
 
-### maxSwallowSize không phải max upload size
+### maxSwallowSize Is Not Max Upload Size
 
-Khi ứng dụng từ chối request hoặc client hủy upload, Tomcat có thể cần đọc bỏ phần body còn lại để tái sử dụng kết nối keep-alive. maxSwallowSize giới hạn lượng dữ liệu được đọc bỏ trong tình huống đó. Nó không phải thuộc tính đặt kích thước upload tối đa được ứng dụng chấp nhận.
+When an application rejects a request or a client cancels an upload, Tomcat may need to read and discard the remaining body to reuse a keep-alive connection. `maxSwallowSize` limits how much data is swallowed in that situation. It does not configure the maximum upload size accepted by the application.
 
-Nếu đặt giá trị quá thấp, client có thể thấy kết nối bị đóng khi server từ chối upload và chưa đọc hết body. Nếu đặt không giới hạn, một client có thể buộc server tiêu thụ băng thông và tài nguyên để đọc bỏ body rất lớn. Hãy cân nhắc hành vi keep-alive, giới hạn upload ở proxy và chính sách đóng kết nối.
+If set too low, clients may see the connection closed when the server rejects an upload before finishing reading the body. If set to unlimited, a client could force the server to consume bandwidth and resources swallowing huge bodies. Weigh keep-alive behavior, proxy upload limits, and connection-closing policies.
 
-## 8. Cấu hình giới hạn Connector theo mục tiêu
+## 8. Configuring Connector Limits by Purpose
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```xml
 <Connector
@@ -307,21 +307,21 @@ Một cấu hình minh họa:
     connectionTimeout="20000" />
 ```
 
-Các thuộc tính trên có thể khác nhau giữa các nhánh Tomcat. Trước khi áp dụng:
+These attributes can differ across Tomcat branches. Before applying:
 
-1. Xác minh thuộc tính có trong tài liệu đúng phiên bản.
-2. Xác định giới hạn nào thuộc Connector, giới hạn nào thuộc Servlet multipart và giới hạn nào thuộc reverse proxy.
-3. Chọn giá trị theo payload hợp lệ thực tế và tài nguyên máy chủ.
-4. Kiểm thử cả request hợp lệ sát giới hạn lẫn request vượt giới hạn.
-5. Quan sát log, status code, memory, connection count và hành vi keep-alive.
+1. Verify the attribute exists in documentation for your exact version.
+2. Identify which limits belong to the Connector, Servlet multipart, and reverse proxy.
+3. Choose values based on real valid payloads and server resources.
+4. Test both valid requests near the limit and requests exceeding the limit.
+5. Observe logs, status codes, memory, connection counts, and keep-alive behavior.
 
-Không nên tăng tất cả giới hạn cùng lúc. Nếu ứng dụng cần nhận JSON 20 MB, hãy đặt giới hạn body ở proxy và ứng dụng một cách rõ ràng; việc tăng maxPostSize có thể không giải quyết được vì JSON không được container chuyển thành form parameters.
+Do not raise every limit at once. If an application needs to accept 20 MB JSON payloads, configure explicit body limits at the proxy and application; raising `maxPostSize` may have no effect because JSON is not parsed into form parameters by the container.
 
-## 9. Parameter, query string và encoding
+## 9. Parameters, Query String, and Encoding
 
-Servlet có thể nhận dữ liệu từ query string và form parameters qua getParameter(), getParameterMap() hoặc các phương thức liên quan. Các nguồn dữ liệu này có thể được container parse theo quy tắc khác nhau.
+Servlets can receive data from query strings and form parameters via `getParameter()`, `getParameterMap()`, or related methods. These sources may be parsed by the container under different rules.
 
-Ví dụ:
+Example:
 
 ```http
 POST /search?page=2 HTTP/1.1
@@ -332,22 +332,22 @@ Content-Length: 33
 keyword=%C3%A1o+s%C6%A1+mi&sort=1
 ```
 
-Cần xác định encoding dùng cho query string và body. Trong Tomcat, URIEncoding của Connector ảnh hưởng cách giải mã URI/query string; request.setCharacterEncoding() ảnh hưởng việc đọc body dạng ký tự và parse form theo thời điểm được gọi. Cấu hình mặc định và hành vi cụ thể cần được xác minh theo phiên bản.
+Determine the encoding used for both the query string and the body. In Tomcat, Connector `URIEncoding` affects how URIs/query strings are decoded; `request.setCharacterEncoding()` affects character body reading and form parsing depending on when it is called. Exact defaults and behavior must be verified per version.
 
-Các lưu ý:
+Key practices:
 
-- Đặt request character encoding trước khi gọi getReader() hoặc parse parameter từ body.
-- Không giải mã URL nhiều lần; double decoding có thể làm sai đường dẫn và tạo lỗ hổng kiểm soát truy cập.
-- Giới hạn số parameter để tránh request chứa hàng chục nghìn field.
-- Kiểm tra parameter trùng tên; không giả định mọi framework chọn giá trị đầu hay cuối giống nhau.
-- Không dùng parameter do client gửi làm đường dẫn file, tên class hoặc SQL fragment mà không kiểm tra.
-- Query string có thể xuất hiện trong access log; tránh đưa secret hoặc dữ liệu nhạy cảm vào URL.
+- Set request character encoding before calling `getReader()` or parsing parameters from the body.
+- Do not URL-decode multiple times; double decoding can corrupt paths and introduce access control flaws.
+- Limit parameter counts to block requests carrying tens of thousands of fields.
+- Check duplicate parameter names; do not assume all frameworks pick the first or last value identically.
+- Never use client-supplied parameters directly as file paths, class names, or SQL fragments without validation.
+- Query strings often appear in access logs; avoid placing secrets or sensitive data in URLs.
 
-## 10. Response header và body
+## 10. Response Headers and Body
 
-Ứng dụng tạo response thông qua HttpServletResponse. Trước khi response được commit, Servlet có thể đặt status, header, content type và encoding. Khi buffer được flush hoặc response hoàn tất, header đã gửi không thể sửa theo cách thông thường.
+Applications generate responses via `HttpServletResponse`. Before a response is committed, the Servlet can set the status, headers, content type, and encoding. Once buffers flush or the response completes, headers already sent cannot normally be modified.
 
-Ví dụ:
+Example:
 
 ```java
 response.setStatus(HttpServletResponse.SC_CREATED);
@@ -357,89 +357,89 @@ response.setHeader("Cache-Control", "no-store");
 response.getWriter().write("{\"id\":42,\"status\":\"created\"}");
 ```
 
-Content-Type mô tả body response. Content-Length có thể được container xác định hoặc ứng dụng thiết lập khi biết trước số byte; với response streaming hoặc HTTP/1.1, container có thể dùng chunked transfer coding. Ứng dụng không nên tự đặt Transfer-Encoding hoặc các header hop-by-hop mà container/protocol handler phải quản lý.
+`Content-Type` describes the response body. `Content-Length` can be determined by the container or set by the application when the byte count is known beforehand; for streaming responses or HTTP/1.1, the container may use chunked transfer coding. Applications should not manually set `Transfer-Encoding` or hop-by-hop headers managed by the container/protocol handler.
 
-Các giới hạn response header như maxHttpResponseHeaderSize bảo vệ Connector khỏi header response quá lớn. Ví dụ một response có hàng nghìn Set-Cookie hoặc một header chứa chuỗi dài có thể vượt giới hạn. Hãy kiểm tra kích thước cookie, cache metadata, security header và header do proxy thêm.
+Response header limits such as `maxHttpResponseHeaderSize` protect the Connector from oversized response headers. For example, a response emitting thousands of `Set-Cookie` headers or a very long header value can exceed the limit. Inspect cookie sizes, cache metadata, security headers, and proxy-added headers.
 
-Body response lớn cần streaming hoặc cơ chế tải file phù hợp. Giới hạn bộ nhớ ứng dụng, timeout proxy và tốc độ client nhận dữ liệu có thể quan trọng hơn giới hạn header.
+Large response bodies require streaming or appropriate file-download mechanisms. Application memory limits, proxy timeouts, and client read speeds can matter more than header limits.
 
-## 11. HTTP request smuggling và header bất thường
+## 11. HTTP Request Smuggling and Malformed Headers
 
-HTTP request smuggling xảy ra khi hai thành phần trên cùng đường request diễn giải ranh giới request khác nhau. Trường hợp điển hình liên quan đến Content-Length và Transfer-Encoding: proxy có thể xác định điểm kết thúc body khác với backend, khiến byte còn lại bị hiểu thành request tiếp theo.
+HTTP request smuggling occurs when two components along the request path disagree on request boundaries. The classic case involves `Content-Length` and `Transfer-Encoding`: a proxy may determine body end differently than the backend, causing leftover bytes to be parsed as the next request.
 
-Các tình huống cần chú ý:
+Situations requiring attention:
 
-- Một request có cả Content-Length và Transfer-Encoding.
-- Nhiều Content-Length có giá trị mâu thuẫn.
-- Header bị viết sai cú pháp hoặc có whitespace bất thường.
-- Proxy chuẩn hóa header khác Tomcat.
-- HTTP/2 được chuyển đổi sang HTTP/1.1 nhưng framing/header không được chuẩn hóa đúng.
-- Kết nối keep-alive tái sử dụng sau khi body chưa được đọc hết.
+- A request carrying both `Content-Length` and `Transfer-Encoding`.
+- Multiple `Content-Length` headers with conflicting values.
+- Syntactically invalid headers or unusual whitespace.
+- Proxy normalizing headers differently than Tomcat.
+- HTTP/2 translated to HTTP/1.1 without proper framing/header normalization.
+- Keep-alive connection reused after an incomplete body read.
 
-Biện pháp giảm rủi ro:
+Mitigations:
 
-1. Giữ Tomcat, reverse proxy và thư viện HTTP ở phiên bản được hỗ trợ, đã cập nhật bản vá.
-2. Dùng một lớp proxy chuẩn hóa request framing trước khi chuyển tiếp.
-3. Từ chối request có framing mâu thuẫn hoặc header không hợp lệ theo chính sách giao thức.
-4. Không tự viết Filter để sửa Content-Length/Transfer-Encoding theo heuristic.
-5. Đồng bộ cách giới hạn header và body giữa proxy và backend.
-6. Kiểm thử request bất thường trên môi trường staging, không thử payload tấn công trên production.
-7. Theo dõi log parser và lỗi 400/connection reset bất thường.
+1. Keep Tomcat, reverse proxies, and HTTP libraries on supported, security-patched versions.
+2. Use a proxy layer that normalizes request framing before forwarding.
+3. Reject requests with conflicting framing or invalid headers per protocol policy.
+4. Do not write custom Filters that heuristically patch `Content-Length`/`Transfer-Encoding`.
+5. Align header and body size limits between proxy and backend.
+6. Test malformed requests in staging, never send attack payloads against production.
+7. Monitor parser logs and spikes in 400 errors or connection resets.
 
-Không nên coi việc tăng header size hoặc cho phép ký tự bất thường là cách khắc phục request lỗi. Những tùy chọn nới lỏng parser có thể mở rộng bề mặt tấn công và tạo khác biệt giữa các tầng.
+Never treat increasing header sizes or allowing malformed characters as a fix for failing requests. Relaxed parser options widen the attack surface and introduce discrepancies across tiers.
 
-## 12. Timeout và giới hạn khi upload body
+## 12. Timeouts and Limits During Body Upload
 
-Header có thể đến nhanh nhưng body được truyền rất chậm. Khi đó request vẫn giữ kết nối và tài nguyên trong thời gian upload.
+Headers may arrive quickly while the body is transmitted very slowly. During that time, the request continues holding a connection and resources.
 
-Các lớp kiểm soát thường gồm:
+Typical control layers include:
 
-- connectionTimeout: thời gian chờ ở một số giai đoạn đọc request/kết nối của Connector.
-- connectionUploadTimeout: timeout đọc dữ liệu upload khi cơ chế upload timeout được bật theo cấu hình Connector.
-- disableUploadTimeout: điều khiển việc dùng timeout riêng cho upload theo hỗ trợ của Connector.
-- Timeout ở reverse proxy/load balancer.
-- Giới hạn kích thước body ở proxy và ứng dụng.
-- Rate limit hoặc giới hạn tốc độ upload ở lớp edge.
+- `connectionTimeout`: wait time during initial request/connection reading stages in the Connector.
+- `connectionUploadTimeout`: timeout for reading upload data when upload timeout is enabled per Connector configuration.
+- `disableUploadTimeout`: controls whether a separate upload timeout is used as supported by the Connector.
+- Timeouts at the reverse proxy/load balancer.
+- Body size limits at the proxy and application.
+- Rate limits or minimum upload speed thresholds at the edge layer.
 
-Tên và tương tác thuộc tính cần được xác minh theo phiên bản Tomcat. Timeout quá ngắn có thể làm hỏng upload hợp lệ qua mạng chậm; timeout quá dài có thể cho phép client giữ kết nối và tài nguyên lâu.
+Attribute names and interactions must be verified against your Tomcat version. Too short a timeout can break valid uploads on slow networks; too long a timeout lets clients tie up connections and resources.
 
-Khi thiết kế upload, nên xác định đồng thời kích thước tối đa, thời gian tối đa, số upload đồng thời, dung lượng tạm trên đĩa và chính sách hủy upload. Không nên chỉ giới hạn kích thước mà bỏ qua thời gian truyền và số request đồng thời.
+When designing uploads, define maximum size, maximum duration, concurrent upload limits, temporary disk capacity, and cancellation policies together. Do not restrict only byte size while ignoring transfer time and concurrency.
 
-## 13. Troubleshooting theo status code và triệu chứng
+## 13. Troubleshooting by Status Code and Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| 400 Bad Request | Request line/header sai cú pháp, framing không hợp lệ hoặc parser từ chối | Tomcat Connector log, proxy log, raw request trong staging |
-| 413 Content Too Large | Body vượt giới hạn proxy, multipart hoặc ứng dụng | So sánh giới hạn ở từng tầng và kích thước byte thực |
-| 414 URI Too Long | Request-target hoặc query string quá dài | Giảm query, dùng body cho payload phù hợp, kiểm tra giới hạn request line |
-| 431 Request Header Fields Too Large | Header tổng hoặc một field quá lớn | Cookie, Authorization, forwarded headers, request header size |
-| 415 Unsupported Media Type | Content-Type không được endpoint hỗ trợ | Kiểm tra client và hợp đồng API |
-| 408 hoặc timeout | Client gửi header/body quá chậm hoặc timeout các tầng không đồng bộ | Connector timeout, proxy timeout, network và upload rate |
-| Body rỗng hoặc bị cắt | Framing sai, đọc stream nhiều lần, body đã bị parse hoặc client ngắt kết nối | Content-Length, Transfer-Encoding, Filter và Servlet code |
-| Parameter bị thiếu | maxParameterCount, encoding, Content-Type hoặc body parsing | Query/form source, encoding, giới hạn parameter |
-| Upload bị từ chối | Multipart config, maxFileSize, maxRequestSize hoặc proxy limit | Kiểm tra tổng body và từng part |
-| Response bị lỗi khi ghi header | Header response quá lớn hoặc response đã commit | Set-Cookie, custom header, response buffer và thứ tự ghi |
+| 400 Bad Request | Malformed request line/headers, invalid framing, or parser rejection | Tomcat Connector logs, proxy logs, raw request in staging |
+| 413 Content Too Large | Body exceeds proxy, multipart, or application limit | Compare limits across tiers and actual byte size |
+| 414 URI Too Long | Request-target or query string is too long | Shorten query, move payload to body, check request line limit |
+| 431 Request Header Fields Too Large | Total headers or a single field is too large | Cookies, `Authorization`, forwarded headers, request header size |
+| 415 Unsupported Media Type | `Content-Type` not supported by endpoint | Check client and API contract |
+| 408 or timeout | Client sends headers/body too slowly or tier timeouts are misaligned | Connector timeout, proxy timeout, network, and upload rate |
+| Empty or truncated body | Wrong framing, stream read multiple times, body already parsed, or client disconnect | `Content-Length`, `Transfer-Encoding`, Filter, and Servlet code |
+| Missing parameters | `maxParameterCount`, encoding, `Content-Type`, or body parsing | Query/form source, encoding, parameter limits |
+| Upload rejected | Multipart config, `maxFileSize`, `maxRequestSize`, or proxy limit | Check total body and per-part sizes |
+| Error writing response headers | Response headers too large or response already committed | `Set-Cookie`, custom headers, response buffer, and write order |
 
-Status code quan sát được có thể do reverse proxy tạo ra trước khi request đến Tomcat. Hãy đối chiếu access log của proxy, access log Tomcat và application log bằng cùng timestamp hoặc correlation ID.
+Observed status codes may be generated by a reverse proxy before the request ever reaches Tomcat. Correlate proxy access logs, Tomcat access logs, and application logs using timestamps or correlation IDs.
 
-## 14. Quy trình kiểm tra một request thực tế
+## 14. Practical Request Inspection Workflow
 
-Khi một API gặp lỗi header/body, hãy thu thập các thông tin sau:
+When an API fails with header/body errors, collect the following:
 
-1. HTTP version ở client-to-proxy và proxy-to-Tomcat.
-2. Method, request-target, Host hoặc authority.
-3. Danh sách tên header và kích thước của từng field; che giá trị nhạy cảm.
-4. Content-Type, Content-Encoding và cơ chế framing body.
-5. Content-Length theo byte hoặc thông tin stream khi dùng chunked/HTTP/2.
-6. Kích thước body thực tế và số multipart parts nếu có.
-7. Giới hạn cấu hình ở proxy, Connector và Servlet.
-8. Status code, thời gian xử lý và nơi phát sinh response.
-9. Log parser/Connector, access log và log ứng dụng.
-10. Request có bị retry, redirect hoặc chuyển đổi protocol qua proxy hay không.
+1. HTTP version on client-to-proxy and proxy-to-Tomcat legs.
+2. Method, request-target, `Host`, or `:authority`.
+3. Header field names and sizes per field; redact sensitive values.
+4. `Content-Type`, `Content-Encoding`, and body framing mechanism.
+5. `Content-Length` in bytes or stream details when using chunked/HTTP/2.
+6. Actual body size and multipart part count if applicable.
+7. Configured limits at the proxy, Connector, and Servlet.
+8. Status code, processing duration, and which component generated the response.
+9. Parser/Connector logs, access logs, and application logs.
+10. Whether the request was retried, redirected, or protocol-converted through a proxy.
 
-Không ghi Authorization, Cookie, session ID, password hoặc dữ liệu cá nhân vào báo cáo debug. Nếu cần tái hiện request, dùng dữ liệu giả lập đã loại bỏ bí mật và kiểm thử trên staging.
+Never record `Authorization`, `Cookie`, session IDs, passwords, or personal data in debug reports. If reproducing a request, use sanitized synthetic data in staging.
 
-Có thể dùng curl để kiểm tra header và body hợp lệ:
+You can use `curl` to verify valid headers and bodies:
 
 ```bash
 curl -v \
@@ -448,29 +448,29 @@ curl -v \
   http://localhost:8080/orders
 ```
 
-Kiểm tra response header:
+Inspect response headers:
 
 ```bash
 curl -sS -D - -o /dev/null http://localhost:8080/health
 ```
 
-Khi cần thử giới hạn, tăng dần kích thước header hoặc body trên môi trường kiểm thử và ghi nhận chính xác tầng nào từ chối. Không tăng giới hạn production trước khi biết nguyên nhân.
+When testing limits, increment header or body size gradually in a test environment and record exactly which tier rejects it. Never increase production limits before identifying the root cause.
 
-## 15. Checklist giới hạn HTTP trước production
+## 15. Pre-Production HTTP Limits Checklist
 
-- [ ] Xác định HTTP version ở từng chặng client, proxy và Tomcat.
-- [ ] Giới hạn kích thước request header và số header fields.
-- [ ] Giới hạn response header phù hợp với cookie và security headers.
-- [ ] Kiểm soát số parameters và dữ liệu form được container parse.
-- [ ] Đặt giới hạn multipart cho tổng request, từng file và số part.
-- [ ] Xác định giới hạn body tổng quát ở reverse proxy và tầng ứng dụng.
-- [ ] Hiểu rõ maxPostSize và maxSwallowSize; không dùng chúng như giới hạn upload tổng quát.
-- [ ] Đặt encoding rõ ràng cho URI và request body.
-- [ ] Kiểm tra cách xử lý duplicate header và Content-Length/Transfer-Encoding.
-- [ ] Đồng bộ timeout giữa client, proxy, Connector và dependency.
-- [ ] Kiểm tra hành vi HTTP/2 và chuyển đổi HTTP/2-to-HTTP/1.1 nếu có.
-- [ ] Kiểm thử request hợp lệ sát giới hạn và request vượt giới hạn.
-- [ ] Theo dõi lỗi 400/413/414/431, dung lượng log, heap và connection count.
-- [ ] Không ghi token, cookie hoặc dữ liệu nhạy cảm vào log.
+- [ ] Identify HTTP versions on client, proxy, and Tomcat hops.
+- [ ] Cap request header size and header field count.
+- [ ] Size response headers appropriately for cookies and security headers.
+- [ ] Bound parameter counts and container-parsed form data.
+- [ ] Set multipart limits for total request, individual files, and part count.
+- [ ] Enforce general body limits at the reverse proxy and application layer.
+- [ ] Understand `maxPostSize` and `maxSwallowSize`; do not treat them as general upload limits.
+- [ ] Configure explicit encoding for URIs and request bodies.
+- [ ] Verify duplicate header and `Content-Length`/`Transfer-Encoding` handling.
+- [ ] Align timeouts across client, proxy, Connector, and dependencies.
+- [ ] Test HTTP/2 behavior and HTTP/2-to-HTTP/1.1 translation if applicable.
+- [ ] Test valid requests near limits and requests exceeding limits.
+- [ ] Monitor 400/413/414/431 errors, log volume, heap, and connection counts.
+- [ ] Do not log tokens, cookies, or sensitive data.
 
-Tomcat phải hiểu đúng ranh giới giữa header và body trước khi request đến Servlet. Header size, header count, parameter count, multipart limits, body limits và timeout bảo vệ các tài nguyên khác nhau. Khi cấu hình đồng bộ giữa reverse proxy, Connector và ứng dụng, đồng thời kiểm thử framing và encoding, hệ thống có thể xử lý request lớn hợp lệ mà vẫn từ chối request sai định dạng hoặc vượt giới hạn một cách có kiểm soát.
+Tomcat must accurately establish the boundary between headers and body before a request reaches a Servlet. Header size, header count, parameter count, multipart limits, body limits, and timeouts each protect distinct resources. When configured consistently across the reverse proxy, Connector, and application—and tested for framing and encoding—the system can handle valid large requests while safely rejecting malformed or oversized ones.

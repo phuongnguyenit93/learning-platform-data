@@ -1,32 +1,32 @@
-# Để JPA, JSON hoặc framework quyết định toàn bộ mô hình
+# Letting JPA, JSON, or Frameworks Dictate the Entire Model
 
-Domain-Driven Design (DDD) đặt mô hình miền ở trung tâm của thiết kế phần mềm. Mô hình cần diễn đạt những khái niệm, quy tắc và quyết định mà tổ chức thực sự quan tâm. JPA, JSON, ORM, web framework và message broker là những công nghệ giúp lưu trữ hoặc trao đổi thông tin. Chúng có thể ảnh hưởng đến cách triển khai, nhưng không nên tự quyết định một Order là gì, khi nào một Invoice được đóng, hay aggregate nào chịu trách nhiệm bảo vệ một invariant.
+Domain-Driven Design (DDD) places the domain model at the center of software design. The model must express the concepts, rules, and decisions the organization truly cares about. JPA, JSON, ORMs, web frameworks, and message brokers are technologies that help store or exchange information. They can influence implementation, yet should not themselves decide what an Order is, when an Invoice is closed, or which aggregate is responsible for protecting an invariant.
 
-Một lỗi thiết kế phổ biến là để cấu trúc mà framework yêu cầu trở thành cấu trúc của domain model. Entity được tạo chủ yếu để ORM có thể hydrate; quan hệ hai chiều được thêm chỉ để tiện truy vấn; mọi field đều public để JSON serializer đọc; enum và trạng thái bị đặt theo tên cột; aggregate boundary bị quyết định bởi cách join bảng. Dần dần, mô hình nghiệp vụ trở thành một tập object phục vụ persistence hoặc serialization. Quy tắc bị đẩy ra service, controller và listener, khiến cùng một khái niệm có nhiều cách xử lý.
+A common design mistake is letting the structure demanded by a framework become the structure of the domain model. Entities are built primarily so an ORM can hydrate them; bidirectional associations are added merely for query convenience; every field is public so a JSON serializer can read it; enums and statuses are named after column names; aggregate boundaries are dictated by table joins. Gradually, the business model turns into a set of objects serving persistence or serialization. Rules are pushed out into services, controllers, and listeners, leaving the same concept handled in multiple ways.
 
-Bài học này giải thích cách nhận biết sự chi phối đó, phân biệt domain model với persistence model và API/message contract, tổ chức mapping giữa các mô hình, đồng thời dùng JPA và framework một cách thực dụng. Mục tiêu không phải cấm annotation hay buộc mọi dự án phải có nhiều lớp chuyển đổi. Mục tiêu là giữ quyền quyết định ngữ nghĩa nghiệp vụ ở đúng nơi, đồng thời kiểm soát chi phí kỹ thuật.
+This lesson explains how to recognize that dominance, distinguish the domain model from the persistence model and API/message contracts, organize mappings between models, and use JPA and frameworks pragmatically. The goal is not banning annotations or forcing every project into multiple conversion layers. The goal is keeping authority over business semantics in the right place while controlling technical costs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- phân biệt domain model, persistence model và transport/API model;
-- nhận diện dấu hiệu framework đang quyết định aggregate, identity, lifecycle hoặc invariant;
-- hiểu vì sao JPA entity và JSON DTO có các yêu cầu khác với domain object;
-- lựa chọn giữa domain model độc lập, persistence-aware model và mô hình lai;
-- thiết kế mapping không làm sai semantics của Entity, Value Object và Aggregate;
-- xử lý lazy loading, bidirectional association, equals/hashCode và serialization;
-- bảo vệ domain invariant bằng hành vi công khai thay vì setter do framework hoặc client gọi;
-- kiểm thử mapping và adapter mà không để test framework thay thế test nghiệp vụ;
-- chọn mức tách lớp phù hợp với độ phức tạp và chi phí bảo trì.
+- distinguish the domain model, persistence model, and transport/API model;
+- recognize signs that frameworks are dictating aggregates, identity, lifecycles, or invariants;
+- understand why JPA entities and JSON DTOs have different requirements from domain objects;
+- choose between an independent domain model, a persistence-aware model, and a hybrid model;
+- design mappings without distorting the semantics of Entities, Value Objects, and Aggregates;
+- handle lazy loading, bidirectional associations, `equals`/`hashCode`, and serialization;
+- protect domain invariants through public behavior rather than setters called by frameworks or clients;
+- test mappings and adapters without letting framework tests replace business tests;
+- choose a level of layering suited to complexity and maintenance cost.
 
-## 1. Ba mô hình phục vụ ba mục đích khác nhau
+## 1. Three Models Serving Three Different Purposes
 
-Một hệ thống DDD thường có ít nhất ba góc nhìn về cùng một thông tin.
+A DDD system usually has at least three perspectives on the same information.
 
-**Domain model** diễn đạt ngôn ngữ, hành vi và quy tắc nghiệp vụ. Nó trả lời: đối tượng có ý nghĩa gì, ai được phép thay đổi nó, điều kiện nào phải luôn đúng và sự kiện nào xảy ra khi hành vi thành công?
+**Domain model** expresses business language, behavior, and rules. It answers: what does the object mean, who is permitted to change it, which conditions must always hold, and which events occur when behavior succeeds?
 
-**Persistence model** diễn đạt cách dữ liệu được lưu và truy xuất. Nó trả lời: bảng nào lưu dữ liệu, khóa và index ra sao, quan hệ được ánh xạ thế nào, transaction và concurrency được bảo vệ bằng cơ chế nào?
+**Persistence model** expresses how data is stored and retrieved. It answers: which tables store the data, how keys and indexes are structured, how relationships are mapped, and which mechanisms protect transactions and concurrency?
 
-**Transport/API model** diễn đạt hợp đồng trao đổi qua HTTP, JSON, message hoặc file. Nó trả lời: consumer được gửi và nhận field nào, schema version nào, dữ liệu nào được công khai và cách tương thích khi hợp đồng thay đổi?
+**Transport/API model** expresses exchange contracts over HTTP, JSON, messages, or files. It answers: which fields consumers may send and receive, which schema version applies, which data is exposed, and how compatibility is maintained when contracts change?
 
 ~~~mermaid
 flowchart LR
@@ -38,38 +38,38 @@ flowchart LR
     Persistence --> DB[(Database)]
 ~~~
 
-Ba mô hình có thể chia sẻ một số kiểu dữ liệu đơn giản, nhưng không có nghĩa chúng phải có cùng cấu trúc.
+The three models may share some simple data types, yet that does not mean they must share the same structure.
 
-Ví dụ một đơn hàng:
+Example of an order:
 
-| Góc nhìn | Có thể biểu diễn |
+| Perspective | Can Represent |
 |---|---|
-| Domain model | Order, OrderLine, Money, OrderStatus, place(), cancel(), changeDeliveryAddress() |
-| Persistence model | order_row, order_line_row, foreign key, version, indexes, audit columns |
-| API model | CreateOrderRequest, OrderResponse, OrderLineResponse, error response |
-| Integration contract | OrderPlaced event với event ID, order ID, snapshot và schema version |
+| Domain model | `Order`, `OrderLine`, `Money`, `OrderStatus`, `place()`, `cancel()`, `changeDeliveryAddress()` |
+| Persistence model | `order_row`, `order_line_row`, foreign keys, version, indexes, audit columns |
+| API model | `CreateOrderRequest`, `OrderResponse`, `OrderLineResponse`, error responses |
+| Integration contract | `OrderPlaced` event with event ID, order ID, snapshot, and schema version |
 
-Một API có thể cho phép client gửi productId và quantity. Domain model có thể cần ProductReference và Quantity. Persistence model có thể lưu product_id, quantity_value và unit_code. Những khác biệt đó là bình thường nếu mapping giữ đúng ý nghĩa.
+An API may let clients send `productId` and `quantity`. The domain model may need `ProductReference` and `Quantity`. The persistence model may store `product_id`, `quantity_value`, and `unit_code`. Those differences are normal as long as mapping preserves meaning.
 
-### Câu hỏi kiểm tra
+### Diagnostic Questions
 
-Khi một field xuất hiện trong cả ba mô hình, hãy hỏi:
+When a field appears in all three models, ask:
 
-- Nó có cùng semantics không?
-- Nó có cùng lifecycle không?
-- Ai có quyền tạo hoặc thay đổi nó?
-- Có cần giữ nguyên tên và kiểu để tương thích không?
-- Có phải chỉ là cách biểu diễn của cùng một khái niệm?
+- Does it have the same semantics?
+- Does it have the same lifecycle?
+- Who has the right to create or change it?
+- Must its name and type stay identical for compatibility?
+- Is it merely another representation of the same concept?
 
-Nếu câu trả lời khác nhau, việc dùng chung một class có thể tạo coupling không cần thiết.
+If the answers differ, sharing one class can introduce unnecessary coupling.
 
-## 2. Vì sao framework dễ chi phối mô hình?
+## 2. Why Do Frameworks Easily Dominate the Model?
 
-Framework cung cấp những quy ước tiện lợi. JPA muốn entity có identifier, cách tạo instance và mapping annotation. JSON serializer muốn biết field hoặc accessor nào được đưa vào payload. Web framework thường gắn request binding với object có thể deserialize. ORM có thể khuyến khích quan hệ hai chiều để điều hướng object graph.
+Frameworks offer convenient conventions. JPA wants entities to have identifiers, instantiation hooks, and mapping annotations. JSON serializers want to know which fields or accessors go into payloads. Web frameworks often tie request binding to deserializable objects. ORMs may encourage bidirectional associations to navigate object graphs.
 
-Các quy ước này hữu ích, nhưng chúng được thiết kế để giải quyết vấn đề kỹ thuật tổng quát. Chúng không biết chính sách của Order Context hay ý nghĩa của một Payment đã capture.
+These conventions are useful, yet designed to solve general technical problems. They do not know Order Context's policies or the meaning of a captured Payment.
 
-Khi nhóm bắt đầu bằng câu hỏi “JPA cần class này như thế nào?” thay vì “nghiệp vụ cần đối tượng này bảo vệ điều gì?”, thiết kế dễ bị đảo chiều:
+When a team starts by asking "how does JPA need this class to look?" instead of "what does the business need this object to protect?", design easily gets inverted:
 
 ~~~text
 Framework requirement
@@ -81,7 +81,7 @@ Class structure
 Business rules scattered around
 ~~~
 
-Một cách tiếp cận phù hợp với DDD là:
+An approach aligned with DDD is:
 
 ~~~text
 Business language and rules
@@ -96,55 +96,55 @@ Ports and adapters
 JPA / JSON / framework integration
 ~~~
 
-Điều này không có nghĩa domain model phải hoàn toàn không biết bất kỳ chi tiết kỹ thuật nào. Trong nhiều ứng dụng, dùng JPA annotation trực tiếp trên domain entity là một đánh đổi hợp lý. Điểm cần giữ là framework không được thay thế quyết định về ngữ nghĩa, invariant và ownership.
+This does not mean the domain model must be completely ignorant of every technical detail. In many applications, using JPA annotations directly on domain entities is a reasonable trade-off. What must be preserved is that frameworks never replace decisions about semantics, invariants, and ownership.
 
-## 3. Dấu hiệu mô hình bị JPA hoặc JSON dẫn dắt
+## 3. Signs the Model Is Driven by JPA or JSON
 
-Không phải cứ có annotation là sai. Cần nhìn vào hậu quả đối với mô hình.
+Merely having annotations is not wrong. Look at the consequences for the model.
 
-| Dấu hiệu | Vì sao đáng xem xét | Hướng kiểm tra |
+| Sign | Why It Warrants Review | Direction to Check |
 |---|---|---|
-| Mọi entity đều có setter public | Bất kỳ caller nào cũng có thể bỏ qua business rule | Thay bằng hành vi có tên nghiệp vụ |
-| Constructor rỗng public và object luôn ở trạng thái dở dang | Framework convenience có thể lan vào domain API | Giới hạn constructor phục vụ persistence |
-| Aggregate chứa quan hệ hai chiều khắp nơi | Object graph phản ánh join hơn là consistency boundary | Xác định aggregate root và ownership |
-| Collection được sửa trực tiếp từ ngoài | Bỏ qua invariant của root | Cung cấp add/remove operation có kiểm tra |
-| Domain object có annotation JSON và trả thẳng ra API | Serialization làm lộ cấu trúc nội bộ | Dùng response DTO ở ranh giới |
-| Enum được đặt theo legacy column hoặc JSON field | Storage/contract naming chi phối ubiquitous language | Mapping tên riêng tại adapter |
-| Lazy loading xảy ra trong serializer | API vô tình kích hoạt truy vấn và N+1 | Tạo projection/DTO trong transaction phù hợp |
-| Entity phụ thuộc HttpServletRequest hoặc framework context | Domain bị gắn với transport | Truyền dữ liệu cần thiết qua application layer |
-| Quy tắc nằm trong lifecycle callback | Behavior khó thấy và khó gọi tường minh | Đưa quy tắc nghiệp vụ vào domain operation |
-| Aggregate boundary bằng đúng ranh giới bảng | Cấu trúc lưu trữ quyết định consistency | Xác định invariant trước, rồi thiết kế mapping |
+| Every entity has public setters | Any caller can bypass business rules | Replace with business-named behaviors |
+| Public empty constructor and objects stay half-built | Framework convenience can leak into domain API | Restrict constructors meant for persistence |
+| Aggregates hold bidirectional associations everywhere | Object graph reflects joins more than consistency boundaries | Identify aggregate roots and ownership |
+| Collections are mutated directly from outside | Root invariants are bypassed | Provide checked add/remove operations |
+| Domain objects carry JSON annotations and return directly from APIs | Serialization exposes internal structure | Use response DTOs at boundaries |
+| Enums are named after legacy columns or JSON fields | Storage/contract naming dictates ubiquitous language | Map external names in adapters |
+| Lazy loading happens inside serializers | APIs accidentally trigger queries and N+1 | Build projections/DTOs in proper transactions |
+| Entities depend on `HttpServletRequest` or framework contexts | Domain becomes tied to transport | Pass needed data through application layer |
+| Rules live in lifecycle callbacks | Behavior is hidden and hard to call explicitly | Move business rules into domain operations |
+| Aggregate boundaries match table boundaries | Storage structure dictates consistency | Identify invariants first, then design mappings |
 
-Một annotation đơn lẻ không phải bằng chứng của thiết kế xấu. Vấn đề xuất hiện khi yêu cầu kỹ thuật khiến domain phải chấp nhận trạng thái không hợp lệ, public mutation, quan hệ không có ý nghĩa hoặc contract ngoài bị ràng buộc vào cấu trúc nội bộ.
+A single annotation is not proof of bad design. Problems arise when technical requirements force the domain to accept invalid states, public mutation, meaningless associations, or external contracts tied to internal structure.
 
-## 4. JPA entity không tự động là Domain Entity
+## 4. A JPA Entity Is Not Automatically a Domain Entity
 
-Trong JPA, entity là một đối tượng có identity được persistence provider quản lý. Trong DDD, Entity là một khái niệm miền có identity và lifecycle nghiệp vụ. Hai khái niệm thường trùng nhau trong một số hệ thống, nhưng không đồng nhất theo định nghĩa.
+In JPA, an entity is an object with an identity managed by the persistence provider. In DDD, an Entity is a domain concept with business identity and lifecycle. The two concepts often overlap in some systems, yet are not identical by definition.
 
-Một JPA entity có thể chỉ là representation của một row. Ví dụ, một dòng dữ liệu phục vụ báo cáo có ID kỹ thuật nhưng không có hành vi hoặc lifecycle nghiệp vụ riêng. Ngược lại, một domain entity có thể được lưu bằng nhiều bảng hoặc được dựng từ nhiều nguồn dữ liệu.
+A JPA entity might merely represent a table row. For instance, a reporting row with a technical ID yet no behavior or separate business lifecycle. Conversely, a domain entity might be stored across multiple tables or built from multiple data sources.
 
-### So sánh trách nhiệm
+### Comparing Responsibilities
 
 | JPA Entity | Domain Entity |
 |---|---|
-| Phục vụ persistence context và mapping | Biểu diễn identity và hành vi nghiệp vụ |
-| Có thể cần constructor/accessor theo provider | Chỉ mở API cần cho model |
-| Quan hệ phản ánh cách lưu hoặc điều hướng | Quan hệ phản ánh ngữ nghĩa và ownership |
-| Lifecycle liên quan persist/merge/remove | Lifecycle liên quan tạo, kích hoạt, hoàn tất, hủy |
-| Có thể có field kỹ thuật như version | Có thể có business state và invariant |
-| Không nhất thiết chứa rule | Nên bảo vệ quy tắc thuộc entity/aggregate |
+| Serves persistence context and mapping | Represents business identity and behavior |
+| May need constructors/accessors for the provider | Exposes only APIs needed by the model |
+| Associations reflect storage or navigation | Associations reflect semantics and ownership |
+| Lifecycle relates to persist/merge/remove | Lifecycle relates to create, activate, complete, cancel |
+| May hold technical fields like version | May hold business state and invariants |
+| Does not necessarily contain rules | Should protect rules belonging to the entity/aggregate |
 
-Nếu một class vừa là domain entity vừa là JPA entity, nó đang gánh hai vai trò. Cách này có thể hợp lý, nhưng cần chủ động chấp nhận giới hạn và bảo đảm API domain không bị framework chi phối.
+If one class is both a domain entity and a JPA entity, it carries two roles. This can be reasonable, provided limitations are consciously accepted and the domain API is kept free from framework dominance.
 
-### Đừng nhầm table row với Aggregate
+### Do Not Confuse a Table Row with an Aggregate
 
-Một bảng có thể chứa nhiều aggregate hoặc một aggregate có thể được lưu qua nhiều bảng. Aggregate boundary được quyết định bởi invariant và consistency requirement, không phải số lượng bảng.
+One table may store multiple aggregates, or one aggregate may be stored across multiple tables. Aggregate boundaries are decided by invariants and consistency requirements, not table counts.
 
-Ví dụ Order có thể được lưu trong bảng orders và order_lines, nhưng điều đó không tự chứng minh mọi thông tin liên quan đến thanh toán, vận chuyển và tồn kho phải nằm trong cùng aggregate. Payment và Inventory thường có lifecycle và owner riêng.
+For example, Order may be stored in `orders` and `order_lines`, yet that alone does not prove payment, shipping, and inventory information belong in the same aggregate. Payment and Inventory usually have their own lifecycles and owners.
 
-## 5. Anemic Domain Model do setter và ORM convenience
+## 5. Anemic Domain Models Driven by Setters and ORM Convenience
 
-Một mô hình anemic thường có object chỉ chứa dữ liệu, còn mọi hành vi được đặt trong service bên ngoài:
+An anemic model typically has objects holding only data, while all behavior lives in external services:
 
 ~~~java
 public class OrderEntity {
@@ -161,7 +161,7 @@ public class OrderEntity {
 }
 ~~~
 
-Sau đó service điều khiển field:
+Then services manipulate fields:
 
 ~~~java
 public void cancel(OrderEntity order) {
@@ -172,9 +172,9 @@ public void cancel(OrderEntity order) {
 }
 ~~~
 
-Một vấn đề là bất kỳ caller nào có reference tới object cũng có thể gọi setStatus(CANCELLED), kể cả khi Order đã shipped. Quy tắc chỉ được bảo vệ nếu mọi caller nhớ gọi đúng service.
+One problem is that any caller holding a reference can call `setStatus(CANCELLED)`, even when Order is already shipped. The rule is protected only if every caller remembers to call the right service.
 
-Một domain model giàu hành vi có thể biểu diễn:
+A behavior-rich domain model expresses:
 
 ~~~java
 public final class Order {
@@ -194,50 +194,50 @@ public final class Order {
 }
 ~~~
 
-Đây là ví dụ rút gọn; constructor, event collection và các trạng thái khác được lược bỏ. Điểm quan trọng là chuyển trạng thái đi qua operation có ngữ nghĩa, nơi invariant được kiểm tra.
+This is an abbreviated example; constructors, event collections, and other states are omitted. The key point is that state transitions pass through semantic operations where invariants are checked.
 
-JPA có thể cần cơ chế hydrate object. Điều đó không buộc ứng dụng phải mở mọi setter cho tất cả caller. Có thể dùng field access, constructor phù hợp, package visibility hoặc persistence adapter để giới hạn mutation theo khả năng của ngôn ngữ và provider.
+JPA may need a mechanism to hydrate objects. That does not force the application to open every setter to all callers. You can use field access, appropriate constructors, package visibility, or persistence adapters to constrain mutation within the language and provider's capabilities.
 
-## 6. Setter không phải lúc nào cũng sai, nhưng setter nghiệp vụ thường che giấu quyết định
+## 6. Setters Are Not Always Wrong, Yet Business Setters Hide Decisions
 
-Một setter như setDescription có thể phù hợp với một metadata không có quy tắc phức tạp. Nhưng các setter sau thường là dấu hiệu cần xem lại:
+A setter like `setDescription` may fit metadata lacking complex rules. However, setters like the following are usually signals to review:
 
-- setStatus(CANCELLED)
-- setPaid(true)
-- setAvailableQuantity(...)
-- setCreditLimit(...)
-- setApprovedBy(...)
-- setClosedAt(...)
+- `setStatus(CANCELLED)`
+- `setPaid(true)`
+- `setAvailableQuantity(...)`
+- `setCreditLimit(...)`
+- `setApprovedBy(...)`
+- `setClosedAt(...)`
 
-Tên setter chỉ nói rằng field bị thay đổi. Nó không diễn đạt điều kiện, lý do hoặc sự kiện nghiệp vụ.
+Setter names only say a field changed. They do not express conditions, reasons, or business events.
 
-Thay bằng các operation:
+Replace them with operations:
 
-- cancel(reason)
-- capture(paymentReference)
-- reserve(quantity)
-- approve(by, decision)
-- close(at, actor)
-- changeCreditLimit(newLimit, approval)
+- `cancel(reason)`
+- `capture(paymentReference)`
+- `reserve(quantity)`
+- `approve(by, decision)`
+- `close(at, actor)`
+- `changeCreditLimit(newLimit, approval)`
 
-Operation có thể nhận các dữ kiện đã được xác thực và bảo vệ invariant. Nếu thay đổi cần policy hoặc dữ liệu từ bên ngoài, application service lấy chúng trước rồi gọi domain operation.
+Operations can accept validated facts and protect invariants. If changes require external policies or data, the application service fetches them first and then invokes the domain operation.
 
-## 7. JSON DTO không phải Domain Model
+## 7. JSON DTOs Are Not Domain Models
 
-JSON là một format trao đổi. API request/response có các yêu cầu riêng:
+JSON is an interchange format. API requests/responses have distinct requirements:
 
-- tương thích với client cũ;
-- tên field ổn định;
-- validation cú pháp;
-- nullable hoặc optional field;
+- compatibility with older clients;
+- stable field names;
+- syntactic validation;
+- nullable or optional fields;
 - versioning;
-- che giấu dữ liệu nội bộ;
-- định dạng ngày giờ và tiền;
-- xử lý lỗi theo HTTP contract.
+- hiding internal data;
+- date/time and currency formatting;
+- error handling per HTTP contract.
 
-Domain model có thể cần tên và cấu trúc khác để phản ánh ngôn ngữ nghiệp vụ. Trả thẳng domain entity thành JSON tạo coupling: đổi internal field có thể vô tình đổi API; serializer có thể gọi getter gây lazy loading; client có thể gửi field mà nó không được phép thay đổi.
+The domain model may need different names and structures to reflect business language. Returning domain entities directly as JSON creates coupling: renaming an internal field can accidentally alter the API; serializers can invoke getters triggering lazy loading; clients can send fields they are not allowed to modify.
 
-### Ví dụ request và domain object
+### Example Request and Domain Object
 
 API request:
 
@@ -250,7 +250,7 @@ public record CreateOrderRequest(
 }
 ~~~
 
-Application service chuyển request thành hành vi miền:
+The application service translates the request into domain behavior:
 
 ~~~java
 public OrderId handle(CreateOrderRequest request) {
@@ -274,9 +274,9 @@ public OrderId handle(CreateOrderRequest request) {
 }
 ~~~
 
-Ở đây API nhận string và number vì đó là kiểu JSON thuận tiện. Domain sử dụng CustomerId, ProductId và Quantity để thể hiện ngữ nghĩa. Request không được phép gửi status = PAID hoặc total = 0 để ép trạng thái; hệ thống tự tính và điều khiển lifecycle.
+Here the API accepts strings and numbers because those are convenient JSON types. The domain uses `CustomerId`, `ProductId`, and `Quantity` to express semantics. Requests are not allowed to send `status = PAID` or `total = 0` to force state; the system calculates and controls lifecycles itself.
 
-### Response DTO cũng cần được thiết kế riêng
+### Response DTOs Should Also Be Designed Separately
 
 ~~~java
 public record OrderResponse(
@@ -289,21 +289,21 @@ public record OrderResponse(
 }
 ~~~
 
-Mapper chuyển domain object sang response. Có thể thêm label, links, pagination hoặc field chỉ phục vụ UI mà không làm domain model thay đổi.
+Mappers convert domain objects to responses. UI-only labels, links, pagination, or display fields can be added without modifying the domain model.
 
-### Đừng bind JSON trực tiếp vào Aggregate
+### Do Not Bind JSON Directly to Aggregates
 
-Nếu serializer có thể tạo Order từ JSON bằng cách điền field, client có thể gửi các thuộc tính không được phép thay đổi. Điều này làm yếu boundary của aggregate và tạo mass assignment vulnerability về mặt thiết kế.
+If a serializer can construct `Order` from JSON by populating fields, clients can submit properties they should not be allowed to change. This weakens aggregate boundaries and creates a design-level mass assignment vulnerability.
 
-Hãy dùng request DTO có tập field cho phép rõ ràng, rồi application service gọi factory hoặc domain operation. Các field như status, approvedAt, capturedAmount hoặc internalVersion nên do server quản lý trừ khi use case cụ thể cho phép thay đổi.
+Use request DTOs with an explicit set of permitted fields, then have the application service call factories or domain operations. Fields like `status`, `approvedAt`, `capturedAmount`, or `internalVersion` should be server-managed unless a specific use case permits modification.
 
-## 8. Persistence Model và mapping boundary
+## 8. Persistence Models and Mapping Boundaries
 
-Có ba lựa chọn phổ biến.
+There are three common options.
 
-### Lựa chọn A: Domain model độc lập, persistence model riêng
+### Option A: Independent Domain Model, Separate Persistence Model
 
-Domain model không mang annotation JPA. Repository adapter chuyển đổi giữa domain object và persistence record.
+The domain model carries no JPA annotations. Repository adapters convert between domain objects and persistence records.
 
 ~~~text
 Application Service
@@ -320,23 +320,23 @@ JpaOrderRepository (adapter)
 Database
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Domain không phụ thuộc JPA.
-- Persistence schema có thể thay đổi độc lập.
-- Quan hệ và fetch strategy không rò vào domain.
-- Dễ kiểm thử domain mà không cần ORM.
+- Domain does not depend on JPA.
+- Persistence schema can evolve independently.
+- Relationships and fetch strategies do not leak into domain.
+- Easy to test domain without an ORM.
 
-Chi phí:
+Costs:
 
-- Có mapping hai chiều.
-- Cần xử lý identity và version.
-- Aggregate phức tạp có thể cần mapper cẩn thận.
-- Có nguy cơ mapping bị thiếu hoặc không nhất quán.
+- Two-way mapping required.
+- Identity and version handling needed.
+- Complex aggregates may need careful mappers.
+- Risk of missing or inconsistent mappings.
 
-### Lựa chọn B: Domain model dùng JPA trực tiếp
+### Option B: Domain Model Uses JPA Directly
 
-Một class có thể vừa là domain entity vừa là JPA entity:
+A class can be both a domain entity and a JPA entity:
 
 ~~~java
 @Entity
@@ -353,7 +353,7 @@ public class Order {
     private long version;
 
     protected Order() {
-        // Dành cho persistence provider.
+        // For persistence provider.
     }
 
     public void cancel(CancellationReason reason) {
@@ -365,24 +365,24 @@ public class Order {
 }
 ~~~
 
-Cách này giảm mapping và phù hợp với ứng dụng có domain model tương đối gần relational model. Cần chú ý:
+This reduces mapping and fits applications whose domain model is relatively close to a relational model. Watch out for:
 
-- Annotation không được quyết định invariant.
-- Field access giúp không cần public setter cho persistence.
-- Constructor dành cho provider nên được giới hạn.
-- Không để API serializer trả trực tiếp entity.
-- Quan hệ JPA phải phù hợp với aggregate ownership.
-- Các behavior vẫn cần test độc lập với database.
+- Annotations must not decide invariants.
+- Field access avoids needing public setters for persistence.
+- Provider constructors should remain restricted.
+- Do not let API serializers return entities directly.
+- JPA relationships must align with aggregate ownership.
+- Behaviors still need tests independent of the database.
 
-### Lựa chọn C: Mô hình lai
+### Option C: Hybrid Model
 
-Một số kiểu domain như Money, Quantity hoặc Address có thể được map bằng embeddable/converter; aggregate root dùng JPA; API vẫn có DTO riêng. Đây là lựa chọn thực dụng khi lợi ích của việc tách hoàn toàn không bù được chi phí mapping.
+Some domain types like `Money`, `Quantity`, or `Address` can be mapped via embeddables/converters; aggregate roots use JPA; APIs still keep separate DTOs. This is a pragmatic choice when full separation benefits do not outweigh mapping costs.
 
-Không có lựa chọn nào đúng cho mọi hệ thống. Điều cần đánh giá là mức coupling, độ phức tạp của model, tần suất schema thay đổi, yêu cầu portability và khả năng kiểm thử.
+No single option fits every system. Evaluate coupling level, model complexity, schema change frequency, portability needs, and testability.
 
-## 9. Ví dụ tách Domain Aggregate khỏi JPA Row
+## 9. Example: Separating Domain Aggregate from JPA Row
 
-Giả sử Order có hành vi đặt hàng và hủy hàng. Domain model không biết bảng lưu trữ:
+Suppose Order has placing and cancelling behavior. The domain model knows nothing about storage tables:
 
 ~~~java
 public final class Order {
@@ -445,7 +445,7 @@ public final class Order {
 }
 ~~~
 
-Persistence model có thể được thiết kế theo schema:
+The persistence model can be designed around the schema:
 
 ~~~java
 @Entity
@@ -503,25 +503,25 @@ final class OrderMapper {
 }
 ~~~
 
-Các phương thức reconstitute và OrderLine mapper cần được thiết kế trong implementation thực tế; ví dụ chỉ tập trung vào ranh giới. Reconstitution phải kiểm tra dữ liệu lưu trữ có thể tạo ra một aggregate hợp lệ, hoặc có cơ chế xử lý dữ liệu cũ không còn thỏa invariant mới.
+The `reconstitute` method and `OrderLine` mapper must be designed in a real implementation; the example focuses only on the boundary. Reconstitution must verify stored data can form a valid aggregate, or provide a mechanism for legacy data that no longer satisfies newer invariants.
 
-### Mapping không phải thao tác copy field mù quáng
+### Mapping Is Not Blind Field Copying
 
-Mapper cần hiểu:
-- ID được chuyển sang kiểu domain nào;
-- Value Object được dựng từ những cột nào;
-- null trong database có ý nghĩa gì;
-- trạng thái legacy được ánh xạ ra sao;
-- collection có thứ tự nghiệp vụ không;
-- field nào là snapshot;
-- version dùng để bảo vệ concurrency;
-- dữ liệu không hợp lệ được xử lý như thế nào.
+Mappers must understand:
+- which domain type an ID maps to;
+- which columns construct a Value Object;
+- what `null` in the database means;
+- how legacy statuses map;
+- whether collections have business ordering;
+- which fields are snapshots;
+- how version protects concurrency;
+- how invalid data is handled.
 
-Nếu mapping chỉ dùng reflection để copy mọi field cùng tên, một thay đổi schema có thể vô tình thay đổi nghĩa domain.
+If mapping merely uses reflection to copy identically named fields, a schema change can accidentally change domain meaning.
 
-## 10. JPA Value Object: Embeddable và Converter
+## 10. JPA Value Objects: Embeddables and Converters
 
-Value Object thường được lưu trong nhiều cột của một row. JPA cung cấp @Embeddable và @Embedded để map một nhóm thuộc tính.
+Value Objects are often stored across multiple columns of a row. JPA provides `@Embeddable` and `@Embedded` to map a group of attributes.
 
 ~~~java
 @Embeddable
@@ -542,11 +542,11 @@ public class MoneyEmbeddable {
 }
 ~~~
 
-Một domain Money có thể được map qua adapter hoặc converter. Cần phân biệt MoneyEmbeddable là persistence representation với Money là domain concept nếu chúng có lifecycle hoặc invariant khác nhau.
+A domain `Money` can be mapped via adapters or converters. Distinguish `MoneyEmbeddable` as a persistence representation from `Money` as a domain concept if their lifecycles or invariants differ.
 
 ### AttributeConverter
 
-Một converter có thể chuyển một Value Object thành một cột đơn:
+A converter can map a Value Object to a single column:
 
 ~~~java
 @Converter(autoApply = false)
@@ -565,46 +565,46 @@ public class CustomerCodeConverter
 }
 ~~~
 
-Converter phù hợp khi một kiểu có biểu diễn database đơn giản. Với Value Object gồm nhiều thuộc tính, Embeddable hoặc mapper riêng có thể rõ hơn.
+Converters fit when a type has a simple database representation. For multi-attribute Value Objects, Embeddables or dedicated mappers can be clearer.
 
-### Null semantics phải được xác định
+### Null Semantics Must Be Defined
 
-Một database column nullable có thể biểu diễn “chưa biết”, “không áp dụng”, “chưa nhập” hoặc “không có”. Không nên để null tự động lan khắp domain nếu domain cần phân biệt những trạng thái đó.
+A nullable database column may represent "unknown", "not applicable", "not entered", or "absent". Do not let `null` spread automatically throughout the domain if the domain needs to distinguish those states.
 
-Có thể dùng Optional ở boundary hoặc Value Object/enum thể hiện trạng thái cụ thể. Không phải cứ field nullable là cần Optional trong mọi lớp; điều quan trọng là semantics được xác định.
+You can use `Optional` at boundaries or Value Objects/enums representing specific states. Not every nullable field needs `Optional` in every class; what matters is that semantics are explicit.
 
-## 11. Quan hệ JPA không quyết định Aggregate Boundary
+## 11. JPA Relationships Do Not Decide Aggregate Boundaries
 
-JPA cho phép @OneToOne, @OneToMany, @ManyToOne và @ManyToMany. Những annotation này mô tả quan hệ persistence. Chúng không tự xác định aggregate.
+JPA provides `@OneToOne`, `@OneToMany`, `@ManyToOne`, and `@ManyToMany`. These annotations describe persistence relationships. They do not themselves define aggregates.
 
-Ví dụ, Order có thể tham chiếu Customer bằng CustomerId thay vì giữ toàn bộ Customer object. Customer có lifecycle riêng và được Customer Context sở hữu. Nếu Order cần tên hoặc địa chỉ tại thời điểm đặt, nó có thể lưu snapshot cần thiết.
+For example, Order can reference Customer via `CustomerId` instead of holding the full Customer object. Customer has its own lifecycle and is owned by Customer Context. If Order needs name or address at order placement time, it can store the needed snapshot.
 
-Tương tự, Order có thể giữ ReservationId do Inventory cấp thay vì nhúng InventoryItem aggregate vào Order.
+Similarly, Order can hold a `ReservationId` issued by Inventory rather than embedding the `InventoryItem` aggregate inside Order.
 
-### Aggregate boundary xuất phát từ invariant
+### Aggregate Boundaries Come from Invariants
 
-Hãy hỏi:
+Ask:
 
-- Những thay đổi nào phải được kiểm tra nguyên tử?
-- Ai bảo vệ invariant?
-- Có thể chấp nhận eventual consistency không?
-- Đối tượng nào có lifecycle độc lập?
-- Những đối tượng nào có thể được truy cập bằng ID?
-- Quy mô aggregate có làm transaction quá lớn không?
+- Which changes must be checked atomically?
+- Who protects invariants?
+- Can eventual consistency be accepted?
+- Which objects have independent lifecycles?
+- Which objects can be accessed by ID?
+- Does aggregate size make transactions too large?
 
-Một quan hệ database có thể tồn tại mà không cần object reference trong domain. Foreign key là ràng buộc lưu trữ; nó không bắt buộc domain phải có navigation property.
+A database relationship can exist without needing an object reference in the domain. Foreign keys are storage constraints; they do not force the domain to expose navigation properties.
 
-### Tránh aggregate quá lớn do tiện join
+### Avoid Oversized Aggregates Caused by Convenient Joins
 
-Nếu Order chứa Customer, Inventory, Payment, Shipment và toàn bộ Product Catalog dưới dạng object graph, một thao tác nhỏ có thể hydrate hàng trăm đối tượng. Quan trọng hơn, ranh giới consistency bị nhòe và các context bắt đầu chia sẻ model.
+If Order holds Customer, Inventory, Payment, Shipment, and the whole Product Catalog as an object graph, a tiny operation may hydrate hundreds of objects. More importantly, consistency boundaries blur and contexts start sharing models.
 
-Thường nên tham chiếu aggregate khác bằng identity và trao đổi qua application service hoặc domain event.
+Usually it is better to reference other aggregates by identity and communicate via application services or domain events.
 
-## 12. Lazy Loading và N+1 không nên quyết định domain behavior
+## 12. Lazy Loading and N+1 Should Not Dictate Domain Behavior
 
-Lazy loading là chiến lược tải dữ liệu của ORM. Nó có thể hữu ích, nhưng khi domain method hoặc JSON serializer vô tình truy cập collection lazy, hệ thống có thể phát sinh truy vấn ngoài dự kiến.
+Lazy loading is an ORM loading strategy. It can be helpful, yet when domain methods or JSON serializers accidentally touch lazy collections, the system can fire unexpected queries.
 
-Ví dụ:
+For example:
 
 ~~~java
 Order order = repository.findById(id).orElseThrow();
@@ -613,54 +613,54 @@ return order.getLines().stream()
         .toList();
 ~~~
 
-Nếu getLines() kích hoạt lazy loading, mỗi order trong danh sách có thể tạo thêm query. Khi serialize nhiều order, N+1 xuất hiện.
+If `getLines()` triggers lazy loading, each order in a list can issue extra queries. When serializing many orders, N+1 appears.
 
-Cách xử lý:
-- chọn fetch plan phù hợp với use case;
-- dùng projection/read model cho truy vấn màn hình;
-- map DTO trong transaction có chủ đích;
-- không để serializer tự quyết định cần tải quan hệ nào;
-- tránh đổi toàn bộ quan hệ sang EAGER chỉ để sửa một endpoint.
+How to handle:
+- choose fetch plans tailored to use cases;
+- use projections/read models for screen queries;
+- map DTOs inside intentional transactions;
+- do not let serializers decide which associations to load;
+- avoid switching every relationship to `EAGER` just to patch one endpoint.
 
-EAGER loading cũng có thể tạo graph lớn và query không cần thiết. Fetch strategy là quyết định adapter/query, không phải lý do để làm aggregate chứa thêm khái niệm.
+`EAGER` loading can also create massive graphs and unnecessary queries. Fetch strategy is an adapter/query decision, not a reason to cram more concepts into an aggregate.
 
-## 13. Bidirectional Association và vòng lặp object graph
+## 13. Bidirectional Associations and Object Graph Cycles
 
-Một quan hệ hai chiều như Order có lines và mỗi OrderLine có order reference có thể tiện cho ORM. Nhưng nó tạo nhiều vấn đề:
+A bidirectional relationship where Order has lines and each OrderLine has an order reference can be convenient for an ORM. Yet it creates several problems:
 
-- phải giữ hai phía đồng bộ;
-- dễ tạo vòng lặp khi serialize JSON;
-- equals/hashCode có thể đi qua graph vô hạn;
-- một child có thể thay đổi parent ngoài ý muốn;
-- test fixture khó dựng;
-- object graph có thể tải dữ liệu ngoài phạm vi use case.
+- both sides must be kept in sync;
+- easily causes cycles during JSON serialization;
+- `equals`/`hashCode` may traverse an infinite graph;
+- a child may mutate a parent unintentionally;
+- test fixtures become harder to construct;
+- object graphs can load data beyond the use case's scope.
 
-Trong domain model, nếu OrderLine chỉ tồn tại trong lifecycle của Order, nó thường không cần public reference để thay đổi root. OrderRoot cung cấp operation addLine/removeLine và quản lý collection nội bộ.
+In the domain model, if OrderLine exists only within Order's lifecycle, it usually needs no public reference to mutate the root. OrderRoot provides `addLine`/`removeLine` operations and manages the internal collection.
 
-Trong persistence model, quan hệ hai chiều có thể vẫn cần để map foreign key. Khi đó, helper method ở persistence adapter hoặc entity có thể đồng bộ hai phía. Đừng để yêu cầu đó lan thành API domain.
+In the persistence model, bidirectional associations may still be needed to map foreign keys. In that case, helper methods in the persistence adapter or entity can synchronize both sides. Do not let that requirement leak into the domain API.
 
-## 14. equals và hashCode với JPA Entity
+## 14. equals and hashCode with JPA Entities
 
-JPA entity có identity theo khóa. Nhưng khóa có thể chưa được gán cho đến khi persist. Nếu equals/hashCode dựa trên mutable field hoặc generated ID chưa có, object trong HashSet có thể trở nên không tìm được sau khi ID thay đổi.
+JPA entities have key-based identity. Yet keys may remain unassigned until persisted. If `equals`/`hashCode` relies on mutable fields or an unassigned generated ID, objects in a `HashSet` can become unfindable after the ID changes.
 
-Một số nguyên tắc:
+Some principles:
 
-- Không dùng toàn bộ mutable fields để định danh entity.
-- Không để equals/hashCode truy cập lazy association.
-- Xác định rõ semantics khi ID chưa được cấp.
-- Không dùng business key làm identity nếu business key có thể đổi.
-- Kiểm tra proxy behavior của provider.
-- Dùng Value Object cho equality theo giá trị thay vì áp quy tắc entity lên mọi class.
+- Do not use all mutable fields to identify an entity.
+- Do not let `equals`/`hashCode` access lazy associations.
+- Define semantics clearly when IDs are not yet assigned.
+- Do not use business keys as identity if business keys can change.
+- Verify provider proxy behavior.
+- Use Value Objects for value-based equality instead of applying entity rules to every class.
 
-Trong domain model, equality của Entity thường dựa trên identity ổn định trong phạm vi model. Value Object dựa trên các giá trị cấu thành. Persistence adapter phải bảo đảm mapping không phá vỡ các semantics đó.
+In the domain model, Entity equality is typically based on stable identity within the model's scope. Value Objects rely on their constituent values. Persistence adapters must ensure mappings do not break those semantics.
 
-Không có một implementation equals/hashCode phổ quát cho mọi JPA provider và mọi chiến lược ID. Hãy chọn theo provider, lifecycle ID và cách collection được sử dụng, rồi viết test cho các trường hợp transient, managed, detached và proxy nếu có.
+There is no single universal `equals`/`hashCode` implementation for every JPA provider and every ID strategy. Choose based on provider, ID lifecycle, and how collections are used, and write tests covering transient, managed, detached, and proxy cases where applicable.
 
-## 15. JPA lifecycle callback không phải nơi mặc định đặt business rule
+## 15. JPA Lifecycle Callbacks Are Not the Default Home for Business Rules
 
-Các callback như @PrePersist, @PreUpdate hoặc @PostLoad phục vụ lifecycle persistence. Chúng phù hợp cho metadata kỹ thuật như audit timestamp hoặc chuẩn hóa storage nếu semantics rõ.
+Callbacks such as `@PrePersist`, `@PreUpdate`, or `@PostLoad` serve persistence lifecycles. They suit technical metadata like audit timestamps or storage normalization when semantics are clear.
 
-Không nên đặt các quyết định nghiệp vụ quan trọng trong callback mà caller không nhìn thấy:
+Do not place important business decisions in callbacks invisible to callers:
 
 ~~~java
 @PreUpdate
@@ -671,32 +671,32 @@ void validateOrder() {
 }
 ~~~
 
-Nếu quy tắc là “đơn đã giao không thể bị hủy”, nó nên được bảo vệ bởi Order.cancel(). Callback có thể là lớp phòng thủ persistence bổ sung, nhưng không phải nơi duy nhất chứa invariant.
+If the rule is "a shipped order cannot be cancelled", it should be protected by `Order.cancel()`. Callbacks may serve as an extra persistence defense, yet not the sole place holding invariants.
 
-Một lý do là callback có thể được kích hoạt bởi thao tác ORM, bulk update hoặc lifecycle khác với hành vi domain mà người đọc mong đợi. Business operation nên được gọi tường minh và có thể kiểm thử mà không cần persistence context.
+One reason is that callbacks can be triggered by ORM operations, bulk updates, or lifecycles different from the domain behavior readers expect. Business operations should be invoked explicitly and testable without a persistence context.
 
-## 16. JSON serialization và domain object
+## 16. JSON Serialization and Domain Objects
 
-Serialization có thể vô tình:
-- gọi getter có side effect hoặc lazy loading;
-- làm lộ field nội bộ;
-- tạo vòng lặp do quan hệ hai chiều;
-- thay đổi contract khi rename property;
-- serialize enum theo tên class;
-- định dạng tiền và thời gian không ổn định;
-- cho phép client gửi field không được phép thay đổi.
+Serialization can inadvertently:
+- invoke getters with side effects or lazy loading;
+- expose internal fields;
+- create cycles via bidirectional associations;
+- break contracts when renaming properties;
+- serialize enums by class name;
+- format money and dates inconsistently;
+- let clients send fields not meant to be modified.
 
-Không nên dùng domain entity làm response chỉ vì serializer có thể đọc nó. DTO cho phép kiểm soát chính xác contract.
+Do not use domain entities as responses merely because a serializer can read them. DTOs allow precise contract control.
 
-### Không để Jackson annotation định nghĩa domain semantics
+### Do Not Let Jackson Annotations Define Domain Semantics
 
-Các annotation như @JsonProperty, @JsonIgnore, @JsonFormat hoặc custom serializer có thể hữu ích trên DTO. Khi đặt chúng trực tiếp lên domain entity, class miền bị gắn với một thư viện và contract cụ thể.
+Annotations like `@JsonProperty`, `@JsonIgnore`, `@JsonFormat`, or custom serializers can be useful on DTOs. Placing them directly on domain entities ties domain classes to a specific library and contract.
 
-Nếu domain model được dùng nội bộ trong một ứng dụng nhỏ, mức coupling đó có thể được chấp nhận. Nhưng khi API có nhiều consumer hoặc model cần tiến hóa độc lập, tách DTO thường giảm rủi ro đáng kể.
+If a domain model is used internally inside a small application, that coupling may be acceptable. Yet when an API has multiple consumers or models need independent evolution, separating DTOs significantly lowers risk.
 
-### Không serialize object graph persistence
+### Do Not Serialize Persistence Object Graphs
 
-Không nên trả trực tiếp entity có lazy collection, bidirectional relationship hoặc proxy. Tạo response DTO trong application/query layer với fetch plan rõ ràng.
+Do not return entities with lazy collections, bidirectional relationships, or proxies directly. Build response DTOs in the application/query layer with an explicit fetch plan.
 
 ~~~java
 OrderResponse toResponse(OrderView view) {
@@ -712,21 +712,21 @@ OrderResponse toResponse(OrderView view) {
 }
 ~~~
 
-Ví dụ dùng OrderView để thể hiện dữ liệu đã được lấy phù hợp với use case. DTO không cần mang toàn bộ aggregate.
+This example uses `OrderView` to represent data fetched appropriately for the use case. DTOs do not need to carry the full aggregate.
 
-## 17. Enum và tên field theo schema bên ngoài
+## 17. Enums and Field Names Driven by External Schemas
 
-Database legacy có thể lưu:
-- O, P, C;
-- 0, 1, 2;
-- CLOSED_BY_USER;
-- CANCELLED_AFTER_PAYMENT.
+Legacy databases may store:
+- `O`, `P`, `C`;
+- `0`, `1`, `2`;
+- `CLOSED_BY_USER`;
+- `CANCELLED_AFTER_PAYMENT`.
 
-API có thể yêu cầu status là "cancelled". Domain language có thể dùng OrderStatus.CANCELLED và event OrderCancelled.
+APIs may require status `"cancelled"`. Domain language may use `OrderStatus.CANCELLED` and event `OrderCancelled`.
 
-Không nên để giá trị storage hoặc wire format trở thành tên domain chỉ vì mapping thuận tiện.
+Do not let storage values or wire formats become domain names solely for mapping convenience.
 
-Với JPA, @Enumerated(EnumType.STRING) thường dễ đọc hơn ORDINAL, nhưng đổi tên enum có thể ảnh hưởng dữ liệu đã lưu. Nếu cần mã storage ổn định, dùng converter hoặc mapping riêng.
+With JPA, `@Enumerated(EnumType.STRING)` is usually more readable than `ORDINAL`, yet renaming enum constants can affect stored data. If stable storage codes are needed, use a converter or explicit mapping.
 
 ~~~java
 public enum OrderStatus {
@@ -737,26 +737,26 @@ public enum OrderStatus {
 }
 ~~~
 
-Adapter có thể chuyển status sang mã legacy hoặc API value. Khi đổi contract, versioning và migration cần được xem xét ở boundary.
+Adapters can translate statuses to legacy codes or API values. When contracts change, versioning and migration must be evaluated at boundaries.
 
-## 18. Validation của request khác với invariant của domain
+## 18. Request Validation Differs from Domain Invariants
 
-Request validation kiểm tra hình dạng đầu vào:
-- field bắt buộc;
-- độ dài;
-- format email;
-- JSON type;
-- số lượng phần tử;
-- định dạng ID.
+Request validation checks input shape:
+- required fields;
+- lengths;
+- email format;
+- JSON types;
+- element counts;
+- ID format.
 
-Domain invariant kiểm tra tính hợp lệ trong ngữ cảnh nghiệp vụ:
-- Order phải có ít nhất một dòng khi được đặt;
-- quantity phải phù hợp với sản phẩm;
-- đơn đã dispatch không thể hủy theo luồng thông thường;
-- ngày giao phải hợp lệ theo lịch;
-- currency của giá phải phù hợp với order.
+Domain invariants check validity in business context:
+- an Order must have at least one line when placed;
+- quantity must fit product rules;
+- dispatched orders cannot be cancelled via the normal flow;
+- delivery dates must satisfy calendar rules;
+- price currency must match the order.
 
-Ví dụ DTO có thể dùng Bean Validation:
+For example, DTOs can use Bean Validation:
 
 ~~~java
 public record CreateOrderRequest(
@@ -766,15 +766,15 @@ public record CreateOrderRequest(
 }
 ~~~
 
-Nhưng domain factory vẫn phải bảo vệ invariant vì object có thể được tạo từ message, batch hoặc test mà không qua HTTP validation.
+Yet domain factories must still protect invariants because objects can be created from messages, batch jobs, or tests without passing through HTTP validation.
 
-Không nên coi annotation @Valid là hàng rào duy nhất bảo vệ domain. Validation ở transport và invariant ở domain có mục đích khác nhau.
+Do not treat `@Valid` annotations as the sole fence protecting the domain. Transport validation and domain invariants serve different purposes.
 
-## 19. Event serialization và Integration Contract
+## 19. Event Serialization and Integration Contracts
 
-Domain Event biểu diễn fact trong một bounded context. Integration Event là hợp đồng được công bố cho context khác hoặc hệ thống ngoài. Hai loại có thể có nội dung khác nhau.
+A Domain Event represents a fact within one bounded context. An Integration Event is a contract published to other contexts or external systems. The two may differ in content.
 
-Một Domain Event có thể chứa kiểu miền, ID mạnh và dữ liệu nội bộ. Trước khi publish, adapter có thể chuyển thành integration DTO ổn định:
+A Domain Event may carry domain types, strong IDs, and internal data. Before publishing, an adapter can convert it into a stable integration DTO:
 
 ~~~java
 public record OrderPlacedIntegrationEvent(
@@ -787,42 +787,42 @@ public record OrderPlacedIntegrationEvent(
 }
 ~~~
 
-Không nên serialize trực tiếp aggregate hoặc domain event object nếu nó làm lộ cấu trúc nội bộ và khiến consumer phụ thuộc vào package/class của producer.
+Do not serialize aggregates or domain event objects directly if doing so exposes internal structure and couples consumers to producer packages/classes.
 
-Integration contract cần:
+Integration contracts need:
 - schema version;
 - event ID;
-- thời điểm có ý nghĩa;
-- correlation/causation ID khi cần;
-- semantics rõ của field;
-- chính sách compatibility;
-- quy tắc xử lý duplicate và ordering.
+- meaningful timestamp;
+- correlation/causation IDs when needed;
+- clear field semantics;
+- compatibility policies;
+- duplicate and ordering handling rules.
 
-Message schema là boundary. Thay đổi field hoặc semantics phải được đánh giá theo consumer, không chỉ theo việc code producer compile được.
+Message schemas are boundaries. Field or semantic changes must be evaluated from the consumer's perspective, not merely whether producer code compiles.
 
-## 20. Mapping và kiểm thử
+## 20. Mapping and Testing
 
-Khi tách mô hình, mapping là một phần quan trọng của adapter. Cần kiểm thử nó như một hợp đồng.
+When separating models, mapping is a critical part of adapters. Test it like a contract.
 
-### Domain unit test
+### Domain Unit Tests
 
-Kiểm tra:
-- factory tạo object hợp lệ;
-- operation bảo vệ invariant;
-- trạng thái chuyển đúng;
-- event được tạo khi hành vi thành công;
-- hành vi bị từ chối không làm thay đổi object.
+Verify:
+- factories create valid objects;
+- operations protect invariants;
+- states transition properly;
+- events are recorded when behavior succeeds;
+- rejected behaviors leave objects unchanged.
 
-Không cần JPA hoặc JSON framework trong domain unit test.
+No JPA or JSON framework is needed in domain unit tests.
 
-### Mapper test
+### Mapper Tests
 
-Kiểm tra:
-- domain object chuyển sang persistence model giữ đủ giá trị;
-- persistence row được reconstitute thành domain object đúng;
-- Money, Quantity, ID và enum không mất semantics;
-- null/legacy values được xử lý theo quy tắc;
-- collection order được giữ nếu có ý nghĩa.
+Verify:
+- converting domain objects to persistence models preserves all values;
+- persistence rows reconstitute accurately into domain objects;
+- `Money`, `Quantity`, IDs, and enums do not lose semantics;
+- null/legacy values are handled according to rules;
+- collection ordering is preserved when meaningful.
 
 ~~~java
 @Test
@@ -836,145 +836,145 @@ void mapsMoneyWithoutLosingCurrency() {
 }
 ~~~
 
-### Adapter integration test
+### Adapter Integration Tests
 
-Chạy với database phù hợp để xác minh:
-- mapping thực tế của JPA;
+Run against an appropriate database to verify:
+- actual JPA mapping;
 - cascade/orphan removal;
 - optimistic locking;
 - unique constraints;
 - transaction rollback;
-- lazy/eager behavior cần thiết;
-- converter và schema.
+- required lazy/eager behavior;
+- converters and schemas.
 
-### API contract test
+### API Contract Tests
 
-Xác minh:
-- JSON field và format ổn định;
-- không lộ field nội bộ;
-- request không thể mass-assign trạng thái;
-- error response đúng contract;
-- schema version tương thích.
+Verify:
+- stable JSON fields and formats;
+- internal fields are not leaked;
+- requests cannot mass-assign status;
+- error responses match contracts;
+- schema version compatibility.
 
-Một fake mapper test không chứng minh database mapping thật đúng. Một controller test không chứng minh aggregate bảo vệ invariant. Mỗi test cần đặt đúng tầng.
+A fake mapper test does not prove real database mapping works. A controller test does not prove aggregates protect invariants. Each test belongs at its proper layer.
 
-## 21. Tiến hóa schema mà không ép domain đổi theo
+## 21. Evolving Schemas Without Forcing the Domain to Change
 
-Database schema thay đổi vì hiệu năng, migration, legacy compatibility hoặc chuẩn hóa dữ liệu. Những thay đổi đó không nhất thiết là thay đổi domain.
+Database schemas change for performance, migrations, legacy compatibility, or data normalization. Those changes are not necessarily domain changes.
 
-Ví dụ, một cột full_name được tách thành given_name và family_name. Nếu domain concept vẫn là CustomerName, persistence mapper có thể dựng Value Object từ hai cột. Nếu domain có thêm preferred name, schema có thể lưu thêm cột mà API hoặc domain chỉ sử dụng khi cần.
+For example, a `full_name` column is split into `given_name` and `family_name`. If the domain concept remains `CustomerName`, the persistence mapper can build the Value Object from both columns. If the domain adds a preferred name, the schema can add a column used by APIs or the domain only when needed.
 
-Ngược lại, một thay đổi nghiệp vụ như cho phép nhiều địa chỉ giao hàng có hiệu lực theo thời gian có thể yêu cầu domain model thay đổi, dù database có thể lưu bằng một bảng mới hoặc JSON column.
+Conversely, a business change such as allowing multiple delivery addresses valid over time may require changing the domain model, even though the database might store it in a new table or a JSON column.
 
-Phân biệt:
-- schema change;
-- API contract change;
-- domain rule change;
-- data migration;
-- mapping change.
+Distinguish:
+- schema changes;
+- API contract changes;
+- domain rule changes;
+- data migrations;
+- mapping changes.
 
-Chúng có thể xảy ra cùng lúc nhưng không đồng nghĩa. Ghi nhận tác động ở từng boundary giúp tránh để schema dictate model.
+They may happen together yet are not synonymous. Recording impact at each boundary avoids letting schemas dictate models.
 
-## 22. Khi nào có thể dùng chung một class?
+## 22. When Can You Share One Class?
 
-Không phải lúc nào cũng cần ba class khác nhau cho một khái niệm. Có thể dùng chung nếu:
-- semantics thực sự giống nhau;
-- lifecycle giống nhau;
-- API không làm lộ dữ liệu nội bộ;
-- persistence requirement không ép public mutation;
-- mapping không phức tạp;
-- các thay đổi ở một boundary ít có khả năng phá boundary khác;
-- nhóm chấp nhận coupling và có test phù hợp.
+You do not always need three distinct classes for one concept. Sharing is viable when:
+- semantics are genuinely identical;
+- lifecycles are identical;
+- APIs do not expose internal data;
+- persistence requirements do not force public mutation;
+- mapping is uncomplicated;
+- changes at one boundary are unlikely to break another;
+- the team accepts the coupling and has appropriate tests.
 
-Ví dụ một Value Object nhỏ như CurrencyCode hoặc CountryCode có thể dùng chung giữa domain và persistence nếu invariant, representation và dependency ổn định. Một class cấu hình bất biến cũng có thể vừa được deserialize vừa được dùng trong application nếu contract rõ.
+For example, a small Value Object like `CurrencyCode` or `CountryCode` can be shared between domain and persistence if invariants, representation, and dependencies are stable. An immutable configuration class might also be deserialized and used directly in the application when the contract is clear.
 
-Nên tách khi:
-- API cần field khác hoặc versioning độc lập;
-- persistence cần field kỹ thuật;
-- domain có invariant/lifecycle khác;
-- nhiều consumer phụ thuộc contract;
-- ORM buộc public setters hoặc object graph không phù hợp;
-- dữ liệu cần che giấu hoặc biến đổi;
-- một thay đổi storage có thể làm đổi domain semantics ngoài ý muốn.
+Separate when:
+- APIs need different fields or independent versioning;
+- persistence requires technical fields;
+- the domain has different invariants/lifecycles;
+- multiple consumers depend on contracts;
+- ORMs force public setters or unsuitable object graphs;
+- data must be hidden or transformed;
+- a storage change could unintentionally alter domain semantics.
 
-Quyết định nên dựa trên coupling và chi phí thực tế, không theo luật “luôn tách” hoặc “luôn dùng chung”.
+Decisions should rely on actual coupling and cost, not rigid "always separate" or "always share" rules.
 
-## 23. Lựa chọn chiến lược theo mức độ phức tạp
+## 23. Choosing a Strategy by Complexity
 
-| Tình huống | Cách tiếp cận có thể phù hợp |
+| Scenario | Potentially Suitable Approach |
 |---|---|
-| CRUD đơn giản, ít rule, một ứng dụng nhỏ | Một model persistence-aware có thể đủ |
-| Domain có invariant và lifecycle đáng kể | Domain model có hành vi; adapter persistence riêng hoặc mapping có kiểm soát |
-| Nhiều API consumer và schema version | DTO/contract riêng |
-| Nhiều bounded context | Model riêng theo context, integration contract rõ |
-| Legacy database phức tạp | Persistence model riêng và Anti-Corruption Layer |
-| Hiệu năng đọc phức tạp | Read model/projection riêng, không làm aggregate phình ra |
-| Hệ thống event-driven | Domain event và integration event tách theo semantics |
-| ORM mapping đơn giản, model gần relational | Có thể dùng JPA trực tiếp nhưng giữ behavior và boundary |
+| Simple CRUD, few rules, one small app | One persistence-aware model may suffice |
+| Domain with significant invariants and lifecycle | Behavior-rich domain model; separate persistence adapter or controlled mapping |
+| Multiple API consumers and schema versions | Separate DTOs/contracts |
+| Multiple bounded contexts | Separate models per context, explicit integration contracts |
+| Complex legacy database | Separate persistence model and Anti-Corruption Layer |
+| Complex read performance needs | Dedicated read models/projections without bloating aggregates |
+| Event-driven systems | Domain events and integration events separated by semantics |
+| Simple ORM mapping, near-relational model | Can use JPA directly while preserving behavior and boundaries |
 
-Một hệ thống có thể chọn cách khác nhau ở từng module. Không cần áp một kiến trúc đồng nhất nếu mức độ phức tạp khác nhau.
+One system can choose different approaches per module. Avoid forcing a uniform architecture when complexity differs.
 
-## 24. Quy trình thiết kế để framework phục vụ mô hình
+## 24. Design Process Keeping Frameworks in Service of the Model
 
-Khi bắt đầu một capability mới hoặc tái cấu trúc một phần hệ thống, hãy đi theo trình tự:
+When starting a new capability or refactoring part of a system, follow this sequence:
 
-1. **Làm rõ ngôn ngữ nghiệp vụ:** thuật ngữ, actor, quyết định và lifecycle.
-2. **Xác định invariant:** điều gì phải luôn đúng và ai bảo vệ?
-3. **Xác định aggregate boundary:** thao tác nào cần consistency cùng nhau?
-4. **Thiết kế domain API:** factory, operation và event theo ngôn ngữ miền.
-5. **Xác định use case:** application service cần port nào?
-6. **Thiết kế persistence mapping:** bảng, key, version, fetch plan và transaction.
-7. **Thiết kế transport contract:** request, response và integration event.
-8. **Viết test theo boundary:** domain, use case, mapper, adapter và API.
-9. **Đánh giá coupling:** thay schema hoặc serializer có buộc đổi domain không?
-10. **Đo hiệu năng và điều chỉnh adapter:** fetch strategy, projection và index.
-11. **Ghi lại trade-off:** lý do chọn model chung hoặc model tách riêng.
-12. **Review khi contract thay đổi:** xác định consumer và dữ liệu lịch sử bị ảnh hưởng.
+1. **Clarify business language:** terms, actors, decisions, and lifecycles.
+2. **Identify invariants:** what must always hold and who enforces it?
+3. **Define aggregate boundaries:** which operations require mutual consistency?
+4. **Design domain API:** factories, operations, and events in domain language.
+5. **Define use cases:** which ports do application services need?
+6. **Design persistence mappings:** tables, keys, versions, fetch plans, and transactions.
+7. **Design transport contracts:** requests, responses, and integration events.
+8. **Write boundary tests:** domain, use case, mapper, adapter, and API.
+9. **Evaluate coupling:** do schema or serializer changes force domain edits?
+10. **Measure performance and tune adapters:** fetch strategies, projections, and indexes.
+11. **Record trade-offs:** why shared or separate models were chosen.
+12. **Review on contract changes:** identify affected consumers and historical data.
 
-Trình tự này không bắt buộc mọi nhóm phải thiết kế domain hoàn chỉnh trước khi xem database. Khám phá có thể lặp lại. Nhưng các quyết định kỹ thuật nên được đánh giá dựa trên model và use case, thay vì vô tình trở thành nguồn định nghĩa nghiệp vụ.
+This sequence does not force teams to finish domain design completely before looking at the database. Discovery can be iterative. Yet technical decisions should be evaluated against models and use cases instead of accidentally becoming the source of business definitions.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 |---|---|---|
-| Để JPA entity chính là domain model mà không cân nhắc | Persistence lifecycle và public API có thể làm yếu invariant | Đánh giá coupling, giới hạn mutation và tách adapter khi cần |
-| Trả domain entity trực tiếp thành JSON | API bị gắn với cấu trúc nội bộ, lazy loading và vòng lặp | Dùng request/response DTO |
-| Bind request trực tiếp vào aggregate | Client có thể thay đổi field không được phép | Map command/request sang domain operation |
-| Aggregate boundary theo bảng | Consistency boundary không phản ánh nghiệp vụ | Bắt đầu từ invariant và ownership |
-| Dùng quan hệ hai chiều ở mọi nơi | Object graph lớn, cascade và serialization phức tạp | Chỉ giữ quan hệ cần cho semantics |
-| Đặt business rule trong JPA callback | Hành vi ẩn và phụ thuộc lifecycle persistence | Đặt rule trong entity/aggregate operation |
-| Dùng setter public để ORM tiện | Caller bỏ qua business transition | Field access hoặc adapter/reconstitution có kiểm soát |
-| Dùng EAGER để tránh lỗi lazy | Query dư thừa và graph lớn | Fetch plan theo use case |
-| Dùng ORDINAL cho enum | Thứ tự enum thay đổi làm sai dữ liệu | STRING hoặc converter mã ổn định |
-| equals/hashCode theo mutable field | Collection hỏng khi state đổi | Dùng identity ổn định và test lifecycle |
-| Mapping copy field mù quáng | Mất semantics, null và legacy rule | Mapper có chủ đích, test round-trip |
-| Dùng domain event làm integration schema trực tiếp | Consumer phụ thuộc class nội bộ | Chuyển qua integration DTO versioned |
-| Cho Bean Validation bảo vệ mọi invariant | Message/batch có thể bỏ qua validation HTTP | Bảo vệ invariant trong domain |
-| Tách quá nhiều lớp không có lợi ích | Mapping boilerplate và chi phí bảo trì | Chọn mức tách theo coupling và complexity |
+| Treating JPA entities as the domain model uncritically | Persistence lifecycles and public APIs can weaken invariants | Evaluate coupling, limit mutation, and separate adapters when needed |
+| Returning domain entities directly as JSON | APIs tie to internal structure, lazy loading, and cycles | Use request/response DTOs |
+| Binding requests directly to aggregates | Clients can mutate disallowed fields | Map commands/requests to domain operations |
+| Aggregate boundaries following tables | Consistency boundaries fail to reflect business rules | Start from invariants and ownership |
+| Using bidirectional associations everywhere | Large object graphs, complex cascades, and serialization issues | Keep only associations needed for semantics |
+| Placing business rules in JPA callbacks | Hidden behavior tied to persistence lifecycles | Place rules in entity/aggregate operations |
+| Exposing public setters for ORM convenience | Callers bypass business transitions | Use field access or controlled adapters/reconstitution |
+| Using `EAGER` to avoid lazy errors | Excessive queries and huge graphs | Tailor fetch plans per use case |
+| Using `ORDINAL` for enums | Changing enum order corrupts data | Use `STRING` or stable code converters |
+| `equals`/`hashCode` based on mutable fields | Collections break when state changes | Use stable identity and test lifecycles |
+| Blindly field-copying mappers | Lost semantics, null bugs, and legacy rule issues | Purposeful mappers with round-trip tests |
+| Using domain events directly as integration schemas | Consumers couple to internal classes | Convert to versioned integration DTOs |
+| Relying on Bean Validation for all invariants | Messages/batch jobs can bypass HTTP validation | Protect invariants in the domain |
+| Over-splitting layers without benefit | Mapping boilerplate and maintenance overhead | Choose separation level by coupling and complexity |
 
-## 26. Checklist rà soát
+## 26. Review Checklist
 
-- [ ] Domain model có ngôn ngữ, hành vi và invariant rõ ràng.
-- [ ] Persistence model được xem là representation lưu trữ, không phải định nghĩa domain.
-- [ ] API/message DTO có contract và versioning phù hợp.
-- [ ] JPA annotation không quyết định aggregate boundary hoặc business lifecycle.
-- [ ] Public API không mở setter cho trạng thái quan trọng mà bỏ qua rule.
-- [ ] Constructor/reconstitution dành cho persistence được giới hạn hợp lý.
-- [ ] Aggregate root kiểm soát thay đổi collection và child entity.
-- [ ] Quan hệ JPA phản ánh nhu cầu mapping, không tự động thành domain association.
-- [ ] Lazy loading và N+1 được kiểm soát ở query/adapter layer.
-- [ ] JSON serializer không duyệt trực tiếp object graph persistence.
-- [ ] Request DTO chỉ nhận field mà use case cho phép.
-- [ ] Domain invariant vẫn được bảo vệ khi input đến từ message, batch hoặc test.
-- [ ] Money, Quantity, ID và enum được map không mất semantics.
-- [ ] equals/hashCode được xem xét với generated ID và ORM proxy.
-- [ ] JPA lifecycle callback không phải nơi duy nhất chứa business rule.
-- [ ] Domain Event và Integration Event được phân biệt.
-- [ ] Mapper, JPA adapter và API contract có test phù hợp.
-- [ ] Quyết định dùng model chung hay tách model có lý do rõ ràng.
-- [ ] Schema change không tự động bị coi là domain change.
-- [ ] Trade-off và coupling được review khi framework hoặc contract thay đổi.
+- [ ] The domain model has clear language, behavior, and invariants.
+- [ ] The persistence model is treated as a storage representation, not the domain definition.
+- [ ] API/message DTOs have proper contracts and versioning.
+- [ ] JPA annotations do not dictate aggregate boundaries or business lifecycles.
+- [ ] Public APIs do not open setters for critical state bypassing rules.
+- [ ] Persistence constructors/reconstitution are appropriately restricted.
+- [ ] Aggregate roots control changes to collections and child entities.
+- [ ] JPA relationships reflect mapping needs, not automatic domain associations.
+- [ ] Lazy loading and N+1 are controlled in the query/adapter layer.
+- [ ] JSON serializers do not directly traverse persistence object graphs.
+- [ ] Request DTOs accept only fields permitted by the use case.
+- [ ] Domain invariants remain protected when inputs arrive from messages, batch jobs, or tests.
+- [ ] `Money`, `Quantity`, IDs, and enums map without losing semantics.
+- [ ] `equals`/`hashCode` account for generated IDs and ORM proxies.
+- [ ] JPA lifecycle callbacks are not the sole home of business rules.
+- [ ] Domain Events and Integration Events are distinguished.
+- [ ] Mappers, JPA adapters, and API contracts have appropriate tests.
+- [ ] Decisions to share or separate models have clear rationale.
+- [ ] Schema changes are not automatically treated as domain changes.
+- [ ] Trade-offs and coupling are reviewed when frameworks or contracts change.
 
-## Kết luận
+## Conclusion
 
-JPA, JSON và framework là công cụ triển khai, mỗi công cụ có mô hình và ràng buộc riêng. Domain model cần phản ánh ngôn ngữ, hành vi và invariant của nghiệp vụ; persistence model cần phục vụ lưu trữ; transport model cần bảo vệ hợp đồng với consumer. Chúng có thể dùng chung một số kiểu khi semantics thực sự trùng nhau, nhưng không nên bị ép giống nhau chỉ để giảm mapping. Khi aggregate boundary xuất phát từ invariant, domain operation bảo vệ lifecycle, adapter kiểm soát mapping và DTO bảo vệ contract, framework có thể thay đổi mà không buộc mô hình nghiệp vụ thay đổi theo.
+JPA, JSON, and frameworks are implementation tools, each with its own model and constraints. The domain model should reflect business language, behavior, and invariants; the persistence model should serve storage; the transport model should protect consumer contracts. They may share certain types when semantics truly coincide, yet should not be forced into the same shape merely to reduce mapping. When aggregate boundaries come from invariants, domain operations guard lifecycles, adapters control mappings, and DTOs protect contracts, frameworks can change without forcing the business model to change with them.

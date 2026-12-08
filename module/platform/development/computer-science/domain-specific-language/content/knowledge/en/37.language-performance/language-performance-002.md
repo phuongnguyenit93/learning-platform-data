@@ -1,12 +1,12 @@
-# Mức sử dụng bộ nhớ
+# Memory Usage
 
-## 1. Mức sử dụng bộ nhớ trong hiệu năng DSL
+## 1. Memory usage in DSL performance
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường có nhiều thành phần cùng tiêu thụ bộ nhớ: source text, token, abstract syntax tree (AST), symbol table, type information, intermediate representation (IR), generated code, runtime object, cache và dữ liệu đầu vào. Khi DSL được dùng trong editor, compiler service, build pipeline hoặc runtime xử lý lượng lớn dữ liệu, memory footprint có thể ảnh hưởng trực tiếp đến latency, throughput, khả năng mở rộng và độ ổn định của ứng dụng.
+A Domain-Specific Language (DSL) often has multiple components consuming memory simultaneously: source text, tokens, abstract syntax trees (ASTs), symbol tables, type information, intermediate representations (IRs), generated code, runtime objects, caches, and input data. When a DSL is used in an editor, compiler service, build pipeline, or runtime processing large volumes of data, its memory footprint can directly affect latency, throughput, scalability, and application stability.
 
-**Mức sử dụng bộ nhớ (memory usage)** mô tả lượng bộ nhớ mà một tiến trình hoặc thành phần cần trong một khoảng thời gian để lưu dữ liệu, trạng thái và cấu trúc phục vụ xử lý. Với DSL, cần quan sát cả bộ nhớ cực đại, mức sử dụng ổn định, tốc độ tăng theo kích thước chương trình và khả năng giải phóng bộ nhớ sau khi một tác vụ kết thúc.
+**Memory usage** describes the amount of memory a process or component requires over a period of time to store data, state, and processing structures. For a DSL, it is necessary to observe peak memory, steady-state usage, growth rate with respect to program size, and the ability to reclaim memory after a task completes.
 
-Ví dụ, compiler xử lý một file DSL có thể lần lượt tạo:
+For example, a compiler processing a DSL file may sequentially produce:
 
 ~~~text
 Source Text
@@ -27,217 +27,217 @@ Intermediate Representation
 Generated Output
 ~~~
 
-Nếu compiler giữ đồng thời mọi biểu diễn mà không cần thiết, một file đầu vào 5 MB có thể tạo ra hàng chục hoặc hàng trăm MB object trong heap. Điều này không nhất thiết là lỗi: các biểu diễn có thể cần cho semantic analysis, diagnostics hoặc code generation. Tuy nhiên, phải hiểu vòng đời của từng cấu trúc để giải phóng hoặc tái sử dụng đúng thời điểm.
+If the compiler keeps every representation alive simultaneously when unnecessary, a 5 MB input file can create tens or hundreds of MB of heap objects. This is not necessarily a bug: representations may be needed for semantic analysis, diagnostics, or code generation. However, you must understand the lifetime of each structure in order to release or reuse it at the right time.
 
-Mục tiêu quản lý memory không đơn giản là làm heap nhỏ nhất. Một thiết kế tốt cân bằng giữa bộ nhớ, CPU, latency, khả năng debug, độ rõ ràng của code và chi phí vận hành.
+The goal of memory management is not simply minimizing heap size. A good design balances memory, CPU, latency, debuggability, code clarity, and operational cost.
 
-## 2. Các loại bộ nhớ cần phân biệt
+## 2. Types of memory to distinguish
 
-Khi đo memory usage, cần biết đang đo loại bộ nhớ nào và công cụ báo cáo đại lượng gì.
+When measuring memory usage, you need to know which kind of memory is being measured and what metrics the tool reports.
 
 ### 2.1. Stack memory
 
-Stack lưu thông tin phục vụ lời gọi hàm như local primitive, reference và call frame. Mỗi thread có stack riêng với giới hạn cấu hình. Đệ quy sâu hoặc chuỗi lời gọi quá dài có thể gây StackOverflowError.
+The stack stores function-call state such as local primitives, references, and call frames. Each thread has its own stack with a configurable limit. Deep recursion or overly long call chains can cause a `StackOverflowError`.
 
 ### 2.2. Heap memory
 
-Heap là vùng lưu object và array được cấp phát động trong JVM. Garbage collector quản lý vòng đời của phần lớn object trên heap.
+The heap is the region for dynamically allocated objects and arrays in the JVM. The garbage collector manages the lifetime of most objects on the heap.
 
 ### 2.3. Metaspace
 
-Metaspace lưu metadata của class trong JVM. Ứng dụng DSL có thể tăng metaspace nếu liên tục sinh hoặc nạp nhiều class, classloader không được giải phóng hoặc tạo class động cho từng mapping.
+Metaspace stores class metadata in the JVM. A DSL application can grow metaspace if it continuously generates or loads many classes, fails to unload classloaders, or creates dynamic classes per mapping.
 
-### 2.4. Direct và native memory
+### 2.4. Direct and native memory
 
-Một số thư viện sử dụng bộ nhớ ngoài heap, ví dụ direct ByteBuffer, native library, TLS implementation hoặc parser hiệu năng cao. Heap dump không thể hiện đầy đủ mọi vùng native memory.
+Some libraries use off-heap memory, such as direct `ByteBuffer`s, native libraries, TLS implementations, or high-performance parsers. Heap dumps do not reflect all native memory regions.
 
 ### 2.5. Memory-mapped files
 
-File có thể được ánh xạ vào không gian địa chỉ tiến trình. Cách này hữu ích khi đọc file lớn hoặc index, nhưng cần hiểu page fault, file lifetime và giới hạn hệ điều hành.
+Files can be mapped into the process address space. This is useful when reading large files or indices, but requires understanding page faults, file lifetimes, and operating system limits.
 
 ### 2.6. Resident Set Size
 
-RSS là lượng trang bộ nhớ của tiến trình đang nằm trong RAM theo cách đo của hệ điều hành. RSS không đồng nghĩa với Java heap used; nó còn có thể gồm metaspace, code cache, thread stack và native allocation.
+RSS is the amount of a process's memory pages currently residing in RAM as measured by the OS. RSS is not synonymous with Java heap used; it can also include metaspace, code cache, thread stacks, and native allocations.
 
 ### 2.7. Virtual memory
 
-Virtual memory là không gian địa chỉ mà tiến trình có thể nhìn thấy. Kích thước virtual memory không phản ánh trực tiếp lượng RAM thực sự đang dùng.
+Virtual memory is the address space visible to the process. Virtual memory size does not directly reflect the amount of physical RAM actually in use.
 
-### 2.8. Memory limit của container
+### 2.8. Container memory limits
 
-Trong container, tiến trình có thể bị giới hạn memory bởi cgroup hoặc nền tảng điều phối. JVM cần nhận diện giới hạn container phù hợp; cấu hình heap chỉ chiếm một phần tổng memory budget.
+In containers, a process may be memory-limited by cgroups or an orchestrator. The JVM needs to recognize container limits appropriately; heap configuration accounts for only part of the total memory budget.
 
-## 3. Memory footprint của một DSL
+## 3. Memory footprint of a DSL
 
-Một DSL có thể tiêu thụ bộ nhớ ở nhiều giai đoạn khác nhau.
+A DSL can consume memory across many different stages.
 
-### 3.1. Source buffer
+### 3.1. Source buffers
 
-Editor hoặc compiler service có thể giữ nội dung file trong String, byte array, rope hoặc piece table. Với file lớn, việc tạo nhiều bản sao String khi chỉnh sửa hoặc normalize có thể tốn đáng kể bộ nhớ.
+An editor or compiler service may hold file contents in a `String`, byte array, rope, or piece table. For large files, creating many `String` copies during edits or normalization can consume significant memory.
 
-### 3.2. Token stream
+### 3.2. Token streams
 
-Lexer tạo token cho identifier, keyword, literal, operator và dấu phân cách. Mỗi token có thể giữ kind, offset, length và reference tới source. Nếu mỗi token tạo nhiều String riêng, overhead object có thể lớn hơn nội dung token.
+The lexer generates tokens for identifiers, keywords, literals, operators, and delimiters. Each token may hold kind, offset, length, and a reference to source. If every token allocates a separate `String`, object overhead can exceed the token content itself.
 
 ### 3.3. AST
 
-AST biểu diễn cấu trúc cú pháp. Mỗi node có object header, reference, field và có thể có collection con. Một AST nhiều node nhỏ có thể dùng nhiều bộ nhớ hơn đáng kể so với kích thước source.
+The AST represents syntactic structure. Each node has an object header, references, fields, and possibly child collections. An AST with many small nodes can use substantially more memory than the source size.
 
-### 3.4. Symbol table
+### 3.4. Symbol tables
 
-Symbol table lưu tên, scope, declaration, type và quan hệ tham chiếu. Việc giữ cả tên đã copy, object wrapper và map entry cho mọi symbol có thể tạo overhead.
+Symbol tables store names, scopes, declarations, types, and reference relationships. Keeping copied names, wrapper objects, and map entries for every symbol can create significant overhead.
 
-### 3.5. Type graph
+### 3.5. Type graphs
 
-Type inference, generic instantiation và constraint solving có thể tạo nhiều object trung gian. Type graph có thể tăng nhanh khi chương trình chứa nhiều generic hoặc biểu thức phức tạp.
+Type inference, generic instantiation, and constraint solving can allocate many intermediate objects. Type graphs can grow rapidly when programs contain many generics or complex expressions.
 
-### 3.6. Intermediate representation
+### 3.6. Intermediate representations
 
-IR có thể giữ control flow, data flow, source location và metadata. Nếu AST và IR cùng tồn tại trong toàn bộ compile, peak memory có thể cao.
+IR may retain control flow, data flow, source locations, and metadata. If both AST and IR coexist throughout the entire compilation, peak memory can be high.
 
 ### 3.7. Generated output
 
-Code generation có thể tạo StringBuilder, byte buffer hoặc danh sách instruction. Ghép chuỗi lặp lại bằng cách tạo String mới có thể làm tăng allocation.
+Code generation may allocate `StringBuilder`s, byte buffers, or instruction lists. Repeated string concatenation creating new `String` instances can increase allocations.
 
 ### 3.8. Runtime state
 
-Runtime có thể giữ execution context, variable environment, object graph, event queue, workflow state và result cache. Những cấu trúc này có vòng đời khác với compiler structures.
+The runtime may hold execution contexts, variable environments, object graphs, event queues, workflow states, and result caches. These structures have different lifetimes from compiler structures.
 
 ### 3.9. Editor services
 
-Language server có thể giữ nhiều phiên bản AST, diagnostics, completion index và project graph để phản hồi nhanh khi người dùng gõ. Cần giới hạn dữ liệu cũ sau mỗi lần thay đổi.
+A language server may retain multiple versions of ASTs, diagnostics, completion indices, and project graphs to respond rapidly as the user types. Stale data must be bounded after each change.
 
-## 4. Heap usage và object overhead
+## 4. Heap usage and object overhead
 
-Kích thước logic của dữ liệu không bằng kích thước thực tế trên heap.
+Logical data size is not equal to actual heap footprint.
 
-### 4.1. Object header
+### 4.1. Object headers
 
-Mỗi object JVM có header phục vụ nhận diện class, locking hoặc garbage collection. Kích thước cụ thể phụ thuộc JVM, kiến trúc và cấu hình.
+Every JVM object has a header for class identification, locking, or garbage collection. The exact size depends on the JVM, architecture, and configuration.
 
-### 4.2. Reference
+### 4.2. References
 
-Field reference trỏ tới object khác. Compressed oops có thể giảm kích thước reference trong một số cấu hình JVM, nhưng không nên giả định một kích thước cố định cho mọi môi trường.
+Reference fields point to other objects. Compressed oops can reduce reference size in certain JVM configurations, though you should not assume a fixed size across all environments.
 
 ### 4.3. Alignment
 
-Object thường được căn chỉnh theo boundary nhất định. Padding có thể khiến object chiếm nhiều byte hơn tổng kích thước field.
+Objects are typically aligned to specific boundaries. Padding can cause an object to occupy more bytes than the sum of its fields.
 
 ### 4.4. Collection overhead
 
-ArrayList có object list, backing array và capacity có thể lớn hơn số phần tử hiện tại. HashMap có table, node, key, value và bucket overhead.
+An `ArrayList` has a list object, a backing array, and capacity that may exceed the current element count. A `HashMap` has a table, nodes, keys, values, and bucket overhead.
 
 ### 4.5. Small object overhead
 
-Một triệu object nhỏ có thể tiêu thụ nhiều bộ nhớ hơn một vài array lớn chứa cùng lượng dữ liệu. Vì vậy, object count là một chỉ số quan trọng bên cạnh byte count.
+One million small objects can consume more memory than a few large arrays holding the same amount of data. Therefore, object count is an important metric alongside byte count.
 
-### 4.6. Duplicate representation
+### 4.6. Duplicate representations
 
-Nếu source text, token text, AST identifier và symbol name đều copy cùng một chuỗi, memory usage tăng do dữ liệu trùng. Có thể dùng source slice hoặc interning có kiểm soát.
+If source text, token text, AST identifiers, and symbol names all copy the same string, memory usage grows due to duplicated data. Controlled source slicing or interning can help.
 
-## 5. Allocation rate và peak memory
+## 5. Allocation rate and peak memory
 
-Không chỉ lượng object còn sống mới ảnh hưởng hiệu năng.
+It is not only live objects that affect performance.
 
 ### 5.1. Allocation rate
 
-Allocation rate là tốc độ cấp phát bộ nhớ mới, thường đo bằng bytes per second. Một ứng dụng có heap used thấp nhưng allocation rate cao vẫn có thể gây nhiều garbage collection.
+Allocation rate is the rate at which new memory is allocated, usually measured in bytes per second. An application with low used heap but a high allocation rate can still trigger frequent garbage collections.
 
 ### 5.2. Live set
 
-Live set là tập object còn được giữ tham chiếu và chưa thể thu hồi tại một thời điểm. Nó gần với lượng dữ liệu đang cần dùng, nhưng cách đo cụ thể phụ thuộc công cụ.
+The live set is the set of objects still referenced and not yet reclaimable at a given point in time. It approximates the data actively needed, though exact measurement depends on the tool.
 
 ### 5.3. Peak memory
 
-Peak memory là mức sử dụng cao nhất trong một tác vụ hoặc chu kỳ. Compiler có thể dùng memory rất cao trong phase chuyển AST sang IR rồi giảm sau đó.
+Peak memory is the highest usage during a task or cycle. A compiler may use very high memory during the phase translating AST to IR and then drop afterward.
 
 ### 5.4. Retained size
 
-Retained size ước lượng lượng bộ nhớ sẽ được giải phóng nếu một object hoặc nhóm object không còn reachable. Nó giúp tìm object giữ lại cả một graph lớn.
+Retained size estimates the amount of memory that would be freed if an object or group of objects became unreachable. It helps find objects keeping an entire large graph alive.
 
 ### 5.5. Allocation churn
 
-Allocation churn là lượng object được tạo rồi nhanh chóng trở thành garbage. Churn cao làm GC phải làm việc thường xuyên dù live set không lớn.
+Allocation churn is the volume of objects created and quickly becoming garbage. High churn forces the GC to work frequently even when the live set is small.
 
-### 5.6. Peak so với steady state
+### 5.6. Peak vs. steady state
 
-Một lần compile đầu tiên có thể tạo cache và class metadata. Các lần sau dùng lại nên memory khác. Khi benchmark, cần tách cold start và steady state.
+The first compilation may populate caches and class metadata. Subsequent compilations reuse them, resulting in different memory behavior. When benchmarking, separate cold start and steady state.
 
-## 6. Vòng đời dữ liệu trong compiler
+## 6. Data lifetimes in a compiler
 
-Quản lý memory hiệu quả bắt đầu bằng việc xác định phase nào cần giữ cấu trúc nào.
+Effective memory management starts with identifying which phases need which structures.
 
 ### 6.1. Lexing
 
-Lexer đọc source và tạo token. Token thường chỉ cần giữ loại token và vị trí trong source. Nếu literal lớn, có thể trì hoãn parse giá trị cho đến khi semantic phase cần.
+The lexer reads source and emits tokens. Tokens usually only need token kind and source position. For large literals, parsing the value can be deferred until the semantic phase needs it.
 
 ### 6.2. Parsing
 
-Parser tạo AST. Nếu AST giữ source range thay vì copy text, diagnostics vẫn có thể trỏ về source mà không nhân bản chuỗi.
+The parser builds the AST. If the AST retains source ranges instead of copying text, diagnostics can still point back to source without duplicating strings.
 
 ### 6.3. Name resolution
 
-Resolver tạo scope và symbol reference. Sau khi resolve, một số cấu trúc lookup tạm thời có thể được giải phóng nếu không cần cho IDE hoặc diagnostics.
+The resolver creates scopes and symbol references. After resolution, some temporary lookup structures can be released if they are not needed by IDEs or diagnostics.
 
 ### 6.4. Type checking
 
-Type checker có thể tạo constraint, substitution và inferred type. Các constraint đã giải xong không cần được giữ nếu không phục vụ debug hoặc incremental compilation.
+The type checker may create constraints, substitutions, and inferred types. Solved constraints do not need to be retained unless needed for debugging or incremental compilation.
 
 ### 6.5. Lowering
 
-Lowering chuyển AST sang IR. Nếu các phase sau không cần AST, compiler có thể giải phóng reference tới AST hoặc chỉ giữ source map tối thiểu.
+Lowering translates the AST into IR. If later phases do not need the AST, the compiler can drop references to the AST or keep only a minimal source map.
 
 ### 6.6. Optimization
 
-Optimization có thể tạo nhiều bản IR tạm. Có thể áp dụng in-place transformation hoặc tạo IR mới theo từng pass, tùy yêu cầu rollback và parallelism.
+Optimization may create multiple temporary IR versions. Depending on rollback and parallelism requirements, transformations can be applied in-place or produce new IR per pass.
 
 ### 6.7. Code generation
 
-Code generator nên stream output ra writer hoặc buffer có giới hạn khi có thể, tránh giữ nhiều bản sao toàn bộ output.
+The code generator should stream output to a writer or bounded buffer whenever possible, avoiding holding multiple copies of the entire output.
 
 ### 6.8. Diagnostics
 
-Diagnostics có thể cần source text và symbol context. Nên giữ reference tới source snapshot có vòng đời rõ thay vì để mọi diagnostic vô tình giữ cả project graph.
+Diagnostics may need source text and symbol context. Keep references to a source snapshot with a clear lifetime rather than letting every diagnostic accidentally retain the entire project graph.
 
-## 7. AST và lựa chọn cấu trúc dữ liệu
+## 7. ASTs and data structure choices
 
-AST là một trong những nguồn memory footprint lớn của compiler.
+The AST is one of the largest sources of compiler memory footprint.
 
-### 7.1. Node class hierarchy
+### 7.1. Node class hierarchies
 
-Một node class cho mỗi loại cú pháp giúp code rõ và type-safe. Tuy nhiên, nhiều node nhỏ có thể tạo object overhead đáng kể.
+A node class per syntactic construct keeps code clear and type-safe. However, many small nodes can incur substantial object overhead.
 
-### 7.2. Compact node representation
+### 7.2. Compact node representations
 
-Có thể lưu node trong array hoặc arena với integer index. Cách này giảm object count nhưng làm API truy cập phức tạp hơn.
+Nodes can be stored in arrays or arenas using integer indices. This reduces object count, though it makes traversal APIs more complex.
 
-### 7.3. Source span
+### 7.3. Source spans
 
-Thay vì lưu chuỗi source cho từng identifier, node có thể giữ start offset và end offset vào source buffer. Cần giữ snapshot tương ứng còn sống trong suốt thời gian node được sử dụng.
+Instead of storing source strings on every identifier, nodes can hold start and end offsets into a source buffer. The corresponding snapshot must remain alive as long as the nodes are used.
 
-### 7.4. Parent pointer
+### 7.4. Parent pointers
 
-Parent pointer giúp navigation nhưng tạo reference hai chiều và có thể làm object graph khó giải phóng từng phần. Nếu không cần, hãy cân nhắc dùng traversal context hoặc side table.
+Parent pointers ease navigation but create bidirectional references and can make partial graph reclamation difficult. If unnecessary, consider using a traversal context or side table.
 
-### 7.5. Immutable AST
+### 7.5. Immutable ASTs
 
-AST bất biến giúp chia sẻ an toàn giữa phase và thread. Tuy nhiên, mỗi lần sửa có thể tạo node mới; persistent structure hoặc copy-on-write có thể giảm chi phí khi chỉ thay đổi một phần.
+Immutable ASTs enable safe sharing across phases and threads. However, every modification may allocate new nodes; persistent structures or copy-on-write can reduce cost on partial updates.
 
-### 7.6. Optional child
+### 7.6. Optional children
 
-Nhiều nullable field trong node có thể làm object lớn hơn cần thiết. Có thể dùng node variant hoặc compact flags nếu profile cho thấy đây là điểm nóng.
+Many nullable fields on a node can make objects larger than needed. Node variants or compact flags can be used if profiling shows this is a hotspot.
 
 ### 7.7. AST pruning
 
-Sau khi phân tích, có thể loại bỏ trivia hoặc node không cần cho runtime. Với IDE, vẫn cần giữ comment và source mapping nếu tính năng yêu cầu.
+After analysis, trivia or nodes unnecessary for runtime can be discarded. For IDEs, comments and source mappings must still be kept if features require them.
 
-## 8. Arena allocation và region-based memory
+## 8. Arena allocation and region-based memory
 
-Arena là vùng cấp phát nhiều object có cùng vòng đời và giải phóng cả vùng cùng lúc.
+An arena is a region where multiple objects sharing a lifetime are allocated and freed all at once.
 
-### 8.1. Nguyên lý
+### 8.1. Principle
 
-Thay vì để từng object có vòng đời độc lập, compiler cấp phát node vào một region. Khi compile unit kết thúc, region được reset hoặc giải phóng.
+Instead of giving every object an independent lifetime, the compiler allocates nodes into a region. When the compilation unit finishes, the region is reset or released.
 
 ~~~text
 Compile Unit
@@ -253,151 +253,151 @@ Compile Unit
  Release whole region
 ~~~
 
-### 8.2. Ưu điểm
+### 8.2. Advantages
 
-- Giảm chi phí quản lý từng object.
-- Giải phóng nhanh khi toàn bộ dữ liệu cùng hết vòng đời.
-- Tăng locality trong một số thiết kế.
-- Hạn chế rò rỉ do reference còn sót giữa các node trong region.
+- Reduces per-object management overhead.
+- Fast deallocation when all data expires together.
+- Improves locality in some designs.
+- Limits leaks caused by lingering references among nodes inside the region.
 
-### 8.3. Hạn chế
+### 8.3. Limitations
 
-- Không phù hợp khi object cần sống lâu hơn region.
-- Khó chia sẻ object giữa các compile unit.
-- Cần kiểm soát reference không được giữ sau khi region giải phóng.
-- Có thể giữ nhiều memory chưa dùng nếu arena không được thu nhỏ.
+- Unsuitable when objects must outlive the region.
+- Hard to share objects across compilation units.
+- Must prevent references from being retained after the region is freed.
+- Can hold unused memory if the arena is never shrunk.
 
-### 8.4. Region lifetime
+### 8.4. Region lifetimes
 
-Có thể có arena cho parse phase, type checking và IR. Không nên reset arena chứa symbol hoặc source metadata nếu phase sau vẫn tham chiếu.
+Separate arenas can exist for parsing, type checking, and IR. Never reset an arena holding symbols or source metadata if later phases still reference it.
 
-### 8.5. Java implementation
+### 8.5. Java implementations
 
-Java heap không cung cấp arena object thông thường theo semantics native region. Có thể mô phỏng bằng object pool hoặc primitive arrays, nhưng cần cân nhắc GC và độ phức tạp. Foreign Memory API ở các phiên bản Java mới cung cấp abstraction cho native memory segment; cần dùng đúng phiên bản và lifecycle scope.
+The Java heap does not provide general-purpose object arenas with native region semantics. They can be simulated using object pools or primitive arrays, weighing GC and complexity. The Foreign Memory API in newer Java versions provides an abstraction for native memory segments; use the proper version and lifecycle scope.
 
-## 9. String interning và symbol storage
+## 9. String interning and symbol storage
 
-Tên biến, keyword và identifier thường lặp lại trong DSL.
+Variable names, keywords, and identifiers repeat frequently in a DSL.
 
 ### 9.1. Duplicate strings
 
-Nếu mỗi lần xuất hiện của customerId tạo một String object riêng, cùng nội dung sẽ chiếm nhiều memory.
+If each occurrence of `customerId` creates a separate `String` object, the same content consumes repeated memory.
 
 ### 9.2. Interning
 
-Interning giữ một đại diện canonical cho chuỗi giống nhau. Các reference cùng nội dung có thể trỏ đến cùng object hoặc symbol ID.
+Interning keeps a single canonical representation for identical strings. References with the same content can point to the same object or symbol ID.
 
 ### 9.3. JVM String.intern
 
-String.intern có thể dùng để canonicalize String, nhưng không nên gọi bừa bãi cho mọi input vì pool lifecycle và chi phí lookup có thể không phù hợp với dữ liệu lớn hoặc không tin cậy.
+`String.intern` can canonicalize `String` instances, but should not be called indiscriminately on all inputs because pool lifecycle and lookup costs may be unsuitable for large or untrusted data.
 
 ### 9.4. Compiler-level symbol interning
 
-Một symbol table riêng có thể ánh xạ tên thành integer ID. AST node lưu ID thay vì String. Cách này giúp so sánh và lookup nhanh, đồng thời tránh lặp chuỗi.
+A dedicated symbol table can map names to integer IDs. AST nodes store IDs instead of `String`s. This makes comparison and lookup fast while avoiding string duplication.
 
 ### 9.5. Hashing
 
-Có thể lưu hash để tăng tốc lookup nhưng vẫn cần xử lý collision bằng equality. Không dùng hash đơn độc làm identity.
+Hashes can be stored to accelerate lookup, while still resolving collisions with equality checks. Never treat a hash alone as identity.
 
-### 9.6. Source slice
+### 9.6. Source slices
 
-Token có thể giữ offset/length vào source buffer. Khi cần hiển thị text, lấy substring hoặc slice. Cần chú ý substring implementation và source buffer lifetime của phiên bản runtime đang dùng.
+Tokens can store offset/length into a source buffer. When text needs to be displayed, take a substring or slice. Pay attention to substring implementations and source buffer lifetimes in your target runtime version.
 
-## 10. Symbol table và scope memory
+## 10. Symbol tables and scope memory
 
-Symbol table thường tồn tại trong suốt semantic analysis và đôi khi được giữ cho language server.
+Symbol tables typically live throughout semantic analysis and are sometimes retained for language servers.
 
-### 10.1. Scope tree
+### 10.1. Scope trees
 
-Mỗi scope có thể chứa symbol được khai báo trực tiếp và reference tới parent scope. Khi scope kết thúc, có thể giải phóng map nếu không cần cho diagnostics hoặc IDE.
+Each scope can store directly declared symbols and a reference to its parent scope. Once a scope finishes, its map can be released if unneeded for diagnostics or IDEs.
 
-### 10.2. Flat symbol table
+### 10.2. Flat symbol tables
 
-Một bảng phẳng với scope ID và symbol ID có thể giảm object graph và hỗ trợ lookup theo index.
+A flat table with scope IDs and symbol IDs can shrink the object graph and support index-based lookup.
 
 ### 10.3. Duplicate name storage
 
-Nếu symbol giữ tên riêng trong khi interner đã có chuỗi, memory bị nhân đôi. Có thể lưu symbol ID và truy xuất tên từ interner.
+If symbols store their own names while an interner already holds the string, memory is doubled. Store symbol IDs and retrieve names from the interner.
 
-### 10.4. Cross-reference index
+### 10.4. Cross-reference indices
 
-IDE có thể lưu danh sách nơi symbol được tham chiếu. Index này hữu ích cho find references nhưng cần cập nhật và loại bỏ khi file thay đổi.
+IDEs may store lists of locations where a symbol is referenced. This index aids find-references but must be updated and pruned when files change.
 
-### 10.5. Incremental scope update
+### 10.5. Incremental scope updates
 
-Khi một file sửa, không nhất thiết xây lại toàn bộ project symbol table. Có thể thay scope của file bị đổi và cập nhật dependency liên quan.
+When one file is edited, rebuilding the entire project's symbol table is unnecessary. Replace only the scope for the modified file and update affected dependencies.
 
-## 11. Type system và constraint memory
+## 11. Type systems and constraint memory
 
-Type inference và generic resolution có thể tạo nhiều object tạm.
+Type inference and generic resolution can allocate many temporary objects.
 
 ### 11.1. Type interning
 
-Các type structurally equal có thể được canonicalize để tránh tạo nhiều bản sao. Cần phân biệt nominal identity và structural equality.
+Structurally equal types can be canonicalized to avoid creating multiple copies. Distinguish nominal identity from structural equality.
 
 ### 11.2. Type variables
 
-Mỗi type variable có ID, constraint và substitution. Sau khi giải quyết, có thể compact graph hoặc lưu kết quả cuối thay vì giữ toàn bộ lịch sử.
+Each type variable has an ID, constraints, and substitutions. Once solved, the graph can be compacted or only final results kept instead of retaining full solving history.
 
-### 11.3. Constraint queue
+### 11.3. Constraint queues
 
-Type checker có thể dùng worklist thay vì đệ quy tạo nhiều frame. Sau khi constraint được giải, loại bỏ entry đã hoàn tất.
+Type checkers can use worklists instead of deep recursion that allocates many stack frames. Remove completed entries once constraints are solved.
 
 ### 11.4. Generic instantiation
 
-Một generic type được instantiate với nhiều type argument có thể tạo nhiều bản thể. Cache instantiation theo canonical type argument có thể tránh tính lại, nhưng cần giới hạn cache.
+A generic type instantiated with many type arguments can produce many instances. Caching instantiations by canonical type arguments avoids recomputation, but the cache must be bounded.
 
-### 11.5. Recursive type
+### 11.5. Recursive types
 
-Recursive type hoặc constraint cycle cần được biểu diễn bằng reference ID để tránh mở rộng đệ quy vô hạn.
+Recursive types or constraint cycles must be represented by reference IDs to prevent infinite recursive expansion.
 
 ### 11.6. Error recovery
 
-Compiler có thể tạo ErrorType để tiếp tục phân tích sau lỗi. Không nên tạo một ErrorType mới ở mọi node nếu có thể dùng canonical error marker phù hợp.
+The compiler can create an `ErrorType` to continue analysis after errors. Do not allocate a new `ErrorType` at every node when a canonical error marker suffices.
 
-## 12. Runtime memory của DSL
+## 12. DSL runtime memory
 
-Compiler và runtime có đặc điểm memory khác nhau. Runtime thường xử lý nhiều instance dữ liệu và có vòng đời dài.
+Compilers and runtimes have different memory profiles. Runtimes typically handle many data instances and have longer lifetimes.
 
-### 12.1. Execution context
+### 12.1. Execution contexts
 
-Execution context giữ variable, scope, function state, current node và cancellation token. Khi execution kết thúc, context phải không còn bị callback hoặc cache giữ lại ngoài ý muốn.
+An execution context holds variables, scopes, function state, current node, and cancellation tokens. When execution finishes, the context must not be unintentionally retained by callbacks or caches.
 
-### 12.2. Environment frame
+### 12.2. Environment frames
 
-Mỗi scope có thể tạo frame chứa local variable. Frame stack hoặc indexed slot có thể tiết kiệm memory so với map String-to-Object cho mọi biến.
+Each scope can create a frame containing local variables. Frame stacks or indexed slots save memory compared to allocating a `String`-to-`Object` map for every scope.
 
-### 12.3. Value representation
+### 12.3. Value representations
 
-Runtime có thể dùng boxed object cho mọi value hoặc tagged union/slot array để giảm allocation. Lựa chọn ảnh hưởng type safety và tốc độ.
+The runtime may use boxed objects for all values or tagged unions/slot arrays to cut allocations. The choice affects type safety and speed.
 
 ### 12.4. Closure capture
 
-Closure có thể giữ toàn bộ environment nếu implementation không phân tích capture. Chỉ capture biến được sử dụng giúp giảm object graph được giữ sống.
+Closures can retain an entire environment if the implementation performs no capture analysis. Capturing only referenced variables shrinks the live object graph.
 
-### 12.5. Event queue
+### 12.5. Event queues
 
-Workflow hoặc rule engine có thể tạo queue chứa event. Queue cần giới hạn kích thước và có backpressure hoặc dead-letter policy.
+Workflow or rule engines may maintain queues of events. Queues need size limits and clear backpressure or dead-letter policies.
 
 ### 12.6. Result retention
 
-Không giữ toàn bộ kết quả của mọi task nếu caller chỉ cần summary hoặc output cuối. Có thể lưu bền vững, stream ra consumer hoặc giữ một cửa sổ kết quả giới hạn.
+Do not keep all intermediate task results if the caller only needs a summary or final output. Persist durably, stream to consumers, or retain a bounded result window.
 
-### 12.7. Long-lived execution
+### 12.7. Long-lived executions
 
-Execution kéo dài nhiều giờ hoặc ngày cần lưu state bền vững và khôi phục context khi cần, thay vì giữ toàn bộ object graph trong heap suốt thời gian chờ.
+Executions lasting hours or days should persist state durably and restore contexts when needed rather than keeping the whole object graph on the heap while waiting.
 
-## 13. Streaming và xử lý dữ liệu lớn
+## 13. Streaming and processing large data
 
-Streaming giúp xử lý dữ liệu từng phần thay vì nạp toàn bộ vào memory.
+Streaming processes data incrementally instead of loading everything into memory.
 
 ### 13.1. Eager loading
 
-Eager loading đọc toàn bộ input vào một collection. Cách này đơn giản nhưng memory tăng theo kích thước dữ liệu.
+Eager loading reads the entire input into a collection. It is simple, but memory scales with data size.
 
 ### 13.2. Streaming
 
-Streaming đọc và xử lý một record hoặc chunk tại một thời điểm:
+Streaming reads and processes one record or chunk at a time:
 
 ~~~text
 Read chunk
@@ -417,307 +417,307 @@ Release temporary state
 
 ### 13.3. Backpressure
 
-Nếu producer nhanh hơn consumer, buffer có thể tăng vô hạn. Cần giới hạn queue, block producer, pause source hoặc drop theo policy rõ ràng.
+If the producer outpaces the consumer, buffers can grow without bound. Bound queues, block producers, pause sources, or drop items according to an explicit policy.
 
 ### 13.4. Chunk size
 
-Chunk nhỏ giảm memory nhưng tăng overhead I/O và scheduling. Chunk lớn tăng throughput trong một số trường hợp nhưng tiêu thụ memory nhiều hơn.
+Small chunks reduce memory but increase I/O and scheduling overhead. Larger chunks improve throughput in some cases at the cost of higher memory usage.
 
-### 13.5. Streaming parser
+### 13.5. Streaming parsers
 
-Parser kiểu event hoặc pull có thể đọc JSON/XML lớn mà không tạo toàn bộ object tree. DSL runtime có thể ánh xạ trực tiếp record sang output.
+Event- or pull-based parsers can read large JSON/XML inputs without constructing a full object tree. A DSL runtime can map records directly to outputs.
 
 ### 13.6. Batch processing
 
-Batch giới hạn số record được giữ cùng lúc. Nên chọn batch size theo kích thước record, latency và memory budget.
+Batching bounds how many records are held at once. Choose batch size based on record size, latency, and memory budget.
 
 ### 13.7. Resource cleanup
 
-Stream, file handle, response body và native buffer cần được đóng đúng cách, kể cả khi parse hoặc transformation ném exception.
+Streams, file handles, response bodies, and native buffers must be closed properly, even if parsing or transformation throws an exception.
 
-## 14. Cache và memory retention
+## 14. Caches and memory retention
 
-Cache giúp giảm CPU và I/O nhưng là nguồn memory retention phổ biến.
+Caches save CPU and I/O but are a common source of memory retention.
 
-### 14.1. Compiler cache
+### 14.1. Compiler caches
 
-Compiler có thể cache parsed file, symbol index, type result và generated artifact. Mỗi entry cần có key, version và invalidation policy.
+Compilers may cache parsed files, symbol indices, type results, and generated artifacts. Every entry needs a key, version, and invalidation policy.
 
-### 14.2. Unbounded cache
+### 14.2. Unbounded caches
 
-Cache không giới hạn có thể tăng mãi khi người dùng mở nhiều project hoặc file. Đặt maximum size hoặc memory-aware eviction.
+Unbounded caches can grow forever as users open more projects or files. Set maximum size or memory-aware eviction.
 
 ### 14.3. TTL
 
-Time-to-live giới hạn tuổi của entry. TTL không đảm bảo entry được giải phóng đúng lúc nếu cache vẫn giữ reference hoặc có object graph bên ngoài.
+Time-to-live bounds entry age. TTL does not guarantee timely release if the cache still holds references or external object graphs point to entries.
 
-### 14.4. LRU và LFU
+### 14.4. LRU and LFU
 
-LRU ưu tiên giữ entry được dùng gần đây; LFU ưu tiên entry có tần suất sử dụng cao. Mỗi policy có trade-off và overhead metadata.
+LRU favors keeping recently accessed entries; LFU favors entries accessed with high frequency. Each policy involves trade-offs and metadata overhead.
 
-### 14.5. Cache key
+### 14.5. Cache keys
 
-Key phải bao gồm mọi yếu tố ảnh hưởng kết quả như DSL version, compiler version, dependency version và configuration. Thiếu một yếu tố có thể trả kết quả cũ sai.
+Keys must include all factors affecting results, such as DSL version, compiler version, dependency versions, and configuration. Omitting one factor can serve stale wrong results.
 
 ### 14.6. Cache value size
 
-Giới hạn số entry chưa đủ nếu mỗi entry có kích thước rất khác nhau. Có thể cần weight-based eviction theo ước lượng byte.
+Limiting entry count is not enough when entry sizes vary wildly. Weight-based eviction using estimated bytes may be required.
 
-### 14.7. Weak và soft references
+### 14.7. Weak and soft references
 
-Weak reference phù hợp với một số canonicalization map khi không muốn map giữ object sống. Soft reference không phải cơ chế cache có giới hạn đáng tin cậy; hành vi phụ thuộc GC và memory pressure.
+Weak references suit certain canonicalization maps where the map should not keep objects alive. Soft references are not a reliable bounded caching mechanism; their behavior depends on GC and memory pressure.
 
 ### 14.8. Classloader retention
 
-Cache giữ Class, Method hoặc ClassLoader có thể ngăn classloader được thu hồi. Điều này đáng chú ý với plugin, hot reload hoặc generated class.
+Caches holding `Class`, `Method`, or `ClassLoader` references can prevent classloaders from being collected. This is especially important with plugins, hot reloads, or generated classes.
 
-## 15. Object pooling và tái sử dụng
+## 15. Object pooling and reuse
 
-Object pooling giữ sẵn object để tái sử dụng thay vì tạo mới.
+Object pooling keeps pre-allocated objects for reuse instead of creating new ones.
 
-### 15.1. Khi nào pooling hữu ích
+### 15.1. When pooling is useful
 
-Pooling có thể hữu ích với resource đắt như connection, native buffer hoặc object có chi phí khởi tạo cao.
+Pooling can help with expensive resources such as connections, native buffers, or objects with high initialization cost.
 
-### 15.2. Pooling object nhỏ
+### 15.2. Pooling small objects
 
-Với object Java nhỏ, allocation và garbage collection hiện đại thường rất nhanh. Pooling không đúng cách có thể làm tăng synchronization, giữ memory lâu và phức tạp hóa lifecycle.
+For small Java objects, modern allocation and garbage collection are typically very fast. Improper pooling can increase synchronization, keep memory alive longer, and complicate lifecycles.
 
-### 15.3. Reset state
+### 15.3. Resetting state
 
-Object được tái sử dụng phải reset đầy đủ. Một field cũ bị sót có thể làm rò dữ liệu giữa request hoặc tenant.
+Reused objects must be thoroughly reset. A leftover field can leak data between requests or tenants.
 
-### 15.4. Pool size
+### 15.4. Pool sizing
 
-Pool cần giới hạn kích thước và có policy khi hết resource: wait, reject hoặc tạo mới trong budget.
+Pools need size bounds and exhaustion policies: wait, reject, or allocate within budget.
 
 ### 15.5. Thread safety
 
-Không chia sẻ object mutable từ pool giữa nhiều thread nếu không có synchronization hoặc ownership rõ ràng.
+Do not share mutable pooled objects across threads without synchronization or explicit ownership.
 
-### 15.6. Benchmark trước khi dùng
+### 15.6. Benchmark before adopting
 
-Chỉ dùng pooling khi profile chứng minh allocation cụ thể là bottleneck. So sánh throughput, latency, GC và retained heap.
+Use pooling only when profiling proves a specific allocation is a bottleneck. Compare throughput, latency, GC, and retained heap.
 
-## 16. Garbage collection trên JVM
+## 16. Garbage collection on the JVM
 
-Garbage collector (GC) thu hồi object không còn reachable từ các GC root.
+The garbage collector (GC) reclaims objects no longer reachable from GC roots.
 
 ### 16.1. Reachability
 
-Object có thể được thu hồi khi không còn đường tham chiếu từ GC root như thread stack, static field hoặc JNI reference.
+Objects become eligible for collection when no reference path exists from GC roots such as thread stacks, static fields, or JNI references.
 
 ### 16.2. Generational hypothesis
 
-Nhiều object có vòng đời ngắn, trong khi một số object sống lâu. JVM GC thường tận dụng đặc tính này bằng cách tổ chức heap theo vùng hoặc thế hệ tùy collector.
+Many objects have short lifetimes, while some live long. JVM GCs typically exploit this by organizing the heap into regions or generations depending on the collector.
 
 ### 16.3. Young collection
 
-Object mới cấp phát thường bắt đầu ở vùng trẻ. Collection vùng này thu hồi object ngắn hạn.
+Newly allocated objects usually start in the young region. Collecting this region reclaims short-lived objects.
 
 ### 16.4. Old generation
 
-Object sống lâu có thể được promote sang vùng già. Live set lớn ở vùng này có thể làm chu kỳ GC tốn kém hơn.
+Long-lived objects may be promoted to the old region. A large live set here can make GC cycles more expensive.
 
-### 16.5. GC pause
+### 16.5. GC pauses
 
-Một số collector có pause để thực hiện công việc cần đồng bộ. Pause ảnh hưởng latency, đặc biệt với language server hoặc runtime tương tác.
+Some collectors pause application threads for work requiring synchronization. Pauses affect latency, especially in language servers or interactive runtimes.
 
 ### 16.6. Collector selection
 
-Serial, Parallel, G1, ZGC và Shenandoah có mục tiêu và trade-off khác nhau tùy phiên bản JVM. Không có collector tối ưu cho mọi workload.
+Serial, Parallel, G1, ZGC, and Shenandoah have different goals and trade-offs depending on the JVM version. No single collector is optimal for every workload.
 
 ### 16.7. Allocation pressure
 
-Tốc độ tạo object cao có thể khiến GC chạy thường xuyên. Giảm allocation churn đôi khi hiệu quả hơn tăng heap.
+High object creation rates can cause GC to run frequently. Reducing allocation churn is sometimes more effective than growing the heap.
 
-### 16.8. GC không sửa memory leak
+### 16.8. GC does not fix memory leaks
 
-Nếu object vẫn reachable qua cache, listener, static field hoặc thread local, GC không thể thu hồi. Cần tìm và loại bỏ reference giữ object không cần thiết.
+If objects remain reachable via caches, listeners, static fields, or thread locals, GC cannot reclaim them. Find and remove references retaining unnecessary objects.
 
-## 17. Memory leak và retention trong DSL tools
+## 17. Memory leaks and retention in DSL tools
 
-Memory leak trong ứng dụng managed thường xuất hiện khi object không còn cần nhưng vẫn được giữ tham chiếu.
+Memory leaks in managed applications typically occur when objects are no longer needed yet remain referenced.
 
-### 17.1. Static collection
+### 17.1. Static collections
 
-Static map lưu project hoặc compilation result mà không có eviction có thể giữ dữ liệu vô thời hạn.
+Static maps caching projects or compilation results without eviction can retain data indefinitely.
 
-### 17.2. Listener không được unregister
+### 17.2. Unregistered listeners
 
-Editor hoặc plugin đăng ký listener nhưng không hủy đăng ký khi document đóng. Listener có thể giữ document, AST và project graph.
+Editors or plugins register listeners without unregistering when a document closes. Listeners can pin documents, ASTs, and project graphs.
 
 ### 17.3. ThreadLocal
 
-ThreadLocal giữ context theo thread. Thread pool dùng thread lâu dài có thể giữ request data sau khi request kết thúc nếu không remove.
+`ThreadLocal` stores per-thread context. Thread pools with long-lived worker threads can retain request data after requests finish if values are not removed.
 
 ### 17.4. Callback retention
 
-Future hoặc callback giữ lambda capture toàn bộ execution context. Khi operation hoàn tất, tham chiếu không cần thiết phải được giải phóng.
+Futures or callbacks capture lambdas holding entire execution contexts. Once an operation completes, unnecessary references must be released.
 
-### 17.5. Cache key/value cycle
+### 17.5. Cache key/value cycles
 
-Cache value có thể giữ project hoặc classloader, trong khi project lại giữ cache. Cần xác định ownership và lifecycle.
+A cache value may reference a project or classloader while the project holds the cache. Define ownership and lifecycles clearly.
 
-### 17.6. Incremental compilation leak
+### 17.6. Incremental compilation leaks
 
-Mỗi lần sửa file tạo AST mới nhưng index vẫn giữ AST cũ. Cần invalidation theo document version và giải phóng snapshot cũ.
+Each file edit produces a new AST while an index still retains old ASTs. Invalidate by document version and release stale snapshots.
 
 ### 17.7. Diagnostic retention
 
-Diagnostic có thể giữ source buffer lớn. Nếu chỉ cần hiển thị line/column và message, cân nhắc lưu source ID và range thay vì giữ toàn bộ document.
+Diagnostics may hold large source buffers. If only line/column and message are needed, consider storing source ID and range instead of keeping the whole document.
 
-### 17.8. Plugin lifecycle
+### 17.8. Plugin lifecycles
 
-Plugin reload cần giải phóng classloader, cache, executor, thread và listener thuộc plugin cũ.
+Plugin reloads must release classloaders, caches, executors, threads, and listeners belonging to the old plugin.
 
-## 18. Thiết kế memory-aware cho language server
+## 18. Memory-aware design for language servers
 
-Language server phục vụ tương tác liên tục nên phải cân bằng memory và responsiveness.
+A language server handles continuous interaction and must balance memory with responsiveness.
 
-### 18.1. Open document set
+### 18.1. Open document sets
 
-Chỉ giữ đầy đủ state của document đang mở hoặc gần đây theo policy. Document đóng có thể giữ summary/index nhỏ thay vì toàn AST.
+Retain full state only for open or recently active documents according to policy. Closed documents can keep small summaries/indices instead of full ASTs.
 
 ### 18.2. Incremental parsing
 
-Khi người dùng sửa một vùng nhỏ, incremental parser có thể tái sử dụng node ngoài vùng bị ảnh hưởng. Cần đảm bảo source range và node identity được cập nhật đúng.
+When a user edits a small region, an incremental parser can reuse nodes outside the affected region. Ensure source ranges and node identities update correctly.
 
-### 18.3. Debounce analysis
+### 18.3. Debouncing analysis
 
-Không chạy toàn bộ semantic analysis cho mỗi keystroke nếu người dùng đang gõ nhanh. Debounce hoặc cancel task cũ giúp tránh nhiều compilation snapshot cùng tồn tại.
+Do not run full semantic analysis on every keystroke if the user types rapidly. Debouncing or canceling old tasks prevents many compilation snapshots from coexisting.
 
 ### 18.4. Cancellation
 
-Khi document version mới xuất hiện, hủy analysis cũ nếu không còn cần. Cancellation phải giải phóng queue và temporary state.
+When a new document version arrives, cancel stale analysis if no longer needed. Cancellation must release queues and temporary state.
 
-### 18.5. Project index
+### 18.5. Project indices
 
-Index nên lưu thông tin cần cho completion và navigation. Tránh giữ cả AST nếu index compact đủ cho phần lớn truy vấn.
+Indices should store only what completion and navigation require. Avoid holding entire ASTs when a compact index serves most queries.
 
-### 18.6. Memory budget
+### 18.6. Memory budgets
 
-Có thể đặt budget cho mỗi workspace, project hoặc document. Khi vượt ngưỡng, giảm cache, loại bỏ snapshot cũ hoặc chuyển sang chế độ phân tích ít chi tiết hơn.
+Set budgets per workspace, project, or document. When thresholds are approached, shrink caches, evict old snapshots, or degrade to lighter analysis modes.
 
 ### 18.7. Workspace isolation
 
-Đóng workspace cần giải phóng symbol index, file snapshot, diagnostics và background task thuộc workspace đó.
+Closing a workspace must release symbol indices, file snapshots, diagnostics, and background tasks belonging to that workspace.
 
-## 19. Memory-aware runtime và DSL semantics
+## 19. Memory-aware runtimes and DSL semantics
 
-Thiết kế ngôn ngữ có thể ảnh hưởng trực tiếp đến số object và vòng đời dữ liệu.
+Language design directly influences object counts and data lifetimes.
 
 ### 19.1. Lazy evaluation
 
-Lazy evaluation chỉ tính biểu thức khi cần, có thể tránh tạo dữ liệu không dùng. Tuy nhiên, thunk hoặc closure có thể giữ nhiều biến môi trường và làm tăng retention.
+Lazy evaluation computes expressions only when needed, avoiding unused data creation. However, thunks or closures can capture many environment variables and increase retention.
 
 ### 19.2. Eager evaluation
 
-Eager evaluation đơn giản hơn và có thể giải phóng intermediate value sớm, nhưng có thể tạo collection lớn ngay cả khi consumer chỉ cần vài phần tử.
+Eager evaluation is simpler and can free intermediate values sooner, but may build large collections even when the consumer only needs a few items.
 
-### 19.3. Sequence và collection
+### 19.3. Sequences and collections
 
-DSL có thể phân biệt stream/sequence lazy với list eager để người viết hiểu chi phí materialization.
+A DSL can distinguish lazy streams/sequences from eager lists so authors understand materialization costs.
 
-### 19.4. Materialization boundary
+### 19.4. Materialization boundaries
 
-Khi một sequence được chuyển thành list, toàn bộ phần tử có thể cùng sống trong memory. DSL nên làm rõ thao tác materialize.
+When a sequence is converted to a list, all elements may live in memory simultaneously. The DSL should make materialization operations explicit.
 
 ### 19.5. Copy semantics
 
-Gán biến có thể copy value, copy reference hoặc tạo immutable snapshot. Semantics rõ giúp tránh copy object graph lớn ngoài ý muốn.
+Variable assignment may copy values, copy references, or create immutable snapshots. Clear semantics prevent unintentionally copying large object graphs.
 
 ### 19.6. Value types
 
-Value type hoặc compact representation có thể giảm object allocation nếu runtime và ngôn ngữ hỗ trợ. Cần xem xét boxing khi value đi qua generic hoặc interface.
+Value types or compact representations can cut object allocations where the runtime and language support them. Watch for boxing when values pass through generics or interfaces.
 
-### 19.7. Bounded collection
+### 19.7. Bounded collections
 
-DSL có thể cho phép khai báo maximum size cho buffer, queue hoặc collection do người dùng tạo.
+A DSL can allow declaring maximum sizes on user-created buffers, queues, or collections.
 
-### 19.8. Resource scope
+### 19.8. Resource scopes
 
-File, stream, cursor và native buffer cần scope rõ để tự động đóng khi block kết thúc hoặc khi exception xảy ra.
+Files, streams, cursors, and native buffers need explicit scopes to close automatically when a block ends or an exception occurs.
 
-## 20. Memory budget và admission control
+## 20. Memory budgets and admission control
 
-Một hệ thống phục vụ nhiều compile hoặc workflow đồng thời cần giới hạn tổng memory.
+A system serving multiple concurrent compilations or workflows must cap total memory.
 
-### 20.1. Per-task budget
+### 20.1. Per-task budgets
 
-Mỗi compile job có thể có giới hạn memory ước lượng. Job vượt budget có thể bị hủy với diagnostic rõ ràng.
+Each compile job can have an estimated memory limit. Jobs exceeding their budget can be canceled with a clear diagnostic.
 
-### 20.2. Global budget
+### 20.2. Global budgets
 
-Compiler service cần giới hạn tổng số job chạy đồng thời theo memory capacity.
+The compiler service must limit total concurrent jobs based on memory capacity.
 
 ### 20.3. Admission control
 
-Trước khi nhận job lớn, scheduler có thể kiểm tra available budget và queue job thay vì cho tất cả chạy cùng lúc.
+Before accepting a large job, the scheduler can check available budget and queue the job instead of running everything at once.
 
 ### 20.4. Backpressure
 
-Nếu consumer hoặc compiler chậm, producer phải giảm tốc hoặc queue có giới hạn. Queue không giới hạn là một nguồn memory exhaustion.
+If consumers or compilers slow down, producers must throttle or queues must be bounded. Unbounded queues are a common source of memory exhaustion.
 
 ### 20.5. Graceful degradation
 
-Khi gần chạm budget, language server có thể tắt một số cache hoặc giảm mức phân tích. Không nên âm thầm trả kết quả sai.
+When nearing budget, a language server can disable certain caches or reduce analysis detail. It must never silently return wrong results.
 
-### 20.6. Per-tenant quota
+### 20.6. Per-tenant quotas
 
-Trong dịch vụ multi-tenant, giới hạn memory theo tenant giúp một workspace lớn không chiếm hết tài nguyên của các tenant khác.
+In multi-tenant services, per-tenant memory limits prevent one large workspace from starving other tenants of resources.
 
-## 21. Đo lường memory usage
+## 21. Measuring memory usage
 
-Tối ưu cần bắt đầu bằng số liệu có thể tái lập.
+Optimization must begin with reproducible measurements.
 
 ### 21.1. Heap metrics
 
-Theo dõi heap used, committed, max và occupancy sau GC. Đọc các giá trị cùng thời điểm và hiểu semantics của từng metric.
+Track heap used, committed, max, and post-GC occupancy. Read metrics together at matching timestamps and understand each metric's semantics.
 
 ### 21.2. Allocation profiling
 
-Allocation profiler cho biết class hoặc call site nào tạo nhiều object nhất. Đây là cách tốt để tìm allocation churn.
+Allocation profilers reveal which classes or call sites allocate the most objects. This is the primary tool for locating allocation churn.
 
-### 21.3. Heap dump
+### 21.3. Heap dumps
 
-Heap dump ghi lại object graph tại một thời điểm. Có thể dùng để phân tích dominator tree, retained size và reference path.
+Heap dumps capture the object graph at a point in time. They allow analyzing dominator trees, retained sizes, and reference paths.
 
 ### 21.4. GC logs
 
-GC log cho biết thời điểm collection, pause, heap occupancy và một số chi tiết collector. Dùng log để phân biệt heap pressure với allocation spike.
+GC logs record collection timestamps, pauses, heap occupancy, and collector details. Use logs to distinguish heap pressure from allocation spikes.
 
 ### 21.5. Native memory tracking
 
-JVM Native Memory Tracking có thể giúp phân tích một số vùng native memory nếu được bật. Nó có overhead và không thay thế mọi công cụ hệ điều hành.
+JVM Native Memory Tracking can help inspect certain native memory regions when enabled. It incurs overhead and does not replace OS-level tools.
 
 ### 21.6. Process metrics
 
-Quan sát RSS, virtual memory, thread count, file descriptor và container memory. Một tiến trình có thể vượt memory limit dù heap chưa đầy.
+Observe RSS, virtual memory, thread counts, file descriptors, and container memory. A process can exceed its memory limit even while the heap is not full.
 
-### 21.7. Object histogram
+### 21.7. Object histograms
 
-Histogram thống kê số lượng và dung lượng theo class, giúp nhận ra String, AST node, map entry hoặc byte array chiếm ưu thế.
+Histograms aggregate instance counts and sizes by class, revealing whether `String`, AST nodes, map entries, or byte arrays dominate.
 
-### 21.8. Profiling trong môi trường tương đồng
+### 21.8. Profiling in realistic environments
 
-Chạy profiling với kích thước project, số file, concurrency và dữ liệu gần workload thật. Microbenchmark quá nhỏ có thể không tái hiện retention hoặc peak memory.
+Profile with project sizes, file counts, concurrency, and data close to production workloads. Tiny microbenchmarks may fail to reproduce retention or peak memory.
 
-## 22. Công cụ và kỹ thuật quan sát trên JVM
+## 22. JVM observation tools and techniques
 
-Một số công cụ phổ biến hỗ trợ phân tích memory:
+Several common tools support memory analysis:
 
-| Công cụ | Mục đích chính |
+| Tool | Primary Purpose |
 |---|---|
-| Java Flight Recorder (JFR) | Ghi allocation, GC, thread và runtime events |
-| Java Mission Control (JMC) | Phân tích JFR recording |
-| jcmd | Lấy heap info, histogram, dump và VM diagnostics |
-| jmap | Hỗ trợ heap dump và histogram trên các JVM phù hợp |
-| VisualVM | Quan sát heap, thread và profiling |
-| Eclipse MAT | Phân tích heap dump, dominator và retained set |
-| async-profiler | Profiling CPU và allocation trong nhiều môi trường JVM |
+| Java Flight Recorder (JFR) | Record allocations, GC, threads, and runtime events |
+| Java Mission Control (JMC) | Analyze JFR recordings |
+| jcmd | Collect heap info, histograms, dumps, and VM diagnostics |
+| jmap | Capture heap dumps and histograms on supported JVMs |
+| VisualVM | Inspect heap, threads, and profiling data |
+| Eclipse MAT | Analyze heap dumps, dominators, and retained sets |
+| async-profiler | Profile CPU and allocations across JVM environments |
 
-Lệnh ví dụ:
+Example commands:
 
 ~~~bash
 jcmd <pid> GC.heap_info
@@ -725,60 +725,60 @@ jcmd <pid> GC.class_histogram
 jcmd <pid> GC.heap_dump /tmp/dsl-heap.hprof
 ~~~
 
-Các lệnh cần được chạy trong môi trường có quyền truy cập tiến trình. Heap dump có thể chứa source, secret hoặc dữ liệu người dùng; phải bảo vệ file và xóa theo retention policy.
+These commands require appropriate process permissions. Heap dumps may contain source code, secrets, or user data; protect dump files and delete them according to retention policy.
 
-## 23. Tối ưu memory theo từng giai đoạn
+## 23. Phase-by-phase memory optimization
 
-Không nên tối ưu toàn bộ compiler cùng lúc. Hãy xác định phase gây peak hoặc churn rồi chọn thay đổi phù hợp.
+Do not optimize the entire compiler at once. Identify the phase causing peaks or churn and pick targeted changes.
 
 ### 23.1. Lexer
 
-- Dùng token kind và source range thay vì copy lexeme khi không cần.
-- Tránh tạo substring cho mọi token.
-- Parse literal lớn theo nhu cầu.
-- Reuse buffer có giới hạn nếu benchmark chứng minh có lợi.
+- Use token kind and source ranges instead of copying lexemes unnecessarily.
+- Avoid creating substrings for every token.
+- Parse large literals on demand.
+- Reuse bounded buffers if benchmarks prove beneficial.
 
 ### 23.2. Parser
 
-- Tránh tạo node trung gian không cần.
-- Dùng compact representation khi object count là bottleneck.
-- Giữ source snapshot có lifecycle rõ.
-- Cân nhắc incremental parsing cho editor.
+- Avoid unnecessary intermediate nodes.
+- Use compact representations when object count is the bottleneck.
+- Keep source snapshots with clear lifecycles.
+- Consider incremental parsing for editors.
 
 ### 23.3. Semantic analysis
 
-- Intern symbol và canonical type có kiểm soát.
-- Loại bỏ constraint đã giải.
-- Dùng index phù hợp thay vì map lồng quá sâu.
-- Giải phóng scope tạm sau phase.
+- Intern symbols and canonicalize types with bounded lifetimes.
+- Discard solved constraints.
+- Use appropriate indices rather than deeply nested maps.
+- Free temporary scopes after the phase completes.
 
 ### 23.4. IR
 
-- Dùng arena theo compile unit nếu lifetime phù hợp.
-- Tránh duplicate metadata.
-- Compact source location.
-- Hạn chế giữ AST nếu IR đã đủ cho phase tiếp theo.
+- Use per-compile-unit arenas when lifetimes align.
+- Avoid duplicate metadata.
+- Compact source locations.
+- Drop AST retention once IR suffices for subsequent phases.
 
 ### 23.5. Code generation
 
-- Stream output khi có thể.
-- Dùng StringBuilder hoặc byte buffer hợp lý.
-- Tránh nối chuỗi tạo nhiều intermediate String.
-- Giải phóng reference tới IR sau khi artifact được tạo.
+- Stream output whenever possible.
+- Use `StringBuilder` or byte buffers appropriately.
+- Avoid string concatenation creating many intermediate `String`s.
+- Drop references to IR once artifacts are emitted.
 
 ### 23.6. Runtime
 
-- Dùng bounded queue và collection.
-- Tránh giữ execution context sau khi hoàn tất.
-- Stream dữ liệu lớn.
-- Giới hạn cache và result retention.
-- Dùng resource scope để đóng stream và buffer.
+- Use bounded queues and collections.
+- Avoid retaining execution contexts after completion.
+- Stream large datasets.
+- Bound caches and result retention.
+- Use resource scopes to close streams and buffers.
 
-## 24. Ví dụ Java: theo dõi và giảm allocation
+## 24. Java examples: tracking and reducing allocations
 
-Ví dụ sau minh họa hai cách tạo output văn bản. Khi nối chuỗi trong vòng lặp, nhiều intermediate String có thể được tạo.
+The following examples illustrate two ways of generating text output. Concatenating strings inside a loop can create many intermediate `String` objects.
 
-### 24.1. Cách tạo nhiều intermediate String
+### 24.1. Creating many intermediate Strings
 
 ~~~java
 String output = "";
@@ -787,7 +787,7 @@ for (Token token : tokens) {
 }
 ~~~
 
-### 24.2. Dùng StringBuilder
+### 24.2. Using StringBuilder
 
 ~~~java
 StringBuilder output = new StringBuilder();
@@ -797,9 +797,9 @@ for (Token token : tokens) {
 String result = output.toString();
 ~~~
 
-StringBuilder giảm số intermediate String trong vòng lặp. Tuy nhiên, nếu output rất lớn, vẫn cần giới hạn kích thước hoặc ghi trực tiếp ra Writer.
+`StringBuilder` reduces intermediate `String` allocations inside the loop. Still, if output is very large, bound size or write directly to a `Writer`.
 
-### 24.3. Stream token ra Writer
+### 24.3. Streaming tokens to a Writer
 
 ~~~java
 try (java.io.BufferedWriter writer =
@@ -810,9 +810,9 @@ try (java.io.BufferedWriter writer =
 }
 ~~~
 
-Streaming tránh giữ toàn bộ output trong một String nếu consumer có thể nhận dữ liệu tuần tự.
+Streaming avoids holding the entire output in a single `String` when consumers can accept data sequentially.
 
-### 24.4. Source span thay vì copy lexeme
+### 24.4. Source spans instead of copying lexemes
 
 ~~~java
 public record SourceSpan(int start, int end) {
@@ -822,9 +822,9 @@ public record SourceSpan(int start, int end) {
 }
 ~~~
 
-Span giữ hai số nguyên thay vì một String riêng cho mỗi node. Source buffer phải còn tồn tại khi gọi textOf. Với nhiều phiên bản document trong IDE, span phải gắn với đúng snapshot.
+A span holds two integers instead of a separate `String` per node. The source buffer must stay alive when `textOf` is called. With multiple document versions in an IDE, spans must be tied to the matching snapshot.
 
-### 24.5. Giới hạn collection
+### 24.5. Bounded collections
 
 ~~~java
 public final class BoundedBuffer<T> {
@@ -847,13 +847,13 @@ public final class BoundedBuffer<T> {
 }
 ~~~
 
-Buffer giới hạn số phần tử được giữ. Policy loại bỏ phần tử cũ chỉ phù hợp với use case dạng rolling window; queue nghiệp vụ cần backpressure hoặc persistence thay vì âm thầm bỏ dữ liệu.
+The buffer caps the number of retained elements. Evicting oldest items suits only rolling-window use cases; business queues need backpressure or persistence rather than silently dropping data.
 
-## 25. Thiết kế memory-safe cho DSL
+## 25. Memory-safe design for DSLs
 
-Một DSL có thể cung cấp construct giúp người dùng kiểm soát tài nguyên.
+A DSL can provide constructs helping authors control resources.
 
-### 25.1. Bounded buffer
+### 25.1. Bounded buffers
 
 ~~~text
 buffer "pending-events" {
@@ -862,7 +862,7 @@ buffer "pending-events" {
 }
 ~~~
 
-### 25.2. Streaming pipeline
+### 25.2. Streaming pipelines
 
 ~~~text
 source read_orders()
@@ -871,9 +871,9 @@ source read_orders()
     |> write_orders()
 ~~~
 
-Pipeline nên có semantics lazy hoặc streaming được định nghĩa rõ. Nếu mỗi stage materialize thành list, lợi ích memory có thể biến mất.
+Pipelines should have well-defined lazy or streaming semantics. If each stage materializes into a list, the memory savings can vanish.
 
-### 25.3. Resource scope
+### 25.3. Resource scopes
 
 ~~~text
 using file = open(path) {
@@ -881,9 +881,9 @@ using file = open(path) {
 }
 ~~~
 
-DSL có thể bảo đảm file được đóng khi block kết thúc, kể cả khi có exception hoặc cancellation.
+The DSL can guarantee the file closes when the block finishes, even on exceptions or cancellation.
 
-### 25.4. Memory limit
+### 25.4. Memory limits
 
 ~~~text
 execution "large-import" {
@@ -892,163 +892,163 @@ execution "large-import" {
 }
 ~~~
 
-Runtime cần xác định cách đo budget và hành vi khi vượt giới hạn. Một con số khai báo không có enforcement không tạo ra bảo vệ thực tế.
+The runtime must define how the budget is measured and what happens when exceeded. A declared number without enforcement provides no real protection.
 
-### 25.5. Lazy collection
+### 25.5. Lazy collections
 
 ~~~text
 orders = query_orders().as_sequence()
 first_ten = orders.take(10)
 ~~~
 
-Nếu as_sequence chỉ là wrapper nhưng query đã tải toàn bộ dữ liệu, API vẫn eager. Contract phải nêu rõ thời điểm materialization.
+If `as_sequence` is merely a wrapper while the query has already loaded all rows, the API remains eager. Contracts must clearly state when materialization occurs.
 
-## 26. Memory và concurrency
+## 26. Memory and concurrency
 
-Chạy nhiều compile hoặc workflow đồng thời có thể làm memory tăng gần theo số tác vụ đang hoạt động.
+Running multiple compilations or workflows concurrently can scale memory roughly with active task count.
 
 ### 26.1. Per-request state
 
-State của request nên có ownership riêng. Không lưu mutable request context trong singleton hoặc static field.
+Request state should have dedicated ownership. Never store mutable request context in singletons or static fields.
 
 ### 26.2. Shared immutable data
 
-Schema, grammar hoặc type metadata bất biến có thể được chia sẻ giữa các thread để giảm bản sao.
+Immutable schemas, grammars, or type metadata can be shared across threads to eliminate duplicate copies.
 
 ### 26.3. Thread-local state
 
-ThreadLocal có thể tránh truyền context qua nhiều hàm nhưng dễ giữ dữ liệu lâu trong thread pool. Phải remove khi kết thúc.
+`ThreadLocal` avoids passing context through many methods, but easily retains data in thread pools. Always remove entries upon completion.
 
 ### 26.4. Queue capacity
 
-Executor với unbounded queue có thể tích lũy job và giữ payload lớn. Đặt queue capacity và rejection/backpressure policy.
+Executors with unbounded queues can accumulate jobs and retain large payloads. Set queue capacities and rejection/backpressure policies.
 
 ### 26.5. Parallel compilation
 
-Compile file độc lập có thể chạy song song, nhưng project-wide symbol graph hoặc shared cache cần đồng bộ và giới hạn.
+Independent files can compile in parallel, while project-wide symbol graphs or shared caches require synchronization and bounds.
 
 ### 26.6. Memory-based scheduling
 
-Scheduler có thể giới hạn concurrency dựa trên estimated input size hoặc memory profile của job. Ước lượng cần được hiệu chỉnh từ quan sát thực tế.
+Schedulers can cap concurrency based on estimated input size or job memory profile. Estimates should be calibrated against real observations.
 
-## 27. Memory limit, container và JVM configuration
+## 27. Memory limits, containers, and JVM configuration
 
-JVM chạy trong container cần được cấu hình theo tổng memory budget của container.
+A JVM running in a container must be configured according to the container's total memory budget.
 
-### 27.1. Heap maximum
+### 27.1. Maximum heap
 
-Tham số JVM Xmx giới hạn Java heap tối đa. Đặt Xmx bằng toàn bộ container limit có thể không còn chỗ cho metaspace, thread stack, direct buffer và native library.
+The JVM `-Xmx` flag limits maximum Java heap. Setting `-Xmx` equal to the entire container limit leaves no room for metaspace, thread stacks, direct buffers, and native libraries.
 
 ### 27.2. Initial heap
 
-Tham số Xms xác định heap ban đầu. Giá trị lớn có thể giảm resize nhưng làm tăng memory cam kết ngay từ đầu.
+The `-Xms` flag sets initial heap size. Large values avoid heap resizing but commit memory upfront.
 
 ### 27.3. Metaspace
 
-MaxMetaspaceSize có thể đặt giới hạn metaspace. Nếu ứng dụng dùng plugin hoặc generated class, cần theo dõi classloader và class unloading.
+`MaxMetaspaceSize` can cap metaspace. If the application uses plugins or generated classes, monitor classloaders and class unloading.
 
 ### 27.4. Direct memory
 
-MaxDirectMemorySize có thể giới hạn một số direct buffer allocation. Không phải mọi native allocation đều nằm trong giới hạn này.
+`MaxDirectMemorySize` can cap certain direct buffer allocations. Not all native allocations fall under this limit.
 
-### 27.5. Thread stack
+### 27.5. Thread stacks
 
-Mỗi thread tiêu thụ stack native. Tăng số thread có thể làm RSS tăng dù heap không đổi.
+Each thread consumes a native stack. Increasing thread counts can grow RSS even if the heap stays constant.
 
 ### 27.6. Container headroom
 
-Để lại headroom cho native memory, code cache, JIT, thread, TLS và hệ điều hành. Xác định Xmx bằng benchmark và đo RSS trong container thực tế.
+Leave headroom for native memory, code cache, JIT, threads, TLS, and the OS. Determine `-Xmx` via benchmarks and measure RSS inside realistic containers.
 
 ### 27.7. OOM behavior
 
-OutOfMemoryError có thể xảy ra do heap, metaspace, direct buffer hoặc native resource. Cần phân biệt loại lỗi và thu thập diagnostics an toàn.
+`OutOfMemoryError` can originate from heap, metaspace, direct buffers, or native resources. Distinguish error types and collect diagnostics safely.
 
-## 28. Quy trình đo và tối ưu
+## 28. Measurement and optimization workflow
 
-Một quy trình có thể áp dụng cho compiler hoặc runtime DSL:
+A workflow applicable to a DSL compiler or runtime:
 
-1. **Xác định workload.** Chọn project nhỏ/lớn, số file, độ sâu AST, số symbol, concurrency và kích thước dữ liệu runtime.
-2. **Định nghĩa chỉ số.** Theo dõi heap used, live set, peak RSS, allocation rate, GC pause và object count.
-3. **Tạo baseline.** Ghi lại kết quả ở cold start và steady state.
-4. **Xác định phase.** Đo riêng lexing, parsing, semantic analysis, lowering, code generation và execution.
-5. **Tìm allocation hotspot.** Dùng JFR hoặc allocation profiler để tìm class và call site tạo nhiều object.
-6. **Tìm retention path.** Dùng heap dump và dominator tree để xác định object không còn cần nhưng vẫn reachable.
-7. **Chọn thay đổi nhỏ.** Ví dụ source span, interning, streaming, bounded cache hoặc giải phóng snapshot.
-8. **Đo lại cùng workload.** So sánh memory, latency, throughput và CPU; tránh kết luận từ một chỉ số.
-9. **Kiểm tra concurrency.** Đo khi nhiều compile hoặc workflow chạy đồng thời.
-10. **Xác nhận container behavior.** Đo RSS và memory limit trong môi trường gần production.
-11. **Đặt budget và alert.** Giới hạn queue, cache, in-flight job và memory theo tenant.
-12. **Theo dõi sau triển khai.** Quan sát xu hướng, peak và GC thay vì chỉ xem một lần đo.
+1. **Define workloads.** Choose small/large projects, file counts, AST depths, symbol counts, concurrency, and runtime data sizes.
+2. **Define metrics.** Track heap used, live set, peak RSS, allocation rate, GC pauses, and object counts.
+3. **Establish baselines.** Record results at cold start and steady state.
+4. **Isolate phases.** Measure lexing, parsing, semantic analysis, lowering, code generation, and execution separately.
+5. **Find allocation hotspots.** Use JFR or allocation profilers to identify classes and call sites creating the most objects.
+6. **Find retention paths.** Use heap dumps and dominator trees to find unneeded objects that remain reachable.
+7. **Pick small changes.** Such as source spans, interning, streaming, bounded caches, or releasing snapshots.
+8. **Re-measure the same workload.** Compare memory, latency, throughput, and CPU; avoid conclusions from a single metric.
+9. **Test concurrency.** Measure with multiple compilations or workflows running simultaneously.
+10. **Verify container behavior.** Measure RSS and memory limits in a production-like environment.
+11. **Set budgets and alerts.** Cap queues, caches, in-flight jobs, and per-tenant memory.
+12. **Monitor post-deployment.** Watch trends, peaks, and GC rather than relying on a single measurement.
 
-## 29. Những sai lầm thường gặp
+## 29. Common mistakes
 
-### 29.1. Chỉ nhìn heap used
+### 29.1. Looking only at heap used
 
-RSS có thể cao do native memory, thread stack hoặc metaspace. Theo dõi cả process và JVM metrics.
+RSS may be high due to native memory, thread stacks, or metaspace. Monitor both process and JVM metrics.
 
-### 29.2. Cho rằng GC sẽ giải quyết mọi vấn đề
+### 29.2. Assuming GC solves everything
 
-Object còn reachable sẽ không được thu hồi. Tìm reference path và lifecycle của cache, listener, thread local hoặc callback.
+Reachable objects will not be collected. Inspect reference paths and lifecycles of caches, listeners, thread locals, and callbacks.
 
-### 29.3. Tăng heap ngay khi gặp OOM
+### 29.3. Increasing heap immediately on OOM
 
-Tăng heap có thể trì hoãn lỗi nhưng không giải quyết leak, unbounded queue hoặc retention. Xác định vùng memory cạn trước.
+Growing the heap may delay failure without fixing leaks, unbounded queues, or retention. Identify which memory region is exhausted first.
 
-### 29.4. Dùng cache không giới hạn
+### 29.4. Using unbounded caches
 
-Cache tăng theo số project hoặc input có thể làm tiến trình hết memory. Đặt giới hạn theo số entry và byte ước lượng.
+Caches growing with projects or inputs can exhaust process memory. Set limits on entry count and estimated bytes.
 
-### 29.5. Copy source text nhiều lần
+### 29.5. Copying source text repeatedly
 
-Token và AST có thể giữ nhiều bản sao cùng nội dung. Dùng source span hoặc symbol interning khi phù hợp.
+Tokens and ASTs may hold multiple copies of the same text. Use source spans or symbol interning where appropriate.
 
-### 29.6. Materialize dữ liệu lớn
+### 29.6. Materializing large datasets
 
-Chuyển stream thành list khiến toàn bộ dữ liệu cùng tồn tại. Dùng streaming hoặc batch có giới hạn.
+Converting streams into lists forces all items to coexist. Use streaming or bounded batches.
 
-### 29.7. Pool mọi object
+### 29.7. Pooling every object
 
-Pooling object nhỏ có thể giữ memory lâu và tăng contention. Chỉ pool khi profiling chứng minh có lợi.
+Pooling small objects can retain memory longer and increase contention. Pool only when profiling proves a benefit.
 
-### 29.8. Bỏ qua native memory
+### 29.8. Ignoring native memory
 
-Heap dump không thể hiện đầy đủ direct buffer hoặc native library. Dùng process metrics và native memory diagnostics.
+Heap dumps do not capture direct buffers or native libraries completely. Use process metrics and native memory diagnostics.
 
-### 29.9. Giữ AST cũ trong IDE
+### 29.9. Retaining old ASTs in IDEs
 
-Document version cũ có thể còn được listener hoặc index giữ. Invalidate và giải phóng snapshot theo lifecycle.
+Old document versions may remain pinned by listeners or indices. Invalidate and release snapshots according to lifecycle.
 
-### 29.10. Queue không giới hạn
+### 29.10. Unbounded queues
 
-Khi producer nhanh hơn consumer, queue tích lũy payload. Dùng bounded queue và backpressure.
+When producers outpace consumers, queues accumulate payloads. Use bounded queues and backpressure.
 
-### 29.11. Chia sẻ mutable context
+### 29.11. Sharing mutable context
 
-Shared state có thể gây race và giữ dữ liệu tenant/request ngoài ý muốn. Dùng ownership rõ và immutable shared data.
+Shared state can cause races and inadvertently retain tenant/request data. Use clear ownership and immutable shared data.
 
-### 29.12. Tối ưu trước khi đo
+### 29.12. Optimizing before measuring
 
-Compact representation hoặc arena làm code phức tạp. Đo trước để xác định thay đổi có tác động thực tế.
+Compact representations or arenas add complexity. Measure first to confirm changes have practical impact.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. Memory usage trong DSL bao gồm những cấu trúc nào ở compiler và runtime?
-2. Phân biệt stack, heap, metaspace, direct memory, RSS và virtual memory.
-3. Vì sao kích thước source không phản ánh trực tiếp heap footprint của AST?
-4. Allocation rate, live set, peak memory và retained size khác nhau thế nào?
-5. Vòng đời dữ liệu thay đổi ra sao qua lexing, parsing, semantic analysis, lowering và code generation?
-6. Source span và symbol interning giúp giảm memory như thế nào?
-7. Arena allocation phù hợp với loại dữ liệu nào và có giới hạn gì?
-8. Type graph và generic instantiation có thể tạo memory pressure ra sao?
-9. Runtime environment, closure capture và event queue ảnh hưởng retention thế nào?
-10. Streaming và backpressure giúp kiểm soát memory của pipeline ra sao?
-11. Cache cần giới hạn và invalidation theo những yếu tố nào?
-12. Vì sao object pooling không phải lúc nào cũng cải thiện hiệu năng Java?
-13. GC quản lý object reachable như thế nào và vì sao GC không tự sửa memory leak?
-14. Nêu các nguyên nhân memory leak phổ biến trong language server và plugin.
-15. Incremental parsing cần quản lý document snapshot và AST version như thế nào?
-16. Memory budget, admission control và per-tenant quota hỗ trợ hệ thống ra sao?
-17. JFR, heap dump, GC log và RSS metrics giúp tìm các vấn đề khác nhau thế nào?
-18. Vì sao Xmx không nên chiếm toàn bộ memory limit của container?
-19. Hãy thiết kế một pipeline DSL xử lý file lớn theo streaming với bounded buffer và resource scope.
-20. Hãy mô tả quy trình tìm nguyên nhân memory tăng dần trong language server sau nhiều lần chỉnh sửa file.
+1. Which structures contribute to memory usage in a DSL compiler and runtime?
+2. Distinguish stack, heap, metaspace, direct memory, RSS, and virtual memory.
+3. Why does source size not directly reflect AST heap footprint?
+4. How do allocation rate, live set, peak memory, and retained size differ?
+5. How do data lifetimes change across lexing, parsing, semantic analysis, lowering, and code generation?
+6. How do source spans and symbol interning reduce memory?
+7. What kinds of data suit arena allocation, and what are its limitations?
+8. How can type graphs and generic instantiation create memory pressure?
+9. How do runtime environments, closure capture, and event queues affect retention?
+10. How do streaming and backpressure help control pipeline memory?
+11. What limits and invalidation inputs do caches require?
+12. Why does object pooling not always improve Java performance?
+13. How does GC manage reachable objects, and why can GC not fix memory leaks?
+14. Name common causes of memory leaks in language servers and plugins.
+15. How must incremental parsing manage document snapshots and AST versions?
+16. How do memory budgets, admission control, and per-tenant quotas support the system?
+17. How do JFR, heap dumps, GC logs, and RSS metrics help diagnose different issues?
+18. Why should `-Xmx` not consume the entire container memory limit?
+19. Design a streaming DSL pipeline for large files using bounded buffers and resource scopes.
+20. Describe a workflow for finding the root cause of steadily growing memory in a language server after repeated file edits.

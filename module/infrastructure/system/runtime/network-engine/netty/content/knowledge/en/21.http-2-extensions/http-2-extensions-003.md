@@ -1,47 +1,47 @@
-# Http2FrameCodec và mô hình xử lý frame
+# Http2FrameCodec and the Frame Processing Model
 
-## 1. Vì sao xử lý HTTP/2 khác HTTP/1.1?
+## 1. Why Is HTTP/2 Processing Different from HTTP/1.1?
 
-Trong HTTP/1.1, một request trên TCP thường được mô tả bằng request-line, headers, body và quy tắc xác định ranh giới message. HTTP/2 lại dùng **giao thức nhị phân có frame**: một kết nối TCP/TLS có thể chở đồng thời nhiều **stream**; mỗi stream đại diện cho một luồng trao đổi HTTP độc lập ở tầng protocol.
+In HTTP/1.1, a request over TCP is typically represented by a request-line, headers, body, and message-boundary rules. HTTP/2 instead uses a **framed binary protocol**: a single TCP/TLS connection can carry multiple concurrent **streams**; each stream represents an independent HTTP exchange at the protocol layer.
 
-Ví dụ một mobile app gửi đồng thời request tải cấu hình, ảnh và thông tin tài khoản qua một kết nối HTTP/2. DATA frames của các stream có thể xen kẽ nhau trên cùng TCP connection. Nếu handler chỉ nghĩ “một TCP Channel = một request” hoặc ghép mọi DATA vào một body chung, dữ liệu và phản hồi sẽ bị trộn.
+For example, a mobile app sends simultaneous requests to fetch configuration, images, and account details over one HTTP/2 connection. DATA frames from those streams can interleave on the same TCP connection. If a handler assumes "one TCP Channel = one request" or concatenates all DATA into a shared body, data and responses will get mixed.
 
-Netty 4.1 cung cấp `Http2FrameCodec` để biểu diễn các frame HTTP/2 bằng những object `Http2Frame` ở pipeline. Kết hợp `Http2MultiplexHandler`, có thể đưa frame theo stream vào những **child stream Channels** riêng để business code có state độc lập hơn.
+Netty 4.1 provides `Http2FrameCodec` to represent HTTP/2 frames as `Http2Frame` objects in the pipeline. Combined with `Http2MultiplexHandler`, frames can be routed per stream into separate **child stream Channels** so business code has more isolated state.
 
-Bài học **“Http2FrameCodec và mô hình xử lý frame”**, thuộc chương **“HTTP/2 và mở rộng”** của dịch vụ **RUNTIME_NETWORK_ENGINE_NETTY**, tập trung xây dựng client/server mạng bất đồng bộ với Netty; hiểu `EventLoop`, `Channel`, pipeline handler, codec và TCP/UDP; quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh blocking EventLoop.
+The lesson **"Http2FrameCodec and the Frame Processing Model"**, part of the **"HTTP/2 and Extensions"** chapter in **`RUNTIME_NETWORK_ENGINE_NETTY`**, focuses on building asynchronous network clients/servers with Netty; understanding `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP; managing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the EventLoop.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích HTTP/2 connection, stream, frame và sự khác biệt với HTTP/1.1 request.
-2. Nêu đúng trách nhiệm của `Http2FrameCodec` và `Http2MultiplexHandler`.
-3. Phân biệt connection-level frames với stream-level frames.
-4. Xử lý `Http2HeadersFrame`, `Http2DataFrame`, `Http2ResetFrame` và các sự kiện đóng stream.
-5. Hiểu `END_STREAM`, `RST_STREAM`, `GOAWAY`, SETTINGS và flow-control windows.
-6. Cài pipeline Netty dùng TLS ALPN và xử lý riêng từng stream.
-7. Quản lý giới hạn headers/body, reference counting, slow streams và backpressure.
-8. Viết kiểm thử handler bằng `EmbeddedChannel` và biết phần nào phải integration test.
+1. Explain HTTP/2 connection, stream, frame, and how they differ from HTTP/1.1 requests.
+2. State the exact responsibilities of `Http2FrameCodec` and `Http2MultiplexHandler`.
+3. Distinguish connection-level frames from stream-level frames.
+4. Handle `Http2HeadersFrame`, `Http2DataFrame`, `Http2ResetFrame`, and stream close events.
+5. Understand `END_STREAM`, `RST_STREAM`, `GOAWAY`, SETTINGS, and flow-control windows.
+6. Set up a Netty pipeline using TLS ALPN and handle each stream independently.
+7. Manage header/body limits, reference counting, slow streams, and backpressure.
+8. Write handler tests with `EmbeddedChannel` and identify what must be integration-tested.
 
-## 2. Ba đơn vị phải phân biệt: connection, stream và frame
+## 2. Three Units to Distinguish: Connection, Stream, and Frame
 
-### 2.1. Connection TCP/TLS
+### 2.1. TCP/TLS Connection
 
-Một `SocketChannel` TCP đại diện cho **một kết nối transport** giữa client và server. Nếu dùng HTTPS, `SslHandler` thực hiện mã hóa/giải mã TLS trên kết nối đó. HTTP/2 phía trên TLS sử dụng một connection HTTP/2, mang các stream và connection-level control frames.
+A TCP `SocketChannel` represents **one transport connection** between client and server. If HTTPS is used, `SslHandler` performs TLS encryption/decryption on that connection. HTTP/2 over TLS uses a single HTTP/2 connection carrying streams and connection-level control frames.
 
-Một connection HTTP/2 có bộ thông số SETTINGS, HPACK state, connection flow-control window, quy tắc stream ID và lifecycle riêng. Đóng TCP connection làm tất cả streams trên connection bị ảnh hưởng, nhưng kết thúc một stream **không** đòi đóng TCP connection.
+An HTTP/2 connection has its own SETTINGS parameters, HPACK state, connection flow-control window, stream ID rules, and lifecycle. Closing the TCP connection affects all streams on the connection, whereas ending one stream does **not** require closing the TCP connection.
 
-### 2.2. Stream HTTP/2
+### 2.2. HTTP/2 Stream
 
-Stream là đơn vị trao đổi có **stream identifier** trong kết nối. Mỗi stream có state, headers, DATA, trailers, flow-control state và điều kiện kết thúc riêng.
+A stream is a unit of exchange with a **stream identifier** within the connection. Each stream has its own state, headers, DATA, trailers, flow-control state, and termination conditions.
 
-Với client-initiated streams trong HTTP/2, stream IDs thường là **số lẻ**; server-initiated streams dùng **số chẵn** theo quy tắc giao thức (server push hiện ít được dùng và cần capability/policy). Không suy rằng stream ID chỉ cần unique toàn service; nó có nghĩa **trong phạm vi một connection**.
+For client-initiated streams in HTTP/2, stream IDs are normally **odd**; server-initiated streams use **even** numbers per protocol rules (server push is rarely used today and requires capability/policy). Do not assume stream IDs are globally unique across the service; they are meaningful **within the scope of one connection**.
 
 ### 2.3. Frame
 
-Một HTTP/2 frame gồm header nhị phân 9 byte cùng payload có độ dài được chỉ ra trong frame header. Loại frame xác định ý nghĩa payload: HEADERS, DATA, SETTINGS, PING, WINDOW_UPDATE, RST_STREAM, GOAWAY, PRIORITY và các loại mở rộng được định nghĩa theo protocol.
+An HTTP/2 frame consists of a 9-byte binary header plus a payload whose length is indicated in the frame header. The frame type determines payload semantics: HEADERS, DATA, SETTINGS, PING, WINDOW_UPDATE, RST_STREAM, GOAWAY, PRIORITY, and protocol-defined extensions.
 
 ```mermaid
 flowchart TD
-    A["Một TCP/TLS Channel"] --> B["HTTP/2 connection"]
+    A["One TCP/TLS Channel"] --> B["HTTP/2 connection"]
     B --> C["Stream 1: request A"]
     B --> D["Stream 3: request B"]
     B --> E["Stream 5: request C"]
@@ -50,17 +50,17 @@ flowchart TD
     C --> C3["END_STREAM"]
     D --> D1["HEADERS + END_STREAM"]
     E --> E1["HEADERS"]
-    E --> E2["DATA nhiều frame"]
-    E --> E3["RST_STREAM hoặc END_STREAM"]
+    E --> E2["Multiple DATA frames"]
+    E --> E3["RST_STREAM or END_STREAM"]
     B --> F["SETTINGS, PING, GOAWAY, WINDOW_UPDATE"]
 ```
 
-**Một frame không tương đương một HTTP request.** Một request có thể chỉ có HEADERS kết thúc stream, hoặc có HEADERS + rất nhiều DATA frames + trailers. Ngược lại, một TCP read có thể chứa một phần frame hoặc nhiều frames; `Http2FrameCodec` xử lý parsing/framing nhị phân.
+**One frame does not equal one HTTP request.** A request may consist solely of HEADERS ending the stream, or HEADERS + many DATA frames + trailers. Conversely, a single TCP read may contain part of a frame or multiple frames; `Http2FrameCodec` handles binary parsing/framing.
 
-### 2.4. Interleaving: dữ liệu của các stream xen kẽ
+### 2.4. Interleaving: Data from Streams Interleaves
 
 ```text
-Thứ tự frames trên cùng một TCP connection:
+Frame order on the same TCP connection:
 
 HEADERS stream=1  END_STREAM=false
 HEADERS stream=3  END_STREAM=true
@@ -71,58 +71,58 @@ DATA    stream=1  "part-2"  END_STREAM=true
 DATA    stream=5  "part-B"  END_STREAM=true
 ```
 
-Đây là ví dụ cấu trúc theo logic; wire thực tế dùng binary frame header và HPACK-encoded headers. Kết thúc stream 1 không đóng stream 5. Một client HTTP/2 còn có thể gửi stream mới trên cùng connection, trừ khi GOAWAY/draining hoặc limits ngăn việc đó.
+This is a logical structural example; on the wire it uses binary frame headers and HPACK-encoded headers. Ending stream 1 does not close stream 5. An HTTP/2 client can also send new streams on the same connection unless GOAWAY/draining or limits forbid it.
 
-### 2.5. HTTP/2 vẫn chạy trên TCP byte stream
+### 2.5. HTTP/2 Still Runs on a TCP Byte Stream
 
-HTTP/2 multiplexing loại bỏ nhu cầu ứng dụng chờ xong toàn bộ request/response A mới gửi request B trên cùng connection. Tuy nhiên, vì TCP vận chuyển bytes có thứ tự, **packet loss ở TCP vẫn có thể gây head-of-line blocking ở transport layer** cho toàn connection. Không nhầm HTTP/2 multiplexing với QUIC stream transport của HTTP/3.
+HTTP/2 multiplexing removes the application's need to finish all of request/response A before sending request B on the same connection. However, because TCP delivers bytes in order, **TCP packet loss can still cause transport-layer head-of-line blocking** across the entire connection. Do not confuse HTTP/2 multiplexing with HTTP/3's QUIC stream transport.
 
-## 3. Http2FrameCodec làm gì và không làm gì?
+## 3. What Does Http2FrameCodec Do and Not Do?
 
-### 3.1. Trách nhiệm của codec
+### 3.1. Codec Responsibilities
 
-`Http2FrameCodec` là handler kết nối ở Netty, chuyển **bytes từ transport** thành frame objects và chuyển frame objects outbound thành bytes HTTP/2 hợp lệ. Nó tích hợp với HTTP/2 connection encoder/decoder, kiểm tra protocol framing, connection settings, stream state và flow control theo logic của Netty.
+`Http2FrameCodec` is a connection-level Netty handler that converts **transport bytes** into frame objects and encodes outbound frame objects into valid HTTP/2 bytes. It integrates with the HTTP/2 connection encoder/decoder, enforcing protocol framing, connection settings, stream state, and flow control per Netty's logic.
 
-Trong pipeline ở connection level:
+In the connection-level pipeline:
 
 ```text
 Inbound: TCP bytes → TLS decrypt → Http2FrameCodec → Http2Frame objects
 Outbound: Http2Frame objects → Http2FrameCodec → TLS encrypt → TCP bytes
 ```
 
-Một số loại object có thể thấy qua frame API:
+Object types visible through the frame API include:
 
-| Interface / class | Ý nghĩa |
+| Interface / class | Meaning |
 | --- | --- |
-| `Http2Frame` | Abstraction chung cho một frame/sự kiện frame. |
-| `Http2StreamFrame` | Frame gắn với stream. |
-| `Http2HeadersFrame` | Các HTTP headers hoặc trailers trên stream, có `isEndStream()`. |
-| `Http2DataFrame` | DATA với `ByteBuf content()`, `isEndStream()` và thông tin padding. |
-| `Http2ResetFrame` | RST_STREAM: huỷ hoặc báo lỗi một stream. |
-| `Http2SettingsFrame` | SETTINGS trên connection. |
-| `Http2PingFrame` | PING ở connection level. |
-| `Http2GoAwayFrame` | GOAWAY: connection chuyển sang draining/không tạo streams mới theo chính sách. |
-| `Http2WindowUpdateFrame` | Báo cập nhật flow-control window. |
-| `Http2FrameStream` | Abstraction định danh/trạng thái stream để gắn frame vào stream. |
+| `Http2Frame` | General abstraction for a frame/frame event. |
+| `Http2StreamFrame` | Frame bound to a stream. |
+| `Http2HeadersFrame` | HTTP headers or trailers on a stream, with `isEndStream()`. |
+| `Http2DataFrame` | DATA with `ByteBuf content()`, `isEndStream()`, and padding info. |
+| `Http2ResetFrame` | RST_STREAM: cancels or reports an error for a stream. |
+| `Http2SettingsFrame` | SETTINGS on the connection. |
+| `Http2PingFrame` | Connection-level PING. |
+| `Http2GoAwayFrame` | GOAWAY: connection transitions to draining/stops new streams per policy. |
+| `Http2WindowUpdateFrame` | Reports flow-control window updates. |
+| `Http2FrameStream` | Stream identifier/state abstraction to attach frames to a stream. |
 
-Đây là **những nhóm object có thể dùng trong frame API**, không phải cam kết rằng mọi control frame đều đi qua business handler: một số ACK và housekeeping được codec/handler nội bộ xử lý; chi tiết có thể khác theo Netty version và pipeline.
+These are **groups of objects usable in the frame API**, not a guarantee that every control frame reaches the business handler: some ACKs and housekeeping are handled internally by the codec/handlers; specifics can vary by Netty version and pipeline.
 
-### 3.2. Những việc codec không tự giải quyết
+### 3.2. What the Codec Does Not Solve Automatically
 
-`Http2FrameCodec` **không** tự làm:
+`Http2FrameCodec` does **not** automatically perform:
 
-- Application routing theo `:path` hoặc HTTP method.
-- Xác thực/authorization và schema validation.
-- Giới hạn *tổng* body của từng request ở business layer.
-- Biến mỗi stream thành một request Java `FullHttpRequest`.
-- Tự lưu tất cả DATA thành một body hoàn chỉnh.
-- Retry, idempotency, circuit breaker hoặc request deadline end-to-end.
-- Cách ly state theo tenant, session hoặc upload object.
-- Cấp riêng một `Channel` cho từng stream nếu chưa cài multiplexer.
+- Application routing by `:path` or HTTP method.
+- Authentication/authorization and schema validation.
+- *Total* per-request body limits at the business layer.
+- Converting each stream into a Java `FullHttpRequest`.
+- Buffering all DATA into one complete body.
+- Retries, idempotency, circuit breaking, or end-to-end request deadlines.
+- Isolating state per tenant, session, or upload object.
+- Providing a separate `Channel` per stream if no multiplexer is installed.
 
-Nếu bạn quen `HttpServerCodec` + `HttpObjectAggregator` của HTTP/1.1, không thể chỉ đổi sang `Http2FrameCodec` rồi mong nhận `FullHttpRequest` trực tiếp. Frame API và streaming semantics là một mô hình khác.
+If you are accustomed to HTTP/1.1's `HttpServerCodec` + `HttpObjectAggregator`, you cannot simply swap in `Http2FrameCodec` and expect `FullHttpRequest` directly. The frame API and streaming semantics are a different model.
 
-### 3.3. Cách xây codec
+### 3.3. Building the Codec
 
 ```java
 import io.netty.handler.codec.http2.Http2FrameCodec;
@@ -132,15 +132,15 @@ Http2FrameCodec codec =
     Http2FrameCodecBuilder.forServer().build();
 ```
 
-Sử dụng `forClient()` khi xây client-side codec. Server và client có vai trò khác nhau về preface, stream IDs, hướng khởi tạo stream và SETTINGS; đừng dùng sai mode.
+Use `forClient()` when building the client-side codec. Server and client have different roles regarding preface, stream IDs, stream initiation direction, and SETTINGS; do not use the wrong mode.
 
-**Lưu ý version:** các ví dụ hướng đến Netty 4.1.x. API overload/behavior cụ thể nên đối chiếu với version đã pin trong dự án, đặc biệt với codec builder, settings và multiplexing.
+**Version note:** examples target Netty 4.1.x. Exact API overloads/behaviors should be checked against your project's pinned version, especially for codec builders, settings, and multiplexing.
 
-## 4. Tiền đề của connection: preface, SETTINGS và TLS ALPN
+## 4. Connection Foundations: Preface, SETTINGS, and TLS ALPN
 
-### 4.1. Connection preface không phải một HTTP request
+### 4.1. Connection Preface Is Not an HTTP Request
 
-HTTP/2 có bước khởi đầu (connection preface), trao đổi SETTINGS và xác định protocol state. Với cleartext prior-knowledge HTTP/2, client gửi connection preface theo wire format HTTP/2; với HTTPS, hai bên thường đàm phán HTTP/2 qua **ALPN** trong TLS handshake.
+HTTP/2 has a startup step (connection preface), SETTINGS exchange, and protocol state establishment. With cleartext prior-knowledge HTTP/2, the client sends the HTTP/2 wire connection preface; with HTTPS, both sides typically negotiate HTTP/2 via **ALPN** during the TLS handshake.
 
 ```mermaid
 sequenceDiagram
@@ -148,91 +148,91 @@ sequenceDiagram
     participant T as TLS / ALPN
     participant S as Netty server
     C->>T: TLS ClientHello (ALPN h2)
-    T->>S: TLS handshake / chọn h2
+    T->>S: TLS handshake / select h2
     S-->>C: Handshake completed
     C->>S: HTTP/2 preface + SETTINGS
     S->>C: SETTINGS
-    S-->>C: SETTINGS ACK theo protocol
+    S-->>C: SETTINGS ACK per protocol
     C->>S: HEADERS stream 1
-    C->>S: DATA stream 1 (nếu có)
+    C->>S: DATA stream 1 (if any)
     S-->>C: HEADERS/DATA response stream 1
 ```
 
-Đây là sơ đồ khái niệm, không biểu diễn đầy đủ mọi ordering chi tiết của preface và SETTINGS ACK. Netty `Http2FrameCodec` thực hiện phần connection-level protocol mà ứng dụng không nên tự parse bằng `ByteBuf`.
+This is a conceptual diagram and does not show every exact ordering detail of preface and SETTINGS ACK. Netty `Http2FrameCodec` handles the connection-level protocol so the application should not parse it manually from `ByteBuf`.
 
-### 4.2. HTTP/2 trên TLS cần ALPN đúng
+### 4.2. HTTP/2 Over TLS Requires Correct ALPN
 
-ALPN phân biệt `h2` và `http/1.1`. Server không nên đưa bytes HTTP/1.1 vào `Http2FrameCodec` hoặc ngược lại. Một pipeline HTTPS có thể đặt:
+ALPN distinguishes `h2` from `http/1.1`. The server must not feed HTTP/1.1 bytes into `Http2FrameCodec` or vice versa. An HTTPS pipeline may configure:
 
 ```text
 SslHandler
 ApplicationProtocolNegotiationHandler
-  ↳ nếu ALPN = h2: Http2FrameCodec + Http2MultiplexHandler
-  ↳ nếu ALPN = http/1.1: HttpServerCodec + HTTP/1.1 handlers
+  ↳ if ALPN = h2: Http2FrameCodec + Http2MultiplexHandler
+  ↳ if ALPN = http/1.1: HttpServerCodec + HTTP/1.1 handlers
 ```
 
-Đối với TLS, `SslContext` phải được cấu hình để quảng cáo protocol ALPN phù hợp. `SslHandler` phải được tạo **riêng cho từng TCP Channel**. Chỉ có ALPN đúng chưa chứng minh authorization: certificate validation, client identity và application permissions vẫn cần chính sách riêng.
+For TLS, `SslContext` must be configured to advertise the appropriate ALPN protocols. An `SslHandler` must be created **separately per TCP Channel**. Proper ALPN alone does not prove authorization: certificate validation, client identity, and application permissions still need their own policies.
 
-### 4.3. h2c prior knowledge và HTTP/1.1 Upgrade
+### 4.3. h2c Prior Knowledge and HTTP/1.1 Upgrade
 
-Không đánh đồng các trường hợp:
+Do not conflate these cases:
 
-| Cách kết nối | Điểm bắt đầu | Lưu ý |
+| Connection method | Starting point | Notes |
 | --- | --- | --- |
-| HTTPS + ALPN `h2` | TLS handshake chọn h2 | Phổ biến ở client/server HTTP/2. |
-| Cleartext HTTP/2 prior knowledge | Client gửi HTTP/2 preface trực tiếp | Chỉ sử dụng trên listener/cấu hình chủ động hỗ trợ h2c. |
-| HTTP/1.1 Upgrade `h2c` | Bắt đầu HTTP/1.1 rồi đổi protocol | Cần upgrade pipeline và HTTP2-Settings đúng, phức tạp hơn. |
+| HTTPS + ALPN `h2` | TLS handshake selects h2 | Standard for HTTP/2 clients/servers. |
+| Cleartext HTTP/2 prior knowledge | Client sends HTTP/2 preface directly | Use only on listeners/configs explicitly supporting h2c. |
+| HTTP/1.1 Upgrade `h2c` | Starts as HTTP/1.1 then switches protocol | Requires upgrade pipeline and valid HTTP2-Settings, more complex. |
 
-`Http2FrameCodec` **không tự nhận diện mọi kiểu HTTP/1.1 upgrade** chỉ vì được thêm vào pipeline. Nếu cần h2c upgrade, xây luồng upgrade rõ ràng bằng các handler tương ứng trong Netty, không thử parse HTTP/1.1 request bằng H2 frame decoder.
+`Http2FrameCodec` **does not automatically detect all HTTP/1.1 upgrade styles** just by being added to a pipeline. If h2c upgrade is required, build an explicit upgrade flow with the corresponding Netty handlers rather than trying to parse an HTTP/1.1 request with the H2 frame decoder.
 
-## 5. Stream identity và lifecycle
+## 5. Stream Identity and Lifecycle
 
-### 5.1. Stream-level và connection-level không được trộn
+### 5.1. Do Not Mix Stream-Level and Connection-Level
 
-Một số frames gắn với **một stream**, ví dụ HEADERS và DATA; một số khác ảnh hưởng **connection**, ví dụ SETTINGS, PING hoặc GOAWAY. WINDOW_UPDATE có thể liên quan connection hoặc một stream tùy stream ID trên wire.
+Some frames bind to **a stream**, such as HEADERS and DATA; others affect the **connection**, such as SETTINGS, PING, or GOAWAY. WINDOW_UPDATE can pertain to either the connection or a stream depending on its wire stream ID.
 
 ```mermaid
 flowchart TD
-    A["Frame từ Http2FrameCodec"] --> B{"Stream-level frame?"}
-    B -->|Có| C["Nhận Http2FrameStream / stream ID"]
-    C --> D["Route tới state của stream"]
+    A["Frame from Http2FrameCodec"] --> B{"Stream-level frame?"}
+    B -->|Yes| C["Get Http2FrameStream / stream ID"]
+    C --> D["Route to stream state"]
     D --> E["HEADERS / DATA / RST_STREAM"]
-    B -->|Không| F["Connection control"]
+    B -->|No| F["Connection control"]
     F --> G["SETTINGS / PING / GOAWAY / flow control"]
-    E --> H["Kết thúc stream, dọn state"]
-    G --> I["Cập nhật connection policy"]
+    E --> H["End stream, clean up state"]
+    G --> I["Update connection policy"]
 ```
 
-Không dùng một biến `currentRequest` ở parent Channel để giữ body: frames của stream 1 và 3 có thể xen kẽ. Nếu tự xử lý ở parent, cần một dispatcher có state **theo stream** và cleanup đầy đủ.
+Do not use a `currentRequest` field on the parent Channel to hold a body: frames from streams 1 and 3 can interleave. If handling directly on the parent, you need a dispatcher with **per-stream** state and thorough cleanup.
 
-### 5.2. END_STREAM khác END_HEADERS
+### 5.2. END_STREAM Differs from END_HEADERS
 
-`END_HEADERS` là flag ở wire format xác định kết thúc header block (có thể có CONTINUATION frames). `END_STREAM` đánh dấu phía gửi đã hoàn tất việc gửi dữ liệu trên stream. Hai ý nghĩa khác nhau:
+`END_HEADERS` is a wire flag marking the end of a header block (which may span CONTINUATION frames). `END_STREAM` marks that the sender has finished sending data on that stream. Two distinct meanings:
 
-- HEADERS có `END_STREAM=true` có thể là request GET không có body.
-- HEADERS có `END_STREAM=false` nghĩa là có thể còn DATA hoặc trailers.
-- DATA có `END_STREAM=true` nghĩa là phía gửi kết thúc body trong frame đó.
-- HEADERS cuối chứa trailers cũng có thể kết thúc stream.
+- HEADERS with `END_STREAM=true` can be a bodyless GET request.
+- HEADERS with `END_STREAM=false` means DATA or trailers may follow.
+- DATA with `END_STREAM=true` means the sender finishes the body in that frame.
+- Final HEADERS carrying trailers can also end the stream.
 
-Codec xử lý phân mảnh header block/CONTINUATION và HPACK để business code nhận `Http2HeadersFrame` ở mức logical frame. Đừng tự ghép CONTINUATION bằng string parser trong business handler.
+The codec handles header-block/CONTINUATION fragmentation and HPACK so business code receives `Http2HeadersFrame` at the logical frame level. Do not reassemble CONTINUATION using a string parser inside a business handler.
 
-### 5.3. Một số trạng thái stream
+### 5.3. Stream States
 
-Theo mô hình HTTP/2, một stream có thể đi qua các trạng thái như `idle`, `open`, `half-closed (local)`, `half-closed (remote)` và `closed`. Server nhận HEADERS request rồi thấy END_STREAM từ client không có nghĩa server phải đóng ngay: server vẫn có thể gửi HEADERS/DATA response từ phía local.
+In the HTTP/2 model, a stream transitions through states such as `idle`, `open`, `half-closed (local)`, `half-closed (remote)`, and `closed`. The server receiving request HEADERS followed by END_STREAM from the client does not mean the server must close immediately: the server can still send response HEADERS/DATA from the local side.
 
-RST_STREAM chấm dứt một stream theo error/cancel semantics; không đồng nghĩa toàn TCP connection bị lỗi. Connection-level protocol violations nghiêm trọng có thể dẫn tới GOAWAY hoặc đóng Channel.
+RST_STREAM terminates a stream with error/cancel semantics; it does not mean the entire TCP connection failed. Severe connection-level protocol violations can lead to GOAWAY or closing the Channel.
 
-### 5.4. GOAWAY và draining
+### 5.4. GOAWAY and Draining
 
-GOAWAY báo rằng một đầu connection không tiếp tục nhận streams mới theo quy tắc GOAWAY, kèm **last stream ID** liên quan. Nó hỗ trợ đóng/drain connection thay vì cắt đột ngột tất cả streams.
+GOAWAY announces that one end of the connection will no longer accept new streams per GOAWAY rules, accompanied by the relevant **last stream ID**. It supports closing/draining the connection rather than abruptly cutting all streams.
 
-Khi nhận hoặc gửi GOAWAY, client/server cần quản lý streams đang xử lý, streams được chấp nhận trước GOAWAY, deadline và retry safety. **Không** retry một operation có side effects chỉ vì nhận GOAWAY mà chưa xác định server đã xử lý hay chưa.
+Upon receiving or sending GOAWAY, client/server must manage in-flight streams, streams accepted prior to GOAWAY, deadlines, and retry safety. **Do not** retry a side-effecting operation solely upon receiving GOAWAY without verifying whether the server processed it.
 
-## 6. Pseudo-headers, HPACK và ngữ nghĩa HTTP
+## 6. Pseudo-Headers, HPACK, and HTTP Semantics
 
-### 6.1. HTTP/2 headers không có request-line HTTP/1.1
+### 6.1. HTTP/2 Headers Have No HTTP/1.1 Request-Line
 
-Một request HTTP/2 dùng pseudo-headers như:
+An HTTP/2 request uses pseudo-headers like:
 
 ```text
 :method: GET
@@ -242,35 +242,35 @@ Một request HTTP/2 dùng pseudo-headers như:
 accept: application/json
 ```
 
-Đây là biểu diễn logic đã decode, **không phải** wire-text HTTP/2. Với response, `:status` mang status code, ví dụ `:status: 200`.
+This is a logical decoded representation, **not** HTTP/2 wire text. For responses, `:status` carries the status code, e.g. `:status: 200`.
 
-Pseudo-headers có luật riêng: phải có mặt/phù hợp theo request type, phải đứng trước regular header fields trong HTTP/2 header block. Một số request như CONNECT có quy tắc riêng. `connection` và các connection-specific headers của HTTP/1.1 không được phép dùng theo cách HTTP/1.1, còn `TE` có ràng buộc đặc biệt.
+Pseudo-headers have strict rules: they must be present/valid for the request type and precede regular header fields in the HTTP/2 header block. Requests such as CONNECT have special rules. `connection` and HTTP/1.1 connection-specific headers are disallowed in HTTP/1.1 form, while `TE` has special constraints.
 
-Hãy để Netty HTTP/2 decoder xác nhận protocol-level header rules, rồi ứng dụng tiếp tục kiểm tra method, authority, content type, route, authentication và business schema.
+Let the Netty HTTP/2 decoder validate protocol-level header rules, then have the application validate method, authority, content type, route, authentication, and business schema.
 
-### 6.2. HPACK là nén headers theo kết nối
+### 6.2. HPACK Is Connection-Scoped Header Compression
 
-HTTP/2 dùng **HPACK** để biểu diễn header fields hiệu quả hơn; encoder/decoder quản lý dynamic table và state theo connection. Một header block trên wire có thể ngắn hơn nhiều so với danh sách headers sau giải nén.
+HTTP/2 uses **HPACK** to represent header fields more efficiently; the encoder/decoder manages dynamic tables and state per connection. A header block on the wire can be much smaller than the decompressed header list.
 
-Điều đó có nghĩa:
+This means:
 
-- Giới hạn *kích thước frame* không tự giới hạn danh sách headers đã decode.
-- Cần ràng buộc `maxHeaderListSize` và HPACK decoder/table resource theo Netty/settings policy.
-- Không dùng byte length của compressed header block làm upper bound của JSON/business memory.
-- Không dùng lại HPACK decoder state của connection A cho connection B.
-- Logging raw headers có thể lộ Authorization/Cookie; cần redaction.
+- Limiting *frame size* does not automatically limit the decoded header list.
+- You must enforce `maxHeaderListSize` and HPACK decoder/table resources per Netty/settings policy.
+- Do not use the compressed header block byte length as an upper bound for JSON/business memory.
+- Do not reuse connection A's HPACK decoder state for connection B.
+- Logging raw headers can expose Authorization/Cookie; use redaction.
 
-### 6.3. Content-Length vẫn cần nhất quán nếu có
+### 6.3. Content-Length Must Still Be Consistent If Present
 
-HTTP/2 xác định body qua DATA frames và END_STREAM, **không** dựa vào `Transfer-Encoding: chunked` như HTTP/1.1. Một request HTTP/2 có thể có `content-length`, nhưng nó phải nhất quán với lượng DATA payload thực sự theo protocol. Nếu ứng dụng muốn giới hạn body, phải **đếm cộng dồn decoded DATA bytes**, không chỉ tin header length.
+HTTP/2 delimits bodies using DATA frames and END_STREAM, **not** `Transfer-Encoding: chunked` as in HTTP/1.1. An HTTP/2 request may include `content-length`, which must match actual DATA payload bytes per the protocol. If the application needs to cap body size, it must **accumulate decoded DATA bytes**, not blindly trust the length header.
 
-Không dùng HTTP/1.1 `HttpObjectAggregator` như giải pháp mặc định khi pipeline đang phát `Http2HeadersFrame`/`Http2DataFrame`. Muốn chuyển đổi HTTP/2 stream sang HTTP object model, cần adapter/chuyển đổi được thiết kế đúng và giới hạn memory.
+Do not use HTTP/1.1 `HttpObjectAggregator` by default when the pipeline emits `Http2HeadersFrame`/`Http2DataFrame`. To convert HTTP/2 streams to the HTTP object model, use a properly designed and memory-bounded adapter/converter.
 
-## 7. Hai kiến trúc xử lý frames trong Netty
+## 7. Two Architectures for Processing Frames in Netty
 
-### 7.1. Cách A: một parent handler tự route theo Http2FrameStream
+### 7.1. Approach A: One Parent Handler Routing by Http2FrameStream
 
-Một pipeline mức connection có thể là:
+A connection-level pipeline might look like:
 
 ```java
 ChannelPipeline p = ch.pipeline();
@@ -280,19 +280,19 @@ p.addLast("connectionFrameHandler",
     new PerConnectionFrameDispatcher());
 ```
 
-Ở mô hình này, `PerConnectionFrameDispatcher` là class do ứng dụng tự triển khai. Handler cần:
+In this model, `PerConnectionFrameDispatcher` is an application-implemented class. The handler must:
 
-- Đọc `frame.stream()` của từng `Http2StreamFrame`.
-- Tạo/xóa state map **theo stream**, không theo “request hiện tại”.
-- Validate pseudo-headers và giới hạn body mỗi stream.
-- Đồng bộ thứ tự HEADERS/DATA/trailers, END_STREAM và reset.
-- Xử lý RST_STREAM, GOAWAY, close connection và cancel pending tasks.
-- Giải phóng reference-counted DATA frames đúng ownership.
-- Gửi response frame được gắn đúng stream.
+- Read `frame.stream()` of each `Http2StreamFrame`.
+- Create/remove state maps **per stream**, not per "current request."
+- Validate pseudo-headers and per-stream body limits.
+- Coordinate HEADERS/DATA/trailers ordering, END_STREAM, and resets.
+- Handle RST_STREAM, GOAWAY, connection close, and cancel pending tasks.
+- Release reference-counted DATA frames according to ownership.
+- Send response frames attached to the proper stream.
 
-`Http2FrameCodec` không tự biến code phía sau thành stream-isolated. Nếu mọi stream cùng chạy trong một handler và dùng chung một `ByteBuf` accumulation hoặc `pendingResponse` field, code sẽ sai khi frames xen kẽ.
+`Http2FrameCodec` does not automatically make downstream code stream-isolated. If all streams run in one handler sharing a single `ByteBuf` accumulation or `pendingResponse` field, interleaving frames will break it.
 
-### 7.2. Cách B: Http2MultiplexHandler tạo child Channel cho stream
+### 7.2. Approach B: Http2MultiplexHandler Creates Child Channels per Stream
 
 ```mermaid
 flowchart TD
@@ -310,28 +310,28 @@ flowchart TD
     P5 --> H5["Request handler C"]
 ```
 
-Khi multiplexer được cài, nó định tuyến các `Http2StreamFrame` đến những `Http2StreamChannel` tương ứng. Mỗi child stream Channel có `ChannelPipeline` và handler state riêng; parent TCP Channel vẫn là **một connection**.
+When the multiplexer is installed, it routes `Http2StreamFrame`s to their respective `Http2StreamChannel`s. Each child stream Channel has its own `ChannelPipeline` and handler state; the parent TCP Channel remains **one connection**.
 
-Điều này giúp một handler xử lý một stream giống một request/response flow có state độc lập, nhưng không biến HTTP/2 streams thành các TCP sockets. Các streams vẫn chia sẻ TCP connection, TLS session, connection flow-control window và tài nguyên process.
+This lets a handler process a stream like a stateful independent request/response flow, without turning HTTP/2 streams into TCP sockets. Streams still share the TCP connection, TLS session, connection flow-control window, and process resources.
 
-### 7.3. So sánh khi nào dùng
+### 7.3. Comparison: When to Use Which
 
-| Tiêu chí | Frame handler ở parent | Multiplex stream child |
+| Criterion | Parent frame handler | Multiplex stream child |
 | --- | --- | --- |
-| Đối tượng handler nhìn thấy | Frames của nhiều streams trên parent | Frames của stream tương ứng |
-| State theo stream | Tự xây map/dispatcher | Có thể giữ trong handler instance per child |
-| Lifecycle cleanup | Theo stream ID/frame state map | Dựa thêm vào child stream Channel lifecycle |
-| Lỗi phổ biến | Trộn DATA giữa streams | Nhầm child stream close với parent close |
-| Phù hợp | Gateway, low-level frame inspection, custom scheduling | HTTP service per-request, business logic tách stream |
-| Trade-off | Kiểm soát tập trung nhưng state machine phức tạp | Tạo child channel/handlers, cần limit resource theo stream |
+| Objects seen by handler | Frames of multiple streams on parent | Frames of that specific stream |
+| Per-stream state | Manually build map/dispatcher | Can hold in per-child handler instance |
+| Lifecycle cleanup | By stream ID/frame state map | Also leverages child stream Channel lifecycle |
+| Common bug | Mixing DATA between streams | Confusing child stream close with parent close |
+| Best suited for | Gateways, low-level frame inspection, custom scheduling | Per-request HTTP services, stream-isolated business logic |
+| Trade-off | Centralized control but complex state machine | Allocates child channels/handlers, still needs per-stream resource limits |
 
-Có thể đặt một connection-level monitoring handler giữa codec và multiplexer để đo connection frames; nếu monitor chỉ quan sát, phải chuyển tiếp message bằng `ctx.fireChannelRead(msg)` và không release object đã giao cho downstream.
+You can place a connection-level monitoring handler between the codec and multiplexer to measure connection frames; if the monitor only observes, it must forward messages via `ctx.fireChannelRead(msg)` and not release objects handed downstream.
 
-## 8. Server pipeline thực tế: HTTPS + ALPN + HTTP/2 multiplex
+## 8. Practical Server Pipeline: HTTPS + ALPN + HTTP/2 Multiplex
 
-### 8.1. TCP listener và TLS context
+### 8.1. TCP Listener and TLS Context
 
-Server NIO dùng `ServerBootstrap` với child initializer. Một cấu trúc khởi tạo có thể là:
+An NIO server uses `ServerBootstrap` with a child initializer. An initialization structure might be:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -341,7 +341,7 @@ import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.ssl.SslContext;
 
-// SslContext server được cấu hình ALPN h2 ở nơi khởi tạo bảo mật.
+// Server SslContext configured for ALPN h2 in security initialization.
 SslContext sslContext = createConfiguredAlpnSslContext();
 
 EventLoopGroup boss = new NioEventLoopGroup(1);
@@ -351,7 +351,7 @@ try {
         .group(boss, workers)
         .channel(NioServerSocketChannel.class)
         .childHandler(new H2TlsInitializer(sslContext))
-        .bind(8443).sync(); // Chỉ main thread, không trong EventLoop.
+        .bind(8443).sync(); // Main thread only, not inside EventLoop.
 
     bound.channel().closeFuture().sync();
 } finally {
@@ -360,9 +360,9 @@ try {
 }
 ```
 
-`createConfiguredAlpnSslContext()` là hàm setup certificate/private key, trust policy, TLS protocol và ALPN do deployment cung cấp; **không phải API Netty có sẵn**. Ví dụ dùng placeholder này để tập trung vào frame/stream model, không khuyến khích tạo server TLS bằng chứng chỉ hardcoded.
+`createConfiguredAlpnSslContext()` is a deployment-supplied helper setting up certificate/private key, trust policy, TLS protocol, and ALPN; **it is not a built-in Netty API**. The example uses this placeholder to focus on the frame/stream model and discourages creating TLS servers with hardcoded certificates.
 
-### 8.2. Khởi tạo pipeline sau ALPN
+### 8.2. Initializing the Pipeline After ALPN
 
 ```java
 import io.netty.channel.Channel;
@@ -393,7 +393,7 @@ public final class H2TlsInitializer extends ChannelInitializer<SocketChannel> {
             protected void configurePipeline(
                     ChannelHandlerContext ctx, String protocol) {
                 if (!ApplicationProtocolNames.HTTP_2.equals(protocol)) {
-                    // Ví dụ listener này chỉ cho phép HTTP/2.
+                    // This example listener permits HTTP/2 only.
                     ctx.close();
                     return;
                 }
@@ -424,26 +424,26 @@ public final class H2TlsInitializer extends ChannelInitializer<SocketChannel> {
 }
 ```
 
-Điểm quan trọng của initializer:
+Key takeaways from this initializer:
 
-- `SslHandler` nằm trước HTTP/2 decoder để khử TLS trước khi parse H2.
-- `ApplicationProtocolNegotiationHandler` chỉ thêm frame codec khi ALPN xác nhận `h2`. Ví dụ đóng connection nếu không chọn h2; service hỗ trợ HTTP/1.1 có thể thêm pipeline HTTP/1.1 riêng thay vì đóng.
-- `Http2FrameCodecBuilder.forServer()` tạo connection-level codec.
-- `Http2MultiplexHandler` được thêm **sau** frame codec.
-- `new HealthStreamHandler()` được gọi cho mỗi stream Channel; không chia sẻ handler có mutable request state.
-- `Http2Settings.maxConcurrentStreams` và `maxHeaderListSize` là các thông số HTTP/2 **được thông báo cho peer**; việc enforce resource budget, request quotas và giới hạn từng request vẫn cần policy và kiểm thử theo version Netty đang dùng.
-- `initialWindowSize` là flow-control initial window ở HTTP/2, không phải max body size.
-- `SslContext` có thể được chia sẻ theo contract Netty; `SslHandler` mới được tạo cho từng TCP connection.
+- `SslHandler` precedes the HTTP/2 decoder to strip TLS before parsing H2.
+- `ApplicationProtocolNegotiationHandler` adds the frame codec only when ALPN confirms `h2`. The example closes the connection if h2 is not selected; services supporting HTTP/1.1 can add a separate HTTP/1.1 pipeline instead of closing.
+- `Http2FrameCodecBuilder.forServer()` creates the connection-level codec.
+- `Http2MultiplexHandler` is added **after** the frame codec.
+- `new HealthStreamHandler()` is instantiated per stream Channel; do not share a handler with mutable request state.
+- `Http2Settings.maxConcurrentStreams` and `maxHeaderListSize` are HTTP/2 parameters **advertised to the peer**; enforcing resource budgets, request quotas, and per-request limits still requires policy and testing against your Netty version.
+- `initialWindowSize` is the HTTP/2 flow-control initial window, not max body size.
+- `SslContext` may be shared per Netty's contract; a new `SslHandler` is created for each TCP connection.
 
-### 8.3. Không cần h2c Upgrade cho ví dụ ALPN này
+### 8.3. No h2c Upgrade Needed for This ALPN Example
 
-Đây là pipeline **HTTPS đã negotiated h2**. Nếu muốn chạy h2c prior knowledge hoặc HTTP/1.1 Upgrade, cần khởi tạo listener/pipeline khác với preface/upgrade handlers thích hợp. Không copy initializer ALPN này rồi bỏ `SslHandler` mà kỳ vọng mọi client h2c và HTTP/1.1 cùng hoạt động.
+This is an **HTTPS ALPN-negotiated h2** pipeline. To run h2c prior knowledge or HTTP/1.1 Upgrade, configure a different listener/pipeline with appropriate preface/upgrade handlers. Do not copy this ALPN initializer, remove `SslHandler`, and expect h2c and HTTP/1.1 clients to all work together.
 
-## 9. Ví dụ handler: HEADERS → response HEADERS + DATA
+## 9. Handler Example: HEADERS → Response HEADERS + DATA
 
-### 9.1. Một stream chỉ nhận GET /health
+### 9.1. A Stream Accepting Only GET /health
 
-Ví dụ sau chỉ nhận request không có body: `GET /health` với HEADERS `endStream=true`. Mọi stream child được tạo một handler riêng. Với route khác, trả 404. Với request có body không được hỗ trợ, gửi RST_STREAM minh họa chính sách của endpoint.
+The following example accepts only bodyless requests: `GET /health` with HEADERS `endStream=true`. Every child stream gets its own handler instance. Other routes return 404. Requests with unsupported bodies receive RST_STREAM illustrating endpoint policy.
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -463,7 +463,7 @@ public final class HealthStreamHandler
             ChannelHandlerContext ctx, Http2StreamFrame frame) {
 
         if (finished) {
-            return; // Không xử lý thêm business request trên stream này.
+            return; // Ignore further business requests on this stream.
         }
 
         if (frame instanceof Http2HeadersFrame) {
@@ -493,17 +493,17 @@ public final class HealthStreamHandler
                 .status("200")
                 .add("content-type", "text/plain; charset=utf-8");
 
-            // Inbound đã END_STREAM từ client, nhưng server vẫn cần
-            // gửi HEADERS rồi DATA để hoàn thành phần local.
+            // Inbound already had END_STREAM from client, yet server still
+            // sends HEADERS then DATA to complete the local side.
             ctx.write(new DefaultHttp2HeadersFrame(ok, false));
             ctx.writeAndFlush(new DefaultHttp2DataFrame(
                 Unpooled.copiedBuffer("OK", StandardCharsets.UTF_8),
-                true)); // DATA cuối: END_STREAM=true.
+                true)); // Final DATA: END_STREAM=true.
             return;
         }
 
         if (frame instanceof Http2DataFrame) {
-            // Endpoint chỉ nhận GET không body.
+            // Endpoint accepts only bodyless GET.
             finished = true;
             ctx.writeAndFlush(new DefaultHttp2ResetFrame(
                 Http2Error.PROTOCOL_ERROR));
@@ -513,45 +513,45 @@ public final class HealthStreamHandler
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Policy minh họa: lỗi ở stream này -> đóng stream child,
-        // không chủ động close parent TCP connection.
+        // Illustrative policy: error on this stream -> close child stream,
+        // do not proactively close parent TCP connection.
         ctx.close();
     }
 }
 ```
 
-**Vì sao ví dụ không tự gán stream vào outbound frames?** Khi handler được gắn trong một `Http2StreamChannel` do `Http2MultiplexHandler` tạo, stream-child outbound path gắn message với stream của child. Với mô hình xử lý frames **trực tiếp trên parent**, bạn phải gán đúng `Http2FrameStream` khi viết stream frames, ví dụ `new DefaultHttp2HeadersFrame(...).stream(stream)` hoặc `new DefaultHttp2DataFrame(...).stream(stream)` theo API.
+**Why doesn't the example manually attach the stream to outbound frames?** When the handler is attached inside an `Http2StreamChannel` created by `Http2MultiplexHandler`, the stream-child outbound path binds messages to the child's stream. In a model processing frames **directly on the parent**, you must assign the proper `Http2FrameStream` when writing stream frames, e.g., `new DefaultHttp2HeadersFrame(...).stream(stream)` or `new DefaultHttp2DataFrame(...).stream(stream)` per the API.
 
-**Không** reuse cùng một `HealthStreamHandler` cho mọi child stream vì field `finished` là mutable per-stream state. `Http2MultiplexHandler` tự xử lý việc route các stream frames đến child; business handler không cần một static global map của “current stream”.
+**Do not** reuse the same `HealthStreamHandler` across all child streams because `finished` is mutable per-stream state. `Http2MultiplexHandler` routes stream frames to children automatically; business handlers need no static global map of "current stream."
 
-### 9.2. Headers và DATA trong response
+### 9.2. Headers and DATA in the Response
 
-Trong ví dụ:
+In the example:
 
-1. Client gửi HEADERS với `END_STREAM=true`, nghĩa là phần client của stream hoàn tất.
-2. Server gửi HEADERS `:status=200` với `END_STREAM=false`, vì còn DATA.
-3. Server gửi DATA chứa “OK” với `END_STREAM=true`.
-4. Stream có thể kết thúc khi cả hai hướng đã hoàn tất và lifecycle được xử lý.
+1. Client sends HEADERS with `END_STREAM=true`, meaning the client's part of the stream is finished.
+2. Server sends HEADERS `:status=200` with `END_STREAM=false`, because DATA follows.
+3. Server sends DATA containing "OK" with `END_STREAM=true`.
+4. The stream can finish once both directions are done and lifecycle cleanup runs.
 
-Nếu response **không có body**, có thể gửi HEADERS với `END_STREAM=true` và không gửi DATA. Không gửi một DATA frame không cần thiết chỉ để đóng stream.
+If the response has **no body**, you can send HEADERS with `END_STREAM=true` and send no DATA. Do not send an unnecessary DATA frame just to close the stream.
 
-### 9.3. Điều gì xảy ra nếu client gửi trailers?
+### 9.3. What Happens If the Client Sends Trailers?
 
-Trong endpoint ví dụ không chấp nhận request body, HEADERS đầu không có END_STREAM bị reset, vì vậy trailers không được hỗ trợ. Với upload/streaming endpoint, phải phân biệt **initial HEADERS** và **trailing HEADERS**, validate trailers, cộng dồn DATA và hoàn tất khi thấy END_STREAM ở DATA hoặc trailing HEADERS.
+In this example endpoint that rejects request bodies, an initial HEADERS without END_STREAM is reset, so trailers are not supported. For upload/streaming endpoints, you must distinguish **initial HEADERS** from **trailing HEADERS**, validate trailers, accumulate DATA, and finish when END_STREAM appears on DATA or trailing HEADERS.
 
-Một handler chỉ đặt `responseComplete=true` khi nhận HEADERS đầu tiên sẽ làm mất body. Một handler chỉ nhận DATA có END_STREAM mà bỏ qua HEADERS trailers có END_STREAM cũng có thể treo request.
+A handler that sets `responseComplete=true` on the first HEADERS will drop the body. A handler that checks only DATA with END_STREAM while ignoring trailer HEADERS with END_STREAM can hang the request.
 
-### 9.4. RST_STREAM không phải HTTP 4xx
+### 9.4. RST_STREAM Is Not HTTP 4xx
 
-`RST_STREAM` là frame điều khiển kết thúc stream ở tầng HTTP/2, với mã lỗi HTTP/2 như `PROTOCOL_ERROR`, `CANCEL` hoặc `REFUSED_STREAM`. Nó **không phải** HTTP response status `400` hoặc `404`. Nếu request hợp lệ nhưng route không tồn tại, thường trả HEADERS response status 404. Nếu framing/stream protocol sai, reset stream có thể phù hợp.
+`RST_STREAM` is a control frame ending the stream at the HTTP/2 layer, with HTTP/2 error codes like `PROTOCOL_ERROR`, `CANCEL`, or `REFUSED_STREAM`. It is **not** HTTP response status `400` or `404`. If a request is valid but the route does not exist, normally return HEADERS response status 404. If framing/stream protocol is invalid, resetting the stream may be appropriate.
 
-Client cần phân biệt “HTTP response status xấu” với “stream không tạo được response vì bị reset” khi quyết định retry.
+The client must distinguish "bad HTTP response status" from "stream produced no response because it was reset" when deciding on retries.
 
-## 10. Xử lý HEADERS, DATA và body theo từng stream
+## 10. Handling HEADERS, DATA, and Bodies per Stream
 
-### 10.1. Handler upload có state riêng
+### 10.1. Stateful Upload Handler
 
-Đối với POST, mỗi child stream handler giữ state như `requestHeadersSeen`, `receivedBytes`, `maxAllowedBytes`, deadline và application sink. Mỗi DATA frame có `ByteBuf`, phải kiểm tra giới hạn **trước khi cộng** để tránh overflow:
+For POST, each child stream handler maintains state such as `requestHeadersSeen`, `receivedBytes`, `maxAllowedBytes`, deadline, and application sink. Each DATA frame has a `ByteBuf`, and limits must be checked **before adding** to prevent overflow:
 
 ```java
 private long receivedBytes;
@@ -567,7 +567,7 @@ private boolean reserveBodyBytes(int n) {
 }
 ```
 
-Khi nhận `Http2DataFrame`:
+When receiving `Http2DataFrame`:
 
 ```java
 @Override
@@ -583,8 +583,8 @@ protected void channelRead0(
             return;
         }
 
-        // Xử lý/copy chunk ngay trong callback.
-        // SimpleChannelInboundHandler mặc định auto-release DATA.
+        // Process/copy chunk immediately inside callback.
+        // SimpleChannelInboundHandler auto-releases DATA by default.
         if (data.isEndStream()) {
             finishUploadAndReply(ctx);
         }
@@ -592,81 +592,81 @@ protected void channelRead0(
 }
 ```
 
-Hai snippet là **mảnh ghép của một upload handler**, không phải một class hoàn chỉnh: để triển khai thật, phải còn xử lý initial HEADERS, trailers, content-length consistency, authentication, deadlines, lỗi sink và cleanup. Các methods `reserveBodyBytes` và `finishUploadAndReply` là phần ứng dụng cần triển khai.
+These two snippets are **fragments of an upload handler**, not a complete class: a real implementation must also handle initial HEADERS, trailers, `content-length` consistency, authentication, deadlines, sink failures, and cleanup. `reserveBodyBytes` and `finishUploadAndReply` are application-implemented methods.
 
-### 10.2. Tổng body có thể dài qua rất nhiều DATA frames
+### 10.2. Total Body Can Span Many DATA Frames
 
-Giới hạn `maxFrameSize` tại HTTP/2 connection không phải `maxBodyBytes`. Ví dụ protocol có max DATA payload/frame 16 KiB nhưng request body 100 MiB sẽ dùng hàng nghìn frames; nếu không đếm tổng theo stream, vẫn có thể chiếm nhiều memory/cpu.
+`maxFrameSize` on an HTTP/2 connection is not `maxBodyBytes`. For instance, a protocol max DATA payload/frame of 16 KiB with a 100 MiB request body uses thousands of frames; without per-stream cumulative counting, it can still exhaust memory/CPU.
 
-Một service có thể áp dụng:
+A service may enforce:
 
-- Max request body bytes từng stream.
-- Max concurrent active streams từng connection.
-- Max concurrent requests và body buffers toàn server.
+- Max request body bytes per stream.
+- Max concurrent active streams per connection.
+- Max concurrent requests and body buffers server-wide.
 - Max header list bytes, HPACK dynamic table policy.
-- Request/body receive deadline và minimum rate nếu threat model cần.
-- Per-tenant quotas, worker queue và disk/DB throughput control.
+- Request/body receive deadlines and minimum rates if the threat model warrants it.
+- Per-tenant quotas, worker queues, and disk/DB throughput control.
 
-### 10.3. Tránh dùng mutable state chung giữa streams
+### 10.3. Avoid Shared Mutable State Across Streams
 
 ```java
-// SAI nếu handler instance dùng chung cho mọi stream:
+// WRONG if handler instance is shared across all streams:
 private ByteBuf currentBody;
 private String currentUser;
 private long currentLength;
 
-// ĐÚNG theo mô hình child stream:
-new StreamUploadHandler(); // Một instance theo child stream.
-// Hoặc nếu xử lý parent thì map state bằng stream identity.
+// RIGHT in child stream model:
+new StreamUploadHandler(); // One instance per child stream.
+// Or if handling on parent, map state by stream identity.
 ```
 
-Một stream hoàn tất không cho phép bạn xóa body hoặc promise của stream khác. Nhiều child stream Channels cùng chia sẻ EventLoop của parent, nhưng state isolation là trách nhiệm của thiết kế handlers.
+Completing one stream does not permit clearing another stream's body or promise. Multiple child stream Channels share the parent's EventLoop, yet state isolation remains the responsibility of handler design.
 
-### 10.4. DATA không có nghĩa luôn là payload ứng dụng hoàn chỉnh
+### 10.4. DATA Does Not Mean Every Frame Is a Complete Application Payload
 
-Một DATA frame có thể là một đoạn nhỏ của JSON, protobuf message hoặc file. Không cố parse nguyên JSON tại mỗi DATA frame rồi coi frame là một record ứng dụng hoàn chỉnh trừ khi protocol ứng dụng định nghĩa rõ vậy. Với streaming parser, duy trì parser state theo stream và giới hạn số bytes, depth, fields, CPU và recursion phù hợp.
+One DATA frame may be a small slice of a JSON document, protobuf message, or file. Do not attempt to parse whole JSON on every DATA frame assuming each frame is a full application record unless the application protocol explicitly defines that. For streaming parsers, keep parser state per stream and enforce appropriate bounds on bytes, depth, fields, CPU, and recursion.
 
-## 11. Flow control, backpressure và giới hạn tài nguyên
+## 11. Flow Control, Backpressure, and Resource Limits
 
-### 11.1. Hai cấp flow-control window
+### 11.1. Two Flow-Control Window Levels
 
-HTTP/2 DATA dùng flow control ở ít nhất hai phạm vi:
+HTTP/2 DATA uses flow control at least at two scopes:
 
-1. **Connection window:** giới hạn bytes DATA đang in-flight cho toàn HTTP/2 connection.
-2. **Stream window:** giới hạn bytes DATA đang in-flight riêng cho từng stream.
+1. **Connection window:** limits DATA bytes in flight for the entire HTTP/2 connection.
+2. **Stream window:** limits DATA bytes in flight individually for each stream.
 
-Receiver thông báo có thêm quota qua `WINDOW_UPDATE`. SETTING `INITIAL_WINDOW_SIZE` điều chỉnh initial stream-level window, **không** tự giới hạn toàn body hoặc tổng application memory.
+The receiver advertises additional quota via `WINDOW_UPDATE`. The `INITIAL_WINDOW_SIZE` setting adjusts initial stream-level windows and does **not** automatically bound whole bodies or total application memory.
 
 ```mermaid
 flowchart TD
-    A["Sender muốn gửi DATA"] --> B{"Connection window còn?"}
-    B -->|Không| C["Chờ WINDOW_UPDATE connection"]
-    B -->|Có| D{"Stream window còn?"}
-    D -->|Không| E["Chờ WINDOW_UPDATE stream"]
-    D -->|Có| F["Http2FrameCodec mã hóa DATA phù hợp"]
+    A["Sender wants to send DATA"] --> B{"Connection window available?"}
+    B -->|No| C["Wait for connection WINDOW_UPDATE"]
+    B -->|Yes| D{"Stream window available?"}
+    D -->|No| E["Wait for stream WINDOW_UPDATE"]
+    D -->|Yes| F["Http2FrameCodec encodes DATA accordingly"]
     F --> G["TCP outbound queue"]
-    G --> H["Peer nhận và tiêu thụ DATA"]
-    H --> I["WINDOW_UPDATE theo flow-control policy"]
+    G --> H["Peer receives and consumes DATA"]
+    H --> I["WINDOW_UPDATE per flow-control policy"]
     I --> B
 ```
 
-**Quan trọng:** Frame/connection flow control không thay thế việc giới hạn tasks của application. Một handler có thể nhận DATA rồi giữ tất cả `ByteBuf` trong global queue không giới hạn, làm tăng memory dù wire-level windows được cập nhật.
+**Important:** Frame/connection flow control does not replace bounding application tasks. A handler can receive DATA and push every `ByteBuf` into an unbounded global queue, growing memory even as wire-level windows are replenished.
 
-### 11.2. Writability của child stream và parent
+### 11.2. Child Stream and Parent Writability
 
-`Channel.isWritable()` trên stream child/parent phản ánh trạng thái write/backpressure tương ứng theo Netty implementation, nhưng không chứng minh peer đã nhận response hoặc stream đã được xử lý xong. HTTP/2 flow-control windows và TCP outbound buffer/writability là các cơ chế liên quan nhưng khác nhau.
+`Channel.isWritable()` on a child/parent stream reflects write/backpressure state per the Netty implementation, yet does not prove the peer received the response or finished processing the stream. HTTP/2 flow-control windows and TCP outbound buffers/writability are related but distinct mechanisms.
 
-Không đợi bằng `Future.sync()`, `Thread.sleep()` hay vòng `while (!ch.isWritable())` trong EventLoop. Phối hợp `channelWritabilityChanged`, listener và bounded queues; khi capacity trở lại mới tiếp tục producer. Nếu dùng `AUTO_READ=false`, phải có đường bật lại đọc và test ảnh hưởng tới flow-control.
+Do not wait using `Future.sync()`, `Thread.sleep()`, or `while (!ch.isWritable())` loops in the EventLoop. Coordinate `channelWritabilityChanged`, listeners, and bounded queues; resume producers only when capacity returns. If using `AUTO_READ=false`, ensure a path to re-enable reads and test its effect on flow control.
 
-### 11.3. Tránh stream starvation
+### 11.3. Avoiding Stream Starvation
 
-Stream A upload không ngừng có thể chiếm CPU, disk, memory và connection window, ảnh hưởng stream B dù frame-level interleaving được phép. Thiết kế per-stream quotas, deadlines và fair scheduling; theo dõi cả tài nguyên **per-connection** và **global**.
+Stream A uploading continuously can consume CPU, disk, memory, and the connection window, starving stream B even though frame-level interleaving is allowed. Design per-stream quotas, deadlines, and fair scheduling; monitor resources both **per-connection** and **globally**.
 
-`maxConcurrentStreams` được trao đổi trong SETTINGS không phải “mỗi stream sẽ luôn nhận đủ CPU”. Một stream hoạt động lâu có thể khiến service trở nên quá tải nếu không có limits về body/duration/rate.
+`maxConcurrentStreams` exchanged in SETTINGS does not mean "every stream will always get enough CPU." A long-lived active stream can overload a service if body/duration/rate limits are absent.
 
-### 11.4. Frame và ByteBuf ownership
+### 11.4. Frame and ByteBuf Ownership
 
-`Http2DataFrame` chứa `ByteBuf` và là reference-counted. Với handler:
+`Http2DataFrame` holds a `ByteBuf` and is reference-counted. With a handler:
 
 ```java
 public final class DataObserver
@@ -679,26 +679,26 @@ public final class DataObserver
             Http2DataFrame data = (Http2DataFrame) frame;
             ByteBuf bytes = data.content();
 
-            // Dùng bytes ngay trong callback.
+            // Use bytes immediately in callback.
             recordBytes(bytes.readableBytes());
         }
     }
 }
 ```
 
-Trong `SimpleChannelInboundHandler` mặc định, inbound frame được chấp nhận sẽ được auto-release sau callback. Nếu muốn lưu/chuyển DATA sang worker async, **copy** hoặc `retain()` trước khi callback kết thúc, rồi release mỗi reference đúng một lần khi operation hoàn tất, bị cancel, timeout hoặc Channel đóng.
+In `SimpleChannelInboundHandler` by default, accepted inbound frames are auto-released after the callback. If you need to store/forward DATA to an async worker, **copy** or `retain()` before the callback ends, then release each reference exactly once when the operation finishes, cancels, times out, or the Channel closes.
 
-Nếu dùng `ChannelInboundHandlerAdapter`, bạn phải chuyển tiếp với `ctx.fireChannelRead(frame)` hoặc consume và release message theo ownership. Không vừa forward frame vừa tự release nó (trừ khi có reference mới được retain và ownership rõ).
+If using `ChannelInboundHandlerAdapter`, you must forward with `ctx.fireChannelRead(frame)` or consume and release the message according to ownership. Do not both forward a frame and release it (unless a new reference was retained with clear ownership).
 
-**Đừng tự phát WINDOW_UPDATE vô hạn để “mở van”** khi application queue đang đầy. Việc trả flow-control credit cần phù hợp cách Netty quản lý DATA consumption và event processing; chỉ custom flow controller nếu thực sự hiểu contract của codec/transport version đang dùng.
+**Do not emit unlimited `WINDOW_UPDATE` frames to "open the valve"** while the application queue is full. Returning flow-control credit should match how Netty manages DATA consumption and event processing; only write a custom flow controller if you thoroughly understand the codec/transport contract for your version.
 
-## 12. Client HTTP/2: tạo stream mới trên connection đã sẵn sàng
+## 12. HTTP/2 Client: Creating New Streams on a Ready Connection
 
-### 12.1. Một connection, nhiều logical operations
+### 12.1. One Connection, Multiple Logical Operations
 
-Client có thể duy trì một parent TCP/TLS Channel, hoàn tất ALPN, HTTP/2 preface/SETTINGS và có `Http2FrameCodec` + `Http2MultiplexHandler`. Mỗi logical operation mở một `Http2StreamChannel` mới trên **cùng parent connection**, thay vì `Bootstrap.connect()` cho mọi request.
+A client can maintain one parent TCP/TLS Channel, finish ALPN, HTTP/2 preface/SETTINGS, and have `Http2FrameCodec` + `Http2MultiplexHandler` installed. Each logical operation opens a new `Http2StreamChannel` on **the same parent connection** instead of calling `Bootstrap.connect()` per request.
 
-Số lượng streams đồng thời vẫn phải tuân thủ SETTINGS của peer, flow-control windows, client-side concurrency cap và tổng memory budget. Một connection bị GOAWAY/đóng không thể tiếp tục nhận streams mới như connection healthy.
+Concurrent stream count must still obey peer SETTINGS, flow-control windows, client-side concurrency caps, and overall memory budgets. A connection that has received GOAWAY/closed can no longer accept new streams as a healthy connection.
 
 ### 12.2. Http2StreamChannelBootstrap
 
@@ -745,35 +745,35 @@ public final class H2ClientStreams {
         });
     }
 
-    // ClientStreamResponseHandler và các hàm report...
-    // là thành phần ứng dụng, không có sẵn trong Netty.
+    // ClientStreamResponseHandler and report... methods
+    // are application components, not built into Netty.
 }
 ```
 
-Đây là **đoạn minh họa**, không phải client tự chạy đầy đủ. Parent cần đã negotiated h2 và cài multiplexer. Handler client phải nhận response `:status`, tổng DATA, END_STREAM/trailers; nếu stream bị reset hoặc timeout, hoàn tất promise lỗi và dọn state.
+This is an **illustrative snippet**, not a complete standalone runnable client. The parent must already have negotiated h2 and installed the multiplexer. The client handler must receive response `:status`, accumulate DATA, END_STREAM/trailers; if the stream resets or times out, fail the promise and clean up state.
 
-`open()` là bất đồng bộ. Không gọi `sync()` hoặc `Future.get()` bên trong EventLoop để chờ stream. Nếu server GOAWAY hoặc max concurrent streams đã đạt, thao tác có thể thất bại; application cần xử lý thay vì retry liên tục không giới hạn.
+`open()` is asynchronous. Never call `sync()` or `Future.get()` inside the EventLoop to wait for a stream. If the server sent GOAWAY or max concurrent streams was reached, the operation may fail; the application must handle it rather than retrying infinitely in a tight loop.
 
-### 12.3. POST với body và trailer
+### 12.3. POST with Body and Trailers
 
-GET không body có thể gửi một HEADERS frame với `END_STREAM=true`. POST có body thường gửi HEADERS `END_STREAM=false`, các DATA frames, rồi DATA cuối `END_STREAM=true` hoặc trailing HEADERS kết thúc stream.
+A bodyless GET can send a single HEADERS frame with `END_STREAM=true`. A POST with body typically sends HEADERS `END_STREAM=false`, DATA frames, then a final DATA frame with `END_STREAM=true` or trailing HEADERS ending the stream.
 
-Không gửi `END_STREAM=true` ở HEADERS đầu nếu còn dự định gửi DATA. Không dùng `Transfer-Encoding: chunked` như HTTP/1.1: ranh giới body HTTP/2 được xác định bởi frame và END_STREAM.
+Do not send `END_STREAM=true` on the initial HEADERS if you still intend to send DATA. Do not use `Transfer-Encoding: chunked` like HTTP/1.1: HTTP/2 body boundaries are defined by frames and END_STREAM.
 
-### 12.4. Correlation và client request deadlines
+### 12.4. Correlation and Client Request Deadlines
 
-Trong stream-child model, Netty định tuyến response frames về đúng stream Channel; application vẫn phải có **một promise, deadline và cancellation policy riêng cho mỗi stream**. Nếu dùng parent-only frame handler, phải correlate theo `Http2FrameStream`/stream ID.
+In the stream-child model, Netty routes response frames back to the right stream Channel; the application must still maintain **a separate promise, deadline, and cancellation policy for each stream**. If using a parent-only frame handler, correlate by `Http2FrameStream`/stream ID.
 
-Retry một stream bị reset cần xét idempotency. Stream ID chỉ là routing identifier trong connection, không chứng minh backend chưa xử lý side effect.
+Retrying a reset stream requires considering idempotency. A stream ID is only a connection-scoped routing identifier, not proof the backend did not execute side effects.
 
-## 13. Chuyển stream frames sang HTTP object model khi cần
+## 13. Converting Stream Frames to the HTTP Object Model When Needed
 
-### 13.1. Adapter dành cho child stream pipeline
+### 13.1. Adapter for the Child Stream Pipeline
 
-Một số ứng dụng muốn dùng lại handler nhận `HttpRequest`/`HttpContent`/`FullHttpRequest` như HTTP/1.1. Netty cung cấp `Http2StreamFrameToHttpObjectCodec` để chuyển đổi giữa **stream frames** và HTTP objects khi đặt đúng chỗ trong child stream pipeline.
+Some applications want to reuse handlers expecting `HttpRequest`/`HttpContent`/`FullHttpRequest` as in HTTP/1.1. Netty provides `Http2StreamFrameToHttpObjectCodec` to convert between **stream frames** and HTTP objects when placed properly inside the child stream pipeline.
 
 ```java
-// Trong ChannelInitializer của Http2MultiplexHandler:
+// Inside Http2MultiplexHandler's ChannelInitializer:
 streamChannel.pipeline()
     .addLast("h2-to-http-object",
         new Http2StreamFrameToHttpObjectCodec(true))
@@ -783,28 +783,28 @@ streamChannel.pipeline()
         new SmallFullRequestHandler());
 ```
 
-`HttpObjectAggregator` có thể làm việc trên `HttpObject` do adapter phát ra. **Không** đặt aggregator trực tiếp sau `Http2FrameCodec` ở parent rồi nghĩ nó sẽ tự nhận `Http2DataFrame`.
+`HttpObjectAggregator` works on `HttpObject` emitted by the adapter. Do **not** place the aggregator directly after `Http2FrameCodec` on the parent expecting it to accept `Http2DataFrame`.
 
-### 13.2. Giới hạn khi dùng adapter
+### 13.2. Adapter Limitations
 
-- `SmallFullRequestHandler` là class application cần cài, không phải API Netty.
-- Mapping `:authority`, `:status`, trailers và headers khác HTTP/1.1 có thể cần validation riêng.
-- Aggregator giữ body trong memory, nên `maxContentLength` phải kết hợp max concurrent streams và budget toàn server.
-- Với upload lớn, ưu tiên xử lý từng DATA/HttpContent chunk và backpressure.
-- Không phục hồi HTTP/1.1 hop-by-hop headers hoặc `Transfer-Encoding: chunked` trên wire HTTP/2 chỉ vì ứng dụng dùng API HTTP objects.
-- Codec adapter không thay authentication, route validation hay consistency của `content-length`.
+- `SmallFullRequestHandler` is an application class you must implement, not a Netty API.
+- Mapping `:authority`, `:status`, trailers, and non-HTTP/1.1 headers may need custom validation.
+- The aggregator buffers bodies in memory, so `maxContentLength` must be weighed against max concurrent streams and server-wide budgets.
+- For large uploads, prefer processing individual DATA/HttpContent chunks with backpressure.
+- Do not reintroduce HTTP/1.1 hop-by-hop headers or `Transfer-Encoding: chunked` onto the HTTP/2 wire just because the application uses HTTP object APIs.
+- The codec adapter does not replace authentication, route validation, or `content-length` consistency checks.
 
-### 13.3. Khi nào nên dùng frame API trực tiếp?
+### 13.3. When to Use the Frame API Directly?
 
-Frame API hữu ích khi cần kiểm soát streaming, trailers, stream resets/GOAWAY, flow-control behavior và custom protocol; adapter tiện cho migration từ HTTP/1.1 hoặc service nhỏ. Chọn theo correctness, memory budget và khả năng test, không mặc định “mọi stream phải aggregate”.
+The frame API is useful when you need control over streaming, trailers, stream resets/GOAWAY, flow-control behavior, and custom protocols; the adapter is convenient for migrating from HTTP/1.1 or small services. Choose based on correctness, memory budget, and testability, rather than assuming "every stream must aggregate."
 
-## 14. Kiểm thử frame handlers bằng EmbeddedChannel
+## 14. Testing Frame Handlers with EmbeddedChannel
 
-### 14.1. Phân biệt test stream-handler với test wire-codec
+### 14.1. Distinguish Stream-Handler Tests from Wire-Codec Tests
 
-Ở mức stream handler, có thể dùng `EmbeddedChannel(new HealthStreamHandler())` và truyền Java `Http2HeadersFrame`/`Http2DataFrame` trực tiếp. Test kiểu này xác minh request routing, response END_STREAM, state và ownership.
+At the stream handler level, you can use `EmbeddedChannel(new HealthStreamHandler())` and feed Java `Http2HeadersFrame`/`Http2DataFrame` directly. This kind of test verifies request routing, response END_STREAM, state, and ownership.
 
-Ở mức connection codec, inbound thực là **binary HTTP/2 bytes**, preface/SETTINGS và HPACK; không thể chứng minh codec hoạt động đúng bằng cách đưa một Java `Http2HeadersFrame` vào inbound của `Http2FrameCodec` rồi coi nó là wire frame. Phần đó cần codec-level harness hoặc loopback integration.
+At the connection codec level, real inbound data is **binary HTTP/2 bytes**, preface/SETTINGS, and HPACK; you cannot prove the codec works by feeding a Java `Http2HeadersFrame` into the inbound side of `Http2FrameCodec` and treating it as a wire frame. That requires a codec-level harness or loopback integration.
 
 ### 14.2. JUnit 5: HEADERS → HEADERS + DATA
 
@@ -898,9 +898,9 @@ class HealthStreamHandlerTest {
 }
 ```
 
-Trong test, một `EmbeddedChannel` đại diện cho handler pipeline của **một stream**, không phải một TCP socket/HTTP2 connection đã negotiated ALPN. Outbound frames lấy từ `readOutbound` cần release nếu là reference-counted.
+In the test, one `EmbeddedChannel` represents the handler pipeline of **one stream**, not a TCP socket/HTTP2 connection with negotiated ALPN. Outbound frames pulled via `readOutbound` must be released if they are reference-counted.
 
-### 14.3. JUnit 5: DATA auto-release khi handler consume
+### 14.3. JUnit 5: DATA Auto-Release When Consumed by Handler
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -918,7 +918,7 @@ class Http2DataOwnershipTest {
             Unpooled.wrappedBuffer(new byte[] {1, 2, 3}), true);
 
         try {
-            // DATA xuất hiện trước HEADERS request: protocol error.
+            // DATA appears before request HEADERS: protocol error.
             ch.writeInbound(inbound);
             assertEquals(0, inbound.refCnt());
 
@@ -937,9 +937,9 @@ class Http2DataOwnershipTest {
 }
 ```
 
-`SimpleChannelInboundHandler<Http2StreamFrame>` mặc định auto-release accepted frames sau callback. Nếu chuyển `data.content()` sang worker async, phải copy hoặc retain trước khi callback kết thúc và release đúng lúc. Một `DefaultHttp2DataFrame` lấy ra từ outbound queue cũng cần release sau khi test dùng xong.
+`SimpleChannelInboundHandler<Http2StreamFrame>` auto-releases accepted frames after the callback by default. If passing `data.content()` to an async worker, copy or retain before the callback finishes and release at the right time. A `DefaultHttp2DataFrame` pulled from the outbound queue also needs releasing after the test finishes using it.
 
-### 14.4. State isolation của hai stream
+### 14.4. State Isolation of Two Streams
 
 ```java
 EmbeddedChannel a = new EmbeddedChannel(new HealthStreamHandler());
@@ -954,183 +954,181 @@ try {
 }
 ```
 
-Cách kiểm thử này chứng minh handler instances riêng, **không** chứng minh `Http2MultiplexHandler` thực sự route theo stream IDs. Cần integration test với parent `Http2FrameCodec`/`Http2MultiplexHandler` để kiểm chứng routing, preface và connection-level control frames.
+This test proves separate handler instances, **not** that `Http2MultiplexHandler` actually routes by stream IDs. You need an integration test with real parent `Http2FrameCodec`/`Http2MultiplexHandler` to verify routing, preface, and connection-level control frames.
 
-### 14.5. Ma trận integration test
+### 14.5. Integration Test Matrix
 
-| Kịch bản | Cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| TLS ALPN `h2` | Chỉ chọn H2 decoder khi protocol phù hợp. |
-| HTTP/1.1 fallback | Không đưa bytes HTTP/1.1 vào frame codec. |
-| h2c prior knowledge | Xác minh preface/SETTINGS đúng mô hình cleartext. |
-| Hai streams song song | DATA xen kẽ nhưng không trộn body/status. |
-| Request GET không body | HEADERS END_STREAM, response đúng. |
-| Upload streaming/trailers | DATA chunks + trailers, cumulative byte cap. |
-| RST_STREAM một stream | Không làm mất response của stream khác. |
-| GOAWAY | Draining, không gửi stream mới sai policy. |
-| Headers lớn | Header-list/HPACK limits và memory cap. |
-| Max concurrent streams | Admission/rejection và không leak. |
-| Flow-control slow consumer | Không phát DATA vô hạn khi peer/window chậm. |
-| Disconnect giữa frame | Cleanup timers, DATA buffers và promises. |
-| TLS handshake thất bại | Không chạy business request trước readiness. |
-## 15. Chẩn đoán lỗi theo connection, frame và stream
+| TLS ALPN `h2` | H2 decoder selected only when protocol matches. |
+| HTTP/1.1 fallback | HTTP/1.1 bytes never fed into frame codec. |
+| h2c prior knowledge | Verify preface/SETTINGS match cleartext model. |
+| Two parallel streams | Interleaved DATA without mixing body/status. |
+| Bodyless GET request | HEADERS END_STREAM, correct response. |
+| Streaming upload/trailers | DATA chunks + trailers, cumulative byte cap. |
+| RST_STREAM one stream | Does not lose another stream's response. |
+| GOAWAY | Draining, no invalid new streams sent per policy. |
+| Large headers | Header-list/HPACK limits and memory cap. |
+| Max concurrent streams | Admission/rejection and no leaks. |
+| Flow-control slow consumer | Does not emit unbounded DATA when peer/window is slow. |
+| Disconnect mid-frame | Clean up timers, DATA buffers, and promises. |
+| TLS handshake failure | No business requests run before readiness. |
+## 15. Diagnosing Errors by Connection, Frame, and Stream
 
-### 15.1. Các triệu chứng thường gặp
+### 15.1. Common Symptoms
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Likely cause | How to verify |
 | --- | --- | --- |
-| Server đóng ngay khi nhận bytes đầu | ALPN sai, h2/h2c mismatch, preface/SETTINGS lỗi. | Kiểm tra TLS negotiated protocol và H2 codec mode. |
-| HTTP/1.1 request vào frame codec | Không phân nhánh protocol đúng. | HTTPS ALPN hoặc h2c upgrade/prior-knowledge rõ ràng. |
-| Không nhận `FullHttpRequest` | `Http2FrameCodec` phát frame objects, không tự HTTP objects. | Dùng child adapter hoặc stream handler. |
-| Response A sang stream B | Shared mutable state hoặc gán sai stream ở parent. | Kiểm tra child handler instances và `frame.stream()`. |
-| Chỉ thấy HEADERS, không thấy body | Không xử lý DATA, END_STREAM/trailers. | Test stream state machine. |
-| Client END_STREAM khiến server không phản hồi | Nhầm remote half-close với full-close. | Theo dõi lifecycle hai hướng. |
-| Một stream lỗi làm tất cả requests mất | Đóng parent TCP thay vì reset stream. | Dùng stream-local error policy khi có thể. |
-| DATA write chờ rất lâu | Cạn stream hoặc connection flow-control window. | Đo WINDOW_UPDATE, data consumption, writability. |
-| Memory tăng theo số streams | Unbounded DATA retention, headers, pending tasks. | Body limit + stream/global quotas + reference count. |
-| Headers ngắn trên wire nhưng decode lớn | HPACK/header-list expansion. | Giới hạn decoded headers và HPACK resources. |
-| `IllegalReferenceCountException` | Handler giữ DATA ByteBuf sau auto-release. | Copy/retain, release đúng đường lifecycle. |
-| HTTP/2 header violation | Pseudo-header sai hoặc hop-by-hop HTTP/1.1 header. | Validate protocol metadata, update library. |
-| Không thể mở stream mới | GOAWAY, max concurrent streams hoặc connection close. | Kiểm tra settings và close reason. |
-| EventLoop lag | Blocking business work trong stream handler. | Bounded async offload, EventLoop latency. |
-| Unit test pass nhưng real client fail | Chưa test preface/SETTINGS/TLS/codec wire-level. | Loopback HTTP/2 integration. |
+| Server closes immediately on first bytes | Wrong ALPN, h2/h2c mismatch, preface/SETTINGS error. | Check TLS negotiated protocol and H2 codec mode. |
+| HTTP/1.1 request enters frame codec | Missing protocol branching. | Explicit HTTPS ALPN or h2c upgrade/prior-knowledge. |
+| `FullHttpRequest` never received | `Http2FrameCodec` emits frame objects, not HTTP objects. | Use child adapter or stream handler. |
+| Response A goes to stream B | Shared mutable state or wrong stream assigned on parent. | Check child handler instances and `frame.stream()`. |
+| HEADERS seen, body missing | Not handling DATA, END_STREAM/trailers. | Test stream state machine. |
+| Client END_STREAM stops server from responding | Confusing remote half-close with full-close. | Track bidirectional lifecycle. |
+| One stream error kills all requests | Closing parent TCP instead of resetting stream. | Use stream-local error policy when possible. |
+| DATA write waits very long | Exhausted stream or connection flow-control window. | Measure WINDOW_UPDATE, data consumption, writability. |
+| Memory grows with stream count | Unbounded DATA retention, headers, pending tasks. | Body limits + stream/global quotas + reference counting. |
+| Short wire headers decode huge | HPACK/header-list expansion. | Cap decoded headers and HPACK resources. |
+| `IllegalReferenceCountException` | Handler holds DATA ByteBuf after auto-release. | Copy/retain, release on right lifecycle path. |
+| HTTP/2 header violation | Invalid pseudo-header or HTTP/1.1 hop-by-hop header. | Validate protocol metadata, update library. |
+| Cannot open new stream | GOAWAY, max concurrent streams, or connection closed. | Check settings and close reason. |
+| EventLoop lag | Blocking business work inside stream handler. | Bounded async offload, EventLoop latency. |
+| Unit tests pass but real client fails | Wire-level preface/SETTINGS/TLS/codec untested. | Loopback HTTP/2 integration. |
 
-### 15.2. Debug theo đúng tầng
+### 15.2. Debug at the Right Layer
 
-1. **TCP/TLS:** connected, handshake và ALPN `h2` thành công?
-2. **HTTP/2 connection:** preface/SETTINGS đúng; codec server/client mode chính xác?
-3. **Frame:** HEADERS/DATA/CONTINUATION, flags, stream ID hợp lệ?
+1. **TCP/TLS:** connected, handshake, and ALPN `h2` succeeded?
+2. **HTTP/2 connection:** preface/SETTINGS valid; server/client codec mode accurate?
+3. **Frame:** HEADERS/DATA/CONTINUATION, flags, stream ID valid?
 4. **Stream lifecycle:** request END_STREAM, response END_STREAM, reset/GOAWAY?
 5. **Flow control:** connection window, stream window, outbound queue, peer consumption?
 6. **Application:** authentication, route, body cap, deadline, response completion?
 7. **Resources:** HPACK/header decode CPU, retained ByteBuf, worker queue, EventLoop lag?
 
-Không gọi mọi stream timeout là lỗi mạng: thiếu xử lý END_STREAM, flow-control cạn hoặc EventLoop bị block đều có thể làm stream đứng mà TCP vẫn đang mở.
+Do not call every stream timeout a network error: missing END_STREAM handling, exhausted flow control, or a blocked EventLoop can all stall a stream while TCP remains open.
 
-## 16. Bảo mật, giới hạn tài nguyên và shutdown
+## 16. Security, Resource Limits, and Shutdown
 
-### 16.1. Giới hạn ở nhiều tầng
+### 16.1. Multi-Layered Limits
 
-Một HTTP/2 connection có thể bị lạm dụng bằng rất nhiều stream creations/resets, HEADERS, HPACK expansion, CONTINUATION sequences, SETTINGS/PING floods, body payloads lớn hoặc slow streams. Giới hạn nào cũng có phạm vi riêng:
+An HTTP/2 connection can be abused via rapid stream creations/resets, HEADERS, HPACK expansion, CONTINUATION sequences, SETTINGS/PING floods, huge body payloads, or slow streams. Every limit has its own scope:
 
-| Tầng | Ví dụ limit | Điều không được nhầm |
+| Layer | Example limit | What not to confuse it with |
 | --- | --- | --- |
-| TCP/TLS | Max connections/handshake deadline | Không giới hạn số streams đang mở. |
-| Framing | Max frame size/protocol validation | Max frame không phải max body. |
-| Headers | Header-list và HPACK dynamic table bounds | Compressed bytes không là decoded bytes. |
-| Streams | Concurrent stream cap/admission | SETTINGS không tự bảo vệ tổng heap. |
-| Flow control | Stream/connection windows | Không thay queue/memory quotas. |
-| Payload | Per-stream cumulative bytes + schema | Một DATA frame nhỏ vẫn có thể thuộc body cực lớn. |
-| Time | Header/body/stream deadlines | Read idle timeout khác overall deadline. |
-| Executor | Bounded tasks và cancellation | Không block EventLoop. |
-| Outbound | Write watermarks, queue budget | Không write vô hạn khi peer chậm. |
-| Global | User/tenant/IP quotas, circuit breakers | Một connection có thể chứa nhiều operations. |
+| TCP/TLS | Max connections/handshake deadline | Does not limit open stream count. |
+| Framing | Max frame size/protocol validation | Max frame is not max body. |
+| Headers | Header-list and HPACK dynamic table bounds | Compressed bytes are not decoded bytes. |
+| Streams | Concurrent stream cap/admission | SETTINGS alone does not protect total heap. |
+| Flow control | Stream/connection windows | Does not replace queue/memory quotas. |
+| Payload | Per-stream cumulative bytes + schema | A small DATA frame can still belong to a massive body. |
+| Time | Header/body/stream deadlines | Read idle timeout differs from overall deadline. |
+| Executor | Bounded tasks and cancellation | Do not block the EventLoop. |
+| Outbound | Write watermarks, queue budget | Do not write infinitely when peer is slow. |
+| Global | User/tenant/IP quotas, circuit breakers | One connection can carry many operations. |
 
-`SETTINGS_MAX_CONCURRENT_STREAMS` và `maxHeaderListSize` là protocol settings/limit có semantics phụ thuộc hướng và phiên bản; cần xác minh decoder thực thi hard caps và quota application. Nếu server đã giữ body buffers của hàng trăm streams, việc hạ SETTINGS không tự giải phóng tất cả bộ nhớ đó.
+`SETTINGS_MAX_CONCURRENT_STREAMS` and `maxHeaderListSize` are protocol settings/limits whose semantics depend on direction and version; verify that the decoder enforces hard caps and application quotas. If the server already holds body buffers for hundreds of streams, lowering SETTINGS does not automatically free that memory.
 
-### 16.2. HPACK không cung cấp bảo mật
+### 16.2. HPACK Does Not Provide Security
 
-HPACK nén headers, **không mã hóa**. Khi cần confidentiality trên đường truyền, dùng TLS với certificate validation/trust policy phù hợp. Redact `authorization`, `cookie`, `set-cookie` và các headers chứa secrets trong log. Pseudo-header `:authority` không chứng minh người dùng/tenant identity.
+HPACK compresses headers; **it does not encrypt them**. When transport confidentiality is required, use TLS with proper certificate validation/trust policy. Redact `authorization`, `cookie`, `set-cookie`, and headers containing secrets in logs. The `:authority` pseudo-header does not prove user/tenant identity.
 
-### 16.3. Stream reset flood và CPU amplification
+### 16.3. Stream Reset Floods and CPU Amplification
 
-Một client có thể mở rồi reset streams liên tục; active stream count luôn thấp nhưng server vẫn tốn công decode headers, tạo child handlers, lên lịch tasks và cleanup. Vì vậy cần đo **stream creation/reset rate** ngoài concurrent streams, và có per-connection/per-origin rate controls phù hợp.
+A client can open and reset streams repeatedly; active stream count stays low while the server still spends work decoding headers, creating child handlers, scheduling tasks, and cleaning up. Hence you must measure **stream creation/reset rate** in addition to concurrent streams, and apply appropriate per-connection/per-origin rate controls.
 
-Duy trì Netty/gateway ở bản đã vá lỗi bảo mật; đừng tự thay HTTP/2 parser bằng các thao tác cắt raw ByteBuf thiếu frame validation.
+Keep Netty/gateways on security-patched versions; never replace the HTTP/2 parser with ad-hoc raw ByteBuf slicing lacking frame validation.
 
-### 16.4. Retry phải theo ngữ nghĩa nghiệp vụ
+### 16.4. Retries Must Follow Business Semantics
 
-Một RST_STREAM/GOAWAY hoặc TCP close **không tự chứng minh** server chưa thực thi yêu cầu có side effect. Với writes/transactions, dùng idempotency key, conditional update hoặc result lookup. Với reads idempotent, retry vẫn phải trong overall deadline, backoff có jitter và rate budget.
+An `RST_STREAM`/`GOAWAY` or TCP close **does not prove** the server has not executed a side-effecting request. For writes/transactions, use idempotency keys, conditional updates, or result lookups. For idempotent reads, retries must still obey an overall deadline, jittered backoff, and rate budgets.
 
-### 16.5. Graceful shutdown
+### 16.5. Graceful Shutdown
 
-Một service HTTP/2 có thể:
+An HTTP/2 service can:
 
-1. Ngừng nhận logical operations mới hoặc chuyển sang draining.
-2. Phát GOAWAY bằng cơ chế HTTP/2/Netty phù hợp với connection state.
-3. Cho streams đã được chấp nhận hoàn tất trong bounded grace period.
-4. Fail/cancel operations quá deadline; release buffers, promises và timers.
-5. Đóng parent TCP connection và shutdown EventLoopGroup sau khi cleanup.
+1. Stop accepting new logical operations or enter draining mode.
+2. Emit GOAWAY using the HTTP/2/Netty mechanism appropriate to connection state.
+3. Let already-accepted streams complete within a bounded grace period.
+4. Fail/cancel operations past the deadline; release buffers, promises, and timers.
+5. Close parent TCP connections and shut down EventLoopGroups after cleanup.
 
-GOAWAY là tín hiệu protocol, **không tự drain business worker queues**. Không tự điền last-stream-ID không phản ánh stream state. Đóng child stream khác với đóng parent TCP Channel đang chở nhiều streams.
+GOAWAY is a protocol signal; **it does not automatically drain business worker queues**. Do not supply a hardcoded `last-stream-ID` that fails to reflect stream state. Closing a child stream differs from closing a parent TCP Channel carrying many streams.
 
-### 16.6. Metrics cần có
+### 16.6. Essential Metrics
 
 - HTTP/2 TCP connections, ALPN negotiation failures, connection close reasons.
-- Active/new/completed streams và stream creations/resets per second.
-- Request latency p50/p95/p99; resets theo error codes; GOAWAY reasons.
-- DATA bytes/body size per stream; decoded header list sizes và HPACK failures.
+- Active/new/completed streams and stream creations/resets per second.
+- Request latency p50/p95/p99; resets by error code; GOAWAY reasons.
+- DATA bytes/body size per stream; decoded header list sizes and HPACK failures.
 - Flow-control stalls, WINDOW_UPDATE behavior, writable transitions.
-- Queued outbound bytes, allocator heap/direct usage, RSS và cgroup memory.
+- Queued outbound bytes, allocator heap/direct usage, RSS, and cgroup memory.
 - Bounded worker queue depth, cancellation/deadline counts, EventLoop lag.
 
-Tránh metric labels theo raw user-controlled `:path`, stream IDs hoặc Authorization header, vì cardinality sẽ tăng không kiểm soát.
+Avoid metric labels with raw user-controlled `:path`, stream IDs, or Authorization headers, as cardinality will explode uncontrollably.
 
-## 17. Bài thực hành
+## 17. Lab Exercises
 
-### 17.1. Lab A — HEADERS, DATA và END_STREAM
+### 17.1. Lab A — HEADERS, DATA, and END_STREAM
 
-Gửi GET không body (HEADERS END_STREAM=true), POST có HEADERS + nhiều DATA, và request kết thúc bằng trailers HEADERS END_STREAM=true. Viết state machine chỉ hoàn tất operation khi đúng end marker, không khi thấy HEADERS đầu.
+Send a bodyless GET (HEADERS END_STREAM=true), a POST with HEADERS + multiple DATA frames, and a request ending with trailer HEADERS END_STREAM=true. Write a state machine that completes the operation only on the proper end marker, never on initial HEADERS.
 
-### 17.2. Lab B — hai streams đồng thời
+### 17.2. Lab B — Two Concurrent Streams
 
-Dùng h2-capable client gửi hai requests trên cùng TCP connection. Cho server response frames xen kẽ; xác minh không trộn body, status và pending futures. Thử parent-frame handler dùng map theo stream, rồi so sánh child stream handler qua multiplexer.
+Use an h2-capable client to send two requests on the same TCP connection. Have the server interleave response frames; verify bodies, statuses, and pending futures do not mix. Try a parent-frame handler using a per-stream map, then compare with child stream handlers via the multiplexer.
 
-### 17.3. Lab C — body cap và flow control
+### 17.3. Lab C — Body Cap and Flow Control
 
-Đặt limit 1 MiB mỗi stream, nhiều DATA frames 16 KiB. Cho một stream vượt cap rồi reset hoặc trả HTTP error theo policy; stream còn lại vẫn hoạt động. Đo resource quota toàn connection và EventLoop latency khi peer đọc chậm.
+Set a 1 MiB per-stream limit with multiple 16 KiB DATA frames. Have one stream exceed the cap and get reset or receive an HTTP error per policy; the remaining stream keeps working. Measure connection-wide resource quotas and EventLoop latency with a slow-reading peer.
 
-### 17.4. Lab D — TLS ALPN và h2c
+### 17.4. Lab D — TLS ALPN and h2c
 
-Dựng listener TLS/ALPN h2, xác minh codec chỉ cài khi chọn h2 thành công. Tách listener h2c prior-knowledge để thấy preface khác HTTP/1.1 upgrade. Không đưa HTTP/1.1 raw bytes vào H2 decoder.
+Stand up a TLS/ALPN h2 listener, verifying the codec is installed only when h2 is selected. Separate an h2c prior-knowledge listener to observe how its preface differs from HTTP/1.1 upgrade. Never feed raw HTTP/1.1 bytes into the H2 decoder.
 
-### 17.5. Lab E — reset/GOAWAY/retry
+### 17.5. Lab E — Reset/GOAWAY/Retry
 
-Mô phỏng RST_STREAM và GOAWAY khi request vẫn in-flight. Với read-only request, thử bounded retry; với write có side effect, yêu cầu idempotency key hoặc xác minh kết quả trước khi retry.
+Simulate RST_STREAM and GOAWAY while requests are in flight. For read-only requests, test bounded retries; for side-effecting writes, require idempotency keys or result verification before retrying.
 
-### 17.6. Lab F — adapter sang HTTP object
+### 17.6. Lab F — Adapter to HTTP Objects
 
-Thử `Http2StreamFrameToHttpObjectCodec` và `HttpObjectAggregator` trong child stream pipeline, rồi so sánh với `Http2StreamFrame` handler: body retention, trailers, status mapping, code complexity và time-to-first-byte.
+Try `Http2StreamFrameToHttpObjectCodec` and `HttpObjectAggregator` inside the child stream pipeline, then compare against an `Http2StreamFrame` handler: body retention, trailers, status mapping, code complexity, and time-to-first-byte.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. HTTP/2 frame khác HTTP request/response thế nào?
-2. Một HTTP/2 TCP connection chở bao nhiêu streams và phụ thuộc giới hạn nào?
-3. HTTP/2 frame header trên wire dài bao nhiêu byte?
-4. Vì sao một TCP read không tương đương một frame hoàn chỉnh?
-5. Stream ID có phạm vi unique nào? Client-initiated streams thường mang ID lẻ hay chẵn?
-6. `Http2FrameCodecBuilder.forServer()` và `forClient()` khác nhau ra sao?
-7. `Http2FrameCodec` xử lý bytes/frames theo chiều inbound/outbound như thế nào?
-8. Vì sao `Http2FrameCodec` không tự tạo `FullHttpRequest`?
-9. `Http2MultiplexHandler` giúp business handler isolation ra sao?
-10. Child stream Channel có phải một TCP socket riêng không?
-11. Không dùng multiplexer thì cần map state theo đối tượng nào?
-12. HEADERS/DATA và SETTINGS/GOAWAY khác nhau về phạm vi?
-13. `END_STREAM` có cùng nghĩa `END_HEADERS` không?
-14. HEADERS với END_STREAM=true có thể biểu diễn request nào?
-15. Vì sao server còn gửi response sau khi client END_STREAM?
-16. Trailers có thể kết thúc stream không?
-17. RST_STREAM có nhất thiết đóng toàn connection không?
-18. GOAWAY thay đổi policy mở streams mới ra sao?
-19. Pseudo-headers nào thay HTTP/1.1 request-line?
-20. HPACK có thể tăng chi phí CPU/memory dù wire nhỏ không?
-21. `:authority` có tự bảo đảm authorization/tenant isolation không?
-22. Max frame size có phải body size cap không?
-23. Có `content-length` trên HTTP/2 thì cần kiểm tra gì?
-24. Flow-control stream window và connection window khác nhau ra sao?
-25. Vì sao không tự gửi WINDOW_UPDATE vô hạn?
-26. `SslHandler` và ALPN nằm ở đâu so với frame codec?
-27. HTTP/2 over TLS, h2c prior knowledge và HTTP/1.1 Upgrade khác nhau thế nào?
-28. Khi nào nên dùng `Http2StreamFrameToHttpObjectCodec`?
-29. `Http2DataFrame` được auto-release trong trường hợp nào?
-30. Muốn xử lý DATA bất đồng bộ cần copy/retain/release thế nào?
-31. Vì sao không đợi `Future.sync()` trong EventLoop?
-32. Request timeout có luôn là lỗi TCP không?
-33. Retry sau GOAWAY có tự an toàn với thanh toán/transaction không?
-34. EmbeddedChannel test stream handler có kiểm chứng preface/SETTINGS không?
-35. Vì sao giới hạn concurrent streams không đủ phòng rapid-reset flood?
-36. Những metrics nào cần quan sát khi HTTP/2 bị chậm dưới tải cao?
+1. How does an HTTP/2 frame differ from an HTTP request/response?
+2. How many streams does one HTTP/2 TCP connection carry, and what limits apply?
+3. How many bytes long is an HTTP/2 frame header on the wire?
+4. Why does a single TCP read not equal one complete frame?
+5. What uniqueness scope does a stream ID have? Do client-initiated streams normally carry odd or even IDs?
+6. How do `Http2FrameCodecBuilder.forServer()` and `forClient()` differ?
+7. How does `Http2FrameCodec` process inbound/outbound bytes and frames?
+8. Why does `Http2FrameCodec` not automatically produce `FullHttpRequest`?
+9. How does `Http2MultiplexHandler` help isolate business handlers?
+10. Is a child stream Channel a separate TCP socket?
+11. Without the multiplexer, what object must you map state by?
+12. How do HEADERS/DATA and SETTINGS/GOAWAY differ in scope?
+13. Does `END_STREAM` mean the same thing as `END_HEADERS`?
+14. Which request can HEADERS with `END_STREAM=true` represent?
+15. Why can a server still send a response after client END_STREAM?
+16. Can trailers end a stream?
+17. Does RST_STREAM necessarily close the entire connection?
+18. How does GOAWAY change the policy for opening new streams?
+19. Which pseudo-headers replace the HTTP/1.1 request-line?
+20. Can HPACK increase CPU/memory cost even when wire bytes are small?
+21. Does `:authority` by itself guarantee authorization/tenant isolation?
+22. Is max frame size a body size cap?
+23. If `content-length` is present in HTTP/2, what must be checked?
+24. How do flow-control stream window and connection window differ?
+25. Why should you not blindly emit infinite WINDOW_UPDATEs?
+26. Where do `SslHandler` and ALPN sit relative to the frame codec?
+27. How do HTTP/2 over TLS, h2c prior knowledge, and HTTP/1.1 Upgrade differ?
+28. When should `Http2StreamFrameToHttpObjectCodec` be used?
+29. Under what condition is `Http2DataFrame` auto-released?
+30. How must you copy/retain/release DATA when processing asynchronously?
+31. Why must you not wait on `Future.sync()` inside the EventLoop?
+32. Is a request timeout always a TCP error?
+33. Is retrying after GOAWAY automatically safe for payments/transactions?
+34. Does an EmbeddedChannel stream handler test verify preface/SETTINGS?
+35. Why is limiting concurrent streams insufficient to stop a rapid-reset flood?
+36. Which metrics should be watched when HTTP/2 slows down under heavy load?
 
-**Kết luận:** `Http2FrameCodec` quản lý binary HTTP/2 frames ở cấp **một connection**, chuyển bytes thành `Http2Frame` và ngược lại. `Http2MultiplexHandler` tách stream-specific frames thành các `Http2StreamChannel` riêng để quản lý state/cleanup theo stream; tất cả vẫn chia sẻ TCP/TLS, connection SETTINGS và flow control. Thiết kế đúng cần hiểu HEADERS, DATA, END_STREAM, RST_STREAM, GOAWAY, pseudo-headers/HPACK, ALPN, body limits, `ByteBuf` ownership và bounded async work; kiểm thử bằng cả `EmbeddedChannel` và HTTP/2 integration tests.
-
-
+**Conclusion:** `Http2FrameCodec` manages binary HTTP/2 frames at **the connection level**, translating bytes into `Http2Frame` and back. `Http2MultiplexHandler` separates stream-specific frames into individual `Http2StreamChannel`s for per-stream state/cleanup; all still share TCP/TLS, connection SETTINGS, and flow control. Sound design requires understanding HEADERS, DATA, END_STREAM, RST_STREAM, GOAWAY, pseudo-headers/HPACK, ALPN, body limits, `ByteBuf` ownership, and bounded async work; verify with both `EmbeddedChannel` and real HTTP/2 integration tests.

@@ -1,96 +1,96 @@
-# READONLY sau failover và máy khách giữ primary cũ
+# READONLY After Failover and Clients Holding the Old Primary
 
-Sau failover, một node từng nhận ghi có thể trở thành replica. Nếu ứng dụng Java vẫn dùng connection hoặc pool trỏ tới node đó, lệnh ghi có thể bị từ chối với lỗi `READONLY`. TCP vẫn mở, `PING` vẫn thành công và nhiều lệnh đọc vẫn hoạt động, nên một health check đơn giản có thể không phát hiện đường ghi đã sai.
+After failover, a node that previously accepted writes may become a replica. If the Java application still uses a connection or pool pointing to that node, write commands can be rejected with a `READONLY` error. TCP remains open, `PING` still succeeds, and many read commands still work, so a simple health check may fail to detect that the write path is wrong.
 
-Cách khôi phục là xác định primary hiện tại theo topology được quản lý và đưa đường ghi của client về đúng nơi. Biến replica thành writable hoặc promote tùy tiện một node chỉ để hết lỗi không sửa được vấn đề định tuyến và có thể làm dữ liệu phân kỳ.
+Recovery means identifying the current primary from the managed topology and routing the client's write path to the right place. Making a replica writable or arbitrarily promoting a node just to silence the error does not fix routing and can cause data divergence.
 
-Bài học dùng Redis 7.2 làm mốc khái niệm. Ví dụ cấu hình Spring Boot lấy dòng 3.2 với Lettuce; hành vi reconnect, topology refresh và cách bọc ngoại lệ cần được kiểm tra theo phiên bản client đang triển khai.
+This lesson uses Redis 7.2 as the conceptual baseline. Spring Boot configuration examples target the 3.2 line with Lettuce; reconnect, topology refresh, and exception-wrapping behavior must be verified against the deployed client version.
 
-## 1. Hiểu đúng phản hồi READONLY
+## 1. Understand the READONLY Response Correctly
 
-Một thông báo thường gặp:
+A common message:
 
 ```text
 READONLY You can't write against a read only replica.
 ```
 
-Nội dung chi tiết có thể khác theo phiên bản. Điều quan trọng là mã lỗi cho biết một thao tác ghi đã đi vào node hoặc đường xử lý không cho phép ghi theo vai trò hiện tại.
+Exact wording may vary by version. What matters is that the error code indicates a write operation hit a node or processing path that does not permit writes under its current role.
 
-Các khả năng cần xem xét:
+Possibilities to check:
 
-| Tình huống | Vì sao xuất hiện |
+| Situation | Why it appears |
 |---|---|
-| Primary cũ đã thành replica | Client giữ endpoint hoặc socket cũ |
-| Dùng nhầm read endpoint | Đường cấu hình chỉ phù hợp cho đọc |
-| Kết nối trực tiếp một replica | Client không dùng cơ chế khám phá primary cần thiết |
-| Pool mới vẫn lấy địa chỉ cũ | Nguồn cấu hình, DNS hoặc topology cache chưa đúng |
-| Nhiều bean/factory khác nhau | Đã sửa một client nhưng service lỗi dùng client khác |
-| Truy cập node cụ thể trong Cluster | Bỏ qua hoặc không cập nhật đúng định tuyến theo slot |
+| Old primary became a replica | Client retains old endpoint or socket |
+| Wrong read endpoint used | Configured path is only suitable for reads |
+| Connected directly to a replica | Client does not use the required primary discovery mechanism |
+| New pool still grabs old address | Configuration source, DNS, or topology cache is stale |
+| Multiple different beans/factories | One client was fixed while the failing service uses another client |
+| Accessing a specific node in Cluster | Bypassed or failed to update slot-based routing |
 
-Một lỗi ACL thiếu quyền ghi thường là `NOPERM`, không phải cùng một nguyên nhân. Một lỗi timeout cũng không tương đương với READONLY. Cần đọc phản hồi gốc qua các lớp ngoại lệ của client/Spring.
+An ACL error lacking write permission is typically `NOPERM`, not the same cause. A timeout error is also not equivalent to READONLY. Read the underlying response through the client/Spring exception layers.
 
-## 2. Timeline khiến connection cũ trở nên sai
+## 2. The Timeline That Makes Old Connections Wrong
 
 ```text
-Trước failover:
-    ứng dụng -> node A, A là primary
-    node B là replica của A
+Before failover:
+    application -> node A, A is primary
+    node B is replica of A
 
-Sau failover:
-    B được chọn làm primary
-    A quay lại hoặc được tái cấu hình thành replica của B
-    ứng dụng vẫn dùng connection/pool -> A
+After failover:
+    B is elected primary
+    A returns or is reconfigured as replica of B
+    application still uses connection/pool -> A
 
-Kết quả:
-    PING tới A có thể thành công
-    GET trên A có thể trả dữ liệu theo đường đọc
-    SET trên A bị READONLY
+Result:
+    PING to A may succeed
+    GET on A may return data on read path
+    SET on A fails with READONLY
 ```
 
-Connection biết địa chỉ vật lý mà nó đã nối tới. Vai trò của server ở địa chỉ đó có thể thay đổi trong khi địa chỉ và socket không đổi.
+A connection knows the physical address it connected to. The server's role at that address can change while the address and socket stay unchanged.
 
-Cơ chế reconnect chỉ giúp khi connection bị lỗi hoặc được làm mới theo chính sách. Nếu A vẫn hoạt động tốt như replica, một client standalone có thể không có lý do mạng để tự chuyển sang B. Nó cũng không tự biết B là primary mới nếu chưa được cấu hình cơ chế topology phù hợp.
+Reconnect mechanisms only help when a connection fails or is refreshed by policy. If A still operates fine as a replica, a standalone client may have no network reason to switch to B. Nor does it automatically learn B is the new primary unless configured with an appropriate topology mechanism.
 
-Vì vậy, “client có auto-reconnect” không có nghĩa “client tự khám phá mọi primary mới”.
+Therefore, "the client has auto-reconnect" does not mean "the client automatically discovers every new primary".
 
-## 3. Xác định node thật sự nhận lệnh
+## 3. Identify the Node Actually Receiving Commands
 
-Trước hết khoanh các request hoặc instance còn lỗi:
+First narrow down which requests or instances are still failing:
 
-- Một pod hay toàn bộ ứng dụng?
-- Chỉ đường ghi hay cả kết nối đọc?
-- Chỉ một pool/factory hay nhiều đường truy cập Redis?
-- Lỗi chỉ tồn tại trong khoảng failover hay kéo dài sau khi topology đã ổn định?
-- Endpoint ghi có đổi theo cấu hình hoặc DNS không?
+- One pod or the entire application?
+- Only the write path or read connections too?
+- Only one pool/factory or multiple Redis access paths?
+- Did errors only exist during the failover window or persist after topology stabilized?
+- Does the write endpoint change via config or DNS?
 
-Nên ghi thông tin không nhạy cảm như instance ứng dụng, tên pool, loại topology, endpoint thực tế và thời điểm nhận READONLY. Không log password hoặc URI có credential.
+Record non-sensitive information such as application instance, pool name, topology type, actual endpoint, and timestamp of READONLY. Do not log passwords or URIs with credentials.
 
-Có thể dùng connection name theo ứng dụng và instance để hỗ trợ liên hệ với server. Tên thuộc connection, không nên đổi tùy tiện theo mỗi request trên một connection dùng chung.
+You can set a connection name by application and instance to aid server-side correlation. The name belongs to the connection and should not be changed arbitrarily per request on a shared connection.
 
-Nếu chỉ xem cấu hình host trong YAML, có thể bỏ qua địa chỉ mà connection đang mở thật sự dùng. Cần nối số liệu phía client với quan sát server tương ứng, đặc biệt khi DNS hoặc topology đã thay đổi.
+Looking only at host config in YAML can miss the address an open connection actually uses. Correlate client-side metrics with server-side observations, especially after DNS or topology changes.
 
-## 4. Kiểm tra vai trò, không chỉ kiểm tra PING
+## 4. Check Role, Not Just PING
 
-Trên endpoint nghi vấn:
+On the suspect endpoint:
 
 ```redis
 ROLE
 INFO replication
 ```
 
-Cần xem nó đang là primary hay replica, theo upstream nào và tình trạng liên kết replication. Một số phản hồi hoặc field vẫn dùng từ `master`/`slave` theo giao thức tương thích, dù tài liệu dùng primary/replica.
+Inspect whether it is currently a primary or replica, which upstream it follows, and its replication link status. Some responses or fields still use `master`/`slave` for protocol compatibility, even though documentation uses primary/replica.
 
-PING chỉ kiểm tra một đường lệnh cơ bản. Nó không chứng minh connection phù hợp để ghi.
+PING only tests a basic command path. It does not prove a connection is suitable for writes.
 
-Khi cần liên hệ một connection ứng dụng cụ thể, có thể dùng thông tin client của chính connection đó và công cụ quan sát phía server với quyền phù hợp. Một lệnh ROLE qua connection quản trị tới node B không chứng minh request lỗi vừa đi tới B; nó có thể đã đi tới A.
+When needing to trace a specific application connection, use client info for that connection alongside authorized server-side observation tools. Running ROLE over an admin connection to node B does not prove the failing request went to B; it may have gone to A.
 
-Kiểm tra vai trò trước mỗi lệnh ghi cũng không tạo bảo đảm tuyệt đối. Server có thể đổi vai trò giữa hai lệnh. Vai trò là bằng chứng chẩn đoán và health, còn từng lệnh vẫn phải xử lý lỗi theo hợp đồng.
+Checking role before every write command also gives no absolute guarantee. The server can change role between two commands. Role is diagnostic and health evidence, while each command must still handle errors per contract.
 
-## 5. Đối chiếu với nguồn topology có thẩm quyền
+## 5. Cross-Check Against the Authoritative Topology Source
 
 ### 5.1. Sentinel
 
-Gửi tới Sentinel:
+Send to Sentinel:
 
 ```redis
 SENTINEL get-master-addr-by-name commerce-master
@@ -99,13 +99,13 @@ SENTINEL replicas commerce-master
 SENTINEL sentinels commerce-master
 ```
 
-Tên `commerce-master` phải đúng tên master mà Sentinel quản lý. Có thể cần đối chiếu nhiều Sentinel và trạng thái failover, không chỉ tin một kết quả cũ được lưu từ trước.
+The name `commerce-master` must match the exact master name managed by Sentinel. You may need to cross-check multiple Sentinels and failover states rather than trusting a cached prior result.
 
-Sau đó xác minh endpoint được chọn có vai trò phù hợp và truy cập được từ nơi ứng dụng Java chạy.
+Then verify the chosen endpoint has the right role and is reachable from where the Java application runs.
 
 ### 5.2. Cluster
 
-Trên Cluster:
+On Cluster:
 
 ```redis
 CLUSTER INFO
@@ -113,43 +113,43 @@ CLUSTER NODES
 CLUSTER KEYSLOT app:{order:815}:status
 ```
 
-Cần xác định chủ sở hữu slot của key đang lỗi và topology mà client đang giữ. Tùy đường lệnh và trạng thái cụm, có thể xuất hiện READONLY, MOVED, ASK hoặc lỗi kết nối liên quan.
+Identify the slot owner of the failing key and the topology held by the client. Depending on the command path and cluster state, READONLY, MOVED, ASK, or related connection errors may appear.
 
-`cluster_state` khỏe trên một node không chứng minh service đã dùng đúng cluster-aware client hoặc connection của nó đã được điều hướng đúng.
+A healthy `cluster_state` on one node does not prove the service uses a cluster-aware client or that its connections are routed properly.
 
-### 5.3. Endpoint được nền tảng quản lý
+### 5.3. Platform-Managed Endpoints
 
-Nếu dùng một write endpoint do nền tảng cung cấp, cần xem hợp đồng của endpoint đó: nó là proxy, DNS thay đổi theo primary hay một cơ chế khác. Không giả định một tên chứa chữ “redis” tự luôn trỏ đúng nơi ghi.
+If using a platform-provided write endpoint, inspect that endpoint's contract: is it a proxy, DNS updated per primary, or another mechanism? Do not assume a name containing "redis" always points to the write target.
 
-## 6. Nguyên nhân phổ biến: dùng khám phá một lần rồi giữ địa chỉ tĩnh
+## 6. Common Cause: One-Time Discovery Holding a Static Address
 
-Một ứng dụng có thể làm:
+An application might do:
 
 ```text
-lúc startup:
-    hỏi Sentinel lấy master address
-    tạo standalone pool tới địa chỉ đó
+at startup:
+    query Sentinel for master address
+    create standalone pool to that address
 
-lúc phục vụ:
-    chỉ dùng standalone pool
-    không còn theo dõi Sentinel
+while serving:
+    use standalone pool only
+    no longer monitor Sentinel
 ```
 
-Cách này có khám phá ở thời điểm khởi động nhưng không có đầy đủ vòng đời cập nhật topology. Sau failover, pool vẫn mở connection tới master cũ hoặc kết nối lại đúng địa chỉ cũ.
+This discovers at startup yet lacks the full topology update lifecycle. After failover, the pool continues opening connections to the old master or reconnecting to that same old address.
 
-Các biến thể khác:
+Other variants:
 
-- Copy IP primary hiện tại vào biến môi trường.
-- Dùng hostname của một pod Redis cụ thể thay cho endpoint theo vai trò.
-- Load balancer phân phối ghi tới cả primary và replica.
-- DNS đã thay nhưng các socket cũ còn mở.
-- Chỉ tạo lại connection mà không cập nhật nguồn endpoint.
+- Copying the current primary IP into an environment variable.
+- Using a specific Redis pod hostname instead of a role-based endpoint.
+- A load balancer distributing writes across both primary and replicas.
+- DNS already updated while old sockets remain open.
+- Recreating connections without updating the endpoint source.
 
-Đóng socket cũ rồi mở lại cùng địa chỉ replica không sửa được lỗi định tuyến. Cần sửa nguồn xác định primary hoặc sử dụng client có khả năng quản lý topology đúng mô hình.
+Closing old sockets and reopening the same replica address does not fix routing. Fix the primary resolution source or use a client capable of managing the topology properly for the model.
 
-## 7. Cấu hình Sentinel trong Spring cần đủ hai đường xác thực
+## 7. Sentinel Configuration in Spring Needs Both Auth Paths
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
 ```yaml
 spring:
@@ -170,24 +170,24 @@ spring:
         password: ${REDIS_SENTINEL_PASSWORD}
 ```
 
-Mẫu thuộc tính lấy Boot 3.2 làm mốc và chưa mô tả toàn bộ TLS của từng môi trường. Credential Sentinel và data node là các phạm vi riêng, không mặc định giống nhau.
+The property sample takes Boot 3.2 as baseline and omits environment-specific TLS settings. Sentinel credentials and data node credentials are separate scopes and do not default to being identical.
 
-Cần kiểm tra:
+Verify:
 
-- Dependency và connection factory thật sự dùng Sentinel.
-- Tên master chính xác.
-- Sentinel seed truy cập được.
-- Địa chỉ data node Sentinel trả về cũng truy cập được.
-- User, ACL và certificate phù hợp trên primary mới.
-- Không có một bean standalone thủ công làm service bỏ qua cấu hình trên.
+- Dependencies and connection factory actually use Sentinel.
+- The master name is exact.
+- Sentinel seeds are reachable.
+- Data node addresses returned by Sentinel are also reachable.
+- Users, ACLs, and certificates match on the new primary.
+- No manual standalone bean causes the service to bypass this configuration.
 
-Một `StringRedisTemplate` thread-safe dùng factory standalone vẫn là đường standalone. Thread safety không bổ sung khả năng khám phá Sentinel.
+A thread-safe `StringRedisTemplate` using a standalone factory remains a standalone path. Thread safety does not add Sentinel discovery capability.
 
-Với Jedis, một pool standalone trỏ host/port không có cùng vòng đời với cấu hình Sentinel-aware. Với Lettuce, một RedisClient standalone cũng không tự trở thành connection quản lý master/replica chỉ vì server phía dưới có replica.
+With Jedis, a standalone pool pointing to host/port does not share the lifecycle of a Sentinel-aware configuration. With Lettuce, a standalone `RedisClient` also does not automatically become a master/replica-managed connection just because the backend server has replicas.
 
-## 8. Với Cluster, giữ định tuyến theo slot trong client
+## 8. With Cluster, Keep Slot-Based Routing Inside the Client
 
-Một cấu hình Boot 3.2 minh họa:
+An illustrative Boot 3.2 configuration:
 
 ```yaml
 spring:
@@ -209,183 +209,183 @@ spring:
             period: 30s
 ```
 
-Các node là seed để khám phá topology; chúng không phải tập endpoint mà ứng dụng tự chọn ngẫu nhiên cho mọi lệnh.
+The nodes serve as seeds for topology discovery; they are not an endpoint list for the application to pick randomly per command.
 
-Topology refresh giúp client cập nhật thay đổi theo cơ chế hỗ trợ, nhưng phải có địa chỉ quảng bá đúng, quyền truy cập và kết nối mạng phù hợp tới các node liên quan. Thêm refresh không sửa được hostname bên trong container mà ứng dụng bên ngoài không phân giải được.
+Topology refresh helps the client pick up changes via supported mechanisms, yet requires valid advertised addresses, permissions, and network connectivity to the relevant nodes. Enabling refresh does not fix an internal container hostname that external applications cannot resolve.
 
-Tránh một đường code lấy connection trực tiếp tới node cụ thể rồi gửi mọi lệnh ghi qua đó, bỏ qua routing của client Cluster. Nếu có lý do dùng API theo node, quyền sở hữu và điều kiện topology phải được kiểm soát rõ.
+Avoid code paths grabbing a direct connection to a specific node and sending all writes through it, bypassing Cluster client routing. If there is a reason to use node-level APIs, ownership and topology conditions must be strictly controlled.
 
-Read preference dành cho replica trong những API hỗ trợ thường điều khiển đường đọc theo hợp đồng client, không phải một yêu cầu biến replica thành nơi ghi. Cần xem chính command và connection thực tế, không chỉ thấy một tùy chọn đọc replica rồi kết luận mọi ghi đã được route sai theo cùng cách.
+Read preferences targeting replicas in supported APIs govern the read path per client contract, not a request turning replicas into write targets. Inspect the actual command and connection rather than seeing a replica read option and assuming all writes are misrouted the same way.
 
-## 9. DNS thay đổi không tự di chuyển socket đang mở
+## 9. DNS Changes Do Not Automatically Migrate Open Sockets
 
-Nếu write endpoint hoạt động bằng thay đổi DNS, có nhiều lớp cần xem:
-
-```text
-DNS của nền tảng
-    -> bộ phân giải hệ điều hành/JVM/client
-    -> địa chỉ khi mở connection
-    -> socket được pool giữ lâu
-```
-
-Một socket tới IP cũ không tự chuyển sang IP mới khi DNS thay đổi. Reconnect có thể tiếp tục dùng thông tin cache tùy cơ chế phân giải và cấu hình.
-
-Cần xác minh:
-
-- Hostname mà client dùng là đúng write endpoint.
-- Địa chỉ thực tế mà connection mới nhận được.
-- Hành vi cache DNS của JVM và client.
-- Thời gian sống connection và cách loại connection cũ.
-- Sự phù hợp giữa timeout/retry với cửa sổ thay đổi endpoint.
-
-Không đặt mọi TTL cache DNS về 0 như một biện pháp chung mà chưa hiểu tải và hợp đồng của hạ tầng. Cũng không ghim IP mới vào code như cách thay thế lâu dài cho cơ chế khám phá đã được thiết kế.
-
-## 10. Pool khỏe về TCP vẫn có thể sai về vai trò
-
-Một connection tới replica có thể qua được test PING lúc mượn. Nó không bị xem là socket hỏng chỉ vì không phù hợp với đường ghi.
-
-Những điểm cần xem trong pool:
-
-- Pool lấy endpoint từ đâu và có cập nhật khi topology đổi không?
-- Các connection cũ có được loại hoặc chuyển giao theo cơ chế client không?
-- `close()` trên tài nguyên mượn là trả pool hay thật sự hủy connection?
-- Có pool/factory khác vẫn được một service giữ lại không?
-- Một đợt reconnect có tạo thêm pool/client mà không đóng tài nguyên cũ không?
-
-Chỉ gọi `close()` trên một lease có thể trả nó về pool. Muốn loại tài nguyên sai trạng thái hoặc sai endpoint cần dùng cơ chế phù hợp của client/pool, trong một quy trình cập nhật topology có điều phối.
-
-Không tạo client mới trong mỗi catch READONLY. Nhiều request cùng lỗi có thể tạo bão kết nối và rò rỉ thread. Việc thay tài nguyên cấp ứng dụng nên tập trung, có giới hạn và chỉ công bố tài nguyên mới khi nó dùng đúng nguồn topology.
-
-## 11. Phục hồi đường ghi theo thứ tự có kiểm chứng
-
-Một trình tự xử lý có thể là:
-
-1. Khoanh instance, pool và endpoint đang trả READONLY.
-2. Xác minh vai trò endpoint đó và primary hiện tại theo nguồn topology.
-3. Kiểm tra client có đúng chế độ Sentinel/Cluster/write endpoint không.
-4. Sửa nguồn endpoint hoặc kích hoạt cơ chế cập nhật được client hỗ trợ.
-5. Loại đường connection cũ theo vòng đời tài nguyên, giữ các tác vụ đang bay được phân loại.
-6. Thử ghi trong namespace probe được phép, có TTL/cleanup rõ ràng.
-7. Xác minh lưu lượng nghiệp vụ phục hồi ổn định và không còn retry nóng.
-8. Đối soát những thao tác chưa rõ kết quả trong cửa sổ failover.
-
-Một probe ghi có thể dùng key riêng và nội dung không nhạy cảm. Không ghi đè một key sản phẩm thật chỉ để kiểm tra vai trò.
-
-Với Cluster, một probe ở một slot không đại diện cho mọi shard. Cần kiểm tra phạm vi slot bị ảnh hưởng và đường route tương ứng.
-
-Restart một instance có thể tạm làm mới tài nguyên, nhưng chỉ là biện pháp có giới hạn nếu nguyên nhân cấu hình chưa được sửa. Nếu nó lại tạo standalone pool tới địa chỉ cũ, lỗi sẽ quay lại.
-
-## 12. Không dùng READWRITE để sửa vai trò server
-
-Trong Redis Cluster, lệnh `READONLY` và `READWRITE` có ngữ nghĩa đối với chế độ connection và việc đọc/định tuyến theo vai trò. `READWRITE` không promote một replica thành primary và không làm nó được phép nhận mọi ghi nghiệp vụ.
-
-Tương tự, thay cấu hình để replica nhận ghi không làm nó trở thành primary mà Sentinel hoặc Cluster đã chọn. Các ghi cục bộ có thể không nằm trong dòng dữ liệu có thẩm quyền và có nguy cơ bị mất khi replication tiếp tục.
-
-`REPLICAOF NO ONE` là thao tác thay đổi topology, không phải một lệnh chẩn đoán vô hại để hết READONLY. Nếu hệ thống có cơ chế failover được quản lý, một thay đổi promote thủ công cần thuộc quy trình topology đã xác định.
-
-Mục tiêu là đưa client về primary đúng. Replica từ chối ghi có thể đang bảo vệ dữ liệu theo đúng vai trò của nó.
-
-## 13. Retry theo kết quả của từng thao tác
-
-Với một lệnh ghi đơn nhận READONLY rõ ràng từ replica, lệnh đó đã bị từ chối theo vai trò trên đường thực thi ấy. Nhưng cả workflow có thể chứa những bước thành công trước đó hoặc những attempt khác chưa rõ kết quả.
-
-Ví dụ:
+If a write endpoint works by updating DNS, multiple layers are involved:
 
 ```text
-attempt 1: ghi tới primary cũ, phản hồi bị mất
-failover xảy ra
-attempt 2: cùng địa chỉ nay là replica, nhận READONLY
+platform DNS
+    -> OS/JVM/client resolver
+    -> address when connection opens
+    -> long-lived socket held by pool
 ```
 
-Không được suy ra attempt 1 chắc chắn chưa ghi chỉ vì attempt 2 bị READONLY.
+A socket to an old IP does not automatically switch to a new IP when DNS updates. Reconnects may keep using cached info depending on the resolver and configuration.
 
-Cần phân biệt:
+Verify:
 
-| Tình huống | Phản ứng cần thiết |
+- The hostname used by the client is the exact write endpoint.
+- The actual IP address new connections receive.
+- DNS caching behavior of the JVM and client.
+- Connection lifetimes and how stale connections are evicted.
+- Alignment between timeouts/retries and the endpoint cutover window.
+
+Do not set every DNS cache TTL to 0 as a blanket fix without understanding infrastructure load and contracts. Nor should you pin the new IP in code as a permanent substitute for the designed discovery mechanism.
+
+## 10. A TCP-Healthy Pool Can Still Have the Wrong Role
+
+A connection to a replica can pass a PING test upon borrow. It is not treated as a broken socket merely for being unsuitable for the write path.
+
+Points to inspect in the pool:
+
+- Where does the pool get its endpoint, and does it update when topology changes?
+- Are stale connections discarded or handed over per client mechanism?
+- Does `close()` on a borrowed resource return it to the pool or actually destroy the connection?
+- Is another pool/factory still held by a service?
+- Does a reconnect wave create new pools/clients without closing old resources?
+
+Simply calling `close()` on a lease may return it to the pool. To discard resources with the wrong state or endpoint, use the client/pool's appropriate mechanism inside a coordinated topology update flow.
+
+Do not create a new client inside every `catch READONLY`. Many concurrently failing requests can cause a connection storm and thread leaks. Application-level resource replacement should be centralized, bounded, and publish new resources only when backed by the right topology source.
+
+## 11. Recover the Write Path in a Verified Order
+
+A processing sequence can be:
+
+1. Narrow down the instances, pools, and endpoints returning READONLY.
+2. Verify that endpoint's role and the current primary from the topology source.
+3. Check whether the client uses the right Sentinel/Cluster/write-endpoint mode.
+4. Fix the endpoint source or trigger client-supported refresh mechanisms.
+5. Retire old connection paths per resource lifecycle, keeping in-flight tasks classified.
+6. Test writes in an authorized probe namespace with clear TTL/cleanup.
+7. Verify business traffic recovers steadily with no hot retries remaining.
+8. Reconcile operations with uncertain outcomes during the failover window.
+
+A write probe can use a dedicated key with non-sensitive contents. Do not overwrite a real production key just to test role.
+
+With Cluster, a probe in one slot does not represent every shard. Check the affected slot range and corresponding routes.
+
+Restarting an instance may temporarily refresh resources, yet is only a limited measure if the configuration root cause remains unfixed. If it recreates a standalone pool to the old address, the error will return.
+
+## 12. Do Not Use READWRITE to Fix Server Role
+
+In Redis Cluster, the `READONLY` and `READWRITE` commands have semantics regarding connection mode and role-based reading/routing. `READWRITE` does not promote a replica into a primary and does not authorize it to receive all business writes.
+
+Similarly, changing configuration so a replica accepts writes does not make it the primary elected by Sentinel or Cluster. Local writes may fall outside the authoritative data stream and risk being lost when replication continues.
+
+`REPLICAOF NO ONE` is a topology-mutating operation, not a harmless diagnostic command to silence READONLY. If the system has managed failover, manual promotion belongs to an explicit topology procedure.
+
+The goal is bringing the client back to the right primary. A replica rejecting writes may be protecting data strictly according to its role.
+
+## 13. Retry Based on the Outcome of Each Operation
+
+For a single write command receiving an explicit READONLY from a replica, that command was rejected per role on that execution path. Yet the overall workflow may contain earlier successful steps or other attempts with uncertain outcomes.
+
+Example:
+
+```text
+attempt 1: writes to old primary, response lost
+failover occurs
+attempt 2: same address is now replica, receives READONLY
+```
+
+You must not deduce attempt 1 definitely did not write just because attempt 2 hit READONLY.
+
+Distinguish:
+
+| Situation | Required reaction |
 |---|---|
-| READONLY rõ ràng | Sửa/refresh đường ghi, retry theo hợp đồng và deadline |
-| Timeout hoặc mất kết nối | Giữ trạng thái chưa rõ, dùng idempotency hoặc đối soát |
-| NOPERM sau chuyển primary | Kiểm tra ACL trên node mới, không coi là cùng lỗi route |
-| WRONGPASS/NOAUTH trên node mới | Kiểm tra credential và cấu hình phân phối |
-| Pipeline hoặc script có lỗi | Xem từng phản hồi và các tác động trước đó |
+| Explicit READONLY | Fix/refresh write path, retry per contract and deadline |
+| Timeout or disconnect | Keep status uncertain, use idempotency or reconciliation |
+| NOPERM after primary switch | Check ACLs on new node, do not treat as same routing error |
+| WRONGPASS/NOAUTH on new node | Check credentials and distribution configuration |
+| Pipeline or script error | Inspect individual responses and prior side effects |
 
-Ngay cả việc ghi lại cùng value cũng cần xét cạnh tranh: một lần retry cũ có thể ghi đè một trạng thái mới hơn. Với dữ liệu có phiên bản hoặc tác dụng phụ nhạy cảm, cần operation ID hoặc điều kiện cập nhật thích hợp.
+Even rewriting the same value must account for concurrency: an old retry can overwrite newer state. For versioned data or sensitive side effects, use operation IDs or appropriate conditional updates.
 
-Retry phải có tổng deadline, số lần giới hạn và giãn cách phù hợp. Nếu nguồn topology vẫn trả một endpoint sai hoặc không truy cập được, retry nhanh liên tục chỉ làm tăng tải.
+Retries must have a total deadline, bounded attempts, and suitable backoff. If the topology source keeps returning a wrong or unreachable endpoint, rapid continuous retries only add load.
 
-## 14. Đừng để fallback che đường ghi bị hỏng
+## 14. Do Not Let Fallbacks Mask a Broken Write Path
 
-Một service cache có thể được phép bỏ qua một cache put lỗi và trả dữ liệu nguồn. Điều đó không áp dụng mặc định cho khóa điều phối, dấu idempotency, Stream hoặc trạng thái quan trọng.
+A cache service may be permitted to skip a failed cache put and return source data. That does not apply by default to coordination locks, idempotency markers, Streams, or critical state.
 
-Những lỗi dễ xuất hiện:
+Common mistakes:
 
-- Catch mọi Redis exception rồi ghi log mức thấp, để đường ghi hỏng nhiều giờ.
-- Đổi cache write lỗi thành cache miss và đẩy tải lớn sang database.
-- Coi một yêu cầu đã hoàn tất dù chỉ cập nhật database mà bước chuyển trách nhiệm cần thiết chưa có.
-- Ack một thông điệp dù thao tác Redis tiếp theo chưa được thực hiện.
-- Retry tác dụng phụ ngoài Redis vì tưởng toàn workflow đã rollback.
+- Catching all Redis exceptions and logging at low severity, leaving the write path broken for hours.
+- Turning failed cache writes into cache misses and pushing heavy load onto the database.
+- Marking a request complete after updating only the database without the required responsibility handoff.
+- Acking a message even though the subsequent Redis operation did not execute.
+- Retrying side effects outside Redis assuming the whole workflow rolled back.
 
-Chính sách lỗi cần theo vai trò dữ liệu và giữ metric cho READONLY ngay cả khi API bên ngoài vẫn thành công nhờ fallback.
+Error policies must follow data roles and keep metrics for READONLY even when external APIs succeed via fallback.
 
-## 15. Chú ý split-brain và primary cũ chưa bị demote
+## 15. Watch Out for Split-Brain and Un-Demoted Old Primaries
 
-READONLY là một dấu hiệu hữu ích khi node cũ đã trở thành replica. Nhưng không thấy READONLY cũng không chứng minh client đang ghi vào primary có thẩm quyền.
+READONLY is a useful signal when the old node has become a replica. Yet the absence of READONLY does not prove the client is writing to the authoritative primary.
 
-Trong một partition, client có thể còn truy cập node cũ trong khi Sentinel hoặc phần khác của hệ thống đã chọn hướng phục vụ khác. Một số ghi ở phía cũ có thể bị mất sau khi topology hội tụ.
+During a partition, clients may still reach the old node while Sentinel or another part of the system has chosen another serving path. Writes on the old side may be lost once topology converges.
 
-Do đó, chẩn đoán không chỉ hỏi “node này có trả role master không”, mà còn phải đối chiếu với cơ chế quản lý topology và tình trạng partition. Một node bị cô lập có thể có tầm nhìn khác.
+Therefore, diagnostics must not only ask "does this node report role master", but also cross-check the topology manager and partition status. An isolated node can hold a different view.
 
-Nếu nghiệp vụ cần quyền thực hiện tác dụng phụ độc quyền chặt, có thể cần fencing hoặc ràng buộc ở hệ thống đích. Việc đổi role hoặc đặt lease một mình không làm một worker cũ đang chạy ngừng ngay tác dụng phụ bên ngoài.
+If business logic requires strict exclusive rights for side effects, you may need fencing or constraints at the target system. Changing roles or placing a lease alone does not immediately stop a running old worker from executing external side effects.
 
-## 16. Kiểm thử đúng connection đã sống qua failover
+## 16. Test Connections That Survived Through Failover
 
-Một bài test phù hợp nên:
+A proper test should:
 
-1. Khởi động topology và xác minh baseline.
-2. Tạo client/pool theo cấu hình ứng dụng, thực hiện ghi thành công.
-3. Giữ tài nguyên đó sống, rồi gây failover trong môi trường test.
-4. Cho primary cũ trở lại theo vai trò mới hoặc tạo tình huống connection hướng về node đã demote.
-5. Quan sát READONLY, reconnect, refresh và đường ghi được chọn.
-6. Xác minh client tự phục hồi trong ngân sách mà không phải thay host thủ công.
-7. Đối soát operation ID và công việc đang bay.
-8. Kiểm tra node cũ không bị ứng dụng ép nhận ghi trái topology.
+1. Start the topology and verify baseline.
+2. Create client/pool using application config and perform successful writes.
+3. Keep those resources alive, then trigger failover in the test environment.
+4. Return the old primary in its new role or create a scenario where connections point to the demoted node.
+5. Observe READONLY, reconnects, refreshes, and chosen write path.
+6. Verify the client self-recovers within budget without manual host changes.
+7. Reconcile operation IDs and in-flight work.
+8. Verify the old node is not forced by the application to accept writes against topology.
 
-Nếu chỉ tạo một client mới sau khi failover đã hoàn tất, test có thể không chạm lỗi pool hoặc connection lâu dài mà production đang gặp.
+Creating a new client only after failover completes may miss pooling or long-lived connection bugs seen in production.
 
-Các ca bổ sung gồm một pod giữ cấu hình cũ, DNS thay đổi nhưng socket còn mở, credential không đồng bộ ở primary mới và địa chỉ Sentinel trả về không truy cập được từ Java.
+Additional test cases include a pod holding stale configuration, DNS changing while sockets remain open, unsynced credentials on the new primary, and Sentinel-returned addresses unreachable from Java.
 
-Với Cluster, cần có workload trên slot bị failover và slot đối chứng. Không chỉ kiểm tra seed còn trả PING.
+With Cluster, run workload on both failed-over slots and control slots. Do not merely check that a seed still responds to PING.
 
-## 17. Quan sát phục hồi theo từng đường truy cập
+## 17. Monitor Recovery by Access Path
 
-Các metric hữu ích:
+Useful metrics:
 
-- READONLY theo instance, pool và loại thao tác.
-- Reconnect, topology refresh và thay đổi endpoint.
-- Pool active/idle/wait, số connection mới và số tài nguyên bị loại.
-- Tỷ lệ ghi thành công, timeout và kết quả chưa rõ.
-- Thời gian từ failover tới chuỗi ghi ổn định.
-- Tải fallback và lỗi ACL/xác thực sau chuyển vai trò.
+- READONLY by instance, pool, and operation type.
+- Reconnects, topology refreshes, and endpoint changes.
+- Pool active/idle/wait, new connections, and evicted resources.
+- Write success rate, timeouts, and uncertain outcomes.
+- Time from failover to steady write stream.
+- Fallback load and ACL/auth errors after role switch.
 
-Giữ label có giới hạn, không đưa key hoặc operation ID không giới hạn vào metric. Định danh từng thao tác có thể nằm trong log/trace theo chính sách bảo vệ dữ liệu.
+Keep labels bounded; do not put unbounded keys or operation IDs into metrics. Individual operation identifiers belong in logs/traces per data-protection policies.
 
-Một đỉnh READONLY ngắn trong cửa sổ failover có thể nằm trong ngân sách đã thiết kế. READONLY kéo dài khi topology đã ổn định thường cần điều tra nguồn endpoint, bean và vòng đời tài nguyên, thay vì chỉ tăng số lần retry.
+A brief READONLY spike during a failover window may stay within the designed budget. Prolonged READONLY after topology stabilizes warrants investigating endpoint sources, beans, and resource lifecycles rather than simply raising retry counts.
 
-Health cũng cần theo chức năng. Một connection replica khỏe cho đọc không nhất thiết làm write readiness đạt yêu cầu. Đồng thời, không đưa mọi lỗi phụ thuộc vào liveness để khởi động lại hàng loạt instance mà không sửa được Redis.
+Health checks must also match function. A replica connection healthy for reads does not necessarily satisfy write readiness. Simultaneously, do not tie every dependency failure into liveness to mass-restart instances without fixing Redis.
 
-## 18. Checklist kết luận sự cố
+## 18. Incident Closure Checklist
 
-Một kết luận có thể kiểm chứng cần trả lời:
+A verifiable conclusion must answer:
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 |---|---|
-| Lệnh lỗi đã tới node nào? | Endpoint/connection thực tế liên hệ với request |
-| Node đó đang có vai trò gì? | ROLE/replication và thời điểm quan sát |
-| Primary đúng là ai? | Sentinel, slot owner hoặc nguồn quản lý endpoint |
-| Vì sao client giữ node cũ? | Cấu hình standalone, cache địa chỉ, pool hoặc đường code cụ thể |
-| Đã sửa cơ chế nào? | Khám phá topology, endpoint hoặc vòng đời connection |
-| Ghi đã phục hồi chưa? | Probe và lưu lượng thật ổn định trong deadline |
-| Có kết quả chưa rõ cần đối soát không? | Nhật ký từng attempt và operation ID |
-| Có ngăn tái diễn không? | Test tài nguyên lâu dài qua failover và metric phù hợp |
+| Which node received the failing command? | Actual endpoint/connection correlated with request |
+| What role did that node hold? | ROLE/replication and observation timestamp |
+| Who is the right primary? | Sentinel, slot owner, or managed endpoint source |
+| Why did the client keep the old node? | Standalone config, address caching, pool, or specific code path |
+| Which mechanism was fixed? | Topology discovery, endpoint, or connection lifecycle |
+| Have writes recovered? | Stable probes and real traffic within deadline |
+| Are there uncertain outcomes to reconcile? | Logs per attempt and operation IDs |
+| Is recurrence prevented? | Long-lived resource failover tests and appropriate metrics |
 
-READONLY sau failover thường là điểm giao giữa vai trò server đã thay đổi và trạng thái client chưa theo kịp. Khi xác định đúng node nhận lệnh, sửa cơ chế khám phá và giữ ranh giới retry rõ ràng, ứng dụng Java có thể phục hồi đường ghi mà vẫn tôn trọng topology và trách nhiệm dữ liệu.
+READONLY after failover is typically the intersection where server roles have changed and client state has not kept up. By identifying the exact receiving node, fixing discovery mechanisms, and keeping retry boundaries clear, Java applications can recover write paths while respecting topology and data responsibilities.

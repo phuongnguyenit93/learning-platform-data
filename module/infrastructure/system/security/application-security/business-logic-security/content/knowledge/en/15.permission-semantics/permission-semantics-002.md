@@ -1,60 +1,60 @@
-# Permission scope: xác định đúng phạm vi của quyền
+# Permission scope: defining the exact scope of a permission
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Permission Semantics** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **permission scope** là phạm vi mà một quyền có hiệu lực.
+In the **Permission Semantics** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **permission scope** is the boundary within which a permission is effective.
 
-Một quyền chỉ có ý nghĩa đầy đủ khi biết:
+A permission only has complete meaning when we know:
 
-> Chủ thể được làm hành động gì, trên tập đối tượng nào, với giới hạn và điều kiện nào?
+> Which subject may perform what action, on which set of objects, within what limits and conditions?
 
-Ví dụ, “được duyệt hoàn tiền” có thể chỉ áp dụng cho một chi nhánh trong một tenant và trong hạn mức cụ thể. Nó không tự cho phép duyệt mọi yêu cầu mà người đó xem được.
+For example, "allowed to approve refunds" may apply only to one branch within one tenant and up to a specific amount limit. It does not automatically permit approving every request that the person can view.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả scope bằng tập đối tượng hoặc điều kiện có thể kiểm chứng.
-- Phân biệt phạm vi tenant, đơn vị, quan hệ, từng đối tượng và trường dữ liệu.
-- Kết hợp nhiều grant mà không ghép nhầm hành động với scope hoặc hạn mức của grant khác.
-- Áp dụng scope nhất quán cho đọc, tạo, sửa, chuyển đối tượng, batch và truy vấn dữ liệu.
-- Bảo vệ scope trước thay đổi ownership, tổ chức, delegation, cache và xử lý đồng thời.
-- Kiểm thử các ranh giới quyền có khả năng bị lợi dụng để vượt quyền nghiệp vụ.
+- Describe scope using verifiable object sets or predicates.
+- Distinguish tenant, organizational unit, relationship, individual object, and field-level scopes.
+- Combine multiple grants without accidentally pairing an action with another grant's scope or limit.
+- Apply scope consistently across reads, creates, updates, object transfers, batches, and data queries.
+- Protect scope against ownership changes, organizational changes, delegation, caching, and concurrency.
+- Test permission boundaries that could be abused to bypass business authorization.
 
-## 2. Biết tên quyền chưa đủ biết phạm vi
+## 2. Knowing the permission name is not enough to know the scope
 
-Các phát biểu sau còn thiếu ngữ nghĩa:
+The following statements lack semantics:
 
 ~~~text
-Lan có quyền READ.
-Hùng có quyền APPROVE.
-Nhóm hỗ trợ được quản lý refund.
+Lan has READ permission.
+Hung has APPROVE permission.
+The support team can manage refunds.
 ~~~
 
-Cần trả lời tiếp:
+We still need to answer:
 
-- READ loại đối tượng nào và những trường nào?
-- APPROVE trong tenant, chi nhánh hoặc dự án nào?
-- “Quản lý” bao gồm tạo, sửa, hủy, duyệt hay xuất dữ liệu?
-- Quyền có áp dụng cho mọi đối tượng hay chỉ đối tượng được giao?
-- Scope được tính theo người tạo, owner hiện tại hay quan hệ khác?
-- Quyền có hạn mức, thời hạn hoặc điều kiện ủy quyền không?
+- READ which object types and which fields?
+- APPROVE in which tenant, branch, or project?
+- Does "manage" include create, edit, cancel, approve, or export data?
+- Does the permission apply to all objects or only assigned objects?
+- Is scope computed from creator, current owner, or another relationship?
+- Does the permission carry an amount limit, validity period, or delegation condition?
 
-Nếu các tầng hiểu khác nhau, giao diện có thể chỉ hiển thị một chi nhánh nhưng API lại cho phép thao tác toàn tenant.
+If layers interpret these differently, the UI might display only one branch while the API allows operating across the entire tenant.
 
-| Sai lệch về scope | Cách bị lạm dụng |
+| Scope mismatch | How it gets abused |
 |---|---|
-| API chỉ kiểm tra role, không kiểm tra đối tượng | Đổi objectId để thao tác ngoài phạm vi |
-| ALL không nói rõ biên tenant | Quyền toàn tổ chức bị hiểu thành toàn nền tảng |
-| Quyền READ toàn tenant được trộn với APPROVE một chi nhánh | Duyệt mọi đối tượng mà actor đọc được |
-| OWN không có định nghĩa | Actor đổi owner hoặc tạo thay người khác để mở rộng quyền |
-| Query rỗng bộ lọc thì bỏ điều kiện scope | Không có quyền trở thành được xem tất cả |
-| Kế thừa từ đối tượng cha không được đặc tả | Xem được order bị hiểu thành được sửa mọi refund liên quan |
-| Cache bỏ qua tenant/action | Quyết định quyền của ngữ cảnh này bị dùng ở ngữ cảnh khác |
+| API checks only role, not the object | Changing `objectId` to operate outside scope |
+| `ALL` without stating tenant boundary | Organization-wide permission interpreted as platform-wide |
+| Tenant-wide `READ` mixed with single-branch `APPROVE` | Approving any object that the actor can read |
+| `OWN` has no definition | Actor changes owner or creates on someone else's behalf to expand scope |
+| Empty filter query drops scope condition | Having no permissions turns into viewing everything |
+| Inheritance from parent object unspecified | Being able to view an order interpreted as editing all related refunds |
+| Cache ignores tenant/action | Permission decision from one context reused in another |
 
-Định danh khó đoán không thay thế scope. UUID vẫn phải được kiểm tra quyền trước khi đọc hoặc thay đổi đối tượng.
+Unpredictable identifiers do not replace scope. UUIDs must still undergo authorization checks before reading or modifying an object.
 
-## 3. Một grant phải giữ nguyên quan hệ giữa hành động và phạm vi
+## 3. A grant must preserve the link between action and scope
 
-Có thể mô hình hóa một grant cho phép như sau:
+An allow grant can be modeled as:
 
 ~~~text
 Grant =
@@ -66,16 +66,16 @@ Grant =
     + validity
 ~~~
 
-Trong đó:
+Where:
 
-- subject: người hoặc nhóm nhận quyền.
-- actions: các hành động được cấp.
-- resourceType: loại tài nguyên.
-- targetScope: tập đích hoặc predicate xác định đối tượng nằm trong phạm vi.
-- conditions: giới hạn bổ sung như số tiền hoặc tập trường.
-- validity: thời hạn và trạng thái hiệu lực.
+- `subject`: person or group receiving the permission.
+- `actions`: granted actions.
+- `resourceType`: resource type.
+- `targetScope`: target set or predicate determining which objects are in scope.
+- `conditions`: additional limits such as amount or field set.
+- `validity`: validity period and active status.
 
-Ví dụ dữ liệu khái niệm, không phải cấu hình của một sản phẩm cụ thể:
+Conceptual data example, not a specific product's configuration:
 
 ~~~json
 {
@@ -95,60 +95,60 @@ Ví dụ dữ liệu khái niệm, không phải cấu hình của một sản p
 }
 ~~~
 
-Quyền trên không tự áp dụng cho branch-b, tenant-2, payment hoặc hành động REFUND_EXECUTE. Hạn mức 20 triệu chỉ có ý nghĩa theo đơn vị tiền và chính sách đã xác định.
+The permission above does not automatically apply to `branch-b`, `tenant-2`, payments, or the `REFUND_EXECUTE` action. The 20 million limit is meaningful only with the defined currency and policy.
 
-### 3.1. Scope là một tập hoặc một điều kiện, không nhất thiết là danh sách ID
+### 3.1. Scope is a set or predicate, not necessarily an ID list
 
-Một scope có thể là:
+A scope may be:
 
 ~~~text
-Tập ID cụ thể:
-  resource.id thuộc {r-1, r-2}
+Explicit ID set:
+  resource.id in {r-1, r-2}
 
-Theo thuộc tính:
+By attributes:
   resource.tenantId = tenant-1
-  và resource.branchId thuộc {branch-a, branch-b}
+  and resource.branchId in {branch-a, branch-b}
 
-Theo quan hệ:
-  resource được giao cho actor
-  hoặc actor thuộc nhóm phụ trách đối tượng
+By relationship:
+  resource is assigned to actor
+  or actor belongs to the responsible group
 
-Theo cây:
-  resource thuộc đơn vị X hoặc các đơn vị con được phép kế thừa
+By hierarchy:
+  resource belongs to unit X or inheritable child units
 ~~~
 
-Predicate phải dùng dữ liệu có thẩm quyền và ngữ nghĩa đã thống nhất. “Thuộc nhóm” có thể là thành viên hiện tại, thành viên tại thời điểm tạo hay người chịu trách nhiệm được chốt; mỗi cách cho ra một tập khác nhau.
+Predicates must use authoritative data and agreed-upon semantics. "Belongs to group" could mean current member, member at creation time, or locked responsible person; each produces a different set.
 
-### 3.2. Phân biệt scope và các ràng buộc liên quan
+### 3.2. Distinguishing scope from related constraints
 
-Trong bài này, targetScope trả lời đối tượng nào thuộc phạm vi. Hạn mức, thời gian, tập trường và trạng thái được biểu diễn như các ràng buộc bổ sung để dễ phân tích.
+In this lesson, `targetScope` answers which objects are within scope. Amount limits, time windows, field sets, and states are represented as additional constraints to simplify analysis.
 
-Một hệ thống có thể dùng từ scope cho nhiều chiều hơn. Điều quan trọng là hợp đồng phải chỉ rõ các chiều đó, nguồn dữ liệu và cách kết hợp, thay vì dựa vào một chuỗi nhãn chung.
+A system may use the word "scope" for more dimensions. What matters is that the contract specifies those dimensions, data sources, and combination rules, rather than relying on a generic label string.
 
-Scope hợp lệ cũng không chứng minh thao tác hợp lệ về nghiệp vụ. Actor có thể được duyệt một refund nhưng refund đã bị hủy hoặc tổng hoàn tiền đã chạm trần. Cần kiểm tra cả quyền và bất biến.
+A valid scope also does not prove the operation is valid in business terms. An actor may be allowed to approve a refund, yet the refund is already canceled or total refunded amount has hit its cap. Both authorization and invariants must be checked.
 
-## 4. Các loại scope và những câu hỏi phải chốt
+## 4. Scope types and questions that must be settled
 
-| Scope | Ý nghĩa có thể chọn | Điểm phải làm rõ |
+| Scope | Possible chosen meaning | Points to clarify |
 |---|---|---|
-| TENANT | Đối tượng trong một tổ chức | Tenant cụ thể nào, quyền thành viên nào đang có hiệu lực |
-| BRANCH/DEPARTMENT | Đối tượng của một đơn vị | Có gồm đơn vị con không; dùng đơn vị hiện tại hay snapshot |
-| PROJECT | Đối tượng liên quan dự án | Quan hệ dự án do ai xác minh; có chia sẻ chéo đơn vị không |
-| CREATED_BY_ACTOR | Đối tượng do actor tạo | Người tạo thực tế hay account kỹ thuật |
-| OWNED_BY_ACTOR | Đối tượng actor đang sở hữu | Ai được chuyển owner; ownership có cấp quyền gì |
-| ASSIGNED_TO_ACTOR | Đối tượng đang được giao | Assignment nào, còn hiệu lực không, được làm action nào |
-| TEAM | Đối tượng do một nhóm phụ trách | Nhóm nào, quan hệ thành viên và phạm vi của nhóm |
-| EXPLICIT_OBJECTS | Một tập đối tượng xác định | Hiệu lực, thu hồi và liên kết tenant của từng đối tượng |
-| ALL_WITHIN_TENANT | Mọi đối tượng của loại đó trong tenant đã ràng buộc | Không tự mở thành mọi tenant |
-| PLATFORM | Phạm vi nền tảng được cấp riêng | Action, tập tenant và điều kiện vận hành được cho phép |
+| TENANT | Objects within one organization | Which specific tenant, which active membership |
+| BRANCH/DEPARTMENT | Objects of one organizational unit | Does it include child units; current unit or snapshot |
+| PROJECT | Objects related to a project | Who verifies project membership; cross-unit sharing allowed? |
+| CREATED_BY_ACTOR | Objects created by the actor | Actual human creator or technical account |
+| OWNED_BY_ACTOR | Objects currently owned by the actor | Who can transfer owner; what permissions ownership grants |
+| ASSIGNED_TO_ACTOR | Objects currently assigned to the actor | Which assignment, still active, which actions allowed |
+| TEAM | Objects handled by a team | Which team, membership relation, and team scope |
+| EXPLICIT_OBJECTS | A specific set of objects | Validity, revocation, and tenant binding of each object |
+| ALL_WITHIN_TENANT | All objects of that type in the bound tenant | Must not auto-expand to all tenants |
+| PLATFORM | Explicitly granted platform scope | Allowed actions, tenant set, and operational conditions |
 
-Không phải các scope này tạo thành một chuỗi lồng nhau. Project có thể xuyên đơn vị; assignment là một quan hệ thay đổi; owner có thể khác người tạo.
+These scopes do not form a single nested chain. A project may span units; assignment is a mutable relationship; the owner may differ from the creator.
 
-### 4.1. Tránh một giá trị OWN mơ hồ
+### 4.1. Avoiding an ambiguous OWN value
 
-Giả sử khách hàng là người hưởng lợi, Lan tạo refund thay khách hàng, Hùng đang xử lý.
+Suppose the customer is the beneficiary, Lan created the refund on the customer's behalf, and Hung is processing it.
 
-“Own refund” có thể bị hiểu là:
+"Own refund" could be interpreted as:
 
 ~~~text
 refund.createdBy = actor
@@ -157,114 +157,114 @@ refund.ownerId = actor
 refund.assigneeId = actor
 ~~~
 
-Bốn điều kiện khác nhau. Hãy dùng tên và mô tả phản ánh đúng quan hệ. Việc Lan tạo thay khách hàng không tự cấp cho khách hàng quyền duyệt; việc Hùng được giao xử lý không tự cấp quyền chi trả.
+Four different predicates. Use names and descriptions that reflect the exact relationship. Lan creating on behalf of the customer does not automatically give the customer approval rights; Hung being assigned to process it does not automatically give disbursement rights.
 
-### 4.2. ALL luôn cần một biên rõ ràng
+### 4.2. ALL always needs an explicit boundary
 
-Một role được gán tại tenant-1 với scope ALL nên được diễn đạt thành “mọi REFUND trong tenant-1” nếu đó là ý định.
+A role assigned in `tenant-1` with scope `ALL` should be expressed as "all REFUNDs in tenant-1" if that is the intent.
 
-Không dùng null tenant hoặc branchIds rỗng để ngầm chỉ quyền toàn hệ thống. Nên có loại scope tường minh và kiểm tra cấu trúc tương ứng.
+Do not use a `null` tenant or empty `branchIds` to implicitly signify system-wide permission. Have an explicit scope kind and validate its structure accordingly.
 
-Ví dụ quy ước:
+Example convention:
 
 ~~~text
 kind = BRANCH, branchIds = []:
-    tập đích rỗng hoặc cấu hình không hợp lệ
+    empty target set or invalid configuration
 
 kind = ALL_WITHIN_TENANT, tenantId = tenant-1:
-    toàn bộ tài nguyên phù hợp trong tenant-1
+    all matching resources in tenant-1
 
-thiếu kind hoặc không nhận diện được:
-    không đủ căn cứ cấp quyền
+missing or unrecognized kind:
+    insufficient basis to grant permission
 ~~~
 
-Quy ước cụ thể có thể khác, nhưng thiếu dữ liệu không được vô tình mở rộng phạm vi.
+Specific conventions may vary, but missing data must never accidentally widen scope.
 
-### 4.3. Kế thừa cần nói rõ cả quan hệ lẫn hành động
+### 4.3. Inheritance must specify both relationships and actions
 
-Quyền xem một order không mặc định cho phép sửa invoice hoặc duyệt refund của order đó.
+Permission to view an order does not by default permit editing invoices or approving refunds for that order.
 
-Nếu có kế thừa, phải xác định:
+If inheritance exists, define:
 
-- Loại quan hệ cha–con được dùng.
-- Những action được kế thừa.
-- Các ràng buộc tiếp tục có hiệu lực.
-- Điều kiện chặn hoặc thu hồi.
-- Cách xử lý khi đối tượng đổi cha hoặc chuyển đơn vị.
+- Which parent–child relationships are used.
+- Which actions are inherited.
+- Which constraints remain in effect.
+- Conditions for blocking or revoking.
+- How object reparenting or unit transfers are handled.
 
-Một cây tài nguyên không tự tạo ra cây quyền cho mọi hành động.
+A resource tree does not automatically create a permission tree for every action.
 
-## 5. Kết hợp nhiều grant mà không sinh quyền mới ngoài ý định
+## 5. Combining multiple grants without creating unintended permissions
 
-### 5.1. Lỗi tích chéo giữa action và scope
+### 5.1. Cross-product bug between actions and scopes
 
-Actor có:
+The actor has:
 
 ~~~text
-G1: REFUND_READ    trên toàn tenant-1
-G2: REFUND_APPROVE trên branch-a của tenant-1, tối đa 20 triệu
+G1: REFUND_READ    across all of tenant-1
+G2: REFUND_APPROVE on branch-a of tenant-1, max 20 million
 ~~~
 
-Cách tổng hợp sai:
+Incorrect aggregation:
 
 ~~~text
-actions = union(actions của mọi grant)
-scope   = union(scope của mọi grant)
+actions = union(actions of all grants)
+scope   = union(scopes of all grants)
 
-Nếu action thuộc actions và resource thuộc scope:
-    cho phép
+If action in actions and resource in scope:
+    permit
 ~~~
 
-Kết quả là APPROVE bị ghép với scope toàn tenant của READ. Hệ thống đã tạo ra quyền mà không grant nào thực sự cấp.
+The result is `APPROVE` getting paired with `READ`'s tenant-wide scope. The system has invented a permission that no grant actually issued.
 
-### 5.2. Phải có cùng một grant đáp ứng các điều kiện tương ứng
+### 5.2. The same single grant must satisfy all corresponding conditions
 
-Với một yêu cầu hành động đơn, mô hình cơ bản là:
+For a single action request, the baseline model is:
 
 ~~~text
 permit =
     mandatoryBoundariesSatisfied
-    ∧ tồn tại grant g đang có hiệu lực sao cho:
-         g áp dụng cho subject
-         ∧ action thuộc g.actions
-         ∧ resource đúng g.resourceType
-         ∧ resource thuộc g.targetScope
-         ∧ tham số thỏa g.conditions
+    ∧ there exists an active grant g such that:
+         g applies to subject
+         ∧ action in g.actions
+         ∧ resource matches g.resourceType
+         ∧ resource in g.targetScope
+         ∧ parameters satisfy g.conditions
 ~~~
 
-Trong chính sách minh họa này, các hạn chế bắt buộc vẫn áp dụng dù actor có nhiều grant.
+In this illustrative policy, mandatory restrictions still apply even if the actor holds multiple grants.
 
-Nếu hệ thống có explicit deny, phải định nghĩa cách kết hợp deny và permit. Không mặc định mọi sản phẩm hoặc policy engine có cùng thứ tự ưu tiên.
+If the system has explicit deny, define how deny and permit combine. Do not assume every product or policy engine shares the same precedence order.
 
-### 5.3. Không trộn scope của grant này với hạn mức của grant khác
+### 5.3. Do not mix one grant's scope with another grant's limit
 
-Giả sử:
+Suppose:
 
 ~~~text
-G1: APPROVE tại branch-a, tối đa 20 triệu
-G2: APPROVE tại branch-b, tối đa 100 triệu
+G1: APPROVE at branch-a, max 20 million
+G2: APPROVE at branch-b, max 100 million
 ~~~
 
-Refund 70 triệu của branch-a không được phép chỉ vì actor có một grant với hạn mức 100 triệu ở nơi khác.
+A 70 million refund in `branch-a` must not be allowed merely because the actor holds a 100 million grant elsewhere.
 
-Phải giữ nguyên bộ điều kiện của từng grant. Quyền hiệu lực là hợp của các trường hợp hoàn chỉnh được cho phép, không phải tổ hợp tùy ý giữa các thành phần thuận lợi nhất.
+Each grant's condition bundle must stay intact. Effective permission is the union of complete permitted cases, not an arbitrary combination of the most favorable components.
 
-## 6. Scope phải được ràng buộc với dữ liệu có thẩm quyền
+## 6. Scope must be bound to authoritative data
 
-### 6.1. Người gọi không tự khai phạm vi được phép
+### 6.1. Callers do not self-declare allowed scope
 
-Client có thể gửi tenantId, branchId hoặc ownerId như dữ liệu của command. Server phải xác minh chúng; không dùng chính giá trị đó làm bằng chứng người gọi có quyền.
+The client may send `tenantId`, `branchId`, or `ownerId` as command data. The server must verify them; never use those values themselves as proof that the caller has permission.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~text
-Client gửi allowedBranchIds = [branch-a, branch-b].
-Repository dùng allowedBranchIds để lọc.
+Client sends allowedBranchIds = [branch-a, branch-b].
+Repository uses allowedBranchIds to filter.
 ~~~
 
-Đó chỉ là bộ lọc người dùng yêu cầu, chưa phải scope được cấp.
+That is only a user-requested filter, not a granted scope.
 
-Phạm vi truy vấn hiệu lực phải nằm trong quyền actor:
+Effective query scope must lie within the actor's permissions:
 
 ~~~text
 effectiveTargets =
@@ -273,63 +273,63 @@ effectiveTargets =
     ∩ mandatoryTenantBoundary
 ~~~
 
-Client có thể thu hẹp tập mục tiêu. Việc yêu cầu tập rộng hơn không mở rộng quyền.
+The client can narrow the target set. Requesting a wider set never expands permissions.
 
-### 6.2. Role cũng có ngữ cảnh gán
+### 6.2. Roles also have an assignment context
 
-Một người có thể là FINANCE_APPROVER ở tenant-1 nhưng chỉ là READER ở tenant-2.
+A person may be `FINANCE_APPROVER` in `tenant-1` but only `READER` in `tenant-2`.
 
-Không tải mọi role của người đó rồi áp dụng vào tenant đang được client chọn. Grant hoặc role assignment phải giữ quan hệ với tenant, đơn vị và phạm vi nơi quyền có hiệu lực.
+Do not load all of that person's roles and apply them to whichever tenant the client selects. Grants or role assignments must preserve their relationship to the tenant, unit, and scope where the permission is effective.
 
-Tương tự, role gán tại một chi nhánh không tự trở thành role toàn tenant chỉ vì tên role giống nhau.
+Similarly, a role assigned at a branch does not automatically become a tenant-wide role just because the role name is the same.
 
-### 6.3. Liên kết cha–con phải được xác minh
+### 6.3. Parent–child links must be verified
 
-Với đường dẫn:
+With the path:
 
 ~~~text
 /tenants/t-1/orders/o-1/refunds/r-1
 ~~~
 
-Không chỉ kiểm tra actor được truy cập o-1 rồi nạp r-1 bằng ID toàn cục. Phải xác minh r-1 thực sự thuộc o-1 và cùng biên tenant tương ứng.
+Do not just check that the actor can access `o-1` and then load `r-1` by a global ID. Verify that `r-1` actually belongs to `o-1` and within the same tenant boundary.
 
-Dữ liệu liên kết mới cũng cần kiểm tra. Actor được tạo refund trong branch-a không thể trỏ paymentId sang một payment ngoài scope để hoàn tiền từ giao dịch khác.
+New linkage data must also be checked. An actor allowed to create refunds in `branch-a` cannot point `paymentId` to an out-of-scope payment to refund from another transaction.
 
-Nếu ID chỉ duy nhất trong tenant, truy vấn và khóa tham chiếu phải phản ánh ngữ nghĩa đó; không vô tình coi một ID cục bộ là định danh toàn cục.
+If IDs are unique only per tenant, queries and foreign references must reflect that semantics; do not accidentally treat a local ID as a global identifier.
 
-### 6.4. Tạo mới vẫn có scope
+### 6.4. Creation still has a scope
 
-Khi CREATE, đối tượng chưa tồn tại nhưng vẫn có phạm vi đích: payment gốc, project, folder, ngân sách hoặc tenant.
+At `CREATE`, the object does not exist yet, yet there is still a target scope: parent payment, project, folder, budget, or tenant.
 
-Kiểm tra:
+Check:
 
-- Actor được tạo loại đối tượng trong phạm vi đích.
-- Các liên kết được tạo thuộc phạm vi được phép.
-- Chủ thể hoặc đơn vị nhận đối tượng là hợp lệ.
-- Các giá trị đầu vào không mở quyền rộng hơn ý định.
+- The actor is allowed to create that object type in the target scope.
+- Created links belong to the permitted scope.
+- The receiving subject or unit is valid.
+- Input values do not widen permissions beyond intent.
 
-Không chờ tạo xong mới kiểm tra quyền trên đối tượng vừa tạo, vì có thể đã phát sinh reservation, notification hoặc job.
+Do not wait until after creation to check permission on the newly created object, because reservations, notifications, or jobs may already have been emitted.
 
-## 7. Áp dụng scope vào truy vấn và command
+## 7. Applying scope to queries and commands
 
-### 7.1. Query scope phải tương ứng với đúng action
+### 7.1. Query scope must match the exact action
 
-Danh sách người dùng có thể xem và danh sách họ có thể approve có thể khác nhau.
+The list of objects a user can view and the list they can approve may differ.
 
-Một trang “chờ tôi duyệt” phải dùng scope của APPROVE và các điều kiện liên quan, không dùng READ toàn tenant rồi hiển thị nút approve cho mọi dòng.
+A "pending my approval" page must use the `APPROVE` scope and related conditions, not tenant-wide `READ` and then render approve buttons on every row.
 
-Ngay cả khi danh sách đã được lọc, endpoint approve vẫn kiểm tra lại đối tượng hiện tại. Một URL, checkbox hoặc kết quả tìm kiếm cũ không phải bằng chứng quyền còn hiệu lực.
+Even when a list is already filtered, the approve endpoint must still re-check the current object. A URL, checkbox, or stale search result is not proof that the permission is still effective.
 
-### 7.2. Truy vấn phải giữ cấu trúc từng grant
+### 7.2. Queries must preserve each grant's structure
 
-Giả sử actor có đúng hai grant APPROVE:
+Suppose the actor has exactly two `APPROVE` grants:
 
 ~~~text
-branch-a: tối đa 20 triệu VND
-branch-b: tối đa 100 triệu VND
+branch-a: max 20 million VND
+branch-b: max 100 million VND
 ~~~
 
-Một điều kiện khái niệm có thể là:
+A conceptual condition could be:
 
 ~~~sql
 SELECT r.*
@@ -342,9 +342,9 @@ WHERE r.tenant_id = :trusted_tenant
   );
 ~~~
 
-Các tham số phạm vi và hạn mức được tạo từ grant có thẩm quyền, không từ danh sách allowed do client khai.
+Scope and limit parameters come from authoritative grants, not from a client-supplied allowed list.
 
-Không biến thành:
+Do not turn it into:
 
 ~~~sql
 WHERE tenant_id = :trusted_tenant
@@ -352,50 +352,50 @@ WHERE tenant_id = :trusted_tenant
   AND amount <= :largest_limit
 ~~~
 
-Điều kiện sau mở hạn mức của branch-b sang branch-a.
+The latter condition leaks `branch-b`'s limit into `branch-a`.
 
-Cũng cần giữ đúng dấu ngoặc. Một nhánh OR thoát khỏi điều kiện tenant có thể phá biên cô lập ngay cả khi mỗi nhánh trông có vẻ hợp lý khi đọc riêng.
+Also preserve parentheses properly. An `OR` branch escaping the tenant predicate can break isolation even if each branch looks reasonable in isolation.
 
-SQL trên chỉ minh họa hai grant cùng currency. Chính sách thực có thể còn assignment, delegation, trạng thái, explicit deny hoặc điều kiện khác phải được thực thi.
+The SQL above only illustrates two grants with the same currency. Real policies may also involve assignment, delegation, state, explicit deny, or other conditions that must be enforced.
 
-### 7.3. Tập rỗng không được biến thành bỏ lọc
+### 7.3. An empty set must not turn into no filter
 
-Một lỗi thường xuất hiện trong code dựng query:
-
-~~~text
-Nếu allowedIds không rỗng:
-    thêm WHERE id IN allowedIds
-Nếu allowedIds rỗng:
-    bỏ qua WHERE đó
-~~~
-
-Nếu allowedIds rỗng vì không có quyền, bỏ điều kiện sẽ trả mọi đối tượng trong biên còn lại.
-
-Phải phân biệt rõ:
+A common bug in query-building code:
 
 ~~~text
-Không có mục tiêu được cấp:
-    kết quả rỗng hoặc từ chối theo hợp đồng
-
-Có grant toàn tenant:
-    dùng một scope tường minh tương ứng
+If allowedIds is not empty:
+    add WHERE id IN allowedIds
+If allowedIds is empty:
+    omit that WHERE clause
 ~~~
 
-Không dùng cùng một giá trị rỗng cho cả hai ý nghĩa.
+If `allowedIds` is empty because there is no permission, omitting the filter returns every object within the remaining boundary.
 
-### 7.4. Query là một lớp thực thi, không phải quyền mặc định cho command
+Distinguish clearly:
 
-Có thể dùng điều kiện scope để hạn chế SELECT/UPDATE, kết hợp với kiểm tra domain trên đối tượng được bảo vệ.
+~~~text
+No granted targets:
+    empty result or denial per contract
 
-Với UPDATE có điều kiện, cần kiểm tra số dòng tác động. Không đổi trạng thái hay phát outbox tiếp nếu phần cập nhật được bảo vệ không tác động dòng nào.
+Has tenant-wide grant:
+    use an explicit corresponding scope
+~~~
 
-Đối với danh sách, tìm kiếm, count, tổng tiền và phân trang, phạm vi phải áp dụng trước khi công bố kết quả. Lấy một trang rộng rồi lọc trong bộ nhớ có thể làm thiếu trang, lộ tổng số hoặc bỏ sót đối tượng hợp lệ.
+Never use the same empty value for both meanings.
 
-Nếu một policy không thể biểu diễn đầy đủ bằng query, có thể kết hợp query thu hẹp an toàn với bước đánh giá chính xác hơn. Cần thiết kế phân trang, tổng hợp và hiệu năng phù hợp; không giả định bộ lọc sơ bộ đã cấp quyền đầy đủ.
+### 7.4. A query is an enforcement layer, not an implicit permission for commands
 
-## 8. Bộ đánh giá scope nên giữ grant nguyên vẹn
+Scope conditions can constrain `SELECT`/`UPDATE`, combined with domain checks on the protected object.
 
-Mã Java sau là phác thảo quyết định quyền, không phải thư viện hoàn chỉnh. Các grant và facts được server lấy từ nguồn có thẩm quyền. Ví dụ dùng tập grant cho phép; các hạn chế bắt buộc được kiểm tra riêng theo chính sách đã chọn.
+For conditional `UPDATE`, check the affected row count. Do not change state or emit follow-up outbox events if the guarded update affected zero rows.
+
+For lists, search, counts, totals, and pagination, scope must be applied before publishing results. Fetching a broad page and filtering in memory can yield short pages, leak totals, or omit valid objects.
+
+If a policy cannot be fully expressed in a query, a safe narrowing query can be combined with a more exact evaluation step. Pagination, aggregation, and performance must be designed appropriately; do not assume a preliminary filter already grants full permission.
+
+## 8. Scope evaluators should keep grants intact
+
+The following Java code is an authorization-decision sketch, not a complete library. Grants and facts are fetched by the server from authoritative sources. The example uses a set of allow grants; mandatory restrictions are checked separately per the chosen policy.
 
 ~~~java
 Decision evaluate(
@@ -435,371 +435,371 @@ Decision evaluate(
 }
 ~~~
 
-Điểm chính là action, resource type, scope và conditions đều được kiểm tra trên **cùng grant**.
+The key point is that action, resource type, scope, and conditions are all checked on the **same grant**.
 
-Nếu facts thiếu hoặc đánh giá lỗi, tầng thực thi không được biến exception thành permit. Có thể biểu diễn Indeterminate riêng và trả lỗi/chờ theo hợp đồng.
+If facts are missing or evaluation fails, the enforcement layer must not turn exceptions into permit. You can represent `Indeterminate` separately and return an error or wait per the contract.
 
-Bộ đánh giá không tự bảo đảm đối tượng không đổi sau khi evaluate. Command handler phải ràng buộc quyết định với đúng version và dữ kiện cần thiết.
+The evaluator alone does not guarantee the object cannot change after evaluation. The command handler must bind the decision to the exact version and required facts.
 
-Nếu hệ thống có nhiều grant góp phần cho quyền theo trường, phải đặc tả phép kết hợp riêng. Chỉ được hợp các trường từ những grant thực sự khớp với chính đối tượng/ngữ cảnh đang xét; không hợp toàn bộ cột actor từng được xem ở nơi khác.
+If the system has multiple grants contributing to field-level permissions, specify the combination rule separately. Only union fields from grants that actually match the exact object/context under evaluation; do not union all columns the actor has ever viewed elsewhere.
 
-### 8.1. Grant cấp quyền và biên bắt buộc là hai lớp
+### 8.1. Permit grants and mandatory boundaries are two layers
 
-Một mô hình an toàn có thể biểu diễn:
+A safe model can be expressed as:
 
 ~~~text
-Phạm vi hiệu lực =
-    hợp của các trường hợp grant hoàn chỉnh cho phép
-    ∩ biên bắt buộc của phiên/tenant/chính sách
+Effective scope =
+    union of complete permitted grant cases
+    ∩ mandatory session/tenant/policy boundaries
 ~~~
 
-Ví dụ, một grant đã được lưu sai tenant không được vượt biên tenant mà actor hiện được phép hoạt động.
+For example, a grant mistakenly saved with the wrong tenant must not cross the tenant boundary within which the actor is currently allowed to operate.
 
-Nếu có quyền vận hành xuyên tenant, cần loại quyền và ngữ cảnh riêng được cấp rõ ràng, thay vì bỏ biên khi actor có role mang tên ADMIN.
+If cross-tenant operational permissions exist, they require a dedicated permission type and explicitly granted context, rather than dropping boundaries whenever an actor holds a role named `ADMIN`.
 
-### 8.2. Lưu bằng chứng grant khớp để giải thích quyết định
+### 8.2. Store matching grant evidence to explain decisions
 
-Audit có thể ghi grantId, scope kind, policy version và resource version đã được dùng. Điều này giúp phân biệt:
+Audits can record the `grantId`, scope kind, policy version, and resource version used. This helps distinguish:
 
 ~~~text
-Actor được approve vì grant cụ thể tại branch-a.
+Actor was allowed to approve because of a specific grant at branch-a.
 ~~~
 
-với một thông báo khó kiểm tra:
+from a hard-to-verify message:
 
 ~~~text
-Actor có role finance.
+Actor has the finance role.
 ~~~
 
-Bằng chứng quyết định phải phản ánh quyền thực sự được dùng, không chỉ liệt kê mọi quyền actor đang có.
+Decision evidence must reflect the permission actually used, rather than merely listing every permission the actor possesses.
 
-## 9. Scope có thể thay đổi trong lúc thao tác
+## 9. Scope can change during operations
 
-### 9.1. Sửa chính thuộc tính dùng để xác định scope
+### 9.1. Modifying the very attribute used to determine scope
 
-Nếu actor được sửa một đối tượng vì nó thuộc branch-a, liệu họ có được chuyển nó sang branch-b không?
+If an actor can edit an object because it belongs to `branch-a`, should they be able to move it to `branch-b`?
 
-Đây là thao tác có ảnh hưởng đến quyền. Cần quy định quyền trên:
+This is a permission-affecting operation. You must specify permissions on:
 
-- Nguồn đang chứa đối tượng.
-- Đích nhận đối tượng.
-- Hành động chuyển.
-- Những quan hệ và assignment sẽ bị thay đổi.
-- Hiệu lực của approval đã có.
+- The source containing the object.
+- The destination receiving the object.
+- The transfer action itself.
+- Relationships and assignments that will change.
+- Validity of existing approvals.
 
-Không chỉ authorize ảnh chụp trước rồi cho phép thay tenantId, branchId, projectId hoặc ownerId tùy ý.
+Do not authorize only on the before-snapshot and then allow changing `tenantId`, `branchId`, `projectId`, or `ownerId` freely.
 
-Tương tự, nếu “được giao cho tôi” cấp quyền duyệt, actor không được tự sửa assigneeId để đưa mọi đối tượng vào scope của mình.
+Similarly, if "assigned to me" grants approval permission, an actor must not be able to edit `assigneeId` to bring arbitrary objects into their own scope.
 
-### 9.2. Ownership không xóa lịch sử nghiệp vụ
+### 9.2. Ownership does not erase business history
 
-Một scope có thể phụ thuộc owner hiện tại, nhưng quy tắc cấm tự duyệt có thể phụ thuộc người tạo/người sửa trong lịch sử.
+A scope may depend on the current owner, whereas a self-approval ban may depend on historical creators or editors.
 
-Chuyển owner không được mặc định xóa xung đột nhiệm vụ. Đó là hai điều kiện khác nhau và có nguồn dữ liệu khác nhau.
+Transferring ownership must not by default clear a separation-of-duties conflict. Those are two different conditions with different data sources.
 
-### 9.3. Tránh sử dụng quyết định trên dữ liệu cũ
+### 9.3. Avoid acting on decisions made over stale data
 
-Ví dụ:
+Example:
 
 ~~~text
-T1: refund thuộc branch-a, actor đủ scope để approve.
-T2: một command hợp lệ chuyển refund hoặc đổi assignment.
-T1: approve mà không kiểm tra dữ kiện đã đổi.
+T1: refund belongs to branch-a, actor has scope to approve.
+T2: a valid command transfers the refund or changes assignment.
+T1: approves without checking that facts have changed.
 ~~~
 
-Cần khóa, version hoặc cập nhật có điều kiện bảo vệ các thuộc tính ảnh hưởng quyết định. Mọi đường ghi liên quan phải tham gia cùng giao thức.
+Locks, versions, or conditional updates are needed to protect attributes that affect authorization decisions. Every relevant write path must participate in the same protocol.
 
-Nếu scope dựa trên membership hoặc cây tổ chức ở dịch vụ khác, transaction cục bộ không tự bảo vệ dữ liệu đó. Phải định nghĩa độ mới và cơ chế thu hồi/kiểm chứng đáp ứng yêu cầu.
+If scope relies on membership or an org tree in another service, a local transaction does not automatically protect that data. Freshness and revocation/verification mechanisms must be defined to meet requirements.
 
-Có thể cần theo dõi cả resource version, entitlement version và hierarchy version; chỉ tăng version của refund không phát hiện mọi thay đổi ở dữ liệu bên ngoài.
+You may need to track resource version, entitlement version, and hierarchy version; bumping only the refund's version will not detect changes in external data.
 
-### 9.4. Batch cần scope từng mục tiêu và hợp đồng kết quả rõ ràng
+### 9.4. Batches need per-target scope and a clear result contract
 
-Một batch có thể gồm đối tượng ở nhiều branch. Mỗi phần tử phải được đối chiếu với grant phù hợp; không dùng quyền của phần tử đầu cho cả danh sách.
+A batch may contain objects across multiple branches. Each item must be matched against an appropriate grant; do not reuse the first item's authorization for the entire list.
 
-Cần chọn hợp đồng:
+Choose a clear contract:
 
-- Toàn bộ batch được chấp nhận hoặc không phần tử nào tạo hiệu ứng.
-- Hoặc trả kết quả riêng từng phần tử theo cách được sản phẩm cho phép.
+- Either the entire batch is accepted or no item produces an effect.
+- Or return per-item results in a manner permitted by the product.
 
-Không âm thầm bỏ đối tượng ngoài quyền rồi báo tất cả thành công. Đồng thời không dùng thông báo chi tiết để tiết lộ đối tượng mà actor không được biết.
+Do not silently skip out-of-scope objects and report overall success. At the same time, do not use detailed error messages to disclose objects the actor is not authorized to know exist.
 
-Quyền theo từng đối tượng vẫn chưa bảo đảm hạn mức tổng của batch; ràng buộc tổng, nếu có, cần được đánh giá và bảo vệ riêng.
+Per-object permission alone still does not guarantee batch-wide total limits; aggregate constraints, if any, must be evaluated and protected separately.
 
-## 10. Scope còn ảnh hưởng dữ liệu nào được trả về
+## 10. Scope also affects what data is returned
 
-### 10.1. Phạm vi dòng và phạm vi trường
+### 10.1. Row scope and field scope
 
-Một người có thể xem thông tin cơ bản của refund trong toàn tenant nhưng chỉ được xem thông tin nhạy cảm tại branch mình phụ trách.
+Someone may be allowed to view basic refund info across the entire tenant, yet view sensitive info only for the branch they oversee.
 
-Ví dụ:
+Example:
 
 ~~~text
-G1: READ_BASIC, toàn tenant-1
+G1: READ_BASIC, all of tenant-1
     fields = id, status, amount
 
-G2: READ_SENSITIVE, branch-a trong tenant-1
+G2: READ_SENSITIVE, branch-a in tenant-1
     fields = beneficiaryAccountDetails
 ~~~
 
-Không được hợp mọi fields trước rồi trả thông tin nhạy cảm cho mọi dòng thuộc G1. Phải kiểm tra quyền trường trên từng đối tượng/ngữ cảnh tương ứng.
+Do not union all fields upfront and return sensitive info for every row covered by G1. Field permissions must be evaluated on each corresponding object/context.
 
-Serialization, projection hoặc bước dựng response cần thực thi đúng chính sách. Ẩn một cột trong giao diện không ngăn API trả cột đó.
+Serialization, projections, or response builders must enforce the policy properly. Hiding a column in the UI does not prevent the API from returning it.
 
-### 10.2. Bộ lọc phải đi cùng các dạng đọc khác
+### 10.2. Filters must accompany all read paths
 
-Scope cần áp dụng cho:
+Scope must apply to:
 
-- Detail endpoint.
-- Danh sách, search và autocomplete.
-- Count và tổng hợp.
-- Báo cáo, export và job sinh file.
-- Attachment, liên kết tải và các đối tượng được join.
-- Receipt hoặc kết quả công việc đã lưu.
+- Detail endpoints.
+- Lists, search, and autocomplete.
+- Counts and aggregations.
+- Reports, exports, and file-generation jobs.
+- Attachments, download links, and joined objects.
+- Receipts or stored job results.
 
-Một API list lọc đúng nhưng endpoint tải attachment chỉ kiểm tra attachmentId vẫn có thể làm lộ tài liệu của đối tượng ngoài scope.
+A list API that filters properly can still leak out-of-scope documents if the attachment download endpoint checks only `attachmentId`.
 
-Nếu dùng liên kết tải có thời hạn, phải kiểm tra quyền khi tạo liên kết và đặc tả hiệu lực truy cập/thu hồi trong thời gian liên kết còn dùng được. Không mặc định đường dẫn khó đoán tự thực thi quyền hiện tại.
+If time-limited download links are used, check permission when generating the link and specify access validity/revocation rules while the link remains usable. Do not assume an unguessable URL automatically enforces current permissions.
 
-### 10.3. Aggregate cũng có phạm vi
+### 10.3. Aggregates also have scope
 
-Tổng tiền hoàn toàn tenant có thể tiết lộ thông tin ngoài quyền của người chỉ được xem một branch.
+Tenant-wide total refund amounts can leak information beyond the authority of someone allowed to view only one branch.
 
-Không chỉ lọc dữ liệu bảng rồi gọi một endpoint thống kê không có scope. Count, sum và các con số trên dashboard phải được tính theo phạm vi được phép hoặc theo một quyền tổng hợp riêng đã được chính sách cấp.
+Do not filter table rows while calling an unscoped statistics endpoint. Counts, sums, and dashboard figures must be computed within the permitted scope or under a separate policy-granted aggregation permission.
 
-## 11. Delegation, token và cache không được làm rộng scope
+## 11. Delegation, tokens, and caches must not widen scope
 
-### 11.1. Được dùng quyền chưa chắc được cấp lại quyền
+### 11.1. Being able to use a permission does not mean being able to grant it
 
-Một người được approve tại branch-a không tự có quyền tạo grant cho người khác. Hành động quản lý quyền hoặc delegation cần được cấp riêng, với điều kiện tương ứng.
+Someone allowed to approve at `branch-a` does not automatically have permission to create grants for others. Permission-management or delegation actions require separate authorization with appropriate conditions.
 
-Nếu được ủy quyền, phạm vi hiệu lực phải nằm trong thẩm quyền nguồn và chính sách cho phép ủy quyền:
+If delegation is allowed, effective scope must stay within the source authority and delegation policy:
 
 ~~~text
 DelegatedAuthority ⊆ SourceAuthority ∩ DelegationPolicy
 ~~~
 
-Ở đây authority nên được hiểu là tập các yêu cầu hành động hoàn chỉnh: action, đối tượng, tham số và thời điểm. Không chỉ so một nhãn scope rồi bỏ mất hạn mức hoặc biên tenant.
+Here, authority should be understood as the set of complete action requests: action, object, parameters, and time. Do not compare only a scope label while dropping amount limits or tenant boundaries.
 
-Ví dụ:
+Example:
 
 ~~~text
-Nguồn:
-  APPROVE branch-a, tối đa 20 triệu, đến thời điểm T
+Source:
+  APPROVE branch-a, max 20 million, until time T
 
-Ủy quyền không thể tự trở thành:
-  APPROVE toàn tenant, tối đa 100 triệu, không hết hạn
+Delegation cannot become:
+  APPROVE entire tenant, max 100 million, never expires
 ~~~
 
-Nếu grant nguồn bị thu hồi hoặc hết hiệu lực, delegation phụ thuộc không được tiếp tục hoạt động như một quyền mồ côi, trừ khi chính sách có cơ chế cấp quyền độc lập khác được quản lý rõ ràng.
+If the source grant is revoked or expires, dependent delegations must not remain active as orphaned permissions unless policy explicitly provides another governed independent grant mechanism.
 
-### 11.2. Không có thứ tự rộng–hẹp đơn giản cho mọi scope
+### 11.2. There is no simple linear broad–narrow ordering for all scopes
 
-SELF, TEAM, PROJECT và BRANCH không phải lúc nào cũng xếp được thành một thứ tự tuyến tính.
+`SELF`, `TEAM`, `PROJECT`, and `BRANCH` cannot always be arranged in a linear hierarchy.
 
-Ví dụ một người sở hữu đối tượng ở nhiều project nhưng team của họ chỉ phụ trách một tập nhỏ trong một branch. So sánh enum hoặc tên scope không chứng minh được tập đích của delegation nằm trong tập nguồn.
+For instance, someone may own objects across multiple projects while their team covers only a small subset within one branch. Comparing scope enums or names does not prove a delegation target set is a subset of the source set.
 
-Có thể cần:
+You may need to:
 
-- Kiểm tra bao hàm dựa trên cấu trúc scope được hỗ trợ.
-- Giới hạn kiểu delegation để việc bao hàm có thể xác minh.
-- Hoặc luôn áp dụng đồng thời predicate nguồn và predicate ủy quyền tại lúc sử dụng.
+- Check subsumption based on supported scope structures.
+- Restrict delegation types so subsumption is verifiable.
+- Or always evaluate both the source predicate and delegation predicate simultaneously at use time.
 
-Không nới quyền khi không chứng minh được phạm vi là hợp lệ.
+Never relax permissions when scope validity cannot be proven.
 
-### 11.3. Chuỗi quyền trong token cần ngữ nghĩa rõ
+### 11.3. Permission strings in tokens need clear semantics
 
-Một token có chuỗi refund.approve có thể chỉ thể hiện capability nền. Nó không tự nói được phép approve refund nào.
+A token containing `refund.approve` may express only a baseline capability. It does not by itself state which refunds may be approved.
 
-Nếu hệ thống chủ ý đưa tenant hoặc resource scope vào token, phải xác minh nguồn cấp, đối tượng sử dụng, hạn dùng và các ràng buộc đó theo giao thức đã thiết kế. Handler vẫn cần dữ liệu nghiệp vụ để tránh sử dụng quyền trên nội dung đã thay đổi.
+If the system intentionally embeds tenant or resource scope in tokens, verify the issuer, audience, expiration, and those constraints according to the designed protocol. Handlers still need business data to prevent using permissions on modified content.
 
-Không coi mọi cách dùng từ scope trong token, giao diện quản trị và domain model là cùng một khái niệm nếu chưa có ánh xạ rõ ràng.
+Do not treat every use of the word "scope" in tokens, admin UIs, and the domain model as the same concept without an explicit mapping.
 
-### 11.4. Cache phải phản ánh các dữ kiện làm thay đổi tập đích
+### 11.4. Caches must reflect facts that change the target set
 
-Một quyết định có thể phụ thuộc:
+A decision may depend on:
 
 ~~~text
-subject và tenant đang hoạt động
-action và resource type
-resourceId, version và các thuộc tính scope
+subject and active tenant
+action and resource type
+resourceId, version, and scope attributes
 grant/entitlement version
 policy version
-membership, assignment hoặc hierarchy version
-tham số và điều kiện thời gian
+membership, assignment, or hierarchy version
+parameters and time conditions
 ~~~
 
-Không nhất thiết nhét mọi dữ kiện vào một cache key khổng lồ. Có thể cache nguồn dữ liệu quyền với cơ chế vô hiệu hóa phù hợp rồi tính quyết định cuối. Nhưng thiết kế phải chứng minh không dùng quyết định cũ cho ngữ cảnh khác.
+You do not necessarily need to cram every fact into a giant cache key. You can cache authoritative permission sources with proper invalidation and then compute the final decision. Still, the design must prove that stale decisions are never reused in a different context.
 
-Không cache vĩnh viễn danh sách ID “được giao cho tôi” nếu assignment có thể thay đổi. Sau khi đối tượng đổi branch, cache hoặc chỉ mục scope cũ cũng phải được xử lý theo cam kết hiệu lực.
+Do not cache an "assigned to me" ID list indefinitely if assignments can change. After an object changes branch, old caches or scope indexes must also be handled per the validity SLA.
 
-TTL chỉ tạo một giới hạn độ trễ theo thiết kế; nó không tự bảo đảm thu hồi quyền tức thời.
+A TTL only sets a design bound on staleness; it does not by itself guarantee immediate revocation.
 
-## 12. Kiểm thử scope bằng dữ liệu phân biệt được lỗi
+## 12. Testing scope with data that distinguishes bugs
 
-### 12.1. Bộ dữ liệu minh họa
+### 12.1. Illustrative test dataset
 
-Hùng có ba grant:
+Hung has three grants:
 
 ~~~text
-G1: READ toàn tenant-1
-G2: APPROVE branch-a của tenant-1, tối đa 20 triệu VND
-G3: APPROVE branch-b của tenant-1, tối đa 100 triệu VND
+G1: READ entire tenant-1
+G2: APPROVE branch-a of tenant-1, max 20 million VND
+G3: APPROVE branch-b of tenant-1, max 100 million VND
 ~~~
 
-Các điều kiện khác như trạng thái, phân tách nhiệm vụ và hạn mức nghiệp vụ được chuẩn bị hợp lệ để kiểm thử tập trung vào scope.
+Other conditions such as state, separation of duties, and business limits are set up validly so testing focuses on scope.
 
-| Đối tượng | Thuộc tính | READ | APPROVE |
+| Object | Attributes | READ | APPROVE |
 |---|---|---|---|
-| R1 | tenant-1, branch-a, 10 triệu | Cho phép | Cho phép theo G2 |
-| R2 | tenant-1, branch-a, 70 triệu | Cho phép | Từ chối |
-| R3 | tenant-1, branch-b, 70 triệu | Cho phép | Cho phép theo G3 |
-| R4 | tenant-1, branch-c, 10 triệu | Cho phép | Từ chối |
-| R5 | tenant-2, branch-a, 10 triệu | Từ chối | Từ chối |
+| R1 | tenant-1, branch-a, 10 million | Allow | Allow via G2 |
+| R2 | tenant-1, branch-a, 70 million | Allow | Deny |
+| R3 | tenant-1, branch-b, 70 million | Allow | Allow via G3 |
+| R4 | tenant-1, branch-c, 10 million | Allow | Deny |
+| R5 | tenant-2, branch-a, 10 million | Deny | Deny |
 
-R2 phát hiện lỗi lấy hạn mức lớn nhất từ mọi grant. R4 phát hiện lỗi lấy scope READ cho APPROVE. R5 phát hiện mất biên tenant hoặc coi branchId là đủ để quyết định.
+R2 catches the bug of taking the largest limit across all grants. R4 catches the bug of using `READ` scope for `APPROVE`. R5 catches missing tenant boundaries or treating `branchId` alone as sufficient.
 
-Một test chỉ có R1 và R3 đều hợp lệ sẽ không phát hiện hai lỗi kết hợp grant quan trọng này.
+A test containing only valid R1 and R3 cases will miss both critical grant-combination bugs.
 
-### 12.2. Ma trận kiểm thử bổ sung
+### 12.2. Additional test matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Behavior to verify |
 |---|---|
-| Actor đổi objectId sang đối tượng cùng tenant ngoài scope | Không đọc/sửa/duyệt ngoài phạm vi |
-| Actor đổi tenant trong URL hoặc body | Không tự mở quyền thành viên hoặc dùng role của tenant khác |
-| Refund không thuộc order được nêu trên URL | Không chấp nhận quan hệ giả |
-| CREATE liên kết payment ngoài scope | Không tạo đối tượng hoặc hiệu ứng liên quan |
-| Không có grant phù hợp | Từ chối hoặc tập kết quả rỗng theo hợp đồng |
-| Scope BRANCH có danh sách rỗng | Không bỏ điều kiện lọc để trả mọi branch |
-| Thiếu hoặc không nhận diện scope kind | Không mặc định ALL |
-| Có ALL_WITHIN_TENANT | Không truy cập tenant khác |
-| Có quyền trên cha | Chỉ kế thừa action/quan hệ được chính sách quy định |
-| Đổi owner/assignee để tự đưa đối tượng vào scope | Cần quyền cho thay đổi; không tự mở quyền hành động |
-| Chuyển đối tượng từ branch có quyền sang branch không có quyền | Kiểm tra quyền chuyển, nguồn và đích theo hợp đồng |
-| Scope/hạn mức từ các grant khác nhau | Không tạo tổ hợp quyền mới ngoài ý định |
-| Batch trộn đối tượng trong và ngoài scope | Đúng hợp đồng toàn bộ/từng phần; không âm thầm bỏ kiểm tra |
-| Có READ_BASIC rộng, READ_SENSITIVE hẹp | Trường nhạy cảm chỉ xuất hiện cho dòng đúng scope |
-| Count/export/attachment ngoài scope | Không lộ qua đường đọc khác |
-| Grant nguồn delegation bị thu hồi | Quyền phụ thuộc không tiếp tục ngoài chính sách |
-| Cache được tạo cho tenant/action khác | Không áp dụng nhầm |
-| Membership hoặc hierarchy thay đổi | Quyền thay đổi theo cam kết hiệu lực |
-| Scope đổi đồng thời với command | Không dùng quyết định trên dữ kiện cũ để tạo hiệu ứng trái phép |
+| Actor changes `objectId` to another object in the same tenant outside scope | Cannot read/edit/approve outside scope |
+| Actor changes tenant in URL or body | Does not self-enable membership or reuse another tenant's role |
+| Refund does not belong to order stated in URL | Rejects forged relationship |
+| `CREATE` links an out-of-scope payment | Does not create object or related side effects |
+| No matching grant | Denies or returns empty set per contract |
+| `BRANCH` scope has an empty list | Does not drop filter and return all branches |
+| Missing or unrecognized scope kind | Does not default to `ALL` |
+| Has `ALL_WITHIN_TENANT` | Cannot access other tenants |
+| Has permission on parent | Inherits only policy-specified actions/relationships |
+| Changing owner/assignee to bring object into own scope | Requires permission for the change; does not auto-unlock action rights |
+| Moving object from permitted branch to unpermitted branch | Checks transfer, source, and destination permissions per contract |
+| Scope and limit from different grants | Does not synthesize unintended permission combinations |
+| Batch mixing in-scope and out-of-scope objects | Honors all-or-nothing/per-item contract; never silently skips checks |
+| Broad `READ_BASIC`, narrow `READ_SENSITIVE` | Sensitive fields appear only on rows matching sensitive scope |
+| Out-of-scope count/export/attachment | Does not leak through alternative read paths |
+| Delegation source grant revoked | Dependent permissions do not persist beyond policy |
+| Cache populated for another tenant/action | Not misapplied |
+| Membership or hierarchy changes | Permissions update per validity commitment |
+| Scope changes concurrently with command | Does not act on stale facts to cause unauthorized effects |
 
-### 12.3. Kiểm tra sau từ chối phải bao gồm dữ liệu bền vững
+### 12.3. Post-denial checks must inspect durable state
 
-Với R2 hoặc R4 bị từ chối approve, đọc lại bằng transaction mới và xác nhận:
+For R2 or R4 where approve is denied, read back in a new transaction and verify:
 
 ~~~text
-trạng thái refund không đổi
-không có approval decision mới
-không tăng reservation của payment
-không có outbox chi trả/phê duyệt của lần bị chặn
-không có job tiếp tục thực hiện thay người gọi
+refund state unchanged
+no new approval decision
+no increase in payment reservation
+no disbursement/approval outbox from the blocked attempt
+no background job continuing execution on caller's behalf
 ~~~
 
-Security log về lần bị chặn có thể được ghi. Nó không phải chứng từ approve thành công.
+A security log of the blocked attempt may be written. It is not a record of a successful approval.
 
-Không chỉ xác nhận HTTP response hoặc kiểm tra hàm scope.matches được gọi. Phải quan sát hành vi từ điểm vào thực tế tới dữ liệu được commit.
+Do not just assert the HTTP response or verify that `scope.matches` was called. Observe end-to-end behavior from the real entry point through committed data.
 
-### 12.4. Kiểm thử cạnh tranh với thay đổi scope
+### 12.4. Concurrency testing with scope changes
 
-Chuẩn bị actor chỉ được approve branch-a và refund đang thuộc branch-a.
+Set up an actor allowed to approve only `branch-a`, and a refund currently in `branch-a`.
 
-Cho hai command qua hai transaction độc lập:
+Run two commands in two independent transactions:
 
 ~~~text
-A: approve refund theo version hiện tại.
-B: chuyển refund sang branch-b bằng quyền chuyển hợp lệ,
-   nếu trạng thái cho phép.
+A: approve refund at current version.
+B: transfer refund to branch-b using a valid transfer permission,
+   if state allows.
 ~~~
 
-Điều phối để hai command cạnh tranh tại điểm bảo vệ thuộc tính scope.
+Coordinate so the two commands race at the point protecting scope attributes.
 
-Kết quả phải tương ứng với một thứ tự hợp lệ hoặc xung đột được phát hiện. Không được có command approve được đánh giá cho branch-a nhưng áp dụng lên revision đã chuyển sang branch-b.
+The outcome must correspond to a valid serialization order or detected conflict. An approval evaluated for `branch-a` must never apply to a revision already moved to `branch-b`.
 
-Nếu approve đã làm đối tượng không còn được chuyển trực tiếp, luồng B phải tuân thủ trạng thái đó. Nếu B thắng, A phải thấy dữ kiện mới hoặc bị chặn bởi version.
+If approval renders the object ineligible for direct transfer, flow B must respect that state. If B wins, A must observe the new facts or be rejected due to stale version.
 
-### 12.5. Kiểm thử delegation theo phạm vi thực tế
+### 12.5. Testing delegation against actual source scope
 
-Cho nguồn có grant APPROVE branch-a tối đa 20 triệu. Thử tạo hoặc sử dụng delegation:
+Given a source grant of `APPROVE branch-a` max 20 million. Attempt to create or use delegations:
 
 ~~~text
-branch-a, 10 triệu:
-    có thể hợp lệ nếu được phép ủy quyền
+branch-a, 10 million:
+    may be valid if delegation is permitted
 
-branch-a, 30 triệu:
-    không được vượt nguồn
+branch-a, 30 million:
+    must not exceed source
 
-branch-b, 10 triệu:
-    không được vượt nguồn
+branch-b, 10 million:
+    must not exceed source
 
-toàn tenant-1:
-    không được mở rộng từ branch-a
+entire tenant-1:
+    must not expand from branch-a
 
-branch-a sau khi nguồn hết hiệu lực:
-    không còn hợp lệ theo quan hệ phụ thuộc đã chọn
+branch-a after source expires/revoked:
+    no longer valid per chosen dependency rule
 ~~~
 
-Kiểm tra cả lúc cấp delegation và lúc dùng. Chỉ kiểm tra lúc tạo chưa phát hiện nguồn quyền bị thu hồi về sau.
+Test both at delegation creation time and at use time. Checking only at creation misses subsequent revocation of the source permission.
 
-## 13. Audit phải giải thích phạm vi thực sự được áp dụng
+## 13. Audits must explain the scope actually applied
 
-Thông tin có thể cần gồm:
+Information that may be needed includes:
 
 ~~~text
-actor/account và danh tính nghiệp vụ
-tenant đang hoạt động
+actor/account and business identity
+active tenant
 action, resource type, resourceId
-resource version và thuộc tính scope quan trọng
-grantId hoặc nguồn thẩm quyền khớp
-policy/entitlement/hierarchy version liên quan
-decision và reason code
-command/transitionId, kết quả commit
-delegation hoặc ngoại lệ nếu có
+resource version and key scope attributes
+matching grantId or authority source
+relevant policy/entitlement/hierarchy versions
+decision and reason code
+command/transitionId, commit outcome
+delegation or exception if any
 ~~~
 
-Không cần sao chép toàn bộ danh bạ hay hồ sơ nhạy cảm vào log. Chọn bằng chứng đủ để giải thích quyết định theo chính sách lưu trữ và kiểm soát truy cập.
+There is no need to copy entire directories or sensitive records into logs. Select evidence sufficient to explain the decision under retention and access-control policies.
 
-Một lần bị từ chối có thể được ghi nội bộ là OUTSIDE_BRANCH_SCOPE, trong khi response bên ngoài không tiết lộ tên branch hoặc dữ liệu của đối tượng mà actor chưa có quyền biết.
+A denial may be recorded internally as `OUTSIDE_BRANCH_SCOPE`, while the external response does not disclose branch names or data about objects the actor is not permitted to know.
 
-Các mẫu đáng theo dõi gồm dò nhiều objectId, đổi tenant liên tục, sử dụng scope rỗng, chuyển owner trước thao tác nhạy cảm hoặc tăng đột biến các grant/delegation rộng. Cần đánh giá trong ngữ cảnh thay vì xem mọi lần bị từ chối là tấn công.
+Patterns worth monitoring include probing many `objectId`s, rapidly switching tenants, using empty scopes, changing owners before sensitive operations, or sudden spikes in broad grants/delegations. Evaluate in context rather than treating every denial as an attack.
 
-## 14. Khung đặc tả một permission scope
+## 14. Specification template for a permission scope
 
-Trước khi đặt tên quyền trong code, hãy hoàn thiện:
+Before naming a permission in code, complete:
 
 ~~~text
-Action và resource type:
-Subject/role assignment áp dụng trong ngữ cảnh nào:
+Action and resource type:
+Context in which subject/role assignment applies:
 
-Biên tenant bắt buộc:
-Target scope và ý nghĩa quan hệ:
-Nguồn dữ liệu xác định scope:
-Có kế thừa không; kế thừa action nào:
-Ngữ nghĩa của ALL, NONE, thiếu dữ liệu và giá trị rỗng:
+Mandatory tenant boundary:
+Target scope and relationship semantics:
+Authoritative data sources determining scope:
+Is there inheritance; which actions are inherited:
+Semantics of ALL, NONE, missing data, and empty values:
 
-Ràng buộc tham số, trường dữ liệu và thời gian:
-Cách kết hợp nhiều grant:
-Cách xử lý explicit deny nếu có:
-Delegation và quy tắc không mở rộng quyền:
+Parameter, field, and time constraints:
+How multiple grants combine:
+How explicit deny is handled if present:
+Delegation and non-escalation rules:
 
-Quy tắc tạo, chuyển owner/đơn vị/đối tượng cha:
-Cơ chế nhất quán và hiệu lực thu hồi:
-Ánh xạ vào query, detail, batch, export và job:
-Audit và các ca vượt biên cần kiểm thử:
+Rules for creation and changing owner/unit/parent object:
+Consistency mechanism and revocation effectiveness:
+Mapping to queries, detail views, batches, exports, and jobs:
+Auditing and boundary-crossing cases to test:
 ~~~
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao READ toàn tenant cộng APPROVE một branch không tạo APPROVE toàn tenant?
-2. Vì sao không thể lấy hạn mức lớn nhất của mọi grant cho mọi đối tượng?
-3. OWN trong sản phẩm của bạn nghĩa là người tạo, owner, người thụ hưởng hay người được giao?
-4. Scope rỗng, scope thiếu và toàn tenant được biểu diễn khác nhau thế nào?
-5. Khi tạo một đối tượng chưa tồn tại, phạm vi đích được kiểm tra ở đâu?
-6. Chuyển branch hoặc owner có thể làm thay đổi quyền của những ai?
-7. Những nguồn dữ liệu ngoài resource version nào ảnh hưởng quyết định scope?
-8. Query count, file export và attachment có thực thi cùng biên dữ liệu không?
-9. Làm sao chứng minh delegation không rộng hơn thẩm quyền nguồn?
-10. Bộ test nào của bạn phát hiện được lỗi tích chéo action, scope và hạn mức?
+1. Why does tenant-wide `READ` plus single-branch `APPROVE` not produce tenant-wide `APPROVE`?
+2. Why can't we take the largest limit across all grants for every object?
+3. In your product, does `OWN` mean creator, owner, beneficiary, or assignee?
+4. How are empty scope, missing scope, and tenant-wide scope represented differently?
+5. When creating an object that does not yet exist, where is target scope checked?
+6. Changing a branch or owner can alter permissions for whom?
+7. Which data sources besides resource version affect scope decisions?
+8. Do count queries, file exports, and attachments enforce the same data boundary?
+9. How do you prove a delegation is not broader than its source authority?
+10. Which tests in your suite catch cross-product bugs across action, scope, and limit?
 
-Một scope được định nghĩa tốt phải có thể trả lời bằng dữ liệu: **đối tượng này có thuộc đúng phạm vi của grant đang cấp cho hành động này không?** Mọi cách tổng hợp quyền, dựng query, cache và thực hiện command phải giữ nguyên quan hệ đó.
+A well-defined scope must be able to answer with data: **does this object belong to the exact scope of the grant authorizing this action?** Every permission aggregation, query builder, cache, and command execution path must preserve that relationship.

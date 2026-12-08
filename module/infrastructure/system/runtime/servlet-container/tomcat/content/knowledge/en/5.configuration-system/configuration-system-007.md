@@ -1,26 +1,26 @@
-# META-INF/context.xml và Context descriptor bên ngoài WAR
+# META-INF/context.xml and External Context Descriptors Outside the WAR
 
-Tomcat dùng Context descriptor để cấu hình một web application ở cấp container. Descriptor này thường là một file XML có phần tử gốc Context, chứa các thiết lập riêng của Tomcat như JNDI Resource, session manager, Valve, resource link hoặc các thuộc tính điều khiển cách ứng dụng được nạp và vận hành. Có thể đóng gói descriptor bên trong ứng dụng tại META-INF/context.xml, hoặc để quản trị viên quản lý thành một file XML bên ngoài WAR trong thư mục cấu hình của virtual host.
+Tomcat uses Context descriptors to configure a web application at the container level. This descriptor is usually an XML file with a `Context` root element containing Tomcat-specific settings such as JNDI Resources, session managers, Valves, resource links, or attributes controlling how the application is loaded and operated. You can package the descriptor inside the application at `META-INF/context.xml`, or have administrators manage it as an XML file outside the WAR in the virtual host's configuration directory.
 
-Hai vị trí này giải quyết hai nhu cầu khác nhau. Descriptor bên trong ứng dụng đi cùng artifact và thuận tiện khi ứng dụng cần mang theo cấu hình Tomcat của chính nó. Descriptor bên ngoài cho phép đội vận hành kiểm soát cấu hình theo môi trường, giữ các thông tin hạ tầng ngoài WAR và quản lý quyền thay đổi độc lập với mã nguồn ứng dụng. Hiểu rõ cách Tomcat tìm và ưu tiên descriptor giúp tránh cấu hình bị bỏ qua, ứng dụng deploy sai context path hoặc một WAR vô tình tác động đến cấu hình container.
+These two locations address different needs. A descriptor inside the application travels with the artifact and is convenient when an application needs to carry its own Tomcat settings. An external descriptor allows the operations team to control environment-specific configuration, keep infrastructure details outside the WAR, and manage change permissions independently from application source code. Understanding how Tomcat locates and prioritizes descriptors helps prevent ignored settings, applications deploying to wrong context paths, or a WAR unintentionally affecting container configuration.
 
-Trong module RUNTIME_SERVLET_CONTAINER_TOMCAT, nội dung này kết nối với các chủ đề triển khai WAR, classloader, JNDI, session, connector, TLS, logging và vận hành production. Bài viết tập trung vào cách chọn vị trí descriptor, quy tắc đặt tên, thứ tự ưu tiên, kiểm soát triển khai và cách chẩn đoán khi cấu hình không được áp dụng.
+In the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module, this topic connects with WAR deployment, classloaders, JNDI, sessions, connectors, TLS, logging, and production operations. This lesson focuses on choosing descriptor locations, naming rules, precedence order, deployment controls, and diagnosing when configuration does not take effect.
 
-## 1. Context descriptor là gì?
+## 1. What Is a Context Descriptor?
 
-Trong Catalina, Context đại diện cho một web application được chạy bên trong một Host. Khi nhận request, Tomcat chọn Context theo context path, sau đó mới chọn servlet theo mapping trong ứng dụng. Context descriptor là file cấu hình dành cho Context đó.
+In Catalina, a Context represents a web application running inside a Host. When receiving a request, Tomcat selects the Context by context path, and then selects the servlet by mapping inside the application. A Context descriptor is the configuration file dedicated to that Context.
 
-Không nên nhầm ba loại cấu hình sau:
+Do not confuse these three types of configuration:
 
-| File hoặc thành phần | Phạm vi và mục đích |
+| File or component | Scope and purpose |
 |---|---|
-| META-INF/context.xml | Cấu hình riêng của Tomcat được đóng gói cùng một web application |
-| Context descriptor bên ngoài WAR, ví dụ inventory.xml | Cấu hình Tomcat do quản trị viên đặt trong thư mục cấu hình của Engine/Host |
-| WEB-INF/web.xml | Deployment descriptor theo Servlet specification, khai báo servlet, filter, listener, security constraint và các thành phần web của ứng dụng |
+| META-INF/context.xml | Tomcat-specific configuration packaged with a web application |
+| External Context descriptor outside WAR, e.g., inventory.xml | Tomcat configuration placed by an administrator in the Engine/Host configuration directory |
+| WEB-INF/web.xml | Deployment descriptor per the Servlet specification, declaring servlets, filters, listeners, security constraints, and application web components |
 
-META-INF/context.xml không thay thế WEB-INF/web.xml. Hai file có vai trò khác nhau và có thể cùng tồn tại trong một WAR. Một ứng dụng có thể dùng web.xml hoặc annotation để khai báo servlet/filter, đồng thời dùng Context descriptor để khai báo DataSource JNDI hoặc cấu hình container-specific.
+`META-INF/context.xml` does not replace `WEB-INF/web.xml`. The two files serve different roles and can coexist in a WAR. An application can use `web.xml` or annotations to declare servlets/filters, while using a Context descriptor to declare JNDI DataSources or container-specific settings.
 
-Một Context descriptor thông thường có đúng một phần tử Context ở cấp gốc:
+A typical Context descriptor has exactly one `Context` element at the root:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,11 +29,11 @@ Một Context descriptor thông thường có đúng một phần tử Context �
 </Context>
 ~~~
 
-Các phần tử con và thuộc tính cụ thể phụ thuộc phiên bản Tomcat. Không đặt nhiều phần tử Context ngang hàng trong cùng một descriptor.
+Specific child elements and attributes depend on the Tomcat version. Do not place multiple sibling `Context` elements in the same descriptor.
 
-## 2. META-INF/context.xml bên trong ứng dụng
+## 2. META-INF/context.xml Inside the Application
 
-Với ứng dụng được đóng gói thành WAR, descriptor nằm tại đường dẫn:
+For applications packaged as a WAR, the descriptor resides at:
 
 ~~~text
 inventory.war
@@ -41,7 +41,7 @@ inventory.war
     └── context.xml
 ~~~
 
-Nếu ứng dụng được triển khai dưới dạng thư mục đã giải nén, vị trí tương ứng là:
+If the application is deployed as an unpacked directory, the corresponding location is:
 
 ~~~text
 webapps/
@@ -50,9 +50,9 @@ webapps/
         └── context.xml
 ~~~
 
-Tomcat có thể đọc descriptor này trong quá trình triển khai nếu Host cho phép xử lý Context XML được đóng gói trong ứng dụng. Thiết lập Host deployXML điều khiển hành vi đó. Khi được chấp nhận, nội dung descriptor được dùng để cấu hình Context của ứng dụng tương ứng.
+Tomcat can read this descriptor during deployment if the Host permits processing Context XML packaged inside the application. The Host `deployXML` setting controls this behavior. When accepted, the descriptor's contents are used to configure the corresponding application's Context.
 
-Ví dụ một META-INF/context.xml khai báo DataSource:
+Example `META-INF/context.xml` declaring a DataSource:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -72,34 +72,34 @@ Ví dụ một META-INF/context.xml khai báo DataSource:
 </Context>
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc Resource với Tomcat JDBC pool. Driver JDBC và thư viện pool phải sẵn có theo đúng classloader mà cấu hình yêu cầu. Trong môi trường thật, không đưa mật khẩu cơ sở dữ liệu vào WAR, Git hoặc artifact dùng chung giữa các môi trường. Hãy cấp secret qua cơ chế quản lý cấu hình an toàn phù hợp với cách triển khai và property source đang sử dụng.
+The example only illustrates Resource structure with the Tomcat JDBC pool. The JDBC driver and pool library must be available in the exact classloader required by the configuration. In real environments, do not put database passwords into the WAR, Git, or artifacts shared across environments. Supply secrets via a secure configuration management mechanism suited to your deployment approach and property sources in use.
 
-### Khi nào nên dùng descriptor đóng gói?
+### When Should a Packaged Descriptor Be Used?
 
-Vị trí META-INF/context.xml hữu ích khi:
+The `META-INF/context.xml` location is useful when:
 
-- Ứng dụng cần một số thiết lập Tomcat-specific đi kèm với artifact.
-- Nhóm phát triển chịu trách nhiệm cả ứng dụng và cấu hình Context.
-- Cấu hình có thể dùng giống nhau ở các môi trường và không chứa secret hoặc đường dẫn phụ thuộc môi trường.
-- Quy trình build/release cần một WAR tự mô tả những yêu cầu container của ứng dụng.
+- The application needs certain Tomcat-specific settings carried with the artifact.
+- The development team owns both the application and Context configuration.
+- Configuration can be identical across environments and contains no secrets or environment-dependent paths.
+- The build/release process needs a self-describing WAR stating the application's container requirements.
 
-Điểm cần cân nhắc là người có quyền triển khai WAR cũng có thể tác động đến những thiết lập mà Tomcat cho phép trong Context descriptor. Trong môi trường hosting nhiều tenant hoặc nơi artifact đến từ nhóm không hoàn toàn tin cậy, quyền này cần được kiểm soát chặt.
+A consideration is that anyone authorized to deploy a WAR can also influence settings Tomcat allows in a Context descriptor. In multi-tenant hosting environments or where artifacts originate from less-than-fully-trusted teams, this permission must be tightly controlled.
 
-## 3. Context descriptor bên ngoài WAR
+## 3. External Context Descriptor Outside the WAR
 
-Quản trị viên có thể đặt một file XML riêng cho từng ứng dụng trong XML base của Host. Với cấu hình mặc định, đường dẫn là:
+Administrators can place a separate XML file per application in the Host's XML base. In default configurations, the path is:
 
 ~~~text
 $CATALINA_BASE/conf/[engine_name]/[host_name]/
 ~~~
 
-Trong cài đặt mặc định thường gặp, Engine tên Catalina và Host tên localhost, vì vậy thư mục tương ứng là:
+In standard default installations, the Engine is named `Catalina` and the Host is named `localhost`, so the corresponding directory is:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/
 ~~~
 
-Ví dụ descriptor cho ứng dụng inventory:
+Example descriptor for the `inventory` application:
 
 ~~~text
 $CATALINA_BASE/
@@ -109,7 +109,7 @@ $CATALINA_BASE/
             └── inventory.xml
 ~~~
 
-Nội dung file inventory.xml:
+Contents of `inventory.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -129,43 +129,43 @@ Nội dung file inventory.xml:
 </Context>
 ~~~
 
-Nếu Host có appBase là webapps và WAR được đặt tại webapps/inventory.war, tên inventory.xml ánh xạ đến context path /inventory. Descriptor bên ngoài được Tomcat ưu tiên hơn META-INF/context.xml bên trong WAR. Đây là lựa chọn phù hợp khi quản trị viên muốn kiểm soát DataSource, đường dẫn tài nguyên, session manager hoặc các thiết lập container theo môi trường mà không phải build lại WAR.
+If the Host has `appBase` set to `webapps` and the WAR is placed at `webapps/inventory.war`, the name `inventory.xml` maps to context path `/inventory`. External descriptors are prioritized by Tomcat over `META-INF/context.xml` inside the WAR. This is a good choice when administrators want to control DataSources, resource paths, session managers, or container settings per environment without rebuilding the WAR.
 
-Đường dẫn XML base có thể được thay đổi bằng cấu hình xmlBase của Host. Vì vậy, khi không tìm thấy descriptor, cần xác minh tên Engine, tên Host và xmlBase thực tế trong server.xml thay vì mặc định mọi instance đều dùng Catalina/localhost.
+The XML base path can be changed using the Host's `xmlBase` configuration. Therefore, when a descriptor cannot be found, verify the actual Engine name, Host name, and `xmlBase` in `server.xml` rather than assuming every instance uses `Catalina/localhost`.
 
-## 4. Quy tắc tên file và context path
+## 4. Filename Rules and Context Path
 
-Với cơ chế deploy tự động, Tomcat suy ra context path và context version từ tên file XML, WAR hoặc thư mục ứng dụng. Vì vậy, tên file descriptor bên ngoài là một phần của cấu hình định tuyến.
+With automatic deployment, Tomcat derives the context path and context version from the XML file, WAR, or application directory name. Therefore, the external descriptor filename is part of the routing configuration.
 
-| Context path | Tên file descriptor |
+| Context path | Descriptor filename |
 |---|---|
 | /inventory | inventory.xml |
 | /admin/api | admin#api.xml |
-| Ứng dụng mặc định tại root | ROOT.xml |
-| /inventory với version 42 | inventory##42.xml |
+| Default application at root | ROOT.xml |
+| /inventory with version 42 | inventory##42.xml |
 
-Quy tắc chung:
+General rules:
 
-- Context path rỗng (ứng dụng root) dùng tên ROOT viết hoa.
-- Context path bắt đầu bằng dấu /; khi tạo tên file, bỏ dấu / đầu tiên.
-- Các dấu / còn lại trong context path được thay bằng dấu #.
-- Nếu dùng parallel deployment, phần version được nối bằng hai dấu # rồi đến version identifier.
+- Empty context path (root application) uses the uppercase name `ROOT`.
+- Context paths start with `/`; when forming the filename, drop the leading `/`.
+- Remaining `/` characters in the context path are replaced with `#`.
+- If using parallel deployment, the version part is appended with two `#` characters followed by the version identifier.
 
-Ví dụ /admin/api được biểu diễn bằng admin#api.xml. Đây là quy tắc đặt tên file; không cần và không nên thêm thuộc tính path vào một Context descriptor nằm trong META-INF hoặc trong XML base. Tomcat suy ra path từ tên file. Thuộc tính path chỉ dành cho một số trường hợp khai báo Context tĩnh trong server.xml theo điều kiện của Tomcat.
+For example, `/admin/api` is represented as `admin#api.xml`. This is a filename convention; there is no need and you should not add a `path` attribute to a Context descriptor in `META-INF` or in the XML base. Tomcat infers the path from the filename. The `path` attribute is only for certain static Context declarations in `server.xml` per Tomcat's rules.
 
-Ví dụ, file:
+For example, the file:
 
 ~~~text
 $CATALINA_BASE/conf/Catalina/localhost/admin#api.xml
 ~~~
 
-sẽ xác định ứng dụng có context path /admin/api. Nếu file được đặt sai thư mục, sai tên Host hoặc dùng sai ký tự phân tách, Tomcat có thể không triển khai ứng dụng theo đường dẫn mong muốn.
+defines an application with context path `/admin/api`. If the file is placed in the wrong directory, under the wrong Host name, or uses the wrong separator characters, Tomcat may fail to deploy the application at the desired path.
 
-## 5. Thứ tự ưu tiên khi cả hai descriptor cùng tồn tại
+## 5. Precedence Order When Both Descriptors Exist
 
-Một ứng dụng có thể chứa META-INF/context.xml trong WAR và đồng thời có descriptor bên ngoài trong XML base. Khi có file bên ngoài tương ứng, Tomcat dùng descriptor bên ngoài; file này luôn có quyền ưu tiên so với Context descriptor được đóng gói trong ứng dụng.
+An application may contain `META-INF/context.xml` inside the WAR while also having an external descriptor in the XML base. When a corresponding external file exists, Tomcat uses the external descriptor; this file always takes precedence over the Context descriptor packaged inside the application.
 
-Ví dụ:
+Example:
 
 ~~~text
 CATALINA_BASE/
@@ -174,25 +174,25 @@ CATALINA_BASE/
     └── META-INF/context.xml
 ~~~
 
-Trong trường hợp này, inventory.xml là cấu hình Context được dùng. Nếu nhóm phát triển thay đổi META-INF/context.xml rồi build WAR mới nhưng descriptor bên ngoài vẫn tồn tại, thay đổi đó có thể không có hiệu lực. Khi đó phải kiểm tra và cập nhật đúng file inventory.xml.
+In this case, `inventory.xml` is the Context configuration used. If the development team modifies `META-INF/context.xml` and builds a new WAR while the external descriptor still exists, that change may not take effect. In that situation, inspect and update `inventory.xml` directly.
 
-Ngoài descriptor riêng cho từng ứng dụng, Tomcat còn hỗ trợ Context mặc định:
+In addition to per-application descriptors, Tomcat supports default Contexts:
 
-| Vị trí | Phạm vi |
+| Location | Scope |
 |---|---|
-| $CATALINA_BASE/conf/context.xml | Áp dụng làm cấu hình mặc định cho tất cả web application |
-| $CATALINA_BASE/conf/[engine_name]/[host_name]/context.xml.default | Áp dụng làm cấu hình mặc định cho các web application của Host tương ứng |
-| Descriptor riêng của ứng dụng | Thiết lập cụ thể cho một Context |
+| $CATALINA_BASE/conf/context.xml | Applies as default configuration for all web applications |
+| $CATALINA_BASE/conf/[engine_name]/[host_name]/context.xml.default | Applies as default configuration for web applications of the corresponding Host |
+| Per-application descriptor | Settings specific to a single Context |
 
-Các cấu hình mặc định cung cấp giá trị nền cho nhiều ứng dụng. Thiết lập riêng của từng Context có thể ghi đè giá trị mặc định. Thuộc tính override của Context có thể được dùng để yêu cầu bỏ qua các thiết lập từ global hoặc Host default Context; hãy kiểm tra tài liệu phiên bản đang chạy trước khi sử dụng.
+Default configurations provide baseline values for multiple applications. Individual Context settings can override defaults. The Context `override` attribute can be used to request ignoring settings from the global or Host default Context; consult the documentation for the running version before using it.
 
-## 6. deployXML và copyXML: hai thuộc tính cần phân biệt
+## 6. deployXML and copyXML: Two Attributes to Distinguish
 
-Hai thuộc tính này thường bị nhầm vì cùng liên quan đến META-INF/context.xml, nhưng chúng điều khiển hai hành vi khác nhau.
+These two attributes are often confused because both relate to `META-INF/context.xml`, yet they control two different behaviors.
 
 ### 6.1. deployXML
 
-deployXML là thuộc tính của Host. Nó quyết định Tomcat có phân tích Context descriptor được đóng gói bên trong WAR hoặc thư mục ứng dụng hay không.
+`deployXML` is a Host attribute. It determines whether Tomcat parses Context descriptors packaged inside a WAR or application directory.
 
 ~~~xml
 <Host
@@ -202,15 +202,15 @@ deployXML là thuộc tính của Host. Nó quyết định Tomcat có phân tí
 </Host>
 ~~~
 
-Khi deployXML=false, Tomcat bỏ qua META-INF/context.xml do ứng dụng cung cấp. Quản trị viên cần đặt cấu hình cần thiết trong descriptor bên ngoài ở XML base. Đây là biện pháp quan trọng trong môi trường có ứng dụng hoặc người triển khai không hoàn toàn tin cậy, vì nó ngăn WAR tự đưa các thiết lập container vào quá trình deploy.
+When `deployXML=false`, Tomcat ignores `META-INF/context.xml` supplied by applications. Administrators must place required settings in an external descriptor in the XML base. This is an important measure in environments with untrusted applications or deployers, because it prevents a WAR from injecting container settings during deployment.
 
-Nếu ứng dụng phụ thuộc vào một thiết lập quan trọng nằm trong META-INF/context.xml, ví dụ một Valve kiểm soát địa chỉ truy cập, việc tắt deployXML mà không tạo cấu hình tương ứng ở bên ngoài có thể làm Context không khởi động hoặc không được bảo vệ như dự kiến. Vì vậy, trước khi bật chính sách này, hãy chuyển các thiết lập cần thiết sang descriptor do quản trị viên kiểm soát và kiểm tra log sau deploy.
+If an application depends on a critical setting inside `META-INF/context.xml`, such as an access-control Valve, disabling `deployXML` without creating the corresponding external configuration can prevent the Context from starting or leave it unprotected as expected. Therefore, before enabling this policy, move required settings into administrator-controlled descriptors and check logs after deployment.
 
-Trong Standard Host, deployXML thường mặc định là true khi không có Security Manager; khi chạy với Security Manager, mặc định có thể là false. Không dựa vào mặc định của bản cài mẫu: hãy xác minh cấu hình Host thực tế.
+On a Standard Host, `deployXML` typically defaults to `true` when no Security Manager is present; when running with Security Manager, the default may be `false`. Do not rely on sample installation defaults: verify the actual Host configuration.
 
 ### 6.2. copyXML
 
-copyXML cũng là thuộc tính của Standard Host. Nó quyết định Tomcat có sao chép Context descriptor nhúng trong ứng dụng vào XML base khi deploy hay không.
+`copyXML` is also an attribute of Standard Host. It determines whether Tomcat copies an embedded Context descriptor from the application into the XML base during deployment.
 
 ~~~xml
 <Host
@@ -221,51 +221,51 @@ copyXML cũng là thuộc tính của Standard Host. Nó quyết định Tomcat 
 </Host>
 ~~~
 
-copyXML mặc định là false. Khi bật true, descriptor được lấy từ META-INF/context.xml và sao chép vào XML base với tên file phù hợp context path. Từ các lần khởi động sau, file đã sao chép bên ngoài được ưu tiên sử dụng, kể cả khi descriptor bên trong WAR mới hơn.
+`copyXML` defaults to `false`. When set to `true`, the descriptor is extracted from `META-INF/context.xml` and copied into the XML base with a filename matching the context path. On subsequent startups, the externally copied file takes precedence, even if the descriptor inside the WAR is newer.
 
-Điều đó có nghĩa là sau khi copyXML đã tạo inventory.xml, thay đổi META-INF/context.xml trong WAR không nhất thiết cập nhật cấu hình đang chạy. Quản trị viên phải biết file nào đang là nguồn có hiệu lực và quản lý vòng đời file đó.
+This means that once `copyXML` has created `inventory.xml`, editing `META-INF/context.xml` inside the WAR will not necessarily update the running configuration. Administrators must know which file is the effective source and manage its lifecycle.
 
-Nếu deployXML=false thì copyXML không có tác dụng vì Tomcat không phân tích descriptor được đóng gói trong ứng dụng để sao chép.
+If `deployXML=false`, `copyXML` has no effect because Tomcat does not parse the packaged descriptor to copy it.
 
-### 6.3. Bảng so sánh
+### 6.3. Comparison Table
 
-| Thuộc tính | Câu hỏi nó trả lời | Khi bật |
+| Attribute | Question it answers | When enabled |
 |---|---|---|
-| deployXML | Có đọc META-INF/context.xml trong ứng dụng không? | Tomcat chấp nhận cấu hình Context được đóng gói |
-| copyXML | Có sao chép descriptor nhúng vào XML base không? | Tạo file descriptor bên ngoài; các lần sau file bên ngoài được ưu tiên |
+| deployXML | Should `META-INF/context.xml` inside the application be read? | Tomcat accepts packaged Context configuration |
+| copyXML | Should embedded descriptors be copied into the XML base? | Creates an external descriptor file; subsequent runs prioritize the external file |
 
-Đối với môi trường production có yêu cầu kiểm soát chặt, cách làm thường gặp là quản trị viên duy trì descriptor bên ngoài và đặt deployXML=false để ứng dụng không thể tự thay đổi cấu hình container.
+For production environments with strict control requirements, a common practice is for administrators to maintain external descriptors and set `deployXML=false` so applications cannot modify container configuration themselves.
 
-## 7. Ví dụ chọn vị trí descriptor theo môi trường
+## 7. Examples of Choosing Descriptor Location by Environment
 
-Giả sử ứng dụng Inventory được triển khai ở context path /inventory, nhưng mỗi môi trường kết nối tới một database khác nhau.
+Suppose the Inventory application is deployed at context path `/inventory`, but each environment connects to a different database.
 
-### Phương án A: Đóng gói cấu hình cùng WAR
+### Option A: Package Configuration with the WAR
 
 ~~~text
 inventory.war
 └── META-INF/context.xml
 ~~~
 
-Chọn phương án này khi cấu hình Tomcat dùng chung giữa các môi trường và không chứa thông tin phụ thuộc môi trường. Nhóm phát triển có thể version hóa file cùng ứng dụng. Không đưa password, private key, địa chỉ hạ tầng riêng hoặc thông tin bí mật vào WAR.
+Choose this option when Tomcat settings are shared across environments and contain no environment-specific information. The development team can version the file alongside the application. Do not put passwords, private keys, internal infrastructure addresses, or secret information in the WAR.
 
-### Phương án B: Mỗi môi trường có descriptor bên ngoài
+### Option B: Separate External Descriptor per Environment
 
 ~~~text
 Environment: staging
 $CATALINA_BASE/conf/Catalina/localhost/inventory.xml
-    -> DataSource trỏ đến database staging
+    -> DataSource points to staging database
 
 Environment: production
 $CATALINA_BASE/conf/Catalina/localhost/inventory.xml
-    -> DataSource trỏ đến database production
+    -> DataSource points to production database
 ~~~
 
-Hai môi trường dùng cùng một WAR nhưng có Context descriptor do quản trị viên triển khai riêng. Cách này giúp tách artifact khỏi cấu hình hạ tầng. Cần bảo đảm secret được quản lý an toàn và mỗi file descriptor chỉ có quyền đọc cần thiết.
+Both environments use the same WAR but have Context descriptors deployed separately by administrators. This separates the artifact from infrastructure configuration. Ensure secrets are managed securely and each descriptor file has only necessary read permissions.
 
-### Phương án C: WAR nằm ngoài appBase
+### Option C: WAR Located Outside appBase
 
-Khi WAR được lưu ngoài appBase, descriptor bên ngoài có thể chỉ định docBase:
+When the WAR is stored outside `appBase`, an external descriptor can specify `docBase`:
 
 ~~~text
 /srv/tomcat-apps/inventory.war
@@ -278,99 +278,99 @@ $CATALINA_BASE/conf/Catalina/localhost/inventory.xml
 </Context>
 ~~~
 
-Trong ví dụ này, tên inventory.xml xác định context path /inventory; docBase chỉ đến WAR nằm ngoài appBase. Nếu WAR đã nằm trong appBase và có tên khớp context path, thường không cần khai báo docBase trong descriptor bên ngoài.
+In this example, the name `inventory.xml` defines context path `/inventory`; `docBase` points to the WAR outside `appBase`. If the WAR is already inside `appBase` with a name matching the context path, `docBase` typically does not need to be declared in the external descriptor.
 
-Tránh đặt một WAR trong appBase rồi đồng thời khai báo docBase trỏ vào chính WAR đó trong một cách triển khai không phù hợp. Điều này có thể gây deploy trùng hoặc hành vi tự động deploy khó dự đoán. Nếu phải dùng docBase, hãy đặt ứng dụng ngoài appBase và kiểm tra quy tắc deployment của Host.
+Avoid placing a WAR inside `appBase` while simultaneously declaring a `docBase` pointing to that same WAR in an incompatible deployment setup. This can cause duplicate deployment or unpredictable auto-deployment behavior. If `docBase` must be used, place the application outside `appBase` and verify the Host's deployment rules.
 
-## 8. Vì sao không nên khai báo Context trực tiếp trong server.xml?
+## 8. Why Not Declare Context Directly in server.xml?
 
-Tomcat vẫn hỗ trợ khai báo Context bên trong phần tử Host của server.xml, nhưng tài liệu Tomcat không khuyến nghị cách này cho cấu hình ứng dụng thông thường. Lý do là server.xml là file cấu hình cấp Server; thay đổi Context ở đó thường yêu cầu restart Tomcat để nạp lại cấu hình chính. Trong khi đó, Context descriptor bên ngoài cho phép quản lý riêng từng ứng dụng và phối hợp với cơ chế autoDeploy.
+Tomcat still supports declaring `Context` inside the `Host` element of `server.xml`, but Tomcat documentation discourages this for ordinary application configurations. The reason is that `server.xml` is a Server-level configuration file; changing a Context there usually requires restarting Tomcat to reload the main configuration. In contrast, external Context descriptors allow per-application management and work with `autoDeploy`.
 
-Khai báo tĩnh trong server.xml còn có thể tương tác với cấu hình Context mặc định và cơ chế tự động deploy. Nếu cùng một ứng dụng vừa được khai báo tĩnh vừa được phát hiện trong appBase, có nguy cơ triển khai trùng. Chỉ dùng cách này khi đã hiểu rõ các thuộc tính deployOnStartup, autoDeploy, path và docBase của Host/Context.
+Static declarations in `server.xml` can also interact with default Context settings and automatic deployment mechanisms. If the same application is both statically declared and discovered in `appBase`, there is a risk of duplicate deployment. Use this approach only when you thoroughly understand the `deployOnStartup`, `autoDeploy`, `path`, and `docBase` attributes of Host/Context.
 
-Với ứng dụng thông thường, ưu tiên:
+For ordinary applications, prefer:
 
-1. Đặt WAR trong appBase với tên tương ứng context path nếu dùng quy tắc deploy tự động.
-2. Đặt Context descriptor riêng ở XML base khi cần cấu hình do quản trị viên kiểm soát.
-3. Dùng META-INF/context.xml khi chủ đích đóng gói cấu hình Tomcat-specific cùng ứng dụng và chính sách Host cho phép.
+1. Placing the WAR in `appBase` named after the context path when using automatic deployment rules.
+2. Placing a dedicated Context descriptor in the XML base when administrator-controlled configuration is needed.
+3. Using `META-INF/context.xml` when intentionally bundling Tomcat-specific configuration with the application and permitted by Host policy.
 
-## 9. autoDeploy, deployOnStartup và tác động khi thay descriptor
+## 9. autoDeploy, deployOnStartup, and Impact of Descriptor Changes
 
-Host có hai thuộc tính liên quan đến vòng đời triển khai:
+Host has two attributes related to the deployment lifecycle:
 
-- deployOnStartup quyết định Tomcat có triển khai ứng dụng tìm thấy trong appBase hoặc XML base khi khởi động hay không.
-- autoDeploy quyết định Tomcat có kiểm tra định kỳ các file trong appBase và XML base khi đang chạy để phát hiện ứng dụng hoặc descriptor mới/thay đổi hay không.
+- `deployOnStartup` determines whether Tomcat deploys applications found in `appBase` or XML base at startup.
+- `autoDeploy` determines whether Tomcat periodically checks files in `appBase` and XML base while running to detect new/modified applications or descriptors.
 
-Với Standard Host, cả hai thường được bật theo mặc định. Khi autoDeploy=true, thay đổi Context descriptor bên ngoài có thể kích hoạt reload web application. Tùy loại thay đổi và các file liên quan, Tomcat có thể reload hoặc redeploy. Redeploy có thể tạo Context mới và làm mất session đang giữ trong bộ nhớ nếu không có cơ chế lưu trữ/phục hồi phù hợp.
+On a Standard Host, both are typically enabled by default. When `autoDeploy=true`, changing an external Context descriptor can trigger a web application reload. Depending on the type of change and involved files, Tomcat may reload or redeploy. Redeploying can create a new Context and lose in-memory sessions if no appropriate persistence/recovery mechanism is in place.
 
-Vì vậy, không chỉnh sửa descriptor production tùy tiện trong giờ cao điểm. Hãy dùng quy trình release có kiểm soát:
+Therefore, do not arbitrarily edit production descriptors during peak hours. Use a controlled release process:
 
-1. Xác định chính xác XML base của Host và file descriptor đang có hiệu lực.
-2. Sao lưu phiên bản descriptor hiện tại theo chính sách cấu hình.
-3. Kiểm tra XML mới có đúng một phần tử Context, đúng thuộc tính và đường dẫn tài nguyên.
-4. Triển khai thay đổi trong cửa sổ phù hợp hoặc qua quy trình rollout đã chuẩn hóa.
-5. Đọc log Tomcat để xác nhận Context được reload/deploy thành công.
-6. Kiểm tra endpoint, DataSource, session và các dependency liên quan.
-7. Nếu có lỗi, phục hồi descriptor trước đó và thực hiện reload/redeploy theo cách vận hành của hệ thống.
+1. Identify the exact XML base of the Host and the effective descriptor file.
+2. Back up the current descriptor version according to configuration policy.
+3. Verify the new XML has exactly one `Context` element, valid attributes, and valid resource paths.
+4. Deploy the change during an appropriate window or via a standardized rollout process.
+5. Read Tomcat logs to confirm the Context reloaded/deployed successfully.
+6. Verify endpoints, DataSources, sessions, and related dependencies.
+7. If errors occur, restore the previous descriptor and perform reload/redeploy per system operating procedures.
 
-Nếu tổ chức muốn chỉ triển khai khi restart hoặc qua công cụ release được phê duyệt, hãy đánh giá chính sách autoDeploy/deployOnStartup và công cụ quản trị đang dùng. Tắt autoDeploy không tự động thay thế toàn bộ quy trình triển khai; cần bảo đảm phương thức phát hành vẫn tạo được Context đúng lúc.
+If the organization wants deployments only on restart or via approved release tools, evaluate the `autoDeploy`/`deployOnStartup` policy and management tools in use. Disabling `autoDeploy` does not automatically replace the entire deployment workflow; ensure the release method still creates the Context at the right time.
 
-## 10. Bảo mật và quản lý quyền thay đổi
+## 10. Security and Change Permission Management
 
-Context descriptor có thể khai báo tài nguyên, Valve, session manager và các thuộc tính ảnh hưởng đến cách container xử lý ứng dụng. Vì vậy, quyền ghi file descriptor là một phần của quyền quản trị Tomcat.
+A Context descriptor can declare resources, Valves, session managers, and attributes affecting how the container handles the application. Therefore, write permission on descriptor files is part of Tomcat administrative privilege.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-- Với môi trường hosting hoặc WAR không đáng tin cậy, cân nhắc đặt deployXML=false và duy trì cấu hình bên ngoài do quản trị viên sở hữu.
-- Giới hạn quyền ghi vào $CATALINA_BASE/conf; tài khoản chạy ứng dụng không nên có quyền sửa descriptor.
-- Không đưa password, token, private key hoặc thông tin bí mật vào WAR hay repository.
-- Dùng secret store hoặc cơ chế property source phù hợp để cấp bí mật cho cấu hình runtime.
-- Chỉ cấp quyền cần thiết cho các thư mục docBase, file chứng thư và tài nguyên mà Context phải đọc.
-- Rà soát các thiết lập đặc quyền hoặc mở rộng phạm vi truy cập trước khi chấp nhận descriptor từ ứng dụng.
-- Ghi nhận thay đổi descriptor trong hệ thống quản lý cấu hình và có người chịu trách nhiệm phê duyệt.
+- In hosting environments or with untrusted WARs, consider setting `deployXML=false` and maintaining administrator-owned external configurations.
+- Restrict write access to `$CATALINA_BASE/conf`; the application runtime account should not have permission to edit descriptors.
+- Do not place passwords, tokens, private keys, or secret information in WARs or repositories.
+- Use a secret store or appropriate property source mechanism to supply secrets to runtime configuration.
+- Grant only necessary permissions for `docBase` directories, certificate files, and resources that the Context must read.
+- Review privileged settings or broadened access scopes before accepting descriptors from applications.
+- Track descriptor changes in a configuration management system with designated approval ownership.
 
-Đặt descriptor bên ngoài WAR không tự làm hệ thống an toàn. Nếu mọi người đều có quyền ghi thư mục conf, hoặc file chứa secret ở dạng văn bản mà nhiều tài khoản có thể đọc, rủi ro vẫn còn. Cần kết hợp phân quyền hệ điều hành, quản lý secret, quy trình triển khai và giám sát thay đổi.
+Placing a descriptor outside the WAR does not automatically make the system secure. If everyone has write access to `conf`, or if the file contains plaintext secrets readable by many accounts, risks remain. Combine OS permissions, secret management, deployment workflows, and change monitoring.
 
-## 11. Troubleshooting khi Context descriptor không có hiệu lực
+## 11. Troubleshooting When Context Descriptors Do Not Take Effect
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | Verification step |
 |---|---|---|
-| Ứng dụng deploy nhưng không dùng cấu hình trong META-INF/context.xml | deployXML=false hoặc có descriptor bên ngoài ưu tiên hơn | Kiểm tra thuộc tính Host và file trong XML base |
-| Đã sửa META-INF/context.xml nhưng cấu hình cũ vẫn được dùng | inventory.xml bên ngoài tồn tại hoặc copyXML đã sao chép descriptor trước đó | Kiểm tra descriptor bên ngoài và cập nhật đúng nguồn có hiệu lực |
-| Không tìm thấy Context descriptor bên ngoài | Sai CATALINA_BASE, tên Engine/Host hoặc xmlBase | Đối chiếu server.xml, cấu hình Host và đường dẫn thực tế |
-| Ứng dụng được triển khai sai context path | Tên file XML không khớp quy tắc ROOT, # hoặc version | Kiểm tra base filename và context path dự kiến |
-| Context không khởi động sau khi bật deployXML=false | Thiết lập bắt buộc chỉ có trong descriptor nhúng | Chuyển cấu hình cần thiết sang descriptor bên ngoài rồi deploy lại |
-| Ứng dụng được deploy hai lần hoặc trùng Context | docBase nằm trong appBase, tên file không nhất quán hoặc khai báo tĩnh cùng autoDeploy | Kiểm tra appBase, docBase, XML base và cấu hình Host |
-| DataSource JNDI không tồn tại | Resource không được nạp, tên JNDI sai hoặc thư viện/driver thiếu | Đọc log deploy, đối chiếu tên Resource và classloader chứa driver |
-| Thay đổi descriptor làm ứng dụng reload ngoài dự kiến | autoDeploy đang theo dõi XML base | Kiểm tra autoDeploy và lịch sử sửa file |
-| XML parse error | XML không well-formed, ký tự escape sai hoặc thuộc tính không hợp lệ | Đọc lỗi parser trong log và xác thực lại file XML |
+| Application deploys but ignores settings in META-INF/context.xml | `deployXML=false` or an external descriptor takes higher precedence | Check Host attributes and files in the XML base |
+| Edited META-INF/context.xml but old config is still used | External `inventory.xml` exists or `copyXML` previously copied the descriptor | Check external descriptors and update the actual effective source |
+| External Context descriptor not found | Wrong `CATALINA_BASE`, Engine/Host name, or `xmlBase` | Cross-check `server.xml`, Host settings, and actual path |
+| Application deployed at wrong context path | XML filename does not match ROOT, `#`, or version rules | Check base filename and expected context path |
+| Context fails to start after setting deployXML=false | Required setting existed only in the embedded descriptor | Move required configuration to an external descriptor and redeploy |
+| Application deployed twice or duplicate Context | `docBase` sits inside `appBase`, inconsistent filenames, or static declaration with `autoDeploy` | Check `appBase`, `docBase`, XML base, and Host settings |
+| JNDI DataSource does not exist | Resource not loaded, wrong JNDI name, or missing library/driver | Read deploy logs, match Resource name and classloader containing driver |
+| Descriptor edit triggers unexpected application reload | `autoDeploy` is watching the XML base | Check `autoDeploy` and file modification history |
+| XML parse error | Malformed XML, improper escaping, or invalid attributes | Read parser error in logs and revalidate the XML file |
 
-Khi điều tra, hãy kiểm tra theo thứ tự: Context path và tên file; XML base thực tế; descriptor bên ngoài; deployXML/copyXML; nội dung XML; rồi mới đến tài nguyên như JNDI, file chứng thư hoặc docBase. Thứ tự này giúp xác định Tomcat có đang đọc đúng file trước khi điều tra lỗi ở bên trong cấu hình.
+When investigating, check in order: Context path and filename; actual XML base; external descriptor; `deployXML`/`copyXML`; XML content; and finally resources such as JNDI, certificate files, or `docBase`. This order confirms Tomcat is reading the right file before debugging inside the configuration.
 
-## 12. Checklist triển khai Context descriptor
+## 12. Context Descriptor Deployment Checklist
 
-Trước khi đưa thay đổi vào production, hãy xác nhận:
+Before pushing changes to production, confirm:
 
-- [ ] Đã xác định đúng Host và XML base của instance.
-- [ ] Đã chọn rõ cấu hình nằm trong META-INF/context.xml hay descriptor bên ngoài WAR.
-- [ ] Tên descriptor bên ngoài phản ánh đúng context path, kể cả ROOT và dấu #.
-- [ ] Không khai báo path trong descriptor tự động deploy; context path được suy ra từ tên file.
-- [ ] Nếu dùng docBase, đường dẫn đã được kiểm tra và ứng dụng nằm ngoài appBase theo quy tắc triển khai phù hợp.
-- [ ] Đã kiểm tra descriptor bên ngoài có đang ghi đè META-INF/context.xml hay không.
-- [ ] deployXML và copyXML được đặt có chủ đích theo chính sách bảo mật và release.
-- [ ] Không có secret thật trong WAR, Git hoặc file cấu hình mà người không có thẩm quyền đọc được.
-- [ ] XML hợp lệ và có đúng một phần tử Context gốc.
-- [ ] Đã đánh giá tác động reload/redeploy và session khi thay descriptor.
-- [ ] Log xác nhận Context khởi động, Resource/JNDI được nạp và endpoint hoạt động.
-- [ ] Có bản cấu hình trước đó và quy trình rollback.
+- [ ] Identified the exact Host and XML base of the instance.
+- [ ] Decided clearly whether configuration lives in `META-INF/context.xml` or an external descriptor outside the WAR.
+- [ ] External descriptor filename accurately reflects the context path, including `ROOT` and `#`.
+- [ ] No `path` attribute is declared in auto-deployed descriptors; context path is derived from the filename.
+- [ ] If `docBase` is used, the path is verified and the application sits outside `appBase` per proper deployment rules.
+- [ ] Checked whether an external descriptor is overriding `META-INF/context.xml`.
+- [ ] `deployXML` and `copyXML` are intentionally configured per security and release policy.
+- [ ] No real secrets exist in the WAR, Git, or configuration files readable by unauthorized users.
+- [ ] XML is valid and has exactly one root `Context` element.
+- [ ] Assessed reload/redeploy and session impact when changing the descriptor.
+- [ ] Logs confirm Context started, Resources/JNDI loaded, and endpoints work.
+- [ ] Previous configuration backup and rollback procedure are ready.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Apache Tomcat 10.1 - The Context Container](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): vị trí Context descriptor, quy tắc tên file, thuộc tính Context và thứ tự ưu tiên.
-- [Apache Tomcat 10.1 - The Host Container](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): appBase, xmlBase, deployXML, copyXML, autoDeploy và deployOnStartup.
-- [Apache Tomcat 10.1 - Automatic Application Deployment](https://tomcat.apache.org/tomcat-10.1-doc/config/automatic-deployment.html): hành vi khi WAR, thư mục ứng dụng và Context XML được thêm hoặc thay đổi.
-- [Apache Tomcat 10.1 - Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): kiểm soát triển khai và rủi ro khi cho phép ứng dụng cung cấp Context descriptor.
+- [Apache Tomcat 10.1 - The Context Container](https://tomcat.apache.org/tomcat-10.1-doc/config/context.html): Context descriptor locations, filename rules, Context attributes, and precedence.
+- [Apache Tomcat 10.1 - The Host Container](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): `appBase`, `xmlBase`, `deployXML`, `copyXML`, `autoDeploy`, and `deployOnStartup`.
+- [Apache Tomcat 10.1 - Automatic Application Deployment](https://tomcat.apache.org/tomcat-10.1-doc/config/automatic-deployment.html): behavior when WARs, application directories, and Context XML files are added or changed.
+- [Apache Tomcat 10.1 - Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): deployment controls and risks of allowing applications to supply Context descriptors.
 
-Các ví dụ trong bài dùng cấu trúc Tomcat 10.1 làm cơ sở. Một số thuộc tính, mặc định hoặc hành vi có thể thay đổi theo nhánh Tomcat. Trước khi triển khai, hãy đối chiếu tài liệu cấu hình của đúng phiên bản đang vận hành.
+Examples in this article use the Tomcat 10.1 structure as a baseline. Certain attributes, defaults, or behaviors may vary across Tomcat branches. Before deploying, verify against the configuration documentation of the exact version in operation.
 
-Context descriptor giúp tách cấu hình container khỏi cấu hình ứng dụng theo cách có chủ đích. META-INF/context.xml phù hợp khi cấu hình Tomcat-specific có thể đi cùng artifact; descriptor bên ngoài phù hợp khi quản trị viên cần kiểm soát theo môi trường và giới hạn quyền của ứng dụng. Khi hiểu rõ tên file, XML base, thứ tự ưu tiên, deployXML và copyXML, đội phát triển và vận hành có thể triển khai WAR ổn định hơn, tránh cấu hình bị bỏ qua và giảm rủi ro khi thay đổi hệ thống production.
+Context descriptors deliberately separate container configuration from application configuration. `META-INF/context.xml` suits cases where Tomcat-specific configuration can travel with the artifact; external descriptors suit cases where administrators need per-environment control and restricted application privileges. Understanding filenames, XML base, precedence order, `deployXML`, and `copyXML` enables development and operations teams to deploy WARs reliably, avoid ignored configurations, and reduce risk when modifying production systems.

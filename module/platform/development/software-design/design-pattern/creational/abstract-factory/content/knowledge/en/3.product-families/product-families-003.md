@@ -1,115 +1,115 @@
-# Định nghĩa tính tương thích về giao thức, dữ liệu và quy tắc nghiệp vụ
+# Defining Compatibility in Protocol, Data, and Business Rules
 
-## 1. Tính tương thích trong một họ sản phẩm nghĩa là gì?
+## 1. What does compatibility within a product family mean?
 
-Trong mẫu thiết kế khởi tạo **Abstract Factory**, một *họ sản phẩm* (product family) là tập hợp các sản phẩm có liên quan, được thiết kế để phối hợp với nhau theo một biến thể hoặc môi trường xác định. Ví dụ, khi tích hợp một cổng thanh toán, ứng dụng có thể cần ba vai trò sản phẩm:
+In the **Abstract Factory** creational design pattern, a *product family* is a set of related products designed to work together for a specific variant or environment. For example, when integrating a payment gateway, an application might need three product roles:
 
-- **`PaymentCodec`**: chuyển yêu cầu thanh toán từ mô hình nội bộ thành dữ liệu trao đổi với cổng.
-- **`PaymentGateway`**: gửi yêu cầu theo giao thức và nhận kết quả.
-- **`PaymentPolicy`**: kiểm tra yêu cầu có thỏa mãn quy tắc thanh toán của biến thể đó không.
+- **`PaymentCodec`**: converts a payment request from the internal domain model into wire data exchanged with the gateway.
+- **`PaymentGateway`**: sends the request over the protocol and receives the response.
+- **`PaymentPolicy`**: checks whether the request satisfies the payment rules of that variant.
 
-Ba vai trò có thể có một họ cho **API V1** và một họ cho **API V2**. Một `PaymentFactory` tạo các sản phẩm thuộc cùng họ, để client không phải ghép thủ công codec V1 với gateway V2 hoặc policy V1 với giao dịch V2.
+These three roles might have one family for **API V1** and another family for **API V2**. A `PaymentFactory` creates products belonging to the same family so the client never has to manually pair a V1 codec with a V2 gateway or a V1 policy with a V2 transaction.
 
-**Tính tương thích** ở đây là khả năng các sản phẩm **trao đổi thông tin, hiểu dữ liệu và phối hợp đúng quy tắc nghiệp vụ trong một ngữ cảnh sử dụng đã xác định**. Nó rộng hơn việc các lớp cùng triển khai interface Java.
+**Compatibility** here means the ability of products to **exchange information, interpret data, and coordinate business rules properly within a defined usage context**. It goes far beyond classes simply implementing Java interfaces.
 
-Một tập sản phẩm được coi là tương thích khi:
+A set of products is considered compatible when:
 
-1. **Giao thức** của chúng thống nhất: dùng đúng phiên bản, cách trao đổi và quy ước xử lý phản hồi.
-2. **Dữ liệu** trao đổi có cùng ý nghĩa: đúng schema, đơn vị, định dạng, độ chính xác và ràng buộc giá trị.
-3. **Quy tắc nghiệp vụ** nhất quán: cùng thừa nhận điều kiện hợp lệ, chuỗi trạng thái và ý nghĩa của thao tác.
+1. Their **protocol** is unified: using the right version, exchange mechanism, and response-handling conventions.
+2. Exchanged **data** carries the same meaning: matching schema, units, format, precision, and value constraints.
+3. **Business rules** are consistent: agreeing on validation conditions, state transitions, and operation semantics.
 
-Ví dụ, `V1Codec` và `V2Gateway` vẫn có thể lần lượt triển khai đúng `PaymentCodec` và `PaymentGateway`, nhưng **không tương thích với nhau** nếu một bên gửi trường `amountMajor` dạng thập phân còn bên kia chỉ nhận `amountMinor` dạng số nguyên. Lỗi nằm ở hợp đồng phối hợp, không nằm ở quan hệ kế thừa interface.
+For instance, `V1Codec` and `V2Gateway` can each properly implement `PaymentCodec` and `PaymentGateway`, yet still be **incompatible with each other** if one sends a decimal `amountMajor` field while the other only accepts an integer `amountMinor` field. The defect lies in the collaboration contract, not in interface inheritance.
 
-## 2. Ba lớp của hợp đồng tương thích
+## 2. Three layers of a compatibility contract
 
-### 2.1. Tương thích về giao thức (protocol compatibility)
+### 2.1. Protocol compatibility
 
-Hai sản phẩm tương thích về giao thức khi **cách chúng trao đổi thông điệp và phản ứng với thông điệp** khớp nhau. Điều này có thể bao gồm:
+Two products are protocol-compatible when **how they exchange messages and react to messages** aligns. This can include:
 
-| Thành phần giao thức | Câu hỏi cần xác định | Ví dụ không tương thích |
+| Protocol Element | Question to Clarify | Incompatibility Example |
 | --- | --- | --- |
-| Địa chỉ/đích trao đổi | Có dùng đúng endpoint, kênh hoặc topic? | Codec tạo thông điệp cho `/v1/payments`, gateway gửi tới `/v2/payments`. |
-| Phiên bản và kiểu thông điệp | Hai bên thống nhất version, media type, schema ID? | Bên gửi khai báo `payment-v1`, bên nhận chỉ chấp nhận `payment-v2`. |
-| Trình tự tương tác | Có cùng quy ước gọi, xác nhận, retry? | Bên A gửi `capture` trước khi `authorize` dù giao thức yêu cầu ngược lại. |
-| Xử lý lỗi | Mã lỗi, timeout, trạng thái kết quả được hiểu giống nhau? | Client coi `202 Accepted` là đã hoàn tất trong khi server chỉ mới xếp hàng. |
-| Điều kiện phiên/kết nối | Có cùng quy định xác thực, phiên bản handshake, transaction? | Adapter không gửi khóa idempotency bắt buộc của endpoint mới. |
+| Exchange address/target | Are the right endpoint, channel, or topic used? | Codec formats message for `/v1/payments`, gateway sends to `/v2/payments`. |
+| Message version and type | Do both sides agree on version, media type, schema ID? | Sender declares `payment-v1`, receiver only accepts `payment-v2`. |
+| Interaction sequence | Do they follow the same call, acknowledgment, and retry conventions? | Caller sends `capture` before `authorize` even though the protocol requires the reverse. |
+| Error handling | Are error codes, timeouts, and result states interpreted identically? | Client treats `202 Accepted` as completed while server has only queued the request. |
+| Session/connection conditions | Do they share authentication, handshake version, and transaction rules? | Adapter omits an idempotency key required by the new endpoint. |
 
-Đây là **hợp đồng trao đổi** giữa các bên; cùng dùng HTTP hay cùng dùng JSON **chưa đủ** để kết luận tương thích. Hai API cùng dùng HTTP vẫn có thể khác endpoint, thứ tự gọi và ngữ nghĩa trạng thái.
+This is the **exchange contract** between parties; merely using HTTP or JSON **is not enough** to conclude compatibility. Two HTTP APIs can still differ in endpoints, call ordering, and status semantics.
 
-### 2.2. Tương thích về dữ liệu (data compatibility)
+### 2.2. Data compatibility
 
-Hai sản phẩm tương thích dữ liệu khi bên nhận có thể **giải mã và diễn giải chính xác** thông tin mà bên gửi tạo ra. Không chỉ tên trường, mà cả ý nghĩa của giá trị đều phải thống nhất.
+Two products are data-compatible when the receiver can **decode and accurately interpret** the information produced by the sender. Not only field names, but the semantics of values must align.
 
-| Khía cạnh dữ liệu | Ví dụ API V1 | Ví dụ API V2 | Nguy cơ khi trộn |
+| Data Aspect | API V1 Example | API V2 Example | Risk When Mixed |
 | --- | --- | --- | --- |
-| Tên trường | `amountMajor` | `amountMinor` | Bên nhận không tìm được trường cần thiết. |
-| Đơn vị tiền | `12.50` đơn vị tiền chính | `1250` đơn vị nhỏ nhất | Có thể tính sai số tiền gấp 100 lần. |
-| Kiểu và độ chính xác | Chuỗi thập phân, ví dụ `"12.50"` | Số nguyên, ví dụ `1250` | Ép kiểu/rounding làm mất giá trị. |
-| Trạng thái | `paid`, `refunded` | `CAPTURED`, `REVERSED` | Ánh xạ trạng thái sai dẫn đến quyết định sai. |
-| Trường tùy chọn | Không có `requestId` | `requestId` bắt buộc | Dữ liệu hợp lệ ở V1 có thể không hợp lệ ở V2. |
+| Field name | `amountMajor` | `amountMinor` | Receiver cannot find the required field. |
+| Currency unit | `12.50` major currency units | `1250` minor units | Amount could be miscalculated by 100×. |
+| Type and precision | Decimal string, e.g., `"12.50"` | Integer, e.g., `1250` | Casting/rounding causes value loss. |
+| Status | `paid`, `refunded` | `CAPTURED`, `REVERSED` | Incorrect status mapping leads to wrong decisions. |
+| Optional fields | No `requestId` | `requestId` required | Valid data in V1 may be invalid in V2. |
 
-Ví dụ: `12.50` (đơn vị tiền chính) và `1250` (đơn vị nhỏ nhất, giả sử đồng tiền có 2 chữ số thập phân) **có thể biểu diễn cùng số tiền**, nhưng không thể hoán đổi trực tiếp nếu không có quy tắc chuyển đổi rõ ràng. Trong Java, dữ liệu tiền nên được xử lý bằng `BigDecimal` hoặc số nguyên đơn vị nhỏ nhất, tránh dùng `double` cho phép tính yêu cầu độ chính xác.
+For example, `12.50` (major units) and `1250` (minor units, assuming a 2-decimal currency) **can represent the same monetary amount**, but cannot be swapped directly without an explicit conversion rule. In Java, monetary amounts should be handled using `BigDecimal` or integer minor units, avoiding `double` for calculations requiring exactness.
 
-Khi xác định tương thích dữ liệu, còn cần xem: mã hóa ký tự, timezone, số chữ số thập phân của từng đồng tiền, mã định danh, giá trị `null`, trường bắt buộc, khả năng đọc dữ liệu phiên bản cũ và hành vi khi gặp trường chưa biết.
+When defining data compatibility, also consider: character encoding, timezones, decimal places per currency, identifiers, `null` values, required fields, backward readability of older data, and handling of unknown fields.
 
-### 2.3. Tương thích về quy tắc nghiệp vụ (business-rule compatibility)
+### 2.3. Business-rule compatibility
 
-Ngay cả khi gửi đúng giao thức và đúng schema, các sản phẩm vẫn có thể phối hợp sai nếu **định nghĩa “giao dịch hợp lệ” hoặc “thao tác thành công” khác nhau**.
+Even when sending over the right protocol with the right schema, products can still misbehave together if **their definitions of a "valid transaction" or "successful operation" differ**.
 
-Giả sử có quy tắc minh họa:
+Consider these illustrative rules:
 
-- **API V1**: nhận thanh toán từ **100** đơn vị nhỏ nhất.
-- **API V2**: nhận thanh toán từ **500** đơn vị nhỏ nhất và yêu cầu `requestId` để nhận diện lần gửi lại.
+- **API V1**: accepts payments starting from **100** minor units.
+- **API V2**: accepts payments starting from **500** minor units and requires `requestId` to identify retries.
 
-Nếu client dùng `V1PaymentPolicy` để xác nhận khoản thanh toán `300` là hợp lệ nhưng lại gửi qua gateway V2, yêu cầu có thể bị từ chối ở hệ thống đích dù tên trường và kiểu dữ liệu đã đúng. Quy tắc nghiệp vụ có thể liên quan đến:
+If the client uses `V1PaymentPolicy` to validate a payment of `300` as valid and then sends it through a V2 gateway, the target system may reject the request even though field names and data types are valid. Business rules may involve:
 
-- Điều kiện tạo giao dịch: số tiền tối thiểu, giới hạn hạn mức, loại khách hàng, quyền hạn.
-- Quy trình và trạng thái: `authorize → capture → refund`, trạng thái cho phép hủy hoặc hoàn tiền.
-- Tính lặp lại của thao tác: idempotency key, cho phép retry hay không, ngăn gửi trùng.
-- Quy tắc số học và đối soát: làm tròn, thuế, chiết khấu, ngày hiệu lực.
-- Ràng buộc theo ngữ cảnh: thị trường, sản phẩm, cấu hình đối tác, thời điểm.
+- Transaction creation conditions: minimum amounts, limits, customer tiers, permissions.
+- Workflow and states: `authorize → capture → refund`, states eligible for cancellation or refund.
+- Operation repeatability: idempotency keys, whether retries are allowed, duplicate prevention.
+- Arithmetic and reconciliation rules: rounding, taxes, discounts, effective dates.
+- Contextual constraints: market, product, partner configuration, timing.
 
-Các ngưỡng trên **chỉ dùng cho ví dụ học tập**, không đại diện cho quy định thanh toán của bất kỳ nhà cung cấp thực tế nào.
+The thresholds above are **strictly for learning examples** and do not represent the payment regulations of any real-world provider.
 
-### Ba lớp liên hệ với nhau ra sao?
+### How do the three layers relate?
 
 ```mermaid
 flowchart LR
-    A["PaymentPolicy<br/>Điều kiện hợp lệ"] -->|"cho phép tạo yêu cầu"| B["PaymentCodec<br/>Biểu diễn dữ liệu"]
-    B -->|"thông điệp đúng schema"| C["PaymentGateway<br/>Giao thức trao đổi"]
-    C -->|"phản hồi từ hệ thống đích"| D["Client"]
+    A["PaymentPolicy<br/>Validity conditions"] -->|"allows creating request"| B["PaymentCodec<br/>Data representation"]
+    B -->|"schema-compliant message"| C["PaymentGateway<br/>Exchange protocol"]
+    C -->|"response from target system"| D["Client"]
     F["PaymentFactory V2"] --> A
     F --> B
     F --> C
 ```
 
-Hình trên cho thấy một `PaymentFactory` được chọn cho API V2 tạo ra các sản phẩm có hợp đồng **phối hợp với nhau**. Không thể chỉ sửa `PaymentCodec` để tạo dữ liệu V2 nếu `PaymentPolicy` và `PaymentGateway` vẫn dựa trên ngữ nghĩa V1.
+The diagram shows that a `PaymentFactory` selected for API V2 produces products with **mutually aligned** contracts. You cannot simply modify `PaymentCodec` to generate V2 data if `PaymentPolicy` and `PaymentGateway` still rely on V1 semantics.
 
-## 3. Định nghĩa tương thích theo ngữ cảnh, không chỉ theo tên họ
+## 3. Defining compatibility by context, not just by family name
 
-“Cùng họ” là **ý định thiết kế** để gom các sản phẩm tương thích. Nó không phải phép chứng minh tự động. Nên mô tả mỗi họ bằng một **hợp đồng tương thích** rõ ràng:
+"Same family" is a **design intent** for grouping compatible products. It is not an automatic proof. You should document each family with an explicit **compatibility profile**:
 
-| Thành phần hợp đồng | Họ Payment V1 | Họ Payment V2 |
+| Contract Item | Payment V1 Family | Payment V2 Family |
 | --- | --- | --- |
-| Giao thức | Thông điệp `payment-v1`; endpoint V1 | Thông điệp `payment-v2`; endpoint V2 |
-| Biểu diễn tiền | Trường `amountMajor` với chuỗi thập phân | Trường `amountMinor` với số nguyên |
-| Điều kiện nghiệp vụ | Tối thiểu 100 đơn vị nhỏ nhất | Tối thiểu 500 và có `requestId` |
-| Thành phần phải đi cùng | `V1PaymentPolicy`, `V1PaymentCodec`, `V1PaymentGateway` | `V2PaymentPolicy`, `V2PaymentCodec`, `V2PaymentGateway` |
+| Protocol | `payment-v1` message; V1 endpoint | `payment-v2` message; V2 endpoint |
+| Monetary representation | `amountMajor` field with decimal string | `amountMinor` field with integer |
+| Business conditions | Minimum 100 minor units | Minimum 500 and `requestId` present |
+| Co-packaged components | `V1PaymentPolicy`, `V1PaymentCodec`, `V1PaymentGateway` | `V2PaymentPolicy`, `V2PaymentCodec`, `V2PaymentGateway` |
 
-Với một giao dịch cụ thể, có thể đặt ba câu hỏi:
+For any given transaction, ask three questions:
 
-1. **Giao thức:** Gateway có hiểu phiên bản và trình tự trao đổi mà codec/client dùng không?
-2. **Dữ liệu:** Gateway có diễn giải chính xác các trường, kiểu và đơn vị mà codec tạo ra không?
-3. **Nghiệp vụ:** Điều kiện mà policy cho phép có phù hợp với điều kiện của gateway không?
+1. **Protocol:** Does the gateway understand the version and exchange sequence used by the codec/client?
+2. **Data:** Does the gateway accurately interpret the fields, types, and units produced by the codec?
+3. **Business rules:** Do the rules permitted by the policy align with those enforced by the gateway?
 
-Muốn một nhóm sản phẩm hoạt động đúng cần cả ba câu trả lời phù hợp. Một adapter được thiết kế và kiểm chứng có thể chuyển đổi giữa hai họ; vì vậy **khác họ không đồng nghĩa chắc chắn bất tương thích trong mọi trường hợp**. Tuy nhiên, không được coi việc trộn hai họ là an toàn khi chưa có hợp đồng chuyển đổi rõ ràng.
+For a product group to work properly, all three answers must align. A designed and verified adapter can bridge two families; thus **different families do not automatically mean incompatibility in every case**. However, mixing two families must never be assumed safe without an explicit conversion contract.
 
-## 4. Ví dụ Java: đúng interface vẫn có thể sai hợp đồng
+## 4. Java example: matching interfaces can still violate contracts
 
-Ví dụ này là **mô phỏng cục bộ**, không gửi HTTP thật. `WirePayment` là dạng thông điệp logic tối giản gồm phiên bản giao thức, tên trường tiền, giá trị và `requestId`. `PaymentGateway` giả lập việc tiếp nhận tại hệ thống đích để minh họa cách ba lớp tương thích cùng ảnh hưởng đến kết quả.
+This example is a **local simulation** and does not send real HTTP requests. `WirePayment` is a minimal logical message containing protocol version, amount field name, amount value, and `requestId`. `PaymentGateway` simulates reception at the target system to illustrate how all three compatibility layers affect the outcome.
 
 ```java
-// Lưu thành CompatibilityContractDemo.java
+// Save as CompatibilityContractDemo.java
 import java.math.BigDecimal;
 
 public class CompatibilityContractDemo {
@@ -123,7 +123,7 @@ public class CompatibilityContractDemo {
         }
     }
 
-    // Dạng thông điệp logic; không phải một HTTP request hoàn chỉnh.
+    // Logical message format; not a complete HTTP request.
     static final class WirePayment {
         final String protocol;
         final String amountField;
@@ -151,7 +151,7 @@ public class CompatibilityContractDemo {
         void validate(Payment payment);
     }
 
-    // AbstractFactory: cung cấp ba vai trò thuộc cùng một họ.
+    // AbstractFactory: provides three roles belonging to the same family.
     interface PaymentFactory {
         PaymentCodec codec();
         PaymentGateway gateway();
@@ -201,7 +201,7 @@ public class CompatibilityContractDemo {
                     || !"amountMajor".equals(request.amountField)) {
                 throw new IllegalArgumentException("V1 protocol/schema mismatch");
             }
-            // Hệ thống đích đọc đơn vị chính rồi quy đổi chính xác sang minor.
+            // Target system reads major units and converts accurately to minor.
             int minor = new BigDecimal(request.amountValue)
                     .movePointRight(2).intValueExact();
             if (minor < 100) {
@@ -241,7 +241,7 @@ public class CompatibilityContractDemo {
         public PaymentPolicy policy() { return new V2Policy(); }
     }
 
-    // Client không biết tên lớp concrete product.
+    // Client does not know concrete product class names.
     static final class CheckoutClient {
         private final PaymentCodec codec;
         private final PaymentGateway gateway;
@@ -264,14 +264,14 @@ public class CompatibilityContractDemo {
         System.out.println(new CheckoutClient(new V1Factory()).pay(valid));
         System.out.println(new CheckoutClient(new V2Factory()).pay(valid));
 
-        // Trộn V1Codec và V2Gateway: lệch giao thức + schema.
+        // Mixing V1Codec and V2Gateway: protocol + schema mismatch.
         try {
             new V2Gateway().submit(new V1Codec().encode(valid));
         } catch (IllegalArgumentException ex) {
             System.out.println("Rejected: " + ex.getMessage());
         }
 
-        // Dữ liệu V2 đúng dạng, nhưng giá trị vi phạm quy tắc V2.
+        // Valid V2 data format, but value violates V2 business rule.
         Payment tooSmallForV2 = new Payment(300, "req-002");
         try {
             new V2Gateway().submit(new V2Codec().encode(tooSmallForV2));
@@ -282,14 +282,14 @@ public class CompatibilityContractDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CompatibilityContractDemo.java
 java CompatibilityContractDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 V1 accepted
@@ -298,95 +298,95 @@ Rejected: V2 protocol/schema mismatch
 Rejected: V2 business rule rejected
 ```
 
-Tại sao các trường hợp trên quan trọng?
+Why are the cases above important?
 
-1. **Cùng factory:** `V1Factory` và `V2Factory` mỗi cái tạo đúng bộ `codec`, `gateway` và `policy` của mình; client chỉ nhận một `PaymentFactory`.
-2. **Trộn giao thức/dữ liệu:** `V1Codec` tạo `payment-v1` với `amountMajor`, trong khi `V2Gateway` mong đợi `payment-v2` với `amountMinor`. Hai đối tượng vẫn đúng interface nhưng không trao đổi được.
-3. **Sai quy tắc nghiệp vụ:** khoản tiền `300` đủ điều kiện V1 nhưng không đủ điều kiện V2. Ngay cả một thông điệp V2 đúng schema cũng bị gateway V2 từ chối theo quy tắc.
-4. **Phát hiện lỗi ở ranh giới:** kiểm tra trong gateway giả lập giúp minh họa việc phải xác minh tính hợp lệ ở nơi tiếp nhận; kiểm tra trong policy giúp client báo lỗi sớm. Trong hệ thống thật, kiểm tra phía server vẫn phải là nguồn quyết định cuối cùng.
+1. **Same factory:** `V1Factory` and `V2Factory` each create their own matching set of `codec`, `gateway`, and `policy`; the client only receives a `PaymentFactory`.
+2. **Mixing protocol/data:** `V1Codec` produces `payment-v1` with `amountMajor`, whereas `V2Gateway` expects `payment-v2` with `amountMinor`. Both objects still implement the interfaces, yet cannot communicate.
+3. **Business rule mismatch:** the amount `300` satisfies V1 rules but fails V2 rules. Even a schema-valid V2 message is rejected by the V2 gateway based on business rules.
+4. **Detecting errors at boundaries:** checks in the simulated gateway illustrate verifying validity at the receiving boundary; checks in the policy allow the client to fail early. In a real system, server-side validation must remain the final source of truth.
 
-Lưu ý: ví dụ cố ý lược bỏ mạng, tiền tệ cụ thể, phân quyền, bảo mật và các lỗi vận hành khác để tập trung vào **ba chiều tương thích**. Phương thức `submit` chỉ minh họa hợp đồng, chưa đại diện cho một SDK thanh toán hoàn chỉnh.
+Note: the example intentionally omits networking, specific currencies, authorization, security, and other operational failure modes in order to focus on **the three compatibility dimensions**. The `submit` method only illustrates the contract and does not represent a complete payment SDK.
 
-## 5. Cách biểu diễn hợp đồng tương thích khi thiết kế Abstract Factory
+## 5. How to express compatibility contracts when designing Abstract Factory
 
-Khi thiết kế mỗi họ sản phẩm, nên xác định một **hồ sơ tương thích** (compatibility profile). Một hồ sơ không chỉ liệt kê tên lớp, mà ghi rõ:
+When designing each product family, you should define a **compatibility profile**. A profile does not just list class names; it specifies:
 
-| Nội dung cần định nghĩa | Câu hỏi và kết quả mong muốn |
+| Content to Define | Questions and Expected Outcomes |
 | --- | --- |
-| Định danh họ và phiên bản | Ví dụ `payment-v2`; phiên bản giao thức và chính sách áp dụng là gì? |
-| Vai trò sản phẩm | `PaymentCodec`, `PaymentGateway`, `PaymentPolicy` có được tạo đủ và đi cùng nhau không? |
-| Giao thức | Endpoint, phiên bản, kiểu thông điệp, trạng thái, retry và lỗi được quy định thế nào? |
-| Schema dữ liệu | Tên trường, kiểu, đơn vị, nullability, precision, phiên bản schema và chuyển đổi ra sao? |
-| Bất biến nghiệp vụ | Số tiền tối thiểu, điều kiện trạng thái, idempotency và quy tắc xử lý là gì? |
-| Ranh giới vòng đời | Một lựa chọn họ có hiệu lực cho một giao dịch, phiên hay toàn bộ ứng dụng? |
-| Xử lý bất tương thích | Từ chối sớm, chọn lại factory, dùng adapter hay migrate dữ liệu? |
-| Bằng chứng kiểm chứng | Test nào chứng minh các concrete product phối hợp đúng? |
+| Family identifier and version | E.g., `payment-v2`; which protocol version and policies apply? |
+| Product roles | Are `PaymentCodec`, `PaymentGateway`, and `PaymentPolicy` all created and used together? |
+| Protocol | How are endpoints, versions, message types, states, retries, and errors defined? |
+| Data schema | What are the field names, types, units, nullability, precision, schema version, and conversions? |
+| Business invariants | What are the minimum amounts, state conditions, idempotency, and processing rules? |
+| Lifecycle boundary | Does a family selection hold for a single transaction, a session, or the whole application? |
+| Incompatibility handling | Reject early, reselect factory, use an adapter, or migrate data? |
+| Verification evidence | Which tests prove that the concrete products collaborate properly? |
 
-Không bắt buộc triển khai bảng này thành một class chạy thực tế. Nó có thể là tài liệu thiết kế, bộ test hợp đồng hoặc một phần cấu hình version. Điểm quan trọng là **mọi concrete factory phải thực hiện lời hứa tương thích được mô tả**, không chỉ trả về đúng loại interface.
+This table does not have to be implemented as a runtime class. It can be a design document, a contract test suite, or part of version configuration. The key point is that **every concrete factory must fulfill the compatibility promises described**, not just return the right interface types.
 
-### Bất biến cho một họ sản phẩm
+### Invariants for a product family
 
-Với họ `Payment V2`, có thể viết các bất biến minh họa:
+For the `Payment V2` family, illustrative invariants can be written as:
 
-- `V2Codec` luôn tạo thông điệp mang `payment-v2` và trường `amountMinor`.
-- `V2Gateway` hiểu những thông điệp mà `V2Codec` sinh ra; số tiền giữ nguyên ý nghĩa sau khi mã hóa và giải mã.
-- `V2Policy` không chấp nhận một yêu cầu mà quy tắc nghiệp vụ cơ bản của gateway V2 chắc chắn sẽ bác bỏ.
-- Nếu họ yêu cầu `requestId`, mọi đường gửi yêu cầu đều cung cấp giá trị hợp lệ.
+- `V2Codec` always generates messages carrying `payment-v2` and the `amountMinor` field.
+- `V2Gateway` understands the messages generated by `V2Codec`; the monetary amount preserves its meaning through encoding and decoding.
+- `V2Policy` does not accept a request that the V2 gateway's core business rules would definitely reject.
+- If the family requires `requestId`, every request-submission path provides a valid value.
 
-Các bất biến này cụ thể hơn câu nói chung chung “các sản phẩm cùng họ thì tương thích”. Chúng tạo ra tiêu chí có thể kiểm thử.
+These invariants are more concrete than the vague statement "products in the same family are compatible." They yield testable criteria.
 
-## 6. Những nhầm lẫn cần tránh
+## 6. Pitfalls to avoid
 
-### “Cùng triển khai một interface thì tương thích”
+### "Implementing the same interface means compatible"
 
-Interface như `PaymentGateway` chỉ xác định **hình dạng lời gọi ở mức kiểu Java**. Nó không tự xác nhận phiên bản giao thức, đơn vị dữ liệu hay quy tắc xử lý. Tính thay thế về kiểu là điều kiện cần cho nhiều thiết kế đa hình, nhưng chưa đủ để khẳng định hai implementation có thể phối hợp tùy ý.
+An interface like `PaymentGateway` only defines **the call shape at the Java type level**. It does not verify protocol versions, data units, or processing rules. Type substitutability is a prerequisite for many polymorphic designs, but it is insufficient to claim two implementations can collaborate arbitrarily.
 
-### “Cùng một ConcreteFactory thì chắc chắn đúng”
+### "Same ConcreteFactory means guaranteed correctness"
 
-Một `V2Factory` vẫn có thể bị lập trình sai, chẳng hạn `codec()` trả `V1Codec`. Trình biên dịch chấp nhận vì `V1Codec` vẫn triển khai `PaymentCodec`. **Abstract Factory là cơ chế tổ chức và đóng gói lựa chọn**, còn việc ánh xạ đúng họ phụ thuộc vào hiện thực và kiểm thử.
+A `V2Factory` can still be misprogrammed—for example, `codec()` returning `V1Codec`. The compiler accepts it because `V1Codec` still implements `PaymentCodec`. **Abstract Factory is an organization and selection-encapsulation mechanism**, whereas proper family mapping relies on implementation and testing.
 
-### “Dữ liệu đọc được là dữ liệu đúng”
+### "Readable data is correct data"
 
-Server có thể nhận được chuỗi `"1250"` và parse thành số. Nếu bên gửi hiểu đó là đơn vị nhỏ nhất còn bên nhận hiểu là đơn vị chính, hệ thống không nhất thiết báo lỗi cú pháp nhưng có thể gây sai lệch nghiệp vụ nghiêm trọng. Kiểm tra cần bao gồm **ý nghĩa và đơn vị**, ngoài cú pháp.
+A server might receive the string `"1250"` and parse it as a number. If the sender meant minor units while the receiver interprets it as major units, the system may not raise a syntax error yet can cause a severe business discrepancy. Checks must cover **semantics and units**, not just syntax.
 
-### “Tương thích hiện tại sẽ tồn tại với mọi phiên bản sau”
+### "Current compatibility will hold for all future versions"
 
-Một API mới có thể giữ lại tên trường nhưng thay quy tắc làm tròn, trạng thái hoặc hạn mức. Vì thế cần gắn hồ sơ tương thích với phiên bản hoặc phạm vi cấu hình cụ thể, và đánh giá lại khi hợp đồng bên ngoài thay đổi.
+A new API might retain field names while changing rounding rules, states, or limits. Therefore, bind compatibility profiles to specific versions or configuration scopes, and re-evaluate whenever external contracts change.
 
-### “Mọi sản phẩm khác họ đều phải bị cấm phối hợp”
+### "All products from different families must be forbidden from collaborating"
 
-Đôi khi V1 và V2 có thể dùng chung một sản phẩm không phụ thuộc phiên bản, hoặc có **adapter chuyển đổi đã được kiểm chứng**. Có thể tái sử dụng hợp lệ nếu các yêu cầu giao thức, dữ liệu và nghiệp vụ thực sự được đáp ứng. Tuy nhiên, không nên suy luận rằng chúng tương thích chỉ vì tên interface giống nhau.
+Sometimes V1 and V2 can share a version-independent product, or rely on a **verified conversion adapter**. Reuse is legitimate if protocol, data, and business requirements are genuinely satisfied. However, never infer compatibility merely because interface names match.
 
-## 7. Đánh giá và kiểm thử tính tương thích của từng họ
+## 7. Evaluating and testing compatibility for each family
 
-Nên kiểm thử ít nhất ở ba mức:
+Testing should cover at least three levels:
 
-| Mức kiểm thử | Ví dụ cần xác minh | Lỗi có thể phát hiện |
+| Test Level | Examples to Verify | Defects Caught |
 | --- | --- | --- |
-| **Hợp đồng giao thức** | `V2Codec` và `V2Gateway` thống nhất `payment-v2`, thông tin định tuyến, cách xử lý lỗi/retry | Phiên bản sai, trạng thái bị hiểu nhầm, thông điệp bị từ chối |
-| **Hợp đồng dữ liệu** | Round-trip bảo toàn số tiền, tên trường và đơn vị; thử biên, `null`, phiên bản cũ | Sai schema, sai đơn vị, mất độ chính xác, trường bắt buộc thiếu |
-| **Hợp đồng nghiệp vụ** | Test số tiền sát ngưỡng, trạng thái hợp lệ/không hợp lệ, idempotency và retry | Policy chấp nhận thao tác mà gateway từ chối hoặc gây hiệu ứng lặp |
+| **Protocol contract** | `V2Codec` and `V2Gateway` agree on `payment-v2`, routing metadata, error/retry handling | Wrong version, misinterpreted status, rejected messages |
+| **Data contract** | Round-trip preserves monetary amount, field names, and units; boundary values, `null`, old versions | Schema mismatch, unit mismatch, precision loss, missing required fields |
+| **Business contract** | Threshold boundary amounts, valid/invalid states, idempotency, and retries | Policy accepts an operation that the gateway rejects or that causes duplicate side effects |
 
-Ngoài test thành phần, cần **test phối hợp cả bộ sản phẩm** do từng factory tạo. Ví dụ, với `V2Factory`:
+Beyond unit tests, you need **end-to-end suite collaboration tests** for the products created by each factory. For example, with `V2Factory`:
 
-1. Tạo `codec`, `gateway`, `policy` thông qua **chính factory này**.
-2. Gửi yêu cầu hợp lệ: policy cho qua, codec bảo toàn ý nghĩa số tiền, gateway nhận đúng phiên bản.
-3. Thử yêu cầu không hợp lệ: thiếu `requestId`, số tiền dưới ngưỡng, trạng thái nghiệp vụ sai.
-4. Thử ghép nhầm `V1Codec` vào `V2Gateway` để xác nhận hệ thống từ chối hoặc dùng adapter phù hợp.
-5. Kiểm tra khi đổi phiên bản: những sản phẩm tồn tại trước đó có còn được dùng sai với gateway mới không?
+1. Create `codec`, `gateway`, and `policy` through **that exact factory**.
+2. Submit a valid request: policy passes, codec preserves monetary semantics, gateway accepts the right version.
+3. Try invalid requests: missing `requestId`, amount below threshold, invalid business state.
+4. Deliberately pair `V1Codec` with `V2Gateway` to confirm the system rejects it or applies an appropriate adapter.
+5. Test during version transitions: can previously instantiated products still be misused with the new gateway?
 
-**Kiểm thử phủ định (negative testing)** đặc biệt hữu ích: không chỉ chứng minh một họ hoạt động đúng, mà còn kiểm tra hệ thống phản ứng có kiểm soát khi nhận sản phẩm hoặc dữ liệu từ họ không tương thích.
+**Negative testing** is especially useful: not only proving a family works properly, but verifying that the system reacts in a controlled way when given products or data from an incompatible family.
 
-## 8. Khi nào cần chọn họ mới hoặc tạo adapter?
+## 8. When to introduce a new family vs. create an adapter?
 
-Khi hợp đồng đối tác thay đổi, có ba hướng xử lý phổ biến:
+When a partner contract changes, there are three common approaches:
 
-- **Giữ nguyên họ:** nếu thay đổi hoàn toàn tương thích ngược theo cả ba chiều, có thể cập nhật implementation mà vẫn giữ hợp đồng hiện hành, kèm kiểm thử hồi quy.
-- **Tạo họ mới:** khi xuất hiện khác biệt mang tính phá vỡ (định dạng mới không tương thích, trình tự giao thức đổi, nghiệp vụ đổi), bổ sung `V3Factory` và các concrete product tương ứng. Client chọn họ theo môi trường/phiên bản.
-- **Dùng adapter:** khi cần phối hợp hai hợp đồng khác nhau và có phép chuyển đổi được xác định rõ. Adapter phải xử lý đúng cả quy tắc dữ liệu lẫn ý nghĩa nghiệp vụ; chỉ đổi tên trường chưa chắc đủ.
+- **Keep the same family:** if the change is completely backward-compatible across all three dimensions, you can update the implementation while preserving the existing contract, backed by regression tests.
+- **Create a new family:** when breaking differences appear (incompatible new format, altered protocol sequence, changed business rules), add `V3Factory` and its corresponding concrete products. Clients select the family by environment/version.
+- **Use an adapter:** when two different contracts must interoperate and a well-defined translation exists. The adapter must properly handle both data rules and business semantics; renaming fields alone is rarely enough.
 
-Chọn phương án dựa trên **mức độ tương thích thật**, không dựa riêng vào tên sản phẩm, số phiên bản hoặc việc Java có biên dịch được không.
+Choose an approach based on **actual compatibility**, not solely on product names, version numbers, or whether Java compiles.
 
-## Ghi nhớ
+## Takeaways
 
-Trong Abstract Factory, **tính tương thích của một họ sản phẩm phải được định nghĩa trên ba chiều: giao thức trao đổi, ý nghĩa dữ liệu và quy tắc nghiệp vụ**. `AbstractFactory` giúp client nhận một bộ sản phẩm theo cùng lựa chọn họ; `ConcreteFactory` có trách nhiệm trả về các implementation tuân thủ một hợp đồng phối hợp thống nhất. Để biến mục tiêu “cùng họ” thành bảo đảm đáng tin cậy, cần có hồ sơ tương thích, bất biến rõ ràng và kiểm thử phối hợp cho từng họ.
+In Abstract Factory, **compatibility of a product family must be defined across three dimensions: exchange protocol, data semantics, and business rules**. `AbstractFactory` helps the client obtain a suite of products under a unified family selection; `ConcreteFactory` is responsible for returning implementations that adhere to a consistent collaboration contract. To turn the goal of "same family" into a reliable guarantee, you need a compatibility profile, clear invariants, and collaboration tests for each family.

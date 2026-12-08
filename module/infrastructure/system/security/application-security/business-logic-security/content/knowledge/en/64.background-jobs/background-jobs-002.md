@@ -1,37 +1,37 @@
-# Tính toàn vẹn đầu vào của tác vụ nền (Job input integrity)
+# Job Input Integrity
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Background Jobs**, tính toàn vẹn đầu vào bảo đảm worker xử lý đúng lệnh nghiệp vụ đã được hệ thống cho phép: đúng hành động, tenant, đối tượng, tham số, phiên bản nội dung và điều kiện thực thi.
+In the **Background Jobs** chapter, input integrity ensures that a worker processes the exact business command authorized by the system: the right action, tenant, target object, parameters, content version, and execution conditions.
 
-Một job có thể nằm trong queue nhiều phút, được chuyển qua nhiều dịch vụ, được gửi lại sau lỗi hoặc được phát lại từ dead-letter queue. Trong khoảng thời gian đó, dữ liệu có thể bị sửa, mất ngữ cảnh hoặc trở nên không còn hợp lệ. Vì vậy, việc API kiểm tra request trước khi đưa vào queue chưa đủ để bảo vệ logic nghiệp vụ tại thời điểm worker chạy.
+A job may sit in a queue for minutes, pass through multiple services, be resent after an error, or be replayed from a dead-letter queue. During that time, data can be tampered with, lose context, or become invalid. Therefore, having the API validate the request before enqueueing is insufficient to protect business logic when the worker executes.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định ranh giới tin cậy giữa client, producer, broker, kho dữ liệu và worker.
-- Thiết kế đầu vào có kiểu rõ ràng, giới hạn tài nguyên và gắn với bản nội dung đã được cho phép.
-- Phân biệt kiểm tra định dạng, kiểm tra tính toàn vẹn, phân quyền và kiểm tra trạng thái nghiệp vụ.
-- Xử lý đầu vào cũ, tham chiếu bị thay đổi, message gửi trùng và yêu cầu phát lại.
-- Xây dựng tình huống kiểm thử nhằm phát hiện việc sửa giá trị, vượt tenant, bỏ phê duyệt hoặc tạo tác động lặp.
+- Identify trust boundaries among the client, producer, broker, data store, and worker.
+- Design strongly typed, resource-bounded inputs bound to authorized content versions.
+- Distinguish format validation, integrity verification, authorization, and business state validation.
+- Handle stale inputs, mutated references, duplicate messages, and replay requests.
+- Build test cases to detect value tampering, cross-tenant bypasses, skipped approvals, or duplicate effects.
 
-Tên trường, trạng thái và giới hạn trong bài là thiết kế minh họa. Chúng cần được điều chỉnh theo hợp đồng nghiệp vụ và hạ tầng thực tế.
+Field names, states, and limits in this lesson are illustrative designs. They must be adapted to your actual business contracts and infrastructure.
 
-## 2. Thế nào là đầu vào toàn vẹn?
+## 2. What Is Input Integrity?
 
-Tính toàn vẹn đầu vào có thể xem xét ở bốn lớp:
+Input integrity can be examined across four layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Layer | Question to Answer | Failure Example |
 | --- | --- | --- |
-| Cấu trúc | Dữ liệu có đúng schema và nằm trong giới hạn không? | Số tiền là chuỗi không hợp lệ hoặc payload quá lớn. |
-| Nguồn và nội dung | Dữ liệu đến từ nguồn được phép và có bị sửa trên đường đi không? | Thay số tiền sau khi producer tạo message. |
-| Liên kết nghiệp vụ | Dữ liệu có thuộc đúng lệnh, tenant, đối tượng và bản phê duyệt không? | Dùng phê duyệt của đơn A để thực hiện trên đơn B. |
-| Hiệu lực khi chạy | Lệnh còn được phép thực thi trong trạng thái hiện tại không? | Job chạy sau khi yêu cầu đã bị hủy hoặc quyền đã bị thu hồi. |
+| Structure | Does the data match the schema and stay within limits? | Amount is an invalid string or payload is too large. |
+| Origin and content | Did the data come from an authorized source and remain unmodified in transit? | Changing the amount after the producer created the message. |
+| Business linkage | Does the data belong to the right command, tenant, object, and approval? | Using order A's approval to execute on order B. |
+| Execution-time validity | Is the command still permitted to run in the current state? | Job runs after the request was cancelled or permissions were revoked. |
 
-Một message có chữ ký hợp lệ vẫn có thể chứa giá trị được producer tính sai. Một JSON đúng schema vẫn có thể yêu cầu hoàn tiền cho payment của tenant khác. Một lệnh từng hợp lệ vẫn có thể không còn được phép chạy sau khi trạng thái thay đổi.
+A message with a valid signature can still contain a value miscalculated by the producer. Schema-valid JSON can still request a refund for another tenant's payment. A once-valid command may no longer be permitted after state changes.
 
-OWASP phân biệt kiểm tra cú pháp với kiểm tra ngữ nghĩa và yêu cầu kiểm tra ở phía server. Đối với job nền, cả producer lẫn worker đều cần thực thi phần kiểm tra thuộc ranh giới tin cậy của mình. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+OWASP distinguishes syntactic validation from semantic validation and requires server-side validation. For background jobs, both the producer and the worker must enforce the checks within their respective trust boundaries. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-Một điều kiện xử lý có thể được mô tả như sau:
+An execution condition can be described as follows:
 
 ```text
 mayPrepareEffect = supportedSchema
@@ -45,84 +45,84 @@ mayPrepareEffect = supportedSchema
                 AND notAlreadyPrepared
 ```
 
-Điều kiện cuối cùng cần được bảo vệ bằng transaction, unique constraint hoặc cơ chế nguyên tử tương đương. Kiểm tra bằng một câu `if` rồi ghi ở một bước độc lập vẫn có thể bị vượt qua khi nhiều worker chạy đồng thời.
+The final condition must be protected by a transaction, unique constraint, or equivalent atomic mechanism. Checking with an `if` statement and writing in a separate step can still be bypassed when multiple workers run concurrently.
 
-## 3. Tình huống xuyên suốt: job hoàn tiền đã phê duyệt
+## 3. Running Scenario: An Approved Refund Job
 
-Giả sử hệ thống có yêu cầu hoàn tiền `RF-89` thuộc tenant `T-17`, trên payment `PAY-771`:
-
-```text
-Nội dung được phê duyệt: revision 3
-Số tiền hoàn: 120000 đơn vị tiền tệ nhỏ nhất
-Tiền tệ: VND
-Người yêu cầu: operator-27
-Trạng thái: Đủ điều kiện đưa vào xử lý nền
-```
-
-Số tiền được biểu diễn bằng số nguyên theo đơn vị nhỏ nhất đã quy định cho từng tiền tệ. Không mặc định mọi tiền tệ đều nhân 100 và không dùng số thực nhị phân để tính tiền.
-
-Trong ví dụ này, việc đưa yêu cầu vào xử lý được thực hiện trong một transaction:
-
-1. Kiểm tra quyền trên payment và bản phê duyệt của `RF-89`.
-2. Kiểm tra hạn mức hoàn tiền còn lại.
-3. Giữ chỗ số tiền cần hoàn để các yêu cầu khác không đồng thời sử dụng cùng hạn mức.
-4. Tạo job với đầu vào bất biến từ nội dung đã phê duyệt.
-5. Ghi outbox để phát thông báo job sẵn sàng sau commit.
-
-Một bất biến quan trọng là:
+Suppose the system has a refund request `RF-89` belonging to tenant `T-17`, on payment `PAY-771`:
 
 ```text
-tổng tiền đã hoàn + tổng tiền đang giữ chỗ <= số tiền được phép hoàn
+Approved content: revision 3
+Refund amount: 120000 minor currency units
+Currency: VND
+Requester: operator-27
+State: Eligible for background processing
 ```
 
-Ví dụ payment đã thu `400000`, đã hoàn `100000`, đang giữ chỗ cho job này `120000`. Tổng đã sử dụng và giữ chỗ là `220000`, nằm trong hạn mức. Worker không được cộng thêm một khoản giữ chỗ mới mỗi lần nhận lại message.
+Monetary amounts are represented as integers in the smallest unit defined for each currency. Do not assume all currencies scale by 100, and do not use binary floating-point numbers for monetary calculations.
 
-Đích nhận tiền phải được suy ra từ giao dịch gốc hoặc từ một quy trình thay đổi đích đã được cho phép riêng. Không để payload tùy ý thay tài khoản nhận chỉ vì payload có một `paymentId` hợp lệ.
+In this example, submitting the request for processing occurs inside a single transaction:
 
-Các kiểu tấn công cần ngăn chặn bao gồm:
+1. Check permissions on the payment and the approval of `RF-89`.
+2. Check the remaining refundable limit.
+3. Reserve the refund amount so other requests cannot simultaneously consume the same limit.
+4. Create the job with immutable input derived from the approved content.
+5. Write an outbox record to emit a job-ready notice after commit.
 
-- Đổi `amountMinor` từ `120000` thành `1200000`.
-- Đổi `paymentId` sang payment của tenant khác.
-- Tự đặt `approved=true` hoặc khai `requestedBy` là quản trị viên.
-- Gửi lại nhiều message với `messageId` khác nhau để hoàn nhiều lần.
-- Phát lại một job bị hủy hoặc chạy job trước thời điểm được phép.
-- Sửa nội dung tham chiếu trong kho dữ liệu sau khi job đã được phê duyệt.
+A critical invariant is:
 
-## 4. Ranh giới tin cậy của pipeline
+```text
+total refunded amount + total reserved amount <= refundable limit
+```
+
+For example, the payment captured `400000`, already refunded `100000`, and is reserving `120000` for this job. The total used and reserved is `220000`, which is within the limit. The worker must not add a new reservation each time the message is redelivered.
+
+The payout destination must be derived from the original transaction or from a separately authorized destination-change workflow. Never let a payload arbitrarily replace the receiving account just because it contains a valid `paymentId`.
+
+Attack vectors to prevent include:
+
+- Changing `amountMinor` from `120000` to `1200000`.
+- Changing `paymentId` to another tenant's payment.
+- Self-setting `approved=true` or claiming `requestedBy` is an administrator.
+- Resending multiple messages with different `messageId` values to refund multiple times.
+- Replaying a cancelled job or running a job before its scheduled time.
+- Modifying referenced content in the data store after the job was approved.
+
+## 4. Pipeline Trust Boundaries
 
 ```mermaid
 flowchart LR
-    C[Client] --> A[API và kiểm tra quyền]
-    A --> D[(Yêu cầu đã phê duyệt, job bất biến, reservation, outbox)]
-    D --> P[Outbox publisher]
+    C[Client] --> A[API and Authorization]
+    A --> D[(Approved Request, Immutable Job, Reservation, Outbox)]
+    D --> P[Outbox Publisher]
     P --> Q[Broker]
-    Q --> W[Worker kiểm tra message]
+    Q --> W[Worker Validating Message]
     W --> D
-    W --> O[(Operation và outbox gọi nhà cung cấp)]
-    O --> X[Bộ gửi lệnh ra ngoài]
-    X --> E[Nhà cung cấp thanh toán]
+    W --> O[(Operation and Provider Outbox)]
+    O --> X[External Dispatcher]
+    X --> E[Payment Provider]
 ```
 
-Mỗi thành phần có một vai trò riêng:
+Each component has a distinct role:
 
-| Thành phần | Có thể tin ở mức nào? | Điều cần kiểm soát |
+| Component | How Much Can It Be Trusted? | What Must Be Controlled |
 | --- | --- | --- |
-| Client | Đầu vào không đáng tin cậy. | Không lấy quyền, giá, trạng thái phê duyệt hoặc danh tính tự khai làm sự thật. |
-| Producer | Được phép tạo một số loại lệnh trong phạm vi xác định. | Danh tính dịch vụ, quyền publish, kiểm tra nghiệp vụ và cách xây đầu vào. |
-| Broker | Vận chuyển message theo cấu hình. | Quyền publish/consume, bảo mật kết nối và khả năng gửi lại. |
-| Kho job chuẩn | Nguồn dữ liệu có thẩm quyền của thiết kế này. | Quyền ghi, tính bất biến, liên kết phê duyệt và transaction. |
-| Worker | Thực hiện một tập hành động được giới hạn. | Quyền dữ liệu, tenant, loại job và điều kiện thực thi. |
-| Công cụ vận hành | Có thể phát lại hoặc sửa luồng xử lý. | Phê duyệt thao tác, lịch sử thay đổi và giới hạn replay. |
+| Client | Untrusted input. | Never treat self-declared permissions, prices, approval states, or identities as truth. |
+| Producer | Permitted to create specific command types within defined scopes. | Service identity, publish permissions, business checks, and how inputs are constructed. |
+| Broker | Transports messages per configuration. | Publish/consume permissions, connection security, and redelivery behavior. |
+| Authoritative job store | Source of truth in this design. | Write permissions, immutability, approval linkage, and transactions. |
+| Worker | Executes a restricted set of actions. | Data access permissions, tenant, job type, and execution conditions. |
+| Operational tools | Can replay or adjust processing flows. | Action approvals, change history, and replay constraints. |
 
-“Queue nội bộ” không có nghĩa mọi trường trong message đều đáng tin. Một producer khác có quyền publish nhầm, một công cụ vận hành cấu hình sai hoặc một tài khoản dịch vụ bị lộ đều có thể đưa dữ liệu bất thường vào queue.
+An "internal queue" does not mean every field in a message is trustworthy. Another producer with misconfigured publish permissions, a misconfigured operational tool, or a compromised service account can all inject unexpected data into the queue.
 
-Ngược lại, cũng cần nêu rõ giới hạn mô hình bảo vệ: nếu một bên có toàn quyền sửa đồng thời job chuẩn, bản phê duyệt và mã worker, việc đối chiếu message với cùng kho dữ liệu đó không còn đủ để phát hiện gian lận. Khi cần chống cả lớp đe dọa này, phải có phân tách quyền và bằng chứng độc lập phù hợp.
+Conversely, the limits of this protection model must also be stated clearly: if an actor has full permissions to simultaneously alter the authoritative job record, the approval record, and worker code, comparing a message against that same store is no longer enough to detect tampering. When defending against that threat class, appropriate separation of duties and independent evidence are required.
 
-## 5. Đầu vào chuẩn nằm ở đâu?
+## 5. Where Does the Authoritative Input Live?
 
-### 5.1. Lưu đầu vào bất biến, gửi tham chiếu qua queue
+### 5.1. Store Immutable Input, Send a Reference Through the Queue
 
-Trong thiết kế xuyên suốt, queue mang thông báo tối thiểu để worker tải job chuẩn:
+In the running design, the queue carries a minimal notification so the worker loads the authoritative job:
 
 ```json
 {
@@ -132,13 +132,13 @@ Trong thiết kế xuyên suốt, queue mang thông báo tối thiểu để wor
   "audience": "refund-worker",
   "jobId": "JB-402",
   "tenantId": "T-17",
-  "inputDigest": "sha256:<digest-cua-dau-vao-chuan>"
+  "inputDigest": "sha256:<digest-of-authoritative-input>"
 }
 ```
 
-Trường `producer` trong body chỉ là dữ liệu khai báo. Nó phải được đối chiếu với nguồn đã xác thực, chẳng hạn một tuyến publish được phân quyền riêng hoặc bằng chứng MAC/chữ ký đã kiểm chứng. Không cấp quyền chỉ vì chuỗi này có giá trị `refund-service`.
+The `producer` field in the body is merely declarative data. It must be verified against an authenticated source, such as a separately authorized publish route or a verified MAC/signature. Do not grant authority merely because this string has the value `refund-service`.
 
-Job chuẩn có thể lưu:
+The authoritative job may store:
 
 ```json
 {
@@ -151,7 +151,7 @@ Job chuẩn có thể lưu:
   "paymentId": "PAY-771",
   "amountMinor": 120000,
   "currency": "VND",
-  "approvalDigest": "sha256:<digest-noi-dung-duoc-phe-duyet>",
+  "approvalDigest": "sha256:<digest-of-approved-content>",
   "requestedBy": "operator-27",
   "notBefore": "2026-11-22T08:00:00Z",
   "expiresAt": "2026-11-22T08:30:00Z",
@@ -159,49 +159,49 @@ Job chuẩn có thể lưu:
 }
 ```
 
-Các giá trị `<...>` là ký hiệu minh họa. Thời hạn trong ví dụ không phải một khuyến nghị mặc định.
+Values in `<...>` are illustrative placeholders. The expiration window in the example is not a default recommendation.
 
-Worker tải bản ghi rồi kiểm tra loại job, tenant, digest, thời điểm được chạy và trạng thái. Message không được ghi đè các trường đầu vào của bản ghi chuẩn. Nếu message có trường dư như `amountMinor`, schema của thông báo nên từ chối thay vì tùy tiện sử dụng.
+The worker loads the record and checks job type, tenant, digest, execution window, and state. The message must not overwrite input fields of the authoritative record. If the message carries extra fields such as `amountMinor`, the notification schema should reject it rather than arbitrarily using them.
 
-Một thông báo giả biết đúng `jobId` cũng không được làm job chạy trước lịch: `notBefore` phải được kiểm tra từ kho chuẩn. Biết định danh không đồng nghĩa có quyền bỏ qua trạng thái chờ.
+A forged notification that knows the exact `jobId` must also not make the job run ahead of schedule: `notBefore` must be checked from the authoritative store. Knowing an identifier does not grant authority to bypass waiting states.
 
-### 5.2. Phân biệt nội dung với metadata thực thi
+### 5.2. Separate Business Content from Execution Metadata
 
-Nên tách hai nhóm dữ liệu:
+Separate two groups of data:
 
-- **Nội dung nghiệp vụ bất biến:** tenant, hành động, payment, số tiền, tiền tệ, bản phê duyệt và điều kiện thời gian.
-- **Metadata thực thi:** số lần thử, lease của worker, thời điểm chạy lại, lỗi gần nhất và trạng thái giao message.
+- **Immutable business content:** tenant, action, payment, amount, currency, approval record, and time constraints.
+- **Execution metadata:** attempt count, worker lease, retry timestamp, last error, and message delivery status.
 
-Tăng `attemptCount` không được tạo ra một đầu vào nghiệp vụ mới. Thay đổi số tiền phải đi qua quy trình nghiệp vụ và phê duyệt tương ứng, không được xem như chỉnh metadata để retry.
+Incrementing `attemptCount` must not create a new business input. Changing the amount must go through the appropriate business and approval workflow, not be treated as editing metadata for a retry.
 
-Trong ví dụ, `approvedRevision` là phiên bản nội dung được phê duyệt. Nó khác với phiên bản kỹ thuật của dòng dữ liệu dùng cho optimistic locking. Việc chuyển trạng thái từ chờ sang đang xử lý không tự tạo ra một bản nội dung phê duyệt mới.
+In the example, `approvedRevision` is the approved content version. It differs from the technical row version used for optimistic locking. Transitioning state from queued to running does not create a new approved content version.
 
-### 5.3. Nếu phải dùng payload tự chứa
+### 5.3. When Self-Contained Payloads Must Be Used
 
-Một số hệ thống gửi toàn bộ lệnh trong message thay vì tải từ kho job. Khi đó cần bảo vệ nguồn và nội dung bằng cơ chế phù hợp, đồng thời vẫn kiểm tra quyền, trạng thái hiện tại và chống phát lại.
+Some systems send the entire command inside the message instead of loading from a job store. In that case, you must protect both origin and content with appropriate mechanisms while still verifying permissions, current state, and replay protection.
 
-Lựa chọn dùng tham chiếu hay payload tự chứa phụ thuộc kiến trúc. Dùng tham chiếu không loại bỏ nhu cầu kiểm soát quyền ghi kho job; dùng chữ ký không loại bỏ nhu cầu kiểm tra nghiệp vụ.
+Choosing between reference-based and self-contained payloads depends on architecture. Using references does not eliminate the need to control write access to the job store; using signatures does not eliminate the need for business checks.
 
-## 6. Schema rõ ràng và giải mã an toàn
+## 6. Explicit Schemas and Safe Decoding
 
-Schema cần quy định tối thiểu:
+Schemas must specify at a minimum:
 
-- Trường bắt buộc, kiểu dữ liệu và tập giá trị được phép.
-- Độ dài chuỗi, số phần tử, độ sâu cấu trúc và kích thước tối đa.
-- Miền giá trị của số tiền, thời điểm và các định danh.
-- Cách xử lý trường không biết, trường trùng tên, giá trị null và dữ liệu thiếu.
-- Phiên bản được hỗ trợ và bộ xử lý tương ứng.
+- Required fields, data types, and allowed value sets.
+- String lengths, element counts, nesting depth, and maximum payload size.
+- Value domains for amounts, timestamps, and identifiers.
+- Handling of unknown fields, duplicate keys, null values, and missing data.
+- Supported versions and their corresponding processors.
 
-Đối với lệnh có tác động nhạy cảm, một lựa chọn hợp lý là từ chối trường không biết tại ranh giới nhận lệnh. Điều này phải nằm trong hợp đồng schema để producer và consumer triển khai thống nhất.
+For commands with sensitive effects, rejecting unknown fields at the ingestion boundary is a reasonable choice. This must be part of the schema contract so producers and consumers implement it consistently.
 
-Không dựa vào giả định mọi JSON parser đều xử lý khóa trùng tên giống nhau. Payload có hai trường `amountMinor` có thể khiến bộ kiểm tra và bộ thực thi đọc hai giá trị khác nhau. Nên từ chối khóa trùng thay vì để thư viện tự chọn giá trị đầu hoặc cuối.
+Do not assume all JSON parsers handle duplicate keys identically. A payload containing two `amountMinor` fields can cause the validator and the executor to read different values. Reject duplicate keys rather than letting the library pick the first or last value.
 
-Với số tiền và hạn mức, cần kiểm tra cả giá trị lẫn phép tính: số nguyên có thể tràn khi cộng hoặc nhân. Một giá trị đúng kiểu `long` chưa chứng minh phép tính tổng an toàn. Đơn vị tiền tệ và quy tắc làm tròn cũng là một phần của hợp đồng nghiệp vụ.
+For amounts and limits, validate both values and arithmetic: integers can overflow during addition or multiplication. A value fitting in a `long` does not prove its sum is safe. Currency units and rounding rules are also part of the business contract.
 
-Ở Java, đầu vào nên được ánh xạ vào DTO cụ thể thay vì một đối tượng nghiệp vụ có nhiều thuộc tính có thể ghi:
+In Java, map inputs into a dedicated DTO rather than a domain object with many mutable properties:
 
 ```java
-// Ví dụ cấu trúc dữ liệu; các quy tắc kiểm tra được thực thi riêng.
+// Illustrative data structure; validation rules are enforced separately.
 record RefundJobInput(
     int schemaVersion,
     String tenantId,
@@ -217,115 +217,115 @@ record RefundJobInput(
 ) {}
 ```
 
-Không chọn class để khởi tạo từ một trường như `className` trong payload và không cho message truyền tên phương thức cần gọi. Loại job phải ánh xạ qua danh sách bộ xử lý được cấu hình sẵn.
+Do not select a class to instantiate from a payload field like `className`, and do not let messages pass method names to invoke. Job types must map through a pre-configured registry of handlers.
 
-OWASP mô tả rủi ro khi giải tuần tự hóa dữ liệu không đáng tin cậy bằng các định dạng đối tượng có khả năng thực thi hành vi. Với job nghiệp vụ, nên dùng định dạng dữ liệu có schema và bộ giải mã được giới hạn; JSON vẫn cần cấu hình parser và validation phù hợp. [OWASP Deserialization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html).
+OWASP describes the risks of deserializing untrusted data using object formats capable of executing behavior. For business jobs, use schema-bound data formats and constrained decoders; JSON still requires proper parser configuration and validation. [OWASP Deserialization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Deserialization_Cheat_Sheet.html).
 
-Giới hạn phải được áp dụng đủ sớm. Nếu message có nén, cần giới hạn kích thước sau giải nén, không chỉ kích thước dữ liệu nén. Một payload bị từ chối vì quá lớn không được khiến worker đọc toàn bộ vào bộ nhớ trước khi quyết định từ chối.
+Limits must be applied early enough. If messages are compressed, bound the decompressed size, not just the compressed size. A payload rejected for being too large must not force the worker to read the entire payload into memory before deciding to reject it.
 
-## 7. Digest, MAC và chữ ký bảo vệ những gì?
+## 7. What Do Digests, MACs, and Signatures Protect?
 
-| Cơ chế | Có thể hỗ trợ | Không tự bảo đảm |
+| Mechanism | Can Help With | Does Not Guarantee By Itself |
 | --- | --- | --- |
-| Hash/digest | So sánh nội dung với giá trị tham chiếu đáng tin cậy. | Nguồn gửi được phép; kẻ sửa payload có thể tính lại hash nếu sửa được cả hai. |
-| HMAC | Kiểm tra tính toàn vẹn và nguồn trong nhóm giữ khóa bí mật chung. | Phân biệt tuyệt đối producer với consumer nếu cả hai giữ cùng khóa. |
-| Chữ ký bất đối xứng | Xác minh nội dung do bên giữ khóa ký tạo ra. | Nội dung đúng nghiệp vụ hoặc quyền hiện tại vẫn còn hiệu lực. |
-| Kênh truyền bảo mật | Bảo vệ dữ liệu trên đoạn kết nối tương ứng. | Bảo vệ mọi bản sao sau khi message được lưu, sửa hoặc chuyển qua thành phần khác. |
+| Hash/digest | Comparing content against a trusted reference value. | Authorized origin; an attacker modifying the payload can recompute the hash if they can modify both. |
+| HMAC | Verifying integrity and origin within a group sharing a secret key. | Strictly distinguishing producer from consumer if both hold the same key. |
+| Asymmetric signature | Verifying content was created by the holder of the signing key. | Business correctness or that current permissions remain valid. |
+| Secure transport channel | Protecting data over the corresponding network segment. | Protecting copies after the message is stored, edited, or passed through other components. |
 
-Mã hóa để giữ bí mật không mặc nhiên đồng nghĩa kiểm tra tính toàn vẹn. Cần lựa chọn và sử dụng cơ chế mật mã đã được thiết kế cho mục đích đó, qua thư viện phù hợp.
+Encryption for confidentiality does not automatically imply integrity verification. Select and use cryptographic mechanisms designed for that purpose through reputable libraries.
 
-Nếu dùng MAC/chữ ký cho envelope tự chứa, phần được bảo vệ cần bao phủ các trường có ý nghĩa:
+If using a MAC/signature for a self-contained envelope, the protected portion should cover all meaningful fields:
 
 ```text
 schemaVersion, producer, audience, purpose,
 jobId, tenantId, businessOperationId,
-payload hoặc payloadDigest,
+payload or payloadDigest,
 issuedAt, notBefore, expiresAt, keyId
 ```
 
-Các điểm triển khai cần xác định:
+Implementation details to specify:
 
-1. **Định dạng ký:** ký chính xác chuỗi byte theo giao thức đã quy định, hoặc dùng biểu diễn chuẩn hóa rõ ràng. Không để một bên ký JSON tùy ý rồi bên kia tự serialize lại theo cách khác.
-2. **Ràng buộc mục đích:** message dùng cho xuất báo cáo không được dùng làm lệnh hoàn tiền, dù cùng một khóa ký.
-3. **Phạm vi của khóa:** ánh xạ `keyId` đến tập khóa, producer, thuật toán và loại hành động được phép. Một khóa tồn tại chưa đủ để được ký mọi lệnh.
-4. **Chọn thuật toán:** không để đầu vào tự hạ cấp sang không kiểm tra hoặc chọn thuật toán ngoài danh sách đã cấu hình.
-5. **Xoay vòng và thu hồi:** hỗ trợ job đang chờ theo chính sách thời gian rõ ràng; khóa bị nghi lộ cần có cách vô hiệu hóa thích hợp.
-6. **Bảo vệ khóa:** không đặt khóa ký trong payload hoặc log. Worker chỉ cần khóa xác minh nếu kiến trúc dùng chữ ký bất đối xứng.
+1. **Signing format:** sign the exact byte sequence defined by the protocol, or use a deterministic canonical representation. Never let one side sign arbitrary JSON while the other re-serializes it differently.
+2. **Purpose binding:** a message meant for report exports must not be accepted as a refund command, even under the same signing key.
+3. **Key scoping:** map `keyId` to key material, producer, algorithm, and allowed action types. A key existing is not sufficient to sign any command.
+4. **Algorithm selection:** never let input downgrade to unchecked mode or select algorithms outside the configured list.
+5. **Rotation and revocation:** support queued jobs with explicit time-window policies; suspected compromised keys need proper invalidation mechanisms.
+6. **Key protection:** never place signing keys in payloads or logs. Workers only need verification keys if the architecture uses asymmetric signatures.
 
-Một message có MAC/chữ ký hợp lệ vẫn có thể bị phát lại nguyên vẹn. Chống phát lại cần thêm định danh nghiệp vụ ổn định, trạng thái bền vững, thời hạn và cơ chế chống tác động trùng.
+A message with a valid MAC/signature can still be replayed verbatim. Replay protection additionally requires stable business identifiers, durable state, expiration windows, and duplicate-effect prevention.
 
-## 8. Tham chiếu phải gắn với đúng phiên bản dữ liệu
+## 8. References Must Bind to the Exact Data Version
 
-Thay payload lớn bằng `documentId`, `objectKey` hoặc URL giúp giảm kích thước message nhưng tạo ra một câu hỏi khác: **worker sẽ đọc đúng dữ liệu đã được cho phép, hay đọc phiên bản mới nhất đã bị thay đổi?**
+Replacing large payloads with `documentId`, `objectKey`, or a URL reduces message size but introduces another question: **will the worker read the exact authorized data, or will it read a newer, modified version?**
 
-Ví dụ job nhập danh sách hoàn tiền từ file CSV:
+Example job importing a refund list from a CSV file:
 
 ```json
 {
   "objectKey": "refund-imports/T-17/batch-51.csv",
   "objectVersion": "v7",
-  "contentSha256": "<digest-cua-file-v7>",
+  "contentSha256": "<digest-of-file-v7>",
   "expectedRows": 250
 }
 ```
 
-Thiết kế cần bảo đảm:
+The design must ensure:
 
-- Đối tượng thuộc đúng tenant và bucket/kho được phép.
-- Phiên bản đã phê duyệt được giữ bất biến hoặc được tham chiếu bằng version cụ thể.
-- Worker kiểm tra digest của chính byte sẽ đưa vào xử lý.
-- Không kiểm tra bản A rồi đọc lại một đường dẫn có thể đã trỏ sang bản B.
-- Số dòng, tổng giá trị, định dạng và từng bản ghi vẫn được kiểm tra theo nghiệp vụ.
+- The object belongs to the right tenant and authorized bucket/store.
+- The approved version is kept immutable or referenced by explicit version.
+- The worker verifies the digest of the exact bytes it feeds into processing.
+- It never verifies version A and then re-reads a path that could now point to version B.
+- Row counts, total amounts, formatting, and individual records are still validated against business rules.
 
-Một ETag không mặc nhiên là SHA-256 của nội dung. Chỉ dùng nó cho mục đích toàn vẹn khi hợp đồng của kho dữ liệu xác định rõ ý nghĩa phù hợp.
+An ETag is not automatically a SHA-256 of the content. Only use it for integrity purposes when the storage contract explicitly defines the appropriate semantics.
 
-Nếu nhận URL, không biến worker thành công cụ truy cập mạng tùy ý. Cần giới hạn nguồn, giao thức, chuyển hướng, phạm vi mạng và quyền truy cập; lựa chọn an toàn hơn trong nhiều thiết kế là dùng định danh đối tượng trong kho đã quản lý. Digest đúng không làm một URL ngoài phạm vi trở thành được phép truy cập.
+If accepting URLs, do not turn the worker into an arbitrary network-fetching tool. Restrict origins, protocols, redirects, network scope, and access permissions; a safer choice in many designs is using object identifiers within a managed store. A matching digest does not make an out-of-scope URL authorized to access.
 
-Với dữ liệu trong cơ sở dữ liệu, cần phân biệt:
+For database records, distinguish:
 
-- **Snapshot được phê duyệt:** số tiền, tiền tệ, payment và revision nội dung không được tự đổi.
-- **Trạng thái hiện tại:** yêu cầu có bị hủy, payment có đang tranh chấp, reservation còn hợp lệ và quyền thực thi còn đáp ứng chính sách hay không.
+- **Approved snapshot:** amount, currency, payment, and content revision must not change on their own.
+- **Current state:** whether the request was cancelled, the payment is disputed, the reservation remains valid, and execution permissions still satisfy policy.
 
-Chỉ đọc snapshot có thể bỏ qua việc thu hồi. Chỉ đọc dữ liệu mới nhất có thể thực hiện nội dung chưa từng được phê duyệt. Worker cần kết hợp cả hai theo hợp đồng nghiệp vụ.
+Reading only the snapshot may miss revocations. Reading only the latest record may execute unapproved content. The worker must combine both according to the business contract.
 
-## 9. Quyền thực thi và trạng thái khi worker chạy
+## 9. Execution Authority and State When the Worker Runs
 
-Worker thường dùng tài khoản dịch vụ có quyền rộng hơn người gửi yêu cầu. Nếu chỉ kiểm tra “worker được gọi API hoàn tiền”, nó có thể trở thành một đại diện có quyền bị lợi dụng để thực hiện lệnh mà người yêu cầu không được phép tạo.
+Workers often run under a service account with broader permissions than the requester. If you only check "is the worker allowed to call the refund API," it can become a privileged proxy exploited to execute commands the requester was never allowed to create.
 
-Cần kiểm tra hai phía:
+Both sides must be checked:
 
-- **Năng lực của worker:** được xử lý loại job nào, tenant nào và tập tài nguyên nào.
-- **Cơ sở cho phép lệnh:** ai tạo đề xuất, ai phê duyệt, nội dung nào được cho phép và hiệu lực đó kéo dài đến khi nào.
+- **Worker capability:** which job types, tenants, and resource sets it may process.
+- **Command authorization basis:** who created the proposal, who approved it, what content was permitted, and how long that validity lasts.
 
-Có ít nhất hai mô hình chính sách khác nhau:
+There are at least two distinct policy models:
 
-| Mô hình | Quyết định khi chạy |
+| Model | Runtime Decision |
 | --- | --- |
-| Kiểm tra quyền hiện tại của người yêu cầu | Người yêu cầu phải còn quyền trên đối tượng ở thời điểm chuẩn bị tác động. |
-| Thực thi lệnh đã được ủy quyền có thời hạn | Lệnh dựa vào một ủy quyền nghiệp vụ bền vững, có phạm vi, thời hạn và điều kiện thu hồi riêng. |
+| Check requester's current permissions | The requester must still hold permissions on the object at effect-preparation time. |
+| Execute a time-bounded delegated command | The command relies on a durable business delegation with its own scope, expiration, and revocation conditions. |
 
-Bài này chọn mô hình thứ nhất cho ví dụ hoàn tiền, đồng thời vẫn kiểm tra bản phê duyệt. Mô hình thứ hai có thể phù hợp với lịch chạy dài, nhưng không được ngầm suy ra từ một bản sao role cũ trong message.
+This lesson chooses the first model for the refund example while also checking the approval record. The second model may fit long-running schedules, but must never be implicitly inferred from an old role snapshot in the message.
 
-Không lưu mật khẩu hoặc token truy cập dài hạn của người dùng vào job để “giữ quyền”. Nếu cần bằng chứng đã xác thực tăng cường, lưu tham chiếu và thông tin được thiết kế cho mục đích kiểm chứng nghiệp vụ, không lưu bí mật có thể dùng để đăng nhập lại.
+Never store user passwords or long-lived access tokens inside a job to "retain authority." If step-up authentication evidence is needed, store references and claims designed for business verification—never credentials usable to log in again.
 
-Kiểm tra quyền từ một hệ thống bên ngoài và commit dữ liệu cục bộ không tự tạo thành transaction phân tán. Phải định nghĩa độ mới của bằng chứng quyền, thời điểm quyết định và độ trễ thu hồi có thể chấp nhận.
+Checking permissions against an external system and committing local data does not automatically form a distributed transaction. You must define evidence freshness, decision timing, and acceptable revocation latency.
 
-Trước khi chuẩn bị hoàn tiền, worker còn phải kiểm tra:
+Before preparing a refund, the worker must also verify:
 
-- Tenant của job, refund request, payment và reservation khớp nhau.
-- Revision và digest nội dung đúng bản được phê duyệt.
-- Yêu cầu chưa bị hủy hoặc thay thế và còn trong cửa sổ thực thi.
-- Payment còn đáp ứng điều kiện hoàn tiền hiện tại.
-- Reservation đúng yêu cầu, đúng số tiền, chưa được sử dụng cho operation khác.
-- Chưa có operation nghiệp vụ tương ứng được chuẩn bị trước đó.
+- The tenants of the job, refund request, payment, and reservation match.
+- The revision and content digest match the approved version.
+- The request has not been cancelled or superseded and is within the execution window.
+- The payment still satisfies current refund conditions.
+- The reservation matches the request, has the right amount, and has not been consumed by another operation.
+- No corresponding business operation has already been prepared.
 
-Job chưa đến `notBefore` cần được trì hoãn đúng lịch; không coi việc message đến sớm là lý do tự ý bỏ lịch hoặc hủy yêu cầu nghiệp vụ.
+Jobs arriving before `notBefore` must be properly deferred; do not treat early message arrival as a reason to skip scheduling or cancel the business request.
 
-## 10. Ranh giới transaction: mã giả Java
+## 10. Transaction Boundaries: Java Pseudocode
 
-Ví dụ sau thể hiện bước worker chuyển một job hợp lệ thành operation sẵn sàng gửi ra ngoài. Nó không gọi nhà cung cấp thanh toán trong transaction cơ sở dữ liệu.
+The following example demonstrates the worker step that turns a valid job into an operation ready for external dispatch. It does not call the payment provider inside the database transaction.
 
-Đây là mã giả Java; các repository và bộ kiểm tra là giao diện minh họa. Đầu vào `notice` đã được giới hạn kích thước, giải mã theo schema cố định và kiểm tra nguồn trước khi vào hàm. Điều đó không thay thế các kiểm tra nghiệp vụ bên trong.
+This is Java pseudocode; repositories and validators are illustrative interfaces. The `notice` input has already been size-bounded, decoded under a strict schema, and origin-checked before entering the method. That does not replace the internal business checks.
 
 ```java
 PreparationResult prepareRefund(RefundReadyNotice notice) {
@@ -336,7 +336,7 @@ PreparationResult prepareRefund(RefundReadyNotice notice) {
         job.requireType(JobType.EXECUTE_APPROVED_REFUND);
         job.requireNoticeMatchesStoredInput(notice);
 
-        // Message gửi lại chỉ nhận kết quả đã có.
+        // Redelivered messages simply receive the existing result.
         if (job.hasPreparedOperation()) {
             return PreparationResult.existing(job.operationId());
         }
@@ -364,7 +364,7 @@ PreparationResult prepareRefund(RefundReadyNotice notice) {
         Instant decisionTime = clock.instant();
         job.requireExecutionWindowAt(decisionTime);
 
-        // UNIQUE(tenant_id, refund_request_id) cho operation hoàn tiền.
+        // UNIQUE(tenant_id, refund_request_id) for the refund operation.
         RefundOperation operation = operations.insertPrepared(
             input, reservation.id(), decisionTime);
 
@@ -377,177 +377,177 @@ PreparationResult prepareRefund(RefundReadyNotice notice) {
 }
 ```
 
-Những giả định cần giữ khi hiện thực hóa:
+Assumptions to uphold during implementation:
 
-1. Nội dung đầu vào được lưu bất biến; `requireNoticeMatchesStoredInput` đối chiếu tenant, schema và digest với nguồn chuẩn, không lấy giá trị mới từ message để cập nhật job.
-2. Mọi luồng ghi cùng các thực thể phải tuân thủ một thứ tự khóa nhất quán hoặc một cơ chế kiểm tra phiên bản tương đương. Không chỉ khóa job trong khi luồng khác vẫn có thể hủy refund request mà không phối hợp.
-3. Kiểm tra thời gian dùng đồng hồ server tại điểm quyết định, sau các bước chờ khóa quan trọng. Kiểm tra trước khi chờ khóa có thể trở nên cũ.
-4. Reservation đã được tạo khi tiếp nhận job. Bước chuẩn bị chỉ kiểm chứng và gắn reservation với operation; không giữ chỗ thêm cho mỗi delivery.
-5. Unique constraint bảo vệ cả trường hợp có nhiều job/message cùng trỏ tới một refund request. Sau xung đột transaction, chỉ trả operation cũ nếu nội dung thực sự khớp; cùng định danh nhưng khác số tiền là xung đột cần điều tra.
-6. Operation, trạng thái job, audit và outbox cùng commit hoặc cùng rollback. Broker chỉ được ack sau khi kết quả cần lưu đã commit.
-7. Các kiểm tra trong transaction phải tránh chờ thao tác con người hoặc gọi dịch vụ từ xa kéo dài. Nếu quyền nằm ngoài cơ sở dữ liệu này, cần cơ chế bằng chứng và hiệu lực đã nêu ở phần trước.
+1. Input content is stored immutably; `requireNoticeMatchesStoredInput` compares tenant, schema, and digest against the authoritative source rather than taking new values from the message to update the job.
+2. All flows writing the same entities must follow a consistent lock order or equivalent version-checking mechanism. Do not lock only the job while another flow can cancel the refund request without coordination.
+3. Time checks use the server clock at the decision point, after major lock waits. Checks performed before waiting on locks can become stale.
+4. The reservation was created upon job intake. The preparation step only verifies and binds the reservation to the operation; it never reserves additional funds per delivery.
+5. Unique constraints also protect against multiple jobs/messages pointing to the same refund request. After a transaction conflict, return the old operation only if content actually matches; the same identifier with a different amount is a conflict requiring investigation.
+6. Operation, job state, audit, and outbox commit together or roll back together. The broker may only be acknowledged after required results are committed.
+7. Checks inside the transaction must avoid waiting on human actions or long remote service calls. If authorization lives outside this database, use the evidence and validity mechanisms discussed earlier.
 
-Khi một message sai nguồn hoặc sai digest, không được lấy `jobId` chưa đáng tin rồi hủy job hợp lệ được tham chiếu. Phải phân biệt **từ chối message** với **từ chối một job chuẩn sau kiểm tra có thẩm quyền**. Nếu gộp hai việc, kẻ tấn công có thể gửi message giả để làm hỏng các job thật.
+When a message has an invalid origin or invalid digest, do not take an untrusted `jobId` and cancel the valid referenced job. Distinguish **rejecting a message** from **rejecting an authoritative job after authoritative verification**. Conflating the two lets an attacker send spoofed messages to disrupt legitimate jobs.
 
-## 11. Chống trùng và quản lý tác động bên ngoài
+## 11. Deduplication and Managing External Effects
 
-### 11.1. Định danh giao message khác định danh nghiệp vụ
+### 11.1. Message Delivery Identifiers Differ from Business Identifiers
 
-Các định danh có vai trò khác nhau:
+Identifiers serve different roles:
 
-| Định danh | Vai trò |
+| Identifier | Role |
 | --- | --- |
-| `messageId` | Nhận diện một thông điệp vận chuyển; producer có thể tạo message mới khi phát lại. |
-| `jobId` | Nhận diện bản công việc được lưu trong hệ thống. |
-| `refundRequestId` | Nhận diện yêu cầu hoàn tiền nghiệp vụ đã được cho phép. |
-| `operationId` | Nhận diện lần thực thi nghiệp vụ được chuẩn bị và theo dõi. |
-| Khóa idempotency bên ngoài | Giữ ổn định qua các lần gọi lại cùng operation tới nhà cung cấp hỗ trợ cơ chế này. |
+| `messageId` | Identifies a transport message; producers may generate a new message upon replay. |
+| `jobId` | Identifies a job record stored in the system. |
+| `refundRequestId` | Identifies an authorized business refund request. |
+| `operationId` | Identifies the prepared and tracked business execution. |
+| External idempotency key | Stays stable across retries of the same operation to a supporting provider. |
 
-Chỉ deduplicate theo `messageId` sẽ không đủ nếu cùng `RF-89` được publish thành hai message khác nhau. Chỉ khóa `jobId` cũng không đủ nếu có hai job cùng hướng tới một yêu cầu hoàn tiền. Cần ràng buộc tính duy nhất ở định danh nghiệp vụ phù hợp.
+Deduplicating only by `messageId` is insufficient if the same `RF-89` is published as two separate messages. Locking only on `jobId` is also insufficient if two jobs target the same refund request. Uniqueness must be enforced at the appropriate business identifier.
 
-RabbitMQ mô tả khả năng gửi lại và yêu cầu consumer sẵn sàng xử lý message đã được giao trước đó. Publisher confirm và consumer acknowledgement phục vụ các đoạn khác nhau của luồng giao nhận; chúng không chứng minh tác động nghiệp vụ chỉ xảy ra một lần. [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability), [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
+RabbitMQ documents redelivery behavior and requires consumers to be ready to handle previously delivered messages. Publisher confirms and consumer acknowledgements serve different segments of the delivery pipeline; they do not prove a business effect happened only once. [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability), [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms).
 
-Tình huống phải xử lý được:
+Scenario that must be handled:
 
 ```text
-1. Worker commit operation và outbox.
-2. Worker dừng trước khi ack broker.
-3. Broker giao lại message.
-4. Worker tìm thấy operation cũ và không tạo thêm lệnh hoàn tiền.
+1. Worker commits operation and outbox.
+2. Worker crashes before acknowledging the broker.
+3. Broker redelivers the message.
+4. Worker finds the existing operation and does not create another refund command.
 ```
 
-Không dùng cờ giao lại của broker làm nguồn quyết định duy nhất cho tính duy nhất nghiệp vụ. Hai message mới về mặt vận chuyển vẫn có thể biểu diễn cùng một lệnh hoàn tiền.
+Never rely on the broker's redelivered flag as the sole decision source for business uniqueness. Two transport-level new messages can still represent the same refund command.
 
-### 11.2. Không gộp gọi nhà cung cấp vào transaction cục bộ
+### 11.2. Do Not Fold Provider Calls into the Local Transaction
 
-Sau commit, bộ gửi đọc outbox và gọi nhà cung cấp bằng khóa idempotency ổn định của operation. Nó cần quản lý riêng trạng thái gửi, số lần thử và đối soát kết quả.
+After commit, the dispatcher reads the outbox and calls the provider using the operation's stable idempotency key. It must separately manage dispatch state, attempt counts, and outcome reconciliation.
 
-Một luồng trạng thái có thể là:
+A possible state flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> DISPATCH_PREPARED: Kiểm tra đầu vào và commit operation
-    QUEUED --> REJECTED: Lệnh chuẩn không còn được phép
-    DISPATCH_PREPARED --> SUCCEEDED: Xác minh hoàn tiền thành công
-    DISPATCH_PREPARED --> FAILED_FINAL: Xác minh không có tác động và lỗi cuối
-    DISPATCH_PREPARED --> WAITING_RECONCILIATION: Kết quả bên ngoài chưa rõ
-    WAITING_RECONCILIATION --> SUCCEEDED: Đối soát thấy thành công
-    WAITING_RECONCILIATION --> FAILED_FINAL: Đối soát xác nhận thất bại cuối
+    QUEUED --> DISPATCH_PREPARED: Validate input and commit operation
+    QUEUED --> REJECTED: Authoritative command no longer permitted
+    DISPATCH_PREPARED --> SUCCEEDED: Verify refund succeeded
+    DISPATCH_PREPARED --> FAILED_FINAL: Verify no effect and terminal error
+    DISPATCH_PREPARED --> WAITING_RECONCILIATION: External outcome unknown
+    WAITING_RECONCILIATION --> SUCCEEDED: Reconciliation confirms success
+    WAITING_RECONCILIATION --> FAILED_FINAL: Reconciliation confirms terminal failure
 ```
 
-Khi timeout, không mặc định nhà cung cấp chưa thực hiện. Giữ reservation trong khi kết quả chưa rõ, tra cứu theo operation hoặc retry theo hợp đồng idempotency của bên nhận. Nếu bên nhận không có cơ chế chống trùng đáng tin cậy, phải có quy trình đối soát thích hợp; khóa trong cơ sở dữ liệu của mình không đủ bảo đảm tác động bên ngoài chỉ diễn ra một lần.
+On timeout, do not assume the provider did not execute. Keep the reservation while the outcome is unknown, look up by operation, or retry under the receiver's idempotency contract. If the receiver lacks reliable deduplication, establish an appropriate reconciliation process; locks in your own database cannot guarantee an external effect occurs only once.
 
-Khi xác minh thành công, chuyển số tiền từ phần giữ chỗ sang phần đã hoàn trong một transaction cục bộ. Chỉ giải phóng reservation khi chắc chắn operation không thể tạo tác động về sau theo quy trình đã định nghĩa. Hết hạn job hoặc lỗi mạng không tự chứng minh điều đó.
+Once verified successful, convert the reserved amount into the refunded total inside a local transaction. Only release a reservation when it is certain the operation cannot produce a later effect according to the defined workflow. Job expiration or network errors do not prove that by themselves.
 
-## 12. Retry, dead-letter queue và sửa dữ liệu
+## 12. Retries, Dead-Letter Queues, and Data Fixes
 
-Việc phân loại lỗi quyết định có retry hay không:
+Error classification determines whether to retry:
 
-| Loại tình huống | Hướng xử lý |
+| Scenario Type | Handling Direction |
 | --- | --- |
-| Payload quá lớn, sai schema hoặc sai bằng chứng nguồn | Từ chối/quarantine message theo chính sách; không tự sửa thành lệnh hợp lệ. |
-| Job chưa đến lịch | Trì hoãn đến thời điểm hợp lệ trong kho chuẩn. |
-| Cơ sở dữ liệu tạm thời không sẵn sàng | Retry có giới hạn và backoff phù hợp. |
-| Nội dung không khớp phê duyệt hoặc tenant | Dừng xử lý message/lệnh tương ứng theo thẩm quyền, ghi sự kiện an ninh và điều tra. |
-| Lệnh đã chuẩn bị trước đó | Trả/ghi nhận operation cũ và ack sau kiểm tra cần thiết. |
-| Timeout bên ngoài, kết quả chưa rõ | Đối soát hoặc retry cùng operation và khóa idempotency. |
-| Lỗi nghiệp vụ cuối cùng trước tác động | Ghi kết quả từ chối bền vững, xử lý reservation theo quy trình an toàn. |
+| Oversized payload, schema error, or invalid origin evidence | Reject/quarantine the message per policy; do not auto-correct into a valid command. |
+| Job before scheduled time | Defer until the valid time in the authoritative store. |
+| Database temporarily unavailable | Bounded retry with appropriate backoff. |
+| Content mismatches approval or tenant | Stop processing the corresponding message/command authoritatively, log security event, and investigate. |
+| Command already prepared previously | Return/record existing operation and ack after required checks. |
+| External timeout, outcome unknown | Reconcile or retry with the same operation and idempotency key. |
+| Terminal business error before effect | Durably record denial; handle reservation via a safe workflow. |
 
-Thông điệp không thể xử lý lặp đi lặp lại có thể tạo vòng lặp nóng và chiếm tài nguyên worker. Cần quy tắc đưa sang nơi cách ly hoặc dead-letter queue và khả năng quan sát nguyên nhân.
+Messages that repeatedly fail can create hot loops and exhaust worker resources. Define rules to route them to quarantine or a dead-letter queue with root-cause visibility.
 
-Tuy nhiên, DLQ là nơi chứa dữ liệu cần được kiểm tra lại, không phải vùng dữ liệu mặc nhiên được tin. Công cụ replay phải giữ nguyên định danh nghiệp vụ và đi qua các kiểm tra đầu vào, quyền, trạng thái và chống trùng.
+However, a DLQ holds data that needs re-inspection, not a zone of implicitly trusted data. Replay tools must preserve business identifiers and pass through input, permission, state, and deduplication checks.
 
-Nếu người vận hành cần sửa số tiền hoặc đối tượng, không chỉnh tay payload rồi bấm “requeue”. Cần một thay đổi nghiệp vụ được cho phép, bản nội dung mới và bằng chứng phê duyệt phù hợp. Việc hủy hoặc thay thế lệnh cũ phải xét xem đã có operation hay tác động bên ngoài chưa.
+If an operator needs to fix an amount or target object, do not hand-edit the payload and click "requeue." An authorized business change, new content version, and proper approval evidence are required. Cancelling or replacing an old command must check whether an operation or external effect already exists.
 
-Không đổi `jobId` hoặc khóa idempotency chỉ để vượt bản ghi đã xử lý. Thao tác này có thể biến một lần phát lại thành một khoản hoàn tiền mới.
+Never change `jobId` or the idempotency key just to bypass an already-processed record. That action can turn a replay into a new refund.
 
-## 13. Phiên bản schema và triển khai tương thích
+## 13. Schema Versioning and Compatible Deployments
 
-Job có thể sống lâu hơn một đợt triển khai phần mềm. Nếu ý nghĩa của trường thay đổi nhưng giữ nguyên version, worker mới có thể thực hiện một nội dung khác với nội dung producer cũ đã tạo.
+A job can outlive a software deployment. If a field's meaning changes while keeping the same version, a new worker may execute something different from what the old producer created.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
-Producer cũ: amount = số tiền theo đơn vị nhỏ nhất
-Worker mới: amount = số tiền theo đơn vị chính
+Old producer: amount = amount in minor currency units
+New worker: amount = amount in major currency units
 ```
 
-Thiết kế cần xác định rõ:
+The design must specify clearly:
 
-- `schemaVersion` dùng để chọn bộ giải mã và quy tắc ngữ nghĩa tương ứng.
-- Phiên bản chưa hỗ trợ phải bị từ chối hoặc cách ly; không tự đoán theo trường hiện có.
-- Không bổ sung giá trị mặc định có tác động lớn, chẳng hạn mặc định phạm vi thành tất cả tenant.
-- Việc chuyển đổi schema phải bảo toàn ý nghĩa, có dấu vết và không làm mất liên kết với phê duyệt.
-- Nếu thay đổi ngữ nghĩa cần sự chấp thuận mới, phải tạo đề xuất mới thay vì chỉ migrate JSON.
-- Khả năng phát lại job cũ phải được xét cùng thời hạn, khóa xác minh và lịch sử operation.
+- `schemaVersion` selects the corresponding decoder and semantic rules.
+- Unsupported versions must be rejected or quarantined; never guess from present fields.
+- Never add high-impact defaults, such as defaulting scope to all tenants.
+- Schema migrations must preserve semantics, leave an audit trail, and maintain approval linkage.
+- If a semantic change requires fresh consent, create a new proposal rather than merely migrating JSON.
+- Replayability of old jobs must be evaluated alongside expirations, verification keys, and operation history.
 
-Cách triển khai producer và consumer theo từng bước có thể khác nhau giữa hệ thống. Điều bắt buộc là hợp đồng về dữ liệu và ý nghĩa phải rõ ràng trước khi có hai phiên bản chạy đồng thời.
+Rollout ordering between producers and consumers may vary across systems. What is mandatory is that data and semantic contracts are clear before two versions run concurrently.
 
-## 14. Kiểm thử các tình huống lạm dụng đầu vào
+## 14. Testing Input Abuse Scenarios
 
-Kiểm thử cần đi qua đường nhận message thực tế hoặc một harness có cùng parser, kiểm tra nguồn và luồng worker. Chỉ gọi trực tiếp hàm xử lý với một DTO hợp lệ sẽ bỏ qua nhiều ranh giới quan trọng.
+Tests should go through the actual message ingestion path or a harness sharing the exact parser, origin checks, and worker pipeline. Calling the handler directly with a valid DTO skips many critical boundaries.
 
-| Tình huống | Cách tạo trong môi trường kiểm thử | Kết quả cần xác minh |
+| Scenario | How to Simulate in Test Environment | Result to Verify |
 | --- | --- | --- |
-| Sửa số tiền | Thay `120000` thành `1200000` trong payload hoặc đầu vào tham chiếu. | Không tạo operation từ nội dung khác bản chuẩn/phê duyệt. |
-| Đổi payment hoặc tenant | Dùng job của `T-17` với payment thuộc tenant khác. | Không có tác động chéo tenant; không lấy tenant trong message làm ngữ cảnh tin cậy. |
-| Tự khai quyền | Thêm `approved=true`, `role=ADMIN` hoặc giả `requestedBy`. | Schema hoặc đối chiếu nguồn chuẩn ngăn các trường này trở thành bằng chứng quyền. |
-| Khóa JSON trùng | Gửi hai trường `amountMinor` hoặc `tenantId` với giá trị khác nhau. | Parser từ chối theo hợp đồng, không có khác biệt giữa lớp kiểm tra và thực thi. |
-| Tràn số và sai đơn vị | Gửi giá trị biên, số âm, tiền tệ không khớp hoặc phép cộng vượt miền số. | Từ chối trước khi thay đổi reservation hoặc operation. |
-| Giả nguồn | Ghi `producer=refund-service` nhưng không có bằng chứng nguồn được phép. | Message bị từ chối; không hủy job thật chỉ vì nó bị tham chiếu. |
-| Sai digest/MAC/chữ ký | Sửa một trường được bảo vệ hoặc dùng khóa ngoài phạm vi. | Không tạo tác động; có sự kiện an ninh phù hợp. |
-| Đúng chữ ký, sai mục đích | Dùng message đã ký cho báo cáo tại consumer hoàn tiền. | Kiểm tra audience, purpose và loại job thất bại. |
-| Nguồn hợp lệ nhưng nghiệp vụ sai | Producer được phép gửi lệnh có bản phê duyệt không khớp. | Worker vẫn từ chối theo nghiệp vụ, không tin chữ ký thay phê duyệt. |
-| Chạy trước lịch hoặc quá hạn | Giao message trước `notBefore` hoặc sau hạn chấp nhận lần đầu. | Trì hoãn hoặc từ chối theo dữ liệu chuẩn; không dùng đồng hồ client. |
-| Thu hồi quyền/hủy yêu cầu | Tạo job rồi thu hồi quyền hoặc hủy refund request trước khi chuẩn bị tác động. | Áp dụng đúng chính sách quyền hiện tại và kiểm tra trạng thái đã chọn. |
-| Thay đổi file tham chiếu | Giữ object key nhưng đổi phiên bản hoặc nội dung file. | Worker không xử lý bản khác phiên bản/digest đã được cho phép. |
-| Message trùng | Gửi lại cùng message hoặc publish message mới cho cùng `RF-89`. | Cùng operation được nhận diện; không tạo thêm khoản giữ chỗ hay lệnh hoàn tiền. |
-| Hai worker đồng thời | Cho hai consumer cùng vượt tới điểm chuẩn bị trên một yêu cầu. | Khóa và unique constraint giữ tối đa một operation nghiệp vụ. |
-| Commit xong nhưng chưa ack | Dừng worker sau commit rồi giao lại message. | Operation cũ được dùng lại; không tạo outbox nghiệp vụ thứ hai. |
-| Lỗi trước commit | Gây lỗi khi ghi audit hoặc outbox. | Trạng thái job và operation cùng rollback; message chưa được ack thành công. |
-| Kết quả bên ngoài không rõ | Gây timeout sau khi nhà cung cấp có thể đã nhận lệnh. | Không giải phóng reservation tùy tiện hoặc tạo operation mới; có đối soát. |
-| Sửa khi replay DLQ | Thay số tiền hoặc đổi khóa để phát lại. | Không vượt được liên kết với bản chuẩn, phê duyệt và định danh nghiệp vụ. |
-| Payload gây cạn tài nguyên | Dùng độ sâu, số phần tử hoặc kích thước giải nén vượt giới hạn. | Dừng sớm, giữ tài nguyên trong giới hạn và không tạo tác động nghiệp vụ. |
+| Tamper amount | Change `120000` to `1200000` in payload or referenced input. | No operation created from content differing from authoritative/approved version. |
+| Swap payment or tenant | Use `T-17` job with another tenant's payment. | No cross-tenant effect; message tenant never treated as trusted context. |
+| Self-assert authority | Add `approved=true`, `role=ADMIN`, or spoof `requestedBy`. | Schema or authoritative comparison prevents these fields from becoming authorization proof. |
+| Duplicate JSON keys | Send two `amountMinor` or `tenantId` fields with different values. | Parser rejects per contract; no discrepancy between validation and execution layers. |
+| Overflow and unit errors | Send boundary values, negative numbers, currency mismatches, or overflowing sums. | Rejected before changing reservation or operation. |
+| Spoof origin | Set `producer=refund-service` without authorized origin evidence. | Message rejected; real job is not cancelled merely because it was referenced. |
+| Invalid digest/MAC/signature | Modify a protected field or use an out-of-scope key. | No effect created; appropriate security event recorded. |
+| Valid signature, wrong purpose | Send a message signed for reports to the refund consumer. | Audience, purpose, and job-type checks fail. |
+| Valid origin, invalid business state | Authorized producer sends a command with mismatched approval. | Worker still denies on business rules; does not trust signature over approval. |
+| Early or expired run | Deliver message before `notBefore` or after initial acceptance deadline. | Deferred or rejected per authoritative data; does not use client clock. |
+| Revoked permission/cancelled request | Create job, then revoke permission or cancel refund request before effect preparation. | Enforces chosen current-permissions policy and state checks. |
+| Modified referenced file | Keep object key but change file version or contents. | Worker does not process a version/digest different from the authorized one. |
+| Duplicate message | Resend same message or publish new message for same `RF-89`. | Same operation recognized; no extra reservation or refund command created. |
+| Concurrent workers | Have two consumers race to the preparation point for one request. | Locks and unique constraints allow at most one business operation. |
+| Committed but unacked | Stop worker after commit, then redeliver message. | Existing operation reused; no second business outbox entry created. |
+| Failure before commit | Inject error while writing audit or outbox. | Job state and operation roll back together; message not acked as succeeded. |
+| Unknown external outcome | Inject timeout after provider may have received command. | Reservation not arbitrarily released and no new operation created; reconciled. |
+| Tamper during DLQ replay | Change amount or swap key to replay. | Cannot bypass linkage to authoritative record, approval, and business identifier. |
+| Resource-exhausting payload | Exceed nesting depth, element count, or decompressed size limits. | Fails early, keeps resources bounded, and creates no business effect. |
 
-Với tranh chấp, dùng barrier hoặc điểm đồng bộ để chủ động tạo thứ tự đọc/ghi. Hai request chạy nối tiếp không chứng minh được tính đúng đắn khi chạy đồng thời.
+For race conditions, use barriers or synchronization points to actively force read/write interleavings. Two sequential requests do not prove correctness under concurrency.
 
-Ngoài kết quả trả về, cần kiểm tra số operation, trạng thái job, reservation, tổng tiền đã hoàn và outbox. Một sự kiện có thể được giao nhiều lần nhưng chỉ được tạo tác động theo một operation nghiệp vụ.
+Beyond return values, verify operation count, job state, reservations, total refunded amount, and outbox entries. An event may be delivered many times, yet must only create effects under one business operation.
 
-## 15. Kiểm toán, giám sát và bài tập vận dụng
+## 15. Auditing, Monitoring, and Applied Exercise
 
-### 15.1. Dữ liệu cần truy vết
+### 15.1. Data Needed for Traceability
 
-Nhật ký kiểm toán nên liên kết được `messageId`, `jobId`, yêu cầu nghiệp vụ, operation, tenant và revision nội dung. Ghi nhận producer đã xác thực, phiên bản schema, mã lỗi chuẩn hóa, thời điểm quyết định và cách xử lý retry/replay.
+Audit logs should link `messageId`, `jobId`, business request, operation, tenant, and content revision. Record the authenticated producer, schema version, standardized error codes, decision timestamp, and retry/replay handling.
 
-Không ghi toàn bộ payload, thông tin thanh toán, token hoặc khóa ký vào log chẩn đoán. Digest có thể hỗ trợ đối chiếu nhưng không mặc nhiên làm mọi dữ liệu đầu vào hết nhạy cảm. Quyền đọc và sửa dấu vết kiểm toán cũng cần được giới hạn.
+Do not log full payloads, payment details, tokens, or signing keys in diagnostic logs. Digests aid correlation but do not automatically render all input data non-sensitive. Read and write access to audit trails must also be restricted.
 
-Với message bị từ chối trước transaction nghiệp vụ, có thể ghi một sự kiện an ninh riêng. Một audit record nằm trong transaction bị rollback sẽ không còn tồn tại; cần thiết kế đường quan sát phù hợp mà không thực hiện tác động nghiệp vụ thay cho job thất bại.
+For messages rejected prior to a business transaction, record a separate security event. An audit record inside a rolled-back transaction will cease to exist; design an observability path that persists evidence without performing business effects for a failed job.
 
-Các tín hiệu hữu ích gồm:
+Useful signals include:
 
-- Số message sai schema, sai nguồn, sai digest hoặc sai mục đích.
-- Số lần phát hiện khác biệt giữa message, job và phê duyệt.
-- Số lần chống trùng kích hoạt và xung đột định danh nghiệp vụ.
-- Tuổi job, số lần retry, số lần replay DLQ và job quá hạn.
-- Operation đang chờ đối soát và reservation tồn đọng bất thường.
+- Counts of messages failing schema, origin, digest, or purpose checks.
+- Discrepancies detected between messages, jobs, and approvals.
+- Deduplication hits and business-identifier conflicts.
+- Job age, retry counts, DLQ replay counts, and expired jobs.
+- Operations awaiting reconciliation and abnormally lingering reservations.
 
-### 15.2. Bài tập
+### 15.2. Exercise
 
-Một job hoàn tiền `RF-89` đã được tạo từ revision 3, số tiền `120000 VND`. Trước khi worker chạy, có người sửa bản yêu cầu thành revision 4 với số tiền `180000 VND`. Sau đó message cũ được phát lại hai lần với hai `messageId` khác nhau.
+A refund job `RF-89` was created from revision 3 for `120000 VND`. Before the worker runs, someone updates the request to revision 4 with `180000 VND`. Afterward, the old message is replayed twice with two different `messageId` values.
 
-Hãy xác định:
+Determine:
 
-1. Worker có được lấy revision mới nhất và hoàn `180000 VND` không?
-2. Digest đúng của message cũ có đủ chứng minh lệnh còn được phép thực thi không?
-3. Hai `messageId` khác nhau có cho phép tạo hai operation không?
-4. Nếu lần gọi nhà cung cấp bị timeout, có được giải phóng reservation và tạo job mới không?
+1. May the worker fetch the latest revision and refund `180000 VND`?
+2. Is a valid digest on the old message sufficient proof that the command is still permitted to execute?
+3. Do two different `messageId` values permit creating two operations?
+4. If the provider call times out, may the reservation be released and a new job created?
 
-Định hướng xử lý:
+Resolution guidance:
 
-- Không tự lấy revision 4 để thực hiện bằng phê duyệt revision 3. Trong thiết kế bất biến của bài, việc sửa nội dung sau khi đưa vào xử lý phải đi qua quy trình hủy/thay thế có kiểm soát.
-- Digest chỉ hỗ trợ kiểm tra nội dung so với giá trị chuẩn. Worker vẫn phải kiểm tra phê duyệt, quyền và trạng thái hiện tại.
-- Tính duy nhất được ràng buộc với yêu cầu nghiệp vụ, không chỉ với định danh message. Các delivery tương ứng chỉ liên kết với operation đã có.
-- Timeout không xác nhận thất bại cuối cùng. Cần đối soát hoặc retry cùng operation theo hợp đồng bên nhận, giữ reservation cho đến khi có cơ sở xử lý an toàn.
+- Do not automatically pull revision 4 to execute under revision 3's approval. In this lesson's immutable design, modifying content after submission must go through a controlled cancellation/replacement workflow.
+- A digest only helps verify content against an authoritative value. The worker must still check approval, permissions, and current state.
+- Uniqueness is bound to the business request, not just the message identifier. Corresponding deliveries link only to the existing operation.
+- A timeout does not confirm terminal failure. Reconcile or retry the same operation per the receiver's contract, keeping the reservation until there is a safe basis to act.
 
-Đầu vào job được bảo vệ khi worker xác minh được nguồn, nội dung, quan hệ đối tượng và hiệu lực của lệnh tại điểm chuẩn bị tác động. Kết hợp đầu vào bất biến với transaction, định danh nghiệp vụ ổn định và kiểm tra trạng thái giúp giữ đúng quy tắc nghiệp vụ qua thời gian chờ, lỗi vận chuyển và các lần phát lại.
+Job inputs are protected when the worker verifies origin, content, object relationships, and command validity at the preparation point of the effect. Combining immutable inputs with transactions, stable business identifiers, and state checks preserves business rules across waiting periods, transport failures, and replays.

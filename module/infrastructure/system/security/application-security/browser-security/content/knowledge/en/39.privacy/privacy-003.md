@@ -1,63 +1,63 @@
-# First-party context: hiểu ngữ cảnh bên thứ nhất trong trình duyệt
+# First-party context: understanding first-party context in the browser
 
-**Chương:** Privacy  
-**Mô-đun:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+**Chapter:** Privacy  
+**Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyze security boundaries between the browser, origin, cookie, and web application to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-**First-party context** mô tả tình huống một website được truy cập trực tiếp ở vị trí website chính trong tab hoặc cửa sổ trình duyệt. Khi cùng website đó được nhúng trong trang của website khác, nó hoạt động trong third-party context. Trình duyệt dùng ngữ cảnh này để áp dụng một số quy tắc về cookie, storage, tracking prevention và quyền truy cập dữ liệu.
+**First-party context** describes the situation in which a website is visited directly as the primary site in a browser tab or window. When that same website is embedded inside another website's page, it operates in a third-party context. The browser uses this context to enforce rules around cookies, storage, tracking prevention, and data access.
 
-Khái niệm first-party không đồng nghĩa với same-origin. Hai subdomain có thể khác origin nhưng vẫn cùng site; một tài nguyên có thể cùng origin với một iframe nhưng iframe đó lại đang chạy trong third-party context vì top-level site là website khác. Đây là khác biệt quan trọng khi thiết kế session, đăng nhập nhúng, analytics, widget và các luồng xác thực.
+The first-party concept is not synonymous with same-origin. Two subdomains can have different origins yet still belong to the same site; a resource may be same-origin with an iframe while that iframe runs in a third-party context because the top-level site is a different website. This is a critical distinction when designing sessions, embedded login, analytics, widgets, and authentication flows.
 
-First-party context cũng không phải nhãn chứng nhận một website an toàn hoặc riêng tư. Website được mở trực tiếp vẫn có thể theo dõi người dùng, thu thập quá mức, bị XSS hoặc làm lộ dữ liệu. Mục tiêu của bài học là hiểu browser phân loại ngữ cảnh thế nào, dữ liệu nào được chia sẻ giữa các ngữ cảnh, và cách thiết kế cookie/storage để giảm tracking ngoài ý muốn.
+First-party context is also not a badge certifying that a website is secure or privacy-respecting. A directly opened website can still track users, over-collect data, suffer from XSS, or leak data. The goal of this lesson is to understand how the browser classifies contexts, what data is shared across contexts, and how to design cookies/storage to reduce unintended tracking.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt origin, site, top-level site, first-party context và third-party context.
-2. Giải thích schemeful same-site và vì sao same-site không đồng nghĩa same-origin.
-3. Phân tích cookie theo host, Domain, Path, Secure, HttpOnly, SameSite và Partitioned.
-4. Phân biệt first-party cookie, third-party cookie và partitioned cookie (CHIPS).
-5. Mô tả cách browser phân vùng storage theo top-level site và giới hạn của cơ chế này.
-6. Hiểu vai trò của Storage Access API khi nội dung nhúng cần truy cập state không phân vùng.
-7. Nhận diện tracking qua cookie, storage, URL decoration, redirect/bounce và fingerprinting.
-8. Thiết kế session, embedded widget, analytics và đăng nhập theo nguyên tắc data minimization.
-9. Kết hợp SOP, CORS, CSRF, CSP, Permissions Policy và Referrer Policy để bảo vệ ngữ cảnh nhúng.
-10. Kiểm chứng hành vi cookie/storage trong browser bằng lab localhost và test matrix.
+1. Distinguish origin, site, top-level site, first-party context, and third-party context.
+2. Explain schemeful same-site and why same-site does not mean same-origin.
+3. Analyze cookies by host, `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, and `Partitioned`.
+4. Distinguish first-party cookies, third-party cookies, and partitioned cookies (CHIPS).
+5. Describe how browsers partition storage by top-level site and the limits of this mechanism.
+6. Understand the role of the Storage Access API when embedded content needs access to unpartitioned state.
+7. Identify tracking via cookies, storage, URL decoration, redirect/bounce, and fingerprinting.
+8. Design sessions, embedded widgets, analytics, and logins following the data minimization principle.
+9. Combine SOP, CORS, CSRF, CSP, Permissions Policy, and Referrer Policy to protect embedded contexts.
+10. Verify cookie/storage behavior in the browser using a localhost lab and a test matrix.
 
-## 2. Các khái niệm cần tách biệt
+## 2. Concepts to keep separate
 
-### 2.1. Origin là bộ ba scheme, host và port
+### 2.1. Origin is the tuple of scheme, host, and port
 
-Origin được xác định bởi scheme, host và port. Ví dụ:
+An origin is defined by scheme, host, and port. Examples:
 
-| URL | Origin | Quan hệ |
+| URL | Origin | Relationship |
 | --- | --- | --- |
 | `https://shop.example.test` | `https://shop.example.test:443` (default port) | Origin A |
-| `https://shop.example.test/account` | `https://shop.example.test:443` | Cùng origin A |
-| `https://shop.example.test:8443` | `https://shop.example.test:8443` | Khác origin do port |
-| `http://shop.example.test` | `http://shop.example.test:80` | Khác origin do scheme |
-| `https://api.example.test` | `https://api.example.test:443` | Khác origin do host |
+| `https://shop.example.test/account` | `https://shop.example.test:443` | Same origin A |
+| `https://shop.example.test:8443` | `https://shop.example.test:8443` | Different origin due to port |
+| `http://shop.example.test` | `http://shop.example.test:80` | Different origin due to scheme |
+| `https://api.example.test` | `https://api.example.test:443` | Different origin due to host |
 
-SOP dùng origin để giới hạn script truy cập DOM, storage và response của origin khác. CORS có thể cho phép JavaScript đọc một số HTTP response cross-origin; `postMessage` là API giao tiếp tường minh giữa browsing context và vẫn cần kiểm tra origin/source cùng schema message.
+SOP uses origin to restrict scripts from accessing the DOM, storage, and responses of another origin. CORS can allow JavaScript to read certain cross-origin HTTP responses; `postMessage` is an explicit communication API between browsing contexts and still requires validating origin/source as well as the message schema.
 
-### 2.2. Site và schemeful same-site
+### 2.2. Site and schemeful same-site
 
-Trong ngữ cảnh cookie và nhiều cơ chế privacy, browser còn xét **site**. Với hostname thông thường, site thường được xác định từ scheme và registrable domain (thường là eTLD+1 theo Public Suffix List). Port không tham gia vào site calculation.
+In the context of cookies and many privacy mechanisms, browsers also evaluate **site**. For standard hostnames, site is typically derived from the scheme and registrable domain (usually eTLD+1 per the Public Suffix List). Port does not participate in site calculation.
 
-Ví dụ với `https://example.test`:
+Example with `https://example.test`:
 
-- `https://shop.example.test` và `https://id.example.test` là cross-origin nhưng thường same-site.
-- `https://example.test:8443` khác origin do port nhưng vẫn same-site.
-- `http://shop.example.test` và `https://id.example.test` là khác schemeful site vì scheme khác.
-- `https://other.test` là cross-site.
+- `https://shop.example.test` and `https://id.example.test` are cross-origin yet typically same-site.
+- `https://example.test:8443` differs in origin due to port yet remains same-site.
+- `http://shop.example.test` and `https://id.example.test` belong to different schemeful sites because the scheme differs.
+- `https://other.test` is cross-site.
 
-Đây là cách giải thích thực hành. Hostname đặc biệt như localhost, IP literal và public suffix có quy tắc riêng; không tự tính eTLD+1 bằng cách lấy hai nhãn cuối của hostname. Các browser cũng có thể áp dụng chi tiết policy khác nhau cho một số API.
+This is a practical explanation. Special hostnames such as `localhost`, IP literals, and public suffixes follow dedicated rules; do not compute eTLD+1 manually by taking the last two labels of a hostname. Browsers may also apply differing policy details across certain APIs.
 
-### 2.3. Top-level site và browsing context
+### 2.3. Top-level site and browsing context
 
-**Top-level site** là site của trang điều hướng chính đang được hiển thị trong tab. Một iframe hoặc subresource được xét trong quan hệ với top-level site này.
+The **top-level site** is the site of the primary navigation page currently displayed in the tab. An iframe or subresource is evaluated in relation to this top-level site.
 
-Ví dụ:
+Example:
 
 ```text
 Top-level page: https://news.example.test
@@ -69,192 +69,192 @@ Top-level page: https://identity.test
   └── document: https://identity.test
 ```
 
-Khi người dùng mở `identity.test` trực tiếp, identity site đang ở first-party context. Khi `identity.test` được nhúng bên trong `news.example.test`, nó là third-party context đối với top-level site đó. Một trang có thể chứa nhiều tài nguyên từ nhiều site; mỗi tài nguyên không tự trở thành first-party chỉ vì nó được tải bởi một website đáng tin.
+When a user opens `identity.test` directly, the identity site is in a first-party context. When `identity.test` is embedded inside `news.example.test`, it is in a third-party context relative to that top-level site. A page can contain resources from many sites; a resource does not automatically become first-party just because it is loaded by a trusted website.
 
-### 2.4. First-party context không phải first-party data
+### 2.4. First-party context is not first-party data
 
-Hai khái niệm thường bị trộn lẫn:
+Two concepts are frequently conflated:
 
-- **First-party context:** cách browser phân loại một site khi site đó là trang chính hoặc được truy cập trong ngữ cảnh cùng site.
-- **First-party data:** dữ liệu tổ chức thu trực tiếp từ tương tác của người dùng với dịch vụ của mình, theo định nghĩa và chính sách sản phẩm.
-- **Third-party context/data:** ngữ cảnh hoặc dữ liệu liên quan đến một site/bên khác trong quá trình nhúng, quảng cáo, analytics hay tích hợp.
+- **First-party context:** how the browser classifies a site when it is the primary page or accessed within the same-site context.
+- **First-party data:** data an organization collects directly from user interactions with its own service, as defined by product definitions and policies.
+- **Third-party context/data:** the context or data associated with another site/party during embedding, advertising, analytics, or integrations.
 
-Dữ liệu do chính website thu thập trong first-party context vẫn có thể nhạy cảm và cần mục đích, giới hạn truy cập, thời hạn lưu trữ và thông báo minh bạch. Browser không đánh giá tính hợp pháp hoặc đạo đức của hoạt động tracking chỉ dựa trên ngữ cảnh.
+Data collected by a website itself in a first-party context can still be sensitive and requires defined purposes, access controls, retention limits, and transparent notices. The browser does not judge the legality or ethics of tracking solely based on context.
 
-## 3. Phân biệt first-party và third-party context
+## 3. Distinguishing first-party and third-party contexts
 
-### 3.1. Truy cập trực tiếp và nội dung được nhúng
+### 3.1. Direct access and embedded content
 
-Một site là first party khi người dùng điều hướng trực tiếp tới site đó và nó trở thành top-level site. Khi cùng site xuất hiện trong iframe, image, script hoặc request của một top-level site khác, nó có thể được xử lý trong third-party context.
+A site is first-party when the user navigates directly to it and it becomes the top-level site. When the same site appears inside an iframe, image, script, or request of a different top-level site, it may be handled in a third-party context.
 
-Ví dụ:
+Examples:
 
-| Hành động | Ngữ cảnh của `identity.test` |
+| Action | Context of `identity.test` |
 | --- | --- |
-| Người dùng mở `https://identity.test/login` trong tab | First-party |
-| `shop.test` nhúng `https://identity.test/widget` trong iframe | Third-party |
-| `shop.test` tải ảnh từ `identity.test` | Request third-party |
-| `identity.test` chuyển hướng top-level tới `shop.test` | Sau điều hướng, `shop.test` là top-level site |
+| User opens `https://identity.test/login` in a tab | First-party |
+| `shop.test` embeds `https://identity.test/widget` in an iframe | Third-party |
+| `shop.test` loads an image from `identity.test` | Third-party request |
+| `identity.test` performs a top-level redirect to `shop.test` | After navigation, `shop.test` is the top-level site |
 
-Điều hướng top-level tới một site khác làm thay đổi top-level site. Browser có thể xử lý cookie trong top-level navigation khác với cookie trong iframe/subresource request.
+Top-level navigation to another site changes the top-level site. Browsers may handle cookies in top-level navigations differently from cookies in iframe/subresource requests.
 
-### 3.2. Same-site request không luôn là first-party context
+### 3.2. Same-site requests are not always first-party context
 
-`https://shop.example.test` và `https://id.example.test` thường là same-site nhưng khác origin. Một iframe từ `id.example.test` được nhúng trong `shop.example.test` vẫn có thể được coi là same-site theo cookie SameSite, nhưng SOP vẫn xem hai origin là khác nhau. Ngược lại, một iframe `https://identity.other.test` là cross-site với trang chính.
+`https://shop.example.test` and `https://id.example.test` are typically same-site yet cross-origin. An iframe from `id.example.test` embedded in `shop.example.test` may still be considered same-site for `SameSite` cookies, while SOP still treats the two origins as distinct. Conversely, an iframe `https://identity.other.test` is cross-site relative to the main page.
 
-Do đó, khi debug một request, hãy hỏi riêng:
+Therefore, when debugging a request, ask separately:
 
-1. Hai URL có same-origin không?
-2. Hai URL có same-site theo schemeful site không?
-3. Resource đang là top-level document hay embedded subresource?
-4. Cookie được gửi theo SameSite, partitioning và browser policy nào?
-5. Storage đang được truy cập theo origin nào và top-level site nào?
+1. Are the two URLs same-origin?
+2. Are the two URLs same-site under schemeful site rules?
+3. Is the resource a top-level document or an embedded subresource?
+4. Which `SameSite`, partitioning, and browser cookie policies apply?
+5. Under which origin and top-level site is storage being accessed?
 
-Không dùng một câu trả lời “same-site” để suy ra CORS, DOM access, cookie scope và storage access đều giống nhau.
+Do not use a single "same-site" answer to infer that CORS, DOM access, cookie scope, and storage access all behave identically.
 
-### 3.3. Redirect và bounce tracking
+### 3.3. Redirects and bounce tracking
 
-Một số hệ thống tracking điều hướng người dùng qua domain trung gian rồi quay lại trang đích. Domain trung gian có thể cố tạo hoặc đọc state trong thời gian nó trở thành top-level site, rồi liên kết thông tin qua URL parameter hoặc redirect chain. Đây thường được gọi là bounce tracking.
+Some tracking systems navigate users through an intermediary domain and back to the landing page. The intermediary domain may attempt to create or read state while it briefly acts as the top-level site, then link information via URL parameters or redirect chains. This is commonly known as bounce tracking.
 
-Browser có thể áp dụng tracking prevention, xóa hoặc giới hạn state của domain bị đánh giá có hành vi bounce. Cách xử lý phụ thuộc browser và phiên bản; ứng dụng không nên dựa vào redirect trung gian để duy trì định danh người dùng giữa các website.
+Browsers may apply tracking prevention to purge or restrict state for domains exhibiting bounce behavior. Handling depends on the browser and version; applications should not rely on intermediary redirects to persist user identifiers across websites.
 
-Thiết kế an toàn: dùng redirect có mục đích rõ ràng, allowlist callback URI chính xác, loại bỏ parameter không cần thiết, không đưa token dài hạn vào URL và không tạo redirect chain qua nhiều tracker.
+Safe design: use purposeful redirects, exact callback URI allowlists, strip unnecessary parameters, do not place long-lived tokens in URLs, and avoid redirect chains across multiple trackers.
 
-### 3.4. Ancestor chain trong iframe lồng nhau
+### 3.4. Ancestor chains in nested iframes
 
-Không chỉ frame trực tiếp mới ảnh hưởng ngữ cảnh. Với iframe lồng nhau, browser có thể xét chuỗi ancestor khi xác định site-for-cookies và một số quyền truy cập state. Ví dụ `widget.example.test` nằm trong iframe của `portal.example.test`, nhưng iframe đó lại được nhúng bên trong `host.other.test`; toàn bộ cây browsing context có thể khiến request được xem là cross-site. Đừng suy luận SameSite chỉ từ URL của iframe con và top-level URL mà bỏ qua ancestor ở giữa.
+It is not only the immediate parent frame that affects context. With nested iframes, the browser may examine the entire ancestor chain when determining `site-for-cookies` and certain state-access rights. For example, `widget.example.test` sits inside an iframe of `portal.example.test`, which is itself embedded inside `host.other.test`; the full browsing context tree can cause requests to be treated as cross-site. Do not deduce `SameSite` solely from the child iframe URL and the top-level URL while ignoring intermediate ancestors.
 
-Khi debug, ghi lại toàn bộ chuỗi top-level document → iframe cha → iframe con, cùng scheme/site của từng node. Test cả nested iframe và top-level direct navigation; policy của ancestor, sandbox và Permissions Policy cũng có thể giới hạn quyền của frame con.
+When debugging, record the full chain top-level document → parent iframe → child iframe, along with the scheme/site of each node. Test both nested iframes and direct top-level navigation; ancestor policies, `sandbox`, and Permissions Policy can also constrain a child frame's capabilities.
 
-## 4. Cookie trong first-party và third-party context
+## 4. Cookies in first-party and third-party contexts
 
-### 4.1. Cookie được gửi theo domain, path và context
+### 4.1. Cookies are sent based on domain, path, and context
 
-Cookie không được phân vùng theo port như origin. Cookie được chọn dựa trên domain/host, path, Secure, expiry và các quy tắc SameSite; browser còn áp dụng chính sách third-party cookie riêng. Vì vậy, hai ứng dụng khác port trên cùng host có thể chia sẻ cookie nếu domain/path phù hợp, dù chúng là hai origin khác nhau.
+Cookies are not partitioned by port like origins. Cookies are selected based on domain/host, path, `Secure`, expiry, and `SameSite` rules; browsers also apply separate third-party cookie policies. Consequently, two applications on different ports of the same host can share cookies if domain/path match, even though they are two distinct origins.
 
-Nếu không khai báo thuộc tính `Domain`, cookie là host-only cookie và chỉ được gửi tới host đã tạo nó. Nếu khai báo `Domain=example.test`, cookie có thể được gửi tới các subdomain phù hợp. Thuộc tính `Path` giới hạn request path nhưng không phải ranh giới bảo mật mạnh giữa các ứng dụng cùng host.
+If the `Domain` attribute is omitted, the cookie is a host-only cookie and is sent only to the host that created it. If `Domain=example.test` is specified, the cookie can be sent to matching subdomains. The `Path` attribute restricts request paths but is not a strong security boundary between applications on the same host.
 
-Cookie first-party thường được tạo khi người dùng đang ở site phát hành cookie. Cookie third-party có thể được tạo/đọc khi site đó được nhúng trong top-level site khác. Browser có thể chặn, partition hoặc giới hạn cookie third-party theo cài đặt và tracking prevention.
+First-party cookies are typically set when the user is on the issuing site. Third-party cookies can be set/read when that site is embedded inside another top-level site. Browsers may block, partition, or restrict third-party cookies according to settings and tracking prevention.
 
-### 4.2. SameSite và schemeful site
+### 4.2. SameSite and schemeful site
 
-`SameSite` quyết định cookie có được gửi trong một số request cross-site hay không:
+`SameSite` determines whether a cookie is sent in certain cross-site requests:
 
-| Giá trị | Hành vi khái quát | Dùng khi |
+| Value | General behavior | When to use |
 | --- | --- | --- |
-| `Strict` | Chỉ gửi trong same-site context | Session nhạy cảm không cần theo mọi navigation từ site khác |
-| `Lax` | Gửi trong same-site và một số top-level safe navigation cross-site | Lựa chọn phổ biến cho session first-party |
-| `None` | Cho phép gửi trong cross-site context nếu các điều kiện khác thỏa | Tích hợp nhúng thực sự cần cookie cross-site; phải kèm `Secure` |
+| `Strict` | Sent only in same-site contexts | Sensitive sessions that need not accompany navigations from external sites |
+| `Lax` | Sent in same-site contexts and certain top-level safe cross-site navigations | Common choice for first-party sessions |
+| `None` | Allows sending in cross-site contexts if other conditions hold | Embedded integrations genuinely requiring cross-site cookies; must pair with `Secure` |
 
-SameSite được xét theo site, không phải origin. Subdomain cùng scheme và registrable domain có thể là same-site dù khác origin. Các chi tiết như top-level navigation, method và redirect chain ảnh hưởng kết quả; hãy kiểm tra browser thực tế thay vì suy đoán từ URL đơn lẻ.
+`SameSite` is evaluated by site, not origin. Subdomains with the same scheme and registrable domain can be same-site even though they are cross-origin. Details such as top-level navigation, HTTP method, and redirect chains affect the outcome; test in real browsers instead of guessing from an isolated URL.
 
-`SameSite` là lớp giảm CSRF, không thay thế CSRF token và authorization. Một request same-site từ subdomain bị chiếm quyền vẫn có thể mang cookie tới ứng dụng chính. Cũng không nên đặt `SameSite=None` chỉ để sửa lỗi đăng nhập nhúng nếu không có nhu cầu cross-site rõ ràng.
+`SameSite` is a CSRF mitigation layer, not a substitute for CSRF tokens and authorization. A same-site request from a compromised subdomain can still carry cookies to the main application. Nor should you set `SameSite=None` merely to fix an embedded login error without a clear cross-site requirement.
 
-### 4.3. Cookie session first-party
+### 4.3. First-party session cookies
 
-Với session ứng dụng chính, ưu tiên cookie host-only, `Secure`, `HttpOnly`, `Path=/` và SameSite phù hợp. Prefix `__Host-` buộc cookie phải có Secure, Path=/ và không có Domain trên browser hỗ trợ prefix này.
+For primary application sessions, prefer host-only cookies with `Secure`, `HttpOnly`, `Path=/`, and an appropriate `SameSite` attribute. The `__Host-` prefix enforces `Secure`, `Path=/`, and no `Domain` in browsers supporting the prefix.
 
-Ví dụ response header cho session:
+Example response header for a session:
 
 ```http
 Set-Cookie: __Host-session=<opaque-random-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Server cần sinh session ID ngẫu nhiên, rotate sau login hoặc privilege change, hết hạn idle/absolute, revoke khi logout và bảo vệ session store. Không đưa access token dài hạn vào URL hoặc `localStorage` chỉ để chia sẻ giữa subdomain.
+The server must generate random session IDs, rotate them after login or privilege changes, enforce idle/absolute expiration, revoke on logout, and protect the session store. Do not place long-lived access tokens in URLs or `localStorage` merely to share them across subdomains.
 
-Nếu sản phẩm cần callback cross-site như một số luồng SSO hoặc payment, đánh giá chính xác request method và navigation. Chỉ dùng `SameSite=None; Secure` khi cần, kết hợp state/nonce chống login CSRF và redirect URI allowlist.
+If a product requires cross-site callbacks such as certain SSO or payment flows, evaluate the exact request method and navigation. Use `SameSite=None; Secure` only when needed, combined with `state`/`nonce` against login CSRF and redirect URI allowlists.
 
-### 4.4. Domain rộng làm tăng phạm vi rủi ro
+### 4.4. Broad domains expand blast radius
 
-Cookie có `Domain=example.test` có thể được gửi tới nhiều subdomain. Nếu một subdomain cũ, tenant host hoặc dịch vụ marketing bị chiếm quyền, cookie domain-wide có thể mở rộng tác động. Với session chính, ưu tiên host-only và prefix `__Host-`.
+A cookie with `Domain=example.test` can be sent to many subdomains. If a legacy subdomain, tenant host, or marketing service is compromised, a domain-wide cookie widens the impact. For primary sessions, prefer host-only cookies and the `__Host-` prefix.
 
-Cookie không bị cô lập theo port. Nếu nhiều ứng dụng không cùng mức tin cậy chạy trên cùng hostname nhưng khác port, chúng có thể xung đột cookie cùng domain/path/name. Tách hostname/origin theo ranh giới tin cậy và không dùng cookie làm cơ chế phân quyền duy nhất.
+Cookies are not isolated by port. If multiple applications of differing trust levels run on the same hostname on different ports, they can collide over cookies sharing domain/path/name. Separate hostnames/origins by trust boundary and do not use cookies as the sole access-control mechanism.
 
-### 4.5. First-party cookie vẫn cần bảo vệ
+### 4.5. First-party cookies still require protection
 
-Cookie first-party có thể bị đánh cắp hoặc lạm dụng qua XSS, session fixation, CSRF, log leak, browser extension độc hại hoặc server compromise. `HttpOnly` giảm khả năng đọc cookie bằng JavaScript nhưng không ngăn XSS thực hiện request bằng session của người dùng. `Secure` bảo vệ việc gửi cookie qua transport không an toàn; `SameSite` giảm một số request cross-site; không thuộc tính nào thay thế authorization server-side.
+First-party cookies can be stolen or abused via XSS, session fixation, CSRF, log leaks, malicious browser extensions, or server compromise. `HttpOnly` reduces JavaScript's ability to read cookies, but does not stop XSS from making authenticated requests under the user's session. `Secure` protects transmission over insecure transport; `SameSite` reduces certain cross-site requests; no attribute replaces server-side authorization.
 
-Không dùng cookie để lưu dữ liệu nhạy cảm dạng plaintext. Lưu một opaque identifier và giữ state nhạy cảm ở server. Tránh nhét PII, role hoặc quyền có thể thay đổi trực tiếp vào cookie nếu không có cơ chế integrity/rotation thích hợp.
+Do not use cookies to store plaintext sensitive data. Store an opaque identifier and keep sensitive state on the server. Avoid embedding mutable PII, roles, or permissions directly in cookies without proper integrity/rotation controls.
 
-### 4.6. Third-party cookie và CHIPS/Partitioned cookie
+### 4.6. Third-party cookies and CHIPS/Partitioned cookies
 
-Third-party cookie truyền thống có thể cho phép một provider nhận cùng định danh khi được nhúng trên nhiều top-level site. Đây là cơ chế phổ biến cho cross-site tracking. Browser hiện có chính sách khác nhau: chặn mặc định, giới hạn theo chế độ riêng tư, yêu cầu user choice hoặc áp dụng tracking prevention bổ sung. Không giả định mọi browser có cùng một lịch trình hay hành vi chặn cookie.
+Traditional third-party cookies can allow a provider to receive the same identifier when embedded across multiple top-level sites. This is a common mechanism for cross-site tracking. Browsers currently apply varying policies: default blocking, privacy-mode restrictions, requiring user choice, or applying additional tracking prevention. Do not assume every browser follows the same timeline or cookie-blocking behavior.
 
-CHIPS (Cookies Having Independent Partitioned State) cho phép một số cookie cross-site được phân vùng theo top-level site. Cookie được đánh dấu `Partitioned` có thể có state riêng khi cùng một embedded provider xuất hiện trên từng website khác nhau. Ví dụ header:
+CHIPS (Cookies Having Independent Partitioned State) allows certain cross-site cookies to be partitioned by top-level site. A cookie marked `Partitioned` can hold separate state when the same embedded provider appears on different websites. Example header:
 
 ```http
 Set-Cookie: __Host-widget-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=None; Partitioned
 ```
 
-Cookie partitioned vẫn là cookie của embedded site nhưng state được tách theo top-level site. Nó hữu ích cho widget cần session riêng theo từng website nhúng, ví dụ giỏ hàng hoặc trạng thái hỗ trợ của một đối tác. Nó không tạo một định danh cross-site dùng chung; cũng không biến widget thành trusted code.
+A partitioned cookie still belongs to the embedded site, but its state is separated by top-level site. It is useful for widgets needing per-embedding-website sessions, such as a shopping cart or support session on a partner site. It does not create a shared cross-site identifier, nor does it turn a widget into trusted code.
 
-CHIPS cần browser support và policy phù hợp. `Partitioned` không phải cách mở lại unrestricted third-party cookie. Kiểm tra compatibility và fallback; nếu không hỗ trợ, thiết kế phải hoạt động an toàn khi cookie không được gửi.
+CHIPS requires browser support and appropriate policies. `Partitioned` is not a way to re-enable unrestricted third-party cookies. Check compatibility and fallbacks; if unsupported, the design must still operate safely when the cookie is not sent.
 
-### 4.7. `document.cookie` không cho biết toàn bộ cookie jar
+### 4.7. `document.cookie` does not reveal the full cookie jar
 
-JavaScript chỉ đọc được cookie không có `HttpOnly` và phù hợp host/path/context. Không thấy cookie trong `document.cookie` có thể do `HttpOnly`, SameSite, third-party blocking, partitioning, expiry hoặc domain/path mismatch. Không thấy cookie không đồng nghĩa server chắc chắn không nhận cookie; ngược lại, thấy cookie trong script không chứng minh server sẽ nhận nó ở mọi request.
+JavaScript can only read cookies without `HttpOnly` that match the host/path/context. Not seeing a cookie in `document.cookie` may be caused by `HttpOnly`, `SameSite`, third-party blocking, partitioning, expiry, or domain/path mismatch. Absence in `document.cookie` does not mean the server definitely will not receive the cookie; conversely, seeing a cookie in script does not prove the server will receive it on every request.
 
-Dùng DevTools → Application/Storage → Cookies và Network request headers để phân biệt cookie được lưu với cookie thực sự được gửi. Không log cookie value trong console hoặc gửi ảnh chụp chứa session ID.
+Use DevTools → Application/Storage → Cookies and Network request headers to distinguish stored cookies from cookies actually transmitted. Do not log cookie values in the console or share screenshots containing session IDs.
 
-## 5. Storage và phân vùng theo top-level site
+## 5. Storage and partitioning by top-level site
 
-### 5.1. Origin storage và top-level context
+### 5.1. Origin storage and top-level context
 
-Các API như `localStorage`, IndexedDB, Cache Storage và Service Worker thường được mô tả theo origin. Tuy nhiên, trong third-party context, browser có thể phân vùng hoặc giới hạn state theo top-level site để một embedded origin không dùng cùng storage identifier trên mọi website nhúng nó.
+APIs such as `localStorage`, IndexedDB, Cache Storage, and Service Workers are commonly described as origin-scoped. However, in third-party contexts, browsers can partition or restrict state by top-level site so an embedded origin cannot use the same storage identifier across all websites embedding it.
 
-Một cách hình dung thực hành là storage key có thể chứa origin của frame và top-level site của trang chính. Ví dụ cùng một `widget.vendor.test` được nhúng ở `shop.example.test` và `news.example.test` có thể nhận hai vùng storage riêng. Khi người dùng mở `widget.vendor.test` trực tiếp ở top-level, browser có thể dùng vùng first-party khác.
+A practical mental model is that the storage key may include both the frame's origin and the main page's top-level site. For example, the same `widget.vendor.test` embedded on `shop.example.test` and `news.example.test` may receive two separate storage areas. When the user opens `widget.vendor.test` directly at the top level, the browser may use a different first-party area.
 
-Đây là xu hướng privacy của browser, không phải một giả định tương thích phổ quát cho mọi API/browser/version. Chính sách partitioning, quota, eviction và persistence có thể khác nhau. Ứng dụng không được dựa vào third-party storage để giữ session hoặc đồng bộ state xuyên website.
+This is a browser privacy direction, not a universal compatibility assumption across every API/browser/version. Partitioning policies, quotas, eviction, and persistence may differ. Applications must not rely on third-party storage to hold sessions or synchronize state across websites.
 
-### 5.2. Các loại state cần xem xét
+### 5.2. Types of state to review
 
-| API/state | Dùng cho | Câu hỏi privacy/security |
+| API/state | Used for | Privacy/security questions |
 | --- | --- | --- |
-| `localStorage` | State key/value tồn tại qua session | Có cần lưu ở embedded context? Có thể bị XSS đọc không? |
-| `sessionStorage` | State theo tab/session | Có bị dùng như định danh lâu dài không? |
-| IndexedDB | Dữ liệu cấu trúc/offline | Có phân vùng theo top-level site? Có dữ liệu cá nhân cần purge không? |
-| Cache Storage | Response do app quản lý | Có cache response theo user/tenant không? |
-| Service Worker | Intercept request trong scope | Scope và storage context có phù hợp? Có cache nhạy cảm không? |
-| HTTP cache/network state | Cache response và trạng thái kết nối | Browser có network partitioning theo top-level site không? |
-| BroadcastChannel | Trao đổi giữa browsing context cùng origin/storage partition phù hợp | Có vô tình phát dữ liệu qua context không mong muốn không? |
+| `localStorage` | Key/value state persisting across sessions | Does it need to be stored in an embedded context? Can XSS read it? |
+| `sessionStorage` | Per-tab/session state | Is it being used as a long-lived identifier? |
+| IndexedDB | Structured/offline data | Is it partitioned by top-level site? Does it contain personal data needing purge? |
+| Cache Storage | App-managed responses | Are responses cached per user/tenant? |
+| Service Worker | Intercepts requests within scope | Are scope and storage context appropriate? Are sensitive responses cached? |
+| HTTP cache/network state | Cached responses and connection states | Does the browser apply network partitioning by top-level site? |
+| BroadcastChannel | Messaging across matching origin/storage partition contexts | Could it unintentionally broadcast data across unwanted contexts? |
 
-Đừng gộp tất cả thành “browser storage”. Mỗi API có scope, partitioning và lifecycle riêng. Kiểm tra tài liệu API và browser support matrix trước khi dựa vào một hành vi cụ thể.
+Do not lump everything together as "browser storage." Each API has its own scope, partitioning, and lifecycle. Consult API documentation and the browser support matrix before relying on specific behavior.
 
-### 5.3. Storage partitioning giảm khả năng liên kết cross-site
+### 5.3. Storage partitioning reduces cross-site linkability
 
-Nếu browser phân vùng storage theo top-level site, cùng một embedded provider không dễ đọc cùng local state khi được nhúng trên nhiều website khác nhau. Điều này làm giảm một số dạng tracking dựa trên cookie/storage identifier dùng chung.
+When a browser partitions storage by top-level site, the same embedded provider cannot easily read the same local state when embedded across different websites. This reduces certain forms of tracking based on shared cookie/storage identifiers.
 
-Partitioning không xóa mọi tracking vector. Provider vẫn có thể nhận request và thấy IP/network metadata, user agent hints, referrer (nếu policy cho phép), URL parameters, thời điểm truy cập hoặc các tín hiệu fingerprinting. Website first-party cũng có thể tự thu thập định danh và chia sẻ dữ liệu server-side. Partitioning là một lớp privacy, không phải ẩn danh.
+Partitioning does not eliminate all tracking vectors. A provider can still receive requests and observe IP/network metadata, user agent hints, referrers (if policy allows), URL parameters, access timing, or fingerprinting signals. First-party websites can also collect identifiers themselves and share data server-side. Partitioning is a privacy layer, not anonymity.
 
-### 5.4. Dữ liệu first-party vẫn có thể bị rò rỉ
+### 5.4. First-party data can still leak
 
-State lưu ở first-party context có thể bị đọc bởi script cùng origin, extension, malware, người dùng dùng chung thiết bị hoặc backend bị compromise. XSS có thể đọc localStorage/IndexedDB và gọi API dưới session hiện tại. Cache Storage có thể chứa response cá nhân hóa nếu Service Worker cache sai.
+State stored in a first-party context can be read by same-origin scripts, extensions, malware, users sharing a device, or via a compromised backend. XSS can read `localStorage`/IndexedDB and call APIs under the current session. Cache Storage can retain personalized responses if a Service Worker caches improperly.
 
-Với session và dữ liệu nhạy cảm, ưu tiên server-side storage và cookie HttpOnly. Chỉ lưu client-side những dữ liệu cần thiết, không lưu secret dài hạn, đặt TTL và xóa khi logout/account switch. Bảo vệ DOM bằng CSP/Trusted Types và validate mọi input khi đưa vào giao diện.
+For sessions and sensitive data, prefer server-side storage and `HttpOnly` cookies. Store only necessary data client-side, avoid storing long-lived secrets, set TTLs, and clear on logout/account switch. Protect the DOM with CSP/Trusted Types and validate all inputs rendered into the UI.
 
-## 6. Khi embedded content cần state: Storage Access API và FedCM
+## 6. When embedded content needs state: Storage Access API and FedCM
 
-### 6.1. Không mặc định mở lại third-party state
+### 6.1. Do not re-open third-party state by default
 
-Một widget nhúng có thể cần biết người dùng đã đăng nhập với provider hay chưa. Trước đây, nhiều hệ thống dựa vào third-party cookie dùng chung giữa các website. Browser tracking prevention và third-party cookie restrictions làm luồng này không còn đáng tin cậy.
+An embedded widget may need to know whether the user is signed in with a provider. Previously, many systems relied on third-party cookies shared across websites. Browser tracking prevention and third-party cookie restrictions make that flow unreliable.
 
-Trước khi xin quyền truy cập state không phân vùng, hãy xem widget có thực sự cần nhận diện cùng một tài khoản trên nhiều top-level site không. Có thể thay bằng:
+Before requesting access to unpartitioned state, evaluate whether the widget truly needs to recognize the same account across multiple top-level sites. Alternatives include:
 
-- Session riêng theo từng top-level site, dùng partitioned cookie (CHIPS).
-- Luồng top-level redirect/popup có state và nonce được bảo vệ.
-- Token capability ngắn hạn do backend cấp cho đúng mục đích.
-- FedCM cho use case đăng nhập liên kết được browser hỗ trợ.
-- API server-to-server cho dữ liệu không cần browser cookie.
+- Separate sessions per top-level site using partitioned cookies (CHIPS).
+- Protected top-level redirect/popup flows with `state` and `nonce`.
+- Short-lived capability tokens issued by the backend for the specific purpose.
+- FedCM for browser-supported federated login use cases.
+- Server-to-server APIs for data that does not require browser cookies.
 
-Không xin quyền unpartitioned state chỉ để giữ analytics identifier hoặc nối lịch sử tracking xuyên website.
+Do not request unpartitioned state access solely to preserve an analytics identifier or link tracking histories across websites.
 
 ### 6.2. Storage Access API
 
-Storage Access API cho phép một embedded document yêu cầu quyền truy cập một số state first-party, thường là unpartitioned cookies, theo policy của browser. Tên API phổ biến là `document.hasStorageAccess()` và `document.requestStorageAccess()`.
+The Storage Access API enables an embedded document to request access to certain first-party state—typically unpartitioned cookies—according to browser policy. Common APIs are `document.hasStorageAccess()` and `document.requestStorageAccess()`.
 
-Yêu cầu truy cập có thể phụ thuộc user activation, lịch sử tương tác first-party với embedded site, browser settings, Permissions Policy, sandbox và quyết định của người dùng. API có thể bị từ chối hoặc không được hỗ trợ; ứng dụng phải có fallback hoạt động không cần quyền này.
+Access requests may depend on user activation, prior first-party interaction history with the embedded site, browser settings, Permissions Policy, sandboxing, and user decisions. The API may be denied or unsupported; the application must have a working fallback that does not require this permission.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```javascript
 async function checkEmbeddedCookieAccess() {
@@ -273,7 +273,7 @@ async function requestEmbeddedCookieAccess() {
     throw new Error("Storage Access API is unavailable");
   }
 
-  // Gọi từ handler của thao tác người dùng, ví dụ click nút.
+  // Call from a user interaction handler, e.g., button click.
   await document.requestStorageAccess();
   return document.hasStorageAccess();
 }
@@ -293,92 +293,92 @@ document.querySelector("#enable-account-widget").addEventListener(
 );
 ```
 
-Đừng tự động gọi request khi iframe vừa tải. Hãy giải thích vì sao widget cần quyền, để người dùng chủ động nhấn nút, xử lý denial và không khóa chức năng chính khi quyền không được cấp. Nếu iframe có sandbox, cần kiểm tra token phù hợp như `allow-storage-access-by-user-activation`; không bỏ sandbox rộng chỉ để làm API chạy.
+Do not call the request automatically when the iframe loads. Explain why the widget needs access, let the user actively click a button, handle denials gracefully, and do not lock core features if access is not granted. If the iframe is sandboxed, check appropriate tokens such as `allow-storage-access-by-user-activation`; do not drop sandboxing broadly just to make the API work.
 
-Storage Access API và các biến thể mở rộng thay đổi theo browser/spec. Kiểm tra tài liệu browser mục tiêu để biết loại state nào được cấp và điều kiện nào áp dụng; đừng suy rộng quyền cookie thành quyền đọc mọi storage của origin.
+The Storage Access API and its extensions evolve across browsers and specifications. Check target browser documentation to learn which state is granted and what conditions apply; do not extrapolate cookie access into permission to read all origin storage.
 
-### 6.3. FedCM cho liên kết danh tính
+### 6.3. FedCM for identity federation
 
-Federated Credential Management (FedCM) là API browser-mediated cho một số luồng identity federation. Mục tiêu là giảm việc website relying party phải dựa vào third-party cookie để nhận diện phiên đăng nhập của identity provider. Browser tham gia điều phối giao diện và thông tin đăng nhập theo policy.
+Federated Credential Management (FedCM) is a browser-mediated API for certain identity federation flows. Its goal is to reduce relying parties' dependence on third-party cookies to recognize an identity provider login session. The browser coordinates the UI and credential exchange per policy.
 
-FedCM không phải API tổng quát để truy cập cookie third-party, không thay thế authorization của ứng dụng và không làm mọi identity provider tương thích tự động. Với use case SSO, đánh giá FedCM cùng redirect-based OAuth/OIDC flow, state/nonce, PKCE, issuer/audience và redirect URI allowlist.
+FedCM is not a general-purpose API for accessing third-party cookies, does not replace application authorization, and does not automatically make every identity provider compatible. For SSO use cases, evaluate FedCM alongside redirect-based OAuth/OIDC flows, `state`/`nonce`, PKCE, issuer/audience validation, and redirect URI allowlists.
 
-### 6.4. Fallback phải bảo toàn ranh giới quyền
+### 6.4. Fallbacks must preserve privilege boundaries
 
-Nếu third-party cookie hoặc Storage Access API không khả dụng, widget nên hiển thị trạng thái chưa đăng nhập và yêu cầu người dùng mở provider ở top-level hoặc thực hiện luồng xác thực được hỗ trợ. Không dùng fingerprinting, URL decoration hoặc redirect bounce để lách browser privacy controls.
+If third-party cookies or the Storage Access API are unavailable, the widget should show a signed-out state and prompt the user to open the provider at top-level or use a supported authentication flow. Do not use fingerprinting, URL decoration, or bounce redirects to bypass browser privacy controls.
 
-Nếu cấp token cho iframe, token nên có audience, scope, expiry và resource giới hạn; truyền qua cơ chế an toàn như postMessage với kiểm tra origin chính xác hoặc backend exchange, không gắn token dài hạn vào query string.
+If issuing a token to an iframe, scope the token's audience, permissions, expiry, and resources tightly; pass it via a secure mechanism such as `postMessage` with exact origin checks or backend exchange rather than appending long-lived tokens to query strings.
 
-## 7. Tracking vectors trong first-party và third-party context
+## 7. Tracking vectors in first-party and third-party contexts
 
-### 7.1. Cookie và storage identifier
+### 7.1. Cookie and storage identifiers
 
-Third-party cookie hoặc unpartitioned storage có thể cho phép một provider nhận diện cùng browser khi được nhúng trên nhiều top-level site. Partitioning và cookie restrictions giảm một số đường liên kết này.
+Third-party cookies or unpartitioned storage can allow a provider to recognize the same browser when embedded across multiple top-level sites. Partitioning and cookie restrictions reduce some of these linkage paths.
 
-First-party site vẫn có thể tạo ID riêng, liên kết tài khoản, ghi nhận hành vi và gửi dữ liệu lên backend. Khi nhiều website thuộc cùng một tổ chức chia sẻ backend hoặc login provider, dữ liệu có thể được liên kết server-side ngay cả khi browser partition storage. Privacy review phải xem cả luồng server-side, không chỉ cookie.
+First-party sites can still generate their own IDs, link accounts, log behavior, and transmit data to the backend. When multiple websites owned by the same organization share a backend or login provider, data can be linked server-side even if the browser partitions storage. Privacy reviews must inspect server-side flows as well, not just cookies.
 
-### 7.2. URL decoration và link decoration
+### 7.2. URL decoration and link decoration
 
-Một site có thể thêm click ID hoặc tracking parameter vào link dẫn tới site khác. Site đích có thể đọc parameter rồi lưu nó trong cookie hoặc storage first-party. Ví dụ:
+A site can append a click ID or tracking parameter to links pointing to another site. The destination site can read the parameter and store it in first-party cookies or storage. Example:
 
 ```text
 https://shop.example.test/product?campaign_id=abc123&click_id=xyz789
 ```
 
-Các parameter có thể cần cho attribution hoặc checkout, nhưng cũng có thể mang identifier để liên kết hoạt động cross-site. Giới hạn dữ liệu trong URL, dùng ID ngắn hạn theo mục đích, không đưa PII/token vào query, xóa parameter khỏi address bar sau khi xử lý nếu không cần và áp dụng retention phù hợp.
+Parameters may be needed for attribution or checkout, yet can also carry identifiers that link cross-site activity. Limit data in URLs, use short-lived purpose-bound IDs, avoid putting PII/tokens in queries, remove parameters from the address bar after processing if unneeded, and apply appropriate retention.
 
-### 7.3. Referrer và network metadata
+### 7.3. Referrer and network metadata
 
-Request có thể gửi `Referer` chứa URL nguồn theo Referrer Policy. URL nguồn đôi khi chứa search term, user ID hoặc query nhạy cảm. IP address, TLS/network metadata, user agent và client hints cũng có thể hỗ trợ liên kết request.
+Requests can send `Referer` containing the source URL according to `Referrer-Policy`. Source URLs sometimes contain search terms, user IDs, or sensitive queries. IP addresses, TLS/network metadata, user agents, and client hints can also assist in linking requests.
 
-Đặt `Referrer-Policy` phù hợp, ví dụ `strict-origin-when-cross-origin` hoặc chặt hơn cho trang có URL nhạy cảm. Tránh đưa secret vào URL; dùng POST body hoặc server-side state cho dữ liệu cần bảo mật. Không coi referrer policy là biện pháp ẩn danh mạng.
+Set an appropriate `Referrer-Policy`, such as `strict-origin-when-cross-origin` or stricter for pages with sensitive URLs. Avoid putting secrets in URLs; use POST bodies or server-side state for sensitive data. Do not treat referrer policy as network anonymity.
 
 ### 7.4. Fingerprinting
 
-Fingerprinting kết hợp nhiều tín hiệu như font, screen size, timezone, locale, rendering, device capabilities, audio/video support và browser behavior để phân biệt browser. Một số API bị giảm entropy hoặc yêu cầu permission, nhưng fingerprinting vẫn có thể kết hợp nhiều nguồn.
+Fingerprinting combines signals such as fonts, screen size, timezone, locale, rendering, device capabilities, audio/video support, and browser behavior to distinguish browsers. Some APIs have reduced entropy or require permissions, yet fingerprinting can still combine multiple sources.
 
-Giảm thu thập device/browser detail nếu không cần cho chức năng. Không dùng device fingerprint làm yếu tố authentication duy nhất. Cung cấp lựa chọn privacy rõ ràng, giới hạn retention và tránh liên kết fingerprint với tài khoản ngoài mục đích đã công bố.
+Reduce collection of device/browser details unless required for functionality. Never use a device fingerprint as the sole authentication factor. Provide clear privacy choices, bound retention, and avoid linking fingerprints to accounts outside declared purposes.
 
-### 7.5. First-party tracking vẫn cần giới hạn
+### 7.5. First-party tracking still requires boundaries
 
-Khi site thu thập analytics ở first-party context, cần xác định mục đích cụ thể, event cần thiết, dữ liệu nhận dạng, thời gian lưu, đối tượng nhận dữ liệu và cách người dùng thực hiện lựa chọn. Tránh thu toàn bộ URL, form input, message, session replay hoặc thông tin thiết bị nếu không thực sự cần.
+When a site collects analytics in a first-party context, define the exact purpose, required events, identifying data, retention duration, data recipients, and how users exercise choice. Avoid collecting full URLs, form inputs, messages, session replays, or device details unless genuinely required.
 
-Đừng xem “first-party” là lý do để thu thập vô hạn. Giảm dữ liệu ngay tại client, loại bỏ field nhạy cảm trước khi gửi, áp dụng retention và access control ở backend, và không chia sẻ định danh với bên khác ngoài mục đích đã thông báo.
+Do not treat "first-party" as justification for unbounded collection. Minimize data on the client, strip sensitive fields before sending, enforce backend retention and access controls, and do not share identifiers with other parties outside stated purposes.
 
-## 8. Thiết kế ứng dụng bảo vệ first-party context
+## 8. Designing applications to protect first-party contexts
 
-### 8.1. Chọn đúng ranh giới host/origin
+### 8.1. Choose proper host/origin boundaries
 
-Đặt session và dữ liệu nhạy cảm trên hostname riêng có ranh giới tin cậy rõ. Ưu tiên host-only cookie cho ứng dụng đăng nhập. Tránh dùng Domain rộng để chia sẻ session giữa các subdomain không cùng mức tin cậy.
+Place sessions and sensitive data on separate hostnames with clear trust boundaries. Prefer host-only cookies for authenticated applications. Avoid broad `Domain` attributes to share sessions across subdomains that do not share the same trust level.
 
-Nếu cần giao tiếp giữa origin, dùng API có authentication/authorization và CORS allowlist cụ thể. Không dùng `document.domain` để nới lỏng same-origin; API này đã deprecated và làm suy yếu ranh giới origin.
+If cross-origin communication is needed, use authenticated/authorized APIs and specific CORS allowlists. Do not use `document.domain` to relax same-origin; this API is deprecated and weakens origin boundaries.
 
-### 8.2. Cookie và CSRF
+### 8.2. Cookies and CSRF
 
-Với session cookie:
+For session cookies:
 
-- Dùng Secure, HttpOnly và SameSite phù hợp.
-- Ưu tiên host-only; dùng `__Host-` nếu đáp ứng điều kiện.
-- Rotate session sau authentication/privilege change.
-- Revoke server-side khi logout, account switch hoặc session compromise.
-- Bảo vệ state-changing request bằng CSRF token và kiểm tra authorization.
-- Không dựa riêng vào SameSite, vì same-site subdomain có thể vẫn không đáng tin.
+- Use `Secure`, `HttpOnly`, and an appropriate `SameSite`.
+- Prefer host-only; use `__Host-` when requirements are satisfied.
+- Rotate sessions after authentication or privilege changes.
+- Revoke server-side on logout, account switch, or session compromise.
+- Protect state-changing requests with CSRF tokens and authorization checks.
+- Do not rely solely on `SameSite`, because a same-site subdomain may still be untrusted.
 
-Nếu cần cross-site cookie cho embedded widget, cân nhắc partitioned cookie trước. Chỉ yêu cầu unpartitioned access khi use case thực sự cần và có fallback.
+If cross-site cookies are needed for an embedded widget, evaluate partitioned cookies first. Request unpartitioned access only when the use case truly requires it and a fallback exists.
 
-### 8.3. CORS và postMessage
+### 8.3. CORS and postMessage
 
-CORS cho phép JavaScript đọc response từ origin khác khi server trả policy phù hợp. CORS không cấp quyền truy cập cookie tùy ý, không xác thực peer và không thay thế authorization.
+CORS enables JavaScript to read responses from another origin when the server returns a matching policy. CORS does not grant arbitrary cookie access, authenticate peers, or replace authorization.
 
-Với iframe/postMessage:
+For iframes/`postMessage`:
 
-- Kiểm tra `event.origin` bằng so sánh chính xác với allowlist.
-- Kiểm tra `event.source` nếu cần ràng buộc đúng iframe/window.
-- Validate schema, size và message type.
-- Không dùng `targetOrigin: "*"` khi gửi token hoặc dữ liệu nhạy cảm.
-- Không coi origin là danh tính user; vẫn cần token/session và authorization.
+- Validate `event.origin` with exact comparison against an allowlist.
+- Validate `event.source` if binding to a specific iframe/window.
+- Validate schema, size, and message type.
+- Do not use `targetOrigin: "*"` when sending tokens or sensitive data.
+- Do not treat origin as user identity; tokens/sessions and authorization remain necessary.
 
-Ví dụ:
+Example:
 
 ```javascript
 const trustedOrigin = "https://widget.partner.example";
@@ -397,15 +397,15 @@ window.addEventListener("message", event => {
     return;
   }
 
-  // Chỉ xử lý message đã qua origin, source và schema checks.
+  // Handle message only after origin, source, and schema checks pass.
 });
 ```
 
-### 8.4. CSP, framing và Permissions Policy
+### 8.4. CSP, framing, and Permissions Policy
 
-Dùng CSP để giới hạn script và frame source. Nếu không cần nhúng, đặt `frame-ancestors 'none'`; nếu chỉ cho portal cụ thể, allowlist origin rõ ràng. Với iframe cần camera, microphone hoặc storage access, cấp feature tối thiểu qua Permissions Policy và thuộc tính allow; không dùng wildcard cho origin không kiểm soát.
+Use CSP to restrict script and frame sources. If embedding is not needed, set `frame-ancestors 'none'`; if allowed only for specific portals, allowlist origins explicitly. For iframes requiring camera, microphone, or storage access, grant minimal features via `Permissions-Policy` and the `allow` attribute; avoid wildcards for uncontrolled origins.
 
-Ví dụ header baseline cần điều chỉnh theo ứng dụng:
+Example baseline headers to tailor per application:
 
 ```http
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'
@@ -413,41 +413,41 @@ Referrer-Policy: strict-origin-when-cross-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-CSP không thay thế cookie policy hoặc storage partitioning. Permissions Policy không tự cấp quyền người dùng. Kiểm tra response headers và behavior trong browser sau mỗi thay đổi.
+CSP does not replace cookie policies or storage partitioning. Permissions Policy does not automatically grant user permissions. Verify response headers and browser behavior after every change.
 
-### 8.5. Data minimization và retention
+### 8.5. Data minimization and retention
 
-Lập inventory cho cookie, localStorage, IndexedDB, Cache Storage, URL parameter và analytics event. Với mỗi item, ghi rõ mục đích, data owner, thời hạn, cách xóa, bên nhận và cách người dùng kiểm soát. Xóa state theo account logout, tenant switch và permission revoke; lưu ý server-side identifier và browser storage cần cleanup riêng.
+Maintain an inventory for cookies, `localStorage`, IndexedDB, Cache Storage, URL parameters, and analytics events. For each item, document purpose, data owner, retention limit, deletion mechanism, recipients, and user controls. Purge state on account logout, tenant switch, and permission revocation; remember that server-side identifiers and browser storage require separate cleanup.
 
-### 8.6. Fetch Metadata để phân biệt request context
+### 8.6. Fetch Metadata to distinguish request contexts
 
-Browser có thể gửi Fetch Metadata headers như `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest` và `Sec-Fetch-User`. `Sec-Fetch-Site` thường cho biết request là `same-origin`, `same-site`, `cross-site` hoặc `none` (ví dụ một số user-initiated top-level navigation). Server có thể dùng các header này như tín hiệu bổ sung để từ chối request cross-site không phù hợp tới endpoint nhạy cảm.
+Browsers can send Fetch Metadata headers such as `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, and `Sec-Fetch-User`. `Sec-Fetch-Site` typically indicates whether a request is `same-origin`, `same-site`, `cross-site`, or `none` (e.g., certain user-initiated top-level navigations). Servers can use these headers as an additional signal to reject inappropriate cross-site requests to sensitive endpoints.
 
-Ví dụ policy ở server có thể từ chối `cross-site` request tới endpoint thay đổi trạng thái nếu endpoint không phục vụ luồng cross-site hợp lệ. Tuy nhiên, Fetch Metadata không thay thế authentication, authorization hoặc CSRF token; cần có fallback cho client không gửi header và allowlist riêng cho endpoint SSO/payment cần cross-site.
+For example, a server policy might reject `cross-site` requests to state-changing endpoints unless the endpoint serves a legitimate cross-site flow. However, Fetch Metadata does not replace authentication, authorization, or CSRF tokens; provide fallback behavior for clients that do not send these headers and maintain explicit allowlists for SSO/payment endpoints requiring cross-site requests.
 
-## 9. Ví dụ triển khai
+## 9. Implementation examples
 
-### 9.1. Cookie session first-party
+### 9.1. First-party session cookie
 
-Server phát hành session cookie host-only:
+Server issues a host-only session cookie:
 
 ```http
 Set-Cookie: __Host-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Không khai báo `Domain`, không lưu thông tin cá nhân trong cookie và không dùng session ID làm dữ liệu analytics. Backend cần kiểm tra session ở mỗi request, rotate ID khi quyền thay đổi và revoke khi logout.
+Do not declare `Domain`, do not store personal data in the cookie, and do not use the session ID as analytics data. The backend must validate the session on every request, rotate the ID on privilege changes, and revoke on logout.
 
-### 9.2. Embedded widget với cookie partitioned
+### 9.2. Embedded widget with partitioned cookies
 
-Một widget cần lưu trạng thái riêng theo website nhúng có thể dùng CHIPS nếu browser hỗ trợ:
+A widget needing separate state per embedding website can use CHIPS where supported by browsers:
 
 ```http
 Set-Cookie: __Host-widget-state=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=3600
 ```
 
-Khi cùng widget được nhúng trên hai top-level site khác nhau, browser có thể lưu hai giá trị riêng. Widget phải hoạt động an toàn khi cookie không được gửi hoặc browser không hỗ trợ partitioned cookies.
+When the same widget is embedded on two different top-level sites, the browser can store two distinct values. The widget must operate safely when cookies are not sent or when the browser does not support partitioned cookies.
 
-### 9.3. Fetch có credentials không mở khóa third-party cookie
+### 9.3. Fetch with credentials does not unlock third-party cookies
 
 ```javascript
 const response = await fetch("https://api.example.test/profile", {
@@ -456,9 +456,9 @@ const response = await fetch("https://api.example.test/profile", {
 });
 ```
 
-`credentials: "include"` cho phép fetch gửi credentials theo quy tắc browser và CORS. Nó không vượt qua SameSite, third-party cookie blocking, storage partitioning hoặc quyền của người dùng. Server cần trả CORS policy cụ thể, ví dụ `Access-Control-Allow-Origin` đúng origin và `Access-Control-Allow-Credentials: true`; không dùng wildcard origin với credentials.
+`credentials: "include"` allows `fetch` to send credentials under browser and CORS rules. It does not bypass `SameSite`, third-party cookie blocking, storage partitioning, or user permissions. The server must return a specific CORS policy, such as an exact `Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials: true`; never use a wildcard origin with credentials.
 
-### 9.4. CORS response cho một embedded origin cụ thể
+### 9.4. CORS response for a specific embedded origin
 
 ```http
 Access-Control-Allow-Origin: https://portal.partner.example
@@ -466,20 +466,20 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Server phải kiểm tra Origin với allowlist trước khi phản hồi. CORS chỉ cho phép JavaScript đọc response; nó không tự cấp authorization tới dữ liệu account và không đảm bảo cookie third-party sẽ được browser gửi.
+The server must validate `Origin` against an allowlist before responding. CORS only permits JavaScript to read the response; it does not grant authorization to account data and does not guarantee third-party cookies will be sent by the browser.
 
-## 10. Lab localhost: quan sát first-party và third-party context
+## 10. Localhost lab: observing first-party and third-party contexts
 
-Lab dùng cùng một Node server nhưng truy cập qua hai hostname loopback khác nhau:
+This lab uses a single Node server accessed via two different loopback hostnames:
 
 - Top-level page: `http://localhost:8080`
 - Embedded provider: `http://127.0.0.1:8080`
 
-Hai hostname có origin và site khác nhau trong lab. Iframe từ địa chỉ IP được nhúng trong trang localhost, tạo một third-party context. Khi mở địa chỉ IP trực tiếp ở top-level, provider trở thành first party. Hành vi cookie/storage còn phụ thuộc browser, phiên bản và cài đặt privacy.
+The two hostnames have different origins and different sites in this lab. An iframe from the IP address is embedded inside the `localhost` page, creating a third-party context. When opening the IP address directly at the top level, the provider becomes first-party. Cookie/storage behavior also depends on the browser, version, and privacy settings.
 
-### 10.1. Tạo file server
+### 10.1. Create the server file
 
-Tạo `server.mjs`:
+Create `server.mjs`:
 
 ```javascript
 import { createServer } from "node:http";
@@ -585,93 +585,93 @@ server.listen(8080, "0.0.0.0", () => {
 });
 ```
 
-### 10.2. Chạy lab
+### 10.2. Run the lab
 
-Trong thư mục chứa file:
+In the directory containing the file:
 
 ```bash
 node server.mjs
 ```
 
-Mở `http://localhost:8080`. Trang chính sẽ nhúng provider từ `http://127.0.0.1:8080/embed`. Hai URL có hostname khác nhau nên là cross-origin; địa chỉ IP và hostname localhost cũng là hai site khác nhau trong bài thử nghiệm.
+Open `http://localhost:8080`. The main page embeds the provider from `http://127.0.0.1:8080/embed`. The two URLs have different hostnames and are therefore cross-origin; the IP address and `localhost` hostname are also two distinct sites in this test setup.
 
-### 10.3. Quan sát cookie và storage
+### 10.3. Observe cookies and storage
 
-1. Ghi lại cookie `fp_probe` trên trang top-level localhost.
-2. Trong iframe, quan sát `document.cookie`, `localStorage probe` và trạng thái `hasStorageAccess`.
-3. Nếu browser hỗ trợ, nhấn **Request storage access** và quan sát kết quả; browser có thể từ chối nếu điều kiện user interaction/policy chưa thỏa.
-4. Mở link **Open provider as top-level site**. Provider hiện ở first-party context tại địa chỉ IP.
-5. So sánh cookie và localStorage probe trong top-level provider với giá trị đã thấy khi embedded.
-6. Mở DevTools → Application/Storage → Cookies và kiểm tra cookie `tp_probe`, `__Host-chips_probe`; quan sát cột Partition Key nếu browser hiển thị.
-7. Mở Network và kiểm tra `Set-Cookie` response cũng như Cookie request header. Browser có thể lưu cookie nhưng không gửi nó trong third-party context.
+1. Note the `fp_probe` cookie on the top-level `localhost` page.
+2. Inside the iframe, observe `document.cookie`, `localStorage probe`, and the `hasStorageAccess` status.
+3. If supported by the browser, click **Request storage access** and observe the result; the browser may deny it if user interaction/policy conditions are not met.
+4. Open the **Open provider as top-level site** link. The provider is now in a first-party context at the IP address.
+5. Compare the cookie and `localStorage` probe in the top-level provider with the values observed while embedded.
+6. Open DevTools → Application/Storage → Cookies and inspect `tp_probe` and `__Host-chips_probe`; check the Partition Key column if displayed by the browser.
+7. Open Network and inspect `Set-Cookie` responses as well as `Cookie` request headers. Browsers may store a cookie yet not send it in a third-party context.
 
-### 10.4. Cách đọc kết quả
+### 10.4. Interpreting the results
 
-- Nếu `tp_probe` không xuất hiện trong iframe, browser có thể đã chặn unpartitioned third-party cookie.
-- Nếu `__Host-chips_probe` xuất hiện, browser có thể hỗ trợ partitioned cookie; kiểm tra partition key để xác nhận context.
-- Nếu localStorage probe ở top-level provider không có giá trị được ghi khi embedded, browser có thể đang partition storage theo top-level site.
-- Nếu probe xuất hiện ở cả hai nơi, browser/configuration có thể không partition API đó trong trường hợp test; không suy ra mọi browser đều như vậy.
-- Storage Access API có thể không được cấp trong lab nếu provider chưa có tương tác first-party hoặc browser yêu cầu điều kiện khác. Đây không phải lỗi của mọi third-party context.
+- If `tp_probe` does not appear in the iframe, the browser may have blocked unpartitioned third-party cookies.
+- If `__Host-chips_probe` appears, the browser may support partitioned cookies; check the partition key to confirm the context.
+- If the `localStorage` probe on the top-level provider lacks the value written while embedded, the browser may be partitioning storage by top-level site.
+- If the probe appears in both places, the browser/configuration may not partition that API in the test scenario; do not extrapolate that all browsers behave that way.
+- The Storage Access API may not be granted in the lab if the provider lacks prior first-party interaction or the browser requires additional conditions. This is not a defect of every third-party context.
 
-Lab không chứng minh đầy đủ chính sách privacy của browser. Dùng nó để quan sát khác biệt giữa host/origin, top-level site, cookie và storage; kiểm tra thêm browser/version khác nhau.
+The lab does not prove every detail of browser privacy policy. Use it to observe differences across host/origin, top-level site, cookies, and storage; test across additional browsers and versions.
 
-### 10.5. Dọn lab
+### 10.5. Clean up the lab
 
-Dừng Node server bằng Ctrl+C. Xóa cookie và site data của localhost và 127.0.0.1 trong DevTools/site settings, sau đó đóng tab. Không dùng hostname loopback hoặc cookie demo trong production.
+Stop the Node server with Ctrl+C. Clear cookies and site data for `localhost` and `127.0.0.1` in DevTools/site settings, then close the tabs. Do not use loopback hostnames or demo cookies in production.
 
-## 11. Ma trận kiểm thử first-party context
+## 11. First-party context test matrix
 
-Chạy trên các browser và chế độ privacy nằm trong support matrix của sản phẩm. Ghi lại browser/version, top-level URL, embedded URL, cookie attributes, storage API, trạng thái permission và kết quả request. Không ghi cookie value, session ID hoặc identifier thật vào test report.
+Run across the browsers and privacy modes in your product's support matrix. Record browser/version, top-level URL, embedded URL, cookie attributes, storage APIs, permission states, and request outcomes. Do not record real cookie values, session IDs, or identifiers in test reports.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| FP-01 | Cùng URL mở trực tiếp ở top-level | Site hoạt động trong first-party context |
-| FP-02 | Cùng site được nhúng trong iframe của site khác | Browser áp dụng third-party context policy |
-| FP-03 | Hai subdomain cùng scheme và registrable domain | Có thể same-site nhưng vẫn cross-origin |
-| FP-04 | Cùng hostname nhưng khác port | Khác origin; cookie không được phân vùng theo port |
-| FP-05 | Cùng hostname nhưng khác scheme | Khác origin và khác schemeful site |
-| FP-06 | Host-only cookie | Chỉ gửi tới host đã tạo cookie |
-| FP-07 | Cookie khai báo Domain rộng | Được gửi tới subdomain phù hợp; đánh giá blast radius |
-| FP-08 | Cookie SameSite=Strict trong cross-site navigation | Không gửi trong cross-site context |
-| FP-09 | Cookie SameSite=Lax trong top-level safe navigation | Gửi theo quy tắc Lax của browser |
-| FP-10 | Cookie SameSite=None; Secure trong iframe | Kết quả phụ thuộc third-party cookie policy |
-| FP-11 | Session cookie có Secure, HttpOnly và __Host- | Script không đọc cookie; cookie host-only theo prefix |
-| FP-12 | Third-party cookie bị browser chặn | Embedded widget fallback không phụ thuộc cookie |
-| FP-13 | CHIPS/Partitioned cookie trên hai top-level site | State được phân vùng theo top-level site nếu browser hỗ trợ |
-| FP-14 | localStorage ghi trong iframe cross-site | Kiểm tra state có bị partition theo top-level site |
-| FP-15 | IndexedDB/Cache Storage trong embedded context | Kiểm tra partitioning, quota và persistence riêng |
-| FP-16 | Storage Access API không được hỗ trợ | Widget chuyển sang fallback an toàn |
-| FP-17 | Storage Access API bị từ chối | Không khóa chức năng chính hoặc lách policy |
-| FP-18 | Storage Access API được gọi từ thao tác người dùng | Browser áp dụng user activation và policy hiện hành |
-| FP-19 | iframe sandbox không có token storage access phù hợp | Request access bị giới hạn theo policy |
-| FP-20 | CORS fetch credentials include | Chỉ đọc response khi CORS hợp lệ; cookie vẫn theo browser policy |
-| FP-21 | postMessage từ origin ngoài allowlist | Message bị từ chối |
-| FP-22 | URL chứa click ID hoặc token | Secret không xuất hiện; parameter tracking được giới hạn |
-| FP-23 | Referrer từ trang có query nhạy cảm | Policy không làm lộ full URL ngoài dự kiến |
-| FP-24 | Redirect qua domain trung gian | Callback allowlist, state/nonce và redirect chain được kiểm soát |
-| FP-25 | Logout/account switch | Session server-side và browser state cần thiết được revoke/purge |
-| FP-26 | XSS cùng origin | Threat model xác nhận script có thể truy cập state không HttpOnly |
-| FP-27 | Browser bật chế độ chặn third-party cookies | Ứng dụng vẫn hoàn thành luồng chính |
-| FP-28 | Browser tracking prevention xóa state | Ứng dụng xử lý session hết hạn và yêu cầu đăng nhập lại an toàn |
-| FP-29 | Embedded widget nằm trong nested iframe có ancestor cross-site | Cookie/site context được đánh giá theo cây ancestor và browser policy |
-| FP-30 | Endpoint nhạy cảm nhận Sec-Fetch-Site=cross-site | Server áp dụng Fetch Metadata policy và vẫn kiểm tra CSRF/authorization |
+| FP-01 | Same URL opened directly at top level | Site operates in a first-party context |
+| FP-02 | Same site embedded inside another site's iframe | Browser applies third-party context policy |
+| FP-03 | Two subdomains with matching scheme and registrable domain | Can be same-site yet still cross-origin |
+| FP-04 | Same hostname but different port | Different origins; cookies are not partitioned by port |
+| FP-05 | Same hostname but different scheme | Different origins and different schemeful sites |
+| FP-06 | Host-only cookie | Sent only to the host that created it |
+| FP-07 | Cookie with broad `Domain` attribute | Sent to matching subdomains; assess blast radius |
+| FP-08 | `SameSite=Strict` cookie in cross-site navigation | Not sent in cross-site context |
+| FP-09 | `SameSite=Lax` cookie in top-level safe navigation | Sent per browser's `Lax` rules |
+| FP-10 | `SameSite=None; Secure` cookie in iframe | Outcome depends on third-party cookie policy |
+| FP-11 | Session cookie with `Secure`, `HttpOnly`, and `__Host-` | Scripts cannot read cookie; host-only per prefix |
+| FP-12 | Third-party cookies blocked by browser | Embedded widget falls back without relying on cookies |
+| FP-13 | CHIPS/Partitioned cookie across two top-level sites | State is partitioned by top-level site if browser supports it |
+| FP-14 | `localStorage` written in cross-site iframe | Verify whether state is partitioned by top-level site |
+| FP-15 | IndexedDB/Cache Storage in embedded context | Verify separate partitioning, quota, and persistence |
+| FP-16 | Storage Access API unsupported | Widget transitions to a safe fallback |
+| FP-17 | Storage Access API denied | Does not lock core functionality or bypass policy |
+| FP-18 | Storage Access API called from user action | Browser enforces user activation and active policy |
+| FP-19 | Sandboxed iframe lacking appropriate storage access token | Access request restricted per policy |
+| FP-20 | CORS fetch with `credentials: include` | Reads response only when CORS is valid; cookies still follow browser policy |
+| FP-21 | `postMessage` from origin outside allowlist | Message is rejected |
+| FP-22 | URL containing click ID or token | Secrets are absent; tracking parameters are bounded |
+| FP-23 | Referrer from page with sensitive query | Policy does not unexpectedly leak full URL |
+| FP-24 | Redirect through intermediary domain | Callback allowlist, `state`/`nonce`, and redirect chain are controlled |
+| FP-25 | Logout/account switch | Server-side session and necessary browser state are revoked/purged |
+| FP-26 | Same-origin XSS | Threat model confirms scripts can access non-`HttpOnly` state |
+| FP-27 | Browser with third-party cookie blocking enabled | Application still completes core flow |
+| FP-28 | Browser tracking prevention purges state | Application handles expired session and prompts re-authentication safely |
+| FP-29 | Embedded widget inside nested iframe with cross-site ancestor | Cookie/site context is evaluated against ancestor chain and browser policy |
+| FP-30 | Sensitive endpoint receives `Sec-Fetch-Site=cross-site` | Server enforces Fetch Metadata policy while still verifying CSRF/authorization |
 
-### 11.1. Kiểm tra trong DevTools
+### 11.1. Inspecting in DevTools
 
-Trong Chromium DevTools:
+In Chromium DevTools:
 
-1. Mở Application → Storage để xem cookie, localStorage, IndexedDB, Cache Storage và Service Worker theo origin.
-2. Mở Cookies và kiểm tra Domain, Path, SameSite, Secure, HttpOnly, Partitioned và Partition Key nếu được hiển thị.
-3. Mở Network và kiểm tra `Set-Cookie`, Cookie request header, `Origin`, `Referer` và response CORS.
-4. Chọn iframe trong Elements/Console context selector để chạy kiểm tra trong đúng frame.
-5. Dùng Clear site data để reset state trước mỗi lần test; nhớ xóa cả hai hostname trong lab.
-6. Thử lại trong profile sạch và chế độ privacy khác nhau.
+1. Open Application → Storage to inspect cookies, `localStorage`, IndexedDB, Cache Storage, and Service Workers per origin.
+2. Open Cookies and verify `Domain`, `Path`, `SameSite`, `Secure`, `HttpOnly`, `Partitioned`, and Partition Key if displayed.
+3. Open Network and check `Set-Cookie`, `Cookie` request headers, `Origin`, `Referer`, and CORS responses.
+4. Select the iframe in the Elements/Console context selector to run checks inside the right frame.
+5. Use Clear site data to reset state before each test; remember to clear both hostnames in the lab.
+6. Retest in clean profiles and different privacy modes.
 
-Tên cột, cảnh báo third-party cookie và cách hiển thị partition key thay đổi theo browser/version. Không kết luận từ một browser duy nhất.
+Column names, third-party cookie warnings, and partition-key displays vary across browsers/versions. Do not draw conclusions from a single browser.
 
 ### 11.2. Automation
 
-Với Playwright, có thể mở top-level localhost, xác nhận iframe và quan sát DOM của frame:
+With Playwright, you can open top-level `localhost`, verify the iframe, and inspect the frame's DOM:
 
 ```javascript
 await page.goto("http://localhost:8080");
@@ -695,120 +695,120 @@ const providerPage = await providerPagePromise;
 await expect(providerPage).toHaveURL(/127\.0\.0\.1:8080\/check/);
 ```
 
-Kết quả cookie/storage thay đổi theo browser engine và policy test. Không viết assertion rằng third-party cookie luôn bị chặn hoặc localStorage luôn partitioned nếu test suite hỗ trợ nhiều browser. Thay vào đó, ghi nhận capability/behavior và kiểm tra ứng dụng fallback đúng khi state không có.
+Cookie/storage outcomes vary across browser engines and test policies. Do not assert that third-party cookies are always blocked or `localStorage` is always partitioned if the test suite spans multiple browsers. Instead, record capability/behavior and test that the application falls back properly when state is absent.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-**“First-party context nghĩa là same-origin.”** Sai. Hai subdomain có thể khác origin nhưng same-site; first-party/third-party còn phụ thuộc top-level site và cách resource được nhúng.
+**"First-party context means same-origin."** False. Two subdomains can be cross-origin yet same-site; first-party/third-party also depends on the top-level site and how the resource is embedded.
 
-**“Same-site cookie có nghĩa SOP cho phép đọc DOM.”** Sai. SameSite là quy tắc cookie; SOP dùng origin. Hai subdomain same-site vẫn có thể cross-origin.
+**"A same-site cookie means SOP allows DOM reading."** False. `SameSite` is a cookie rule; SOP uses origin. Two same-site subdomains can still be cross-origin.
 
-**“Cookie được cô lập theo port.”** Sai. Cookie không có port scope như origin. Ứng dụng khác port trên cùng host có thể chia sẻ cookie phù hợp domain/path.
+**"Cookies are isolated by port."** False. Cookies do not have port scope like origins. Applications on different ports of the same host can share cookies matching domain/path.
 
-**“Cookie first-party luôn an toàn.”** Sai. Cookie vẫn chịu XSS, CSRF, session fixation, log leak và server compromise. Dùng Secure, HttpOnly, SameSite, host-only và authorization.
+**"First-party cookies are always safe."** False. Cookies remain vulnerable to XSS, CSRF, session fixation, log leaks, and server compromise. Use `Secure`, `HttpOnly`, `SameSite`, host-only, and authorization.
 
-**“SameSite=Lax ngăn mọi CSRF.”** Sai. Nó giảm một số cross-site request; same-site subdomain bị chiếm quyền và một số flow vẫn cần CSRF token/authorization.
+**"SameSite=Lax prevents all CSRF."** False. It mitigates certain cross-site requests; compromised same-site subdomains and certain flows still require CSRF tokens/authorization.
 
-**“SameSite=None bảo đảm third-party cookie được gửi.”** Sai. Browser có thể chặn third-party cookie hoặc áp dụng tracking prevention dù cookie có SameSite=None; Secure.
+**"SameSite=None guarantees third-party cookies are sent."** False. Browsers can block third-party cookies or apply tracking prevention even when `SameSite=None; Secure` is set.
 
-**“Partitioned cookie là cookie cross-site dùng chung.”** Sai. CHIPS tách state theo top-level site để embedded provider không dùng một state identifier chung trên mọi website.
+**"A partitioned cookie is a shared cross-site cookie."** False. CHIPS isolates state by top-level site so an embedded provider does not share one state identifier across every website.
 
-**“Storage partitioning làm người dùng ẩn danh.”** Sai. IP, URL parameter, referrer, fingerprinting và dữ liệu server-side vẫn có thể liên kết hoạt động.
+**"Storage partitioning makes users anonymous."** False. IPs, URL parameters, referrers, fingerprinting, and server-side data can still correlate activity.
 
-**“Storage Access API luôn cấp quyền nếu người dùng nhấn nút.”** Sai. Browser có thể yêu cầu lịch sử tương tác first-party, permission, user activation hoặc điều kiện khác và vẫn từ chối.
+**"The Storage Access API always grants access if the user clicks a button."** False. Browsers may require first-party interaction history, permissions, user activation, or other conditions, and may still deny it.
 
-**“CORS cho phép embedded site đọc cookie third-party.”** Sai. CORS điều khiển việc đọc HTTP response; cookie còn chịu SameSite, credentials mode, partitioning và browser privacy policy.
+**"CORS lets an embedded site read third-party cookies."** False. CORS controls reading HTTP responses; cookies remain governed by `SameSite`, credentials mode, partitioning, and browser privacy policy.
 
-**“FedCM là cách mở lại mọi third-party cookie.”** Sai. FedCM hỗ trợ một số luồng identity federation do browser điều phối; nó không phải API truy cập cookie tổng quát.
+**"FedCM is a way to re-enable all third-party cookies."** False. FedCM supports certain browser-mediated identity federation flows; it is not a general cookie-access API.
 
-**“First-party analytics không cần privacy review.”** Sai. Dữ liệu first-party vẫn có thể nhạy cảm; cần mục đích, data minimization, retention, access control và thông báo minh bạch.
+**"First-party analytics don't need a privacy review."** False. First-party data can still be sensitive; it requires clear purpose, data minimization, retention limits, access control, and transparent notices.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-Trước khi phát hành, xác nhận:
+Before releasing, confirm:
 
-1. **Context map:** xác định top-level site, embedded site, origin và schemeful site cho từng luồng.
-2. **Trust boundary:** tách hostname/origin theo mức tin cậy; không coi subdomain cùng site là cùng security principal.
-3. **Session cookie:** host-only, Secure, HttpOnly, SameSite phù hợp và prefix `__Host-` khi đáp ứng điều kiện.
-4. **Domain scope:** không dùng Domain rộng nếu không có nhu cầu và threat model rõ.
-5. **Cross-site cookie:** chỉ dùng `SameSite=None; Secure` khi flow thực sự cần.
-6. **Partitioned state:** ưu tiên CHIPS cho widget cần state riêng theo top-level site.
-7. **Browser compatibility:** kiểm tra third-party cookie restrictions và partitioning trên browser mục tiêu.
-8. **Storage inventory:** liệt kê localStorage, IndexedDB, Cache Storage, Service Worker, HTTP cache và BroadcastChannel.
-9. **Sensitive state:** không lưu secret dài hạn trong JavaScript-readable storage; dùng server-side session và HttpOnly cookie.
-10. **Storage Access API:** giải thích mục đích, gọi từ user activation, xử lý denial và có fallback.
-11. **Identity flow:** đánh giá FedCM/OIDC, state, nonce, PKCE, issuer/audience và redirect URI.
-12. **CORS:** allowlist origin cụ thể; không wildcard với credentials; dùng Vary: Origin khi phản hồi động theo Origin.
-13. **postMessage:** kiểm tra origin, source, schema và targetOrigin.
-14. **CSRF:** dùng token và authorization server-side; không dựa riêng vào SameSite.
-15. **XSS:** CSP, Trusted Types, safe DOM, output encoding và kiểm soát dependency.
-16. **Framing:** frame-ancestors và sandbox chỉ cho origin/feature cần thiết.
-17. **Referrer:** không đưa secret vào URL; đặt Referrer-Policy phù hợp.
-18. **Tracking:** đánh giá cookie, URL decoration, bounce, referrer, fingerprinting và server-side linking.
-19. **Data minimization:** chỉ thu event/field cần thiết; redaction trước khi gửi analytics.
-20. **Retention:** đặt TTL, purge khi logout/account switch và kiểm soát bên nhận dữ liệu.
-21. **Testing:** test first-party, third-party, same-site cross-origin, browser privacy mode và storage denial.
-22. **Observability:** không log cookie value, token, raw URL có PII hoặc storage identifier không cần thiết.
-23. **Fallback:** luồng chính vẫn hoạt động khi third-party cookie/storage bị chặn hoặc bị browser xóa.
+1. **Context map:** identify top-level site, embedded site, origin, and schemeful site for each flow.
+2. **Trust boundary:** separate hostnames/origins by trust level; do not treat same-site subdomains as the same security principal.
+3. **Session cookie:** host-only, `Secure`, `HttpOnly`, appropriate `SameSite`, and `__Host-` prefix where conditions are met.
+4. **Domain scope:** do not use a broad `Domain` without a clear need and threat model.
+5. **Cross-site cookie:** use `SameSite=None; Secure` only when the flow truly requires it.
+6. **Partitioned state:** prefer CHIPS for widgets requiring per-top-level-site state.
+7. **Browser compatibility:** test third-party cookie restrictions and partitioning across target browsers.
+8. **Storage inventory:** list `localStorage`, IndexedDB, Cache Storage, Service Workers, HTTP cache, and `BroadcastChannel`.
+9. **Sensitive state:** do not store long-lived secrets in JavaScript-readable storage; use server-side sessions and `HttpOnly` cookies.
+10. **Storage Access API:** explain purpose, invoke from user activation, handle denials, and provide fallbacks.
+11. **Identity flow:** evaluate FedCM/OIDC, `state`, `nonce`, PKCE, issuer/audience, and redirect URI allowlists.
+12. **CORS:** allowlist specific origins; no wildcard with credentials; use `Vary: Origin` when responding dynamically by `Origin`.
+13. **postMessage:** validate `origin`, `source`, schema, and `targetOrigin`.
+14. **CSRF:** use tokens and server-side authorization; do not rely solely on `SameSite`.
+15. **XSS:** CSP, Trusted Types, safe DOM, output encoding, and dependency controls.
+16. **Framing:** `frame-ancestors` and `sandbox` only for necessary origins/features.
+17. **Referrer:** do not put secrets in URLs; set appropriate `Referrer-Policy`.
+18. **Tracking:** assess cookies, URL decoration, bounce tracking, referrers, fingerprinting, and server-side linking.
+19. **Data minimization:** collect only required events/fields; redact before sending analytics.
+20. **Retention:** set TTLs, purge on logout/account switch, and control data recipients.
+21. **Testing:** test first-party, third-party, same-site cross-origin, browser privacy modes, and storage denials.
+22. **Observability:** do not log cookie values, tokens, raw URLs containing PII, or unnecessary storage identifiers.
+23. **Fallback:** main flow still works when third-party cookies/storage are blocked or cleared by the browser.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** First-party context được xác định dựa trên điều gì?  
-**Đáp án:** Site được truy cập trực tiếp ở vai trò top-level site; khi site đó được nhúng trong top-level site khác, nó có thể ở third-party context.
+**Question 1.** What determines first-party context?  
+**Answer:** The site being visited directly as the top-level site; when that same site is embedded inside another top-level site, it may be in a third-party context.
 
-**Câu 2.** Origin gồm những thành phần nào?  
-**Đáp án:** Scheme, host và port.
+**Question 2.** What components make up an origin?  
+**Answer:** Scheme, host, and port.
 
-**Câu 3.** Site có giống origin không?  
-**Đáp án:** Không. Site thường dựa trên scheme và registrable domain; origin còn phân biệt host và port đầy đủ.
+**Question 3.** Is site the same as origin?  
+**Answer:** No. Site is typically based on scheme and registrable domain; origin also distinguishes full host and port.
 
-**Câu 4.** Hai subdomain có thể same-site nhưng cross-origin không?  
-**Đáp án:** Có, ví dụ shop.example.test và id.example.test cùng scheme.
+**Question 4.** Can two subdomains be same-site yet cross-origin?  
+**Answer:** Yes, for example `shop.example.test` and `id.example.test` sharing the same scheme.
 
-**Câu 5.** Cookie có được cô lập theo port không?  
-**Đáp án:** Không. Cookie scope dựa trên domain/host, path và các thuộc tính cookie; port không phải cookie boundary.
+**Question 5.** Are cookies isolated by port?  
+**Answer:** No. Cookie scope is based on domain/host, path, and cookie attributes; port is not a cookie boundary.
 
-**Câu 6.** SameSite=None cần thuộc tính nào?  
-**Đáp án:** Cookie phải có Secure theo yêu cầu hiện hành của browser.
+**Question 6.** What attribute does `SameSite=None` require?  
+**Answer:** The cookie must include `Secure` under current browser requirements.
 
-**Câu 7.** CHIPS giải quyết vấn đề gì?  
-**Đáp án:** Cho phép cookie embedded được phân vùng theo top-level site để mỗi website nhúng có state riêng.
+**Question 7.** What problem does CHIPS solve?  
+**Answer:** It allows embedded cookies to be partitioned by top-level site so each embedding website has separate state.
 
-**Câu 8.** Storage partitioning bảo vệ điều gì?  
-**Đáp án:** Giảm khả năng một embedded origin dùng chung storage identifier để liên kết người dùng giữa nhiều top-level site.
+**Question 8.** What does storage partitioning protect against?  
+**Answer:** It reduces the ability of an embedded origin to use shared storage identifiers to link users across multiple top-level sites.
 
-**Câu 9.** Storage Access API dùng để làm gì?  
-**Đáp án:** Cho embedded document yêu cầu quyền truy cập một số state first-party như unpartitioned cookies theo policy browser.
+**Question 9.** What is the Storage Access API used for?  
+**Answer:** Allowing an embedded document to request access to certain first-party state such as unpartitioned cookies per browser policy.
 
-**Câu 10.** `credentials: include` có vượt third-party cookie blocking không?  
-**Đáp án:** Không. Browser vẫn áp dụng SameSite, cookie policy, partitioning và permission.
+**Question 10.** Does `credentials: include` bypass third-party cookie blocking?  
+**Answer:** No. The browser still enforces `SameSite`, cookie policies, partitioning, and permissions.
 
-**Câu 11.** FedCM có phải API truy cập cookie không?  
-**Đáp án:** Không. Nó hỗ trợ một số luồng identity federation do browser điều phối.
+**Question 11.** Is FedCM a cookie-access API?  
+**Answer:** No. It supports certain browser-mediated identity federation flows.
 
-**Câu 12.** First-party analytics có cần data minimization không?  
-**Đáp án:** Có. First-party context không miễn trừ trách nhiệm bảo vệ dữ liệu và giới hạn mục đích.
+**Question 12.** Does first-party analytics require data minimization?  
+**Answer:** Yes. First-party context does not exempt the responsibility to protect data and limit purposes.
 
-**Câu 13.** CORS có xác thực người dùng không?  
-**Đáp án:** Không. CORS chỉ điều khiển việc browser cho JavaScript đọc response cross-origin; authentication/authorization vẫn do ứng dụng xử lý.
+**Question 13.** Does CORS authenticate users?  
+**Answer:** No. CORS only controls whether the browser lets JavaScript read cross-origin responses; authentication/authorization remains the application's responsibility.
 
-**Câu 14.** Vì sao cần host-only cookie cho session?  
-**Đáp án:** Để giới hạn cookie vào host phát hành, giảm rủi ro lộ session qua subdomain khác.
+**Question 14.** Why use host-only cookies for sessions?  
+**Answer:** To restrict the cookie to the issuing host, reducing the risk of session exposure through other subdomains.
 
-**Câu 15.** Khi browser chặn third-party cookie, widget nên làm gì?  
-**Đáp án:** Hoạt động ở partitioned/unauthenticated mode hoặc dùng luồng top-level identity được hỗ trợ; không lách privacy controls bằng fingerprinting hay bounce tracking.
+**Question 15.** When the browser blocks third-party cookies, what should a widget do?  
+**Answer:** Operate in partitioned/unauthenticated mode or use a supported top-level identity flow; do not bypass privacy controls via fingerprinting or bounce tracking.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Key takeaways
 
-First-party context phụ thuộc site đang là top-level site; third-party context xuất hiện khi một site được nhúng hoặc truy cập trong ngữ cảnh top-level site khác. Origin và site là hai khái niệm riêng: SOP dựa trên origin, trong khi SameSite và nhiều cơ chế privacy xét site/top-level context.
+First-party context depends on which site is the top-level site; third-party context arises when a site is embedded or accessed under another top-level site. Origin and site are distinct concepts: SOP is based on origin, whereas `SameSite` and many privacy mechanisms evaluate site/top-level context.
 
-Cookie không được cô lập theo port. Session first-party nên dùng host-only, Secure, HttpOnly và SameSite phù hợp; CHIPS/Partitioned cookie có thể cấp state riêng theo top-level site cho widget. Storage partitioning giảm khả năng liên kết cross-site nhưng không tạo ẩn danh và không thay thế bảo vệ XSS, server-side authorization hoặc data minimization.
+Cookies are not isolated by port. First-party sessions should use host-only, `Secure`, `HttpOnly`, and appropriate `SameSite`; CHIPS/Partitioned cookies can provide per-top-level-site state for widgets. Storage partitioning reduces cross-site linkability but does not create anonymity and does not replace XSS protection, server-side authorization, or data minimization.
 
-Storage Access API và FedCM hỗ trợ một số use case nhúng/identity có điều kiện; luôn cần fallback khi browser từ chối hoặc không hỗ trợ. CORS, SOP, CSRF, CSP, postMessage và Permissions Policy giải quyết các ranh giới khác nhau, không thể thay thế lẫn nhau.
+The Storage Access API and FedCM conditionally support certain embedded/identity use cases; always provide a fallback when the browser denies or does not support them. CORS, SOP, CSRF, CSP, `postMessage`, and Permissions Policy address separate boundaries and cannot substitute for one another.
 
-**First-party context mô tả vị trí của site trong browsing context; quyền truy cập và mức độ riêng tư vẫn phải được thiết kế, kiểm tra và giới hạn ở từng lớp.**
+**First-party context describes a site's position within the browsing context; access privileges and privacy must still be designed, verified, and bounded at every layer.**
 
-### Tài liệu tham khảo
+### References
 
 - [MDN — Same-origin policy](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy).
 - [MDN — SameSite cookies explained](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies).

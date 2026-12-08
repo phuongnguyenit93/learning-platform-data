@@ -1,529 +1,529 @@
-# Nút thắt tài nguyên và sự khác nhau giữa bão hòa với sử dụng cao
+# Resource Bottlenecks and the Difference Between Saturation and High Utilization
 
-Một máy tính có thể sử dụng CPU ở mức 90%, RAM gần đầy hoặc liên kết mạng truyền dữ liệu gần tốc độ tối đa mà vẫn phục vụ công việc đúng thời hạn. Ngược lại, một hệ thống có CPU chỉ bận 30% vẫn có thể phản hồi rất chậm vì các luồng đang chờ ổ đĩa, mạng hoặc một khóa dùng chung. Vì vậy, **mức sử dụng cao không tự động đồng nghĩa với bão hòa**, và một con số utilization đơn lẻ không đủ để xác định nút thắt hiệu năng.
+A computer can run with CPU utilization at 90%, RAM nearly full, or a network link transferring data near its maximum rate while still serving work on time. Conversely, a system with the CPU busy only 30% of the time may still respond very slowly because threads are waiting on disk, the network, or a shared lock. Therefore, **high utilization does not automatically imply saturation**, and a single utilization figure is not enough to identify a performance bottleneck.
 
-Để đánh giá đúng, cần xem tài nguyên đang bận bao nhiêu, có yêu cầu nào phải chờ hay bị từ chối không, độ trễ và thông lượng thay đổi ra sao, đồng thời đối chiếu với mục tiêu dịch vụ. Một tài nguyên bão hòa là tài nguyên mà nhu cầu hiện tại đã chạm hoặc vượt khả năng phục vụ trong điều kiện quan sát, khiến hàng đợi, thời gian chờ, lỗi hoặc việc từ chối yêu cầu tăng lên.
+To evaluate accurately, you need to check how busy a resource is, whether any requests are waiting or being rejected, how latency and throughput change, and compare those against service objectives. A saturated resource is one whose current demand has reached or exceeded its serving capacity under the observed conditions, causing queues, wait times, errors, or request rejections to rise.
 
-Trong nền tảng hệ thống máy tính, nút thắt có thể nằm ở năng lực xử lý, bộ nhớ, lưu trữ, kết nối hoặc cơ chế đồng bộ. Các tài nguyên phối hợp với nhau nên nút thắt có thể di chuyển sau khi tối ưu một thành phần. Bài này trình bày cách phân biệt mức sử dụng cao với bão hòa, cách nhận diện tranh chấp và cách đo để tìm giới hạn thực sự của một hệ thống.
+In computer system foundations, bottlenecks can arise in processing capacity, memory, storage, networking, or synchronization mechanisms. Because resources interact, optimizing one component can shift the bottleneck elsewhere. This lesson explains how to distinguish high utilization from saturation, how to recognize contention, and how to measure to find a system's true limits.
 
-## 1. Tài nguyên, tải và hiệu năng
+## 1. Resources, Workload, and Performance
 
-### Tài nguyên hệ thống
+### System Resources
 
-Tài nguyên là năng lực hữu hạn mà chương trình sử dụng để hoàn thành công việc. Những nhóm thường gặp gồm:
+Resources are finite capacities that programs use to complete work. Common categories include:
 
-| Tài nguyên | Năng lực được cung cấp | Ví dụ giới hạn |
+| Resource | Capacity Provided | Example Limits |
 |---|---|---|
-| CPU | Thời gian thực thi trên các lõi xử lý. | Số lõi, tốc độ thực thi, giới hạn nhiệt/điện năng. |
-| Bộ nhớ | Dung lượng và băng thông để giữ/truy cập dữ liệu đang hoạt động. | RAM khả dụng, băng thông RAM, độ trễ và áp lực cấp phát. |
-| Lưu trữ | Khả năng đọc/ghi dữ liệu bền vững. | IOPS, throughput, độ trễ thiết bị, hàng đợi I/O. |
-| Mạng | Khả năng truyền dữ liệu giữa các điểm. | Tốc độ liên kết, hàng đợi, mất gói, độ trễ đường truyền. |
-| Khóa đồng bộ | Quyền truy cập tuần tự vào trạng thái dùng chung. | Thời gian giữ khóa, số luồng chờ, chính sách cấp khóa. |
-| Bộ tăng tốc/thiết bị | Năng lực tính toán hoặc xử lý chuyên dụng. | Số đơn vị thực thi, bộ nhớ thiết bị, hàng đợi lệnh. |
+| CPU | Execution time on processing cores. | Core count, execution speed, thermal/power limits. |
+| Memory | Capacity and bandwidth to hold/access active data. | Available RAM, RAM bandwidth, latency, and allocation pressure. |
+| Storage | Ability to read/write persistent data. | IOPS, throughput, device latency, I/O queues. |
+| Network | Ability to transmit data between endpoints. | Link speed, queues, packet loss, path latency. |
+| Synchronization locks | Serialized access to shared state. | Lock hold time, waiting threads, lock acquisition policy. |
+| Accelerators/devices | Specialized computation or processing capacity. | Execution units, device memory, command queues. |
 
-Một tài nguyên có thể là phần cứng vật lý, tài nguyên logic hoặc một điểm phục vụ trong phần mềm. Ví dụ, CPU vật lý cung cấp thời gian chạy cho nhiều luồng; một hàng đợi công việc trong ứng dụng cũng là tài nguyên có năng lực phục vụ hữu hạn.
+A resource can be physical hardware, a logical resource, or a service point in software. For instance, physical CPUs provide execution time to multiple threads; a task queue inside an application is also a resource with finite serving capacity.
 
-### Tải công việc
+### Workload
 
-**Tải công việc** (*workload*) mô tả lượng và đặc tính công việc mà hệ thống phải xử lý. Cần phân biệt:
+**Workload** describes the volume and characteristics of work a system must handle. Key distinctions include:
 
-- **Tốc độ đến (arrival rate):** số yêu cầu hoặc lượng dữ liệu đến trong một đơn vị thời gian.
-- **Tốc độ phục vụ (service rate):** số yêu cầu hoặc lượng dữ liệu mà tài nguyên có thể xử lý trong một đơn vị thời gian.
-- **Mức đồng thời (concurrency):** số yêu cầu, luồng hoặc tác vụ đang hoạt động cùng lúc.
-- **Mẫu truy cập:** tuần tự hay ngẫu nhiên, đọc hay ghi, nhỏ hay lớn, đều đặn hay theo đợt.
-- **Thời gian phục vụ:** thời gian tài nguyên cần để xử lý một yêu cầu khi không tính thời gian chờ bên ngoài.
+- **Arrival rate:** the number of requests or amount of data arriving per unit of time.
+- **Service rate:** the number of requests or amount of data a resource can process per unit of time.
+- **Concurrency:** the number of requests, threads, or tasks active simultaneously.
+- **Access pattern:** sequential vs. random, read vs. write, small vs. large, steady vs. bursty.
+- **Service time:** the time a resource needs to process one request excluding external wait times.
 
-Hai ứng dụng có cùng số yêu cầu mỗi giây vẫn có thể tạo ra tải rất khác nhau. Một yêu cầu có thể cần vài phép tính CPU; yêu cầu khác có thể đọc nhiều khối nhỏ từ ổ đĩa hoặc gọi nhiều dịch vụ qua mạng.
+Two applications handling the same requests per second can generate vastly different loads. One request may require a few CPU calculations; another may read many small blocks from disk or call multiple services over the network.
 
-### Các chỉ số hiệu năng cơ bản
+### Fundamental Performance Metrics
 
-| Chỉ số | Ý nghĩa | Câu hỏi trả lời |
+| Metric | Meaning | Question Answered |
 |---|---|---|
-| Utilization | Tỷ lệ thời gian hoặc năng lực tài nguyên đang được sử dụng. | Tài nguyên bận ở mức nào? |
-| Saturation | Mức nhu cầu vượt khả năng phục vụ, thể hiện qua hàng đợi, chờ hoặc từ chối. | Có công việc phải đợi vì tài nguyên không phục vụ kịp không? |
-| Throughput | Số công việc hoặc lượng dữ liệu hoàn thành trong một đơn vị thời gian. | Hệ thống hoàn thành được bao nhiêu? |
-| Latency | Thời gian một yêu cầu hoàn thành hoặc nhận phản hồi. | Một yêu cầu phải đợi bao lâu? |
-| Error rate | Tỷ lệ yêu cầu thất bại, bị loại bỏ hoặc không đáp ứng. | Có công việc nào không hoàn thành đúng cách không? |
-| Availability | Tỷ lệ thời gian dịch vụ sẵn sàng đáp ứng. | Người dùng có truy cập được dịch vụ không? |
+| Utilization | Proportion of time or capacity a resource is in use. | How busy is the resource? |
+| Saturation | Degree to which demand exceeds serving capacity, shown via queues, waits, or rejections. | Is work waiting because the resource cannot keep up? |
+| Throughput | Number of jobs or amount of data completed per unit of time. | How much is the system completing? |
+| Latency | Time for a request to complete or receive a response. | How long must a request wait? |
+| Error rate | Fraction of requests failing, dropped, or unfulfilled. | Is any work failing to complete properly? |
+| Availability | Proportion of time the service is ready to respond. | Can users access the service? |
 
-Không nên dùng các chỉ số này thay thế cho nhau. Utilization cao có thể đi kèm throughput cao và latency ổn định. Saturation thường làm latency hoặc hàng đợi tăng, nhưng biểu hiện cụ thể phụ thuộc loại tài nguyên và cách hệ thống xử lý quá tải.
+These metrics are not interchangeable. High utilization can coexist with high throughput and stable latency. Saturation usually increases latency or queue lengths, though exact symptoms depend on the resource type and how the system handles overload.
 
-## 2. Utilization, saturation và contention
+## 2. Utilization, Saturation, and Contention
 
-Ba khái niệm này liên quan nhưng mô tả ba khía cạnh khác nhau.
+These three concepts are related, yet they describe three distinct aspects.
 
-### Utilization: tài nguyên đang bận bao nhiêu?
+### Utilization: How Busy Is the Resource?
 
-**Utilization** là tỷ lệ thời gian tài nguyên bận hoặc tỷ lệ năng lực đã được sử dụng trong một khoảng đo. Với CPU, utilization thường biểu thị phần thời gian CPU thực hiện công việc thay vì ở trạng thái idle. Với thiết bị lưu trữ, có thể đo tỷ lệ thời gian thiết bị đang xử lý I/O. Với liên kết mạng, có thể đo tỷ lệ dung lượng đã dùng so với tốc độ liên kết.
+**Utilization** is the fraction of time a resource is busy or the fraction of its capacity currently in use over a measurement interval. For a CPU, utilization usually represents the portion of time the CPU spends doing work rather than sitting idle. For storage devices, it may measure the percentage of time the device is actively servicing I/O. For a network link, it may measure used capacity relative to link speed.
 
-Ví dụ, CPU utilization 80% trong một phút có nghĩa là CPU đã bận khoảng 80% khoảng thời gian đo theo cách tính của công cụ. Chỉ số này không cho biết trực tiếp:
+For example, 80% CPU utilization over one minute means the CPU was busy roughly 80% of the measurement interval according to the tool's accounting method. This metric does not directly tell you:
 
-- Các luồng có phải chờ CPU lâu hay không.
-- Công việc có hoàn thành đúng thời hạn hay không.
-- Một lõi có bão hòa trong khi các lõi khác còn rảnh hay không.
-- CPU đang thực hiện công việc hữu ích hay lặp lại do tranh chấp, retry hoặc xử lý không cần thiết.
+- Whether threads had to wait long for CPU time.
+- Whether work finished within deadlines.
+- Whether one core is saturated while other cores sit idle.
+- Whether the CPU is performing useful work or spinning due to contention, retries, or unnecessary processing.
 
-### Saturation: có nhu cầu phải chờ hoặc bị từ chối không?
+### Saturation: Is Demand Waiting or Being Rejected?
 
-**Saturation** mô tả tình trạng tài nguyên không thể phục vụ ngay tất cả nhu cầu hiện tại. Một phần công việc phải xếp hàng, chờ, bị điều tiết hoặc bị từ chối. Bằng chứng thường gặp là:
+**Saturation** describes the condition where a resource cannot immediately serve all current demand. Some work must queue, wait, be throttled, or be rejected. Common evidence includes:
 
-- Hàng đợi tăng hoặc tồn tại liên tục.
-- Thời gian chờ tài nguyên tăng.
-- Độ trễ yêu cầu tăng khi tải tăng.
-- Yêu cầu bị timeout, drop, reject hoặc allocation failure.
-- Throughput không tăng thêm dù tải đầu vào tiếp tục tăng.
+- Queues growing or remaining persistently non-empty.
+- Rising wait times for the resource.
+- Rising request latency as load increases.
+- Requests timing out, dropping, rejecting, or failing allocation.
+- Throughput failing to increase further despite rising input load.
 
-Saturation không nhất thiết đồng nghĩa với một chỉ số utilization luôn bằng 100%. Ví dụ, một luồng đơn có thể bão hòa một lõi CPU trong khi mức sử dụng tổng của máy nhiều lõi còn thấp. Một ứng dụng có thể bão hòa khóa dùng chung dù CPU tổng thể còn nhiều thời gian rảnh.
+Saturation does not necessarily imply a utilization metric reading 100%. For instance, a single thread can saturate one CPU core while overall utilization on a multicore host remains low. An application can saturate a shared lock even while overall CPU has plenty of idle time.
 
-### Contention: nhiều tác vụ tranh cùng tài nguyên
+### Contention: Multiple Tasks Competing for the Same Resource
 
-**Contention** là tình trạng nhiều tác vụ cùng muốn sử dụng một tài nguyên hoặc trạng thái dùng chung tại cùng thời điểm. Tranh chấp có thể dẫn đến saturation, nhưng không phải lúc nào cũng gây bão hòa toàn hệ thống.
+**Contention** occurs when multiple tasks attempt to use a shared resource or state at the same time. Contention can lead to saturation, though it does not always saturate the entire system.
 
-Ví dụ, nhiều luồng tranh chấp một mutex. Chỉ một luồng được vào vùng tới hạn, các luồng còn lại chờ. Nếu vùng tới hạn ngắn và số luồng ít, mức tranh chấp có thể không đáng kể. Nếu số luồng tăng hoặc khóa được giữ lâu, thời gian chờ có thể trở thành nút thắt dù CPU utilization thấp.
+For example, multiple threads contend for a mutex. Only one thread enters the critical section while others wait. If the critical section is brief and thread count is small, contention may be negligible. If thread count rises or the lock is held too long, wait time can become a bottleneck even at low CPU utilization.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Tình huống | Utilization | Saturation | Contention |
+| Scenario | Utilization | Saturation | Contention |
 |---|---|---|---|
-| CPU chạy một tác vụ tính toán nặng, không có hàng đợi bổ sung | Cao | Có thể thấp nếu tác vụ vẫn đáp ứng mục tiêu | Có thể thấp |
-| CPU có nhiều luồng runnable hơn số lõi và run queue kéo dài | Cao hoặc gần cao | Cao | Có |
-| RAM được dùng nhiều cho page cache, hệ thống vẫn ít reclaim và không swap | Cao theo chỉ số used memory | Thấp | Không nhất thiết |
-| Nhiều luồng chờ cùng một mutex | CPU tổng có thể thấp | Khóa có thể bão hòa | Cao |
-| Liên kết mạng truyền nhiều dữ liệu, latency và loss vẫn ổn định | Cao | Chưa chắc | Có chia sẻ; chỉ là tranh chấp đáng kể nếu nhu cầu đồng thời tạo chờ hoặc hàng đợi |
-| Thiết bị lưu trữ bận liên tục, queue depth và I/O latency tăng | Cao | Cao | Nhiều yêu cầu I/O tranh chấp thiết bị |
+| CPU running a heavy compute job with no extra queue | High | Can be low if the job still meets targets | Can be low |
+| CPU has more runnable threads than cores and a growing run queue | High or near-high | High | Yes |
+| RAM heavily used for page cache, low reclaim, no swapping | High per "used memory" metric | Low | Not necessarily |
+| Many threads waiting on the same mutex | Overall CPU may be low | Lock may be saturated | High |
+| Network link transferring high volume, latency and loss remain stable | High | Not necessarily | Shared medium; significant contention only if concurrent demand causes waits or queueing |
+| Storage device continuously busy, rising queue depth and I/O latency | High | High | Many I/O requests contending for the device |
 
-## 3. Mô hình hàng đợi giải thích bão hòa
+## 3. Queueing Models Explain Saturation
 
-Khi yêu cầu đến nhanh hơn khả năng phục vụ, yêu cầu chưa xử lý tích lũy trong hàng đợi. Hàng đợi là một dấu hiệu quan trọng của saturation.
+When requests arrive faster than they can be served, unprocessed requests accumulate in a queue. Queueing is a key indicator of saturation.
 
-Giả sử một tài nguyên phục vụ trung bình \(\mu\) yêu cầu mỗi giây và nhận \(\lambda\) yêu cầu mỗi giây:
+Suppose a resource serves an average of \(\mu\) requests per second and receives \(\lambda\) requests per second:
 
-- Nếu \(\lambda\) thấp hơn đáng kể \(\mu\), tài nguyên thường có thể phục vụ yêu cầu mà không phải chờ lâu.
-- Khi \(\lambda\) tiến gần \(\mu\), thời gian chờ có thể tăng nhanh do biến động của thời điểm đến và thời gian phục vụ.
-- Nếu \(\lambda\) lớn hơn \(\mu\) kéo dài, hàng đợi tăng cho đến khi tải giảm, hệ thống điều tiết hoặc bộ đệm đầy.
+- If \(\lambda\) is significantly below \(\mu\), the resource can usually serve requests without long waits.
+- As \(\lambda\) approaches \(\mu\), wait times can increase rapidly due to variability in arrival times and service times.
+- If \(\lambda\) exceeds \(\mu\) over a sustained period, the queue grows until load drops, the system throttles, or buffers fill up.
 
-Với mô hình một máy phục vụ đơn giản, tỷ lệ tải là:
+In a simple single-server model, the load ratio is:
 
 \[
 \rho = \frac{\lambda}{\mu}
 \]
 
-Trong mô hình hàng đợi ổn định, \(\rho\) phải nhỏ hơn 1. Khi \(\rho\) tiến gần 1, phần năng lực dự phòng giảm và thời gian chờ thường nhạy hơn với các đợt tải tăng.
+In a stable queueing model, \(\rho\) must be less than 1. As \(\rho\) approaches 1, spare headroom shrinks and wait times become much more sensitive to traffic bursts.
 
-Đây là mô hình khái niệm. Hệ thống thực có nhiều lõi, nhiều hàng đợi, phân phối thời gian phục vụ khác nhau và chính sách lập lịch phức tạp. Không thể dùng một ngưỡng \(\rho\) duy nhất cho mọi CPU, ổ đĩa hoặc dịch vụ.
+This is a conceptual model. Real systems have multiple cores, multiple queues, varied service-time distributions, and complex scheduling policies. You cannot apply a single \(\rho\) threshold universally to every CPU, disk, or service.
 
-### Định luật Little
+### Little's Law
 
-Định luật Little liên hệ số lượng công việc trung bình trong hệ thống, tốc độ hoàn thành và thời gian lưu lại:
+Little's Law relates the average number of items in a system, the completion rate, and the average residence time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số yêu cầu trung bình đang ở trong hệ thống, bao gồm cả đang được phục vụ và đang chờ.
-- \(\lambda\) là tốc độ yêu cầu hoàn thành trong trạng thái ổn định.
-- \(W\) là thời gian trung bình một yêu cầu ở trong hệ thống.
+- \(L\) is the average number of requests in the system, including both those being served and those waiting.
+- \(\lambda\) is the completion rate in steady state.
+- \(W\) is the average time a request spends in the system.
 
-Ví dụ, một dịch vụ hoàn thành trung bình 100 yêu cầu mỗi giây và mỗi yêu cầu ở trong hệ thống trung bình 0,2 giây:
+For example, if a service completes an average of 100 requests per second and each request stays in the system for an average of 0.2 seconds:
 
 \[
-L = 100 \times 0,2 = 20\ \text{yêu cầu}
+L = 100 \times 0.2 = 20\ \text{requests}
 \]
 
-Trung bình có khoảng 20 yêu cầu đang được xử lý hoặc chờ. Nếu throughput giữ nguyên nhưng thời gian phản hồi tăng, số yêu cầu tồn tại đồng thời trong hệ thống cũng tăng.
+On average, roughly 20 requests are in flight or waiting. If throughput stays constant while response time rises, the average number of concurrent requests inside the system increases as well.
 
-### Vì sao hàng đợi dài làm phản hồi xấu đi?
+### Why Long Queues Degrade Responsiveness
 
-Một yêu cầu phải chờ các yêu cầu trước nó được phục vụ. Khi hàng đợi tăng, thời gian chờ thường tăng ngay cả khi thời gian xử lý riêng của từng yêu cầu không đổi. Bộ đệm lớn có thể giữ được nhiều yêu cầu hơn nhưng không làm tài nguyên phục vụ nhanh hơn.
+A request must wait for all requests ahead of it to be served. As queues grow, wait time increases even if the individual processing time of each request remains unchanged. Large buffers can hold more requests, but they do not make the underlying resource serve any faster.
 
-Nếu tải vượt năng lực kéo dài, tăng kích thước hàng đợi có thể biến lỗi drop thành độ trễ rất lớn. Vì vậy, cần kết hợp giới hạn hàng đợi, timeout, backpressure, admission control hoặc giảm tải thay vì chỉ tăng bộ đệm.
+If load exceeds capacity persistently, increasing queue size merely converts dropped requests into massive latency. Therefore, combine bounded queues, timeouts, backpressure, admission control, or load shedding rather than merely enlarging buffers.
 
-## 4. Nút thắt tài nguyên là gì?
+## 4. What Is a Resource Bottleneck?
 
-**Nút thắt** (*bottleneck*) là tài nguyên hoặc thành phần đang giới hạn tốc độ hoàn thành của một công việc hoặc toàn dịch vụ trong điều kiện tải cụ thể. Nút thắt không phải lúc nào cũng là thành phần có utilization cao nhất; nó là thành phần mà nếu năng lực hoặc cách sử dụng được cải thiện, hiệu năng tổng thể có khả năng được cải thiện đáng kể.
+A **bottleneck** is the resource or component limiting the completion rate of a task or an entire service under specific load conditions. A bottleneck is not always the component with the highest utilization; it is the component whose capacity or usage improvement would yield a significant overall performance gain.
 
-Một yêu cầu ứng dụng có thể đi qua nhiều giai đoạn:
+An application request can pass through multiple stages:
 
 ~~~mermaid
 flowchart LR
-    A["Nhận yêu cầu"] --> B["CPU xử lý"]
-    B --> C["Đọc/ghi bộ nhớ"]
-    C --> D["I/O lưu trữ"]
-    D --> E["Trao đổi mạng"]
-    E --> F["Trả kết quả"]
-    B -.-> G["Hàng đợi CPU"]
-    D -.-> H["Hàng đợi I/O"]
-    E -.-> I["Hàng đợi mạng"]
+    A["Receive request"] --> B["CPU processing"]
+    B --> C["Memory read/write"]
+    C --> D["Storage I/O"]
+    D --> E["Network exchange"]
+    E --> F["Return result"]
+    B -.-> G["CPU queue"]
+    D -.-> H["I/O queue"]
+    E -.-> I["Network queue"]
 ~~~
 
-Nếu một giai đoạn chậm hơn hoặc phục vụ ít yêu cầu hơn các giai đoạn còn lại, nó có thể giới hạn throughput hoặc làm tăng latency. Tuy nhiên, một ứng dụng thường có nhiều đường thực thi; không phải yêu cầu nào cũng dùng mọi tài nguyên theo cùng thứ tự.
+If one stage is slower or serves fewer requests than the rest, it can cap throughput or inflate latency. However, applications often have multiple execution paths; not every request uses all resources in the exact same order.
 
-### Nút thắt cục bộ và nút thắt toàn hệ thống
+### Local vs. System-Wide Bottlenecks
 
-- **Nút thắt cục bộ:** một lõi CPU, một ổ đĩa, một cổng mạng, một shard cơ sở dữ liệu hoặc một mutex bị quá tải.
-- **Nút thắt toàn hệ thống:** giới hạn ảnh hưởng phần lớn yêu cầu, ví dụ thiếu dung lượng CPU tổng, hệ thống lưu trữ chung bão hòa hoặc dịch vụ phụ thuộc bên ngoài phản hồi chậm.
+- **Local bottleneck:** an overloaded CPU core, disk drive, network port, database shard, or mutex.
+- **System-wide bottleneck:** a limit affecting most requests, such as insufficient aggregate CPU capacity, a saturated shared storage array, or a slow external dependency.
 
-Một máy 16 lõi có thể chỉ bão hòa một lõi do một luồng đơn không thể song song hóa. Mức CPU tổng là 6,25% nếu chỉ một trong 16 lõi chạy hết công suất và cách đo tính theo toàn bộ lõi. Nếu chỉ nhìn CPU tổng, nút thắt này dễ bị bỏ qua.
+A 16-core machine might saturate only one core due to a single thread that cannot be parallelized. Overall CPU reads 6.25% if only one of the 16 cores runs at full capacity and the metric averages across all cores. Looking only at aggregate CPU makes this bottleneck easy to miss.
 
-### Nút thắt có thể thay đổi
+### Bottlenecks Can Shift
 
-Giả sử ứng dụng ban đầu bị giới hạn bởi ổ đĩa HDD. Sau khi chuyển sang SSD, thời gian chờ I/O giảm và CPU trở thành giới hạn. Khi tối ưu CPU, cơ sở dữ liệu hoặc mạng có thể trở thành giới hạn tiếp theo. Vì vậy, tối ưu hiệu năng là một chu trình đo, thay đổi, đo lại.
+Suppose an application is initially limited by an HDD. After migrating to an SSD, I/O wait drops and CPU becomes the limit. Once CPU is optimized, the database or network may become the next limit. Consequently, performance optimization is an iterative cycle of measuring, changing, and re-measuring.
 
-## 5. Khung USE: Utilization, Saturation, Errors
+## 5. The USE Method: Utilization, Saturation, Errors
 
-Khung USE là cách kiểm tra tài nguyên theo ba câu hỏi:
+The USE method checks each resource through three questions:
 
-1. **Utilization:** tài nguyên bận bao nhiêu?
-2. **Saturation:** có công việc phải chờ vì tài nguyên không phục vụ kịp không?
-3. **Errors:** có lỗi hoặc yêu cầu thất bại liên quan đến tài nguyên không?
+1. **Utilization:** how busy is the resource?
+2. **Saturation:** is work waiting because the resource cannot keep up?
+3. **Errors:** are there errors or failed requests associated with the resource?
 
-Khung này hữu ích vì nó tránh kết luận chỉ dựa trên utilization. Ví dụ, với một thiết bị mạng, cần xem mức sử dụng liên kết, hàng đợi và packet drop/error. Với ổ đĩa, cần xem thời gian bận, queue depth, latency và lỗi I/O.
+This framework is valuable because it avoids conclusions based solely on utilization. For instance, for a network device, check link utilization, queues, and packet drops/errors. For a disk, check busy time, queue depth, latency, and I/O errors.
 
-| Tài nguyên | Utilization | Saturation | Errors |
+| Resource | Utilization | Saturation | Errors |
 |---|---|---|---|
-| CPU | Thời gian bận theo lõi và toàn máy. | Run queue, runnable delay, throttling. | Machine check, lỗi phần cứng, sự kiện nhiệt/điện năng nếu có. |
-| RAM | Dung lượng resident/available, working set. | Memory pressure, reclaim, swap, allocation wait/failure. | OOM kill, lỗi ECC hoặc lỗi bộ nhớ được ghi nhận. |
-| Lưu trữ | Device busy time, throughput, IOPS. | Queue depth, I/O latency, thời gian chờ. | I/O error, timeout, reset, bad block. |
-| Mạng | Link utilization, throughput theo cổng. | Queueing delay, buffer pressure, congestion. | Packet drop, CRC/error, retransmission, link flap. |
-| Khóa | Thời gian giữ khóa và số lần lấy khóa. | Wait time, waiter count, contention. | Deadlock, timeout, invariant violation nếu được phát hiện. |
+| CPU | Busy time per core and host-wide. | Run queue, runnable delay, throttling. | Machine checks, hardware faults, thermal/power events if present. |
+| RAM | Resident/available capacity, working set. | Memory pressure, reclaim, swap, allocation wait/failure. | OOM kills, ECC errors, or recorded memory faults. |
+| Storage | Device busy time, throughput, IOPS. | Queue depth, I/O latency, wait time. | I/O errors, timeouts, resets, bad blocks. |
+| Network | Link utilization, per-port throughput. | Queueing delay, buffer pressure, congestion. | Packet drops, CRC/errors, retransmissions, link flaps. |
+| Locks | Lock hold time and acquisition count. | Wait time, waiter count, contention. | Deadlocks, timeouts, detected invariant violations. |
 
-Không phải mọi tài nguyên đều có một chỉ số saturation trực tiếp. Cần chọn chỉ số gần nhất với việc chờ hoặc bị từ chối trong cơ chế của tài nguyên đó.
+Not every resource exposes a direct saturation metric. Choose the metric closest to waiting or rejection within that resource's mechanics.
 
-## 6. Phân biệt mức sử dụng cao và bão hòa ở CPU
+## 6. Distinguishing High Utilization from Saturation on the CPU
 
-### CPU utilization cao nhưng chưa chắc bão hòa
+### High CPU Utilization Without Saturation
 
-Một chương trình mã hóa video có thể dùng CPU 95% liên tục. Nếu throughput đạt mục tiêu, thời gian hoàn thành nằm trong giới hạn và không có yêu cầu tương tác nào bị trễ, mức sử dụng cao có thể là dấu hiệu khai thác tài nguyên tốt.
+A video encoding program may continuously use 95% CPU. If throughput meets targets, completion times stay within bounds, and no interactive requests are delayed, high utilization can simply reflect efficient resource usage.
 
-CPU utilization không phản ánh trực tiếp số luồng đang chờ. Cần xem thêm:
+CPU utilization does not directly show how many threads are waiting. You should also inspect:
 
-- Utilization theo từng lõi hoặc CPU logic.
-- Run queue hoặc số luồng runnable.
-- Thời gian chờ được cấp CPU.
-- CPU throttling do quota, nhiệt độ hoặc giới hạn điện năng.
-- Context switch, migration và thời gian CPU của ứng dụng.
-- Throughput và latency của công việc thực tế.
+- Per-core or per-logical-CPU utilization.
+- The run queue or number of runnable threads.
+- Time spent waiting for CPU scheduling.
+- CPU throttling due to quotas, thermal limits, or power caps.
+- Context switches, migrations, and application CPU time.
+- Actual job throughput and latency.
 
-### Dấu hiệu CPU saturation
+### Signs of CPU Saturation
 
-CPU có khả năng bão hòa khi nhiều luồng runnable liên tục cạnh tranh thời gian chạy, run queue kéo dài và thời gian chờ CPU tăng. Dấu hiệu khác là throughput không tăng đáng kể dù tăng số luồng hoặc lượng yêu cầu đầu vào, trong khi latency tăng.
+A CPU is likely saturated when many runnable threads continuously compete for execution time, the run queue grows, and CPU wait time rises. Another sign is throughput plateauing despite increasing thread counts or incoming request rates, while latency climbs.
 
-Ví dụ, máy có 4 CPU logic. Một dịch vụ nhận 1.000 yêu cầu mỗi giây và cần trung bình 5 ms CPU cho mỗi yêu cầu. Nhu cầu CPU xấp xỉ:
+For example, a machine has 4 logical CPUs. A service receives 1,000 requests per second and needs an average of 5 ms of CPU per request. CPU demand is roughly:
 
 \[
-1.000 \times 0,005 = 5\ \text{CPU-second/second}
+1,000 \times 0.005 = 5\ \text{CPU-seconds/second}
 \]
 
-Máy chỉ cung cấp tối đa khoảng 4 CPU-second mỗi giây nếu cả bốn CPU logic có thể chạy liên tục. Nhu cầu 5 vượt năng lực 4; hàng đợi CPU hoặc hàng đợi dịch vụ sẽ tăng nếu không giảm tải hay tăng năng lực.
+The machine can provide at most about 4 CPU-seconds per second if all four logical CPUs run continuously. A demand of 5 exceeds the capacity of 4; the CPU queue or service queue will grow unless load is reduced or capacity is increased.
 
-Phép tính giả định mỗi yêu cầu cần 5 ms CPU và không xét thời gian I/O, song song hóa hoặc overhead. Nó cho thấy cách ước lượng nhu cầu xử lý, không phải dự báo chính xác latency.
+This calculation assumes each request needs 5 ms of CPU and ignores I/O time, parallelization limits, or overhead. It illustrates how to estimate processing demand, not how to precisely predict latency.
 
-### Một lõi bão hòa nhưng CPU tổng thấp
+### One Saturated Core with Low Aggregate CPU
 
-Một tác vụ đơn luồng có thể bị giới hạn ở một lõi. Nếu tác vụ không thể chia nhỏ, thêm lõi không giúp nó chạy nhanh hơn. Cần xem utilization theo lõi và cấu trúc luồng, không chỉ số trung bình toàn máy.
+A single-threaded task can be bottlenecked on one core. If the task cannot be split, adding cores will not make it run faster. Inspect per-core utilization and thread structure, not just the machine-wide average.
 
-## 7. Phân biệt mức sử dụng cao và áp lực bộ nhớ
+## 7. Distinguishing High Usage from Memory Pressure
 
-RAM thường gây hiểu nhầm vì hệ điều hành chủ động dùng bộ nhớ trống làm cache. Chỉ số used memory cao không đồng nghĩa ứng dụng thiếu RAM.
+RAM is frequently misunderstood because operating systems actively use free memory as cache. A high "used memory" figure does not automatically mean applications are running out of RAM.
 
-### Bộ nhớ đang dùng và bộ nhớ có thể thu hồi
+### Used Memory vs. Reclaimable Memory
 
-RAM có thể chứa:
+RAM can hold:
 
-- Trang đang được tiến trình sử dụng.
-- Cache tệp và cache dữ liệu có thể thu hồi khi cần.
-- Buffer của hệ thống.
-- Shared memory và bộ nhớ dùng chung.
-- Kernel memory và các cấu trúc hệ thống.
+- Pages actively used by processes.
+- Reclaimable file caches and data caches.
+- System buffers.
+- Shared memory.
+- Kernel memory and system structures.
 
-Một máy có 90% RAM đã dùng vẫn có thể hoạt động tốt nếu phần lớn là cache có thể thu hồi, working set của tiến trình vẫn nằm trong RAM và hệ thống không phải swap liên tục.
+A host with 90% RAM used can still run smoothly if most of it is reclaimable cache, process working sets fit comfortably in RAM, and the system is not continuously swapping.
 
-### Dấu hiệu memory pressure
+### Signs of Memory Pressure
 
-Áp lực bộ nhớ xuất hiện khi hệ thống khó đáp ứng nhu cầu cấp phát hoặc giữ working set. Cần quan sát:
+Memory pressure appears when the system struggles to satisfy allocation demands or retain active working sets. Watch for:
 
-- Available memory và mức cache có thể thu hồi.
-- Working set của các tiến trình.
-- Minor/major page fault và xu hướng tăng theo thời gian.
-- Memory reclaim, compression hoặc swap-in/swap-out.
-- Thời gian chờ cấp phát, allocation failure hoặc OOM kill.
-- Page fault có gây đọc lưu trữ chậm hay không.
+- Available memory and reclaimable cache levels.
+- Process working sets.
+- Minor/major page faults and upward trends over time.
+- Memory reclaim, compression, or swap-in/swap-out activity.
+- Allocation wait times, allocation failures, or OOM kills.
+- Whether page faults trigger slow storage reads.
 
-**Page fault** không phải lúc nào cũng là lỗi nghiêm trọng. Một trang hợp lệ chưa có trong RAM có thể được nạp bình thường. Major page fault cần đọc dữ liệu từ lưu trữ có thể làm tăng latency đáng kể. Nếu hệ thống liên tục chuyển trang ra/vào vì working set vượt RAM, nó có thể rơi vào thrashing.
+A **page fault** is not always a severe error. A valid page not yet resident in RAM can be faulted in normally. Major page faults that require reading from storage can noticeably inflate latency. If the system constantly pages memory in and out because the working set exceeds RAM, it can enter thrashing.
 
-### Ví dụ
+### Example
 
-Máy chủ có 64 GB RAM, công cụ báo 58 GB đang dùng. Trong đó, 20 GB là page cache có thể thu hồi; các tiến trình có working set ổn định, swap gần như không hoạt động và thời gian phản hồi bình thường. Đây là mức sử dụng cao nhưng chưa có bằng chứng bão hòa bộ nhớ.
+A server has 64 GB of RAM and monitoring reports 58 GB used. Of that, 20 GB is reclaimable page cache; processes have stable working sets, swap activity is near zero, and response times are normal. This is high utilization with no evidence of memory saturation.
 
-Nếu tải tăng làm working set tiến trình vượt RAM, reclaim tăng, swap I/O tăng và latency ứng dụng tăng, khi đó có bằng chứng memory pressure và có thể là saturation.
+If load grows so that process working sets exceed RAM, reclaim spikes, swap I/O climbs, and application latency rises, then you have evidence of memory pressure and potential saturation.
 
-## 8. Phân biệt mức sử dụng cao và bão hòa ở lưu trữ
+## 8. Distinguishing High Utilization from Saturation on Storage
 
-Thiết bị lưu trữ có thể bận trong phần lớn thời gian nhưng vẫn phục vụ tải đúng mục tiêu. Cần xem đồng thời utilization, IOPS, throughput, queue depth và latency.
+A storage device can be busy most of the time yet still serve its workload within targets. Check utilization, IOPS, throughput, queue depth, and latency together.
 
-### Device utilization không kể toàn bộ câu chuyện
+### Device Utilization Does Not Tell the Whole Story
 
-Một thiết bị báo 100% busy time có nghĩa thiết bị luôn có ít nhất một yêu cầu đang được xử lý trong khoảng đo. Điều đó không tự nói thiết bị đã đạt throughput tối đa hoặc mọi yêu cầu phải chờ lâu. Thiết bị có thể xử lý nhiều yêu cầu song song.
+A device reporting 100% busy time simply means it had at least one request in flight throughout the measurement interval. It does not prove the device has reached maximum throughput or that every request is waiting long. Devices can process multiple requests in parallel.
 
-Ngược lại, một ổ đĩa có throughput không cao vẫn có thể bão hòa nếu tải gồm nhiều thao tác ngẫu nhiên nhỏ, độ trễ mỗi I/O lớn hoặc thiết bị có giới hạn IOPS thấp.
+Conversely, a disk showing modest byte throughput can still be saturated if the load consists of many small random operations, high per-I/O latency, or a low IOPS limit.
 
-### Chỉ số cần xem
+### Metrics to Check
 
-- **IOPS:** số thao tác đọc/ghi mỗi giây.
-- **Throughput:** lượng byte đọc/ghi mỗi giây.
-- **Latency:** thời gian hoàn thành mỗi yêu cầu I/O, nên xem cả p95/p99.
-- **Queue depth:** số yêu cầu đang chờ hoặc đang được thiết bị xử lý.
-- **Busy time:** tỷ lệ thời gian thiết bị bận.
-- **Error/timeout:** lỗi, timeout hoặc reset thiết bị.
+- **IOPS:** read/write operations per second.
+- **Throughput:** bytes read/written per second.
+- **Latency:** completion time per I/O request, including p95/p99.
+- **Queue depth:** number of requests queued or actively handled by the device.
+- **Busy time:** percentage of time the device is active.
+- **Errors/timeouts:** device errors, timeouts, or resets.
 
-### Ví dụ
+### Example
 
-Một SSD có thể đạt 300.000 IOPS với thao tác nhỏ trong điều kiện thử nghiệm cụ thể. Ứng dụng tạo 50.000 IOPS và có latency thấp, hàng đợi ngắn; mức sử dụng đáng kể nhưng chưa bão hòa. Khi ứng dụng tạo 400.000 IOPS cùng kiểu tải, queue depth và latency tăng, throughput hoàn thành không tăng tương ứng. Đây là dấu hiệu tải vượt năng lực trong cấu hình và kiểu truy cập đó.
+An SSD might achieve 300,000 IOPS with small operations under specific benchmark conditions. If an application generates 50,000 IOPS with low latency and short queues, usage is significant but not saturated. When the application drives 400,000 IOPS with the same access pattern, queue depth and latency jump while completed throughput fails to scale proportionally. This indicates demand exceeding capacity under that configuration and access pattern.
 
-Con số IOPS tối đa của nhà sản xuất phụ thuộc kích thước khối, tỷ lệ đọc/ghi, queue depth, độ đầy, cache, nhiệt độ và điều kiện thử nghiệm. Không nên so sánh một phép đo thực tế với thông số quảng cáo mà bỏ qua các điều kiện này.
+Vendor maximum IOPS figures depend on block size, read/write mix, queue depth, drive fullness, caching, temperature, and test conditions. Do not compare a real-world measurement against datasheet peaks while ignoring those conditions.
 
-## 9. Phân biệt mức sử dụng cao và bão hòa ở mạng
+## 9. Distinguishing High Utilization from Saturation on the Network
 
-Một liên kết mạng truyền dữ liệu gần tốc độ danh nghĩa chưa chắc đang gây vấn đề. Nếu lưu lượng ổn định, hàng đợi không kéo dài, packet loss thấp và latency đáp ứng mục tiêu, mức sử dụng cao có thể là bình thường.
+A network link transmitting near its nominal rate is not necessarily causing problems. If traffic is steady, queues do not grow persistently, packet loss is low, and latency meets targets, high utilization can be normal.
 
-### Khi nào liên kết mạng bão hòa?
+### When Is a Network Link Saturated?
 
-Các dấu hiệu thường gặp:
+Common signs include:
 
-- Throughput tiến gần giới hạn thực tế của liên kết trong thời gian dài.
-- Hàng đợi cổng ra tăng hoặc buffer thường xuyên đầy.
-- Queueing delay tăng và RTT cao hơn khi tải tăng.
-- Packet drop, retransmission hoặc ECN marking tăng.
-- Ứng dụng có timeout hoặc tail latency xấu đi.
+- Throughput staying near the link's effective limit over extended periods.
+- Egress port queues growing or buffers frequently filling.
+- Rising queueing delay and higher RTT as load increases.
+- Increasing packet drops, retransmissions, or ECN markings.
+- Application timeouts or worsening tail latency.
 
-Tốc độ liên kết danh nghĩa không bằng goodput của ứng dụng. Header giao thức, framing, ACK, retransmission, mã hóa và các giới hạn khác làm giảm dữ liệu hữu ích truyền được.
+Nominal link speed does not equal application goodput. Protocol headers, framing, ACKs, retransmissions, encryption, and other overhead reduce useful payload delivery rate.
 
-### Nút thắt không nhất thiết ở liên kết nhìn thấy đầu tiên
+### The Bottleneck Is Not Always the First Visible Link
 
-Một đường truyền đầu-cuối có nhiều chặng. Một máy khách có thể kết nối vào Ethernet 10 Gbit/s nhưng đường WAN, router, firewall, VPN hoặc máy chủ đích chỉ phục vụ ở tốc độ thấp hơn. Nút thắt là chặng hoặc thiết bị giới hạn toàn đường đi.
+An end-to-end path has multiple hops. A client might connect via 10 Gbit/s Ethernet, yet a WAN link, router, firewall, VPN, or destination server operates at a lower rate. The bottleneck is whichever hop or device limits the entire path.
 
-Latency cao cũng không nhất thiết do bandwidth thấp. Khoảng cách địa lý, số hop, thời gian xử lý, hàng đợi và định tuyến có thể làm RTT cao ngay cả khi liên kết còn dung lượng.
+High latency also does not necessarily mean low bandwidth. Geographic distance, hop count, processing time, queueing, and routing can keep RTT high even when the link has spare bandwidth.
 
-## 10. Tranh chấp khóa và tài nguyên phần mềm
+## 10. Lock Contention and Software Resource Contention
 
-Một hệ thống có thể bão hòa ở điểm đồng bộ dù CPU, RAM và mạng đều chưa sử dụng hết.
+A system can saturate at a synchronization point even while CPU, RAM, and network remain underutilized.
 
-### Mutex contention
+### Mutex Contention
 
-Khi nhiều luồng cùng lấy một mutex, chỉ một luồng được vào vùng tới hạn. Những luồng khác chờ khóa. Nếu vùng tới hạn dài hoặc luồng giữ khóa bị block, thời gian chờ tăng.
+When multiple threads try to acquire a mutex simultaneously, only one enters the critical section. Others wait for the lock. If the critical section is long or the lock holder blocks, wait times escalate.
 
-Chỉ số nên đo:
+Metrics to measure:
 
-- Số lần lấy khóa thành công và số lần phải chờ.
-- Tổng thời gian chờ và phân vị thời gian chờ.
-- Thời gian giữ khóa.
-- Số waiter đồng thời.
-- Tần suất deadlock hoặc timeout.
-- Throughput và latency của thao tác được bảo vệ.
+- Successful lock acquisitions vs. acquisitions that had to wait.
+- Total wait time and wait-time percentiles.
+- Lock hold duration.
+- Concurrent waiter count.
+- Frequency of deadlocks or timeouts.
+- Throughput and latency of the protected operation.
 
-Một ứng dụng có thể dùng CPU thấp vì phần lớn luồng đang ngủ chờ mutex. Tăng số luồng trong tình huống này thường làm hàng đợi chờ dài hơn chứ không tăng thông lượng.
+An application can show low CPU usage because most threads are asleep waiting on a mutex. Increasing thread count in this situation usually lengthens the wait queue rather than increasing throughput.
 
-### Các điểm tranh chấp khác
+### Other Contention Points
 
-- Một hàng đợi công việc có một consumer duy nhất.
-- Một shard hoặc partition cơ sở dữ liệu nhận phần lớn yêu cầu.
-- Một bộ đếm toàn cục được nhiều lõi cập nhật liên tục.
-- Một connection pool có quá ít kết nối.
-- Một dịch vụ phụ thuộc có giới hạn concurrency.
-- Một vùng nhớ hoặc cache line được nhiều lõi sửa thường xuyên.
+- A job queue served by a single consumer.
+- A database shard or partition receiving most requests.
+- A global counter updated continuously by many cores.
+- A connection pool with too few connections.
+- A downstream dependency with a concurrency limit.
+- A memory region or cache line modified frequently by multiple cores.
 
-Các điểm này có thể được gọi là nút thắt logic hoặc nút thắt phần mềm. Cách giải quyết có thể là chia partition, giảm chia sẻ, gom thao tác, dùng nhiều hàng đợi, giới hạn concurrency hoặc thay đổi thuật toán.
+These points are often called logical or software bottlenecks. Remedies may include partitioning, reducing shared state, batching operations, using multiple queues, capping concurrency, or changing algorithms.
 
-## 11. Nhận diện nút thắt trong một dịch vụ nhiều tầng
+## 11. Identifying Bottlenecks in a Multi-Tier Service
 
-Một yêu cầu web có thể đi qua load balancer, máy chủ ứng dụng, cache, cơ sở dữ liệu và dịch vụ bên ngoài. Nếu chỉ đo CPU máy chủ ứng dụng, ta có thể bỏ sót nơi đang chậm.
+A web request might traverse a load balancer, application server, cache, database, and external services. Measuring only application-server CPU can miss where the slowdown actually occurs.
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> LB["Load balancer"]
-    LB --> APP["Ứng dụng"]
+    U["User"] --> LB["Load balancer"]
+    LB --> APP["Application"]
     APP --> CACHE["Cache"]
-    APP --> DB["Cơ sở dữ liệu"]
-    APP --> EXT["Dịch vụ bên ngoài"]
-    DB --> STORE["Lưu trữ"]
+    APP --> DB["Database"]
+    APP --> EXT["External service"]
+    DB --> STORE["Storage"]
     CACHE -.-> Q1["Queue / eviction"]
     DB -.-> Q2["Connection / I/O queue"]
     EXT -.-> Q3["Network / remote wait"]
 ~~~
 
-### Phân rã thời gian phản hồi
+### Decomposing Response Time
 
-Thời gian phản hồi đầu-cuối có thể gồm:
+End-to-end response time may consist of:
 
-- Thời gian chờ ở load balancer hoặc hàng đợi đầu vào.
-- Thời gian CPU của ứng dụng.
-- Thời gian chờ cache hoặc khóa nội bộ.
-- Thời gian chờ connection pool.
-- Thời gian truy vấn cơ sở dữ liệu và I/O lưu trữ.
-- Thời gian mạng và thời gian xử lý ở dịch vụ phụ thuộc.
-- Thời gian serialize, nén và gửi phản hồi.
+- Waiting time at the load balancer or ingress queue.
+- Application CPU time.
+- Cache or internal lock wait time.
+- Connection pool wait time.
+- Database query execution and storage I/O time.
+- Network time and processing time in dependent services.
+- Time to serialize, compress, and transmit the response.
 
-Các giai đoạn có thể chạy song song nên không phải lúc nào cũng cộng đơn giản. Distributed tracing hoặc tracing nội bộ giúp xác định span nào chiếm thời gian và nơi các yêu cầu bị chờ.
+Stages can execute in parallel, so durations do not always add linearly. Distributed tracing or internal tracing helps pinpoint which spans consume time and where requests wait.
 
-### Dấu hiệu theo từng tầng
+### Layer-by-Layer Signals
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to Test |
 |---|---|
-| CPU ứng dụng thấp, request queue dài | Luồng đang chờ I/O, khóa, connection pool hoặc dịch vụ phụ thuộc. |
-| Cache hit rate giảm, truy vấn DB tăng | Cache miss làm tải chuyển xuống cơ sở dữ liệu. |
-| DB CPU thấp nhưng query latency cao | Có thể chờ I/O, khóa, connection, mạng hoặc kế hoạch truy vấn. |
-| Connection pool luôn đầy, request chờ lấy kết nối | Pool hoặc DB là điểm tranh chấp; cần xem thời gian giữ kết nối. |
-| Một instance chậm hơn nhiều instance khác | Phân phối tải lệch, phần cứng khác biệt hoặc lỗi cục bộ. |
-| Tail latency tăng nhưng median ổn định | Một nhóm yêu cầu gặp hàng đợi, retry, GC, lock contention hoặc dependency chậm. |
+| Low app CPU, long request queue | Threads are waiting on I/O, locks, connection pool, or external dependencies. |
+| Falling cache hit rate, rising DB queries | Cache misses are shifting load down to the database. |
+| Low DB CPU, high query latency | Could be waiting on I/O, locks, connections, network, or poor query plans. |
+| Connection pool always full, requests waiting for connections | Pool or DB is a contention point; inspect connection hold duration. |
+| One instance slower than peers | Skewed load balancing, hardware differences, or local faults. |
+| Rising tail latency with stable median | A subset of requests hit queues, retries, GC, lock contention, or slow dependencies. |
 
-## 12. Phương pháp tìm nút thắt theo từng bước
+## 12. Step-by-Step Bottleneck Investigation Method
 
-### Bước 1: Xác định triệu chứng và mục tiêu
+### Step 1: Define Symptoms and Goals
 
-Làm rõ vấn đề là throughput thấp, latency cao, timeout, lỗi tăng hay công việc trễ hạn. Xác định phạm vi thời gian và nhóm người dùng bị ảnh hưởng. Đối chiếu với SLO hoặc mục tiêu vận hành nếu có.
+Clarify whether the issue is low throughput, high latency, timeouts, rising errors, or missed job deadlines. Identify the time range and affected user segment. Compare against SLOs or operational targets if available.
 
-Ví dụ: p95 response time tăng từ 150 ms lên 900 ms trong giờ cao điểm, trong khi tỷ lệ lỗi vẫn thấp. Mục tiêu là xác định phần thời gian chờ tăng ở đâu.
+For example: p95 response time rose from 150 ms to 900 ms during peak hours while error rate remained low. The goal is to find where the extra wait time comes from.
 
-### Bước 2: Xác định tải đầu vào
+### Step 2: Characterize Input Load
 
-Đo request rate, concurrency, kích thước payload, tỷ lệ đọc/ghi và các tác vụ nền. So sánh với giai đoạn hệ thống hoạt động bình thường. Một hệ thống có thể không thay đổi phần cứng nhưng tải đầu vào tăng gấp đôi hoặc mẫu truy cập thay đổi.
+Measure request rate, concurrency, payload sizes, read/write mix, and background jobs. Compare against normal baseline operation. Hardware may not have changed at all, yet input load doubled or access patterns shifted.
 
-### Bước 3: Đo theo khung USE
+### Step 3: Measure Using the USE Framework
 
-Với từng tài nguyên quan trọng, thu thập utilization, saturation và errors. Đo theo phạm vi phù hợp: toàn máy, từng lõi, từng thiết bị, từng cổng mạng, từng tiến trình hoặc từng container.
+For each critical resource, gather utilization, saturation, and errors. Measure at the right scope: host-wide, per-core, per-device, per-NIC port, per-process, or per-container.
 
-### Bước 4: Theo dõi latency và throughput
+### Step 4: Track Latency and Throughput
 
-Đo throughput hoàn thành, latency p50/p95/p99 và hàng đợi. Nếu tải đầu vào tăng nhưng throughput không tăng còn latency tăng, hệ thống có thể đang chạm giới hạn phục vụ.
+Measure completed throughput, p50/p95/p99 latency, and queue sizes. If incoming load rises while throughput stalls and latency climbs, the system is likely hitting a serving limit.
 
-### Bước 5: Xác định vị trí chờ
+### Step 5: Locate Where Time Is Spent Waiting
 
-Dùng profiling, tracing, trạng thái luồng, thống kê I/O và số liệu mạng để biết yêu cầu đang chờ ở đâu. CPU thấp không phải bằng chứng hệ thống rảnh; nó có thể đang đợi một tài nguyên khác.
+Use profiling, tracing, thread states, I/O stats, and network metrics to see where requests wait. Low CPU does not prove the system is idle; it may be waiting on another resource.
 
-### Bước 6: Thay đổi một yếu tố và đo lại
+### Step 6: Change One Variable and Re-Measure
 
-Thử một thay đổi có thể kiểm chứng, chẳng hạn giảm thời gian giữ khóa, tối ưu truy vấn, giảm I/O, điều chỉnh concurrency hoặc tăng năng lực của tài nguyên đã xác nhận là nút thắt. So sánh cùng loại tải trước và sau thay đổi.
+Test one verifiable change—such as shortening lock hold times, tuning a query, reducing I/O, adjusting concurrency, or scaling the confirmed bottleneck resource. Compare the same workload before and after the change.
 
-### Bước 7: Kiểm tra nút thắt mới
+### Step 7: Check for the New Bottleneck
 
-Khi giới hạn cũ được gỡ, giới hạn tiếp theo có thể lộ ra. Đo lại toàn đường đi và xác nhận throughput, latency, error rate cũng như mức sử dụng của các tài nguyên khác.
+Once the old limit is lifted, the next limit may appear. Re-measure the entire path and verify throughput, latency, error rate, and utilization across other resources.
 
-## 13. Ví dụ tổng hợp: máy chủ có CPU cao nhưng chưa chắc CPU là nguyên nhân
+## 13. Comprehensive Example: High CPU Server Where CPU May Not Be the Root Cause
 
-Một dịch vụ xử lý ảnh chạy trên máy 8 CPU logic. Trong giờ cao điểm, dashboard cho thấy:
+An image-processing service runs on an 8-logical-CPU machine. During peak hours, the dashboard shows:
 
-| Chỉ số | Trước cao điểm | Trong cao điểm |
+| Metric | Off-Peak | Peak |
 |---|---:|---:|
-| CPU utilization trung bình | 55% | 88% |
+| Average CPU utilization | 55% | 88% |
 | RAM used | 68% | 82% |
 | Storage busy time | 35% | 92% |
 | Storage p95 I/O latency | 4 ms | 70 ms |
 | Network link utilization | 40% | 52% |
-| Request p95 latency | 180 ms | 1.200 ms |
+| Request p95 latency | 180 ms | 1,200 ms |
 | Request throughput | 450/s | 470/s |
 
-CPU tăng từ 55% lên 88%, nhưng throughput chỉ tăng nhẹ trong khi request latency tăng mạnh. Storage busy time và I/O latency cùng tăng rõ rệt. Giả thuyết hợp lý là lưu trữ đang trở thành nút thắt; CPU có thể bận thêm do xử lý yêu cầu đang chờ hoặc các tác vụ liên quan, nhưng cần tracing để xác nhận.
+CPU jumped from 55% to 88%, yet throughput barely grew while request latency surged. Storage busy time and I/O latency both climbed sharply. A reasonable hypothesis is that storage is becoming the bottleneck; the CPU may be busier managing waiting requests or related tasks, though tracing is needed to confirm.
 
-Nhóm vận hành kiểm tra sâu hơn và phát hiện mỗi yêu cầu đọc nhiều tệp nhỏ ngẫu nhiên. Khi tăng số yêu cầu đồng thời, queue depth và I/O latency tăng. Sau khi tối ưu việc đọc lặp bằng cache và gom thao tác, I/O latency giảm, request p95 trở lại gần mục tiêu.
+Deeper inspection reveals each request reads many small random files. As concurrent requests grow, queue depth and I/O latency increase. After eliminating redundant reads via caching and coalescing operations, I/O latency drops and request p95 returns close to target.
 
-Sau tối ưu, CPU có thể trở thành giới hạn mới khi hệ thống xử lý được nhiều yêu cầu hơn. Điều này không có nghĩa tối ưu trước đó sai; nút thắt đã di chuyển. Cần đo lại thay vì tiếp tục tối ưu lưu trữ khi nó không còn là giới hạn.
+After that optimization, CPU may become the new limit as the system processes more requests. That does not mean the prior optimization was wrong; the bottleneck simply moved. Re-measure rather than continuing to optimize storage once it is no longer the limiting factor.
 
-## 14. Vì sao tăng tài nguyên không phải lúc nào cũng giải quyết được vấn đề?
+## 14. Why Adding Resources Does Not Always Solve the Problem
 
-### Nâng cấp sai tài nguyên
+### Upgrading the Wrong Resource
 
-Nếu ứng dụng bị giới hạn bởi một mutex, thêm CPU có thể không cải thiện throughput vì các luồng vẫn phải vào vùng tới hạn tuần tự. Nếu mạng là nút thắt, thêm RAM có thể không làm dữ liệu truyền nhanh hơn. Cần xác định tài nguyên đang giới hạn công việc.
+If an application is limited by a mutex, adding CPUs may not improve throughput because threads still enter the critical section sequentially. If the network is the bottleneck, adding RAM will not transmit data faster. Identify the specific resource limiting the work.
 
-### Tăng concurrency có thể làm hệ thống tệ hơn
+### Increasing Concurrency Can Make Things Worse
 
-Tăng số luồng hoặc số yêu cầu đồng thời có thể tăng mức sử dụng tài nguyên, nhưng cũng có thể làm:
+Raising the thread count or concurrent requests can increase resource utilization, but it can also cause:
 
-- Hàng đợi dài hơn.
-- Context switch nhiều hơn.
-- Cache miss hoặc tranh chấp khóa tăng.
-- Connection pool và cơ sở dữ liệu quá tải.
-- Retry đồng loạt làm tải tăng thêm.
-- Tail latency và timeout tăng.
+- Longer queues.
+- More context switches.
+- Higher cache miss rates or lock contention.
+- Connection pool and database overload.
+- Synchronized retries amplifying load.
+- Higher tail latency and more timeouts.
 
-Concurrency nên được giới hạn theo năng lực của các tài nguyên phía sau. Một hệ thống ổn định thường cần backpressure và giới hạn hàng đợi để ngăn tải vượt quá khả năng phục vụ.
+Concurrency should be bounded according to downstream resource capacity. A stable system typically needs backpressure and queue limits to prevent load from exceeding serving capacity.
 
-### Tăng bộ đệm có thể che giấu quá tải
+### Enlarging Buffers Can Hide Overload
 
-Bộ đệm lớn hấp thụ burst ngắn nhưng nếu tốc độ đến vượt tốc độ phục vụ lâu dài, hàng đợi vẫn tăng. Người dùng có thể thấy phản hồi rất chậm trước khi hệ thống báo lỗi. Cần xem thời gian chờ và chính sách timeout, không chỉ số lượng yêu cầu được giữ lại.
+Large buffers absorb brief bursts, but if arrival rate persistently exceeds service rate, queues still grow. Users may experience extreme delays before seeing errors. Monitor wait times and timeout policies, not just buffer capacity.
 
-### Tối ưu cục bộ có thể gây chi phí nơi khác
+### Local Optimizations Can Create Costs Elsewhere
 
-Nén dữ liệu giảm lưu lượng mạng nhưng tăng CPU. Cache giảm I/O nhưng dùng RAM và cần duy trì tính nhất quán. Tăng batch size giảm số thao tác nhưng có thể tăng latency cho từng yêu cầu. Mọi tối ưu đều có đánh đổi giữa tài nguyên.
+Compression reduces network traffic at the expense of CPU. Caching cuts I/O but consumes RAM and requires consistency maintenance. Larger batch sizes reduce per-call overhead but can raise per-request latency. Every optimization involves resource trade-offs.
 
-## 15. Giám sát và cảnh báo có ý nghĩa
+## 15. Meaningful Monitoring and Alerting
 
-Một dashboard tốt cần cho biết cả mức sử dụng lẫn dấu hiệu chờ và tác động đến người dùng.
+A good dashboard shows both utilization and wait signals alongside user impact.
 
-### Các chỉ số nên đặt cạnh nhau
+### Metrics to Place Side by Side
 
-| Nhóm | Chỉ số tài nguyên | Chỉ số tác động |
+| Group | Resource Metrics | Impact Metrics |
 |---|---|---|
-| CPU | Utilization theo lõi, run queue, throttling | Throughput, request latency, deadline miss |
-| Bộ nhớ | Working set, available, reclaim, swap, page fault | Allocation failure, OOM, latency |
-| Lưu trữ | Busy time, IOPS, throughput, queue depth, latency | Query latency, request latency, timeout |
-| Mạng | Link utilization, queue, drop, retransmission, RTT | API latency, lỗi kết nối, thời gian truyền |
-| Đồng bộ | Lock wait, hold time, waiter count | Throughput, tail latency, timeout |
-| Dịch vụ | Queue length, concurrency, pool usage | Request rate, error rate, SLO |
+| CPU | Per-core utilization, run queue, throttling | Throughput, request latency, deadline misses |
+| Memory | Working set, available, reclaim, swap, page faults | Allocation failures, OOMs, latency |
+| Storage | Busy time, IOPS, throughput, queue depth, latency | Query latency, request latency, timeouts |
+| Network | Link utilization, queues, drops, retransmissions, RTT | API latency, connection errors, transfer time |
+| Synchronization | Lock wait, hold time, waiter count | Throughput, tail latency, timeouts |
+| Service | Queue length, concurrency, pool usage | Request rate, error rate, SLO |
 
-### Cảnh báo dựa trên triệu chứng
+### Symptom-Based Alerting
 
-Một cảnh báo CPU utilization trên 90% có thể hữu ích như tín hiệu cần quan sát, nhưng không nên tự động kết luận dịch vụ đang lỗi. Cảnh báo tốt hơn có thể kết hợp:
+An alert when CPU utilization exceeds 90% can be useful as an observational signal, but it should not automatically declare the service broken. Better alerts combine:
 
-- CPU utilization cao trong một khoảng thời gian đủ dài.
-- Run queue hoặc runnable delay tăng.
-- Request p95/p99 vượt mục tiêu.
-- Throughput không tăng tương ứng với tải đầu vào.
+- High CPU utilization sustained over a sufficiently long window.
+- Rising run queue or runnable delay.
+- Request p95/p99 breaching targets.
+- Throughput failing to scale with incoming load.
 
-Với lưu trữ, kết hợp I/O latency, queue depth và request latency. Với bộ nhớ, kết hợp memory pressure, swap hoặc reclaim với lỗi cấp phát. Với mạng, kết hợp queue/drop/retransmission với RTT và thời gian phản hồi.
+For storage, combine I/O latency, queue depth, and request latency. For memory, combine memory pressure, swap, or reclaim with allocation failures. For networking, combine queues/drops/retransmissions with RTT and response times.
 
-### Trung bình và phân vị
+### Averages vs. Percentiles
 
-Giá trị trung bình có thể che giấu các yêu cầu rất chậm. Nên theo dõi:
+Averages can hide very slow requests. Track:
 
-- **p50:** một nửa số yêu cầu hoàn thành trong hoặc trước thời gian này.
-- **p95:** 95% số yêu cầu hoàn thành trong hoặc trước thời gian này.
-- **p99:** 99% số yêu cầu hoàn thành trong hoặc trước thời gian này.
+- **p50:** half of requests finish at or below this time.
+- **p95:** 95% of requests finish at or below this time.
+- **p99:** 99% of requests finish at or below this time.
 
-Nếu p50 ổn định nhưng p99 tăng, có thể chỉ một nhóm yêu cầu gặp nút thắt cục bộ, hàng đợi dài, cache miss hoặc retry. Cần phân nhóm theo endpoint, instance, loại truy vấn và dependency.
+If p50 is steady while p99 climbs, a subset of requests may be hitting local bottlenecks, long queues, cache misses, or retries. Break metrics down by endpoint, instance, query type, and dependency.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-- **Cho rằng utilization 100% luôn có nghĩa hệ thống lỗi:** tài nguyên có thể được sử dụng hiệu quả nếu throughput và latency vẫn đáp ứng mục tiêu.
-- **Cho rằng utilization thấp nghĩa là hệ thống còn dư năng lực:** ứng dụng có thể chờ khóa, I/O, dịch vụ từ xa hoặc bị giới hạn bởi một luồng đơn.
-- **Đồng nhất used RAM với memory pressure:** cache có thể thu hồi; cần xem working set, reclaim, swap và lỗi cấp phát.
-- **Cho rằng thiết bị lưu trữ busy 100% luôn đạt throughput tối đa:** tải ngẫu nhiên nhỏ có thể tạo IOPS và latency cao dù MB/s thấp.
-- **Cho rằng mạng sử dụng gần hết băng thông luôn gây mất gói:** cần xem queueing delay, drop, loss, RTT và mục tiêu dịch vụ.
-- **Cho rằng nút thắt luôn là tài nguyên có utilization cao nhất:** một mutex hoặc một lõi có thể giới hạn công việc dù mức sử dụng tổng thấp.
-- **Cho rằng tăng số luồng luôn tăng throughput:** concurrency quá cao có thể làm contention, hàng đợi và latency tăng.
-- **Cho rằng tăng buffer giải quyết được quá tải kéo dài:** buffer chỉ trì hoãn thời điểm từ chối; nó không tăng service rate.
-- **Cho rằng tối ưu một lần sẽ giải quyết hiệu năng lâu dài:** nút thắt có thể di chuyển khi tải và kiến trúc thay đổi.
+- **Assuming 100% utilization always means the system is broken:** a resource can be efficiently utilized if throughput and latency meet targets.
+- **Assuming low utilization means spare capacity:** the application may be waiting on locks, I/O, remote services, or limited by a single thread.
+- **Equating used RAM with memory pressure:** caches may be reclaimable; examine working set, reclaim, swap, and allocation failures.
+- **Assuming 100% busy storage achieves peak throughput:** small random I/O can drive high IOPS and latency even at low MB/s.
+- **Assuming a nearly full network link always drops packets:** check queueing delay, drops, loss, RTT, and service targets.
+- **Assuming the bottleneck is always the resource with the highest utilization:** one mutex or one core can throttle work despite low aggregate usage.
+- **Assuming more threads always increase throughput:** excessive concurrency can drive up contention, queues, and latency.
+- **Assuming larger buffers fix sustained overload:** buffers only delay rejection; they do not increase service rate.
+- **Assuming a one-time optimization solves performance permanently:** bottlenecks shift as workloads and architectures evolve.
 
-## 17. Tự kiểm tra mức độ hiểu
+## 17. Self-Check Questions
 
-Hãy thử giải thích hoặc phân tích các tình huống sau:
+Try explaining or analyzing the following scenarios:
 
-1. Phân biệt utilization, saturation và contention bằng một ví dụ CPU.
-2. Vì sao CPU utilization 90% có thể chấp nhận được trong một tác vụ batch nhưng không chấp nhận được với dịch vụ tương tác?
-3. Một máy 16 lõi chỉ có một lõi chạy 100%. CPU tổng xấp xỉ bao nhiêu phần trăm nếu các lõi có trọng số bằng nhau? Vì sao ứng dụng vẫn có thể bị giới hạn CPU?
-4. Vì sao RAM used 95% chưa đủ để kết luận máy đang thiếu bộ nhớ?
-5. Một ổ đĩa có busy time cao, queue depth tăng và p99 I/O latency tăng. Những dấu hiệu nào cho thấy bão hòa?
-6. Liên kết mạng dùng 95% dung lượng nhưng RTT ổn định và không có drop. Cần thêm thông tin nào trước khi kết luận?
-7. Một dịch vụ có CPU thấp nhưng nhiều luồng chờ mutex. Nút thắt nằm ở đâu và cần đo gì?
-8. Giải thích định luật Little bằng một ví dụ số.
-9. Vì sao tăng concurrency có thể làm throughput giảm?
-10. Sau khi nâng cấp SSD, CPU trở thành nút thắt. Điều này nói gì về quá trình tối ưu?
+1. Distinguish utilization, saturation, and contention using a CPU example.
+2. Why might 90% CPU utilization be acceptable for a batch job yet unacceptable for an interactive service?
+3. On a 16-core machine, only one core runs at 100%. Roughly what percentage is overall CPU if cores are weighted equally? Why can the application still be CPU-limited?
+4. Why is 95% RAM used insufficient to conclude a machine is running out of memory?
+5. A disk shows high busy time, growing queue depth, and rising p99 I/O latency. Which signals point to saturation?
+6. A network link uses 95% capacity, yet RTT is stable and there are no drops. What additional information is needed before concluding anything?
+7. A service has low CPU usage while many threads wait on a mutex. Where is the bottleneck and what should be measured?
+8. Explain Little's Law using a numerical example.
+9. Why can increasing concurrency reduce throughput?
+10. After upgrading to an SSD, the CPU becomes the bottleneck. What does this tell you about the optimization process?
 
-Nếu có thể phân biệt tài nguyên đang bận với tài nguyên đang làm công việc phải chờ, đọc được hàng đợi và latency, đồng thời xác định giới hạn theo từng loại tải, bạn đã có nền tảng để phân tích nút thắt hiệu năng thay vì dựa vào một chỉ số đơn lẻ.
+If you can distinguish busy resources from resources forcing work to wait, interpret queues and latency, and identify limits per workload type, you have the foundation to analyze performance bottlenecks instead of relying on a single metric.
 
-## Kết luận
+## Conclusion
 
-Utilization cho biết tài nguyên đang được sử dụng ở mức nào; saturation cho biết nhu cầu có vượt khả năng phục vụ và tạo ra chờ, hàng đợi hoặc từ chối hay không; contention cho biết nhiều tác vụ đang tranh cùng tài nguyên. Ba khái niệm bổ sung cho nhau và cần được đọc cùng throughput, latency, error rate và mục tiêu dịch vụ.
+Utilization shows how heavily a resource is being used; saturation shows whether demand exceeds serving capacity and causes waiting, queues, or rejections; contention shows multiple tasks competing for the same resource. These three concepts complement one another and must be read alongside throughput, latency, error rates, and service targets.
 
-Nút thắt là thành phần giới hạn công việc trong điều kiện tải cụ thể. Nó có thể nằm ở một lõi CPU, áp lực bộ nhớ, thiết bị lưu trữ, liên kết mạng, khóa đồng bộ hoặc một dịch vụ phụ thuộc. Dùng khung USE, đo hàng đợi và phân vị latency, xác định vị trí chờ rồi thay đổi từng yếu tố giúp tìm đúng giới hạn. Sau mỗi lần tối ưu cần đo lại vì nút thắt có thể di chuyển sang tài nguyên khác.
+A bottleneck is whichever component limits work under specific load conditions. It may be a single CPU core, memory pressure, a storage device, a network link, a synchronization lock, or a downstream service. Applying the USE framework, measuring queues and latency percentiles, locating waits, and changing one factor at a time helps pinpoint the true limit. Re-measure after every optimization, because the bottleneck can shift to another resource.

@@ -1,76 +1,76 @@
-# logging.properties, logger, handler và mức log
+# `logging.properties`, Loggers, Handlers, and Log Levels
 
-Một Apache Tomcat đang phục vụ ứng dụng Java có thể đồng thời ghi nhật ký vòng đời container, sự kiện của từng web application, thông báo lỗi Servlet, cảnh báo kết nối, HTTP access log và những dòng do framework như Spring hoặc Hibernate phát sinh. Nếu không phân biệt nơi tạo và đường đi của từng log, người vận hành dễ gặp ba tình huống: tăng mức DEBUG nhưng không thấy log; bật log chi tiết làm đầy đĩa hoặc lộ dữ liệu nhạy cảm; và tìm lỗi trong sai tập tin.
+An Apache Tomcat instance serving Java applications can simultaneously write container lifecycle logs, per-web-application events, Servlet error messages, connection warnings, HTTP access logs, and lines emitted by frameworks like Spring or Hibernate. Without distinguishing where each log is generated and where it travels, operators commonly run into three situations: raising the level to `DEBUG` without seeing any logs; enabling verbose logging that fills the disk or exposes sensitive data; and searching for errors in the wrong file.
 
-Tomcat dùng cơ chế logging có tên **JULI** (Java Util Logging Implementation). JULI dựa trên API **java.util.logging (JUL)** nhưng bổ sung LogManager hiểu ranh giới classloader của Tomcat. Trong mô hình này, **Logger** nhận sự kiện, **Level** quyết định sự kiện nào được chấp nhận, **Handler** gửi sự kiện đến console hoặc file, **Formatter** biến bản ghi thành văn bản, còn **logging.properties** mô tả cách nối các thành phần đó.
+Tomcat uses a logging mechanism called **JULI** (Java Util Logging Implementation). JULI is built on the **java.util.logging (JUL)** API while adding a `LogManager` that understands Tomcat's classloader boundaries. In this model, **Logger** receives events, **Level** decides which events are accepted, **Handler** sends events to the console or a file, **Formatter** turns a record into text, and **`logging.properties`** describes how those components are wired together.
 
-Bài học thuộc chương **Nhật ký** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, nằm trong lộ trình học kiến trúc và vận hành Tomcat như Servlet container cho ứng dụng web Java, từ Connector, vòng đời Servlet, classloader, triển khai WAR, session và JNDI tới TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Sau bài này, người học có thể đọc cấu hình JULI, điều chỉnh mức log có mục tiêu, phân biệt container/access/application logs, kiểm chứng hiệu lực và triển khai lưu giữ/bảo mật nhật ký.
+This lesson belongs to the **Logging** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, part of the learning path on architecting and operating Tomcat as a Servlet container for Java web applications—covering Connectors, Servlet lifecycle, classloaders, WAR deployment, sessions, and JNDI through TLS, logging, monitoring, performance, and production troubleshooting. After this lesson, you will be able to read JULI configurations, adjust log levels in a targeted way, distinguish container/access/application logs, verify changes take effect, and implement log retention and security.
 
-## 1. Bản đồ các dòng log trong một Tomcat instance
+## 1. Map of Log Streams in a Tomcat Instance
 
-Trước khi sửa logging.properties, cần biết **ai phát ra sự kiện** và **ai nhận sự kiện**.
+Before editing `logging.properties`, you must know **who emits the event** and **who receives it**.
 
 ~~~mermaid
 flowchart TD
     A[Tomcat lifecycle / Connector / Context] --> B[JUL Logger]
-    C[Application dùng java.util.logging] --> B
+    C[Application using java.util.logging] --> B
     B --> D[Tomcat JULI Logger hierarchy]
     D --> E[AsyncFileHandler / FileHandler]
     D --> F[ConsoleHandler]
-    E --> G[File trong CATALINA_BASE/logs]
-    F --> H[stdout / stderr của tiến trình]
-    I[AccessLogValve] --> J[HTTP access log riêng]
-    K[Ứng dụng dùng SLF4J + Logback] --> L[Appender của framework]
-    L --> M[Console, file hoặc collector]
+    E --> G[Files in CATALINA_BASE/logs]
+    F --> H[Process stdout / stderr]
+    I[AccessLogValve] --> J[Separate HTTP access log]
+    K[Application using SLF4J + Logback] --> L[Framework appenders]
+    L --> M[Console, file, or collector]
 ~~~
 
-Sơ đồ mô tả các đường phổ biến, không khẳng định mọi ứng dụng dùng cùng backend. Một ứng dụng có thể dùng JUL, Log4j 2, Logback hoặc bridge; dependency thực tế quyết định log được đưa đi đâu.
+The diagram illustrates common paths and does not claim every application uses the same backend. An application may use JUL, Log4j 2, Logback, or a bridge; actual dependencies determine where logs are routed.
 
-### 1.1. Các nhóm log cần phân biệt
+### 1.1. Log Groups to Distinguish
 
-| Nhóm | Nguồn phát | Nơi thường thấy | Cách điều khiển |
+| Group | Source | Where Usually Found | How Controlled |
 |---|---|---|---|
-| Catalina/container log | Core Tomcat, Service, Connector, lifecycle | catalina.*.log, console | JULI, logging.properties |
-| Localhost/context log | Host/Context, ServletContext.log, deploy | localhost.*.log | JULI logger và handler |
-| Manager/Host Manager log | Ứng dụng quản trị Tomcat | manager.*, host-manager.* | JULI và logger ứng dụng |
-| Console/stdout/stderr | JVM, System.out, System.err, ConsoleHandler | Console capture, container logs, có thể catalina.out | Cách chạy process, log handler, ứng dụng |
-| HTTP access log | AccessLogValve hoặc reverse proxy | localhost_access_log.*, proxy access log | Valve/proxy config, không chỉ JULI |
-| Application framework log | Spring, Hibernate, thư viện ứng dụng | Logback/Log4j/JUL destination | Backend logging thực tế của ứng dụng |
-| JVM/GC/security log | JVM hoặc agent | Theo JVM flags/service manager | JVM flags hoặc agent, không phải JULI logger |
+| Catalina/container log | Tomcat core, Service, Connector, lifecycle | `catalina.*.log`, console | JULI, `logging.properties` |
+| Localhost/context log | Host/Context, `ServletContext.log`, deploy | `localhost.*.log` | JULI loggers and handlers |
+| Manager/Host Manager log | Tomcat management applications | `manager.*`, `host-manager.*` | JULI and application loggers |
+| Console/stdout/stderr | JVM, `System.out`, `System.err`, `ConsoleHandler` | Console capture, container logs, possibly `catalina.out` | Process launch mode, log handlers, app |
+| HTTP access log | `AccessLogValve` or reverse proxy | `localhost_access_log.*`, proxy access log | Valve/proxy config, not JULI alone |
+| Application framework log | Spring, Hibernate, application libraries | Logback/Log4j/JUL destination | Actual application logging backend |
+| JVM/GC/security log | JVM or agent | Per JVM flags/service manager | JVM flags or agent, not JULI loggers |
 
-Ví dụ một request HTTP trả 500 có thể tạo ba tín hiệu: AccessLogValve ghi method/URL/status/thời gian; Tomcat/ServletContext logger ghi exception; framework ghi stack trace và correlation ID qua Logback. Nếu chỉ thấy status=500 trong access log mà không thấy exception trong localhost.log, chưa thể kết luận ứng dụng không có lỗi: exception có thể nằm trong framework appender hoặc stdout.
+For example, an HTTP request returning 500 can produce three signals: `AccessLogValve` records method/URL/status/duration; the Tomcat/`ServletContext` logger records the exception; and the framework writes a stack trace and correlation ID via Logback. Seeing `status=500` in the access log without an exception in `localhost.log` does not prove no error occurred: the exception may be in a framework appender or stdout.
 
-### 1.2. Một bản ghi log đi qua các bước nào?
+### 1.2. What Steps Does a Log Record Pass Through?
 
 ~~~text
-Code gọi logger.log(Level.FINE, message)
+Code calls logger.log(Level.FINE, message)
     |
     v
-Logger có cho phép mức FINE không?
+Does the Logger allow level FINE?
     |
-    +-- Không --> Không đưa bản ghi tới handlers
+    +-- No --> Do not pass record to handlers
     |
-    +-- Có --> Tạo LogRecord
+    +-- Yes --> Create LogRecord
                   |
                   v
-             Handler gắn với logger
+             Handlers attached to logger
                   |
-                  +-- Handler.level có nhận FINE không?
+                  +-- Does Handler.level accept FINE?
                   |        |
-                  |        +-- Không --> Bỏ tại handler
+                  |        +-- No --> Dropped at handler
                   |
-                  +-- Có --> Formatter
+                  +-- Yes --> Formatter
                               |
                               v
                          Console / File
                   |
                   v
-           Có propagate tới parent handlers không?
+           Propagate to parent handlers?
 ~~~
 
-Đây là lược đồ khái niệm. JUL còn có Filter và resource bundles. Điều cốt lõi: **mức logger và mức handler là hai cổng lọc riêng**. Đặt logger xuống FINE nhưng handler ở INFO vẫn không làm FINE xuất hiện ở handler đó.
+This is a conceptual diagram. JUL also has Filters and resource bundles. The key takeaway: **logger level and handler level are two separate filter gates**. Lowering the logger to `FINE` while leaving the handler at `INFO` will still prevent `FINE` from appearing on that handler.
 
-## 2. JUL và JULI: phần chuẩn và phần riêng của Tomcat
+## 2. JUL and JULI: Standard Java vs. Tomcat Extensions
 
 ### 2.1. Java Util Logging
 
@@ -89,36 +89,36 @@ public final class InventoryService {
 }
 ~~~
 
-Tên logger thường dựa trên package/class. Mức log và destination đến từ hệ thống logging, không từ tên file Java. Logger, Level, LogRecord, Handler, Formatter và LogManager là Java SE APIs, không chuyển sang namespace jakarta.* khi dùng Tomcat 10 hay 11.
+Logger names are usually based on package/class names. Log levels and destinations come from the logging system, not from Java source filenames. `Logger`, `Level`, `LogRecord`, `Handler`, `Formatter`, and `LogManager` are Java SE APIs and do not move to the `jakarta.*` namespace in Tomcat 10 or 11.
 
-### 2.2. Vì sao Tomcat có JULI?
+### 2.2. Why Does Tomcat Have JULI?
 
-JUL tiêu chuẩn quản lý LogManager ở mức JVM. Trong Tomcat có nhiều webapps với classloader tách biệt, JULI bổ sung:
+Standard JUL manages its `LogManager` JVM-wide. Inside Tomcat, where multiple webapps run with isolated classloaders, JULI adds:
 
-- **org.apache.juli.ClassLoaderLogManager**: quản lý cấu hình/loggers theo classloader.
-- **org.apache.juli.AsyncFileHandler**: handler ghi file bất đồng bộ.
-- **org.apache.juli.OneLineFormatter**: formatter thường dùng cho log Tomcat.
-- Khả năng dùng logging.properties riêng trong WEB-INF/classes cho webapp dùng JUL/JULI.
+- **org.apache.juli.ClassLoaderLogManager**: manages configurations/loggers per classloader.
+- **org.apache.juli.AsyncFileHandler**: asynchronous file-writing handler.
+- **org.apache.juli.OneLineFormatter**: formatter commonly used for Tomcat logs.
+- Support for a separate `logging.properties` inside `WEB-INF/classes` for webapps using JUL/JULI.
 
-JULI **không** phải tên khác của Logback, SLF4J hoặc Log4j 2. Những API/backend này có thể cùng tồn tại trong JVM mà không tự chia sẻ cấu hình.
+JULI is **not** another name for Logback, SLF4J, or Log4j 2. Those APIs/backends can coexist in the same JVM without automatically sharing configuration.
 
-### 2.3. LogManager được khởi tạo khi nào?
+### 2.3. When Is `LogManager` Initialized?
 
-Trong bản phân phối Tomcat chuẩn chạy qua startup scripts, các JVM system properties thường có mục đích tương đương:
+In a standard Tomcat distribution launched via startup scripts, JVM system properties typically serve the equivalent of:
 
 ~~~text
 -Djava.util.logging.manager=org.apache.juli.ClassLoaderLogManager
 -Djava.util.logging.config.file=/srv/tomcat/inventory/conf/logging.properties
 ~~~
 
-Đường dẫn tuyệt đối ở đây chỉ là ví dụ; khi vận hành, file thường nằm tại CATALINA_BASE/conf/logging.properties. Systemd, Windows Service và container entrypoint có thể truyền property theo cách khác. LogManager thường được khởi tạo rất sớm; thay implementation giữa lúc JVM hoạt động không chỉ là sửa một dòng properties và thường cần restart instance.
+The absolute path here is just an example; operationally, the file usually resides at `CATALINA_BASE/conf/logging.properties`. systemd, Windows Service, and container entrypoints may pass properties differently. `LogManager` is initialized very early; swapping implementations while the JVM is running is not a one-line properties edit and usually requires restarting the instance.
 
-### 2.4. CATALINA_HOME và CATALINA_BASE
+### 2.4. `CATALINA_HOME` and `CATALINA_BASE`
 
-- **CATALINA_HOME**: bản phân phối Tomcat/binary.
-- **CATALINA_BASE**: cấu hình, logs, webapps, work, temp của từng instance.
+- **CATALINA_HOME**: the Tomcat installation/binaries.
+- **CATALINA_BASE**: configuration, logs, webapps, work, and temp for each instance.
 
-Một layout phổ biến:
+A common layout:
 
 ~~~text
 $CATALINA_BASE/conf/logging.properties
@@ -126,20 +126,20 @@ $CATALINA_BASE/logs/catalina.YYYY-MM-DD.log
 $CATALINA_BASE/logs/localhost.YYYY-MM-DD.log
 ~~~
 
-Không suy đường dẫn hiện hành chỉ từ thư mục cài đặt, nhất là khi nhiều instances dùng chung CATALINA_HOME. Kiểm tra JVM options, service manager và environment thực tế của đúng process.
+Do not infer active paths solely from the installation directory, especially when multiple instances share `CATALINA_HOME`. Verify actual JVM options, service manager settings, and environment of the exact process.
 
-## 3. Cấu trúc logging.properties
+## 3. Structure of `logging.properties`
 
-logging.properties tuân cú pháp Java Properties. Một ví dụ JULI tối giản:
+`logging.properties` follows Java Properties syntax. A minimal JULI example:
 
 ~~~properties
-# Những handler instances được LogManager khởi tạo.
+# Handler instances initialized by LogManager.
 handlers = 1catalina.org.apache.juli.AsyncFileHandler, java.util.logging.ConsoleHandler
 
-# Những handler gắn với root logger.
+# Handlers attached to the root logger.
 .handlers = 1catalina.org.apache.juli.AsyncFileHandler, java.util.logging.ConsoleHandler
 
-# Handler ghi file Catalina.
+# Catalina file handler.
 1catalina.org.apache.juli.AsyncFileHandler.level = INFO
 1catalina.org.apache.juli.AsyncFileHandler.directory = /srv/tomcat/inventory/logs
 1catalina.org.apache.juli.AsyncFileHandler.prefix = catalina.
@@ -154,23 +154,23 @@ java.util.logging.ConsoleHandler.formatter = org.apache.juli.OneLineFormatter
 org.apache.catalina.level = INFO
 ~~~
 
-Đây là **mẫu học cấu trúc**, không phải bản sao hoàn chỉnh của cấu hình mặc định. Trong cấu hình thực, Tomcat có thể định nghĩa các handler riêng cho localhost, Manager và Host Manager, cùng chính sách rotation/retention.
+This is a **structural learning sample**, not a complete copy of the default config. In real configurations, Tomcat may define separate handlers for `localhost`, Manager, and Host Manager, along with rotation/retention policies.
 
-### 3.1. Phân biệt handlers và .handlers
+### 3.1. Distinguishing `handlers` and `.handlers`
 
-| Property | Chức năng |
+| Property | Function |
 |---|---|
-| handlers = ... | Danh sách handler được LogManager xử lý/khởi tạo |
-| .handlers = ... | Gắn handler cho root logger |
-| com.example.level = FINE | Ngưỡng của logger com.example |
-| com.example.handlers = ... | Gắn handler trực tiếp với logger cụ thể |
-| com.example.useParentHandlers = false | Chặn truyền bản ghi lên handlers của logger cha |
+| `handlers = ...` | List of handlers processed/initialized by `LogManager` |
+| `.handlers = ...` | Attaches handlers to the root logger |
+| `com.example.level = FINE` | Threshold of the `com.example` logger |
+| `com.example.handlers = ...` | Attaches handlers directly to a specific logger |
+| `com.example.useParentHandlers = false` | Stops propagating records up to parent logger handlers |
 
-Nếu handler chỉ được khởi tạo nhưng không gắn vào logger nào, nó có thể không nhận sự kiện mong muốn. Nếu gắn cùng destination vào logger con và vẫn truyền lên root, log có thể **bị ghi trùng**.
+If a handler is initialized in `handlers` without being attached to any logger, it may not receive the desired events. If you attach the same destination to a child logger while still propagating up to root, logs may be **written twice**.
 
-### 3.2. Prefix 1catalina, 2localhost có nghĩa gì?
+### 3.2. What Do Prefixes `1catalina`, `2localhost` Mean?
 
-JULI hỗ trợ prefix tên instance trước class handler để tạo nhiều instances từ cùng một class:
+JULI supports an instance prefix before the handler class name to instantiate multiple instances of the same class:
 
 ~~~text
 1catalina.org.apache.juli.AsyncFileHandler
@@ -179,22 +179,22 @@ JULI hỗ trợ prefix tên instance trước class handler để tạo nhiều 
 4host-manager.org.apache.juli.AsyncFileHandler
 ~~~
 
-Đây là namespace phân biệt các instances, **không** phải tên class Java thật. Implementation là org.apache.juli.AsyncFileHandler.
+These are namespaces distinguishing handler instances, **not** real Java class names. The implementation class is `org.apache.juli.AsyncFileHandler`.
 
-### 3.3. Lưu ý cú pháp Java Properties
+### 3.3. Java Properties Syntax Notes
 
-- # hoặc ! ở đầu dòng đánh dấu comment.
-- Dấu = hoặc : phân tách key và value; whitespace có quy tắc riêng.
-- Backslash là ký tự escape, đặc biệt với đường dẫn Windows.
-- Level JUL thường viết hoa như INFO và FINE.
-- Property handler phải mang đúng prefix instance được khai báo.
-- JULI có thể thay thế system properties trong đường dẫn cấu hình; không suy shell hay Spring placeholders hoạt động giống nhau trong mọi file.
+- `#` or `!` at the start of a line marks a comment.
+- `=` or `:` separates key and value; whitespace follows Java Properties rules.
+- Backslash is an escape character, especially relevant for Windows paths.
+- JUL levels are typically uppercase, such as `INFO` and `FINE`.
+- Handler properties must match the exact declared instance prefix.
+- JULI can substitute system properties in config paths; do not assume shell or Spring placeholders work identically in every file.
 
-Ví dụ với Windows, cần kiểm tra cách dấu backslash được giải mã. Dùng slash được JVM hỗ trợ hoặc escape đúng theo Java Properties, tránh biến chuỗi đường dẫn thành tab/newline ngoài ý muốn.
+On Windows, verify how backslashes are parsed. Use forward slashes supported by the JVM or escape backslashes properly per Java Properties rules so path segments do not turn into tabs/newlines unintentionally.
 
-## 4. Logger: tên, phân cấp và kế thừa
+## 4. Loggers: Names, Hierarchy, and Inheritance
 
-Logger có tên phân cấp theo dấu chấm:
+Loggers have dot-separated hierarchical names:
 
 ~~~text
 "" (root logger)
@@ -205,34 +205,34 @@ Logger có tên phân cấp theo dấu chấm:
             └── OrderController
 ~~~
 
-Khi logger không đặt level riêng, JUL có thể kế thừa effective level từ parent. Không có dòng cấu hình com.example.level không có nghĩa logger đó ở OFF: nó có thể inherit INFO từ logger tổ tiên.
+When a logger does not define its own level, JUL inherits the effective level from its parent. Not having a `com.example.level` line does not mean that logger is `OFF`: it may inherit `INFO` from an ancestor logger.
 
-### 4.1. Logger name không phải handler name
+### 4.1. Logger Name Is Not Handler Name
 
-Trong Java:
+In Java:
 
 ~~~java
 private static final Logger LOG =
         Logger.getLogger("com.example.inventory.orders");
 ~~~
 
-Trong logging.properties:
+In `logging.properties`:
 
 ~~~properties
 com.example.inventory.level = INFO
 com.example.inventory.orders.level = FINE
 ~~~
 
-Logger orders nhận FINE trong khi các logger khác trong com.example.inventory vẫn theo INFO. Đây là cách điều tra một subsystem mà không tăng toàn bộ Tomcat lên FINEST.
+The `orders` logger receives `FINE`, while other loggers under `com.example.inventory` remain at `INFO`. This is how you investigate one subsystem without raising all of Tomcat to `FINEST`.
 
-### 4.2. Effective level và handler propagation khác nhau
+### 4.2. Effective Level and Handler Propagation Are Different
 
-1. **Inherited effective level:** logger không đặt level dùng level từ ancestor.
-2. **Propagation tới parent handlers:** LogRecord đã được chấp nhận ở logger con được đưa đến handler của parent nếu useParentHandlers cho phép.
+1. **Inherited effective level:** a logger without an explicit level uses its ancestor's level.
+2. **Propagation to parent handlers:** a `LogRecord` accepted by a child logger is forwarded to parent handlers if `useParentHandlers` allows it.
 
-Khi record truyền lên parent handlers, JUL không lọc lại bằng tất cả levels của parent loggers như khi logger gốc quyết định tạo record; **mức của handler** vẫn quyết định khả năng xuất bản ghi tại destination. Vì vậy logger con FINE và root logger INFO vẫn có thể đưa FINE ra root handler nếu root handler nhận FINE.
+When a record propagates to parent handlers, JUL does not re-filter it against every ancestor logger's level the way the originating logger decided whether to create the record; **the handler's level** still decides whether the destination writes it. Thus, a `FINE` child logger with an `INFO` root logger can still send `FINE` records to the root handler if the root handler accepts `FINE`.
 
-### 4.3. useParentHandlers=false để tránh ghi trùng
+### 4.3. `useParentHandlers=false` to Avoid Duplicate Writes
 
 ~~~properties
 org.example.inventory.level = FINE
@@ -240,9 +240,9 @@ org.example.inventory.handlers = 5inventory.org.apache.juli.AsyncFileHandler
 org.example.inventory.useParentHandlers = false
 ~~~
 
-Trong ví dụ, 5inventory handler còn phải được khai báo và định nghĩa đầy đủ. Nếu bỏ useParentHandlers=false, sự kiện vừa đến inventory handler vừa có thể đến root handler. Điều đó đôi khi là chủ đích khi vừa ghi console vừa ghi file, nhưng phải được kiểm chứng để tránh đếm lỗi hai lần.
+In this example, the `5inventory` handler must also be declared and fully configured. Without `useParentHandlers=false`, events go to both the `inventory` handler and the root handler. That can be intentional when writing to both console and file, but must be verified to avoid double-counting errors.
 
-### 4.4. Các logger category phổ biến của Tomcat
+### 4.4. Common Tomcat Logger Categories
 
 ~~~text
 org.apache.catalina
@@ -253,80 +253,80 @@ org.apache.tomcat.util
 org.apache.jasper
 ~~~
 
-Muốn chẩn đoán một tính năng, nên xác định category phát log trong phiên bản đang chạy. Không tăng FINEST cho toàn bộ org.apache.* nếu không có cửa sổ chẩn đoán, ước lượng volume và kế hoạch hoàn nguyên.
+To diagnose a feature, identify the category emitting logs in your running version. Do not raise all of `org.apache.*` to `FINEST` without a diagnostic window, volume estimate, and rollback plan.
 
-### 4.5. Logger theo Engine, Host và Context
+### 4.5. Loggers by Engine, Host, and Context
 
-Trong cấu hình Tomcat mặc định, những logger liên quan ContainerBase có thể có tên ghép từ Engine/Host/Context, chẳng hạn:
+In Tomcat's default configuration, loggers tied to `ContainerBase` have names composed from Engine/Host/Context, for example:
 
 ~~~properties
 org.apache.catalina.core.ContainerBase.[Catalina].[localhost].level = INFO
 org.apache.catalina.core.ContainerBase.[Catalina].[localhost].handlers = 2localhost.org.apache.juli.AsyncFileHandler
 ~~~
 
-Tên trong dấu ngoặc vuông phụ thuộc Engine/Host thực tế. Đối với ứng dụng deploy ở /inventory, đường logger của Context có thể liên quan đến đoạn tên có [/inventory]. Không copy localhost từ ví dụ nếu Host đã đổi tên; hãy đối chiếu log category xuất hiện và cấu hình đang có hiệu lực.
+The names inside brackets depend on the actual Engine/Host. For an application deployed at `/inventory`, the Context logger path includes `[/inventory]`. Do not blindly copy `localhost` from an example if the Host was renamed; cross-check the emitted log category and active configuration.
 
-## 5. Các mức log chuẩn của JUL
+## 5. Standard JUL Log Levels
 
-JUL định nghĩa các mức theo thứ tự ưu tiên từ cao xuống thấp:
+JUL defines levels in priority order from highest to lowest:
 
-| Mức | Giá trị JUL chuẩn | Mục đích thường gặp |
+| Level | Standard JUL Value | Typical Purpose |
 |---|---:|---|
-| OFF | Giá trị đặc biệt | Tắt logger/handler |
-| SEVERE | 1000 | Lỗi nghiêm trọng cần chú ý |
-| WARNING | 900 | Dấu hiệu bất thường hoặc suy giảm |
-| INFO | 800 | Các sự kiện vận hành có giá trị ở điều kiện bình thường |
-| CONFIG | 700 | Thông tin cấu hình |
-| FINE | 500 | Chẩn đoán chi tiết tương đương debug |
-| FINER | 400 | Chi tiết hơn, gần trace |
-| FINEST | 300 | Cực chi tiết, tăng volume nhanh |
-| ALL | Giá trị đặc biệt | Chấp nhận mọi mức JUL |
+| OFF | Special value | Disable logger/handler |
+| SEVERE | 1000 | Serious failure requiring attention |
+| WARNING | 900 | Abnormal sign or degradation |
+| INFO | 800 | Valuable operational events under normal conditions |
+| CONFIG | 700 | Configuration information |
+| FINE | 500 | Detailed diagnostics equivalent to debug |
+| FINER | 400 | More detailed, close to trace |
+| FINEST | 300 | Extremely detailed, increases volume rapidly |
+| ALL | Special value | Accept all JUL levels |
 
-Nếu logger có effective level INFO, record INFO/WARNING/SEVERE được chấp nhận, FINE/FINER/FINEST thường bị lọc. Nếu hạ xuống FINE, những mức từ FINE trở lên được chấp nhận. OFF và ALL là các ngưỡng đặc biệt, không phải mức vận hành thông thường cần đưa vào mọi ứng dụng.
+If a logger's effective level is `INFO`, `INFO`/`WARNING`/`SEVERE` records are accepted while `FINE`/`FINER`/`FINEST` are filtered out. If lowered to `FINE`, levels from `FINE` upward are accepted. `OFF` and `ALL` are special thresholds, not routine operational levels to use across every application.
 
-### 5.1. Hai ngưỡng phải cùng cho phép
+### 5.1. Both Thresholds Must Allow the Record
 
-| Logger effective level | Handler level | LogRecord phát ở FINE? | Lý do |
+| Logger Effective Level | Handler Level | `LogRecord` Emitted at `FINE`? | Reason |
 |---|---|---|---|
-| INFO | INFO | Không | Logger lọc trước |
-| FINE | INFO | Không | Handler lọc sau |
-| INFO | FINE | Không | Logger không tạo/publish record FINE |
-| FINE | FINE | Có, nếu không có Filter khác | Qua cả hai ngưỡng |
-| FINER | FINE | Có đối với FINE, không nhất thiết với FINER | Handler vẫn lọc dưới FINE |
-| OFF | ALL | Không | Logger đã tắt |
+| `INFO` | `INFO` | No | Filtered first by logger |
+| `FINE` | `INFO` | No | Filtered afterward by handler |
+| `INFO` | `FINE` | No | Logger does not create/publish `FINE` records |
+| `FINE` | `FINE` | Yes, unless another Filter blocks | Passes both thresholds |
+| `FINER` | `FINE` | Yes for `FINE`, not necessarily `FINER` | Handler still filters below `FINE` |
+| `OFF` | `ALL` | No | Logger is disabled |
 
-Đây là bảng kiểm tra logic trước khi chẩn đoán “đã bật FINE nhưng không có log”. Bên cạnh hai levels còn có Filter, routing, logger name, backend khác và thực tế code có phát sự kiện tại mức đó hay không.
+Use this checklist before concluding "I enabled `FINE` and saw no logs." Alongside these two levels, also check Filters, routing, logger names, different backends, and whether the code actually emits events at that level.
 
-### 5.2. JUL khác DEBUG/TRACE trong framework
+### 5.2. JUL Differs from `DEBUG`/`TRACE` in Other Frameworks
 
-Các framework như SLF4J, Logback hoặc Log4j 2 thường dùng TRACE, DEBUG, INFO, WARN, ERROR. JUL dùng FINE/FINER/FINEST, INFO, WARNING, SEVERE.
+Frameworks like SLF4J, Logback, or Log4j 2 typically use `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`. JUL uses `FINE`/`FINER`/`FINEST`, `INFO`, `WARNING`, `SEVERE`.
 
-| Ý nghĩa gần đúng | JUL | Framework phổ biến |
+| Approximate Meaning | JUL | Common Frameworks |
 |---|---|---|
-| Lỗi | SEVERE | ERROR |
-| Cảnh báo | WARNING | WARN |
-| Thông tin | INFO | INFO |
-| Chẩn đoán | FINE | DEBUG |
-| Cực chi tiết | FINER/FINEST | TRACE |
+| Error | `SEVERE` | `ERROR` |
+| Warning | `WARNING` | `WARN` |
+| Information | `INFO` | `INFO` |
+| Diagnostic | `FINE` | `DEBUG` |
+| Very detailed | `FINER`/`FINEST` | `TRACE` |
 
-Đây là **quy chiếu ý nghĩa**, không phải cam kết ánh xạ mọi bridge. Nếu đặt org.springframework.level = FINE trong Tomcat logging.properties nhưng Spring đang dùng Logback, cấu hình này có thể không thay đổi log của Spring. Cần xác định backend đang xử lý sự kiện.
+This is a **conceptual reference**, not a guarantee for every bridge. If you set `org.springframework.level = FINE` in Tomcat `logging.properties` while Spring uses Logback, it may not affect Spring logs at all. Identify the backend actually handling events.
 
-### 5.3. Mức nào phù hợp production?
+### 5.3. Which Levels Suit Production?
 
-Một chính sách thực tế:
+A practical policy:
 
-- INFO cho lifecycle và thông tin vận hành có chủ đích.
-- WARNING/SEVERE cho bất thường và failure.
-- FINE/FINER khi cần điều tra một category cụ thể, bật có thời hạn.
-- FINEST chỉ cho incident được kiểm soát chi phí và volume.
+- `INFO` for lifecycle and intentional operational events.
+- `WARNING`/`SEVERE` for anomalies and failures.
+- `FINE`/`FINER` when investigating a specific category, enabled for a bounded time.
+- `FINEST` only for controlled incidents with monitored cost and volume.
 
-Đây không phải quy tắc cứng. Một hệ thống throughput cao có thể cần giảm INFO lặp lại và dùng metrics/tracing; một hệ thống audit có yêu cầu ghi sự kiện độc lập. Điều quan trọng là có **chính sách, đo được volume và hoàn nguyên được**.
+This is not a rigid rule. High-throughput systems may need to trim repetitive `INFO` logs and rely on metrics/tracing; audit systems have independent event-recording requirements. What matters is having a **policy, measurable volume, and clean rollback**.
 
-## 6. Handler: nơi xuất bản ghi
+## 6. Handlers: Where Records Are Output
 
-Logger tạo LogRecord nhưng không quyết định mặc định rằng nó phải nằm trong file nào. Đích đến do handler quyết định. Một logger có thể có nhiều handlers để gửi cùng một sự kiện tới nhiều destinations.
+Loggers create `LogRecord`s, but do not inherently decide which file they land in. Destinations are determined by handlers. One logger can have multiple handlers to send the same event to multiple destinations.
 
-### 6.1. ConsoleHandler
+### 6.1. `ConsoleHandler`
 
 ~~~properties
 java.util.logging.ConsoleHandler.level = INFO
@@ -334,11 +334,11 @@ java.util.logging.ConsoleHandler.formatter = org.apache.juli.OneLineFormatter
 java.util.logging.ConsoleHandler.encoding = UTF-8
 ~~~
 
-ConsoleHandler của JUL thường ghi qua System.err, và cách service manager, Docker/Kubernetes hoặc startup scripts thu stdout/stderr sẽ quyết định nơi lưu. Không suy rằng ConsoleHandler luôn tạo file catalina.out trực tiếp.
+JUL's `ConsoleHandler` normally writes to `System.err`, and how the service manager, Docker/Kubernetes, or startup scripts capture stdout/stderr determines where it ends up. Do not assume `ConsoleHandler` directly creates `catalina.out`.
 
-Với container image thu logs từ stdout/stderr, console logging có thể là lựa chọn chính. Khi đó không nhất thiết vừa ghi nhiều file JULI trong container vừa để collector tự ghi thêm một bản, vì điều này tăng dung lượng, gây trùng record và phức tạp hóa retention.
+For container images collecting logs from stdout/stderr, console logging may be the primary choice. In that case, you may not need both JULI files inside the container and a collector re-capturing console output, as that increases storage, duplicates records, and complicates retention.
 
-### 6.2. AsyncFileHandler của Tomcat
+### 6.2. Tomcat's `AsyncFileHandler`
 
 ~~~properties
 1catalina.org.apache.juli.AsyncFileHandler.level = INFO
@@ -349,44 +349,44 @@ Với container image thu logs từ stdout/stderr, console logging có thể là
 1catalina.org.apache.juli.AsyncFileHandler.formatter = org.apache.juli.OneLineFormatter
 ~~~
 
-AsyncFileHandler ghi file qua cơ chế bất đồng bộ do Tomcat cung cấp, giảm việc caller trực tiếp thực hiện toàn bộ thao tác ghi file đồng bộ. Nhưng bất đồng bộ không có nghĩa chi phí bằng 0 hay không bao giờ mất log: queue, filesystem, JVM shutdown bất thường và lỗi I/O vẫn ảnh hưởng kết quả.
+`AsyncFileHandler` writes files via Tomcat's asynchronous mechanism, reducing synchronous file I/O blocking on caller threads. However, asynchronous does not mean zero overhead or zero log loss: queue bounds, filesystem health, abrupt JVM shutdowns, and I/O errors still affect outcomes.
 
-Tomcat AsyncFileHandler mở rộng cơ chế FileHandler của JULI, hỗ trợ tên file xoay theo ngày và một số tham số retention. Thuộc tính maxDays đặt số ngày lưu giữ theo implementation và version được dùng; không biến nó thành policy backup/audit retention toàn tổ chức. Cần đối chiếu sự tương tác với logrotate hoặc collector bên ngoài để tránh bị xoá/rotate hai lần ngoài dự kiến.
+Tomcat `AsyncFileHandler` extends JULI's `FileHandler`, supporting daily rotating filenames and retention parameters. `maxDays` sets retention days per the implementation and version in use; do not mistake it for an organization-wide backup/audit retention policy. Verify interactions with external `logrotate` or collectors to avoid unintended double deletion/rotation.
 
-### 6.3. FileHandler đồng bộ và các handler khác
+### 6.3. Synchronous `FileHandler` and Other Handlers
 
-Tomcat cũng có org.apache.juli.FileHandler. Java SE cung cấp java.util.logging.FileHandler với mô hình cấu hình khác, ví dụ pattern/limit/count. Hai lớp không dùng hoàn toàn cùng bộ property: đừng copy các thuộc tính limit/count của Java SE FileHandler vào JULI AsyncFileHandler rồi giả định chúng có hiệu lực.
+Tomcat also provides `org.apache.juli.FileHandler`. Java SE provides `java.util.logging.FileHandler` with a different configuration model, such as `pattern`/`limit`/`count`. These two classes do not share the exact same property set: do not copy Java SE `FileHandler`'s `limit`/`count` properties onto JULI `AsyncFileHandler` assuming they will work.
 
-Nếu chọn một custom handler để gửi logs qua network, cần xem:
+If choosing a custom handler to ship logs over the network, check:
 
-- Handler có đồng bộ/blocking request thread khi collector chậm không?
-- Có queue/backpressure và chính sách drop/retry rõ ràng không?
-- Có thể tạo vòng lặp logging khi handler tự ghi exception về hệ thống logging không?
-- Có đóng/flush đúng lúc Context hoặc JVM dừng không?
-- Tài khoản và network permission có phù hợp không?
+- Does the handler synchronize/block request threads when the collector slows down?
+- Are queue/backpressure and drop/retry policies clearly defined?
+- Could it trigger an infinite logging loop if the handler itself logs exceptions back into the logging system?
+- Does it flush and close cleanly on Context or JVM shutdown?
+- Are service account and network permissions appropriate?
 
-Không viết dữ liệu bí mật vào handler custom hoặc truyền log qua kết nối không mã hoá trên mạng không tin cậy.
+Never send secrets into custom handlers or transmit logs unencrypted over untrusted networks.
 
-### 6.4. Formatter: hình thức một log record
+### 6.4. Formatter: Shape of a Log Record
 
-OneLineFormatter thường chứa timestamp, level, logger/source và message; exception có thể có stack trace theo format riêng. Tên “one line” không bảo đảm cả một Java Throwable stack trace chỉ chiếm một dòng trong mọi trường hợp.
+`OneLineFormatter` typically includes timestamp, level, logger/source, and message; exceptions can include stack traces in their own format. The name "one line" does not guarantee that an entire Java `Throwable` stack trace fits on a single line in all cases.
 
-Một event có thể trông như:
+An event may look like:
 
 ~~~text
 28-Nov-2026 10:20:00.123 WARNING [http-nio-8080-exec-4]
   com.example.inventory.InventoryService.load Slow database response
 ~~~
 
-Đây là **bản minh họa**, không phải chuỗi format cam kết của mọi phiên bản. Khi dùng log aggregator parse record, kiểm tra dữ liệu thực tế, timezone, encoding, các dòng stack trace và multiline handling. Nếu cần JSON, hãy dùng formatter/appender/collector được thiết kế rõ ràng, không coi OneLineFormatter là JSON formatter.
+This is an **illustration**, not a guaranteed format string across every version. When a log aggregator parses records, inspect actual output, timezone, encoding, stack trace lines, and multiline handling. If JSON is required, use an explicitly designed formatter/appender/collector; do not treat `OneLineFormatter` as a JSON formatter.
 
-### 6.5. Handler level không phải quyền truy cập file
+### 6.5. Handler Level Is Not File Permission
 
-Một handler được cấu hình ALL nhưng tài khoản chạy Tomcat không ghi được directory sẽ vẫn không tạo log file bình thường. Ngoài level/filter, phải kiểm tra directory tồn tại, filesystem ACL, dung lượng còn trống, chính sách antivirus/SELinux/AppArmor và đường dẫn mount/container.
+A handler configured at `ALL` still will not create log files if the Tomcat service account cannot write to the target directory. Beyond level/filters, check directory existence, filesystem ACLs, free space, antivirus/SELinux/AppArmor policies, and mount/container paths.
 
-### 6.6. Tách Catalina và localhost theo handler
+### 6.6. Separating `catalina` and `localhost` by Handler
 
-Ví dụ minh họa một tệp cấu hình có hai đích file:
+Illustrative snippet of a configuration with two file destinations:
 
 ~~~properties
 handlers = 1catalina.org.apache.juli.AsyncFileHandler, 2localhost.org.apache.juli.AsyncFileHandler, java.util.logging.ConsoleHandler
@@ -408,73 +408,73 @@ org.apache.catalina.core.ContainerBase.[Catalina].[localhost].level = INFO
 org.apache.catalina.core.ContainerBase.[Catalina].[localhost].handlers = 2localhost.org.apache.juli.AsyncFileHandler
 ~~~
 
-Không tự thêm .useParentHandlers=false vào mọi logger nếu vẫn muốn log lên console/root; cũng không quên nó khi một bản ghi xuất hiện trùng và việc tách riêng log là yêu cầu. Với thực tế, bắt đầu từ logging.properties do chính phiên bản Tomcat cung cấp và sửa có mục tiêu, giữ lại các handlers/levels đang cần.
+Do not blindly add `.useParentHandlers=false` to every logger if you still want logs on console/root; conversely, do not forget it when duplicate records appear and log separation is required. In practice, start from the `logging.properties` shipped with your exact Tomcat version and make targeted edits, retaining needed handlers and levels.
 
-## 7. Đọc và sửa cấu hình JULI ở cấp Tomcat instance
+## 7. Reading and Editing JULI Configuration at the Tomcat Instance Level
 
-Với standalone Tomcat, bước đầu tiên là xác định **tệp có hiệu lực**. Thông thường là:
+For standalone Tomcat, the first step is identifying the **effective file**. Typically it is:
 
 ~~~text
 $CATALINA_BASE/conf/logging.properties
 ~~~
 
-Tuy nhiên Windows Service, systemd unit hoặc container entrypoint có thể dùng java.util.logging.config.file trỏ tới một file khác. Không sửa CATALINA_HOME/conf/logging.properties nếu JVM thực sự đang đọc một bản trong CATALINA_BASE riêng.
+However, Windows Services, systemd units, or container entrypoints may pass `java.util.logging.config.file` pointing elsewhere. Do not edit `CATALINA_HOME/conf/logging.properties` if the JVM is actually reading a copy in a separate `CATALINA_BASE`.
 
-### 7.1. Quy trình chỉnh sửa có kiểm soát
+### 7.1. Controlled Editing Procedure
 
-1. Ghi Tomcat version, JDK, process ID và cấu hình LogManager đang được khởi tạo.
-2. Xác định category tạo ra thông tin cần chẩn đoán.
-3. Xác định effective logger level và những handler nhận sự kiện category đó.
-4. Kiểm tra handler level, formatter, directory, filter và useParentHandlers.
-5. Chỉ thay đổi category/handler cần thiết; không thay default hàng loạt.
-6. Chọn cơ chế áp dụng và kiểm tra configuration đã được nạp.
-7. Gây ra một sự kiện kiểm thử có kiểm soát hoặc quan sát sự kiện thật.
-8. Ghi log volume/chi phí, tắt FINE/FINER sau cửa sổ điều tra.
+1. Record the Tomcat version, JDK, process ID, and initialized `LogManager` configuration.
+2. Identify the category producing the diagnostic information needed.
+3. Determine the effective logger level and which handlers receive events for that category.
+4. Inspect handler level, formatter, directory, filter, and `useParentHandlers`.
+5. Modify only the necessary category/handler; do not alter defaults wholesale.
+6. Choose the application mechanism and verify the configuration was loaded.
+7. Trigger a controlled test event or observe a real event.
+8. Record log volume/cost and revert `FINE`/`FINER` after the investigation window.
 
-### 7.2. Ví dụ chẩn đoán JSP/TLD scan
+### 7.2. Example: Diagnosing JSP/TLD Scanning
 
-Nếu deployment chậm do nghi vấn quét JAR/TLD, có thể thử:
+If deployment is slow and JAR/TLD scanning is suspected, you can try:
 
 ~~~properties
 org.apache.jasper.servlet.TldScanner.level = FINE
 org.apache.tomcat.util.scan.StandardJarScanner.level = FINE
 ~~~
 
-Chọn category theo log và tài liệu của Tomcat đang chạy. Mức FINE có thể giúp phân tích các JAR được scan và đường xử lý, nhưng không phải mọi phiên bản đều phát cùng số lượng message từ hai category đó.
+Choose categories based on logs and documentation for the running Tomcat version. `FINE` can help inspect scanned JARs and processing paths, though different versions may emit different volumes from these two categories.
 
-Đồng thời phải bảo đảm handler nhận FINE nếu muốn thấy log:
+At the same time, ensure the receiving handler accepts `FINE` if you expect to see logs:
 
 ~~~properties
 2localhost.org.apache.juli.AsyncFileHandler.level = FINE
 ~~~
 
-Nếu thông điệp từ category scanner thực sự đi tới handler khác, sửa localhost handler sẽ không đủ. Cần xác minh routing thực tế; một cách tạm thời là dùng console/root handler ở FINE có kiểm soát để xác định category và đích, sau đó thu hẹp.
+If scanner messages actually route to a different handler, editing the `localhost` handler will not suffice. Verify actual routing; one temporary approach is using the console/root handler at `FINE` under controlled conditions to observe the category and destination, then narrowing it down.
 
-### 7.3. Ví dụ chẩn đoán classloader
+### 7.3. Example: Diagnosing Classloaders
 
 ~~~properties
 org.apache.catalina.loader.WebappClassLoaderBase.level = FINE
 ~~~
 
-Điều này có thể giúp làm rõ một số thông tin nạp class hoặc lifecycle theo phiên bản. Nhưng các exception ClassNotFoundException/NoClassDefFoundError có thể đến từ nhiều nguồn, và cấu hình logger chỉ có ích nếu code Tomcat thực sự phát sự kiện ở category/level đó.
+This can clarify class-loading details or lifecycle events depending on version. However, `ClassNotFoundException`/`NoClassDefFoundError` can stem from many sources, and enabling a logger only helps if Tomcat code actually logs events in that category/level.
 
-Không bật FINEST cho toàn bộ org.apache.catalina.loader trong thời gian dài vì có thể ghi quá nhiều tên class và đường dẫn artifact. Đó là dữ liệu vận hành có thể mang thông tin nhạy cảm.
+Do not leave `FINEST` enabled on all of `org.apache.catalina.loader` for long periods, as it can log huge volumes of class names and artifact paths—operational data that may expose sensitive details.
 
-### 7.4. Những cấu hình thường bị ghi nhầm
+### 7.4. Commonly Miswritten Configurations
 
-| Hành động | Hiểu nhầm | Hành vi cần xác minh |
+| Action | Misconception | Behavior to Verify |
 |---|---|---|
-| Đặt toàn bộ org.apache.level=FINEST | Mọi framework tự DEBUG | Chỉ JUL/JULI categories phù hợp |
-| Đặt logger.level=FINE | FINE sẽ vào mọi file | Handler có thể vẫn ở INFO |
-| Chỉ đặt handler.level=FINE | Mọi bản ghi FINE sẽ xuất hiện | Logger có thể vẫn chặn ở INFO |
-| Thêm một handler file mới | Nó tự nhận tất cả log | Phải được khởi tạo/gắn đúng logger |
-| Thêm cùng handler vào logger con và root | Không ảnh hưởng | Có thể ghi trùng |
-| Đổi file properties lúc runtime | Áp dụng ngay | Có thể cần reload/restart phù hợp |
-| Dùng Logback level DEBUG | Catalina JULI đổi theo | Hai backend riêng, không tự đồng bộ |
+| Setting `org.apache.level=FINEST` globally | Every framework automatically logs `DEBUG` | Applies only to matching JUL/JULI categories |
+| Setting `logger.level=FINE` | `FINE` appears in every file | Handler may still be at `INFO` |
+| Setting only `handler.level=FINE` | All `FINE` records appear | Logger may still block at `INFO` |
+| Adding a new file handler | It automatically receives all logs | Must be initialized and attached to the right logger |
+| Attaching same handler to child and root | No impact | Can cause duplicate writes |
+| Editing properties file at runtime | Takes effect immediately | May require appropriate reload/restart |
+| Using Logback level `DEBUG` | Catalina JULI changes too | Two separate backends; do not sync automatically |
 
-## 8. logging.properties riêng cho từng web application
+## 8. Dedicated `logging.properties` per Web Application
 
-JULI hỗ trợ cấu hình log cho các webapps độc lập qua một file trong:
+JULI supports independent per-webapp logging configuration via a file at:
 
 ~~~text
 inventory.war
@@ -483,9 +483,9 @@ inventory.war
         └── logging.properties
 ~~~
 
-File này được ClassLoaderLogManager của Tomcat dùng trong bối cảnh classloader webapp theo mô hình JULI. Nó phù hợp với ứng dụng viết log bằng java.util.logging hoặc thư viện dùng JUL. Không giả định mọi framework sẽ đọc file đó.
+This file is read by Tomcat's `ClassLoaderLogManager` within the webapp's classloader context under the JULI model. It fits applications logging via `java.util.logging` or libraries using JUL. Do not assume other frameworks will read this file.
 
-### 8.1. Ví dụ cho ứng dụng Inventory
+### 8.1. Example for the Inventory Application
 
 ~~~properties
 handlers = 1inventory.org.apache.juli.AsyncFileHandler
@@ -500,50 +500,50 @@ handlers = 1inventory.org.apache.juli.AsyncFileHandler
 com.example.inventory.level = INFO
 ~~~
 
-Trong thực tế, đường dẫn file phải phù hợp CATALINA_BASE và quyền của service account. Không buộc một WAR phát hành chung cho dev/staging/production hardcode đường dẫn production; nên dùng cấu hình và quy trình phù hợp môi trường. Nếu chỉ cần console, thay bằng ConsoleHandler hoặc dùng backend framework mà ứng dụng đã chuẩn hóa.
+In practice, file paths must match `CATALINA_BASE` and service account permissions. Do not force a single WAR released across dev/staging/production to hardcode a production path; use environment-appropriate configuration and processes. If only console output is needed, use `ConsoleHandler` or the framework backend standardized by the app.
 
-### 8.2. Phạm vi per-webapp và classloader
+### 8.2. Per-Webapp Scope and Classloaders
 
-Ví dụ cùng một JVM có:
+For example, inside one JVM:
 
 ~~~text
 Tomcat instance:
   CATALINA_BASE/conf/logging.properties
-    -> JULI logs của container
+    -> Container JULI logs
 
 WAR /inventory:
   WEB-INF/classes/logging.properties
-    -> JUL logs của /inventory theo ClassLoaderLogManager
+    -> /inventory JUL logs via ClassLoaderLogManager
 
 WAR /portal:
   WEB-INF/classes/logging.properties
-    -> JUL logs của /portal theo ClassLoaderLogManager
+    -> /portal JUL logs via ClassLoaderLogManager
 ~~~
 
-Điều này giúp một ứng dụng tăng FINE mà không tự động tăng FINE cho ứng dụng khác. Tuy nhiên nếu mã thư viện chạy trong Common classloader hoặc framework dùng backend chung, phạm vi log thực tế có thể khác dự kiến; phải quan sát logger source và classloader.
+This lets one application enable `FINE` without automatically enabling `FINE` in another. However, if library code runs in the Common classloader or a framework uses a shared backend, actual log scope may differ from expectations; inspect logger source and classloader.
 
-### 8.3. Khi redeploy ứng dụng
+### 8.3. When Redeploying an Application
 
-Thay file WEB-INF/classes/logging.properties trong WAR thường có hiệu lực khi Context được tạo hoặc reload/redeploy theo lifecycle. Không chỉnh trực tiếp exploded directory đang do Tomcat quản lý rồi kỳ vọng đây là quy trình triển khai an toàn. Hãy rebuild/redeploy artifact hoặc dùng cơ chế cấu hình ngoài WAR đã thiết kế.
+Changing `WEB-INF/classes/logging.properties` inside a WAR typically takes effect when the Context is created or reloaded/redeployed per lifecycle. Do not edit the Tomcat-managed exploded directory directly expecting a safe deployment process. Rebuild/redeploy the artifact or use an externalized configuration mechanism designed for the app.
 
-Một handler/file hoặc thread logging còn giữ classloader của WAR cũ có thể gây memory leak sau redeploy. Nếu ứng dụng tự tạo handlers hoặc background log writers, phải close/stop theo lifecycle. Những handler container-managed nên để Tomcat/JULI quản lý.
+A file handler or logging thread holding a reference to the old WAR's classloader can cause memory leaks after redeploy. If an application manually creates handlers or background log writers, close/stop them during lifecycle shutdown. Container-managed handlers should be left to Tomcat/JULI to manage.
 
-### 8.4. Nếu không có per-webapp JULI config
+### 8.4. When There Is No Per-Webapp JULI Config
 
-Khi ứng dụng không cung cấp WEB-INF/classes/logging.properties, nó có thể dùng cấu hình JULI kế thừa theo cơ chế Tomcat. Đừng suy mặc định là “không có log ứng dụng”. Mặt khác, nếu ứng dụng dùng Logback hoặc Log4j2, việc không có JULI config trong WAR cũng hoàn toàn bình thường vì chúng có file cấu hình riêng.
+When an application provides no `WEB-INF/classes/logging.properties`, it inherits JULI configuration according to Tomcat's rules. Do not assume "there are no application logs." Conversely, if the app uses Logback or Log4j2, having no JULI config in the WAR is completely normal because those frameworks have their own config files.
 
-## 9. Application logging: JUL, SLF4J, Logback và Log4j 2
+## 9. Application Logging: JUL, SLF4J, Logback, and Log4j 2
 
-Một webapp chạy trên Tomcat có thể dùng bất kỳ framework logging hợp lý. Cần xác định **API mà code gọi** và **backend thực tế đưa sự kiện ra file/console**.
+A webapp running on Tomcat can use any reasonable logging framework. Identify **the API the code calls** and **the actual backend writing events to files/console**.
 
-### 9.1. Sơ đồ logging trong ứng dụng
+### 9.1. Logging Flow Inside an Application
 
 ~~~text
 InventoryService
   |
   +-- java.util.logging.Logger
   |      |
-  |      +--> JULI (nếu Tomcat ClassLoaderLogManager xử lý)
+  |      +--> JULI (if handled by Tomcat ClassLoaderLogManager)
   |
   +-- org.slf4j.Logger
          |
@@ -551,12 +551,12 @@ InventoryService
                   |
                   +--> Logback appender
                   +--> Log4j 2 backend
-                  +--> JUL adapter (tuỳ cấu hình)
+                  +--> JUL adapter (depending on config)
 ~~~
 
-Một ứng dụng cần tránh nạp nhiều providers không tương thích cho cùng một logging API. Bridge JUL-to-SLF4J, SLF4J-to-JUL hoặc Log4j adapters có thể cần để thống nhất output, nhưng nếu cấu hình vòng lặp bridge A→B→A, có thể gây lặp events hoặc lỗi runtime.
+An application must avoid loading multiple incompatible providers for the same logging API. Bridges such as JUL-to-SLF4J, SLF4J-to-JUL, or Log4j adapters can help unify output, but configuring a bridge loop A→B→A can cause duplicate events or runtime errors.
 
-### 9.2. Ví dụ code dùng SLF4J
+### 9.2. Code Example Using SLF4J
 
 ~~~java
 import org.slf4j.Logger;
@@ -573,9 +573,9 @@ public final class OrderService {
 }
 ~~~
 
-Nếu provider là Logback, mức DEBUG và nơi xuất sẽ đến từ logback.xml/logback-spring.xml hoặc cơ chế framework tương ứng, **không mặc nhiên từ Tomcat logging.properties**.
+If the provider is Logback, the `DEBUG` level and output destination come from `logback.xml`/`logback-spring.xml` or the framework's mechanism, **not by default from Tomcat `logging.properties`**.
 
-### 9.3. Ví dụ Logback config tách với JULI
+### 9.3. Logback Config Example Separate from JULI
 
 ~~~xml
 <configuration>
@@ -596,35 +596,35 @@ Nếu provider là Logback, mức DEBUG và nơi xuất sẽ đến từ logback
 </configuration>
 ~~~
 
-Đây chỉ là một ví dụ Logback, không phải cú pháp JULI. Nếu ứng dụng dùng Logback, file config và dependency phải nằm ở nơi framework tìm thấy. Đừng thay file logging.properties của Tomcat rồi kết luận Logback đã đổi cấu hình.
+This is strictly a Logback example, not JULI syntax. If the app uses Logback, the config file and dependencies must be placed where the framework looks for them. Do not edit Tomcat's `logging.properties` and conclude Logback changed configuration.
 
-### 9.4. Khi nào nên thống nhất một backend?
+### 9.4. When Should Backends Be Unified?
 
-Nếu hệ thống thu log tập trung, có thể chọn:
+In a centralized log collection setup, you can choose:
 
-- Container JULI ghi log vòng đời Tomcat ra console.
-- Ứng dụng SLF4J/Logback ghi structured logs ra console.
-- Collector của node/pod thu stdout/stderr và gắn metadata.
+- Container JULI logs Tomcat lifecycle events to console.
+- Application SLF4J/Logback writes structured logs to console.
+- Node/pod collector reads stdout/stderr and attaches metadata.
 
-Không nhất thiết phải buộc Tomcat core JULI gửi qua SLF4J của một WAR. Core Tomcat và webapp có classloader khác nhau; coupling không đúng có thể gây classpath conflict, mất log khi undeploy hoặc logging loop.
+You do not need to force Tomcat core JULI to route through a WAR's SLF4J. Tomcat core and webapps use different classloaders; improper coupling can cause classpath conflicts, lost logs on undeploy, or logging loops.
 
-### 9.5. Cách xác định backend khi log “biến mất”
+### 9.5. How to Identify the Backend When Logs "Disappear"
 
-Hãy trả lời:
+Answer these questions:
 
-1. Code dùng JUL, SLF4J, Log4j 2 API hay System.out?
-2. WAR chứa provider/backend nào, và có warning provider conflict không?
-3. Logback/Log4j config hiệu lực ở đâu?
-4. Có bridge nào đổi đường đi của JUL records không?
-5. Appender/handler có ghi console hay file?
-6. Container process có thu stdout/stderr không?
-7. Có filter/sampling ở agent/collector khiến bản ghi không tới dashboard không?
+1. Does the code call JUL, SLF4J, Log4j 2 API, or `System.out`?
+2. Which provider/backend is packaged in the WAR, and are there provider conflict warnings?
+3. Where is the active Logback/Log4j config located?
+4. Is any bridge rerouting JUL records?
+5. Do appenders/handlers write to console or file?
+6. Does the container process capture stdout/stderr?
+7. Is an agent/collector filtering or sampling records before they reach the dashboard?
 
-Việc xác định được backend thường tiết kiệm nhiều thời gian hơn tăng vô điều kiện JULI level của toàn Tomcat.
+Identifying the backend usually saves far more time than unconditionally raising JULI levels across all of Tomcat.
 
-## 10. ServletContext.log và log của Host/Context
+## 10. `ServletContext.log` and Host/Context Logs
 
-Servlet API có phương thức ServletContext.log(String), cũng như overload nhận exception. Đây là cách một thành phần web application yêu cầu Servlet container ghi log theo cơ chế của nó.
+The Servlet API provides `ServletContext.log(String)` as well as an overload accepting an exception. This is how a web application component asks the Servlet container to log via the container's own mechanism.
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -636,42 +636,42 @@ public final class StartupReporter {
 }
 ~~~
 
-Trong Tomcat, sự kiện này thường được đưa qua logger của Context/Host trong JULI, có thể xuất hiện trong localhost.*.log hoặc destination đã cấu hình. Nó không nhất thiết vào cùng file mà OrderService dùng qua SLF4J.
+In Tomcat, this event typically routes through the Context/Host logger in JULI and may appear in `localhost.*.log` or the configured destination. It does not necessarily land in the same file where `OrderService` logs via SLF4J.
 
-### 10.1. Đường logger của Context
+### 10.1. Context Logger Path
 
-Ví dụ category trong một Tomcat Engine tên Catalina, Host localhost, Context /inventory:
+Example category in a Tomcat Engine named `Catalina`, Host `localhost`, Context `/inventory`:
 
 ~~~text
 org.apache.catalina.core.ContainerBase.[Catalina].[localhost].[/inventory]
 ~~~
 
-Đây là dạng tên logger theo container hierarchy, không phải path file. Với root Context, tên phần Context có thể khác; không tự suy logger name chỉ từ HTTP URL. Cần xác minh log category trong runtime đang dùng.
+This is a logger name following the container hierarchy, not a file path. For the root Context, the Context portion of the name may differ; do not infer the logger name solely from the HTTP URL. Verify the log category in your running environment.
 
-### 10.2. Không ghi thông tin nhạy cảm qua ServletContext.log
+### 10.2. Do Not Log Sensitive Information via `ServletContext.log`
 
-Nếu một ServletContextListener gặp SQLException:
+If a `ServletContextListener` encounters an `SQLException`:
 
 ~~~java
 try {
-    // Khởi tạo resource ứng dụng.
+    // Initialize application resources.
 } catch (RuntimeException error) {
     servletContext.log("Inventory startup failed", error);
     throw error;
 }
 ~~~
 
-Ghi lại exception có thể hữu ích, nhưng error message của JDBC/driver có thể chứa URL hoặc tham số nhạy cảm. Cần xem cả thông tin được đưa vào exception và chính sách hạn chế quyền truy cập file log. Không ghi password, bearer token hoặc raw request headers vào log để debug.
+Logging exceptions is helpful, but JDBC/driver error messages can contain URLs or sensitive parameters. Review both the information included in exceptions and policies restricting log file access. Never log passwords, bearer tokens, or raw request headers for debugging.
 
-### 10.3. Liveness không chứng minh Context đã startup
+### 10.3. Liveness Does Not Prove a Context Started
 
-Tomcat process có thể tiếp tục chạy và Connector vẫn nhận kết nối trong khi một Context khởi tạo lỗi. Khi ServletContext.log hoặc Catalina ghi startup failure, hãy tìm exception gốc trong đúng localhost/catalina/application logs, rồi kiểm tra readiness của endpoint ứng dụng. Không kết luận chỉ từ “Server startup in ... ms”.
+The Tomcat process can keep running and Connectors can continue accepting connections even when one Context failed to initialize. When `ServletContext.log` or Catalina logs a startup failure, locate the original exception in the relevant `localhost`/`catalina`/application logs, then verify application endpoint readiness. Never conclude success solely from `"Server startup in ... ms"`.
 
-## 11. AccessLogValve không được điều khiển bằng logging.properties
+## 11. `AccessLogValve` Is Not Controlled by `logging.properties`
 
-HTTP access log là nhật ký request/response ở mức container, thường ghi method, URL, response status, bytes, remote address và duration. Trong Tomcat, AccessLogValve là một Valve trong request-processing pipeline, **không phải một JULI Logger đơn thuần**.
+HTTP access logs record container-level requests/responses, typically including method, URL, response status, bytes, remote address, and duration. In Tomcat, `AccessLogValve` is a Valve in the request-processing pipeline, **not just a plain JULI Logger**.
 
-### 11.1. Ví dụ AccessLogValve
+### 11.1. `AccessLogValve` Example
 
 ~~~xml
 <Host name="localhost" appBase="webapps">
@@ -684,26 +684,26 @@ HTTP access log là nhật ký request/response ở mức container, thường g
 </Host>
 ~~~
 
-Ví dụ nằm bên trong Host trong server.xml hoặc cơ chế cấu hình được Tomcat hỗ trợ. Một số môi trường đặt AccessLogValve ở Context hoặc Engine. Phải xác nhận cấu hình đang hiệu lực, không tạo hai Valves cùng ghi một request nếu chỉ cần một access log.
+This example sits inside `Host` in `server.xml` or another Tomcat-supported configuration mechanism. Some environments place `AccessLogValve` on `Context` or `Engine`. Verify the active configuration and avoid adding two Valves logging the same request when only one access log is desired.
 
-### 11.2. Các pattern hay dùng
+### 11.2. Commonly Used Patterns
 
-| Pattern | Thông tin |
+| Pattern | Information |
 |---|---|
-| %h | Remote host/address theo ngữ nghĩa Valve và cấu hình proxy |
-| %a | Remote IP address |
-| %m | HTTP method |
-| %U | Requested URI path, không bao gồm query string |
-| %q | Query string (có nguy cơ chứa dữ liệu nhạy cảm) |
-| %s | HTTP status code |
-| %b | Bytes response không tính headers theo format |
-| %D | Thời gian xử lý request tính bằng millisecond trong Tomcat AccessLogValve |
-| %t | Timestamp của request theo pattern formatter |
-| %{X-Request-ID}i | Giá trị request header X-Request-ID nếu có |
+| `%h` | Remote host/address per Valve semantics and proxy config |
+| `%a` | Remote IP address |
+| `%m` | HTTP method |
+| `%U` | Requested URI path, excluding query string |
+| `%q` | Query string (risks containing sensitive data) |
+| `%s` | HTTP status code |
+| `%b` | Response bytes excluding headers per format |
+| `%D` | Request processing time (in milliseconds in older Tomcat 9; microseconds in Tomcat 10.1/11 — verify version) |
+| `%t` | Request timestamp per formatter pattern |
+| `%{X-Request-ID}i` | Value of the `X-Request-ID` request header if present |
 
-Không nhầm %D của Tomcat với %D trong format của công cụ khác; tên placeholder giống nhau không đảm bảo cùng đơn vị.
+Do not confuse `%D` in Tomcat with `%D` in other tools' formats; identical placeholders do not guarantee identical units.
 
-### 11.3. Ví dụ thêm request ID
+### 11.3. Example Adding a Request ID
 
 ~~~xml
 <Valve
@@ -714,68 +714,68 @@ Không nhầm %D của Tomcat với %D trong format của công cụ khác; tên
     pattern="%t %a &quot;%m %U&quot; %s %D %{X-Request-ID}i" />
 ~~~
 
-Nếu request đi qua proxy, chỉ tin request ID do một tầng ingress đáng tin cậy tạo hoặc chuẩn hóa. Header từ client trực tiếp có thể bị giả mạo, chèn dữ liệu log không mong muốn hoặc chứa chuỗi quá dài. Không đưa toàn bộ query string, Authorization header hoặc cookie vào access log nếu không có nhu cầu chính đáng và xử lý dữ liệu riêng tư.
+If requests pass through a proxy, trust only request IDs generated or sanitized by a trusted ingress layer. Client-supplied headers can be forged, inject unwanted log content, or contain overly long strings. Do not include full query strings, `Authorization` headers, or cookies in access logs without a justified need and privacy controls.
 
-### 11.4. Tác động của TLS termination và RemoteIpValve
+### 11.4. Impact of TLS Termination and `RemoteIpValve`
 
-Khi Nginx/LB đứng trước Tomcat, remote address mà Tomcat nhận có thể là IP proxy. Nếu hệ thống cần log client IP thực, phải thiết kế tin cậy forwarded headers qua RemoteIpValve hoặc cơ chế phù hợp. Không chỉ đổi pattern sang đọc X-Forwarded-For rồi coi mọi IP trong header là xác thực.
+When Nginx or a load balancer sits in front of Tomcat, the remote address Tomcat sees may be the proxy's IP. To log the real client IP, configure trusted forwarded headers via `RemoteIpValve` or an equivalent mechanism. Do not just change the pattern to read `X-Forwarded-For` and treat every IP in that header as authentic.
 
-### 11.5. File access log và JULI có rotation riêng
+### 11.5. Access Log Files and JULI Have Separate Rotation
 
-AccessLogValve có các thuộc tính như rotatable, fileDateFormat và retention tương ứng. Thay maxDays của AsyncFileHandler không tự kiểm soát vòng đời các file do AccessLogValve tạo. Khi lên kế hoạch disk capacity và log retention, phải tính **tất cả producer**: JULI, AccessLogValve, framework file appenders, stdout capture, GC và proxy logs.
+`AccessLogValve` has attributes such as `rotatable`, `fileDateFormat`, and corresponding retention options. Changing `maxDays` on `AsyncFileHandler` does not manage the lifecycle of files created by `AccessLogValve`. When planning disk capacity and log retention, account for **every producer**: JULI, `AccessLogValve`, framework file appenders, stdout capture, GC, and proxy logs.
 
-## 12. Console, catalina.out, Windows Service và container logging
+## 12. Console, `catalina.out`, Windows Service, and Container Logging
 
-Một sai lầm thường gặp là coi catalina.out là tên file JULI mặc định. Trong một số cách chạy Tomcat bằng script trên Unix, **catalina.out là file được shell redirect stdout/stderr**, còn các file catalina.YYYY-MM-DD.log do JULI FileHandler/AsyncFileHandler tạo.
+A common mistake is assuming `catalina.out` is the default JULI filename. In certain script-based Unix launches of Tomcat, **`catalina.out` is the file where the shell redirects stdout/stderr**, whereas `catalina.YYYY-MM-DD.log` files are created by JULI `FileHandler`/`AsyncFileHandler`.
 
-### 12.1. Bốn đường ghi phổ biến
+### 12.1. Four Common Output Paths
 
-| Cách vận hành | stdout/stderr có thể đi tới | File JULI có thể đi tới |
+| Launch Mode | Where stdout/stderr May Go | Where JULI Files May Go |
 |---|---|---|
-| catalina.sh start trên Unix | catalina.out theo script và env | CATALINA_BASE/logs |
-| catalina.sh run foreground | Terminal hoặc service supervisor | CATALINA_BASE/logs nếu có FileHandler |
-| Windows Service (procrun) | Service logging/stdout/stderr theo wrapper settings | CATALINA_BASE/logs nếu có FileHandler |
-| Docker/Kubernetes | Container runtime log stream | Volume/filesystem nếu JULI FileHandler còn bật |
+| `catalina.sh start` on Unix | `catalina.out` per script and env | `CATALINA_BASE/logs` |
+| `catalina.sh run` foreground | Terminal or service supervisor | `CATALINA_BASE/logs` if `FileHandler` enabled |
+| Windows Service (procrun) | Service logging/stdout/stderr per wrapper settings | `CATALINA_BASE/logs` if `FileHandler` enabled |
+| Docker/Kubernetes | Container runtime log stream | Volume/filesystem if JULI `FileHandler` still enabled |
 
-Đây là các mẫu thông thường; path và hành vi cuối phụ thuộc service wrapper, startup script và cấu hình của image. Đừng áp dụng hướng dẫn rotate catalina.out cho Kubernetes stdout một cách máy móc.
+These are typical patterns; exact paths and behavior depend on service wrappers, startup scripts, and image configurations. Do not mechanically apply `catalina.out` rotation guides to Kubernetes stdout.
 
-### 12.2. catalina.out không phải lúc nào cũng tự xoay
+### 12.2. `catalina.out` Does Not Always Auto-Rotate
 
-Nếu shell append stdout/stderr vào catalina.out, file có thể tăng liên tục. Thay AsyncFileHandler.maxDays không tự rotate nó. Có thể dùng cơ chế rotation ở OS/service manager, chuyển toàn bộ console ra journald hoặc collector, hoặc thay đổi launch mode để không duy trì file này; phải kiểm tra chính xác ai đang giữ file descriptor.
+When the shell appends stdout/stderr to `catalina.out`, the file can grow continuously. Changing `AsyncFileHandler.maxDays` will not rotate it. You can use OS/service-manager rotation, route all console output to journald or a collector, or change the launch mode to avoid maintaining this file; verify exactly who holds the file descriptor.
 
-Không xóa một file log lớn đang được process mở rồi giả định dung lượng đã được trả ngay. Trên Unix, process có thể tiếp tục ghi vào inode đã bị unlink đến khi đóng file descriptor. Sử dụng rotation/reopen hoặc restart theo cơ chế được hỗ trợ và theo dõi filesystem.
+Never delete a large log file currently held open by a process assuming disk space is reclaimed immediately. On Unix, the process keeps writing to the unlinked inode until the file descriptor closes. Use supported rotation/reopen or restart procedures and monitor the filesystem.
 
-### 12.3. Console và file có thể là bản sao của cùng event
+### 12.3. Console and File Can Be Copies of the Same Event
 
-Nếu root logger có cả ConsoleHandler và AsyncFileHandler, cùng một JUL record sẽ được đưa đến cả hai. Khi stdout cũng được capture vào catalina.out, người vận hành có thể thấy record ở catalina.out và catalina.YYYY-MM-DD.log. Đây là **hai đích xuất của cùng một sự kiện**, không chứng minh application thực thi nghiệp vụ hai lần.
+If the root logger attaches both `ConsoleHandler` and `AsyncFileHandler`, the same JUL record is delivered to both. When stdout is also captured into `catalina.out`, operators see the record in both `catalina.out` and `catalina.YYYY-MM-DD.log`. These are **two output destinations for the same event**, not proof that the application executed business logic twice.
 
-Muốn giảm duplicate, phải quyết định kiến trúc log:
+To reduce duplicates, decide on a logging architecture:
 
-- File-based logging được quản lý và rotate theo instance.
-- Console-first logging để runtime/collector thu một lần.
-- Hybrid có chủ đích cho một số nguồn đặc biệt.
+- Instance-managed and rotated file-based logging.
+- Console-first logging collected once by the runtime/collector.
+- Intentional hybrid for specific sources.
 
-Đừng xóa handler theo cảm tính nếu một hệ thống audit hoặc collector vẫn phụ thuộc vào file đó.
+Do not delete handlers arbitrarily if an audit system or collector still relies on that file.
 
-### 12.4. Container và tính bất biến
+### 12.4. Containers and Immutability
 
-Với Docker/Kubernetes:
+For Docker/Kubernetes:
 
-- Ưu tiên log stdout/stderr nếu platform đã có collector đáng tin cậy.
-- Nếu vẫn dùng file, phải mount vị trí ghi phù hợp và áp retention/size quota.
-- Không đưa log files vào image layer để giữ lại sau restart; dữ liệu runtime phải nằm đúng nơi do platform quản lý.
-- Kiểm tra service account không-root có quyền ghi đúng output path.
-- Gắn pod/container/namespace/deployment metadata ở collector, tránh hardcode tên pod trong code ứng dụng.
+- Prefer logging to stdout/stderr when the platform already provides a reliable collector.
+- If still writing files, mount an appropriate writable path and enforce retention/size quotas.
+- Never store log files inside the container image layer to persist across restarts; runtime data belongs in platform-managed storage.
+- Verify the non-root service account has write permissions to the target output path.
+- Attach pod/container/namespace/deployment metadata in the collector rather than hardcoding pod names in application code.
 
-Tomcat process không cần biết chi tiết mọi hệ thống quan sát bên ngoài. Quan trọng là nguồn log được phát ổn định, collector không mất bản ghi trong điều kiện bình thường và có quy trình ứng phó khi collector chậm.
+The Tomcat process does not need to know details of every external observability system. What matters is stable log emission, a collector that does not drop records under normal load, and an incident plan when the collector slows down.
 
-## 13. Rotation, retention, encoding và độ bền log
+## 13. Rotation, Retention, Encoding, and Log Durability
 
-Một cấu hình ghi file tốt phải trả lời bốn câu hỏi: file mới được tạo khi nào, file cũ được xóa lúc nào, định dạng/encoding là gì, và chuyện gì xảy ra khi filesystem không ghi được?
+A solid file-logging setup must answer four questions: when is a new file created, when is an old file deleted, what is the format/encoding, and what happens if the filesystem becomes unwritable?
 
-### 13.1. Rotation theo ngày
+### 13.1. Daily Rotation
 
-JULI FileHandler/AsyncFileHandler có thể tạo file theo ngày dựa trên prefix/suffix và chính sách rotatable:
+JULI `FileHandler`/`AsyncFileHandler` can create daily files based on `prefix`/`suffix` and `rotatable` settings:
 
 ~~~text
 logs/catalina.2026-11-27.log
@@ -783,97 +783,97 @@ logs/catalina.2026-11-28.log
 logs/localhost.2026-11-28.log
 ~~~
 
-Ví dụ trên là dạng tên thường gặp, không phải yêu cầu đúng từng ký tự ngày tháng cho mọi handler hoặc phiên bản. Nếu một handler được cấu hình prefix và suffix khác, tên file cũng khác.
+These are typical filename patterns, not a character-for-character requirement across all handlers or versions. If a handler uses a different `prefix` and `suffix`, filenames change accordingly.
 
-### 13.2. maxDays và retention end-to-end
+### 13.2. `maxDays` and End-to-End Retention
 
-Ví dụ:
+Example:
 
 ~~~properties
 1catalina.org.apache.juli.AsyncFileHandler.maxDays = 30
 ~~~
 
-Thuộc tính này thuộc JULI handler tương ứng. Nó không tự đặt retention cho:
+This property applies to that JULI handler. It does not set retention for:
 
-- AccessLogValve.
-- catalina.out do shell redirect.
-- File do Logback/Log4j2 tạo.
-- GC log do JVM tạo.
-- Logs đã được đẩy lên Elasticsearch, OpenSearch, Loki, Splunk hoặc cloud logging.
+- `AccessLogValve`.
+- `catalina.out` from shell redirection.
+- Files created by Logback/Log4j2.
+- GC logs created by the JVM.
+- Logs already shipped to Elasticsearch, OpenSearch, Loki, Splunk, or cloud logging.
 
-Nếu chính sách yêu cầu 90 ngày audit logs nhưng handler chỉ lưu 30 ngày local, cần tính cả retention tại collector và tính toàn vẹn của bản ghi; không suy log ở collector chắc chắn đã đến đầy đủ nếu chưa kiểm tra pipeline.
+If policy requires 90-day audit retention while the local handler keeps only 30 days, verify both collector retention and record integrity; do not assume logs in the collector arrived completely without inspecting the pipeline.
 
-### 13.3. Encoding và timezone
+### 13.3. Encoding and Timezones
 
-Nên dùng UTF-8 nhất quán để tiếng Việt, stack trace và ký tự quốc tế không bị sai. Với JULI:
+Use UTF-8 consistently so Vietnamese characters, stack traces, and international text are not corrupted. For JULI:
 
 ~~~properties
 1catalina.org.apache.juli.AsyncFileHandler.encoding = UTF-8
 ~~~
 
-Timestamp có thể được trình bày theo timezone của JVM/host hoặc formatter cụ thể. Nếu nhiều node ở nhiều vùng giờ, nên chuẩn hóa timestamp về UTC tại nguồn hoặc trong collector, đồng thời bảo toàn timezone offset và log event time.
+Timestamps may be rendered in the JVM/host timezone or per formatter settings. If nodes span multiple timezones, normalize timestamps to UTC at the source or in the collector while preserving timezone offsets and event timestamps.
 
-Không dùng timestamp text không có timezone như khóa duy nhất khi đối chiếu nhiều node. Dùng request ID/trace ID và nanosecond/millisecond timestamps nếu có, nhưng vẫn phải tính clock skew và các độ trễ truyền log.
+Never use timezone-less text timestamps as a unique ordering key across multiple nodes. Use request IDs/trace IDs and millisecond/nanosecond timestamps where available, while still accounting for clock skew and log shipping delays.
 
-### 13.4. Async log không bảo đảm persist trước khi request kết thúc
+### 13.4. Async Logs Do Not Guarantee Persistence Before a Request Ends
 
-Ghi log bất đồng bộ có thể có một khoảng chờ giữa việc ứng dụng tạo event và lúc byte được ghi vào file. Nếu JVM chết đột ngột, disk hỏng hoặc queue bão hòa, một số bản ghi mới nhất có thể chưa kịp được persist.
+Asynchronous logging introduces a window between when an event is created and when bytes are written to disk. If the JVM crashes abruptly, the disk fails, or the queue saturates, the most recent records may remain unpersisted.
 
-Đối với audit sự kiện quan trọng như giao dịch tài chính hoặc quản lý quyền, không coi một dòng INFO gửi tới async log handler là chứng cứ nghiệp vụ duy nhất. Các event cần tính toàn vẹn cao có thể cần lưu bằng transaction/outbox, audit service hoặc cơ chế durable riêng.
+For critical audit events such as financial transactions or permission changes, do not rely on an `INFO` line sent to an async log handler as the sole business evidence. High-integrity events may need transactional/outbox storage, an audit service, or a dedicated durable mechanism.
 
-### 13.5. Quản lý dung lượng
+### 13.5. Capacity Management
 
-Một ước lượng sơ bộ:
+A rough estimate:
 
 ~~~text
 Log bytes/day ≈ events/second × average_bytes/event × 86400
 
-Ví dụ minh họa:
+Illustrative example:
   100 events/s × 500 bytes/event × 86400
   = 4,320,000,000 bytes/day (~4.32 GB decimal/day)
 ~~~
 
-Đây chỉ tính log payload và không gồm JSON metadata, stack traces dài, file/collector overhead, retries, replication và compression. Khi bật FINE/FINER, events/second có thể tăng gấp nhiều lần; phải đo trước khi bật lâu.
+This counts only raw log payloads, excluding JSON metadata, long stack traces, file/collector overhead, retries, replication, and compression. Enabling `FINE`/`FINER` can multiply events/second many times over; measure before leaving it on for extended periods.
 
-### 13.6. Thất bại của logging cần được theo dõi
+### 13.6. Logging Failures Must Be Monitored
 
-Một hệ thống có thể mất log vì:
+A system can lose logs due to:
 
-- Disk đầy hoặc inode cạn.
-- Sai quyền directory.
-- File bị giữ bởi antivirus/Windows ACL.
-- Volume hoặc remote filesystem treo.
-- Collector không lấy được log.
-- Log formatting quá tốn CPU hoặc gây exception.
-- Async queue đầy hoặc JVM dừng không graceful.
+- Full disk or exhausted inodes.
+- Wrong directory permissions.
+- Files locked by antivirus/Windows ACLs.
+- Hung volumes or remote filesystems.
+- Collector failing to ingest logs.
+- Overly expensive log formatting or formatting exceptions.
+- Full async queues or ungraceful JVM shutdowns.
 
-Cần alert trên disk usage, log ingestion lag, error counts của collector và sự im lặng bất thường của một nguồn lẽ ra luôn có events. Nhưng đừng dùng “không có log ERROR” làm bằng chứng hệ thống khỏe; readiness, metrics và tracing vẫn cần thiết.
+Alert on disk usage, log ingestion lag, collector error counts, and unusual silence from a source that should consistently emit events. However, never use "no `ERROR` logs" as proof of system health; readiness checks, metrics, and tracing remain essential.
 
-## 14. Structured logging, correlation ID và quan sát end-to-end
+## 14. Structured Logging, Correlation IDs, and End-to-End Observability
 
-Khi một request đi qua Nginx, Tomcat, Servlet, JDBC và service phụ thuộc, chỉ ghi một dòng “NullPointerException” không đủ để liên kết các tầng.
+When a request traverses Nginx, Tomcat, Servlet, JDBC, and downstream services, logging a bare `"NullPointerException"` is insufficient to connect the layers.
 
-### 14.1. Một bộ trường tối thiểu
+### 14.1. A Minimal Set of Fields
 
-Một bản ghi ứng dụng nên có các trường phù hợp:
+An application log record should carry appropriate fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| timestamp và timezone | Xếp thứ tự sự kiện giữa các node |
-| severity | Phân nhóm theo INFO/WARNING/ERROR tương ứng |
-| service, environment, version | Biết ứng dụng, môi trường và artifact |
-| instance/pod/node | Phân biệt nguồn |
-| logger/category | Nguồn phát log |
-| requestId/traceId/spanId | Kết nối request và distributed trace |
-| operation/route | Biết thao tác nghiệp vụ, tránh đưa PII từ raw URL |
-| exception type | Nhóm lỗi và chuỗi nguyên nhân |
-| durationMs hoặc status | Phân tích độ trễ và kết quả |
+| timestamp and timezone | Order events across nodes |
+| severity | Group by `INFO`/`WARNING`/`ERROR` accordingly |
+| service, environment, version | Identify application, environment, and artifact |
+| instance/pod/node | Distinguish the source |
+| logger/category | Emitting log source |
+| requestId/traceId/spanId | Link requests and distributed traces |
+| operation/route | Identify business operation without leaking PII from raw URLs |
+| exception type | Group errors and cause chains |
+| durationMs or status | Analyze latency and outcomes |
 
-Không phải mọi bản ghi đều cần đủ tất cả trường. Startup logs chưa có request ID; background tasks nên dùng job ID. Đặt metadata ở collector cũng được, miễn chúng nhất quán và đáng tin cậy.
+Not every record needs all fields. Startup logs do not yet have a request ID; background tasks should use a job ID. Metadata can also be attached at the collector, provided it is consistent and trustworthy.
 
-### 14.2. Correlation ID qua proxy
+### 14.2. Correlation ID Through a Proxy
 
-Một proxy có thể tạo hoặc chuẩn hóa request ID và chuyển vào header:
+A proxy can generate or sanitize a request ID and forward it in a header:
 
 ~~~nginx
 location / {
@@ -883,66 +883,66 @@ location / {
 }
 ~~~
 
-Ứng dụng nhận header, validate độ dài/format, đưa request ID vào MDC/tracing context và ghi vào structured logs. Không dùng request ID làm dữ liệu authorization; client có thể cố giả mạo nếu proxy không chuẩn hóa header.
+The application reads the header, validates length/format, places the request ID into MDC/tracing context, and includes it in structured logs. Never use a request ID for authorization; clients could attempt spoofing if a proxy fails to sanitize the header.
 
-Với JUL thuần, không có MDC giống Logback mặc định. Có thể dùng LogRecord parameters hoặc ứng dụng/formatter riêng để gắn correlation context, nhưng phải cẩn thận với thread reuse và asynchronous execution. Một ThreadLocal chứa request ID cần được xóa ở cuối request; khi chuyển sang async executor, context không mặc nhiên được truyền qua.
+Plain JUL lacks a built-in MDC like Logback. You can use `LogRecord` parameters or a custom app/formatter to attach correlation context, taking care with thread reuse and asynchronous execution. A `ThreadLocal` holding a request ID must be cleared at the end of the request; when handing off to async executors, context does not propagate automatically.
 
-### 14.3. Structured JSON và JULI
+### 14.3. Structured JSON and JULI
 
-Tomcat OneLineFormatter không phải JSON formatter. Nếu hệ thống cần JSON:
+Tomcat's `OneLineFormatter` is not a JSON formatter. If your system requires JSON:
 
-- Ứng dụng có thể dùng Logback/Log4j2 JSON encoder.
-- Một custom JUL Formatter có thể tạo JSON nếu được triển khai và bảo trì đúng.
-- Collector có thể parse và enrich log text, nhưng multiline stack trace và thay đổi format cần xử lý.
+- Applications can use Logback/Log4j2 JSON encoders.
+- A custom JUL `Formatter` can produce JSON if properly implemented and maintained.
+- Collectors can parse and enrich text logs, though multiline stack traces and format changes require handling.
 
-Không biến thông điệp INFO bằng phép nối JSON thủ công ở nhiều Servlet thành một schema ổn định. Nếu chọn JSON logs, chuẩn hóa escaping, null values, timestamp, field naming và handling exception.
+Do not build a schema by manually concatenating JSON strings inside `INFO` messages across Servlets. When adopting JSON logs, standardize escaping, null handling, timestamps, field naming, and exception serialization.
 
-### 14.4. Access logs và application logs có thể dùng cùng request ID
+### 14.4. Access Logs and Application Logs Can Share the Same Request ID
 
-Ví dụ access log:
+Access log example:
 
 ~~~text
 2026-11-28T10:20:00Z GET /api/items 200 durationMs=31 requestId=a1b2c3
 ~~~
 
-Ví dụ ứng dụng:
+Application example:
 
 ~~~text
 2026-11-28T10:20:00Z INFO InventoryService itemsLoaded requestId=a1b2c3 count=10
 ~~~
 
-Cả hai là mẫu minh họa, không phải format mặc định. Khi hai bản ghi có cùng ID và timestamps hợp lý, người vận hành có thể thấy HTTP outcome tương ứng với logic ứng dụng. Tuy vậy, việc user có thể lặp lại request ID hoặc collector ingest trễ đòi hỏi thêm timestamp, instance ID và trace semantics phù hợp.
+Both are illustrative samples, not default formats. When two records share the same ID and reasonable timestamps, operators can tie HTTP outcomes to application logic. Still, potential client reuse of request IDs or collector ingest delays require also checking timestamps, instance IDs, and trace semantics.
 
-### 14.5. Metrics và tracing không thay log
+### 14.5. Metrics and Tracing Do Not Replace Logs
 
-| Công cụ | Câu hỏi phù hợp |
+| Tool | Best Suited Questions |
 |---|---|
-| Metrics | Có bao nhiêu lỗi, tốc độ tăng ra sao, p95/p99 latency thế nào? |
-| Traces | Request đi qua hop nào và thời gian bị giữ ở đâu? |
-| Logs | Exception/context cụ thể của một sự kiện là gì? |
-| Access logs | HTTP method/path/status/time của request nào? |
-| Audit trail | Ai thực hiện hành động đặc quyền, bằng cơ chế nào và kết quả gì? |
+| Metrics | How many errors occurred, what is the growth rate, what are p95/p99 latencies? |
+| Traces | Which hops did the request traverse and where was time spent? |
+| Logs | What is the specific exception/context of a single event? |
+| Access logs | Which HTTP method/path/status/time did a request have? |
+| Audit trail | Who performed a privileged action, via what mechanism, and with what outcome? |
 
-Không dùng FINEST logging toàn hệ thống để thay cho metrics của thread pool, DB connections hoặc Connector; làm vậy vừa tốn tài nguyên vừa khó truy vấn.
+Do not turn on system-wide `FINEST` logging as a substitute for thread pool, DB connection, or Connector metrics; it wastes resources and is hard to query.
 
-## 15. Bảo mật và quyền riêng tư trong logging
+## 15. Security and Privacy in Logging
 
-Log là dữ liệu có thể bị thu thập, sao chép, tìm kiếm và giữ lại lâu dài. Vì vậy, logging cần được xem là một đường xuất dữ liệu có rủi ro bảo mật riêng.
+Logs are data that can be collected, copied, searched, and retained for long periods. Therefore, treat logging as a data egress channel with its own security risks.
 
-### 15.1. Những dữ liệu không nên ghi thẳng
+### 15.1. Data That Should Never Be Logged Directly
 
-- Password, API token, OAuth bearer token, session cookie và private key.
-- Authorization headers hoặc raw HTTP request/response bodies chứa bí mật.
-- JDBC URL chứa credential hoặc các tham số nhạy cảm.
-- Số thẻ thanh toán, thông tin sức khỏe, dữ liệu cá nhân ngoài nhu cầu được phép.
-- Email, địa chỉ hoặc định danh cá nhân khi không có mục đích được phê duyệt.
-- Mọi biến môi trường/ConfigMap/secret mount in nguyên vẹn khi startup.
+- Passwords, API tokens, OAuth bearer tokens, session cookies, and private keys.
+- `Authorization` headers or raw HTTP request/response bodies containing secrets.
+- JDBC URLs containing credentials or sensitive parameters.
+- Payment card numbers, health records, or personal data beyond approved needs.
+- Emails, addresses, or personal identifiers when no approved purpose exists.
+- Full environment variables/ConfigMaps/secret mounts dumped verbatim on startup.
 
-Nếu exception chứa thông tin nhạy cảm trong message, việc gọi log(level, message, exception) vẫn có thể làm lộ dữ liệu qua stack trace. Cần thiết kế exception handling/exception sanitization ở đúng lớp, không chỉ mask một số pattern ở collector sau khi đã ghi file local.
+If an exception contains sensitive data in its message, calling `log(level, message, exception)` can still leak that data via the stack trace. Design exception handling and sanitization at the right layer rather than relying solely on collector regex masking after local files have already been written.
 
-### 15.2. Ghi parameter an toàn
+### 15.2. Logging Parameters Safely
 
-Ví dụ tốt hơn việc nối raw user input vào log:
+A safer example than concatenating raw user input into logs:
 
 ~~~java
 if (LOG.isLoggable(Level.INFO)) {
@@ -953,107 +953,107 @@ if (LOG.isLoggable(Level.INFO)) {
 }
 ~~~
 
-Ở ví dụ trên, giá trị importedCount không phải dữ liệu cá nhân. Nếu cần log một request identifier, giới hạn định dạng và độ dài. Đừng log raw request body chỉ vì cần biết một import có lỗi.
+Here `importedCount` is not personal data. If a request identifier must be logged, restrict its format and length. Never log raw request bodies just to see why an import failed.
 
-### 15.3. Log injection
+### 15.3. Log Injection
 
-Input từ client có thể chứa newline, ký tự điều khiển hoặc chuỗi giống header log. Nếu ứng dụng ghi raw input vào text logs, attacker có thể tạo những dòng giả mạo. Structured logging với escaping chuẩn và validation giúp giảm rủi ro, nhưng phải bảo vệ cả output từ proxy/access logs.
+Client input can contain newlines, control characters, or strings mimicking log headers. If an application writes raw input into text logs, attackers can forge fake log lines. Structured logging with proper escaping and validation mitigates this risk, and proxy/access log outputs must be protected as well.
 
-Không đưa raw query string vào access log chỉ để xem một tham số. Query có thể chứa token hoặc dữ liệu cá nhân do client/ứng dụng gắn sai chỗ. Hãy log route template hoặc mã lỗi nghiệp vụ đã chuẩn hóa.
+Do not include raw query strings in access logs just to inspect one parameter. Queries may carry tokens or personal data placed improperly by clients or apps. Log normalized route templates or business error codes instead.
 
-### 15.4. Phân quyền đọc và lưu giữ
+### 15.4. Read Permissions and Retention
 
-Tách quyền:
+Separate privileges:
 
-- Service account ghi log local đúng directory.
-- Operator đọc những log cần cho sự cố trong phạm vi trách nhiệm.
-- Security/audit team truy cập audit events theo nhu cầu và pháp lý.
-- Người dùng ứng dụng không được đọc log file qua URL/DefaultServlet.
-- Collector có quyền đọc tối thiểu, giao tiếp có mã hóa và audit truy cập.
+- The service account writes local logs to its designated directory.
+- Operators read logs needed for incidents within their scope of responsibility.
+- Security/audit teams access audit events per policy and legal requirements.
+- Application end users cannot read log files via URLs/`DefaultServlet`.
+- Collectors use least-privilege read access, encrypted transport, and access auditing.
 
-Cần đặt retention theo loại log và chính sách tổ chức, không chỉ theo dung lượng ổ đĩa. Khi xóa bản local, xác nhận collector/backup có chính sách phù hợp. Một exception log có thể chứa thông tin giao dịch cần bảo vệ tương đương với dữ liệu nguồn.
+Set retention according to log category and organizational policy, not merely remaining disk capacity. When deleting local copies, verify collector/backup retention aligns. An exception log can contain transaction details requiring protection equivalent to the source data.
 
-## 16. Troubleshooting: không thấy log, log trùng hoặc log quá lớn
+## 16. Troubleshooting: Missing Logs, Duplicate Logs, or Excessive Log Volume
 
-Một sự cố logging thường có nhiều nguyên nhân. Bảng dưới đây giúp phân biệt những lớp cần kiểm tra.
+A logging issue often has multiple causes. The table below helps isolate which layers to inspect.
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 |---|---|---|
-| Đặt logger FINE nhưng không thấy FINE | Handler vẫn INFO, logger name sai, không có event FINE | Cả logger và handler levels, category thực tế |
-| Không thấy log khi startup Tomcat | Sửa sai CATALINA_BASE, config file chưa được nạp hoặc service wrapper thu console khác | JVM system properties, process owner, launch mode |
-| Catalina log có, localhost log trống | Logger/handler của Host chưa được gắn hoặc không có event | ContainerBase category, handler routing |
-| Application Logback DEBUG không thay đổi | Đang sửa JULI thay vì Logback | App logging backend và config thực tế |
-| Thấy cùng sự kiện hai lần | useParentHandlers, ConsoleHandler+FileHandler, collector thu cả console/file | Source logger, destinations, IDs |
-| File JULI không được tạo | Sai directory, permission, disk full, handler chưa khởi tạo/gắn | ACL, disk, startup handler errors |
-| catalina.out tăng không dừng | stdout/stderr shell redirection, không thuộc AsyncFileHandler retention | Service startup script và log rotation |
-| 404/500 có access log nhưng không có exception | Proxy trả status, app logging backend riêng hoặc code xử lý lỗi im lặng | Proxy vs Tomcat status, Logback/Servlet log |
-| Không có request nào trong Tomcat | Request bị proxy/WAF chặn trước | Proxy access/error logs, upstream fields |
-| Log nhiều sau redeploy | Logger/handler hoặc background thread của app cũ chưa giải phóng | Classloader leaks, thread names, duplicated appenders |
-| Rất nhiều FINEST logs | Một package level quá rộng, handler ALL, log debug chưa rollback | Diff logging.properties, runtime logger levels |
-| Chỉ một pod không có log | Config drift, disk/volume/collector hoặc service account khác | So sánh config/collector metadata theo pod |
-| Log có ký tự tiếng Việt lỗi | Encoding khác nhau giữa handler/file reader/collector | UTF-8 ở nguồn và pipeline |
-| Timestamp log lệch | JVM timezone khác nhau, clock skew hoặc collector parse sai | Timezone offset, NTP, formatter |
-| Stack trace bị tách thành nhiều events | Collector multiline parsing không tương thích | Appender format và ingestion rules |
+| Logger set to `FINE` but no `FINE` visible | Handler still at `INFO`, wrong logger name, no `FINE` event emitted | Both logger and handler levels, actual category |
+| No logs during Tomcat startup | Edited wrong `CATALINA_BASE`, config file not loaded, or service wrapper captures console elsewhere | JVM system properties, process owner, launch mode |
+| `catalina` log exists, `localhost` log empty | Host logger/handler not attached or no matching events | `ContainerBase` category, handler routing |
+| Application Logback `DEBUG` unchanged | Editing JULI instead of Logback | App logging backend and effective config |
+| Same event seen twice | `useParentHandlers`, `ConsoleHandler`+`FileHandler`, collector ingesting both console and file | Source logger, destinations, IDs |
+| JULI file not created | Wrong directory, permissions, disk full, handler not initialized/attached | ACLs, disk, startup handler errors |
+| `catalina.out` grows endlessly | Shell stdout/stderr redirection, outside `AsyncFileHandler` retention | Service startup script and log rotation |
+| 404/500 in access log with no exception | Proxy returned status, app uses different backend, or code swallows error | Proxy vs. Tomcat status, Logback/Servlet logs |
+| No requests visible in Tomcat | Request blocked earlier by proxy/WAF | Proxy access/error logs, upstream fields |
+| Heavy logs after redeploy | Old app's loggers/handlers or background threads not released | Classloader leaks, thread names, duplicated appenders |
+| Huge volume of `FINEST` logs | Broad package level, handler `ALL`, debug level never rolled back | Diff `logging.properties`, runtime logger levels |
+| Only one pod lacks logs | Config drift, disk/volume/collector or service account difference | Compare config/collector metadata across pods |
+| Corrupted Vietnamese characters in logs | Encoding mismatch across handler/file reader/collector | UTF-8 at source and pipeline |
+| Skewed log timestamps | Different JVM timezones, clock skew, or collector parsing error | Timezone offset, NTP, formatter |
+| Stack trace split into multiple events | Incompatible collector multiline parsing | Appender format and ingestion rules |
 
-### 16.1. Kiểm tra tên logger có đúng không
+### 16.1. Verify the Exact Logger Name
 
-Một developer có thể ghi:
+A developer might write:
 
 ~~~java
 Logger.getLogger("com.example.inventory.order");
 ~~~
 
-nhưng cấu hình:
+while configuring:
 
 ~~~properties
 com.example.inventory.orders.level = FINE
 ~~~
 
-Một chữ s khác nhau khiến category mong muốn không được cấu hình. Hãy lấy đúng logger name từ source/config/runtime, đừng suy từ tên controller hoặc URL.
+A single extra `s` prevents the intended category from being configured. Always get the exact logger name from source/config/runtime instead of guessing from controller names or URLs.
 
-### 16.2. Handler INFO chặn logger FINE
+### 16.2. `INFO` Handler Blocking a `FINE` Logger
 
 ~~~properties
 com.example.inventory.level = FINE
 java.util.logging.ConsoleHandler.level = INFO
 ~~~
 
-Ngưỡng ConsoleHandler INFO vẫn lọc FINE. Nếu mục tiêu là quan sát trên console, đổi **cả** handler tương ứng tới FINE trong cửa sổ điều tra:
+`ConsoleHandler`'s `INFO` threshold still filters out `FINE`. If the goal is observing on console during the investigation window, set the corresponding handler to `FINE` **as well**:
 
 ~~~properties
 java.util.logging.ConsoleHandler.level = FINE
 ~~~
 
-Nhưng chỉ làm trên instance đủ dung lượng/tài nguyên. Nếu root handler có nhiều nguồn, mức FINE ở handler có thể mở cửa cho các nguồn FINE khác đã được bật trước đó.
+Do this only on instances with sufficient disk/resource headroom. If a root handler serves multiple sources, lowering the handler to `FINE` can open the floodgates for other loggers already set to `FINE`.
 
-### 16.3. File có nhưng không có bản ghi
+### 16.3. File Exists, but Has No Matching Records
 
-Sự tồn tại của catalina.YYYY-MM-DD.log không chứng minh category cần quan sát đang đi tới handler Catalina. Logger có thể dùng handler riêng, useParentHandlers=false, Filter riêng hoặc backend hoàn toàn khác.
+The presence of `catalina.YYYY-MM-DD.log` does not prove the category you care about goes to the Catalina handler. That logger may use a separate handler, `useParentHandlers=false`, a custom `Filter`, or an entirely different backend.
 
-Nên tạo một sự kiện có biết trước logger name, mức INFO và request ID trong staging, rồi đối chiếu:
+Emit a known test event with a known logger name, `INFO` level, and request ID in staging, then trace:
 
-1. Sự kiện có được code thực thi?
-2. Logger có chấp nhận mức đó?
-3. Handler nào được gắn?
-4. Handler có chấp nhận mức đó?
-5. Formatter/file permission có gây lỗi?
-6. Collector có ingest và index record?
+1. Did the code actually execute the log call?
+2. Does the logger accept that level?
+3. Which handlers are attached?
+4. Do those handlers accept that level?
+5. Are formatter or file permissions throwing errors?
+6. Is the collector ingesting and indexing the record?
 
-### 16.4. Lỗi quyền file và filesystem
+### 16.4. File Permission and Filesystem Errors
 
-Khi file handler không mở được đường dẫn, lỗi thường được ghi ra stderr hoặc error manager của logging subsystem. Kiểm tra:
+When a file handler fails to open its target path, errors are usually printed to stderr or the logging subsystem's error manager. Check:
 
-- CATALINA_BASE/logs có tồn tại và service account có quyền ghi?
-- Filesystem có hết dung lượng hoặc quota không?
-- Đường dẫn có nằm trên volume mount đúng node không?
-- Có process khác giữ file khiến Windows không mở được?
-- Trong container read-only root filesystem, log path có writable mount không?
+- Does `CATALINA_BASE/logs` exist and can the service account write to it?
+- Is the filesystem out of space or quota?
+- Is the path on the expected node volume mount?
+- Is another process locking the file on Windows?
+- In a container with a read-only root filesystem, is the log path on a writable mount?
 
-Không khắc phục bằng cách cấp quyền ghi toàn bộ CATALINA_BASE hoặc chạy JVM dưới root. Chỉ cấp quyền vào directory log cần thiết và xử lý nguyên nhân cụ thể.
+Never fix this by granting write permissions to all of `CATALINA_BASE` or running the JVM as `root`. Grant write access strictly to the required log directory and address the root cause.
 
-### 16.5. Bản ghi trùng ở nhiều nơi
+### 16.5. Duplicate Records Across Multiple Locations
 
-Một record có thể xuất hiện ở:
+A single record may appear in:
 
 ~~~text
 catalina.2026-11-28.log
@@ -1061,82 +1061,82 @@ catalina.out
 central-log-index
 ~~~
 
-Đây có thể là một record được gửi tới file và console, rồi collector thu console; central index có thể thu thêm file một lần nữa. Không có cơ sở khẳng định code thực thi ba lần.
+This can be one record sent to both file and console, with the collector reading console and the central index also ingesting the file. That is no basis to claim the code executed three times.
 
-So sánh timestamp, thread, logger name, request ID, stack trace và đường collector. Nếu nguồn trùng, điều chỉnh chiến lược thu nhận trước khi dùng log counts làm số liệu lỗi nghiệp vụ.
+Compare timestamps, threads, logger names, request IDs, stack traces, and collector paths. If duplicates occur, adjust the collection strategy before using log counts as business error metrics.
 
-## 17. Quy trình chẩn đoán một lỗi Tomcat bằng nhiều nguồn log
+## 17. Procedure for Diagnosing a Tomcat Error Across Multiple Log Sources
 
-Giả sử sau deploy Inventory, một endpoint trả HTTP 500 trong khi Tomcat vẫn mở cổng. Cách điều tra:
+Suppose after deploying Inventory, an endpoint returns HTTP 500 while Tomcat keeps listening on its port. Investigation flow:
 
 ~~~mermaid
 flowchart TD
-    A[Client nhận HTTP 500] --> B[Kiểm tra proxy/access log]
-    B --> C{Request đã tới Tomcat?}
-    C -->|Không| D[Proxy/WAF/ingress log và rule]
-    C -->|Có| E[Tomcat access log: URL/status/time]
-    E --> F[Tomcat Catalina/localhost log]
-    F --> G{Có exception không?}
-    G -->|Có| H[Đọc exception gốc và thời điểm deploy]
-    G -->|Không| I[Application backend Logback/JUL khác]
-    H --> J[Correlation với request ID và dependency]
+    A[Client receives HTTP 500] --> B[Check proxy/access logs]
+    B --> C{Did request reach Tomcat?}
+    C -->|No| D[Proxy/WAF/ingress logs and rules]
+    C -->|Yes| E[Tomcat access log: URL/status/time]
+    E --> F[Tomcat Catalina/localhost logs]
+    F --> G{Exception present?}
+    G -->|Yes| H[Read root exception and deploy timestamp]
+    G -->|No| I[App backend Logback/other JUL]
+    H --> J[Correlate with request ID and dependencies]
     I --> J
-    J --> K[Phân loại root cause và sửa đúng tầng]
+    J --> K[Classify root cause and fix right layer]
 ~~~
 
-### 17.1. Bước 1: xác định request và version
+### 17.1. Step 1: Identify the Request and Versions
 
-Ghi:
+Record:
 
-- Thời điểm lỗi với timezone.
-- URL template và HTTP method, không sao chép raw credentials.
-- Client status, request ID hoặc trace ID.
-- Backend node/pod, Context path và artifact version.
-- Tomcat/JDK và proxy version khi có thay đổi gần đây.
+- Timestamp of the error with timezone.
+- URL template and HTTP method, without copying raw credentials.
+- Client status, request ID, or trace ID.
+- Backend node/pod, Context path, and artifact version.
+- Tomcat/JDK and proxy versions if recently changed.
 
-### 17.2. Bước 2: đọc access log
+### 17.2. Step 2: Read the Access Log
 
-Kiểm tra request đã tới đúng Tomcat Host/Context hay bị upstream chặn. Nếu access log có 500 và duration 30.000 ms, kết hợp với proxy timings để xác định timeout hay exception.
+Confirm whether the request reached the right Tomcat Host/Context or was blocked upstream. If the access log shows 500 and a 30,000 ms duration, cross-check proxy timings to distinguish timeout from exception.
 
-Không mặc định HTTP 500 luôn tạo SEVERE log; application có thể chủ động trả status 500 sau khi bắt exception và chỉ log WARNING, hoặc hoàn toàn không log. Đây là thiếu observability cần xử lý ở code/config, không phải lỗi riêng của JULI.
+Never assume HTTP 500 always creates a `SEVERE` log; an application can catch an exception, return 500, and log only `WARNING`—or nothing at all. That is an observability gap to fix in application code/config, not a JULI defect.
 
-### 17.3. Bước 3: đọc Catalina và localhost logs
+### 17.3. Step 3: Read Catalina and localhost Logs
 
-Với một Context startup failure, tìm exception đầu tiên trong chuỗi, không chỉ dòng tóm tắt “one or more listeners failed to start”. Nếu hiện tượng chỉ xảy ra trên một node, so sánh Context XML, JDBC driver, certificate, port và resource của node đó.
+For a Context startup failure, find the **first** exception in the chain, not just the summary line `"one or more listeners failed to start"`. If it happens on only one node, compare Context XML, JDBC drivers, certificates, ports, and resources on that node.
 
-### 17.4. Bước 4: tìm log ứng dụng
+### 17.4. Step 4: Check Application Logs
 
-Nếu ứng dụng dùng Logback/SLF4J, tìm trong appender destination. Đọc stack trace kèm request ID, không chỉ tìm từ khóa ERROR toàn hệ thống. Nếu lỗi chỉ xuất hiện ở FINE khi reproduce, bật category tương ứng có thời hạn.
+If the application uses Logback/SLF4J, look in its appender destination. Read stack traces alongside the request ID rather than grepping `ERROR` across the whole system. If the bug only appears at `FINE` when reproduced, enable the specific category for a bounded duration.
 
-### 17.5. Bước 5: liên kết dependency
+### 17.5. Step 5: Correlate Dependencies
 
-Nếu lỗi do DataSource/JNDI:
+If the error involves `DataSource`/JNDI:
 
-- NameNotFoundException: ưu tiên kiểm tra naming resource và Context.
-- Pool acquisition timeout: xem pool active/waiters và connection leaks.
-- JDBC authentication/network error: xem DB credential, TLS và connectivity.
+- `NameNotFoundException`: check naming resources and Context first.
+- Pool acquisition timeout: check active/waiting pool connections and connection leaks.
+- JDBC authentication/network error: check DB credentials, TLS, and network connectivity.
 
-Không tăng FINEST cho toàn container để xử lý lỗi JNDI nếu đã có exception cụ thể chỉ ra ResourceLink hoặc driver bị thiếu.
+Do not raise the entire container to `FINEST` for a JNDI error when a specific exception already points to a missing `ResourceLink` or driver.
 
-### 17.6. Bước 6: giữ bằng chứng và rollback chẩn đoán
+### 17.6. Step 6: Preserve Evidence and Roll Back Diagnostics
 
-Ghi lại logger categories đã tăng, thời điểm bật/tắt, log volume, log collection path và bản cấu hình baseline. Khi root cause được xác định, hoàn nguyên mức FINE/FINER và xác minh lượng log trở lại bình thường. Không để một điều tra kết thúc nhưng mức DEBUG vẫn bật cho tới lần deploy sau.
+Record which logger categories were raised, start/end times, log volume, collection paths, and baseline config. Once the root cause is identified, revert `FINE`/`FINER` levels and verify log volume returns to normal. Never close an investigation leaving `DEBUG` enabled until the next deploy.
 
-## 18. Bài thực hành: tách log của Inventory và kiểm tra mức FINE
+## 18. Lab Exercise: Separating Inventory Logs and Testing `FINE`
 
-Bài thực hành dành cho **local hoặc staging**. Không yêu cầu xuất secret, mở cổng debug hoặc chạy tải trên production.
+This lab is for **local or staging** only. Do not expose secrets, open debug ports, or generate load in production.
 
-### 18.1. Chuẩn bị
+### 18.1. Preparation
 
-Giả định:
+Assumptions:
 
-- Tomcat 10.1 standalone có CATALINA_BASE rõ ràng.
-- WAR Inventory có một Servlet hoặc service dùng java.util.logging.
-- Có quyền đọc/sửa cấu hình và restart/redeploy ở staging.
-- Log directory có quyền ghi và còn dung lượng.
-- Có bản copy cấu hình ban đầu để rollback.
+- Standalone Tomcat 10.1 with an explicit `CATALINA_BASE`.
+- The Inventory WAR includes a Servlet or service using `java.util.logging`.
+- You have permission to read/edit config and restart/redeploy in staging.
+- The log directory is writable with sufficient free space.
+- You have a backup of the initial configuration for rollback.
 
-### 18.2. Code tạo sự kiện có thể kiểm chứng
+### 18.2. Code Emitting Verifiable Events
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -1166,245 +1166,237 @@ public class LogTestServlet extends HttpServlet {
 }
 ~~~
 
-Đây chỉ là servlet chẩn đoán. Hãy bảo vệ route bằng authentication/network policy hoặc chỉ đóng gói trong artifact staging, rồi **loại bỏ trước khi phát hành production**. Không để một endpoint bất kỳ từ Internet có thể tạo log không giới hạn để gây DoS/log injection.
+This is strictly a diagnostic servlet. Protect the route with authentication/network policies or package it only in staging artifacts, and **remove it before production release**. Never leave an arbitrary Internet-accessible endpoint capable of generating unbounded logs (DoS/log injection risk).
 
-### 18.3. Baseline INFO
+### 18.3. `INFO` Baseline
 
-Trong logging.properties của ứng dụng hoặc instance tương ứng:
+In the application or instance `logging.properties`:
 
 ~~~properties
 com.example.inventory.diagnostics.level = INFO
 ~~~
 
-Đảm bảo handler nhận INFO và được gắn đúng logger/ancestor. Gọi endpoint một lần:
+Ensure the handler accepts `INFO` and is attached to the logger or an ancestor. Call the endpoint once:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/inventory/diagnostics/log-test
 ~~~
 
-Kỳ vọng: thấy INFO và WARNING; không thấy FINE nếu level của logger hiện là INFO. Nếu không thấy cả INFO, phải kiểm tra route, backend, handler và destination.
+Expected: `INFO` and `WARNING` appear; `FINE` does not appear if the logger level is `INFO`. If even `INFO` is missing, check route, backend, handler, and destination.
 
-### 18.4. Bật FINE có thời hạn
+### 18.4. Time-Boxed `FINE` Activation
 
-Trong môi trường đã kiểm soát:
+In a controlled environment:
 
 ~~~properties
 com.example.inventory.diagnostics.level = FINE
 1inventory.org.apache.juli.AsyncFileHandler.level = FINE
 ~~~
 
-Chỉ dùng 1inventory nếu đó chính xác là handler được định nghĩa và gắn với logger. Nếu dùng ConsoleHandler, cấu hình handler ấy ở FINE. Sau reload/redeploy/restart **theo cơ chế thực tế** của cấu hình, gọi endpoint một lần, tìm cả ba marker và xác minh file/container stream.
+Use `1inventory` only if that is the exact handler defined and bound to the logger. If using `ConsoleHandler`, set that handler to `FINE` instead. After reloading/redeploying/restarting **via the actual supported mechanism**, invoke the endpoint once, locate all three markers, and verify the file/container stream.
 
-### 18.5. Thử inheritance và duplication
+### 18.5. Testing Inheritance and Duplication
 
-Chỉnh logger con có file handler riêng và useParentHandlers=false, kiểm tra một marker chỉ ghi ở nơi dự kiến. Sau đó thử bật propagation trong staging để hiểu vì sao một event có thể đi tới cả logger riêng và root handler.
+Give the child logger its own file handler with `useParentHandlers=false` and verify a marker writes only to the expected destination. Then test enabling propagation in staging to see why an event can reach both the dedicated logger handler and the root handler.
 
-Không đo số lần servlet được gọi bằng cách đếm thô số dòng text trong các log destinations khác nhau, nhất là khi console/file được collector thu trùng.
+Never measure servlet invocation counts by crudely counting text lines across different log destinations, especially when console and files are ingested twice by collectors.
 
-### 18.6. Test lỗi ghi file có kiểm soát
+### 18.6. Controlled File-Write Failure Test
 
-Không cố làm đầy đĩa hoặc chmod sai production. Trên staging, có thể xác minh cấu hình với một log directory riêng, không tồn tại hoặc không có quyền ghi được tạo trong môi trường thử; quan sát handler error và phục hồi đường dẫn đúng. Mục tiêu là biết nơi tìm lỗi của chính logging subsystem.
+Do not try to fill a disk or break permissions in production. In staging, you can test pointing a dedicated config to a non-existent or non-writable log directory created for the test; observe handler errors and restore the valid path. The goal is knowing where the logging subsystem reports its own errors.
 
-### 18.7. Hoàn nguyên và kiểm tra
+### 18.7. Rollback and Verification
 
-1. Khôi phục logger về INFO.
-2. Khôi phục handler level về baseline.
-3. Kiểm tra INFO/WARNING vẫn được ghi.
-4. Loại endpoint test khỏi artifact được phát hành hoặc chỉ cho staging.
-5. Xóa/retire log chứa dữ liệu thử theo retention policy, không xóa dữ liệu cần audit.
-6. Ghi nhận đường đi log và thời điểm thay đổi.
+1. Revert the logger back to `INFO`.
+2. Revert the handler level back to baseline.
+3. Confirm `INFO`/`WARNING` still write properly.
+4. Remove the test endpoint from release artifacts or restrict it to staging.
+5. Delete/retire logs containing test data per retention policy without deleting audit data.
+6. Record log paths and change timestamps.
 
-## 19. Case study: chuẩn hóa logging trên cụm Inventory
+## 19. Case Study: Standardizing Logging on the Inventory Cluster
 
-Giả sử dịch vụ Inventory chạy ba Tomcat nodes sau Nginx. Ứng dụng dùng SLF4J/Logback, còn Tomcat core dùng JULI. Cụm có collector thu stdout/stderr và index trung tâm.
+Suppose the Inventory service runs three Tomcat nodes behind Nginx. The application uses SLF4J/Logback while Tomcat core uses JULI. The cluster has a collector capturing stdout/stderr into a central index.
 
-Ban đầu đội vận hành gặp:
+Initially, the operations team encountered:
 
-- Một node có catalina.out tăng đến hàng chục GB.
-- Cùng exception xuất hiện hai lần trong dashboard.
-- Khi bật org.apache.catalina.level=FINE, log ứng dụng Spring không tăng.
-- Ứng dụng đôi lúc trả 503 nhưng chỉ tìm thấy access log, không có exception trong catalina.log.
-- Một node không có localhost.log sau đợt rollout.
+- One node had `catalina.out` grow to tens of GB.
+- The same exception appeared twice in dashboards.
+- Enabling `org.apache.catalina.level=FINE` did not increase Spring application logs.
+- The app occasionally returned 503 with access logs present, but no exception in `catalina.log`.
+- One node had no `localhost.log` after a rollout.
 
-### 19.1. Xác định nguồn sự kiện
+### 19.1. Identifying Event Sources
 
-Mô hình thực tế cần được lập thành bảng:
+The actual model must be tabulated:
 
-| Nguồn | Logger/backend | Output dự kiến | Collector |
+| Source | Logger/Backend | Expected Output | Collector |
 |---|---|---|---|
-| Tomcat Catalina | JULI | ConsoleHandler | Container stdout/stderr |
-| ServletContext.log | JULI/Context | Console hoặc localhost handler theo chính sách | Container collector |
-| InventoryService | SLF4J + Logback | Logback ConsoleAppender | Container collector |
-| Tomcat access log | AccessLogValve | File hoặc cơ chế tập trung đã cấu hình | Agent phụ trách access log |
+| Tomcat Catalina | JULI | `ConsoleHandler` | Container stdout/stderr |
+| `ServletContext.log` | JULI/Context | Console or `localhost` handler per policy | Container collector |
+| `InventoryService` | SLF4J + Logback | Logback `ConsoleAppender` | Container collector |
+| Tomcat access log | `AccessLogValve` | File or configured central pipeline | Access log agent |
 | Nginx | Nginx logging | Proxy access/error logs | Proxy collector |
 
-Đây là **thiết kế mục tiêu minh họa**, không phải mặc định của mọi Tomcat image. Nếu tổ chức cần giữ file Catalina/localhost cục bộ để tra cứu khi collector mất kết nối, có thể duy trì file + console có chủ đích và cấu hình deduplication/retention tương ứng.
+This is an **illustrative target design**, not the default of every Tomcat image. If the organization needs local `Catalina`/`localhost` files for troubleshooting when the collector disconnects, you can intentionally maintain file + console and configure deduplication/retention accordingly.
 
-### 19.2. Xử lý catalina.out tăng dung lượng
+### 19.2. Resolving `catalina.out` Growth
 
-Đội vận hành xác định catalina.out đến từ shell redirect stdout/stderr của một node chạy startup script cũ, trong khi các node mới thu trực tiếp container logs. Giải pháp phù hợp là thống nhất launch mode và cơ chế rotation hoặc collector, **không** chỉ giảm AsyncFileHandler.maxDays.
+The operations team found `catalina.out` came from shell stdout/stderr redirection on one node running an older startup script, whereas newer nodes captured container logs directly. The proper fix was standardizing the launch mode and rotation/collection mechanism—**not** just reducing `AsyncFileHandler.maxDays`.
 
-Sau thay đổi, kiểm tra:
+After the change, verify:
 
-- File cũ có còn được process giữ descriptor không?
-- stderr và startup errors vẫn được thu không?
-- Lỗi trước khi JULI khởi tạo có còn nhìn thấy không?
-- Disk usage và collector ingestion có ổn định không?
+- Is any process still holding a descriptor to the old file?
+- Are stderr and startup errors still captured?
+- Are errors occurring before JULI initialization still visible?
+- Are disk usage and collector ingestion stable?
 
-### 19.3. Xử lý duplicate logging
+### 19.3. Resolving Duplicate Logging
 
-Một record có thể đi qua JULI ConsoleHandler, được shell ghi vào catalina.out, đồng thời JULI FileHandler ghi catalina.YYYY-MM-DD.log; agent thu cả file lẫn stdout. Phương án giảm trùng là chỉ định **một pipeline chính** cho mỗi nguồn và loại bỏ input trùng trong collector.
+A record went through JULI `ConsoleHandler` (written by the shell to `catalina.out`) while JULI `FileHandler` wrote `catalina.YYYY-MM-DD.log`; the agent collected both the file and stdout. To eliminate duplicates, designate **one primary pipeline** per source and remove duplicate inputs from the collector.
 
-Nếu vẫn cần hai đích, dùng event ID/correlation ID và ghi rõ nguồn nào được dùng để tính metrics sự cố. Không xóa toàn bộ file log khi chưa đánh giá yêu cầu phục hồi/audit.
+If two destinations remain necessary, use event IDs/correlation IDs and document which source drives incident error metrics. Never wipe all log files without evaluating recovery/audit requirements.
 
-### 19.4. Xử lý Spring log không nhận FINE
+### 19.4. Resolving Spring Logs Ignoring `FINE`
 
-InventoryService dùng SLF4J + Logback, nên mức DEBUG của nó được điều khiển bởi Logback hoặc cấu hình Spring logging. JULI FINE cho org.apache.catalina không quyết định Logback DEBUG.
+`InventoryService` uses SLF4J + Logback, so its `DEBUG` level is controlled by Logback or Spring logging config. JULI `FINE` on `org.apache.catalina` does not control Logback `DEBUG`.
 
-Thay đổi tốt hơn:
+Better change:
 
 ~~~xml
 <logger name="com.example.inventory.repository" level="DEBUG" />
 ~~~
 
-Đoạn trên nằm trong Logback configuration của ứng dụng, không nằm trong Tomcat logging.properties. Bật theo category cụ thể, có thời hạn, dùng formatter/appender và collector đã kiểm soát.
+Place this in the application's Logback configuration, not Tomcat's `logging.properties`. Enable on specific categories for a limited time, using controlled formatters/appenders and collectors.
 
-### 19.5. Xử lý 503 nhưng không có exception trong Catalina
+### 19.5. Resolving 503 with No Exception in Catalina
 
-Đội vận hành đối chiếu request ID giữa Nginx, Tomcat AccessLogValve và Inventory Logback. Nếu 503 được application trả chủ động khi JDBC pool chạm giới hạn, app có thể không ghi SEVERE trong Catalina. Sửa observability bằng structured warning có mã lỗi, dependency/pool metrics và trace, không nhất thiết cần bật FINEST của Tomcat.
+The team correlated request IDs across Nginx, Tomcat `AccessLogValve`, and Inventory Logback. If the app proactively returns 503 when the JDBC pool hits its limit, it may not emit `SEVERE` in Catalina. Fix observability via structured warnings with error codes, dependency/pool metrics, and traces—rather than turning on Tomcat `FINEST`.
 
-### 19.6. Xử lý node không có localhost.log
+### 19.6. Resolving Missing `localhost.log` on One Node
 
-Kiểm tra node còn chạy cùng logging.properties không, handler localhost có được khai báo/gắn không, directory writable không, và có event nào đi tới logger Host/Context không. Nếu deployment chuyển sang console-only theo thiết kế thì file localhost.log không xuất hiện có thể hoàn toàn bình thường; điều cần xác nhận là **event của Context vẫn được thu ở nơi dự kiến**.
+Check whether that node still runs the same `logging.properties`, whether the `localhost` handler is declared/attached, whether the directory is writable, and whether any events reached the Host/Context logger. If the deployment intentionally moved to console-only, having no `localhost.log` is completely normal; what must be verified is that **Context events are still captured at the intended destination**.
 
-## 20. Áp dụng thay đổi logging.properties và rollback
+## 20. Applying `logging.properties` Changes and Rollback
 
-Không có một cách áp dụng cấu hình duy nhất cho mọi kiểu deployment. Với standalone Tomcat, JULI được khởi tạo sớm từ cấu hình logging; trong nhiều quy trình, việc chỉnh logging.properties cho container rồi **rolling restart** là cách dễ tái lập và dễ xác nhận nhất. Với per-webapp config, redeploy/restart Context có thể đủ tùy nơi file được nạp và cách triển khai.
+There is no single way to apply config changes across all deployment types. For standalone Tomcat, JULI initializes early from logging config; in many workflows, editing container `logging.properties` followed by a **rolling restart** is the most reproducible and verifiable method. For per-webapp configs, redeploying/restarting the Context may suffice depending on where the file is loaded and how deployment is structured.
 
-### 20.1. Dynamic logger level không đồng nghĩa reload toàn file
+### 20.1. Dynamic Logger Levels Are Not Full File Reloads
 
-JUL API có thể đổi level của một Logger object tại runtime nếu code/operator có quyền, nhưng:
+The JUL API can change a `Logger` object's level at runtime if code/operators have permissions, but:
 
-- Sự thay đổi có thể chỉ tồn tại tới lần restart tiếp theo.
-- Handler level có thể vẫn chặn record.
-- Runtime logger có thể thuộc classloader/context khác với dự kiến.
-- Việc reload toàn bộ LogManager configuration có thể đóng/tạo lại handlers và tác động toàn instance.
+- The change may survive only until the next restart.
+- The handler level may still block records.
+- The runtime logger may belong to a different classloader/context than assumed.
+- Reloading the entire `LogManager` configuration can close/recreate handlers and impact the whole instance.
 
-Không hướng dẫn gọi LogManager.readConfiguration trực tiếp từ một HTTP endpoint công khai. Nếu cần cơ chế đổi level động, hãy dùng management plane đã được bảo vệ, xác định đúng backend và ghi audit, sau đó đồng bộ lại cấu hình nguồn để tránh drift.
+Never expose `LogManager.readConfiguration` from a public HTTP endpoint. If dynamic level changes are required, use a secured management plane, target the exact backend, audit the change, and synchronize source configuration afterward to prevent drift.
 
-### 20.2. Một quy trình production
+### 20.2. A Production Change Procedure
 
-1. Ghi baseline JULI config, service startup flags, Logback/Log4j config và output destinations.
-2. Chọn category cần đổi và mức tối thiểu đủ quan sát.
-3. Kiểm tra handler route, volume dự kiến và disk/collector capacity.
-4. Chuẩn bị cấu hình mới dưới version control hoặc configuration management.
-5. Kiểm thử trên staging bằng marker log INFO/FINE/WARNING và điều kiện lỗi thực tế.
-6. Áp dụng ở một instance canary; restart/redeploy đúng phạm vi được cho phép.
-7. Kiểm tra startup errors, application readiness, log xuất hiện đúng nơi, không trùng vô chủ đích.
-8. Quan sát log events/sec, file size, CPU, memory, I/O, collector lag và 5xx rate.
-9. Rollout dần phần còn lại khi đạt điều kiện.
-10. Hoàn nguyên mức chi tiết và config tạm sau incident, lưu lại bằng chứng.
+1. Capture baseline JULI config, service startup flags, Logback/Log4j configs, and output destinations.
+2. Select target categories and the minimum level needed for observation.
+3. Verify handler routing, expected volume, and disk/collector capacity.
+4. Prepare the new configuration under version control or configuration management.
+5. Test in staging using `INFO`/`FINE`/`WARNING` markers and realistic failure conditions.
+6. Apply to a canary instance; restart/redeploy within approved scope.
+7. Check startup errors, application readiness, logs reaching the right sink, and absence of unintended duplicates.
+8. Monitor log events/sec, file sizes, CPU, memory, I/O, collector lag, and 5xx rates.
+9. Roll out gradually to remaining nodes once healthy.
+10. Revert diagnostic verbosity and temporary configs after the incident, preserving evidence.
 
-### 20.3. Rollback phải bao gồm service manager
+### 20.3. Rollback Must Include the Service Manager
 
-Nếu thay cả logging.properties và launch mode (catalina.sh run, Windows Service, systemd hoặc container entrypoint), rollback không chỉ là khôi phục file properties. Nó còn cần phục hồi JVM options, service wrapper stdout/stderr routing, mounts và collector inputs. Sau rollback, xác nhận log của startup trước khi Context lên cũng được thu, vì loại log này rất quan trọng khi ứng dụng không start.
+If both `logging.properties` and launch mode (`catalina.sh run`, Windows Service, systemd, or container entrypoint) changed, rollback is not just restoring the properties file. It also requires restoring JVM options, service wrapper stdout/stderr routing, mounts, and collector inputs. After rollback, confirm startup logs emitted before Context startup are still captured, as they are vital when an app fails to boot.
 
-### 20.4. Không tắt log để “sửa” tình trạng đĩa đầy
+### 20.4. Do Not Disable Logs to "Fix" a Full Disk
 
-Trong incident disk full, giảm DEBUG volume có thể là biện pháp giảm tải ngay lập tức, nhưng cần đồng thời kiểm tra rotation/retention, file descriptors, collector, container writable layer và ứng dụng spam log bất thường. Tắt toàn bộ JULI hoặc chuyển root OFF có thể khiến người vận hành mất chính tín hiệu cần để xử lý sự cố.
+During a disk-full incident, trimming `DEBUG` volume can provide immediate relief, while simultaneously checking rotation/retention, file descriptors, collectors, container writable layers, and runaway log spam. Turning off all JULI logging or setting root to `OFF` blinds operators to the exact signals needed to resolve the outage.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Mistakes
 
-**“logging.properties là file duy nhất quyết định mọi log trong JVM.”** Sai. Application có thể dùng Logback/Log4j 2, JVM có GC logs, proxy có access log, và stdout/stderr do process supervisor thu.
+**"logging.properties is the only file controlling all logs in the JVM."** False. Applications may use Logback/Log4j 2, the JVM has GC logs, proxies have access logs, and process supervisors capture stdout/stderr.
 
-**“FINE trong JUL là DEBUG keyword tương đương của mọi thư viện.”** Chỉ gần nghĩa; framework backend và bridge quyết định.
+**"FINE in JUL is the exact DEBUG keyword for every library."** Only roughly equivalent; the framework backend and bridges govern actual behavior.
 
-**“Tăng logger lên FINE chắc chắn thấy thêm log.”** Handler có thể ở INFO, backend sai, Filter chặn hoặc code không phát FINE.
+**"Raising a logger to FINE guarantees more logs appear."** The handler may stay at `INFO`, the backend may be different, a `Filter` may block it, or the code may not emit `FINE`.
 
-**“Mọi file catalina.* và localhost.* đều được tạo dù không có sự kiện.”** Handler routing, config và output path quyết định, không thể suy file bắt buộc tồn tại.
+**"All catalina.* and localhost.* files are created even with no events."** Handler routing, config, and output paths determine creation; never assume files must exist.
 
-**“Đặt level của parent logger INFO sẽ loại toàn bộ FINE từ child.”** Effective level và propagation tới parent handler có semantics khác nhau; parent handler level mới là cổng lọc ở đích.
+**"Setting the parent logger level to INFO blocks all FINE from children."** Effective level and propagation to parent handlers have different semantics; the parent handler's level is the destination gate.
 
-**“Log xuất hiện hai lần chứng minh request được xử lý hai lần.”** Có thể do ConsoleHandler, FileHandler, parent handlers hoặc collector ingest trùng.
+**"Logs appearing twice proves a request ran twice."** It can result from `ConsoleHandler`, `FileHandler`, parent handlers, or duplicate collector ingestion.
 
-**“maxDays của JULI xoay và xóa catalina.out.”** catalina.out có thể đến từ stdout shell redirection, cần rotation riêng.
+**"JULI maxDays rotates and deletes catalina.out."** `catalina.out` typically comes from shell stdout redirection and needs separate rotation.
 
-**“AccessLogValve cũng đọc mức FINE trong logging.properties.”** Access log request được cấu hình bằng Valve hoặc hệ thống proxy, không phải JULI level.
+**"AccessLogValve also reads FINE from logging.properties."** HTTP request access logging is configured via Valve or proxy settings, not JULI levels.
 
-**“OneLineFormatter tự bảo đảm không có multiline.”** Stack traces hoặc message có newline vẫn cần collector multiline handling.
+**"OneLineFormatter guarantees no multiline records."** Stack traces or messages containing newlines still require multiline handling in collectors.
 
-**“Đưa raw request body vào DEBUG là an toàn vì chỉ operator thấy.”** Logs có nhiều bản sao và retention dài; token, password và dữ liệu cá nhân vẫn phải được hạn chế.
+**"Putting raw request bodies into DEBUG is safe because only operators see it."** Logs are copied and retained long-term; tokens, passwords, and personal data must still be excluded.
 
-**“Thay file logging.properties đang chạy tự có hiệu lực.”** Không được giả định như vậy; cách reload phụ thuộc LogManager, classloader và launch mode.
+**"Editing a running logging.properties takes effect automatically."** Never assume that; reload behavior depends on `LogManager`, classloaders, and launch mode.
 
-**“Tomcat process còn chạy thì mọi Context đã ghi startup success.”** Có thể một Context fail nhưng Tomcat vẫn phục vụ webapp khác; phải đọc đúng Host/Context log và readiness.
+**"If the Tomcat process is running, every Context logged startup success."** One Context can fail while Tomcat still serves other webapps; check the exact Host/Context logs and readiness.
 
-**“Không có ERROR log nghĩa là hệ thống không có lỗi.”** Logger/filter/backend/collector có thể đang loại record, hoặc ứng dụng trả lỗi mà không log.
+**"Zero ERROR logs means the system has no errors."** Loggers/filters/backends/collectors may be dropping records, or the app may return errors without logging.
 
-## 22. Checklist vận hành logging cho Tomcat
+## 22. Tomcat Logging Operations Checklist
 
-### 22.1. Kiến trúc và phạm vi
+### 22.1. Architecture and Scope
 
-- [ ] Biết chính xác Tomcat/JDK version, CATALINA_BASE và JVM LogManager property.
-- [ ] Phân biệt Catalina/localhost/Manager logs, access logs, app logs và stdout/stderr.
-- [ ] Biết app dùng JUL, SLF4J/Logback, Log4j 2 hay cầu nối.
-- [ ] Có bản đồ logger/handler/appender → file/console/collector.
-- [ ] Mỗi webapp cần cấu hình JULI riêng hay backend riêng đã được quyết định rõ.
-- [ ] Không có logging bridge vòng lặp hoặc provider conflict.
+- [ ] Know exact Tomcat/JDK versions, `CATALINA_BASE`, and JVM `LogManager` property.
+- [ ] Distinguish Catalina/localhost/Manager logs, access logs, app logs, and stdout/stderr.
+- [ ] Know whether apps use JUL, SLF4J/Logback, Log4j 2, or bridges.
+- [ ] Maintain a map from loggers/handlers/appenders → files/console/collectors.
+- [ ] Decide clearly whether each webapp uses per-app JULI or its own backend.
+- [ ] Verify no logging bridge loops or provider conflicts exist.
 
-### 22.2. Logger, handler và level
+### 22.2. Loggers, Handlers, and Levels
 
-- [ ] Logger categories đặt đúng tên, đúng phạm vi.
-- [ ] Effective logger level và handler level đều đã được xác minh.
-- [ ] useParentHandlers/propagation có chủ đích, tránh duplicate.
-- [ ] handlers, .handlers và logger-specific handlers được khai báo/gắn đúng.
-- [ ] FileHandler/AsyncFileHandler có directory, prefix, formatter, encoding phù hợp.
-- [ ] Không còn FINE/FINER/FINEST bất thường sau incident.
-- [ ] Có cách tạo marker log để xác minh cấu hình hiệu lực ở staging.
+- [ ] Logger categories are named accurately with proper scope.
+- [ ] Both effective logger levels and handler levels are verified.
+- [ ] `useParentHandlers`/propagation is intentional, avoiding unintended duplicates.
+- [ ] `handlers`, `.handlers`, and logger-specific handlers are properly declared and bound.
+- [ ] `FileHandler`/`AsyncFileHandler` have valid `directory`, `prefix`, `formatter`, and `encoding`.
+- [ ] No leftover `FINE`/`FINER`/`FINEST` levels remain after incidents.
+- [ ] A mechanism exists to emit marker logs to verify effective config in staging.
 
-### 22.3. File, console, retention
+### 22.3. Files, Console, Retention
 
-- [ ] Service account có quyền ghi đúng directory, không cần root.
-- [ ] catalina.out, JULI files, access logs và framework logs có rotation riêng phù hợp.
-- [ ] Retention local/collector/backup đáp ứng policy, không bị xóa sớm hoặc giữ quá lâu.
-- [ ] Disk usage, inode/quota, collector ingestion lag và dropped events được giám sát.
-- [ ] UTF-8, timezone/UTC và xử lý multiline exception nhất quán.
-- [ ] Container stdout/stderr được thu đúng; không có duplicate inputs không chủ ý.
-- [ ] Có cách truy cập startup error ngay cả khi Context không start.
+- [ ] The service account has write access to the right directory without needing `root`.
+- [ ] `catalina.out`, JULI files, access logs, and framework logs each have appropriate rotation.
+- [ ] Local/collector/backup retention meets policy without premature deletion or unbounded growth.
+- [ ] Disk usage, inodes/quotas, collector ingestion lag, and dropped events are monitored.
+- [ ] UTF-8, timezones/UTC, and multiline exception handling are consistent.
+- [ ] Container stdout/stderr are collected properly without unintended duplicate inputs.
+- [ ] Startup errors remain accessible even if a Context fails to start.
 
-### 22.4. Dữ liệu nhạy cảm và correlation
+### 22.4. Sensitive Data and Correlation
 
-- [ ] Không log password, Authorization, token, cookies hoặc private key.
-- [ ] Query, user input và error messages được kiểm tra log injection/PII.
-- [ ] Request ID/trace ID được tạo hoặc chuẩn hóa tại ingress tin cậy.
-- [ ] Correlation ID tồn tại giữa access log, app log và tracing khi có request.
-- [ ] Quyền truy cập local files và centralized logs được giới hạn/audit.
-- [ ] Log retention đáp ứng chính sách pháp lý và riêng tư.
+- [ ] Passwords, `Authorization`, tokens, cookies, and private keys are never logged.
+- [ ] Queries, user input, and error messages are checked for log injection/PII.
+- [ ] Request IDs/trace IDs are generated or sanitized at trusted ingress.
+- [ ] Correlation IDs link access logs, application logs, and tracing for requests.
+- [ ] Access to local files and centralized logs is restricted and audited.
+- [ ] Log retention complies with legal and privacy policies.
 
-### 22.5. Thay đổi production
+### 22.5. Production Changes
 
-- [ ] Đã backup/diff cấu hình gốc và xác định file có hiệu lực.
-- [ ] Đã test logger level, handler route và output trên staging.
-- [ ] Cách áp dụng thay đổi (restart/redeploy/dynamic level) được ghi rõ.
-- [ ] Có canary và chỉ số theo dõi log events/sec, CPU, disk, 4xx/5xx, readiness.
-- [ ] Có rollback config, service flags và collector inputs.
-- [ ] Không còn endpoint tạo log test hoặc diagnostic logging dư thừa trên production.
+- [ ] Original configs are backed up/diffed and effective files verified.
+- [ ] Logger levels, handler routing, and outputs are tested in staging.
+- [ ] Change application method (restart/redeploy/dynamic level) is documented.
+- [ ] Canary rollout monitors log events/sec, CPU, disk, 4xx/5xx, and readiness.
+- [ ] Rollback covers config, service flags, and collector inputs.
+- [ ] No diagnostic log-test endpoints or excess debug logging remain in production.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, ClassLoaderLogManager, logging.properties, per-webapp configuration, console và application logging.
-- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): AccessLogValve, request log patterns, RemoteIpValve và logging ở request pipeline.
-- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): ranh giới Common/Webapp classloaders và ứng dụng logging.
-- [Apache Tomcat 10.1 — Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/index.html): tài liệu theo từng component và phiên bản.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): quyền quản lý và bảo vệ thông tin nhạy cảm.
-- [Java SE — java.util.logging Overview](https://docs.oracle.com/en/java/javase/21/docs/api/java.logging/java/util/logging/package-summary.html): Logger, Level, Handler, Formatter và log records.
-- [Java SE — Logger API](https://docs.oracle.com/en/java/javase/21/docs/api/java.logging/java/util/logging/Logger.html): log levels, parent handlers và Logger methods.
-- [Java SE — LogManager API](https://docs.oracle.com/en/java/javase/21/docs/api/java.logging/java/util/logging/LogManager.html): cấu hình LogManager và handler initialization.
-- [SLF4J Manual](https://www.slf4j.org/manual.html): facade và providers/bindings của ứng dụng.
-- [Logback Manual](https://logback.qos.ch/manual/index.html): logger levels, appenders, formatters và cấu hình ứng dụng.
-- [Log4j 2 Manual](https://logging.apache.org/log4j/2.x/manual/index.html): API/backend, configuration và appenders.
-- [Nginx HTTP Log Module](https://nginx.org/en/docs/http/ngx_http_log_module.html): log_format và access_log ở reverse proxy.
-
-Các ví dụ được định hướng cho standalone Apache Tomcat 10.1 và JDK tương thích; nhiều đường dẫn, tên handler, formatter và cách thu console có thể khác theo bản Tomcat/JDK và cách đóng gói. Cần đối chiếu chính tài liệu của phiên bản đang chạy, config file có hiệu lực và backend logging của từng WAR trước khi thay production.
-
-**Kết luận:** logging.properties là trung tâm cấu hình **JULI** trong Tomcat, nhưng không phải là cấu hình duy nhất của mọi log. Để kiểm soát log đúng, cần nối chính xác **Logger → Level → Handler → Formatter → destination**, hiểu kế thừa và useParentHandlers, phân biệt JULI với framework logging và AccessLogValve, rồi quản lý rotation, volume, bảo mật, correlation và vòng đời cấu hình. Một thay đổi logging chỉ đạt khi có thể tái hiện bản ghi ở đúng nơi, đúng mức chi tiết và đúng chi phí, đồng thời có phương án hoàn nguyên an toàn.
+- [Apache Tomcat 10.1 — Logging](https://tomcat.apache.org/tomcat-10.1-doc/logging.html): JULI, `ClassLoaderLogManager`, `logging.properties`, per-webapp configuration, console, and application logging.
+- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `AccessLogValve`, request log patterns, `RemoteIpValve`, and request-pipeline logging.
+- [Apache Tomcat 10.1 — Class Loader How-To](https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html): Common/Webapp classloader boundaries and application logging.
+- [Apache Tomcat 10.1 — Configuration Reference](https://tomcat.apache.org/tomcat-10.1-doc/config/index.html): component- and version-specific documentation.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): administrative permissions and protecting sensitive information.
+- [Java SE — java.util.logging Overview](https://docs.oracle.com/en/java/javase/21/docs/api/java.logging/java/util/logging/package-summary.html): `Logger`, `Level`, `Handler`, `Formatter`, and log records.
+- [Java SE — Logger API](https://docs.oracle.com/en/java/javase/21/docs/api/java.logging/java/util/logging/Logger.html): log levels, parent handlers, and `Logger` methods.
+- [Java SE — LogManager API](https://docs.oracle.com/en/java/javase/21/docs/api/java.logging/java/util/logging/LogManager.html): `LogManager` configuration and handler initialization.

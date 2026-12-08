@@ -1,357 +1,357 @@
-# Tránh dùng chỉ số để xếp hạng cá nhân hoặc ép tăng khối lượng đầu ra
+# Avoiding Using Metrics to Rank Individuals or Force Higher Output Volume
 
-Một nhóm phát triển phần mềm đang cố cải thiện tốc độ giao sản phẩm. Quản lý bắt đầu xuất báo cáo hằng tuần gồm **số commit, story points hoàn thành, số bug đóng và số pull request của từng lập trình viên**, rồi xếp hạng người cao nhất. Ban đầu các con số đều tăng. Sau vài Sprint, Developers chia nhỏ commit để được đếm nhiều hơn; người phụ trách hạng mục khó bị đánh giá thấp; ít ai chủ động hỗ trợ đồng đội vì thời gian pairing không hiện trên bảng; người kiểm thử ngại báo lỗi vì điều đó khiến báo cáo trông xấu. Khách hàng vẫn phải chờ lâu hơn và lỗi sau phát hành tăng.
+A software team wants to speed up delivery. A manager starts publishing a weekly report listing **commits, completed story points, closed bugs, and pull requests per developer**, ranking the top scorer. Initially, all numbers climb. Within a few Sprints, Developers split commits smaller just to raise counts; owners of hard items score poorly; few teammates offer pairing because pairing hours disappear from the table; testers hesitate to file bugs because it makes reports look bad. Customers still wait longer and post-release defects rise.
 
-Đây là nghịch lý thường gặp khi **biến thước đo thành mục tiêu thưởng phạt**. Một chỉ số được tạo ra để nhìn thấy vấn đề có thể mất giá trị khi mọi người bị buộc phải tối ưu chính con số ấy. Trong Agile, mục đích của đo lường không phải chứng minh ai “bận nhất”, mà là **tạo bằng chứng để nhóm hiểu dòng công việc, chất lượng và kết quả người dùng, sau đó lựa chọn cải tiến phù hợp**.
+This is the classic paradox of **turning measurements into reward-and-punishment targets**. A metric built to expose problems loses value once people are forced to optimize that number itself. In Agile, measurement is not meant to prove who looks "busiest," but to **generate evidence helping the team understand workflow, quality, and user outcomes, then select appropriate improvements**.
 
-Bài thuộc chương **Đo lường Agile** của module **AGILE_DEVELOPMENT**. Những khái niệm như user story, Product Backlog, Scrum, Kanban, XP, phản hồi sớm và giao Increment đều liên quan tới cách đọc số liệu. Nội dung tập trung vào việc **không dùng chỉ số để xếp hạng cá nhân hoặc ép tăng đầu ra**, đồng thời trình bày cách sử dụng dữ liệu có trách nhiệm ở cấp nhóm và hệ thống.
+This lesson belongs to the **Agile Metrics** chapter of the **AGILE_DEVELOPMENT** module. Concepts such as user stories, Product Backlog, Scrum, Kanban, XP, early feedback, and shipping Increments all connect to how data should be read. The focus is **avoiding using metrics to rank individuals or force output volume**, while showing how to use data responsibly at team and system levels.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **mục đích học hỏi và cải tiến** của các chỉ số Agile.
-2. Phân biệt **activity, output, flow, quality, outcome và impact**, nhận ra giới hạn của từng nhóm.
-3. Phân tích vì sao **story points, velocity, số commit, số dòng mã, số bug đóng hoặc số PR** không phải thước đo năng suất cá nhân đáng tin.
-4. Mô tả các hiện tượng **làm đẹp số liệu, tối ưu cục bộ, mất hợp tác và che giấu rủi ro** khi chỉ số bị biến thành KPI ép buộc.
-5. Đọc đúng **WIP, throughput, work item age, cycle time**, phân phối thời gian hoàn tất và những điều kiện của dự báo.
-6. Kết hợp chỉ số dòng công việc với **chất lượng, giá trị người dùng, độ tin cậy và nhịp làm việc bền vững**.
-7. Thiết kế một chỉ số có **câu hỏi ra quyết định, định nghĩa tính, nguồn dữ liệu, giới hạn, người sử dụng và cách chống lạm dụng**.
-8. Trao đổi về hiệu quả làm việc cá nhân dựa trên **bối cảnh, đóng góp và phản hồi đa chiều** thay vì bảng xếp hạng máy móc.
-9. Xây dựng thử nghiệm cải tiến nhỏ và đánh giá cả kết quả mong muốn lẫn tác dụng phụ.
+1. Explain the **learning and improvement purpose** of Agile metrics.
+2. Distinguish **activity, output, flow, quality, outcome, and impact**, noting each category's limits.
+3. Analyze why **story points, velocity, commit counts, lines of code, closed bugs, or PR counts** are not reliable measures of individual productivity.
+4. Describe **metric gaming, local optimization, eroding collaboration, and hidden risk** when metrics become coercive KPIs.
+5. Properly read **WIP, throughput, work item age, cycle time**, completion distributions, and forecasting conditions.
+6. Combine flow metrics with **quality, user value, reliability, and sustainable pace**.
+7. Design a metric specifying **decision question, formula, data sources, limits, users, and anti-abuse rules**.
+8. Discuss individual performance using **context, contributions, and multi-angle feedback** instead of mechanical rankings.
+9. Build small improvement trials evaluating both intended outcomes and side effects.
 
-## 2. Câu hỏi đầu tiên: đo để quyết định điều gì?
+## 2. First Question: Measuring to Decide What?
 
-Một dashboard có thể chứa hàng chục biểu đồ nhưng vẫn vô dụng nếu không giúp nhóm đưa ra quyết định. Trước khi chọn chỉ số, hãy hoàn thành câu:
+A dashboard can hold dozens of charts yet stay useless if it drives no decisions. Before picking a metric, complete the sentence:
 
-> **“Chúng ta muốn biết ______ để có thể quyết định ______.”**
+> **"We want to know ______ so that we can decide ______."**
 
-Ví dụ:
+Examples:
 
-| Câu hỏi muốn trả lời | Chỉ số hoặc bằng chứng hữu ích | Quyết định có thể đưa ra |
+| Question to answer | Useful metric or evidence | Decision it can inform |
 | --- | --- | --- |
-| Vì sao PBI thường không đạt Done trong Sprint? | Work item age, thời gian chờ, lý do blocked, DoD | Giới hạn WIP, cải thiện review hoặc test sớm |
-| Học viên có đăng ký workshop thành công hơn không? | Tỷ lệ hoàn tất hợp lệ, phản hồi người dùng, ticket hỗ trợ | Giữ, sửa hoặc bỏ một thay đổi giao diện |
-| Lỗi có bị phát hiện quá muộn không? | Loại lỗi, thời điểm phát hiện, lỗi lọt sau release | Bổ sung test đúng tầng, tăng phản hồi CI |
-| Dự báo giao hàng có đáng tin không? | Phân phối cycle time, throughput lịch sử, biến động khối lượng | Chọn phạm vi và mức cam kết phù hợp |
-| Nhóm đang quá tải ở đâu? | WIP, số việc bị ngắt, queue time, phản hồi về tập trung | Ngừng mở thêm việc, xử lý nút thắt |
-| Một thay đổi có làm hệ thống kém ổn định? | Error rate, độ trễ, sự cố, dữ liệu nghiệp vụ | Dừng mở rộng, rollback khi an toàn, sửa lỗi |
+| Why do PBIs often miss Done inside a Sprint? | Work item age, wait times, blocker reasons, DoD | Limit WIP, improve reviews or earlier testing |
+| Are learners enrolling in workshops more smoothly? | Valid completion rate, user feedback, support tickets | Keep, revise, or drop a UI change |
+| Are bugs caught too late? | Bug types, detection stage, post-release escapes | Add tests at the right layer, speed up CI feedback |
+| Is the delivery forecast trustworthy? | Cycle time distribution, historical throughput, volume variance | Pick suitable scope and commitment levels |
+| Where is the team overloaded? | WIP, interrupts, queue times, focus feedback | Stop starting new work, clear bottlenecks |
+| Did a change destabilize the system? | Error rate, latency, incidents, business data checks | Halt rollout, roll back safely, fix bug |
 
-Nếu không biết ai sẽ dùng chỉ số để ra quyết định, nên cân nhắc **không thu thêm dữ liệu chỉ để “có đủ KPI”**. Thu thập cũng có chi phí: triển khai, bảo trì, quyền riêng tư, diễn giải và khả năng người khác sử dụng sai.
+If nobody knows who will act on a metric, consider **not collecting extra data just to "have full KPIs."** Collection has real costs: implementation, maintenance, privacy, interpretation, and misuse risk.
 
-### 2.1. Chỉ số là tín hiệu, không phải kết luận
+### 2.1. Metrics Are Signals, Not Verdicts
 
-**Cycle time tăng** có thể do hàng đợi review dài, một item phức tạp, vấn đề môi trường hoặc nhóm đang chủ động xử lý rủi ro quan trọng. Con số cho biết **cần điều tra**, không tự nói ai làm việc kém.
+**Rising cycle time** can reflect long review queues, a complex item, environment trouble, or tackling an essential risk. The number signals **investigate**, not who worked poorly.
 
-**Lỗi được báo tăng** có thể là chất lượng giảm, hoặc kiểm thử đã phát hiện được vấn đề trước khi tới người dùng. Cần nhìn **mức độ, thời điểm, phạm vi và lỗi lọt**, không tự động kết luận người tìm được nhiều lỗi là người “gây cản trở”.
+**Rising reported bugs** may mean falling quality, or that testing caught defects before users saw them. Check **severity, timing, scope, and escaped defects**, never concluding whoever found bugs is "blocking progress."
 
-## 3. Phân biệt activity, output, flow, quality và outcome
+## 3. Distinguishing Activity, Output, Flow, Quality, and Outcome
 
-Các nhóm chỉ số trả lời những câu hỏi khác nhau:
+Different metric groups answer different questions:
 
-| Nhóm | Đo cái gì? | Ví dụ | Không chứng minh được điều gì? |
+| Group | What does it measure? | Example | What can it not prove? |
 | --- | --- | --- | --- |
-| **Activity** — hoạt động | Có bao nhiêu hành động được thực hiện? | Commit, giờ họp, PR, lần chạy test | Giá trị hoặc chất lượng công việc |
-| **Output** — đầu ra | Có bao nhiêu thứ được tạo/hoàn tất theo định nghĩa? | PBI Done, bản build, chức năng | Người dùng có đạt mục tiêu không |
-| **Flow** — dòng công việc | Công việc chảy qua hệ thống như thế nào? | WIP, throughput, work item age, cycle time | Tự thân không đo giá trị sản phẩm |
-| **Quality** — chất lượng | Kết quả có đáng tin và đáp ứng rủi ro? | Lỗi lọt, sự cố, test theo rủi ro, DoD | Mọi nhu cầu người dùng đều đúng |
-| **Outcome** — kết quả gần người dùng | Hành vi, trải nghiệm hoặc hiệu quả thay đổi ra sao? | Tỷ lệ đăng ký thành công, giảm ticket | Tác động dài hạn tự động được bảo đảm |
-| **Impact** — tác động dài hạn | Lợi ích bền vững cho mục tiêu lớn | Tăng khả năng tham gia workshop phù hợp | Có thể gán nhân quả cho một thay đổi riêng lẻ |
-| **Sustainability** — bền vững | Hệ thống và con người có thể duy trì nhịp làm việc? | Quá tải, ngắt việc, khả năng phục hồi | Hiệu quả của mọi cá nhân từ một câu trả lời |
+| **Activity** | How many actions were performed? | Commits, meeting hours, PRs, test runs | Value or work quality |
+| **Output** | How much was built/finished per rule? | Done PBIs, builds, features | Whether users met goals |
+| **Flow** | How does work traverse the system? | WIP, throughput, work item age, cycle time | Does not measure product value on its own |
+| **Quality** | Are results reliable and risk-managed? | Escaped bugs, incidents, risk-based tests, DoD | Whether user needs were right |
+| **Outcome** | How did near-user behavior or experience change? | Valid enrollment rate, ticket drops | Long-term impact isn't guaranteed automatically |
+| **Impact** | Durable benefit toward broader goals | Higher participation in fitting workshops | Cannot attribute causality to one isolated edit |
+| **Sustainability** | Can the system and people sustain pace? | Overload, interrupts, recovery ability | Individual effectiveness from one survey score |
 
-**Không có một chỉ số duy nhất đại diện cho “Agile tốt”**. Nhóm cần một bộ bằng chứng cân bằng nhưng đủ gọn để còn hành động được.
+**No single metric captures "good Agile."** Teams need balanced evidence compact enough to act upon.
 
-### 3.1. Ví dụ output tăng nhưng outcome xấu
+### 3.1. Example: Output Up While Outcome Fails
 
-Nhóm chia một PBI lớn thành 20 thẻ rất nhỏ, đóng 18 thẻ, công bố throughput tăng. Nhưng luồng đăng ký thật chưa hoàn chỉnh và người dùng không thấy giá trị mới. Nếu chỉ nhìn số thẻ đóng, nhóm có thể bị thưởng vì **tăng số đơn vị đếm**, không phải vì giao sản phẩm tốt hơn.
+A team splits one large PBI into 20 tiny cards, closes 18, and reports rising throughput. Yet the real enrollment flow stays incomplete and users gain no new capability. Watching only closed cards could reward **multiplying counted units**, not shipping better software.
 
-### 3.2. Ví dụ activity giảm nhưng kết quả tốt hơn
+### 3.2. Example: Activity Down While Results Improve
 
-Hai Developers dành thời gian pairing để sửa một lỗi giao dịch khó; số commit cá nhân giảm. Họ đồng thời chia sẻ kiến thức, bổ sung integration test và ngăn lỗi dữ liệu sau phát hành. Báo cáo activity đơn lẻ có thể làm **đóng góp quan trọng trở nên vô hình**.
+Two Developers spend time pairing to fix a tricky transaction bug; personal commit counts drop. Meanwhile they share knowledge, add integration tests, and prevent post-release data corruption. Activity-only reports make **vital contributions invisible**.
 
-## 4. Vì sao xếp hạng cá nhân bằng chỉ số Agile gây méo mó?
+## 4. Why Ranking Individuals With Agile Metrics Backfires
 
-Phát triển phần mềm là công việc **phụ thuộc và cộng tác**: một thay đổi có thể cần làm rõ nghiệp vụ, thiết kế, viết mã, review, kiểm thử, vận hành và nhận phản hồi. Kết quả cuối cùng khó quy chính xác cho một người chỉ dựa trên dấu vết công cụ.
+Software development is **interdependent and collaborative**: one change spans domain clarification, design, coding, review, testing, operations, and feedback. Final outcomes rarely map cleanly to one person via tool footprints.
 
-### 4.1. Số commit không đồng nghĩa năng suất
+### 4.1. Commit Counts Do Not Equal Productivity
 
-Một người có thể:
+One person might:
 
-- Tạo 30 commit để thử nhiều cách sửa một lỗi nhỏ.
-- Gộp thay đổi thành 2 commit rõ ràng sau khi pairing.
-- Review thiết kế và ngăn lỗi nghiêm trọng nhưng không tạo commit.
-- Giảm hàng nghìn dòng mã trùng lặp để hệ thống dễ bảo trì hơn.
+- Push 30 commits trying ways to patch a minor bug.
+- Squash edits into 2 clean commits after pairing.
+- Review designs and prevent critical bugs while making zero commits.
+- Delete thousands of duplicated lines to make the codebase maintainable.
 
-Nếu thưởng theo **số commit**, hệ thống khuyến khích tăng hoạt động được đếm thay vì tối ưu khả năng hiểu, kiểm chứng và giao sản phẩm.
+Rewarding **commit counts** pushes people to maximize counted actions instead of understanding, verification, and delivery.
 
-### 4.2. Số dòng code có thể thưởng cho độ phức tạp
+### 4.2. Lines of Code Can Reward Complexity
 
-Viết thêm một bộ abstraction không cần thiết tạo nhiều dòng hơn; loại bỏ code chết và refactor tạo ít dòng hơn. **Dòng mã không phải một đơn vị giá trị ổn định**, và sự khác biệt công nghệ, framework hoặc độ phức tạp khiến so sánh càng thiếu ý nghĩa.
+Adding unnecessary abstractions grows line counts; deleting dead code and refactoring shrinks them. **Lines of code are not a steady unit of value**, and differences in tech, frameworks, or complexity make comparisons meaningless.
 
-### 4.3. Số bug đóng có thể thưởng cho cách chia và ưu tiên sai
+### 4.3. Closed Bug Counts Can Reward Poor Triage and Priorities
 
-Đóng 20 lỗi hiển thị nhỏ không nhất thiết có giá trị hơn sửa một lỗi làm mất dữ liệu. Người kiểm thử tìm nhiều bug có thể khiến số lỗi mở tăng — đó đôi khi là **phản hồi cần thiết**, không phải thất bại cá nhân.
+Closing 20 minor cosmetic bugs does not automatically outweigh fixing one data-loss defect. A tester surfacing many bugs pushes open counts up—often **essential feedback**, not individual failure.
 
-### 4.4. Số PR được merge không phản ánh chất lượng hợp tác
+### 4.4. Merged PR Counts Miss Collaboration Quality
 
-Một PR phức tạp cần thẩm định bảo mật có thể mất lâu hơn nhiều PR chỉnh tài liệu. Pairing, đào tạo người mới, xử lý incident và cải thiện CI cũng tạo giá trị mà số PR không thể hiện.
+One complex PR needing security review takes far longer than ten doc-typo PRs. Pairing, onboarding juniors, incident response, and CI work create huge value absent from PR tallies.
 
-### 4.5. Story points không phải “đơn vị sản lượng cá nhân”
+### 4.5. Story Points Are Not "Individual Output Units"
 
-Story points thường được nhóm dùng như **một cách ước lượng tương đối**, phản ánh quy mô hoặc độ bất định theo quy ước nội bộ. Chúng không phải giờ công, tiền lương, độ giỏi hay chuẩn thống nhất giữa các nhóm.
+Teams often use story points as **relative estimation** reflecting size or uncertainty by internal rule. They are not hours, pay grades, skill scores, or cross-team standards.
 
-Nếu một quản lý yêu cầu “mỗi Developer phải hoàn thành 20 points mỗi Sprint”, nhóm có thể:
+If a manager demands "every Developer finish 20 points per Sprint," teams may:
 
-1. Nâng cách chấm points để cùng một việc có số lớn hơn.
-2. Né việc hỗ trợ, review hoặc cải thiện kỹ thuật vì khó gắn points.
-3. Chọn PBI dễ, ngại nhận việc rủi ro nhưng quan trọng.
-4. Chuyển phần kiểm thử sang người khác để nhìn như đã hoàn tất.
-5. Ngại thừa nhận dự báo sai vì sợ đánh giá hiệu suất.
+1. Inflate point estimates so identical work carries bigger numbers.
+2. Avoid helping, reviewing, or technical cleanup because those lack points.
+3. Cherry-pick easy PBIs and dodge risky, vital work.
+4. Toss testing over the wall to look finished earlier.
+5. Hide bad forecasts out of fear of performance reviews.
 
-**Story points là công cụ hội thoại về công việc, không phải điểm thi của con người.**
+**Story points are a conversation tool about work, never a test score for humans.**
 
-## 5. Khi một chỉ số thành mục tiêu, hành vi sẽ đổi
+## 5. When a Metric Becomes a Target, Behavior Shifts
 
-Trong quản trị đo lường thường nhắc tới nguyên lý liên quan đến **Goodhart's law**: khi một chỉ số trở thành mục tiêu tối ưu chính, quan hệ giữa chỉ số và điều ta thật sự muốn có thể bị suy yếu. Trong phần mềm, vấn đề không nằm ở con số tự nó, mà ở **cách dùng con số làm động cơ thưởng phạt**.
+Measurement governance often cites **Goodhart's law**: when a measure becomes the primary optimization target, its link to what we truly care about weakens. In software, the problem lies not in the number itself, but in **using it as a reward-and-punishment lever**.
 
-### 5.1. Chuỗi hệ quả thường gặp
+### 5.1. Common Consequence Chain
 
 ~~~mermaid
 flowchart TD
-    A["Chọn chỉ số đại diện: số story hoàn tất"] --> B["Biến thành bảng xếp hạng/thưởng phạt"]
-    B --> C["Mọi người tối ưu thứ được đếm"]
-    C --> D["Chia giả việc, né rủi ro, giấu lỗi, giảm hỗ trợ"]
-    D --> E["Con số tăng nhưng chất lượng/hợp tác có thể giảm"]
-    E --> F["Quyết định quản lý dựa trên dữ liệu méo"]
+    A["Pick proxy metric: completed story count"] --> B["Turn into leaderboard / bonus-penalty"]
+    B --> C["People optimize whatever is counted"]
+    C --> D["Fake splitting, dodging risk, hiding bugs, less help"]
+    D --> E["Numbers climb while quality/collaboration drop"]
+    E --> F["Management decides from distorted data"]
     F --> B
 ~~~
 
-Không phải mọi mục tiêu đều gây méo mó. Rủi ro tăng khi **một số đo thiếu ngữ cảnh được dùng như đại diện toàn bộ kết quả**, đặc biệt khi quyền lợi cá nhân phụ thuộc trực tiếp vào nó.
+Not every target causes distortion. Risk surges when **context-free numbers substitute for holistic outcomes**, especially when personal pay or status hinges on them.
 
-### 5.2. Các kiểu “gaming” thường xảy ra
+### 5.2. Common Forms of "Gaming"
 
-| KPI bị ép | Cách làm đẹp số có thể xuất hiện | Tác dụng phụ |
+| Coercive KPI | Beautifying behaviors that emerge | Side effects |
 | --- | --- | --- |
-| Số PBI Done | Chia hạng mục thành nhiều thẻ nhỏ hoặc hạ điều kiện Done | Không giao được lát cắt có giá trị |
-| Story points/Developer | Nâng điểm ước lượng, nhận việc dễ | Khó dự báo, né rủi ro và phá hợp tác |
-| Số bug đóng | Ưu tiên lỗi dễ, đóng rồi mở lại | Lỗi nghiêm trọng kéo dài |
-| Tỷ lệ test pass | Xóa/skip test flaky, sửa assert cho xanh | Mất khả năng phát hiện hồi quy |
-| Coverage bắt buộc thật cao | Viết test không kiểm chứng điều có ý nghĩa | Tốn chi phí, vẫn lọt lỗi |
-| Thời gian review thật thấp | Approve qua loa, bỏ trao đổi khó | Rủi ro thiết kế và bảo mật |
-| Độ sử dụng nhân lực 100% | Không để chỗ cho hỗ trợ, học, sự cố | Hàng đợi và kiệt sức |
-| Số incident phải về 0 | Giảm báo cáo, đổi cách phân loại | Sự cố vẫn xảy ra nhưng khó nhìn thấy |
-| Số deployment tăng | Tạo phát hành không có giá trị hoặc chia giả | Tăng hoạt động mà không có outcome |
+| Done PBI count | Split work into tiny cards or weaken Done bars | No usable value slices shipped |
+| Story points/Developer | Inflate estimates, cherry-pick easy work | Weak forecasts, risk avoidance, fractured teamwork |
+| Closed bug count | Favor easy bugs, close and reopen | Severe defects linger |
+| Test pass rate | Delete/skip flaky tests, tweak assertions green | Loss of regression detection |
+| Mandatory extreme coverage | Write assertions verifying nothing meaningful | High cost, bugs still escape |
+| Super-low review time | Rubber-stamp approvals, skip tough critiques | Design and security risks |
+| 100% staff utilization | Zero room for help, learning, incidents | Growing queues and burnout |
+| Zero incidents allowed | Stop logging, reclassify incidents | Outages persist invisibly |
+| Rising deploy count | Ship empty deploys or split artificially | Busy activity without outcomes |
 
-### 5.3. Hành vi tốt có thể làm chỉ số xấu đi tạm thời
+### 5.3. Good Behaviors Can Temporarily Worsen Metrics
 
-- Nhóm bắt đầu kiểm thử sớm, số bug phát hiện **tăng**.
-- Nhóm ngừng mở việc mới để sửa lỗi tồn, throughput ngắn hạn **giảm**.
-- Nhóm giảm WIP, tỷ lệ “ai cũng bận” **giảm** nhưng cycle time cải thiện.
-- Nhóm nhận một PBI phức tạp có giá trị, số story Done **ít hơn**.
-- Nhóm làm refactor, thời gian chưa tạo tính năng mới **tăng** nhưng lỗi lặp giảm.
+- Team starts testing earlier → detected bugs **rise**.
+- Team pauses new starts to clear old bugs → short-term throughput **drops**.
+- Team caps WIP → "everyone busy" share **drops** while cycle time improves.
+- Team tackles one complex, valuable PBI → fewer stories reach **Done**.
+- Team refactors → time without new features **rises** while recurring bugs drop.
 
-**Nếu chỉ số được dùng để phán xét quá nhanh, nhóm có thể bị phạt vì đang làm điều đúng.**
+**If metrics trigger hasty judgment, teams get punished for doing the right thing.**
 
-## 6. Đo ở cấp hệ thống và cấp nhóm, không dùng để gán điểm cá nhân
+## 6. Measure at System and Team Levels, Not Individual Scores
 
-Phần lớn flow metrics có ý nghĩa nhất khi xem **toàn bộ hệ thống tạo và giao giá trị**. Kết quả phụ thuộc vào nhiều yếu tố không thuộc một cá nhân: quy tắc Product Backlog, môi trường kiểm thử, phê duyệt, độ phức tạp, sự cố, phụ thuộc và cách chia PBI.
+Most flow metrics mean the most across **the whole value-delivery system**. Outcomes depend on many factors beyond any single person: Product Backlog rules, test environments, approvals, complexity, incidents, dependencies, and PBI slicing.
 
-### 6.1. Ví dụ “năng suất” khó quy về từng người
+### 6.1. Example: Why "Productivity" Hardly Maps to Individuals
 
-Giả sử một hạng mục đăng ký workshop gồm:
+Suppose a workshop-registration item involves:
 
-- Product Owner làm rõ chính sách đăng ký.
-- Developer A viết API.
-- Developer B cùng A thiết kế giao dịch đồng thời.
-- Developer C xây kiểm thử tích hợp.
-- Người có chuyên môn bảo mật kiểm tra quyền truy cập.
-- Một reviewer khác phát hiện nguy cơ không nhất quán dữ liệu.
-- Nhóm vận hành chuẩn bị cảnh báo.
+- Product Owner clarifying registration policy.
+- Developer A writing the API.
+- Developer B co-designing concurrent transactions with A.
+- Developer C building integration tests.
+- Security specialist reviewing access checks.
+- Another reviewer catching a data-inconsistency risk.
+- Operations preparing alerts.
 
-Hỏi “ai tạo ra bao nhiêu phần trăm giá trị” từ số commit là câu hỏi **không có đáp án đáng tin bằng dữ liệu này**. Giá trị được tạo ra bởi **một luồng hợp tác**.
+Asking "what percentage of value did each person produce?" from commit counts is a question **that data cannot reliably answer**. Value comes from **collaborative flow**.
 
-### 6.2. Cá nhân vẫn cần được phản hồi và phát triển
+### 6.2. Individuals Still Need Feedback and Growth
 
-**Không dùng số liệu để xếp hạng cá nhân không có nghĩa bỏ đánh giá hiệu quả làm việc.** Phản hồi nghề nghiệp có thể dựa trên:
+**Not ranking people with metrics does not mean skipping performance reviews.** Career feedback can draw on:
 
-- Chất lượng quyết định kỹ thuật và cách xử lý rủi ro có bằng chứng.
-- Khả năng giao công việc phù hợp vai trò và mức hỗ trợ sẵn có.
-- Mức độ hợp tác, review, mentoring, chia sẻ kiến thức.
-- Trách nhiệm khi xảy ra sự cố hoặc khi có thông tin bất lợi.
-- Năng lực học hỏi và cải thiện theo thời gian.
-- Quan sát công việc thực, phản hồi nhiều chiều và bối cảnh.
+- Soundness of technical decisions and evidence-backed risk handling.
+- Delivery reliability suited to role and available support.
+- Collaboration, reviews, mentoring, and knowledge sharing.
+- Accountability during incidents or unfavorable findings.
+- Learning and growth over time.
+- Direct observation of work, multi-source feedback, and context.
 
-Các tín hiệu từ công cụ **có thể hỗ trợ một cuộc trao đổi cụ thể**, ví dụ giúp một Developer nhận biết mình đang bị chặn quá lâu. Nhưng **không nên tự động chuyển chúng thành bảng điểm hoặc công thức thưởng phạt** thiếu xem xét con người.
+Tool signals **can aid concrete conversations**, such as noticing a Developer has sat blocked too long. Yet **never feed them automatically into scorecards or pay formulas** stripped of human context.
 
-### 6.3. Phân biệt trách nhiệm với đổ lỗi
+### 6.3. Distinguish Accountability From Blame
 
-Một Developer cần có trách nhiệm với thay đổi do mình tạo; nhóm cần có cách điều tra, sửa và học từ lỗi. Nhưng nếu tổ chức tính “số bug bị tìm thấy trên code của ai” làm hình phạt, mọi người có động cơ **giấu hoặc chuyển lỗi sang người khác**.
+Developers owe accountability for changes they introduce; teams need ways to investigate, fix, and learn from defects. Yet if an organization penalizes "bugs attributed to commit authors," people gain incentives to **hide or shift blame**.
 
-Trách nhiệm phù hợp hướng tới **sửa tác động, minh bạch bằng chứng và cải thiện hệ thống**.
+Healthy accountability focuses on **remediating impact, transparent evidence, and improving systems**.
 
-## 7. Scrum và giới hạn của velocity, story points
+## 7. Scrum and the Limits of Velocity and Story Points
 
-Scrum là khung thực nghiệm với **Product Goal, Sprint Goal, Increment, các artifact, event và accountability**. Scrum Guide không bắt buộc mỗi Scrum Team phải dùng story points hoặc velocity; nhóm có thể dùng nhiều phương pháp dự báo dựa trên dữ liệu phù hợp.
+Scrum is an empirical framework built around **Product Goal, Sprint Goal, Increment, artifacts, events, and accountabilities**. The Scrum Guide never mandates story points or velocity; teams may adopt various data-informed forecasting techniques.
 
-### 7.1. Velocity là gì khi nhóm chọn sử dụng?
+### 7.1. What Is Velocity When Used?
 
-Trong một số nhóm, **velocity** là lượng story points của các PBI **đã đạt Definition of Done** trong một Sprint, tính theo hệ thống ước lượng nội bộ.
+In some teams, **velocity** is story points of PBIs **meeting the Definition of Done** in one Sprint under an internal scale.
 
-Ví dụ:
+Example:
 
-| Sprint | Points của PBI thực sự Done |
+| Sprint | Points of genuinely Done PBIs |
 | --- | ---: |
 | 1 | 18 |
 | 2 | 22 |
 | 3 | 17 |
 | 4 | 21 |
 
-Trung bình mô tả:
+Descriptive average:
 
 \[
 \bar{v}=\frac{18+22+17+21}{4}=19{,}5\ \text{points/Sprint}.
 \]
 
-Con số này có thể hỗ trợ **thảo luận phạm vi Sprint sắp tới trong cùng bối cảnh**, nhưng không nói Sprint 2 “giỏi nhất” hay từng cá nhân phải đạt 19,5 points.
+This informs **next-Sprint scope discussions in the same context**, yet never implies Sprint 2 was "best" or each person must hit 19.5 points.
 
-### 7.2. Vì sao không so velocity giữa các nhóm?
+### 7.2. Why Not Compare Velocity Across Teams?
 
-Hai nhóm có thể đánh giá cùng một PBI lần lượt **3 points** và **8 points**, vì thang ước lượng và thông tin nền khác nhau. Nhóm có nhiều test bắt buộc, legacy code hoặc phụ thuộc còn khó đo hơn.
+Two teams can score one PBI as **3 points** and **8 points** due to differing scales and baselines. Teams carrying heavy mandatory tests, legacy code, or dependencies differ even more.
 
-Ngay cả **cùng nhóm**, velocity cũng bị ảnh hưởng bởi:
+Even **within one team**, velocity shifts with:
 
-- Nghỉ phép, on-call, sự cố và hỗ trợ.
-- Thay đổi mức chất lượng/DoD.
-- Mức độ bất định và số lượng PBI chưa từng làm loại tương tự.
-- Cách chia PBI và cách ước lượng.
-- Thay đổi đội hình hoặc công nghệ.
+- Leave, on-call, incidents, and support.
+- Quality/DoD changes.
+- Uncertainty and unfamiliar PBI types.
+- PBI slicing and estimation shifts.
+- Staffing or tech changes.
 
-**Dùng velocity để xếp hạng hoặc ép tăng thường làm mất ý nghĩa của chính ước lượng.**
+**Using velocity to rank or coerce growth ruins estimation itself.**
 
-### 7.3. Burndown chart cũng không phải bảng thi đua
+### 7.3. Burndown Charts Are Not Contests Either
 
-Một Sprint Burndown có thể giúp nhóm nhìn lượng công việc dự kiến còn lại, nhưng không cho biết mọi PBI có đang thật sự đạt DoD, có gặp nút thắt hay có phản hồi mới cần thay đổi Sprint Backlog.
+A Sprint Burndown helps visualize expected remaining work, yet hides whether PBIs truly meet DoD, hit bottlenecks, or face feedback requiring Sprint Backlog adaptation.
 
-Nếu buộc biểu đồ phải luôn giảm đẹp, Developers có thể né cập nhật công việc mới phát hiện hoặc bỏ những bước kiểm chứng cần thiết. Scrum khuyến khích **minh bạch, kiểm tra và thích ứng**, không yêu cầu một đường đồ thị lý tưởng.
+Forcing charts to slope neatly deters Developers from logging newly uncovered work or performing needed checks. Scrum prizes **transparency, inspection, and adaptation**, not ideal graph shapes.
 
-### 7.4. Cách sử dụng thận trọng
+### 7.4. Cautious Usage
 
-- Dùng dữ liệu của **chính nhóm** để hỗ trợ dự báo, không so con người.
-- Ghi rõ thay đổi đội hình, loại việc và tiêu chuẩn hoàn tất.
-- Xem **Sprint Goal và Increment có giá trị** trước số điểm.
-- Không tự cộng điểm cho code chưa đạt DoD.
-- Khi kế hoạch sai, hỏi “điều gì học được?” thay vì “ai làm ít points?”.
+- Use **the team's own data** to inform forecasts, never comparing people.
+- Log changes in staffing, work types, and Done criteria.
+- Prioritize **Sprint Goal and valuable Increments** above points.
+- Never credit points for code missing DoD.
+- When plans miss, ask "what did we learn?" instead of "who scored few points?"
 
-## 8. Kanban: bốn thước đo dòng công việc cốt lõi
+## 8. Kanban: Four Core Flow Measures
 
-Kanban giúp nhóm quản lý luồng bằng việc **hiển thị công việc, giới hạn WIP, quy tắc kéo và kiểm tra dữ liệu thực**. Các chỉ số phổ biến gồm:
+Kanban manages flow through **visualizing work, limiting WIP, pull rules, and inspecting real data**. Core metrics include:
 
-| Chỉ số | Định nghĩa thực dụng | Câu hỏi hữu ích |
+| Metric | Pragmatic definition | Helpful question |
 | --- | --- | --- |
-| **WIP (Work in Progress)** | Số work item đã bắt đầu theo chính sách nhưng chưa hoàn tất | Có mở quá nhiều việc cùng lúc không? |
-| **Throughput** | Số work item hoàn tất trong một đơn vị thời gian | Hệ thống thực sự hoàn tất được bao nhiêu item? |
-| **Work item age** | Thời gian một work item đang mở đã đi qua từ lúc bắt đầu | Item nào có nguy cơ chờ quá lâu? |
-| **Cycle time** | Thời gian một item đã hoàn tất đi từ điểm bắt đầu tới điểm kết thúc đã định nghĩa | Mất bao lâu để hoàn tất một item theo phân phối thực tế? |
+| **WIP (Work in Progress)** | Work items started per policy yet unfinished | Are too many items open concurrently? |
+| **Throughput** | Work items completed per unit of time | How many items does the system actually finish? |
+| **Work item age** | Time an open item has elapsed since starting | Which items risk waiting too long? |
+| **Cycle time** | Time a completed item took from defined start to end | How long does finishing an item take in actual distribution? |
 
-### 8.1. Phải định nghĩa ranh giới đo
+### 8.1. Measurement Boundaries Must Be Defined
 
-Nếu nhóm A tính cycle time từ lúc **bắt đầu code** tới **merge**, còn nhóm B tính từ **bắt đầu PBI** tới **đạt DoD**, hai con số không đo cùng hành trình.
+If Team A times cycle time from **coding start** to **merge**, while Team B times from **PBI start** to **DoD**, the two numbers measure different journeys.
 
-Ngay trong một nhóm, thay đổi định nghĩa Done hoặc cách tách item có thể khiến biểu đồ biến đổi **mà chưa có cải tiến thật**. Mọi phân tích cần ghi:
+Even in one team, shifting Done definitions or slicing habits bends charts **without real improvement**. Every analysis should state:
 
-- Điểm bắt đầu và kết thúc.
-- Loại work item được tính.
-- Chính sách đối với blocked time và item bị hủy.
-- Khoảng thời gian quan sát.
-- Những thay đổi trong luồng công việc hoặc tiêu chuẩn hoàn tất.
+- Start and finish marks.
+- Counted work item types.
+- Policies for blocked time and canceled items.
+- Observation window.
+- Any workflow or completion-bar changes.
 
-### 8.2. Throughput không phải “năng suất từng Developer”
+### 8.2. Throughput Is Not "Per-Developer Productivity"
 
-Throughput **5 PBI/tuần** không thể chia theo số người để ra năng suất cá nhân nếu các PBI khác nhau độ lớn hoặc phụ thuộc. Nó hữu ích khi hỏi **“Luồng này thường hoàn tất bao nhiêu loại việc trong điều kiện tương tự?”**
+Throughput of **5 PBIs/week** cannot be divided by headcount for individual output when PBIs vary in size or dependencies. Ask instead **"How many items of this kind does this flow typically finish under similar conditions?"**
 
-### 8.3. WIP là dấu hiệu của lựa chọn hệ thống
+### 8.3. WIP Signals System Choices
 
-Khi 10 PBI được mở nhưng chỉ 2 PBI đạt Done, việc thêm người vào bước phát triển có thể khiến queue kiểm thử phình hơn. Nhóm nên xem **nút thắt và thời gian chờ**, không mặc định Developers thiếu nỗ lực.
+When 10 PBIs open yet only 2 reach Done, adding coders can bloat testing queues further. Inspect **bottlenecks and wait times**, rather than assuming Developers lack effort.
 
-## 9. Cycle time phải được đọc như phân phối
+## 9. Cycle Time Must Be Read as a Distribution
 
-Một giá trị trung bình có thể che các item bị kẹt lâu. Ví dụ tám PBI hoàn tất với cycle time (ngày):
+Averages mask stuck items. Suppose eight finished PBIs had cycle times (days):
 
 ~~~text
 2, 3, 3, 4, 5, 5, 8, 18
 ~~~
 
-Trung bình:
+Mean:
 
 \[
-\bar{c}=\frac{2+3+3+4+5+5+8+18}{8}=6\ \text{ngày}.
+\bar{c}=\frac{2+3+3+4+5+5+8+18}{8}=6\ \text{days}.
 \]
 
-Nhưng **7/8 item hoàn tất không quá 8 ngày**, còn một item mất 18 ngày. Việc chỉ công bố “cycle time trung bình là 6 ngày” bỏ qua trường hợp chờ dài đáng điều tra.
+Yet **7/8 items finished in 8 days or less**, while one took 18 days. Reporting solely "average cycle time 6 days" buries the 18-day delay worth investigating.
 
-### 9.1. Service Level Expectation (SLE) có điều kiện
+### 9.1. Conditional Service Level Expectation (SLE)
 
-Một nhóm có thể dựa trên dữ liệu lịch sử để nói:
+From history, a team can state:
 
-> “Trong nhóm PBI có đặc điểm tương tự, khoảng **85% item đã hoàn tất trong không quá 9 ngày** ở giai đoạn quan sát trước.”
+> "Among PBIs with similar traits, roughly **85% finished in 9 days or less** in the prior observation period."
 
-Đây là **kỳ vọng dịch vụ mang tính xác suất**, không phải cam kết rằng mọi item chắc chắn xong trong chín ngày. Cần ghi rõ dữ liệu, loại item, tiêu chuẩn Done và bất định. Không nên áp một con số từ tám item nhỏ lên dự án nhiều rủi ro.
+This is a **probabilistic service expectation**, not a pledge every item finishes within nine days. State data scope, item types, Done bars, and uncertainty. Never project an eight-item figure onto high-risk projects.
 
-### 9.2. Work item age giúp hành động trước khi quá muộn
+### 9.2. Work Item Age Enables Action Before It Is Too Late
 
-Cycle time chỉ biết đầy đủ **sau khi item hoàn tất**. Work item age nhìn **item chưa xong**, giúp nhóm phát hiện:
+Cycle time is known fully **only after completion**. Work item age tracks **unfinished items**, helping spot:
 
-- PBI đang chờ reviewer quá lâu.
-- Kiểm thử tích hợp bị chặn bởi môi trường.
-- Quy tắc nghiệp vụ chưa được xác nhận.
-- Một item khó nhưng chưa ai hỗ trợ.
+- PBIs waiting too long on reviewers.
+- Integration tests blocked by environments.
+- Unconfirmed business rules.
+- Hard items lacking teammate support.
 
-Khi một item già đi, hãy hỏi **“điều gì cần được tháo gỡ?”** thay vì “người phụ trách có làm đủ nhanh không?”.
+When an item ages, ask **"what needs unblocking?"** rather than "is the assignee slow?"
 
-### 9.3. Không chuyển việc sang trạng thái khác để làm đẹp age
+### 9.3. Never Shift States Just to Beautify Age
 
-Nếu nhóm reset ngày bắt đầu mỗi khi chuyển cột hoặc đóng rồi mở lại item, chỉ số work item age/cycle time có thể giảm giả tạo. Cần một chính sách đo nhất quán và nhìn **toàn bộ luồng tạo giá trị**.
+Resetting start dates whenever cards change columns or closing/reopening tickets artificially shrinks age/cycle time. Keep consistent policies and observe **the entire value flow**.
 
-## 10. Little's Law: hiểu hàng đợi, không biến thành KPI cá nhân
+## 10. Little's Law: Understanding Queues, Not Creating Personal KPIs
 
-Trong mô hình dòng công việc ổn định về mặt thống kê, **Little's Law** liên hệ số công việc trung bình trong hệ thống, tốc độ hoàn tất trung bình và thời gian đi qua hệ thống:
+In statistically steady workflow models, **Little's Law** connects average in-system work, completion rate, and traversal time:
 
 \[
-\text{WIP trung bình}\approx\text{Throughput trung bình}\times\text{Cycle time trung bình}.
+\text{Average WIP}\approx\text{Average Throughput}\times\text{Average Cycle Time}.
 \]
 
-Ví dụ một luồng tương đối ổn định có throughput **4 item/tuần** và cycle time trung bình **2 tuần**; WIP trung bình có thể xấp xỉ:
+For instance, a steady flow averaging **4 items/week** throughput and **2-week** cycle time holds average WIP near:
 
 \[
-4\times2=8\ \text{item}.
+4\times2=8\ \text{items}.
 \]
 
-### 10.1. Điều kiện cần hiểu
+### 10.1. Necessary Conditions
 
-Quan hệ này chỉ có ý nghĩa khi:
+This holds meaningfully only when:
 
-- Ranh giới hệ thống và đơn vị đo nhất quán.
-- Dòng vào/dòng ra được quan sát đủ dài, không tích tụ vô hạn.
-- Số liệu bình quân đại diện trạng thái ổn định tương đối.
-- Không trộn tùy tiện loại việc hoặc những quãng thời gian rất khác nhau.
+- System boundaries and units align.
+- Arrivals/departures are observed long enough without unbounded buildup.
+- Averages reflect a relatively steady state.
+- Very different work types or wildly shifting periods are not mixed.
 
-**Không được lấy công thức để yêu cầu cá nhân “xử lý thêm hai item mỗi ngày”**. Nếu hệ thống đang tắc ở kiểm thử, tăng số item bắt đầu có thể chỉ làm tăng WIP và thời gian chờ.
+**Never use the formula to demand individuals "process two more items daily."** If testing is congested, starting more work simply raises WIP and waits.
 
-### 10.2. Diễn giải cải tiến
+### 10.2. Interpreting Improvements
 
-Giảm WIP không tự động biến mọi vấn đề thành đơn giản. Nhưng với cùng loại việc và chính sách hoàn tất, **hạn chế mở việc mới và ưu tiên hoàn tất** thường là giả thuyết đáng thử để giảm thời gian chờ.
+Cutting WIP does not magically simplify every bug. Yet for comparable work and Done rules, **curbing new starts and prioritizing finishing** is usually a worthwhile experiment to cut wait times.
 
-Một thử nghiệm tốt cần đo **cycle time, lỗi, blocked time và kết quả người dùng** trước/sau, không chỉ WIP.
+Good trials measure **cycle time, bugs, blocked time, and user outcomes** before/after, not WIP alone.
 
-## 11. Dự báo không phải chỉ tiêu bắt buộc tăng sản lượng
+## 11. Forecasts Are Not Coercive Output Quotas
 
-Một tổ chức cần dự báo khi có mốc kinh doanh, sự kiện hoặc phụ thuộc. Dữ liệu lịch sử là hữu ích, nhưng dự báo **không đồng nghĩa một lời hứa rằng con người phải làm cho số liệu đạt bằng mọi giá**.
+Organizations legitimately need forecasts for business dates, events, or dependencies. Historical data helps, yet forecasts **never mean people must force numbers to match at any cost**.
 
-### 11.1. Ví dụ dự báo theo throughput
+### 11.1. Throughput Forecasting Example
 
-Giả sử một nhóm hoàn tất trong sáu tuần gần nhất:
+Suppose a team finished over six recent weeks:
 
-| Tuần | Item đạt Done theo chính sách |
+| Week | Items meeting Done per policy |
 | --- | ---: |
 | 1 | 4 |
 | 2 | 6 |
@@ -360,858 +360,858 @@ Giả sử một nhóm hoàn tất trong sáu tuần gần nhất:
 | 5 | 4 |
 | 6 | 6 |
 
-Trung bình:
+Mean:
 
 \[
-\frac{4+6+3+5+4+6}{6}\approx4{,}67\ \text{item/tuần}.
+\frac{4+6+3+5+4+6}{6}\approx4{,}67\ \text{items/week}.
 \]
 
-Nếu còn 20 item gần tương đồng, một phép chia đơn giản đưa ra **khoảng 4,3 tuần ở tốc độ trung bình lịch sử**. Đây **không phải ngày hoàn tất được bảo đảm**, vì item còn lại có thể lớn hơn, nhiều lỗi hoặc bị phụ thuộc.
+With 20 comparable items remaining, simple division yields **roughly 4.3 weeks at historical average speed**. That **is not a guaranteed finish date**, as remaining items may be larger, buggier, or dependent.
 
-### 11.2. Làm dự báo đáng tin hơn
+### 11.2. Making Forecasts More Trustworthy
 
-- Phân loại item theo độ lớn/loại rủi ro khi có khác biệt đáng kể.
-- Nhìn phân phối throughput, không chỉ trung bình.
-- Xem mùa vụ, ngày nghỉ, incident, đội hình và chính sách Done.
-- Cân nhắc mô phỏng xác suất từ dữ liệu lịch sử khi mẫu đủ và điều kiện phù hợp.
-- Đưa ra **kịch bản, giả định và mức tin cậy**, không tạo cảm giác chính xác giả.
-- Khi có bằng chứng mới, **cập nhật dự báo công khai**.
+- Segment items by size/risk when differences matter.
+- Inspect throughput distributions, not just means.
+- Factor seasonality, holidays, incidents, staffing, and Done rules.
+- Consider probabilistic simulations from history when samples and assumptions suffice.
+- Present **scenarios, assumptions, and confidence**, avoiding false precision.
+- When new evidence arrives, **update forecasts openly**.
 
-**Không dùng dự báo để ép nhóm “bù đủ số item” bằng cách hạ chất lượng hoặc tăng giờ làm kéo dài.**
+**Never use forecasts to pressure teams into "hitting the item count" via lower quality or chronic overtime.**
 
-## 12. Chỉ số chất lượng: điều kiện bảo vệ khi cải thiện tốc độ
+## 12. Quality Metrics: Safeguards When Speeding Up
 
-Nếu chỉ theo dõi throughput hoặc velocity, nhóm có thể tăng đầu ra bằng cách **đẩy lỗi sang cuối Sprint hoặc sau phát hành**. Vì vậy cần xem cùng các bằng chứng chất lượng.
+Tracking only throughput or velocity invites pushing bugs to Sprint end or post-release. Pair with quality evidence:
 
-| Tín hiệu chất lượng | Có thể cho biết điều gì? | Hạn chế |
+| Quality signal | What it can reveal | Limitation |
 | --- | --- | --- |
-| **Lỗi lọt sau phát hành** | Rủi ro chưa được phát hiện trước khi tới người dùng | Phụ thuộc mức sử dụng và kênh báo lỗi |
-| **Lỗi nghiêm trọng còn mở** | Những rủi ro cần xử lý đúng thẩm quyền | Không thể cộng mọi mức độ như nhau |
-| **Tỷ lệ phải làm lại** | Công việc quay lại vì hiểu sai, thiếu test, lỗi tích hợp | Một số vòng lặp là học hỏi hợp lý |
-| **CI/build failure** | Thay đổi phá bước kiểm chứng | Có lỗi hạ tầng và flaky |
-| **Độ tin cậy kiểm thử** | Có thể dùng tín hiệu test để quyết định không | Pass không bao phủ điều chưa kiểm |
-| **Coverage** | Phần mã được chạy bởi test | Không đo chất lượng assert hoặc toàn bộ rủi ro |
-| **DoD compliance** | Increment có đáp ứng tiêu chuẩn hoàn tất? | Cần DoD phù hợp, không hạ để làm đẹp số |
-| **Sự cố và phục hồi** | Hệ thống chịu ảnh hưởng và khôi phục thế nào | Cần ngữ cảnh và phân loại nhất quán |
+| **Post-release escaped bugs** | Risks missed before reaching users | Depends on traffic and reporting |
+| **Open severe bugs** | Risks needing authorized resolution | Cannot sum unequal severities equally |
+| **Rework rate** | Work returning from misunderstanding, missing tests, integration errors | Some loops reflect healthy learning |
+| **CI/build failures** | Changes breaking verification | Includes infra and flaky issues |
+| **Test reliability** | Can test signals support decisions? | Green passes miss uncovered areas |
+| **Coverage** | Code lines executed by tests | Measures neither assertion depth nor all risks |
+| **DoD compliance** | Do Increments meet completion bars? | Keep DoD steady rather than lowering |
+| **Incidents and recovery** | User impact and restoration capability | Needs consistent context and tiers |
 
-### 12.1. Nhiều bug được báo có thể là tín hiệu tích cực
+### 12.1. More Reported Bugs Can Be Good News
 
-Giả sử trước đây nhóm chỉ kiểm thử cuối Sprint, nay đã chạy integration test khi merge. Số bug được phát hiện **trong lúc phát triển** tăng từ 8 lên 15, nhưng lỗi lọt production giảm. Không nên kết luận chất lượng xấu đi chỉ vì “bug count cao hơn”.
+Suppose a team once tested only at Sprint end, and now runs integration tests on merge. Bugs caught **during development** rise from 8 to 15 while production escapes fall. Never claim quality dropped just because "bug count rose."
 
-Hãy xem **lỗi nằm ở đâu trong vòng đời, mức nghiêm trọng, thời gian sửa và ảnh hưởng người dùng**.
+Inspect **lifecycle stage, severity, fix duration, and user impact**.
 
-### 12.2. Không đo “bug do từng người gây ra”
+### 12.2. Never Measure "Bugs Caused Per Person"
 
-Lỗi thường có nhiều nguyên nhân: yêu cầu mơ hồ, thiết kế, môi trường test, phụ thuộc và review. Đếm số bug gắn tác giả commit để xếp hạng có thể dẫn đến:
+Bugs arise from multiple causes: vague requirements, design, test environments, dependencies, and reviews. Ranking commit authors by bug counts drives people to:
 
-- Né nhận việc khó hoặc mã legacy.
-- Chuyển lỗi sang nhóm khác.
-- Giấu phát hiện và không bổ sung test.
-- Cãi nhau về “lỗi của ai” thay vì phòng ngừa.
+- Dodge hard work or legacy modules.
+- Deflect bugs onto other teams.
+- Hide issues and skip writing tests.
+- Argue "whose fault" instead of preventing recurrence.
 
-Chất lượng nên được đánh giá **trên hệ thống tạo sản phẩm và ảnh hưởng thực tế**, không bằng bảng phạt số bug cá nhân.
+Evaluate quality **across the product-building system and user impact**, not personal bug scoreboards.
 
-## 13. Chỉ số outcome: liên hệ với giá trị người dùng
+## 13. Outcome Metrics: Connecting to User Value
 
-Một user story “Là học viên, tôi muốn đăng ký workshop” có thể đã hoàn tất về mặt kỹ thuật, nhưng giá trị vẫn cần được quan sát khi sử dụng.
+A user story "As a learner, I want to register for a workshop" can be technically complete while real value still awaits live verification.
 
-### 13.1. Giả thuyết outcome
+### 13.1. Outcome Hypothesis
 
-> “Nếu luồng đăng ký được đơn giản hóa và trạng thái xác nhận rõ ràng, học viên đủ điều kiện sẽ hoàn tất đăng ký dễ hơn, ít phải liên hệ hỗ trợ và không gặp lỗi dữ liệu.”
+> "If registration is simplified with clear confirmation status, eligible learners will complete enrollment easier, contact support less, and hit zero data errors."
 
-Các tín hiệu:
+Signals:
 
-| Loại | Ví dụ |
+| Type | Example |
 | --- | --- |
-| **Outcome chính** | Tỷ lệ hành trình đăng ký hợp lệ có xác nhận thành công |
-| **Trải nghiệm** | Quan sát người học thực hiện tác vụ, mức hiểu trạng thái |
-| **Hỗ trợ** | Ticket “Tôi đã có chỗ chưa?” theo lượng sử dụng |
-| **Guardrail chất lượng** | Không đăng ký vượt sức chứa; không lộ dữ liệu |
-| **Guardrail vận hành** | Tỷ lệ timeout và độ trễ ở mức chấp nhận |
-| **Bằng chứng từ nhóm** | Test đúng rủi ro, phản hồi từ review và vận hành |
+| **Primary outcome** | Share of valid enrollment journeys confirmed successful |
+| **Experience** | Observing learners complete tasks, status comprehension |
+| **Support** | "Am I enrolled?" tickets scaled by usage volume |
+| **Quality guardrail** | Zero over-capacity bookings; zero data leaks |
+| **Ops guardrail** | Timeouts and latency within acceptable bounds |
+| **Team evidence** | Risk-focused tests, review and operations feedback |
 
-### 13.2. Tỷ lệ phải có tử số và mẫu số
+### 13.2. Rates Need Numerators and Denominators
 
-Ví dụ:
+Example:
 
 \[
-\text{Tỷ lệ hoàn tất}=
-\frac{\text{Số hành trình bắt đầu hợp lệ có đăng ký được xác nhận}}
-{\text{Tổng hành trình đăng ký bắt đầu hợp lệ}}\times100\%.
+\text{Completion rate}=
+\frac{\text{Valid started journeys with confirmed enrollment}}
+{\text{Total valid started enrollment journeys}}\times100\%.
 \]
 
-Cần làm rõ retry, hành trình nhiều ngày, yêu cầu hết chỗ, người không đủ điều kiện, bot, dữ liệu thiếu và cách xác nhận trạng thái nguồn sự thật.
+Clarify retries, multi-day journeys, sold-out requests, ineligible users, bots, missing logs, and source-of-truth confirmation.
 
-Không nên dùng **số click nút** làm số đăng ký thành công vì người dùng có thể bấm nhiều lần sau lỗi.
+Never treat **button clicks** as successful enrollments since users click repeatedly after errors.
 
-### 13.3. Outcome và mối quan hệ nhân quả
+### 13.3. Outcomes and Causality
 
-Tỷ lệ hoàn tất tăng sau khi phát hành có thể do giao diện mới, nhưng cũng có thể do:
+Rising completion post-release might come from the new UI, or from:
 
-- Workshop còn nhiều chỗ hơn.
-- Thay đổi nhóm học viên, thiết bị hoặc kênh đến.
-- Chiến dịch truyền thông hoặc mùa vụ.
-- Logic ghi sự kiện mới đếm khác trước.
-- Hệ thống ít lỗi hơn vì đã sửa một dependency.
+- More open workshop seats.
+- Shifts in learner cohorts, devices, or traffic channels.
+- Marketing campaigns or seasonality.
+- Updated event logic counting differently.
+- Fewer errors after fixing a downstream dependency.
 
-**Không suy ra nhân quả chỉ từ biến động trước/sau.** Cần quan sát, nghiên cứu hoặc thử nghiệm có thiết kế phù hợp và nêu bất định.
+**Never claim causality solely from before/after moves.** Observe, research, or run appropriate experiments while noting uncertainty.
 
-## 14. Chỉ số vận hành và hiệu quả phát hành: đừng xếp hạng cá nhân
+## 14. Operational and Delivery Metrics: Never Rank Individuals
 
-Nhóm vận hành phần mềm có thể theo dõi các tín hiệu như **tần suất triển khai, lead time của thay đổi, tỷ lệ thay đổi gây lỗi/sự cố và thời gian phục hồi sau thất bại**, thường xuất hiện trong thảo luận về hiệu năng delivery/operations, cùng với độ tin cậy dịch vụ.
+Operations teams track **deployment frequency, lead time for changes, change failure rate, and time to restore service**, common in delivery/operations performance discussions alongside service reliability.
 
-### 14.1. Các tín hiệu phải đọc ở cấp hệ thống
+### 14.1. Read Signals at System Level
 
-| Tín hiệu | Câu hỏi hệ thống | Không được suy ra |
+| Signal | System question | Must not infer |
 | --- | --- | --- |
-| **Deployment frequency** | Chúng ta có thể đưa thay đổi nhỏ vào môi trường mục tiêu thường xuyên thế nào? | Ai deploy nhiều hơn thì giỏi hơn |
-| **Change lead time** | Thay đổi mất bao lâu từ mốc đã định tới môi trường sử dụng? | Người có lead time ngắn nhất viết mã tốt nhất |
-| **Change failure rate** | Bao nhiêu thay đổi gây thất bại cần khắc phục theo định nghĩa? | Một cá nhân có tỷ lệ lỗi cao hơn chắc chắn kém hơn |
-| **Time to restore service** | Khi có gián đoạn, tổ chức phục hồi nhanh tới mức nào? | Người trực on-call phải sửa mọi sự cố trong một số phút cố định |
-| **Reliability/SLO** | Dịch vụ có đáp ứng nhu cầu người dùng và mục tiêu đã thống nhất? | Uptime cao có nghĩa mọi chức năng đều hữu ích |
+| **Deployment frequency** | How often can we ship small edits safely? | Whoever deploys more is better |
+| **Change lead time** | How long from code mark to live environment? | Shortest lead time writes best code |
+| **Change failure rate** | How many changes cause remediated failures per rule? | Someone with higher failure rate is worse |
+| **Time to restore service** | When disrupted, how fast do we recover? | On-call staff must fix every outage in X minutes |
+| **Reliability/SLO** | Does service meet user needs and agreed targets? | High uptime means every feature is useful |
 
-Những tín hiệu này cần định nghĩa đúng phạm vi, thường là **dịch vụ hoặc đội tạo/vận hành hệ thống**, không phải KPI lương thưởng theo tên người commit.
+Scope these to a **service or build/run team**, never pay KPIs tied to commit authors.
 
-### 14.2. Ví dụ vì sao so đội cũng dễ sai
+### 14.2. Example: Why Comparing Teams Also Fails
 
-Nhóm A vận hành một dịch vụ giao diện rủi ro thấp, có thể deploy vài lần mỗi ngày. Nhóm B quản lý dịch vụ dữ liệu nhạy cảm cần kiểm chứng và điều phối nhà cung cấp; có thể deploy ít hơn nhưng giữ mức tin cậy cao.
+Team A runs a low-risk UI service deploying multiple times daily. Team B manages sensitive data requiring strict audits and vendor coordination; it deploys less often while maintaining high trust.
 
-So **số lượt deploy** rồi xếp B thấp hơn A bỏ qua mục tiêu, độ phức tạp, trách nhiệm pháp lý và kiến trúc. Thậm chí cùng dịch vụ, việc chia một thay đổi thành ba deployment không tự tạo thêm giá trị.
+Ranking **deploy counts** to score B below A ignores purpose, complexity, legal obligations, and architecture. Even on one service, splitting one change into three deploys adds zero value.
 
-## 15. Nhịp làm việc bền vững và trải nghiệm Developer
+## 15. Sustainable Pace and Developer Experience
 
-Một nhóm có thể tăng throughput ngắn hạn bằng **làm thêm giờ liên tục, giảm nghỉ ngơi hoặc bỏ việc học**. Đó không nhất thiết là hiệu quả bền vững.
+Teams can lift short-term throughput via **chronic overtime, cutting rest, or skipping learning**. That is rarely sustainable effectiveness.
 
-### 15.1. Tín hiệu cần nhìn cùng kết quả
+### 15.1. Signals to Read Alongside Outputs
 
-- Số lần bị ngắt vì sự cố hoặc công việc khẩn.
-- Thời gian chờ quyền truy cập, môi trường, review và quyết định.
-- Khả năng có khoảng tập trung đủ để giải quyết việc khó.
-- Dấu hiệu quá tải và nhịp làm việc không thể duy trì.
-- Khả năng chia sẻ kiến thức, hỗ trợ người mới và thay thế khi cần.
-- Chất lượng build/test và công cụ hằng ngày.
-- Mức rõ ràng của mục tiêu, quyền quyết định và ưu tiên.
+- Interruptions from incidents or urgent demands.
+- Wait times for permissions, environments, reviews, and decisions.
+- Ability to get focused stretches for hard problems.
+- Signs of overload and unsustainable pace.
+- Knowledge sharing, onboarding support, and backup coverage.
+- Daily build/test reliability and tooling friction.
+- Clarity of goals, decision rights, and priorities.
 
-### 15.2. Đừng dùng khảo sát cảm nhận để xếp hạng
+### 15.2. Never Use Sentiment Surveys to Rank
 
-Một khảo sát ẩn danh “Mức độ tập trung bị gián đoạn tuần này?” có thể giúp cả nhóm cải tiến nếu:
+An anonymous survey "How disrupted was your focus this week?" helps teams improve when:
 
-- Mục đích và cách sử dụng được giải thích trước.
-- Mẫu đủ lớn để hạn chế suy ra danh tính.
-- Không ép công khai thông tin cá nhân nhạy cảm.
-- Người trả lời không bị trả đũa khi phản ánh vấn đề.
-- Kết quả dẫn tới hành động như giảm họp, cải thiện môi trường hoặc chính sách trực.
+- Purpose and usage are explained upfront.
+- Sample size prevents identifying individuals.
+- No sensitive personal info is forced.
+- Respondents face zero retaliation for flagging issues.
+- Results drive action like cutting meetings, fixing environments, or on-call policies.
 
-Ngược lại, lấy kết quả khảo sát của từng người làm tiêu chí thưởng phạt **phá chính khả năng thu phản hồi chân thật**.
+Conversely, tying personal surveys to rewards/penalties **destroys honest feedback**.
 
-### 15.3. Mục tiêu không phải luôn giữ “100% utilization”
+### 15.3. Aim Is Not Constant "100% Utilization"
 
-Khi mọi người đều kín lịch và có nhiều item đang mở, một yêu cầu khẩn có thể phải chờ rất lâu. Hệ thống cần **đủ khả năng phản ứng với biến động, hỗ trợ, học hỏi và xử lý lỗi**, không chỉ tối đa hóa số giờ “được phân bổ”.
+When everyone's schedule is packed and WIP is high, urgent requests wait endlessly. Systems need **room to absorb variability, collaborate, learn, and fix defects**, not maximizing "allocated hours."
 
-## 16. Bộ chỉ số cân bằng: đủ để học, không nhiều đến mức gây áp lực
+## 16. A Balanced Metric Set: Enough to Learn, Not Enough to Oppress
 
-Một nhóm không cần hàng chục KPI. Có thể bắt đầu từ **một mục tiêu người dùng**, một hoặc hai chỉ số dòng công việc và một số guardrail chất lượng.
+Teams do not need dozens of KPIs. Start from **one user goal**, one or two workflow metrics, and quality guardrails.
 
-| Câu hỏi | Bằng chứng minh họa | Cách đọc |
+| Question | Illustrative evidence | How to read |
 | --- | --- | --- |
-| **Có tạo kết quả người dùng?** | Tỷ lệ đăng ký hợp lệ thành công; phản hồi trải nghiệm | Outcome, kiểm tra mẫu số và tính đại diện |
-| **Có giao được lát cắt hoàn chỉnh?** | PBI đạt DoD/Sprint Goal | Output có chất lượng, không chỉ code complete |
-| **Dòng công việc bị kẹt ở đâu?** | WIP, work item age, queue time, cycle time | Điều tra nút thắt, không quy lỗi cá nhân |
-| **Chất lượng có được bảo vệ?** | Lỗi nghiêm trọng, lỗi lọt sau release, dữ liệu đúng | Guardrail để tránh tăng throughput bằng cắt kiểm chứng |
-| **Khả năng vận hành có ổn?** | Error rate, độ trễ, tình trạng sự cố | Không chấp nhận outcome tăng bằng rủi ro hệ thống |
-| **Cách làm có bền vững?** | Khảo sát an toàn, thời gian ngắt, quá tải | Cải thiện hệ thống và nhịp làm việc |
+| **Creating user outcomes?** | Valid registration success rate; UX feedback | Outcome; verify denominators and representativeness |
+| **Delivering complete slices?** | PBIs meeting DoD/Sprint Goal | Quality output, not just code complete |
+| **Where is flow stuck?** | WIP, work item age, queue time, cycle time | Investigate bottlenecks, never blame people |
+| **Is quality protected?** | Severe bugs, escaped defects, data accuracy | Guardrail against cutting checks for throughput |
+| **Is service reliability healthy?** | Error rate, latency, incident status | Reject outcome gains bought via system risk |
+| **Is the pace sustainable?** | Safe survey, interrupt time, overload | Improve system and work rhythm |
 
-**Chỉ số tốt không nhất thiết tăng mãi.** WIP giảm có thể là tốt; lỗi báo sớm tăng có thể là tốt; throughput ổn định trong lúc chất lượng cải thiện có thể là tiến bộ đáng kể.
+**Good metrics do not all climb endlessly.** Falling WIP can be good; rising early bug detection can be good; steady throughput alongside rising quality can be major progress.
 
-### 16.1. Tạo sự cân bằng trước khi đặt mục tiêu
+### 16.1. Balance Before Setting Targets
 
-Nếu nhóm muốn giảm cycle time, hỏi:
+If aiming to lower cycle time, ask:
 
-- Có tăng lỗi sau release không?
-- Có mở rộng định nghĩa Done theo cách làm mất chất lượng không?
-- Có tăng giờ làm hoặc phụ thuộc cá nhân?
-- Người dùng có nhận giá trị sớm hơn không?
+- Will post-release bugs rise?
+- Might Done weaken in quality-harming ways?
+- Will overtime or person dependencies rise?
+- Will users actually get value sooner?
 
-Nếu không có các câu hỏi này, một tối ưu cục bộ có thể tạo **nợ chất lượng và mất hợp tác** trong dài hạn.
+Without these checks, local optimization breeds **quality debt and eroding collaboration**.
 
-## 17. Chỉ số phải có “hợp đồng đo lường”
+## 17. Metrics Need a "Measurement Contract"
 
-Để chống hiểu sai hoặc lạm dụng, mỗi metric quan trọng nên có một ghi chú định nghĩa.
+To prevent misreading or abuse, key metrics need brief definition notes.
 
 ~~~text
-TEN CHI SO:
-MUC DICH / CAU HOI CAN QUYET DINH:
-DOI TUONG DO: Team / service / product / luong cong viec
-DON VI: Item, ngay, ty le, su co, hanh trinh nguoi dung...
-DIEM BAT DAU / KET THUC:
-TU SO / MAU SO (NEU LA TY LE):
-NGUON DU LIEU:
-LOAI WORK ITEM / NHOM NGUOI DUNG DUOC TINH:
-TRUONG HOP LOAI TRU / RETRY / HUY:
-KHOANG THOI GIAN VA TAN SUAT XEM:
-GIOI HAN VA DO KHONG CHAC CHAN:
-NGUOI SO HUU CHAT LUONG DU LIEU:
-QUYET DINH DUOC HO TRO:
-GUARDRAIL CAN XEM CUNG:
-NHUNG CACH SU DUNG KHONG DUOC PHEP:
-MOC XEM LAI DINH NGHIA:
+METRIC NAME:
+PURPOSE / DECISION QUESTION:
+MEASURED SUBJECT: Team / service / product / workflow
+UNIT: Items, days, rate, incidents, user journeys...
+START / END BOUNDARIES:
+NUMERATOR / DENOMINATOR (IF RATIO):
+DATA SOURCES:
+INCLUDED WORK ITEM TYPES / USER GROUPS:
+EXCLUSIONS / RETRIES / CANCELLATIONS:
+TIMEFRAME AND REVIEW CADENCE:
+LIMITATIONS AND UNCERTAINTY:
+DATA QUALITY OWNER:
+DECISIONS SUPPORTED:
+GUARDRAILS TO READ ALONGSIDE:
+PROHIBITED USES:
+DEFINITION REVIEW MILESTONE:
 ~~~
 
-### 17.1. Ví dụ định nghĩa throughput
+### 17.1. Example Throughput Definition
 
-**Tên:** Throughput PBI đạt DoD mỗi tuần.
+**Name:** Weekly throughput of PBIs meeting DoD.
 
-**Ranh giới:** Từ các item được hệ thống xác nhận Done theo chính sách chung; chỉ đếm một lần khi hoàn tất thật. Item bị hủy hoặc tách được ghi theo quy tắc đã thống nhất.
+**Boundaries:** Items confirmed Done under shared policy; counted once upon true completion. Canceled or split items logged per agreed rules.
 
-**Dùng để:** Xem năng lực hoàn tất tương đối trong thời kỳ ổn định, hỗ trợ quyết định WIP, dự báo phạm vi.
+**Used for:** Assessing relative completion capability in steady spans, informing WIP choices, scoping forecasts.
 
-**Không được dùng để:** Xếp hạng Developers; so teams có DoD hoặc cách chia PBI khác nhau; trả thưởng theo số item.
+**Prohibited uses:** Ranking Developers; comparing teams with different DoDs or PBI slicing; paying bonuses by item count.
 
-**Guardrail:** Lỗi sau release, thời gian chờ, sức khỏe nhóm và kết quả người dùng.
+**Guardrails:** Post-release bugs, wait times, team health, and user outcomes.
 
-**Giới hạn:** Số item không đại diện độ lớn; thay cách chia PBI có thể thay đổi số lượng mà chưa đổi tổng giá trị.
+**Limits:** Item counts do not capture size; changing PBI splitting changes counts without altering value.
 
-### 17.2. Ví dụ định nghĩa cycle time
+### 17.2. Example Cycle Time Definition
 
-**Tên:** Cycle time cho PBI tính từ lúc bắt đầu thực hiện tới lúc đạt DoD.
+**Name:** PBI cycle time from active execution start to DoD completion.
 
-**Dùng để:** Tìm item có thời gian chờ lớn, đọc phân phối, chọn SLE có căn cứ.
+**Used for:** Spotting long-waiting items, reading distributions, grounding SLEs.
 
-**Không dùng để:** Tuyên bố người A mất 7 ngày nên kém người B mất 3 ngày khi họ làm hai vấn đề khác nhau.
+**Prohibited uses:** Declaring Person A taking 7 days is worse than Person B taking 3 days on unrelated problems.
 
-**Giới hạn:** Cần tách loại việc nếu mức độ phức tạp khác đáng kể, ghi thay đổi DoD hoặc thay đổi luồng.
+**Limits:** Segment work types when complexity differs sharply; note DoD or flow changes.
 
-## 18. Quyền riêng tư và sự tin tưởng khi thu thập dữ liệu
+## 18. Privacy and Trust When Collecting Data
 
-Công cụ phát triển thường lưu commit author, thời điểm online, số review, lịch trao đổi và hoạt động bàn phím. **Có dữ liệu không đồng nghĩa tổ chức nên dùng nó để giám sát năng suất cá nhân**.
+Engineering tools routinely log commit authors, online presence, review counts, chat activity, and keyboard events. **Having data does not mean organizations should surveil individual productivity.**
 
-### 18.1. Nguyên tắc thực hành có trách nhiệm
+### 18.1. Responsible Practice Principles
 
-1. **Mục đích rõ:** Thu dữ liệu để giải quyết câu hỏi gì?
-2. **Tối thiểu cần thiết:** Có thể đo hiệu quả luồng ở cấp nhóm mà không lưu lịch sử thao tác chi tiết của từng người không?
-3. **Minh bạch:** Người tham gia biết dữ liệu nào được thu và cách dùng.
-4. **Phân quyền:** Ai được truy cập dữ liệu thô và báo cáo?
-5. **Giới hạn lưu trữ:** Không giữ dữ liệu nhạy cảm vô thời hạn.
-6. **Tránh suy diễn:** Không dùng trạng thái online, số keystroke hoặc thời gian mở IDE như bằng chứng năng suất.
-7. **Bảo vệ khỏi trả đũa:** Báo cáo lỗi, khó khăn và phản hồi không trở thành lý do trừng phạt người phản ánh.
-8. **Tuân thủ chính sách/law áp dụng:** Xem nghĩa vụ về lao động, dữ liệu và quyền riêng tư theo tổ chức, không mặc định một công cụ quản trị được quyền làm mọi thứ.
+1. **Clear purpose:** what decision does this data solve?
+2. **Minimum necessary:** can flow be measured at team level without storing personal micro-activity?
+3. **Transparency:** participants know what is collected and how it is used.
+4. **Access control:** who sees raw data and reports?
+5. **Retention limits:** never hoard sensitive data indefinitely.
+6. **Avoid false inference:** never treat online status, keystrokes, or IDE hours as productivity proof.
+7. **Anti-retaliation:** logging bugs, friction, and feedback never brings punishment.
+8. **Policy/law compliance:** respect organizational labor, data, and privacy rules rather than assuming admin tools grant unlimited rights.
 
-### 18.2. “Ẩn danh” không tự bảo đảm không thể nhận diện
+### 18.2. "Anonymous" Does Not Guarantee Unidentifiability
 
-Một nhóm chỉ có ba người, nếu dashboard hiển thị “người sửa module A vào đêm Chủ Nhật” thì những người trong nhóm có thể đoán được danh tính dù đã bỏ tên. Cần xem **kích thước nhóm, khả năng kết hợp các dữ liệu và mức chi tiết hiển thị**.
+In a three-person team, displaying "who edited module A Sunday night" lets teammates infer identity despite hiding names. Weigh **team size, data-linking risks, and display granularity**.
 
-### 18.3. Ranh giới giữa quản lý rủi ro và giám sát quá mức
+### 18.3. Line Between Risk Management and Excessive Surveillance
 
-Truy vết ai phê duyệt thay đổi bảo mật hoặc ai thực hiện triển khai là cần thiết cho **audit, ứng phó sự cố và trách nhiệm kỹ thuật**. Nhưng **truy vết phục vụ an toàn** khác với suy ra “người commit lúc 22 giờ chăm hơn người commit lúc 15 giờ”.
+Tracing who approved a security edit or ran a deployment is vital for **audits, incident response, and engineering accountability**. Yet **safety auditing** differs completely from inferring "someone committing at 22:00 works harder than someone committing at 15:00."
 
-Thời điểm hoạt động không cho biết độ khó công việc, hoàn cảnh cá nhân hay đóng góp hợp tác.
+Activity timestamps reveal nothing about task difficulty, personal circumstances, or collaborative contributions.
 
-## 19. Đặt câu hỏi trong cuộc họp mà không biến số liệu thành công cụ đổ lỗi
+## 19. Asking Meeting Questions Without Turning Numbers Into Blame
 
-Cùng một dữ liệu, cách trao đổi có thể thúc đẩy **học hỏi** hoặc tạo **phòng thủ**.
+The exact same data can fuel **learning** or trigger **defensiveness**.
 
-### 19.1. Cặp câu hỏi so sánh
+### 19.1. Contrasting Question Pairs
 
-| Cách hỏi gây áp lực cá nhân | Cách hỏi giúp cải tiến hệ thống |
+| Individual-pressuring framing | System-improving framing |
 | --- | --- |
-| “Ai có cycle time lâu nhất tuần này?” | “Những hạng mục nào đang già đi và vì sao chúng bị chặn?” |
-| “Vì sao A làm ít points hơn B?” | “Sprint Goal đang gặp rủi ro gì và nhóm cần hỗ trợ ra sao?” |
-| “Ai làm ra nhiều bug nhất?” | “Loại lỗi nào thường lọt qua kiểm chứng và nên phòng ngừa ở bước nào?” |
-| “Tại sao ai cũng không đủ 8 giờ code/ngày?” | “Chúng ta đang mất tập trung bởi phụ thuộc, sự cố hay chuyển ngữ cảnh nào?” |
-| “Team này chỉ deploy hai lần, sao team kia mười lần?” | “Chúng ta có thể giảm kích thước lô thay đổi an toàn ở hệ thống này không?” |
-| “Làm sao tăng số PBI Done thêm 30% tháng sau?” | “Điều gì đang giới hạn khả năng hoàn tất và kết quả người dùng mong muốn?” |
-| “Sao QA tạo thêm 12 bug?” | “Nhờ kiểm thử sớm, chúng ta đã phát hiện rủi ro nào trước khi đến người dùng?” |
+| "Who had the longest cycle time this week?" | "Which items are aging and why are they blocked?" |
+| "Why did A finish fewer points than B?" | "What threatens the Sprint Goal and what help does the team need?" |
+| "Who caused the most bugs?" | "Which defect types escape checks and where should we prevent them?" |
+| "Why isn't everyone logging 8 coding hours/day?" | "Which dependencies, incidents, or context switches fracture our focus?" |
+| "This team deployed twice while that team deployed ten times!" | "Can we safely shrink change batch sizes on this system?" |
+| "How do we raise Done PBIs by 30% next month?" | "What limits completion capability and desired user outcomes?" |
+| "Why did QA log 12 more bugs?" | "What risks did early testing catch before reaching users?" |
 
-### 19.2. Mẫu hội thoại dựa trên dữ liệu
+### 19.2. Data-Informed Conversation Example
 
-> **Người điều phối:** “Trong ba tuần gần đây, work item age của các PBI chờ review tăng. Chúng ta có dữ liệu nào để hiểu nguyên nhân?”
+> **Facilitator:** "Over three weeks, work item age of PBIs awaiting review climbed. What data explains why?"
 >
-> **Developers:** “Hai PBI liên quan dữ liệu cần chuyên gia review; các PR quá lớn và một reviewer phải trực sự cố.”
+> **Developers:** "Two data PBIs needed specialist review; PRs were huge, and one reviewer covered on-call incidents."
 >
-> **Product Owner:** “Mục tiêu quan trọng nhất là giao luồng đăng ký đúng. Có thể tạm dời bộ lọc phụ để giải phóng năng lực kiểm chứng.”
+> **Product Owner:** "Top priority is delivering accurate registration. Let's defer secondary filters temporarily to free verification capacity."
 >
-> **Nhóm:** “Tuần tới, thử chia PR nhỏ hơn và tổ chức review sớm các thay đổi dữ liệu. Ta sẽ theo dõi age, lỗi lọt và ảnh hưởng Sprint Goal.”
+> **Team:** "Next week, let's split PRs smaller and review data edits earlier. We'll watch age, escaped bugs, and Sprint Goal impact."
 
-Cuộc hội thoại này **không né trách nhiệm**, nhưng tránh quy chậm trễ cho một cá nhân khi nguyên nhân có thể nằm ở năng lực hệ thống.
+This conversation **never ducks accountability**, yet avoids blaming one person when root causes sit in system capacity.
 
-### 19.3. Đừng ép một lời giải thích ngay trên dashboard
+### 19.3. Never Force Immediate Explanations on Dashboards
 
-Một dấu hiệu bất thường có thể cần điều tra trước khi kết luận. Nếu một nhóm hỏi “vì sao throughput hôm qua giảm?”, câu trả lời hợp lý đôi khi là **chưa đủ dữ liệu**, đặc biệt với mẫu nhỏ hoặc item có độ lớn khác nhau.
+An odd blip often needs investigation before concluding. If asked "why did throughput dip yesterday?", sometimes the honest answer is **insufficient data**, especially with small samples or varying item sizes.
 
-## 20. Nhịp kiểm tra chỉ số: đủ thường xuyên để hành động
+## 20. Metric Inspection Cadence: Frequent Enough to Act
 
-Chỉ số có chu kỳ phản hồi khác nhau. Quan sát không đúng nhịp có thể khiến nhóm **phản ứng quá mức với nhiễu ngẫu nhiên** hoặc **chậm xử lý rủi ro khẩn**.
+Metrics carry different feedback lags. Checking at the wrong cadence causes **overreacting to noise** or **acting too late on urgent risks**.
 
-| Nhịp/điểm quyết định | Nên xem gì? | Quyết định thường phù hợp |
+| Cadence / trigger | What to check | Usually appropriate decision |
 | --- | --- | --- |
-| **Hằng ngày hoặc khi luồng bị tắc** | Work item age, WIP, blocker, CI đỏ, lỗi quan trọng | Giúp hoàn tất việc cũ, sửa lỗi, tháo phụ thuộc |
-| **Trong Sprint** | Tiến độ tới Sprint Goal, PBI gần DoD, rủi ro mới | Thích ứng Sprint Backlog trong trách nhiệm Developers |
-| **Sprint Review** | Increment đạt DoD, Product Goal, phản hồi người dùng/stakeholder | Product Backlog và ưu tiên tiếp theo |
-| **Sprint Retrospective** | Hàng đợi, lỗi lặp, độ tin cậy test, phối hợp | Thử cải tiến cách làm có thể kiểm chứng |
-| **Theo tuần/tháng tùy dịch vụ** | Phân phối cycle time, xu hướng lỗi, độ tin cậy release | Sửa nút thắt, điều chỉnh năng lực và quy tắc |
-| **Sau sự cố nghiêm trọng** | Tác động, thời gian phát hiện/phục hồi, điều kiện gây lỗi | Ứng phó và cải tiến phòng ngừa ngay, không chờ Sprint |
-| **Theo chu kỳ nghiên cứu sản phẩm** | Outcome, trải nghiệm, giữ chân, hành vi thực | Giữ/sửa/bỏ giả thuyết, thay thứ tự backlog |
+| **Daily or when flow clogs** | Work item age, WIP, blockers, red CI, critical bugs | Help finish old work, fix defects, clear dependencies |
+| **Within Sprint** | Progress to Sprint Goal, near-DoD PBIs, new risks | Developers adapt Sprint Backlog |
+| **Sprint Review** | Done Increments, Product Goal, user/stakeholder feedback | Product Backlog and next priorities |
+| **Sprint Retrospective** | Queues, recurring defects, test reliability, collaboration | Trial verifiable process improvements |
+| **Weekly/monthly per service** | Cycle time distribution, defect trends, release reliability | Fix bottlenecks, tune capacity and rules |
+| **Post-severe incident** | Impact, detect/restore times, failure conditions | Immediate response and preventive fixes—don't wait for Sprint |
+| **Product research cycles** | Outcomes, UX, retention, actual behavior | Keep/revise/drop hypotheses, reorder backlog |
 
-Không cần bắt mọi người tham gia tất cả cuộc họp. Điều quan trọng là **bằng chứng tới đúng người có quyền và khả năng hành động**.
+Not everyone must attend every sync. What matters is **evidence reaching people with authority and ability to act**.
 
-### 20.1. Dữ liệu hằng ngày không phải điểm danh năng suất
+### 20.1. Daily Data Is Not a Productivity Roll Call
 
-Daily Scrum của Developers nhằm kiểm tra tiến độ tới Sprint Goal và thích ứng kế hoạch. Nó không phải nơi mỗi người phải chứng minh số giờ lao động hoặc số commit trước quản lý.
+Developers' Daily Scrum inspects Sprint Goal progress and adapts plans. It is not a venue for proving work hours or commit counts to management.
 
-Nhóm có thể hỏi: **“Hôm nay ta cần phối hợp để PBI nào đạt DoD?”** thay vì “Hôm qua bạn đóng bao nhiêu thẻ?”.
+Teams can ask: **"How do we collaborate today so a PBI meets DoD?"** instead of "How many cards did you close yesterday?"
 
-### 20.2. Tránh kết luận từ một ngày xấu
+### 20.2. Avoid Concluding From One Bad Day
 
-Nếu throughput giảm trong một ngày, nguyên nhân có thể là chưa có item nào hoàn tất ở đúng thời điểm đếm. Xem **xu hướng qua nhiều chu kỳ**, loại việc và rủi ro; không áp chỉ tiêu “phải có ít nhất ba thẻ Done mỗi ngày” gây chia giả công việc.
+If throughput dips for one day, items may simply be mid-flight at cutoff time. Watch **multi-cycle trends**, work types, and risks; never enforce daily quotas like "at least three cards Done daily," which drives fake splitting.
 
-## 21. Thiết kế dashboard hỗ trợ quyết định thay vì bảng xếp hạng
+## 21. Designing Dashboards for Decisions Rather Than Leaderboards
 
-Một dashboard tốt không nhất thiết có nhiều biểu đồ. Nó cần **trả lời câu hỏi, lộ ra ngoại lệ và kết nối tới hành động**.
+A good dashboard need not have many charts. It must **answer questions, surface exceptions, and connect to action**.
 
-### 21.1. Cấu trúc dashboard thực dụng
+### 21.1. Pragmatic Dashboard Layout
 
-| Vùng | Nội dung | Người sử dụng | Câu hỏi |
+| Area | Content | Audience | Question |
 | --- | --- | --- | --- |
-| **Mục tiêu giá trị** | Outcome người dùng chính, phản hồi hỗ trợ | Product Owner, Developers, stakeholder | Có giải quyết vấn đề thật không? |
-| **Khả năng giao** | Throughput, phân phối cycle time, work item age | Nhóm làm việc, người lập kế hoạch | Luồng bị chờ ở đâu? |
-| **Chất lượng** | Lỗi nghiêm trọng, lỗi lọt, trạng thái CI, DoD | Developers, kiểm thử, vận hành | Có đang tăng tốc bằng cách bỏ kiểm chứng không? |
-| **Độ tin cậy dịch vụ** | Error rate, latency, sự cố và cảnh báo | Developers, vận hành, sản phẩm | Bản mới có gây hại không? |
-| **Năng lực bền vững** | Phản hồi về môi trường, phụ thuộc, quá tải ở mức tổng hợp | Nhóm và người hỗ trợ cải tiến | Điều gì ngăn nhóm học và duy trì nhịp? |
-| **Quyết định gần nhất** | Giả thuyết, thử nghiệm, chủ sở hữu, ngày xem lại | Các bên được giao trách nhiệm | Dữ liệu đã dẫn tới hành động gì? |
+| **Value goals** | Primary user outcomes, support feedback | Product Owner, Developers, stakeholders | Solving real problems? |
+| **Delivery capability** | Throughput, cycle time distribution, work item age | Delivery team, planners | Where is flow waiting? |
+| **Quality** | Severe defects, escapes, CI status, DoD | Developers, testing, operations | Trading verification for speed? |
+| **Service reliability** | Error rate, latency, incidents and alerts | Developers, operations, product | Are releases causing harm? |
+| **Sustainable capacity** | Aggregated feedback on environment, dependencies, overload | Team and improvement supporters | What blocks learning and steady pace? |
+| **Recent decisions** | Hypotheses, trials, owners, review dates | Accountable parties | What actions followed from data? |
 
-### 21.2. Những thành phần nên tránh
+### 21.2. Elements to Avoid
 
-- Bảng **“Top 10 Developers theo commit”**.
-- Danh sách người “đóng bug ít nhất” nhưng không có mức độ/hoàn cảnh.
-- Xếp hạng các Scrum Team bằng tổng story points.
-- Bảng heatmap giờ online của từng thành viên.
-- Đếm mỗi lần review hoặc comment rồi thưởng/phạt.
-- Một chỉ số tổng hợp “Agile Score 0–100” không minh bạch cách tính và mục đích.
+- **"Top 10 Developers by commits"** tables.
+- Lists of people with "fewest closed bugs" lacking severity/context.
+- Ranking Scrum Teams by total story points.
+- Heatmaps of individual online hours.
+- Counting every review or comment for rewards/penalties.
+- Opaque composite "Agile Score 0–100" indices lacking clear math and purpose.
 
-Các thành phần này dễ khuyến khích **tối ưu dấu vết công cụ thay vì kết quả** và làm giảm sự sẵn sàng báo cáo vấn đề.
+These incentivize **optimizing tool footprints instead of outcomes** and suppress candid problem reporting.
 
-### 21.3. Ví dụ sơ đồ quyết định từ dashboard
+### 21.3. Example Dashboard Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Tín hiệu thay đổi trên dashboard"] --> B{"Dữ liệu/định nghĩa đáng tin?"}
-    B -->|"Chưa"| C["Kiểm tra nguồn, mẫu, ranh giới đo"]
-    B -->|"Có"| D{"Có rủi ro nghiêm trọng cho người dùng?"}
-    D -->|"Có"| E["Ứng phó ngay theo thẩm quyền"]
-    D -->|"Không"| F["Phân tích ngữ cảnh + phản hồi định tính"]
-    F --> G["Đề xuất giả thuyết cải tiến nhỏ"]
-    G --> H["Thực hiện + đo guardrail"]
-    H --> I["Kiểm chứng kết quả và cập nhật quyết định"]
+    A["Signal shifts on dashboard"] --> B{"Data and definition trustworthy?"}
+    B -->|"Not yet"| C["Audit source, sample, measurement boundaries"]
+    B -->|"Yes"| D{"Severe risk to users?"}
+    D -->|"Yes"| E["Respond immediately per authority"]
+    D -->|"No"| F["Analyze context + qualitative feedback"]
+    F --> G["Propose small improvement hypothesis"]
+    G --> H["Execute + monitor guardrails"]
+    H --> I["Verify results and update decision"]
     I --> A
     C --> A
 ~~~
 
-Dashboard không tạo giá trị nếu nó kết thúc ở bước **“màu đỏ → gọi tên người chịu trách nhiệm”** mà không đưa tới điều tra và cải tiến.
+A dashboard creates zero value if it ends at **"red tile → name who's responsible"** without investigation and improvement.
 
-## 22. Tình huống xuyên suốt: nhóm phát triển đăng ký workshop
+## 22. End-to-End Scenario: Workshop Registration Team
 
-**Bối cảnh:** Một Scrum Team gồm những người tạo giải pháp từ nghiệp vụ tới kiểm thử và vận hành đang phát triển khả năng tự đăng ký workshop cho học viên. Product Goal hướng tới việc học viên đăng ký đúng chỗ, nhận trạng thái rõ và giảm khối lượng xử lý thủ công.
+**Context:** A Scrum Team spanning business to testing and operations is building learner self-registration for workshops. The Product Goal aims at accurate seat booking, clear status, and cutting manual support.
 
-Quản lý thấy Sprint trước nhóm chỉ đạt **18 story points** thay vì 25 như dự báo, nên muốn:
+Seeing last Sprint hit **18 story points** instead of the forecasted 25, a manager wants to:
 
-1. Công bố bảng điểm points và commit của từng Developer.
-2. Yêu cầu mỗi người tăng 20% output trong Sprint kế.
-3. Tạm dời một số integration tests để “tránh chậm”.
-4. Coi số story Done là thước đo thành công chủ yếu.
+1. Publish per-Developer point and commit scorecards.
+2. Mandate 20% higher output per person next Sprint.
+3. Defer several integration tests to "avoid slowing down."
+4. Make Done story count the primary success measure.
 
-### 22.1. Phân tích đề xuất
+### 22.1. Analyzing the Proposals
 
-| Đề xuất | Rủi ro | Cách trao đổi thay thế |
+| Proposal | Risk | Alternative framing |
 | --- | --- | --- |
-| Ranking cá nhân bằng points/commit | Điểm không đại diện giá trị; người làm khó, pairing, review bị thiệt | Đánh giá hệ thống, trao đổi trách nhiệm nghề nghiệp theo bối cảnh |
-| Ép tăng output 20% | Tăng WIP, né rủi ro, bỏ chất lượng và số liệu bị làm đẹp | Tìm nguyên nhân thời gian chờ, thử cải tiến nhỏ |
-| Bỏ integration test | Không phát hiện lỗi giao dịch đồng thời hoặc phân quyền | Chọn lát cắt nhỏ, giữ test rủi ro cao, cải thiện pipeline |
-| Chỉ đếm story Done | Dễ chia giả PBI và che outcome | Xem DoD, chất lượng, thời gian giao và kết quả học viên |
+| Personal ranking via points/commits | Points miss value; hard-item owners, pairers, reviewers suffer | System evaluation, contextual professional feedback |
+| Mandate +20% output | Spikes WIP, avoids risk, erodes quality, games data | Find wait causes, run small trials |
+| Drop integration tests | Misses concurrency or permission bugs | Slice smaller, keep high-risk tests, speed up pipeline |
+| Count only Done stories | Encourages fake PBI splits and hides outcomes | Inspect DoD, quality, delivery time, and learner results |
 
-Nếu có lỗi **hai học viên tranh chỗ cuối**, một integration test thất bại chính là phản hồi giúp nhóm bảo vệ người dùng. Việc bỏ test để đạt points nhanh hơn là **đổi rủi ro người dùng lấy một KPI đẹp**.
+If a race condition lets **two learners book the last seat**, a failing integration test is the feedback protecting users. Cutting tests for faster points **trades user risk for a pretty KPI**.
 
-### 22.2. Đặt lại câu hỏi
+### 22.2. Reframing the Question
 
-Nhóm thống nhất câu hỏi thực tế:
+The team aligns on a practical question:
 
-> “Làm cách nào học viên nhận được một luồng đăng ký đáng tin **sớm hơn**, trong khi giảm chờ review/tích hợp và giữ chất lượng?”
+> "How can learners receive a reliable registration flow **sooner**, while cutting review/integration waits and preserving quality?"
 
-Từ đó, dữ liệu cần thu không còn xoay quanh **ai làm nhiều**, mà xoay quanh:
+Collected data shifts away from **who looks busiest** toward:
 
-- Có bao nhiêu lát cắt **thật sự đạt DoD**?
-- PBI nào đang già đi và vì sao?
-- Review, test và môi trường chờ bao lâu?
-- Những loại lỗi nào phát hiện muộn?
-- Học viên có đăng ký thành công và hiểu trạng thái hơn không?
-- Team có phải tăng giờ làm để giữ con số không?
+- How many slices **truly met DoD**?
+- Which PBIs are aging, and why?
+- How long do review, testing, and environments wait?
+- Which defect types surface late?
+- Are learners booking smoothly and understanding status?
+- Is the team working overtime to sustain numbers?
 
-### 22.3. Hai thời kỳ quan sát giả định
+### 22.3. Two Hypothetical Observation Periods
 
-Dữ liệu dưới đây **chỉ là ví dụ minh họa**, không phải kết quả một nghiên cứu:
+Figures below are **illustrative examples only**, not real study findings:
 
-| Chỉ số trong mỗi khoảng bốn tuần | Giai đoạn A — trước cải tiến | Giai đoạn B — sau cải tiến |
+| Metric per four-week period | Period A — before | Period B — after |
 | --- | ---: | ---: |
-| PBI đạt DoD | 18 | 20 |
-| Cycle time trung vị (ngày) | 11 | 8 |
-| Cycle time ở phân vị cao được quan sát (ngày) | 20 | 14 |
-| Hạng mục chờ review/test ở thời điểm cuối kỳ | 9 | 4 |
-| Lỗi nghiêm trọng lọt tới production | 4 | 1 |
-| Hành trình đăng ký hợp lệ bắt đầu | 400 | 480 |
-| Hành trình được xác nhận thành công | 230 | 360 |
-| Ticket liên quan trạng thái đăng ký | 24 | 16 |
-| Số ngày có làm thêm giờ kéo dài | 8 | 3 |
+| PBIs meeting DoD | 18 | 20 |
+| Median cycle time (days) | 11 | 8 |
+| Observed high-percentile cycle time (days) | 20 | 14 |
+| Items awaiting review/test at period end | 9 | 4 |
+| Severe defects escaping to production | 4 | 1 |
+| Valid registration journeys started | 400 | 480 |
+| Journeys confirmed successful | 230 | 360 |
+| Registration-status support tickets | 24 | 16 |
+| Days with extended overtime | 8 | 3 |
 
-Lưu ý **chu kỳ đo cần được giữ nhất quán**, loại PBI có thể đã khác và hai thời kỳ không nhất thiết chỉ khác nhau bởi một cải tiến.
+Keep **windows consistent**; PBI mix may differ and the periods may differ by more than one change.
 
-### 22.4. Phân tích output
+### 22.4. Analyzing Output
 
-PBI Done tăng từ **18 lên 20 trong bốn tuần**, tăng khoảng:
+Done PBIs rose from **18 to 20 in four weeks**, roughly:
 
 \[
 \frac{20-18}{18}\times100\%\approx11{,}1\%.
 \]
 
-Nhưng **không thể kết luận nhóm làm việc hơn 11,1%** vì item có thể khác quy mô, rủi ro và cách chia. Con số chỉ gợi ý khả năng hoàn tất trong bối cảnh được quan sát.
+Yet **you cannot conclude the team worked 11.1% harder**, since sizes, risks, and slicing may differ. It merely suggests completion capacity in that observed context.
 
-### 22.5. Phân tích flow
+### 22.5. Analyzing Flow
 
-Cycle time trung vị giảm từ 11 xuống 8 ngày; nhiều item đi qua luồng nhanh hơn trong giai đoạn B. Tuy nhiên cần:
+Median cycle time fell from 11 to 8 days; many items traversed faster in Period B. Still verify:
 
-- Xem ranh giới bắt đầu/kết thúc có đổi không.
-- Đối chiếu độ lớn và loại PBI.
-- Điều tra item bị chờ review/test.
-- Kiểm tra phân vị cao được tính từ đủ số item và cùng phương pháp.
+- Did start/end marks stay fixed?
+- Were PBI sizes and types comparable?
+- Check items waiting in review/test.
+- Ensure high percentiles used sufficient items and identical math.
 
-**Một bảng giảm thời gian chờ không chứng minh mọi cá nhân đã gõ mã nhanh hơn.**
+**Lower wait times on a chart do not mean every individual typed code faster.**
 
-### 22.6. Phân tích outcome
+### 22.6. Analyzing Outcomes
 
-Tỷ lệ hoàn tất đăng ký giai đoạn A:
+Period A completion rate:
 
 \[
 \frac{230}{400}\times100\%=57{,}5\%.
 \]
 
-Giai đoạn B:
+Period B:
 
 \[
 \frac{360}{480}\times100\%=75\%.
 \]
 
-Chênh lệch mô tả là **17,5 điểm phần trăm**. Kết quả có vẻ cải thiện, nhưng cần xác minh event, mùa vụ, nguồn người dùng, số workshop còn chỗ và các thay đổi đồng thời.
+Descriptive gap is **17.5 percentage points**. Results look encouraging, yet require verifying events, seasonality, traffic sources, seat availability, and concurrent edits.
 
-### 22.7. Phân tích quality và sustainability
+### 22.7. Analyzing Quality and Sustainability
 
-Lỗi nghiêm trọng lọt production giảm từ 4 xuống 1, còn số ngày làm thêm giờ kéo dài giảm. Hai xu hướng này có thể hỗ trợ nhận định nhóm cải tiến **khả năng giao bền vững**, nhưng mẫu nhỏ và phương pháp đo cần kiểm tra.
+Severe production escapes fell from 4 to 1, and extended overtime days fell. Both suggest improved **sustainable delivery**, though small samples and measurement rules still need auditing.
 
-Nếu chỉ đếm PBI Done, ta sẽ bỏ qua phần có thể quan trọng hơn: **người học đăng ký thuận lợi hơn, rủi ro giảm và nhóm ít phải trả chi phí làm thêm giờ**.
+Counting only Done PBIs would hide what mattered most: **learners registered smoothly, risks fell, and the team paid less overtime cost**.
 
-## 23. Làm thế nào xác minh cải tiến thay vì chỉ nhìn biểu đồ đẹp?
+## 23. Verifying Real Improvement Beyond Pretty Charts
 
-Giả sử nhóm đã thử:
+Suppose the team tried:
 
-- Chia PBI thành lát cắt nhỏ có giá trị.
-- Giới hạn WIP ở vùng review/test.
-- Tổ chức trao đổi ba góc nhìn nghiệp vụ–kỹ thuật–kiểm thử trước khi code.
-- Bổ sung integration test cho tranh chỗ cuối.
-- Tạo nhịp review sớm và tích hợp liên tục.
+- Slicing PBIs into smaller valuable increments.
+- Capping WIP in review/test.
+- Holding three-amigo alignment (business–dev–QA) before coding.
+- Adding integration tests for last-seat races.
+- Earlier reviews and continuous integration.
 
-### 23.1. Cơ chế nào có thể giải thích kết quả?
+### 23.1. Mechanisms That Could Explain Results
 
-| Thay đổi | Cơ chế kỳ vọng | Tín hiệu kiểm tra |
+| Change | Expected mechanism | Verification signal |
 | --- | --- | --- |
-| Giảm WIP | Ít công việc chờ hơn, tập trung hoàn tất | Work item age, blocked time, cycle time |
-| PBI nhỏ hơn | Nhận feedback sớm, giảm làm lại lớn | Kích thước item, thời điểm đạt DoD, lỗi cuối kỳ |
-| Làm rõ nghiệp vụ sớm | Giảm hiểu sai acceptance criteria | Số vòng sửa vì sai yêu cầu, phỏng vấn team |
-| Integration test phù hợp | Bắt lỗi dữ liệu sớm hơn | Lỗi tại CI so với lỗi production |
-| Review sớm | Rút ngắn thời gian chờ và cải thiện thiết kế | Queue time, PR size, lỗi sau merge |
+| Reduce WIP | Fewer waiting items, focus on finishing | Work item age, blocked time, cycle time |
+| Smaller PBIs | Earlier feedback, cut large rework | Item size, DoD timing, late bugs |
+| Early business clarity | Fewer requirement misunderstandings | Revision loops from misread specs, team interviews |
+| Fitting integration tests | Catch data bugs sooner | CI catches vs. production escapes |
+| Earlier reviews | Cut waits and improve design | Queue time, PR size, post-merge bugs |
 
-Đây là **giả thuyết về cơ chế**, chưa phải chứng minh nhân quả. Có thể còn tác động từ thay đổi đội hình, nguồn lực, phụ thuộc hoặc độ phức tạp.
+These are **mechanism hypotheses**, not causal proof. Staffing, workload, dependencies, or complexity shifts may also contribute.
 
-### 23.2. Giữ cả tín hiệu không thuận lợi
+### 23.2. Keep Unfavorable Signals Too
 
-Nếu sau cải tiến, cycle time giảm nhưng **test flaky tăng**, nhóm cần nói ra. Nếu tập trung PBI nhỏ làm **chi phí tích hợp tăng**, đó là vấn đề đáng điều tra. Một quyết định tốt không loại dữ liệu chỉ vì nó đi ngược câu chuyện thành công.
+If cycle time drops while **flaky tests rise**, surface it. If tiny PBIs push **integration overhead up**, investigate. Good decisions never bury data just because it spoils a tidy success story.
 
-### 23.3. Kết luận phù hợp
+### 23.3. Measured Conclusion
 
-> “Các chỉ số của giai đoạn B cho thấy **xu hướng cải thiện** về thời gian hoàn tất, outcome và lỗi lọt trong mẫu quan sát. Chúng ta sẽ tiếp tục theo dõi qua nhiều chu kỳ, kiểm tra tính nhất quán dữ liệu và giữ guardrail chất lượng, thay vì dùng kết quả để nâng chỉ tiêu points cho từng người.”
+> "Period B metrics show **improving trends** in completion time, outcomes, and escaped defects within the observed sample. We will continue tracking over more cycles, auditing data consistency, and upholding quality guardrails rather than using results to raise individual point quotas."
 
-Đây là kết luận cẩn trọng và **hướng tới hành động tiếp theo**.
+This conclusion stays careful and **drives the next step**.
 
-## 24. Khi lãnh đạo muốn mục tiêu định lượng: cách đề xuất có trách nhiệm
+## 24. When Leadership Wants Quantitative Targets: Proposing Responsibly
 
-Một tổ chức có nhu cầu hợp lý về dự báo, ngân sách và kết quả. **Không xếp hạng cá nhân** không có nghĩa từ chối mọi mục tiêu đo được. Cần phân biệt:
+Organizations have legitimate needs for forecasts, budgets, and results. **Not ranking individuals** does not mean rejecting all measurable goals. Distinguish:
 
-| Loại mục tiêu | Ví dụ | Cách bảo vệ |
+| Goal type | Example | Safeguard |
 | --- | --- | --- |
-| **Mục tiêu người dùng** | Nhiều học viên hoàn tất đăng ký hợp lệ hơn | Định nghĩa mẫu số, chất lượng và phân đoạn |
-| **Mục tiêu cải thiện hệ thống** | Giảm thời gian chờ review qua thử nghiệm | Xem WIP, lỗi, trải nghiệm đội nhóm |
-| **Mục tiêu độ tin cậy** | Giảm lỗi phân quyền hoặc sự cố dữ liệu | Không làm đẹp bằng cách giấu sự cố |
-| **Mục tiêu học hỏi** | Kiểm chứng giả thuyết vì sao người dùng bỏ dở | Chấp nhận kết quả “giả thuyết sai” |
-| **Mục tiêu dự báo** | Làm rõ xác suất đạt mốc với phạm vi đã chọn | Trình bày giả định, khoảng tin cậy và rủi ro |
+| **User goal** | More eligible learners finish valid enrollment | Define denominator, quality, and segments |
+| **System improvement goal** | Cut review wait time via experiments | Watch WIP, bugs, team experience |
+| **Reliability goal** | Cut permission defects or data incidents | Never beautify by hiding incidents |
+| **Learning goal** | Test hypotheses why learners abandon | Accept "hypothesis disproven" outcomes |
+| **Forecasting goal** | Clarify odds of hitting milestone with selected scope | Present assumptions, intervals, and risks |
 
-### 24.1. Mục tiêu phù hợp khác KPI thưởng phạt ra sao?
+### 24.1. How Good Goals Differ From Punitive KPIs
 
-Một mục tiêu như “Giảm thời gian chờ review của các PBI có phụ thuộc lớn” có ích nếu:
+A goal like "Cut review wait time for high-dependency PBIs" helps if:
 
-- Nhóm hiểu **lý do kinh doanh**.
-- Có quyền cải tiến quy trình và giải quyết trở ngại.
-- Không bị yêu cầu sửa số liệu để đạt ngưỡng.
-- Có guardrail chất lượng và nhịp làm việc bền vững.
-- Các bên xem lại mục tiêu khi hoàn cảnh thay đổi.
+- The team understands the **business rationale**.
+- They hold authority to improve process and clear hurdles.
+- Nobody demands massaging numbers to hit thresholds.
+- Quality guardrails and sustainable pace stay protected.
+- Stakeholders revisit goals when context shifts.
 
-Ngược lại, **“Mỗi Developer phải tăng 20% PR đã merge”** là một proxy dễ bị tối ưu sai, thiếu căn cứ về giá trị.
+By contrast, **"Every Developer must raise merged PRs by 20%"** is an easily gamed proxy lacking value grounding.
 
-### 24.2. Khi mục tiêu không đạt
+### 24.2. When a Target Is Missed
 
-Một cuộc đánh giá tốt cần hỏi:
+Good reviews ask:
 
-1. Giả định nào ban đầu không đúng?
-2. Có yếu tố mới như sự cố, yêu cầu bảo mật, thay đổi đội hình?
-3. Có giảm chất lượng hoặc tăng làm lại không?
-4. Nhóm có thực sự được hỗ trợ tháo trở ngại?
-5. Cần đổi phạm vi, kế hoạch, thước đo hay cách làm?
+1. Which initial assumptions missed?
+2. Did new factors hit—incidents, security demands, staffing shifts?
+3. Did quality drop or rework rise?
+4. Did the team receive real help clearing impediments?
+5. Should scope, plan, measures, or practices change?
 
-**Không đạt một con số trong bối cảnh thay đổi chưa đủ để kết luận cá nhân thiếu nỗ lực.**
+**Missing a number amid shifting context never suffices to blame individual effort.**
 
-## 25. So sánh các nhóm: đôi khi cần, nhưng rất dễ sai
+## 25. Comparing Teams: Sometimes Needed, Very Easy to Get Wrong
 
-Lãnh đạo có thể muốn biết **nơi nào cần đầu tư**. Việc so sánh các luồng để tìm điểm chờ chung là khác với **xếp hạng hơn kém**.
+Leadership may need to see **where to invest**. Comparing flows to spot shared bottlenecks differs completely from **ranking winners and losers**.
 
-### 25.1. Những khác biệt phải tính tới
+### 25.1. Differences to Account For
 
-- Mục tiêu sản phẩm và mức độ thay đổi nhu cầu.
-- Loại hệ thống: ứng dụng giao diện, dữ liệu cốt lõi, nền tảng, tích hợp.
-- Rủi ro an ninh, pháp lý, hiệu năng và vận hành.
-- Độ trưởng thành công nghệ và nợ kỹ thuật.
-- Tính sẵn sàng của môi trường test, nhà cung cấp và các nhóm phụ thuộc.
-- Cách định nghĩa item, cycle time và Done.
-- Đội hình, giai đoạn học việc hoặc thay đổi cấu trúc.
+- Product goals and demand volatility.
+- System types: UI apps, core data, platforms, integrations.
+- Security, legal, performance, and operational risks.
+- Tech maturity and technical debt.
+- Availability of test environments, vendors, and partner teams.
+- Definitions of items, cycle time, and Done.
+- Team composition, onboarding stage, or restructuring.
 
-### 25.2. So sánh để phát hiện hệ thống hỗ trợ chưa đủ
+### 25.2. Comparing to Spot Under-Supported Systems
 
-Ví dụ ba nhóm đều chờ môi trường staging chung. Dữ liệu chờ cao của cả ba nhóm gợi ý **nút thắt hạ tầng cần đầu tư**, không chứng minh nhóm nào thiếu năng lực.
+Suppose three teams all wait on one shared staging environment. High wait data across all three points to **an infrastructure bottleneck needing investment**, not three incompetent teams.
 
-Tương tự, một nhóm có thời gian xử lý sự cố cao vì không được cấp quyền xem log có thể cần **quy trình truy cập an toàn hơn**, không phải một chỉ tiêu cá nhân nghiêm ngặt hơn.
+Similarly, a team with slow incident resolution because it lacks log access needs **safer access workflows**, not harsher individual quotas.
 
-### 25.3. Không biến benchmark thành chuẩn trừng phạt
+### 25.3. Never Turn Benchmarks Into Punitive Standards
 
-Benchmark hữu ích khi có định nghĩa và ngữ cảnh tương đồng; nếu không, nó tạo cảm giác chính xác giả. Số liệu ngành cũng không tự trở thành **mức phải đạt cho mọi nhóm, mọi loại hệ thống và mọi thời điểm**.
+Benchmarks help when definitions and contexts align; otherwise they create fake precision. Nor do industry averages automatically dictate **mandatory targets for every team, system, and period**.
 
-## 26. Đánh giá đóng góp cá nhân một cách công bằng hơn
+## 26. Evaluating Individual Contributions More Fairly
 
-Cần phân biệt **đo hiệu quả hệ thống** với **phát triển năng lực nghề nghiệp của một người**.
+Separate **measuring system effectiveness** from **developing an individual's career growth**.
 
-### 26.1. Những yếu tố có thể thảo luận
+### 26.1. Factors Worth Discussing
 
-| Góc nhìn | Ví dụ minh chứng thích hợp | Cần tránh |
+| Angle | Suitable evidence examples | Avoid |
 | --- | --- | --- |
-| **Giải quyết vấn đề** | Phân tích rủi ro, quyết định thiết kế có lý do, kết quả kiểm chứng | Đếm số vấn đề nhỏ được giao |
-| **Chất lượng** | Test phù hợp, review cẩn thận, sửa nguyên nhân sự cố | Đếm bug “gây ra” không xét bối cảnh |
-| **Hợp tác** | Pairing, mentoring, hỗ trợ team đạt mục tiêu chung | Phạt vì thời gian không tạo commit |
-| **Tự chủ và học hỏi** | Nhận phản hồi, cập nhật kế hoạch, cải thiện kỹ năng | Thưởng người tuyên bố chắc chắn dù thiếu bằng chứng |
-| **Ảnh hưởng tích cực** | Giảm điểm chờ, cải thiện kiến thức chia sẻ, bảo vệ người dùng | Tự gán mọi outcome của team cho một cá nhân |
-| **Trách nhiệm** | Minh bạch khi gặp lỗi, phối hợp sửa và rút bài học | Tạo môi trường sợ báo cáo vấn đề |
+| **Problem solving** | Risk analysis, reasoned design choices, verified results | Counting minor assigned tickets |
+| **Quality** | Fitting tests, thorough reviews, fixing incident root causes | Counting "bugs caused" without context |
+| **Collaboration** | Pairing, mentoring, helping team hit shared goals | Penalizing non-commit hours |
+| **Ownership and learning** | Acting on feedback, updating plans, growing skills | Rewarding confident promises lacking evidence |
+| **Positive impact** | Cutting wait points, spreading shared knowledge, protecting users | Crediting all team outcomes to one person |
+| **Accountability** | Candor on defects, collaborating on fixes and lessons | Fostering fear of reporting issues |
 
-### 26.2. Phản hồi có ví dụ, không phải nhãn người
+### 26.2. Example-Based Feedback, Not People Labels
 
-Thay vì **“Bạn năng suất thấp vì chỉ có 6 commit”**, một trao đổi có thể là:
+Instead of **"Your productivity is low with only 6 commits,"** say:
 
-> “Trong hai hạng mục tích hợp gần đây, những phụ thuộc quan trọng chưa được báo tới nhóm cho đến khi sát mốc. Ta cùng xem trường hợp cụ thể, điều kiện dẫn tới việc đó và cách hỗ trợ bạn làm rõ sớm hơn.”
+> "On two recent integrations, key dependencies surfaced to the team only near the deadline. Let's look at those cases, what led up to them, and how to help flag them earlier."
 
-Ngược lại, nếu người đó đã báo rủi ro sớm nhưng phải chờ quyền truy cập từ bộ phận khác, cuộc trao đổi cần tập trung **tháo nút thắt hệ thống**.
+Conversely, if that person flagged risks early yet waited on another department's access approval, focus the conversation on **unblocking the system**.
 
-### 26.3. Không lấy việc “khó đo” làm lý do bỏ công nhận
+### 26.3. Never Dismiss "Hard-to-Measure" Contributions
 
-Mentoring, hỗ trợ xử lý sự cố, refactor và xây môi trường test có thể tạo giá trị lớn dù chưa trực tiếp thành PBI sản phẩm. Tổ chức có thể ghi nhận các đóng góp này qua **bằng chứng và phản hồi đa chiều**, không phải ép quy đổi tất cả thành story points.
+Mentoring, incident support, refactoring, and maintaining test environments create massive value even without dedicated product PBIs. Recognize them via **evidence and multi-source feedback**, rather than forcing everything into story points.
 
-## 27. Thử nghiệm cải tiến hai Sprint không ép tăng output
+## 27. Two-Sprint Improvement Trial Without Forcing Output
 
-**Vấn đề:** Các PBI thường chờ review và integration test sát cuối Sprint; lãnh đạo định yêu cầu tăng velocity.
+**Problem:** PBIs regularly stall in review and integration tests near Sprint end; leadership considers demanding higher velocity.
 
-**Giả thuyết thay thế:** Nếu giới hạn WIP, chia lát cắt nhỏ và cho kiểm thử tham gia từ đầu, nhóm có thể **giao Increment đáp ứng DoD sớm và đáng tin hơn** mà không tăng giờ làm hoặc bỏ kiểm chứng.
+**Alternative hypothesis:** Capping WIP, slicing vertically small, and involving testing from the start will let the team **ship DoD-compliant Increments sooner and more reliably** without overtime or skipping checks.
 
-### 27.1. Kế hoạch minh họa
+### 27.1. Illustrative Plan
 
-| Thời điểm | Hoạt động | Bằng chứng |
+| Timing | Activity | Evidence |
 | --- | --- | --- |
-| Trước Sprint 1 | Chốt định nghĩa Done, ranh giới cycle time, dữ liệu hiện có và bảo vệ quyền riêng tư | Baseline và giới hạn dữ liệu |
-| Đầu Sprint 1 | Chọn một luồng có vấn đề, ví dụ đăng ký workshop | Sprint Goal và giả thuyết nhỏ |
-| Trong Sprint 1 | Giới hạn WIP, review sớm, tích hợp và test theo lát cắt | WIP, age, blocked time, lỗi |
-| Cuối Sprint 1 | Kiểm tra Increment đạt DoD, phản hồi của Product Owner và người dùng nếu có | Output có chất lượng và outcome bước đầu |
-| Sprint 2 | Điều chỉnh thử nghiệm dựa trên bằng chứng, không mở rộng máy móc | Độ ổn định, khả năng học hỏi |
-| Cuối Sprint 2 | So sánh theo cùng định nghĩa; ghi điều không chắc chắn | Quyết định giữ/sửa/bỏ hoặc tiếp tục thử |
+| Before Sprint 1 | Lock Done definition, cycle time boundaries, current data, and privacy safeguards | Baseline and data limitations |
+| Start of Sprint 1 | Pick one troubled flow, e.g., workshop registration | Sprint Goal and small hypothesis |
+| During Sprint 1 | Limit WIP, review early, integrate and test slice-by-slice | WIP, age, blocked time, defects |
+| End of Sprint 1 | Inspect DoD Increment, Product Owner and user feedback if available | Quality output and initial outcome |
+| Sprint 2 | Tune trial from evidence; avoid mechanical scaling | Stability, learning ability |
+| End of Sprint 2 | Compare under identical definitions; note uncertainties | Decision to keep/revise/stop or continue |
 
-### 27.2. Các guardrail
+### 27.2. Guardrails
 
-Không coi thử nghiệm thành công nếu:
+Do not deem the trial successful if:
 
-- Lỗi nghiêm trọng hoặc lỗi dữ liệu tăng.
-- Test bắt buộc bị bỏ hay DoD hạ xuống chỉ để đạt số.
-- Người trong nhóm phải làm thêm giờ kéo dài.
-- Product Owner không còn nhận Increment có giá trị.
-- Số thẻ tăng vì item được chia giả thay vì giao lát cắt hoàn chỉnh.
+- Severe or data defects rise.
+- Mandatory tests are dropped or DoD lowered to hit numbers.
+- Team members work prolonged overtime.
+- The Product Owner stops receiving valuable Increments.
+- Card counts rise from fake splitting instead of complete slices.
 
-### 27.3. Câu hỏi Retrospective
+### 27.3. Retrospective Questions
 
-1. Điều gì giúp item đạt Done sớm hơn?
-2. Có item nào bị chặn bởi quyền quyết định hoặc môi trường?
-3. Cách chia PBI có làm phản hồi tới sớm hơn thật không?
-4. Lỗi nào vẫn chỉ phát hiện cuối Sprint?
-5. Nhịp làm việc có bền vững không?
-6. Chúng ta cần **ngừng làm điều gì** thay vì thêm một quy trình mới?
+1. What helped items reach Done earlier?
+2. Were items blocked by decision rights or environments?
+3. Did PBI slicing genuinely bring feedback sooner?
+4. Which defects still surfaced only at Sprint end?
+5. Was the pace sustainable?
+6. What should we **stop doing** instead of adding another process?
 
-## 28. Mẫu chính sách sử dụng chỉ số Agile
+## 28. Sample Agile Metrics Usage Policy
 
-Một chính sách ngắn có thể giúp ngăn mục đích cải tiến bị biến thành giám sát hoặc bảng thi đua.
+A brief policy prevents improvement measurement from turning into surveillance or contests.
 
 ~~~text
-MUC DICH:
-  Dung chi so de hieu dong cong viec, chat luong va ket qua nguoi dung.
-  Ho tro quyet dinh cai tien va du bao co dieu kien.
+PURPOSE:
+  Use metrics to understand workflow, quality, and user outcomes.
+  Support improvement decisions and conditional forecasting.
 
-DOI TUONG:
-  Team / san pham / dich vu / luong cong viec duoc dinh nghia.
+SUBJECT:
+  Defined team / product / service / workflow.
 
-NGUYEN TAC:
-  [ ] Moi chi so phai gan mot cau hoi ra quyet dinh
-  [ ] Cong khai dinh nghia, nguon va gioi han
-  [ ] Xem chi so trong boi canh va kem guardrail
-  [ ] Ket hop du lieu voi trao doi dinh tinh
-  [ ] Khong dung metric proxy lam bang xep hang ca nhan
-  [ ] Khong dung story points de so sanh cac nhom
-  [ ] Khong ep tang throughput bang cach ha DoD / bo test
-  [ ] Khong danh gia ca nhan qua gio online / so keystroke
-  [ ] Bao ve du lieu nhay cam va quyen truy cap
-  [ ] Cho phep nhom neu van de va sua metric khi bi gaming
+PRINCIPLES:
+  [ ] Every metric ties to a concrete decision question
+  [ ] Publish definitions, sources, and limitations openly
+  [ ] Read metrics in context alongside guardrails
+  [ ] Pair quantitative data with qualitative discussion
+  [ ] Never use proxy metrics for individual leaderboards
+  [ ] Never compare teams using story points
+  [ ] Never force higher throughput by lowering DoD / skipping tests
+  [ ] Never judge individuals via online hours / keystroke counts
+  [ ] Protect sensitive data and access controls
+  [ ] Empower teams to flag issues and revise gamed metrics
 
-KHI CHI SO BAT THUONG:
-  1. Kiem tra du lieu va dinh nghia
-  2. Hoi boi canh, rui ro, thay doi ve loai viec
-  3. Chon gia thuyet cai tien nho
-  4. Quy dinh guardrail va nguoi phoi hop
-  5. Do tac dong, ghi gioi han va xem lai
+WHEN A METRIC LOOKS ABNORMAL:
+  1. Audit data and definitions
+  2. Ask about context, risks, and work-type shifts
+  3. Pick a small improvement hypothesis
+  4. Set guardrails and collaborators
+  5. Measure impact, log limits, and review
 
-QUYET DINH KHONG DUOC DUYET:
-  - Thuong/phat truc tiep theo so commit, points, bug, PR
-  - Xep hang cong khai nhan su dua tren luong dau ra tho
-  - Giau loi hoac sua du lieu de dat chi tieu
-  - Cong bo du lieu ca nhan khi khong can cho muc dich do
+DISALLOWED DECISIONS:
+  - Direct bonuses/penalties by commits, points, bugs, or PRs
+  - Public staff rankings based on raw output volume
+  - Hiding bugs or editing data to hit quotas
+  - Exposing personal data unnecessary for measurement
 
-CHU SO HUU CHINH SACH:
-NGAY XEM LAI:
+POLICY OWNER:
+REVIEW DATE:
 ~~~
 
-Đây là **mẫu học tập**, không phải một tiêu chuẩn pháp lý hay quy định bắt buộc của Scrum/Kanban. Chính sách thực tế cần phù hợp tổ chức, thẩm quyền và quy định bảo vệ dữ liệu liên quan.
+This is a **learning template**, not a legal standard or mandatory Scrum/Kanban rule. Real policies must fit organizational governance, authority, and data-protection rules.
 
-## 29. Các hiểu lầm và phản ví dụ thường gặp
+## 29. Common Misconceptions and Counterexamples
 
-| Hiểu lầm | Hậu quả có thể xảy ra | Cách hiểu phù hợp |
+| Misconception | Potential consequence | Better understanding |
 | --- | --- | --- |
-| “Ai nhiều story points hơn thì giỏi hơn” | Chấm điểm thay vì dự báo, né việc khó | Points là ước lượng theo quy ước nhóm, không đo cá nhân |
-| “Team có velocity cao hơn thì trưởng thành hơn” | So hai thang đo không tương thích | Xem mục tiêu, Increment và điều kiện từng nhóm |
-| “Số commit = năng suất” | Chia commit giả, bỏ mentor/review | Dùng commit để truy vết thay đổi kỹ thuật |
-| “Viết nhiều dòng code là đóng góp nhiều” | Tăng code thừa, giảm refactor | Đánh giá cấu trúc, tính đúng và khả năng thay đổi |
-| “Ít bug được báo là chất lượng tốt” | Có thể do không ai dám báo lỗi | Xem lỗi lọt, điều kiện phát hiện và độ tin cậy |
-| “Coverage cao là bảo đảm không có bug” | Bỏ test rủi ro chưa được nghĩ tới | Coverage là một tín hiệu, không phải chứng nhận |
-| “PR được approve nhanh là code tốt” | Review hời hợt | Cân bằng độ trễ và chất lượng review |
-| “Mọi người phải luôn bận 100%” | WIP, hàng đợi và kiệt sức tăng | Tối ưu luồng và khả năng phản ứng, không tối ưu bận rộn |
-| “Dự báo là hợp đồng phải đạt bằng mọi giá” | Hạ chất lượng và làm đẹp dữ liệu | Dự báo là thông tin có bất định; cập nhật khi học thêm |
-| “Throughput tăng thì chắc chắn có giá trị” | Đóng thẻ nhỏ nhưng chưa có hành vi dùng được | Xem DoD, outcome và guardrail |
-| “Cycle time cá nhân cho biết năng lực” | Không xét rủi ro, phụ thuộc, độ khó | Dùng cycle time để phân tích luồng |
-| “Không được dùng bất kỳ dữ liệu nào trong đánh giá nghề nghiệp” | Bỏ cả phản hồi có bằng chứng | Dữ liệu cụ thể có thể hỗ trợ hội thoại, không là bảng điểm máy móc |
-| “Cải tiến nào cũng phải tăng một chỉ số” | Không nhìn chi phí/guardrail | Có thể ưu tiên giảm lỗi hoặc tăng tin cậy khi output ổn định |
-| “Khảo sát an toàn tâm lý để chấm nhân viên” | Mất tin tưởng, phản hồi không trung thực | Dùng dữ liệu tổng hợp, bảo vệ quyền riêng tư |
-| “Dashboard càng nhiều chỉ số càng tốt” | Không biết hành động từ đâu, tăng gánh nặng | Chọn ít chỉ số gắn câu hỏi và quyết định |
-| “Một tuần tốt chứng minh phương pháp luôn tốt” | Kết luận sớm từ mẫu nhỏ | Quan sát nhiều chu kỳ và ghi giới hạn |
-| “Bảng xếp hạng sẽ tạo hợp tác bằng cạnh tranh” | Mọi người có động cơ giữ việc dễ và tránh giúp nhau | Khuyến khích mục tiêu chung, trách nhiệm chia sẻ |
-| “Giảm tiêu chuẩn Done để tăng tốc là cải tiến” | Chuyển nợ chất lượng sang người dùng | Giữ DoD, giảm phạm vi tùy chọn hoặc cải thiện luồng |
-| “Người làm đêm hiệu quả hơn người làm giờ hành chính” | Giám sát quá mức, thiên lệch | Thời gian online không là thước đo đóng góp |
-| “Không xếp hạng nên không cần quản lý hiệu quả” | Thiếu phản hồi cá nhân và hướng phát triển | Đánh giá nghề nghiệp bằng minh chứng, bối cảnh và hỗ trợ |
+| "More story points means better engineer" | Grading instead of forecasting, dodging hard work | Points are team-relative estimates, not individual scores |
+| "Higher-velocity team is more mature" | Comparing incompatible scales | Inspect goals, Increments, and each team's context |
+| "Commit count = productivity" | Fake commit splitting, skipping mentoring/reviews | Use commits to trace technical edits |
+| "More lines of code means bigger contribution" | Bloated code, fewer refactors | Value structure, correctness, and maintainability |
+| "Few reported bugs means high quality" | People may fear logging bugs | Inspect escapes, detection conditions, and reliability |
+| "High coverage guarantees zero bugs" | Unthought-of risks go untested | Coverage is one signal, not a certificate |
+| "Fast PR approval means great code" | Rubber-stamp reviews | Balance review latency and thoroughness |
+| "Everyone must be 100% busy" | WIP, queues, and burnout rise | Optimize flow and responsiveness, not busyness |
+| "Forecasts are contracts hit at all costs" | Erodes quality and games data | Forecasts carry uncertainty; update as learning grows |
+| "Rising throughput guarantees value" | Tiny cards closed without usable behavior | Inspect DoD, outcomes, and guardrails |
+| "Individual cycle time measures skill" | Ignores risk, dependencies, difficulty | Use cycle time for workflow analysis |
+| "No data may enter career reviews" | Loses evidence-based feedback | Concrete examples aid coaching, not mechanical scores |
+| "Every improvement must raise a metric" | Ignores cost/guardrails | Cutting bugs or raising trust with flat output still wins |
+| "Use psychological safety surveys to grade staff" | Destroys trust, produces dishonest answers | Aggregate safely, protect privacy |
+| "More dashboard metrics are better" | Unclear where to act, high upkeep | Keep few metrics tied to questions and decisions |
+| "One good week proves the method works" | Premature verdict from tiny sample | Observe multiple cycles and state limits |
+| "Leaderboards spark healthy competition" | People hoard easy work and stop helping | Foster shared goals and joint accountability |
+| "Lowering Done bar to go faster is improvement" | Pushes quality debt onto users | Keep DoD, trim optional scope or smooth flow |
+| "Night workers outperform daytime staff" | Invasive surveillance, bias | Online hours do not measure contribution |
+| "No rankings means no performance management" | Lacks individual feedback and growth paths | Evaluate careers via evidence, context, and coaching |
 
-## 30. Bài tập 1 — Bảng xếp hạng Developer có công bằng không?
+## 30. Exercise 1 — Is a Developer Leaderboard Fair?
 
-**Đề bài:** Quản lý xuất bảng:
+**Prompt:** A manager publishes:
 
-| Người | Commit | PR merge | Story points gắn với PBI | Bối cảnh |
+| Person | Commits | Merged PRs | Story points tied to PBIs | Context |
 | --- | ---: | ---: | ---: | --- |
-| A | 36 | 12 | 23 | Làm nhiều chỉnh sửa nhỏ và các PBI quen thuộc |
-| B | 8 | 3 | 10 | Cùng xử lý lỗi dữ liệu khó và mentoring người mới |
-| C | 15 | 5 | 14 | Trực sự cố, sửa build và review các thay đổi bảo mật |
+| A | 36 | 12 | 23 | Many small edits and familiar PBIs |
+| B | 8 | 3 | 10 | Co-debugged hard data bug and mentored newcomers |
+| C | 15 | 5 | 14 | Covered incidents, fixed builds, reviewed security changes |
 
-Quản lý định **xếp A tốt nhất, B kém nhất** theo tổng số hoạt động.
+The manager plans to **rank A highest and B lowest** by total activity.
 
-### Câu hỏi
+### Questions
 
-1. Những số liệu nào là activity, output hoặc ước lượng, và mỗi chỉ số có giới hạn gì?
-2. Vì sao không thể kết luận B kém hơn A?
-3. Những đóng góp nào không hiện đầy đủ trên bảng?
-4. Nếu A có lỗi nghiêm trọng sau release còn B không có, có thể đảo bảng xếp hạng đơn giản không? Vì sao?
-5. Cần bằng chứng nào để thảo luận hiệu quả nghề nghiệp của từng người **mà không tự động gán điểm**?
-6. Đề xuất một dashboard cấp nhóm giúp cải tiến luồng thay vì ranking cá nhân.
+1. Which numbers are activity, output, or estimates, and what are each metric's limits?
+2. Why can you not conclude B performed worse than A?
+3. Which contributions barely appear in the table?
+4. If A had a severe post-release bug while B had none, can you simply flip the ranking? Why?
+5. What evidence supports discussing each person's career effectiveness **without auto-scoring**?
+6. Propose a team-level dashboard improving flow instead of individual rankings.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-Không có cơ sở để xếp A/B/C bằng số commit hoặc points vì **loại việc, kỹ năng áp dụng, rủi ro và đóng góp hợp tác khác nhau**. Kể cả số bug, cũng không thể gán toàn bộ chất lượng của một Increment cho một người từ một biến số. Thay vì bảng điểm, nên xem **Sprint Goal, DoD, lỗi lọt, thời gian chờ, khả năng chia sẻ kiến thức và phản hồi công việc cụ thể**.
+There is zero basis to rank A/B/C by commits or points since **work types, applied skills, risks, and collaborative contributions differ**. Even with bug counts, one variable cannot assign an entire Increment's quality to one person. Instead of scorecards, examine **Sprint Goals, DoD, escaped bugs, waiting times, knowledge sharing, and concrete work feedback**.
 
-Không xếp hạng không có nghĩa mọi hành vi đều tốt ngang nhau. Nếu có vấn đề về trách nhiệm, phản hồi cần chỉ ra **trường hợp cụ thể, tác động, bối cảnh và cách cải thiện**, không dựa vào proxy thô.
+Avoiding rankings does not mean all behaviors are equally good. Where accountability issues exist, feedback must cite **specific cases, impact, context, and improvement steps**, never crude proxies.
 
-## 31. Bài tập 2 — Khi throughput tăng nhưng chất lượng giảm
+## 31. Exercise 2 — When Throughput Rises While Quality Falls
 
-**Đề bài:** Trong hai giai đoạn bốn tuần:
+**Prompt:** Across two four-week periods:
 
-| Chỉ báo | Trước thay đổi KPI | Sau khi thưởng theo số PBI |
+| Indicator | Before KPI change | After rewarding PBI count |
 | --- | ---: | ---: |
-| PBI Done được báo | 24 | 39 |
-| PBI thực sự đạt DoD sau kiểm tra lại | 22 | 23 |
-| Lỗi nghiêm trọng phát hiện sau phát hành | 2 | 7 |
-| PBI phải mở lại vì chưa kiểm chứng | 3 | 14 |
-| Work item age trung vị của item đang mở | 6 ngày | 11 ngày |
-| Lượng ticket người dùng phải liên hệ hỗ trợ | 15 | 31 |
+| Reported Done PBIs | 24 | 39 |
+| PBIs actually meeting DoD on audit | 22 | 23 |
+| Severe post-release defects | 2 | 7 |
+| PBIs reopened for missing verification | 3 | 14 |
+| Median work item age of open items | 6 days | 11 days |
+| User support tickets | 15 | 31 |
 
-### Câu hỏi
+### Questions
 
-1. Chỉ báo nào có vẻ cải thiện nếu chỉ nhìn bảng đầu ra?
-2. Vì sao khoảng cách giữa **Done được báo** và **thực sự đạt DoD** đáng quan tâm?
-3. Có thể xác định chắc thưởng theo PBI **gây ra** mọi vấn đề từ bảng này không?
-4. Chọn ba guardrail nên theo dõi cùng throughput.
-5. Bạn sẽ đề xuất thay đổi **cách dùng chỉ số** và **quy trình chất lượng** thế nào?
-6. Cần trao đổi ra sao để người báo lỗi hoặc phản ánh số liệu sai không bị trả đũa?
+1. Which indicator looks improved if viewing only outputs?
+2. Why does the gap between **reported Done** and **actually meeting DoD** matter?
+3. Can you prove from this table alone that PBI-count rewards **caused** every issue?
+4. Pick three guardrails to watch alongside throughput.
+5. What changes to **metric usage** and **quality process** would you propose?
+6. How prevent retaliation against people reporting bugs or bad data?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-Số PBI được báo tăng từ 24 lên 39, nhưng **PBI thật sự đạt DoD chỉ tăng từ 22 lên 23**; lỗi lọt và ticket hỗ trợ lại cao hơn. Đây là dấu hiệu **chỉ số đầu ra đã có thể bị tối ưu sai hoặc tiêu chuẩn hoàn thành không được giữ**.
+Reported PBIs climbed from 24 to 39, yet **PBIs genuinely meeting DoD edged up only from 22 to 23** while escaped bugs and support tickets jumped. This signals **output metrics may have been gamed or Done bars slipped**.
 
-Từ bảng nhỏ chưa thể kết luận nguyên nhân duy nhất là thưởng theo số PBI vì có thể còn nhiều biến động khác. Tuy nhiên đủ cơ sở để **ngừng dùng KPI đơn lẻ làm bảng thưởng/phạt**, xác minh chính sách Done, kiểm tra nút thắt và điều tra các lỗi nghiêm trọng trước khi ép tăng tốc.
+This small table alone cannot prove PBI rewards were the sole cause, since other factors may vary. Still, it justifies **dropping single-KPI bonus/penalty rules**, auditing Done policies, checking bottlenecks, and investigating severe bugs before pushing speed.
 
-## 32. Bài tập 3 — Dự báo và đọc dòng công việc
+## 32. Exercise 3 — Forecasting and Reading Workflow
 
-**Đề bài:** Một nhóm có throughput sáu tuần: **4, 6, 3, 5, 4, 6 item/tuần**. Có 20 item còn lại trong backlog sắp được lựa chọn. Nhóm có tám PBI đã hoàn tất với cycle time: **2, 3, 3, 4, 5, 5, 8, 18 ngày**.
+**Prompt:** Six-week throughput: **4, 6, 3, 5, 4, 6 items/week**. 20 items remain in upcoming backlog. Eight finished PBIs had cycle times: **2, 3, 3, 4, 5, 5, 8, 18 days**.
 
-### Câu hỏi
+### Questions
 
-1. Tính throughput trung bình lịch sử.
-2. Tính cycle time trung bình, giải thích vì sao trung bình có thể che item 18 ngày.
-3. Nếu chia 20 cho throughput trung bình, kết quả có ý nghĩa như thế nào?
-4. Những điều kiện nào có thể làm dự báo thiếu tin cậy?
-5. Nếu một item đang mở đã 15 ngày, nhóm nên hỏi gì thay vì chấm năng suất người phụ trách?
-6. Có nên dùng một SLE chung cho mọi loại PBI không?
-7. Nếu WIP tăng nhanh nhưng throughput không đổi, hiện tượng gì có thể xảy ra với thời gian chờ?
+1. Compute historical mean throughput.
+2. Compute mean cycle time; explain how mean hides the 18-day item.
+3. Dividing 20 by mean throughput gives what meaning?
+4. What conditions weaken that forecast?
+5. If an open item has aged 15 days, what should the team ask instead of scoring the owner?
+6. Should one SLE cover every PBI type?
+7. If WIP climbs fast while throughput stays flat, what likely happens to waiting times?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-Throughput trung bình xấp xỉ **4,67 item/tuần**; phép chia đơn giản cho 20 item là **khoảng 4,3 tuần trong điều kiện tương tự**, **không phải ngày cam kết**. Cycle time trung bình là **6 ngày**, nhưng phân phối có một item 18 ngày, nên cần xem phần đuôi, tuổi item đang mở và lý do blocked.
+Mean throughput ≈ **4.67 items/week**; dividing 20 items yields **roughly 4.3 weeks under comparable conditions**, **not a guaranteed date**. Mean cycle time is **6 days**, yet the distribution includes an 18-day item, requiring tail inspection, open-item age, and blocker causes.
 
-Thay loại việc, DoD, đội hình, phụ thuộc hoặc môi trường có thể làm dữ liệu quá khứ ít đại diện. Dữ liệu hữu ích để **cập nhật lựa chọn phạm vi và giải quyết rào cản**, không để ra chỉ tiêu cứng cho từng người.
+Shifts in work types, DoD, staffing, dependencies, or environments make history less representative. Data helps **update scope choices and clear hurdles**, never imposing rigid personal quotas.
 
-## 33. Bài tập 4 — Thiết kế metric không khuyến khích làm đẹp số
+## 33. Exercise 4 — Designing Metrics That Discourage Gaming
 
-**Tình huống:** Product Owner muốn biết giao diện mới có giúp học viên đăng ký workshop dễ hơn không; vận hành quan tâm timeout; Developers lo CI lỗi không đáng tin; quản lý muốn một KPI duy nhất.
+**Scenario:** Product Owner wants to know if the new UI helps learners register for workshops easier; operations watches timeouts; Developers worry flaky CI erodes trust; a manager asks for one lone KPI.
 
-### Yêu cầu
+### Tasks
 
-1. Chọn **một outcome chính** ở cấp sản phẩm, định nghĩa tử số/mẫu số.
-2. Chọn **hai guardrail** về chất lượng và vận hành.
-3. Chọn **hai chỉ số flow** giúp nhóm phát hiện hàng đợi.
-4. Nêu một nguồn phản hồi **định tính**.
-5. Chỉ ra một cách chỉ số có thể bị làm đẹp và cách phòng tránh.
-6. Ghi rõ ai có quyền ra quyết định thay đổi phạm vi và ai ứng phó sự cố.
-7. Nêu khi nào và bằng bằng chứng gì nhóm sẽ **xem lại giả thuyết**.
-8. Viết một câu giải thích vì sao **không nên dùng outcome này để chấm từng Developer**.
+1. Pick **one primary product outcome**, defining numerator/denominator.
+2. Pick **two quality and operational guardrails**.
+3. Pick **two flow metrics** exposing queues.
+4. Name one **qualitative** feedback source.
+5. Identify one way the metric could be gamed and how to prevent it.
+6. Specify who holds authority to adjust scope and who handles incidents.
+7. State when and on what evidence the team will **revisit the hypothesis**.
+8. Write one sentence explaining why **this outcome must not grade individual Developers**.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-Một bộ chỉ số hợp lý:
+A sensible metric set:
 
-- **Outcome:** Tỷ lệ hành trình đăng ký bắt đầu hợp lệ được xác nhận thành công, định nghĩa rõ retry và thời gian đo.
-- **Guardrail:** Không ghi đăng ký vượt sức chứa; tỷ lệ timeout và rủi ro phân quyền không vượt điều kiện chấp nhận.
-- **Flow:** Work item age và thời gian chờ review/test; có thể bổ sung cycle time.
-- **Định tính:** Quan sát người học xác minh trạng thái, ticket hỗ trợ hoặc phỏng vấn.
-- **Chống gaming:** Đối chiếu trạng thái backend với event UI, không dùng số click thay cho đăng ký thực.
+- **Outcome:** Share of valid started registration journeys confirmed successful, defining retries and timing clearly.
+- **Guardrails:** Zero bookings exceeding capacity; timeout rates and permission risks within acceptable thresholds.
+- **Flow:** Work item age and review/test waiting times; optionally cycle time.
+- **Qualitative:** Observing learners verify status, support tickets, or interviews.
+- **Anti-gaming:** Reconcile backend state against UI events; never substitute clicks for real enrollments.
 
-Kết quả thuộc về **luồng sản phẩm và bối cảnh sử dụng**, không thể quy chính xác cho một Developer từ số commit hoặc số user story.
+Outcomes belong to the **product flow and usage context**, and cannot be attributed precisely to one Developer via commit or story counts.
 
-## 34. Checklist trước khi đưa một chỉ số vào dashboard
+## 34. Checklist Before Adding a Metric to a Dashboard
 
-Checklist này giúp đánh giá **mục đích và rủi ro khi sử dụng**, không phải artifact bắt buộc của Scrum hay Kanban.
+This checklist audits **purpose and misuse risk**, not a mandatory Scrum or Kanban artifact.
 
 ~~~text
-MUC DICH
-[ ] Co mot cau hoi / quyet dinh cu the can du lieu?
-[ ] Co cach de nhom thuc su hanh dong tu tin hieu?
-[ ] Co can them metric moi hay du lieu hien tai da du?
+PURPOSE
+[ ] Tied to a concrete decision question needing data?
+[ ] Can the team actually act on the signal?
+[ ] Truly need a new metric, or does existing data suffice?
 
-DINH NGHIA / CHAT LUONG DU LIEU
-[ ] Don vi do va ran gioi bat dau/ket thuc ro?
-[ ] Tu so/mau so ro neu la ty le?
-[ ] Loai viec / phan doan nguoi dung / thoi gian do ro?
-[ ] Co kiem tra missing, duplicate, retry va thay doi schema?
-[ ] Gioi han va do bat dinh duoc ghi?
+DEFINITION / DATA QUALITY
+[ ] Units and start/end boundaries explicit?
+[ ] Numerator/denominator explicit if a ratio?
+[ ] Work types / user segments / time windows clear?
+[ ] Checked missing, duplicate, retry, and schema shifts?
+[ ] Limitations and uncertainty documented?
 
-CAN BANG
-[ ] Co outcome hoac muc tieu gia tri?
-[ ] Co flow metric de thay nut that?
-[ ] Co quality/security/operations guardrail?
-[ ] Co xem tac dong toi nhom va nhip lam viec?
-[ ] Co ket hop du lieu dinh tinh va phan tich nguyen nhan?
+BALANCE
+[ ] Includes outcome or value goal?
+[ ] Includes flow metrics exposing bottlenecks?
+[ ] Includes quality/security/ops guardrails?
+[ ] Watches impact on team and sustainable pace?
+[ ] Pairs with qualitative data and root-cause analysis?
 
-KHONG LAM DUNG
-[ ] Khong dung commit / PR / bug / story points de ranking ca nhan?
-[ ] Khong dung velocity de so cac nhom?
-[ ] Khong de thuong/phat khuyen khich chia gia, giau loi, ha DoD?
-[ ] Khong luu/chi tiet hoa du lieu ca nhan qua muc can thiet?
-[ ] Co quy trinh xu ly khi metric bi gaming?
-[ ] Co noi de nhom phan hoi mot ket luan thieu boi canh?
+ANTI-ABUSE
+[ ] Never uses commits / PRs / bugs / story points for individual rankings?
+[ ] Never uses velocity to compare teams?
+[ ] Rewards/penalties avoid driving fake splits, hidden bugs, lower DoD?
+[ ] Never stores/exposes personal data beyond necessity?
+[ ] Process exists to handle gamed metrics?
+[ ] Venue exists for teams to challenge context-free conclusions?
 
-CAI TIEN
-[ ] Co nguoi so huu chat luong du lieu?
-[ ] Co thoi diem xem lai metric va gia thuyet?
-[ ] Neu metric xau di, uu tien dieu tra truoc khi phan quy trach nhiem?
-[ ] Co ghi quyet dinh va kiem chung tac dong sau thay doi?
+IMPROVEMENT
+[ ] Designated data quality owner?
+[ ] Scheduled milestone to review metric and hypothesis?
+[ ] When metrics worsen, investigate before assigning blame?
+[ ] Decisions logged and post-change impact verified?
 ~~~
 
-Nếu checklist làm nhóm ngại đo lường, hãy bắt đầu đơn giản bằng **một câu hỏi quan trọng, một hoặc hai tín hiệu và một hành động nhỏ**. Mục đích là tạo tin cậy và học hỏi, không sinh thêm một tầng phê duyệt hình thức.
+If this checklist feels intimidating, start simply with **one important question, one or two signals, and one small action**. The point is building trust and learning, not adding bureaucratic gates.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. Vì sao số commit, số dòng code và số PR không phản ánh năng suất cá nhân một cách đáng tin?
-2. Phân biệt **activity, output, flow, quality, outcome và impact** bằng ví dụ.
-3. Khi một metric trở thành mục tiêu thưởng phạt, những hành vi thích nghi nào có thể làm hỏng giá trị đo?
-4. Story points có phải chuẩn năng lực chung giữa Scrum Team không? Vì sao?
-5. Scrum Guide có yêu cầu mọi nhóm dùng velocity hay story points không?
-6. Velocity có thể giúp nhóm thảo luận dự báo trong điều kiện nào?
-7. Bốn flow metrics WIP, throughput, work item age, cycle time khác nhau thế nào?
-8. Vì sao work item age giúp phát hiện vấn đề trước khi item hoàn tất?
-9. Little's Law cần những giả định gì? Vì sao không nên biến nó thành chỉ tiêu cá nhân?
-10. Khi cycle time trung bình giảm, cần kiểm tra những guardrail và điều kiện dữ liệu nào?
-11. Một nhóm giảm số bug production nhưng tăng bug phát hiện trong CI có thể đang cải thiện điều gì?
-12. Vì sao coverage cao không chứng minh test đã bao phủ mọi rủi ro?
-13. DORA-style metrics có thể được lạm dụng ra sao nếu dùng để xếp hạng cá nhân hoặc nhóm khác bối cảnh?
-14. Hãy nêu ba biểu hiện của tối ưu cục bộ trong luồng phát triển phần mềm.
-15. Vì sao cần đo **nhịp bền vững** cùng throughput?
-16. Khi so sánh hai nhóm, những yếu tố nào làm con số không tương thích?
-17. “Không xếp hạng bằng metric” có đồng nghĩa “không cần phản hồi hiệu quả cá nhân” không?
-18. Một hợp đồng đo lường cần định nghĩa những thông tin gì?
-19. Khi dashboard báo chỉ số xấu, bước đầu tiên nên là tìm người chịu trách nhiệm hay kiểm tra nguồn/định nghĩa dữ liệu?
-20. Làm sao thiết kế thước đo vừa giúp ra quyết định vừa hạn chế xâm phạm quyền riêng tư?
-21. Vì sao cần ghép dữ liệu định lượng với phỏng vấn, review và phản hồi vận hành?
-22. Làm sao kiểm chứng một cải tiến giảm cycle time thực sự không làm tăng lỗi hoặc kiệt sức?
-23. Khi quản lý yêu cầu tăng story points 20% mỗi người, bạn sẽ đề xuất cách đặt mục tiêu khác thế nào?
-24. Vì sao một chỉ số **không thay đổi** vẫn có thể đi cùng một kết quả cải tiến?
+1. Why do commit counts, lines of code, and PR counts fail to reliably reflect individual productivity?
+2. Distinguish **activity, output, flow, quality, outcome, and impact** with examples.
+3. When a metric turns into a reward/punishment quota, what adaptive behaviors ruin measurement value?
+4. Are story points a shared capacity benchmark across Scrum Teams? Why?
+5. Does the Scrum Guide require every team to use velocity or story points?
+6. Under what conditions can velocity aid team forecasting discussions?
+7. How do the four flow metrics—WIP, throughput, work item age, cycle time—differ?
+8. Why does work item age surface issues before completion?
+9. What assumptions does Little's Law require? Why never turn it into a personal quota?
+10. When average cycle time drops, which guardrails and data checks are needed?
+11. If production bugs drop while CI-caught bugs rise, what might a team be improving?
+12. Why doesn't high coverage prove tests cover all risks?
+13. How can DORA-style metrics be abused if used to rank individuals or mismatched teams?
+14. Name three signs of local optimization in software delivery flows.
+15. Why measure **sustainable pace** alongside throughput?
+16. When comparing two teams, which factors make numbers incompatible?
+17. Does "never rank by metrics" mean "no individual performance feedback"?
+18. What elements should a measurement contract define?
+19. When a dashboard flashes bad numbers, should the first step be finding who's guilty or auditing data sources/definitions?
+20. How do you design metrics that both inform decisions and minimize privacy intrusion?
+21. Why pair quantitative data with interviews, reviews, and operational feedback?
+22. How do you verify that an improvement reducing cycle time genuinely does not increase defects or burnout?
+23. When management asks to raise story points per person by 20%, how would you propose reframing the goal?
+24. Why can an **unchanged** metric still accompany a real improvement outcome?
 
-## 36. Tổng kết: đo để học và cải tiến, không đo để tạo áp lực sai
+## 36. Summary: Measure to Learn and Improve, Not to Create Misplaced Pressure
 
-Trong Agile, **chỉ số là một công cụ học hỏi**, không phải phép đo đầy đủ giá trị con người. Story points, số commit, số dòng mã, số bug đóng và số PR có thể hữu ích cho một số hoạt động kỹ thuật hoặc truy vết, nhưng **không nên dùng trực tiếp để xếp hạng nhân sự hay ép tăng sản lượng**. Khi làm vậy, tổ chức dễ khuyến khích chia giả việc, né rủi ro, giảm hợp tác và che giấu vấn đề.
+In Agile, **metrics are a learning tool**, not a complete measure of human worth. Story points, commit counts, lines of code, closed bug counts, and PR counts can be useful for certain engineering activities or traceability, yet **should never be used directly to rank personnel or pressure output increases**. Doing so readily incentivizes artificial task splitting, risk avoidance, reduced collaboration, and hiding problems.
 
-Đo lường có trách nhiệm cần:
+Responsible measurement requires:
 
-1. Bắt đầu từ **mục tiêu sản phẩm hoặc câu hỏi cải tiến cụ thể**.
-2. Phân biệt **hoạt động, đầu ra, dòng công việc, chất lượng và kết quả người dùng**.
-3. Dùng **WIP, throughput, work item age và cycle time** để hiểu hệ thống, không phán xét cá nhân.
-4. Đọc **phân phối, ranh giới đo và độ bất định** thay vì chỉ trung bình hoặc một Sprint đơn lẻ.
-5. Kết hợp **guardrail chất lượng, độ tin cậy, bảo mật và nhịp làm việc bền vững**.
-6. Giữ **định nghĩa Done nhất quán** để không tăng số lượng bằng cách đẩy công việc chưa hoàn tất sang người dùng.
-7. Tôn trọng quyền riêng tư, minh bạch mục đích và khuyến khích báo cáo vấn đề trung thực.
-8. Đưa dữ liệu trở lại **trao đổi, quyết định, thử nghiệm và kiểm chứng tác động**.
+1. Starting from a **specific product goal or improvement question**.
+2. Distinguishing **activity, output, workflow flow, quality, and user outcomes**.
+3. Using **WIP, throughput, work item age, and cycle time** to understand the system rather than judge individuals.
+4. Reading **distributions, measurement boundaries, and uncertainty** instead of only averages or a single Sprint.
+5. Pairing **quality, reliability, security, and sustainable-pace guardrails**.
+6. Keeping **a consistent Definition of Done** so volume does not rise by pushing unfinished work onto users.
+7. Respecting privacy, keeping purpose transparent, and encouraging honest problem reporting.
+8. Feeding data back into **conversations, decisions, experiments, and impact verification**.
 
-Khi xem một biểu đồ, hãy tự hỏi: **“Con số này đang giúp chúng ta hiểu điều gì về giá trị và dòng công việc, có yếu tố nào bị che khuất, hành vi sai nào nó có thể khuyến khích nếu trở thành KPI, và chúng ta sẽ thử cải tiến gì mà không đánh đổi chất lượng?”** Đó là tinh thần đo lường Agile: **dùng bằng chứng để phối hợp tốt hơn, giao Increment có giá trị và cải tiến liên tục — không dùng số liệu để tạo bảng xếp hạng con người**.
+When looking at a chart, ask: **"What is this number helping us understand about value and workflow, what factors are obscured, what wrong behaviors could it incentivize if turned into a KPI, and what improvement shall we test without sacrificing quality?"** That is the spirit of Agile measurement: **use evidence to collaborate better, deliver valuable Increments, and continuously improve—not to build human ranking leaderboards**.

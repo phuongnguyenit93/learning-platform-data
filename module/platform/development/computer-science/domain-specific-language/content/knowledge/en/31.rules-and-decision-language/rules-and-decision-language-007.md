@@ -1,19 +1,19 @@
-# Mô phỏng kịch bản
+# Scenario Simulation
 
-## 1. Mô phỏng kịch bản trong DSL luật và quyết định
+## 1. Scenario Simulation in Rules and Decision DSLs
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) cho luật và quyết định thường mô tả điều kiện, sự kiện, trạng thái, hành động và kết quả của một quy trình nghiệp vụ. Khi một quyết định có nhiều đầu vào hoặc nhiều nhánh luật, người thiết kế cần hiểu điều gì sẽ xảy ra trong các tình huống khác nhau trước khi áp dụng luật vào hệ thống thật.
+A Domain-Specific Language (DSL) for rules and decisions typically describes conditions, events, states, actions, and outcomes of a business process. When a decision has many inputs or many rule branches, designers need to understand what will happen in different situations before applying the rules to a live system.
 
-**Mô phỏng kịch bản (scenario simulation)** là quá trình chạy một mô hình luật hoặc quyết định trên các bộ giả định đầu vào, trạng thái ban đầu và chuỗi sự kiện được kiểm soát để quan sát kết quả có thể xảy ra. Mô phỏng giúp trả lời các câu hỏi như:
+**Scenario simulation** is the process of running a rule or decision model over controlled sets of input assumptions, initial states, and event sequences to observe possible outcomes. Simulation helps answer questions such as:
 
-- Nếu một biến đầu vào thay đổi thì quyết định có đổi không?
-- Nếu nhiều luật cùng phù hợp thì luật nào được kích hoạt?
-- Nếu sự kiện đến theo thứ tự khác nhau thì trạng thái cuối có khác không?
-- Nếu nhu cầu tăng, hệ thống có vượt giới hạn tài nguyên không?
-- Nếu một điều kiện rủi ro xuất hiện, quy trình sẽ đi theo nhánh nào?
-- Nếu chính sách mới được triển khai, kết quả khác chính sách hiện tại ở đâu?
+- If an input variable changes, does the decision change?
+- If multiple rules match simultaneously, which rule activates?
+- If events arrive in a different order, does the final state differ?
+- If demand increases, does the system exceed resource limits?
+- If a risk condition appears, which branch will the process take?
+- If a new policy is deployed, where do its outcomes differ from the current policy?
 
-Ví dụ một DSL xét duyệt đơn hàng:
+Example of an order-review DSL:
 
 ~~~text
 decision "order-review" {
@@ -36,57 +36,57 @@ decision "order-review" {
 }
 ~~~
 
-Người thiết kế có thể mô phỏng nhiều bộ dữ liệu: đơn hàng nhỏ của khách hàng rủi ro thấp, đơn hàng lớn đã xác minh, hoặc đơn hàng có thông tin chưa đầy đủ. Kết quả mô phỏng cho thấy outcome nào được chọn và những rule nào đã được đánh giá.
+Designers can simulate multiple datasets: small orders from low-risk customers, large verified orders, or orders with incomplete information. Simulation results reveal which outcome is selected and which rules were evaluated.
 
-Mô phỏng kịch bản không phải là thực thi nghiệp vụ thật. Nó dùng mô hình và dữ liệu giả định hoặc bản sao được kiểm soát để khám phá hành vi, so sánh phương án và đánh giá rủi ro trước khi quyết định được đưa vào production.
+Scenario simulation is not live business execution. It uses models and hypothetical data or controlled copies to explore behavior, compare alternatives, and assess risks before putting decisions into production.
 
-## 2. Phân biệt mô phỏng, kiểm thử và thực thi
+## 2. Distinguishing Simulation, Testing, and Execution
 
-Ba hoạt động này có liên quan nhưng mục tiêu khác nhau.
+These three activities are related, yet serve different goals.
 
-| Hoạt động | Mục tiêu | Đầu vào | Kết quả |
+| Activity | Goal | Input | Output |
 |---|---|---|---|
-| Thực thi | Áp dụng luật để xử lý công việc thật | Dữ liệu và trạng thái thực | Quyết định hoặc side effect thật |
-| Kiểm thử | Xác nhận hành vi đáp ứng kỳ vọng đã định | Fixture và assertion | Pass/fail, lỗi hoặc coverage |
-| Mô phỏng | Khám phá hành vi dưới các giả định và biến thiên | Scenario, giả định, dữ liệu mẫu hoặc phân phối | Kết quả, trace, thống kê và so sánh |
+| Execution | Apply rules to process real work | Real data and state | Decisions or real side effects |
+| Testing | Verify behavior meets defined expectations | Fixtures and assertions | Pass/fail, errors, or coverage |
+| Simulation | Explore behavior under assumptions and variations | Scenarios, assumptions, sample data, or distributions | Outcomes, traces, statistics, and comparisons |
 
-### 2.1. Thực thi thật
+### 2.1. Live Execution
 
-Một decision engine có thể nhận yêu cầu xét duyệt và cập nhật trạng thái đơn hàng. Nếu hành động gửi thanh toán hoặc từ chối giao dịch được thực hiện, đó là side effect thật.
+A decision engine may receive a review request and update an order's status. If actions such as submitting a payment or rejecting a transaction are carried out, those are real side effects.
 
-### 2.2. Kiểm thử luật
+### 2.2. Rule Testing
 
-Một test case có thể khẳng định rằng amount lớn hơn ngưỡng sẽ cho kết quả MANUAL_REVIEW. Test có expected result cụ thể và thất bại nếu kết quả khác.
+A test case may assert that an amount above a threshold yields `MANUAL_REVIEW`. Tests have specific expected results and fail if the outcome differs.
 
-### 2.3. Mô phỏng
+### 2.3. Simulation
 
-Một scenario có thể thay đổi amount từ 1.000 đến 10.000, thay đổi risk level và quan sát ranh giới mà outcome chuyển từ APPROVE sang MANUAL_REVIEW. Mô phỏng có thể chạy nhiều biến thể mà không cần khẳng định trước một kết quả duy nhất.
+A scenario can vary `amount` from 1,000 to 10,000, vary risk levels, and observe the boundary where the outcome shifts from `APPROVE` to `MANUAL_REVIEW`. Simulation can run many variations without needing to assert a single outcome beforehand.
 
-### 2.4. Có thể dùng chung engine
+### 2.4. Engines Can Be Shared
 
-Test runner và simulator có thể dùng cùng rule evaluator để bảo đảm cùng semantics. Tuy nhiên, simulator cần lớp quản lý scenario, giả định, lặp, random seed, thống kê và so sánh kết quả.
+Test runners and simulators can share the same rule evaluator to ensure identical semantics. However, a simulator needs layers for managing scenarios, assumptions, iteration, random seeds, statistics, and result comparisons.
 
-### 2.5. Không mô phỏng bằng cách gọi hệ thống production
+### 2.5. Do Not Simulate by Calling Production Systems
 
-Nếu simulation mode vẫn gọi API thật, gửi email hoặc cập nhật database, nó có thể gây side effect ngoài ý muốn. Cần tách effect adapter, dùng fake service hoặc sandbox và từ chối hành động không được phép trong simulation.
+If simulation mode still calls real APIs, sends emails, or updates databases, it can cause unintended side effects. Separate effect adapters, use fake services or sandboxes, and reject unauthorized actions in simulation.
 
-## 3. Mô hình khái niệm của một scenario
+## 3. Conceptual Model of a Scenario
 
-Một scenario thường bao gồm các thành phần:
+A scenario typically includes the following components:
 
-- **Scenario identity:** tên và định danh.
-- **Initial state:** trạng thái ban đầu của mô hình.
-- **Inputs:** giá trị đầu vào.
-- **Assumptions:** các giả định được dùng trong lần chạy.
-- **Events:** sự kiện và thứ tự xảy ra.
-- **Parameters:** biến được thay đổi giữa các lần chạy.
-- **Ruleset version:** phiên bản luật được mô phỏng.
-- **Environment profile:** cấu hình hoặc môi trường giả lập.
-- **Execution policy:** cách xử lý xung đột, thứ tự và thời gian.
-- **Expected invariants:** các điều kiện phải luôn giữ đúng.
-- **Observations:** kết quả, trace và số liệu được thu thập.
+- **Scenario identity:** name and identifier.
+- **Initial state:** starting state of the model.
+- **Inputs:** input values.
+- **Assumptions:** assumptions used during the run.
+- **Events:** events and their order of occurrence.
+- **Parameters:** variables varied across runs.
+- **Ruleset version:** version of rules being simulated.
+- **Environment profile:** simulated configuration or environment.
+- **Execution policy:** how conflicts, ordering, and time are handled.
+- **Expected invariants:** conditions that must always hold.
+- **Observations:** outcomes, traces, and metrics collected.
 
-Ví dụ một scenario dạng khai báo:
+Example declarative scenario:
 
 ~~~text
 scenario "high-value-order" {
@@ -107,65 +107,65 @@ scenario "high-value-order" {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một DSL thực tế cần xác định rõ phạm vi biến, kiểu dữ liệu, cách nạp ruleset và cách ghi nhận kết quả.
+This is illustrative syntax. A real DSL must clearly specify variable scope, data types, how rulesets are loaded, and how observations are recorded.
 
-## 4. Các loại mô phỏng kịch bản
+## 4. Types of Scenario Simulation
 
-Không phải scenario nào cũng có cùng cách sinh đầu vào hoặc cùng mô hình thời gian.
+Not every scenario uses the same input-generation approach or time model.
 
-### 4.1. Deterministic scenario
+### 4.1. Deterministic Scenario
 
-Mỗi lần chạy dùng cùng đầu vào, trạng thái và luật thì kết quả quan sát được phải giống nhau. Loại này phù hợp để khám phá nhánh luật, kiểm tra ranh giới và so sánh phiên bản.
+Every run using the same inputs, state, and rules must produce identical observable outcomes. This fits exploring rule branches, checking boundaries, and comparing versions.
 
-### 4.2. What-if simulation
+### 4.2. What-If Simulation
 
-Thay đổi một hoặc nhiều giả định để xem kết quả thay đổi thế nào. Ví dụ tăng ngưỡng xét duyệt, thay tỷ lệ phí hoặc đổi một điều kiện eligibility.
+Changes one or more assumptions to see how outcomes change. For instance, raising review thresholds, changing fee rates, or altering an eligibility condition.
 
-### 4.3. Parameter sweep
+### 4.3. Parameter Sweep
 
-Chạy một dải giá trị cho một hoặc nhiều tham số. Ví dụ amount từ 0 đến 20.000 với bước 500 để tìm vùng chuyển outcome.
+Runs a range of values for one or more parameters. For example, sweeping `amount` from 0 to 20,000 in steps of 500 to find outcome transition regions.
 
-### 4.4. Scenario matrix
+### 4.4. Scenario Matrix
 
-Kết hợp các nhóm điều kiện rời rạc, ví dụ risk level LOW/MEDIUM/HIGH, verified true/false và amount SMALL/LARGE. Ma trận cho biết kết quả ở từng tổ hợp.
+Combines discrete condition groups, such as risk level `LOW`/`MEDIUM`/`HIGH`, `verified` `true`/`false`, and amount `SMALL`/`LARGE`. The matrix shows the outcome for each combination.
 
-### 4.5. Discrete-event simulation
+### 4.5. Discrete-Event Simulation
 
-Mô phỏng hệ thống bằng cách xử lý sự kiện tại các thời điểm rời rạc. Thời gian mô phỏng nhảy từ event này sang event tiếp theo thay vì cập nhật mọi đơn vị thời gian.
+Simulates a system by processing events at discrete points in time. Simulation time jumps from one event to the next rather than updating every unit of time.
 
-### 4.6. Time-stepped simulation
+### 4.6. Time-Stepped Simulation
 
-Mô hình cập nhật theo bước thời gian cố định, ví dụ mỗi phút hoặc mỗi ngày. Phù hợp khi trạng thái cần được tính lại theo chu kỳ.
+The model updates at fixed time steps, such as every minute or every day. Suitable when state must be recomputed periodically.
 
-### 4.7. Monte Carlo simulation
+### 4.7. Monte Carlo Simulation
 
-Sinh nhiều lần chạy với đầu vào ngẫu nhiên theo phân phối đã khai báo để ước lượng phân bố kết quả, xác suất và rủi ro.
+Runs many iterations with random inputs generated from declared distributions to estimate outcome distributions, probabilities, and risks.
 
-### 4.8. Agent-based simulation
+### 4.8. Agent-Based Simulation
 
-Mô phỏng nhiều agent có trạng thái và hành vi riêng, tương tác qua sự kiện hoặc môi trường chung. Có thể dùng cho mô hình khách hàng, thị trường, thiết bị hoặc thành phần phân tán.
+Simulates multiple agents with individual states and behaviors interacting through events or a shared environment. Can model customers, markets, devices, or distributed components.
 
-### 4.9. Hybrid simulation
+### 4.9. Hybrid Simulation
 
-Kết hợp nhiều cách mô phỏng, chẳng hạn sự kiện rời rạc cho workflow và Monte Carlo cho nhu cầu đầu vào.
+Combines multiple simulation approaches, such as discrete events for workflows and Monte Carlo for input demand.
 
-## 5. Mô tả scenario bằng DSL
+## 5. Describing Scenarios with a DSL
 
-Một DSL mô phỏng nên giúp người dùng mô tả giả định và quan sát bằng ngôn ngữ của miền.
+A simulation DSL should help users describe assumptions and observations in domain terms.
 
-### 5.1. Khai báo scenario
+### 5.1. Declaring Scenarios
 
 ~~~text
 scenario "holiday-traffic" {
-    description = "Mô phỏng tải trong kỳ nghỉ"
+    description = "Simulate traffic during holiday"
     duration = 24h
     time_step = 1m
 }
 ~~~
 
-Scenario có thể khai báo thời gian chạy, phạm vi và mô tả để người khác hiểu mục đích.
+A scenario can declare run duration, scope, and a description so others understand its purpose.
 
-### 5.2. Khai báo inputs
+### 5.2. Declaring Inputs
 
 ~~~text
 inputs {
@@ -175,9 +175,9 @@ inputs {
 }
 ~~~
 
-Input cần có kiểu, đơn vị và miền giá trị hợp lệ. Đơn vị rõ ràng giúp tránh so sánh hoặc cộng các đại lượng không tương thích.
+Inputs need types, units, and valid value domains. Explicit units prevent comparing or adding incompatible quantities.
 
-### 5.3. Khai báo assumptions
+### 5.3. Declaring Assumptions
 
 ~~~text
 assumptions {
@@ -187,17 +187,17 @@ assumptions {
 }
 ~~~
 
-Giả định là điều kiện được cố định trong scenario. Kết quả chỉ có ý nghĩa trong phạm vi giả định đó.
+Assumptions are conditions held fixed within the scenario. Results are meaningful only within the bounds of those assumptions.
 
-### 5.4. Gắn ruleset
+### 5.4. Pinning the Ruleset
 
 ~~~text
 ruleset "credit-policy" version "2026.3"
 ~~~
 
-Việc pin ruleset giúp kết quả có thể được tái lập. Nếu dùng alias latest, cần lưu version thực tế được resolve.
+Pinning the ruleset makes outcomes reproducible. If an alias like `latest` is used, record the actual resolved version.
 
-### 5.5. Khai báo events
+### 5.5. Declaring Events
 
 ~~~text
 events {
@@ -207,9 +207,9 @@ events {
 }
 ~~~
 
-Event có timestamp hoặc điều kiện kích hoạt. DSL cần quy định cách xử lý hai event cùng thời điểm.
+Events have timestamps or trigger conditions. The DSL must specify how simultaneous events are ordered.
 
-### 5.6. Khai báo observations
+### 5.6. Declaring Observations
 
 ~~~text
 observe {
@@ -221,15 +221,15 @@ observe {
 }
 ~~~
 
-Observation chỉ định các đại lượng cần thu thập. Nếu ghi quá nhiều dữ liệu, simulation có thể tốn bộ nhớ và làm kết quả khó đọc.
+Observations specify which quantities to collect. Recording too much data can consume memory and make results hard to read.
 
-## 6. Initial state và state transition
+## 6. Initial State and State Transitions
 
-Mô phỏng thường bắt đầu từ một trạng thái ban đầu rồi áp dụng luật hoặc sự kiện để chuyển sang trạng thái tiếp theo.
+Simulations usually start from an initial state and apply rules or events to transition to subsequent states.
 
 ### 6.1. State
 
-State là tập giá trị mô tả mô hình tại một thời điểm. Ví dụ:
+State is the set of values describing the model at a point in time. Example:
 
 ~~~text
 account {
@@ -239,9 +239,9 @@ account {
 }
 ~~~
 
-### 6.2. Transition
+### 6.2. Transitions
 
-Transition là thay đổi trạng thái do event hoặc rule gây ra:
+A transition is a state change caused by an event or rule:
 
 ~~~text
 on withdrawal(amount) {
@@ -253,65 +253,65 @@ on withdrawal(amount) {
 }
 ~~~
 
-### 6.3. State snapshot
+### 6.3. State Snapshots
 
-Snapshot lưu trạng thái tại một mốc để so sánh hoặc khôi phục simulation. Snapshot nên có model version và scenario run ID để không bị nhầm giữa các lần chạy.
+Snapshots save state at a checkpoint for comparison or simulation recovery. Snapshots should include the model version and scenario run ID to avoid confusion across runs.
 
-### 6.4. State isolation
+### 6.4. State Isolation
 
-Mỗi scenario run cần trạng thái riêng. Nếu nhiều run dùng chung mutable state, kết quả có thể phụ thuộc thứ tự chạy và làm nhiễm dữ liệu giữa các scenario.
+Each scenario run needs its own isolated state. If multiple runs share mutable state, outcomes can depend on execution order and contaminate data across scenarios.
 
 ### 6.5. Reset
 
-Sau mỗi lần chạy, simulator cần khôi phục initial state hoặc tạo instance mới. Reset phải bao gồm cả queue, timer, random generator, counter và state của agent.
+After each run, the simulator must restore the initial state or create a fresh instance. Resetting must cover queues, timers, random generators, counters, and agent states.
 
-## 7. Rule evaluation trong mô phỏng quyết định
+## 7. Rule Evaluation in Decision Simulation
 
-DSL luật và quyết định có thể dùng simulator để hiểu cách các rule tương tác.
+Rule and decision DSLs can use simulators to understand how rules interact.
 
-### 7.1. Rule matching
+### 7.1. Rule Matching
 
-Mỗi rule có điều kiện. Simulator ghi nhận rule nào được đánh giá, rule nào khớp và rule nào không khớp.
+Each rule has a condition. The simulator records which rules were evaluated, which matched, and which did not match.
 
 ~~~text
 rule "large-order" when amount > 5000
     then outcome REVIEW
 ~~~
 
-### 7.2. Rule priority
+### 7.2. Rule Priority
 
-Nếu nhiều rule cùng khớp, engine có thể dùng priority hoặc agenda strategy. Scenario nên quan sát cả thứ tự kích hoạt, không chỉ kết quả cuối.
+If multiple rules match simultaneously, the engine may use priority or an agenda strategy. Scenarios should observe activation order as well, not just the final outcome.
 
-### 7.3. First-match và all-match
+### 7.3. First-Match and All-Match
 
-- First-match: chọn rule đầu tiên theo thứ tự hoặc ưu tiên đã quy định.
-- All-match: thực thi mọi rule thỏa điều kiện theo semantics của engine.
+- First-match: picks the first rule according to specified order or priority.
+- All-match: executes all satisfied rules per engine semantics.
 
-Simulator phải dùng đúng chính sách production. Nếu mô phỏng bằng semantics khác, kết quả không phản ánh hành vi thật.
+The simulator must use exact production policy. Simulating with different semantics fails to reflect real behavior.
 
-### 7.4. Conflict resolution
+### 7.4. Conflict Resolution
 
-Hai rule có thể đề xuất hành động xung đột. Engine cần quy định cách giải quyết: priority, specificity, salience, explicit ordering hoặc báo conflict.
+Two rules may propose conflicting actions. The engine must specify how to resolve them: priority, specificity, salience, explicit ordering, or reporting a conflict.
 
-### 7.5. Rule trace
+### 7.5. Rule Traces
 
-Một trace có thể ghi:
+A trace can record:
 
 - Rule ID.
-- Điều kiện đã đánh giá.
-- Kết quả true/false.
+- Evaluated conditions.
+- True/false results.
 - Priority.
-- Hành động được chọn.
-- Trạng thái trước và sau.
-- Thời điểm hoặc event kích hoạt.
+- Selected action.
+- Before and after states.
+- Timestamp or triggering event.
 
-Không nên ghi dữ liệu nhạy cảm vào trace nếu không cần thiết.
+Do not record sensitive data in traces unless necessary.
 
-## 8. Luật có trạng thái và chuỗi sự kiện
+## 8. Stateful Rules and Event Sequences
 
-Một quyết định đơn lẻ chỉ xem xét một snapshot đầu vào. Nhiều nghiệp vụ phụ thuộc lịch sử sự kiện.
+A single decision inspects only one input snapshot. Many business processes depend on event history.
 
-### 8.1. Event sequence
+### 8.1. Event Sequences
 
 ~~~text
 events {
@@ -322,43 +322,43 @@ events {
 }
 ~~~
 
-Simulator xử lý các event theo thứ tự và cập nhật state.
+The simulator processes events in order and updates state.
 
-### 8.2. Event ordering
+### 8.2. Event Ordering
 
-Nếu hai event có cùng timestamp, cần quy định tie-break: sequence number, source priority hoặc thứ tự khai báo. Không nên để kết quả phụ thuộc vào thứ tự iteration ngẫu nhiên của collection.
+If two events share the same timestamp, specify a tie-breaker: sequence number, source priority, or declaration order. Do not let outcomes depend on random collection iteration order.
 
-### 8.3. Late event
+### 8.3. Late Events
 
-Một event có thể đến trễ so với thời điểm logic của nó. Mô hình cần quy định có chấp nhận event muộn, replay từ snapshot hay bỏ qua.
+An event may arrive late relative to its logical timestamp. The model must specify whether to accept late events, replay from a snapshot, or drop them.
 
-### 8.4. Duplicate event
+### 8.4. Duplicate Events
 
-Event bị gửi lại có thể làm transition chạy hai lần. Dùng event ID hoặc idempotency key để nhận diện duplicate khi semantics yêu cầu.
+Resent events can trigger transitions twice. Use event IDs or idempotency keys to detect duplicates when semantics require it.
 
-### 8.5. Event sourcing
+### 8.5. Event Sourcing
 
-Trong event-sourced model, state được dựng từ chuỗi event. Simulator có thể replay event log để kiểm tra luật mới hoặc so sánh hành vi giữa hai phiên bản ruleset.
+In an event-sourced model, state is built from a sequence of events. The simulator can replay event logs to test new rules or compare behavior between two ruleset versions.
 
-## 9. Mô phỏng thời gian
+## 9. Simulating Time
 
-Thời gian là yếu tố quan trọng trong workflow, policy và quyết định có deadline.
+Time is an important factor in workflows, policies, and deadline-driven decisions.
 
-### 9.1. Simulation clock
+### 9.1. Simulation Clock
 
-Simulator nên có clock riêng, tách khỏi wall-clock của máy chạy. Điều này cho phép chạy một ngày mô phỏng trong vài giây thực hoặc kiểm thử mốc thời gian trong quá khứ.
+The simulator should have a separate clock decoupled from the host machine's wall-clock. This allows simulating a full day in a few real seconds or testing historical timestamps.
 
-### 9.2. Discrete-event clock
+### 9.2. Discrete-Event Clocks
 
-Với discrete-event simulation, clock nhảy đến timestamp của event tiếp theo. Không cần xử lý mọi mili giây nếu giữa hai event không có trạng thái thay đổi.
+In discrete-event simulation, the clock jumps to the timestamp of the next event. There is no need to process every millisecond if no state changes occur between events.
 
-### 9.3. Time step
+### 9.3. Time Steps
 
-Time-stepped model cập nhật theo khoảng cố định. Bước quá lớn có thể bỏ qua biến động nhanh; bước quá nhỏ làm tăng số lần tính toán.
+Time-stepped models update at fixed intervals. Steps that are too large can miss rapid fluctuations; steps that are too small increase computation counts.
 
-### 9.4. Timer và deadline
+### 9.4. Timers and Deadlines
 
-Rule có thể kích hoạt khi quá hạn:
+Rules can trigger upon expiration:
 
 ~~~text
 rule "escalate-overdue" when
@@ -367,19 +367,19 @@ then
     case.status = ESCALATED
 ~~~
 
-### 9.5. Time zone và calendar
+### 9.5. Timezones and Calendars
 
-Nếu luật phụ thuộc ngày làm việc, ngày nghỉ hoặc múi giờ, scenario cần chỉ định calendar và timezone. Không nên dùng timezone mặc định của máy host.
+If rules depend on business days, holidays, or timezones, scenarios must specify calendars and timezones. Do not rely on the host machine's default timezone.
 
-### 9.6. Temporal boundary
+### 9.6. Temporal Boundaries
 
-Kiểm thử tại thời điểm ngay trước, đúng tại và ngay sau deadline giúp phát hiện lỗi toán tử lớn hơn/lớn hơn hoặc bằng, inclusive/exclusive interval và rounding.
+Testing right before, exactly at, and right after deadlines catches greater-than vs. greater-than-or-equal bugs, inclusive/exclusive intervals, and rounding errors.
 
-## 10. What-if analysis
+## 10. What-If Analysis
 
-What-if analysis thay đổi giả định để xem tác động lên outcome hoặc chỉ số.
+What-if analysis varies assumptions to see the impact on outcomes or metrics.
 
-### 10.1. Thay đổi một biến
+### 10.1. Varying a Single Variable
 
 ~~~text
 what_if "approval-threshold" {
@@ -388,66 +388,66 @@ what_if "approval-threshold" {
 }
 ~~~
 
-Kết quả có thể cho thấy approval rate thay đổi theo ngưỡng.
+Results can show how approval rates shift with the threshold.
 
-### 10.2. Thay đổi nhiều biến
+### 10.2. Varying Multiple Variables
 
-Có thể thay đồng thời arrival rate và worker count để quan sát throughput. Tuy nhiên, khi nhiều biến thay đổi cùng lúc, khó xác định biến nào gây ra tác động.
+Arrival rates and worker counts can be varied together to observe throughput. However, when multiple variables change simultaneously, it is harder to isolate which variable caused the impact.
 
 ### 10.3. Baseline
 
-Baseline là scenario tham chiếu dùng để so sánh. Nên lưu baseline cùng ruleset version, assumptions và input dataset.
+The baseline is the reference scenario used for comparison. Store the baseline alongside ruleset version, assumptions, and input dataset.
 
 ### 10.4. Delta
 
-Delta là chênh lệch giữa scenario và baseline:
+The delta is the difference between a scenario and the baseline:
 
 ~~~text
 delta approval_rate = scenario.approval_rate - baseline.approval_rate
 ~~~
 
-### 10.5. Threshold discovery
+### 10.5. Threshold Discovery
 
-Parameter sweep có thể tìm giá trị tại đó outcome đổi hoặc invariant bắt đầu thất bại. Ví dụ tìm số worker tối thiểu để queue không tăng vô hạn trong một tải giả định.
+Parameter sweeps can find values where outcomes flip or invariants begin failing. For instance, finding the minimum worker count so queues do not grow unbounded under a given traffic assumption.
 
-### 10.6. Causal caution
+### 10.6. Causal Caution
 
-Nếu nhiều tham số thay đổi đồng thời, sự tương quan trong kết quả không tự chứng minh quan hệ nhân quả. Nên thay đổi từng yếu tố hoặc dùng thiết kế thí nghiệm có kiểm soát.
+When multiple parameters change at once, correlation in outputs does not prove causation. Change one factor at a time or use controlled experimental designs.
 
-## 11. Scenario matrix và combinatorial testing
+## 11. Scenario Matrices and Combinatorial Testing
 
-Một tập đầu vào có nhiều giá trị có thể tạo số lượng tổ hợp rất lớn.
+A multi-valued input set can produce a huge number of combinations.
 
-### 11.1. Cartesian product
+### 11.1. Cartesian Product
 
-Giả sử:
+Suppose:
 
-- Risk: LOW, MEDIUM, HIGH.
-- Verified: true, false.
-- Amount: SMALL, LARGE.
-- Channel: WEB, MOBILE, BRANCH.
+- Risk: `LOW`, `MEDIUM`, `HIGH`.
+- Verified: `true`, `false`.
+- Amount: `SMALL`, `LARGE`.
+- Channel: `WEB`, `MOBILE`, `BRANCH`.
 
-Toàn bộ tổ hợp là 3 × 2 × 2 × 3 = 36 scenario.
+Total combinations are 3 × 2 × 2 × 3 = 36 scenarios.
 
-### 11.2. Full factorial
+### 11.2. Full Factorial
 
-Full factorial chạy mọi tổ hợp. Cách này hữu ích khi số chiều nhỏ hoặc cần khám phá tương tác đầy đủ.
+Full factorial runs all combinations. Useful when dimensions are small or full interaction exploration is required.
 
-### 11.3. Pairwise testing
+### 11.3. Pairwise Testing
 
-Pairwise chọn tập scenario sao cho mọi cặp giá trị giữa hai tham số xuất hiện ít nhất một lần. Nó giảm số lần chạy nhưng không bảo đảm phát hiện lỗi chỉ xuất hiện từ tương tác ba chiều trở lên.
+Pairwise testing picks a set of scenarios such that every pair of values between any two parameters appears at least once. It reduces run counts, though it does not guarantee finding bugs that emerge only from three-way or higher interactions.
 
-### 11.4. Boundary value
+### 11.4. Boundary Values
 
-Với ngưỡng amount > 5000, các giá trị 4999.99, 5000 và 5000.01 có ý nghĩa hơn nhiều giá trị ngẫu nhiên. Simulator nên hỗ trợ sinh giá trị quanh boundary.
+For threshold `amount > 5000`, values `4999.99`, `5000`, and `5000.01` are more informative than many random values. Simulators should support generating values around boundaries.
 
-### 11.5. Constraint-aware generation
+### 11.5. Constraint-Aware Generation
 
-Một số tổ hợp không hợp lệ, ví dụ payment_method = BANK_TRANSFER nhưng country không hỗ trợ. Scenario generator cần constraint để tránh tạo dữ liệu vô nghĩa.
+Some combinations are invalid, such as `payment_method = BANK_TRANSFER` where a country does not support it. Scenario generators need constraints to avoid producing nonsensical data.
 
 ### 11.6. Coverage
 
-Có thể đo:
+Can measure:
 
 - Input value coverage.
 - Rule coverage.
@@ -457,13 +457,13 @@ Có thể đo:
 - State transition coverage.
 - Event ordering coverage.
 
-Coverage cao không chứng minh mô hình đúng, nhưng giúp nhận ra vùng chưa được khám phá.
+High coverage does not prove the model is correct, but it helps identify unexplored regions.
 
-## 12. Monte Carlo simulation
+## 12. Monte Carlo Simulation
 
-Monte Carlo dùng nhiều lần chạy với giá trị ngẫu nhiên được sinh theo phân phối xác định.
+Monte Carlo runs many iterations with random values generated according to specified distributions.
 
-### 12.1. Khai báo phân phối
+### 12.1. Declaring Distributions
 
 ~~~text
 random_inputs {
@@ -473,9 +473,9 @@ random_inputs {
 }
 ~~~
 
-Các phân phối trong ví dụ là giả định. Cần kiểm tra dữ liệu thực tế và tính phù hợp của mô hình trước khi dùng kết quả để quyết định.
+Distributions in examples are hypothetical. Validate against real data and model fit before using results for decisions.
 
-### 12.2. Số lần chạy
+### 12.2. Run Count
 
 ~~~text
 monte_carlo "capacity-risk" {
@@ -485,66 +485,66 @@ monte_carlo "capacity-risk" {
 }
 ~~~
 
-Số lần chạy lớn hơn có thể giảm sai số lấy mẫu nhưng tăng thời gian và chi phí. Cần xem độ hội tụ thay vì chọn số lần chạy tùy ý.
+Larger run counts reduce sampling error while increasing runtime and cost. Monitor convergence rather than picking an arbitrary run count.
 
-### 12.3. Random seed
+### 12.3. Random Seeds
 
-Seed cho phép tái tạo chuỗi số ngẫu nhiên của một implementation cụ thể. Để tái lập đầy đủ, cần lưu thuật toán PRNG, seed, phiên bản simulator, thứ tự lấy mẫu và cấu hình.
+Seeds allow reproducing the random number sequence of a specific implementation. Full reproducibility requires recording the PRNG algorithm, seed, simulator version, sampling order, and configuration.
 
-### 12.4. Output distribution
+### 12.4. Output Distributions
 
-Thay vì một kết quả, Monte Carlo tạo phân bố:
+Instead of a single result, Monte Carlo produces distributions:
 
-- Trung bình.
+- Mean.
 - Median.
-- Percentile.
-- Variance và standard deviation.
-- Xác suất vượt ngưỡng.
-- Confidence interval.
+- Percentiles.
+- Variance and standard deviation.
+- Threshold exceedance probability.
+- Confidence intervals.
 
-### 12.5. Law of large numbers
+### 12.5. Law of Large Numbers
 
-Khi số lần chạy tăng, trung bình mẫu có xu hướng gần kỳ vọng của phân phối nếu các giả định thống kê phù hợp. Điều này không sửa được mô hình đầu vào sai hoặc thiếu biến quan trọng.
+As run counts grow, sample means tend toward the distribution's expected value if statistical assumptions hold. This does not fix a flawed input model or missing key variables.
 
-### 12.6. Correlated inputs
+### 12.6. Correlated Inputs
 
-Không nên mặc định mọi biến độc lập. Ví dụ lượng đơn hàng và thời gian xử lý có thể tương quan. Nếu mô hình hóa sai tương quan, tail risk có thể bị đánh giá thấp.
+Do not assume all variables are independent. For instance, order volume and processing time may correlate. Modeling correlation improperly can underestimate tail risk.
 
-### 12.7. Rare events
+### 12.7. Rare Events
 
-Sự kiện hiếm có thể không xuất hiện trong số lần chạy thông thường. Cần cân nhắc importance sampling, stress scenario hoặc phân tích worst-case khi phù hợp.
+Rare events may not appear in ordinary run counts. Consider importance sampling, stress scenarios, or worst-case analysis when appropriate.
 
-## 13. Sensitivity analysis
+## 13. Sensitivity Analysis
 
-Sensitivity analysis đo mức độ kết quả thay đổi khi một hoặc nhiều tham số thay đổi.
+Sensitivity analysis measures how much outcomes change when one or more parameters change.
 
-### 13.1. One-at-a-time
+### 13.1. One-at-a-Time
 
-Thay một tham số trong khi giữ các tham số khác cố định. Cách này dễ diễn giải nhưng có thể bỏ qua tương tác giữa biến.
+Varies one parameter while holding others constant. Easy to interpret, though it may miss variable interactions.
 
-### 13.2. Local sensitivity
+### 13.2. Local Sensitivity
 
-Đo thay đổi đầu ra gần một điểm vận hành cụ thể. Có thể dùng sai phân hoặc đạo hàm nếu mô hình có tính liên tục.
+Measures output changes near a specific operating point. Finite differences or derivatives can be used if the model is continuous.
 
-### 13.3. Global sensitivity
+### 13.3. Global Sensitivity
 
-Khảo sát toàn miền tham số để xác định biến nào đóng góp nhiều vào độ biến thiên đầu ra. Phương pháp có thể cần nhiều lần chạy.
+Explores the entire parameter domain to identify which variables contribute most to output variance. This method may require many runs.
 
-### 13.4. Tornado chart
+### 13.4. Tornado Charts
 
-Tornado chart sắp xếp các biến theo mức ảnh hưởng từ lớn đến nhỏ. Nó giúp nhận ra biến nào đáng được đo lường hoặc kiểm soát tốt hơn.
+Tornado charts rank variables from largest to smallest impact. They help identify which variables are worth measuring or controlling more tightly.
 
-### 13.5. Sensitivity và uncertainty
+### 13.5. Sensitivity and Uncertainty
 
-Sensitivity cho biết đầu ra nhạy với biến nào. Uncertainty mô tả mức độ chưa chắc chắn của biến hoặc mô hình. Hai khái niệm cần được trình bày riêng.
+Sensitivity indicates which variables outputs are sensitive to. Uncertainty describes how uncertain a variable or model is. The two concepts should be presented separately.
 
-## 14. Constraint và invariant trong simulation
+## 14. Constraints and Invariants in Simulation
 
-Scenario có thể khai báo điều kiện phải luôn đúng.
+Scenarios can declare conditions that must always remain true.
 
-### 14.1. Invariant
+### 14.1. Invariants
 
-Ví dụ:
+Example:
 
 ~~~text
 invariant "balance-never-negative" {
@@ -552,17 +552,17 @@ invariant "balance-never-negative" {
 }
 ~~~
 
-Simulator kiểm tra invariant sau mỗi transition hoặc tại các checkpoint được định nghĩa.
+The simulator checks invariants after each transition or at defined checkpoints.
 
-### 14.2. Safety property
+### 14.2. Safety Properties
 
-Safety property nói rằng một trạng thái xấu không bao giờ được xảy ra, ví dụ một giao dịch chưa xác thực không thể được đánh dấu SETTLED.
+A safety property states that a bad state must never occur, such as an unauthenticated transaction never being marked `SETTLED`.
 
-### 14.3. Liveness property
+### 14.3. Liveness Properties
 
-Liveness property nói rằng một tiến trình mong đợi cuối cùng sẽ xảy ra, ví dụ mọi request được chấp nhận cuối cùng sẽ hoàn tất hoặc bị từ chối rõ ràng.
+A liveness property states that an expected progress milestone eventually occurs, such as every accepted request eventually completing or being explicitly rejected.
 
-### 14.4. Resource constraint
+### 14.4. Resource Constraints
 
 ~~~text
 constraint {
@@ -571,52 +571,52 @@ constraint {
 }
 ~~~
 
-### 14.5. Violation report
+### 14.5. Violation Reports
 
-Khi invariant thất bại, report nên chứa:
+When an invariant fails, the report should contain:
 
-- Tên invariant.
+- Invariant name.
 - Scenario run ID.
-- Event hoặc transition gây vi phạm.
-- State trước và sau.
-- Thời điểm mô phỏng.
-- Trace liên quan.
+- Violating event or transition.
+- Before and after states.
+- Simulation timestamp.
+- Relevant trace.
 
-Không chỉ báo “constraint failed” nếu người dùng cần tìm nguyên nhân.
+Do not report merely "constraint failed" if users need to diagnose root causes.
 
-## 15. Mô phỏng luật xung đột và độ ưu tiên
+## 15. Simulating Rule Conflicts and Priority
 
-Trong DSL luật, nhiều rule có thể cùng thỏa mãn một trạng thái.
+In a rule DSL, multiple rules may satisfy a state simultaneously.
 
-### 15.1. Overlap detection
+### 15.1. Overlap Detection
 
-Scenario generator có thể tìm đầu vào làm hai rule cùng khớp. Điều này giúp phát hiện overlap ngoài dự kiến.
+Scenario generators can search for inputs causing two rules to match simultaneously. This uncovers unintended overlaps.
 
-### 15.2. Rule shadowing
+### 15.2. Rule Shadowing
 
-Một rule có thể không bao giờ được kích hoạt vì rule ưu tiên cao hơn luôn bắt trước. Simulator có thể đo activation count và phát hiện rule bị shadow.
+A rule may never activate because a higher-priority rule always captures it first. Simulators can measure activation counts and detect shadowed rules.
 
-### 15.3. Conflict report
+### 15.3. Conflict Reports
 
-Khi hai rule đề xuất hành động không tương thích, simulator có thể báo conflict thay vì âm thầm chọn một kết quả nếu chính sách yêu cầu rõ ràng.
+When two rules propose incompatible actions, the simulator can report a conflict rather than silently picking one outcome if policy requires clarity.
 
-### 15.4. Salience và agenda
+### 15.4. Salience and Agenda
 
-Nếu engine dùng salience hoặc agenda, simulator nên hiển thị thứ tự kích hoạt và lý do. Không chỉ hiển thị kết quả cuối cùng.
+If the engine uses salience or an agenda, the simulator should display activation order and reasons, not just the final outcome.
 
 ### 15.5. Termination
 
-Một tập luật có thể kích hoạt lặp lại không dừng. Cần giới hạn số lần firing, phát hiện trạng thái lặp hoặc yêu cầu điều kiện dừng.
+A rule set can activate repeatedly without stopping. Enforce firing limits, detect repeated states, or require termination conditions.
 
-## 16. Mô phỏng workflow và hệ thống sự kiện
+## 16. Simulating Workflows and Event Systems
 
-Với workflow DSL, scenario có thể mô phỏng luồng task và failure.
+With workflow DSLs, scenarios can simulate task flows and failures.
 
-### 16.1. Task graph
+### 16.1. Task Graphs
 
-Workflow được biểu diễn thành graph các task và dependency. Simulator có thể dùng scheduler giả lập để chạy task theo duration và resource constraint.
+Workflows are represented as graphs of tasks and dependencies. Simulators can use mock schedulers to run tasks subject to durations and resource constraints.
 
-### 16.2. Failure injection
+### 16.2. Failure Injection
 
 ~~~text
 faults {
@@ -625,60 +625,60 @@ faults {
 }
 ~~~
 
-Fault injection giúp kiểm tra retry, timeout, fallback và compensation. Fault cần được bật rõ ràng trong scenario để không nhầm với cấu hình production.
+Fault injection tests retries, timeouts, fallbacks, and compensation. Faults must be explicitly enabled in scenarios so they are not confused with production configuration.
 
-### 16.3. Retry behavior
+### 16.3. Retry Behavior
 
-Quan sát số lần retry, backoff, thời gian hoàn tất và khả năng tạo side effect trùng lặp.
+Observe retry counts, backoff, completion times, and potential duplicate side effects.
 
-### 16.4. Queue và backpressure
+### 16.4. Queues and Backpressure
 
-Mô phỏng producer nhanh hơn consumer để quan sát queue depth, rejection, dropped event và latency.
+Simulate producers faster than consumers to observe queue depth, rejections, dropped events, and latency.
 
-### 16.5. Resource contention
+### 16.5. Resource Contention
 
-Đặt giới hạn connection, worker hoặc quota để xem task nào phải chờ và thời gian chờ thay đổi thế nào.
+Set connection, worker, or quota limits to observe which tasks wait and how wait times change.
 
 ### 16.6. Compensation
 
-Với saga hoặc workflow nhiều bước, mô phỏng lỗi sau một side effect để xác nhận compensation được kích hoạt đúng và trạng thái cuối được ghi nhận.
+For sagas or multi-step workflows, simulate failures after a side effect to verify compensation triggers properly and final state is recorded.
 
-## 17. Kết quả và cách trình bày
+## 17. Results and Presentation
 
-Một simulation run nên trả về kết quả có thể đọc và so sánh.
+A simulation run should return readable and comparable results.
 
 ### 17.1. Summary
 
-Summary có thể gồm:
+A summary may include:
 
 - Scenario name.
 - Run ID.
 - Ruleset version.
 - Input profile.
-- Số lần chạy.
-- Thời lượng mô phỏng.
+- Run count.
+- Simulation duration.
 - Outcome distribution.
-- Số invariant vi phạm.
-- Trạng thái hoàn tất.
+- Number of invariant violations.
+- Completion status.
 
-### 17.2. Decision trace
+### 17.2. Decision Traces
 
-Trace giải thích mỗi decision:
+Traces explain each decision:
 
-1. Input và state được đọc.
-2. Rule được đánh giá.
-3. Rule khớp hoặc không khớp.
+1. Inputs and state read.
+2. Rules evaluated.
+3. Rules matched or not matched.
 4. Conflict resolution.
-5. Outcome được chọn.
-6. State transition hoặc action giả lập.
+5. Selected outcome.
+6. Simulated state transitions or actions.
 
-### 17.3. Timeline
+### 17.3. Timelines
 
-Timeline thể hiện event, task và transition theo thời gian. Nó đặc biệt hữu ích khi thứ tự hoặc độ trễ ảnh hưởng outcome.
+Timelines show events, tasks, and transitions over time. Especially helpful when ordering or delays affect outcomes.
 
-### 17.4. Table
+### 17.4. Tables
 
-Bảng scenario phù hợp để so sánh input và outcome:
+Scenario tables are suitable for comparing inputs and outcomes:
 
 | Scenario | Amount | Risk | Verified | Outcome |
 |---|---:|---|---|---|
@@ -687,156 +687,156 @@ Bảng scenario phù hợp để so sánh input và outcome:
 | C | 900 | HIGH | true | MANUAL_REVIEW |
 | D | 900 | LOW | false | REJECT |
 
-Đây là dữ liệu minh họa cho rule đã nêu, không phải kết quả từ một engine cụ thể.
+This is illustrative data for the stated rules, not output from a specific engine.
 
-### 17.5. Chart
+### 17.5. Charts
 
-Chart có thể biểu diễn:
+Charts can display:
 
-- Outcome rate.
-- Queue length theo thời gian.
-- Latency percentile.
+- Outcome rates.
+- Queue length over time.
+- Latency percentiles.
 - Resource utilization.
-- Số lần rule được kích hoạt.
-- Độ nhạy của output theo input.
+- Rule activation counts.
+- Output sensitivity to inputs.
 
-### 17.6. Uncertainty band
+### 17.6. Uncertainty Bands
 
-Với Monte Carlo, có thể hiển thị median cùng percentile hoặc confidence interval. Không nên chỉ hiển thị một đường trung bình nếu tail risk quan trọng.
+With Monte Carlo, display medians alongside percentiles or confidence intervals. Do not show only a mean line when tail risk matters.
 
-## 18. So sánh nhiều kịch bản và phiên bản luật
+## 18. Comparing Multiple Scenarios and Rule Versions
 
-So sánh là một trong những giá trị lớn của simulation.
+Comparison is one of simulation's greatest values.
 
-### 18.1. Baseline và candidate
+### 18.1. Baseline and Candidate
 
-Baseline là chính sách đang dùng; candidate là chính sách đề xuất. Cả hai nên chạy trên cùng input set và giả định để so sánh công bằng.
+Baseline is the policy currently in use; candidate is the proposed policy. Both should run over the same input set and assumptions for fair comparison.
 
-### 18.2. Paired simulation
+### 18.2. Paired Simulation
 
-Trong mô phỏng ngẫu nhiên, dùng cùng random seed hoặc cùng các mẫu đầu vào cho hai phiên bản giúp giảm biến thiên do khác mẫu. Cần lưu ý engine có thể tiêu thụ số ngẫu nhiên theo thứ tự khác nhau khi logic thay đổi.
+In stochastic simulations, using the same random seed or identical input samples for both versions reduces sampling variance. Note that engines may consume random numbers in a different order when logic changes.
 
-### 18.3. Outcome diff
+### 18.3. Outcome Diffs
 
-Có thể phân loại:
+Can classify:
 
-- Outcome không đổi.
-- Outcome đổi từ approve sang review.
-- Outcome đổi từ reject sang approve.
-- Một phiên bản không đưa ra quyết định.
-- Invariant chỉ thất bại ở một phiên bản.
+- Outcome unchanged.
+- Outcome changed from approve to review.
+- Outcome changed from reject to approve.
+- One version produced no decision.
+- Invariant failed in only one version.
 
-### 18.4. Rule diff
+### 18.4. Rule Diffs
 
-So sánh activation count và decision trace để xác định rule nào tạo ra khác biệt.
+Compare activation counts and decision traces to identify which rule caused differences.
 
-### 18.5. Impact analysis
+### 18.5. Impact Analysis
 
-Ước lượng số record hoặc tỷ lệ giao dịch bị ảnh hưởng bởi candidate. Với dữ liệu thật, cần dùng dữ liệu đã được phép và bảo vệ thông tin cá nhân.
+Estimate the number of records or percentage of transactions affected by the candidate. With real data, use authorized data and protect personal information.
 
-### 18.6. Rollout scenario
+### 18.6. Rollout Scenarios
 
-Có thể mô phỏng rollout theo nhóm người dùng, tenant hoặc tỷ lệ traffic để đánh giá rủi ro chuyển đổi.
+Simulate rollouts by user cohort, tenant, or traffic percentage to evaluate transition risks.
 
-## 19. Reproducibility và provenance
+## 19. Reproducibility and Provenance
 
-Simulation result chỉ hữu ích lâu dài nếu có thể biết nó được tạo từ những điều kiện nào.
+Simulation results are valuable long-term only if we know which conditions produced them.
 
-### 19.1. Run manifest
+### 19.1. Run Manifests
 
-Một run manifest có thể ghi:
+A run manifest can record:
 
 - Scenario definition version.
-- Ruleset version hoặc digest.
+- Ruleset version or digest.
 - Simulator version.
-- Input dataset ID hoặc digest.
+- Input dataset ID or digest.
 - Assumptions.
-- Random seed và PRNG.
-- Timezone và simulation clock policy.
+- Random seed and PRNG.
+- Timezone and simulation clock policy.
 - Runtime/backend version.
 - Configuration flags.
 
-### 19.2. Immutable inputs
+### 19.2. Immutable Inputs
 
-Nếu dataset hoặc ruleset thay đổi sau khi chạy, không nên dùng cùng tên version giả định. Dùng content digest hoặc immutable version ID.
+If a dataset or ruleset changes after a run, do not reuse the same version name. Use content digests or immutable version IDs.
 
-### 19.3. Deterministic replay
+### 19.3. Deterministic Replay
 
-Với mô phỏng xác định, cùng manifest và input phải tạo kết quả tương đương. Với mô phỏng ngẫu nhiên, cần ghi đủ seed và cách lấy mẫu.
+For deterministic simulation, identical manifests and inputs must produce equivalent results. For stochastic simulation, record full seeds and sampling methods.
 
-### 19.4. External dependencies
+### 19.4. External Dependencies
 
-Không gọi API production không kiểm soát trong simulation. Nếu cần dữ liệu ngoài, lưu snapshot hoặc dùng fixture có version để tái lập.
+Do not call uncontrolled production APIs during simulation. If external data is needed, store snapshots or use versioned fixtures for reproducibility.
 
-### 19.5. Result provenance
+### 19.5. Result Provenance
 
-Mỗi chart hoặc report nên liên kết với run ID và manifest. Nếu người dùng thay đổi giả định, tạo run mới thay vì ghi đè kết quả cũ.
+Every chart or report should link to a run ID and manifest. If users alter assumptions, create a new run instead of overwriting old results.
 
-## 20. Kiểm soát side effect và dữ liệu
+## 20. Controlling Side Effects and Data
 
-Simulation có thể dùng dữ liệu gần giống production và có logic giống production, vì vậy cần giới hạn tác động.
+Simulations may use production-like data and production-like logic, so impact must be bounded.
 
-### 20.1. Effect isolation
+### 20.1. Effect Isolation
 
-Các thao tác gửi email, chuyển tiền, ghi database hoặc gọi API cần được thay bằng adapter giả hoặc sandbox.
+Operations that send emails, transfer funds, write to databases, or call APIs must be replaced by mock adapters or sandboxes.
 
-### 20.2. Dry-run semantics
+### 20.2. Dry-Run Semantics
 
-Một flag dry_run không đủ nếu code vẫn gọi dịch vụ ngoài. Runtime cần bảo đảm mọi effect được intercept hoặc từ chối theo policy.
+A `dry_run` flag is insufficient if code still calls external services. The runtime must ensure every effect is intercepted or denied per policy.
 
-### 20.3. Synthetic data
+### 20.3. Synthetic Data
 
-Dữ liệu tổng hợp giúp tránh đưa thông tin cá nhân vào môi trường mô phỏng. Generator nên giữ các đặc tính thống kê cần thiết mà không sao chép định danh thật.
+Synthetic data avoids bringing personal data into simulation environments. Generators should preserve necessary statistical properties without copying real identifiers.
 
-### 20.4. Data minimization
+### 20.4. Data Minimization
 
-Chỉ nạp các trường cần cho scenario. Không cần dùng toàn bộ customer record nếu luật chỉ cần risk band và trạng thái xác minh.
+Load only fields needed by the scenario. There is no need for full customer records if rules only check risk bands and verification status.
 
-### 20.5. Access control
+### 20.5. Access Control
 
-Scenario, input dataset, trace và report có thể chứa thông tin nhạy cảm. Cần quyền đọc, chạy, chia sẻ và export riêng.
+Scenarios, input datasets, traces, and reports can contain sensitive information. Separate read, execute, share, and export permissions.
 
 ### 20.6. Retention
 
-Run output có thể tăng nhanh, đặc biệt với Monte Carlo. Đặt retention, archive và deletion policy phù hợp.
+Run outputs can grow rapidly, especially with Monte Carlo. Set appropriate retention, archival, and deletion policies.
 
-## 21. Performance và quản lý tài nguyên mô phỏng
+## 21. Performance and Simulation Resource Management
 
-Simulation có thể chạy hàng nghìn hoặc hàng triệu lần.
+Simulations may run thousands or millions of iterations.
 
-### 21.1. Parallel runs
+### 21.1. Parallel Runs
 
-Các scenario độc lập có thể chạy song song. Mỗi run phải có state, random stream và output riêng.
+Independent scenarios can run in parallel. Each run must have isolated state, random stream, and outputs.
 
-### 21.2. Deterministic parallelism
+### 21.2. Deterministic Parallelism
 
-Nếu kết quả cần tái lập, random stream nên được chia theo run hoặc partition ổn định. Không dùng một generator mutable chung mà thứ tự lấy số phụ thuộc lịch thread.
+If results must be reproducible, split random streams by run or stable partition. Do not use a single shared mutable generator where draw order depends on thread scheduling.
 
-### 21.3. Bounded concurrency
+### 21.3. Bounded Concurrency
 
-Giới hạn số run đồng thời để tránh hết memory, CPU hoặc quota.
+Limit concurrent runs to avoid exhausting memory, CPU, or quotas.
 
 ### 21.4. Sampling
 
-Với không gian đầu vào lớn, có thể dùng sampling thay vì chạy toàn bộ tổ hợp. Phải ghi phương pháp sampling để diễn giải đúng coverage và uncertainty.
+For large input spaces, sampling can be used instead of running all combinations. Document the sampling method to properly interpret coverage and uncertainty.
 
-### 21.5. Early stopping
+### 21.5. Early Stopping
 
-Một số Monte Carlo run có thể dừng khi confidence interval đủ hẹp hoặc tiêu chí hội tụ đạt. Điều kiện dừng cần minh bạch và không được diễn giải kết quả như thể đã chạy số lần cố định.
+Some Monte Carlo runs can stop when confidence intervals narrow sufficiently or convergence criteria are met. Stopping conditions must be transparent and results must not be interpreted as if a fixed run count completed.
 
-### 21.6. Checkpoint
+### 21.6. Checkpoints
 
-Run dài có thể lưu checkpoint để tiếp tục sau sự cố. Checkpoint phải bao gồm state, event queue, random generator state và run manifest phù hợp.
+Long runs can save checkpoints to resume after failures. Checkpoints must include state, event queue, random generator state, and appropriate run manifest.
 
-### 21.7. Cost budget
+### 21.7. Cost Budgets
 
-Có thể đặt giới hạn thời gian, số lần chạy, memory hoặc lượng event. Khi vượt giới hạn, simulator trả trạng thái incomplete hoặc budget_exceeded thay vì báo thành công với dữ liệu thiếu.
+Limits can be placed on duration, run counts, memory, or event volumes. When exceeded, the simulator returns an `incomplete` or `budget_exceeded` status rather than reporting success with partial data.
 
-## 22. Triển khai mô phỏng bằng Java
+## 22. Implementing Simulation in Java
 
-Một simulator Java có thể tách scenario definition, engine và collector.
+A Java simulator can separate scenario definitions, engine, and collectors.
 
-### 22.1. Scenario model
+### 22.1. Scenario Model
 
 ~~~java
 import java.util.Map;
@@ -850,9 +850,9 @@ public record Scenario(
 }
 ~~~
 
-Map trong ví dụ đơn giản hóa dữ liệu. Một implementation có kiểu nên dùng schema hoặc value model rõ ràng thay vì để mọi giá trị là Object.
+`Map` in this example simplifies data. A typed implementation should use an explicit schema or value model rather than leaving every value as `Object`.
 
-### 22.2. Simulation result
+### 22.2. Simulation Result
 
 ~~~java
 import java.util.List;
@@ -868,9 +868,9 @@ public record SimulationResult(
 }
 ~~~
 
-Result nên giữ run ID và provenance để kết quả có thể được truy vết về scenario và ruleset.
+Results should retain the run ID and provenance so outcomes trace back to the scenario and ruleset.
 
-### 22.3. Engine interface
+### 22.3. Engine Interface
 
 ~~~java
 public interface SimulationEngine {
@@ -878,9 +878,9 @@ public interface SimulationEngine {
 }
 ~~~
 
-Engine có thể dùng cùng rule evaluator với production nhưng cần effect adapter riêng cho simulation.
+The engine can share the production rule evaluator while requiring a separate effect adapter for simulation.
 
-### 22.4. Event queue
+### 22.4. Event Queue
 
 ~~~java
 import java.time.Duration;
@@ -894,9 +894,9 @@ public record SimulationEvent(
 }
 ~~~
 
-Comparator nên sắp xếp theo simulation time rồi sequence để có thứ tự ổn định khi nhiều event cùng thời điểm. Payload cần được kiểm tra kiểu và không chứa dữ liệu ngoài phạm vi.
+The comparator should sort by simulation time and then sequence to preserve stable ordering when events share timestamps. Payloads must be type-checked and contain no out-of-scope data.
 
-### 22.5. Random generator
+### 22.5. Random Generator
 
 ~~~java
 import java.util.random.RandomGenerator;
@@ -906,9 +906,9 @@ RandomGenerator random =
     RandomGeneratorFactory.of("L64X128MixRandom").create(48291L);
 ~~~
 
-API RandomGenerator có từ Java 17. Để tái lập qua môi trường, cần pin thuật toán cụ thể và phiên bản runtime; chỉ lưu seed là chưa đủ nếu implementation thay đổi.
+The `RandomGenerator` API is available since Java 17. For cross-environment reproducibility, pin the specific algorithm and runtime version; saving the seed alone is insufficient if the implementation changes.
 
-### 22.6. Isolated state
+### 22.6. Isolated State
 
 ~~~java
 final class SimulationContext {
@@ -940,9 +940,9 @@ final class SimulationContext {
 }
 ~~~
 
-Đây là ví dụ minh họa. State có thể cần deep copy hoặc immutable value; HashMap copy nông không cô lập các object mutable lồng bên trong.
+This is an illustrative example. State may require deep copies or immutable values; a shallow `HashMap` copy does not isolate nested mutable objects.
 
-### 22.7. Effect adapter
+### 22.7. Effect Adapter
 
 ~~~java
 public interface PaymentGateway {
@@ -957,201 +957,201 @@ final class SimulatedPaymentGateway implements PaymentGateway {
 }
 ~~~
 
-Simulator inject adapter giả để không thực hiện thanh toán thật. Trong production, adapter thật được cấu hình riêng và không được vô tình nạp vào simulation profile.
+The simulator injects a mock adapter to avoid real payments. In production, the real adapter is configured separately and must never be accidentally loaded into a simulation profile.
 
-## 23. Tích hợp simulation với DSL editor và workbench
+## 23. Integrating Simulation with DSL Editors and Workbenches
 
-Một workbench có thể cho phép người dùng khai báo, chạy và khám phá scenario ngay cạnh source.
+A workbench can let users declare, run, and explore scenarios right alongside source files.
 
-### 23.1. Scenario editor
+### 23.1. Scenario Editor
 
-Editor có thể hỗ trợ completion cho input, event, assumption, rule version và observation.
+Editors can support completion for inputs, events, assumptions, rule versions, and observations.
 
 ### 23.2. Validation
 
-Language server kiểm tra kiểu, đơn vị, tên biến và reference. Ví dụ amount cần Decimal, duration cần đơn vị thời gian và ruleset version phải tồn tại.
+Language servers check types, units, variable names, and references. For instance, `amount` requires `Decimal`, `duration` requires time units, and `ruleset version` must exist.
 
-### 23.3. Run command
+### 23.3. Run Commands
 
-Một command có thể chạy scenario đang mở hoặc tập scenario được chọn. Cần hiển thị rõ profile là simulation và môi trường không có side effect production.
+A command can run the open scenario or selected scenarios. Clearly indicate the active profile is `simulation` and the environment has no production side effects.
 
-### 23.4. Result viewer
+### 23.4. Result Viewer
 
-Workbench có thể hiển thị decision trace, event timeline, chart, table và invariant violations.
+Workbenches can display decision traces, event timelines, charts, tables, and invariant violations.
 
-### 23.5. Source navigation
+### 23.5. Source Navigation
 
-Chọn rule trong trace có thể mở đoạn DSL tương ứng. Chọn event có thể mở khai báo event hoặc input tạo ra nó.
+Selecting a rule in a trace can open the corresponding DSL snippet. Selecting an event can jump to the event declaration or generating input.
 
-### 23.6. Scenario versioning
+### 23.6. Scenario Versioning
 
-Scenario là artifact có thể review và quản lý bằng Git. Nên lưu assumptions, ruleset version và dataset reference để người khác tái chạy.
+Scenarios are artifacts that can be reviewed and managed in Git. Store assumptions, ruleset versions, and dataset references so others can re-run them.
 
-## 24. Kiểm thử và xác nhận simulator
+## 24. Testing and Validating Simulators
 
-Simulator cũng là phần mềm cần được kiểm thử.
+Simulators are software too and must be tested.
 
-### 24.1. Semantic equivalence
+### 24.1. Semantic Equivalence
 
-Với cùng input xác định, simulation evaluator cần cho kết quả phù hợp với production evaluator khi không có effect bên ngoài. Có thể dùng test chung cho rule semantics.
+Given identical deterministic inputs, the simulation evaluator must match the production evaluator when no external effects occur. Shared tests can verify rule semantics.
 
-### 24.2. Determinism test
+### 24.2. Determinism Tests
 
-Chạy lại cùng scenario manifest và xác nhận output giống nhau trong phạm vi bảo đảm. Nếu có floating-point hoặc nondeterministic concurrency, xác định tolerance và điều kiện so sánh.
+Re-run the same scenario manifest and verify identical outputs within guaranteed bounds. If floating-point arithmetic or non-deterministic concurrency exists, specify tolerances and comparison criteria.
 
-### 24.3. Event ordering test
+### 24.3. Event Ordering Tests
 
-Cho nhiều event cùng timestamp và xác nhận tie-break policy.
+Supply multiple events with identical timestamps and verify tie-break policies.
 
-### 24.4. Isolation test
+### 24.4. Isolation Tests
 
-Chạy nhiều scenario song song và xác nhận state, event queue và random stream không bị chia sẻ ngoài ý muốn.
+Run multiple scenarios in parallel and verify state, event queues, and random streams are not inadvertently shared.
 
-### 24.5. Side-effect test
+### 24.5. Side-Effect Tests
 
-Thay adapter production bằng adapter có thể phát hiện lời gọi ngoài. Xác nhận simulation không gửi request hoặc ghi dữ liệu thật.
+Replace production adapters with adapters that detect external calls. Verify simulation neither sends real requests nor writes real data.
 
-### 24.6. Boundary test
+### 24.6. Boundary Tests
 
-Kiểm tra ngưỡng, deadline, số lần retry, quota và giới hạn tài nguyên.
+Verify thresholds, deadlines, retry counts, quotas, and resource limits.
 
-### 24.7. Statistical validation
+### 24.7. Statistical Validation
 
-Với Monte Carlo, kiểm tra generator có đặc tính dự kiến, số lần chạy đủ cho độ chính xác mong muốn và kết quả không nhạy bất thường với seed.
+For Monte Carlo, verify generators exhibit expected properties, run counts achieve desired precision, and results are not unusually sensitive to seeds.
 
-### 24.8. Model validation
+### 24.8. Model Validation
 
-So sánh mô hình với dữ liệu quan sát hoặc chuyên gia miền. Một simulator có thể chạy đúng code nhưng vẫn đưa ra dự đoán sai nếu assumptions không phản ánh thực tế.
+Compare model behavior against observed data or domain experts. A simulator can run bug-free code yet produce wrong predictions if assumptions fail to reflect reality.
 
-## 25. Diễn giải kết quả và giới hạn
+## 25. Interpreting Results and Limitations
 
-Simulation output không phải lời tiên tri. Nó là kết quả của mô hình, dữ liệu và giả định đã chọn.
+Simulation outputs are not prophecies. They are outcomes of the chosen model, data, and assumptions.
 
-### 25.1. Model risk
+### 25.1. Model Risk
 
-Mô hình có thể bỏ sót biến quan trọng, giả định sai quan hệ hoặc mô tả đơn giản hóa hành vi thực tế.
+Models may omit key variables, assume incorrect relationships, or oversimplify real behavior.
 
-### 25.2. Input uncertainty
+### 25.2. Input Uncertainty
 
-Đầu vào có thể không chính xác hoặc phân phối không ổn định. Cần trình bày nguồn dữ liệu và mức độ tin cậy.
+Inputs may be inaccurate or distributions unstable. Present data sources and confidence levels.
 
-### 25.3. Parameter uncertainty
+### 25.3. Parameter Uncertainty
 
-Các tham số như arrival rate hoặc failure probability có thể chỉ là ước lượng. Nên chạy sensitivity analysis và nhiều giả định hợp lý.
+Parameters like arrival rates or failure probabilities may only be estimates. Run sensitivity analyses and multiple plausible assumptions.
 
-### 25.4. Structural uncertainty
+### 25.4. Structural Uncertainty
 
-Có thể tồn tại nhiều cách mô hình hóa cùng một quy trình. Kết quả nhạy với cấu trúc mô hình cần được nêu rõ.
+Multiple ways to model the same process may exist. Explicitly note when outcomes are sensitive to model structure.
 
-### 25.5. Correlation và causality
+### 25.5. Correlation and Causality
 
-Tương quan giữa hai biến trong dữ liệu không tự chứng minh một biến gây ra biến kia. Scenario can thiệp vào một biến cần mô hình nhân quả hoặc giả định được giải thích.
+Correlation between two variables in data does not prove one causes the other. Scenarios intervening on a variable need causal models or clearly explained assumptions.
 
-### 25.6. Không ngoại suy tùy tiện
+### 25.6. Do Not Extrapolate Arbitrarily
 
-Kết quả trong phạm vi tải 100 đến 200 request/phút không tự bảo đảm hành vi ở 10.000 request/phút. Cần kiểm chứng mô hình ở phạm vi dự kiến.
+Results over 100 to 200 requests/minute do not guarantee behavior at 10,000 requests/minute. Validate the model across the intended operating range.
 
-### 25.7. Decision support
+### 25.7. Decision Support
 
-Simulation hỗ trợ người ra quyết định bằng evidence và trade-off. Quyết định cuối vẫn cần xét chính sách, pháp lý, đạo đức và yếu tố không có trong mô hình.
+Simulation supports decision-makers with evidence and trade-offs. Final decisions must still weigh policy, legal, ethical, and unmodeled factors.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-### 26.1. Nhầm simulation với production dry-run
+### 26.1. Confusing Simulation with Production Dry-Run
 
-Một chế độ chỉ đặt tên dry-run nhưng vẫn gọi API thật có thể gây side effect. Cần intercept hoặc từ chối effect ở runtime.
+A mode merely labeled dry-run that still calls real APIs can cause side effects. Intercept or deny effects at runtime.
 
-### 26.2. Không pin ruleset version
+### 26.2. Not Pinning Ruleset Versions
 
-Ruleset thay đổi làm kết quả khó tái lập. Ghi version hoặc digest của luật trong run manifest.
+Changing rulesets makes results hard to reproduce. Record rule versions or digests in run manifests.
 
-### 26.3. Dùng dữ liệu đầu vào không đại diện
+### 26.3. Using Unrepresentative Input Data
 
-Scenario quá đơn giản hoặc dữ liệu thiên lệch làm kết quả không phản ánh vận hành. Chọn input theo mục tiêu và ghi rõ nguồn.
+Overly simple scenarios or biased datasets fail to reflect operations. Choose inputs aligned with goals and document sources.
 
-### 26.4. Không lưu giả định
+### 26.4. Not Saving Assumptions
 
-Chỉ lưu output mà không lưu assumptions khiến người khác không hiểu kết quả dựa trên điều kiện nào.
+Storing only outputs without assumptions prevents others from understanding the conditions behind results.
 
-### 26.5. Dùng random seed nhưng không pin PRNG
+### 26.5. Using a Random Seed Without Pinning the PRNG
 
-Cùng seed với thuật toán hoặc thứ tự lấy mẫu khác có thể tạo chuỗi khác. Lưu cả generator và cấu hình.
+The same seed with a different algorithm or sampling order generates a different sequence. Save both the generator and configuration.
 
-### 26.6. Không cô lập state giữa các run
+### 26.6. Not Isolating State Between Runs
 
-Scenario có thể ảnh hưởng lẫn nhau qua mutable state, cache hoặc queue. Tạo context độc lập và reset đầy đủ.
+Scenarios can interfere via mutable state, caches, or queues. Create isolated contexts and perform full resets.
 
-### 26.7. Bỏ qua event ordering
+### 26.7. Ignoring Event Ordering
 
-Hai event cùng timestamp hoặc event đến trễ có thể làm kết quả khác nhau. Định nghĩa tie-break và late-event policy.
+Simultaneous events or late arrivals can alter outcomes. Define tie-breaking and late-event policies.
 
-### 26.8. Chỉ nhìn kết quả cuối
+### 26.8. Looking Only at Final Outcomes
 
-Outcome không giải thích vì sao luật được chọn. Thu thập rule trace, state transition và event timeline.
+Outcomes do not explain why rules were chosen. Capture rule traces, state transitions, and event timelines.
 
-### 26.9. Chạy Monte Carlo quá ít
+### 26.9. Running Too Few Monte Carlo Iterations
 
-Ước lượng từ ít mẫu có thể dao động mạnh, đặc biệt với sự kiện hiếm. Đánh giá confidence interval và hội tụ.
+Estimates from small samples fluctuate widely, especially for rare events. Evaluate confidence intervals and convergence.
 
-### 26.10. Giả định các biến độc lập
+### 26.10. Assuming Variables Are Independent
 
-Biến đầu vào có thể tương quan. Mô hình hóa sai có thể đánh giá thấp tail risk.
+Input variables may be correlated. Improper independence assumptions can underestimate tail risk.
 
-### 26.11. Đọc chart mà không xem uncertainty
+### 26.11. Reading Charts Without Viewing Uncertainty
 
-Đường trung bình có thể che giấu percentile xấu hoặc xác suất vượt ngưỡng. Trình bày phân phối khi rủi ro đuôi quan trọng.
+Mean curves can hide bad percentiles or threshold exceedance probabilities. Display distributions when tail risk matters.
 
-### 26.12. Không xác nhận model với thực tế
+### 26.12. Not Validating the Model Against Reality
 
-Simulator có thể thực thi đúng nhưng mô hình sai. So sánh dự đoán với quan sát và cập nhật assumptions.
+The simulator can execute accurately while the model is wrong. Compare predictions against observations and update assumptions.
 
-### 26.13. Dùng production secret hoặc dữ liệu cá nhân không cần thiết
+### 26.13. Using Production Secrets or Unnecessary Personal Data
 
-Simulation nên dùng synthetic data hoặc snapshot đã được phép, giới hạn truy cập và retention.
+Simulations should use synthetic data or authorized snapshots, with restricted access and retention.
 
-### 26.14. Không đặt budget
+### 26.14. Setting No Budget
 
-Parameter sweep hoặc Monte Carlo có thể tạo hàng triệu run. Đặt giới hạn tài nguyên và báo trạng thái incomplete khi dừng sớm.
+Parameter sweeps or Monte Carlo can spawn millions of runs. Set resource bounds and report `incomplete` when stopped early.
 
-## 27. Quy trình xây dựng mô phỏng kịch bản
+## 27. Workflow for Building Scenario Simulations
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow may include:
 
-1. **Xác định câu hỏi.** Làm rõ cần khám phá quyết định, rủi ro, hiệu năng hay thay đổi chính sách.
-2. **Chọn phạm vi mô hình.** Xác định ruleset, state, event và dependency cần mô phỏng.
-3. **Xác định dữ liệu.** Chọn input, dataset, phân phối và mức ẩn danh.
-4. **Ghi assumptions.** Định nghĩa điều kiện cố định, giới hạn và nguồn tham số.
-5. **Thiết kế scenario DSL.** Khai báo initial state, inputs, events, faults và observations.
-6. **Chọn simulation model.** Deterministic, discrete-event, time-stepped, Monte Carlo hoặc agent-based.
-7. **Cô lập side effect.** Dùng adapter giả hoặc sandbox cho mọi thao tác bên ngoài.
-8. **Pin version và seed.** Ghi ruleset, simulator, dataset, PRNG và configuration.
-9. **Chạy baseline.** Tạo kết quả tham chiếu và lưu manifest.
-10. **Chạy biến thể.** What-if, parameter sweep, scenario matrix hoặc random sampling.
-11. **Thu thập trace và metrics.** Ghi outcome, rule activation, state change và invariant.
-12. **So sánh và phân tích.** Tính delta, sensitivity, uncertainty và confidence interval.
-13. **Xác nhận mô hình.** Đối chiếu với dữ liệu quan sát hoặc chuyên gia miền.
-14. **Lưu và chia sẻ kết quả.** Gắn run ID, provenance, quyền truy cập và retention.
-15. **Đưa ra quyết định có điều kiện.** Ghi rõ giới hạn mô hình và giả định cần theo dõi khi triển khai.
+1. **Define the question.** Clarify whether exploring decisions, risks, performance, or policy changes.
+2. **Choose model scope.** Identify rulesets, states, events, and dependencies to simulate.
+3. **Define data.** Select inputs, datasets, distributions, and anonymization levels.
+4. **Record assumptions.** Define fixed conditions, bounds, and parameter sources.
+5. **Design scenario DSL.** Declare initial state, inputs, events, faults, and observations.
+6. **Select simulation model.** Deterministic, discrete-event, time-stepped, Monte Carlo, or agent-based.
+7. **Isolate side effects.** Use mock adapters or sandboxes for all external operations.
+8. **Pin versions and seeds.** Record ruleset, simulator, dataset, PRNG, and configuration.
+9. **Run baseline.** Produce reference results and store the manifest.
+10. **Run variations.** What-if, parameter sweeps, scenario matrices, or random sampling.
+11. **Collect traces and metrics.** Record outcomes, rule activations, state changes, and invariants.
+12. **Compare and analyze.** Compute deltas, sensitivity, uncertainty, and confidence intervals.
+13. **Validate the model.** Cross-check with observed data or domain experts.
+14. **Store and share results.** Attach run IDs, provenance, access controls, and retention.
+15. **Make conditional decisions.** Document model limitations and assumptions to monitor upon deployment.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Mô phỏng kịch bản là gì và nó hỗ trợ DSL luật và quyết định như thế nào?
-2. Phân biệt thực thi thật, kiểm thử luật và mô phỏng.
-3. Một scenario cần những thành phần nào để có thể tái lập?
-4. Phân biệt deterministic, what-if, discrete-event, time-stepped, Monte Carlo và agent-based simulation.
-5. Vì sao compiler nên giữ ruleset semantics nhất quán giữa simulation và production?
-6. Initial state, transition và snapshot có vai trò gì?
-7. Event ordering, duplicate event và late event ảnh hưởng mô phỏng ra sao?
-8. Simulation clock khác wall-clock như thế nào?
-9. What-if analysis, parameter sweep và scenario matrix khác nhau ra sao?
-10. Full factorial và pairwise testing có trade-off gì?
-11. Monte Carlo dùng random seed và phân phối đầu vào để làm gì?
-12. Vì sao cần xem xét tương quan giữa các biến đầu vào?
-13. Sensitivity analysis cho biết điều gì và khác uncertainty analysis ra sao?
-14. Invariant, safety property và liveness property khác nhau như thế nào?
-15. Simulator có thể phát hiện rule overlap, conflict và shadowing ra sao?
-16. Vì sao cần cô lập state và effect adapter giữa các scenario run?
-17. Run manifest cần lưu những thông tin nào để hỗ trợ reproducibility?
-18. Hãy mô tả cách so sánh ruleset hiện tại và candidate trên cùng một tập scenario.
-19. Những chỉ số nào giúp đánh giá kết quả Monte Carlo và độ tin cậy của mô hình?
-20. Hãy thiết kế một scenario mô phỏng tải workflow có retry, timeout, queue và lỗi dịch vụ; nêu assumptions, observations và invariant.
+1. What is scenario simulation and how does it support rules and decision DSLs?
+2. Distinguish live execution, rule testing, and simulation.
+3. Which components does a scenario need to be reproducible?
+4. Distinguish deterministic, what-if, discrete-event, time-stepped, Monte Carlo, and agent-based simulation.
+5. Why should the compiler keep ruleset semantics consistent between simulation and production?
+6. What roles do initial state, transitions, and snapshots play?
+7. How do event ordering, duplicate events, and late events affect simulation?
+8. How does a simulation clock differ from a wall-clock?
+9. How do what-if analysis, parameter sweeps, and scenario matrices differ?
+10. What trade-offs exist between full factorial and pairwise testing?
+11. Why does Monte Carlo use random seeds and input distributions?
+12. Why must correlations between input variables be considered?
+13. What does sensitivity analysis tell us, and how does it differ from uncertainty analysis?
+14. How do invariants, safety properties, and liveness properties differ?
+15. How can a simulator detect rule overlap, conflict, and shadowing?
+16. Why must state and effect adapters be isolated across scenario runs?
+17. What information must a run manifest store to support reproducibility?
+18. Describe how to compare a current ruleset and a candidate ruleset over the same set of scenarios.
+19. Which metrics help evaluate Monte Carlo results and model reliability?
+20. Design a scenario simulating workflow load with retries, timeouts, queues, and service failures; state assumptions, observations, and invariants.

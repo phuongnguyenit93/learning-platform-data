@@ -1,26 +1,26 @@
-# Đăng ký thành phần, mô tả phụ thuộc và phân giải đối tượng
+# Component Registration, Dependency Declaration, and Object Resolution
 
-Trong chương **Bộ chứa DI** của module **Dependency Injection**, ta chuyển từ việc tự gọi constructor ở *composition root* sang mô hình có một **DI container** hỗ trợ tạo và nối nhiều đối tượng. Bản chất của thiết kế vẫn không đổi: lớp nghiệp vụ **sử dụng** phụ thuộc được cấp từ bên ngoài; phần lắp ghép quyết định **tạo đối tượng nào, cấp cho ai và trong phạm vi nào**.
+In the **DI Containers** chapter of the **Dependency Injection** module, we move from manually calling constructors at the *composition root* to a model where a **DI container** helps create and wire many objects. The essence of the design remains unchanged: a business class **uses** dependencies supplied from outside; the wiring layer decides **which objects to create, who receives them, and within what scope**.
 
-Một DI container thường phải giải quyết ba việc có quan hệ chặt chẽ:
+A DI container typically handles three closely related tasks:
 
-1. **Đăng ký thành phần** (*registration/binding*): ánh xạ một hợp đồng hoặc khóa tới cách cung cấp thành phần.
-2. **Mô tả phụ thuộc** (*dependency declaration*): cho biết một đối tượng cần những thành phần nào để được tạo và hoạt động.
-3. **Phân giải đối tượng** (*resolution*): từ một thành phần được yêu cầu, tìm quy tắc đăng ký, tạo hoặc lấy các dependency của nó, rồi lắp toàn bộ đồ thị.
+1. **Component registration** (*registration/binding*): mapping a contract or key to a way of providing the component.
+2. **Dependency declaration**: indicating which components an object requires in order to be created and operate.
+3. **Object resolution** (*resolution*): given a requested component, finding its registration rule, creating or retrieving its dependencies, and assembling the entire graph.
 
-Ba bước trên giúp tự động hóa một phần **Dependency Injection (DI)** và **Inversion of Control (IoC)**; chúng không thay thế việc thiết kế interface, constructor, scope, vòng đời hay kiểm thử. Bài viết bắt đầu với Java thuần, tự xây một container giáo dục rất nhỏ để thấy rõ cơ chế, rồi liên hệ với container của framework.
+These three steps help automate parts of **Dependency Injection (DI)** and **Inversion of Control (IoC)**; they do not replace designing interfaces, constructors, scopes, lifecycles, or tests. This lesson begins with plain Java, builds a tiny educational container to expose the mechanism clearly, and then connects it to framework containers.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc **đăng ký** cách tạo đối tượng với việc **yêu cầu container phân giải** một đối tượng.
-- Giải thích ý nghĩa của *service key*, *binding*, *factory/provider*, *constructor dependency* và *object graph*.
-- Mô tả trình tự container phân giải dependency nhiều cấp, lựa chọn singleton hoặc transient và phát hiện lỗi thiếu, trùng hoặc vòng phụ thuộc.
-- Tự lắp ghép bằng Java thuần, sau đó thực hiện cùng ví dụ qua một registry đơn giản để hiểu vai trò của container.
-- Giữ mã nghiệp vụ độc lập với API của container, bảo toàn khả năng kiểm thử bằng constructor injection.
+- Distinguish between **registering** how an object is created and **asking the container to resolve** an object.
+- Explain the meaning of *service key*, *binding*, *factory/provider*, *constructor dependency*, and *object graph*.
+- Describe the sequence in which a container resolves multi-level dependencies, chooses singleton or transient, and detects missing, duplicate, or circular dependencies.
+- Perform wiring manually in plain Java, then implement the same example through a simple registry to understand the container's role.
+- Keep business code independent of container APIs, preserving testability through constructor injection.
 
-## 1. Trước khi có container: lắp ghép thủ công
+## 1. Before Having a Container: Manual Wiring
 
-Xét một luồng xác nhận đơn hàng:
+Consider an order confirmation flow:
 
 ```java
 interface OrderRepository {
@@ -49,7 +49,7 @@ final class OrderService {
 }
 ```
 
-Nếu không dùng container, `main` hoặc một lớp cấu hình gọi constructor trực tiếp:
+Without a container, `main` or a configuration class calls the constructors directly:
 
 ```java
 OrderRepository repository = new InMemoryOrderRepository();
@@ -58,61 +58,61 @@ OrderService service = new OrderService(repository, notifier);
 service.place("O-01");
 ```
 
-*Ví dụ cấu trúc*: `InMemoryOrderRepository` và `ConsoleOrderNotifier` đại diện cho các lớp triển khai giả định; chương trình Java chạy được hoàn chỉnh xuất hiện ở phần 5.
+*Structural example*: `InMemoryOrderRepository` and `ConsoleOrderNotifier` represent hypothetical implementation classes; a complete runnable Java program appears in section 5.
 
-Ở đây có hai quan hệ cần phân biệt:
+Here, two relationships must be distinguished:
 
-- **Phụ thuộc trong mã nguồn:** `OrderService` khai báo cần `OrderRepository` và `OrderNotifier` qua constructor.
-- **Liên kết tại runtime:** composition root tạo những implementation cụ thể rồi truyền tham chiếu của chúng vào `OrderService`.
+- **Source-code dependencies:** `OrderService` declares that it needs `OrderRepository` and `OrderNotifier` via its constructor.
+- **Runtime links:** the composition root creates concrete implementations and passes their references into `OrderService`.
 
-Đây **đã là DI**: consumer không tự tạo các adapter. Khi ứng dụng có hàng chục thành phần và nhiều cách lựa chọn implementation, viết toàn bộ logic khởi tạo thủ công có thể trở nên dài và khó quản lý. Container giúp tập trung và thực thi các quy tắc lắp ghép; **nó không phải điều kiện bắt buộc để có DI**.
+This **is already DI**: the consumer does not instantiate adapters itself. When an application has dozens of components and multiple ways to select implementations, writing all initialization logic manually can become long and hard to manage. A container helps centralize and enforce wiring rules; **it is not a prerequisite for doing DI**.
 
-## 2. Đăng ký thành phần nghĩa là đăng ký một quy tắc cung cấp
+## 2. Registering a Component Means Registering a Provisioning Rule
 
-Một **registration** thường nối một **khóa yêu cầu** (*service key*) với một **cách cung cấp** (*binding*). Khóa thường bao gồm kiểu dữ liệu, và có thể thêm tên/qualifier nếu có nhiều implementation cùng một hợp đồng.
+A **registration** typically links a **lookup key** (*service key*) to a **way of providing it** (*binding*). The key usually includes the data type, and may include a name/qualifier when multiple implementations share one contract.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
-OrderRepository  -> factory tạo InMemoryOrderRepository
-OrderNotifier    -> factory tạo ConsoleOrderNotifier
+OrderRepository  -> factory creating InMemoryOrderRepository
+OrderNotifier    -> factory creating ConsoleOrderNotifier
 OrderService     -> constructor OrderService(OrderRepository, OrderNotifier)
 ```
 
-Khi mã bên ngoài yêu cầu `OrderService`, container biết nó phải tạo/lấy repository và notifier trước khi gọi constructor.
+When external code requests `OrderService`, the container knows it must create or obtain the repository and notifier before invoking the constructor.
 
-| Thành phần của registration | Vai trò | Ví dụ |
+| Part of Registration | Role | Example |
 | --- | --- | --- |
-| **Service key** | Xác định đang yêu cầu dependency nào | `OrderRepository.class` |
-| **Implementation hoặc factory** | Quy tắc tạo/lấy object thực tế | `new InMemoryOrderRepository()` |
-| **Scope/lifetime** | Quyết định lấy lại instance hay tạo instance mới | Singleton trong một container, transient mỗi lần phân giải |
-| **Qualifier/điều kiện chọn** | Phân biệt các implementation cùng hợp đồng | `primary`, `audit` hoặc cấu hình môi trường |
-| **Quy tắc lifecycle** | Xác định khởi tạo thêm, dừng và đóng tài nguyên nếu có | Callback init/destroy theo framework, ownership của pool/client |
+| **Service key** | Identifies which dependency is being requested | `OrderRepository.class` |
+| **Implementation or factory** | Rule for creating/getting the actual object | `new InMemoryOrderRepository()` |
+| **Scope/lifetime** | Determines whether to reuse an instance or create a new one | Singleton within one container, transient per resolution |
+| **Qualifier/selection condition** | Distinguishes implementations sharing the same contract | `primary`, `audit`, or environment configuration |
+| **Lifecycle rules** | Specifies extra initialization, stopping, and resource closing if applicable | Framework init/destroy callbacks, pool/client ownership |
 
-**Đăng ký không nhất thiết tạo instance ngay.** Một container có thể tạo singleton lúc bootstrap (*eager*) hoặc đợi tới lần đầu có yêu cầu (*lazy*), tùy framework và cấu hình. Vì vậy không nên suy ra thời điểm thực sự gọi constructor chỉ từ việc đã có một binding.
+**Registration does not necessarily create an instance immediately.** A container may create singletons at bootstrap (*eager*) or wait until the first request (*lazy*), depending on the framework and configuration. Therefore, do not infer the exact moment a constructor is invoked solely from the existence of a binding.
 
-### Ba cách cung cấp dependency thường gặp
+### Three Common Ways to Provide Dependencies
 
-1. **Đăng ký implementation:** ánh xạ interface tới concrete class; container kiểm tra constructor của implementation và tiếp tục phân giải tham số.
-2. **Đăng ký factory:** cung cấp một callback/hàm cấu hình biết cách tạo object và yêu cầu dependency cần thiết từ container.
-3. **Đăng ký instance sẵn có:** cung cấp trực tiếp một object đã được tạo từ trước. Cần xác định rõ container có sở hữu việc đóng object ấy hay chỉ mượn để cấp lại.
+1. **Registering an implementation:** mapping an interface to a concrete class; the container inspects the implementation's constructor and continues resolving parameters.
+2. **Registering a factory:** supplying a callback/configuration function that knows how to create the object and request required dependencies from the container.
+3. **Registering an existing instance:** supplying an already-created object directly. It is important to clarify whether the container owns closing that object or merely borrows it to hand out.
 
-Mỗi cách phù hợp với hoàn cảnh khác nhau. Ví dụ, đăng ký một HTTP client đã được cấu hình chi tiết có thể dùng factory; đăng ký một policy không có cấu hình đặc biệt có thể chỉ cần kiểu implementation.
+Each approach fits different situations. For example, registering a heavily configured HTTP client might use a factory; registering a policy with no special configuration might only need the implementation type.
 
-## 3. Mô tả dependency: consumer nói rõ mình cần gì
+## 3. Declaring Dependencies: Consumers State What They Need
 
-Đăng ký mới chỉ cho container biết **có thể cung cấp thành phần nào**. Để dựng một consumer, container còn phải biết consumer cần những thành phần nào.
+Registration only tells the container **which components can be provided**. To build a consumer, the container also needs to know which components the consumer requires.
 
-Trong ví dụ, constructor chính là hợp đồng:
+In our example, the constructor is the contract:
 
 ```java
 OrderService(OrderRepository repository, OrderNotifier notifier)
 ```
 
-Một số container đọc metadata từ constructor qua reflection hoặc annotation; số khác nhận mô tả trực tiếp bằng factory:
+Some containers read constructor metadata via reflection or annotations; others accept explicit declarations via factories:
 
 ```java
-// Cú pháp minh họa; 'registry' là API cấu hình giả định:
+// Illustrative syntax; 'registry' is a hypothetical configuration API:
 registry.bind(
     OrderService.class,
     resolver -> new OrderService(
@@ -120,19 +120,19 @@ registry.bind(
         resolver.get(OrderNotifier.class)));
 ```
 
-Trong cách thứ hai, dependency được mô tả rõ bằng lời gọi `resolver.get(...)` ở **vùng lắp ghép**. `OrderService` vẫn không biết API container. Ở cách dùng reflection, container đọc thông tin kiểu constructor và ánh xạ từng tham số tới registration phù hợp.
+In the second approach, dependencies are declared explicitly by `resolver.get(...)` calls in the **wiring area**. `OrderService` still knows nothing about the container API. In the reflection-based approach, the container reads constructor type metadata and maps each parameter to a matching registration.
 
-**Constructor injection thường là lựa chọn dễ hiểu và dễ kiểm thử** đối với phụ thuộc bắt buộc: đối tượng chỉ được trả về sau khi các tham số cần thiết đã được cấp. Nếu constructor cần thêm cấu hình, chẳng hạn timeout hoặc endpoint, root/container cũng phải biết cách parse, kiểm tra và cấp dữ liệu tương ứng.
+**Constructor injection is usually the easiest option to understand and test** for required dependencies: the object is returned only after all necessary parameters have been supplied. If a constructor also needs configuration values such as a timeout or endpoint, the root/container must also know how to parse, validate, and supply those values.
 
-Hãy phân biệt **dependency** với **dữ liệu của từng lời gọi**: `OrderRepository` thường là một collaborator ổn định, còn `orderId` chỉ xuất hiện khi người dùng gửi yêu cầu. Không nên đăng ký mọi `orderId` hoặc payload request thành một singleton chỉ để container có thể truyền chúng vào constructor.
+Distinguish **dependencies** from **per-call data**: `OrderRepository` is typically a stable collaborator, whereas `orderId` only appears when a user submits a request. Do not register every `orderId` or request payload as a singleton just so the container can pass them into constructors.
 
-## 4. Container phân giải object graph theo thứ tự nào?
+## 4. In What Order Does a Container Resolve an Object Graph?
 
-Giả sử một ứng dụng có các phụ thuộc:
+Suppose an application has these dependencies:
 
 ```mermaid
 flowchart TD
-    Root["Composition root yêu cầu OrderController"]
+    Root["Composition root requests OrderController"]
     Controller["OrderController"]
     Service["OrderService"]
     Repo["OrderRepository"]
@@ -147,24 +147,24 @@ flowchart TD
     Notify --> Http
 ```
 
-Một container đơn giản có thể phân giải theo kiểu đệ quy:
+A simple container can resolve recursively:
 
-1. **Nhận yêu cầu:** composition root yêu cầu `OrderController`.
-2. **Tra registration:** tìm binding theo khóa `OrderController`.
-3. **Xem các phụ thuộc:** controller cần `OrderService`; service lại cần repository và notifier.
-4. **Phân giải từ lá lên:** tạo/lấy client, repository, notifier, sau đó tạo service, cuối cùng tạo controller.
-5. **Áp dụng scope:** một số instance được tái sử dụng theo scope; những instance khác được tạo mới.
-6. **Trả kết quả:** composition root nhận controller đã có đầy đủ các dependency cần thiết.
+1. **Receive request:** the composition root requests `OrderController`.
+2. **Look up registration:** find the binding for key `OrderController`.
+3. **Inspect dependencies:** the controller needs `OrderService`; the service in turn needs the repository and notifier.
+4. **Resolve from leaves up:** create/get the clients, repository, and notifier, then create the service, and finally create the controller.
+5. **Apply scope:** some instances are reused according to scope; others are created fresh.
+6. **Return result:** the composition root receives the controller with all required dependencies attached.
 
-Không phải mọi container thực thi chính xác cùng thứ tự tạo hoặc validation; đây là mô hình khái niệm cho đồ thị **không có vòng phụ thuộc**. Container có thể validate trước khi tạo object, thực hiện khởi tạo lazy, chạy callback lifecycle hoặc áp dụng proxy. Những bước đó cần hiểu theo tài liệu của container cụ thể.
+Not every container executes the exact same creation or validation order; this is a conceptual model for graphs **without dependency cycles**. A container may validate before creating objects, perform lazy initialization, invoke lifecycle callbacks, or apply proxies. Those steps must be understood from the specific container's documentation.
 
-**Một object graph** là tập các instance và mối liên kết của chúng tại runtime. Đừng nhầm graph này với sơ đồ phụ thuộc **mã nguồn**: `OrderService` phụ thuộc vào interface `OrderRepository`, còn runtime có thể nối nó với một `JdbcOrderRepository` cụ thể.
+**An object graph** is the set of instances and their links at runtime. Do not confuse this graph with the **source-code** dependency diagram: `OrderService` depends on the `OrderRepository` interface, whereas at runtime it may be wired to a concrete `JdbcOrderRepository`.
 
-## 5. Ví dụ Java thuần: tự viết mini-container để quan sát cơ chế
+## 5. Plain Java Example: Writing a Mini-Container to Observe the Mechanism
 
-Đoạn mã dưới đây là **container giáo dục tối giản**, không phải thư viện DI dùng cho production. Nó hỗ trợ đăng ký factory theo `Class<T>`, phân giải đệ quy, scope **singleton** và **transient**, cùng phát hiện registration thiếu/trùng và vòng phụ thuộc trực tiếp trong quá trình phân giải.
+The code below is a **minimal educational container**, not a DI library for production use. It supports registering factories by `Class<T>`, recursive resolution, **singleton** and **transient** scopes, as well as detecting missing/duplicate registrations and direct dependency cycles during resolution.
 
-Không dùng annotation, reflection vào constructor, framework hoặc thư viện bên ngoài. Mã dùng **Java 17 trở lên**. Lưu toàn bộ vào `DiContainerDemo.java`:
+It uses no annotations, constructor reflection, frameworks, or external libraries. The code targets **Java 17 or higher**. Save the entire file as `DiContainerDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -176,7 +176,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public class DiContainerDemo {
-    // Consumer chỉ biết các hợp đồng, không biết container.
+    // Consumers know only contracts, not the container.
     interface OrderRepository {
         void save(String id);
     }
@@ -233,7 +233,7 @@ public class DiContainerDemo {
         }
     }
 
-    // API chỉ dùng tại vùng cấu hình, không inject Resolver vào nghiệp vụ.
+    // API used only in the configuration layer; never inject Resolver into business logic.
     interface Resolver {
         <T> T resolve(Class<T> type);
     }
@@ -318,7 +318,7 @@ public class DiContainerDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root: khai báo quy tắc cấp từng thành phần.
+        // Composition root: declare provisioning rules for each component.
         MiniContainer container = new MiniContainer();
         container.singleton(
                 OrderRepository.class,
@@ -332,7 +332,7 @@ public class DiContainerDemo {
                         r.resolve(OrderRepository.class),
                         r.resolve(OrderNotifier.class)));
 
-        // Resolve: container theo các binding để dựng graph.
+        // Resolve: container follows bindings to construct the graph.
         OrderService first = container.resolve(OrderService.class);
         OrderService second = container.resolve(OrderService.class);
         if (first == second) {
@@ -355,7 +355,7 @@ public class DiContainerDemo {
             throw new AssertionError("Wrong object graph");
         }
 
-        // Kiểm thử consumer không cần container.
+        // Test the consumer without a container.
         List<String> stored = new ArrayList<>();
         List<String> notified = new ArrayList<>();
         OrderService isolated = new OrderService(
@@ -371,93 +371,93 @@ public class DiContainerDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac DiContainerDemo.java
 java DiContainerDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: registration and resolution
 PASS: pure Java constructor injection
 ```
 
-### Đọc chương trình theo ba công đoạn
+### Reading the Program in Three Stages
 
-**Đăng ký:** Ba lời gọi `singleton(...)` và `transientType(...)` tạo các binding. Chúng **chưa** tạo `OrderService`.
+**Registration:** The three calls to `singleton(...)` and `transientType(...)` create the bindings. They have **not** created `OrderService` yet.
 
-**Mô tả phụ thuộc:** Factory đăng ký cho `OrderService` nói rõ service cần `OrderRepository` và `OrderNotifier`. Container được gọi ở đây vì đây là **mã lắp ghép**, không phải logic bên trong `OrderService`.
+**Dependency declaration:** The factory registered for `OrderService` explicitly states that the service needs `OrderRepository` and `OrderNotifier`. The container is called here because this is **wiring code**, not logic inside `OrderService`.
 
-**Phân giải:** `resolve(OrderService.class)` gọi factory của service. Factory tiếp tục yêu cầu repository và notifier; hai binding singleton cung cấp cùng một instance trong container. Hai lần phân giải `OrderService` tạo **hai instance khác nhau** do binding transient.
+**Resolution:** `resolve(OrderService.class)` invokes the service's factory. The factory goes on to request the repository and notifier; the two singleton bindings provide the same instances within the container. Two resolutions of `OrderService` create **two different instances** due to the transient binding.
 
-Ở cuối ví dụ, việc ép kiểu repository/notifier về adapter cụ thể chỉ nằm trong **mã minh họa để kiểm tra kết quả**. `OrderService` vẫn phụ thuộc hoàn toàn vào interface, và phần kiểm thử của nó không cần container.
+At the end of the example, casting the repository/notifier to concrete adapters only occurs in **demonstration code to inspect the results**. `OrderService` still depends solely on interfaces, and its test does not need the container.
 
-### Hạn chế có chủ đích của mini-container
+### Intentional Limitations of the Mini-Container
 
-Mini-container chỉ phù hợp để **giải thích thuật toán**, không nên đưa vào production:
+The mini-container is suitable only for **explaining the algorithm**, and should not be put into production:
 
-- Việc đăng ký/phân giải và cache singleton **chưa có đồng bộ**, không an toàn nếu nhiều thread cùng resolve; container thực tế có quy tắc khởi tạo và công bố instance riêng.
-- Không tự quét class, không đọc annotation, không lựa chọn constructor bằng reflection.
-- Chưa hỗ trợ qualifier/named binding, scoped proxy, request scope hoặc validation đồ thị trước khi resolve.
-- Không quản lý callback init/destroy hay ownership của `AutoCloseable`; người dùng phải tự quản lý tài nguyên nếu factory tạo resource.
-- Không giải quyết vòng phụ thuộc bằng proxy/lazy injection. Phát hiện một chu trình khi phân giải và báo lỗi là hành vi an toàn hơn cho ví dụ.
+- Registration/resolution and singleton caching **have no synchronization**, so it is unsafe if multiple threads resolve concurrently; real containers have their own initialization and instance-publication rules.
+- No automatic class scanning, no annotation reading, no reflective constructor selection.
+- No support for qualifiers/named bindings, scoped proxies, request scopes, or pre-resolution graph validation.
+- Does not manage init/destroy callbacks or `AutoCloseable` ownership; users must manage resources manually if factories create them.
+- Does not break dependency cycles with proxies/lazy injection. Detecting a cycle during resolution and throwing an error is safer behavior for an example.
 
-Chương trình cho thấy **registration và resolution** thực chất là thao tác trên quy tắc tạo object và các tham chiếu, không phải phép màu riêng của framework.
+The program shows that **registration and resolution** are essentially operations on object-creation rules and references, not framework-specific magic.
 
-## 6. Scope ảnh hưởng tới kết quả phân giải thế nào?
+## 6. How Does Scope Affect Resolution Results?
 
-Trong ví dụ trên, mỗi registration có một quy tắc đơn giản:
+In the example above, each registration has a simple rule:
 
-| Binding | Quy tắc | Hai lần resolve trực tiếp |
+| Binding | Rule | Two Direct Resolutions |
 | --- | --- | --- |
-| `OrderRepository` | Singleton | Trả **cùng một** `InMemoryOrderRepository` |
-| `OrderNotifier` | Singleton | Trả **cùng một** `RecordingOrderNotifier` |
-| `OrderService` | Transient | Tạo **hai** `OrderService`, cùng tham chiếu tới repository/notifier singleton |
+| `OrderRepository` | Singleton | Returns the **same** `InMemoryOrderRepository` |
+| `OrderNotifier` | Singleton | Returns the **same** `RecordingOrderNotifier` |
+| `OrderService` | Transient | Creates **two** `OrderService` instances, both referencing the singleton repository/notifier |
 
-Điểm dễ hiểu sai: nếu một **singleton** được tạo và nhận một dependency **transient** qua constructor, singleton vẫn giữ tham chiếu đến **instance transient đã được cấp vào lúc khởi tạo singleton**:
+A subtle point easily misunderstood: if a **singleton** is created and receives a **transient** dependency via its constructor, the singleton still keeps a reference to the **transient instance provided at the time the singleton was initialized**:
 
 ```text
-Tạo SingletonConsumer #1
-  -> container cấp TransientWorker #1
+Create SingletonConsumer #1
+  -> container provides TransientWorker #1
   -> constructor SingletonConsumer(TransientWorker #1)
 
-Lần gọi tiếp theo trên SingletonConsumer #1
-  -> vẫn dùng TransientWorker #1
+Subsequent calls on SingletonConsumer #1
+  -> still use TransientWorker #1
 ```
 
-Muốn **lấy một worker mới cho mỗi tác vụ**, consumer có thể nhận `WorkerFactory` hoặc `Provider<Worker>` qua constructor rồi yêu cầu tạo khi cần. Tuy nhiên, provider cũng phải có hợp đồng rõ: nó trả đối tượng mới hay tái sử dụng, ai đóng tài nguyên, đối tượng có dùng được qua nhiều thread không.
+To **get a fresh worker for each task**, the consumer can accept a `WorkerFactory` or `Provider<Worker>` via its constructor and request creation when needed. However, a provider must also have a clear contract: whether it returns a new object or reuses one, who closes resources, and whether the object can be used across multiple threads.
 
-**Singleton không tự động thread-safe.** Trong mini-container, hai `OrderService` dùng chung `InMemoryOrderRepository` chứa `ArrayList`; ví dụ chạy tuần tự nên hợp lệ. Nếu nhiều request cùng gọi repository, cần sử dụng cấu trúc dữ liệu, đồng bộ hoặc adapter hạ tầng phù hợp. `final` ở consumer chỉ bảo vệ tham chiếu khỏi bị gán lại, không làm trạng thái bên trong repository bất biến.
+**A singleton is not automatically thread-safe.** In the mini-container, two `OrderService` instances share an `InMemoryOrderRepository` backed by an `ArrayList`; the example runs sequentially, so it is valid. If multiple requests call the repository concurrently, appropriate data structures, synchronization, or infrastructure adapters must be used. `final` on the consumer only prevents reassigning the reference, not mutating the repository's internal state.
 
-## 7. Nếu có hai implementation cho cùng một interface?
+## 7. What If There Are Two Implementations for the Same Interface?
 
-Giả sử ta có `EmailNotifier` và `SmsNotifier` cùng triển khai `OrderNotifier`. Khi constructor chỉ yêu cầu `OrderNotifier`, container cần quy tắc rõ ràng để chọn implementation. Có vài hướng:
+Suppose we have `EmailNotifier` and `SmsNotifier` both implementing `OrderNotifier`. When a constructor simply asks for `OrderNotifier`, the container needs an explicit rule to choose an implementation. There are several options:
 
-- **Chọn một mặc định ở composition root:** mapping `OrderNotifier` tới implementation được dùng trong môi trường hiện tại.
-- **Dùng tên/qualifier:** chẳng hạn khóa logic `("OrderNotifier", "email")` và `("OrderNotifier", "sms")`. Cách biểu diễn qualifier phụ thuộc framework.
-- **Inject một tập implementation:** khi consumer thực sự cần gửi qua nhiều kênh hoặc lựa chọn từ nhiều strategy, cần thiết kế thứ tự, chính sách lỗi và điều kiện chọn.
-- **Dùng factory/strategy resolver thuộc ứng dụng:** khi quyết định chọn kênh phụ thuộc dữ liệu nghiệp vụ xuất hiện lúc chạy, tránh đưa quyết định đó vào annotation cấu hình tĩnh không phù hợp.
+- **Pick a default at the composition root:** map `OrderNotifier` to the implementation used in the current environment.
+- **Use names/qualifiers:** such as logical keys `("OrderNotifier", "email")` and `("OrderNotifier", "sms")`. How qualifiers are represented depends on the framework.
+- **Inject a collection of implementations:** when the consumer genuinely needs to send across multiple channels or choose among strategies, ordering, error policies, and selection criteria must be designed.
+- **Use an application-level factory/strategy resolver:** when the channel choice depends on business data arriving at runtime, avoid putting that decision into static configuration annotations where it does not fit.
 
-Mini-container chỉ hỗ trợ **một binding cho mỗi `Class<?>`** và báo lỗi khi đăng ký trùng. Đây là lựa chọn có chủ đích để tránh “chọn ngẫu nhiên” một implementation. Trong framework thật, thiếu qualifier có thể gây lỗi ambiguity, hoặc framework có các quy tắc ưu tiên/primary riêng. Không nên dựa vào thứ tự quét class hoặc một hành vi ngầm nếu kết quả phải xác định.
+The mini-container supports **only one binding per `Class<?>`** and fails on duplicate registrations. This is an intentional choice to avoid "randomly picking" an implementation. In a real framework, missing a qualifier may trigger an ambiguity error, or the framework may have its own priority/primary rules. Never rely on class-scanning order or implicit behavior when the outcome must be deterministic.
 
-## 8. Các lỗi phân giải và cách chẩn đoán
+## 8. Resolution Errors and How to Diagnose Them
 
-Một graph có thể trông đúng ở từng constructor nhưng không thể được tạo khi ghép lại:
+A graph can look valid at each individual constructor yet fail to assemble as a whole:
 
-| Lỗi | Tình huống | Cách xử lý |
+| Error | Situation | How to Handle |
 | --- | --- | --- |
-| **Missing registration** | `OrderService` cần `OrderNotifier` nhưng không có binding nào cung cấp | Đăng ký adapter hoặc kiểm tra cấu hình môi trường |
-| **Ambiguous registration** | Nhiều implementation cùng đủ điều kiện cho một khóa | Chọn rõ bằng qualifier, policy hoặc cấu hình có chủ đích |
-| **Circular dependency** | `A` cần `B`, `B` lại cần `A` ngay khi xây dựng | Xem lại trách nhiệm, tách luồng điều phối hoặc thiết kế lại hướng phụ thuộc |
-| **Factory failure** | Constructor/nhà cung cấp ném lỗi, cấu hình sai, mạng không sẵn sàng | Giữ thông tin nguyên nhân, fail fast hoặc chính sách retry đúng lúc |
-| **Scope mismatch** | Singleton giữ request-scoped resource hoặc session đã đóng | Truyền dữ liệu theo lời gọi, thiết kế factory/provider hoặc chọn scope phù hợp |
-| **Use-after-close** | Container/owner đã đóng tài nguyên nhưng consumer vẫn dùng | Xác định owner và thứ tự shutdown, dừng tác vụ trước khi đóng |
-| **Sai key/qualifier** | Yêu cầu implementation khác với đăng ký | Soát lại loại, tên, generic type và điều kiện chọn |
+| **Missing registration** | `OrderService` needs `OrderNotifier` but no binding provides it | Register an adapter or check environment configuration |
+| **Ambiguous registration** | Multiple implementations qualify for a single key | Choose explicitly via qualifier, policy, or intentional configuration |
+| **Circular dependency** | `A` needs `B`, and `B` also needs `A` during construction | Re-examine responsibilities, extract orchestration, or redesign dependency direction |
+| **Factory failure** | Constructor/provider throws an error, misconfiguration, unavailable network | Preserve cause information, fail fast, or apply appropriate retry policy |
+| **Scope mismatch** | Singleton holds a request-scoped resource or closed session | Pass data per call, design a factory/provider, or choose an appropriate scope |
+| **Use-after-close** | Container/owner already closed a resource while consumer still uses it | Define owner and shutdown order; stop tasks before closing |
+| **Wrong key/qualifier** | Request asks for a different implementation than registered | Review type, name, generic type, and selection conditions |
 
-Với vòng phụ thuộc:
+For circular dependencies:
 
 ```mermaid
 flowchart LR
@@ -465,16 +465,16 @@ flowchart LR
     B --> A
 ```
 
-Nếu cả hai dependency đều bắt buộc để constructor hoàn tất, container không thể tạo `A` trước `B` hay `B` trước `A` theo cách tạo thông thường. Một số framework có cách trì hoãn hoặc proxy để phá vòng tại thời điểm tạo, nhưng **không có nghĩa thiết kế nghiệp vụ đã đúng**. Trước tiên nên xem xét việc phân tách trách nhiệm hoặc đưa hành vi chung sang một service thứ ba.
+If both dependencies are required for constructors to complete, the container cannot construct `A` before `B` or `B` before `A` using ordinary construction. Some frameworks offer deferral or proxies to break cycles at creation time, but **that does not mean the business design is sound**. First examine separating responsibilities or moving shared behavior into a third service.
 
-Container có thể báo lỗi **khi khởi động** nếu thực hiện validation/eager creation, hoặc **tại lần đầu resolve** nếu dependency được tạo lazy. Vì vậy log lỗi cần chứa đường đi phụ thuộc, chẳng hạn `OrderController -> OrderService -> OrderNotifier`, để xác định binding gây ra lỗi.
+A container may report errors **at startup** if it performs validation/eager creation, or **upon first resolution** if dependencies are created lazily. Therefore, error logs should include the dependency path, such as `OrderController -> OrderService -> OrderNotifier`, to pinpoint the offending binding.
 
-## 9. Container vẫn phải nằm ở ranh giới ứng dụng
+## 9. The Container Must Still Stay at the Application Boundary
 
-Một phản mẫu là **Service Locator**:
+One anti-pattern is **Service Locator**:
 
 ```java
-// Không nên để logic nghiệp vụ tự đi tìm phụ thuộc:
+// Do not let business logic look up its own dependencies:
 final class BadOrderService {
     void place(String id) {
         OrderRepository repository =
@@ -484,9 +484,9 @@ final class BadOrderService {
 }
 ```
 
-Trong cách này, dependency thật không xuất hiện ở constructor, service biết cấu trúc container và test phải dựng môi trường/container toàn cục. Chúng ta có thể đang dùng một DI container nhưng lại làm mất lợi ích quan trọng của **dependency injection**.
+In this approach, real dependencies do not appear in the constructor, the service knows the container's structure, and tests have to set up a global environment/container. We may be using a DI container while losing a primary benefit of **dependency injection**.
 
-Cách rõ ràng hơn:
+A clearer approach:
 
 ```java
 final class GoodOrderService {
@@ -502,82 +502,82 @@ final class GoodOrderService {
 }
 ```
 
-Composition root hoặc cấu hình container được phép gọi `resolve(...)` để lấy **đối tượng gốc** như handler/controller, scheduler hoặc application entry point. Sau khi graph đã được dựng, các consumer dùng dependency đã inject. Những factory/provider được inject để tạo tài nguyên lúc chạy nên là **hợp đồng cụ thể** về tác vụ, không phải cổng truy cập toàn bộ container.
+The composition root or container configuration is allowed to call `resolve(...)` to obtain **root objects** such as handlers/controllers, schedulers, or application entry points. Once the graph is assembled, consumers use the injected dependencies. Any factories/providers injected to create resources at runtime should be **specific contracts** for the task, not gateways to the entire container.
 
-## 10. Quản lý vòng đời và quyền sở hữu sau khi phân giải
+## 10. Lifecycle Management and Ownership After Resolution
 
-Phân giải thành công **chưa đồng nghĩa** object graph có thể vận hành an toàn hoặc tự đóng đúng thời điểm.
+Successful resolution **does not mean** the object graph can operate safely or close at the right time on its own.
 
-Nếu một binding tạo pool, HTTP client hoặc scheduler, phải xác định ai **sở hữu** và ai **đóng**:
+If a binding creates a pool, HTTP client, or scheduler, you must identify who **owns** it and who **closes** it:
 
-| Thành phần | Scope thường phù hợp | Ownership thường gặp |
+| Component | Typically Appropriate Scope | Typical Ownership |
 | --- | --- | --- |
-| Config bất biến | Application | Composition root/container tạo, không cần close |
-| Application service không giữ trạng thái request | Dùng chung khi dependency thread-safe | Chỉ dùng các port; không tự đóng adapter dùng chung |
-| Connection pool/HTTP client dùng chung | Application | Root/container đóng khi host dừng |
-| JDBC connection/transaction | Theo thao tác/request | Adapter/transaction manager trả hoặc đóng tại ranh giới giao dịch |
-| Job session | Theo mỗi job | Job runner hoặc factory contract quy định ai đóng |
-| Request context | Theo request | Không giữ trong field của singleton |
+| Immutable config | Application | Created by composition root/container, no close needed |
+| Application service holding no request state | Shared when dependencies are thread-safe | Only uses ports; does not close shared adapters itself |
+| Shared connection pool/HTTP client | Application | Root/container closes when the host stops |
+| JDBC connection/transaction | Per operation/request | Adapter/transaction manager returns or closes at transaction boundary |
+| Job session | Per job | Job runner or factory contract specifies who closes it |
+| Request context | Per request | Not stored in a singleton's field |
 
-Nếu service dùng chung nhận một tài nguyên ngắn hạn và giữ nó mãi, container có thể vẫn tạo object thành công nhưng lỗi sẽ xuất hiện **khi request tiếp theo dùng tài nguyên đã đóng**. Constructor injection và container chỉ làm quan hệ rõ ràng hơn; người thiết kế vẫn phải kiểm tra scope mismatch.
+If a shared service receives a short-lived resource and keeps it forever, the container may still construct the object successfully, but errors will occur **when the next request uses the closed resource**. Constructor injection and containers only make relationships clearer; the designer must still check for scope mismatches.
 
-DI container thường hỗ trợ callback lifecycle cho những object **nó quản lý**; tuy nhiên phạm vi quản lý, thời điểm callback và cleanup của prototype/transient khác nhau theo framework. Một instance được factory tạo thủ công ngoài quyền quản lý của container không mặc nhiên được container đóng. Với tài nguyên do caller sở hữu, dùng `try-with-resources` và hợp đồng `AutoCloseable` ở đúng ranh giới công việc.
+A DI container typically supports lifecycle callbacks for objects **it manages**; however, management boundaries, callback timing, and prototype/transient cleanup vary by framework. An instance created manually by a factory outside container management is not automatically closed by the container. For caller-owned resources, use `try-with-resources` and `AutoCloseable` contracts at the right work boundary.
 
-Khi dừng ứng dụng, trình tự phù hợp thường là: **ngừng nhận yêu cầu mới**, xử lý công việc đang chạy, dừng scheduler/consumer rồi mới đóng các dependency được dùng chung. Tránh đóng pool khi các task còn cần sử dụng nó.
+When shutting down the application, the proper sequence is usually: **stop accepting new requests**, drain running work, stop schedulers/consumers, and only then close shared dependencies. Avoid closing pools while tasks still need to use them.
 
-## 11. Từ container Java thuần sang container framework
+## 11. From a Plain Java Container to a Framework Container
 
-Một container hoàn chỉnh có thể cung cấp thêm:
+A full-featured container may additionally provide:
 
-| Khả năng | Mini-container trong bài | Container/framework thực tế |
+| Capability | Mini-Container in This Lesson | Real Container/Framework |
 | --- | --- | --- |
-| Binding một interface với implementation | Có, qua factory đăng ký bằng code | Có thể bằng cấu hình code, annotation, module hoặc file |
-| Đọc constructor tự động | Chưa có | Có thể dùng reflection/metadata, tùy framework |
-| Phân giải dependency nhiều cấp | Có | Có |
-| Singleton và transient | Bản minh họa đơn giản | Có các scope theo runtime, với quy tắc cụ thể |
-| Qualifier, generic key, conditional binding | Chưa có | Có thể có, tùy framework |
-| Phát hiện missing/cycle/ambiguity | Thiếu và cycle đơn giản, trùng khóa | Có hệ thống lỗi/validation phong phú hơn |
-| Lifecycle và cleanup | Chưa có | Có thể quản lý callback và shutdown của những object đã đăng ký |
-| Proxy, lazy, interceptor, AOP | Chưa có | Có thể hỗ trợ các cơ chế bổ sung |
+| Binding an interface to an implementation | Yes, via code-registered factories | Can use code config, annotations, modules, or files |
+| Automatic constructor inspection | Not yet | Can use reflection/metadata, depending on framework |
+| Multi-level dependency resolution | Yes | Yes |
+| Singleton and transient | Simple illustrative version | Runtime scopes with specific rules |
+| Qualifiers, generic keys, conditional bindings | Not yet | May be supported, depending on framework |
+| Missing/cycle/ambiguity detection | Simple missing, cycle, and duplicate key checks | Richer error/validation systems |
+| Lifecycle and cleanup | Not yet | Can manage callbacks and shutdown of registered objects |
+| Proxies, lazy, interceptors, AOP | Not yet | May support these additional mechanisms |
 
-Không nên tự viết DI container production chỉ vì thấy vài chục dòng Java có thể phân giải object graph cơ bản. Với ứng dụng đơn giản, composition root thủ công thường đủ và dễ kiểm soát. Khi quy tắc đăng ký, chọn implementation, scope, lifecycle và tích hợp framework trở nên phức tạp, một container đã được kiểm chứng giúp giảm mã lắp ghép.
+Do not write your own production DI container just because a few dozen lines of Java can resolve a basic object graph. For simple applications, a manual composition root is often sufficient and easy to control. When registration rules, implementation selection, scopes, lifecycles, and framework integration grow complex, a battle-tested container reduces wiring code.
 
-**Lộ trình học phù hợp:** nắm vững tham chiếu Java và constructor injection; tự vẽ và lắp object graph; kiểm thử với fake bằng Java thuần; thực hành chọn scope và ownership; cuối cùng quan sát cách framework đăng ký, resolve, validate và đóng các component đó.
+**An effective learning path:** master Java references and constructor injection; draw and assemble object graphs by hand; test with fakes in plain Java; practice choosing scopes and ownership; and finally observe how frameworks register, resolve, validate, and close those components.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Đếm instance
+### Exercise 1 — Counting Instances
 
-Trong `DiContainerDemo.java`, giải thích vì sao `first != second` nhưng cả hai service vẫn ghi vào cùng `InMemoryOrderRepository`. Thay binding của `OrderRepository` từ singleton sang transient rồi thử phân giải hai service: kết quả lưu trữ khác thế nào, và vì sao?
+In `DiContainerDemo.java`, explain why `first != second` yet both services still write to the same `InMemoryOrderRepository`. Change the `OrderRepository` binding from singleton to transient and try resolving two services: how does the stored result differ, and why?
 
-### Bài tập 2 — Phát hiện thiếu đăng ký
+### Exercise 2 — Detecting a Missing Registration
 
-Xóa binding `OrderNotifier` nhưng giữ binding `OrderService`. Dự đoán tại thời điểm nào `resolve(OrderService.class)` thất bại; giải thích đường đi từ service đến khóa thiếu.
+Remove the `OrderNotifier` binding while keeping the `OrderService` binding. Predict at what exact moment `resolve(OrderService.class)` fails; explain the path from the service to the missing key.
 
-### Bài tập 3 — Trùng khóa và lựa chọn implementation
+### Exercise 3 — Duplicate Keys and Implementation Selection
 
-Thử đăng ký hai factory khác nhau cho cùng `OrderNotifier.class`. Quan sát quy tắc báo lỗi của mini-container. Sau đó đề xuất cách mở rộng service key thành cặp **type + qualifier** nếu ứng dụng cần hai kênh thông báo khác nhau.
+Try registering two different factories for the same `OrderNotifier.class`. Observe the mini-container's error rule. Then propose how to extend the service key into a **type + qualifier** pair if the application needs two different notification channels.
 
-### Bài tập 4 — Thiết kế vòng phụ thuộc
+### Exercise 4 — Designing Out a Circular Dependency
 
-Giả sử `ServiceA` có constructor nhận `ServiceB` và `ServiceB` cũng nhận `ServiceA`. Hãy vẽ graph, giải thích vì sao không thể dựng bằng hai constructor bắt buộc thông thường, rồi đề xuất cách tách trách nhiệm để bỏ cạnh gây vòng.
+Suppose `ServiceA` has a constructor taking `ServiceB`, and `ServiceB` also takes `ServiceA`. Draw the graph, explain why it cannot be built with two ordinary required constructors, and propose how to split responsibilities to eliminate the cycle-inducing edge.
 
-### Bài tập 5 — Tránh service locator
+### Exercise 5 — Avoiding Service Locator
 
-Cho một service tự gọi `container.resolve(OrderRepository.class)` bên trong phương thức nghiệp vụ. Hãy refactor thành constructor injection, rồi kiểm thử bằng một `List<String>` và method reference mà không tạo container.
+Given a service that calls `container.resolve(OrderRepository.class)` inside a business method, refactor it to constructor injection, then test it with a `List<String>` and a method reference without creating a container.
 
-### Bài tập 6 — Scope và tài nguyên
+### Exercise 6 — Scope and Resources
 
-Đổi repository in-memory thành adapter dùng một connection pool. Xác định binding nào dùng chung theo ứng dụng, nơi mượn/trả connection theo transaction, và ai đóng pool khi host dừng. Giải thích vì sao không nên inject một `Connection` đã mượn vào singleton service.
+Replace the in-memory repository with an adapter backed by a connection pool. Identify which binding is shared application-wide, where connections are borrowed/returned per transaction, and who closes the pool when the host stops. Explain why a borrowed `Connection` should not be injected into a singleton service.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Registration khác resolution ở điểm nào?
-- Constructor khai báo dependency còn binding khai báo điều gì?
-- Vì sao đã đăng ký singleton không bảo đảm instance được tạo ngay lúc khởi động?
-- Khi có nhiều implementation của cùng interface, container cần quy tắc chọn nào?
-- Một dependency transient inject một lần vào constructor singleton có tự thay mới khi singleton được gọi lần nữa không?
-- Vì sao gọi container trực tiếp bên trong logic nghiệp vụ làm mờ các phụ thuộc thực sự?
-- Sau khi resolve thành công, ai quyết định scope và đóng tài nguyên?
+- How does registration differ from resolution?
+- Constructors declare dependencies; what do bindings declare?
+- Why does registering a singleton not guarantee the instance is created immediately at startup?
+- When multiple implementations exist for the same interface, what selection rules does a container need?
+- Does a transient dependency injected once into a singleton constructor refresh itself automatically when the singleton is called again?
+- Why does calling the container directly inside business logic obscure real dependencies?
+- After resolution succeeds, who decides scope and resource disposal?
 
-Một **DI container** là cơ chế lưu và thực thi các quy tắc **đăng ký, mô tả phụ thuộc và phân giải object graph**. Giá trị của nó nằm ở việc giảm công sức lắp ghép và quản lý cấu hình khi hệ thống lớn lên; tính rõ ràng của dependency vẫn đến từ **hợp đồng tốt, constructor injection, composition root, scope và ownership được thiết kế đúng**. Nắm cơ chế bằng Java thuần giúp bạn đọc được lỗi của container, kiểm thử các service độc lập và dùng framework mà không phụ thuộc mù quáng vào quá trình khởi tạo tự động.
+A **DI container** is a mechanism for storing and executing rules for **registration, dependency declaration, and object graph resolution**. Its value lies in reducing wiring effort and managing configuration as systems grow; dependency clarity still comes from **good contracts, constructor injection, composition roots, and properly designed scopes and ownership**. Understanding the mechanism in plain Java helps you read container errors, test services independently, and use frameworks without blindly relying on automatic initialization.

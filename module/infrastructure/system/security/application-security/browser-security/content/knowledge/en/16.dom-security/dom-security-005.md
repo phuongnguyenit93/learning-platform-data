@@ -1,202 +1,202 @@
 # document.write
 
-> **Chương:** DOM security  
-> **Bài học:** document.write — cách hoạt động, rủi ro bảo mật và cách thay thế an toàn  
-> **Phạm vi module:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng thực tế.
+> **Chapter:** DOM security  
+> **Lesson:** document.write — how it works, security risks, and safe alternatives  
+> **Module scope:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing defense against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and real-world verification.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `document.write()`, `document.writeln()`, `document.open()` và `document.close()`.
-2. Mô tả parser insertion point và vì sao `document.write()` có thể thay đổi luồng phân tích HTML đang tải.
-3. Phân biệt hành vi khi gọi trong lúc parser đang chạy với khi document đã tải xong.
-4. Nhận diện nguy cơ Stored XSS/DOM XSS khi dữ liệu không tin cậy đi vào `document.write()`.
-5. Thay thế việc ghi chuỗi HTML bằng DOM API, text node và template auto-escaping.
-6. Sử dụng sanitizer và Trusted Types trong ứng dụng legacy cần xử lý rich HTML.
-7. Giải thích CSP, giới hạn của CSP và rủi ro hiệu năng do script được chèn bằng `document.write()`.
-8. Kiểm thử hành vi trong một trang local cô lập và lập kế hoạch loại bỏ các điểm gọi legacy.
+1. Explain `document.write()`, `document.writeln()`, `document.open()`, and `document.close()`.
+2. Describe the parser insertion point and why `document.write()` can alter the HTML parsing stream while loading.
+3. Distinguish behavior when called while the parser is running versus after the document has finished loading.
+4. Identify Stored XSS/DOM XSS risks when untrusted data enters `document.write()`.
+5. Replace HTML string writing with DOM APIs, text nodes, and auto-escaping templates.
+6. Use sanitizers and Trusted Types in legacy applications that must handle rich HTML.
+7. Explain CSP, its limitations, and performance risks caused by scripts inserted via `document.write()`.
+8. Test behavior in an isolated local page and plan the removal of legacy call sites.
 
-## 1. document.write() là gì?
+## 1. What Is document.write()?
 
-`document.write()` là một API cũ của DOM cho phép ghi chuỗi vào luồng HTML của document. Browser đưa nội dung đó qua HTML parser như một phần của tài liệu đang được tạo.
+`document.write()` is a legacy DOM API that writes strings into the document's HTML stream. The browser passes that content through the HTML parser as part of the document being constructed.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Demo document.write</title>
+  <title>document.write Demo</title>
 </head>
 <body>
   <script>
-    document.write('<p>Thông báo do trang tạo ra</p>');
+    document.write('<p>Page-generated notice</p>');
   </script>
 </body>
 </html>
 ```
 
-Trong lúc parser đang đọc tài liệu, lời gọi trên chèn một phần tử paragraph vào luồng HTML tại vị trí parser hiện tại. Nó không tìm một phần tử cụ thể để sửa; nó ghi vào **document stream**.
+While the parser is reading the document, this call inserts a paragraph element into the HTML stream at the current parser position. It does not look up a specific element to modify; it writes into the **document stream**.
 
-Điều này khác với việc tạo node rồi gắn vào một container:
+This differs from creating a node and attaching it to a container:
 
 ```js
 const paragraph = document.createElement('p');
-paragraph.textContent = 'Thông báo do trang tạo ra';
+paragraph.textContent = 'Page-generated notice';
 document.querySelector('#message').append(paragraph);
 ```
 
-Ở ví dụ thứ hai, chương trình tạo node rõ ràng và gắn nó vào vị trí được chọn. Không có thao tác ghi ngược vào luồng parser của toàn document.
+In the second example, the program creates an explicit node and attaches it to a chosen location. There is no writing back into the entire document's parser stream.
 
-`document.write()` thường được coi là API legacy. Nó có thể làm thay đổi cấu trúc tài liệu, ảnh hưởng quá trình tải trang và tạo một HTML injection sink nếu dữ liệu không tin cậy được đưa vào.
+`document.write()` is generally considered a legacy API. It can alter document structure, affect page loading, and create an HTML injection sink if untrusted data is passed into it.
 
-## 2. Các API liên quan
+## 2. Related APIs
 
 ### 2.1. document.write()
 
-`document.write(...text)` chuyển các đối số thành chuỗi, nối chúng lại và ghi vào luồng document. Các đối số không tự được escape hay sanitize.
+`document.write(...text)` converts arguments to strings, concatenates them, and writes them into the document stream. Arguments are not automatically escaped or sanitized.
 
 ```js
 document.write('<h2>');
-document.write('Xin chào');
+document.write('Hello');
 document.write('</h2>');
 ```
 
-Các lời gọi này tạo ra markup trong document đang được parse. Cách dùng nhiều lần không giúp nội dung an toàn hơn.
+These calls produce markup inside the document being parsed. Splitting across multiple calls does not make content any safer.
 
 ### 2.2. document.writeln()
 
-`document.writeln(...text)` tương tự `document.write()`, nhưng thêm một ký tự xuống dòng sau nội dung được ghi.
+`document.writeln(...text)` is similar to `document.write()`, but appends a newline character after the written content.
 
 ```js
-document.writeln('<p>Dòng thứ nhất</p>');
-document.writeln('<p>Dòng thứ hai</p>');
+document.writeln('<p>First line</p>');
+document.writeln('<p>Second line</p>');
 ```
 
-Ký tự xuống dòng trong HTML source thường chỉ là whitespace. Nó không đồng nghĩa với một phần tử `<br>` và không bảo đảm tạo khoảng cách hiển thị.
+A newline character in HTML source is usually just whitespace. It does not equate to a `<br>` element and does not guarantee visual spacing.
 
-`document.writeln()` có cùng rủi ro injection và vấn đề vòng đời document như `document.write()`.
+`document.writeln()` shares the same injection risks and document lifecycle issues as `document.write()`.
 
 ### 2.3. document.open()
 
-`document.open()` mở một luồng document để ghi nội dung mới. Khi được gọi trên document hiện tại, nó xóa nội dung tài liệu hiện có và bắt đầu một document mới trong cùng browsing context.
+`document.open()` opens a document stream to write new content. When called on the current document, it clears existing document content and starts a new document in the same browsing context.
 
 ```js
 document.open();
-document.write('<!doctype html><title>Trang mới</title><p>Nội dung mới</p>');
+document.write('<!doctype html><title>New page</title><p>New content</p>');
 document.close();
 ```
 
-Đây là thao tác có ảnh hưởng toàn trang. Nó không phải API để cập nhật một vùng giao diện.
+This is a full-page operation. It is not an API for updating a UI region.
 
-Trong nhiều trường hợp, `document.write()` được gọi sau khi document đã tải xong sẽ tự động kích hoạt hành vi tương đương `document.open()` trước khi ghi. Vì vậy, một dòng `document.write()` chạy muộn có thể xóa trang hiện tại.
+In many cases, calling `document.write()` after the document has finished loading automatically triggers behavior equivalent to `document.open()` before writing. Consequently, a late `document.write()` call can wipe out the current page.
 
 ### 2.4. document.close()
 
-`document.close()` đóng luồng document đã mở bằng `document.open()` và báo cho parser rằng không còn nội dung được ghi thêm theo luồng đó.
+`document.close()` closes the document stream opened by `document.open()` and signals to the parser that no further content will be written to that stream.
 
-Nếu ứng dụng dùng bộ ba `open()`, `write()` và `close()` để tạo tài liệu, cần bảo đảm chuỗi thao tác hoàn tất đúng thứ tự. Đây vẫn là cách tạo document legacy và không nên dùng để render dữ liệu người dùng.
+If an application uses the `open()`, `write()`, and `close()` trio to construct a document, it must ensure the sequence completes in the right order. This remains a legacy document-creation pattern and should not be used to render user data.
 
-## 3. Parser insertion point: điều làm document.write() đặc biệt
+## 3. Parser Insertion Point: What Makes document.write() Special
 
-HTML parser xử lý tài liệu theo luồng. Khi gặp một script đồng bộ trong HTML, parser có thể tạm dừng để chạy script. Trong lúc script đó đang chạy, parser có một vị trí chèn hiện tại — thường được gọi là **parser insertion point**.
+The HTML parser processes the document as a stream. When it encounters a synchronous script in HTML, the parser may pause to run the script. While that script is executing, the parser has a current insertion position — commonly called the **parser insertion point**.
 
-Nếu script gọi `document.write()`, nội dung được đưa vào luồng tại vị trí đó. Parser tiếp tục xử lý phần nội dung mới trước khi đi tiếp phần HTML ban đầu còn lại.
+If the script calls `document.write()`, the content is injected into the stream at that position. The parser proceeds to process the newly inserted content before continuing with the remaining original HTML.
 
 ```mermaid
 sequenceDiagram
     participant P as HTML parser
-    participant S as Script đồng bộ
+    participant S as Synchronous script
     participant D as document.write()
-    P->>P: Đọc HTML đến thẻ script
-    P->>S: Tạm dừng để thực thi script
-    S->>D: Ghi markup vào document stream
-    D-->>P: Nội dung được chèn tại parser insertion point
-    P->>P: Parse nội dung vừa chèn
-    P->>P: Tiếp tục phần HTML ban đầu
+    P->>P: Read HTML up to script tag
+    P->>S: Pause to execute script
+    S->>D: Write markup into document stream
+    D-->>P: Content inserted at parser insertion point
+    P->>P: Parse newly inserted content
+    P->>P: Continue original HTML
 ```
 
-Ví dụ:
+Example:
 
 ```html
 <body>
-  <p>Trước script</p>
+  <p>Before script</p>
 
   <script>
-    document.write('<p>Nội dung được chèn</p>');
+    document.write('<p>Inserted content</p>');
   </script>
 
-  <p>Sau script</p>
+  <p>After script</p>
 </body>
 ```
 
-Trong điều kiện parser đang xử lý script đồng bộ, thứ tự trong DOM sẽ là paragraph trước script, paragraph được chèn và paragraph sau script.
+While the parser is processing the synchronous script, the order in the DOM will be the paragraph before the script, the inserted paragraph, and the paragraph after the script.
 
-Đây là hành vi khác với việc gọi `append()` sau khi toàn bộ trang đã tải. `document.write()` can thiệp vào quá trình parse tài liệu, nên có thể ảnh hưởng cả thứ tự tạo node lẫn việc tải tài nguyên.
+This differs from calling `append()` after the entire page has loaded. `document.write()` interferes with document parsing, so it can affect both node creation order and resource loading.
 
-### 3.1. Vì sao parser phải tạm dừng?
+### 3.1. Why Must the Parser Pause?
 
-Một script đồng bộ có thể gọi `document.write()` và chèn thêm markup mà parser phải xử lý ngay tại vị trí hiện tại. Nếu parser tiếp tục đọc phần HTML phía sau trước khi script chạy xong, thứ tự tài liệu có thể sai.
+A synchronous script can call `document.write()` and insert additional markup that the parser must process immediately at the current position. If the parser continued reading subsequent HTML before the script finished running, the document order could be wrong.
 
-Do đó, script đồng bộ kiểu cổ điển thường chặn parser trong lúc tải và thực thi. Nếu script còn tải tài nguyên mạng, việc parse HTML có thể phải chờ.
+Therefore, classic synchronous scripts typically block the parser during download and execution. If the script also loads network resources, HTML parsing may have to wait.
 
-### 3.2. Nội dung được ghi có thể tiếp tục chứa script
+### 3.2. Written Content Can Contain Further Scripts
 
-Vì chuỗi được đưa qua HTML parser, markup được ghi có thể chứa phần tử script hoặc event handler. Những nội dung này có thể được xử lý theo quy tắc HTML/CSP tương ứng.
+Because the string is fed through the HTML parser, the written markup can contain script elements or event handlers. Such content may be processed under the corresponding HTML/CSP rules.
 
-Đây là lý do `document.write()` là một **HTML parsing sink**. Nó không hoạt động như `textContent`: browser không xem chuỗi được ghi là văn bản thuần.
+This is why `document.write()` is an **HTML parsing sink**. It does not behave like `textContent`: the browser does not treat the written string as plain text.
 
-## 4. Hành vi phụ thuộc thời điểm gọi
+## 4. Call-Timing-Dependent Behavior
 
-Cần phân biệt ít nhất hai trường hợp.
+At least two cases must be distinguished.
 
-### 4.1. Gọi khi document vẫn đang được parse
+### 4.1. Calling While the Document Is Still Being Parsed
 
-Khi parser insertion point còn tồn tại, nội dung được ghi có thể được chèn vào vị trí parser hiện tại. Đây là cách hoạt động lịch sử của các script đồng bộ được nhúng trong trang.
+When the parser insertion point still exists, written content can be inserted at the current parser position. This is the historical behavior of synchronous scripts embedded in a page.
 
-Nó có thể:
+It can:
 
-- Thay đổi thứ tự node được tạo.
-- Chèn HTML vào document stream.
-- Khiến parser xử lý thêm script hoặc tài nguyên.
-- Chặn quá trình parse trong khi tài nguyên được tải.
-- Tạo hành vi phụ thuộc thứ tự thực thi script.
+- Alter the order in which nodes are created.
+- Insert HTML into the document stream.
+- Cause the parser to process additional scripts or resources.
+- Block parsing while resources are fetched.
+- Create behavior dependent on script execution order.
 
-### 4.2. Gọi sau khi document đã tải xong
+### 4.2. Calling After the Document Has Finished Loading
 
-Ví dụ:
+Example:
 
 ```js
 window.addEventListener('load', () => {
-  document.write('<p>Đã tải xong</p>');
+  document.write('<p>Loaded</p>');
 });
 ```
 
-Đây là cách dùng nguy hiểm về mặt vòng đời. Khi không còn parser insertion point, browser thường mở lại document stream; thao tác đó có thể xóa nội dung document hiện tại trước khi ghi chuỗi mới.
+This is dangerous with respect to the lifecycle. When no parser insertion point remains, the browser usually reopens the document stream; that operation can clear the current document's content before writing the new string.
 
-Trong một số tình huống đặc biệt, browser có thể bỏ qua lời gọi thay vì thay document. Hành vi cụ thể chịu ảnh hưởng bởi ngữ cảnh thực thi và can thiệp của browser. Không dựa vào khác biệt này để thiết kế ứng dụng.
+In certain special situations, the browser may ignore the call rather than replacing the document. Exact behavior is influenced by execution context and browser interventions. Do not rely on this difference when designing an application.
 
-### 4.3. Gọi từ script async, defer hoặc module
+### 4.3. Calling from async, defer, or Module Scripts
 
-Các script có thuộc tính `async`, `defer` hoặc loại `type="module"` chạy theo lịch thực thi khác với script đồng bộ parser-blocking. Khi chúng gọi `document.write()`, không thể giả định parser insertion point vẫn tồn tại.
+Scripts with the `async`, `defer`, or `type="module"` attributes execute on a schedule different from synchronous parser-blocking scripts. When they call `document.write()`, you cannot assume a parser insertion point still exists.
 
-Browser có thể bỏ qua lời gọi hoặc xử lý theo hành vi can thiệp riêng. Một số trường hợp có thể tạo ra kết quả không mong muốn hoặc làm mất nội dung tài liệu.
+Browsers may ignore the call or handle it according to specific intervention rules. Some cases can produce unexpected results or wipe out document content.
 
-**Quy tắc thực tế:** không dùng `document.write()` trong async script, defer script, module script, callback timer, event handler hoặc mã chạy sau khi trang đã tải.
+**Practical rule:** do not use `document.write()` in async scripts, defer scripts, module scripts, timer callbacks, event handlers, or code running after page load.
 
-### 4.4. Không phải browser nào cũng thực hiện giống nhau trong mọi hoàn cảnh
+### 4.4. Not All Browsers Behave Identically in Every Situation
 
-Browser hiện đại có thể can thiệp để hạn chế tác động hiệu năng của `document.write()`, đặc biệt khi script bên ngoài làm chậm quá trình tải trang hoặc đến từ nguồn khác origin. Nội dung có thể bị chặn/không được chèn trong một số điều kiện.
+Modern browsers may intervene to limit the performance impact of `document.write()`, especially when external scripts slow page loading or originate from a cross-origin source. Content may be blocked or not inserted under certain conditions.
 
-Vì vậy, không nên dùng việc “đã thấy chạy trên máy mình” làm bằng chứng rằng API này ổn định. Nếu cần duy trì mã legacy, phải kiểm thử các browser và mạng mục tiêu, đồng thời có kế hoạch thay thế.
+Therefore, do not use “it worked on my machine” as proof that this API is stable. If legacy code must be maintained, test across target browsers and network conditions, and plan to replace it.
 
-## 5. Vì sao document.write() tạo rủi ro XSS?
+## 5. Why Does document.write() Create XSS Risk?
 
-`document.write()` đưa chuỗi vào HTML parser. Nếu chuỗi chứa dữ liệu do người dùng hoặc hệ thống bên ngoài kiểm soát, browser có thể diễn giải dữ liệu đó thành HTML, thuộc tính sự kiện hoặc script.
+`document.write()` feeds strings into the HTML parser. If a string contains data controlled by a user or external system, the browser can interpret that data as HTML, event attributes, or scripts.
 
-Ví dụ lỗi:
+Vulnerable example:
 
 ```js
 function showComment(comment) {
@@ -204,102 +204,102 @@ function showComment(comment) {
 }
 ```
 
-Nếu `comment` là dữ liệu không tin cậy, nó có thể thay đổi cấu trúc HTML và tạo nội dung chủ động.
+If `comment` is untrusted data, it can alter HTML structure and create active content.
 
-### 5.1. Chuỗi source → storage → sink
+### 5.1. The source → storage → sink Chain
 
-Một tình huống Stored XSS:
+A Stored XSS scenario:
 
-1. Người dùng gửi bình luận.
-2. Server lưu bình luận vào database.
-3. Trang quản trị truy xuất bình luận đó.
-4. Script frontend ghép bình luận vào chuỗi HTML.
-5. `document.write()` đưa chuỗi vào parser.
-6. Browser xử lý markup ngoài ý muốn trong origin của trang quản trị.
+1. A user submits a comment.
+2. The server stores the comment in the database.
+3. An admin page retrieves that comment.
+4. Frontend script concatenates the comment into an HTML string.
+5. `document.write()` passes the string to the parser.
+6. The browser processes unintended markup in the origin of the admin page.
 
-Luồng này có thể ảnh hưởng đến người có quyền cao hơn người tạo bình luận. Nguồn dữ liệu đã được lưu hoặc đã qua backend không làm nó trở nên đáng tin.
+This flow can affect users with higher privileges than the comment author. Data having been stored or having passed through the backend does not make it trustworthy.
 
-### 5.2. DOM XSS từ storage hoặc URL
+### 5.2. DOM XSS from Storage or URL
 
-Một ứng dụng có thể lấy nội dung từ URL fragment, localStorage, postMessage hoặc API rồi gọi `document.write()`.
+An application might read content from the URL fragment, localStorage, postMessage, or an API and call `document.write()`.
 
 ```js
 const value = new URLSearchParams(location.search).get('notice');
 
-// Không an toàn: dữ liệu từ URL được parse như HTML.
+// Unsafe: data from URL is parsed as HTML.
 document.write('<p>' + value + '</p>');
 ```
 
-Dù dữ liệu không được lưu trong database, nó vẫn không tin cậy. Nếu được lưu lại trước khi render, cùng luồng có thể mang đặc điểm persistent/stored XSS.
+Even though the data is not saved in a database, it remains untrusted. If stored before rendering, the same flow can take on persistent/stored XSS characteristics.
 
-### 5.3. HTML parser không biết nguồn gốc dữ liệu
+### 5.3. The HTML Parser Does Not Know Data Origin
 
-Parser chỉ nhận chuỗi HTML. Nó không biết phần nào do lập trình viên viết, phần nào đến từ bình luận, API, tên file hay webhook.
+The parser only receives an HTML string. It does not know which part was written by the developer and which came from comments, APIs, filenames, or webhooks.
 
-Do đó, việc ghép dữ liệu không tin cậy vào markup trước khi gọi `document.write()` khiến dữ liệu vượt qua ranh giới từ text sang HTML.
+Consequently, concatenating untrusted data into markup before calling `document.write()` lets data cross the boundary from text into HTML.
 
-## 6. document.write() và Stored XSS
+## 6. document.write() and Stored XSS
 
-Một ví dụ thực tế là hệ thống bình luận hoặc ticket hỗ trợ lưu dữ liệu người dùng rồi render ở trang khác.
+A realistic example is a comment or support-ticket system that saves user data and renders it on another page.
 
-Giả sử nội dung lưu trong database là chuỗi HTML kiểm chứng vô hại:
+Suppose the content stored in the database is a harmless verification HTML string:
 
 ```html
 <img src=x onerror="document.body.dataset.xss='executed'">
 ```
 
-Nếu trang quản trị lấy chuỗi đó và gọi:
+If the admin page fetches that string and calls:
 
 ```js
 document.write('<div class="comment">' + savedComment + '</div>');
 ```
 
-Browser phân tích chuỗi như HTML. Nếu event handler được phép chạy và ảnh không tải được, thuộc tính kiểm chứng có thể xuất hiện trên body. Đây là ví dụ local để quan sát parser sink; không gửi dữ liệu ra ngoài và không truy cập tài khoản.
+The browser parses the string as HTML. If event handlers are permitted to run and the image fails to load, the verification attribute can appear on body. This is a local example for observing a parser sink; it sends no data externally and accesses no accounts.
 
-### 6.1. Vì sao Stored XSS có thể ảnh hưởng người có quyền cao?
+### 6.1. Why Stored XSS Can Affect Higher-Privileged Users
 
-Bản ghi có thể do người dùng ít quyền tạo ra, nhưng lại được hiển thị trong:
+A record may be created by a low-privileged user, yet displayed in:
 
-- Dashboard nhân viên hỗ trợ.
-- Trang kiểm duyệt nội dung.
-- Trang quản trị người dùng.
-- Bảng log và lịch sử giao dịch.
-- Trang xem trước nội dung import.
+- Support staff dashboards.
+- Content moderation pages.
+- User administration pages.
+- Log tables and transaction histories.
+- Import content preview pages.
 
-Nếu một trong các trang này dùng `document.write()` với dữ liệu không tin cậy, script có thể chạy trong origin và quyền của người đang xem trang đó. Do vậy, cần rà soát tất cả nơi render cùng một trường dữ liệu, không chỉ trang công khai.
+If any of these pages uses `document.write()` with untrusted data, scripts can run under the origin and privileges of whoever views that page. Thus, review every place that renders the same data field, not only public pages.
 
-### 6.2. Dữ liệu đã được kiểm tra ở server vẫn cần xử lý khi output
+### 6.2. Server-Validated Data Still Needs Output Handling
 
-Validation ở server có thể bảo đảm tiêu đề không quá dài hoặc trường trạng thái thuộc danh sách cho phép. Điều đó không bảo đảm nội dung an toàn khi đưa vào HTML.
+Server-side validation may ensure a title is not too long or a status field belongs to an allowed list. That does not guarantee the content is safe to place into HTML.
 
-Các nguồn vẫn cần xem là không tin cậy tại thời điểm render:
+Sources that must still be treated as untrusted at render time:
 
-- Nội dung người dùng nhập.
-- Nội dung import từ CSV hoặc tài liệu.
-- Webhook và API đối tác.
-- Tên file, metadata và log.
-- Dữ liệu được đồng bộ giữa các dịch vụ.
-- Nội dung được tạo bởi công cụ tự động hoặc AI.
+- User-entered content.
+- Content imported from CSV or documents.
+- Webhooks and partner APIs.
+- Filenames, metadata, and logs.
+- Data synchronized across services.
+- Content generated by automated tools or AI.
 
-**Lưu trữ không phải là sanitization. Validation không thay output encoding.**
+**Storage is not sanitization. Validation does not replace output encoding.**
 
-## 7. Vì sao document.write() không phải text output API?
+## 7. Why Is document.write() Not a Text Output API?
 
-Nếu mục tiêu là hiển thị chuỗi, `document.write()` là công cụ sai vì nó chuyển chuỗi vào HTML parser.
+If the goal is to display a string, `document.write()` is the wrong tool because it sends the string into the HTML parser.
 
-So sánh:
+Comparison:
 
-| API | Cách browser xử lý dữ liệu | Phù hợp để hiển thị text? |
+| API | How the Browser Processes Data | Suitable for Displaying Text? |
 |---|---|:---:|
-| `document.write(value)` | Parse chuỗi như HTML trong document stream | Không |
-| `element.innerHTML = value` | Parse chuỗi như HTML trong phần tử | Không |
-| `element.textContent = value` | Tạo/đặt text node | Có |
-| `document.createTextNode(value)` | Tạo text node | Có |
-| `element.append(textNode)` | Gắn node vào DOM | Có |
+| `document.write(value)` | Parses string as HTML in document stream | No |
+| `element.innerHTML = value` | Parses string as HTML inside element | No |
+| `element.textContent = value` | Creates/sets text node | Yes |
+| `document.createTextNode(value)` | Creates text node | Yes |
+| `element.append(textNode)` | Attaches node to DOM | Yes |
 
-### 7.1. Thay thế bằng textContent
+### 7.1. Replacing with textContent
 
-Không an toàn:
+Unsafe:
 
 ```js
 function renderNotice(untrustedNotice) {
@@ -307,7 +307,7 @@ function renderNotice(untrustedNotice) {
 }
 ```
 
-An toàn hơn:
+Safer:
 
 ```js
 function renderNotice(untrustedNotice) {
@@ -317,11 +317,11 @@ function renderNotice(untrustedNotice) {
 }
 ```
 
-Dữ liệu được hiển thị như văn bản. Những ký tự như dấu nhỏ hơn, dấu lớn hơn và dấu nháy không trở thành markup.
+Data is displayed as text. Characters such as less-than, greater-than, and quotes do not become markup.
 
-### 7.2. Tạo cấu trúc bằng DOM API
+### 7.2. Building Structure with DOM APIs
 
-Nếu cần tạo nhiều phần tử, hãy để chương trình kiểm soát cấu trúc và đặt dữ liệu vào text node:
+If multiple elements must be created, let the program control structure and place data into text nodes:
 
 ```js
 function renderComment(comment) {
@@ -339,11 +339,11 @@ function renderComment(comment) {
 }
 ```
 
-Cách này không cần ghép chuỗi HTML và không dùng parser để diễn giải dữ liệu người dùng.
+This avoids HTML string concatenation and does not use the parser to interpret user data.
 
-### 7.3. Tạo link cần kiểm tra URL
+### 7.3. Creating Links Requires URL Validation
 
-Nếu ứng dụng cần hiển thị một URL do người dùng cung cấp, kiểm tra scheme trước khi gán vào thuộc tính:
+If the application needs to display a user-supplied URL, validate the scheme before assigning it to the property:
 
 ```js
 function createSafeLink(value) {
@@ -361,20 +361,20 @@ function createSafeLink(value) {
 
   const link = document.createElement('a');
   link.href = url.href;
-  link.textContent = 'Mở liên kết';
+  link.textContent = 'Open link';
   link.rel = 'noopener noreferrer';
 
   return link;
 }
 ```
 
-Ứng dụng có thể cần allowlist host, port hoặc path ngoài allowlist scheme. Không dùng kiểm tra chuỗi bằng `startsWith()` để xác minh URL; URL parser mới là công cụ phân tích cấu trúc.
+The application may need to allowlist host, port, or path in addition to the scheme allowlist. Do not use `startsWith()` string checks to verify URLs; a URL parser is the proper tool for analyzing structure.
 
-## 8. Output encoding nếu phải tạo HTML
+## 8. Output Encoding If HTML Must Be Generated
 
-Trong một hệ thống legacy chưa thể loại bỏ ngay `document.write()`, có thể có trường hợp dữ liệu cần được chèn vào HTML text context. Khi đó, output encoding phải đúng ngữ cảnh.
+In a legacy system where `document.write()` cannot be removed immediately, there may be cases where data must be inserted into an HTML text context. In that situation, output encoding must match the context.
 
-Ví dụ helper minh họa cho **HTML text context**:
+Illustrative helper for an **HTML text context**:
 
 ```js
 function escapeHtmlText(value) {
@@ -389,27 +389,27 @@ function escapeHtmlText(value) {
 document.write('<p>' + escapeHtmlText(untrustedText) + '</p>');
 ```
 
-Ví dụ này chỉ minh họa cách encode cho text node bên trong HTML. Nó không phải hàm escape đa dụng. Không dùng nguyên helper này cho:
+This example only illustrates encoding for a text node inside HTML. It is not a general-purpose escape function. Do not use this exact helper for:
 
-- Giá trị URL trong `href` hoặc `src`.
-- JavaScript string hoặc inline script.
-- CSS hoặc style attribute.
-- Tên attribute hoặc cấu trúc HTML tùy biến.
-- Nội dung rich HTML cần cho phép một tập markup.
+- URL values in `href` or `src`.
+- JavaScript strings or inline scripts.
+- CSS or style attributes.
+- Attribute names or custom HTML structures.
+- Rich HTML content that needs to permit a subset of markup.
 
-Cách tốt hơn vẫn là không dùng `document.write()` cho dữ liệu động. Dùng `textContent` hoặc template engine có auto-escaping theo context.
+The better approach remains avoiding `document.write()` for dynamic data. Use `textContent` or a template engine with context-aware auto-escaping.
 
-### 8.1. Đừng tự viết sanitizer bằng regex
+### 8.1. Do Not Write Custom Sanitizers with Regex
 
-HTML có quy tắc parser, entity, namespace, thuộc tính, phần tử lồng nhau và các trường hợp malformed markup. Một số cách viết có thể được browser chuẩn hóa thành DOM khác với chuỗi ban đầu.
+HTML has parser rules, entities, namespaces, attributes, nested elements, and malformed markup cases. Some forms can be normalized by the browser into a DOM different from the original string.
 
-Regex không phải bộ phân tích HTML và không tạo ra ranh giới bảo mật đáng tin cậy. Nếu sản phẩm cần rich text, dùng thư viện sanitizer được duy trì, cấu hình allowlist và kiểm tra DOM cuối cùng.
+Regex is not an HTML parser and does not establish a reliable security boundary. If the product needs rich text, use a maintained sanitizer library, configure an allowlist, and inspect the final DOM.
 
-## 9. Rich HTML: sanitizer và TrustedHTML
+## 9. Rich HTML: Sanitizers and TrustedHTML
 
-Một số sản phẩm cần cho phép người dùng viết nội dung có định dạng như in đậm, danh sách và liên kết. Trong trường hợp này, không thể chỉ hiển thị nguyên chuỗi bằng `textContent`.
+Some products must allow users to write formatted content such as bold text, lists, and links. In these cases, displaying the raw string via `textContent` alone is insufficient.
 
-Hãy dùng HTML sanitizer dựa trên parser, ví dụ DOMPurify:
+Use a parser-based HTML sanitizer, such as DOMPurify:
 
 ```js
 const cleanHtml = DOMPurify.sanitize(untrustedHtml, {
@@ -420,21 +420,21 @@ const container = document.querySelector('#preview');
 container.innerHTML = cleanHtml;
 ```
 
-Cấu hình thực tế cần giới hạn tag, attribute và URL scheme theo chức năng cần thiết. Không bật SVG, MathML, iframe hoặc embed nếu sản phẩm không cần.
+Real-world configuration must restrict tags, attributes, and URL schemes to necessary functionality. Do not enable SVG, MathML, iframes, or embeds unless the product needs them.
 
-**Không nên dùng sanitizer rồi đưa kết quả trở lại `document.write()` chỉ vì sink đó đang có sẵn.** Hãy render kết quả đã sanitize vào một container được chọn rõ ràng, hoặc chuyển cấu trúc sang DOM node.
+**Do not use a sanitizer and then pass the result back to `document.write()` simply because that sink already exists.** Render sanitized output into an explicitly chosen container, or convert the structure into DOM nodes.
 
 ### 9.1. Trusted Types
 
-Trusted Types giúp kiểm soát việc chuỗi đi vào các DOM injection sinks được hỗ trợ. Khi bật enforcement, browser có thể yêu cầu giá trị HTML phải được tạo qua một Trusted Types policy.
+Trusted Types helps control strings entering supported DOM injection sinks. When enforcement is enabled, the browser can require HTML values to be created through a Trusted Types policy.
 
-Ví dụ CSP:
+Example CSP:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ```
 
-Ví dụ policy tích hợp DOMPurify:
+Example policy integrating DOMPurify:
 
 ```js
 const htmlPolicy = trustedTypes.createPolicy('app-html', {
@@ -451,80 +451,80 @@ function renderRichText(container, untrustedHtml) {
 }
 ```
 
-Policy chỉ an toàn khi hàm tạo TrustedHTML thực sự làm sạch đầu vào. Nếu policy trả nguyên chuỗi do người dùng gửi, Trusted Types không tự biến nội dung độc thành an toàn.
+A policy is safe only when the function creating TrustedHTML actually sanitizes the input. If the policy returns the user-submitted string unchanged, Trusted Types does not turn malicious content into safe content.
 
-`document.write()` là một HTML injection sink cần được xem xét khi bật Trusted Types. Nếu mã legacy gọi sink này với string, enforcement có thể làm lộ lỗi hoặc chặn thao tác trên browser hỗ trợ. Không tạo policy chỉ để hợp thức hóa việc ghi HTML tùy ý; hãy dùng policy sanitizer hoặc loại bỏ sink.
+`document.write()` is an HTML injection sink that must be reviewed when enabling Trusted Types. If legacy code calls this sink with a string, enforcement can surface errors or block the operation on supporting browsers. Do not create a policy just to legitimize writing arbitrary HTML; use a sanitizing policy or remove the sink.
 
-## 10. CSP giúp gì khi document.write() được gọi?
+## 10. How Does CSP Help When document.write() Is Called?
 
-Content Security Policy (CSP) là một lớp phòng vệ bổ sung, giúp browser giới hạn script được phép thực thi và nguồn tài nguyên được tải.
+Content Security Policy (CSP) is a supplementary defense layer helping the browser restrict allowed script execution and loaded resource sources.
 
-Ví dụ chính sách khởi đầu:
+Starter policy example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 ```
 
-Nonce phải ngẫu nhiên, khó đoán, được tạo mới cho mỗi response HTML và khớp với script hợp lệ. Không dùng một nonce cố định trong source code.
+The nonce must be random, unpredictable, freshly generated per HTML response, and matched on legitimate scripts. Never use a static nonce in source code.
 
-CSP có thể chặn inline script hoặc event handler không được cho phép, nhưng không làm cho chuỗi được ghi trở thành văn bản thuần. `document.write()` vẫn có thể thay đổi DOM, chèn nội dung giả mạo hoặc tạo markup không mong muốn.
+CSP can block unauthorized inline scripts or event handlers, but it does not turn the written string into plain text. `document.write()` can still alter the DOM, insert spoofed content, or create unwanted markup.
 
-CSP cũng không bảo vệ nếu policy cho phép nguồn script không an toàn, dùng `unsafe-inline` quá rộng, hoặc ứng dụng có script gadget có thể bị lạm dụng. Do đó:
+CSP also does not protect if the policy permits unsafe script sources, uses `unsafe-inline` too broadly, or if the application has script gadgets that can be abused. Therefore:
 
-- Sửa sink và luồng dữ liệu trước.
-- Giữ CSP ở vai trò defense-in-depth.
-- Dùng nonce/hash và giới hạn nguồn script.
-- Không cho phép inline event handler nếu không cần.
-- Kiểm tra trang legacy và script bên thứ ba trước khi enforcement.
+- Fix the sink and data flow first.
+- Keep CSP in a defense-in-depth role.
+- Use nonces/hashes and restrict script sources.
+- Disallow inline event handlers unless necessary.
+- Test legacy pages and third-party scripts before enforcement.
 
 ### 10.1. CSP Report-Only
 
-Có thể triển khai `Content-Security-Policy-Report-Only` để thu thập vi phạm trước khi chặn. Giai đoạn này giúp tìm script hợp lệ đang phụ thuộc inline code hoặc nguồn ngoài.
+You can deploy `Content-Security-Policy-Report-Only` to collect violations before blocking. This phase helps locate legitimate scripts relying on inline code or external sources.
 
-Report-Only không chặn payload XSS. Sau khi xử lý các vi phạm hợp lệ, chuyển sang header enforcement và kiểm tra lại trên các browser mục tiêu.
+Report-Only does not block XSS payloads. Once legitimate violations are addressed, switch to the enforcement header and re-test on target browsers.
 
-## 11. document.write() và script bên thứ ba
+## 11. document.write() and Third-Party Scripts
 
-Một số đoạn mã quảng cáo, analytics hoặc widget cũ yêu cầu nhúng script đồng bộ có sử dụng `document.write()` để chèn thêm markup hoặc tải script khác.
+Some legacy ad, analytics, or widget snippets require embedding a synchronous script that uses `document.write()` to insert further markup or load other scripts.
 
-Ví dụ legacy:
+Legacy example:
 
 ```html
 <script src="https://vendor.example/legacy-widget.js"></script>
 ```
 
-Nếu script bên thứ ba gọi `document.write()` trong lúc parser đang chạy, nó có thể chèn nội dung vào trang chủ. Điều này có thể:
+If a third-party script calls `document.write()` while the parser is running, it can inject content into the host page. This can:
 
-- Chặn parser trong lúc tải script hoặc tài nguyên tiếp theo.
-- Làm thay đổi thứ tự nội dung.
-- Tạo phụ thuộc vào mạng và thời điểm thực thi.
-- Làm widget lỗi khi được chuyển sang async/defer.
-- Mở thêm đường đưa HTML từ nhà cung cấp bên ngoài vào trang chính.
+- Block the parser while loading subsequent scripts or resources.
+- Alter content order.
+- Introduce dependencies on network latency and execution timing.
+- Break the widget if switched to async/defer.
+- Open an additional avenue bringing HTML from an external provider into the main page.
 
-### 11.1. Không tự ý thêm async vào script legacy
+### 11.1. Do Not Arbitrarily Add async to Legacy Scripts
 
-Thêm thuộc tính `async` có thể thay đổi thứ tự thực thi và khiến parser insertion point không còn tồn tại khi script chạy. Nếu vendor dựa vào `document.write()`, widget có thể bị browser bỏ qua phần ghi hoặc hoạt động khác trước.
+Adding the `async` attribute can change execution order and cause the parser insertion point to no longer exist when the script runs. If the vendor relies on `document.write()`, the widget may have its writes ignored by the browser or behave differently than before.
 
-Cần xác minh tài liệu vendor và thay bằng cách tích hợp hiện đại được hỗ trợ. Không giải quyết vấn đề bằng cách giả định script async vẫn có thể ghi vào parser stream như script đồng bộ.
+Verify vendor documentation and replace with a supported modern integration. Do not try to solve this by assuming an async script can still write into the parser stream like a synchronous script.
 
-### 11.2. Các phương án thay thế
+### 11.2. Alternatives
 
-Ưu tiên theo mức kiểm soát:
+Ordered by level of control:
 
-1. SDK hiện đại của nhà cung cấp không dùng document.write.
-2. Tạo script element qua DOM API, thiết lập URL đã được allowlist và xử lý sự kiện load/error.
-3. Dùng iframe sandbox cho widget cần một document riêng.
-4. Tải dữ liệu qua API rồi render bằng DOM node.
-5. Loại bỏ tích hợp nếu không thể giới hạn quyền và nguồn nội dung phù hợp.
+1. A modern vendor SDK that does not use document.write.
+2. Creating a script element via DOM APIs, setting an allowlisted URL, and handling load/error events.
+3. Using a sandboxed iframe for widgets that require a separate document.
+4. Fetching data via an API and rendering with DOM nodes.
+5. Removing the integration if permissions and content sources cannot be suitably restricted.
 
-Ví dụ tải một script được kiểm soát:
+Example loading a controlled script:
 
 ```js
 function loadVendorScript(src) {
   const url = new URL(src);
 
   if (url.origin !== 'https://static.vendor.example') {
-    throw new Error('Nguồn script không được cho phép');
+    throw new Error('Disallowed script source');
   }
 
   const script = document.createElement('script');
@@ -532,40 +532,40 @@ function loadVendorScript(src) {
   script.async = true;
 
   script.addEventListener('error', () => {
-    console.error('Không tải được widget');
+    console.error('Failed to load widget');
   });
 
   document.head.append(script);
 }
 ```
 
-Chỉ dùng cách này khi vendor hỗ trợ tải bất đồng bộ và không phụ thuộc document.write. Script bên thứ ba vẫn chạy trong ngữ cảnh trang chủ nếu được chèn trực tiếp; hãy đánh giá quyền truy cập và cân nhắc iframe sandbox.
+Use this approach only when the vendor supports asynchronous loading and does not depend on document.write. A third-party script still runs in the host page's context if inserted directly; evaluate its privileges and consider a sandboxed iframe.
 
-## 12. Hiệu năng và độ ổn định
+## 12. Performance and Reliability
 
-`document.write()` có thể gây ra nhiều vấn đề ngoài XSS:
+`document.write()` can cause several issues beyond XSS:
 
-| Vấn đề | Nguyên nhân | Hệ quả |
+| Issue | Cause | Consequence |
 |---|---|---|
-| Parser blocking | Script đồng bộ dừng parser; script/tài nguyên được chèn có thể kéo dài thời gian chờ | Trang hiển thị chậm |
-| Network dependency | Tài nguyên bên thứ ba được tải ngay trong quá trình parse | Mạng chậm làm chậm nội dung phía sau |
-| Thứ tự thực thi khó đoán | Nội dung chèn tiếp tục chứa script hoặc tài nguyên | Khó debug và kiểm thử |
-| Hành vi khác nhau | Browser có thể can thiệp hoặc bỏ qua trong một số ngữ cảnh | Lỗi phụ thuộc browser/mạng |
-| Document bị thay thế | Gọi sau khi parser hoàn tất có thể mở lại và xóa document | Mất giao diện, mất state |
-| Khó tích hợp module | API gắn với parser stream cổ điển | Không phù hợp kiến trúc async/module hiện đại |
+| Parser blocking | Synchronous script pauses parser; inserted scripts/resources can extend wait time | Page renders slowly |
+| Network dependency | Third-party resources are loaded mid-parse | Slow network delays subsequent content |
+| Unpredictable execution order | Inserted content may contain further scripts or resources | Hard to debug and test |
+| Inconsistent behavior | Browsers may intervene or ignore calls in certain contexts | Browser/network-dependent bugs |
+| Document replacement | Calling after parser completion can reopen and wipe the document | Loss of UI, loss of state |
+| Hard to integrate modules | API is tied to the classic parser stream | Incompatible with modern async/module architectures |
 
-Không phải mọi lần gọi `document.write()` đều làm trang chậm hoặc xóa document. Tác động phụ thuộc thời điểm, loại script, tài nguyên được chèn và browser. Tuy nhiên, sự phụ thuộc này làm API khó dự đoán và khó bảo trì.
+Not every `document.write()` call slows down a page or wipes the document. Impact depends on timing, script type, inserted resources, and browser. However, this dependency makes the API unpredictable and hard to maintain.
 
-### 12.1. Vì sao DOM API ổn định hơn?
+### 12.1. Why Are DOM APIs More Reliable?
 
-DOM API cập nhật node trong vị trí rõ ràng, không cần can thiệp parser đang tải trang. Ứng dụng có thể tạo nội dung sau khi fetch hoàn tất, kiểm tra trạng thái và xử lý lỗi mạng mà không ghi lại document stream.
+DOM APIs update nodes at explicit locations without interfering with the parser loading the page. The application can construct content after a fetch completes, check status, and handle network errors without rewriting the document stream.
 
 ```js
 async function renderMessages() {
   const response = await fetch('/api/messages');
 
   if (!response.ok) {
-    throw new Error('Không tải được danh sách');
+    throw new Error('Failed to load list');
   }
 
   const messages = await response.json();
@@ -582,221 +582,221 @@ async function renderMessages() {
 }
 ```
 
-Ở ví dụ này, dữ liệu API được đặt vào text node. Cấu trúc danh sách do chương trình tạo ra và không cần HTML string.
+In this example, API data is placed into text nodes. The list structure is built by the program without needing HTML strings.
 
-## 13. Quy trình rà soát và thay thế document.write()
+## 13. Process for Reviewing and Replacing document.write()
 
-Khi tìm thấy `document.write()` trong codebase, không nên thay máy móc bằng `innerHTML`. Cần xác định mục đích thật của từng lời gọi.
+When you find `document.write()` in a codebase, do not mechanically swap it with `innerHTML`. Determine the true intent of each call.
 
-### 13.1. Tìm và phân loại
+### 13.1. Locate and Categorize
 
-Tìm các API:
+Search for these APIs:
 
 - `document.write(`
 - `document.writeln(`
 - `document.open(`
 - `document.close(`
 
-Sau đó xác định:
+Then determine:
 
-1. Lời gọi chạy trong parser-blocking script, callback, event handler hay module?
-2. Chuỗi ghi có chứa dữ liệu động không?
-3. Dữ liệu đến từ user, URL, API, database hay vendor?
-4. Nội dung cần là text, rich HTML hay toàn bộ document?
-5. Có script/resource nào được chèn cùng markup không?
-6. Trang nào và vai trò nào có thể render nội dung đó?
-7. Có CSP hoặc Trusted Types enforcement đang áp dụng không?
+1. Does the call run inside a parser-blocking script, callback, event handler, or module?
+2. Does the written string contain dynamic data?
+3. Does the data come from a user, URL, API, database, or vendor?
+4. Does the content need to be text, rich HTML, or an entire document?
+5. Are any scripts/resources inserted alongside the markup?
+6. Which pages and roles can render that content?
+7. Is CSP or Trusted Types enforcement active?
 
-### 13.2. Chọn cách thay thế theo mục đích
+### 13.2. Choosing Replacements by Purpose
 
-| Mục đích cũ | Thay thế phù hợp |
+| Legacy Purpose | Suitable Replacement |
 |---|---|
-| Hiển thị text | `textContent` hoặc `createTextNode()` |
-| Tạo một số phần tử | `createElement()`, `append()`, `replaceChildren()` |
-| Render danh sách | DOM node + `DocumentFragment` |
-| Hiển thị rich HTML | Sanitizer allowlist + container cụ thể |
-| Tải script | `createElement('script')` với nguồn allowlist và xử lý load/error |
-| Nhúng widget bên thứ ba | SDK hiện đại hoặc iframe sandbox |
-| Tạo trang HTML ban đầu | Server-side template có auto-escaping |
-| Preview tài liệu | Document riêng hoặc iframe sandbox phù hợp |
+| Display text | `textContent` or `createTextNode()` |
+| Create a few elements | `createElement()`, `append()`, `replaceChildren()` |
+| Render a list | DOM nodes + `DocumentFragment` |
+| Display rich HTML | Allowlist sanitizer + dedicated container |
+| Load a script | `createElement('script')` with allowlisted source and load/error handling |
+| Embed third-party widget | Modern SDK or sandboxed iframe |
+| Generate initial HTML page | Server-side template with auto-escaping |
+| Document preview | Separate document or appropriately sandboxed iframe |
 
-### 13.3. Xử lý mã legacy theo từng bước
+### 13.3. Step-by-Step Legacy Code Remediation
 
-1. Thêm test ghi nhận đầu ra hiện tại.
-2. Xác định context và nguồn dữ liệu của mỗi lời gọi.
-3. Thay nội dung text bằng text node.
-4. Nếu cần rich HTML, thiết kế allowlist và sanitizer trước khi render.
-5. Chuyển tải script sang cơ chế bất đồng bộ được vendor hỗ trợ.
-6. Thêm CSP/Trusted Types theo lộ trình, kiểm tra các trang cũ.
-7. Xóa lời gọi legacy sau khi chức năng thay thế đã được xác minh.
-8. Kiểm tra lại hiệu năng, thứ tự tải và trải nghiệm người dùng.
+1. Add tests recording current output.
+2. Identify the context and data source of each call.
+3. Replace text content with text nodes.
+4. If rich HTML is required, design an allowlist and sanitizer before rendering.
+5. Migrate script loading to an async mechanism supported by the vendor.
+6. Roll out CSP/Trusted Types incrementally, testing legacy pages.
+7. Remove the legacy call once the replacement is verified.
+8. Re-check performance, load order, and user experience.
 
-Không dùng regex để thay toàn bộ lời gọi `document.write` trong repository. Mỗi điểm gọi có thể có mục đích và context khác nhau; sửa cần hiểu luồng dữ liệu và vị trí render.
+Do not use regex to replace all `document.write` calls across a repository. Each call site may have a different purpose and context; fixing it requires understanding the data flow and render target.
 
-## 14. Thực hành A — Quan sát parser insertion point
+## 14. Practice A — Observing the Parser Insertion Point
 
-Thực hiện trong một file HTML local riêng, không dùng trang đang đăng nhập.
+Perform this in a separate local HTML file, not on a logged-in page.
 
-### Bước 1: Tạo file demo
+### Step 1: Create the Demo File
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Parser insertion point</title>
 </head>
 <body>
-  <p id="before">Trước script</p>
+  <p id="before">Before script</p>
 
   <script>
-    document.write('<p id="written">Được chèn bởi document.write</p>');
+    document.write('<p id="written">Inserted by document.write</p>');
   </script>
 
-  <p id="after">Sau script</p>
+  <p id="after">After script</p>
 </body>
 </html>
 ```
 
-### Bước 2: Mở DevTools
+### Step 2: Open DevTools
 
-1. Mở file trong browser.
-2. Chọn tab Elements.
-3. Quan sát thứ tự node `before`, `written` và `after`.
-4. Xem View Source để so sánh source ban đầu với DOM sau khi parser xử lý.
-5. Ghi nhận nội dung được chèn không xuất hiện trong file HTML gốc nhưng có mặt trong DOM.
+1. Open the file in a browser.
+2. Select the Elements tab.
+3. Observe the order of nodes `before`, `written`, and `after`.
+4. Check View Source to compare the initial source with the DOM after parser processing.
+5. Note that the inserted content does not appear in the original HTML file yet is present in the DOM.
 
-### Kết quả mong đợi
+### Expected Result
 
-Nội dung được ghi xuất hiện tại vị trí parser đang xử lý. Thí nghiệm cho thấy API ghi vào document stream chứ không cập nhật một container đã chọn.
+The written content appears at the position the parser was processing. The experiment shows the API writes into the document stream rather than updating a selected container.
 
-## 15. Thực hành B — Quan sát lời gọi sau khi tải trang
+## 15. Practice B — Observing a Call After Page Load
 
-Dùng một file local khác để tránh ảnh hưởng ứng dụng đang sử dụng.
+Use a different local file to avoid affecting any running application.
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Late document.write</title>
 </head>
 <body>
-  <h1 id="original">Nội dung ban đầu</h1>
+  <h1 id="original">Initial content</h1>
 
   <script>
     window.addEventListener('load', () => {
-      document.write('<p>Document đã được ghi lại</p>');
+      document.write('<p>Document has been overwritten</p>');
     });
   </script>
 </body>
 </html>
 ```
 
-1. Mở file và quan sát trang sau khi load.
-2. Kiểm tra xem nội dung ban đầu có còn không.
-3. Xem Console và DOM.
-4. Lặp lại trên browser mục tiêu khác nếu cần.
-5. Ghi nhận sự khác biệt do browser intervention hoặc bối cảnh thực thi.
+1. Open the file and observe the page after load.
+2. Check whether the initial content still remains.
+3. Inspect the Console and DOM.
+4. Repeat on other target browsers if needed.
+5. Note differences due to browser interventions or execution context.
 
-Không chạy thử nghiệm này trên trang thật; lời gọi muộn có thể thay thế document hiện tại.
+Do not run this experiment on a real website; a late call can replace the current document.
 
-## 16. Thực hành C — So sánh XSS sink với text node
+## 16. Practice C — Comparing an XSS Sink with a Text Node
 
-Chỉ dùng payload kiểm chứng vô hại trong file local:
+Use only harmless verification payloads in a local file:
 
 ```js
 const probe =
   "<img src=x onerror=\"document.body.dataset.probe='ran'\">";
 
-// HTML parser sink: không an toàn với dữ liệu không tin cậy.
+// HTML parser sink: unsafe with untrusted data.
 const unsafeContainer = document.querySelector('#unsafe');
 unsafeContainer.innerHTML = probe;
 
-// Text node: dữ liệu chỉ được hiển thị.
+// Text node: data is only displayed.
 const safeContainer = document.querySelector('#safe');
 safeContainer.textContent = probe;
 ```
 
-Quan sát:
+Observations:
 
-- Container unsafe có thể tạo phần tử ảnh và event handler trong môi trường cho phép.
-- Container safe hiển thị nguyên chuỗi như văn bản.
-- Kiểm tra DOM cuối cùng trong Elements, không chỉ nhìn chuỗi ban đầu.
-- Thử áp dụng CSP để quan sát việc thực thi bị giới hạn; ghi nhớ CSP không thay thế việc dùng sink an toàn.
+- The unsafe container can create an image element and event handler in permissive environments.
+- The safe container displays the exact string as text.
+- Inspect the final DOM in Elements, not merely the initial string.
+- Try applying CSP to observe execution restriction; remember CSP does not replace using a safe sink.
 
-## 17. Thực hành D — Thay thế lời gọi legacy
+## 17. Practice D — Replacing Legacy Calls
 
-Trong một trang demo có vùng hiển thị thông báo:
+In a demo page with a notice display area:
 
-1. Tìm các lời gọi `document.write()` và `document.writeln()`.
-2. Phân loại dữ liệu là text hay rich HTML.
-3. Thay text bằng `textContent` và `createElement`.
-4. Nếu cần rich text, tích hợp sanitizer và kiểm tra allowlist.
-5. Nếu có script vendor, xác minh SDK có hỗ trợ async hoặc iframe sandbox.
-6. Bật Trusted Types trên browser hỗ trợ trong môi trường test.
-7. Kiểm tra CSP report và Console.
-8. Xác minh thứ tự nội dung, chức năng và hiệu năng sau thay đổi.
+1. Find `document.write()` and `document.writeln()` calls.
+2. Classify data as plain text or rich HTML.
+3. Replace plain text with `textContent` and `createElement`.
+4. If rich text is needed, integrate a sanitizer and test the allowlist.
+5. If vendor scripts exist, verify whether the SDK supports async or a sandboxed iframe.
+6. Enable Trusted Types in a supporting browser in the test environment.
+7. Check CSP reports and the Console.
+8. Verify content order, functionality, and performance after the changes.
 
-## 18. Checklist bảo mật khi review document.write()
+## 18. Security Checklist When Reviewing document.write()
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to Answer |
 |---|---|
-| Vị trí gọi | Lời gọi xảy ra khi parser còn hoạt động hay sau load? |
-| Nguồn dữ liệu | Chuỗi có chứa user input, URL, storage, API hoặc vendor data không? |
-| HTML parsing | Dữ liệu có thể tạo tag, attribute hoặc script không? |
-| Context | Nội dung là text, rich HTML hay document hoàn chỉnh? |
-| Thay thế | Có thể dùng textContent/createElement không? |
-| Sanitizer | Nếu cần rich HTML, có parser-based allowlist không? |
-| Trusted Types | Sink có được kiểm soát khi browser hỗ trợ không? |
-| CSP | Inline script/event handler có bị giới hạn không? |
-| Third-party | Script vendor có phụ thuộc parser insertion point không? |
-| Timing | Có async/defer/module hoặc callback muộn không? |
-| Document lifecycle | Có nguy cơ document bị mở lại và xóa không? |
-| Performance | Có parser blocking hoặc tải tài nguyên đồng bộ không? |
-| Testing | Có test trên các browser và mạng mục tiêu không? |
-| Cleanup | Có xóa đường gọi legacy sau khi thay thế không? |
+| Call location | Does the call occur while the parser is active or after load? |
+| Data source | Does the string contain user input, URL, storage, API, or vendor data? |
+| HTML parsing | Can the data create tags, attributes, or scripts? |
+| Context | Is the content text, rich HTML, or a complete document? |
+| Replacement | Can `textContent`/`createElement` be used? |
+| Sanitizer | If rich HTML is required, is there a parser-based allowlist? |
+| Trusted Types | Is the sink controlled when supported by the browser? |
+| CSP | Are inline scripts/event handlers restricted? |
+| Third-party | Does a vendor script depend on the parser insertion point? |
+| Timing | Are there async/defer/module scripts or late callbacks? |
+| Document lifecycle | Is there a risk of reopening and wiping the document? |
+| Performance | Is there parser blocking or synchronous resource loading? |
+| Testing | Are there tests across target browsers and network conditions? |
+| Cleanup | Are legacy call paths removed after replacement? |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** `document.write()` ghi nội dung vào đâu?  
-**Đáp án:** Nó ghi chuỗi vào document stream để HTML parser xử lý, không ghi vào một container được chọn như DOM API thông thường.
+**1.** Where does `document.write()` write content?  
+**Answer:** It writes a string into the document stream for the HTML parser to process, rather than writing into a selected container like standard DOM APIs.
 
-**2.** Parser insertion point là gì?  
-**Đáp án:** Là vị trí trong luồng parse nơi nội dung mới có thể được chèn khi parser đang xử lý script đồng bộ.
+**2.** What is the parser insertion point?  
+**Answer:** It is the position in the parse stream where new content can be inserted while the parser is processing a synchronous script.
 
-**3.** Vì sao `document.write()` có thể chặn việc tải trang?  
-**Đáp án:** Script đồng bộ có thể tạm dừng parser; nội dung chèn có thể yêu cầu tải và thực thi thêm tài nguyên trước khi parser tiếp tục.
+**3.** Why can `document.write()` block page loading?  
+**Answer:** A synchronous script can pause the parser; inserted content may require loading and executing additional resources before the parser continues.
 
-**4.** Gọi `document.write()` sau khi trang tải xong có thể gây điều gì?  
-**Đáp án:** Browser thường mở lại document stream và xóa nội dung document hiện tại trước khi ghi; một số bối cảnh có thể bị browser bỏ qua.
+**4.** What can calling `document.write()` after the page finishes loading cause?  
+**Answer:** The browser usually reopens the document stream and wipes existing document content before writing; some contexts may cause the browser to ignore it.
 
-**5.** `document.writeln()` có an toàn hơn `document.write()` không?  
-**Đáp án:** Không. Nó chỉ thêm ký tự xuống dòng; dữ liệu vẫn được parse như HTML.
+**5.** Is `document.writeln()` safer than `document.write()`?  
+**Answer:** No. It only appends a newline character; data is still parsed as HTML.
 
-**6.** Vì sao dữ liệu từ database vẫn có thể tạo Stored XSS qua `document.write()`?  
-**Đáp án:** Dữ liệu lưu trữ vẫn không tin cậy ở thời điểm render; sink đưa nó vào HTML parser mà không tự escape.
+**6.** Why can data from a database still cause Stored XSS via `document.write()`?  
+**Answer:** Stored data remains untrusted at render time; the sink feeds it into the HTML parser without automatic escaping.
 
-**7.** `textContent` khác `document.write()` như thế nào?  
-**Đáp án:** `textContent` tạo text node; `document.write()` đưa chuỗi qua HTML parser.
+**7.** How does `textContent` differ from `document.write()`?  
+**Answer:** `textContent` creates a text node; `document.write()` passes a string through the HTML parser.
 
-**8.** Có thể dùng một hàm escape HTML text cho URL hoặc JavaScript context không?  
-**Đáp án:** Không. Mỗi context cần cách xử lý riêng; URL còn cần kiểm tra scheme/host.
+**8.** Can an HTML text escape function be used for URL or JavaScript contexts?  
+**Answer:** No. Each context requires its own handling; URLs also require scheme/host validation.
 
-**9.** Sanitizer có khiến việc dùng `document.write()` trở thành lựa chọn tốt không?  
-**Đáp án:** Không. Sanitizer có thể làm sạch rich HTML theo allowlist, nhưng nên đưa kết quả vào container cụ thể và loại bỏ parser sink legacy.
+**9.** Does a sanitizer make `document.write()` a good choice?  
+**Answer:** No. A sanitizer can clean rich HTML per an allowlist, yet the output should be placed into a dedicated container and the legacy parser sink should be removed.
 
-**10.** CSP có biến nội dung được ghi thành text an toàn không?  
-**Đáp án:** Không. CSP giới hạn việc thực thi script theo policy; markup vẫn có thể thay đổi DOM hoặc giả mạo giao diện.
+**10.** Does CSP turn written content into safe plain text?  
+**Answer:** No. CSP restricts script execution per policy; markup can still alter the DOM or spoof the UI.
 
-**11.** Trusted Types có tự sanitize chuỗi không?  
-**Đáp án:** Không. Policy phải tạo TrustedHTML từ dữ liệu đã được xử lý an toàn, chẳng hạn qua sanitizer.
+**11.** Does Trusted Types sanitize strings automatically?  
+**Answer:** No. The policy must create TrustedHTML from safely processed data, such as through a sanitizer.
 
-**12.** Vì sao script bên thứ ba dùng `document.write()` có thể hỏng khi thêm `async`?  
-**Đáp án:** Script async chạy khi parser insertion point có thể không còn tồn tại; browser có thể bỏ qua thao tác ghi hoặc xử lý khác.
+**12.** Why can a third-party script using `document.write()` break when `async` is added?  
+**Answer:** Async scripts run when the parser insertion point may no longer exist; the browser may ignore the write or handle it differently.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`document.write()` là HTML parser sink thao tác trên document stream.** Khi được gọi trong lúc parser đang xử lý script đồng bộ, nội dung có thể được chèn tại parser insertion point; khi gọi muộn, browser thường mở lại và xóa document trước khi ghi. Hành vi này vừa khó dự đoán, vừa có thể chặn parser và tạo Stored/DOM XSS nếu chuỗi chứa dữ liệu không tin cậy.
+**`document.write()` is an HTML parser sink operating on the document stream.** When called while the parser is processing a synchronous script, content can be inserted at the parser insertion point; when called late, the browser usually reopens and wipes the document before writing. This behavior is both unpredictable, capable of blocking the parser, and creates Stored/DOM XSS if the string contains untrusted data.
 
-Với nội dung text, dùng `textContent` hoặc `createTextNode`; với cấu trúc, tạo node bằng DOM API; với rich HTML, dùng sanitizer theo allowlist và Trusted Types khi phù hợp. CSP là lớp phòng vệ bổ sung, không thay việc sửa sink. Hãy kiểm kê các lời gọi legacy, đặc biệt ở script quảng cáo/widget bên thứ ba, rồi thay theo mục đích thực tế và kiểm chứng trên browser mục tiêu.
+For text content, use `textContent` or `createTextNode`; for structure, build nodes with DOM APIs; for rich HTML, use an allowlist-based sanitizer and Trusted Types where appropriate. CSP is a supplementary defense layer, not a replacement for fixing the sink. Inventory legacy calls—especially in third-party ad/widget scripts—then replace them according to actual intent and verify on target browsers.

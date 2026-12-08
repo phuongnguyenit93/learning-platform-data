@@ -1,71 +1,71 @@
-# Khóa trong advice và nguy cơ deadlock hoặc tăng tranh chấp
+# Locks in Advice and the Risk of Deadlock or Increased Contention
 
-## 1. Khi concern cắt ngang vô tình trở thành nút thắt
+## 1. When a cross-cutting concern accidentally becomes a bottleneck
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming — AOP**), **pointcut** chọn các *join point* mà công cụ cho phép can thiệp; **advice** bổ sung hành vi tại các điểm ấy, chẳng hạn logging, audit, metrics, phân quyền, retry, cache hoặc quản lý tài nguyên. Một aspect có thể được áp cho rất nhiều target methods và nhiều threads đồng thời. Vì vậy, chỉ một thao tác khóa tưởng như nhỏ trong advice cũng có thể trở thành **điểm nghẽn của cả ứng dụng**.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** selects *join points* where the tool permits interception; **advice** adds behavior at those points, such as logging, auditing, metrics, authorization, retry, caching, or resource management. One aspect can apply to many target methods and many concurrent threads. Consequently, even a seemingly small lock inside advice can become a **bottleneck for the entire application**.
 
-Ví dụ một around advice đo thời gian nhưng sử dụng **một khóa dùng chung**:
+Consider an around advice measuring duration while holding **a shared lock**:
 
 ~~~text
 Request A ----> [LOCK global] ---> advice.before
                                    |
                                    +-- proceed() ----> Target A
-                                   |                   (gọi DB/HTTP, mất 500 ms)
+                                   |                   (calls DB/HTTP, takes 500 ms)
                                    |
                                    +-- advice.after ---> [UNLOCK]
 
-Request B ----> [WAIT global] ------------------------> chỉ được vào sau A
-Request C ----> [WAIT global] ------------------------> chờ sau B ...
+Request B ----> [WAIT global] ------------------------> enters only after A
+Request C ----> [WAIT global] ------------------------> waits behind B ...
 ~~~
 
-Nếu giữ khóa **xuyên suốt lời gọi `proceed()`**, mọi hoạt động mục tiêu — kể cả I/O hoặc lời gọi tới aspect khác — trở thành **một phần của critical section**. Thời gian nắm giữ khóa không còn chỉ là thời gian cập nhật biến đếm; nó phụ thuộc thời gian của toàn bộ nghiệp vụ.
+If the lock is held **across the `proceed()` call**, all target work—including I/O or calls to other aspects—becomes **part of the critical section**. Lock hold time is no longer just the time to update a counter; it depends on the duration of the entire business operation.
 
-Hai hậu quả lớn:
+Two major consequences:
 
-1. **Contention (tranh chấp):** nhiều requests cùng cần khóa nên phải chờ, throughput giảm và tail latency tăng.
-2. **Deadlock (bế tắc):** hai hoặc nhiều threads giữ khóa/tài nguyên khác nhau rồi chờ vòng tròn; nếu không có cơ chế timeout/interrupt/recovery tương ứng, tiến trình xử lý có thể đứng mãi.
+1. **Contention:** multiple requests need the same lock and must wait, lowering throughput and inflating tail latency.
+2. **Deadlock:** two or more threads hold different locks/resources and wait in a cycle; without corresponding timeout/interrupt/recovery mechanisms, processing can hang indefinitely.
 
-Ngoài ra còn có **starvation (đói tài nguyên)**, **priority inversion**, lock convoys và các failure modes liên quan shutdown/async. Bài học phân tích chúng trong ngữ cảnh **khóa được sử dụng bên trong advice hoặc interceptor**, không giới hạn ở một công nghệ AOP cụ thể.
+There are also **starvation**, **priority inversion**, lock convoys, and failure modes involving shutdown/async work. This lesson analyzes them in the context of **locks used inside advice or interceptors**, without tying to a single AOP technology.
 
-**Nguyên tắc quan trọng:** thiết kế advice nên coi `proceed()` là **mã không nằm dưới quyền kiểm soát trực tiếp của advice**. Nếu giữ một lock qua `proceed()`, advice đang giữ lock trong khi gọi một thành phần có thể gọi lại, chờ I/O, lấy lock khác, ném ngoại lệ hoặc chuyển việc sang thread khác.
+**Important principle:** advice design should treat `proceed()` as **code outside the advice's direct control**. Holding a lock across `proceed()` means holding it while invoking a component that may call back, wait on I/O, acquire other locks, throw exceptions, or offload work to another thread.
 
-## 2. Các thuật ngữ và sự khác biệt
+## 2. Terms and distinctions
 
-| Khái niệm | Ý nghĩa chính | Dấu hiệu |
+| Concept | Core meaning | Symptom/indicator |
 | --- | --- | --- |
-| **Lock / mutex** | Điều phối quyền vào critical section của một tài nguyên | Một thread giữ, thread khác phải đợi hoặc bị từ chối |
-| **Critical section** | Đoạn code phải được bảo vệ vì truy cập trạng thái chia sẻ | Đọc-sửa-ghi cấu trúc mutable |
-| **Lock scope** | Phạm vi thời gian từ acquire đến release | Scope càng rộng, càng dễ contention |
-| **Lock ownership** | Thread/ngữ cảnh đang chịu trách nhiệm release | Phải rõ ai nắm và ai mở |
-| **Contention** | Nhiều bên cạnh tranh cùng một lock | BLOCKED/WAITING, queue, p95/p99 tăng |
-| **Deadlock** | Các bên mắc kẹt trong chu trình chờ tài nguyên | Không có progress dù công việc còn |
-| **Starvation** | Một bên không được phục vụ đủ lâu vì scheduling hoặc cạnh tranh | Một số requests trễ bất thường |
-| **Priority inversion** | Bên ưu tiên cao bị kẹt sau bên ưu tiên thấp đang giữ tài nguyên | Tính phản hồi trái kỳ vọng |
-| **Reentrancy** | Cùng thread có thể lấy lại cùng lock hỗ trợ tái nhập | Tránh self-deadlock một loại, không chữa lock inversion |
-| **Lock ordering** | Quy tắc thứ tự nhất quán khi cần nhiều locks | Luôn lấy A trước B |
-| **Try-lock / timed acquire** | Không chờ vô hạn; thất bại/timeout nếu không lấy được lock | Giúp tránh chờ không kiểm soát |
-| **Lock convoy** | Nhiều threads nối hàng sau một holder chậm | Latency tăng dây chuyền |
-| **Happens-before** | Quan hệ bộ nhớ theo Java Memory Model | Giúp thấy write, không đồng nghĩa deadlock-free |
+| **Lock / mutex** | Coordinates entry to a resource's critical section | One thread holds it; others wait or are rejected |
+| **Critical section** | Code region requiring protection because it accesses shared state | Read–modify–write on mutable structures |
+| **Lock scope** | Time span from acquire to release | Wider scope increases contention risk |
+| **Lock ownership** | Thread/context responsible for releasing | Must be clear who acquires and who unlocks |
+| **Contention** | Multiple parties competing for the same lock | `BLOCKED`/`WAITING`, queuing, rising p95/p99 |
+| **Deadlock** | Parties stuck in a cyclic resource-wait graph | No progress despite remaining work |
+| **Starvation** | One party waits excessively due to scheduling or competition | Certain requests suffer abnormal delays |
+| **Priority inversion** | High-priority party stuck behind low-priority holder | Responsiveness violates expectations |
+| **Reentrancy** | Same thread can re-acquire the same reentrant lock | Avoids single-lock self-deadlock, not lock inversion |
+| **Lock ordering** | Consistent ordering rule when multiple locks are needed | Always acquire A before B |
+| **Try-lock / timed acquire** | Does not wait forever; fails/times out if lock unavailable | Helps avoid unbounded blocking |
+| **Lock convoy** | Multiple threads queuing behind a slow holder | Cascading latency spikes |
+| **Happens-before** | Memory ordering relation under the Java Memory Model | Ensures write visibility, not deadlock freedom |
 
-### 2.1. Contention không phải deadlock
+### 2.1. Contention is not deadlock
 
-Nếu A đang giữ khóa 50 ms, B chờ 50 ms rồi tiếp tục, đó là contention bình thường. Nếu A giữ khóa X chờ Y, còn B giữ Y chờ X, cả hai có thể không bao giờ đi tiếp: đó là deadlock thực.
+If A holds a lock for 50 ms and B waits 50 ms then proceeds, that is normal contention. If A holds X waiting for Y while B holds Y waiting for X, neither can ever make progress: that is a true deadlock.
 
-Một **timeout** có thể giải phóng hoặc báo lỗi cho một phía, nhưng nó không làm thuật toán tự đúng: retry ngay có thể tạo livelock hoặc làm tăng tải. Cần hợp đồng xử lý khi không lấy được khóa.
+A **timeout** can release or error out one side, yet it does not make the algorithm correct by itself: immediate retries can cause livelock or amplify load. You need a clear contract for when acquisition fails.
 
-### 2.2. Starvation cũng khác deadlock
+### 2.2. Starvation also differs from deadlock
 
-Một thread có thể chờ rất lâu vì các thread khác liên tục thắng lock dù ứng dụng vẫn có progress. Đây là **starvation**, không nhất thiết có vòng chờ bế tắc. `ReentrantLock` có tùy chọn fairness nhưng lock công bằng thường có đánh đổi về throughput; `tryLock()` không tham gia cùng mọi chính sách fairness như blocking acquisition.
+A thread may wait indefinitely because other threads repeatedly win the lock even though the application keeps making progress. That is **starvation**, not necessarily a cyclic deadlock. `ReentrantLock` offers a fairness option, though fair locks trade off throughput; `tryLock()` does not participate in all fairness policies the same way as blocking acquisition.
 
-### 2.3. Scope của khóa khác scope của aspect
+### 2.3. Lock scope differs from aspect scope
 
-Một aspect instance có thể là global/shared, per-target hoặc per-invocation; nhưng **một lock object cụ thể** mới quyết định ai cạnh tranh với ai. Hai aspects khác nhau có thể cùng dùng một lock; hai instances của cùng aspect có thể giữ các locks riêng. Ngược lại, một static lock có thể bao nhiều target trong cùng vùng classloader/runtime scope.
+An aspect instance may be global/shared, per-target, or per-invocation; yet **a specific lock object** determines who contends with whom. Two different aspects can share one lock; two instances of the same aspect can hold separate locks. Conversely, a static lock can span many targets within the same classloader/runtime scope.
 
-Không được suy từ “có một aspect definition” rằng “chỉ có một mutex toàn hệ thống”.
+Never infer from "there is one aspect definition" that "there is only one system-wide mutex."
 
-## 3. Cấu trúc advice rủi ro nhất: giữ khóa qua `proceed()`
+## 3. The riskiest advice structure: holding a lock across `proceed()`
 
-Đoạn sau là **pseudocode Java**, không phải chương trình độc lập:
+The following is **Java pseudocode**, not a standalone program:
 
 ~~~java
 Object around(Proceed next) throws Throwable {
@@ -81,22 +81,22 @@ Object around(Proceed next) throws Throwable {
 }
 ~~~
 
-Trông có vẻ cẩn thận vì đã `unlock()` trong `finally`. Nó giải quyết việc **rò lock khi method ném lỗi bình thường**, nhưng **không** giải quyết vấn đề **nắm khóa quá lâu**.
+It looks careful because `unlock()` sits in `finally`. It solves **leaking the lock when the method throws normally**, yet does **not** solve **holding the lock too long**.
 
-Trong lúc giữ `globalLock`:
+While holding `globalLock`:
 
-- `auditBefore()` có thể gọi một client logging chậm.
-- `next.proceed()` có thể gọi DB, network hoặc chờ một lock khác.
-- Một advice bên trong có thể thực hiện retry và gọi target nhiều lần.
-- Target có thể gọi ngược vào code cần `globalLock` từ **thread khác**.
-- Một callback bất đồng bộ có thể phải chờ `globalLock` trước khi đánh thức thread đang giữ nó.
-- `auditAfter()` có thể gửi dữ liệu ra ngoài và làm kéo dài thời gian giữ khóa.
+- `auditBefore()` may invoke a slow logging client.
+- `next.proceed()` may call a DB, network, or wait on another lock.
+- An inner advice may retry and call the target multiple times.
+- The target may call back into code requiring `globalLock` from **another thread**.
+- An async callback may wait on `globalLock` before waking the thread holding it.
+- `auditAfter()` may transmit data externally, prolonging lock hold time.
 
-Vì vậy, **dùng `finally` là điều kiện cần để release đúng, không phải bằng chứng critical section đã thiết kế hợp lý**.
+Therefore, **using `finally` is necessary for proper release, not proof that the critical section is well-designed**.
 
-### 3.1. Phạm vi khóa nên đủ nhỏ để bảo vệ invariant
+### 3.1. Lock scope should be just small enough to protect the invariant
 
-Một mẫu tốt hơn cho metrics đơn giản:
+A better pattern for simple metrics:
 
 ~~~java
 long startNanos = System.nanoTime();
@@ -107,18 +107,18 @@ try {
 }
 ~~~
 
-Đây là **mã minh họa**: `next` và `durationCounter` cần được cung cấp; giả sử `durationCounter` là một cấu trúc cập nhật đồng thời phù hợp (ví dụ `LongAdder`). Thời điểm đo là **local variable theo invocation**, không cần lock giữ qua toàn target.
+This is **illustrative code**: `next` and `durationCounter` must be provided; `durationCounter` is assumed to be an appropriate concurrent update structure (such as `LongAdder`). The start time is a **per-invocation local variable**, requiring no lock across the target.
 
-Nếu thật sự cần cập nhật shared state phức tạp, hãy **chỉ khóa khi đọc-sửa-ghi phần state đó**, rồi release **trước khi** gọi `proceed()` nếu hợp đồng nghiệp vụ cho phép. Không giải phóng sớm khi nó phá invariant cần bảo vệ; khi không thể làm hẹp scope, có thể phải đổi kiến trúc hoặc ownership thay vì chỉ xóa lock.
+If complex shared state truly must be updated, **lock only while reading–modifying–writing that state**, then release **before** calling `proceed()` if the business contract allows. Never release early if doing so breaks the protected invariant; when scope cannot be narrowed, rethink architecture or ownership instead of merely deleting the lock.
 
-## 4. Lock-order inversion: cách deadlock phát sinh từ nhiều aspect
+## 4. Lock-order inversion: how deadlock emerges across multiple aspects
 
-Giả sử hai concerns có khóa riêng:
+Suppose two concerns have separate locks:
 
-- `Lock A` dùng để bảo vệ audit registry.
-- `Lock B` dùng để bảo vệ cache metadata.
+- `Lock A` protects the audit registry.
+- `Lock B` protects cache metadata.
 
-Hai đường gọi có thể tạo thứ tự đối nghịch:
+Two call paths can produce opposite acquisition orders:
 
 ~~~text
 Thread T1 (call path X)        Thread T2 (call path Y)
@@ -129,22 +129,22 @@ WAIT for B                     WAIT for A
 (holding A)                    (holding B)
 ~~~
 
-Đây là **circular wait**. Không quan trọng khóa được đặt trong hai aspects riêng hay target; đường gọi tổng thể mới quyết định thứ tự thực.
+This is a **circular wait**. It does not matter whether the locks sit in two separate aspects or the target; the overall call path determines the real acquisition order.
 
-### 4.1. Bốn điều kiện thường dùng để nhận diện deadlock
+### 4.1. Four conditions commonly used to identify deadlock
 
-Bộ điều kiện Coffman mô tả deadlock tài nguyên có thể xảy ra khi cùng tồn tại:
+The Coffman conditions state that a resource deadlock can occur when all four hold simultaneously:
 
-1. **Mutual exclusion**: một tài nguyên không được chia sẻ đồng thời.
-2. **Hold and wait**: đang giữ tài nguyên này trong khi chờ tài nguyên khác.
-3. **No preemption**: tài nguyên không bị thu hồi cưỡng bức an toàn.
-4. **Circular wait**: có chu trình bên giữ/chờ lẫn nhau.
+1. **Mutual exclusion**: a resource cannot be shared concurrently.
+2. **Hold and wait**: holding one resource while waiting for another.
+3. **No preemption**: resources cannot be safely forcibly reclaimed.
+4. **Circular wait**: a closed cycle of holders waiting on one another.
 
-Phá một điều kiện là một chiến lược phòng tránh; trong ứng dụng Java, chiến lược hay dùng là **thống nhất thứ tự khóa** hoặc **không giữ khóa trong lúc chờ lời gọi ngoài/lock khác**.
+Breaking one condition is a prevention strategy; in Java applications, common strategies are **enforcing consistent lock ordering** or **not holding locks while waiting on external calls/other locks**.
 
-### 4.2. Thứ tự khóa nhất quán
+### 4.2. Consistent lock ordering
 
-Nếu mọi đường đi cần cả A và B đều làm:
+If every path needing both A and B does:
 
 ~~~text
 acquire A
@@ -154,13 +154,13 @@ acquire A
 release A
 ~~~
 
-thì chu trình A→B và B→A bị loại bỏ **đối với chính hai khóa và mọi đường tuân thủ quy tắc này**.
+then the A→B versus B→A cycle is eliminated **for those two locks and all paths obeying this rule**.
 
-Lưu ý: một quy tắc lock ordering **không tự phòng deadlock trên tài nguyên khác**, ví dụ DB locks hoặc thread pool, nếu các đường chờ đó vẫn có vòng. Cần xem toàn bộ đồ thị phụ thuộc ở mức hệ thống.
+Note: a lock-ordering rule **does not automatically prevent deadlocks over other resources**, such as DB locks or thread pools, if wait paths still form cycles there. Inspect the system-wide dependency graph.
 
-### 4.3. Trật tự advice có thể tạo trật tự khóa
+### 4.3. Advice ordering can create lock ordering
 
-Giả sử `AUDIT` bao `CACHE`:
+Suppose `AUDIT` wraps `CACHE`:
 
 ~~~text
 AUDIT: lock A
@@ -169,54 +169,54 @@ AUDIT: lock A
 AUDIT: unlock A
 ~~~
 
-Đường này có thứ tự A→B. Nếu ở một join point khác `CACHE` đứng ngoài `AUDIT`, đường thứ hai có thể yêu cầu B→A và tạo deadlock khi chạy đồng thời.
+This path has order A→B. If at another join point `CACHE` wraps outside `AUDIT`, the second path can request B→A and deadlock when run concurrently.
 
-Vì vậy **precedence của các aspects** không chỉ đổi thứ tự log; nó có thể đổi lock graph. Không được giả định source declaration order luôn là precedence; phải kiểm tra engine và cấu hình thứ tự thực sự.
+Thus **aspect precedence** does not just change log order; it can change the lock graph. Never assume source declaration order is always precedence; check the engine and actual ordering configuration.
 
-## 5. Reentrancy: khóa tái nhập không có nghĩa an toàn mọi nơi
+## 5. Reentrancy: a reentrant lock does not mean safe everywhere
 
-Java intrinsic monitor (qua `synchronized`) là **reentrant**. `ReentrantLock` cũng cho phép **cùng thread** nắm lại lock của mình, giữ một hold count rồi release tương ứng.
+Java's intrinsic monitor (via `synchronized`) is **reentrant**. `ReentrantLock` also allows **the same thread** to re-acquire its own lock, tracking a hold count and releasing accordingly.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 synchronized void first() {
     second();
 }
 synchronized void second() {
-    // Cùng monitor trên this: cùng thread có thể vào lại.
+    // Same monitor on this: same thread can re-enter.
 }
 ~~~
 
-Đoạn này nằm trong ngữ cảnh instance class và dùng để minh họa cú pháp, không phải chương trình độc lập. Nếu `first()` và `second()` đều khóa trên `this` của **cùng object**, cùng thread có thể vào `second` khi còn giữ monitor.
+This snippet sits within an instance class context to illustrate syntax, not as a standalone program. If `first()` and `second()` both lock on `this` of the **same object**, the same thread can enter `second` while still holding the monitor.
 
-Nhưng:
+However:
 
-- **Reentrant không có nghĩa không deadlock:** T1 giữ A cần B; T2 giữ B cần A vẫn có thể kẹt.
-- **Reentrant không có nghĩa không contention:** threads khác vẫn phải chờ holder.
-- **Reentrant không có nghĩa trạng thái advice theo invocation tự an toàn:** một instance dùng chung có thể có field mutable bị recursion ghi đè.
-- **Reentrant không sửa được callback khác thread:** nếu một thread giữ lock rồi chờ Future mà Future completion cần lock từ thread khác, callback có thể không chạy.
-- **Reentrancy không chống lỗi đếm hold:** với `ReentrantLock`, mỗi lần lock thành công cần một lần unlock phù hợp.
+- **Reentrant does not mean deadlock-free:** T1 holding A needing B and T2 holding B needing A can still stall.
+- **Reentrant does not mean contention-free:** other threads still wait for the holder.
+- **Reentrant does not automatically make per-invocation advice state safe:** a shared instance can have mutable fields overwritten by recursion.
+- **Reentrant does not fix cross-thread callbacks:** if a thread holds a lock and waits on a `Future` whose completion needs that lock on another thread, the callback may never run.
+- **Reentrancy does not guard against mismatched hold counts:** with `ReentrantLock`, every successful lock needs a matching unlock.
 
-Với recursion hoặc nested join points, ngoài lock cần kiểm tra **per-invocation context và ordering** để tránh advice tái nhập vô hạn.
+With recursion or nested join points, besides locks you must verify **per-invocation context and ordering** to avoid infinite advice re-entry.
 
-## 6. Trong advice có nên dùng `synchronized` hay `ReentrantLock`?
+## 6. Should advice use `synchronized` or `ReentrantLock`?
 
-| Thuộc tính | Intrinsic monitor (`synchronized`) | `ReentrantLock` |
+| Property | Intrinsic monitor (`synchronized`) | `ReentrantLock` |
 | --- | --- | --- |
-| Tái nhập trên cùng thread | Có | Có |
-| Thả khi thoát critical section | JVM thả khi ra khỏi monitor block/method | Người viết phải gọi `unlock` trong `finally` |
-| Timed lock acquisition | Không có tham số timeout trực tiếp cho `synchronized` | Có `tryLock(timeout, unit)` |
-| Lock interruptibly | Không hỗ trợ interrupt blocking monitor acquisition theo cách `lockInterruptibly` | Có `lockInterruptibly()` |
-| Nonblocking attempt | Không có `tryMonitorEnter` trong API Java thông thường | Có `tryLock()` |
-| Fairness option | Không đặt fairness bằng tham số monitor | `ReentrantLock(boolean fair)` |
-| Condition variables | `wait/notify/notifyAll` trên monitor | `newCondition()` với `await/signal` |
-| Diagnostic/metrics | Có trạng thái monitor trong thread dumps | Ownable synchronizers có thể được JVM tooling quan sát |
-| Nguy cơ thiết kế | Hold quá rộng, lock order inversion, deadlock | Tương tự, cộng thêm lỗi quên `unlock` |
+| Reentrant on same thread | Yes | Yes |
+| Release on critical-section exit | JVM releases when exiting monitor block/method | Author must call `unlock` in `finally` |
+| Timed lock acquisition | No direct timeout parameter on `synchronized` | Has `tryLock(timeout, unit)` |
+| Interruptible locking | Does not support interrupting monitor wait like `lockInterruptibly` | Has `lockInterruptibly()` |
+| Nonblocking attempt | No `tryMonitorEnter` in standard Java API | Has `tryLock()` |
+| Fairness option | Cannot configure fairness via monitor parameter | `ReentrantLock(boolean fair)` |
+| Condition variables | `wait/notify/notifyAll` on monitor | `newCondition()` with `await/signal` |
+| Diagnostics/metrics | Monitor state shown in thread dumps | Ownable synchronizers observable by JVM tooling |
+| Design hazards | Over-broad hold, lock-order inversion, deadlock | Same, plus forgetting `unlock` |
 
-**Không có lựa chọn nào tự tốt hơn trong mọi tình huống.** Nếu một counter dùng `LongAdder` hay `AtomicLong` là đủ, mutex còn có thể không cần. Nếu cần một invariant nhiều fields, mutex hoặc một cấu trúc immutable publication có thể thích hợp hơn.
+**Neither choice is universally superior.** If a counter only needs `LongAdder` or `AtomicLong`, a mutex may be unnecessary altogether. If a multi-field invariant is required, a mutex or immutable publication structure may fit better.
 
-### 6.1. `tryLock()` không đồng nghĩa giữ an toàn tự động
+### 6.1. `tryLock()` does not automatically make things safe
 
 ~~~java
 if (!lock.tryLock()) {
@@ -229,7 +229,7 @@ try {
 }
 ~~~
 
-Đây là **pseudocode Java không độc lập** vì `lock` và `updateProtectedState()` chưa được định nghĩa. Nó cho thấy nonblocking acquisition, nhưng việc **thất bại lấy lock** là một nhánh chức năng mới. Với thao tác tiền tệ hay quyền truy cập, không thể trả success giả hoặc bỏ update vì `tryLock()` thất bại; cần chính sách rõ: retry, queue, error/busy response hoặc một cách tổ chức khác.
+This is **non-standalone Java pseudocode** because `lock` and `updateProtectedState()` are undefined. It demonstrates nonblocking acquisition, yet **failing to acquire the lock** introduces a new functional branch. For monetary operations or access checks, you cannot fake success or skip updates just because `tryLock()` failed; you need an explicit policy: retry, queue, error/busy response, or a different design.
 
 ### 6.2. Timed lock acquisition
 
@@ -245,52 +245,52 @@ try {
 }
 ~~~
 
-Mã là **minh họa không độc lập**, cần imports, `lock` và method body phù hợp. `tryLock(timeout, unit)` có thể ném `InterruptedException`, vì vậy một API chứa đoạn này phải khai báo hoặc xử lý; `TimeoutException` trong `java.util.concurrent` cũng là checked exception.
+This is **non-standalone illustrative code**, requiring imports, `lock`, and an enclosing method. `tryLock(timeout, unit)` can throw `InterruptedException`, so an API containing it must declare or handle it; `TimeoutException` in `java.util.concurrent` is also a checked exception.
 
-Timeout giúp **giới hạn thời gian chờ** trong một đường code nhưng **không chứng minh thao tác đã/ chưa commit** ở những tài nguyên khác. Đừng timeout rồi gọi lại một operation có side effects mà không biết trạng thái.
+A timeout **bounds wait time** in one code path yet **does not prove whether an operation committed** in other resources. Never time out and blindly retry an operation with side effects without knowing its state.
 
-## 7. Bốn nguy cơ khi khóa được lắp vào concern cắt ngang
+## 7. Four risks when locks are placed into cross-cutting concerns
 
-### 7.1. Tạo khóa global ngoài ý định
+### 7.1. Creating an unintended global lock
 
-Một metrics advice có thể được gắn vào mọi repository/service method. Nếu tất cả dùng cùng `static synchronized` method để ghi sample, hàng trăm đường gọi độc lập trở thành một queue cho một monitor.
+A metrics advice may be attached to every repository/service method. If all of them call the same `static synchronized` method to record samples, hundreds of independent call paths collapse into a queue behind one monitor.
 
-**Hệ quả:** throughput của toàn ứng dụng phụ thuộc một critical section, dù nghiệp vụ thực tế có thể xử lý song song.
+**Consequence:** overall application throughput is capped by one critical section, even when business operations can execute in parallel.
 
-Giải pháp có thể là **LongAdder**, per-thread/per-core buffering, batch export, hoặc một worker tiếp nhận events qua queue. Phải đánh giá độ chính xác của counters, backpressure và memory, không mặc định queue luôn tốt hơn.
+Solutions include **`LongAdder`**, per-thread/per-core buffering, batch export, or a worker draining events via a queue. You must evaluate counter accuracy, backpressure, and memory rather than assuming queues are always better.
 
-### 7.2. Giữ lock khi làm I/O
+### 7.2. Holding locks during I/O
 
-Bên trong advice có thể ghi log đến disk, gửi HTTP telemetry hoặc gọi một secret provider. I/O có tail latency rất lớn; nếu còn giữ lock, các request khác phải chờ theo thời gian của call chậm nhất.
+Inside advice, code may write logs to disk, send HTTP telemetry, or call a secrets provider. I/O has huge tail latency; holding a lock forces other requests to wait behind the slowest call.
 
-Giải pháp: snapshot dữ liệu tối thiểu dưới lock, release, sau đó thực hiện I/O nếu hợp đồng cho phép. Nếu cần bảo đảm thứ tự/atomicity giữa update và I/O, dùng cơ chế queue/outbox/sequence chuyên biệt chứ không chỉ mở rộng một Java mutex qua network.
+Solution: snapshot minimal data under the lock, release, and then perform I/O if the contract allows. When ordering/atomicity between state updates and I/O is required, use dedicated queues/outboxes/sequences instead of stretching a Java mutex across the network.
 
-### 7.3. Gọi callback hoặc `proceed()` trong lock
+### 7.3. Calling callbacks or `proceed()` inside a lock
 
-Callback có thể thực thi bất kỳ code đã đăng ký, lấy lock khác hoặc gọi quay về component ban đầu. `proceed()` còn có thể chứa toàn bộ aspect chain.
+Callbacks can execute arbitrary registered code, acquire other locks, or call back into the originating component. `proceed()` can also span an entire aspect chain.
 
-Vì vậy **khóa trước khi gọi code bên ngoài phạm vi kiểm soát** là một rủi ro lớn. Chỉ làm vậy khi đã phân tích toàn bộ lock graph, có yêu cầu nhất quán cụ thể và không tồn tại cách thiết kế hẹp hơn.
+Thus **locking before calling uncontrolled external code** is a major hazard. Do so only after analyzing the entire lock graph, establishing a concrete consistency requirement, and confirming no narrower design exists.
 
-### 7.4. Khóa để “sửa” race nhưng làm nghẽn cả hệ thống
+### 7.4. Locking to "fix" a race and throttling the whole system
 
-Một mutable field `startedAt` trên shared timing aspect có thể bị threads ghi đè. Bọc **toàn target** trong khóa đúng là làm hai calls không xen kẽ, nhưng cũng phá concurrency của target.
+A mutable `startedAt` field on a shared timing aspect can be overwritten by concurrent threads. Wrapping the **entire target** in a lock stops two calls from interleaving, yet destroys target concurrency.
 
-Giải pháp đúng về scope là **lưu mốc thời gian trong local variable per invocation**. Cần sửa mô hình trạng thái trước khi tăng đồng bộ hóa cưỡng bức.
+The structurally right fix is **storing the timestamp in a per-invocation local variable**. Fix the state ownership model before adding coarse synchronization.
 
-## 8. Ví dụ Java 17 hoàn chỉnh: contention, lock inversion và giải pháp
+## 8. Complete Java 17 example: contention, lock inversion, and resolution
 
-Ví dụ này dùng **JDK thuần**, không sửa bytecode và không tự nhận là một AOP engine. Hàm `lockedAdvice` đóng vai một around wrapper để minh họa vì sao nắm khóa xuyên `next.call()` có hại.
+This example uses **plain JDK**, performs no bytecode modification, and does not claim to be an AOP engine. The `lockedAdvice` function acts as an around wrapper illustrating why holding a lock across `next.call()` is harmful.
 
-Bốn kiểm thử:
+Four tests:
 
-1. **HELD_ACROSS_PROCEED:** thread A giữ `gate` khi `next.call()` chờ tín hiệu; thread chính thử lấy cùng `gate` bằng `tryLock` và bị từ chối. Đây là **contention có kiểm soát**.
-2. **EXCEPTION:** `next.call()` ném `IllegalArgumentException`; `finally` vẫn release `gate`, caller nhận lỗi gốc.
-3. **INVERSION:** hai threads giữ hai locks khác nhau, sau đó mỗi bên `tryLock` khóa đang bị bên kia giữ. Cả hai lần thử thất bại. Nếu thay `tryLock` bằng blocking `lock` ở chính hai vị trí, đường chờ sẽ có nguy cơ deadlock. Demo **không để hai threads thật sự deadlock**.
-4. **ORDERED:** hai threads cùng lấy lock theo thứ tự trái→phải; cả hai hoàn tất mà không có lock-order inversion trong phép thử.
+1. **HELD_ACROSS_PROCEED:** thread A holds `gate` while `next.call()` waits on a signal; the main thread tries to acquire the same `gate` with `tryLock` and is refused. This is **controlled contention**.
+2. **EXCEPTION:** `next.call()` throws `IllegalArgumentException`; `finally` still releases `gate`, and the caller receives the original error.
+3. **INVERSION:** two threads hold two distinct locks, then each calls `tryLock` on the lock held by the other. Both attempts fail. Replacing `tryLock` with blocking `lock` at those exact two spots would create deadlock risk. The demo **does not actually deadlock the two threads**.
+4. **ORDERED:** both threads acquire locks in left→right order; both finish without lock-order inversion in the test.
 
-`CountDownLatch` buộc những điểm tương tranh diễn ra xác định để output không phụ thuộc việc `Thread.sleep()` may mắn tạo race. Lệnh `join(5000)` và chờ latch hữu hạn giúp test không treo vô hạn trong điều kiện chạy bình thường.
+`CountDownLatch` forces concurrent points deterministically so output does not depend on `Thread.sleep()` happening to trigger a race. `join(5000)` and bounded latch waits keep the test from hanging forever under normal execution.
 
-Tạo file `AdviceLockingDemo.java`:
+Create file `AdviceLockingDemo.java`:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -437,14 +437,14 @@ public final class AdviceLockingDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 AdviceLockingDemo.java
 java AdviceLockingDemo
 ~~~
 
-Đầu ra đã được kiểm chứng bằng biên dịch và chạy thực:
+Output verified by actual compilation and execution:
 
 ~~~text
 HELD_ACROSS_PROCEED competitorBlocked=true
@@ -454,45 +454,45 @@ ORDERED completed=2
 ALL ASSERTIONS PASSED
 ~~~
 
-### 8.1. Tại sao `competitorBlocked=true`?
+### 8.1. Why is `competitorBlocked=true`?
 
-`lockedAdvice` giữ `gate` và gọi `next.call()`. Code target mô phỏng báo `inside.countDown()`, sau đó chờ `release`. Main thread đã biết worker ở **bên trong `proceed`** khi thử `gate.tryLock()`.
+`lockedAdvice` holds `gate` and calls `next.call()`. The simulated target calls `inside.countDown()` and then awaits `release`. The main thread knows the worker is **inside `proceed`** when it tries `gate.tryLock()`.
 
-Vì lock vẫn thuộc worker, main thread không lấy được lock. Đây là phép kiểm trực tiếp việc một advice giữ lock trong lúc target bị chặn. Không cần gây deadlock để chứng minh contention: chỉ một target chậm đã đủ khiến đường khác chờ.
+Because the lock still belongs to the worker, the main thread cannot acquire it. This directly tests an advice holding a lock while the target blocks. You do not need a deadlock to observe contention: a single slow target is enough to stall other paths.
 
-### 8.2. Vì sao exception không làm leak lock?
+### 8.2. Why didn't the exception leak the lock?
 
-`lockedAdvice` dùng `try/finally`. Khi `next.call()` ném `IllegalArgumentException`, stack unwinding đi qua `finally { gate.unlock(); }`. Caller bắt được lỗi `"invalid"` và `gate.isLocked()` là false.
+`lockedAdvice` uses `try/finally`. When `next.call()` throws `IllegalArgumentException`, stack unwinding runs `finally { gate.unlock(); }`. The caller catches `"invalid"` and `gate.isLocked()` is false.
 
-**Bài học:** `finally` quan trọng để không rò lock, nhưng không làm mất rủi ro giữ khóa quá rộng khi target chạy lâu.
+**Lesson:** `finally` is essential to avoid leaking locks, yet does not remove the risk of holding locks too broadly when the target runs long.
 
-### 8.3. Vì sao cả hai lần `tryLock` đều thất bại?
+### 8.3. Why did both `tryLock` calls fail?
 
-Thread A giữ `left`; B giữ `right`. `bothHeld` bảo đảm cả hai đã lấy khóa đầu tiên. Sau đó A thử `right`, B thử `left`, đều đang thuộc thread còn lại.
+Thread A holds `left`; B holds `right`. `bothHeld` guarantees both have acquired their first lock. Then A tries `right` while B tries `left`, each held by the other thread.
 
-`bothTried` khiến mỗi thread **tiếp tục giữ khóa đầu tiên** cho đến khi cả hai đã thử khóa thứ hai; nhờ đó không có race làm một thread release sớm rồi thread khác bất ngờ lấy được lock.
+`bothTried` keeps each thread **holding its first lock** until both have attempted the second lock; this eliminates any race where one thread releases early and the other unexpectedly acquires it.
 
-`tryLock()` ở đây không chờ. Nó trả false, nên hai threads có thể dọn dẹp và thoát. Nếu dùng `second.lock()` để chờ không giới hạn ở cùng vị trí, có thể tạo vòng chờ thật.
+`tryLock()` here does not wait. It returns false, allowing both threads to clean up and exit. Using unbounded blocking `second.lock()` at those exact locations could create a real wait cycle.
 
-### 8.4. `ORDERED completed=2` nghĩa là gì?
+### 8.4. What does `ORDERED completed=2` mean?
 
-Cả hai threads gọi `ordered(left,right,completed)`, nghĩa là luôn lấy **left rồi right**. Thread có thể phải chờ `left` nhưng không tạo đường `right→left` trong hai worker này. Khi mỗi thread vào cả hai critical sections, counter tăng; cuối test bằng 2.
+Both threads call `ordered(left, right, completed)`, meaning they always acquire **`left` then `right`**. A thread may wait on `left`, yet no `right→left` edge exists between these two workers. Once each enters both critical sections, the counter increments; at the end it equals 2.
 
-Không suy rộng kết quả này thành “mọi hệ thống sẽ deadlock-free”: còn callback, locks khác, DB locks hoặc asynchronous dependencies nằm ngoài hai khóa được test.
+Do not generalize this result to "the whole system is deadlock-free": callbacks, other locks, DB locks, or asynchronous dependencies lie outside these two tested locks.
 
-### 8.5. Giới hạn của demo
+### 8.5. Limitations of the demo
 
-- Đây là code Java trực tiếp mô phỏng around wrapper, **không phải bytecode weaving** và không có pointcut engine.
-- Nó cố ý **không tạo deadlock thật**. Dùng blocking `lock()` thay `tryLock()` trong thử nghiệm inversion có thể khiến cả tiến trình treo; không làm vậy trong test suite bình thường.
-- Các timeouts 5 giây giúp test có ngưỡng thoát, không phải SLA latency sản phẩm.
-- `AtomicReference` và `AtomicInteger` dùng để chuyển status/đếm giữa threads trong demo; chúng không bảo vệ mọi business invariant.
-- Nội dung output được in bởi main sau các joins nên không phụ thuộc thứ tự scheduling của các threads.
-- Test không đo throughput thực tế. Performance phải được benchmark riêng dưới tải đại diện.
-- Với failure khiến thread ở lại sau `join(5000)`, test ném `AssertionError`; một test harness sản xuất nên có timeout/cleanup cấp process để tránh có worker không kết thúc do bug mới.
+- This is direct Java simulating an around wrapper, **not bytecode weaving** and without a pointcut engine.
+- It intentionally **avoids creating an actual deadlock**. Using blocking `lock()` instead of `tryLock()` in the inversion experiment can hang the process; never do that in a normal test suite.
+- The 5-second timeouts give the test an exit bound, not a production latency SLA.
+- `AtomicReference` and `AtomicInteger` transfer status/counts across threads in the demo; they do not protect arbitrary business invariants.
+- Output lines are printed by `main` after joins so they do not depend on thread scheduling order.
+- The test does not measure real throughput. Performance must be benchmarked separately under representative load.
+- On a failure leaving a thread alive past `join(5000)`, the test throws `AssertionError`; a production test harness should apply process-level timeouts/cleanup so buggy threads do not linger.
 
-## 9. Rút ngắn critical section đúng cách
+## 9. Shortening critical sections properly
 
-Sai lầm hay gặp:
+Common mistake:
 
 ~~~java
 globalLock.lock();
@@ -506,9 +506,9 @@ try {
 }
 ~~~
 
-Đây là pseudocode chưa độc lập. Khóa đã bọc `proceed`, khiến một tác vụ DB/HTTP chậm chặn mọi caller cần cùng lock.
+This is non-standalone pseudocode. The lock wraps `proceed`, making a slow DB/HTTP operation block every caller needing the same lock.
 
-Nếu metrics chỉ cần cập nhật counter độc lập:
+If metrics only need to update an independent counter:
 
 ~~~java
 long start = System.nanoTime();
@@ -519,88 +519,88 @@ try {
 }
 ~~~
 
-Ở đây giả định `metrics.add` có concurrency contract phù hợp. Không có lock giữ qua target; `start` chỉ thuộc một invocation.
+Here `metrics.add` is assumed to have an appropriate concurrency contract. No lock is held across the target; `start` belongs only to one invocation.
 
-Nếu update cần đọc-sửa-ghi nhiều field:
+If updating requires reading–modifying–writing multiple fields:
 
 ~~~text
-1. Lấy dữ liệu đầu vào cần thiết
-2. Acquire lock bảo vệ state chung
-3. Update invariant nhanh, không I/O
-4. Release lock trong finally
-5. Gọi external observer hoặc proceed ngoài lock, nếu hợp đồng cho phép
+1. Gather needed input data
+2. Acquire lock protecting shared state
+3. Update invariant quickly, no I/O
+4. Release lock in finally
+5. Call external observer or proceed outside the lock, if contract permits
 ~~~
 
-Thứ tự trên **không phải luôn hoán đổi được**. Nếu business yêu cầu một lock bảo vệ toàn operation, phải xem xét **phân vùng state, transaction resource, message passing hoặc thiết kế lại API**. Không chỉ “đưa proceed ra ngoài lock” mà vô tình phá atomicity bảo mật hay dữ liệu.
+This order **is not always interchangeable**. If business rules require a lock protecting the whole operation, consider **state partitioning, transactional resources, message passing, or API redesign**. Never blindly "move `proceed` outside the lock" at the cost of breaking security or data atomicity.
 
-### 9.1. Snapshot rồi xuất event
+### 9.1. Snapshot then emit event
 
-Một advice ghi audit có thể copy một **snapshot bất biến** của metadata dưới lock, sau đó release rồi gửi tới queue. Việc gửi queue có thể lỗi: cần policy backpressure/drop/retry và phân biệt “đã xếp hàng” với “đã giao thành công”.
+An audit advice can copy an **immutable snapshot** of metadata under the lock, release, and then enqueue it. Enqueuing can fail: define backpressure/drop/retry policies and distinguish "queued" from "delivered."
 
-### 9.2. Granularity: một khóa global hay khóa theo key?
+### 9.2. Granularity: one global lock or per-key locks?
 
-Nếu các invocations liên quan nhiều target độc lập, một lock toàn cục gây contention không cần thiết. Khóa theo `accountId`, `tenantId` hoặc target identity có thể cho phép parallelism giữa các keys.
+If invocations touch many independent targets, one global lock causes needless contention. Locking by `accountId`, `tenantId`, or target identity enables parallelism across keys.
 
-Nhưng keyed locks cũng có các nguy cơ:
+Yet keyed locks carry risks:
 
-- Không được tạo vô hạn locks trong registry mà không có eviction.
-- Nếu một operation cần nhiều keys, phải áp dụng **thứ tự ổn định** cho toàn bộ keys.
-- Eviction trong lúc có thread đang dùng có thể tạo **hai locks khác nhau cho cùng key**, phá mutual exclusion.
-- Hash-striping giảm số lock objects nhưng có thể gây **false contention** khi hai keys trùng stripe.
-- Key phải chuẩn hóa và không chứa dữ liệu nhạy cảm trong logs.
-- Với nhiều JVM nodes, per-key lock trong RAM không bảo vệ các node khác; có thể cần DB constraint/transaction/distributed coordination.
+- Never allocate unbounded locks in a registry without eviction.
+- If an operation needs multiple keys, enforce a **stable ordering** across all keys.
+- Evicting while a thread still uses a key can create **two distinct locks for the same key**, breaking mutual exclusion.
+- Lock striping cuts lock object counts yet can cause **false contention** when two keys map to the same stripe.
+- Keys must be normalized and never expose sensitive data in logs.
+- Across multiple JVM nodes, in-memory per-key locks do not protect other nodes; DB constraints/transactions/distributed coordination may be needed.
 
-### 9.3. Dùng cấu trúc concurrency thay vì khóa thủ công
+### 9.3. Using concurrency structures instead of manual locks
 
-Nhu cầu | Gợi ý cân nhắc | Giới hạn cần nhớ
+Need | Suggestion to consider | Limits to remember
 --- | --- | ---
-Đếm sự kiện | `LongAdder` hoặc `AtomicLong` | LongAdder không phải một snapshot tuyến tính hóa hoàn hảo khi updates đang diễn ra
-Giữ immutable config | `final`, immutable objects, safe publication | Thay cấu hình runtime cần chiến lược phiên bản hóa
-Map concurrent | `ConcurrentHashMap` | Các cập nhật qua nhiều keys/objects không tự atomic cùng nhau
-Serialize việc theo owner | Actor/single-thread queue | Queue tạo backlog/backpressure, tăng latency
-Cập nhật nhiều fields đồng bộ | Lock có scope hẹp hoặc immutable snapshot | Phải đảm bảo mọi writer/readers cùng contract
-Cross-process uniqueness | Database unique constraint/transaction | Phụ thuộc isolation và failure recovery
-Giới hạn số tác vụ đồng thời | Semaphore/bulkhead | Đây là điều phối concurrency, không tự tạo atomicity nghiệp vụ
+Counting events | `LongAdder` or `AtomicLong` | `LongAdder` is not a strictly linearizable snapshot while updates run
+Holding immutable config | `final`, immutable objects, safe publication | Runtime config changes need a versioning strategy
+Concurrent map | `ConcurrentHashMap` | Updates across multiple keys/objects are not automatically atomic together
+Serializing work per owner | Actor/single-thread queue | Queues introduce backlog/backpressure and add latency
+Synchronized multi-field updates | Narrow-scope lock or immutable snapshot | All writers/readers must share the exact same contract
+Cross-process uniqueness | Database unique constraint/transaction | Depends on isolation levels and failure recovery
+Limiting concurrent tasks | Semaphore/bulkhead | Coordinates concurrency; does not create business atomicity on its own
 
-Không dùng một kỹ thuật chỉ vì nó “lock-free”. Các thuật toán CAS/retry cũng có thể tranh chấp mạnh, thất bại dưới tải cao hoặc không giữ invariant cần thiết.
+Do not pick a technique solely because it is "lock-free." CAS/retry algorithms can also contend heavily, degrade under load, or fail to maintain required invariants.
 
-## 10. Đổi lock order do advice precedence
+## 10. Changing lock order via advice precedence
 
-Khi hai around advices cùng khớp method:
+When two around advices match the same method:
 
 ~~~text
 Order 1: AUDIT(lock A) -> CACHE(lock B) -> TARGET
 Order 2: CACHE(lock B) -> AUDIT(lock A) -> TARGET
 ~~~
 
-Một công cụ AOP có thể có quy tắc precedence cho toàn bộ aspect hoặc advice. Cần kiểm:
+An AOP tool may apply precedence rules per aspect or per advice. Verify:
 
-- Thứ tự bên ngoài/bên trong của từng lời gọi.
-- Có các pointcuts khác nhau áp thứ tự khác không.
-- Một advice có short-circuit, nên đôi lúc **không bao giờ vào lớp trong**.
-- Retry có gọi `proceed` nhiều lần trong lúc giữ outer lock không.
-- Class đang được woven hay caller đi qua proxy nào.
-- Aspect ở ranh giới call có thể gọi một method khác và tái nhập pointcut hay không.
+- Outer/inner order on every call.
+- Whether different pointcuts yield different orders.
+- Whether an advice short-circuits, sometimes **never entering inner layers**.
+- Whether retry invokes `proceed` repeatedly while holding an outer lock.
+- Which classes are woven versus which callers go through proxies.
+- Whether an aspect at a call boundary calls another method and re-enters the pointcut.
 
-Thứ tự lớp advice **chính là một phần của lock acquisition graph** nếu advice lấy lock. Thay đổi version/cấu hình của weaving hoặc proxy chain cần chạy lại các bài test lock-order và integration.
+Advice layering **is part of the lock acquisition graph** whenever advice acquires locks. Changing weaving versions/config or proxy chains requires re-running lock-order and integration tests.
 
-## 11. Self-invocation, recursion và advice tự gọi lại
+## 11. Self-invocation, recursion, and self-reentering advice
 
-Một proxy chỉ quan sát lời gọi đi qua wrapper; method `this.otherMethod()` bên trong target có thể bypass proxy ngoài trong nhiều mô hình. Trong khi đó, code weaving ở execution join point có thể chạy cả khi self-invocation nếu class đã instrument đúng.
+A proxy observes only calls entering through the wrapper; `this.otherMethod()` inside the target can bypass an outer proxy in many models. Meanwhile, bytecode weaving at execution join points can trigger even on self-invocation when the class is properly instrumented.
 
-Điều này ảnh hưởng locks:
+This impacts locks:
 
-- Một lần vào advice thực tế có thể lấy lock một lần.
-- Recursion hoặc execution weaving có thể gọi lại **chính advice** ở mức sâu hơn.
-- Với reentrant lock, cùng thread lấy lại được, nhưng hold count tăng; phải unlock tương ứng.
-- Với một non-reentrant mutex tùy thư viện, self-acquisition có thể treo ngay cả trên một thread.
-- Nếu advice tự gọi một method cũng match pointcut mà không có điều kiện loại trừ, recursion có thể lặp vô hạn.
+- One entry into advice may acquire a lock once.
+- Recursion or execution weaving can re-enter **the same advice** at a deeper level.
+- With a reentrant lock, the same thread re-acquires it, incrementing the hold count; unlocks must match.
+- With a custom non-reentrant mutex, self-acquisition can hang even on one thread.
+- If advice calls a method that also matches its pointcut without exclusions, recursion can loop indefinitely.
 
-**Không sửa vấn đề bằng một cờ `boolean inAdvice` toàn cục** nếu nhiều threads cần can thiệp độc lập. Nếu dùng guard, phải xác định scope (thread, invocation, control flow), restore trong `finally` và xét async propagation.
+**Do not fix this with a global `boolean inAdvice` flag** when multiple threads need independent interception. If using a guard, define its scope (thread, invocation, control flow), restore in `finally`, and consider async propagation.
 
-## 12. Lock và các công việc bất đồng bộ
+## 12. Locks and asynchronous work
 
-Một lỗi thiết kế nguy hiểm:
+A dangerous design bug:
 
 ~~~text
 Thread A:
@@ -613,29 +613,29 @@ Worker thread B:
   attempt acquire LOCK
   blocked
 
-Thread A vẫn chờ Future -> vòng chờ qua khóa + Future
+Thread A keeps waiting on Future -> cycle across lock + Future
 ~~~
 
-Ngay cả khi không có hai khóa A/B cổ điển, **wait graph** vẫn có chu trình qua executor, callback, latch hoặc Future. Một thread có thể giữ lock và đợi callback, còn callback cần chính lock đó.
+Even without classic locks A and B, the **wait graph** forms a cycle through executors, callbacks, latches, or Futures. One thread holds a lock waiting on a callback, while the callback needs that exact lock.
 
-Một advice gọi `proceed()` rồi `join()` một Future trong lúc giữ lock có nguy cơ tạo vòng chờ tương tự. Vì vậy:
+An advice calling `proceed()` and then `join()` on a Future while holding a lock risks the exact same cycle. Therefore:
 
-- Không giữ mutex qua `Future.get()`/`join()` trừ khi đã chứng minh dependency graph an toàn.
-- Không gọi callback do người dùng đăng ký trong critical section một cách tùy tiện.
-- Nếu trả `CompletableFuture`, “method return” chưa phải task completion; quản lý trạng thái riêng cho completion nếu advice cần.
-- Không `unlock()` `ReentrantLock` từ thread khác: lock có **thread ownership** và cách đó không hợp lệ.
-- `ThreadLocal` context không tự lan sang mọi executor; nếu cần propagation phải có cơ chế chuyên biệt.
-- Nếu cần bounded concurrency, semaphore, queue hoặc executor limits có thể phù hợp hơn mutex giữ xuyên một workflow bất đồng bộ.
+- Never hold a mutex across `Future.get()`/`join()` unless the dependency graph is proven acyclic.
+- Never run user-registered callbacks inside a critical section casually.
+- When returning `CompletableFuture`, "method return" is not task completion; manage completion state separately if advice needs it.
+- Never `unlock()` a `ReentrantLock` from another thread: locks have **thread ownership**, making that invalid.
+- `ThreadLocal` context does not automatically propagate across executors; use dedicated propagation if needed.
+- When bounded concurrency is required, semaphores, queues, or executor limits often fit better than holding a mutex across an entire async workflow.
 
-### 12.1. Cẩn thận với `synchronized` và asynchronous callbacks
+### 12.1. Watch out for `synchronized` and asynchronous callbacks
 
-Mặc dù Java monitors là reentrant trên cùng thread, callback chạy ở một thread khác **không được hưởng reentrancy** của holder. Thực tế bug có thể chỉ xuất hiện khi callback đổi từ synchronous sang asynchronous.
+Although Java monitors are reentrant on the same thread, a callback running on a different thread **does not inherit the holder's reentrancy**. Bugs may stay hidden until a callback switches from synchronous to asynchronous execution.
 
-## 13. Ngoại lệ, timeout, interrupt và bảo toàn hợp đồng
+## 13. Exceptions, timeouts, interrupts, and preserving contracts
 
-### 13.1. Mỗi acquire thành công phải có release tương ứng
+### 13.1. Every successful acquire must have a matching release
 
-Mẫu cơ bản với `ReentrantLock`:
+Basic `ReentrantLock` pattern:
 
 ~~~java
 lock.lock();
@@ -646,9 +646,9 @@ try {
 }
 ~~~
 
-Đây là pseudocode chưa độc lập. Nếu `runProtectedOperation()` return, throw hoặc bị ngắt bởi exception thông thường, `unlock()` vẫn chạy khi Java unwinds scope.
+This is non-standalone pseudocode. If `runProtectedOperation()` returns, throws, or exits via a standard exception, `unlock()` still executes as Java unwinds the scope.
 
-**Không** dùng:
+**Do not** write:
 
 ~~~java
 lock.lock();
@@ -656,11 +656,11 @@ runProtectedOperation();
 lock.unlock();
 ~~~
 
-Nếu operation throw, lock bị giữ lại và có thể làm requests sau chờ mãi.
+If the operation throws, the lock stays held and can stall future requests forever.
 
-### 13.2. Không unlock khi chưa lấy được lock
+### 13.2. Never unlock when acquisition failed
 
-Với `tryLock()`:
+With `tryLock()`:
 
 ~~~java
 boolean acquired = lock.tryLock();
@@ -674,252 +674,252 @@ try {
 }
 ~~~
 
-Đây là pseudocode. Nếu `tryLock` trả false mà vẫn gọi `unlock()`, có thể ném `IllegalMonitorStateException` hoặc làm lỗi luồng xử lý. Nhớ rõ nhánh acquired.
+This is pseudocode. Calling `unlock()` when `tryLock` returned false throws `IllegalMonitorStateException` or corrupts control flow. Always check the `acquired` branch.
 
-### 13.3. Xử lý interrupt đúng ngữ nghĩa
+### 13.3. Handling interrupts with accurate semantics
 
-Các API blocking như `lockInterruptibly()` và `tryLock(timeout, unit)` có thể ném `InterruptedException`. Nếu advice bắt và xử lý mà không ném lại, cần khôi phục interrupt flag khi phù hợp bằng `Thread.currentThread().interrupt()`, để tầng ngoài nhận biết cancellation.
+Blocking APIs like `lockInterruptibly()` and `tryLock(timeout, unit)` can throw `InterruptedException`. If advice catches and handles it without rethrowing, restore the interrupt flag when appropriate using `Thread.currentThread().interrupt()` so outer layers observe cancellation.
 
-Không catch rồi bỏ qua interrupt, tiếp tục chờ vô hạn; có thể làm shutdown bị treo.
+Never catch and swallow interrupts only to keep waiting forever; that can hang shutdown.
 
-### 13.4. Có timeout không có nghĩa an toàn retry
+### 13.4. Having a timeout does not make retries safe
 
-Một timeout chờ lock không cho biết target đã commit từ một attempt trước hay chưa. Khi retry logic và lock coordination cùng tồn tại, phải phân biệt:
+A lock acquisition timeout does not indicate whether the target already committed in an earlier attempt. When retry logic and lock coordination coexist, distinguish:
 
-- **Timeout trước khi vào critical section:** target có thể chưa chạy trên lần thử hiện tại.
-- **Timeout khi đang chờ kết quả operation khác:** effect có thể đã xảy ra.
-- **Timeout sau khi commit nhưng trước ACK:** outcome có thể chưa rõ.
+- **Timeout before entering the critical section:** target may not have run on the current attempt.
+- **Timeout while waiting on another operation's result:** side effects may already have occurred.
+- **Timeout after commit yet before ACK:** outcome may be uncertain.
 
-Idempotency/reconciliation cần được thiết kế tại ranh giới nghiệp vụ, không thể giải quyết chỉ bằng `tryLock(100, MILLISECONDS)`.
+Idempotency/reconciliation must be designed at the business boundary; `tryLock(100, MILLISECONDS)` alone cannot solve it.
 
-## 14. Chẩn đoán deadlock và contention trong JVM
+## 14. Diagnosing deadlocks and contention in the JVM
 
-Khi một hệ thống chậm, đừng chỉ xem CPU. Một chương trình bị deadlock có thể có **CPU thấp**, nhưng requests không tiến triển.
+When a system slows down, do not look only at CPU. A deadlocked program can show **low CPU** while requests make zero progress.
 
-### 14.1. Thread dump và lock owners
+### 14.1. Thread dumps and lock owners
 
-Một thread dump có thể cho biết:
+A thread dump can show:
 
-- Thread ở `BLOCKED` khi chờ intrinsic monitor.
-- Thread đang `WAITING` hoặc `TIMED_WAITING` trên condition, park, Future hoặc synchronizer.
-- Stack traces cho biết advice/target đang nắm hoặc chờ tài nguyên.
-- Ownable synchronizers/monitor ownership khi JVM tooling có dữ liệu.
-- Một vòng chờ locks nếu diagnostic có hỗ trợ phát hiện.
+- Threads in `BLOCKED` waiting on an intrinsic monitor.
+- Threads in `WAITING` or `TIMED_WAITING` on conditions, parks, Futures, or synchronizers.
+- Stack traces showing which advice/target holds or awaits resources.
+- Ownable synchronizers/monitor ownership when JVM tooling provides it.
+- Lock cycles when diagnostics support cycle detection.
 
-**Không kết luận mọi `WAITING` là deadlock.** Một worker có thể chờ queue rỗng theo thiết kế, một Future có thể chưa completed hợp lệ. Cần kết hợp owner, stack traces, tiến triển và thời gian.
+**Never conclude every `WAITING` thread is deadlocked.** A worker may legitimately wait on an empty queue, or a Future may simply still be running. Combine ownership, stack traces, progress, and elapsed time.
 
-### 14.2. `ThreadMXBean` và các giới hạn
+### 14.2. `ThreadMXBean` and its limits
 
-Java `java.lang.management.ThreadMXBean` có các chức năng để phát hiện một số dạng deadlock giữa monitors và ownable synchronizers, ví dụ `findDeadlockedThreads()` trên JVM hỗ trợ. `findMonitorDeadlockedThreads()` tập trung vào deadlock monitor.
+Java's `java.lang.management.ThreadMXBean` provides methods to detect certain deadlocks among monitors and ownable synchronizers, such as `findDeadlockedThreads()` on supporting JVMs. `findMonitorDeadlockedThreads()` focuses on monitor deadlocks.
 
-Nhưng một vòng chờ qua HTTP, DB, message queue hoặc callbacks có thể **không được phát hiện như JVM monitor deadlock**. Không dùng `null` từ một detector làm bằng chứng hệ thống không thể deadlock.
+However, a wait cycle passing through HTTP, DB, message queues, or callbacks **may not be detected as a JVM monitor deadlock**. Never treat a `null` result from a detector as proof that the system cannot deadlock.
 
-### 14.3. Quan sát performance
+### 14.3. Observing performance
 
-Một số tín hiệu:
+Key signals:
 
-- Thread blocked time và số contention events.
-- Lock wait time, hold time và hàng đợi đợi.
-- Throughput theo requests/second.
-- P50, P95, P99 latency của từng API boundary.
-- Số in-flight requests, executor queue, available workers.
-- Tỷ lệ timeouts/acquisition failures và số retries.
-- Độ trễ của sink metrics/audit trong khi advice giữ lock.
-- Contended locks theo target/key và theo pointcut/aspect.
+- Thread blocked time and contention event counts.
+- Lock wait time, hold time, and queue depth.
+- Throughput in requests/second.
+- P50, P95, and P99 latency at each API boundary.
+- In-flight request counts, executor queue size, available workers.
+- Timeout/acquisition failure rates and retry counts.
+- Latency of metrics/audit sinks while advice holds a lock.
+- Contended locks broken down by target/key and by pointcut/aspect.
 
-Java Flight Recorder hoặc profiler có thể giúp quan sát một số sự kiện monitor/park theo khả năng cấu hình. Nếu bật tracing lock mức chi tiết cao trong production, cần đánh giá overhead và tránh log payload nhạy cảm.
+Java Flight Recorder or a profiler can observe monitor/park events when configured. If enabling fine-grained lock tracing in production, assess overhead and avoid logging sensitive payloads.
 
-### 14.4. Ghi nhận ngữ cảnh AOP đúng cách
+### 14.4. Recording AOP context properly
 
-Nếu nghi lock trong advice, log/trace nên có:
+When suspecting a lock inside advice, logs/traces should include:
 
-- Tên aspect/advice hoặc interceptor layer.
-- Join point signature/kind khi hệ thống cung cấp.
-- Định danh invocation không nhạy cảm.
-- Lock identity/lock category không chứa thông tin bí mật.
-- Thời điểm acquire attempt/acquired/released.
-- Đường đi `proceed` hoặc callback đang chờ.
-- Trạng thái timeout, interrupt, exception.
+- Aspect/advice or interceptor layer name.
+- Join point signature/kind when provided by the framework.
+- Non-sensitive invocation identifier.
+- Non-secret lock identity/category.
+- Acquire attempt, acquired, and released timestamps.
+- `proceed` path or awaited callback.
+- Timeout, interrupt, or exception status.
 
-Chỉ ghi “method X slow” thường không đủ để biết thời gian ở **lock wait**, **target** hay **sink I/O**.
+Logging only "method X slow" rarely shows whether time went into **lock wait**, **target**, or **sink I/O**.
 
-## 15. Ước lượng vì sao một khóa global làm tăng latency
+## 15. Estimating why a global lock inflates latency
 
-Giả sử một advice có một khóa dùng chung và **phần giữ khóa trung bình** là `H` giây. Dù target có thể xử lý song song, critical section được phục vụ **tối đa khoảng 1/H lượt mỗi giây** trong mô hình đơn giản lý tưởng, trước khi tính overhead và scheduling.
+Suppose an advice uses a shared lock whose **average hold time** is `H` seconds. Even if the target can scale in parallel, the critical section can serve **at most roughly 1/H operations per second** in an ideal simple model before counting overhead and scheduling.
 
-Ví dụ nếu `H=0,05s` (50 ms), throughput cực đại của **khóa tuần tự** khoảng 20 lượt/s. Nếu một lời gọi giữ lock qua một HTTP request kéo dài 500 ms, các requests đứng sau có thể phải chờ theo đuôi rất dài, dù CPU còn rảnh.
+For example, if `H=0.05s` (50 ms), peak throughput of the **serialized lock** is around 20 calls/s. If one call holds the lock across a 500 ms HTTP request, trailing requests experience long queue delays even when CPU sits idle.
 
-Đây là **ước lượng minh họa**, không phải SLA bảo đảm: contention phụ thuộc arrivals, variability, number of cores, lock implementation và queueing. Tail latency có thể tăng mạnh khi utilization tiến gần capacity; p99 quan trọng hơn chỉ nhìn trung bình.
+This is an **illustrative estimate**, not a guaranteed SLA: contention depends on arrivals, variance, core counts, lock implementation, and queuing. Tail latency spikes sharply as utilization nears capacity; p99 matters far more than averages alone.
 
-**Tối ưu đúng:** giảm **thời gian nắm khóa** và giảm **số bên cần cùng khóa**. Chỉ tăng thread pool có thể làm nhiều threads cùng tranh chấp hơn mà throughput vẫn bị lock giới hạn.
+**Right optimization:** shrink **lock hold time** and reduce **how many parties contend on the same lock**. Merely enlarging a thread pool causes more threads to queue behind a lock-limited bottleneck.
 
-### 15.1. Một shared lock tạo hiệu ứng toàn cục
+### 15.1. One shared lock creates global blast radius
 
-Nếu cùng một metrics aspect bao hàng nghìn methods, một nút chậm có thể làm trễ mọi method không liên quan. Đôi khi người vận hành nhầm đây là DB saturation vì stack traces của nhiều requests nằm trong business methods. Hãy kiểm lock owner và thứ tự advice trước khi tăng connection pool.
+If the same metrics aspect wraps thousands of methods, one slow node stalls completely unrelated methods. Operators sometimes mistake this for DB saturation because many request stack traces appear inside business methods. Inspect lock owners and advice ordering before increasing connection pools.
 
-### 15.2. Số lock nhiều hơn không phải lúc nào cũng tốt
+### 15.2. More locks are not always better
 
-Sharding locks theo keys có thể tăng parallelism, nhưng cũng phức tạp hóa ownership, eviction và multi-lock operations. Một concurrent data structure tốt hoặc thiết kế không chia sẻ state thường đơn giản và an toàn hơn.
+Sharding locks by key can increase parallelism, yet complicates ownership, eviction, and multi-lock operations. A sound concurrent data structure or stateless design is often simpler and safer.
 
-## 16. Lock ordering và transaction/database locks
+## 16. Lock ordering and transaction/database locks
 
-Một lời advice mở database transaction rồi gọi target trong lúc giữ Java mutex có thể tạo thứ tự tài nguyên:
+An advice that opens a database transaction and then invokes the target while holding a Java mutex can create a cross-layer resource order:
 
 ~~~text
 Thread A: Java lock X -> DB row lock Y
 Thread B: DB row lock Y -> callback needs Java lock X
 ~~~
 
-Chương trình có thể deadlock **xuyên qua JVM và database**. `ThreadMXBean` có thể nhìn thấy thread chờ DB client nhưng không tự đọc được DB lock owners để phát hiện chu trình đầy đủ.
+The program can deadlock **across the JVM and database**. `ThreadMXBean` can see a thread waiting on the DB client yet cannot read DB lock owners to detect the full cycle.
 
-Cần:
+You should:
 
-- Định nghĩa thứ tự lấy locks qua Java, DB và resources.
-- Không làm external I/O khi giữ Java mutex nếu có thể.
-- Giữ transactions ngắn và sử dụng isolation phù hợp.
-- Sử dụng DB deadlock detection/timeout theo database cụ thể.
-- Xử lý rollback/retry đúng loại lỗi và idempotency.
-- Không retry toàn bộ thao tác khi timeout mà không rõ commit outcome.
+- Define lock acquisition order across Java, DB, and external resources.
+- Avoid external I/O while holding a Java mutex whenever possible.
+- Keep transactions short with appropriate isolation levels.
+- Enable DB deadlock detection/timeouts per database engine.
+- Handle rollback/retry by error type and idempotency.
+- Never retry an entire operation after timeout without knowing commit outcome.
 
-**Vị trí của transaction advice** và `proceed` có thể thay đổi thời điểm resource được nắm giữ. Điều đó phải nằm trong kiểm thử integration, không chỉ unit test của từng aspect.
+**Placement of transaction advice** relative to `proceed` changes when resources are held. This must be tested in integration tests, not only single-aspect unit tests.
 
-## 17. Test matrix cho khóa trong advice
+## 17. Test matrix for locks in advice
 
-| Ca thử | Điều cần chứng minh |
+| Test case | What to prove |
 | --- | --- |
-| Advice đo metrics, target chạy chậm | Thread khác không bị lock global nếu không cần |
-| Advice giữ lock xuyên `proceed` | Competitor phải chờ hoặc `tryLock` báo busy, như demo |
-| Target throw | Lock release trong `finally`; exception gốc được bảo toàn |
-| Advice before throw | Có cleanup cho resource đã acquire trước lúc before |
-| Advice after throw | Lock vẫn release; caller outcome theo contract |
-| Đường A→B và B→A | Có policy ngăn lock inversion |
-| Hai threads lấy locks theo cùng order | Hoàn tất, không circular wait trong test |
-| Timeout khi lấy lock | Nhánh failure không `unlock` lock chưa sở hữu |
-| Thread bị interrupt | Exit/cancellation theo contract; không giữ lock |
-| Recursion cùng thread | Hold count/reentrancy và state không hỏng |
-| Callback chạy trên thread khác | Không có vòng lock↔Future/condition |
-| Many concurrent requests | P95/p99, throughput và wait time đáp ứng mục tiêu |
-| One slow external sink | Không chặn hàng loạt nghiệp vụ không liên quan |
-| Cache/short-circuit | Không giữ khóa ngoài ý định; target không chạy khi bị chặn |
-| Retry nhiều attempts | Lock hold time không phình theo tất cả attempts nếu không chủ đích |
-| Proxy bypass | Test đúng đường caller, không giả định advice luôn chạy |
-| Class đã woven | Kiểm scope pointcut, advice precedence và join points thật |
-| Shutdown in-flight | Không release resource sai thread hoặc làm treo shutdown |
+| Advice records metrics, target runs slowly | Other threads are not blocked by an unneeded global lock |
+| Advice holds lock across `proceed` | Competitor must wait or `tryLock` reports busy, as in demo |
+| Target throws | Lock released in `finally`; original exception preserved |
+| Before advice throws | Cleanup runs for resources acquired prior to throw |
+| After advice throws | Lock still released; caller outcome matches contract |
+| Paths A→B and B→A | Policy prevents lock inversion |
+| Two threads acquire locks in same order | Both finish with no circular wait in test |
+| Timeout acquiring lock | Failure branch does not `unlock` an unowned lock |
+| Thread interrupted | Exits/cancels per contract without retaining lock |
+| Same-thread recursion | Hold counts/reentrancy and state stay intact |
+| Callback runs on another thread | No lock↔Future/condition cycle |
+| Many concurrent requests | P95/p99, throughput, and wait times meet targets |
+| One slow external sink | Does not stall unrelated business operations |
+| Cache/short-circuit | Lock not held needlessly; target skipped when blocked |
+| Multiple retry attempts | Lock hold time does not span all attempts unintentionally |
+| Proxy bypass | Tests cover real caller paths rather than assuming advice always runs |
+| Woven class | Verifies pointcut scope, advice precedence, and real join points |
+| In-flight shutdown | Does not unlock on wrong thread or hang shutdown |
 
-### 17.1. Phải kiểm concurrency thật
+### 17.1. Real concurrency must be tested
 
-Unit test advice trên một thread có thể chứng minh logic `finally`, nhưng **không chứng minh** không có deadlock khi hai threads lấy khóa theo thứ tự ngược. Dùng latches, barriers hoặc controlled scheduler để ép interleavings cần khảo sát.
+A single-threaded unit test of advice can verify `finally` logic, yet **cannot prove** deadlock freedom when two threads acquire locks in opposite orders. Use latches, barriers, or controlled schedulers to force the interleavings under test.
 
-Không dùng `Thread.sleep(10)` như bằng chứng chắc chắn tạo được tình huống đối đầu. Nếu test tạo real deadlock để kiểm detector, nên cách ly trong process có watchdog/timeout và chẩn đoán rõ, tránh làm treo cả CI suite.
+Never rely on `Thread.sleep(10)` as proof of forcing contention. If a test intentionally constructs a real deadlock to test a detector, isolate it in a process with a watchdog/timeout and clear diagnostics so it never hangs the CI suite.
 
-### 17.2. Assert outcome, không chỉ logs
+### 17.2. Assert outcomes, not just logs
 
-Một test khóa tốt cần xác minh:
+A strong lock test verifies:
 
-- Caller result/exception vẫn đúng.
-- Target thực thi đúng số lần; retry không làm duplicate side effect.
-- Lock được release khi success và exceptional exit.
-- No progress stall sau timeout hoặc cancellation.
-- Những callers không liên quan không bị serialized ngoài ý định.
-- Shared state giữ invariant.
-- Không có long-lived registry/ThreadLocal rò references sau request.
+- Caller result/exception remains accurate.
+- Target executes the expected number of times; retries do not duplicate side effects.
+- Locks are released on both success and exceptional exits.
+- Progress does not stall after timeout or cancellation.
+- Unrelated callers are not unintentionally serialized.
+- Shared state preserves invariants.
+- No long-lived registries/`ThreadLocal` leak references after requests.
 
-## 18. Quy trình review một aspect có khóa
+## 18. Review process for an aspect that uses locks
 
-1. **Tìm tất cả đường acquire:** `synchronized`, `ReentrantLock.lock`, `tryLock`, condition wait, semaphore hoặc locks ẩn trong client.
-2. **Xác định lock identity:** global, per-classloader, per-target, per-key hay per-invocation?
-3. **Vẽ critical section:** từ acquire tới release; đánh dấu `proceed()`, external calls, callbacks, `join/get`, retry.
-4. **Liệt kê state/invariant được bảo vệ:** nếu chỉ một counter, cân nhắc atomic/concurrent primitive.
-5. **Lập đồ thị thứ tự khóa:** locks trong advice, target, DB, event bus và callback.
-6. **Kiểm reentrancy:** method được pointcut chọn có thể gọi lại advice không?
-7. **Kiểm exception path:** mọi acquire thành công có release trong `finally` không?
-8. **Kiểm interrupt/timeout:** nhánh không lấy được lock làm gì? Có làm đổi policy bảo mật/nhất quán không?
-9. **Kiểm async:** có thread khác cần khóa khi caller đang chờ Future không?
-10. **Kiểm scope AOP thật:** pointcut match đúng, proxy/weaver không bypass, precedence phù hợp.
-11. **Đo dưới tải:** contention, tail latency, throughput và wait/hold time.
-12. **Giữ regression tests:** đổi thứ tự aspect hoặc cập nhật agent/interceptor phải chạy lại kịch bản lock inversion.
-13. **Kiểm shutdown:** không dùng unlock sai thread, không block vô hạn khi drain in-flight calls.
-14. **Tài liệu hóa hợp đồng:** lock chỉ bảo vệ tài nguyên nào, chính sách khi busy, số attempts và failure semantics.
+1. **Locate all acquisition points:** `synchronized`, `ReentrantLock.lock`, `tryLock`, condition waits, semaphores, or hidden locks inside clients.
+2. **Identify lock identity:** global, per-classloader, per-target, per-key, or per-invocation?
+3. **Map the critical section:** from acquire to release; mark `proceed()`, external calls, callbacks, `join/get`, and retries.
+4. **List protected state/invariants:** if it is just a counter, consider atomic/concurrent primitives.
+5. **Draw the lock-ordering graph:** locks across advice, target, DB, event buses, and callbacks.
+6. **Check reentrancy:** can a pointcut-matched method re-enter the advice?
+7. **Check exception paths:** does every successful acquire release in `finally`?
+8. **Check interrupts/timeouts:** what does the lock-failure branch do? Does it alter security/consistency policy?
+9. **Check async paths:** does another thread need the lock while the caller awaits a Future?
+10. **Check actual AOP scope:** pointcut matches accurately, no proxy/weaver bypass, proper precedence.
+11. **Measure under load:** contention, tail latency, throughput, and wait/hold times.
+12. **Keep regression tests:** changing aspect ordering or upgrading agents/interceptors must re-run lock-inversion tests.
+13. **Check shutdown:** no cross-thread unlock, no unbounded blocking while draining in-flight calls.
+14. **Document the contract:** exactly which resource the lock guards, busy policy, retry limits, and failure semantics.
 
-## 19. Những sai lầm phổ biến
+## 19. Common mistakes
 
-1. **“Có `finally` thì advice giữ lock qua target an toàn hoàn toàn.”** Sai: vẫn có contention và deadlock do code bên trong.
-2. **“Khóa global chỉ chậm concern metrics.”** Sai: nếu khóa bao `proceed`, mọi target được chọn có thể bị serialized.
-3. **“`ReentrantLock` không thể deadlock.”** Sai: reentrancy chỉ xử lý self-acquisition cùng thread; lock inversion vẫn nguy hiểm.
-4. **“`synchronized` xấu còn `ReentrantLock` luôn nhanh.”** Không có kết luận chung.
-5. **“`tryLock()` thất bại thì cứ coi request success.”** Sai nếu invariant nghiệp vụ chưa được đảm bảo.
-6. **“Timeout bảo đảm operation chưa commit.”** Sai nếu đang chờ outcome từ tài nguyên khác.
-7. **“Thay `lock()` bằng `tryLock()` tự giải quyết mọi vấn đề.”** Không: nhánh busy và retry cần thiết kế.
-8. **“`unlock()` từ callback thread khác được.”** `ReentrantLock` có ownership theo thread; không unlock tùy tiện.
-9. **“Hai aspect khác nhau không thể deadlock với nhau.”** Sai nếu chúng giữ khóa trong nested call graph.
-10. **“Order pointcut không ảnh hưởng khóa.”** Sai: precedence có thể đảo thứ tự A→B thành B→A.
-11. **“Thread WAITING chắc là deadlock.”** Không; có thể là chờ công việc hợp lệ.
-12. **“Detector không thấy deadlock nghĩa là hệ thống an toàn.”** Không nếu vòng chờ qua DB/network/Future.
-13. **“Nhiều threads hơn luôn tăng throughput.”** Không khi một khóa global giới hạn critical section.
-14. **“Lock per-key không thể leak.”** Registry có thể tích lũy hoặc xóa key sai thời điểm.
-15. **“Java lock bảo vệ mọi process.”** Không bảo vệ các JVM khác.
-16. **“Dùng ThreadLocal để lưu lock holder sẽ tự theo async task.”** Không có bảo đảm chung.
-17. **“Một metrics aspect cần field `startedAt` shared.”** Dùng local per invocation thường đúng hơn.
-18. **“Giữ lock qua I/O cho chắc thứ tự event.”** Có thể làm latency rất lớn; cần cơ chế order/delivery phù hợp.
-19. **“Lock timeout và retry không ảnh hưởng business side effects.”** Có thể tạo repeated executions hoặc unknown outcome.
-20. **“Recursion chỉ xảy ra trong target.”** Advice có thể tự gọi method cũng match pointcut, tạo reentrancy.
-21. **“Không bao giờ cần đo lock hold time.”** Chỉ đo target duration có thể bỏ sót delay trong advice.
-22. **“Khóa công bằng luôn tốt hơn.”** Fairness có tradeoff với throughput/scheduling.
-23. **“Mọi AOP engine hỗ trợ cùng loại join point.”** Phụ thuộc proxy/weaver và phạm vi instrumentation.
-24. **“Unit test advice đơn luồng chứng minh deadlock-free.”** Cần concurrency integration tests.
-25. **“Unlock trong finally tạo atomicity cho thao tác.”** Release mutex không phải rollback transaction.
-26. **“Mọi advice chỉ chạy một lần khi có một logical request.”** Retry/recursion/nested join points có thể tạo nhiều entries.
-27. **“Mọi lock contention có thể giải quyết bằng timeouts ngắn.”** Có thể gây lỗi hàng loạt và retry storm.
-28. **“Ghi lỗi lock nên log mọi payload.”** Có nguy cơ lộ dữ liệu nhạy cảm và tăng I/O đúng lúc hệ thống đang nghẽn.
+1. **"Having `finally` makes holding a lock across the target completely safe."** False: contention and deadlocks from inner code still happen.
+2. **"A global lock only slows down the metrics concern."** False: if the lock wraps `proceed`, every matched target can be serialized.
+3. **"`ReentrantLock` cannot deadlock."** False: reentrancy handles only same-thread self-acquisition; lock inversion remains dangerous.
+4. **"`synchronized` is bad and `ReentrantLock` is always faster."** There is no universal rule.
+5. **"If `tryLock()` fails, just treat the request as succeeded."** Wrong if the business invariant was not satisfied.
+6. **"A timeout guarantees the operation did not commit."** False when awaiting outcomes from other resources.
+7. **"Replacing `lock()` with `tryLock()` solves everything."** No: busy and retry paths still require design.
+8. **"`unlock()` can be called from a different callback thread."** `ReentrantLock` has thread ownership; cross-thread unlock is invalid.
+9. **"Two different aspects cannot deadlock with each other."** False when they hold locks across a nested call graph.
+10. **"Pointcut order does not affect locks."** False: precedence can flip A→B into B→A.
+11. **"A `WAITING` thread always means deadlock."** No; it may be legitimately waiting for work.
+12. **"A detector finding no deadlock means the system is safe."** False if wait cycles cross DB/network/Futures.
+13. **"More threads always increase throughput."** Not when a global lock caps the critical section.
+14. **"Per-key locks cannot leak."** Registries can grow unbounded or evict keys at the wrong moment.
+15. **"Java locks protect across all processes."** They do not protect other JVMs.
+16. **"Storing a lock holder in `ThreadLocal` carries it to async tasks."** No general guarantee exists.
+17. **"A metrics aspect needs a shared `startedAt` field."** Per-invocation locals are usually the right choice.
+18. **"Hold locks across I/O to preserve event ordering."** Can inflate latency drastically; use proper ordering/delivery mechanisms.
+19. **"Lock timeouts and retries do not affect business side effects."** Can trigger duplicate executions or unknown outcomes.
+20. **"Recursion happens only inside the target."** Advice itself can call a method matching the pointcut, causing reentrancy.
+21. **"Lock hold time never needs measuring."** Measuring only target duration misses delays inside advice.
+22. **"Fair locks are always better."** Fairness trades off throughput and scheduling.
+23. **"Every AOP engine supports the same join point kinds."** Depends on proxy/weaver and instrumentation scope.
+24. **"A single-threaded advice unit test proves deadlock freedom."** Concurrency integration tests are required.
+25. **"Unlocking in `finally` makes an operation atomic."** Releasing a mutex is not rolling back a transaction.
+26. **"Advice runs only once per logical request."** Retries, recursion, and nested join points can trigger multiple entries.
+27. **"All lock contention can be solved with short timeouts."** Can cause cascading failures and retry storms.
+28. **"Lock error logs should dump full payloads."** Risks leaking sensitive data and adds I/O right when the system is congested.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Vì sao `globalLock.lock(); try { proceed(); } finally { unlock(); }` có thể làm chậm toàn ứng dụng?  
-**Đáp án:** Vì lock bị giữ xuyên suốt target và các advice bên trong, cả khi có I/O chậm hoặc chờ lock khác.
+**Question 1.** Why can `globalLock.lock(); try { proceed(); } finally { unlock(); }` slow down the entire application?  
+**Answer:** Because the lock is held across the target and inner advice, including slow I/O or waiting on other locks.
 
-**Câu 2.** `finally` giải quyết vấn đề gì và không giải quyết vấn đề gì?  
-**Đáp án:** Giúp release lock khi unwinding bình thường, nhưng không rút ngắn critical section hay tự ngăn circular wait.
+**Question 2.** What does `finally` solve and what does it not solve?  
+**Answer:** It ensures the lock is released on normal unwinding, yet neither shortens the critical section nor prevents circular waits.
 
-**Câu 3.** T1 giữ A chờ B, T2 giữ B chờ A. Đây là loại lỗi gì?  
-**Đáp án:** Lock-order inversion tạo circular wait và nguy cơ deadlock.
+**Question 3.** T1 holds A waiting for B; T2 holds B waiting for A. What kind of bug is this?  
+**Answer:** Lock-order inversion creating a circular wait and deadlock risk.
 
-**Câu 4.** Vì sao reentrant lock không đảm bảo deadlock-free?  
-**Đáp án:** Tái nhập chỉ cho cùng thread lấy lại lock nó sở hữu; không ngăn nhiều threads chờ chéo các locks khác nhau.
+**Question 4.** Why doesn't a reentrant lock guarantee deadlock freedom?  
+**Answer:** Reentrancy only lets the same thread re-acquire a lock it already owns; it does not prevent multiple threads from cross-waiting on distinct locks.
 
-**Câu 5.** Trong ví dụ Java, vì sao `INVERSION tryLockFailures=2` không khiến ứng dụng treo?  
-**Đáp án:** Cả hai thread dùng nonblocking `tryLock()` cho lock thứ hai, nhận false rồi release; latches giữ trạng thái ổn định khi thử.
+**Question 5.** In the Java example, why did `INVERSION tryLockFailures=2` not hang the program?  
+**Answer:** Both threads used nonblocking `tryLock()` for the second lock, got `false`, and released; latches kept state aligned during the attempt.
 
-**Câu 6.** Vì sao `ORDERED completed=2`?  
-**Đáp án:** Hai workers lấy các locks theo cùng thứ tự left→right, hoàn tất cả hai calls mà không có inversion trong test.
+**Question 6.** Why `ORDERED completed=2`?  
+**Answer:** Both workers acquired locks in the same left→right order, completing both calls without inversion in the test.
 
-**Câu 7.** Một shared timer aspect có field `start`. Có cần khóa toàn target để đo đúng không?  
-**Đáp án:** Thường không; dùng local start time theo invocation tránh race mà không serialize nghiệp vụ.
+**Question 7.** A shared timer aspect has a `start` field. Must we lock the entire target to measure accurately?  
+**Answer:** Usually no; using a per-invocation local start time avoids races without serializing business calls.
 
-**Câu 8.** Có nên lấy `ReentrantLock` rồi chờ `CompletableFuture.join()` khi callback cần cùng khóa?  
-**Đáp án:** Không; có thể tạo chu trình chờ lock ↔ Future qua các threads.
+**Question 8.** Should you acquire a `ReentrantLock` and wait on `CompletableFuture.join()` when the callback needs the same lock?  
+**Answer:** No; that can create a lock ↔ Future wait cycle across threads.
 
-**Câu 9.** `tryLock` trả false. Có được gọi `unlock` không?  
-**Đáp án:** Không, trừ khi thread đang sở hữu lock từ một acquisition khác có hợp đồng rõ. Thông thường chỉ unlock nếu lần lấy này thành công.
+**Question 9.** `tryLock` returned `false`. Should `unlock` be called?  
+**Answer:** No, unless the thread already owns the lock from an earlier acquisition under an explicit contract. Normally unlock only when this attempt succeeded.
 
-**Câu 10.** `ThreadMXBean.findDeadlockedThreads()` trả null có chứng minh không có deadlock qua DB lock không?  
-**Đáp án:** Không. Nó không thấy đầy đủ mọi tài nguyên ngoài JVM.
+**Question 10.** Does `ThreadMXBean.findDeadlockedThreads()` returning `null` prove there is no deadlock involving DB locks?  
+**Answer:** No. It does not observe all resources outside the JVM.
 
-**Câu 11.** Khi hai pointcuts có thứ tự precedence khác nhau, cần kiểm tra gì thêm ngoài logs?  
-**Đáp án:** Đồ thị lock acquisition, critical section, đường retry/short-circuit, contention và tác dụng phụ nghiệp vụ.
+**Question 11.** When two pointcuts change precedence order, what should be checked besides logs?  
+**Answer:** Lock acquisition graph, critical sections, retry/short-circuit paths, contention, and business side effects.
 
-**Câu 12.** Lock per-key có hai rủi ro đặc trưng nào?  
-**Đáp án:** Registry leak hoặc eviction sai làm hai locks riêng xuất hiện cho cùng key; multi-key operations cũng có thể deadlock khi order không nhất quán.
+**Question 12.** What two characteristic risks do per-key locks carry?  
+**Answer:** Registry leaks or mis-timed eviction causing two separate locks for the same key; multi-key operations can also deadlock under inconsistent ordering.
 
-**Câu 13.** Tại sao throughput không nhất thiết tăng khi mở rộng thread pool?  
-**Đáp án:** Nếu một lock global giới hạn số critical sections hoàn tất mỗi giây, thêm threads chủ yếu tăng số bên xếp hàng.
+**Question 13.** Why doesn't throughput necessarily rise when expanding the thread pool?  
+**Answer:** If a global lock caps critical-section completions per second, extra threads mostly increase queue depth.
 
-**Câu 14.** Kiểm thử nào phù hợp để phát hiện lock inversion mà không làm treo CI?  
-**Đáp án:** Dùng latches/barriers tạo hai locks được giữ đồng thời, thử lock thứ hai bằng nonblocking `tryLock` rồi assert cả hai thất bại và dọn dẹp; bổ sung monitoring và integration tests cho chain thật.
+**Question 14.** What test detects lock inversion without hanging CI?  
+**Answer:** Use latches/barriers so two locks are held concurrently, attempt the second lock via nonblocking `tryLock`, assert both fail and clean up; complement with monitoring and integration tests on real chains.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Một khóa đặt trong advice có phạm vi ảnh hưởng rộng hơn vẻ ngoài của nó**, vì aspect có thể áp lên nhiều methods/targets và `proceed()` có thể chạy toàn bộ nghiệp vụ cùng những concerns khác. Giữ khóa quá rộng làm tăng contention, giảm throughput, tăng tail latency và mở đường cho deadlock qua lock-order inversion, callbacks, Future hoặc tài nguyên bên ngoài JVM.
+**A lock placed in advice has a far wider blast radius than it appears**, because an aspect can apply to many methods/targets and `proceed()` can run arbitrary business logic alongside other concerns. Holding locks too broadly increases contention, lowers throughput, inflates tail latency, and opens paths to deadlock via lock-order inversion, callbacks, Futures, or resources outside the JVM.
 
-Hướng tiếp cận an toàn là **định nghĩa state/invariant thực sự cần bảo vệ**, dùng **scope khóa ngắn nhất đúng hợp đồng**, tránh giữ lock qua I/O hay gọi code không kiểm soát, thống nhất thứ tự lấy nhiều locks, release trong `finally`, và xử lý timeout/interrupt một cách có chủ đích. Ưu tiên local state per invocation, concurrent counters hoặc thiết kế ownership phù hợp thay vì dùng mutex toàn cục để che race của một field shared.
+The safe approach is to **identify the exact state/invariant needing protection**, use the **shortest contractually valid lock scope**, avoid holding locks across I/O or uncontrolled calls, enforce consistent multi-lock ordering, release in `finally`, and handle timeouts/interrupts deliberately. Prefer per-invocation local state, concurrent counters, or clean ownership designs over slapping a global mutex around a shared field race.
 
-Sau cùng, phải **kiểm thử trên đường AOP thực tế**: đúng proxy/weaving coverage, đúng precedence, concurrency interleavings và failure paths. Một test chạy đơn luồng có thể chứng minh logic advice nhưng không chứng minh deadlock-free hoặc throughput đủ tốt. Kết hợp kiểm thử hữu hạn có điều khiển với thread dumps, lock wait/hold metrics và benchmarks dưới tải đại diện để tránh biến một concern bổ sung thành nút thắt cổ chai của hệ thống.
+Finally, **test along real AOP paths**: verify proxy/weaving coverage, precedence, concurrency interleavings, and failure paths. A single-threaded test can verify advice logic, yet cannot prove deadlock freedom or adequate throughput. Combine bounded, controlled concurrency tests with thread dumps, lock wait/hold metrics, and representative load benchmarks to keep cross-cutting concerns from becoming system bottlenecks.

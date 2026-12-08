@@ -1,10 +1,10 @@
-# Vòng đời engine
+# Engine Lifecycle
 
-Khi một ứng dụng tích hợp một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), engine là thành phần biến định nghĩa của ngôn ngữ thành hành vi có thể thực thi. Tùy loại DSL, engine có thể parse và đánh giá biểu thức, áp dụng rule, điều phối workflow, kiểm tra schema, thực hiện truy vấn hoặc sinh kết quả. Engine thường phải được khởi tạo cùng ứng dụng, nạp cấu hình và module, chuẩn bị definition, phục vụ nhiều lần thực thi, quản lý tài nguyên và kết thúc an toàn khi ứng dụng dừng.
+When an application integrates a Domain-Specific Language (DSL), the engine is the component that turns language definitions into executable behavior. Depending on the type of DSL, the engine may parse and evaluate expressions, apply rules, orchestrate workflows, validate schemas, execute queries, or generate output. The engine typically must be initialized alongside the application, load configurations and modules, prepare definitions, serve multiple executions, manage resources, and terminate safely when the application stops.
 
-**Vòng đời engine** (*engine lifecycle*) mô tả các giai đoạn từ lúc tạo engine đến khi engine được đóng, cùng những trạng thái, trách nhiệm và điều kiện chuyển tiếp trong từng giai đoạn. Vòng đời có thể gồm bootstrap, cấu hình, nạp language/module/plugin, compile hoặc validate definition, publish/deploy, start, execute, pause hoặc reload, drain và shutdown. Mỗi giai đoạn cần xác định tài nguyên được sở hữu, lỗi được xử lý ra sao, trạng thái nào được phép chuyển tiếp và ứng dụng có thể gọi API nào.
+**Engine lifecycle** describes the phases from creating the engine to closing it, along with the states, responsibilities, and transition conditions in each phase. The lifecycle may include bootstrap, configuration, loading languages/modules/plugins, compiling or validating definitions, publishing/deploying, starting, executing, pausing or reloading, draining, and shutting down. Each phase must define owned resources, error handling, permitted state transitions, and which APIs the application may call.
 
-Ví dụ một ứng dụng Java nhúng DSL workflow có thể thực hiện:
+For example, a Java application embedding a workflow DSL might do:
 
 ~~~java
 EngineConfig config = EngineConfig.builder()
@@ -23,75 +23,75 @@ try (WorkflowEngine engine = WorkflowEngine.create(config)) {
 }
 ~~~
 
-Đây là API minh họa. Một engine thực tế có thể dùng dependency injection, service container, asynchronous API hoặc runtime phân tán. Điều quan trọng là ứng dụng hiểu rõ thời điểm engine sẵn sàng, definition nào đã được nạp, instance nào đang chạy, ai sở hữu tài nguyên và cách dừng mà không làm mất công việc đang xử lý.
+This is an illustrative API. A real engine may use dependency injection, a service container, asynchronous APIs, or a distributed runtime. What matters is that the application clearly understands when the engine is ready, which definitions are loaded, which instances are running, who owns the resources, and how to stop without losing in-progress work.
 
-Vòng đời engine không đồng nghĩa với vòng đời của một process instance. Engine có thể tồn tại nhiều ngày và phục vụ hàng nghìn instance; mỗi instance có thể hoàn thành trong vài mili giây hoặc chờ external event nhiều giờ. Engine lifecycle quản lý runtime service và tài nguyên dùng chung, còn instance lifecycle quản lý một lần thực thi cụ thể. Phân biệt hai cấp này giúp thiết kế tích hợp, shutdown, scaling và recovery chính xác.
+The engine lifecycle is not synonymous with the lifecycle of a process instance. An engine can live for days and serve thousands of instances; each instance may finish in milliseconds or wait for external events for hours. The engine lifecycle manages the runtime service and shared resources, whereas the instance lifecycle manages a specific execution. Distinguishing these two levels enables accurate design of integration, shutdown, scaling, and recovery.
 
-## 1. Engine là gì trong kiến trúc tích hợp DSL?
+## 1. What is an Engine in a DSL Integration Architecture?
 
-Engine là runtime component hiểu semantics của một DSL và cung cấp các thao tác để ứng dụng sử dụng language đó. Engine có thể chạy trong cùng process với ứng dụng hoặc hoạt động như một service riêng.
+An engine is the runtime component that understands the semantics of a DSL and provides operations for the application to use that language. The engine can run in the same process as the application or operate as a separate service.
 
-Một engine thường chịu trách nhiệm:
+An engine is typically responsible for:
 
-- Nạp language definition, schema, rule set, workflow hoặc module.
-- Kiểm tra cú pháp, type, reference và constraint.
-- Compile hoặc chuẩn bị definition thành dạng có thể thực thi.
-- Cung cấp runtime context và API để bắt đầu execution.
-- Điều phối task, đánh giá rule hoặc chạy interpreter.
-- Quản lý cache, worker, scheduler, connection và resource.
-- Ghi nhận execution state, event, diagnostic và metric.
-- Hỗ trợ reload, version pinning, pause, resume và recovery nếu được thiết kế.
-- Giải phóng tài nguyên khi đóng.
+- Loading language definitions, schemas, rule sets, workflows, or modules.
+- Checking syntax, types, references, and constraints.
+- Compiling or preparing definitions into an executable form.
+- Providing a runtime context and APIs to start execution.
+- Orchestrating tasks, evaluating rules, or running an interpreter.
+- Managing caches, workers, schedulers, connections, and resources.
+- Recording execution state, events, diagnostics, and metrics.
+- Supporting reload, version pinning, pause, resume, and recovery if designed to do so.
+- Releasing resources upon closing.
 
-### Engine và DSL definition
+### Engine and DSL Definition
 
-DSL definition là mô tả logic hoặc cấu trúc. Engine là thành phần diễn giải hoặc thực thi mô tả đó. Definition có thể tồn tại trong file, database, registry hoặc artifact đã build.
+A DSL definition is a description of logic or structure. The engine is the component that interprets or executes that description. Definitions may reside in files, databases, registries, or built artifacts.
 
-### Engine và application
+### Engine and Application
 
-Application là hệ thống host cung cấp authentication, API, persistence, domain service và giao diện. Engine thường được ứng dụng gọi như một capability. Nó không nhất thiết sở hữu toàn bộ business data hoặc quyết định mọi vấn đề về transaction.
+The application is the host system providing authentication, APIs, persistence, domain services, and user interfaces. The engine is typically invoked by the application as a capability. It does not necessarily own all business data or decide every transaction concern.
 
-### Engine và runtime instance
+### Engine and Runtime Instances
 
-Một engine có thể phục vụ nhiều execution context. Ví dụ workflow engine tạo process instance; rule engine tạo decision execution; expression engine tạo evaluation session. Mỗi execution có input, context, state và kết quả riêng.
+One engine can serve multiple execution contexts. For instance, a workflow engine creates process instances; a rule engine creates decision executions; an expression engine creates evaluation sessions. Each execution has its own input, context, state, and result.
 
-### Engine và compiler
+### Engine and Compiler
 
-Compiler biến source DSL thành intermediate representation hoặc executable artifact. Engine có thể chứa compiler hoặc sử dụng compiler ở giai đoạn build/deploy. Không phải engine nào cũng compile; interpreter có thể đánh giá definition trực tiếp. Vòng đời cần mô tả rõ compilation diễn ra khi build, khi startup hay khi request đến.
+A compiler transforms DSL source into an intermediate representation or executable artifact. The engine may contain the compiler or use a compiler during build/deploy phases. Not every engine compiles; an interpreter can evaluate definitions directly. The lifecycle must specify whether compilation happens at build time, startup, or when a request arrives.
 
-## 2. Các mô hình triển khai engine
+## 2. Engine Deployment Models
 
-Có nhiều cách đặt engine trong hệ thống. Lựa chọn ảnh hưởng đến latency, isolation, scaling, deployment và ownership.
+There are multiple ways to place an engine in a system. The choice impacts latency, isolation, scaling, deployment, and ownership.
 
-| Mô hình | Đặc điểm | Phù hợp khi |
+| Model | Characteristics | Suitable when |
 |---|---|---|
-| Embedded engine | Engine chạy trong process của ứng dụng. | Cần latency thấp và tích hợp trực tiếp với object/service. |
-| In-process shared engine | Một engine instance được nhiều component trong ứng dụng dùng chung. | Definition và runtime resource có thể chia sẻ an toàn. |
-| Per-tenant engine | Mỗi tenant có engine hoặc runtime partition riêng. | Cần isolation hoặc cấu hình khác biệt mạnh. |
-| Sidecar | Engine chạy cạnh ứng dụng trong container/pod riêng. | Muốn tách process nhưng giữ giao tiếp gần. |
-| Remote engine service | Engine chạy như service độc lập qua API/message. | Cần scale, deploy và vận hành độc lập. |
-| Build-time engine | Compile DSL thành artifact trước khi ứng dụng chạy. | Cần validation sớm và giảm runtime compilation. |
-| Hybrid | Compile trước, runtime engine thực thi artifact và quản lý state. | Cần kết hợp hiệu năng và tính linh hoạt. |
+| Embedded engine | Engine runs inside the application process. | Low latency and direct integration with objects/services are needed. |
+| In-process shared engine | One engine instance is shared by multiple components in the application. | Definitions and runtime resources can be safely shared. |
+| Per-tenant engine | Each tenant has its own engine or runtime partition. | Strong isolation or heavily customized configuration is needed. |
+| Sidecar | Engine runs alongside the application in a separate container/pod. | Process separation is desired while keeping communication close. |
+| Remote engine service | Engine runs as an independent service via APIs/messages. | Independent scaling, deployment, and operations are needed. |
+| Build-time engine | Compiles DSL into artifacts before the application runs. | Early validation and reduced runtime compilation are needed. |
+| Hybrid | Pre-compiles ahead of time; runtime engine executes artifacts and manages state. | Both performance and flexibility are needed. |
 
-### Embedded engine
+### Embedded Engine
 
-Embedded engine giúp gọi trực tiếp bằng method API, chia sẻ transaction hoặc domain object khi framework hỗ trợ. Tuy nhiên, engine có thể ảnh hưởng memory, thread và shutdown của ứng dụng. Lỗi hoặc memory leak trong engine cũng nằm cùng process boundary.
+An embedded engine allows direct method API calls and sharing of transactions or domain objects when supported by the framework. However, the engine can impact application memory, threads, and shutdown. Errors or memory leaks in the engine also sit within the same process boundary.
 
-### Remote engine
+### Remote Engine
 
-Remote engine tạo ranh giới dịch vụ rõ hơn. Application gửi command hoặc request và nhận result/event. Đổi lại cần xử lý network failure, timeout, authentication, serialization, retry và distributed tracing.
+A remote engine establishes a clearer service boundary. The application sends commands or requests and receives results/events. In return, you must handle network failures, timeouts, authentication, serialization, retries, and distributed tracing.
 
-### Build-time và runtime
+### Build-Time vs. Runtime
 
-Một số DSL có thể được compile trong CI thành artifact đã kiểm tra. Runtime chỉ load artifact đã publish. Cách này giảm chi phí compile khi startup và tránh để source DSL chưa tin cậy đi thẳng vào production. Một số use case vẫn cần dynamic definition và runtime compilation, nhưng cần kiểm soát rõ quyền và giới hạn.
+Some DSLs can be compiled in CI into verified artifacts. The runtime only loads published artifacts. This reduces startup compilation costs and prevents untrusted DSL source from going straight to production. Some use cases still require dynamic definitions and runtime compilation, but they need explicit permission checks and limits.
 
-### Không có một mô hình phù hợp cho mọi DSL
+### No Single Model Fits Every DSL
 
-Expression evaluator đơn giản có thể nhúng trong ứng dụng; workflow engine có persistence và scheduler lớn có thể phù hợp chạy như service; schema validator có thể được sinh thành code và chạy ngay tại API boundary. Nên chọn theo yêu cầu lifecycle, isolation, availability và scale.
+A simple expression evaluator can be embedded in the application; a workflow engine with heavy persistence and schedulers may fit better as a service; a schema validator can be generated as code and run directly at the API boundary. Choose based on lifecycle, isolation, availability, and scaling requirements.
 
-## 3. Vòng đời tổng thể
+## 3. Overall Lifecycle
 
-Một vòng đời engine tổng quát có thể được mô tả như sau:
+A general engine lifecycle can be described as follows:
 
 ~~~mermaid
 stateDiagram-v2
@@ -115,54 +115,54 @@ stateDiagram-v2
     TERMINATED --> [*]
 ~~~
 
-Các trạng thái có thể khác nhau theo implementation, nhưng cần xác định ý nghĩa và API hợp lệ ở từng trạng thái.
+States may vary by implementation, but the meaning and valid APIs in each state must be defined.
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| NEW | Object engine được tạo nhưng chưa khởi tạo. |
-| INITIALIZING | Đang chuẩn bị dependency và resource cơ bản. |
-| CONFIGURED | Cấu hình đã được kiểm tra và chấp nhận. |
-| LOADING | Đang nạp definition, module, plugin hoặc artifact. |
-| READY | Engine đã chuẩn bị xong nhưng chưa nhận execution mới. |
-| STARTING | Đang bật worker, scheduler, listener hoặc service. |
-| RUNNING | Engine sẵn sàng phục vụ operation. |
-| RELOADING | Đang thay đổi cấu hình hoặc definition theo policy. |
-| DRAINING | Ngừng nhận công việc mới và chờ công việc đang chạy. |
-| STOPPING | Đang đóng worker và giải phóng resource. |
-| TERMINATED | Engine đã đóng và không thể sử dụng lại. |
-| FAILED | Một lỗi lifecycle khiến engine không thể tiếp tục hoạt động bình thường. |
+| NEW | Engine object created, not yet initialized. |
+| INITIALIZING | Preparing dependencies and foundational resources. |
+| CONFIGURED | Configuration validated and accepted. |
+| LOADING | Loading definitions, modules, plugins, or artifacts. |
+| READY | Engine finished preparing, not yet accepting new executions. |
+| STARTING | Starting workers, schedulers, listeners, or services. |
+| RUNNING | Engine is ready to serve operations. |
+| RELOADING | Changing configuration or definitions according to policy. |
+| DRAINING | Stopped accepting new work and waiting for running work. |
+| STOPPING | Shutting down workers and releasing resources. |
+| TERMINATED | Engine closed and cannot be reused. |
+| FAILED | A lifecycle error prevents the engine from operating normally. |
 
-### Trạng thái engine khác trạng thái instance
+### Engine State Differs from Instance State
 
-Engine RUNNING có thể phục vụ instance đang WAITING, RUNNING, COMPLETED hoặc FAILED. Engine DRAINING có thể còn instance chạy nhưng không nhận instance mới. Không nên gộp các trạng thái này thành một cờ active.
+A `RUNNING` engine may serve instances that are `WAITING`, `RUNNING`, `COMPLETED`, or `FAILED`. A `DRAINING` engine may still have running instances while rejecting new ones. These states should not be collapsed into a single `active` flag.
 
-### Terminal state
+### Terminal State
 
-TERMINATED thường là trạng thái cuối. Nếu cần tạo engine mới, ứng dụng nên tạo instance engine mới thay vì tái sử dụng object đã đóng, trừ khi API công bố rõ khả năng restart.
+`TERMINATED` is typically a final state. If a new engine is needed, the application should create a new engine instance rather than reusing a closed object, unless the API explicitly documents restartability.
 
-### Failed initialization
+### Failed Initialization
 
-Nếu initialization thất bại giữa chừng, engine cần rollback những resource đã tạo. Một engine ở FAILED không nên trả về như thể đã sẵn sàng.
+If initialization fails midway, the engine must roll back resources already created. An engine in `FAILED` must not be returned as though it were ready.
 
-## 4. Bootstrap và khởi tạo
+## 4. Bootstrap and Initialization
 
-Bootstrap là giai đoạn ứng dụng tạo engine và cung cấp các dependency cần thiết.
+Bootstrap is the phase in which the application creates the engine and supplies the required dependencies.
 
-Các công việc thường gồm:
+Typical tasks include:
 
-1. Đọc cấu hình ứng dụng hoặc environment.
-2. Tạo engine builder/factory.
-3. Kiểm tra phiên bản runtime và compatibility.
-4. Chuẩn bị classloader hoặc module resolver.
-5. Khởi tạo dependency injection và service registry.
-6. Tạo cache, executor, scheduler hoặc connection provider nếu engine sở hữu chúng.
-7. Nạp secret/config reference cần thiết.
-8. Đăng ký listener, metrics và tracing integration.
-9. Chuyển engine sang trạng thái configured/ready theo lifecycle contract.
+1. Reading application or environment configuration.
+2. Creating the engine builder/factory.
+3. Checking runtime version and compatibility.
+4. Preparing classloaders or module resolvers.
+5. Initializing dependency injection and service registries.
+6. Creating caches, executors, schedulers, or connection providers if owned by the engine.
+7. Loading required secret/config references.
+8. Registering listeners, metrics, and tracing integrations.
+9. Transitioning the engine to configured/ready according to the lifecycle contract.
 
-### Factory và builder
+### Factory and Builder
 
-Factory hoặc builder giúp gom các lựa chọn cấu hình và xác thực trước khi tạo engine.
+A factory or builder groups configuration choices and validates them before creating the engine.
 
 ~~~java
 EngineConfig config = EngineConfig.builder()
@@ -175,454 +175,454 @@ EngineConfig config = EngineConfig.builder()
 RuleEngine engine = RuleEngine.create(config);
 ~~~
 
-API trên minh họa. Builder nên trả lỗi cấu hình có cấu trúc, ví dụ worker count âm hoặc definition source thiếu, thay vì để lỗi xuất hiện ngẫu nhiên trong lần execution đầu tiên.
+The API above is illustrative. The builder should return structured configuration errors, such as a negative worker count or missing definition source, rather than letting errors surface randomly during the first execution.
 
-### Constructor có nên làm toàn bộ startup?
+### Should Constructors Perform All Startup Work?
 
-Constructor nên tạo object ở trạng thái dễ hiểu. Nếu khởi tạo cần I/O, network hoặc load nhiều artifact, một factory hoặc lifecycle method tường minh thường giúp xử lý lỗi và quan sát startup tốt hơn.
+Constructors should leave objects in an easy-to-understand state. If initialization requires I/O, networking, or loading many artifacts, an explicit factory or lifecycle method usually makes error handling and startup observation cleaner.
 
-### Idempotent initialization
+### Idempotent Initialization
 
-Nếu framework có thể gọi lifecycle callback nhiều lần, initialization cần được bảo vệ để không tạo hai scheduler, hai listener hoặc hai connection pool. Có thể dùng state transition có đồng bộ và kiểm tra trạng thái trước khi thực hiện.
+If a framework might invoke lifecycle callbacks multiple times, initialization must be guarded so it does not create duplicate schedulers, listeners, or connection pools. Synchronized state transitions and state checks before execution can prevent this.
 
-### Partial initialization cleanup
+### Partial Initialization Cleanup
 
-Nếu bước thứ tư thất bại sau khi đã tạo executor và cache, engine cần đóng những resource đã tạo. Cleanup phải chạy theo thứ tự ngược với thứ tự acquisition khi dependency yêu cầu.
+If the fourth step fails after creating an executor and cache, the engine must close the already created resources. Cleanup should run in reverse order of acquisition when dependencies require it.
 
-## 5. Cấu hình engine
+## 5. Engine Configuration
 
-Engine config xác định cách engine hoạt động trong môi trường cụ thể.
+Engine config defines how the engine operates in a specific environment.
 
-Các nhóm cấu hình thường gặp:
+Common configuration groups:
 
-- Engine identity và environment.
-- Nguồn definition và registry.
-- Worker count, queue size và concurrency limit.
-- Timeout, retry và backoff policy.
-- Cache size, TTL và invalidation policy.
-- Persistence provider và transaction boundary.
-- Classloader/module/plugin policy.
-- Security principal và authorization provider.
-- Metrics, logging và tracing.
-- Shutdown timeout và drain behavior.
-- Resource quotas và tenant isolation.
+- Engine identity and environment.
+- Definition sources and registries.
+- Worker count, queue size, and concurrency limits.
+- Timeout, retry, and backoff policies.
+- Cache size, TTL, and invalidation policies.
+- Persistence providers and transaction boundaries.
+- Classloader/module/plugin policies.
+- Security principals and authorization providers.
+- Metrics, logging, and tracing.
+- Shutdown timeout and drain behavior.
+- Resource quotas and tenant isolation.
 
-### Phân biệt config tĩnh và config động
+### Distinguishing Static and Dynamic Config
 
-Config tĩnh thường chỉ đọc lúc startup, ví dụ thread pool topology hoặc storage provider. Config động có thể reload khi engine đang chạy, ví dụ một số threshold hoặc feature flag. Mỗi field cần được phân loại rõ.
+Static config is typically read only at startup, such as thread pool topology or storage providers. Dynamic config can be reloaded while the engine is running, such as certain thresholds or feature flags. Every field should be clearly classified.
 
-### Validation cấu hình
+### Configuration Validation
 
-Kiểm tra kiểu, miền giá trị, dependency và xung đột. Ví dụ maxConcurrentExecutions không thể nhỏ hơn 1; retry max attempts phải hợp lệ; timeout cần đơn vị; definition source phải có quyền đọc.
+Check types, value ranges, dependencies, and conflicts. For example, `maxConcurrentExecutions` cannot be less than 1; retry max attempts must be valid; timeouts require units; definition sources must be readable.
 
 ### Defaults
 
-Default giúp giảm boilerplate nhưng cần được ghi rõ. Một thay đổi default giữa các phiên bản engine có thể làm runtime behavior đổi dù ứng dụng không sửa config.
+Defaults reduce boilerplate but must be documented. A change in a default between engine versions can alter runtime behavior even if the application has not modified its config.
 
-### Externalized configuration
+### Externalized Configuration
 
-Không hard-code credential hoặc endpoint nhạy cảm. Dùng secret manager/config provider, và chỉ giữ secret trong memory trong thời gian cần thiết.
+Do not hardcode credentials or sensitive endpoints. Use a secret manager or config provider, and retain secrets in memory only as long as necessary.
 
-### Configuration snapshot
+### Configuration Snapshots
 
-Ghi config version hoặc fingerprint đã được áp dụng để có thể giải thích engine chạy với cấu hình nào. Không log secret trong snapshot.
+Record the applied config version or fingerprint so you can explain which configuration the engine ran with. Do not log secrets in snapshots.
 
-## 6. Nạp language, module, plugin và extension
+## 6. Loading Languages, Modules, Plugins, and Extensions
 
-Engine có thể cần nạp các thành phần mở rộng trước khi dùng DSL.
+The engine may need to load extension components before using the DSL.
 
-Ví dụ module có thể cung cấp:
-- Grammar/parser hoặc schema definition.
-- Type và function.
-- Rule/action implementation.
-- Workflow task handler.
-- Serializer/deserializer.
-- Custom validator.
-- Plugin tích hợp database hoặc message broker.
+For example, modules can provide:
+- Grammars/parsers or schema definitions.
+- Types and functions.
+- Rule/action implementations.
+- Workflow task handlers.
+- Serializers/deserializers.
+- Custom validators.
+- Plugins integrating databases or message brokers.
 
-### Module registry
+### Module Registry
 
-Registry ánh xạ module identity/version đến artifact hoặc implementation. Resolver cần xác định dependency và thứ tự nạp.
+The registry maps module identity/version to artifacts or implementations. The resolver must determine dependencies and load order.
 
-### Dependency graph
+### Dependency Graph
 
-Nếu module A phụ thuộc B, B phải được resolve trước khi A được khởi tạo. Resolver cần phát hiện missing dependency, version conflict và cycle không được hỗ trợ.
+If module A depends on B, B must be resolved before A is initialized. The resolver must detect missing dependencies, version conflicts, and unsupported cycles.
 
-### Plugin lifecycle
+### Plugin Lifecycle
 
-Plugin có thể có các hook initialize, start, stop hoặc close. Engine phải định nghĩa plugin được khởi tạo theo thứ tự nào, plugin nào phụ thuộc plugin nào và xử lý ra sao nếu một plugin lỗi.
+Plugins may have `initialize`, `start`, `stop`, or `close` hooks. The engine must define the order in which plugins are initialized, which plugins depend on which, and how to handle a plugin failure.
 
-### Classloader isolation
+### Classloader Isolation
 
-Trong môi trường Java, classloader riêng có thể giúp cô lập version dependency hoặc unload plugin. Nhưng classloader leak có thể xảy ra nếu thread, static reference hoặc listener vẫn giữ class từ plugin sau khi unload.
+In Java environments, separate classloaders can help isolate dependency versions or unload plugins. However, classloader leaks can occur if threads, static references, or listeners retain classes from a plugin after unloading.
 
-### Extension point
+### Extension Points
 
-Nên công bố extension API ổn định. Plugin không nên phụ thuộc vào internal class hoặc lifecycle implementation không được hỗ trợ vì nâng cấp engine có thể làm hỏng tích hợp.
+Stable extension APIs should be published. Plugins should not depend on internal classes or unsupported lifecycle implementations, as engine upgrades could break integrations.
 
-### Trust boundary
+### Trust Boundary
 
-Plugin là code thực thi trong process nếu embedded. Chỉ nạp artifact được tin cậy, có provenance và quyền phù hợp. Một file DSL dữ liệu không giống một plugin chứa code tùy ý.
+Plugins execute code in-process if embedded. Only load trusted artifacts with provenance and appropriate permissions. A DSL data file is not the same as a plugin containing arbitrary code.
 
-## 7. Nạp và kiểm tra definition DSL
+## 7. Loading and Validating DSL Definitions
 
-Sau khi engine có language/runtime module, nó có thể nạp definition.
+Once the engine has its language/runtime modules, it can load definitions.
 
-Definition có thể đến từ:
-- File trong package hoặc repository.
-- Database hoặc configuration store.
-- Schema/rule registry.
-- Artifact được build trong CI.
-- API quản trị có xác thực.
-- Một source provider do ứng dụng triển khai.
+Definitions can come from:
+- Files in a package or repository.
+- Databases or configuration stores.
+- Schema/rule registries.
+- Artifacts built in CI.
+- Authenticated administration APIs.
+- A source provider implemented by the application.
 
-### Parse
+### Parsing
 
-Parser chuyển source text thành syntax tree hoặc model. Nếu DSL là projectional/model-based, bước load có thể deserialize model thay vì parse văn bản.
+The parser converts source text into a syntax tree or model. If the DSL is projectional/model-based, loading may deserialize a model rather than parsing text.
 
-### Name resolution
+### Name Resolution
 
-Resolver tìm type, function, symbol, import và reference. Cần pin dependency để cùng definition không resolve thành nội dung khác giữa hai lần chạy.
+The resolver locates types, functions, symbols, imports, and references. Dependencies must be pinned so the same definition does not resolve to different contents across two runs.
 
-### Type checking
+### Type Checking
 
-Type checker kiểm tra biểu thức và quan hệ dữ liệu. Ví dụ phép cộng cần operand tương thích; action cần đúng argument type.
+The type checker validates expressions and data relationships. For instance, addition requires compatible operands; actions require matching argument types.
 
-### Semantic validation
+### Semantic Validation
 
-Một definition có thể đúng cú pháp nhưng sai semantics: workflow không có terminal path, rule priority mâu thuẫn, schema reference không resolve hoặc action không được phép dùng trong context.
+A definition can be syntactically valid yet semantically broken: a workflow with no terminal path, conflicting rule priorities, unresolved schema references, or an action disallowed in a context.
 
-### Static analysis
+### Static Analysis
 
-Engine/tooling có thể phát hiện unreachable step, unused variable, circular dependency, rule overlap hoặc function call không an toàn.
+The engine or tooling can detect unreachable steps, unused variables, circular dependencies, overlapping rules, or unsafe function calls.
 
 ### Diagnostics
 
-Diagnostic nên có code, severity, source location và message. Không nên chỉ trả một exception chung khiến người author không biết sửa ở đâu.
+Diagnostics should carry a code, severity, source location, and message. Avoid throwing a single generic exception that leaves the author unsure where to fix the issue.
 
-### Không đưa definition lỗi vào active registry
+### Keep Broken Definitions Out of the Active Registry
 
-Definition chỉ nên được publish/activate sau khi parse, resolve và validate đạt policy. Có thể giữ version lỗi ở trạng thái draft để người author sửa, nhưng runtime không nên chọn nó làm active version.
+Definitions should only be published/activated after parsing, resolution, and validation meet policy. Broken versions can remain in draft status for authors to fix, while the runtime must not select them as the active version.
 
-## 8. Compile, prepare và cache executable artifact
+## 8. Compiling, Preparing, and Caching Executable Artifacts
 
-Sau khi definition hợp lệ, engine có thể chuẩn bị dạng thực thi.
+Once a definition is valid, the engine can prepare its executable form.
 
-Các lựa chọn:
-- Interpreter chạy AST/model trực tiếp.
-- Compile sang bytecode hoặc JVM class.
-- Compile sang intermediate representation.
-- Tạo execution plan.
-- Precompute dependency graph hoặc index.
-- Sinh validator hoặc code adapter.
-- Tối ưu expression và rule network.
+Options:
+- An interpreter running the AST/model directly.
+- Compiling to bytecode or JVM classes.
+- Compiling to an intermediate representation.
+- Building an execution plan.
+- Precomputing dependency graphs or indexes.
+- Generating validators or code adapters.
+- Optimizing expressions and rule networks.
 
-### Compile time và startup time
+### Compile Time vs. Startup Time
 
-Compile có thể diễn ra trong build pipeline, khi engine startup hoặc lúc definition được publish. Compile-time artifact giảm latency request nhưng cần compatibility giữa compiler và runtime.
+Compilation can occur in the build pipeline, at engine startup, or when a definition is published. Compile-time artifacts reduce request latency but require compatibility between compiler and runtime.
 
-### Prepared definition
+### Prepared Definitions
 
-Engine có thể giữ một immutable prepared definition trong registry. Execution mới lấy reference đến version đó, giúp không phải parse/compile mỗi lần.
+The engine can hold an immutable prepared definition in the registry. New executions obtain a reference to that version, avoiding repeated parsing and compilation.
 
-### Cache key
+### Cache Keys
 
-Cache key nên bao gồm definition identity/version, compiler version, language version, dependency fingerprint và config ảnh hưởng semantics. Nếu thiếu một thành phần, engine có thể dùng nhầm artifact cũ.
+Cache keys should include definition identity/version, compiler version, language version, dependency fingerprints, and config affecting semantics. Omitting a component can cause the engine to accidentally reuse an outdated artifact.
 
-### Cache invalidation
+### Cache Invalidation
 
-Khi definition mới được publish, cache của version cũ không nhất thiết bị xóa ngay nếu instance đang chạy vẫn cần nó. Cần reference counting, TTL hoặc lifecycle quản lý artifact theo active execution.
+When a new definition is published, caches for older versions do not necessarily get purged immediately if running instances still need them. Reference counting, TTL, or artifact lifecycles tied to active executions are needed.
 
-### Warm-up
+### Warm-Up
 
-Một số engine cần warm-up JIT, load class, precompute rule network hoặc mở connection. Warm-up có thể giảm latency request đầu nhưng cần giới hạn thời gian và resource.
+Some engines require JIT warm-up, class loading, precomputing rule networks, or opening connections. Warm-up can reduce first-request latency, though time and resources must be bounded.
 
-### Compilation failure
+### Compilation Failures
 
-Compile error phải được gắn với definition version và source location. Nếu đang thay version hiện tại, lỗi compile version mới không nên làm mất bản active ổn định trước đó.
+Compilation errors must be linked to the definition version and source location. If replacing a current version, compilation errors in the new version must not wipe out the previously stable active version.
 
-## 9. Ready và start engine
+## 9. Ready and Starting the Engine
 
-READY có thể biểu thị engine đã nạp và chuẩn bị xong definition, còn RUNNING biểu thị engine đã bắt đầu phục vụ operation.
+`READY` can indicate that the engine has finished loading and preparing definitions, while `RUNNING` indicates the engine has started serving operations.
 
-Start có thể:
-- Khởi chạy worker pool.
-- Bắt đầu scheduler.
-- Subscribe message broker.
-- Mở HTTP/RPC endpoint.
-- Khôi phục persisted instance.
-- Kích hoạt timer và subscription.
-- Bắt đầu health reporting.
+Starting may:
+- Launch the worker pool.
+- Start the scheduler.
+- Subscribe to message brokers.
+- Open HTTP/RPC endpoints.
+- Recover persisted instances.
+- Activate timers and subscriptions.
+- Begin health reporting.
 
-### Startup ordering
+### Startup Ordering
 
-Dependency phải sẵn sàng trước thành phần sử dụng nó. Ví dụ persistence provider cần hoạt động trước recovery; recovery cần hoàn tất hoặc đạt readiness policy trước khi nhận request mới.
+Dependencies must be ready before components that use them. For example, the persistence provider must be operational before recovery; recovery must complete or satisfy readiness policy before accepting new requests.
 
-### Readiness và liveness
+### Readiness and Liveness
 
-Readiness cho biết engine có thể nhận workload hay không. Liveness cho biết process/engine có còn hoạt động. Một engine có thể live nhưng chưa ready vì đang load definition hoặc recover state.
+Readiness indicates whether the engine can accept workloads. Liveness indicates whether the process/engine is still alive. An engine can be live yet not ready while loading definitions or recovering state.
 
-### Startup timeout
+### Startup Timeout
 
-Startup cần giới hạn thời gian và báo thành phần nào đang chậm. Nếu application server coi engine chưa ready, traffic mới không nên được gửi vào.
+Startup needs a time limit and should report which component is slow. If the application server considers the engine not ready, new traffic should not be routed to it.
 
-### Startup recovery
+### Startup Recovery
 
-Với workflow engine, startup có thể khôi phục instance, timer và pending task. Cần tránh thực thi lại side effect đã hoàn tất trước crash.
+For workflow engines, startup can recover instances, timers, and pending tasks. Care must be taken to avoid re-executing side effects that already completed before a crash.
 
-## 10. Engine runtime và execution context
+## 10. Engine Runtime and Execution Context
 
-Khi engine chạy, ứng dụng gửi yêu cầu thực thi. Mỗi request cần một execution context riêng.
+While the engine is running, the application submits execution requests. Each request needs its own execution context.
 
-Execution context có thể chứa:
+An execution context may contain:
 - Execution ID.
-- Definition ID và version.
-- Input và variable binding.
+- Definition ID and version.
+- Inputs and variable bindings.
 - Tenant/security principal.
-- Correlation và trace context.
+- Correlation and trace context.
 - Deadline/cancellation token.
-- Transaction hoặc unit-of-work reference.
+- Transaction or unit-of-work reference.
 - Resource quota.
-- Output, diagnostic và state reference.
+- Output, diagnostics, and state references.
 
-### Context isolation
+### Context Isolation
 
-Không dùng mutable shared context giữa các execution. Một biến của request này không được rò sang request khác khi engine phục vụ đồng thời.
+Never use a mutable shared context across executions. A variable from one request must not leak into another request when the engine serves concurrently.
 
-### Context propagation
+### Context Propagation
 
-Khi engine gọi service hoặc tạo child task, cần truyền correlation ID, tenant, security context và cancellation policy theo quy tắc. Không nên truyền toàn bộ thread-local state qua asynchronous boundary mà không kiểm soát.
+When the engine calls services or spawns child tasks, correlation ID, tenant, security context, and cancellation policy must be propagated by explicit rules. Do not blindly propagate all thread-local state across asynchronous boundaries.
 
-### Input validation
+### Input Validation
 
-Validate input trước khi thực thi DSL. Dữ liệu ngoài ứng dụng là untrusted, ngay cả khi caller dùng SDK được sinh từ schema.
+Validate inputs before executing the DSL. Data from outside the application is untrusted, even when callers use schema-generated SDKs.
 
-### Execution result
+### Execution Results
 
-Result cần phân biệt business outcome, runtime failure, validation error, timeout, cancellation và pending/waiting state. Không nên biểu diễn mọi trường hợp bằng null hoặc boolean.
+Results must distinguish business outcomes, runtime failures, validation errors, timeouts, cancellations, and pending/waiting states. Do not represent every case with `null` or a boolean.
 
-### Synchronous và asynchronous API
+### Synchronous and Asynchronous APIs
 
-Synchronous call có thể trả result ngay khi execution hoàn tất. Asynchronous API trả execution handle để caller truy vấn hoặc subscribe. Với workflow dài, asynchronous model thường phù hợp hơn việc giữ HTTP request mở.
+Synchronous calls can return a result immediately upon execution completion. Asynchronous APIs return an execution handle for the caller to query or subscribe to. For long-running workflows, an asynchronous model is generally more suitable than keeping an HTTP request open.
 
-## 11. Quản lý worker, scheduler và queue
+## 11. Managing Workers, Schedulers, and Queues
 
-Engine thực thi công việc qua worker hoặc scheduler cần quản lý tài nguyên có giới hạn.
+Engines that execute work via workers or schedulers must manage bounded resources.
 
-### Worker pool
+### Worker Pools
 
-Worker pool giới hạn số task chạy đồng thời. Số worker cần dựa trên CPU-bound hay I/O-bound workload, memory và downstream capacity.
+A worker pool limits the number of concurrently running tasks. Worker count should be sized for CPU-bound or I/O-bound workloads, memory, and downstream capacity.
 
-### Queue
+### Queues
 
-Queue giữ task đang chờ. Queue phải có giới hạn hoặc backpressure để tránh memory tăng vô hạn khi producer nhanh hơn consumer.
+Queues hold waiting tasks. Queues must be bounded or have backpressure to avoid unbounded memory growth when producers outpace consumers.
 
-### Scheduler
+### Schedulers
 
-Scheduler quản lý timer, delayed retry, deadline và task định kỳ. Nó cần lưu timer bền vững nếu process phải sống qua restart.
+Schedulers manage timers, delayed retries, deadlines, and periodic tasks. Timers must be persisted durably if processes must survive restarts.
 
-### Task dispatch
+### Task Dispatch
 
-Dispatcher chọn worker hoặc executor phù hợp. Task có thể cần capability, tenant, priority hoặc affinity.
+The dispatcher selects an appropriate worker or executor. Tasks may require specific capabilities, tenants, priorities, or affinity.
 
-### Queue saturation
+### Queue Saturation
 
-Khi queue đầy, engine cần policy rõ: reject, block, persist, shed low-priority work hoặc scale consumer. Không nên âm thầm nhận vô hạn.
+When a queue is full, the engine needs a clear policy: reject, block, persist, shed low-priority work, or scale consumers. Never silently accept unbounded work.
 
-### Worker failure
+### Worker Failures
 
-Nếu worker chết giữa task, lease/heartbeat hoặc visibility timeout có thể giúp phát hiện và reassign. Task có side effect cần idempotency hoặc recovery contract.
+If a worker dies mid-task, leases/heartbeats or visibility timeouts help detect the failure and reassign work. Tasks with side effects require idempotency or recovery contracts.
 
-### Executor ownership
+### Executor Ownership
 
-Nếu ứng dụng truyền executor vào engine, cần xác định engine có quyền shutdown executor đó không. Thông thường resource do caller cung cấp vẫn thuộc caller, trừ khi ownership được chuyển giao rõ ràng.
+If the application passes an executor into the engine, specify whether the engine has the right to shut down that executor. Typically, caller-provided resources remain owned by the caller unless ownership is explicitly transferred.
 
-## 12. Tạo và quản lý execution instance
+## 12. Creating and Managing Execution Instances
 
-Engine runtime có thể tạo nhiều instance từ một definition.
+The engine runtime can create many instances from a single definition.
 
-### Start operation
+### Start Operations
 
-Start operation thường cần:
-- Definition ID/version hoặc policy chọn version.
+A start operation typically needs:
+- Definition ID/version or version-selection policy.
 - Input payload.
 - Caller identity.
-- Business key/idempotency key nếu cần.
+- Business key/idempotency key if needed.
 - Correlation metadata.
-- Deadline hoặc execution options.
+- Deadline or execution options.
 
-### Idempotent start
+### Idempotent Start
 
-Client có thể retry request khi timeout nhưng không biết engine đã tạo instance chưa. Idempotency key giúp tránh tạo duplicate instance cho cùng một yêu cầu logic.
+A client may retry a timed-out request without knowing whether the engine already created the instance. An idempotency key prevents creating duplicate instances for the same logical request.
 
-### Instance state
+### Instance State
 
-Engine lưu current state, current step/scope, variable hoặc reference, pending wait và execution history.
+The engine stores current state, current step/scope, variables or references, pending waits, and execution history.
 
-### Instance isolation
+### Instance Isolation
 
-Một lỗi trong instance không nên làm engine hoặc instance khác crash nếu execution boundary được thiết kế đúng. Resource quota giúp giới hạn một tenant hoặc process tiêu thụ quá nhiều.
+An error in one instance should not crash the engine or other instances if execution boundaries are designed properly. Resource quotas help prevent one tenant or process from consuming excessive resources.
 
-### Long-running instance
+### Long-Running Instances
 
-Instance có thể chờ nhiều ngày. Không nên giữ một Java thread hoặc HTTP connection suốt thời gian chờ. Persist state rồi resume khi event/timer đến.
+An instance can wait for days. Do not tie up a Java thread or HTTP connection for the duration of the wait. Persist state and resume when an event or timer arrives.
 
-### Instance termination
+### Instance Termination
 
-Instance có thể complete, fail, cancel hoặc timeout. Engine cần lưu kết quả và giải phóng resource liên quan mà vẫn giữ history theo retention policy.
+Instances can complete, fail, cancel, or time out. The engine needs to store results and release associated resources while retaining history according to the retention policy.
 
-## 13. Definition versioning và pinning
+## 13. Definition Versioning and Pinning
 
-Engine đang chạy có thể đồng thời phục vụ nhiều version definition.
+A running engine may serve multiple definition versions simultaneously.
 
-Ví dụ:
-- Instance A bắt đầu với Workflow v4.
-- Version v5 được publish.
-- Instance B bắt đầu với Workflow v5.
-- Instance A tiếp tục theo v4 trừ khi có migration được hỗ trợ.
+For example:
+- Instance A starts with Workflow v4.
+- Version v5 is published.
+- Instance B starts with Workflow v5.
+- Instance A continues on v4 unless migration is supported.
 
-### Pin version lúc start
+### Pin Version at Start
 
-Mỗi instance nên lưu definition version cụ thể. Nếu chỉ lưu tên definition và luôn lấy latest, một instance có thể thay đổi semantics giữa chừng.
+Each instance should store its specific definition version. If it only stores the definition name and always fetches the latest, an instance could change semantics mid-flight.
 
-### Active version
+### Active Version
 
-Registry có thể có một version được đánh dấu active cho các execution mới. Active version là metadata chọn version; nó không nhất thiết xóa version cũ.
+The registry may mark one version as active for new executions. Active version is selection metadata; it does not necessarily delete older versions.
 
-### Retention version
+### Version Retention
 
-Chỉ được xóa artifact version cũ khi không còn instance, replay, audit hoặc consumer nào cần nó theo policy. Cần theo dõi reference và retention.
+Old artifact versions may only be deleted when no instances, replays, audits, or consumers require them under policy. References and retention must be tracked.
 
-### Migration instance
+### Instance Migration
 
-Migration một instance đang chạy sang version mới là thao tác phức tạp. Nó có thể cần map step cũ sang step mới, chuyển variable, xử lý task đang chờ và xác định compensation. Không nên xem migration chỉ là thay con trỏ definition version.
+Migrating a running instance to a new version is complex. It may require mapping old steps to new steps, transforming variables, handling waiting tasks, and defining compensations. Migration should not be treated as merely updating a definition version pointer.
 
 ### Reproducibility
 
-Cần lưu engine version, language version, plugin/dependency fingerprint và config semantics liên quan để giải thích hoặc replay execution lịch sử.
+Engine version, language version, plugin/dependency fingerprints, and relevant semantic configuration must be recorded to explain or replay historical executions.
 
-## 14. Reload và hot deployment
+## 14. Reloading and Hot Deployment
 
-Một ứng dụng có thể cần cập nhật DSL definition mà không restart toàn engine.
+An application may need to update DSL definitions without restarting the entire engine.
 
-### Reload strategy
+### Reload Strategies
 
-Có thể:
-- Stop-the-world: ngừng nhận execution, nạp version mới rồi tiếp tục.
-- Rolling replacement: tạo runtime generation mới và chuyển traffic.
-- Versioned registry: publish version mới, execution mới dùng version đó; execution cũ giữ version cũ.
-- Dynamic interpreter: cập nhật definition registry mà không compile lại toàn bộ runtime.
+Options include:
+- Stop-the-world: stop accepting executions, load the new version, then resume.
+- Rolling replacement: create a new runtime generation and shift traffic.
+- Versioned registry: publish a new version so new executions use it while old executions keep the old version.
+- Dynamic interpreter: update the definition registry without recompiling the entire runtime.
 
-### Atomic switch
+### Atomic Switch
 
-Nếu publish một nhóm definition phụ thuộc nhau, cần kích hoạt nguyên tử hoặc qua một release manifest. Tránh trạng thái một module đã mới nhưng module phụ thuộc vẫn cũ.
+If publishing a group of interdependent definitions, activate them atomically or via a release manifest. Avoid states where one module is updated while its dependent module remains stale.
 
-### In-flight execution
+### In-Flight Executions
 
-Cần chọn policy:
-- Instance hiện tại tiếp tục version cũ.
-- Instance được yêu cầu resume theo version mới nếu tương thích.
-- Drain instance trước khi switch.
-- Chỉ migrate các instance đủ điều kiện.
+A policy must be chosen:
+- Current instances continue on the old version.
+- Instances are instructed to resume on the new version if compatible.
+- Drain instances before switching.
+- Migrate only eligible instances.
 
-### Cache generation
+### Cache Generations
 
-Cache mới cần tách generation hoặc version key để execution cũ không vô tình lấy artifact mới. Cache cũ chỉ được giải phóng khi không còn reference.
+New caches need separate generations or version keys so old executions do not accidentally fetch new artifacts. Old caches are only freed when no references remain.
 
 ### Rollback
 
-Rollback active definition version có thể đơn giản nếu version cũ còn lưu và runtime tương thích. Nhưng rollback code hoặc schema database có thể phức tạp hơn; cần kiểm tra compatibility và state migration.
+Rolling back an active definition version can be straightforward if old versions remain stored and the runtime is compatible. However, rolling back code or database schemas can be much harder; compatibility and state migration must be verified.
 
-### Reload failure
+### Reload Failures
 
-Nếu version mới lỗi validation hoặc compile, engine nên giữ active version cũ và báo deployment failure. Không nên để registry ở trạng thái nửa cập nhật.
+If a new version fails validation or compilation, the engine should retain the old active version and report the deployment failure. Do not leave the registry in a half-updated state.
 
-## 15. Pause, resume và maintenance mode
+## 15. Pause, Resume, and Maintenance Mode
 
-Một engine có thể cần tạm dừng nhận hoặc thực thi workload.
+An engine may need to temporarily pause accepting or executing workloads.
 
-### Pause intake
+### Pause Intake
 
-Ngừng nhận execution mới nhưng tiếp tục công việc đang chạy. Hữu ích trước deploy hoặc bảo trì.
+Stop accepting new executions while continuing in-flight work. Useful before deployments or maintenance.
 
-### Pause scheduling
+### Pause Scheduling
 
-Giữ task ở queue và không dispatch task mới. Task đang chạy có thể tiếp tục hoặc bị cancel tùy policy.
+Hold tasks in the queue without dispatching new ones. Running tasks may continue or be cancelled depending on policy.
 
-### Suspend instance
+### Suspend Instance
 
-Một instance cụ thể được lưu state và dừng cho đến khi resume. Đây là hành động ở instance lifecycle, không phải engine lifecycle.
+A specific instance has its state saved and pauses until resumed. This is an instance-lifecycle action, not an engine-lifecycle action.
 
-### Maintenance mode
+### Maintenance Mode
 
-Engine có thể vào maintenance mode để từ chối một số operation hoặc chỉ cho phép read/health endpoint.
+The engine can enter maintenance mode to reject certain operations or permit only read/health endpoints.
 
 ### Resume
 
-Resume cần kiểm tra dependency, definition version, timer và lease trước khi tiếp tục. Không nên resume một instance khi runtime artifact hoặc external operation state chưa sẵn sàng.
+Resuming must verify dependencies, definition versions, timers, and leases before continuing. Do not resume an instance when runtime artifacts or external operation states are not ready.
 
-### Pause không phải shutdown
+### Pause Is Not Shutdown
 
-Pause giữ resource và state để tiếp tục; shutdown giải phóng resource và kết thúc lifecycle. API nên thể hiện rõ khác biệt.
+Pausing preserves resources and state to continue later; shutdown releases resources and ends the lifecycle. APIs should make the distinction explicit.
 
-## 16. Graceful shutdown và drain
+## 16. Graceful Shutdown and Draining
 
-Shutdown là giai đoạn engine ngừng hoạt động. Với engine phục vụ workload, đóng ngay có thể làm mất task hoặc để side effect ở trạng thái không rõ.
+Shutdown is the phase where the engine ceases operation. For engines serving workloads, stopping immediately can lose tasks or leave side effects in an unknown state.
 
-Một shutdown an toàn thường gồm:
+A safe shutdown typically involves:
 
-1. Chuyển engine sang DRAINING.
-2. Từ chối hoặc chuyển hướng execution mới.
-3. Dừng nhận message mới hoặc ngừng pull task.
-4. Chờ task đang chạy trong thời hạn.
-5. Persist state/checkpoint của execution có thể tiếp tục.
-6. Cancel hoặc timeout task vượt grace period theo policy.
-7. Flush event, log và telemetry quan trọng.
-8. Đóng listener, scheduler, worker và connection do engine sở hữu.
-9. Chuyển engine sang TERMINATED.
+1. Transitioning the engine to `DRAINING`.
+2. Rejecting or redirecting new executions.
+3. Stopping intake of new messages or halting task polling.
+4. Waiting for running tasks within a deadline.
+5. Persisting state/checkpoints for resumable executions.
+6. Cancelling or timing out tasks exceeding the grace period according to policy.
+7. Flushing critical events, logs, and telemetry.
+8. Closing engine-owned listeners, schedulers, workers, and connections.
+9. Transitioning the engine to `TERMINATED`.
 
-### Drain timeout
+### Drain Timeout
 
-Grace period cần giới hạn. Nếu không có timeout, shutdown có thể treo vô hạn vì một task không kết thúc.
+The grace period must be bounded. Without a timeout, shutdown could hang indefinitely on a non-terminating task.
 
-### Forced shutdown
+### Forced Shutdown
 
-Khi hết thời gian, engine có thể interrupt worker hoặc đóng process. Task cần idempotency/recovery để lần chạy sau xử lý an toàn.
+When time expires, the engine may interrupt workers or shut down the process. Tasks require idempotency/recovery so subsequent runs handle them safely.
 
-### Stop accepting work
+### Stop Accepting Work
 
-Đầu tiên cần ngừng nhận work mới. Nếu vẫn nhận trong khi drain, engine có thể không bao giờ rỗng.
+First, stop accepting new work. If work continues arriving while draining, the engine may never empty.
 
-### Persist pending work
+### Persist Pending Work
 
-Pending task cần được giữ bền vững. Nếu task chỉ tồn tại trong in-memory queue, shutdown có thể làm mất chúng.
+Pending tasks must be kept durably. If tasks reside solely in an in-memory queue, shutdown will lose them.
 
-### Resource cleanup
+### Resource Cleanup
 
-Đóng resource theo ownership: engine đóng pool do nó tạo; không tự đóng database connection hoặc executor do application truyền vào nếu ownership chưa được chuyển.
+Close resources according to ownership: the engine closes pools it created; it does not close database connections or executors passed in by the application unless ownership was transferred.
 
-### Shutdown hook
+### Shutdown Hooks
 
-Application framework có thể gọi lifecycle callback khi context đóng. Shutdown hook nên ngắn, idempotent và có timeout; không dựa vào hook như cơ chế duy nhất bảo đảm dữ liệu bền vững.
+Application frameworks may invoke lifecycle callbacks when the context closes. Shutdown hooks should be brief, idempotent, and time-bounded; do not rely on hooks as the sole mechanism guaranteeing data durability.
 
-## 17. Close, dispose và ownership tài nguyên
+## 17. Close, Dispose, and Resource Ownership
 
-Engine thường sở hữu nhiều resource có lifecycle khác nhau.
+An engine often owns multiple resources with different lifecycles.
 
-| Resource | Có thể do engine sở hữu? | Cách đóng |
+| Resource | Can be engine-owned? | How to close |
 |---|---|---|
-| Worker executor | Có | Shutdown, await termination, interrupt nếu cần. |
-| Scheduler | Có | Hủy timer mới, flush/persist schedule, shutdown. |
-| HTTP/message listener | Có | Ngừng nhận request/message và close. |
-| Connection pool | Tùy cấu hình | Close nếu engine tạo hoặc được giao ownership. |
-| Cache | Có | Ngừng load mới, giải phóng reference. |
-| Classloader/plugin | Có | Unregister listener, stop thread, clear references. |
-| Application service | Thường không | Để application/container quản lý. |
-| External client do caller truyền | Theo ownership contract | Không tự đóng nếu caller còn dùng. |
+| Worker executor | Yes | Shutdown, await termination, interrupt if needed. |
+| Scheduler | Yes | Cancel new timers, flush/persist schedules, shutdown. |
+| HTTP/message listener | Yes | Stop accepting requests/messages and close. |
+| Connection pool | Depends on config | Close if created by engine or granted ownership. |
+| Cache | Yes | Stop new loads, release references. |
+| Classloader/plugin | Yes | Unregister listeners, stop threads, clear references. |
+| Application service | Usually no | Leave to application/container management. |
+| Caller-passed external client | Per ownership contract | Do not close if the caller still uses it. |
 
 ### AutoCloseable
 
-Trong Java, implement AutoCloseable giúp dùng try-with-resources và làm ownership rõ ràng.
+In Java, implementing `AutoCloseable` enables `try-with-resources` and makes ownership explicit.
 
 ~~~java
 try (RuleEngine engine = RuleEngine.create(config)) {
@@ -631,60 +631,60 @@ try (RuleEngine engine = RuleEngine.create(config)) {
 }
 ~~~
 
-### Idempotent close
+### Idempotent Close
 
-Gọi close nhiều lần nên không gây lỗi hoặc giải phóng resource hai lần. State transition cần đồng bộ khi nhiều thread cùng gọi shutdown.
+Calling `close` multiple times should not fail or double-free resources. State transitions must be synchronized when multiple threads call shutdown concurrently.
 
-### Close timeout
+### Close Timeout
 
-Có thể cung cấp close(Duration timeout) hoặc shutdownGracefully(timeout) để application kiểm soát thời gian dừng.
+You can provide `close(Duration timeout)` or `shutdownGracefully(timeout)` so the application can control shutdown duration.
 
-### Leak detection
+### Leak Detection
 
-Có thể ghi warning nếu engine bị bỏ quên chưa close hoặc plugin thread còn sống sau shutdown. Tuy nhiên, warning không thay thế ownership rõ ràng.
+Warnings can be logged if an engine is left unclosed or plugin threads remain alive after shutdown. However, warnings do not replace clear ownership.
 
-## 18. Error handling trong lifecycle
+## 18. Error Handling in the Lifecycle
 
-Lỗi có thể xảy ra ở từng giai đoạn và cần cách xử lý phù hợp.
+Errors can occur in any phase and require appropriate handling.
 
-| Giai đoạn | Ví dụ lỗi | Hành vi cần xác định |
+| Phase | Error example | Behavior to define |
 |---|---|---|
-| Bootstrap | Thiếu config | Fail fast, báo field/path lỗi. |
-| Module loading | Dependency không resolve | Không publish definition lỗi. |
-| Parse/compile | Syntax/type error | Trả diagnostic theo source location. |
-| Start | Broker/storage unavailable | Retry có giới hạn hoặc fail readiness. |
-| Execute | Business/runtime error | Gắn lỗi với execution và policy retry. |
-| Reload | Artifact không hợp lệ | Giữ active version ổn định. |
-| Drain | Task không kết thúc | Áp grace timeout và recovery policy. |
-| Close | Resource cleanup lỗi | Tiếp tục đóng resource khác, tổng hợp lỗi. |
+| Bootstrap | Missing config | Fail fast, report invalid field/path. |
+| Module loading | Unresolved dependency | Do not publish broken definitions. |
+| Parse/compile | Syntax/type error | Return diagnostics with source locations. |
+| Start | Broker/storage unavailable | Bounded retry or fail readiness. |
+| Execute | Business/runtime error | Tie error to execution and retry policy. |
+| Reload | Invalid artifact | Keep stable active version. |
+| Drain | Task does not finish | Apply grace timeout and recovery policy. |
+| Close | Resource cleanup error | Continue closing remaining resources, aggregate errors. |
 
-### Fail fast và retry
+### Fail Fast vs. Retry
 
-Lỗi cấu hình hoặc dependency không tồn tại thường không tự hết; fail fast giúp phát hiện sớm. Lỗi transient như network timeout có thể retry với backoff và jitter.
+Configuration errors or missing dependencies rarely resolve themselves; failing fast surfaces them early. Transient errors like network timeouts can be retried with backoff and jitter.
 
-### Exception boundary
+### Exception Boundaries
 
-Không để exception của một execution làm hỏng worker pool hoặc engine process. Worker cần bắt và phân loại lỗi tại boundary phù hợp, đồng thời bảo toàn diagnostic.
+Never let a single execution's exception bring down the worker pool or engine process. Workers must catch and classify errors at the appropriate boundary while preserving diagnostics.
 
-### Partial failure
+### Partial Failures
 
-Engine phân tán có thể có một số partition hoặc worker lỗi trong khi phần khác còn hoạt động. Health model nên thể hiện degraded state thay vì chỉ RUNNING/FAILED.
+A distributed engine may have some partitions or workers fail while others remain operational. The health model should represent degraded states rather than only `RUNNING`/`FAILED`.
 
-### Startup rollback
+### Startup Rollback
 
-Nếu startup thất bại, đóng resource đã tạo và giữ lỗi gốc cùng suppressed cleanup exceptions. Không che lỗi ban đầu bằng exception cleanup cuối cùng.
+If startup fails, close already created resources and preserve the original error alongside suppressed cleanup exceptions. Do not mask the root error with a final cleanup exception.
 
-### Close failures
+### Close Failures
 
-Shutdown nên cố gắng đóng mọi resource dù một close operation lỗi. Cuối cùng có thể trả aggregate exception hoặc ghi report để operator xử lý.
+Shutdown should attempt to close all resources even if one close operation fails. Ultimately, an aggregate exception can be returned or a report logged for operators to address.
 
-## 19. Tích hợp lifecycle với dependency injection và application framework
+## 19. Integrating Lifecycle with Dependency Injection and Application Frameworks
 
-Trong ứng dụng enterprise, engine thường được quản lý bởi container.
+In enterprise applications, the engine is typically managed by a container.
 
-### Dependency injection
+### Dependency Injection
 
-Engine có thể được đăng ký như singleton bean/service. Các component khác nhận engine qua constructor injection, giúp dependency rõ và dễ test.
+The engine can be registered as a singleton bean/service. Other components receive the engine via constructor injection, keeping dependencies explicit and testable.
 
 ~~~java
 @Component
@@ -697,274 +697,274 @@ final class OrderService {
 }
 ~~~
 
-### Singleton hay prototype
+### Singleton vs. Prototype
 
-Một engine chia sẻ thường là singleton vì nó chứa worker pool và registry dùng chung. Một execution context hoặc session thường là per-request/per-execution. Không nên tạo engine mới cho mỗi request nếu startup tốn kém và resource cần chia sẻ.
+A shared engine is typically a singleton because it houses shared worker pools and registries. An execution context or session is typically per-request/per-execution. Do not instantiate a new engine per request if startup is costly and resources should be shared.
 
-### Lifecycle callback
+### Lifecycle Callbacks
 
-Framework có thể gọi initialize, start, stop hoặc destroy. Cần map rõ callback của framework với engine lifecycle và tránh start hai lần.
+Frameworks may invoke `initialize`, `start`, `stop`, or `destroy`. Map framework callbacks clearly to the engine lifecycle and avoid starting twice.
 
-### Configuration properties
+### Configuration Properties
 
-Bind config có kiểu vào EngineConfig và validate lúc startup. Không truyền một map tùy ý xuống mọi thành phần nếu có thể định nghĩa typed configuration.
+Bind typed configuration into `EngineConfig` and validate at startup. Do not pass an arbitrary map down to every component when typed configuration can be defined.
 
-### Circular dependency
+### Circular Dependencies
 
-Nếu engine cần application service, còn application service lại cần engine, có thể tạo vòng dependency. Có thể dùng port/interface, lazy provider hoặc event boundary để tách.
+If the engine needs application services while application services also need the engine, a dependency cycle can arise. Use ports/interfaces, lazy providers, or event boundaries to break it.
 
-### Application readiness
+### Application Readiness
 
-Readiness của ứng dụng có thể phụ thuộc engine đã ready và definition cần thiết đã được nạp. Health endpoint nên phân biệt liveness với readiness.
+Application readiness may depend on the engine being ready and required definitions being loaded. Health endpoints should distinguish liveness from readiness.
 
-## 20. Tích hợp engine qua API hoặc remote service
+## 20. Integrating an Engine via API or Remote Service
 
-Khi engine chạy riêng, application tương tác qua network contract.
+When the engine runs separately, the application interacts across a network contract.
 
-### Client lifecycle
+### Client Lifecycle
 
-Client SDK cũng có lifecycle: tạo connection pool, configure timeout, authentication, retry, start background refresh và close. Client close không đồng nghĩa remote engine bị shutdown.
+The client SDK also has a lifecycle: creating connection pools, configuring timeouts, authentication, retries, starting background refreshes, and closing. Closing the client does not mean the remote engine shuts down.
 
-### Request timeout
+### Request Timeouts
 
-Timeout phía client không chứng minh remote execution đã dừng. Với operation tạo instance, client có thể không biết request đã được xử lý hay chưa; idempotency key và query theo operation ID giúp giải quyết.
+Client-side timeouts do not prove remote execution has stopped. For operations that create instances, the client may not know whether the request was processed; idempotency keys and querying by operation ID solve this.
 
-### Retry policy
+### Retry Policies
 
-Retry chỉ an toàn khi operation idempotent hoặc có idempotency key. Không retry mù quáng một lệnh gây side effect như charge payment.
+Retries are only safe when operations are idempotent or carry an idempotency key. Do not blindly retry commands with side effects such as charging a payment.
 
-### Connection management
+### Connection Management
 
-HTTP/gRPC client nên reuse connection và giới hạn pool. Không tạo client mới cho mỗi request nếu library yêu cầu close hoặc quản lý thread.
+HTTP/gRPC clients should reuse connections and bound pools. Do not create a new client per request if the library requires explicit closing or thread management.
 
-### Remote engine shutdown
+### Remote Engine Shutdown
 
-Application client thường không có quyền shutdown remote engine. Việc đó thuộc deployment/orchestration plane hoặc admin API được bảo vệ riêng.
+Application clients typically do not have permission to shut down the remote engine. That belongs to the deployment/orchestration plane or a separately secured admin API.
 
-### Contract versioning
+### Contract Versioning
 
-Client và server có thể nâng cấp độc lập. Cần version API, schema compatibility và capability negotiation nếu client có thể kết nối nhiều engine version.
+Clients and servers may upgrade independently. Version APIs, schema compatibility, and capability negotiation are needed if clients can connect to multiple engine versions.
 
-## 21. Multi-tenancy và engine lifecycle
+## 21. Multi-Tenancy and Engine Lifecycle
 
-Một engine dùng chung có thể phục vụ nhiều tenant. Lifecycle và resource cần được quản lý theo isolation boundary.
+A shared engine can serve multiple tenants. Lifecycle and resources must be managed along isolation boundaries.
 
-### Shared engine, isolated context
+### Shared Engine, Isolated Context
 
-Engine dùng chung code và worker nhưng mỗi execution có tenant context, quota và data scope riêng. Mọi cache key, query và event cần chứa tenant identity phù hợp.
+The engine shares code and workers, yet each execution has its own tenant context, quotas, and data scope. Every cache key, query, and event must carry the appropriate tenant identity.
 
-### Per-tenant configuration
+### Per-Tenant Configuration
 
-Tenant có thể dùng rule/schema version hoặc feature khác nhau. Cần policy xác định tenant được chọn version nào và ai có quyền thay đổi.
+Tenants may use different rule/schema versions or features. Policies must determine which versions a tenant may choose and who is authorized to change them.
 
-### Per-tenant engine
+### Per-Tenant Engine
 
-Một số trường hợp yêu cầu engine riêng cho từng tenant. Cách này tăng isolation nhưng tốn memory, worker và startup overhead.
+Some cases require a dedicated engine per tenant. This increases isolation at the cost of memory, workers, and startup overhead.
 
 ### Fairness
 
-Một tenant không nên chiếm hết worker hoặc queue. Có thể áp quota, concurrency limit và weighted scheduling.
+One tenant must not monopolize all workers or queues. Quotas, concurrency limits, and weighted scheduling can be applied.
 
-### Tenant offboarding
+### Tenant Offboarding
 
-Khi tenant bị xóa, cần xác định xử lý active instance, definition, cache, event history và retention. Không nên close shared engine chỉ vì một tenant ngừng sử dụng.
+When a tenant is deleted, define how active instances, definitions, caches, event histories, and retention are handled. Do not shut down a shared engine simply because one tenant stops using it.
 
-## 22. Security trong engine lifecycle
+## 22. Security in the Engine Lifecycle
 
-Engine có thể nạp definition, plugin và thực thi logic. Vì vậy, lifecycle là một phần của security boundary.
+The engine can load definitions, plugins, and execute logic. Therefore, the lifecycle is part of the security boundary.
 
-### Authentication và authorization
+### Authentication and Authorization
 
-Chỉ principal có quyền mới được load/publish definition, start execution, xem result hoặc điều khiển engine. Quyền admin lifecycle như reload, drain và shutdown nên tách khỏi quyền execute.
+Only authorized principals may load/publish definitions, start executions, view results, or control the engine. Administrative lifecycle permissions such as reload, drain, and shutdown should be separated from execution permissions.
 
-### Definition trust
+### Definition Trust
 
-DSL có thể chỉ là data, nhưng một số DSL cho phép gọi function, plugin hoặc script. Cần xác định khả năng thực thi và trust level. Không chạy source không tin cậy với quyền process đầy đủ.
+A DSL might be purely data, or it may allow calling functions, plugins, or scripts. Execution capabilities and trust levels must be defined. Never run untrusted source with full process privileges.
 
 ### Sandboxing
 
-Nếu cho phép user-authored logic, cân nhắc giới hạn function, resource, time, memory và network access. Sandbox cần dựa trên cơ chế thực thi có bảo đảm; chỉ kiểm tra tên function không đủ.
+If user-authored logic is allowed, consider restricting functions, resources, time, memory, and network access. Sandboxes must rely on enforceable runtime mechanisms; checking function names alone is insufficient.
 
-### Resource exhaustion
+### Resource Exhaustion
 
-Definition có thể tạo recursion sâu, regex tốn kém, query phức tạp hoặc vòng lặp dài. Engine cần execution budget, timeout, memory/resource quota và cancellation.
+Definitions may trigger deep recursion, expensive regexes, complex queries, or long loops. Engines need execution budgets, timeouts, memory/resource quotas, and cancellation.
 
-### Secret lifecycle
+### Secret Lifecycle
 
-Secret chỉ được lấy khi cần, giới hạn scope, không đưa vào compiled artifact hoặc diagnostic nếu không cần. Khi rotate secret, cần biết execution hiện tại dùng version nào.
+Secrets should only be retrieved when needed, with scoped access, and omitted from compiled artifacts or diagnostics unless necessary. When rotating secrets, track which version current executions use.
 
-### Audit
+### Auditing
 
-Ghi ai tạo engine configuration, ai publish definition, ai reload, ai start/cancel execution và ai shutdown. Audit event cần identity, timestamp và target version.
+Record who created engine configurations, who published definitions, who reloaded, who started/cancelled executions, and who shut down the engine. Audit events need identity, timestamp, and target version.
 
-### Plugin permissions
+### Plugin Permissions
 
-Plugin có thể truy cập file, network hoặc database. Cần allowlist và phân quyền rõ; plugin không nên tự động thừa hưởng mọi quyền của application nếu không cần.
+Plugins may access files, networks, or databases. Explicit allowlists and permissions are needed; plugins should not automatically inherit all application permissions if unnecessary.
 
-## 23. Performance và capacity planning
+## 23. Performance and Capacity Planning
 
-Lifecycle decisions ảnh hưởng throughput và latency.
+Lifecycle decisions affect throughput and latency.
 
-### Startup time
+### Startup Time
 
-Đo thời gian bootstrap, module load, parse, compile, warm-up và recovery. Startup chậm có thể ảnh hưởng autoscaling và rolling deployment.
+Measure bootstrap, module loading, parsing, compilation, warm-up, and recovery times. Slow startup can hinder autoscaling and rolling deployments.
 
-### Execution latency
+### Execution Latency
 
-Tách queue wait, dispatch, DSL evaluation, external service call và persistence. Nếu chỉ đo tổng latency, khó xác định bottleneck.
+Measure queue wait, dispatch, DSL evaluation, external service calls, and persistence separately. Measuring only total latency makes bottlenecks hard to pinpoint.
 
 ### Throughput
 
-Đo số execution/second, task/second và event/second. Cần gắn với workload mix và definition complexity.
+Measure executions/second, tasks/second, and events/second. Tie measurements to workload mix and definition complexity.
 
 ### Memory
 
-Theo dõi prepared definitions, cache, execution context, queue, event buffers và classloader. Definition version cũ có thể chiếm memory nếu instance dài hạn còn tham chiếu.
+Monitor prepared definitions, caches, execution contexts, queues, event buffers, and classloaders. Old definition versions may retain memory if long-lived instances still reference them.
 
-### Concurrency limit
+### Concurrency Limits
 
-Tăng worker count không luôn tăng throughput; downstream service hoặc database có thể trở thành bottleneck. Cần capacity limit theo dependency.
+Increasing worker counts does not always raise throughput; downstream services or databases may become the bottleneck. Apply capacity limits per dependency.
 
 ### Backpressure
 
-Khi producer nhanh hơn consumer, engine cần giảm nhận work, queue bền vững hoặc reject có kiểm soát. Backpressure tốt giúp bảo vệ hệ thống khỏi memory exhaustion.
+When producers outpace consumers, the engine needs to throttle intake, queue durably, or reject in a controlled way. Good backpressure protects the system from memory exhaustion.
 
-### Cache policy
+### Cache Policy
 
-Cache definition và compiled artifact có thể cải thiện latency nhưng cần bounded size, eviction và invalidation rõ ràng.
+Caching definitions and compiled artifacts can improve latency, but requires bounded size, eviction, and clear invalidation.
 
-### Warm-up và readiness
+### Warm-Up and Readiness
 
-Không nên đánh dấu ready trước khi engine hoàn thành những bước bắt buộc. Nếu warm-up optional, có thể nhận traffic ở chế độ degraded và theo dõi latency đầu tiên.
+Do not mark the engine ready before mandatory steps finish. If warm-up is optional, traffic can be accepted in a degraded state while monitoring initial latency.
 
-## 24. Health check và readiness
+## 24. Health Checks and Readiness
 
-Health endpoint giúp orchestrator và operator biết engine có thể phục vụ hay không.
+Health endpoints tell orchestrators and operators whether the engine can serve traffic.
 
 ### Liveness
 
-Liveness trả lời process còn sống và event loop/critical thread có hoạt động không. Liveness check quá sâu có thể gây restart liên tục khi một dependency tạm thời chậm.
+Liveness answers whether the process is alive and critical threads/event loops are functioning. Overly deep liveness checks can cause continuous restarts when a dependency is temporarily slow.
 
 ### Readiness
 
-Readiness xác nhận engine đã load definition cần thiết, kết nối dependency bắt buộc và có khả năng nhận workload.
+Readiness confirms that the engine has loaded required definitions, connected to mandatory dependencies, and can accept workloads.
 
-### Startup probe
+### Startup Probes
 
-Startup probe cho phép engine có thời gian khởi tạo lâu trước khi liveness check bắt đầu áp dụng.
+Startup probes give the engine a longer initialization window before liveness checks take effect.
 
-### Dependency health
+### Dependency Health
 
-Một dependency optional bị lỗi có thể làm một capability degraded nhưng không nhất thiết làm toàn engine unready. Health model nên theo capability.
+An optional dependency failure can degrade a capability without necessarily making the entire engine unready. Health models should be capability-based.
 
-### Health không phải execution progress
+### Health Is Not Execution Progress
 
-Health báo trạng thái dịch vụ; progress báo trạng thái instance. Một engine healthy có thể có instance stuck do business wait; một engine degraded có thể vẫn hoàn thành một số execution.
+Health reports service status; progress reports instance status. A healthy engine can have stuck instances due to business waits; a degraded engine can still complete some executions.
 
-## 25. Observability cho lifecycle
+## 25. Observability for the Lifecycle
 
-Cần quan sát lifecycle transition, không chỉ request cuối.
+Lifecycle transitions must be observable, not just the final requests.
 
-### Structured logs
+### Structured Logs
 
-Log nên có engine ID, runtime generation, definition version, instance ID, lifecycle state và correlation ID. Tránh ghi payload/secret nhạy cảm.
+Logs should include engine ID, runtime generation, definition version, instance ID, lifecycle state, and correlation ID. Avoid logging sensitive payloads or secrets.
 
 ### Metrics
 
-Các metrics hữu ích:
+Useful metrics:
 - Engine startup duration.
 - Time spent in each lifecycle state.
 - Active execution count.
 - Worker utilization.
-- Queue depth và wait time.
+- Queue depth and wait time.
 - Definition load/compile failures.
 - Reload success/failure.
-- Drain duration và forced termination count.
+- Drain duration and forced termination count.
 - Resource pool usage.
-- Execution success/failure/timeout rate.
+- Execution success/failure/timeout rates.
 - Event processing lag.
 
-### Distributed tracing
+### Distributed Tracing
 
-Trace nối application request, engine API, execution, task dispatch và external service. Cần propagation context qua thread pool và message queue.
+Traces connect application requests, engine APIs, executions, task dispatches, and external services. Context must propagate across thread pools and message queues.
 
-### Lifecycle events
+### Lifecycle Events
 
-Có thể phát event EngineReady, DefinitionPublished, EngineDraining hoặc EngineTerminated để control plane và monitoring phản ứng.
+Events such as `EngineReady`, `DefinitionPublished`, `EngineDraining`, or `EngineTerminated` can be emitted for control planes and monitoring to react to.
 
 ### Correlation
 
-Một request start có thể dẫn đến nhiều task và external call. Correlation ID giúp tìm toàn bộ trace mà không dựa vào message text.
+A single start request may lead to many tasks and external calls. Correlation IDs enable tracing the whole flow without relying on message text.
 
 ### Alerting
 
-Alert có thể dựa trên engine không ready, startup failure, reload failure, queue saturation, drain quá lâu hoặc worker heartbeat mất. Tránh alert chỉ vì engine đang WAITING hợp lệ.
+Alerts can be based on the engine not being ready, startup failures, reload failures, queue saturation, overly long drains, or lost worker heartbeats. Avoid alerting simply because an instance is validly `WAITING`.
 
-## 26. Nâng cấp engine và compatibility
+## 26. Engine Upgrades and Compatibility
 
-Nâng engine version có thể thay đổi parser, interpreter, scheduler, persistence format hoặc plugin API.
+Upgrading an engine version can change the parser, interpreter, scheduler, persistence format, or plugin API.
 
-### Engine version
+### Engine Version
 
-Mỗi deployment nên ghi engine build/version. Execution history cần tham chiếu engine version đã thực thi nếu cần replay hoặc audit.
+Every deployment should record the engine build/version. Execution history should reference the engine version that executed it if replay or auditing is needed.
 
-### Language version
+### Language Version
 
-Language version xác định semantics của DSL. Engine version mới có thể hỗ trợ nhiều language version; cần compatibility matrix.
+The language version defines DSL semantics. A newer engine version may support multiple language versions; a compatibility matrix is needed.
 
-### Persistence format
+### Persistence Format
 
-Nếu runtime state serialization thay đổi, engine mới cần đọc được state cũ hoặc có migration. Không nên deploy version mới trước khi xác nhận compatibility với persisted instance.
+If runtime state serialization changes, the new engine must read old state or provide a migration. Do not deploy a new version before verifying compatibility with persisted instances.
 
-### Plugin compatibility
+### Plugin Compatibility
 
-Plugin cần khai báo API version hoặc range tương thích. Load-time check nên từ chối plugin không tương thích với diagnostic rõ.
+Plugins must declare supported API versions or ranges. Load-time checks should reject incompatible plugins with clear diagnostics.
 
-### Rolling upgrade
+### Rolling Upgrades
 
-Trong rolling upgrade, nhiều engine version có thể chạy đồng thời. Message/event contract và persisted state phải tương thích trong thời gian overlap.
+During a rolling upgrade, multiple engine versions may run concurrently. Message/event contracts and persisted state must remain compatible during the overlap period.
 
-### Blue-green deployment
+### Blue-Green Deployment
 
-Có thể dựng engine generation mới, kiểm tra readiness, chuyển traffic rồi drain generation cũ. Cần kiểm soát instance ownership để không có hai engine cùng thực thi một task.
+A new engine generation can be spun up, verified for readiness, shifted traffic, and the old generation drained. Instance ownership must be controlled so two engines do not execute the same task simultaneously.
 
 ### Rollback
 
-Rollback binary không tự động rollback state hoặc schema đã ghi. Cần kiểm tra database migration, event format và execution state compatibility.
+Rolling back binaries does not automatically roll back persisted state or schemas. Database migrations, event formats, and execution state compatibility must be verified.
 
-## 27. Engine lifecycle và transaction boundary
+## 27. Engine Lifecycle and Transaction Boundaries
 
-Engine có thể thực thi DSL tương tác với transaction của application.
+The engine may execute DSLs that interact with application transactions.
 
-### Shared transaction
+### Shared Transactions
 
-Nếu engine và application dùng chung transaction manager, một số operation có thể commit cùng nhau. Điều này phù hợp với xử lý ngắn trong cùng database nhưng cần hiểu giới hạn khi có external side effect.
+If the engine and application share a transaction manager, certain operations can commit together. This fits short processing within the same database, though limits apply when external side effects exist.
 
-### Engine-managed transaction
+### Engine-Managed Transactions
 
-Engine có thể mở transaction riêng cho state update, event log hoặc task claim. Cần xác định commit boundary và isolation level.
+The engine can open its own transactions for state updates, event logs, or task claims. Commit boundaries and isolation levels must be defined.
 
-### Long-running workflow
+### Long-Running Workflows
 
-Không giữ database transaction mở suốt một workflow kéo dài. Mỗi step hoặc state transition thường cần transaction ngắn và checkpoint bền vững.
+Do not keep a database transaction open across a long-running workflow. Each step or state transition typically requires a short transaction and a durable checkpoint.
 
-### Outbox/inbox
+### Outbox/Inbox
 
-Khi cập nhật state và phát event, transactional outbox giúp tránh trạng thái database commit nhưng event không được publish. Consumer inbox/deduplication giúp xử lý event lặp.
+When updating state and emitting events, a transactional outbox prevents cases where the database commits but the event is not published. Consumer inboxes/deduplication handle duplicate events.
 
-### Compensation thay rollback transaction
+### Compensation Instead of Transaction Rollback
 
-Với side effect ở nhiều hệ thống, không thể rollback một transaction phân tán tùy ý. Workflow có thể dùng saga/compensation để tạo hành động bù.
+With side effects across multiple systems, a distributed transaction cannot be arbitrarily rolled back. Workflows can use sagas/compensation to execute compensating actions.
 
-### Transaction ownership
+### Transaction Ownership
 
-Application và engine cần thống nhất ai mở, commit và rollback transaction. Không nên để cả hai cùng quản lý cùng một transaction một cách mơ hồ.
+The application and engine must agree on who opens, commits, and rolls back transactions. Never leave both ambiguously managing the same transaction.
 
-## 28. DSL có thể khai báo lifecycle policy
+## 28. DSL-Declarable Lifecycle Policies
 
-Một DSL tích hợp ứng dụng có thể mô tả một số chính sách vòng đời, nhưng cần phân biệt declaration với runtime control.
+An application integration DSL can describe certain lifecycle policies, though declarations must be distinguished from runtime controls.
 
-Ví dụ cú pháp minh họa:
+Illustrative syntax:
 
 ~~~text
 engine OrdersEngine {
@@ -990,25 +990,25 @@ engine OrdersEngine {
 }
 ~~~
 
-Khai báo này có thể được compile thành EngineConfig hoặc deployment descriptor. Một số thuộc tính như worker count là runtime config; một số như definition source là deployment config; một số như shutdown policy được áp dụng khi ứng dụng đóng.
+This declaration can compile into an `EngineConfig` or deployment descriptor. Properties such as worker count are runtime config; definition source is deployment config; shutdown policy is applied when the application closes.
 
-### Tách lifecycle policy và process logic
+### Separating Lifecycle Policy from Process Logic
 
-Process DSL mô tả workflow nghiệp vụ. Engine DSL hoặc application config mô tả cách runtime được triển khai. Không nên trộn các chi tiết như pool size vào từng workflow nếu chúng thuộc vận hành chung.
+A process DSL describes business workflows. An engine DSL or application config describes how the runtime is deployed. Do not mix operational details like pool size into individual workflows if they belong to shared operations.
 
-### Policy precedence
+### Policy Precedence
 
-Có thể có global default, environment override và per-engine override. Cần xác định precedence và giới hạn việc tenant/user ghi đè cấu hình bảo mật hoặc resource quota.
+There may be global defaults, environment overrides, and per-engine overrides. Precedence must be defined and tenants/users restricted from overriding security configurations or resource quotas.
 
-### Config schema
+### Config Schema
 
-Lifecycle config nên có schema riêng, typed field, default, unit, validation và version. Điều này giúp lỗi cấu hình được phát hiện trước khi engine start.
+Lifecycle configs should have their own schema, typed fields, defaults, units, validation, and version. This catches configuration errors before the engine starts.
 
-## 29. Thiết kế API lifecycle cho engine
+## 29. Designing the Engine Lifecycle API
 
-API lifecycle nên thể hiện state transition và ownership rõ ràng.
+The lifecycle API should make state transitions and ownership explicit.
 
-Một interface Java minh họa:
+An illustrative Java interface:
 
 ~~~java
 public interface ManagedEngine extends AutoCloseable {
@@ -1029,79 +1029,79 @@ public interface ManagedEngine extends AutoCloseable {
 }
 ~~~
 
-Interface trên chỉ minh họa ý tưởng; một engine có thể gộp initialize/load hoặc dùng asynchronous methods.
+The interface above is illustrative; an engine may merge initialize/load or use asynchronous methods.
 
-### State query
+### State Queries
 
-state() cho biết trạng thái hiện tại. Có thể cung cấp state details như startup phase, active generation và readiness reason.
+`state()` reports the current state. State details such as startup phase, active generation, and readiness reason can also be provided.
 
 ### Start
 
-Start cần có semantics rõ nếu gọi nhiều lần: no-op, return error hoặc chờ lần start đang chạy. Không để behavior tùy thuộc race.
+`start` needs clear semantics if called multiple times: no-op, return an error, or await the in-progress start. Never leave behavior up to races.
 
 ### Reload
 
-Reload nên trả version/generation mới và diagnostic nếu thất bại. Caller cần biết reload đã activate hay chỉ load thành công.
+`reload` should return the new version/generation and diagnostics if it fails. The caller needs to know whether the reload activated or merely loaded successfully.
 
 ### Drain
 
-Drain có thể trả completion stage cho biết khi nào engine đã ngừng nhận việc mới và xử lý xong work đang chạy.
+`drain` can return a completion stage indicating when the engine has stopped accepting new work and finished running work.
 
 ### Close
 
-Close là terminal operation và nên idempotent. Nếu cần chờ, có thể có async close hoặc awaitTermination API.
+`close` is a terminal operation and should be idempotent. If waiting is needed, an async close or `awaitTermination` API can be provided.
 
-### Capability discovery
+### Capability Discovery
 
-Engine có thể công bố capabilities như hot reload, pause, resume, durable execution, multi-tenancy hoặc dynamic plugin loading. Application không nên giả định mọi implementation đều hỗ trợ mọi tính năng.
+The engine can advertise capabilities such as hot reload, pause, resume, durable execution, multi-tenancy, or dynamic plugin loading. The application should not assume every implementation supports every feature.
 
-## 30. Testing engine lifecycle
+## 30. Testing Engine Lifecycle
 
-Lifecycle cần được kiểm thử như state machine và resource ownership, không chỉ kiểm thử kết quả một execution.
+The lifecycle must be tested as a state machine and resource-ownership contract, not just by testing a single execution result.
 
-### State transition tests
+### State Transition Tests
 
-Kiểm tra transition hợp lệ, từ chối operation ở trạng thái sai và terminal behavior.
+Verify valid transitions, rejection of operations in invalid states, and terminal behavior.
 
-### Initialization failure tests
+### Initialization Failure Tests
 
-Giả lập lỗi ở từng bước bootstrap và xác nhận resource đã tạo được cleanup.
+Simulate failures at each bootstrap step and verify already-created resources are cleaned up.
 
-### Start/stop idempotency tests
+### Start/Stop Idempotency Tests
 
-Gọi start hoặc close nhiều lần, kiểm tra không tạo duplicate worker hoặc double-close.
+Call `start` or `close` multiple times and verify no duplicate workers or double-closes occur.
 
-### Reload tests
+### Reload Tests
 
-Kiểm tra version mới hợp lệ, version lỗi, dependency conflict, in-flight execution và rollback active pointer.
+Test valid new versions, broken versions, dependency conflicts, in-flight executions, and rolling back the active pointer.
 
-### Drain tests
+### Drain Tests
 
-Bắt đầu execution dài, gọi drain, xác nhận request mới bị từ chối/chuyển hướng và task hiện tại được hoàn tất hoặc checkpoint theo policy.
+Start long executions, call `drain`, and verify new requests are rejected/redirected while current tasks finish or checkpoint per policy.
 
-### Recovery tests
+### Recovery Tests
 
-Restart engine tại các điểm khác nhau: trước side effect, sau side effect nhưng trước event commit, sau checkpoint và khi đang chờ external callback.
+Restart the engine at various points: before side effects, after side effects but before event commit, after checkpoints, and while awaiting external callbacks.
 
-### Concurrency tests
+### Concurrency Tests
 
-Nhiều thread cùng start, reload hoặc close; xác nhận state transition và resource không bị race.
+Have multiple threads call `start`, `reload`, or `close` concurrently; verify state transitions and resources do not race.
 
-### Resource leak tests
+### Resource Leak Tests
 
-Kiểm tra thread, connection, listener, classloader và temporary file sau close.
+Check threads, connections, listeners, classloaders, and temporary files after closing.
 
-### Integration tests
+### Integration Tests
 
-Chạy engine trong application context thật, kiểm tra dependency injection, health/readiness, API và graceful shutdown.
+Run the engine inside a real application context, verifying dependency injection, health/readiness, APIs, and graceful shutdown.
 
-### Compatibility tests
+### Compatibility Tests
 
-Đọc definition/persisted state được tạo bởi engine version trước và xác nhận migration/compatibility contract.
+Read definitions/persisted state created by an earlier engine version and verify migration/compatibility contracts.
 
-## 31. Ví dụ tích hợp engine trong Spring-style application
+## 31. Example: Integrating the Engine in a Spring-Style Application
 
-Một ứng dụng có thể đăng ký engine như singleton managed component.
+An application can register the engine as a singleton managed component.
 
 ~~~java
 @Configuration
@@ -1127,9 +1127,9 @@ class EngineConfiguration {
 }
 ~~~
 
-Ví dụ này minh họa lifecycle. Trong production, có thể cần dùng lifecycle abstraction của framework để startup failure được xử lý và shutdown order được xác định. Nếu method tạo bean ném lỗi sau khi resource đã tạo, cần bảo đảm cleanup được gọi.
+This example illustrates the lifecycle. In production, you may want to use the framework's lifecycle abstractions so startup failures are handled and shutdown order is deterministic. If a bean factory method throws after creating resources, ensure cleanup is invoked.
 
-Service sử dụng engine:
+A service using the engine:
 
 ~~~java
 @Service
@@ -1149,11 +1149,11 @@ final class OrderApplicationService {
 }
 ~~~
 
-Service không tạo engine cho mỗi request. Nó dùng instance do application container quản lý. Execution handle định danh process instance, còn engine tiếp tục điều phối task bất đồng bộ.
+The service does not instantiate an engine per request. It uses the instance managed by the application container. The execution handle identifies the process instance while the engine continues orchestrating tasks asynchronously.
 
-## 32. Ví dụ lifecycle cho remote engine client
+## 32. Example: Lifecycle for a Remote Engine Client
 
-Khi engine chạy ở service riêng, application chỉ quản lý client.
+When the engine runs in a separate service, the application only manages the client.
 
 ~~~java
 public final class EngineClient implements AutoCloseable {
@@ -1182,110 +1182,109 @@ public final class EngineClient implements AutoCloseable {
 }
 ~~~
 
-Client lifecycle gồm tạo connection infrastructure, cấu hình auth/timeouts, gọi API, xử lý retry và close. Nó không được phép suy ra remote engine đã shutdown chỉ vì client đóng.
+The client lifecycle includes creating connection infrastructure, configuring auth/timeouts, calling APIs, handling retries, and closing. It must never infer that the remote engine has shut down just because the client closed.
 
-### Client retry
+### Client Retries
 
-Nếu request start timeout, client cần truy vấn theo idempotency key hoặc operation ID trước khi gửi lại. Nếu không, có thể tạo duplicate process instance.
+If a start request times out, the client must query by idempotency key or operation ID before resending. Otherwise, duplicate process instances may be created.
 
-### Client-side cancellation
+### Client-Side Cancellation
 
-Hủy HTTP request không nhất thiết hủy process đang chạy. Muốn cancel process, client cần gọi control API với quyền phù hợp.
+Cancelling an HTTP request does not necessarily cancel a running process. To cancel a process, the client must call a control API with appropriate permissions.
 
-## 33. Những lỗi thiết kế thường gặp
+## 33. Common Design Pitfalls
 
-**Khởi tạo engine cho mỗi request.** Điều này lặp startup, tạo nhiều worker/cache và tăng memory. Engine chia sẻ thường nên được quản lý ở application lifecycle nếu implementation cho phép.
+**Instantiating an engine per request.** This repeats startup, creates multiple worker pools/caches, and increases memory usage. A shared engine should normally be managed at the application lifecycle level if the implementation permits.
 
-**Không phân biệt engine với instance.** Shutdown engine không đồng nghĩa mọi instance đã hoàn tất; instance có thể cần persist và resume.
+**Not distinguishing engine from instance.** Shutting down the engine does not mean all instances have completed; instances may need to persist and resume.
 
-**Đánh dấu ready quá sớm.** Engine có thể chưa load definition, recover state hoặc kết nối dependency bắt buộc. Readiness cần phản ánh capability thực tế.
+**Marking ready too early.** The engine may not have loaded definitions, recovered state, or connected to mandatory dependencies yet. Readiness must reflect actual capability.
 
-**Để constructor làm I/O không kiểm soát.** Lỗi khó quan sát và cleanup khó hơn. Nên có lifecycle/bootstrap contract rõ.
+**Letting constructors perform uncontrolled I/O.** Errors become hard to observe and cleanup becomes harder. Have an explicit lifecycle/bootstrap contract.
 
-**Không cleanup khi initialization lỗi.** Partial startup để lại thread, listener hoặc connection và làm restart không ổn định.
+**Not cleaning up on initialization errors.** Partial startups leave behind threads, listeners, or connections and make restarts unstable.
 
-**Nạp definition mới trực tiếp lên active registry.** Nếu compile thất bại giữa chừng, engine có thể ở trạng thái nửa mới nửa cũ. Cần prepare rồi atomic activate.
+**Loading new definitions directly onto the active registry.** If compilation fails midway, the engine can end up half-new and half-old. Prepare first, then atomically activate.
 
-**Không pin definition version cho execution.** Instance đang chạy có thể thay semantics sau reload. Cần version pinning hoặc migration có chủ đích.
+**Not pinning definition versions for executions.** Running instances can change semantics after a reload. Use version pinning or intentional migration.
 
-**Close ngay khi ứng dụng nhận signal.** Task đang chạy hoặc pending work có thể mất. Cần drain, checkpoint và shutdown timeout.
+**Closing immediately upon receiving a shutdown signal.** Running tasks or pending work can be lost. Drain, checkpoint, and enforce shutdown timeouts.
 
-**Không phân biệt resource ownership.** Engine có thể đóng executor hoặc client do application sở hữu, làm hỏng thành phần khác.
+**Not distinguishing resource ownership.** The engine may close an executor or client owned by the application, breaking other components.
 
-**Retry mọi operation.** Retry non-idempotent side effect có thể tạo giao dịch hoặc process duplicate. Cần idempotency và retry classification.
+**Retrying every operation.** Retrying non-idempotent side effects can create duplicate transactions or processes. Use idempotency and retry classification.
 
-**Dùng một pool không giới hạn.** Queue và memory có thể tăng vô hạn khi downstream chậm. Cần bounded queue và backpressure.
+**Using an unbounded pool.** Queues and memory can grow indefinitely when downstream services slow down. Use bounded queues and backpressure.
 
-**Không quản lý plugin classloader.** Thread hoặc static reference có thể giữ classloader cũ và gây memory leak sau reload.
+**Not managing plugin classloaders.** Threads or static references can retain old classloaders and cause memory leaks after reloads.
 
-**Không kiểm soát dynamic DSL execution.** User-authored definition có thể tiêu thụ CPU/memory hoặc gọi capability không được phép. Cần sandbox và execution budget.
+**Not controlling dynamic DSL execution.** User-authored definitions can exhaust CPU/memory or call unauthorized capabilities. Use sandboxes and execution budgets.
 
-**Dùng liveness thay readiness.** Dependency chưa sẵn sàng có thể làm request thất bại dù process vẫn sống. Cần health probe đúng mục đích.
+**Using liveness instead of readiness.** Unready dependencies can cause requests to fail even while the process is alive. Use health probes for their intended purpose.
 
-**Không kiểm thử shutdown/recovery.** Hệ thống có thể chạy tốt khi bình thường nhưng mất task khi deploy hoặc crash. Cần test ở các điểm failure thực tế.
+**Not testing shutdown/recovery.** The system may work well under normal conditions yet lose tasks on deploy or crash. Test at real failure points.
 
-## 34. Quy trình thiết kế vòng đời engine
+## 34. Engine Lifecycle Design Process
 
-Một quy trình triển khai có thể gồm:
+An implementation process may consist of:
 
-1. **Xác định engine responsibility:** engine parse, compile, evaluate, orchestrate hay validate loại DSL nào.
-2. **Chọn deployment model:** embedded, shared, per-tenant, sidecar, remote hoặc hybrid.
-3. **Định nghĩa state machine:** trạng thái engine, transition hợp lệ, failure và terminal state.
-4. **Thiết kế bootstrap:** factory, config binding, dependency và partial cleanup.
-5. **Thiết kế module loading:** registry, dependency resolution, plugin trust và classloader.
-6. **Xác định definition pipeline:** parse, resolve, type-check, semantic validation và compile.
-7. **Thiết kế active registry:** immutable version, atomic activation, cache và rollback.
-8. **Định nghĩa runtime context:** execution identity, input, tenant, security, deadline và cancellation.
-9. **Quản lý worker/resource:** bounded pool, scheduler, queue, backpressure và ownership.
-10. **Thiết kế execution persistence:** state, event, checkpoint, idempotency và recovery.
-11. **Định nghĩa reload/migration:** in-flight policy, version pinning và compatibility.
-12. **Thiết kế shutdown:** drain, grace timeout, persist pending work và close order.
-13. **Tích hợp application framework:** DI, readiness, health, transaction và configuration.
-14. **Thiết kế security/observability:** permission, sandbox, audit, metrics, logs và trace.
-15. **Kiểm thử lifecycle:** startup failure, concurrency, reload, drain, recovery và resource leak.
+1. **Define engine responsibilities:** whether the engine parses, compiles, evaluates, orchestrates, or validates which kind of DSL.
+2. **Choose a deployment model:** embedded, shared, per-tenant, sidecar, remote, or hybrid.
+3. **Define the state machine:** engine states, valid transitions, failures, and terminal states.
+4. **Design bootstrap:** factories, config binding, dependencies, and partial cleanup.
+5. **Design module loading:** registries, dependency resolution, plugin trust, and classloaders.
+6. **Define the definition pipeline:** parse, resolve, type-check, semantic validation, and compilation.
+7. **Design the active registry:** immutable versions, atomic activation, caching, and rollback.
+8. **Define the runtime context:** execution identity, input, tenant, security, deadline, and cancellation.
+9. **Manage workers/resources:** bounded pools, schedulers, queues, backpressure, and ownership.
+10. **Design execution persistence:** state, events, checkpoints, idempotency, and recovery.
+11. **Define reload/migration:** in-flight policies, version pinning, and compatibility.
+12. **Design shutdown:** drain, grace timeouts, persisting pending work, and close order.
+13. **Integrate with the application framework:** DI, readiness, health, transactions, and configuration.
+14. **Design security/observability:** permissions, sandboxes, audits, metrics, logs, and traces.
+15. **Test the lifecycle:** startup failures, concurrency, reload, drain, recovery, and resource leaks.
 
-## 35. Checklist vận hành engine
+## 35. Engine Operations Checklist
 
-Trước khi đưa engine vào môi trường production, cần xác nhận:
+Before putting an engine into production, confirm:
 
-- Engine có owner và deployment model rõ không?
-- State machine có định nghĩa transition và terminal state không?
-- Configuration được validate trước khi start không?
-- Dependency/module/plugin có version và trust policy không?
-- Definition được parse, resolve, type-check và validate trước activation không?
-- Compile artifact có cache key chứa đủ version/fingerprint không?
-- Active version có thể switch nguyên tử và rollback không?
-- Execution có context isolation, tenant và security principal không?
-- Worker, queue và scheduler có giới hạn tài nguyên không?
-- Retry có phân loại transient/permanent và idempotency không?
-- Persisted instance có checkpoint và recovery contract không?
-- In-flight execution được xử lý thế nào khi reload?
-- Shutdown có ngừng intake, drain và timeout không?
-- Resource ownership giữa engine và application có rõ không?
-- Readiness và liveness có phân biệt không?
-- Logs, metrics và traces có correlation ID không?
-- Plugin và DSL user-authored có sandbox/permission phù hợp không?
-- API lifecycle có authorization và audit không?
-- Startup, reload, shutdown và recovery đã được integration test chưa?
-- Có đo startup duration, queue depth, execution latency và drain time không?
+- Does the engine have a clear owner and deployment model?
+- Does the state machine define transitions and terminal states?
+- Is configuration validated before starting?
+- Do dependencies/modules/plugins have version and trust policies?
+- Are definitions parsed, resolved, type-checked, and validated before activation?
+- Do compiled artifact cache keys contain sufficient versions/fingerprints?
+- Can the active version be switched atomically and rolled back?
+- Do executions have context isolation, tenant, and security principal?
+- Do workers, queues, and schedulers have resource limits?
+- Do retries classify transient/permanent failures and use idempotency?
+- Do persisted instances have checkpoint and recovery contracts?
+- How are in-flight executions handled during reload?
+- Does shutdown stop intake, drain, and enforce a timeout?
+- Is resource ownership between the engine and application clear?
+- Are readiness and liveness separated?
+- Do logs, metrics, and traces carry correlation IDs?
+- Do plugins and user-authored DSLs have appropriate sandboxes/permissions?
+- Do lifecycle APIs have authorization and auditing?
+- Have startup, reload, shutdown, and recovery been integration-tested?
+- Are startup duration, queue depth, execution latency, and drain time measured?
 
-## 36. Kết quả cần có sau khi thiết kế vòng đời engine
+## 36. Expected Deliverables After Designing the Engine Lifecycle
 
-Một thiết kế engine lifecycle hoàn chỉnh cho tích hợp ứng dụng thường cung cấp:
+A complete engine lifecycle design for application integration typically provides:
 
-- **Deployment model:** embedded, remote, sidecar, per-tenant hoặc hybrid.
-- **Lifecycle state machine:** bootstrap, configured, loading, ready, running, reloading, draining, stopping và terminated.
-- **Bootstrap contract:** factory, configuration validation, dependency initialization và partial cleanup.
-- **Module/plugin lifecycle:** registry, dependency graph, trust, classloader và extension API.
-- **Definition pipeline:** parse, resolve, validate, compile, prepare và atomic activation.
-- **Version/cache policy:** immutable artifact, cache key, invalidation, pinning, rollback và migration.
-- **Runtime context:** execution identity, input, tenant, security, deadline và cancellation.
-- **Resource management:** worker, scheduler, queue, connection, ownership, backpressure và close.
-- **Execution persistence:** instance state, event, checkpoint, idempotency và recovery.
-- **Operational lifecycle:** readiness, pause, resume, reload, drain và graceful shutdown.
-- **Integration contract:** dependency injection, remote client, transaction boundary và API control.
-- **Security/observability:** authorization, sandbox, audit, logs, metrics, tracing và health.
-- **Validation strategy:** startup, concurrency, reload, shutdown, recovery, compatibility và resource leak tests.
+- **Deployment model:** embedded, remote, sidecar, per-tenant, or hybrid.
+- **Lifecycle state machine:** bootstrap, configured, loading, ready, running, reloading, draining, stopping, and terminated.
+- **Bootstrap contract:** factory, configuration validation, dependency initialization, and partial cleanup.
+- **Module/plugin lifecycle:** registry, dependency graph, trust, classloaders, and extension APIs.
+- **Definition pipeline:** parse, resolve, validate, compile, prepare, and atomic activation.
+- **Version/cache policy:** immutable artifacts, cache keys, invalidation, pinning, rollback, and migration.
+- **Runtime context:** execution identity, inputs, tenant, security, deadlines, and cancellation.
+- **Resource management:** workers, schedulers, queues, connections, ownership, backpressure, and close.
+- **Execution persistence:** instance state, events, checkpoints, idempotency, and recovery.
+- **Operational lifecycle:** readiness, pause, resume, reload, drain, and graceful shutdown.
+- **Integration contract:** dependency injection, remote clients, transaction boundaries, and control APIs.
+- **Security/observability:** authorization, sandboxes, audits, logs, metrics, tracing, and health.
+- **Validation strategy:** startup, concurrency, reload, shutdown, recovery, compatibility, and resource leak tests.
 
-Vòng đời engine là hợp đồng vận hành giữa DSL runtime và ứng dụng tích hợp nó. Thiết kế tốt xác định rõ engine được tạo, cấu hình, nạp module, kiểm tra definition, chuẩn bị và đưa vào phục vụ như thế nào; đồng thời quản lý execution context, worker, cache, version và tài nguyên theo ownership cụ thể. Khi reload, engine cần giữ tính nhất quán giữa definition đang active và execution đang chạy; khi shutdown, nó phải ngừng nhận việc mới, drain hoặc persist công việc đang xử lý rồi giải phóng resource có kiểm soát. Kết hợp state machine rõ ràng, version pinning, idempotency, recovery, readiness, observability và kiểm thử lifecycle giúp engine tích hợp ổn định trong ứng dụng thay vì chỉ hoạt động trong một lần chạy thử đơn giản.
-
+The engine lifecycle is the operational contract between a DSL runtime and the application integrating it. A good design makes explicit how the engine is created, configured, loads modules, validates definitions, prepares, and enters service; while managing execution contexts, workers, caches, versions, and resources under clear ownership. During reload, the engine must maintain consistency between active definitions and running executions; during shutdown, it must stop accepting new work, drain or persist in-progress work, and then release resources in a controlled manner. Combining a clear state machine, version pinning, idempotency, recovery, readiness, observability, and lifecycle testing enables the engine to integrate reliably in an application rather than working only in simple trial runs.

@@ -1,69 +1,69 @@
-# Cấu hình JVM của Gradle và JVM của tiến trình do task khởi chạy
+# Gradle JVM Configuration and JVMs Launched by Tasks
 
-## 1. Mục tiêu: biết JVM nào nhận cấu hình nào
+## 1. Goal: Knowing Which JVM Receives Which Configuration
 
-Một build Gradle chạy trên Java có thể có nhiều JVM cùng tồn tại. Nếu chỉ thấy một tham số `-Xmx` rồi tăng giá trị, bạn rất dễ sửa nhầm tiến trình: Gradle Daemon có thể chạy ổn nhưng test vẫn `OutOfMemoryError`; hoặc test được cấp nhiều bộ nhớ nhưng Gradle vẫn hết heap khi cấu hình project.
+A Gradle build running on Java can involve multiple concurrent JVMs. If you see a `-Xmx` parameter and blindly raise its value, you can easily tune the wrong process: the Gradle Daemon may run fine while tests still hit `OutOfMemoryError`, or tests may get plenty of memory while Gradle still runs out of heap configuring the project.
 
-Sau bài này, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-1. **Gradle Client JVM**: tiến trình Java bắt đầu từ lệnh `./gradlew` hoặc `gradlew.bat`; khởi tạo và giao tiếp với build.
-2. **Gradle Daemon JVM (build JVM)**: tiến trình thực hiện configuration và điều phối execution của build, thường được tái sử dụng giữa các lần gọi.
-3. **Task JVM**: JVM con do một task tạo ra, thường gặp với `Test`, `JavaExec`, các compiler/worker forked hoặc công cụ ngoài.
-4. **Java toolchain**: chọn bản JDK/công cụ `javac` hoặc `java` cho một loại công việc hay task; không mặc nhiên quyết định JVM đang chạy Gradle.
-5. **Thông số heap/JVM args/system property/environment**: mỗi nhóm có phạm vi, cách truyền và độ ưu tiên riêng.
+1. **Gradle Client JVM**: the Java process started by `./gradlew` or `gradlew.bat`; initializes and communicates with the build.
+2. **Gradle Daemon JVM (build JVM)**: the process executing configuration and coordinating build execution, typically reused across invocations.
+3. **Task JVM**: a child JVM spawned by a task, commonly seen with `Test`, `JavaExec`, forked compilers/workers, or external tools.
+4. **Java toolchain**: selects the JDK / `javac` / `java` toolset for a type of work or task; does not automatically determine the JVM running Gradle.
+5. **Heap / JVM args / system properties / environment variables**: each group has its own scope, passing mechanism, and precedence.
 
-Trong ví dụ, dùng **Gradle Wrapper của dự án** và **Groovy DSL** (`build.gradle`). Mã Java minh họa theo Java 17. Những giá trị như 2 GiB/256 MiB là số học tập; cấu hình thực tế cần cân đối theo RAM, CPU, container, plugin và lượng công việc.
+Examples use the **project's Gradle Wrapper** and **Groovy DSL** (`build.gradle`). Illustrative Java code targets Java 17. Sizes like 2 GiB/256 MiB are pedagogical numbers; real-world settings must be balanced against RAM, CPU, containers, plugins, and workload.
 
-## 2. Sơ đồ một lần chạy Gradle
+## 2. Diagram of a Single Gradle Run
 
 ~~~text
 Terminal / CI / IDE
     |
     |  ./gradlew test
     v
-gradlew / gradlew.bat  --->  Java khởi động Wrapper + Client JVM
+gradlew / gradlew.bat  --->  Java starts Wrapper + Client JVM
                                      |
-                                     |  tìm/khởi động Gradle Daemon tương thích
+                                     |  finds/starts compatible Gradle Daemon
                                      v
                             Gradle Daemon JVM
-                          (đọc settings/build.gradle,
-                           cấu hình task, lên lịch công việc)
+                          (reads settings/build.gradle,
+                           configures tasks, schedules work)
                                      |
                         +------------+-------------+
                         |                          |
                         v                          v
                  Test task                    JavaExec task
-              JVM test forked                JVM app forked
+              forked test JVM               forked app JVM
                   (-Xmx)                        (-Xmx,
                                                -D, env, args)
                         |                          |
                         +------------+-------------+
                                      |
-                       Kết quả/log gửi về Gradle
+                       Results/logs sent back to Gradle
 ~~~
 
-Sơ đồ là trường hợp điển hình. Một vài tác vụ biên dịch hoặc plugin có thể chạy trong daemon, dùng compiler daemon riêng, dùng Gradle Worker API, hoặc khởi chạy công cụ ngoài; không nên giả định **mọi** task đều fork JVM. Ngược lại, task Java `Test` và `JavaExec` điển hình có JVM riêng khi chúng thực thi.
+This diagram shows the typical case. Some compilation tasks or plugins may run inside the daemon, use a separate compiler daemon, use the Gradle Worker API, or launch external tools; do not assume **every** task forks a JVM. Conversely, Java `Test` and `JavaExec` tasks typically have their own JVMs when they execute.
 
-| Đối tượng | Nhiệm vụ | Nguồn chọn JDK/JVM phổ biến | Nguồn heap/JVM args phổ biến |
+| Subject | Responsibility | Common JDK/JVM Selection Source | Common Heap / JVM Args Source |
 | --- | --- | --- | --- |
-| Gradle Client | Launcher, giao tiếp CLI/daemon | `JAVA_HOME` hoặc `java` trong `PATH`/IDE | `JAVA_OPTS`, `GRADLE_OPTS` dùng cho client |
-| Gradle Daemon | Chạy configuration và điều phối build | Daemon JVM criteria; `org.gradle.java.home`; mặc định từ môi trường Client | `org.gradle.jvmargs` |
-| `Test` task | Chạy test trong tiến trình forked | Java toolchain hoặc `Test.javaLauncher` | `maxHeapSize`, `minHeapSize`, `jvmArgs`, `systemProperty` |
-| `JavaExec` task | Chạy main class trong JVM mới | Toolchain/`JavaExec.javaLauncher` | Cùng nhóm `JavaForkOptions` với `Test` |
-| `JavaCompile`/compiler | Biên dịch Java; cách thực thi tùy thiết lập | `java.toolchain`/`javaCompiler` | `options.fork` và `options.forkOptions` khi dùng compiler fork |
-| Gradle Worker API | Work action; có thể dùng thread, classloader hoặc JVM riêng | Worker isolation và JVM cấu hình cho worker | `processIsolation { forkOptions { ... } }` khi fork process |
+| Gradle Client | Launcher, CLI/daemon communication | `JAVA_HOME`, or `java` on `PATH`/IDE | `JAVA_OPTS`, `GRADLE_OPTS` for client |
+| Gradle Daemon | Runs configuration and coordinates build | Daemon JVM criteria; `org.gradle.java.home`; defaults from Client env | `org.gradle.jvmargs` |
+| `Test` task | Runs tests in forked processes | Java toolchain or `Test.javaLauncher` | `maxHeapSize`, `minHeapSize`, `jvmArgs`, `systemProperty` |
+| `JavaExec` task | Runs a main class in a new JVM | Toolchain / `JavaExec.javaLauncher` | Same `JavaForkOptions` group as `Test` |
+| `JavaCompile`/compiler | Compiles Java; execution mode varies by setting | `java.toolchain` / `javaCompiler` | `options.fork` and `options.forkOptions` when compiler fork is enabled |
+| Gradle Worker API | Work action; may use threads, classloaders, or separate JVMs | Worker isolation and JVM configured for worker | `processIsolation { forkOptions { ... } }` when forking processes |
 
-**Kết luận thao tác:** muốn sửa lỗi của tiến trình nào thì tìm nơi cấu hình tiến trình đó; không lấy tên flag giống nhau làm bằng chứng chúng ảnh hưởng cùng một JVM.
+**Operational takeaway:** to fix an issue in a given process, locate where that process is configured; never take identical flag names as proof they affect the same JVM.
 
-## 3. JVM khởi động Gradle: `JAVA_HOME`, `PATH` và Client VM
+## 3. The JVM Launching Gradle: `JAVA_HOME`, `PATH`, and Client VM
 
-Script `gradlew`/`gradlew.bat` cần tìm chương trình Java để chạy Wrapper và Client. Trên terminal, thông thường nó dựa trên:
+The `gradlew`/`gradlew.bat` script must locate a Java executable to run the Wrapper and Client. In a terminal, it normally relies on:
 
-- `JAVA_HOME` nếu được đặt đúng tới thư mục JDK/JRE phù hợp (Java của Gradle phiên bản đó phải tương thích).
-- `java` tìm được trong `PATH` nếu không có `JAVA_HOME`.
-- IDE/Tooling API có thể chọn một JDK khác terminal.
+- `JAVA_HOME` if set properly to a suitable JDK/JRE directory (the Java version must be compatible with that Gradle version).
+- `java` found on `PATH` if `JAVA_HOME` is unset.
+- IDEs/Tooling APIs, which may pick a different JDK from the terminal.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 echo "$JAVA_HOME"
@@ -71,7 +71,7 @@ java -version
 ./gradlew --version
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -79,11 +79,11 @@ java -version
 .\gradlew.bat --version
 ~~~
 
-Hai kết quả `java -version` và `./gradlew --version` có thể khác nhau nếu Gradle Daemon chạy bằng JDK khác Client hoặc IDE có cấu hình riêng. `./gradlew --version` cho biết bản Gradle/JVM mà lệnh báo cáo, nhưng để biết một task cụ thể đang dùng JVM nào cần quan sát task hoặc công cụ chẩn đoán chuyên biệt.
+`java -version` and `./gradlew --version` can report different versions if the Gradle Daemon runs on a different JDK than the Client or if an IDE has its own setting. `./gradlew --version` shows the Gradle/JVM reported by that invocation, yet to know which JVM a specific task uses, inspect the task or dedicated diagnostic tools.
 
-### 3.1. `JAVA_OPTS` và `GRADLE_OPTS` tác động đến đâu?
+### 3.1. What Do `JAVA_OPTS` and `GRADLE_OPTS` Affect?
 
-Hai biến sau thường được launcher Gradle áp dụng khi khởi động **Client VM**:
+These two variables are normally applied by the Gradle launcher when starting the **Client VM**:
 
 ~~~bash
 export JAVA_OPTS="-Xmx128m"
@@ -91,64 +91,64 @@ export GRADLE_OPTS="-Dfile.encoding=UTF-8"
 ./gradlew help
 ~~~
 
-Đây là ví dụ Unix; không khuyến nghị mọi dự án tự thay biến toàn hệ thống. Tăng `JAVA_OPTS=-Xmx2g` **không có nghĩa** Gradle Daemon được cấp heap 2 GiB, và cũng không tự đổi heap của `Test` hay `JavaExec`.
+This is a Unix example; modifying global system variables for every project is not recommended. Setting `JAVA_OPTS=-Xmx2g` **does not mean** the Gradle Daemon gets a 2 GiB heap, nor does it automatically change the heap of `Test` or `JavaExec`.
 
-`GRADLE_OPTS` có thể truyền một **system property Gradle** như `-Dorg.gradle.jvmargs=...` để yêu cầu cấu hình cho Daemon; đó là cơ chế khác với JVM flag của Client. Để dự án dễ tái lập, hãy đặt thiết lập của Daemon trong `gradle.properties` khi phù hợp.
+`GRADLE_OPTS` can pass a **Gradle system property** like `-Dorg.gradle.jvmargs=...` to request Daemon settings; that is a separate mechanism from Client JVM flags. For reproducible builds, place Daemon settings in `gradle.properties` when appropriate.
 
-**Cẩn thận với `JAVA_TOOL_OPTIONS` hoặc `JDK_JAVA_OPTIONS`**: đây là biến được JVM launcher/JDK xử lý và có thể được tiến trình forked kế thừa. Chúng khác `JAVA_OPTS`/`GRADLE_OPTS`. Nếu JVM con xuất hiện tham số ngoài mong đợi, kiểm tra biến môi trường được kế thừa trước khi cho rằng Gradle đã chuyển tự động `org.gradle.jvmargs` sang task.
+**Watch out for `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS`**: these are handled by the JVM launcher/JDK itself and can be inherited by forked processes. They differ from `JAVA_OPTS`/`GRADLE_OPTS`. If a child JVM receives unexpected flags, check inherited environment variables before assuming Gradle automatically forwarded `org.gradle.jvmargs` to the task.
 
-## 4. Cấu hình JVM của Gradle Daemon bằng `gradle.properties`
+## 4. Configuring the Gradle Daemon JVM with `gradle.properties`
 
-Đặt trong `gradle.properties` ở root project, hoặc theo chính sách tổ chức tại Gradle User Home:
+Place in the root project's `gradle.properties`, or in Gradle User Home per organizational policy:
 
 ~~~properties
-# gradle.properties -- minh họa cho Gradle Daemon
+# gradle.properties -- illustration for the Gradle Daemon
 org.gradle.jvmargs=-Xms256m -Xmx2g -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8
 org.gradle.daemon=true
 org.gradle.workers.max=2
 org.gradle.parallel=false
 ~~~
 
-Giải thích:
+Explanation:
 
-- `-Xms256m`: heap khởi tạo của **build JVM**.
-- `-Xmx2g`: giới hạn heap tối đa của **build JVM**.
-- `-XX:MaxMetaspaceSize=512m`: giới hạn metaspace JVM đó, **không phải** thêm 512 MiB vào Xmx theo cùng một quỹ heap.
-- `-Dfile.encoding=UTF-8`: Java system property cho **build JVM**.
-- `org.gradle.daemon=true`: chọn chế độ Daemon của Gradle; từ lâu mặc định đã là true.
-- `org.gradle.workers.max=2`: giới hạn số worker Gradle có thể thực thi đồng thời; **không** giới hạn RAM mỗi worker ở 2 GiB.
-- `org.gradle.parallel=false`: không chạy cấu hình/execution các project một cách song song theo cơ chế parallel project execution; đây không phải công tắc duy nhất quyết định mọi loại song song.
+- `-Xms256m`: initial heap of the **build JVM**.
+- `-Xmx2g`: maximum heap limit of the **build JVM**.
+- `-XX:MaxMetaspaceSize=512m`: metaspace limit of that JVM; **not** an extra 512 MiB added inside `-Xmx` from the same heap pool.
+- `-Dfile.encoding=UTF-8`: Java system property for the **build JVM**.
+- `org.gradle.daemon=true`: enables the Gradle Daemon mode; true by default for a long time.
+- `org.gradle.workers.max=2`: limits how many Gradle workers may run concurrently; does **not** cap RAM per worker at 2 GiB.
+- `org.gradle.parallel=false`: disables parallel project execution across projects; not the sole toggle governing all forms of parallelism.
 
-Giá trị `org.gradle.jvmargs` chỉ điều khiển JVM thực thi build Gradle. Nó **không tự làm** `test.maxHeapSize = '2g'`, `JavaExec.maxHeapSize = '2g'` hay heap ứng dụng chạy bằng `java -jar` tăng lên.
+`org.gradle.jvmargs` controls only the JVM executing the Gradle build. It does **not automatically increase** `test.maxHeapSize = '2g'`, `JavaExec.maxHeapSize = '2g'`, or the heap of an app launched via `java -jar`.
 
-### 4.1. Thay cấu hình cho một lần chạy
+### 4.1. Changing Settings for a Single Run
 
-Trên Unix:
+On Unix:
 
 ~~~bash
 ./gradlew help -Dorg.gradle.jvmargs="-Xms128m -Xmx1g -Dfile.encoding=UTF-8"
 ~~~
 
-Cờ `-D` truyền system property vào cơ chế Gradle; khi key là `org.gradle.jvmargs`, Gradle diễn giải nó để cấu hình JVM chạy build. Dấu nháy giữ toàn bộ chuỗi có khoảng trắng thành **một tham số** của shell. Không dùng `-Porg.gradle.jvmargs=...` để thay thế: `-P` cung cấp *project property*, không phải cơ chế chính để chỉ định Gradle daemon JVM args.
+The `-D` flag passes a system property into Gradle's mechanism; when the key is `org.gradle.jvmargs`, Gradle interprets it to configure the build JVM. Quotes keep the space-separated string as **a single shell argument**. Do not use `-Porg.gradle.jvmargs=...` as a substitute: `-P` supplies a *project property*, not the primary mechanism for specifying Gradle daemon JVM args.
 
-Trong build nhiều môi trường, xác định rõ cấu hình có thể đến từ:
+In multi-environment builds, clarify that settings can come from:
 
-1. Tham số dòng lệnh có độ ưu tiên thích hợp.
+1. Command-line flags with appropriate precedence.
 2. `GRADLE_USER_HOME/gradle.properties`.
 3. `<root-project>/gradle.properties`.
-4. `GRADLE_HOME/gradle.properties` (nếu có bản cài Gradle riêng).
+4. `GRADLE_HOME/gradle.properties` (if a standalone Gradle installation exists).
 
-Thứ tự trên mô tả ưu tiên của **Gradle properties** khi trùng key. Không áp dụng máy móc cho mọi môi trường hay cho setting của task. Ví dụ `-PbuildFlavor=ci` là project property của người dùng, không thuộc cùng loại với `org.gradle.jvmargs`.
+This order describes the precedence of **Gradle properties** on key collisions. Do not apply it mechanically to every environment setting or task setting. For instance, `-PbuildFlavor=ci` is a user project property, not in the same category as `org.gradle.jvmargs`.
 
-### 4.2. `--no-daemon` không nhất thiết chỉ có một JVM
+### 4.2. `--no-daemon` Does Not Guarantee Only One JVM
 
 ~~~bash
 ./gradlew --no-daemon help
 ~~~
 
-Nếu các JVM args cần cho build khác những gì Client đang sử dụng, Gradle có thể khởi động một **single-use daemon** để thực hiện build rồi dừng nó khi xong. Vì vậy vẫn có thể thấy Java process bổ sung dù đã dùng `--no-daemon`.
+If the JVM args needed by the build differ from what the Client is using, Gradle can start a **single-use daemon** to execute the build and stop it upon completion. Therefore an extra Java process may still appear despite `--no-daemon`.
 
-Nếu daemon được bật, Gradle tìm daemon tương thích về Gradle version, Java home/version và các JVM args quan trọng rồi tái sử dụng; thay `org.gradle.jvmargs` hoặc JDK có thể dẫn đến một daemon mới. Tham khảo:
+When the daemon is enabled, Gradle looks for an existing daemon matching Gradle version, Java home/version, and significant JVM args to reuse; changing `org.gradle.jvmargs` or the JDK can spawn a new daemon. Reference commands:
 
 ~~~bash
 ./gradlew --status
@@ -156,32 +156,32 @@ Nếu daemon được bật, Gradle tìm daemon tương thích về Gradle versi
 ./gradlew help --info
 ~~~
 
-`--status` và `--stop` chủ yếu xử lý daemon của **phiên bản Gradle đang gọi**, không quản lý mọi tiến trình Java trên máy; `--stop` chỉ nên dùng khi cần chẩn đoán hoặc thay đổi môi trường, không cần đặt trước mọi lệnh build.
+`--status` and `--stop` primarily manage daemons for **the Gradle version being invoked**, not every Java process on the machine; `--stop` should be used only when diagnosing or changing the environment, not prepended to every build command.
 
-## 5. Chọn JDK chạy Gradle khác với Java toolchain của dự án
+## 5. Selecting the JDK Running Gradle vs. the Project's Java Toolchain
 
-Có ba thứ cần quyết định riêng:
+Three choices must be decided separately:
 
-1. **Client launcher JDK**: `JAVA_HOME`/`PATH`/IDE dùng để khởi động Gradle.
-2. **Daemon JDK**: mặc định từ môi trường Client, hoặc do `org.gradle.java.home`, Tooling API/IDE và **Daemon JVM criteria** xác định.
-3. **Toolchain JDK**: dành cho biên dịch, chạy test và `JavaExec`/task dùng Java launcher.
+1. **Client launcher JDK**: `JAVA_HOME`/`PATH`/IDE used to launch Gradle.
+2. **Daemon JDK**: defaults from the Client environment, or determined by `org.gradle.java.home`, Tooling API/IDE, and **Daemon JVM criteria**.
+3. **Toolchain JDK**: used for compiling, running tests, and `JavaExec`/tasks using a Java launcher.
 
-Ví dụ chọn Java cho Daemon:
+Example selecting Java for the Daemon:
 
 ~~~properties
-# Dòng minh họa; phải thay bằng đường dẫn JDK có thật trên môi trường của bạn.
+# Illustrative line; replace with a real JDK path on your environment.
 org.gradle.java.home=/opt/jdks/jdk-17
 ~~~
 
-Đường dẫn riêng của một máy thường phù hợp với cấu hình người dùng/CI hơn là commit vào `gradle.properties` dùng chung. `org.gradle.java.home` thay Java **build/daemon**, không thay Java Client khởi động Wrapper.
+Machine-specific paths belong in user/CI configuration rather than committed shared `gradle.properties`. `org.gradle.java.home` changes the **build/daemon** Java, not the Client Java launching the Wrapper.
 
-Gradle hiện đại hỗ trợ **Daemon JVM criteria** được lưu tại `gradle/gradle-daemon-jvm.properties`, do task `updateDaemonJvm` quản lý. Nếu dự án khai báo criteria này, Gradle ưu tiên nó hơn `JAVA_HOME` và `org.gradle.java.home` khi quyết định JVM cho Daemon. Đó là một nguồn cấu hình cần xem khi “đã thay JAVA_HOME nhưng build vẫn chạy Java cũ”.
+Modern Gradle supports **Daemon JVM criteria** stored in `gradle/gradle-daemon-jvm.properties`, managed by the `updateDaemonJvm` task. If a project defines these criteria, Gradle prioritizes them over `JAVA_HOME` and `org.gradle.java.home` when choosing the Daemon JVM. That is an important config file to check when "I changed `JAVA_HOME`, yet the build still runs the old Java".
 
-Không nên tự đoán JDK hợp lệ: phiên bản Gradle/Wrapper phải hỗ trợ phiên bản Java đang chạy Gradle. Trong một dự án cần target Java 17, bạn vẫn có thể dùng bản JDK tương thích khác để **chạy Gradle** rồi để **Java toolchain 17** biên dịch và chạy application/test.
+Do not guess valid JDK combinations: the Gradle/Wrapper version must support the Java version running Gradle. In a project targeting Java 17, you can still use a different compatible JDK to **run Gradle** while letting **Java toolchain 17** compile and run the application/tests.
 
-### 5.1. Khai báo toolchain ở cấp project
+### 5.1. Declaring a Toolchain at the Project Level
 
-Trong `build.gradle` dùng Groovy DSL:
+In `build.gradle` using Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -195,17 +195,17 @@ java {
 }
 ~~~
 
-Cấu hình này yêu cầu các task thuộc Java plugin có toolchain Java 17 phù hợp; không có nghĩa Gradle Daemon cũng chạy Java 17. JDK 17 phải được Gradle phát hiện, hoặc dự án phải cấu hình repository cho phép cung cấp toolchain nếu có cơ chế auto-provisioning.
+This configuration requests a Java 17 toolchain for Java plugin tasks; it does not mean the Gradle Daemon also runs Java 17. JDK 17 must be detected by Gradle, or the project must configure a toolchain repository for auto-provisioning if enabled.
 
-Để xem các JDK mà Gradle phát hiện:
+To list JDKs detected by Gradle:
 
 ~~~bash
 ./gradlew -q javaToolchains
 ~~~
 
-Chỉ khai báo `sourceCompatibility = JavaVersion.VERSION_17`/`targetCompatibility` không đảm bảo Gradle thực sự dùng JDK 17 khi biên dịch. Nếu cần giới hạn API/bytecode đầu ra ở mức Java 17 khi biên dịch bằng JDK mới hơn, có thể kết hợp `options.release = 17` ở `JavaCompile`. Chọn đúng compiler JDK và yêu cầu bytecode là hai quyết định liên quan nhưng không đồng nhất.
+Merely setting `sourceCompatibility = JavaVersion.VERSION_17`/`targetCompatibility` does not guarantee Gradle actually compiles with JDK 17. If you need to constrain target API/bytecode to Java 17 while compiling with a newer JDK, you can combine `options.release = 17` on `JavaCompile`. Selecting the compiler JDK and constraining target bytecode are related yet distinct decisions.
 
-### 5.2. Chọn JDK riêng cho task
+### 5.2. Selecting a Specific JDK for Tasks
 
 ~~~groovy
 tasks.withType(Test).configureEach {
@@ -221,13 +221,13 @@ tasks.withType(JavaExec).configureEach {
 }
 ~~~
 
-Hai đoạn này yêu cầu các task `Test` và `JavaExec` dùng Java launcher 17. Chúng là cấu hình thêm **trong một dự án đã áp dụng Java plugin** và có Gradle/toolchain tương thích. Không bắt buộc cấu hình thủ công nếu project toolchain đã đáp ứng, nhưng hữu ích khi muốn chắc chắn hoặc cần một task có phiên bản riêng.
+These two blocks instruct `Test` and `JavaExec` tasks to use a Java 17 launcher. They are additional configuration **in a project that already applies the Java plugin** with a compatible Gradle/toolchain setup. Manual configuration is unnecessary if the project toolchain already suffices, yet it is useful for certainty or when a specific task needs a distinct version.
 
-**Toolchain** trả về compiler/launcher theo yêu cầu. Nó không truyền toàn bộ `org.gradle.jvmargs` từ Daemon xuống mọi task, và không bảo đảm JVM con có cùng system properties hay environment.
+A **Toolchain** supplies the requested compiler/launcher. It does not copy all `org.gradle.jvmargs` from the Daemon down to every task, nor does it guarantee child JVMs share the same system properties or environment.
 
-## 6. `Test` task: cấu hình JVM chạy bài kiểm thử
+## 6. `Test` Task: Configuring the JVM Running Tests
 
-Java plugin tạo task `test` (và các task `Test` tùy build). Gradle **fork JVM riêng cho test**, cách ly classpath và tài nguyên khỏi build JVM. Ví dụ tại `build.gradle`:
+The Java plugin creates the `test` task (and custom `Test` tasks depending on the build). Gradle **forks a separate JVM for tests**, isolating classpath and resources from the build JVM. Example in `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -244,41 +244,41 @@ tasks.named('test', Test) {
     minHeapSize = '128m'
     maxHeapSize = '512m'
 
-    // Tùy chọn JVM cho process test; dùng cho flags không thuộc các property chuyên biệt
+    // JVM options for the test process; for flags without dedicated properties
     jvmArgs '-ea'
     systemProperty 'app.profile', 'test'
 
-    // Hai JVM test tối đa chạy đồng thời; chưa phải JUnit parallel test trong cùng JVM
+    // Up to two test JVMs running concurrently; not JUnit in-JVM parallel tests
     maxParallelForks = 2
 
-    // Hạn chế giữ quá nhiều test class trong cùng một fork
+    // Limit keeping too many test classes in the same fork
     forkEvery = 0
 }
 ~~~
 
-Các thuộc tính có ý nghĩa:
+Meaningful properties:
 
-| Thuộc tính | Ảnh hưởng |
+| Property | Effect |
 | --- | --- |
-| `minHeapSize`, `maxHeapSize` | `-Xms`/`-Xmx` của từng JVM test, không phải heap Gradle Daemon |
-| `jvmArgs(...)` | JVM flags bổ sung cho test process, ví dụ `-ea` hoặc `--add-opens=...` khi thực sự cần |
-| `systemProperty(name, value)` | Java system property xuất hiện trong test JVM qua `System.getProperty(...)` |
-| `environment(name, value)` | Biến môi trường của test process qua `System.getenv(...)` |
-| `javaLauncher` | JDK/`java` dùng để khởi chạy test JVM |
-| `maxParallelForks` | Số process test tối đa có thể chạy song song trong task này |
-| `forkEvery` | Số lượng test class tối đa trong một test process trước khi tạo fork mới; 0 nghĩa không chủ động fork lại theo ngưỡng class |
-| `workingDir` | Thư mục làm việc của test process, thường là project directory; không nên dùng làm cách truyền đầu vào lỏng lẻo |
+| `minHeapSize`, `maxHeapSize` | `-Xms`/`-Xmx` of each test JVM, not the Gradle Daemon heap |
+| `jvmArgs(...)` | Additional JVM flags for the test process, e.g., `-ea` or `--add-opens=...` when genuinely needed |
+| `systemProperty(name, value)` | Java system property visible inside the test JVM via `System.getProperty(...)` |
+| `environment(name, value)` | Environment variable of the test process via `System.getenv(...)` |
+| `javaLauncher` | JDK/`java` used to start the test JVM |
+| `maxParallelForks` | Maximum number of test processes that may run concurrently for this task |
+| `forkEvery` | Maximum number of test classes run in one test process before starting a fresh fork; 0 means no periodic re-fork by class count |
+| `workingDir` | Working directory of the test process, usually the project directory; avoid using it as a loose input-passing mechanism |
 
-Ví dụ `maxParallelForks = 2` và `maxHeapSize = '512m'` cho phép tối đa **hai JVM test** đồng thời, mỗi JVM có heap tối đa theo thiết lập; ngoài heap còn có metaspace, stack, native memory, compiler/GC threads. Vì thế không thể cộng đơn giản 2 × 512 MiB rồi cho rằng đó là toàn bộ RAM build sẽ dùng.
+For example, `maxParallelForks = 2` and `maxHeapSize = '512m'` allow up to **two test JVMs** concurrently, each with the configured max heap; beyond heap, there is metaspace, stacks, native memory, and compiler/GC threads. Thus you cannot simply multiply 2 × 512 MiB and treat that as the build's entire RAM footprint.
 
-**Không nhầm hai loại song song:**
+**Do not confuse two kinds of parallelism:**
 
-- `maxParallelForks` là số **process forked** của Gradle Test task.
-- JUnit 5 parallel execution là việc **nhiều test được điều phối trong một hoặc nhiều JVM** theo cấu hình JUnit; bật một cái không tự bật cái kia.
+- `maxParallelForks` is the number of **forked processes** of the Gradle `Test` task.
+- JUnit 5 parallel execution is **multiple tests scheduled within one or more JVMs** via JUnit configuration; enabling one does not automatically enable the other.
 
-Khi dùng JUnit Jupiter cần thêm dependency và cấu hình test engine (ví dụ `useJUnitPlatform()`) phù hợp với project. Đoạn `tasks.named('test', Test)` trên chỉ là cấu hình JVM; không tự cài JUnit hay tạo test class.
+When using JUnit Jupiter, add dependencies and configure the test engine (e.g., `useJUnitPlatform()`) as appropriate for the project. The `tasks.named('test', Test)` snippet above is only JVM configuration; it does not install JUnit or create test classes.
 
-### 6.1. Mẫu test dùng property riêng và toolchain
+### 6.1. Test Snippet with Custom Properties and Toolchain
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -291,20 +291,20 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Trong một test Java, các giá trị truyền vào sẽ được đọc như sau:
+Inside a Java test, the passed values are read as:
 
 ~~~java
 String mode = System.getProperty("service.mode");
 String stage = System.getenv("DEMO_TEST_STAGE");
 ~~~
 
-Ở trên là **trích đoạn Java**, không phải chương trình standalone. Tại JVM test, `mode` có thể là `integration-test` và `stage` là `local` nếu không có cấu hình khác ghi đè. Trong **Gradle Daemon** không có bảo đảm hai giá trị đó được đặt giống như vậy.
+Above is a **Java snippet**, not a standalone program. In the test JVM, `mode` can be `integration-test` and `stage` can be `local` unless overridden elsewhere. In the **Gradle Daemon**, there is no guarantee those two values are set the same way.
 
-## 7. `JavaExec`: chạy ứng dụng/CLI ở JVM khác với Gradle
+## 7. `JavaExec`: Running an Application/CLI in a Different JVM from Gradle
 
-`JavaExec` thực thi một Java main class bằng Java launcher riêng. Đây là task phù hợp để học ranh giới JVM vì có thể chủ động đặt heap, system property, environment và arguments.
+`JavaExec` executes a Java main class using its own Java launcher. It is an ideal task for learning JVM boundaries because you can explicitly set heap, system properties, environment, and arguments.
 
-Ví dụ cấu hình phần task:
+Task configuration snippet example:
 
 ~~~groovy
 tasks.register('runProbe', JavaExec) {
@@ -323,24 +323,24 @@ tasks.register('runProbe', JavaExec) {
 }
 ~~~
 
-Phân biệt chính xác:
+Exact distinctions:
 
-| Cú pháp trong task | Nơi nhận và cách đọc |
+| Syntax in Task | Where Received and How Read |
 | --- | --- |
-| `maxHeapSize = '256m'` | JVM chạy `demo.JvmProbe` nhận giới hạn heap; không đổi Gradle Daemon |
-| `jvmArgs '-ea'` | JVM chạy main class nhận cờ bật assertions |
-| `systemProperty 'demo.origin', 'javaexec-task'` | `System.getProperty("demo.origin")` trong **child JVM** |
-| `environment 'DEMO_STAGE', 'from-task'` | `System.getenv("DEMO_STAGE")` trong **child process** |
-| `args 'alpha', 'beta'` | `String[] args` của phương thức `main`; **không phải** JVM flags |
-| `javaLauncher = ...` | Lựa chọn `java` dùng để start child JVM |
-| `classpath` | Đường dẫn class cần chạy; không chuyển thành buildscript classpath của Gradle |
-| `workingDir` | Working directory của process con; không chuyển Gradle root project |
+| `maxHeapSize = '256m'` | JVM running `demo.JvmProbe` receives heap limit; does not alter Gradle Daemon |
+| `jvmArgs '-ea'` | JVM running main class receives flag enabling assertions |
+| `systemProperty 'demo.origin', 'javaexec-task'` | `System.getProperty("demo.origin")` in the **child JVM** |
+| `environment 'DEMO_STAGE', 'from-task'` | `System.getenv("DEMO_STAGE")` in the **child process** |
+| `args 'alpha', 'beta'` | `String[] args` of `main`; **not** JVM flags |
+| `javaLauncher = ...` | Selects the `java` binary used to start the child JVM |
+| `classpath` | Classpath to execute; does not become Gradle's buildscript classpath |
+| `workingDir` | Working directory of the child process; does not change Gradle's root project |
 
-Cờ cho JVM (`-D...`, `-Xmx...`, `-XX:...`) thuộc cấu hình JVM. Ngược lại, `args` là các tham số **ứng dụng** ở phía sau tên main class. Ví dụ nếu chương trình yêu cầu `--config=dev.yaml` thì dùng `args '--config=dev.yaml'`; không gửi tùy tiện vào `jvmArgs`.
+Flags for the JVM (`-D...`, `-Xmx...`, `-XX:...`) belong to JVM configuration. Conversely, `args` are **application** arguments placed after the main class name. For example, if the program expects `--config=dev.yaml`, use `args '--config=dev.yaml'`; do not casually put it in `jvmArgs`.
 
-### 7.1. `Exec` khác `JavaExec`
+### 7.1. `Exec` Differs from `JavaExec`
 
-`Exec` chạy **một executable bất kỳ**. Ví dụ:
+`Exec` runs **an arbitrary executable**. Example:
 
 ~~~groovy
 tasks.register('printJavaVersion', Exec) {
@@ -348,15 +348,15 @@ tasks.register('printJavaVersion', Exec) {
 }
 ~~~
 
-Đây là snippet minh họa: `Exec` nhờ hệ điều hành tìm `java` theo môi trường của process, nên không bảo đảm JDK trùng với Java toolchain của project. Vì `Exec` không phải `JavaForkOptions`, bạn không cấu hình nó bằng `maxHeapSize` giống `JavaExec`; nếu thật sự chạy `java` qua `Exec`, cần đưa JVM flags vào **command line** theo đúng thứ tự, hoặc chuyển sang `JavaExec` để dùng API Java chuyên biệt. `java -version` thường in thông tin ra stderr và phiên bản cụ thể phụ thuộc JDK.
+This is an illustrative snippet: `Exec` asks the OS to locate `java` from the process environment, so it does not guarantee the JDK matches the project's Java toolchain. Because `Exec` is not `JavaForkOptions`, you do not configure it with `maxHeapSize` like `JavaExec`; if you truly invoke `java` through `Exec`, you must place JVM flags on the **command line** in the proper order, or switch to `JavaExec` to use dedicated Java APIs. `java -version` typically prints to stderr and the exact output depends on the JDK.
 
-Một số plugin khác như Kotlin compiler, Scala compiler hoặc Android Gradle Plugin có daemon/worker riêng cùng quy tắc memory riêng. Hãy xem tài liệu plugin tương ứng trước khi kết luận `org.gradle.jvmargs` sẽ điều khiển chúng.
+Other plugins such as the Kotlin compiler, Scala compiler, or Android Gradle Plugin have their own daemons/workers and memory rules. Consult each plugin's documentation before assuming `org.gradle.jvmargs` controls them.
 
-## 8. Ví dụ thực hành Java 17 hoàn chỉnh, chạy được
+## 8. Complete Runnable Java 17 Practical Example
 
-Ví dụ này sử dụng **Groovy DSL** và `JavaExec`, không cần tải dependency ngoài để chương trình hoạt động (ngoại trừ Gradle Wrapper và JDK đã được chuẩn bị). Giả sử repository demo đã có đủ bốn tệp Wrapper: `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle/wrapper/gradle-wrapper.properties`.
+This example uses **Groovy DSL** and `JavaExec`, requiring no external dependency downloads for the program to run (aside from the prepared Gradle Wrapper and JDK). Assume the demo repository already has all four Wrapper files: `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties`.
 
-### 8.1. Cấu trúc
+### 8.1. Structure
 
 ~~~text
 jvm-boundaries-demo/
@@ -385,12 +385,12 @@ rootProject.name = 'jvm-boundaries-demo'
 ### 8.3. `gradle.properties`
 
 ~~~properties
-# Cấu hình JVM chạy Gradle build; không phải JVM JavaExec
+# Configures the JVM running the Gradle build; not the JavaExec JVM
 org.gradle.jvmargs=-Xms128m -Xmx1024m -XX:MaxMetaspaceSize=384m -Ddemo.origin=gradle-daemon
 org.gradle.daemon=true
 ~~~
 
-Để minh họa sự cách ly, giá trị `demo.origin=gradle-daemon` được khai báo **cho JVM thực thi build**. Trong task `JavaExec` dưới đây, ta lại đặt `demo.origin=javaexec-task` cho JVM con. Hai process không mặc nhiên chia sẻ chung system property.
+To demonstrate isolation, `demo.origin=gradle-daemon` is declared **for the JVM executing the build**. In the `JavaExec` task below, we instead set `demo.origin=javaexec-task` for the child JVM. The two processes do not automatically share system properties.
 
 ### 8.4. `build.gradle`
 
@@ -405,14 +405,14 @@ java {
     }
 }
 
-// In ra property của JVM đang cấu hình Gradle.
+// Prints the property of the JVM configuring Gradle.
 tasks.register('showBuildJvmProperty') {
     doLast {
         println('build.origin=' + System.getProperty('demo.origin'))
     }
 }
 
-// Task này khởi chạy JVM riêng bằng Java 17.
+// This task launches a separate JVM using Java 17.
 tasks.register('runProbe', JavaExec) {
     group = 'verification'
     description = 'Demonstrates JVM settings of a JavaExec child process.'
@@ -434,9 +434,9 @@ tasks.register('runProbe', JavaExec) {
 }
 ~~~
 
-`JavaExec.classpath = sourceSets.main.runtimeClasspath` liên kết đầu ra của Java source set với task; Java plugin tạo task biên dịch cần thiết. `mainClass` dùng tên đầy đủ kèm package. `javaLauncher` và `java.toolchain` đều chọn Java 17, nên kết quả ổn định khi JDK 17 được cung cấp.
+`JavaExec.classpath = sourceSets.main.runtimeClasspath` links the Java source set output to the task; the Java plugin creates the required compilation task. `mainClass` uses the fully qualified name including package. `javaLauncher` and `java.toolchain` both select Java 17, so behavior is consistent once JDK 17 is available.
 
-Task `showBuildJvmProperty` là task trình diễn không có output file, chỉ in một Java system property của tiến trình chạy Gradle. Ở chế độ Daemon thông thường, nó chạy trong build JVM. Vì đây là snippet chẩn đoán, không cần dùng nó làm task build có cache.
+The `showBuildJvmProperty` task is a demonstration task with no output files, merely printing a Java system property of the process running Gradle. Under normal Daemon mode, it runs inside the build JVM. Because this is a diagnostic snippet, do not treat it as a cacheable build task.
 
 ### 8.5. `src/main/java/demo/JvmProbe.java`
 
@@ -458,16 +458,16 @@ public final class JvmProbe {
 }
 ~~~
 
-Đây là một Java 17 program độc lập, không dùng API Gradle và không cần thư viện ngoài. Tên file phải đúng `JvmProbe.java` trong thư mục package `demo`.
+This is a standalone Java 17 program using no Gradle API and no external libraries. The filename must be `JvmProbe.java` inside the `demo` package directory.
 
-Có thể tự biên dịch/chạy riêng nếu đã có JDK 17 trong terminal:
+You can compile and run it separately if JDK 17 is available in your terminal:
 
 ~~~bash
 javac -d out src/main/java/demo/JvmProbe.java
 java -Ddemo.origin=manual -cp out demo.JvmProbe alpha beta
 ~~~
 
-Với lệnh Java thủ công ở trên, phần output của chương trình là:
+With the manual Java command above, the program output is:
 
 ~~~text
 child.origin=manual
@@ -475,24 +475,24 @@ child.env=null
 child.args=alpha,beta
 ~~~
 
-Giá trị `child.env=null` chỉ đúng nếu biến `DEMO_STAGE` **chưa được đặt** trong môi trường của lệnh thủ công. Nếu shell/CI đã có biến đó, giá trị sẽ phản ánh môi trường thật; đây là một ví dụ cho thấy environment có thể khác nhau giữa các process.
+`child.env=null` holds only if `DEMO_STAGE` **is not set** in the manual command's environment. If the shell/CI already defines that variable, the value reflects the real environment; this is another example showing environment variables can differ across processes.
 
-### 8.6. Chạy từ Gradle Wrapper
+### 8.6. Running via Gradle Wrapper
 
-Trên Linux/macOS, tại root project:
+On Linux/macOS, at the root project:
 
 ~~~bash
 ./gradlew -q showBuildJvmProperty
 ./gradlew -q runProbe
 ~~~
 
-Output do task đầu tiên in ra:
+Output printed by the first task:
 
 ~~~text
 build.origin=gradle-daemon
 ~~~
 
-Output do task thứ hai in ra:
+Output printed by the second task:
 
 ~~~text
 child.origin=javaexec-task
@@ -500,83 +500,83 @@ child.env=from-task
 child.args=alpha,beta
 ~~~
 
-Với giả định không có cấu hình JVM cao ưu tiên hơn ghi đè `demo.origin` của Gradle build, các dòng trên minh họa **hai JVM có system property khác nhau**. `-q` giảm log Gradle, nhưng các cảnh báo hoặc thông báo từ môi trường/plugin có thể xuất hiện tùy setup; ba dòng của `JvmProbe` là output xác định bởi mã nguồn và cấu hình task.
+Assuming no higher-precedence JVM configuration overrides Gradle build's `demo.origin`, these lines demonstrate **two JVMs with different system properties**. `-q` reduces Gradle logs, though warnings or notices from the environment/plugins may still appear depending on setup; the three lines from `JvmProbe` are deterministic output from the source code and task configuration.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat -q showBuildJvmProperty
 .\gradlew.bat -q runProbe
 ~~~
 
-Muốn thử thay heap child mà không đổi heap Daemon, sửa **chỉ** `maxHeapSize` của task `runProbe` rồi chạy lại. Không cố dùng các dòng output trên để suy ra chính xác lượng bộ nhớ mà JVM đã cấp phát: `-Xmx` là giới hạn heap; RAM thực của cả tiến trình thường lớn hơn và thay đổi theo JDK, GC, platform, thread và workload.
+To experiment with changing child heap without changing Daemon heap, modify **only** `maxHeapSize` on `runProbe` and rerun. Do not try to use the output lines above to deduce the exact memory allocated by the JVM: `-Xmx` is a heap limit; total process RSS is typically larger and varies by JDK, GC, platform, threads, and workload.
 
-## 9. Tùy chỉnh thêm cho task: heap, system properties, environment, workdir và args
+## 9. Further Task Customization: Heap, System Properties, Environment, Working Directory, and Args
 
-Những API dưới đây có ý nghĩa khác nhau:
+The APIs below have distinct meanings:
 
 ~~~groovy
 tasks.named('runProbe', JavaExec) {
-    maxHeapSize = '384m'                     // heap child JVM
-    systemProperty 'demo.origin', 'manual'  // -D được chuyển vào child JVM
-    environment 'DEMO_STAGE', 'training'    // biến môi trường của child process
-    args 'first', 'second'                  // app args, truyền tới main(String[])
-    workingDir = projectDir                // working directory của child
+    maxHeapSize = '384m'                     // child JVM heap
+    systemProperty 'demo.origin', 'manual'  // -D passed to child JVM
+    environment 'DEMO_STAGE', 'training'    // child process environment variable
+    args 'first', 'second'                  // app args, passed to main(String[])
+    workingDir = projectDir                // child working directory
 }
 ~~~
 
-Đây là **đoạn cấu hình thêm** cho task `runProbe` đã khai báo ở ví dụ trước, không phải script chạy độc lập. Nếu áp dụng đoạn này sau định nghĩa gốc, giá trị mới sẽ ghi đè những property tương ứng và thay đổi output. Không tự dùng nó để tính stdout đã nêu ở mục 8.
+This is an **additional configuration snippet** for the `runProbe` task declared in the previous example, not a standalone runnable script. If applied after the original definition, new values overwrite the corresponding properties and change the output. Do not use it to predict the stdout shown in Section 8.
 
-Phân biệt hệ thống tham số:
+Distinguishing parameter families:
 
-- **System property**: Java `System.getProperty("key")`; cấu hình bằng `systemProperty` trên `JavaExec`/`Test`, hoặc `-Dkey=value` khi trực tiếp gọi Java.
-- **Environment variable**: Java `System.getenv("KEY")`; dùng `environment` cho task hoặc biến môi trường do OS/CI cung cấp.
-- **Application arguments**: Java `main(String[] args)`; dùng `args`.
-- **JVM options**: `-Xmx`, `-Xms`, `-XX:...`, `--add-opens`; dùng các API dành cho JVM của task. Ưu tiên `maxHeapSize`/`minHeapSize` thay vì lồng nhiều flag `-Xmx` trùng nhau vào `jvmArgs`.
-- **Build JVM args**: `org.gradle.jvmargs`, ảnh hưởng JVM Gradle, không thay thế bốn dòng trên.
+- **System property**: Java `System.getProperty("key")`; configured via `systemProperty` on `JavaExec`/`Test`, or `-Dkey=value` when invoking Java directly.
+- **Environment variable**: Java `System.getenv("KEY")`; use `environment` on tasks or environment variables supplied by OS/CI.
+- **Application arguments**: Java `main(String[] args)`; use `args`.
+- **JVM options**: `-Xmx`, `-Xms`, `-XX:...`, `--add-opens`; use task JVM APIs. Prefer `maxHeapSize`/`minHeapSize` instead of stacking duplicate `-Xmx` flags in `jvmArgs`.
+- **Build JVM args**: `org.gradle.jvmargs`, affects the Gradle JVM and does not replace the four lines above.
 
-Biến môi trường ở máy CI có thể được kế thừa bởi JVM con và có thể chứa secret; chỉ truyền những giá trị thật cần thiết. Để bảo vệ thông tin nhạy cảm, không in biến credential vào log và không commit nó vào repo.
+CI machine environment variables can be inherited by child JVMs and may contain secrets; pass only genuinely necessary values. To protect sensitive information, never print credential variables to logs and never commit them to the repo.
 
-## 10. JavaCompile, compiler fork và JVM worker: xử lý trường hợp không phải Test/JavaExec
+## 10. `JavaCompile`, Compiler Fork, and JVM Workers: Handling Cases Beyond `Test`/`JavaExec`
 
-`JavaCompile` khác `JavaExec`: mục tiêu là **biên dịch** class, không phải chạy `main` của ứng dụng. Khi sử dụng toolchain, Gradle xác định một `JavaCompiler` phù hợp; cách vận hành compiler là chi tiết phụ thuộc Gradle/plugin và cấu hình fork.
+`JavaCompile` differs from `JavaExec`: its purpose is **compiling** classes, not running an application's `main`. When using a toolchain, Gradle resolves an appropriate `JavaCompiler`; how the compiler runs depends on Gradle/plugin details and fork configuration.
 
-Ví dụ cấu hình thêm trong dự án Java:
+Example additional configuration in a Java project:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = 17
 
-    // Cấu hình compiler chạy forked, tách JVM khỏi build.
+    // Configure the compiler to run forked in a separate JVM from the build.
     options.fork = true
     options.forkOptions.memoryInitialSize = '128m'
     options.forkOptions.memoryMaximumSize = '768m'
 }
 ~~~
 
-`options.forkOptions` chỉ thực sự áp dụng khi `options.fork` bật. Giới hạn memory ở đây dành cho **compiler process khi forked**, không phải `Test` hay `JavaExec`. Đừng bỏ `options.release = 17` nếu dự án cần ràng buộc Java API mục tiêu, nhưng hãy điều chỉnh theo target thực tế và compiler đang dùng.
+`options.forkOptions` applies only when `options.fork` is enabled. Memory limits here govern the **forked compiler process**, not `Test` or `JavaExec`. Do not remove `options.release = 17` if the project needs to constrain the target Java API, and adjust it to match the actual target and compiler used.
 
-**Gradle Worker API** có các isolation mode:
+**Gradle Worker API** offers these isolation modes:
 
-- `noIsolation()`: work action chạy với mức cô lập thấp, không phải JVM con riêng.
-- `classLoaderIsolation()`: cách ly classloader, vẫn không mặc định tạo JVM process độc lập.
-- `processIsolation()`: công việc chạy trong worker JVM riêng; cấu hình bằng `forkOptions` của worker.
+- `noIsolation()`: work actions run with minimal isolation, not in a separate child JVM.
+- `classLoaderIsolation()`: isolates classloaders, still not spawning a separate JVM process by default.
+- `processIsolation()`: work runs in a dedicated worker JVM; configured via the worker's `forkOptions`.
 
-Với plugin tự phát triển dùng `processIsolation()`, có thể cấu hình `forkOptions.maxHeapSize`/system properties của worker đó. Không nhầm các worker JVM này với Gradle Daemon hoặc test forks; chúng có vòng đời và giới hạn riêng, và có thể được tái sử dụng trong cùng một build.
+For custom plugins using `processIsolation()`, you can configure that worker's `forkOptions.maxHeapSize`/system properties. Do not confuse these worker JVMs with the Gradle Daemon or test forks; they have their own lifecycle and limits, and may be reused within the same build.
 
-Một số công cụ khác (ví dụ Javadoc, Kotlin compiler daemon, annotation processor chạy bên ngoài) có quy tắc riêng. Nếu gặp `OutOfMemoryError` trong compiler hay Kotlin daemon, cần xác nhận **tiến trình thực sự** phát sinh lỗi thay vì chỉ sửa `test.maxHeapSize`.
+Other tools (e.g., Javadoc, Kotlin compiler daemon, external annotation processors) have their own rules. If you hit `OutOfMemoryError` in a compiler or Kotlin daemon, confirm **which process actually** threw the error rather than blindly editing `test.maxHeapSize`.
 
-## 11. Memory là ngân sách toàn hệ thống, không phải một con số `-Xmx`
+## 11. Memory Is a System-Wide Budget, Not a Single `-Xmx` Number
 
-Giả sử một CI runner cấp 4 GiB RAM cho job. Bạn cấu hình:
+Suppose a CI runner allocates 4 GiB RAM for a job. You configure:
 
 ~~~properties
-# Heap tối đa cho Gradle Daemon
+# Maximum heap for Gradle Daemon
 org.gradle.jvmargs=-Xmx2g
 ~~~
 
-và:
+and:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -585,27 +585,27 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Các cấu hình này **cho phép** tới ba JVM test với heap tối đa 1 GiB mỗi JVM, cộng với Gradle Daemon có heap tối đa 2 GiB. Nếu cả ba test fork chạy đồng thời và sử dụng nhiều heap, riêng tổng mức trần heap đã lên tới 5 GiB, vượt 4 GiB trước khi tính metaspace, thread stacks, native memory, JVM code cache, filesystem cache và các process khác. OOM có thể xảy ra dù từng process chưa vượt `-Xmx` của chính nó.
+These settings **allow** up to three test JVMs with 1 GiB max heap each, plus the Gradle Daemon with 2 GiB max heap. If all three test forks run simultaneously and use substantial heap, the heap ceilings alone reach 5 GiB—exceeding 4 GiB before counting metaspace, thread stacks, native memory, JVM code cache, filesystem cache, and other processes. OOM can occur even when no single process exceeded its own `-Xmx`.
 
-Cần phân biệt:
+Distinguish the symptoms:
 
-| Dấu hiệu | Thường nghi ngờ trước |
+| Symptom | First Suspect |
 | --- | --- |
-| `java.lang.OutOfMemoryError: Java heap space` trong log Gradle Daemon | Heap build JVM, chi phí configuration/plugin, số project/task |
-| Java test stack trace báo `OutOfMemoryError` | `Test.maxHeapSize`, số test fork, rò rỉ bộ nhớ trong test |
-| Child JavaExec bị `OutOfMemoryError` | `JavaExec.maxHeapSize`, dữ liệu chương trình, GC |
-| Linux/CI báo process bị kill, exit 137 | Container/cgroup hoặc OS memory limit, **không nhất thiết** Java heap OOM |
-| `GC overhead limit exceeded` ở process nào đó | Heap và tốc độ GC của chính process đó, vòng đời dữ liệu |
-| `unable to create native thread` | Native memory, số thread/process, giới hạn hệ điều hành; tăng `-Xmx` có thể làm còn ít native memory hơn |
-| JVM không khởi động với `Unrecognized VM option` | Flag không được JDK đang chạy process đó hỗ trợ |
+| `java.lang.OutOfMemoryError: Java heap space` in Gradle Daemon logs | Build JVM heap, configuration/plugin overhead, project/task count |
+| Java test stack trace reports `OutOfMemoryError` | `Test.maxHeapSize`, test fork count, memory leak in tests |
+| Child `JavaExec` hits `OutOfMemoryError` | `JavaExec.maxHeapSize`, program data, GC |
+| Linux/CI reports process killed, exit 137 | Container/cgroup or OS memory limit, **not necessarily** Java heap OOM |
+| `GC overhead limit exceeded` in some process | Heap and GC pressure of that specific process, object lifetimes |
+| `unable to create native thread` | Native memory, thread/process count, OS limits; raising `-Xmx` may leave even less native memory |
+| JVM fails to start with `Unrecognized VM option` | Flag unsupported by the JDK running that process |
 
-`-Xmx` là giới hạn heap; tổng RSS của một JVM thường còn có metaspace, code cache, stack và native allocations. **Tăng `-Xmx` không luôn giải quyết thiếu RAM**: đôi khi phải giảm `maxParallelForks`, `--max-workers`, độ song song của plugin hoặc kích thước từng task.
+`-Xmx` is only a heap limit; total RSS of a JVM also includes metaspace, code cache, stacks, and native allocations. **Raising `-Xmx` does not always fix out-of-memory failures**: sometimes you must reduce `maxParallelForks`, `--max-workers`, plugin parallelism, or per-task footprint.
 
-Một điểm đáng nhớ: `org.gradle.workers.max` và `Test.maxParallelForks` chi phối hai lớp song song khác nhau; tổng số process thực tế cũng phụ thuộc cách Gradle điều phối task, các task khác và plugin. Đo lường bằng OS monitoring/cgroup và daemon/test logs sẽ chính xác hơn giả định rằng mỗi worker luôn là một JVM.
+Note: `org.gradle.workers.max` and `Test.maxParallelForks` govern two different layers of concurrency; total active processes also depend on how Gradle schedules tasks, other tasks, and plugins. Measuring with OS/cgroup monitoring and daemon/test logs is far more accurate than assuming every worker is always one JVM.
 
-## 12. Debug chính xác JVM nào đang chạy
+## 12. Debugging Exactly Which JVM Is Running
 
-### 12.1. Kiểm tra CLI, Gradle Daemon và toolchain
+### 12.1. Checking CLI, Gradle Daemon, and Toolchains
 
 ~~~bash
 java -version
@@ -615,17 +615,17 @@ java -version
 ./gradlew test --info
 ~~~
 
-- `java -version`: Java trên shell (không chứng minh JDK test).
-- `--version`: thông tin phiên bản Gradle/JVM mà launcher báo cáo.
-- `--status`: daemon liên quan tới Gradle version này; nếu bị thay JVM args/JDK, có thể thấy daemon khác.
-- `javaToolchains`: JDK/JRE Gradle phát hiện cho compile/test/run.
-- `test --info`: log chi tiết task và những hoạt động fork được Gradle ghi lại; chỉ chạy thành công nếu project có task `test`.
+- `java -version`: Java in the shell (does not prove the test JDK).
+- `--version`: Gradle/JVM version info reported by the launcher.
+- `--status`: daemons associated with this Gradle version; changing JVM args/JDK can show another daemon.
+- `javaToolchains`: JDKs/JREs detected by Gradle for compile/test/run.
+- `test --info`: detailed task logs and fork operations recorded by Gradle; succeeds only if the project has a `test` task.
 
-Daemon logs thường ở `<GRADLE_USER_HOME>/daemon/<gradle-version>/daemon-<pid>.out.log`. Kiểm tra PID/log khi cần phân biệt build JVM với child JVM. Trong IDE, xem Gradle JVM và Java toolchain riêng; IDE có thể không dùng cùng JDK với terminal.
+Daemon logs are typically located at `<GRADLE_USER_HOME>/daemon/<gradle-version>/daemon-<pid>.out.log`. Inspect PID/logs when separating the build JVM from child JVMs. In an IDE, check the Gradle JVM and Java toolchain separately; the IDE may not use the same JDK as your terminal.
 
-### 12.2. In thông tin trong đúng process
+### 12.2. Printing Information Inside the Target Process
 
-Trong Java test hoặc `JavaExec`:
+Inside a Java test or `JavaExec`:
 
 ~~~java
 System.out.println(System.getProperty("java.home"));
@@ -634,27 +634,27 @@ System.out.println(System.getProperty("demo.origin"));
 System.out.println(Runtime.getRuntime().maxMemory());
 ~~~
 
-Đây là **trích đoạn đặt bên trong main/test**, không phải Java class độc lập. `java.home` và `java.version` cho biết JDK của JVM thực sự đang chạy code đó. `Runtime.maxMemory()` trả số byte heap tối đa JVM nhận thức, có thể không trùng số byte tính bằng 1024^n tuyệt đối với `-Xmx` do cách VM làm tròn.
+This is a **snippet placed inside `main`/a test**, not a standalone Java class. `java.home` and `java.version` reveal the JDK of the JVM actually running that code. `Runtime.maxMemory()` returns the maximum heap bytes the JVM recognizes, which may not equal exact 1024^n bytes of `-Xmx` due to VM rounding.
 
-Với process trên máy có JDK đầy đủ, công cụ như `jcmd <pid> VM.command_line` và `jcmd <pid> VM.flags` có thể giúp xem JVM flags; cần quyền truy cập PID và JDK hỗ trợ. Hãy cẩn trọng vì command line/flags có thể chứa thông tin nội bộ hoặc secret.
+For processes on a machine with a full JDK, tools like `jcmd <pid> VM.command_line` and `jcmd <pid> VM.flags` can inspect JVM flags; requires PID permissions and JDK support. Be careful because command lines/flags may contain internal info or secrets.
 
-### 12.3. Phân biệt source log và symptom
+### 12.3. Distinguishing Log Source from Symptom
 
-Nếu log báo “Gradle build daemon disappeared unexpectedly”, hãy kiểm tra **daemon log và tình trạng OS/container** trước. Nếu kết quả test XML hoặc test stdout báo exception, hãy xem **test worker JVM**; không suy ra ngay build Daemon đã hết bộ nhớ. Nếu một task `JavaExec` thất bại khi JVM khởi động, xem `javaLauncher`, `jvmArgs`, `maxHeapSize` và phiên bản JDK của task.
+If logs report "Gradle build daemon disappeared unexpectedly", check **daemon logs and OS/container status** first. If XML test results or test stdout report an exception, inspect the **test worker JVM**; do not jump to assuming the build Daemon ran out of memory. If a `JavaExec` task fails at JVM startup, inspect `javaLauncher`, `jvmArgs`, `maxHeapSize`, and the task's JDK version.
 
-Khi một vấn đề chỉ xuất hiện trên CI, ghi lại: Gradle Wrapper version, JDK chạy daemon, toolchain JDK, Gradle User Home/caches, lệnh/task, tài nguyên container, max test forks và system/environment properties cần thiết (không log secret).
+When an issue appears only in CI, record: Gradle Wrapper version, daemon JDK, toolchain JDK, Gradle User Home/caches, command/tasks, container resources, max test forks, and relevant system/environment properties (without logging secrets).
 
-## 13. Tình huống thực tế và cách giải quyết
+## 13. Real-World Scenarios and Solutions
 
-### Tình huống A — đã tăng heap Gradle nhưng test vẫn hết bộ nhớ
+### Scenario A — Raised Gradle heap, yet tests still run out of memory
 
-Build có:
+The build has:
 
 ~~~properties
 org.gradle.jvmargs=-Xmx4g
 ~~~
 
-Nhưng `test` chạy một JVM riêng, ví dụ giới hạn heap mặc định khác. Điều chỉnh chính task:
+However, `test` runs in a separate JVM with its own default heap limit. Tune the task itself:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -663,15 +663,15 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Không nên tăng các giá trị tùy tiện; đo đạc bộ nhớ và test data. Hạn chế test forks đôi khi hiệu quả hơn việc tăng heap cho mọi fork.
+Do not increase values arbitrarily; measure memory and test data. Limiting test forks is sometimes more effective than raising heap for every fork.
 
-### Tình huống B — tăng `test.maxHeapSize` nhưng Gradle hết heap ở configuration
+### Scenario B — Raised `test.maxHeapSize`, yet Gradle runs out of heap during configuration
 
-Nếu JVM Daemon chết khi tải/cấu hình project trước khi chạy test, thay heap của `Test` không giúp vì test JVM còn chưa được tạo. Kiểm tra `org.gradle.jvmargs`, dependency/plugin/build logic, xem daemon log và đo configuration memory.
+If the Daemon JVM dies while loading/configuring the project before tests start, changing `Test` heap does not help because the test JVM has not even been created. Check `org.gradle.jvmargs`, dependencies/plugins/build logic, inspect daemon logs, and measure configuration memory.
 
-### Tình huống C — test chạy Java 17 còn Gradle chạy Java 21
+### Scenario C — Tests run on Java 17 while Gradle runs on Java 21
 
-Có thể chọn JDK chạy Gradle 21 (nếu Gradle version hỗ trợ), nhưng khai báo:
+You can run Gradle on JDK 21 (if supported by the Gradle version), while declaring:
 
 ~~~groovy
 java {
@@ -681,15 +681,15 @@ java {
 }
 ~~~
 
-Khi đó `JavaCompile`/`Test` do Java plugin quản lý chọn toolchain 17 (trừ khi task override); Daemon có thể dùng JDK 21. Đây là hành vi được thiết kế để build những target JVM khác nhau. Cần JDK 17 được phát hiện/cấp bởi toolchain resolver.
+Then `JavaCompile`/`Test` managed by the Java plugin select toolchain 17 (unless overridden per task), while the Daemon can use JDK 21. This is designed behavior for building against different JVM targets. JDK 17 must be detected/provisioned by a toolchain resolver.
 
-### Tình huống D — `--no-daemon` vẫn thấy hai JVM
+### Scenario D — `--no-daemon` still shows two JVMs
 
-Nếu Client VM flags và yêu cầu `org.gradle.jvmargs` của build khác nhau, Gradle có thể chạy disposable daemon để đảm bảo build JVM có đúng thông số. Không kết luận `--no-daemon` bị Gradle bỏ qua; xem thông báo và log Daemon.
+If the Client VM flags and the build's `org.gradle.jvmargs` requirements differ, Gradle can launch a disposable daemon to guarantee the build JVM has the exact requested options. Do not conclude Gradle ignored `--no-daemon`; check the console notices and Daemon logs.
 
-### Tình huống E — JavaExec không nhìn thấy `-Penv=prod`
+### Scenario E — `JavaExec` does not see `-Penv=prod`
 
-`-Penv=prod` là Gradle **project property**, không tự trở thành Java system property hoặc environment của JVM con. Nếu ứng dụng Java cần nhận giá trị:
+`-Penv=prod` is a Gradle **project property**; it does not automatically become a Java system property or environment variable of a child JVM. If the Java application needs to receive the value:
 
 ~~~groovy
 tasks.named('runProbe', JavaExec) {
@@ -698,32 +698,32 @@ tasks.named('runProbe', JavaExec) {
 }
 ~~~
 
-Đây là **đoạn cấu hình thêm**; task đang có trong ví dụ mục 8. Khi chạy `./gradlew runProbe -Penv=prod`, giá trị `app.env=prod` được đặt vào JVM con, nhưng mã `JvmProbe` trong demo không in property này trừ khi được bổ sung `System.getProperty("app.env")`. Với build lớn, ưu tiên giữ Provider lazy và khai báo task input phù hợp thay vì gọi `get()` sớm nếu không cần.
+This is an **additional configuration snippet**; the task exists in the Section 8 example. Running `./gradlew runProbe -Penv=prod` sets `app.env=prod` in the child JVM, though `JvmProbe` in the demo does not print that property unless `System.getProperty("app.env")` is added. In larger builds, prefer keeping the Provider lazy and declaring proper task inputs rather than calling `get()` early unnecessarily.
 
-### Tình huống F — child JVM nhận sai `-D` hoặc missing env
+### Scenario F — Child JVM receives the wrong `-D` or is missing an env var
 
-Nếu CLI gọi `./gradlew -Dapp.mode=prod runProbe`, `-Dapp.mode=prod` nhắm vào **Gradle build JVM**. Muốn chương trình của task `JavaExec` nhìn thấy nó, phải truyền chủ động qua `systemProperty` hoặc `jvmArgs` của task. Tương tự, biến môi trường do CI đặt có thể được child kế thừa, nhưng Gradle có thể cấu hình `environment` để ghi đè hoặc dùng một môi trường khác; không nên coi mọi biến môi trường là cấu hình portable.
+If the CLI runs `./gradlew -Dapp.mode=prod runProbe`, `-Dapp.mode=prod` targets the **Gradle build JVM**. For the `JavaExec` task's program to see it, pass it explicitly via the task's `systemProperty` or `jvmArgs`. Similarly, CI-provided environment variables may be inherited by child processes, yet Gradle can configure `environment` to override or use a different environment; do not treat every environment variable as portable configuration.
 
-## 14. Checklist cho người cấu hình và người review build
+## 14. Checklist for Build Configurators and Reviewers
 
-1. Xác định **lỗi xuất phát từ Client, Gradle Daemon, Test/JavaExec, compiler hay worker JVM**; đọc log của đúng process.
-2. Dùng `JAVA_HOME`/`PATH` để khởi động Wrapper; dùng `org.gradle.java.home` hoặc Daemon JVM criteria khi cần chọn riêng JVM chạy Gradle.
-3. Dùng `org.gradle.jvmargs` để điều chỉnh heap/metaspace/JVM flags của Gradle Daemon; kiểm tra mức ưu tiên trong `gradle.properties` của dự án và user home.
-4. Dùng **Java toolchain** và `javaLauncher`/`javaCompiler` để chọn JDK cho task, không dựa duy nhất vào Java version của Gradle.
-5. Dùng `Test.maxHeapSize`/`JavaExec.maxHeapSize`, `jvmArgs`, `systemProperty`, `environment`, `args` cho đúng task/JVM con.
-6. Không lẫn `args` của application với JVM options; không lẫn `-P` project property với `-D` system property.
-7. Khi chạy song song, tính đến **số test fork + worker/process khác + native memory**, không chỉ nhìn `-Xmx` của Daemon.
-8. Chạy các lệnh chẩn đoán thích hợp: `--version`, `--status`, `javaToolchains`, `--info`; đối chiếu code trong child JVM khi cần.
-9. Nếu build dùng plugin tạo compiler/worker process riêng, đọc tài liệu cấu hình JVM của **plugin/task đó**.
-10. Khi quản lý cấu hình trong CI, pin Gradle Wrapper/JDK và giữ credential ngoài mã nguồn/log; dùng thông số đã kiểm chứng bằng đo đạc.
+1. Identify **whether the failure comes from the Client, Gradle Daemon, Test/JavaExec, compiler, or worker JVM**; read the right process's log.
+2. Use `JAVA_HOME`/`PATH` to launch the Wrapper; use `org.gradle.java.home` or Daemon JVM criteria when selecting a specific JVM for Gradle.
+3. Use `org.gradle.jvmargs` to adjust Gradle Daemon heap/metaspace/JVM flags; check precedence between project and user-home `gradle.properties`.
+4. Use **Java toolchains** and `javaLauncher`/`javaCompiler` to choose task JDKs rather than relying solely on Gradle's Java version.
+5. Use `Test.maxHeapSize`/`JavaExec.maxHeapSize`, `jvmArgs`, `systemProperty`, `environment`, and `args` on the exact target task/child JVM.
+6. Never mix up application `args` with JVM options; never mix up `-P` project properties with `-D` system properties.
+7. When running in parallel, budget for **test forks + other workers/processes + native memory**, not just Daemon `-Xmx`.
+8. Run the right diagnostic commands: `--version`, `--status`, `javaToolchains`, `--info`; verify inside the child JVM when needed.
+9. If the build uses plugins that spawn separate compiler/worker processes, read **that plugin/task's** JVM configuration documentation.
+10. When managing CI configuration, pin the Gradle Wrapper/JDK, keep credentials out of source/logs, and base parameters on measured verification.
 
-## Tài liệu chính thức để tra cứu
+## Official Documentation for Reference
 
-- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.jvmargs`, `org.gradle.java.home`, `JAVA_OPTS`, `GRADLE_OPTS` và thứ tự cấu hình.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): Client/Daemon JVM, Daemon JVM criteria, `--no-daemon` và phiên daemon tương thích.
-- [Gradle — Configuring Gradle: JVM Memory](https://docs.gradle.org/current/userguide/config_gradle.html): heap Gradle, launcher, test JVM.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): chọn JavaCompiler/JavaLauncher, task toolchains.
+- [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): `org.gradle.jvmargs`, `org.gradle.java.home`, `JAVA_OPTS`, `GRADLE_OPTS`, and configuration precedence.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): Client/Daemon JVM, Daemon JVM criteria, `--no-daemon`, and compatible daemon sessions.
+- [Gradle — Configuring Gradle: JVM Memory](https://docs.gradle.org/current/userguide/config_gradle.html): Gradle heap, launcher, test JVM.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): selecting `JavaCompiler`/`JavaLauncher`, task toolchains.
 - [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): forked test JVM, `maxParallelForks`, test process isolation.
-- [Gradle — Test DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html) và [JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html): API `JavaForkOptions`, heap, JVM arguments, system properties.
-- [Gradle — JavaCompile ForkOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.ForkOptions.html): tùy chọn cho compiler fork.
-- [Gradle — Worker API](https://docs.gradle.org/current/userguide/worker_api.html): thread/classloader/process isolation và worker JVM.
+- [Gradle — Test DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html) and [JavaExec DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.JavaExec.html): `JavaForkOptions` API, heap, JVM arguments, system properties.
+- [Gradle — JavaCompile ForkOptions](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.ForkOptions.html): options for compiler forks.
+- [Gradle — Worker API](https://docs.gradle.org/current/userguide/worker_api.html): thread/classloader/process isolation and worker JVMs.

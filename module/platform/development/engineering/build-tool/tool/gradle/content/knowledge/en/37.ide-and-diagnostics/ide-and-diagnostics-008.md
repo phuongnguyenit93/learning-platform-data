@@ -1,32 +1,32 @@
-# Debug build logic và plugin bằng IDE trong Gradle
+# Debugging Build Logic and Plugins with an IDE in Gradle
 
-**Chủ đề cha:** IDE và chẩn đoán.  
-**Phạm vi:** Gradle build scripts, plugin application, task configuration, custom task execution, Gradle Daemon, IntelliJ IDEA và các IDE có khả năng attach debugger JVM.
+**Parent Topic:** IDE and Diagnostics.  
+**Scope:** Gradle build scripts, plugin application, task configuration, custom task execution, Gradle Daemon, IntelliJ IDEA, and IDEs capable of attaching a JVM debugger.
 
-## 1. Vấn đề: vì sao breakpoint trong Java application không chặn được build script?
+## 1. The Problem: Why Don't Breakpoints in a Java Application Stop Build Scripts?
 
-Khi chạy Java application, ta thường đặt breakpoint trong `Main.main()` rồi nhấn **Debug**. Nhưng Gradle không chỉ biên dịch Java: nó còn đánh giá `settings.gradle.kts`, `build.gradle.kts`, áp plugins, tạo extension, đăng ký task, resolve providers và thực thi các custom task actions.
+When running a Java application, we usually set a breakpoint in `Main.main()` and click **Debug**. However, Gradle does more than compile Java: it evaluates `settings.gradle.kts`, `build.gradle.kts`, applies plugins, creates extensions, registers tasks, resolves providers, and executes custom task actions.
 
-Một số lỗi chỉ xuất hiện ở **build logic**:
+Certain bugs appear only in **build logic**:
 
-- `./gradlew help` đã fail, dù không compile một dòng Java application nào.
-- Một plugin trong `build-logic` tạo task với input không đúng rồi test task có kết quả sai.
-- `Plugin.apply(Project)` gọi `Property.get()` quá sớm, khiến module chưa có cơ hội override default.
-- `tasks.register(...)` được viết đúng nhưng plugin khác gọi `TaskProvider.get()`, khiến cấu hình eager.
-- Task action ghi file sai đường dẫn, trong khi file được Gradle đánh dấu `@OutputFile`.
-- `Provider.map` chỉ được evaluate khi giá trị bị yêu cầu nên breakpoint không hit ở thời điểm tưởng tượng.
-- Lần đầu breakpoint `@TaskAction` hit, lần sau không hit vì task `UP-TO-DATE` hoặc `FROM-CACHE`.
-- IDE dùng Gradle JVM khác terminal, nên code chạy với classpath/Gradle version/JDK khác nhau.
-- TestKit tạo một nested Gradle build ở JVM khác với JUnit test process, nên bấm **Debug Test** không bắt breakpoint của plugin.
-- `--debug` in rất nhiều log nhưng vẫn không mở JDWP debugger.
+- `./gradlew help` already fails without compiling a single line of application Java.
+- A plugin in `build-logic` configures a task with wrong inputs, leading to incorrect test task results.
+- `Plugin.apply(Project)` calls `Property.get()` too early before the module has a chance to override the default.
+- `tasks.register(...)` is written properly, yet another plugin calls `TaskProvider.get()`, forcing eager configuration.
+- A task action writes a file to the wrong path while Gradle tracks `@OutputFile`.
+- `Provider.map` evaluates lazily only when its value is requested, so a breakpoint doesn't hit when expected.
+- A `@TaskAction` breakpoint hits on the first run and skips on the next because the task is `UP-TO-DATE` or `FROM-CACHE`.
+- The IDE uses a different Gradle JVM than the terminal, executing code with a different classpath, Gradle version, or JDK.
+- TestKit spawns a nested Gradle build in a separate JVM from the JUnit test process, so clicking **Debug Test** misses breakpoints inside the plugin.
+- `--debug` prints massive logs yet never opens a JDWP debugger.
 
-**Phương pháp đúng:** trước tiên xác định code chạy ở **process và pha nào**; sau đó dùng **Gradle Daemon debugger** hoặc debugger của **forked Test/Application JVM** cho đúng loại code. Với Gradle build logic, cách CLI dễ tái lập là `-Dorg.gradle.debug=true`, rồi IDE attach `localhost:5005`.
+**The right method:** first determine **which process and phase** the code runs in; then attach the **Gradle Daemon debugger** or the **forked Test/Application JVM debugger** for that code. For Gradle build logic, the most reproducible CLI approach is `-Dorg.gradle.debug=true`, then attaching the IDE to `localhost:5005`.
 
-Bài này cung cấp một ví dụ hoàn chỉnh với Java 17, Gradle Kotlin DSL, một included build `build-logic`, plugin Java, extension, custom task và JUnit test. Bài cũng trình bày IntelliJ IDEA, Eclipse, VS Code, TestKit, Workers, an toàn JDWP và chẩn đoán lỗi.
+This lesson provides a complete example with Java 17, Gradle Kotlin DSL, an included build `build-logic`, a Java plugin, an extension, a custom task, and a JUnit test. It also covers IntelliJ IDEA, Eclipse, VS Code, TestKit, Workers, JDWP security, and troubleshooting.
 
-## 2. Xác định đúng JVM trước khi đặt breakpoint
+## 2. Identify the Right JVM Before Setting Breakpoints
 
-Một Gradle invocation có thể có nhiều JVM:
+A Gradle invocation can involve multiple JVMs:
 
 ```text
 Terminal / IDE
@@ -40,29 +40,29 @@ Terminal / IDE
            +-- build.gradle.kts
            +-- Plugin<Project>.apply()
            +-- Task configuration actions
-           +-- @TaskAction không fork
+           +-- Non-forked @TaskAction
            |
            +-- Java compiler/toolchain
            +-- Forked JUnit Test JVM
            +-- JavaExec/application JVM
-           +-- Isolated worker JVM (nếu dùng processIsolation)
+           +-- Isolated worker JVM (if using processIsolation)
 ```
 
-| Code muốn dừng | JVM cần debug | Cơ chế |
+| Code You Want to Pause | JVM to Debug | Mechanism |
 | --- | --- | --- |
-| `settings.gradle.kts`, `build.gradle.kts` | Gradle Daemon | Gradle script debugger hoặc `org.gradle.debug` |
+| `settings.gradle.kts`, `build.gradle.kts` | Gradle Daemon | Gradle script debugger or `org.gradle.debug` |
 | `Plugin.apply(Project)` | Gradle Daemon | Remote JVM attach |
-| Lambda cấu hình task | Gradle Daemon | Remote JVM attach; task phải được realized |
-| `@TaskAction` chạy trong Gradle | Gradle Daemon | Remote JVM attach; task phải execute |
-| JUnit `@Test` của ứng dụng | Forked Test JVM | `test --debug-jvm` hoặc IDE Debug Test |
-| `Main.main()` qua `JavaExec` | Forked app JVM | JavaExec debug options / IDE app debugger |
-| Build logic bên trong TestKit functional test | JVM của nested build | TestKit `withDebug(true)` hoặc debug nested JVM |
-| Process-isolated Gradle Worker | JVM worker riêng | Cấu hình JDWP cho worker process |
-| Java compiler/annotation processor | JVM compiler liên quan | Phụ thuộc compiler fork/toolchain, không mặc định là Daemon |
+| Task configuration lambda | Gradle Daemon | Remote JVM attach; task must be realized |
+| `@TaskAction` running inside Gradle | Gradle Daemon | Remote JVM attach; task must execute |
+| Application JUnit `@Test` | Forked Test JVM | `test --debug-jvm` or IDE Debug Test |
+| `Main.main()` via `JavaExec` | Forked app JVM | `JavaExec` debug options / IDE app debugger |
+| Build logic inside a TestKit functional test | Nested build JVM | TestKit `withDebug(true)` or debug nested JVM |
+| Process-isolated Gradle Worker | Separate worker JVM | Configure JDWP on the worker process |
+| Java compiler / annotation processor | Relevant compiler JVM | Depends on compiler fork/toolchain, not necessarily Daemon |
 
-**Ba thuật ngữ khác nhau:** Client JVM khởi động Gradle CLI; Daemon JVM chạy phần lớn build logic; Java toolchain chỉ định compiler/test launcher theo Gradle task. Chúng **không bắt buộc** giống nhau.
+**Three distinct terms:** Client JVM launches the Gradle CLI; Daemon JVM executes most build logic; Java toolchain selects the compiler/test launcher per Gradle task. They **do not have to** be identical.
 
-Kiểm thông tin:
+Inspect details:
 
 ```bash
 ./gradlew --version
@@ -70,11 +70,11 @@ Kiểm thông tin:
 ./gradlew -q javaToolchains
 ```
 
-`gradlew --version` cho biết distribution và JVM information tương ứng Gradle version; `javaToolchains` liệt kê các toolchains được phát hiện. IDE có thể dùng Gradle JVM từ IDE settings, `org.gradle.java.home` hoặc Gradle Daemon JVM criteria khác với terminal `JAVA_HOME`.
+`gradlew --version` reports the distribution and JVM details for that Gradle version; `javaToolchains` lists detected toolchains. The IDE may use a Gradle JVM from IDE settings, `org.gradle.java.home`, or Gradle Daemon JVM criteria different from terminal `JAVA_HOME`.
 
-**`--no-daemon` không bảo đảm không có JVM Daemon.** Gradle có thể tạo single-use Daemon nếu required JVM arguments khác client; không nên dựa vào flag này để quyết định attach process nào.
+**`--no-daemon` does not guarantee there is no Daemon JVM.** Gradle can spawn a single-use Daemon if required JVM arguments differ from the client; do not rely on this flag to decide which process to attach to.
 
-## 3. Ba pha Gradle giải thích khi nào breakpoint có cơ hội hit
+## 3. Gradle's Three Phases Explain When Breakpoints Can Hit
 
 ```text
 Initialization:
@@ -84,35 +84,35 @@ Initialization:
 Configuration:
   plugins { ... } -> Plugin.apply(Project)
   extensions.create(...)
-  tasks.register(...) -> TaskProvider (chưa nhất thiết realized)
-  task configuration lambda (khi realized)
+  tasks.register(...) -> TaskProvider (not necessarily realized)
+  task configuration lambda (when realized)
              |
              v
 Execution:
   selected task graph
   skip / up-to-date / cache checks
-  @TaskAction nếu thật sự thực thi
+  @TaskAction if actually executed
              |
              v
   generated file, report, compiled class
 ```
 
-Một breakpoint ở `Plugin.apply()` sẽ xuất hiện khi Gradle configure project có áp plugin. Một breakpoint ở `tasks.register("x", type, task -> { ... })` **không bắt buộc** xuất hiện khi chỉ chạy `help`, vì Gradle có thể defer task realization. Một breakpoint ở `@TaskAction` chỉ hit khi task được yêu cầu và không bị `UP-TO-DATE`, `FROM-CACHE`, `SKIPPED` hoặc chưa chạy do failure trước action.
+A breakpoint in `Plugin.apply()` hits when Gradle configures a project applying that plugin. A breakpoint inside `tasks.register("x", type, task -> { ... })` **does not necessarily** hit when only `help` runs, because Gradle defers task realization. A breakpoint in `@TaskAction` hits only when the task is requested and is not `UP-TO-DATE`, `FROM-CACHE`, `SKIPPED`, or aborted by an earlier failure.
 
-| Command | Plugin apply | Task config | Task action |
+| Command | Plugin `apply` | Task Config | Task Action |
 | --- | --- | --- | --- |
-| `:app:help --no-configuration-cache` | Có nếu `:app` được configure | Không nhất thiết | Không |
-| `:app:tasks --all` | Thường có | Có thể realize thêm tasks để hiển thị | Không |
-| `:app:diagnosticReport` | Có khi configuration chạy | Có | Có nếu task cần execute |
-| `:app:check` | Có | Có qua dependency | Có nếu task được gọi và cần chạy |
-| `:app:classes` | Có | Không nhất thiết task report | Không |
-| `:app:test` | Có | Test task, không phải luôn report task | Chỉ Test JVM; không tự chạy report |
+| `:app:help --no-configuration-cache` | Yes if `:app` is configured | Not necessarily | No |
+| `:app:tasks --all` | Usually yes | May realize additional tasks to display | No |
+| `:app:diagnosticReport` | Yes when configuration runs | Yes | Yes if task needs to execute |
+| `:app:check` | Yes | Yes via dependency | Yes if task is invoked and needs to run |
+| `:app:classes` | Yes | Not necessarily the report task | No |
+| `:app:test` | Yes | Test task, not necessarily report task | Test JVM only; does not run report automatically |
 
-**Thử `./gradlew help --stacktrace` trước.** Nếu `help` đã fail, ưu tiên settings/configuration/plugin. Nếu `help` pass nhưng một custom task fail, ưu tiên task configuration/action.
+**Try `./gradlew help --stacktrace` first.** If `help` already fails, focus on settings/configuration/plugins. If `help` passes while a custom task fails, focus on task configuration/action.
 
-## 4. Project mẫu độc lập: included build chứa binary plugin
+## 4. Standalone Sample Project: Included Build Containing a Binary Plugin
 
-Cây thư mục:
+Directory tree:
 
 ```text
 gradle-debug-lab/
@@ -136,7 +136,7 @@ gradle-debug-lab/
     └── src/test/java/example/app/MainTest.java
 ```
 
-Yêu cầu: **JDK 17**, Gradle Wrapper chính thức tương thích Java 17, Internet/Maven mirror để resolve JUnit test dependency. Plugin code dùng `java-gradle-plugin` của Gradle core. Nếu project mới chưa có Wrapper, dùng một Gradle installation thật để chạy `gradle wrapper` một lần rồi commit các file Wrapper; không tự tạo `gradle-wrapper.jar` giả.
+Requirements: **JDK 17**, an official Java 17-compatible Gradle Wrapper, and Internet/Maven mirror to resolve the JUnit test dependency. Plugin code uses Gradle's core `java-gradle-plugin`. If a new project lacks a Wrapper, run `gradle wrapper` once using a real Gradle installation and commit the Wrapper files; never fabricate a dummy `gradle-wrapper.jar`.
 
 ### 4.1. Root `settings.gradle.kts`
 
@@ -149,7 +149,7 @@ rootProject.name = "gradle-debug-lab"
 include(":app")
 ```
 
-**Giải thích:** `pluginManagement.includeBuild` cho phép module dùng plugin ID từ included build. `build-logic` không phải là subproject `:build-logic` trong main build.
+**Explanation:** `pluginManagement.includeBuild` lets modules apply plugin IDs from the included build. `build-logic` is not a `:build-logic` subproject of the main build.
 
 ### 4.2. Root `build.gradle.kts`
 
@@ -159,7 +159,7 @@ plugins {
 }
 ```
 
-Root chỉ áp core `base` plugin; không có diagnostic task ở root. Lúc debug, dùng full task path `:app:diagnosticReport` để tránh gọi nhầm task trong project khác.
+Root applies only the core `base` plugin; there is no diagnostic task at root. When debugging, use the full task path `:app:diagnosticReport` to avoid invoking a task on the wrong project.
 
 ### 4.3. `build-logic/settings.gradle.kts`
 
@@ -167,7 +167,7 @@ Root chỉ áp core `base` plugin; không có diagnostic task ở root. Lúc deb
 rootProject.name = "gradle-debug-build-logic"
 ```
 
-Included build có settings độc lập. IntelliJ/Eclipse cần import/sync đúng included build để source lookup của plugin classes khớp bytecode được Gradle nạp.
+The included build has its own standalone settings. IntelliJ/Eclipse must properly import/sync the included build so source lookup for plugin classes matches the bytecode loaded by Gradle.
 
 ### 4.4. `build-logic/build.gradle.kts`
 
@@ -194,7 +194,7 @@ gradlePlugin {
 }
 ```
 
-`java-gradle-plugin` cung cấp Gradle APIs và tạo plugin descriptors. Tên `implementationClass` phải khớp Java package/source. Toolchain 17 dùng compile code plugin; Gradle Daemon có thể chạy trên một JDK khác miễn compatibility hợp lệ.
+`java-gradle-plugin` supplies the Gradle APIs and generates plugin descriptors. `implementationClass` must match the Java package and source. Toolchain 17 compiles the plugin code; the Gradle Daemon may run on a different JDK within compatibility limits.
 
 ### 4.5. `DebugInfoExtension.java`
 
@@ -210,9 +210,9 @@ public abstract class DebugInfoExtension {
 }
 ```
 
-Gradle có thể sinh implementation cho abstract managed property khi gọi `extensions.create`. Đây là typed DSL contract của plugin; module dùng `debugInfo { label.set("...") }`.
+Gradle generates an implementation for the abstract managed property when `extensions.create` is called. This is the plugin's typed DSL contract; modules use `debugInfo { label.set("...") }`.
 
-### 4.6. `DiagnosticReportTask.java` — breakpoint trong execution
+### 4.6. `DiagnosticReportTask.java` — Breakpoint During Execution
 
 File `build-logic/src/main/java/org/example/build/DiagnosticReportTask.java`:
 
@@ -244,7 +244,7 @@ public abstract class DiagnosticReportTask extends DefaultTask {
 
     @TaskAction
     public void writeReport() throws IOException {
-        // BREAKPOINT A: bắt đầu task action.
+        // BREAKPOINT A: start of the task action.
         String label = getLabel().get().trim();
 
         if (label.isEmpty()) {
@@ -270,19 +270,19 @@ public abstract class DiagnosticReportTask extends DefaultTask {
 }
 ```
 
-Các thuộc tính có ý nghĩa:
+Meaningful properties:
 
-- `@Input`: Gradle fingerprint `label` và biết thay đổi label có thể làm output khác.
-- `@OutputFile`: Gradle biết file nào được tạo, có thể phát hiện missing/modified output.
-- `@CacheableTask`: output có thể được build cache lưu/phục hồi nếu inputs/implementation hợp lệ.
-- `@TaskAction`: code chạy khi task execution thật sự xảy ra.
-- `getLabel().get()` đặt trong action, nơi concrete value đã có ý nghĩa.
-- `Files.writeString` dùng UTF-8 và chỉ ghi file output đã khai báo.
-- Nếu label chỉ có whitespace, task fail với thông báo chính xác trong code; đó là negative test dễ debug.
+- `@Input`: Gradle fingerprints `label` and knows changing `label` can alter the output.
+- `@OutputFile`: Gradle tracks the generated file and detects missing or modified outputs.
+- `@CacheableTask`: outputs can be stored/restored by the build cache when inputs and implementation are valid.
+- `@TaskAction`: code executed when the task actually runs.
+- `getLabel().get()` sits inside the action, where the concrete value is meaningful.
+- `Files.writeString` uses UTF-8 and writes only the declared output file.
+- If `label` is whitespace-only, the task fails with the exact message in the code—an easy negative test to debug.
 
-**Cẩn thận:** nếu task `UP-TO-DATE` hoặc `FROM-CACHE`, `writeReport()` không chạy và breakpoint A không hit. Dùng `--rerun-tasks --no-build-cache` khi cần quan sát action.
+**Watch out:** if the task is `UP-TO-DATE` or `FROM-CACHE`, `writeReport()` does not run and Breakpoint A will not hit. Pass `--rerun-tasks --no-build-cache` when observing the action.
 
-### 4.7. `DiagnosticPlugin.java` — breakpoints plugin và task configuration
+### 4.7. `DiagnosticPlugin.java` — Plugin and Task Configuration Breakpoints
 
 File `build-logic/src/main/java/org/example/build/DiagnosticPlugin.java`:
 
@@ -297,7 +297,7 @@ public final class DiagnosticPlugin implements Plugin<Project> {
 
     @Override
     public void apply(Project project) {
-        // BREAKPOINT B: plugin được áp vào module.
+        // BREAKPOINT B: plugin is applied to the module.
         project.getPluginManager().apply("java-library");
 
         DebugInfoExtension ext =
@@ -341,13 +341,13 @@ public final class DiagnosticPlugin implements Plugin<Project> {
 }
 ```
 
-**Ba vị trí cụ thể:**
+**Three specific locations:**
 
-- **Breakpoint B** dừng khi plugin được apply. Inspect `project.getPath()`, extension container và plugin application.
-- **Breakpoint C** dừng khi task instance được realized. Inspect TaskProvider wiring; không bắt buộc hit trong `help`.
-- **Breakpoint A** dừng trong `DiagnosticReportTask.writeReport()` khi execution thật sự diễn ra.
+- **Breakpoint B** pauses when the plugin is applied. Inspect `project.getPath()`, the extension container, and plugin application.
+- **Breakpoint C** pauses when the task instance is realized. Inspect `TaskProvider` wiring; it need not hit during `help`.
+- **Breakpoint A** pauses inside `DiagnosticReportTask.writeReport()` when execution actually runs.
 
-Code dùng `tasks.register` và `TaskProvider`, không dùng `tasks.create`/`getByName` để ép task realization sớm. `ext.getLabel().convention(project.getName())` chỉ là default, module có thể override bằng `set()`. `task.getLabel().set(ext.getLabel())` truyền **Provider**, không lấy String quá sớm; đây cũng là điểm quan trọng để debug lỗi lifecycle/order.
+The code uses `tasks.register` and `TaskProvider`, avoiding `tasks.create`/`getByName` so tasks aren't realized eagerly. `ext.getLabel().convention(project.getName())` sets a default that modules can override with `set()`. `task.getLabel().set(ext.getLabel())` wires the **`Provider`** rather than eagerly reading a `String`—an essential detail when debugging lifecycle/ordering bugs.
 
 ### 4.8. `app/build.gradle.kts`
 
@@ -376,9 +376,9 @@ debugInfo {
 }
 ```
 
-Module chỉ khai báo `label`. Plugin giữ logic tạo task và nối `check`. JUnit BOM version là phiên bản ví dụ được ghim, không phải tuyên bố latest. `maxParallelForks=1` làm session debug Test JVM đơn giản hơn.
+The module only configures `label`. The plugin encapsulates task registration and wiring to `check`. The JUnit BOM version is pinned as an example, not claimed as the latest. `maxParallelForks=1` keeps Test JVM debugging sessions straightforward.
 
-### 4.9. Java application `Main.java`
+### 4.9. Java Application `Main.java`
 
 File `app/src/main/java/example/app/Main.java`:
 
@@ -399,7 +399,7 @@ public final class Main {
 }
 ```
 
-Đây là Java application độc lập với Gradle plugin. Breakpoint trong `Main.main()` không dừng khi chỉ chạy `./gradlew help`.
+This is a Java application independent of the Gradle plugin. A breakpoint in `Main.main()` will not pause when running `./gradlew help`.
 
 ### 4.10. JUnit `MainTest.java`
 
@@ -421,11 +421,11 @@ final class MainTest {
 }
 ```
 
-Test có một assertion để forked Test JVM thật sự có code chạy. Nó không tự kiểm Gradle plugin, vì `Main.message()` không phải task action.
+The test contains one assertion so the forked Test JVM actually executes code. It does not directly test the Gradle plugin, since `Main.message()` is not a task action.
 
-## 5. Chạy baseline: xác minh trước khi attach debugger
+## 5. Running the Baseline: Verify Before Attaching a Debugger
 
-Từ root `gradle-debug-lab`:
+From root `gradle-debug-lab`:
 
 Linux/macOS:
 
@@ -445,7 +445,7 @@ Windows PowerShell:
 .\gradlew.bat :app:check --no-configuration-cache --console=plain
 ```
 
-Trong một invocation có task action chạy, plugin có thể in:
+In an invocation where the task action runs, the plugin may print:
 
 ```text
 APPLY diagnostic plugin to :app
@@ -453,15 +453,15 @@ CONFIGURE diagnosticReport
 DIAGNOSTIC_REPORT_EXECUTED label=app-team
 ```
 
-Đây **chỉ là các dòng log do demo tự tạo**, không phải toàn bộ Gradle output. Dòng `CONFIGURE` có thể xuất hiện dù task action được skip; dòng `DIAGNOSTIC_REPORT_EXECUTED` chỉ được in khi action chạy.
+These are **only the log lines emitted by the demo itself**, not the full Gradle output. `CONFIGURE` can print even when the task action is skipped; `DIAGNOSTIC_REPORT_EXECUTED` prints only when the action runs.
 
-File output `app/build/reports/diagnostics/report.txt` phải chứa chính xác:
+The output file `app/build/reports/diagnostics/report.txt` must contain exactly:
 
 ```text
 label=app-team
 ```
 
-Chạy Java application sau khi biên dịch:
+Run the Java application after compiling:
 
 ```bash
 ./gradlew :app:classes
@@ -475,13 +475,13 @@ PowerShell:
 java -cp app\build\classes\java\main example.app.Main
 ```
 
-Stdout **của Java Main**:
+Stdout of **Java Main**:
 
 ```text
 PLUGIN_DEMO_APP
 ```
 
-Nếu muốn kiểm riêng Java17 source mà chưa chạy Gradle:
+To verify the Java 17 source independently without Gradle:
 
 ```bash
 mkdir -p manual-classes
@@ -490,11 +490,11 @@ javac --release 17 -d manual-classes \
 java -cp manual-classes example.app.Main
 ```
 
-Lệnh này cũng tạo stdout `PLUGIN_DEMO_APP`. Nó **không chứng minh plugin chạy đúng**, chỉ chứng minh mã Main compile/chạy được trên JDK17.
+This also outputs `PLUGIN_DEMO_APP`. It **does not prove the plugin ran properly**; it only verifies that `Main` compiles and runs on JDK 17.
 
-## 6. Bật remote debugger đúng cách cho Gradle Daemon
+## 6. Enabling the Remote Debugger Properly for the Gradle Daemon
 
-Theo Gradle official documentation:
+Per official Gradle documentation:
 
 ```bash
 ./gradlew :app:diagnosticReport \
@@ -511,31 +511,31 @@ PowerShell:
 .\gradlew.bat :app:diagnosticReport -Dorg.gradle.debug=true --no-configuration-cache --no-build-cache --rerun-tasks --console=plain
 ```
 
-Khi bật `-Dorg.gradle.debug=true`, Gradle chạy build JVM với JDWP:
+When `-Dorg.gradle.debug=true` is enabled, Gradle starts the build JVM with JDWP:
 
-- Mặc định debugger lắng nghe **port 5005**.
-- Mặc định JVM **suspend** tới khi IDE attach thành công.
-- Console có thể hiện thông điệp kiểu `Listening for transport dt_socket at address: 5005`.
-- Việc terminal chờ là **đúng hành vi**; mở IDE remote debug configuration tới `localhost:5005`.
-- Sau khi attach, resume đến điểm breakpoint B, C hoặc A.
+- By default the debugger listens on **port 5005**.
+- By default the JVM **suspends** until the IDE attaches.
+- The console may print a message like `Listening for transport dt_socket at address: 5005`.
+- The terminal pausing is **expected behavior**; launch the IDE remote debug configuration targeting `localhost:5005`.
+- Once attached, resume execution up to breakpoints B, C, or A.
 
-**`--debug` không đồng nghĩa `-Dorg.gradle.debug=true`**. `--debug` chỉ tăng verbosity của logs và có thể phơi bày thông tin nhạy cảm.
+**`--debug` is not `-Dorg.gradle.debug=true`.** `--debug` only raises log verbosity and can expose sensitive data.
 
-### 6.1. Các flags nên hiểu chính xác
+### 6.1. Flags to Understand Precisely
 
-| Flag | Vai trò |
+| Flag | Role |
 | --- | --- |
-| `-Dorg.gradle.debug=true` | Mở JDWP debugger cho Gradle Daemon |
-| `--no-configuration-cache` | Buộc configuration code chạy lại; giúp breakpoints trong `apply()`/build scripts |
-| `--no-build-cache` | Không restore outputs từ build cache |
-| `--rerun-tasks` | Buộc task actions được chọn thực thi thay vì dùng up-to-date state |
-| `--stacktrace` | In exception stacktrace nếu build fail |
-| `--info` | Thêm chẩn đoán task outcomes/phase/resolution |
-| `--console=plain` | Dễ đọc console transcript |
+| `-Dorg.gradle.debug=true` | Opens the JDWP debugger on the Gradle Daemon |
+| `--no-configuration-cache` | Forces configuration code to re-run; helps breakpoints in `apply()`/build scripts |
+| `--no-build-cache` | Prevents restoring outputs from the build cache |
+| `--rerun-tasks` | Forces selected task actions to execute instead of using up-to-date state |
+| `--stacktrace` | Prints exception stacktraces if the build fails |
+| `--info` | Adds diagnostics on task outcomes, phases, and resolution |
+| `--console=plain` | Produces cleaner console transcripts |
 
-`--rerun-tasks` **không đảm bảo configuration code chạy lại** khi configuration cache đang được reuse. `--no-configuration-cache` và `--rerun-tasks` giải quyết **hai tình huống khác nhau**.
+`--rerun-tasks` **does not guarantee configuration code re-runs** when the configuration cache is reused. `--no-configuration-cache` and `--rerun-tasks` address **two different layers**.
 
-### 6.2. Thay cổng 5005 khi xung đột
+### 6.2. Changing Port 5005 on Conflict
 
 ```bash
 ./gradlew :app:diagnosticReport \
@@ -544,7 +544,7 @@ Khi bật `-Dorg.gradle.debug=true`, Gradle chạy build JVM với JDWP:
   --no-configuration-cache --rerun-tasks
 ```
 
-IDE phải attach **5006**. Gradle còn có các properties `org.gradle.debug.host`, `org.gradle.debug.server` và `org.gradle.debug.suspend` theo CLI docs. Nếu dùng:
+The IDE must attach to **5006**. Gradle also supports `org.gradle.debug.host`, `org.gradle.debug.server`, and `org.gradle.debug.suspend` per CLI docs. If you run:
 
 ```bash
 ./gradlew help \
@@ -552,111 +552,111 @@ IDE phải attach **5006**. Gradle còn có các properties `org.gradle.debug.ho
   -Dorg.gradle.debug.suspend=false
 ```
 
-Daemon không chờ debugger. Nhưng nó có thể thực thi `Plugin.apply()` xong **trước khi bạn kịp attach**, khiến breakpoint B bị lỡ. Khi học, giữ suspend mặc định.
+the Daemon will not wait for a debugger. However, it may finish executing `Plugin.apply()` **before you can attach**, missing Breakpoint B. While learning, keep the default suspend behavior.
 
-### 6.3. Không expose JDWP ra mạng
+### 6.3. Never Expose JDWP Over the Network
 
-Với Java 9+ Gradle debug mặc định nên dùng loopback. Có tùy chọn `-Dorg.gradle.debug.host=*` để lắng nghe trên mọi network interfaces, nhưng **không dùng tùy tiện**: JDWP là giao diện debug có thể cho phép thực thi/inspect trong JVM. Trên máy shared/CI/server, dùng localhost hoặc SSH tunnel có kiểm soát.
+On Java 9+, Gradle debugging should default to loopback. There is an option `-Dorg.gradle.debug.host=*` to listen on all network interfaces, but **never use it carelessly**: JDWP is a debug interface that allows inspection and arbitrary execution inside the JVM. On shared machines, CI, or servers, use localhost or a controlled SSH tunnel.
 
-Không commit `org.gradle.debug=true` vào shared `gradle.properties`: các build CI/IDE có thể đứng chờ debugger và timeout.
+Never commit `org.gradle.debug=true` into shared `gradle.properties`: CI/IDE builds will hang waiting for a debugger and time out.
 
-## 7. IntelliJ IDEA: đặt ba breakpoint đúng đối tượng
+## 7. IntelliJ IDEA: Setting the Three Breakpoints on the Right Targets
 
-### 7.1. Chuẩn bị source lookup
+### 7.1. Preparing Source Lookup
 
-1. Mở **root project `gradle-debug-lab`**.
-2. Cho IntelliJ import bằng Gradle Wrapper, chờ **Gradle Sync** hoàn tất.
-3. Mở `build-logic/src/main/java/org/example/build/DiagnosticPlugin.java` và `DiagnosticReportTask.java`.
-4. Kiểm source classes được IDE xem là thuộc included build, không chỉ text files không attached.
-5. Đặt:
-   - **B:** dòng đầu trong `DiagnosticPlugin.apply`.
-   - **C:** lambda `task -> { ... }` trong `tasks.register`.
-   - **A:** dòng `String label = getLabel().get().trim();` trong `writeReport()`.
-6. Kiểm **Settings → Build, Execution, Deployment → Build Tools → Gradle** để biết Gradle JVM và Wrapper đang dùng.
+1. Open the **root project `gradle-debug-lab`**.
+2. Let IntelliJ import via the Gradle Wrapper and wait for **Gradle Sync** to finish.
+3. Open `build-logic/src/main/java/org/example/build/DiagnosticPlugin.java` and `DiagnosticReportTask.java`.
+4. Verify the IDE treats the source files as belonging to the included build, not unattached plain text files.
+5. Set breakpoints:
+   - **B:** first line inside `DiagnosticPlugin.apply`.
+   - **C:** inside the `task -> { ... }` lambda in `tasks.register`.
+   - **A:** `String label = getLabel().get().trim();` inside `writeReport()`.
+6. Check **Settings → Build, Execution, Deployment → Build Tools → Gradle** to confirm the active Gradle JVM and Wrapper.
 
-Nếu breakpoint bị “unverified”, ưu tiên kiểm IDE import/sync, compiled classpath, plugin ID/class mismatch thay vì thay code nghiệp vụ.
+If a breakpoint displays as "unverified", check IDE import/sync, compiled classpath, and plugin ID/class matching before altering business logic.
 
-### 7.2. Tạo Remote JVM Debug configuration
+### 7.2. Creating a Remote JVM Debug Configuration
 
-Trong IntelliJ IDEA:
+In IntelliJ IDEA:
 
 1. **Run → Edit Configurations**.
-2. Tạo loại **Remote JVM Debug** / **Remote** với **Attach to remote JVM**.
+2. Add **Remote JVM Debug** / **Remote** with **Attach to remote JVM**.
 3. **Host**: `localhost`.
-4. **Port**: `5005`, trừ khi đã đổi `org.gradle.debug.port`.
-5. Đặt tên `Gradle Daemon diagnostics` và lưu.
-6. Mở terminal chạy `./gradlew :app:diagnosticReport -Dorg.gradle.debug=true --no-configuration-cache --no-build-cache --rerun-tasks`.
-7. Khi terminal đang đợi, bấm **Debug** ở remote configuration vừa tạo.
-8. Quan sát Debug tool window: frames, variables, breakpoints, stepping.
+4. **Port**: `5005`, unless `org.gradle.debug.port` was changed.
+5. Name it `Gradle Daemon diagnostics` and save.
+6. Run `./gradlew :app:diagnosticReport -Dorg.gradle.debug=true --no-configuration-cache --no-build-cache --rerun-tasks` in the terminal.
+7. While the terminal waits, click **Debug** on the remote configuration.
+8. Inspect the Debug tool window: frames, variables, breakpoints, and stepping.
 
-Đừng nhầm lệnh chạy **Debug Main** với **Attach Remote JVM**. `Main.main()` nằm ở application JVM; code Gradle plugin nằm trong Gradle Daemon.
+Do not confuse **Debug Main** with **Attach Remote JVM**. `Main.main()` runs in the application JVM; Gradle plugin code runs in the Gradle Daemon.
 
-### 7.3. Quan sát breakpoint B (apply)
+### 7.3. Observing Breakpoint B (`apply`)
 
 Inspect:
 
-- `project.getPath()`: kỳ vọng `:app`.
+- `project.getPath()`: expected `:app`.
 - `project.getName()`: `app`.
-- Plugin Manager và Extensions trước/sau `extensions.create`.
-- `ext.getLabel()` sau `convention(project.getName())`.
-- Gradle stack trace liên quan plugin application.
-- Tại sao `java-library` được apply.
+- Plugin Manager and Extensions before and after `extensions.create`.
+- `ext.getLabel()` after `convention(project.getName())`.
+- Gradle stack frames involved in plugin application.
+- Why `java-library` gets applied.
 
-**Không dùng Evaluate Expression để gọi `Configuration.resolve()` hoặc `TaskProvider.get()` vô cớ**. Những methods có thể gây side effects/force task realization và làm state mà bạn định debug bị biến đổi.
+**Avoid using Evaluate Expression to call `Configuration.resolve()` or `TaskProvider.get()` casually.** Those methods can trigger side effects or force task realization, mutating the exact state you are trying to debug.
 
-### 7.4. Quan sát breakpoint C (task configuration)
+### 7.4. Observing Breakpoint C (Task Configuration)
 
 Inspect:
 
 - `task.getPath()`: `:app:diagnosticReport`.
-- `task.getLabel()` nhận Provider từ extension, không bị convert thành String quá sớm.
-- `task.getReportFile()` trỏ tới build directory của module.
-- Task configuration action chỉ chạy khi task được realized.
-- Nếu `help` cũng làm lambda này chạy, tìm code eager gọi `tasks.all`, `getByName`, `TaskProvider.get()` hoặc một task inspection.
+- `task.getLabel()` receiving the `Provider` from the extension rather than converting to `String` prematurely.
+- `task.getReportFile()` pointing into the module's build directory.
+- The task configuration action running only when the task is realized.
+- If `help` also triggers this lambda, search for eager calls such as `tasks.all`, `getByName`, `TaskProvider.get()`, or task inspection code.
 
-Breakpoints trong task configuration không chứng minh task action đã thực thi.
+Breakpoints in task configuration do not prove the task action executed.
 
-### 7.5. Quan sát breakpoint A (task action)
+### 7.5. Observing Breakpoint A (Task Action)
 
 Inspect:
 
-- `getLabel().get()` và kết quả `trim()`.
+- `getLabel().get()` and the result of `trim()`.
 - `getReportFile().get().getAsFile()`.
-- Logic ném `GradleException` khi label blank.
-- Các bước tạo directory/ghi file UTF-8.
-- Dòng lifecycle log in sau khi output được viết.
+- Logic throwing `GradleException` when `label` is blank.
+- Directory creation and UTF-8 file write steps.
+- The lifecycle log line printed after the output is written.
 
-Nếu breakpoint action không dừng, kiểm task outcome và `--rerun-tasks`. **`UP-TO-DATE` hoặc `FROM-CACHE` không phải lỗi debugger**.
+If the action breakpoint does not pause, check the task outcome and `--rerun-tasks`. **`UP-TO-DATE` or `FROM-CACHE` is not a debugger failure.**
 
-### 7.6. IntelliJ Gradle script debugging tích hợp
+### 7.6. Built-in IntelliJ Gradle Script Debugging
 
-IntelliJ IDEA cũng có **Gradle Run/Debug Configurations** và, trong các versions hỗ trợ, tab **Gradle Debug** với tùy chọn **Debug Gradle scripts**. Breakpoints trong `build.gradle.kts` có thể được IDE quản lý trực tiếp.
+IntelliJ IDEA also provides **Gradle Run/Debug Configurations** and, in supported versions, a **Gradle Debug** tab with **Debug Gradle scripts**. Breakpoints in `build.gradle.kts` can be managed directly by the IDE.
 
-Một số lối khởi chạy test từ gutter/context menu **tắt script debugging** để nhanh hơn. Nếu breakpoint trong Kotlin DSL không hit, mở Gradle run/debug configuration và kiểm phần Debug Gradle scripts.
+Some gutter or context-menu test shortcuts **disable script debugging** for speed. If a breakpoint in Kotlin DSL fails to hit, open the Gradle run/debug configuration and check Debug Gradle scripts.
 
-**Không giả định** nhấn Debug lên một `Test`/`JavaExec` task trong Gradle tool window sẽ debug `Plugin.apply()`; IDE có thể ưu tiên forked JVM của task. Remote JDWP Daemon giúp phân biệt rõ ràng.
+**Do not assume** clicking Debug on a `Test`/`JavaExec` task in the Gradle tool window debugs `Plugin.apply()`; the IDE may target the task's forked JVM instead. Remote JDWP Daemon attach keeps the distinction unambiguous.
 
-Tài liệu: [IntelliJ IDEA — Work with Gradle tasks](https://www.jetbrains.com/help/idea/work-with-gradle-tasks.html).
+Reference: [IntelliJ IDEA — Work with Gradle tasks](https://www.jetbrains.com/help/idea/work-with-gradle-tasks.html).
 
-## 8. Eclipse, VS Code và IDE khác
+## 8. Eclipse, VS Code, and Other IDEs
 
 ### 8.1. Eclipse/Buildship
 
-Với Eclipse có Buildship:
+In Eclipse with Buildship:
 
-1. Import project dưới dạng Gradle project.
-2. Nếu included build sources không xuất hiện, thêm source lookup/project import thích hợp.
-3. Đặt breakpoint trong `DiagnosticPlugin.java` hoặc `DiagnosticReportTask.java`.
-4. Chạy command Gradle debug từ terminal (ở phần 6).
-5. Mở **Run → Debug Configurations → Remote Java Application**.
-6. Đặt host `localhost`, port `5005` và project/source lookup phù hợp.
-7. Bấm **Debug**, resume đến breakpoints.
+1. Import the project as a Gradle project.
+2. If included build sources do not appear, configure source lookup or import the included build appropriately.
+3. Place breakpoints in `DiagnosticPlugin.java` or `DiagnosticReportTask.java`.
+4. Run the Gradle debug command from the terminal (Section 6).
+5. Open **Run → Debug Configurations → Remote Java Application**.
+6. Set host `localhost`, port `5005`, and appropriate project/source lookup.
+7. Click **Debug** and resume to breakpoints.
 
-Nếu IDE nói `Source not found`, vấn đề có thể là missing source attachment hoặc compiled class/version mismatch, không phải Gradle JDWP không hoạt động.
+If the IDE says `Source not found`, the cause is typically a missing source attachment or compiled class/version mismatch—not Gradle JDWP failing.
 
 ### 8.2. VS Code Java Debugger
 
-Nếu có Java Debugger extension và project sources được import đúng, một cấu hình `.vscode/launch.json` kiểu attach có thể dùng:
+With the Java Debugger extension and properly imported project sources, an attach config in `.vscode/launch.json` looks like:
 
 ```json
 {
@@ -673,22 +673,22 @@ Nếu có Java Debugger extension và project sources được import đúng, m�
 }
 ```
 
-Đây là cấu hình **cho extension hỗ trợ Java debugging**, không phải một file Gradle. Chỉ tạo nó không tự động làm source lookup của plugin đúng; cần Java language/project tooling để IDE biết compiled classes.
+This is a configuration **for the Java debugging extension**, not a Gradle file. Creating it alone does not fix plugin source lookup; Java language/project tooling must recognize the compiled classes.
 
-### 8.3. Quy tắc IDE-agnostic
+### 8.3. IDE-Agnostic Rules
 
-Mọi IDE dùng cùng logic:
+Every IDE follows the same model:
 
-- Chạy Gradle build với debugger JDWP bật.
-- Biết JVM/port đang lắng nghe.
-- Attach đúng process.
-- Source file trùng compiled class/version.
-- Breakpoint ở code path thực sự chạy.
-- Không tự động debug forked process bằng Daemon debugger.
+- Launch the Gradle build with JDWP debugging enabled.
+- Know which JVM and port are listening.
+- Attach to the right process.
+- Ensure source files match the compiled class/version.
+- Set breakpoints on an actually executed code path.
+- Do not expect the Daemon debugger to automatically debug forked child processes.
 
-## 9. Debug một lỗi thực có kiểm soát
+## 9. Debugging a Controlled Real Failure
 
-Trong `app/build.gradle.kts`, thay tạm:
+In `app/build.gradle.kts`, temporarily change:
 
 ```kotlin
 debugInfo {
@@ -696,7 +696,7 @@ debugInfo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew :app:diagnosticReport \
@@ -705,7 +705,7 @@ Chạy:
   --stacktrace --console=plain
 ```
 
-Khi debugger hit breakpoint A, step qua:
+When the debugger pauses at Breakpoint A, step over:
 
 ```java
 String label = getLabel().get().trim();
@@ -717,63 +717,63 @@ if (label.isEmpty()) {
 }
 ```
 
-Giá trị sau `trim()` là chuỗi rỗng. Lỗi nghiệp vụ chính xác:
+After `trim()`, the value is an empty string. Exact business error:
 
 ```text
 debugInfo.label must not be blank
 ```
 
-Console còn có Gradle exception banner/stacktrace, nên block trên chỉ thể hiện **thông điệp từ code demo**, không phải full build output. Task fail trước khi ghi file; nếu `report.txt` cũ còn đó, không coi nó là output mới của lượt fail.
+The console also includes Gradle's exception banner and stacktrace, so the block above represents only **the message from our demo code**, not the full build output. The task fails before writing the file; if an old `report.txt` remains on disk, do not mistake it for fresh output from the failing run.
 
-Sau khi quan sát, khôi phục `label.set("app-team")`. Không commit lỗi giả hoặc debug instrumentation vào repo thực.
+After inspecting, restore `label.set("app-team")`. Never commit fake failures or debug instrumentation into a real repo.
 
-### 9.1. Sai lầm `Property.get()` quá sớm
+### 9.1. The Mistake of Calling `Property.get()` Too Early
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// KHÔNG sửa plugin thành code này:
+// DO NOT change the plugin to this code:
 String now = ext.getLabel().get();
 task.getLabel().set(now);
 ```
 
-Nếu resolve `ext.getLabel().get()` khi plugin mới apply, module chưa chắc đã chạy xong `debugInfo { label.set("app-team") }`. Plugin chỉ thấy convention `app` và bỏ qua override. Cách đúng là:
+If `ext.getLabel().get()` is resolved right when the plugin is applied, the module likely has not run `debugInfo { label.set("app-team") }` yet. The plugin sees only the convention `app` and misses the override. The right pattern is:
 
 ```java
 task.getLabel().set(ext.getLabel());
 ```
 
-Truyền Provider để Gradle quyết định lúc đọc giá trị. Debugger Evaluate Expression cũng có thể vô tình force `get()`; cần phân biệt **đọc để quan sát** với **mutate/resolve Gradle model**.
+Pass the `Provider` so Gradle resolves the value at execution time. Debugger Evaluate Expression can also accidentally force `get()`; distinguish **passive observation** from **mutating or resolving the Gradle model**.
 
-## 10. Vì sao breakpoint không hit: bốn loại skip khác nhau
+## 10. Why Breakpoints Don't Hit: Four Distinct Kinds of Skipping
 
-### 10.1. Plugin chưa được apply
+### 10.1. Plugin Was Never Applied
 
-Nếu Gradle báo:
+If Gradle reports:
 
 ```text
 Plugin [id: 'org.example.diagnostic'] was not found
 ```
 
-Gradle chưa gọi `DiagnosticPlugin.apply()`. Breakpoint B không thể hit. Kiểm `settings.gradle.kts` có `pluginManagement.includeBuild("build-logic")`, plugin ID/`implementationClass` đúng, Java sources compile và Gradle resolution/IDE sync phù hợp.
+Gradle never called `DiagnosticPlugin.apply()`, so Breakpoint B cannot hit. Verify `settings.gradle.kts` has `pluginManagement.includeBuild("build-logic")`, the plugin ID and `implementationClass` match, Java sources compile, and Gradle resolution/IDE sync succeeded.
 
-### 10.2. Task chưa được realized
+### 10.2. Task Was Never Realized
 
-`tasks.register(...)` là lazy; nếu chỉ gọi `:app:help` thì breakpoint C có thể không hit. Hãy gọi đúng `:app:diagnosticReport`, không sửa plugin sang eager APIs để “cho breakpoint hit”.
+`tasks.register(...)` is lazy; calling only `:app:help` may skip realizing the task so Breakpoint C never hits. Invoke `:app:diagnosticReport` directly instead of switching the plugin to eager APIs just "to hit the breakpoint".
 
-### 10.3. Task up to date hoặc lấy từ cache
+### 10.3. Task Is Up to Date or Restored from Cache
 
-Nếu `diagnosticReport` đã tạo report và input không đổi, Gradle có thể báo `UP-TO-DATE`. Nếu build cache bật và có hit, nó có thể báo `FROM-CACHE`. Cả hai đều không gọi `@TaskAction`. Thử `--no-build-cache --rerun-tasks` để quan sát action trong sandbox; bỏ flags khi quay về run bình thường.
+If `diagnosticReport` already produced the report and inputs are unchanged, Gradle reports `UP-TO-DATE`. With build cache enabled and a cache hit, it reports `FROM-CACHE`. Neither invokes `@TaskAction`. Use `--no-build-cache --rerun-tasks` to observe the action in a sandbox; drop those flags for normal runs.
 
-### 10.4. Configuration cache reuse
+### 10.4. Configuration Cache Reuse
 
-Nếu build có `--configuration-cache` và cache hit, `Plugin.apply`/build script configuration code có thể không được chạy lại. Khi cần debug configuration, dùng `--no-configuration-cache`.
+With `--configuration-cache` enabled and a cache hit, `Plugin.apply` and build script configuration code do not re-run. When debugging configuration, pass `--no-configuration-cache`.
 
-**Không dùng một flag để giải quyết nhầm tầng:** `--rerun-tasks` không thay `--no-configuration-cache`, và `--no-configuration-cache` không tự buộc task action chạy nếu up to date.
+**Do not use a flag targeting the wrong layer:** `--rerun-tasks` does not replace `--no-configuration-cache`, and `--no-configuration-cache` does not force an up-to-date task action to execute.
 
-## 11. Debug JUnit tests khác debug Gradle plugin
+## 11. Debugging JUnit Tests Differs from Debugging Gradle Plugins
 
-Demo có `MainTest.java`. Để debug test code:
+The demo includes `MainTest.java`. To debug test code:
 
 ```bash
 ./gradlew :app:test \
@@ -782,24 +782,24 @@ Demo có `MainTest.java`. Để debug test code:
   --no-configuration-cache --no-build-cache --rerun-tasks
 ```
 
-`--debug-jvm` của `Test` làm **forked test JVM** mở debugger và suspend, mặc định port5005. Attach IDE vào cổng ấy; đặt breakpoint trong `MainTest.applicationMessageIsStable()` hoặc `Main.message()`. **Đừng kỳ vọng `DiagnosticPlugin.apply` được dừng** bởi test JVM debugger.
+`Test`'s `--debug-jvm` opens a JDWP debugger on the **forked test JVM** and suspends, defaulting to port 5005. Attach the IDE to that port and set breakpoints in `MainTest.applicationMessageIsStable()` or `Main.message()`. **Do not expect `DiagnosticPlugin.apply` to pause** in the test JVM debugger.
 
-Nếu dùng JavaExec task, JavaExec có hỗ trợ debug mode tương tự; debugger attach vào application process, không phải Gradle Daemon.
+For `JavaExec` tasks, `JavaExec` supports a similar debug mode; the debugger attaches to the application process, not the Gradle Daemon.
 
-### 11.1. Vì sao không bật hai debuggers cùng port?
+### 11.1. Why Not Enable Both Debuggers on the Same Port?
 
-Nếu bật đồng thời:
+If you enable both simultaneously:
 
 ```text
 -Dorg.gradle.debug=true
 --debug-jvm
 ```
 
-Daemon và forked Test JVM có thể cùng muốn dùng JDWP listener cổng5005, dẫn tới port conflict hoặc attach nhầm process. Để debug plugin, dùng Daemon JDWP. Để debug JUnit code, dùng Test JVM debugger. Nếu cần cả hai, định nghĩa **hai port khác nhau**.
+the Daemon and the forked Test JVM can both attempt to bind a JDWP listener on port 5005, causing a port conflict or attaching to the wrong process. Use Daemon JDWP for plugins and the Test JVM debugger for JUnit code. If you need both at once, configure **two distinct ports**.
 
-### 11.2. Test debug port tùy chỉnh bằng Kotlin DSL
+### 11.2. Custom Test Debug Port via Kotlin DSL
 
-Một tùy chọn bổ sung (không cần cho baseline) trong `app/build.gradle.kts`:
+An optional snippet (not needed for the baseline) in `app/build.gradle.kts`:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -812,20 +812,20 @@ tasks.named<Test>("test") {
 }
 ```
 
-`JavaDebugOptions` dùng Gradle `Property` getters (`enabled`/`port`/`server`/`suspend`), nên Kotlin DSL có `set(...)`. IDE lúc này attach vào port5007 của Test process. **Không giữ debugEnabled mặc định trong CI**: test sẽ đợi IDE và job timeout. Với nhiều test forks có thể có port conflicts; giữ `maxParallelForks=1` trong một session debug đơn giản.
+`JavaDebugOptions` exposes Gradle `Property` getters (`enabled`/`port`/`server`/`suspend`), so Kotlin DSL uses `.set(...)`. The IDE then attaches to port 5007 of the Test process. **Never leave `debugOptions.enabled` true by default in CI**: tests will hang waiting for an IDE and time out. Multiple test forks can also conflict on the port; keep `maxParallelForks=1` for simple debugging sessions.
 
-Nguồn: [Gradle — Testing Java and JVM projects](https://docs.gradle.org/current/userguide/java_testing.html).
+Source: [Gradle — Testing Java and JVM projects](https://docs.gradle.org/current/userguide/java_testing.html).
 
-## 12. Debug Gradle TestKit functional tests
+## 12. Debugging Gradle TestKit Functional Tests
 
-Một Gradle plugin nên có functional tests bằng Gradle TestKit. Khi code test gọi `GradleRunner.build()`, Tooling API thường thực thi **nested build trong một process khác**. Vì vậy Debug JUnit test method **không mặc nhiên** dừng ở code plugin được apply trong nested build.
+A Gradle plugin should include functional tests using Gradle TestKit. When a test calls `GradleRunner.build()`, the Tooling API normally executes a **nested build in a separate process**. Therefore, running **Debug** on the JUnit test method **does not automatically** pause inside plugin code executed by that nested build.
 
-Gradle hỗ trợ:
+Gradle provides:
 
 - `GradleRunner.withDebug(true)`.
-- System property `-Dorg.gradle.testkit.debug=true` trong JVM chạy GradleRunner.
+- System property `-Dorg.gradle.testkit.debug=true` on the JVM running `GradleRunner`.
 
-Snippet TestKit (**chưa phải full runnable JUnit test class**; cần fixture/imports/Gradle TestKit test setup):
+TestKit snippet (**not a full runnable JUnit test class**; requires fixture, imports, and Gradle TestKit setup):
 
 ```java
 BuildResult result = GradleRunner.create()
@@ -840,45 +840,45 @@ BuildResult result = GradleRunner.create()
     .build();
 ```
 
-`testProjectDir` phải chứa **consumer build fixture** apply đúng plugin ID và khai báo `debugInfo`. `withPluginClasspath()` cung cấp plugin-under-test classpath do `java-gradle-plugin` hỗ trợ. Trong IDE, Debug JUnit functional test có debug mode bật để breakpoint trong build logic được truy cập theo mechanism TestKit.
+`testProjectDir` must contain a **consumer build fixture** applying the plugin ID and configuring `debugInfo`. `withPluginClasspath()` supplies the plugin-under-test classpath provided by `java-gradle-plugin`. In the IDE, debugging the JUnit functional test in debug mode enables breakpoints inside build logic via TestKit's debug mechanism.
 
-### 12.1. Checklist TestKit debugger không hit
+### 12.1. Checklist When the TestKit Debugger Fails to Hit
 
-- Có Debug JUnit **functional test**, không chỉ Run Test?
-- `withDebug(true)` bật trên đúng GradleRunner instance?
-- Consumer fixture apply đúng plugin ID?
-- Source/compiled plugin classpath có đúng phiên bản?
-- Nested build có tạo task/report hay bị `UP-TO-DATE`?
-- TestKit distribution có tải được từ cache/Internet?
-- Gradle version trong `withGradleVersion(...)` có tương thích plugin và JDK?
-- Có multi-process/parallel tests làm breakpoint attach nhầm process?
-- Có đọc lỗi trong TestKit output thay vì chỉ nhìn JUnit test wrapper?
-- IDE Java source lookup có trỏ đúng `build-logic`?
+- Did you run **Debug** on the JUnit functional test rather than plain Run Test?
+- Is `withDebug(true)` called on the exact `GradleRunner` instance?
+- Does the consumer fixture apply the right plugin ID?
+- Are plugin sources and compiled classpath matching versions?
+- Did the nested build execute the task/report rather than skipping as `UP-TO-DATE`?
+- Can the TestKit distribution be resolved from cache or Internet?
+- Is the Gradle version in `withGradleVersion(...)` compatible with the plugin and JDK?
+- Are multi-process/parallel tests attaching to the wrong process?
+- Did you inspect TestKit output errors rather than only the JUnit wrapper?
+- Does IDE Java source lookup point to `build-logic`?
 
-**`withGradleVersion(...)` chọn Gradle distribution của TestKit nested build**, không tự chọn OS/JVM khác. Nếu lỗi chỉ xuất hiện trên Windows, cần CI Windows runner; TestKit một mình trên Linux không thay OS matrix.
+**`withGradleVersion(...)` selects the Gradle distribution for the TestKit nested build**, not a different OS or JVM. If a bug occurs only on Windows, test on a Windows CI runner; TestKit on Linux alone cannot replace an OS matrix.
 
-Nguồn: [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html).
+Source: [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html).
 
-## 13. Debug Gradle Kotlin DSL và precompiled script plugins
+## 13. Debugging Gradle Kotlin DSL and Precompiled Script Plugins
 
-Các file `*.gradle.kts` là Kotlin scripts được Gradle compile/evaluate. IntelliJ có thể đặt breakpoint trong script khi hỗ trợ Gradle script debugging; không nhất thiết cần một Java plugin class.
+`*.gradle.kts` files are Kotlin scripts compiled and evaluated by Gradle. IntelliJ supports setting breakpoints inside scripts when Gradle script debugging is supported; a Java plugin class is not strictly required.
 
-Snippet bổ sung trong `app/build.gradle.kts`:
+Additional snippet for `app/build.gradle.kts`:
 
 ```kotlin
 tasks.register("scriptGreeting") {
-    // Breakpoint ở configuration action.
+    // Breakpoint in configuration action.
     val text = providers.gradleProperty("message")
         .orElse("Hello from Kotlin DSL")
 
     doLast {
-        // Breakpoint ở execution action.
+        // Breakpoint in execution action.
         logger.lifecycle(text.get())
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew :app:scriptGreeting \
@@ -886,93 +886,93 @@ Chạy:
   --no-configuration-cache --rerun-tasks
 ```
 
-Breakpoint ở `tasks.register` lambda chỉ hit khi task realized; breakpoint `doLast` chỉ hit khi task action thực thi. Đừng chạy `help` rồi đợi breakpoint `doLast` dừng.
+The breakpoint in the `tasks.register` lambda hits only when the task is realized; the `doLast` breakpoint hits only when the task action runs. Do not run `help` and expect the `doLast` breakpoint to pause.
 
-### 13.1. `buildSrc`, included build và published plugin
+### 13.1. `buildSrc`, Included Builds, and Published Plugins
 
-| Nguồn build logic | Code hiện diện ở đâu? | Điều cần kiểm để debug |
+| Build Logic Source | Where Code Lives | What to Verify for Debugging |
 | --- | --- | --- |
-| `buildSrc` | `buildSrc/src/main/...` | Gradle tự build/classpath, IDE đã import sources |
-| Included `build-logic` | Build riêng được `pluginManagement.includeBuild` | Plugin ID/implementation class và composite build import đúng |
-| Precompiled `*.gradle.kts` plugin | `src/main/kotlin/*.gradle.kts` | Kotlin script compiled class/source lookup tương ứng |
-| Binary Java/Kotlin plugin | `Plugin<Project>`/task classes | Source + bytecode/JAR phiên bản chính xác |
-| Published plugin | Maven/Plugin Portal artifact | Source JAR/source attachment khớp release version |
+| `buildSrc` | `buildSrc/src/main/...` | Gradle builds/populates classpath automatically; IDE imported sources |
+| Included `build-logic` | Separate build via `pluginManagement.includeBuild` | Plugin ID/implementation class and proper composite build import |
+| Precompiled `*.gradle.kts` plugin | `src/main/kotlin/*.gradle.kts` | Matching Kotlin script compiled class and source lookup |
+| Binary Java/Kotlin plugin | `Plugin<Project>` / task classes | Exact version match between source and bytecode/JAR |
+| Published plugin | Maven / Plugin Portal artifact | Source JAR / attachment matching exact release version |
 
-Một breakpoint trong plugin source version N không dừng nếu build thực tế đang dùng plugin compiled release N-1. Kiểm Gradle resolution và IDE import trước khi xóa caches ngẫu nhiên.
+A breakpoint in plugin source version N will not pause if the build actually resolves compiled release N-1. Check Gradle resolution and IDE import before wiping caches randomly.
 
-### 13.2. `ProjectBuilder` test khác `GradleRunner`
+### 13.2. `ProjectBuilder` Tests Differ from `GradleRunner`
 
-Một unit test dùng `ProjectBuilder` chạy plugin model gần JVM test code hơn; Debug JUnit có thể hit code plugin được gọi trực tiếp. Một functional test dùng `GradleRunner` cần hiểu TestKit nested build mode như phần 12. Không dùng unit test đơn giản làm bằng chứng rằng plugin task action chạy đúng trong một Gradle build thật.
+A unit test using `ProjectBuilder` executes the plugin model closer to regular JVM test code; Debug JUnit can pause directly in invoked plugin methods. A functional test using `GradleRunner` requires understanding TestKit nested-build mode (Section 12). Never use a simple unit test as proof that a plugin task action works properly in a real Gradle build.
 
-## 14. Khi plugin dùng Worker API, breakpoint có thể ở JVM khác
+## 14. When Plugins Use the Worker API, Breakpoints Can Live in Another JVM
 
-`WorkerExecutor` có các isolation modes:
+`WorkerExecutor` provides isolation modes:
 
-- `noIsolation()`: work trong Gradle process, shared context hơn.
-- `classLoaderIsolation()`: work trong Gradle process nhưng classloader riêng.
-- `processIsolation()`: work trong **worker JVM khác**.
-- `Exec` và `JavaExec` cũng có thể tạo external/forked process.
+- `noIsolation()`: runs inside the Gradle process with shared context.
+- `classLoaderIsolation()`: runs inside the Gradle process with an isolated classloader.
+- `processIsolation()`: runs in a **separate worker JVM**.
+- `Exec` and `JavaExec` also launch external/forked processes.
 
-Nếu code cần debug nằm trong **process-isolated WorkAction**, debugger attach Gradle Daemon không tự debug worker JVM. Bạn cần cấu hình worker fork's JVM debug args và attach **worker process** với port riêng, theo Worker API/Gradle version phù hợp. Không thêm `-Dorg.gradle.debug=true` rồi mặc định mọi child process sẽ thừa hưởng JDWP.
+If the code to debug runs inside a **process-isolated `WorkAction`**, attaching a debugger to the Gradle Daemon will not debug the worker JVM. Configure debug JVM args on the worker fork and attach to the **worker process** on its own port per your Worker API / Gradle version. Do not pass `-Dorg.gradle.debug=true` expecting every child process to inherit JDWP.
 
-### 14.1. Lưu ý với JavaCompile
+### 14.1. Note on `JavaCompile`
 
-`compileJava` có thể dùng Java compiler toolchain/incremental compiler. Một annotation processor có thể chạy trong compiler context thay vì Java application JVM; debugger của `Main.main` không giúp tìm lỗi annotation processor ở compile phase. Phải kiểm compiler invocation/toolchain/fork behavior và plugin/compiler options tương ứng.
+`compileJava` may use a Java compiler toolchain or incremental compiler. An annotation processor runs inside the compiler context rather than the Java application JVM; debugging `Main.main` will not catch compile-phase annotation processor bugs. Check compiler invocation, toolchain, fork behavior, and corresponding plugin/compiler options.
 
-**Không đồng nhất:** Java toolchain chọn compiler JDK17 ≠ JVM chạy Gradle Daemon17. Những lựa chọn này có thể độc lập.
+**Do not equate:** Java toolchain picking JDK 17 ≠ the JVM running the Gradle Daemon being 17. Those choices can be independent.
 
-## 15. Quan sát Provider mà không biến debug thành side effect
+## 15. Observing Providers Without Turning Debugging Into a Side Effect
 
-Gradle `Provider`/`Property` trì hoãn việc lấy giá trị:
+Gradle `Provider`/`Property` defers value retrieval:
 
 ```java
 task.getLabel().set(ext.getLabel());
 ```
 
-Đây là cấu hình đúng; module có thể gọi `debugInfo { label.set("app-team") }` sau khi plugin đã apply. Nếu sửa thành:
+This is proper wiring; the module can call `debugInfo { label.set("app-team") }` after the plugin is applied. If rewritten as:
 
 ```java
-// Anti-pattern: đọc quá sớm.
+// Anti-pattern: reading too early.
 String early = ext.getLabel().get();
 task.getLabel().set(early);
 ```
 
-module có thể chưa override convention, khiến task thấy `app` thay vì `app-team`. Đây là một bug logic, không phải debugger issue.
+the module may not have overridden the convention yet, so the task sees `app` instead of `app-team`. That is a logic bug, not a debugger quirk.
 
-Trong Evaluate Expression của IDE, tránh:
+In IDE Evaluate Expression, avoid calling:
 
-- `TaskProvider.get()` nếu chưa cần realize task.
-- `Configuration.resolve()` nếu không muốn dependency resolution.
-- `Files.writeString(...)`, external process hoặc network call.
-- `Project.afterEvaluate(...)` mutation.
-- `Provider.map(...)` có side effects (bản thân pattern này cũng không nên dùng).
+- `TaskProvider.get()` when the task doesn't need realization yet.
+- `Configuration.resolve()` when dependency resolution isn't intended.
+- `Files.writeString(...)`, external processes, or network calls.
+- `Project.afterEvaluate(...)` mutations.
+- `Provider.map(...)` with side effects (which should never be used anyway).
 
-Ưu tiên inspect variables ở đúng call site, dùng Gradle `--info` logs và breakpoint tại `@TaskAction` nơi `Property.get()` có ý nghĩa. Nếu thêm logger để chẩn đoán, không in token/secret giá trị, và loại instrumentation sau khi fix.
+Prefer inspecting variables directly at the call site, reading Gradle `--info` logs, and placing breakpoints in `@TaskAction` where `Property.get()` is meaningful. If you add temporary diagnostic loggers, never print tokens or secrets, and remove instrumentation after fixing.
 
-## 16. Troubleshooting một breakpoint không hoạt động
+## 16. Troubleshooting Breakpoints That Do Not Hit
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Terminal chờ mãi sau `org.gradle.debug=true` | Daemon đang suspend | Attach IDE đến đúng host/port |
-| IDE báo `Connection refused` | JDWP chưa listen hoặc wrong port | Kiểm terminal/port, khởi động lại remote attach |
-| Port5005 bị chiếm | JVM/debugger khác lắng nghe | `org.gradle.debug.port=5006` + đổi IDE |
-| Breakpoint trong `apply` không hit | Plugin chưa apply hoặc config cache reused | Check plugin ID, `--no-configuration-cache` |
-| Breakpoint task config không hit | Task chưa realized | Request đúng task path |
-| Breakpoint task action không hit | Task up to date/cache/skipped | `--no-build-cache --rerun-tasks` |
-| Breakpoint Java Main không hit | Attach Daemon nhưng Main chạy forked app JVM | Debug app process |
-| Breakpoint JUnit không hit | Attach Daemon thay vì Test JVM | Dùng `--debug-jvm` |
-| Breakpoint plugin TestKit không hit | Nested build khác JVM | `GradleRunner.withDebug(true)` |
-| Source lookup không thấy class | IDE chưa import included build | Reload Gradle, kiểm source attachments |
-| Breakpoint unverified | Source khác compiled bytecode | Kiểm class/JAR/build-logic version |
-| Lỗi ở plugin resolution | Plugin chưa được load/apply | Kiểm settings pluginManagement, descriptors |
-| `@TaskAction` vẫn không hit khi debug | Task không trong graph | Kiểm `:app:diagnosticReport`/`:app:check` |
-| `--no-daemon` không giúp | Single-use daemon có thể tồn tại | Dùng đúng Gradle Daemon JDWP |
-| `--debug` có log nhưng IDE không dừng | Không bật JDWP | Dùng `-Dorg.gradle.debug=true` |
-| CI bị treo khi dùng debugger | `suspend=true`, không có IDE attach | Không giữ debug trong CI |
-| Windows remote debugger sai host | IDE/terminal ở hai contexts | Kiểm localhost/container port forwarding |
-| TestGradle/IDE Gradle khác CLI | Gradle JVM/Wrapper/toolchain khác | So `gradlew --version`, IDE Gradle settings |
-| Task report cũ vẫn còn sau failed build | Fail trước write, file không bị xóa | Không coi output cũ là success |
-| Debugger chỉ dừng ở phiên bản code cũ | Stale plugin compiled output | Sync/rebuild included build, kiểm classpath |
+| Terminal hangs forever after `org.gradle.debug=true` | Daemon is suspended | Attach IDE to the right host/port |
+| IDE reports `Connection refused` | JDWP not listening or wrong port | Check terminal/port, restart remote attach |
+| Port 5005 already in use | Another JVM/debugger listening | `org.gradle.debug.port=5006` + update IDE |
+| Breakpoint in `apply` does not hit | Plugin not applied or config cache reused | Check plugin ID, `--no-configuration-cache` |
+| Task config breakpoint does not hit | Task not realized | Request exact task path |
+| Task action breakpoint does not hit | Task up-to-date, cached, or skipped | `--no-build-cache --rerun-tasks` |
+| Java `Main` breakpoint does not hit | Attached to Daemon while `Main` runs in forked app JVM | Debug the app process |
+| JUnit breakpoint does not hit | Attached to Daemon instead of Test JVM | Use `--debug-jvm` |
+| TestKit plugin breakpoint does not hit | Nested build runs in separate JVM | `GradleRunner.withDebug(true)` |
+| Source lookup cannot find class | IDE hasn't imported included build | Reload Gradle, check source attachments |
+| Unverified breakpoint | Source differs from compiled bytecode | Check class/JAR/`build-logic` version |
+| Failure at plugin resolution | Plugin never loaded/applied | Check settings `pluginManagement` and descriptors |
+| `@TaskAction` still misses while debugging | Task not in task graph | Check `:app:diagnosticReport`/`:app:check` |
+| `--no-daemon` does not help | Single-use daemon may still spawn | Use proper Gradle Daemon JDWP |
+| `--debug` prints logs yet IDE never pauses | JDWP not enabled | Use `-Dorg.gradle.debug=true` |
+| CI hangs when using debugger | `suspend=true` with no IDE attached | Never leave debug enabled in CI |
+| Windows remote debugger wrong host | IDE and terminal in different contexts | Check localhost / container port forwarding |
+| TestGradle/IDE Gradle differs from CLI | Different Gradle JVM/Wrapper/toolchain | Compare `gradlew --version` and IDE Gradle settings |
+| Stale task report remains after failed build | Failed before write; old file not deleted | Do not treat stale output as success |
+| Debugger pauses in old code version | Stale compiled plugin output | Sync/rebuild included build, check classpath |
 
 Port inspection:
 
@@ -986,165 +986,165 @@ Windows PowerShell:
 Get-NetTCPConnection -LocalPort 5005 -State Listen
 ```
 
-Không có output từ lệnh kiểm port có thể đơn giản vì Gradle chưa lắng nghe. Nếu remote debugger từ container/VM, dùng tunnel/forwarding an toàn; không mở port debug public.
+No output from the port check may simply mean Gradle isn't listening yet. When remote debugging a container/VM, use secure tunneling/forwarding; never expose a debug port publicly.
 
-## 17. CLI/IDE khác nhau: checklist tái lập
+## 17. CLI/IDE Differences: Reproduction Checklist
 
-Khi terminal pass nhưng IDE fail:
+When the terminal passes yet the IDE fails:
 
-1. IDE có mở đúng root chứa `settings.gradle.kts`?
-2. Gradle import dùng Wrapper hay một distribution tùy chọn?
-3. Gradle JVM từ IDE khác terminal `JAVA_HOME`?
-4. Có `org.gradle.java.home`/Daemon JVM criteria override?
-5. IDE có bật offline mode và thiếu JUnit cache?
-6. IDE có injected init scripts hoặc tool window settings khác?
-7. IDE dùng configuration cache còn CLI tắt?
-8. IDE đang run JUnit qua IntelliJ runner hay Gradle runner?
-9. `build-logic` đã sync và source classpaths đúng?
-10. Có build script/plugin dependencies resolve khác phiên bản?
-11. Có stale Gradle Daemon chạy với JVM args khác?
-12. Có task name hoặc working directory khác?
+1. Did the IDE open the proper root containing `settings.gradle.kts`?
+2. Does Gradle import use the Wrapper or a custom distribution?
+3. Does the IDE Gradle JVM differ from terminal `JAVA_HOME`?
+4. Do `org.gradle.java.home` or Daemon JVM criteria override it?
+5. Is IDE offline mode enabled with a missing JUnit cache?
+6. Does the IDE inject init scripts or use different tool window settings?
+7. Does the IDE enable Configuration Cache while the CLI disables it?
+8. Is the IDE running JUnit via the IntelliJ runner or the Gradle runner?
+9. Is `build-logic` synced with accurate source classpaths?
+10. Are build script/plugin dependencies resolving different versions?
+11. Is a stale Gradle Daemon running with different JVM args?
+12. Are task names or working directories different?
 
-Chạy Gradle Wrapper CLI cùng command trước để có baseline. Nếu CLI cũng fail, dùng `--stacktrace --info` và remote JDWP. Nếu chỉ IDE fail, ưu tiên cấu hình IDE trước khi sửa plugin.
+Run the same command via the Gradle Wrapper CLI first for a baseline. If the CLI also fails, use `--stacktrace --info` and remote JDWP. If only the IDE fails, fix IDE settings before changing plugin code.
 
-**Build Scan** có thể hỗ trợ điều tra task graph/environment, nhưng chỉ publish khi organization policy chấp nhận dữ liệu gửi đi. Scan không thay thế interactive debugger khi cần inspect local variables.
+**Build Scan** can assist with task graph and environment diagnostics, provided organizational policy allows publishing data externally. Scans do not replace an interactive debugger when inspecting local variables.
 
-## 18. Chạy lại không debug để xác nhận sửa lỗi
+## 18. Re-Running Without Debugging to Confirm the Fix
 
-Sau khi hiểu biến/hàm gây lỗi:
+Once you understand the offending variable or function:
 
-1. Khôi phục `debugInfo { label.set("app-team") }`.
-2. Gỡ tạm `org.gradle.debug`/`--debug-jvm` khỏi run configuration.
-3. Gỡ debugOptions enabled hoặc scripts instrumenting không cần.
-4. Chạy `./gradlew :app:check --stacktrace`.
-5. Kiểm `app/build/reports/diagnostics/report.txt` đúng `label=app-team`.
-6. Chạy lại cùng task không sửa inputs, quan sát `UP-TO-DATE` nếu task output/history vẫn hợp lệ.
-7. Nếu plugin hứa hỗ trợ configuration cache, chạy `:app:check --configuration-cache` hai lần và kiểm problems report.
-8. Nếu sửa plugin API, thêm unit/functional regression test cho bug.
-9. Chạy tests trên JDK/Gradle versions được tổ chức hỗ trợ.
-10. Review git diff để bảo đảm không commit debug port, disabled tests, hardcoded paths hoặc secrets.
+1. Restore `debugInfo { label.set("app-team") }`.
+2. Remove temporary `org.gradle.debug`/`--debug-jvm` from run configurations.
+3. Remove enabled `debugOptions` or unnecessary instrumentation scripts.
+4. Run `./gradlew :app:check --stacktrace`.
+5. Verify `app/build/reports/diagnostics/report.txt` contains `label=app-team`.
+6. Re-run the same task without editing inputs and observe `UP-TO-DATE` when outputs/history remain valid.
+7. If the plugin promises Configuration Cache support, run `:app:check --configuration-cache` twice and inspect the problems report.
+8. If plugin APIs were fixed, add a unit or functional regression test.
+9. Run tests on the organization's supported JDK/Gradle versions.
+10. Review `git diff` to ensure no debug ports, disabled tests, hardcoded paths, or secrets are committed.
 
-**Không tắt cấu hình/bộ nhớ đệm vĩnh viễn chỉ vì debugger cần code path chạy lại.** Đó là phương tiện chẩn đoán tạm thời, không phải kiến trúc build logic.
+**Never disable caching or configuration checks permanently just because the debugger needed a code path to re-run.** Those are temporary diagnostic tools, not build logic architecture.
 
-## 19. Bài tập tự luyện
+## 19. Self-Practice Exercises
 
-### Bài 1 — ba breakpoints
+### Exercise 1 — Three Breakpoints
 
-Đặt B trong `Plugin.apply`, C trong task registration lambda, A trong `@TaskAction`. Chạy `:app:help` và `:app:diagnosticReport` riêng với config cache tắt; ghi breakpoint nào hit và tại sao.
+Set B in `Plugin.apply`, C in the task registration lambda, and A in `@TaskAction`. Run `:app:help` and `:app:diagnosticReport` separately with configuration cache off; record which breakpoints hit and why.
 
-### Bài 2 — lỗi label rỗng
+### Exercise 2 — Blank Label Failure
 
-Thay `label.set("   ")`, chạy Daemon debugger, inspect before/after `trim()` và xác nhận `GradleException`. Khôi phục label hợp lệ.
+Change `label.set("   ")`, launch the Daemon debugger, inspect before/after `trim()`, and verify `GradleException`. Restore a valid label.
 
-### Bài 3 — bỏ `--rerun-tasks`
+### Exercise 3 — Omitting `--rerun-tasks`
 
-Chạy task một lần để tạo report, sau đó chạy lại với debugger không `--rerun-tasks` và ghi vì sao breakpoint action có thể không hit. Thử lại có `--rerun-tasks`.
+Run the task once to generate the report, then re-run under the debugger without `--rerun-tasks` and explain why the action breakpoint may not hit. Retry with `--rerun-tasks`.
 
-### Bài 4 — config cache reuse
+### Exercise 4 — Configuration Cache Reuse
 
-Chạy `:app:diagnosticReport --configuration-cache` hai lần; khi cache reuse, thử đặt breakpoint trong `apply()`. Chạy lại với `--no-configuration-cache`, so sánh.
+Run `:app:diagnosticReport --configuration-cache` twice; on cache reuse, test a breakpoint in `apply()`. Re-run with `--no-configuration-cache` and compare.
 
-### Bài 5 — debug JUnit JVM
+### Exercise 5 — Debugging the JUnit JVM
 
-Bật `:app:test --tests example.app.MainTest --debug-jvm`, attach IDE và dừng trong `MainTest.java`. Giải thích tại sao không phải debugger của Gradle Daemon.
+Run `:app:test --tests example.app.MainTest --debug-jvm`, attach the IDE, and pause in `MainTest.java`. Explain why this is not the Gradle Daemon debugger.
 
-### Bài 6 — TestKit
+### Exercise 6 — TestKit
 
-Tạo một functional test có consumer fixture; so sánh IDE Debug Test thường với `GradleRunner.withDebug(true)`. Đọc task outcome và breakpoint.
+Create a functional test with a consumer fixture; compare regular IDE Debug Test against `GradleRunner.withDebug(true)`. Inspect task outcomes and breakpoints.
 
-### Bài 7 — port conflicts
+### Exercise 7 — Port Conflicts
 
-Chuyển Gradle debug từ 5005 sang5006, chỉnh IntelliJ remote configuration. Không mở JDWP ra network.
+Move Gradle debug from 5005 to 5006 and update the IntelliJ remote configuration. Keep JDWP off public networks.
 
-### Bài 8 — eager evaluation
+### Exercise 8 — Eager Evaluation
 
-Thử thay Provider mapping bằng `ext.getLabel().get()` quá sớm trong bản sandbox. Inspect value tại `apply` và action; sau đó sửa về `task.getLabel().set(ext.getLabel())`.
+Experiment with replacing the Provider wiring with eager `ext.getLabel().get()` in a sandbox copy. Inspect values in `apply` and in the action; then restore `task.getLabel().set(ext.getLabel())`.
 
-### Bài 9 — plugin classpath stale
+### Exercise 9 — Stale Plugin Classpath
 
-Sửa một message string trong plugin Java source, sync/rebuild included build, debug lại. Kiểm IDE đang dừng đúng code mới và plugin ID đúng.
+Edit a message string in the plugin Java source, sync/rebuild the included build, and debug again. Verify the IDE pauses in the updated code and matches the right plugin ID.
 
-### Bài 10 — debug đúng phase
+### Exercise 10 — Debugging by Phase
 
-Tạo một lỗi trong `settings.gradle.kts`, một lỗi trong `Plugin.apply` và một lỗi ở `@TaskAction` (từng lỗi riêng). Dùng `help`, `diagnosticReport`, `--stacktrace` để phân loại theo phase trước khi attach debugger.
+Introduce one error in `settings.gradle.kts`, one in `Plugin.apply`, and one in `@TaskAction` (one at a time). Use `help`, `diagnosticReport`, and `--stacktrace` to classify each by phase before attaching a debugger.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. **Plugin Java của Gradle thường chạy trong JVM nào?** Gradle Daemon.
-2. **Mở Daemon debugger bằng flag nào?** `-Dorg.gradle.debug=true`.
-3. **Port mặc định?** 5005.
-4. **Daemon có tự chờ IDE khi debug bật?** Có, mặc định suspend.
-5. **`--debug` có bật JDWP không?** Không, chỉ verbose logs.
-6. **Vì sao breakpoint `apply` không hit khi config cache reuse?** Configuration code không chạy lại.
-7. **Tắt config cache tạm bằng gì?** `--no-configuration-cache`.
-8. **Vì sao `@TaskAction` có thể không hit?** Task `UP-TO-DATE`/`FROM-CACHE`/`SKIPPED`.
-9. **Buộc task action chạy để quan sát?** `--no-build-cache --rerun-tasks`.
-10. **`tasks.register` có always configure task ngay không?** Không.
-11. **TaskProvider.get ở configuration time có thể gây gì?** Eager task realization.
-12. **JUnit test debug dùng gì?** `--debug-jvm` hoặc IDE Debug Test.
-13. **Daemon debugger có mặc nhiên debug test JVM không?** Không.
-14. **TestKit nested build mặc định có cùng JVM với JUnit không?** Không.
-15. **TestKit debug API?** `withDebug(true)` / `org.gradle.testkit.debug=true`.
-16. **Java toolchain17 có bắt Daemon dùng17 không?** Không nhất thiết.
-17. **`--no-daemon` có đảm bảo JVM client không?** Không.
-18. **Vì sao không bind debug host `*` tùy tiện?** Rủi ro bảo mật JDWP.
-19. **Nếu plugin ID không resolve, breakpoint apply có hit không?** Không.
-20. **Nếu IDE “Source not found” thì kiểm gì?** Source attachment/compiled class/version mapping.
-21. **`:app:test` có tự chạy `diagnosticReport` trong demo không?** Không; `:app:check` mới dependsOn report.
-22. **Debug Worker processIsolation bằng Daemon debugger đủ chưa?** Chưa, worker JVM riêng.
-23. **Evaluate Expression gọi resolve() có vô hại không?** Không; có thể kích hoạt side effects.
-24. **Sau debug phải chạy lại với caches bình thường không?** Có, để kiểm correctness/performance.
-25. **Một bug được sửa nên có gì?** Reproduction, regression test, verified output và clean diff.
+1. **In which JVM do Gradle Java plugins typically run?** The Gradle Daemon.
+2. **Which flag enables the Daemon debugger?** `-Dorg.gradle.debug=true`.
+3. **What is the default port?** 5005.
+4. **Does the Daemon wait for the IDE by default when debugging is enabled?** Yes, `suspend` defaults to true.
+5. **Does `--debug` enable JDWP?** No, only verbose logging.
+6. **Why don't `apply` breakpoints hit on Configuration Cache reuse?** Configuration code is skipped.
+7. **How do you temporarily disable Configuration Cache?** `--no-configuration-cache`.
+8. **Why might `@TaskAction` not hit?** The task is `UP-TO-DATE`, `FROM-CACHE`, or `SKIPPED`.
+9. **How do you force the task action to run for observation?** `--no-build-cache --rerun-tasks`.
+10. **Does `tasks.register` always configure the task immediately?** No.
+11. **What can calling `TaskProvider.get` at configuration time cause?** Eager task realization.
+12. **How do you debug JUnit tests?** `--debug-jvm` or IDE Debug Test.
+13. **Does the Daemon debugger automatically debug the test JVM?** No.
+14. **Does a TestKit nested build share the JUnit JVM by default?** No.
+15. **What is the TestKit debug API?** `withDebug(true)` / `org.gradle.testkit.debug=true`.
+16. **Does Java toolchain 17 force the Daemon to run Java 17?** Not necessarily.
+17. **Does `--no-daemon` guarantee running in the client JVM?** No.
+18. **Why shouldn't you bind debug host `*` carelessly?** JDWP security exposure.
+19. **If a plugin ID fails to resolve, will an `apply` breakpoint hit?** No.
+20. **If the IDE reports "Source not found", what should you inspect?** Source attachments and compiled class/version mapping.
+21. **Does `:app:test` run `diagnosticReport` automatically in the demo?** No; `:app:check` depends on `report`.
+22. **Is the Daemon debugger enough for a Worker using `processIsolation`?** No, it has its own worker JVM.
+23. **Is calling `resolve()` in Evaluate Expression harmless?** No; it can trigger side effects.
+24. **Should you re-run with normal caches enabled after debugging?** Yes, to verify correctness and performance.
+25. **What does a properly fixed bug require?** Reproduction, regression test, verified output, and a clean diff.
 
-## 21. Checklist nghiệm thu
+## 21. Acceptance Checklist
 
-- [ ] Xác định đúng initialization/configuration/execution failure.
-- [ ] Biết Gradle Wrapper version, Gradle JVM và application/test JVM.
-- [ ] IDE import đúng root và included `build-logic` source.
-- [ ] Breakpoint ở compiled class/version thật.
-- [ ] Đã chạy đúng task path `:app:diagnosticReport`.
-- [ ] Phân biệt `Plugin.apply`, lazy task config và `@TaskAction`.
-- [ ] Sử dụng `org.gradle.debug=true`, không nhầm `--debug`.
-- [ ] IDE attach đúng `localhost:5005` hoặc port đã đặt.
-- [ ] Không expose debugger ra public network.
-- [ ] Debug config phase với `--no-configuration-cache` khi cần.
-- [ ] Debug action với `--no-build-cache --rerun-tasks` khi cần.
-- [ ] Không tắt task checking/quality gates chỉ để breakpoint hit.
-- [ ] Không gọi Provider/TaskProvider methods có side effects vô cớ.
-- [ ] Dùng `--debug-jvm` cho forked test JVM, không phải plugin JVM.
-- [ ] TestKit `withDebug(true)` khi debug nested functional build.
-- [ ] Hiểu Worker API process isolation có JVM riêng.
-- [ ] Kiểm source mapping và stale classpath nếu breakpoint unverified.
-- [ ] Kiểm negative case label blank và message GradleException.
-- [ ] Kiểm correct output `label=app-team` trong report.
-- [ ] Khôi phục invalid labels và temporary debug flags.
-- [ ] Không commit JDWP suspend port trong Gradle project properties.
-- [ ] Run Gradle verification bình thường và kiểm regressions.
-- [ ] Kiểm configuration cache compatibility nếu là project requirement.
-- [ ] Có regression test cho lỗi được tìm thấy.
+- [ ] Correctly classified initialization, configuration, or execution failure.
+- [ ] Identified Gradle Wrapper version, Gradle JVM, and application/test JVM.
+- [ ] IDE properly imported root and included `build-logic` sources.
+- [ ] Breakpoint placed against the real compiled class/version.
+- [ ] Ran the proper task path `:app:diagnosticReport`.
+- [ ] Distinguished `Plugin.apply`, lazy task config, and `@TaskAction`.
+- [ ] Used `org.gradle.debug=true` rather than confusing it with `--debug`.
+- [ ] IDE attached to the proper `localhost:5005` or configured port.
+- [ ] Did not expose the debugger to a public network.
+- [ ] Debugged config phase with `--no-configuration-cache` where needed.
+- [ ] Debugged action phase with `--no-build-cache --rerun-tasks` where needed.
+- [ ] Did not disable task checks or quality gates just to hit a breakpoint.
+- [ ] Avoided calling `Provider`/`TaskProvider` methods with side effects unnecessarily.
+- [ ] Used `--debug-jvm` for the forked test JVM, not the plugin JVM.
+- [ ] Used TestKit `withDebug(true)` when debugging nested functional builds.
+- [ ] Recognized Worker API `processIsolation` runs in a separate JVM.
+- [ ] Checked source mapping and stale classpaths when breakpoints are unverified.
+- [ ] Verified the blank-label negative test and `GradleException` message.
+- [ ] Verified exact output `label=app-team` in the report.
+- [ ] Restored invalid labels and removed temporary debug flags.
+- [ ] Did not commit JDWP suspend port settings in Gradle project properties.
+- [ ] Ran standard Gradle verification and checked for regressions.
+- [ ] Verified Configuration Cache compatibility if required by the project.
+- [ ] Added a regression test for the discovered bug.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Gradle build logic thường chạy trong Gradle Daemon**, không phải Java application/JUnit JVM.
-- **`-Dorg.gradle.debug=true` + Remote Attach `localhost:5005`** là phương án chính, ít phụ thuộc IDE.
-- **`--debug` chỉ là log level**; `--debug-jvm` nhắm test/application fork.
-- **Plugin.apply thuộc configuration**, `@TaskAction thuộc execution** và có thể bị Gradle skip.
-- **TaskProvider/Provider là lazy**: đừng làm thay đổi hành vi bằng `get()` sớm chỉ để quan sát.
-- **Configuration cache, up-to-date checking và build cache** có thể giải thích một breakpoint không hit.
-- **TestKit `withDebug(true)`** giải quyết trường hợp nested Gradle build khác test JVM.
-- **Khi task fork process/worker**, cần debug đúng child JVM; Daemon debugger không tự đi theo.
-- **Giữ JDWP local và tắt sau khi debug**; CI không nên bị suspend chờ IDE.
-- **Chốt bằng verify outputs và regression tests**, không chỉ thấy debugger dừng.
+- **Gradle build logic normally runs inside the Gradle Daemon**, not the Java application or JUnit JVM.
+- **`-Dorg.gradle.debug=true` + Remote Attach `localhost:5005`** is the primary, IDE-independent approach.
+- **`--debug` is only a log level**; `--debug-jvm` targets test/application forks.
+- **`Plugin.apply` belongs to configuration**, while **`@TaskAction` belongs to execution** and can be skipped by Gradle.
+- **`TaskProvider`/`Provider` are lazy**: avoid altering behavior with premature `get()` calls just to observe values.
+- **Configuration cache, up-to-date checks, and build cache** can all explain why a breakpoint fails to hit.
+- **TestKit `withDebug(true)`** handles nested Gradle builds running outside the test JVM.
+- **When tasks fork processes or workers**, debug the specific child JVM; the Daemon debugger does not follow automatically.
+- **Keep JDWP local and disable it after debugging**; CI should never suspend waiting for an IDE.
+- **Close out by verifying outputs and regression tests**, not merely observing the debugger pause.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Troubleshooting Builds](https://docs.gradle.org/current/userguide/troubleshooting.html): debug build logic bằng `org.gradle.debug`, port5005, logs.
+- [Gradle — Troubleshooting Builds](https://docs.gradle.org/current/userguide/troubleshooting.html): debugging build logic with `org.gradle.debug`, port 5005, logs.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `org.gradle.debug.host`, `port`, `suspend`, `server`.
 - [Gradle — Build Environment](https://docs.gradle.org/current/userguide/build_environment.html): debug/Daemon JVM properties.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): client/daemon JVM và single-use daemon.
-- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization/configuration/execution.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): client/daemon JVM and single-use daemons.
+- [Gradle — Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, and execution.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `TaskProvider`, `named`, realization.
-- [Gradle — Developing Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): binary plugins và Gradle API.
+- [Gradle — Developing Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins.html): binary plugins and Gradle API.
 - [Gradle — Java Gradle Plugin](https://docs.gradle.org/current/userguide/java_gradle_plugin.html): `java-gradle-plugin` and descriptors.
 - [Gradle — Testing Build Logic with TestKit](https://docs.gradle.org/current/userguide/test_kit.html): `GradleRunner.withDebug(true)`.
 - [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `--debug-jvm`, `Test.debugOptions`.

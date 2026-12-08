@@ -1,52 +1,52 @@
-# Ngăn quan hệ phụ thuộc vòng giữa các aspect
+# Preventing Circular Dependencies Between Aspects
 
-Khi **nhiều aspect** cùng tham gia một chương trình **Aspect-Oriented Programming (AOP)**, chúng có thể phụ thuộc nhau về thứ tự advice, dịch vụ được gọi, instance được khởi tạo hoặc callback lúc chạy. Nếu những quan hệ ấy tạo thành một **vòng phụ thuộc**, hệ thống có thể không dựng được cấu hình, không khởi tạo được đối tượng, chạy advice đệ quy vô hạn, phát sinh log storm hoặc deadlock. Chỉ sắp lại thứ tự khai báo chưa chắc xử lý được nguyên nhân.
+When **multiple aspects** participate in an **Aspect-Oriented Programming (AOP)** program, they can depend on one another for advice ordering, invoked services, initialized instances, or runtime callbacks. If those relationships form a **dependency cycle**, the system may fail to build configuration, fail to instantiate objects, run advice into infinite recursion, trigger a log storm, or deadlock. Merely reordering declarations does not necessarily address the root cause.
 
-**Mục tiêu bài học:** nhận ra những dạng chu trình khác nhau, biểu diễn quan hệ đúng ngữ nghĩa, phát hiện trước bằng **DAG/topological sort** khi thích hợp, ngăn advice tự chặn đường hỗ trợ của nó, thiết kế phụ thuộc một chiều và kiểm thử các đường thành công, lỗi, retry và bất đồng bộ. Kiến thức áp dụng cho **AOP cơ bản và nâng cao nói chung**; cú pháp pointcut, precedence và mô hình instantiation cụ thể phụ thuộc cơ chế triển khai.
+**Lesson objectives:** recognize different kinds of cycles, represent relationships semantically, detect them upfront with **DAG/topological sort** when appropriate, prevent an advice from intercepting its own supporting path, design one-way dependencies, and test success, error, retry, and asynchronous paths. This knowledge applies to **foundational and advanced AOP in general**; specific pointcut syntax, precedence, and instantiation models depend on the implementation mechanism.
 
-## 1. Nhắc lại các thành phần liên quan
+## 1. Recap of relevant components
 
-- **Join point:** điểm chương trình có thể được can thiệp, ví dụ method call hoặc method execution khi mô hình hỗ trợ.
-- **Pointcut:** điều kiện lựa chọn những join point được áp dụng advice.
-- **Advice:** logic before, after, around hoặc dạng khác chạy tại điểm được chọn.
-- **Aspect:** đơn vị gom pointcut/advice và có thể sở hữu trạng thái hoặc dependency.
-- **Weaving:** kết hợp advice vào chương trình qua biên dịch, bytecode, load-time hoặc proxy/wrapper.
-- **Precedence:** thứ tự ưu tiên/phạm vi lồng nhau giữa nhiều advice cùng khớp một điểm.
-- **Continuation/proceed:** khả năng một around advice cho phép phần xử lý bên trong tiếp tục.
+- **Join point:** a point in the program where interception is possible, e.g., method call or method execution when supported by the model.
+- **Pointcut:** a condition selecting which join points receive advice.
+- **Advice:** before, after, around, or other logic executing at a selected point.
+- **Aspect:** a unit grouping pointcuts/advices, possibly owning state or dependencies.
+- **Weaving:** integrating advice into the program via compilation, bytecode, load-time, or proxy/wrapper.
+- **Precedence:** priority/nesting scope ordering among multiple advices matching the same point.
+- **Continuation/proceed:** the ability for an around advice to allow inner processing to proceed.
 
-Aspect A chọn cùng join point với aspect B **không đủ để tạo vòng**. Vòng chỉ xuất hiện khi có một đường phụ thuộc **quay trở lại node đã đi qua**, theo loại quan hệ đang xét.
+Aspect A selecting the same join point as Aspect B **is not enough to create a cycle**. A cycle arises only when a dependency path **returns to an already-visited node**, according to the relation kind under analysis.
 
-Ví dụ:
+For example:
 
 ~~~text
 AUTH -> TRANSACTION -> AUDIT -> AUTH
 ~~~
 
-Nếu mỗi mũi tên đều có nghĩa "aspect bên trái bắt buộc bao ngoài aspect bên phải", đây là vòng precedence bất khả thi. Nhưng nếu A.before, B.before rồi B.after, A.after, đó có thể là một stack lồng nhau hoàn toàn hợp lệ, không phải vòng.
+If every arrow means "the aspect on the left must wrap outside the aspect on the right", this is an impossible precedence cycle. However, if `A.before`, `B.before`, then `B.after`, `A.after` run, that can be a completely valid nested stack, not a cycle.
 
-## 2. Phân loại các dạng phụ thuộc vòng
+## 2. Classification of circular dependency types
 
-| Loại vòng | Cạnh có nghĩa gì? | Hậu quả điển hình | Hướng xử lý |
+| Cycle type | What does an edge mean? | Typical consequence | Remediation approach |
 | --- | --- | --- | --- |
-| **Precedence** | A bắt buộc ở ngoài/ưu tiên trước B | Không có thứ tự thỏa mọi ràng buộc | Phân tích invariant, bỏ ràng buộc sai, phát hiện cycle |
-| **Khởi tạo** | A cần instance của B ngay khi tạo | Constructor recursion hoặc không xây xong object | Dependency inversion, tách lõi/sink độc lập |
-| **Runtime call/reentrancy** | Advice A gọi method làm A được gọi lại | StackOverflowError, log storm, timeout | Giới hạn pointcut, tách helper và sink |
-| **Event/callback** | A phát event khiến listener gọi lại A | Sự kiện lặp vô hạn, queue quá tải | Event flow một chiều, dedup, termination |
-| **Lock/deadlock** | A giữ L1 chờ L2, B giữ L2 chờ L1 | Nhiều thread đứng chờ | Quy định lock order, không callback trong critical section |
-| **Retry/fallback** | A retry qua B, B fallback lại A | Lặp side effect, hết deadline | Attempt budget, idempotency, loại cycle |
-| **Weaving/instrumentation** | Code helper được advice chặn lại | Instrumentation tự kích hoạt | Phạm vi exclude, kiểm thử bytecode và runtime |
+| **Precedence** | A must sit outside / precede B | No ordering satisfies all constraints | Analyze invariants, drop invalid constraints, detect cycles |
+| **Initialization** | A needs B's instance at creation time | Constructor recursion or failure to construct objects | Dependency inversion, extract independent core/sinks |
+| **Runtime call/reentrancy** | Advice A calls a method intercepted by A again | `StackOverflowError`, log storm, timeouts | Narrow pointcuts, separate helpers and sinks |
+| **Event/callback** | A emits an event causing a listener to call back into A | Infinite event loops, queue overload | One-way event flow, deduplication, termination |
+| **Lock/deadlock** | A holds L1 waiting on L2; B holds L2 waiting on L1 | Multiple threads hang waiting | Enforce lock ordering, avoid callbacks inside critical sections |
+| **Retry/fallback** | A retries through B; B falls back to A | Repeated side effects, deadline expiration | Attempt budget, idempotency, eliminate cycle |
+| **Weaving/instrumentation** | Helper code gets intercepted by advice | Self-triggering instrumentation | Exclude scope, test bytecode and runtime |
 
-Mỗi loại cần **bằng chứng và giải pháp riêng**. Một bộ phát hiện precedence cycle không thể tự phát hiện mọi call cycle tại runtime; một `ThreadLocal` guard không giải quyết được constructor dependency cycle.
+Each type requires **its own evidence and solution**. A precedence cycle detector cannot automatically detect every runtime call cycle; a `ThreadLocal` guard cannot solve a constructor dependency cycle.
 
-## 3. Chu trình precedence: không có thứ tự tuyến tính hợp lệ
+## 3. Precedence cycles: no valid linear order exists
 
-Quy ước rõ:
+Explicit convention:
 
 ~~~text
-A -> B  nghĩa là  A phải bao ngoài B
+A -> B  means  A must wrap outside B
 ~~~
 
-Khi có:
+Given:
 
 ~~~text
 AUTH -> TX
@@ -54,13 +54,13 @@ TX -> AUDIT
 AUDIT -> AUTH
 ~~~
 
-muốn thỏa tất cả, AUTH phải ở ngoài TX, TX ở ngoài AUDIT, rồi AUDIT ở ngoài AUTH. Không có lớp outermost hợp lệ.
+to satisfy all constraints, AUTH must sit outside TX, TX outside AUDIT, and AUDIT outside AUTH. No valid outermost layer exists.
 
-**Đừng âm thầm chọn thứ tự tên lớp hoặc thứ tự build** để che lỗi. Nếu quan hệ là ràng buộc bắt buộc của bảo mật, transaction và audit, cần báo **configuration error** trước khi phục vụ request.
+**Never silently pick class-name or build order** to hide the bug. When relationships are mandatory constraints for security, transactions, and auditing, report a **configuration error** before serving requests.
 
-### 3.1 Có thể đang mô hình hóa sai một yêu cầu
+### 3.1 You may be mismodeling a requirement
 
-Một yêu cầu như "Audit phải chạy trước khi nghiệp vụ bắt đầu và sau khi biết kết quả" **không có nghĩa** vừa có cạnh `AUDIT -> BUSINESS` vừa có cạnh `BUSINESS -> AUDIT`. Một **around advice** có thể bao nghiệp vụ:
+A requirement like "Audit must run before business starts and after the outcome is known" **does not mean** having both edge `AUDIT -> BUSINESS` and edge `BUSINESS -> AUDIT`. A single **around advice** can wrap business:
 
 ~~~text
 AUDIT.before
@@ -68,13 +68,13 @@ AUDIT.before
 AUDIT.after or AUDIT.error
 ~~~
 
-Đường vào và đường ra là hai pha của một wrapper; bản thân cấu trúc lồng nhau **không có cycle**.
+Entry and exit are two phases of one wrapper; the nested structure itself **contains no cycle**.
 
-Nếu "Transaction phải bắt đầu trước nghiệp vụ và commit sau nghiệp vụ", đó cũng thường là quan hệ **surround**, không phải hai ràng buộc precedence mâu thuẫn.
+Similarly, if "Transaction must start before business and commit after business", that is usually a **surround** relationship, not two conflicting precedence constraints.
 
-### 3.2 Partial order thay vì sắp mọi aspect
+### 3.2 Partial order instead of ordering every aspect
 
-Một chương trình có thể cần:
+A program may need:
 
 ~~~text
 AUTH -> CACHE
@@ -83,22 +83,22 @@ METRICS may be independent
 AUDIT needs to see denied and successful outcomes
 ~~~
 
-Hai dòng đầu biểu diễn vị trí, còn hai dòng sau đòi hỏi một **hợp đồng quan sát**. Không nhất thiết cần một thứ tự toàn phần cho mọi aspect. **Partial order** giúp tránh tạo cạnh không có cơ sở, giảm nguy cơ chu trình giả.
+The first two lines express placement, whereas the latter two state an **observation contract**. You do not necessarily need a total order over all aspects. **Partial order** avoids inventing unfounded edges, reducing false cycle risks.
 
-## 4. Đồ thị có hướng và phát hiện vòng
+## 4. Directed graphs and cycle detection
 
-Một **directed acyclic graph (DAG)** là đồ thị có hướng **không có chu trình**. Với các cạnh "A phải đi trước B", có thể tạo một **topological order** khi đồ thị là DAG.
+A **directed acyclic graph (DAG)** is a directed graph **with no cycles**. With edges "A must precede B", a **topological order** can be constructed whenever the graph is a DAG.
 
-Ví dụ:
+Example:
 
 ~~~text
 AUTH -> CACHE -> TRACE
    \--------------^
 ~~~
 
-Thứ tự hợp lệ: `AUTH, CACHE, TRACE`.
+Valid order: `AUTH, CACHE, TRACE`.
 
-Ví dụ có vòng:
+Example with a cycle:
 
 ~~~text
 A -> B
@@ -106,44 +106,44 @@ B -> C
 C -> A
 ~~~
 
-Bất kỳ thứ tự nào cũng phá ít nhất một cạnh.
+Any linear order violates at least one edge.
 
-### 4.1 DFS ba trạng thái
+### 4.1 Three-state DFS
 
-Một thuật toán kiểm tra vòng:
-- **WHITE / 0:** chưa thăm.
-- **GRAY / 1:** đang đi vào node, vẫn nằm trong recursion stack.
-- **BLACK / 2:** đã duyệt xong mọi cạnh đi ra.
+A cycle-checking algorithm:
+- **WHITE / 0:** unvisited.
+- **GRAY / 1:** currently visiting node, still on the recursion stack.
+- **BLACK / 2:** finished exploring all outgoing edges.
 
-Khi DFS gặp một node **GRAY**, có đường quay lại node đang xử lý → **cycle**. Nếu gặp node **BLACK**, đó có thể chỉ là một **dependency chung** (hai aspect cùng cần một aspect thứ ba), không phải cycle.
+When DFS encounters a **GRAY** node, there is a path back to an active node → **cycle**. Encountering a **BLACK** node may simply be a **shared dependency** (two aspects both requiring a third aspect), not a cycle.
 
-Muốn báo lỗi hữu ích, giữ stack và in đường vòng: `AUTH -> TX -> AUDIT -> AUTH`, không chỉ nói "có lỗi thứ tự".
+For useful error messages, keep the stack and print the cycle path: `AUTH -> TX -> AUDIT -> AUTH`, rather than just saying "ordering error".
 
-### 4.2 Thuật toán Kahn
+### 4.2 Kahn's algorithm
 
-Cách khác:
-1. Tính indegree của mỗi node.
-2. Đưa các node indegree=0 vào hàng đợi.
-3. Lấy từng node, thêm vào kết quả, giảm indegree các node kế.
-4. Nếu không thể lấy đủ số node, đồ thị có cycle.
+Alternative:
+1. Compute each node's indegree.
+2. Enqueue nodes with indegree=0.
+3. Pop each node, append to result, decrement indegrees of its neighbors.
+4. If not all nodes can be popped, the graph contains a cycle.
 
-DFS và Kahn đều có độ phức tạp `O(V + E)` với danh sách kề hợp lý, V là số node, E là số cạnh. DFS thuận tiện để hiển thị đường cycle; Kahn thuận tiện để phân tích những node còn bị khóa.
+Both DFS and Kahn have `O(V + E)` complexity with suitable adjacency lists, where V is the number of nodes and E the number of edges. DFS is convenient for displaying the cycle path; Kahn is convenient for inspecting which nodes remain blocked.
 
-### 4.3 Chỉ chạy topological sort trên đúng đồ thị
+### 4.3 Run topological sort only on the right graph
 
-Không nên gộp bừa:
-- Cạnh precedence "A phải ngoài B".
-- Cạnh dependency "A cần B để khởi tạo".
-- Cạnh runtime "A có thể gọi B".
-- Cạnh state "A viết vào state của B".
+Do not mix indiscriminately:
+- Precedence edges "A must be outside B".
+- Dependency edges "A needs B to initialize".
+- Runtime edges "A may call B".
+- State edges "A writes to B's state".
 
-Một vòng gọi runtime có thể **có điều kiện dừng hợp lệ**, còn vòng precedence bắt buộc không thể thỏa trong một chuỗi tuyến tính. Phải **gắn nhãn và phân loại cạnh trước khi phân tích**.
+A runtime call cycle can **have a valid termination condition**, whereas a mandatory precedence cycle cannot be satisfied in a linear chain. **Label and classify edges before analyzing.**
 
-## 5. Java 17: phát hiện vòng trước khi ghép advice
+## 5. Java 17: detecting cycles before composing advice
 
-Ví dụ độc lập dùng Java 17. Mỗi `Rule` chứa tên aspect và danh sách các aspect **phải nằm bên trong nó**. `A -> B` nghĩa A bao ngoài B. DFS từ chối cycle và cạnh tới node không tồn tại, rồi tạo thứ tự topo và dựng các wrapper.
+Standalone Java 17 example. Each `Rule` holds an aspect name and a list of aspects **that must sit inside it**. `A -> B` means A wraps outside B. DFS rejects cycles and edges to nonexistent nodes, then produces a topological order and builds the wrappers.
 
-Tạo file `AspectCycleDemo.java`:
+Create the file `AspectCycleDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -287,14 +287,14 @@ public class AspectCycleDemo {
 }
 ~~~
 
-Chạy bằng **JDK 17 trở lên**:
+Run with **JDK 17 or later**:
 
 ~~~bash
 javac AspectCycleDemo.java
 java AspectCycleDemo
 ~~~
 
-Stdout chính xác của ví dụ:
+Exact stdout of the example:
 
 ~~~text
 ORDER AUTH>CACHE>TRACE
@@ -328,9 +328,9 @@ CASE unknown
 REJECT unknown aspect MISSING
 ~~~
 
-### 5.1 Vì sao kết quả `AUTH>CACHE>TRACE`?
+### 5.1 Why is the result `AUTH>CACHE>TRACE`?
 
-DFS với các cạnh:
+DFS with the edges:
 
 ~~~text
 AUTH -> CACHE
@@ -338,7 +338,7 @@ AUTH -> TRACE
 CACHE -> TRACE
 ~~~
 
-đưa TRACE vào danh sách hoàn tất trước CACHE và AUTH; đảo danh sách này được thứ tự topo `AUTH, CACHE, TRACE`. Builder dựng wrapper **từ trong ra ngoài**:
+appends TRACE to `finished` before CACHE and AUTH; reversing that list yields the topological order `AUTH, CACHE, TRACE`. The builder constructs wrappers **from inside out**:
 
 ~~~text
 current = Business
@@ -347,26 +347,26 @@ current = CACHE(current)
 current = AUTH(current)
 ~~~
 
-Khi gọi `action.run("ok")`, AUTH.before chạy đầu tiên và AUTH.finally chạy cuối cùng. Đây là ngữ nghĩa của **wrapper mô phỏng**, không phải một quy tắc số priority chung cho mọi bộ AOP.
+When calling `action.run("ok")`, `AUTH.before` runs first and `AUTH.finally` runs last. These are the semantics of the **simulated wrapper**, not a universal numeric priority rule across all AOP engines.
 
-### 5.2 Vì sao `X -> Y -> Z -> X` bị từ chối?
+### 5.2 Why is `X -> Y -> Z -> X` rejected?
 
-DFS bắt đầu với X, đi tới Y, Z, rồi thấy X **đang nằm trên stack** (GRAY). Chu trình được báo tường minh; chương trình không tạo wrapper từ cấu hình trái ngược.
+DFS starts at X, visits Y, Z, and sees X **still on the stack** (GRAY). The cycle is reported explicitly; the program refuses to build wrappers from contradictory config.
 
-Lỗi `unknown aspect MISSING` phát sinh vì một ràng buộc tới node không có trong danh sách. Không âm thầm bỏ qua cạnh bị thiếu, tránh tạo chain khác mục đích.
+The `unknown aspect MISSING` error triggers because a constraint references a node absent from the list. Missing edges are not silently ignored, preventing chains that violate intent.
 
-### 5.3 Giới hạn ví dụ
+### 5.3 Example limitations
 
-- `Rule` là cấu trúc của chương trình demo, **không phải cú pháp pointcut/precedence phổ quát**.
-- Chương trình dùng Java wrapper; không dệt bytecode bằng công cụ AOP.
-- Nó phát hiện **vòng precedence tĩnh**, không tự phát hiện vòng constructor/service hoặc đệ quy runtime.
-- Mỗi wrapper gọi `next.run` đúng một lần. Một around advice thật có thể short-circuit hoặc retry nếu mô hình hỗ trợ.
-- Các nhãn AUTH/CACHE/TRACE chỉ để mô phỏng thứ tự; không chứa kiểm tra quyền, cache, hay truyền trace thật.
-- Nếu một mô hình AOP có quy tắc ưu tiên khác cho before/after độc lập, không suy thứ tự đó từ chương trình wrapper.
+- `Rule` is a demo program construct, **not universal pointcut/precedence syntax**.
+- The program uses Java wrappers; it does not weave bytecode with an AOP tool.
+- It detects **static precedence cycles**, not constructor/service cycles or runtime recursion.
+- Each wrapper calls `next.run` exactly once. A real around advice may short-circuit or retry if the model permits.
+- The labels AUTH/CACHE/TRACE only simulate ordering; they contain no real authorization, caching, or tracing propagation.
+- If an AOP model has different precedence rules for independent before/after advices, do not infer that ordering from this wrapper program.
 
-## 6. Vòng khởi tạo: aspect A cần B, B lại cần A
+## 6. Initialization cycles: aspect A needs B, and B needs A
 
-Ví dụ:
+Example:
 
 ~~~text
 AuditAspect constructor -> MetricsService
@@ -374,20 +374,20 @@ MetricsService constructor -> TracingAspect
 TracingAspect constructor -> AuditAspect
 ~~~
 
-Nếu mọi dependency đều cần **ngay khi xây dựng object**, không thể hoàn tất A khi chưa có B, không thể có B khi chưa có C, và không thể có C khi chưa có A. Một hệ thống có thể phát hiện lỗi lúc khởi tạo, hoặc thiếu kiểm tra khiến lời gọi constructor lặp.
+If every dependency is needed **immediately during object construction**, A cannot finish without B, B cannot finish without C, and C cannot finish without A. A system may detect an initialization error, or without checks cause repeated constructor calls.
 
-### 6.1 Sửa bằng tách dependency một chiều
+### 6.1 Fix by separating into one-way dependencies
 
-Một kiến trúc tốt hơn:
+A better architecture:
 
 ~~~text
 AuditAspect ------MetricsAspect -----+--> DiagnosticsSink
 TracingAspect ----/
 ~~~
 
-Mỗi aspect phụ thuộc vào một interface **nhận sự kiện tối thiểu**. `DiagnosticsSink` không được gọi ngược vào các method mà những aspect này chặn.
+Each aspect depends on a **minimal event-receiving** interface. `DiagnosticsSink` must not call back into methods intercepted by those aspects.
 
-Ví dụ abstraction:
+Abstraction example:
 
 ~~~java
 interface MetricRecorder {
@@ -395,21 +395,21 @@ interface MetricRecorder {
 }
 ~~~
 
-Đây là **mảnh khai báo**, không phải chương trình độc lập. Một implementation có thể gửi metric qua bộ đệm hoặc hệ thống quan sát, nhưng phải có hợp đồng không tạo đệ quy về chính aspect phát dữ liệu.
+This is a **declaration snippet**, not a standalone program. An implementation can forward metrics through a buffer or observability system, yet must uphold a contract not to recurse back into the emitting aspect itself.
 
-### 6.2 Lazy injection không phải phép xóa vòng
+### 6.2 Lazy injection is not cycle elimination
 
-Nếu hoãn khởi tạo B đến khi invocation đầu tiên gọi vào A, nhưng A vẫn gọi B và B vẫn gọi A, chu trình runtime **vẫn còn**. Lazy có thể thay **thời điểm phát sinh lỗi**, không thay ý nghĩa đường phụ thuộc.
+If B's instantiation is deferred until the first invocation enters A, yet A still calls B and B still calls A, the runtime cycle **still exists**. Laziness may shift **when the error manifests**, without changing the dependency path's meaning.
 
-Một phương án đúng cần **đổi cấu trúc cạnh**: đưa logic chung xuống một dịch vụ cấp thấp, chuyển tương tác sang event một chiều hoặc tách trách nhiệm.
+A proper fix requires **changing the edge structure**: push shared logic down into a lower-level service, switch interactions to one-way events, or split responsibilities.
 
-### 6.3 Tránh nghiệp vụ trong constructor
+### 6.3 Avoid business work in constructors
 
-Aspect constructor không nên tùy tiện gửi audit, gọi API, kích hoạt weaving hoặc truy cập một service đang ở trạng thái **chưa sẵn sàng**. Bootstrap nên tập trung vào cấu hình dependency. Giai đoạn xử lý request có thể khởi động sau khi các thành phần cần thiết đã được xây dựng và kiểm tra.
+Aspect constructors should not arbitrarily emit audits, call APIs, trigger weaving, or access services in an **unready** state. Bootstrap should focus on wiring dependencies. Request processing can start after required components are constructed and verified.
 
-## 7. Vòng runtime: advice tự gọi lại chính nó
+## 7. Runtime cycles: advice calls itself recursively
 
-Một nguy cơ phổ biến là pointcut quá rộng:
+A common danger is an overly broad pointcut:
 
 ~~~text
 Service.handle()
@@ -420,26 +420,26 @@ Service.handle()
                        -> ...
 ~~~
 
-Nếu `LogService.write` cũng là method được pointcut LoggingAdvice chọn, chính việc ghi log kích hoạt một lượt ghi log mới. Đây là **reentrancy/call cycle**, dù precedence DAG không có lỗi.
+If `LogService.write` is also matched by LoggingAdvice's pointcut, logging itself triggers another logging invocation. This is **reentrancy/call cycle**, even when the precedence DAG has no errors.
 
-Tác động có thể gồm:
-- `StackOverflowError`, CPU tăng và log storm.
-- Nhiều event cho một invocation khiến metrics sai.
-- Tăng latency hoặc timeouts.
-- Lộ dữ liệu nếu log tiếp tục in arguments/context nhạy cảm.
-- Exception từ bộ log che mất lỗi gốc của nghiệp vụ.
-- Nguy cơ OOM khi một sự kiện phát ra nhiều sự kiện khác.
+Impacts can include:
+- `StackOverflowError`, CPU spikes, and log storms.
+- Multiple events for one invocation skewing metrics.
+- Increased latency or timeouts.
+- Data leaks if logging continues printing sensitive arguments/context.
+- Exceptions from the logger masking the original business error.
+- OOM risk when one event spawns many secondary events.
 
-### 7.1 Ngăn bằng giới hạn pointcut
+### 7.1 Prevent via pointcut scoping
 
-Ưu tiên chỉ chọn **ranh giới nghiệp vụ cần quan sát**, và tách:
-- Mã helper của advice.
-- Bộ ghi log/metric hoặc exporter.
-- Hạ tầng dispatch event.
-- InvocationHandler/proxy internals.
-- Thao tác quản lý aspect và lifecycle.
+Prefer selecting only the **business boundaries needing observation**, and exclude:
+- Advice helper code.
+- Log/metric writers or exporters.
+- Event dispatch infrastructure.
+- `InvocationHandler`/proxy internals.
+- Aspect management and lifecycle operations.
 
-Ví dụ giả mã scope:
+Scope pseudocode example:
 
 ~~~text
 include: application.publicBusinessOperations
@@ -447,36 +447,36 @@ exclude: logging.sinks, tracing.exporters,
          metrics.collectors, aspect.helpers
 ~~~
 
-Không có cú pháp chung để biểu diễn hai dòng trên; cần dùng quy tắc của công cụ thực tế. **Loại infrastructure khỏi logging advice** không có nghĩa cho phép infrastructure bỏ qua các yêu cầu bảo mật bắt buộc ở ranh giới khác.
+There is no universal syntax for the two lines above; use your actual tool's rules. **Excluding infrastructure from logging advice** does not mean letting infrastructure bypass mandatory security requirements at other boundaries.
 
-### 7.2 Đừng gọi proxy chính nó để “proceed”
+### 7.2 Never invoke the proxy itself to “proceed”
 
-Một handler có thể mắc lỗi:
+A handler can make this mistake:
 
 ~~~text
 handle(proxy.method):
     return proxy.method()
 ~~~
 
-Nếu `proxy.method` lại gọi chính handler, ta có vòng vô hạn. Một proxy kiểu delegation thường phải gọi **target hoặc interceptor kế tiếp**. Nếu cần retry, phải có số lần thử hữu hạn và tránh lặp side effects.
+If `proxy.method` re-enters the same handler, infinite recursion occurs. A delegating proxy must usually call **the target or the next interceptor**. If retry is needed, bound attempt counts and avoid repeating side effects.
 
-### 7.3 Self-invocation khác vòng phụ thuộc
+### 7.3 Self-invocation differs from circular dependencies
 
-Trong mô hình proxy delegation:
+In a proxy delegation model:
 
 ~~~text
 Client -> Proxy.outer() -> Target.outer()
                                   |
-                                  +--> this.inner() trên target
+                                  +--> this.inner() on target
 ~~~
 
-Lời gọi `this.inner()` có thể **bypass proxy**, khiến advice cho inner không chạy. Đây là vấn đề **thiếu coverage**, không phải reentrancy. Ngược lại, khi handler gọi `proxy.outer()` từ chính handler, mới có nguy cơ **tự tái nhập**.
+Calling `this.inner()` can **bypass the proxy**, causing advice for `inner` not to run. That is a **coverage gap**, not reentrancy. Conversely, when a handler calls `proxy.outer()` from inside itself, there is a risk of **self-reentrancy**.
 
-Một cơ chế subclass proxy có thể có dispatch khác; phải phân tích đường gọi thật, không đồng nhất mọi proxy hoặc mọi loại method execution.
+A subclass proxy mechanism may dispatch differently; analyze real call paths rather than equating all proxies or all method execution kinds.
 
-## 8. Sử dụng guard đúng mức, không che lỗi bảo mật
+## 8. Using guards appropriately without masking security holes
 
-Một guard theo thread có thể chặn **logging advice** tự ghi log khi đang ở trong đường log:
+A thread-scoped guard can stop **logging advice** from logging while already inside a logging path:
 
 ~~~text
 if alreadyLoggingOnCurrentThread:
@@ -490,21 +490,21 @@ else:
         restorePreviousMark()
 ~~~
 
-Đây là **giả mã**. Guard thích hợp **chỉ khi được phép bỏ log phụ trợ của invocation tái nhập**. Nó không thay điểm cắt, không kiểm tra cycle tĩnh và không tự xử lý các đường async chuyển thread.
+This is **pseudocode**. A guard is appropriate **only when skipping auxiliary logs on reentrant invocations is permitted**. It does not replace pointcut scoping, does not check cycles statically, and does not automatically handle async paths switching threads.
 
-**Không dùng guard để tự bỏ qua authorization, validation hoặc audit bắt buộc.** Một policy bảo mật chỉ cần xuất hiện ở lần gọi tái nhập là đủ để việc skip trở thành lỗ hổng. Kiểm soát quyền phải dựa trên ranh giới đáng tin và được kiểm thử cả đường direct/proxy call.
+**Never use a guard to skip authorization, validation, or mandatory auditing.** A security policy only needs to be reached on a reentrant call for skipping to become a vulnerability. Access control must rely on trusted boundaries and be tested on both direct and proxy calls.
 
-### 8.1 ThreadLocal và async
+### 8.1 `ThreadLocal` and async
 
-`ThreadLocal` bảo vệ trạng thái **của một Java thread**, không tự đi theo một request logic qua executor hoặc remote call. Nếu vòng event được chuyển qua thread/process khác, guard có thể không còn thấy marker. Cần một thiết kế theo **logical flow**, hop limit hoặc event deduplication phù hợp khi thật sự cần; đồng thời đảm bảo không truyền token/PII không cần thiết.
+`ThreadLocal` tracks state **of a Java thread**, and does not automatically follow a logical request across executors or remote calls. If an event cycle crosses threads or processes, the guard may no longer see the marker. Use a **logical flow** design, hop limits, or proper event deduplication when truly needed, while ensuring no unnecessary tokens/PII are propagated.
 
-### 8.2 Guard phải khôi phục trạng thái
+### 8.2 Guards must restore state
 
-Với nested calls, đơn giản `set(false)` trong `finally` có thể xóa marker của một phạm vi ngoài nếu không xem xét giá trị trước đó. Cần **snapshot và restore**, hoặc dùng cơ chế scope/stack phù hợp. Điều này quan trọng khi thread pool tái sử dụng thread.
+For nested calls, simply calling `set(false)` in `finally` can clear an outer scope's marker if the previous value is ignored. **Snapshot and restore**, or use an appropriate scope/stack mechanism. This is critical when thread pools reuse threads.
 
-## 9. Event và callback tạo cycle gián tiếp
+## 9. Events and callbacks creating indirect cycles
 
-Không phải mọi vòng đều trực tiếp:
+Not every cycle is direct:
 
 ~~~text
 Aspect A updates Store
@@ -514,49 +514,49 @@ Service C passes through Aspect A
 Aspect A updates Store again
 ~~~
 
-Chu trình này có thể chạy **đồng bộ hoặc bất đồng bộ**. Nếu dùng hàng đợi, stack có thể không tràn nhưng số lượng event vẫn tăng không giới hạn.
+This cycle can run **synchronously or asynchronously**. With a queue, the stack may not overflow, yet event counts grow without bound.
 
-Biện pháp:
-- Xác định event nào được phép **phát sinh event thứ cấp**.
-- Dùng event ID/correlation và deduplication theo hợp đồng.
-- Không cho listener phát lại cùng loại event về nguồn mà không có điều kiện dừng.
-- Áp dụng deadline, retry budget và TTL cho workflow.
-- Tránh callback không kiểm soát trong khi giữ lock.
-- Có giới hạn queue/backpressure và cảnh báo số event trên một business operation.
-- Kiểm tra thất bại của sink không gọi lại **chính sink bị lỗi** để báo lỗi mãi.
+Countermeasures:
+- Define which events may **spawn secondary events**.
+- Use event IDs/correlation and contract-based deduplication.
+- Prevent listeners from re-emitting the same event type back to the source without a termination condition.
+- Enforce deadlines, retry budgets, and TTLs on workflows.
+- Avoid uncontrolled callbacks while holding locks.
+- Set queue limits/backpressure and alert on event counts per business operation.
+- Ensure sink failures do not invoke **the failing sink itself** endlessly to report errors.
 
-### 9.1 Cycle qua khóa
+### 9.1 Lock cycles
 
-Nếu:
-- Thread 1 giữ `L1`, advice A gọi B và chờ `L2`.
-- Thread 2 giữ `L2`, advice B gọi A và chờ `L1`.
+If:
+- Thread 1 holds `L1`, advice A calls B and waits for `L2`.
+- Thread 2 holds `L2`, advice B calls A and waits for `L1`.
 
-Đó là **wait-for cycle**, có thể gây deadlock. Cần thống nhất thứ tự lấy khóa, không gọi callback tùy ý khi giữ lock, rút ngắn critical section và test concurrency. Precedence order trong một request không bảo đảm thứ tự khóa giữa nhiều thread.
+That is a **wait-for cycle**, which can cause deadlock. Enforce a consistent lock acquisition order, avoid arbitrary callbacks while holding locks, shorten critical sections, and run concurrency tests. Precedence order within one request does not guarantee lock ordering across multiple threads.
 
-## 10. Không nhầm vòng với các tương tác đúng
+## 10. Do not confuse cycles with valid interactions
 
-### 10.1 Nhiều aspect cùng khớp một điểm
+### 10.1 Multiple aspects matching the same point
 
 ~~~text
 Authorization(Business)
 Tracing(Business)
 ~~~
 
-Hai aspect cùng chọn business không chứng minh có cycle. Chỉ khi có một **quan hệ quay lại** (ví dụ Tracing gọi method bị Tracing chọn lại) hoặc các ràng buộc precedence trái ngược mới có vấn đề vòng.
+Two aspects selecting business does not prove a cycle. Only a **back-edge** (e.g., Tracing calling a method re-intercepted by Tracing) or contradictory precedence constraints creates a cycle problem.
 
-### 10.2 Advice trước/sau theo hai chiều
+### 10.2 Two-way before/after advices
 
-Trong chuỗi:
+In the chain:
 
 ~~~text
 A(B(C(Business)))
 ~~~
 
-đường vào `A.before -> B.before -> C.before`, còn khi kết thúc thành công `C.after -> B.after -> A.after`. Đó là kết quả tự nhiên của lời gọi lồng nhau.
+entry follows `A.before -> B.before -> C.before`, while normal completion unwinds `C.after -> B.after -> A.after`. That is the natural result of nested calls.
 
-### 10.3 Node phụ thuộc chung
+### 10.3 Shared dependency node
 
-Đồ thị:
+Graph:
 
 ~~~text
 A -> C
@@ -564,58 +564,58 @@ B -> C
 C -> (none)
 ~~~
 
-không chứa cycle; hai node cùng phụ thuộc C. DFS phải phân biệt gặp node **đã xong** với gặp node **đang thăm**.
+contains no cycle; two nodes depend on C. DFS must distinguish visiting a **completed** node from visiting a **currently active** node.
 
-### 10.4 Đệ quy hợp lệ có base case
+### 10.4 Valid recursion with a base case
 
-Một thuật toán tìm kiếm đệ quy có thể quay lại cùng function theo chiều sâu giảm dần và dừng khi đạt điều kiện cơ sở. AOP không cấm mọi recursion; cần xác định **termination invariant**, chiều sâu và nguy cơ advice nhân đôi quan sát. Nhưng một advice log gọi logger mà logger lại kích hoạt chính advice thường không có base case nghiệp vụ hữu ích.
+A recursive search algorithm can revisit the same function at decreasing depth and stop at a base case. AOP does not forbid all recursion; define the **termination invariant**, depth bounds, and risk of advice duplicating observations. However, a logging advice calling a logger that re-triggers that same advice usually has no useful business base case.
 
-## 11. Phân tích đặc biệt với retry, fallback và transaction
+## 11. Special analysis for retry, fallback, and transactions
 
-Giả sử:
+Suppose:
 
 ~~~text
 Retry(Transaction(Business))
 Transaction(Retry(Business))
 ~~~
 
-Đây không phải cycle chỉ vì Retry và Transaction bao nhau. Hai cấu trúc khác nhau về **ranh giới transaction cho mỗi attempt**. Nếu retry được cài để gọi continuation lại nhiều lần, cần kiểm soát idempotency.
+This is not a cycle merely because Retry and Transaction wrap one another. The two structures differ in **transaction boundary per attempt**. If retry is implemented to re-invoke the continuation multiple times, idempotency must be controlled.
 
-Vòng xuất hiện khi:
-- Retry A gọi fallback B.
-- Fallback B lại gọi endpoint bị Retry A chọn.
-- Không có giới hạn attempts/hop/deadline.
+A cycle occurs when:
+- Retry A calls fallback B.
+- Fallback B calls an endpoint intercepted by Retry A.
+- There is no bound on attempts/hops/deadline.
 
-Hoặc một ErrorTranslator khi gặp lỗi gửi event tới một service mà chính nó chặn, làm sinh lỗi và event lặp.
+Or an `ErrorTranslator` upon error emits an event to a service it intercepts itself, generating recurring errors and events.
 
-Một thiết kế đúng cần:
-1. Phân loại lỗi có thể retry.
-2. Giới hạn số lần và tổng thời gian.
-3. Chặn lặp side effect nhạy cảm.
-4. Đảm bảo rollback/commit theo hợp đồng.
-5. Phát audit/metric theo đơn vị **request** hay **attempt** đã định nghĩa.
-6. Kiểm tra không có dependency ngược qua logging/error reporting.
+A sound design must:
+1. Classify retryable errors.
+2. Bound attempt counts and total duration.
+3. Prevent duplicating sensitive side effects.
+4. Ensure rollback/commit per contract.
+5. Emit audits/metrics per defined **request** or **attempt** unit.
+6. Verify no reverse dependency exists via logging/error reporting.
 
-## 12. Khi có nhiều cơ chế weaving
+## 12. When multiple weaving mechanisms exist
 
-Compile-time/post-compile weaving có thể thêm helper vào bytecode. Nếu một weaver khác có pointcut quá rộng, nó có thể chọn helper đã thêm và tạo instrumentation lặp. Một load-time agent hoặc proxy runtime cũng có thể chặn đường đi tới helper theo cấu hình.
+Compile-time/post-compile weaving may add helpers into bytecode. If another weaver has an overly broad pointcut, it might match the generated helpers and create duplicate instrumentation. A load-time agent or runtime proxy can also intercept calls to helpers depending on configuration.
 
-**Không tự khẳng định** mọi weaver đều nhận diện helper là join point; điều đó phụ thuộc ngôn ngữ pointcut và quy tắc loại trừ synthetic/generated methods.
+**Do not assume** every weaver recognizes helpers as join points; that depends on the pointcut language and synthetic/generated-method exclusion rules.
 
-Các bước kiểm chứng:
-- Xác nhận **tập join point thực tế** được chọn.
-- Phân biệt method `call` và `execution` nếu nền tảng hỗ trợ.
-- Kiểm tra code helper do weaver sinh có bị chọn lại không.
-- Kiểm tra class loader, artifact và phiên bản công cụ.
-- Giữ đầu vào unwoven; không reweave tùy tiện nếu chưa rõ hợp đồng.
-- Đếm số lần advice chạy tại một business event để phát hiện instrument hai lần.
-- So sánh clean/incremental build khi thay pointcut/precedence.
+Verification steps:
+- Confirm the **actual set of selected join points**.
+- Distinguish method `call` vs `execution` if the platform supports both.
+- Check whether weaver-generated helper code gets re-selected.
+- Check classloaders, artifacts, and tool versions.
+- Keep unwoven inputs; never reweave casually without understanding the contract.
+- Count how many times advices run per business event to catch double instrumentation.
+- Compare clean vs incremental builds when changing pointcuts/precedence.
 
-Việc đảo thứ tự đọc file hoặc build **không tự làm hợp lệ** chu trình precedence vốn bất khả thi. Nếu ba ràng buộc vẫn mâu thuẫn, phải sửa ràng buộc chứ không đổi thứ tự compiler.
+Reordering file reads or build order **cannot make an impossible precedence cycle valid**. If three constraints contradict, fix the constraints rather than tweaking compiler order.
 
-## 13. Cách thiết kế không vòng
+## 13. Designing without cycles
 
-### 13.1 Tách theo lớp phụ thuộc một chiều
+### 13.1 Separate into one-way dependency layers
 
 ~~~text
 Business operations
@@ -630,122 +630,122 @@ Small recorder / validation interfaces
 Independent infrastructure sinks
 ~~~
 
-Những component tầng dưới không được gọi lại ranh giới tầng trên qua đường bị instrument tương tự, trừ khi có hành vi tái nhập được thiết kế và kiểm chứng.
+Lower-layer components must not call back into upper-layer boundaries through the same instrumented paths, unless reentrant behavior is explicitly designed and verified.
 
-### 13.2 Extract service dùng chung
+### 13.2 Extract a shared service
 
-Nếu aspect A gọi B vì cần format dữ liệu, còn B gọi A vì cần audit, thường nên trích một formatter hoặc event publisher riêng:
+If aspect A calls B for formatting while B calls A for auditing, usually extract a separate formatter or event publisher:
 
 ~~~text
 A ---> SharedFormatter <--- B
 A ---> SafeEventSink  <--- B
 ~~~
 
-A và B phụ thuộc **xuống dưới**, không trực tiếp gọi lẫn nhau để giải quyết việc của mình.
+A and B depend **downward**, never calling across into each other to get their work done.
 
-### 13.3 Hợp nhất những bất biến không thể tách
+### 13.3 Consolidate inseparable invariants
 
-Nếu hai aspect đều yêu cầu "tôi phải ở ngoài aspect kia" để quản lý cùng một transaction hoặc tài nguyên, có thể đây là một quy tắc điều phối quá gắn chặt để phân thành hai wrappers độc lập. Cân nhắc một orchestrator giữ ownership tài nguyên, hoặc chuyển logic bất biến vào tầng nghiệp vụ cốt lõi rồi để aspect chỉ quan sát.
+If two aspects both demand "I must wrap outside the other" to manage the same transaction or resource, this may be an orchestration rule too tightly coupled to split into two independent wrappers. Consider a single orchestrator owning the resource, or move invariant logic into the core business layer and leave aspects to observe.
 
-Không gom mọi concern thành một giant aspect theo thói quen; chỉ hợp nhất nơi **không thể giải quan hệ phụ thuộc bằng ranh giới rõ ràng**.
+Do not merge every concern into a giant aspect out of habit; consolidate only where **dependencies cannot be resolved through clean boundaries**.
 
-### 13.4 Fail fast và chính sách rollback
+### 13.4 Fail fast and rollback policy
 
-Một builder nên từ chối:
-- Đồ thị precedence có chu trình.
-- Dependency construction không thể giải quyết.
-- Aspect/rule tham chiếu node không tồn tại.
-- Configuration để logging advice instrument chính logger theo đường vòng nguy hiểm đã biết.
-- Retry không có termination policy.
-- Priority tie mà thứ tự có ảnh hưởng an ninh nhưng chưa được giải quyết.
+A builder should reject:
+- Precedence graphs containing cycles.
+- Unresolvable construction dependencies.
+- Aspects/rules referencing nonexistent nodes.
+- Configurations allowing logging advice to instrument the logger itself along a known dangerous cycle.
+- Retries lacking a termination policy.
+- Priority ties where order affects security yet remains unresolved.
 
-Lỗi nên chỉ rõ **đường vòng**, rule liên quan và đề xuất tách dependency. Giữ cấu hình đã chạy đúng trước đó để rollback nếu một bản mới tạo vòng.
+Errors should display the exact **cycle path**, involved rules, and suggest decoupling dependencies. Retain the last verified configuration so you can roll back if a new change introduces a cycle.
 
-## 14. Ma trận kiểm thử
+## 14. Test matrix
 
-| Tình huống | Điều phải chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Precedence DAG hợp lệ | Sinh order thỏa mọi cạnh |
-| A→B→C→A | Từ chối và báo đường cycle |
-| A→C và B→C | Không nhận nhầm là cycle |
-| Cạnh trỏ node thiếu | Từ chối cấu hình |
-| Tên aspect trùng | Không ghi đè âm thầm |
-| Construction cycle | Phát hiện trước xử lý request |
-| Logging self-observation | Không StackOverflowError/log storm |
-| Proxy handler gọi proxy chính nó | Không reentry ngoài dự kiến |
-| Self-invocation trên target | Không nhầm bypass với recursion |
-| Event listener callback | Không phát event vô hạn |
-| Retry/fallback | Attempts hữu hạn, side effects an toàn |
-| Cache hit/authorization deny | Không bypass nghĩa vụ bảo mật |
-| Exception/finally | Không che lỗi gốc, cleanup chạy |
-| Concurrency/locks | Không deadlock do wait-for cycle |
-| Async callback | Không quên giới hạn theo logical flow |
-| Multiple weaving tools | Không instrument helper hoặc lặp advice ngoài ý định |
-| Build/redeploy | Phiên bản precedence mới thật sự được dùng |
-| Diagnostic logging | Không thu thập token/PII không cần thiết |
+| Valid precedence DAG | Produces order satisfying all edges |
+| A→B→C→A | Rejected and reports cycle path |
+| A→C and B→C | Not mistaken for a cycle |
+| Edge pointing to missing node | Configuration rejected |
+| Duplicate aspect names | Never silently overwritten |
+| Construction cycle | Detected before serving requests |
+| Logging self-observation | No `StackOverflowError`/log storm |
+| Proxy handler calling proxy itself | No unintended reentrancy |
+| Self-invocation on target | Do not confuse bypass with recursion |
+| Event listener callbacks | No unbounded event emission |
+| Retry/fallback | Bounded attempts, safe side effects |
+| Cache hit/authorization deny | Security obligations not bypassed |
+| Exception/finally | Original error not masked, cleanup runs |
+| Concurrency/locks | No deadlock from wait-for cycles |
+| Async callbacks | Logical-flow bounds not forgotten |
+| Multiple weaving tools | Helpers not instrumented or advices duplicated unintentionally |
+| Build/redeploy | Updated precedence version actually active |
+| Diagnostic logging | No unnecessary token/PII collection |
 
-**Test chống vòng** nên dùng dữ liệu giả và giới hạn hữu hạn về số lời gọi/event để fail sớm. Không cần cố ý chạy đến `StackOverflowError` mới chứng minh có recursion. Với logger, có thể assert **một invocation nghiệp vụ tạo số event cố định**; với precedence, assert thứ tự advice và đường lỗi; với locks, dùng kiểm thử concurrency thích hợp.
+**Cycle-prevention tests** should use mock data and finite limits on call/event counts to fail early. You do not need to intentionally crash with `StackOverflowError` to prove recursion exists. For loggers, assert **one business invocation produces a fixed event count**; for precedence, assert advice order and error paths; for locks, use suitable concurrency tests.
 
-## 15. Checklist kiểm tra trước production
+## 15. Pre-production checklist
 
-- [ ] Xác định chính xác mỗi aspect, pointcut, advice type và vòng đời instance.
-- [ ] Phân loại cạnh precedence, constructor, runtime call, callback, state và lock riêng biệt.
-- [ ] Với precedence, xây DAG và tìm cycle bằng DFS/Kahn.
-- [ ] In đường vòng cụ thể trong thông báo lỗi; không chọn thứ tự ngẫu nhiên.
-- [ ] Phân biệt before/after nesting với cycle thật.
-- [ ] Kiểm tra scope pointcut không chọn helper của chính advice gây reentry.
-- [ ] Kiểm tra logging/metric sinks là dependency một chiều.
-- [ ] Không để proxy handler gọi lại chính proxy khi nó cần chuyển tiếp vào target.
-- [ ] Không dùng suppression guard để bỏ qua authorization hoặc audit bắt buộc.
-- [ ] Xác định termination của retry, fallback, event dispatch và async workflow.
-- [ ] Không gọi callback chưa kiểm soát trong lúc giữ lock.
-- [ ] Bảo đảm event ID, dedup, TTL, quota và backpressure khi cần.
-- [ ] Test nhiều aspects cùng match, short-circuit, error/finally và direct/proxy paths.
-- [ ] Kiểm tra class loader, weaving scope và generated/bridge methods theo mô hình thực tế.
-- [ ] Test clean/incremental build và artifact/runtime configuration.
-- [ ] Đo overhead, log volume, stack depth và số event/attempt cho một request.
-- [ ] Giữ khả năng rollback về graph và cấu hình đã xác minh.
+- [ ] Identified exact aspect, pointcut, advice type, and instance lifecycle for each aspect.
+- [ ] Separated precedence, constructor, runtime call, callback, state, and lock edges.
+- [ ] For precedence, built a DAG and checked cycles with DFS/Kahn.
+- [ ] Printed specific cycle paths in error messages; never picked arbitrary order.
+- [ ] Distinguished before/after nesting from true cycles.
+- [ ] Verified pointcut scope does not select advice's own helpers causing reentrancy.
+- [ ] Verified logging/metric sinks are one-way dependencies.
+- [ ] Ensured proxy handlers never call the proxy itself when forwarding to target.
+- [ ] Never used suppression guards to skip authorization or mandatory auditing.
+- [ ] Defined termination for retry, fallback, event dispatch, and async workflows.
+- [ ] Avoided uncontrolled callbacks while holding locks.
+- [ ] Ensured event IDs, deduplication, TTL, quotas, and backpressure where needed.
+- [ ] Tested multiple matching aspects, short-circuiting, error/finally, and direct/proxy paths.
+- [ ] Checked classloaders, weaving scope, and generated/bridge methods per real model.
+- [ ] Tested clean/incremental builds and artifact/runtime configuration.
+- [ ] Measured overhead, log volume, stack depth, and events/attempts per request.
+- [ ] Preserved ability to roll back to a verified graph and configuration.
 
-## 16. Câu hỏi ôn tập
+## 16. Review questions
 
-**Câu 1.** A phải bao ngoài B, B ngoài C, C lại ngoài A. Thay tên class có giải được không?
+**Question 1.** A must wrap outside B, B outside C, C outside A. Can renaming classes solve this?
 
-**Đáp:** không. Đây là cycle precedence. Cần sửa quan hệ bắt buộc/kiến trúc.
+**Answer:** no. That is a precedence cycle. Mandatory constraints or architecture must be fixed.
 
-**Câu 2.** A và B cùng phụ thuộc C có phải cycle không?
+**Question 2.** A and B both depending on C—is that a cycle?
 
-**Đáp:** không. Hai cạnh hội tụ ở C không quay lại A hoặc B.
+**Answer:** no. Two edges converging on C do not return to A or B.
 
-**Câu 3.** Logging advice ghi qua một method cũng được chính pointcut chọn. Tại sao nguy hiểm?
+**Question 3.** A logging advice logs via a method also selected by its own pointcut. Why is that dangerous?
 
-**Đáp:** việc ghi log lại kích hoạt advice, làm event được ghi lặp đến khi cạn tài nguyên. Cần sửa scope hoặc tách sink không được instrument.
+**Answer:** logging re-triggers the advice, emitting events repeatedly until resources are exhausted. Narrow the scope or extract an uninstrumented sink.
 
-**Câu 4.** Dùng một cờ `ThreadLocal` để bỏ qua advice đang tái nhập có đủ bảo vệ vòng qua event bus không?
+**Question 4.** Is a `ThreadLocal` flag skipping reentrant advice sufficient to guard a cycle across an event bus?
 
-**Đáp:** không. Event có thể chạy trên thread/process khác. Ngoài ra không được dùng guard để bỏ qua kiểm tra bảo mật bắt buộc.
+**Answer:** no. Events may run on another thread or process. Also, never use guards to skip mandatory security checks.
 
-**Câu 5.** A.before -> B.before -> B.after -> A.after có phải vòng dependency?
+**Question 5.** Is `A.before -> B.before -> B.after -> A.after` a dependency cycle?
 
-**Đáp:** không. Đây là ngữ nghĩa bình thường của hai around wrappers lồng nhau.
+**Answer:** no. That is the normal semantics of two nested around wrappers.
 
-**Câu 6.** Vì sao một builder nên phát hiện cạnh tới aspect không tồn tại?
+**Question 6.** Why should a builder detect edges pointing to nonexistent aspects?
 
-**Đáp:** nếu bỏ cạnh đi, chuỗi tạo ra có thể vi phạm invariant; cần báo cấu hình không hợp lệ thay vì âm thầm thay ý định.
+**Answer:** dropping missing edges can produce a chain violating invariants; report invalid config instead of silently altering intent.
 
-**Câu 7.** Vòng A gọi B, B gọi A qua callback nhưng không nằm trong constructor có được bộ kiểm tra dependency khởi tạo phát hiện chắc chắn không?
+**Question 7.** A runtime cycle where A calls B and B calls A via callbacks outside constructors—will an initialization dependency checker reliably catch it?
 
-**Đáp:** không. Phải kiểm tra runtime interaction graph và đường callback.
+**Answer:** no. Check the runtime interaction graph and callback paths.
 
-**Câu 8.** Hai aspect lấy khóa theo thứ tự khác nhau, điều gì có thể xảy ra?
+**Question 8.** Two aspects acquire locks in opposite orders; what can happen?
 
-**Đáp:** deadlock vì mỗi thread giữ một khóa và chờ khóa còn lại. Dùng thống nhất lock order và tránh callback trong critical section.
+**Answer:** deadlock as each thread holds one lock waiting for the other. Enforce consistent lock ordering and avoid callbacks in critical sections.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Ngăn quan hệ phụ thuộc vòng giữa các aspect** không có nghĩa "cấm mọi lồng nhau" mà là **ngăn các ràng buộc bất khả thi và các đường gọi không có điểm dừng đáng tin**. Có ba câu hỏi phải trả lời đúng:
+**Preventing circular dependencies between aspects** does not mean "forbidding all nesting", but **preventing impossible constraints and call paths lacking reliable termination**. Three questions must be answered correctly:
 
-1. **Thứ tự bắt buộc có thỏa được không?** Nếu là precedence, hãy kiểm tra DAG và fail fast khi có cycle.
-2. **Các aspect có phụ thuộc vòng khi tạo object không?** Nếu có, tách một interface/service nền độc lập và hướng dependency một chiều.
-3. **Khi chạy, một advice có gọi lại chính điểm bị nó chặn không?** Nếu có, sửa scope/helper/sink, xác định termination và bảo vệ các nghĩa vụ không được phép bỏ.
+1. **Are mandatory ordering constraints satisfiable?** For precedence, check the DAG and fail fast on cycles.
+2. **Do aspects form circular dependencies during object creation?** If so, extract an independent foundational interface/service and orient dependencies one way.
+3. **At runtime, does any advice re-invoke the point it intercepts?** If so, fix scope/helpers/sinks, define termination, and protect non-skippable obligations.
 
-Sau khi loại vòng, hãy kiểm chứng **tập join point, thứ tự advice, exception, short-circuit, retry, event, concurrency và kết quả nghiệp vụ**. Một sơ đồ dependency sạch mới là điều kiện cần; bài test runtime đúng và bảo toàn an ninh mới chứng minh được kiến trúc phối hợp nhiều aspect đáng tin cậy.
+After eliminating cycles, verify **join point sets, advice ordering, exceptions, short-circuiting, retries, events, concurrency, and business outcomes**. A clean dependency graph is only a necessary condition; accurate runtime tests preserving security prove a multi-aspect coordination architecture is trustworthy.

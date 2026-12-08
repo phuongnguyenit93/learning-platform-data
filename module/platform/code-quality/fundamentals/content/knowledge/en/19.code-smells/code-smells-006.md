@@ -1,10 +1,10 @@
-# Dùng kiểu nguyên thủy thay cho khái niệm miền cần ràng buộc
+# Using Primitives Instead of Domain Concepts That Need Constraints
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Mùi mã**, một dấu hiệu thiết kế thường gặp là dùng những kiểu dữ liệu quá chung như `int`, `long`, `String`, `BigDecimal` hoặc `Map<String, Object>` để biểu diễn **khái niệm nghiệp vụ có ý nghĩa và ràng buộc riêng**. Mùi mã này thường được gọi là **Primitive Obsession** — *lạm dụng kiểu nguyên thủy hoặc kiểu giá trị quá chung*.
+In the `CODE_QUALITY_FUNDAMENTALS` module, we study the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Code Smells** chapter, a common design signal is using overly generic data types such as `int`, `long`, `String`, `BigDecimal`, or `Map<String, Object>` to represent **business concepts with specific meanings and constraints**. This smell is commonly called **Primitive Obsession** — *overusing primitives or overly generic value types*.
 
-Điều đáng chú ý: `String` và `BigDecimal` **không phải kiểu nguyên thủy của ngôn ngữ Java**. Nhưng trong ngữ cảnh mùi mã, chúng vẫn có thể được dùng như các “vật chứa dữ liệu thô” khi chương trình cần một **kiểu miền (domain type)** có hợp đồng cụ thể. Vấn đề không nằm ở việc sử dụng `int` hay `String` tự thân, mà ở chỗ **ý nghĩa nghiệp vụ, đơn vị đo và điều kiện hợp lệ chỉ tồn tại trong trí nhớ của người lập trình**, thay vì được biểu đạt tại ranh giới dữ liệu.
+Notably, `String` and `BigDecimal` are **not Java language primitive types**. Yet in the context of code smells, they can still act as "raw data containers" when the program needs a **domain type** with a concrete contract. The problem is not using `int` or `String` itself, but that **business meaning, units of measurement, and validity rules exist only in the developer's memory**, rather than being expressed at data boundaries.
 
-Ví dụ, một phương thức nhận:
+For example, a method taking:
 
 ```java
 BigDecimal calculateTotal(
@@ -16,65 +16,65 @@ BigDecimal calculateTotal(
         BigDecimal discountRate);
 ```
 
-Chữ ký cho biết *kiểu Java* nhưng chưa bảo đảm:
+The signature reveals *Java types*, yet does not guarantee:
 
-- `customerId` và `productId` không bị truyền nhầm vì đều là `String`.
-- `quantity` phải lớn hơn 0.
-- `unitPrice` không âm và có số chữ số thập phân phù hợp với tiền tệ.
-- `currencyCode` là đơn vị được hệ thống hỗ trợ, chẳng hạn VND hoặc USD.
-- `discountRate` biểu diễn tỷ lệ `0.20` hay phần trăm `20`; có nằm trong khoảng cho phép không.
+- `customerId` and `productId` are not accidentally swapped since both are `String`.
+- `quantity` must be greater than 0.
+- `unitPrice` is non-negative and has decimal places matching the currency.
+- `currencyCode` is a unit supported by the system, such as VND or USD.
+- `discountRate` represents a fraction `0.20` or a percentage `20`; whether it lies within allowed bounds.
 
-Một lời gọi có thể **biên dịch thành công** dù ý nghĩa sai, ví dụ truyền đổi chỗ hai ID dạng chuỗi, cho số lượng âm hoặc giảm giá `20` với nơi triển khai đang hiểu tỷ lệ là từ 0 đến 1. Mã kiểm tra các điều kiện đó sau mỗi lần gọi thường lặp lại, và chỉ một đường xử lý quên kiểm tra đã có thể gây lỗi.
+A call can **compile successfully** despite wrong semantics, such as swapping two string IDs, passing a negative quantity, or passing discount `20` to code expecting a ratio from 0 to 1. Checks for those rules end up repeated after every call, and a single path forgetting a check can cause a bug.
 
-**Mục tiêu bài học:** nhận diện khi dữ liệu thô đang che giấu khái niệm miền, quyết định có nên tạo kiểu giá trị riêng hay không, triển khai bất biến bằng Java, và đánh giá bản sửa qua tính đúng đắn, khả năng hiểu và chi phí bảo trì.
+**Lesson goal:** recognize when raw data is hiding a domain concept, decide whether to create a dedicated value type, implement invariants in Java, and evaluate the fix across correctness, readability, and maintenance cost.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt primitive obsession với việc sử dụng kiểu cơ bản một cách hợp lý.
-- Xác định **đơn vị**, **miền giá trị**, **định dạng**, **quy tắc so sánh** và **phép toán hợp lệ** của một khái niệm nghiệp vụ.
-- Sử dụng Java `record` hoặc lớp giá trị bất biến để bảo vệ bất biến ngay khi khởi tạo.
-- Thiết kế các kiểu như `CustomerId`, `ProductId`, `Quantity`, `Money` và `DiscountRate` để tránh tráo nghĩa dữ liệu.
-- Đặt chuyển đổi dữ liệu từ JSON/DB vào ranh giới phù hợp, giữ thông điệp lỗi rõ ràng.
-- Refactor từng bước và kiểm thử được hành vi cũ lẫn những đầu vào không hợp lệ.
+- Distinguish primitive obsession from sensible use of basic types.
+- Identify **units**, **value domain**, **format**, **comparison rules**, and **valid operations** of a business concept.
+- Use Java `record` or immutable value classes to enforce invariants right at construction.
+- Design types like `CustomerId`, `ProductId`, `Quantity`, `Money`, and `DiscountRate` to prevent data mix-ups.
+- Place data conversions from JSON/DB at appropriate boundaries while keeping clear error messages.
+- Refactor incrementally and test both legacy behavior and invalid inputs.
 
-## 1. Nhận diện Primitive Obsession
+## 1. Recognizing Primitive Obsession
 
-Một kiểu dữ liệu quá rộng thường “cho phép” nhiều giá trị mà miền nghiệp vụ **không cho phép**. Chẳng hạn `int` cho phép số âm và 0, nhưng **số lượng cần mua** phải là số nguyên dương. `BigDecimal` có thể là số âm, nhưng **đơn giá bán** thông thường không được âm. `String` có thể là chuỗi trống hoặc văn bản bất kỳ, nhưng **mã đơn hàng** có định dạng và ngữ nghĩa riêng.
+An overly broad data type "permits" many values that the business domain **forbids**. For instance, `int` allows zero and negative numbers, whereas **purchase quantity** must be a positive integer. `BigDecimal` can be negative, whereas **selling unit price** normally cannot. `String` can be blank or arbitrary text, whereas **order code** has its own format and semantics.
 
-### Các dấu hiệu thường gặp
+### Common Signs
 
-| Dấu hiệu trong mã | Nguy cơ thực tế | Câu hỏi cần đặt ra |
+| Sign in Code | Real Risk | Questions to Ask |
 | --- | --- | --- |
-| Nhiều tham số cùng kiểu `String` hoặc `long` | Đổi chỗ ID mà compiler không báo lỗi | Mỗi giá trị đại diện thực thể miền nào? |
-| Kiểm tra `quantity > 0` rải rác ở controller, service và repository | Một đường xử lý quên validate hoặc kiểm tra không thống nhất | Có một ranh giới tạo ra “số lượng hợp lệ” không? |
-| Các phép nhân `price.multiply(rate)` ở nhiều chỗ | Dùng nhầm đơn vị, làm tròn hoặc tiền tệ | Phép toán này thuộc về khái niệm miền nào? |
-| `String status` được so với nhiều giá trị viết tay | Sai chính tả, bỏ sót trạng thái, chuyển trạng thái bất hợp lệ | Có thể dùng enum và mô hình chuyển trạng thái không? |
-| Dùng `Map<String, Object>` làm dữ liệu nghiệp vụ | Ép kiểu động, thiếu khóa, lỗi chỉ xuất hiện khi chạy | Có cấu trúc/hợp đồng dữ liệu ổn định nào không? |
-| Tên `value`, `amount`, `number` không kèm đơn vị | Nhầm đồng với xu, giây với mili giây, 0,2 với 20% | Đơn vị và chính sách chuyển đổi nằm ở đâu? |
-| Một nhóm trường luôn được truyền cùng nhau | Trường liên quan dễ bị tách rời hoặc cập nhật không nhất quán | Nhóm đó có thể là một giá trị miền không? |
+| Multiple parameters typed `String` or `long` | Swapping IDs without compiler error | Which domain entity does each value represent? |
+| `quantity > 0` checks scattered across controller, service, repository | One path forgets validation or checks inconsistently | Is there a boundary producing a "valid quantity"? |
+| `price.multiply(rate)` expressions in many places | Wrong unit, rounding, or currency | Which domain concept owns this operation? |
+| `String status` compared against many handwritten literals | Typos, missed states, illegal transitions | Can an enum and transition model be used? |
+| `Map<String, Object>` used for domain data | Dynamic casts, missing keys, runtime-only errors | Is there a stable data structure/contract? |
+| Names `value`, `amount`, `number` without units | Confusing dong with cents, seconds with milliseconds, 0.2 with 20% | Where do unit and conversion policy live? |
+| A group of fields always passed together | Related fields easily separated or updated out of sync | Could that group be one domain value? |
 
-**Đừng chỉ đếm số tham số** để kết luận. Một hàm toán học nội bộ nhận hai `double` có thể hoàn toàn rõ ràng. Mùi mã xuất hiện mạnh khi các giá trị có **hợp đồng miền khác nhau** nhưng được biểu diễn giống nhau, hoặc khi hành vi đúng phụ thuộc vào quy tắc không được bảo vệ.
+**Do not conclude from parameter count alone.** An internal math function taking two `double`s can be completely clear. The smell appears strongly when values with **different domain contracts** share the same representation, or when right behavior relies on unprotected rules.
 
-### Khái niệm miền khác kiểu dữ liệu lưu trữ
+### Domain Concepts Differ from Storage Types
 
-Một số ví dụ:
+Examples:
 
-| Khái niệm | Kiểu lưu trữ thường gặp | Ràng buộc/ý nghĩa cần xem xét |
+| Concept | Common Storage Type | Constraints/Semantics to Consider |
 | --- | --- | --- |
-| Số lượng mua `Quantity` | `int` | Lớn hơn 0; có ngưỡng tối đa theo nghiệp vụ không? |
-| Số điểm khả dụng `AvailablePoints` | `long` | Không âm; cập nhật phải bảo vệ bất biến khi đồng thời |
-| Mã sản phẩm `ProductId` | `String` hoặc `UUID` | Không rỗng, đúng định dạng, không tráo với `CustomerId` |
-| Tiền `Money` | `BigDecimal` + loại tiền | Đơn vị tiền, số chữ số, làm tròn, quy tắc phép cộng |
-| Tỷ lệ giảm `DiscountRate` | `BigDecimal` | Giá trị từ 0 đến 1; khác phần trăm từ 0 đến 100 |
-| Ngày giao `DeliveryDate` | `LocalDate` | Múi giờ/địa bàn áp dụng và ngày có được phép theo quy tắc không |
-| Địa chỉ email `EmailAddress` | `String` | Quy tắc cú pháp phù hợp; không đồng nghĩa quyền sở hữu đã xác minh |
-| Trạng thái đơn `OrderStatus` | `String` | Danh sách trạng thái và chuyển tiếp hợp lệ |
+| Purchase quantity `Quantity` | `int` | Greater than 0; is there a business upper limit? |
+| Available points `AvailablePoints` | `long` | Non-negative; updates must protect concurrency invariants |
+| Product ID `ProductId` | `String` or `UUID` | Non-blank, valid format, cannot swap with `CustomerId` |
+| Money `Money` | `BigDecimal` + currency | Currency unit, decimal digits, rounding, addition rules |
+| Discount rate `DiscountRate` | `BigDecimal` | Value from 0 to 1; distinct from percent 0 to 100 |
+| Delivery date `DeliveryDate` | `LocalDate` | Applicable timezone/region and whether date is permitted by rules |
+| Email address `EmailAddress` | `String` | Suitable syntax rules; not synonymous with verified ownership |
+| Order status `OrderStatus` | `String` | List of valid states and transitions |
 
-Lưu ý: “có thể tạo một kiểu riêng” **không đồng nghĩa phải làm cho tất cả**. Một ngày giao có thể đủ rõ bằng `LocalDate` nếu hợp đồng ở ranh giới đã bảo vệ tốt. Mục tiêu là chọn đúng kiểu và ranh giới để **ngăn lỗi có khả năng xảy ra**, không tối đa hóa số lớp.
+Note: "could create a dedicated type" **does not mean doing so for everything**. A delivery date may be clear enough as `LocalDate` if boundary contracts guard it well. The goal is picking the right types and boundaries to **prevent likely bugs**, not maximizing class count.
 
-## 2. Hậu quả: kiểu dữ liệu hợp lệ nhưng giá trị miền sai
+## 2. Consequence: Valid Data Type Yet Wrong Domain Value
 
-Xem phương thức tính đơn giản sau:
+Look at this simple calculation method:
 
 ```java
 import java.math.BigDecimal;
@@ -91,7 +91,7 @@ final class UnsafePricing {
 }
 ```
 
-Java chấp nhận các lời gọi như:
+Java accepts calls such as:
 
 ```java
 UnsafePricing pricing = new UnsafePricing();
@@ -101,33 +101,33 @@ pricing.total(new BigDecimal("100000"),  2, new BigDecimal("10"));
 pricing.total(new BigDecimal("-100000"), 2, new BigDecimal("0.10"));
 ```
 
-Những lời gọi đó **không sai kiểu Java**, nhưng sai đối với hợp đồng minh họa “đơn giá không âm, số lượng dương, tỷ lệ giảm từ 0 đến 1”. Kết quả có thể âm hoặc vô lý. Nếu code ở nhiều tầng tự sửa bằng `Math.max`, `abs()` hoặc mặc định giảm giá 0, hệ thống có thể che mất đầu vào sai thay vì báo đúng nguyên nhân.
+Those calls have **valid Java types**, yet violate the illustrative contract "non-negative unit price, positive quantity, discount rate from 0 to 1". Results can become negative or nonsensical. If code across layers patches over this with `Math.max`, `abs()`, or defaulting discount to 0, the system may mask invalid input instead of reporting the real cause.
 
-### Compiler bảo vệ kiểu nhưng không tự hiểu nghiệp vụ
+### The Compiler Protects Types, Not Business Rules Automatically
 
-`int` bảo đảm dữ liệu là số nguyên 32-bit, nhưng không bảo đảm `quantity > 0`. `BigDecimal` bảo đảm cách biểu diễn số thập phân, nhưng không bảo đảm đây là tiền, đơn vị nào hoặc cần làm tròn ra sao. `String` bảo đảm chuỗi ký tự, nhưng không phân biệt mã sản phẩm với mã khách hàng.
+`int` guarantees a 32-bit integer, not `quantity > 0`. `BigDecimal` guarantees decimal representation, not whether it is money, which currency, or how to round. `String` guarantees character sequences, not distinguishing product IDs from customer IDs.
 
-Vì thế cần bảo vệ hai lớp hợp đồng:
+Therefore two contract layers need protection:
 
-1. **Hợp đồng cấu trúc:** đúng kiểu Java, đúng hình dạng dữ liệu.
-2. **Hợp đồng miền:** giá trị, đơn vị và cách biến đổi được phép theo quy tắc nghiệp vụ.
+1. **Structural contract:** right Java types, right data shape.
+2. **Domain contract:** permitted values, units, and transformations under business rules.
 
-Tạo kiểu miền giúp đưa một phần hợp đồng miền từ comment hoặc lời nhắc sang **API có thể đọc và kiểm tra**, nhưng nó không tự loại bỏ mọi kiểm thử hay mọi rủi ro.
+Creating domain types moves part of the domain contract out of comments or reminders into **a readable, checked API**, though it does not eliminate all tests or all risks by itself.
 
-## 3. Value Object: biểu diễn khái niệm bằng giá trị và bất biến
+## 3. Value Object: Expressing Concepts via Values and Immutability
 
-**Value Object** là một đối tượng được nhận diện bởi **giá trị** hơn là vòng đời độc lập của một thực thể. Hai đối tượng `Money` cùng số tiền và loại tiền có thể được coi là bằng nhau về giá trị. Ngược lại, hai `Customer` có cùng tên chưa chắc là cùng một thực thể; chúng có ID và vòng đời riêng.
+A **Value Object** is an object identified by its **value** rather than an independent entity lifecycle. Two `Money` objects with the same amount and currency can be considered equal by value. Conversely, two `Customer`s with the same name are not necessarily the same entity; they have separate IDs and lifecycles.
 
-Trong Java hiện đại, `record` phù hợp cho nhiều value object vì:
+In modern Java, `record` suits many value objects because:
 
-- Thành phần được khai báo tường minh.
-- Có constructor, accessor, `equals`, `hashCode` và `toString` theo các thành phần.
-- Các trường thành phần là `final`, không có setter mặc định.
-- Có thể đặt **kiểm tra và chuẩn hóa** trong compact constructor.
+- Components are declared explicitly.
+- Constructor, accessors, `equals`, `hashCode`, and `toString` follow the components.
+- Component fields are `final`, with no default setters.
+- **Validation and normalization** can live in a compact constructor.
 
-Tuy nhiên, `record` chỉ bảo đảm **bất biến nông** (*shallow immutability*). Nếu record chứa `List` có thể sửa, mảng hoặc một đối tượng mutable khác, bản thân dữ liệu vẫn có thể thay đổi qua tham chiếu. Cần dùng thành phần bất biến hoặc sao chép phòng vệ phù hợp.
+However, `record` guarantees only **shallow immutability**. If a record holds a mutable `List`, array, or another mutable object, data inside can still change through references. Use immutable components or defensive copying appropriately.
 
-### Ví dụ 1: định danh mạnh kiểu
+### Example 1: Strongly Typed Identifiers
 
 ```java
 import java.util.Objects;
@@ -157,12 +157,12 @@ final class PurchaseLookup {
     void reserveFor(CustomerId customerId, ProductId productId) {
         Objects.requireNonNull(customerId);
         Objects.requireNonNull(productId);
-        // Tra cứu và áp dụng nghiệp vụ liên quan.
+        // Look up and apply related business rules.
     }
 }
 ```
 
-Với API này, compiler **không cho** truyền `ProductId` vào vị trí `CustomerId`:
+With this API, the compiler **forbids** passing `ProductId` in place of `CustomerId`:
 
 ```java
 CustomerId customer =
@@ -171,17 +171,17 @@ ProductId product =
         new ProductId(UUID.fromString("123e4567-e89b-12d3-a456-426614174001"));
 
 PurchaseLookup lookup = new PurchaseLookup();
-lookup.reserveFor(customer, product); // Đúng
+lookup.reserveFor(customer, product); // Valid
 
 // lookup.reserveFor(product, customer);
-// Không biên dịch: ProductId không thể dùng thay CustomerId.
+// Does not compile: ProductId cannot be used in place of CustomerId.
 ```
 
-Đây là một lợi ích quan trọng: loại lỗi đổi chỗ tham số **bị chặn ở thời điểm biên dịch** thay vì chỉ được phát hiện qua test hoặc dữ liệu sản xuất. Dù cả hai cuối cùng đều lưu `UUID` ở DB, chúng đại diện hai khái niệm khác nhau trong miền nghiệp vụ.
+This is a major advantage: parameter-swapping bugs **are stopped at compile time** rather than discovered only via tests or production data. Even though both ultimately store `UUID` in the DB, they represent two different concepts in the business domain.
 
-**Giới hạn:** kiểu `CustomerId` có thể xác minh định dạng UUID và tránh tráo loại ID, nhưng không tự chứng minh ID đó tồn tại trong DB hoặc người gọi có quyền truy cập khách hàng đó. Những điều kiện phụ thuộc trạng thái bên ngoài vẫn cần được kiểm tra ở ranh giới nghiệp vụ thích hợp.
+**Limitation:** `CustomerId` can verify UUID format and prevent ID-type mix-ups, yet does not prove that the ID exists in the DB or that the caller has permission to access that customer. Conditions depending on external state still must be checked at the appropriate business boundary.
 
-### Ví dụ 2: số lượng chỉ nhận giá trị dương
+### Example 2: Quantity Accepting Only Positive Values
 
 ```java
 record Quantity(int value) {
@@ -198,11 +198,11 @@ record Quantity(int value) {
 }
 ```
 
-`new Quantity(0)` và `new Quantity(-5)` sẽ bị từ chối **ngay lúc tạo**. Phương thức `plus` dùng `Math.addExact` để không âm thầm tràn số `int` thành một giá trị sai. Người gọi không cần lặp lại `if (quantity <= 0)` sau mỗi bước nếu dữ liệu luôn đi qua constructor của `Quantity`.
+`new Quantity(0)` and `new Quantity(-5)` are rejected **right upon creation**. The `plus` method uses `Math.addExact` so `int` cannot silently overflow into a wrong value. Callers do not need to repeat `if (quantity <= 0)` at every step if data always passes through `Quantity`'s constructor.
 
-Không nên gắn toàn bộ kiểm tra nghiệp vụ vào `Quantity`. Ví dụ, **số lượng đặt hàng có vượt số tồn kho hiện tại không** là điều kiện phụ thuộc trạng thái kho và giao dịch đang xảy ra; nó phải được kiểm tra ở thao tác đặt hàng, không thể được bảo đảm chỉ bằng việc tạo một đối tượng `Quantity`.
+Do not attach every business check to `Quantity`. For instance, **whether ordered quantity exceeds current inventory** depends on inventory state and the ongoing transaction; it must be checked in the ordering operation, not guaranteed merely by creating a `Quantity` object.
 
-### Ví dụ 3: tỷ lệ giảm có ngữ nghĩa rõ
+### Example 3: Discount Rate with Clear Semantics
 
 ```java
 import java.math.BigDecimal;
@@ -227,7 +227,7 @@ record DiscountRate(BigDecimal fraction) {
 }
 ```
 
-Giờ API phân biệt **tỷ lệ** và **phần trăm khi nhập**:
+Now the API distinguishes **fraction** from **percent input**:
 
 ```java
 DiscountRate rate1 =
@@ -236,25 +236,25 @@ DiscountRate rate2 =
         DiscountRate.fromPercent(new BigDecimal("20")); // 20%
 
 // new DiscountRate(new BigDecimal("20"));
-// Ném IllegalArgumentException: không âm thầm hiểu 20 là 20%.
+// Throws IllegalArgumentException: does not silently interpret 20 as 20%.
 ```
 
-Hàm `fromPercent` làm bước chuyển đổi đơn vị **tường minh**. Cách chuẩn hóa `stripTrailingZeros` giúp các giá trị như `0.20` và `0.2` có biểu diễn số học nhất quán cho kiểm tra bằng nhau trong record; việc so sánh miền giá trị vẫn dùng `compareTo`. Nếu hệ thống cần giữ nguyên số chữ số đầu vào để phục vụ hiển thị, nên tách dữ liệu hiển thị khỏi giá trị đã chuẩn hóa thay vì suy lại định dạng nhập từ `DiscountRate`.
+`fromPercent` makes unit conversion **explicit**. Normalizing with `stripTrailingZeros` gives values like `0.20` and `0.2` consistent arithmetic representation for record equality; range comparison still uses `compareTo`. If the system must preserve exact input digit count for display, separate display metadata from the normalized value rather than reconstructing input formatting from `DiscountRate`.
 
-## 4. Tiền là ví dụ điển hình: con số chưa đủ để định nghĩa giá trị
+## 4. Money Is a Classic Example: A Number Alone Does Not Define Value
 
-Một giá trị `new BigDecimal("100")` tự thân không nói rõ đó là 100 đồng, 100 USD, 100 xu, hay một điểm thưởng. Nếu hệ thống lưu `amount` và `currencyCode` như hai tham số rời, người lập trình có thể vô tình cộng hai loại tiền khác nhau. Khi có tỷ lệ giảm, thuế, hoàn tiền và làm tròn, cách diễn đạt càng quan trọng.
+A `new BigDecimal("100")` by itself does not say whether it is 100 VND, 100 USD, 100 cents, or reward points. If the system passes `amount` and `currencyCode` as two loose parameters, developers can accidentally add different currencies. With discount rates, taxes, refunds, and rounding, proper representation matters even more.
 
-### Thiết kế một kiểu `Money` có đơn vị
+### Designing a Unit-Aware `Money` Type
 
-Ví dụ minh họa dưới đây chọn chính sách:
+The illustrative example below adopts these rules:
 
-- Dùng `BigDecimal`, **không** biểu diễn tiền bằng `double` hoặc `float`.
-- Lưu cùng một đối tượng cả `amount` và `Currency`.
-- Chuẩn hóa `scale` theo số chữ số thập phân chuẩn của tiền tệ từ `Currency.getDefaultFractionDigits()`.
-- **Không âm thầm làm tròn khi khởi tạo**: một số không có biểu diễn hợp lệ theo đơn vị tiền đã chọn sẽ bị từ chối.
-- Chỉ cộng hai số tiền **cùng loại tiền**.
-- `Money` cho phép số âm vì hoàn tiền và điều chỉnh công nợ đôi khi cần nó; riêng **đơn giá bán** phải không âm.
+- Use `BigDecimal`, **do not** represent money with `double` or `float`.
+- Store both `amount` and `Currency` in one object.
+- Normalize `scale` to the currency's standard decimal places via `Currency.getDefaultFractionDigits()`.
+- **Do not silently round on construction**: a number lacking an exact representation in the chosen currency is rejected.
+- Only add two amounts of **the same currency**.
+- `Money` allows negative amounts because refunds and balance adjustments sometimes need them; specifically, **unit selling price** must be non-negative.
 
 ```java
 import java.math.BigDecimal;
@@ -310,7 +310,7 @@ record UnitPrice(Money value) {
 }
 ```
 
-Một số lời gọi:
+Some example calls:
 
 ```java
 Currency vnd = Currency.getInstance("VND");
@@ -326,51 +326,51 @@ Money lineTotal = price.discountedLineTotal(
 Money oneDollar = new Money(new BigDecimal("1.00"), usd);
 Money tenThousandDong =
         new Money(new BigDecimal("10000"), vnd);
-// oneDollar.plus(tenThousandDong) ném IllegalArgumentException.
+// oneDollar.plus(tenThousandDong) throws IllegalArgumentException.
 
 // new UnitPrice(new Money(new BigDecimal("-1"), vnd));
-// Ném IllegalArgumentException: không có đơn giá âm.
+// Throws IllegalArgumentException: no negative unit price.
 ```
 
-Đoạn mã này minh họa **một chính sách làm tròn**: làm tròn `HALF_UP` sau khi tính tổng dòng đã giảm giá. Trong nghiệp vụ thật, có thể phải làm tròn theo từng đơn vị hàng, theo từng mức thuế hoặc theo quy định tài chính khác. Sự khác biệt giữa “làm tròn từng dòng” và “làm tròn trên tổng đơn” có thể thay đổi số tiền. Chính sách phải được xác nhận, đặt tên, tài liệu hóa và kiểm thử — không suy rằng `HALF_UP` là lựa chọn phổ quát.
+This snippet illustrates **one rounding policy**: rounding `HALF_UP` after computing the discounted line total. In real business domains, rounding might apply per unit item, per tax bracket, or per financial regulations. The difference between "round per line" and "round on order total" can change money amounts. The policy must be confirmed, named, documented, and tested — never assume `HALF_UP` is universal.
 
-**Ranh giới của mô hình:** `Currency.getDefaultFractionDigits()` phản ánh quy ước chữ số của tiền tệ trong JDK, không thay thế mọi yêu cầu của nhà cung cấp thanh toán hoặc quy định làm tròn tiền mặt. Một số API thanh toán nhận **đơn vị nhỏ nhất** dạng số nguyên; adapter phải chuyển đổi có kiểm tra, không tự truyền thẳng giá trị từ `BigDecimal` nếu chưa xác nhận đơn vị.
+**Model boundary:** `Currency.getDefaultFractionDigits()` reflects JDK currency digit conventions, and does not cover every payment provider requirement or cash rounding regulation. Some payment APIs accept **smallest currency units** as integers; adapters must convert with validation rather than blindly passing raw `BigDecimal` values without confirming units.
 
-### Vì sao tách `Money` và `UnitPrice`?
+### Why Separate `Money` and `UnitPrice`?
 
-`Money` bảo vệ quan hệ giữa lượng tiền và đơn vị; số tiền âm vẫn có ý nghĩa với một **khoản điều chỉnh**. `UnitPrice` là khái niệm hẹp hơn, thêm bất biến “không âm”. Nếu đặt điều kiện `amount >= 0` trong `Money`, hệ thống có thể bị ép tạo kiểu khác hoặc dùng mẹo `abs()` để biểu diễn các khoản âm hợp lệ.
+`Money` protects the relationship between amount and currency; negative amounts still make sense for an **adjustment**. `UnitPrice` is a narrower concept adding the "non-negative" invariant. Putting `amount >= 0` into `Money` could force the system to invent another type or use `abs()` tricks to represent legitimate negative adjustments.
 
-Từ đó rút ra một nguyên tắc: **đừng nhồi mọi ràng buộc của mọi hoàn cảnh vào kiểu giá trị chung**. Hãy phân biệt quy tắc bất biến của chính giá trị với những quy tắc chỉ đúng trong **một ngữ cảnh sử dụng**.
+From this follows a principle: **do not cram every contextual constraint into a general value type**. Distinguish invariants intrinsic to the value itself from rules that hold only in **one usage context**.
 
-Ví dụ, hai `Money` cùng tiền tệ có thể cộng được. Nhưng việc chuyển tiền giữa hai tài khoản còn cần kiểm tra số dư, quyền truy cập, idempotency và giao dịch đồng thời. Một `Money` đúng kiểu **không tự làm thao tác chuyển tiền an toàn**.
+For example, two `Money` values of the same currency can be added. Yet transferring money between two accounts still requires checking balance, permissions, idempotency, and concurrent transactions. A well-typed `Money` **does not by itself make money transfers safe**.
 
-## 5. Những bất biến nên đặt ở đâu?
+## 5. Where Should Invariants Live?
 
-Khi thấy nhiều điều kiện kiểm tra cùng một dữ liệu, cần phân loại chúng trước khi chuyển hết vào constructor.
+When seeing multiple checks on the same data, classify them before moving everything into a constructor.
 
-| Loại ràng buộc | Ví dụ | Nơi phù hợp để thực thi |
+| Constraint Type | Example | Suitable Place to Enforce |
 | --- | --- | --- |
-| **Hợp lệ nội tại của giá trị** | `Quantity > 0`, `DiscountRate` từ 0 đến 1 | Constructor/factory của value object |
-| **Quan hệ giữa thành phần của một giá trị** | `Money` gồm số tiền và loại tiền; khoảng thời gian có `start < end` | Constructor của value object chứa nhóm trường |
-| **Quy tắc phụ thuộc đối tượng khác** | Số lượng mua không vượt tồn kho còn lại | Nghiệp vụ đặt hàng, tại nguồn dữ liệu chung với cơ chế đồng bộ phù hợp |
-| **Quy tắc phụ thuộc thời điểm** | Mã giảm giá chưa hết hạn | Nghiệp vụ dùng thời gian được cung cấp rõ ràng, có kiểm thử biên |
-| **Quy tắc phân quyền** | Người gọi được xem khách hàng đó không | Ranh giới xác thực/phân quyền của thao tác |
-| **Quy tắc trạng thái vòng đời** | Đơn đã thanh toán không thể chuyển về nháp | Entity/aggregate hoặc service miền nắm quyền thay đổi trạng thái |
-| **Quy tắc bên ngoài** | Email có thực sự thuộc về người dùng | Quy trình xác minh qua email, không thể đảm bảo chỉ bằng regex |
+| **Intrinsic validity of a value** | `Quantity > 0`, `DiscountRate` from 0 to 1 | Value object constructor/factory |
+| **Relationship among components of one value** | `Money` has amount and currency; period has `start < end` | Constructor of the composite value object |
+| **Rules depending on other objects** | Purchase quantity does not exceed remaining stock | Ordering business logic, at shared data source with proper concurrency |
+| **Time-dependent rules** | Coupon code has not expired | Business logic using explicitly provided time, with boundary tests |
+| **Authorization rules** | Whether caller can view that customer | Authentication/authorization boundary of the operation |
+| **Lifecycle state rules** | Paid order cannot return to draft | Entity/aggregate or domain service owning state transitions |
+| **External verification rules** | Email actually belongs to the user | Email verification workflow, cannot be guaranteed by regex alone |
 
-Một value object tốt làm cho **trạng thái không hợp lệ về mặt nội tại khó hoặc không thể được tạo**, nhưng không thay thế việc kiểm tra trong giao dịch khi thông tin phụ thuộc hệ thống khác hoặc thay đổi theo thời gian.
+A good value object makes **internally invalid states hard or impossible to create**, yet does not replace transactional checks when information depends on other systems or changes over time.
 
-### Kiểu miền có thể có các mức hợp lệ khác nhau
+### Domain Types Can Have Different Validity Levels
 
-Ví dụ địa chỉ email:
+Email address example:
 
-1. `String` đầu vào từ JSON có thể rỗng, sai định dạng hoặc chỉ chứa khoảng trắng.
-2. `EmailAddress` có thể biểu diễn cú pháp được ứng dụng chấp nhận.
-3. `VerifiedEmailAddress` hoặc trạng thái xác minh trong hồ sơ có thể biểu thị đã hoàn tất quy trình kiểm tra quyền sở hữu.
+1. Input `String` from JSON may be empty, malformed, or whitespace only.
+2. `EmailAddress` can represent syntax accepted by the application.
+3. `VerifiedEmailAddress` or a verification status on the profile can indicate completed ownership verification.
 
-Đừng đặt tên `VerifiedEmailAddress` chỉ vì chuỗi khớp một biểu thức chính quy. Cú pháp hợp lệ **không chứng minh hộp thư tồn tại hoặc người dùng kiểm soát nó**. Đồng thời, các quy tắc địa chỉ email ngoài thực tế khá phức tạp; một regex tự viết đơn giản không thể thay thế hoàn toàn kiểm thử tích hợp và chính sách chấp nhận phù hợp.
+Do not name a type `VerifiedEmailAddress` merely because a string matches a regular expression. Valid syntax **does not prove a mailbox exists or the user controls it**. Also, real-world email rules are complex; a simple handwritten regex cannot replace integration testing and appropriate acceptance policies.
 
-Ví dụ miền đơn giản có thể dùng factory:
+A simple domain example using a compact constructor:
 
 ```java
 import java.util.Objects;
@@ -390,25 +390,25 @@ record EmailAddress(String value) {
 }
 ```
 
-Đây là **kiểm tra cú pháp tối thiểu để minh họa ranh giới**, không phải bộ kiểm tra email đầy đủ theo mọi tiêu chuẩn. Quy tắc có chấp nhận địa chỉ quốc tế, tên miền đặc biệt, ký tự trích dẫn hoặc cách chuẩn hóa nào phải do ứng dụng quyết định. Đặc biệt, không tự động viết thường toàn bộ email nếu chưa có hợp đồng tương ứng: phần tên hộp thư có thể có quy tắc phân biệt chữ hoa/chữ thường tùy hệ thống nhận.
+This is a **minimal syntax check to illustrate the boundary**, not a full standards-compliant email validator. Rules on internationalized addresses, special domains, quoted characters, or normalization must be decided by the application. In particular, do not automatically lowercase the entire email without a matching contract: the local-part may be case-sensitive depending on receiving systems.
 
-### Trạng thái có kiểu rõ chưa chắc có chuyển trạng thái hợp lệ
+### A Well-Typed Status Does Not Automatically Enforce Valid Transitions
 
-Thay `String orderStatus` bằng `enum OrderStatus { DRAFT, CONFIRMED, PAID, CANCELLED }` loại bỏ lỗi gõ sai tên trạng thái. Nhưng nếu đối tượng cho phép gọi setter để đổi trực tiếp từ `CANCELLED` sang `PAID`, chương trình vẫn có thể vi phạm quy tắc vòng đời.
+Replacing `String orderStatus` with `enum OrderStatus { DRAFT, CONFIRMED, PAID, CANCELLED }` eliminates typos in status names. Yet if the object exposes a setter allowing direct transitions from `CANCELLED` to `PAID`, the program can still violate lifecycle rules.
 
-Giải pháp có thể là để entity/aggregate cung cấp các thao tác có tên như `confirm()`, `markPaid()`, `cancel()` và tự xác minh điều kiện trước khi đổi trạng thái. **Kiểu trạng thái** bảo vệ danh sách giá trị; **hành vi chuyển trạng thái** bảo vệ quy tắc quan hệ giữa các giá trị theo thời gian.
+A solution is having the entity/aggregate expose named operations like `confirm()`, `markPaid()`, `cancel()` that verify preconditions before changing state. **Status type** protects the value set; **transition behavior** protects relationships between values over time.
 
-## 6. Value Object cần bất biến thực sự
+## 6. Value Objects Need Genuine Immutability
 
-Java `record` rất tiện nhưng không tự bảo vệ phần tử mutable:
+Java `record` is convenient, yet does not automatically protect mutable elements:
 
 ```java
 import java.util.List;
 
-// Không an toàn: bên ngoài có thể sửa nội dung danh sách.
+// Unsafe: callers can mutate the list contents externally.
 record UnsafeTags(List<String> values) {}
 
-// Tốt hơn với danh sách các String bất biến:
+// Better for a list of immutable Strings:
 record ProductTags(List<String> values) {
     ProductTags {
         values = List.copyOf(values);
@@ -416,42 +416,42 @@ record ProductTags(List<String> values) {
 }
 ```
 
-`List.copyOf` tạo ra danh sách không cho sửa qua API của danh sách và không chấp nhận phần tử `null`. Vì phần tử ở đây là `String` bất biến, `ProductTags` tránh được trường hợp người gọi sửa dữ liệu sau khi tạo. Nếu danh sách chứa những **đối tượng mutable**, chỉ `List.copyOf` vẫn là sao chép nông; cần có chính sách sao chép sâu hoặc chuyển các phần tử thành kiểu bất biến.
+`List.copyOf` creates an unmodifiable list that rejects `null` elements. Since the elements here are immutable `String`s, `ProductTags` prevents callers from mutating data after creation. If a list holds **mutable objects**, `List.copyOf` alone is still a shallow copy; deep-copy policies or converting elements to immutable types are needed.
 
-Trước khi dùng một value object làm khóa của `HashMap` hoặc phần tử `HashSet`, hãy chắc rằng các thành phần tạo nên `equals`/`hashCode` không thay đổi trong vòng đời khóa. Nếu giá trị bên trong thay đổi sau khi đưa vào map, việc tra cứu có thể trở nên khó đoán.
+Before using a value object as a `HashMap` key or `HashSet` element, make sure the components contributing to `equals`/`hashCode` cannot mutate during the key's lifetime. If inner values change after insertion, lookups become unpredictable.
 
-### Các quyết định về equality và chuẩn hóa
+### Decisions About Equality and Normalization
 
-`record` sinh `equals` theo thành phần, nên:
+`record` generates component-based `equals`, so:
 
-- `new Money(new BigDecimal("1.00"), USD)` và `new Money(new BigDecimal("1.0"), USD)` bằng nhau trong thiết kế ở mục 4 vì constructor đưa cả hai về `scale=2`.
-- Hai `Money` có cùng `amount` nhưng khác `currency` **không bằng nhau**.
-- Hai `CustomerId` và `ProductId` dù chứa cùng UUID vẫn là hai **kiểu khác**, không thể so sánh như cùng một loại định danh miền.
-- Hai địa chỉ email chỉ khác chữ hoa/chữ thường có thể được coi là khác trong kiểu `EmailAddress` minh họa, vì chúng ta **không** đặt quy tắc chuẩn hóa case; muốn thay đổi hành vi equality phải dựa trên hợp đồng cụ thể.
+- `new Money(new BigDecimal("1.00"), USD)` and `new Money(new BigDecimal("1.0"), USD)` are equal in section 4's design because the constructor normalizes both to `scale=2`.
+- Two `Money` values with the same `amount` yet different `currency` **are not equal**.
+- `CustomerId` and `ProductId`, even holding the same UUID, are two **distinct types**, and cannot be treated as the same kind of domain identifier.
+- Two email addresses differing only in letter case are treated as distinct in the illustrative `EmailAddress` type, since we **did not** normalize case; changing equality behavior must rest on an explicit contract.
 
-**Chuẩn hóa không phải việc vô hại.** Tự ý trim, lower-case, đổi múi giờ hoặc làm tròn có thể sửa nghĩa dữ liệu. Chỉ chuẩn hóa khi việc đó đã được quy định rõ. Nếu hệ thống cần giữ dữ liệu nguyên gốc để audit hoặc hiển thị đúng thứ người dùng nhập, có thể lưu riêng *raw input* ở ranh giới thích hợp và *validated domain value* bên trong.
+**Normalization is not harmless.** Arbitrarily trimming, lowercasing, shifting timezones, or rounding can alter data meaning. Normalize only when explicitly specified. If the system must preserve original input for auditing or displaying exactly what the user typed, store *raw input* at the appropriate boundary separately from the *validated domain value* inside.
 
-## 7. Đặt chuyển đổi dữ liệu ở ranh giới API và lưu trữ
+## 7. Place Data Conversion at API and Storage Boundaries
 
-Khi API nhận JSON, nhiều giá trị ban đầu chỉ là chuỗi hoặc số. Khi đọc một hàng DB, cột tiền cũng có thể được trả bằng `DECIMAL` và mã tiền bằng `VARCHAR`. Điều này **không buộc** mọi tầng của chương trình phải tiếp tục truyền dữ liệu thô.
+When an API receives JSON, many values start out as strings or numbers. When reading a DB row, a money column may return `DECIMAL` and currency code `VARCHAR`. This **does not force** every layer of the program to keep passing raw data.
 
-Một ranh giới hợp lý:
+A sensible boundary:
 
 ```mermaid
 flowchart LR
-    A["JSON / HTTP request<br/>String, number"] --> B["DTO đầu vào"]
-    B --> C["Parse + validate<br/>Mapper tại ranh giới"]
+    A["JSON / HTTP request<br/>String, number"] --> B["Input DTO"]
+    B --> C["Parse + validate<br/>Mapper at boundary"]
     C --> D["Domain command<br/>CustomerId, ProductId,<br/>Quantity, Money, DiscountRate"]
-    D --> E["Dịch vụ nghiệp vụ"]
+    D --> E["Business service"]
     E --> F["Repository / adapter"]
-    F --> G[("Cột DB / API ngoài")]
+    F --> G[("DB columns / External API")]
 ```
 
-**DTO (Data Transfer Object)** phục vụ việc giao tiếp với bên ngoài; **value object miền** phục vụ hợp đồng bên trong. Các lớp có thể khác nhau mà không phải trùng lặp vô ích: DTO cần tương thích định dạng JSON, còn kiểu miền cần ngăn giá trị không hợp lệ đi sâu vào hệ thống.
+**DTO (Data Transfer Object)** serves external communication; **domain value objects** serve internal contracts. The classes can differ without being wasteful duplication: DTOs match JSON shape, while domain types stop invalid values from entering deep into the system.
 
-### Ví dụ Java: ánh xạ dữ liệu đầu vào thành lệnh miền
+### Java Example: Mapping Input Data Into a Domain Command
 
-Giả sử API nhận thông tin đơn hàng ở dạng chuỗi cho mã ID, tiền và phần trăm giảm giá:
+Suppose an API receives order info with strings for IDs, money, and discount percentage:
 
 ```java
 import java.math.BigDecimal;
@@ -498,13 +498,13 @@ final class CreateOrderMapper {
 }
 ```
 
-Ví dụ cố ý giữ mapper đơn giản để thể hiện **thời điểm chuyển đổi**. Dữ liệu sai hoặc thiếu có thể gây `IllegalArgumentException`, `NumberFormatException`, `NullPointerException` hay `ArithmeticException`; trong API thật, tầng nhận request phải **phân loại chúng thành lỗi nhập liệu có cấu trúc**, chỉ rõ trường nào cần sửa, thay vì trả nguyên exception kỹ thuật cho người dùng.
+The example intentionally keeps the mapper simple to show **the moment of conversion**. Invalid or missing data can throw `IllegalArgumentException`, `NumberFormatException`, `NullPointerException`, or `ArithmeticException`; in a real API, the request layer must **translate these into structured validation errors**, identifying which field needs fixing instead of exposing raw technical exceptions to users.
 
-Khi đã có `CreateOrderCommand` hợp lệ, mã phía trong có thể dựa vào bất biến cục bộ của `Quantity`, `DiscountRate`, `Money` và `UnitPrice`. Nó vẫn phải kiểm tra **điều kiện đang thay đổi**: sản phẩm có tồn tại, người dùng có quyền mua, giá hiện tại có hợp lệ cho đơn, tồn kho đủ và những giao dịch đồng thời có được kiểm soát hay không.
+Once a valid `CreateOrderCommand` exists, inner code can rely on the local invariants of `Quantity`, `DiscountRate`, `Money`, and `UnitPrice`. It still must check **changing state conditions**: whether the product exists, whether the user has permission to buy, whether current price applies to the order, whether inventory suffices, and whether concurrent transactions are controlled.
 
-### Đừng cố biến giá trị miền thành định dạng JSON mặc định
+### Do Not Force Domain Value Shapes as the Default JSON Format
 
-Với API đã công bố, có thể cần giữ nguyên định dạng:
+For published APIs, you may need to preserve the existing format:
 
 ```json
 {
@@ -517,19 +517,19 @@ Với API đã công bố, có thể cần giữ nguyên định dạng:
 }
 ```
 
-Đừng mặc định rằng đổi tham số `String` thành `CustomerId` trong Java thì JSON, schema OpenAPI, DB và ứng dụng khách cũng phải đổi. Có thể giữ nguyên hợp đồng bên ngoài nhưng **kiểu hóa ngay khi vào miền nghiệp vụ**. Nếu chủ đích thay API, cần quản lý thay đổi tương thích và tài liệu công khai một cách riêng biệt.
+Do not assume changing a `String` parameter to `CustomerId` in Java requires changing JSON, OpenAPI schemas, DB schemas, and client apps. You can keep the external contract unchanged while **typing values right upon entering the business domain**. If intentionally changing the API, manage compatibility and public documentation separately.
 
-Với JPA/ORM, kiểu giá trị custom có thể cần `AttributeConverter`, custom mapping hoặc cách đóng gói nhiều cột phù hợp. Một record `Money` chứa hai thành phần không nhất thiết tự ánh xạ vào một cột DECIMAL. Hãy quyết định rõ: tiền được lưu thành cột `amount` và `currency`, hay theo quy ước khác; việc đọc dữ liệu trở lại cũng phải xây dựng đối tượng qua ranh giới kiểm tra bất biến.
+With JPA/ORM, custom value types may require `AttributeConverter`, custom mappings, or multi-column embeddables. A `Money` record with two components does not automatically map to a single DECIMAL column. Decide explicitly: is money stored as `amount` and `currency` columns, or another convention; reading data back must also reconstruct objects through invariant-checking boundaries.
 
-**Dữ liệu cũ có thể không hợp lệ.** Khi áp dụng kiểu miền cho database đã tồn tại, cần khảo sát dữ liệu hiện có và kế hoạch xử lý bản ghi sai, ví dụ số lượng bằng 0 hoặc mã tiền lạ. Không nên bật ràng buộc mới ở mọi đường đọc rồi để hệ thống sản xuất bất ngờ không thể đọc các đơn hàng lịch sử.
+**Legacy data may be invalid.** When applying domain types to an existing database, inspect existing records and plan how to handle invalid rows, such as zero quantities or unknown currency codes. Do not turn on new constraints on every read path and suddenly prevent production from reading historical orders.
 
-## 8. Kiểm thử Value Object và các điểm kết hợp
+## 8. Testing Value Objects and Integration Points
 
-Một value object hữu ích vì bất biến của nó **có thể kiểm thử độc lập**, còn thao tác nghiệp vụ dùng những bất biến đó cũng phải có ca kiểm thử phù hợp.
+A value object is useful because its invariants **can be tested independently**, while business operations using those invariants must also have appropriate tests.
 
-### Ví dụ kiểm thử với JUnit 5
+### JUnit 5 Test Example
 
-Các test bên dưới sử dụng những kiểu đã trình bày ở các mục trước:
+The tests below use the types presented in earlier sections:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -607,93 +607,93 @@ class DomainValueTest {
 }
 ```
 
-Các ca kiểm thử này có chủ đích bao phủ:
+These test cases intentionally cover:
 
-- **Giá trị hợp lệ**, bao gồm số lượng dương và tỷ lệ đúng.
-- **Giá trị biên**: 0, âm, mức tối đa, tỷ lệ lớn hơn 1.
-- **Quy tắc chuẩn hóa**: tiền 1,0 USD và 1,00 USD thành cùng đối tượng về giá trị.
-- **Lỗi đơn vị**: không cộng USD và VND.
-- **Tràn số**: không âm thầm tạo số lượng sai khi cộng.
-- **Hành vi tính toán**: giá trị cuối phản ánh đúng tỷ lệ và chính sách làm tròn đã chọn.
+- **Valid values**, including positive quantities and valid rates.
+- **Boundary values**: zero, negative, maximum limit, rate greater than 1.
+- **Normalization rules**: 1.0 USD and 1.00 USD become value-equal objects.
+- **Unit errors**: cannot add USD and VND.
+- **Overflow**: addition does not silently produce wrong quantities.
+- **Calculation behavior**: final result reflects the chosen rate and rounding policy.
 
-Vẫn cần nhiều ca nếu nghiệp vụ có thuế, phí, hoàn tiền, mức giảm tối đa hoặc cách phân bổ giảm giá cho từng dòng. Không một bộ test nhỏ nào chứng minh mọi cách kết hợp dữ liệu đều đúng.
+Many more cases remain if the domain has taxes, fees, refunds, maximum discount caps, or per-line discount allocation. No small suite proves every combination of data is correct.
 
-### Test điều mà compiler đã bảo vệ bằng kiểu
+### Testing What the Compiler Already Guards with Types
 
-Một unit test chạy bình thường không thể trực tiếp gọi `reserveFor(productId, customerId)` để chứng minh sai kiểu, vì đoạn đó **không biên dịch**. Có thể minh họa trong tài liệu hoặc sử dụng cơ chế compile-time testing nếu dự án cần xác minh API ở mức compiler. Đó là khác biệt giữa **bảo đảm bởi hệ thống kiểu** và **bằng chứng từ assertion lúc chạy**.
+A normal runtime unit test cannot directly invoke `reserveFor(productId, customerId)` to prove the type mismatch, because that code **does not compile**. You can document it or use compile-time testing mechanisms if the project needs compiler-level API verification. That is the difference between **type-system guarantees** and **runtime assertion evidence**.
 
-Kiểu hóa cũng không chứng minh việc xử lý concurrency đúng. Khi hai request cùng đặt hàng, vẫn cần kiểm tra ranh giới cập nhật tồn kho hoặc giao dịch DB, số đơn được xác nhận và cơ chế chống trùng. `Quantity` chỉ bảo vệ ý nghĩa và phạm vi của một giá trị.
+Typing also does not prove concurrency handling is right. When two requests place orders concurrently, you still must verify inventory update boundaries or DB transactions, confirmed order counts, and deduplication mechanisms. `Quantity` only protects the meaning and range of a single value.
 
-### Kiểm tra hợp đồng chuyển đổi tại ranh giới
+### Testing Boundary Conversion Contracts
 
-Nên kiểm thử mapper và API adapter cho các trường hợp:
+Test mappers and API adapters for cases such as:
 
-| Dữ liệu vào | Kỳ vọng ở ranh giới |
+| Input Data | Boundary Expectation |
 | --- | --- |
-| ID không đúng định dạng UUID | Trả lỗi validation có tên trường, không gọi sâu vào nghiệp vụ |
-| `quantity=0` hoặc số âm | Không tạo `Quantity`; phản hồi đầu vào không hợp lệ |
-| `unitPrice="-1"` | Từ chối nếu đây là đơn giá bán |
-| `currencyCode` không được hỗ trợ | Không tạo `Money` dùng trong nghiệp vụ |
-| `unitPrice="1.234"` với USD | Báo không thể biểu diễn chính xác theo chính sách scale |
-| `discountPercent="20"` | Chuyển thành tỷ lệ `0.2` một cách tường minh |
-| `discountPercent="200"` | Từ chối, không âm thầm coi là 200% hay 2% |
-| Thiếu trường bắt buộc | Lỗi nhập liệu rõ ràng; không trả stack trace công khai |
+| ID not in valid UUID format | Return field-named validation error without invoking deep domain logic |
+| `quantity=0` or negative | Do not construct `Quantity`; respond with invalid-input error |
+| `unitPrice="-1"` | Reject if this is a selling unit price |
+| Unsupported `currencyCode` | Do not construct `Money` for domain use |
+| `unitPrice="1.234"` with USD | Report inability to represent exactly under scale policy |
+| `discountPercent="20"` | Explicitly convert to fraction `0.2` |
+| `discountPercent="200"` | Reject, do not silently treat as 200% or 2% |
+| Missing required field | Clear input error; do not return public stack trace |
 
-Phân biệt **kiểm thử mapper** với **kiểm thử tích hợp JSON/HTTP**: mapper có thể xử lý chính xác nhưng bộ giải mã JSON lại chuyển số không đúng, bỏ trường hoặc dùng default gây hiểu lầm. Cần kiểm chứng hợp đồng ở nơi tiếp nhận request thật khi rủi ro yêu cầu.
+Distinguish **mapper tests** from **JSON/HTTP integration tests**: the mapper may behave accurately while the JSON decoder parses numbers improperly, drops fields, or inserts misleading defaults. Verify contracts at real request ingestion points when risk warrants.
 
-## 9. Refactor từ dữ liệu thô sang kiểu miền mà không phá hợp đồng
+## 9. Refactoring From Raw Data to Domain Types Without Breaking Contracts
 
-Chuyển một tham số `String` thành một value object có vẻ đơn giản, nhưng ở hệ thống đang vận hành nó có thể tác động tới API, JSON, cơ sở dữ liệu, ORM, log, các thư viện dùng chung và các bên gọi. Một quy trình nhỏ, có bằng chứng thường an toàn hơn một lần thay đổi đồng loạt.
+Turning a `String` parameter into a value object looks simple, yet in a running system it can affect APIs, JSON, databases, ORMs, logs, shared libraries, and callers. A small, evidence-backed process is usually safer than an all-at-once switch.
 
-### Bước 1 — Xác định triệu chứng và lỗi muốn ngăn
+### Step 1 — Identify the Symptom and Bugs to Prevent
 
-Không mở đầu bằng “hãy tạo `Money` vì sách khuyên vậy”. Hãy tìm những bằng chứng cụ thể:
+Do not start with "let's create `Money` because a book says so." Look for concrete evidence:
 
-- Đã từng có lỗi nhầm `customerId` với `productId`.
-- Nhiều tầng kiểm tra `quantity > 0` theo cách khác nhau.
-- Phần lớn bug giá đến từ nhầm `0.2` với `20` hoặc cách làm tròn.
-- Các phép cộng tiền khác loại xảy ra ở một luồng quan trọng.
-- Những trường dữ liệu liên quan thường bị truyền thiếu một trường hoặc cập nhật không đồng bộ.
+- Past bugs mixing up `customerId` with `productId`.
+- Multiple layers checking `quantity > 0` inconsistently.
+- Most pricing bugs stemming from mixing up `0.2` with `20` or rounding differences.
+- Mixed-currency additions occurring in a critical flow.
+- Related fields routinely missing one element or updated out of sync.
 
-Nếu không có nguy cơ rõ, hãy xem một kiểu riêng có làm tăng tính diễn đạt thật không hay chỉ thêm tầng đóng gói.
+If there is no clear risk, check whether a dedicated type genuinely improves expressiveness or merely adds a wrapping layer.
 
-### Bước 2 — Chốt hợp đồng miền
+### Step 2 — Lock Down the Domain Contract
 
-Trước khi viết record, trả lời:
+Before writing records, answer:
 
-| Câu hỏi | Ví dụ với `UnitPrice` |
+| Question | Example for `UnitPrice` |
 | --- | --- |
-| Những giá trị nào hợp lệ? | Có tiền tệ hợp lệ, số tiền không âm |
-| Đơn vị là gì? | VND và USD có quy tắc scale khác nhau |
-| Có được chuẩn hóa không? | Chuẩn hóa scale nếu biểu diễn chính xác, không làm tròn ẩn |
-| Có phép toán nào hợp lệ? | Nhân số lượng, giảm giá theo quy tắc được xác nhận |
-| Khi nào phải báo lỗi? | Giá âm, thiếu tiền tệ, nhiều chữ số hơn đơn vị cho phép |
-| Có phụ thuộc trạng thái ngoài không? | Giá hiện tại từ bảng giá không phải bất biến nội tại của `UnitPrice` |
+| Which values are valid? | Valid currency, non-negative amount |
+| What are the units? | VND and USD have different scale rules |
+| Is normalization allowed? | Normalize scale if exact, no hidden rounding |
+| Which operations are valid? | Multiply quantity, apply discount per confirmed rule |
+| When must errors be raised? | Negative price, missing currency, more decimals than unit permits |
+| Is external state involved? | Current price from catalog is not an intrinsic invariant of `UnitPrice` |
 
-Đây cũng là lúc chọn **ranh giới dữ liệu**: parse JSON, ánh xạ DB, kiểm tra điều kiện nghiệp vụ và tính toán phải nằm đúng nơi chịu trách nhiệm.
+This is also when to choose **data boundaries**: JSON parsing, DB mapping, business condition checks, and calculations must sit with their rightful owners.
 
-### Bước 3 — Bổ sung test đặc tả hành vi trước thay đổi
+### Step 3 — Add Behavioral Characterization Tests Before Changing
 
-Với code đang tồn tại, cần ghi rõ các trường hợp mà hệ thống hiện xử lý đúng, các giá trị biên và các hành vi đang bị nghi là lỗi. Ví dụ:
+For existing code, record cases the system currently handles properly, boundary values, and behaviors suspected to be bugs. For instance:
 
-- Đơn giá 100.000 VND, số lượng 2, giảm 20% cho kết quả 160.000 VND.
-- Với số lượng 0, yêu cầu phải bị từ chối và không tạo đơn.
-- Không cộng USD vào VND mà không có thao tác chuyển đổi tiền tệ riêng.
-- Nếu API nhận phần trăm 20, phải chuyển thành tỷ lệ 0,2 trước khi tính.
+- Unit price 100,000 VND, quantity 2, 20% discount yields 160,000 VND.
+- Quantity 0 must be rejected without creating an order.
+- Do not add USD and VND without an explicit currency conversion step.
+- If the API accepts percent 20, convert it to fraction 0.2 before computing.
 
-Nếu code cũ đang chấp nhận dữ liệu sai, phải phân biệt **refactor giữ hành vi** với **sửa lỗi có chủ đích**. Không âm thầm thay đổi hợp đồng bên ngoài rồi gọi đó là refactor thuần.
+If old code currently accepts invalid data, separate **behavior-preserving refactoring** from **intentional bug fixing**. Do not silently change external contracts and call it a pure refactoring.
 
-### Bước 4 — Tạo kiểu nhỏ và chuyển đổi tại một ranh giới
+### Step 4 — Create Small Types and Convert at One Boundary
 
-Bắt đầu bằng một khái niệm có giá trị rõ nhất, ví dụ `Quantity` hoặc `DiscountRate`. Giữ nguyên DTO và JSON bên ngoài, chuyển sang kiểu miền ở điểm tiếp nhận. Các tầng sâu hơn dùng value object thay vì tiếp tục truyền số thô.
+Start with the concept delivering the clearest value, such as `Quantity` or `DiscountRate`. Keep external DTOs and JSON unchanged, converting to domain types at the ingestion point. Deeper layers pass value objects instead of continuing to pass raw numbers.
 
-Nếu đang có nhiều bên gọi, có thể tạm duy trì một adapter:
+If many callers exist, temporarily maintain an adapter:
 
 ```java
 import java.math.BigDecimal;
 
 final class PricingFacade {
-    // API tạm thời nhận dữ liệu thô của các bên gọi cũ.
+    // Temporary API accepting raw data from legacy callers.
     BigDecimal totalForLegacyCaller(
             BigDecimal unitAmount,
             int rawQuantity,
@@ -708,88 +708,88 @@ final class PricingFacade {
 }
 ```
 
-Adapter trên minh họa cách cô lập **một hợp đồng cũ được định nghĩa rõ**; nó giả định tất cả bên gọi cũ thực sự dùng VND và tỷ lệ từ 0 đến 1. Nếu dữ liệu cũ đôi khi là phần trăm 20 hoặc có nhiều tiền tệ, không được cứng mã hóa VND và âm thầm diễn giải khác. Trước khi dùng adapter, phải kiểm chứng hợp đồng cũ và những đường vào đang tồn tại.
+This adapter illustrates isolating **a well-defined legacy contract**; it assumes all legacy callers truly use VND and fractions from 0 to 1. If legacy data sometimes sends percent 20 or multiple currencies, do not hardcode VND and silently reinterpret values. Before introducing an adapter, verify the legacy contract and existing entry paths.
 
-### Bước 5 — Dần thay đổi các bên gọi và loại bỏ kiểm tra trùng lặp
+### Step 5 — Gradually Migrate Callers and Remove Redundant Checks
 
-Sau khi một đường xử lý đã dùng kiểu miền, chuyển những lời gọi khác theo phạm vi nhỏ và chạy test mỗi lần. Có thể loại bỏ các kiểm tra mà value object đã bảo vệ nhưng phải giữ những kiểm tra phụ thuộc trạng thái sống, quyền truy cập hoặc giao dịch.
+Once a path uses domain types, migrate remaining calls in small scopes and run tests each time. You can remove checks now enforced by value objects while keeping checks depending on live state, permissions, or transactions.
 
-Không nên bắt mọi tầng lại gọi `quantity.value()` rồi lập tức truyền `int` sang tầng kế tiếp: như vậy kiểu miền chỉ còn là lớp vỏ ở bề mặt mà lợi ích truyền thông tin qua API bị mất. Tuy nhiên, việc lấy giá trị nguyên thủy để đưa vào SQL, serializer hoặc thuật toán của thư viện bên thứ ba tại **ranh giới adapter** là bình thường.
+Do not force every layer to immediately call `quantity.value()` and pass `int` to the next layer: that reduces the domain type to a surface shell while losing API safety across boundaries. However, unwrapping primitives for SQL, serializers, or third-party library algorithms at **adapter boundaries** is normal.
 
-### Bước 6 — Đo lợi ích và đánh đổi
+### Step 6 — Measure Benefits and Trade-offs
 
-Sau bản sửa, đánh giá:
+After the fix, evaluate:
 
-- Trường hợp nhầm ID hoặc sai đơn vị có bị compiler/constructor từ chối sớm không?
-- Quy tắc validate có tập trung và test dễ hơn không?
-- Phương thức nghiệp vụ có diễn đạt đúng nghĩa hơn không?
-- Có phát sinh nhiều lớp không cần thiết, chuyển đổi vòng vo hoặc lệ thuộc framework không?
-- API/DB/JSON có giữ đúng hợp đồng đã công bố không?
-- Những dữ liệu lịch sử không hợp lệ đã được xử lý đúng chiến lược chưa?
+- Are ID mix-ups or unit errors rejected early by compiler/constructors?
+- Are validation rules centralized and easier to test?
+- Do business methods express meaning more accurately?
+- Did unnecessary classes, roundabout conversions, or framework coupling creep in?
+- Do APIs/DB/JSON preserve published contracts?
+- Is invalid historical data handled by a proper strategy?
 
-Kết luận “refactor thành công” nên dựa trên **rủi ro giảm và khả năng thay đổi cải thiện**, không phải đếm số kiểu mới được tạo.
+Concluding "refactoring succeeded" should rest on **reduced risk and improved changeability**, not counting how many new types were added.
 
-## 10. Khi nào dùng kiểu cơ bản vẫn là lựa chọn tốt?
+## 10. When Are Basic Types Still a Good Choice?
 
-Primitive Obsession **không đồng nghĩa với lệnh cấm primitive**. Hệ thống Java vẫn cần `int`, `long`, `boolean`, `String` và các lớp cơ bản. Việc thay mọi tham số bằng một wrapper riêng có thể làm mã dài hơn, tăng chi phí chuyển đổi và che mất luồng xử lý.
+Primitive Obsession **does not mean banning primitives**. Java systems still need `int`, `long`, `boolean`, `String`, and standard classes. Wrapping every parameter in a custom class can bloat code, add conversion overhead, and obscure flow.
 
-| Trường hợp | Thường có thể giữ kiểu cơ bản | Khi nào nên cân nhắc kiểu miền |
+| Case | Basic Type Usually Fine | When to Consider a Domain Type |
 | --- | --- | --- |
-| Chỉ số vòng lặp, offset trong một hàm nhỏ | `int i` và `int index` rõ nghĩa tại chỗ | Khi index đại diện đơn vị miền hoặc có giới hạn cần bảo vệ xuyên API |
-| Kích thước tập dữ liệu của một thư viện | `int size` theo hợp đồng thư viện | Khi số lượng đại diện quy tắc kinh doanh như `Quantity` đặt hàng |
-| Chuỗi dùng để ghi nhãn hoặc log cục bộ | `String label`, `String message` | Khi chuỗi là ID, trạng thái nghiệp vụ, địa chỉ đã xác thực hay mã có định dạng đặc thù |
-| Mốc thời gian | `Instant`, `Duration`, `LocalDate` đã diễn đạt đơn vị tốt | Khi miền cần loại thời điểm đặc thù hoặc bất biến giữa nhiều mốc |
-| Phép toán nội bộ trong thuật toán | `double` hoặc `int` phù hợp với độ chính xác đã xác định | Khi dữ liệu là tiền, tỷ lệ, đơn vị đo có ràng buộc chặt |
-| Một trường đơn giản trong DTO ngoài hệ thống | Kiểu dữ liệu hợp với JSON/DB và schema | Khi bắt đầu xử lý logic miền cần bảo vệ ngữ nghĩa |
+| Loop indices, offsets in a small function | `int i` and `int index` clear locally | When index represents a domain unit or has cross-API bounds |
+| Collection size from a library | `int size` per library contract | When count represents a business rule like order `Quantity` |
+| Strings for labels or local logging | `String label`, `String message` | When string is an ID, business status, validated address, or structured code |
+| Timestamps / durations | `Instant`, `Duration`, `LocalDate` already express units well | When domain needs specialized time intervals or cross-point invariants |
+| Internal algorithm math | `double` or `int` suited to defined precision | When data is money, rates, or strictly constrained units |
+| Simple field in an external DTO | Type matching JSON/DB and schema | When entering domain logic needing semantic protection |
 
-Các kiểu chuẩn như `Duration`, `Instant`, `UUID`, `BigDecimal` và `Currency` đã loại bỏ một số nhập nhằng của dữ liệu thô; không nhất thiết tạo bản sao của chúng nếu không thêm hợp đồng miền có giá trị. Ví dụ, dùng `Duration` thay cho `long timeout` có thể làm rõ đơn vị so với việc tạo `TimeoutMillis` trong từng module.
+Standard types like `Duration`, `Instant`, `UUID`, `BigDecimal`, and `Currency` already eliminate several ambiguities of raw data; do not duplicate them unless adding a valuable domain contract. For example, using `Duration` instead of `long timeout` clarifies units without inventing `TimeoutMillis` in every module.
 
-### Cảnh báo khi tạo abstraction quá sớm
+### Warnings Against Premature Abstraction
 
-- Có 20 wrapper khác nhau cho những số đếm mà không có ràng buộc khác biệt.
-- Mỗi phép cộng phải đi qua nhiều factory chỉ để lấy lại `int`.
-- Một thay đổi DTO nhỏ buộc sửa hàng loạt lớp domain do trộn ranh giới API và miền.
-- Constructor “thông minh” tự gọi mạng hoặc DB để validate, khiến tạo một giá trị cũng có tác dụng phụ và khó kiểm thử.
-- Cần tạo đối tượng chỉ để gắn nhãn một biến cục bộ trong hai dòng mã.
-- Những kiểu riêng đều có cùng quy tắc nhưng không có lý do miền để phân biệt, làm hệ thống phân mảnh vô ích.
+- Having 20 different wrappers for counts with no distinct constraints.
+- Every addition going through multiple factories just to unwrap an `int`.
+- A small DTO change forcing edits across dozens of domain classes due to mixing API and domain boundaries.
+- "Smart" constructors calling the network or DB to validate, making value creation have side effects and become hard to test.
+- Creating an object just to label a local variable for two lines of code.
+- Separate types having identical rules with no domain reason to distinguish them, fragmenting the system needlessly.
 
-Trước khi tạo thêm kiểu, hãy hỏi: **nó có ngăn một trạng thái sai, một phép toán sai hoặc một sự nhầm lẫn thật sự có thể xảy ra không?** Nếu không, tên biến rõ, hàm nhỏ hoặc kiểm tra tại ranh giới có thể là lựa chọn tốt hơn.
+Before creating another type, ask: **does it prevent a real invalid state, wrong operation, or likely confusion?** If not, clear variable names, small functions, or boundary checks may be better.
 
-## 11. Code review: chẩn đoán mùi mã và giới hạn của bản sửa
+## 11. Code Review: Diagnosing the Smell and Fix Limits
 
-Khi thấy một API nhận nhiều `String`, số nguyên hoặc `BigDecimal`, reviewer có thể đặt các câu hỏi:
+When seeing an API taking multiple `String`s, integers, or `BigDecimal`s, reviewers can ask:
 
-1. **Ý nghĩa có bị ẩn không?** Người đọc có biết giá trị nào là phần trăm, tỷ lệ, đơn vị nhỏ nhất của tiền, hay thời gian tính bằng mili giây?
-2. **Có nguy cơ tráo tham số không?** Hai ID cùng `String` có đại diện thực thể khác nhau và thường xuất hiện cạnh nhau không?
-3. **Bất biến có được thực thi nhất quán không?** Một giá trị âm hoặc rỗng có thể lọt tới tầng sâu không?
-4. **Nên dùng kiểu có sẵn nào?** `Duration`, `Instant`, `Currency`, enum có đủ diễn đạt không?
-5. **Có phép toán thuộc về khái niệm giá trị không?** Cộng tiền, kiểm tra cùng tiền tệ, cộng số lượng có tràn?
-6. **Kiểu mới được tạo ở đâu?** Dữ liệu ngoài có qua validation trước khi vào miền không?
-7. **Có ràng buộc phụ thuộc trạng thái không?** Việc tạo `Quantity` có đang bị dùng sai như “bảo đảm đủ hàng” không?
-8. **Bản sửa có giữ hợp đồng không?** DTO/JSON/DB/serializer và dữ liệu lịch sử có bị thay đổi ngoài dự kiến không?
+1. **Is meaning hidden?** Can readers tell which value is a percent, fraction, smallest currency unit, or time in milliseconds?
+2. **Is parameter swapping a risk?** Do two `String` IDs represent different entities and appear adjacent?
+3. **Are invariants enforced consistently?** Can a negative or blank value slip into deep layers?
+4. **Which standard types fit?** Are `Duration`, `Instant`, `Currency`, or enums expressive enough?
+5. **Are there operations belonging to the value concept?** Money addition, same-currency checks, overflow-safe quantity sums?
+6. **Where are new types constructed?** Does external input pass validation before entering the domain?
+7. **Are there state-dependent constraints?** Is creating `Quantity` being misused as "guaranteeing stock availability"?
+8. **Does the fix preserve contracts?** Are DTO/JSON/DB/serializers and historical data impacted unexpectedly?
 
-Một đề xuất refactor tốt có thể viết:
+A good refactoring suggestion might read:
 
-> “Thay tham số `int quantity` trên đường đặt hàng bằng `Quantity` để mọi đường xử lý đều từ chối số không dương tại cùng ranh giới. Giữ nguyên trường `quantity` trong JSON, chuyển đổi ở mapper, bổ sung test giá trị biên và giữ kiểm tra tồn kho trong giao dịch.”
+> "Replace `int quantity` on the order-placement path with `Quantity` so all entry paths reject non-positive values at the same boundary. Keep the `quantity` field unchanged in JSON, convert in the mapper, add boundary tests, and keep inventory checks inside the transaction."
 
-Đề xuất này mô tả **vấn đề, phạm vi, cách bảo vệ và tiêu chí kiểm chứng**, thay vì chỉ nói “áp dụng DDD” hoặc “loại primitive”.
+This recommendation states **problem, scope, protection mechanism, and verification criteria**, rather than merely saying "apply DDD" or "eliminate primitives".
 
-### Những vấn đề không biến mất chỉ vì thay kiểu
+### Problems That Do Not Disappear Simply by Changing Types
 
-- **Sai lệch cạnh tranh:** hai request cùng giữ hàng vẫn cần cập nhật nguyên tử hoặc giao dịch phù hợp.
-- **Phân quyền:** `CustomerId` hợp lệ vẫn có thể thuộc về người khác.
-- **Sai quy tắc thay đổi theo thời gian:** giá được xác nhận hôm qua có thể khác bảng giá hôm nay.
-- **Sai thứ tự nghiệp vụ:** đơn đã hủy có thể không được trả về đã thanh toán.
-- **Rò dữ liệu:** `EmailAddress` đúng cú pháp không bảo vệ thông tin cá nhân khỏi bị ghi log công khai.
-- **Tương thích dữ liệu:** serializer có thể bỏ qua hoặc không hỗ trợ constructor giá trị tùy cấu hình; phải kiểm thử adapter.
+- **Concurrency race:** two requests reserving stock still need atomic updates or proper transactions.
+- **Authorization:** a valid `CustomerId` can still belong to another user.
+- **Time-varying business rules:** a price confirmed yesterday may differ from today's price table.
+- **Business ordering errors:** a cancelled order must not return to paid state.
+- **Data leaks:** syntactically valid `EmailAddress` does not prevent PII from being logged publicly.
+- **Data compatibility:** serializers may skip or reject value constructors depending on configuration; adapters must be tested.
 
-Value object là một **hàng rào đối với giá trị cục bộ**, không phải lời đảm bảo tổng thể về chất lượng toàn hệ thống.
+A value object is a **guardrail for local values**, not a total guarantee of system-wide quality.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Phát hiện mùi mã
+### Exercise 1 — Detect Code Smells
 
-Cho phương thức:
+Given the method:
 
 ```java
 void reserve(
@@ -800,42 +800,42 @@ void reserve(
         String status);
 ```
 
-Hãy chỉ ra những khái niệm miền có thể bị biểu diễn thiếu chặt chẽ: loại ID, số lượng, đơn vị của timeout và trạng thái. Đề xuất kiểu Java hoặc value object phù hợp cho từng trường, nêu **một lỗi cụ thể** mà mỗi thay đổi muốn ngăn. Giải thích vì sao không cần tạo wrapper riêng cho mọi biến cục bộ.
+Point out domain concepts that may be loosely represented: ID types, quantity, timeout units, and status. Propose suitable Java types or value objects for each field, naming **one concrete bug** each change aims to prevent. Explain why custom wrappers are unnecessary for every local variable.
 
-### Bài 2 — Ràng buộc số lượng
+### Exercise 2 — Quantity Constraints
 
-Thiết kế `Quantity` chỉ chấp nhận số nguyên dương. Bổ sung `plus` có xử lý tràn số và viết test cho 0, -1, 1, `Integer.MAX_VALUE`. Phân biệt ràng buộc nội tại của `Quantity` với yêu cầu tồn kho đủ khi đặt hàng.
+Design `Quantity` accepting only positive integers. Add overflow-safe `plus` and write tests for 0, -1, 1, `Integer.MAX_VALUE`. Distinguish `Quantity`'s intrinsic invariant from sufficient-stock checks at order placement.
 
-### Bài 3 — Đơn vị của giảm giá
+### Exercise 3 — Discount Units
 
-API nhận `discountPercent` với giá trị 20, nhưng service tính toán dùng tỷ lệ từ 0 đến 1. Hãy viết mapper chuyển đổi tường minh thành `DiscountRate`, kiểm thử với 0%, 20%, 100% và 200%. Nêu nguy cơ nếu giữ tất cả dưới dạng `BigDecimal` có tên chung `discount`.
+An API receives `discountPercent` as 20, while the calculation service expects a ratio from 0 to 1. Write an explicit mapper converting to `DiscountRate`, testing 0%, 20%, 100%, and 200%. State the risk of keeping both as `BigDecimal` generically named `discount`.
 
-### Bài 4 — Kiểm tra tiền và làm tròn
+### Exercise 4 — Checking Money and Rounding
 
-Đặt giá 1,23 USD, số lượng 3 và giảm giá 10%. Theo chính sách làm tròn `HALF_UP` **sau khi tính tổng dòng**, kết quả phải là bao nhiêu? Hãy dùng `Money`, `UnitPrice`, `Quantity` và `DiscountRate` để tính, đồng thời viết test không cho cộng USD với VND. Giải thích vì sao không được mặc định có thể cộng hai tiền tệ chỉ vì cả hai dùng `BigDecimal`.
+Given price 1.23 USD, quantity 3, and 10% discount. Under the `HALF_UP` rounding policy **after computing the line total**, what should the result be? Use `Money`, `UnitPrice`, `Quantity`, and `DiscountRate` to calculate, and write a test forbidding adding USD and VND. Explain why adding two currencies cannot be assumed safe just because both use `BigDecimal`.
 
-### Bài 5 — Định danh mạnh kiểu
+### Exercise 5 — Strongly Typed Identifiers
 
-Thiết kế hai kiểu `CustomerId` và `OrderId` đều bọc `UUID`. Viết một API cần hai kiểu này và minh họa lời gọi tráo tham số mà compiler không chấp nhận. Nêu trường hợp dùng ID đúng kiểu nhưng vẫn bị từ chối vì quyền truy cập.
+Design `CustomerId` and `OrderId`, both wrapping `UUID`. Write an API taking both types and illustrate a swapped-argument call rejected by the compiler. Give an example where a properly typed ID is still rejected due to authorization.
 
-### Bài 6 — Tách DTO khỏi domain
+### Exercise 6 — Separating DTOs From Domain
 
-Một endpoint đang nhận `String amount`, `String currency` và `int quantity` rồi truyền thẳng qua ba service. Đề xuất vị trí mapper, kiểu miền và đường xử lý lỗi validation. Yêu cầu giữ nguyên JSON bên ngoài. Xác định những kiểm thử API/serializer và rủi ro với dữ liệu cũ.
+An endpoint currently receives `String amount`, `String currency`, and `int quantity` and passes them straight through three services. Propose mapper placement, domain types, and validation-error handling while keeping external JSON unchanged. Identify API/serializer tests and risks with legacy data.
 
-### Bài 7 — Record chứa dữ liệu mutable
+### Exercise 7 — Records Holding Mutable Data
 
-Giải thích vì sao `record Tags(List<String> values) {}` chưa bảo đảm bất biến sâu. Thiết kế cách sao chép phòng vệ, viết test rằng sửa danh sách nguồn không làm thay đổi value object. Nếu phần tử là đối tượng mutable, cần bổ sung điều gì?
+Explain why `record Tags(List<String> values) {}` does not guarantee deep immutability. Design defensive copying and write a test proving mutating the source list does not change the value object. If elements are mutable objects, what else is needed?
 
-### Bài 8 — Chọn mức abstraction
+### Exercise 8 — Choosing Abstraction Level
 
-So sánh ba trường hợp: `int i` trong vòng lặp, `Duration` cho timeout và `BigDecimal` cho tiền đơn hàng đa tiền tệ. Hãy chỉ ra trường hợp nào không cần kiểu riêng, trường hợp nào thư viện chuẩn đã có kiểu hợp lý và trường hợp nào nên có value object để bảo vệ miền.
+Compare three cases: `int i` in a loop, `Duration` for a timeout, and `BigDecimal` for multi-currency order totals. Identify which needs no custom type, which already has a suitable standard-library type, and which benefits from a domain value object.
 
-### Bài 9 — Refactor một đường xử lý có thật
+### Exercise 9 — Refactoring a Real Processing Path
 
-Chọn một API nhận dữ liệu thô với ít nhất hai ràng buộc miền. Viết kế hoạch sáu bước ở mục 9: hợp đồng, baseline test, kiểu mới, mapper, chuyển các bên gọi, test/hồi quy. Ghi rõ chỗ nào refactor **giữ hành vi** và chỗ nào là **sửa lỗi**.
+Pick an API taking raw data with at least two domain constraints. Write the six-step plan from section 9: contract, baseline tests, new types, mapper, migrating callers, testing/regressions. Clearly mark which parts are **behavior-preserving refactoring** and which are **bug fixes**.
 
-**Tiêu chí tự đánh giá:** người học phân biệt được *kiểu Java* và *ý nghĩa miền*, nhận ra lỗi do sai đơn vị hoặc sai phạm vi, bảo vệ bất biến nội tại trong constructor, tách những điều kiện phụ thuộc trạng thái ra đúng ranh giới, và chứng minh refactor giữ tính đúng đắn với kiểm thử thích hợp.
+**Self-assessment criteria:** learners distinguish *Java types* from *domain semantics*, spot unit or range bugs, enforce intrinsic invariants in constructors, keep state-dependent conditions at the right boundaries, and prove refactoring preserves correctness with suitable tests.
 
-## Ghi nhớ
+## Takeaways
 
-**Primitive Obsession là tín hiệu rằng một khái niệm miền đang bị thu gọn thành dữ liệu quá chung.** Khi số lượng, đơn giá, tiền tệ, tỷ lệ hoặc ID có quy tắc riêng, một kiểu giá trị có tên và bất biến rõ ràng có thể ngăn nhiều lỗi ngay ở ranh giới tạo dữ liệu. Với Java, `record` và các lớp bất biến giúp biểu đạt hợp đồng, nhưng phải chú ý chuẩn hóa, bình đẳng giá trị, đơn vị, phép toán và dữ liệu mutable bên trong. Không cần tạo wrapper cho mọi primitive: hãy chọn nơi có rủi ro cụ thể, giữ DTO và lưu trữ tương thích, refactor từng bước và kiểm chứng hành vi. Mục tiêu cuối cùng là mã **dễ hiểu, đáng tin cậy và thay đổi an toàn**, không phải có càng nhiều kiểu dữ liệu càng tốt.
+**Primitive Obsession signals that a domain concept has been collapsed into overly generic data.** When quantities, unit prices, currencies, rates, or IDs carry their own rules, a named value type with clear invariants can prevent many bugs right at data-creation boundaries. In Java, `record` and immutable classes help express contracts, yet require attention to normalization, value equality, units, operations, and internal mutable data. There is no need to wrap every primitive: target real risks, keep DTOs and storage compatible, refactor incrementally, and verify behavior. The ultimate goal is code that is **understandable, reliable, and safe to change**, not maximizing the number of data types.

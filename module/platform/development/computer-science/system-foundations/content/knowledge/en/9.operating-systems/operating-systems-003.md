@@ -1,67 +1,67 @@
-# Lời gọi hệ thống, thư viện chuẩn và chi phí chuyển ranh giới
+# System Calls, Standard Libraries, and Boundary Crossing Overhead
 
-Trong module **Computer Science System Foundations**, hệ điều hành là lớp quản lý tài nguyên và cung cấp môi trường để chương trình chạy an toàn. Ứng dụng thường cần đọc tệp, gửi dữ liệu qua mạng, tạo tiến trình, cấp phát bộ nhớ hoặc lấy thời gian. Những thao tác này có thể cần quyền truy cập tài nguyên mà chương trình thông thường không được phép tự thực hiện. Hệ điều hành cung cấp một giao diện có kiểm soát gọi là **lời gọi hệ thống** (*system call*).
+In the **Computer Science System Foundations** module, the operating system is the layer that manages resources and provides a safe environment for programs to run. Applications frequently need to read files, send data over the network, create processes, allocate memory, or read the time. These operations may require resource access rights that ordinary programs are not permitted to exercise on their own. The operating system provides a controlled interface called a **system call**.
 
-Trong mã nguồn, lập trình viên thường gọi hàm của thư viện chuẩn hoặc thư viện hệ thống như `printf()`, `fopen()`, `read()` hay `socket()`. Không phải lời gọi hàm nào cũng đi vào kernel. Một số hàm chỉ xử lý dữ liệu trong không gian người dùng; một số hàm là wrapper gọi system call; một số hàm có thể thực hiện nhiều system call tùy trạng thái. Hiểu ranh giới này giúp giải thích chi phí thực thi và thiết kế chương trình hiệu quả hơn.
+In source code, programmers commonly call standard library or system library functions such as `printf()`, `fopen()`, `read()`, or `socket()`. Not every function call enters the kernel. Some functions only process data in user space; some functions are wrappers that invoke a system call; and some functions may perform multiple system calls depending on state. Understanding this boundary helps explain execution cost and design more efficient programs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của system call trong việc yêu cầu dịch vụ từ kernel.
-- Phân biệt lời gọi hàm thông thường, API thư viện và system call.
-- Mô tả sự khác nhau giữa user mode và kernel mode.
-- Trình bày các bước khái quát khi CPU chuyển từ chương trình người dùng vào kernel rồi quay lại.
-- Phân biệt chuyển chế độ đặc quyền với chuyển ngữ cảnh tiến trình hoặc luồng.
-- Nhận diện các thành phần tạo nên chi phí của một system call.
-- Giải thích cách buffering, batching, memory mapping và I/O bất đồng bộ có thể giảm chi phí.
-- Đo và phân tích số lượng system call cũng như thời gian thực thi trong một chương trình.
+- Explain the role of system calls in requesting services from the kernel.
+- Distinguish regular function calls, library APIs, and system calls.
+- Describe the difference between user mode and kernel mode.
+- Outline the general steps when the CPU transitions from a user program into the kernel and back.
+- Distinguish a privilege mode switch from a process or thread context switch.
+- Identify the components that make up the cost of a system call.
+- Explain how buffering, batching, memory mapping, and asynchronous I/O can reduce overhead.
+- Measure and analyze the number of system calls as well as execution time in a program.
 
-## 1. Vì sao chương trình cần system call?
+## 1. Why Do Programs Need System Calls?
 
-Một chương trình đang chạy thường ở **user mode** (chế độ người dùng). Ở chế độ này, chương trình có quyền hạn giới hạn: nó không thể tùy ý truy cập bộ nhớ của kernel, điều khiển thiết bị phần cứng hoặc thay đổi trạng thái bảo vệ của toàn hệ thống. Giới hạn đó giúp cô lập các ứng dụng và ngăn một lỗi trong chương trình thông thường trực tiếp làm hỏng toàn bộ hệ thống.
+A running program normally executes in **user mode**. In this mode, the program has restricted privileges: it cannot arbitrarily access kernel memory, control hardware devices, or alter system-wide protection state. That restriction isolates applications and prevents a bug in an ordinary program from directly corrupting the entire system.
 
-Nhưng ứng dụng vẫn cần sử dụng tài nguyên do hệ điều hành quản lý. Ví dụ:
+Yet applications still need to use resources managed by the operating system. For example:
 
-- Đọc hoặc ghi nội dung của tệp.
-- Tạo tiến trình mới hoặc kết thúc tiến trình.
-- Cấp phát thêm vùng nhớ ảo hoặc thay đổi quyền truy cập trang nhớ.
-- Gửi hoặc nhận dữ liệu qua socket mạng.
-- Chờ sự kiện từ thiết bị hoặc một luồng khác.
-- Lấy thông tin về tiến trình, người dùng hoặc thời gian hệ thống.
+- Reading or writing the contents of a file.
+- Creating a new process or terminating a process.
+- Allocating additional virtual memory or changing memory page permissions.
+- Sending or receiving data over a network socket.
+- Waiting for an event from a device or another thread.
+- Retrieving information about processes, users, or system time.
 
-Các thao tác này cần kernel kiểm tra quyền, quản lý trạng thái dùng chung và phối hợp với phần cứng. **System call** là cơ chế để chương trình yêu cầu kernel thực hiện một dịch vụ như vậy.
+These operations require the kernel to check permissions, manage shared state, and coordinate with hardware. A **system call** is the mechanism by which a program asks the kernel to perform such a service.
 
-Ví dụ, ứng dụng không tự đọc trực tiếp các sector của ổ đĩa. Nó yêu cầu đọc một tệp qua API hệ thống; kernel kiểm tra quyền truy cập, tra cứu hệ thống tệp, phối hợp cache và driver lưu trữ rồi trả kết quả cho ứng dụng.
+For instance, an application does not read disk sectors directly. It requests to read a file through a system API; the kernel checks access permissions, looks up the file system, coordinates caches and storage drivers, and returns the result to the application.
 
-## 2. Phân biệt function call, library API và system call
+## 2. Distinguishing Function Calls, Library APIs, and System Calls
 
-Ba khái niệm này thường xuất hiện cạnh nhau nhưng nằm ở các lớp khác nhau:
+These three concepts often appear side by side but belong to different layers:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Function call | Chuyển điều khiển đến một hàm trong chương trình hoặc thư viện theo quy ước gọi hàm | Gọi `calculate_total()` |
-| Library API | Giao diện hàm do thư viện cung cấp cho lập trình viên | `printf()`, `fopen()`, `std::filesystem` |
-| System call | Giao diện có kiểm soát để yêu cầu kernel thực hiện dịch vụ | `read()`, `write()`, `openat()`, `mmap()` trên hệ POSIX/Linux |
+| Function call | Transfers control to a function within the program or a library according to the calling convention | Calling `calculate_total()` |
+| Library API | Function interface provided by a library to programmers | `printf()`, `fopen()`, `std::filesystem` |
+| System call | Controlled interface for requesting the kernel to perform a service | `read()`, `write()`, `openat()`, `mmap()` on POSIX/Linux systems |
 
-Một lời gọi hàm thông thường thường chỉ thay đổi luồng điều khiển trong user space: chương trình truyền đối số theo calling convention, nhảy đến mã hàm và nhận kết quả. Nó không nhất thiết phải chuyển CPU sang kernel mode.
+A regular function call usually only changes control flow within user space: the program passes arguments according to the calling convention, jumps to the function code, and receives a return value. It does not necessarily switch the CPU to kernel mode.
 
-Một library API có thể:
+A library API can:
 
-- Tính toán hoàn toàn trong user space.
-- Quản lý bộ đệm hoặc cấu trúc dữ liệu trong thư viện.
-- Gọi một hoặc nhiều system call.
-- Chọn giữa nhiều đường thực thi tùy trạng thái hoặc nền tảng.
+- Compute entirely in user space.
+- Manage buffers or data structures within the library.
+- Invoke one or more system calls.
+- Choose among multiple execution paths depending on state or platform.
 
-System call là ranh giới dịch vụ do kernel cung cấp. API thư viện có thể thuận tiện và ổn định hơn cho ứng dụng, trong khi system call là cơ chế thấp hơn mà thư viện sử dụng khi cần quyền của kernel.
+System calls form the service boundary exposed by the kernel. Library APIs can be more convenient and portable for applications, whereas system calls are the lower-level mechanism libraries use when kernel privileges are required.
 
-### Ví dụ: `printf()` và `write()`
+### Example: `printf()` and `write()`
 
-`printf()` là hàm thư viện chuẩn C. Nó định dạng dữ liệu, có thể chuyển số thành chuỗi, xử lý định dạng và thường ghi kết quả vào bộ đệm của `FILE*`. Khi bộ đệm cần được đẩy ra, thư viện có thể gọi system call như `write()` để chuyển byte xuống kernel.
+`printf()` is a C standard library function. It formats data, can convert numbers to strings, processes format specifiers, and typically writes output into a `FILE*` buffer. When the buffer needs to be flushed, the library may call a system call such as `write()` to pass bytes down to the kernel.
 
-`write()` trên hệ POSIX là giao diện system call được cung cấp qua wrapper của thư viện C. Nó yêu cầu kernel ghi một số byte vào file descriptor. Ngay cả khi `write()` trả về thành công, điều đó thường chỉ có nghĩa kernel đã chấp nhận một số byte; chưa chắc dữ liệu đã được ghi vật lý xuống thiết bị lưu trữ. Việc đồng bộ dữ liệu bền vững có thể cần các thao tác khác như `fsync()` tùy yêu cầu.
+`write()` on POSIX systems is a system call interface exposed via a C library wrapper. It asks the kernel to write a number of bytes to a file descriptor. Even when `write()` returns successfully, that usually only means the kernel has accepted some bytes; it does not necessarily mean the data has been physically written to the storage device. Ensuring durable persistence may require additional operations such as `fsync()` depending on requirements.
 
-Ví dụ:
+Example:
 
 ```c
 #include <stdio.h>
@@ -74,89 +74,89 @@ int main(void) {
 }
 ```
 
-Trong chương trình này, `printf()` có thể chỉ cập nhật bộ đệm user-space, còn `write()` yêu cầu kernel xử lý ngay thao tác ghi theo giao diện file descriptor. Số system call thực tế phụ thuộc buffering, trạng thái luồng, môi trường chạy và cách thư viện triển khai.
+In this program, `printf()` may only update a user-space buffer, while `write()` asks the kernel to process a write immediately via the file descriptor interface. The actual number of system calls depends on buffering, stream state, the runtime environment, and library implementation.
 
-## 3. User mode và kernel mode
+## 3. User Mode and Kernel Mode
 
-CPU hỗ trợ các mức đặc quyền để hệ thống phân chia quyền thực thi. Trên nhiều kiến trúc phổ biến, kernel chạy ở mức đặc quyền cao nhất mà hệ điều hành sử dụng, còn ứng dụng chạy ở mức hạn chế hơn. Các thuật ngữ thường gặp là:
+CPUs support privilege levels so the system can partition execution authority. On many common architectures, the kernel runs at the highest privilege level used by the OS, while applications run at a more restricted level. Common terms are:
 
-- **User mode:** chương trình ứng dụng chạy với quyền hạn hạn chế, chỉ truy cập không gian địa chỉ và tài nguyên được cấp phép.
-- **Kernel mode:** kernel chạy với quyền truy cập đặc biệt để quản lý bộ nhớ, tiến trình, thiết bị, ngắt và các tài nguyên hệ thống.
+- **User mode:** application programs run with restricted privileges, accessing only permitted address spaces and resources.
+- **Kernel mode:** the kernel runs with special privileges to manage memory, processes, devices, interrupts, and system resources.
 
-Tên và cách triển khai mức đặc quyền khác nhau theo kiến trúc CPU. Ví dụ, x86-64 có các privilege level (ring), trong đó kernel hệ điều hành thông thường chạy ở ring 0 và ứng dụng ở ring 3. ARM sử dụng các exception level. Đây là chi tiết triển khai; ý tưởng chung là ứng dụng không được tự ý thực hiện thao tác đặc quyền.
+Naming and implementation of privilege levels differ across CPU architectures. For example, x86-64 has privilege levels (rings), where a typical OS kernel runs in ring 0 and applications run in ring 3. ARM uses exception levels. These are implementation details; the general idea is that applications are not allowed to perform privileged operations on their own.
 
-Khi ứng dụng cần một dịch vụ kernel, CPU thực hiện một chuyển đổi có kiểm soát vào kernel mode. Kernel kiểm tra yêu cầu, thực hiện hoặc khởi động thao tác, rồi trả kết quả về user mode.
+When an application needs a kernel service, the CPU performs a controlled transition into kernel mode. The kernel checks the request, executes or initiates the operation, and returns the result back to user mode.
 
-### System call không phải lệnh gọi hàm thông thường
+### A System Call Is Not an Ordinary Function Call
 
-Một system call không đơn giản là `call` đến một hàm kernel ở địa chỉ bất kỳ. CPU có cơ chế chuyển quyền đặc biệt, chẳng hạn lệnh `syscall` trên x86-64 hoặc cơ chế exception/supervisor call trên các kiến trúc khác. Cơ chế này chuyển điều khiển đến điểm vào kernel đã được cấu hình, chuyển sang ngữ cảnh đặc quyền và thiết lập trạng thái cần thiết.
+A system call is not simply a `call` to a kernel function at an arbitrary address. The CPU has a special privilege-transition mechanism, such as the `syscall` instruction on x86-64 or an exception/supervisor call mechanism on other architectures. This mechanism transfers control to a preconfigured kernel entry point, switches to a privileged context, and sets up the necessary state.
 
-Ứng dụng không nên tự viết mã gọi trực tiếp địa chỉ kernel. Thay vào đó, nó gọi wrapper/API được hệ điều hành và thư viện cung cấp; wrapper tuân thủ system call ABI của nền tảng.
+Applications should not write code that directly jumps to kernel addresses. Instead, they call wrappers/APIs provided by the operating system and libraries; the wrapper conforms to the platform's system call ABI.
 
-## 4. Một system call diễn ra như thế nào?
+## 4. How Does a System Call Happen?
 
-Chi tiết khác nhau giữa hệ điều hành và kiến trúc CPU, nhưng luồng khái quát thường gồm các bước:
+Details differ across operating systems and CPU architectures, but the general flow typically includes these steps:
 
-1. **Ứng dụng gọi API:** chương trình gọi wrapper của thư viện hoặc một giao diện hệ thống.
-2. **Chuẩn bị đối số:** wrapper đặt số hiệu system call và các tham số theo ABI, thường trong thanh ghi hoặc vùng dữ liệu được quy định.
-3. **Chuyển vào kernel:** wrapper thực thi lệnh chuyển quyền như `syscall` hoặc cơ chế tương ứng.
-4. **Kernel tiếp nhận:** CPU chuyển đến điểm vào system call; kernel lưu hoặc thiết lập trạng thái cần thiết và xác định dịch vụ được yêu cầu.
-5. **Kiểm tra và xử lý:** kernel xác thực tham số, quyền truy cập, địa chỉ bộ nhớ và trạng thái tài nguyên; sau đó thực hiện thao tác hoặc đưa yêu cầu vào hàng đợi.
-6. **Trả kết quả:** kernel đặt kết quả hoặc mã lỗi theo ABI rồi chuyển CPU về user mode.
-7. **Wrapper trả về:** thư viện chuyển kết quả thành quy ước API mà chương trình sử dụng, ví dụ trả số byte hoặc báo lỗi qua `errno`.
+1. **Application calls API:** the program calls a library wrapper or a system interface.
+2. **Prepare arguments:** the wrapper places the system call number and parameters according to the ABI, usually in designated registers or memory structures.
+3. **Transition to kernel:** the wrapper executes a privilege-transition instruction such as `syscall` or an equivalent mechanism.
+4. **Kernel entry:** the CPU jumps to the system call entry point; the kernel saves or sets up necessary state and identifies the requested service.
+5. **Validate and process:** the kernel validates arguments, access permissions, memory addresses, and resource state; then it executes the operation or enqueues the request.
+6. **Return result:** the kernel places the return value or error code according to the ABI and transitions the CPU back to user mode.
+7. **Wrapper returns:** the library translates the result into the API convention used by the program, such as returning a byte count or reporting an error via `errno`.
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng (user mode)
-    participant Lib as Wrapper thư viện
-    participant CPU as Cơ chế system call
+    participant App as Application (user mode)
+    participant Lib as Library wrapper
+    participant CPU as System call mechanism
     participant Kernel as Kernel (kernel mode)
-    App->>Lib: gọi read(fd, buffer, size)
-    Lib->>Lib: đặt số hiệu và tham số theo ABI
-    Lib->>CPU: thực thi lệnh chuyển quyền
-    CPU->>Kernel: vào điểm tiếp nhận system call
-    Kernel->>Kernel: kiểm tra quyền, tham số và xử lý I/O
-    Kernel-->>CPU: kết quả hoặc mã lỗi
-    CPU-->>Lib: quay lại user mode
-    Lib-->>App: trả số byte hoặc báo lỗi
+    App->>Lib: call read(fd, buffer, size)
+    Lib->>Lib: set syscall number and args per ABI
+    Lib->>CPU: execute privilege-transition instruction
+    CPU->>Kernel: enter system call entry point
+    Kernel->>Kernel: validate permissions, args, and handle I/O
+    Kernel-->>CPU: return result or error code
+    CPU-->>Lib: return to user mode
+    Lib-->>App: return byte count or error
 ```
 
-Với thao tác I/O, kernel có thể hoàn tất ngay nếu dữ liệu đã có trong cache hoặc thiết bị sẵn sàng. Nếu phải chờ, kernel có thể đặt luồng vào trạng thái chờ và cho scheduler chạy luồng khác. Khi sự kiện hoàn tất, luồng có thể được đánh thức và tiếp tục. Vì vậy, một system call có thể chỉ mất một khoảng ngắn để vào kernel, hoặc có thể khiến ứng dụng chờ lâu do I/O.
+For I/O operations, the kernel can complete immediately if data is already in cache or the device is ready. If waiting is required, the kernel can place the thread in a waiting state and let the scheduler run another thread. Once the event completes, the thread can be woken up to resume. Thus, a system call may spend only a brief moment entering the kernel, or it may cause the application to wait a long time for I/O.
 
-## 5. Chi phí chuyển ranh giới gồm những gì?
+## 5. What Makes Up Boundary Crossing Overhead?
 
-Một system call có chi phí cao hơn một function call thông thường vì CPU và kernel phải thực hiện thêm công việc để duy trì cách ly và quản lý tài nguyên. Tuy nhiên, không có một con số cố định áp dụng cho mọi system call. Chi phí phụ thuộc CPU, kiến trúc, kernel, trạng thái cache, loại thao tác và tải hệ thống.
+A system call costs more than an ordinary function call because the CPU and kernel must perform extra work to maintain isolation and manage resources. However, there is no single fixed number that applies to every system call. Cost depends on the CPU, architecture, kernel, cache state, operation type, and system load.
 
-Các thành phần chi phí có thể gồm:
+Cost components can include:
 
-- **Chuyển quyền đặc quyền:** CPU chuyển từ user mode sang kernel mode rồi quay lại.
-- **Lưu và khôi phục trạng thái:** kernel cần bảo toàn các thanh ghi và trạng thái thực thi theo ABI và quy tắc kiến trúc.
-- **Dispatch và kiểm tra:** kernel xác định system call, kiểm tra tham số, quyền truy cập và tính hợp lệ của vùng nhớ.
-- **Tra cứu tài nguyên:** tìm file descriptor, socket, cấu trúc tiến trình hoặc đối tượng kernel liên quan.
-- **Sao chép dữ liệu:** một số thao tác cần copy dữ liệu giữa user space và kernel space.
-- **Ảnh hưởng cache và TLB:** chuyển luồng điều khiển và truy cập cấu trúc kernel có thể làm thay đổi trạng thái cache hoặc TLB.
-- **Chờ và lập lịch:** thao tác có thể phải đợi thiết bị hoặc tài nguyên; scheduler có thể chạy luồng khác trong thời gian đó.
+- **Privilege transition:** the CPU switches from user mode to kernel mode and back.
+- **Saving and restoring state:** the kernel must preserve registers and execution state per the ABI and architectural rules.
+- **Dispatch and validation:** the kernel identifies the system call and validates arguments, access permissions, and memory validity.
+- **Resource lookup:** locating the relevant file descriptor, socket, process structure, or kernel object.
+- **Data copying:** some operations require copying data between user space and kernel space.
+- **Cache and TLB effects:** switching control flow and accessing kernel structures can alter cache or TLB state.
+- **Waiting and scheduling:** the operation may have to wait for a device or resource; the scheduler may run another thread in the meantime.
 
-Không phải system call nào cũng chịu tất cả chi phí này. Ví dụ, một system call truy vấn thông tin nhỏ có thể hoàn tất nhanh; một system call đọc tệp có thể chủ yếu mất thời gian chờ thiết bị lưu trữ hoặc mạng.
+Not every system call incurs all of these costs. For example, a small query system call may finish quickly; a file read system call may spend most of its time waiting on storage or network hardware.
 
-### Chuyển mode không đồng nghĩa context switch
+### Mode Switch Is Not Context Switch
 
-Hai khái niệm này rất dễ bị nhầm:
+These two concepts are easily confused:
 
-- **Mode switch** là chuyển giữa user mode và kernel mode trong khi vẫn xử lý luồng gọi system call.
-- **Context switch** là chuyển CPU từ một luồng hoặc tiến trình đang chạy sang một luồng hoặc tiến trình khác, cần lưu và khôi phục trạng thái thực thi tương ứng.
+- **Mode switch** is transitioning between user mode and kernel mode while still handling the calling thread.
+- **Context switch** is switching the CPU from one running thread or process to another thread or process, requiring saving and restoring the respective execution states.
 
-Một system call có thể vào kernel và quay lại mà không có context switch. Context switch có thể xảy ra nếu luồng bị chặn chờ I/O, hết thời gian CPU hoặc scheduler quyết định chạy luồng khác. Ngược lại, một số context switch được kích hoạt bởi timer interrupt hoặc sự kiện khác mà không bắt nguồn từ system call của luồng đang chạy.
+A system call can enter the kernel and return without a context switch. A context switch can occur if the thread blocks waiting for I/O, exhausts its CPU slice, or the scheduler decides to run another thread. Conversely, some context switches are triggered by a timer interrupt or other event without originating from a system call by the running thread.
 
-Ví dụ, `getpid()` trên Linux thường hoàn tất nhanh trong kernel hoặc có thể được tối ưu tùy môi trường. `read()` từ một tệp đang có dữ liệu trong page cache có thể trả về mà không cần chờ thiết bị. Nhưng `read()` từ socket chưa có dữ liệu có thể làm luồng bị chặn; khi đó scheduler có thể chuyển sang luồng khác. Hai trường hợp đều gọi cùng API nhưng thời gian thực thi khác đáng kể.
+For example, `getpid()` on Linux typically finishes quickly in the kernel or may be optimized depending on the environment. `read()` from a file whose data is already in the page cache can return without waiting on a device. Yet `read()` from a socket with no data yet may block the thread; in that case, the scheduler can switch to another thread. Both cases call the same API, yet execution times differ significantly.
 
-## 6. Vì sao thư viện chuẩn có thể giảm số system call?
+## 6. Why Can the Standard Library Reduce System Calls?
 
-Thư viện chuẩn thường cung cấp tiện ích cao hơn system call và có thể giữ trạng thái trong user space để giảm số lần vào kernel.
+The standard library often provides higher-level conveniences than raw system calls and can keep state in user space to reduce kernel crossings.
 
 ### Buffering
 
-Thư viện I/O có bộ đệm có thể gom nhiều thao tác ghi nhỏ thành một lần ghi lớn hơn. Ví dụ, gọi `fputc()` nhiều lần có thể chỉ cập nhật bộ đệm `FILE*`; khi bộ đệm đầy hoặc được flush, thư viện mới gọi `write()`.
+A buffered I/O library can batch many small writes into a single larger write. For example, calling `fputc()` repeatedly may only update a `FILE*` buffer; when the buffer fills up or is flushed, the library then invokes `write()`.
 
 ```c
 #include <stdio.h>
@@ -178,56 +178,56 @@ int main(void) {
 }
 ```
 
-Trong ví dụ, 1.000 lần gọi `fputc()` không nhất thiết tạo 1.000 system call. Thư viện có thể gom các byte trong bộ đệm rồi ghi thành một hoặc vài lần. `fclose()` sẽ flush dữ liệu còn lại trước khi đóng luồng theo quy tắc thư viện.
+In this example, 1,000 calls to `fputc()` do not necessarily produce 1,000 system calls. The library can accumulate bytes in a buffer and write them in one or a few calls. `fclose()` flushes the remaining data before closing the stream according to library rules.
 
-Buffering có thể cải thiện hiệu năng nhưng cũng ảnh hưởng thời điểm dữ liệu được chuyển xuống kernel. Nếu chương trình cần hiển thị hoặc gửi dữ liệu ngay, có thể cần `fflush()` hoặc một API phù hợp. Flush xuống kernel cũng chưa đồng nghĩa dữ liệu đã bền vững trên thiết bị lưu trữ.
+Buffering can improve performance, though it also affects when data is handed down to the kernel. If a program needs output displayed or sent immediately, `fflush()` or a suitable API may be needed. Flushing to the kernel also does not mean the data is durable on the storage device.
 
 ### Batching
 
-**Batching** là gom nhiều công việc vào một lần gọi hoặc một lần trao đổi với kernel. Thay vì gọi system call cho từng phần tử, ứng dụng có thể:
+**Batching** means grouping multiple pieces of work into a single call or exchange with the kernel. Instead of making a system call per item, an application can:
 
-- Đọc hoặc ghi một khối dữ liệu lớn hơn.
-- Gom nhiều thông điệp vào một lần gửi nếu giao thức cho phép.
-- Dùng API xử lý nhiều sự kiện hoặc nhiều file descriptor trong một lần chờ.
-- Gửi nhiều yêu cầu I/O theo lô qua một giao diện hàng đợi.
+- Read or write a larger block of data.
+- Combine multiple messages into one send if the protocol allows.
+- Use APIs that handle multiple events or multiple file descriptors in a single wait.
+- Submit multiple I/O requests as a batch through a queue interface.
 
-Batching giảm số lần chuyển ranh giới trên mỗi đơn vị công việc. Tuy nhiên, lô quá lớn có thể làm tăng độ trễ của phần tử đầu tiên phải chờ đủ lô, tăng bộ nhớ đệm hoặc làm một luồng giữ tài nguyên lâu hơn. Cần chọn kích thước lô theo yêu cầu throughput và latency.
+Batching reduces boundary crossings per unit of work. However, overly large batches can increase latency for the first item waiting for a full batch, increase buffer memory usage, or keep a thread holding resources longer. Batch sizes should be chosen based on throughput and latency requirements.
 
-## 7. Một số đường thực thi không cần system call trực tiếp
+## 7. Execution Paths Without a Direct System Call
 
-Không phải mọi API có tên liên quan đến hệ điều hành đều luôn thực hiện system call.
+Not every OS-related API always makes a system call.
 
-### Hàm thư viện thuần user space
+### Pure User-Space Library Functions
 
-Các hàm như `strlen()`, `memcpy()` hoặc phép toán chuỗi thường chạy hoàn toàn trong user space. Chúng không cần kernel cấp quyền truy cập tài nguyên nên không cần chuyển ranh giới.
+Functions such as `strlen()`, `memcpy()`, or string operations typically execute completely in user space. They do not need the kernel to grant resource access, so no boundary crossing is needed.
 
-### vDSO trên Linux
+### vDSO on Linux
 
-Linux cung cấp **vDSO** (*virtual Dynamic Shared Object*) để một số thao tác hệ thống thường dùng có thể được thực hiện bằng mã chạy trong user space, sử dụng dữ liệu do kernel cập nhật. Ví dụ, một số cách đọc thời gian như `clock_gettime()` có thể được thư viện thực hiện qua vDSO mà không cần system call thực sự, tùy clock và kiến trúc.
+Linux provides **vDSO** (*virtual Dynamic Shared Object*) so that certain frequently used system operations can be executed by code running in user space using data updated by the kernel. For example, some ways of reading time like `clock_gettime()` can be served by the library via vDSO without an actual system call, depending on the clock and architecture.
 
-Điều này giúp giảm chi phí cho các thao tác được gọi thường xuyên. Tuy nhiên, ứng dụng nên dùng API chuẩn thay vì phụ thuộc trực tiếp vào chi tiết vDSO.
+This reduces overhead for frequently invoked operations. However, applications should use standard APIs rather than depending directly on vDSO internals.
 
-### Memory mapping
+### Memory Mapping
 
-`mmap()` trên hệ POSIX/Linux là system call tạo ánh xạ vùng nhớ vào không gian địa chỉ tiến trình. Sau khi ánh xạ, chương trình có thể truy cập dữ liệu qua load/store thông thường thay vì gọi `read()` cho từng đoạn nhỏ. Khi trang nhớ chưa có trong RAM, một page fault có thể khiến kernel nạp dữ liệu hoặc xử lý ánh xạ.
+`mmap()` on POSIX/Linux is a system call that creates a memory mapping in a process's address space. Once mapped, the program can access data using ordinary load/store instructions instead of calling `read()` for small chunks. When a page is not yet in RAM, a page fault can cause the kernel to load the data or handle the mapping.
 
-Memory mapping không loại bỏ mọi chi phí kernel: việc thiết lập ánh xạ vẫn cần system call, page fault vẫn có thể vào kernel, và việc ghi dữ liệu xuống lưu trữ vẫn cần cơ chế đồng bộ phù hợp nếu ứng dụng yêu cầu độ bền. Nó thay đổi cách truy cập dữ liệu và có thể giảm sao chép hoặc số lần gọi I/O, tùy workload.
+Memory mapping does not eliminate all kernel cost: setting up the mapping still requires a system call, page faults can still enter the kernel, and writing data back to storage still requires appropriate synchronization mechanisms if durability is needed. It changes how data is accessed and can reduce copying or I/O call counts depending on the workload.
 
-## 8. Blocking, non-blocking và asynchronous I/O
+## 8. Blocking, Non-Blocking, and Asynchronous I/O
 
-Một system call I/O có thể có hành vi chờ khác nhau:
+An I/O system call can exhibit different waiting behaviors:
 
-- **Blocking I/O:** luồng gọi chờ cho đến khi có dữ liệu, hoàn tất thao tác hoặc gặp lỗi.
-- **Non-blocking I/O:** system call trả về ngay nếu hiện chưa thể hoàn tất, thường báo trạng thái như `EAGAIN` hoặc `EWOULDBLOCK`; ứng dụng thử lại sau khi nhận tín hiệu sẵn sàng.
-- **Asynchronous I/O:** ứng dụng gửi yêu cầu và nhận thông báo hoàn tất sau đó, qua một giao diện bất đồng bộ.
+- **Blocking I/O:** the calling thread waits until data is available, the operation finishes, or an error occurs.
+- **Non-blocking I/O:** the system call returns immediately if it cannot complete right now, typically reporting a status such as `EAGAIN` or `EWOULDBLOCK`; the application retries after receiving a readiness signal.
+- **Asynchronous I/O:** the application submits a request and receives a completion notification later through an asynchronous interface.
 
-Non-blocking không có nghĩa thao tác tự động chạy nền. Ứng dụng vẫn phải quản lý trạng thái và chờ sự kiện phù hợp. Asynchronous I/O có thể giảm thời gian luồng ứng dụng phải chờ, nhưng cần quản lý vòng đời buffer, callback hoặc completion queue.
+Non-blocking does not mean the operation runs automatically in the background. The application must still manage state and wait for appropriate events. Asynchronous I/O can reduce the time an application thread spends waiting, but requires managing buffer lifetimes, callbacks, or completion queues.
 
-Trên Linux, `epoll` cho phép một luồng theo dõi sự kiện sẵn sàng của nhiều file descriptor; `io_uring` cung cấp giao diện hàng đợi cho một số thao tác I/O bất đồng bộ. Đây là các cơ chế cụ thể của nền tảng, trong khi khái niệm blocking/non-blocking/asynchronous có thể xuất hiện dưới hình thức khác ở hệ điều hành khác.
+On Linux, `epoll` lets a thread monitor readiness events across many file descriptors; `io_uring` provides a queue-based interface for certain asynchronous I/O operations. These are platform-specific mechanisms, while the concepts of blocking, non-blocking, and asynchronous I/O appear in other forms on other operating systems.
 
-## 9. Ví dụ: đọc tệp bằng thư viện và system call
+## 9. Example: Reading a File via Library vs. System Call
 
-Một cách đọc tệp phổ biến trong C là dùng `fread()`:
+A common way to read a file in C is using `fread()`:
 
 ```c
 #include <stdio.h>
@@ -255,9 +255,9 @@ int main(void) {
 }
 ```
 
-`fopen()` và `fread()` là API thư viện chuẩn C. Thư viện có thể dùng file descriptor bên dưới, duy trì buffer và gọi system call như `openat()` hoặc `read()` khi cần. Mỗi lần `fread()` không nhất thiết tương ứng một lần `read()`.
+`fopen()` and `fread()` are C standard library APIs. Underneath, the library can use a file descriptor, maintain a buffer, and invoke system calls such as `openat()` or `read()` as needed. Each `fread()` does not necessarily correspond one-to-one with a `read()`.
 
-Nếu dùng `read()` trực tiếp, ứng dụng làm việc với file descriptor và phải xử lý số byte thực tế trả về:
+When using `read()` directly, the application works with a file descriptor and must handle the actual number of bytes returned:
 
 ```c
 #include <fcntl.h>
@@ -287,91 +287,91 @@ int main(void) {
 }
 ```
 
-Một lần `read()` có thể trả về ít byte hơn số byte yêu cầu mà không phải lỗi, chẳng hạn khi đọc từ pipe hoặc socket. Ứng dụng cần kiểm tra giá trị trả về và tiếp tục nếu giao thức yêu cầu đọc đủ dữ liệu. Ví dụ này minh họa đường gọi thấp hơn; trong mã thực tế cần xử lý `EINTR`, lỗi tạm thời và các yêu cầu đặc thù của loại file descriptor.
+A single `read()` call can return fewer bytes than requested without being an error, such as when reading from a pipe or socket. The application needs to check the return value and continue if the protocol requires reading a complete amount of data. This example illustrates the lower-level path; real code must handle `EINTR`, transient errors, and requirements specific to the file descriptor type.
 
-## 10. Đo chi phí system call
+## 10. Measuring System Call Overhead
 
-Để tối ưu, trước tiên cần xác định chương trình thực sự gọi system call nào và gọi bao nhiêu lần. Trên Linux, có thể dùng `strace` để quan sát system call:
+To optimize, you first need to determine which system calls the program actually makes and how many times it calls them. On Linux, `strace` can be used to observe system calls:
 
 ```bash
 strace -c ./program
 ```
 
-Tùy phiên bản và môi trường, `strace -c` có thể thống kê số lần gọi và thời gian tích lũy theo loại system call. Có thể theo dõi chi tiết hơn bằng cách chỉ định nhóm hoặc tên system call:
+Depending on version and environment, `strace -c` can summarize call counts and cumulative time by system call type. You can trace in greater detail by specifying a group or list of system call names:
 
 ```bash
 strace -e trace=read,write,openat,close ./program
 ```
 
-`strace` hữu ích để tìm trường hợp gọi `write()` quá nhiều lần, mở/đóng tệp liên tục hoặc thực hiện nhiều thao tác nhỏ. Tuy nhiên, việc trace có thể làm chậm chương trình và thay đổi hành vi thời gian. Không nên dùng kết quả có tracing làm số benchmark cuối cùng nếu cần đo hiệu năng chính xác.
+`strace` is useful for spotting cases like calling `write()` too many times, repeatedly opening/closing files, or performing many tiny operations. However, tracing can slow down the program and alter timing behavior. Tracing results should not be used as final benchmark numbers when accurate performance measurement is required.
 
-Khi đo thời lượng, dùng đồng hồ đơn điệu như `clock_gettime(CLOCK_MONOTONIC, ...)` hoặc API benchmark phù hợp. Nên đo nhiều lần, so sánh cùng workload và tách thời gian system call khỏi thời gian chờ I/O nếu có thể.
+When measuring durations, use a monotonic clock such as `clock_gettime(CLOCK_MONOTONIC, ...)` or a suitable benchmark API. Measure multiple times, compare under the same workload, and separate system call overhead from I/O wait time whenever possible.
 
-### Một phép đo không đủ để kết luận
+### A Single Measurement Is Not Enough to Conclude
 
-Thời gian của một system call có thể thay đổi theo trạng thái cache, độ dài hàng đợi, tình trạng thiết bị, scheduler và tải hệ thống. Một lần `read()` lấy dữ liệu từ page cache có thể nhanh hơn nhiều so với lần đọc buộc phải truy cập thiết bị. Vì vậy, cần đo phân phối, lặp lại trong điều kiện tương đương và quan sát cả throughput lẫn latency.
+The duration of a system call can vary with cache state, queue depth, device condition, scheduler decisions, and system load. A `read()` satisfied from the page cache can be vastly faster than a read forced to access a physical device. Therefore, measure distributions, repeat under comparable conditions, and observe both throughput and latency.
 
-## 11. Cách giảm chi phí chuyển ranh giới
+## 11. Ways to Reduce Boundary Crossing Overhead
 
-Không phải lúc nào cũng cần giảm số system call. Một system call có thể là cách rõ ràng và an toàn nhất để dùng tài nguyên kernel. Khi phép đo cho thấy chi phí chuyển ranh giới đáng kể, có thể xem xét:
+Reducing system call counts is not always necessary. A system call can be the clearest and safest way to use kernel resources. When measurements show boundary crossing overhead is significant, consider:
 
-1. **Dùng thư viện buffering:** gom nhiều thao tác nhỏ vào bộ đệm user space.
-2. **Tăng kích thước khối I/O:** đọc/ghi theo khối phù hợp thay vì từng byte hoặc từng phần rất nhỏ.
-3. **Batch nhiều yêu cầu:** gửi nhiều thao tác trong một lần trao đổi với kernel khi API hỗ trợ.
-4. **Dùng memory mapping:** phù hợp khi truy cập vùng dữ liệu lớn hoặc lặp lại theo mẫu truy cập thích hợp.
-5. **Dùng I/O bất đồng bộ:** cho phép ứng dụng làm việc khác trong khi kernel hoặc thiết bị xử lý yêu cầu.
-6. **Tránh thao tác lặp không cần thiết:** tái sử dụng file descriptor, socket hoặc tài nguyên đã mở khi vòng đời ứng dụng cho phép.
-7. **Giảm dữ liệu phải copy:** cân nhắc API hỗ trợ zero-copy hoặc chia sẻ buffer khi có lợi và vẫn bảo đảm quyền sở hữu dữ liệu.
+1. **Using library buffering:** accumulating many small operations in a user-space buffer.
+2. **Increasing I/O block size:** reading/writing in appropriately sized blocks instead of single bytes or tiny chunks.
+3. **Batching requests:** submitting multiple operations in a single kernel exchange when supported by APIs.
+4. **Using memory mapping:** suitable when accessing large data regions or repeating accesses under appropriate access patterns.
+5. **Using asynchronous I/O:** allowing the application to do other work while the kernel or device processes requests.
+6. **Avoiding unnecessary repeated operations:** reusing open file descriptors, sockets, or resources when application lifetime permits.
+7. **Reducing data copies:** considering zero-copy APIs or shared buffers when beneficial while still maintaining clear data ownership.
 
-Các kỹ thuật này có đánh đổi. Buffering có thể làm dữ liệu đến nơi muộn hơn; batching có thể tăng thời gian chờ để đủ lô; memory mapping có thể phát sinh page fault; asynchronous I/O làm chương trình phức tạp hơn; zero-copy có thể yêu cầu quản lý buffer chặt chẽ. Hãy chọn dựa trên bottleneck đo được và yêu cầu đúng đắn của ứng dụng.
+These techniques carry trade-offs. Buffering can delay when data arrives; batching can increase wait time to fill a batch; memory mapping can incur page faults; asynchronous I/O complicates program structure; zero-copy may require strict buffer management. Choose based on measured bottlenecks and correctness requirements.
 
-## 12. Bảo mật và độ tin cậy tại ranh giới system call
+## 12. Security and Reliability at the System Call Boundary
 
-System call là ranh giới tin cậy giữa ứng dụng và kernel. Kernel không được giả định rằng tham số do ứng dụng cung cấp là hợp lệ.
+The system call is a trust boundary between the application and the kernel. The kernel must not assume arguments provided by the application are valid.
 
-Kernel thường cần:
+The kernel typically needs to:
 
-- Kiểm tra số hiệu system call và các giá trị tham số.
-- Kiểm tra file descriptor hoặc handle có hợp lệ và thuộc quyền truy cập của tiến trình hay không.
-- Kiểm tra địa chỉ user-space có thể đọc hoặc ghi an toàn trước khi sao chép dữ liệu.
-- Kiểm tra quyền truy cập tệp, socket, thiết bị và các tài nguyên liên quan.
-- Xử lý lỗi như địa chỉ không hợp lệ, tài nguyên hết, thao tác bị gián đoạn hoặc trạng thái thiết bị thay đổi.
+- Validate the system call number and argument values.
+- Verify that the file descriptor or handle is valid and belongs to the process's access rights.
+- Check that user-space addresses can be safely read or written before copying data.
+- Check permissions for files, sockets, devices, and related resources.
+- Handle error conditions such as invalid addresses, exhausted resources, interrupted operations, or changed device state.
 
-Ứng dụng cũng phải kiểm tra giá trị trả về. System call có thể thất bại vì nhiều lý do và thường biểu diễn lỗi bằng mã trả về hoặc quy ước như `errno`. Bỏ qua lỗi có thể khiến dữ liệu bị thiếu, file descriptor rò rỉ hoặc trạng thái ứng dụng không nhất quán.
+Applications must also check return values. System calls can fail for many reasons and usually indicate errors via return codes or conventions like `errno`. Ignoring errors can result in missing data, leaked file descriptors, or inconsistent application state.
 
-Kernel thường phải sao chép dữ liệu giữa user space và kernel space vì hai vùng có quyền truy cập và vòng đời khác nhau. Các API zero-copy hoặc shared memory có thể giảm sao chép trong một số trường hợp, nhưng cần cơ chế bảo vệ để ứng dụng không thay đổi dữ liệu vào thời điểm kernel đang sử dụng hoặc ngược lại.
+The kernel often has to copy data between user space and kernel space because the two regions have different access rights and lifetimes. Zero-copy APIs or shared memory can reduce copying in certain cases, but require protection mechanisms so the application does not modify data while the kernel is using it, or vice versa.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**Cho rằng mọi lời gọi hàm thư viện đều là system call.** Nhiều hàm chỉ chạy trong user space. Một API thư viện có thể gọi system call, nhưng không phải mọi lần gọi API đều cần vào kernel.
+**Assuming every library function call is a system call.** Many functions run solely in user space. A library API may invoke system calls, but not every API call needs to enter the kernel.
 
-**Cho rằng một system call luôn gây context switch.** System call thường gây mode switch; context switch chỉ xảy ra nếu scheduler chuyển sang luồng khác, chẳng hạn luồng gọi bị chặn hoặc mất quyền chạy.
+**Assuming a system call always causes a context switch.** A system call usually causes a mode switch; a context switch only occurs if the scheduler switches to another thread, such as when the calling thread blocks or loses its turn to run.
 
-**Cho rằng kernel mode đồng nghĩa CPU luôn chạy kernel trong thời gian dài.** Một thao tác system call có thể rất ngắn; thời gian dài có thể đến từ I/O, hàng đợi hoặc chờ tài nguyên.
+**Assuming kernel mode means the CPU spends a long time executing kernel code.** A system call operation can be very brief; long delays may come from I/O, queues, or waiting for resources.
 
-**Cho rằng `write()` thành công nghĩa là dữ liệu đã nằm an toàn trên đĩa.** `write()` thường chỉ báo kernel đã chấp nhận số byte. Độ bền dữ liệu cần cơ chế đồng bộ phù hợp với hệ thống tệp và thiết bị.
+**Assuming `write()` succeeding means data is safely on disk.** `write()` usually only indicates the kernel accepted the bytes. Data durability requires synchronization mechanisms suited to the file system and device.
 
-**Cho rằng buffering luôn làm chương trình tốt hơn.** Buffering giảm số lần gọi nhỏ nhưng có thể làm tăng độ trễ trước khi dữ liệu được đẩy đi hoặc làm tăng bộ nhớ sử dụng.
+**Assuming buffering always makes a program better.** Buffering reduces small calls but can increase latency before data is pushed out or increase memory usage.
 
-**Cho rằng memory mapping không có chi phí kernel.** Thiết lập mapping cần system call; truy cập trang chưa có trong RAM có thể gây page fault và cần kernel xử lý.
+**Assuming memory mapping has zero kernel cost.** Setting up a mapping requires a system call; accessing a page not in RAM can trigger a page fault that the kernel must handle.
 
-**Cho rằng asynchronous I/O loại bỏ mọi chi phí.** Nó thay đổi cách chờ và quản lý hoàn tất; ứng dụng vẫn chịu chi phí thiết lập, đồng bộ, quản lý buffer và xử lý sự kiện.
+**Assuming asynchronous I/O eliminates all overhead.** It changes how waiting and completion are managed; the application still pays the cost of setup, synchronization, buffer management, and event handling.
 
-## 14. Quy trình phân tích một đường gọi hệ thống
+## 14. Process for Analyzing a System Call Path
 
-Khi muốn hiểu hoặc tối ưu một thao tác của chương trình, hãy lần theo các câu hỏi:
+When seeking to understand or optimize a program operation, trace these questions:
 
-1. **Ứng dụng gọi API nào?** Xác định hàm trong mã nguồn và thư viện cung cấp nó.
-2. **API có cần kernel không?** Kiểm tra tài liệu hoặc quan sát system call thực tế bằng công cụ tracing.
-3. **Có bao nhiêu lần vào kernel?** Một API có thể gọi nhiều system call hoặc không gọi lần nào tùy trạng thái.
-4. **Luồng có bị chặn không?** Phân biệt thời gian chuyển mode với thời gian chờ I/O và context switch.
-5. **Dữ liệu được copy bao nhiêu lần?** Xác định buffer nằm ở user space, kernel space hay vùng được chia sẻ.
-6. **Có thể gom thao tác không?** Xem xét buffering, batching, memory mapping hoặc asynchronous I/O.
-7. **Đã đo trong điều kiện đại diện chưa?** Đo lặp lại với workload tương đương, dùng đồng hồ đơn điệu và quan sát cả throughput lẫn latency.
-8. **Các lỗi có được xử lý không?** Kiểm tra số byte thực tế, mã lỗi, thao tác bị gián đoạn và vòng đời tài nguyên.
+1. **Which API does the application call?** Identify the function in source code and the library providing it.
+2. **Does the API need the kernel?** Check documentation or observe actual system calls using a tracing tool.
+3. **How many times does it enter the kernel?** An API might invoke multiple system calls or none at all depending on state.
+4. **Does the thread block?** Separate mode-switch overhead from I/O wait time and context switches.
+5. **How many times is data copied?** Determine whether buffers live in user space, kernel space, or shared regions.
+6. **Can operations be consolidated?** Consider buffering, batching, memory mapping, or asynchronous I/O.
+7. **Was it measured under representative conditions?** Repeat measurements with comparable workloads, use a monotonic clock, and inspect both throughput and latency.
+8. **Are errors handled?** Check actual byte counts, error codes, interrupted calls, and resource lifetimes.
 
-Phân tích từ API đến system call rồi đến hành vi kernel giúp tìm đúng nơi phát sinh chi phí. Đôi khi vấn đề nằm ở số lần chuyển ranh giới; đôi khi nó nằm ở thiết bị chậm, hàng đợi hoặc cách ứng dụng xử lý dữ liệu.
+Tracing from the API to the system call and then to kernel behavior helps locate where cost actually arises. Sometimes the issue lies in too many boundary crossings; other times it lies in slow devices, queues, or how the application processes data.
 
-## Ghi nhớ
+## Key Takeaways
 
-System call là giao diện có kiểm soát để ứng dụng yêu cầu kernel thực hiện dịch vụ đặc quyền. Function call và library API có thể chạy hoàn toàn trong user space hoặc gọi một hay nhiều system call. Khi system call xảy ra, CPU chuyển từ user mode sang kernel mode rồi quay lại; mode switch không đồng nghĩa với context switch. Chi phí có thể đến từ chuyển quyền, kiểm tra tham số, tra cứu tài nguyên, sao chép dữ liệu, ảnh hưởng cache và việc chờ I/O. Thư viện buffering, batching, memory mapping và asynchronous I/O có thể giảm một số chi phí nhưng đều có đánh đổi. Hãy quan sát system call thực tế, đo trong điều kiện đại diện và tối ưu theo bottleneck đã xác định.
+A system call is a controlled interface for applications to request privileged services from the kernel. Function calls and library APIs may execute completely in user space or invoke one or more system calls. When a system call occurs, the CPU switches from user mode to kernel mode and back; a mode switch is not synonymous with a context switch. Overhead can stem from privilege transitions, argument checks, resource lookups, data copying, cache effects, and I/O waits. Library buffering, batching, memory mapping, and asynchronous I/O can reduce certain costs, each with trade-offs. Observe actual system calls, measure under representative conditions, and optimize based on confirmed bottlenecks.

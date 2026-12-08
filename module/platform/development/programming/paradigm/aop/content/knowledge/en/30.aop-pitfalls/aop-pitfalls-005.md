@@ -1,48 +1,48 @@
-# Lưu trạng thái yêu cầu trong aspect dùng chung: sai lầm thường gặp trong AOP
+# Storing Request State in a Shared Aspect: A Common Pitfall in AOP
 
-## 1. Bài toán: một aspect được nhiều yêu cầu sử dụng
+## 1. Problem: one aspect used by multiple requests
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), **aspect** tập trung những hành vi áp dụng xuyên suốt nhiều vị trí trong chương trình, như ghi nhật ký, đo thời gian, tracing, kiểm tra điều kiện hoặc kiểm soát tài nguyên. **Pointcut** chọn các **join point**; **advice** là phần mã bổ sung được thực hiện tại các vị trí đó. Với **around advice**, mã có thể thực hiện việc chuẩn bị, gọi tiếp hành vi gốc, quan sát kết quả rồi dọn dẹp.
+In Aspect-Oriented Programming (AOP), an **aspect** centralizes behaviors applied across many places in a program, such as logging, timing, tracing, condition checks, or resource control. A **pointcut** selects **join points**; **advice** is the extra code executed at those points. With **around advice**, code can perform setup, continue to the original behavior, observe the outcome, and clean up.
 
-Một sai lầm nguy hiểm là đưa **trạng thái riêng của từng yêu cầu (request/invocation state)** vào một trường (field) của **aspect instance dùng chung**, chẳng hạn:
+A dangerous mistake is placing **per-request / per-invocation state** into a field of a **shared aspect instance**, such as:
 
-- ID yêu cầu, ID truy vết hoặc người dùng hiện tại.
-- Thời điểm bắt đầu xử lý để đo latency.
-- Tham số, kết quả, ngoại lệ hoặc thông tin phân quyền của lần gọi.
-- Cờ đánh dấu đang ghi log, đang mở transaction hoặc đang thực hiện advice.
-- Danh sách resource, buffer, span hoặc object dùng để theo dõi một yêu cầu.
+- Request ID, trace ID, or current user.
+- Processing start timestamp to measure latency.
+- Arguments, return value, exception, or authorization info for the call.
+- Flags indicating whether logging is active, a transaction is open, or advice is running.
+- Lists of resources, buffers, spans, or objects tracking a single request.
 
-Khi nhiều thread hoặc nhiều tác vụ đồng thời đi qua cùng một aspect instance, các trường có thể bị **ghi đè, đọc nhầm, phát sinh data race hoặc giữ object lâu hơn vòng đời yêu cầu**.
+When multiple threads or concurrent tasks pass through the same aspect instance, those fields can be **overwritten, misread, suffer data races, or retain objects beyond the request's lifetime**.
 
-**Điểm cần xác định ngay:** AOP không quy định mọi aspect đều có duy nhất một instance. Mô hình khởi tạo có thể theo toàn ứng dụng, theo đối tượng đích, theo từng lần gọi, theo cấu hình weaving hoặc theo cơ chế khác. Sai lầm ở đây xuất hiện **khi trạng thái của từng lần gọi bị đặt vào một instance thực sự được chia sẻ bởi nhiều lần gọi**. Hãy kiểm tra vòng đời aspect trong công nghệ sử dụng, thay vì mặc định “aspect luôn singleton”.
+**Clarify right away:** AOP does not mandate that every aspect has only a single instance. Instantiation models can be application-wide, per target object, per invocation, per weaving configuration, or another mechanism. This pitfall occurs **when per-invocation state is stored on an instance that is actually shared across multiple calls**. Check the aspect lifecycle in your technology instead of assuming "aspects are always singletons."
 
-### Mục tiêu sau bài học
+### Lesson goals
 
-Bạn sẽ biết cách phân biệt **cấu hình có thể chia sẻ** và **dữ liệu chỉ thuộc một lần gọi**; giải thích vì sao `volatile`, `synchronized` và các collection concurrent không tự giải quyết nhầm lẫn ownership; lựa chọn biến cục bộ, context theo phạm vi thực thi, `ThreadLocal` hoặc cơ chế truyền context tường minh; và viết kiểm thử đồng thời phát hiện lỗi rò rỉ dữ liệu giữa các yêu cầu.
+You will learn how to distinguish **shareable configuration** from **per-invocation data**; explain why `volatile`, `synchronized`, and concurrent collections do not automatically fix ownership mistakes; choose between local variables, execution-scoped context, `ThreadLocal`, or explicit context passing; and write concurrency tests that catch cross-request data leaks.
 
-## 2. Trạng thái chia sẻ khác trạng thái theo yêu cầu như thế nào?
+## 2. How does shared state differ from per-request state?
 
-Một instance aspect có thể được tái sử dụng hợp lệ. Vấn đề không nằm ở việc tái sử dụng aspect, mà ở **loại dữ liệu được gắn với vòng đời của nó**.
+An aspect instance can legitimately be reused. The problem is not reusing the aspect, but **which data kind is bound to its lifecycle**.
 
-| Loại dữ liệu | Ví dụ | Vòng đời hợp lý |
+| Data kind | Examples | Appropriate lifecycle |
 | --- | --- | --- |
-| Cấu hình không đổi | Tên thao tác, quy tắc pointcut, ngưỡng cấu hình, danh sách trường an toàn | Có thể lưu tại instance dùng chung nếu bất biến hoặc đồng bộ đúng |
-| Bộ đếm tổng hợp | Số lần advice chạy, tổng số lỗi | Có thể chia sẻ qua cấu trúc concurrent/atomic, không chứa danh tính một request |
-| Trạng thái một invocation | `startNanos`, `requestId`, tham số, kết quả, exception | Thuộc duy nhất một lần chạy advice |
-| Context theo luồng | Correlation context, cờ chống đệ quy khi chạy đồng bộ | Chỉ dùng nếu thread ownership và cleanup được bảo đảm |
-| Context đi qua nhiều thread | Trace context, deadline, thông tin tác vụ | Cần truyền tường minh hoặc abstraction có scope phù hợp |
-| Tài nguyên theo yêu cầu | File tạm, span, buffer, permit, kết nối do advice mượn | Phải có owner và đường kết thúc rõ ràng |
+| Constant configuration | Operation name, pointcut rules, threshold settings, safe field allowlist | Can live on a shared instance if immutable or properly synchronized |
+| Aggregate counters | Total advice invocations, total error count | Can be shared via concurrent/atomic structures, holding no single request's identity |
+| Per-invocation state | `startNanos`, `requestId`, arguments, result, exception | Belongs strictly to one advice execution |
+| Thread-scoped context | Correlation context, recursion guard flag in synchronous execution | Use only when thread ownership and cleanup are guaranteed |
+| Cross-thread context | Trace context, deadline, task metadata | Requires explicit propagation or an appropriately scoped abstraction |
+| Per-request resources | Temp files, spans, buffers, permits, connections borrowed by advice | Must have an explicit owner and completion path |
 
-Một trường `final` chứa cấu hình bất biến thường an toàn để đọc từ nhiều thread. Nhưng `final` trên một tham chiếu trỏ đến `HashMap` có thể thay đổi **không làm map bất biến hoặc thread-safe**. Tương tự, dùng `ConcurrentHashMap` đúng cách có thể bảo vệ thao tác cấu trúc của map, nhưng nếu dùng map để lưu vô hạn mọi request thì vẫn có nguy cơ rò rỉ bộ nhớ và lẫn thông tin.
+A `final` field holding immutable configuration is generally safe to read from multiple threads. However, `final` on a reference pointing to a mutable `HashMap` **does not make the map immutable or thread-safe**. Likewise, properly using `ConcurrentHashMap` protects the map's structural operations, yet using a map to store every request unboundedly still risks memory leaks and data mixing.
 
-## 3. Ví dụ sai: đưa request ID vào trường của aspect
+## 3. Broken example: putting request ID in an aspect field
 
-Đây là mã giả minh họa một around advice trong aspect dùng chung; `proceed()` đại diện cho lời gọi tiếp tục đến logic gốc theo API AOP tương ứng:
+Below is pseudocode illustrating around advice in a shared aspect; `proceed()` represents continuing to the original logic in the corresponding AOP API:
 
 ```java
-// Minh họa sai, không phải chương trình Java độc lập.
+// Broken illustration, not a standalone Java program.
 final class SharedRequestAdvice {
-    private String currentRequestId;  // Trường thuộc instance dùng chung.
+    private String currentRequestId;  // Field on a shared instance.
 
     Object around(String requestId) throws Throwable {
         currentRequestId = requestId;
@@ -53,45 +53,45 @@ final class SharedRequestAdvice {
 }
 ```
 
-Giả sử hai yêu cầu A và B cùng đi vào một instance:
+Suppose two requests A and B enter the same instance:
 
 ```text
-Thời điểm    Thread A                         Thread B
+Time         Thread A                         Thread B
 ----------------------------------------------------------------------
 t1           currentRequestId = "A"
 t2                                            currentRequestId = "B"
-t3           proceed() hoàn tất
-t4           recordAudit("B", resultOfA)       ← Sai yêu cầu!
+t3           proceed() completes
+t4           recordAudit("B", resultOfA)       ← Wrong request!
 t5                                            recordAudit("B", resultOfB)
 ```
 
-Lỗi không yêu cầu JVM “hỏng bộ nhớ”. Nó phát sinh do hai lời gọi hợp lệ cùng dùng một vị trí lưu dữ liệu không phù hợp vòng đời. Kết quả có thể là log của A mang correlation ID của B, metric ghi nhầm tenant hoặc phản hồi của một người dùng bị liên kết với thông tin người dùng khác.
+The bug does not require the JVM to "corrupt memory." It arises because two valid calls share one storage slot with the wrong lifetime. As a result, A's log carries B's correlation ID, metrics record the wrong tenant, or one user's response gets linked to another user's info.
 
-Nếu `currentRequestId` là trường thường, còn có thêm vấn đề về **data race và khả năng nhìn thấy dữ liệu** theo Java Memory Model. Nhưng ngay cả khi thay bằng:
+If `currentRequestId` is a plain field, there are also **data race and visibility** issues under the Java Memory Model. Yet even if replaced with:
 
 ```java
-// Vẫn sai về ownership nếu state thuộc từng lời gọi.
+// Still wrong on ownership if state belongs to each call.
 private volatile String currentRequestId;
 ```
 
-thì mỗi lần gọi vẫn ghi chung một ô trạng thái. `volatile` giúp thiết lập một số bảo đảm visibility/happens-before cho hoạt động đọc/ghi, **không tạo một biến request ID riêng cho từng lời gọi**.
+each call still writes to one shared state slot. `volatile` establishes certain visibility/happens-before guarantees for reads/writes; **it does not create a separate request ID variable per call**.
 
-Tương tự, thay trường bằng `AtomicReference<String>` chỉ làm cập nhật tham chiếu trở thành atomic; nó không bảo đảm lời gọi A luôn đọc ID của A nếu B cập nhật xen giữa.
+Similarly, replacing the field with `AtomicReference<String>` only makes reference updates atomic; it does not ensure call A still reads A's ID if B updates in between.
 
-## 4. Phân loại hậu quả
+## 4. Classifying consequences
 
-### 4.1. Dữ liệu sai hoặc rò rỉ giữa các yêu cầu
+### 4.1. Corrupted or leaked data across requests
 
-Trường chia sẻ lưu `requestId`, danh tính người dùng hoặc metadata phân quyền có thể gây cross-request contamination. Nguy cơ nghiêm trọng hơn khi advice dựa trên trường này để **ra quyết định**, ví dụ chọn tenant, kiểm tra giới hạn truy cập hoặc tìm dữ liệu của người dùng.
+A shared field holding `requestId`, user identity, or authorization metadata can cause cross-request contamination. The risk is even more severe when advice relies on this field to **make decisions**, such as selecting a tenant, checking access limits, or looking up a user's data.
 
-Đây vừa là lỗi đồng thời vừa là lỗi bảo mật và tính đúng đắn. Không nên xem đây đơn thuần là “log hơi sai”.
+This is simultaneously a concurrency bug, a security bug, and a correctness bug. Never dismiss it merely as "slightly wrong logs."
 
-### 4.2. Đo latency sai
+### 4.2. Wrong latency measurements
 
-Ví dụ:
+Example:
 
 ```java
-// Minh họa sai, không phải chương trình độc lập.
+// Broken illustration, not a standalone Java program.
 private long startNanos;
 
 Object around() throws Throwable {
@@ -105,30 +105,30 @@ Object around() throws Throwable {
 }
 ```
 
-Nếu A ghi thời điểm bắt đầu rồi B ghi đè `startNanos` trước khi A tính thời lượng, số đo của A sẽ sai. Thay `long` bằng một kiểu atomic hoặc `volatile` vẫn không sửa việc **dùng chung biến cho hai invocation khác nhau**.
+If A records the start time and B overwrites `startNanos` before A computes duration, A's measurement is wrong. Changing `long` to an atomic type or `volatile` still does not fix **sharing one variable across two distinct invocations**.
 
-### 4.3. Trạng thái trước và sau không còn khớp nhau
+### 4.3. Before and after state no longer match
 
-Một aspect có thể giữ `arguments` lúc vào phương thức để so sánh với `result` lúc thoát. Nếu giữ các giá trị này trong field dùng chung, advice sau có thể ghép tham số của request B với kết quả request A. Với logic quản lý resource, nhầm resource giữa hai lần gọi còn có thể dẫn tới đóng sai handle hoặc giải phóng nhầm permit.
+An aspect might capture `arguments` on method entry to compare with `result` on exit. Keeping these in shared fields lets subsequent advice pair request B's arguments with request A's result. In resource-management logic, mixing up resources across two calls can also close the wrong handle or release the wrong permit.
 
-### 4.4. Rò rỉ bộ nhớ
+### 4.4. Memory leaks
 
-Nếu aspect giữ reference đến `request`, `response`, `args`, exception hoặc context sau khi lời gọi xong, object graph có thể tiếp tục reachable qua aspect instance lâu sống. Vì vậy GC chưa thể thu gom dù request đã kết thúc.
+If an aspect retains references to `request`, `response`, `args`, exceptions, or contexts after the call ends, the object graph can stay reachable via the long-lived aspect instance. Consequently, GC cannot reclaim it even after the request finishes.
 
-Một biến field duy nhất thường chỉ giữ *một* đồ thị object tại một thời điểm, nhưng vẫn có thể giữ đồ thị đó quá lâu. Một `Map<requestId, Context>` hoặc danh sách được tích lũy không giới hạn thì còn có thể tăng bộ nhớ tỷ lệ với số lần gọi.
+A single field typically retains *one* object graph at a time, yet can still retain that graph far too long. An unbounded `Map<requestId, Context>` or accumulating list can even grow memory linearly with call count.
 
-### 4.5. Deadlock và suy giảm hiệu năng khi sửa sai bằng khóa quá rộng
+### 4.5. Deadlocks and performance degradation from fixing with overly broad locks
 
-Một phản ứng phổ biến là thêm `synchronized` cho toàn bộ around advice. Cách này có thể làm hai request không ghi đè lên nhau tại thời điểm đó, **nhưng lại tuần tự hóa mọi lời gọi dùng chung lock**. Nếu `proceed()` chứa I/O, gọi dịch vụ từ xa hoặc chờ tác vụ khác, contention và độ trễ có thể tăng mạnh; còn có nguy cơ deadlock khi luồng gọi lồng nhau giữ các khóa khác.
+A common reaction is adding `synchronized` around the entire around advice. That stops two requests from overwriting each other at that point, **but serializes all calls sharing the lock**. If `proceed()` performs I/O, remote calls, or waits on other work, contention and latency can spike; there is also deadlock risk if nested calls hold other locks.
 
-Giải pháp đúng thường là **không chia sẻ state của invocation**, thay vì khóa toàn bộ quá trình xử lý chỉ để bảo vệ một biến đáng lẽ là biến cục bộ.
+The right fix is usually **not sharing invocation state**, rather than locking the entire processing flow just to guard a variable that should have been local.
 
-## 5. Cách sửa ưu tiên: biến cục bộ trong around advice
+## 5. Preferred fix: local variables inside around advice
 
-Với lời gọi đồng bộ, biến cục bộ thường là lựa chọn đơn giản và rõ ràng nhất:
+For synchronous calls, local variables are usually the simplest and clearest choice:
 
 ```java
-// Mã giả, phụ thuộc cơ chế proceed của hệ thống AOP.
+// Pseudocode, depends on the AOP system's proceed mechanism.
 Object around(String requestId) throws Throwable {
     long startNanos = System.nanoTime();
     String correlationId = requestId;
@@ -146,29 +146,29 @@ Object around(String requestId) throws Throwable {
 }
 ```
 
-Mỗi invocation có một bộ local variables riêng, kể cả khi nhiều invocation chạy song song trên cùng một instance aspect. Không có field mutable cần tranh chấp cho `correlationId` hay `startNanos`.
+Each invocation has its own set of local variables, even when many invocations run concurrently on the same aspect instance. There are no mutable fields to contend over for `correlationId` or `startNanos`.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-1. Một **reference cục bộ** vẫn có thể trỏ vào một object mutable được các thread khác chia sẻ. Local variable không tự làm object trở nên thread-safe; nó chỉ tách vị trí lưu tham chiếu theo invocation.
-2. `requestId` phải lấy từ nguồn đáng tin và được kiểm tra phù hợp; không mặc định có thể đưa mọi ID/người dùng vào log.
-3. Nếu telemetry có thể lỗi, cần chính sách bảo đảm sự cố logging không vô tình che ngoại lệ nghiệp vụ. Một `finally` chứa lệnh ném lỗi vẫn có thể thay thế kết quả/ngoại lệ ban đầu.
-4. Nếu `proceed()` trả về một tác vụ bất đồng bộ, thời điểm **trả đối tượng đại diện cho kết quả** không nhất thiết là thời điểm **công việc hoàn tất**. Để đo thời lượng tác vụ, phải gắn cleanup với lifecycle của tác vụ đó.
+1. A **local reference** can still point to a mutable object shared by other threads. Local variables do not magically make objects thread-safe; they only isolate the reference slot per invocation.
+2. `requestId` must come from a trusted source and be validated appropriately; never assume every ID/user can be logged blindly.
+3. If telemetry can fail, have a policy ensuring logging failures do not accidentally mask business exceptions. A `finally` containing a throwing statement can still replace the original result or exception.
+4. If `proceed()` returns an asynchronous task, when **the result handle is returned** is not necessarily when **the work completes**. To measure task duration, attach cleanup to that task's lifecycle.
 
-Biến local phù hợp khi tất cả logic cần context nằm trong một dynamic call scope. Nếu nhiều method cần đọc cùng context mà không thể truyền qua tham số, cân nhắc công cụ truyền context có scope rõ ràng.
+Local variables fit when all logic needing the context resides within one dynamic call scope. If multiple methods need the same context without passing parameters everywhere, consider a context-propagation tool with an explicit scope.
 
-## 6. Ví dụ chạy được: tái hiện ghi đè state giữa hai request
+## 6. Runnable example: reproducing state overwrites between two requests
 
-Mô phỏng dưới đây dùng `java.lang.reflect.Proxy` để đặt một lớp advice trước một interface nghiệp vụ. Đây là **một minh họa của runtime interception**, không phải định nghĩa đầy đủ về pointcut hoặc weaving trong mọi hệ thống AOP.
+The simulation below uses `java.lang.reflect.Proxy` to put an advice layer in front of a business interface. This is an **illustration of runtime interception**, not a complete definition of pointcuts or weaving across all AOP systems.
 
-Chương trình sử dụng `CountDownLatch` để chủ động sắp xếp hai lời gọi:
+The program uses `CountDownLatch` to deterministically interleave two calls:
 
-- A ghi `currentRequestId = "A"` rồi tạm chờ.
-- B ghi `currentRequestId = "B"` sau khi A đã ghi.
-- A và B cùng đọc field. Cả hai thấy `"B"` mặc dù A thuộc request khác.
-- Bản sửa lưu ID của từng invocation vào **biến cục bộ**.
+- A writes `currentRequestId = "A"` and pauses.
+- B writes `currentRequestId = "B"` after A has written.
+- A and B both read the field. Both see `"B"` even though A belongs to a different request.
+- The fixed version stores each invocation's ID in a **local variable**.
 
-Tạo tệp `SharedAspectStateDemo.java`:
+Create file `SharedAspectStateDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -196,7 +196,7 @@ public class SharedAspectStateDemo {
         }
     }
 
-    // Sai: trạng thái invocation được giữ trong cùng một instance advice.
+    // Wrong: invocation state is held on a single advice instance.
     static final class UnsafeAdvice implements InvocationHandler {
         private final Operation target;
         private volatile String currentRequestId;
@@ -227,13 +227,13 @@ public class SharedAspectStateDemo {
                 throw new IllegalArgumentException("Unknown demo request");
             }
 
-            // A đọc "B": field đã bị B ghi đè trong khi A đang chờ.
+            // A reads "B": field was overwritten by B while A was waiting.
             observed.put(requestId, currentRequestId);
             return callOriginal(target, method, args);
         }
     }
 
-    // Đúng: mỗi invocation dùng tham chiếu requestId cục bộ của mình.
+    // Right: each invocation uses its own local requestId reference.
     static final class SafeAdvice implements InvocationHandler {
         private final Operation target;
         final Map<String, String> observed = new ConcurrentHashMap<>();
@@ -247,7 +247,7 @@ public class SharedAspectStateDemo {
                 throws Throwable {
             String requestId = (String) args[0];
 
-            // Mỗi lần gọi có requestId riêng, không ghi vào field chia sẻ.
+            // Each call has its own requestId, writing to no shared field.
             observed.put(requestId, requestId);
             return callOriginal(target, method, args);
         }
@@ -312,14 +312,14 @@ public class SharedAspectStateDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac SharedAspectStateDemo.java
 java SharedAspectStateDemo
 ```
 
-Kết quả mong đợi khi chương trình chạy bình thường:
+Expected output on a normal run:
 
 ```text
 unsafe A observed=B
@@ -329,29 +329,29 @@ safe B observed=B
 business results=ok:A,ok:B
 ```
 
-**Vì sao kết quả có tính xác định?** `aStored` buộc B chờ A lưu `"A"`; `bStored` buộc A chờ B lưu `"B"` trước khi A đọc. Sau đó cả hai đọc trường `volatile` đã được B cập nhật. Đây là tình huống có điều phối rõ ràng, không dựa vào việc “chạy nhiều lần may ra gặp race”. Hai request vẫn trả đúng kết quả nghiệp vụ, nhưng bản ghi quan sát của A đã sai; đây chính là kiểu lỗi có thể ẩn rất lâu trong hệ thống thật.
+**Why is the output deterministic?** `aStored` forces B to wait for A to store `"A"`; `bStored` forces A to wait for B to store `"B"` before A reads. Both then read the `volatile` field updated by B. This is an explicitly coordinated interleaving, not relying on "running many times hoping to hit a race." Both requests still return the right business results, yet A's recorded observation is already wrong; this is precisely the kind of bug that can stay hidden for a long time in real systems.
 
-Map `observed` trong demo được dùng như **bộ sưu tập kết quả kiểm thử**, có hai key cố định. Nó không phải lời khuyên lưu mọi request vĩnh viễn trong map của aspect thật: với request ID liên tục mới, map không có eviction có thể tăng không giới hạn.
+The `observed` map in the demo serves as a **test-result collector** with two fixed keys. It is not a recommendation to store every request forever in a real aspect's map: with continuously new request IDs, an un-evicted map can grow without bound.
 
-**Giới hạn của ví dụ:** `Proxy` chỉ áp dụng cho lời gọi đi qua proxy interface này; một hệ thống weave trực tiếp vào bytecode có thể có các join point khác. Quy tắc tránh state dùng chung vẫn đúng bất kể loại interception nếu instance advice được tái sử dụng. Các timeout 5 giây là guard cho demo, không phải bảo đảm hiệu năng ở mọi môi trường.
+**Limitations of the example:** `Proxy` applies only to calls passing through this proxy interface; a system weaving directly into bytecode may have different join points. The rule against shared request state holds regardless of interception kind whenever an advice instance is reused. The 5-second timeouts are demo guards, not performance guarantees in every environment.
 
-## 7. Vì sao khóa, volatile và atomic không thay thế được scope?
+## 7. Why do locks, `volatile`, and atomics not replace scope?
 
-Bốn kỹ thuật thường bị nhầm lẫn:
+Four frequently confused techniques:
 
-| Cách xử lý | Nó bảo đảm điều gì? | Tại sao chưa đủ cho request state? |
+| Approach | What does it guarantee? | Why is it insufficient for request state? |
 | --- | --- | --- |
-| `volatile` | Visibility và quy tắc ordering nhất định cho đọc/ghi biến | A vẫn có thể thấy giá trị B vừa ghi |
-| `AtomicReference` | Thao tác atomic trên **một** tham chiếu dùng chung | Tham chiếu vẫn thuộc một chỗ lưu cho nhiều request |
-| `synchronized` hoặc lock | Bảo vệ critical section theo cùng cơ chế khóa | Muốn A giữ ID của A qua toàn bộ `proceed()` có thể phải khóa cả nghiệp vụ, gây contention và deadlock |
-| Concurrent collection | An toàn ở các thao tác được công cụ bảo đảm trên cấu trúc dữ liệu | Không tự đặt hạn dùng, ownership, quan hệ giữa record và invocation |
+| `volatile` | Visibility and certain ordering rules for reads/writes of a variable | A can still see the value B just wrote |
+| `AtomicReference` | Atomic operations on **one** shared reference | The reference still belongs to one slot shared across many requests |
+| `synchronized` or lock | Guards a critical section under the same lock mechanism | Keeping A's ID across all of `proceed()` may require locking the whole business call, causing contention and deadlock |
+| Concurrent collection | Safety for tool-guaranteed operations on the data structure | Does not automatically enforce expiration, ownership, or record-to-invocation association |
 
-Một lock bao quanh chỉ lệnh ghi `currentRequestId` không bảo đảm A đọc được ID A sau khi B cập nhật. Muốn dùng cấu trúc dùng chung một cách đúng đắn cần **định danh chính xác mỗi invocation, quản lý vòng đời và chỉ giữ dữ liệu cần thiết**; nhưng với một ID chỉ được dùng tại entry/exit, local variable ngắn gọn hơn nhiều.
+A lock wrapping only the write to `currentRequestId` does not guarantee A reads A's ID after B updates it. Using a shared structure properly requires **precisely identifying each invocation, managing lifecycle, and retaining only needed data**; yet for an ID used only at entry/exit, a local variable is far simpler.
 
-Khi có trạng thái tổng hợp thực sự được phép chia sẻ (ví dụ tổng số lần advice chạy), các bộ đếm atomic hoặc loại concurrent phù hợp là hợp lý:
+When aggregate state is genuinely allowed to be shared (such as total advice executions), atomic counters or suitable concurrent types are appropriate:
 
 ```java
-// Minh họa: đây là aggregate metric, không phải state một request.
+// Illustration: this is an aggregate metric, not per-request state.
 private final java.util.concurrent.atomic.LongAdder callCount =
         new java.util.concurrent.atomic.LongAdder();
 
@@ -360,30 +360,30 @@ void beforeInvocation() {
 }
 ```
 
-`LongAdder` phù hợp cho bộ đếm cộng dồn trong nhiều kịch bản cạnh tranh; khi đọc `sum()` đồng thời với cập nhật, kết quả là snapshot không nhất thiết atomic so với tất cả cập nhật đang diễn ra. Nó không thích hợp để lưu correlation ID hay identity của request.
+`LongAdder` fits cumulative counters under high contention; reading `sum()` concurrently with updates produces a snapshot that is not necessarily atomic relative to all concurrent updates. It is unsuitable for storing correlation IDs or request identity.
 
-## 8. Khi cần context ở nhiều lớp lời gọi: ThreadLocal có giới hạn rõ ràng
+## 8. When context is needed across multiple call layers: `ThreadLocal` has clear limits
 
-Trong một call stack đồng bộ, đôi khi nhiều lời gọi sâu bên trong cần đọc cùng correlation context mà không truyền tham số qua từng hàm. `ThreadLocal` gắn một giá trị với từng thread và có thể giúp tránh chia sẻ giá trị giữa các thread *khi được quản lý đúng*.
+Within a synchronous call stack, deep inner calls sometimes need to read the same correlation context without passing parameters through every function. `ThreadLocal` binds a value per thread and can avoid cross-thread sharing *when managed properly*.
 
-**Mã sai:**
+**Broken code:**
 
 ```java
-// Minh họa, không phải chương trình Java độc lập.
+// Illustration, not a standalone Java program.
 static final ThreadLocal<RequestContext> CURRENT = new ThreadLocal<>();
 
 Object around(RequestContext request) throws Throwable {
     CURRENT.set(request);
-    return proceed(); // Nếu lỗi hoặc thread pool tái sử dụng, context còn sót.
+    return proceed(); // On error or thread-pool reuse, stale context remains.
 }
 ```
 
-Nếu dùng thread pool, thread có thể xử lý request khác sau đó. Vì thiếu cleanup, context cũ có thể bị giữ lâu, lộ sang xử lý sau hoặc làm object graph không thể được GC thu gom theo kỳ vọng.
+With thread pools, the thread may handle another request afterward. Because cleanup is missing, stale context can linger, leak into later work, or keep object graphs from being collected by GC as expected.
 
-**Mẫu quản lý scope tốt hơn:**
+**Better scope-management pattern:**
 
 ```java
-// Minh họa, không phải chương trình Java độc lập.
+// Illustration, not a standalone Java program.
 private static final ThreadLocal<RequestContext> CURRENT =
         new ThreadLocal<>();
 
@@ -402,46 +402,46 @@ Object around(RequestContext current) throws Throwable {
 }
 ```
 
-Vì sao phải lưu `previous`? Nếu advice có thể lồng nhau trên cùng thread, một scope bên trong cần **phục hồi context của scope ngoài**, thay vì xóa bỏ nó. `finally` được dùng để xử lý cả đường trả kết quả và đường ngoại lệ.
+Why save `previous`? If advice can nest on the same thread, an inner scope must **restore the outer scope's context** rather than wiping it out. `finally` handles both return and exception paths.
 
-Điều kiện để cách này phù hợp:
+Conditions for this approach to be appropriate:
 
-1. Nhiệm vụ được thực hiện trong thread có vòng đời rõ ràng.
-2. Việc thiết lập và phục hồi được cân bằng ở **mọi đường kết thúc**, kể cả failure.
-3. Context nhỏ, không giữ các object khổng lồ hoặc bí mật không cần thiết.
-4. Một context không bị dùng làm căn cứ phân quyền vượt quá thời điểm hoặc nơi đã được kiểm chứng.
-5. Nếu công việc chuyển thread, có cơ chế truyền context riêng; `ThreadLocal` thông thường **không tự động đi theo logical request**.
+1. Work executes within a thread with a clear lifecycle.
+2. Setup and restoration are balanced on **every exit path**, including failure.
+3. Context is small, holding no huge objects or unnecessary secrets.
+4. A context is never used as authorization proof beyond the point or scope where it was verified.
+5. If work hops threads, a dedicated context-propagation mechanism exists; plain `ThreadLocal` **does not automatically follow a logical request**.
 
-**Tránh lạm dụng `InheritableThreadLocal`:** nó không phải cơ chế truyền context request đáng tin cậy qua executor pool; thread đã tồn tại có thể không nhận giá trị mới và thời điểm sao chép không tương ứng vòng đời task. Một số runtime cung cấp cơ chế structured context hoặc scoped context riêng; cần đối chiếu phiên bản Java và đặc tính công nghệ thay vì giả định chúng giống `ThreadLocal`.
+**Avoid misusing `InheritableThreadLocal`:** it is not a reliable request-context propagation mechanism across executor pools; already-created pool threads may not pick up new values, and copy timing does not match task lifecycles. Some runtimes offer dedicated structured-context or scoped-context mechanisms; verify against your Java version and runtime characteristics instead of assuming they behave like `ThreadLocal`.
 
-## 9. Yêu cầu bất đồng bộ: vòng đời logic dài hơn lời gọi phương thức
+## 9. Asynchronous requests: logical lifecycle outlives the method call
 
-Đây là trường hợp dễ bị bỏ sót khi đã quen với advice đồng bộ.
+This is easily missed once accustomed to synchronous advice.
 
-Giả sử `proceed()` trả về `CompletionStage<T>`. Method có thể trả về ngay trong khi phép tính còn chạy ở thread khác. Nếu quanh advice chỉ lưu thời điểm bắt đầu và ghi “hoàn tất” trong `finally` sau khi `proceed()` trả về stage, số đo là **thời gian tạo stage**, chưa chắc là thời gian công việc thật sự hoàn tất.
+Suppose `proceed()` returns `CompletionStage<T>`. The method can return immediately while computation runs on another thread. If around advice records start time and logs "completed" in `finally` right after `proceed()` returns the stage, the measurement is **stage creation time**, not necessarily when the work actually finished.
 
-Mô hình thời gian:
+Timing model:
 
 ```text
-Thread gọi
-  around advice bắt đầu
+Calling thread
+  around advice starts
         |
-        +--> proceed() trả CompletionStage [chưa xong]
+        +--> proceed() returns CompletionStage [not finished]
         |
-  around advice thoát -------------------------------+
+  around advice exits ---------------------------------+
                                                        |
 Worker thread                                          |
-  thực thi công việc -----------------------------------+
-  stage hoàn tất
+  executes work ---------------------------------------+
+  stage completes
         |
-        +--> callback ghi nhận kết quả/cleanup
+        +--> callback records outcome/cleanup
 ```
 
-Khi muốn theo dõi *completion* của tác vụ, context theo invocation phải được gắn đúng vòng đời bất đồng bộ. Ví dụ ở mức ý tưởng:
+To track task *completion*, per-invocation context must attach to the async lifecycle properly. Conceptual example:
 
 ```java
-// Minh họa, không phải chương trình độc lập.
-// Hàm delegate() được giả định trả CompletionStage<Result>.
+// Illustration, not a standalone program.
+// Function delegate() is assumed to return CompletionStage<Result>.
 long startNanos = System.nanoTime();
 String localRequestId = requestId;
 
@@ -453,167 +453,167 @@ return stage.whenComplete((result, failure) -> {
 });
 ```
 
-**Những giới hạn quan trọng của minh họa:**
+**Important caveats of this illustration:**
 
-- Callback `whenComplete` có thể chạy trên thread hoàn tất stage hoặc thread khác, tùy completion state và thư viện. Không đọc `ThreadLocal` của thread ban đầu bên trong callback rồi tưởng nó vẫn đại diện cho request.
-- `whenComplete` tạo một stage phụ thuộc. Nếu callback ném ngoại lệ, cách stage kết thúc có thể bị ảnh hưởng theo hợp đồng `CompletionStage`. Logger/metric recorder phải có chính sách lỗi rõ ràng.
-- Nếu lời gọi tạo stage thất bại **trước khi trả stage**, advice cần xử lý đường ngoại lệ đồng bộ.
-- Nếu một thao tác bị hủy, timeout hoặc không bao giờ hoàn tất, cần thiết kế hợp đồng cleanup/deadline và tránh giữ state vô hạn.
-- Một closure callback capture request object lớn có thể giữ nó trong toàn bộ thời gian stage pending. Chỉ capture thông tin tối thiểu, bất biến và được phép sử dụng.
-- Không giả định `CompletableFuture.cancel(...)` sẽ tự dừng thread hoặc đóng mọi resource; quản lý cancellation phụ thuộc hợp đồng của công việc thực tế.
+- The `whenComplete` callback may run on the completing thread or another thread, depending on completion state and library. Never read the original thread's `ThreadLocal` inside the callback assuming it still represents the request.
+- `whenComplete` returns a dependent stage. If the callback throws an exception, how the stage completes can be affected per the `CompletionStage` contract. Loggers/metric recorders must have a clear failure policy.
+- If the call creating the stage fails **before returning a stage**, advice must handle the synchronous exception path.
+- If an operation is cancelled, times out, or never completes, design a cleanup/deadline contract and avoid retaining state forever.
+- A callback closure capturing a large request object retains it for the entire time the stage is pending. Capture only minimal, immutable, permitted information.
+- Never assume `CompletableFuture.cancel(...)` automatically stops threads or closes all resources; cancellation handling depends on the actual task's contract.
 
-Nếu nhiều request cùng chạy, **context theo logical task** là cách mô tả đúng hơn context “mỗi thread” trong hệ thống bất đồng bộ. Truyền context qua tham số hoặc một immutable context object thường dễ kiểm tra ownership hơn.
+When many requests run concurrently, **context per logical task** is a truer model than "per-thread" context in async systems. Passing context via parameters or an immutable context object is usually easier to audit for ownership.
 
-## 10. Vòng đời, phạm vi aspect và quản lý trạng thái đúng chỗ
+## 10. Lifecycle, aspect scope, and placing state properly
 
-Trước khi chọn nơi lưu state, phân biệt:
+Before choosing where to store state, distinguish:
 
-**Per-invocation:** dữ liệu có ý nghĩa duy nhất trong một lần lời gọi, như `startNanos` hoặc `requestId`. Nên đặt trong biến cục bộ advice hoặc một context riêng được truyền qua các bước liên quan.
+**Per-invocation:** data meaningful solely during a single call, such as `startNanos` or `requestId`. Place in advice local variables or a dedicated context passed through the involved steps.
 
-**Per-target/per-object:** dữ liệu thuộc về một đối tượng nghiệp vụ cụ thể. Có thể đặt ở owner của đối tượng đó hoặc mô hình aspect có vòng đời gắn với đối tượng khi công nghệ hỗ trợ. Nhưng nhiều thread có thể đồng thời sử dụng **cùng đối tượng đích**, nên per-target không tự đồng nghĩa thread-safe.
+**Per-target / per-object:** data belonging to a specific business object. Place on that object's owner or in a per-object aspect model when supported by the technology. However, multiple threads can simultaneously use **the same target object**, so per-target does not automatically mean thread-safe.
 
-**Per-thread:** chỉ hợp lý khi ngữ nghĩa thực sự theo thread và cleanup chuẩn. Một request chuyển qua hai thread không còn trùng một per-thread scope; hai request chạy nối tiếp trên một thread cũng không được chia sẻ ngữ cảnh.
+**Per-thread:** valid only when semantics are truly thread-bound and cleanup is rigorous. A request hopping across two threads no longer shares one per-thread scope; two sequential requests on one thread must never share context.
 
-**Per-application/per-aspect-instance:** phù hợp cho configuration không đổi, bộ đếm tổng hợp, cache có chính sách và những resource được chia sẻ có owner rõ ràng. Không phù hợp cho field `currentUser`, `currentTenant` hoặc `requestResult` dùng như “biến hiện tại”.
+**Per-application / per-aspect-instance:** suitable for immutable configuration, aggregate counters, policy-governed caches, and shared resources with clear owners. Unsuitable for `currentUser`, `currentTenant`, or `requestResult` fields acting as a "current variable."
 
-**Per-transaction/per-operation:** đôi khi logical operation kéo dài qua nhiều lời gọi lồng nhau. Cần một context độc lập có ID, lifecycle và owner rõ ràng, thay vì dựa vào field singleton. Nếu nhiều operations có thể overlap, cơ chế lưu phải tách từng operation.
+**Per-transaction / per-operation:** sometimes a logical operation spans multiple nested calls. Use an independent context with an ID, lifecycle, and clear owner instead of a singleton field. If multiple operations can overlap, storage must separate each operation.
 
-Một cache hoặc registry tập trung đôi khi là yêu cầu thực sự. Khi đó cần policy gồm: key ổn định đúng identity, giới hạn số entry, TTL hoặc signal hoàn tất để xóa, xử lý cancel/failure, không chứa bí mật thô, và monitoring retained memory. Đừng biến map không giới hạn thành giải pháp mặc định cho vấn đề chia sẻ state.
+A centralized cache or registry is sometimes a genuine requirement. That requires a policy covering: collision-free identity keys, entry limits, TTL or completion signals for removal, cancel/failure handling, no raw secrets, and retained-memory monitoring. Never make an unbounded map the default fix for state sharing.
 
-## 11. Reentrancy: lời gọi lồng nhau ngay trong cùng một thread
+## 11. Reentrancy: nested calls even within the same thread
 
-Lỗi tương tự có thể xảy ra **không cần hai thread** nếu aspect được gọi lồng nhau và ghi state vào cùng field:
+The same bug can happen **without two threads** if an aspect is entered nestedly and writes state to the same field:
 
 ```text
-Advice outer: currentMethod = "outer"
+Outer advice: currentMethod = "outer"
   → proceed(outer)
-      → gọi inner
-          → Advice inner: currentMethod = "inner"
-          → proceed(inner), rồi trả về
-  → Advice outer đọc currentMethod = "inner"  ← Sai!
+      → calls inner
+          → Inner advice: currentMethod = "inner"
+          → proceed(inner), then returns
+  → Outer advice reads currentMethod = "inner"  ← Wrong!
 ```
 
-`synchronized` trên method advice có thể **không giúp**, vì một lock reentrant cho phép cùng thread vào lại và thay đổi field. Trường hợp này củng cố nguyên tắc: **request state phải gắn với invocation, không gắn với thread hoặc instance một cách tùy tiện**.
+`synchronized` on the advice method may **not help**, because a reentrant lock allows the same thread to re-enter and overwrite the field. This reinforces the rule: **request state must belong to the invocation, not arbitrarily to a thread or instance**.
 
-Nếu buộc dùng ngữ cảnh theo thread, cấu trúc stack có push/pop cân bằng và `finally` có thể đại diện cho nested scopes; nhưng làm thế tăng độ phức tạp và vẫn phải giải quyết chuyển thread. Nếu chỉ cần lưu thông tin cho đoạn advice đang chạy, dùng local variables vẫn tốt hơn.
+If thread-scoped context is unavoidable, a stack structure with balanced push/pop and `finally` can represent nested scopes; yet that adds complexity and still must address thread switches. If you only need to hold info for the currently executing advice block, local variables remain better.
 
-## 12. Cảnh báo khi lưu context vào map dùng chung
+## 12. Warnings when storing context in a shared map
 
-Một số hệ thống lưu:
+Some systems store:
 
 ```java
-// Mã minh họa: cần policy vòng đời và giới hạn trước khi dùng thật.
+// Illustrative code: requires lifecycle and capacity policies before real use.
 private final Map<String, RequestContext> contexts =
         new ConcurrentHashMap<>();
 ```
 
-Cách này **không mặc nhiên sai** nếu thực sự cần tra cứu context theo ID qua nhiều thành phần, nhưng khác hẳn việc dùng `currentContext`. Để an toàn:
+This is **not inherently wrong** if looking up context by ID across components is genuinely needed, yet completely different from using `currentContext`. To stay safe:
 
-1. Dùng key không va chạm trong phạm vi cần bảo đảm và xác nhận quyền truy cập trước khi trả context.
-2. Xóa entry khi request hoàn tất, bị lỗi, hủy hoặc hết hạn.
-3. Có giới hạn capacity và giám sát số entry, TTL, eviction, tỷ lệ miss.
-4. Không chứa trực tiếp token, mật khẩu hoặc request body nếu không cần.
-5. Không giả định mọi thao tác nhiều bước trên concurrent map là một giao dịch nguyên tử; dùng API atomic thích hợp hoặc thiết kế trạng thái rõ ràng.
-6. Kiểm tra tình huống ID được tái sử dụng, retry và nhiều request đồng thời.
-7. Phân biệt completion của lời gọi đồng bộ với completion thực sự của tác vụ bất đồng bộ.
+1. Use keys guaranteed not to collide within the required scope and verify access rights before returning context.
+2. Remove entries when the request completes, errors, cancels, or expires.
+3. Enforce capacity limits and monitor entry count, TTL, evictions, and miss rate.
+4. Do not store raw tokens, passwords, or request bodies unnecessarily.
+5. Do not assume multi-step operations on a concurrent map form one atomic transaction; use appropriate atomic APIs or explicit state design.
+6. Test scenarios with reused IDs, retries, and concurrent requests.
+7. Distinguish synchronous call completion from actual async task completion.
 
-Một `WeakHashMap` cũng không thay thế ownership: key có thể được giữ sống ở nơi khác, value có thể tham chiếu ngược key, và behavior/đồng bộ có thể không đáp ứng yêu cầu. Chính sách giải phóng theo lifecycle thường rõ ràng và đáng kiểm chứng hơn.
+A `WeakHashMap` is also no substitute for ownership: keys may stay strongly referenced elsewhere, values can back-reference keys, and concurrency/behavior may fail requirements. Lifecycle-driven release policies are clearer and more verifiable.
 
-## 13. Hậu quả bảo mật của việc lẫn context giữa request
+## 13. Security consequences of cross-request context mixing
 
-Đặt dữ liệu nhạy cảm trong field chung của aspect có thể làm lỗi phân quyền dễ xuất hiện:
+Placing sensitive data in a shared aspect field makes authorization bugs easy to trigger:
 
-- Request A thuộc tenant X, nhưng advice đọc tenant Y từ request B.
-- Log hoặc trace của người dùng A mang ID người dùng B.
-- Bộ điều tiết/throttle ghi nhận sai chủ thể, làm một người dùng ảnh hưởng người khác.
-- Một permission decision nhận identity không tương ứng với lần gọi gốc.
-- Một request đã kết thúc vẫn để lại reference tới credential, token hoặc payload trong instance dài hạn.
+- Request A belongs to tenant X, yet advice reads tenant Y from request B.
+- User A's log or trace carries user B's ID.
+- Rate limiters/throttles charge the wrong actor, letting one user affect another.
+- A permission check receives an identity not belonging to the original call.
+- A finished request leaves references to credentials, tokens, or payloads inside a long-lived instance.
 
-Khi thiết kế aspect liên quan bảo mật, **lấy thông tin từ nguồn đã xác thực trong đúng invocation** và không dùng shared mutable field làm nguồn chân lý. Context bất biến hoặc truyền tường minh giúp việc kiểm tra dễ hơn, nhưng bản thân đối tượng bất biến không chứng minh dữ liệu là đáng tin: cần kiểm soát nguồn, phạm vi, quyền và thời điểm hợp lệ.
+When designing security-related aspects, **obtain identity from the authenticated source of that exact invocation** and never treat a shared mutable field as a source of truth. Immutable contexts or explicit passing make auditing easier, though immutability alone does not prove data is trustworthy: control source, scope, permissions, and validity window.
 
-Ngoài ra, hãy tránh log toàn bộ context “để dễ debug”: có thể vô tình tiết lộ giá trị nhạy cảm. Chỉ chọn những trường an toàn được cho phép và kiểm soát thời gian lưu trữ.
+Also avoid logging the entire context "for easier debugging": that can accidentally leak sensitive values. Select only allowlisted safe fields and control retention duration.
 
-## 14. Kiểm thử phát hiện lỗi đồng thời và rò rỉ state
+## 14. Testing to detect concurrency bugs and state leaks
 
-### 14.1. Tạo lịch xen kẽ có kiểm soát
+### 14.1. Creating controlled interleavings
 
-Một test chạy hai thread nhưng không có phối hợp có thể không gặp race trong hàng nghìn lần. Với lỗi đã biết, sử dụng `CountDownLatch`, barrier hoặc các điểm dừng test để cố ý tạo thứ tự:
+A test running two uncoordinated threads may miss a race over thousands of runs. For known bugs, use `CountDownLatch`, barriers, or test hooks to deliberately force the schedule:
 
 ```text
-A: ghi state của A → chờ
-B: chờ A ghi → ghi state của B → cho phép A tiếp tục
-A: đọc state
-Test: A phải đọc A; nếu đọc B thì FAIL.
+A: writes A's state → waits
+B: waits for A's write → writes B's state → releases A
+A: reads state
+Test: A must read A; reading B FAILS.
 ```
 
-Bài demo trước sử dụng đúng chiến lược này. Trong test thực tế, thêm timeout cho chờ latch/future để tránh test treo khi code thay đổi, đồng thời xác nhận mọi task hoàn tất hoặc được hủy theo chính sách của test.
+The earlier demo uses this exact strategy. In real tests, add timeouts when awaiting latches/futures so tests do not hang if code changes, and verify all tasks finish or cancel per test policy.
 
-### 14.2. Kiểm thử isolation dưới concurrency
+### 14.2. Testing isolation under concurrency
 
-Chạy nhiều lời gọi độc lập có định danh khác nhau và bảo đảm:
+Run many independent calls with distinct IDs and verify:
 
-- Mỗi bản ghi audit/metric/trace chứa identity của **chính invocation đó**.
-- Không có request kết quả A bị ghép tham số hoặc exception của request B.
-- Kết quả vẫn đúng khi thứ tự hoàn thành khác thứ tự bắt đầu.
-- Không có lỗi khi nhiều thread gọi cùng aspect instance hoặc cùng target object.
-- Advice lồng nhau phục hồi đúng context của scope bên ngoài.
-- Aspect không bỏ qua cleanup trên đường exception, timeout, cancellation.
+- Every audit/metric/trace record carries **that exact invocation's** identity.
+- No request A outcome gets paired with request B's arguments or exception.
+- Results remain correct when completion order reverses start order.
+- No errors occur when multiple threads invoke the same aspect instance or target object.
+- Nested advice restores the outer scope's context accurately.
+- Aspect never skips cleanup on exceptions, timeouts, or cancellations.
 
-### 14.3. Kiểm thử thread pool và bất đồng bộ
+### 14.3. Testing thread pools and async flows
 
-Với executor có ít thread tái sử dụng:
+With an executor having a small pool of reused threads:
 
-1. Task 1 đặt context rồi kết thúc cả theo success/failure.
-2. Task 2 chạy trên cùng worker và không được nhìn thấy context cũ.
-3. Nếu task 2 có context mới, phải thấy đúng context mới.
-4. Nếu code truyền task sang thread khác, context cần được truyền/chỉ định tại đúng boundary.
-5. Sau khi chuỗi task kết thúc, kiểm tra không còn resource hoặc object lớn bị giữ qua `ThreadLocal`/queue.
+1. Task 1 sets context and terminates via both success and failure.
+2. Task 2 runs on the same worker and must not see stale context.
+3. If Task 2 sets a new context, it must see only its own new context.
+4. If code hands work off to another thread, context must be propagated/bound at the exact boundary.
+5. After the task chain finishes, verify no resources or large objects remain retained in `ThreadLocal`/queues.
 
-Đặc biệt test callback chạy **sau khi around advice đồng bộ đã thoát**; đây là nơi mô hình vòng đời không đúng thường lộ ra.
+Specifically test callbacks running **after synchronous around advice has exited**; that is where flawed lifecycle models usually surface.
 
-### 14.4. Theo dõi bộ nhớ và hiệu năng
+### 14.4. Monitoring memory and performance
 
-Sau kiểm thử tải dài hơn, quan sát live heap sau GC, allocation rate, số task tồn đọng, thread pool, queue depth và kích thước registry/context map. Nếu nghi leak, phân tích heap dump theo GC roots và đường retained references: tìm aspect instance, static field, `ThreadLocalMap`, lambda/callback và map giữ `RequestContext`.
+After longer load tests, observe live heap after GC, allocation rate, lingering tasks, thread pools, queue depth, and registry/context map size. If a leak is suspected, analyze heap dumps along GC roots and retained reference paths: inspect aspect instances, static fields, `ThreadLocalMap`, lambdas/callbacks, and maps holding `RequestContext`.
 
-Việc sử dụng heap dump, profiling hoặc logging nặng trên hệ thống đang phục vụ yêu cầu có thể có chi phí đáng kể và tạo dữ liệu chứa thông tin nhạy cảm. Chọn quy trình phù hợp và không dựa vào một ảnh chụp bộ nhớ để kết luận leak.
+Taking heap dumps, profiling, or heavy logging on production-serving systems can incur substantial overhead and capture sensitive data. Pick appropriate procedures and never conclude a leak from a single memory snapshot alone.
 
-### 14.5. Không dừng ở việc test trả về đúng kết quả
+### 14.5. Do not stop at testing return values
 
-Một aspect logging có thể ghi sai ID nhưng **không thay đổi return value**, giống ví dụ `SharedAspectStateDemo`. Vì vậy test cần kiểm tra **observable side effects** do advice tạo ra, không chỉ hàm nghiệp vụ vẫn trả đúng dữ liệu.
+A logging aspect can record the wrong ID **without changing the return value**, just like `SharedAspectStateDemo`. Therefore tests must inspect **observable side effects** produced by advice, not solely that the business method still returns right data.
 
-## 15. Danh sách sai lầm phổ biến và cách thay thế
+## 15. Common mistakes and alternatives
 
-| Sai lầm | Vì sao sai | Hướng xử lý |
+| Mistake | Why it is wrong | Remedy |
 | --- | --- | --- |
-| Trường `currentRequest` trong aspect dùng chung | Lẫn state giữa invocation, giữ tham chiếu lâu | Local variable hoặc context theo invocation |
-| Trường `startTime` để đo mọi lời gọi | Bị lời gọi khác ghi đè | `long startNanos` cục bộ |
-| Thêm `volatile` hoặc `AtomicReference` vào field request | Visibility/atomicity không sửa ownership | Tách state cho từng invocation |
-| `synchronized` bao quanh toàn bộ `proceed()` | Tuần tự hóa công việc, contention lớn | Không chia sẻ request state; chỉ lock trạng thái tổng hợp thật cần |
-| Dùng `ThreadLocal` nhưng không cleanup | Thread pool giữ dữ liệu qua request khác | `try/finally`, restore previous hoặc remove |
-| Coi `ThreadLocal` là context bất đồng bộ | Logical request có thể đổi thread | Truyền context theo task hoặc cơ chế scope phù hợp |
-| Ghi end-time ở `finally` khi nhận `CompletionStage` | Chỉ đo thời điểm trả stage | Theo dõi completion/cancel theo lifecycle thật |
-| Lưu vô hạn `requestId → Context` | Heap tăng và lưu dữ liệu quá hạn | Dùng giới hạn, TTL và xóa theo completion |
-| Dùng state aspect làm căn cứ phân quyền | Dữ liệu có thể bị lẫn request | Lấy identity đã xác thực của invocation hiện tại |
-| Chỉ test single-thread | Race hoặc nesting không xuất hiện | Deterministic concurrency test và test reentrancy |
-| Ghi toàn bộ args/context để debug | Giữ reference, lộ bí mật, tốn tài nguyên | Bản tóm tắt an toàn, không giữ object gốc |
+| `currentRequest` field on shared aspect | Mixes state across invocations, retains references long | Local variables or per-invocation context |
+| `startTime` field to time all calls | Overwritten by concurrent calls | Local `long startNanos` |
+| Adding `volatile` or `AtomicReference` to request field | Visibility/atomicity does not fix ownership | Separate state per invocation |
+| `synchronized` wrapping all of `proceed()` | Serializes work, high contention | Do not share request state; lock only genuinely shared aggregate state |
+| Using `ThreadLocal` without cleanup | Thread pool leaks data to next request | `try/finally`, restore previous or `remove` |
+| Treating `ThreadLocal` as async context | Logical requests can switch threads | Propagate context with task or use proper scope mechanism |
+| Recording end-time in `finally` on `CompletionStage` | Measures only stage return time | Track completion/cancel per real lifecycle |
+| Unbounded `requestId → Context` storage | Heap grows and retains expired data | Enforce limits, TTL, and removal on completion |
+| Using aspect state as authorization basis | Data can leak across requests | Obtain authenticated identity of current invocation |
+| Single-threaded testing only | Races or nesting never trigger | Deterministic concurrency tests and reentrancy tests |
+| Logging full args/context for debug | Retains references, leaks secrets, costs resources | Safe summaries, never retain original objects |
 
-## 16. Checklist khi review một aspect dùng chung
+## 16. Checklist when reviewing a shared aspect
 
-- [ ] Đã xác minh mô hình khởi tạo aspect và khả năng nhiều invocation dùng chung một instance?
-- [ ] Field có thuộc một request/invocation hay thuộc cấu hình/aggregate được phép chia sẻ?
-- [ ] Nếu bỏ một request, field của aspect có còn giữ reference đến object của request đó?
-- [ ] `requestId`, user/tenant identity, start time, result, exception đã là local hoặc context scope phù hợp?
-- [ ] Có data race, reentrancy hoặc việc lời gọi khác ghi đè field không?
-- [ ] Có dùng `volatile`/atomic/lock để che lỗi state bị đặt sai vòng đời không?
-- [ ] Nếu dùng `ThreadLocal`, mọi đường success/failure/nested đều phục hồi hoặc dọn đúng không?
-- [ ] Nếu công việc bất đồng bộ, context/cleanup theo đúng logical completion chưa?
-- [ ] Nếu dùng map/queue, capacity, TTL, cancellation cleanup và retained references được quản lý chưa?
-- [ ] Event quan sát có đúng ID của invocation và không lẫn bí mật giữa các người dùng?
-- [ ] Kiểm thử có trường hợp nhiều thread, nested advice và thứ tự hoàn tất đảo ngược?
-- [ ] Việc sửa lỗi bảo toàn kết quả và ngoại lệ nghiệp vụ?
+- [ ] Verified the aspect instantiation model and whether multiple invocations share one instance?
+- [ ] Does a field belong to one request/invocation or to shareable configuration/aggregates?
+- [ ] If a request is aborted, does any aspect field still hold references to that request's objects?
+- [ ] Are `requestId`, user/tenant identity, start time, result, and exception kept in locals or properly scoped context?
+- [ ] Are there data races, reentrancy issues, or concurrent calls overwriting fields?
+- [ ] Are `volatile`/atomics/locks being used to paper over state placed in the wrong lifecycle?
+- [ ] If using `ThreadLocal`, do all success/failure/nested paths restore or clean up properly?
+- [ ] If work is async, do context and cleanup follow actual logical completion?
+- [ ] If using maps/queues, are capacity, TTL, cancellation cleanup, and retained references managed?
+- [ ] Do observed events carry the exact invocation ID without mixing secrets across users?
+- [ ] Do tests include multi-threading, nested advice, and reversed completion order?
+- [ ] Do fixes preserve business return values and exceptions?
 
-## Kết luận
+## Conclusion
 
-**Aspect được chia sẻ không đồng nghĩa trạng thái của từng yêu cầu có thể chia sẻ.** Một field như `currentRequestId`, `currentUser` hoặc `startNanos` là nơi lưu không phù hợp cho nhiều invocation đồng thời, kể cả khi dùng `volatile` hoặc atomic reference. Lỗi có thể xuất hiện cả với lời gọi lồng nhau trên cùng thread.
+**A shared aspect does not mean per-request state can be shared.** A field like `currentRequestId`, `currentUser`, or `startNanos` is the wrong storage location across concurrent invocations, even with `volatile` or atomic references. Bugs can also happen with nested calls on the very same thread.
 
-Với lời gọi đồng bộ, **biến cục bộ của advice** là phương án ưu tiên. Khi phải truyền context qua nhiều lớp hoặc nhiều thread, cần một cơ chế có **identity, owner, phạm vi sống và cleanup rõ ràng**. Kiểm thử nên cố ý tạo interleaving, đo cả side effects của advice và kiểm tra rằng request đã kết thúc không tiếp tục bị giữ trong state lâu sống.
+For synchronous calls, **local variables in the advice** are the preferred option. When context must cross multiple layers or threads, use a mechanism with **clear identity, owner, lifetime, and cleanup**. Tests should deliberately force interleavings, inspect advice side effects, and verify finished requests are not kept alive in long-lived state.

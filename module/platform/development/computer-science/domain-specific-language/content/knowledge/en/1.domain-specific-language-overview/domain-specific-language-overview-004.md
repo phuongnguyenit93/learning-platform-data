@@ -1,82 +1,82 @@
-# DSL khác ngôn ngữ đa dụng
+# DSL vs. General-Purpose Languages
 
-Trong khoa học máy tính, một ngôn ngữ lập trình có thể được thiết kế để giải quyết nhiều loại bài toán, hoặc tập trung diễn đạt một nhóm công việc cụ thể. Hai hướng thiết kế này thường được gọi là **ngôn ngữ đa dụng** (*General-Purpose Language – GPL*) và **ngôn ngữ chuyên biệt theo miền** (*Domain-Specific Language – DSL*).
+In computer science, a programming language can be designed to solve many types of problems, or focused on expressing a specific group of tasks. These two design directions are commonly referred to as **General-Purpose Languages** (*GPL*) and **Domain-Specific Languages** (*DSL*).
 
-Điểm khác biệt cốt lõi nằm ở **phạm vi và mục đích thiết kế**. Ngôn ngữ đa dụng cung cấp các công cụ tổng quát để xây dựng nhiều loại chương trình. DSL cung cấp cách diễn đạt gần với khái niệm của một lĩnh vực, giúp người dùng mô tả công việc trong lĩnh vực đó ngắn gọn và rõ nghĩa hơn.
+The core difference lies in **scope and design purpose**. A general-purpose language provides general tools for building many types of programs. A DSL provides expressions close to the concepts of a single field, helping users describe work in that field more concisely and clearly.
 
-## 1. Ngôn ngữ đa dụng là gì?
+## 1. What Is a General-Purpose Language?
 
-Ngôn ngữ đa dụng được thiết kế để có thể sử dụng trong nhiều lĩnh vực khác nhau. Với một ngôn ngữ như Python, Java, C# hoặc C++, lập trình viên có thể xây dựng ứng dụng web, xử lý dữ liệu, viết công cụ dòng lệnh, phát triển trò chơi, điều khiển thiết bị hoặc triển khai thuật toán.
+A general-purpose language is designed to be usable across many different fields. With a language such as Python, Java, C#, or C++, developers can build web applications, process data, write command-line tools, develop games, control devices, or implement algorithms.
 
-Để hỗ trợ phạm vi rộng, ngôn ngữ đa dụng thường cung cấp một bộ cấu trúc tổng quát, chẳng hạn:
+To support a broad scope, a general-purpose language typically provides a general set of constructs, such as:
 
-- Biến và kiểu dữ liệu để biểu diễn thông tin.
-- Câu lệnh điều kiện và vòng lặp để điều khiển luồng thực thi.
-- Hàm, lớp và mô-đun để tổ chức chương trình.
-- Cấu trúc dữ liệu và cơ chế xử lý lỗi.
-- Thư viện và giao diện để kết nối với hệ điều hành, mạng, cơ sở dữ liệu hoặc dịch vụ khác.
+- Variables and data types to represent information.
+- Conditional statements and loops to control execution flow.
+- Functions, classes, and modules to organize programs.
+- Data structures and error-handling mechanisms.
+- Libraries and interfaces to connect with the operating system, network, databases, or other services.
 
-Những thành phần này không gắn chặt với một lĩnh vực duy nhất. Lập trình viên kết hợp chúng theo cách phù hợp với bài toán đang giải quyết.
+These components are not tightly coupled to a single domain. Developers combine them in ways suited to the problem they are solving.
 
-Ví dụ, Python có thể dùng để đọc tệp, gọi API, phân tích dữ liệu hoặc xây dựng máy chủ. Bản thân ngôn ngữ không giới hạn người viết vào một trong các công việc đó.
+For example, Python can be used to read files, call APIs, analyze data, or build servers. The language itself does not restrict the writer to any single one of those tasks.
 
-## 2. DSL là gì?
+## 2. What Is a DSL?
 
-DSL là ngôn ngữ có cú pháp, khái niệm và quy tắc được thiết kế xoay quanh một **miền vấn đề** (*domain*) cụ thể. Miền đó có thể là truy vấn dữ liệu, định dạng tài liệu, mô tả giao diện, cấu hình hạ tầng, xây dựng phần mềm hoặc kiểm thử.
+A DSL is a language whose syntax, concepts, and rules are designed around a specific **problem domain** (*domain*). That domain could be querying data, formatting documents, describing UIs, configuring infrastructure, building software, or testing.
 
-Một số ví dụ thường gặp:
+Some common examples:
 
-| DSL | Miền sử dụng | Cách diễn đạt chính |
+| DSL | Domain of Use | Primary Expression |
 |---|---|---|
-| SQL | Truy vấn và thao tác dữ liệu quan hệ | Chọn bảng, cột, điều kiện và cách nhóm hoặc sắp xếp dữ liệu |
-| CSS | Trình bày giao diện web | Chọn phần tử và khai báo quy tắc hiển thị |
-| Regular expressions (regex) | Tìm kiếm và kiểm tra mẫu văn bản | Mô tả chuỗi ký tự cần khớp |
-| Makefile | Tự động hóa quá trình build | Khai báo mục tiêu, phụ thuộc và lệnh cần chạy |
-| HCL của Terraform | Mô tả hạ tầng | Khai báo tài nguyên và cấu hình mong muốn |
+| SQL | Querying and manipulating relational data | Selecting tables, columns, conditions, and how to group or sort data |
+| CSS | Web interface presentation | Selecting elements and declaring display rules |
+| Regular expressions (regex) | Searching and validating text patterns | Describing character sequences to match |
+| Makefile | Automating the build process | Declaring targets, dependencies, and commands to run |
+| Terraform's HCL | Describing infrastructure | Declaring resources and desired configuration |
 
-Các ví dụ này dùng những cách viết khác nhau, nhưng đều có từ vựng và cấu trúc gắn với một công việc nhất định. Người dùng diễn đạt ý định trong miền đó thay vì phải tự xây dựng mọi bước bằng các cấu trúc tổng quát.
+These examples use different writing styles, yet all have vocabulary and constructs tied to a specific task. Users express intent within that domain instead of having to construct every step out of general-purpose constructs.
 
-Chẳng hạn, trong SQL, `SELECT`, `FROM`, `WHERE` và `ORDER BY` trực tiếp thể hiện các thao tác truy vấn. Người đọc có thể nhận ra mục đích của câu lệnh mà không cần xem một vòng lặp duyệt từng bản ghi.
+For example, in SQL, `SELECT`, `FROM`, `WHERE`, and `ORDER BY` directly represent query operations. Readers can recognize the statement's purpose without inspecting a loop iterating over each record.
 
-## 3. So sánh DSL và ngôn ngữ đa dụng
+## 3. Comparing DSLs and General-Purpose Languages
 
-| Tiêu chí | DSL | Ngôn ngữ đa dụng |
+| Criterion | DSL | General-Purpose Language |
 |---|---|---|
-| Phạm vi | Tập trung vào một miền hoặc một nhóm tác vụ liên quan | Hướng đến nhiều loại miền và bài toán |
-| Mục tiêu thiết kế | Diễn đạt khái niệm của miền bằng cách tự nhiên, ngắn gọn và có quy tắc | Cung cấp nền tảng tổng quát để xây dựng nhiều loại phần mềm |
-| Từ vựng | Thường dùng thuật ngữ và khái niệm của miền | Dùng khái niệm lập trình tổng quát như biến, hàm, kiểu và luồng điều khiển |
-| Cách mô tả | Có thể tập trung mô tả kết quả, quy tắc, cấu hình hoặc mô hình | Có thể mô tả cả thuật toán, trạng thái và quy trình thực thi tùy ý |
-| Độ linh hoạt | Thuận tiện trong phạm vi được thiết kế; có thể khó diễn đạt việc nằm ngoài miền | Linh hoạt hơn khi giải quyết bài toán mới hoặc kết hợp nhiều lĩnh vực |
-| Người sử dụng | Có thể hướng đến chuyên gia miền, lập trình viên hoặc cả hai | Chủ yếu hướng đến người xây dựng và bảo trì phần mềm |
-| Công cụ thực thi | Thường cần bộ phân tích, trình thông dịch, engine hoặc công cụ riêng của miền | Thường có compiler hoặc runtime tổng quát cùng hệ sinh thái thư viện |
+| Scope | Focuses on one domain or a group of related tasks | Targets many types of domains and problems |
+| Design goal | Express domain concepts naturally, concisely, and with rules | Provide a general foundation for building many types of software |
+| Vocabulary | Usually uses domain terminology and concepts | Uses general programming concepts such as variables, functions, types, and control flow |
+| Style of description | Can focus on describing results, rules, configurations, or models | Can describe arbitrary algorithms, state, and execution workflows |
+| Flexibility | Convenient within its designed scope; may struggle to express things outside the domain | More flexible when solving new problems or combining multiple fields |
+| Users | May target domain experts, developers, or both | Primarily targets people who build and maintain software |
+| Execution tooling | Usually requires a domain-specific parser, interpreter, engine, or tool | Usually has a general-purpose compiler or runtime along with a library ecosystem |
 
-Đây là xu hướng thiết kế, không phải danh sách quy tắc tuyệt đối. Một DSL có thể có tính năng phức tạp và một ngôn ngữ đa dụng vẫn có thể cung cấp thư viện giúp viết mã theo phong cách chuyên biệt.
+These are design tendencies, not an absolute checklist of rules. A DSL can have complex features, and a general-purpose language can still provide libraries that enable domain-specific coding styles.
 
-### 3.1. Phạm vi và mức độ biểu đạt
+### 3.1. Scope and Expressive Power
 
-Ngôn ngữ đa dụng cố gắng cung cấp những khối xây dựng có thể kết hợp để giải quyết nhiều loại vấn đề. Đổi lại, người viết thường phải tự kết hợp nhiều cấu trúc để diễn đạt một thao tác thuộc lĩnh vực cụ thể.
+A general-purpose language tries to provide building blocks that can be combined to solve many types of problems. In return, the writer often has to combine multiple constructs themselves to express a domain-specific operation.
 
-DSL thu hẹp phạm vi để làm cho các thao tác trong miền trở nên trực tiếp. Một câu truy vấn SQL có thể diễn đạt việc lọc, chọn cột và sắp xếp dữ liệu trong một cấu trúc ngắn. Một biểu thức regex có thể mô tả mẫu văn bản bằng các ký hiệu dành riêng cho việc khớp chuỗi.
+A DSL narrows its scope to make domain operations direct. An SQL query can express filtering, column selection, and sorting in one short construct. A regex expression can describe a text pattern using symbols dedicated to string matching.
 
-Sự ngắn gọn này có lợi khi công việc lặp lại và khái niệm của miền đã rõ ràng. Tuy nhiên, nếu yêu cầu nằm ngoài phạm vi DSL, người dùng có thể phải kết hợp DSL với một ngôn ngữ khác hoặc chuyển phần xử lý đó sang chương trình đa dụng.
+This brevity is advantageous when tasks are repetitive and domain concepts are clear. However, if a requirement falls outside the DSL's scope, users may need to combine the DSL with another language or move that processing to a general-purpose program.
 
-### 3.2. Từ vựng và mức độ trừu tượng
+### 3.2. Vocabulary and Level of Abstraction
 
-DSL thường đặt tên cho các khái niệm mà người làm trong lĩnh vực đã quen thuộc. Ví dụ, SQL sử dụng các khái niệm bảng, hàng, cột và phép nối. CSS sử dụng bộ chọn, thuộc tính và giá trị để mô tả cách trình bày.
+A DSL usually names concepts that practitioners in the field are already familiar with. For example, SQL uses tables, rows, columns, and joins. CSS uses selectors, properties, and values to describe presentation.
 
-Ngôn ngữ đa dụng cung cấp các khái niệm ở mức lập trình. Người viết có thể cần biểu diễn một khái niệm nghiệp vụ bằng kiểu dữ liệu, hàm, lớp hoặc cấu trúc điều khiển. Cách này có khả năng tùy biến cao, nhưng đôi khi tạo ra khoảng cách giữa cách chuyên gia miền suy nghĩ và cách chương trình được viết.
+A general-purpose language provides programming-level concepts. The writer may need to represent a business concept using data types, functions, classes, or control structures. This approach offers high customizability, though it sometimes creates a gap between how domain experts think and how the program is written.
 
-### 3.3. Quyền quyết định cách thực thi
+### 3.3. Control Over How Execution Happens
 
-Một DSL có thể cho phép người dùng mô tả **muốn điều gì** để engine của miền quyết định **thực hiện như thế nào**. SQL là ví dụ điển hình: câu truy vấn mô tả dữ liệu cần lấy; hệ quản trị cơ sở dữ liệu có thể chọn kế hoạch thực thi phù hợp.
+A DSL can let users describe **what they want** so the domain engine decides **how to execute it**. SQL is a typical example: the query describes the data to retrieve; the database management system can choose a suitable execution plan.
 
-Trong ngôn ngữ đa dụng, lập trình viên thường có nhiều quyền kiểm soát trực tiếp hơn đối với các bước xử lý, thứ tự thao tác và trạng thái của chương trình. Đây là một xu hướng chứ không phải ranh giới cứng: ngôn ngữ đa dụng cũng có thư viện khai báo, còn DSL có thể cho phép mô tả quy trình thực thi chi tiết.
+In a general-purpose language, developers usually have more direct control over processing steps, operation order, and program state. This is a tendency rather than a hard boundary: general-purpose languages also have declarative libraries, and DSLs can allow describing detailed execution workflows.
 
-## 4. Một bài toán, hai cách diễn đạt
+## 4. One Problem, Two Ways to Express It
 
-Giả sử cần lấy tên và mức lương của nhân viên thuộc phòng ban `Engineering`, có mức lương lớn hơn 50.000, sau đó sắp xếp theo lương giảm dần.
+Suppose we need to get the names and salaries of employees in the `Engineering` department whose salary is greater than 50,000, sorted by salary in descending order.
 
-Với SQL, yêu cầu có thể được viết như sau:
+With SQL, the requirement can be written as follows:
 
 ```sql
 SELECT name, salary
@@ -86,9 +86,9 @@ WHERE department = 'Engineering'
 ORDER BY salary DESC;
 ```
 
-Câu lệnh sử dụng trực tiếp các khái niệm của truy vấn dữ liệu: bảng nguồn, điều kiện lọc, cột cần lấy và thứ tự kết quả.
+The statement directly uses data-query concepts: source table, filter condition, columns to retrieve, and result ordering.
 
-Với Python, có thể viết một cách tổng quát hơn như sau:
+With Python, it can be written in a more general way as follows:
 
 ```python
 result = sorted(
@@ -103,82 +103,82 @@ result = sorted(
 )
 ```
 
-Đoạn Python thể hiện cách duyệt dữ liệu, kiểm tra điều kiện, tạo bản ghi kết quả và sắp xếp danh sách. Python có thể thực hiện rất nhiều công việc khác ngoài truy vấn này, nên các cấu trúc của nó không bị giới hạn vào miền cơ sở dữ liệu.
+The Python snippet shows how data is iterated over, conditions are checked, result records are constructed, and the list is sorted. Python can perform many tasks beyond this query, so its constructs are not restricted to the database domain.
 
-Hai đoạn mã diễn đạt cùng một yêu cầu ở hai mức trừu tượng khác nhau. SQL cung cấp cú pháp chuyên cho truy vấn và giao việc tối ưu thực thi cho hệ quản trị cơ sở dữ liệu. Python cung cấp các cấu trúc tổng quát để lập trình viên tổ chức các bước xử lý. Trong một ứng dụng thực tế, Python hoàn toàn có thể gửi câu SQL đến cơ sở dữ liệu rồi tiếp tục xử lý kết quả.
+Both snippets express the same requirement at two different levels of abstraction. SQL provides syntax dedicated to querying and delegates execution optimization to the database management system. Python provides general-purpose constructs for developers to organize processing steps. In a real application, Python can easily send the SQL query to the database and then continue processing the results.
 
-## 5. DSL độc lập và DSL nhúng
+## 5. External DSLs and Embedded DSLs
 
-DSL có thể được triển khai theo nhiều cách. Hai hình thức thường được nhắc đến là DSL độc lập (*external DSL*) và DSL nhúng (*embedded/internal DSL*).
+DSLs can be implemented in several ways. Two commonly discussed forms are external DSLs and embedded/internal DSLs.
 
-**DSL độc lập** có cú pháp riêng và thường được phân tích hoặc thực thi bởi một công cụ chuyên biệt. SQL, CSS, regex và cấu hình Terraform là những ví dụ quen thuộc. Tệp DSL có thể được viết, kiểm tra và chạy bằng công cụ của chính miền đó.
+An **external DSL** has its own syntax and is typically parsed or executed by a specialized tool. SQL, CSS, regex, and Terraform configurations are familiar examples. DSL files can be written, checked, and run using tools specific to that domain.
 
-**DSL nhúng** được biểu diễn bên trong một ngôn ngữ chủ (*host language*), thường thông qua cú pháp, hàm, đối tượng hoặc API của ngôn ngữ chủ. Ví dụ, một thư viện có thể cung cấp các lời gọi hàm có tên gần với khái niệm nghiệp vụ để người dùng mô tả truy vấn, tuyến đường web hoặc kịch bản kiểm thử. Vì dùng chung môi trường của ngôn ngữ chủ, DSL nhúng thường tận dụng được compiler, kiểu dữ liệu, thư viện và công cụ gỡ lỗi sẵn có.
+An **embedded DSL** is expressed inside a *host language*, usually through the host language's syntax, functions, objects, or APIs. For example, a library can provide function calls named closely after business concepts so users can describe queries, web routes, or test scenarios. Because it shares the host language's environment, an embedded DSL typically leverages existing compilers, data types, libraries, and debugging tools.
 
-Ranh giới giữa hai hình thức này đôi khi không hoàn toàn rõ. Một DSL nhúng có thể trông giống ngôn ngữ riêng, trong khi một DSL độc lập vẫn có thể gọi hoặc được gọi từ chương trình viết bằng ngôn ngữ đa dụng.
+The boundary between these two forms is not always sharp. An embedded DSL can look like its own language, while an external DSL can still call or be called from a program written in a general-purpose language.
 
-## 6. Vì sao cần DSL?
+## 6. Why Do We Need DSLs?
 
-DSL có ích khi một miền có các khái niệm ổn định và người dùng thường xuyên phải mô tả cùng một loại quy tắc hoặc thao tác.
+A DSL is useful when a domain has stable concepts and users frequently need to describe the same kinds of rules or operations.
 
-**Lợi ích thường gặp:**
+**Common benefits:**
 
-- **Diễn đạt đúng ngôn ngữ của miền:** tên lệnh và cấu trúc gần với cách chuyên gia mô tả công việc.
-- **Giảm mã lặp:** một cấu trúc chuyên biệt có thể thay thế nhiều bước xử lý tổng quát.
-- **Dễ đọc và trao đổi:** người hiểu miền có thể đọc hoặc thảo luận quy tắc mà không cần theo dõi toàn bộ chi tiết triển khai.
-- **Kiểm tra theo ngữ cảnh:** công cụ có thể phát hiện cấu hình hoặc câu lệnh không hợp lệ dựa trên quy tắc của miền.
-- **Giới hạn thao tác:** DSL có thể chỉ cho phép những hành động cần thiết, giúp cấu hình dễ kiểm soát hơn.
+- **Expresses intent in the domain's language:** command names and constructs are close to how experts describe the work.
+- **Reduces boilerplate code:** one specialized construct can replace many general processing steps.
+- **Easy to read and discuss:** domain practitioners can read or discuss rules without tracking every implementation detail.
+- **Contextual validation:** tools can detect invalid configurations or statements based on domain rules.
+- **Restricted operations:** a DSL can allow only necessary actions, making configurations easier to control.
 
-**Chi phí và giới hạn cần cân nhắc:**
+**Costs and limitations to consider:**
 
-- **Phạm vi hẹp:** yêu cầu mới nằm ngoài miền có thể khó biểu đạt.
-- **Chi phí xây dựng công cụ:** một DSL riêng có thể cần parser, validator, runtime, tài liệu và môi trường phát triển.
-- **Đường học tập riêng:** người dùng vẫn phải hiểu cú pháp, quy tắc và công cụ của DSL.
-- **Tích hợp và gỡ lỗi:** cần cơ chế kết nối với ngôn ngữ, hệ thống và quy trình hiện có.
-- **Phụ thuộc hệ sinh thái:** chất lượng công cụ, khả năng tương thích và hỗ trợ lâu dài ảnh hưởng trực tiếp đến việc sử dụng DSL.
+- **Narrow scope:** new requirements outside the domain can be hard to express.
+- **Tooling build cost:** a custom DSL may require a parser, validator, runtime, documentation, and development environment.
+- **Separate learning curve:** users still have to learn the DSL's syntax, rules, and tools.
+- **Integration and debugging:** mechanisms are needed to connect with existing languages, systems, and workflows.
+- **Ecosystem dependency:** tool quality, compatibility, and long-term support directly affect DSL adoption.
 
-Vì vậy, DSL không tự động làm cho hệ thống đơn giản hơn. Giá trị của nó phụ thuộc vào việc lợi ích khi diễn đạt công việc trong miền có lớn hơn chi phí thiết kế, duy trì và tích hợp hay không.
+Thus, a DSL does not automatically make a system simpler. Its value depends on whether the benefits of expressing work in the domain outweigh the costs of designing, maintaining, and integrating it.
 
-## 7. Khi nào nên dùng DSL, khi nào nên dùng ngôn ngữ đa dụng?
+## 7. When to Use a DSL vs. When to Use a General-Purpose Language?
 
-DSL phù hợp khi công việc có phạm vi tương đối rõ, lặp lại thường xuyên và có một bộ khái niệm chung mà người dùng cần diễn đạt. Ví dụ, truy vấn dữ liệu thường dùng SQL; mô tả kiểu hiển thị trang web thường dùng CSS; mô tả tài nguyên hạ tầng có thể dùng HCL của Terraform.
+A DSL is appropriate when the work has a relatively clear scope, repeats frequently, and has a shared set of concepts that users need to express. For example, querying data typically uses SQL; describing web page styling typically uses CSS; describing infrastructure resources can use Terraform's HCL.
 
-Ngôn ngữ đa dụng phù hợp khi cần xây dựng thuật toán mới, điều phối nhiều hệ thống, xử lý logic phức tạp hoặc kết hợp nhiều lĩnh vực. Python, Java hay C# có thể đóng vai trò ngôn ngữ nền để xây dựng ứng dụng, đồng thời gọi các DSL chuyên biệt khi cần.
+A general-purpose language is appropriate when building new algorithms, coordinating multiple systems, handling complex logic, or combining multiple fields. Python, Java, or C# can serve as the base language to build an application while invoking specialized DSLs when needed.
 
-Trong nhiều hệ thống, lựa chọn tốt là **kết hợp cả hai**. Chẳng hạn, một ứng dụng viết bằng Java có thể dùng SQL để truy vấn dữ liệu; một công cụ viết bằng Python có thể đọc cấu hình, gọi API và sinh tệp CSS. Ngôn ngữ đa dụng điều phối toàn bộ chương trình, còn DSL diễn đạt những phần có quy tắc chuyên biệt.
+In many systems, a good choice is to **combine both**. For instance, a Java application can use SQL to query data; a Python tool can read configurations, call APIs, and generate CSS files. The general-purpose language orchestrates the entire program, while DSLs express the parts with specialized rules.
 
-Khi quyết định tạo DSL mới, có thể cân nhắc các câu hỏi sau:
+When deciding whether to create a new DSL, consider the following questions:
 
-1. Miền vấn đề có đủ rõ ràng và ổn định để xác định từ vựng, cú pháp và quy tắc riêng không?
-2. Có nhiều người cần mô tả cùng loại thao tác mà không muốn viết mã tổng quát không?
-3. DSL có giúp giảm lỗi hoặc làm quy tắc dễ đọc hơn một API hay thư viện thông thường không?
-4. Nhóm có thể duy trì parser, validator, tài liệu, công cụ và khả năng tương thích theo thời gian không?
+1. Is the problem domain clear and stable enough to define its own vocabulary, syntax, and rules?
+2. Do multiple people need to describe the same kind of operations without wanting to write general-purpose code?
+3. Does the DSL reduce errors or make rules easier to read than a regular API or library?
+4. Can the team maintain the parser, validator, documentation, tooling, and compatibility over time?
 
-Nếu một thư viện hoặc cấu hình đơn giản đã giải quyết tốt nhu cầu, việc tạo thêm một ngôn ngữ có thể không đem lại đủ lợi ích.
+If a library or simple configuration already meets the need well, creating an additional language may not yield enough benefit.
 
-## 8. Những hiểu nhầm thường gặp
+## 8. Common Misconceptions
 
-**DSL không nhất thiết phải ngắn hoặc dễ học.** Một DSL có cú pháp phức tạp, nhiều quy tắc và công cụ riêng. Mục tiêu của nó là phù hợp với miền, không phải luôn giảm số ký tự hay độ khó.
+**A DSL does not have to be short or easy to learn.** A DSL can have complex syntax, many rules, and specialized tooling. Its goal is to fit the domain, not necessarily to minimize character count or difficulty.
 
-**DSL không nhất thiết chỉ dành cho người không biết lập trình.** Nhiều DSL được lập trình viên sử dụng hàng ngày để truy vấn dữ liệu, cấu hình build, viết kiểm thử hoặc mô tả hạ tầng.
+**A DSL is not only for non-programmers.** Many DSLs are used daily by developers to query data, configure builds, write tests, or describe infrastructure.
 
-**Ngôn ngữ đa dụng vẫn có thể chuyên sâu trong một dự án.** Việc một nhóm chỉ dùng Python để xử lý dữ liệu không biến Python thành DSL; phạm vi thiết kế của Python vẫn là đa dụng.
+**A general-purpose language can still be specialized within a project.** The fact that a team uses Python exclusively for data processing does not turn Python into a DSL; Python's design scope remains general-purpose.
 
-**Ranh giới DSL và GPL không chỉ dựa vào sức mạnh tính toán.** Một DSL có thể hỗ trợ biểu thức và logic rất mạnh. Điều quyết định là ngôn ngữ được thiết kế xoay quanh miền cụ thể hay hướng đến nhiều miền khác nhau.
+**The boundary between a DSL and a GPL is not based solely on computational power.** A DSL can support very powerful expressions and logic. What decides the distinction is whether the language is designed around a specific domain or aimed at many different domains.
 
-**Một hệ thống có thể dùng nhiều ngôn ngữ.** Việc kết hợp DSL với ngôn ngữ đa dụng là cách làm phổ biến, vì mỗi loại ngôn ngữ đảm nhận phần việc mà nó diễn đạt hiệu quả nhất.
+**One system can use multiple languages.** Combining DSLs with general-purpose languages is common practice, because each type of language handles the part of the work it expresses most effectively.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- Ngôn ngữ đa dụng cung cấp các cấu trúc tổng quát để xây dựng nhiều loại phần mềm.
-- DSL tập trung vào một miền và cung cấp cú pháp, từ vựng hoặc mô hình phù hợp với công việc trong miền đó.
-- DSL thường giúp quy tắc chuyên biệt ngắn gọn, dễ đọc và dễ kiểm tra hơn; đổi lại, phạm vi sử dụng và hệ sinh thái có thể hẹp hơn.
-- Hai loại ngôn ngữ bổ sung cho nhau. Một ứng dụng có thể dùng ngôn ngữ đa dụng để điều phối và DSL để mô tả các tác vụ chuyên biệt.
+- General-purpose languages provide broad constructs for building many kinds of software.
+- A DSL focuses on a single domain and provides syntax, vocabulary, or models suited to work in that domain.
+- DSLs often make specialized rules more concise, readable, and checkable; in return, their scope and ecosystem may be narrower.
+- The two language types complement each other. An application can use a general-purpose language for orchestration and DSLs to describe specialized tasks.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao Python được xem là ngôn ngữ đa dụng dù có thể được dùng chủ yếu cho phân tích dữ liệu trong một dự án?
-2. SQL thể hiện tính chuyên biệt theo miền qua những từ khóa và khái niệm nào?
-3. Nêu một lợi ích và một chi phí khi xây dựng DSL riêng cho một lĩnh vực.
-4. Trong một ứng dụng quản lý nhân viên, phần nào có thể dùng ngôn ngữ đa dụng và phần nào có thể dùng DSL?
-5. Vì sao việc kết hợp DSL với ngôn ngữ đa dụng thường hữu ích hơn việc cố dùng duy nhất một loại ngôn ngữ cho mọi công việc?
+1. Why is Python considered a general-purpose language even if it is used primarily for data analysis in a project?
+2. Through which keywords and concepts does SQL demonstrate domain specificity?
+3. State one benefit and one cost of building a custom DSL for a field.
+4. In an employee management application, which parts could use a general-purpose language and which parts could use a DSL?
+5. Why is combining a DSL with a general-purpose language often more useful than trying to use a single language type for every job?

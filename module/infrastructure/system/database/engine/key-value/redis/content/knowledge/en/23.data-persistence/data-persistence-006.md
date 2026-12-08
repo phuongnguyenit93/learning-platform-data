@@ -1,75 +1,75 @@
-# Fork, copy-on-write và nhu cầu bộ nhớ khi lưu
+# Fork, Copy-on-Write, and Memory Requirements During Persistence
 
-Redis là hệ thống dữ liệu trong bộ nhớ, nhưng nhiều ứng dụng vẫn cần khôi phục trạng thái sau khi process hoặc máy chủ khởi động lại. Redis hỗ trợ **RDB snapshot**, **Append Only File (AOF)** và các cấu hình kết hợp. Để tạo một bản sao dữ liệu trên đĩa trong khi tiếp tục phục vụ các lệnh, Redis trên hệ điều hành kiểu Unix thường sử dụng **`fork()`** cùng cơ chế **copy-on-write (COW)** của hệ điều hành.
+Redis is an in-memory data store, yet many applications still need state recovery after a process or server restart. Redis supports **RDB snapshots**, **Append Only File (AOF)**, and combined configurations. To write a copy of data to disk while continuing to serve commands, Redis on Unix-like operating systems typically uses **`fork()`** together with the OS **copy-on-write (COW)** mechanism.
 
-Cơ chế này có một lợi ích lớn: sau `fork()`, process con ban đầu **không sao chép toàn bộ dataset sang một vùng RAM khác**. Cha và con chia sẻ nhiều trang bộ nhớ vật lý cho tới khi có thao tác ghi khiến trang phải được sao chép. Nhưng điều đó **không đồng nghĩa snapshot luôn rẻ**, cũng không có nghĩa một Redis đang dùng 8 GiB RAM chỉ cần máy có 8 GiB RAM để lưu bền an toàn. Khi workload ghi dữ liệu với tốc độ cao trong thời gian snapshot hoặc AOF rewrite, bộ nhớ tăng thêm do COW, bảng trang, allocator, buffers và các process khác có thể đẩy hệ thống tới giới hạn RAM hoặc container.
+This mechanism offers a major advantage: after `fork()`, the child process initially **does not copy the entire dataset into a separate RAM region**. Parent and child share many physical memory pages until write operations force pages to be copied. However, that **does not mean snapshots are always cheap**, nor does it mean a Redis instance using 8 GiB of RAM only needs an 8 GiB machine to persist safely. When a workload writes data at high speed during a snapshot or AOF rewrite, extra memory from COW, page tables, allocators, buffers, and other processes can push the system against RAM or container limits.
 
-Bài học thuộc chương **Lưu trữ bền vững** của mô-đun Redis, liên hệ đến TTL, AOF/RDB, replication, clustering, Java client và giám sát hiệu năng. Trọng tâm là giải thích **fork, COW, nhu cầu bộ nhớ lúc lưu, cách đọc Redis metrics và lựa chọn cấu hình an toàn**; đây không phải bài cài đặt Redis hay tổng quan mọi chiến lược backup.
+This lesson belongs to the **Data Persistence** chapter of the Redis module, connecting to TTL, AOF/RDB, replication, clustering, Java clients, and performance monitoring. The focus is explaining **fork, COW, memory needs during saves, reading Redis metrics, and choosing safe configurations**; it is not a Redis installation guide or an exhaustive survey of all backup strategies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của parent process, child process, page table và copy-on-write khi Redis tạo bản lưu.
-- Vẽ được dòng thời gian của `BGSAVE` và `BGREWRITEAOF` khi hệ thống vẫn nhận ghi.
-- Phân biệt **fork latency** với **thời gian ghi snapshot xuống đĩa**.
-- Hiểu vì sao một page bị sửa mới được sao chép; page size và Transparent Huge Pages ảnh hưởng thế nào.
-- Phân biệt `used_memory`, `used_memory_rss`, PSS, RSS của child và dung lượng COW thực tế.
-- Đọc `INFO memory`, `INFO persistence`, `INFO stats` và những trường như `latest_fork_usec`, `current_cow_size`, `rdb_last_cow_size`, `aof_last_cow_size`.
-- Xây mô hình **RAM headroom** xét dataset, workload ghi, thời gian lưu, allocator, replication buffers và giới hạn container.
-- Phân tích nguyên nhân `fork: Cannot allocate memory`, OOM killer, snapshot chậm và độ trễ tăng.
-- Thiết kế một bài thử nghiệm định lượng để quan sát COW trên Redis test, không gây nguy hiểm cho production.
-- Đưa ra chính sách backup, sức chứa, monitoring và xử lý sự cố phù hợp.
+- Explain the roles of the parent process, child process, page tables, and copy-on-write when Redis saves data.
+- Sketch the timeline of `BGSAVE` and `BGREWRITEAOF` while the system continues receiving writes.
+- Distinguish **fork latency** from **time spent writing the snapshot to disk**.
+- Understand why only modified pages are copied, and how page size and Transparent Huge Pages affect this.
+- Distinguish `used_memory`, `used_memory_rss`, PSS, child RSS, and actual COW footprint.
+- Read `INFO memory`, `INFO persistence`, `INFO stats`, and fields like `latest_fork_usec`, `current_cow_size`, `rdb_last_cow_size`, and `aof_last_cow_size`.
+- Build a **RAM headroom** model accounting for dataset size, write churn, save duration, allocator, replication buffers, and container limits.
+- Analyze causes of `fork: Cannot allocate memory`, OOM killer events, slow snapshots, and elevated latency.
+- Design a quantitative experiment to observe COW on a test Redis without endangering production.
+- Propose appropriate backup, capacity, monitoring, and incident-handling policies.
 
-## 2. Bức tranh tổng thể: lưu dữ liệu và bộ nhớ
+## 2. The Big Picture: Persistence and Memory
 
-Giả sử Redis đang có một tập dữ liệu lớn trong RAM. Khi chạy `BGSAVE`:
+Suppose Redis holds a large dataset in RAM. When `BGSAVE` runs:
 
-1. Process Redis đang phục vụ request (parent) gọi hệ điều hành tạo process con bằng `fork()`.
-2. Child nhìn thấy một ảnh trạng thái bộ nhớ nhất quán gần thời điểm fork.
-3. Child tuần tự đọc ảnh dữ liệu ấy và ghi một **tệp RDB tạm**.
-4. Parent tiếp tục xử lý `SET`, `HSET`, `INCR`, `XADD`… từ client.
-5. Khi parent sửa một trang đang được chia sẻ, hệ điều hành có thể tạo **bản sao riêng của trang** để child tiếp tục đọc ảnh cũ.
-6. Child hoàn tất bản lưu, Redis thay thế bản RDB đích theo quy trình của nó rồi child thoát; các page chỉ phục vụ ảnh cũ được giải phóng khi không còn tham chiếu.
+1. The Redis process serving requests (parent) asks the OS to create a child process via `fork()`.
+2. The child sees a consistent memory image close to the fork time.
+3. The child sequentially reads that data image and writes a **temporary RDB file**.
+4. The parent continues handling `SET`, `HSET`, `INCR`, `XADD`… from clients.
+5. When the parent modifies a shared page, the OS creates a **private copy of that page** so the child can keep reading the old image.
+6. The child finishes saving, Redis replaces the target RDB via its mechanism, and the child exits; pages held solely for the old image are freed once unreferenced.
 
 ```mermaid
 flowchart TD
-    A["Redis parent: dataset trong RAM"] -->|"fork()"| B["Parent tiếp tục nhận lệnh"]
-    A -->|"fork()"| C["Child đọc ảnh snapshot"]
-    B -->|"SET / HSET / INCR"| D["Một số trang bị ghi"]
-    D -->|"Copy-on-write"| E["Trang riêng cho phiên bản mới"]
-    C -->|"Ghi dữ liệu đã thấy tại fork"| F["RDB tạm trên đĩa"]
-    F --> G["Hoàn tất và thay bản RDB đích"]
-    C --> H["Child kết thúc; giải phóng trang còn giữ"]
+    A["Redis parent: dataset in RAM"] -->|"fork()"| B["Parent continues receiving commands"]
+    A -->|"fork()"| C["Child reads snapshot image"]
+    B -->|"SET / HSET / INCR"| D["Some pages get written"]
+    D -->|"Copy-on-write"| E["Private page for new version"]
+    C -->|"Writes data seen at fork"| F["Temporary RDB on disk"]
+    F --> G["Completes and replaces target RDB"]
+    C --> H["Child exits; frees retained pages"]
 ```
 
-Điểm cần lưu ý:
+Key points to note:
 
-- **Page COW nằm trong RAM** trong lúc parent và child cần hai phiên bản khác nhau; bản lưu RDB nằm trên **đĩa**. Đây là hai loại tài nguyên riêng biệt.
-- Child không phải một bản Redis thứ hai phục vụ client thông thường; nhiệm vụ chủ yếu của nó là tạo artifact lưu bền.
-- Ảnh dữ liệu của child được giữ gần thời điểm fork, còn lệnh mới của parent tiếp tục thay đổi trạng thái sống trong RAM.
-- Một lần fork thành công **không chứng minh lần lưu đã hoàn tất**: child vẫn có thể gặp lỗi ghi file hoặc hết tài nguyên.
-- Mặc dù parent tiếp tục phục vụ workload sau khi fork, **chính thao tác fork có thể tạm làm chậm vòng xử lý lệnh**.
+- **COW pages reside in RAM** while parent and child need two distinct versions; the RDB file sits on **disk**. These are two separate resource pools.
+- The child is not a second Redis serving normal clients; its sole job is generating the persistence artifact.
+- The child's data image is anchored near fork time, while new parent commands keep mutating live RAM state.
+- A successful fork **does not prove the save finished**: the child can still hit file write errors or run out of resources.
+- Although the parent continues serving traffic after fork, **the fork operation itself can briefly stall the command loop**.
 
-## 3. Fork là gì?
+## 3. What Is Fork?
 
-Trong Linux/POSIX, `fork()` tạo một process con bắt nguồn từ trạng thái của process cha. Child thừa hưởng không gian địa chỉ ảo và nhiều thông tin process tại thời điểm fork, nhưng có PID riêng, luồng thực thi riêng và bảng trang tương ứng.
+In Linux/POSIX, `fork()` creates a child process derived from the parent's state. The child inherits the virtual address space and many process attributes as of fork time, while receiving its own PID, execution thread, and corresponding page tables.
 
-Một nhầm lẫn phổ biến là “fork một Redis 20 GiB lập tức copy 20 GiB dữ liệu sang RAM”. Trên Linux với cơ chế COW, điều đó **không đúng**.
+A common misconception is "forking a 20 GiB Redis immediately copies 20 GiB of data in RAM". On Linux with COW, that is **false**.
 
-### 3.1. Virtual memory và physical memory
+### 3.1. Virtual Memory vs. Physical Memory
 
-Hệ điều hành ánh xạ **địa chỉ ảo** của process tới **trang bộ nhớ vật lý** (*physical pages*). Hai process có thể có vùng địa chỉ ảo trông giống nhau nhưng cùng tham chiếu tới một page vật lý trong RAM.
+The OS maps a process's **virtual addresses** to **physical memory pages**. Two processes can have identical-looking virtual address spaces pointing to the same physical pages in RAM.
 
-Ví dụ minh họa (page size thường là 4 KiB trên Linux x86-64, không phải mọi môi trường đều vậy):
+Illustrative example (page size is typically 4 KiB on Linux x86-64, though not on every environment):
 
 ```text
-Trước fork:
+Before fork:
   Redis parent:
     virtual 0x1000 -> physical page P1 ("value=100")
     virtual 0x2000 -> physical page P2 ("status=active")
 
-Ngay sau fork:
+Immediately after fork:
   Redis parent:
     virtual 0x1000 -> P1
     virtual 0x2000 -> P2
@@ -77,97 +77,97 @@ Ngay sau fork:
     virtual 0x1000 -> P1
     virtual 0x2000 -> P2
 
-  P1, P2 được chia sẻ; chưa có P1-copy hoặc P2-copy.
+  P1, P2 are shared; no P1-copy or P2-copy exists yet.
 ```
 
-**Bảng trang** (*page table*) và metadata process vẫn cần tài nguyên riêng. Vì vậy fork không miễn phí, ngay cả khi parent chưa sửa một byte dữ liệu nào.
+**Page tables** and process metadata still require dedicated resources. Thus `fork` is never free, even if the parent modifies zero bytes afterward.
 
-### 3.2. Khi nào child giữ ảnh cũ?
+### 3.2. When Does the Child Keep the Old Image?
 
-Nếu parent sửa `value=100` thành `value=101` sau fork:
+If the parent changes `value=100` to `value=101` after fork:
 
 ```text
-Trước ghi:
+Before write:
   Parent  -> P1 ("value=100")
   Child   -> P1 ("value=100")
 
-Sau parent ghi:
-  Parent  -> P1' ("value=101")   # phiên bản mới
-  Child   -> P1  ("value=100")   # ảnh cũ để lưu RDB
+After parent write:
+  Parent  -> P1' ("value=101")   # new version
+  Child   -> P1  ("value=100")   # old image for writing RDB
 ```
 
-Hệ điều hành bảo vệ trang chia sẻ và tạo bản sao vật lý khi một bên ghi; đây là **copy-on-write**. Child tiếp tục đọc nội dung trước thay đổi, nên snapshot không bị “nửa cũ nửa mới” chỉ vì parent vẫn nhận lệnh từ client.
+The OS write-protects shared pages and creates a physical copy when one side writes; this is **copy-on-write**. The child keeps reading pre-change contents, so the snapshot is never "half-old, half-new" despite the parent continuing to serve clients.
 
-### 3.3. Copy xảy ra theo page, không theo Redis key
+### 3.3. Copying Occurs per Page, Not per Redis Key
 
-Nếu một lệnh chỉ sửa 16 byte của một page 4 KiB đang được chia sẻ, COW thường cần tách **toàn bộ page**. Ngược lại, một key chứa nhiều megabyte có thể trải qua nhiều page; chỉ một số page bị ghi sẽ cần tạo bản sao.
+If a command modifies only 16 bytes inside a shared 4 KiB page, COW typically must split **the entire page**. Conversely, a multi-megabyte key spans many pages; only the specific pages modified need copying.
 
-Không có công thức đúng trong mọi trường hợp kiểu “mỗi `HSET` = thêm chính xác kích thước field vào RAM COW”. Điều quan trọng là **phân bố trang bộ nhớ bị sửa**, cách allocator sắp xếp object và thời gian child còn chạy.
+There is no universal formula like "each `HSET` adds exactly the field's byte size to COW RAM". What matters is the **spatial distribution of modified memory pages**, how the allocator lays out objects, and how long the child lives.
 
-## 4. Fork latency khác copy-on-write growth
+## 4. Fork Latency Differs from Copy-on-Write Growth
 
-Hai vấn đề thường bị gọi chung là “Redis chậm khi save”, nhưng có nguyên nhân khác nhau.
+Two issues often lumped together as "Redis slows down when saving" have distinct causes.
 
-### 4.1. Latency ngay lúc fork
+### 4.1. Latency Right at Fork Time
 
-Hệ điều hành phải tạo process, chuẩn bị metadata và sao chép/cấu hình page tables. Với dataset rất lớn, công việc này có thể làm parent chậm phục vụ request trong một khoảng ngắn.
+The OS must create a process, prepare metadata, and copy/configure page tables. With very large datasets, this work can briefly stall the parent from serving requests.
 
-Ví dụ page table ước lượng:
+Estimated page table example:
 
 \[
-\text{Số page} = \frac{24\ \mathrm{GiB}}{4\ \mathrm{KiB}}
-= 6{,}291{,}456\ \text{page}
+\text{Page count} = \frac{24\ \mathrm{GiB}}{4\ \mathrm{KiB}}
+= 6{,}291{,}456\ \text{pages}
 \]
 
-Nếu mỗi mục ánh xạ tương ứng với một entry 8 byte trong mô hình đơn giản:
+If each mapping corresponds to an 8-byte entry in a simplified model:
 
 \[
-6{,}291{,}456\times8\ \mathrm{byte}
+6{,}291{,}456\times8\ \mathrm{bytes}
 =48\ \mathrm{MiB}
 \]
 
-Con số **48 MiB** chỉ là ước lượng lớp entry ở ví dụ, **không phải tổng RAM page table thực tế** và không thể suy ra thời gian fork chính xác. Hệ điều hành có page table đa cấp, ánh xạ memory không đều, shared mappings và các cấu trúc bổ sung.
+**48 MiB** is solely an entry-layer estimate in this example, **not actual total page table RAM**, and cannot predict exact fork duration. Operating systems use multi-level page tables, sparse mappings, shared mappings, and extra structures.
 
-Redis có chỉ số:
+Redis exposes metrics via:
 
 ```redis
 INFO stats
 ```
 
-Trong đó:
+Including:
 
 ```text
 latest_fork_usec:...
 total_forks:...
 ```
 
-`latest_fork_usec` là thời gian lần fork gần nhất tính theo **microseconds**. Đổi sang milliseconds bằng cách chia cho **1.000**, không phải chia cho 1.000.000.
+`latest_fork_usec` is the duration of the latest fork in **microseconds**. Convert to milliseconds by dividing by **1,000**, not 1,000,000.
 
-### 4.2. Bộ nhớ COW tăng trong lúc child hoạt động
+### 4.2. COW Memory Growth While Child Runs
 
-Sau khi fork hoàn tất, parent có thể tiếp tục xử lý lệnh với tốc độ cao. Những lần ghi làm thay đổi các page còn được child tham chiếu sẽ tăng phần bộ nhớ riêng.
+After fork finishes, the parent keeps processing commands at high speed. Writes modifying pages still referenced by the child expand private memory.
 
-Nếu child cần vài chục giây ghi RDB, một ứng dụng sửa rất nhiều phần của dataset trong khoảng này có thể làm hàng gigabyte trang bị copy.
+If the child needs dozens of seconds to write an RDB, an application mutating broad parts of the dataset in that window can trigger gigabytes of copied pages.
 
-Như vậy:
+Thus:
 
-- **Fork latency:** chi phí khởi tạo child và page tables, xuất hiện gần lúc bắt đầu.
-- **COW growth:** bộ nhớ thêm vì page bị ghi trong suốt thời gian child hoạt động.
-- **I/O duration:** thời gian child tạo file trên đĩa.
+- **Fork latency:** cost of initializing the child and page tables, appearing right at start.
+- **COW growth:** extra memory from pages written throughout the child's lifetime.
+- **I/O duration:** time the child spends creating the file on disk.
 
-Ba yếu tố liên quan nhau nhưng không phải một metric.
+All three interact, yet are distinct metrics.
 
-## 5. BGSAVE: snapshot RDB trong nền
+## 5. BGSAVE: Background RDB Snapshots
 
-Lệnh:
+Command:
 
 ```redis
 BGSAVE
 ```
 
-`BGSAVE` yêu cầu Redis khởi tạo công việc lưu RDB trong nền. Khi được chấp nhận, Redis thường phản hồi sớm để parent tiếp tục phục vụ, **không có nghĩa file đã được tạo xong**.
+`BGSAVE` asks Redis to start saving an RDB in the background. When accepted, Redis replies early so the parent keeps serving, **which does not mean the file has finished writing**.
 
-### 5.1. Trình tự
+### 5.1. Sequence
 
 ```mermaid
 sequenceDiagram
@@ -178,35 +178,35 @@ sequenceDiagram
     participant D as Disk
     C->>P: BGSAVE
     P->>K: fork()
-    K-->>P: Parent tiếp tục
-    K-->>B: Child có ảnh bộ nhớ ban đầu
+    K-->>P: Parent continues
+    K-->>B: Child gets initial memory image
     P-->>C: Background saving started
-    B->>D: Ghi RDB tạm
+    B->>D: Write temp RDB
     C->>P: HSET key field newValue
-    P->>K: Ghi page đang chia sẻ
-    K-->>P: COW page phiên bản mới
-    B->>D: Tiếp tục ghi ảnh cũ
-    B->>D: Hoàn tất và chuyển file đích
-    B-->>P: Child exit + trạng thái
+    P->>K: Write to shared page
+    K-->>P: COW new page version
+    B->>D: Continue writing old image
+    B->>D: Finish and swap target file
+    B-->>P: Child exits + status
 ```
 
-Trong thao tác RDB bình thường:
+In a normal RDB operation:
 
-1. Redis kiểm tra có background save hoặc tác vụ child khác gây xung đột không.
-2. Tạo child và bắt đầu công việc ghi bản snapshot.
-3. Child ghi vào file tạm, hoàn thành và thay file RDB hiện tại theo cơ chế an toàn.
-4. Parent theo dõi trạng thái child, cập nhật metric thời gian, số lần lưu và kết quả.
+1. Redis checks whether a conflicting background save or child task is running.
+2. Forks a child and starts writing the snapshot.
+3. Child writes to a temporary file, finishes, and safely swaps the active RDB file.
+4. Parent tracks child exit status, updating duration, save count, and outcome metrics.
 
-Không tự giả định **hai BGSAVE độc lập** có thể chạy song song trên một Redis process. Nếu một AOF rewrite đang diễn ra, `BGSAVE` có thể bị từ chối; có thể dùng `BGSAVE SCHEDULE` trên phiên bản hỗ trợ để đặt lịch thực hiện vào thời điểm phù hợp.
+Never assume **two independent BGSAVE jobs** can run concurrently on one Redis process. If an AOF rewrite is active, `BGSAVE` may be rejected; `BGSAVE SCHEDULE` can be used on supported versions to queue it for an appropriate time.
 
-### 5.2. Kiểm tra sau BGSAVE
+### 5.2. Checking After BGSAVE
 
 ```redis
 INFO persistence
 LASTSAVE
 ```
 
-Các tín hiệu:
+Signals:
 
 ```text
 rdb_bgsave_in_progress:0|1
@@ -216,450 +216,450 @@ rdb_last_save_time:<unix-timestamp>
 rdb_last_cow_size:<bytes>
 ```
 
-**Không chỉ nhìn phản hồi `BGSAVE` để đánh dấu backup thành công.** Cần đợi background save kết thúc, kiểm tra trạng thái `ok`, theo dõi lỗi đĩa/quyền ghi, và nếu quan trọng phải thử restore bản lưu ở môi trường khác.
+**Never mark a backup successful solely from `BGSAVE` returning.** Wait for the background save to complete, verify `ok` status, monitor disk/permission errors, and for critical data test restoring the file elsewhere.
 
-### 5.3. SAVE đồng bộ khác BGSAVE
+### 5.3. Synchronous SAVE Differs from BGSAVE
 
-`SAVE` cũng tạo RDB nhưng **thực hiện đồng bộ**, làm Redis server không phục vụ request thông thường trong lúc lưu; nó không phải giải pháp “khỏi lo fork” có thể dùng vô tư trên production.
+`SAVE` also creates an RDB, yet **runs synchronously**, blocking the Redis server from normal client requests during the save; it is not a carefree "skip fork" fix for production.
 
-`BGSAVE` tránh chặn server trong toàn bộ thời gian ghi snapshot, đổi lại phải cấp RAM headroom cho fork/COW và xem xét độ trễ ngắn tại thời điểm fork.
+`BGSAVE` avoids blocking the server for the whole snapshot write, trading off RAM headroom for fork/COW and brief latency at fork time.
 
-## 6. BGREWRITEAOF: AOF rewrite cũng cần bộ nhớ COW
+## 6. BGREWRITEAOF: AOF Rewrite Also Needs COW Memory
 
-Redis AOF ghi lại các thao tác thay đổi dữ liệu, cho phép rebuild dataset khi khởi động. Khi log tích tụ nhiều thao tác dư thừa, Redis có thể **rewrite** để tạo dạng biểu diễn gọn hơn.
+Redis AOF logs data-modifying operations to rebuild the dataset on startup. As logs accumulate redundant commands, Redis can **rewrite** them into a compact representation.
 
 ```redis
 BGREWRITEAOF
 ```
 
-Lệnh bắt đầu quá trình AOF rewrite trong nền và thường dùng **fork child** theo cơ chế Unix giống RDB.
+The command begins a background AOF rewrite and typically uses a **forked child** via Unix mechanics just like RDB.
 
-### 6.1. Tại sao AOF rewrite không đồng nghĩa fsync?
+### 6.1. Why Does AOF Rewrite Not Equal fsync?
 
-| Cơ chế | Ý nghĩa | Tác động fork/COW |
+| Mechanism | Meaning | Fork/COW Impact |
 | --- | --- | --- |
-| **AOF append** | Ghi thay đổi mới vào AOF theo luồng vận hành | Không cần fork cho từng `SET` |
-| **AOF fsync policy** | Quy định lúc dữ liệu đã append được đồng bộ tới storage | Không cần fork cho từng fsync |
-| **`BGREWRITEAOF`** | Tạo dạng AOF gọn, bỏ phần log không cần để tái tạo state | **Có thể fork và gây COW** |
-| **`BGSAVE`** | Tạo snapshot RDB | **Có thể fork và gây COW** |
+| **AOF append** | Writes new changes into AOF in normal flow | No fork per `SET` |
+| **AOF fsync policy** | Governs when appended data syncs to storage | No fork per fsync |
+| **`BGREWRITEAOF`** | Produces compact AOF, dropping obsolete log steps | **Can fork and cause COW** |
+| **`BGSAVE`** | Creates RDB snapshot | **Can fork and cause COW** |
 
-Một thiết lập `appendfsync everysec` không có nghĩa Redis fork mỗi giây. Fork là một sự kiện khác, thường phát sinh khi snapshot/rewrite hoặc các tác vụ nền tương tự.
+An `appendfsync everysec` setting does not mean Redis forks every second. Forking is a distinct event triggered by snapshots/rewrites or similar background jobs.
 
-### 6.2. Redis 7.0+ sử dụng multi-part AOF
+### 6.2. Redis 7.0+ Uses Multi-Part AOF
 
-Từ **Redis 7.0**, AOF hỗ trợ cấu trúc **multi-part**:
+Starting with **Redis 7.0**, AOF supports a **multi-part** layout:
 
-- **Base file:** ảnh nền của dữ liệu ở thời điểm tạo base (có thể có định dạng RDB hoặc AOF).
-- **Incremental AOF:** ghi những thay đổi phát sinh tiếp theo.
-- **Manifest:** danh sách các file thuộc tập AOF hiện hành và phiên bản liên quan.
+- **Base file:** baseline image of data at base creation (can be RDB or AOF format).
+- **Incremental AOF:** records subsequent changes.
+- **Manifest:** list of files belonging to the active AOF set and their order.
 
-Khi rewrite, child tạo phần base mới theo ảnh dữ liệu phù hợp; parent vẫn phục vụ lệnh mới và ghi vào incremental AOF theo cơ chế Redis. Khi hoàn tất, Redis chuyển sang tập file/manifest phù hợp.
+During rewrite, the child writes the new base from the dataset image; the parent keeps serving new commands and writes to incremental AOFs per Redis mechanics. Upon completion, Redis switches to the updated file set/manifest.
 
-Không suy rằng “AOF mới có ít byte nên không cần RAM COW”: phần **ghi base** vẫn có thể cần child đọc dataset trong khi parent tiếp tục ghi.
+Do not assume "the new AOF has fewer bytes so no COW RAM is needed": writing the **base** still requires the child reading the dataset while the parent continues writing.
 
-### 6.3. Phân biệt bộ nhớ và dung lượng đĩa
+### 6.3. Distinguish RAM from Disk Space
 
-Trong lúc AOF rewrite cần tính riêng:
+During an AOF rewrite, account separately for:
 
-- RAM của parent và COW.
-- Bộ nhớ AOF buffers/replication.
-- **Dung lượng đĩa cho AOF hiện tại, base mới và incremental AOF**, có thể tồn tại đồng thời trong giai đoạn chuyển đổi.
-- I/O bandwidth và fsync latency.
+- Parent RAM and COW.
+- AOF/replication buffers.
+- **Disk space for the current AOF, new base, and incremental AOFs**, which can coexist during transition.
+- I/O bandwidth and fsync latency.
 
-Một máy có nhiều RAM nhưng thiếu đĩa có thể rewrite lỗi. Một máy còn đĩa nhưng thiếu RAM có thể không fork được hoặc bị OOM. Cả hai cần giám sát.
+A machine with ample RAM but low disk can fail rewrite. A machine with free disk yet tight RAM can fail to fork or get OOM-killed. Monitor both.
 
-## 7. Copy-on-write tăng theo trang bị ghi, không theo tổng command
+## 7. Copy-on-Write Scales with Modified Pages, Not Total Commands
 
-Xét ba workload trên cùng Redis:
+Compare workloads on the same Redis:
 
-| Workload trong lúc child save | Kỳ vọng COW | Giải thích |
+| Workload While Child Saves | COW Expectation | Explanation |
 | --- | --- | --- |
-| Hầu hết chỉ `GET`/`HGET` | Thường thấp hơn | Ít thay đổi trang dữ liệu, nhưng vẫn có metadata/bộ nhớ runtime |
-| Nhiều `HSET` vào cùng nhóm object nhỏ | Phụ thuộc page locality/allocator | Một số page bị sửa; COW không nhất thiết tăng theo mỗi lệnh |
-| Nhiều `SET`, thay đổi đa dạng key phân bố toàn dataset | Có thể rất cao | Nhiều page khác nhau bị sửa khi child còn sống |
-| Xóa nhiều key và allocator tái sử dụng vùng nhớ | Có thể cao | Xóa/free/tái dùng cũng thay đổi metadata/page |
-| Child save lâu vì I/O chậm | Thường tăng cơ hội COW | Parent có thêm thời gian ghi vào những page chưa tách |
+| Mostly `GET`/`HGET` | Usually lower | Few data pages modified, though metadata/runtime memory still exists |
+| Many `HSET`s into the same small object group | Depends on page locality/allocator | Only a subset of pages modified; COW need not scale 1:1 with commands |
+| Many `SET`s mutating diverse keys across the dataset | Can be very high | Many distinct pages modified while child lives |
+| Deleting many keys with allocator memory reuse | Can be high | Deletions/frees/reuse also mutate metadata/pages |
+| Slow child save due to sluggish I/O | Often raises COW exposure | Parent gets more time to dirty unsplit pages |
 
-### 7.1. Một page bị COW nhiều lần không?
+### 7.1. Can One Page Be COWed Multiple Times?
 
-Đối với một cặp snapshot parent/child và một page ban đầu được chia sẻ, lần ghi đầu tiên thường tạo trang riêng. Sau đó parent có thể viết lại trang riêng ấy mà **không phải mỗi lần lại copy chính page ban đầu** cho child.
+For a single parent/child snapshot pair and an initially shared page, the first write typically creates a private page. Afterward, the parent can keep writing to its private page **without re-copying the original page repeatedly** for that child.
 
-Vì vậy với một trang 4 KiB và nhiều lệnh sửa cùng vài byte, chi phí COW không nhất thiết là `số lệnh × 4 KiB`. Nhưng dữ liệu/allocator có thể di chuyển hoặc cấp phát page mới; không áp mô hình này như giới hạn cứng cho mọi trường hợp.
+Thus, with one 4 KiB page and many updates to the same few bytes, COW cost is not necessarily `commands × 4 KiB`. However, data/allocators may relocate or allocate new pages; never treat this as a hard cap for every case.
 
-### 7.2. Vì sao workload xóa key cũng có thể làm tăng COW?
+### 7.2. Why Can Key Deletion Workloads Also Increase COW?
 
-`DEL`, `UNLINK`, TTL expiration và eviction có thể thay đổi cấu trúc keyspace, dictionary, allocator metadata hoặc tái sử dụng bộ nhớ. Dù người vận hành nghĩ “chỉ đang giải phóng RAM”, hệ điều hành vẫn có thể thấy ghi vào các page dùng chung và tạo bản sao để child giữ ảnh cũ.
+`DEL`, `UNLINK`, TTL expirations, and evictions mutate keyspace structures, dictionaries, allocator metadata, or reuse memory blocks. Even though operators think "we're only freeing RAM", the OS sees writes to shared pages and copies them so the child retains the old view.
 
-Điều này lý giải vì sao **bulk delete trong lúc BGSAVE không nhất thiết giúp giảm RAM tức thì**. Ngược lại, nó có thể làm COW tăng trước khi bộ nhớ được trả lại sau khi child kết thúc.
+This explains why **bulk deletes during BGSAVE do not immediately reduce RAM**. On the contrary, they can spike COW before memory returns after the child exits.
 
-### 7.3. Mức COW phụ thuộc thời gian chứ không chỉ throughput
+### 7.3. COW Depends on Duration, Not Just Throughput
 
-Có thể hiểu:
+Conceptually:
 
 \[
 \text{COW pages}\approx
-\#\{\text{trang được ghi ít nhất một lần trong thời gian child còn sống}\}
+\#\{\text{pages written at least once while the child is alive}\}
 \]
 
-Đây là **mô hình khái niệm**, không phải công thức chính xác được Redis bảo đảm. Một snapshot diễn ra trong 5 giây thường có ít cơ hội tích tụ write churn hơn snapshot kéo dài 5 phút với cùng QPS; nhưng việc ghi nhiều lần lên cùng page cũng có thể giữ COW tương đối thấp hơn workload chạm page phân tán.
+This is a **conceptual model**, not an exact formula guaranteed by Redis. A 5-second snapshot typically accumulates less write churn than a 5-minute snapshot at the same QPS; yet repeated writes hitting the same pages can keep COW relatively lower than a sparse scatter-write workload.
 
-## 8. RSS, PSS và cạm bẫy “Redis dùng gấp đôi RAM”
+## 8. RSS, PSS, and the "Redis Uses Double RAM" Pitfall
 
-Các từ ngữ bộ nhớ hay bị hiểu sai:
+Frequently misunderstood memory terms:
 
-| Chỉ số | Định nghĩa thực hành | Có phải RAM vật lý mới cấp thêm khi fork? |
+| Metric | Practical Definition | Is It Newly Allocated Physical RAM on Fork? |
 | --- | --- | --- |
-| **Virtual size / VIRT** | Không gian địa chỉ ảo process nhìn thấy | Không |
-| **RSS** (*Resident Set Size*) | Số byte các trang resident được ánh xạ trong một process | **Không thể cộng trực tiếp** RSS của hai process vì có trang dùng chung |
-| **PSS** (*Proportional Set Size*) | Chia tỷ lệ phần bộ nhớ chia sẻ theo số process | Gần hơn cho phân bổ chi phí theo process |
-| **USS/private pages** | Các page riêng không chia sẻ với process khác | Thích hợp hơn khi khảo sát phần riêng tăng thêm |
-| **`used_memory`** | Số byte cấp qua Redis allocator | Không bao gồm mọi loại RAM/OS overhead |
-| **`used_memory_rss`** | RSS của Redis process theo OS | Không nhất thiết bằng `used_memory` |
-| **`current_cow_size`** | Redis thống kê COW khi child đang chạy | Chỉ phản ánh thành phần COW, không phải toàn bộ RAM host |
+| **Virtual size / VIRT** | Virtual address space seen by the process | No |
+| **RSS** (*Resident Set Size*) | Resident page bytes mapped in a process | **Cannot directly sum** two processes' RSS due to shared pages |
+| **PSS** (*Proportional Set Size*) | Splits shared memory proportionally across sharing processes | Closer approximation for per-process cost attribution |
+| **USS/private pages** | Private pages not shared with other processes | Better for inspecting newly added private footprint |
+| **`used_memory`** | Bytes allocated via Redis allocator | Excludes various RAM/OS overheads |
+| **`used_memory_rss`** | OS RSS of the Redis process | Need not equal `used_memory` |
+| **`current_cow_size`** | Redis-reported COW while child runs | Reflects only the COW component, not total host RAM |
 
-### 8.1. Vì sao cộng parent RSS + child RSS có thể sai?
+### 8.1. Why Summing Parent RSS + Child RSS Can Mislead
 
-Giả sử trước fork Redis parent có 8 GiB RSS. Ngay sau fork:
+Suppose pre-fork Redis parent has 8 GiB RSS. Right after fork:
 
 ```text
 Parent RSS:  ~8 GiB
 Child RSS:   ~8 GiB
 Sum RSS:     ~16 GiB
 
-Nhưng nhiều page là cùng một vùng RAM vật lý đang được chia sẻ.
-RAM thực mới cấp cho bản sao dữ liệu có thể còn rất nhỏ ngay sau fork.
+Yet many pages point to the exact same shared physical RAM.
+Actual new RAM allocated for data copies right after fork may still be tiny.
 ```
 
-Tổng `16 GiB` ở trên **không chứng minh hệ điều hành đã dùng thêm đúng 8 GiB RAM**. Khi dùng công cụ OS, cần xem shared/private/PSS hoặc số bộ nhớ thực được charge ở cgroup để hiểu áp lực vật lý.
+That `16 GiB` sum **does not prove the OS consumed an extra 8 GiB of RAM**. Using OS tools, inspect shared/private/PSS or cgroup memory charges to understand true physical pressure.
 
-Ngược lại, **không được kết luận chỉ cần 8 GiB RAM**: sau đó parent ghi nhiều page, một phần có thể thành bản riêng và áp lực bộ nhớ tăng đáng kể.
+Conversely, **do not conclude only 8 GiB RAM is needed**: as the parent later writes many pages, portions become private and memory pressure grows sharply.
 
-### 8.2. COW không phải fragmentation
+### 8.2. COW Is Not Fragmentation
 
-Redis allocator có thể giữ các memory pages đã từng được cấp phát. Khi xóa nhiều key, `used_memory` giảm nhưng `used_memory_rss` có thể chưa giảm ngay do bộ nhớ chưa được trả về OS. Điều này là **allocator behavior/fragmentation**, khác với phần bộ nhớ COW xuất hiện khi parent và child cần giữ phiên bản cũ/mới của page.
+The Redis allocator may hold onto previously allocated pages. After deleting many keys, `used_memory` drops while `used_memory_rss` may stay high because memory hasn't returned to the OS. That is **allocator behavior/fragmentation**, distinct from COW memory created when parent and child hold old/new page versions.
 
-Khi xem `mem_fragmentation_ratio`, phải biết nó bao gồm các khoản overhead khác, không phải một chỉ số đo COW độc lập.
+When reading `mem_fragmentation_ratio`, remember it reflects various overheads, not a standalone COW gauge.
 
-## 9. Transparent Huge Pages có thể làm COW đắt hơn
+## 9. Transparent Huge Pages Can Make COW Expensive
 
-Linux có cơ chế **Transparent Huge Pages (THP)**, có thể dùng các trang lớn (thường 2 MiB trong nhiều cấu hình) thay vì các trang thường 4 KiB nhằm giảm chi phí quản lý bảng trang.
+Linux has **Transparent Huge Pages (THP)**, which can use large pages (often 2 MiB in many configs) instead of standard 4 KiB pages to reduce page table management overhead.
 
-Đối với Redis, THP có thể gây vấn đề khi fork:
+For Redis, THP can cause issues on fork:
 
-1. Parent/child bắt đầu chia sẻ các huge page.
-2. Các lệnh ghi sau fork tác động tới nhiều vùng được ánh xạ bởi THP.
-3. Quản lý/sao chép/tách huge page gây **latency và RAM overhead lớn** ở một số kernel/workload.
+1. Parent/child start sharing huge pages.
+2. Post-fork writes touch scattered regions mapped by THPs.
+3. Managing/copying/splitting huge pages incurs **heavy latency and RAM overhead** on some kernels/workloads.
 
-Tài liệu Redis khuyến cáo **tắt THP cho workload Redis** để tránh các spike sau fork.
+Redis documentation advises **disabling THP for Redis workloads** to avoid post-fork spikes.
 
-### 9.1. Kiểm tra trạng thái trên Linux
+### 9.1. Checking Status on Linux
 
-Ví dụ trong shell của host có quyền:
+Example in an authorized host shell:
 
 ```bash
 cat /sys/kernel/mm/transparent_hugepage/enabled
 cat /sys/kernel/mm/transparent_hugepage/defrag
 ```
 
-Đường dẫn, option và cách thay đổi bền vững có thể khác giữa bản phân phối Linux/kernel và môi trường container. Không chỉnh hệ thống vận hành chỉ từ một ví dụ trong tài liệu học; phải tuân thủ chính sách host và thực hiện qua cấu hình quản trị đã duyệt.
+Paths, options, and persistent configuration methods vary across Linux distributions/kernels and containers. Never modify production systems from a lesson example alone; follow host policies and approved configuration management.
 
-### 9.2. Khi nào không nên suy từ THP?
+### 9.2. When Not to Blame THP
 
-Không phải mọi trường hợp fork chậm đều do THP. Fork latency còn phụ thuộc:
+Not every slow fork stems from THP. Fork latency also depends on:
 
-- Kích thước vùng ánh xạ bộ nhớ/page tables.
-- CPU, hypervisor/virtualization và NUMA.
-- Tải host, contention và kernel.
-- Tình trạng thiếu memory, swap và allocator.
+- Mapped memory size / page tables.
+- CPU, hypervisor/virtualization, and NUMA.
+- Host load, contention, and kernel behavior.
+- Memory shortages, swap, and allocator state.
 
-Đo `latest_fork_usec`, hệ điều hành và workload cùng lúc thay vì mặc định THP là nguyên nhân duy nhất.
+Measure `latest_fork_usec`, OS metrics, and workload together instead of assuming THP is the sole culprit.
 
-## 10. Linux vm.overcommit_memory và lỗi không tạo được child
+## 10. Linux vm.overcommit_memory and Fork Allocation Failures
 
-Khi Redis gọi `fork()`, kernel phải xét các quy tắc **memory commitment** của hệ thống. Trong Linux, setting:
+When Redis calls `fork()`, the kernel checks system **memory commitment** rules. In Linux:
 
 ```bash
 sysctl vm.overcommit_memory
 ```
 
-có thể trả:
+may return:
 
 ```text
 vm.overcommit_memory = 0
 ```
 
-Các chế độ khái quát:
+General modes:
 
-| Giá trị | Ý nghĩa | Tác động có thể gặp với Redis |
+| Value | Meaning | Potential Impact on Redis |
 | --- | --- | --- |
-| `0` | Kernel dùng cơ chế overcommit heuristic | Có thể từ chối fork khi ước lượng không đủ committed memory |
-| `1` | Cho phép overcommit theo chính sách always overcommit | Giảm nguy cơ fork bị từ chối do reservation heuristic |
-| `2` | Chính sách overcommit nghiêm ngặt theo commit limit | Có thể từ chối fork nếu vượt giới hạn commit |
+| `0` | Kernel uses heuristic overcommit | Can reject fork when estimating insufficient committed memory |
+| `1` | Allows always-overcommit policy | Reduces risk of fork rejection from reservation heuristics |
+| `2` | Strict overcommit per commit limit | Can reject fork if exceeding commit limits |
 
-Redis thường khuyến nghị Linux `vm.overcommit_memory=1` cho workload cần fork để lưu bền. **Nhưng đây không phải lệnh cấp thêm RAM vật lý**.
+Redis commonly recommends Linux `vm.overcommit_memory=1` for workloads requiring fork persistence. **However, this does not create physical RAM.**
 
-### 10.1. Tại sao overcommit có ý nghĩa với COW?
+### 10.1. Why Does Overcommit Matter for COW?
 
-Ngay sau fork, nhiều page vẫn được chia sẻ. Tuy vậy, về lý thuyết, parent có thể sửa tất cả những page trước khi child xong; kernel có thể phải cấp phát thêm rất nhiều RAM.
+Right after fork, many pages remain shared. Theoretically, though, the parent could mutate every page before the child finishes; the kernel might have to allocate huge extra RAM.
 
-Ở các chế độ kiểm tra commit thận trọng, hệ điều hành có thể từ chối fork dù **RAM vật lý lúc đó vẫn còn một phần trống**, vì nó xét khả năng phải cấp phát thêm sau này. Lỗi thường thấy:
+Under conservative commit-checking modes, the OS can refuse fork even while **some physical RAM remains free**, accounting for worst-case future allocations. Common error:
 
 ```text
 Can't save in background: fork: Cannot allocate memory
 ```
 
-`vm.overcommit_memory=1` giúp fork không bị từ chối **chỉ vì quy tắc dự phòng commit** trong nhiều trường hợp, nhưng nếu các page thực sự bị COW quá nhiều trong lúc lưu, máy vẫn có thể hết RAM và kích hoạt OOM killer.
+`vm.overcommit_memory=1` prevents fork rejection **purely from commit reservation rules** in many cases, yet if too many pages actually trigger COW during save, the machine can still run out of RAM and invoke the OOM killer.
 
-### 10.2. Cấu hình phải thuộc quy trình vận hành
+### 10.2. Configuration Must Follow Operational Processes
 
-Ví dụ câu lệnh quản trị trên host Linux (không thực thi trong bài học):
+Example Linux host admin command (do not run in this lesson):
 
 ```bash
 sudo sysctl -w vm.overcommit_memory=1
 ```
 
-Thiết lập runtime này có thể mất khi reboot nếu không được cấu hình bền vững theo cách của distribution hoặc hệ thống quản lý host. Trong môi trường container/Kubernetes, sysctl có thể là cài đặt **cấp node**, không được phép đổi từ container thường.
+This runtime setting is lost on reboot unless persisted per your distribution or host config management. In containers/Kubernetes, sysctl may be a **node-level** setting disallowed inside regular containers.
 
-**Không tự đổi sysctl trên production khi chưa có quyền và kế hoạch thay đổi.** Cần phối hợp với đội vận hành, đo memory thực tế, xác minh limit và test failover. Nếu hệ thống hoàn toàn thiếu RAM, đổi overcommit không sửa được thiếu tài nguyên.
+**Do not alter sysctl in production without authorization and change plans.** Coordinate with ops, measure actual memory, verify limits, and test failovers. If the system genuinely lacks RAM, changing overcommit will not cure resource exhaustion.
 
-### 10.3. Phân biệt fork failure và child save failure
+### 10.3. Distinguish Fork Failure from Child Save Failure
 
-- **Fork failure:** child không được tạo; snapshot/rewrite chưa bắt đầu.
-- **Child save failure:** fork thành công, nhưng child gặp lỗi đĩa, permission, filesystem, I/O hoặc tài nguyên trong lúc ghi.
-- **OOM kill:** kernel/container chấm dứt parent hoặc child vì vượt memory pressure thực tế.
+- **Fork failure:** child never created; snapshot/rewrite never started.
+- **Child save failure:** fork succeeded, yet child hit disk, permission, filesystem, I/O, or resource errors mid-write.
+- **OOM kill:** kernel/container terminated parent or child due to actual memory pressure.
 
-Chúng cần cách xử lý khác nhau. Một lỗi `rdb_last_bgsave_status:err` không đủ để kết luận thiếu RAM; phải xem Redis logs, metrics và host events.
+They require different remedies. One `rdb_last_bgsave_status:err` does not confirm RAM exhaustion; inspect Redis logs, metrics, and host events.
 
-## 11. maxmemory không phải giới hạn tổng RSS của Redis
+## 11. maxmemory Is Not a Cap on Total Redis RSS
 
-Redis cho phép cấu hình:
+Redis allows configuring:
 
 ```redis
 CONFIG GET maxmemory
 CONFIG GET maxmemory-policy
 ```
 
-`maxmemory` hướng tới kiểm soát lượng memory mà Redis tính cho cơ chế giới hạn dữ liệu/eviction. Nó **không phải trần cứng cho toàn bộ bộ nhớ vật lý** mà process, child, memory-mapped pages và các buffer liên quan có thể làm tiêu thụ.
+`maxmemory` bounds memory counted by Redis for data limits/eviction. It is **not a hard ceiling on total physical memory** consumed by the process, child, memory-mapped pages, and associated buffers.
 
-Các khoản chi phí cần xét thêm:
+Additional costs to factor in:
 
-- **COW** của các trang bị sửa khi child còn lưu.
-- Bảng trang, kernel metadata và bộ nhớ riêng của child.
-- Redis allocator/fragmentation, bộ nhớ được giữ sau đỉnh tải.
-- Client output buffers, replication backlog/buffers và AOF buffers.
-- Stack, code, libraries, memory của kernel/cgroup.
-- Các process/container khác cùng host.
+- **COW** of pages modified while the child saves.
+- Page tables, kernel metadata, and child private memory.
+- Redis allocator/fragmentation and retained post-peak memory.
+- Client output buffers, replication backlog/buffers, and AOF buffers.
+- Stack, code, libraries, kernel/cgroup memory.
+- Other processes/containers sharing the host.
 
-### 11.1. Vì sao không đặt maxmemory bằng đúng RAM?
+### 11.1. Why Not Set maxmemory Equal to RAM?
 
-Giả sử host/cgroup cho Redis tối đa 10 GiB RAM. Đặt:
+Suppose a host/cgroup grants Redis at most 10 GiB RAM. Setting:
 
 ```redis
 CONFIG SET maxmemory 10gb
 ```
 
-sẽ bỏ qua headroom cho overhead và COW. Khi Redis tiến sát giới hạn mà RDB save bắt đầu, máy có thể gặp OOM ngay cả khi Redis chưa vượt ngưỡng tính toán của `maxmemory`.
+leaves zero headroom for overhead and COW. When Redis approaches the limit and an RDB save begins, the machine can hit OOM even before Redis breaches its `maxmemory` accounting.
 
-Đối với hệ thống quan trọng, hãy tính **memory budget theo peak workload** và đặt `maxmemory` thấp hơn giới hạn RAM thực theo khoảng dự phòng đã đo được. Không có một tỷ lệ cố định như “80% là luôn đúng” cho mọi dataset và mức write churn.
+For critical systems, calculate a **memory budget under peak workload** and set `maxmemory` below physical RAM limits by a measured safety margin. There is no universal fixed ratio like "80% always works" for every dataset and write churn profile.
 
-### 11.2. Eviction không giải quyết mọi vấn đề
+### 11.2. Eviction Does Not Solve Everything
 
-Khi `maxmemory-policy` cho phép eviction, Redis có thể loại key để lấy lại không gian logic. Tuy nhiên:
+When `maxmemory-policy` permits eviction, Redis can drop keys to reclaim logical space. However:
 
-- Xóa key khi child còn tham chiếu memory có thể phát sinh COW.
-- Eviction có thể ảnh hưởng nghiệp vụ nếu dữ liệu không được phép mất.
-- Buffer và child memory không nhất thiết được tính giống dataset cho quyết định eviction.
-- Một write có thể tốn tài nguyên tạm trước khi memory accounting và eviction đưa dataset về trạng thái mong muốn.
+- Deleting keys while a child still references memory can generate COW.
+- Eviction may violate business rules if data must not be dropped.
+- Buffers and child memory are not necessarily counted identically to dataset keys for eviction.
+- A write can briefly consume memory before accounting and eviction bring the dataset down.
 
-Nếu dùng Redis làm kho dữ liệu cần lưu bền, việc bật eviction để “cứu RAM” phải có chính sách dữ liệu rõ ràng. `noeviction` có thể làm lệnh ghi bị từ chối khi đạt ngưỡng; đó là một loại failure cũng cần được ứng dụng xử lý.
+If Redis serves as a persistent store, enabling eviction to "save RAM" needs an explicit data policy. `noeviction` rejects writes at the cap—another failure mode applications must handle.
 
-### 11.3. Độ phân mảnh và peak đã qua
+### 11.3. Fragmentation and Past Peaks
 
-Redis có thể hiển thị `used_memory=5 GiB` nhưng `used_memory_rss=7 GiB` do allocator chưa trả bộ nhớ về kernel sau đỉnh tải. Nếu chỉ lấy `used_memory` làm điểm bắt đầu tính headroom, số liệu sẽ lạc quan.
+Redis may show `used_memory=5 GiB` while `used_memory_rss=7 GiB` because the allocator hasn't returned memory to the kernel after a peak. Budgeting purely from `used_memory` yields overly optimistic numbers.
 
-Để xây budget, thường nên lấy **RSS quan sát ở thời điểm cao điểm**, kết hợp metric COW và giới hạn host/cgroup, không chỉ lấy logic dataset size.
+For budgets, start from **observed peak RSS**, combined with COW metrics and host/cgroup limits—never logical dataset size alone.
 
-## 12. Cách tính ngân sách RAM cho một lần save
+## 12. Calculating a RAM Budget for a Save
 
-Một mô hình vận hành thực dụng:
+A pragmatic operational model:
 
 \[
 \begin{aligned}
-\text{RAM yêu cầu xấp xỉ} \approx\;&
-\text{RAM resident cơ sở của parent}\\
-&+ \text{COW tăng thêm khi child hoạt động}\\
-&+ \text{page tables / child-private overhead}\\
-&+ \text{buffers và memory tăng thêm}\\
-&+ \text{OS, process khác và safety margin}.
+\text{Approx. RAM required} \approx\;&
+\text{Parent baseline resident RAM}\\
+&+ \text{Added COW while child runs}\\
+&+ \text{page tables / extra child-private overhead}\\
+&+ \text{buffers and incremental memory growth}\\
+&+ \text{OS, other processes, and safety margin}.
 \end{aligned}
 \]
 
-Đây là **cách phân nhóm khoản chi phí**, không phải công thức kernel cam kết. Phần resident cơ sở của parent và COW phải đo theo cùng kiểu kế toán; không lấy tổng RSS của hai process rồi **cộng COW thêm lần nữa**, vì sẽ double-count nhiều trang.
+This is a **cost-grouping guide**, not a kernel-guaranteed equation. Parent baseline resident RAM and COW must follow consistent accounting; never sum both processes' RSS and **add COW on top again**, which double-counts pages.
 
-### 12.1. Ước lượng thử trên host 12 GiB
+### 12.1. Sample Estimation on a 12 GiB Host
 
-Giả sử quan sát Redis trong giờ cao điểm:
+Suppose Redis is observed during peak hours:
 
-| Khoản mục | Giả định lập kế hoạch |
+| Line Item | Planning Assumption |
 | --- | ---: |
-| Redis parent resident cơ sở | 6,0 GiB |
-| COW peak kỳ vọng lúc BGSAVE dưới write churn | 1,8 GiB |
-| Child/page-table/temporary overhead tăng thêm | 0,4 GiB |
-| Buffer tăng thêm và các khoản runtime | 0,5 GiB |
-| Hệ điều hành và process khác | 0,8 GiB |
-| Safety margin mục tiêu | 1,0 GiB |
-| **Tổng dự phòng** | **10,5 GiB** |
+| Redis parent baseline resident RAM | 6.0 GiB |
+| Expected peak COW during BGSAVE under write churn | 1.8 GiB |
+| Added child/page-table/temporary overhead | 0.4 GiB |
+| Buffer growth and runtime allocations | 0.5 GiB |
+| OS and other processes | 0.8 GiB |
+| Target safety margin | 1.0 GiB |
+| **Total planned budget** | **10.5 GiB** |
 
-Nếu host thực sự có **12 GiB RAM có thể dùng**, giả định trên để lại khoảng **1,5 GiB** ngoài budget đã lập. Tuy nhiên:
+If the host truly has **12 GiB usable RAM**, this leaves around **1.5 GiB** beyond budget. However:
 
-- Các con số đều là **giả định minh họa**, không phải benchmark Redis.
-- Nếu peak COW thực tế là 3,5 GiB thay vì 1,8 GiB, phần dư giảm 1,7 GiB và kế hoạch có thể không còn an toàn.
-- Nếu Redis chạy trong container giới hạn **8 GiB**, host 12 GiB không cứu được container khỏi cgroup OOM.
-- Nếu page size, THP, allocator, disk latency hay workload đổi, phải đo lại.
+- All numbers are **illustrative assumptions**, not Redis benchmarks.
+- If actual peak COW hits 3.5 GiB instead of 1.8 GiB, remaining slack shrinks by 1.7 GiB and the plan turns unsafe.
+- If Redis runs inside a container capped at **8 GiB**, a 12 GiB host won't save the container from cgroup OOM.
+- If page size, THP, allocator, disk latency, or workload changes, re-measure.
 
-Không dùng đúng bảng này để cấu hình production mà chưa có dữ liệu môi trường thực.
+Never apply this exact table to production without real environment measurements.
 
-### 12.2. Trường hợp tải ghi gần như toàn dataset
+### 12.2. When Writes Touch Nearly the Whole Dataset
 
-Giả sử Redis parent có khoảng 8 GiB memory resident chủ yếu là dataset và child tồn tại đủ lâu để parent sửa rất nhiều page ban đầu. Khi ấy COW có thể tiến tới **mức tương đương một phần lớn dataset**, khiến nhu cầu RAM tăng mạnh.
+Suppose a Redis parent holds ~8 GiB resident memory mostly as dataset, and the child runs long enough for the parent to mutate most initial pages. COW can approach **a large fraction of the dataset**, sharply raising RAM demand.
 
-Tài liệu Redis từng lưu ý hệ thống write-heavy khi lưu RDB/rewrite AOF có thể cần mức bộ nhớ **gần gấp đôi mức thông thường**. Đây là một *cảnh báo để lập kế hoạch*, **không phải trần toán học 2×**: page tables, process khác, buffers, fragmentation, memory growth và overhead vẫn có thể làm tổng cao hơn.
+Redis documentation notes that write-heavy systems during RDB save/AOF rewrite can require **nearly double normal memory**. Treat that as a *planning warning*, **not a mathematical 2× ceiling**: page tables, other processes, buffers, fragmentation, data growth, and overhead can push totals higher.
 
-### 12.3. COW peak và memory limit
+### 12.3. Peak COW and Memory Limits
 
-Với container/Kubernetes cần xét:
+With containers/Kubernetes, consider:
 
 ```text
-Host RAM usable
-    └─ Node / OS / nhiều workloads
+Host usable RAM
+    └─ Node / OS / multiple workloads
         └─ Pod memory limit
-            └─ Redis parent + child + memory charge theo cgroup
+            └─ Redis parent + child + cgroup memory charge
 ```
 
-Cgroup memory limit thường quan trọng hơn tổng RAM còn trống của host. Theo dõi `memory.current`, `memory.max` hoặc công cụ monitoring tương ứng với **cgroup version và môi trường**, đồng thời so cùng thời điểm với Redis `INFO persistence`.
+The cgroup memory limit often matters more than total host free RAM. Monitor `memory.current`, `memory.max`, or tools matching your **cgroup version and environment**, aligned temporally with Redis `INFO persistence`.
 
-Page cache/file I/O khi ghi RDB/AOF cũng có thể ảnh hưởng memory accounting của cgroup; đừng chỉ nhìn heap Redis rồi kết luận cgroup còn đủ chỗ.
+Page cache/file I/O when writing RDB/AOF can also count toward cgroup memory accounting; never inspect only Redis heap and assume the cgroup has ample room.
 
-## 13. Đọc INFO memory để không chẩn đoán nhầm
+## 13. Reading INFO memory Without Misdiagnosing
 
-Lệnh đọc:
+Read commands:
 
 ```redis
 INFO memory
 MEMORY STATS
 ```
 
-Một số trường có ích:
+Useful fields:
 
-| Redis field | Ý nghĩa | Lưu ý diễn giải |
+| Redis Field | Meaning | Interpretation Notes |
 | --- | --- | --- |
-| `used_memory` | Số byte Redis cấp qua allocator | Khác resident OS |
-| `used_memory_human` | Hiển thị có đơn vị | Đọc để tham khảo, tính toán nên dùng byte |
-| `used_memory_rss` | RSS của parent process theo OS | Chưa phải tổng RAM parent+child theo accounting |
-| `used_memory_peak` | Đỉnh `used_memory` từng ghi nhận | Hữu ích khi RSS cao sau một peak |
-| `used_memory_overhead` | Overhead cấu trúc Redis | Không đồng nghĩa tổng OS overhead |
-| `mem_fragmentation_ratio` | Tỷ số RSS và used memory | Bao gồm overhead, không là COW |
-| `allocator_frag_ratio` | Độ phân mảnh allocator từ active/allocated | Phù hợp hơn khi phân tích allocator |
-| `allocator_rss_ratio` | Resident/active của allocator | Giúp nhìn vùng allocator chưa trả OS |
-| `mem_not_counted_for_evict` | Bộ nhớ không tính trong eviction | Thường gồm AOF/replication buffers |
-| `mem_clients_normal` | Memory của client thông thường | Tăng khi client đọc chậm |
-| `mem_aof_buffer` | Memory liên quan AOF buffer | Tăng theo workload và cơ chế AOF |
-| `maxmemory` | Giới hạn cấu hình | Không phải trần OS RSS |
+| `used_memory` | Bytes allocated by Redis allocator | Differs from OS resident memory |
+| `used_memory_human` | Human-readable display | Reference only; calculate with bytes |
+| `used_memory_rss` | OS RSS of parent process | Not total parent+child RAM accounting |
+| `used_memory_peak` | Highest `used_memory` ever recorded | Helpful when RSS stays high post-peak |
+| `used_memory_overhead` | Redis structural overhead | Not total OS overhead |
+| `mem_fragmentation_ratio` | Ratio of RSS to `used_memory` | Includes overhead, not COW |
+| `allocator_frag_ratio` | Allocator fragmentation from active/allocated | Better for analyzing allocator efficiency |
+| `allocator_rss_ratio` | Allocator resident/active ratio | Shows allocator pages not yet returned to OS |
+| `mem_not_counted_for_evict` | Memory excluded from eviction | Often includes AOF/replication buffers |
+| `mem_clients_normal` | Regular client memory | Grows when clients read slowly |
+| `mem_aof_buffer` | Memory tied to AOF buffers | Scales with workload and AOF activity |
+| `maxmemory` | Configured limit | Not an OS RSS ceiling |
 
-### 13.1. Ví dụ so sánh ba thời điểm
+### 13.1. Comparing Three Points in Time (Illustrative)
 
-Số liệu **minh họa**, không phải output thật:
+**Illustrative** figures, not live output:
 
-| Thời điểm | used_memory | used_memory_rss | current_cow_size |
+| Moment | `used_memory` | `used_memory_rss` | `current_cow_size` |
 | --- | ---: | ---: | ---: |
-| Trước BGSAVE | 4,8 GiB | 5,5 GiB | 0 |
-| Child đang save và parent ghi nhiều | 5,0 GiB | 5,8 GiB | 1,2 GiB |
-| Sau child exit | 5,0 GiB | 5,8 GiB | 0 |
+| Before BGSAVE | 4.8 GiB | 5.5 GiB | 0 |
+| Child saving & parent writing heavily | 5.0 GiB | 5.8 GiB | 1.2 GiB |
+| After child exits | 5.0 GiB | 5.8 GiB | 0 |
 
-Ở giữa thời gian save, `current_cow_size=1,2 GiB` là phần COW được Redis quan sát; parent RSS **không nhất thiết tăng thêm đúng 1,2 GiB**, bởi một số page bản cũ có thể vẫn được child giữ, và những page resident chia sẻ được hệ điều hành tính khác nhau theo process.
+Mid-save, `current_cow_size=1.2 GiB` is the COW observed by Redis; parent RSS **does not necessarily increase by exactly 1.2 GiB**, since some old-version pages stay held by the child and shared resident pages are accounted per-process by the OS.
 
-**Không cộng `used_memory_rss` với `current_cow_size` rồi coi đó là phép đo tuyệt đối của total host RAM.** Nó có thể hữu ích làm cảnh báo xấp xỉ, nhưng phải đối chiếu cgroup/OS và thành phần bộ nhớ để tránh double-count.
+**Never add `used_memory_rss` and `current_cow_size` and treat the sum as an exact measure of total host RAM.** It serves as a rough warning gauge, but must be reconciled against cgroup/OS metrics and memory breakdowns to avoid double-counting.
 
-### 13.2. Khi RSS cao nhưng used_memory thấp
+### 13.2. When RSS Is High While used_memory Is Low
 
-Một tình huống hay gặp sau peak:
+A common post-peak observation:
 
 ```text
 used_memory      = 3.0 GiB
 used_memory_rss  = 5.0 GiB
 ```
 
-Nguyên nhân có thể là allocator giữ vùng nhớ đã được giải phóng về mặt logic hoặc fragmentation/OS overhead. Không được kết luận “Redis đang có thêm 2 GiB COW” nếu **không có child save/rewrite đang chạy**.
+Causes can include the allocator retaining logically freed regions, fragmentation, or OS overhead. Never conclude "Redis has 2 GiB of COW" if **no save/rewrite child is running**.
 
-Có thể xem `allocator_frag_bytes`, `allocator_rss_bytes`, `used_memory_peak` và tình trạng host trước khi quyết định restart hoặc thay allocator policy.
+Inspect `allocator_frag_bytes`, `allocator_rss_bytes`, `used_memory_peak`, and host status before deciding to restart or change allocator policies.
 
-## 14. INFO persistence: đo COW theo từng phiên lưu
+## 14. INFO persistence: Measuring COW per Save Run
 
-Lệnh:
+Command:
 
 ```redis
 INFO persistence
 ```
 
-Các trường trọng tâm:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `rdb_bgsave_in_progress` | Có snapshot RDB đang diễn ra |
-| `rdb_last_bgsave_status` | Kết quả RDB save gần nhất |
-| `rdb_last_bgsave_time_sec` | Số giây của lần save RDB trước |
-| `rdb_current_bgsave_time_sec` | Thời gian save RDB đang chạy |
-| `rdb_last_cow_size` | Bộ nhớ COW của RDB save gần nhất |
-| `aof_rewrite_in_progress` | Có AOF rewrite đang diễn ra |
-| `aof_last_bgrewrite_status` | Kết quả AOF rewrite gần nhất |
-| `aof_last_rewrite_time_sec` | Số giây của lần rewrite gần nhất |
-| `aof_current_rewrite_time_sec` | Thời gian rewrite đang chạy |
-| `aof_last_cow_size` | Bộ nhớ COW của AOF rewrite gần nhất |
-| `current_cow_size` | Bộ nhớ COW trong lúc child đang chạy |
-| `current_cow_peak` | Giá trị peak COW trong thời gian child hiện tại |
-| `current_cow_size_age` | Số giây kể từ khi mẫu current_cow_size được cập nhật |
-| `current_fork_perc` | Tiến độ tác vụ child hiện tại theo cơ chế Redis |
-| `rdb_changes_since_last_save` | Số thay đổi kể từ lần lưu RDB gần nhất |
-| `aof_last_write_status` | Trạng thái ghi AOF gần nhất |
+| `rdb_bgsave_in_progress` | RDB snapshot currently running |
+| `rdb_last_bgsave_status` | Latest RDB save outcome |
+| `rdb_last_bgsave_time_sec` | Duration in seconds of prior RDB save |
+| `rdb_current_bgsave_time_sec` | Elapsed time of running RDB save |
+| `rdb_last_cow_size` | COW memory of latest RDB save |
+| `aof_rewrite_in_progress` | AOF rewrite currently running |
+| `aof_last_bgrewrite_status` | Latest AOF rewrite outcome |
+| `aof_last_rewrite_time_sec` | Duration in seconds of latest rewrite |
+| `aof_current_rewrite_time_sec` | Elapsed time of running rewrite |
+| `aof_last_cow_size` | COW memory of latest AOF rewrite |
+| `current_cow_size` | COW memory while child is active |
+| `current_cow_peak` | Peak COW observed during current child |
+| `current_cow_size_age` | Seconds since `current_cow_size` sample updated |
+| `current_fork_perc` | Progress percentage of current child task |
+| `rdb_changes_since_last_save` | Changes since latest RDB save |
+| `aof_last_write_status` | Status of latest AOF write |
 
-Một số field có thể chỉ xuất hiện hoặc thay đổi theo phiên bản Redis và trạng thái tác vụ; không giả định mọi bản Redis đều trả đúng một danh sách bất biến.
+Some fields may appear or vary by Redis version and task state; never assume every Redis build returns a fixed list.
 
-### 14.1. Cần đo cả latest_fork_usec
+### 14.1. Measure latest_fork_usec Too
 
-`latest_fork_usec` và `total_forks` nằm trong `INFO stats`:
+`latest_fork_usec` and `total_forks` live in `INFO stats`:
 
 ```redis
 INFO stats
 ```
 
-Đối chiếu:
+Correlate:
 
-- `latest_fork_usec` cao → fork tạo latency đáng kể.
-- `rdb_last_bgsave_time_sec` cao → tác vụ snapshot kéo dài.
-- `rdb_last_cow_size` cao → nhiều page bị COW hoặc workload/allocator gây tăng overhead trong lúc snapshot.
-- `aof_last_cow_size` cao → bài toán tương tự với AOF rewrite.
+- High `latest_fork_usec` → fork causes noticeable latency.
+- High `rdb_last_bgsave_time_sec` → snapshot task runs long.
+- High `rdb_last_cow_size` → many pages COWed or workload/allocator raises overhead during snapshots.
+- High `aof_last_cow_size` → same issue for AOF rewrites.
 
-Một lần save có thể **fork nhanh nhưng COW cao**, hoặc **fork chậm nhưng COW thấp**, tùy dữ liệu và workload.
+A save can **fork fast yet incur high COW**, or **fork slowly yet incur low COW**, depending on data and workload.
 
-### 14.2. current_cow_size_age quan trọng
+### 14.2. current_cow_size_age Matters
 
-Khi nhìn `current_cow_size`, hãy kiểm tra `current_cow_size_age` để biết giá trị có **cập nhật gần đây** hay đã cũ. Nếu sampling interval của Redis hoặc công cụ giám sát trễ, bạn có thể bỏ qua đỉnh ngắn xảy ra giữa hai lần scrape.
+When reading `current_cow_size`, inspect `current_cow_size_age` to know whether the value is **freshly updated** or stale. If Redis sampling or your scraper interval lags, short peaks between scrapes can be missed.
 
-Trong giám sát dài hạn, lưu cả `rdb_last_cow_size`, `aof_last_cow_size` và số lần fork; chỉ nhìn một lần snapshot metric lúc yên tĩnh sẽ dễ đánh giá thấp peak.
+For long-term monitoring, retain `rdb_last_cow_size`, `aof_last_cow_size`, and fork counts; checking metrics only during quiet periods underestimates peak pressure.
 
-### 14.3. Trường hợp replication/module cũng có fork
+### 14.3. Replication/Modules Can Also Fork
 
-`fork()` không chỉ phục vụ RDB/AOF. Redis có thể tạo child cho một số trường hợp **replication full synchronization**, hoặc cơ chế module cần fork. `INFO persistence` còn có field như `module_fork_in_progress`, `module_fork_last_cow_size` (nếu hỗ trợ).
+`fork()` is not exclusive to RDB/AOF. Redis can spawn children for certain **replication full synchronizations**, or module tasks requiring fork. `INFO persistence` may also expose `module_fork_in_progress` and `module_fork_last_cow_size` (where supported).
 
-Khi `latest_fork_usec` tăng mà không thấy `BGSAVE` thủ công, kiểm tra cả replication và các tác vụ module, không kết luận ngay có người lạ chạy lệnh lưu.
+When `latest_fork_usec` rises without manual `BGSAVE`, check replication and module tasks rather than jumping to conclusions about unauthorized saves.
 
-## 15. Theo dõi ở hệ điều hành và container
+## 15. Observing at OS and Container Levels
 
-Redis metrics giúp biết hoạt động của Redis, nhưng điều tra OOM phải nhìn cả hệ điều hành.
+Redis metrics show Redis activity, yet OOM investigations require inspecting the OS.
 
-### 15.1. Các lệnh quan sát an toàn
+### 15.1. Safe Observation Commands
 
-Trên Linux host hoặc container có quyền:
+On a Linux host or container with permissions:
 
 ```bash
 free -h
@@ -668,17 +668,17 @@ ps -eo pid,ppid,rss,vsz,stat,comm | grep redis
 cat /proc/meminfo
 ```
 
-Để xem memory mapping của process cụ thể (thay `<redis-pid>` bằng PID được phép kiểm tra):
+To inspect a specific process's memory mappings (substitute an authorized `<redis-pid>`):
 
 ```bash
 cat /proc/<redis-pid>/smaps_rollup
 ```
 
-Các trường **Rss, Pss, Private_Clean, Private_Dirty, Shared_Clean, Shared_Dirty** giúp hiểu trang chia sẻ/riêng. Tuy nhiên, công cụ `smaps`/`smaps_rollup` trên một process lớn có thể tốn CPU; dùng có kiểm soát, không scrape ở tần suất quá cao mà chưa benchmark.
+Fields **Rss, Pss, Private_Clean, Private_Dirty, Shared_Clean, Shared_Dirty** reveal shared vs. private pages. Note that scanning `smaps`/`smaps_rollup` on huge processes consumes CPU; use sparingly rather than scraping at high frequency without benchmarking.
 
-### 15.2. Kiểm tra Cgroup v2
+### 15.2. Inspecting Cgroup v2
 
-Ví dụ nếu host dùng cgroup v2:
+If the host runs cgroup v2:
 
 ```bash
 cat /sys/fs/cgroup/memory.current
@@ -686,70 +686,68 @@ cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 ```
 
-Đường dẫn thực tế phụ thuộc namespace/mount của container, cgroup version và môi trường orchestrator. `memory.events` có thể cho biết số lần chạm giới hạn hoặc OOM; cần đối chiếu `kubectl describe pod`, node metrics, Docker events và logs tương ứng.
+Actual paths vary by container namespace/mount, cgroup version, and orchestrator. `memory.events` shows limit hits or OOM events; correlate with `kubectl describe pod`, node metrics, Docker events, and logs.
 
-### 15.3. OS memory và Redis RSS không thể đối chiếu bằng một phép trừ đơn giản
+### 15.3. OS Memory and Redis RSS Do Not Reconcile by Simple Subtraction
 
-Host còn sử dụng RAM cho:
+The host also uses RAM for:
 
 - Kernel slab/page tables.
-- Page cache khi ghi RDB/AOF.
-- Container/process khác.
-- File mappings, networking buffers, filesystem.
-- Redis parent, child và các memory pages chia sẻ.
+- Page cache during RDB/AOF writes.
+- Other containers/processes.
+- File mappings, network buffers, filesystems.
+- Redis parent, child, and shared pages.
 
-Đừng diễn giải toàn bộ `MemFree` hoặc `used_memory_rss` làm lượng RAM còn “có thể dùng để COW”. Linux tái sử dụng page cache và có nhiều khái niệm `MemAvailable`/memory pressure; trong container, cgroup limit và memory accounting có thể mới là nút thắt.
+Never treat `MemFree` or subtracted `used_memory_rss` as RAM "available for COW". Linux reclaims page cache dynamically via `MemAvailable`/memory pressure mechanisms; in containers, cgroup limits and memory accounting are often the true bottleneck.
 
-## 16. Vì sao RDB/AOF rewrite kéo dài làm RAM dễ tăng?
+## 16. Why Do Prolonged RDB/AOF Rewrites Spike RAM Easily?
 
-Child cần thời gian để:
+The child needs time to:
 
-1. Duyệt trạng thái dataset lúc fork.
-2. Serialize dữ liệu thành format RDB hoặc AOF base.
-3. Ghi xuống filesystem, có thể chịu I/O throttling.
-4. Hoàn tất file và phối hợp với parent.
+1. Traverse dataset state as of fork.
+2. Serialize data into RDB or AOF base format.
+3. Write to filesystem, potentially facing I/O throttling.
+4. Finalize the file and coordinate with parent.
 
-Trong toàn thời gian đó, parent có thể thay đổi nhiều key. Nếu storage chậm, child tồn tại lâu, làm **cửa sổ COW rộng hơn**.
+Throughout that span, the parent can mutate many keys. If storage is slow, the child stays alive longer, **widening the COW window**.
 
-### 16.1. Một ví dụ gần đúng
+### 16.1. Approximate Comparison
 
-Hai hệ thống có dataset như nhau:
+Two systems with identical datasets:
 
-| Giả định | Hệ thống A | Hệ thống B |
+| Assumption | System A | System B |
 | --- | ---: | ---: |
-| RDB save duration | 8 giây | 90 giây |
-| Redis writes/s | 15.000 | 15.000 |
-| Tổng lần ghi trong khi child chạy | 120.000 | 1.350.000 |
-| Khả năng chạm nhiều page khác nhau | Thấp hơn | Thường cao hơn |
+| RDB save duration | 8 seconds | 90 seconds |
+| Redis writes/s | 15,000 | 15,000 |
+| Total writes while child runs | 120,000 | 1,350,000 |
+| Likelihood of touching many distinct pages | Lower | Usually higher |
 
-Không thể lấy số lệnh để suy ra chính xác COW, nhưng thời gian tăng hơn **11 lần** làm cơ hội sửa nhiều page khác nhau lớn hơn đáng kể.
+You cannot deduce exact COW directly from command counts, yet an over **11×** longer duration greatly expands opportunities to dirty distinct pages.
 
-Giải pháp có thể gồm:
+Potential remedies:
 
-- Tăng thông lượng storage và giảm I/O contention.
-- Giảm kích thước dataset hoặc dùng shard/instance phù hợp.
-- Điều chỉnh lịch save/rewrite để tránh peak workload nếu SLA cho phép.
-- Giảm write churn không cần thiết hoặc sắp xếp lại dữ liệu.
-- Cấp đủ RAM headroom cho trường hợp vẫn phải save lúc tải cao.
+- Increase storage throughput and reduce I/O contention.
+- Shrink dataset size or shard across appropriately sized instances.
+- Shift save/rewrite schedules away from peak workloads if SLAs permit.
+- Reduce unnecessary write churn or reorganize data layouts.
+- Provision ample RAM headroom if saves must still occur under peak load.
 
-**Không được đánh đổi bảo vệ dữ liệu bằng cách tắt persistence mù quáng.** Khi thay đổi RDB/AOF frequency, phải tính lại khả năng mất dữ liệu và thời gian phục hồi.
+**Never trade away data protection by blindly disabling persistence.** When altering RDB/AOF frequency, recalculate data loss exposure and recovery times.
 
-### 16.2. Disk I/O có thể là nguyên nhân gốc, RAM là triệu chứng
+### 16.2. Disk I/O May Be the Root Cause, RAM the Symptom
 
-Nếu child bị kẹt vì đĩa chậm, COW vẫn tích tụ do parent tiếp tục ghi. Một alert “COW memory tăng” có thể cần điều tra **disk latency**, không chỉ tăng `maxmemory` hoặc giảm dataset.
+If the child stalls due to slow I/O, measure simultaneously:
 
-Đo song song:
+- `rdb_current_bgsave_time_sec` / `aof_current_rewrite_time_sec`.
+- Disk device IOPS, throughput, and latency.
+- Container/VM I/O limits.
+- Free space in the save directory.
+- Fork duration and frequency.
+- Write QPS and mutating command mix.
 
-- Thời gian `rdb_current_bgsave_time_sec` / `aof_current_rewrite_time_sec`.
-- IOPS, throughput và latency thiết bị đĩa.
-- Giới hạn I/O của container/VM.
-- Dung lượng trống ở thư mục lưu.
-- Thời gian và tần suất fork.
-- QPS viết và loại lệnh cập nhật.
+## 17. Diagnosing Failed BGSAVE or Blocked Writes
 
-## 17. Chẩn đoán khi BGSAVE bị lỗi hoặc Redis dừng ghi
-
-Một kịch bản thường gặp:
+A common scenario:
 
 ```text
 Redis log:
@@ -760,11 +758,11 @@ Client:
   but it's currently unable to persist to disk...
 ```
 
-Lỗi thứ nhất nói về **không tạo được process con**. Lỗi `MISCONF` có thể xuất hiện khi Redis được cấu hình dừng ghi sau khi lưu RDB thất bại (`stop-writes-on-bgsave-error`, tùy trạng thái và cấu hình).
+The first error indicates **inability to spawn a child process**. `MISCONF` can appear when Redis is configured to halt writes after RDB save failures (`stop-writes-on-bgsave-error`, depending on state and config).
 
-### 17.1. Quy trình phân loại sự cố
+### 17.1. Incident Triage Workflow
 
-**Bước 1 — Xác định tác vụ nào đang lỗi.**
+**Step 1 — Identify which task failed.**
 
 ```redis
 INFO persistence
@@ -772,123 +770,123 @@ INFO memory
 INFO stats
 ```
 
-Xem `rdb_last_bgsave_status`, `aof_last_bgrewrite_status`, `aof_last_write_status`, `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`, `latest_fork_usec`.
+Inspect `rdb_last_bgsave_status`, `aof_last_bgrewrite_status`, `aof_last_write_status`, `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`, `latest_fork_usec`.
 
-**Bước 2 — Xem Redis log, kernel log và container events.**
+**Step 2 — Inspect Redis logs, kernel logs, and container events.**
 
-- `fork: Cannot allocate memory` gợi ý giới hạn memory/commit.
-- `Permission denied` khi mở file tạm gợi ý quyền thư mục.
-- `No space left on device` gợi ý filesystem hết chỗ.
-- OOMKilled gợi ý host/cgroup đã không còn đủ memory trong giai đoạn thực tế.
-- I/O error có thể liên quan ổ đĩa, filesystem hoặc quota.
+- `fork: Cannot allocate memory` points to memory/commit limits.
+- `Permission denied` opening temp files points to directory permissions.
+- `No space left on device` points to a full filesystem.
+- `OOMKilled` indicates host/cgroup exhausted memory in practice.
+- I/O errors relate to disk, filesystem, or quotas.
 
-**Bước 3 — Kiểm tra tài nguyên.**
+**Step 3 — Check resources.**
 
-- RAM limit/usage/pressure của cgroup và host.
-- `vm.overcommit_memory` và THP.
-- Đĩa trống, inode, quyền ghi, I/O latency.
-- Tốc độ ghi và COW của những lần save trước.
-- RSS/fragmentation và background child đang chạy.
+- Cgroup and host RAM limit/usage/pressure.
+- `vm.overcommit_memory` and THP.
+- Free disk, inodes, write permissions, I/O latency.
+- Write rate and COW from prior saves.
+- RSS/fragmentation and active background children.
 
-**Bước 4 — Khắc phục theo nguyên nhân.**
+**Step 4 — Remediate by root cause.**
 
-| Nguyên nhân | Hướng xử lý có thể cân nhắc |
+| Cause | Remediation Direction to Consider |
 | --- | --- |
-| Fork bị từ chối do overcommit heuristic | Kiểm tra cấu hình `vm.overcommit_memory`, quyền hệ thống và headroom |
-| Thực sự thiếu RAM/cgroup OOM | Tăng RAM/limit, giảm dataset, giảm churn, tối ưu thời gian save |
-| THP gây spike sau fork | Kiểm tra/chuyển chính sách THP theo hướng dẫn vận hành |
-| Disk full | Xác minh nơi lưu, giải phóng/tăng storage theo quy trình |
-| Permission denied | Sửa quyền chủ sở hữu và thư mục theo least privilege |
-| AOF rewrite quá lâu | Kiểm tra I/O, rewrite frequency, kích thước AOF/dataset |
-| RDB save thất bại | Đọc log và thử `BGSAVE` có kiểm soát sau khi xử lý nguyên nhân |
+| Fork rejected by overcommit heuristic | Review `vm.overcommit_memory`, system permissions, and headroom |
+| Genuine RAM exhaustion/cgroup OOM | Raise RAM/limits, shrink dataset, curb churn, shorten save duration |
+| THP causing post-fork spikes | Review/adjust THP policy per ops guidance |
+| Disk full | Inspect save path, free/expand storage per procedure |
+| Permission denied | Fix directory ownership and permissions per least privilege |
+| Slow AOF rewrite | Inspect I/O, rewrite frequency, AOF/dataset size |
+| RDB save failed | Inspect logs and run controlled `BGSAVE` after root-cause fix |
 
-### 17.2. Không chữa cháy bằng cách tắt lỗi lưu bền
+### 17.2. Do Not Put Out Fires by Turning Off Persistence Errors
 
-Redis có tùy chọn `stop-writes-on-bgsave-error`. Thay đổi nó thành `no` có thể giúp ứng dụng tiếp tục ghi khi RDB save đang thất bại, **nhưng làm mất một cơ chế cảnh báo/bảo vệ quan trọng**: hệ thống có thể tiếp tục xử lý dữ liệu mà không có bản lưu mới.
+Redis has `stop-writes-on-bgsave-error`. Setting it to `no` lets applications keep writing while RDB saves fail, **but removes a critical safety alert**: the system continues processing data without new persisted saves.
 
-Không tự động khuyến nghị:
+Never automatically prescribe:
 
 ```redis
 CONFIG SET stop-writes-on-bgsave-error no
 ```
 
-như cách sửa chung cho mọi lỗi `MISCONF`. Trong vận hành thực tế, chỉ đội chịu trách nhiệm durability mới quyết định trade-off sau khi xác minh RDB/AOF/backup và khả năng mất dữ liệu được chấp nhận.
+as a blanket fix for every `MISCONF` error. In real operations, only the durability owners approve that trade-off after verifying RDB/AOF/backups and acceptable data loss.
 
-### 17.3. Fork thành công nhưng child bị OOM kill
+### 17.3. Fork Succeeds, Then Child Gets OOM-Killed
 
-Đây là trường hợp **khác** fork fail:
+This case **differs** from fork failure:
 
-1. Redis fork được, child bắt đầu ghi file.
-2. Parent viết thêm nhiều page, làm COW tăng.
-3. Memory charge chạm cgroup limit; kernel chọn kill một process.
-4. BGSAVE/rewrite không thể hoàn thành hoặc Redis chính ngừng hoạt động.
+1. Redis forks cleanly; child begins writing file.
+2. Parent mutates many pages, raising COW.
+3. Memory charge hits cgroup limit; kernel kills a process.
+4. BGSAVE/rewrite fails to finish or main Redis stops.
 
-Nếu chỉ xem lỗi fork lần sau, bạn có thể bỏ sót nguyên nhân đã gây OOM ở lần trước. Cần lưu metric trong khoảng **ngay trước khi child hoặc parent bị kill**, kèm cgroup OOM events.
+If you check only for fork errors afterward, you may miss the root cause of the OOM. Retain metrics from **right before child or parent termination**, alongside cgroup OOM events.
 
-## 18. RDB save và AOF rewrite có thể va chạm lịch
+## 18. RDB Save and AOF Rewrite Can Contend for Scheduling
 
-Redis không tùy tiện chạy nhiều background child thuộc những công việc lưu bền xung đột cùng lúc trên một server. Ví dụ khi AOF rewrite đang chạy:
+Redis avoids running conflicting persistence child jobs simultaneously on one server. For example, while AOF rewrite runs:
 
 ```redis
 BGSAVE
 ```
 
-có thể trả lỗi vì Redis không chấp nhận một RDB background save đồng thời tại thời điểm đó.
+may return an error because Redis rejects a concurrent RDB background save at that moment.
 
-Trong trường hợp phù hợp với phiên bản Redis, có thể cân nhắc:
+Where appropriate for your Redis version, consider:
 
 ```redis
 BGSAVE SCHEDULE
 ```
 
-để yêu cầu Redis thực hiện save ở cơ hội tiếp theo thay vì lập tức chạy cạnh một rewrite đang diễn ra. `SCHEDULE` **không đảm bảo việc lưu đã hoàn thành tại thời điểm trả phản hồi**.
+to queue saving for the next available slot rather than running alongside an active rewrite. `SCHEDULE` **does not guarantee saving completed when the reply returns**.
 
-### 18.1. Vì sao có lịch lưu theo thời điểm?
+### 18.1. Why Schedule Saves by Time Window?
 
-Một hệ thống có write-heavy vào giờ cao điểm có thể thấy:
+A write-heavy peak system might show:
 
 ```text
 08:00 - peak writes 80k/s
-08:05 - BGSAVE bắt đầu
-08:06 - COW tăng mạnh
-08:07 - Child đang ghi RDB, storage throttled
+08:05 - BGSAVE starts
+08:06 - COW surges
+08:07 - Child writing RDB, storage throttled
 08:08 - Cgroup OOM
 ```
 
-Nếu yêu cầu nghiệp vụ cho phép, có thể:
+If business rules allow:
 
-- Điều chỉnh thời điểm snapshot/rewrite sang khung giảm tải.
-- Tối ưu tốc độ ghi file và chuẩn bị đủ disk throughput.
-- Chuyển công việc backup sang replica thích hợp khi kiến trúc cho phép, đồng thời kiểm tra tính nhất quán và độ trễ replication.
-- Cấp thêm RAM headroom cho tình huống khẩn cấp vẫn phải save đúng giờ cao điểm.
+- Shift scheduled snapshots/rewrites to off-peak windows.
+- Improve file write speed and provision sufficient disk throughput.
+- Offload backups to a suitable replica when architecture allows, verifying consistency and replication lag.
+- Provision extra RAM headroom for emergency peak-hour saves.
 
-**Tránh giảm tần suất backup mà không đánh giá RPO (Recovery Point Objective).** Nếu RDB là cơ chế khôi phục duy nhất, một snapshot thưa hơn đồng nghĩa cửa sổ có thể mất dữ liệu dài hơn.
+**Avoid cutting backup frequency without evaluating RPO (Recovery Point Objective).** If RDB is the sole recovery path, sparser snapshots widen the potential data loss window.
 
-### 18.2. Chạy snapshot trên replica có hết chi phí không?
+### 18.2. Does Running Snapshots on a Replica Eliminate Cost?
 
-Một replica có thể được cấu hình để làm công việc snapshot/backup nhằm giảm tác động lên primary. Tuy nhiên:
+A replica can handle snapshot/backup tasks to shield the primary. However:
 
-- Replica **vẫn cần fork/COW** để lưu tại chính node đó.
-- Replication traffic tiếp tục thay đổi dữ liệu replica, cũng có thể tạo COW.
-- Replica lag làm thay đổi dữ liệu nào nằm trong snapshot.
-- Failover và disk/backup policy vẫn phải được kiểm thử.
+- The replica **still requires fork/COW** locally to save.
+- Replication traffic keeps mutating replica data, also generating COW.
+- Replica lag changes which data appears in the snapshot.
+- Failover and disk/backup policies must still be tested.
 
-Vì vậy chuyển snapshot sang replica là **chuyển nơi chịu chi phí**, không phải phép loại bỏ chi phí COW.
+Offloading snapshots to a replica **relocates the cost**, rather than erasing COW overhead.
 
-## 19. Thí nghiệm kiểm chứng: read-heavy so với write-heavy
+## 19. Verification Experiment: Read-Heavy vs. Write-Heavy
 
-Mục tiêu thí nghiệm: chứng minh **COW liên quan đến các page bị sửa trong lúc child save**, không chỉ liên quan kích thước dataset. Chỉ thực hiện trên **Redis test cô lập**, không chạy tải nhân tạo trên production.
+Experiment goal: demonstrate that **COW tracks pages modified while the child saves**, not merely dataset size. Run strictly on an **isolated test Redis**; never inject synthetic load onto production.
 
-### 19.1. Chuẩn bị
+### 19.1. Setup
 
-Yêu cầu:
+Requirements:
 
-- Redis có RDB snapshot và quyền chạy `BGSAVE`.
-- Một máy/container test đủ RAM và disk, có giám sát RAM/cgroup để tránh OOM.
-- Bộ dữ liệu test có kích thước đáng kể so với page size nhưng nhỏ hơn nhiều so với RAM giới hạn.
-- Công cụ tạo workload tùy chọn (ứng dụng Java test hoặc `redis-benchmark` được giới hạn QPS); **không cần chạy ngay trong bài học**.
+- Redis with RDB snapshots enabled and `BGSAVE` permission.
+- Test host/container with ample RAM and disk, monitored via RAM/cgroup metrics to prevent OOM.
+- Test dataset large relative to page size yet much smaller than RAM limits.
+- Optional load generator (Java test app or rate-limited `redis-benchmark`); **need not be run inside this lesson**.
 
-Kiểm tra baseline:
+Check baseline:
 
 ```redis
 INFO memory
@@ -898,63 +896,63 @@ CONFIG GET save
 CONFIG GET appendonly
 ```
 
-Ghi lại `used_memory`, `used_memory_rss`, `latest_fork_usec` và kết quả save gần nhất. Khi chạy test, tránh có backup/rewrite khác thực hiện cùng lúc.
+Record `used_memory`, `used_memory_rss`, `latest_fork_usec`, and latest save outcome. Ensure no other backup/rewrite runs concurrently during tests.
 
-### 19.2. Lượt A — Hầu như chỉ đọc
+### 19.2. Run A — Mostly Reads
 
-1. Nạp dataset test với vài chục hoặc vài trăm nghìn key, kích thước phù hợp tài nguyên.
-2. Đợi tải nạp ổn định.
-3. Bắt đầu nhiều `GET`/`HGET` trên một nhóm key.
-4. Gọi `BGSAVE` từ connection quản trị.
-5. Trong khi child đang chạy, theo dõi `INFO persistence` và OS memory.
-6. Khi save hoàn tất, ghi `rdb_last_cow_size` và `rdb_last_bgsave_time_sec`.
+1. Populate a test dataset with tens or hundreds of thousands of keys sized safely within resources.
+2. Wait for load to settle.
+3. Run heavy `GET`/`HGET` across keys.
+4. Invoke `BGSAVE` from an admin connection.
+5. While child runs, monitor `INFO persistence` and OS memory.
+6. Upon completion, record `rdb_last_cow_size` and `rdb_last_bgsave_time_sec`.
 
-**Giả thuyết:** với ít ghi vào dataset, COW có thể tương đối thấp so với dataset lớn. Tuy nhiên, Redis có metadata và hoạt động nội bộ, nên không bắt buộc COW bằng **0**.
+**Hypothesis:** with few dataset writes, COW stays relatively low compared to a large dataset. Still, Redis has metadata and internal activity, so COW need not equal **0**.
 
-### 19.3. Lượt B — Ghi phân tán
+### 19.3. Run B — Scattered Writes
 
-1. Khởi tạo lại một bộ dataset test tương tự, không thay đổi kích thước quá lớn.
-2. Cho nhiều client cập nhật ngẫu nhiên trên nhiều key khác nhau.
-3. Bắt đầu `BGSAVE` khi luồng ghi đang chạy.
-4. Ghi `current_cow_size`, `current_cow_peak`, `rdb_last_cow_size` và giới hạn memory.
-5. Dừng tải khi gần ngưỡng an toàn; không cố gây OOM để “thấy thí nghiệm rõ hơn”.
+1. Reinitialize a comparable test dataset safely sized.
+2. Have clients randomly update many distinct keys.
+3. Start `BGSAVE` while writes are running.
+4. Record `current_cow_size`, `current_cow_peak`, `rdb_last_cow_size`, and memory limits.
+5. Stop load before nearing safety ceilings; never intentionally cause OOM just to "make the experiment clearer".
 
-**Giả thuyết:** nếu write churn chạm nhiều page chia sẻ khác nhau, COW peak có thể lớn hơn lượt A.
+**Hypothesis:** if write churn touches many distinct shared pages, peak COW can far exceed Run A.
 
-### 19.4. Lượt C — Ghi tập trung vào ít key
+### 19.4. Run C — Concentrated Writes on Few Keys
 
-1. Chuẩn bị dataset có kích thước tương đương.
-2. Chỉ cập nhật lặp lại một vài key bằng lệnh phù hợp.
-3. Chạy `BGSAVE` và đo COW.
+1. Prepare a similarly sized dataset.
+2. Repeatedly update only a handful of keys with suitable commands.
+3. Run `BGSAVE` and measure COW.
 
-**Giả thuyết:** số lệnh ghi có thể cao nhưng số page bị tách chưa chắc cao tương ứng, đặc biệt nếu những thay đổi tập trung trong một số page đã tách. Phải đo để kết luận; không mặc định ghi cùng một key sẽ luôn chỉ sửa đúng một page.
+**Hypothesis:** write command counts may be high while split page counts stay lower if edits stay confined to already-split pages. Measure to confirm; never assume updating one key always touches strictly one page.
 
-### 19.5. Bảng thu thập kết quả
+### 19.5. Result Collection Sheet
 
-| Chỉ số | Read-heavy | Write phân tán | Write tập trung |
+| Metric | Read-Heavy | Scattered Writes | Concentrated Writes |
 | --- | --- | --- | --- |
-| Dataset/used_memory trước BGSAVE | … | … | … |
-| Parent RSS trước BGSAVE | … | … | … |
-| Writes/s trong thời gian child | … | … | … |
-| latest_fork_usec | … | … | … |
-| rdb_last_bgsave_time_sec | … | … | … |
-| rdb_last_cow_size | … | … | … |
-| Peak memory.current/cgroup | … | … | … |
-| Latency P99 client | … | … | … |
+| Dataset/`used_memory` before BGSAVE | … | … | … |
+| Parent RSS before BGSAVE | … | … | … |
+| Writes/s during child run | … | … | … |
+| `latest_fork_usec` | … | … | … |
+| `rdb_last_bgsave_time_sec` | … | … | … |
+| `rdb_last_cow_size` | … | … | … |
+| Peak `memory.current`/cgroup | … | … | … |
+| Client P99 latency | … | … | … |
 
-**Lưu ý:** đây là **mẫu phiếu thí nghiệm**, các dấu ba chấm là chỗ người học ghi kết quả sau khi chạy, không phải số liệu đã đo. Đừng giả mạo giá trị benchmark.
+**Note:** this is an **experiment worksheet**; ellipses mark where learners record measured values, not pre-measured data. Never fabricate benchmark numbers.
 
-### 19.6. Không lấy COW đơn thuần chia cho số write
+### 19.6. Do Not Divide COW Simply by Write Count
 
-Ví dụ `rdb_last_cow_size / total_commands` không tạo ra “số byte COW cho mỗi command” ổn định. COW là hệ quả của **những page khác nhau bị sửa**, page locality, allocator, THP, tuổi của child và hành vi kernel.
+For example, `rdb_last_cow_size / total_commands` does not yield a stable "COW bytes per command". COW results from **distinct modified pages**, page locality, allocator behavior, THP, child lifetime, and kernel dynamics.
 
-Muốn dự báo có ích cho production, nên chạy workload đại diện và ghi peak COW theo nhiều phiên lưu, đặc biệt khi nhiều dịch vụ/tenant cùng ghi.
+For useful production forecasting, run representative workloads and record peak COW across multiple saves, especially with multi-tenant/multi-service writes.
 
-## 20. Java: công cụ quan sát lưu bền từ ứng dụng
+## 20. Java: Application-Side Persistence Observability
 
-Hệ thống Java thường chỉ cần query Redis metrics và báo dashboard, **không cần tự tạo child hoặc gọi BGSAVE từ mỗi request**.
+Java systems usually only need to query Redis metrics for dashboards, **never spawning children or calling BGSAVE per request**.
 
-Ví dụ dùng **Jedis** ở mức đơn giản. Đây là chương trình đọc `INFO` từ Redis test/local:
+Simple **Jedis** example reading `INFO` from a local/test Redis:
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -980,17 +978,17 @@ public final class RedisPersistenceProbe {
 }
 ```
 
-Chương trình trên chỉ in output để minh họa. Trong production:
+This snippet simply prints output for illustration. In production:
 
-- Dùng Redis client đã kết nối bằng TLS/auth/ACL phù hợp.
-- Không in toàn bộ `INFO` vào log liên tục; hãy parse chính xác những field cần đo.
-- Theo dõi `latest_fork_usec` cùng `current_cow_peak` và trạng thái save.
-- Phân biệt bytes, GiB/MiB và microseconds khi hiển thị.
-- Không chạy `BGSAVE` tự động mỗi lần JVM khởi động hay mỗi lần người dùng gọi API.
+- Connect using proper TLS/auth/ACL configuration.
+- Do not dump full `INFO` output to logs continuously; parse the exact fields needed.
+- Monitor `latest_fork_usec` alongside `current_cow_peak` and save status.
+- Distinguish bytes, GiB/MiB, and microseconds when displaying metrics.
+- Never run `BGSAVE` automatically on JVM startup or per API call.
 
-### 20.1. Parse INFO an toàn
+### 20.1. Safe INFO Parsing
 
-Phản hồi `INFO` là các dòng `key:value`, có comment và có thể có field mới theo phiên bản Redis:
+`INFO` replies consist of `key:value` lines, comments, and potentially new fields per Redis version:
 
 ```text
 # Persistence
@@ -999,223 +997,223 @@ current_cow_size:12345678
 ...
 ```
 
-Một parser cần:
+A parser should:
 
-1. Bỏ dòng trống/comment bắt đầu bằng `#`.
-2. Tìm dấu `:` đầu tiên, tách key và value.
-3. Không giả định mọi field luôn tồn tại.
-4. Xử lý giá trị `ok`/`err` khác kiểu numeric.
-5. Phát cảnh báo riêng khi thiếu metric quan trọng, thay vì âm thầm chuyển thành `0`.
+1. Skip blank lines and `#` comments.
+2. Split on the first `:` into key and value.
+3. Never assume every field is always present.
+4. Handle string values like `ok`/`err` separately from numeric ones.
+5. Raise a dedicated warning when critical metrics are missing rather than silently converting to `0`.
 
-### 20.2. Alert có ý nghĩa hơn ngưỡng cứng
+### 20.2. Alerts Smarter Than Hard Static Thresholds
 
-Ví dụ chính sách giám sát (minh họa, không phải Redis defaults):
+Example monitoring policy (illustrative, not Redis defaults):
 
 ```text
 Warning:
-  current_cow_peak vượt 50% headroom đã được đo và cấp
+  current_cow_peak exceeds 50% of measured and provisioned headroom
 
 Critical:
   memory.current + predicted_remaining_COW
-  tiến sát memory.max trong lúc rdb_bgsave_in_progress=1
+  approaches memory.max while rdb_bgsave_in_progress=1
 
 Incident:
   rdb_last_bgsave_status=err
-  hoặc OOM kill trong thời gian child running
+  or OOM kill while child was running
 ```
 
-`predicted_remaining_COW` là một **ước lượng mô hình riêng của tổ chức** dựa trên lịch sử churn và thời gian còn lại, không phải một field Redis cung cấp. Không dùng công thức chưa được benchmark để ra quyết định dừng service ngay.
+`predicted_remaining_COW` is an **organization-specific model estimate** built from churn history and remaining duration, not a Redis-provided field. Never trigger immediate service shutdowns from unbenchmarked formulas.
 
-## 21. Tình huống thiết kế: Redis 8 GiB và RAM container 10 GiB
+## 21. Design Scenario: 8 GiB Redis Inside a 10 GiB Container
 
-Một service dùng Redis làm cache dữ liệu sản phẩm:
+A service uses Redis as a product data cache:
 
 ```text
 Container memory limit:     10 GiB
-Redis parent RSS thường:     7 GiB
-Write rate giờ cao điểm:    50k commands/s
-RDB BGSAVE duration:       60-120 giây
-RDB COW peak quan sát:      2.5 GiB
-Phần dư tính đơn giản:      10 - 7 - 2.5 = 0.5 GiB
+Typical Redis parent RSS:    7 GiB
+Peak hour write rate:       50k commands/s
+RDB BGSAVE duration:        60-120 seconds
+Observed RDB COW peak:       2.5 GiB
+Naive remaining margin:     10 - 7 - 2.5 = 0.5 GiB
 ```
 
-Con số `0.5 GiB` **chưa tính** child/page-table overhead, AOF/replication buffers, memory growth mới, page cache, kernel charges và safety margin. Vì vậy hệ thống này có nguy cơ OOM khi RDB save xảy ra trong peak writes, dù `maxmemory` có thể đang đặt thấp hơn 10 GiB.
+That `0.5 GiB` **excludes** child/page-table overhead, AOF/replication buffers, fresh memory growth, page cache, kernel charges, and safety margins. Hence this system risks OOM when RDB save runs during peak writes, even if `maxmemory` sits below 10 GiB.
 
-### 21.1. Những phương án cải thiện
+### 21.1. Improvement Options
 
-| Giải pháp | Lợi ích | Đánh đổi |
+| Solution | Benefit | Trade-Off |
 | --- | --- | --- |
-| Nâng cgroup memory limit nếu host đủ RAM | Có headroom trực tiếp | Tăng chi phí tài nguyên |
-| Giảm `maxmemory` và dataset peak | Giảm RSS cơ sở | Có thể giảm cache hit hoặc bị noeviction |
-| Tối ưu I/O để rút thời gian child | Giảm cửa sổ COW | Chi phí storage, vẫn cần dự phòng |
-| Điều chỉnh giờ save/rewrite | Tránh peak writes | Phải đánh giá RPO/durability |
-| Tối ưu write churn | Ít page bị sửa | Có thể cần thiết kế lại cache/update |
-| Tạo backup trên replica phù hợp | Chuyển chi phí khỏi primary | Replica vẫn tốn RAM, có thể có lag |
-| Cải thiện theo dõi COW và cgroup | Phát hiện sớm rủi ro | Không tự cấp thêm RAM |
+| Raise cgroup memory limit if host has RAM | Direct headroom increase | Higher resource cost |
+| Lower `maxmemory` and peak dataset | Lowers baseline RSS | May reduce cache hit rate or hit `noeviction` |
+| Optimize I/O to shorten child duration | Shrinks COW window | Storage cost; still needs margin |
+| Reschedule saves/rewrites | Avoids peak writes | Must assess RPO/durability |
+| Optimize write churn | Fewer dirty pages | May require redesigning cache/updates |
+| Back up from an eligible replica | Offloads cost from primary | Replica still consumes RAM, may have lag |
+| Improve COW and cgroup observability | Early risk detection | Does not itself add RAM |
 
-### 21.2. Phương án nào không đủ?
+### 21.2. Insufficient Approaches
 
-- **Chỉ đặt `vm.overcommit_memory=1`:** giúp giảm từ chối fork do heuristic, không cấp RAM vật lý.
-- **Chỉ tăng `maxmemory`:** có thể làm tình hình tệ hơn.
-- **Chỉ nhìn `used_memory`:** bỏ qua RSS, COW và child overhead.
-- **Chỉ chuyển `BGSAVE` sang `SAVE`:** có thể làm Redis dừng phục vụ trong thời gian ghi snapshot.
-- **Chỉ tắt RDB/AOF:** có thể mất tính khôi phục dữ liệu theo yêu cầu.
-- **Chỉ tăng CPU:** nếu disk I/O/cgroup memory là nút thắt, CPU không đủ giải quyết.
+- **Setting only `vm.overcommit_memory=1`:** stops heuristic fork rejections, adds no physical RAM.
+- **Only raising `maxmemory`:** can worsen OOM risk.
+- **Looking only at `used_memory`:** ignores RSS, COW, and child overhead.
+- **Switching `BGSAVE` to `SAVE`:** stalls Redis client traffic during snapshot writes.
+- **Simply disabling RDB/AOF:** sacrifices required data recoverability.
+- **Only adding CPU:** if disk I/O or cgroup memory is the bottleneck, CPU alone won't solve it.
 
-## 22. Những hiểu lầm thường gặp
+## 22. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “Fork copy ngay 100% dataset” | Parent/child ban đầu chia sẻ nhiều page qua COW |
-| “Không copy toàn dataset nên không cần RAM trống” | Ghi trong lúc child chạy có thể tạo nhiều private pages |
-| “BGSAVE chạy nền nên không có latency” | `fork()` có thể tạo một khoảng pause, đĩa và COW vẫn tốn tài nguyên |
-| “COW tăng theo số byte field vừa ghi” | COW theo **page bị sửa**, phụ thuộc allocator và layout |
-| “Tổng parent RSS + child RSS là RAM thực dùng” | Hai RSS đếm chồng shared pages; nên xét PSS/private/cgroup |
-| “`used_memory` bằng RSS” | Redis allocator memory khác OS resident memory |
-| “`maxmemory` đảm bảo không OOM” | COW, buffers, child và OS overhead có thể vượt budget |
-| “AOF everysec sẽ fork mỗi giây” | Fsync/appending khác `BGREWRITEAOF` |
-| “RDB lỗi chỉ có thể do thiếu RAM” | Có thể do fork, disk, filesystem, permission, I/O |
-| “`vm.overcommit_memory=1` là tăng gấp đôi RAM” | Chỉ đổi heuristic cấp phát/commit, không tạo RAM |
-| “THP luôn giúp Redis nhanh hơn” | THP có thể gây spike sau fork với COW |
-| “Xóa key khi save luôn giảm memory ngay” | Xóa cũng có thể làm COW tăng; allocator có thể giữ RSS |
-| “BGSAVE trả OK nghĩa backup đã sẵn sàng” | Cần xem trạng thái child sau khi hoàn tất và thử restore |
-| “Tắt persistence là fix hiệu năng vô hại” | Có thể làm mất khả năng khôi phục và tăng RPO |
-| “Chuyển snapshot sang replica hết chi phí” | Replica cũng fork/COW và có thể lag |
+| "Fork immediately copies 100% of dataset." | Parent/child initially share pages via COW |
+| "Since it doesn't copy everything, no free RAM is needed." | Writes while child runs can create extensive private pages |
+| "BGSAVE runs in background so it has zero latency." | `fork()` can cause a pause; disk and COW still consume resources |
+| "COW grows by field bytes written." | COW operates per **modified page**, shaped by allocator and layout |
+| "Parent RSS + child RSS equals actual RAM used." | Both RSS values double-count shared pages; inspect PSS/private/cgroup |
+| "`used_memory` equals RSS." | Redis allocator memory differs from OS resident memory |
+| "`maxmemory` guarantees no OOM." | COW, buffers, child, and OS overhead can exceed budget |
+| "AOF everysec forks every second." | Fsync/appending differs from `BGREWRITEAOF` |
+| "RDB fails only from low RAM." | Can stem from fork, disk, filesystem, permissions, I/O |
+| "`vm.overcommit_memory=1` doubles available RAM." | Only changes commit heuristic, adds no RAM |
+| "THP always makes Redis faster." | THP can trigger post-fork latency/RAM spikes with COW |
+| "Deleting keys during save frees memory immediately." | Deletions can also increase COW; allocator may retain RSS |
+| "BGSAVE returning OK means backup is ready." | Wait for child completion status and test restore |
+| "Disabling persistence is a harmless performance fix." | Removes recoverability and widens RPO |
+| "Moving snapshots to a replica removes cost." | Replicas also fork/COW and can lag |
 
-## 23. Bài tập thực hành và câu hỏi kiểm tra
+## 23. Practice Exercises and Review Questions
 
-### Bài 1 — Vai trò child
+### Exercise 1 — Child Role
 
-**Câu hỏi:** Sau `BGSAVE`, vì sao parent vẫn tiếp tục nhận `SET` mà child có thể ghi một snapshot nhất quán?
+**Question:** After `BGSAVE`, why can the parent keep receiving `SET` while the child writes a consistent snapshot?
 
-**Đáp án:** Child giữ ảnh bộ nhớ gần thời điểm fork. Khi parent sửa page dùng chung, OS dùng COW để child vẫn thấy nội dung cũ.
+**Answer:** The child retains a memory image as of fork time. When the parent modifies shared pages, OS COW keeps old contents visible to the child.
 
-### Bài 2 — Bộ nhớ ngay sau fork
+### Exercise 2 — Memory Immediately After Fork
 
-Redis parent có RSS 6 GiB. Ngay sau fork, child cũng hiển thị RSS gần 6 GiB. Có thể kết luận Redis lập tức tiêu thụ thêm đúng 6 GiB RAM vật lý không?
+Redis parent has 6 GiB RSS. Right after fork, child also shows ~6 GiB RSS. Can you conclude Redis immediately consumed an extra 6 GiB of physical RAM?
 
-**Đáp án:** Không. RSS của hai process có thể cùng đếm những page đang chia sẻ; cần xem private pages/PSS/cgroup.
+**Answer:** No. Both processes' RSS double-count shared pages; inspect private pages/PSS/cgroup.
 
-### Bài 3 — COW theo page
+### Exercise 3 — Page-Level COW
 
-Một lệnh sửa 8 byte trong page 4 KiB đang được parent và child chia sẻ. Chi phí COW có thể tương ứng 8 byte hay một page?
+A command edits 8 bytes inside a 4 KiB page shared by parent and child. Is the COW cost 8 bytes or a full page?
 
-**Đáp án:** Thường là tách một **page** 4 KiB, không chỉ 8 byte, nếu cần giữ cả hai phiên bản.
+**Answer:** Typically a full 4 KiB **page** split, not 8 bytes, to preserve both versions.
 
-### Bài 4 — Thời gian fork
+### Exercise 4 — Fork Duration
 
-`latest_fork_usec:35000` nghĩa là bao nhiêu millisecond?
+`latest_fork_usec:35000` equals how many milliseconds?
 
-**Đáp án:** `35 ms` vì 35.000 microseconds / 1.000 = 35 ms.
+**Answer:** `35 ms` because 35,000 microseconds / 1,000 = 35 ms.
 
-### Bài 5 — AOF
+### Exercise 5 — AOF
 
-`appendfsync everysec` có khiến Redis fork mỗi giây để ghi AOF không?
+Does `appendfsync everysec` make Redis fork every second to write AOF?
 
-**Đáp án:** Không. Fsync/appending khác với background AOF rewrite; `BGREWRITEAOF` mới là thao tác thường dùng fork child.
+**Answer:** No. Fsync/appending differs from background AOF rewrite; `BGREWRITEAOF` is what forks a child.
 
-### Bài 6 — COW peak
+### Exercise 6 — Peak COW
 
-Hai môi trường có cùng 5 GiB dataset nhưng môi trường B chạy writes phân tán cao hơn nhiều trong lúc save. Vì sao COW của B có thể cao hơn?
+Two environments have identical 5 GiB datasets, yet environment B runs far more scattered writes during save. Why can B's COW be higher?
 
-**Đáp án:** B có nhiều khả năng sửa nhiều page chia sẻ khác nhau khi child còn sống, cần giữ thêm bản sao.
+**Answer:** B is likelier to modify more distinct shared pages while the child lives, forcing more copies.
 
-### Bài 7 — Disk chậm
+### Exercise 7 — Slow Disk
 
-Thời gian BGSAVE tăng từ 15 lên 120 giây và COW cũng tăng dù write QPS giữ nguyên. Giả thuyết hợp lý?
+BGSAVE duration rises from 15 to 120 seconds and COW increases despite constant write QPS. Reasonable hypothesis?
 
-**Đáp án:** Storage chậm khiến child tồn tại lâu, parent có thêm thời gian sửa nhiều page. Cần đo disk latency và write churn.
+**Answer:** Slow storage keeps the child alive longer, giving the parent more time to dirty pages. Measure disk latency and write churn.
 
-### Bài 8 — Overcommit
+### Exercise 8 — Overcommit
 
-`fork: Cannot allocate memory` xảy ra khi host còn một ít RAM trống và `vm.overcommit_memory=0`. Có nên kiểm tra setting overcommit không?
+`fork: Cannot allocate memory` happens while host still has some free RAM and `vm.overcommit_memory=0`. Should you inspect the overcommit setting?
 
-**Đáp án:** Có. Nhưng nếu sau đổi setting thực tế RAM vẫn không đủ cho COW, Redis có thể bị OOM; phải bổ sung sizing.
+**Answer:** Yes. However, if physical RAM still runs short for COW afterward, Redis can get OOM-killed; proper sizing is still essential.
 
-### Bài 9 — Container limit
+### Exercise 9 — Container Limit
 
-Host có 64 GiB nhưng Redis container giới hạn 8 GiB. Vì sao Redis vẫn có thể OOM dù host còn 30 GiB trống?
+Host has 64 GiB RAM, yet Redis container is capped at 8 GiB. Why can Redis OOM even with 30 GiB free on the host?
 
-**Đáp án:** Cgroup tính và giới hạn tài nguyên của container; bộ nhớ Redis parent/child và những page/buffer liên quan có thể chạm giới hạn 8 GiB.
+**Answer:** Cgroups account for and enforce container resource limits; parent/child memory plus buffers can hit the 8 GiB cap.
 
-### Bài 10 — Chọn metric
+### Exercise 10 — Choosing Metrics
 
-Cần xem độ trễ fork gần nhất và COW của RDB gần nhất. Nên xem field nào?
+You need the latest fork latency and latest RDB COW size. Which fields should you check?
 
-**Đáp án:** `latest_fork_usec` trong `INFO stats` và `rdb_last_cow_size` trong `INFO persistence`.
+**Answer:** `latest_fork_usec` in `INFO stats` and `rdb_last_cow_size` in `INFO persistence`.
 
-### Bài 11 — RSS vs used memory
+### Exercise 11 — RSS vs. Used Memory
 
-`used_memory=3 GiB`, `used_memory_rss=5 GiB`, hiện không có child đang save. Có thể kết luận COW là 2 GiB không?
+`used_memory=3 GiB`, `used_memory_rss=5 GiB`, with no save child running. Can you conclude COW is 2 GiB?
 
-**Đáp án:** Không. Có thể do allocator fragmentation, memory giữ lại sau peak hoặc OS overhead; phải xem các chỉ số allocator và trạng thái fork.
+**Answer:** No. Likely allocator fragmentation, retained post-peak memory, or OS overhead; check allocator metrics and fork state.
 
-### Bài 12 — BGSAVE hoàn tất?
+### Exercise 12 — Is BGSAVE Done?
 
-`BGSAVE` được chấp nhận, nhưng `rdb_bgsave_in_progress=1`. Có thể đánh dấu “snapshot đã hoàn thành” không?
+`BGSAVE` was accepted, yet `rdb_bgsave_in_progress=1`. Can you mark "snapshot completed"?
 
-**Đáp án:** Chưa. Phải chờ tác vụ kết thúc và kiểm tra `rdb_last_bgsave_status=ok`, thời điểm lưu và backup integrity.
+**Answer:** Not yet. Wait until the job finishes and verify `rdb_last_bgsave_status=ok`, save timestamp, and backup integrity.
 
-### Bài 13 — RDB fail
+### Exercise 13 — RDB Failure
 
-Redis báo lỗi ghi RDB do disk full. Giải pháp đúng là tăng `vm.overcommit_memory` hay kiểm tra filesystem?
+Redis reports an RDB write error due to disk full. Is the right fix raising `vm.overcommit_memory` or checking the filesystem?
 
-**Đáp án:** Kiểm tra filesystem/storage, quota, permission và đĩa trống trước; overcommit không giải quyết hết đĩa.
+**Answer:** Check filesystem/storage, quotas, permissions, and free space first; overcommit does not fix a full disk.
 
-### Bài 14 — SAVE và BGSAVE
+### Exercise 14 — SAVE vs. BGSAVE
 
-Đâu là trade-off khi thay `BGSAVE` bằng `SAVE`?
+What is the trade-off when replacing `BGSAVE` with `SAVE`?
 
-**Đáp án:** `SAVE` có thể không cần cùng tiến trình background fork, nhưng chặn phục vụ client trong lúc save; không nên thay thế trên production chỉ để tránh RAM COW mà chưa xét SLA.
+**Answer:** `SAVE` avoids background fork overhead, yet blocks all clients throughout the save; never swap in production just to dodge COW RAM without evaluating SLAs.
 
-### Bài 15 — Tính headroom
+### Exercise 15 — Headroom Calculation
 
-Giả sử parent RSS 7 GiB, COW peak dự kiến 2 GiB, overhead/buffers tăng thêm 0,5 GiB, hệ thống và safety margin 1 GiB. Nhu cầu RAM kế hoạch tối thiểu gần bao nhiêu?
+Assume parent RSS 7 GiB, expected peak COW 2 GiB, added overhead/buffers 0.5 GiB, OS and safety margin 1 GiB. Roughly how much planned RAM is needed minimum?
 
-**Đáp án:** Khoảng `10,5 GiB` theo mô hình cộng khoản chi phí. Nếu container chỉ 10 GiB, kế hoạch này không có đủ headroom.
+**Answer:** Around `10.5 GiB` using the additive budget model. Inside a 10 GiB container, this lacks sufficient headroom.
 
-### Bài 16 — Tính toán không double-count
+### Exercise 16 — Avoiding Double-Counting
 
-Vì sao không cộng `RSS parent + RSS child + current_cow_size` thành “RAM Redis thật sử dụng”?
+Why shouldn't you sum `parent RSS + child RSS + current_cow_size` as "actual RAM used by Redis"?
 
-**Đáp án:** RSS parent/child cùng đếm trang shared, và COW đã góp phần vào các private pages được RSS phản ánh. Cộng như vậy có thể double-count đáng kể.
+**Answer:** Parent/child RSS both count shared pages, and COW is already reflected in private pages counted by RSS. Summing all three can heavily double-count.
 
-## 24. Checklist vận hành khi bật persistence
+## 24. Operational Checklist When Persistence Is Enabled
 
-- [ ] Đã xác định chính sách RDB/AOF và **RPO/RTO** đáp ứng nhu cầu nghiệp vụ.
-- [ ] Đã hiểu `BGSAVE` và `BGREWRITEAOF` có thể dùng child process qua fork/COW trên Unix.
-- [ ] Đã phân biệt chi phí fork latency với thời gian child chạy và bộ nhớ COW.
-- [ ] Đã xét parent RSS và peak, không chỉ `used_memory`/`maxmemory`.
-- [ ] Đã đo `rdb_last_cow_size`, `aof_last_cow_size` ở giờ cao điểm và trong điều kiện đĩa chậm.
-- [ ] Đã có RAM headroom cho COW, page tables, buffers, cgroup accounting và các process khác.
-- [ ] Đã kiểm tra `vm.overcommit_memory`, THP và quyền thay đổi cấu hình trên host.
-- [ ] Đã hiểu overcommit không cấp RAM thật và không bảo vệ khỏi OOM.
-- [ ] Đã cấu hình `maxmemory` thấp hơn giới hạn memory vật lý/cgroup theo budget được đo.
-- [ ] Đã cân nhắc Redis allocator/fragmentation, `used_memory_rss` và memory peak.
-- [ ] Đã bảo đảm disk throughput và dung lượng trống đủ cho RDB/AOF temporary files.
-- [ ] Đã quan sát `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`, kết quả save/rewrite và thời gian thực hiện.
-- [ ] Đã thu thập `latest_fork_usec`, client latency và các chỉ số OOM cgroup.
-- [ ] Không dùng tổng RSS parent+child làm phép tính vật lý trực tiếp.
-- [ ] Đã kiểm tra logic khi nhiều công việc background có thể xung đột hoặc phải chờ lịch.
-- [ ] Đã có runbook cho fork failure, disk full, `MISCONF`, OOM kill và replication lag.
-- [ ] Không tắt `stop-writes-on-bgsave-error` hoặc persistence tùy tiện chỉ để làm alert biến mất.
-- [ ] Đã kiểm thử save trên tải read-heavy/write-heavy đại diện, tránh chỉ benchmark lúc yên tĩnh.
-- [ ] Đã phân quyền chạy `BGSAVE`/`BGREWRITEAOF` và thay cấu hình qua ACL/quy trình quản trị.
-- [ ] Đã thử **restore** bản RDB/AOF ở môi trường cô lập, không chỉ tin trạng thái `ok`.
-- [ ] Với Redis Cluster hoặc replicas, đã đánh giá mỗi node cần headroom và chiến lược backup riêng.
-- [ ] Đã ghi rõ giới hạn mất dữ liệu có thể chấp nhận, kể cả khi backup/replication thất bại.
+- [ ] Defined RDB/AOF policies and **RPO/RTO** meeting business needs.
+- [ ] Understood `BGSAVE` and `BGREWRITEAOF` can spawn child processes via fork/COW on Unix.
+- [ ] Separated fork latency cost from child duration and COW memory.
+- [ ] Accounted for parent RSS and peaks, not just `used_memory`/`maxmemory`.
+- [ ] Measured `rdb_last_cow_size` and `aof_last_cow_size` during peak hours and slow-disk conditions.
+- [ ] Provisioned RAM headroom for COW, page tables, buffers, cgroup accounting, and co-located processes.
+- [ ] Checked `vm.overcommit_memory`, THP, and host configuration permissions.
+- [ ] Understood overcommit does not add real RAM and does not prevent OOM.
+- [ ] Configured `maxmemory` below physical/cgroup limits per measured budget.
+- [ ] Accounted for Redis allocator/fragmentation, `used_memory_rss`, and memory peaks.
+- [ ] Ensured disk throughput and free space cover RDB/AOF temporary files.
+- [ ] Monitored `rdb_bgsave_in_progress`, `aof_rewrite_in_progress`, save/rewrite outcomes, and durations.
+- [ ] Collected `latest_fork_usec`, client latency, and cgroup OOM metrics.
+- [ ] Never used `parent RSS + child RSS` directly as a physical memory total.
+- [ ] Verified behavior when multiple background tasks conflict or must queue.
+- [ ] Prepared runbooks for fork failures, disk full, `MISCONF`, OOM kills, and replication lag.
+- [ ] Never blindly disabled `stop-writes-on-bgsave-error` or persistence just to silence alerts.
+- [ ] Tested saves under representative read-heavy/write-heavy loads rather than idle benchmarks.
+- [ ] Restricted `BGSAVE`/`BGREWRITEAOF` and config changes via ACLs/admin workflows.
+- [ ] Tested **restoring** RDB/AOF in an isolated environment instead of trusting `ok` status alone.
+- [ ] Evaluated per-node headroom and backup strategies for Redis Cluster and replicas.
+- [ ] Documented acceptable data loss bounds, including when backups/replication fail.
 
-**Ghi nhớ:** Redis dùng `fork()` để tạo process con lưu RDB hoặc rewrite AOF trong khi parent tiếp tục nhận request. **Copy-on-write** tránh copy toàn bộ dataset ngay lúc fork, nhưng **không xóa nhu cầu RAM dự phòng**: những page parent sửa khi child còn đọc snapshot phải được giữ thành các phiên bản riêng. Khi vận hành, cần đo đồng thời **RSS, COW peak, fork latency, save duration, disk I/O và giới hạn cgroup**. `maxmemory`, overcommit và việc chạy tác vụ nền không thể thay thế capacity planning, theo dõi độ tin cậy và thử khôi phục dữ liệu.
+**Key takeaway:** Redis uses `fork()` to spawn a child for saving RDB or rewriting AOF while the parent keeps serving requests. **Copy-on-write** avoids copying the entire dataset at fork time, yet **does not eliminate spare RAM requirements**: pages modified by the parent while the child reads the snapshot must be retained as separate versions. In operations, jointly monitor **RSS, peak COW, fork latency, save duration, disk I/O, and cgroup limits**. `maxmemory`, overcommit, and background execution cannot replace capacity planning, reliability monitoring, and restore drills.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — Persistence: RDB snapshot, AOF rewrite, copy-on-write và multi-part AOF](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
-- [Redis — BGSAVE: save trong nền và tùy chọn SCHEDULE](https://redis.io/docs/latest/commands/bgsave/)
-- [Redis — BGREWRITEAOF: rewrite log trong nền](https://redis.io/docs/latest/commands/bgrewriteaof/)
-- [Redis — INFO: memory, persistence, stats và các trường COW](https://redis.io/docs/latest/commands/info/)
-- [Redis — MEMORY STATS: allocator, fragmentation và overhead](https://redis.io/docs/latest/commands/memory-stats/)
-- [Redis — Diagnosing latency: fork và Transparent Huge Pages](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
-- [Redis — Memory optimization: RSS, allocator và maxmemory](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/)
-- [Redis — Administration: RAM headroom khi BGSAVE/AOF rewrite](https://redis.io/docs/latest/operate/oss_and_stack/management/admin/)
-- [Redis — FAQ: fork Cannot allocate memory và overcommit](https://redis.io/docs/latest/develop/get-started/faq/)
-- [Redis — MISCONF: chẩn đoán lỗi RDB/AOF](https://redis.io/docs/latest/develop/reference/errors/common/misconf/)
+- [Redis — Persistence: RDB snapshots, AOF rewrite, copy-on-write, and multi-part AOF](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+- [Redis — BGSAVE: background saving and SCHEDULE option](https://redis.io/docs/latest/commands/bgsave/)
+- [Redis — BGREWRITEAOF: background log rewrite](https://redis.io/docs/latest/commands/bgrewriteaof/)
+- [Redis — INFO: memory, persistence, stats, and COW fields](https://redis.io/docs/latest/commands/info/)
+- [Redis — MEMORY STATS: allocator, fragmentation, and overhead](https://redis.io/docs/latest/commands/memory-stats/)
+- [Redis — Diagnosing latency: fork and Transparent Huge Pages](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/)
+- [Redis — Memory optimization: RSS, allocator, and maxmemory](https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/memory-optimization/)
+- [Redis — Administration: RAM headroom during BGSAVE/AOF rewrite](https://redis.io/docs/latest/operate/oss_and_stack/management/admin/)
+- [Redis — FAQ: fork Cannot allocate memory and overcommit](https://redis.io/docs/latest/develop/get-started/faq/)
+- [Redis — MISCONF: diagnosing RDB/AOF errors](https://redis.io/docs/latest/develop/reference/errors/common/misconf/)

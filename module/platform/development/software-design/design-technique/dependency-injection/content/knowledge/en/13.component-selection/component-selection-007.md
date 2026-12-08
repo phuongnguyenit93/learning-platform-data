@@ -1,25 +1,25 @@
-# Triển khai mặc định và điều kiện thay thế
+# Default Implementations and Replacement Conditions
 
-Một ứng dụng sử dụng **Dependency Injection (DI)** có thể định nghĩa một hợp đồng như `ShippingPolicy`, `ReceiptSender` hoặc `InvoiceRepository` nhưng cung cấp nhiều triển khai khác nhau. Khi khởi động, ứng dụng phải quyết định **triển khai nào được dùng**. Ví dụ, một ứng dụng học tập có thể mặc định tính phí vận chuyển tiêu chuẩn, còn một cấu hình thử nghiệm chương trình ưu đãi sẽ chọn cách tính phí khác mà không sửa mã `CheckoutService`.
+An application using **Dependency Injection (DI)** can define a contract such as `ShippingPolicy`, `ReceiptSender`, or `InvoiceRepository` while providing multiple implementations. At startup, the application must decide **which implementation is used**. For example, a learning application might default to standard shipping fees, whereas a configuration testing a promotional campaign selects another fee policy without modifying `CheckoutService`.
 
-Điểm quan trọng là tách **nơi sử dụng phụ thuộc** khỏi **nơi chọn và tạo phụ thuộc**. Một triển khai *mặc định* phải có ý nghĩa rõ ràng; một triển khai *thay thế* chỉ nên được chọn khi thỏa điều kiện đã xác định. Không nên tự động “rơi về mặc định” khi cấu hình sai hoặc khi một hệ thống thiết yếu bị lỗi, vì cách đó có thể che giấu hành vi không mong muốn.
+The key point is separating **where a dependency is used** from **where it is selected and created**. A *default* implementation must have clear semantics; a *replacement* implementation should be chosen only when defined conditions are met. Never silently "fall back to default" when configuration is invalid or an essential system fails, as that can hide unintended behavior.
 
-Bài học thuộc chương **Lựa chọn thành phần** của module **DEPENDENCY_INJECTION**. Ta sẽ thực hành lựa chọn bằng **Java thuần**, **constructor injection** và **composition root**, rồi xem xét cách các DI container xử lý nhiều implementation, điều kiện cấu hình, scope và vòng đời.
+This lesson belongs to the **Component Selection** chapter of the **DEPENDENCY_INJECTION** module. We will practice selection using **plain Java**, **constructor injection**, and a **composition root**, then examine how DI containers handle multiple implementations, configuration conditions, scope, and lifecycle.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích sự khác nhau giữa **hợp đồng**, **triển khai mặc định**, **triển khai thay thế** và **điều kiện chọn**.
-- Phân biệt việc chọn implementation **khi khởi động ứng dụng** với việc chọn một chiến lược **cho từng yêu cầu nghiệp vụ**.
-- Thiết kế composition root chỉ chọn một dependency phù hợp theo cấu hình đã kiểm tra, thay vì để service tự đọc biến môi trường hoặc `new` adapter.
-- Xác định khi nào được dùng default và khi nào phải **fail fast** nếu thiếu/sai cấu hình.
-- Kiểm tra một triển khai thay thế tuân thủ cùng hợp đồng, có scope và vòng đời tương thích.
-- Viết chương trình Java thuần dùng default, thay thế có điều kiện và test double mà không cần DI container.
+- Explain the difference between a **contract**, **default implementation**, **replacement implementation**, and **selection condition**.
+- Distinguish selecting an implementation **at application startup** from selecting a strategy **per business request**.
+- Design a composition root that picks a single appropriate dependency from validated configuration, instead of letting services read environment variables or call `new` on adapters.
+- Determine when a default is permitted and when the application must **fail fast** on missing or invalid configuration.
+- Verify that a replacement implementation obeys the same contract with a compatible scope and lifecycle.
+- Write a plain Java program using defaults, conditional replacement, and test doubles without a DI container.
 
-## 2. “Mặc định” nghĩa là gì?
+## 2. What does "default" mean?
 
-Giả sử ứng dụng khai báo:
+Suppose the application declares:
 
 ```java
 interface ShippingPolicy {
@@ -27,46 +27,46 @@ interface ShippingPolicy {
 }
 ```
 
-Hai lớp `StandardShippingPolicy` và `FreeShippingPolicy` đều có thể hiện thực hợp đồng này. **Interface không tự quy định lớp nào được chọn**. Cần có một quyết định tại nơi lắp ghép hoặc trong cơ chế cấu hình container.
+Both `StandardShippingPolicy` and `FreeShippingPolicy` can implement this contract. **The interface does not determine which class is chosen**. A decision must be made at the wiring layer or in container configuration.
 
-Ở đây:
+Here:
 
-- **Contract/hợp đồng**: `ShippingPolicy` mô tả khả năng mà bên sử dụng cần, bao gồm ý nghĩa đầu vào/đầu ra và hành vi lỗi.
-- **Default implementation**: lựa chọn được chỉ định cho **trường hợp không yêu cầu một biến thể khác**, chẳng hạn `StandardShippingPolicy`.
-- **Replacement/override**: một triển khai được chủ động chọn để thay default theo điều kiện hợp lệ, chẳng hạn `FreeShippingPolicy` trong chế độ ưu đãi.
-- **Selection condition**: một quyết định có thể quan sát và kiểm tra, ví dụ `shipping=free` trong cấu hình khởi động.
-- **Composition root**: nơi giải nghĩa cấu hình thành instance cụ thể, sau đó tiêm `ShippingPolicy` vào consumer.
+- **Contract:** `ShippingPolicy` describes the capability required by the consumer, including input/output semantics and error behavior.
+- **Default implementation:** the designated choice **when no alternative variant is requested**, such as `StandardShippingPolicy`.
+- **Replacement/override:** an implementation intentionally selected to replace the default under valid conditions, such as `FreeShippingPolicy` in promotional mode.
+- **Selection condition:** an observable, testable rule, such as `shipping=free` in startup configuration.
+- **Composition root:** the place that translates configuration into a concrete instance and injects `ShippingPolicy` into the consumer.
 
-Không có luật rằng *default luôn phải là triển khai đơn giản nhất*, *triển khai có tên “Default” luôn được chọn*, hoặc *mọi interface đều cần một default*. Đôi khi **không được có default**: ứng dụng production cần credentials thật hoặc backend được chỉ định rõ; chọn một no-op khi thiếu cấu hình có thể làm mất dữ liệu mà không báo lỗi.
+There is no rule that *the default must always be the simplest implementation*, *a class named "Default" is always picked*, or *every interface must have a default*. Sometimes **no default is allowed**: a production application needs real credentials or an explicitly specified backend; picking a no-op when config is missing can silently lose data.
 
-### 2.1. Phân biệt default, fallback và failover
+### 2.1. Distinguishing default, fallback, and failover
 
-Ba khái niệm này dễ bị gộp làm một:
+These three concepts are easily conflated:
 
-| Khái niệm | Thời điểm quyết định | Ví dụ | Lưu ý |
+| Concept | Decision timing | Example | Notes |
 | --- | --- | --- | --- |
-| **Default** | Khi không có lựa chọn thay thế hợp lệ được yêu cầu | Nếu không truyền chế độ, chọn tính phí tiêu chuẩn | Phải là hành vi mặc định *được phép* |
-| **Override/replacement** | Khi cấu hình/điều kiện lựa chọn có chủ đích thỏa mãn | Chế độ `free` chọn chính sách miễn phí | Không được sửa hợp đồng của consumer |
-| **Fallback khi lỗi** | Khi implementation đang dùng gặp lỗi trong lúc chạy | Backend A lỗi, thử backend B | Cần quy tắc lỗi, idempotency, consistency và quyền sử dụng dữ liệu |
-| **Fail fast** | Khi cấu hình không hợp lệ hoặc bắt buộc nhưng bị thiếu | `shipping=unknown` hoặc thiếu DSN production | Báo lỗi rõ thay vì im lặng đổi chính sách |
+| **Default** | When no valid alternative is requested | If no mode is passed, pick standard shipping | Must be a *permitted* default behavior |
+| **Override/replacement** | When intentional config/selection conditions match | Mode `free` picks the free policy | Must not change the consumer's contract |
+| **Error fallback** | When the active implementation fails at runtime | Backend A fails, try backend B | Requires error rules, idempotency, consistency, and data permissions |
+| **Fail fast** | When configuration is invalid or required yet missing | `shipping=unknown` or missing production DSN | Report a clear error rather than silently switching policy |
 
-Một lỗi mạng của triển khai được chọn **không phải tín hiệu để đổi về default** trừ khi ứng dụng được thiết kế có chính sách dự phòng như vậy. Ví dụ một dịch vụ thanh toán đang gặp lỗi không nên tự chuyển sang một adapter “giả lập thanh toán thành công”.
+A network failure in the chosen implementation **is not a signal to switch back to the default** unless the application explicitly defines such a fallback policy. For example, a failing payment service must never switch over to a "simulate payment success" adapter.
 
-### 2.2. Default tốt cần có hợp đồng rõ
+### 2.2. A good default needs an explicit contract
 
-Một default hữu ích cần trả lời:
+A useful default must answer:
 
-1. Khi nào default được chọn: thiếu option, cấu hình rõ ràng hay cả hai?
-2. Default có bảo đảm gì về dữ liệu và hành vi?
-3. Ở môi trường nào default **được phép** sử dụng?
-4. Làm sao kiểm chứng một replacement vẫn giữ nghĩa của hợp đồng?
-5. Ai ghi nhận lựa chọn thực tế để dễ chẩn đoán?
+1. When is the default chosen: missing option, explicit config, or both?
+2. What guarantees does the default make regarding data and behavior?
+3. In which environments is the default **permitted**?
+4. How do we verify a replacement preserves contract semantics?
+5. Who logs the actual selection for troubleshooting?
 
-Nếu default là repository trong bộ nhớ, ứng dụng cần nói rõ rằng **dữ liệu không bền vững**; không nên ngầm dùng nó trong production chỉ vì kết nối database bị thiếu. Nếu default là no-op sender, phải bảo đảm bỏ qua thông báo **là hành vi chủ đích và được phép**.
+If the default is an in-memory repository, the application must state clearly that **data is non-durable**; it should never silently take effect in production merely because a database connection string is missing. If the default is a no-op sender, ensure skipping notifications **is intentional and permitted**.
 
-## 3. Đặt điều kiện chọn ở đúng ranh giới
+## 3. Placing selection conditions at the right boundary
 
-Lớp sử dụng nên nhận hợp đồng:
+The consuming class should accept the contract:
 
 ```java
 final class CheckoutService {
@@ -83,59 +83,59 @@ final class CheckoutService {
 }
 ```
 
-Đây là đoạn rút gọn để minh họa **hướng phụ thuộc**; phiên bản đầy đủ có kiểm tra dữ liệu ở mục 6. `CheckoutService` không cần biết biến môi trường, annotation cấu hình, class name của adapter hay vì sao implementation này được chọn.
+This is an abbreviated snippet to illustrate **dependency direction**; the full version with input validation is in Section 6. `CheckoutService` does not need to know environment variables, configuration annotations, adapter class names, or why this implementation was chosen.
 
-Sơ đồ quyết định tại composition root:
+Decision diagram at the composition root:
 
 ```mermaid
 flowchart TD
-    Config["Đọc cấu hình khởi động"]
-    Valid{"Cấu hình hợp lệ?"}
-    Selected{"Chọn chính sách nào?"}
-    Default["StandardShippingPolicy<br/>mặc định được cho phép"]
-    Replacement["FreeShippingPolicy<br/>thay thế có chủ đích"]
-    Reject["Báo lỗi cấu hình<br/>không khởi động"]
-    Root["Composition root tạo CheckoutService"]
-    Use["CheckoutService dùng ShippingPolicy"]
+    Config["Read startup configuration"]
+    Valid{"Valid config?"}
+    Selected{"Which policy selected?"}
+    Default["StandardShippingPolicy<br/>permitted default"]
+    Replacement["FreeShippingPolicy<br/>intentional replacement"]
+    Reject["Report configuration error<br/>refuse startup"]
+    Root["Composition root creates CheckoutService"]
+    Use["CheckoutService uses ShippingPolicy"]
 
     Config --> Valid
-    Valid -->|"Không"| Reject
-    Valid -->|"Có"| Selected
-    Selected -->|"Không chỉ định / standard"| Default
+    Valid -->|"No"| Reject
+    Valid -->|"Yes"| Selected
+    Selected -->|"Unspecified / standard"| Default
     Selected -->|"free"| Replacement
     Default --> Root
     Replacement --> Root
     Root --> Use
 ```
 
-Quá trình này gồm hai quyết định tách biệt:
+This process separates two decisions:
 
-- **Cấu hình chọn triển khai**: xử lý khi lắp graph. Chỉ có composition root/configuration module biết lớp cụ thể.
-- **Nghiệp vụ sử dụng triển khai**: `CheckoutService` gọi `shipping.feeCents(...)` qua interface đã tiêm.
+- **Configuration selecting an implementation:** handled during graph assembly. Only the composition root / configuration module knows the concrete classes.
+- **Business logic using the implementation:** `CheckoutService` calls `shipping.feeCents(...)` through the injected interface.
 
-Nhờ đó, chuyển từ default sang replacement **không cần viết thêm `if` trong service**. Cùng một service có thể dùng test double trong unit test, hoặc adapter thật trong ứng dụng.
+Consequently, switching from default to replacement **requires no new `if` inside the service**. The same service can use a test double in unit tests or a real adapter in production.
 
-## 4. Những điều kiện thay thế hợp lý và không hợp lý
+## 4. Valid and invalid replacement conditions
 
-Điều kiện chọn cần diễn đạt bằng một nguồn thông tin có chủ sở hữu rõ và được kiểm tra tại đúng thời điểm.
+A selection condition must be expressed using a clearly owned information source and evaluated at the right time.
 
-| Loại điều kiện | Ví dụ | Nơi nên đánh giá | Điều cần chú ý |
+| Condition type | Example | Where to evaluate | Things to watch |
 | --- | --- | --- | --- |
-| **Môi trường triển khai** | Local dùng in-memory repository, production dùng database | Composition root lúc khởi động | Production không được im lặng rơi về in-memory khi thiếu cấu hình |
-| **Cấu hình vận hành** | `shipping=standard` hay `shipping=free` cho một bản chạy thử | Composition root | Giá trị không biết phải báo lỗi; lựa chọn phải được ghi nhận |
-| **Feature rollout ở mức ứng dụng** | Triển khai mới cho một nhóm máy chủ trong đợt canary | Bootstrap/configuration tùy kiến trúc | Bản chạy nào có thể rollback, phạm vi hiệu lực của cờ |
-| **Khả năng của nền tảng** | Dùng adapter hỗ trợ một API khi thư viện/chức năng có sẵn | Điểm khởi tạo hoặc adapter factory | Kiểm tra capability thật, không suy đoán từ tên class |
-| **Chế độ kiểm thử** | Test tiêm fake hoặc in-memory adapter | Test composition root hoặc constructor test | Không để fake trở thành default production |
-| **Dữ liệu của từng yêu cầu** | Phí vận chuyển tùy loại đơn, quyền khách hàng hoặc khu vực | Thường là chính sách nghiệp vụ/strategy selector | Không nhầm lựa chọn theo request với cấu hình startup |
+| **Deployment environment** | Local uses in-memory repository; production uses database | Composition root at startup | Production must not silently fall back to in-memory when config is missing |
+| **Operational configuration** | `shipping=standard` or `shipping=free` for an experiment | Composition root | Unknown values must fail; the selection must be logged |
+| **Application-level feature rollout** | New implementation for a canary group of servers | Bootstrap/configuration per architecture | Which builds can roll back, and what is the flag's effective scope |
+| **Platform capability** | Use an adapter supporting an API when a library/feature is present | Initialization point or adapter factory | Probe real capability; do not guess from class names |
+| **Test mode** | Tests inject a fake or in-memory adapter | Composition root tests or constructor tests | Never let a fake become the production default |
+| **Per-request data** | Shipping fee varies by order type, customer tier, or zone | Usually a business policy / strategy selector | Do not confuse per-request selection with startup configuration |
 
-**Cần phân biệt:** nếu mỗi đơn hàng có phương thức vận chuyển khác nhau, việc chọn chính sách theo đơn hàng có thể là một **quy tắc nghiệp vụ**, không phải điều kiện cấu hình ứng dụng. Khi đó một `ShippingPolicySelector` hoặc `ShippingQuoteService` có hợp đồng riêng có thể lựa chọn theo dữ liệu đơn hàng. Composition root chỉ tiêm các strategy/selector, chứ không phải trực tiếp quyết định đơn hàng nào được miễn phí.
+**Distinction needed:** if each order has a different shipping method, choosing a policy per order may be a **business rule**, not an application config condition. In that case, a `ShippingPolicySelector` or `ShippingQuoteService` with its own contract can select based on order data. The composition root injects the strategies/selector rather than deciding directly which orders get free shipping.
 
-Một cờ feature có thể được cập nhật **động trong thời gian chạy**. Khi đó, chọn một bean tại bootstrap không tự động làm service đổi triển khai theo mỗi lần cập nhật. Cần quyết định rõ liệu cờ là *startup configuration*, *dynamic routing* hay *business rule*, cùng ngữ nghĩa consistency và kiểm thử tương ứng.
+A feature flag can be updated **dynamically at runtime**. In that case, picking one bean at bootstrap will not automatically swap the service's implementation on every update. Decide explicitly whether a flag is *startup configuration*, *dynamic routing*, or a *business rule*, with matching consistency semantics and tests.
 
-## 5. Phản ví dụ: service tự chọn triển khai
+## 5. Anti-pattern: service selects its own implementation
 
 ```java
-// Mã minh họa vấn đề, không phải chương trình độc lập.
+// Illustrative problem code, not a standalone program.
 final class CheckoutService {
     long totalCents(long goodsCents, String destination) {
         String mode = System.getenv("SHIPPING_MODE");
@@ -150,38 +150,38 @@ final class CheckoutService {
 }
 ```
 
-Các vấn đề:
+Problems:
 
-1. **Phụ thuộc ngược chiều**: lớp nghiệp vụ import cả hai lớp cụ thể và quyết định cách tạo chúng.
-2. **Cấu hình bị đọc trong đường xử lý**: test cần kiểm soát biến môi trường, còn thay cấu hình có thể làm hành vi không nhất quán giữa các lượt gọi nếu nguồn cấu hình thay đổi.
-3. **Default sai khi cấu hình sai**: `SHIPPING_MODE=fre` bị coi là standard thay vì báo typo. Với nghiệp vụ quan trọng, đây có thể là lỗi nguy hiểm.
-4. **Vòng đời bị che giấu**: nếu policy thực tế là adapter có connection hoặc resource tốn kém, tạo mới mỗi lời gọi có thể tốn chi phí và không rõ ai đóng.
+1. **Inverted dependency:** the business class imports both concrete classes and decides how to create them.
+2. **Configuration read on the hot path:** tests must control environment variables, and changing config can cause inconsistent behavior across calls if the config source shifts.
+3. **Wrong default on invalid config:** `SHIPPING_MODE=fre` gets treated as standard instead of reporting a typo. In critical business logic, this can be a dangerous bug.
+4. **Hidden lifecycle:** if the policy is actually an adapter holding connections or expensive resources, instantiating it per call wastes resources and leaves closing ownership unclear.
 
-Sửa bằng cách định nghĩa `ShippingPolicy` làm dependency constructor và đưa việc đọc cấu hình/chọn lớp cụ thể về composition root. Việc service có thể gọi `new` để tạo **value object của nghiệp vụ** không phải vấn đề tương tự; điều cần tách là lựa chọn **phụ thuộc hạ tầng/chính sách bên ngoài** mà service không nên tự quyết định.
+Fix this by making `ShippingPolicy` a constructor dependency and moving configuration reading and concrete class selection to the composition root. A service calling `new` to create a **domain value object** is not the same problem; what must be separated is selecting **external infrastructure/policy dependencies** that the service should not decide itself.
 
-## 6. Ví dụ Java thuần: mặc định và thay thế có điều kiện
+## 6. Plain Java example: default and conditional replacement
 
-Ví dụ dùng hai chính sách tính phí:
+The example uses two fee policies:
 
-- **Default:** `StandardShippingPolicy` tính phí cố định 1.500 cent cho một điểm đến hợp lệ.
-- **Replacement:** `FreeShippingPolicy` tính 0 cent trong cấu hình thử nghiệm miễn phí vận chuyển.
+- **Default:** `StandardShippingPolicy` charges a flat 1,500 cents for a valid destination.
+- **Replacement:** `FreeShippingPolicy` charges 0 cents in a free-shipping experiment configuration.
 
-`CheckoutService` chỉ biết `ShippingPolicy`. Một hàm `compose(...)` quyết định implementation theo option khởi động. Không có DI container, mạng, database hoặc gửi thông báo. Số tiền và chính sách chỉ là **giả định để luyện lựa chọn dependency**, không đại diện bảng giá thực tế.
+`CheckoutService` knows only `ShippingPolicy`. A `compose(...)` method selects the implementation from startup options. There is no DI container, network, database, or messaging. Amounts and policies are **illustrative assumptions for practicing dependency selection**, not real pricing tables.
 
-### 6.1. Hợp đồng hành vi của `ShippingPolicy`
+### 6.1. Behavioral contract of `ShippingPolicy`
 
-Cả hai implementation phải tuân các quy ước chung:
+Both implementations must obey shared conventions:
 
-- Input `destination` phải khác `null` và không chỉ gồm khoảng trắng.
-- Kết quả tính theo **cent** và **không âm**.
-- Một địa chỉ/điểm đến không hợp lệ bị từ chối, không âm thầm trả một mã phí âm.
-- Consumer có thể cộng phí với giá hàng bằng `Math.addExact(...)` để phát hiện tràn số.
+- Input `destination` must be non-null and not blank.
+- Result is in **cents** and **non-negative**.
+- An invalid destination is rejected, never silently returning a negative error code.
+- Consumers can add the fee to item price using `Math.addExact(...)` to catch overflow.
 
-Việc có cùng chữ ký `feeCents(String)` chưa đủ: **cả hai triển khai phải giữ cùng hợp đồng**. Nếu một implementation trả `-1` khi lỗi, nó có thể làm tổng tiền giảm một cent hoặc khiến consumer phải biết chi tiết riêng của adapter.
+Matching the `feeCents(String)` signature is not enough: **both implementations must uphold the same contract**. If one implementation returns `-1` on error, it could subtract a cent from the total or force consumers to know adapter-specific quirks.
 
-### 6.2. Chương trình hoàn chỉnh
+### 6.2. Complete program
 
-Lưu nguyên khối thành **`Main.java`** để chạy bằng JDK 11 trở lên:
+Save as a single block in **`Main.java`** to run with JDK 11 or later:
 
 ```java
 import java.util.ArrayList;
@@ -193,7 +193,7 @@ public class Main {
         STANDARD, FREE
     }
 
-    // Cấu hình được giải nghĩa một lần trước khi lắp graph.
+    // Configuration parsed once before assembling the graph.
     static final class Settings {
         final ShippingMode shippingMode;
 
@@ -205,7 +205,7 @@ public class Main {
         static Settings fromArgs(String[] args) {
             Objects.requireNonNull(args, "args");
 
-            // Chỉ dùng default nếu KHÔNG chỉ định tham số.
+            // Use default ONLY when NO argument is specified.
             if (args.length == 0) {
                 return new Settings(ShippingMode.STANDARD);
             }
@@ -229,7 +229,7 @@ public class Main {
         }
     }
 
-    // Abstraction được bên sử dụng yêu cầu.
+    // Abstraction required by the consumer.
     interface ShippingPolicy {
         long feeCents(String destination);
     }
@@ -241,7 +241,7 @@ public class Main {
         }
     }
 
-    // Mặc định cho ví dụ: phí cố định, không có resource cần đóng.
+    // Example default: flat fee, no resources to close.
     static final class StandardShippingPolicy implements ShippingPolicy {
         private final long fixedFeeCents;
 
@@ -260,7 +260,7 @@ public class Main {
         }
     }
 
-    // Thay thế theo cấu hình: vẫn giữ cùng hợp đồng hành vi.
+    // Configuration-based replacement: preserves the same behavioral contract.
     static final class FreeShippingPolicy implements ShippingPolicy {
         @Override
         public long feeCents(String destination) {
@@ -269,7 +269,7 @@ public class Main {
         }
     }
 
-    // Business service không chọn implementation và không đọc args.
+    // Business service does not pick implementations or read args.
     static final class CheckoutService {
         private final ShippingPolicy shipping;
 
@@ -292,7 +292,7 @@ public class Main {
         }
     }
 
-    // Root trả về những entry point cần cho ứng dụng.
+    // Root returns the entry points needed by the application.
     static final class Application {
         final CheckoutService checkout;
         final ShippingMode selectedMode;
@@ -304,7 +304,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: chỉ nơi này biết lớp triển khai cụ thể.
+    // COMPOSITION ROOT: only this place knows concrete implementation classes.
     static Application compose(Settings settings) {
         Objects.requireNonNull(settings, "settings");
 
@@ -317,7 +317,7 @@ public class Main {
                 policy = new FreeShippingPolicy();
                 break;
             default:
-                // Bảo vệ nếu enum được mở rộng nhưng wiring chưa cập nhật.
+                // Guard in case the enum grows before wiring is updated.
                 throw new IllegalArgumentException(
                         "Shipping mode is not wired");
         }
@@ -326,7 +326,7 @@ public class Main {
         return new Application(checkout, settings.shippingMode);
     }
 
-    // Test double: quan sát service gọi hợp đồng như thế nào.
+    // Test double: observes how the service calls the contract.
     static final class RecordingShippingPolicy implements ShippingPolicy {
         final List<String> destinations = new ArrayList<>();
         private final long fee;
@@ -357,7 +357,7 @@ public class Main {
             throw new AssertionError("unexpected configured policy");
         }
 
-        // Đổi dependency ở test mà không sửa CheckoutService.
+        // Swap dependency in tests without editing CheckoutService.
         RecordingShippingPolicy fake = new RecordingShippingPolicy(250);
         CheckoutService underTest = new CheckoutService(fake);
         long testedTotal = underTest.totalCents(8_000, "DN");
@@ -375,14 +375,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy với cấu hình không chỉ định:
+Compile and run with no configuration option specified:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Selected shipping: standard
@@ -390,13 +390,13 @@ Total: 11500 cents
 Plain Java verification: PASS
 ```
 
-Chọn rõ triển khai thay thế:
+Explicitly select the replacement implementation:
 
 ```bash
 java Main --shipping=free
 ```
 
-Kết quả:
+Output:
 
 ```text
 Selected shipping: free
@@ -404,31 +404,31 @@ Total: 10000 cents
 Plain Java verification: PASS
 ```
 
-Cấu hình không hợp lệ bị từ chối:
+Invalid configuration is rejected:
 
 ```bash
 java Main --shipping=fre
 ```
 
-Chương trình sẽ ném `IllegalArgumentException` với thông báo `Unknown shipping mode: fre` và **không tiếp tục** tạo `CheckoutService` bằng một default không được yêu cầu. Trong bài thực hành console, lỗi được hiển thị thành exception; ứng dụng thực tế có thể chuyển thành thông báo cấu hình rõ ràng tại bước bootstrap.
+The program throws `IllegalArgumentException` with message `Unknown shipping mode: fre` and **refuses to proceed** with creating `CheckoutService` using an unrequested default. In this console exercise, the failure surfaces as an exception; real applications can translate it into a clear configuration error at bootstrap.
 
-### 6.3. Những gì ví dụ chứng minh
+### 6.3. What the example proves
 
-1. **Default có điều kiện rõ:** chỉ khi không có tham số, `Settings.fromArgs` chọn `STANDARD`. Một giá trị sai không được hiểu là “không có giá trị”.
-2. **Override có chủ đích:** `--shipping=free` chọn `FreeShippingPolicy` trong composition root. Consumer không thay đổi.
-3. **Không có locator toàn cục:** `CheckoutService` nhận `ShippingPolicy` qua constructor, có thể được tạo độc lập trong unit test.
-4. **Cùng một hợp đồng:** cả hai chính sách đều kiểm tra điểm đến hợp lệ và trả phí không âm.
-5. **Cấu hình và sử dụng tách biệt:** `Settings` chỉ được phân tích khi khởi động; `CheckoutService` không đọc CLI arguments ở mỗi lần tính tiền.
-6. **Không đánh đồng chọn và chạy:** chương trình đang minh họa tính toán thuần, không cần mở/đóng resource. Nếu adapter thật có connection/thread, composition root phải còn giải quyết vòng đời của nó.
+1. **Explicitly conditioned default:** only when no arguments are given does `Settings.fromArgs` pick `STANDARD`. An invalid value is not treated as "no value."
+2. **Intentional override:** `--shipping=free` selects `FreeShippingPolicy` inside the composition root. The consumer stays unchanged.
+3. **No global locator:** `CheckoutService` receives `ShippingPolicy` via constructor and can be instantiated independently in unit tests.
+4. **Shared contract:** both policies reject invalid destinations and return non-negative fees.
+5. **Configuration and usage separated:** `Settings` is parsed only at startup; `CheckoutService` does not inspect CLI arguments on every calculation.
+6. **Selection vs. execution not conflated:** the program demonstrates pure calculation with no resources to open/close. If real adapters hold connections/threads, the composition root must also handle their lifecycles.
 
-**Giới hạn:** chính sách miễn phí trong ví dụ được chọn cho **toàn bộ tiến trình**. Nếu chương trình ưu đãi chỉ áp dụng cho từng đơn hàng đủ điều kiện, không thể chỉ thay policy lúc khởi động mà đạt đúng nghiệp vụ. Khi đó cần một bộ chọn chính sách theo dữ liệu đơn hàng, có quy tắc riêng và được tiêm như một collaborator.
+**Limitation:** the free-shipping policy in this example is chosen for **the entire process**. If a promotion applies only to eligible orders, swapping the policy at startup cannot satisfy the business rule. You then need a per-order policy selector with its own rules, injected as a collaborator.
 
-## 7. Khi điều kiện thay thế phụ thuộc từng yêu cầu
+## 7. When replacement conditions depend on each request
 
-Xét trường hợp không phải mọi người mua đều được hưởng cùng chính sách:
+Consider when not every buyer receives the same policy:
 
 ```java
-// Phác họa thiết kế domain; không phải đoạn Java chạy độc lập.
+// Domain design sketch; not standalone runnable Java.
 interface ShippingQuoteService {
     long feeCents(Order order);
 }
@@ -455,66 +455,66 @@ final class RuleBasedShippingQuoteService implements ShippingQuoteService {
 }
 ```
 
-Ở đây composition root có thể lắp **cả hai implementation** và tiêm vào `RuleBasedShippingQuoteService`. Quyết định đơn hàng nào được ưu đãi nằm ở `PromotionEligibility`, một hợp đồng/chính sách nghiệp vụ. Không nên kéo dữ liệu request vào mã bootstrap chỉ để giữ số lượng class thấp.
+Here the composition root wires **both implementations** and injects them into `RuleBasedShippingQuoteService`. Deciding which order gets the promotion belongs to `PromotionEligibility`, a business contract/policy. Do not drag request data into bootstrap code just to reduce class count.
 
-Điều này khác với chọn implementation theo môi trường triển khai: **startup selection** thường ổn định trong lifetime của graph, còn **business routing** diễn ra với từng lệnh hoặc sự kiện. Cả hai có thể dùng DI nhưng có **trách nhiệm và thời điểm đánh giá điều kiện khác nhau**.
+This differs from choosing an implementation by deployment environment: **startup selection** is usually stable across the graph's lifetime, while **business routing** executes per command or event. Both can use DI, yet carry **different responsibilities and condition-evaluation times**.
 
-## 8. Nhiều implementation: xử lý mơ hồ và thứ tự ưu tiên
+## 8. Multiple implementations: handling ambiguity and priority
 
-Khi có nhiều implementation của cùng hợp đồng, cần một quy tắc chọn **không mơ hồ**.
+When multiple implementations of the same contract exist, an **unambiguous** selection rule is required.
 
-| Tình huống | Thiết kế nên xem xét |
+| Situation | Design to consider |
 | --- | --- |
-| Không có implementation nào nhưng dependency bắt buộc | Lỗi lắp ghép; không tạo consumer thiếu dependency |
-| Có đúng một implementation được chọn | Tiêm trực tiếp implementation đó qua hợp đồng |
-| Có nhiều implementation đều phù hợp | Cần điều kiện chọn, qualifier, key hoặc tập các strategy có thứ tự rõ |
-| Có default và một override hợp lệ | Override được ưu tiên theo chính sách cấu hình đã công bố |
-| Có hai override cùng yêu cầu ưu tiên | Báo lỗi cấu hình hoặc áp dụng quy tắc ưu tiên có chủ đích và được kiểm thử |
-| Override bị thiếu dependency hoặc cấu hình sai | Lỗi khởi tạo; chỉ fallback khi **đã có chính sách fallback an toàn** |
+| Zero implementations for a required dependency | Wiring error; never create a consumer missing a dependency |
+| Exactly one selected implementation | Inject that implementation directly via the contract |
+| Multiple qualifying implementations | Needs selection conditions, qualifiers, keys, or an explicitly ordered strategy collection |
+| A default plus one valid override | Override takes precedence per documented config policy |
+| Two overrides both claiming priority | Throw configuration error or apply an intentional, tested precedence rule |
+| Override missing dependencies or misconfigured | Startup failure; fall back only when **a safe fallback policy exists** |
 
-Một cách biểu diễn quy tắc đơn giản:
+A simple way to express the rule:
 
 ```text
-Nếu cấu hình hợp lệ và có override:
-    dùng override đã chọn
-Nếu cấu hình không chỉ định và default được phép:
-    dùng default
-Nếu cấu hình sai, thiếu thành phần bắt buộc hoặc mơ hồ:
-    dừng lắp ghép, báo lỗi
+If configuration is valid and specifies an override:
+    use the selected override
+If configuration leaves it unspecified and default is permitted:
+    use the default
+If configuration is invalid, missing required parts, or ambiguous:
+    halt wiring and report an error
 ```
 
-Đừng dựa vào **thứ tự lớp được quét**, tên file, thứ tự đăng ký không có bảo đảm hoặc “bean được tìm thấy đầu tiên” để quyết định một phụ thuộc quan trọng. Khi quyết định có ý nghĩa nghiệp vụ hoặc ảnh hưởng dữ liệu, nó cần được thể hiện và kiểm thử rõ ràng.
+Do not rely on **classpath scan order**, filenames, unspecified registration order, or "first bean found" to pick a critical dependency. When a decision has business meaning or affects data, express and test it explicitly.
 
-### 8.1. Khi default không được phép
+### 8.1. When defaults are forbidden
 
-Ví dụ cấu hình thanh toán thật:
+Example real payment configuration:
 
 ```text
 mode=production
-paymentProvider=<bắt buộc xác định>
+paymentProvider=<required>
 ```
 
-Nếu `paymentProvider` thiếu, việc âm thầm lắp một `FakePaymentGateway` hoặc một no-op adapter có thể khiến ứng dụng giả vờ thu tiền thành công. Trong trường hợp này, **fail fast an toàn hơn việc có default**. Ngược lại, với một công cụ console dùng để dạy tính phí, default “standard” có thể là lựa chọn hợp lý và được ghi rõ.
+If `paymentProvider` is missing, silently wiring a `FakePaymentGateway` or no-op adapter could make the application pretend payments succeeded. Here, **failing fast is safer than having a default**. Conversely, for a console teaching tool calculating shipping fees, a documented `"standard"` default makes sense.
 
-### 8.2. Không thể thay cả contract bằng một implementation bất tương thích
+### 8.2. Do not swap a contract for an incompatible implementation
 
-Một adapter mới có thể cùng implements interface nhưng khác ý nghĩa: phí âm dùng như mã lỗi, trả một đơn vị tiền khác hoặc ném lỗi không được hợp đồng mô tả. Khi đó việc wiring vẫn thành công về kiểu nhưng service có thể cho ra kết quả sai.
+A new adapter might implement the same interface yet change semantics: returning negative fees as error codes, using a different currency unit, or throwing undocumented exceptions. Wiring would type-check, yet the service would produce wrong results.
 
-Kiểm tra không chỉ **lắp được** mà còn **thay thế được về hành vi**. Đây là khía cạnh quan trọng của **Liskov Substitution Principle (LSP)** trong hệ thống DI.
+Verify not only **type compatibility** but also **behavioral substitutability**. This is a vital aspect of the **Liskov Substitution Principle (LSP)** in DI systems.
 
-## 9. So sánh lựa chọn thủ công và DI container
+## 9. Comparing manual selection and DI containers
 
-Trong Java thuần, composition root dùng các câu lệnh `if`, `switch` hoặc factory để chọn instance. Với DI container, quyết định tương tự có thể được biểu diễn bằng:
+In plain Java, the composition root uses `if`, `switch`, or factories to pick instances. With a DI container, the same decision may be expressed by:
 
-- Đăng ký một binding mặc định cho interface.
-- Gắn qualifier hoặc tên để phân biệt các implementation.
-- Chọn implementation theo môi trường, profile hoặc cấu hình được xác thực.
-- Đăng ký có điều kiện khi chưa có binding cụ thể, nếu framework hỗ trợ.
-- Cung cấp factory/provider để tạo implementation theo nhu cầu và vòng đời.
+- Registering a default binding for an interface.
+- Attaching qualifiers or names to distinguish implementations.
+- Choosing implementations by environment, profile, or validated configuration.
+- Conditionally registering a fallback binding only when no specific binding exists, if supported by the framework.
+- Providing a factory/provider to create implementations per demand and lifecycle.
 
-**Tùy framework** mà hành vi cụ thể khác nhau. Chẳng hạn, ở những phần của hệ sinh thái Spring, `@Primary` được sử dụng để **ưu tiên một ứng viên khi có nhiều bean phù hợp**, còn các annotation/configuration có điều kiện có thể quyết định bean được đăng ký hay không. Hai việc **không hoàn toàn giống nhau**: một cơ chế ưu tiên khi resolve không đồng nghĩa một cơ chế chỉ đăng ký default nếu chưa có implementation khác. Các quy tắc về profile, auto-configuration, bean name và thứ tự áp dụng cần đọc theo phiên bản/framework thực tế.
+Exact behavior **varies by framework**. For instance, in parts of the Spring ecosystem, `@Primary` **prefers one candidate when multiple matching beans exist**, while conditional annotations/configurations decide whether a bean is registered at all. These two mechanisms **are not identical**: preferring a candidate at resolution time differs from registering a default only if no other implementation exists. Rules for profiles, auto-configuration, bean names, and precedence must be checked for your framework and version.
 
-Để tránh hiểu lầm, đoạn sau chỉ là **mã giả khái niệm**, không phải API Java/Spring chính xác:
+To avoid misunderstanding, the following is **conceptual pseudocode**, not an exact Java/Spring API:
 
 ```text
 registerDefault(ShippingPolicy, StandardShippingPolicy)
@@ -524,53 +524,53 @@ if(config.shipping is unknown):
     failStartup()
 ```
 
-Không có container nào tự hiểu các dòng trên nếu chưa được chuyển thành cấu hình theo API thực. Nội dung cần giữ là **ý định chọn một implementation theo điều kiện và từ chối trường hợp mơ hồ/sai**, giống như với `compose(Settings)` trong Java thuần.
+No container understands those lines unless translated into its actual API configuration. What matters is preserving **the intent to choose one implementation conditionally and reject ambiguous or invalid cases**, just as `compose(Settings)` does in plain Java.
 
-### 9.1. Thay bean không tự làm sạch resource cũ
+### 9.1. Replacing a bean does not automatically clean up old resources
 
-Nếu default giữ client, thread, connection pool hoặc listener, lựa chọn replacement có thể kéo theo khác biệt về:
+If the default holds clients, threads, connection pools, or listeners, choosing a replacement can affect:
 
-- **Scope:** một singleton hay một instance theo request/task?
-- **Ownership:** ai tạo, ai đóng, ai chịu trách nhiệm cleanup nếu khởi động thất bại?
-- **Readiness:** việc tạo object thành công có đồng nghĩa backend sẵn sàng không?
-- **State:** đang chuyển triển khai khi đang xử lý request thì dữ liệu và các công việc đang chạy được giữ thế nào?
+- **Scope:** singleton or per-request/per-task instance?
+- **Ownership:** who creates, who closes, and who cleans up if startup fails?
+- **Readiness:** does successful object construction mean the backend is ready?
+- **State:** if swapping implementations while handling requests, how are in-flight data and tasks preserved?
 
-Trong ví dụ Java thuần, hai policy chỉ thực hiện phép tính nên không cần đóng tài nguyên. Với một `NotificationSender` thật, chọn adapter phù hợp chỉ là **một phần** của bootstrap: root còn cần điều phối activation, shutdown và lỗi.
+In the plain Java example, both policies only perform arithmetic and need no closing. With a real `NotificationSender`, choosing the right adapter is only **part** of bootstrap: the root must also coordinate activation, shutdown, and errors.
 
-### 9.2. Test override khác với production override
+### 9.2. Test overrides differ from production overrides
 
-Trong unit test, việc thay `ShippingPolicy` bằng `RecordingShippingPolicy` là bình thường để quan sát lời gọi. Nhưng production không nên tự bật test double vì một thiếu sót cấu hình. Tốt hơn là tách **wiring test**, **wiring local** và **wiring production** rõ ràng; kiểm thử rằng mỗi cấu hình triển khai chọn đúng adapter và từ chối lựa chọn không được phép.
+In unit tests, replacing `ShippingPolicy` with `RecordingShippingPolicy` is normal to observe calls. Production must never enable a test double due to missing configuration. Keep **test wiring**, **local wiring**, and **production wiring** clearly separated; test that each deployment configuration selects the right adapter and rejects disallowed options.
 
-## 10. Kiểm thử điều kiện chọn và hợp đồng
+## 10. Testing selection conditions and contracts
 
-Có hai vấn đề khác nhau cần kiểm thử:
+Two distinct concerns need testing:
 
-1. **Selection/wiring:** cấu hình nào dẫn tới instance nào?
-2. **Behavior/contract:** mỗi instance có đáp ứng quy tắc mà consumer dựa vào không?
+1. **Selection/wiring:** which configuration yields which instance?
+2. **Behavior/contract:** does each instance uphold the rules consumers rely on?
 
-Một ma trận kiểm thử tối thiểu cho ví dụ:
+A minimal test matrix for the example:
 
-| Đầu vào / hoàn cảnh | Kết quả mong đợi | Loại kiểm thử |
+| Input / condition | Expected result | Test type |
 | --- | --- | --- |
-| Không truyền option | Chọn `STANDARD`, tổng = 11.500 cent | Wiring/composition |
-| `--shipping=standard` | Chọn `STANDARD` | Wiring |
-| `--shipping=free` | Chọn `FREE`, tổng = 10.000 cent | Wiring/composition |
-| `--shipping=fre` | Báo `IllegalArgumentException`, không tự fallback | Validation |
-| Nhiều option không được hỗ trợ | Báo lỗi cú pháp | Validation |
-| Destination rỗng | Cả hai policy đều từ chối | Contract |
-| Destination hợp lệ | Cả hai policy trả kết quả không âm | Contract |
-| Test double fee = 250 | `CheckoutService` dùng đúng fee và destination | Unit test |
-| Fee policy vi phạm hợp đồng (trả âm) | Consumer phát hiện thay vì cộng phí âm | Defensive unit test |
-| Tổng vượt giới hạn `long` | `Math.addExact` báo lỗi | Boundary test |
+| No option passed | Selects `STANDARD`, total = 11,500 cents | Wiring/composition |
+| `--shipping=standard` | Selects `STANDARD` | Wiring |
+| `--shipping=free` | Selects `FREE`, total = 10,000 cents | Wiring/composition |
+| `--shipping=fre` | Throws `IllegalArgumentException`, no fallback | Validation |
+| Multiple unsupported options | Throws syntax error | Validation |
+| Blank destination | Both policies reject | Contract |
+| Valid destination | Both policies return non-negative values | Contract |
+| Test double fee = 250 | `CheckoutService` uses exact fee and destination | Unit test |
+| Policy violates contract (returns negative) | Consumer detects instead of adding negative fee | Defensive unit test |
+| Sum overflows `long` | `Math.addExact` throws error | Boundary test |
 
-**Không cần chạy cả hệ thống thật cho mọi unit test**. `CheckoutService` được tạo trực tiếp với fake; test lựa chọn có thể gọi riêng `Settings.fromArgs` và `compose`. Khi dùng container thực, bổ sung kiểm thử tích hợp startup/cấu hình vì annotation và quy tắc đăng ký có thể khác với wiring dự kiến.
+**You do not need to run the entire real system for every unit test**. `CheckoutService` is instantiated directly with a fake; selection tests can invoke `Settings.fromArgs` and `compose` separately. When using a real container, add startup/configuration integration tests because annotations and registration rules can behave differently from intended wiring.
 
-### 10.1. Contract test cho nhiều implementation
+### 10.1. Contract tests across multiple implementations
 
-Ví dụ kiểm tra rằng mọi chính sách đều từ chối destination rỗng:
+Example verifying that every policy rejects blank destinations:
 
 ```java
-// Dùng các lớp lồng bên trong Main.java ở mục 6.
+// Uses nested classes inside Main.java from Section 6.
 for (Main.ShippingPolicy policy : java.util.List.of(
         new Main.StandardShippingPolicy(1_500),
         new Main.FreeShippingPolicy())) {
@@ -578,82 +578,82 @@ for (Main.ShippingPolicy policy : java.util.List.of(
         policy.feeCents("  ");
         throw new AssertionError("policy accepted blank destination");
     } catch (IllegalArgumentException expected) {
-        // Đây là hành vi hợp đồng mong đợi.
+        // Expected contract behavior.
     }
 }
 ```
 
-Đoạn mã minh họa trên có một giới hạn quan trọng của cách viết kiểm tra exception thủ công: `AssertionError` **không** bị `catch (IllegalArgumentException)` bắt, nên nếu policy trả về bình thường thì phép thử thất bại. Trong dự án thật, nên dùng test framework phù hợp để thông báo lỗi rõ hơn.
+The illustration above highlights an important limitation of manual exception checks: `AssertionError` is **not** caught by `catch (IllegalArgumentException)`, so if the policy returns normally, the check fails. In real projects, use a proper test framework for clearer failure reporting.
 
-Nếu các adapter dùng network, database hoặc thời gian hệ thống, cần bổ sung kiểm thử tích hợp và kịch bản lỗi thực; việc một fake giữ hợp đồng không chứng minh các adapter thật hoạt động đúng.
+If adapters use networks, databases, or system clocks, add integration tests and real failure scenarios; a fake upholding a contract does not prove real adapters work properly.
 
-## 11. Những anti-pattern thường gặp
+## 11. Common anti-patterns
 
-| Cách làm | Rủi ro | Hướng khắc phục |
+| Practice | Risk | Fix |
 | --- | --- | --- |
-| Service đọc biến môi trường rồi tự `new` adapter | Coupling trực tiếp vào cấu hình và hạ tầng | Root đọc cấu hình, tạo instance, tiêm qua contract |
-| Unknown option tự rơi về default | Che lỗi cấu hình, chạy sai chính sách | Chỉ dùng default khi điều kiện hợp lệ; còn lại fail fast |
-| Default là no-op cho thao tác bắt buộc | Có thể âm thầm mất dữ liệu hoặc giao dịch | Không có default production nếu nghiệp vụ yêu cầu kết nối thực |
-| Có nhiều implementation nhưng chọn “cái đầu tiên” | Không xác định và khó tái lập | Điều kiện, qualifier hoặc khóa chọn tường minh |
-| Chọn theo request ngay ở bootstrap | Không có dữ liệu request hoặc phải giữ trạng thái dùng chung | Đưa quy tắc vào selector/strategy nghiệp vụ |
-| Mỗi lần dùng lại tạo client mới | Chi phí I/O cao, resource ownership không rõ | Tạo adapter theo scope phù hợp, quản lý lifecycle ở root/factory |
-| Replacement có kiểu đúng nhưng trả dữ liệu khác đơn vị | Vi phạm hợp đồng hành vi | Contract test và kiểm tra invariant |
-| Feature flag đổi mà object graph không đổi | Tin rằng runtime tự thay implementation | Xác định rõ startup selection hay dynamic routing |
-| Scoped dependency bị singleton giữ sau request | Captive dependency, state request rò rỉ | Factory/provider/param đúng thời điểm, scope hợp lệ |
-| Chỉ test từng implementation mà không test cấu hình | Sai wiring vẫn lọt production | Test các trường hợp default, override, invalid, ambiguous |
+| Service reads env vars and calls `new` on adapters | Direct coupling to config and infrastructure | Root reads config, creates instance, injects via contract |
+| Unknown option silently falls back to default | Masks config errors, runs wrong policy | Use default only on valid condition; fail fast otherwise |
+| Default is a no-op for a mandatory operation | Can silently lose data or transactions | No production default when business requires a real connection |
+| Multiple implementations exist and picks "the first one" | Non-deterministic and hard to reproduce | Use explicit conditions, qualifiers, or selection keys |
+| Per-request selection done at bootstrap | Lacks request data or forces shared mutable state | Move rules into a business selector/strategy |
+| Creating a new client on every use | High I/O cost, unclear resource ownership | Create adapters in proper scope; manage lifecycle at root/factory |
+| Replacement matches type but returns different units | Violates behavioral contract | Write contract tests and invariant checks |
+| Feature flag changes without changing object graph | Assuming runtime automatically swaps implementations | Clarify startup selection vs. dynamic routing |
+| Scoped dependency retained by a singleton after request | Captive dependency, leaked request state | Use factory/provider/params at the right time and valid scope |
+| Testing each implementation without testing config | Miswiring still reaches production | Test default, override, invalid, and ambiguous cases |
 
-## 12. Quy trình lựa chọn thành phần có kiểm soát
+## 12. Controlled component selection workflow
 
-Khi cần thêm một implementation mới vào hệ thống:
+When adding a new implementation to the system:
 
-1. **Định nghĩa nhu cầu của consumer.** Nó thực sự cần khả năng gì? Có nên giữ hợp đồng hiện tại hay tạo abstraction nhỏ hơn?
-2. **Ghi rõ contract.** Input/output, đơn vị dữ liệu, side effect, lỗi và phạm vi hợp lệ phải nhất quán giữa các implementation.
-3. **Quyết định có default hay không.** Default dùng cho môi trường nào, khi nào được phép áp dụng, và khi nào phải bắt buộc cấu hình?
-4. **Định nghĩa điều kiện thay thế.** Option, profile, rollout, capability hay dữ liệu nghiệp vụ? Điều kiện được đánh giá lúc startup hay trên mỗi request?
-5. **Tập trung selection vào nơi chịu trách nhiệm.** Root/configuration chọn cho toàn graph; chính sách nghiệp vụ chọn theo đơn hàng/yêu cầu.
-6. **Định nghĩa thứ tự ưu tiên.** Nếu nhiều implementation cùng đủ điều kiện, chỉ rõ cách phân giải hoặc phát hiện lỗi mơ hồ.
-7. **Kiểm tra vòng đời.** Ai tạo, chia sẻ, start và close implementation? Có state theo request hoặc tài nguyên có thể bị giữ quá lâu không?
-8. **Kiểm thử wiring và contract.** Kiểm tra default, override, typo, thiếu cấu hình, vi phạm hợp đồng và kịch bản lỗi.
-9. **Bảo đảm vận hành quan sát được.** Ghi nhận mode/implementation đã chọn theo cách không rò secret; không âm thầm đổi chính sách khi lỗi.
-10. **Dự kiến thay đổi về sau.** Một implementation mới có cần sửa consumer hay chỉ thêm binding/cấu hình? Nếu phải sửa consumer ở nhiều nơi, xem lại ranh giới abstraction.
+1. **Define consumer needs.** What capability does it genuinely require? Should you keep the current contract or create a narrower abstraction?
+2. **Document the contract.** Inputs/outputs, units, side effects, errors, and valid ranges must align across implementations.
+3. **Decide whether a default exists.** Which environments use it, when does it apply, and when must config be required?
+4. **Define replacement conditions.** Option, profile, rollout, capability, or business data? Evaluated at startup or per request?
+5. **Centralize selection where responsibility belongs.** Root/configuration picks for the whole graph; business policy picks per order/request.
+6. **Define precedence.** If multiple implementations qualify, specify tie-breaking or ambiguity failure.
+7. **Check lifecycles.** Who creates, shares, starts, and closes the implementation? Is there request state or resources that could outlive their scope?
+8. **Test wiring and contracts.** Test default, override, typos, missing config, contract violations, and failure scenarios.
+9. **Ensure operational observability.** Log the selected mode/implementation without leaking secrets; never silently change policies on failure.
+10. **Anticipate future changes.** Does a new implementation require editing consumers or only adding a binding/config? If many consumers need edits, revisit abstraction boundaries.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-**Tình huống A.** Một ứng dụng production cần `PaymentGateway` thật. Cấu hình thiếu provider nên root dùng `FakePaymentGateway` mặc định và trả về giao dịch “thành công”. Có nên giữ default này không?
+**Scenario A.** A production application needs a real `PaymentGateway`. Configuration omits the provider, so the root defaults to `FakePaymentGateway` and returns "successful" transactions. Should this default remain?
 
-**Gợi ý:** Không. Default fake không phù hợp với thao tác thanh toán thật. Cần từ chối khởi động khi thiếu cấu hình bắt buộc và có kiểm thử tránh triển khai test adapter sang production.
+**Hint:** No. A fake default is unacceptable for real payments. Refuse startup when mandatory configuration is missing, and add checks preventing test adapters from deploying to production.
 
-**Tình huống B.** `CheckoutService` chỉ nhận `ShippingPolicy`. Root chọn `StandardShippingPolicy` khi không có option và `FreeShippingPolicy` khi có `--shipping=free`. Service không biết tên hai lớp. Đây có phải DI không?
+**Scenario B.** `CheckoutService` accepts only `ShippingPolicy`. The root picks `StandardShippingPolicy` when no option is given and `FreeShippingPolicy` when `--shipping=free` is passed. The service knows neither class name. Is this DI?
 
-**Gợi ý:** Có. Root chọn dependency cụ thể rồi tiêm vào service qua constructor; đây là DI thủ công. Khác biệt chính sách được xử lý ở ranh giới selection.
+**Hint:** Yes. The root chooses the concrete dependency and injects it via constructor; this is manual DI. Policy differences are resolved at the selection boundary.
 
-**Tình huống C.** Cấu hình `shipping=fre` bị nhập sai, ứng dụng tự quay về standard. Tại sao hành vi này nguy hiểm hơn báo lỗi?
+**Scenario C.** `shipping=fre` is mistyped, and the app silently reverts to standard. Why is this more dangerous than throwing an error?
 
-**Gợi ý:** Vì typo có thể làm phần mềm chạy một chính sách không được yêu cầu mà người vận hành không nhận ra. Cần phân biệt **không chỉ định** với **chỉ định không hợp lệ**.
+**Hint:** Because a typo can cause software to run an unintended policy without operators noticing. Distinguish **unspecified** from **invalidly specified**.
 
-**Tình huống D.** Hai triển khai `RateProvider` cùng implement một interface, nhưng một lớp trả số cent, lớp kia trả số đồng với cùng kiểu `long`. Có thể dùng chúng thay nhau không?
+**Scenario D.** Two `RateProvider` implementations implement the same interface, but one returns cents while the other returns dollars using the same `long` type. Can they be swapped freely?
 
-**Gợi ý:** Không. Chúng không giữ cùng ngữ nghĩa hợp đồng, dù biên dịch được. Cần thống nhất đơn vị hoặc chuyển đổi trong adapter rồi kiểm thử contract.
+**Hint:** No. They do not preserve contract semantics despite compiling. Standardize units or convert inside an adapter, then verify with contract tests.
 
-**Tình huống E.** Mỗi request cần chọn chính sách giảm phí dựa trên trạng thái khách hàng. Nhóm định dùng `System.getenv("CUSTOMER_TIER")` trong root để chọn một instance cho toàn bộ ứng dụng. Điều gì chưa đúng?
+**Scenario E.** Each request must pick a discount policy based on customer tier. The team plans to read `System.getenv("CUSTOMER_TIER")` in the root to pick one instance for the whole app. What is wrong?
 
-**Gợi ý:** Đây là quyết định dựa vào **dữ liệu của từng request**, không phải một cấu hình duy nhất khi startup. Nên dùng selector/chính sách nghiệp vụ được tiêm các strategy cần thiết.
+**Hint:** This decision depends on **per-request data**, not a single startup setting. Use a selector/business policy injected with the needed strategies.
 
-**Tình huống F.** Một container có hai bean cùng hiện thực `ReceiptSender`. Nhóm cho rằng “bean nào được scan trước sẽ được tiêm”. Cần làm gì?
+**Scenario F.** A container holds two beans implementing `ReceiptSender`. The team assumes "whichever bean is scanned first will be injected." What should be done?
 
-**Gợi ý:** Phải làm rõ quy tắc lựa chọn theo framework: qualifier, tên, ưu tiên hoặc điều kiện đăng ký phù hợp. Khi cấu hình mơ hồ, nên báo lỗi thay vì dựa vào thứ tự không được bảo đảm.
+**Hint:** Clarify selection rules per framework: qualifiers, names, priority, or conditional registrations. When configuration is ambiguous, fail rather than relying on unspecified scan order.
 
-**Tình huống G.** Default dùng shared client sống cùng ứng dụng, replacement dùng session chỉ hợp lệ trong một request. Có thể thay bằng cách giữ session mới trong singleton `NotificationService` không?
+**Scenario G.** The default uses a shared app-scoped client, while the replacement uses a per-request session. Can you swap by holding the new session inside a singleton `NotificationService`?
 
-**Gợi ý:** Không chỉ đổi implementation rồi giữ nguyên giả định lifetime. Cần thay đổi cách cung cấp dependency theo scope, dùng factory/provider hoặc tổ chức phần graph ngắn hạn cho mỗi request và bảo đảm cleanup.
+**Hint:** You cannot swap implementations while keeping incompatible lifetime assumptions. Change how the dependency is supplied per scope, using a factory/provider or structuring short-lived graph parts per request with guaranteed cleanup.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- **Triển khai mặc định** là một lựa chọn được cho phép khi điều kiện không yêu cầu thay thế; nó không phải cơ chế tự xử lý mọi lỗi.
-- **Triển khai thay thế** phải giữ cùng hợp đồng và được chọn theo điều kiện tường minh, có thể kiểm tra.
-- **Composition root** chịu trách nhiệm lựa chọn dependency cho object graph; **consumer chỉ sử dụng hợp đồng**, không tự đọc cấu hình hoặc khởi tạo adapter.
-- **Thiếu cấu hình bắt buộc hoặc cấu hình không hợp lệ phải được phát hiện sớm.** Một default không phù hợp có thể nguy hiểm hơn startup thất bại.
-- **Lựa chọn lúc khởi động và lựa chọn theo từng request là hai bài toán khác nhau**; phần thứ hai thường thuộc chính sách nghiệp vụ.
-- **DI container chỉ tự động hóa việc chọn và lắp ghép** theo cấu hình; phải hiểu thứ tự ưu tiên, điều kiện, scope, lifecycle và hành vi hợp đồng.
+- **A default implementation** is a permitted choice when conditions do not call for replacement; it is not a catch-all error handler.
+- **A replacement implementation** must uphold the same contract and be chosen under explicit, testable conditions.
+- **The composition root** selects dependencies for the object graph; **consumers only use contracts**, without reading config or instantiating adapters.
+- **Missing required configuration or invalid configuration must fail early.** An inappropriate default can be more dangerous than a failed startup.
+- **Startup selection and per-request selection are two different problems**; the latter usually belongs to business policy.
+- **DI containers only automate selection and wiring** per configuration; you still must understand precedence, conditions, scope, lifecycle, and contract behavior.
 
-Khi định nghĩa một default, hãy hỏi: **“Tại sao nó là lựa chọn an toàn khi không có override, điều kiện nào thực sự cho phép thay thế, và điều gì phải xảy ra nếu cấu hình không hợp lệ?”** Trả lời rõ ba câu hỏi ấy giúp hệ thống linh hoạt mà không đánh đổi tính đúng đắn để lấy sự tiện lợi.
+When defining a default, ask: **"Why is this a safe choice when no override is present, which conditions legitimately allow replacement, and what must happen if configuration is invalid?"** Answering these three questions keeps the system flexible without trading correctness for convenience.

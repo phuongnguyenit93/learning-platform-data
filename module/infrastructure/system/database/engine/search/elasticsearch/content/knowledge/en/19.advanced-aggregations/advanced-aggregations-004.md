@@ -1,69 +1,69 @@
-# Bucket Script, Bucket Selector và Bucket Sort trong Elasticsearch
+# Bucket Script, Bucket Selector, and Bucket Sort in Elasticsearch
 
-Một báo cáo doanh thu thường cần nhiều bước xử lý trên từng nhóm dữ liệu: cộng doanh thu, cộng chi phí, tính lợi nhuận, loại các nhóm không đạt ngưỡng và sắp xếp các nhóm còn lại theo lợi nhuận. Nếu đưa toàn bộ phép tính về ứng dụng, client phải tải nhiều bucket rồi tự tính, lọc và sắp xếp. Elasticsearch cung cấp **pipeline aggregations** để thực hiện các bước này trên kết quả của những aggregation khác.
+A revenue report often requires multiple processing steps for each data group: summing revenue, summing cost, computing profit, filtering out groups below a threshold, and sorting the remaining groups by profit. Offloading all calculations to the application forces the client to download many buckets and compute, filter, and sort them itself. Elasticsearch provides **pipeline aggregations** to perform these steps on the results of other aggregations.
 
-Ba pipeline aggregation quan trọng trong bài này là:
+The three key pipeline aggregations in this lesson are:
 
-- **Bucket Script:** tính một metric mới cho từng bucket từ các metric anh em.
-- **Bucket Selector:** giữ hoặc loại bucket dựa trên kết quả một script Boolean.
-- **Bucket Sort:** sắp xếp, bỏ qua một số bucket đầu và giới hạn số bucket được trả về.
+- **Bucket Script:** computes a new metric per bucket from sibling metrics.
+- **Bucket Selector:** keeps or removes buckets based on the result of a Boolean script.
+- **Bucket Sort:** sorts, skips a leading number of buckets, and limits the number of returned buckets.
 
-Chúng làm việc trên kết quả aggregation. Chúng không thay thế query/filter để giảm document đầu vào và không thay đổi danh sách search hits.
+They operate on aggregation results. They do not replace queries/filters for reducing input documents, and they do not modify the search hits list.
 
-Bài học thuộc chương **Aggregation nâng cao** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào cách kết hợp ba pipeline aggregation để tạo báo cáo có metric tính toán, điều kiện lọc bucket và thứ tự kết quả.
+This lesson belongs to the **Advanced Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analytics—from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside shard management, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This content focuses on combining the three pipeline aggregations to build reports with computed metrics, bucket filter conditions, and result ordering.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt metric aggregation, bucket aggregation và pipeline aggregation.
-2. Giải thích vì sao pipeline aggregation xử lý kết quả aggregation đã được tạo.
-3. Dùng buckets_path để tham chiếu metric trong bucket hiện tại.
-4. Viết Bucket Script để tính lợi nhuận, tỷ lệ hoặc metric dẫn xuất.
-5. Viết Bucket Selector để giữ bucket theo điều kiện.
-6. Dùng Bucket Sort để sắp xếp và giới hạn bucket.
-7. Phân biệt việc lọc bucket với việc lọc document trong query context.
-8. Hiểu ảnh hưởng của gap_policy, format, from, size và sort path.
-9. Nhận biết giới hạn của Bucket Sort khi parent là Terms aggregation.
-10. Thiết kế và kiểm thử một báo cáo tổng hợp nhiều bước trên dữ liệu thực tế.
+1. Distinguish metric aggregations, bucket aggregations, and pipeline aggregations.
+2. Explain why pipeline aggregations process already-computed aggregation results.
+3. Use `buckets_path` to reference metrics within the current bucket.
+4. Write a Bucket Script to compute profit, ratios, or derived metrics.
+5. Write a Bucket Selector to retain buckets matching a condition.
+6. Use Bucket Sort to order and limit buckets.
+7. Distinguish filtering buckets from filtering documents in query context.
+8. Understand the effects of `gap_policy`, `format`, `from`, `size`, and sort paths.
+9. Recognize the limitations of Bucket Sort when the parent is a Terms aggregation.
+10. Design and test a multi-step summary report on realistic data.
 
-## 2. Nhìn lại ba loại aggregation
+## 2. Reviewing the three aggregation types
 
-Elasticsearch có nhiều aggregation, có thể chia theo vai trò:
+Elasticsearch has many aggregations, which can be grouped by role:
 
-| Loại | Vai trò | Ví dụ |
+| Type | Role | Examples |
 |---|---|---|
-| Bucket aggregation | Chia document thành các nhóm | terms, date_histogram, range, filter |
-| Metric aggregation | Tính số liệu trên document trong một phạm vi | sum, avg, min, max, value_count |
-| Pipeline aggregation | Tính toán hoặc xử lý kết quả của aggregation khác | bucket_script, bucket_selector, bucket_sort |
+| Bucket aggregation | Splits documents into groups | `terms`, `date_histogram`, `range`, `filter` |
+| Metric aggregation | Computes values over documents in a scope | `sum`, `avg`, `min`, `max`, `value_count` |
+| Pipeline aggregation | Computes or processes results of other aggregations | `bucket_script`, `bucket_selector`, `bucket_sort` |
 
-Ví dụ báo cáo theo danh mục:
+Example category report:
 
-1. terms tạo bucket cho từng category.
-2. sum tính tổng revenue và cost trong mỗi category.
-3. bucket_script tính profit và profit margin từ hai tổng đó.
-4. bucket_selector loại category không đạt ngưỡng lợi nhuận.
-5. bucket_sort sắp xếp category theo profit và chỉ trả một số bucket đầu.
+1. `terms` creates buckets for each category.
+2. `sum` calculates total revenue and cost in each category.
+3. `bucket_script` calculates profit and profit margin from those two totals.
+4. `bucket_selector` excludes categories that do not meet the profit threshold.
+5. `bucket_sort` sorts categories by profit and returns only the top buckets.
 
-### 2.1. Pipeline aggregation không chạy trực tiếp trên từng document
+### 2.1. Pipeline aggregations do not run directly on individual documents
 
-Pipeline aggregation nhận đầu vào là kết quả của aggregation khác. Trong ví dụ trên, Bucket Script không duyệt từng order để tự cộng doanh thu; các sum aggregation đã tính tổng trong mỗi bucket. Script chỉ dùng các kết quả đó để tạo metric mới.
+A pipeline aggregation takes the output of other aggregations as its input. In the example above, Bucket Script does not iterate over individual orders to sum revenue itself; the `sum` aggregations have already computed the totals in each bucket. The script simply uses those results to produce a new metric.
 
 ```mermaid
 flowchart TD
-    A["Search query / filter"] --> B["Bucket aggregation: terms theo category"]
+    A["Search query / filter"] --> B["Bucket aggregation: terms by category"]
     B --> C["Metric aggregation: sum revenue, sum cost"]
     C --> D["Bucket Script: profit, margin"]
-    D --> E["Bucket Selector: giữ bucket đạt ngưỡng"]
-    E --> F["Bucket Sort: sort và giới hạn bucket"]
+    D --> E["Bucket Selector: keep buckets meeting threshold"]
+    E --> F["Bucket Sort: sort and limit buckets"]
     F --> G["Aggregation response"]
 ```
 
-Sơ đồ thể hiện luồng xử lý logic. Các pipeline aggregation chỉ làm việc trên cây kết quả aggregation; chúng không sửa dữ liệu đã index.
+The diagram illustrates the logical processing flow. Pipeline aggregations only operate on the aggregation result tree; they do not modify indexed data.
 
-## 3. Chuẩn bị dữ liệu thực hành
+## 3. Preparing practice data
 
-Ta tạo index sales_pipeline_demo để tính doanh thu, chi phí, lợi nhuận và biên lợi nhuận theo category. Các lệnh dùng Kibana Dev Tools hoặc Elasticsearch Console trên cluster dev/test.
+We create the `sales_pipeline_demo` index to compute revenue, cost, profit, and profit margin by category. The commands use Kibana Dev Tools or Elasticsearch Console on a dev/test cluster.
 
 ### 3.1. Mapping
 
@@ -85,9 +85,9 @@ PUT /sales_pipeline_demo
 }
 ```
 
-Doanh thu và chi phí dùng kiểu số để có thể cộng và tính toán. Với tiền tệ thực tế, cần chọn quy ước lưu trữ phù hợp; nhiều hệ thống lưu đơn vị nhỏ nhất bằng integer/long để tránh sai số floating point.
+Revenue and cost use numeric types so they can be summed and computed. For real currency data, choose an appropriate storage convention; many systems store the smallest currency unit as integer/long to avoid floating-point rounding errors.
 
-### 3.2. Index document mẫu
+### 3.2. Index sample documents
 
 ```http
 PUT /sales_pipeline_demo/_doc/o-001
@@ -189,11 +189,11 @@ PUT /sales_pipeline_demo/_doc/o-008
 POST /sales_pipeline_demo/_refresh
 ```
 
-Document o-008 có trạng thái cancelled để minh họa query filter. Các phép tính báo cáo sẽ chỉ tính đơn hàng paid.
+Document `o-008` has status `cancelled` to demonstrate query filtering. Report calculations will only include `paid` orders.
 
-### 3.3. Kết quả kỳ vọng trước khi dùng pipeline
+### 3.3. Expected results before applying pipelines
 
-Với các đơn hàng paid:
+For paid orders:
 
 | Category | Revenue | Cost | Profit | Margin |
 |---|---:|---:|---:|---:|
@@ -203,20 +203,20 @@ Với các đơn hàng paid:
 | accessories | 1.000.000 | 600.000 | 400.000 | 40,00% |
 | wearables | 10.000.000 | 9.500.000 | 500.000 | 5,00% |
 
-Margin được tính bằng:
+Margin is calculated as:
 
 \[
 ProfitMargin(\%) =
 \frac{Revenue - Cost}{Revenue} \times 100
 \]
 
-Ta sẽ dùng các số liệu này để kiểm tra Bucket Script, Bucket Selector và Bucket Sort.
+We will use these figures to verify Bucket Script, Bucket Selector, and Bucket Sort.
 
-## 4. buckets_path: cách pipeline đọc metric
+## 4. buckets_path: how pipelines read metrics
 
-Pipeline aggregation cần biết metric đầu vào nằm ở đâu. Tham số buckets_path ánh xạ một tên biến trong script với đường dẫn aggregation.
+A pipeline aggregation needs to know where its input metrics live. The `buckets_path` parameter maps a variable name in the script to an aggregation path.
 
-Ví dụ:
+Example:
 
 ```json
 "buckets_path": {
@@ -225,34 +225,34 @@ Ví dụ:
 }
 ```
 
-Script có thể đọc hai giá trị thông qua params.revenue và params.cost.
+The script can read both values via `params.revenue` and `params.cost`.
 
-Một số quy tắc:
+Some rules:
 
-- Đường dẫn metric thường tham chiếu tên aggregation con trong bucket hiện tại.
-- Với bucket aggregation lồng nhau, dùng dấu > để đi qua các cấp bucket.
-- Với multi-value metric aggregation, có thể cần chỉ rõ phần metric như stats.avg.
-- _count là đường dẫn đặc biệt để tham chiếu doc_count của bucket trong các pipeline aggregation hỗ trợ.
-- Metric đầu vào phải có giá trị số phù hợp với phép tính.
+- Metric paths typically reference a child aggregation name inside the current bucket.
+- For nested bucket aggregations, use `>` to traverse bucket levels.
+- For multi-value metric aggregations, you may need to specify the sub-metric, such as `stats.avg`.
+- `_count` is a special path referencing the bucket's `doc_count` in pipeline aggregations that support it.
+- Input metrics must have numeric values compatible with the calculation.
 
-Ví dụ đường dẫn:
+Path examples:
 
-| Đường dẫn | Ý nghĩa |
+| Path | Meaning |
 |---|---|
-| total_revenue | Metric con tên total_revenue trong bucket hiện tại |
-| sales_stats.avg | Giá trị avg của multi-value metric sales_stats |
-| by_region>total_revenue | Đi qua bucket aggregation by_region để tới metric con |
-| _count | Số document trong bucket, với pipeline hỗ trợ path này |
+| `total_revenue` | Child metric named `total_revenue` in the current bucket |
+| `sales_stats.avg` | The `avg` value of the multi-value metric `sales_stats` |
+| `by_region>total_revenue` | Traverse through the `by_region` bucket aggregation to a child metric |
+| `_count` | Number of documents in the bucket, for pipelines supporting this path |
 
-Đường dẫn phải phù hợp với cấu trúc aggregation thực tế. Nếu tên metric sai hoặc metric không tồn tại ở scope đó, Elasticsearch có thể báo lỗi khi parse hoặc chạy aggregation.
+The path must match the actual aggregation structure. If a metric name is wrong or does not exist in that scope, Elasticsearch will report an error when parsing or executing the aggregation.
 
-## 5. Bucket Script: tính metric mới cho từng bucket
+## 5. Bucket Script: computing a new metric per bucket
 
-Bucket Script là parent pipeline aggregation. Nó chạy script cho từng bucket của parent multi-bucket aggregation và tạo ra một metric số mới từ các metric đã có.
+Bucket Script is a parent pipeline aggregation. It runs a script for each bucket of its parent multi-bucket aggregation and creates a new numeric metric from existing metrics.
 
-### 5.1. Ví dụ tính profit
+### 5.1. Example: computing profit
 
-Ta nhóm order theo category, tính tổng revenue và cost, sau đó lấy hiệu:
+We group orders by category, compute total revenue and cost, and then take the difference:
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -295,13 +295,13 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-Trong mỗi bucket:
+In each bucket:
 
-1. total_revenue tính tổng doanh thu.
-2. total_cost tính tổng chi phí.
-3. profit lấy hai giá trị đó và tính hiệu.
+1. `total_revenue` calculates total revenue.
+2. `total_cost` calculates total cost.
+3. `profit` takes both values and computes the difference.
 
-Một phần response minh họa:
+Sample response excerpt:
 
 ```json
 {
@@ -319,11 +319,11 @@ Một phần response minh họa:
 }
 ```
 
-Bucket Script không cộng trực tiếp các document và không tạo bucket mới. Nó chỉ tạo một metric dẫn xuất cho bucket hiện tại.
+Bucket Script does not sum documents directly and does not create new buckets. It only produces a derived metric for the current bucket.
 
-### 5.2. Tính profit margin
+### 5.2. Computing profit margin
 
-Có thể tham chiếu metric profit vừa tạo để tính tỷ lệ:
+You can reference the newly created `profit` metric to compute a ratio:
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -376,13 +376,13 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-format định dạng chuỗi hiển thị bổ sung value_as_string; giá trị số value vẫn được giữ để các bước xử lý tiếp theo sử dụng. Kiểm tra response thực tế khi cần hiển thị số thập phân hoặc đơn vị tiền tệ.
+`format` produces an additional `value_as_string` display string; the numeric `value` is preserved for subsequent processing steps. Check the actual response when formatting decimals or currency units.
 
-Điều kiện params.revenue > 0 ngăn phép chia cho 0. Nếu nghiệp vụ có cách xử lý riêng cho category không có doanh thu, hãy chọn giá trị trả về phù hợp thay vì mặc định 0 một cách máy móc.
+The `params.revenue > 0` guard prevents division by zero. If business logic specifies special handling for categories with zero revenue, return an appropriate value rather than mechanically defaulting to 0.
 
-### 5.3. Dùng _count để tính trung bình trên mỗi document
+### 5.3. Using _count to compute average per document
 
-Bucket Script cũng có thể kết hợp metric với số document trong bucket:
+Bucket Script can also combine metrics with the bucket's document count:
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -420,18 +420,18 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-Trong bucket headphones, doc_count bằng 2 và total_revenue bằng 7.000.000, nên doanh thu trung bình mỗi order là 3.500.000.
+In the `headphones` bucket, `doc_count` is 2 and `total_revenue` is 7,000,000, so the average revenue per order is 3,500,000.
 
-### 5.4. gap_policy và metric bị thiếu
+### 5.4. gap_policy and missing metrics
 
-Pipeline aggregation có thể gặp bucket không có giá trị đầu vào hợp lệ. gap_policy quy định cách xử lý gap:
+Pipeline aggregations may encounter buckets without valid input values. `gap_policy` specifies how gaps are handled:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| skip | Bỏ qua bucket có giá trị đầu vào bị thiếu |
-| insert_zeros | Thay giá trị bị thiếu bằng 0 |
+| `skip` | Skip buckets with missing input values |
+| `insert_zeros` | Replace missing values with 0 |
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -446,15 +446,15 @@ Ví dụ:
 }
 ```
 
-Chọn insert_zeros chỉ khi số 0 thực sự có ý nghĩa nghiệp vụ. Nếu một metric bị thiếu do dữ liệu không đầy đủ, biến nó thành 0 có thể làm báo cáo sai.
+Choose `insert_zeros` only when 0 is genuinely meaningful in the business domain. If a metric is missing due to incomplete data, turning it into 0 can distort the report.
 
-## 6. Bucket Selector: lọc bucket bằng script
+## 6. Bucket Selector: filtering buckets with a script
 
-Bucket Selector là parent pipeline aggregation dùng script trả về Boolean. Bucket có script trả true được giữ lại; bucket trả false bị loại khỏi kết quả aggregation.
+Bucket Selector is a parent pipeline aggregation that executes a script returning a Boolean. Buckets where the script returns `true` are kept; buckets where it returns `false` are removed from the aggregation result.
 
-### 6.1. Chỉ giữ category có profit tối thiểu
+### 6.1. Keeping only categories with minimum profit
 
-Giả sử báo cáo chỉ cần category có lợi nhuận ít nhất 500.000 VND:
+Suppose the report only needs categories with at least 500,000 VND in profit:
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -505,17 +505,17 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-Trong dữ liệu lab:
+In the lab data:
 
-- headphones có profit 2.200.000: giữ lại.
-- earbuds có profit 1.400.000: giữ lại.
-- speakers có profit 300.000: loại.
-- accessories có profit 400.000: loại.
-- wearables có profit 500.000: giữ lại vì đạt ngưỡng.
+- `headphones` has profit 2,200,000: kept.
+- `earbuds` has profit 1,400,000: kept.
+- `speakers` has profit 300,000: excluded.
+- `accessories` has profit 400,000: excluded.
+- `wearables` has profit 500,000: kept because it meets the threshold.
 
-### 6.2. Kết hợp nhiều điều kiện
+### 6.2. Combining multiple conditions
 
-Có thể lọc theo profit và margin cùng lúc:
+You can filter by both profit and margin at the same time:
 
 ```json
 {
@@ -529,42 +529,42 @@ Có thể lọc theo profit và margin cùng lúc:
 }
 ```
 
-Với điều kiện này:
+With this condition:
 
-- headphones: profit 2.200.000 và margin khoảng 31,43% → giữ.
-- earbuds: profit 1.400.000 và margin khoảng 23,33% → giữ.
-- speakers: profit dưới 500.000 và margin dưới 15% → loại.
-- accessories: profit dưới 500.000 dù margin cao → loại.
-- wearables: profit đạt 500.000 nhưng margin dưới 15% → loại.
+- `headphones`: profit 2,200,000 and margin ~31.43% → kept.
+- `earbuds`: profit 1,400,000 and margin ~23.33% → kept.
+- `speakers`: profit below 500,000 and margin below 15% → excluded.
+- `accessories`: profit below 500,000 despite high margin → excluded.
+- `wearables`: profit meets 500,000 but margin below 15% → excluded.
 
-Kết quả cuối cùng chỉ còn headphones và earbuds.
+The final result leaves only `headphones` and `earbuds`.
 
-### 6.3. Bucket Selector không giảm công việc aggregation phía trước
+### 6.3. Bucket Selector does not reduce upstream aggregation work
 
-Đây là điểm rất quan trọng về hiệu năng:
+This is a very important performance point:
 
-- Elasticsearch vẫn phải chạy parent bucket aggregation.
-- Các metric aggregation như sum vẫn phải tính cho các bucket.
-- Bucket Script cần được thực hiện để tạo metric đầu vào.
-- Bucket Selector chỉ loại bucket khỏi kết quả sau khi các giá trị cần thiết đã được tính.
+- Elasticsearch still has to run the parent bucket aggregation.
+- Metric aggregations such as `sum` still have to be computed for all buckets.
+- Bucket Script must execute to produce the input metrics.
+- Bucket Selector only removes buckets from the result after all required values have been computed.
 
-Vì vậy, Bucket Selector **không tương đương query filter** và không phải cách giảm số document được xử lý. Nếu muốn giảm document đầu vào, hãy đặt điều kiện trong query hoặc filter aggregation. Dùng Bucket Selector khi điều kiện phụ thuộc vào kết quả metric của bucket.
+Therefore, Bucket Selector is **not equivalent to a query filter** and is not a way to reduce the number of documents processed. If you want to reduce input documents, put the condition in the `query` or a `filter` aggregation. Use Bucket Selector when the condition depends on the bucket's computed metric results.
 
-### 6.4. Bucket Selector không lọc search hits
+### 6.4. Bucket Selector does not filter search hits
 
-Bucket Selector chỉ ảnh hưởng bucket trong cây aggregation. Nó không xóa document khỏi index, không thay đổi kết quả query và không loại hit khỏi hits.hits. Nếu request có size lớn hơn 0, hits vẫn phản ánh query ban đầu, trong khi aggregation response có thể chỉ còn một số bucket.
+Bucket Selector only affects buckets in the aggregation tree. It does not delete documents from the index, change query results, or remove hits from `hits.hits`. If the request has `size` greater than 0, `hits` still reflects the original query, while the aggregation response may contain only a subset of buckets.
 
 ### 6.5. gap_policy
 
-Bucket Selector cũng hỗ trợ gap_policy. Với skip, bucket có đầu vào bị thiếu sẽ không được script đánh giá theo cách thông thường; với insert_zeros, giá trị thiếu được thay bằng 0. Cần chọn theo semantics của báo cáo và kiểm thử trường hợp metric không có dữ liệu.
+Bucket Selector also supports `gap_policy`. With `skip`, buckets with missing inputs are not evaluated by the script in the normal way; with `insert_zeros`, missing values are replaced with 0. Choose according to report semantics and test cases where metrics have no data.
 
-## 7. Bucket Sort: sắp xếp và giới hạn bucket
+## 7. Bucket Sort: sorting and limiting buckets
 
-Bucket Sort là parent pipeline aggregation dùng để sắp xếp các bucket của parent multi-bucket aggregation, sau đó có thể bỏ qua một số bucket đầu và giới hạn số bucket trả về.
+Bucket Sort is a parent pipeline aggregation used to sort the buckets of its parent multi-bucket aggregation, and optionally skip a number of leading buckets and limit the number of returned buckets.
 
-### 7.1. Sắp xếp theo metric
+### 7.1. Sorting by a metric
 
-Ví dụ sắp xếp category theo profit giảm dần:
+Example sorting categories by profit descending:
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -623,11 +623,11 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-Bucket Sort sắp xếp theo profit giảm dần. Nếu hai bucket có cùng profit, _key tăng dần được dùng làm tiêu chí phụ để thứ tự ổn định hơn.
+Bucket Sort orders by `profit` descending. If two buckets have the same profit, `_key` ascending is used as a tie-breaker for more deterministic ordering.
 
-### 7.2. Dùng from và size
+### 7.2. Using from and size
 
-Bucket Sort có thể lấy một lát cắt của danh sách bucket:
+Bucket Sort can take a slice of the bucket list:
 
 ```json
 {
@@ -645,23 +645,23 @@ Bucket Sort có thể lấy một lát cắt của danh sách bucket:
 }
 ```
 
-- from: 0: bắt đầu từ bucket đầu tiên.
-- size: 2: chỉ giữ tối đa hai bucket sau khi sắp xếp.
-- from: 2, size: 2: bỏ hai bucket đầu và lấy hai bucket tiếp theo trong tập bucket hiện có.
+- `from: 0`: start from the first bucket.
+- `size: 2`: keep at most two buckets after sorting.
+- `from: 2, size: 2`: skip the first two buckets and take the next two from the existing set of buckets.
 
-from và size ở đây điều khiển bucket trong aggregation response; chúng không phải from/size của search hits.
+`from` and `size` here control buckets in the aggregation response; they are not the `from`/`size` of search hits.
 
-### 7.3. Sắp xếp theo key hoặc document count
+### 7.3. Sorting by key or document count
 
-Bucket Sort hỗ trợ các tiêu chí đặc biệt:
+Bucket Sort supports special sort criteria:
 
-| Sort path | Ý nghĩa |
+| Sort path | Meaning |
 |---|---|
-| _key | Khóa bucket, ví dụ tên category |
-| _count | Số document trong bucket |
-| Tên metric con | Giá trị metric aggregation hoặc pipeline metric trong bucket |
+| `_key` | Bucket key, e.g., category name |
+| `_count` | Number of documents in the bucket |
+| Child metric name | Value of a metric aggregation or pipeline metric in the bucket |
 
-Ví dụ sort theo document count giảm dần:
+Example sorting by document count descending:
 
 ```json
 {
@@ -678,18 +678,18 @@ Ví dụ sort theo document count giảm dần:
 }
 ```
 
-Sort theo _count trả bucket có nhiều document nhất trong tập bucket mà parent đã cung cấp. Nếu cần xếp theo doanh thu, lợi nhuận hoặc tỷ lệ đã tính, hãy dùng path tới metric tương ứng.
+Sorting by `_count` returns the buckets with the most documents among those provided by the parent. If you need to rank by revenue, profit, or a computed ratio, use the path to that metric.
 
-## 8. Kết hợp cả ba pipeline aggregation
+## 8. Combining all three pipeline aggregations
 
-Báo cáo cuối cùng cần:
+The final report needs to:
 
-1. Chỉ tính đơn hàng đã thanh toán.
-2. Gom theo category.
-3. Tính tổng revenue và cost.
-4. Tính profit và margin.
-5. Giữ category có profit ít nhất 500.000 VND và margin ít nhất 15%.
-6. Sắp xếp profit giảm dần và chỉ lấy hai category đầu.
+1. Include only paid orders.
+2. Group by category.
+3. Compute total revenue and cost.
+4. Compute profit and margin.
+5. Keep categories with profit of at least 500,000 VND and margin of at least 15%.
+6. Sort by profit descending and take only the top two categories.
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -769,31 +769,31 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-Kết quả kỳ vọng theo dữ liệu lab:
+Expected results from the lab data:
 
-| Thứ tự | Category | Revenue | Cost | Profit | Margin |
+| Rank | Category | Revenue | Cost | Profit | Margin |
 |---:|---|---:|---:|---:|---:|
 | 1 | headphones | 7.000.000 | 4.800.000 | 2.200.000 | 31,43% |
 | 2 | earbuds | 6.000.000 | 4.600.000 | 1.400.000 | 23,33% |
 
-Đọc luồng:
+Reading the flow:
 
-- Query loại order cancelled trước khi aggregation chạy.
-- Terms tạo bucket category.
-- Sum tính hai metric cơ sở.
-- Bucket Script tạo profit và margin_percent.
-- Bucket Selector giữ các bucket đạt hai ngưỡng.
-- Bucket Sort sắp xếp các bucket còn lại và trả tối đa hai bucket.
+- The query excludes cancelled orders before aggregations run.
+- `terms` creates category buckets.
+- `sum` computes the two base metrics.
+- `bucket_script` creates `profit` and `margin_percent`.
+- `bucket_selector` retains buckets meeting both thresholds.
+- `bucket_sort` sorts the remaining buckets and returns at most two buckets.
 
-Pipeline aggregation được khai báo như các aggregation con của by_category, cùng scope với các metric mà chúng tham chiếu. Hãy kiểm tra response trên phiên bản Elasticsearch đang chạy nếu thay đổi cấu trúc hoặc dependency giữa nhiều pipeline aggregation.
+Pipeline aggregations are declared as child aggregations of `by_category`, in the same scope as the metrics they reference. Verify the response on your running Elasticsearch version if you change the structure or dependencies between multiple pipeline aggregations.
 
-Các pipeline trong ví dụ là các aggregation anh em dưới cùng parent bucket. Không đặt Bucket Selector làm child của Bucket Script hoặc đặt Bucket Sort làm child của Bucket Selector; mỗi pipeline cần nằm trong scope multi-bucket aggregation phù hợp và tham chiếu metric qua buckets_path.
+The pipelines in the example are sibling aggregations under the same parent bucket. Do not nest Bucket Selector as a child of Bucket Script, or Bucket Sort as a child of Bucket Selector; each pipeline must sit inside the appropriate multi-bucket aggregation scope and reference metrics via `buckets_path`.
 
-## 9. Giới hạn quan trọng của Bucket Sort với Terms
+## 9. Important limitation of Bucket Sort with Terms
 
-Bucket Sort chỉ xử lý các bucket mà parent multi-bucket aggregation đã tạo và trả về cho bước pipeline. Nó **không thể khôi phục bucket đã bị parent loại trước đó**.
+Bucket Sort only processes the buckets that the parent multi-bucket aggregation created and returned to the pipeline step. It **cannot recover buckets that the parent already dropped earlier**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -818,77 +818,77 @@ Ví dụ:
 }
 ```
 
-Bucket Sort chỉ sắp xếp tối đa 20 bucket do Terms parent trả về. Nếu index có 50.000 category, các category không nằm trong 20 bucket ban đầu sẽ không thể xuất hiện sau Bucket Sort.
+Bucket Sort only sorts at most the 20 buckets returned by the parent Terms aggregation. If the index has 50,000 categories, categories outside those initial 20 buckets cannot appear after Bucket Sort.
 
-### 9.1. Parent terms.size và bucket_sort.size là hai giới hạn khác nhau
+### 9.1. Parent terms.size and bucket_sort.size are two different limits
 
-| Tham số | Tác động |
+| Parameter | Effect |
 |---|---|
-| terms.size | Giới hạn số bucket mà Terms parent trả về |
-| terms.shard_size | Điều chỉnh số candidate bucket được lấy từ mỗi shard để giảm sai lệch khi tổng hợp Terms |
-| bucket_sort.from | Bỏ qua bucket đầu trong tập parent đã trả |
-| bucket_sort.size | Giới hạn số bucket cuối cùng trong pipeline response |
+| `terms.size` | Limits how many buckets the parent Terms aggregation returns |
+| `terms.shard_size` | Adjusts how many candidate buckets are collected from each shard to reduce skew when merging Terms |
+| `bucket_sort.from` | Skips leading buckets in the set already returned by the parent |
+| `bucket_sort.size` | Limits the final number of buckets in the pipeline response |
 
-Nếu parent terms.size là 20 và bucket_sort.size là 5, pipeline chỉ có thể trả tối đa 5 trong 20 bucket đó.
+If parent `terms.size` is 20 and `bucket_sort.size` is 5, the pipeline can return at most 5 of those 20 buckets.
 
-### 9.2. Không dùng Bucket Sort như phân trang toàn bộ bucket
+### 9.2. Do not use Bucket Sort to paginate all buckets
 
-Bucket Sort có from và size, nhưng đó là phân trang trên tập bucket đã được parent trả về. Tăng from không yêu cầu Terms parent tìm thêm bucket ngoài giới hạn size.
+Bucket Sort has `from` and `size`, but that paginates over the set of buckets already returned by the parent. Increasing `from` does not ask the parent Terms aggregation to fetch more buckets beyond its `size` limit.
 
-Nếu cần duyệt một tập key lớn theo từng trang, hãy tìm hiểu Composite aggregation và after_key. Composite được thiết kế cho việc phân trang bucket key; Bucket Sort phù hợp với việc sắp xếp/giới hạn kết quả của parent bucket hiện có.
+If you need to iterate through a large set of keys page by page, explore `composite` aggregation and `after_key`. Composite is designed for bucket key pagination; Bucket Sort is meant for sorting/limiting the results of an existing parent bucket set.
 
-### 9.3. Cẩn trọng khi xếp hạng Terms theo pipeline metric
+### 9.3. Be careful when ranking Terms by a pipeline metric
 
-Terms parent đã chọn candidate bucket trước khi Bucket Sort chạy. Do đó, Bucket Sort không bảo đảm tìm được top category theo profit trên toàn bộ cardinality cao nếu Terms đã bỏ qua category có profit cao nhưng không lọt vào candidate set ban đầu.
+The parent Terms aggregation selects candidate buckets before Bucket Sort runs. Therefore, Bucket Sort does not guarantee finding the global top categories by profit in high-cardinality data if Terms already dropped a high-profit category that did not make the initial candidate set.
 
-Để có báo cáo xếp hạng đáng tin cậy:
+For reliable ranking reports:
 
-- Chọn terms.size và shard_size phù hợp với số nhóm và phân bố dữ liệu.
-- Kiểm thử trên dữ liệu nhiều shard, có phân bố lệch.
-- Nếu cần duyệt toàn bộ key, dùng chiến lược phân trang bucket phù hợp.
-- Nếu cần xếp hạng toàn cục chính xác trên cardinality rất cao, cân nhắc thiết kế dữ liệu/luồng xử lý chuyên biệt thay vì giả định một Bucket Sort nhỏ sẽ thấy mọi bucket.
+- Choose `terms.size` and `shard_size` appropriate for the number of groups and data distribution.
+- Test on multi-shard data with skewed distributions.
+- If you need to scan all keys, use an appropriate bucket pagination strategy.
+- If you need exact global ranking over very high cardinality, consider a dedicated data design or processing pipeline rather than assuming a small Bucket Sort sees all buckets.
 
-## 10. Bucket Script, Selector và Sort khác nhau thế nào?
+## 10. How do Bucket Script, Selector, and Sort differ?
 
-| Pipeline | Đầu vào | Kết quả | Có loại bucket? | Có sắp xếp? |
+| Pipeline | Input | Output | Drops buckets? | Sorts? |
 |---|---|---|---|---|
-| Bucket Script | Metric path và script số | Metric mới trong từng bucket | Không | Không |
-| Bucket Selector | Metric path và script Boolean | Giữ hoặc loại bucket | Có | Không |
-| Bucket Sort | Bucket parent và sort path | Danh sách bucket đã sắp xếp/giới hạn | Có thể bỏ bucket ngoài lát cắt | Có |
+| Bucket Script | Metric paths and numeric script | New metric in each bucket | No | No |
+| Bucket Selector | Metric paths and Boolean script | Keeps or drops buckets | Yes | No |
+| Bucket Sort | Parent buckets and sort paths | Sorted/limited list of buckets | Can drop buckets outside slice | Yes |
 
-### 10.1. Khi nào dùng Bucket Script?
+### 10.1. When to use Bucket Script
 
-Dùng khi cần metric dẫn xuất từ các metric đã có:
+Use when you need a derived metric from existing metrics:
 
 - Profit = revenue - cost.
 - Conversion rate = conversions / visits.
 - Average order value = revenue / order count.
-- Tỷ lệ giữa hai metric hoặc điểm tổng hợp có công thức.
+- Ratios between two metrics or formula-based composite scores.
 
-Script cần trả về kiểu số phù hợp. Nếu mẫu số có thể bằng 0 hoặc metric đầu vào có thể thiếu, phải xử lý rõ.
+The script must return an appropriate numeric type. If a denominator can be 0 or an input metric can be missing, handle it explicitly.
 
-### 10.2. Khi nào dùng Bucket Selector?
+### 10.2. When to use Bucket Selector
 
-Dùng khi muốn loại bucket dựa trên kết quả metric:
+Use when you want to drop buckets based on metric results:
 
-- Chỉ giữ category có revenue trên ngưỡng.
-- Chỉ giữ region có số khách hàng duy nhất đủ lớn.
-- Chỉ giữ ngày có conversion rate cao hơn mục tiêu.
+- Keep only categories with revenue above a threshold.
+- Keep only regions with enough unique customers.
+- Keep only days with conversion rate above target.
 
-Nếu điều kiện chỉ phụ thuộc field document như status hoặc tenant, nên dùng query/filter trước aggregation thay vì tính xong rồi mới loại bucket.
+If a condition depends only on document fields such as `status` or `tenant`, use a `query` or `filter` before aggregating rather than computing metrics and dropping buckets afterward.
 
-### 10.3. Khi nào dùng Bucket Sort?
+### 10.3. When to use Bucket Sort
 
-Dùng khi muốn:
+Use when you want to:
 
-- Sắp xếp bucket theo metric đã tính.
-- Chọn top N bucket trong tập parent đã trả về.
-- Lấy lát cắt bucket với from và size.
-- Tạo thứ tự phụ theo _key để ổn định kết quả khi metric bằng nhau.
+- Sort buckets by a computed metric.
+- Select the top N buckets from the set returned by the parent.
+- Take a slice of buckets with `from` and `size`.
+- Add a secondary sort by `_key` for deterministic ordering when metrics tie.
 
-## 11. buckets_path lồng nhiều cấp
+## 11. Multi-level nested buckets_path
 
-Trong aggregation nhiều tầng, pipeline cần tham chiếu đúng scope. Ví dụ:
+In multi-level aggregations, pipelines must reference the right scope. Example:
 
 ```json
 {
@@ -925,25 +925,25 @@ Trong aggregation nhiều tầng, pipeline cần tham chiếu đúng scope. Ví 
 }
 ```
 
-Bucket Script được đặt bên trong by_category, vì vậy nó tính trung bình cho từng bucket category trong từng region. Nếu tham chiếu aggregation ở cấp bucket khác, đường dẫn phải đi qua đúng cấp bucket bằng dấu >.
+Bucket Script is placed inside `by_category`, so it computes the average for each category bucket within each region. If referencing an aggregation at another bucket level, the path must traverse the bucket levels using `>`.
 
-Đừng nhầm path tới metric với tên field trong document. buckets_path tham chiếu tên aggregation trong cây aggregation, còn metric aggregation mới chỉ định field document cần tính.
+Do not confuse a metric path with a document field name. `buckets_path` references aggregation names in the aggregation tree, whereas metric aggregations specify which document fields to compute over.
 
-## 12. gap_policy, giá trị rỗng và lỗi script
+## 12. gap_policy, empty values, and script errors
 
-Pipeline aggregation phụ thuộc metric đầu vào. Một số bucket có thể không có dữ liệu hoặc metric không được tạo như mong đợi.
+Pipeline aggregations depend on input metrics. Some buckets may have no data or a metric may not be produced as expected.
 
-### 12.1. Chọn gap policy
+### 12.1. Choosing a gap policy
 
-| Trường hợp | skip | insert_zeros |
+| Situation | `skip` | `insert_zeros` |
 |---|---|---|
-| Không có giá trị đầu vào | Bỏ qua bucket trong pipeline | Thay giá trị thiếu bằng 0 |
-| Chỉ số thiếu mang nghĩa “không có dữ liệu” | Thường phù hợp hơn | Có thể gây hiểu sai thành 0 |
-| Không có doanh thu mang nghĩa doanh thu bằng 0 | Cần cân nhắc semantics | Có thể phù hợp |
+| No input value | Skips the bucket in the pipeline | Replaces the missing value with 0 |
+| Missing metric means "no data" | Usually more appropriate | Can be misleading as 0 |
+| No revenue means revenue is 0 | Consider semantics carefully | Can be appropriate |
 
-Không nên chọn insert_zeros chỉ để tránh lỗi. Số 0 và dữ liệu không có là hai trạng thái khác nhau trong báo cáo.
+Do not choose `insert_zeros` just to avoid errors. Zero and missing data are two different states in reporting.
 
-### 12.2. Kiểm tra phép chia
+### 12.2. Checking division
 
 ```painless
 params.denominator > 0
@@ -951,32 +951,32 @@ params.denominator > 0
     : 0.0
 ```
 
-Hãy quyết định giá trị thay thế theo yêu cầu nghiệp vụ. Trong một số báo cáo, bỏ qua bucket không có mẫu số có thể đúng hơn việc trả 0%.
+Decide the fallback value based on business requirements. In some reports, skipping buckets without a denominator may be more accurate than returning 0%.
 
-### 12.3. Giữ script đơn giản
+### 12.3. Keeping scripts simple
 
-Bucket Script và Bucket Selector dùng Painless. Nên:
+Bucket Script and Bucket Selector use Painless. Best practices:
 
-- Tham chiếu metric qua params thay vì truy vấn lại document.
-- Tránh vòng lặp và cấu trúc script phức tạp không cần thiết.
-- Kiểm tra kiểu dữ liệu và mẫu số.
-- Dùng script source ổn định để tận dụng script compilation cache.
-- Không nối input không tin cậy trực tiếp vào script source.
+- Reference metrics via `params` rather than querying documents again.
+- Avoid unnecessary loops and complex script structures.
+- Check data types and denominators.
+- Keep script sources stable to leverage the script compilation cache.
+- Never concatenate untrusted user input directly into script sources.
 
-## 13. Hiệu năng và cách đặt điều kiện đúng tầng
+## 13. Performance and placing conditions in the right layer
 
-Pipeline aggregation hữu ích nhưng có thêm công việc sau khi bucket/metric đã được tính. Hãy đặt mỗi điều kiện ở tầng phù hợp:
+Pipeline aggregations are useful, though they add work after buckets and metrics are computed. Place each condition in the appropriate layer:
 
-| Điều kiện | Nơi nên xử lý |
+| Condition | Where to handle |
 |---|---|
-| Chỉ lấy order đã paid | Query/filter trước aggregation |
-| Chỉ lấy ngày trong tháng | Range query hoặc filter aggregation |
-| Chỉ giữ category có profit > ngưỡng | Bucket Selector |
-| Tính profit từ revenue và cost | Bucket Script |
-| Sắp xếp category theo profit | Bucket Sort |
-| Giới hạn số category parent tạo ra | Parent bucket aggregation, ví dụ Terms size |
+| Only include paid orders | `query`/filter before aggregation |
+| Only include days within a month | Range query or `filter` aggregation |
+| Keep only categories with profit > threshold | Bucket Selector |
+| Compute profit from revenue and cost | Bucket Script |
+| Sort categories by profit | Bucket Sort |
+| Limit the number of parent categories created | Parent bucket aggregation, e.g., `terms.size` |
 
-### 13.1. Query filter trước aggregation
+### 13.1. Query filter before aggregation
 
 ```http
 GET /sales_pipeline_demo/_search
@@ -1009,53 +1009,53 @@ GET /sales_pipeline_demo/_search
 }
 ```
 
-Query filter giảm tập document đi vào aggregation. Bucket Selector chỉ nên được dùng cho điều kiện phụ thuộc metric của bucket mà query/filter không thể biểu đạt trực tiếp.
+The query filter reduces the document set entering the aggregation. Bucket Selector should only be used for conditions depending on bucket metrics that a query/filter cannot express directly.
 
-### 13.2. Giới hạn số bucket
+### 13.2. Limiting bucket counts
 
-Terms size lớn có thể tạo nhiều bucket và sub-aggregation. Nếu mỗi bucket lại chứa nhiều pipeline aggregation, chi phí xử lý và response tăng. Hãy:
+A large `terms.size` can create many buckets and sub-aggregations. If each bucket contains multiple pipeline aggregations, processing cost and response size increase. Make sure to:
 
-- Giới hạn kích thước parent bucket theo nhu cầu.
-- Không tạo nhiều metric/pipeline không được sử dụng.
-- Dùng filter query để giảm document trước aggregation.
-- Tránh lồng quá nhiều tầng bucket có cardinality cao.
-- Theo dõi latency, heap, circuit breaker và kích thước response.
+- Limit parent bucket sizes according to actual needs.
+- Avoid creating unused metrics or pipelines.
+- Use query filters to reduce documents before aggregating.
+- Avoid nesting many high-cardinality bucket levels.
+- Monitor latency, heap, circuit breakers, and response size.
 
-## 14. Những lỗi thường gặp
+## 14. Common mistakes
 
-**Lỗi 1 — Đặt Bucket Script ngoài multi-bucket aggregation.** Bucket Script cần một tập bucket cha để chạy trên từng bucket.
+**Mistake 1 — Placing Bucket Script outside a multi-bucket aggregation.** Bucket Script requires a parent set of buckets to run over each bucket.
 
-**Lỗi 2 — Dùng tên field document trong buckets_path.** Path phải tham chiếu tên aggregation, ví dụ total_revenue, không phải field revenue_vnd.
+**Mistake 2 — Using a document field name in `buckets_path`.** The path must reference an aggregation name, such as `total_revenue`, not the field `revenue_vnd`.
 
-**Lỗi 3 — Nhầm Bucket Selector với query filter.** Selector lọc bucket sau khi metric được tính; query filter giảm document đầu vào.
+**Mistake 3 — Confusing Bucket Selector with a query filter.** Selector filters buckets after metrics are computed; query filters reduce input documents.
 
-**Lỗi 4 — Nghĩ Bucket Selector loại search hits.** Nó chỉ loại bucket khỏi aggregation response.
+**Mistake 4 — Thinking Bucket Selector removes search hits.** It only removes buckets from the aggregation response.
 
-**Lỗi 5 — Dùng Bucket Selector để giảm chi phí sum.** Các aggregation cần thiết đã phải chạy trước khi selector đánh giá điều kiện.
+**Mistake 5 — Using Bucket Selector to reduce `sum` cost.** All required aggregations have already run before the selector evaluates its condition.
 
-**Lỗi 6 — Chia cho 0 trong Bucket Script.** Kiểm tra mẫu số và định nghĩa hành vi cho bucket không có doanh thu.
+**Mistake 6 — Dividing by zero in Bucket Script.** Check denominators and define behavior for buckets with zero revenue.
 
-**Lỗi 7 — Dùng insert_zeros cho mọi gap.** Dữ liệu thiếu không phải lúc nào cũng đồng nghĩa giá trị bằng 0.
+**Mistake 7 — Using `insert_zeros` for every gap.** Missing data does not always mean a value of 0.
 
-**Lỗi 8 — Dùng Bucket Sort mà không tăng parent Terms size.** Bucket Sort không nhìn thấy bucket parent đã loại trước đó.
+**Mistake 8 — Using Bucket Sort without increasing parent `terms.size`.** Bucket Sort cannot see buckets already dropped by the parent.
 
-**Lỗi 9 — Nhầm bucket_sort.size với terms.size.** Một cái giới hạn kết quả pipeline; một cái giới hạn bucket parent trả về.
+**Mistake 9 — Confusing `bucket_sort.size` with `terms.size`.** One limits pipeline output; the other limits parent buckets returned.
 
-**Lỗi 10 — Nghĩ from của Bucket Sort phân trang toàn bộ bucket.** Nó chỉ bỏ qua bucket trong tập parent hiện có.
+**Mistake 10 — Thinking `bucket_sort.from` paginates all buckets.** It only skips buckets within the existing parent set.
 
-**Lỗi 11 — Xếp hạng toàn cục trên Terms candidate set nhỏ.** Category không được Terms chọn sẽ không thể xuất hiện trong Bucket Sort.
+**Mistake 11 — Global ranking over a small Terms candidate set.** Categories not picked by Terms cannot appear in Bucket Sort.
 
-**Lỗi 12 — Sort theo metric chưa tồn tại.** Tên sort path phải trùng với metric aggregation trong bucket và đúng scope.
+**Mistake 12 — Sorting by a nonexistent metric.** Sort paths must match a metric aggregation inside the bucket and in the right scope.
 
-**Lỗi 13 — Dùng script quá phức tạp.** Script chạy trên từng bucket; nhiều bucket cùng script nặng có thể làm tăng latency.
+**Mistake 13 — Using overly complex scripts.** Scripts run on every bucket; many buckets with heavy scripts can raise latency.
 
-**Lỗi 14 — Chỉ nhìn kết quả cuối mà không kiểm tra metric trung gian.** Khi kết quả bất thường, chạy riêng Bucket Script và đối chiếu sum trước khi thêm selector/sort.
+**Mistake 14 — Looking only at the final result without checking intermediate metrics.** When results look wrong, run Bucket Script alone and verify `sum` values before adding selector/sort.
 
-## 15. Tích hợp Java API Client và Spring Data Elasticsearch
+## 15. Integration with Java API Client and Spring Data Elasticsearch
 
-Elasticsearch Java API Client hỗ trợ pipeline aggregation qua các builder tương ứng. Tên builder và kiểu dữ liệu cụ thể phụ thuộc phiên bản client; REST request trong bài là cách kiểm chứng semantics trên cluster.
+The Elasticsearch Java API Client supports pipeline aggregations via corresponding builders. Exact builder names and data types depend on the client version; the REST requests in this lesson are the best way to verify semantics on your cluster.
 
-Ví dụ khởi tạo Bucket Script bằng Java API Client 8.x:
+Example creating a Bucket Script with Java API Client 8.x:
 
 ```java
 import co.elastic.clients.elasticsearch._types.Script;
@@ -1075,116 +1075,116 @@ Aggregation profitAggregation = Aggregation.of(a -> a
 );
 ```
 
-Aggregation này được đặt làm child aggregation của Terms theo category, cùng scope với total_revenue và total_cost. Tương tự, Bucket Selector dùng script Boolean; Bucket Sort nhận danh sách sort options, from và size.
+This aggregation is placed as a child aggregation of `terms` by category, in the same scope as `total_revenue` and `total_cost`. Similarly, Bucket Selector uses a Boolean script; Bucket Sort takes a list of sort options, `from`, and `size`.
 
-Với Spring Data Elasticsearch, có thể dùng NativeQuery hoặc native aggregation builder theo phiên bản đang chạy. Nên kiểm thử request JSON và response aggregation trên cluster tích hợp, sau đó ánh xạ các metric vào DTO báo cáo riêng.
+With Spring Data Elasticsearch, you can use `NativeQuery` or native aggregation builders depending on your version. Test the JSON request and aggregation response against an integration cluster, then map the metrics into dedicated report DTOs.
 
-### 15.1. Tách DTO báo cáo khỏi entity
+### 15.1. Separating report DTOs from entities
 
-Response aggregation không phải document domain thông thường. Một DTO báo cáo có thể chứa:
+An aggregation response is not a regular domain document. A report DTO might contain:
 
 - category key.
 - document count.
-- total revenue và total cost.
-- profit và margin percent.
+- total revenue and total cost.
+- profit and margin percent.
 
-Tách DTO giúp API không phụ thuộc vào toàn bộ cấu trúc aggregation response và tránh nhầm bucket metric với field trong document.
+Separating DTOs keeps the API decoupled from the full Elasticsearch aggregation response structure and prevents confusing bucket metrics with document fields.
 
-## 16. Quy trình debug pipeline aggregation
+## 16. Debugging pipeline aggregations
 
-Khi kết quả cuối không như mong đợi, hãy kiểm tra theo từng tầng:
+When final results do not match expectations, verify layer by layer:
 
-1. Chạy query và parent bucket aggregation, chưa thêm pipeline.
-2. Thêm các metric cơ sở như sum/avg và kiểm tra doc_count.
-3. Thêm Bucket Script, đối chiếu phép tính thủ công trên một vài bucket.
-4. Thêm Bucket Selector và kiểm tra từng bucket bị loại bởi điều kiện nào.
-5. Thêm Bucket Sort, xác nhận sort path và parent size.
-6. Kiểm tra các trường hợp metric thiếu, mẫu số bằng 0 và bucket rỗng.
-7. Thử trên nhiều shard và dữ liệu phân bố lệch.
+1. Run the query and parent bucket aggregation without any pipelines.
+2. Add base metrics like `sum`/`avg` and check `doc_count`.
+3. Add Bucket Script and manually verify the math on a few buckets.
+4. Add Bucket Selector and check which condition drops each excluded bucket.
+5. Add Bucket Sort and verify sort paths and parent size.
+6. Test edge cases: missing metrics, zero denominators, and empty buckets.
+7. Test across multiple shards and skewed data distributions.
 
-Profile API có thể giúp phân tích thời gian thực thi của query/aggregation trong môi trường chẩn đoán, nhưng có overhead. Benchmark latency bình thường bằng request không bật profile.
+The Profile API can help analyze query/aggregation execution times in a diagnostic environment, though it has overhead. Benchmark normal latency using requests without profiling enabled.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài 1 — Tính profit bằng Bucket Script
+### Exercise 1 — Computing profit with Bucket Script
 
-Dùng index sales_pipeline_demo, nhóm theo category và tính tổng revenue, cost. Thêm Bucket Script tính profit.
+Using the `sales_pipeline_demo` index, group by `category` and compute total revenue and cost. Add a Bucket Script to compute profit.
 
-**Kết quả mong đợi:** profit của headphones là 2.200.000 VND và earbuds là 1.400.000 VND.
+**Expected result:** profit for `headphones` is 2,200,000 VND and for `earbuds` is 1,400,000 VND.
 
-### Bài 2 — Tính margin percent
+### Exercise 2 — Computing margin percent
 
-Thêm metric margin percent và xử lý trường hợp revenue bằng 0. Kiểm tra format hiển thị và giá trị số.
+Add the `margin_percent` metric and handle zero revenue. Check display formatting and numeric values.
 
-**Kết quả mong đợi:** phân biệt value với value_as_string, hiểu cách bảo vệ phép chia.
+**Expected result:** distinguish `value` from `value_as_string`, and understand how to guard division.
 
-### Bài 3 — Lọc bucket theo profit
+### Exercise 3 — Filtering buckets by profit
 
-Dùng Bucket Selector để giữ category có profit tối thiểu 500.000 VND.
+Use Bucket Selector to keep categories with profit of at least 500,000 VND.
 
-**Kết quả mong đợi:** xác định headphones, earbuds và wearables được giữ theo ngưỡng này.
+**Expected result:** verify `headphones`, `earbuds`, and `wearables` are retained by this threshold.
 
-### Bài 4 — Lọc theo profit và margin
+### Exercise 4 — Filtering by profit and margin
 
-Thêm điều kiện margin tối thiểu 15%. So sánh kết quả trước và sau selector.
+Add a minimum margin condition of 15%. Compare results before and after the selector.
 
-**Kết quả mong đợi:** chỉ còn headphones và earbuds.
+**Expected result:** only `headphones` and `earbuds` remain.
 
-### Bài 5 — Sort theo profit
+### Exercise 5 — Sorting by profit
 
-Dùng Bucket Sort để sắp xếp profit giảm dần và lấy hai bucket đầu.
+Use Bucket Sort to sort by profit descending and take the top two buckets.
 
-**Kết quả mong đợi:** headphones đứng trước earbuds.
+**Expected result:** `headphones` comes before `earbuds`.
 
-### Bài 6 — Thử parent size
+### Exercise 6 — Testing parent size
 
-Tạo thêm nhiều category, đặt Terms size nhỏ rồi tăng bucket_sort.size. Quan sát vì sao Bucket Sort không thể trả bucket parent chưa tạo.
+Create additional categories, set a small `terms.size`, and increase `bucket_sort.size`. Observe why Bucket Sort cannot return buckets the parent never produced.
 
-**Kết quả mong đợi:** phân biệt giới hạn parent và pipeline.
+**Expected result:** distinguish parent limits from pipeline limits.
 
-### Bài 7 — Bucket Selector và query filter
+### Exercise 7 — Bucket Selector and query filter
 
-So sánh lọc status=paid bằng query với việc tạo bucket theo status rồi dùng selector. Ghi lại số document và chi phí.
+Compare filtering `status=paid` in the query versus creating buckets by `status` and then using a selector. Record document counts and cost.
 
-**Kết quả mong đợi:** hiểu điều kiện document nên đặt trước aggregation, còn selector dành cho metric theo bucket.
+**Expected result:** understand that document conditions belong before aggregation, while selectors are for bucket-level metrics.
 
-### Bài 8 — Xử lý gap
+### Exercise 8 — Handling gaps
 
-Tạo bucket có metric đầu vào thiếu hoặc bằng 0. Thử skip và insert_zeros, ghi lại tác động lên script và kết quả báo cáo.
+Create buckets with missing or zero input metrics. Test `skip` and `insert_zeros`, and record the effect on scripts and report results.
 
-**Kết quả mong đợi:** chọn gap policy theo semantics dữ liệu.
+**Expected result:** choose a gap policy based on data semantics.
 
-### Bài 9 — Viết service Java
+### Exercise 9 — Writing a Java service
 
-Tạo service trả category, profit, margin và top 5 bucket theo profit. Ánh xạ response sang DTO báo cáo.
+Create a service returning category, profit, margin, and top 5 buckets by profit. Map the response to a report DTO.
 
-**Kết quả mong đợi:** tích hợp pipeline aggregation mà không trộn bucket response với document entity.
+**Expected result:** integrate pipeline aggregations without mixing bucket responses with document entities.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Bucket aggregation, metric aggregation và pipeline aggregation khác nhau thế nào?
-2. Vì sao pipeline aggregation chạy trên kết quả của aggregation khác?
-3. Bucket Script trả về loại giá trị nào?
-4. buckets_path dùng để làm gì?
-5. Khi nào cần dùng _count?
-6. Dấu > trong buckets_path có ý nghĩa gì?
-7. format của Bucket Script thay đổi giá trị số hay chỉ định dạng chuỗi?
-8. Bucket Selector yêu cầu script trả về kiểu gì?
-9. Bucket Selector có làm giảm số document được query xử lý không?
-10. Bucket Selector có loại search hits không?
-11. Bucket Sort có thể sort theo những path đặc biệt nào?
-12. from và size của Bucket Sort tác động lên phần nào?
-13. Vì sao terms.size giới hạn khả năng của Bucket Sort?
-14. terms.shard_size có vai trò gì?
-15. Vì sao Bucket Sort không phải giải pháp phân trang toàn bộ bucket?
-16. Khi nào nên dùng Composite aggregation?
-17. Khác nhau giữa query filter và Bucket Selector là gì?
-18. skip và insert_zeros khác nhau thế nào?
-19. Cần kiểm tra gì khi script có phép chia?
-20. Nên debug pipeline aggregation theo thứ tự nào?
+1. How do bucket aggregations, metric aggregations, and pipeline aggregations differ?
+2. Why do pipeline aggregations run on the results of other aggregations?
+3. What type of value does Bucket Script return?
+4. What is `buckets_path` used for?
+5. When should `_count` be used?
+6. What does `>` in `buckets_path` mean?
+7. Does `format` in Bucket Script change the numeric value or only format a string?
+8. What return type does a Bucket Selector script require?
+9. Does Bucket Selector reduce the number of documents processed by the query?
+10. Does Bucket Selector remove search hits?
+11. What special paths can Bucket Sort sort by?
+12. Which part of the response do `from` and `size` in Bucket Sort affect?
+13. Why does `terms.size` limit the reach of Bucket Sort?
+14. What role does `terms.shard_size` play?
+15. Why is Bucket Sort not a solution for paginating all buckets?
+16. When should Composite aggregation be used?
+17. What is the difference between a query filter and Bucket Selector?
+18. How do `skip` and `insert_zeros` differ?
+19. What should be checked when a script contains division?
+20. In what order should pipeline aggregations be debugged?
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-Bucket Script **tính metric mới** từ các metric trong từng bucket. Bucket Selector **giữ hoặc loại bucket** theo điều kiện Boolean. Bucket Sort **sắp xếp và giới hạn bucket** mà parent aggregation đã cung cấp. Cả ba là pipeline aggregation, hoạt động trên kết quả aggregation và không thay thế query/filter để giảm document đầu vào.
+Bucket Script **computes a new metric** from the metrics in each bucket. Bucket Selector **keeps or removes buckets** based on a Boolean condition. Bucket Sort **sorts and limits buckets** provided by the parent aggregation. All three are pipeline aggregations that operate on aggregation results and do not replace queries/filters for reducing input documents.
 
-Khi kết hợp chúng, hãy tạo metric cơ sở trước, tham chiếu đúng bằng buckets_path, xử lý gap và phép chia rõ ràng, sau đó mới lọc và sắp xếp. Đặc biệt, Bucket Sort không thể thấy bucket mà parent Terms đã loại do size hoặc candidate selection. Chọn parent bucket size phù hợp, benchmark trên dữ liệu nhiều shard và dùng Composite khi cần duyệt bucket key theo trang.
+When combining them, compute base metrics first, reference them accurately via `buckets_path`, handle gaps and division explicitly, and only then filter and sort. In particular, Bucket Sort cannot see buckets that a parent Terms aggregation already dropped due to `size` or candidate selection. Choose an appropriate parent bucket size, benchmark on multi-shard data, and use Composite when you need to paginate through bucket keys.

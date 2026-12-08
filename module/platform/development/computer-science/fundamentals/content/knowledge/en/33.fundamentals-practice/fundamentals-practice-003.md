@@ -1,75 +1,75 @@
-# Xây dựng lời giải vét cạn rồi cải tiến dựa trên cấu trúc bài toán
+# Building a Brute-Force Solution and Optimizing Based on Problem Structure
 
-> **Chương:** Thực hành nền tảng  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS  
-> **Trọng tâm:** Từ lời giải chắc chắn đúng nhưng chậm, nhận diện phần tính toán bị lặp, tìm quan hệ toán học, chọn cấu trúc dữ liệu thích hợp và chứng minh lời giải nhanh hơn vẫn giữ nguyên kết quả.
+> **Chapter:** Fundamentals Practice  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS  
+> **Focus:** Starting from a certainly correct but slow solution, identifying repeated computation, finding mathematical relationships, choosing suitable data structures, and proving that the faster solution preserves exact results.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển một bài toán đời thường thành đặc tả rõ ràng về đầu vào, đầu ra và trường hợp biên.
-2. Xây dựng lời giải **vét cạn** làm mốc kiểm chứng và phân tích độ phức tạp của nó.
-3. Phát hiện tính toán trùng lặp, tái sử dụng kết quả trung gian và nhận ra quy luật giữa các nghiệm.
-4. Dùng **tổng tiền tố (prefix sum)** kết hợp **bảng tần suất (hash map)** để giảm độ phức tạp từ bậc ba hoặc bậc hai xuống tuyến tính trong một bài toán cụ thể.
-5. Giải thích được vì sao thuật toán tối ưu đúng, trong những điều kiện nào nó hiệu quả và cách so sánh với thuật toán vét cạn bằng kiểm thử.
-6. Liên hệ lựa chọn thuật toán với cấu trúc dữ liệu, chi phí bộ nhớ và cách xử lý dữ liệu trong chương trình thực tế.
+1. Turn an everyday problem into a clear specification of inputs, outputs, and edge cases.
+2. Build a **brute-force** solution as a verification baseline and analyze its complexity.
+3. Spot repeated computations, reuse intermediate results, and recognize relationships among solutions.
+4. Use **prefix sums** combined with a **frequency map (hash map)** to reduce complexity from cubic or quadratic down to linear in a concrete problem.
+5. Explain why an optimized algorithm is correct, under which conditions it is effective, and how to cross-check it against brute force with tests.
+6. Relate algorithm choices to data structures, memory cost, and data handling in real programs.
 
-**Sản phẩm của bài thực hành:** ba cách giải cùng một yêu cầu, một bảng truy vết, một lập luận tính đúng đắn, phân tích thời gian/bộ nhớ và một bộ kiểm thử đối chiếu.
+**Practice deliverable:** three solutions to the same requirement, a trace table, a correctness argument, time/space analysis, and a differential test suite.
 
-## 1. Vì sao nên bắt đầu bằng vét cạn?
+## 1. Why Start with Brute Force?
 
-Khi gặp bài toán mới, ta thường chưa biết cấu trúc nào cho phép tối ưu. **Vét cạn (brute force)** là cách xét tất cả ứng viên hợp lệ rồi kiểm tra từng ứng viên theo định nghĩa.
+When facing a new problem, we often do not yet know what structure enables optimization. **Brute force** examines every valid candidate and checks each one against the definition.
 
-Vét cạn có ba giá trị:
+Brute force has three benefits:
 
-- **Định nghĩa đúng bài toán:** buộc ta trả lời “một nghiệm là gì?” và “hai nghiệm khác nhau ở đâu?”.
-- **Có lời giải mốc:** với dữ liệu nhỏ, kết quả của chương trình vét cạn là điểm tham chiếu để đối chiếu bản tối ưu.
-- **Phơi bày chi phí lặp lại:** nhìn vào vòng lặp để biết điều gì đang được tính từ đầu nhiều lần.
+- **Defines the problem accurately:** forces us to answer "what is a solution?" and "what makes two solutions distinct?".
+- **Provides a reference baseline:** on small inputs, the brute-force output serves as an oracle to cross-check the optimized version.
+- **Exposes repeated cost:** inspecting the loops reveals what is being recomputed from scratch over and over.
 
-Vét cạn không nhất thiết là chương trình cuối cùng. Điểm xuất phát tốt là một cách giải dễ giải thích và kiểm chứng, sau đó tối ưu **dựa vào đặc trưng của bài toán**, không dựa vào việc đoán rằng một kỹ thuật nổi tiếng nào đó chắc chắn phù hợp.
+Brute force does not have to be the final program. A good starting point is an easily explained and verifiable solution, followed by optimization **driven by problem characteristics**, rather than guessing that some famous technique must fit.
 
-Ta dùng xuyên suốt bài toán **đếm đoạn con liên tiếp có tổng bằng một giá trị cho trước**. Ví dụ này kết nối logic về chỉ số, tính chất của phép cộng, mảng, từ điển, độ phức tạp và kiểm thử.
+Throughout this lesson we use the problem of **counting contiguous subarrays whose sum equals a given target**. This example connects index logic, properties of addition, arrays, dictionaries, complexity, and testing.
 
-## 2. Đặc tả bài toán và các điều kiện quan trọng
+## 2. Problem Specification and Key Conditions
 
-Cho mảng số nguyên `a` có `n` phần tử và một số nguyên `K`. Hãy đếm **số đoạn con liên tiếp, không rỗng** có tổng các phần tử bằng `K`.
+Given an integer array `a` of `n` elements and an integer `K`, count **the number of non-empty contiguous subarrays** whose elements sum to `K`.
 
-Một đoạn con được xác định bởi cặp chỉ số `(l, r)` thỏa:
+A subarray is determined by an index pair `(l, r)` satisfying:
 
 \[
 0 \le l \le r < n
 \]
 
-Tổng của đoạn đó là:
+The sum of that subarray is:
 
 \[
 S(l,r)=a_l+a_{l+1}+\cdots+a_r
 \]
 
-Cần trả về:
+We must return:
 
 \[
 \text{answer} =
 \bigl|\{(l,r)\mid 0\le l\le r<n,\ S(l,r)=K\}\bigr|
 \]
 
-**Quy ước để không hiểu nhầm:**
+**Conventions to avoid misunderstandings:**
 
-- Chỉ đếm **đoạn liên tiếp**, không chọn các phần tử rời rạc.
-- Hai đoạn khác cặp chỉ số được tính là **hai đoạn khác nhau**, dù các giá trị giống hệt nhau.
-- Các đoạn được phép **chồng lấn**; không có yêu cầu chọn các đoạn không giao nhau.
-- Mảng có thể chứa **số dương, số âm và số 0**, kể cả mảng rỗng.
-- Đoạn rỗng không được tính, ngay cả khi `K = 0`.
-- Kết quả là **số lượng đoạn**, không phải vị trí của một đoạn bất kỳ.
+- Count only **contiguous subarrays**, not non-adjacent elements.
+- Two subarrays with different index pairs count as **two distinct subarrays**, even if their values are identical.
+- Subarrays are allowed to **overlap**; there is no requirement to pick disjoint subarrays.
+- The array may contain **positive numbers, negative numbers, and zeros**, and may even be empty.
+- The empty subarray is not counted, even when `K = 0`.
+- The result is the **count of subarrays**, not the position of any single subarray.
 
-Ví dụ:
+Example:
 
 ```text
 a = [1, -1, 0, 2, -2]
 K = 0
 
-Các đoạn có tổng bằng 0 (chỉ số tính từ 0):
+Subarrays with sum 0 (0-based indexing):
 (0,1)  -> [1,-1]
 (0,2)  -> [1,-1,0]
 (0,4)  -> [1,-1,0,2,-2]
@@ -77,21 +77,21 @@ Các đoạn có tổng bằng 0 (chỉ số tính từ 0):
 (2,4)  -> [0,2,-2]
 (3,4)  -> [2,-2]
 
-Kết quả: 6
+Result: 6
 ```
 
-Một giới hạn minh họa để đánh giá hiệu năng là `0 ≤ n ≤ 100.000`, `|a[i]| ≤ 10^9` và `|K| ≤ 10^14`. Đây là giả định của bài thực hành, không phải giới hạn chung của mọi biến thể. Ở giới hạn này, cách lặp qua mọi đoạn sẽ quá tốn kém; tổng tiền tố và số đoạn cũng cần kiểu số nguyên đủ rộng trong các ngôn ngữ có giới hạn số nguyên cố định.
+An illustrative constraint set for evaluating performance is `0 ≤ n ≤ 100,000`, `|a[i]| ≤ 10^9`, and `|K| ≤ 10^14`. These are assumptions for this practice exercise, not universal bounds for every variant. Under these bounds, iterating over all subarrays is too expensive; prefix sums and the subarray count also require sufficiently wide integer types in languages with fixed-width integers.
 
-## 3. Lời giải 1: vét cạn trực tiếp — O(n³)
+## 3. Solution 1: Direct Brute Force — O(n³)
 
-### 3.1. Ý tưởng
+### 3.1. Idea
 
-Mỗi đoạn con không rỗng tương ứng với đúng một cặp chỉ số `(l,r)`. Vì vậy:
+Every non-empty subarray corresponds to exactly one index pair `(l,r)`. Therefore:
 
-1. Chọn điểm đầu `l`.
-2. Chọn điểm cuối `r ≥ l`.
-3. Cộng các phần tử từ `l` đến `r`.
-4. Nếu tổng bằng `K`, tăng biến đếm.
+1. Choose start index `l`.
+2. Choose end index `r ≥ l`.
+3. Sum elements from `l` to `r`.
+4. If the sum equals `K`, increment the counter.
 
 ```python
 def count_cubic(a: list[int], k: int) -> int:
@@ -110,27 +110,27 @@ def count_cubic(a: list[int], k: int) -> int:
     return answer
 ```
 
-**Tính đúng đắn:** Mọi đoạn hợp lệ `(l,r)` đều được hai vòng lặp đầu duyệt qua **đúng một lần**. Vòng lặp thứ ba tính đúng tổng của đoạn đó. Điều kiện `total == k` tăng biến đếm đúng và chỉ đúng với các đoạn thỏa yêu cầu. Vì vậy kết quả trả về bằng số đoạn cần tìm.
+**Correctness:** Every valid subarray `(l,r)` is visited by the outer two loops **exactly once**. The third loop computes the exact sum of that subarray. The condition `total == k` increments the counter if and only if the subarray satisfies the requirement. Hence the returned value equals the target count.
 
-**Chi phí:** Có `n(n+1)/2` cặp `(l,r)`. Mỗi cặp có thể cần cộng tới `n` số, nên thời gian tổng quát là `O(n^3)`; bộ nhớ phụ là `O(1)`. Với dữ liệu lớn, hầu hết thời gian được tiêu vào việc cộng lại các phần tử đã cộng ở đoạn khác.
+**Cost:** There are `n(n+1)/2` pairs `(l,r)`. Each pair may sum up to `n` numbers, so overall time complexity is `O(n^3)`; auxiliary memory is `O(1)`. For large inputs, most of the time is spent re-adding elements already summed in other subarrays.
 
-### 3.2. Chỗ lãng phí nằm ở đâu?
+### 3.2. Where Is the Waste?
 
-Khi `left = 0`, ba đoạn đầu là:
+When `left = 0`, the first three subarrays are:
 
 ```text
-[ a0 ]              -> tổng = a0
-[ a0, a1 ]          -> tổng = a0 + a1
-[ a0, a1, a2 ]      -> tổng = a0 + a1 + a2
+[ a0 ]              -> sum = a0
+[ a0, a1 ]          -> sum = a0 + a1
+[ a0, a1, a2 ]      -> sum = a0 + a1 + a2
 ```
 
-Nếu đã biết tổng của đoạn `[a0, a1]`, khi mở rộng thêm `a2` ta chỉ cần **cộng một phần tử**. Việc cộng lại `a0 + a1` là tính trùng lặp.
+If we already know the sum of `[a0, a1]`, when extending by `a2` we only need to **add one element**. Recomputing `a0 + a1` is duplicate work.
 
-Đây là dấu hiệu đầu tiên để cải tiến: khi dịch **điểm cuối** sang phải một vị trí, tổng mới bằng **tổng cũ cộng phần tử vừa thêm**.
+This is the first clue for improvement: when advancing the **endpoint** one step to the right, the new sum equals **the old sum plus the newly added element**.
 
-## 4. Lời giải 2: giữ tổng đang chạy — O(n²)
+## 4. Solution 2: Maintaining a Running Sum — O(n²)
 
-Cố định `left`, đặt `total = 0`. Khi tăng `right`, cập nhật `total += a[right]`. Không cần vòng lặp thứ ba:
+Fix `left` and initialize `total = 0`. As `right` increases, update `total += a[right]`. The third loop is eliminated:
 
 ```python
 def count_quadratic(a: list[int], k: int) -> int:
@@ -147,24 +147,24 @@ def count_quadratic(a: list[int], k: int) -> int:
     return answer
 ```
 
-**Bất biến của vòng lặp trong:** ngay sau câu lệnh `total += a[right]`, biến `total` chính là tổng của đoạn `a[left:right+1]`. Khi `right` tăng thêm một đơn vị, bất biến vẫn đúng vì ta cộng đúng phần tử mới. Vậy thuật toán vẫn xét mọi đoạn một lần, và điều kiện đếm không đổi.
+**Inner loop invariant:** immediately after `total += a[right]`, `total` equals the sum of `a[left:right+1]`. When `right` increases by one, the invariant still holds because we add the new element. Thus the algorithm still checks every subarray once, and the counting condition is unchanged.
 
-- **Thời gian:** `O(n^2)` vì vẫn phải xét từng cặp `(left,right)`, nhưng mỗi lần xét chỉ cần cập nhật tổng `O(1)`.
-- **Bộ nhớ phụ:** `O(1)`, bỏ qua mảng đầu vào.
-- **Khả năng áp dụng:** vẫn đúng với số âm và số 0; không dựa vào tính tăng dần của tổng.
+- **Time:** `O(n^2)` because every pair `(left,right)` is still examined, though each check takes `O(1)` to update the sum.
+- **Auxiliary space:** `O(1)`, excluding the input array.
+- **Applicability:** remains valid with negative numbers and zeros; does not rely on monotonicity of sums.
 
-Mốc này cho thấy một tối ưu có thể đến từ **loại bỏ tính toán lặp** trước khi cần một cấu trúc dữ liệu phức tạp.
+This milestone shows that an optimization can come from **eliminating repeated computation** before needing a complex data structure.
 
-### 4.1. Một cách nhìn khác: tổng tiền tố
+### 4.1. Another Perspective: Prefix Sums
 
-Định nghĩa tổng tiền tố `P` với `n+1` phần tử:
+Define the prefix sum array `P` of `n+1` elements:
 
 \[
 P_0=0,\qquad P_j=\sum_{i=0}^{j-1}a_i
 \quad (1\le j\le n)
 \]
 
-Ví dụ:
+Example:
 
 ```text
 a = [ 1, -1,  0,  2, -2 ]
@@ -172,19 +172,19 @@ P = [ 0,  1,  0,  0,  2,  0 ]
      P0  P1  P2  P3  P4  P5
 ```
 
-Với mọi đoạn `[l,r]`:
+For every subarray `[l,r]`:
 
 \[
 S(l,r) = P_{r+1} - P_l
 \]
 
-Thay vì cộng từng phần tử, ta lấy hiệu hai tổng tiền tố. Có thể xây dựng mảng `P` trong `O(n)` thời gian, `O(n)` bộ nhớ, rồi kiểm tra tất cả các cặp `(l,r)` trong `O(n^2)` thời gian.
+Instead of summing element by element, we take the difference of two prefix sums. Array `P` can be built in `O(n)` time and `O(n)` memory, then all `(l,r)` pairs can be checked in `O(n^2)` time.
 
-**Lưu ý:** tổng tiền tố làm truy vấn tổng của **một đoạn đã biết** nhanh thành `O(1)`; nó chưa tự động giải quyết bài toán **đếm tất cả đoạn** trong `O(n)`. Muốn giảm thêm bậc độ phức tạp, cần khai thác cấu trúc của điều kiện `S(l,r) = K`.
+**Note:** prefix sums speed up querying the sum of **a single known subarray** to `O(1)`; they do not automatically solve **counting all subarrays** in `O(n)`. To drop another asymptotic degree, we must exploit the structure of the condition `S(l,r) = K`.
 
-## 5. Chìa khóa: biến bài toán đoạn con thành tìm giá trị đã xuất hiện
+## 5. Key Insight: Turning a Subarray Problem into Looking Up Seen Values
 
-Đoạn `[l,r]` có tổng `K` khi và chỉ khi:
+Subarray `[l,r]` sums to `K` if and only if:
 
 \[
 P_{r+1}-P_l=K
@@ -192,34 +192,34 @@ P_{r+1}-P_l=K
 P_l=P_{r+1}-K
 \]
 
-Khi đang xét điểm cuối `r`, giá trị `P_{r+1}` đã biết. Thay vì thử lần lượt từng `l`, câu hỏi trở thành:
+When processing endpoint `r`, the value `P_{r+1}` is already known. Rather than iterating over every `l`, the question becomes:
 
-> **Đã có bao nhiêu tổng tiền tố đứng trước, bằng `P_{r+1}-K`?**
+> **How many prior prefix sums equal `P_{r+1}-K`?**
 
-Đây là chỗ cấu trúc bài toán mở ra thuật toán nhanh hơn. Ta không chỉ quan tâm **một giá trị có xuất hiện hay không**; ta cần biết **số lần xuất hiện**, vì mỗi vị trí tiền tố khác nhau tạo thành một đoạn khác nhau.
+Here the problem structure unlocks a faster algorithm. We do not merely care **whether a value has appeared**; we need its **occurrence count**, because each distinct prefix position forms a distinct subarray.
 
-Ví dụ `a = [1,-1,0]` có các tổng tiền tố `[0,1,0,0]`. Khi xét đoạn kết thúc ở vị trí 2 và `K = 0`, tổng tiền tố hiện tại bằng 0. Có **hai** tổng tiền tố 0 ở các vị trí trước đó, tương ứng với **hai đoạn** `[0,2]` và `[2,2]`. Dùng một `set` chỉ ghi “đã từng gặp 0” sẽ làm thiếu kết quả. Ta cần **bảng tần suất**.
+For example, `a = [1,-1,0]` has prefix sums `[0,1,0,0]`. When considering subarrays ending at index 2 with `K = 0`, the current prefix sum is 0. There are **two** earlier prefix sums equal to 0, corresponding to **two subarrays** `[0,2]` and `[2,2]`. Using a `set` that only tracks "seen 0" would miss results. We need a **frequency map**.
 
-### 5.1. Vì sao bảng băm phù hợp?
+### 5.1. Why Is a Hash Map Appropriate?
 
-Một `dict` / hash map lưu ánh xạ:
+A `dict` / hash map stores the mapping:
 
 ```text
-Giá trị tổng tiền tố -> số lần tổng đó đã xuất hiện
+Prefix sum value -> number of times that sum has appeared
 ```
 
-Khi xử lý từng phần tử từ trái sang phải:
+When processing elements from left to right:
 
-1. Cộng phần tử hiện tại vào tổng tiền tố `prefix`.
-2. Tra `freq[prefix - K]` để biết số đoạn mới kết thúc tại phần tử này.
-3. Cộng số đó vào `answer`.
-4. **Sau khi đếm**, tăng `freq[prefix]` để phục vụ các điểm cuối tiếp theo.
+1. Add the current element to the running prefix sum `prefix`.
+2. Look up `freq[prefix - K]` to find how many new subarrays end at this element.
+3. Add that count to `answer`.
+4. **After counting**, increment `freq[prefix]` to serve subsequent endpoints.
 
-Ban đầu cần `freq[0] = 1` vì có một tổng tiền tố rỗng `P_0 = 0`. Nó giúp đếm đoạn bắt đầu tại chỉ số 0.
+Initially we need `freq[0] = 1` because there is one empty prefix sum `P_0 = 0`. This allows counting subarrays starting at index 0.
 
-Thứ tự ở bước 2 và 4 **không được đảo**. Nếu ghi nhận tiền tố hiện tại trước khi tìm, khi `K=0` thuật toán sẽ tự ghép cùng một vị trí tiền tố với chính nó và đếm nhầm **đoạn rỗng**, vốn bị loại khỏi yêu cầu.
+The order of steps 2 and 4 **must not be swapped**. If the current prefix were recorded before querying, then when `K=0` the algorithm would pair the current prefix position with itself and erroneously count an **empty subarray**, which is excluded by the specification.
 
-### 5.2. Thuật toán tuyến tính
+### 5.2. Linear-Time Algorithm
 
 ```python
 def count_fast(a: list[int], k: int) -> int:
@@ -230,23 +230,23 @@ def count_fast(a: list[int], k: int) -> int:
     for value in a:
         prefix += value
 
-        # Các tiền tố cũ có giá trị prefix - k
-        # tạo ra đúng các đoạn mới có tổng k.
+        # Earlier prefixes equal to prefix - k
+        # produce exactly the new subarrays summing to k.
         answer += freq.get(prefix - k, 0)
 
-        # Ghi nhận tiền tố hiện tại SAU khi đã đếm.
+        # Record the current prefix AFTER counting.
         freq[prefix] = freq.get(prefix, 0) + 1
 
     return answer
 ```
 
-**Đặc điểm:** không cần lưu toàn bộ mảng tổng tiền tố `P`. Có thể duyệt lần lượt các giá trị đầu vào; bảng tần suất ghi lại thông tin cần thiết từ lịch sử.
+**Characteristic:** we do not need to store the full prefix sum array `P`. Input values can be streamed sequentially; the frequency map retains the required historical state.
 
-### 5.3. Truy vết một ví dụ có số âm và số 0
+### 5.3. Tracing an Example with Negatives and Zero
 
-Với `a = [1,-1,0,2,-2]` và `K = 0`, ban đầu `prefix = 0`, `answer = 0`, `freq = {0: 1}`.
+With `a = [1,-1,0,2,-2]` and `K = 0`, initially `prefix = 0`, `answer = 0`, `freq = {0: 1}`.
 
-| Bước, chỉ số `r` | `a[r]` | `prefix = P[r+1]` | Cần tìm `prefix-K` | Số lần đã gặp | `answer` sau bước |
+| Step, index `r` | `a[r]` | `prefix = P[r+1]` | Target `prefix-K` | Count seen so far | `answer` after step |
 |---|---:|---:|---:|---:|---:|
 | 0 | 1 | 1 | 1 | 0 | 0 |
 | 1 | -1 | 0 | 0 | 1 | 1 |
@@ -254,83 +254,83 @@ Với `a = [1,-1,0,2,-2]` và `K = 0`, ban đầu `prefix = 0`, `answer = 0`, `f
 | 3 | 2 | 2 | 2 | 0 | 3 |
 | 4 | -2 | 0 | 0 | 3 | **6** |
 
-Sau mỗi dòng, bảng `freq` được cập nhật với tiền tố của dòng đó. Ở bước cuối, số lần đã gặp tiền tố 0 là 3, nên xuất hiện **ba đoạn mới** kết thúc tại chỉ số 4. Tổng cộng ta được 6 đoạn, khớp hoàn toàn với cách vét cạn ở mục 2.
+After each row, `freq` is updated with that row's prefix. At the final step, prefix 0 has been seen 3 times, yielding **three new subarrays** ending at index 4. The total is 6 subarrays, matching the brute-force count in Section 2.
 
-Lưu ý rằng cùng một giá trị tiền tố có thể xuất hiện nhiều lần. **Tần suất**, chứ không phải tính duy nhất, là yếu tố quyết định số nghiệm.
+Note that the same prefix value can appear multiple times. **Frequency**, not mere presence, determines the number of solutions.
 
-### 5.4. Chứng minh tính đúng đắn bằng bất biến
+### 5.4. Proving Correctness with an Invariant
 
-Gọi `P_j` là tổng của `j` phần tử đầu, với `P_0=0`. Trước vòng lặp xử lý phần tử có chỉ số `r`, đặt `j=r`.
+Let `P_j` denote the sum of the first `j` elements, with `P_0=0`. Before the loop iteration processing the element at index `r`, set `j=r`.
 
-**Bất biến trước mỗi bước:**
+**Invariant before each step:**
 
 1. `prefix = P_j`.
-2. Với mọi giá trị `x`, `freq[x]` bằng số chỉ số `i` trong khoảng `0 ≤ i ≤ j` sao cho `P_i=x`.
-3. `answer` đếm đúng mọi đoạn không rỗng có tổng `K` và có điểm cuối nhỏ hơn `j`.
+2. For every value `x`, `freq[x]` equals the number of indices `i` in `0 ≤ i ≤ j` such that `P_i=x`.
+3. `answer` accurately counts every non-empty subarray with sum `K` whose endpoint is less than `j`.
 
-**Khởi tạo:** Trước phần tử đầu, `j=0`, `prefix=P_0=0`, `freq={0:1}` và `answer=0`. Chưa có đoạn kết thúc trước vị trí 0; cả ba điều đúng.
+**Initialization:** Before the first element, `j=0`, `prefix=P_0=0`, `freq={0:1}`, and `answer=0`. No subarray ends before index 0; all three clauses hold.
 
-**Duy trì:** Khi nhận `a[j]`, cập nhật `prefix=P_{j+1}`. Mọi đoạn kết thúc tại `j` có dạng `[i,j]` với `0 ≤ i ≤ j`. Đoạn đó có tổng `K` khi và chỉ khi `P_i=P_{j+1}-K`. Bảng `freq` đang lưu đúng số chỉ số `i` như vậy; cộng `freq[prefix-K]` vào `answer` sẽ đếm đúng tất cả đoạn mới, không thiếu và không trùng. Sau đó thêm `P_{j+1}` vào bảng, nên bảng đã sẵn sàng cho bước tiếp theo.
+**Maintenance:** Upon reading `a[j]`, update `prefix=P_{j+1}`. Every subarray ending at `j` has the form `[i,j]` with `0 ≤ i ≤ j`. That subarray has sum `K` if and only if `P_i=P_{j+1}-K`. `freq` currently holds the exact count of such indices `i`; adding `freq[prefix-K]` to `answer` counts all new valid subarrays with no omissions or duplicates. Then `P_{j+1}` is added to `freq`, preparing the map for the next step.
 
-**Kết thúc:** Khi đã duyệt hết `n` phần tử, không còn đoạn có điểm cuối chưa xét. Theo bất biến, `answer` là số tất cả đoạn hợp lệ cần tìm.
+**Termination:** Once all `n` elements have been processed, no subarray with an unexamined endpoint remains. By the invariant, `answer` equals the total number of valid subarrays.
 
-Lập luận này giải thích **vì sao thuật toán đúng**, thay vì chỉ chứng minh rằng kết quả khớp một vài ví dụ.
+This argument explains **why the algorithm is correct**, rather than merely showing that results match a few examples.
 
-## 6. Phân tích độ phức tạp và đánh đổi
+## 6. Complexity Analysis and Trade-offs
 
-| Phương pháp | Ý tưởng chính | Thời gian | Bộ nhớ phụ |
+| Approach | Key Idea | Time | Auxiliary Space |
 |---|---|---|---|
-| Vét cạn ba vòng | Với mỗi `(l,r)`, cộng lại toàn bộ đoạn | `O(n³)` | `O(1)` |
-| Tổng đang chạy | Cố định `l`, mở rộng `r` và cộng dồn | `O(n²)` | `O(1)` |
-| Tiền tố lưu trong mảng | Lấy hiệu `P[r+1]-P[l]`, vẫn xét các cặp | `O(n²)` | `O(n)` |
-| Tiền tố + hash map | Đếm số tiền tố cũ thỏa hiệu bằng `K` | **`O(n)` kỳ vọng** | **`O(n)`** trong trường hợp xấu |
+| Triple-loop brute force | Re-sum entire subarray for every `(l,r)` | `O(n³)` | `O(1)` |
+| Running sum | Fix `l`, extend `r` and accumulate | `O(n²)` | `O(1)` |
+| Stored prefix array | Subtract `P[r+1]-P[l]`, still check all pairs | `O(n²)` | `O(n)` |
+| Prefix sum + hash map | Count earlier prefixes satisfying difference `K` | **`O(n)` expected** | **`O(n)`** worst case |
 
-Độ phức tạp `O(n)` của lời giải cuối là theo giả định phép tra cứu/cập nhật hash map có chi phí trung bình `O(1)`. Trường hợp bảng băm hoạt động bất lợi có thể chậm hơn; cách phân tích trên cũng xem phép toán số nguyên là chi phí hằng số trong giới hạn số thông thường.
+The `O(n)` complexity of the final solution assumes average `O(1)` hash map lookups and updates. Adversarial hash behavior can be slower; the analysis above also treats integer arithmetic as constant-time within typical integer bounds.
 
-**Không có tối ưu miễn phí:** cách vét cạn dùng rất ít bộ nhớ, còn bản dùng hash map có thể cần lưu tới `n+1` giá trị tiền tố khác nhau. Nếu dữ liệu cực lớn hoặc bộ nhớ bị giới hạn, đây là đánh đổi cần cân nhắc.
+**There is no free optimization:** brute force uses minimal memory, whereas the hash-map solution may store up to `n+1` distinct prefix values. When data is massive or memory is tight, this trade-off must be weighed.
 
-**Vì sao phải xét phạm vi kiểu số?** Số đoạn con không rỗng nhiều nhất là:
+**Why check numeric type ranges?** The maximum number of non-empty subarrays is:
 
 \[
 \frac{n(n+1)}{2}
 \]
 
-Với `n=100.000`, giá trị lớn nhất là **5.000.050.000**, vượt giới hạn số nguyên có dấu 32-bit. Ngoài ra, nếu mỗi phần tử có trị tuyệt đối tới `10^9`, tổng tiền tố có thể đạt trị tuyệt đối `10^{14}`. Trong Java/C++ và các ngôn ngữ dùng kiểu nguyên cố định, cần dùng kiểu đủ rộng (chẳng hạn số nguyên có dấu 64-bit cho giới hạn đã nêu). Python có số nguyên độ chính xác tùy ý nên ví dụ code không bị tràn theo cùng cách.
+With `n=100,000`, the maximum count is **5,000,050,000**, exceeding the signed 32-bit integer limit. Furthermore, if each element has magnitude up to `10^9`, prefix sums can reach magnitude `10^{14}`. In Java/C++ and languages with fixed-width integers, sufficiently wide types (such as signed 64-bit integers for these bounds) are required. Python uses arbitrary-precision integers, so the code examples do not overflow in the same way.
 
-### 6.1. Điều gì khiến một tối ưu trở nên hợp lệ?
+### 6.1. What Makes an Optimization Valid?
 
-Một số kỹ thuật thường gặp cũng nhìn như “duyệt một lần”, nhưng phải kiểm tra **điều kiện áp dụng**:
+Several common techniques also look like "single-pass scans", but their **applicability conditions** must be verified:
 
-| Cấu trúc nhận ra | Kỹ thuật có thể phù hợp | Điều kiện/giới hạn cần kiểm tra |
+| Recognized Structure | Potentially Suitable Technique | Conditions / Limits to Check |
 |---|---|---|
-| Các đoạn kế tiếp dùng chung phần lớn phép cộng | Tổng đang chạy | Phép toán có thể cập nhật khi mở rộng đoạn |
-| Tổng đoạn bằng hiệu hai tiền tố | Tổng tiền tố | Dữ liệu có thứ tự, phép cộng có cấu trúc tương ứng |
-| Cần biết bao nhiêu tiền tố bằng một giá trị | Bảng tần suất | Có thể lưu và tra giá trị tổng tiền tố |
-| Tổng tăng theo chiều mở rộng cửa sổ | Hai con trỏ/cửa sổ trượt | Cần giả thiết về phần tử, thường là không âm; đếm đúng số đoạn còn phải xử lý số 0 cẩn thận |
-| Dữ liệu đã được sắp xếp và điều kiện có tính đơn điệu | Hai con trỏ hoặc tìm kiếm nhị phân | Phải bảo toàn ngữ nghĩa vị trí hoặc thứ tự mà bài toán yêu cầu |
-| Nhiều bài toán con giống nhau lặp lại | Ghi nhớ kết quả/quy hoạch động | Phải xác định trạng thái và quan hệ chuyển hợp lệ |
+| Adjacent subarrays share most additions | Running sum | Operation can be updated incrementally when extending the range |
+| Subarray sum equals difference of two prefixes | Prefix sums | Ordered data, operation supports inverse subtraction |
+| Need count of prefixes equal to a value | Frequency map | Prefix values can be stored and looked up |
+| Sum grows monotonically as window expands | Two pointers / sliding window | Requires element assumptions, typically non-negative; counting subarrays still needs care with zeros |
+| Data is sorted and condition is monotonic | Two pointers or binary search | Must preserve the positional or ordering semantics required by the problem |
+| Overlapping subproblems repeat | Memoization / dynamic programming | Must define valid state and transition relation |
 
-**Không nên sắp xếp mảng rồi dùng hai con trỏ** cho bài toán hiện tại: sắp xếp làm thay đổi khái niệm *đoạn liên tiếp theo thứ tự gốc*. Cũng không thể sử dụng trực tiếp quy tắc “tổng quá lớn thì thu nhỏ cửa sổ” nếu có số âm: bỏ một phần tử âm ở đầu có thể làm tổng tăng, phá vỡ lập luận đơn điệu.
+**Do not sort the array and apply two pointers** to the current problem: sorting alters the notion of *contiguous subarrays in the original order*. Nor can you directly apply "shrink the window when the sum is too large" when negative numbers exist: dropping a negative element from the front can increase the sum, breaking the monotonicity argument.
 
-## 7. Các lỗi rất dễ mắc khi tối ưu
+## 7. Common Mistakes When Optimizing
 
-### Lỗi 1: khởi tạo bảng tần suất rỗng
+### Mistake 1: Initializing the frequency map empty
 
-Sai:
+Wrong:
 
 ```python
-freq = {}  # Thiếu tiền tố P0 = 0
+freq = {}  # Missing empty prefix P0 = 0
 ```
 
-Nếu `a=[3]` và `K=3`, thuật toán sẽ không đếm được đoạn `[0,0]`. Đúng là:
+If `a=[3]` and `K=3`, the algorithm fails to count `[0,0]`. Correct is:
 
 ```python
 freq = {0: 1}
 ```
 
-### Lỗi 2: cập nhật bảng trước khi đếm
+### Mistake 2: Updating the map before counting
 
-Sai:
+Wrong:
 
 ```python
 prefix += value
@@ -338,55 +338,55 @@ freq[prefix] = freq.get(prefix, 0) + 1
 answer += freq.get(prefix - k, 0)
 ```
 
-Khi `K=0`, dòng cuối cho phép chọn cùng vị trí tiền tố cho cả đầu và cuối, tương ứng đoạn rỗng. Ví dụ `a=[5]`, `K=0` phải trả 0, nhưng cách viết sai có thể trả 1.
+When `K=0`, the last line allows choosing the same prefix position for both start and end, corresponding to an empty subarray. For example, `a=[5]`, `K=0` must return 0, but the buggy version returns 1.
 
-### Lỗi 3: dùng tập hợp thay vì bảng tần suất
+### Mistake 3: Using a set instead of a frequency map
 
-Sai về số lượng:
+Wrong count:
 
 ```text
-seen = {tổng tiền tố từng xuất hiện}
+seen = {prefix sums encountered so far}
 ```
 
-Tập hợp chỉ trả lời “đã xuất hiện chưa”, trong khi một giá trị có thể xuất hiện nhiều lần tại các chỉ số khác nhau. Với `a=[0,0,0], K=0`, đáp án là 6, không phải 3.
+A set only answers "has it appeared yet?", whereas a value can appear multiple times at different indices. For `a=[0,0,0], K=0`, the answer is 6, not 3.
 
-### Lỗi 4: áp dụng cửa sổ trượt khi có số âm
+### Mistake 4: Applying sliding window with negative numbers
 
-Ví dụ `a=[4,-3,2], K=3` có đoạn toàn mảng tổng bằng 3. Nếu thuật toán bỏ `4` ngay khi tổng tạm thời bằng `4 > K`, nó sẽ bỏ mất nghiệm này. Với số âm, việc thêm phần tử không bảo đảm tổng tăng.
+For instance, `a=[4,-3,2], K=3` has the full array summing to 3. If an algorithm drops `4` as soon as the temporary sum reaches `4 > K`, it misses this solution. With negative numbers, adding elements does not guarantee an increasing sum.
 
-### Lỗi 5: nhầm “giá trị giống nhau” với “đoạn giống nhau”
+### Mistake 5: Confusing "identical values" with "identical subarrays"
 
-Với `a=[1,1,1], K=2`, có hai đoạn tổng bằng 2: `[0,1]` và `[1,2]`. Dù đều mang giá trị `[1,1]`, chúng là hai đoạn hợp lệ ở vị trí khác nhau.
+With `a=[1,1,1], K=2`, there are two subarrays summing to 2: `[0,1]` and `[1,2]`. Even though both have values `[1,1]`, they are two valid subarrays at different positions.
 
-### Lỗi 6: chỉ nhìn tốc độ của thao tác trong RAM
+### Mistake 6: Looking only at in-RAM operation speed
 
-Trong chương trình thực tế, dữ liệu có thể đến từ tệp, mạng hoặc cơ sở dữ liệu. Thời gian đọc dữ liệu, phân tích cú pháp, truyền mạng hoặc ghi kết quả có thể chi phối tổng thời gian. Thuật toán `O(n)` là bước quan trọng, nhưng phép đo hiệu năng cuối cùng phải tính **toàn bộ đường đi của dữ liệu**.
+In real programs, data may come from files, networks, or databases. Time spent reading data, parsing, network transfer, or writing results can dominate total runtime. An `O(n)` algorithm is an important step, but final performance measurement must cover the **entire data path**.
 
-## 8. Kiểm thử để chứng minh bản tối ưu giữ nguyên kết quả
+## 8. Testing to Prove the Optimized Version Preserves Results
 
-### 8.1. Các ca chấp nhận cơ bản
+### 8.1. Core Acceptance Cases
 
-| Mảng `a` | `K` | Đáp án | Điều cần kiểm tra |
+| Array `a` | `K` | Answer | What Is Verified |
 |---|---:|---:|---|
-| `[]` | 0 | 0 | Không đếm đoạn rỗng |
-| `[0]` | 0 | 1 | Một đoạn độ dài 1 |
-| `[0,0,0]` | 0 | 6 | Tiền tố trùng nhau nhiều lần |
-| `[1,2,3]` | 3 | 2 | Đoạn `[1,2]` và `[3]` |
-| `[1,1,1]` | 2 | 2 | Hai đoạn cùng giá trị nhưng khác vị trí |
-| `[-2,-1,-3]` | -3 | 2 | Tổng âm |
-| `[1,-1,0,2,-2]` | 0 | 6 | Kết hợp âm, 0 và lặp tiền tố |
-| `[2,4]` | 9 | 0 | Không có nghiệm |
-| `[3,-3,3]` | 3 | 3 | Đoạn chồng lấn, tiền tố lặp lại |
+| `[]` | 0 | 0 | Empty subarray is not counted |
+| `[0]` | 0 | 1 | Single element of length 1 |
+| `[0,0,0]` | 0 | 6 | Repeated identical prefix sums |
+| `[1,2,3]` | 3 | 2 | Subarrays `[1,2]` and `[3]` |
+| `[1,1,1]` | 2 | 2 | Two subarrays with same values at different positions |
+| `[-2,-1,-3]` | -3 | 2 | Negative sums |
+| `[1,-1,0,2,-2]` | 0 | 6 | Combination of negatives, zero, and repeated prefixes |
+| `[2,4]` | 9 | 0 | No solution |
+| `[3,-3,3]` | 3 | 3 | Overlapping subarrays, repeated prefixes |
 
-### 8.2. Kiểm thử đối chiếu với vét cạn
+### 8.2. Differential Testing Against Brute Force
 
-Khi tối ưu một thuật toán, việc viết một bộ ví dụ thủ công là chưa đủ. Có thể tạo nhiều mảng nhỏ và so sánh **ba lời giải độc lập về mức tối ưu** trên cùng dữ liệu:
+When optimizing an algorithm, writing a handful of manual examples is not enough. You can generate many small arrays and compare **three independent solutions at different optimization levels** on the same data:
 
 ```python
 from itertools import product
 
-# Giả sử ba hàm count_cubic, count_quadratic và count_fast
-# đã được định nghĩa như ở các mục trước.
+# Assume count_cubic, count_quadratic, and count_fast
+# have been defined as in earlier sections.
 
 for n in range(6):
     for candidate in product((-1, 0, 1), repeat=n):
@@ -400,106 +400,106 @@ for n in range(6):
                 a, k, slow, medium, fast
             )
 
-print("Tất cả phép đối chiếu đều khớp.")
+print("All cross-checks matched.")
 ```
 
-Đây là **kiểm thử bằng vét cạn trên không gian đầu vào nhỏ**: mọi mảng dài từ 0 đến 5 với giá trị thuộc `{-1,0,1}` và mọi `K` từ -3 đến 3. Các ví dụ này không chứng minh đúng cho mọi đầu vào, nhưng rất hữu ích để bắt lỗi thứ tự cập nhật bảng, khởi tạo tiền tố, xử lý số 0 và âm.
+This is **exhaustive testing over a small input space**: every array of length 0 to 5 with values in `{-1,0,1}` and every `K` from -3 to 3. These examples do not prove correctness for all inputs, but they are very effective at catching map update ordering bugs, prefix initialization bugs, and zero/negative handling errors.
 
-Bài này không yêu cầu chạy benchmark để tin một kết quả đo lường chưa quan sát được. So sánh bậc độ phức tạp là lập luận phân tích; nếu đo thực tế, cần mô tả thiết bị, trình thông dịch, bộ dữ liệu, số lần lặp và phạm vi đo.
+This lesson does not ask you to run benchmarks to claim unmeasured empirical timings. Complexity comparisons are analytical arguments; if you do run actual measurements, describe the hardware, interpreter, dataset, iteration count, and measurement scope.
 
-### 8.3. Một số tính chất bất biến có thể kiểm tra thêm
+### 8.3. Additional Invariant Properties Worth Checking
 
-- Kết quả không âm và không vượt `n(n+1)/2`.
-- Với `a` toàn số 0 và `K=0`, kết quả bằng đúng `n(n+1)/2`.
-- Với `a=[]`, kết quả luôn là 0 cho mọi `K`.
-- Nếu nhân mọi phần tử và `K` với cùng một số nguyên **khác 0**, số đoạn thỏa điều kiện không thay đổi.
-- Nếu nối thêm một phần tử vào cuối mảng, các đoạn cũ vẫn còn; số đoạn thỏa điều kiện không thể giảm.
+- The result is non-negative and never exceeds `n(n+1)/2`.
+- When `a` is all zeros and `K=0`, the result equals `n(n+1)/2`.
+- When `a=[]`, the result is always 0 for any `K`.
+- Multiplying every element and `K` by the same **non-zero** integer does not change the count of qualifying subarrays.
+- Appending an element to the end of the array preserves all existing subarrays; the count of qualifying subarrays cannot decrease.
 
-Các tính chất này là ví dụ **kiểm thử theo thuộc tính (property-based testing)**, giúp phát hiện lỗi ngay cả khi chưa biết trước đáp án của mỗi đầu vào lớn.
+These properties are examples of **property-based testing**, helping catch bugs even when the exact answer for a large input is not known beforehand.
 
-## 9. Liên hệ với cách chương trình xử lý dữ liệu thật
+## 9. Connecting to How Real Programs Process Data
 
-Trong chương trình, thuật toán không chạy biệt lập: nó sống trong một hệ thống có giới hạn thời gian, RAM và cách nhận dữ liệu.
+In real programs, an algorithm does not run in isolation: it lives inside a system with time limits, RAM constraints, and data ingestion patterns.
 
-**Luồng dữ liệu:** lời giải dùng bảng tần suất chỉ cần đọc từng giá trị theo thứ tự, nên có thể xử lý một luồng số nguyên từ tệp hoặc kết nối mạng khi các giá trị lần lượt đến. Tuy nhiên, bộ nhớ vẫn có thể tăng tới `O(n)` vì phải ghi nhớ các tổng tiền tố khác nhau. “Chỉ duyệt một lượt” không đồng nghĩa “chỉ dùng bộ nhớ hằng số”.
+**Data streams:** the frequency-map solution only needs to read each value in sequence, so it can process an integer stream from a file or network connection as values arrive. However, memory can still grow up to `O(n)` because distinct prefix sums must be retained. "Single-pass" does not mean "constant memory".
 
-**Biểu diễn thông tin:** miền giá trị của tổng tiền tố có thể gồm số âm và số rất lớn. Một mảng đếm với chỉ số trực tiếp không nhất thiết phù hợp; hash map hỗ trợ khóa số nguyên mà không phải dành bộ nhớ cho toàn bộ khoảng giá trị.
+**Information representation:** the domain of prefix sums can include negative and very large integers. A directly indexed counting array is not necessarily suitable; a hash map supports integer keys without allocating memory across the entire value range.
 
-**Cơ sở dữ liệu:** nếu nhiều lần cần trả lời truy vấn tổng đoạn, có thể lưu các tổng tiền tố để tra hiệu nhanh. Nếu phải trả lời nhiều truy vấn với `K` khác nhau, mỗi lượt quét bảng tần suất có thể tốn `O(n)`; việc xây dựng chỉ mục hay tiền xử lý khác sẽ phụ thuộc số lượng truy vấn và ngân sách bộ nhớ. Không có một cấu trúc tối ưu cho mọi dạng truy vấn.
+**Databases:** if subarray sum queries are answered repeatedly, prefix sums can be stored for fast difference lookups. If many queries arrive with different `K` values, scanning a frequency map per query can cost `O(n)`; building indexes or other preprocessing depends on query volume and memory budget. No single structure is optimal for every query pattern.
 
-**Hệ điều hành và hiệu năng:** số lần truy cập bộ nhớ, phân bổ đối tượng hash map, tốc độ đọc tệp và cách tổ chức dữ liệu tác động đến thời gian thực tế. Các ký hiệu `O(n)`, `O(n²)` chỉ mô tả xu hướng tăng theo kích thước đầu vào, không cho biết số mili giây tuyệt đối.
+**Operating system and performance:** memory access counts, hash map object allocations, file read speed, and data layout all affect actual runtime. Notations like `O(n)` and `O(n²)` describe growth trends with input size, not absolute millisecond timings.
 
-## 10. Bài thực hành tự làm: biến thể chia hết
+## 10. Hands-On Exercise: Divisibility Variant
 
-### 10.1. Đề bài
+### 10.1. Problem Statement
 
-Cho mảng số nguyên `a` và một số nguyên dương `m`. Đếm số đoạn con liên tiếp, không rỗng, có tổng **chia hết cho `m`**.
+Given an integer array `a` and a positive integer `m`, count the number of non-empty contiguous subarrays whose sum is **divisible by `m`**.
 
-Ví dụ `a=[2,-2,0]` và `m=3`, đáp án là 3: các đoạn `[2,-2]`, `[2,-2,0]` và `[0]`.
+For example, with `a=[2,-2,0]` and `m=3`, the answer is 3: subarrays `[2,-2]`, `[2,-2,0]`, and `[0]`.
 
-Hãy tự triển khai theo quy trình:
+Implement following this process:
 
-1. Viết phiên bản vét cạn ba vòng lặp và giải thích tại sao nó đếm đúng.
-2. Loại vòng cộng tổng bên trong bằng cách giữ tổng đang chạy.
-3. Đặt `P_0=0` và `P_j` là tổng của `j` phần tử đầu. Chuyển điều kiện `P_{r+1}-P_l` chia hết cho `m` thành một quan hệ giữa **phần dư của hai tổng tiền tố**.
-4. Chọn cấu trúc dữ liệu đếm số lần xuất hiện của từng phần dư, xác định giá trị khởi tạo và **thứ tự tra cứu/cập nhật**.
-5. Phân tích độ phức tạp thời gian/bộ nhớ, xét cả `m` nhỏ và `m` lớn.
-6. Viết các ca kiểm thử cho mảng rỗng, số âm, số 0, `m=1`, phần dư lặp lại; đối chiếu kết quả với vét cạn.
+1. Write the triple-loop brute-force version and explain why it counts accurately.
+2. Eliminate the inner summation loop by maintaining a running sum.
+3. Let `P_0=0` and `P_j` be the sum of the first `j` elements. Transform the condition that `P_{r+1}-P_l` is divisible by `m` into a relationship between **remainders of two prefix sums**.
+4. Choose a data structure to count occurrences of each remainder, determine its initial value, and specify the **lookup/update order**.
+5. Analyze time and space complexity, considering both small `m` and large `m`.
+6. Write test cases for empty arrays, negative numbers, zeros, `m=1`, and repeated remainders; cross-check results against brute force.
 
-**Gợi ý toán học:**
+**Mathematical hint:**
 
 \[
-P_{r+1}-P_l \text{ chia hết cho } m
+P_{r+1}-P_l \text{ is divisible by } m
 \quad\Longleftrightarrow\quad
 P_{r+1}\bmod m=P_l\bmod m
 \]
 
-Khi hiện thực với số âm, kiểm tra quy tắc `mod` của ngôn ngữ. Nếu ngôn ngữ có phép chia lấy dư có thể trả số âm, chuẩn hóa phần dư về khoảng `[0,m-1]` trước khi dùng làm khóa.
+When implementing with negative numbers, check your language's `mod` rules. If the language's remainder operator can return negative values, normalize the remainder into `[0,m-1]` before using it as a key.
 
-### 10.2. Câu hỏi mở rộng
+### 10.2. Extension Questions
 
-- Nếu chỉ có phần tử **dương**, cửa sổ trượt có thể phù hợp với những biến thể nào? Sự có mặt của **số 0** ảnh hưởng thế nào đến việc đếm số đoạn?
-- Nếu bài toán thay thành **tìm một đoạn bất kỳ** thay vì **đếm tất cả đoạn**, cấu trúc dữ liệu và điều kiện dừng có thể thay đổi ra sao?
-- Nếu có một triệu phần tử nhưng máy chỉ có rất ít RAM, cần cân nhắc gì khi chọn giữa bản `O(n²), O(1)` bộ nhớ và bản `O(n), O(n)` bộ nhớ?
-- Nếu dữ liệu đi qua mạng và cần kết quả cập nhật sau từng phần tử, thuật toán nào xử lý được theo luồng? Thông tin trạng thái cần duy trì là gì?
+- If elements are strictly **positive**, for which variants might a sliding window fit? How does the presence of **zero** affect subarray counting?
+- If the problem changed to **finding any single subarray** instead of **counting all subarrays**, how could the data structure and stopping condition change?
+- If there are one million elements on a machine with very little RAM, what trade-offs arise between the `O(n²), O(1)`-space version and the `O(n), O(n)`-space version?
+- If data arrives over a network and results must update after each element, which algorithm supports streaming? What state must be maintained?
 
-### 10.3. Tiêu chí tự đánh giá
+### 10.3. Self-Assessment Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Met When |
 |---|---|
-| Đặc tả | Nêu rõ đoạn liên tiếp, đầu vào, đầu ra và trường hợp biên |
-| Vét cạn | Xét đủ mọi đoạn, không đếm trùng cặp chỉ số |
-| Nhận dạng cấu trúc | Chỉ ra phép tính lặp hoặc quan hệ hiệu tiền tố |
-| Tối ưu | Chọn đúng cấu trúc dữ liệu và thứ tự cập nhật |
-| Chứng minh | Phát biểu được bất biến và lý giải kết quả sau mỗi bước |
-| Phân tích | Ghi đúng thời gian, bộ nhớ, điều kiện áp dụng và kiểu số |
-| Kiểm thử | Có đối chiếu với vét cạn trên đầu vào nhỏ và ca âm, 0, rỗng |
+| Specification | Explicitly states contiguous subarrays, inputs, outputs, and edge cases |
+| Brute force | Covers all subarrays without double-counting index pairs |
+| Structure recognition | Identifies repeated addition or prefix-difference relationship |
+| Optimization | Chooses appropriate data structure and update order |
+| Proof | States an invariant and justifies the result after each step |
+| Analysis | Accurately states time, space, applicability conditions, and numeric types |
+| Testing | Cross-checks against brute force on small inputs plus negative, zero, and empty cases |
 
-## 11. Quy trình có thể tái sử dụng cho bài toán khác
+## 11. Reusable Workflow for Other Problems
 
 ```mermaid
 flowchart TD
-    A[Đọc yêu cầu và ràng buộc] --> B[Định nghĩa nghiệm và kiểm tra điều kiện]
-    B --> C[Viết vét cạn đúng]
-    C --> D[Phân tích vòng lặp và chi phí]
-    D --> E{Nhận ra cấu trúc nào?}
-    E --> F[Tính toán lặp: cộng dồn / tiền tố]
-    E --> G[Tra cứu lặp: hash map / chỉ mục]
-    E --> H[Đơn điệu: hai con trỏ / tìm kiếm]
-    E --> I[Bài toán con lặp: quy hoạch động]
-    F --> J[Thiết kế lời giải cải tiến]
+    A[Read requirements and constraints] --> B[Define solution and check conditions]
+    B --> C[Write correct brute force]
+    C --> D[Analyze loops and costs]
+    D --> E{What structure is revealed?}
+    E --> F[Repeated computation: running sum / prefix]
+    E --> G[Repeated lookup: hash map / index]
+    E --> H[Monotonicity: two pointers / search]
+    E --> I[Overlapping subproblems: dynamic programming]
+    F --> J[Design improved solution]
     G --> J
     H --> J
     I --> J
-    J --> K[Chứng minh bất biến và độ phức tạp]
-    K --> L[Kiểm thử đối chiếu với vét cạn]
-    L --> M[Đánh giá hiệu năng và giới hạn thực tế]
+    J --> K[Prove invariant and complexity]
+    K --> L[Differential test against brute force]
+    L --> M[Evaluate practical performance and limits]
 ```
 
-Một câu hỏi hữu ích sau khi viết từng vòng lặp là: **“Thông tin nào ở vòng trước có thể giữ lại để lần này khỏi tính từ đầu?”**. Câu hỏi thứ hai: **“Điều kiện để một ứng viên hợp lệ có thể được viết lại thành phép tra cứu hay quan hệ đơn điệu không?”**. Hai câu hỏi này thường dẫn tới cải tiến hiệu quả hơn việc thử thay đổi ngôn ngữ lập trình hoặc sử dụng thư viện không đúng chỗ.
+A useful question after writing any loop is: **"What information from the previous iteration can be retained so we do not recompute it from scratch this time?"**. A second question: **"Can the validity condition for a candidate be rewritten as a lookup or a monotonic relationship?"**. These two questions more often lead to effective improvements than switching programming languages or misapplying libraries.
 
-## Kết luận
+## Conclusion
 
-Với bài toán đếm đoạn con có tổng `K`, quá trình cải tiến đi qua ba ý tưởng rõ ràng: **liệt kê mọi đoạn** `O(n³)`; **giữ tổng đang chạy** để bỏ phép cộng lặp `O(n²)`; rồi **biến điều kiện tổng đoạn thành hiệu hai tiền tố và đếm tần suất tiền tố bằng hash map** để đạt `O(n)` kỳ vọng.
+For counting subarrays with sum `K`, optimization progressed through three clear ideas: **enumerating every subarray** in `O(n³)`; **maintaining a running sum** to remove repeated addition in `O(n²)`; and **rewriting the subarray sum condition as a difference of two prefixes and counting prefix frequencies with a hash map** to achieve expected `O(n)`.
 
-Bài học cốt lõi không nằm ở việc thuộc một mẹo cụ thể. Người học cần rèn quy trình: đặc tả đúng → viết lời giải mốc → nhìn ra tính toán trùng lặp hoặc quan hệ toán học → chọn cấu trúc dữ liệu → chứng minh đúng → kiểm thử và đánh giá đánh đổi. Quy trình này là nền tảng chung để tiếp cận thuật toán, cấu trúc dữ liệu và độ phức tạp trong nhiều bài toán thực tế.
+The core lesson is not memorizing a specific trick. Learners must practice the workflow: specify accurately → write a baseline solution → spot repeated computation or mathematical relationships → choose a data structure → prove correctness → test and evaluate trade-offs. This workflow is a shared foundation for approaching algorithms, data structures, and complexity in real-world problems.

@@ -1,168 +1,168 @@
-# Lựa chọn ApsaraDB RDS, PolarDB và OceanBase trên Alibaba Cloud
+# Choosing ApsaraDB RDS, PolarDB, and OceanBase on Alibaba Cloud
 
-> **Chương:** Cơ sở dữ liệu quan hệ
+> **Chapter:** Relational Databases
 >
 > **Module:** `CLOUD_PROVIDERS_ALIBABA`
 >
-> **Bối cảnh học tập:** Tìm hiểu xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Thực hành thiết kế hạ tầng an toàn, có khả năng mở rộng, giám sát và kiểm soát chi phí.
+> **Learning Context:** Learn to build and operate applications on Alibaba Cloud, from accounts, permissions, VPC, ECS, OSS, and databases to containers, serverless, and event integration. Practice designing secure, scalable infrastructure, monitoring, and cost control.
 
-Khi xây dựng một hệ thống học trực tuyến bằng Spring Boot trên ECS hoặc ACK, dữ liệu khóa học, đơn hàng, tiến độ học viên và thanh toán cần được lưu trong cơ sở dữ liệu quan hệ. Alibaba Cloud có các lựa chọn đáng cân nhắc: **ApsaraDB RDS**, **PolarDB** và **OceanBase**. Cả ba đều xử lý dữ liệu dạng bảng và hỗ trợ giao dịch, nhưng khác nhau về **kiến trúc mở rộng, hệ sinh thái SQL, mô hình cung ứng, chi phí, khả năng vận hành và rủi ro chuyển đổi**.
+When building an online learning platform with Spring Boot on ECS or ACK, course data, orders, student progress, and payments need to be stored in a relational database. Alibaba Cloud offers notable options: **ApsaraDB RDS**, **PolarDB**, and **OceanBase**. All three handle tabular data and support transactions, but they differ in **scaling architecture, SQL ecosystem, provisioning model, cost, operability, and migration risk**.
 
-Một lựa chọn tốt không phải sản phẩm có thông số marketing lớn nhất. Nó là phương án đáp ứng **tính đúng đắn giao dịch, tải thực tế, RPO/RTO, độ trễ, yêu cầu tương thích, nguồn lực vận hành và tổng chi phí sở hữu (TCO)** trong vòng đời dự kiến.
+A good choice is not the product with the highest marketing numbers. It is the option that satisfies **transactional correctness, actual workload, RPO/RTO, latency, compatibility requirements, operational resources, and total cost of ownership (TCO)** over the expected lifecycle.
 
-**Lưu ý thời điểm 29/11/2026:** tên **ApsaraDB for OceanBase** xuất hiện trong nhiều tài liệu cũ nhưng sản phẩm dưới kênh cơ sở dữ liệu trực tiếp của Alibaba Cloud đã được thông báo **ngừng bán mới và chuyển sang OceanBase Cloud trên Alibaba Cloud Marketplace**. Bài này phân biệt rõ năng lực **OceanBase Database** với **kênh mua và hỗ trợ dịch vụ**; không khuyến nghị người học mua mới qua cổng sản phẩm cũ.
+**Note as of 29/11/2026:** the name **ApsaraDB for OceanBase** appears in many legacy documents, but the product under Alibaba Cloud's direct database channel has been announced as **discontinued for new purchases and moved to OceanBase Cloud on Alibaba Cloud Marketplace**. This lesson clearly distinguishes **OceanBase Database** capabilities from the **purchasing and service support channel**; it does not recommend that learners buy new instances through the legacy product portal.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vị trí của cơ sở dữ liệu quan hệ trong kiến trúc Spring Boot + ECS/ACK + OSS, khác với block/file/object storage.
-2. Phân biệt **ApsaraDB RDS** là dịch vụ quản trị các engine phổ biến, **PolarDB** là họ cơ sở dữ liệu cloud-native, và **OceanBase** là cơ sở dữ liệu phân tán nhiều tenant có chế độ MySQL/Oracle.
-3. Nhận diện các engine **MySQL, PostgreSQL, SQL Server, MariaDB** trong RDS; các biến thể **PolarDB for MySQL, PolarDB for PostgreSQL, PolarDB for PostgreSQL (Compatible with Oracle)** và **PolarDB for Xscale/PolarDB-X**.
-4. Giải thích **primary/standby**, **read-only replica**, **compute–storage separation**, **shared storage**, **shared-nothing**, **sharding**, **tenant**, **quorum/Paxos** và **HTAP** ở mức dùng để ra quyết định.
-5. Trình bày rủi ro **read replica lag** và các mức read consistency khi chia đọc/ghi.
-6. Đánh giá yêu cầu **RPO/RTO, HA đa AZ, backup/PITR, DR đa Region, dữ liệu bền vững và failover của ứng dụng**, tránh nhầm HA với backup.
-7. Chọn dịch vụ theo **engine compatibility, kích thước dữ liệu, QPS/TPS, tỉ lệ read/write, khả năng scale và tổ chức vận hành**.
-8. Thiết kế kết nối private, firewall/whitelist, tài khoản database tối thiểu, TLS, encryption, secrets và quan sát SQL.
-9. Lập kịch bản benchmark và migration, xác minh hiệu năng, consistency và rollback trước cutover.
-10. Nhận biết thay đổi thương mại quan trọng của OceanBase Cloud qua **Alibaba Cloud Marketplace** từ 2025 đến 2027.
+1. Explain the role of relational databases in a Spring Boot + ECS/ACK + OSS architecture, as distinct from block/file/object storage.
+2. Distinguish **ApsaraDB RDS** as a managed service for popular engines, **PolarDB** as a cloud-native database family, and **OceanBase** as a multi-tenant distributed database with MySQL/Oracle modes.
+3. Identify the **MySQL, PostgreSQL, SQL Server, and MariaDB** engines in RDS; and the variants **PolarDB for MySQL, PolarDB for PostgreSQL, PolarDB for PostgreSQL (Compatible with Oracle)**, and **PolarDB for Xscale/PolarDB-X**.
+4. Explain **primary/standby**, **read-only replica**, **compute–storage separation**, **shared storage**, **shared-nothing**, **sharding**, **tenant**, **quorum/Paxos**, and **HTAP** at a decision-making level.
+5. Describe **read replica lag** risks and read consistency levels when splitting reads and writes.
+6. Evaluate requirements for **RPO/RTO, multi-AZ HA, backup/PITR, multi-Region DR, data durability, and application failover**, avoiding confusing HA with backup.
+7. Select a service based on **engine compatibility, data size, QPS/TPS, read/write ratio, scalability, and operations organization**.
+8. Design private connectivity, firewalls/whitelists, least-privilege database accounts, TLS, encryption, secrets, and SQL observability.
+9. Plan benchmarks and migrations, verifying performance, consistency, and rollback before cutover.
+10. Recognize important commercial changes to OceanBase Cloud via **Alibaba Cloud Marketplace** from 2025 to 2027.
 
-## 2. Cập nhật sản phẩm OceanBase bắt buộc biết trước khi chọn
+## 2. Mandatory OceanBase Product Update to Know Before Choosing
 
-Thông báo **“Service Update: ApsaraDB for OceanBase Moving to Alibaba Cloud Marketplace”**, công bố **30/12/2024**, mô tả việc chuyển OceanBase Cloud sang kênh Marketplace khi OceanBase hoạt động như nhà cung cấp độc lập. Lộ trình chính thức:
+The announcement **“Service Update: ApsaraDB for OceanBase Moving to Alibaba Cloud Marketplace”**, published on **30/12/2024**, describes moving OceanBase Cloud to the Marketplace channel as OceanBase operates as an independent provider. Official roadmap:
 
-| Mốc | Tác động với **ApsaraDB for OceanBase ở kênh cũ** |
+| Milestone | Impact on **ApsaraDB for OceanBase on the legacy channel** |
 |---|---|
-| **01/04/2025** | Khách hàng mới không thể mua qua cổng sản phẩm database Alibaba Cloud cũ; mua OceanBase Cloud qua Marketplace |
-| **01/01/2026** | Khách hàng hiện hữu không thể mua **instance mới** qua cổng cũ |
-| **01/01/2027** | Theo thông báo, ngừng gia hạn subscription và cập nhật version ở cổng cũ |
-| **01/07/2027** | Theo lịch công bố, dừng hoàn toàn dịch vụ qua cổng cũ, gồm console, support và ticket |
+| **01/04/2025** | New customers cannot purchase via the legacy Alibaba Cloud database product portal; purchase OceanBase Cloud via Marketplace |
+| **01/01/2026** | Existing customers cannot purchase **new instances** via the legacy portal |
+| **01/01/2027** | According to the notice, subscription renewals and version updates on the legacy portal stop |
+| **01/07/2027** | According to the published schedule, complete service termination via the legacy portal, including console, support, and tickets |
 
-Thông báo cũng nêu tùy chọn chuyển dịch vụ sang **OceanBase Cloud trên Marketplace** trong thời kỳ chuyển đổi, chủ yếu thay **console quản lý và nhà cung cấp dịch vụ**; các khách hàng hiện hữu nên liên hệ nhà cung cấp để xác định cách chuyển và trách nhiệm hỗ trợ cho hợp đồng của mình.
+The notice also mentions the option to transition services to **OceanBase Cloud on Marketplace** during the transition period, primarily changing the **management console and service provider**; existing customers should contact the provider to determine the transition method and support responsibilities for their contract.
 
-**Hệ quả cho bài học:**
+**Implications for the lesson:**
 
-- **Khách hàng mới:** khi cân nhắc OceanBase, đánh giá **OceanBase Cloud do OceanBase cung cấp trên Alibaba Cloud Marketplace**, điều kiện Region/SLA/contract/support thực tế; **không** làm theo hình ảnh console mua ApsaraDB for OceanBase legacy trong tài liệu cũ.
-- **Khách hàng còn instance legacy:** không xây kế hoạch mới phụ thuộc kênh cũ sau 2027; kiểm trạng thái chuyển giao, backup, bảo mật, endpoint, quyền IAM và người chịu trách nhiệm sự cố trước mốc dừng.
-- **Về kỹ thuật:** OceanBase Database vẫn có những năng lực phân tán, multi-tenancy, MySQL/Oracle compatibility; thay đổi ở đây là **kênh dịch vụ**, không phải kết luận công nghệ OceanBase đã ngừng tồn tại.
-- **Về pháp lý/chi phí:** Marketplace có thể có quy trình billing, hợp đồng, account và SLA/support khác RDS/PolarDB tự quản lý bởi Alibaba Cloud. Phải xác minh chứ không mặc định cùng một chính sách.
+- **New customers:** when considering OceanBase, evaluate **OceanBase Cloud provided by OceanBase on Alibaba Cloud Marketplace**, including actual Region/SLA/contract/support conditions; do **not** follow screenshots of the legacy ApsaraDB for OceanBase purchase console in older documentation.
+- **Customers with remaining legacy instances:** do not build new plans depending on the legacy channel after 2027; verify transition status, backups, security, endpoints, IAM permissions, and incident ownership before the end-of-service milestone.
+- **Technically:** OceanBase Database still has distributed capabilities, multi-tenancy, and MySQL/Oracle compatibility; the change here is the **service channel**, not a conclusion that OceanBase technology has ceased to exist.
+- **Legally/financially:** Marketplace may have different billing, contracts, accounts, and SLA/support processes than RDS/PolarDB self-managed by Alibaba Cloud. You must verify rather than assuming the same policy.
 
-Nguồn: [Thông báo chính thức Alibaba Cloud ngày 30/12/2024](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435) và [Hướng dẫn chuyển kênh OceanBase](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/oceanbase-switch-from-aliyun-official-website-channel-to-cloud-market). Các tài liệu OceanBase legacy được gắn nhãn **Deprecated** vẫn hữu ích khi nghiên cứu khái niệm, nhưng **không dùng làm bằng chứng còn có thể mua ở kênh cũ**.
+Sources: [Alibaba Cloud Official Notice on 30/12/2024](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435) and [OceanBase Channel Migration Guide](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/oceanbase-switch-from-aliyun-official-website-channel-to-cloud-market). Legacy OceanBase documents labeled **Deprecated** remain useful for studying concepts, but **must not be used as evidence that purchases are still available on the legacy channel**.
 
-## 3. Câu hỏi lựa chọn bắt đầu từ workload, không từ nhãn sản phẩm
+## 3. Selection Questions Start from Workload, Not Product Labels
 
-Giả sử một nền tảng học trực tuyến có:
+Suppose an online learning platform has:
 
-- 200.000 người dùng đăng ký, tăng theo mùa tuyển sinh.
-- API Spring Boot/ACK phục vụ tìm khóa học, xem bài học và thanh toán.
-- Dữ liệu cần giao dịch nhất quán: enrollments, payments, course progress.
-- Tải cơ sở 500 request/giây, đỉnh 3.000 request/giây, nhưng chỉ một phần request chạm database.
-- Dữ liệu quan hệ ban đầu 100 GiB, tăng dần lên 1 TiB qua nhiều năm.
-- 80% câu SQL là đọc, 20% ghi; có một số báo cáo nặng.
-- RPO tối đa 15 phút và RTO mục tiêu 30 phút (*các giá trị **giả định** để luyện thiết kế, không phải SLA của sản phẩm*).
+- 200,000 registered users, growing during enrollment seasons.
+- Spring Boot/ACK API serving course search, lesson viewing, and payments.
+- Data requiring consistent transactions: enrollments, payments, course progress.
+- Baseline load of 500 requests/second, peaking at 3,000 requests/second, though only a fraction of requests hit the database.
+- Initial relational data of 100 GiB, gradually growing to 1 TiB over several years.
+- 80% of SQL statements are reads, 20% writes; plus some heavy reports.
+- Maximum RPO of 15 minutes and target RTO of 30 minutes (*these are **hypothetical** values for design practice, not product SLAs*).
 
-**Không thể chọn database chỉ từ “3.000 request/giây”.** Cần đo số SQL mỗi HTTP request, cardinality, chỉ mục, transaction duration, concurrency, IOPS, network round-trips, bộ nhớ buffer và truy vấn khó nhất. Một `SELECT` theo primary key rất khác truy vấn `JOIN` 8 bảng và `GROUP BY` trên hàng chục triệu dòng.
+**You cannot choose a database solely from “3,000 requests/second”.** You need to measure SQL queries per HTTP request, cardinality, indexes, transaction duration, concurrency, IOPS, network round-trips, buffer memory, and the hardest queries. A `SELECT` by primary key is very different from an 8-table `JOIN` and `GROUP BY` across tens of millions of rows.
 
-Bản câu hỏi đầu vào tối thiểu:
+Minimum intake questionnaire:
 
-| Nhóm yêu cầu | Câu hỏi cần có bằng chứng |
+| Requirement Group | Questions Requiring Evidence |
 |---|---|
-| Hệ sinh thái | App đang dùng MySQL, PostgreSQL, SQL Server, MariaDB hay Oracle? Driver/extension/procedure nào? |
-| Tính đúng đắn | Có cần ACID, unique constraint, foreign key, consistent read sau write hay transaction phân tán? |
-| Tải | TPS, QPS, P95/P99 SQL latency, connection count, read/write mix, transaction hot spots? |
-| Dung lượng | Data + index + logs + backup hôm nay, tốc độ tăng và retention? |
-| Mở rộng | Chỉ cần tăng vCPU/RO replicas hay thực sự cần sharding và phân tán write? |
-| Sẵn sàng | Mất một AZ có chấp nhận được? RPO/RTO cụ thể? Mô hình DR Region khác? |
-| Di chuyển | Có phải giữ JDBC/SQL semantics, ORM, charset, timezone, collation, triggers, stored procedures? |
-| Bảo mật | VPC/private endpoint, encryption/TLS, phân quyền, audit, residency, KMS và secrets? |
-| Chi phí | Budget theo tháng, chi phí backup, proxy, replica, traffic, tool migration và nhân công? |
-| Vận hành | Đội có chuyên gia phân tán/DBA không? Ai chịu trách nhiệm incident/vendor support? |
+| Ecosystem | Is the app using MySQL, PostgreSQL, SQL Server, MariaDB, or Oracle? Which drivers/extensions/procedures? |
+| Correctness | Does it need ACID, unique constraints, foreign keys, consistent read-after-write, or distributed transactions? |
+| Load | TPS, QPS, P95/P99 SQL latency, connection count, read/write mix, transaction hot spots? |
+| Capacity | Data + indexes + logs + backups today, growth rate, and retention? |
+| Scaling | Does it only need more vCPU/RO replicas, or does it genuinely need sharding and distributed writes? |
+| Availability | Is losing one AZ acceptable? Specific RPO/RTO? Cross-Region DR model? |
+| Migration | Must JDBC/SQL semantics, ORM, charset, timezone, collation, triggers, and stored procedures be preserved? |
+| Security | VPC/private endpoint, encryption/TLS, access control, audit, residency, KMS, and secrets? |
+| Cost | Monthly budget, backup, proxy, replica, traffic, migration tool, and labor costs? |
+| Operations | Does the team have distributed systems/DBA specialists? Who owns incidents/vendor support? |
 
-## 4. Thuật ngữ nền tảng cần hiểu
+## 4. Foundational Terminology to Understand
 
-### 4.1. OLTP, OLAP và HTAP
+### 4.1. OLTP, OLAP, and HTAP
 
-- **OLTP (Online Transaction Processing):** rất nhiều giao dịch ngắn, nhỏ, có insert/update và yêu cầu đúng đắn. Ví dụ ghi enrollment, trừ suất đăng ký, thanh toán.
-- **OLAP (Online Analytical Processing):** quét/aggregate dữ liệu lớn, tính KPI, cohort, doanh thu, báo cáo nhiều tháng.
-- **HTAP (Hybrid Transactional/Analytical Processing):** phục vụ đồng thời giao dịch và phân tích với kiến trúc/tính năng tối ưu cho hai lớp tải, không cần duy trì hai nguồn dữ liệu hoàn toàn độc lập cho mọi trường hợp.
+- **OLTP (Online Transaction Processing):** very many short, small transactions involving inserts/updates and requiring strict correctness. Examples: recording enrollments, deducting seat quotas, payments.
+- **OLAP (Online Analytical Processing):** scanning/aggregating large datasets, computing KPIs, cohorts, revenue, multi-month reports.
+- **HTAP (Hybrid Transactional/Analytical Processing):** serving both transactions and analytics concurrently using architectures/features optimized for both workload classes, without needing to maintain two completely independent data sources for every case.
 
-**Nói một sản phẩm hỗ trợ HTAP không có nghĩa mọi truy vấn BI đều nên chạy chung với OLTP.** Cần benchmark mức ảnh hưởng CPU/memory/I/O, cô lập workload, consistency và giá. Có thể tách dữ liệu sang AnalyticDB, data warehouse hoặc pipeline nếu SLO và quy mô yêu cầu.
+**Saying a product supports HTAP does not mean every BI query should run alongside OLTP.** You must benchmark CPU/memory/I/O impact, workload isolation, consistency, and price. Data can be offloaded to AnalyticDB, a data warehouse, or a pipeline if SLOs and scale require it.
 
-### 4.2. Scale-up, read scale-out và write scale-out
+### 4.2. Scale-up, Read Scale-out, and Write Scale-out
 
-| Kiểu mở rộng | Mô hình | Điểm mạnh | Giới hạn |
+| Scaling Type | Model | Strengths | Limitations |
 |---|---|---|---|
-| **Scale up (vertical)** | Tăng CPU/RAM/IOPS của một writer | Dễ cho ứng dụng hiện hữu | Trần cấu hình, thay đổi có thể gây gián đoạn |
-| **Read scale-out** | Thêm read replicas/RO compute nodes | Giảm áp lực SELECT | Không trực tiếp tăng write throughput, có thể đọc chậm dữ liệu |
-| **Write scale-out/distributed** | Phân chia dữ liệu/transaction qua nhiều shard/nodes | Tăng năng lực ghi và dữ liệu trên nhiều node | Cross-shard transaction/joins, partition hot spot, vận hành phức tạp |
-| **Cache/queue/denormalization** | Giảm/tách request đến DB | Rẻ và ít thay đổi DB hơn trong nhiều tình huống | Cần invalidation, consistency và idempotency |
+| **Scale up (vertical)** | Increase CPU/RAM/IOPS of a single writer | Easy for existing applications | Configuration ceiling; changes can cause disruption |
+| **Read scale-out** | Add read replicas/RO compute nodes | Reduces `SELECT` pressure | Does not directly increase write throughput; may read stale data |
+| **Write scale-out/distributed** | Partition data/transactions across multiple shards/nodes | Increases write and data capacity across nodes | Cross-shard transactions/joins, partition hot spots, operational complexity |
+| **Cache/queue/denormalization** | Reduce/decouple requests hitting the DB | Cheaper and requires fewer DB changes in many scenarios | Requires invalidation, consistency, and idempotency |
 
-**Đừng chọn database phân tán chỉ vì “sau này sẽ lớn”.** Thử index, query tuning, cache, connection pooling, async processing và read replicas trước khi trả chi phí phức tạp cho distributed write.
+**Do not pick a distributed database just because “it will be big later”.** Try indexes, query tuning, caching, connection pooling, async processing, and read replicas before paying the complexity cost of distributed writes.
 
-### 4.3. Primary, standby và read-only
+### 4.3. Primary, Standby, and Read-Only
 
-- **Primary/writer:** nơi nhận transactions ghi.
-- **Standby/secondary dành HA:** replica để failover; **không mặc định mở đọc**.
-- **Read-only instance/node:** thành phần phục vụ SELECT từ ứng dụng; có thể tính phí riêng và có rủi ro lag.
-- **Cluster endpoint/proxy:** điểm kết nối logic để điều phối read/write, health và failover; không mặc định **mọi** sản phẩm/edition đều có chức năng giống nhau.
-- **PITR (Point-in-Time Recovery):** phục hồi đến một thời điểm trong phạm vi backup logs được giữ; khác replica HA.
+- **Primary/writer:** receives write transactions.
+- **HA standby/secondary:** replica for failover; **not open for reads by default**.
+- **Read-only instance/node:** component serving `SELECT` queries from the application; may be billed separately and carries lag risk.
+- **Cluster endpoint/proxy:** logical connection point coordinating read/write routing, health, and failover; **not every** product/edition has the same default capabilities.
+- **PITR (Point-in-Time Recovery):** restoring to a specific point in time within the retained backup logs window; distinct from an HA replica.
 
-Trong ApsaraDB RDS for MySQL High-availability Edition, **secondary chỉ làm standby và không phục vụ đọc**. Muốn scale đọc có thể thêm read-only instances hoặc chọn Cluster Edition được hỗ trợ. Với PolarDB for MySQL, cluster shared-storage thường có writer và nhiều read-only nodes sau proxy. Với OceanBase phân tán, dữ liệu được partition và sao chép theo node/tenant; không áp cùng thuật ngữ “một standby của RDS” cho mọi tổ hợp.
+In ApsaraDB RDS for MySQL High-availability Edition, the **secondary acts only as standby and does not serve reads**. To scale reads, you can add read-only instances or choose a supported Cluster Edition. With PolarDB for MySQL, a shared-storage cluster typically has a writer and multiple read-only nodes behind a proxy. With distributed OceanBase, data is partitioned and replicated across nodes/tenants; the same “one RDS standby” terminology does not apply to every combination.
 
-## 5. ApsaraDB RDS — lựa chọn managed SQL phổ biến
+## 5. ApsaraDB RDS — Popular Managed SQL Choice
 
-**ApsaraDB RDS** cung cấp database managed dựa trên các hệ phổ biến:
+**ApsaraDB RDS** provides managed databases based on popular engines:
 
 - **RDS for MySQL**.
 - **RDS for PostgreSQL**.
 - **RDS for SQL Server**.
 - **RDS for MariaDB**.
 
-Alibaba Cloud quản lý hạ tầng nền, patching theo quy trình dịch vụ, backup, một số cơ chế HA và monitoring. Ứng dụng vẫn chịu trách nhiệm **schema, query, index, database users, sự đúng đắn transaction, secrets và khôi phục dữ liệu nghiệp vụ**.
+Alibaba Cloud manages the underlying infrastructure, patching according to service procedures, backups, certain HA mechanisms, and monitoring. The application remains responsible for **schemas, queries, indexes, database users, transactional correctness, secrets, and business data recovery**.
 
-### 5.1. RDS MySQL Basic, High-availability và Cluster Edition
+### 5.1. RDS MySQL Basic, High-availability, and Cluster Edition
 
-| Edition | Topology | Secondary có đọc được? | Phù hợp |
+| Edition | Topology | Is Secondary Readable? | Suitable For |
 |---|---|---|---|
-| **Basic** | Một node DB | Không có | Lab, dev/test, dự án nhỏ **không yêu cầu HA cao** |
-| **High-availability (HA)** | Primary + secondary cho automatic failover | **Không**; cần read-only instance riêng nếu muốn scale đọc | API production phổ biến cần HA |
-| **Cluster Edition** | Primary + nhiều secondaries hỗ trợ đọc/failover theo phiên bản | Có thể đọc từ secondary được hỗ trợ | Workload vừa cần HA vừa nhiều read traffic |
+| **Basic** | Single DB node | None | Labs, dev/test, small projects **without high HA requirements** |
+| **High-availability (HA)** | Primary + secondary for automatic failover | **No**; separate read-only instances are needed to scale reads | Common production APIs requiring HA |
+| **Cluster Edition** | Primary + multiple secondaries supporting reads/failover per version | Can read from supported secondaries | Workloads needing both HA and heavy read traffic |
 
-Không lấy định nghĩa Cluster Edition của MySQL áp tự động cho PostgreSQL/SQL Server/MariaDB; kiểm chính xác **engine + version + Edition + Region**. Một số tính năng read replicas/serverless chỉ có ở tổ hợp nhất định. Cần nhớ rằng Basic **không có hot standby**; sự cố node hoặc bảo trì có thể gây gián đoạn dài hơn HA Edition.
+Do not automatically apply the MySQL Cluster Edition definition to PostgreSQL/SQL Server/MariaDB; check the exact **engine + version + Edition + Region**. Certain read replica/serverless features only exist in specific combinations. Remember that Basic **has no hot standby**; node failures or maintenance can cause longer outages than HA Edition.
 
-### 5.2. Khi RDS có lợi thế
+### 5.2. When RDS Has an Advantage
 
-1. Ứng dụng đã viết cho một engine phổ biến và muốn **ít thay đổi SQL/JDBC/ORM nhất**.
-2. Workload OLTP vừa/nhỏ đến lớn nhưng **chưa có bằng chứng cần distributed write**.
-3. Team muốn cơ chế backup/PITR/maintenance quen thuộc, chi phí và vận hành rõ.
-4. Có yêu cầu **SQL Server** hoặc **MariaDB** mà PolarDB/OceanBase không cung cấp cùng engine native.
-5. Cần triển khai nhanh cho Spring Boot microservice với một database riêng và yêu cầu scale-up/read replicas thông thường.
+1. The application is already written for a popular engine and wants **minimal changes to SQL/JDBC/ORM**.
+2. Small/medium to large OLTP workloads **without evidence of needing distributed writes**.
+3. The team wants familiar backup/PITR/maintenance mechanisms and clear cost and operations.
+4. There is a requirement for **SQL Server** or **MariaDB**, which PolarDB/OceanBase do not offer as native engines.
+5. Fast deployment is needed for a Spring Boot microservice with a dedicated database and standard scale-up/read replica requirements.
 
-### 5.3. Giới hạn và câu hỏi cần kiểm
+### 5.3. Limitations and Questions to Verify
 
-- Một writer trên phần lớn kiến trúc primary/secondary; read replicas không tăng số writers.
-- Tính năng và phí khác giữa Basic, HA, Cluster, Serverless, dedicated/general-purpose và storage type.
-- Scale compute/storage đôi khi có maintenance/cutover/connection reset; app phải retry an toàn.
-- RDS không cho quyền OS root như database tự quản lý trên ECS; extension/plugin/parameter có giới hạn.
-- Tạo **read-only instance** không có nghĩa write queries trên app tự chuyển đúng nơi; cần proxy/endpoint và consistency policy.
-- Cần kiểm whitelist/SG/VPC, vì RDS ở VPC private mặc định không đồng nghĩa mọi ECS trong VPC được phép truy cập.
+- Single writer on most primary/secondary architectures; read replicas do not increase the number of writers.
+- Features and pricing differ across Basic, HA, Cluster, Serverless, dedicated/general-purpose, and storage types.
+- Scaling compute/storage can sometimes involve maintenance/cutover/connection resets; the app must retry safely.
+- RDS does not grant OS root access like a self-managed database on ECS; extensions/plugins/parameters have limits.
+- Creating a **read-only instance** does not mean app write queries automatically route to the right place; proxy/endpoints and consistency policies are required.
+- Whitelists/SGs/VPCs must be checked, because RDS in a private VPC does not automatically allow every ECS in the VPC to connect.
 
-Tài liệu: [RDS overview](https://www.alibabacloud.com/help/en/rds/product-overview/what-is-apsaradb-rds-what-is-apsaradb-rds), [RDS Editions](https://www.alibabacloud.com/help/en/rds/product-overview/product-editions), [RDS MySQL HA](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
+Documentation: [RDS overview](https://www.alibabacloud.com/help/en/rds/product-overview/what-is-apsaradb-rds-what-is-apsaradb-rds), [RDS Editions](https://www.alibabacloud.com/help/en/rds/product-overview/product-editions), [RDS MySQL HA](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
 
-## 6. PolarDB — họ cơ sở dữ liệu cloud-native, không phải một engine duy nhất
+## 6. PolarDB — A Cloud-Native Database Family, Not a Single Engine
 
-PolarDB là họ dịch vụ cloud-native có khả năng tương thích với nhiều hệ sinh thái. Kiến trúc khác nhau **giữa các sản phẩm con**:
+PolarDB is a cloud-native service family compatible with multiple ecosystems. The architecture differs **across sub-products**:
 
-| Sản phẩm | Mô hình chính | Tương thích | Ý tưởng sử dụng |
+| Product | Primary Model | Compatibility | Use Case Idea |
 |---|---|---|---|
-| **PolarDB for MySQL** | Tách compute/storage, nhiều compute nodes dùng shared distributed storage | Hệ sinh thái MySQL | OLTP có nhiều SELECT, cần scale RO nhanh và storage lớn |
-| **PolarDB for PostgreSQL** | Shared storage ở triển khai centralized; có edition distributed riêng | PostgreSQL | PostgreSQL workloads, extension/SQL nâng cao, nhu cầu compute read elasticity |
-| **PolarDB for PostgreSQL (Compatible with Oracle)** | Nền PostgreSQL với Oracle compatibility layer | Tương thích **cao** với cú pháp Oracle, không phải Oracle Database nguyên bản | Di chuyển ứng dụng/SQL từ Oracle có assessment |
-| **PolarDB for Xscale (PolarDB-X)** | **Shared-nothing**/distributed option, các node phân mảnh dữ liệu | MySQL ecosystem, mức tương thích theo edition | Dữ liệu/tải ghi lớn cần mở rộng ngang |
+| **PolarDB for MySQL** | Compute/storage separation, multiple compute nodes sharing distributed storage | MySQL ecosystem | Read-heavy OLTP needing fast RO scaling and large storage |
+| **PolarDB for PostgreSQL** | Shared storage in centralized deployment; separate distributed edition | PostgreSQL | PostgreSQL workloads, advanced extensions/SQL, compute read elasticity needs |
+| **PolarDB for PostgreSQL (Compatible with Oracle)** | PostgreSQL base with Oracle compatibility layer | **High** compatibility with Oracle syntax, not native Oracle Database | Migrating apps/SQL from Oracle with assessment |
+| **PolarDB for Xscale (PolarDB-X)** | **Shared-nothing**/distributed option, nodes shard data | MySQL ecosystem, compatibility level varies by edition | Large data/write loads needing horizontal scaling |
 
-**Điểm dễ nhầm:** PolarDB for MySQL shared-storage **không đồng nghĩa** PolarDB-X shared-nothing. Hai kiến trúc phục vụ hai mục tiêu khác nhau; cần gọi đúng **engine, edition và deployment topology** khi so sánh với OceanBase.
+**Common confusion:** PolarDB for MySQL shared-storage is **not synonymous** with PolarDB-X shared-nothing. The two architectures serve different goals; specify the exact **engine, edition, and deployment topology** when comparing with OceanBase.
 
-### 6.1. Shared-storage: tách compute và storage
+### 6.1. Shared-Storage: Separating Compute and Storage
 
 ```mermaid
 flowchart TB
@@ -178,48 +178,48 @@ flowchart TB
     MB -.-> RO2
 ```
 
-Trong PolarDB for MySQL, database proxy có thể tự phân tách đọc/ghi theo mode và consistency settings. Tăng read-only nodes giúp phân tán SELECT mà không phải lưu một bản physical data copy độc lập cho **mỗi** compute node như mô hình replication thông thường. **Không nói “không có replication”**: storage nội bộ và data consistency vẫn được dịch vụ quản lý.
+In PolarDB for MySQL, the database proxy can automatically split reads and writes according to mode and consistency settings. Adding read-only nodes distributes `SELECT` queries without storing an independent physical data copy for **each** compute node as in traditional replication models. **Do not say “there is no replication”**: internal storage and data consistency are still managed by the service.
 
-### 6.2. Khi PolarDB phù hợp
+### 6.2. When PolarDB Fits Well
 
-- Workload MySQL/PostgreSQL **đọc nhiều**, tăng đột biến, cần thêm compute đọc/đổi cấu hình nhanh.
-- Database lớn, storage tăng và muốn tách tốc độ tăng data khỏi compute.
-- Yêu cầu database proxy/read/write splitting, session/global consistency tùy engine/version.
-- Cần tối ưu availability/elasticity cho workload production, có chấp nhận công cụ và mô hình tính phí PolarDB.
-- Muốn đánh giá chuyển từ RDS MySQL/PostgreSQL khi workload vượt ngưỡng của phiên bản RDS hiện dùng.
+- **Read-heavy** MySQL/PostgreSQL workloads with sudden spikes, needing rapid read compute additions/spec changes.
+- Large databases with growing storage where you want to decouple data growth rate from compute.
+- Requirements for database proxy/read/write splitting and session/global consistency depending on engine/version.
+- Needing optimized availability/elasticity for production workloads, accepting PolarDB tooling and billing models.
+- Wanting to evaluate migrating from RDS MySQL/PostgreSQL when workloads exceed the limits of the current RDS edition.
 
-### 6.3. Không hiểu “100% compatibility” là không phải test
+### 6.3. Do Not Interpret “100% Compatibility” as Skipping Testing
 
-Tài liệu quảng bá compatibility cao với MySQL/PostgreSQL; nhưng migration vẫn phải thử:
+Marketing documentation advertises high compatibility with MySQL/PostgreSQL; however, migrations still require testing:
 
 - JDBC driver/version, `sql_mode`, charset/collation, timezone.
-- Foreign keys, generated columns, JSON, window functions, CTE, triggers, stored routines, stored functions.
-- ORM dialect, migration scripts Flyway/Liquibase, read-after-write semantics.
-- Extension PostgreSQL, stored procedures đặc thù Oracle, PL/SQL packages và client protocol.
-- Quyền quản lý, parameter groups, binlog/CDC, replication limitations.
-- Hiệu năng của **SQL thực tế** và khả năng hiểu execution plan/optimizer.
+- Foreign keys, generated columns, JSON, window functions, CTEs, triggers, stored routines, stored functions.
+- ORM dialect, Flyway/Liquibase migration scripts, read-after-write semantics.
+- PostgreSQL extensions, Oracle-specific stored procedures, PL/SQL packages, and client protocols.
+- Administrative privileges, parameter groups, binlog/CDC, replication limitations.
+- Performance of **actual SQL** and understanding the execution plan/optimizer.
 
-PolarDB for PostgreSQL tương thích Oracle **không phải** lựa chọn thay thế plug-and-play cho mọi ứng dụng Oracle; dùng compatibility assessment và POC với stored procedures/packages trước.
+Oracle-compatible PolarDB for PostgreSQL is **not** a plug-and-play replacement for every Oracle application; run a compatibility assessment and POC with stored procedures/packages first.
 
-### 6.4. PolarDB-X là lựa chọn phân tán riêng
+### 6.4. PolarDB-X Is a Separate Distributed Option
 
-**PolarDB for Xscale / PolarDB-X** có kiến trúc phân tán/shared-nothing, phân vùng dữ liệu, scale-out qua data nodes, hỗ trợ distributed transactions và HTAP. Tài liệu 2026 mô tả cả dạng Standard (centralized) và Enterprise (distributed) với mức MySQL compatibility khác nhau.
+**PolarDB for Xscale / PolarDB-X** uses a distributed/shared-nothing architecture, partitions data, scales out via data nodes, and supports distributed transactions and HTAP. 2026 documentation describes both Standard (centralized) and Enterprise (distributed) forms with differing levels of MySQL compatibility.
 
-Một ứng dụng chỉ cần 200 GiB và vài trăm TPS không nên tự chọn PolarDB-X vì tên “distributed”. Khi business cần multi-terabyte/PB, write scale-out, massive transactions hoặc analytics kết hợp, hãy **đánh giá đồng thời PolarDB-X và OceanBase**, quan sát partition strategy, cross-shard queries, consistency, failover và chi phí.
+An application needing only 200 GiB and a few hundred TPS should not automatically pick PolarDB-X just because of the label “distributed”. When the business needs multi-terabyte/PB scale, write scale-out, massive transactions, or combined analytics, **evaluate PolarDB-X and OceanBase side by side**, examining partition strategy, cross-shard queries, consistency, failover, and cost.
 
-Nguồn: [PolarDB product overview](https://www.alibabacloud.com/help/en/polardb/product-introduction), [PolarDB Quick Start cập nhật 10/2026](https://www.alibabacloud.com/help/en/polardb/getting-started), [PolarDB-X architecture](https://www.alibabacloud.com/help/en/polardb/polardb-for-xscale/what-is-polardb-for-xscale).
+Sources: [PolarDB product overview](https://www.alibabacloud.com/help/en/polardb/product-introduction), [PolarDB Quick Start updated 10/2026](https://www.alibabacloud.com/help/en/polardb/getting-started), [PolarDB-X architecture](https://www.alibabacloud.com/help/en/polardb/polardb-for-xscale/what-is-polardb-for-xscale).
 
-## 7. OceanBase Database và OceanBase Cloud — distributed, multi-tenant
+## 7. OceanBase Database and OceanBase Cloud — Distributed, Multi-Tenant
 
-**OceanBase Database** được thiết kế theo mô hình cơ sở dữ liệu quan hệ phân tán, dữ liệu chia partition và nhiều replicas để hỗ trợ transaction consistency, HA và scale-out. Sản phẩm hỗ trợ **MySQL mode** và **Oracle mode**. Khái niệm quản lý trọng tâm là **cluster và tenant**.
+**OceanBase Database** is designed as a distributed relational database where data is partitioned with multiple replicas to support transactional consistency, HA, and scale-out. The product supports **MySQL mode** and **Oracle mode**. The core management concepts are **cluster and tenant**.
 
-### 7.1. Shared-nothing, partition và Paxos
+### 7.1. Shared-Nothing, Partitions, and Paxos
 
 ```mermaid
 flowchart TB
-    API["Spring Boot / SDK / JDBC"] --> Proxy["OceanBase Proxy (OBProxy)\nendpoint đến tenant"]
+    API["Spring Boot / SDK / JDBC"] --> Proxy["OceanBase Proxy (OBProxy)\nendpoint to tenant"]
     Proxy --> T["Tenant: course_service\nMySQL-mode / Oracle-mode"]
-    subgraph Nodes["Distributed cluster, multi-zone theo deployment"]
+    subgraph Nodes["Distributed cluster, multi-zone per deployment"]
       N1["OBServer A\nPartition P1 leader / replicas"]
       N2["OBServer B\nPartition P2 leader / replicas"]
       N3["OBServer C\nReplicas / quorum"]
@@ -231,67 +231,67 @@ flowchart TB
     N2 <-->|"Log replication / quorum\nPaxos"| N3
 ```
 
-Sơ đồ chỉ minh họa: placement, replica count, leader và quorum thực tế phụ thuộc bản OceanBase, deployment mode, zones và partition/table policy. Không mặc định mọi instance có ba AZ hoặc RPO=0 cho mọi lỗi/Region.
+The diagram is illustrative only: actual placement, replica count, leader, and quorum depend on the OceanBase version, deployment mode, zones, and partition/table policy. Do not assume every instance has three AZs or RPO=0 for every failure/Region.
 
-- **Partition:** chia bảng/dữ liệu theo key hoặc quy hoạch của engine; giúp phân phối tải và lưu trữ.
-- **Replica:** bản dữ liệu/log để đảm bảo tính khả dụng/nhất quán; consensus theo Paxos trong kiến trúc phù hợp.
-- **Tenant:** đơn vị cô lập tài nguyên logic, có CPU/memory/I/O và cơ sở dữ liệu riêng, thường dùng để chia nhiều ứng dụng/khách hàng trong một cluster.
-- **OBServer/OBProxy:** các thành phần dịch vụ cơ sở dữ liệu và điểm kết nối, không phải Kubernetes Pod của ứng dụng.
-- **MySQL/Oracle mode:** cách tương thích SQL/protocol, **không** được hiểu là chạy native MySQL Server hoặc Oracle Database.
+- **Partition:** splits tables/data by key or engine plan; helps distribute load and storage.
+- **Replica:** copy of data/logs to ensure availability/consistency; consensus via Paxos in applicable architectures.
+- **Tenant:** logical resource-isolation unit with dedicated CPU/memory/I/O and databases, commonly used to separate multiple applications/customers within one cluster.
+- **OBServer/OBProxy:** database service components and connection endpoints, not application Kubernetes Pods.
+- **MySQL/Oracle mode:** SQL/protocol compatibility modes; **must not** be interpreted as running native MySQL Server or Oracle Database.
 
-### 7.2. Khi OceanBase đáng đánh giá
+### 7.2. When OceanBase Is Worth Evaluating
 
-1. Dữ liệu lớn, nhiều giao dịch đồng thời, cần **scale-out cả storage lẫn write throughput** qua nhiều nodes.
-2. Hệ thống muốn phân tách nhiều tenants theo tài nguyên, có yêu cầu tổ chức dữ liệu và kiểm soát noisy neighbor.
-3. Workload OLTP có báo cáo/analytics cần HTAP trong cùng nền tảng; phải đo ảnh hưởng giữa workloads.
-4. Ứng dụng MySQL/Oracle có yêu cầu cao về transaction/availability và chấp nhận **đánh giá compatibility chuyên sâu**.
-5. Đội có năng lực DBA/đối tác hỗ trợ, và **kênh OceanBase Cloud Marketplace**, hợp đồng, Region/SLA được xác minh.
+1. Large data, high concurrency transactions, requiring **scale-out of both storage and write throughput** across multiple nodes.
+2. Systems needing to isolate multiple tenants by resources, with requirements for data organization and noisy-neighbor control.
+3. OLTP workloads with reporting/analytics needing HTAP on the same platform; cross-workload impact must be measured.
+4. MySQL/Oracle applications with high transaction/availability demands that accept **thorough compatibility evaluation**.
+5. The team has DBA/partner support capacity, and the **OceanBase Cloud Marketplace channel**, contract, Region/SLA are verified.
 
-### 7.3. Phức tạp và chi phí bị đánh giá thiếu
+### 7.3. Underestimated Complexity and Costs
 
-- Partition key sai tạo **hot partition/hot tenant**, distributed joins và cross-partition transactions đắt hơn.
-- Tenant có tài nguyên tối thiểu/quota riêng, allocation không cân xứng gây lãng phí hoặc ảnh hưởng workload khác.
-- Thay engine không loại bỏ SQL tuning, index design, connection pooling, transaction duration và data access patterns.
-- MySQL mode **không** hứa mọi behavior của một MySQL version đều giống; Oracle mode **không** cam kết mọi PL/SQL package, feature và license/application contract.
-- Phải đánh giá **API/console vận hành, vendor SLA, ticket support, billing, key management, backup/PITR và khả năng export** của OceanBase Cloud Marketplace hiện hành.
-- Trước khi gọi bất kỳ lệnh tạo instance nào cho người dùng mới, kiểm sản phẩm Marketplace đang cung ứng tại Region thực tế; tài liệu `ApsaraDB for OceanBase (Deprecated)` chỉ dùng làm tham khảo kỹ thuật.
+- Wrong partition keys create **hot partitions/hot tenants**, and distributed joins and cross-partition transactions are more expensive.
+- Tenants have dedicated minimum resources/quotas; unbalanced allocation causes waste or impacts other workloads.
+- Changing engines does not eliminate SQL tuning, index design, connection pooling, transaction duration, and data access patterns.
+- MySQL mode does **not** promise every behavior of a given MySQL version is identical; Oracle mode does **not** guarantee every PL/SQL package, feature, or license/application contract.
+- You must evaluate **operational API/console, vendor SLA, support tickets, billing, key management, backup/PITR, and export capabilities** of the current OceanBase Cloud Marketplace offering.
+- Before running any instance creation commands for new users, check the active Marketplace offering in the actual Region; `ApsaraDB for OceanBase (Deprecated)` docs are for technical reference only.
 
-Nguồn: [OceanBase Database features](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/product-introduction-features), [OceanBase cluster và tenant](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/user-guide-overview), [Thông báo chuyển Marketplace](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435).
+Sources: [OceanBase Database features](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/product-introduction-features), [OceanBase cluster and tenant](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/user-guide-overview), [Marketplace migration notice](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435).
 
-## 8. Bảng so sánh để ra quyết định
+## 8. Comparison Table for Decision Making
 
-| Tiêu chí | **ApsaraDB RDS** | **PolarDB** | **OceanBase Database / OceanBase Cloud** |
+| Criterion | **ApsaraDB RDS** | **PolarDB** | **OceanBase Database / OceanBase Cloud** |
 |---|---|---|---|
-| Bản chất | Managed database trên engines phổ biến | Cloud-native family, nhiều engines/topologies | Distributed relational DB, nhiều tenants |
+| Nature | Managed database on popular engines | Cloud-native family, multiple engines/topologies | Distributed relational DB, multi-tenant |
 | SQL ecosystem | MySQL, PostgreSQL, SQL Server, MariaDB | MySQL, PostgreSQL, Oracle-compatible; Xscale MySQL ecosystem | MySQL mode, Oracle mode |
-| Kiến trúc phổ biến | Primary/standby, RO instances/Cluster Edition theo engine | Shared-storage + proxy cho MySQL/PG centralized; Xscale distributed | Shared-nothing/distributed partitions + replicas + tenants |
-| Mở rộng đọc | RO instances/Cluster secondaries tùy edition | Thêm RO compute nodes/proxy; thêm các dạng distributed | Phân phối replicas/tenant và scale-out theo cấu hình |
-| Mở rộng ghi | Chủ yếu scale-up writer/thiết kế app shard | MySQL/PG centralized chủ yếu writer; Xscale distributed cho scale-out | Distributed write/transaction theo partition và cluster |
-| HA | HA/Cluster Edition, failover, cấu hình multi-AZ | Multi-node, HA multi-AZ theo edition | Quorum/replica/deployment mode theo instance |
-| Khả năng di chuyển | Dễ cho workload cùng engine native | Tốt khi cùng hệ sinh thái nhưng cần test | Cần đánh giá MySQL/Oracle mode và distributed semantics |
-| Phức tạp vận hành | Thấp–trung bình | Trung bình; proxy/consistency và nhiều edition | Cao hơn khi partition, tenant, distributed SQL; vendor support riêng |
-| Chi phí | Instance compute/storage, backups, read-only, proxy, requests/add-ons | Compute nodes, storage, backups, proxy/SQL Explorer/add-ons | Theo offer/contract OceanBase Marketplace, cluster/tenant/storage/backup/ops |
-| Đề xuất khởi đầu | **Mặc định tốt cho OLTP vừa và quen engine** | **Đọc nhiều/elasticity/data lớn với ecosystem phù hợp** | **Scale phân tán thật sự và có POC/vendor plan** |
-| Cảnh báo 2026 | Chọn đúng edition, không lấy Basic cho HA nghiêm ngặt | Phân biệt centralized PolarDB với PolarDB-X | **Legacy channel deprecated, chuyển Marketplace** |
+| Common architecture | Primary/standby, RO instances/Cluster Edition per engine | Shared-storage + proxy for MySQL/PG centralized; Xscale distributed | Shared-nothing/distributed partitions + replicas + tenants |
+| Read scaling | RO instances/Cluster secondaries depending on edition | Add RO compute nodes/proxy; distributed variants | Distribute replicas/tenants and scale-out per configuration |
+| Write scaling | Mainly scale-up writer/app-level sharding | MySQL/PG centralized mainly single writer; Xscale distributed for scale-out | Distributed writes/transactions by partition and cluster |
+| HA | HA/Cluster Edition, failover, multi-AZ configuration | Multi-node, multi-AZ HA per edition | Quorum/replica/deployment mode per instance |
+| Portability | Easy for workloads on the same native engine | Good within the same ecosystem, requires testing | Needs evaluation of MySQL/Oracle mode and distributed semantics |
+| Operational complexity | Low–medium | Medium; proxy/consistency and multiple editions | Higher with partitions, tenants, distributed SQL; separate vendor support |
+| Cost | Instance compute/storage, backups, read-only, proxy, requests/add-ons | Compute nodes, storage, backups, proxy/SQL Explorer/add-ons | Per OceanBase Marketplace offer/contract, cluster/tenant/storage/backup/ops |
+| Starting recommendation | **Good default for medium OLTP with familiar engines** | **Read-heavy/elasticity/large data in a matching ecosystem** | **True distributed scale with a POC/vendor plan** |
+| 2026 Warning | Pick the right edition; do not use Basic for strict HA | Distinguish centralized PolarDB from PolarDB-X | **Legacy channel deprecated, moved to Marketplace** |
 
-Không thể khẳng định một lựa chọn có **latency thấp nhất hoặc TCO thấp nhất** trên mọi workload. Kết luận hợp lệ phải dựa trên **benchmark cùng dataset và yêu cầu**, giá theo Region/edition và rủi ro vận hành.
+It is impossible to assert that one option has the **lowest latency or lowest TCO** across all workloads. Valid conclusions must rely on **benchmarks with the same dataset and requirements**, pricing per Region/edition, and operational risk.
 
-## 9. Cây quyết định nhanh
+## 9. Quick Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Có database engine/protocol bắt buộc?"] --> B{"Cần native SQL Server\nhoặc MariaDB?"}
-    B -->|"Có"| R["ApsaraDB RDS engine tương ứng"]
-    B -->|"Không"| C{"MySQL / PostgreSQL / Oracle?"}
-    C -->|"PG, không phân tán ghi"| D{"Mở rộng đọc + storage\nhoặc cloud-native elasticity?"}
-    D -->|"Chưa cần"| RP["RDS for PostgreSQL"]
-    D -->|"Cần"| PP["PolarDB for PostgreSQL"]
-    C -->|"MySQL"| E{"Cần scale-out write\ntrên nhiều shards/nodes?"}
-    E -->|"Không"| F{"RDS edition đã đáp ứng\nSLO và tải?"}
-    F -->|"Có"| RM["RDS for MySQL HA/Cluster"]
-    F -->|"Không, cần read elasticity"| PM["PolarDB for MySQL"]
-    E -->|"Có"| DIST["POC PolarDB-X và OceanBase"]
-    C -->|"Oracle cần giảm phụ thuộc"| ORA["Đánh giá PolarDB PG Oracle-compatible\nvà OceanBase Oracle mode"]
+    A["Mandatory database engine/protocol?"] --> B{"Need native SQL Server\nor MariaDB?"}
+    B -->|"Yes"| R["Corresponding ApsaraDB RDS engine"]
+    B -->|"No"| C{"MySQL / PostgreSQL / Oracle?"}
+    C -->|"PG, no distributed writes"| D{"Read + storage scaling\nor cloud-native elasticity?"}
+    D -->|"Not yet needed"| RP["RDS for PostgreSQL"]
+    D -->|"Needed"| PP["PolarDB for PostgreSQL"]
+    C -->|"MySQL"| E{"Need write scale-out\nacross shards/nodes?"}
+    E -->|"No"| F{"Current RDS edition meets\nSLOs and load?"}
+    F -->|"Yes"| RM["RDS for MySQL HA/Cluster"]
+    F -->|"No, need read elasticity"| PM["PolarDB for MySQL"]
+    E -->|"Yes"| DIST["POC PolarDB-X and OceanBase"]
+    C -->|"Oracle needing reduced dependency"| ORA["Evaluate PolarDB PG Oracle-compatible\nand OceanBase Oracle mode"]
     R --> Z["Benchmark + HA/PITR + Security\n+ TCO + migration tests"]
     RP --> Z
     PP --> Z
@@ -301,35 +301,35 @@ flowchart TD
     ORA --> Z
 ```
 
-Nếu workload là batch analytics thuần túy, điều kiện đặt ra có thể khiến **cả ba không phải lựa chọn tốt nhất**; xem data warehouse/OLAP như AnalyticDB hoặc MaxCompute theo bài toán. Bài này giới hạn vào relational transactional databases.
+If the workload is purely batch analytics, the constraints may make **none of the three the best fit**; consider a data warehouse/OLAP such as AnalyticDB or MaxCompute depending on the problem. This lesson is limited to relational transactional databases.
 
-## 10. Ba tình huống điển hình
+## 10. Three Typical Scenarios
 
-### 10.1. Nhóm A: LMS/API mới, 100 GiB, PostgreSQL, tải vừa
+### 10.1. Group A: New LMS/API, 100 GiB, PostgreSQL, Moderate Load
 
-Yêu cầu: giao dịch ACID, vài nghìn SQL/giây giờ cao điểm, hai AZ, query tối ưu bằng index; không cần phân tán write.
+Requirements: ACID transactions, a few thousand SQL/sec at peak, two AZs, queries optimized with indexes; no distributed writes needed.
 
-**Ứng viên ban đầu:** RDS for PostgreSQL với edition HA phù hợp. Lợi ích: native PG ecosystem, migration/tooling quen, vận hành gọn. **Bước tiếp:** benchmark, kiểm RPO/RTO, backup/PITR, lập kế hoạch read replicas nếu tăng tải.
+**Initial candidate:** RDS for PostgreSQL with an appropriate HA edition. Benefits: native PG ecosystem, familiar migration/tooling, lean operations. **Next steps:** benchmark, verify RPO/RTO, backup/PITR, and plan read replicas if load increases.
 
-Không chọn OceanBase chỉ vì yêu cầu có “2 AZ”; RDS HA đáp ứng được nhiều bài toán cơ bản hơn mà không cần đưa partition/tenant vào kiến trúc ứng dụng.
+Do not pick OceanBase merely for a “2 AZ” requirement; RDS HA solves basic requirements without introducing partitions/tenants into the application architecture.
 
-### 10.2. Nhóm B: ứng dụng MySQL, 2 TiB, đọc tăng 10 lần theo mùa
+### 10.2. Group B: MySQL App, 2 TiB, 10x Seasonal Read Spikes
 
-Yêu cầu: đọc hồ sơ/khóa học nhiều, ghi enrollment tập trung một writer; cần thay đổi read capacity nhanh, latency ổn định.
+Requirements: heavy reads of profiles/courses, enrollment writes centered on a single writer; needs fast read capacity adjustments and stable latency.
 
-**Ứng viên:** PolarDB for MySQL (shared storage + proxy + RO nodes) so với RDS MySQL HA/Cluster + read-only. Làm POC để đo query routing, read-after-write, session consistency, chi phí proxy/compute/storage và thời gian scale.
+**Candidates:** PolarDB for MySQL (shared storage + proxy + RO nodes) compared against RDS MySQL HA/Cluster + read-only. Run a POC to measure query routing, read-after-write, session consistency, proxy/compute/storage costs, and scaling time.
 
-Nếu dữ liệu 2 TiB nhưng write throughput vẫn ở mức một writer xử lý tốt, **chưa có lý do bắt buộc** chọn distributed sharding.
+If data is 2 TiB but write throughput is well handled by one writer, there is **no compelling reason** to adopt distributed sharding.
 
-### 10.3. Nhóm C: thanh toán/đơn hàng lớn, lượng ghi tăng và có hot partitions
+### 10.3. Group C: Large Payments/Orders, Growing Writes with Hot Partitions
 
-Yêu cầu: TB–PB dữ liệu nhiều tenants, high write TPS, transaction phân tán, nhiều báo cáo gần thời gian thực.
+Requirements: TB–PB of multi-tenant data, high write TPS, distributed transactions, frequent near-real-time reporting.
 
-**Ứng viên:** PolarDB-X Distributed Edition và OceanBase Cloud (Marketplace). Xác định partition key theo tenant/order/customer, tải transaction cross-shard, hot keys, DDL compatibility, throughput, recovery, chi phí cluster/tenant và SLA.
+**Candidates:** PolarDB-X Distributed Edition and OceanBase Cloud (Marketplace). Define partition keys by tenant/order/customer, measure cross-shard transaction load, hot keys, DDL compatibility, throughput, recovery, cluster/tenant costs, and SLAs.
 
-Không mặc định “OceanBase/PolarDB-X luôn nhanh hơn RDS” vì distributed transaction trên workload nhỏ hoặc nhiều cross-shard joins có thể tốn overhead. Chỉ chọn khi **kết quả POC và yêu cầu phân tán** làm rõ lợi ích.
+Do not assume “OceanBase/PolarDB-X is always faster than RDS” because distributed transactions on small workloads or frequent cross-shard joins incur overhead. Choose it only when **POC results and distributed requirements** demonstrate clear value.
 
-## 11. Kiến trúc triển khai Spring Boot an toàn
+## 11. Secure Spring Boot Deployment Architecture
 
 ```mermaid
 flowchart TB
@@ -339,48 +339,48 @@ flowchart TB
     AppA --> Pool["JDBC HikariCP\nretry, timeout, TLS"]
     AppB --> Pool
     Pool --> Endpoint["Private DB endpoint\nPrimary / cluster endpoint"]
-    Endpoint --> DB[("Chọn một trong:\nRDS HA/Cluster\nPolarDB cluster\nOceanBase tenant")]
+    Endpoint --> DB[("Choose one:\nRDS HA/Cluster\nPolarDB cluster\nOceanBase tenant")]
     DB --> Backups["Backups + PITR + restore drill"]
     DB --> Metrics["CloudMonitor / DAS / SQL audit\nslow queries + connections"]
-    AppA --> OSS["OSS: files/media\nkhông lưu BLOB lớn mặc định"]
+    AppA --> OSS["OSS: files/media\ndo not store large BLOBs by default"]
     AppB --> OSS
     Secret["Secrets manager / KMS\nRAM role for retrieval"] -.-> AppA
     Secret -.-> AppB
 ```
 
-**Không thể gắn cả ba loại database vào cùng một endpoint chỉ bằng đổi một chuỗi JDBC.** Sơ đồ là phương án thay thế nhau khi lựa chọn. JDBC URL, dialect và protocol khác theo engine/mode, còn schema migration phải được thử riêng.
+**You cannot plug all three database types into the same endpoint simply by swapping one JDBC string.** The diagram shows mutually exclusive alternatives during selection. JDBC URLs, dialects, and protocols vary by engine/mode, and schema migrations must be tested separately.
 
-### 11.1. Phân lớp quyền
+### 11.1. Layered Permissions
 
-- **RAM:** ai có thể tạo/sửa/xóa instance/cluster, backup, whitelist, monitoring, KMS.
-- **Database accounts:** username và grants SQL để `SELECT/INSERT/UPDATE/DELETE` trong schema tương ứng.
-- **VPC/whitelist/security groups:** nguồn mạng nào có thể kết nối DB.
-- **TLS và KMS/TDE:** bảo vệ dữ liệu truyền trên mạng và lưu trữ.
-- **Application authorization:** người dùng khóa học nào được đọc thông tin nào; không do RAM hay DBA tự giải quyết.
+- **RAM:** who can create/modify/delete instances/clusters, backups, whitelists, monitoring, and KMS.
+- **Database accounts:** usernames and SQL grants for `SELECT/INSERT/UPDATE/DELETE` within the corresponding schema.
+- **VPC/whitelists/security groups:** which network sources can reach the DB.
+- **TLS and KMS/TDE:** protecting data in transit and at rest.
+- **Application authorization:** which course users can read which information; not solved by RAM or the DBA alone.
 
-Cấp RAM `AliyunRDSFullAccess` cho Pod **không đồng nghĩa** Pod có SQL `SELECT` permission; ngược lại database account với quyền `SELECT` không tự cho phép sửa cấu hình cloud backup bằng API.
+Granting RAM `AliyunRDSFullAccess` to a Pod **does not mean** the Pod has SQL `SELECT` permission; conversely, a database account with `SELECT` cannot modify cloud backup settings via API.
 
-### 11.2. HA, multi-AZ và DR không tự là một
+### 11.2. HA, Multi-AZ, and DR Are Not Automatically the Same Thing
 
-Một instance HA có thể failover trong một Region; các thứ cần kiểm thêm:
+An HA instance can fail over within a Region; additional checks are needed:
 
-1. Chính xác **Zone của primary/secondary** và liệu edition có multi-AZ không.
-2. RPO cho lỗi node, AZ và Region; synchronous/semi-synchronous/asynchronous replication khác nhau.
-3. Endpoint/connection reset và thời gian DNS/proxy failover; JDBC pool retry/idempotency.
-4. Backup và log retention để PITR khi xóa nhầm/schema sai.
-5. Cross-region backup/replica/DR khi mất Region; chủ động chọn theo SLO.
-6. Ứng dụng stateless và đủ node khác AZ để vẫn gọi database.
+1. Exact **Zones of primary/secondary** and whether the edition is multi-AZ.
+2. RPO for node, AZ, and Region failures; synchronous/semi-synchronous/asynchronous replication behave differently.
+3. Endpoint/connection resets and DNS/proxy failover times; JDBC pool retry/idempotency.
+4. Backup and log retention for PITR in case of accidental deletion/bad schema changes.
+5. Cross-region backups/replicas/DR for Region loss; actively chosen per SLO.
+6. Stateless applications with enough nodes in other AZs to still reach the database.
 
-**Replication sẽ sao chép cả dữ liệu xóa nhầm hoặc SQL sai**; replica HA không thay thế backup/PITR. RPO=0 hoặc SLA 99.99% nêu trong một trang marketing không được sử dụng làm cam kết cho mọi edition, Zone, trường hợp mất Region và hợp đồng.
+**Replication also copies accidental deletions or bad SQL**; HA replicas do not replace backup/PITR. An RPO=0 or 99.99% SLA stated on a marketing page cannot be assumed as a guarantee for every edition, Zone, Region-loss scenario, and contract.
 
-## 12. Read/write splitting và consistency: chỗ dễ mắc lỗi nghiệp vụ
+## 12. Read/Write Splitting and Consistency: Common Business Logic Pitfall
 
-### 12.1. Transaction nhất quán quan trọng hơn độ trễ đọc
+### 12.1. Transactional Consistency Matters More Than Read Latency
 
-Ví dụ ứng dụng:
+Application example:
 
 ```sql
--- Ví dụ SQL dùng cú pháp MySQL-family, bảng tạo ở lab.
+-- SQL example using MySQL-family syntax, table created in lab.
 START TRANSACTION;
 
 INSERT INTO enrollments (student_id, course_id, status)
@@ -388,107 +388,107 @@ VALUES (1001, 9001, 'ENROLLED');
 
 COMMIT;
 
--- Nếu SELECT này đi qua một read-only replica còn lag,
--- record mới có thể chưa xuất hiện ngay.
+-- If this SELECT goes through a lagging read-only replica,
+-- the new record might not appear immediately.
 SELECT status
 FROM enrollments
 WHERE student_id = 1001 AND course_id = 9001;
 ```
 
-Nếu `INSERT` thành công nhưng `SELECT` ngay sau đó được gửi đến replica asynchronous chưa kịp áp dụng log, UI có thể báo học viên “chưa đăng ký”. Đây là lỗi **consistency/routing**, không nhất thiết mất transaction.
+If `INSERT` succeeds but the immediate `SELECT` is routed to an asynchronous replica that has not yet applied the log, the UI might tell the student “not enrolled”. This is a **consistency/routing bug**, not necessarily a lost transaction.
 
-### 12.2. PolarDB proxy có các mức consistency
+### 12.2. PolarDB Proxy Offers Consistency Levels
 
-PolarDB for MySQL với RO nodes hỗ trợ các mức như **eventual**, **session**, **global** và một mode global hiệu năng cao theo phiên bản. Trong mô hình phù hợp:
+PolarDB for MySQL with RO nodes supports levels such as **eventual**, **session**, **global**, and a high-performance global mode depending on version. In applicable models:
 
-- **Eventual:** throughput đọc cao, có thể stale read.
-- **Session:** cùng session có thể đọc lại ghi của chính mình; phải hiểu pooling/session semantics.
-- **Global:** tăng mức bảo đảm các read khác session nhưng có thể tăng độ trễ, chờ RO theo kịp.
-- **Primary endpoint:** gửi query tới primary khi cần hành vi đơn giản/dễ dự đoán, có giới hạn năng lực writer.
+- **Eventual:** high read throughput, stale reads possible.
+- **Session:** the same session can read its own writes; pooling/session semantics must be understood.
+- **Global:** increases guarantees for reads across different sessions but may increase latency while waiting for RO catch-up.
+- **Primary endpoint:** sends queries to the primary when simple/predictable behavior is needed, bounded by writer capacity.
 
-Không áp dụng tên và mức guarantee này nguyên xi cho RDS proxy hoặc OceanBase; xem tài liệu engine/edition cụ thể.
+Do not apply these exact names and guarantee levels verbatim to RDS proxy or OceanBase; check the specific engine/edition documentation.
 
-### 12.3. Chiến lược trong Spring Boot
+### 12.3. Strategies in Spring Boot
 
-1. Với thao tác có tính giao dịch (đăng ký khóa học, thanh toán, đối soát), giữ read-after-write trong **cùng transaction/session** hoặc dùng writer endpoint nếu thiết kế yêu cầu.
-2. Với trang danh sách khóa học, chấp nhận vài giây stale data nếu đã thỏa thuận consistency.
-3. Không bật read/write splitting cho toàn bộ SQL mà không kiểm stored procedures, temp tables, session variables, locks, transactions, multi-statement batch và JDBC pool behavior.
-4. Đo **replica lag**, stale-read rate và query routing metrics. Khi lag vượt SLO, ưu tiên writer hoặc chặn traffic theo policy.
-5. Đánh giá có cần session stickiness, retry idempotent hay read consistency mode cao hơn.
+1. For transactional operations (course enrollment, payment, reconciliation), keep read-after-write in the **same transaction/session** or use the writer endpoint if design requires.
+2. For course catalog pages, tolerate a few seconds of stale data if consistency agreements allow.
+3. Do not enable read/write splitting across all SQL without checking stored procedures, temp tables, session variables, locks, transactions, multi-statement batches, and JDBC pool behavior.
+4. Measure **replica lag**, stale-read rate, and query routing metrics. When lag exceeds SLO, route to the writer or shed traffic per policy.
+5. Evaluate whether session stickiness, idempotent retries, or a stronger read consistency mode is required.
 
-Nguồn: [PolarDB for MySQL consistency levels](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/consistency-levels) và [PolarDB read/write splitting](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/read-or-write-splitting-2).
-## 13. Quy hoạch sizing từ SQL workload thực tế
+Sources: [PolarDB for MySQL consistency levels](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/consistency-levels) and [PolarDB read/write splitting](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/read-or-write-splitting-2).
+## 13. Capacity Sizing from Real SQL Workloads
 
-### 13.1. Thu thập baseline trước khi mua
+### 13.1. Collect a Baseline Before Purchasing
 
-Để chọn đúng dịch vụ và instance type, thu thập ít nhất:
+To pick the right service and instance type, collect at least:
 
-| Chỉ số | Cách diễn giải | Tác động tới lựa chọn |
+| Metric | Interpretation | Impact on Choice |
 |---|---|---|
-| `QPS`, `TPS` | SQL requests và transactions/giây, riêng peak P95/P99 | Khả năng CPU/transaction engine |
-| `p95/p99 query latency` | Độ trễ SQL tại tải mục tiêu, phân loại query type | Chọn instance, index, proxy và topology |
-| Active connections | Số kết nối thực thi, idle vs active, connection churn | HikariCP/DB connection capacity/proxy |
-| CPU, memory, buffer/cache hit | CPU saturate, working set có nằm trong RAM? | Scale compute; index/cache tuning |
-| Read/write ratio | Tỉ lệ SQL theo load và transaction, không chỉ HTTP requests | Read-only nodes hay scale writer |
-| Storage/IOPS/throughput | Data + indexes + WAL/binlog/temp + tốc độ tăng | Disk/storage tier và I/O limits |
-| Lock waits/deadlocks | Transaction contention, long-running transaction | Transaction/schema/query redesign |
-| Replica lag | Mức trễ khi đọc/HA và mức ảnh hưởng business | Consistency mode, traffic routing |
-| Backup size & recovery speed | Full backup time, binlog/log retention, restore duration | RPO/RTO và storage cost |
-| Growth forecast | Dữ liệu 12–36 tháng, retention và số tenants | Giới hạn kiến trúc/scale path |
+| `QPS`, `TPS` | SQL requests and transactions/sec, separate P95/P99 peaks | CPU/transaction engine capacity |
+| `p95/p99 query latency` | SQL latency at target load, broken down by query type | Instance, indexes, proxy, and topology choice |
+| Active connections | Executing connections, idle vs active, connection churn | HikariCP/DB connection capacity/proxy |
+| CPU, memory, buffer/cache hit | CPU saturation, does working set fit in RAM? | Scale compute; index/cache tuning |
+| Read/write ratio | SQL ratio by load and transaction, not just HTTP requests | Read-only nodes vs writer scaling |
+| Storage/IOPS/throughput | Data + indexes + WAL/binlog/temp + growth rate | Disk/storage tier and I/O limits |
+| Lock waits/deadlocks | Transaction contention, long-running transactions | Transaction/schema/query redesign |
+| Replica lag | Delay during reads/HA and business impact | Consistency mode, traffic routing |
+| Backup size & recovery speed | Full backup time, binlog/log retention, restore duration | RPO/RTO and storage cost |
+| Growth forecast | 12–36 month data, retention, and tenant count | Architecture limits/scale path |
 
-**Không lấy giá trị demo 100 GiB/3.000 request/s làm dự toán sản phẩm thật.** Lấy metrics từ môi trường đang chạy hoặc thử load với dataset đại diện, kể cả bảng hot, lock contention, batch writes và concurrency.
+**Do not use the demo values 100 GiB / 3,000 req/s as real production estimates.** Gather metrics from running environments or load-test with a representative dataset, including hot tables, lock contention, batch writes, and concurrency.
 
-### 13.2. Đừng so chi phí bằng cùng số vCPU rồi kết luận
+### 13.2. Do Not Compare Costs by Equal vCPU Counts
 
-RDS, PolarDB và OceanBase có kiến trúc khác nhau. “8 vCPU, 32 GiB” chưa chắc cùng hiệu năng vì:
+RDS, PolarDB, and OceanBase have different architectures. “8 vCPU, 32 GiB” does not guarantee equal performance because:
 
-- Engine optimizer, index, compression, cache, concurrency và MVCC khác nhau.
-- Read/write proxy, distributed transaction và network hops thay đổi latency.
-- Storage tách compute, local SSD/ESSD hoặc multi-replica architecture có throughput/billing khác.
-- Thêm RO node chỉ xử lý một phần SQL, không giảm write pressure như nhau.
-- Distributed query tiêu thụ tài nguyên trên nhiều nodes, không đơn giản chia đều hóa đơn theo tổng vCPU.
-- Khả năng hỗ trợ hiệu năng phụ thuộc loại instance/family/edition và vùng sẵn sàng.
+- Engine optimizers, indexes, compression, caching, concurrency, and MVCC differ.
+- Read/write proxies, distributed transactions, and network hops alter latency.
+- Compute–storage separation, local SSD/ESSD, or multi-replica architectures have different throughput/billing.
+- Adding an RO node only handles part of the SQL and does not reduce write pressure equally.
+- Distributed queries consume resources across multiple nodes rather than simply dividing a bill evenly by total vCPUs.
+- Performance support depends on instance type/family/edition and availability zone.
 
-Để so sánh công bằng, đo **cost per successful business transaction** khi đáp ứng cùng SLO, dữ liệu, HA/backup và mức concurrency; không chỉ lấy tổng số core hoặc giá storage/GiB.
+To compare fairly, measure **cost per successful business transaction** while meeting the same SLO, dataset, HA/backup, and concurrency; do not just compare core counts or storage price per GiB.
 
-## 14. Khả năng sẵn sàng: HA, backup, PITR và DR theo lỗi cụ thể
+## 14. Availability: HA, Backup, PITR, and DR by Specific Failure
 
-### 14.1. Bốn nhóm sự cố cần thiết kế riêng
+### 14.1. Four Incident Categories Requiring Separate Design
 
-| Sự cố | Chỉ có HA replica đủ không? | Biện pháp |
+| Incident | Is HA Replica Alone Enough? | Mitigations |
 |---|---|---|
-| Mất một node DB | Thường có thể failover nếu edition/topology phù hợp | HA multi-node, connection retry, health |
-| Mất một AZ | Chỉ nếu dữ liệu/node/endpoint thực sự đa AZ và Region còn khỏe | Multi-AZ HA, network/app multi-AZ, diễn tập |
-| Xóa nhầm dữ liệu hoặc deployment sai schema | **Không**, replication có thể nhân bản lỗi | Backup/PITR, audit, restore sang DB mới và reconciliation |
-| Mất toàn Region/vấn đề tài khoản | Thường **không** với replica nội Region | Cross-region backup/DR, kiểm dữ liệu và network/IAM ở Region đích |
+| Loss of one DB node | Usually can fail over if edition/topology fits | Multi-node HA, connection retry, health checks |
+| Loss of one AZ | Only if data/nodes/endpoints are truly multi-AZ and Region is healthy | Multi-AZ HA, multi-AZ network/app, drills |
+| Accidental deletion or bad schema deploy | **No**, replication can propagate the error | Backup/PITR, audit, restore to new DB, and reconciliation |
+| Full Region loss/account issue | Usually **no** with intra-Region replicas | Cross-region backup/DR, verify data and network/IAM in target Region |
 
-Mô hình **RPO** và **RTO**:
+**RPO** and **RTO** model:
 
-- **RPO**: mất tối đa bao nhiêu phút dữ liệu khi khôi phục.
-- **RTO**: mất tối đa bao lâu trước khi dịch vụ hoạt động lại theo tiêu chuẩn nghiệp vụ.
-- **RPO=0 trong một topology** không đồng nghĩa chống được xóa nhầm hoặc toàn Region lỗi.
-- **Failover thành công** không đồng nghĩa JDBC pool kết nối lại tức thời; application retry, DNS cache, transaction in-flight vẫn cần xử lý.
+- **RPO**: maximum minutes of data loss tolerated upon recovery.
+- **RTO**: maximum time before the service resumes operating to business standards.
+- **RPO=0 in one topology** does not mean protection against accidental deletion or full Region failure.
+- **Successful failover** does not mean JDBC pools reconnect instantly; application retries, DNS caching, and in-flight transactions still require handling.
 
-### 14.2. Bài toán tính RPO
+### 14.2. RPO Calculation Exercise
 
-Giả sử mục tiêu **RPO=15 phút**, backup full lúc 00:00, log backup liên tục nhưng retention và khoảng gián đoạn có thể xảy ra. Nếu sự cố ghi sai toàn bảng lúc 14:10, cần chọn **thời điểm khôi phục trước câu lệnh sai**, tái lập các transaction hợp lệ sau đó bằng reconciliation/CDC nếu business đòi hỏi.
+Suppose the target is **RPO=15 minutes**, full backup at 00:00, continuous log backups though retention and gaps may occur. If an incident writes bad data across a table at 14:10, you must pick a **recovery point before the bad statement** and replay valid subsequent transactions via reconciliation/CDC if the business requires it.
 
-**Không rollback thẳng production database theo cảm tính.** Với sự cố logical corruption:
+**Do not roll back a production database blindly on intuition.** For logical corruption incidents:
 
-1. Giữ nguyên evidence/backup hiện tại.
-2. Xác định incident timeline và ranh giới dữ liệu sai.
-3. Restore vào **instance/database mới** tại mốc được phê duyệt.
-4. Kiểm transaction invariants, application compatibility và dữ liệu ngoài database (OSS/queue).
-5. Lựa chọn selective data repair, cutover hoặc PITR theo kế hoạch.
-6. Đo thời gian thực tế và ghi lại RPO/RTO đạt được.
+1. Preserve current evidence/backups.
+2. Determine the incident timeline and boundary of corrupted data.
+3. Restore to a **new instance/database** at an approved timestamp.
+4. Check transaction invariants, application compatibility, and external data (OSS/queues).
+5. Choose selective data repair, cutover, or PITR as planned.
+6. Measure actual elapsed time and record achieved RPO/RTO.
 
-Với OceanBase legacy, tài liệu backup/restore năm 2026 ghi có **giới hạn tính năng theo loại cluster/tenant instance**; với OceanBase Cloud trên Marketplace phải kiểm backup/PITR ngay trong offer/hợp đồng mới, **không** tự áp chức năng của ApsaraDB legacy. Nguồn: [OceanBase backup and restore overview](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/backup-and-restoration-overview).
+For legacy OceanBase, 2026 backup/restore docs note **feature limitations by cluster/tenant instance type**; for OceanBase Cloud on Marketplace, verify backup/PITR directly in the new offer/contract and do **not** assume legacy ApsaraDB features apply. Source: [OceanBase backup and restore overview](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/backup-and-restoration-overview).
 
-## 15. Kiểm soát TCO và chi phí vận hành
+## 15. Controlling TCO and Operational Costs
 
-### 15.1. Mô hình hóa toàn bộ chi phí
+### 15.1. Modeling Total Cost
 
-Một mô hình so sánh có thể dùng:
+A comparison model you can use:
 
 ```text
 Monthly TCO =
@@ -504,134 +504,134 @@ Monthly TCO =
   + Downtime Risk and Change-management Cost
 ```
 
-**RDS:** billing có thể gồm subscription, pay-as-you-go hoặc Serverless cho tổ hợp phiên bản hỗ trợ; compute/storage, read-only instances, backup và tính năng thêm có cách tính riêng.
+**RDS:** billing may include subscription, pay-as-you-go, or Serverless for supported version combinations; compute/storage, read-only instances, backups, and add-ons have separate pricing rules.
 
-**PolarDB:** nhiều phiên bản tách compute nodes và storage, tính backup lưu vượt free quota, SQL Explorer/audit, network, GDN, option serverless theo loại cluster; Subscription thường áp vào compute chứ không toàn bộ chi phí.
+**PolarDB:** many versions separate compute nodes and storage, charging for backup storage exceeding free quotas, SQL Explorer/audit, network, GDN, and serverless options by cluster type; Subscription often applies to compute rather than all costs.
 
-**OceanBase Cloud trên Marketplace:** chi phí phụ thuộc **offer, cluster/tenant sizes, billing, deployment mode, SLA, backups, OMS và hỗ trợ** do marketplace/vendor công bố. Không dùng bảng giá legacy ApsaraDB OceanBase làm báo giá cho hợp đồng mới.
+**OceanBase Cloud on Marketplace:** costs depend on the **offer, cluster/tenant sizes, billing, deployment mode, SLA, backups, OMS, and support** published by the marketplace/vendor. Do not use legacy ApsaraDB OceanBase price tables as quotes for new contracts.
 
-### 15.2. Ví dụ định lượng — hoàn toàn giả định
+### 15.2. Quantitative Example — Completely Hypothetical
 
-Giả sử một phương án lab có các phần chi phí **do đội tự nhập từ calculator**:
+Suppose a lab option has cost components **entered by the team from the calculator**:
 
-| Hạng mục | Phương án A (USD/tháng giả định) | Phương án B (USD/tháng giả định) |
+| Item | Option A (hypothetical USD/month) | Option B (hypothetical USD/month) |
 |---|---:|---:|
 | Writer/compute | 180 | 240 |
 | HA/RO compute | 120 | 110 |
 | Data + logs | 75 | 60 |
 | Backup + audit | 30 | 45 |
 | Network/monitoring | 35 | 35 |
-| **Tổng** | **440** | **490** |
+| **Total** | **440** | **490** |
 
-Nếu B đắt hơn 50 USD/tháng nhưng xử lý thêm được một khối lượng request mà A không đáp ứng, **B có thể tối ưu TCO tính trên giao dịch thành công**. Nếu hai phương án đều thỏa SLO và B không đem lại lợi ích vận hành, A có thể hợp lý hơn.
+If Option B costs \$50/month more but handles additional request volume that A cannot, **B may optimize TCO per successful transaction**. If both satisfy SLOs and B brings no operational benefit, A may be more reasonable.
 
-**Những số trên không phải đơn giá Alibaba Cloud năm 2026**. Trước khi mua, lấy Region, instance specification, storage category, retention và quantity từ [Pricing/Billing Console](https://www.alibabacloud.com/pricing) hoặc báo giá OceanBase Cloud Marketplace tại thời điểm quyết định. Cần tính giá **3 tình huống**: bình thường, peak x3, và DR/backup restore.
+**The figures above are not 2026 Alibaba Cloud unit prices.** Before purchasing, retrieve Region, instance specification, storage category, retention, and quantity from the [Pricing/Billing Console](https://www.alibabacloud.com/pricing) or OceanBase Cloud Marketplace quote at decision time. Estimate costs for **3 scenarios**: normal, 3x peak, and DR/backup restore.
 
-### 15.3. Một số khoản dễ bị quên
+### 15.3. Easily Forgotten Line Items
 
-- RDS read-only instance vẫn tính phí dù read weight đặt **0**.
-- PolarDB thêm RO node làm tăng compute fees; storage và backup retention tiếp tục có phí.
-- OceanBase cần phân bổ resources/tenant dù workload không luôn sử dụng hết.
-- Cross-region DR có thể tốn replication/backup storage và băng thông.
-- SQL Audit/DAS/SQL Explorer/SLS logs giữ quá lâu có thể tốn đáng kể.
-- ACK/ECS node pools, NAT/PrivateLink/CEN/peering và network egress liên vùng.
-- Backup/PITR test tạo database recovery mới; phí phát sinh cho tới khi được cleanup.
-- Data migration kéo dài với full load + incremental sync và song song hai databases có thể nhân đôi chi phí tạm thời.
+- An RDS read-only instance still incurs charges even when read weight is set to **0**.
+- Adding PolarDB RO nodes increases compute fees; storage and backup retention continue incurring fees.
+- OceanBase requires allocating resources/tenants even if the workload does not always utilize them fully.
+- Cross-region DR can incur replication/backup storage and bandwidth costs.
+- Retaining SQL Audit/DAS/SQL Explorer/SLS logs too long can become significant.
+- ACK/ECS node pools, NAT/PrivateLink/CEN/peering, and inter-region network egress.
+- Backup/PITR tests create new recovery databases; charges accrue until cleaned up.
+- Prolonged data migrations with full load + incremental sync running two databases in parallel can temporarily double costs.
 
-## 16. Thiết kế kết nối riêng, quyền SQL và bí mật
+## 16. Designing Private Connectivity, SQL Permissions, and Secrets
 
-### 16.1. Nguyên tắc mạng cho ECS/ACK
+### 16.1. Networking Principles for ECS/ACK
 
-Với lab RDS MySQL trong cùng Region/VPC:
+For an RDS MySQL lab in the same Region/VPC:
 
-1. Tạo instance DB với **network type VPC**, chọn VPC cùng ứng dụng nếu muốn kết nối private đơn giản.
-2. Dùng **internal endpoint** của DB. Tránh public endpoint khi backend nằm trong cùng VPC.
-3. Cấp phép **IP whitelist hoặc security group liên kết** theo tính năng engine/edition. Không thêm `0.0.0.0/0` chỉ vì kết nối đầu tiên lỗi.
-4. Nếu ACK Pods có IP từ pod vSwitch/CNI, xác định **source IP thực** tới DB, không mặc định chính là IP ECS node. Cấu hình whitelist/SG theo kiến trúc CNI và kết quả thử kết nối.
-5. Giới hạn egress từ app tới DB port, dùng TLS và kiểm certificate để bảo vệ data transit.
-6. Khi kết nối từ VPC/Region/account khác, thiết kế VPC peering/CEN và routing/security rõ ràng, không mở DB public theo thói quen.
+1. Create the DB instance with **network type VPC**, selecting the same VPC as the application for straightforward private connectivity.
+2. Use the DB's **internal endpoint**. Avoid public endpoints when the backend is in the same VPC.
+3. Configure **IP whitelist or security group association** per engine/edition features. Do not add `0.0.0.0/0` just because the first connection fails.
+4. If ACK Pods receive IPs from a pod vSwitch/CNI, determine the **actual source IP** reaching the DB rather than assuming it is the ECS node IP. Configure whitelists/SGs according to the CNI architecture and connection test results.
+5. Restrict egress from the app to the DB port, use TLS, and verify certificates to protect data in transit.
+6. When connecting from another VPC/Region/account, design VPC peering/CEN and clear routing/security rather than opening a public DB by habit.
 
-**Whitelist/SG cho phép network access, không cấp SQL permissions.** Ứng dụng vẫn phải có database user/pass (hoặc cơ chế auth khác hỗ trợ) và quyền tối thiểu.
+**Whitelists/SGs grant network access, not SQL permissions.** The application still needs a database user/password (or another supported auth mechanism) and least-privilege grants.
 
-### 16.2. Cấp user database đúng nghiệp vụ
+### 16.2. Provisioning Database Users by Business Role
 
-Trên MySQL-compatible engine, ví dụ minh họa:
+On a MySQL-compatible engine, illustrative example:
 
 ```sql
--- Chạy bởi DBA đã được ủy quyền trên DATABASE LAB, không dùng prod.
+-- Run by an authorized DBA on a LAB DATABASE, do not use prod.
 CREATE DATABASE IF NOT EXISTS course_lab
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- Chỉ tạo account lab; cú pháp host/user cần điều chỉnh theo engine/managed service.
+-- Create lab account only; host/user syntax must match the engine/managed service.
 CREATE USER 'course_app'@'%' IDENTIFIED BY 'REPLACE_WITH_RANDOM_SECRET_FROM_MANAGER';
 
 GRANT SELECT, INSERT, UPDATE, DELETE
 ON course_lab.*
 TO 'course_app'@'%';
 
--- Một user riêng cho migration DDL nên được quản trị độc lập,
--- KHÔNG cấp CREATE/DROP/ALTER cho runtime user theo mặc định.
+-- A separate user for DDL migrations should be managed independently,
+-- DO NOT grant CREATE/DROP/ALTER to runtime users by default.
 SHOW GRANTS FOR 'course_app'@'%';
 ```
 
-**Bảo mật:** chuỗi trong câu `CREATE USER` chỉ là placeholder, **không** lưu password SQL thật trong Git, ticket hoặc history shell. Trong managed RDS, khởi tạo accounts có thể thực hiện qua console theo loại standard/privileged account; không mặc định user app được quyền `CREATE USER`.
+**Security:** the string in `CREATE USER` is a placeholder only; do **not** store real SQL passwords in Git, tickets, or shell history. In managed RDS, account creation can be done via the console as standard/privileged accounts; do not assume the app user has `CREATE USER` privileges.
 
-`'course_app'@'%'` là giới hạn host của user MySQL, **không thay** mạng private, RDS whitelist hoặc TLS. Với production, cân nhắc hạn chế host nếu mô hình kết nối có IP ổn định và khả thi, dùng strong password/rotation.
+`'course_app'@'%'` is a MySQL user host restriction, **not a replacement** for private networks, RDS whitelists, or TLS. For production, consider restricting hosts if the connection model has stable IPs and is feasible, and use strong passwords/rotation.
 
-### 16.3. TLS và quản lý secrets
+### 16.3. TLS and Secrets Management
 
-- Bật TLS/SSL trên DB engine theo hướng dẫn, cấu hình client verify certificate/hostname khi cần.
-- Nếu có CA/client cert, phân phối qua cơ chế bảo mật đã duyệt; không kiểm TLS bằng cách `trustServerCertificate=true` lâu dài trên production.
-- Lưu credential trong hệ quản lý secrets/KMS, cấp quyền RAM tối thiểu cho ECS/ACK role hoặc RRSA, không dùng AccessKey root.
-- Không nhúng password trong image container, `application.yml` đã commit, docker args hay `kubectl describe`-visible environment log.
-- Tách account migration schema, runtime reader/writer và reporting reader.
-- Bật audit đối với DDL/xóa dữ liệu và quản lý retention/redaction.
+- Enable TLS/SSL on the DB engine per guide, configuring clients to verify certificates/hostnames as needed.
+- If CA/client certs exist, distribute them via approved secure mechanisms; do not bypass TLS checks with `trustServerCertificate=true` long-term in production.
+- Store credentials in a secrets manager/KMS, grant minimal RAM permissions to ECS/ACK roles or RRSA, and never use root AccessKeys.
+- Do not embed passwords in container images, committed `application.yml`, docker args, or `kubectl describe`-visible environment logs.
+- Separate schema migration, runtime reader/writer, and reporting reader accounts.
+- Enable auditing for DDL/data deletion and manage retention/redaction.
 
-## 17. Lab A — Bắt đầu bằng ApsaraDB RDS for MySQL
+## 17. Lab A — Starting with ApsaraDB RDS for MySQL
 
-**Mục tiêu:** tạo một database MySQL managed trong VPC lab, kết nối từ ECS/ACK, ghi/đọc dữ liệu bằng SQL, đo latency và xác định lý do RDS là baseline so sánh.
+**Objective:** create a managed MySQL database in a lab VPC, connect from ECS/ACK, write/read data with SQL, measure latency, and establish why RDS serves as the comparison baseline.
 
-**An toàn:** dùng account/Region lab đã được phê duyệt, dữ liệu giả, ngân sách kiểm soát. **RDS Basic Edition chỉ thích hợp làm lab** hoặc môi trường không có yêu cầu HA nghiêm ngặt; nếu muốn kiểm HA thì chọn High-availability Edition, phát sinh chi phí tương ứng.
+**Safety:** use an approved lab account/Region, synthetic data, and controlled budget. **RDS Basic Edition is only suitable for labs** or environments without strict HA needs; to test HA, select High-availability Edition, incurring the corresponding cost.
 
-### 17.1. Điều kiện tiên quyết
+### 17.1. Prerequisites
 
-- Một VPC lab có app subnet và DB subnet trong Region hỗ trợ RDS MySQL.
-- ECS lab hoặc Pod ACK có quyền kết nối mạng tới private endpoint DB.
-- RAM role/operator được cấp quyền tạo/lấy thông tin RDS, database/account và whitelist theo nhu cầu.
-- Kho secrets/truy cập có kiểm soát; không dùng root AccessKey.
-- Budget, lịch xóa RDS/backup/endpoint sau bài tập.
-- Khả năng dùng CLI `mysql` hoặc DMS trên account được cấp phép.
+- A lab VPC with an app subnet and DB subnet in a Region supporting RDS MySQL.
+- A lab ECS or ACK Pod with network access to the private DB endpoint.
+- RAM role/operator granted permissions to create/inspect RDS, databases/accounts, and whitelists as needed.
+- Controlled secrets/access vault; no root AccessKeys.
+- Budget and cleanup schedule for RDS/backups/endpoints after the exercise.
+- Ability to run `mysql` CLI or DMS on an authorized account.
 
-### 17.2. Tạo instance bằng console
+### 17.2. Creating an Instance via Console
 
-Trong **ApsaraDB RDS console → Instances → Create Instance**:
+In **ApsaraDB RDS console → Instances → Create Instance**:
 
-1. Chọn **Engine = MySQL**, chọn version và edition được hỗ trợ trong Region.
-2. Với lab nhỏ, chọn Basic để giảm phí nhưng ghi rõ **không có hot standby**; với thử HA chọn HA Edition.
-3. Chọn billing **pay-as-you-go** nếu bài tập ngắn hạn, storage type/spec đủ cho dataset giả.
-4. Chọn **VPC**, vSwitch và Zone hợp lệ; kiểm kết nối private từ ECS/ACK.
-5. Đặt tên/tag phục vụ audit, ví dụ `project=learning-lab`.
-6. **Không cấp public endpoint** trừ khi có yêu cầu được phê duyệt và kiểm soát chặt.
-7. Kiểm **backup policy**, retention, encryption/TLS và quyền quản trị DB.
-8. Xác nhận tạo instance và ghi **instance ID, Region, edition, engine/version, vSwitch, private endpoint** (không ghi credentials).
+1. Select **Engine = MySQL**, choosing a supported version and edition in the Region.
+2. For a small lab, choose Basic to lower cost while noting **there is no hot standby**; to test HA, choose HA Edition.
+3. Choose **pay-as-you-go** billing for short exercises, with storage type/spec sufficient for the synthetic dataset.
+4. Choose a valid **VPC**, vSwitch, and Zone; verify private connectivity from ECS/ACK.
+5. Set names/tags for auditability, e.g., `project=learning-lab`.
+6. **Do not assign a public endpoint** unless specifically approved and tightly controlled.
+7. Review **backup policy**, retention, encryption/TLS, and DB admin permissions.
+8. Confirm instance creation and record **instance ID, Region, edition, engine/version, vSwitch, private endpoint** (do not record credentials).
 
-Giao diện console có thể thay đổi; dùng [RDS MySQL instance creation](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-an-apsaradb-rds-for-mysql-instance-1) làm hướng dẫn thao tác mới.
+Console UI may change; refer to [RDS MySQL instance creation](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-an-apsaradb-rds-for-mysql-instance-1) for current instructions.
 
-### 17.3. Tạo database/account và whitelist
+### 17.3. Creating Database/Account and Whitelist
 
-- Trong RDS console, tạo schema `course_lab` và account `course_app`, chỉ cấp quyền đọc/ghi trên schema lab.
-- Whitelist chỉ các nguồn private thực tế từ app. Với ECS có SG được quản lý, có thể liên kết SG theo tính năng RDS MySQL; nhớ SG này cho phép **mọi ECS trong SG** theo policy, không chỉ một máy.
-- Dùng internal endpoint và port thực từ console. Nếu DB dùng SSL mode yêu cầu CA, tải CA từ nguồn chính thức theo Region/instance.
+- In the RDS console, create schema `course_lab` and account `course_app`, granting read/write rights only on the lab schema.
+- Whitelist only the actual private sources from the app. For ECS with managed SGs, you can associate an SG per RDS MySQL features; remember this SG allows **all ECS instances in that SG** per policy, not just one machine.
+- Use the actual internal endpoint and port from the console. If the DB uses an SSL mode requiring a CA, download the CA from the official source for your Region/instance.
 
-**Không mặc định app ACK có thể kết nối chỉ vì “cùng Region”.** Cần cùng mạng có route, source IP được whitelist và database account.
+**Do not assume an ACK app can connect just because it is in the “same Region”.** It requires a routed network, whitelisted source IP, and database account.
 
-### 17.4. Kiểm kết nối bằng MySQL client
+### 17.4. Testing Connection with MySQL Client
 
-Từ ECS **có quyền trong VPC lab**:
+From an ECS **authorized inside the lab VPC**:
 
 ```bash
-# Đặt hostname, username thật của lab. -p sẽ nhắc mật khẩu an toàn hơn -pPASSWORD.
-# --ssl-mode=VERIFY_IDENTITY cần CA trust hợp lệ/hostname chính xác theo cấu hình.
+# Use the real lab hostname and username. -p prompts securely rather than -pPASSWORD.
+# --ssl-mode=VERIFY_IDENTITY requires a valid CA trust/exact hostname per config.
 mysql \
   --host=<RDS_PRIVATE_ENDPOINT> \
   --port=3306 \
@@ -642,9 +642,9 @@ mysql \
   course_lab
 ```
 
-Nếu chưa triển khai TLS/CA đúng, **không bỏ verify trong production để cho kết nối thành công**; hoàn tất cấu hình TLS/hostname trước. Với lab sử dụng DMS thay CLI, vẫn kiểm network, DB account và audit.
+If TLS/CA is not properly configured yet, **do not disable verification in production just to make the connection succeed**; complete TLS/hostname setup first. If using DMS instead of CLI for the lab, still verify network, DB account, and audit.
 
-Chạy các câu truy vấn kiểm tra:
+Run the verification queries:
 
 ```sql
 SELECT DATABASE(), CURRENT_USER(), NOW();
@@ -669,24 +669,24 @@ FROM enrollments
 WHERE student_id = 1001 AND course_id = 9001;
 ```
 
-**Lưu ý:** runtime `course_app` ở mục 16 chỉ có DML, **không có quyền CREATE TABLE**. Vì vậy block `CREATE TABLE` phải chạy qua **tài khoản migration/DBA riêng** trên database lab, sau đó dùng `course_app` để chạy các lệnh INSERT/SELECT. Không cấp DDL cho runtime chỉ để copy hết block SQL.
+**Note:** the runtime `course_app` user from Section 16 only has DML privileges and **cannot run `CREATE TABLE`**. Therefore, the `CREATE TABLE` block must run under a **separate migration/DBA account** on the lab database, after which `course_app` executes the `INSERT`/`SELECT` statements. Do not grant DDL to runtime just to copy-paste the whole SQL block.
 
-### 17.5. Kiểm hiệu năng và backup
+### 17.5. Checking Performance and Backups
 
-- Ghi execution plan cho SELECT có filter, kiểm index đang được sử dụng.
-- Chạy kiểm thử concurrency nhỏ bằng test framework được phê duyệt; không tấn công hoặc stress account production.
-- Đo CPU, connections, slow SQL và disk metrics trong RDS/DAS/CloudMonitor.
-- Tạo snapshot/backup theo feature RDS phù hợp, kiểm retention và thử **restore sang instance lab mới**, không overwrite DB gốc.
-- Ghi thời gian từ lúc restore đến khi SQL/ứng dụng đọc đúng dữ liệu để có RTO quan sát được.
-- Giải phóng RDS lab và tài nguyên liên quan khi được phép; xác nhận chính sách giữ backup sau delete.
+- Record the execution plan for filtered `SELECT` queries, verifying which index is used.
+- Run a small concurrency test using an approved test framework; never attack or stress production accounts.
+- Measure CPU, connections, slow SQL, and disk metrics in RDS/DAS/CloudMonitor.
+- Create a snapshot/backup using applicable RDS features, verify retention, and test **restoring to a new lab instance** without overwriting the source DB.
+- Record elapsed time from starting restore until SQL/application reads the data correctly to get an observed RTO.
+- Release the lab RDS and related resources when authorized; confirm post-delete backup retention policies.
 
-**Tiêu chí đạt:** kết nối private + TLS hợp lệ, SQL grants hẹp, sample data đúng, backup/restore có kiểm chứng và biết khác nhau giữa Basic/HA.
+**Pass criteria:** valid private + TLS connection, narrow SQL grants, accurate sample data, verified backup/restore, and clear understanding of Basic vs HA differences.
 
-## 18. Tích hợp Spring Boot/JDBC: cấu hình theo engine
+## 18. Spring Boot/JDBC Integration: Configuration by Engine
 
-### 18.1. Dùng environment/secrets thay vì mật khẩu cứng
+### 18.1. Using Environment Variables/Secrets Instead of Hardcoded Passwords
 
-Một cấu hình Spring Boot **tham khảo** dùng các biến môi trường/secret provider:
+A **reference** Spring Boot configuration using environment variables/secret providers:
 
 ```yaml
 spring:
@@ -714,119 +714,119 @@ management:
         include: health,info
 ```
 
-Các pool parameters chỉ là **mốc lab**, phải đo theo instance max connections, số Pod/ECS, transaction duration và connection reuse. Ví dụ 30 Pods × 12 connections = **360 kết nối tối đa dự kiến cho riêng workload này**; còn phải tính ứng dụng khác, read-only pools, DBA/DMS, jobs và connections dự phòng.
+Pool parameters are **lab baselines** only and must be sized based on instance max connections, Pod/ECS count, transaction duration, and connection reuse. For example, 30 Pods × 12 connections = **360 maximum expected connections for this workload alone**; you must also account for other apps, read-only pools, DBA/DMS, jobs, and reserve connections.
 
-**Không** bật `ddl-auto: update` trên production với database có schema quản trị chặt; migration DDL nên qua Flyway/Liquibase và quy trình change. Biến `DB_APP_PASSWORD` phải được cung cấp bằng secret store phù hợp, không đưa literal vào Helm values/Git.
+Do **not** enable `ddl-auto: update` in production for tightly governed schemas; DDL migrations should go through Flyway/Liquibase and change control. `DB_APP_PASSWORD` must be supplied by an appropriate secret store, never as a literal in Helm values/Git.
 
-### 18.2. Ví dụ connection URL theo engine
+### 18.2. Example Connection URLs by Engine
 
-| Engine/mode | URL hình thức | Lưu ý |
+| Engine/mode | URL Format | Notes |
 |---|---|---|
 | RDS MySQL | `jdbc:mysql://<RDS_HOST>:3306/course_lab` | MySQL JDBC driver, CA/TLS, charset/timezone |
-| PolarDB for MySQL | `jdbc:mysql://<POLARDB_CLUSTER_ENDPOINT>:3306/course_lab` | Cluster endpoint/consistency/proxy mode phải chọn đúng |
+| PolarDB for MySQL | `jdbc:mysql://<POLARDB_CLUSTER_ENDPOINT>:3306/course_lab` | Cluster endpoint/consistency/proxy mode must be chosen properly |
 | RDS PostgreSQL | `jdbc:postgresql://<PG_HOST>:5432/course_lab` | PostgreSQL JDBC driver, schema/search_path, SSL |
-| PolarDB for PostgreSQL | `jdbc:postgresql://<POLARDB_PG_ENDPOINT>:5432/course_lab` | Kiểm extension/driver/engine version |
-| OceanBase MySQL mode | JDBC URL dạng MySQL protocol tới endpoint OceanBase tenant/OBProxy | User/tenant syntax, version, mode và vendor driver requirements |
-| OceanBase Oracle mode | Oracle-compatible connection theo driver/protocol nhà cung cấp hướng dẫn | Không mặc định dùng URL MySQL hoặc có đầy đủ Oracle native behavior |
-| RDS SQL Server | `jdbc:sqlserver://<SQL_HOST>:1433;databaseName=course_lab` | Microsoft JDBC, encrypt/certificate và SQL Server semantics |
+| PolarDB for PostgreSQL | `jdbc:postgresql://<POLARDB_PG_ENDPOINT>:5432/course_lab` | Check extensions/driver/engine version |
+| OceanBase MySQL mode | MySQL-protocol JDBC URL to OceanBase tenant/OBProxy endpoint | User/tenant syntax, version, mode, and vendor driver requirements |
+| OceanBase Oracle mode | Oracle-compatible connection per provider driver/protocol guide | Do not assume MySQL URL or full native Oracle behavior |
+| RDS SQL Server | `jdbc:sqlserver://<SQL_HOST>:1433;databaseName=course_lab` | Microsoft JDBC, encrypt/certificate, and SQL Server semantics |
 
-**Chỉ là dạng URL**, không phải endpoint hay port cam kết của mọi offer/version. Lấy host, port, user format và CA thật từ **console sản phẩm đang chạy**. Với OceanBase Marketplace, kiểm tài liệu kết nối của **nhà cung cấp OceanBase Cloud**, không sao chép host/ARN legacy.
+**These are URL formats only**, not guaranteed endpoints or ports for every offer/version. Obtain real hosts, ports, user formats, and CAs from the **running product console**. For OceanBase Marketplace, check connection documentation from the **OceanBase Cloud provider**, rather than copying legacy hosts/ARNs.
 
-### 18.3. Application-level safeguards
+### 18.3. Application-Level Safeguards
 
-- Thiết lập connection timeout/retry cho **connection establishment** riêng với SQL query timeout.
-- Chỉ retry các transaction **idempotent hoặc có token chống lặp**; nếu mất kết nối ngay sau COMMIT, trạng thái transaction có thể không rõ ràng.
-- Kiểm **unique constraints**, optimistic locking và idempotency key cho thanh toán/enrollment.
-- Không ghi AccessKey/password/SQL parameter nhạy cảm vào application logs.
-- Sử dụng pool metrics Hikari (active/idle/pending) để phân biệt database bottleneck và app pool bottleneck.
-- Với các transaction cần ngay lập tức thấy ghi mới, kiểm đường read consistency thay vì cứ tăng số RO nodes.
-- Khi failover database, ứng dụng có thể cần tái kết nối, invalidate socket cũ và retry với backoff. Tránh giữ transaction nhiều phút.
+- Configure connection establishment timeouts/retries separately from SQL query timeouts.
+- Only retry **idempotent transactions or those with anti-duplication tokens**; if a connection drops right after `COMMIT`, transaction status may be ambiguous.
+- Enforce **unique constraints**, optimistic locking, and idempotency keys for payments/enrollments.
+- Do not log AccessKeys, passwords, or sensitive SQL parameters in application logs.
+- Use Hikari pool metrics (active/idle/pending) to distinguish database bottlenecks from app pool bottlenecks.
+- For transactions needing immediate visibility of recent writes, verify the read consistency path instead of just adding more RO nodes.
+- During database failover, the application may need to reconnect, invalidate stale sockets, and retry with backoff. Avoid holding transactions open for minutes.
 
-## 19. Lab B — POC PolarDB for MySQL với workload đọc nhiều
+## 19. Lab B — PolarDB for MySQL POC with Read-Heavy Workload
 
-**Mục tiêu:** so sánh RDS MySQL baseline với PolarDB for MySQL **trên cùng schema, dataset và traffic**, không áp dụng cho production data.
+**Objective:** compare an RDS MySQL baseline against PolarDB for MySQL **on the same schema, dataset, and traffic**, without touching production data.
 
-### 19.1. Chuẩn bị
+### 19.1. Preparation
 
-- Region hỗ trợ PolarDB for MySQL engine/edition đang cân nhắc.
-- Một PolarDB cluster lab, **writer + ít nhất một read-only node** nếu muốn thử read/write splitting.
-- Cluster endpoint/PolarProxy cấu hình mode read/write phù hợp; private network giống app.
-- Database `course_lab` và user chỉ có quyền theo bài lab.
-- Dataset giống RDS: tables, row counts, indexes, charset và SQL case.
-- Công cụ benchmark đã được tổ chức phê duyệt; kiểm duration/concurrency, không vượt quota/chi phí.
+- Region supporting the PolarDB for MySQL engine/edition under evaluation.
+- A lab PolarDB cluster, **writer + at least one read-only node** if testing read/write splitting.
+- Cluster endpoint/PolarProxy configured with an appropriate read/write mode; same private network as the app.
+- Database `course_lab` and a user with lab-scoped privileges only.
+- Dataset identical to RDS: tables, row counts, indexes, charset, and SQL casing.
+- Organization-approved benchmark tool; control duration/concurrency to stay within quota/budget.
 
-### 19.2. Chạy POC từng biến một
+### 19.2. Running the POC One Variable at a Time
 
-1. Với connection tới primary/writer endpoint, chạy workload giống RDS, ghi TPS/latency/errors.
-2. Kết nối tới **cluster endpoint** có read/write splitting, gửi workload 80% read/20% write; đo P95/P99 và load các nodes.
-3. Đọc ngay record vừa INSERT, thử **session consistency** và so với eventual; quan sát dưới connection pooling nhiều sessions.
-4. Tăng một RO compute node trong lab khi sản phẩm/edition hỗ trợ; ghi time-to-ready, độ trễ và chi phí thay đổi.
-5. Chạy một query JOIN/aggregate tiêu biểu để xem optimizer, temp, sort và I/O.
-6. Kiểm backup/PITR và restore drill ở PolarDB lab, không chỉ test query.
-7. Ghi mọi phần khác biệt: syntax, collation, trace, parameter, proxy behavior, transaction retry.
-8. Dọn RO nodes/cluster lab theo policy, vì storage/backup và compute có phí riêng.
+1. Connected to the primary/writer endpoint, run the same workload as RDS, recording TPS/latency/errors.
+2. Connect to the **cluster endpoint** with read/write splitting, send an 80% read / 20% write workload; measure P95/P99 and per-node load.
+3. Read a newly inserted record immediately, testing **session consistency** vs eventual; observe under multi-session connection pooling.
+4. Add an RO compute node in the lab when supported by product/edition; record time-to-ready, latency, and cost change.
+5. Run a representative `JOIN`/aggregate query to inspect optimizer, temp, sort, and I/O behavior.
+6. Test backup/PITR and a restore drill on the PolarDB lab, not just queries.
+7. Document all differences: syntax, collation, traces, parameters, proxy behavior, transaction retries.
+8. Clean up lab RO nodes/cluster per policy, as storage/backups and compute incur separate charges.
 
-### 19.3. Checklist so sánh
+### 19.3. Comparison Checklist
 
-| Tiêu chí | RDS MySQL baseline | PolarDB POC | Cách kết luận |
+| Criterion | RDS MySQL Baseline | PolarDB POC | How to Conclude |
 |---|---|---|---|
-| P95 SELECT / UPDATE | Đo từ RDS | Đo cùng workload | Cùng SLA/network/dataset |
-| Peak TPS | Đo | Đo | Không dùng số brochure |
-| Read-after-write | Test | Test per consistency mode | Có đạt correctness? |
-| Failover/connection recovery | Test an toàn | Test an toàn | RTO app và retry |
-| Time to scale RO | Đo | Đo | Biến động trong giờ cao điểm |
-| Storage growth và backup | Bill/metrics | Bill/metrics | TCO 12–36 tháng |
-| SQL compatibility | Baseline | Chạy migration tests | Tính cả procedure/ORM |
-| Team ops | Có quy trình | Có quy trình | Ai xử lý sự cố? |
+| P95 SELECT / UPDATE | Measured on RDS | Measured on same workload | Same SLA/network/dataset |
+| Peak TPS | Measured | Measured | Do not use brochure numbers |
+| Read-after-write | Tested | Tested per consistency mode | Is correctness met? |
+| Failover/connection recovery | Safely tested | Safely tested | App RTO and retries |
+| Time to scale RO | Measured | Measured | Volatility during peak hours |
+| Storage growth and backup | Bill/metrics | Bill/metrics | 12–36 month TCO |
+| SQL compatibility | Baseline | Run migration tests | Include procedures/ORM |
+| Team ops | Documented runbook | Documented runbook | Who handles incidents? |
 
-**Bài tập không bắt buộc tạo server thật khi không có ngân sách**: có thể dùng thiết kế POC và bảng kết quả dự kiến (ghi rõ “chưa đo”), không được giả số benchmark rồi ghi thành số thực.
-## 20. Lab C — Đánh giá OceanBase Cloud trong Marketplace, không mua legacy
+**The exercise does not require provisioning live servers if budget is unavailable**: you can submit a POC design and an expected-results table (clearly marked “not yet measured”); never fabricate benchmark numbers and report them as real.
+## 20. Lab C — Evaluating OceanBase Cloud in Marketplace Without Legacy Purchases
 
-**Mục tiêu:** học cơ chế chọn distributed relational database mà **không hướng dẫn mua mới qua kênh ApsaraDB for OceanBase đã deprecated**.
+**Objective:** learn how to evaluate a distributed relational database **without guiding new purchases through the deprecated ApsaraDB for OceanBase channel**.
 
-### 20.1. Phần nghiên cứu bắt buộc trước POC
+### 20.1. Mandatory Research Before POC
 
-1. Tìm offer **OceanBase Cloud** hiện hành trên Alibaba Cloud Marketplace theo account/Region của tổ chức.
-2. Xác nhận service provider, điều kiện hợp đồng, SLA, support channel, loại deployment, billing, backup/restore, KMS/secret, network và Region coverage.
-3. Kiểm yêu cầu **MySQL mode hay Oracle mode**, JDBC driver/connection endpoint/tenant user format theo OceanBase Cloud hiện hành.
-4. Xác định **cluster vs tenant** và unit resource: nếu phân tách nhiều ứng dụng/khách hàng, mỗi tenant cần CPU/memory/I/O/billing plan cụ thể.
-5. Kiểm cách phân vùng bảng/primary key. Benchmark cả **single-partition**, **cross-partition** và **hot-partition** workloads.
-6. Xác định công cụ migration **OMS/DTS** hỗ trợ cặp nguồn/đích và engine versions hiện hành; không tự suy từ hướng dẫn legacy.
-7. Đánh giá RPO/RTO multi-zone, replicas/quorum và kịch bản Region outage.
-8. Lập kế hoạch export/offboarding tránh vendor lock-in nếu thay đổi sản phẩm/hợp đồng.
+1. Locate the current **OceanBase Cloud** offer on Alibaba Cloud Marketplace for your organization's account/Region.
+2. Confirm the service provider, contract terms, SLA, support channel, deployment types, billing, backup/restore, KMS/secrets, networking, and Region coverage.
+3. Verify **MySQL mode vs Oracle mode** requirements, JDBC driver/connection endpoint/tenant user format for current OceanBase Cloud.
+4. Define **cluster vs tenant** and unit resources: if isolating multiple apps/customers, each tenant needs specific CPU/memory/I/O/billing plans.
+5. Inspect table/primary key partitioning strategies. Benchmark **single-partition**, **cross-partition**, and **hot-partition** workloads.
+6. Verify whether **OMS/DTS** migration tools support the current source/target pairs and engine versions; do not extrapolate from legacy guides.
+7. Evaluate multi-zone RPO/RTO, replicas/quorum, and Region outage scenarios.
+8. Plan export/offboarding to avoid vendor lock-in if products or contracts change.
 
-**Không tự thực hiện purchase** trong bài; quy trình sản phẩm mới cần sự chấp thuận thương mại và bảo mật. Nếu công ty đang có OceanBase legacy, ưu tiên kế hoạch chuyển kênh trước **01/07/2027**.
+**Do not execute a live purchase** in this exercise; adopting a new product requires commercial and security approval. If a company still runs legacy OceanBase, prioritize a channel transition plan before **01/07/2027**.
 
-### 20.2. Bài benchmark phân tán cần có dữ liệu gì?
+### 20.2. What Data Should a Distributed Benchmark Include?
 
-Ví dụ bảng `orders` với partitioning theo `tenant_id` hoặc `order_id` — tùy engine, không giả định một cú pháp partition chung cho tất cả biến thể:
+Example `orders` table partitioned by `tenant_id` or `order_id` — engine-dependent; do not assume one partition syntax works across all variants:
 
 - **Point lookup:** `WHERE tenant_id=? AND order_id=?`.
-- **Local update:** ghi một giao dịch trong một partition.
-- **Cross-tenant/report:** tổng hợp theo nhiều tenants/partitions.
-- **Cross-partition transaction:** ghi nhiều bảng/partition và đánh giá commit latency.
-- **Hot key:** nhiều writers cập nhật cùng một tài khoản/tồn kho.
-- **Scale-out:** thêm resources/tenant units theo điều kiện sản phẩm, ghi thời gian rebalance.
-- **Node loss/failover:** chỉ thử trên lab được vendor hỗ trợ với quy trình chấp thuận, không cố ý làm hỏng cluster dịch vụ thật.
+- **Local update:** write a transaction within a single partition.
+- **Cross-tenant/report:** aggregate across multiple tenants/partitions.
+- **Cross-partition transaction:** write across multiple tables/partitions and measure commit latency.
+- **Hot key:** multiple writers updating the same account/inventory row.
+- **Scale-out:** add resources/tenant units as supported by the product, recording rebalance time.
+- **Node loss/failover:** only test on a vendor-supported lab with approved procedures; never intentionally break a live service cluster.
 
-Khi so OceanBase với PolarDB-X, phải so **cùng logic partition, consistency guarantee, data size, failover scope và số resources thực tế**, không so query cơ bản trên một bảng 10.000 rows rồi kết luận sản phẩm phân tán hơn là luôn nhanh hơn.
+When comparing OceanBase with PolarDB-X, compare **the same partition logic, consistency guarantee, data size, failover scope, and actual resources**—never run a basic query on a 10,000-row table and conclude a distributed product is always faster.
 
-## 21. Chuyển đổi và migration: giữ tính đúng đắn trước tốc độ
+## 21. Migration and Cutover: Correctness Before Speed
 
-### 21.1. Những con đường thường gặp
+### 21.1. Common Paths
 
-| Nguồn | Đích ứng viên | Công cụ/cách đi |
+| Source | Candidate Target | Tool/Approach |
 |---|---|---|
-| Self-managed MySQL → RDS MySQL | Giữ MySQL | Full data import + binary log incremental qua DTS/engine tool theo hỗ trợ |
-| RDS MySQL → PolarDB for MySQL | Giữ hệ sinh thái MySQL | Migration/upgrade procedure chính thức, DTS/clone path tùy edition |
-| RDS PostgreSQL → PolarDB for PostgreSQL | Giữ PG ecosystem | Schema compatibility, full/incremental tool được hỗ trợ |
-| Oracle → PolarDB PG Oracle-compatible | Chuyển Oracle syntax | Compatibility assessment, schema/procedure conversion và thử nghiệm |
-| MySQL/Oracle → OceanBase Cloud | Distributed/compatible mode | OceanBase OMS hoặc DTS theo **matrix hỗ trợ hiện hành**, vendor migration plan |
-| RDS MySQL → PolarDB-X | MySQL sang distributed | DTS và đánh giá partition/distributed SQL |
+| Self-managed MySQL → RDS MySQL | Stay on MySQL | Full data import + binary log incremental via DTS/supported engine tools |
+| RDS MySQL → PolarDB for MySQL | Stay in MySQL ecosystem | Official migration/upgrade procedure, DTS/clone path per edition |
+| RDS PostgreSQL → PolarDB for PostgreSQL | Stay in PG ecosystem | Schema compatibility, supported full/incremental tools |
+| Oracle → PolarDB PG Oracle-compatible | Convert Oracle syntax | Compatibility assessment, schema/procedure conversion, and testing |
+| MySQL/Oracle → OceanBase Cloud | Distributed/compatible mode | OceanBase OMS or DTS per **current support matrix**, vendor migration plan |
+| RDS MySQL → PolarDB-X | MySQL to distributed | DTS plus partition/distributed SQL evaluation |
 
-Tài liệu **Data Transmission Service (DTS)** thường xuyên thay đổi matrix nguồn/đích và tính năng full load/incremental/CDC; kiểm [supported database types](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/) trước khi thiết kế. OMS của OceanBase có phiên bản/loại task riêng; không mặc định mọi case cross-version/cross-cloud đều hỗ trợ.
+**Data Transmission Service (DTS)** documentation frequently updates its source/target matrix and full load/incremental/CDC capabilities; check [supported database types](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/) before designing. OceanBase's OMS has specific versions/task types; do not assume every cross-version/cross-cloud case is supported.
 
-### 21.2. Quy trình chuẩn từ assessment đến cutover
+### 21.2. Standard Process from Assessment to Cutover
 
 ```mermaid
 flowchart TD
@@ -846,53 +846,53 @@ flowchart TD
     L -->|"Yes"| N["Observe + close\nkeep source read-only per retention"]
 ```
 
-### 21.3. Những thứ phải xác minh khi chuyển engine
+### 21.3. What Must Be Verified When Switching Engines
 
-- **Schema:** data types, nullability, default values, identity/auto-increment/sequence, indexes, foreign keys, case sensitivity.
-- **SQL dialect:** JSON, window functions, CTE, upsert semantics, DDL syntax, stored procedures/functions, triggers.
-- **Encoding/timezone:** UTF8MB4, timezone, locale, collation và thứ tự sort.
-- **Transaction:** isolation level, lock waits, deadlocks, retry/commit semantics, XA/distributed transactions khi cần.
-- **Data transfer:** row counts, checksums theo phân đoạn, primary keys, duplicate detection, large BLOBs.
-- **CDC:** binlog/WAL/log retention, replication lag, DDL compatibility, out-of-order events và data type casts.
+- **Schema:** data types, nullability, default values, identity/auto-increment/sequences, indexes, foreign keys, case sensitivity.
+- **SQL dialect:** JSON, window functions, CTEs, upsert semantics, DDL syntax, stored procedures/functions, triggers.
+- **Encoding/timezone:** UTF8MB4, timezone, locale, collation, and sort order.
+- **Transactions:** isolation level, lock waits, deadlocks, retry/commit semantics, XA/distributed transactions if needed.
+- **Data transfer:** row counts, range-based checksums, primary keys, duplicate detection, large BLOBs.
+- **CDC:** binlog/WAL/log retention, replication lag, DDL compatibility, out-of-order events, and data type casts.
 - **Application:** JDBC driver, ORM dialect, HikariCP, TLS, secrets, read/write splitting, health checks.
 - **Operational:** backups/PITR, encryption/KMS, Region/SLA, audit, monitoring, incident escalation.
-- **Business:** idempotency, reconciliation, invoices/payments correctness, cross-service events.
+- **Business:** idempotency, reconciliation, invoice/payment correctness, cross-service events.
 
-**Không chỉ so COUNT(*).** Hai bảng có cùng số dòng có thể vẫn mất hoặc sai dữ liệu. Với dữ liệu quan trọng, đối chiếu checksum/hashes theo partition/ranges và invariants nghiệp vụ, cộng với sampling kiểm nội dung và uniqueness.
+**Do not only compare `COUNT(*)`.** Two tables with identical row counts can still have missing or corrupted data. For critical data, compare checksums/hashes by partition/range and business invariants, plus content and uniqueness sampling.
 
-### 21.4. Cutover và rollback dữ liệu không đơn giản
+### 21.4. Cutover and Data Rollback Are Not Trivial
 
-Trước cutover:
+Before cutover:
 
-1. Đảm bảo full + incremental sync bắt kịp và không có unhandled DDL.
-2. Chọn cửa sổ giảm traffic, tạm dừng writers hoặc chuyển trạng thái read-only theo runbook.
-3. Ghi **last source transaction/log position** và source/target checksums.
-4. Đổi endpoint/secrets bằng config versioned, restart/reload app theo chiến lược rolling.
-5. Gửi smoke requests và kiểm paid transaction/enrollment invariants.
-6. Theo dõi error budget/latency/locks/replica lag sau cutover.
-7. Giữ nguồn ở chế độ bảo toàn phù hợp theo thời hạn đã duyệt, không xóa ngay để giảm phí.
+1. Ensure full + incremental sync has caught up with no unhandled DDL.
+2. Choose a low-traffic window, pause writers or switch to read-only per runbook.
+3. Record the **last source transaction/log position** and source/target checksums.
+4. Switch endpoints/secrets via versioned config, and rolling-restart/reload the app.
+5. Send smoke requests and verify paid transaction/enrollment invariants.
+6. Monitor error budget/latency/locks/replica lag post-cutover.
+7. Keep the source preserved per the approved retention period rather than deleting immediately to save money.
 
-Nếu target đã nhận **writes mới** rồi quay ngược sang source cũ, những writes đó **không tự quay về source**. Phải có kế hoạch reverse sync, outbox replay, transaction idempotency hoặc chọn biện pháp khôi phục có phê duyệt; không chỉ sửa DNS rồi coi là rollback.
+If the target has already accepted **new writes** and you revert to the old source, those writes **do not automatically return to the source**. You must have a reverse sync plan, outbox replay, transaction idempotency, or an approved recovery procedure—never just flip DNS and call it a rollback.
 
-## 22. Giám sát và vận hành theo từng dịch vụ
+## 22. Service-Specific Monitoring and Operations
 
-| Metric hoặc sự kiện | Tại sao quan trọng? | RDS / PolarDB / OceanBase cần chú ý |
+| Metric or Event | Why It Matters | RDS / PolarDB / OceanBase Considerations |
 |---|---|---|
-| CPU, memory, working set | Saturation, OOM, buffer misses | Instance/node/tenant scope khác nhau |
-| QPS/TPS, p95/p99 SQL latency | Hiệu năng người dùng thực | Gắn SQL fingerprint và query class |
-| Active connections/pool wait | Connection storms, pool exhaustion | Primary/proxy/tenant connection limit |
-| Slow SQL/plan changes | Index, optimizer và biến động statistics | DAS/SQL Explorer/OceanBase SQL diagnostics |
-| Locks/deadlocks | Transaction contention | Long transaction, hotspot/cross-partition |
-| Read replica lag/consistency waits | Stale read hoặc read blocked | RDS RO, PolarDB proxy, OceanBase replicas theo mode |
-| Storage fullness, IOPS, latency | Nguy cơ throttling/không ghi được | Data/log/temp/backup có cách tính khác |
-| Backup/log gaps, restore age | RPO thực tế có đạt không? | Backup jobs + PITR logs |
-| HA failover and endpoint changes | App có reconnect được không? | Failover timeline và JDBC errors |
-| Security/audit | DDL grants, public endpoint, whitelist changes | RAM/DB roles, ActionTrail, SQL audit |
+| CPU, memory, working set | Saturation, OOM, buffer misses | Instance/node/tenant scopes differ |
+| QPS/TPS, p95/p99 SQL latency | Real user performance | Tag SQL fingerprints and query classes |
+| Active connections/pool wait | Connection storms, pool exhaustion | Primary/proxy/tenant connection limits |
+| Slow SQL/plan changes | Indexes, optimizer, and stats drift | DAS/SQL Explorer/OceanBase SQL diagnostics |
+| Locks/deadlocks | Transaction contention | Long transactions, hotspots/cross-partition |
+| Read replica lag/consistency waits | Stale reads or blocked reads | RDS RO, PolarDB proxy, OceanBase replicas per mode |
+| Storage fullness, IOPS, latency | Throttling/write failure risk | Data/log/temp/backup accounted differently |
+| Backup/log gaps, restore age | Is real RPO being met? | Backup jobs + PITR logs |
+| HA failover and endpoint changes | Can the app reconnect? | Failover timeline and JDBC errors |
+| Security/audit | DDL grants, public endpoints, whitelist changes | RAM/DB roles, ActionTrail, SQL audit |
 | Billing spikes | Scale/RO/backup/proxy/tenant allocation | Cost Center + Marketplace invoice |
 
-### 22.1. Dashboard tối thiểu để chọn sản phẩm
+### 22.1. Minimum Dashboard for Product Selection
 
-Đối với một POC, tạo bảng theo time window:
+For a POC, build a time-windowed table:
 
 ```text
 Workload: course-api [git commit, schema version, load profile]
@@ -912,103 +912,103 @@ Operator and support owner: [...]
 Decision / next test: [...]
 ```
 
-**Không đưa user data, IP private, secret, connection credentials hoặc toàn SQL có PII vào báo cáo public.**
+**Do not include user data, private IPs, secrets, connection credentials, or full SQL containing PII in public reports.**
 
-## 23. Troubleshooting: chọn đúng lớp lỗi trước khi đổi database
+## 23. Troubleshooting: Isolate the Right Failure Layer Before Switching Databases
 
-| Triệu chứng | Lớp lỗi khả dĩ | Chẩn đoán |
+| Symptom | Likely Layer | Diagnosis |
 |---|---|---|
-| JDBC timeout khi vừa tạo RDS | VPC/route/whitelist/SG | Kiểm Region, same-VPC/private endpoint, source IP và port |
-| `Access denied for user` | Database account/grants | User/host/password/schema/role; không cấp RAM admin để sửa |
-| Có RAM quyền RDS nhưng không chạy SELECT | Khác quyền cloud và SQL | Tạo database user với grants đúng |
-| SQL báo syntax error sau migration | Compatibility/driver/version | So DDL, dialect, function/procedure, charset |
-| SELECT sau INSERT không thấy dữ liệu | Read replica lag/proxy mode | Kiểm read consistency, writer route, transaction/session |
-| RDS HA secondaries không đọc được | Hiểu nhầm standby vs RO | Dùng read-only instance hoặc Cluster Edition phù hợp |
-| PolarDB RO nodes idle dù SELECT nhiều | Cluster endpoint/proxy/transaction routing | Kiểm connection endpoint và read/write mode |
-| CPU thấp nhưng p99 latency tăng | Locks/IOPS/network/connection pool | Slow SQL, lock waits, disk latency, pool pending |
-| Sau scale-out DB, ứng dụng vẫn chậm | Query plan/hot row/partition | Benchmark SQL và indexes, không chỉ tăng nodes |
-| OceanBase một partition nóng | Partition key/data skew | Kiểm distribution, partition policy, node/tenant load |
-| OceanBase MySQL/Oracle mode lỗi procedure | Tính tương thích không hoàn toàn | Porting tests, SQL compatibility assessment |
-| OceanBase không thấy nút mua legacy | Kênh sản phẩm đã retired cho đơn hàng mới | Dùng OceanBase Cloud Marketplace, kiểm hợp đồng |
-| Restore database thành công nhưng API lỗi | Schema/app version, data ngoài DB | Kiểm Flyway/schema, OSS/events và network |
-| Sau failover, app giữ connection cũ | Pool stale socket/DNS cache | Connection validation, safe retry/backoff |
-| Đột biến 403 khi app đọc OSS từ Pod | RAM/OSS, không nhất thiết DB | Kiểm RRSA/STS/bucket policy riêng |
-| DB quá tải do hơn 1.000 Pod connections | Pool sizing / node count | Tính total maximum Hikari connections |
-| Chuyển sang PolarDB chi phí tăng | Thêm RO nodes/backup/SQL Explorer | Billing breakdown và quyền add-ons |
-| OceanBase tenant nghẽn dù cluster còn tài nguyên | Tenant resource limits/hotspots | Tenant quotas, cross-partition query |
-| DTS/OMS lag không về 0 trước cutover | Source write rate, logs/network/DDL | Kiểm task errors, throughput, data validation |
+| JDBC timeout right after creating RDS | VPC/route/whitelist/SG | Check Region, same-VPC/private endpoint, source IP, and port |
+| `Access denied for user` | Database account/grants | User/host/password/schema/role; do not grant RAM admin to fix |
+| Has RAM RDS permission but cannot run `SELECT` | Cloud vs SQL permissions differ | Create a database user with proper grants |
+| SQL syntax error after migration | Compatibility/driver/version | Compare DDL, dialect, functions/procedures, charset |
+| `SELECT` after `INSERT` misses new data | Read replica lag/proxy mode | Check read consistency, writer routing, transaction/session |
+| RDS HA secondaries cannot serve reads | Confusing standby vs RO | Use read-only instances or an appropriate Cluster Edition |
+| PolarDB RO nodes idle despite heavy `SELECT`s | Cluster endpoint/proxy/transaction routing | Check connection endpoint and read/write mode |
+| Low CPU but rising p99 latency | Locks/IOPS/network/connection pool | Slow SQL, lock waits, disk latency, pool pending |
+| App still slow after DB scale-out | Query plan/hot row/partition | Benchmark SQL and indexes, do not just add nodes |
+| One OceanBase partition is hot | Partition key/data skew | Check distribution, partition policy, node/tenant load |
+| OceanBase MySQL/Oracle mode procedure fails | Incomplete compatibility | Porting tests, SQL compatibility assessment |
+| Legacy OceanBase purchase button missing | Product channel retired for new orders | Use OceanBase Cloud Marketplace, check contract |
+| DB restore succeeds but API fails | Schema/app version, external data | Check Flyway/schema, OSS/events, and network |
+| App holds stale connections after failover | Pool stale sockets/DNS cache | Connection validation, safe retry/backoff |
+| Spike in 403s when app reads OSS from Pod | RAM/OSS, not necessarily DB | Check RRSA/STS/bucket policy separately |
+| DB overloaded by > 1,000 Pod connections | Pool sizing / node count | Calculate total maximum Hikari connections |
+| Costs rise after switching to PolarDB | Added RO nodes/backups/SQL Explorer | Billing breakdown and add-on permissions |
+| OceanBase tenant throttled despite free cluster resources | Tenant resource limits/hotspots | Tenant quotas, cross-partition queries |
+| DTS/OMS lag won't reach 0 before cutover | Source write rate, logs/network/DDL | Check task errors, throughput, data validation |
 
-**Không coi chuyển từ RDS sang PolarDB/OceanBase là bản vá cho một SQL thiếu index.** Phân tích execution plan và cardinality trước.
+**Do not treat migrating from RDS to PolarDB/OceanBase as a patch for a missing SQL index.** Analyze execution plans and cardinality first.
 
-## 24. Ma trận kiểm thử lựa chọn database
+## 24. Database Selection Test Matrix
 
-| Test | Trường hợp | Kết quả cần chứng minh |
+| Test | Scenario | Result to Prove |
 |---|---|---|
-| T1 | App MySQL thông thường, ít dữ liệu và tải vừa | RDS MySQL HA đáp ứng SLO, không cần phân tán |
-| T2 | App bắt buộc SQL Server | RDS SQL Server là ứng viên native, không coi PolarDB MySQL thay thế |
-| T3 | RDS Basic bị mất node | Không có hot standby như HA Edition |
-| T4 | RDS HA secondary được đem phục vụ SELECT trực tiếp | Không hợp lệ với RDS MySQL HA; cần RO instance/Cluster |
-| T5 | PolarDB MySQL cluster chỉ có writer, không có RO node | Không giả định có read split ra RO |
-| T6 | PolarDB RO under heavy reads | Đo throughput tăng và cost compute tăng |
-| T7 | Transaction vừa COMMIT nhưng read đi RO lag | Có thể stale; cần consistency policy |
-| T8 | PolarDB for PostgreSQL chứa extension quan trọng | Kiểm extension compatibility trước khi chọn |
-| T9 | PolarDB PG Oracle-compatible nhận PL/SQL đặc thù | Cần POC, không suy 100% native Oracle |
-| T10 | PolarDB-X distributed workload ít write, nhiều cross-shard joins | Đo overhead thay vì dựa nhãn scale |
-| T11 | OceanBase MySQL tenant được cấp ít CPU | Tenant limit có thể nghẽn dù cluster còn tài nguyên |
-| T12 | OceanBase partition key tạo hot partition | Phân bố tải không đồng đều, cần redesign |
-| T13 | OceanBase Cloud tìm qua database portal legacy 2026 | Không dùng kênh mua cũ; kiểm Marketplace |
-| T14 | OceanBase legacy chưa có chuyển kênh sau 2026 | Cần kế hoạch trước lịch 2027 |
-| T15 | RDS private endpoint, whitelist thiếu IP ứng dụng | Kết nối bị từ chối/timed out |
-| T16 | DB user chỉ có SELECT, thử DELETE | Bị từ chối theo SQL grants |
-| T17 | RAM user có quyền quản trị RDS nhưng DB user không có | Không tự có quyền truy vấn SQL |
-| T18 | Database HA failover trong lab có phê duyệt | App reconnect/retry và RTO đo được |
-| T19 | Xóa nhầm dữ liệu rồi replica đồng bộ | Replica không phải backup; PITR phục hồi |
-| T20 | Restore PITR vào DB mới | Kiểm schema, row hashes và ứng dụng |
-| T21 | Migrate MySQL → PolarDB, count rows bằng nhau | Chưa đủ; test checksum + data invariants |
-| T22 | Đổi DB endpoint, target đã nhận writes mới rồi rollback | Cần reverse sync/reconciliation |
-| T23 | 30 Pods với Hikari max=12 | Tính đủ capacity tối đa ~360 connections |
-| T24 | SQL query p99 vượt SLO trên cả 3 dịch vụ | Query tuning có thể là đáp án, không chọn tên sản phẩm |
-| T25 | Region mới thiếu một edition/storage type | Không ghi khả dụng trước khi kiểm console/docs |
-| T26 | Price per vCPU rẻ nhưng p95 SQL chậm | So TCO trên giao dịch thành công |
-| T27 | Cross-region DR được chọn | Thử khôi phục DB, VPC/network, IAM, application |
-| T28 | Backup tồn tại nhưng chưa restore test | Chưa chứng minh RTO/khả năng khôi phục |
-| T29 | Database dùng nhiều mã hóa/cert/secret | Kiểm TLS, KMS, rotation và scoped access |
-| T30 | Workload báo cáo nặng ảnh hưởng OLTP | Thử read replica/HTAP/warehouse và kiểm isolation |
+| T1 | Standard MySQL app, small data and moderate load | RDS MySQL HA meets SLO; no need for distributed DB |
+| T2 | App requires SQL Server | RDS SQL Server is the native candidate; do not substitute PolarDB MySQL |
+| T3 | RDS Basic loses its node | No hot standby like HA Edition |
+| T4 | RDS HA secondary used directly for `SELECT` | Invalid for RDS MySQL HA; need RO instance/Cluster |
+| T5 | PolarDB MySQL cluster with writer only, no RO node | Do not assume read splitting to RO occurs |
+| T6 | PolarDB RO under heavy reads | Measure throughput gain and compute cost increase |
+| T7 | Transaction just committed, read hits lagging RO | Can be stale; needs a consistency policy |
+| T8 | PolarDB for PostgreSQL needs critical extensions | Check extension compatibility before selecting |
+| T9 | PolarDB PG Oracle-compatible runs custom PL/SQL | Requires POC; do not assume 100% native Oracle |
+| T10 | PolarDB-X distributed workload with low writes, many cross-shard joins | Measure overhead rather than relying on scale labels |
+| T11 | OceanBase MySQL tenant given low CPU | Tenant limit can bottleneck even with spare cluster resources |
+| T12 | OceanBase partition key creates hot partition | Uneven load distribution; needs redesign |
+| T13 | Searching OceanBase Cloud on legacy 2026 DB portal | Do not use legacy purchase channel; check Marketplace |
+| T14 | Legacy OceanBase without channel migration post-2026 | Needs transition plan before 2027 schedule |
+| T15 | RDS private endpoint, whitelist missing app IP | Connection refused/timed out |
+| T16 | DB user has `SELECT` only, attempts `DELETE` | Rejected per SQL grants |
+| T17 | RAM user has RDS admin rights, DB user does not | Does not grant SQL query rights |
+| T18 | Database HA failover in an approved lab | Measurable app reconnect/retry and RTO |
+| T19 | Accidental deletion replicated to replica | Replica is not backup; PITR recovers |
+| T20 | PITR restore to a new DB | Verify schema, row hashes, and application |
+| T21 | Migrate MySQL → PolarDB, row counts match | Insufficient; test checksums + data invariants |
+| T22 | Switch DB endpoint, target receives new writes, then roll back | Requires reverse sync/reconciliation |
+| T23 | 30 Pods with Hikari max=12 | Account for ~360 max connections |
+| T24 | SQL query p99 exceeds SLO on all 3 services | Query tuning may be the answer, not product name |
+| T25 | New Region lacks an edition/storage type | Never assume availability before checking console/docs |
+| T26 | Cheap price per vCPU but slow SQL p95 | Compare TCO per successful transaction |
+| T27 | Cross-region DR selected | Test DB recovery, VPC/network, IAM, application |
+| T28 | Backups exist but no restore test run | RTO/recoverability remain unproven |
+| T29 | Database uses encryption/certs/secrets | Verify TLS, KMS, rotation, and scoped access |
+| T30 | Heavy reporting workload impacts OLTP | Test read replica/HTAP/warehouse and check isolation |
 
-**Các test T3/T18/T19/T22/T27 chỉ chạy trên môi trường lab được cấp phép**, không gây mất node, xóa bảng hoặc chuyển đổi production để “chứng minh”.
+**Tests T3/T18/T19/T22/T27 must only run in authorized lab environments**—never kill nodes, drop tables, or switch production just to “prove” something.
 
-## 25. Bài tập tình huống tổng hợp — ra quyết định có bằng chứng
+## 25. Comprehensive Case Study — Evidence-Based Decision Making
 
-**Bối cảnh:** một nền tảng quản lý đào tạo có 600.000 học viên, lưu enrollment/progress/invoice trong MySQL 8.0, khối dữ liệu 800 GiB, tăng 20% mỗi năm. Ứng dụng chạy Spring Boot trên ACK, file tài liệu nằm trên OSS. Mỗi ngày có giờ cao điểm 10 lần lưu lượng bình thường, trong đó nhiều yêu cầu đọc danh sách khóa học, còn thanh toán cần transaction chính xác. Đội kỹ thuật gồm bốn backend developers và một platform operator; chưa có DBA chuyên sâu về partition/sharding.
+**Context:** a training management platform has 600,000 learners, storing enrollments/progress/invoices in MySQL 8.0, 800 GiB of data, growing 20% annually. The app runs Spring Boot on ACK, with document files on OSS. Daily peaks reach 10x normal traffic, mostly reading course lists, while payments require strict transactions. The engineering team has four backend developers and one platform operator; there is no dedicated DBA specializing in partitioning/sharding.
 
-### 25.1. Quy trình lựa chọn
+### 25.1. Selection Process
 
-1. **Baseline:** thu thập QPS/TPS/P95/P99/replica lag hiện tại và thống kê top SQL hot queries.
-2. **Đánh giá RDS MySQL HA/Cluster:** có đủ throughput và RPO/RTO không? Cần read-only instances không?
-3. **Đánh giá PolarDB for MySQL:** triển khai POC shared-storage + 1–2 RO nodes, thử session/global consistency và scale theo peak.
-4. **Đánh giá PolarDB-X/OceanBase:** chỉ đưa vào shortlist nếu có yêu cầu scale write thật hoặc multi-tenant phân tán; cần partition-key assessment.
-5. **Nếu xét OceanBase:** kiểm marketplace offer, provider support, SLA, Region và roadmap 2027; không tạo kế hoạch mua mới ở cổng ApsaraDB OceanBase legacy.
-6. **Thiết kế private network:** ACK pod egress, DB whitelist, TLS, secrets, RAM/DB grants.
-7. **Migration:** compatibility test với Flyway, Hibernate và các transactions thực tế; test CDC/dual-run và rollback kế hoạch.
-8. **Benchmark:** tải bình thường, peak x10 và failover, so cùng dataset/constraints, đủ thời gian warm-up.
-9. **TCO:** tính compute/RO/storage/backup/proxy/egress/ops/migration trong 12–36 tháng.
-10. **Quyết định:** chọn phương án đơn giản nhất đáp ứng SLO, ghi rõ điều kiện cần nâng cấp trong 6–12 tháng.
+1. **Baseline:** gather current QPS/TPS/P95/P99/replica lag and top hot SQL queries.
+2. **Evaluate RDS MySQL HA/Cluster:** is throughput and RPO/RTO sufficient? Are read-only instances needed?
+3. **Evaluate PolarDB for MySQL:** run a shared-storage POC + 1–2 RO nodes, testing session/global consistency and peak scaling.
+4. **Evaluate PolarDB-X/OceanBase:** only shortlist if there is genuine write scaling or distributed multi-tenant need; requires partition-key assessment.
+5. **If considering OceanBase:** verify Marketplace offer, provider support, SLA, Region, and 2027 roadmap; do not plan new purchases on the legacy ApsaraDB OceanBase portal.
+6. **Design private network:** ACK pod egress, DB whitelist, TLS, secrets, RAM/DB grants.
+7. **Migration:** compatibility tests with Flyway, Hibernate, and real transactions; test CDC/dual-run and rollback plan.
+8. **Benchmark:** normal load, 10x peak, and failover, comparing on identical dataset/constraints with adequate warm-up.
+9. **TCO:** compute/RO/storage/backup/proxy/egress/ops/migration over 12–36 months.
+10. **Decision:** choose the simplest option meeting SLOs, documenting upgrade triggers for the next 6–12 months.
 
-### 25.2. Mẫu decision scorecard
+### 25.2. Sample Decision Scorecard
 
-Tổ chức định trọng số tùy ưu tiên, ví dụ:
+The organization assigns weights by priority, for example:
 
-| Tiêu chí | Trọng số tham khảo | RDS | PolarDB | OceanBase Cloud |
+| Criterion | Reference Weight | RDS | PolarDB | OceanBase Cloud |
 |---|---:|---|---|---|
-| Compatibility MySQL/ORM | 25% | Đo từ test | Đo từ test | Đo từ test |
+| MySQL/ORM compatibility | 25% | Measured from test | Measured from test | Measured from test |
 | P95/P99 latency & TPS | 25% | Benchmark | Benchmark | Benchmark |
-| HA/PITR/RPO/RTO | 20% | Kiểm edition | Kiểm topology | Kiểm offer/tenant/replica |
-| TCO 3 năm | 20% | Báo giá + Ops | Báo giá + Ops | Marketplace + support |
-| Team expertise/migration | 10% | Ước lượng | Ước lượng | Ước lượng |
+| HA/PITR/RPO/RTO | 20% | Verify edition | Verify topology | Verify offer/tenant/replica |
+| 3-year TCO | 20% | Quote + Ops | Quote + Ops | Marketplace + support |
+| Team expertise/migration | 10% | Estimated | Estimated | Estimated |
 
-Điểm số không được tự điền theo danh tiếng sản phẩm. Dùng kết quả có nguồn và ghi **“Chưa thử”** nếu thiếu bằng chứng. Với workload giả định này, **RDS MySQL HA/Cluster hoặc PolarDB MySQL** là shortlist hợp lý trước khi triển khai thử nghiệm phân tán.
+Scores must not be filled in by product reputation. Use sourced test results and mark **“Not Tested”** if evidence is missing. For this hypothetical workload, **RDS MySQL HA/Cluster or PolarDB MySQL** is a reasonable shortlist before attempting distributed testing.
 
-### 25.3. Nội dung báo cáo đề xuất
+### 25.3. Proposal Report Contents
 
 ```text
 Decision ID / date:
@@ -1031,55 +1031,55 @@ Rollback/exit strategy:
 Owner / next review:
 ```
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. **ApsaraDB RDS hỗ trợ native những engine nào?** MySQL, PostgreSQL, SQL Server và MariaDB theo dịch vụ/Region.
-2. **RDS MySQL Basic khác HA Edition ở đâu?** Basic có một node, không có hot standby; HA có primary/secondary cho failover.
-3. **Secondary của RDS MySQL HA có phục vụ SELECT trực tiếp không?** Không; dùng read-only instance riêng hoặc edition thích hợp.
-4. **PolarDB for MySQL thường mở rộng đọc như thế nào?** Thêm read-only compute nodes sau cluster endpoint/proxy và shared storage.
-5. **PolarDB for MySQL centralized có tự phân tán write trên nhiều shards không?** Không; đó là bài toán khác, xem PolarDB-X/distributed.
-6. **PolarDB-X và OceanBase có cùng công nghệ engine không?** Không. Cả hai có phân tán nhưng khác kiến trúc/SQL semantics và vendor model.
-7. **OceanBase có những compatibility modes chính nào?** MySQL và Oracle; cần test mức độ tương thích thực tế.
-8. **Tenant trong OceanBase là gì?** Đơn vị cô lập logic tài nguyên/database trong cluster, không đơn giản là một user SQL.
-9. **Có thể mua mới ApsaraDB for OceanBase từ database portal cũ năm 2026 không?** Không theo lộ trình đã công bố; xét OceanBase Cloud qua Marketplace.
-10. **Mốc nào ApsaraDB for OceanBase ở kênh cũ được thông báo dừng hoàn toàn?** Ngày **01/07/2027**.
-11. **Read replica có thay thế backup khi xóa nhầm dữ liệu không?** Không; lỗi cũng có thể được replicate, cần backup/PITR.
-12. **PITR khác failover ở đâu?** PITR phục hồi tại mốc lịch sử; failover đưa dịch vụ hoạt động qua node khác.
-13. **Vì sao connection count của Spring Boot không chỉ bằng số backend endpoints?** Mỗi Pod/instance có pool riêng, cần nhân tổng số replicas/pool size.
-14. **Cấp RAM RDS FullAccess cho Pod có cấp quyền SELECT trong database không?** Không; cloud IAM khác SQL grants.
-15. **Đã ở cùng VPC thì tự connect RDS được chưa?** Chưa; còn whitelist/SG, route, user/password, TLS và endpoint.
-16. **Một query SELECT sau INSERT đọc từ RO có chắc thấy row mới ngay không?** Không nếu replica lag; cần consistency policy.
-17. **Tại sao chọn database theo giá/vCPU dễ sai?** Kiến trúc engine, IOPS, cache, query plans và concurrency khác nhau.
-18. **Có thể tin câu marketing “100% compatible” mà bỏ qua migration tests không?** Không; phải kiểm engine version, SQL dialect, procedures, ORM và data correctness.
-19. **Một database distributed có nhất thiết nhanh hơn RDS cho mọi ứng dụng nhỏ không?** Không; cross-shard overhead có thể làm chậm.
-20. **Khi đã ghi dữ liệu ở target sau cutover, có thể đổi endpoint về source để rollback không?** Không an toàn nếu chưa có reverse sync hoặc reconciliation.
-21. **OceanBase legacy docs ghi Deprecated có nghĩa OceanBase Database ngừng tồn tại?** Không; thay đổi kênh mua/hỗ trợ, OceanBase Cloud vẫn được cung ứng theo Marketplace.
-22. **Khi nào cần đánh giá data warehouse thay vì cả ba RDBMS?** Khi workload chủ yếu là analytics/OLAP quét lớn và cần tách khỏi transaction serving.
+1. **Which native engines does ApsaraDB RDS support?** MySQL, PostgreSQL, SQL Server, and MariaDB depending on service/Region.
+2. **How does RDS MySQL Basic differ from HA Edition?** Basic has a single node with no hot standby; HA has primary/secondary for failover.
+3. **Does the secondary of RDS MySQL HA serve `SELECT` queries directly?** No; use separate read-only instances or an appropriate edition.
+4. **How does PolarDB for MySQL typically scale reads?** Add read-only compute nodes behind the cluster endpoint/proxy and shared storage.
+5. **Does centralized PolarDB for MySQL automatically distribute writes across multiple shards?** No; that is a different problem—see PolarDB-X/distributed.
+6. **Do PolarDB-X and OceanBase share the same engine technology?** No. Both are distributed but differ in architecture/SQL semantics and vendor model.
+7. **What are the main compatibility modes in OceanBase?** MySQL and Oracle; actual compatibility depth must be tested.
+8. **What is a Tenant in OceanBase?** A logical resource/database isolation unit within a cluster, not simply a SQL user.
+9. **Can new ApsaraDB for OceanBase instances be purchased from the legacy database portal in 2026?** No, per the published roadmap; evaluate OceanBase Cloud via Marketplace.
+10. **What milestone marks the complete shutdown of ApsaraDB for OceanBase on the legacy channel?** **01/07/2027**.
+11. **Does a read replica replace backups during accidental deletion?** No; errors can also replicate, requiring backup/PITR.
+12. **How does PITR differ from failover?** PITR restores to a historical timestamp; failover moves active service to another node.
+13. **Why is Spring Boot's connection count not just the number of backend endpoints?** Each Pod/instance maintains its own pool, so you multiply by total replicas/pool size.
+14. **Does granting RAM RDS FullAccess to a Pod grant SQL `SELECT` permissions in the database?** No; cloud IAM differs from SQL grants.
+15. **Is being in the same VPC enough to connect to RDS?** Not yet; whitelists/SGs, routes, user/password, TLS, and endpoints are also needed.
+16. **Is a `SELECT` after `INSERT` from an RO replica guaranteed to see the new row immediately?** No, if there is replica lag; a consistency policy is required.
+17. **Why is choosing a database by price/vCPU misleading?** Engine architectures, IOPS, caching, query plans, and concurrency vary.
+18. **Can you trust “100% compatible” marketing and skip migration tests?** No; you must test engine versions, SQL dialects, procedures, ORMs, and data correctness.
+19. **Is a distributed database necessarily faster than RDS for every small application?** No; cross-shard overhead can slow it down.
+20. **Once writes have hit the target after cutover, can you simply point the endpoint back to the source to roll back?** Not safely without reverse sync or reconciliation.
+21. **Does Deprecated on legacy OceanBase docs mean OceanBase Database is discontinued?** No; the purchasing/support channel changed, and OceanBase Cloud continues via Marketplace.
+22. **When should you evaluate a data warehouse instead of all three RDBMS options?** When the workload is predominantly large-scan analytics/OLAP and needs isolation from transaction serving.
 
-## 27. Tài liệu tham khảo chính thức (đối chiếu đến 29/11/2026)
+## 27. Official References (Verified as of 29/11/2026)
 
-Các liên kết được chọn để người học kiểm chứng những khẳng định quan trọng. Trước khi triển khai production, cần kiểm lại nội dung engine/Region/edition và thông báo thương mại hiện hành:
+Selected links for learners to verify key claims. Before production deployment, re-check engine/Region/edition details and current commercial notices:
 
-1. [ApsaraDB RDS — Product overview](https://www.alibabacloud.com/help/en/rds/product-overview/what-is-apsaradb-rds-what-is-apsaradb-rds): engines MySQL, PostgreSQL, SQL Server, MariaDB; vận hành managed.
-2. [ApsaraDB RDS — Editions](https://www.alibabacloud.com/help/en/rds/product-overview/product-editions): Basic vs HA vs Cluster, secondary readable.
-3. [ApsaraDB RDS — RDS MySQL High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition): primary/secondary và automatic failover.
-4. [ApsaraDB RDS — Billing overview](https://www.alibabacloud.com/help/en/rds/product-overview/billing-overview): subscription, pay-as-you-go, serverless theo sản phẩm.
-5. [ApsaraDB RDS — Create a MySQL instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-an-apsaradb-rds-for-mysql-instance-1): engine/version, VPC, vSwitch và storage.
+1. [ApsaraDB RDS — Product overview](https://www.alibabacloud.com/help/en/rds/product-overview/what-is-apsaradb-rds-what-is-apsaradb-rds): MySQL, PostgreSQL, SQL Server, MariaDB engines; managed operations.
+2. [ApsaraDB RDS — Editions](https://www.alibabacloud.com/help/en/rds/product-overview/product-editions): Basic vs HA vs Cluster, readable secondaries.
+3. [ApsaraDB RDS — RDS MySQL High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition): primary/secondary and automatic failover.
+4. [ApsaraDB RDS — Billing overview](https://www.alibabacloud.com/help/en/rds/product-overview/billing-overview): subscription, pay-as-you-go, serverless by product.
+5. [ApsaraDB RDS — Create a MySQL instance](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/create-an-apsaradb-rds-for-mysql-instance-1): engine/version, VPC, vSwitch, and storage.
 6. [ApsaraDB RDS — Connect using CLI](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-a-client-or-cli-to-connect-to-an-apsaradb-rds-for-mysql-instance): private endpoint, whitelist, MySQL client.
-7. [ApsaraDB RDS — Security group](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/set-security-group): liên kết ECS SG với RDS, giới hạn kết nối.
-8. [PolarDB — Product overview](https://www.alibabacloud.com/help/en/polardb/product-introduction): MySQL/PostgreSQL/Oracle-compatible, PolarDB-X và kiến trúc.
-9. [PolarDB — Quick Start 2026](https://www.alibabacloud.com/help/en/polardb/getting-started): phiên bản và trường hợp sử dụng.
+7. [ApsaraDB RDS — Security group](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/set-security-group): associating ECS SG with RDS, limiting connections.
+8. [PolarDB — Product overview](https://www.alibabacloud.com/help/en/polardb/product-introduction): MySQL/PostgreSQL/Oracle-compatible, PolarDB-X, and architecture.
+9. [PolarDB — Quick Start 2026](https://www.alibabacloud.com/help/en/polardb/getting-started): versions and use cases.
 10. [PolarDB — MySQL cluster endpoints](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/connection-connection-endpoints): primary vs cluster endpoint.
 11. [PolarDB — MySQL consistency levels](https://www.alibabacloud.com/help/en/polardb/polardb-for-mysql/user-guide/consistency-levels): eventual/session/global.
-12. [PolarDB — PolarDB-X overview](https://www.alibabacloud.com/help/en/polardb/polardb-for-xscale/what-is-polardb-for-xscale): distributed/shared-nothing kiến trúc và write scale-out.
+12. [PolarDB — PolarDB-X overview](https://www.alibabacloud.com/help/en/polardb/polardb-for-xscale/what-is-polardb-for-xscale): distributed/shared-nothing architecture and write scale-out.
 13. [PolarDB — Billable items](https://www.alibabacloud.com/help/en/polardb/polardb-for-postgresql/billable-items-3): compute, storage, backup, audit.
-14. [OceanBase — ApsaraDB for OceanBase migration notice (30/12/2024)](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435): timeline chuyển sang Marketplace và dừng kênh cũ 2027.
-15. [OceanBase — Channel migration guide](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/oceanbase-switch-from-aliyun-official-website-channel-to-cloud-market): thay đổi quản lý và hỗ trợ.
+14. [OceanBase — ApsaraDB for OceanBase migration notice (30/12/2024)](https://www.alibabacloud.com/en/notice/service_update_apsaradb_for_oceanbase_moving_to_alibaba_cloud_marketplace_435): Marketplace migration timeline and 2027 legacy shutdown.
+15. [OceanBase — Channel migration guide](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/oceanbase-switch-from-aliyun-official-website-channel-to-cloud-market): management and support changes.
 16. [OceanBase — Database features (legacy technical docs)](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/product-introduction-features): distributed transactions, replicas/Paxos, HTAP, multi-tenant, SQL compatibility.
 17. [OceanBase — Tenant architecture](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/new-tenant): tenant isolation, CPU/memory/I/O.
-18. [OceanBase — Backup overview (legacy technical docs)](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/backup-and-restoration-overview): backup/restore và giới hạn theo instance type.
-19. [Alibaba Cloud DTS — Supported databases and tasks](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/): kiểm matrix migration/sync và data validation.
-20. [Alibaba Cloud DTS — Feature updates 2026](https://www.alibabacloud.com/help/en/dts/product-overview/2026): thay đổi links/engine versions.
-21. [Alibaba Cloud — Pricing](https://www.alibabacloud.com/pricing): ước tính theo Region/SKU, không thay báo giá OceanBase Cloud Marketplace.
+18. [OceanBase — Backup overview (legacy technical docs)](https://www.alibabacloud.com/help/en/apsaradb-for-oceanbase/latest/backup-and-restoration-overview): backup/restore and limitations by instance type.
+19. [Alibaba Cloud DTS — Supported databases and tasks](https://www.alibabacloud.com/help/en/dts/product-overview/supported-databases/): check migration/sync matrix and data validation.
+20. [Alibaba Cloud DTS — Feature updates 2026](https://www.alibabacloud.com/help/en/dts/product-overview/2026): link/engine version changes.
+21. [Alibaba Cloud — Pricing](https://www.alibabacloud.com/pricing): estimate by Region/SKU, does not replace OceanBase Cloud Marketplace quotes.
 
-**Ghi nhớ:** **RDS** thường là điểm khởi đầu gọn và hiệu quả khi ứng dụng cần engine SQL quen thuộc cùng HA/PITR; **PolarDB** phù hợp khi cần cloud-native elasticity, shared-storage/read scaling hoặc một biến thể distributed cụ thể; **OceanBase Cloud** đáng đánh giá khi bài toán cần distributed write/multi-tenancy/HTAP và có nguồn lực đánh giá tương thích, vận hành, chi phí cùng kênh Marketplace. Không chọn chỉ bằng nhãn “cloud-native” hoặc “distributed”: phải dựa trên **workload đo được, tính đúng đắn dữ liệu, RPO/RTO, khả năng vận hành và tổng chi phí sở hữu**.
+**Remember:** **RDS** is usually a clean, effective starting point when the application needs a familiar SQL engine with HA/PITR; **PolarDB** fits when cloud-native elasticity, shared-storage/read scaling, or a specific distributed variant is needed; **OceanBase Cloud** is worth evaluating when the problem requires distributed writes/multi-tenancy/HTAP and you have the resources to assess compatibility, operations, costs, and the Marketplace channel. Never select solely on labels like “cloud-native” or “distributed”: base decisions on **measured workload, data correctness, RPO/RTO, operability, and total cost of ownership**.

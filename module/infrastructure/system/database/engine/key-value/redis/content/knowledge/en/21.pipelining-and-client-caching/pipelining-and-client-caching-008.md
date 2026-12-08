@@ -1,91 +1,91 @@
-# CLIENT TRACKING, thông báo đẩy và các chế độ theo dõi trong Redis
+# CLIENT TRACKING, Push Notifications, and Tracking Modes in Redis
 
-> **Chương:** Pipeline và cache máy khách  
-> **Phạm vi:** Redis server-assisted client-side caching, `CLIENT TRACKING`, thông báo invalidation qua RESP3 push hoặc `REDIRECT`, các chế độ mặc định/`OPTIN`/`OPTOUT`/`BCAST`/`PREFIX`/`NOLOOP`; tương tác với pipeline, connection pool, Redis Cluster, Java Jedis và độ nhất quán dữ liệu.  
-> **Bối cảnh:** Module `DATABASE_ENGINE_KEY_VALUE_REDIS` tìm hiểu Redis như hệ thống dữ liệu khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, clustering và Java client. Bài này xem xét việc **giảm số lần gọi Redis bằng cache ngay trong tiến trình ứng dụng**, nhưng vẫn quản lý thay đổi từ các client khác.
+> **Chapter:** Pipelining and Client-Side Caching  
+> **Scope:** Redis server-assisted client-side caching, `CLIENT TRACKING`, invalidation notifications via RESP3 push or `REDIRECT`, default/`OPTIN`/`OPTOUT`/`BCAST`/`PREFIX`/`NOLOOP` modes; interactions with pipelining, connection pools, Redis Cluster, Java Jedis, and data consistency.  
+> **Context:** The `DATABASE_ENGINE_KEY_VALUE_REDIS` module explores Redis as a key–value data store with Strings, Hashes, Sets, Sorted Sets, Streams, TTLs, persistence, replication, clustering, and Java clients. This lesson examines **cutting Redis calls by caching inside the application process**, while still handling mutations from other clients.
 
-Một API Java có thể gọi `GET product:101` hàng nghìn lần trong một phút. Dù Redis xử lý `GET` nhanh, mỗi lần gọi vẫn có chi phí network round-trip, pool, serialization và tải lên server. Ứng dụng có thể giữ bản sao `product:101` trong RAM của JVM để trả nhanh hơn. Vấn đề phát sinh khi service khác sửa `product:101`: làm sao JVM biết bản sao cũ đã hết hiệu lực?
+A Java API might call `GET product:101` thousands of times per minute. Even though Redis executes `GET` quickly, each call incurs network round trips, pool overhead, serialization, and server load. The application can hold a copy of `product:101` in JVM RAM to respond faster. Trouble arises when another service edits `product:101`: how does the JVM know its cached copy expired?
 
-Từ Redis Open Source 6, **client-side caching có sự hỗ trợ của server** dùng cơ chế *tracking* để thông báo cho những client có thể đang giữ dữ liệu cũ. Redis ghi nhận các key mà một kết nối đã đọc, rồi gửi **invalidation notification** khi key thay đổi; client nhận thông báo phải xóa mục tương ứng trong cache cục bộ. Lần đọc kế tiếp truy cập Redis để lấy bản mới.
+Starting in Redis Open Source 6, **server-assisted client-side caching** uses *tracking* to alert clients that may be holding stale data. Redis records keys read by a connection and sends an **invalidation notification** when a key changes; upon receiving it, the client must evict the corresponding local cache entry. The next read queries Redis for the fresh copy.
 
 ```text
 Java service A             Redis                     Java service B
 --------------             -----                     --------------
-GET product:101 ----------> Redis trả "book"
-Lưu "book" ở local cache
-GET product:101 -> trả từ RAM JVM
+GET product:101 ----------> Redis returns "book"
+Store "book" in local cache
+GET product:101 -> served from JVM RAM
                                                         SET product:101 "ebook"
                               <-------------------------
-Redis gửi invalidate --------> service A xóa local cache
-GET product:101 ----------> Redis trả "ebook"
-Lưu "ebook" ở local cache
+Redis sends invalidate -----> service A clears local cache
+GET product:101 ----------> Redis returns "ebook"
+Store "ebook" in local cache
 ```
 
-**Phải phân biệt:** `CLIENT TRACKING` chỉ kích hoạt cơ chế theo dõi và gửi thông báo phía Redis. Để có *cache thật* ở JVM, ứng dụng hoặc thư viện Jedis phải **lưu kết quả đọc**, xử lý mọi invalidation, xóa khi mất kết nối và kiểm soát rủi ro race condition. Chạy `CLIENT TRACKING ON` trong `redis-cli` **không tự động khiến lần `GET` tiếp theo được trả từ cache máy khách**.
+**Distinction required:** `CLIENT TRACKING` only enables Redis-side tracking and notification delivery. To build a *real cache* in the JVM, the application or Jedis library must **store read results**, process every invalidation, flush on disconnect, and control race conditions. Running `CLIENT TRACKING ON` in `redis-cli` **does not automatically serve the next `GET` from a client-side cache**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Redis cache phía server**, **cache cục bộ trong ứng dụng** và cơ chế invalidation của `CLIENT TRACKING`.
-2. Thiết lập và kiểm tra `CLIENT TRACKING ON/OFF` trên đúng connection.
-3. Giải thích cơ chế invalidation theo key trong chế độ theo dõi thông thường.
-4. Phân biệt RESP3 **push message** trên một connection với RESP2 **Pub/Sub qua REDIRECT** trên hai connection.
-5. Dùng `CLIENT CACHING YES/NO` đúng cách trong `OPTIN`/`OPTOUT`.
-6. Hiểu `BCAST`, `PREFIX` và `NOLOOP` cùng các trade-off CPU, RAM và lượng thông báo.
-7. Xác định trường hợp miss, update, expire, eviction, disconnect, failover và flush cache.
-8. Tránh race khi lệnh đọc và thông báo invalidation đến trên các kết nối khác nhau.
-9. Hiểu sự khác biệt giữa **pipelining** và **client-side caching**.
-10. Cấu hình Jedis có RESP3 và `CacheConfig`, kiểm chứng cache hit/invalidation.
-11. Lập checklist production cho Redis Open Source, Redis Cloud/Software và Redis Cluster.
-12. Đo cache hit rate, traffic, local memory, stale-read risk và chi phí vận hành.
+1. Distinguish **server-side Redis caching**, **application-local caching**, and `CLIENT TRACKING` invalidations.
+2. Enable and verify `CLIENT TRACKING ON/OFF` on the right connection.
+3. Explain per-key invalidation mechanics in default tracking mode.
+4. Distinguish single-connection RESP3 **push messages** from two-connection RESP2 **Pub/Sub via REDIRECT**.
+5. Use `CLIENT CACHING YES/NO` properly under `OPTIN`/`OPTOUT`.
+6. Understand `BCAST`, `PREFIX`, and `NOLOOP` along with their CPU, RAM, and message-volume trade-offs.
+7. Handle misses, updates, expirations, evictions, disconnects, failovers, and cache flushes.
+8. Avoid races when reads and invalidation messages arrive over separate connections.
+9. Understand the difference between **pipelining** and **client-side caching**.
+10. Configure Jedis with RESP3 and `CacheConfig`, and verify cache hits and invalidations.
+11. Build a production checklist covering Redis Open Source, Redis Cloud/Software, and Redis Cluster.
+12. Measure cache hit rate, traffic, local memory, stale-read risk, and operational cost.
 
-## 2. Ba tầng truy cập dữ liệu thường bị nhầm lẫn
+## 2. Three Commonly Confused Data Access Tiers
 
-| Tầng | Vị trí dữ liệu | Ví dụ | Lợi ích và giới hạn |
+| Tier | Data Location | Example | Benefits and Limits |
 | --- | --- | --- | --- |
-| Source of truth | Database nghiệp vụ | PostgreSQL lưu giá/đơn hàng | Giao dịch, ràng buộc và audit |
-| Redis server | Redis key-value in-memory | `GET product:101` | Đọc nhanh, nhưng vẫn cần network tới Redis |
-| Client-side cache | Heap/cache trong JVM | `client.get("product:101")` trả local | Có thể không cần round-trip; cần invalidation và giới hạn RAM |
+| Source of truth | Business database | PostgreSQL storing prices/orders | Transactions, constraints, and audit |
+| Redis server | In-memory Redis key-value store | `GET product:101` | Fast reads, still needs network hop to Redis |
+| Client-side cache | Heap/cache inside the JVM | `client.get("product:101")` served locally | Can skip round trips; needs invalidation and RAM caps |
 
-`CLIENT TRACKING` nằm ở **ranh giới Redis server ↔ cache JVM**. Nó không tự xác minh rằng dữ liệu Redis đồng bộ với PostgreSQL. Nếu database đã đổi giá nhưng sự kiện cập nhật Redis bị thất lạc, cả Redis và cache JVM đều có thể mang giá cũ.
+`CLIENT TRACKING` sits at the **Redis server ↔ JVM cache boundary**. It does not verify that Redis stays synced with PostgreSQL. If the database changed a price and the Redis update event was lost, both Redis and the JVM cache hold stale prices.
 
-Tương tự, Redis TTL và local cache TTL khác nhau:
-- Redis key TTL quyết định thời điểm key server hết hạn.
-- Local cache TTL là biện pháp an toàn ở client, không nhất thiết được Redis cấu hình thay.
-- Server-assisted invalidation giảm độ trễ làm mới nhưng không cho phép bỏ mọi chính sách xử lý mất kết nối.
+Similarly, Redis TTL and local cache TTL are distinct:
+- Redis key TTL governs when the server key expires.
+- Local cache TTL is a client-side safety net, not automatically configured by Redis.
+- Server-assisted invalidation cuts refresh latency without removing the need for disconnect-handling policies.
 
-### 2.1. Khi nào client-side cache đáng dùng?
+### 2.1. When Is Client-Side Caching Worth Using?
 
-Thường có lợi khi:
-- Cùng một key được đọc lặp lại rất nhiều lần trên cùng instance.
-- Dữ liệu thay đổi tương đối ít.
-- RTT/network hoặc QPS tới Redis là chi phí đáng kể.
-- Giá trị đủ nhỏ để cache local trong ngân sách RAM.
-- Ứng dụng chấp nhận mô hình invalidation bất đồng bộ, có chiến lược khi mất kết nối.
+Usually beneficial when:
+- The exact same keys are read repeatedly at high frequency on the same instance.
+- Data changes relatively infrequently.
+- Network RTT or Redis QPS is a significant cost.
+- Values are small enough to fit locally within RAM budgets.
+- The application accepts asynchronous invalidation and has a disconnect strategy.
 
-Không hấp dẫn bằng khi:
-- Mọi lần đọc đều trúng key khác nhau, hit rate thấp.
-- Key cập nhật liên tục như counter/live scoreboard, tạo nhiều invalidation.
-- Client quá nhiều và bản sao local rất lớn.
-- Yêu cầu nhất quán tuyệt đối ở từng thao tác nghiệp vụ.
-- Đang truy vấn dữ liệu không cacheable bằng client cụ thể.
+Less attractive when:
+- Reads hit mostly different keys, giving a low hit rate.
+- Keys mutate continuously (counters, live scoreboards), generating heavy invalidations.
+- Client counts are huge and local copies are large.
+- Every business step demands strict real-time consistency.
+- Querying commands that the specific client cannot cache.
 
-## 3. Điều kiện phiên bản, protocol và sản phẩm
+## 3. Version, Protocol, and Product Requirements
 
-`CLIENT TRACKING` có trong **Redis Open Source 6.0+**, nhưng khả năng **sử dụng đầy đủ** phụ thuộc sản phẩm, giao thức RESP, client library và cấu hình.
+`CLIENT TRACKING` exists in **Redis Open Source 6.0+**, though **full usability** depends on the product, RESP protocol, client library, and configuration.
 
-| Môi trường | Tracking server | Nhận thông báo trên cùng connection | REDIRECT/two connections |
+| Environment | Server Tracking | Same-Connection Notifications | REDIRECT / Two Connections |
 | --- | --- | --- | --- |
-| Redis Open Source 6.0+ | Có | RESP3 | RESP2 hoặc RESP3 với redirect phù hợp |
-| Redis Cloud (database 7.4+) | Có theo khả năng sản phẩm | RESP3 | **Không hỗ trợ REDIRECT** theo tài liệu compatibility |
-| Redis Software (database 7.4+) | Có theo khả năng sản phẩm | RESP3 | **Không hỗ trợ REDIRECT** theo tài liệu compatibility |
-| Redis cũ hơn hoặc dịch vụ “Redis-compatible” | Chưa chắc | Phải kiểm tra | Phải kiểm tra |
-| Jedis CSC tự động | Hỗ trợ từ Jedis 5.2+, tùy client API | Thường yêu cầu RESP3 | Không suy ra từ việc client có lệnh `CLIENT TRACKING` |
+| Redis Open Source 6.0+ | Yes | RESP3 | RESP2 or RESP3 with proper redirect |
+| Redis Cloud (database 7.4+) | Supported per product capability | RESP3 | **REDIRECT not supported** per compatibility docs |
+| Redis Software (database 7.4+) | Supported per product capability | RESP3 | **REDIRECT not supported** per compatibility docs |
+| Older Redis or "Redis-compatible" services | Uncertain | Must verify | Must verify |
+| Jedis built-in CSC | Supported from Jedis 5.2+, depending on client API | Usually requires RESP3 | Do not infer from client merely exposing `CLIENT TRACKING` |
 
-Điểm quan trọng từ tài liệu Redis hiện hành: **Jedis built-in client-side caching yêu cầu RESP3**, và để tương thích tốt với Redis Cloud/Software cần database Redis 7.4 trở lên. Server Redis 6 hỗ trợ giao thức tracking nhưng không có nghĩa một phiên bản/edition Jedis hoặc managed Redis bất kỳ sẽ hoạt động như nhau.
+Key note from current Redis docs: **Jedis built-in client-side caching requires RESP3**, and full compatibility with Redis Cloud/Software requires Redis 7.4+ databases. Redis 6 servers supporting the tracking protocol do not guarantee every Jedis version or managed Redis edition behaves identically.
 
-Kiểm tra trên đúng endpoint và đúng identity được phép:
+Verify on the target endpoint with authorized credentials:
 
 ```redis
 PING
@@ -93,70 +93,70 @@ INFO server
 COMMAND INFO CLIENT TRACKING
 ```
 
-`COMMAND INFO` là lệnh Redis tổng quát; với compound command, cách hiển thị phụ thuộc phiên bản. Cách chắc chắn hơn là chạy `CLIENT TRACKING ON` với cấu hình thử trên connection test và xác minh `CLIENT TRACKINGINFO` nếu server 6.2+.
+`COMMAND INFO` is a general Redis command; display for compound commands depends on version. A more reliable check is running `CLIENT TRACKING ON` with a test config on a test connection and checking `CLIENT TRACKINGINFO` on Redis 6.2+.
 
-**Không cấp quyền admin rộng** chỉ để bật tracking. `CLIENT TRACKING` thuộc nhóm lệnh liên quan connection, nhưng ACL của service vẫn phải cho phép đúng những lệnh thực tế cần dùng.
+**Do not grant broad admin permissions** just to enable tracking. `CLIENT TRACKING` belongs to connection-related commands, yet service ACLs should grant only the specific commands actually required.
 
-## 4. CLIENT TRACKING: cú pháp và phạm vi connection
+## 4. CLIENT TRACKING: Syntax and Connection Scope
 
-Cú pháp Redis:
+Redis syntax:
 
 ```redis
 CLIENT TRACKING ON|OFF [REDIRECT client-id] [PREFIX prefix [PREFIX prefix ...]] [BCAST] [OPTIN] [OPTOUT] [NOLOOP]
 ```
 
-Ví dụ bật tracking thông thường:
+Example enabling default tracking:
 
 ```redis
 CLIENT TRACKING ON
 ```
 
-Bật thành công trả `OK`. Tracking áp dụng cho **connection gửi lệnh này**, tồn tại cho tới khi connection đóng hoặc nhận `CLIENT TRACKING OFF`. Một connection khác trong cùng process Java hoặc cùng pool không tự được bật tracking chỉ vì connection đầu đã bật.
+Success returns `OK`. Tracking applies to **the connection sending the command** and lasts until the connection closes or receives `CLIENT TRACKING OFF`. Other connections in the same Java process or pool do not automatically inherit tracking just because the first one enabled it.
 
 ```redis
 CLIENT TRACKING OFF
 ```
 
-Lệnh `OFF` dừng theo dõi; **nếu ứng dụng còn giữ local cache cũ, ứng dụng phải tự flush/disable cache** vì sẽ không nhận invalidation tiếp theo.
+`OFF` stops tracking; **if the application still holds old local cache entries, it must flush/disable that cache** because further invalidations will not arrive.
 
-### 4.1. Ý nghĩa các option
+### 4.1. Meaning of Options
 
-| Option | Chức năng | Cạm bẫy |
+| Option | Function | Pitfall |
 | --- | --- | --- |
-| `ON` | Bật tracking trên connection | Không tự tạo local cache |
-| `OFF` | Tắt tracking | Cache local phải bị vô hiệu hóa |
-| `REDIRECT id` | Chuyển thông báo tới connection có client ID đó | Dùng đúng node, listener sống; không hỗ trợ trong Redis Cloud/Software |
-| `BCAST` | Thông báo cho key phù hợp dù connection chưa đọc | Có thể tạo nhiều thông báo không cần |
-| `PREFIX prefix` | Giới hạn phạm vi BCAST theo tiền tố | Không phải glob; chỉ dùng với BCAST |
-| `OPTIN` | Mặc định không track read; chọn từng lệnh | Cần `CLIENT CACHING YES` ngay trước lệnh đọc |
-| `OPTOUT` | Mặc định track read; bỏ qua từng lệnh | Cần `CLIENT CACHING NO` ngay trước lệnh đọc |
-| `NOLOOP` | Không gửi invalidation về connection tự sửa key | Cache local phải tự cập nhật/xóa đúng; key có thể bị untrack |
+| `ON` | Enables tracking on the connection | Does not create a local cache automatically |
+| `OFF` | Disables tracking | Local cache must be invalidated |
+| `REDIRECT id` | Forwards notifications to connection with that client ID | Must stay on same node, live listener; unsupported on Redis Cloud/Software |
+| `BCAST` | Notifies on matching keys even if connection never read them | Can emit excessive unneeded messages |
+| `PREFIX prefix` | Restricts BCAST scope by prefix | Not a glob; only usable with BCAST |
+| `OPTIN` | Do not track reads by default; opt in per command | Requires `CLIENT CACHING YES` immediately before read |
+| `OPTOUT` | Track reads by default; skip specific commands | Requires `CLIENT CACHING NO` immediately before read |
+| `NOLOOP` | Suppress invalidations back to the writing connection | Local cache must self-update/evict cleanly; key can become untracked |
 
-`OPTIN` và `OPTOUT` là hai chính sách loại trừ nhau. Không dùng `PREFIX` không có `BCAST`; không trộn tùy tiện `BCAST` với chế độ opt-in/out nếu server/client không hỗ trợ tổ hợp đó. Khi muốn chuyển chế độ `BCAST` hoặc đổi `OPTIN`/`OPTOUT`, thông thường cần `CLIENT TRACKING OFF` rồi bật lại với cấu hình mới. Hãy flush cache local khi chuyển.
+`OPTIN` and `OPTOUT` are mutually exclusive policies. Never use `PREFIX` without `BCAST`, and do not mix `BCAST` with opt-in/out arbitrarily unless server and client support that combination. To change `BCAST` prefixes or switch `OPTIN`/`OPTOUT`, typically run `CLIENT TRACKING OFF` and re-enable with the new settings—and flush the local cache on switchover.
 
-## 5. Chế độ mặc định: Redis chỉ theo dõi key đã đọc
+## 5. Default Mode: Redis Tracks Only Keys Already Read
 
-Khi chạy:
+When running:
 
 ```redis
 CLIENT TRACKING ON
 GET lab:tracking:008:product:101
 ```
 
-Redis nhớ rằng connection có thể đang cache `lab:tracking:008:product:101`. Khi một connection khác `SET`/`DEL`/cập nhật key ấy, Redis gửi invalidation cho connection đang theo dõi.
+Redis records that this connection may be caching `lab:tracking:008:product:101`. When another connection runs `SET`/`DEL`/updates that key, Redis sends an invalidation to tracking connections.
 
-Cơ chế:
+Mechanism:
 
 ```mermaid
 sequenceDiagram
-    participant A as Client A có local cache
+    participant A as Client A with local cache
     participant R as Redis
     participant B as Client B
     A->>R: CLIENT TRACKING ON
     A->>R: GET lab:tracking:008:item
     R-->>A: v1
-    Note over A: Lưu key->v1 trong cache JVM
-    A->>A: GET item từ local RAM
+    Note over A: Store key->v1 in JVM cache
+    A->>A: GET item from local RAM
     B->>R: SET lab:tracking:008:item v2
     R-->>B: OK
     R-->>A: PUSH invalidate item
@@ -165,17 +165,17 @@ sequenceDiagram
     R-->>A: v2
 ```
 
-**Invalidation không chứa giá trị mới.** Client chỉ được biết dữ liệu đã cũ và phải loại bỏ hoặc đọc lại. Redis không tự “đẩy bản v2” vào local cache.
+**Invalidation carries no new value.** The client only learns its copy is stale and must evict or reload it. Redis does not push `v2` directly into the local cache.
 
-### 5.1. Redis thường ngừng theo dõi sau một invalidation
+### 5.1. Redis Stops Tracking After One Invalidation
 
-Trong chế độ mặc định, khi key bị thay đổi, Redis xóa thông tin tracking của key ấy trong bảng invalidation và thông báo cho các client liên quan. Sau khi client đọc lại key từ Redis, Redis mới ghi nhận lại key đó để gửi lần invalidation kế tiếp.
+In default mode, once a key mutates, Redis removes that key's tracking entry from the invalidation table and notifies relevant clients. Only after the client reads the key from Redis again does Redis re-register it for future invalidations.
 
-Điều này quan trọng nếu ứng dụng xóa cache local nhưng **không bao giờ đọc lại Redis** mà vẫn coi local value mới do chính nó tự tính là hợp lệ: server có thể không còn đăng ký client cho lần thay đổi tiếp theo.
+This matters if the application evicts its local cache, **never re-reads Redis**, and treats a locally recomputed value as valid: the server may no longer notify that client on the next mutation.
 
-### 5.2. Track theo key, không phải theo Java object
+### 5.2. Tracking Is Per Key, Not Per Java Object
 
-Giả sử JVM cache cả:
+Suppose the JVM caches all of:
 
 ```text
 GET user:42:name
@@ -183,69 +183,69 @@ HGET user:42:profile email
 MGET product:101 product:102
 ```
 
-Một thay đổi tới `user:42:profile` có thể yêu cầu invalidation những giá trị local liên quan tới **key Hash ấy**, không chỉ field `email`. Client library cần ánh xạ key Redis ↔ nhiều kết quả lệnh trong local cache, đặc biệt với `MGET` và multi-field responses.
+A mutation to `user:42:profile` can require invalidating local values linked to **that entire Hash key**, not just the `email` field. Client libraries must map Redis keys ↔ multiple cached command results, especially for `MGET` and multi-field replies.
 
-Không diễn giải tracking là hệ thống subscription cho *mỗi field* hoặc một query `FT.SEARCH` phức tạp. Nó chủ yếu gắn với **key được truy cập**.
+Never treat tracking as a per-*field* subscription or complex `FT.SEARCH` query watcher. It primarily binds to **accessed keys**.
 
-## 6. RESP3 push: thông báo bất đồng bộ trên cùng connection
+## 6. RESP3 Push: Asynchronous Notifications on the Same Connection
 
-**RESP3** bổ sung kiểu **push message** để Redis có thể gửi sự kiện không phải response trực tiếp của lệnh hiện tại. Với RESP3, kết nối đọc dữ liệu có thể nhận cả phản hồi lệnh và thông báo invalidation.
+**RESP3** introduces the **push message** type so Redis can deliver events outside direct command responses. With RESP3, a data-reading connection receives both command replies and invalidation notices.
 
-Ví dụ tương tác trên Redis test:
+Interactive example on test Redis:
 
-**Terminal A** mở redis-cli hỗ trợ RESP3:
+**Terminal A** opens `redis-cli` with RESP3:
 
 ```bash
 redis-cli -3
 ```
 
-Sau khi kết nối:
+After connecting:
 
 ```redis
 CLIENT TRACKING ON
 GET lab:tracking:008:item
 ```
 
-**Terminal B** ở kết nối khác:
+**Terminal B** on another connection:
 
 ```redis
 SET lab:tracking:008:item new-value
 ```
 
-Terminal A có thể in thông báo dạng push invalidation. Hình thức hiển thị chính xác tùy phiên bản `redis-cli`/RESP3; về mặt logic payload chỉ định một hay nhiều key cần loại khỏi cache.
+Terminal A may print a push invalidation message. Exact rendering depends on `redis-cli`/RESP3 version; logically the payload names one or more keys to evict from cache.
 
-### 6.1. RESP3 push không phải một response GET thứ hai
+### 6.1. A RESP3 Push Is Not a Second GET Response
 
-Hai loại message cần được phân biệt:
+Two message types must be kept apart:
 
 ```text
-GET item      → response dữ liệu từ lệnh GET.
-invalidate    → push bất đồng bộ, không yêu cầu GET mới.
+GET item      → data response from the GET command.
+invalidate    → async push, not requested by a new GET.
 ```
 
-Một RESP3 client đúng cần **parser/dispatcher** xử lý các push message, không áp dụng mô hình “mỗi write vào socket sẽ nhận đúng một response kế tiếp và không bao giờ có message chen vào” một cách ngây thơ.
+A compliant RESP3 client needs a **parser/dispatcher** for push messages, rather than naively assuming "every socket write yields exactly one next response with no interleaved messages".
 
-Nếu tự viết client RESP3 hoặc dùng thư viện không hỗ trợ push, có thể đọc nhầm frame và dẫn tới lỗi protocol. Ưu tiên client library đã hỗ trợ client-side caching chính thức thay vì tự xử lý RESP bytes trong service nghiệp vụ.
+Hand-rolling a RESP3 client or using a library without push support risks misreading frames and corrupting the protocol stream. Prefer an official client library supporting client-side caching instead of parsing raw RESP bytes in business services.
 
-### 6.2. Thứ tự trong một connection
+### 6.2. Ordering on a Single Connection
 
-Với một RESP3 connection cho cả request và invalidation, Redis có thể duy trì trật tự có ý nghĩa giữa các message trên **cùng một luồng byte**. Điều này tránh một loại race giữa hai socket data/invalidation. Tuy nhiên ứng dụng đa thread vẫn cần đồng bộ xử lý callback/cache update, và mất kết nối/failover vẫn buộc flush local cache.
+Using one RESP3 connection for both requests and invalidations lets Redis preserve meaningful ordering along **the same byte stream**. This avoids one class of cross-socket races between data and invalidation sockets. Still, multithreaded apps must synchronize callbacks and cache updates, and disconnects/failovers still force flushing the local cache.
 
-### 6.3. PUSH không phải Pub/Sub phổ thông
+### 6.3. PUSH Is Not General Pub/Sub
 
-Thông báo invalidation của tracking gắn với connection và protocol. Nó **không giống** `PUBLISH channel payload` do ứng dụng phát công khai cho mọi subscriber thông thường. Redis có cơ chế tương thích RESP2 sử dụng kênh đặc biệt nhưng ngữ nghĩa routing vẫn do tracking quản lý.
+Tracking invalidation pushes are tied to the connection and protocol. They are **not** public application `PUBLISH channel payload` broadcasts sent to arbitrary subscribers. Redis offers a RESP2 compatibility channel, yet routing remains governed by tracking semantics.
 
-## 7. RESP2 và REDIRECT: hai connection cho data và invalidation
+## 7. RESP2 and REDIRECT: Two Connections for Data and Invalidation
 
-Redis Open Source có chế độ hai kết nối để tương thích RESP2 hoặc khi muốn tách đường đọc dữ liệu khỏi đường nhận invalidation.
+Redis Open Source offers a two-connection mode for RESP2 compatibility or when separating data reads from invalidation listeners:
 
-1. Connection **I** (invalidation listener) lấy ID bằng `CLIENT ID`.
-2. Ở RESP2, I subscribe channel đặc biệt `__redis__:invalidate`.
-3. Connection **D** (data) bật `CLIENT TRACKING ON REDIRECT <I-client-id>`.
-4. D thực hiện các lệnh đọc.
-5. Nếu key đọc được thay đổi, invalidation được gửi tới I.
+1. Connection **I** (invalidation listener) obtains its ID via `CLIENT ID`.
+2. In RESP2, I subscribes to the special channel `__redis__:invalidate`.
+3. Connection **D** (data) enables `CLIENT TRACKING ON REDIRECT <I-client-id>`.
+4. D issues read commands.
+5. When a read key changes, invalidation is delivered to I.
 
-### 7.1. Lệnh minh họa trên Redis Open Source standalone
+### 7.1. Illustrative Commands on Standalone Redis Open Source
 
 **Terminal I**:
 
@@ -253,51 +253,51 @@ Redis Open Source có chế độ hai kết nối để tương thích RESP2 ho�
 CLIENT ID
 ```
 
-Giả sử kết quả là `42` (**chỉ là ví dụ**; lấy ID thực tế). Trên **cùng Terminal I**:
+Suppose it returns `42` (**example only**; use the real ID). On **the same Terminal I**:
 
 ```redis
 SUBSCRIBE __redis__:invalidate
 ```
 
-**Terminal D**, với một connection khác:
+**Terminal D**, on a second connection:
 
 ```redis
 CLIENT TRACKING ON REDIRECT 42
 GET lab:tracking:008:item
 ```
 
-**Terminal W**, connection ghi thứ ba:
+**Terminal W**, a third writer connection:
 
 ```redis
 SET lab:tracking:008:item changed
 ```
 
-Terminal I nhận thông báo về key tương ứng. `CLIENT ID` là ID **theo kết nối**, không phải số lượng client, không phải một hằng số tồn tại sau reconnect. Không copy số 42 nếu Redis trả một ID khác.
+Terminal I receives the invalidation for the key. `CLIENT ID` is a **per-connection** ID—not a client count, and not a constant surviving reconnects. Never copy `42` if Redis returned a different ID.
 
-### 7.2. Kênh đặc biệt không phải broadcast đến mọi subscriber
+### 7.2. The Special Channel Does Not Broadcast to All Subscribers
 
-`__redis__:invalidate` trông như một channel Pub/Sub thông thường, nhưng trong cơ chế RESP2 REDIRECT, Redis chuyển thông báo đến **client ID đích** do connection data đăng ký. Không được suy ra mọi connection `SUBSCRIBE __redis__:invalidate` đều nhận invalidation của tất cả client khác.
+`__redis__:invalidate` looks like an ordinary Pub/Sub channel, yet under RESP2 `REDIRECT`, Redis routes notifications specifically to the **target client ID** registered by the data connection. Never assume every connection running `SUBSCRIBE __redis__:invalidate` receives invalidations from all other clients.
 
-Payload của một thông báo có thể chứa **mảng nhiều key**. Với các sự kiện flush toàn database, protocol có thể gửi thông báo đặc biệt dạng **null**, yêu cầu client xóa toàn bộ cache thuộc phạm vi liên quan.
+A notification payload can hold an **array of keys**. For full-database flush events, the protocol can send a special **null** message instructing the client to wipe its entire relevant cache.
 
-### 7.3. Giới hạn sản phẩm phải ghi rõ
+### 7.3. Product Restrictions Must Be Stated Clearly
 
-Tài liệu compatibility của Redis nêu **Redis Cloud/Redis Software không hỗ trợ mô hình hai kết nối/`REDIRECT`** cho client-side caching; các sản phẩm đó yêu cầu database 7.4+ và RESP3. Vì vậy, một bài lab `CLIENT TRACKING ON REDIRECT ...` chạy trên Redis Open Source **không đủ chứng minh** sẽ chạy trên managed Redis sản phẩm khác.
+Redis compatibility documentation states **Redis Cloud/Redis Software does not support two-connection/`REDIRECT` mode** for client-side caching; those products require database 7.4+ and RESP3. Thus, a `CLIENT TRACKING ON REDIRECT ...` lab passing on Redis Open Source **does not prove** it works on managed Redis offerings.
 
-### 7.4. Nhiều data connections hướng tới một listener
+### 7.4. Multiple Data Connections Redirecting to One Listener
 
-Trên Redis Open Source, nhiều D connections có thể `REDIRECT` tới cùng một I connection. Đây là cách tiếp cận cho pooling, nhưng application phải quản lý tất cả:
-- ID listener mới sau reconnect.
-- Những D connections đã cấu hình REDIRECT.
-- Callback đánh dấu entry cũ và xóa cache.
-- Thời điểm listener chết và mọi cache local có thể stale.
-- Re-register tracking sau khi connection đổi/node failover.
+On Redis Open Source, multiple D connections can `REDIRECT` to the same I connection. This works for pooling, provided the application manages all of:
+- Obtaining the new listener ID after reconnects.
+- Updating all D connections configured with `REDIRECT`.
+- Callbacks marking stale entries and clearing caches.
+- Detecting listener death and marking local caches stale.
+- Re-registering tracking across connection swaps or node failovers.
 
-Nếu chưa có thư viện xử lý trọn vòng đời, tự triển khai cơ chế này có rủi ro race lớn hơn hiệu năng thu được.
+Without a library handling the entire lifecycle, DIY implementations introduce more race bugs than performance gains.
 
-## 8. OPTIN: chỉ theo dõi những lệnh đọc được chọn
+## 8. OPTIN: Tracking Only Selected Reads
 
-`OPTIN` hữu ích khi ứng dụng có nhiều lệnh đọc nhưng chỉ **một phần nhỏ** phù hợp cache local. Mặc định Redis không track mọi key đọc qua connection này.
+`OPTIN` helps when an application performs many reads of which only **a small subset** fits local caching. By default, Redis tracks none of the keys read over that connection.
 
 ```redis
 CLIENT TRACKING ON OPTIN
@@ -306,16 +306,16 @@ CLIENT CACHING YES
 GET lab:tracking:008:hot
 ```
 
-- Lệnh `GET` đầu tiên **không được track** do chưa opt-in.
-- `CLIENT CACHING YES` đánh dấu **lệnh đọc kế tiếp trên cùng connection** có thể được track.
-- `GET` kế tiếp được server ghi nhận cho invalidation tương lai.
-- Những lệnh đọc sau đó trở lại policy mặc định `OPTIN` (không track) nếu không có `CLIENT CACHING YES` mới.
+- The first `GET` **is not tracked** because it wasn't opted in.
+- `CLIENT CACHING YES` flags **the next read command on the same connection** for tracking.
+- The subsequent `GET` is recorded by the server for future invalidations.
+- Reads after that revert to the default `OPTIN` policy (untracked) unless another `CLIENT CACHING YES` precedes them.
 
-`CLIENT CACHING YES` **không bật tracking vĩnh viễn cho cả connection**. Nó chỉ điều khiển một lệnh theo đúng thứ tự protocol.
+`CLIENT CACHING YES` **does not enable tracking permanently on the connection**. It controls one command in strict protocol order.
 
-### 8.1. Lệnh phải đứng ngay trước
+### 8.1. The Command Must Immediately Precede the Read
 
-Sai:
+Wrong:
 
 ```redis
 CLIENT TRACKING ON OPTIN
@@ -324,22 +324,22 @@ PING
 GET lab:tracking:008:hot
 ```
 
-`CLIENT CACHING YES` dành cho **lệnh ngay sau nó**. Nếu có `PING`/lệnh khác chen giữa, `GET` sau đó không được opt-in như mong muốn.
+`CLIENT CACHING YES` applies to the **immediately following command**. If `PING` or anything else slips in between, the `GET` is not opted in as intended.
 
-Với connection pool và concurrent requests, không gửi `CLIENT CACHING YES` trên connection A rồi `GET` trên connection B. Một thư viện tự động cần bảo đảm tính liên tục của chuỗi lệnh ở **cùng physical connection**.
+With connection pools and concurrent requests, never send `CLIENT CACHING YES` on connection A and `GET` on connection B. An automated library must keep the command pair contiguous on the **same physical connection**.
 
-### 8.2. Khi OPTIN phù hợp
+### 8.2. When OPTIN Fits
 
-- Chỉ cache `GET` của catalog/config ít thay đổi.
-- Không cache counter, session token nhạy cảm hay dữ liệu write-hot.
-- Muốn giảm số lượng key server phải theo dõi.
-- Có API explicit ở client cho phép chọn lệnh cache.
+- Caching only `GET`s for slow-changing catalogs/configs.
+- Excluding counters, sensitive session tokens, or write-hot keys.
+- Shrinking the number of keys the server has to track.
+- Having an explicit client API to mark cacheable reads.
 
-Không nên bật OPTIN rồi tưởng toàn bộ `GET` được cache. Ở các bản Jedis hiện hành, chế độ OPTIN do Redis server hỗ trợ nhưng **built-in Jedis CSC chưa triển khai option OPTIN/OPTOUT một cách tổng quát**; không ép API Jedis mặc định chạy khác mô tả thực tế.
+Do not turn on `OPTIN` assuming all `GET`s are cached. In current Jedis versions, server `OPTIN` exists in Redis, yet **built-in Jedis CSC does not expose general `OPTIN`/`OPTOUT` options**; never assume Jedis's default API works differently from its actual implementation.
 
-## 9. OPTOUT: mặc định theo dõi, bỏ qua lệnh đặc biệt
+## 9. OPTOUT: Track by Default, Skip Specific Commands
 
-`OPTOUT` là lựa chọn ngược: mặc định mọi lệnh đọc eligible được track; chỉ những lệnh được chỉ định bỏ qua.
+`OPTOUT` is the inverse: eligible read commands are tracked by default unless explicitly opted out.
 
 ```redis
 CLIENT TRACKING ON OPTOUT
@@ -348,181 +348,181 @@ CLIENT CACHING NO
 GET lab:tracking:008:counter
 ```
 
-- `GET config` được track.
-- `CLIENT CACHING NO` khiến **lệnh đọc kế tiếp** `GET counter` không được track.
-- Lệnh đọc tiếp nữa trở về hành vi track bình thường nếu không có `CLIENT CACHING NO` mới.
+- `GET config` is tracked.
+- `CLIENT CACHING NO` prevents the **next read command** (`GET counter`) from being tracked.
+- Further reads resume normal tracking unless preceded by another `CLIENT CACHING NO`.
 
-### 9.1. So sánh ngắn OPTIN và OPTOUT
+### 9.1. Quick Comparison of OPTIN and OPTOUT
 
-| Đặc tính | `OPTIN` | `OPTOUT` |
+| Property | `OPTIN` | `OPTOUT` |
 | --- | --- | --- |
-| Mặc định theo dõi đọc? | Không | Có |
-| Lệnh chọn ngoại lệ | `CLIENT CACHING YES` | `CLIENT CACHING NO` |
-| Khi dùng | Ít dữ liệu đáng cache | Hầu hết đọc đáng cache |
-| Sai lầm thường gặp | Quên YES → không có invalidation | Quên NO → nhiều key không cần bị track |
-| Tồn tại bao lâu? | Policy connection, YES áp lệnh tiếp theo | Policy connection, NO áp lệnh tiếp theo |
+| Track reads by default? | No | Yes |
+| Exception command | `CLIENT CACHING YES` | `CLIENT CACHING NO` |
+| When to use | Small fraction of reads cacheable | Most reads cacheable |
+| Common mistake | Forgetting YES → no invalidations | Forgetting NO → tracking unneeded keys |
+| Scope/duration | Connection policy; YES affects next command | Connection policy; NO affects next command |
 
-**Cả hai không thay thế local-cache decision.** Nếu Redis không track một lần đọc nhưng JVM vẫn tự giữ response đó lâu dài, JVM có thể không nhận invalidation tương ứng.
+**Neither replaces the local-cache storage decision.** If Redis skips tracking a read while the JVM still caches that response long-term, the JVM won't receive invalidations for it.
 
-## 10. BCAST: quảng bá theo prefix, không cần key đã đọc
+## 10. BCAST: Prefix Broadcasting Without Tracking Individual Reads
 
-Trong chế độ mặc định, Redis chỉ thông báo những key mà một connection có thể đã đọc. **Broadcasting mode** thay thế logic đó bằng “hãy gửi thông báo khi bất kỳ key nào thuộc phạm vi prefix bị sửa”.
+In default mode, Redis only notifies about keys a connection may have read. **Broadcasting mode** replaces that with "notify whenever any key matching a prefix changes".
 
 ```redis
 CLIENT TRACKING ON BCAST PREFIX lab:tracking:008:product:
 ```
 
-Từ thời điểm bật:
-- Redis không cần nhớ từng key `product` mà connection đã đọc để chọn invalidation.
-- Mọi sửa đổi tới key bắt đầu bằng `lab:tracking:008:product:` có thể phát invalidation cho connection subscribed.
-- Connection có thể nhận thông báo về những key **không hề nằm trong cache local**.
-- Không gửi thông báo cho key ngoài prefix đã đăng ký.
+From that point:
+- Redis does not track individual `product` keys read by the connection.
+- Any modification to a key starting with `lab:tracking:008:product:` emits an invalidation to the subscribed connection.
+- The connection can receive notices for keys **not present in its local cache**.
+- No notifications are sent for keys outside registered prefixes.
 
-### 10.1. BCAST khác theo dõi mặc định thế nào?
+### 10.1. How Does BCAST Differ from Default Tracking?
 
-| Khía cạnh | Theo dõi mặc định | `BCAST PREFIX` |
+| Aspect | Default Tracking | `BCAST PREFIX` |
 | --- | --- | --- |
-| Redis nhớ key cụ thể đã đọc? | Có, trong invalidation table | Không theo từng key đọc; dùng prefix subscriptions |
-| Key không được client đọc nhưng bị sửa | Không cần thông báo | Có thể gửi nếu khớp prefix |
-| Bộ nhớ tracking table | Phụ thuộc số key/connection | Không phụ thuộc read set; có bảng prefix |
-| Lượng thông báo | Tập trung vào key từng đọc | Có thể tăng mạnh nếu prefix write-hot |
-| Phù hợp | Cache local với tập key đa dạng đọc lặp | Phạm vi key rõ và số prefix ít |
-| Sai lầm thường gặp | Bỏ lỡ invalidation khi client mất connection | Quá nhiều invalidation không có local copy |
+| Does Redis remember specific read keys? | Yes, in invalidation table | Not per read key; uses prefix subscriptions |
+| Key unread by client gets modified | No notification needed | Notified if matching prefix |
+| Tracking table memory | Scales with key/client pairs | Independent of read set; holds prefix table |
+| Notification volume | Focused on previously read keys | Can surge if prefixes are write-hot |
+| Best fit | Local cache across diverse repeated reads | Clear key namespaces and few prefixes |
+| Common mistake | Missing invalidations on disconnect | Flood of invalidations with no local copy |
 
-### 10.2. BCAST không có PREFIX là một lựa chọn nguy hiểm
+### 10.2. BCAST Without PREFIX Is Dangerous
 
 ```redis
 CLIENT TRACKING ON BCAST
 ```
 
-Không có `PREFIX`, về mặt logic client nhận invalidation cho **mọi key bị sửa** trong phạm vi Redis liên quan. Trên instance đa tenant/write-heavy, việc này tạo lưu lượng thông báo và CPU lớn, không phù hợp như cấu hình mặc định.
+Without `PREFIX`, the client logically receives invalidations for **every modified key** in the relevant Redis scope. On multi-tenant or write-heavy instances, this creates massive notification traffic and CPU load—unsuitable as a default.
 
-### 10.3. PREFIX là tiền tố chuỗi, không phải pattern glob
+### 10.3. PREFIX Is a String Prefix, Not a Glob Pattern
 
-`PREFIX product:` khớp `product:1` và `product:abc`. Nó **không** có nghĩa wildcard pattern `product:*` theo cú pháp `SCAN MATCH`. Tránh gắn dấu `*` vào prefix nếu bạn thực sự muốn match key bắt đầu bằng `product:`.
+`PREFIX product:` matches `product:1` and `product:abc`. It does **not** mean a wildcard pattern like `product:*` in `SCAN MATCH`. Avoid appending `*` to a prefix when you actually want keys starting with `product:`.
 
-Có thể chỉ định nhiều prefix:
+Multiple prefixes can be specified:
 
 ```redis
 CLIENT TRACKING ON BCAST PREFIX lab:tracking:008:product: PREFIX lab:tracking:008:config:
 ```
 
-Không đăng ký nhiều prefix **chồng lấn**, ví dụ `product:` và `product:vip:` trên cùng subscription, vì Redis có ràng buộc về prefix overlap. Chỉ một prefix rộng đã bao phủ sub-prefix nhưng có thể làm tăng invalidation; nên chọn namespace hợp lý.
+Never register **overlapping** prefixes such as `product:` and `product:vip:` on the same subscription, as Redis rejects overlapping prefixes. A single broader prefix covers sub-prefixes at the cost of extra invalidations; design clean namespaces.
 
-### 10.4. Đổi prefix phải tắt và bật lại
+### 10.4. Changing Prefixes Requires Off Then On
 
-Redis không cung cấp thao tác xóa riêng một prefix đã đăng ký một cách tùy ý. Khi đổi cấu hình:
+Redis has no command to remove one registered prefix piecemeal. When changing prefixes:
 
 ```redis
 CLIENT TRACKING OFF
 CLIENT TRACKING ON BCAST PREFIX lab:tracking:008:config:
 ```
 
-Ở client thật, phải **flush local cache tại thời điểm chuyển chế độ**, tránh giữ value thuộc các prefix cũ khi không còn nhận thông báo cho chúng.
+In a real client, **flush the local cache when switching modes** so values from old prefixes aren't kept without future notifications.
 
-## 11. NOLOOP: tránh tự nhận invalidation của chính mình
+## 11. NOLOOP: Avoiding Self-Triggered Invalidations
 
-Bình thường, connection có tracking nếu tự sửa key đã track cũng có thể nhận invalidation để bỏ local copy. Với `NOLOOP`, Redis **không gửi invalidation về chính connection đã thực hiện lệnh ghi**:
+Normally, a tracked connection mutating a key it tracked receives an invalidation to clear its own local copy. With `NOLOOP`, Redis **does not send invalidations back to the connection that executed the write**:
 
 ```redis
 CLIENT TRACKING ON NOLOOP
 ```
 
-Phù hợp với client tự quản lý cache khi ghi: sau `SET key newValue`, client **đã biết** value mới và tự cập nhật hoặc xóa local cache, không muốn nhận thông báo invalidation do chính write đó.
+This suits clients managing their own write-through cache: after `SET key newValue`, the client **already knows** the new value and updates or evicts its local cache itself, avoiding redundant self-invalidations.
 
-**Nhưng:** `NOLOOP` không tự biến local cache thành write-through cache. Nếu JVM không update local cache sau khi ghi, nó có thể tiếp tục phục vụ value cũ.
+**However:** `NOLOOP` does not turn a local cache into a write-through cache by itself. If the JVM fails to update its local cache after writing, it keeps serving the old value.
 
-### 11.1. Bẫy quan trọng của NOLOOP ở chế độ mặc định
+### 11.1. Critical NOLOOP Pitfall in Default Mode
 
-Trong tracking mặc định, một lần sửa key khiến Redis **loại key đó khỏi invalidation table**, ngay cả khi `NOLOOP` làm Redis không gửi thông báo về connection đã ghi. Vì vậy, nếu ứng dụng cập nhật local cache và giữ nó, server có thể **không còn theo dõi key** để cảnh báo cho lần thay đổi từ client khác tiếp theo.
+In default tracking, modifying a key causes Redis to **remove that key from the invalidation table**, even when `NOLOOP` suppresses sending the notice back to the writing connection. Consequently, if the app updates and retains the local entry, the server may **no longer track that key** to warn about future writes from other clients.
 
-Quy trình an toàn hơn:
-1. Sau ghi thành công, cập nhật hoặc loại local cache theo cơ chế phù hợp.
-2. **Đọc lại key qua Redis** để đăng ký tracking mới trước khi tin cache cho các thay đổi tương lai.
-3. Hoặc chọn BCAST phù hợp, kiểm chứng thư viện, nếu cần thông báo theo prefix không phụ thuộc read set.
+Safer workflow:
+1. After a confirmed write, update or evict the local cache appropriately.
+2. **Re-read the key from Redis** to re-register tracking before trusting the cache against future changes.
+3. Or use `BCAST` where appropriate and verified by library support, notifying by prefix independent of the read set.
 
-### 11.2. Tại sao không cứ bật NOLOOP cho tất cả client?
+### 11.2. Why Not Enable NOLOOP for Every Client?
 
-Vì mặc định nhận invalidation do chính mình ghi là một lớp bảo vệ đơn giản. Nếu application không có write-through/invalidation logic chính xác, bật NOLOOP sẽ **tăng khả năng stale** thay vì tối ưu. Đặc biệt khi một Redis client được chia sẻ giữa nhiều tầng code, write path có thể không biết cache đang giữ những kết quả gì.
+Receiving invalidations from your own writes is a simple safety net. Without rock-solid write-through/invalidation logic, enabling `NOLOOP` **increases staleness risk** instead of optimizing anything—especially when a Redis client is shared across code layers where write paths don't know what caches hold.
 
-## 12. Invalidation do SET, DEL, TTL, eviction và flush
+## 12. Invalidations from SET, DEL, TTL, Eviction, and Flush
 
-Redis phát thông báo invalidation khi một tracked key bị sửa hoặc biến mất, ví dụ:
-- `SET` thay đổi String.
-- `HSET` sửa Hash.
-- `DEL`/`UNLINK` xóa key.
-- Key hết hạn theo TTL và bị Redis loại khỏi keyspace.
-- Key bị eviction theo `maxmemory`.
-- Một thao tác flush database làm toàn bộ cache không còn hợp lệ.
+Redis emits invalidations whenever a tracked key changes or disappears, including:
+- `SET` updating a String.
+- `HSET` updating a Hash.
+- `DEL`/`UNLINK` deleting a key.
+- Key TTL expiring and Redis removing it from the keyspace.
+- Key eviction under `maxmemory`.
+- Database flushes invalidating the entire cache.
 
-### 12.1. Invalidation không chỉ đến từ writer khác
+### 12.1. Invalidations Come from More Than Just Other Writers
 
-Client không nên giả định chỉ cần nghe invalidation từ `SET`. Nếu cache cục bộ giữ `session:42` nhưng Redis key hết hạn, tiếp tục trả value local mà không xử lý invalidation/TTL là lỗi nghiệp vụ.
+Clients must not assume invalidations only follow `SET`. If the local cache keeps `session:42` after the Redis key expired, serving the local copy due to missed invalidation/TTL is a correctness bug.
 
-Khi thực hiện `FLUSHDB` hoặc `FLUSHALL` (chỉ trong quản trị), server có thể gửi invalidation đặc biệt để yêu cầu **flush toàn bộ cache**, không chỉ một tên key. Trong RESP2 redirected mode, payload null có ý nghĩa cần clear local cache.
+When `FLUSHDB` or `FLUSHALL` runs (admin-only), the server can emit a special invalidation telling clients to **flush their entire cache**, not just one key name. In RESP2 redirected mode, a null payload signals clearing the local cache.
 
-**Không chạy `FLUSHDB`/`FLUSHALL` trên môi trường dùng chung để thử notification.** Có thể kiểm tra `DEL` trên key demo và mô phỏng “clear all” ở unit test parser.
+**Never run `FLUSHDB`/`FLUSHALL` on a shared environment to test notifications.** Test `DEL` on demo keys and simulate "clear all" in parser unit tests.
 
-### 12.2. Không dùng tracking làm cơ chế kiểm toán mọi thay đổi
+### 12.2. Do Not Use Tracking as a Change-Audit Log
 
-Invalidation là gợi ý **bỏ bản sao cũ**, không phải event stream bền vững. Nó không giữ lịch sử ai đổi key, giá trị cũ/mới, thời điểm commit nghiệp vụ hay consumer ACK. Nếu cần event audit/replay, dùng Redis Streams, outbox/database hoặc một log có durability phù hợp.
+Invalidations are hints to **drop stale copies**, not a durable event stream. They retain no record of who changed the key, old/new values, business commit times, or consumer ACKs. For audit trails or replay, use Redis Streams, a DB outbox, or an appropriate durable log.
 
-### 12.3. Không đồng nhất với keyspace notifications
+### 12.3. Not the Same as Keyspace Notifications
 
-Redis có tính năng keyspace notification khác, với kênh như `__keyevent@0__:expired` và cấu hình `notify-keyspace-events`. Cơ chế đó **khác** server-assisted client-side caching: tracking tự gửi invalidation dựa trên read set/prefix; không cần bật keyspace notifications mới hoạt động.
+Redis has a separate keyspace notifications feature using channels like `__keyevent@0__:expired` and `notify-keyspace-events`. That mechanism is **distinct from** server-assisted client-side caching: tracking sends invalidations automatically based on read sets/prefixes without enabling keyspace notifications.
 
-## 13. Invalidation table và giới hạn bộ nhớ Redis server
+## 13. Invalidation Table and Redis Server Memory Limits
 
-Trong chế độ theo dõi mặc định, Redis duy trì một **invalidation table** liên hệ những key đã đọc với các connection có thể cache chúng. Bảng này tiêu tốn RAM/CPU và có ngưỡng giới hạn.
+In default tracking mode, Redis maintains an **invalidation table** mapping read keys to caching connections. This table consumes RAM/CPU and has a ceiling.
 
-Một cấu hình phổ biến:
+A common setting:
 
 ```redis
 CONFIG GET tracking-table-max-keys
 ```
 
-Tài liệu Redis nêu mặc định khoảng **1.000.000 key** ở nhiều cấu hình; số cụ thể cần kiểm tra phiên bản và deployment. Nếu bảng cần giải phóng chỗ để theo dõi key mới, Redis có thể **chọn key cũ và phát invalidation sớm**, như thể key vừa thay đổi, rồi loại entry tracking của nó khỏi bảng.
+Redis documentation notes a default of about **1,000,000 keys** in many setups; verify exact numbers for your version and deployment. When the table needs room to track new keys, Redis can **evict older entries and proactively emit invalidations** as if those keys changed, removing their tracking records.
 
-Điều đó mang tính bảo vệ tính đúng: cache client phải bỏ local copy khi nhận invalidation, dù giá trị trên Redis **chưa hề thay đổi**.
+This protects correctness: caching clients drop local copies on receiving the invalidation, even though the value in Redis **never changed**.
 
-### 13.1. Giới hạn table không phải giới hạn local cache
+### 13.1. The Table Limit Is Not the Local Cache Limit
 
-| Tài nguyên | Nơi dùng | Giới hạn từ đâu |
+| Resource | Where Used | Controlled By |
 | --- | --- | --- |
-| Tracking table | RAM Redis server | `tracking-table-max-keys` và cấu hình server |
-| Prefix table (BCAST) | RAM Redis server | Số prefix/clients được đăng ký |
-| Local cache | JVM heap | `CacheConfig`/policy và application |
-| Network invalidation | Redis ↔ app | Write rate, fan-out, protocol |
-| Bản sao Redis | Replica/AOF/RDB | Cấu hình persistence/replication |
+| Tracking table | Redis server RAM | `tracking-table-max-keys` and server config |
+| Prefix table (BCAST) | Redis server RAM | Registered prefixes and clients |
+| Local cache | JVM heap | `CacheConfig`/policy and application |
+| Network invalidations | Redis ↔ app | Write rate, fan-out, protocol |
+| Redis replicas | Replica/AOF/RDB | Persistence/replication config |
 
-Không tăng `tracking-table-max-keys` chỉ để giảm số invalidation mà chưa đo memory headroom, hit rate và độ lớn read set. Trên Redis Cloud/Software, cơ chế chỉnh cấu hình có thể qua control plane thay vì `CONFIG SET`.
+Do not raise `tracking-table-max-keys` just to cut invalidations without measuring memory headroom, hit rate, and read-set size. On Redis Cloud/Software, configuration changes may go through the control plane instead of `CONFIG SET`.
 
-### 13.2. Theo dõi mọi key có thể đắt
+### 13.2. Tracking Everything Can Be Expensive
 
-Nếu 10.000 kết nối đều cache hàng trăm nghìn key hiếm đọc lại, server có thể tốn nhiều bộ nhớ để giữ read sets. Giải pháp thường là giảm local cache size, chỉ cache hot keys, dùng OPTIN nếu ứng dụng client hỗ trợ, hoặc dùng BCAST PREFIX cho workload thích hợp. Không có cấu hình tối ưu chung.
+If 10,000 connections each cache hundreds of thousands of rarely re-read keys, server memory for read sets grows substantially. Typical mitigations include shrinking local cache sizes, caching only hot keys, using `OPTIN` where supported, or using `BCAST PREFIX` for fitting workloads. No single configuration is universally optimal.
 
-## 14. Race condition khi dữ liệu và invalidation đi trên hai socket
+## 14. Race Condition When Data and Invalidations Travel on Two Sockets
 
-Trong mô hình hai connection, một câu trả lời `GET` có thể đến **sau** một thông báo invalidation liên quan tới kết quả đó.
+In two-connection mode, a `GET` reply can arrive **after** a related invalidation notice.
 
 ```text
 Connection D (data)              Connection I (invalidation)
 -------------------              ---------------------------
-GET foo gửi lên Redis
-                                 nhận invalidate foo
-                                 xóa foo khỏi cache
-GET foo trả value cũ
-ứng dụng cất value cũ vào cache
-→ cache stale dù đã xử lý invalidation!
+GET foo sent to Redis
+                                 receives invalidate foo
+                                 deletes foo from cache
+GET foo returns stale value
+app puts stale value into cache
+→ stale cache despite handling invalidation!
 ```
 
-### 14.1. Vì sao invalidate đến trước response?
+### 14.1. Why Can Invalidate Arrive Before the Response?
 
-Mạng, buffering và lịch đọc hai socket độc lập không bảo đảm thứ tự giao nhận giữa D và I tại application. Ngay cả khi Redis đã xử lý GET trước khi writer thay đổi key, data response có thể đến muộn hơn invalidation trên socket khác.
+Network paths, buffering, and independent socket read schedules make delivery order between D and I non-deterministic in the application. Even if Redis processed `GET` before the writer updated the key, the data response can reach the client later than the invalidation on the other socket.
 
-### 14.2. Placeholder/generation fence để ngăn cache stale
+### 14.2. Placeholder/Generation Fence to Prevent Stale Caching
 
-Một thuật toán minh họa:
+Illustrative algorithm:
 
 ```text
 generation[key] = generation[key] or 0
@@ -539,65 +539,65 @@ on GET response(key, value, g0):
         cache[key] = value
     else:
         discard response for caching
-        // Có thể trả về cho caller theo consistency policy,
-        // nhưng không được cất response cũ vào shared cache.
+        // Can return to caller per consistency policy,
+        // but must NOT insert stale response into shared cache.
 ```
 
-Đây là pseudocode thiết kế client, không phải API Jedis chính thức. Trọng tâm là **không điền cache sau khi đã nhận invalidation xảy ra trong lúc đọc**.
+This is client-design pseudocode, not an official Jedis API. The core idea is **never populating the cache after an invalidation arrived during the read**.
 
-Với một RESP3 connection, protocol giúp bảo toàn thứ tự trong cùng luồng, nhưng vẫn cần synchronization trong Java nếu callback invalidation và code điền cache hoạt động trên nhiều thread khác nhau.
+On a single RESP3 connection, the protocol preserves stream order, yet Java synchronization is still required if invalidation callbacks and cache writers run on separate threads.
 
-### 14.3. Đồng bộ với local cache của MGET/HGET
+### 14.3. Synchronizing Local Caches for MGET/HGET
 
-Nếu `MGET` trả nhiều key, một invalidation của một key trong lúc load có thể cần hủy toàn bộ response được cache dưới một composite cache key, hoặc tách thành từng entry có generation độc lập. Với Hash, một `HSET` thay field khác vẫn có thể yêu cầu evict các kết quả `HGET` đã lưu cho cùng Redis key.
+If `MGET` returns multiple keys, invalidating any key mid-load may require cancelling caching of the whole composite entry, or splitting into per-key entries with independent generations. For Hashes, an `HSET` changing another field can still require evicting cached `HGET` results for that same Redis key.
 
-## 15. Mất kết nối, broken redirect và failover: phải flush local cache
+## 15. Disconnects, Broken Redirects, and Failovers: Always Flush Local Cache
 
-Một notification bị mất là nguy cơ lớn hơn một cache miss bình thường. Nếu client mất connection tới Redis nhưng vẫn giữ cache local cũ và tiếp tục phục vụ vô hạn, các thay đổi phía server có thể không bao giờ được phản ánh.
+A missed notification is far riskier than an ordinary cache miss. If a client loses its Redis connection while keeping its local cache and serving indefinitely, server updates may never show up.
 
-**Nguyên tắc an toàn:** khi mất connection dữ liệu hoặc invalidation, khi Redis node/failover thay đổi hoặc khi tracking được bật lại, **xóa local cache bị ảnh hưởng** trước khi tiếp tục dùng cache.
+**Safety rule:** whenever the data or invalidation connection drops, a Redis node/failover shifts, or tracking is re-enabled, **flush the affected local cache** before resuming cache usage.
 
-### 15.1. Trường hợp REDIRECT đứt
+### 15.1. Broken REDIRECT Handling
 
-Nếu listener I chết, Redis có thể gửi thông báo `tracking-redir-broken` trong RESP3 hoặc hiển thị flag `broken_redirect` qua `CLIENT TRACKINGINFO` ở các bản hỗ trợ. Không coi D connection vẫn trả `GET` là bằng chứng hệ thống cache còn đúng.
+If listener I dies, Redis can emit a `tracking-redir-broken` notice in RESP3 or set the `broken_redirect` flag in `CLIENT TRACKINGINFO` on supporting versions. Never treat connection D still answering `GET` as proof the cache remains valid.
 
 Recovery:
-1. Đánh dấu cache local **không đáng tin cậy** và flush.
-2. Tạo lại listener mới, lấy `CLIENT ID` mới.
-3. Subscribe channel thích hợp (nếu RESP2 mode trên OSS).
-4. Cấu hình lại `CLIENT TRACKING ON REDIRECT new-id` cho data connections.
-5. Chỉ sau khi listener sẵn sàng và tracking hợp lệ mới cache dữ liệu mới.
+1. Mark local cache **untrusted** and flush.
+2. Recreate a new listener and fetch its new `CLIENT ID`.
+3. Subscribe to the appropriate channel (if RESP2 mode on OSS).
+4. Reconfigure `CLIENT TRACKING ON REDIRECT new-id` on data connections.
+5. Cache new data only after the listener is ready and tracking is active.
 
-### 15.2. Health check của notification channel
+### 15.2. Notification Channel Health Checks
 
-Một connection có thể chết nửa chừng (half-open), TCP chưa báo ngay. Client cần heartbeat/timeout logic và **giới hạn thời gian tối đa phục vụ local cache khi không xác nhận kênh invalidation còn sống**.
+A connection can die half-open before TCP reports it. Clients need heartbeat/timeout logic and a **maximum window to serve local cache while the invalidation channel's liveness is unconfirmed**.
 
-Tài liệu Redis khuyến nghị kiểm tra kênh/connection và **flush cache khi không thể tiếp tục tin rằng invalidation được nhận đầy đủ**. Không chỉ dựa vào TTL rất dài khi kênh đã chết.
+Redis documentation recommends monitoring the channel/connection and **flushing caches whenever reliable invalidation delivery can no longer be assumed**. Never rely solely on long TTLs when the channel is dead.
 
-### 15.3. Reconnect làm thay đổi tracking identity
+### 15.3. Reconnects Change Tracking Identity
 
-Connection mới có client ID mới. Những key Redis đã nhớ cho connection cũ **không tự được kế thừa** sau reconnect. Đây là lý do thư viện client cần tái cấu hình tracking và thường flush cache khi có bất kỳ kết nối nào trong pool bị ngắt.
+A new connection gets a new client ID. Keys Redis remembered for the old connection **do not automatically transfer** across reconnects. That is why client libraries reconfigure tracking and typically flush caches whenever any pooled connection drops.
 
-### 15.4. Replication/failover và staleness
+### 15.4. Replication/Failover and Staleness
 
-Client-side cache không tạo một consistency protocol xuyên primary, replica và database nguồn. Nếu đọc replica có độ trễ, invalidation và giá trị đọc lại có thể phản ánh trạng thái khác mong đợi của primary. Với các quyết định cần đọc sau ghi mạnh, phải thiết kế routing/consistency ở tầng hệ thống chứ không phó mặc cho `CLIENT TRACKING`.
+Client-side caching does not build a consistency protocol across primary, replicas, and source databases. Reading from lagging replicas causes invalidations and re-reads to reflect older states than the primary. For strong read-your-writes decisions, design routing/consistency at the system level rather than relying on `CLIENT TRACKING`.
 
-## 16. CLIENT TRACKINGINFO và chẩn đoán kết nối
+## 16. CLIENT TRACKINGINFO and Connection Diagnostics
 
-Redis 6.2+ có:
+Redis 6.2+ provides:
 
 ```redis
 CLIENT TRACKINGINFO
 ```
 
-Lệnh trả thông tin **của connection gọi lệnh**, thường gồm:
-- `flags`: `on`/`off`, `bcast`, `optin`, `optout`, `noloop`, `broken_redirect` và trạng thái `caching-yes`/`caching-no`.
-- `redirect`: client ID đích hoặc giá trị đặc biệt.
-- `prefixes`: các prefix đã đăng ký.
+It returns info **for the calling connection**, typically including:
+- `flags`: `on`/`off`, `bcast`, `optin`, `optout`, `noloop`, `broken_redirect`, and `caching-yes`/`caching-no` state.
+- `redirect`: target client ID or special value.
+- `prefixes`: registered prefixes.
 
-Đừng chạy từ terminal B rồi kỳ vọng nó mô tả tracking của terminal A; đó là **hai client connections khác nhau**.
+Do not run it in terminal B expecting it to describe terminal A's tracking; those are **two distinct client connections**.
 
-Ví dụ:
+Example:
 
 ```redis
 CLIENT TRACKING ON BCAST PREFIX lab:tracking:008:product:
@@ -606,17 +606,17 @@ CLIENT TRACKING OFF
 CLIENT TRACKINGINFO
 ```
 
-Lần cuối sẽ phản ánh tracking đã tắt (theo version/protocol). Cần tái xác minh nếu client pool tự quản lý tracking vì một lệnh thủ công `CLIENT TRACKING OFF` có thể phá hợp đồng của library.
+The final call shows tracking disabled (per version/protocol). Re-verify if a client pool manages tracking internally, as a manual `CLIENT TRACKING OFF` breaks the library's contract.
 
-### 16.1. CLIENT ID không phải cache entry ID
+### 16.1. CLIENT ID Is Not a Cache Entry ID
 
-`CLIENT ID` chỉ là ID kết nối để sử dụng với `REDIRECT`/quản trị. Nó có thể đổi sau reconnect. ID này không phải Redis key ID, người dùng ID hay version dữ liệu.
+`CLIENT ID` is only a connection identifier for `REDIRECT`/administration. It changes on reconnect. It is neither a Redis key ID, a user ID, nor a data version.
 
-## 17. Java Jedis: bật client-side caching bằng CacheConfig
+## 17. Java Jedis: Enabling Client-Side Caching with CacheConfig
 
-Tài liệu Redis Jedis hiện hành khuyến nghị cấu hình **RESP3** và truyền `CacheConfig` khi tạo client. Jedis có hỗ trợ CSC từ 5.2.0; từ Jedis 7.2, `RedisClient` là API mới cho kết nối có pooling, thay thế hướng sử dụng các lớp cũ trong tài liệu mới.
+Current Redis Jedis documentation recommends configuring **RESP3** and passing a `CacheConfig` when creating the client. Jedis supports CSC starting in 5.2.0; from Jedis 7.2, `RedisClient` is the new pooled connection API replacing older class patterns in modern docs.
 
-Ví dụ cho Redis standalone **test**, dùng Java với Jedis có `RedisClient.builder` và `CacheConfig`:
+Example for a **test** standalone Redis, using Java with Jedis `RedisClient.builder` and `CacheConfig`:
 
 ```java
 import redis.clients.jedis.CacheConfig;
@@ -627,8 +627,8 @@ import redis.clients.jedis.RedisProtocol;
 
 public final class LocalCacheDemo {
     public static void main(String[] args) {
-        // Môi trường test. Production lấy endpoint/TLS/credentials
-        // từ cấu hình bảo mật, không hardcode password vào source.
+        // Test environment. Production loads endpoint/TLS/credentials
+        // from secure config, never hardcoding passwords in source.
         var redisConfig = DefaultJedisClientConfig.builder()
                 .protocol(RedisProtocol.RESP3)
                 .build();
@@ -646,188 +646,188 @@ public final class LocalCacheDemo {
             String key = "lab:tracking:008:jedis";
             client.set(key, "v1");
 
-            String first = client.get(key);   // thường là cache miss
-            String second = client.get(key);  // thường là cache hit
+            String first = client.get(key);   // typically cache miss
+            String second = client.get(key);  // typically cache hit
 
             System.out.println(first + " / " + second);
 
-            // Thử từ một kết nối redis-cli KHÁC:
+            // Test from ANOTHER redis-cli connection:
             // SET lab:tracking:008:jedis v2
-            // Sau khi client xử lý push invalidation, lần get tiếp theo
-            // sẽ lấy v2 từ Redis và lưu bản mới.
+            // After the client processes push invalidation, the next get
+            // fetches v2 from Redis and caches the new copy.
         }
     }
 }
 ```
 
-**Giới hạn của ví dụ:** cụ thể cho API Jedis mới và Redis local test, không phải mẫu production đầy đủ. Nếu dependency dùng Jedis phiên bản khác, kiểm tra tên lớp và builder ở version đang chạy. `CacheConfig.maxSize(1000)` là giới hạn số mục local theo chính sách của library, không thay đổi `tracking-table-max-keys` bên server.
+**Example limitations:** specific to the modern Jedis API and local test Redis, not a complete production template. If your dependency uses another Jedis version, check class names and builders for your version. `CacheConfig.maxSize(1000)` caps local entry count per library policy and does not alter server-side `tracking-table-max-keys`.
 
-### 17.1. Thử tự xóa local cache
+### 17.1. Manually Evicting Local Cache
 
-Jedis hiện đại có cách lấy cache object qua `client.getCache()` để xóa một key Redis hoặc flush toàn bộ:
+Modern Jedis exposes the cache object via `client.getCache()` to delete a Redis key locally or flush everything:
 
 ```java
 client.getCache().deleteByRedisKey("lab:tracking:008:jedis");
 client.getCache().flush();
 ```
 
-Điều này **chỉ thao tác cache của JVM**, không phải `DEL` hay `FLUSHDB` trên Redis server. Đây là biện pháp hợp lý khi ứng dụng phát hiện local cache không còn đáng tin.
+This **only touches the JVM cache**, never running `DEL` or `FLUSHDB` on the Redis server. It is a sensible safeguard whenever the app detects the local cache is no longer trustworthy.
 
-### 17.2. Built-in Jedis không đồng nghĩa mọi mode CLI
+### 17.2. Built-In Jedis Does Not Equal Every CLI Mode
 
-Theo hướng dẫn Redis Jedis hiện hành, **OPTIN/OPTOUT và BCAST của Redis server chưa được tích hợp như các mode tùy chỉnh trong built-in Jedis CSC**. Vì thế:
-- Dùng `CacheConfig` cho cấu hình mà library hỗ trợ.
-- Khi học `BCAST PREFIX` hoặc `OPTIN`, thí nghiệm bằng redis-cli/RESP3 hoặc một client tương thích.
-- Không tự bật `CLIENT TRACKING ON BCAST` trên một pooled connection của Jedis đang được library quản lý và kỳ vọng cache nội bộ tiếp tục hoạt động bình thường; có thể phá cơ chế tracking được library thiết lập.
+Per current Redis Jedis guidance, **server `OPTIN`/`OPTOUT` and `BCAST` are not exposed as customizable modes in built-in Jedis CSC**. Therefore:
+- Use `CacheConfig` for settings supported by the library.
+- When learning `BCAST PREFIX` or `OPTIN`, experiment via `redis-cli`/RESP3 or a compatible client.
+- Never manually send `CLIENT TRACKING ON BCAST` on a Jedis-managed pooled connection expecting its internal cache to keep working normally; you risk breaking library-managed tracking state.
 
-### 17.3. Pool và connection lifecycle
+### 17.3. Pools and Connection Lifecycles
 
-Một `RedisClient` có thể giữ nhiều connection vật lý. Theo dõi Redis hoạt động theo **từng connection**, còn local cache có thể là một thành phần dùng chung trong client. Thư viện phải quản lý việc bật tracking trên các connection cần thiết và invalidation đồng bộ. Theo tài liệu Jedis, nếu bất kỳ connection liên quan bị ngắt, library có thể **flush toàn bộ local cache** để tránh stale.
+A `RedisClient` may maintain multiple physical connections. Redis tracking operates **per connection**, while the local cache can be shared across the client. The library must manage enabling tracking on needed connections and synchronizing invalidations. Per Jedis docs, if any participating connection drops, the library may **flush the entire local cache** to prevent staleness.
 
-Không gọi `CLIENT TRACKING ON` một lần trên một `JedisPool` bất kỳ rồi nghĩ mọi connection mượn sau đều đã track key. Dùng API cache chính thức hoặc tự xây vòng đời connection rất cẩn thận.
+Never run `CLIENT TRACKING ON` once on a random `JedisPool` connection assuming every connection borrowed later tracks keys. Use official cache APIs or manage connection lifecycles meticulously.
 
-## 18. Tương tác với pipelining: hai cách tối ưu khác nhau
+## 18. Interaction with Pipelining: Two Distinct Optimizations
 
-**Pipelining** cho phép gửi nhiều lệnh qua network mà không phải đợi response riêng từng lệnh trước khi gửi lệnh kế tiếp. **Client-side caching** làm một số lần đọc **không cần gửi lệnh Redis nào** nhờ cache local.
+**Pipelining** allows sending multiple commands over the network without having to wait for each command's individual response before sending the next command. **Client-side caching** allows some reads to **send no Redis commands at all** thanks to the local cache.
 
-| Đặc tính | Pipelining | Client-side caching |
+| Characteristic | Pipelining | Client-Side Caching |
 | --- | --- | --- |
-| Mục tiêu chính | Giảm RTT cho **batch** lệnh | Loại network round-trip cho **cache hit** |
-| Dữ liệu nằm ở đâu? | Redis vẫn thực thi các lệnh | JVM có bản sao |
-| Cần invalidation? | Không phải chức năng cốt lõi | **Có** |
-| Cần nhiều lệnh độc lập? | Có thể có lợi | Không bắt buộc |
-| Có làm batch nguyên tử không? | **Không** | **Không** |
-| Thích hợp | Batch đọc/ghi, import, update | Hot keys đọc lặp và ít cập nhật |
-| Rủi ro | Queue output/input, memory, long pipeline | Stale cache, push loss, local memory |
+| Primary goal | Reduce RTT for command **batches** | Eliminate network round-trips for **cache hits** |
+| Where does the data live? | Redis still executes the commands | JVM holds a copy |
+| Needs invalidation? | Not a core function | **Yes** |
+| Needs many independent commands? | Can be beneficial | Not required |
+| Makes the batch atomic? | **No** | **No** |
+| Suitable for | Read/write batches, imports, updates | Hot keys read repeatedly and updated infrequently |
+| Risks | Output/input queues, memory, long pipelines | Stale cache, push loss, local memory |
 
-### 18.1. Pipelining không bảo đảm transaction
+### 18.1. Pipelining Does Not Guarantee Transactions
 
 ```text
 Client A pipeline: GET k1, GET k2, GET k3
 Client B: SET k2 ...
 ```
 
-Redis có thể xử lý một số lệnh từ client B ở giữa những giai đoạn server nhận lệnh A, tùy mạng/event loop. Không coi pipeline là `MULTI/EXEC`, không giả định dữ liệu nhiều key là snapshot nguyên tử.
+Redis may process some commands from client B in between the stages where the server receives A's commands, depending on the network/event loop. Do not treat a pipeline as `MULTI/EXEC`, and do not assume multi-key data is an atomic snapshot.
 
-### 18.2. CLIENT CACHING trong pipeline cần đúng thứ tự
+### 18.2. CLIENT CACHING in a Pipeline Needs the Correct Order
 
-`CLIENT CACHING YES/NO` tác động lên **lệnh kế tiếp trên cùng connection**. Nếu thư viện pipeline gộp lệnh không đúng thứ tự, vô tình chèn command khác hoặc chia các command qua nhiều connection, tracking không có nghĩa như dự kiến.
+`CLIENT CACHING YES/NO` affects **the next command on the same connection**. If a pipeline library batches commands out of order, accidentally inserts another command, or splits commands across multiple connections, tracking will not mean what is expected.
 
-Tương tự, một RESP3 pipeline có thể nhận push invalidation xen các reply theo protocol; client library phải parse đúng, không giả định chỉ có reply thuần theo danh sách commands.
+Similarly, a RESP3 pipeline can receive invalidation pushes interleaved with replies according to the protocol; the client library must parse them properly and not assume there are only plain replies matching the command list.
 
-### 18.3. Kết hợp có chủ đích
+### 18.3. Combining Deliberately
 
-Một chiến lược:
-- Đọc hot config bằng client-side caching.
-- Dùng pipeline cho batch write đồng thời hoặc dữ liệu không phù hợp cache local.
-- Dùng một connection/client không caching cho command biến động cao.
-- Không tạo batch quá lớn làm server buffer replies, tăng memory và p99.
+One strategy:
+- Read hot configs using client-side caching.
+- Use pipelining for concurrent batch writes or data unsuitable for local caching.
+- Use a non-caching connection/client for highly volatile commands.
+- Do not create overly large batches that cause the server to buffer replies, increasing memory and p99.
 
-**Đo thực tế** giữa các phương án, không kết luận “pipeline + caching luôn nhanh nhất”.
+**Measure in practice** across options; do not conclude "pipeline + caching is always fastest".
 
-## 19. Cái gì được cache và cái gì không?
+## 19. What Gets Cached and What Does Not?
 
-Redis server tracking có thể ghi nhận nhiều lệnh đọc có truy cập key, kể cả khi lệnh xử lý dữ liệu như `STRLEN`. Nhưng **client library** có thể chỉ hỗ trợ cache kết quả một tập lệnh nhất định.
+Redis server tracking can record many read commands that access keys, even when the command processes data such as `STRLEN`. However, a **client library** may only support caching the results of a specific set of commands.
 
-Theo hướng dẫn Redis về CSC:
-- Nhiều lệnh đọc thuần có thể dùng local cache, như `GET`, `HGET` và các thao tác đọc deterministic khác do client hỗ trợ.
-- Một số lệnh *non-deterministic* như `HRANDFIELD`, `HSCAN`, `ZRANDMEMBER` không nên được cache cùng cách.
-- Các lệnh Redis Search `FT.*` như `FT.SEARCH` không nằm trong nhóm client-side caching phổ biến của các client chính thức.
-- Một số kiểu probabilistic/time-series được cập nhật thường xuyên không được thư viện CSC tự động cache.
-- Lệnh ghi như `SET`/`HSET` không phải thao tác đọc cache; thư viện phải xử lý write invalidation/consistency.
+Per Redis guidance on CSC:
+- Many pure read commands can use the local cache, such as `GET`, `HGET`, and other deterministic read operations supported by the client.
+- Some *non-deterministic* commands such as `HRANDFIELD`, `HSCAN`, `ZRANDMEMBER` should not be cached in the same way.
+- Redis Search `FT.*` commands such as `FT.SEARCH` are not among the common client-side caching commands of official clients.
+- Some frequently updated probabilistic/time-series types are not automatically cached by CSC libraries.
+- Write commands such as `SET`/`HSET` are not cache read operations; the library must handle write invalidation/consistency.
 
-Không tự mặc định một lệnh được Redis ghi nhận “key đã đọc” thì **Jedis chắc chắn cache response** lệnh đó. Kiểm tra bảng lệnh/cacheability của đúng client/version.
+Do not assume that because Redis records a command as "key was read", **Jedis will definitely cache the response** for that command. Check the command/cacheability table for the exact client/version.
 
-### 19.1. Cached null/missing key cần quản lý
+### 19.1. Cached Null/Missing Keys Need Management
 
-Nếu `GET` một key chưa tồn tại, ứng dụng có thể muốn negative cache để giảm load. Nhưng khi client khác tạo key đó, phải xử lý invalidation đúng. Phạm vi hỗ trợ cache giá trị null/missing phụ thuộc library; không viết riêng negative cache dài hạn nếu chưa có cơ chế cập nhật khi key được tạo.
+If `GET` targets a nonexistent key, the application may want negative caching to reduce load. However, when another client creates that key, invalidation must be handled properly. The scope of support for caching null/missing values depends on the library; do not write a custom long-lived negative cache without a mechanism to update when the key is created.
 
-### 19.2. Không cache kết quả cần freshness ngay
+### 19.2. Do Not Cache Results Requiring Immediate Freshness
 
-Dù `GET session:42` là lệnh đọc, có use case không được phục vụ stale token, quyền truy cập hoặc số dư. Quyết định “cacheable” dựa trên **semantics nghiệp vụ**, không chỉ kiểu command. Có thể đặt local max age ngắn hoặc không bật CSC trên đường đọc nhạy cảm.
+Although `GET session:42` is a read command, some use cases must never serve stale tokens, access permissions, or balances. The "cacheable" decision depends on **business semantics**, not just the command type. You can set a short local max age or disable CSC on sensitive read paths.
 
-## 20. Redis Cluster và tracking theo node
+## 20. Redis Cluster and Per-Node Tracking
 
-Trong Redis Cluster, key được phân cho các hash slot/node. Tracking của một connection gắn với Redis node đang phục vụ các command; ở mức protocol, invalidation được xử lý theo node/connection liên quan. Khi topology đổi do `MOVED`/`ASK`, reshard hoặc failover:
-- Client có thể chuyển sang node mới hoặc mở connection mới.
-- Server tracking state ở node/connection cũ không tự được chuyển như một snapshot toàn cluster.
-- Cache local có thể phải flush và đăng ký lại theo node mới.
-- Không suy ra từ việc “có một connection RESP3 đang sống” rằng mọi shard key đã được track đúng.
+In Redis Cluster, keys are distributed across hash slots/nodes. Tracking on a connection is tied to the Redis node serving the commands; at the protocol level, invalidations are handled per relevant node/connection. When topology changes due to `MOVED`/`ASK`, resharding, or failover:
+- The client may switch to a new node or open a new connection.
+- Server tracking state on the old node/connection is not automatically transferred as a cluster-wide snapshot.
+- The local cache may have to flush and re-register per new node.
+- Do not infer from "having one live RESP3 connection" that every shard key is already being tracked properly.
 
-Với Jedis `RedisClusterClient` hiện đại có hỗ trợ CSC, ưu tiên API được library quản lý và xác minh hành vi khi slot migration/failover. Nếu tự xây tracking layer, cần key-to-node routing, subscription trên các node cần thiết, xử lý redirect và flush khi topology biến động.
+With modern Jedis `RedisClusterClient` supporting CSC, prefer the library-managed API and verify behavior during slot migration/failover. If building your own tracking layer, you need key-to-node routing, subscriptions on the necessary nodes, redirect handling, and flushing when topology changes.
 
-### 20.1. Không cần đưa mọi key vào một hash tag chỉ để cache
+### 20.1. No Need to Put Every Key into One Hash Tag Just for Caching
 
-`CLIENT TRACKING` không yêu cầu mọi key cache phải ở cùng hash slot. Đặt mọi key vào một tag như `{cache}` có thể tạo hot slot/hot node, làm giảm khả năng phân tán của Redis Cluster.
+`CLIENT TRACKING` does not require all cached keys to be in the same hash slot. Putting every key under a single tag like `{cache}` can create a hot slot/hot node, reducing Redis Cluster's distribution capability.
 
-### 20.2. Multi-key read và shard boundaries
+### 20.2. Multi-Key Reads and Shard Boundaries
 
-Các lệnh đa key như `MGET` chịu quy tắc slot tùy mode/client. Nếu client cluster-aware chia lệnh thành nhiều request, local cache phải invalidation theo **từng key gốc** và xử lý các trường hợp một shard thất bại. Không coi một response `MGET` có tính nhất quán nguyên tử giữa nhiều node nếu client tự chia request.
+Multi-key commands such as `MGET` are subject to slot rules depending on mode/client. If a cluster-aware client splits the command into multiple requests, the local cache must handle invalidation per **individual original key** and handle cases where one shard fails. Do not treat an `MGET` response as atomically consistent across multiple nodes if the client splits the request itself.
 
-## 21. Bảo mật: key name, tenant và ACL
+## 21. Security: Key Names, Tenants, and ACLs
 
-Thông báo invalidation chứa **tên key Redis**, nên bản thân namespace có thể tiết lộ thông tin. Không đặt email, số điện thoại, token bí mật hoặc tên tài liệu nhạy cảm trực tiếp vào key nếu listener/telemetry có thể thấy key names.
+Invalidation messages contain **Redis key names**, so the namespace itself can leak information. Do not put emails, phone numbers, secret tokens, or sensitive document names directly in keys if listeners/telemetry can see key names.
 
-### 21.1. Namespace và quyền Redis
+### 21.1. Namespaces and Redis Permissions
 
-- Giới hạn ACL theo nhóm command và key pattern thật sự cần.
-- Không cho end user gửi `CLIENT TRACKING` hoặc cấu hình `BCAST` tự do trên connection pooled của hệ thống.
-- Dùng key prefix tenant/service có kiểm tra authorization ở ứng dụng.
-- Với multi-tenant, không dùng `BCAST` không prefix trên instance chung.
-- Redis TLS/ACL cần cấu hình theo production, không hardcode credentials trong source.
-- Không log toàn bộ invalidation key list nếu chứa dữ liệu nhạy cảm.
-- Redis tracking không biến read access thành authorization: ai đọc được key phụ thuộc Redis ACL/app, không phụ thuộc chế độ cache.
+- Restrict ACLs to the command groups and key patterns actually needed.
+- Do not allow end users to freely send `CLIENT TRACKING` or configure `BCAST` on the system's pooled connections.
+- Use tenant/service key prefixes with authorization checks in the application.
+- In multi-tenant setups, do not use prefixless `BCAST` on a shared instance.
+- Configure Redis TLS/ACL for production; do not hardcode credentials in source code.
+- Do not log the entire invalidation key list if it contains sensitive data.
+- Redis tracking does not turn read access into authorization: who can read a key depends on Redis ACLs/the app, not on the cache mode.
 
-### 21.2. BCAST PREFIX không phải hàng rào bảo mật
+### 21.2. BCAST PREFIX Is Not a Security Boundary
 
-`BCAST PREFIX tenant42:` chỉ chọn phạm vi thông báo, **không** tự giới hạn khả năng client gọi `GET tenant43:...` nếu ACL cho phép. Với user dữ liệu nhạy cảm, cần kiểm tra quyền ở đúng nơi và sử dụng cache key đầy đủ scope/role để không trộn kết quả.
+`BCAST PREFIX tenant42:` only selects the notification scope; it does **not** automatically restrict a client from calling `GET tenant43:...` if the ACL permits it. For sensitive user data, enforce permission checks at the right layer and use cache keys with full scope/role so results are never mixed.
 
-## 22. Monitoring: đo hit rate, invalidation và stale-risk
+## 22. Monitoring: Measuring Hit Rate, Invalidations, and Stale-Risk
 
-Không tối ưu bằng cảm giác “cache chạy nên nhanh”. Cần đo trước và sau khi bật:
+Do not optimize by gut feeling ("the cache is running, so it's fast"). Measure before and after enabling:
 
-| Chỉ số | Đo tại | Ý nghĩa |
+| Metric | Measured At | Meaning |
 | --- | --- | --- |
-| `client_cache_hit_rate` | Jedis/application metrics | Mức giảm network round-trip |
-| `client_cache_misses` | Local cache | Lượng đọc vẫn đi Redis |
-| `client_cache_size`/bytes | JVM | Chi phí heap/GC và OOM risk |
-| `tracking_total_keys`/items/prefixes | `INFO` nếu phiên bản có | Overhead tracking server |
-| `invalidation_messages_sec` | Client callback/transport | Fan-out và write churn |
-| `invalidation_queue_lag_ms` | Client | Nguy cơ phục vụ stale do xử lý chậm |
+| `client_cache_hit_rate` | Jedis/application metrics | Reduction in network round-trips |
+| `client_cache_misses` | Local cache | Reads still going to Redis |
+| `client_cache_size`/bytes | JVM | Heap/GC cost and OOM risk |
+| `tracking_total_keys`/items/prefixes | `INFO` if the version provides it | Server tracking overhead |
+| `invalidation_messages_sec` | Client callback/transport | Fan-out and write churn |
+| `invalidation_queue_lag_ms` | Client | Risk of serving stale data due to slow processing |
 | `cache_flushes_total` | Client | Reconnect/topology/health-trigger |
-| `reconnects_total` | Client | Dấu hiệu tracking state thường xuyên bị reset |
-| Redis `cmdstat_get`/QPS | Redis `INFO commandstats` | Giảm số GET thực tế tới server |
-| Redis network in/out, CPU | Server exporter | Lợi ích và chi phí push |
-| p50/p95/p99 API latency | Application tracing | Tối ưu có thực sự giúp user không |
-| JVM GC pauses/heap | Java metrics | Tăng local cache có làm áp lực GC không |
+| `reconnects_total` | Client | Sign of tracking state being frequently reset |
+| Redis `cmdstat_get`/QPS | Redis `INFO commandstats` | Reduction in actual GETs hitting the server |
+| Redis network in/out, CPU | Server exporter | Benefit and cost of pushes |
+| p50/p95/p99 API latency | Application tracing | Whether the optimization actually helps users |
+| JVM GC pauses/heap | Java metrics | Whether growing the local cache adds GC pressure |
 
-`INFO` có thể có các field thống kê tracking, nhưng không hứa mọi phiên bản/managed service hiển thị cùng một tập. Các metric cache-specific phải đến từ client library hoặc instrumentation riêng.
+`INFO` may expose tracking stat fields, though exact fields vary across versions and managed services. Cache-specific metrics must come from the client library or custom instrumentation.
 
-### 22.1. Kiểm tra hiệu quả bằng MONITOR chỉ trên Redis test
+### 22.1. Verifying Effectiveness with MONITOR Only on Test Redis
 
-Trên terminal giám sát môi trường test:
+In a test environment monitoring terminal:
 
 ```redis
 MONITOR
 ```
 
-Chạy Java Jedis `get(key)` hai lần:
-- Không bật local cache: Redis thấy hai `GET`.
-- Bật CSC và entry vẫn hợp lệ: Redis thường thấy lần `GET` đầu; lần thứ hai được phục vụ local nên `MONITOR` không thấy GET thứ hai.
+Run Java Jedis `get(key)` twice:
+- Without local caching: Redis sees two `GET`s.
+- With CSC enabled and valid entry: Redis typically sees only the first `GET`; the second is served locally so `MONITOR` shows no second `GET`.
 
-`MONITOR` có overhead cao và có thể phơi lộ payload/commands; **không chạy trên production Redis đông tải** chỉ để benchmark CSC. Dùng metrics, tracing hoặc workload kiểm thử thay thế.
+`MONITOR` carries heavy overhead and exposes payloads/commands; **never run it on busy production Redis** just to benchmark CSC. Use metrics, tracing, or test workloads instead.
 
-### 22.2. Ước tính local memory
+### 22.2. Estimating Local Memory
 
-Giả sử giới hạn memory local 16 MiB, average một entry gồm key/value/overhead khoảng 1 KiB. Số entry trung bình có thể cỡ vài chục nghìn hoặc ít hơn do object overhead/cache metadata; phải đo bằng heap profiling thực tế, không lấy `MEMORY USAGE key` trên Redis làm kích thước đúng của Java object.
+Suppose local memory cap is 16 MiB and an average entry (key + value + overhead) is ~1 KiB. Entry count may fit tens of thousands or fewer depending on Java object overhead and cache metadata; measure via real heap profiling rather than treating Redis `MEMORY USAGE key` as Java object size.
 
-Khi cache hit thấp và eviction nhiều, tăng maxSize có thể gây GC pressure mà không cải thiện throughput.
+When hit rates are low and evictions high, raising `maxSize` can add GC pressure without improving throughput.
 
-## 23. Bài thực hành: kiểm tra chế độ mặc định, OPTIN, BCAST và NOLOOP
+## 23. Lab Exercises: Testing Default Mode, OPTIN, BCAST, and NOLOOP
 
-**Điều kiện:** Redis Open Source 6.2+ standalone test có hỗ trợ RESP3, cùng người học mở nhiều kết nối `redis-cli`. Chỉ ghi key `lab:tracking:008:...`. Với Redis Cloud/Software, bỏ bài `REDIRECT` và thử RESP3; không sửa ACL/server-wide CONFIG trên production.
+**Prerequisites:** standalone test Redis Open Source 6.2+ supporting RESP3, and multiple `redis-cli` connections. Only write keys under `lab:tracking:008:...`. On Redis Cloud/Software, skip `REDIRECT` and test RESP3; never alter ACLs or server-wide `CONFIG` in production.
 
-### 23.1. Chuẩn bị dữ liệu
+### 23.1. Prepare Test Data
 
 **Terminal W**:
 
@@ -839,9 +839,9 @@ SET lab:tracking:008:product:101 book
 SET lab:tracking:008:config:theme light
 ```
 
-### 23.2. Mode mặc định qua RESP3
+### 23.2. Default Mode Over RESP3
 
-**Terminal A:** mở `redis-cli -3` rồi nhập:
+**Terminal A:** open `redis-cli -3` and run:
 
 ```redis
 CLIENT TRACKING ON
@@ -855,17 +855,17 @@ GET lab:tracking:008:item
 SET lab:tracking:008:item v2
 ```
 
-Quan sát Terminal A nhận invalidation dạng push nếu redis-cli/version hiển thị. Sau đó đọc lại:
+Watch Terminal A receive the push invalidation if your `redis-cli`/version displays it. Then re-read:
 
 ```redis
 GET lab:tracking:008:item
 ```
 
-Kỳ vọng value mới `v2`. Lưu ý ví dụ là **server tracking**, `redis-cli` không giữ local result cache để tự trả `v2` mà không gửi `GET`.
+Expect the new value `v2`. Note this demonstrates **server tracking**; `redis-cli` keeps no local result cache to return `v2` without sending `GET`.
 
-### 23.3. OPTIN chỉ track một read
+### 23.3. OPTIN Tracking Only One Read
 
-**Terminal A**, bắt đầu policy mới:
+**Terminal A**, start the new policy:
 
 ```redis
 CLIENT TRACKING OFF
@@ -882,9 +882,9 @@ CLIENT TRACKINGINFO
 SET lab:tracking:008:hot h2
 ```
 
-Vì có lần `GET hot` ngay sau `CLIENT CACHING YES`, A được đăng ký tracking cho key. Để kiểm tra một key **không opt-in**, dùng một key khác và **không** gọi `CLIENT CACHING YES` trước lần đọc; khi W sửa, A không cần nhận invalidation cho key ấy.
+Because `GET hot` immediately followed `CLIENT CACHING YES`, A registered tracking for that key. To verify a **non-opted-in** key, read another key **without** calling `CLIENT CACHING YES` first; when W modifies it, A receives no invalidation for that key.
 
-### 23.4. OPTOUT bỏ theo dõi một lần đọc
+### 23.4. OPTOUT Skipping One Read
 
 **Terminal A:**
 
@@ -896,9 +896,9 @@ GET lab:tracking:008:counter
 GET lab:tracking:008:item
 ```
 
-`counter` không được track do `CLIENT CACHING NO`; `item` được track theo mặc định OPTOUT. Khi W sửa cả hai key, invalidation của `item` có thể xuất hiện, còn `counter` không có thông báo chỉ dựa vào lần GET đã opt-out.
+`counter` is untracked due to `CLIENT CACHING NO`; `item` is tracked under default `OPTOUT`. When W updates both keys, an invalidation for `item` can appear, while `counter` produces no notification from that opted-out `GET`.
 
-### 23.5. BCAST theo prefix
+### 23.5. BCAST by Prefix
 
 **Terminal A:**
 
@@ -908,16 +908,16 @@ CLIENT TRACKING ON BCAST PREFIX lab:tracking:008:product:
 CLIENT TRACKINGINFO
 ```
 
-Không cần A đọc `product:101` trước. **Terminal W**:
+A does not need to read `product:101` beforehand. **Terminal W**:
 
 ```redis
 SET lab:tracking:008:product:101 ebook
 SET lab:tracking:008:config:theme dark
 ```
 
-A có thể nhận invalidation cho `product:101` dù chưa đọc, nhưng không nhận cho `config:theme` vì ngoài prefix `product:`.
+A receives an invalidation for `product:101` despite never reading it, yet receives none for `config:theme` because it falls outside the `product:` prefix.
 
-### 23.6. NOLOOP trên connection tự ghi
+### 23.6. NOLOOP on a Self-Writing Connection
 
 **Terminal A:**
 
@@ -928,28 +928,28 @@ GET lab:tracking:008:item
 SET lab:tracking:008:item v3
 ```
 
-A **không** nhận invalidation cho write của chính A. Nhưng ở chế độ mặc định, lần ghi làm key không còn được tracking cho A. Để thấy invalidation do client W ở lần sau, A phải:
+A receives **no** invalidation for its own write. Yet in default mode, the write removed the key from A's tracking. To see invalidations from client W next time, A must:
 
 ```redis
 GET lab:tracking:008:item
 ```
 
-Sau đó W chạy:
+Then W runs:
 
 ```redis
 SET lab:tracking:008:item v4
 ```
 
-A mới có cơ hội nhận invalidation vì đã đọc/track lại key. Nếu không đọc lại, đừng ngạc nhiên khi A không được thông báo cho lần W ghi tiếp theo.
+Now A receives the invalidation because it re-read/re-tracked the key. Without re-reading, don't be surprised when A receives no alert for W's subsequent write.
 
-### 23.7. Thử REDIRECT chỉ trên Redis Open Source
+### 23.7. Testing REDIRECT Only on Redis Open Source
 
-**Terminal I:** ở RESP2 lấy `CLIENT ID` (ví dụ 57), rồi `SUBSCRIBE __redis__:invalidate`.
+**Terminal I:** in RESP2, fetch `CLIENT ID` (e.g., 57), then `SUBSCRIBE __redis__:invalidate`.
 
 **Terminal D:**
 
 ```text
-CLIENT TRACKING ON REDIRECT <ID-cua-Terminal-I>
+CLIENT TRACKING ON REDIRECT <Terminal-I-ID>
 GET lab:tracking:008:item
 ```
 
@@ -959,17 +959,17 @@ GET lab:tracking:008:item
 SET lab:tracking:008:item v5
 ```
 
-Terminal I nhận invalidation tương ứng. `<ID-cua-Terminal-I>` phải được thay bằng ID thật, không copy placeholder vào redis-cli. Nếu môi trường là Redis Cloud/Software, **không** cố bật `REDIRECT` vì không được hỗ trợ theo tài liệu compatibility.
+Terminal I receives the corresponding invalidation. Replace `<Terminal-I-ID>` with the real ID—never paste the placeholder into `redis-cli`. On Redis Cloud/Software, **do not** attempt `REDIRECT` as it is unsupported per compatibility docs.
 
-### 23.8. Dọn key và tắt tracking đúng connection
+### 23.8. Clean Up Keys and Disable Tracking on the Right Connection
 
-Trên **Terminal A/D** nơi đã bật tracking:
+On **Terminal A/D** where tracking was enabled:
 
 ```redis
 CLIENT TRACKING OFF
 ```
 
-Trên Redis test, sau khi các terminal đã kết thúc:
+On the test Redis, after terminals finish:
 
 ```redis
 UNLINK lab:tracking:008:item lab:tracking:008:hot lab:tracking:008:counter
@@ -977,139 +977,139 @@ UNLINK lab:tracking:008:product:101 lab:tracking:008:config:theme
 UNLINK lab:tracking:008:jedis
 ```
 
-Chỉ xóa key thuộc bài thực hành và đã xác minh quyền sở hữu. Không dùng `FLUSHALL`, `FLUSHDB` hoặc sửa cấu hình tracking-table toàn instance để tạo bài demo.
+Delete only lab keys you own. Never run `FLUSHALL`, `FLUSHDB`, or alter server-wide tracking-table configs to set up a demo.
 
-## 24. Lỗi thường gặp và cách chẩn đoán
+## 24. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | Check / Fix |
 | --- | --- | --- |
-| `CLIENT TRACKING` không nhận diện | Redis quá cũ/compatible server không hỗ trợ | `INFO server`, release/edition, smoke |
-| `CLIENT TRACKING ON` trả OK nhưng Java vẫn gọi Redis mọi GET | Không có local cache hoặc library chưa bật `CacheConfig` | Cấu hình Jedis, monitor ở test |
-| Không thấy push trong redis-cli | Đang dùng RESP2 mà không REDIRECT, chưa GET key, CLI hiển thị khác | `redis-cli -3`, `TRACKINGINFO` và test 2 connections |
-| `REDIRECT` bị từ chối | Cloud/Software không hỗ trợ, client ID sai, listener chết | Compatibility, `CLIENT ID`, trạng thái listener |
-| Không có invalidation sau `CLIENT CACHING YES` | Có lệnh khác chen giữa YES và GET | Cùng connection, đúng thứ tự |
-| BCAST gây nhiều traffic | Prefix quá rộng hoặc không có PREFIX | Thu hẹp prefix và kiểm tra write rate |
-| PREFIX không lọc đúng | Dùng wildcard `*` hoặc prefix chồng lấn | Dùng tiền tố chuỗi thật, OFF/ON lại |
-| Sau NOLOOP, không nhận invalidation từ writer khác | Key đã bị untrack sau self-write | GET lại để re-register hoặc đổi mode |
-| Cache trả dữ liệu cũ sau reconnect | Quên flush cache local/tái bật tracking | Flush-on-disconnect, reconnect lifecycle |
-| Client nhận null invalidation | Flush toàn database hoặc sự kiện làm nhiều key không hợp lệ | Flush local cache theo protocol |
-| Memory Redis tăng do tracking | Read set quá nhiều, giới hạn bảng lớn | `tracking-table-max-keys`, policy/cache size |
-| JVM OOM/GC cao | Cache object/metadata quá nhiều | Local maxSize/memory, profiling |
-| HIT thấp dù cache bật | Key ít đọc lặp, update nhiều, eviction nhiều | Workload profile; bỏ cache đường write-hot |
-| Redis Cluster reshard làm cache stale | Connection/node routing thay đổi | Library cluster-aware, flush/re-register |
-| Cache chứa dữ liệu tenant khác | Key prefix hoặc auth filter sai | Tenant isolation/ACL, không dùng cache key thiếu scope |
-| `MONITOR` nặng trên prod | Dùng MONITOR để debug quá lâu | Dùng metrics/tracing, MONITOR ở test |
-| Có invalidation nhưng vẫn stale | Race D/I hoặc callback chậm | Generation fence, callback serialization, flush khi mất tín hiệu |
+| `CLIENT TRACKING` unrecognized | Too old Redis / incompatible server | `INFO server`, release/edition, smoke test |
+| `CLIENT TRACKING ON` returns OK yet Java calls Redis on every GET | No local cache or library lacks `CacheConfig` | Configure Jedis, monitor in test |
+| No push visible in `redis-cli` | Using RESP2 without REDIRECT, didn't GET key, CLI rendering | `redis-cli -3`, `TRACKINGINFO`, and 2-connection test |
+| `REDIRECT` rejected | Cloud/Software unsupported, wrong client ID, dead listener | Compatibility, `CLIENT ID`, listener state |
+| No invalidation after `CLIENT CACHING YES` | Another command slipped between YES and GET | Same connection, exact ordering |
+| `BCAST` floods traffic | Prefix too broad or missing PREFIX | Narrow prefix and check write rate |
+| `PREFIX` fails to filter right | Used `*` wildcard or overlapping prefixes | Use literal string prefixes, OFF/ON reset |
+| After `NOLOOP`, misses invalidations from other writers | Key became untracked after self-write | Re-GET to re-register or change mode |
+| Cache returns stale data after reconnect | Forgot to flush local cache / re-enable tracking | Flush-on-disconnect, reconnect lifecycle |
+| Client receives null invalidation | Full database flush or mass-invalidation event | Flush local cache per protocol |
+| Redis memory climbs from tracking | Large read set, high table limit | `tracking-table-max-keys`, policy/cache size |
+| JVM OOM / high GC | Too many cached objects/metadata | Local maxSize/memory, profiling |
+| Low HIT rate despite cache enabled | Few repeated reads, frequent updates, heavy eviction | Profile workload; skip caching write-hot paths |
+| Redis Cluster reshard makes cache stale | Connection/node routing shifted | Cluster-aware library, flush/re-register |
+| Cache leaks another tenant's data | Missing key prefix or auth filter | Tenant isolation/ACL, never cache unscoped keys |
+| Heavy `MONITOR` on prod | Left MONITOR debugging on too long | Use metrics/tracing; MONITOR in test only |
+| Invalidations arrive yet cache still stale | D/I race or slow callback | Generation fence, serialized callbacks, flush on signal loss |
 
-## 25. Câu hỏi tình huống và tự kiểm tra
+## 25. Scenario and Self-Check Questions
 
-**Câu 1.** Vì sao `CLIENT TRACKING ON` không tự khiến mọi lần `GET` của `redis-cli` trả từ local cache?
+**Q1.** Why doesn't `CLIENT TRACKING ON` automatically make every `redis-cli GET` return from a local cache?
 
-**Câu 2.** Redis tracking ở chế độ mặc định nhớ những key nào, và khi nào cần đọc lại để tiếp tục nhận invalidation?
+**Q2.** Which keys does default Redis tracking remember, and when must you re-read to keep receiving invalidations?
 
-**Câu 3.** RESP3 push message khác reply của `GET` thế nào? Tại sao client parser phải phân biệt hai loại?
+**Q3.** How does a RESP3 push message differ from a `GET` reply? Why must client parsers distinguish the two?
 
-**Câu 4.** Trong Redis Open Source RESP2, `REDIRECT` cần những connection nào? Tại sao phải gọi `CLIENT ID`?
+**Q4.** In Redis Open Source RESP2, which connections does `REDIRECT` require? Why call `CLIENT ID`?
 
-**Câu 5.** Redis Cloud/Software từ phiên bản nào hỗ trợ CSC theo tài liệu compatibility? Có hỗ trợ `REDIRECT` hay RESP2 không?
+**Q5.** From which version does Redis Cloud/Software support CSC per compatibility docs? Does it support `REDIRECT` or RESP2?
 
-**Câu 6.** `CLIENT TRACKING ON OPTIN` + `GET foo`, nhưng không gọi `CLIENT CACHING YES`. `foo` có được track không?
+**Q6.** `CLIENT TRACKING ON OPTIN` + `GET foo`, without calling `CLIENT CACHING YES`. Is `foo` tracked?
 
-**Câu 7.** `CLIENT CACHING YES` theo sau bởi `PING` rồi `GET foo` có track `foo` trong OPTIN không?
+**Q7.** Does `CLIENT CACHING YES` followed by `PING` then `GET foo` track `foo` under `OPTIN`?
 
-**Câu 8.** `OPTOUT` khác `OPTIN` thế nào? `CLIENT CACHING NO` có tác dụng mãi không?
+**Q8.** How does `OPTOUT` differ from `OPTIN`? Does `CLIENT CACHING NO` last forever?
 
-**Câu 9.** `BCAST PREFIX user:` có yêu cầu client đã `GET user:123` không? Chi phí nào tăng?
+**Q9.** Does `BCAST PREFIX user:` require the client to have run `GET user:123` first? Which costs rise?
 
-**Câu 10.** Tại sao `BCAST` không có `PREFIX` nguy hiểm trên Redis chung cho nhiều service?
+**Q10.** Why is `BCAST` without `PREFIX` dangerous on a Redis shared across multiple services?
 
-**Câu 11.** Trong `CLIENT TRACKING ON NOLOOP`, sau khi client tự `SET foo`, vì sao nó có thể cần `GET foo` lần nữa để nhận invalidation trong tương lai?
+**Q11.** With `CLIENT TRACKING ON NOLOOP`, after a client runs `SET foo` itself, why might it need to run `GET foo` again to receive future invalidations?
 
-**Câu 12.** Một JVM có cache local nhưng invalidation connection chết. Có được tiếp tục phục vụ cache vô thời hạn không?
+**Q12.** A JVM holds a local cache, and the invalidation connection dies. May it keep serving the cache indefinitely?
 
-**Câu 13.** Vì sao race xuất hiện khi response `GET` và invalidation tới trên hai socket? Mô tả generation fence/placeholder.
+**Q13.** Why do races occur when `GET` replies and invalidations arrive on two sockets? Describe a generation fence/placeholder.
 
-**Câu 14.** `tracking-table-max-keys` kiểm soát bộ nhớ ở đâu? Có đồng nghĩa max entries trong Java Jedis không?
+**Q14.** Where does `tracking-table-max-keys` cap memory? Is it the same as max entries in Java Jedis?
 
-**Câu 15.** Redis có thể gửi invalidation dù giá trị key không đổi không? Vì sao khi tracking table cần chỗ?
+**Q15.** Can Redis emit an invalidation even if the key's value never changed? Why, when the tracking table needs room?
 
-**Câu 16.** `DEL`, key expiration và server eviction có thể đòi client làm gì với local cache?
+**Q16.** What must clients do to local caches on `DEL`, key expiration, and server eviction?
 
-**Câu 17.** `CLIENT TRACKINGINFO` mô tả mọi client Redis hay chỉ connection thực thi lệnh?
+**Q17.** Does `CLIENT TRACKINGINFO` describe all Redis clients or only the calling connection?
 
-**Câu 18.** Pipelining và client-side caching giúp giảm RTT theo hai cách nào? Chúng có làm lệnh nhiều key nguyên tử không?
+**Q18.** In what two ways do pipelining and client-side caching cut RTT? Do either make multi-key commands atomic?
 
-**Câu 19.** Jedis cần những cấu hình gì để bật CSC tự động? Vì sao không tự ý thay mode tracking trên pooled connection đã được Jedis quản lý?
+**Q19.** What configuration does Jedis need to enable automatic CSC? Why shouldn't you manually change tracking mode on a Jedis-managed pooled connection?
 
-**Câu 20.** Vì sao một Redis key có TTL 1 phút không có nghĩa một local cache luôn được an toàn để giữ chính xác 1 phút?
+**Q20.** Why doesn't a 1-minute Redis key TTL mean a local cache is always safe to keep for 1 minute?
 
-**Câu 21.** Một client cache có thể trả giá cũ sau khi PostgreSQL đã đổi nhưng Redis chưa cập nhật không? CLIENT TRACKING có giải quyết được không?
+**Q21.** Can a client cache serve stale prices after PostgreSQL changed while Redis wasn't updated yet? Does `CLIENT TRACKING` solve that?
 
-**Câu 22.** Một ứng dụng dùng cache key theo `userId` nhưng kết quả còn phụ thuộc role/tenant. Rủi ro là gì và xử lý thế nào?
+**Q22.** An app keys its cache by `userId` even though the result also depends on role/tenant. What is the risk and fix?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Tracking là tín hiệu invalidate từ server; local cache phải do client library/application triển khai.
-2. Những key được đọc qua connection (eligible reads); sau invalidation cần đọc lại để đăng ký tracking mới.
-3. Push bất đồng bộ không phải reply lệnh hiện tại; parser phải định tuyến sự kiện tới cache handler.
-4. Data connection D và invalidation listener I; cần ID thực của I cho `REDIRECT`.
-5. Cloud/Software database Redis 7.4+ với RESP3, không có REDIRECT/two-connections.
-6. Không.
-7. Không; YES chỉ áp lệnh kế tiếp.
-8. OPTIN mặc định không track, OPTOUT mặc định track; NO chỉ tác động một lệnh.
-9. Không; nhận thông báo theo prefix dù chưa đọc, có thể tăng lượng invalidation.
-10. Vì gửi thông báo mọi key bị sửa, tăng bandwidth/CPU và có thể lộ key names.
-11. Own write xóa tracking entry; NOLOOP chỉ suppress thông báo, cần read lại.
-12. Không; flush cache và re-establish tracking/connection health.
-13. Invalidation có thể tới trước response GET cũ; generation fence cấm cache response nếu generation đã đổi.
-14. Bảng tracking ở Redis server, khác limit local cache JVM.
-15. Có; Redis có thể phát invalidation chủ động khi loại entry tracking để giải phóng RAM.
-16. Evict cache entry và đọc lại nếu cần.
-17. Chỉ connection gọi lệnh.
-18. Pipeline gửi batch để bớt RTT; caching bỏ request trên cache hit; cả hai không tự transaction.
-19. RESP3, `CacheConfig`, Jedis hỗ trợ; library cần tự quản lý connection state/push.
-20. TTL ở Redis và thời điểm invalidation/heartbeat của local cache là hai vòng đời khác nhau.
-21. Có; tracking chỉ phản ánh thay đổi tại Redis, không biết PostgreSQL đổi nếu Redis chưa cập nhật.
-22. Nguy cơ rò rỉ/cross-tenant; cache key phải gắn scope và có authorization.
+1. Tracking is a server invalidation signal; local caching must be implemented by the client library/application.
+2. Keys read over the connection (eligible reads); after invalidation, re-read to re-register tracking.
+3. Asynchronous push, not the current command's reply; parser must route events to the cache handler.
+4. Data connection D and invalidation listener I; needs I's real ID for `REDIRECT`.
+5. Cloud/Software database Redis 7.4+ with RESP3; no `REDIRECT`/two-connection mode.
+6. No.
+7. No; `YES` only applies to the very next command.
+8. `OPTIN` skips tracking by default, `OPTOUT` tracks by default; `NO` applies to one command.
+9. No; receives prefix notifications even without reading, increasing invalidation volume.
+10. Broadcasts every mutated key, raising bandwidth/CPU and potentially exposing key names.
+11. Own write clears tracking entry; `NOLOOP` only suppresses the notification, requiring re-read.
+12. No; flush cache and re-establish tracking/connection health.
+13. Invalidation can arrive before an older `GET` response; generation fence blocks caching if generation changed.
+14. Redis server tracking table, separate from JVM local cache caps.
+15. Yes; Redis proactively emits invalidations when evicting tracking entries to reclaim RAM.
+16. Evict cache entry and re-read if needed.
+17. Only the calling connection.
+18. Pipelining batches commands to cut RTT; caching skips requests on hits; neither creates transactions.
+19. RESP3, `CacheConfig`, supported Jedis; library manages connection state/pushes internally.
+20. Redis TTL and local cache invalidation/heartbeat lifetimes are separate.
+21. Yes; tracking reflects Redis mutations, unaware of unpropagated PostgreSQL updates.
+22. Cross-tenant/role leakage; cache keys must include full authorization scope.
 
-## 26. Checklist trước khi đưa vào production
+## 26. Pre-Production Checklist
 
-| Hạng mục | Điều kiện cần thỏa | Bằng chứng |
+| Item | Condition to Satisfy | Evidence |
 | --- | --- | --- |
-| Server capability | `CLIENT TRACKING` hỗ trợ trên endpoint thực | Smoke + server version/edition |
-| Protocol | RESP3 push hoạt động với library thật | Integration test 2 clients |
-| Product compatibility | Không dựa vào REDIRECT trên Cloud/Software | Compatibility matrix được xác minh |
-| Client library | Jedis version/`CacheConfig`/cacheable commands | Dependency và test |
-| Connection lifecycle | Flush khi mất listener/connection, re-register khi reconnect | Chaos/reconnect test |
-| Race prevention | Không cache response cũ sau invalidation | Deterministic concurrency test |
-| Mode selection | Default/OPTIN/OPTOUT/BCAST được chọn theo workload | Cache hit, invalidation QPS |
-| NOLOOP | Có self-write consistency và re-track | Unit/integration test |
-| Memory | Local heap và Redis tracking-table nằm trong ngân sách | Heap profile + INFO metrics |
-| Cluster | Failover/reshard không trả cache stale lâu dài | Cluster test |
+| Server capability | `CLIENT TRACKING` supported on real endpoint | Smoke test + server version/edition |
+| Protocol | RESP3 push works with real library | 2-client integration test |
+| Product compatibility | Not relying on `REDIRECT` on Cloud/Software | Verified compatibility matrix |
+| Client library | Jedis version/`CacheConfig`/cacheable commands | Dependencies and tests |
+| Connection lifecycle | Flush on listener/connection loss, re-register on reconnect | Chaos/reconnect test |
+| Race prevention | Never cache stale response after invalidation | Deterministic concurrency test |
+| Mode selection | Default/`OPTIN`/`OPTOUT`/`BCAST` chosen for workload | Cache hit rate, invalidation QPS |
+| `NOLOOP` | Self-write consistency and re-tracking verified | Unit/integration tests |
+| Memory | Local heap and Redis tracking-table within budget | Heap profile + `INFO` metrics |
+| Cluster | Failover/reshard does not serve long-lived stale cache | Cluster test |
 | Security | ACL, tenant isolation, key names, TLS | Review + penetration tests |
 | Data lifecycle | TTL, delete, eviction, full cache flush | Expiration/invalidation tests |
-| Performance | Hit rate, p95/p99, Redis GET QPS, invalidation overhead | Load test representative |
-| Rollback | Tắt caching có thể trở về đọc Redis an toàn | Feature flag và playbook |
-| Monitoring | Có cảnh báo disconnect, invalidation backlog, cache hit drop | Dashboard/alerts |
+| Performance | Hit rate, p95/p99, Redis GET QPS, invalidation overhead | Representative load test |
+| Rollback | Disabling caching safely falls back to reading Redis | Feature flag and playbook |
+| Monitoring | Alerts for disconnects, invalidation backlog, hit-rate drops | Dashboards/alerts |
 
-**Tiêu chí nghiệm thu quan trọng:** trong thử nghiệm hai client, một connection đọc/cached `v1`, connection khác ghi `v2`, client đầu phải nhận invalidation và đọc lại `v2`. Khi mất kết nối nhận invalidation, client **không được tiếp tục tin** local `v1` mãi. Bật CSC chỉ khi đã kiểm chứng cả trường hợp đúng và trường hợp lỗi.
+**Key acceptance criterion:** in a two-client test, one connection reads/caches `v1`, another writes `v2`, and the first receives the invalidation and reloads `v2`. When the invalidation connection drops, the client **must not keep trusting** local `v1` forever. Enable CSC only after verifying both happy paths and failure modes.
 
-## Tài liệu tham khảo
+## References
 
-- [Redis CLIENT TRACKING — cú pháp ON/OFF, REDIRECT, BCAST, OPTIN/OPTOUT, PREFIX, NOLOOP](https://redis.io/docs/latest/commands/client-tracking/)
-- [Redis CLIENT CACHING — chọn hoặc bỏ tracking cho lệnh kế tiếp](https://redis.io/docs/latest/commands/client-caching/)
-- [Redis CLIENT TRACKINGINFO — flags, redirect, prefixes của connection](https://redis.io/docs/latest/commands/client-trackinginfo/)
-- [Redis client-side caching — tài liệu kỹ thuật về tracking, redirect, race, disconnect](https://redis.io/docs/latest/develop/use/client-side-caching/)
-- [Redis client-side caching introduction — cách hoạt động và cacheable commands](https://redis.io/docs/latest/develop/clients/client-side-caching/)
-- [Redis Software/Cloud compatibility — RESP3 7.4+, không hỗ trợ REDIRECT](https://redis.io/docs/latest/operate/rs/references/compatibility/client-side-caching/)
-- [Redis Jedis — tạo client với RESP3, CacheConfig và local cache](https://redis.io/docs/latest/develop/clients/jedis/connect/)
+- [Redis CLIENT TRACKING — ON/OFF, REDIRECT, BCAST, OPTIN/OPTOUT, PREFIX, NOLOOP syntax](https://redis.io/docs/latest/commands/client-tracking/)
+- [Redis CLIENT CACHING — opt in or out of tracking for the next command](https://redis.io/docs/latest/commands/client-caching/)
+- [Redis CLIENT TRACKINGINFO — connection flags, redirect, prefixes](https://redis.io/docs/latest/commands/client-trackinginfo/)
+- [Redis client-side caching — technical docs on tracking, redirect, races, disconnects](https://redis.io/docs/latest/develop/use/client-side-caching/)
+- [Redis client-side caching introduction — how it works and cacheable commands](https://redis.io/docs/latest/develop/clients/client-side-caching/)
+- [Redis Software/Cloud compatibility — RESP3 7.4+, no REDIRECT support](https://redis.io/docs/latest/operate/rs/references/compatibility/client-side-caching/)
+- [Redis Jedis — creating clients with RESP3, CacheConfig, and local cache](https://redis.io/docs/latest/develop/clients/jedis/connect/)
 - [Redis RESP protocol specification — push messages](https://redis.io/docs/latest/develop/reference/protocol-spec/)
-- [Redis CLIENT ID — ID của connection](https://redis.io/docs/latest/commands/client-id/)
-- [Redis CONFIG GET — đọc cấu hình trong phạm vi quyền hạn](https://redis.io/docs/latest/commands/config-get/)
+- [Redis CLIENT ID — connection ID](https://redis.io/docs/latest/commands/client-id/)
+- [Redis CONFIG GET — reading configuration within granted permissions](https://redis.io/docs/latest/commands/config-get/)
 - [Redis INFO — server/client/memory/commandstats](https://redis.io/docs/latest/commands/info/)
-- [Redis MONITOR — quan sát command, chỉ dùng lab có kiểm soát](https://redis.io/docs/latest/commands/monitor/)
-- [Redis pipelines — gửi nhiều command mà không đợi từng reply](https://redis.io/docs/latest/develop/using-commands/pipelining/)
-- [Redis Cluster specification — hash slots, routing và failover](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-- [Redis EXPIRE — TTL key và vòng đời dữ liệu](https://redis.io/docs/latest/commands/expire/)
+- [Redis MONITOR — observing commands, controlled lab use only](https://redis.io/docs/latest/commands/monitor/)
+- [Redis pipelines — sending multiple commands without awaiting each reply](https://redis.io/docs/latest/develop/using-commands/pipelining/)
+- [Redis Cluster specification — hash slots, routing, and failover](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
+- [Redis EXPIRE — key TTL and data lifecycle](https://redis.io/docs/latest/commands/expire/)
 
-**Ghi nhớ:** `CLIENT TRACKING` cho phép Redis hỗ trợ **invalidation của cache tại máy khách**, không phải tự tạo cache local. Chế độ mặc định track các key đã đọc; `OPTIN`/`OPTOUT` chọn lệnh đọc qua `CLIENT CACHING YES/NO`; `BCAST PREFIX` gửi thông báo theo namespace mà không cần đã đọc; `NOLOOP` bỏ thông báo từ chính writer nhưng có rủi ro **mất theo dõi sau ghi**. RESP3 push có thể đi cùng connection; RESP2 trên Redis Open Source cần mô hình `REDIRECT` khi dùng hai kết nối và phải xử lý race. Độ tin cậy của giải pháp phụ thuộc **cache library, connection lifecycle, flush-on-disconnect, giới hạn RAM, bảo mật và kiểm thử lỗi** chứ không chỉ một lệnh `CLIENT TRACKING ON`.
+**Key Takeaway:** `CLIENT TRACKING` lets Redis support **client-side cache invalidation**, rather than creating a local cache itself. Default mode tracks read keys; `OPTIN`/`OPTOUT` select reads via `CLIENT CACHING YES/NO`; `BCAST PREFIX` notifies by namespace without requiring prior reads; `NOLOOP` suppresses self-write notices at the risk of **losing tracking after writes**. RESP3 pushes share the connection; RESP2 on Redis Open Source uses `REDIRECT` across two connections and requires race handling. Solution reliability depends on **the cache library, connection lifecycle, flush-on-disconnect, RAM bounds, security, and failure testing**—not merely issuing `CLIENT TRACKING ON`.

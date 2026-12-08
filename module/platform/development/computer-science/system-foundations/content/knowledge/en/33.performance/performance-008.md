@@ -1,569 +1,569 @@
-# Phép đo lặp lại, nhiễu, độ biến thiên và so sánh có căn cứ
+# Repeatability, Noise, Variability, and Evidence-Based Comparisons
 
-Một chương trình chạy nhanh hơn trong một lần đo chưa đủ để kết luận nó nhanh hơn. Lần chạy đó có thể được hưởng lợi từ cache nóng, CPU đang ở turbo, dữ liệu đã nằm trong RAM hoặc máy ít tiến trình nền. Ở lần tiếp theo, scheduler, garbage collector, I/O hay một luồng khác có thể làm thời gian tăng lên. Nếu chỉ chọn con số đẹp nhất, phép đo sẽ dễ tạo ra kết luận sai.
+A program running faster in a single run is not enough to conclude it is faster overall. That run might have benefited from warm caches, CPU turbo boost, data already resident in RAM, or a quiet machine with few background processes. On the next run, the scheduler, garbage collector, I/O, or another thread could inflate execution time. Picking only the best number easily leads to false conclusions.
 
-Đánh giá hiệu năng cần một quy trình có thể lặp lại: xác định câu hỏi và workload, giữ điều kiện so sánh tương đương, chạy nhiều lần, ghi lại phân phối kết quả, lượng hóa độ biến thiên và đánh giá mức cải thiện có ý nghĩa thực tế hay không. **Benchmark tốt là một phép đo có thể giải thích và tái tạo**, chứ không chỉ là một con số.
+Performance evaluation requires a repeatable process: define the question and workload, hold comparison conditions equivalent, run multiple times, record the distribution of results, quantify variability, and assess whether the improvement is practically meaningful. **A good benchmark is an explainable and reproducible measurement**, not merely a single number.
 
-Bài này thuộc chương **Hiệu năng** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ thiết kế phép đo, nhận diện nguồn nhiễu, phân biệt latency với throughput, chọn thống kê phù hợp, đọc khoảng tin cậy, so sánh các lần chạy có ghép cặp và lập báo cáo đủ thông tin để người khác kiểm chứng.
+This lesson belongs to the **Performance** chapter in the Computer Science System Foundations track. You will design measurements, identify noise sources, distinguish latency from throughput, pick appropriate statistics, read confidence intervals, compare paired runs, and write reports detailed enough for others to verify.
 
-## 1. Bắt đầu bằng câu hỏi cần đo
+## 1. Start with the Question to Measure
 
-Trước khi chạy benchmark, hãy viết câu hỏi thành một mệnh đề có thể kiểm chứng:
+Before running a benchmark, write the question as a testable statement:
 
-- Bản build B có giảm thời gian xử lý một request so với bản A không?
-- Thay đổi cấu trúc dữ liệu có tăng throughput khi tải cố định không?
-- Cấu hình NUMA local có giảm p95 latency so với cấu hình mặc định không?
-- Phiên bản mới có dùng ít CPU hơn cho cùng một lượng công việc không?
+- Does build B reduce per-request processing time compared to build A?
+- Does the data structure change raise throughput at a fixed load?
+- Does a local NUMA configuration lower p95 latency compared to the default configuration?
+- Does the new version consume less CPU for the same amount of work?
 
-Mỗi câu hỏi cần xác định:
+Each question must specify:
 
-1. **Đối tượng so sánh:** phiên bản, thuật toán, cấu hình hoặc phần cứng nào.
-2. **Workload:** dữ liệu đầu vào, kích thước, phân bố và đường đi thực thi.
-3. **Metric:** wall-clock latency, throughput, CPU time, cycles, memory footprint hay một chỉ số khác.
-4. **Điều kiện:** máy, hệ điều hành, compiler, tải nền, số thread và chính sách CPU/memory.
-5. **Tiêu chí kết luận:** cải thiện bao nhiêu thì đáng quan tâm và giới hạn chấp nhận là gì.
+1. **Subjects under comparison:** which version, algorithm, configuration, or hardware.
+2. **Workload:** input data, sizes, distribution, and execution path.
+3. **Metrics:** wall-clock latency, throughput, CPU time, cycles, memory footprint, or another indicator.
+4. **Conditions:** machine, operating system, compiler, background load, thread count, and CPU/memory policies.
+5. **Decision criteria:** how large an improvement matters and what acceptable trade-off bounds apply.
 
-Nếu câu hỏi và metric không rõ, nhiều lần chạy hơn cũng không cứu được phép đo. Có thể đo rất chính xác một đại lượng không trả lời đúng vấn đề cần giải quyết.
+If the question and metrics are unclear, more repetitions will not rescue the measurement. You can measure the wrong quantity with extreme precision without answering the real problem.
 
-## 2. Xác định workload đại diện
+## 2. Define a Representative Workload
 
-Workload là công việc cụ thể được đưa vào hệ thống. Nó có thể là một request, một truy vấn, một file, một tập dữ liệu, một luồng sự kiện hoặc một chuỗi thao tác.
+A workload is the specific work fed into the system. It can be a request, query, file, dataset, event stream, or sequence of operations.
 
-Một workload nên mô tả ít nhất:
+A workload should specify at least:
 
-- Kích thước đầu vào và số lượng phần tử.
-- Phân bố dữ liệu: đồng đều, lệch, nóng/lạnh, ngẫu nhiên hay tuần tự.
-- Tỷ lệ đọc/ghi và loại thao tác.
-- Số client, số thread và mức đồng thời.
-- Tình trạng cache: cold, warm hay trạng thái vận hành bình thường.
-- Thời lượng hoặc số lượng công việc hoàn tất.
+- Input size and item count.
+- Data distribution: uniform, skewed, hot/cold, random, or sequential.
+- Read/write mix and operation types.
+- Client count, thread count, and concurrency.
+- Cache state: cold, warm, or normal operating state.
+- Duration or total completed work.
 
-Ví dụ, benchmark tìm kiếm trong mảng 1.000 phần tử không đại diện cho hệ thống xử lý 100 triệu bản ghi. Benchmark chỉ đọc dữ liệu cache nóng cũng không đại diện cho workload thường xuyên bị cache miss.
+For example, a benchmark searching a 1,000-element array does not represent a system handling 100 million records. A benchmark reading only cache-hot data does not represent a workload suffering frequent cache misses.
 
-Workload tổng hợp (synthetic) có ích để cô lập một đặc tính, nhưng cần đối chiếu với workload thực tế. Một microbenchmark có thể đo chính xác một phép toán mà ứng dụng chỉ thực hiện rất ít lần.
+Synthetic workloads are helpful for isolating a property, provided they are cross-checked against real workloads. A microbenchmark might precisely measure an operation the application executes only rarely.
 
-## 3. Chọn metric phù hợp
+## 3. Choose Appropriate Metrics
 
-Không có một metric duy nhất mô tả mọi khía cạnh hiệu năng:
+No single metric captures all aspects of performance:
 
-| Metric | Đo điều gì | Câu hỏi phù hợp |
+| Metric | What It Measures | Question Answered |
 |---|---|---|
-| Latency | Thời gian hoàn tất một thao tác | Một request mất bao lâu? |
-| Throughput | Số thao tác hoàn tất trong một đơn vị thời gian | Hệ thống xử lý được bao nhiêu request/giây? |
-| CPU time | Thời gian CPU tiêu thụ | Công việc dùng bao nhiêu thời gian xử lý? |
-| CPU cycles/instructions | Bộ đếm phần cứng | Có thay đổi về số chu kỳ hoặc số lệnh không? |
-| Memory footprint | RAM đang dùng hoặc đỉnh RAM | Tốn bao nhiêu bộ nhớ? |
-| Energy/power | Năng lượng hoặc công suất | Hiệu năng trên mỗi joule ra sao? |
-| Error rate | Tỷ lệ lỗi hoặc timeout | Hệ thống có giữ được chất lượng khi tải tăng không? |
+| Latency | Time to complete a single operation | How long does one request take? |
+| Throughput | Operations completed per unit time | How many requests/s does the system process? |
+| CPU time | CPU execution time consumed | How much processing time does the work use? |
+| CPU cycles/instructions | Hardware counters | Did cycle count or instruction count change? |
+| Memory footprint | Resident or peak RAM used | How much memory does it cost? |
+| Energy/power | Energy or power draw | What is performance per joule? |
+| Error rate | Fraction of errors or timeouts | Does the system preserve quality under load? |
 
-Một thay đổi có thể tăng throughput nhưng làm latency tăng. Ví dụ batching gom nhiều request để giảm overhead, nhưng request đầu tiên phải chờ đủ batch. Vì vậy, hãy đo metric chính và các metric bảo vệ (guardrail) như p99 latency, error rate và memory usage.
+A change can boost throughput while increasing latency. For example, batching groups multiple requests to cut overhead, yet the first request must wait for the batch to fill. Track both primary metrics and guardrail metrics like p99 latency, error rate, and memory usage.
 
-## 4. Latency và throughput không thể thay thế cho nhau
+## 4. Latency and Throughput Are Not Interchangeable
 
-**Latency** đo thời gian của một thao tác. **Throughput** đo tốc độ hoàn thành công việc của cả hệ thống. Hai đại lượng có liên hệ nhưng không đồng nghĩa.
+**Latency** measures the duration of one operation. **Throughput** measures the rate at which the system completes work. The two relate, yet neither substitutes for the other.
 
-Ví dụ:
+Example:
 
-- Hệ thống A hoàn thành một request trong 10 ms khi chỉ có một client.
-- Hệ thống B hoàn thành một request trong 15 ms ở cùng điều kiện đơn lẻ.
-- Khi có 100 client đồng thời, B có thể xử lý 8.000 request/giây còn A chỉ xử lý 3.000 request/giây.
+- System A completes one request in 10 ms with a single client.
+- System B completes one request in 15 ms under the same single-client condition.
+- With 100 concurrent clients, B handles 8,000 requests/s while A handles only 3,000 requests/s.
 
-B có latency đơn lẻ cao hơn nhưng throughput dưới tải đồng thời cao hơn. Không thể dùng một phép đo để kết luận B tốt hơn trong mọi tình huống.
+B has higher single-request latency but higher throughput under concurrent load. No single measurement lets you declare B superior in all scenarios.
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi hiệu năng"] --> L["Latency: thời gian mỗi thao tác"]
-    Q --> T["Throughput: công việc mỗi giây"]
-    Q --> R["Reliability: lỗi và timeout"]
-    L --> P["Phân phối và percentile"]
-    T --> LOAD["Tải, concurrency và saturation"]
-    R --> ERR["Error rate và deadline"]
+    Q["Performance question"] --> L["Latency: time per operation"]
+    Q --> T["Throughput: work per second"]
+    Q --> R["Reliability: errors and timeouts"]
+    L --> P["Distribution and percentiles"]
+    T --> LOAD["Load, concurrency, and saturation"]
+    R --> ERR["Error rates and deadlines"]
 ~~~
 
-## 5. Đơn vị và phạm vi thời gian
+## 5. Units and Time Scope
 
-Đơn vị phải rõ ràng và nhất quán:
+Units must be explicit and consistent:
 
-- Thời gian: ns, µs, ms, s.
-- Throughput: requests/s, operations/s, MB/s hoặc records/s.
+- Time: ns, µs, ms, s.
+- Throughput: requests/s, operations/s, MB/s, or records/s.
 - CPU: CPU-seconds, cycles, instructions.
-- Bộ nhớ: bytes, KiB, MiB, GiB.
-- Năng lượng: joule; công suất: watt.
+- Memory: bytes, KiB, MiB, GiB.
+- Energy: joules; power: watts.
 
-Phân biệt thời gian của một request với thời gian cả batch. Nếu 1.000 thao tác mất 2 giây, thời gian trung bình theo batch là 2 ms/thao tác, nhưng không có nghĩa từng thao tác đều có latency 2 ms. Muốn đo latency từng thao tác, cần timestamp ở từng ranh giới request/response.
+Distinguish per-request time from whole-batch time. If 1,000 operations take 2 seconds, the batch-averaged time is 2 ms/operation, which does not mean each individual operation had a 2 ms latency. To measure per-operation latency, timestamp each request/response boundary.
 
-## 6. Repetition — vì sao phải đo nhiều lần?
+## 6. Repetition — Why Measure Multiple Times?
 
-Một lần chạy chỉ cho một quan sát. Lần chạy đó có thể chịu ảnh hưởng ngẫu nhiên của:
+A single run yields only one observation. That run can be swayed randomly by:
 
-- Scheduler chuyển thread sang core khác.
-- Tiến trình nền sử dụng CPU hoặc I/O.
-- CPU thay đổi tần số theo tải và nhiệt độ.
-- Cache, TLB hoặc page cache ở trạng thái khác.
-- Garbage collection hoặc JIT compilation.
-- Page fault, memory reclaim hoặc hoạt động lưu trữ.
+- The scheduler migrating threads across cores.
+- Background processes consuming CPU or I/O.
+- CPU frequency shifting with load and temperature.
+- Caches, TLB, or page cache starting in different states.
+- Garbage collection or JIT compilation.
+- Page faults, memory reclaim, or storage activity.
 
-Chạy lặp lại tạo một tập mẫu để quan sát mức ổn định và độ biến thiên. Tuy nhiên, 100 lần đo liên tiếp trong cùng một trạng thái nhiệt hoặc cache không nhất thiết tương đương 100 thí nghiệm độc lập. Cần cân nhắc cả số lần lặp lẫn cách tổ chức lần chạy.
+Repeating runs produces a sample distribution to observe stability and dispersion. However, 100 back-to-back iterations sharing the exact same thermal or cache state do not necessarily equal 100 independent experiments. Consider both repetition count and how runs are structured.
 
-## 7. Warm-up và cold-start
+## 7. Warm-Up and Cold-Start
 
-Một số hệ thống cần thời gian khởi động trước khi đạt trạng thái đại diện:
+Some systems need startup time before reaching representative performance:
 
-- JVM/.NET hoặc runtime JIT cần biên dịch nóng.
-- Cache cần được lấp đầy.
-- Connection pool cần tạo kết nối.
-- Database cần nạp metadata hoặc page cache.
-- Allocator và thread pool cần khởi tạo cấu trúc nội bộ.
+- JVM/.NET or JIT runtimes need to compile hot paths.
+- Caches need to populate.
+- Connection pools need to open connections.
+- Databases need to load metadata or page caches.
+- Allocators and thread pools need to initialize internal structures.
 
-**Warm-up** chạy một số vòng trước khi thu mẫu để loại phần khởi tạo nếu câu hỏi nhắm tới hiệu năng steady-state. Nhưng nếu người dùng thật thường gọi chương trình một lần rồi thoát, cold-start lại chính là metric cần đo.
+**Warm-up** executes initial iterations before recording samples to exclude startup effects when asking about steady-state performance. Conversely, if real users typically invoke a program once and exit, cold-start itself is the metric to measure.
 
-Không loại bỏ startup cost một cách máy móc. Hãy quyết định đo cold-start hay steady-state theo mục tiêu, rồi ghi rõ trong báo cáo.
+Never strip startup costs mechanically. Decide whether to measure cold-start or steady-state based on your goal, and state it explicitly in the report.
 
-## 8. Nhiễu (noise) trong phép đo
+## 8. Noise in Measurements
 
-Noise là biến động không thuộc thay đổi mà ta muốn nghiên cứu, hoặc không được kiểm soát trong thiết kế đo. Nhiễu có thể làm mẫu phân tán, lệch hoặc tạo khác biệt giả.
+Noise is variation unrelated to the change under study, or uncontrolled by the measurement design. Noise can scatter samples, skew distributions, or create false differences.
 
-Nguồn nhiễu thường gặp:
+Common noise sources:
 
-- CPU frequency scaling, turbo boost và thermal throttling.
-- Context switch, interrupt và tiến trình nền.
-- Cache state, TLB miss và memory placement.
-- I/O queue, page cache và hoạt động filesystem.
-- Network congestion, retransmission và route variation.
-- GC, JIT, allocator và runtime background thread.
-- Hypervisor scheduling, noisy neighbor và CPU steal time.
-- Nhiệt độ phòng, nguồn điện và giới hạn công suất.
+- CPU frequency scaling, turbo boost, and thermal throttling.
+- Context switches, interrupts, and background processes.
+- Cache state, TLB misses, and memory placement.
+- I/O queues, page cache, and filesystem activity.
+- Network congestion, retransmissions, and route changes.
+- GC, JIT, allocators, and runtime background threads.
+- Hypervisor scheduling, noisy neighbors, and CPU steal time.
+- Room temperature, power delivery, and power caps.
 
 ~~~mermaid
 flowchart LR
-    W["Workload cố định"] --> M["Phép đo"]
+    W["Fixed workload"] --> M["Measurement"]
     S["Scheduler / background load"] --> M
-    F["CPU frequency / nhiệt độ"] --> M
+    F["CPU frequency / temperature"] --> M
     C["Cache / TLB / memory"] --> M
     I["I/O / network"] --> M
     V["Virtualization / noisy neighbor"] --> M
-    M --> O["Kết quả quan sát"]
+    M --> O["Observed result"]
 ~~~
 
-Không phải mọi biến động đều là noise cần xóa. Nếu hệ thống thực tế thường xuyên chịu tải nền hoặc thay đổi nhiệt, đó có thể là một phần của môi trường vận hành cần được mô hình hóa.
+Not every fluctuation is noise to strip out. If the live environment routinely experiences background load or thermal shifts, those factors may be part of the operating environment you need to model.
 
-## 9. Kiểm soát biến và giữ điều kiện tương đương
+## 9. Controlling Variables and Keeping Conditions Equivalent
 
-Khi so sánh A với B, chỉ nên thay đổi yếu tố đang nghiên cứu. Các yếu tố khác cần giữ giống nhau hoặc được ghi nhận:
+When comparing A with B, vary only the factor under investigation. Hold other factors constant or document them:
 
-- Cùng máy, cùng CPU affinity và NUMA policy.
-- Cùng hệ điều hành, kernel, driver và firmware.
-- Cùng compiler, flags, thư viện và kiểu build nếu không phải yếu tố thử nghiệm.
-- Cùng input, dữ liệu và số lần lặp.
-- Cùng mức concurrency và thời lượng warm-up.
-- Cùng trạng thái cache hoặc cùng quy trình tạo trạng thái cache.
-- Không chạy một workload nền khác nhau giữa hai phiên bản.
+- Same machine, CPU affinity, and NUMA policy.
+- Same OS, kernel, drivers, and firmware.
+- Same compiler, flags, libraries, and build type unless those are the test variable.
+- Same inputs, dataset, and iteration count.
+- Same concurrency and warm-up duration.
+- Same cache state or identical cache-preparation procedure.
+- No mismatched background workloads running during one version and not the other.
 
-Nếu A chạy trên máy nhàn rỗi còn B chạy khi máy đang build dự án, phép so sánh không có căn cứ. Nếu không thể kiểm soát hoàn toàn, hãy ghi nhận biến đó và lặp đủ để hiểu mức ảnh hưởng.
+If A runs on an idle machine while B runs while the machine compiles a project, the comparison has no valid basis. If complete control is impossible, record that variable and repeat sufficiently to understand its impact.
 
-## 10. Randomization — ngẫu nhiên hóa thứ tự chạy
+## 10. Randomization — Randomizing Execution Order
 
-Nếu luôn chạy A trước rồi B, kết quả có thể bị ảnh hưởng bởi xu hướng thời gian:
+Always running A before B exposes results to time-correlated drift:
 
-- Máy nóng dần khiến B bị giảm xung.
-- Cache được làm nóng khiến B có lợi thế.
-- Tải nền tăng dần hoặc giảm dần.
-- Một dịch vụ ngoài thay đổi tải theo thời gian.
+- The machine heats up, throttling B's clock speed.
+- Caches warm up, giving B an advantage.
+- Background load rises or falls over time.
+- An external service's load shifts during the test.
 
-Ngẫu nhiên hóa thứ tự A/B giúp phân tán ảnh hưởng của các xu hướng này. Một cách thực tế là tạo các cặp đo và chọn ngẫu nhiên A→B hoặc B→A cho từng cặp.
+Randomizing A/B execution order spreads the impact of time trends. A practical method forms paired trials and randomly picks A→B or B→A for each pair.
 
 ~~~mermaid
 flowchart TD
-    START["Bắt đầu phép đo"] --> PAIR["Tạo cặp đo"]
-    PAIR --> ORDER{"Chọn thứ tự ngẫu nhiên"}
-    ORDER -->|"A rồi B"| AB["Đo A, sau đó đo B"]
-    ORDER -->|"B rồi A"| BA["Đo B, sau đó đo A"]
-    AB --> RECORD["Lưu cả hai mẫu cùng cặp"]
+    START["Start measurement"] --> PAIR["Create pair"]
+    PAIR --> ORDER{"Pick random order"}
+    ORDER -->|"A then B"| AB["Measure A, then B"]
+    ORDER -->|"B then A"| BA["Measure B, then A"]
+    AB --> RECORD["Save both samples in pair"]
     BA --> RECORD
-    RECORD --> NEXT{"Đủ số cặp?"}
-    NEXT -->|"Chưa"| PAIR
-    NEXT -->|"Đủ"| ANALYZE["Phân tích chênh lệch theo cặp"]
+    RECORD --> NEXT{"Enough pairs?"}
+    NEXT -->|"No"| PAIR
+    NEXT -->|"Yes"| ANALYZE["Analyze paired differences"]
 ~~~
 
-Randomization không loại mọi noise, nhưng giảm nguy cơ một phiên bản luôn được đo trong điều kiện thuận lợi hơn phiên bản kia.
+Randomization does not eliminate noise, but it reduces the risk that one version consistently runs under more favorable conditions than the other.
 
-## 11. Paired measurement — so sánh có ghép cặp
+## 11. Paired Measurement
 
-Khi A và B được đo trong điều kiện gần nhau, có thể ghép hai quan sát thành một cặp. Với cặp thứ \(i\):
+When A and B run close together under matching conditions, pair the two observations. For pair \(i\):
 
 \[
 d_i=T_{B,i}-T_{A,i}
 \]
 
-Nếu \(d_i<0\), B nhanh hơn A trong cặp đó. Phân tích các chênh lệch theo cặp thường loại bớt ảnh hưởng của biến động chung giữa các cặp, chẳng hạn máy nóng/lạnh hoặc tải nền thay đổi.
+If \(d_i<0\), B was faster than A in that pair. Analyzing paired differences cancels out shared drift across pairs, such as gradual heating/cooling or shifting background load.
 
-Có thể so sánh tỷ số:
+You can also compare ratios:
 
 \[
 r_i=\frac{T_{B,i}}{T_{A,i}}
 \]
 
-Tỷ số nhỏ hơn 1 nghĩa là B mất ít thời gian hơn A trong cặp đó. Khi hiệu năng thường được so sánh theo tỷ lệ phần trăm, phân tích log-ratio \(\ln(r_i)\) có thể thuận tiện vì cải thiện 10% và suy giảm 10% được biểu diễn cân đối hơn trên thang log.
+A ratio below 1 means B took less time than A in that pair. Because performance is often compared in percentages, analyzing log-ratios \(\ln(r_i)\) is convenient since a 10% speedup and a 10% slowdown map symmetrically on a log scale.
 
-Paired design chỉ hợp lý khi hai mẫu trong cặp có cùng workload và điều kiện đủ tương đồng. Nếu A và B dùng input khác nhau hoặc trạng thái hệ thống khác hẳn, ghép cặp không sửa được thiết kế sai.
+Paired design is valid only when both samples in a pair run the same workload under sufficiently similar conditions. If A and B receive different inputs or markedly different system states, pairing cannot fix a flawed design.
 
-## 12. Phân phối kết quả quan trọng hơn một con số
+## 12. Result Distributions Matter More Than a Single Number
 
-Sau nhiều lần chạy, kết quả tạo thành một phân phối. Phân phối có thể:
+Across multiple runs, results form a distribution. A distribution may be:
 
-- Tập trung quanh một vùng hẹp.
-- Lệch phải với một số lần chạy rất chậm.
-- Có nhiều đỉnh do CPU ở các trạng thái tần số khác nhau.
-- Có đuôi dài do GC, page fault hoặc I/O.
-- Có các cụm riêng do cold-start và steady-state bị trộn lẫn.
+- Tightly clustered around a narrow band.
+- Right-skewed with occasional very slow runs.
+- Multimodal due to CPU frequency states.
+- Long-tailed due to GC, page faults, or I/O.
+- Clustered separately due to mixing cold-start and steady-state runs.
 
 ~~~mermaid
 flowchart TD
-    S["Các lần đo"] --> DIST["Phân phối kết quả"]
-    DIST --> CENTER["Vị trí trung tâm"]
-    DIST --> SPREAD["Độ phân tán"]
-    DIST --> TAIL["Đuôi phân phối"]
-    CENTER --> REPORT["Báo cáo mean / median"]
-    SPREAD --> REPORT2["Báo cáo SD / IQR / CV"]
-    TAIL --> REPORT3["Báo cáo p95 / p99"]
+    S["Measurement runs"] --> DIST["Result distribution"]
+    DIST --> CENTER["Central tendency"]
+    DIST --> SPREAD["Dispersion"]
+    DIST --> TAIL["Distribution tail"]
+    CENTER --> REPORT["Report mean / median"]
+    SPREAD --> REPORT2["Report SD / IQR / CV"]
+    TAIL --> REPORT3["Report p95 / p99"]
 ~~~
 
-Hai phiên bản có cùng median nhưng một phiên bản có p99 cao hơn nhiều có thể tạo trải nghiệm người dùng rất khác. Vì vậy, hãy xem phân phối và tail latency nếu metric liên quan tới request hoặc thời gian phản hồi.
+Two versions can share the same median while one has a far higher p99, creating very different user experiences. Inspect the distribution and tail latency whenever metrics involve requests or response times.
 
-## 13. Mean — trung bình cộng
+## 13. Mean — Arithmetic Average
 
-Với \(n\) mẫu \(x_1,\ldots,x_n\), mean là:
+Given \(n\) samples \(x_1,\ldots,x_n\), the mean is:
 
 \[
 \bar{x}=\frac{1}{n}\sum_{i=1}^{n}x_i
 \]
 
-Mean dùng mọi quan sát và thuận tiện cho các đại lượng cộng được. Nhưng nó nhạy với outlier. Một lần chạy bị dừng do hệ thống cập nhật có thể kéo mean lên đáng kể.
+The mean uses every observation and works nicely for additive quantities. However, it is sensitive to outliers. A single stalled run caused by a system update can pull the mean upward sharply.
 
-Ví dụ thời gian 5 lần chạy là 10, 11, 10, 12 và 27 ms:
+For example, five runs take 10, 11, 10, 12, and 27 ms:
 
 \[
 \bar{x}=\frac{10+11+10+12+27}{5}=14\text{ ms}
 \]
 
-Mean 14 ms cao hơn phần lớn quan sát. Khi phân phối lệch phải, nên báo cáo median và percentile cùng mean thay vì chỉ một con số.
+The 14 ms mean exceeds most individual observations. When distributions are right-skewed, report median and percentiles alongside the mean rather than relying on one number.
 
-## 14. Median — trung vị
+## 14. Median
 
-Median là giá trị ở giữa sau khi sắp xếp mẫu. Nếu số mẫu chẵn, median thường là trung bình của hai giá trị giữa.
+The median is the middle value after sorting samples. With an even sample count, the median is typically the average of the two middle values.
 
-Với mẫu 10, 11, 10, 12, 27 ms, sắp xếp được 10, 10, 11, 12, 27; median là 11 ms.
+For samples 10, 11, 10, 12, 27 ms, sorting gives 10, 10, 11, 12, 27; the median is 11 ms.
 
-Median ít bị ảnh hưởng bởi một outlier đơn lẻ hơn mean. Nó mô tả điểm giữa của phân phối, nhưng không thể hiện đầy đủ độ phân tán hoặc đuôi chậm. Vì vậy, median không thay thế p95/p99 khi tail latency quan trọng.
+The median resists single outliers better than the mean. It describes the center of the distribution, but does not convey dispersion or slow tails. Thus, the median cannot replace p95/p99 when tail latency matters.
 
-## 15. Min, max và range
+## 15. Min, Max, and Range
 
-- **Minimum:** quan sát nhỏ nhất.
-- **Maximum:** quan sát lớn nhất.
-- **Range:** max trừ min.
+- **Minimum:** smallest observation.
+- **Maximum:** largest observation.
+- **Range:** max minus min.
 
-Range dễ tính nhưng phụ thuộc mạnh vào hai mẫu cực trị. Khi tăng số lần chạy, xác suất gặp một giá trị cực đoan thường tăng, nên range có thể lớn lên dù hệ thống không thay đổi.
+Range is simple to calculate, yet depends heavily on the two extreme samples. As run counts grow, the chance of encountering an extreme value rises, so range can widen even if the system did not change.
 
-Không nên dùng minimum làm đại diện cho hiệu năng. Minimum thường phản ánh điều kiện thuận lợi nhất, không phải trải nghiệm thông thường. Nó có thể hữu ích như một dấu hiệu về mức sàn trong môi trường ít nhiễu, nhưng không phải kết luận duy nhất.
+Never use the minimum to represent typical performance. Minimums usually capture unusually favorable conditions rather than ordinary behavior. They can indicate a floor in low-noise settings, but never serve as the sole conclusion.
 
-## 16. Variance và standard deviation
+## 16. Variance and Standard Deviation
 
-Variance đo mức phân tán bình phương quanh mean. Với mẫu, sample variance:
+Variance measures squared dispersion around the mean. For a sample, sample variance is:
 
 \[
 s^2=\frac{\sum_{i=1}^{n}(x_i-\bar{x})^2}{n-1}
 \]
 
-Standard deviation (SD) là căn bậc hai:
+Standard deviation (SD) is its square root:
 
 \[
 s=\sqrt{s^2}
 \]
 
-SD có cùng đơn vị với dữ liệu. SD nhỏ nghĩa là các quan sát thường nằm gần mean hơn; SD lớn nghĩa là kết quả phân tán rộng hơn. SD không nói phân phối có chuẩn hay không và cũng không mô tả đầy đủ tail.
+SD shares units with the raw data. Small SD means observations cluster closer to the mean; large SD means wider spread. SD does not prove normality and does not fully describe tails.
 
-Khi tính SD từ dữ liệu mẫu, dùng mẫu số \(n-1\) là cách ước lượng không chệch của variance tổng thể dưới các giả định lấy mẫu độc lập, cùng phân phối.
+Using \(n-1\) in the denominator gives an unbiased estimator of population variance under independent, identically distributed sampling assumptions.
 
-## 17. IQR và robust statistics
+## 17. IQR and Robust Statistics
 
-Interquartile range (IQR) là:
+The interquartile range (IQR) is:
 
 \[
 IQR=Q_3-Q_1
 \]
 
-Trong đó \(Q_1\) là percentile 25 và \(Q_3\) là percentile 75. IQR mô tả độ rộng của 50% dữ liệu ở giữa và ít nhạy với outlier hơn range.
+Where \(Q_1\) is the 25th percentile and \(Q_3\) is the 75th percentile. IQR spans the middle 50% of data and is far less sensitive to outliers than range.
 
-Median và IQR thường hữu ích khi dữ liệu lệch hoặc có đuôi dài. Một báo cáo có thể ghi:
+Median and IQR are useful when data is skewed or long-tailed. A report might state:
 
 **median = 11 ms; IQR = 10–12 ms**
 
-Quy ước nội suy percentile có thể khác giữa các công cụ, nhất là với mẫu nhỏ. Khi cần so sánh chính xác, hãy dùng cùng công cụ và ghi rõ phương pháp tính percentile.
+Percentile interpolation rules can vary between tools, especially with small samples. For exact comparisons, stick to one tool and document the percentile method.
 
-## 18. Coefficient of variation
+## 18. Coefficient of Variation
 
-Coefficient of variation (CV) chuẩn hóa SD theo mean:
+The coefficient of variation (CV) normalizes SD by the mean:
 
 \[
 CV=\frac{s}{\bar{x}}\times100\%
 \]
 
-CV biểu diễn mức biến thiên tương đối, hữu ích khi so sánh các phép đo có quy mô hoặc đơn vị khác nhau. Ví dụ SD 2 ms có thể lớn nếu mean là 5 ms, nhưng nhỏ nếu mean là 500 ms.
+CV expresses relative variability, useful when comparing measurements across different scales or units. For example, a 2 ms SD is huge if the mean is 5 ms, yet tiny if the mean is 500 ms.
 
-CV không phù hợp khi mean gần 0, có thể âm hoặc không có ý nghĩa tỷ lệ. Với latency luôn dương và mean đủ xa 0, CV có thể giúp so sánh độ ổn định tương đối.
+CV is unsuitable when the mean is near zero, can turn negative, or lacks ratio meaning. For strictly positive latencies with means well above zero, CV helps compare relative stability.
 
-## 19. Percentile và tail latency
+## 19. Percentiles and Tail Latency
 
-Percentile \(p\) là giá trị mà khoảng \(p\%\) quan sát nằm ở hoặc dưới nó theo quy ước tính percentile:
+The \(p\)-th percentile is the value at or below which roughly \(p\%\) of observations fall under the chosen percentile rule:
 
-- p50 là median.
-- p90 là ngưỡng mà khoảng 90% request hoàn tất không chậm hơn.
-- p95 mô tả phần đuôi chậm hơn 5%.
-- p99 mô tả phần đuôi chậm hơn 1%.
+- p50 is the median.
+- p90 is the threshold within which ~90% of requests finish.
+- p95 highlights the slowest 5% tail.
+- p99 highlights the slowest 1% tail.
 
-Ví dụ p99 = 250 ms nghĩa là khoảng 99% mẫu latency không vượt 250 ms theo cách tính percentile được dùng. Nó không có nghĩa mọi request đều hoàn tất trong 250 ms.
+For instance, p99 = 250 ms means roughly 99% of latency samples do not exceed 250 ms under the calculation used. It does not guarantee every request completes within 250 ms.
 
-Percentile cao cần nhiều mẫu để ước lượng ổn định. Nếu chỉ có 100 request, p99 phụ thuộc gần như vào một quan sát ở cuối phân phối và rất không ổn định. Đo p99 thường cần hàng nghìn hoặc hàng chục nghìn mẫu, tùy độ chính xác mong muốn và độ hiếm của sự kiện đuôi.
+High percentiles need many samples for stable estimation. With only 100 requests, p99 effectively hinges on a single observation near the top and is highly unstable. Measuring p99 typically requires thousands or tens of thousands of samples depending on target precision and tail rarity.
 
-Khi cần khoảng bất định cho p95/p99, có thể bootstrap: lấy mẫu lại có hoàn lại từ các đơn vị quan sát phù hợp, tính percentile ở mỗi lần bootstrap rồi lấy các quantile của phân phối bootstrap làm CI. Nếu các request trong cùng một batch/run có tương quan, nên lấy mẫu lại theo batch hoặc block thay vì giả định từng request là độc lập.
+When you need uncertainty bounds for p95/p99, you can bootstrap: resample with replacement from appropriate observation units, compute the percentile per bootstrap draw, and take quantiles of the bootstrap distribution as a CI. If requests within a batch/run are correlated, resample by batch or block rather than treating individual requests as independent.
 
-## 20. Outlier — quan sát bất thường
+## 20. Outliers — Unusual Observations
 
-Outlier là mẫu khác biệt đáng kể so với phần còn lại. Nó có thể do:
+An outlier is a sample markedly different from the rest. It may stem from:
 
-- Một tiến trình nền chiếm CPU.
-- Page fault hoặc I/O bất thường.
-- GC pause.
+- A background process grabbing CPU.
+- An unusual page fault or I/O stall.
+- A GC pause.
 - CPU throttling.
-- Lỗi đo hoặc clock jump.
-- Một request có input đặc biệt nhưng vẫn hợp lệ.
+- A measurement glitch or clock jump.
+- A request with unusual yet valid inputs.
 
-Không xóa outlier chỉ vì nó làm kết quả xấu. Trước khi loại bỏ, cần xác định nguyên nhân và quy tắc loại bỏ đã định trước. Nếu sự kiện có thể xảy ra trong production, nó có thể là một phần quan trọng của hiệu năng thực tế.
+Do not delete outliers merely because they worsen results. Before excluding one, determine the cause and apply pre-defined exclusion rules. If the event can happen in production, it may be a crucial part of real-world performance.
 
-Nên lưu raw samples và metadata để có thể kiểm tra lại. Nếu loại mẫu do một sự cố môi trường đã xác định, báo cáo cần nêu số mẫu bị loại, lý do và kết quả có/không có chúng.
+Save raw samples and metadata so analyses can be audited later. If excluding samples due to a confirmed environmental fault, report how many were excluded, why, and results both with and without them.
 
-## 21. Confidence interval — khoảng tin cậy
+## 21. Confidence Intervals
 
-Một mean đo được từ mẫu không nhất thiết bằng mean của toàn bộ các lần chạy có thể xảy ra. Confidence interval (CI) biểu diễn độ bất định của ước lượng.
+A sample mean need not equal the true mean across all possible runs. A confidence interval (CI) expresses the uncertainty of the estimate.
 
-Với các mẫu độc lập gần phân phối chuẩn hoặc đủ điều kiện dùng xấp xỉ phù hợp, khoảng tin cậy t cho mean:
+For independent samples roughly normally distributed or satisfying appropriate approximation conditions, the t-interval for the mean is:
 
 \[
 \bar{x}\pm t_{n-1,\,1-\alpha/2}\frac{s}{\sqrt{n}}
 \]
 
-Trong đó:
+Where:
 
-- \(\bar{x}\) là sample mean.
-- \(s\) là sample standard deviation.
-- \(n\) là số mẫu độc lập.
-- \(t_{n-1,\,1-\alpha/2}\) là quantile của phân phối t với \(n-1\) bậc tự do.
+- \(\bar{x}\) is the sample mean.
+- \(s\) is the sample standard deviation.
+- \(n\) is the number of independent samples.
+- \(t_{n-1,\,1-\alpha/2}\) is the t-distribution quantile with \(n-1\) degrees of freedom.
 
-CI 95% không có nghĩa 95% request nằm trong khoảng đó. Nó cũng không có nghĩa xác suất mean cố định nằm trong khoảng đã tính là 95% theo diễn giải frequentist. Ý nghĩa là nếu lặp lại quy trình lấy mẫu và dựng CI rất nhiều lần, khoảng 95% các khoảng được tạo theo phương pháp này sẽ bao phủ tham số thật, dưới các giả định của mô hình.
+A 95% CI does not mean 95% of requests fall inside that interval. Nor does it mean there is a 95% probability that a fixed true mean lies inside a specific computed interval under a frequentist interpretation. Rather, if you repeated the sampling and CI construction procedure many times, roughly 95% of intervals built this way would cover the true parameter under model assumptions.
 
-Với dữ liệu lệch mạnh, phụ thuộc theo thời gian hoặc có outlier, CI t cho mean có thể không phù hợp. Có thể dùng bootstrap hoặc mô hình thống kê khác, nhưng phải bảo đảm cách lấy mẫu phản ánh đúng cấu trúc dữ liệu.
+For heavily skewed, time-dependent, or outlier-heavy data, a t-CI for the mean may be inappropriate. You can use bootstrapping or another statistical model, provided the resampling reflects the data's dependence structure.
 
-Ví dụ minh họa với 8 lần đo độc lập (ms): 98, 100, 101, 99, 102, 100, 99, 101. Mean bằng 100 ms; tổng bình phương độ lệch là 12, nên sample SD:
+Illustrative example with 8 independent measurements (ms): 98, 100, 101, 99, 102, 100, 99, 101. Mean is 100 ms; sum of squared deviations is 12, so sample SD is:
 
 \[
 s=\sqrt{\frac{12}{7}}\approx1.309\text{ ms}
 \]
 
-Sai số chuẩn:
+Standard error:
 
 \[
 SE=\frac{1.309}{\sqrt{8}}\approx0.463\text{ ms}
 \]
 
-Với 7 bậc tự do, quantile t hai phía 95% xấp xỉ 2.365:
+With 7 degrees of freedom, the two-sided 95% t-quantile is approximately 2.365:
 
 \[
 CI_{95\%}=100\pm2.365\times0.463
 \approx[98.9,101.1]\text{ ms}
 \]
 
-Ví dụ này giả định các lần đo độc lập và phân phối sai số đủ gần chuẩn. Với latency lệch mạnh, hãy kiểm tra phân phối và cân nhắc bootstrap hoặc thống kê robust thay vì áp dụng công thức t một cách máy móc.
+This example assumes independent runs and approximately normal errors. With heavily skewed latency, inspect the distribution and consider bootstrapping or robust statistics instead of applying the t-formula mechanically.
 
-## 22. Standard error khác standard deviation
+## 22. Standard Error vs. Standard Deviation
 
-Standard deviation (SD) mô tả độ phân tán của các quan sát. Standard error (SE) mô tả độ bất định của một ước lượng như mean:
+Standard deviation (SD) describes the spread of individual observations. Standard error (SE) describes the uncertainty of an estimate such as the mean:
 
 \[
 SE_{\bar{x}}=\frac{s}{\sqrt{n}}
 \]
 
-Khi tăng số mẫu độc lập, SE thường giảm theo căn bậc hai của \(n\), dù SD của hệ thống không đổi. Đo nhiều lần giúp ước lượng mean chính xác hơn, nhưng không làm hệ thống tự nhiên ổn định hơn.
+As independent sample count grows, SE shrinks roughly with the square root of \(n\), even though system SD stays constant. Taking more measurements estimates the mean more precisely, yet does not make the underlying system more consistent.
 
-Nếu các mẫu có tương quan mạnh, công thức \(s/\sqrt{n}\) có thể đánh giá thấp SE vì số mẫu hiệu dụng nhỏ hơn số quan sát ghi nhận.
+If samples are strongly correlated, \(s/\sqrt{n}\) can underestimate SE because the effective sample size is smaller than the recorded observation count.
 
-## 23. So sánh A và B bằng khoảng tin cậy
+## 23. Comparing A and B Using Confidence Intervals
 
-Không nên chỉ nhìn hai CI riêng biệt rồi kết luận có khác biệt hay không. Câu hỏi cần kiểm tra là **chênh lệch hoặc tỷ số giữa B và A**.
+Do not merely eyeball two separate CIs to decide whether a difference exists. The quantity to test is the **difference or ratio between B and A**.
 
-Với phép đo ghép cặp, tính chênh lệch \(d_i=B_i-A_i\) cho từng cặp rồi lập CI cho mean difference. Nếu CI của chênh lệch nằm hoàn toàn dưới 0, dữ liệu hỗ trợ rằng B có thời gian thấp hơn A trong điều kiện và mô hình đã đo.
+With paired measurements, compute \(d_i=B_i-A_i\) per pair and build a CI for the mean difference. If the difference CI lies completely below 0, the data supports B taking less time than A under the measured conditions and model.
 
-Nếu quan tâm cải thiện theo tỷ lệ, có thể phân tích log-ratio:
+When interested in proportional improvements, analyze log-ratios:
 
 \[
 z_i=\ln\left(\frac{T_{B,i}}{T_{A,i}}\right)
 \]
 
-Sau đó tính mean và CI trên \(z_i\), rồi chuyển ngược bằng hàm mũ để diễn giải tỷ số hình học. Cách này phù hợp khi sai khác mang tính nhân (ví dụ nhanh hơn 5% hoặc chậm hơn 5%) và các giả định của mô hình log hợp lý.
+Compute the mean and CI on \(z_i\), then exponentiate back to interpret the geometric ratio. This suits multiplicative differences (e.g., 5% faster or 5% slower) when log-model assumptions are reasonable.
 
-## 24. Statistical significance và practical significance
+## 24. Statistical Significance vs. Practical Significance
 
-Một khác biệt có thể có ý nghĩa thống kê nhưng không đáng kể về vận hành. Ví dụ B nhanh hơn A 0,2% với CI rất hẹp nhờ hàng triệu phép đo; nếu độ nhiễu vận hành thường là 5%, cải thiện đó có thể không đáng chi phí triển khai.
+A difference can be statistically significant yet operationally trivial. For example, B runs 0.2% faster than A with a tiny CI thanks to millions of runs; if normal operational noise is 5%, that gain may not justify deployment cost.
 
-Ngược lại, một cải thiện 20% có thể rất đáng quan tâm nhưng mẫu quá ít khiến CI rộng và chưa đủ bằng chứng.
+Conversely, a 20% gain may matter enormously yet appear inconclusive if too few runs produced a wide CI.
 
-Trước khi đo, nên đặt **ngưỡng cải thiện tối thiểu có ý nghĩa** (minimum practically important difference), ví dụ giảm p95 ít nhất 10% mà không làm error rate tăng. Sau đó đánh giá cả:
+Before measuring, set a **minimum practically important difference**, such as cutting p95 by at least 10% without raising error rate. Then assess:
 
-- Hướng và độ lớn của hiệu ứng.
-- Khoảng tin cậy.
-- Độ ổn định qua workload và lần chạy.
-- Tác động lên latency tail, throughput, CPU, RAM và lỗi.
-- Chi phí, độ phức tạp và rủi ro triển khai.
+- Direction and magnitude of the effect.
+- Confidence intervals.
+- Consistency across workloads and runs.
+- Impact on tail latency, throughput, CPU, RAM, and errors.
+- Cost, complexity, and deployment risk.
 
-Không dùng p-value đơn lẻ làm thước đo chất lượng cải thiện.
+Never treat a standalone p-value as a measure of improvement quality.
 
-## 25. Cỡ mẫu và số lần lặp
+## 25. Sample Size and Repetition Count
 
-Không có một con số lần chạy đúng cho mọi benchmark. Số mẫu cần phụ thuộc:
+No single run count fits every benchmark. Required sample size depends on:
 
-- Mức biến thiên của phép đo.
-- Kích thước cải thiện cần phát hiện.
-- Mức tin cậy và power mong muốn.
-- Tính độc lập của mẫu.
-- Chi phí một lần chạy.
-- Độ ổn định của percentile cần ước lượng.
+- Measurement variability.
+- Effect size you need to detect.
+- Desired confidence and statistical power.
+- Sample independence.
+- Cost per run.
+- Stability of the target percentile.
 
-Nếu đo mean với độ lệch chuẩn \(s\), sai số chuẩn giảm gần theo \(1/\sqrt{n}\). Muốn giảm SE một nửa, cần khoảng bốn lần số mẫu độc lập. Nhưng tăng số lần lặp không khắc phục bias do A luôn được đo lúc máy lạnh còn B luôn được đo lúc máy nóng.
+When estimating a mean with standard deviation \(s\), standard error falls roughly as \(1/\sqrt{n}\). Halving SE requires roughly four times as many independent samples. Yet adding repetitions never fixes bias caused by always running A cold and B warm.
 
-Với latency p99, cỡ mẫu phải đủ lớn để có nhiều quan sát ở phần 1% đuôi. Chọn số mẫu theo câu hỏi và độ chính xác cần thiết, không dừng ngay khi có một con số đẹp.
+For p99 latency, sample count must be large enough to capture plenty of observations in the slowest 1% tail. Choose sample counts based on the question and required precision, not by stopping as soon as one number looks favorable.
 
-## 26. Tránh đo nhiều lần nhưng không độc lập
+## 26. Avoid Many Runs That Are Not Independent
 
-Các lần lặp có thể phụ thuộc nhau:
+Repetitions can depend on each other:
 
-- Cache và page cache giữ trạng thái từ lần trước.
-- CPU nhiệt lên dần qua các vòng.
-- JIT thay đổi code sau mỗi lần chạy.
-- Database cache tích lũy dữ liệu.
-- Một tiến trình nền tạo chu kỳ tải.
+- Caches and page cache retain state from earlier runs.
+- CPU temperatures climb across iterations.
+- JIT optimizes code after initial iterations.
+- Database caches accumulate warm pages.
+- Background jobs introduce periodic load cycles.
 
-Nếu coi mọi vòng lặp bên trong một process là mẫu độc lập, độ bất định có thể bị đánh giá thấp. Có thể chia thành nhiều batch/process độc lập, xen kẽ thứ tự A/B và ghi metadata cho từng batch.
+Treating every loop iteration inside one process as an independent sample understates uncertainty. Split runs into independent batches/processes, interleave A/B ordering, and record metadata per batch.
 
-Đơn vị lấy mẫu phải phù hợp với câu hỏi. Nếu người dùng triển khai một binary mới, đơn vị độc lập có thể là lần chạy process hoặc lần deploy, không nhất thiết là từng request trong cùng một process.
+The sampling unit must match the question. If deploying a new binary, the independent unit may be a process run or deployment, not individual requests inside the same process.
 
-## 27. Coordinated omission trong đo latency
+## 27. Coordinated Omission in Latency Measurement
 
-Một load generator kiểu closed-loop gửi request mới chỉ sau khi request trước hoàn tất. Khi server bị chậm, generator cũng gửi ít request hơn đúng vào khoảng server đang chậm. Các request lẽ ra phải được gửi trong thời gian đó không được tạo ra, khiến histogram latency có thể đánh giá thấp tail.
+A closed-loop load generator sends a new request only after the prior request finishes. When the server stalls, the generator slows its sending rate right when the server is slowest. Requests that should have arrived during that stall are never issued, causing latency histograms to underestimate the tail.
 
-Hiện tượng này thường được gọi là **coordinated omission**. Nó đặc biệt quan trọng khi đo hệ thống phục vụ request theo thời gian thực.
+This effect is **coordinated omission**. It is especially critical when measuring systems serving real-time traffic.
 
-Để tránh:
+To prevent it:
 
-- Chọn mô hình tải phù hợp: open-loop hoặc arrival rate được kiểm soát khi cần mô phỏng request đến độc lập.
-- Ghi nhận thời điểm request dự kiến được gửi, không chỉ thời điểm generator thực sự gửi.
-- Dùng công cụ/histogram có hỗ trợ hiệu chỉnh coordinated omission khi thích hợp.
-- Báo cáo offered load, achieved throughput, dropped requests và queueing.
+- Pick an appropriate load model: open-loop or rate-controlled arrivals when modeling independent traffic.
+- Record intended scheduled send times, not just actual send times.
+- Use tools/histograms supporting coordinated-omission correction when appropriate.
+- Report offered load, achieved throughput, dropped requests, and queueing.
 
-Không phải lúc nào open-loop cũng đúng; nó có thể tạo queue vô hạn nếu offered load vượt khả năng hệ thống. Cần đặt giới hạn và đo cả request bị từ chối hoặc bỏ.
+Open-loop is not always right; it can create unbounded queues if offered load exceeds capacity. Cap load safely and track rejected or dropped requests.
 
-## 28. Độ chính xác của clock và cách đo thời gian
+## 28. Clock Accuracy and Timing
 
-Đo duration cần clock đơn điệu (monotonic), không dùng wall clock có thể nhảy do đồng bộ giờ. Trong Python, hàm perf_counter_ns() phù hợp để đo khoảng thời gian ngắn ở mức ứng dụng.
+Measuring durations requires a monotonic clock, never a calendar wall clock that can jump due to time sync. In Python, `perf_counter_ns()` suits measuring short application-level intervals.
 
-Nguyên tắc:
+Principles:
 
-- Đo đúng ranh giới thao tác cần quan tâm.
-- Dùng cùng clock cho thời điểm bắt đầu và kết thúc.
-- Tránh định dạng hoặc ghi log nặng bên trong vùng đo.
-- Dùng độ phân giải phù hợp; nanosecond API không đồng nghĩa độ chính xác tuyệt đối nanosecond.
-- Ghi lại overhead của harness nếu nó đáng kể so với thao tác.
+- Measure exact boundaries of the target operation.
+- Use the same clock for start and end timestamps.
+- Avoid heavy formatting or logging inside the timed region.
+- Choose suitable resolution; a nanosecond API does not guarantee nanosecond hardware precision.
+- Record harness overhead if significant compared to the operation.
 
-Với thao tác chỉ mất vài chục nanosecond, chi phí gọi clock và vòng lặp đo có thể cùng bậc với công việc. Khi đó cần đo batch đủ lớn, trừ overhead có căn cứ hoặc dùng hardware counter phù hợp.
+For operations lasting tens of nanoseconds, clock-read and loop overhead can rival the work itself. Time large batches, subtract calibrated overhead carefully, or use hardware performance counters.
 
-## 29. Instrumentation overhead và observer effect
+## 29. Instrumentation Overhead and the Observer Effect
 
-Việc đo có thể làm thay đổi hệ thống:
+Measurement alters the system:
 
-- Logging mỗi request tạo thêm I/O và lock contention.
-- Tracing/metrics có thể thêm allocation và CPU work.
-- Debug build làm thay đổi code generation.
-- Profiler sampling có thể tạo overhead.
-- Packet capture làm tăng CPU và memory bandwidth.
+- Per-request logging adds I/O and lock contention.
+- Tracing/metrics add allocations and CPU work.
+- Debug builds alter code generation.
+- Sampling profilers add overhead.
+- Packet captures raise CPU and memory bandwidth usage.
 
-Đây là observer effect: công cụ quan sát tác động lên đối tượng được quan sát. Hãy dùng instrumentation tối thiểu cho benchmark chính; sau đó chạy profiling riêng để tìm nguyên nhân. Không so sánh một phiên bản chạy có profiler với phiên bản khác không có profiler.
+This is the observer effect: observation tools perturb the observed system. Use minimal instrumentation for main benchmarks, then run separate profiling to diagnose causes. Never compare one build running a profiler against another build without one.
 
-## 30. CPU, cache và trạng thái hệ thống
+## 30. CPU, Cache, and System State
 
-Đối với benchmark CPU:
+For CPU benchmarks:
 
-- Ghi CPU model, số core/logical CPU và microcode nếu có.
-- Ghi governor, turbo/frequency behavior và nhiệt độ khi liên quan.
-- Giữ affinity nhất quán nếu mục tiêu là so sánh cùng core.
-- Ghi NUMA policy và memory placement với workload nhạy NUMA.
-- Chạy đủ warm-up nếu đo steady-state.
-- Theo dõi context switch, migrations, page fault và cache miss khi cần giải thích kết quả.
+- Record CPU model, core/logical CPU count, and microcode if relevant.
+- Record governor, turbo/frequency behavior, and temperatures where relevant.
+- Keep CPU affinity consistent when comparing on identical cores.
+- Record NUMA policy and memory placement for NUMA-sensitive workloads.
+- Run adequate warm-up for steady state.
+- Monitor context switches, migrations, page faults, and cache misses to explain results.
 
-Không nhất thiết phải khóa tần số CPU trong mọi phép đo. Nếu mục tiêu là hiệu năng người dùng thực tế, DVFS/turbo là một phần của hệ thống. Nếu mục tiêu là cô lập một thay đổi vi kiến trúc, có thể cần kiểm soát tần số và nhiệt chặt hơn. Điều quan trọng là nêu rõ điều kiện.
+Locking CPU frequencies is not mandatory for every measurement. If targeting real user performance, DVFS/turbo is part of the system. If isolating a microarchitectural change, tighter frequency and thermal control may be needed. What matters is stating the conditions clearly.
 
-## 31. I/O, filesystem và network noise
+## 31. I/O, Filesystem, and Network Noise
 
-Benchmark I/O có thể bị chi phối bởi cache:
+I/O benchmarks can be dominated by caches:
 
-- Đọc lần đầu có thể phải lấy dữ liệu từ thiết bị.
-- Lần sau dữ liệu có thể nằm trong page cache.
-- Write có thể chỉ ghi vào cache rồi flush sau đó.
-- Filesystem journal, TRIM, background compaction và queue thiết bị làm latency thay đổi.
+- First reads may fetch from the physical device.
+- Subsequent reads may hit page cache.
+- Writes may buffer in cache and flush later.
+- Filesystem journals, TRIM, background compaction, and device queues shift latency.
 
-Benchmark network chịu ảnh hưởng của:
+Network benchmarks are affected by:
 
-- RTT, packet loss, retransmission và queueing.
-- Route, Wi-Fi, congestion và tải của peer.
-- TLS handshake, connection reuse và DNS.
-- Socket buffer và scheduling ở hai endpoint.
+- RTT, packet loss, retransmissions, and queueing.
+- Routes, Wi-Fi, congestion, and peer load.
+- TLS handshakes, connection reuse, and DNS.
+- Socket buffers and scheduling on both endpoints.
 
-Hãy quyết định đo cold I/O, warm-cache I/O, durable write hay buffered write. Với network, tách thời gian DNS/connect/TLS khỏi thời gian request nếu câu hỏi chỉ nhắm tới xử lý ứng dụng.
+Decide whether you are measuring cold I/O, warm-cache I/O, durable writes, or buffered writes. For networking, separate DNS/connect/TLS time from request time if your question targets application processing only.
 
-## 32. So sánh phiên bản phần mềm công bằng
+## 32. Fair Software Version Comparisons
 
-Khi so sánh hai phiên bản:
+When comparing two versions:
 
-1. Dùng cùng compiler/runtime và dependency nếu không phải yếu tố thử nghiệm.
-2. Ghi commit/build ID và flags.
-3. Dùng cùng dữ liệu và cấu hình.
-4. Warm-up tương đương.
-5. Xen kẽ hoặc ngẫu nhiên hóa thứ tự A/B.
-6. Đo nhiều batch độc lập.
-7. Lưu raw samples và metadata.
-8. So sánh cả metric chính lẫn guardrail.
-9. Chạy lại trong workload đại diện khác nếu kết luận cần khái quát rộng.
+1. Use the same compiler/runtime and dependencies unless those are the test variable.
+2. Record commit/build IDs and build flags.
+3. Use identical datasets and configurations.
+4. Apply equivalent warm-up.
+5. Interleave or randomize A/B ordering.
+6. Measure across multiple independent batches.
+7. Save raw samples and metadata.
+8. Compare both primary metrics and guardrails.
+9. Re-test on other representative workloads before generalizing broadly.
 
-Nếu B được build bằng compiler mới hơn còn A dùng compiler cũ, kết quả đo là tác động tổng hợp của code và toolchain. Không được quy toàn bộ khác biệt cho một thay đổi trong source code.
+If B was built with a newer compiler while A used an older compiler, measured differences combine code and toolchain effects. Never credit the entire difference solely to source changes.
 
-## 33. Công cụ benchmark trên Linux
+## 33. Benchmarking Tools on Linux
 
-Một số công cụ hữu ích:
+Useful tools include:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| hyperfine | Chạy lặp command, warm-up và tóm tắt thời gian |
-| /usr/bin/time | Đo elapsed time, user CPU và system CPU của command |
-| perf stat | Đo cycles, instructions, cache events và một số counter khác |
-| taskset | Giới hạn CPU affinity |
-| numactl | Điều khiển CPU/memory NUMA policy |
-| vmstat, iostat | Quan sát tải hệ thống và I/O |
-| ss, sar | Quan sát socket/network và thống kê hệ thống |
+| `hyperfine` | Repeated command execution, warm-up, and timing summaries |
+| `/usr/bin/time` | Measures elapsed time, user CPU, and system CPU of a command |
+| `perf stat` | Collects cycles, instructions, cache events, and other counters |
+| `taskset` | Pins CPU affinity |
+| `numactl` | Controls CPU/memory NUMA policy |
+| `vmstat`, `iostat` | Observes system load and I/O |
+| `ss`, `sar` | Observes sockets/networking and system stats |
 
-Ví dụ chạy command lặp bằng hyperfine:
+Example running repeated commands with `hyperfine`:
 
 ~~~bash
 hyperfine --warmup 5 --runs 30 './program --input data.bin'
 ~~~
 
-So sánh hai phiên bản:
+Comparing two versions:
 
 ~~~bash
 hyperfine --warmup 5 --runs 30 \
@@ -571,17 +571,17 @@ hyperfine --warmup 5 --runs 30 \
   './version-b --input data.bin'
 ~~~
 
-hyperfine đo thời gian chạy command ở mức process, bao gồm chi phí khởi động process. Nếu cần đo một hàm trong process đã khởi động hoặc latency từng request, cần benchmark harness phù hợp hơn.
+`hyperfine` times process-level command execution, including process startup overhead. If measuring an in-process function or per-request latency, use an appropriate benchmark harness.
 
-## 34. Dùng perf stat để tìm thay đổi về CPU
+## 34. Using `perf stat` to Spot CPU Changes
 
-perf stat có thể chạy workload nhiều lần và thu thập counter:
+`perf stat` can run a workload multiple times and collect counters:
 
 ~~~bash
 perf stat -r 10 -e cycles,instructions,branches,branch-misses,cache-misses ./program
 ~~~
 
-Một số tỷ lệ có thể tính:
+Derived ratios include:
 
 \[
 CPI=\frac{cycles}{instructions}
@@ -591,11 +591,11 @@ CPI=\frac{cycles}{instructions}
 IPC=\frac{instructions}{cycles}
 \]
 
-Counter tổng quát có thể được ánh xạ khác nhau theo CPU và kernel; một số event không hỗ trợ hoặc bị multiplex. Đọc cảnh báo và tỷ lệ thời gian counter thực sự được enable. perf stat giúp giải thích CPU behavior nhưng không thay thế wall-clock latency hoặc throughput.
+Generic counters may map differently across CPUs and kernels; some events are unsupported or multiplexed. Read warnings and the percentage of time counters were actually enabled. `perf stat` explains CPU behavior but does not replace wall-clock latency or throughput.
 
-## 35. Ví dụ Python đo lặp và ghép cặp
+## 35. Python Example: Repeated and Paired Measurement
 
-Ví dụ dưới đây đo thời gian của hai command A/B theo cặp, warm-up trước, ngẫu nhiên hóa thứ tự và giữ raw samples. Nó dùng time.perf_counter_ns() để đo elapsed time của mỗi process:
+The example below times two commands A and B in pairs, warms up first, randomizes order, and preserves raw samples. It uses `time.perf_counter_ns()` to measure each process's elapsed time:
 
 ~~~python
 import csv
@@ -615,7 +615,7 @@ def run_once(command):
     end = time.perf_counter_ns()
     return (end - start) / 1_000_000  # milliseconds
 
-# Warm-up tương đương; ngẫu nhiên hóa thứ tự để tránh ưu tiên cố định.
+# Equivalent warm-up; randomize order to avoid fixed bias.
 rng = random.Random(2026)
 warmup_order = ["A", "B"]
 rng.shuffle(warmup_order)
@@ -660,117 +660,117 @@ for name in ("A", "B"):
 print("median paired B/A ratio=", statistics.median(paired_ratios))
 ~~~
 
-Đây là ví dụ học tập, không phải harness thống kê hoàn chỉnh. Nó đo cả process startup và output của command; nếu command tạo output lớn, phần I/O đó cũng nằm trong thời gian. File benchmark_samples.csv lưu từng cặp, thứ tự chạy và tỷ số B/A để có thể phân tích lại. Các cặp chạy liên tiếp có thể vẫn tương quan; 30 cặp không bảo đảm đủ để ước lượng p99 hoặc phát hiện cải thiện nhỏ. Cần kiểm tra phân phối, tăng số batch nếu cần và xác nhận bằng workload đại diện.
+This is an educational example, not a complete statistical harness. It includes process startup and command output; if the command prints large outputs, that I/O is included in the duration. `benchmark_samples.csv` records each pair, execution order, and B/A ratio for further analysis. Back-to-back pairs may still correlate; 30 pairs do not guarantee sufficient sample size for p99 or detecting tiny improvements. Check distributions, add batches if needed, and verify with representative workloads.
 
-## 36. Cách đọc một báo cáo benchmark
+## 36. How to Read a Benchmark Report
 
-Một báo cáo có thể trình bày:
+A report might present:
 
-| Metric | Phiên bản A | Phiên bản B | Thay đổi |
+| Metric | Version A | Version B | Change |
 |---|---:|---:|---:|
-| Median latency | 20 ms | 18 ms | giảm 10% |
-| p95 latency | 45 ms | 39 ms | giảm 13,3% |
-| p99 latency | 90 ms | 110 ms | tăng 22,2% |
-| Throughput | 4.000 req/s | 4.300 req/s | tăng 7,5% |
-| Error rate | 0,01% | 0,20% | tăng |
+| Median latency | 20 ms | 18 ms | down 10% |
+| p95 latency | 45 ms | 39 ms | down 13.3% |
+| p99 latency | 90 ms | 110 ms | up 22.2% |
+| Throughput | 4,000 req/s | 4,300 req/s | up 7.5% |
+| Error rate | 0.01% | 0.20% | up |
 
-Trong ví dụ, B có median và throughput tốt hơn nhưng p99 và error rate xấu hơn. Nếu yêu cầu dịch vụ đặt p99 hoặc error rate làm SLO, không thể tuyên bố B cải thiện tổng thể chỉ dựa trên median.
+In this example, B improves median latency and throughput, yet degrades p99 and error rate. If service objectives constrain p99 or error rate via SLOs, you cannot declare B an overall win based solely on median latency.
 
-Phần kết luận nên nêu:
+Conclusions should state:
 
-- Metric chính và guardrail.
-- Kích thước, nguồn và số mẫu.
-- Thống kê trung tâm và độ phân tán.
-- Hiệu ứng A/B cùng khoảng bất định nếu có.
-- Điều kiện benchmark và giới hạn khái quát.
+- Primary metrics and guardrails.
+- Sample size, source, and observation count.
+- Central tendency and dispersion statistics.
+- A/B effect sizes with uncertainty intervals if applicable.
+- Benchmark conditions and generalization limits.
 
-## 37. Reproducibility — để người khác tái tạo phép đo
+## 37. Reproducibility — Enabling Others to Reproduce Measurements
 
-Một phép đo có thể tái tạo cần lưu:
+A reproducible measurement records:
 
-- Source revision, binary hash hoặc build ID.
-- Compiler, runtime, dependency và flags.
-- CPU, RAM, storage, network và hệ điều hành/kernel.
-- Workload, input hash, kích thước và cách sinh dữ liệu.
-- Warm-up, số lần chạy, thứ tự chạy và thời gian nghỉ.
-- CPU affinity, NUMA policy, governor và trạng thái tải nếu liên quan.
-- Raw samples, timestamp, log và phiên bản công cụ đo.
-- Quy tắc loại mẫu và phương pháp thống kê.
+- Source revision, binary hash, or build ID.
+- Compiler, runtime, dependencies, and flags.
+- CPU, RAM, storage, network, and OS/kernel.
+- Workload, input hash, size, and data generation method.
+- Warm-up, repetition count, execution order, and cooldown intervals.
+- CPU affinity, NUMA policy, governor, and load state where relevant.
+- Raw samples, timestamps, logs, and measurement tool versions.
+- Sample exclusion rules and statistical methods.
 
-Chỉ lưu bảng mean cuối cùng sẽ khiến người khác không thể kiểm tra outlier, phân phối hoặc tính toán lại CI. Giữ raw data ở định dạng có cấu trúc và ghi rõ đơn vị.
+Saving only a final table of means prevents others from inspecting outliers, distributions, or recomputing CIs. Store raw data in structured formats with explicit units.
 
-## 38. Quy trình benchmark có căn cứ
+## 38. Evidence-Based Benchmarking Workflow
 
 ~~~mermaid
 flowchart TD
-    Q["Định nghĩa câu hỏi và metric"] --> W["Chọn workload đại diện"]
-    W --> E["Cố định môi trường và điều kiện"]
-    E --> H["Warm-up hoặc chuẩn bị cold-start"]
-    H --> R["Chạy lặp, randomize và lưu raw samples"]
-    R --> D["Kiểm tra phân phối và nguồn nhiễu"]
-    D --> S["Tính mean/median/SD/percentile/CI"]
-    S --> C["So sánh hiệu ứng và ý nghĩa thực tế"]
-    C --> P["Lưu cấu hình và báo cáo để tái tạo"]
+    Q["Define question and metrics"] --> W["Select representative workload"]
+    W --> E["Fix environment and conditions"]
+    E --> H["Warm-up or prepare cold-start"]
+    H --> R["Repeat runs, randomize, save raw samples"]
+    R --> D["Inspect distribution and noise sources"]
+    D --> S["Compute mean/median/SD/percentiles/CI"]
+    S --> C["Evaluate effect size and practical significance"]
+    C --> P["Save config and report for reproducibility"]
 ~~~
 
-Các bước cụ thể:
+Concrete steps:
 
-1. Xác định câu hỏi, workload, metric và ngưỡng cải thiện có ý nghĩa.
-2. Chọn môi trường đại diện và ghi cấu hình.
-3. Quyết định cold-start hay steady-state.
-4. Thiết kế warm-up, số lần chạy, batch và thứ tự A/B.
-5. Thu raw samples cùng metadata.
-6. Kiểm tra lỗi, outlier, phân phối và tính phụ thuộc giữa mẫu.
-7. Chọn thống kê phù hợp: mean/CI, median/IQR, percentile hoặc paired difference.
-8. Đánh giá effect size, độ bất định và guardrail.
-9. Lặp lại ở workload hoặc môi trường quan trọng khác.
-10. Lưu script, dữ liệu và báo cáo.
+1. Define question, workload, metrics, and minimum meaningful improvement.
+2. Select a representative environment and record configs.
+3. Decide between cold-start and steady-state.
+4. Design warm-up, run counts, batches, and A/B ordering.
+5. Collect raw samples with metadata.
+6. Check errors, outliers, distributions, and sample independence.
+7. Choose matching statistics: mean/CI, median/IQR, percentiles, or paired differences.
+8. Evaluate effect size, uncertainty, and guardrails.
+9. Repeat across other critical workloads or environments.
+10. Archive scripts, data, and reports.
 
-## 39. Những nhầm lẫn thường gặp
+## 39. Common Misconceptions
 
-1. **Chọn lần chạy nhanh nhất:** minimum thường phản ánh điều kiện thuận lợi, không phải hiệu năng điển hình.
-2. **Chỉ báo cáo mean:** mean có thể che phân phối lệch và tail latency.
-3. **Median đủ mô tả mọi thứ:** median không cho biết độ phân tán hay p99.
-4. **Nhiều vòng lặp đồng nghĩa nhiều mẫu độc lập:** cache, nhiệt và JIT tạo tương quan.
-5. **Warm-up luôn phải bỏ:** cold-start có thể là metric cần đo.
-6. **A luôn chạy trước B không ảnh hưởng:** drift theo thời gian có thể tạo bias.
-7. **CI 95% nghĩa 95% request nằm trong khoảng:** CI cho tham số ước lượng, không phải percentile request.
-8. **SD giảm khi tăng số mẫu:** SD mô tả biến động; SE của mean mới giảm theo căn bậc hai số mẫu dưới giả định phù hợp.
-9. **Outlier luôn là dữ liệu xấu:** outlier có thể phản ánh sự kiện production quan trọng.
-10. **P-value nhỏ nghĩa cải thiện đáng kể:** cần xét effect size và ý nghĩa thực tế.
-11. **Throughput cao luôn tốt hơn:** latency tail và error rate có thể xấu đi.
-12. **Benchmark command đo riêng phần xử lý:** thời gian có thể gồm startup, I/O và setup.
-13. **Profiler không ảnh hưởng kết quả:** instrumentation có thể làm thay đổi workload.
-14. **Một máy nhàn rỗi đại diện production:** môi trường thật có contention và biến động.
-15. **Một workload đủ đại diện:** cần chọn nhiều workload nếu ứng dụng có nhiều đường đi và kiểu tải.
+1. **Picking the fastest run:** minimums reflect favorable conditions, not typical performance.
+2. **Reporting only the mean:** the mean hides skewed distributions and tail latency.
+3. **Assuming median tells the whole story:** median reveals neither spread nor p99.
+4. **Assuming many loop iterations equal independent samples:** caches, heat, and JIT create correlation.
+5. **Always discarding warm-up:** cold-start itself may be the metric of interest.
+6. **Assuming always running A before B has no impact:** time drift can introduce bias.
+7. **Thinking a 95% CI contains 95% of requests:** a CI bounds an estimated parameter, not request percentiles.
+8. **Thinking SD drops with sample size:** SD describes variance; SE of the mean drops with the square root of sample size under proper assumptions.
+9. **Treating every outlier as bad data:** outliers can capture vital production events.
+10. **Thinking a tiny p-value means a major improvement:** consider effect size and practical significance.
+11. **Assuming higher throughput is always better:** tail latency and error rates may worsen.
+12. **Assuming command benchmarks measure only core logic:** timings can include startup, I/O, and setup.
+13. **Thinking profilers never affect results:** instrumentation perturbs workloads.
+14. **Assuming an idle host represents production:** live systems face contention and variance.
+15. **Assuming one workload covers everything:** test multiple workloads if the application has varied paths and traffic patterns.
 
-## 40. Bài tập tự kiểm tra
+## 40. Self-Check Exercises
 
-**Bài 1.** Năm lần đo có thời gian 10, 11, 10, 12 và 27 ms. Tính mean và median. Vì sao hai giá trị khác nhau?
+**Exercise 1.** Five runs measure 10, 11, 10, 12, and 27 ms. Compute the mean and median. Why do they differ?
 
-**Bài 2.** Một benchmark có mean 100 ms và SD 5 ms. Tính CV.
+**Exercise 2.** A benchmark has mean 100 ms and SD 5 ms. Compute CV.
 
-**Bài 3.** Một phép đo có p50 = 20 ms và p99 = 200 ms. Điều đó cho biết gì về đuôi phân phối?
+**Exercise 3.** A measurement shows p50 = 20 ms and p99 = 200 ms. What does this reveal about the distribution tail?
 
-**Bài 4.** Vì sao chạy A 30 lần rồi chạy B 30 lần có thể kém công bằng hơn ghép cặp với thứ tự ngẫu nhiên?
+**Exercise 4.** Why can running A 30 times followed by B 30 times be less fair than paired runs in random order?
 
-**Bài 5.** Phiên bản B tăng throughput 15% nhưng p99 latency tăng 40% và error rate tăng từ 0,01% lên 0,5%. Có thể kết luận B tốt hơn không? Nêu metric cần xem theo SLO.
+**Exercise 5.** Version B boosts throughput 15%, yet p99 latency jumps 40% and error rate rises from 0.01% to 0.5%. Can we conclude B is better? List metrics to inspect under SLOs.
 
-**Bài 6.** Một load generator chỉ gửi request mới sau khi request cũ hoàn tất. Vì sao cách đo này có thể đánh giá thấp tail latency khi server bị pause?
+**Exercise 6.** A load generator sends a new request only after the old request finishes. Why can this underestimate tail latency when the server pauses?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Mean = 14 ms; median = 11 ms. Giá trị 27 ms kéo mean lên nhưng ít ảnh hưởng median.
+1. Mean = 14 ms; median = 11 ms. The 27 ms value pulls the mean upward while barely affecting the median.
 2. \(CV=(5/100)\times100\%=5\%\).
-3. Khoảng 1% request chậm hơn ngưỡng p99 theo quy ước percentile; đuôi phân phối rộng hơn nhiều so với phần giữa.
-4. A và B có thể được đo ở hai trạng thái nhiệt, cache hoặc tải nền khác nhau. Ghép cặp và randomize phân tán drift theo thời gian.
-5. Chưa thể kết luận B tốt hơn nếu SLO giới hạn p99/error rate. Cần đánh giá cả throughput, tail latency, error rate và mục tiêu dịch vụ.
-6. Khi server pause, generator cũng chờ nên không phát các request lẽ ra đến trong khoảng pause; mẫu latency thiếu các request bị trì hoãn, tạo coordinated omission.
+3. Roughly 1% of requests are slower than the p99 threshold per the percentile rule; the distribution tail is much wider than the center.
+4. A and B may run under different thermal, cache, or background load states. Pairing and randomizing spreads time-based drift.
+5. You cannot conclude B is better if SLOs constrain p99 or error rate. Evaluate throughput, tail latency, error rate, and service targets together.
+6. When the server pauses, the generator waits too and skips requests that would have arrived during the pause; latency samples omit delayed arrivals, causing coordinated omission.
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-Phép đo hiệu năng cần bắt đầu bằng câu hỏi, workload, metric và điều kiện so sánh rõ ràng. Chạy lặp, warm-up phù hợp, kiểm soát biến và ngẫu nhiên hóa thứ tự giúp giảm bias. Hãy lưu raw samples và metadata, vì một con số mean hoặc minimum không thể mô tả toàn bộ phân phối.
+Performance measurement must begin with a clear question, workload, metrics, and fair comparison conditions. Repetitions, proper warm-up, variable control, and randomized ordering reduce bias. Save raw samples and metadata, because a single mean or minimum cannot describe an entire distribution.
 
-Mean và SD hữu ích khi giả định thống kê phù hợp; median và IQR bền vững hơn với outlier; p95/p99 mô tả tail latency; confidence interval thể hiện độ bất định của ước lượng. Paired measurement giúp so sánh trong điều kiện gần nhau. Statistical significance cần được xem cùng effect size, practical significance, latency tail, throughput và error rate.
+Mean and SD help when statistical assumptions hold; median and IQR resist outliers better; p95/p99 describe tail latency; confidence intervals convey estimate uncertainty. Paired measurements compare closely matched conditions. Statistical significance must be weighed alongside effect size, practical significance, tail latency, throughput, and error rates.
 
-**Một kết luận hiệu năng đáng tin cậy phải nêu rõ đã đo điều gì, đo trong điều kiện nào, kết quả biến thiên ra sao và mức cải thiện có ý nghĩa gì đối với workload thực tế.**
+**A trustworthy performance conclusion explicitly states what was measured, under what conditions, how results varied, and what the improvement means for real workloads.**

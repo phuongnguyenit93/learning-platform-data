@@ -1,22 +1,22 @@
-# Decoder chờ mãi do sai trường độ dài hoặc readerIndex
+# Decoder Waiting Forever Due to Wrong Length Field or readerIndex
 
-Khi một decoder của Netty không phát ra message dù dữ liệu đã đến, nguyên nhân thường nằm ở cách xác định ranh giới frame. Decoder có thể đang chờ thêm byte vì trường độ dài được đọc sai, hoặc vì `readerIndex` đã bị dịch chuyển trước khi frame hoàn chỉnh. Hai lỗi này tạo ra biểu hiện gần giống nhau: handler phía sau không nhận được message, trong khi dữ liệu vẫn tiếp tục đi vào kết nối.
+When a Netty decoder fails to emit a message even though data has arrived, the cause usually lies in how frame boundaries are determined. The decoder may be waiting for more bytes because the length field was misread, or because `readerIndex` was advanced before the frame was complete. These two bugs produce very similar symptoms: downstream handlers receive no messages while data keeps arriving over the connection.
 
-Bài này tập trung vào decoder dựa trên `ByteToMessageDecoder`, đặc biệt là `LengthFieldBasedFrameDecoder`. Mục tiêu là tính đúng kích thước frame, giữ nguyên vị trí đọc khi dữ liệu chưa đủ, và kiểm chứng hành vi với dữ liệu bị chia thành nhiều lần đọc.
+This article focuses on decoders based on `ByteToMessageDecoder`, especially `LengthFieldBasedFrameDecoder`. The goal is to compute frame sizes accurately, keep the read position unchanged when data is insufficient, and verify behavior when data is split across multiple reads.
 
-## Vì sao decoder có thể chờ mãi?
+## Why Can a Decoder Wait Forever?
 
-TCP cung cấp một luồng byte liên tục. Một lần đọc có thể chứa nửa header, một frame, nhiều frame nối tiếp hoặc phần cuối của frame trước cùng phần đầu frame sau. Netty không đảm bảo ranh giới lần đọc trùng với ranh giới message của ứng dụng.
+TCP provides a continuous stream of bytes. A single read may contain half a header, one frame, multiple consecutive frames, or the end of a previous frame followed by the start of the next frame. Netty does not guarantee that read boundaries align with application message boundaries.
 
-`ByteToMessageDecoder` giữ lại dữ liệu chưa xử lý trong cumulation buffer và gọi `decode` khi có dữ liệu mới. Nếu decoder nhận ra frame chưa đủ, nó phải trả về để chờ lần đọc tiếp theo. Đây là hành vi bình thường. Sự cố xuất hiện khi phép tính kích thước khiến decoder tin rằng frame cần nhiều byte hơn thực tế, hoặc khi decoder làm mất vị trí bắt đầu của frame trong lúc kiểm tra dữ liệu chưa đủ.
+`ByteToMessageDecoder` retains unprocessed data in its cumulation buffer and calls `decode` whenever new data arrives. If the decoder sees the frame is incomplete, it must return to wait for the next read. That is normal behavior. The problem arises when the size calculation leads the decoder to believe the frame requires more bytes than it actually does, or when the decoder loses the start position of the frame while checking incomplete data.
 
-Ví dụ, giao thức quy định header có 6 byte và payload có 20 byte. Nếu decoder đọc nhầm trường độ dài thành 2.000.000, nó sẽ tiếp tục chờ số byte đó. Nếu decoder đã dùng `readInt()` để lấy độ dài rồi trả về khi payload chưa đủ, lần gọi tiếp theo có thể bắt đầu đọc từ giữa header hoặc payload. Cả hai trường hợp đều làm quá trình phân khung mất đồng bộ.
+For example, suppose the protocol specifies a 6-byte header and a 20-byte payload. If the decoder misreads the length field as 2,000,000, it will keep waiting for that many bytes. If the decoder called `readInt()` to fetch the length and then returned when the payload was incomplete, the next invocation may begin reading from the middle of the header or payload. Both cases cause framing to lose synchronization.
 
-Hãy phân biệt tình trạng này với EventLoop bị chặn. Khi decoder trả về vì frame chưa đủ, EventLoop vẫn có thể xử lý các sự kiện khác. Khi một handler chạy vòng lặp chờ byte, gọi I/O đồng bộ hoặc thực hiện công việc tốn thời gian trên EventLoop, thread mới thực sự bị chặn. Log tại đầu `decode` và số liệu `readableBytes` giúp phân biệt hai tình huống.
+Distinguish this condition from a blocked EventLoop. When a decoder returns because a frame is incomplete, the EventLoop can still process other events. When a handler runs a loop waiting for bytes, performs synchronous I/O, or executes time-consuming work on the EventLoop, the thread itself is actually blocked. Logging at the start of `decode` along with `readableBytes` helps tell the two situations apart.
 
-## Xác định chính xác ý nghĩa trường độ dài
+## Determining the Exact Meaning of the Length Field
 
-Trước khi cấu hình decoder, cần viết rõ định dạng frame từ tài liệu giao thức. Xét frame mẫu sau:
+Before configuring a decoder, write down the exact frame format from the protocol specification. Consider the following sample frame:
 
 ```text
 +----------------+----------------------+------------------+
@@ -24,9 +24,9 @@ Trước khi cấu hình decoder, cần viết rõ định dạng frame từ tà
 +----------------+----------------------+------------------+
 ```
 
-Trong ví dụ này, `payloadLength` chỉ đếm số byte của payload, trường độ dài dùng thứ tự byte big-endian và header dài 6 byte. Một frame có payload dài 5 byte sẽ có tổng kích thước 11 byte.
+In this example, `payloadLength` counts only the payload bytes, the length field uses big-endian byte order, and the header is 6 bytes long. A frame with a 5-byte payload has a total size of 11 bytes.
 
-Có thể dùng `LengthFieldBasedFrameDecoder` như sau:
+You can configure `LengthFieldBasedFrameDecoder` as follows:
 
 ```java
 int maxFrameLength = 1024 * 1024;
@@ -35,56 +35,56 @@ LengthFieldBasedFrameDecoder frameDecoder =
     new LengthFieldBasedFrameDecoder(
         ByteOrder.BIG_ENDIAN,
         maxFrameLength,
-        2,      // lengthFieldOffset: magic chiếm 2 byte
-        4,      // lengthFieldLength: trường độ dài chiếm 4 byte
-        0,      // lengthAdjustment: trường chỉ đếm payload
-        6,      // initialBytesToStrip: bỏ toàn bộ header khỏi output
-        true    // failFast: báo frame vượt giới hạn ngay khi phát hiện
+        2,      // lengthFieldOffset: magic takes 2 bytes
+        4,      // lengthFieldLength: length field takes 4 bytes
+        0,      // lengthAdjustment: field counts only payload
+        6,      // initialBytesToStrip: strip entire header from output
+        true    // failFast: report oversized frame immediately upon detection
     );
 ```
 
-Netty tính kích thước frame theo công thức:
+Netty calculates frame size using the formula:
 
 ```text
 lengthFieldEndOffset = lengthFieldOffset + lengthFieldLength
 frameLength = unadjustedLength + lengthAdjustment + lengthFieldEndOffset
 ```
 
-Với cấu hình trên, `lengthFieldEndOffset` bằng `2 + 4 = 6`. Nếu trường độ dài mang giá trị 5, `frameLength` bằng `5 + 0 + 6 = 11` byte. Decoder chỉ phát frame khi có đủ 11 byte. `initialBytesToStrip` điều khiển số byte bỏ khỏi message đầu ra; nó không tham gia phép tính tổng kích thước frame.
+With the configuration above, `lengthFieldEndOffset` equals `2 + 4 = 6`. If the length field holds the value 5, `frameLength` equals `5 + 0 + 6 = 11` bytes. The decoder emits a frame only when all 11 bytes are available. `initialBytesToStrip` controls how many bytes are stripped from the output message; it does not participate in calculating the total frame size.
 
-`lengthAdjustment` phải phản ánh đúng định nghĩa của trường độ dài trong giao thức:
+`lengthAdjustment` must reflect the exact definition of the length field in the protocol:
 
-| Ý nghĩa giá trị trong trường độ dài | Cấu hình điều chỉnh với header kết thúc tại byte 6 |
+| Meaning of the value in the length field | Adjustment setting with header ending at byte 6 |
 | --- | ---: |
-| Chỉ đếm payload; không có phần phụ phía sau | `0` |
-| Đếm toàn bộ frame, bao gồm cả 6 byte header | `-6` |
-| Đếm payload và còn có checksum 4 byte nằm sau payload | `4` |
+| Counts only payload; no trailing fields | `0` |
+| Counts the entire frame, including the 6-byte header | `-6` |
+| Counts payload, plus a 4-byte checksum after the payload | `4` |
 
-Ví dụ, nếu trường độ dài chứa tổng kích thước frame là 11, công thức cần cho ra 11: `11 + (-6) + 6 = 11`. Nếu đặt `lengthAdjustment` bằng 0 trong trường hợp này, decoder sẽ đợi 17 byte. Đây là một nguyên nhân điển hình khiến decoder có vẻ như không bao giờ hoàn tất frame.
+For instance, if the length field contains the total frame size of 11, the formula must evaluate to 11: `11 + (-6) + 6 = 11`. Setting `lengthAdjustment` to 0 in that case causes the decoder to wait for 17 bytes. This is a classic reason why a decoder appears never to finish a frame.
 
-Các tham số thường bị nhầm lẫn:
+Frequently confused parameters:
 
-- `lengthFieldOffset` là số byte từ đầu frame đến vị trí bắt đầu trường độ dài. Nó không phải vị trí tuyệt đối trong `ByteBuf`.
-- `lengthFieldLength` là số byte dùng để mã hóa độ dài. Giá trị này phải khớp giao thức, chẳng hạn 2 hoặc 4 byte.
-- `lengthAdjustment` bù phần byte mà giá trị độ dài chưa tính hoặc đã tính dư so với công thức của Netty.
-- `initialBytesToStrip` chỉ bỏ byte ở đầu frame đầu ra. Đặt sai tham số này có thể làm handler nhận thiếu header hoặc mất dữ liệu, dù decoder vẫn tìm được ranh giới frame.
-- `maxFrameLength` giới hạn tổng kích thước frame theo byte, bao gồm các byte header được tính trong `frameLength`. Hãy chọn giới hạn phù hợp với kích thước tối đa của toàn frame.
+- `lengthFieldOffset` is the number of bytes from the start of the frame to the start of the length field. It is not an absolute position inside `ByteBuf`.
+- `lengthFieldLength` is the number of bytes used to encode the length. This value must match the protocol, such as 2 or 4 bytes.
+- `lengthAdjustment` compensates for bytes that the length value omitted or double-counted relative to Netty's formula.
+- `initialBytesToStrip` only removes leading bytes from the output frame. Misconfiguring it can cause downstream handlers to miss the header or lose data, even though the decoder still finds frame boundaries.
+- `maxFrameLength` caps the total frame size in bytes, including header bytes counted in `frameLength`. Choose a limit appropriate for the maximum size of the entire frame.
 
-Ngoài ra, phải kiểm tra byte order và kiểu số. Nếu giao thức gửi big-endian nhưng decoder đọc little-endian, giá trị độ dài có thể tăng lên rất lớn. Với decoder tự viết, `readInt()` trả về `int` có dấu; nếu trường 4 byte được định nghĩa là số nguyên không dấu, hãy dùng `getUnsignedInt()` và giữ kết quả ở kiểu `long` cho đến khi đã kiểm tra giới hạn.
+In addition, check byte order and numeric signedness. If the protocol sends big-endian while the decoder reads little-endian, the decoded length can become huge. In custom decoders, `readInt()` returns a signed `int`; if a 4-byte field is defined as an unsigned integer, use `getUnsignedInt()` and keep the result as a `long` until after bounds checking.
 
-## Giữ readerIndex ổn định khi frame chưa đầy đủ
+## Keeping readerIndex Stable When the Frame Is Incomplete
 
-`readerIndex` là vị trí đọc hiện tại trong `ByteBuf`, còn `writerIndex` là vị trí kết thúc dữ liệu đã ghi. Số byte có thể đọc được là:
+`readerIndex` is the current read position in `ByteBuf`, and `writerIndex` is the end position of written data. The number of readable bytes is:
 
 ```text
 readableBytes = writerIndex - readerIndex
 ```
 
-Các phương thức `read*()` tiêu thụ dữ liệu và tăng `readerIndex`. Các phương thức `get*()` đọc tại một chỉ số tuyệt đối mà không thay đổi `readerIndex`. Khi cần xem header để quyết định frame đã đầy đủ hay chưa, nên dùng `get*()`; chỉ dịch chuyển chỉ số đọc sau khi đã xác nhận toàn bộ frame hiện có.
+`read*()` methods consume data and advance `readerIndex`. `get*()` methods read at an absolute index without modifying `readerIndex`. When inspecting a header to decide whether a frame is complete, use `get*()`; advance the read index only after confirming the entire frame is present.
 
-Một lỗi phổ biến là đọc trường độ dài bằng `readInt()`, sau đó phát hiện payload chưa đủ và trả về. Decoder đã tiêu thụ 4 byte của header. Khi dữ liệu mới đến, `readerIndex` không còn trỏ vào đầu frame, nên lần phân tích tiếp theo đọc nhầm byte. Cách sửa là đọc thăm dò bằng `getUnsignedInt()` tại vị trí tương đối với `readerIndex()` hiện tại.
+A common mistake is reading the length field with `readInt()`, discovering the payload is incomplete, and returning. The decoder has already consumed 4 bytes of the header. When new data arrives, `readerIndex` no longer points to the start of the frame, so the next parse reads the wrong bytes. The fix is to peek using `getUnsignedInt()` at an offset relative to the current `readerIndex()`.
 
-Ví dụ decoder tự viết cho định dạng frame ở trên:
+Example custom decoder for the frame format above:
 
 ```java
 public final class PayloadDecoder extends ByteToMessageDecoder {
@@ -98,7 +98,7 @@ public final class PayloadDecoder extends ByteToMessageDecoder {
             ByteBuf in,
             List<Object> out) {
 
-        // Chưa đủ header thì chưa đọc hoặc tiêu thụ byte nào.
+        // Wait until a full header is available without reading or consuming any bytes.
         if (in.readableBytes() < HEADER_LENGTH) {
             return;
         }
@@ -109,7 +109,7 @@ public final class PayloadDecoder extends ByteToMessageDecoder {
             throw new CorruptedFrameException("Invalid frame magic");
         }
 
-        // Trường độ dài bắt đầu sau magic; getUnsignedInt không đổi readerIndex.
+        // The length field starts right after magic; getUnsignedInt does not move readerIndex.
         long payloadLength = in.getUnsignedInt(frameStart + 2);
         if (payloadLength > MAX_PAYLOAD_LENGTH) {
             throw new TooLongFrameException(
@@ -121,51 +121,51 @@ public final class PayloadDecoder extends ByteToMessageDecoder {
             return;
         }
 
-        // Chỉ tiêu thụ header và payload sau khi đã có đủ toàn bộ frame.
+        // Consume header and payload only after the entire frame is present.
         in.skipBytes(HEADER_LENGTH);
         out.add(in.readRetainedSlice((int) payloadLength));
     }
 }
 ```
 
-Điểm quan trọng là mọi phép đọc header đều dùng chỉ số bắt đầu từ `in.readerIndex()`, không giả định frame luôn nằm ở vị trí 0 của buffer. Sau khi một frame được xử lý, `ByteToMessageDecoder` có thể tiếp tục gọi `decode` với frame kế tiếp đang nằm trong cùng buffer. Dùng chỉ số tuyệt đối cố định như `getUnsignedInt(2)` sẽ hoạt động ở lần đầu nhưng có thể sai sau khi frame trước đã bị tiêu thụ.
+The critical detail is that every header read uses an index offset from `in.readerIndex()`, never assuming the frame always sits at buffer index 0. After one frame is processed, `ByteToMessageDecoder` can continue invoking `decode` for the next frame already sitting in the same buffer. Using a fixed absolute index like `getUnsignedInt(2)` works on the first frame yet fails after the previous frame has been consumed.
 
-Decoder chỉ tăng `readerIndex` sau khi đã kiểm tra đủ header, giá trị độ dài hợp lệ và toàn bộ frame đã có mặt. Khi frame chưa đầy đủ, lệnh `return` giữ nguyên vị trí đọc để lần gọi tiếp theo phân tích lại đúng cùng header. Nếu header sai magic hoặc độ dài vượt giới hạn, decoder cần áp dụng chính sách lỗi rõ ràng, chẳng hạn ném `CorruptedFrameException` hoặc `TooLongFrameException`; trả về vô thời hạn với dữ liệu không hợp lệ sẽ khiến lỗi khó phát hiện.
+The decoder advances `readerIndex` only after verifying sufficient header bytes, a valid length value, and the availability of the entire frame. When the frame is incomplete, `return` preserves the read position so the next call re-parses the exact same header. If the header has an invalid magic value or an out-of-bounds length, the decoder must apply an explicit error policy, such as throwing `CorruptedFrameException` or `TooLongFrameException`; returning indefinitely on invalid input makes bugs hard to detect.
 
-`readRetainedSlice()` tạo một view có giữ tham chiếu đến vùng nhớ của buffer. Handler nhận message phải giải phóng `ByteBuf` sau khi dùng, thường bằng `ReferenceCountUtil.release(msg)` hoặc theo quy tắc ownership của pipeline. Nếu muốn output là bản sao độc lập, có thể cân nhắc `readBytes()` với chi phí cấp phát và sao chép tương ứng.
+`readRetainedSlice()` creates a view that retains a reference to the underlying buffer memory. The handler receiving the message must release the `ByteBuf` after use, typically via `ReferenceCountUtil.release(msg)` or according to the pipeline's ownership rules. If you need an independent copy as output, consider `readBytes()` with its corresponding allocation and copy cost.
 
-## Các lỗi cấu hình và dấu hiệu nhận biết
+## Configuration Mistakes and Tell-Tale Symptoms
 
-| Lỗi | Biểu hiện thường thấy | Cách kiểm tra và sửa |
+| Mistake | Typical symptom | How to check and fix |
 | --- | --- | --- |
-| Sai byte order | Độ dài giải mã lớn bất thường hoặc thay đổi mạnh khi nhìn cùng một gói tin | Đối chiếu byte trên wire với `ByteOrder` trong giao thức; thử tính giá trị thủ công từ hex dump |
-| Sai offset hoặc số byte của trường độ dài | Decoder đọc nhầm magic, cờ hoặc một phần payload thành độ dài | Đếm byte từ đầu frame; xác nhận `lengthFieldOffset` và `lengthFieldLength` |
-| Sai `lengthAdjustment` | Decoder luôn đợi thừa một đoạn cố định, thường bằng kích thước header hoặc checksum | Tính `frameLength` theo công thức của Netty với một frame mẫu đã biết |
-| Nhầm `initialBytesToStrip` | Handler phía sau thiếu magic/header hoặc thiếu cả phần payload đầu | Xác định header nào cần giữ ở output; nhớ rằng tham số này không sửa tổng chiều dài frame |
-| Dùng số có dấu cho trường không dấu | Giá trị độ dài âm hoặc sai khi bit cao nhất được bật | Dùng `getUnsignedShort()` hoặc `getUnsignedInt()` và kiểm tra giới hạn trước khi ép kiểu |
-| Gọi `read*()` trước khi xác nhận đủ frame | `readerIndex` thay đổi sau lần decode trả về; lần sau phân tích từ byte sai | Dùng `get*()` để đọc thăm dò; chỉ tiêu thụ buffer sau khi frame hoàn chỉnh |
-| Dùng chỉ số tuyệt đối cố định | Frame đầu đúng, các frame tiếp theo bị lỗi hoặc chờ sai kích thước | Tính vị trí từ `in.readerIndex() + lengthFieldOffset` |
-| Không giới hạn độ dài | Một giá trị lỗi khiến decoder giữ buffer và chờ lượng dữ liệu rất lớn | Đặt `maxFrameLength` hoặc giới hạn payload riêng trước khi cấp phát/ép kiểu |
+| Wrong byte order | Decoded length is abnormally huge or jumps wildly on the same packet | Compare wire bytes with `ByteOrder` in the protocol; compute the value manually from a hex dump |
+| Wrong offset or width of length field | Decoder misreads magic, flags, or part of payload as length | Count bytes from the start of the frame; verify `lengthFieldOffset` and `lengthFieldLength` |
+| Wrong `lengthAdjustment` | Decoder consistently waits for a fixed extra number of bytes, often header or checksum size | Compute `frameLength` using Netty's formula on a known sample frame |
+| Confusing `initialBytesToStrip` | Downstream handler misses magic/header or even the start of the payload | Identify which header bytes should remain in output; remember this parameter does not fix total frame length |
+| Using signed type for unsigned field | Negative length or wrong value when the highest bit is set | Use `getUnsignedShort()` or `getUnsignedInt()` and check bounds before casting |
+| Calling `read*()` before confirming full frame | `readerIndex` shifts after `decode` returns; next call parses from wrong byte | Use `get*()` to peek; consume the buffer only after the frame is complete |
+| Using fixed absolute indices | First frame succeeds, subsequent frames fail or wait for wrong sizes | Compute offsets relative to `in.readerIndex() + lengthFieldOffset` |
+| Unbounded length | A corrupt value causes the decoder to hold the buffer and wait for huge data | Set `maxFrameLength` or an explicit payload limit before allocating/casting |
 
-Nếu độ dài được giải mã nhỏ hơn thực tế, decoder có thể phát một frame bị cắt và để phần còn lại bị hiểu nhầm là frame mới. Nếu độ dài lớn hơn thực tế, decoder sẽ tiếp tục đợi. Vì vậy, chỉ quan sát việc decoder chưa phát message chưa đủ để kết luận cần tăng timeout; trước tiên hãy xác minh byte đầu vào và phép tính frame length.
+If the decoded length is smaller than actual, the decoder may emit a truncated frame and misinterpret the remaining bytes as a new frame. If the length is larger than actual, the decoder keeps waiting. Therefore, observing that a decoder has not emitted a message is insufficient to conclude a timeout should be increased; verify the input bytes and frame length calculation first.
 
-## Quy trình chẩn đoán tại pipeline
+## Diagnostic Procedure at the Pipeline
 
-1. **Ghi lại định dạng wire.** Ghi thứ tự từng trường, số byte, byte order và ý nghĩa chính xác của trường độ dài. Xác định trường đó đếm payload, phần còn lại sau trường độ dài hay toàn bộ frame.
-2. **Lấy một mẫu hex có ranh giới rõ ràng.** Đánh dấu đầu frame, vị trí trường độ dài và cuối payload. Không dùng ranh giới của một lần `channelRead` làm ranh giới frame TCP.
-3. **Ghi trạng thái buffer ở đầu `decode`.** Log `readerIndex()`, `writerIndex()` và `readableBytes()`. Có thể dùng `get*()` để log giá trị trường độ dài mà không làm thay đổi buffer.
-4. **Tính frame length độc lập.** Với `LengthFieldBasedFrameDecoder`, tính `unadjustedLength + lengthAdjustment + lengthFieldEndOffset`. Với decoder tự viết, cộng đúng header, payload và phần phụ theo đặc tả.
-5. **Theo dõi readerIndex qua lần decode.** Nếu dữ liệu chưa đủ mà `readerIndex` vẫn tăng, tìm các lệnh `read*()` đã chạy trước nhánh `return`.
-6. **Kiểm tra giới hạn và dữ liệu lỗi.** Đảm bảo độ dài không vượt `maxFrameLength` hoặc giới hạn payload. Xác định cách xử lý magic sai, độ dài âm/không hợp lệ và kết nối đóng giữa frame.
-7. **Kiểm thử phân mảnh và gộp frame.** Gửi header thành nhiều phần, payload thành nhiều phần, rồi gửi hai frame liên tiếp trong một lần ghi. Decoder phải xử lý đúng cả ba trường hợp.
+1. **Write down the wire format.** Record field order, byte counts, byte order, and the exact meaning of the length field. Determine whether the field counts only payload, everything after the length field, or the whole frame.
+2. **Capture a hex sample with clear boundaries.** Mark the start of the frame, the position of the length field, and the end of the payload. Do not treat the boundary of a single `channelRead` call as a TCP frame boundary.
+3. **Log buffer state at the entry of `decode`.** Log `readerIndex()`, `writerIndex()`, and `readableBytes()`. You can use `get*()` to log the length field value without mutating the buffer.
+4. **Compute frame length independently.** For `LengthFieldBasedFrameDecoder`, compute `unadjustedLength + lengthAdjustment + lengthFieldEndOffset`. For custom decoders, sum header, payload, and trailers per specification.
+5. **Track `readerIndex` across `decode` calls.** If data is insufficient yet `readerIndex` advances, locate the `read*()` calls executed before the `return` branch.
+6. **Check limits and malformed input.** Ensure length does not exceed `maxFrameLength` or payload limits. Verify how invalid magic, negative/invalid lengths, and connection close mid-frame are handled.
+7. **Test fragmentation and coalescing.** Send the header in multiple chunks, the payload in multiple chunks, and two consecutive frames in one write. The decoder must handle all three cases properly.
 
-Log hữu ích nên cho thấy một chuỗi như sau: lần đầu có 4 byte, header cần 6 byte nên decoder trả về với `readerIndex` không đổi; lần sau tổng cộng có 11 byte, độ dài payload là 5 và frame hoàn tất. Nếu log hiển thị độ dài hàng trăm triệu byte trong khi gói tin chỉ dài vài chục byte, hãy kiểm tra offset, byte order và cách diễn giải trường độ dài trước tiên.
+Helpful logs should reveal a sequence like: first call has 4 bytes, header needs 6 bytes so decoder returns with `readerIndex` unchanged; next call has 11 bytes total, payload length is 5, and the frame completes. If logs show a length of hundreds of millions of bytes for a packet only a few dozen bytes long, inspect offset, byte order, and length field interpretation first.
 
-Không thêm vòng lặp chờ dữ liệu trong `decode`, không gọi `Thread.sleep()` và không chặn EventLoop để chờ payload. Khi chưa đủ byte, trả về ngay; Netty sẽ gọi decoder lại khi cumulation nhận thêm dữ liệu.
+Never add a loop waiting for data inside `decode`, call `Thread.sleep()`, or block the EventLoop waiting for payload. When bytes are insufficient, return immediately; Netty will invoke the decoder again when cumulation receives more data.
 
-## Kiểm thử với EmbeddedChannel
+## Testing with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm thử decoder mà không cần mở socket. Bài kiểm thử dưới đây mô phỏng header đến trước, payload đến sau. Với cấu hình này, trường độ dài chỉ đếm payload và decoder bỏ 6 byte header khỏi message đầu ra.
+`EmbeddedChannel` lets you test decoders without opening a socket. The test below simulates the header arriving first and the payload arriving later. With this configuration, the length field counts only payload, and the decoder strips the 6-byte header from the output message.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -192,12 +192,12 @@ class FrameDecoderTest {
                 true));
 
         try {
-            // Mới có magic và một phần trường độ dài: chưa đủ header 6 byte.
+            // Only magic and part of the length field: less than the 6-byte header.
             assertFalse(channel.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] {(byte) 0xCA, (byte) 0xFE, 0, 0})));
             assertNull(channel.readInbound());
 
-            // Bổ sung phần còn lại của trường độ dài và payload "hello".
+            // Supply the rest of the length field and the payload "hello".
             assertTrue(channel.writeInbound(Unpooled.wrappedBuffer(
                 new byte[] {0, 5, 'h', 'e', 'l', 'l', 'o'})));
 
@@ -215,12 +215,12 @@ class FrameDecoderTest {
 }
 ```
 
-Kiểm thử này xác nhận decoder không phát message khi mới nhận một phần header và phát đúng payload sau khi phần còn lại đến. Nên bổ sung các trường hợp tương ứng với giao thức thực tế: nhiều frame trong cùng một lần ghi, một frame chia thành nhiều đoạn, độ dài bằng 0 nếu được phép, độ dài ở sát giới hạn, độ dài vượt giới hạn, byte order sai và header không hợp lệ. Với decoder tự viết, có thể kiểm tra thêm rằng `readerIndex` không đổi sau lần gọi trả về vì frame chưa đầy đủ.
+This test verifies the decoder emits nothing when receiving only part of the header and emits the exact payload after the remaining bytes arrive. Add cases matching your real protocol: multiple frames in a single write, a single frame split into multiple fragments, zero length if permitted, lengths at the boundary, lengths exceeding the limit, wrong byte order, and invalid headers. For custom decoders, also assert that `readerIndex` stays unchanged after a return due to an incomplete frame.
 
-Khi kiểm thử nhiều frame nối tiếp, hãy xác nhận mỗi message được phát đúng một lần và thứ tự được giữ nguyên. Điều này phát hiện các lỗi chỉ số cố định và lỗi tiêu thụ thừa byte mà bài kiểm thử một frame đơn lẻ thường bỏ sót.
+When testing multiple consecutive frames, verify each message is emitted once and ordering is preserved. This catches fixed-index bugs and over-consumption bugs that single-frame tests often miss.
 
-## Khi kết nối đóng trước khi frame hoàn tất
+## When the Connection Closes Before a Frame Completes
 
-Nếu peer đóng kết nối khi cumulation vẫn chứa một phần header hoặc payload, frame sẽ không bao giờ hoàn chỉnh. Đây là trường hợp khác với decoder chờ dữ liệu trên một kết nối còn mở. Hãy kiểm tra log `channelInactive`, kích thước byte còn lại và đặc tả giao thức. Nếu ứng dụng cần báo lỗi rõ ràng khi kết thúc luồng với frame dở dang, có thể triển khai xử lý phù hợp trong `decodeLast`; không được tự coi phần dữ liệu còn lại là một frame hợp lệ.
+If the peer closes the connection while cumulation still holds a partial header or payload, the frame will never complete. This differs from a decoder waiting for data on an open connection. Inspect `channelInactive` logs, remaining byte counts, and the protocol specification. If the application must report an explicit error when the stream ends with a truncated frame, implement appropriate handling in `decodeLast`; never treat remaining partial bytes as a valid frame.
 
-Khi xử lý xong, hãy xác nhận ba điều: phép tính frame length khớp với đặc tả và mẫu byte thực tế; decoder giữ nguyên `readerIndex` trong mọi nhánh chờ thêm dữ liệu; và kiểm thử vẫn thành công khi dữ liệu bị phân mảnh hoặc nhiều frame được gộp trong cùng một lần ghi. Đây là cơ sở để handler phía sau nhận được message đầy đủ và đúng thứ tự.
+Once resolved, verify three things: the frame length calculation matches the specification and real wire samples; the decoder preserves `readerIndex` in every branch waiting for more data; and tests pass under both fragmented data and multiple frames coalesced into a single write. This ensures downstream handlers receive complete messages in the right order.

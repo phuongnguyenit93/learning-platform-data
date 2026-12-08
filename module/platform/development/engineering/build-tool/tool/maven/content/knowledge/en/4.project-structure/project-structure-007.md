@@ -1,22 +1,22 @@
-# Thư mục `.mvn` và các tệp cấu hình gắn với dự án Maven
+# The `.mvn` Directory and Project-Level Configuration Files in Maven
 
-## 1. Vì sao dự án Maven có thêm thư mục `.mvn`?
+## 1. Why Does a Maven Project Include a `.mvn` Directory?
 
-Khi mới học Maven, bạn thường thấy `pom.xml`, `src/main/java`, `src/test/java` và `target/`. Nhưng một dự án làm việc theo nhóm còn cần câu trả lời cho những câu hỏi khác: **dùng phiên bản Maven nào, các lệnh Maven mặc định mang theo tùy chọn gì, JVM chạy Maven cần cấu hình gì, và những người chưa cài Maven sẽ build dự án ra sao?** Nhiều thiết lập đó có thể đi cùng mã nguồn trong thư mục ẩn `.mvn/`.
+When first learning Maven, you typically see `pom.xml`, `src/main/java`, `src/test/java`, and `target/`. However, a team project also needs answers to other questions: **which Maven version should be used, what default options should Maven commands carry, what configuration does the JVM running Maven need, and how will people without Maven installed build the project?** Many of those settings can travel alongside source code inside the hidden `.mvn/` directory.
 
-Cần phân biệt ngay ba loại cấu hình:
+Distinguish three categories of configuration right away:
 
-- **`pom.xml`**: mô tả dự án Maven và quá trình build: tọa độ artifact, dependency, plugin, profile, module, phiên bản Java dành cho biên dịch.
-- **`.mvn/` ở gốc dự án**: chứa một số tùy chọn **để khởi động/chạy Maven cho dự án này**, cấu hình Maven Wrapper, và tùy chọn cơ chế mở rộng Maven. Các tệp ở đây **không bắt buộc phải xuất hiện trong mọi dự án**.
-- **`~/.m2/` của người dùng**: thường là nơi có `settings.xml` cá nhân, cache dependency (`repository/`), cache bản Maven mà Wrapper tải về (`wrapper/dists/`). Đây là dữ liệu riêng của máy/người dùng; không phải thư mục `.mvn` nằm trong dự án.
+- **`pom.xml`**: describes the Maven project and build process: artifact coordinates, dependencies, plugins, profiles, modules, and the Java version for compilation.
+- **`.mvn/` at the project root**: holds options **for launching/running Maven for this project**, Maven Wrapper configuration, and optional Maven extension mechanisms. Files here **are not mandatory in every project**.
+- **User's `~/.m2/`**: typically where personal `settings.xml`, the dependency cache (`repository/`), and Maven distributions downloaded by Wrapper (`wrapper/dists/`) reside. This is machine/user-specific data, not the `.mvn` directory inside the project.
 
-Bài này tập trung vào **cấu trúc dự án và ranh giới trách nhiệm của các tệp**, sử dụng Maven 3.9.x và JDK 17 làm môi trường thực hành. Các ví dụ được viết để người học có thể tự tạo dự án nhỏ, chạy và quan sát.
+This article focuses on **project structure and file responsibility boundaries**, using Maven 3.9.x and JDK 17 as the practical environment. The examples are written so learners can create a small project, run it, and observe behavior directly.
 
-Mục tiêu sau khi học: giải thích công dụng của `.mvn/maven.config`, `.mvn/jvm.config`, `.mvn/extensions.xml`, `.mvn/wrapper/maven-wrapper.properties`, `mvnw` và `mvnw.cmd`; phân biệt cấu hình dự án với thiết lập người dùng; biết nên commit tệp nào; và chẩn đoán được lỗi cấu hình hay gặp.
+Objectives after this lesson: explain the purpose of `.mvn/maven.config`, `.mvn/jvm.config`, `.mvn/extensions.xml`, `.mvn/wrapper/maven-wrapper.properties`, `mvnw`, and `mvnw.cmd`; distinguish project configuration from user settings; know which files to commit; and diagnose common startup/configuration errors.
 
-## 2. Đọc sơ đồ thư mục trước khi đi vào từng tệp
+## 2. Reading the Directory Layout Before Examining Each File
 
-Một dự án Java đơn có cấu hình kèm theo có thể trông như sau:
+A single Java project with accompanying configuration may look like this:
 
 ~~~text
 config-demo/
@@ -31,46 +31,46 @@ config-demo/
 ├── src/
 │   ├── main/java/vn/example/configdemo/App.java
 │   └── test/java/vn/example/configdemo/AppTest.java
-└── target/                          # Sinh ra khi build
+└── target/                          # Generated during build
 ~~~
 
-Đó là **một cấu trúc ví dụ**, không phải yêu cầu mọi dự án phải có đầy đủ các tệp. Nếu dự án không cần cấu hình JVM riêng, không cần `jvm.config`. Nếu không dùng core extension, không cần `extensions.xml`. Maven Wrapper đời mới với kiểu `only-script` cũng **không cần** tệp `.mvn/wrapper/maven-wrapper.jar`.
+This is **an illustrative structure**, not a requirement that every project contain all these files. If a project needs no custom JVM flags, `jvm.config` is unnecessary. If it uses no core extensions, `extensions.xml` is unnecessary. Modern Maven Wrapper with the `only-script` type also **does not need** `.mvn/wrapper/maven-wrapper.jar`.
 
-| Tệp hoặc thư mục | Ai sử dụng? | Vai trò chính | Có phải luôn bắt buộc? |
+| File or directory | Who uses it? | Primary role | Always required? |
 | --- | --- | --- | --- |
-| `pom.xml` | Maven | Mô hình và quy tắc build dự án | Có với dự án Maven thông thường |
-| `.mvn/maven.config` | Bộ khởi chạy/Maven CLI | Lựa chọn Maven CLI mặc định theo dự án | Không |
-| `.mvn/jvm.config` | Script khởi chạy Maven | Tham số JVM chạy **chính Maven** | Không |
-| `.mvn/extensions.xml` | Maven Core | Khai báo core extensions tải/nạp lúc khởi động | Không |
-| `.mvn/wrapper/maven-wrapper.properties` | Maven Wrapper | Bản phân phối Maven, URL tải về, checksum nếu cấu hình | Có khi dùng Wrapper |
-| `mvnw` | Shell trên Linux/macOS, v.v. | Chạy Maven Wrapper trên hệ Unix | Có khi dùng Wrapper |
-| `mvnw.cmd` | Windows CMD/PowerShell | Chạy Maven Wrapper trên Windows | Có khi dùng Wrapper |
-| `.mvn/wrapper/maven-wrapper.jar` | Một số loại Wrapper | Mã bootstrap Maven Wrapper khi dùng kiểu tương ứng | **Tùy kiểu Wrapper** |
-| `target/` | Maven plugins | Nơi chứa kết quả biên dịch, báo cáo test, artifact | Được tạo khi build |
-| `~/.m2/settings.xml` | Maven | Thiết lập người dùng: mirror, proxy, server credentials, repository, v.v. | Không; và nằm ngoài dự án |
+| `pom.xml` | Maven | Project model and build rules | Yes for standard Maven projects |
+| `.mvn/maven.config` | Launcher / Maven CLI | Project-default Maven CLI options | No |
+| `.mvn/jvm.config` | Maven launcher script | JVM arguments for running **Maven itself** | No |
+| `.mvn/extensions.xml` | Maven Core | Declares core extensions loaded at startup | No |
+| `.mvn/wrapper/maven-wrapper.properties` | Maven Wrapper | Maven distribution, download URL, checksum if configured | Yes when using Wrapper |
+| `mvnw` | Shell on Linux/macOS, etc. | Runs Maven Wrapper on Unix systems | Yes when using Wrapper |
+| `mvnw.cmd` | Windows CMD/PowerShell | Runs Maven Wrapper on Windows | Yes when using Wrapper |
+| `.mvn/wrapper/maven-wrapper.jar` | Certain Wrapper types | Maven Wrapper bootstrap code when using matching type | **Depends on Wrapper type** |
+| `target/` | Maven plugins | Holds compiled outputs, test reports, artifacts | Created during build |
+| `~/.m2/settings.xml` | Maven | User settings: mirrors, proxies, server credentials, repositories, etc. | No; and lives outside the project |
 
-**Dấu chấm ở đầu `.mvn`** khiến đây là thư mục ẩn theo quy ước Unix. Trong IDE hoặc File Explorer, bạn có thể cần bật hiển thị file ẩn. Các tập tin `mvnw`/`mvnw.cmd` nằm **cùng cấp với `pom.xml`**, không nằm trong `.mvn/`.
+**The leading dot in `.mvn`** makes it a hidden directory under Unix conventions. In an IDE or File Explorer, you may need to enable showing hidden files. The `mvnw`/`mvnw.cmd` files sit **at the same level as `pom.xml`**, not inside `.mvn/`.
 
-## 3. `.mvn/maven.config`: tham số mặc định của lệnh Maven
+## 3. `.mvn/maven.config`: Default Arguments for Maven Commands
 
-Đây là nơi định nghĩa các **lựa chọn CLI** nên được dùng nhất quán trong một dự án. Chẳng hạn nhóm muốn log build dễ đọc ở CI mà không buộc mỗi người gõ thêm các cờ vào mọi lệnh.
+This file defines **CLI options** that should be applied consistently across a project. For instance, a team may want readable CI logs without forcing everyone to type extra flags on every command.
 
-Ví dụ nội dung file `config-demo/.mvn/maven.config`:
+Example contents of `config-demo/.mvn/maven.config`:
 
 ~~~text
 -B
 --no-transfer-progress
 ~~~
 
-Khi chạy từ gốc dự án:
+When running from the project root:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Maven nhận những tùy chọn đã cấu hình trong `maven.config` cùng với các tham số gõ ở terminal. `-B` yêu cầu chế độ không tương tác (batch mode); `--no-transfer-progress` giảm thông báo tiến độ tải dependency. Hai tùy chọn này **không tự thay đổi nội dung Java hoặc tạo thêm artifact**.
+Maven applies the options configured in `maven.config` alongside arguments typed in the terminal. `-B` enables non-interactive (batch) mode; `--no-transfer-progress` suppresses dependency download progress bars. Neither option **changes Java output or produces extra artifacts**.
 
-**Quy tắc cú pháp cần nhớ:** từ **Maven 3.9.0**, **mỗi tham số Maven phải ở một dòng riêng** trong `.mvn/maven.config`. Ví dụ dưới đây là cách viết đúng khi có nhiều tùy chọn:
+**Syntax rule to remember:** starting in **Maven 3.9.0**, **each Maven argument must be on its own line** in `.mvn/maven.config`. The following is the proper way to specify multiple options:
 
 ~~~text
 -B
@@ -78,49 +78,49 @@ Maven nhận những tùy chọn đã cấu hình trong `maven.config` cùng v�
 --fail-at-end
 ~~~
 
-`-U` yêu cầu Maven kiểm tra cập nhật snapshot và một số metadata liên quan; `--fail-at-end` thường có tác dụng đáng chú ý với reactor nhiều module: cố tiếp tục các module có thể build, sau đó báo lỗi. Đừng bật `-U` hoặc `--fail-at-end` theo thói quen nếu dự án chưa thật sự cần. Từ Maven **3.9.3**, dòng bắt đầu bằng `#` có thể là comment trong file này; Maven 3.8.x và cũ hơn **không hỗ trợ comment theo cùng cách**. Để dễ dùng xuyên các bản, ví dụ của bài không đặt comment trong file.
+`-U` instructs Maven to check for snapshot updates and certain related metadata; `--fail-at-end` mainly affects multi-module reactors by continuing to build remaining modules before failing at the end. Do not enable `-U` or `--fail-at-end` out of habit unless the project genuinely needs them. Since Maven **3.9.3**, lines starting with `#` act as comments in this file; Maven 3.8.x and earlier **do not support comments in the same way**. For cross-version compatibility, the examples in this article omit comments from the file.
 
-Có thể dùng `-Dten=gia-tri` như một tham số trên một dòng khi muốn truyền property cho Maven, nhưng cần hiểu rằng nó có thể làm thay đổi profile, plugin hoặc test tùy dự án. Đặc biệt, **không** cài sẵn `-DskipTests`, `-o` (offline), `-q` (quiet) hay các tùy chọn có tác động lớn vào `maven.config` mà không thống nhất mục đích và hệ quả.
+You can pass `-Dname=value` as one argument per line to supply a Maven property, though be aware it may alter profiles, plugins, or tests depending on the project. In particular, **do not** hardcode `-DskipTests`, `-o` (offline), `-q` (quiet), or high-impact options in `maven.config` without team consensus on purpose and consequences.
 
-**Cách kiểm tra:** tạo `.mvn/maven.config` như trên, chạy `mvn -version` và `mvn clean verify` từ gốc dự án. Nếu một lựa chọn gây lỗi, tạm loại đúng dòng đó để cô lập nguyên nhân. Không nhầm với `.mvn/jvm.config`: `-B` và `--no-transfer-progress` là **tùy chọn Maven**, không phải tùy chọn JVM như `-Xmx`.
+**How to test:** create `.mvn/maven.config` as above, then run `mvn -version` and `mvn clean verify` from the project root. If an option causes an error, temporarily remove just that line to isolate the cause. Do not confuse it with `.mvn/jvm.config`: `-B` and `--no-transfer-progress` are **Maven options**, not JVM options like `-Xmx`.
 
-## 4. `.mvn/jvm.config`: cấu hình JVM đang chạy Maven
+## 4. `.mvn/jvm.config`: Configuring the JVM Running Maven
 
-Maven bản thân là một chương trình Java. Bộ khởi chạy Maven (như `mvn`/`mvn.cmd` hoặc Maven Wrapper) khởi động một **JVM để chạy Maven** trước khi Maven đọc POM và thực hiện các plugin. `.mvn/jvm.config` dành cho những tham số JVM đó.
+Maven itself is a Java program. The Maven launcher (`mvn`/`mvn.cmd` or Maven Wrapper) starts a **JVM to run Maven** before Maven reads the POM and executes plugins. `.mvn/jvm.config` is for those JVM arguments.
 
-Ví dụ file `config-demo/.mvn/jvm.config`:
+Example `config-demo/.mvn/jvm.config`:
 
 ~~~text
 -Xmx1024m -Djava.awt.headless=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- `-Xmx1024m` giới hạn heap tối đa của **JVM chạy Maven** khoảng 1 GiB.
-- `-Djava.awt.headless=true` đặt một Java system property cho JVM đó. Đây chỉ là ví dụ về cách truyền property, không phải yêu cầu bắt buộc với mọi dự án.
+- `-Xmx1024m` caps the maximum heap size of the **JVM running Maven** at roughly 1 GiB.
+- `-Djava.awt.headless=true` sets a Java system property for that JVM. This is merely an example of passing a property, not a universal project requirement.
 
-`jvm.config` nhận các JVM arguments theo cách bộ khởi chạy Maven hỗ trợ; ví dụ một dòng nhiều tham số cách nhau bằng khoảng trắng là cách viết đơn giản cho Maven 3. **Không đặt các cờ như `mvn clean`, `-pl`, `-B` ở đây**: chúng là tham số Maven CLI. Với Maven 3, **đừng thêm dòng comment bắt đầu bằng `#` vào `jvm.config`**; comment được hỗ trợ riêng trong Maven 4, còn Maven 3 có thể hiểu `#` như một argument không hợp lệ khi khởi động JVM.
+`jvm.config` accepts JVM arguments as supported by the Maven launcher; a single line of space-separated arguments is a simple approach for Maven 3. **Do not put flags such as `mvn clean`, `-pl`, or `-B` here**: those are Maven CLI arguments. In Maven 3, **do not add comment lines starting with `#` in `jvm.config`**; comments are supported specifically in Maven 4, whereas Maven 3 may pass `#` as an invalid argument when launching the JVM.
 
-Cấu hình `jvm.config` thường được bộ khởi chạy dùng bên cạnh biến môi trường `MAVEN_OPTS`. Nếu cần tham số chỉ dành cho máy của bạn, môi trường người dùng vẫn phù hợp hơn việc commit thay đổi làm ảnh hưởng tất cả đồng đội.
+`jvm.config` settings are typically applied alongside the `MAVEN_OPTS` environment variable. If you need flags tailored solely to your local machine, user environment settings are better than committing changes that affect all teammates.
 
-**Phân biệt Java biên dịch với JVM chạy Maven.** Hai cấu hình dưới đây giải quyết hai việc khác nhau:
+**Distinguishing compilation Java level from the JVM running Maven.** These two settings solve different problems:
 
 ~~~text
 .mvn/jvm.config               → -Xmx1024m
 pom.xml (compiler settings)  → <maven.compiler.release>17</maven.compiler.release>
 ~~~
 
-`maven.compiler.release` bảo Maven Compiler Plugin biên dịch mã ứng dụng cho Java 17. Nó **không chọn hoặc cài JDK đang chạy Maven**. `jvm.config` đặt heap cho Maven; nó **không đảm bảo ứng dụng mà bạn chạy sau đó có cùng heap**, và không tự áp dụng cho mọi JVM test/fork do plugin tự khởi chạy. Khi gặp lỗi “release version 17 not supported”, hãy kiểm tra `mvn -version`/`./mvnw -version` và `JAVA_HOME`.
+`maven.compiler.release` tells the Maven Compiler Plugin to compile application code for Java 17. It **does not select or install the JDK running Maven**. `jvm.config` configures heap for Maven; it **does not guarantee the application you run afterward gets the same heap**, and does not automatically apply to forked test/plugin JVMs spawned by plugins. When encountering "release version 17 not supported", inspect `mvn -version`/`./mvnw -version` and `JAVA_HOME`.
 
-## 5. `.mvn/wrapper/` và hai script `mvnw`, `mvnw.cmd`
+## 5. `.mvn/wrapper/` and the `mvnw` / `mvnw.cmd` Scripts
 
-### 5.1. Maven Wrapper giải quyết vấn đề gì?
+### 5.1. What Problem Does Maven Wrapper Solve?
 
-Nếu dự án yêu cầu một bản Maven cụ thể, không nên chỉ dựa vào phiên bản `mvn` đang tình cờ có trên máy. **Maven Wrapper** mang theo các script và file chỉ định bản phân phối Maven; khi cần, nó tải và chạy phiên bản Maven đã được chọn. Điều này giúp máy phát triển và CI dùng cùng phiên bản công cụ.
+If a project requires a specific Maven version, you should not rely solely on whatever `mvn` happens to be installed on a machine. **Maven Wrapper** bundles scripts and configuration specifying the Maven distribution; when needed, it downloads and runs the chosen Maven version. This keeps developer machines and CI on the same tool version.
 
-Cần phân biệt rõ: **Wrapper quản lý phiên bản Maven, không tự cài JDK hay sửa `JAVA_HOME`.** Máy chạy vẫn phải có JDK thích hợp (hoặc CI cài JDK từ bước chuẩn bị riêng).
+Make sure to distinguish: **Wrapper manages the Maven version; it does not install a JDK or fix `JAVA_HOME`.** The host machine still must have a suitable JDK (or CI must install the JDK in a prior setup step).
 
-Các file thường thấy:
+Typical files:
 
 ~~~text
 config-demo/
@@ -131,89 +131,89 @@ config-demo/
         └── maven-wrapper.properties
 ~~~
 
-Trong `maven-wrapper.properties`, thuộc tính quan trọng là `distributionUrl`: URL chỉ bản phân phối Maven sẽ dùng. Các cấu hình nâng cao có thể gồm `distributionSha256Sum` để xác minh SHA-256 của Maven đã tải về, và `wrapperSha256Sum` đối với wrapper JAR khi kiểu Wrapper có dùng nó.
+In `maven-wrapper.properties`, the key property is `distributionUrl`: the URL pointing to the Maven distribution to use. Advanced configurations may include `distributionSha256Sum` to verify the SHA-256 of the downloaded Maven distribution, and `wrapperSha256Sum` for the wrapper JAR when the Wrapper type uses one.
 
-### 5.2. Cài Wrapper vào một dự án đã có POM
+### 5.2. Installing the Wrapper into an Existing POM Project
 
-Nếu máy hiện đã có Maven chạy được, mở terminal **trong thư mục gốc dự án** và chạy:
+If Maven is already working on your machine, open a terminal **in the project root directory** and run:
 
 ~~~bash
 mvn wrapper:wrapper -Dmaven=3.9.14 -Dtype=only-script
 ~~~
 
-Lệnh này gọi goal `wrapper` của Maven Wrapper Plugin, thiết lập cấu hình để dùng Maven 3.9.14 trong ví dụ và chọn kiểu `only-script`. Nó cần mạng để tải plugin trong lần đầu nếu chưa có sẵn. Không cần chạy lại lệnh khởi tạo cho mọi lần build; sau đó dùng các script wrapper đã được đưa vào dự án.
+This invokes the `wrapper` goal of the Maven Wrapper Plugin, configuring Maven 3.9.14 in this example and selecting the `only-script` type. It needs network access the first time to download the plugin if not cached. You do not need to re-run the initialization command on every build; afterward, use the wrapper scripts added to the project.
 
-Kiểu `only-script` sử dụng script để tải trực tiếp bản Maven và **không cần `maven-wrapper.jar`**. Đây là kiểu mặc định của Maven Wrapper phiên bản hiện đại. Các kiểu khác có thể là:
+The `only-script` type uses the script itself to download the Maven distribution directly and **does not require `maven-wrapper.jar`**. This is the default type in modern Maven Wrapper versions. Other types include:
 
-| Kiểu Wrapper | File bổ sung thường thấy | Cơ chế |
+| Wrapper type | Common extra files | Mechanism |
 | --- | --- | --- |
-| `only-script` | Không cần wrapper JAR | Script tải bản Maven và chạy Maven trực tiếp |
-| `bin` | `.mvn/wrapper/maven-wrapper.jar` | Bootstrap bằng wrapper JAR có sẵn trong dự án |
-| `script` | Có thể tải `maven-wrapper.jar` khi cần | Script tải wrapper JAR trước |
-| `source` | `.mvn/wrapper/MavenWrapperDownloader.java` | Mã nguồn hỗ trợ tải wrapper JAR, tùy môi trường |
+| `only-script` | No wrapper JAR needed | Script downloads Maven distribution and runs Maven directly |
+| `bin` | `.mvn/wrapper/maven-wrapper.jar` | Bootstraps using a wrapper JAR committed in the project |
+| `script` | May download `maven-wrapper.jar` when needed | Script downloads wrapper JAR first |
+| `source` | `.mvn/wrapper/MavenWrapperDownloader.java` | Source helper to download wrapper JAR, depending on environment |
 
-Không suy ra “dự án bị thiếu file” chỉ vì không thấy `.mvn/wrapper/maven-wrapper.jar`. Hãy xem **kiểu Wrapper được tạo** và các script thực tế. Tránh tự copy wrapper JAR từ dự án khác mà không hiểu phiên bản và nguồn gốc.
+Do not assume "the project is missing files" simply because `.mvn/wrapper/maven-wrapper.jar` is absent. Check the **generated Wrapper type** and actual scripts. Avoid copying a wrapper JAR from another project without understanding its version and provenance.
 
-### 5.3. Chạy trên Windows và Linux/macOS
+### 5.3. Running on Windows and Linux/macOS
 
-Từ thư mục `config-demo`, trên **Windows PowerShell**:
+From `config-demo`, on **Windows PowerShell**:
 
 ~~~powershell
 .\mvnw.cmd -version
 .\mvnw.cmd clean verify
 ~~~
 
-Trên **Windows CMD**:
+On **Windows CMD**:
 
 ~~~bat
 mvnw.cmd -version
 mvnw.cmd clean verify
 ~~~
 
-Trên **Linux/macOS**:
+On **Linux/macOS**:
 
 ~~~bash
 ./mvnw -version
 ./mvnw clean verify
 ~~~
 
-Trên Linux/macOS, nếu script chưa có quyền thực thi, cần cấp quyền cho `mvnw` một lần:
+On Linux/macOS, if the script lacks execute permissions, grant permission to `mvnw` once:
 
 ~~~bash
 chmod +x mvnw
 ~~~
 
-Nếu lưu dự án trong Git, nhớ duy trì execute bit của script `mvnw` để người khác không phải sửa thủ công. Khi Wrapper chạy lần đầu, Maven được tải về cache, thường dưới `~/.m2/wrapper/dists/`, rồi được dùng cho build. Các lần sau có thể tái sử dụng bản đã tải.
+When storing the project in Git, preserve the execute bit on `mvnw` so teammates do not have to fix permissions manually. When Wrapper runs for the first time, Maven is downloaded to a cache, typically under `~/.m2/wrapper/dists/`, and used for the build. Subsequent runs reuse the cached distribution.
 
-**Không nhầm** `mvn clean verify` với `./mvnw clean verify`: lệnh đầu dùng bản Maven tìm thấy trên `PATH`, lệnh sau dùng Wrapper của dự án. Nếu đang hướng dẫn đồng đội/CI, ưu tiên lệnh Wrapper khi dự án đã chọn cách này.
+**Do not confuse** `mvn clean verify` with `./mvnw clean verify`: the first uses whatever Maven is on `PATH`, while the second uses the project's Wrapper. When guiding teammates or CI, prefer the Wrapper command when the project has adopted it.
 
-### 5.4. Cập nhật Wrapper đúng cách
+### 5.4. Updating the Wrapper Properly
 
-Khi cần đổi bản Maven, có thể chạy lại goal Wrapper với bản Maven mong muốn hoặc cập nhật `distributionUrl` theo tài liệu Wrapper. Sau khi thay đổi, thử `./mvnw -version`/`.\mvnw.cmd -version`, rồi chạy đủ `clean verify` trong môi trường được hỗ trợ. Cân nhắc thêm checksum công bố từ nguồn phân phối tin cậy; **không tự điền một chuỗi SHA-256 đoán mò**.
+When changing the Maven version, you can re-run the Wrapper goal with the desired Maven version or update `distributionUrl` per Wrapper documentation. After updating, test `./mvnw -version`/`.\mvnw.cmd -version`, then run a full `clean verify` in a supported environment. Consider adding checksums published from trusted distribution sources; **never fill in a guessed SHA-256 string**.
 
-Bộ Wrapper giúp thống nhất bản Maven nhưng **không bảo đảm toàn bộ build tái lập** nếu plugin/dependency dùng version linh động, CI khác JDK, hay repository thay đổi nội dung. Vẫn cần kiểm soát POM, JDK, repository và môi trường CI.
+The Wrapper standardizes the Maven version, but **does not guarantee completely reproducible builds** if plugins/dependencies use dynamic versions, CI runs a different JDK, or repository contents change. You still need to control the POM, JDK, repositories, and CI environment.
 
-## 6. `.mvn/extensions.xml`: core extension, dùng khi thật sự cần
+## 6. `.mvn/extensions.xml`: Core Extensions, Use Only When Truly Needed
 
-Maven hỗ trợ **core extension** để mở rộng hành vi của Maven ở mức hệ thống build, thay vì chỉ thực hiện một plugin goal ở một phase. File `.mvn/extensions.xml` có thể khai báo danh sách phần tử `<extension>`, trong đó mỗi extension được xác định bằng `<groupId>`, `<artifactId>` và `<version>`; Maven sẽ tìm artifact trong các repository được cấu hình.
+Maven supports **core extensions** to extend Maven behavior at the build-system level rather than just running a plugin goal in a phase. `.mvn/extensions.xml` can declare a list of `<extension>` elements, each identified by `<groupId>`, `<artifactId>`, and `<version>`; Maven resolves the artifacts from configured repositories.
 
-**Không cần tạo `extensions.xml` trong dự án Java/Maven thông thường.** Chỉ thêm khi dự án thực sự cần một core extension cụ thể và đã kiểm tra tính tương thích với bản Maven đang dùng.
+**There is no need to create `extensions.xml` in an ordinary Java/Maven project.** Add it only when the project genuinely requires a specific core extension and compatibility with the Maven version in use has been verified.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `pom.xml → <build><plugins>`: plugin thực hiện goal (ví dụ compiler, surefire); không đồng nghĩa với core extension.
-- `pom.xml → <build><extensions>` hoặc plugin có `<extensions>true</extensions>`: cơ chế build extension được Maven hỗ trợ, nhưng không giống cách nạp **core extension** sớm từ `.mvn/extensions.xml`.
-- `.mvn/extensions.xml`: nạp core extension cho dự án, có thể ảnh hưởng cách Maven khởi động hoặc xử lý build, nên phải chọn dependency và phiên bản một cách có chủ đích.
+- `pom.xml → <build><plugins>`: plugins executing goals (such as compiler, surefire); not the same as core extensions.
+- `pom.xml → <build><extensions>` or a plugin with `<extensions>true</extensions>`: build extension mechanisms supported by Maven, distinct from early **core extension** loading via `.mvn/extensions.xml`.
+- `.mvn/extensions.xml`: loads core extensions for the project, which can affect how Maven starts up or processes builds, so coordinates and versions must be chosen deliberately.
 
-Không đưa một tọa độ extension không tồn tại vào ví dụ chỉ để lấp file. Một dự án không cần extension sẽ **không có file này** và Maven vẫn hoạt động bình thường.
+Never insert nonexistent extension coordinates into an example just to fill a file. A project that needs no extensions **will not have this file**, and Maven will run normally.
 
-## 7. Thực hành: dựng một dự án dùng `.mvn` và Wrapper
+## 7. Hands-On Practice: Setting Up a Project Using `.mvn` and Wrapper
 
-Ví dụ sau tạo một dự án Java 17 nhỏ, sau đó thêm các file gắn với dự án. Bạn có thể tự tạo file thủ công bằng IDE/text editor. Chạy các lệnh từ thư mục chứa `pom.xml`.
+The example below creates a small Java 17 project and adds project-level configuration files. You can create the files manually in an IDE or text editor. Run commands from the directory containing `pom.xml`.
 
-### Bước 1 — Tạo `pom.xml`
+### Step 1 — Create `pom.xml`
 
-Tạo file `config-demo/pom.xml`:
+Create `config-demo/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -256,9 +256,9 @@ Tạo file `config-demo/pom.xml`:
 </project>
 ~~~
 
-Không thêm thông số heap vào `pom.xml` chỉ vì cần JVM chạy Maven; nó thuộc `jvm.config` hoặc môi trường khởi động. `maven.compiler.release=17` xác định mức Java của mã sản phẩm.
+Do not add heap arguments to `pom.xml` just because the JVM running Maven needs them; those belong in `jvm.config` or launcher environment settings. `maven.compiler.release=17` specifies the Java level of the product code.
 
-### Bước 2 — Tạo mã Java có thể chạy
+### Step 2 — Create Runnable Java Code
 
 File `config-demo/src/main/java/vn/example/configdemo/App.java`:
 
@@ -295,9 +295,9 @@ class AppTest {
 }
 ~~~
 
-Test JUnit sẽ chạy qua Surefire ở phase `test`. Nếu bạn đổi chuỗi trong `App.message()` mà không sửa kỳ vọng, test sẽ thất bại: đó là bằng chứng test thật sự được kích hoạt, không phải một kiểm tra hình thức.
+The JUnit test will run via Surefire in the `test` phase. If you change the string in `App.message()` without updating the expectation, the test fails: this proves the test is genuinely executed rather than being a nominal check.
 
-### Bước 3 — Tạo hai file cấu hình trong `.mvn`
+### Step 3 — Create Two Configuration Files Inside `.mvn`
 
 File `config-demo/.mvn/maven.config`:
 
@@ -312,19 +312,19 @@ File `config-demo/.mvn/jvm.config`:
 -Xmx1024m -Djava.awt.headless=true
 ~~~
 
-Đây là hai file **text thuần UTF-8**; không đặt đoạn `~~~text` hoặc tên file vào nội dung. Một file định nghĩa **Maven CLI options**; file còn lại định nghĩa **JVM options khi chạy Maven**. Không cần tạo `.mvn/extensions.xml` vì ví dụ không dùng core extension.
+These are two **plain UTF-8 text files**; do not include `~~~text` markers or filenames inside their contents. One file defines **Maven CLI options**; the other defines **JVM options for running Maven**. There is no need to create `.mvn/extensions.xml` because the example uses no core extensions.
 
-### Bước 4 — Sinh Wrapper và build
+### Step 4 — Generate Wrapper and Build
 
-Bạn cần `mvn` đã được cài để chạy **lần khởi tạo** Wrapper:
+You need `mvn` installed to run the **initial Wrapper generation**:
 
 ~~~bash
 mvn wrapper:wrapper -Dmaven=3.9.14 -Dtype=only-script
 ~~~
 
-Kiểm tra các file mới: `mvnw`, `mvnw.cmd` và `.mvn/wrapper/maven-wrapper.properties`. Đọc `distributionUrl` trong properties để biết bản Maven mà dự án đã chọn.
+Verify the new files: `mvnw`, `mvnw.cmd`, and `.mvn/wrapper/maven-wrapper.properties`. Inspect `distributionUrl` in the properties file to confirm the Maven version chosen by the project.
 
-Sau đó, **trên Linux/macOS**:
+Then, **on Linux/macOS**:
 
 ~~~bash
 ./mvnw -version
@@ -332,7 +332,7 @@ Sau đó, **trên Linux/macOS**:
 java -cp target/config-demo-1.0.0.jar vn.example.configdemo.App
 ~~~
 
-Hoặc **trên Windows PowerShell**:
+Or **on Windows PowerShell**:
 
 ~~~powershell
 .\mvnw.cmd -version
@@ -340,35 +340,35 @@ Hoặc **trên Windows PowerShell**:
 java -cp target\config-demo-1.0.0.jar vn.example.configdemo.App
 ~~~
 
-Nếu build thành công, Maven tạo `target/config-demo-1.0.0.jar`. Chạy lệnh `java -cp` phía trên sẽ in **chính xác**:
+If the build succeeds, Maven creates `target/config-demo-1.0.0.jar`. Running the `java -cp` command above prints **exact output**:
 
 ~~~text
 Maven project config OK
 ~~~
 
-Tại sao dùng `java -cp` mà không dùng `java -jar`? Vì POM này chưa cấu hình `Main-Class` trong manifest; JAR mặc định không nhất thiết chạy được bằng `java -jar`. Ở đây ứng dụng không có dependency runtime ngoài JDK nên một JAR đặt trên classpath là đủ.
+Why use `java -cp` instead of `java -jar`? Because this POM has not configured `Main-Class` in the manifest; a default JAR cannot necessarily be run with `java -jar`. Here the application has no runtime dependencies outside the JDK, so putting one JAR on the classpath suffices.
 
-Một lần `clean verify` thành công với test ở trên thường hiển thị nội dung tương ứng “Tests run: 1, Failures: 0, Errors: 0, Skipped: 0”. Số giây, thứ tự và chi tiết log Maven có thể khác; hãy kiểm tra test report trong `target/surefire-reports/` và sự tồn tại của JAR thay vì phụ thuộc vào nguyên văn toàn bộ log.
+A successful `clean verify` run with the test above normally reports something like "Tests run: 1, Failures: 0, Errors: 0, Skipped: 0". Exact seconds, ordering, and Maven log details may vary; check test reports in `target/surefire-reports/` and verify the JAR exists rather than relying on verbatim full log matching.
 
-### Bước 5 — Chứng minh vai trò của mỗi file
+### Step 5 — Proving Each File's Role
 
-Làm từng thí nghiệm **một thay đổi tại một thời điểm**:
+Perform each experiment **one change at a time**:
 
-1. Mở `.mvn/maven.config`, tạm xóa riêng dòng `--no-transfer-progress`, sau đó chạy lại một lệnh Maven có tải artifact. Log tải có thể khác; khôi phục dòng ngay sau quan sát. Nếu artifact đã được cache, sự khác biệt có thể không rõ ràng.
-2. Mở `.mvn/jvm.config`, đổi `-Xmx1024m` thành `-Xmx768m`, chạy lại `./mvnw -version` và `./mvnw test`. Ứng dụng vẫn dùng `maven.compiler.release=17`; bạn vừa chỉnh heap JVM chạy Maven, **không phải Java release**. Khôi phục `-Xmx1024m` nếu muốn giữ cấu hình mẫu.
-3. Kiểm tra `.mvn/wrapper/maven-wrapper.properties` để xác nhận `distributionUrl`. So sánh `mvn -version` với `./mvnw -version`; nếu bản Maven cài sẵn khác bản Wrapper thì kết quả sẽ cho thấy sự khác biệt.
-4. Xóa **chỉ thư mục `target/` sau khi đã lưu mã nguồn**, rồi chạy `./mvnw clean verify` để chứng minh `target/` là đầu ra có thể tạo lại; không xóa `.mvn/` hay script Wrapper để “dọn build”.
-5. Tạm đổi một câu khẳng định trong `AppTest.java` cho sai, chạy `./mvnw test` rồi xem `target/surefire-reports/`. Khôi phục test và build lại để bảo đảm trạng thái cuối PASS.
+1. Open `.mvn/maven.config`, temporarily remove only the `--no-transfer-progress` line, then run a Maven command that downloads an artifact. Download logs may differ; restore the line right after observing. If artifacts are already cached, the difference may not be obvious.
+2. Open `.mvn/jvm.config`, change `-Xmx1024m` to `-Xmx768m`, and re-run `./mvnw -version` and `./mvnw test`. The application still uses `maven.compiler.release=17`; you adjusted the heap of the JVM running Maven, **not the Java release**. Restore `-Xmx1024m` if keeping the sample configuration.
+3. Inspect `.mvn/wrapper/maven-wrapper.properties` to verify `distributionUrl`. Compare `mvn -version` against `./mvnw -version`; if the pre-installed Maven differs from the Wrapper version, the outputs will show the difference.
+4. Delete **only `target/` after saving source files**, then run `./mvnw clean verify` to prove `target/` is reproducible output; never delete `.mvn/` or Wrapper scripts to "clean a build".
+5. Temporarily break an assertion in `AppTest.java`, run `./mvnw test`, and inspect `target/surefire-reports/`. Restore the test and rebuild so the final state passes.
 
-**Các thay đổi trong thí nghiệm phải được khôi phục** trước khi commit dự án dùng chung.
+**All experimental changes must be reverted** before committing to a shared project.
 
-## 8. Trường hợp dự án nhiều mô-đun
+## 8. Multi-Module Projects
 
-Trong dự án lớn, hãy giữ một cấu hình `.mvn/` và bộ Wrapper **ở gốc reactor** để dễ thống nhất cách build toàn bộ module:
+In larger projects, keep a single `.mvn/` configuration and Wrapper set **at the reactor root** to unify how all modules build:
 
 ~~~text
 shop/
-├── pom.xml                   # packaging pom, có <modules>
+├── pom.xml                   # packaging pom, with <modules>
 ├── .mvn/
 │   ├── maven.config
 │   ├── jvm.config
@@ -380,59 +380,59 @@ shop/
 └── app/pom.xml
 ~~~
 
-Chạy từ gốc:
+Run from the root:
 
 ~~~bash
 ./mvnw clean verify
 ./mvnw -pl :app -am test
 ~~~
 
-Lệnh thứ nhất xây dựng reactor theo cấu hình cha/con; lệnh thứ hai chọn `app` cùng những module trong reactor mà `app` cần để build. Cấu hình trong `.mvn` phục vụ **cách chạy Maven cho toàn bộ dự án**, nhưng **không tự khai báo quan hệ phụ thuộc giữa module**. Quan hệ đó vẫn nằm trong các POM dưới dạng `<modules>`, `<parent>` và `<dependencies>`.
+The first command builds the reactor per parent/child configuration; the second selects `app` plus the reactor modules `app` depends on to build. Configuration in `.mvn` governs **how Maven runs for the entire project**, but **does not declare module dependency relationships**. Those relationships remain in the POMs via `<modules>`, `<parent>`, and `<dependencies>`.
 
-Khi làm việc trong thư mục con hoặc gọi trực tiếp một executable Maven khác, cách xác định thư mục gốc và nạp cấu hình có thể chịu ảnh hưởng cách khởi chạy. Để tránh mơ hồ cho bài thực hành/CI, hãy **chạy Wrapper từ gốc reactor** và đọc bản Maven thực tế bằng `./mvnw -version`.
+When working inside a subdirectory or invoking another Maven executable directly, root detection and config loading can be affected by how Maven is launched. To avoid ambiguity in exercises and CI, **run Wrapper from the reactor root** and verify the actual Maven version with `./mvnw -version`.
 
-## 9. So sánh `.mvn`, `.m2`, `settings.xml` và các cấu hình liên quan
+## 9. Comparing `.mvn`, `.m2`, `settings.xml`, and Related Configurations
 
-| Vị trí | Thường thuộc về ai? | Dùng để làm gì? | Khuyến nghị |
+| Location | Typically belongs to | Used for | Recommendation |
 | --- | --- | --- | --- |
-| `<project>/.mvn/` | Dự án/nhóm | Quy ước CLI, JVM config, core extensions, Wrapper | Commit cấu hình an toàn cần thiết cho nhóm |
-| `<project>/pom.xml` | Dự án/nhóm | Tọa độ, dependency, plugin, version, module, profiles | Luôn version-control |
-| `<project>/mvnw` và `mvnw.cmd` | Dự án/nhóm | Điểm vào Maven Wrapper đa hệ điều hành | Commit nếu dùng Wrapper |
-| `<user-home>/.m2/settings.xml` | Người dùng/môi trường CI | Mirror, proxy, server credentials, active profiles | Không đưa mật khẩu/token vào Git |
-| `<user-home>/.m2/repository/` | Cache cục bộ | Artifact, POM, plugin đã tải | Không commit vào repo dự án |
-| `<user-home>/.m2/wrapper/dists/` | Cache cục bộ | Các bản Maven do Wrapper tải | Không commit |
-| `<user-home>/.m2/toolchains.xml` | Môi trường cá nhân/CI | Cấu hình JDK/toolchain cho plugin có hỗ trợ | Thường đặt theo từng máy/CI |
-| `<project>/target/` | Đầu ra build | Class, test report, JAR | Thường ignore trong Git |
+| `<project>/.mvn/` | Project / team | CLI conventions, JVM config, core extensions, Wrapper | Commit safe configuration needed by the team |
+| `<project>/pom.xml` | Project / team | Coordinates, dependencies, plugins, versions, modules, profiles | Always version-control |
+| `<project>/mvnw` and `mvnw.cmd` | Project / team | Cross-platform Maven Wrapper entrypoints | Commit if using Wrapper |
+| `<user-home>/.m2/settings.xml` | User / CI environment | Mirrors, proxies, server credentials, active profiles | Never put passwords/tokens into Git |
+| `<user-home>/.m2/repository/` | Local cache | Downloaded artifacts, POMs, plugins | Do not commit to project repo |
+| `<user-home>/.m2/wrapper/dists/` | Local cache | Maven distributions downloaded by Wrapper | Do not commit |
+| `<user-home>/.m2/toolchains.xml` | Local / CI environment | JDK/toolchain configuration for supporting plugins | Typically configured per machine/CI |
+| `<project>/target/` | Build output | Classes, test reports, JARs | Typically ignored in Git |
 
-**Lưu ý phiên bản:** Maven **4** còn có hỗ trợ cấu hình `.mvn/settings.xml` ở cấp dự án; không được mặc định áp dụng hành vi này cho **Maven 3.9.x** trong bài. Với Maven 3, thiết lập môi trường người dùng phổ biến là `~/.m2/settings.xml`; có thể dùng `-s <đường-dẫn>` để chỉ rõ settings file nếu cần, nhưng những thông tin nhạy cảm vẫn không nên đưa vào repo.
+**Version note:** Maven **4** also supports project-level `.mvn/settings.xml`; do not assume this behavior applies to **Maven 3.9.x** in this lesson. For Maven 3, the common user environment settings file is `~/.m2/settings.xml`; you can pass `-s <path>` to point to a specific settings file if needed, though sensitive credentials still should not go into the repo.
 
-Maven Wrapper **không thay thế** `settings.xml`: Wrapper chọn và chạy **bản Maven**, còn `settings.xml` cấu hình nơi tải artifact, proxy, máy chủ và quyền truy cập. `.mvn/maven.config` **không thay thế** POM: nó thêm tùy chọn CLI, còn POM mô tả mô hình build. `.mvn/jvm.config` **không thay thế** Maven Toolchains: một bên cấu hình JVM đang chạy Maven, bên kia có thể giúp plugin chọn JDK khác theo cấu hình toolchain.
+Maven Wrapper **does not replace** `settings.xml`: Wrapper selects and runs the **Maven distribution**, while `settings.xml` configures download repositories, proxies, servers, and access credentials. `.mvn/maven.config` **does not replace** the POM: it adds CLI options, whereas the POM describes the build model. `.mvn/jvm.config` **does not replace** Maven Toolchains: one configures the JVM running Maven, while the other lets plugins choose a different JDK per toolchain configuration.
 
-## 10. Quy ước Git, CI và bảo mật cấu hình
+## 10. Git Conventions, CI, and Configuration Security
 
-Một bộ Wrapper đáng tin nên được đưa vào version control dưới dạng các file mà đúng kiểu Wrapper yêu cầu. Với `only-script`, tối thiểu thường gồm:
+A reliable Wrapper setup should be version-controlled with the exact files required by the chosen Wrapper type. For `only-script`, the minimum typically includes:
 
 ~~~text
 pom.xml
 mvnw
 mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
-.mvn/maven.config          # nếu nhóm dùng
-.mvn/jvm.config            # nếu nhóm dùng
+.mvn/maven.config          # if used by the team
+.mvn/jvm.config            # if used by the team
 ~~~
 
-Đừng mặc định xóa `maven-wrapper.jar` nếu dự án thật sự dùng kiểu `bin`; nó là một phần của bootstrap trong trường hợp đó. Ngược lại, đừng thêm một JAR tải từ nguồn không rõ ràng chỉ vì xem thấy trên blog hướng dẫn cũ.
+Do not blindly delete `maven-wrapper.jar` if the project actually uses the `bin` type; it is part of the bootstrap in that case. Conversely, do not drop in a JAR downloaded from an untrusted source just because an old blog tutorial mentioned it.
 
-Một đoạn `.gitignore` thường hữu ích:
+A useful `.gitignore` snippet:
 
 ~~~gitignore
 target/
 *.log
 ~~~
 
-Quy tắc này tránh commit đầu ra Maven và file log, nhưng **không ignore `.mvn/` hoặc toàn bộ file `*.jar` một cách thiếu cân nhắc**: kiểu `bin` có thể cần theo dõi wrapper JAR. Với Linux/macOS, script `mvnw` cần giữ quyền thực thi trong Git.
+These rules avoid committing Maven outputs and log files, while **not carelessly ignoring `.mvn/` or all `*.jar` files**: the `bin` type may require tracking the wrapper JAR. On Linux/macOS, the `mvnw` script must preserve its executable permission in Git.
 
-Ở CI, quy trình tối thiểu thường là: checkout mã nguồn, cài JDK hỗ trợ, dùng Wrapper của dự án để build, chạy test và giữ kết quả/report. Ví dụ lệnh (trên runner Unix):
+In CI, a minimal workflow typically checks out source code, installs a supported JDK, builds with the project's Wrapper, runs tests, and archives results/reports. Example commands (on a Unix runner):
 
 ~~~bash
 java -version
@@ -440,49 +440,49 @@ java -version
 ./mvnw clean verify
 ~~~
 
-Không commit credentials vào `.mvn/maven.config`, `.mvn/jvm.config`, `maven-wrapper.properties`, `pom.xml` hoặc URL tải Maven. Dùng secrets của CI, cấu hình người dùng/runner và kho nội bộ được tổ chức quản lý. Khi dùng Wrapper, ưu tiên HTTPS, nguồn phân phối tin cậy và checksum SHA-256 hợp lệ cho bản phân phối nếu có thể.
+Do not commit credentials into `.mvn/maven.config`, `.mvn/jvm.config`, `maven-wrapper.properties`, `pom.xml`, or Maven download URLs. Use CI secrets, user/runner configurations, and organization-managed internal repositories. When using Wrapper, prefer HTTPS, trusted distribution sources, and valid SHA-256 checksums for the distribution whenever possible.
 
-Với team nhiều môi trường, điều nên thống nhất là: bản JDK tối thiểu, bản Maven qua Wrapper, plugin/dependency version ở POM, quy tắc tests, và cách cung cấp settings/secrets cho CI. Chỉ có Wrapper vẫn chưa bảo đảm mọi máy tạo ra artifact giống hệt nhau nếu các đầu vào khác thay đổi.
+Across multi-environment teams, align on: minimum JDK version, Maven version via Wrapper, plugin/dependency versions in the POM, test rules, and how settings/secrets are supplied to CI. Wrapper alone does not ensure identical artifacts across every machine if other inputs vary.
 
-## 11. Lỗi thường gặp và cách xác định nguyên nhân
+## 11. Common Errors and Root-Cause Identification
 
-| Triệu chứng | Cần kiểm tra và xử lý |
+| Symptom | What to check and how to handle |
 | --- | --- |
-| Không thấy `.mvn` trong IDE/Explorer | Bật hiển thị file/thư mục ẩn; kiểm tra đang mở đúng gốc dự án |
-| Chạy `mvnw` hoặc `mvnw.cmd` nhưng “file not found” | Script đặt ở gốc dự án; đứng đúng thư mục, dùng `./mvnw` (Unix) hoặc `.\mvnw.cmd` (PowerShell) |
-| `Permission denied` với `./mvnw` | Thiếu execute bit; kiểm tra permission và `chmod +x mvnw` trên môi trường Unix |
-| Không thấy `maven-wrapper.jar` | Có thể đang dùng `only-script`; kiểm tra các file do Wrapper Plugin tạo và kiểu phân phối |
-| Wrapper không tải được Maven | Kiểm tra mạng, proxy, URL trong `maven-wrapper.properties`, repository nội bộ và checksum nếu đã cấu hình |
-| `mvn -version` khác `./mvnw -version` | Hai lệnh dùng hai cách chọn Maven; Wrapper ưu tiên bản đã khai báo trong dự án |
-| Maven báo lỗi option khi nạp `maven.config` | Maven 3.9 yêu cầu một argument trên mỗi dòng; đừng gộp `-B -U` cùng một dòng |
-| Maven 3 báo `Could not find or load main class #` | Có thể có dòng comment `#` trong `.mvn/jvm.config`; xóa comment kiểu này |
-| `Unrecognized VM option` hoặc JVM không khởi động | Sai tham số trong `jvm.config` hoặc JDK không hỗ trợ tham số đó |
-| `release version 17 not supported` | Maven đang chạy bằng JDK quá cũ; kiểm tra `mvn -version`/`./mvnw -version` và `JAVA_HOME` |
-| `NoClassDefFoundError` khi chạy artifact | Runtime classpath/JAR thiếu dependency; Wrapper và `jvm.config` không tự tạo fat JAR |
-| Đã thêm `.mvn/extensions.xml` rồi build lỗi ngay khi khởi động | Kiểm tra tọa độ, phiên bản và khả năng tương thích core extension; gỡ extension thử nghiệm khi không cần |
-| CI chạy tốt trên máy A nhưng không trên máy B | So sánh JDK, Wrapper version, `settings.xml`/mirror, profile, biến môi trường, plugin và dependency versions |
-| File `target` vẫn có JAR sau lệnh `compile` | Có thể JAR từ build cũ; dùng `./mvnw clean compile` để so sánh trên trạng thái sạch |
+| Cannot see `.mvn` in IDE/Explorer | Enable showing hidden files/folders; verify you opened the right project root |
+| Running `mvnw` or `mvnw.cmd` says "file not found" | Scripts sit at project root; stand in the right directory and use `./mvnw` (Unix) or `.\mvnw.cmd` (PowerShell) |
+| `Permission denied` on `./mvnw` | Missing execute bit; check permissions and run `chmod +x mvnw` on Unix environments |
+| Cannot see `maven-wrapper.jar` | Likely using `only-script`; verify the files created by Wrapper Plugin and the distribution type |
+| Wrapper fails to download Maven | Check network, proxy, URL in `maven-wrapper.properties`, internal mirror/repository, and checksum if configured |
+| `mvn -version` differs from `./mvnw -version` | The two commands select Maven differently; Wrapper uses the version declared by the project |
+| Maven reports option error loading `maven.config` | Maven 3.9 requires one argument per line; do not combine `-B -U` on a single line |
+| Maven 3 reports `Could not find or load main class #` | Likely a `#` comment line inside `.mvn/jvm.config`; remove such comments |
+| `Unrecognized VM option` or JVM fails to start | Invalid flag in `jvm.config` or unsupported by the current JDK |
+| `release version 17 not supported` | Maven is running on too old a JDK; check `mvn -version`/`./mvnw -version` and `JAVA_HOME` |
+| `NoClassDefFoundError` when running artifact | Runtime classpath/JAR is missing dependencies; Wrapper and `jvm.config` do not create a fat JAR |
+| Build fails immediately at startup after adding `.mvn/extensions.xml` | Verify coordinates, version, and compatibility of the core extension; remove experimental extensions when unneeded |
+| CI succeeds on machine A but fails on machine B | Compare JDK, Wrapper version, `settings.xml`/mirrors, profiles, environment variables, and plugin/dependency versions |
+| `target` still contains a JAR after `compile` | Could be a JAR from an earlier build; run `./mvnw clean compile` to compare from a clean state |
 
-Mẹo phân tích: lỗi xảy ra **trước khi Maven chạy một plugin** thường liên quan khởi động JVM, file `.mvn`, Wrapper hoặc tải extension; lỗi trong phase `compile`/`test` có thể là POM/plugin/mã nguồn. Xác định bước đầu tiên thất bại giúp bạn sửa đúng lớp nguyên nhân.
+Diagnostic tip: errors happening **before Maven executes any plugin** usually relate to JVM startup, `.mvn` files, Wrapper, or extension loading; errors in `compile`/`test` phases typically involve the POM, plugins, or source code. Identifying the first failing stage points you directly to the right layer.
 
-## 12. Bài tập cuối bài và tiêu chí tự kiểm tra
+## 12. End-of-Lesson Exercises and Self-Check Criteria
 
-**Bài tập A — Phân loại file:** Trong cấu trúc `config-demo`, chỉ ra file nào nằm trong project root, file nào nằm trong `.mvn`, file nào ở `~/.m2` và file nào do build tạo ra. Giải thích vì sao không thể thay thế `pom.xml` bằng `maven.config`.
+**Exercise A — File Classification:** In the `config-demo` layout, identify which files sit at the project root, which live in `.mvn`, which live in `~/.m2`, and which are generated by the build. Explain why `maven.config` cannot replace `pom.xml`.
 
-**Bài tập B — Cấu hình CLI:** Tạo `.mvn/maven.config` có `-B` và `--no-transfer-progress` trên hai dòng. Chạy `./mvnw clean verify`. Giải thích Maven 3.9 xử lý mỗi dòng thế nào và vì sao không để `-DskipTests` làm mặc định khi học build.
+**Exercise B — CLI Configuration:** Create `.mvn/maven.config` with `-B` and `--no-transfer-progress` on two lines. Run `./mvnw clean verify`. Explain how Maven 3.9 parses each line and why `-DskipTests` should not be set as a default while learning builds.
 
-**Bài tập C — Cấu hình JVM:** Tạo `.mvn/jvm.config` như mẫu, đọc giá trị `maven.compiler.release` trong POM. Nêu rõ cái nào tác động lên heap JVM đang chạy Maven, cái nào tác động lên cấp Java khi biên dịch.
+**Exercise C — JVM Configuration:** Create `.mvn/jvm.config` as in the sample and inspect `maven.compiler.release` in the POM. State clearly which one affects the heap of the JVM running Maven and which affects the Java target level during compilation.
 
-**Bài tập D — Wrapper:** Từ một checkout sạch có đủ `mvnw`, `mvnw.cmd` và `maven-wrapper.properties`, chạy `./mvnw -version`/`.\mvnw.cmd -version` để xác nhận bản Maven. Giải thích bản Maven được chọn nằm ở đâu, và vì sao Wrapper vẫn cần JDK.
+**Exercise D — Wrapper:** From a clean checkout containing `mvnw`, `mvnw.cmd`, and `maven-wrapper.properties`, run `./mvnw -version`/`.\mvnw.cmd -version` to confirm the Maven version. Explain where the selected Maven version is defined and why the Wrapper still requires a JDK.
 
-**Bài tập E — Kiểm chứng build:** Chạy `clean verify`, xem một test PASS và chạy JAR với `java -cp`. Tạm sửa test để thấy `BUILD FAILURE`, sau đó khôi phục test và build lại thành công.
+**Exercise E — Build Verification:** Run `clean verify`, observe a passing test, and run the JAR with `java -cp`. Temporarily break the test to observe `BUILD FAILURE`, then restore the test and rebuild successfully.
 
-Bạn hoàn thành bài khi có thể **đọc một cây thư mục Maven và biết đúng trách nhiệm của từng tệp**, tự cấu hình `maven.config`/`jvm.config`, sử dụng Wrapper đa hệ điều hành, phân biệt `.mvn` với `.m2` và xử lý được một lỗi khởi động Maven phổ biến.
+You have completed the lesson when you can **read a Maven directory tree and state the exact responsibility of each file**, configure `maven.config`/`jvm.config`, use the Wrapper across operating systems, distinguish `.mvn` from `.m2`, and troubleshoot common Maven startup errors.
 
-## 13. Tài liệu chính thức để tra cứu
+## 13. Official References
 
-- [Apache Maven — Configuring Maven](https://maven.apache.org/configure): giải thích `.mvn/maven.config`, `.mvn/jvm.config`, `.mvn/extensions.xml`, `MAVEN_OPTS` và `settings.xml`.
-- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): cách tạo Wrapper, các kiểu `only-script`/`bin`/`script`/`source`, và cách dùng `mvnw`.
-- [Apache Maven Wrapper Plugin](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): tham số `-Dmaven`, `-Dtype` và cách xác minh distribution.
-- [Using Extensions](https://maven.apache.org/guides/mini/guide-using-extensions.html): phân biệt core extension và build extension.
-- [Maven 3.9.0 Release Notes](https://maven.apache.org/docs/3.9.0/release-notes.html): thay đổi cách đọc từng argument trong `.mvn/maven.config`.
+- [Apache Maven — Configuring Maven](https://maven.apache.org/configure): explains `.mvn/maven.config`, `.mvn/jvm.config`, `.mvn/extensions.xml`, `MAVEN_OPTS`, and `settings.xml`.
+- [Apache Maven Wrapper](https://maven.apache.org/tools/wrapper/): how to generate the Wrapper, types `only-script`/`bin`/`script`/`source`, and using `mvnw`.
+- [Apache Maven Wrapper Plugin](https://maven.apache.org/tools/wrapper/maven-wrapper-plugin/wrapper-mojo.html): parameters `-Dmaven`, `-Dtype`, and distribution verification.
+- [Using Extensions](https://maven.apache.org/guides/mini/guide-using-extensions.html): distinguishing core extensions and build extensions.
+- [Maven 3.9.0 Release Notes](https://maven.apache.org/docs/3.9.0/release-notes.html): changes in how arguments in `.mvn/maven.config` are parsed.

@@ -1,27 +1,27 @@
-# Lowercase, asciifolding, stop word và stemming
+# Lowercase, asciifolding, Stop Words, and Stemming
 
-## 1. Vì sao cần các bước xử lý token?
+## 1. Why Are Token Processing Steps Needed?
 
-Khi người dùng tìm **“RUNNING café”** nhưng tiêu đề sản phẩm lại là **“The Running Café”**, Elasticsearch phải quyết định những chuỗi nào được coi là tương đương. Chỉ lập chỉ mục nguyên văn và so sánh toàn bộ chuỗi sẽ bỏ sót nhiều kết quả. Ngược lại, chuẩn hóa quá mạnh có thể làm mất khác biệt quan trọng giữa các từ và giảm chất lượng tìm kiếm.
+When a user searches **"RUNNING café"** while a product title is **"The Running Café"**, Elasticsearch must decide which strings count as equivalent. Indexing verbatim and comparing whole strings will miss many matches. Conversely, overly aggressive normalization can erase important distinctions between words and degrade search quality.
 
-Trong Elasticsearch, field `text` thường được đưa qua một **analyzer** để tạo các **token** (đơn vị tra cứu trong Lucene). Bốn nhóm xử lý phổ biến là:
+In Elasticsearch, a `text` field typically passes through an **analyzer** to produce **tokens** (lookup units in Lucene). Four common processing categories are:
 
-- **Lowercase:** đổi chữ hoa thành chữ thường, ví dụ `Running` → `running`.
-- **Asciifolding:** chuyển một số ký tự Unicode có dấu hoặc dạng mở rộng sang chuỗi ASCII gần tương đương, ví dụ `café` → `cafe`.
-- **Stop word filtering:** loại bỏ những token thuộc danh sách từ dừng đã chọn, ví dụ `the`, `a`, `in` trong một bộ stop word tiếng Anh.
-- **Stemming:** biến các dạng biến tố thành dạng gốc gần đúng để khớp rộng hơn, ví dụ `running` → `run` với một English stemmer thích hợp.
+- **Lowercase:** converts uppercase letters to lowercase, e.g. `Running` → `running`.
+- **Asciifolding:** converts many accented or extended Unicode characters to near-equivalent ASCII strings, e.g. `café` → `cafe`.
+- **Stop word filtering:** removes tokens belonging to a selected stop word list, such as `the`, `a`, `in` in an English stop word set.
+- **Stemming:** reduces inflected forms to an approximate root stem for broader matching, e.g. `running` → `run` with an appropriate English stemmer.
 
-Bài thuộc chương **Phân tích văn bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Việc hiểu bốn bộ lọc ảnh hưởng trực tiếp tới cách thiết kế mapping, dùng `match`, `match_phrase` và Query DSL, diễn giải relevance scoring và đo độ chính xác của kết quả. Khi tích hợp Java hoặc Spring Data Elasticsearch, phần lớn hành vi này do **mapping/analyzer ở Elasticsearch** quyết định; kiểu `String` trong Java không tự chọn cách tách từ.
+This lesson belongs to the **Text Analysis** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Understanding these four filters directly impacts mapping design, using `match`, `match_phrase`, and Query DSL, interpreting relevance scoring, and measuring result accuracy. When integrating Java or Spring Data Elasticsearch, most of this behavior is governed by **mappings and analyzers in Elasticsearch**; Java's `String` type does not choose tokenization rules on its own.
 
-Sau bài học, bạn có thể giải thích vai trò, giới hạn và thứ tự của từng bộ lọc; tự chạy `_analyze` để xem token; tạo index chứa nhiều analyzer để so sánh; thực hiện truy vấn và đánh giá tác động đến recall, precision, phrase matching, độ lớn index và chi phí reindex.
+After this lesson, you will be able to explain the role, limitations, and ordering of each filter; run `_analyze` yourself to inspect tokens; create an index with multiple analyzers for comparison; run queries; and evaluate impacts on recall, precision, phrase matching, index size, and reindexing costs.
 
-## 2. Analyzer gồm những thành phần nào?
+## 2. What Components Make Up an Analyzer?
 
-Một **custom analyzer** thường xử lý văn bản theo chuỗi:
+A **custom analyzer** typically processes text in a pipeline:
 
 ~~~mermaid
 flowchart LR
-    A["Input: The Running in a Café"] --> B["Character filters (nếu có)"]
+    A["Input: The Running in a Café"] --> B["Character filters (if any)"]
     B --> C["Tokenizer: standard"]
     C --> D["lowercase"]
     D --> E["asciifolding"]
@@ -31,28 +31,28 @@ flowchart LR
     H --> I["Lucene inverted index"]
 ~~~
 
-Để phân biệt đúng các lớp:
+To distinguish each layer properly:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Character filter** | Biến đổi chuỗi trước khi tokenizer chạy | Thay thế pattern/HTML entity trong cấu hình phù hợp |
-| **Tokenizer** | Chia chuỗi thành các token theo ranh giới | `standard` tách `The Running in a Café` thành các token |
-| **Token filter** | Thêm, bỏ hoặc thay token sau tokenizer | `lowercase`, `asciifolding`, `stop`, `stemmer` |
-| **Analyzer** | Kết hợp tokenizer, char filter và token filter | `custom` analyzer do ứng dụng định nghĩa |
-| **Normalizer** | Chuẩn hóa trường `keyword`, vẫn phải cho ra một token | `lowercase` + `asciifolding` trên mã/nhãn khi phù hợp |
+| **Character filter** | Transforms the string before the tokenizer runs | Pattern/HTML entity replacement when appropriately configured |
+| **Tokenizer** | Splits the string into tokens along boundaries | `standard` splits `The Running in a Café` into tokens |
+| **Token filter** | Adds, removes, or alters tokens after the tokenizer | `lowercase`, `asciifolding`, `stop`, `stemmer` |
+| **Analyzer** | Combines tokenizer, character filters, and token filters | Application-defined `custom` analyzer |
+| **Normalizer** | Normalizes a `keyword` field, still outputting a single token | `lowercase` + `asciifolding` on codes/labels when appropriate |
 
-**Token không chỉ là chuỗi.** Kết quả `_analyze` thường có `token`, `start_offset`, `end_offset`, `type`, `position`. Vị trí token quan trọng với phrase query; việc bỏ stop word có thể để lại **khoảng vị trí** giữa các token còn lại.
+**A token is more than a string.** `_analyze` output usually includes `token`, `start_offset`, `end_offset`, `type`, and `position`. Token positions matter for phrase queries; removing stop words can leave **position gaps** between remaining tokens.
 
-### 2.1. Hai thời điểm phân tích
+### 2.1. Two Analysis Moments
 
-- **Index-time analysis:** Khi ghi document, analyzer của field sinh term để lưu trong inverted index.
-- **Search-time analysis:** Khi gửi truy vấn full-text như `match`, Elasticsearch phân tích văn bản truy vấn theo analyzer tìm kiếm của field (nếu có), rồi tạo truy vấn trên các term.
+- **Index-time analysis:** When writing a document, the field's analyzer produces terms to store in the inverted index.
+- **Search-time analysis:** When sending a full-text query such as `match`, Elasticsearch analyzes the query text using the field's search analyzer (if present) and constructs a term-based query.
 
-Ví dụ hai phía cùng dùng analyzer phù hợp:
+Example with both sides using a compatible analyzer:
 
 ~~~text
 Index text:   "The Running Café"
-  analyzer:   the -> [stop: bỏ]
+  analyzer:   the -> [stop: dropped]
               running -> run
               café -> cafe
   terms:      run, cafe
@@ -63,11 +63,11 @@ Search text:  "RUNNING cafe"
   terms:      run, cafe
 ~~~
 
-Truy vấn có khả năng khớp vì index và search sinh ra các term tương thích. Nếu phía ghi dùng stemming mà phía tìm lại dùng một analyzer rất khác, hệ thống có thể bỏ sót document hoặc tăng false positive. Mục tiêu là thiết kế **tương thích**, không nhất thiết mọi trường hợp phải dùng đúng một analyzer cho cả hai thời điểm.
+The query can match because indexing and search produce compatible terms. If indexing uses stemming while search uses a very different analyzer, the system can miss documents or increase false positives. The goal is **compatibility**, not necessarily using the exact same analyzer at both times in every case.
 
-### 2.2. Thứ tự bộ lọc có ý nghĩa
+### 2.2. Filter Order Matters
 
-Với một analyzer tiếng Anh thường dùng:
+For a typical English analyzer:
 
 ~~~text
 standard tokenizer
@@ -77,39 +77,39 @@ standard tokenizer
   -> stemmer
 ~~~
 
-Đặt `lowercase` trước bước so sánh với danh sách stop word giúp xử lý chữ hoa/chữ thường nhất quán. Nếu dùng asciifolding trước stop filter, cần chú ý **danh sách stop word phải ở dạng phù hợp với token sau folding**. Sau cùng, stemming xử lý những token còn lại.
+Placing `lowercase` before comparing against a stop word list ensures consistent handling of letter case. If `asciifolding` runs before the stop filter, make sure **the stop word list matches the folded token forms**. Finally, stemming processes the remaining tokens.
 
-Không có một thứ tự duy nhất đúng cho mọi ngôn ngữ. Ví dụ ở hệ thống dùng synonym, elision, stop word có ngữ cảnh hoặc xử lý tiếng Việt, thứ tự analyzer cần được thử nghiệm và bảo đảm không phá vỡ hành vi của synonym/phrase query.
+There is no single order that works for every language. In systems using synonyms, elisions, context-sensitive stop words, or Vietnamese processing, filter ordering must be tested to ensure it does not break synonym or phrase query behavior.
 
-## 3. Lowercase: chuẩn hóa chữ hoa và chữ thường
+## 3. Lowercase: Normalizing Letter Case
 
-Bộ lọc `lowercase` thay thế ký tự chữ hoa bằng chữ thường ở cấp token.
+The `lowercase` filter replaces uppercase characters with lowercase at the token level.
 
 ~~~text
 Input:   "WiReLeSs HEADPHONES"
 Tokens:  "wireless", "headphones"
 ~~~
 
-Nhờ đó, `match title="WIRELESS"` có thể tìm document có `title="Wireless Headphones"` nếu cả index-time và search-time analyzer phù hợp.
+As a result, `match title="WIRELESS"` can find documents with `title="Wireless Headphones"` when both index-time and search-time analyzers are compatible.
 
-### 3.1. Lowercase không đồng nghĩa bỏ dấu
+### 3.1. Lowercasing Is Not Diacritic Removal
 
 ~~~text
 "CAFÉ" -> "café"     (lowercase)
-"café" -> "cafe"     (asciifolding, nếu áp dụng)
+"café" -> "cafe"     (asciifolding, if applied)
 ~~~
 
-Lowercase **không biến** `café` thành `cafe`. Đây là hai việc độc lập. Nó cũng không tự biến `running` thành `run`, không bỏ `the`, và không phân tích một tên sản phẩm thành các ý nghĩa nghiệp vụ.
+Lowercasing **does not turn** `café` into `cafe`. These are two independent steps. Nor does it turn `running` into `run`, drop `the`, or interpret product names into business concepts.
 
-### 3.2. Các trường hợp ngôn ngữ đặc biệt
+### 3.2. Language-Specific Special Cases
 
-Thao tác chữ hoa/chữ thường phụ thuộc quy tắc Unicode/ngôn ngữ. Elasticsearch có hỗ trợ cấu hình lowercase filter với những lựa chọn ngôn ngữ đặc biệt trong một số trường hợp (ví dụ tiếng Thổ Nhĩ Kỳ). Đừng tự giả định phép đổi chữ thường của mọi ngôn ngữ đều tương đương một phép đổi ASCII.
+Case folding follows Unicode/language rules. Elasticsearch supports configuring the lowercase filter with special language options in certain cases (such as Turkish). Do not assume case conversion in every language behaves identically to ASCII.
 
-Nếu nghiệp vụ yêu cầu phân biệt chữ hoa/chữ thường (mã sản phẩm, mã định danh, token bảo mật), **không nên** áp dụng lowercasing một cách vô điều kiện. Các giá trị kiểu này thường dùng `keyword` không normalizer, hoặc normalizer có quy tắc nghiệp vụ được xác định rõ.
+If business logic requires case sensitivity (product codes, identifiers, security tokens), **do not** apply lowercasing unconditionally. Those values typically use a `keyword` field without a normalizer, or a normalizer with well-defined business rules.
 
-## 4. Asciifolding: chuẩn hóa dấu và ký tự Unicode
+## 4. Asciifolding: Normalizing Diacritics and Unicode Characters
 
-`asciifolding` là một **token filter** thay thế nhiều ký tự không thuộc ASCII bằng ký tự ASCII tương đương gần đúng.
+`asciifolding` is a **token filter** that replaces many non-ASCII characters with approximate ASCII equivalents.
 
 ~~~text
 "café"    -> "cafe"
@@ -117,24 +117,24 @@ Nếu nghiệp vụ yêu cầu phân biệt chữ hoa/chữ thường (mã sản
 "naïve"   -> "naive"
 ~~~
 
-Trong ứng dụng tìm sản phẩm, người dùng có thể gõ `cafe` thay cho `café` hoặc ngược lại. Asciifolding thường làm tăng khả năng hai dạng nhập này khớp nhau.
+In a product search app, users might type `cafe` instead of `café` or vice versa. `asciifolding` increases the chance these two input variants match.
 
-**Lưu ý về ngữ nghĩa:** đó là **chuẩn hóa ký tự**, không phải dịch thuật, phiên âm chính xác cho mọi ngôn ngữ hay phân đoạn từ. Hai từ vốn khác nhau có thể cùng rơi vào một dạng ASCII, khiến precision giảm. Đặc biệt với tiếng Việt, bỏ dấu có thể hợp nhất các từ khác nghĩa; không nên coi asciifolding là giải pháp đầy đủ cho tìm kiếm tiếng Việt.
+**Semantic caveat:** this is **character normalization**, not translation, accurate transliteration for all languages, or word segmentation. Two distinct words can collapse to the same ASCII form, lowering precision. Especially in Vietnamese, stripping diacritics can merge words of completely different meaning; do not treat `asciifolding` as a complete Vietnamese search solution.
 
-### 4.1. Khác biệt giữa lowercasing và folding
+### 4.1. Difference Between Lowercasing and Folding
 
-| Văn bản | Sau lowercase | Sau lowercase + asciifolding |
+| Text | After `lowercase` | After `lowercase` + `asciifolding` |
 |---|---|---|
 | `CAFÉ` | `café` | `cafe` |
 | `RÉSUMÉ` | `résumé` | `resume` |
 | `NAÏVE` | `naïve` | `naive` |
 | `RUNNING` | `running` | `running` |
 
-Chữ `RUNNING` không có dấu cần fold, và asciifolding không thực hiện stemming.
+`RUNNING` has no diacritics to fold, and `asciifolding` does not perform stemming.
 
-### 4.2. Giữ cả token gốc với `preserve_original`
+### 4.2. Keeping the Original Token with `preserve_original`
 
-Bộ lọc `asciifolding` có tùy chọn `preserve_original`. Khi bật, analyzer có thể sinh **cả token gốc và token đã fold**:
+The `asciifolding` filter supports the `preserve_original` option. When enabled, the analyzer can emit **both the original token and the folded token**:
 
 ~~~json
 {
@@ -143,29 +143,29 @@ Bộ lọc `asciifolding` có tùy chọn `preserve_original`. Khi bật, analyz
 }
 ~~~
 
-Ví dụ `café` có thể góp cả `café` và `cafe` vào chuỗi token ở cùng vị trí. Cách này giữ thêm dấu vết từ gốc, nhưng cũng tăng số term và có thể tác động tới scoring/phrase query. Phải thử với `_analyze` và dữ liệu thực tế để tránh suy đoán.
+For instance, `café` can contribute both `café` and `cafe` to the token stream at the same position. This preserves traces of the original word, but it also increases term counts and can affect scoring and phrase queries. Test with `_analyze` and real data rather than guessing.
 
-**Khi nào cân nhắc?** Muốn hỗ trợ cả dạng có dấu và không dấu nhưng vẫn còn khả năng phân biệt để điều chỉnh relevance bằng field/subfield khác. Nếu chỉ cần exact match theo giá trị chuẩn hóa, `keyword` cùng normalizer phù hợp có thể đơn giản hơn.
+**When to consider it?** When you want to support both accented and unaccented forms while retaining a distinction for tuning relevance with other fields/subfields. If you only need exact matching on a normalized value, `keyword` with an appropriate normalizer can be simpler.
 
-## 5. Stop word: loại bỏ token theo danh sách
+## 5. Stop Words: Removing Tokens by List
 
-**Stop word** là token được coi là ít hữu ích đối với một loại truy vấn cụ thể và có thể loại bỏ trong analysis. Ví dụ bộ stop word tiếng Anh thông dụng chứa nhiều từ như `the`, `a`, `in`, `and`, `of`.
+A **stop word** is a token considered less useful for a particular query type and eligible for removal during analysis. For example, a standard English stop word list contains words such as `the`, `a`, `in`, `and`, and `of`.
 
 ~~~text
 Input:      "The Running in a Café"
-Sau fold:   the, running, in, a, cafe
-Sau stop:   running, cafe
+After fold: the, running, in, a, cafe
+After stop: running, cafe
 ~~~
 
-### 5.1. Stop word do ai quyết định?
+### 5.1. Who Decides What a Stop Word Is?
 
-Không có danh sách từ dừng “đúng” cho mọi dữ liệu. Trong Elasticsearch, bạn có thể dùng:
+There is no universally "correct" stop word list for all data. In Elasticsearch, you can use:
 
-- Một bộ có sẵn như `_english_` khi làm việc với tiếng Anh.
-- Danh sách từ dừng tự khai báo bằng `stopwords`.
-- Bộ được quản lý ngoài cấu hình analyzer (khi môi trường và cơ chế deployment hỗ trợ), với quy trình kiểm soát phiên bản.
+- A built-in preset like `_english_` when working with English.
+- A custom list declared via `stopwords`.
+- Externally managed lists outside the analyzer definition (when supported by your environment and deployment mechanism), with version control.
 
-Ví dụ filter cho một tập stop word nhỏ:
+Example filter for a small stop word set:
 
 ~~~json
 {
@@ -174,51 +174,51 @@ Ví dụ filter cho một tập stop word nhỏ:
 }
 ~~~
 
-**Không nên** sao chép stop list tiếng Anh sang văn bản tiếng Việt rồi kỳ vọng hợp lý. Một danh sách stop word tiếng Việt cũng phải được kiểm tra trên câu truy vấn thực tế; các từ chức năng đôi khi rất quan trọng để phân biệt ý nghĩa.
+**Do not** copy an English stop list onto Vietnamese text and expect sensible results. Any Vietnamese stop word list must also be verified on real user queries; function words are often crucial for distinguishing meaning.
 
-### 5.2. Điểm có lợi và cái giá của stop word
+### 5.2. Benefits and Costs of Stop Words
 
-**Lợi ích có thể có:** giảm số term phổ biến trong inverted index, giảm nhiễu từ những từ quá thường gặp và thay đổi mức độ phân biệt của các truy vấn tìm kiếm.
+**Potential benefits:** fewer ultra-common terms in the inverted index, less noise from overly frequent words, and shifted term discrimination in search queries.
 
-**Rủi ro:** truy vấn chỉ có stop word có thể trở thành **zero-token query**; phrase query có thể bị ảnh hưởng bởi khoảng vị trí; việc loại bỏ một từ có ý nghĩa phủ định hoặc chỉ định có thể đổi ngữ nghĩa. Chẳng hạn các cụm tiếng Anh kiểu “to be or not to be” hoặc tên thương hiệu/tên tác phẩm phụ thuộc stop word có thể cần giữ nguyên.
+**Risks:** stop-word-only queries can become **zero-token queries**; phrase queries can be affected by position gaps; removing negation or determiner words can invert or alter meaning. For instance, English phrases like "to be or not to be", brand names, or titles that depend on stop words may need them preserved.
 
-Với `match`, khi tất cả token truy vấn bị loại, mặc định `zero_terms_query: none` thường dẫn tới **không có hit**. Có thể cấu hình `zero_terms_query: all` cho tình huống phù hợp, nhưng như vậy truy vấn bị phân tích rỗng có thể trả **toàn bộ document**, dễ tạo kết quả ngoài mong muốn. Hãy chọn theo hành vi ứng dụng thay vì bật toàn cục.
+With `match`, when all query tokens are stripped, the default `zero_terms_query: none` typically returns **zero hits**. You can set `zero_terms_query: all` where appropriate, though doing so turns an emptied query into **match-all**, easily surprising users and consuming resources if enabled indiscriminately. Choose per application behavior rather than enabling globally.
 
-### 5.3. Stop filter và phrase matching
+### 5.3. Stop Filters and Phrase Matching
 
-Stop filter thường giữ **thông tin khoảng cách vị trí** để một phrase query vẫn có thể phản ánh vị trí tương đối của các term còn lại. Ví dụ hai câu `"running in a cafe"` và `"running cafe"` có thể tạo hai đồ hình vị trí khác nhau sau khi bỏ stop words.
+A stop filter usually preserves **position gap information** so phrase queries still reflect relative spacing between remaining terms. For instance, `"running in a cafe"` and `"running cafe"` can yield different position graphs after removing stop words.
 
-Không thể kết luận hai phrase này sẽ khớp giống nhau chỉ vì còn cùng tập token `run, cafe`. Cần kiểm tra `position` trong `_analyze` và thử `match_phrase`/`slop` trên chính mapping đang dùng.
+You cannot assume those two phrases will match identically just because both end up with the tokens `run, cafe`. Inspect `position` in `_analyze` and test `match_phrase`/`slop` on your actual mapping.
 
-## 6. Stemming: gom các dạng biến tố về một dạng chung
+## 6. Stemming: Grouping Inflected Forms Under One Base Form
 
-**Stemming** dùng thuật toán ngôn ngữ để biến các biến thể của từ về **stem** phục vụ khớp tìm kiếm. Với English stemmer thích hợp:
+**Stemming** uses language algorithms to reduce word variants to a **stem** for search matching. With a suitable English stemmer:
 
 ~~~text
-running    -> run
-connected  -> connect
+running     -> run
+connected   -> connect
 connections -> connect
 ~~~
 
-Mục đích không phải sinh ra một từ điển hoàn chỉnh. Stem có thể không phải từ đúng chính tả, và một số hình thái khác nhau vẫn không được gom về cùng stem. Điều này khác **lemmatization** (quy về dạng từ điển dựa trên hiểu biết hình thái/ngữ cảnh).
+The goal is not to produce valid dictionary headwords. A stem might not be a valid spelled word, and some related morphological forms may not collapse to the same stem. This differs from **lemmatization** (reducing to dictionary lemmas using morphological/contextual knowledge).
 
-### 6.1. Khi nào stemming hữu ích?
+### 6.1. When Is Stemming Helpful?
 
-Ứng dụng tìm kiếm bài viết hoặc sản phẩm bằng tiếng Anh thường muốn `running` và `run` liên quan nhau. Stemming có thể tăng **recall**: người dùng gõ một dạng nhưng tìm được document chứa dạng biến tố khác.
+Applications searching English articles or products usually want `running` and `run` connected. Stemming can increase **recall**: users type one form and retrieve documents containing inflected variants.
 
-Đánh đổi là **over-stemming**: hai từ không nên đồng nhất bị gom về cùng stem, làm giảm precision; hoặc **under-stemming**: hai dạng đáng lẽ liên quan nhưng vẫn khác nhau. Thuật toán mạnh/yếu phải chọn theo mục tiêu relevance.
+The trade-off is **over-stemming**: two words that should stay distinct collapse to the same stem, lowering precision; or **under-stemming**: two related forms remain separate. Choose lighter or stronger algorithms based on relevance targets.
 
-Ví dụ các stemmer tiếng Anh có thể bao gồm nhiều mức xử lý như `english`, `light_english`, `minimal_english` tùy những ngôn ngữ/biến thể được phiên bản Elasticsearch hỗ trợ. Không mặc định “stemming càng mạnh càng tốt”.
+For example, English stemmers can offer several aggressiveness levels such as `english`, `light_english`, or `minimal_english` depending on languages/variants supported by your Elasticsearch version. Never assume "stronger stemming is always better".
 
-### 6.2. Stemming phụ thuộc ngôn ngữ
+### 6.2. Stemming Is Language-Dependent
 
-Một English stemmer **không phù hợp để áp trực tiếp cho tiếng Việt**. Tiếng Việt có đặc điểm hình thái, từ ghép và phân đoạn từ khác tiếng Anh. Các yêu cầu thường quan trọng hơn là xử lý dấu, tách từ tiếng Việt, tên riêng, cách viết tắt và synonym theo ngữ cảnh. Với dữ liệu đa ngôn ngữ, cân nhắc field/subfield hoặc index theo ngôn ngữ, hoặc chọn analyzer dựa trên metadata ngôn ngữ đã kiểm chứng.
+An English stemmer **is unsuitable for direct application to Vietnamese**. Vietnamese has different morphology, compound words, and word segmentation rules. More important concerns for Vietnamese are diacritic handling, word segmentation, proper nouns, abbreviations, and contextual synonyms. For multilingual data, consider per-language fields/subfields or indexes, or choosing analyzers from verified language metadata.
 
-### 6.3. Không stem những token cần giữ nguyên
+### 6.3. Protecting Tokens That Should Not Be Stemmed
 
-Tên thương hiệu, mã sản phẩm, từ chuyên ngành và tên viết tắt đôi khi cần tránh stemming. Có thể thiết kế field `keyword` cho mã chính xác hoặc dùng **keyword marker token filter** ở các analyzer có stemming để bảo vệ token đã xác định trước.
+Brand names, product codes, technical jargon, and acronyms sometimes must avoid stemming. You can use a `keyword` field for exact codes or a **keyword marker token filter** in stemmed analyzers to protect specified tokens.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~json
 {
@@ -227,11 +227,11 @@ Ví dụ khái niệm:
 }
 ~~~
 
-Trong một chain đặt `keyword_marker` **trước stemmer**, token `running` được đánh dấu để stemmer bỏ qua. Việc này không giống field `keyword`: đây chỉ là **một bộ lọc trong pipeline của field text** để bảo vệ một số token đặc biệt.
+In a chain placing `keyword_marker` **before the stemmer**, the token `running` is marked so the stemmer skips it. This is not the same as a `keyword` field: it is simply **a filter inside a `text` field's pipeline** protecting specific tokens.
 
-## 7. Thiết kế analyzer kết hợp bốn bộ lọc
+## 7. Designing an Analyzer Combining All Four Filters
 
-Một pipeline phù hợp để **thử nghiệm với tiếng Anh**:
+A suitable pipeline for **experimenting with English**:
 
 ~~~json
 {
@@ -264,34 +264,34 @@ Một pipeline phù hợp để **thử nghiệm với tiếng Anh**:
 }
 ~~~
 
-**Ý nghĩa từng dòng trong `filter`:**
+**What each line in `filter` does:**
 
 1. `lowercase`: `The` → `the`; `Running` → `running`.
-2. `asciifolding`: `Café` đã lowercase thành `café`, tiếp tục thành `cafe`.
-3. `english_stop`: loại `the`, `in`, `a` nếu chúng thuộc bộ stop word.
-4. `english_stem`: biến `running` thành `run`.
+2. `asciifolding`: lowercased `café` becomes `cafe`.
+3. `english_stop`: removes `the`, `in`, and `a` if included in the stop word set.
+4. `english_stem`: reduces `running` to `run`.
 
-Với câu **“The Running in a Café”**, các token cuối mong đợi là **`run` và `cafe`**; số vị trí và offset phải đọc từ Analyze API. Đây là ví dụ mô tả pipeline; kết quả chính xác luôn phụ thuộc analyzer và phiên bản được dùng.
+For **"The Running in a Café"**, the expected final tokens are **`run` and `cafe`**; exact positions and offsets should be read from the Analyze API. This example illustrates the pipeline; exact output always depends on the analyzer and version in use.
 
-### 7.1. Vì sao không chỉ dùng analyzer `english` có sẵn?
+### 7.1. Why Not Just Use the Built-In `english` Analyzer?
 
-Elasticsearch có analyzer ngôn ngữ tích hợp, trong đó có `english`, với pipeline xử lý phù hợp ngôn ngữ. Có thể dùng built-in analyzer thay vì tự xây khi hành vi đáp ứng nhu cầu. Nhưng bài này dùng custom analyzer để **nhìn rõ vai trò từng filter**, thay đổi một filter độc lập và phân tích tác động lên truy vấn.
+Elasticsearch includes built-in language analyzers, including `english`, with language-appropriate pipelines. You can use a built-in analyzer instead of building one from scratch when its behavior meets your needs. Here we use a custom analyzer to **make each filter's role visible**, adjust one filter independently, and inspect query impact.
 
-Không mặc định pipeline mẫu `lowercase → asciifolding → stop → stemmer` **hoàn toàn giống** analyzer `english` built-in. Bộ dựng sẵn có thể có những bước khác như xử lý sở hữu cách hoặc danh sách stop/stem khác. Nếu muốn thay thế analyzer có sẵn, hãy so token thực nghiệm chứ không dựa vào tên.
+Do not assume the sample pipeline `lowercase → asciifolding → stop → stemmer` is **identical** to the built-in `english` analyzer. The built-in one may include additional steps such as possessive handling or different stop/stem lists. If replacing a built-in analyzer, compare live tokens rather than relying on the name.
 
-### 7.2. Keyword field và normalizer khác custom analyzer text
+### 7.2. `keyword` Fields and Normalizers vs. Custom Text Analyzers
 
-Nếu `brand` là `keyword`, không dùng analyzer tách nhiều token như trên. Một normalizer có thể dùng các phép biến đổi được hỗ trợ như `lowercase` và `asciifolding`, nhưng **kết quả phải giữ một token**. Không đưa `stop` hoặc `stemmer` vào mọi keyword field với kỳ vọng sử dụng như text.
+If `brand` is `keyword`, do not apply a multi-token analyzer like the one above. A normalizer can use supported transformations such as `lowercase` and `asciifolding`, **but the output must remain a single token**. Do not put `stop` or `stemmer` into keyword fields expecting text-like behavior.
 
-Ví dụ SKU `RU-001` và `ru-001` có thể là cùng mã hoặc hai mã riêng tùy nghiệp vụ. Quyết định chuẩn hóa là một **quy tắc dữ liệu**, không phải chỉ là lựa chọn tối ưu search.
+For example, SKUs `RU-001` and `ru-001` may represent the same code or two distinct codes depending on business rules. Normalization is a **data contract decision**, not purely a search tuning choice.
 
-## 8. Lab thực hành bằng REST API
+## 8. Hands-On Lab Using the REST API
 
-Lab tạo một index với nhiều analyzer để so sánh từng bước và quan sát Query DSL. Cần Elasticsearch hỗ trợ tạo index/settings/analyze APIs; các dịch vụ managed hoặc Serverless có thể giới hạn setting, quyền hoặc API nên hãy đối chiếu theo môi trường thực tế.
+This lab creates an index with multiple analyzers to compare each step and observe Query DSL behavior. It requires Elasticsearch supporting index creation, settings, and `_analyze` APIs; managed or Serverless offerings may restrict certain settings, privileges, or APIs, so check your environment's capabilities.
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Ví dụ sử dụng **Bash và `curl`**. Với PowerShell, có thể chạy bằng WSL/Git Bash hoặc chuyển cú pháp biến môi trường, multiline và trích dẫn cho phù hợp.
+Examples use **Bash and `curl`**. On PowerShell, run via WSL/Git Bash or adapt environment variables, line continuations, and quoting accordingly.
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -299,9 +299,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_text_analysis_007"
 ~~~
 
-Dùng endpoint HTTPS và API key quyền tối thiểu cần thiết. Không đưa secret thật vào Git, tài liệu, log hoặc màn hình chia sẻ. Index trong ví dụ chỉ dành cho lab; nếu đã có index trùng tên, hãy xác minh trước và chọn tên lab khác.
+Use an HTTPS endpoint and a least-privilege API key. Never commit real secrets into Git, docs, logs, or shared screens. The index in this example is strictly for lab use; if an index with that name already exists, check it first and pick another lab name.
 
-### 8.2. Bước 1 — tạo index gồm nhiều analyzer để đối chiếu
+### 8.2. Step 1 — Create an Index with Multiple Analyzers for Comparison
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -377,21 +377,21 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `only_lower`: tách từ + lowercase, giữ dấu, chưa bỏ stop word và chưa stemming.
-- `fold_only`: thêm asciifolding, vẫn giữ stop word và dạng biến tố.
-- `fold_preserve_demo`: giữ cả dạng gốc và dạng folded trong lúc phân tích.
-- `english_main`: đủ bốn nhóm xử lý trong tiêu đề bài học.
-- `title`: field `text` chính dùng `english_main`.
-- `title.folded`: **multi-field** của cùng giá trị, chỉ lower + fold để so sánh và giữ nguyên dạng từ.
-- `title.raw`: `keyword` giữ toàn chuỗi để làm exact match/sort khi cần.
+- `only_lower`: tokenizes + lowercases, keeps diacritics, no stop words, no stemming.
+- `fold_only`: adds `asciifolding`, still keeps stop words and inflections.
+- `fold_preserve_demo`: emits both original and folded forms during analysis.
+- `english_main`: combines all four processing categories from the lesson title.
+- `title`: primary `text` field using `english_main`.
+- `title.folded`: **multi-field** on the same value, applying only lower + fold to preserve unstemmed word forms for comparison.
+- `title.raw`: `keyword` keeping the entire string for exact match/sorting when needed.
 
-`title.folded` và `title.raw` là subfield trong mapping; document JSON chỉ cần gửi `"title"` một lần. Elasticsearch tự tạo cấu trúc index khác nhau cho các subfield.
+`title.folded` and `title.raw` are mapping subfields; document JSON only needs to send `"title"` once. Elasticsearch builds separate index structures for each subfield automatically.
 
-### 8.3. Bước 2 — chạy Analyze API từng analyzer
+### 8.3. Step 2 — Run the Analyze API for Each Analyzer
 
-Trước hết, thử **only_lower**:
+First, test **only_lower**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -404,13 +404,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Khi đọc trường `tokens[*].token`, kết quả mong đợi:
+Reading `tokens[*].token`, expected output:
 
 ~~~json
 ["the", "running", "in", "a", "café"]
 ~~~
 
-Tiếp theo, thử **fold_only**:
+Next, test **fold_only**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -423,13 +423,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả rút gọn:
+Abbreviated result:
 
 ~~~json
 ["the", "running", "in", "a", "cafe"]
 ~~~
 
-Bây giờ, thử **english_main**:
+Now, test **english_main**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -442,13 +442,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả rút gọn kỳ vọng:
+Expected abbreviated result:
 
 ~~~json
 ["run", "cafe"]
 ~~~
 
-Để quan sát tác động của **`preserve_original`**:
+To observe the effect of **`preserve_original`**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -461,22 +461,22 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng có cả token **`café`** và **`cafe`**. Hãy so sánh `position` trong output: hai dạng này có thể nằm **cùng vị trí**, cho phép đối chiếu các cách viết của cùng một từ.
+Expected to return both **`café`** and **`cafe`** tokens. Compare `position` in the output: both forms can sit at the **same position**, allowing matches against either spelling of the same word.
 
-Bảng ghi nhận:
+Summary table:
 
-| Analyzer | Token đầu ra trên “The Running in a Café” | Điều gì đã thay đổi? |
+| Analyzer | Output Tokens for "The Running in a Café" | What Changed? |
 |---|---|---|
-| `only_lower` | `the, running, in, a, café` | Chỉ chuẩn hóa chữ thường |
-| `fold_only` | `the, running, in, a, cafe` | `café` được fold thành `cafe` |
-| `english_main` | `run, cafe` | Stop words được bỏ; `running` được stem |
-| `fold_preserve_demo` với “Café” | `café, cafe` | Giữ cả bản gốc và bản fold |
+| `only_lower` | `the, running, in, a, café` | Lowercase normalization only |
+| `fold_only` | `the, running, in, a, cafe` | `café` folded to `cafe` |
+| `english_main` | `run, cafe` | Stop words dropped; `running` stemmed |
+| `fold_preserve_demo` on "Café" | `café, cafe` | Preserves both original and folded forms |
 
-Đừng chỉ so mảng token; đọc thêm `position` và `start_offset`/`end_offset` vì chúng liên quan tới phrase matching và highlight.
+Do not check only token arrays; also inspect `position` and `start_offset`/`end_offset`, since they affect phrase matching and highlighting.
 
-### 8.4. Bước 3 — kiểm tra analyzer theo field thực tế
+### 8.4. Step 3 — Inspect Analyzers by Actual Mapped Field
 
-Khi đã có mapping, có thể để Elasticsearch tự lấy analyzer của field:
+Once the mapping exists, you can let Elasticsearch look up the field's analyzer automatically:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -498,9 +498,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Trên `title`, stop/stem hoạt động; trên `title.folded`, token `running` và `the` vẫn được giữ. Đây là cách kiểm tra thực tế hữu ích khi một truy vấn cho kết quả không như kỳ vọng: nhìn vào **field mapping và token** trước khi điều chỉnh Query DSL.
+On `title`, stopping and stemming apply; on `title.folded`, `running` and `the` are kept. This is a practical diagnostic check whenever a query yields unexpected results: inspect the **field mapping and tokens** before adjusting Query DSL.
 
-### 8.5. Bước 4 — ghi document thử nghiệm
+### 8.5. Step 4 — Index Sample Documents
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -544,7 +544,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Làm dữ liệu xuất hiện trong search bằng **một lần refresh**:
+Make the data searchable with **a single refresh**:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -556,11 +556,11 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Nếu cả bốn PUT thành công và không có ghi khác, `_count=4`. Không dùng `refresh=true` trên từng document trong pipeline ghi lớn nếu chưa đánh giá chi phí refresh/segment.
+If all four PUTs succeeded and no other writes occurred, `_count=4`. Do not pass `refresh=true` on individual documents in high-volume write pipelines without evaluating refresh/segment overhead.
 
-### 8.6. Bước 5 — kiểm chứng lowercase và stemming
+### 8.6. Step 5 — Verify Lowercasing and Stemming
 
-Tìm `RUNNING` trên field `title`:
+Search `RUNNING` on `title`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -578,9 +578,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mong đợi **ID 1, 2 và 4**. Lúc ghi, `running` được stem thành `run`; lúc tìm, `RUNNING` cũng được lower rồi stem về `run`.
+Expect **IDs 1, 2, and 4**. At index time, `running` was stemmed to `run`; at search time, `RUNNING` is lowercased and stemmed to `run`.
 
-Thử `match` với `"run"`:
+Try `match` with `"run"`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -598,9 +598,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **cùng tập ID 1, 2, 4** trong lab này. Điểm `_score` và thứ tự có thể thay đổi do BM25 và chi tiết analyzer; quan sát **tập kết quả** là mục tiêu chính.
+Expect **the same set of IDs 1, 2, and 4** in this lab. `_score` and ordering can vary due to BM25 and analyzer details; observing the **matching result set** is the primary goal.
 
-So với field `title.folded`:
+Compare against `title.folded`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -617,11 +617,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mong đợi **không có hit**, vì `title.folded` giữ token `running`, không tạo term `run`. Cùng một `_source.title` nhưng analyzer khác làm thay đổi tập kết quả.
+Expect **zero hits**, because `title.folded` keeps `running` without producing `run`. Same `_source.title`, different analyzer, different result set.
 
-### 8.7. Bước 6 — kiểm chứng asciifolding
+### 8.7. Step 6 — Verify Asciifolding
 
-Tìm `cafe` không dấu:
+Search unaccented `cafe`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -639,9 +639,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mong đợi **ID 1 và ID 3**: document 1 chứa `Café`, document 3 chứa `Cafe`, và cả hai tạo term `cafe`.
+Expect **ID 1 and ID 3**: document 1 contains `Café`, document 3 contains `Cafe`, and both produce the term `cafe`.
 
-Thử tiếp `"CAFÉ"`:
+Next try `"CAFÉ"`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -659,11 +659,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mong đợi cùng tập ID 1 và 3, nhờ lowercasing kết hợp folding. Đây là ví dụ **hai hình thức chuẩn hóa cùng đóng góp** vào kết quả tìm kiếm.
+Expect the same IDs 1 and 3, thanks to lowercasing combined with folding. This illustrates **two normalization steps working together** in search results.
 
-### 8.8. Bước 7 — kiểm chứng tác dụng stop words
+### 8.8. Step 7 — Verify the Effect of Stop Words
 
-Gửi truy vấn chỉ có stop word:
+Send a query containing only a stop word:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -680,7 +680,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **0 hit** vì `the` được bỏ khỏi query analyzer, khiến truy vấn không còn term. Trên `title.folded`:
+Expect **0 hits** because `the` is removed by the query analyzer, leaving zero terms in the query. On `title.folded`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -697,13 +697,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **ID 1, 3 và 4**: cả ba tiêu đề chứa `the`, còn `fold_only` không có stop filter. Đây là ví dụ rõ ràng về **đánh đổi recall/precision và mục tiêu tìm kiếm**: với một số ứng dụng, truy vấn `the` không hữu ích; với tên bài hát/tựa sách, từ này lại có ý nghĩa.
+Expect **IDs 1, 3, and 4**: all three titles contain `the`, and `fold_only` has no stop filter. This clearly demonstrates the **recall/precision trade-off and search intent**: for some apps, querying `the` is noise; for song or book titles, the word carries meaning.
 
-Nếu cần `zero_terms_query: all`, hãy đặt có chủ đích cho một loại truy vấn và kiểm tra tác động lên phân trang/aggregation; không chọn mặc định mọi nơi.
+If you need `zero_terms_query: all`, apply it deliberately to a specific query type and verify its impact on pagination and aggregations; do not make it a global default.
 
-### 8.9. Bước 8 — `term` query không thực hiện analysis như `match`
+### 8.9. Step 8 — `term` Queries Do Not Analyze Like `match`
 
-Thử `term` trên `title`:
+Try `term` on `title`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -720,9 +720,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Dự kiến **0 hit**, vì `title` chỉ có stem `run` cho từ `running`, trong khi `term` không đi qua analyzer để biến `running` thành `run`.
+Expected **0 hits**, because `title` only contains the stem `run` for `running`, while `term` does not pass through the analyzer to turn `running` into `run`.
 
-Thử đổi literal thành `run`:
+Try changing the literal to `run`:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -739,11 +739,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kỳ vọng **ID 1, 2, 4**, vì `run` đúng là term đã được lập chỉ mục.
+Expect **IDs 1, 2, 4**, because `run` matches the actual indexed term.
 
-**Không nên rút ra kết luận “term trên text luôn trả 0”.** Nó có thể khớp khi giá trị request đúng với term đã index. Tuy nhiên, trong nghiệp vụ tìm kiếm văn bản tự nhiên, `match` là lựa chọn phù hợp hơn vì thực hiện search-time analysis.
+**Do not conclude "a `term` query on `text` always returns 0".** It can match when the request literal matches the exact indexed term. However, for natural language search, `match` is the right choice because it runs search-time analysis.
 
-Muốn tìm nguyên chuỗi tiêu đề không phân tích, dùng field `title.raw` kiểu `keyword`:
+To match an unanalyzed full title string, use the `keyword` field `title.raw`:
 
 ~~~json
 {
@@ -755,9 +755,9 @@ Muốn tìm nguyên chuỗi tiêu đề không phân tích, dùng field `title.r
 }
 ~~~
 
-Kết quả dự kiến chỉ **ID 1**. Việc khai báo một multi-field `keyword` có ích khi phải giữ khớp chính xác song song với full-text search.
+Expected result is only **ID 1**. Declaring a `keyword` multi-field helps preserve exact matching alongside full-text search.
 
-### 8.10. Bước 9 — kết hợp tìm kiếm và filter trong Query DSL
+### 8.10. Step 9 — Combining Search and Filters in Query DSL
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -781,11 +781,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Mong đợi **ID 2 và ID 4**: `match title=running` tìm các term có stem `run`, còn `category=sports` và `lang=en` là bộ lọc chính xác trên `keyword`.
+Expect **ID 2 and ID 4**: `match title=running` matches terms stemmed to `run`, while `category=sports` and `lang=en` are exact filters on `keyword` fields.
 
-Trong `bool.must`, điều kiện full-text tham gia relevance scoring; `bool.filter` không góp `_score` vào cách tính điểm. Trong ứng dụng kết hợp tìm kiếm vector, analyzer vẫn quan trọng cho phần lexical/full-text và metadata filters nhưng **không thay thế** quy trình tạo embedding.
+Inside `bool.must`, full-text clauses contribute to relevance scoring; `bool.filter` clauses do not contribute to `_score`. In applications combining vector search, analyzers remain essential for lexical/full-text retrieval and metadata filters, though they **do not replace** embedding generation.
 
-### 8.11. Bước 10 — kiểm tra mapping và dọn dữ liệu lab
+### 8.11. Step 10 — Checking Mappings and Cleaning Up Lab Data
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -797,9 +797,9 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Khi nhận một kết quả khác dự kiến, hãy đọc `settings.analysis`, `mappings.properties.title`, thử `_analyze` với chính field và xác nhận count sau refresh.
+When observing unexpected results, inspect `settings.analysis` and `mappings.properties.title`, test `_analyze` against that exact field, and confirm document counts after refresh.
 
-Chỉ xóa khi index do bạn tạo cho lab và không có dữ liệu cần giữ:
+Delete only if this index was created by you for the lab and holds no data you need to keep:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -807,106 +807,106 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh `DELETE /{index}` xóa **toàn bộ index**; không sử dụng với index nghiệp vụ.
+`DELETE /{index}` deletes **the entire index**; never run it on business indexes.
 
-## 9. Các biến thể và cạm bẫy cần chú ý
+## 9. Variations and Pitfalls to Watch For
 
-### 9.1. Đừng áp dụng một analyzer cho mọi field
+### 9.1. Do Not Apply One Analyzer to All Fields
 
-| Trường | Mục tiêu truy vấn | Hướng thiết kế |
+| Field | Query Goal | Design Direction |
 |---|---|---|
-| `product_title_en` | Full-text tiếng Anh | Analyzer tiếng Anh có stop/stem đã được thử nghiệm |
-| `product_title_vi` | Full-text tiếng Việt | Analyzer/tách từ tiếng Việt phù hợp; không gắn English stemmer |
-| `brand` | Filter theo tên hãng chính xác | `keyword` hoặc normalizer theo chính sách |
-| `sku` | Exact lookup, bảo toàn mã | `keyword` không chuẩn hóa nếu mã nhạy cảm |
-| `description` | Full-text dài | Analyzer riêng; có thể khác title |
+| `product_title_en` | English full-text search | Tested English analyzer with stop/stem |
+| `product_title_vi` | Vietnamese full-text search | Appropriate Vietnamese analyzer/word segmenter; do not attach an English stemmer |
+| `brand` | Exact brand name filtering | `keyword` or normalizer per policy |
+| `sku` | Exact lookup, code preservation | Unnormalized `keyword` if codes are sensitive |
+| `description` | Long-form full-text | Dedicated analyzer; may differ from title |
 | `category_id` | Exact filter/aggregation | `keyword` |
-| `synonym_expanded` | Kết quả có từ đồng nghĩa | Thiết kế synonym phù hợp index/search time |
+| `synonym_expanded` | Hits via synonyms | Index/search-time synonym design |
 
-Một số trường có thể dùng **multi-fields** để duy trì cả phiên bản phân tích mạnh và phiên bản giữ nguyên hơn. Điều này làm tăng công việc index/storage, vì vậy cần đo để biết có đáng giá hay không.
+Some fields can use **multi-fields** to retain both heavily analyzed and closer-to-raw representations. This increases indexing work and storage, so measure whether it is worth the cost.
 
-### 9.2. Đừng coi asciifolding là xử lý tiếng Việt hoàn chỉnh
+### 9.2. Do Not Treat `asciifolding` as Complete Vietnamese Processing
 
-Ví dụ các chuỗi `ma`, `má`, `mà` có thể mang nghĩa khác nhau. Nếu ánh xạ toàn bộ về một dạng không dấu, một truy vấn có thể khớp rộng hơn nhiều so với mong muốn. Với văn bản tiếng Việt còn cần quan tâm tới dấu thanh, ký tự `đ`, tách từ nhiều âm tiết, tên riêng, tiếng lóng và lỗi gõ. Kết quả của asciifolding đối với từng ký tự cụ thể phải **kiểm tra bằng Analyze API**.
+For example, `ma`, `má`, and `mà` carry different meanings. Mapping all of them to one unaccented form can make queries match far more broadly than intended. Vietnamese text also involves tone marks, `đ`, multi-syllable word segmentation, proper nouns, slang, and typos. Always **verify `asciifolding` output on specific characters using the Analyze API**.
 
-Một phương án thường được cân nhắc là hai subfield:
+One commonly considered pattern uses two subfields:
 
 ~~~text
-title.vi_strict  -> analyzer giữ dấu, tokenizer/tách từ phù hợp
-title.vi_folded  -> analyzer phục vụ truy vấn không dấu, kiểm chứng token
+title.vi_strict  -> analyzer preserving diacritics, suitable tokenizer/segmentation
+title.vi_folded  -> analyzer supporting unaccented queries, verified with token tests
 ~~~
 
-Khi tìm, có thể boost field giữ dấu cao hơn để ưu tiên khớp chính xác; field folded giúp tăng recall. Quyết định này phải dựa trên bộ test relevance tiếng Việt, vì folding có thể tạo nhiều false positive.
+At search time, boost the diacritic-preserving field higher to favor exact matches while using the folded field for recall. Base this decision on a Vietnamese relevance test suite, because folding can introduce many false positives.
 
-### 9.3. Chú ý stop word trong domain đặc thù
+### 9.3. Watch Out for Stop Words in Specific Domains
 
-Với email, mã y tế, pháp lý, tên bài hát, tên sản phẩm hoặc truy vấn có phủ định, stop word có thể cực kỳ quan trọng. Ví dụ một sản phẩm tên “The One” sẽ mất `the` nếu áp stop filter tương ứng. Không mặc định xóa stop word khi chưa có bằng chứng lợi ích.
+In emails, medical codes, legal text, song titles, product names, or queries with negation, stop words can be critical. For instance, a product titled "The One" loses `the` if a matching stop filter is applied. Never drop stop words by default without empirical evidence of benefit.
 
-Ngoài việc thay đổi hit, stop word ảnh hưởng **token position** và có thể thay đổi `match_phrase`, highlight, synonym hay phrase-based suggestions. Cần chạy test có expected results.
+Beyond changing hit sets, stop words affect **token positions** and can alter `match_phrase`, highlighting, synonyms, and phrase-based suggestions. Run tests with explicit expected results.
 
-### 9.4. Stemming có thể gây over-stemming
+### 9.4. Stemming Can Cause Over-Stemming
 
-Trong một catalog chuyên ngành, các từ hình thái tương tự có thể mang ý nghĩa kỹ thuật khác nhau. Nếu stemmer gom chúng vào cùng stem, kết quả tìm kiếm có thể tăng nhưng sai về nghĩa. Cân nhắc thuật toán nhẹ hơn, field không stem để đối chiếu, hoặc danh sách bảo vệ bằng `keyword_marker`.
+In a specialized catalog, morphologically similar words can carry distinct technical meanings. If a stemmer collapses them to the same stem, hit counts rise while semantic accuracy drops. Consider lighter stemmers, an unstemmed comparison field, or a protection list via `keyword_marker`.
 
-Dùng `_analyze` với từ chính xác của domain, đừng chỉ kiểm tra ví dụ phổ thông `running`/`run`.
+Run `_analyze` on actual domain vocabulary rather than checking only textbook examples like `running`/`run`.
 
-### 9.5. Thay analyzer có thể cần reindex
+### 9.5. Changing an Analyzer May Require Reindexing
 
-Các term đã được tạo **khi index document**. Việc sửa analyzer hoặc mapping về sau **không tự phân tích lại** document đã lưu. Đặc biệt, analyzer index-time của field hiện có thường không thể đổi tùy ý trên index đang mở và có dữ liệu.
+Terms are generated **when documents are indexed**. Editing analyzers or mappings later **does not automatically re-analyze** already-stored documents. In particular, the index-time analyzer of an existing field usually cannot be changed arbitrarily on an open, populated index.
 
-Một lộ trình thực tế:
+A practical migration path:
 
-1. Tạo index mới `products-v2` với analyzer/mapping mong muốn.
-2. Reindex từ dữ liệu nguồn đáng tin hoặc từ index cũ nếu phù hợp, kiểm tra các field cần thiết.
-3. Chạy tập truy vấn chuẩn trên `products-v1` và `products-v2`, đo relevance, latency, throughput và dung lượng.
-4. Chuyển alias tìm kiếm sang index mới khi đã xác minh.
-5. Giữ phương án rollback/retention phù hợp; dọn index cũ sau khi không còn cần.
+1. Create a new index `products-v2` with the target analyzers and mappings.
+2. Reindex from a trusted source of truth or from the old index if suitable, verifying required fields.
+3. Run the benchmark query suite on `products-v1` and `products-v2`, measuring relevance, latency, throughput, and disk usage.
+4. Switch the search alias to the new index once verified.
+5. Maintain an appropriate rollback/retention plan; delete the old index only after it is no longer needed.
 
-Một số cấu hình **search_analyzer** có thể điều chỉnh theo cơ chế Update Mapping ở phiên bản được hỗ trợ; điều đó chỉ ảnh hưởng **phân tích truy vấn**, không viết lại các term đã được index. Phải hiểu rõ tác động hai phía trước khi triển khai.
+Some **`search_analyzer`** settings can be adjusted via Update Mapping in supported versions; that affects **query analysis only** and does not rewrite already-indexed terms. Understand the impact on both sides before deploying.
 
-### 9.6. Kết quả Search API có thể không giống Analyze API từng từ
+### 9.6. Search API Results Can Differ from Word-by-Word Analyze API Checks
 
-`_analyze` chứng minh **tokenization** và vị trí token; còn Search API còn phụ thuộc:
+`_analyze` proves **tokenization** and token positions; Search API results also depend on:
 
-- Cấu trúc Query DSL (`match`, `match_phrase`, `multi_match`, `term`, `minimum_should_match`).
-- `operator` và cách query tạo các điều kiện Boolean.
-- BM25, độ dài field, tần suất term và `_score`.
-- Filter, sort, index refresh, mapping và dữ liệu thực có trong index.
-- Từ đồng nghĩa, phrase positions và cấu hình analyzer ở search-time.
+- Query DSL structure (`match`, `match_phrase`, `multi_match`, `term`, `minimum_should_match`).
+- `operator` and how the query constructs Boolean clauses.
+- BM25, field length, term frequency, and `_score`.
+- Filters, sorting, index refreshes, mappings, and actual indexed data.
+- Synonyms, phrase positions, and search-time analyzer settings.
 
-Vì vậy **analyzer ra đúng token** là điều kiện cần để truy vấn hoạt động theo ý định, chưa đủ để kết luận relevance tốt.
+Thus, **an analyzer emitting the expected tokens** is a necessary condition for queries to work as intended, not sufficient proof of good relevance.
 
-## 10. Kiểm thử chất lượng và hiệu năng
+## 10. Quality and Performance Testing
 
-Khi lựa chọn giữa pipeline ít chuẩn hóa và pipeline có đầy đủ bốn filter, hãy xây một bộ dữ liệu và truy vấn mẫu. Không chỉ kiểm chứng vài câu tiếng Anh dễ khớp.
+When choosing between a lightly normalized pipeline and one with all four filters, build a representative dataset and query suite rather than checking a few easy-to-match English sentences.
 
-| Nhóm kiểm thử | Ví dụ | Điều cần đánh giá |
+| Test Category | Examples | What to Evaluate |
 |---|---|---|
-| Case variation | `RUNNING`, `Running`, `running` | Lowercase có giảm bỏ sót không? |
-| Accent variation | `café`, `cafe` | Tăng recall thế nào, có false positive không? |
-| Stop word only | `the`, `a` | Kết quả rỗng có đúng với sản phẩm không? |
-| Stop word in phrase | `running in a cafe` | Phrase position/`slop` còn phù hợp? |
-| Morphological variation | `running`, `run` | English stemmer có gom đúng các từ mong muốn? |
-| Domain-specific terms | Tên hãng, thuật ngữ kỹ thuật, SKU | Có bị stem/fold sai không? |
-| Vietnamese accent | Tên riêng và từ đồng âm khác dấu | Độ sai nghĩa sau folding |
-| Mixed language | Câu tiếng Việt xen tên sản phẩm tiếng Anh | Có cần multi-field hoặc route theo ngôn ngữ? |
-| Search workload | Top 20 hits + filter + sort | p95/p99 latency, throughput, heap, disk |
-| Index workload | Bulk 100k document | Tốc độ ghi, index size, segment/merge cost |
+| Case variation | `RUNNING`, `Running`, `running` | Does lowercasing reduce missed matches? |
+| Accent variation | `café`, `cafe` | How much does recall improve, and are there false positives? |
+| Stop word only | `the`, `a` | Is an empty result right for the product? |
+| Stop word in phrase | `running in a cafe` | Do phrase positions and `slop` still behave properly? |
+| Morphological variation | `running`, `run` | Does the English stemmer group the desired inflections? |
+| Domain-specific terms | Brand names, technical terms, SKUs | Are any folded or stemmed erroneously? |
+| Vietnamese accents | Proper nouns and tone-differentiated homographs | Semantic loss after folding |
+| Mixed language | Vietnamese sentences containing English product names | Are multi-fields or language routing needed? |
+| Search workload | Top 20 hits + filters + sort | p95/p99 latency, throughput, heap, disk |
+| Index workload | Bulk 100k documents | Write speed, index size, segment/merge cost |
 
-Một cách đo có hệ thống:
+A systematic measurement approach:
 
-- **Recall@k**: trong các document đúng được gán nhãn, tỷ lệ bao nhiêu xuất hiện trong top `k`.
-- **Precision@k**: trong top `k`, có bao nhiêu kết quả thật sự liên quan.
-- **MRR/NDCG**: đo chất lượng thứ hạng khi đã có đánh giá relevance.
-- **Search p95/p99**: theo dõi hiệu năng thực tế, không chỉ thời gian trung bình.
-- **Index size và ingest throughput**: phân tích ảnh hưởng của việc tăng term/subfield.
-- **Zero-result rate** và lượng truy vấn chỉ gồm stop words: quan sát tác dụng phụ có hệ thống.
+- **Recall@k:** among known labeled relevant documents, what fraction appear in the top `k`?
+- **Precision@k:** within the top `k`, what fraction are genuinely relevant?
+- **MRR/NDCG:** evaluates ranking quality when graded relevance labels exist.
+- **Search p95/p99:** track tail latency, not just averages.
+- **Index size and ingest throughput:** analyze the cost of additional terms and subfields.
+- **Zero-result rate** and stop-word-only query volume: monitor systemic side effects.
 
-So sánh ít nhất hai analyzer trên **cùng tập dữ liệu và truy vấn**, lưu lại cấu hình, mapping, phiên bản và điều kiện đo. Nếu kết quả tốt hơn trên từ tiếng Anh nhưng kém hơn trên văn bản tiếng Việt, cần phân tách chính sách theo ngôn ngữ thay vì chọn một pipeline duy nhất.
+Compare at least two analyzers on **the exact same dataset and query suite**, recording configs, mappings, versions, and measurement conditions. If results improve on English queries while degrading Vietnamese text, separate policies by language instead of forcing one pipeline on everything.
 
-## 11. Liên hệ với Java và Spring Data Elasticsearch
+## 11. Connection to Java and Spring Data Elasticsearch
 
-Ở tầng Java/Spring Boot, ứng dụng gửi document và Query DSL qua Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Analyzer được cấu hình trên **index mapping/settings**; một DTO:
+At the Java/Spring Boot layer, applications send documents and Query DSL via the Elasticsearch Java API Client or Spring Data Elasticsearch. Analyzers live in **index mappings and settings**; a DTO like:
 
 ~~~java
 public record ArticleDocument(
@@ -916,18 +916,18 @@ public record ArticleDocument(
 ) {}
 ~~~
 
-không nói lên `title` đang được phân tích bằng `standard`, English stemmer hay analyzer khác. Điều đó phải được xác minh từ mapping thật.
+gives no indication whether `title` is analyzed with `standard`, an English stemmer, or another analyzer. That must be verified from the live mapping.
 
-Quy trình triển khai gợi ý:
+Recommended deployment workflow:
 
-1. Quản lý JSON index template/settings/analyzer cùng version ứng dụng.
-2. Khi deploy schema mới, tạo index tương ứng và xác minh `_mapping`/`_settings`.
-3. Dùng `_analyze` và bộ test tìm kiếm trên dữ liệu mẫu để bắt lỗi analyzer.
-4. Trong ứng dụng, dùng `match`/`match_phrase` cho field text và `term` cho filter keyword.
-5. Khi đổi analyzer index-time, xây index mới/reindex và chuyển alias có kiểm soát.
-6. Giám sát truy vấn rỗng, query latency, indexing throughput và tính nhất quán của dữ liệu qua refresh.
+1. Version-control index templates, settings, and analyzer JSON alongside application releases.
+2. When deploying a new schema, create the corresponding index and verify `_mapping` and `_settings`.
+3. Use `_analyze` and sample search tests to catch analyzer mistakes early.
+4. In application code, use `match`/`match_phrase` for `text` fields and `term` for `keyword` filters.
+5. When changing an index-time analyzer, create a new index, reindex, and perform a controlled alias switch.
+6. Monitor empty queries, query latency, indexing throughput, and data consistency across refreshes.
 
-Ví dụ Query DSL gửi từ Java vẫn có cùng ý nghĩa như REST API:
+Query DSL sent from Java carries the exact same semantics as the REST API:
 
 ~~~json
 {
@@ -951,47 +951,47 @@ Ví dụ Query DSL gửi từ Java vẫn có cùng ý nghĩa như REST API:
 }
 ~~~
 
-Index title kiểu `text` qua English pipeline có thể đưa `RUNNING CAFE` về các term `run` và `cafe`; filter category kiểu `keyword` yêu cầu khớp nguyên giá trị. Không để Java tự lower/stem giá trị theo một thuật toán khác nếu phía Elasticsearch đã phụ trách các bước ấy; xử lý phân tán không đồng nhất có thể làm sai truy vấn.
+Indexing `title` as `text` through an English pipeline can reduce `RUNNING CAFE` to `run` and `cafe`; filtering `category` as `keyword` requires an exact value match. Do not have Java manually lowercase or stem values using a different algorithm when Elasticsearch already owns those steps; inconsistent distributed processing breaks queries.
 
-## 12. Câu hỏi tự kiểm tra và bài tập
+## 12. Self-Check Questions and Exercises
 
-1. Phân biệt tokenizer với token filter. Vì sao `lowercase`, `asciifolding`, `stop`, `stemmer` thường được đặt sau tokenizer?
-2. Với chuỗi `"The Running in a Café"`, hãy liệt kê token sau từng filter và giải thích sự khác nhau.
-3. Lowercase có tự bỏ dấu không? Asciifolding có tự stemming không? Cho ví dụ.
-4. Vì sao `preserve_original: true` có thể tăng recall nhưng làm thay đổi dung lượng index/relevance?
-5. Stop word chỉ có nghĩa với một ngôn ngữ hay domain nhất định. Hãy đề xuất hai tình huống không nên loại `the`.
-6. Với mapping của lab, vì sao `match title="RUNNING"` có hit nhưng `term title="running"` có thể không có hit?
-7. Tại sao `match title.folded="run"` không tìm được những document có từ `Running`?
-8. Khi truy vấn chỉ chứa stop words, `zero_terms_query` ảnh hưởng điều gì?
-9. Thử dùng `match_phrase` với `"running in a cafe"` và `"running cafe"`. So sánh token positions và lý do kết quả có thể khác nhau.
-10. Vì sao không nên dùng English stemmer cho nội dung tiếng Việt? Hãy nêu thiết kế subfield để ưu tiên khớp có dấu nhưng vẫn cho phép tìm không dấu.
-11. Nếu muốn sửa English stemmer cho một index đã chứa triệu document, vì sao cần kế hoạch tạo index mới và reindex?
-12. Xây bộ test gồm ít nhất 15 câu truy vấn có gán nhãn kết quả đúng để đo precision@10 và recall@10 trước khi đổi analyzer.
+1. Distinguish a tokenizer from a token filter. Why are `lowercase`, `asciifolding`, `stop`, and `stemmer` typically placed after the tokenizer?
+2. For `"The Running in a Café"`, list the tokens after each filter and explain the differences.
+3. Does `lowercase` strip diacritics automatically? Does `asciifolding` perform stemming? Give examples.
+4. Why can `preserve_original: true` increase recall while changing index size and relevance?
+5. Stop words only make sense for a specific language or domain. Propose two scenarios where `the` should not be removed.
+6. With the lab mapping, why does `match title="RUNNING"` return hits while `term title="running"` can return zero hits?
+7. Why does `match title.folded="run"` fail to match documents containing `Running`?
+8. When a query contains only stop words, what does `zero_terms_query` control?
+9. Test `match_phrase` with `"running in a cafe"` and `"running cafe"`. Compare token positions and explain why results may differ.
+10. Why should an English stemmer not be used on Vietnamese content? Propose a subfield design that prioritizes accented matches while still supporting unaccented queries.
+11. If you need to modify the English stemmer on an index already holding millions of documents, why do you need a new-index and reindex plan?
+12. Build a test suite of at least 15 labeled queries to measure precision@10 and recall@10 before changing an analyzer.
 
-## 13. Checklist áp dụng analyzer
+## 13. Analyzer Adoption Checklist
 
-- [ ] Xác định rõ **ngôn ngữ, kiểu nội dung, domain và mẫu truy vấn**.
-- [ ] Có mục tiêu cụ thể cho mỗi filter: lowercase, asciifolding, stop hoặc stemmer.
-- [ ] Không dùng English stop/stemming cho tiếng Việt chỉ vì chúng có sẵn.
-- [ ] Đã kiểm tra token bằng `_analyze` trên field và analyzer thật.
-- [ ] Đã kiểm tra token **position** sau stop filter nếu dùng phrase query.
-- [ ] Có danh sách từ quan trọng không được fold/stem hoặc có subfield exact riêng.
-- [ ] Đã xác minh `text` và `keyword` mapping, `match` so với `term`.
-- [ ] Có bộ query relevance gồm trường hợp chữ hoa/thường, có/không dấu, từ dừng và dạng biến tố.
-- [ ] Đã đo độ chính xác, số kết quả rỗng, indexing throughput, index size và search latency.
-- [ ] Đã lên kế hoạch reindex/alias cutover nếu thay index-time analyzer.
-- [ ] Đã kiểm tra giới hạn API và analyzer của môi trường Elasticsearch đang dùng.
-- [ ] Đã đảm bảo Java/Spring Data Elasticsearch không áp thuật toán phân tích không nhất quán.
+- [ ] Clearly identify **language, content type, domain, and query patterns**.
+- [ ] Have a clear rationale for every filter: lowercase, asciifolding, stop, or stemmer.
+- [ ] Do not apply English stop words or stemming to Vietnamese just because they are built in.
+- [ ] Verify tokens with `_analyze` on actual fields and analyzers.
+- [ ] Inspect token **positions** after stop filters if using phrase queries.
+- [ ] Maintain a list of critical terms protected from folding/stemming, or add an exact subfield.
+- [ ] Verify `text` vs. `keyword` mappings, and `match` vs. `term` queries.
+- [ ] Maintain a relevance query suite covering case variations, accented/unaccented text, stop words, and inflections.
+- [ ] Measure accuracy, zero-result rate, indexing throughput, index size, and search latency.
+- [ ] Plan reindexing and alias cutover if changing an index-time analyzer.
+- [ ] Check API and analyzer constraints of your Elasticsearch environment.
+- [ ] Ensure Java/Spring Data Elasticsearch does not apply inconsistent client-side analysis algorithms.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Elasticsearch — Custom analyzer](https://www.elastic.co/docs/reference/text-analysis/analysis-custom-analyzer): cách kết hợp tokenizer, character filter và token filter.
-- [Elasticsearch — Lowercase token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-lowercase-tokenfilter): chuẩn hóa chữ thường.
-- [Elasticsearch — ASCII folding token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-asciifolding-tokenfilter): chuyển ký tự Unicode, `preserve_original`.
-- [Elasticsearch — Stop token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stop-tokenfilter): bộ stop word và cấu hình tùy chỉnh.
-- [Elasticsearch — Stemmer token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stemmer-tokenfilter): stemming theo ngôn ngữ.
-- [Elasticsearch — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): kiểm tra token và vị trí.
-- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): query-time analysis và zero terms.
-- [Elasticsearch — Search analyzer](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-analyzer): chỉ định analyzer cho truy vấn khi cần.
+- [Elasticsearch — Custom analyzer](https://www.elastic.co/docs/reference/text-analysis/analysis-custom-analyzer): combining tokenizers, character filters, and token filters.
+- [Elasticsearch — Lowercase token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-lowercase-tokenfilter): lowercase normalization.
+- [Elasticsearch — ASCII folding token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-asciifolding-tokenfilter): Unicode character folding, `preserve_original`.
+- [Elasticsearch — Stop token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stop-tokenfilter): stop word sets and custom configuration.
+- [Elasticsearch — Stemmer token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stemmer-tokenfilter): language-based stemming.
+- [Elasticsearch — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): inspecting tokens and positions.
+- [Elasticsearch — Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query): query-time analysis and zero terms.
+- [Elasticsearch — Search analyzer](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-analyzer): specifying a query-time analyzer when needed.
 
-**Ghi nhớ:** **lowercase** xử lý hoa/thường, **asciifolding** xử lý một phần khác biệt dấu/ký tự, **stop** bỏ token theo danh sách, và **stemming** gom một số biến tố về stem. Chúng là những bước có thể kết hợp nhưng không thay thế nhau. Hãy quan sát `_analyze` trước, kiểm chứng bằng Query DSL sau và chọn pipeline theo chất lượng tìm kiếm thực tế của ngôn ngữ/nghiệp vụ.
+**Key takeaway:** **lowercase** normalizes letter case, **asciifolding** handles partial diacritic/character differences, **stop** removes listed tokens, and **stemming** reduces inflections to a stem. They are composable steps that do not substitute for one another. Inspect `_analyze` first, validate with Query DSL next, and choose pipelines based on real search quality for your language and business domain.

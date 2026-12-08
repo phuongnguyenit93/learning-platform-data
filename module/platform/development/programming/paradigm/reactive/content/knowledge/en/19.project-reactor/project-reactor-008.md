@@ -1,22 +1,22 @@
-# transform và transformDeferred trong tái sử dụng chuỗi
+# transform and transformDeferred in Reusing Operator Chains
 
-Khi nhiều pipeline cần cùng một nhóm phép biến đổi, ta thường muốn đóng gói các operator thành một đơn vị có thể tái sử dụng. Ví dụ, nhiều luồng cảm biến đều cần chuẩn hóa dữ liệu, loại bản tin không hợp lệ và ghi nhận metric; nhiều luồng đơn hàng đều cần áp dụng cùng quy tắc lọc và kiểm tra. Nếu sao chép các operator vào từng pipeline, logic dễ lệch nhau và mỗi lần thay đổi phải sửa nhiều nơi.
+When multiple pipelines need the same group of transformations, we often want to package those operators into a reusable unit. For example, multiple sensor streams all need to normalize data, discard invalid messages, and record metrics; multiple order streams all need to apply the same filtering and validation rules. Copying operators into every pipeline causes logic to drift and forces changes in multiple places.
 
-Project Reactor cung cấp hai operator để áp dụng một phép biến đổi lên toàn bộ publisher: transform và transformDeferred. Cả hai giúp gom một chuỗi operator thành một hàm có thể tái sử dụng. Điểm khác nhau quan trọng là thời điểm hàm biến đổi được gọi: transform áp dụng hàm khi lắp ráp pipeline, còn transformDeferred áp dụng hàm cho từng subscription.
+Project Reactor provides two operators to apply a transformation to an entire publisher: `transform` and `transformDeferred`. Both let you package an operator chain into a reusable function. The key difference is when the transformation function is called: `transform` applies the function during pipeline assembly, whereas `transformDeferred` applies the function per subscription.
 
-Sự khác biệt đó ảnh hưởng trực tiếp đến state được tạo bên trong hàm, cấu hình theo subscriber và khả năng cô lập giữa các lần subscribe. Hiểu đúng thời điểm áp dụng giúp tái sử dụng operator mà không vô tình chia sẻ state giữa những người tiêu thụ độc lập.
+That difference directly impacts state created inside the function, per-subscriber configuration, and isolation across subscriptions. Understanding the application timing helps reuse operators without accidentally sharing state across independent consumers.
 
-## 1. Vì sao cần đóng gói một chuỗi operator?
+## 1. Why Encapsulate an Operator Chain?
 
-Một pipeline thường có nhiều bước liên tiếp:
+A pipeline often has several consecutive steps:
 
-1. Chuẩn hóa dữ liệu đầu vào.
-2. Loại dữ liệu sai hoặc không phù hợp.
-3. Gắn thông tin bổ sung.
-4. Ghi nhận metric hoặc trace.
-5. Chuyển dữ liệu đến bước nghiệp vụ tiếp theo.
+1. Normalize incoming data.
+2. Filter out invalid or irrelevant data.
+3. Attach additional metadata.
+4. Record metrics or traces.
+5. Pass data to the next business step.
 
-Nếu nhiều nguồn cần cùng chính sách, có thể viết một hàm nhận Flux và trả về Flux đã được biến đổi:
+If multiple sources require the same policy, you can write a function that accepts a Flux and returns the transformed Flux:
 
     Function<Flux<SensorReading>, Flux<SensorReading>> validateReadings =
         flux -> flux
@@ -28,9 +28,9 @@ Nếu nhiều nguồn cần cùng chính sách, có thể viết một hàm nh�
                     && reading.celsius() <= 150.0
             );
 
-Hàm này mô tả một chuỗi operator. Nó không subscribe, không tự chạy nguồn và không tạo một luồng dữ liệu độc lập. Nó chỉ nhận publisher hiện tại rồi trả về publisher mới có thêm các bước xử lý.
+This function describes an operator chain. It does not subscribe, run the source itself, or create an independent data stream. It simply takes the current publisher and returns a new publisher with additional processing steps.
 
-Có thể áp dụng cùng hàm cho nhiều nguồn:
+The same function can be applied to multiple sources:
 
     Flux<SensorReading> roomA =
         sensorClient.readings("room-A")
@@ -40,13 +40,13 @@ Có thể áp dụng cùng hàm cho nhiều nguồn:
         sensorClient.readings("room-B")
             .transform(validateReadings);
 
-Mỗi pipeline có cùng chính sách kiểm tra. Khi quy tắc thay đổi, chỉ cần sửa hàm biến đổi tại một nơi.
+Each pipeline shares the same validation policy. When rules change, you only edit the transformation function in one place.
 
-## 2. transform áp dụng hàm khi lắp ráp pipeline
+## 2. transform Applies the Function at Pipeline Assembly
 
-transform nhận một hàm biến đổi publisher và áp dụng hàm đó ngay khi gọi operator để xây dựng pipeline. Kết quả là một publisher mới; subscription và việc phát tín hiệu vẫn diễn ra sau đó khi có subscriber đăng ký.
+`transform` takes a publisher transformation function and applies it immediately when the operator is called to build the pipeline. The result is a new publisher; subscription and signal emission still happen later when a subscriber subscribes.
 
-Ví dụ:
+Example:
 
     AtomicInteger transformCalls = new AtomicInteger();
 
@@ -62,7 +62,7 @@ Ví dụ:
             );
         });
 
-    // Hàm biến đổi đã được gọi một lần khi pipeline được lắp ráp.
+    // The transformation function was called once when the pipeline was assembled.
     assertEquals(1, transformCalls.get());
 
     StepVerifier.create(transformed)
@@ -75,20 +75,20 @@ Ví dụ:
 
     assertEquals(1, transformCalls.get());
 
-Trong ví dụ, transform gọi hàm biến đổi một lần cho lần gọi transform trên publisher source. Hai lần subscribe sau đó dùng publisher đã được tạo. Chúng không gọi lại hàm biến đổi.
+In this example, `transform` calls the transformation function once for the `transform` call on the `source` publisher. The two subsequent subscriptions reuse the already-constructed publisher. They do not invoke the transformation function again.
 
-Điều này không có nghĩa dữ liệu được phát ngay lúc assembly. Flux.just có thể đã giữ các giá trị nguồn, nhưng operator map vẫn xử lý tín hiệu khi có subscription. Cần phân biệt hai thời điểm:
+This does not mean data is emitted at assembly time. `Flux.just` may hold the source values, yet the `map` operator still processes signals upon subscription. Distinguish two moments:
 
-- Assembly time: các operator được nối với nhau và hàm truyền cho transform được áp dụng.
-- Subscription time: subscriber đăng ký, demand được truyền và các tín hiệu bắt đầu đi qua pipeline.
+- Assembly time: operators are wired together and the function passed to `transform` is applied.
+- Subscription time: a subscriber subscribes, demand propagates, and signals start flowing through the pipeline.
 
-transform thay đổi cấu trúc pipeline tại assembly time; nó không tự subscribe hoặc biến một publisher lazy thành eager.
+`transform` alters the pipeline structure at assembly time; it does not subscribe on its own or turn a lazy publisher into an eager one.
 
-## 3. transformDeferred áp dụng hàm cho từng subscription
+## 3. transformDeferred Applies the Function per Subscription
 
-transformDeferred trì hoãn việc áp dụng hàm biến đổi cho đến khi có subscription. Mỗi subscription nhận một lần áp dụng hàm riêng.
+`transformDeferred` postpones applying the transformation function until a subscription occurs. Each subscription receives its own invocation of the function.
 
-Ví dụ:
+Example:
 
     AtomicInteger transformCalls = new AtomicInteger();
 
@@ -114,25 +114,25 @@ Ví dụ:
 
     assertEquals(2, transformCalls.get());
 
-Ở đây hàm biến đổi được gọi một lần cho mỗi subscription. Lần subscribe thứ nhất nhận transformationId bằng 1; lần thứ hai nhận transformationId bằng 2.
+Here, the transformation function is invoked once for each subscription. The first subscribe receives `transformationId` equal to 1; the second receives `transformationId` equal to 2.
 
-transformDeferred không có nghĩa hàm biến đổi được gọi cho từng phần tử. Nó được gọi một lần cho mỗi subscription, rồi publisher được trả về xử lý các phần tử của subscription đó.
+`transformDeferred` does not mean the transformation function is called for every element. It is called once per subscription, and then the returned publisher processes the elements of that subscription.
 
-## 4. So sánh trực tiếp
+## 4. Direct Comparison
 
-| Đặc điểm | transform | transformDeferred |
+| Feature | transform | transformDeferred |
 |---|---|---|
-| Thời điểm gọi hàm biến đổi | Khi lắp ráp pipeline | Khi từng subscription bắt đầu |
-| Số lần gọi hàm | Một lần cho mỗi lần áp dụng operator vào publisher | Một lần cho mỗi subscription |
-| Cấu trúc operator được tạo | Dùng chung giữa các subscription của publisher kết quả | Tạo lại theo từng subscription |
-| State được tạo bên trong hàm | Có thể được chia sẻ giữa các subscriber | Có thể được cô lập theo subscriber |
-| Trường hợp phù hợp | Chính sách thuần, cấu trúc operator cố định | Cấu hình hoặc state cần tạo riêng cho từng subscription |
+| When the transformation function runs | At pipeline assembly | When each subscription starts |
+| Number of function calls | Once per operator application on the publisher | Once per subscription |
+| Created operator structure | Shared across subscriptions to the resulting publisher | Recreated for each subscription |
+| State created inside the function | Can be shared across subscribers | Can be isolated per subscriber |
+| Suitable use cases | Pure policies, fixed operator structure | Configuration or state that must be created per subscription |
 
-Hãy nhớ rằng “có thể được chia sẻ” và “được cô lập” phụ thuộc vào nơi state được tạo. transformDeferred chỉ tạo phạm vi riêng khi state được khởi tạo bên trong hàm biến đổi. Nếu hàm đóng trên một đối tượng mutable bên ngoài, các subscription vẫn có thể cùng dùng đối tượng đó.
+Remember that "can be shared" and "isolated" depend on where the state is created. `transformDeferred` only creates a separate scope when state is initialized inside the transformation function. If the function closes over an external mutable object, subscriptions can still share that same object.
 
-## 5. Dùng transform để tái sử dụng chính sách thuần
+## 5. Using transform to Reuse Pure Policies
 
-transform phù hợp khi hàm biến đổi chỉ mô tả cấu trúc operator và không cần tạo state riêng cho từng subscriber. Ví dụ, chuẩn hóa và lọc dữ liệu cảm biến:
+`transform` fits when the transformation function only describes operator structure and does not need to create per-subscriber state. For example, normalizing and filtering sensor readings:
 
     record SensorReading(
         String sensorId,
@@ -157,9 +157,9 @@ transform phù hợp khi hàm biến đổi chỉ mô tả cấu trúc operator 
         sensorClient.readings("room-A")
             .transform(validReadings);
 
-Chính sách trên không lưu bộ đếm hay dữ liệu thay đổi giữa các lần subscribe. Hàm chỉ nối các operator map và filter vào publisher. Đây là trường hợp đơn giản và dễ tái sử dụng.
+This policy stores no counters or mutable data across subscriptions. The function simply chains `map` and `filter` operators onto the publisher. This is the simplest and most reusable case.
 
-Có thể đóng gói tham số nghiệp vụ bằng một factory:
+Business parameters can be encapsulated with a factory:
 
     Function<Flux<SensorReading>, Flux<SensorReading>>
     withinRange(double minimum, double maximum) {
@@ -173,13 +173,13 @@ Có thể đóng gói tham số nghiệp vụ bằng một factory:
         sensorClient.readings("room-A")
             .transform(withinRange(-20.0, 60.0));
 
-Các giá trị minimum và maximum được cố định khi tạo hàm chính sách. Đây là cấu hình assembly-time phù hợp nếu các pipeline dùng cùng ngưỡng trong suốt vòng đời.
+`minimum` and `maximum` are fixed when creating the policy function. This is appropriate assembly-time configuration if pipelines use the same thresholds throughout their lifetime.
 
-## 6. transform và state được tạo trong hàm biến đổi
+## 6. transform and State Created Inside the Transformation Function
 
-Khác biệt quan trọng nhất xuất hiện khi hàm biến đổi tạo state mutable rồi đóng state đó trong operator.
+The most important difference appears when the transformation function creates mutable state and closes over it inside an operator.
 
-Ví dụ dùng transform:
+Example using `transform`:
 
     record Sequenced<T>(long sequence, T value) {}
 
@@ -198,15 +198,15 @@ Ví dụ dùng transform:
             );
         });
 
-AtomicLong được tạo khi transform áp dụng hàm ở assembly time. Nếu publisher kết quả được subscribe nhiều lần, các subscription cùng sử dụng bộ đếm đó. AtomicLong giúp thao tác tăng an toàn giữa các thread, nhưng số thứ tự trở thành state chung của publisher đã lắp ráp.
+`AtomicLong` is created when `transform` applies the function at assembly time. If the resulting publisher is subscribed to multiple times, all subscriptions share that counter. `AtomicLong` makes increments thread-safe, yet the sequence number becomes shared state on the assembled publisher.
 
-Nếu hai subscriber cùng đọc một nguồn cold, subscriber thứ nhất có thể nhận các số 1, 2 còn subscriber thứ hai nhận 3, 4 nếu hai lần subscribe chạy tuần tự. Nếu chúng chạy đồng thời, số thứ tự có thể được phân bổ xen kẽ giữa hai subscriber. Đây là một kết quả khác với bộ đếm riêng cho từng người tiêu thụ.
+If two subscribers read a cold source, the first subscriber might receive numbers 1, 2 while the second receives 3, 4 if the subscriptions run sequentially. If they run concurrently, sequence numbers can be interleaved across the two subscribers. That is a different result from a dedicated counter per consumer.
 
-Đừng dùng transform khi nghiệp vụ yêu cầu sequence bắt đầu lại cho từng subscription nhưng state lại được tạo bên trong hàm biến đổi tại assembly time.
+Do not use `transform` when business logic requires the sequence to restart for each subscription while state is created inside the transformation function at assembly time.
 
-## 7. transformDeferred tạo state riêng cho mỗi subscriber
+## 7. transformDeferred Creates Isolated State per Subscriber
 
-Nếu mỗi subscription cần bộ đếm riêng, hãy tạo state bên trong hàm truyền cho transformDeferred:
+If each subscription needs its own counter, create the state inside the function passed to `transformDeferred`:
 
     Flux<SensorReading> sampleReadings = Flux.just(
         new SensorReading("sensor-1", 21.5),
@@ -225,27 +225,27 @@ Nếu mỗi subscription cần bộ đếm riêng, hãy tạo state bên trong h
             );
         });
 
-Mỗi lần subscribe, hàm biến đổi tạo một mảng sequence mới và operator map của subscription đó đóng trên mảng riêng. Tín hiệu của một subscription được tuần tự hóa theo hợp đồng, nên state local này được cập nhật theo thứ tự tín hiệu của subscriber đó.
+Each subscribe call causes the transformation function to allocate a new `sequence` array, and that subscription's `map` operator closes over its own array. Signals within one subscription are serialized by contract, so this local state is updated in that subscriber's signal order.
 
-Hai subscriber không chia sẻ mảng sequence. Mỗi người bắt đầu từ 1 và tiến độc lập:
-
-    StepVerifier.create(perSubscriberSequence)
-        .expectNextMatches(item -> item.sequence() == 1)
-        .expectNextMatches(item -> item.sequence() == 2)
-        .verifyComplete();
+The two subscribers do not share the `sequence` array. Each starts from 1 and progresses independently:
 
     StepVerifier.create(perSubscriberSequence)
         .expectNextMatches(item -> item.sequence() == 1)
         .expectNextMatches(item -> item.sequence() == 2)
         .verifyComplete();
 
-Nguồn mẫu là cold và hữu hạn nên mỗi subscription nhận lại hai phần tử, bộ đếm riêng bắt đầu từ 1 và verifier xác nhận complete.
+    StepVerifier.create(perSubscriberSequence)
+        .expectNextMatches(item -> item.sequence() == 1)
+        .expectNextMatches(item -> item.sequence() == 2)
+        .verifyComplete();
 
-State local trong transformDeferred không cần atomic chỉ vì Reactor có nhiều scheduler. Hợp đồng tín hiệu tuần tự hóa callback trong cùng subscription. Nếu state còn được truy cập từ thread bên ngoài hoặc chia sẻ với subscription khác qua một tham chiếu khác, phải áp dụng cơ chế đồng bộ phù hợp.
+The sample source is cold and finite, so each subscription receives both elements again, its private counter starts at 1, and the verifier confirms completion.
 
-## 8. transformDeferred không tự làm mọi state trở nên riêng biệt
+Local state inside `transformDeferred` does not need to be atomic merely because Reactor uses multiple schedulers. The signal contract serializes callbacks within the same subscription. If the state is also accessed from external threads or shared with another subscription via another reference, appropriate synchronization must be applied.
 
-Hãy xem ví dụ sau:
+## 8. transformDeferred Does Not Automatically Isolate All State
+
+Consider the following example:
 
     AtomicLong sharedCounter = new AtomicLong();
 
@@ -256,9 +256,9 @@ Hãy xem ví dụ sau:
             )
         );
 
-Mặc dù dùng transformDeferred, sharedCounter vẫn được tạo bên ngoài hàm và được mọi subscription dùng chung. Hàm biến đổi chạy riêng, nhưng closure vẫn tham chiếu cùng đối tượng bên ngoài.
+Even though `transformDeferred` is used, `sharedCounter` is created outside the function and shared by every subscription. The transformation function runs separately, but the closure still references the same external object.
 
-Muốn cô lập state, hãy tạo state bên trong hàm:
+To isolate state, create the state inside the function:
 
     Flux<SensorReading> isolated =
         readings.transformDeferred(flux -> {
@@ -269,13 +269,13 @@ Muốn cô lập state, hãy tạo state bên trong hàm:
             );
         });
 
-Phạm vi của state được quyết định bởi vị trí khởi tạo đối tượng và các tham chiếu giữ nó, không chỉ bởi tên operator.
+State scope is determined by where the object is instantiated and which references hold it, not solely by the operator name.
 
-## 9. Kết hợp transformDeferred với Reactor Context
+## 9. Combining transformDeferred with Reactor Context
 
-Một subscriber có thể mang metadata riêng như tenant ID, correlation ID hoặc chế độ xử lý. Reactor Context được gắn với subscription, nên một phép biến đổi cần đọc Context nên được áp dụng tại thời điểm subscribe.
+A subscriber can carry its own metadata such as tenant ID, correlation ID, or processing mode. Reactor Context is bound to a subscription, so a transformation that needs to read Context should be applied at subscribe time.
 
-Ví dụ dùng transformDeferredContextual:
+Example using `transformDeferredContextual`:
 
     Flux<EnrichedEvent> enriched =
         events.transformDeferredContextual(
@@ -292,13 +292,13 @@ Ví dụ dùng transformDeferredContextual:
         context.put("tenantId", "tenant-A")
     );
 
-transformDeferredContextual là biến thể dành cho trường hợp hàm biến đổi cần cả publisher và ContextView của subscription. Nó giúp đọc metadata theo subscriber mà không phải đưa Context vào biến toàn cục hoặc ThreadLocal.
+`transformDeferredContextual` is the variant for cases where the transformation function needs both the publisher and the subscription's `ContextView`. It lets you read per-subscriber metadata without putting Context into global variables or `ThreadLocal`.
 
-Context không tự động biến thành state mutable thread-safe. Nếu lấy một đối tượng mutable từ Context rồi nhiều subscription cùng tham chiếu đối tượng đó, vẫn cần ownership và đồng bộ phù hợp. Ưu tiên đặt giá trị bất biến trong Context.
+Context does not automatically make mutable state thread-safe. If you retrieve a mutable object from Context and multiple subscriptions reference that same object, proper ownership and synchronization are still required. Prefer placing immutable values in Context.
 
-## 10. Đóng gói chính sách có thể tái sử dụng
+## 10. Packaging Reusable Policies
 
-Một hàm biến đổi nên có tên mô tả mục đích nghiệp vụ và có kiểu đầu vào/đầu ra rõ ràng. Ví dụ:
+A transformation function should have a name describing its business purpose and clear input/output types. For example:
 
     static Function<Flux<Order>, Flux<Order>> eligibleOrders() {
         return flux -> flux
@@ -309,7 +309,7 @@ Một hàm biến đổi nên có tên mô tả mục đích nghiệp vụ và c
     Flux<Order> acceptedOrders =
         orderSource().transform(eligibleOrders());
 
-Nếu chính sách cần cấu hình, nhận tham số ở factory:
+If the policy requires configuration, accept parameters in the factory:
 
     static Function<Flux<Order>, Flux<Order>> minimumTotal(
         long minimumCents
@@ -323,13 +323,13 @@ Nếu chính sách cần cấu hình, nhận tham số ở factory:
         orderSource()
             .transform(minimumTotal(500_000));
 
-Các hàm này chỉ mô tả phép lọc, không tạo state phụ thuộc subscription. transform là lựa chọn tự nhiên vì cấu trúc operator có thể được tạo một lần và tái sử dụng cho các lần subscribe.
+These functions only describe filtering, creating no subscription-dependent state. `transform` is the natural choice because the operator structure can be built once and reused across subscriptions.
 
-Nếu factory tạo state như bộ đếm, accumulator hoặc tài nguyên riêng cho từng subscriber, hãy đặt việc khởi tạo trong transformDeferred. Nếu state cần được chia sẻ giữa các subscriber theo chủ đích, hãy đặt nó ở component có ownership rõ ràng và dùng cơ chế đồng bộ phù hợp.
+If the factory creates state such as counters, accumulators, or resources per subscriber, place that initialization inside `transformDeferred`. If state is intentionally shared across subscribers, place it in a component with clear ownership and apply proper synchronization.
 
-## 11. So sánh với việc tự gọi defer
+## 11. Comparing with Manual defer
 
-Có thể mô phỏng một phần hành vi của transformDeferred bằng Flux.defer:
+You can partially mimic `transformDeferred` using `Flux.defer`:
 
     Flux<SensorReading> deferredPipeline =
         Flux.defer(() -> {
@@ -339,17 +339,17 @@ Có thể mô phỏng một phần hành vi của transformDeferred bằng Flux.
             return readings.transform(policy);
         });
 
-Mỗi subscription tạo lại phần thân defer, rồi áp dụng policy cho publisher. Tuy nhiên, transformDeferred diễn đạt trực tiếp ý định: áp dụng một phép biến đổi cho publisher theo từng subscription.
+Each subscription recreates the `defer` body and applies the policy to the publisher. However, `transformDeferred` expresses the intent directly: apply a transformation to a publisher per subscription.
 
-Hãy dùng defer khi cần trì hoãn việc tạo publisher hoặc tính toán nguồn. Dùng transform khi muốn đóng gói chuỗi operator tại assembly time. Dùng transformDeferred khi muốn tái sử dụng chuỗi operator nhưng cần tạo lại phép biến đổi theo từng subscriber.
+Use `defer` when you need to postpone creating the publisher or computing the source. Use `transform` when you want to package an operator chain at assembly time. Use `transformDeferred` when you want to reuse an operator chain while recreating the transformation per subscriber.
 
-Không cần bọc transformDeferred trong defer chỉ để đạt cùng mục tiêu; lớp trì hoãn thừa có thể làm pipeline khó đọc hơn.
+There is no need to wrap `transformDeferred` inside `defer` just to achieve the same effect; the extra layer of deferral can make the pipeline harder to read.
 
-## 12. transform và transformDeferred không subscribe thay bạn
+## 12. transform and transformDeferred Do Not Subscribe for You
 
-Cả hai operator đều chỉ tạo publisher đã biến đổi. Chúng không gọi subscribe và không khởi chạy một subscription nền.
+Both operators only build the transformed publisher. They do not call `subscribe` and do not start a background subscription.
 
-Ví dụ:
+Example:
 
     Flux<String> source = Flux.just("a", "b");
 
@@ -358,17 +358,17 @@ Ví dụ:
             flux.map(String::toUpperCase)
         );
 
-    // Chưa có subscriber nào chỉ vì pipeline được khai báo.
+    // No subscriber exists merely because the pipeline is declared.
 
     StepVerifier.create(pipeline)
         .expectNext("A", "B")
         .verifyComplete();
 
-Việc subscribe vẫn do framework, StepVerifier hoặc code ở ranh giới ứng dụng thực hiện. Không gọi subscribe bên trong hàm biến đổi để “kích hoạt” operator; làm vậy sẽ tạo một subscription tách rời, khó phối hợp lỗi, cancellation và backpressure với chuỗi chính.
+Subscribing is still performed by the framework, `StepVerifier`, or application-boundary code. Do not call `subscribe` inside a transformation function to "activate" operators; doing so creates a detached subscription that is hard to coordinate with the main chain for errors, cancellation, and backpressure.
 
-## 13. Kiểm thử thời điểm áp dụng hàm
+## 13. Testing Function Application Timing
 
-Có thể kiểm tra số lần hàm biến đổi được gọi bằng một counter riêng:
+You can verify how many times the transformation function is called using a separate counter:
 
     AtomicInteger assemblyCalls = new AtomicInteger();
 
@@ -391,7 +391,7 @@ Có thể kiểm tra số lần hàm biến đổi được gọi bằng một c
 
     assertEquals(1, assemblyCalls.get());
 
-Với transformDeferred:
+With `transformDeferred`:
 
     AtomicInteger subscriptionCalls = new AtomicInteger();
 
@@ -416,53 +416,53 @@ Với transformDeferred:
 
     assertEquals(2, subscriptionCalls.get());
 
-Các assertion minh họa số lần áp dụng hàm, không đo số lần operator map xử lý phần tử. Trong kiểm thử JUnit, cần import assertion phù hợp và đặt các đoạn mã trong một phương thức test.
+These assertions demonstrate how many times the function is applied, not how many elements the `map` operator processes. In JUnit tests, import the appropriate assertions and place the snippets inside a test method.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-**Nhầm assembly với subscription.** transform gọi hàm biến đổi khi lắp ráp pipeline, nhưng không phát dữ liệu ngay. Subscription vẫn là thời điểm publisher bắt đầu thực thi theo demand.
+**Confusing assembly with subscription.** `transform` calls the transformation function when assembling the pipeline, yet does not emit data immediately. Subscription remains the moment the publisher starts executing on demand.
 
-**Cho rằng transformDeferred gọi hàm cho từng phần tử.** Hàm chỉ được gọi một lần cho mỗi subscription; publisher trả về mới xử lý từng phần tử.
+**Assuming `transformDeferred` invokes the function per element.** The function is called only once per subscription; the returned publisher then handles each element.
 
-**Tạo state trong transform nhưng mong state riêng từng subscriber.** State được tạo trong hàm biến đổi ở assembly time có thể được chia sẻ giữa mọi subscription của publisher kết quả.
+**Creating state in `transform` while expecting per-subscriber isolation.** State created in the transformation function at assembly time can be shared across all subscriptions to the resulting publisher.
 
-**Dùng transformDeferred nhưng vẫn đóng trên biến mutable bên ngoài.** Hàm được gọi riêng không có nghĩa đối tượng mà closure tham chiếu cũng riêng.
+**Using `transformDeferred` while still closing over an external mutable variable.** Running the function separately does not make the object referenced by the closure separate.
 
-**Dùng atomic để che giấu sai lầm về ownership.** Atomic có thể tránh race khi state chia sẻ, nhưng không làm cho ngữ nghĩa bộ đếm chung trở thành bộ đếm riêng cho từng subscriber.
+**Using atomics to mask an ownership mistake.** Atomics prevent races on shared state, but do not turn shared-counter semantics into a per-subscriber counter.
 
-**Gọi subscribe bên trong hàm biến đổi.** Điều này tách side effect khỏi subscription chính và làm khó quản lý lỗi, cancellation và backpressure.
+**Calling `subscribe` inside the transformation function.** This detaches side effects from the main subscription and complicates managing errors, cancellation, and backpressure.
 
-**Dùng transformDeferred cho mọi pipeline.** Nếu chính sách thuần và cấu trúc operator cố định, transform đơn giản hơn và tránh tạo lại cấu trúc không cần thiết cho mỗi subscription.
+**Using `transformDeferred` for every pipeline.** If the policy is pure and the operator structure is fixed, `transform` is simpler and avoids recreating structures unnecessarily for every subscription.
 
-**Đưa tài nguyên vào closure nhưng không quản lý cleanup.** Nếu phép biến đổi tạo session, file hoặc kết nối theo subscription, hãy gắn vòng đời tài nguyên với publisher bằng using hoặc usingWhen.
+**Capturing resources in a closure without managing cleanup.** If the transformation creates a session, file, or connection per subscription, bind the resource lifecycle to the publisher using `using` or `usingWhen`.
 
-## 15. Chọn operator theo mục tiêu
+## 15. Choosing an Operator by Goal
 
-| Mục tiêu | Lựa chọn |
+| Goal | Choice |
 |---|---|
-| Đóng gói một chuỗi operator thuần, dùng cùng cấu trúc cho nhiều subscriber | transform |
-| Tạo bộ đếm hoặc accumulator riêng cho mỗi subscription | transformDeferred |
-| Đọc Reactor Context của từng subscriber khi áp dụng phép biến đổi | transformDeferredContextual |
-| Trì hoãn tạo nguồn hoặc publisher cho tới khi subscribe | defer |
-| Chỉ biến đổi từng phần tử | map, filter và các operator phần tử |
-| Tạo publisher con bất đồng bộ cho từng phần tử | flatMap hoặc operator ghép phù hợp |
+| Encapsulate a pure operator chain, using the same structure for many subscribers | `transform` |
+| Create an isolated counter or accumulator for each subscription | `transformDeferred` |
+| Read each subscriber's Reactor Context when applying the transformation | `transformDeferredContextual` |
+| Defer source or publisher creation until subscribe time | `defer` |
+| Transform only individual elements | `map`, `filter`, and element operators |
+| Create an asynchronous inner publisher per element | `flatMap` or appropriate composition operator |
 
-Một quy tắc thực tế: chọn transform nếu hàm chỉ định nghĩa cấu trúc xử lý. Chọn transformDeferred nếu chính quá trình tạo cấu trúc xử lý cần chạy riêng cho mỗi subscription. Nếu chỉ cần trì hoãn việc tạo nguồn, dùng defer.
+A practical rule: choose `transform` if the function merely defines a processing structure. Choose `transformDeferred` if creating that processing structure itself must run separately for each subscription. If you only need to defer creating the source, use `defer`.
 
-## 16. Checklist trước khi tái sử dụng chuỗi operator
+## 16. Checklist Before Reusing an Operator Chain
 
-Trước khi đóng gói một pipeline, hãy xác định:
+Before packaging a pipeline, verify:
 
-1. Hàm biến đổi có chỉ nối các operator thuần hay có tạo state mutable?
-2. State được tạo ở assembly time hay subscription time?
-3. Mỗi subscriber cần state riêng hay cần chia sẻ state có chủ đích?
-4. Closure có tham chiếu một đối tượng mutable bên ngoài không?
-5. Hàm biến đổi có đọc Reactor Context hoặc metadata riêng của subscriber không?
-6. Publisher có được subscribe nhiều lần hoặc đồng thời không?
-7. Có tài nguyên cần cleanup khi complete, error hoặc cancel không?
-8. Có vô tình gọi subscribe bên trong hàm biến đổi không?
-9. Test đã xác nhận số lần gọi hàm và hành vi giữa nhiều subscription chưa?
+1. Does the transformation function only chain pure operators, or does it create mutable state?
+2. Is state created at assembly time or subscription time?
+3. Does each subscriber need isolated state, or should state be intentionally shared?
+4. Does the closure reference an external mutable object?
+5. Does the transformation function read Reactor Context or subscriber-specific metadata?
+6. Will the publisher be subscribed to multiple times or concurrently?
+7. Are there resources requiring cleanup on complete, error, or cancel?
+8. Is `subscribe` accidentally called inside the transformation function?
+9. Do tests verify how many times the function runs and behavior across multiple subscriptions?
 
-transform và transformDeferred đều giúp biến một nhóm operator thành đơn vị có thể đặt tên, kiểm thử và tái sử dụng. Điểm quyết định là thời điểm hàm biến đổi được áp dụng: transform ở assembly time, transformDeferred theo từng subscription. Khi đặt state đúng phạm vi và hiểu rõ closure được chia sẻ ra sao, ta có thể tái sử dụng pipeline Reactor mà không tạo ra trạng thái dùng chung ngoài ý muốn.
+`transform` and `transformDeferred` both turn a group of operators into a named, testable, reusable unit. The deciding factor is when the transformation function is applied: `transform` at assembly time, `transformDeferred` per subscription. By scoping state properly and understanding how closures are shared, you can reuse Reactor pipelines without introducing unintended shared state.
 
-Các API cùng tên cũng có trên Mono. Ý nghĩa về thời điểm áp dụng phép biến đổi vẫn tương tự; khác biệt chủ yếu là kiểu publisher được biến đổi chỉ có thể phát tối đa một phần tử thay vì một chuỗi nhiều phần tử.
+APIs of the same name also exist on `Mono`. The semantics of transformation application timing remain similar; the primary difference is that the transformed publisher can emit at most one element rather than a multi-element stream.

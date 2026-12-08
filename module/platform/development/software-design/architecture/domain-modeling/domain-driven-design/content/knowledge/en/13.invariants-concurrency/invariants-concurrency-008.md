@@ -1,128 +1,128 @@
-# Phân tích ví dụ đặt chỗ, tồn kho và hạn mức khi nhiều yêu cầu đồng thời
+# Analyzing Booking, Inventory, and Credit Limit Scenarios Under Concurrent Requests
 
-Trong hệ thống nghiệp vụ, một quy tắc có thể đúng khi từng yêu cầu được xử lý riêng lẻ nhưng bị phá vỡ khi nhiều yêu cầu đến cùng lúc. Hai khách hàng cùng đặt chỗ cuối cùng, hai đơn hàng cùng trừ một sản phẩm cuối kho hoặc hai giao dịch cùng sử dụng phần hạn mức còn lại là những tình huống điển hình.
+In business systems, a rule may hold when requests are processed individually yet break when multiple requests arrive simultaneously. Two customers booking the last available seat, two orders deducting the last item in stock, or two transactions drawing against the remaining credit limit are classic scenarios.
 
-Domain-Driven Design (DDD) yêu cầu mô hình miền biểu đạt và bảo vệ các **invariant (bất biến nghiệp vụ)**. Khi có đồng thời, chỉ viết điều kiện kiểm tra trong một entity là chưa đủ: hai transaction có thể cùng đọc một trạng thái hợp lệ rồi cùng đưa ra quyết định. Cần kết hợp mô hình miền với ranh giới aggregate, transaction, cơ chế khóa hoặc cập nhật nguyên tử và ràng buộc dữ liệu để bảo đảm invariant vẫn đúng dưới tải thực tế.
+Domain-Driven Design (DDD) requires the domain model to express and enforce **invariants**. Under concurrency, simply writing checks inside an entity is not enough: two transactions can read the same valid state and both proceed with decisions. The domain model must be combined with aggregate boundaries, transactions, locking or atomic updates, and database constraints to keep invariants true under real load.
 
-Bài học này phân tích ba ví dụ thường gặp: đặt chỗ có sức chứa giới hạn, tồn kho có số lượng hữu hạn và tài khoản có hạn mức tín dụng. Qua đó, ta thấy cách xác định invariant, tìm điểm tranh chấp, chọn cơ chế đồng thời và xử lý các trường hợp retry, timeout hoặc nhiều dịch vụ phối hợp.
+This lesson analyzes three common examples: capacity-limited booking, finite-quantity inventory, and accounts with credit limits. Through them, we examine how to identify invariants, locate contention points, pick concurrency mechanisms, and handle retries, timeouts, or multi-service coordination.
 
-## 1. Bất biến nghiệp vụ trong môi trường đồng thời
+## 1. Business Invariants in a Concurrent Environment
 
-**Invariant** là một điều kiện phải luôn đúng đối với trạng thái nghiệp vụ hợp lệ. Một thao tác chỉ được chấp nhận nếu trạng thái sau thao tác vẫn thỏa mãn các invariant liên quan.
+An **invariant** is a condition that must always hold for valid business state. An operation should be accepted only if the post-operation state still satisfies all relevant invariants.
 
-Ví dụ:
+Examples:
 
-| Nghiệp vụ | Invariant cần bảo vệ |
+| Business area | Invariant to protect |
 |---|---|
-| Đặt chỗ | Số chỗ đã giữ và đã xác nhận không vượt quá sức chứa |
-| Tồn kho | Số lượng có thể bán không âm; tổng lượng đã giữ không vượt lượng có thể phân bổ |
-| Hạn mức tín dụng | Tổng mức sử dụng được tính theo chính sách không vượt hạn mức được cấp |
-| Chỗ ngồi cụ thể | Một chỗ trong một suất diễn chỉ được gán cho tối đa một lượt đặt hợp lệ |
-| Phiếu đặt hàng | Một yêu cầu nghiệp vụ không bị ghi nhận thành nhiều giao dịch do retry |
+| Booking | Held and confirmed seats must not exceed capacity |
+| Inventory | Sellable quantity is non-negative; total reserved does not exceed allocatable stock |
+| Credit limit | Total exposure computed per policy does not exceed granted limit |
+| Specific seat | A seat in a showing may be assigned to at most one valid booking |
+| Order placement | A single business request is not recorded as multiple transactions on retry |
 
-Invariant khác với validation của đầu vào. Kiểm tra `quantity > 0` là validation cơ bản; kiểm tra “sau khi trừ số lượng, tồn kho vẫn không âm” là invariant cần được bảo vệ trước các thay đổi đồng thời.
+Invariants differ from input validation. Checking `quantity > 0` is basic validation; checking "after subtracting the quantity, stock remains non-negative" is an invariant that must be protected against concurrent updates.
 
-### 1.1. Tại sao kiểm tra thông thường có thể thất bại?
+### 1.1. Why ordinary checks can fail
 
-Giả sử một phòng họp chỉ còn một chỗ. Hai request A và B đến gần như đồng thời. Cả hai transaction đều thực hiện:
+Suppose a meeting room has only one seat left. Two requests A and B arrive nearly simultaneously. Both transactions execute:
 
-1. Đọc số chỗ còn lại: `1`.
-2. Kiểm tra `remaining >= 1`: đúng.
-3. Tạo lượt đặt chỗ.
-4. Ghi số chỗ còn lại thành `0`.
+1. Read remaining seats: `1`.
+2. Check `remaining >= 1`: true.
+3. Create booking.
+4. Write remaining seats as `0`.
 
-Nếu không có cơ chế đồng bộ phù hợp, cả hai request đều có thể thành công trong khi hệ thống chỉ ghi nhận một chỗ đã bị trừ. Hai khách hàng nhận xác nhận cho cùng một chỗ.
+Without proper synchronization, both requests can succeed while the system records only one seat deducted. Both customers receive confirmations for the exact same seat.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Database
-    A->>DB: Đọc remaining = 1
-    B->>DB: Đọc remaining = 1
-    A->>A: Kiểm tra 1 >= 1
-    B->>B: Kiểm tra 1 >= 1
-    A->>DB: Tạo booking A, ghi remaining = 0
-    B->>DB: Tạo booking B, ghi remaining = 0
-    Note over A,DB: Cả hai có thể được xác nhận dù chỉ có một chỗ
+    A->>DB: Read remaining = 1
+    B->>DB: Read remaining = 1
+    A->>A: Check 1 >= 1
+    B->>B: Check 1 >= 1
+    A->>DB: Create booking A, write remaining = 0
+    B->>DB: Create booking B, write remaining = 0
+    Note over A,DB: Both may be confirmed even though only one seat exists
 ```
 
-Đây là một dạng **race condition (điều kiện tranh chấp)**. Kết quả phụ thuộc vào thứ tự xen kẽ của các thao tác. Mỗi transaction có thể đúng khi xét riêng, nhưng tổ hợp của chúng tạo ra trạng thái sai.
+This is a **race condition**. The outcome depends on the interleaving order of operations. Each transaction may be valid in isolation, yet their combination produces an invalid state.
 
-### 1.2. Phân biệt các hiện tượng đồng thời
+### 1.2. Distinguishing concurrency phenomena
 
-| Hiện tượng | Mô tả | Hệ quả có thể gặp |
+| Phenomenon | Description | Possible consequence |
 |---|---|---|
-| Lost update | Hai transaction cùng đọc một giá trị, cùng tính toán rồi lần ghi sau ghi đè lần ghi trước | Một thay đổi bị mất |
-| Write skew | Hai transaction đọc các dữ liệu liên quan và ghi vào các hàng khác nhau, khiến một invariant tổng thể bị phá vỡ | Mỗi hàng riêng lẻ hợp lệ nhưng trạng thái chung sai |
-| Duplicate request | Client gửi lại cùng yêu cầu do timeout hoặc không nhận được phản hồi | Tạo hai lượt đặt hoặc trừ tiền hai lần |
-| Double booking | Hai yêu cầu cùng chiếm một tài nguyên hoặc một slot | Bán vượt sức chứa hoặc gán trùng chỗ |
-| Overselling | Nhiều đơn cùng sử dụng số lượng tồn kho cuối cùng | Tồn kho âm hoặc không đủ hàng để giao |
+| Lost update | Two transactions read a value, compute independently, and the later write overwrites the earlier write | One change is lost |
+| Write skew | Two transactions read related data and write different rows, breaking a global invariant | Each individual row looks valid while overall state is invalid |
+| Duplicate request | Client resends the same request due to timeout or missing response | Creates two bookings or charges twice |
+| Double booking | Two requests claim the same resource or slot | Oversells capacity or assigns the same seat twice |
+| Overselling | Multiple orders consume the last remaining inventory units | Negative stock or inability to fulfill orders |
 
-Không phải mọi vấn đề đều được giải quyết bằng cùng một loại khóa. Trước tiên phải xác định invariant nằm ở đâu, các transaction tranh chấp dữ liệu nào và hệ thống cần mức nhất quán nào.
+Not every problem is solved with the same type of lock. First determine where the invariant lives, which data transactions contend over, and what consistency level the system requires.
 
-## 2. Xác định nơi sở hữu invariant bằng Aggregate
+## 2. Identifying Invariant Ownership with Aggregates
 
-Trong DDD, **Aggregate** là ranh giới nhất quán của một nhóm đối tượng miền; **Aggregate Root** là điểm truy cập chính để thay đổi trạng thái của nhóm. Các invariant cần được bảo vệ ngay trong aggregate phải được kiểm tra qua hành vi của root.
+In DDD, an **Aggregate** is the consistency boundary for a group of domain objects; the **Aggregate Root** is the primary entry point for mutating that group's state. Invariants requiring immediate enforcement within an aggregate must be checked through the root's behavior.
 
-Ví dụ về các aggregate có thể dùng:
+Examples of potential aggregates:
 
-| Aggregate Root | Phạm vi trạng thái được bảo vệ | Ví dụ invariant |
+| Aggregate Root | Scope of state protected | Example invariant |
 |---|---|---|
-| `EventSession` hoặc `RoomSlot` | Sức chứa và số chỗ đã giữ của một suất/sự kiện/phòng | Số chỗ đã giữ không vượt capacity |
-| `InventoryItem` hoặc `StockBalance` | Số lượng tồn tại một SKU ở một kho | Available quantity không âm |
-| `CreditAccount` | Hạn mức và mức tín dụng đang sử dụng của một khách hàng | Exposure không vượt credit limit |
+| `EventSession` or `RoomSlot` | Capacity and reserved seats of a session/event/room | Reserved seats do not exceed capacity |
+| `InventoryItem` or `StockBalance` | Stock quantity for one SKU at one warehouse | Available quantity is non-negative |
+| `CreditAccount` | Credit limit and current credit exposure of a customer | Exposure does not exceed credit limit |
 
-Đây là các lựa chọn mô hình minh họa. Aggregate thực tế phụ thuộc cách doanh nghiệp định nghĩa tài nguyên, kho, đơn vị lưu kho, khách hàng và chính sách tín dụng.
+These are illustrative modeling choices. Actual aggregates depend on how the enterprise defines resources, warehouses, stock units, customers, and credit policies.
 
-### 2.1. Invariant trong một aggregate
+### 2.1. Invariants within one aggregate
 
-Nếu mọi thay đổi ảnh hưởng đến invariant đều đi qua cùng một aggregate root, hệ thống có thể bảo vệ trạng thái bằng một transaction và một cơ chế đồng thời gắn với root đó. Ví dụ, một `CreditAccount` có thể sở hữu `creditLimit` và `usedAmount`; mọi thao tác giữ thêm tín dụng phải được tuần tự hóa trên tài khoản này.
+If all changes affecting an invariant pass through the same aggregate root, the system can protect state with one transaction and one concurrency mechanism tied to that root. For instance, a `CreditAccount` can own `creditLimit` and `usedAmount`; every credit reservation must be serialized on that account.
 
-Không nên để nhiều use case tự đọc và cập nhật các field của aggregate theo cách riêng. Nếu một controller, batch job và message consumer cùng có thể sửa trực tiếp `availableQuantity`, invariant sẽ bị phụ thuộc vào việc mọi caller có nhớ kiểm tra hay không.
+Do not let multiple use cases read and update aggregate fields independently. If a controller, a batch job, and a message consumer can all modify `availableQuantity` directly, the invariant ends up depending on every caller remembering to check it.
 
-### 2.2. Invariant trải qua nhiều aggregate
+### 2.2. Invariants spanning multiple aggregates
 
-Một quy tắc có thể liên quan đến nhiều aggregate. Ví dụ, khi xác nhận đơn hàng, hệ thống cần giữ hàng trong kho, giữ hạn mức tín dụng và xác nhận booking giao hàng. Không nên mặc định gom tất cả vào một aggregate khổng lồ chỉ để có transaction duy nhất. Aggregate lớn làm tăng contention, tải dữ liệu và phạm vi thay đổi.
+A rule may involve multiple aggregates. For example, confirming an order requires reserving warehouse stock, reserving credit limit, and confirming a delivery booking. Do not lump everything into a single giant aggregate by default just to get one transaction. Large aggregates increase contention, loading overhead, and change scope.
 
-Hãy phân biệt:
+Distinguish:
 
-- Invariant phải đúng tức thời và có thể được đặt trong một aggregate hoặc một transaction cục bộ.
-- Quy tắc phối hợp nhiều aggregate có thể được thực hiện bằng transaction trong cùng database nếu phạm vi và tải cho phép.
-- Quy trình trải qua nhiều dịch vụ hoặc database thường cần reservation, saga/process manager, retry và compensation. Khi đó trạng thái trung gian phải được mô hình hóa rõ ràng.
+- Invariants that must hold immediately and can reside within one aggregate or one local transaction.
+- Multi-aggregate coordination rules that can run within a single database transaction if scope and load allow.
+- Workflows spanning multiple services or databases, which typically require reservations, sagas/process managers, retries, and compensation. Intermediate states must be modeled explicitly.
 
-Nếu một invariant thực sự cần được bảo đảm nguyên tử trên nhiều dữ liệu, nhóm phải chọn ranh giới dữ liệu và cơ chế transaction phù hợp. Không thể chỉ phát domain event rồi giả định mọi phần sẽ cập nhật đủ nhanh để ngăn vi phạm.
+If an invariant genuinely requires atomic guarantees across multiple data items, the team must choose appropriate data boundaries and transaction mechanisms. You cannot simply emit a domain event and assume every side updates fast enough to prevent violations.
 
-## 3. Ví dụ 1: đặt chỗ với sức chứa hữu hạn
+## 3. Example 1: Booking with Finite Capacity
 
-Giả sử một buổi hội thảo có 100 chỗ. Nhiều người có thể gửi yêu cầu cùng lúc. Invariant là:
+Suppose a workshop session has 100 seats. Many people can submit requests simultaneously. The invariant is:
 
 \[
 0 \leq reserved + confirmed \leq capacity
 \]
 
-Trong một mô hình đơn giản, `reserved` là số chỗ đang được giữ tạm thời và `confirmed` là số chỗ đã xác nhận. Hệ thống cần xác định rõ giữ chỗ có thời hạn bao lâu, khi nào một lượt giữ được xác nhận và khi nào chỗ được giải phóng.
+In a simple model, `reserved` is the number of seats temporarily held and `confirmed` is the number of confirmed seats. The system must clearly define how long a hold lasts, when a hold becomes confirmed, and when seats are released.
 
-### 3.1. Mô hình trạng thái đặt chỗ
+### 3.1. Booking state model
 
-Một lượt đặt chỗ có thể có các trạng thái:
+A booking reservation can have these states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ chỗ thành công
-    HELD --> CONFIRMED: Xác nhận trước hạn
-    HELD --> EXPIRED: Hết hạn giữ chỗ
-    HELD --> CANCELLED: Người dùng hủy
-    CONFIRMED --> CANCELLED: Hủy theo chính sách
+    [*] --> HELD: Seat hold succeeded
+    HELD --> CONFIRMED: Confirmed before expiry
+    HELD --> EXPIRED: Hold expired
+    HELD --> CANCELLED: User canceled
+    CONFIRMED --> CANCELLED: Canceled per policy
     EXPIRED --> [*]
     CANCELLED --> [*]
 ```
 
-`HELD` là trạng thái tạm thời. Một lượt giữ cần có `reservationId`, `sessionId`, số lượng chỗ, thời điểm hết hạn và trạng thái. Khi xác nhận hoặc hết hạn, chỉ một chuyển trạng thái hợp lệ được phép thắng.
+`HELD` is a temporary state. A hold needs `reservationId`, `sessionId`, seat count, expiration time, and status. When confirming or expiring, only one valid state transition may win.
 
-### 3.2. Giải pháp yếu: đọc rồi kiểm tra rồi ghi
+### 3.2. Weak solution: read, check, then write
 
-Pseudo-code sau không an toàn nếu nhiều transaction chạy đồng thời:
+The following pseudocode is unsafe when multiple transactions run concurrently:
 
 ```java
 Session session = sessionRepository.findById(sessionId).orElseThrow();
@@ -134,11 +134,11 @@ if (session.availableSeats() >= requestedSeats) {
 }
 ```
 
-Hai transaction có thể cùng đọc một `availableSeats` trước khi transaction nào ghi. Điều kiện trong Java chỉ kiểm tra snapshot mà transaction nhìn thấy. Nó không tự tạo ra một vùng loại trừ giữa các request.
+Two transactions can read the same `availableSeats` before either writes. The check in Java evaluates only the snapshot visible to that transaction. It does not automatically establish mutual exclusion across requests.
 
-### 3.3. Cách 1: cập nhật nguyên tử có điều kiện
+### 3.3. Approach 1: conditional atomic update
 
-Với slot hoặc suất có một hàng lưu sức chứa, database có thể thực hiện kiểm tra và giảm số chỗ trong một câu lệnh nguyên tử:
+When a slot or session stores capacity in a single row, the database can check and decrement seats in one atomic statement:
 
 ```sql
 UPDATE event_session
@@ -148,28 +148,28 @@ WHERE id = :session_id
   AND remaining_seats >= :requested;
 ```
 
-Ứng dụng kiểm tra số hàng bị ảnh hưởng:
+The application inspects the affected row count:
 
-- `1`: đã giữ được số chỗ yêu cầu.
-- `0`: suất không tồn tại, số chỗ không đủ hoặc điều kiện không còn đúng; cần phân biệt các trường hợp nếu use case yêu cầu thông báo chi tiết.
+- `1`: the requested seats were reserved.
+- `0`: the session does not exist, seats are insufficient, or the condition no longer holds; distinguish cases if the use case needs detailed messages.
 
-Lệnh `UPDATE` khóa hàng cần cập nhật theo cơ chế của database và đánh giá điều kiện khi thực hiện cập nhật. Hai transaction cùng tranh chấp hàng này sẽ được database điều phối; transaction sau chỉ thành công nếu điều kiện vẫn đúng.
+The `UPDATE` statement locks the target row per database semantics and evaluates the predicate when performing the update. Two transactions contending for this row are coordinated by the database; the second succeeds only if the condition still holds.
 
-Để tránh trạng thái đã trừ chỗ nhưng không tạo được reservation, hãy thực hiện cập nhật sức chứa và insert reservation trong cùng transaction database:
+To avoid deducting seats without creating a reservation record, perform the capacity update and reservation insert within the same database transaction:
 
 ```text
 BEGIN
   UPDATE event_session ... WHERE remaining_seats >= requested
-  nếu affected_rows = 0 thì báo hết chỗ
+  if affected_rows = 0 then report sold out
   INSERT INTO booking_reservation (..., status = 'HELD')
 COMMIT
 ```
 
-Nếu insert thất bại, transaction rollback sẽ hoàn tác cả việc giảm số chỗ. Không nên trừ chỗ trong một transaction rồi tạo booking ở một transaction khác mà không có quy trình bù trừ rõ ràng.
+If the insert fails, transaction rollback reverts the seat deduction as well. Never deduct seats in one transaction and create the booking in another without an explicit compensating process.
 
-### 3.4. Cách 2: khóa bi quan
+### 3.4. Approach 2: pessimistic locking
 
-Với `SELECT ... FOR UPDATE`, transaction khóa hàng của suất trước khi đọc và thay đổi:
+With `SELECT ... FOR UPDATE`, the transaction locks the session row before reading and modifying:
 
 ```sql
 BEGIN;
@@ -179,17 +179,17 @@ FROM event_session
 WHERE id = :session_id
 FOR UPDATE;
 
--- Kiểm tra reserved_seats + requested <= capacity
--- Tạo reservation và cập nhật số chỗ
+-- Check reserved_seats + requested <= capacity
+-- Create reservation and update seat counts
 
 COMMIT;
 ```
 
-Transaction khác muốn khóa cùng hàng phải chờ. Cách này dễ hiểu khi cần đọc nhiều field, kiểm tra nhiều điều kiện rồi cập nhật cùng một aggregate. Tuy nhiên, giữ khóa quá lâu làm tăng thời gian chờ và nguy cơ deadlock. Không gọi dịch vụ bên ngoài hoặc chờ người dùng trong lúc đang giữ khóa database.
+Another transaction trying to lock the same row must wait. This approach is straightforward when reading multiple fields, checking multiple conditions, and updating the same aggregate. However, holding locks too long increases wait times and deadlock risk. Never call external services or wait for users while holding database locks.
 
-### 3.5. Cách 3: ràng buộc duy nhất cho chỗ cụ thể
+### 3.5. Approach 3: unique constraint for specific seats
 
-Nếu mỗi chỗ ngồi hoặc mỗi slot là một định danh cố định, unique constraint có thể là lớp bảo vệ cuối cùng:
+If each seat or slot has a fixed identifier, a unique constraint can serve as the final guard:
 
 ```sql
 CREATE TABLE seat_booking (
@@ -200,20 +200,20 @@ CREATE TABLE seat_booking (
 );
 ```
 
-Hai transaction không thể insert cùng một `session_id` và `seat_number` thành công. Ứng dụng bắt lỗi vi phạm unique constraint và chuyển thành kết quả “chỗ đã được đặt”.
+Two transactions cannot both insert the same `session_id` and `seat_number`. The application catches the unique constraint violation and translates it into "seat already taken."
 
-Nếu cần tái sử dụng chỗ sau khi hủy, thiết kế phải phản ánh trạng thái hợp lệ. Có thể lưu lịch sử booking riêng và duy trì bảng phân bổ chỗ hiện tại, hoặc dùng partial unique index chỉ áp dụng cho các booking còn hiệu lực nếu database hỗ trợ. Không xóa lịch sử một cách tùy tiện chỉ để giải phóng unique key.
+If seats need to be reused after cancellation, the design must reflect valid state. You can keep booking history separately and maintain a current seat allocation table, or use a partial unique index covering only active bookings if supported by the database. Never delete history arbitrarily just to free up a unique key.
 
-Với khoảng thời gian tùy ý thay vì slot rời rạc, unique key trên thời điểm bắt đầu không ngăn được hai khoảng thời gian chồng lấn. Cần dùng cơ chế loại trừ khoảng thời gian của database, khóa tài nguyên, hoặc một mô hình slot đã được chuẩn hóa. Điều kiện “hai khoảng không overlap” phải được bảo vệ ở nơi có thể thực thi nguyên tử.
+For arbitrary time ranges instead of discrete slots, a unique key on the start time will not prevent overlapping intervals. Use database range exclusion constraints, resource locks, or a normalized slot model. The "two intervals do not overlap" condition must be protected where it can be enforced atomically.
 
-## 4. Vòng đời giữ chỗ và cuộc đua giữa xác nhận với hết hạn
+## 4. Hold Lifecycle and the Race Between Confirmation and Expiration
 
-Giữ chỗ tạm thời thường có thời hạn, ví dụ 10 phút để thanh toán. Chỉ có một tác vụ nền chạy mỗi phút để giải phóng chỗ hết hạn là chưa đủ: khách hàng có thể xác nhận đúng lúc tác vụ hết hạn đang chạy.
+Temporary holds usually expire after a window, such as 10 minutes for payment. Running a background job every minute to release expired holds is not enough: a customer might confirm right as the expiration job runs.
 
-Hãy để database quyết định chuyển trạng thái bằng một cập nhật có điều kiện:
+Let the database arbitrate the state transition with a conditional update:
 
 ```sql
--- Xác nhận khi reservation vẫn còn hiệu lực
+-- Confirm while reservation is still valid
 UPDATE booking_reservation
 SET status = 'CONFIRMED', confirmed_at = CURRENT_TIMESTAMP
 WHERE id = :reservation_id
@@ -222,7 +222,7 @@ WHERE id = :reservation_id
 ```
 
 ```sql
--- Hết hạn khi reservation vẫn đang giữ và đã quá hạn
+-- Expire while reservation is still held and past deadline
 UPDATE booking_reservation
 SET status = 'EXPIRED'
 WHERE id = :reservation_id
@@ -230,37 +230,37 @@ WHERE id = :reservation_id
   AND expires_at <= CURRENT_TIMESTAMP;
 ```
 
-Cả hai lệnh đều yêu cầu trạng thái hiện tại là `HELD`, nhưng điều kiện thời gian đối lập nhau. Khi hai thao tác cạnh tranh, một thao tác chuyển trạng thái thành công; thao tác còn lại không còn thỏa điều kiện. Ứng dụng cần kiểm tra số hàng bị ảnh hưởng để biết thao tác có thắng hay không.
+Both statements require the current status to be `HELD`, while their time predicates are mutually exclusive. When the two operations compete, one succeeds in transitioning the status; the other no longer satisfies the condition. The application must inspect the affected row count to see whether its operation won.
 
-Việc chuyển `HELD` sang `EXPIRED` còn phải giải phóng số chỗ trong cùng transaction hoặc bằng một cơ chế nhất quán có thể phục hồi. Nếu tác vụ nền chỉ cập nhật trạng thái mà không trả lại capacity, hệ thống có thể giữ chỗ vĩnh viễn. Nếu cập nhật capacity nhưng không chuyển trạng thái, một tác vụ khác có thể giải phóng lần nữa. Một transaction cục bộ cần bao gồm cả hai thay đổi nếu chúng cùng database.
+Transitioning `HELD` to `EXPIRED` must also release the capacity in the same transaction or through a recoverable consistent mechanism. If the background job updates status without returning capacity, the system holds seats forever. If it updates capacity without changing status, another job might release the seats a second time. One local transaction must cover both updates when they share a database.
 
-Thời điểm hết hạn phải được đánh giá bằng một nguồn thời gian thống nhất, thường là thời gian database hoặc một clock policy được kiểm soát. Tránh để mỗi application instance tự quyết định bằng đồng hồ máy riêng nếu sai lệch thời gian có thể làm thay đổi kết quả nghiệp vụ.
+Expiration timestamps must be evaluated using a single consistent time source, typically database time or a controlled clock policy. Avoid letting each application instance judge using its own local machine clock if clock skew could alter business outcomes.
 
-## 5. Ví dụ 2: tồn kho và ngăn bán vượt số lượng
+## 5. Example 2: Inventory and Preventing Overselling
 
-Giả sử kho A có 5 chiếc sản phẩm P. Hai đơn hàng cùng yêu cầu 4 chiếc. Invariant của số dư tồn kho là:
+Suppose warehouse A has 5 units of product P. Two orders both request 4 units. The inventory balance invariant is:
 
 \[
 availableQuantity \geq 0
 \]
 
-Nếu hệ thống cho phép giữ hàng trước khi xác nhận đơn, có thể biểu diễn thêm:
+If the system allows reserving stock before order confirmation, you can also express:
 
 \[
 onHand = available + reserved
 \]
 
-Trong đó `onHand` là lượng hàng thực tế được ghi nhận, `reserved` là lượng đang được giữ cho đơn và `available` là lượng có thể tiếp tục phân bổ. Công thức chính xác phụ thuộc chính sách về hàng lỗi, hàng đang kiểm kê, hàng đang vận chuyển và lượng safety stock.
+where `onHand` is the recorded physical quantity, `reserved` is the quantity held for orders, and `available` is the quantity open for further allocation. The exact formula depends on policies for damaged goods, stock under audit, in-transit stock, and safety stock.
 
-### 5.1. Race condition khi hai đơn cùng đọc tồn kho
+### 5.1. Race condition when two orders read stock concurrently
 
-Nếu cả hai transaction đọc `available = 5`, chúng đều thấy đủ 4 chiếc. Sau đó cùng tạo reservation. Hệ thống có thể chấp nhận 8 chiếc dù chỉ có 5 chiếc.
+If both transactions read `available = 5`, both see enough for 4 units. Both then create reservations. The system could accept 8 units even though only 5 exist.
 
-Chỉ kiểm tra `available >= requested` trong domain method không ngăn được tình huống này nếu hai transaction đang thao tác trên hai bản sao trạng thái được nạp độc lập. Cần bảo vệ thao tác thay đổi số lượng tại điểm lưu trữ có thẩm quyền.
+Checking `available >= requested` inside a domain method does not stop this when two transactions operate on independently loaded copies of state. Quantity mutations must be protected at the authoritative storage point.
 
-### 5.2. Cập nhật tồn kho nguyên tử
+### 5.2. Atomic inventory update
 
-Một câu lệnh có điều kiện có thể trừ số lượng trong cùng thao tác kiểm tra:
+A conditional statement can deduct stock in the same operation as checking it:
 
 ```sql
 UPDATE inventory_balance
@@ -272,9 +272,9 @@ WHERE warehouse_id = :warehouse_id
   AND available_quantity >= :quantity;
 ```
 
-Nếu chỉ có 5 chiếc và hai yêu cầu cùng trừ 4, database tuần tự hóa cập nhật trên hàng tồn kho. Một lệnh có thể thành công; lệnh còn lại sau khi chờ sẽ thấy điều kiện `available_quantity >= 4` không còn đúng và cập nhật 0 hàng.
+With only 5 units and two requests deducting 4 each, the database serializes updates on the inventory row. One statement can succeed; the other waits and then sees `available_quantity >= 4` is false, updating 0 rows.
 
-Trong cùng transaction, tạo reservation với định danh duy nhất:
+In the same transaction, create the reservation with a unique identifier:
 
 ```sql
 INSERT INTO inventory_reservation (
@@ -284,11 +284,11 @@ INSERT INTO inventory_reservation (
 );
 ```
 
-Nếu insert reservation không thành công, transaction phải rollback thay đổi số dư. Một unique constraint trên `reservation_id` giúp tránh ghi trùng cùng một reservation identifier.
+If inserting the reservation fails, the transaction must roll back the balance change. A unique constraint on `reservation_id` prevents duplicate recording of the same reservation identifier.
 
-### 5.3. Mô hình hành vi của Inventory aggregate
+### 5.3. Behavioral model of the Inventory aggregate
 
-Domain model vẫn cần bảo vệ các điều kiện nội tại và diễn đạt ngôn ngữ nghiệp vụ:
+The domain model still needs to protect internal conditions and express domain language:
 
 ```java
 public final class InventoryItem {
@@ -321,13 +321,13 @@ public final class InventoryItem {
 }
 ```
 
-Phương thức `reserve` làm rõ invariant và ngăn trạng thái sai trong một instance của aggregate. Tuy nhiên, nếu hai instance cùng được nạp từ một snapshot cũ, domain method không tự giải quyết xung đột. Repository adapter phải dùng optimistic locking, pessimistic locking hoặc câu lệnh cập nhật nguyên tử để phối hợp với database.
+The `reserve` method clarifies the invariant and prevents invalid state within a single aggregate instance. However, if two instances are loaded from a stale snapshot, the domain method alone cannot resolve the conflict. The repository adapter must coordinate with the database via optimistic locking, pessimistic locking, or atomic update statements.
 
-### 5.4. Optimistic locking với version
+### 5.4. Optimistic locking with version
 
-Nếu xung đột không quá thường xuyên, có thể dùng optimistic locking. Hàng tồn kho có thêm cột `version`. Khi đọc aggregate, ứng dụng lấy version hiện tại; khi ghi, database chỉ cập nhật nếu version chưa đổi.
+When conflicts are relatively infrequent, optimistic locking can be used. The inventory row carries a `version` column. When reading the aggregate, the application fetches the current version; when writing, the database updates only if the version has not changed.
 
-Ví dụ JPA:
+JPA example:
 
 ```java
 @Entity
@@ -342,37 +342,37 @@ public class InventoryJpaEntity {
 }
 ```
 
-Nếu hai transaction cùng đọc version 7, transaction đầu cập nhật thành version 8. Transaction sau cố ghi với version 7 sẽ gặp optimistic locking conflict. Ứng dụng cần xử lý xung đột bằng cách tải lại trạng thái mới, đánh giá lại yêu cầu và trả kết quả phù hợp hoặc thử lại có giới hạn.
+If two transactions read version 7, the first updates it to version 8. The second trying to write with version 7 hits an optimistic locking conflict. The application must handle the conflict by reloading fresh state, re-evaluating the request, and returning an appropriate result or retrying within bounds.
 
-Không được retry mù bằng cách gửi lại cùng câu lệnh ghi lên trạng thái cũ. Phải tải lại dữ liệu và thực hiện lại quyết định nghiệp vụ. Với truy vấn bulk update của JPA, cơ chế `@Version` không tự động được áp dụng như khi cập nhật entity được quản lý; nếu dùng bulk update, phải chủ động thiết kế version và điều kiện cập nhật.
+Never blindly retry by resending the same write statement on stale state. You must reload data and re-run the business decision. With JPA bulk update queries, `@Version` is not applied automatically as with managed entity updates; when using bulk updates, explicitly manage version predicates and increments.
 
-## 6. Ví dụ 3: hạn mức tín dụng và tổng mức sử dụng
+## 6. Example 3: Credit Limits and Total Exposure
 
-Một khách hàng có hạn mức tín dụng 100 triệu đồng. Mức sử dụng hiện tại là 70 triệu. Hai đơn hàng mới, mỗi đơn yêu cầu giữ 20 triệu. Nếu mỗi transaction đều đọc mức sử dụng 70 triệu, cả hai đều có thể thấy còn 30 triệu và cùng được chấp nhận. Kết quả 110 triệu vượt hạn mức.
+A customer has a credit limit of 100 million VND. Current usage is 70 million. Two new orders each request to reserve 20 million. If each transaction reads usage as 70 million, both see 30 million remaining and both can be accepted. The resulting 110 million exceeds the limit.
 
-Invariant có thể được biểu diễn:
+The invariant can be expressed as:
 
 \[
 usedCredit + requestedCredit \leq creditLimit
 \]
 
-Điểm quan trọng là phải định nghĩa `usedCredit` theo chính sách thực tế. Nó có thể gồm hóa đơn chưa thanh toán, đơn đã được duyệt, khoản giữ tạm thời, giao dịch đang chờ hoặc một số loại rủi ro khác. Nếu hai use case tính exposure khác nhau, invariant trên giấy sẽ không có ý nghĩa.
+Critically, `usedCredit` must be defined according to real business policy. It may include unpaid invoices, approved orders, temporary holds, pending transactions, or other risk exposures. If two use cases calculate exposure differently, the written invariant becomes meaningless.
 
-### 6.1. Đặt CreditAccount làm điểm sở hữu hạn mức
+### 6.1. Making CreditAccount the owner of the limit
 
-Một `CreditAccount` có thể chứa:
+A `CreditAccount` can contain:
 
 - `customerId`.
 - `creditLimit`.
-- `usedAmount` hoặc `currentExposure`.
-- Trạng thái tài khoản và currency.
-- Các quy tắc tăng/giảm mức sử dụng.
+- `usedAmount` or `currentExposure`.
+- Account status and currency.
+- Rules for increasing/decreasing exposure.
 
-Mọi yêu cầu giữ thêm tín dụng phải đi qua hành vi như `reserveCredit(amount)`. Khi khoản nợ được thanh toán, hủy hoặc giải phóng, aggregate cập nhật exposure theo đúng chính sách.
+Every request to reserve additional credit must go through a behavior like `reserveCredit(amount)`. When debt is settled, canceled, or released, the aggregate updates exposure per policy.
 
-Không nên để từng đơn hàng tự đọc hạn mức khách hàng và quyết định độc lập. Hạn mức là tài nguyên dùng chung giữa các đơn, do đó cần một điểm đồng bộ theo `customerId` hoặc theo tài khoản tín dụng.
+Never let individual orders read a customer's limit and decide independently. Credit limit is a shared resource across orders, requiring a synchronization point keyed by `customerId` or credit account.
 
-### 6.2. Cập nhật có điều kiện tại database
+### 6.2. Conditional update at the database
 
 ```sql
 UPDATE credit_account
@@ -383,19 +383,19 @@ WHERE customer_id = :customer_id
   AND used_amount + :amount <= credit_limit;
 ```
 
-Nếu cập nhật 1 hàng, hạn mức đã được giữ thành công. Nếu cập nhật 0 hàng, tài khoản không tồn tại, currency không khớp hoặc hạn mức không đủ. Có thể thực hiện truy vấn bổ sung để phân biệt nguyên nhân nếu cần, nhưng kết quả cập nhật có điều kiện mới là quyết định có thẩm quyền.
+If 1 row is updated, the credit was reserved successfully. If 0 rows are updated, the account does not exist, currency mismatches, or credit is insufficient. An additional query can distinguish causes if needed, yet the conditional update outcome remains the authoritative decision.
 
-Trong cùng transaction, lưu một `CreditReservation` hoặc bản ghi exposure gắn với order để có thể giải phóng hoặc chuyển thành khoản sử dụng chính thức. Nếu ghi reservation thất bại, thay đổi `used_amount` phải rollback.
+In the same transaction, persist a `CreditReservation` or exposure record tied to the order so it can later be released or converted into formal usage. If saving the reservation fails, the `used_amount` change must roll back.
 
-### 6.3. Hạn mức thay đổi đồng thời
+### 6.3. Concurrent limit changes
 
-Giả sử nhân viên tín dụng giảm hạn mức trong lúc một đơn hàng đang xin giữ thêm tín dụng. Cả hai thao tác cùng ảnh hưởng đến invariant. Nếu thao tác giữ tín dụng và thao tác điều chỉnh hạn mức đều cập nhật cùng hàng `credit_account` trong transaction, database có thể tuần tự hóa chúng. Cần xác định thứ tự nào được chấp nhận và cách xử lý nếu hạn mức mới thấp hơn exposure đang tồn tại.
+Suppose a credit officer lowers the limit while an order is requesting more credit. Both operations affect the invariant. If reserving credit and adjusting the limit both update the same `credit_account` row inside transactions, the database can serialize them. Define which order is acceptable and how to handle cases where a new limit falls below existing exposure.
 
-Một chính sách có thể cho phép hạn mức giảm xuống dưới exposure hiện tại nhưng chặn mọi yêu cầu mới cho đến khi exposure giảm. Chính sách khác có thể yêu cầu phê duyệt hoặc xử lý ngoại lệ. Không nên tự suy ra rằng `used_amount <= credit_limit` phải luôn đúng sau mọi thay đổi nếu nghiệp vụ cho phép tài khoản vượt hạn mức trong một số tình huống đã được phê duyệt. Invariant cần phản ánh đúng chính sách.
+One policy may permit lowering the limit below current exposure while blocking all new requests until exposure drops. Another policy may require approval or exception handling. Do not assume `used_amount <= credit_limit` must always hold after every mutation if the business permits over-limit accounts in approved situations. Invariants must reflect actual policy.
 
-### 6.4. Giữ hạn mức có thời hạn
+### 6.4. Time-bounded credit holds
 
-Nếu hệ thống chỉ kiểm tra tín dụng trước khi thanh toán, cần tránh việc một request giữ hạn mức mãi mãi sau khi quy trình bị bỏ dở. Dùng reservation có thời hạn và các trạng thái rõ ràng:
+If the system checks credit before payment, avoid letting an abandoned workflow hold credit forever. Use time-bounded reservations with explicit states:
 
 ```text
 REQUESTED -> HELD -> CAPTURED
@@ -403,58 +403,58 @@ REQUESTED -> HELD -> CAPTURED
                  \-> EXPIRED
 ```
 
-`HELD` làm tăng exposure tạm thời; `CAPTURED` chuyển sang khoản sử dụng chính thức; `RELEASED` hoặc `EXPIRED` giải phóng phần đã giữ. Các chuyển trạng thái phải có điều kiện và idempotent để retry không cộng hoặc trừ exposure nhiều lần.
+`HELD` temporarily increases exposure; `CAPTURED` converts it into formal usage; `RELEASED` or `EXPIRED` frees the held portion. State transitions must be conditional and idempotent so retries never double-add or double-subtract exposure.
 
-## 7. Chọn cơ chế đồng thời phù hợp
+## 7. Choosing the Right Concurrency Mechanism
 
-Không có một cơ chế tốt nhất cho mọi trường hợp. Hãy dựa vào tần suất xung đột, phạm vi invariant, thời gian giữ khóa, khả năng retry và yêu cầu nhất quán.
+No single mechanism is best for every scenario. Base the choice on conflict frequency, invariant scope, lock hold times, retry feasibility, and consistency requirements.
 
-### 7.1. So sánh các cơ chế chính
+### 7.1. Comparing key mechanisms
 
-| Cơ chế | Cách hoạt động | Phù hợp khi | Điểm cần lưu ý |
+| Mechanism | How it works | Best suited when | Key considerations |
 |---|---|---|---|
-| Conditional atomic update | Kiểm tra điều kiện và thay đổi dữ liệu trong một câu lệnh | Một hàng chứa đủ dữ liệu để quyết định như tồn kho, hạn mức hoặc capacity | Cần kiểm tra affected rows và quản lý transaction |
-| Unique/check constraint | Database từ chối trạng thái vi phạm ràng buộc | Quy tắc có thể biểu diễn bằng constraint trên dữ liệu | Không thay thế mọi quy tắc nhiều hàng hoặc nhiều dịch vụ |
-| Optimistic locking | Ghi kèm version; từ chối nếu version đã thay đổi | Xung đột hiếm, transaction ngắn, có thể tải lại và thử lại | Conflict là kết quả bình thường cần xử lý; retry phải đánh giá lại nghiệp vụ |
-| Pessimistic locking | Khóa dữ liệu trước khi đọc và thay đổi | Xung đột thường xuyên hoặc cần kiểm tra nhiều field cùng lúc | Có thể gây chờ, deadlock và giảm throughput |
-| Serializable transaction | Database bảo đảm kết quả tương đương một thứ tự tuần tự hoặc hủy transaction xung đột | Invariant phức tạp khó bảo vệ bằng một hàng hoặc constraint | Có thể abort; cần retry có giới hạn và kiểm tra theo database cụ thể |
-| Distributed lock | Điều phối quyền truy cập giữa nhiều process | Chỉ khi không có cơ chế lưu trữ nguyên tử phù hợp và đã đánh giá kỹ | Lease hết hạn, process cũ có thể tiếp tục ghi; cần fencing token và cơ chế phục hồi |
+| Conditional atomic update | Checks condition and mutates data in one statement | One row contains enough data for the decision (stock, credit, capacity) | Must inspect affected rows and manage transactions |
+| Unique/check constraint | Database rejects states violating constraints | Rules expressible as data constraints | Does not replace multi-row or cross-service rules |
+| Optimistic locking | Writes with version; rejects if version changed | Rare conflicts, short transactions, reload-and-retry is feasible | Conflicts are normal outcomes to handle; retries must re-evaluate business rules |
+| Pessimistic locking | Locks data before reading and mutating | Frequent conflicts or multiple fields must be evaluated together | Can cause waits, deadlocks, and reduced throughput |
+| Serializable transaction | Database ensures outcome matches a serial order or aborts conflicting transactions | Complex invariants hard to protect via a single row or constraint | Can abort; requires bounded retries and DBMS-specific verification |
+| Distributed lock | Coordinates access across multiple processes | Only when no atomic storage mechanism fits and carefully evaluated | Leases can expire while old process continues; requires fencing tokens and recovery |
 
 ### 7.2. Optimistic locking
 
-Optimistic locking giả định xung đột hiếm. Transaction đọc version, thay đổi đối tượng và cập nhật với điều kiện version vẫn như lúc đọc. Nếu có transaction khác ghi trước, thao tác thất bại thay vì ghi đè dữ liệu mới.
+Optimistic locking assumes conflicts are rare. A transaction reads the version, mutates the object, and updates conditionally on the version remaining unchanged. If another transaction wrote first, the operation fails rather than overwriting newer data.
 
-Luồng xử lý:
+Processing flow:
 
-1. Tải aggregate cùng version `v`.
-2. Thực hiện hành vi domain trên trạng thái đã tải.
-3. Ghi aggregate với điều kiện `version = v`.
-4. Nếu thành công, tăng version.
-5. Nếu conflict, tải lại trạng thái và quyết định lại; nếu nghiệp vụ không còn cho phép, trả lỗi phù hợp.
+1. Load aggregate along with version `v`.
+2. Execute domain behavior on the loaded state.
+3. Save aggregate with condition `version = v`.
+4. If successful, increment version.
+5. On conflict, reload state and re-decide; if business rules no longer permit it, return an appropriate error.
 
-Không nên retry vô hạn. Dùng số lần thử tối đa, backoff ngắn có jitter nếu phù hợp và ghi metric để phát hiện điểm nóng.
+Never retry infinitely. Use a maximum attempt cap, short jittered backoff if suitable, and metrics to spot hot spots.
 
 ### 7.3. Pessimistic locking
 
-Pessimistic locking khóa hàng hoặc tài nguyên trước khi đọc. Nó hữu ích khi cạnh tranh cao và việc tính lại sau conflict tốn kém. Tuy nhiên:
+Pessimistic locking locks rows or resources before reading. It helps when contention is high and recomputing after conflict is costly. However:
 
-- Giữ transaction ngắn nhất có thể.
-- Tránh gọi API ngoài, gửi email hoặc chờ người dùng trong transaction đang giữ lock.
-- Nếu cần khóa nhiều hàng, luôn khóa theo thứ tự nhất quán để giảm deadlock.
-- Đặt timeout và xử lý lock timeout như một kết quả có thể xảy ra.
-- Theo dõi thời gian chờ, deadlock và throughput.
+- Keep transactions as short as possible.
+- Avoid calling external APIs, sending emails, or waiting for users while holding locks.
+- When locking multiple rows, always lock in a consistent order to reduce deadlocks.
+- Set timeouts and treat lock timeouts as expected possible outcomes.
+- Monitor wait times, deadlocks, and throughput.
 
-### 7.4. Isolation level không phải phép màu
+### 7.4. Isolation levels are not magic
 
-`READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE` có hành vi cụ thể tùy hệ quản trị cơ sở dữ liệu. Không nên suy luận rằng chỉ cần chọn `REPEATABLE READ` là mọi write skew hoặc double booking sẽ biến mất. Một số database triển khai `REPEATABLE READ` bằng snapshot isolation, cho phép các transaction cập nhật những hàng khác nhau dù cùng vi phạm một invariant tổng thể.
+`READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` have DBMS-specific behaviors. Never infer that simply selecting `REPEATABLE READ` eliminates all write skew or double booking. Some databases implement `REPEATABLE READ` via snapshot isolation, which allows transactions modifying different rows to commit even when they violate a combined invariant.
 
-`SERIALIZABLE` cung cấp mức bảo vệ mạnh hơn theo ngữ nghĩa của database, nhưng transaction có thể bị hủy để tránh lịch thực thi không tuần tự hóa được. Ứng dụng phải nhận diện lỗi serialization và retry toàn bộ transaction với dữ liệu mới. Hãy đọc tài liệu của database đang dùng và kiểm thử trên đúng engine/version triển khai.
+`SERIALIZABLE` offers stronger protection per database semantics, yet transactions may be aborted to avoid non-serializable schedules. Applications must recognize serialization errors and retry entire transactions on fresh data. Read your database documentation and test against the exact engine and version deployed.
 
-## 8. Ràng buộc database là lớp bảo vệ cuối cùng
+## 8. Database Constraints as the Final Guard
 
-Domain model giúp diễn đạt quy tắc và từ chối hành vi không hợp lệ. Database constraint bảo vệ dữ liệu trước nhiều đường ghi khác nhau, kể cả batch job hoặc một service khác dùng chung database.
+The domain model expresses rules and rejects invalid behavior. Database constraints protect data across diverse write paths, including batch jobs or other services sharing the database.
 
-Một số constraint hữu ích:
+Useful constraints include:
 
 ```sql
 ALTER TABLE inventory_balance
@@ -474,48 +474,48 @@ ADD CONSTRAINT uq_session_seat
 UNIQUE (session_id, seat_number);
 ```
 
-Constraint cần phù hợp với mô hình lưu trữ. Một `CHECK` constraint thường kiểm tra giá trị của hàng hiện tại; nó không tự bảo vệ mọi invariant tổng hợp trên nhiều hàng hoặc nhiều bảng. Ví dụ tổng lượng đặt chỗ trên một bảng con không thể luôn được bảo vệ bằng một `CHECK` đơn giản trên từng booking row. Khi đó, cần một hàng capacity được cập nhật nguyên tử, trigger/constraint chuyên biệt của database hoặc transaction/locking phù hợp.
+Constraints must fit the storage model. A `CHECK` constraint generally inspects values on the current row; it does not automatically protect aggregate invariants spanning multiple rows or tables. For instance, total bookings across a child table cannot always be enforced by a simple per-row `CHECK` on each booking row. In that case, you need an atomically updated capacity row, specialized database triggers/constraints, or appropriate transactions/locking.
 
-Không nên chỉ dựa vào application validation vì nhiều writer có thể bỏ qua application đó. Ngược lại, không nên dồn toàn bộ nghiệp vụ vào trigger hoặc stored procedure mà không có mô hình miền rõ ràng. Domain model diễn đạt ý nghĩa; database constraint bảo vệ tính toàn vẹn ở nơi lưu trữ.
+Never rely solely on application validation since other writers may bypass the application. Conversely, do not dump all business logic into triggers or stored procedures without a clear domain model. The domain model expresses meaning; database constraints protect storage-level integrity.
 
-## 9. Idempotency: xử lý retry và gửi lặp
+## 9. Idempotency: Handling Retries and Resends
 
-Đồng thời không chỉ là hai người dùng khác nhau. Một client có thể gửi cùng yêu cầu nhiều lần vì timeout, mất kết nối hoặc không nhận được phản hồi dù server đã commit thành công.
+Concurrency does not involve only two different users. One client may send the same request multiple times due to timeouts, dropped connections, or missing responses even after the server committed.
 
-Ví dụ, request giữ 2 chỗ đã thành công nhưng response bị mất. Client gửi lại request. Nếu server xem đó là một yêu cầu mới, hệ thống có thể giữ 4 chỗ cho cùng một ý định.
+For example, a request to reserve 2 seats succeeds, yet the response is lost. The client resends the request. If the server treats it as a new request, the system may reserve 4 seats for the same intent.
 
-**Idempotency key** giúp nhận diện một ý định gửi lặp:
+An **idempotency key** identifies repeated delivery of a single intent:
 
-1. Client gửi một key duy nhất cho một thao tác nghiệp vụ.
-2. Server ghi nhận key trong cùng transaction với kết quả nghiệp vụ, có unique constraint theo phạm vi phù hợp như `(customer_id, idempotency_key)`.
-3. Nếu key đã tồn tại với cùng request payload, trả lại kết quả đã lưu.
-4. Nếu key đã tồn tại nhưng payload khác, từ chối vì một key không được dùng cho hai ý định khác nhau.
-5. Nếu transaction trước rollback, key và thay đổi nghiệp vụ cũng rollback theo nếu được ghi cùng transaction.
+1. Client sends a unique key for a business operation.
+2. Server records the key in the same transaction as the business outcome, protected by a suitably scoped unique constraint such as `(customer_id, idempotency_key)`.
+3. If the key already exists with the same request payload, return the stored outcome.
+4. If the key exists with a different payload, reject it because one key must not serve two different intents.
+5. If the prior transaction rolled back, the key and business changes roll back together when persisted in the same transaction.
 
-Idempotency không thay thế cơ chế bảo vệ invariant. Hai khách hàng khác nhau vẫn có thể tranh chấp chỗ cuối cùng; idempotency chỉ giúp một khách hàng retry cùng một ý định mà không tạo thêm lần giữ chỗ.
+Idempotency does not replace invariant protection. Two different customers can still contend for the last seat; idempotency only allows one customer to retry the same intent safely without creating extra holds.
 
-## 10. Khi quy trình đi qua nhiều dịch vụ: Reservation và Saga
+## 10. When Workflows Span Multiple Services: Reservations and Sagas
 
-Giả sử đặt một chuyến đi cần giữ ghế ở hệ thống vận tải, giữ phòng ở hệ thống lưu trú và thanh toán qua nhà cung cấp bên ngoài. Không có một transaction database đơn giản nào bao trùm tất cả dịch vụ.
+Suppose booking a trip requires reserving a seat in a transport system, a room in a lodging system, and charging payment through an external provider. No simple single database transaction spans all those services.
 
-Một quy trình có thể được tổ chức như sau:
+A workflow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu đặt chuyến đi] --> B[Giữ ghế]
-    B --> C[Giữ phòng]
-    C --> D[Ủy quyền thanh toán]
-    D --> E{Tất cả bước thành công?}
-    E -->|Có| F[Xác nhận đặt chuyến đi]
-    E -->|Không| G[Compensate: giải phóng các reservation]
-    G --> H[Đánh dấu thất bại hoặc yêu cầu thử lại]
+    A[Receive trip booking request] --> B[Reserve seat]
+    B --> C[Reserve room]
+    C --> D[Authorize payment]
+    D --> E{All steps succeeded?}
+    E -->|Yes| F[Confirm trip booking]
+    E -->|No| G[Compensate: release reservations]
+    G --> H[Mark failed or ask to retry]
 ```
 
-Đây là một **Saga**: chuỗi transaction cục bộ có các hành động bù trừ khi một bước thất bại. Mỗi dịch vụ tự bảo vệ invariant của tài nguyên mình sở hữu. Orchestrator hoặc process manager theo dõi tiến trình và quyết định bước tiếp theo.
+This is a **Saga**: a sequence of local transactions with compensating actions when a step fails. Each service protects the invariants of its own resources. An orchestrator or process manager tracks progress and decides the next step.
 
-### 10.1. Trạng thái trung gian phải được mô hình hóa
+### 10.1. Intermediate states must be modeled
 
-Không nên hiển thị một yêu cầu là “đã xác nhận” ngay khi mới giữ được một phần tài nguyên. Có thể dùng trạng thái:
+Never display a request as "confirmed" when only part of the resources have been held. Use explicit states:
 
 ```text
 PENDING
@@ -525,33 +525,33 @@ PENDING
 
 PENDING / RESOURCES_HELD / PAYMENT_AUTHORIZED
   -> COMPENSATING
-  -> FAILED hoặc EXPIRED
+  -> FAILED or EXPIRED
 ```
 
-Tên và thứ tự trạng thái phụ thuộc nghiệp vụ. Điều quan trọng là người dùng và các dịch vụ liên quan hiểu được yêu cầu đang chờ, đã giữ tài nguyên hay đã hoàn tất.
+State names and ordering depend on the business domain. What matters is that users and participating services understand whether a request is pending, holding resources, or completed.
 
-### 10.2. Compensation không phải rollback tức thời
+### 10.2. Compensation is not an instant rollback
 
-Một hành động bù trừ là một thao tác nghiệp vụ mới. Ví dụ, hoàn tiền sau khi thanh toán thành công không giống như rollback một câu lệnh SQL chưa commit. Nó có thể thất bại, bị trì hoãn hoặc cần xử lý thủ công.
+A compensating action is a new business operation. For instance, refunding after a successful payment is not like rolling back an uncommitted SQL statement. It can fail, be delayed, or require manual intervention.
 
-Vì vậy:
+Therefore:
 
-- Mỗi bước cần có idempotency key hoặc command identifier.
-- Reservation cần thời hạn để tài nguyên không bị giữ vô hạn.
-- Compensation phải có thể retry mà không giải phóng hai lần.
-- Cần xử lý phản hồi đến trễ, ví dụ thanh toán thành công sau khi reservation đã hết hạn.
-- Cần lưu tiến trình saga và có khả năng tiếp tục sau khi process restart.
-- Cần có trạng thái ngoại lệ và cơ chế vận hành khi compensation không thành công.
+- Each step needs an idempotency key or command identifier.
+- Reservations need expiration deadlines so resources are not held indefinitely.
+- Compensation must be safely retryable without releasing twice.
+- Late responses must be handled, such as a payment succeeding after a reservation already expired.
+- Saga progress must be persisted and resumable after process restarts.
+- Exception states and operational tooling are needed when compensation fails.
 
-Nếu nghiệp vụ không chấp nhận bất kỳ trạng thái tạm thời nào vượt giới hạn, phải thiết kế quyền sở hữu invariant và cơ chế phối hợp mạnh hơn. Saga thường cung cấp nhất quán cuối cùng, không tạo ra một transaction nguyên tử xuyên qua mọi dịch vụ.
+If the business cannot tolerate any temporary state exceeding limits, stronger invariant ownership and coordination mechanisms must be designed. Sagas typically provide eventual consistency rather than an atomic transaction spanning all services.
 
-## 11. Domain Event, Outbox và tính nhất quán của sự kiện
+## 11. Domain Events, Outbox, and Event Consistency
 
-Khi reservation được tạo, domain có thể phát sinh sự kiện như `SeatReserved`, `InventoryReserved` hoặc `CreditReserved`. Sự kiện biểu đạt điều đã xảy ra, không phải yêu cầu chưa được chấp nhận.
+When a reservation is created, the domain can raise an event such as `SeatReserved`, `InventoryReserved`, or `CreditReserved`. An event states what happened, not an unaccepted request.
 
-Nếu ứng dụng commit database rồi mới publish message, process có thể dừng giữa hai thao tác: dữ liệu đã commit nhưng event chưa được gửi. Nếu publish trước rồi transaction rollback, consumer có thể nhận một event cho thay đổi chưa từng được lưu.
+If the application commits to the database and then publishes a message, the process can crash between the two steps: data committed while the event went unsent. If it publishes first and the transaction rolls back, consumers receive an event for a change never saved.
 
-**Transactional Outbox** giải quyết khoảng trống này bằng cách ghi thay đổi nghiệp vụ và bản ghi outbox trong cùng transaction:
+The **Transactional Outbox** closes this gap by persisting business changes and an outbox record in the same transaction:
 
 ```text
 BEGIN
@@ -561,42 +561,42 @@ BEGIN
 COMMIT
 ```
 
-Một publisher đọc outbox và gửi event đến broker. Publisher có thể gửi lặp nếu không biết chắc lần gửi trước đã thành công hay chưa; vì vậy consumer cần idempotent, thường bằng cách lưu `event_id` đã xử lý với unique constraint.
+A publisher reads the outbox and dispatches events to the broker. The publisher may redeliver if unsure whether a previous send succeeded; therefore, consumers must be idempotent, typically by storing processed `event_id` values with a unique constraint.
 
-Eventual consistency phù hợp để cập nhật báo cáo, thông báo hoặc projection. Nhưng nếu số lượng ghế còn lại là invariant tức thời, không thể chỉ trừ ghế trong một projection cập nhật trễ rồi chờ event lan truyền. Quyết định giữ tài nguyên phải được thực hiện tại aggregate hoặc store có thẩm quyền.
+Eventual consistency fits updating reports, notifications, or projections. However, if remaining seats are an immediate invariant, you cannot deduct seats only in a delayed projection and wait for events to propagate. Reservation decisions must happen at the authoritative aggregate or store.
 
-## 12. Xử lý lỗi, retry và kết quả cạnh tranh
+## 12. Handling Errors, Retries, and Contention Outcomes
 
-Một request cạnh tranh tài nguyên có thể thất bại vì hết chỗ, optimistic lock conflict, unique constraint, lock timeout hoặc serialization failure. Không nên gộp tất cả thành lỗi máy chủ không rõ nguyên nhân.
+A request competing for a resource may fail due to sold-out capacity, optimistic lock conflict, unique constraint violation, lock timeout, or serialization failure. Never lump all of these into an opaque server error.
 
-| Kết quả | Cách xử lý thường gặp |
+| Outcome | Typical handling |
 |---|---|
-| Hết chỗ / hết hàng / vượt hạn mức | Trả kết quả nghiệp vụ rõ ràng; không retry tự động vô hạn |
-| Optimistic lock conflict | Tải lại trạng thái, đánh giá lại yêu cầu; thử lại có giới hạn nếu còn hợp lệ |
-| Unique constraint conflict | Xác định đây là duplicate idempotency hay tài nguyên đã được người khác giữ |
-| Deadlock | Database có thể hủy một transaction; retry toàn bộ transaction có giới hạn và jitter |
-| Lock timeout | Trả lỗi có thể thử lại hoặc đưa vào hàng đợi theo SLA; không giữ request vô thời hạn |
-| Network timeout sau commit | Client dùng idempotency key để truy vấn/nhận lại kết quả cũ |
-| Service ngoài phản hồi trễ | Kiểm tra trạng thái reservation và áp dụng chính sách cho phản hồi đến muộn |
+| Sold out / out of stock / over credit limit | Return a clear business outcome; do not auto-retry infinitely |
+| Optimistic lock conflict | Reload state, re-evaluate request; retry with limits if still valid |
+| Unique constraint conflict | Determine whether it is a duplicate idempotency key or a resource already claimed by someone else |
+| Deadlock | Database may abort one transaction; retry the full transaction with bounds and jitter |
+| Lock timeout | Return a retryable error or queue per SLA; do not block requests indefinitely |
+| Network timeout after commit | Client uses idempotency key to query or retrieve the prior outcome |
+| Late external service response | Check reservation state and apply late-response policy |
 
-Một retry chỉ an toàn khi thao tác có tính idempotent hoặc có cơ chế nhận diện lần thực hiện trước. Nếu không, retry có thể làm trùng booking, trừ kho hoặc giữ tín dụng nhiều lần.
+A retry is safe only when the operation is idempotent or prior executions can be recognized. Otherwise, retries can duplicate bookings, stock deductions, or credit holds.
 
-## 13. Kiểm thử các invariant dưới tải đồng thời
+## 13. Testing Invariants Under Concurrent Load
 
-Unit test cho domain rất quan trọng nhưng không đủ để chứng minh cơ chế đồng thời. Hai instance `InventoryItem` được tạo trong hai unit test riêng không mô phỏng hai transaction cùng ghi vào một database.
+Domain unit tests are essential yet insufficient to prove concurrency behavior. Two `InventoryItem` instances created in separate unit tests do not simulate two transactions writing concurrently to one database.
 
-Hãy kết hợp các loại kiểm thử:
+Combine test types:
 
-### 13.1. Unit test cho quy tắc miền
+### 13.1. Unit tests for domain rules
 
-- Không cho phép giữ số lượng bằng 0 hoặc âm.
-- Không cho phép xác nhận reservation đã hết hạn.
-- Không cho phép hạn mức bị vượt theo chính sách.
-- Không cho phép chuyển trạng thái không hợp lệ.
+- Forbid reserving zero or negative quantities.
+- Forbid confirming an expired reservation.
+- Forbid exceeding credit limits per policy.
+- Forbid invalid state transitions.
 
-### 13.2. Integration test với nhiều transaction thật
+### 13.2. Integration tests with multiple real transactions
 
-Ví dụ kiểm thử tồn kho có 5 chiếc và gửi đồng thời hai yêu cầu, mỗi yêu cầu 4 chiếc:
+Example testing 5 units in stock with two concurrent requests of 4 units each:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -620,87 +620,87 @@ assertEquals(1, successCount);
 assertEquals(1, inventoryRepository.availableQuantity(skuId, warehouseId));
 ```
 
-Đây là pseudo-test minh họa cách đồng bộ hai luồng để tăng khả năng tranh chấp. Trong test thật, mỗi lời gọi phải chạy trong transaction và connection riêng; tránh một transaction bao ngoài toàn bộ test làm các luồng không nhìn thấy trạng thái đã commit như production. Hãy chạy trên đúng database engine và isolation level mà hệ thống triển khai.
+This is a pseudo-test illustrating how to synchronize two threads to maximize contention. In real tests, each call must execute in its own transaction and connection; avoid wrapping the whole test in a single outer transaction that hides committed state unlike production. Run against the actual database engine and isolation level used in deployment.
 
-### 13.3. Các kịch bản cần kiểm tra
+### 13.3. Scenarios to test
 
-- Nhiều yêu cầu cùng giữ đơn vị tài nguyên cuối cùng.
-- Hai request có cùng idempotency key và cùng payload.
-- Hai request dùng cùng key nhưng payload khác nhau.
-- Xác nhận reservation cạnh tranh với tác vụ hết hạn.
-- Transaction rollback sau khi đã cập nhật số dư nhưng trước khi insert reservation.
-- Optimistic lock conflict và retry sau khi tải lại trạng thái.
-- Deadlock hoặc lock timeout khi nhiều aggregate bị khóa.
-- Publisher outbox gửi lặp và consumer nhận event trùng.
-- Phản hồi thanh toán đến sau khi reservation đã hết hạn.
-- Hạn mức thay đổi đồng thời với yêu cầu giữ tín dụng.
+- Multiple requests reserving the last remaining unit of a resource.
+- Two requests with the same idempotency key and identical payload.
+- Two requests with the same key but different payloads.
+- Confirming a reservation racing with expiration cleanup.
+- Transaction rollback after updating balance yet before inserting reservation.
+- Optimistic lock conflict and retry after reloading state.
+- Deadlock or lock timeout when locking multiple aggregates.
+- Outbox publisher redelivering and consumer receiving duplicate events.
+- Payment response arriving after reservation expiration.
+- Credit limit changing concurrently with a credit hold request.
 
-Ngoài kết quả cuối, nên kiểm tra lịch sử reservation, tổng lượng đã giữ, số lần chuyển trạng thái và event được phát ra. Một hệ thống có số dư cuối cùng đúng nhưng ghi nhận lịch sử sai vẫn có thể gây lỗi đối soát hoặc vận hành.
+Beyond final counts, verify reservation history, total held amounts, transition counts, and emitted events. A system with the right final balance but corrupt history can still break reconciliation or operations.
 
-## 14. Hướng dẫn chọn thiết kế theo từng ví dụ
+## 14. Design Selection Guide by Scenario
 
-| Tình huống | Điểm sở hữu invariant | Cơ chế thường phù hợp | Điều cần xác nhận |
+| Scenario | Invariant owner | Typically suitable mechanism | Points to verify |
 |---|---|---|---|
-| Một slot có số chỗ cố định | `EventSession` / `RoomSlot` | Conditional update hoặc khóa hàng; có thể thêm unique constraint | Sức chứa, trạng thái giữ, thời hạn và chính sách hủy |
-| Một chỗ ngồi cụ thể | Bản ghi phân bổ chỗ | Unique constraint trên session và seat | Chỗ hủy có được tái sử dụng và lưu lịch sử thế nào |
-| Số lượng SKU tại một kho | `InventoryItem` / `StockBalance` | Atomic decrement có điều kiện hoặc optimistic/pessimistic lock | Hàng lỗi, hàng đang giữ, safety stock và đơn vị đo |
-| Hạn mức của khách hàng | `CreditAccount` | Atomic update có điều kiện hoặc khóa account | Thành phần exposure, currency, khoản giữ và chính sách vượt hạn mức |
-| Đặt chuyến đi qua nhiều nhà cung cấp | Reservation theo từng dịch vụ và saga/process manager | Transaction cục bộ, idempotency, outbox và compensation | Trạng thái trung gian, expiry, timeout và xử lý phản hồi trễ |
+| A slot with fixed seat capacity | `EventSession` / `RoomSlot` | Conditional update or row lock; optional unique constraint | Capacity, hold states, expiry, and cancellation policy |
+| A specific numbered seat | Seat allocation record | Unique constraint on session and seat | Whether canceled seats are reused and how history is stored |
+| SKU quantity at a warehouse | `InventoryItem` / `StockBalance` | Conditional atomic decrement or optimistic/pessimistic lock | Damaged goods, held stock, safety stock, and units of measure |
+| Customer credit limit | `CreditAccount` | Conditional atomic update or account lock | Exposure components, currency, holds, and over-limit policy |
+| Multi-provider trip booking | Per-service reservations and saga/process manager | Local transactions, idempotency, outbox, and compensation | Intermediate states, expiry, timeouts, and late responses |
 
-Một nguyên tắc thực hành là bắt đầu từ invariant và điểm dữ liệu có thẩm quyền. Nếu một câu lệnh cập nhật có điều kiện hoặc constraint diễn đạt được quy tắc, đó thường là giải pháp rõ ràng và dễ kiểm chứng. Nếu cần kiểm tra nhiều điều kiện trên cùng aggregate, cân nhắc lock hoặc optimistic version. Nếu quy tắc trải qua nhiều dịch vụ, mô hình hóa reservation và tiến trình phối hợp thay vì giả định có một transaction toàn cục.
+A practical rule is to start from the invariant and the authoritative data point. If a conditional update statement or constraint expresses the rule, it is often clear and verifiable. If multiple conditions on the same aggregate must be evaluated, consider locks or optimistic versioning. If the rule spans multiple services, model reservations and coordination workflows rather than assuming a global transaction.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-**Chỉ kiểm tra trong Java rồi cho rằng đã an toàn.** Hai transaction có thể cùng kiểm tra trên hai snapshot hợp lệ. Cần cơ chế nguyên tử hoặc đồng bộ ở nơi ghi dữ liệu.
+**Checking only in Java and assuming it is safe.** Two transactions can both validate against valid snapshots. An atomic or synchronized mechanism is needed at the data write point.
 
-**Dùng `synchronized` để bảo vệ dữ liệu dùng chung giữa nhiều instance.** Monitor của JVM chỉ đồng bộ các thread trong cùng process và cùng object. Nó không bảo vệ nhiều pod, nhiều server hoặc writer khác kết nối trực tiếp database.
+**Using `synchronized` to protect shared data across multiple instances.** A JVM monitor synchronizes threads only within one process and one object. It does not protect multiple pods, multiple servers, or external writers connecting directly to the database.
 
-**Dùng distributed lock như lựa chọn đầu tiên.** Lock phân tán có thể hết lease trong lúc process cũ vẫn chạy. Nếu buộc phải dùng, cần fencing token và hệ thống ghi phải từ chối thao tác từ owner cũ; vẫn nên ưu tiên constraint hoặc atomic operation tại nguồn dữ liệu có thẩm quyền khi có thể.
+**Using a distributed lock as the first choice.** A distributed lock's lease can expire while an old process keeps running. If you must use one, use fencing tokens and have the storage system reject writes from stale owners; prefer constraints or atomic operations at the authoritative data store whenever possible.
 
-**Cho rằng isolation level mặc định đã bảo vệ mọi invariant.** Isolation semantics phụ thuộc database và không tự thay thế việc xác định điểm tranh chấp. Hãy kiểm tra bằng integration test và tài liệu engine.
+**Assuming default isolation levels protect every invariant.** Isolation semantics depend on the database and do not replace identifying contention points. Verify with integration tests and engine documentation.
 
-**Retry mọi lỗi.** Hết hàng là kết quả nghiệp vụ, không phải lỗi tạm thời. Retry mù có thể làm tăng tải và tạo hành vi khó đoán. Chỉ retry những lỗi có thể phục hồi và có giới hạn.
+**Retrying every error.** Out-of-stock is a business outcome, not a transient error. Blind retries amplify load and cause erratic behavior. Retry only recoverable errors with limits.
 
-**Cập nhật số dư và reservation ở hai transaction riêng.** Điều này tạo cửa sổ sai lệch nếu một bước thành công và bước kia thất bại. Dùng cùng transaction cục bộ hoặc một quy trình bù trừ được mô hình hóa rõ.
+**Updating balances and reservations in separate transactions.** This opens an inconsistency window if one step succeeds and the other fails. Use the same local transaction or an explicit compensating workflow.
 
-**Để tác vụ nền là cơ chế duy nhất giải phóng reservation.** Tác vụ nền có thể trễ hoặc chạy lặp. Mỗi chuyển trạng thái cần điều kiện và idempotency; thao tác xác nhận cũng phải kiểm tra thời hạn.
+**Relying on background jobs as the sole expiration mechanism.** Background jobs can lag or run concurrently. Every transition needs conditional predicates and idempotency; confirmation itself must also check expiration.
 
-**Gộp mọi dữ liệu vào một aggregate lớn.** Việc này giảm một số phối hợp nhưng tạo điểm nóng và làm aggregate khó tải, khó thay đổi. Hãy đặt aggregate theo invariant và giới hạn nhất quán thực sự cần thiết.
+**Lumping all data into one huge aggregate.** This reduces some coordination yet creates hot spots and makes aggregates hard to load and evolve. Scope aggregates strictly to genuine invariants and consistency boundaries.
 
-**Dùng event eventual consistency để bảo vệ tài nguyên khan hiếm.** Projection cập nhật trễ không thể là nơi duy nhất quyết định có được bán chỗ hoặc trừ tồn kho hay không.
+**Using eventual-consistency events to guard scarce resources.** A delayed projection cannot be the sole arbiter of whether a seat can be sold or stock deducted. Hold decisions must occur at the authoritative aggregate or store.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-Trước khi phát hành một luồng có tranh chấp tài nguyên, hãy kiểm tra:
+Before releasing a resource-contended flow, check:
 
-- Invariant được viết thành điều kiện rõ ràng và có thể kiểm chứng chưa?
-- Ai là owner của dữ liệu và aggregate có thẩm quyền quyết định?
-- Mọi writer có đi qua cơ chế bảo vệ invariant hay database constraint không?
-- Kiểm tra và cập nhật có được thực hiện nguyên tử không?
-- Transaction bao gồm những thay đổi nào và rollback có khôi phục toàn bộ không?
-- Đã chọn optimistic lock, pessimistic lock, conditional update hay serializable dựa trên tải thực tế chưa?
-- Conflict, deadlock, lock timeout và serialization failure được xử lý ra sao?
-- Retry có giới hạn, có tải lại trạng thái và đánh giá lại nghiệp vụ không?
-- Request lặp có idempotency key và unique constraint phù hợp không?
-- Reservation có trạng thái, expiry và quy trình giải phóng rõ ràng không?
-- Các bước nhiều dịch vụ có saga, outbox và compensation idempotent không?
-- Consumer có xử lý event trùng và event đến trễ không?
-- Integration test đã chạy nhiều transaction thật trên database tương ứng chưa?
-- Có metric và log để theo dõi conflict rate, lock wait, deadlock, số reservation hết hạn và compensation thất bại không?
+- Are invariants written as clear, testable conditions?
+- Who owns the data and which aggregate holds decision authority?
+- Do all writers pass through the invariant guard or database constraints?
+- Are checks and updates performed atomically?
+- Which changes belong to the transaction, and does rollback revert everything?
+- Were optimistic locking, pessimistic locking, conditional updates, or serializable isolation chosen based on realistic load?
+- How are conflicts, deadlocks, lock timeouts, and serialization failures handled?
+- Are retries bounded, and do they reload state and re-evaluate business rules?
+- Do repeated requests carry idempotency keys and matching unique constraints?
+- Do reservations have explicit states, expirations, and release workflows?
+- Do multi-service steps have sagas, outbox, and idempotent compensation?
+- Do consumers handle duplicate and late-arriving events?
+- Have integration tests executed concurrent real transactions on the target database?
+- Do metrics and logs monitor conflict rates, lock waits, deadlocks, expired holds, and failed compensations?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao hai transaction đều kiểm tra `available >= 1` thành công vẫn có thể tạo double booking?
-2. Invariant của một aggregate nên được bảo vệ ở đâu và vì sao chỉ kiểm tra trong entity chưa đủ khi có nhiều instance đồng thời?
-3. Khi nào conditional atomic update phù hợp hơn optimistic locking?
-4. Vì sao `@Version` cần tải lại trạng thái và đánh giá lại nghiệp vụ trước khi retry?
-5. Unique constraint có thể ngăn hai khách hàng giữ cùng một chỗ cụ thể như thế nào?
-6. Cuộc đua giữa xác nhận và hết hạn reservation nên được giải quyết bằng điều kiện trạng thái nào?
-7. Hạn mức tín dụng cần định nghĩa `usedCredit` hoặc `exposure` ra sao trước khi viết invariant?
-8. Vì sao Saga không tương đương với rollback nguyên tử trên một database?
-9. Idempotency key giải quyết loại lỗi nào và vì sao nó không thay thế cơ chế chống overselling?
-10. Vì sao cần integration test với nhiều transaction thật thay vì chỉ dùng unit test domain?
+1. Why can two transactions that both pass `available >= 1` still cause double booking?
+2. Where should an aggregate's invariant be protected, and why is checking inside the entity insufficient with concurrent instances?
+3. When is a conditional atomic update more suitable than optimistic locking?
+4. Why does `@Version` require reloading state and re-evaluating business rules before retrying?
+5. How can a unique constraint stop two customers from reserving the same specific seat?
+6. Which state conditions should resolve the race between reservation confirmation and expiration?
+7. How must `usedCredit` or `exposure` be defined for credit limits before writing the invariant?
+8. Why is a Saga not equivalent to an atomic rollback in a single database?
+9. What class of errors does an idempotency key solve, and why does it not replace overselling protection?
+10. Why are integration tests with multiple real transactions needed rather than domain unit tests alone?
 
-## Kết luận
+## Conclusion
 
-Để bảo vệ invariant khi nhiều yêu cầu đồng thời, hãy xác định rõ tài nguyên khan hiếm, trạng thái có thẩm quyền và aggregate sở hữu quy tắc. Đặt kiểm tra và cập nhật tại một điểm nguyên tử bằng conditional update, constraint hoặc khóa phù hợp; dùng optimistic locking khi xung đột hiếm và có thể tính lại; dùng reservation, idempotency, outbox và saga khi quy trình trải qua nhiều bước hoặc dịch vụ. Domain model làm rõ ý nghĩa và hành vi nghiệp vụ, còn transaction và cơ chế lưu trữ bảo đảm nhiều tiến trình không cùng đưa hệ thống vào trạng thái sai.
+To protect invariants under concurrent requests, clearly identify scarce resources, authoritative state, and the aggregate owning the rule. Place checks and updates at a single atomic point using conditional updates, constraints, or appropriate locks; use optimistic locking when conflicts are rare and recomputation is feasible; use reservations, idempotency, outbox, and sagas when workflows span multiple steps or services. The domain model clarifies business meaning and behavior, while transactions and storage mechanisms prevent concurrent processes from driving the system into an invalid state.

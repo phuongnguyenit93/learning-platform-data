@@ -1,6 +1,6 @@
-# Task có sẵn, task tùy chọn và phần mở rộng bên ngoài
+# Core Tasks, Optional Tasks, and External Extensions
 
-Trong Apache Ant, một **task** là đơn vị thực hiện một hành động trong quá trình build. Task thường xuất hiện bên trong một `target`, còn target gom các bước có liên quan thành một công đoạn như chuẩn bị thư mục, biên dịch, kiểm thử hoặc đóng gói.
+In Apache Ant, a **task** is the unit that performs an action during the build process. Tasks usually appear inside a `target`, while targets group related steps into a stage such as preparing directories, compiling, testing, or packaging.
 
 ```xml
 <project name="sample" default="package" basedir=".">
@@ -9,35 +9,35 @@ Trong Apache Ant, một **task** là đơn vị thực hiện một hành độn
     </target>
 
     <target name="package" depends="prepare">
-        <echo message="Đang chuẩn bị gói ứng dụng"/>
+        <echo message="Preparing application package"/>
     </target>
 </project>
 ```
 
-Trong ví dụ trên, `mkdir` và `echo` là tên task. Ant tìm cách thực thi tương ứng với từng tên task khi đọc build file. Phần lớn task quen thuộc đã được Ant cung cấp sẵn; một số task cần thư viện bổ sung; và dự án có thể nạp thêm task từ thư viện bên ngoài hoặc tự viết task riêng.
+In the example above, `mkdir` and `echo` are task names. Ant looks up the corresponding implementation for each task name when reading the build file. Most familiar tasks are built into Ant; some tasks require additional libraries; and a project can load more tasks from external libraries or implement its own custom tasks.
 
-Ba nhóm này có cách phân phối và yêu cầu môi trường khác nhau. Hiểu rõ chúng giúp build file dễ chạy trên máy của lập trình viên, máy CI và các môi trường khác.
+These three groups have different distribution methods and environment requirements. Understanding them clearly makes build files easier to run across developer machines, CI servers, and other environments.
 
-## 1. Task có sẵn trong Ant Core
+## 1. Built-in Tasks in Ant Core
 
-**Core task** là các task thuộc phần lõi của Apache Ant. Chúng được cung cấp cùng Ant và là nền tảng cho các thao tác build thông dụng. Với một bản cài đặt Ant bình thường, bạn có thể dùng chúng trực tiếp mà không cần cài thêm thư viện task riêng.
+**Core tasks** are the tasks belonging to the core of Apache Ant. They are shipped with Ant and form the foundation for common build operations. With a standard Ant installation, you can use them directly without installing separate task libraries.
 
-Một số task thường gặp:
+Some commonly encountered tasks:
 
-| Nhóm công việc | Task tiêu biểu | Công dụng |
+| Work Category | Typical Tasks | Purpose |
 |---|---|---|
-| Thông báo và điều khiển | `echo`, `fail`, `condition`, `available` | In thông báo, dừng build khi điều kiện không đạt, kiểm tra điều kiện hoặc sự tồn tại của tài nguyên |
-| Thuộc tính và đường dẫn | `property`, `path` | Khai báo giá trị dùng lại và tập hợp đường dẫn classpath |
-| Hệ thống tệp | `mkdir`, `delete`, `copy`, `move`, `touch` | Tạo, xóa, sao chép, di chuyển và cập nhật thời gian tệp |
-| Biên dịch và chạy Java | `javac`, `java` | Biên dịch mã nguồn Java và chạy lớp Java |
-| Đóng gói | `jar`, `zip`, `unzip`, `manifest` | Tạo hoặc giải nén archive và xây dựng manifest |
-| Tiến trình bên ngoài | `exec` | Gọi chương trình hoặc lệnh của hệ điều hành |
-| Tài liệu và kiểm tra | `javadoc`, `checksum`, `uptodate` | Sinh tài liệu, tính checksum và kiểm tra trạng thái cập nhật |
-| Điều phối build | `ant`, `antcall`, `subant` | Gọi build file khác, target khác hoặc build ở các thư mục con |
+| Messaging and control | `echo`, `fail`, `condition`, `available` | Print messages, halt build when conditions fail, evaluate conditions or resource availability |
+| Properties and paths | `property`, `path` | Declare reusable values and classpath path collections |
+| Filesystem | `mkdir`, `delete`, `copy`, `move`, `touch` | Create, delete, copy, move, and update file timestamps |
+| Compiling and running Java | `javac`, `java` | Compile Java source code and run a Java class |
+| Packaging | `jar`, `zip`, `unzip`, `manifest` | Create or extract archives and construct manifests |
+| External processes | `exec` | Invoke an operating system program or command |
+| Documentation and checks | `javadoc`, `checksum`, `uptodate` | Generate documentation, compute checksums, and check up-to-date status |
+| Build orchestration | `ant`, `antcall`, `subant` | Invoke another build file, another target, or builds in subdirectories |
 
-Đây là các ví dụ tiêu biểu, không phải danh sách đầy đủ. Danh sách và hành vi chi tiết phụ thuộc phiên bản Ant đang dùng; tài liệu task của đúng phiên bản là nguồn tham khảo cuối cùng.
+These are representative examples, not an exhaustive list. The exact list and detailed behavior depend on the Ant version in use; the task documentation for that specific version is the definitive reference.
 
-### Ví dụ: dùng các Core task để biên dịch và đóng gói
+### Example: Using Core Tasks to Compile and Package
 
 ```xml
 <project name="hello-ant" default="package" basedir=".">
@@ -62,37 +62,37 @@ Một số task thường gặp:
         <jar
             destfile="${build.dir}/hello.jar"
             basedir="${classes.dir}"/>
-        <echo message="Đã tạo ${build.dir}/hello.jar"/>
+        <echo message="Created ${build.dir}/hello.jar"/>
     </target>
 </project>
 ```
 
-Các task trong ví dụ đều là task tiêu chuẩn của Ant:
+All tasks in the example are standard Ant tasks:
 
-1. `property` khai báo các đường dẫn để có thể thay đổi cấu hình tại một nơi.
-2. `delete` xóa thư mục build cũ khi cần làm sạch.
-3. `mkdir` tạo thư mục chứa bytecode.
-4. `javac` gọi trình biên dịch Java để biên dịch mã nguồn.
-5. `jar` đóng gói các lớp đã biên dịch thành tệp JAR.
-6. `echo` ghi thông báo vào log.
+1. `property` declares paths so configuration can be changed in one place.
+2. `delete` removes the old build directory when cleaning is needed.
+3. `mkdir` creates the directory for bytecode.
+4. `javac` invokes the Java compiler to compile source code.
+5. `jar` packages compiled classes into a JAR file.
+6. `echo` writes a message to the log.
 
-Chạy target mặc định:
+Run the default target:
 
 ```bash
 ant
 ```
 
-Chạy riêng target làm sạch:
+Run only the clean target:
 
 ```bash
 ant clean
 ```
 
-Task `javac` là task của Ant, nhưng nó vẫn cần một môi trường Java phù hợp. Vì vậy, “có sẵn trong Ant” không có nghĩa là task không cần công cụ hoặc điều kiện bên ngoài. Ví dụ, muốn biên dịch Java thì máy chạy build phải có JDK tương thích; Ant không tự mang theo một trình biên dịch Java độc lập.
+The `javac` task is an Ant task, yet it still requires a suitable Java environment. Thus, "built into Ant" does not mean a task needs no external tools or preconditions. For instance, to compile Java, the machine running the build must have a compatible JDK; Ant does not bundle a standalone Java compiler itself.
 
-### Task và nested element
+### Tasks and Nested Elements
 
-Một task có thể nhận thuộc tính XML, nested element hoặc cả hai. Ví dụ:
+A task can take XML attributes, nested elements, or both. For example:
 
 ```xml
 <copy todir="build/config">
@@ -103,60 +103,60 @@ Một task có thể nhận thuộc tính XML, nested element hoặc cả hai. V
 </copy>
 ```
 
-Ở đây:
+Here:
 
-- `copy` là task thực hiện thao tác sao chép.
-- `fileset` mô tả tập tệp nguồn.
-- `include` và `exclude` xác định mẫu tên tệp cần lấy hoặc loại bỏ.
+- `copy` is the task performing the copy operation.
+- `fileset` describes the set of source files.
+- `include` and `exclude` specify filename patterns to include or exclude.
 
-`fileset` là một data type của Ant được dùng lồng trong task. Không phải mọi thẻ XML trong build file đều là task độc lập; một số thẻ là cấu hình hoặc kiểu dữ liệu mà task hỗ trợ.
+`fileset` is an Ant data type nested inside a task. Not every XML tag in a build file is a standalone task; some tags are configurations or data types supported by a task.
 
-## 2. Task tùy chọn của Apache Ant
+## 2. Optional Tasks of Apache Ant
 
-**Optional task** là task được Ant cung cấp trong hệ sinh thái phân phối của mình nhưng không thuộc nhóm Core task tối thiểu. Chúng thường được tách sang JAR riêng hoặc cần thêm thư viện của bên thứ ba.
+**Optional tasks** are tasks provided by Ant within its distribution ecosystem, but not part of the minimal Core task set. They are often separated into distinct JARs or require additional third-party libraries.
 
-Tên gọi “tùy chọn” nói về việc task không phải thành phần lõi luôn có sẵn trong mọi môi trường Ant. Nó không đồng nghĩa với việc task do cộng đồng bên ngoài viết. Một số optional task được duy trì cùng dự án Apache Ant; điều kiện để dùng chúng được ghi trong tài liệu của từng task.
+The term "optional" refers to the fact that the task is not a core component guaranteed to be available in every Ant environment. It does not mean the task was written by the external community. Many optional tasks are maintained alongside the Apache Ant project; the requirements to use them are documented on each task's page.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Task | Mục đích | Phụ thuộc thường gặp |
+| Task | Purpose | Common Dependencies |
 |---|---|---|
-| `junit` | Chạy bộ kiểm thử bằng JUnit theo cách tích hợp của Ant | JAR task của Ant và thư viện JUnit tương thích |
-| `junitlauncher` | Chạy kiểm thử dựa trên JUnit Platform | JAR task tương ứng và các thư viện JUnit Platform cần thiết |
-| `ftp` | Trao đổi tệp qua FTP | JAR task FTP và Apache Commons Net |
-| `scp`, `sshexec` | Sao chép tệp hoặc thực thi lệnh qua SSH | JAR task SSH và thư viện SSH tương thích, chẳng hạn JSch |
-| `jdepend` | Phân tích một số chỉ số phụ thuộc của mã Java | JAR task JDepend và thư viện JDepend |
+| `junit` | Runs test suites using JUnit via Ant integration | Ant task JAR and compatible JUnit libraries |
+| `junitlauncher` | Runs tests based on the JUnit Platform | Corresponding task JAR and required JUnit Platform libraries |
+| `ftp` | Transfers files over FTP | FTP task JAR and Apache Commons Net |
+| `scp`, `sshexec` | Copies files or executes commands over SSH | SSH task JAR and a compatible SSH library, such as JSch |
+| `jdepend` | Analyzes dependency metrics of Java code | JDepend task JAR and the JDepend library |
 
-Tên JAR và phiên bản thư viện có thể thay đổi theo phiên bản Ant. Trước khi cấu hình, hãy xem mục Dependencies hoặc Installation trong tài liệu của task tương ứng; đừng suy luận rằng chỉ cần thêm một JAR có tên gần giống là đủ.
+JAR names and library versions can vary across Ant releases. Before configuring, consult the Dependencies or Installation section in the corresponding task documentation; do not assume that merely adding a similarly named JAR is enough.
 
-### Phân biệt thư viện triển khai task và classpath của chương trình
+### Distinguishing Task Implementation Libraries from Program Classpath
 
-Đây là điểm dễ gây nhầm lẫn khi cài optional task.
+This is a frequent point of confusion when setting up optional tasks.
 
-- **Classpath của Ant** phải chứa lớp triển khai task và các thư viện mà chính task cần để hoạt động. Nếu thiếu, Ant có thể báo không tìm thấy task, không nạp được lớp hoặc gặp `NoClassDefFoundError`.
-- **Classpath của chương trình được build hoặc kiểm thử** chứa lớp ứng dụng và các thư viện mà mã ứng dụng cần. Classpath này thường được truyền vào task thông qua nested element như `<classpath>`.
+- **Ant's classpath** must contain the task implementation class and the libraries that the task itself needs to operate. If missing, Ant may report that the task cannot be found, fail to load a class, or throw `NoClassDefFoundError`.
+- **The classpath of the program being built or tested** contains application classes and libraries that the application code needs. This classpath is usually passed into the task via a nested element such as `<classpath>`.
 
-Ví dụ, khi dùng task kiểm thử JUnit, việc đặt JUnit vào classpath của các lớp kiểm thử chưa chắc đã đủ để Ant nạp được chính task `junit`. JAR triển khai task và thư viện mà task cần phải được nhìn thấy bởi classloader của Ant theo hướng dẫn cài đặt của phiên bản đang dùng.
+For example, when using a JUnit testing task, placing JUnit on the test classes' classpath is not necessarily enough for Ant to load the `junit` task itself. The task implementation JAR and the libraries required by the task must be visible to Ant's classloader according to the installation guide for the version in use.
 
-### Cách cung cấp thư viện cho Ant
+### Ways to Provide Libraries to Ant
 
-Có một số cách phổ biến để bổ sung JAR vào classpath của Ant:
+There are several common ways to add JARs to Ant's classpath:
 
-**1. Thư mục thư viện của bản cài Ant**
+**1. The Ant installation's library directory**
 
-Đặt các JAR cần thiết trong thư mục thư viện của Ant, thường là `ANT_HOME/lib`. Một số bản cài hoặc quy trình quản lý có thể dùng thêm thư mục thư viện riêng của người dùng. Cách này thuận tiện cho máy cá nhân nhưng có thể khiến build phụ thuộc vào cấu hình đã cài trên máy.
+Place the required JARs in Ant's library directory, usually `ANT_HOME/lib`. Some installations or workflows may also use a user-specific library directory. This approach is convenient on a personal machine, but it can make the build depend on machine-specific setup.
 
-**2. Tùy chọn `-lib` khi chạy Ant**
+**2. The `-lib` option when running Ant**
 
 ```bash
 ant -lib path/to/ant-task-library.jar test
 ```
 
-Tùy chọn `-lib` bổ sung thư mục hoặc JAR vào classpath của Ant cho lần chạy đó. Có thể dùng nhiều lần nếu task cần nhiều thư viện. Đây là cách rõ ràng khi muốn truyền dependency từ script CI hoặc lệnh chạy.
+The `-lib` option adds a directory or JAR to Ant's classpath for that run. It can be specified multiple times if a task needs multiple libraries. This is a clear approach when passing dependencies from a CI script or launch command.
 
-**3. Khai báo classpath trong `taskdef`**
+**3. Declaring classpath inside `taskdef`**
 
-Với thư viện task cần đăng ký tường minh, có thể khai báo classpath ngay trong build file:
+For task libraries that need explicit registration, you can declare the classpath right in the build file:
 
 ```xml
 <taskdef
@@ -169,11 +169,11 @@ Với thư viện task cần đăng ký tường minh, có thể khai báo class
 </taskdef>
 ```
 
-Ví dụ này giả định JAR chứa lớp `CustomCheckTask` và dependency đã được đặt ở các đường dẫn trên. Tên task và class phải đúng với thư viện thực tế. Không phải optional task nào cũng cần tự khai báo `taskdef`: một số task đã có ánh xạ mặc định trong Ant và chỉ cần các JAR cần thiết xuất hiện trên classpath. Hãy theo tài liệu của task.
+This example assumes the JAR containing the `CustomCheckTask` class and its dependency are located at the paths above. Task and class names must match the actual library. Not every optional task needs manual `taskdef` registration: some tasks already have default mappings in Ant and only need the required JARs present on the classpath. Follow the task's documentation.
 
-### Ví dụ cấu hình task JUnit
+### Example: Configuring the JUnit Task
 
-Ví dụ sau minh họa cách gọi task JUnit cổ điển:
+The following example illustrates invoking the classic JUnit task:
 
 ```xml
 <target name="test" depends="compile">
@@ -196,23 +196,23 @@ Ví dụ sau minh họa cách gọi task JUnit cổ điển:
 </target>
 ```
 
-Để ví dụ chạy được, môi trường Ant còn phải có task JUnit và các thư viện JUnit phù hợp trên classpath của Ant theo tài liệu phiên bản đang sử dụng. Nested `<classpath>` trong task ở ví dụ trên là classpath dành cho các lớp cần kiểm thử; nó không thay thế việc cài thư viện triển khai optional task.
+For this example to work, the Ant environment must also have the JUnit task and compatible JUnit libraries on Ant's classpath according to the documentation for the version in use. The nested `<classpath>` inside the task above is the classpath for the classes under test; it does not replace installing the optional task's implementation library.
 
-## 3. Phần mở rộng từ thư viện bên ngoài
+## 3. Extensions from External Libraries
 
-Ngoài task do Apache Ant cung cấp, hệ sinh thái Ant cho phép nạp các thư viện mở rộng. Chúng có thể bổ sung task, data type hoặc cơ chế tích hợp với một công cụ khác.
+In addition to tasks provided by Apache Ant, the Ant ecosystem allows loading extension libraries. They can add tasks, data types, or integration mechanisms with another tool.
 
-Một số ví dụ:
+Some examples:
 
-- **Ant-Contrib** bổ sung các cấu trúc và thao tác như `if`, `for`, `foreach`, `trycatch` và một số tiện ích khác.
-- **Apache Ivy** bổ sung các task quản lý dependency như resolve và retrieve.
-- Các thư viện do tổ chức hoặc dự án tự phát triển có thể cung cấp task để gọi công cụ nội bộ, kiểm tra quy tắc, triển khai ứng dụng hoặc tích hợp hệ thống.
+- **Ant-Contrib** adds constructs and operations such as `if`, `for`, `foreach`, `trycatch`, and several other utilities.
+- **Apache Ivy** adds dependency management tasks such as `resolve` and `retrieve`.
+- Libraries developed in-house by an organization or project can provide tasks to invoke internal tools, validate rules, deploy applications, or integrate systems.
 
-Các thư viện này không mặc nhiên có trong một bản cài Ant. Dự án phải cung cấp JAR và đăng ký task hoặc antlib theo hướng dẫn của thư viện.
+These libraries are not present by default in an Ant installation. The project must supply the JARs and register the tasks or antlib according to the library's instructions.
 
-### Ví dụ: đăng ký Ant-Contrib
+### Example: Registering Ant-Contrib
 
-Một cách đăng ký thường dùng của Ant-Contrib là nạp resource chứa các định nghĩa task:
+A common way to register Ant-Contrib is loading the resource containing task definitions:
 
 ```xml
 <taskdef resource="net/sf/antcontrib/antcontrib.properties">
@@ -225,20 +225,20 @@ Một cách đăng ký thường dùng của Ant-Contrib là nạp resource ch�
     <if>
         <available file="src/optional"/>
         <then>
-            <echo message="Có thư mục nguồn tùy chọn"/>
+            <echo message="Optional source directory exists"/>
         </then>
         <else>
-            <echo message="Bỏ qua phần nguồn tùy chọn"/>
+            <echo message="Skipping optional source part"/>
         </else>
     </if>
 </target>
 ```
 
-Ví dụ minh họa cách đăng ký và sử dụng; hãy dùng đúng JAR, resource và cú pháp tương ứng với phiên bản Ant-Contrib mà dự án chọn. Nếu resource không tồn tại hoặc JAR không nằm trong classpath, Ant không thể đăng ký các task.
+This example illustrates registration and usage; use the exact JAR, resource, and syntax corresponding to the Ant-Contrib version chosen by the project. If the resource does not exist or the JAR is not on the classpath, Ant cannot register the tasks.
 
-### Ví dụ: đăng ký Apache Ivy qua antlib
+### Example: Registering Apache Ivy via antlib
 
-Antlib là cơ chế đóng gói định nghĩa task và data type theo namespace. Một thư viện có thể cung cấp tệp `antlib.xml` để Ant đọc các định nghĩa của nó.
+Antlib is a mechanism for packaging task and data type definitions under a namespace. A library can provide an `antlib.xml` file for Ant to read its definitions.
 
 ```xml
 <project name="ivy-example"
@@ -260,21 +260,21 @@ Antlib là cơ chế đóng gói định nghĩa task và data type theo namespac
 </project>
 ```
 
-Namespace `ivy` giúp phân biệt task của Ivy với task khác có thể trùng tên. JAR Ivy phải có mặt ở classpath được dùng để nạp antlib; dự án cũng cần cấu hình nguồn dependency phù hợp để Ivy biết nơi lấy artifact. Tên namespace, resource và các bước cấu hình phải khớp với phiên bản Ivy.
+The `ivy` namespace distinguishes Ivy tasks from other tasks that might share the same name. The Ivy JAR must be present on the classpath used to load the antlib; the project also needs to configure an appropriate dependency source so Ivy knows where to fetch artifacts. Namespace names, resource paths, and configuration steps must match the Ivy version.
 
-## 4. Đăng ký task và data type
+## 4. Registering Tasks and Data Types
 
-Khi dùng một thư viện mở rộng, Ant cần biết tên XML nào tương ứng với lớp Java nào. Hai cơ chế thường gặp là `taskdef` và `typedef`.
+When using an extension library, Ant needs to know which XML tag name corresponds to which Java class. Two common mechanisms are `taskdef` and `typedef`.
 
-| Cơ chế | Dùng để đăng ký | Ví dụ sử dụng |
+| Mechanism | Used to Register | Usage Example |
 |---|---|---|
-| `taskdef` | Một task hoặc nhóm task | `<custom-check/>` |
-| `typedef` | Một data type | `<custom-path/>` hoặc kiểu dữ liệu được lồng trong task |
-| antlib | Một nhóm định nghĩa task và data type, thường có namespace | `<ext:custom-check/>` |
+| `taskdef` | A task or group of tasks | `<custom-check/>` |
+| `typedef` | A data type | `<custom-path/>` or a data type nested inside a task |
+| antlib | A group of task and data type definitions, usually namespaced | `<ext:custom-check/>` |
 
 ### `taskdef`
 
-`taskdef` đăng ký một tên task với lớp triển khai:
+`taskdef` registers a task name with an implementation class:
 
 ```xml
 <taskdef
@@ -283,15 +283,15 @@ Khi dùng một thư viện mở rộng, Ant cần biết tên XML nào tương 
     classpath="tools/greeting-ant-task.jar"/>
 
 <target name="hello">
-    <greet message="Xin chào từ Ant"/>
+    <greet message="Hello from Ant"/>
 </target>
 ```
 
-Khi Ant gặp thẻ `<greet>`, nó tạo đối tượng từ lớp đã đăng ký, gán các thuộc tính tương ứng và thực thi task. Trong ví dụ này, lớp Java cần có setter tương ứng với thuộc tính `message`, chẳng hạn `setMessage(String value)`.
+When Ant encounters the `<greet>` tag, it instantiates the registered class, sets the corresponding attributes, and executes the task. In this example, the Java class needs a setter matching the `message` attribute, such as `setMessage(String value)`.
 
 ### `typedef`
 
-`typedef` đăng ký một kiểu dữ liệu do thư viện cung cấp. Data type thường dùng để mô tả cấu hình hoặc dữ liệu có thể tái sử dụng, thay vì trực tiếp thực hiện một hành động như task.
+`typedef` registers a data type provided by a library. Data types are typically used to describe reusable configuration or data, rather than directly performing an action like a task.
 
 ```xml
 <typedef
@@ -300,19 +300,19 @@ Khi Ant gặp thẻ `<greet>`, nó tạo đối tượng từ lớp đã đăng 
     classpath="tools/custom-ant-types.jar"/>
 ```
 
-Sau khi đăng ký, kiểu dữ liệu có thể được dùng ở vị trí mà task hoặc data type cha hỗ trợ kiểu đó. Cách lồng và các thuộc tính hợp lệ do lớp triển khai quy định.
+After registration, the data type can be used wherever a parent task or data type supports that type. Valid nesting and attributes are defined by the implementation class.
 
-### Namespace và antlib
+### Namespaces and antlib
 
-Khi thư viện cung cấp nhiều task, namespace giúp tránh xung đột tên và làm rõ nguồn gốc của task. Ví dụ, task Ivy được viết dưới dạng `ivy:resolve`, thay vì một tên chung có thể trùng với task của thư viện khác.
+When a library provides many tasks, namespaces prevent naming collisions and clarify the task's origin. For example, Ivy tasks are written as `ivy:resolve`, rather than a generic name that could conflict with another library's task.
 
-Với thư viện tự viết, có thể đóng gói định nghĩa trong một antlib. Khi đó, build file khai báo namespace, nạp resource antlib và dùng tiền tố tương ứng. Hãy giữ tên namespace ổn định để build file dễ đọc và tránh việc hai thư viện vô tình định nghĩa cùng một tên task trong cùng namespace.
+For custom-written libraries, definitions can be packaged in an antlib. Then, the build file declares the namespace, loads the antlib resource, and uses the corresponding prefix. Keep namespace names consistent so build files stay readable and to avoid two libraries accidentally defining the same task name in the same namespace.
 
-## 5. Tự viết task khi cần mở rộng Ant
+## 5. Writing a Custom Task When Extending Ant Is Needed
 
-Nếu các task hiện có không đáp ứng được một thao tác có tính lặp lại hoặc chứa logic riêng của dự án, nhóm phát triển có thể viết task Java.
+If existing tasks cannot satisfy a repetitive operation or project-specific logic, the development team can write a Java task.
 
-Task Java thường kế thừa `org.apache.tools.ant.Task`, cung cấp setter cho các thuộc tính cấu hình và ghi đè phương thức `execute()`.
+A Java task usually extends `org.apache.tools.ant.Task`, provides setters for configuration attributes, and overrides the `execute()` method.
 
 ```java
 package com.example.ant;
@@ -331,7 +331,7 @@ public class GreetingTask extends Task {
     @Override
     public void execute() throws BuildException {
         if (message == null || message.isBlank()) {
-            throw new BuildException("Thuộc tính message không được để trống");
+            throw new BuildException("The message attribute must not be blank");
         }
 
         log(message);
@@ -339,7 +339,7 @@ public class GreetingTask extends Task {
 }
 ```
 
-Sau khi biên dịch lớp này thành JAR và bảo đảm JAR cùng thư viện Ant API tương thích được cấu hình đúng, đăng ký và gọi task trong build file:
+After compiling this class into a JAR and ensuring the JAR along with compatible Ant API libraries are configured properly, register and invoke the task in the build file:
 
 ```xml
 <taskdef
@@ -348,32 +348,32 @@ Sau khi biên dịch lớp này thành JAR và bảo đảm JAR cùng thư việ
     classpath="tools/greeting-ant-task.jar"/>
 
 <target name="hello">
-    <greet message="Build đã chạy task tự viết"/>
+    <greet message="Build ran custom task"/>
 </target>
 ```
 
-Trong thực tế, JAR task thường được biên dịch với Ant API tương ứng và không nên đóng gói một bản Ant API khác vào trong JAR task. Nếu task cần thư viện phụ, các dependency đó cũng phải được cung cấp cho classloader nạp task.
+In practice, task JARs are usually compiled against the corresponding Ant API and should not bundle another copy of the Ant API inside the task JAR. If the task needs additional libraries, those dependencies must also be supplied to the classloader loading the task.
 
-### Có nhất thiết phải viết Java task không?
+### Is It Always Necessary to Write a Java Task?
 
-Không. Trước khi tạo lớp Java mới, hãy xem các lựa chọn sau:
+No. Before creating a new Java class, consider these options:
 
-- Dùng trực tiếp Core task nếu thao tác đã được hỗ trợ.
-- Dùng optional task hoặc thư viện mở rộng đã được dự án chấp nhận nếu nó giải quyết đúng nhu cầu.
-- Dùng `macrodef` để gom nhiều task có sẵn thành một thao tác có tên và tham số riêng.
-- Dùng `presetdef` để định nghĩa cấu hình mặc định cho một task.
-- Viết task Java khi cần logic phức tạp, xử lý dữ liệu riêng hoặc tích hợp có thể tái sử dụng mà các cách trên không diễn đạt tốt.
+- Use a Core task directly if the operation is already supported.
+- Use an optional task or an approved extension library if it solves the requirement cleanly.
+- Use `macrodef` to bundle multiple existing tasks into a named operation with its own parameters.
+- Use `presetdef` to define default configuration for a task.
+- Write a Java task when complex logic, custom data processing, or reusable integration is needed that the options above cannot express well.
 
-`macrodef` đặc biệt hữu ích khi mục tiêu chỉ là tái sử dụng một chuỗi thao tác XML. Nó giúp tránh phải duy trì mã Java và JAR riêng cho một quy trình vốn có thể ghép từ các task chuẩn.
+`macrodef` is especially useful when the goal is simply reusing a sequence of XML operations. It avoids maintaining separate Java code and a JAR for a workflow that can be composed from standard tasks.
 
-Ví dụ:
+Example:
 
 ```xml
 <macrodef name="prepare-output">
     <attribute name="directory"/>
     <sequential>
         <mkdir dir="@{directory}"/>
-        <echo message="Đã chuẩn bị @{directory}"/>
+        <echo message="Prepared @{directory}"/>
     </sequential>
 </macrodef>
 
@@ -382,58 +382,58 @@ Ví dụ:
 </target>
 ```
 
-Macro là định nghĩa build file, không phải thư viện task Java bên ngoài. Khi cần bảo trì một macro, hãy kiểm tra các thuộc tính và nested element mà macro công bố để người dùng không phải biết toàn bộ chi tiết triển khai bên trong.
+A macro is a build file definition, not an external Java task library. When maintaining a macro, inspect the attributes and nested elements the macro exposes so users do not have to know all internal implementation details.
 
-## 6. Chọn nhóm task phù hợp
+## 6. Choosing the Right Task Category
 
-Khi cần thêm một khả năng vào build, có thể quyết định theo thứ tự sau:
+When adding a capability to the build, you can decide in the following order:
 
-1. **Tìm Core task trước.** Nếu task chuẩn đã đáp ứng, dùng nó để giảm số dependency và giúp build dễ chuyển môi trường.
-2. **Kiểm tra optional task của Ant.** Đọc yêu cầu phiên bản, JAR và thư viện phụ. Dùng nhóm này khi chức năng phù hợp và dependency có thể được quản lý ổn định.
-3. **Đánh giá thư viện bên ngoài.** Kiểm tra mức độ duy trì, giấy phép, khả năng tương thích với phiên bản Ant/JDK, cách phát hành và độ tin cậy của nguồn cung cấp.
-4. **Tạo macro hoặc preset.** Nếu chỉ cần gom cấu hình hay chuỗi thao tác, định nghĩa ngay trong build file thường đơn giản hơn.
-5. **Viết task riêng.** Chỉ nên làm khi logic đặc thù đủ rõ, có nhu cầu tái sử dụng và nhóm có khả năng kiểm thử, phát hành cũng như bảo trì JAR task.
+1. **Look for a Core task first.** If a standard task suffices, use it to reduce dependencies and keep the build portable across environments.
+2. **Check Ant's optional tasks.** Read version, JAR, and additional library requirements. Use this group when the feature fits and dependencies can be managed reliably.
+3. **Evaluate external libraries.** Check maintenance status, license, compatibility with Ant/JDK versions, release practices, and source trustworthiness.
+4. **Create a macro or preset.** If you only need to bundle configuration or an operation sequence, defining it directly in the build file is usually simpler.
+5. **Write a custom task.** Only do this when the specialized logic is clear enough, reusable, and the team can test, release, and maintain the task JAR.
 
-| Tiêu chí | Core task | Optional task | Thư viện ngoài hoặc task tự viết |
+| Criterion | Core Task | Optional Task | External Library or Custom Task |
 |---|---|---|---|
-| Nguồn cung cấp | Apache Ant Core | Hệ sinh thái phân phối Ant | Dự án hoặc nhà cung cấp khác |
-| Khả năng có sẵn | Thường có trong bản Ant chuẩn | Tùy JAR và dependency được cài | Phải được dự án cung cấp và nạp |
-| Chi phí cấu hình | Thấp | Trung bình, phụ thuộc thư viện | Tùy cách đóng gói và đăng ký |
-| Rủi ro tương thích | Chủ yếu là phiên bản Ant/JDK | Ant, JDK và thư viện phụ | Ant, JDK, API và vòng đời thư viện |
-| Khi nên dùng | Thao tác build phổ biến | Chức năng mở rộng đã được Ant hỗ trợ | Nhu cầu riêng hoặc tích hợp chuyên biệt |
+| Source | Apache Ant Core | Ant distribution ecosystem | Project or third-party vendor |
+| Availability | Usually present in standard Ant installs | Depends on installed JARs and dependencies | Must be supplied and loaded by the project |
+| Configuration cost | Low | Medium, depends on libraries | Depends on packaging and registration |
+| Compatibility risk | Mainly Ant/JDK versions | Ant, JDK, and auxiliary libraries | Ant, JDK, APIs, and library lifecycle |
+| When to use | Common build operations | Extended features already supported by Ant | Custom requirements or specialized integrations |
 
-Đừng chọn thư viện chỉ vì nó có một task tiện lợi. Hãy tính cả chi phí nâng cấp, xử lý lỗ hổng, hỗ trợ CI và khả năng một thành viên mới dựng lại môi trường.
+Do not pick a library just because it offers one convenient task. Factor in upgrade costs, vulnerability handling, CI support, and the ability of a new team member to reproduce the environment.
 
-## 7. Giữ build có thể tái lập trên các môi trường
+## 7. Keeping Builds Reproducible Across Environments
 
-Một build file có thể chạy tốt trên máy của tác giả nhưng thất bại trên máy khác nếu task mở rộng chỉ được cài thủ công. Để hạn chế tình trạng đó:
+A build file may run fine on the author's machine yet fail on another machine if extension tasks were only installed manually. To prevent that:
 
-- Ghi rõ phiên bản Ant được dự án hỗ trợ và phiên bản JDK cần thiết.
-- Liệt kê các JAR bổ sung cùng phiên bản và nguồn tải đáng tin cậy.
-- Quản lý dependency của task theo một cách nhất quán, chẳng hạn thư mục công cụ có kiểm soát hoặc bước chuẩn bị môi trường của CI.
-- Không giả định máy chạy build đã có sẵn một JAR trong `ANT_HOME/lib` nếu dự án chưa ghi rõ yêu cầu đó.
-- Dùng đường dẫn tương đối từ thư mục dự án khi phù hợp, tránh hard-code đường dẫn cá nhân.
-- Chạy cùng lệnh build trong CI để phát hiện dependency bị thiếu hoặc cấu hình chỉ tồn tại trên máy phát triển.
-- Khi nâng Ant, JDK hoặc thư viện mở rộng, kiểm tra lại tài liệu tương thích và chạy các target có sử dụng task đó.
+- Document the Ant version supported by the project and the required JDK version.
+- List additional JARs along with their versions and trusted download sources.
+- Manage task dependencies consistently, such as a controlled tools directory or a CI environment preparation step.
+- Do not assume the build machine already has a JAR in `ANT_HOME/lib` unless the project explicitly documents that requirement.
+- Use relative paths from the project directory when appropriate, avoiding hardcoded personal paths.
+- Run the same build commands in CI to catch missing dependencies or configurations that only exist on developer machines.
+- When upgrading Ant, JDK, or extension libraries, recheck compatibility documentation and run targets that use those tasks.
 
-Ví dụ, nếu build dùng một task SSH, tài liệu dự án nên chỉ rõ JAR task SSH và thư viện SSH tương thích cần được cung cấp như thế nào. Chỉ ghi “cài Ant” là chưa đủ để một máy CI mới có thể tái tạo môi trường.
+For example, if the build uses an SSH task, project documentation should specify how the SSH task JAR and a compatible SSH library must be supplied. Simply writing "install Ant" is not enough for a new CI machine to recreate the environment.
 
-Các task như `exec`, task SSH hoặc task triển khai có thể chạy chương trình, truy cập mạng và sử dụng thông tin xác thực. Vì vậy, hãy xem JAR task bên ngoài như một dependency có khả năng thực thi mã: lấy từ nguồn đáng tin cậy, cố định phiên bản và chỉ cấp quyền cần thiết cho tiến trình build.
+Tasks such as `exec`, SSH tasks, or deployment tasks can execute programs, access the network, and use credentials. Therefore, treat external task JARs as dependencies capable of executing code: obtain them from trusted sources, pin versions, and grant only the permissions needed for the build process.
 
-## 8. Chẩn đoán khi Ant không nhận ra task
+## 8. Diagnosing When Ant Does Not Recognize a Task
 
-Khi một task không chạy, hãy phân loại lỗi trước khi thay đổi build file.
+When a task fails to run, classify the error before modifying the build file.
 
-| Biểu hiện | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `taskdef class ... cannot be found` | Thiếu JAR chứa lớp task hoặc khai báo sai tên lớp | Kiểm tra đường dẫn JAR, tên lớp và classpath của `taskdef` |
-| `task ... not found` hoặc không nhận diện tên thẻ | Task chưa được đăng ký hoặc thư viện chưa được nạp | Kiểm tra `taskdef`, antlib, namespace và classpath của Ant |
-| `NoClassDefFoundError` | Có lớp task nhưng thiếu một dependency lúc chạy | Đọc tên lớp bị thiếu và bổ sung đúng thư viện phụ |
-| `NoSuchMethodError` hoặc lỗi liên kết tương tự | Các JAR không tương thích hoặc bị trùng phiên bản | Kiểm tra phiên bản Ant, task library và dependency |
-| `doesn't support the nested ... element` | Task hoặc phiên bản đang dùng không hỗ trợ nested element đó | Đối chiếu cú pháp với tài liệu đúng phiên bản |
-| Task chạy trên máy cá nhân nhưng lỗi trên CI | Máy cá nhân có JAR hoặc cấu hình toàn cục mà CI không có | So sánh phiên bản Ant/JDK và classpath ở hai môi trường |
+| `taskdef class ... cannot be found` | Missing JAR containing task class or misspelled class name | Check JAR path, class name, and `taskdef` classpath |
+| `task ... not found` or tag name not recognized | Task not registered or library not loaded | Check `taskdef`, antlib, namespace, and Ant's classpath |
+| `NoClassDefFoundError` | Task class exists but a runtime dependency is missing | Read the missing class name and add the right auxiliary library |
+| `NoSuchMethodError` or similar linkage error | Incompatible JARs or duplicate versions | Check Ant version, task library, and dependencies |
+| `doesn't support the nested ... element` | Task or version in use does not support that nested element | Cross-check syntax against documentation for the exact version |
+| Task runs on personal machine but fails in CI | Personal machine has a global JAR or config that CI lacks | Compare Ant/JDK versions and classpaths in both environments |
 
-Một số lệnh hữu ích:
+Some useful commands:
 
 ```bash
 ant -version
@@ -441,19 +441,19 @@ ant -diagnostics
 ant -verbose target-name
 ```
 
-- `ant -version` cho biết phiên bản Ant đang được gọi.
-- `ant -diagnostics` in thông tin chẩn đoán về môi trường và các thành phần Ant nhận diện được.
-- `ant -verbose target-name` cung cấp log chi tiết hơn khi chạy target, giúp xác định task hoặc bước nào gây lỗi.
+- `ant -version` shows which Ant version is being invoked.
+- `ant -diagnostics` prints diagnostic information about the environment and components recognized by Ant.
+- `ant -verbose target-name` provides more detailed logs while running the target, helping pinpoint which task or step failed.
 
-Khi báo lỗi, hãy giữ lại tên lớp bị thiếu, phiên bản Ant, phiên bản JDK và lệnh chạy thực tế. Những dữ liệu này thường giúp phân biệt lỗi đăng ký task với lỗi thiếu dependency hoặc không tương thích phiên bản.
+When reporting an error, preserve the missing class name, Ant version, JDK version, and the exact command run. This information usually helps distinguish task registration errors from missing dependencies or version incompatibilities.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **Core task** là nền tảng của Ant, phục vụ các thao tác build phổ biến và thường dùng được ngay trong bản cài chuẩn.
-- **Optional task** do hệ sinh thái Ant cung cấp nhưng có thể cần JAR riêng và thư viện bổ sung.
-- **Task bên ngoài** đến từ thư viện của dự án hoặc nhà cung cấp khác; build phải nạp và đăng ký chúng.
-- `taskdef` đăng ký task, `typedef` đăng ký data type và antlib đóng gói các định nghĩa theo namespace.
-- `macrodef` và `presetdef` có thể giải quyết nhu cầu tái sử dụng cấu hình mà không cần viết task Java.
-- Muốn build chạy ổn định trên máy khác, phải quản lý rõ phiên bản Ant, JDK và dependency của task mở rộng.
+- **Core tasks** are the foundation of Ant, serving common build operations and generally usable out of the box in a standard installation.
+- **Optional tasks** are provided by the Ant ecosystem but may require separate JARs and additional libraries.
+- **External tasks** come from the project's or another vendor's libraries; the build must load and register them.
+- `taskdef` registers tasks, `typedef` registers data types, and antlib packages definitions under a namespace.
+- `macrodef` and `presetdef` can solve configuration reuse needs without writing Java tasks.
+- For builds to run reliably on other machines, Ant versions, JDK versions, and extension task dependencies must be explicitly managed.
 
-Khi đọc một build file, hãy xác định task đang dùng thuộc nhóm nào và thư viện triển khai nó đến từ đâu. Khi thêm task mới, hãy ghi nhận đầy đủ điều kiện chạy để người khác và CI có thể tái tạo cùng một môi trường build.
+When reading a build file, identify which category each task belongs to and where its implementation library comes from. When adding a new task, document all execution requirements thoroughly so others and CI can recreate the exact same build environment.

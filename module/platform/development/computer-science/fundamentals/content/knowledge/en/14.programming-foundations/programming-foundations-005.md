@@ -1,37 +1,37 @@
-# Hàm, tham số, đối số và kết quả trả về
+# Functions, Parameters, Arguments, and Return Values
 
-Trong một nền tảng học tập, nhiều màn hình và dịch vụ cùng cần kiểm tra học viên đã hoàn thành bao nhiêu bài, tính tỷ lệ tiến độ hoặc xét điều kiện được cấp chứng nhận. Nếu mỗi nơi tự viết lại công thức, chỉ cần một nơi quên xử lý danh sách rỗng hoặc đếm trùng bài học là kết quả trở nên không nhất quán. **Hàm** giúp đóng gói một phép xử lý thành đơn vị có tên, có đầu vào rõ ràng và có kết quả để các phần khác sử dụng.
+In a learning platform, multiple screens and services need to check how many lessons a learner has completed, calculate progress percentages, or evaluate certificate eligibility. If each place rewrites the formula independently, a single place forgetting empty lists or double-counting lessons makes results inconsistent. **Functions** package a processing step into a named unit with explicit inputs and outputs that other parts can reuse.
 
-Ví dụ, thay vì rải công thức tính phần trăm hoàn thành khắp ứng dụng, ta có thể định nghĩa `tinh_phan_tram(da_hoan_thanh, tong_so_bai)` rồi gọi lại khi cần. Để làm đúng, phải phân biệt **tham số** trong định nghĩa hàm, **đối số** khi gọi hàm, **giá trị trả về** và những **tác động phụ** có thể xảy ra.
+For example, instead of scattering a completion-percentage formula across the application, we can define `tinh_phan_tram(da_hoan_thanh, tong_so_bai)` and call it wherever needed. To do this properly, we must distinguish **parameters** in a function definition, **arguments** at a call site, **return values**, and possible **side effects**.
 
-Bài học thuộc chương **Nền tảng lập trình** của nền tảng khoa học máy tính. Các khái niệm sẽ được liên hệ với tư duy trừu tượng hóa, logic điều kiện, thuật toán, cấu trúc dữ liệu, chi phí thực thi, kiểm thử và ranh giới hệ điều hành, mạng, cơ sở dữ liệu.
+This lesson belongs to the **Programming Foundations** chapter of the computer science fundamentals platform. Concepts connect to abstraction, conditional logic, algorithms, data structures, execution cost, testing, and boundaries with operating systems, networks, and databases.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **định nghĩa hàm**, **lời gọi hàm**, **tham số hình thức**, **đối số thực tế**, **biến cục bộ** và **kết quả trả về**.
-2. Đọc và viết hàm Python dùng đối số vị trí, đối số theo tên, tham số mặc định, `*args` và `**kwargs` theo một hợp đồng rõ ràng.
-3. Giải thích sự khác nhau giữa `return`, `print`, `raise` và việc **không trả kết quả tường minh**.
-4. Hiểu cơ chế gắn tên với đối tượng trong Python, phân biệt **gán lại tham số** với **thay đổi đối tượng có thể biến đổi**.
-5. Áp dụng tiền điều kiện, hậu điều kiện, kiểm tra đầu vào, kiểu dữ liệu và trường hợp biên để xây dựng các hàm có thể kiểm chứng.
-6. Tách xử lý thuần túy khỏi I/O và tác động phụ để tái sử dụng, kiểm thử và bảo trì mã tốt hơn.
-7. Sử dụng hàm đệ quy, hàm như giá trị và hàm nhận hàm khác khi chúng phù hợp, đồng thời đánh giá chi phí thời gian/bộ nhớ.
+1. Distinguish **function definition**, **function call**, **formal parameters**, **actual arguments**, **local variables**, and **return values**.
+2. Read and write Python functions using positional arguments, keyword arguments, default parameters, `*args`, and `**kwargs` under a clear contract.
+3. Explain the difference between `return`, `print`, `raise`, and **not returning a value explicitly**.
+4. Understand Python's name-to-object binding mechanism, distinguishing **rebinding a parameter** from **mutating a mutable object**.
+5. Apply preconditions, postconditions, input checks, types, and boundary cases to build verifiable functions.
+6. Separate pure computation from I/O and side effects to improve reuse, testing, and maintainability.
+7. Use recursive functions, functions as values, and higher-order functions when appropriate while evaluating time/memory cost.
 
-## 1. Hàm là gì và vì sao cần hàm?
+## 1. What Is a Function and Why Do We Need Functions?
 
-**Hàm trong lập trình** là một đơn vị xử lý có thể được gọi bằng tên hoặc tham chiếu. Hàm có thể nhận dữ liệu đầu vào qua tham số, thực hiện một quy trình và **trả một giá trị** cho nơi gọi; trong nhiều ngôn ngữ và mô hình, hàm cũng có thể tạo **tác động phụ** như thay đổi trạng thái hay ghi tệp.
+A **function in programming** is a processing unit that can be invoked by name or reference. A function can accept input data through parameters, execute a procedure, and **return a value** to the caller; in many languages and models, functions can also produce **side effects** such as mutating state or writing files.
 
-Hãy phân biệt bốn thành phần:
+Distinguish four components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| **Tên hàm** | Đang yêu cầu thực hiện công việc nào? | `tinh_tong` |
-| **Tham số** (*parameter*) | Khi định nghĩa, hàm cần những dữ liệu nào? | `a`, `b` |
-| **Thân hàm** (*body*) | Các bước xử lý và điều kiện là gì? | `tong = a + b` |
-| **Giá trị trả về** (*return value*) | Lời gọi tạo ra kết quả nào để nơi gọi sử dụng? | `return tong` |
+| **Function name** | What task is being requested? | `tinh_tong` |
+| **Parameters** | In the definition, what inputs does the function require? | `a`, `b` |
+| **Body** | What are the processing steps and conditions? | `tong = a + b` |
+| **Return value** | What result does the call produce for the caller? | `return tong` |
 
-Ví dụ đầu tiên:
+First example:
 
 ```python
 def tinh_tong(a: int, b: int) -> int:
@@ -43,41 +43,41 @@ ket_qua = tinh_tong(4, 7)
 print(ket_qua)  # 11
 ```
 
-Ở đây:
+Here:
 
-- `def tinh_tong(a: int, b: int) -> int:` **định nghĩa** hàm.
-- `a` và `b` là **tham số**; `4` và `7` là **đối số** khi gọi.
-- `tong` là biến được tạo trong lần thực hiện hàm.
-- `return tong` chuyển giá trị `11` về cho biểu thức gọi.
-- `print(ket_qua)` là một thao tác **hiển thị kết quả**, nằm ngoài hàm tính toán.
+- `def tinh_tong(a: int, b: int) -> int:` **defines** the function.
+- `a` and `b` are **parameters**; `4` and `7` are **arguments** at the call.
+- `tong` is a variable created during that function execution.
+- `return tong` passes the value `11` back to the calling expression.
+- `print(ket_qua)` is a **display action**, outside the computation function.
 
-### 1.1. Sơ đồ luồng dữ liệu của một lời gọi
+### 1.1. Data-Flow Diagram of a Call
 
 ```mermaid
 flowchart LR
-    A["Nơi gọi: tinh_tong(4, 7)"] --> B["Gắn đối số: a=4, b=7"]
-    B --> C["Thực hiện thân hàm: tong=a+b"]
+    A["Call site: tinh_tong(4, 7)"] --> B["Bind arguments: a=4, b=7"]
+    B --> C["Execute body: tong=a+b"]
     C --> D["return 11"]
-    D --> E["Nơi gọi: ket_qua=11"]
+    D --> E["Call site: ket_qua=11"]
 ```
 
-Lời gọi không nhất thiết tạo ra kết quả bằng cách in ra màn hình. Giá trị `11` có thể được gán vào biến, truyền tiếp cho hàm khác, đặt vào một đối tượng hoặc trả trong phản hồi của API.
+A call does not have to produce output by printing to the screen. The value `11` can be assigned to a variable, passed to another function, placed into an object, or returned in an API response.
 
-### 1.2. Tác dụng của việc chia chương trình thành hàm
+### 1.2. Benefits of Structuring a Program into Functions
 
-Một hàm có **nhiệm vụ và hợp đồng rõ ràng** giúp:
+A function with a **clear responsibility and contract** enables:
 
-- **Trừu tượng hóa:** nơi gọi cần biết hàm **làm gì**, chưa cần đọc từng phép xử lý bên trong.
-- **Tái sử dụng:** nhiều nơi áp dụng cùng quy tắc mà không chép lại mã.
-- **Kiểm thử:** có thể truyền đầu vào cụ thể và so sánh đầu ra kỳ vọng.
-- **Khoanh vùng lỗi:** biết lỗi thuộc khâu lấy dữ liệu, tính toán hay hiển thị.
-- **Thay đổi hiện thực:** tối ưu bên trong nếu vẫn giữ hợp đồng quan sát được ở bên ngoài.
+- **Abstraction:** callers need to know **what** the function does without reading every inner step.
+- **Reuse:** multiple places apply the same rule without duplicating code.
+- **Testing:** specific inputs can be supplied and checked against expected outputs.
+- **Fault isolation:** knowing whether a bug belongs to data fetching, computation, or display.
+- **Changing implementations:** optimizing internals while keeping the externally observable contract intact.
 
-Nhưng không phải cứ chia thành nhiều hàm nhỏ là tốt. Một hàm có tên mơ hồ, quá nhiều tham số hoặc phụ thuộc vào trạng thái toàn cục ẩn có thể khiến chương trình khó hiểu hơn.
+However, splitting into many tiny functions is not automatically better. A function with a vague name, too many parameters, or hidden global state dependencies can make a program harder to understand.
 
-## 2. Tham số và đối số: cùng dữ liệu, hai thời điểm khác nhau
+## 2. Parameters and Arguments: Same Data, Two Different Moments
 
-**Tham số hình thức** (*formal parameter*) là tên được khai báo trong **định nghĩa hàm**. **Đối số thực tế** (*argument*) là giá trị hoặc biểu thức được cung cấp tại **lời gọi hàm**.
+**Formal parameters** are the names declared in a **function definition**. **Arguments** (actual arguments) are the values or expressions supplied at a **function call**.
 
 ```python
 def loi_chao(ten: str, loi_mo_dau: str) -> str:
@@ -88,11 +88,11 @@ thong_diep = loi_chao("Lan", "Xin chào")
 print(thong_diep)  # Xin chào, Lan!
 ```
 
-`ten` và `loi_mo_dau` là tham số; `"Lan"` và `"Xin chào"` là đối số. Khi hàm được gọi, các đối số được đánh giá và gắn vào các tên tham số tương ứng.
+`ten` and `loi_mo_dau` are parameters; `"Lan"` and `"Xin chào"` are arguments. When the function is called, arguments are evaluated and bound to the corresponding parameter names.
 
-### 2.1. Đối số vị trí (*positional arguments*)
+### 2.1. Positional Arguments
 
-Với đối số vị trí, **thứ tự truyền** quyết định tham số nào nhận giá trị nào:
+With positional arguments, **passing order** determines which parameter gets which value:
 
 ```python
 def hieu(a: int, b: int) -> int:
@@ -103,20 +103,20 @@ print(hieu(10, 3))  # 7
 print(hieu(3, 10))  # -7
 ```
 
-Hai lời gọi không tương đương vì phép trừ **không có tính giao hoán**. Với các hàm có nhiều tham số cùng kiểu, việc đảo vị trí dễ trở thành lỗi khó nhận ra.
+The two calls are not equivalent because subtraction **is not commutative**. For functions with multiple parameters of the same type, swapping positions is an easy-to-miss bug.
 
-### 2.2. Đối số theo tên (*keyword arguments*)
+### 2.2. Keyword Arguments
 
-Python cho phép chỉ rõ tham số nhận giá trị nào:
+Python lets you specify explicitly which parameter receives which value:
 
 ```python
 print(hieu(a=10, b=3))  # 7
 print(hieu(b=3, a=10))  # 7
 ```
 
-Trong hai lời gọi trên, thứ tự viết tên không làm thay đổi cách gắn đối số vì mỗi tên đã được chỉ rõ. Điều này hữu ích với hàm có nhiều tham số dễ nhầm như `start`, `end` và `limit`.
+In both calls above, the order in which names are written does not change argument binding because each name is explicit. This helps with functions having easily confused parameters like `start`, `end`, and `limit`.
 
-### 2.3. Không được truyền một tham số hai lần
+### 2.3. A Parameter Cannot Be Passed Twice
 
 ```python
 def nhan(a: int, b: int) -> int:
@@ -125,20 +125,20 @@ def nhan(a: int, b: int) -> int:
 
 print(nhan(2, b=4))  # 8
 
-# Sai: tham số a nhận hai đối số.
+# Wrong: parameter a receives two arguments.
 # nhan(2, a=3, b=4)
 # TypeError
 
-# Sai: thiếu tham số b bắt buộc.
+# Wrong: missing required parameter b.
 # nhan(2)
 # TypeError
 ```
 
-**Số lượng, cách gắn và kiểu đối số được chấp nhận** là một phần của giao diện hàm. Khi thiết kế một API nội bộ, nên tránh thay đổi tên tham số có thể được truyền theo keyword nếu chưa xét tác động lên nơi gọi.
+**The count, binding style, and accepted types of arguments** are part of the function's interface. When designing an internal API, avoid renaming parameters that may be passed by keyword without checking impacts on callers.
 
-## 3. Giá trị trả về: `return` không giống `print`
+## 3. Return Values: `return` Is Not `print`
 
-**`return`** chấm dứt **lần gọi hàm hiện tại** và trả một giá trị cho nơi gọi. **`print`** chỉ tạo tác động phụ là ghi văn bản ra đầu ra chuẩn (*standard output*) trong môi trường thông thường; nó không tự biến nội dung in thành kết quả của hàm.
+**`return`** terminates **the current function call** and hands a value back to the caller. **`print`** only creates a side effect writing text to standard output in typical environments; it does not turn printed text into the function's result.
 
 ```python
 def tong_in_ra(a: int, b: int) -> None:
@@ -149,35 +149,35 @@ def tong_tra_ve(a: int, b: int) -> int:
     return a + b
 
 
-x = tong_in_ra(2, 3)    # In 5 ra màn hình.
-y = tong_tra_ve(2, 3)  # Không in gì; y nhận 5.
+x = tong_in_ra(2, 3)    # Prints 5 to the screen.
+y = tong_tra_ve(2, 3)  # Prints nothing; y receives 5.
 
 print(x)  # None
 print(y)  # 5
 ```
 
-Nếu một ứng dụng cần tính tiền học phí rồi đưa kết quả vào JSON hoặc lưu cơ sở dữ liệu, hàm tính toán nên **trả về dữ liệu**. Việc in ra chỉ phù hợp ở tầng giao diện dòng lệnh hoặc khi cố ý ghi thông tin chẩn đoán.
+If an application needs to compute tuition and place the result into JSON or save it to a database, the calculation function should **return data**. Printing belongs at the command-line UI layer or intentional diagnostic output.
 
-### 3.1. `return` kết thúc ngay lần gọi hàm
+### 3.1. `return` Immediately Ends the Call
 
 ```python
 def phan_loai_diem(diem: int) -> str:
     if diem >= 50:
-        return "Đạt"
-    return "Chưa đạt"
+        return "Pass"
+    return "Fail"
 
 
-print(phan_loai_diem(49))  # Chưa đạt
-print(phan_loai_diem(50))  # Đạt
+print(phan_loai_diem(49))  # Fail
+print(phan_loai_diem(50))  # Pass
 ```
 
-Khi nhánh `return "Đạt"` chạy, câu lệnh `return "Chưa đạt"` sau đó **không thực hiện trong cùng lần gọi**.
+When `return "Pass"` runs, the subsequent `return "Fail"` **does not execute in that call**.
 
-Một hàm có thể có nhiều điểm `return`. Tuy nhiên, mỗi đường thực thi hợp lệ phải được xem xét xem **có trả đúng loại kết quả** hay không. Nhiều `return` không tự tạo lỗi; lỗi xảy ra khi một nhánh bỏ sót xử lý hoặc trả sai hợp đồng.
+A function may have multiple `return` points. However, every valid execution path must be checked to ensure **it returns the right kind of result**. Multiple `return`s do not by themselves cause bugs; bugs happen when a path misses handling or breaks the contract.
 
-### 3.2. Không có `return` tường minh thì sao?
+### 3.2. What Happens Without an Explicit `return`?
 
-Trong Python:
+In Python:
 
 ```python
 def khong_tra_ve():
@@ -192,16 +192,16 @@ print(khong_tra_ve())  # None
 print(return_rong())   # None
 ```
 
-Kết quả mặc định của hàm hoàn thành bình thường mà không có `return expression` là `None`. Điều này **không đồng nghĩa** với số `0`, chuỗi rỗng `""` hay Boolean `False`.
+The default result of a function finishing normally without `return expression` is `None`. This **does not mean** the number `0`, empty string `""`, or Boolean `False`.
 
-### 3.3. Trả nhiều giá trị bằng tuple
+### 3.3. Returning Multiple Values Using a Tuple
 
-Một hàm Python có thể viết:
+A Python function can write:
 
 ```python
 def chia_lay_thuong_du(a: int, b: int) -> tuple[int, int]:
     if b == 0:
-        raise ValueError("Số chia phải khác 0")
+        raise ValueError("Divisor must be non-zero")
     return divmod(a, b)
 
 
@@ -210,87 +210,87 @@ print(thuong)  # 3
 print(du)      # 2
 ```
 
-`return divmod(a,b)` trả một **tuple chứa hai phần tử**. Phép gán `thuong, du = ...` tháo gói tuple thành hai biến. Không nên suy ra đây là hai kênh trả kết quả độc lập theo nghĩa mọi ngôn ngữ đều giống Python.
+`return divmod(a,b)` returns a **two-element tuple**. The assignment `thuong, du = ...` unpacks the tuple into two variables. Do not infer that this is two independent return channels in the sense that every language works like Python.
 
-### 3.4. Giá trị trả về và ngoại lệ là hai đường điều khiển khác nhau
+### 3.4. Return Values and Exceptions Are Two Different Control Paths
 
-Một hàm có thể **trả kết quả hợp lệ**, **báo lỗi qua ngoại lệ** hoặc gặp lỗi khi chạy. Nếu `raise` làm ngoại lệ lan ra ngoài và không được bắt trong hàm, lời gọi **không hoàn thành theo đường `return` bình thường**.
+A function can **return a valid result**, **report an error via an exception**, or fail at runtime. If `raise` lets an exception propagate unhandled out of the function, the call **does not complete via the normal `return` path**.
 
 ```python
 def chia(a: float, b: float) -> float:
     if b == 0:
-        raise ZeroDivisionError("Không thể chia cho 0")
+        raise ZeroDivisionError("Cannot divide by 0")
     return a / b
 
 
 print(chia(10, 2))  # 5.0
-# chia(10, 0) sẽ phát sinh ZeroDivisionError.
+# chia(10, 0) will raise ZeroDivisionError.
 ```
 
-Chọn **trả một giá trị báo trạng thái** hay **ném ngoại lệ** phải dựa vào hợp đồng. Ví dụ «không tìm thấy học viên» có thể là tình huống bình thường và được biểu diễn bằng `None`; «tệp dữ liệu bị hỏng» có thể là lỗi cần nêu rõ. Không nên gộp mọi lỗi thành `None` nếu `None` cũng là một kết quả hợp lệ.
+Choosing between **returning a status value** and **raising an exception** must follow the contract. For example, "student not found" may be a normal situation represented by `None`; "corrupted data file" may be an error that must be raised explicitly. Do not collapse all errors into `None` if `None` is also a valid outcome.
 
-## 4. Chữ ký hàm và hợp đồng đầu vào/đầu ra
+## 4. Function Signatures and Input/Output Contracts
 
-**Chữ ký hàm** (*function signature*) trong Python mô tả tên và các tham số, gồm cách nhận đối số, giá trị mặc định và chú thích kiểu khi có. **Hợp đồng hàm** rộng hơn chữ ký: mô tả miền đầu vào hợp lệ, ý nghĩa đầu ra, trường hợp biên, ngoại lệ và tác động phụ.
+A **function signature** in Python describes the name and parameters, including argument passing style, defaults, and type annotations when present. A **function contract** is broader than the signature: it specifies the valid input domain, output meaning, edge cases, exceptions, and side effects.
 
-Một hợp đồng có thể viết:
+A contract can be written as:
 
 ```text
-Hàm: tinh_ty_le_hoan_thanh
+Function: tinh_ty_le_hoan_thanh
 
-Đầu vào:
-  - da_xong: số bài hoàn thành, số nguyên >= 0
-  - tong_bai: tổng số bài, số nguyên >= 0
+Inputs:
+  - da_xong: completed lessons, integer >= 0
+  - tong_bai: total lessons, integer >= 0
   - da_xong <= tong_bai
 
-Đầu ra:
-  - float trong [0.0, 1.0] nếu tong_bai > 0
-  - 0.0 khi tong_bai = 0 theo quy ước sản phẩm
+Outputs:
+  - float in [0.0, 1.0] if tong_bai > 0
+  - 0.0 when tong_bai = 0 by product convention
 
-Lỗi:
-  - ValueError/TypeError khi đầu vào vi phạm hợp đồng
+Errors:
+  - ValueError/TypeError when inputs violate contract
 
-Tác động phụ:
-  - Không thay đổi đối số; không gọi mạng, đĩa hay CSDL
+Side effects:
+  - Does not mutate arguments; no network, disk, or DB calls
 ```
 
-Với số bài đã hoàn thành `d` và tổng số bài `t` dương:
+For completed lessons `d` and positive total lessons `t`:
 
 $$
 \operatorname{ty\_le}(d,t)=\frac{d}{t}.
 $$
 
-Khi `t=0`, toán học không xác định thương `0/0`. Việc trả `0.0` là **quy ước nghiệp vụ minh họa**, không phải kết quả của phép chia. Một hệ thống khác có thể trả `None` nghĩa là «chưa có dữ liệu để tính», nhưng phải định nghĩa rõ.
+When `t=0`, mathematics leaves `0/0` undefined. Returning `0.0` is an **illustrative business convention**, not the result of division. Another system might return `None` meaning "not enough data to compute," but must define it explicitly.
 
-### 4.1. Hiện thực có kiểm tra hợp đồng
+### 4.1. Implementation with Contract Validation
 
 ```python
 def tinh_ty_le_hoan_thanh(da_xong: int, tong_bai: int) -> float:
     if type(da_xong) is not int or type(tong_bai) is not int:
-        raise TypeError("Hai đối số phải là số nguyên")
+        raise TypeError("Both arguments must be integers")
     if da_xong < 0 or tong_bai < 0:
-        raise ValueError("Số bài không được âm")
+        raise ValueError("Lesson counts cannot be negative")
     if da_xong > tong_bai:
-        raise ValueError("Số bài hoàn thành không được vượt tổng")
+        raise ValueError("Completed lessons cannot exceed total")
     if tong_bai == 0:
         return 0.0
     return da_xong / tong_bai
 
 
 print(tinh_ty_le_hoan_thanh(3, 4))  # 0.75
-print(tinh_ty_le_hoan_thanh(0, 0))  # 0.0 theo quy ước
+print(tinh_ty_le_hoan_thanh(0, 0))  # 0.0 by convention
 print(tinh_ty_le_hoan_thanh(4, 4))  # 1.0
 ```
 
-Hàm này từ chối `True` dù trong Python `bool` là kiểu con của `int`. Việc kiểm tra `type(x) is int` là một quyết định **phục vụ hợp đồng yêu cầu số nguyên thật**, không phải cách kiểm tra duy nhất dùng được cho mọi API.
+This function rejects `True` even though in Python `bool` is a subclass of `int`. Checking `type(x) is int` is a decision **serving a contract that requires true integers**, not the only check usable for every API.
 
-### 4.2. Tiền điều kiện, hậu điều kiện và bất biến
+### 4.2. Preconditions, Postconditions, and Invariants
 
-- **Tiền điều kiện** (*precondition*): điều gì phải đúng khi hàm bắt đầu, ví dụ `0 ≤ da_xong ≤ tong_bai`.
-- **Hậu điều kiện** (*postcondition*): điều gì phải đúng khi hàm hoàn thành bình thường, ví dụ `0.0 ≤ result ≤ 1.0` theo quy ước ở trên.
-- **Bất biến** (*invariant*): một tính chất được giữ trong quá trình xử lý, đặc biệt hữu ích với vòng lặp.
+- **Precondition**: what must hold when the function starts, e.g., `0 ≤ da_xong ≤ tong_bai`.
+- **Postcondition**: what must hold when the function completes normally, e.g., `0.0 ≤ result ≤ 1.0` under the convention above.
+- **Invariant**: a property preserved during execution, especially useful for loops.
 
-Ta có thể viết một đặc tả Hoare đơn giản:
+We can write a simple Hoare specification:
 
 $$
 \{0\le d\le t,\ t>0\}\quad
@@ -298,48 +298,48 @@ r\gets d/t
 \quad\{0\le r\le 1\}.
 $$
 
-Ví dụ không thay thế kiểm thử hoặc chứng minh cho toàn bộ hiện thực số thực, nhưng làm rõ lý do của điều kiện đầu vào và giá trị đầu ra.
+This example does not replace testing or proofs for full floating-point implementation details, yet clarifies the rationale behind input conditions and output bounds.
 
-### 4.3. Chú thích kiểu không tự cưỡng chế kiểu khi chạy
+### 4.3. Type Annotations Do Not Enforce Types at Runtime
 
-`def f(x: int) -> int` là thông tin cho người đọc và công cụ kiểm tra tĩnh; **Python không tự từ chối mọi đối số sai kiểu chỉ vì có chú thích**. Để bảo vệ ranh giới API nhận JSON, HTTP hoặc dữ liệu không tin cậy, vẫn cần **xác thực trong lúc chạy** hoặc dùng cơ chế validation phù hợp.
+`def f(x: int) -> int` provides information for readers and static type checkers; **Python does not automatically reject wrong-typed arguments just because annotations exist**. To protect API boundaries receiving JSON, HTTP, or untrusted data, **runtime validation** or an appropriate validation mechanism is still needed.
 
-## 5. Đối số mặc định: tiện lợi nhưng phải hiểu thời điểm tạo giá trị
+## 5. Default Arguments: Convenient, but Understand When Values Are Created
 
-Một **tham số mặc định** có giá trị được sử dụng khi nơi gọi không cung cấp đối số tương ứng:
+A **default parameter** supplies a value used when the caller omits the corresponding argument:
 
 ```python
 def xep_loai(diem: int, nguong_dat: int = 50) -> str:
     if not 0 <= diem <= 100:
-        raise ValueError("Điểm phải trong [0, 100]")
+        raise ValueError("Score must be in [0, 100]")
     if not 0 <= nguong_dat <= 100:
-        raise ValueError("Ngưỡng phải trong [0, 100]")
-    return "Đạt" if diem >= nguong_dat else "Chưa đạt"
+        raise ValueError("Threshold must be in [0, 100]")
+    return "Pass" if diem >= nguong_dat else "Fail"
 
 
-print(xep_loai(55))             # Đạt (ngưỡng mặc định 50)
-print(xep_loai(55, 60))         # Chưa đạt
-print(xep_loai(55, nguong_dat=50))  # Đạt
+print(xep_loai(55))             # Pass (default threshold 50)
+print(xep_loai(55, 60))         # Fail
+print(xep_loai(55, nguong_dat=50))  # Pass
 ```
 
-Tham số mặc định giúp người gọi không phải lặp lại giá trị phổ biến. Tuy nhiên, mặc định là **một phần giao diện**: thay `nguong_dat=50` thành 60 có thể thay đổi hành vi của tất cả lời gọi không truyền ngưỡng.
+Default parameters save callers from repeating common values. However, defaults are **part of the interface**: changing `nguong_dat=50` to 60 alters behavior for every call that omits the threshold.
 
-### 5.1. Cạm bẫy: giá trị mặc định có thể biến đổi
+### 5.1. Pitfall: Mutable Default Values
 
-Trong Python, biểu thức tạo giá trị mặc định được đánh giá **khi định nghĩa hàm**, không được tạo mới mỗi lần gọi. Vì vậy, dùng một list làm giá trị mặc định có thể giữ lại trạng thái từ lời gọi trước:
+In Python, default-value expressions are evaluated **when the function is defined**, not recreated on each call. Thus, using a list as a default value can retain state from prior calls:
 
 ```python
-# Ví dụ SAI nếu mong mỗi lần gọi có danh sách độc lập:
+# WRONG example if each call is expected to get an independent list:
 def them_sai(x, items=[]):
     items.append(x)
     return items
 
 
 print(them_sai(1))  # [1]
-print(them_sai(2))  # [1, 2] - vẫn là cùng list mặc định.
+print(them_sai(2))  # [1, 2] - still the same default list.
 ```
 
-Phiên bản đúng nếu cần tạo list mới khi không truyền:
+Correct version when a new list is needed if none is passed:
 
 ```python
 def them_dung(x: int, items: list[int] | None = None) -> list[int]:
@@ -353,19 +353,19 @@ print(them_dung(1))  # [1]
 print(them_dung(2))  # [2]
 ```
 
-Ở bản đúng, `None` được dùng làm **dấu hiệu chưa cung cấp list**. Nhưng nếu hợp đồng cho phép truyền `None` với ý nghĩa riêng, cần một sentinel khác để phân biệt **thiếu đối số** và **truyền tường minh None**.
+In the right version, `None` acts as a **marker that no list was provided**. If the contract allows passing `None` with its own meaning, use a distinct sentinel to distinguish **omitted argument** from **explicitly passed None**.
 
-### 5.2. Mặc định an toàn không có nghĩa mọi giá trị đều bất biến
+### 5.2. Safe Defaults Do Not Mean All Values Are Immutable
 
-Các giá trị bất biến như `0`, `False`, `None` hoặc một chuỗi thông thường không tạo lỗi chia sẻ trạng thái kiểu `items=[]`. Dẫu vậy, **giá trị mặc định có thể là một đối tượng** và có thể trỏ tới một cấu trúc chia sẻ; phải xem xét tính biến đổi của đối tượng và hành vi trong thân hàm, không chỉ nhìn tên kiểu.
+Immutable values like `0`, `False`, `None`, or ordinary strings do not create `items=[]`-style shared-state bugs. Still, **a default value can be an object** pointing to a shared structure; examine object mutability and body behavior, not just the type name.
 
-## 6. Cơ chế truyền đối số trong Python: gắn tên với đối tượng
+## 6. Argument Passing in Python: Binding Names to Objects
 
-Một nhầm lẫn phổ biến là «Python luôn truyền tham trị» hoặc «Python luôn truyền tham chiếu giống con trỏ trong C++». Cách mô tả dễ kiểm chứng hơn là: **đối số là các đối tượng được gắn vào tên tham số trong lần gọi hàm** (*call by sharing/object reference passing*).
+A common confusion is "Python always passes by value" or "Python always passes by reference like C++ pointers." A more verifiable description is: **arguments are objects bound to parameter names for the function call** (*call by sharing / object reference passing*).
 
-Hàm nhận tham chiếu tới **cùng đối tượng** mà nơi gọi đang giữ. Việc **gán lại tên tham số** không thay thế biến của nơi gọi; nhưng việc **thay đổi đối tượng mutable** có thể được nơi gọi quan sát.
+The function receives a reference to **the same object** held by the caller. **Rebinding the parameter name** does not replace the caller's variable; however, **mutating a mutable object** can be observed by the caller.
 
-### 6.1. Gán lại tham số không gán lại biến của nơi gọi
+### 6.1. Rebinding a Parameter Does Not Rebind the Caller's Variable
 
 ```python
 def tang_so(x: int) -> None:
@@ -377,9 +377,9 @@ tang_so(n)
 print(n)  # 10
 ```
 
-Trong thân hàm, `x = x + 1` gắn tên `x` với một số nguyên mới. Biến `n` bên ngoài vẫn gắn với đối tượng số nguyên ban đầu. Điều này không có nghĩa lời gọi bỏ qua đối số; nó có nghĩa **phép gán tên trong hàm là cục bộ**.
+Inside the function body, `x = x + 1` binds `x` to a new integer. The outer variable `n` remains bound to the original integer object. This does not mean the call ignored the argument; it means **name assignment inside a function is local**.
 
-### 6.2. Thay đổi một list được chia sẻ có thể thấy ở nơi gọi
+### 6.2. Mutating a Shared List Is Observable at the Call Site
 
 ```python
 def them_hoc_vien(ds: list[int], hoc_vien_id: int) -> None:
@@ -391,13 +391,13 @@ them_hoc_vien(ids, 102)
 print(ids)  # [101, 102]
 ```
 
-`ds` và `ids` cùng trỏ tới một list; `append` **thay đổi chính list đó**. Đây là một **tác động phụ quan sát được qua đối số**, dù hàm không trả giá trị nào.
+`ds` and `ids` both point to the same list; `append` **mutates that list itself**. This is a **side effect observable through the argument**, even though the function returns nothing.
 
-### 6.3. Gán lại list không thay đổi list bên ngoài
+### 6.3. Rebinding a List Parameter Does Not Modify the Outer List
 
 ```python
 def thay_list(ds: list[int]) -> None:
-    ds = [999]  # Tên ds trỏ tới list mới trong phạm vi hàm.
+    ds = [999]  # Name ds points to a new list in function scope.
 
 
 ids = [101, 102]
@@ -405,16 +405,16 @@ thay_list(ids)
 print(ids)  # [101, 102]
 ```
 
-So sánh:
+Comparison:
 
-| Thao tác trong hàm | Hành vi |
+| Operation inside function | Behavior |
 | --- | --- |
-| `ds.append(x)` | Thay đổi list mà cả nơi gọi và hàm cùng tham chiếu |
-| `ds[0] = x` | Thay đổi phần tử trong list gốc nếu hợp lệ |
-| `ds = [x]` | Gán tên tham số `ds` sang list khác; không thay biến nơi gọi |
-| `return ds + [x]` | Tạo list mới rồi trả nó; nơi gọi quyết định có gán lại không |
+| `ds.append(x)` | Mutates the list referenced by both caller and function |
+| `ds[0] = x` | Mutates an element inside the original list if valid |
+| `ds = [x]` | Rebinds parameter name `ds` to another list; leaves caller variable unchanged |
+| `return ds + [x]` | Creates a new list and returns it; caller decides whether to reassign |
 
-### 6.4. Thiết kế hàm không làm thay đổi đầu vào khi phù hợp
+### 6.4. Designing Non-Mutating Functions When Appropriate
 
 ```python
 def them_id_khong_mutate(
@@ -429,13 +429,13 @@ print(cu)   # [101]
 print(moi)  # [101, 102]
 ```
 
-Đổi lại, tạo list mới tốn **`O(n)` thời gian và bộ nhớ** để sao chép `n` phần tử tham chiếu theo mô hình list Python, còn `append` thường có chi phí khấu hao `O(1)`. Đây là một **đánh đổi** giữa tránh tác động phụ và tài nguyên; không có một lựa chọn đúng cho mọi bài toán.
+In exchange, creating a new list costs **`O(n)` time and memory** to copy `n` element references under Python's list model, whereas `append` typically has amortized `O(1)` cost. This is a **trade-off** between avoiding side effects and resource usage; no single choice fits every problem.
 
-## 7. Phạm vi biến: cục bộ, bao ngoài và toàn cục
+## 7. Variable Scope: Local, Enclosing, and Global
 
-**Phạm vi** (*scope*) cho biết một tên được tra cứu ở đâu khi chương trình chạy. Một hàm nên có ranh giới rõ giữa **dữ liệu nhận vào** và **những giá trị tạm thời** trong thân hàm.
+**Scope** specifies where a name is looked up when the program runs. A function should maintain a clear boundary between **received inputs** and **temporary values** inside its body.
 
-### 7.1. Biến cục bộ (*local*)
+### 7.1. Local Variables
 
 ```python
 def tinh_diem_cong(diem_goc: int) -> int:
@@ -445,21 +445,21 @@ def tinh_diem_cong(diem_goc: int) -> int:
 
 
 print(tinh_diem_cong(40))  # 45
-# print(diem_thuong)       # NameError ngoài hàm.
+# print(diem_thuong)       # NameError outside the function.
 ```
 
-`diem_thuong` thuộc phạm vi hàm, không tự trở thành biến của nơi gọi. Việc giữ dữ liệu tạm cục bộ giúp giảm phụ thuộc ẩn và nguy cơ ghi đè tên biến ở nơi khác.
+`diem_thuong` belongs to the function's scope and does not become a variable in the caller. Keeping temporary data local reduces hidden dependencies and the risk of overwriting names elsewhere.
 
-### 7.2. Quy tắc tìm tên LEGB trong Python
+### 7.2. Python's LEGB Name-Resolution Rule
 
-Với nhiều trường hợp tra cứu tên, Python tìm lần lượt:
+For many name lookups, Python searches in order:
 
-1. **Local:** phạm vi cục bộ hiện tại.
-2. **Enclosing:** các phạm vi của hàm bao ngoài, từ gần ra xa.
-3. **Global:** phạm vi của module.
-4. **Builtins:** các tên tích hợp sẵn như `len`, `sum`.
+1. **Local:** the current local scope.
+2. **Enclosing:** scopes of enclosing functions, from nearest to farthest.
+3. **Global:** the module scope.
+4. **Builtins:** built-in names such as `len`, `sum`.
 
-Ví dụ:
+Example:
 
 ```python
 nguong_toan_cuc = 50
@@ -476,11 +476,11 @@ print(kiem_tra_60(55))  # False
 print(kiem_tra_60(65))  # True
 ```
 
-Hàm `dat` sử dụng `nguong` từ phạm vi bao ngoài. Đây là một **closure**: hàm được trả về vẫn truy cập được liên kết cần thiết từ môi trường nơi nó được tạo.
+The function `dat` uses `nguong` from the enclosing scope. This is a **closure**: the returned function retains access to needed bindings from the environment where it was created.
 
-### 7.3. `global` và `nonlocal` không nên là lối tắt mặc định
+### 7.3. `global` and `nonlocal` Should Not Be Default Shortcuts
 
-Nếu một hàm cần **gán lại tên** ở phạm vi module, nó có thể dùng `global`; nếu cần gán lại tên ở hàm bao ngoài gần nhất phù hợp, có thể dùng `nonlocal`.
+If a function must **rebind a name** in module scope, it can use `global`; if it must rebind a name in the nearest appropriate enclosing function, it can use `nonlocal`.
 
 ```python
 def tao_bo_dem():
@@ -499,22 +499,22 @@ print(next_value())  # 1
 print(next_value())  # 2
 ```
 
-Ví dụ dùng `nonlocal` để thể hiện một trạng thái được giữ qua nhiều lần gọi. Trong thực tế, nếu trạng thái phức tạp hoặc cần đồng thời, ta có thể chọn đối tượng/lớp hay cơ chế quản lý trạng thái rõ ràng hơn.
+This example uses `nonlocal` to retain state across calls. In practice, if state is complex or requires concurrency, an object/class or more explicit state-management mechanism may be preferable.
 
-**Ưu tiên truyền dữ liệu qua tham số và trả kết quả** thay vì để hàm đọc/ghi nhiều biến toàn cục không được công bố trong hợp đồng. Trạng thái toàn cục khiến kiểm thử, chạy song song và tái sử dụng trở nên khó hơn.
+**Prefer passing data via parameters and returning results** instead of having functions read/write many undeclared global variables. Global state makes testing, parallel execution, and reuse harder.
 
-## 8. Hàm thuần, tác động phụ và tính xác định
+## 8. Pure Functions, Side Effects, and Determinism
 
-Một **hàm thuần** (*pure function*) có kết quả chỉ phụ thuộc vào đối số và **không gây tác động phụ quan sát được**. Với cùng đầu vào và cùng ý nghĩa phép tính, nó luôn trả cùng kết quả.
+A **pure function** has outputs depending solely on its arguments and **causes no observable side effects**. With the same inputs and arithmetic semantics, it always returns the same result.
 
 ```python
 def tinh_tong_hoc_phi(hoc_phi: list[int]) -> int:
     return sum(hoc_phi)
 ```
 
-Trong mô hình sử dụng list số nguyên không bị thay đổi đồng thời, hàm trên không ghi ra bên ngoài, không thay list và chỉ tính tổng. Nó thuận tiện cho kiểm thử và lập luận.
+In a model where the integer list is not concurrently mutated, this function writes nothing externally, leaves the list unchanged, and only computes the sum. It is convenient for testing and reasoning.
 
-Ngược lại:
+By contrast:
 
 ```python
 so_lan_goi = 0
@@ -530,31 +530,31 @@ print(dem_lan_goi())  # 1
 print(dem_lan_goi())  # 2
 ```
 
-Hàm `dem_lan_goi` có kết quả phụ thuộc trạng thái ngoài và thay đổi trạng thái đó. Đây là **hàm có tác động phụ**; điều này không mặc nhiên sai, nhưng hợp đồng phải nói rõ.
+`dem_lan_goi` depends on external state and mutates that state. This is an **impure function (with side effects)**; this is not inherently wrong, but the contract must declare it clearly.
 
-### 8.1. Những tác động phụ điển hình
+### 8.1. Typical Side Effects
 
-- In ra màn hình, ghi log, gửi email.
-- Thay đổi list/dict hay đối tượng nhận qua đối số.
-- Ghi tệp hoặc thay đổi biến toàn cục.
-- Gửi HTTP request, đọc/ghi cơ sở dữ liệu.
-- Đọc giờ hiện tại hoặc lấy số ngẫu nhiên từ nguồn bên ngoài.
+- Printing to screen, writing logs, sending emails.
+- Mutating a list/dict or object received as an argument.
+- Writing files or modifying global variables.
+- Sending HTTP requests, reading/writing databases.
+- Reading the current time or drawing random numbers from an external source.
 
-Một hàm có thể vừa trả giá trị vừa tạo tác động phụ. Ví dụ `ghi_dang_ky(...)` có thể trả định danh bản ghi sau khi ghi vào CSDL. **Có `return` không đồng nghĩa hàm thuần**.
+A function can both return a value and create side effects. For example, `ghi_dang_ky(...)` might return a record ID after writing to a DB. **Having a `return` does not mean a function is pure.**
 
-### 8.2. Tách xử lý khỏi I/O để dễ kiểm thử
+### 8.2. Separating Computation from I/O for Testability
 
-Giả sử yêu cầu: nhận số bài hoàn thành, tính tỷ lệ và gửi phản hồi API. Có thể tách:
+Suppose the requirement is: receive completed lesson count, compute ratio, and send an API response. We can separate:
 
 ```mermaid
 flowchart LR
-    A["HTTP / CLI / đọc CSDL"] --> B["Kiểm tra dữ liệu đầu vào"]
-    B --> C["Hàm tính toán thuần: tính tỷ lệ"]
-    C --> D["Định dạng dữ liệu trả về"]
-    D --> E["HTTP response / giao diện"]
+    A["HTTP / CLI / DB read"] --> B["Validate input data"]
+    B --> C["Pure computation function: calculate ratio"]
+    C --> D["Format return data"]
+    D --> E["HTTP response / UI"]
 ```
 
-Đoạn logic tính toán được viết thành hàm độc lập, không tự gọi mạng:
+Computation logic is written as an independent function without calling the network:
 
 ```python
 def xay_dung_tien_do(da_xong: int, tong_bai: int) -> dict[str, object]:
@@ -571,15 +571,15 @@ print(xay_dung_tien_do(3, 4))
 # {'completed': 3, 'total': 4, 'ratio': 0.75, 'is_complete': False}
 ```
 
-Hàm sử dụng `tinh_ty_le_hoan_thanh` đã định nghĩa ở phần 4, đồng thời đặt quy tắc **chưa có bài học thì chưa được xem là hoàn thành khóa**. Đây là lựa chọn nghiệp vụ minh họa; các sản phẩm khác có thể chọn cách diễn giải khác.
+This function uses `tinh_ty_le_hoan_thanh` defined in Section 4 while setting the rule that **a course with no lessons yet is not considered complete**. This is an illustrative business choice; other products may interpret it differently.
 
-API có thể lấy dữ liệu từ CSDL, gọi hàm này rồi serialize thành JSON. Nếu mạng lỗi hoặc CSDL không sẵn sàng, đó là **vấn đề của tầng I/O**, không phải bằng chứng rằng công thức tỷ lệ sai.
+An API can read data from a DB, call this function, and serialize to JSON. If the network fails or the DB is unavailable, that is an **I/O layer issue**, not evidence that the ratio formula is wrong.
 
-## 9. Hàm với số lượng đối số linh hoạt
+## 9. Functions with Flexible Argument Counts
 
-Không phải hàm nào cũng có số lượng đối số cố định. Python có cú pháp `*args` và `**kwargs` để nhận các đối số bổ sung.
+Not every function has a fixed number of arguments. Python provides `*args` and `**kwargs` syntax to accept additional arguments.
 
-### 9.1. `*args`: tập hợp đối số vị trí vào tuple
+### 9.1. `*args`: Collecting Positional Arguments into a Tuple
 
 ```python
 def tinh_tong_nhieu(*numbers: int) -> int:
@@ -590,9 +590,9 @@ print(tinh_tong_nhieu())         # 0
 print(tinh_tong_nhieu(1, 2, 3))  # 6
 ```
 
-`numbers` là tuple trong thân hàm. Tên `args` chỉ là **quy ước đặt tên**, còn dấu `*` trong định nghĩa mới là cú pháp quyết định cách nhận đối số.
+`numbers` is a tuple inside the function body. The name `args` is only a **naming convention**; the `*` in the definition is the syntax governing how arguments are received.
 
-### 9.2. `**kwargs`: tập hợp đối số theo tên vào dict
+### 9.2. `**kwargs`: Collecting Keyword Arguments into a Dict
 
 ```python
 def tao_thong_tin(**fields: object) -> dict[str, object]:
@@ -603,9 +603,9 @@ record = tao_thong_tin(course_id=7, title="CS", active=True)
 print(record["course_id"])  # 7
 ```
 
-`fields` là dict có **khóa chuỗi** từ tên đối số keyword. Cấu trúc này tiện cho việc truyền lựa chọn linh hoạt, nhưng dễ che đi những tên trường gõ sai và khiến hợp đồng khó kiểm tra tĩnh. Với dữ liệu nghiệp vụ có lược đồ cố định, **tham số tường minh hoặc lớp dữ liệu có cấu trúc** thường rõ ràng hơn.
+`fields` is a dict with **string keys** from the keyword argument names. This is convenient for passing flexible options, yet easily hides misspelled field names and makes contracts harder to check statically. For business data with a fixed schema, **explicit parameters or structured data classes** are usually clearer.
 
-### 9.3. Truyền trải rộng đối số
+### 9.3. Unpacking Arguments at Call Sites
 
 ```python
 def toa_do(x: int, y: int) -> tuple[int, int]:
@@ -619,16 +619,16 @@ params = {"x": 3, "y": 5}
 print(toa_do(**params))  # (3, 5)
 ```
 
-Ở lời gọi:
+At a call site:
 
-- `*sequence` trải các phần tử thành **đối số vị trí**.
-- `**mapping` trải các cặp **tên → giá trị** thành đối số keyword.
+- `*sequence` unpacks elements as **positional arguments**.
+- `**mapping` unpacks **name → value** pairs as keyword arguments.
 
-Nếu tên keyword không khớp tham số hoặc một tham số được truyền trùng, lời gọi có thể phát sinh `TypeError`.
+If keyword names do not match parameters or a parameter is supplied twice, the call can raise `TypeError`.
 
-## 10. Tham số chỉ nhận vị trí và chỉ nhận tên
+## 10. Positional-Only and Keyword-Only Parameters
 
-Python có thể dùng `/` và `*` để công bố **cách đối số được phép truyền**:
+Python can use `/` and `*` to declare **how arguments may be passed**:
 
 ```python
 def cat_doan(
@@ -641,34 +641,34 @@ def cat_doan(
     if end is None:
         end = len(data)
     if not 0 <= start <= end <= len(data):
-        raise ValueError("Yêu cầu 0 <= start <= end <= len(data)")
+        raise ValueError("Requires 0 <= start <= end <= len(data)")
     return data[start:end]
 
 
 print(cat_doan([10, 20, 30], 1, end=3))  # [20, 30]
 
-# Sai: data, start chỉ nhận theo vị trí.
+# Wrong: data and start are positional-only.
 # cat_doan(data=[10, 20, 30], start=1, end=3)
 
-# Sai: end chỉ nhận theo tên.
+# Wrong: end is keyword-only.
 # cat_doan([10, 20, 30], 1, 3)
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Những tham số **trước `/`** chỉ nhận bằng **vị trí**.
-- Những tham số **sau `*` đơn lẻ** chỉ nhận bằng **tên**.
-- Các tham số nằm giữa hai dấu (nếu có) có thể được truyền theo vị trí hoặc theo tên.
+- Parameters **before `/`** can only be passed **positionally**.
+- Parameters **after a standalone `*`** can only be passed **by keyword**.
+- Parameters between the two markers (if any) can be passed either positionally or by keyword.
 
-Trong ví dụ, `start` được phép bỏ qua vì có mặc định 0, nhưng nếu muốn truyền nó, phải dùng vị trí. Kiểm tra ranh giới trước khi slice giúp hàm giữ hợp đồng **không âm thầm cắt bớt** khi `end` vượt dữ liệu.
+In this example, `start` may be omitted because it defaults to 0, but if passed, it must be positional. Checking bounds before slicing helps preserve the contract of **not silently clamping** when `end` exceeds data length.
 
-Không phải mọi hàm đều cần hai dấu đặc biệt này. Chúng hữu ích khi tác giả muốn **ổn định giao diện**, tăng khả năng đọc hoặc tránh truyền nhầm lựa chọn quan trọng.
+Not every function needs these two markers. They are helpful when authors want to **stabilize an interface**, improve readability, or prevent accidentally passing critical options positionally.
 
-## 11. Hàm là giá trị: truyền, lưu và trả một hàm khác
+## 11. Functions as Values: Passing, Storing, and Returning Another Function
 
-Trong Python, hàm là **đối tượng bậc nhất** (*first-class object*): có thể gán cho biến, lưu trong cấu trúc dữ liệu, truyền làm đối số và trả từ hàm khác.
+In Python, functions are **first-class objects**: they can be assigned to variables, stored in data structures, passed as arguments, and returned from other functions.
 
-### 11.1. Truyền hàm để xác định tiêu chí sắp xếp
+### 11.1. Passing a Function to Specify Sort Criteria
 
 ```python
 courses = [
@@ -686,13 +686,13 @@ result = sorted(courses, key=khoa_sap_xep)
 print([c["id"] for c in result])  # [8, 9, 7]
 ```
 
-`sorted` nhận hàm `khoa_sap_xep` làm đối số `key`, gọi nó để lấy khóa sắp xếp. Bản thân `khoa_sap_xep` **không tự sắp xếp dữ liệu**; nó chỉ trả tiêu chí.
+`sorted` accepts `khoa_sap_xep` as its `key` argument and calls it to obtain sort keys. `khoa_sap_xep` itself **does not sort data**; it only returns the criterion.
 
-Ở đây, `-course["lessons"]` làm số bài giảm dần, còn `course["id"]` dùng ID tăng dần để phá hòa. Vì vậy khi hai khóa có cùng 12 bài, khóa ID 8 đứng trước ID 9.
+Here, `-course["lessons"]` sorts lesson counts descending, while `course["id"]` breaks ties by ascending ID. Hence when two courses both have 12 lessons, ID 8 precedes ID 9.
 
-### 11.2. `lambda` cho hàm đơn giản
+### 11.2. `lambda` for Simple Functions
 
-Có thể viết:
+You can write:
 
 ```python
 result = sorted(
@@ -701,31 +701,31 @@ result = sorted(
 )
 ```
 
-`lambda` tạo hàm ẩn danh phù hợp với biểu thức ngắn. Nếu logic dài, có nhiều điều kiện, cần tài liệu hoặc kiểm thử riêng, **`def` với tên có ý nghĩa** thường dễ bảo trì hơn.
+`lambda` creates an anonymous function suitable for short expressions. If logic is long, has multiple conditions, needs documentation, or needs separate testing, **`def` with a meaningful name** is usually easier to maintain.
 
-### 11.3. Phân biệt truyền hàm với gọi hàm
+### 11.3. Distinguishing Passing a Function from Calling a Function
 
 ```python
 def binh_phuong(x: int) -> int:
     return x * x
 
 
-f = binh_phuong      # f là tham chiếu tới hàm.
-print(f(4))          # 16 - lời gọi qua f.
-print(binh_phuong(4))  # 16 - gọi trực tiếp.
+f = binh_phuong      # f is a reference to the function.
+print(f(4))          # 16 - calling through f.
+print(binh_phuong(4))  # 16 - direct call.
 ```
 
-`binh_phuong` là **đối tượng hàm**, còn `binh_phuong(4)` là **kết quả của việc gọi hàm với đối số 4**. Nhầm hai dạng này thường gây lỗi khi truyền callback hoặc hàm `key` cho thư viện.
+`binh_phuong` is a **function object**, whereas `binh_phuong(4)` is **the result of calling the function with argument 4**. Confusing the two often causes errors when passing callbacks or `key` functions to libraries.
 
-## 12. Đệ quy: hàm gọi chính nó và giới hạn của lời gọi
+## 12. Recursion: A Function Calling Itself and Call Limits
 
-**Đệ quy** (*recursion*) là kỹ thuật một hàm giải bài toán bằng cách gọi chính nó trên **bài toán con**. Để đúng và dừng, cần:
+**Recursion** is a technique where a function solves a problem by calling itself on **subproblems**. To be correct and terminate, it needs:
 
-1. **Trường hợp cơ sở:** có thể trả ngay không gọi tiếp.
-2. **Bước đệ quy:** chuyển sang bài toán con phù hợp.
-3. **Đại lượng tiến triển:** các lời gọi tiến về trường hợp cơ sở.
+1. **Base case:** can return directly without further recursive calls.
+2. **Recursive step:** transitions to an appropriate subproblem.
+3. **Progress quantity:** calls move toward the base case.
 
-Ví dụ tính giai thừa:
+Factorial example:
 
 $$
 0!=1,\qquad n!=n\cdot(n-1)!\quad(n\ge1).
@@ -734,7 +734,7 @@ $$
 ```python
 def giai_thua(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n == 0:
         return 1
     return n * giai_thua(n - 1)
@@ -744,28 +744,28 @@ print(giai_thua(0))  # 1
 print(giai_thua(4))  # 24
 ```
 
-### 12.1. Lần vết `giai_thua(3)`
+### 12.1. Tracing `giai_thua(3)`
 
 ```text
 giai_thua(3)
-  gọi giai_thua(2)
-    gọi giai_thua(1)
-      gọi giai_thua(0) -> 1
-    trả 1 * 1 = 1
-  trả 2 * 1 = 2
-trả 3 * 2 = 6
+  calls giai_thua(2)
+    calls giai_thua(1)
+      calls giai_thua(0) -> 1
+    returns 1 * 1 = 1
+  returns 2 * 1 = 2
+returns 3 * 2 = 6
 ```
 
-Mỗi lần gọi có **bộ liên kết tham số và trạng thái cục bộ** tương ứng. Lời gọi `giai_thua(3)` không bị thay tham số `n` thành 0 khi hàm con chạy; nó chờ kết quả của lời gọi con rồi nhân với 3.
+Each call has its own **set of parameter bindings and local state**. The `giai_thua(3)` call does not have its parameter `n` overwritten to 0 when the child call runs; it waits for the child call's result and multiplies by 3.
 
-### 12.2. Đệ quy so với vòng lặp
+### 12.2. Recursion vs. Iteration
 
-Một phiên bản lặp:
+An iterative version:
 
 ```python
 def giai_thua_lap(n: int) -> int:
     if type(n) is not int or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
 
     result = 1
     for k in range(2, n + 1):
@@ -773,17 +773,17 @@ def giai_thua_lap(n: int) -> int:
     return result
 ```
 
-Hai hàm có cùng đầu ra trên miền đã định. Theo mô hình coi phép nhân là chi phí hằng, cả hai dùng **`O(n)` thời gian**. Bản đệ quy dùng **`O(n)` ngăn xếp lời gọi**; bản lặp dùng **`O(1)` biến điều khiển**, không tính bộ nhớ để biểu diễn số nguyên kết quả tăng rất lớn.
+Both functions produce the same output on the defined domain. Under a model treating multiplication as constant cost, both take **`O(n)` time**. The recursive version uses **`O(n)` call stack space**; the iterative version uses **`O(1)` control variables**, excluding the memory to represent very large result integers.
 
-Trong Python, độ sâu đệ quy bị giới hạn và **không nên trông chờ tối ưu đệ quy đuôi**. Với `n` lớn, bản lặp thường thích hợp hơn. Nếu tính chi phí số học chính xác trên các số nguyên lớn, phép nhân không thể được coi là hằng số; Big-O đơn giản ở trên chỉ là mô hình thao tác cơ bản.
+In Python, recursion depth is bounded and **you should not expect tail-call optimization**. For large `n`, iteration is usually preferable. When accounting for exact big-integer arithmetic, multiplication cannot be treated as constant time; the simple Big-O above is only a basic operation-count model.
 
-## 13. Ghép các hàm để xây dựng một quy trình nhỏ
+## 13. Composing Functions to Build a Small Workflow
 
-Một quy trình không nên nhồi vào một hàm duy nhất nếu các bước có **trách nhiệm khác nhau**. Ví dụ, tính tiến độ một học viên từ các ID bài bắt buộc và ID bài đã hoàn thành.
+A workflow should not be crammed into one function if steps have **distinct responsibilities**. For example, compute a learner's progress from required lesson IDs and completed lesson IDs.
 
-**Hợp đồng minh họa:** mỗi ID bài học được xem là một phần tử phân biệt; bài học không thuộc tập yêu cầu **không làm tăng tiến độ**; khóa chưa có bài học có tỷ lệ 0 và chưa được xem là hoàn thành.
+**Illustrative contract:** each lesson ID is treated as a distinct element; lessons outside the required set **do not increase progress**; a course with no lessons yet has ratio 0 and is not yet considered complete.
 
-### 13.1. Tách hàm nhỏ có kết quả rõ
+### 13.1. Splitting Small Functions with Clear Results
 
 ```python
 def dem_bai_da_xong(
@@ -810,36 +810,36 @@ print(tinh_tien_do_tu_tap(required, completed))
 #  'is_complete': False}
 ```
 
-Ví dụ gọi hai hàm `dem_bai_da_xong` và `xay_dung_tien_do`, trong đó `xay_dung_tien_do` lại gọi `tinh_ty_le_hoan_thanh` ở phần trước. Luồng dữ liệu có thể mô tả:
+This example calls `dem_bai_da_xong` and `xay_dung_tien_do`, where `xay_dung_tien_do` in turn calls `tinh_ty_le_hoan_thanh` from earlier. Data flow can be depicted as:
 
 ```mermaid
 flowchart TD
-    A["required và completed"] --> B["dem_bai_da_xong()"]
+    A["required and completed"] --> B["dem_bai_da_xong()"]
     A --> C["total = len(required)"]
-    B --> D["done = số bài bắt buộc đã xong"]
+    B --> D["done = completed required lessons"]
     C --> E["xay_dung_tien_do(done, total)"]
     D --> E
     E --> F["tinh_ty_le_hoan_thanh()"]
-    F --> G["dict tiến độ trả về"]
+    F --> G["returned progress dict"]
 ```
 
-### 13.2. Tại sao dùng `set` trong ví dụ?
+### 13.2. Why Use `set` in This Example?
 
-Nếu nguồn chứa nhiều sự kiện «hoàn thành bài 71», việc đếm từng sự kiện có thể làm tiến độ vượt tổng. Với yêu cầu **đếm bài học phân biệt**, dùng set biểu diễn đúng **tính duy nhất của ID**.
+If the source contains multiple "completed lesson 71" events, counting every event could push progress above the total. For the requirement **count distinct lessons**, a set accurately models **ID uniqueness**.
 
-Nhưng nếu nghiệp vụ cần tính **số lần học lại** hoặc **lịch sử làm bài**, phải lưu dữ liệu sự kiện khác; set không thay thế bản ghi lịch sử.
+However, if business rules need to track **retry counts** or **submission history**, event records must be stored separately; a set does not replace a history log.
 
-### 13.3. Giới hạn ở ranh giới hệ thống
+### 13.3. Limits at System Boundaries
 
-Hàm ví dụ không xác thực ID có tồn tại trong CSDL hay không. Nó giả định hai tập ID được xây dựng từ dữ liệu đáng tin cậy theo chính sách hệ thống. Nếu đầu vào đi từ JSON ngoài mạng, tầng API cần **kiểm tra kiểu, kích thước, quyền truy cập và nội dung** trước khi xây dựng set và gọi logic.
+The example function does not verify whether IDs exist in the DB. It assumes the two ID sets were constructed from trusted data under system policy. If inputs arrive from external JSON over a network, the API layer must **check types, sizes, access permissions, and contents** before building sets and calling business logic.
 
-Thao tác đọc CSDL, xử lý timeout, xác thực người dùng và ghi phản hồi HTTP nên có **lớp điều phối** thích hợp, tránh trộn quá nhiều lý do thay đổi vào một hàm tính tiến độ.
+DB reads, timeouts, user authentication, and HTTP response serialization should live in an appropriate **orchestration layer**, avoiding mixing too many reasons to change into a progress-calculation function.
 
-## 14. Chi phí một lời gọi hàm không chỉ là «một phép toán»
+## 14. The Cost of a Function Call Is Not Just "One Operation"
 
-Khi phân tích thuật toán, một hàm được gọi nhiều lần có thể **tổng hợp chi phí lớn**, ngay cả khi phần thân nhìn ngắn.
+When analyzing algorithms, a function called multiple times can **accumulate large total cost**, even if its body looks short.
 
-Ví dụ:
+Example:
 
 ```python
 def tong_ds(values: list[int]) -> int:
@@ -850,9 +850,9 @@ data = list(range(1000))
 result = tong_ds(data)
 ```
 
-Với danh sách dài `n`, `sum(values)` phải đọc và cộng các phần tử, nên chi phí thời gian **`O(n)`** trong mô hình phép cộng/truy cập hằng số. Không thể xem `tong_ds(data)` là `O(1)` chỉ vì hàm có một dòng.
+With a list of length `n`, `sum(values)` must read and add every element, so time cost is **`O(n)`** under a constant-time addition/access model. You cannot treat `tong_ds(data)` as `O(1)` simply because the function is one line.
 
-### 14.1. Khi hàm được gọi trong vòng lặp
+### 14.1. When a Function Is Called Inside a Loop
 
 ```python
 def tong_tat_ca_tien_to(a: list[int]) -> list[int]:
@@ -862,13 +862,13 @@ def tong_tat_ca_tien_to(a: list[int]) -> list[int]:
     return result
 ```
 
-Nếu danh sách dài `n`, mỗi vòng tạo slice tiền tố dài `end` và cộng nó. Tổng công việc:
+If the list has length `n`, each iteration creates a prefix slice of length `end` and sums it. Total work:
 
 $$
 1+2+\cdots+n=\frac{n(n+1)}2=\Theta(n^2).
 $$
 
-Một cách tốt hơn là giữ tổng tích lũy:
+A better approach keeps a running sum:
 
 ```python
 def tong_tien_to_tuyen_tinh(a: list[int]) -> list[int]:
@@ -883,39 +883,39 @@ def tong_tien_to_tuyen_tinh(a: list[int]) -> list[int]:
 print(tong_tien_to_tuyen_tinh([2, 3, 5]))  # [2, 5, 10]
 ```
 
-Hàm thứ hai dùng **`O(n)` thời gian** và `O(n)` bộ nhớ cho danh sách kết quả. Bài học: **tên hàm che chi tiết hiện thực**, nhưng người phân tích chi phí vẫn phải tính công việc bên trong khi xét hiệu năng.
+The second function uses **`O(n)` time** and `O(n)` space for the output list. Lesson: **function names hide implementation details**, yet anyone analyzing cost must still account for the inner work when evaluating performance.
 
-### 14.2. Khi nào cần đo hiệu năng?
+### 14.2. When Do You Need to Benchmark Performance?
 
-Big-O nói về tốc độ tăng chi phí theo `n` trong một mô hình. Thời gian thực còn chịu ảnh hưởng của interpreter, bộ nhớ, I/O, cache và các hoạt động hệ thống. Với hàm gọi CSDL hoặc mạng, **độ trễ bên ngoài** có thể lớn hơn hẳn chi phí vài câu lệnh Python. Cần vừa phân tích thuật toán vừa đo trên môi trường đích, không suy ra mili giây từ số dòng mã.
+Big-O describes cost growth with `n` inside a model. Actual wall-clock time is also shaped by interpreter overhead, memory, I/O, caches, and OS activity. For functions calling a DB or network, **external latency** can dwarf the cost of a few Python statements. Combine algorithmic analysis with measurement in the target environment—never infer milliseconds from line count.
 
-## 15. Thiết kế hàm dễ kiểm thử và bảo trì
+## 15. Designing Testable and Maintainable Functions
 
-### 15.1. Một hàm nên có trách nhiệm rõ
+### 15.1. Each Function Should Have a Clear Responsibility
 
-Những tên sau gợi ý công việc:
+These names suggest their responsibilities:
 
-| Tên | Hợp đồng cần mô tả |
+| Name | Contract to specify |
 | --- | --- |
-| `kiem_tra_du_dieu_kien(diem, nguong)` | Trả Boolean; miền điểm và ngưỡng |
-| `tinh_ty_le_hoan_thanh(done, total)` | Trả tỷ lệ; xử lý `total=0` |
-| `lay_hoc_vien_theo_id(id)` | Có truy vấn CSDL? Không tìm thấy thì sao? |
-| `luu_dang_ky(enrollment)` | Có tác động phụ? Cần giao dịch? |
-| `sap_xep_bai_hoc(rows)` | Trả list mới hay sửa tại chỗ? Thứ tự theo cột nào? |
+| `kiem_tra_du_dieu_kien(diem, nguong)` | Returns Boolean; domain of score and threshold |
+| `tinh_ty_le_hoan_thanh(done, total)` | Returns ratio; handling of `total=0` |
+| `lay_hoc_vien_theo_id(id)` | Does it query DB? What if not found? |
+| `luu_dang_ky(enrollment)` | Side effects? Requires a transaction? |
+| `sap_xep_bai_hoc(rows)` | Returns a new list or sorts in place? Order by which column? |
 
-Một hàm tên `xu_ly_du_lieu` không nói rõ gì về kết quả hoặc tác động phụ. Chọn tên để người đọc có thể **dự đoán ý nghĩa**, rồi dùng tài liệu và kiểm thử để xác nhận.
+A function named `xu_ly_du_lieu` reveals nothing about its result or side effects. Choose names so readers can **predict intent**, then confirm with documentation and tests.
 
-### 15.2. Docstring mô tả hành vi quan trọng
+### 15.2. Docstrings Describing Important Behavior
 
 ```python
 def gioi_han_diem(diem: int, min_diem: int, max_diem: int) -> int:
-    """Giữ điểm trong khoảng đóng [min_diem, max_diem].
+    """Clamp score into the closed interval [min_diem, max_diem].
 
-    Yêu cầu: min_diem <= max_diem.
-    Không thay đổi đối số; trả một số nguyên.
+    Requires: min_diem <= max_diem.
+    Does not mutate arguments; returns an integer.
     """
     if min_diem > max_diem:
-        raise ValueError("Khoảng không hợp lệ")
+        raise ValueError("Invalid interval")
     return min(max(diem, min_diem), max_diem)
 
 
@@ -923,9 +923,9 @@ print(gioi_han_diem(120, 0, 100))  # 100
 print(gioi_han_diem(-5, 0, 100))   # 0
 ```
 
-Docstring trên mô tả **ý nghĩa của hai biên** và trường hợp lỗi; đây là thông tin đáng giá hơn việc lặp lại đúng cú pháp của thân hàm bằng văn xuôi.
+This docstring describes **the meaning of both endpoints** and the error case—far more valuable than repeating the body's syntax in prose.
 
-### 15.3. Kiểm thử độc lập các hàm thuần
+### 15.3. Unit-Testing Pure Functions Independently
 
 ```python
 def kiem_thu_ty_le() -> None:
@@ -939,48 +939,48 @@ def kiem_thu_ty_le() -> None:
     except ValueError:
         pass
     else:
-        raise AssertionError("Thiếu lỗi khi số bài xong vượt tổng")
+        raise AssertionError("Missing error when completed exceeds total")
 ```
 
-Ví dụ dùng `assert` để minh họa các điều kiện kiểm thử. Khi chạy Python với chế độ tối ưu, câu lệnh `assert` có thể bị vô hiệu hóa; **không dùng assert thay cho validation bắt buộc trong ứng dụng sản xuất**.
+The example uses `assert` to demonstrate test conditions. When Python runs in optimized mode, `assert` statements can be disabled; **never use `assert` in place of mandatory validation in production applications**.
 
-### 15.4. Chọn trường hợp biên
+### 15.4. Choosing Boundary Cases
 
-Một bộ kiểm thử nên gồm:
+A test suite should include:
 
-- **Đầu vào rỗng** hoặc tổng bằng 0.
-- **Một phần tử**, giá trị nhỏ nhất/lớn nhất hợp lệ.
-- Giá trị **ngay dưới, đúng bằng và ngay trên ngưỡng**.
-- **Sai kiểu**, giá trị âm, vượt giới hạn.
-- Đối tượng mutable **truyền lại trong nhiều lần gọi**.
-- Một chuỗi gọi hàm liên tiếp để phát hiện **trạng thái ngoài ý muốn**.
+- **Empty input** or total equal to 0.
+- **Single element**, smallest/largest valid values.
+- Values **just below, right at, and just above thresholds**.
+- **Wrong types**, negative numbers, out-of-bounds values.
+- Mutable objects **passed repeatedly across calls**.
+- A sequence of consecutive calls to detect **unintended retained state**.
 
-Kiểm thử hữu hạn giúp phát hiện lỗi; còn **lập luận tiền điều kiện–hậu điều kiện** giải thích vì sao thuật toán đúng trên toàn miền đã định.
+Finite testing helps uncover bugs; **precondition–postcondition reasoning** explains why the algorithm is right across the entire defined domain.
 
-## 16. Một số lỗi thường gặp
+## 16. Common Errors
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | How to handle |
 | --- | --- | --- |
-| Nhầm tham số với đối số | Giải thích sai dữ liệu nhận tại lời gọi | Phân biệt định nghĩa với lời gọi |
-| Nhầm `print` và `return` | Hàm in ra nhưng nơi gọi nhận `None` | Trả dữ liệu bằng `return`; in ở tầng giao diện |
-| Quên một nhánh `return` | Một số trường hợp trả `None` không mong muốn | Xét mọi đường điều khiển và hậu điều kiện |
-| Đảo vị trí hai đối số cùng kiểu | Phép tính đúng cú pháp nhưng sai ý nghĩa | Dùng keyword argument hoặc kiểu/đối tượng rõ |
-| Lặp mutable default `[]` | Dữ liệu của lần gọi trước xuất hiện ở lần sau | Dùng `None`/sentinel và tạo mới trong hàm |
-| Tưởng gán `x = ...` thay đổi biến nơi gọi | Kết quả bên ngoài không đổi | Phân biệt gán tên cục bộ với thay đối tượng |
-| Vô tình sửa list/dict đầu vào | Hàm có tác động phụ ngoài hợp đồng | Trả đối tượng mới hoặc ghi rõ mutation |
-| Dùng `.get(key) is None` để kết luận không có khóa | Không phân biệt giá trị `None` với khóa vắng | Dùng `key in mapping` hoặc sentinel |
-| Coi chú thích kiểu là kiểm tra kiểu chạy | Dữ liệu sai có thể đi vào logic | Validation ở ranh giới |
-| Hàm đọc biến toàn cục ẩn | Khó tái hiện kết quả và kiểm thử | Truyền phụ thuộc qua tham số nếu phù hợp |
-| Đệ quy thiếu trường hợp cơ sở | Có thể lặp vô hạn hoặc chạm giới hạn stack | Xác định đại lượng tiến triển |
-| Coi lời gọi hàm luôn `O(1)` | Đánh giá thiếu chi phí vòng lặp/I/O bên trong | Phân tích chi phí thân hàm và các hàm con |
-| Bắt mọi ngoại lệ rồi trả giá trị bình thường | Che lỗi dữ liệu hoặc hạ tầng | Chỉ xử lý những lỗi có chính sách rõ ràng |
-| Tên hàm không phản ánh tác động phụ | Nơi gọi không biết hàm thay đổi trạng thái | Đặt tên/ghi hợp đồng và phân lớp xử lý |
+| Confusing parameter with argument | Misexplaining data received at a call | Distinguish definition from call site |
+| Confusing `print` and `return` | Function prints yet caller gets `None` | Return data via `return`; print at UI layer |
+| Missing a `return` branch | Some cases unexpectedly return `None` | Trace all control paths and postconditions |
+| Swapping two same-typed arguments | Syntactically valid calculation with wrong meaning | Use keyword arguments or distinct types/objects |
+| Mutable default `[]` | Data from earlier calls appears in later ones | Use `None`/sentinel and create inside function |
+| Thinking `x = ...` changes caller's variable | External result unchanged | Distinguish local name binding from mutating an object |
+| Accidentally mutating input list/dict | Function has undocumented side effects | Return a new object or document mutation clearly |
+| Using `.get(key) is None` to conclude key is absent | Cannot distinguish `None` value from missing key | Use `key in mapping` or a sentinel |
+| Treating type annotations as runtime type checks | Invalid data can enter logic | Validate at boundaries |
+| Reading hidden global variables in a function | Hard to reproduce results and test | Pass dependencies via parameters when suitable |
+| Recursion missing base case | Infinite recursion or stack limit reached | Identify progress measure |
+| Treating function calls as always `O(1)` | Underestimates inner loops/I/O | Analyze body and callee costs |
+| Catching all exceptions and returning normal values | Hides data or infrastructure failures | Only handle errors with a clear policy |
+| Function name hides side effects | Callers unaware the function mutates state | Name/document contract and separate layers |
 
-## 17. Bài tập tự luyện có đáp án gợi ý
+## 17. Practice Exercises with Suggested Answers
 
-### Bài 1 — Nhận diện tham số và đối số
+### Exercise 1 — Identifying Parameters and Arguments
 
-Cho:
+Given:
 
 ```python
 def tinh_tich(a, b):
@@ -989,13 +989,13 @@ def tinh_tich(a, b):
 ket_qua = tinh_tich(6, 7)
 ```
 
-Hãy chỉ ra tên hàm, tham số, đối số và giá trị của `ket_qua`.
+Identify the function name, parameters, arguments, and value of `ket_qua`.
 
-**Đáp án:** tên hàm `tinh_tich`; tham số `a` và `b`; đối số `6` và `7`; kết quả trả về `42`, được gán vào `ket_qua`.
+**Answer:** function name `tinh_tich`; parameters `a` and `b`; arguments `6` and `7`; return value `42`, assigned to `ket_qua`.
 
-### Bài 2 — `print` khác `return`
+### Exercise 2 — `print` vs. `return`
 
-Hai hàm:
+Two functions:
 
 ```python
 def f(x):
@@ -1006,25 +1006,25 @@ def g(x):
     return x + 1
 ```
 
-Điều gì xảy ra khi chạy `a=f(4)` và `b=g(4)`?
+What happens when running `a=f(4)` and `b=g(4)`?
 
-**Đáp án:** `f(4)` in `5` nhưng trả `None`, nên `a is None`. `g(4)` không tự in, nhưng `b=5`.
+**Answer:** `f(4)` prints `5` but returns `None`, so `a is None`. `g(4)` prints nothing itself, and `b=5`.
 
-### Bài 3 — Đối số vị trí và theo tên
+### Exercise 3 — Positional and Keyword Arguments
 
-Với `def hieu(a, b): return a-b`, hãy cho biết kết quả của `hieu(10,3)` và `hieu(b=3,a=10)`. Trường hợp `hieu(10,a=4,b=2)` có hợp lệ không?
+For `def hieu(a, b): return a-b`, find the results of `hieu(10,3)` and `hieu(b=3,a=10)`. Is `hieu(10,a=4,b=2)` valid?
 
-**Đáp án:** hai lời gọi đầu cùng trả `7`. Lời gọi cuối không hợp lệ do tham số `a` nhận hai đối số.
+**Answer:** the first two calls both return `7`. The last call is invalid because parameter `a` receives two arguments.
 
-### Bài 4 — Giá trị mặc định mutable
+### Exercise 4 — Mutable Default Values
 
-Giải thích vì sao hai lời gọi `them_sai("A")` và `them_sai("B")` của hàm phần 5 có thể trả các list không độc lập. Hãy viết lại bằng `None`.
+Explain why two calls `them_sai("A")` and `them_sai("B")` from Section 5 can return non-independent lists. Rewrite using `None`.
 
-**Gợi ý:** list mặc định được tạo khi định nghĩa hàm, rồi được dùng lại. Phiên bản đúng tạo list mới bên trong hàm khi `items is None`.
+**Hint:** the default list is created when the function is defined and then reused. The correct version creates a new list inside the function when `items is None`.
 
-### Bài 5 — Gán lại hay mutation?
+### Exercise 5 — Rebinding or Mutation?
 
-Dự đoán kết quả:
+Predict the output:
 
 ```python
 def a(ds):
@@ -1041,60 +1041,60 @@ b(x)
 print(x)
 ```
 
-**Đáp án:** `[1,2,4]`. Hàm `a` sửa list chung; hàm `b` chỉ gán lại tên tham số cục bộ.
+**Answer:** `[1,2,4]`. Function `a` mutates the shared list; function `b` only rebinds its local parameter name.
 
-### Bài 6 — Phạm vi và closure
+### Exercise 6 — Scope and Closures
 
-Với `kiem_tra_60 = tao_bo_kiem_tra(60)` ở phần 7, hãy tính `kiem_tra_60(60)` và `kiem_tra_60(59)`. Vì sao giá trị ngưỡng vẫn được dùng sau khi `tao_bo_kiem_tra` kết thúc?
+With `kiem_tra_60 = tao_bo_kiem_tra(60)` from Section 7, compute `kiem_tra_60(60)` and `kiem_tra_60(59)`. Why is the threshold value still usable after `tao_bo_kiem_tra` finishes?
 
-**Đáp án:** kết quả lần lượt `True` và `False`. Hàm được trả về giữ liên kết cần thiết với phạm vi bao ngoài thông qua **closure**.
+**Answer:** results are `True` and `False`, respectively. The returned function retains the required binding from the enclosing scope via a **closure**.
 
-### Bài 7 — Thiết kế hợp đồng cho tỷ lệ
+### Exercise 7 — Designing a Ratio Contract
 
-Một hàm nhận số bài đã hoàn thành và tổng bài học. Hãy nêu tiền điều kiện, hậu điều kiện, xử lý khi tổng bằng 0, và ví dụ phản hồi khi `da_xong > tong_bai`.
+A function takes completed lesson count and total lesson count. State the preconditions, postconditions, handling when total is 0, and an example response when `da_xong > tong_bai`.
 
-**Gợi ý:** đặt `0 ≤ da_xong ≤ tong_bai`; nếu `tong_bai>0` trả `da_xong/tong_bai` trong `[0,1]`. Với tổng 0 phải chọn quy tắc nghiệp vụ rõ; bản trong bài trả 0.0. Khi hoàn thành vượt tổng, báo `ValueError`.
+**Hint:** require `0 ≤ da_xong ≤ tong_bai`; if `tong_bai>0` return `da_xong/tong_bai` in `[0,1]`. For total 0, choose an explicit business rule; the version in the lesson returns 0.0. When completed exceeds total, raise `ValueError`.
 
-### Bài 8 — Hàm nhận hàm
+### Exercise 8 — Functions Taking Functions
 
-Viết lời gọi `sorted` để sắp xếp các số nguyên theo **giá trị tuyệt đối tăng dần**, dùng `abs` làm đối số `key`. Ví dụ dữ liệu `[-7, 2, -1]` cho kết quả nào?
+Write a `sorted` call to sort integers by **ascending absolute value**, using `abs` as the `key` argument. What does `[-7, 2, -1]` produce?
 
-**Đáp án:**
+**Answer:**
 
 ```python
 print(sorted([-7, 2, -1], key=abs))  # [-1, 2, -7]
 ```
 
-`abs` là đối tượng hàm được truyền vào, không phải lời gọi `abs()` không có đối số.
+`abs` is the function object passed in, not a call `abs()` with no arguments.
 
-### Bài 9 — Đệ quy và kết thúc
+### Exercise 9 — Recursion and Termination
 
-Hãy lần vết `giai_thua(3)` và chỉ ra đại lượng bảo đảm đệ quy kết thúc. Điều gì xảy ra nếu bỏ trường hợp `n==0`?
+Trace `giai_thua(3)` and identify the quantity ensuring recursion terminates. What happens if the `n==0` case is removed?
 
-**Đáp án:** `giai_thua(3)` gọi các giá trị 2, 1, 0 rồi trả ngược `1,1,2,6`. Với `n≥0`, tham số giảm 1 và cuối cùng đạt 0. Nếu không có cơ sở, các lời gọi có thể tiếp tục không dừng theo công thức, tới khi chạm giới hạn đệ quy hoặc lỗi khác.
+**Answer:** `giai_thua(3)` calls 2, 1, 0 and returns upward `1,1,2,6`. With `n≥0`, the parameter decreases by 1 and eventually hits 0. Without a base case, calls continue indefinitely per the formula until hitting the recursion limit or another error.
 
-### Bài 10 — Chi phí các lần gọi hàm lồng
+### Exercise 10 — Cost of Nested Function Calls
 
-Hàm `tong_tat_ca_tien_to` ở phần 14 gọi `sum(a[:end])` với `end` tăng từ 1 đến `n`. Hãy tính tổng số phần tử được cộng trong mô hình đơn giản và so với bản tích lũy.
+`tong_tat_ca_tien_to` in Section 14 calls `sum(a[:end])` as `end` goes from 1 to `n`. Compute the total number of elements summed in the simple model and compare with the running-sum version.
 
-**Đáp án:** bản đầu cộng tổng cộng `n(n+1)/2=\Theta(n^2)` phần tử qua các lần gọi; bản tích lũy xét mỗi phần tử một lần nên `\Theta(n)` thời gian trong mô hình cơ bản.
+**Answer:** the first version sums a total of `n(n+1)/2=\Theta(n^2)` elements across calls; the running-sum version inspects each element once, taking `\Theta(n)` time in the basic model.
 
-### Bài 11 — Tách logic khỏi cơ sở dữ liệu
+### Exercise 11 — Separating Logic from the Database
 
-Một endpoint vừa đọc học viên từ CSDL, tính tiến độ, in log và trả JSON. Hãy đề xuất hai hoặc ba hàm có trách nhiệm tách biệt để kiểm thử phần tính mà không cần CSDL thật.
+An endpoint reads a learner from the DB, computes progress, logs, and returns JSON. Propose two or three functions with separated responsibilities so the computation can be tested without a real DB.
 
-**Gợi ý:** hàm `lay_du_lieu_tien_do(hoc_vien_id)` thực hiện I/O; hàm `tinh_tien_do_tu_tap(required, completed)` tính thuần và trả dict; tầng endpoint xác thực, phối hợp I/O và serialize phản hồi. Các lỗi truy vấn và quyền truy cập phải được xử lý ở ranh giới phù hợp.
+**Hint:** `lay_du_lieu_tien_do(hoc_vien_id)` performs I/O; `tinh_tien_do_tu_tap(required, completed)` computes purely and returns a dict; the endpoint layer validates, coordinates I/O, and serializes the response. Query errors and access permissions must be handled at appropriate boundaries.
 
-### Bài 12 — Thiết kế tham số keyword-only
+### Exercise 12 — Keyword-Only Parameter Design
 
-Định nghĩa hàm nhận `price` và ngưỡng giảm `discount_percent` sao cho phần trăm giảm **bắt buộc truyền theo tên**. Viết một lời gọi hợp lệ và một lời gọi không hợp lệ.
+Define a function taking `price` and discount percentage `discount_percent` such that the discount percentage **must be passed by keyword**. Write one valid call and one invalid call.
 
-**Gợi ý:**
+**Hint:**
 
 ```python
 def tinh_gia_sau_giam(price: float, *, discount_percent: float) -> float:
     if price < 0 or not 0 <= discount_percent <= 100:
-        raise ValueError("Giá hoặc phần trăm giảm không hợp lệ")
+        raise ValueError("Invalid price or discount percentage")
     return price * (1 - discount_percent / 100)
 
 
@@ -1102,20 +1102,20 @@ print(tinh_gia_sau_giam(100, discount_percent=20))  # 80.0
 # tinh_gia_sau_giam(100, 20)  # TypeError
 ```
 
-## 18. Bảng kiểm trước khi đưa hàm vào chương trình thật
+## 18. Checklist Before Shipping a Function to Production
 
-1. **Nhiệm vụ:** tên hàm có phản ánh đúng công việc và giới hạn trách nhiệm không?
-2. **Tham số:** mỗi tham số mang ý nghĩa gì, kiểu nào, có bắt buộc không, có mặc định không?
-3. **Đối số:** thứ tự truyền và tên keyword có rõ, tránh trùng/thiếu đối số không?
-4. **Đầu ra:** hàm **trả giá trị** hay chỉ tạo tác động phụ? Có phân biệt `None` với 0/rỗng/không tồn tại không?
-5. **Nhánh điều khiển:** mọi đường thực hiện bình thường có trả đúng hậu điều kiện không?
-6. **Dữ liệu mutable:** hàm có được phép sửa list/dict/đối tượng đầu vào không; nơi gọi có hiểu điều đó không?
-7. **Mặc định:** có tránh dùng đối tượng mutable làm giá trị mặc định khi không muốn dùng chung không?
-8. **Phạm vi:** có phụ thuộc toàn cục, closure hoặc trạng thái ẩn cần được công bố không?
-9. **Hợp đồng:** tiền điều kiện, hậu điều kiện, ngoại lệ và trường hợp biên đã được định nghĩa chưa?
-10. **I/O:** phần tính toán có tách khỏi truy vấn, mạng, tệp và log khi cần kiểm thử độc lập không?
-11. **Chi phí:** đã tính công việc bên trong các hàm con và số lần gọi, không chỉ đếm dòng mã chưa?
-12. **Kiểm thử:** đã thử rỗng, một phần tử, đúng ngưỡng, sai kiểu, lỗi và nhiều lần gọi liên tiếp chưa?
-13. **Tương thích:** nếu đổi tên tham số, mặc định hoặc kiểu trả về, các nơi đang gọi có bị ảnh hưởng không?
+1. **Purpose:** does the function name reflect the exact task and boundary of responsibility?
+2. **Parameters:** what is each parameter's meaning, type, whether required, and default?
+3. **Arguments:** are passing order and keyword names clear, avoiding duplicate/missing arguments?
+4. **Output:** does the function **return a value** or only produce side effects? Does it distinguish `None` from 0/empty/not found?
+5. **Control paths:** does every normal execution path satisfy the postcondition?
+6. **Mutable data:** is the function allowed to mutate input lists/dicts/objects; do callers understand that?
+7. **Defaults:** are mutable objects avoided as default values when sharing is unintended?
+8. **Scope:** are there global dependencies, closures, or hidden state that need to be documented?
+9. **Contract:** are preconditions, postconditions, exceptions, and boundary cases defined?
+10. **I/O:** is computation separated from queries, network, files, and logging when independent testing is needed?
+11. **Cost:** have you accounted for work inside callees and call counts, rather than just counting lines?
+12. **Testing:** have you tested empty, single-element, exact-threshold, wrong-type, error, and repeated consecutive calls?
+13. **Compatibility:** if renaming parameters, changing defaults, or changing return type, are existing callers affected?
 
-**Ghi nhớ:** **tham số** là tên đầu vào trong định nghĩa hàm; **đối số** là dữ liệu được cung cấp lúc gọi; **`return`** đưa kết quả về nơi gọi, khác với `print` và khác với tác động phụ. Một hàm hữu ích không chỉ «chạy được», mà còn có **hợp đồng rõ**, xử lý đúng các ranh giới, minh bạch về mutation và I/O, có thể tái sử dụng và kiểm thử. Tách các quy tắc xử lý thành hàm là nền tảng để xây dựng thuật toán, cấu trúc dữ liệu và chương trình hoạt động đáng tin cậy trên hệ điều hành, mạng và cơ sở dữ liệu.
+**Key takeaway:** a **parameter** is an input name in a function definition; an **argument** is the data supplied at call time; **`return`** passes a result back to the caller, distinct from `print` and distinct from side effects. A useful function does more than "just run"—it has a **clear contract**, handles boundaries properly, is transparent about mutation and I/O, and is reusable and testable. Decomposing processing rules into functions is the foundation for building algorithms, data structures, and programs that operate reliably across operating systems, networks, and databases.

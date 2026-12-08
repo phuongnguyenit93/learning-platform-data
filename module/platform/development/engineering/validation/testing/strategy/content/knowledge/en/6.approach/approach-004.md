@@ -1,78 +1,78 @@
-# Kiểm thử dựa trên mô hình trạng thái, quy tắc hoặc luồng nghiệp vụ
+# Testing Based on State, Rule, or Business Flow Models
 
-Khi phần mềm có nhiều trạng thái, điều kiện rẽ nhánh và bước phối hợp giữa các thành phần, một danh sách test case viết riêng lẻ rất dễ bỏ sót hành vi quan trọng. Nhóm có thể kiểm tra từng màn hình hoặc API nhưng không nhận ra một chuyển trạng thái sai, một tổ hợp điều kiện chưa được xét hoặc một nhánh lỗi trong quy trình nghiệp vụ.
+When software has many states, branching conditions, and coordination steps across components, a flat list of standalone test cases easily misses critical behaviors. A team might test individual screens or APIs yet overlook an invalid state transition, an unexamined condition combination, or a faulty branch in a business workflow.
 
-Kiểm thử dựa trên mô hình giúp biểu diễn hành vi cần xác minh bằng một cấu trúc có thể phân tích. Mô hình có thể mô tả trạng thái và sự kiện, quy tắc quyết định, hoặc trình tự hoạt động của một quy trình. Từ mô hình, nhóm suy ra tình huống kiểm thử, dữ liệu, kết quả mong đợi và tiêu chí bao phủ. Cách tiếp cận này đặc biệt hữu ích với luồng có nhiều nhánh, nghiệp vụ có điều kiện phức tạp, hệ thống bất đồng bộ và chức năng phải tuân thủ những quy tắc nhất quán.
+Model-based testing represents the behavior to verify using an analyzable structure. A model can describe states and events, decision rules, or the sequence of activities in a workflow. From the model, the team derives test scenarios, data, expected results, and coverage criteria. This approach is especially useful for flows with extensive branching, complex conditional logic, asynchronous systems, and features requiring consistent rule adherence.
 
-## 1. Kiểm thử dựa trên mô hình là gì?
+## 1. What Is Model-Based Testing?
 
-**Kiểm thử dựa trên mô hình (model-based testing)** là cách thiết kế và thực hiện kiểm thử dựa trên một biểu diễn trừu tượng của hành vi, quy tắc hoặc luồng mà hệ thống cần tuân theo. Mô hình giữ lại những đặc điểm quan trọng đối với mục tiêu kiểm thử và lược bỏ chi tiết không cần thiết.
+**Model-based testing** is a way of designing and executing tests based on an abstract representation of the behavior, rules, or flows a system must follow. The model retains characteristics relevant to testing objectives while omitting unnecessary details.
 
-Một mô hình kiểm thử có thể mô tả:
+A test model can describe:
 
-- Các trạng thái mà đối tượng hoặc quy trình có thể đi qua.
-- Sự kiện hoặc hành động làm thay đổi trạng thái.
-- Điều kiện để một hành động được phép thực hiện.
-- Quy tắc quyết định kết quả từ một tập điều kiện đầu vào.
-- Trình tự công việc, nhánh rẽ, vòng lặp và bước xử lý ngoại lệ.
-- Bất biến hoặc thuộc tính luôn phải đúng trong suốt quá trình.
+- States an object or workflow can pass through.
+- Events or actions that cause state changes.
+- Conditions required for an action to be permitted.
+- Rules determining outcomes from a set of input conditions.
+- Task sequences, branches, loops, and exception-handling steps.
+- Invariants or properties that must always hold true throughout the process.
 
-Mô hình không nhất thiết phải là sơ đồ phức tạp hoặc được sinh tự động. Nó có thể là bảng chuyển trạng thái, bảng quyết định, sơ đồ luồng, statechart, biểu đồ tuần tự, mô hình dữ liệu hoặc một tập quy tắc có cấu trúc.
+A model does not have to be a complex diagram or auto-generated. It can be a state transition table, decision table, flowchart, statechart, sequence diagram, data model, or a structured rule set.
 
-Điểm quan trọng là mô hình phải đủ rõ để nhóm có thể xác định **đầu vào, hành vi được phép, kết quả mong đợi và cách đánh giá mức bao phủ**. Mô hình cần được kiểm tra với người hiểu nghiệp vụ và người chịu trách nhiệm kỹ thuật trước khi dùng làm căn cứ kiểm thử.
+What matters is that the model is clear enough for the team to determine **inputs, permitted behaviors, expected outcomes, and how to evaluate coverage**. Models must be verified with domain experts and technical owners before serving as a basis for testing.
 
-### 1.1. Mô hình và kiểm thử dựa trên mô hình
+### 1.1. Models and Model-Based Testing
 
-Mô hình là mô tả hành vi mong đợi hoặc những thuộc tính cần giữ. Kiểm thử dựa trên mô hình sử dụng mô tả đó để:
+A model describes expected behavior or properties to preserve. Model-based testing uses that description to:
 
-1. Xác định các tình huống cần kiểm tra.
-2. Sinh hoặc thiết kế chuỗi sự kiện, dữ liệu và điều kiện.
-3. Xác định kết quả mong đợi ở từng bước.
-4. Đo mức bao phủ mô hình.
-5. So sánh hành vi thực tế của hệ thống với mô hình.
+1. Identify scenarios to verify.
+2. Generate or design sequences of events, data, and conditions.
+3. Determine expected results at each step.
+4. Measure model coverage.
+5. Compare actual system behavior against the model.
 
-Mô hình có thể được dùng thủ công để thiết kế test case, hoặc được công cụ dùng để sinh chuỗi kiểm thử và kiểm tra kết quả. Tự động hóa không phải điều kiện bắt buộc để áp dụng cách tiếp cận này.
+Models can be used manually to design test cases, or consumed by tools to generate test sequences and check outcomes. Automation is not a prerequisite for applying this approach.
 
-Một lưu ý quan trọng: mô hình cũng có thể sai hoặc thiếu. Nếu mô hình được xây dựng từ chính hành vi sai của phần mềm rồi dùng lại làm chuẩn, kiểm thử có thể xác nhận một lỗi đang tồn tại. Vì vậy, cần có nguồn yêu cầu, quy tắc nghiệp vụ, hợp đồng hoặc người có thẩm quyền xác nhận mô hình.
+An important caveat: a model itself can be wrong or incomplete. If a model is constructed from the software's own buggy behavior and then reused as the oracle, testing may validate an existing defect. Therefore, authoritative requirement sources, business rules, contracts, or authorized owners must confirm the model.
 
-## 2. Ba cách biểu diễn thường dùng
+## 2. Three Commonly Used Representations
 
-| Cách tiếp cận | Tập trung vào | Câu hỏi chính | Ví dụ phù hợp |
+| Approach | Focuses On | Primary Question | Suitable Examples |
 |---|---|---|---|
-| Dựa trên mô hình trạng thái | Trạng thái, sự kiện và chuyển trạng thái | Đối tượng đang ở trạng thái nào, sự kiện nào được phép tiếp theo? | Đơn hàng, thanh toán, tài khoản, phiên đăng nhập |
-| Dựa trên mô hình quy tắc | Điều kiện, tổ hợp điều kiện và hành động/kết quả | Với các điều kiện này, hệ thống phải quyết định điều gì? | Định giá, giảm giá, phân quyền, tính phí |
-| Dựa trên mô hình luồng nghiệp vụ | Trình tự hoạt động, nhánh, vòng lặp và bàn giao | Quy trình đi qua những bước nào và xử lý ngoại lệ ra sao? | Đặt hàng, hoàn tiền, phê duyệt, đăng ký dịch vụ |
+| State-model-based | States, events, and state transitions | What state is the object in, and which events are allowed next? | Orders, payments, accounts, login sessions |
+| Rule-model-based | Conditions, condition combinations, and actions/outcomes | Given these conditions, what must the system decide? | Pricing, discounts, authorization, fee calculation |
+| Business-flow-model-based | Activity sequence, branches, loops, and handoffs | What steps does the process traverse and how are exceptions handled? | Checkout, refunds, approvals, service registration |
 
-Ba cách biểu diễn có thể kết hợp trong một bài toán. Một quy trình đặt hàng có thể được mô hình hóa thành luồng nghiệp vụ; từng đơn hàng có state machine riêng; quy tắc xác định phí vận chuyển hoặc điều kiện hoàn tiền được biểu diễn bằng bảng quyết định.
+The three representations can be combined in one problem. An ordering process can be modeled as a business flow; each order has its own state machine; rules determining shipping fees or refund eligibility are represented via decision tables.
 
-## 3. Kiểm thử dựa trên mô hình trạng thái
+## 3. State-Model-Based Testing
 
-### 3.1. Thành phần của mô hình trạng thái
+### 3.1. Components of a State Model
 
-Mô hình trạng thái mô tả cách một đối tượng thay đổi theo thời gian khi nhận sự kiện hoặc hành động. Các thành phần thường gồm:
+A state model describes how an object changes over time when receiving events or actions. Common elements include:
 
-- **Trạng thái (state):** tình trạng hiện tại của đối tượng, ví dụ PENDING_PAYMENT hoặc SHIPPED.
-- **Sự kiện (event):** điều xảy ra và có thể kích hoạt thay đổi, ví dụ PaymentSucceeded hoặc CancelRequested.
-- **Chuyển trạng thái (transition):** sự thay đổi từ trạng thái này sang trạng thái khác khi sự kiện và điều kiện phù hợp.
-- **Điều kiện bảo vệ (guard):** điều kiện phải đúng để chuyển trạng thái được thực hiện.
-- **Hành động (action):** tác động phát sinh khi chuyển trạng thái, ví dụ ghi nhận thời điểm thanh toán hoặc phát sự kiện.
-- **Trạng thái đầu và trạng thái kết thúc:** điểm bắt đầu và những trạng thái hoàn tất của vòng đời đang mô hình hóa.
-- **Bất biến (invariant):** thuộc tính phải luôn đúng, bất kể đối tượng đang ở trạng thái nào.
+- **State:** the object's current condition, e.g., PENDING_PAYMENT or SHIPPED.
+- **Event:** an occurrence that can trigger a change, e.g., PaymentSucceeded or CancelRequested.
+- **Transition:** change from one state to another when event and conditions align.
+- **Guard condition:** a condition that must be true for a transition to occur.
+- **Action:** side effects triggered during transition, e.g., recording payment timestamp or emitting an event.
+- **Initial and terminal states:** starting point and completion states of the modeled lifecycle.
+- **Invariant:** a property that must always hold, regardless of the object's current state.
 
-Ví dụ, đơn hàng ở trạng thái PENDING_PAYMENT chỉ được chuyển sang CONFIRMED khi nhận được kết quả thanh toán hợp lệ. Nếu thanh toán thất bại, đơn hàng có thể chuyển sang PAYMENT_FAILED; nếu hết hạn, quy trình có thể hủy đơn theo chính sách.
+For example, an order in PENDING_PAYMENT may transition to CONFIRMED only upon receiving a valid payment outcome. If payment fails, the order may transition to PAYMENT_FAILED; if it expires, the workflow may cancel the order per policy.
 
-### 3.2. Ví dụ mô hình vòng đời đơn hàng
+### 3.2. Order Lifecycle Model Example
 
-Giả sử một hệ thống thương mại điện tử có vòng đời đơn hàng đơn giản:
+Suppose an e-commerce system has a simplified order lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_PAYMENT: Submit / đơn hợp lệ
-    DRAFT --> REJECTED: Submit / dữ liệu không hợp lệ
+    DRAFT --> PENDING_PAYMENT: Submit / valid order
+    DRAFT --> REJECTED: Submit / invalid data
     PENDING_PAYMENT --> CONFIRMED: PaymentSucceeded
     PENDING_PAYMENT --> PAYMENT_FAILED: PaymentFailed
-    PENDING_PAYMENT --> CANCELLED: Timeout hoặc CancelAccepted
+    PENDING_PAYMENT --> CANCELLED: Timeout or CancelAccepted
     PAYMENT_FAILED --> PENDING_PAYMENT: RetryAllowed
     PAYMENT_FAILED --> CANCELLED: RetryExpired
     CONFIRMED --> FULFILLING: StartFulfillment
@@ -84,305 +84,305 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-Sơ đồ chỉ là mô hình minh họa. Một sản phẩm thực tế cần xác định rõ điều kiện, thời hạn, quyền và chính sách cho từng chuyển trạng thái. Ví dụ, hủy đơn sau khi đã xác nhận thanh toán có thể cần quy trình hoàn tiền riêng.
+The diagram is an illustrative model. A real product needs to specify exact conditions, deadlines, permissions, and policies for each transition. For instance, cancelling an order after payment confirmation may require a separate refund workflow.
 
-Không nên gộp mọi trạng thái của đơn hàng và thanh toán vào một biến trạng thái duy nhất nếu hai đối tượng có vòng đời độc lập. Có thể mô hình hóa Order và Payment thành hai state machine liên quan với nhau qua sự kiện. Điều này giúp phát hiện các tình huống như đơn hàng đã xác nhận nhưng giao dịch vẫn chưa được đối soát.
+Do not merge all states of an order and payment into a single state variable if the two entities have independent lifecycles. Order and Payment can be modeled as two state machines linked through events. This helps uncover situations such as a confirmed order whose transaction has not been reconciled.
 
-### 3.3. Bảng chuyển trạng thái
+### 3.3. State Transition Table
 
-Bảng chuyển trạng thái giúp kiểm tra mô hình chi tiết hơn sơ đồ:
+A state transition table helps verify a model in greater detail than a diagram:
 
-| Trạng thái hiện tại | Sự kiện | Điều kiện | Trạng thái tiếp theo | Hành động hoặc kết quả |
+| Current State | Event | Condition | Next State | Action or Outcome |
 |---|---|---|---|---|
-| DRAFT | Submit | Dữ liệu hợp lệ, tồn kho được giữ | PENDING_PAYMENT | Tạo yêu cầu thanh toán |
-| DRAFT | Submit | Thiếu dữ liệu bắt buộc | REJECTED | Trả lỗi xác thực |
-| PENDING_PAYMENT | PaymentSucceeded | Chữ ký và mã giao dịch hợp lệ | CONFIRMED | Ghi nhận giao dịch và xác nhận đơn |
-| PENDING_PAYMENT | PaymentFailed | Phản hồi thất bại hợp lệ | PAYMENT_FAILED | Lưu lý do thất bại |
-| PENDING_PAYMENT | Timeout | Đã quá thời hạn chờ | CANCELLED | Giải phóng giữ chỗ theo chính sách |
-| PAYMENT_FAILED | Retry | Còn trong thời hạn và được phép thử lại | PENDING_PAYMENT | Tạo lần thử mới có liên kết |
-| CONFIRMED | StartFulfillment | Đơn đủ điều kiện xử lý | FULFILLING | Gửi yêu cầu chuẩn bị hàng |
-| FULFILLING | ShipmentCreated | Có mã vận đơn hợp lệ | SHIPPED | Lưu thông tin giao hàng |
-| SHIPPED | DeliveryConfirmed | Có xác nhận giao hàng | COMPLETED | Đóng vòng đời đơn |
+| DRAFT | Submit | Valid data, inventory reserved | PENDING_PAYMENT | Create payment request |
+| DRAFT | Submit | Missing required data | REJECTED | Return validation error |
+| PENDING_PAYMENT | PaymentSucceeded | Valid signature and transaction ID | CONFIRMED | Record transaction and confirm order |
+| PENDING_PAYMENT | PaymentFailed | Valid failure response | PAYMENT_FAILED | Store failure reason |
+| PENDING_PAYMENT | Timeout | Waiting period exceeded | CANCELLED | Release reservation per policy |
+| PAYMENT_FAILED | Retry | Within deadline and retries allowed | PENDING_PAYMENT | Create linked new attempt |
+| CONFIRMED | StartFulfillment | Order eligible for processing | FULFILLING | Send fulfillment preparation request |
+| FULFILLING | ShipmentCreated | Valid tracking number exists | SHIPPED | Store shipping details |
+| SHIPPED | DeliveryConfirmed | Delivery confirmation present | COMPLETED | Close order lifecycle |
 
-Bảng này là một nguồn để thiết kế test case. Mỗi dòng có thể trở thành một hoặc nhiều tình huống tùy theo dữ liệu, quyền, điều kiện biên và lỗi có thể xảy ra.
+This table is a source for designing test cases. Each row can become one or more scenarios depending on data, permissions, boundary conditions, and possible errors.
 
-### 3.4. Những gì cần kiểm tra
+### 3.4. What to Verify
 
-**Bao phủ trạng thái (state coverage):** mọi trạng thái quan trọng đều được đi tới ít nhất một lần. Điều này giúp phát hiện trạng thái không thể đạt đến hoặc chưa có kiểm thử.
+**State coverage:** every important state is reached at least once. This helps spot unreachable or untested states.
 
-**Bao phủ chuyển trạng thái (transition coverage):** mọi chuyển trạng thái hợp lệ trong mô hình đều được thực hiện ít nhất một lần. Đây thường là mục tiêu hữu ích hơn chỉ bao phủ trạng thái vì lỗi có thể nằm trong hành động hoặc điều kiện chuyển.
+**Transition coverage:** every valid transition in the model is executed at least once. This is usually a more useful target than state coverage alone because faults may reside in transition actions or conditions.
 
-**Bao phủ cặp chuyển trạng thái (transition-pair coverage):** kiểm tra các cặp chuyển tiếp liên tiếp hợp lệ. Ví dụ, PENDING_PAYMENT → PAYMENT_FAILED → PENDING_PAYMENT để xác minh thử lại sau thất bại.
+**Transition-pair coverage:** verify consecutive valid transition pairs. For example, PENDING_PAYMENT → PAYMENT_FAILED → PENDING_PAYMENT to verify retrying after failure.
 
-**Bao phủ đường đi (path coverage):** kiểm tra chuỗi chuyển trạng thái dài hơn. Số đường đi có thể tăng rất nhanh khi mô hình có vòng lặp, vì vậy thường chọn đường đi theo rủi ro hoặc giới hạn độ dài.
+**Path coverage:** verify longer transition sequences. Path counts can grow rapidly when models contain loops, so paths are usually chosen by risk or bounded length.
 
-**Chuyển trạng thái không hợp lệ:** thử gửi sự kiện không được phép ở trạng thái hiện tại, ví dụ yêu cầu giao hàng khi đơn chưa được xác nhận. Hệ thống phải từ chối hoặc xử lý theo chính sách mà không làm hỏng trạng thái.
+**Invalid transitions:** try sending an event disallowed in the current state, such as requesting shipment when the order is not yet confirmed. The system must reject or handle per policy without corrupting state.
 
-**Điều kiện bảo vệ:** kiểm tra cả khi guard đúng và sai, đặc biệt ở ranh giới thời gian, quyền, số lượng và số tiền.
+**Guard conditions:** test both true and false guards, especially around time, permission, quantity, and monetary boundaries.
 
-**Bất biến:** xác minh thuộc tính phải đúng ở mọi trạng thái, ví dụ đơn không được vừa CANCELLED vừa COMPLETED; một giao dịch không được ghi nhận thành công hai lần.
+**Invariants:** verify properties that must hold in all states, e.g., an order cannot be both CANCELLED and COMPLETED; a transaction cannot be recorded as successful twice.
 
-Không phải mọi hệ thống đều cần bao phủ mọi đường đi. Hãy chọn tiêu chí dựa trên mức rủi ro, số lượng trạng thái, độ phức tạp và chi phí thực thi.
+Not every system needs full path coverage. Choose criteria based on risk level, number of states, complexity, and execution cost.
 
-### 3.5. Thiết kế chuỗi kiểm thử
+### 3.5. Designing Test Sequences
 
-Một test case trạng thái thường cần:
+A state-based test case typically needs to:
 
-1. Khởi tạo đối tượng ở trạng thái ban đầu đã biết.
-2. Gửi một hoặc nhiều sự kiện theo thứ tự xác định.
-3. Thiết lập điều kiện guard và dữ liệu liên quan.
-4. Quan sát trạng thái mới sau mỗi sự kiện.
-5. Kiểm tra hành động phụ, dữ liệu lưu trữ và sự kiện phát ra.
-6. Kiểm tra rằng các chuyển trạng thái không hợp lệ không làm thay đổi dữ liệu ngoài ý muốn.
+1. Initialize the object in a known starting state.
+2. Send one or more events in a defined sequence.
+3. Configure guard conditions and related data.
+4. Observe the new state after each event.
+5. Check side actions, persisted data, and emitted events.
+6. Verify that invalid transitions do not cause unintended data modifications.
 
-Ví dụ:
+Example:
 
-| Bước | Hành động | Kết quả mong đợi |
+| Step | Action | Expected Result |
 |---|---|---|
-| 1 | Tạo đơn có dữ liệu hợp lệ | Đơn ở DRAFT |
-| 2 | Gửi yêu cầu thanh toán | Đơn chuyển PENDING_PAYMENT |
-| 3 | Nhận callback thanh toán thất bại | Đơn chuyển PAYMENT_FAILED |
-| 4 | Thử lại trong thời hạn cho phép | Đơn chuyển về PENDING_PAYMENT, lần thử mới được liên kết |
-| 5 | Nhận callback thành công hợp lệ | Đơn chuyển CONFIRMED, giao dịch chỉ được ghi nhận một lần |
-| 6 | Gửi lại cùng callback thành công | Không tạo giao dịch hoặc thông báo trùng |
+| 1 | Create order with valid data | Order is in DRAFT |
+| 2 | Submit payment request | Order transitions to PENDING_PAYMENT |
+| 3 | Receive payment failed callback | Order transitions to PAYMENT_FAILED |
+| 4 | Retry within allowed window | Order returns to PENDING_PAYMENT, new attempt is linked |
+| 5 | Receive valid success callback | Order transitions to CONFIRMED, transaction recorded only once |
+| 6 | Resend the same success callback | No duplicate transaction or notification created |
 
-## 4. Kiểm thử dựa trên mô hình quy tắc
+## 4. Rule-Model-Based Testing
 
-### 4.1. Khi nào nên dùng?
+### 4.1. When to Use It?
 
-Mô hình quy tắc phù hợp khi kết quả phụ thuộc vào nhiều điều kiện kết hợp. Nếu viết từng test case bằng văn bản, nhóm dễ bỏ sót tổ hợp hoặc lặp lại những trường hợp giống nhau.
+Rule models fit when outcomes depend on multiple interacting conditions. If written as prose test cases individually, teams easily miss combinations or duplicate similar cases.
 
-Ví dụ quy tắc có thể phụ thuộc vào:
+For example, rules may depend on:
 
-- Loại khách hàng và trạng thái tài khoản.
-- Giá trị đơn hàng và loại sản phẩm.
-- Khu vực giao hàng và phương thức vận chuyển.
-- Thời gian, hạn mức và trạng thái chương trình.
-- Vai trò người dùng và quyền thao tác.
+- Customer type and account status.
+- Order value and product category.
+- Delivery region and shipping method.
+- Timing, limits, and campaign status.
+- User role and operation permissions.
 
-### 4.2. Bảng quyết định
+### 4.2. Decision Tables
 
-Bảng quyết định (decision table) liệt kê điều kiện và hành động tương ứng với các tổ hợp. Mỗi cột quy tắc đại diện cho một tổ hợp điều kiện có ý nghĩa.
+A decision table lists conditions and corresponding actions for combinations. Each rule column represents a meaningful condition combination.
 
-Ví dụ, một mã giảm giá chỉ được áp dụng khi mã còn hiệu lực, đơn đạt mức tối thiểu và khách hàng thuộc nhóm được phép:
+For example, a discount code applies only when the code is valid, the order meets the minimum amount, and the customer belongs to an eligible group:
 
-| Điều kiện / Quy tắc | R1 | R2 | R3 | R4 |
+| Condition / Rule | R1 | R2 | R3 | R4 |
 |---|---:|---:|---:|---:|
-| Mã còn hiệu lực? | Có | Không | Có | Có |
-| Đơn đạt giá trị tối thiểu? | Có | Có | Không | Có |
-| Khách thuộc nhóm áp dụng? | Có | Có | Có | Không |
-| Áp dụng giảm giá? | Có | Không | Không | Không |
-| Lý do từ chối | — | Hết hạn | Chưa đạt mức tối thiểu | Không đủ điều kiện |
+| Code valid? | Yes | No | Yes | Yes |
+| Order meets minimum value? | Yes | Yes | No | Yes |
+| Customer in eligible group? | Yes | Yes | Yes | No |
+| Apply discount? | Yes | No | No | No |
+| Rejection reason | — | Expired | Below minimum amount | Not eligible |
 
-Từ bảng có thể tạo test case cho từng quy tắc. Nếu có nhiều điều kiện, số tổ hợp có thể tăng theo cấp số nhân. Nhóm nên dùng phân tích rủi ro, phân vùng tương đương, pairwise hoặc kỹ thuật giảm tổ hợp phù hợp, đồng thời giữ lại những tổ hợp bắt buộc theo nghiệp vụ.
+Test cases can be created from the table for each rule. With many conditions, combinations can grow exponentially. Teams should use risk analysis, equivalence partitioning, pairwise, or suitable combinatorial reduction techniques while keeping mandatory business combinations.
 
-### 4.3. Kỹ thuật kiểm thử quy tắc
+### 4.3. Rule Testing Techniques
 
-- **Bao phủ quy tắc (rule coverage):** mỗi cột hoặc nhánh quyết định quan trọng được kiểm tra.
-- **Bao phủ điều kiện (condition coverage):** từng điều kiện được kiểm tra với giá trị đúng và sai.
-- **Bao phủ tổ hợp điều kiện:** kiểm tra những tổ hợp có khả năng làm thay đổi kết quả.
-- **Giá trị biên:** kiểm tra ngay dưới, đúng tại và ngay trên ngưỡng, ví dụ đơn hàng tối thiểu 500.000 đồng.
-- **Phân vùng tương đương:** chọn đại diện cho các nhóm dữ liệu được xử lý giống nhau.
-- **MC/DC:** với logic quan trọng, kiểm tra để chứng minh mỗi điều kiện có thể tác động độc lập đến kết quả quyết định, khi tiêu chuẩn hoặc mức rủi ro yêu cầu.
+- **Rule coverage:** every important rule column or decision branch is verified.
+- **Condition coverage:** each condition is tested with true and false values.
+- **Condition combination coverage:** test combinations capable of changing the outcome.
+- **Boundary values:** test just below, exactly at, and just above thresholds, e.g., minimum order of 500,000 VND.
+- **Equivalence partitioning:** choose representatives for data groups handled identically.
+- **MC/DC:** for critical logic, verify that each condition can independently affect the decision outcome when required by standards or risk level.
 
-Ví dụ nếu ngưỡng tối thiểu là 500.000 đồng, cần xác định chính xác cách xử lý 499.999, 500.000 và 500.001 đồng, cũng như đơn vị tiền tệ và cách làm tròn trước khi so sánh.
+For instance, if the minimum threshold is 500,000 VND, specify exact handling for 499,999, 500,000, and 500,001 VND, as well as currency units and rounding rules prior to comparison.
 
-### 4.4. Quy tắc phải có nguồn xác nhận
+### 4.4. Rules Must Have Authoritative Confirmation
 
-Không nên suy ra quy tắc từ một vài kết quả quan sát được. Cần xác nhận công thức, thứ tự ưu tiên, ngoại lệ và nguồn dữ liệu với chủ sở hữu nghiệp vụ. Ví dụ, khi một đơn hàng có nhiều mã giảm giá, chính sách có thể quy định chỉ áp dụng mã có lợi nhất, mã được chọn trước hoặc không cho kết hợp. Mỗi cách dẫn đến kết quả khác nhau.
+Do not infer rules from a few observed outputs. Confirm formulas, precedence orders, exceptions, and data sources with the business owner. For example, when an order has multiple discount codes, policy may dictate applying only the most beneficial one, the first entered, or disallowing stacking. Each policy yields different outcomes.
 
-Nếu quy tắc thay đổi theo thời gian hoặc phân khúc, mô hình cần ghi rõ phiên bản và thời điểm hiệu lực để test case không dùng nhầm chính sách cũ.
+If rules change over time or by segment, the model must record versions and effective dates so test cases do not mistakenly use outdated policies.
 
-## 5. Kiểm thử dựa trên mô hình luồng nghiệp vụ
+## 5. Business-Flow-Model-Based Testing
 
-### 5.1. Mô hình luồng là gì?
+### 5.1. What Is a Flow Model?
 
-Mô hình luồng nghiệp vụ biểu diễn thứ tự các hoạt động, điểm quyết định, nhánh song song, vòng lặp và đường xử lý ngoại lệ. Nó giúp nhóm nhìn thấy hành trình hoàn chỉnh và các điểm bàn giao giữa người dùng, dịch vụ hoặc bộ phận.
+A business flow model represents the sequence of activities, decision points, parallel branches, loops, and exception-handling paths. It helps the team see the complete journey and handoffs across users, services, or departments.
 
-Một luồng thường có:
+A flow typically contains:
 
-- Điểm bắt đầu và điều kiện khởi tạo.
-- Hoạt động do người dùng hoặc hệ thống thực hiện.
-- Điểm quyết định dựa trên dữ liệu hoặc quy tắc.
-- Nhánh thành công và nhánh thất bại.
-- Vòng lặp, thử lại hoặc chờ phản hồi.
-- Hoạt động song song và điểm đồng bộ.
-- Bước bù trừ, rollback hoặc xử lý thủ công.
-- Điểm kết thúc và kết quả nghiệp vụ.
+- Start point and triggering conditions.
+- Activities performed by users or systems.
+- Decision points based on data or rules.
+- Success and failure branches.
+- Loops, retries, or waiting for responses.
+- Parallel activities and synchronization points.
+- Compensation steps, rollbacks, or manual handling.
+- End points and business outcomes.
 
-### 5.2. Ví dụ luồng đặt hàng
+### 5.2. Ordering Flow Example
 
 ~~~mermaid
 flowchart TD
-    A["Khách xác nhận giỏ hàng"] --> B["Kiểm tra giá và tồn kho"]
-    B --> C{"Đơn hợp lệ?"}
-    C -->|Không| D["Thông báo lỗi và yêu cầu chỉnh sửa"]
+    A["Customer confirms cart"] --> B["Check pricing and inventory"]
+    B --> C{"Order valid?"}
+    C -->|No| D["Show error and prompt edit"]
     D --> A
-    C -->|Có| E["Tạo đơn chờ thanh toán"]
-    E --> F["Gửi yêu cầu thanh toán"]
-    F --> G{"Thanh toán thành công?"}
-    G -->|Có| H["Xác nhận đơn"]
-    G -->|Thất bại| I["Hiển thị lỗi hoặc cho thử lại"]
-    I --> J{"Còn được thử lại?"}
-    J -->|Có| F
-    J -->|Không| K["Hủy đơn và giải phóng giữ chỗ"]
-    H --> L["Chuẩn bị và giao hàng"]
-    L --> M["Xác nhận giao hàng"]
-    M --> N["Hoàn tất"]
+    C -->|Yes| E["Create pending-payment order"]
+    E --> F["Send payment request"]
+    F --> G{"Payment succeeded?"}
+    G -->|Yes| H["Confirm order"]
+    G -->|Failed| I["Display error or allow retry"]
+    I --> J{"Retry still allowed?"}
+    J -->|Yes| F
+    J -->|No| K["Cancel order and release reservation"]
+    H --> L["Prepare and ship order"]
+    L --> M["Confirm delivery"]
+    M --> N["Complete"]
 ~~~
 
-Sơ đồ này cho thấy các nhánh cần kiểm tra: đơn không hợp lệ, thanh toán thất bại, thử lại, hết thời hạn, giải phóng giữ chỗ và giao hàng. Nhóm cũng cần xác định điều gì xảy ra nếu thanh toán thành công nhưng hệ thống không nhận được phản hồi, hoặc đơn đã bị hủy trước khi callback đến.
+This diagram shows the branches to verify: invalid order, payment failure, retries, expiration, releasing reservations, and delivery. The team also needs to determine what happens if payment succeeds yet the system receives no response, or if the order was cancelled before the callback arrives.
 
-### 5.3. Tiêu chí bao phủ luồng
+### 5.3. Flow Coverage Criteria
 
-- **Bao phủ hoạt động:** mỗi hoạt động quan trọng được thực hiện ít nhất một lần.
-- **Bao phủ nhánh:** mỗi nhánh quyết định quan trọng được đi qua.
-- **Bao phủ đường đi:** các chuỗi hoạt động được chọn theo rủi ro và độ dài hợp lý.
-- **Bao phủ ngoại lệ:** luồng timeout, lỗi dịch vụ, từ chối, thử lại và bù trừ được kiểm tra.
-- **Bao phủ bàn giao:** dữ liệu và trạng thái được xác minh ở nơi chuyển giữa các vai trò hoặc dịch vụ.
-- **Bao phủ vòng lặp:** điều kiện thoát, giới hạn số lần lặp và hành vi khi thử lại liên tục được kiểm tra.
+- **Activity coverage:** every key activity is executed at least once.
+- **Branch coverage:** every important decision branch is traversed.
+- **Path coverage:** sequences of activities chosen by risk and reasonable length.
+- **Exception coverage:** timeout, service failure, rejection, retry, and compensation flows are tested.
+- **Handoff coverage:** data and state are verified at transitions between roles or services.
+- **Loop coverage:** exit conditions, iteration limits, and behavior during repeated retries are checked.
 
-Một quy trình có nhiều nhánh và vòng lặp có thể có số đường đi rất lớn. Không cần liệt kê mọi đường đi nếu chi phí không hợp lý. Hãy chọn đường đi quan trọng theo rủi ro, bổ sung các cặp nhánh có tương tác và kiểm tra những tình huống lỗi có hậu quả lớn.
+A workflow with many branches and loops can have an enormous number of paths. There is no need to enumerate every path if cost is unreasonable. Select important paths by risk, add interacting branch pairs, and test high-consequence failure scenarios.
 
-## 6. Kết hợp mô hình trạng thái, quy tắc và luồng
+## 6. Combining State, Rule, and Flow Models
 
-Trong sản phẩm thực tế, ba mô hình bổ sung cho nhau:
+In real products, the three models complement one another:
 
-- Mô hình luồng cho biết người dùng hoặc dịch vụ đi qua các bước nào.
-- Mô hình trạng thái xác định đối tượng có thể ở trạng thái nào và chuyển đổi ra sao.
-- Mô hình quy tắc quyết định nhánh hoặc hành động nào được chọn trong một tình huống.
+- Flow models show which steps users or services pass through.
+- State models define which states an object can occupy and how transitions occur.
+- Rule models determine which branch or action is chosen in a situation.
 
-Ví dụ, luồng đặt hàng gọi quy tắc kiểm tra mã giảm giá; nếu đơn hợp lệ, nó tạo đơn ở trạng thái PENDING_PAYMENT; khi nhận sự kiện thanh toán, state machine chuyển đơn sang CONFIRMED hoặc PAYMENT_FAILED. Một bộ kiểm thử tốt cần xác minh cả quyết định, trạng thái và tác động xuyên suốt quy trình.
+For example, the ordering flow invokes discount validation rules; if valid, it creates an order in PENDING_PAYMENT; upon receiving a payment event, the state machine moves the order to CONFIRMED or PAYMENT_FAILED. A good test suite verifies decisions, states, and cross-workflow side effects alike.
 
 ~~~mermaid
 flowchart LR
-    A["Luồng nghiệp vụ<br/>Các bước và bàn giao"] --> B["Quy tắc quyết định<br/>Điều kiện và hành động"]
-    B --> C["Mô hình trạng thái<br/>Trạng thái và chuyển trạng thái"]
-    C --> D["Test case, dữ liệu và oracle"]
-    D --> E["Kết quả và độ bao phủ"]
+    A["Business flow<br/>Steps and handoffs"] --> B["Decision rules<br/>Conditions and actions"]
+    B --> C["State model<br/>States and transitions"]
+    C --> D["Test cases, data, and oracle"]
+    D --> E["Results and coverage"]
 ~~~
 
-Không nên tạo ba mô hình tách rời rồi để chúng mâu thuẫn. Cần dùng cùng thuật ngữ, định danh, quy tắc và phiên bản. Nếu một quy tắc thay đổi, hãy xác định các chuyển trạng thái và nhánh luồng bị ảnh hưởng.
+Do not create three disconnected models and allow them to contradict each other. Use consistent terminology, identifiers, rules, and versions. When a rule changes, identify affected state transitions and flow branches.
 
-## 7. Quy trình áp dụng kiểm thử dựa trên mô hình
+## 7. Process for Applying Model-Based Testing
 
-### Bước 1: Chọn đối tượng và rủi ro
+### Step 1: Select Target and Risks
 
-Chọn một chức năng, đối tượng hoặc quy trình có hành vi đủ phức tạp hoặc có rủi ro đáng kể. Xác định mục tiêu chất lượng, phạm vi và hậu quả nếu hành vi sai.
+Pick a feature, entity, or workflow whose behavior is sufficiently complex or carries notable risk. Define quality goals, scope, and consequences of faulty behavior.
 
-### Bước 2: Thu thập cơ sở và xác nhận người có thẩm quyền
+### Step 2: Gather Basis and Confirm Authority
 
-Thu thập yêu cầu, tiêu chí chấp nhận, quy tắc nghiệp vụ, hợp đồng và dữ liệu tham chiếu. Xác định ai giải thích và ai phê duyệt mô hình. Ghi nhận những giả định chưa được xác nhận.
+Collect requirements, acceptance criteria, business rules, contracts, and reference data. Identify who explains and who approves the model. Document unconfirmed assumptions.
 
-### Bước 3: Chọn dạng mô hình
+### Step 3: Choose Model Type
 
-- Chọn state machine khi hành vi phụ thuộc trạng thái hiện tại và sự kiện.
-- Chọn bảng quyết định khi kết quả phụ thuộc tổ hợp điều kiện.
-- Chọn sơ đồ luồng khi cần kiểm tra trình tự hoạt động, nhánh, vòng lặp và bàn giao.
-- Kết hợp các dạng khi bài toán có nhiều chiều.
+- Choose a state machine when behavior depends on current state and events.
+- Choose a decision table when outcomes depend on combinations of conditions.
+- Choose a flowchart when checking activity sequence, branches, loops, and handoffs.
+- Combine types when the problem spans multiple dimensions.
 
-### Bước 4: Xây dựng và rà soát mô hình
+### Step 4: Build and Review the Model
 
-Liệt kê trạng thái, sự kiện, điều kiện, hành động, quy tắc, nhánh và điểm kết thúc. Kiểm tra trạng thái không thể đạt đến, chuyển trạng thái không có điều kiện rõ ràng, nhánh thiếu hoặc vòng lặp không có điều kiện thoát. Nhờ người hiểu nghiệp vụ và kỹ thuật xác nhận.
+List states, events, conditions, actions, rules, branches, and endpoints. Check for unreachable states, transitions lacking clear conditions, missing branches, or loops lacking exit conditions. Have domain and technical stakeholders confirm it.
 
-### Bước 5: Xác định oracle và tiêu chí bao phủ
+### Step 5: Define Oracles and Coverage Criteria
 
-Với mỗi trạng thái, chuyển trạng thái, quy tắc hoặc nhánh, xác định kết quả mong đợi và bằng chứng quan sát được. Chọn tiêu chí bao phủ phù hợp với rủi ro: state, transition, rule, condition, branch hoặc path coverage.
+For each state, transition, rule, or branch, define expected outcomes and observable evidence. Select coverage criteria suited to risk: state, transition, rule, condition, branch, or path coverage.
 
-### Bước 6: Thiết kế dữ liệu và chuỗi kiểm thử
+### Step 6: Design Data and Test Sequences
 
-Chuẩn bị dữ liệu để đạt được trạng thái hoặc điều kiện cần kiểm tra. Với luồng dài, tạo fixture hoặc API hỗ trợ để đưa hệ thống đến trạng thái ban đầu có kiểm soát. Không bỏ qua việc kiểm tra chuỗi sự kiện thực tế nếu thứ tự và độ trễ là một phần của rủi ro.
+Prepare data to reach desired states or conditions. For long flows, create fixtures or helper APIs to bring the system to a controlled initial state. Do not skip testing real event sequences if ordering and latency are part of the risk.
 
-### Bước 7: Thực thi và so sánh
+### Step 7: Execute and Compare
 
-Chạy test case, quan sát trạng thái, dữ liệu, sự kiện, log và tác động phụ. So sánh với oracle đã thống nhất. Khi thất bại, ghi lại chuỗi sự kiện, dữ liệu, môi trường và trạng thái trước/sau để tái hiện.
+Run test cases; observe states, data, events, logs, and side effects. Compare against agreed oracles. When failures occur, log the event sequence, data, environment, and before/after states for reproduction.
 
-### Bước 8: Cập nhật mô hình
+### Step 8: Update the Model
 
-Khi yêu cầu hoặc chính sách thay đổi, cập nhật mô hình, test case, dữ liệu và tiêu chí bao phủ. Khi phát hiện hành vi chưa được mô hình hóa, làm rõ đó là yêu cầu mới, ngoại lệ hợp lệ hay lỗi của hệ thống.
+When requirements or policies change, update the model, test cases, data, and coverage criteria. When unmodeled behavior is encountered, clarify whether it is a new requirement, valid exception, or system defect.
 
-## 8. Ví dụ tổng hợp: kiểm thử thanh toán và hoàn tiền
+## 8. Integrated Example: Testing Payment and Refund
 
-Một hệ thống thanh toán cần phối hợp nhiều trạng thái, quy tắc và luồng. Có thể chia mô hình như sau:
+A payment system must coordinate multiple states, rules, and flows. The model can be divided as follows:
 
-| Mô hình | Nội dung cần biểu diễn | Tình huống kiểm thử tiêu biểu |
+| Model | Content to Represent | Representative Test Scenarios |
 |---|---|---|
-| Trạng thái Payment | INITIATED, AUTHORIZED, CAPTURED, FAILED, VOIDED, REFUND_PENDING, REFUNDED | Không capture hai lần; không hoàn tiền trước khi giao dịch đủ điều kiện |
-| Quy tắc hoàn tiền | Thời hạn, loại giao dịch, số tiền còn có thể hoàn, quyền người yêu cầu | Ngay trước, tại và sau hạn; hoàn một phần; vượt số dư có thể hoàn |
-| Luồng nghiệp vụ | Tạo giao dịch, xác thực, capture, đối soát, yêu cầu hoàn, nhận callback và cập nhật đơn | Timeout, callback lặp, nhà cung cấp từ chối, hệ thống gián đoạn giữa hai bước |
+| Payment state | INITIATED, AUTHORIZED, CAPTURED, FAILED, VOIDED, REFUND_PENDING, REFUNDED | Do not capture twice; do not refund before transaction is eligible |
+| Refund rules | Deadlines, transaction type, refundable balance, requester permissions | Just before, at, and after deadline; partial refund; exceeding refundable balance |
+| Business flow | Create transaction, authenticate, capture, reconcile, request refund, receive callback, and update order | Timeout, duplicate callback, provider rejection, mid-step system outage |
 
-Một số bất biến cần cân nhắc:
+Invariants to consider:
 
-- Tổng số tiền hoàn thành công không vượt quá số tiền đã capture, theo chính sách áp dụng.
-- Một yêu cầu hoặc callback lặp không tạo tác động tài chính lặp.
-- Trạng thái REFUNDED chỉ được ghi nhận khi có bằng chứng xác nhận theo hợp đồng.
-- Mọi thay đổi trạng thái quan trọng đều có dấu vết giao dịch và thời điểm.
-- Khi quy trình thất bại giữa chừng, trạng thái phải cho phép đối soát hoặc xử lý tiếp mà không tạo giao dịch sai.
+- Total successfully refunded amount never exceeds the captured amount, per applicable policy.
+- A duplicate request or callback creates no duplicate financial impact.
+- REFUNDED status is recorded only when contractual confirmation evidence exists.
+- Every significant state change carries a transaction trail and timestamp.
+- When a workflow fails mid-way, state must permit reconciliation or continuation without creating erroneous transactions.
 
-Những bất biến này phải được xác nhận với chủ nghiệp vụ và chủ sở hữu tích hợp. Chúng có thể trở thành oracle cho nhiều test case ở cấp đơn vị, API, tích hợp và đầu cuối.
+These invariants must be confirmed with business and integration owners. They can serve as oracles across unit, API, integration, and end-to-end test cases.
 
-## 9. Lựa chọn mức độ tự động hóa
+## 9. Choosing the Level of Automation
 
-Mô hình có thể hỗ trợ tự động hóa theo nhiều mức:
+Models can support automation at several levels:
 
-- **Thiết kế thủ công từ mô hình:** phù hợp khi mô hình nhỏ, thay đổi ít hoặc cần chuyên gia đánh giá từng tình huống.
-- **Sinh test case từ mô hình:** công cụ tạo chuỗi chuyển trạng thái, tổ hợp điều kiện hoặc đường đi theo tiêu chí bao phủ.
-- **Sinh dữ liệu và điều khiển hệ thống:** công cụ tạo dữ liệu, gọi API hoặc kích hoạt sự kiện để đưa hệ thống đến trạng thái cần kiểm tra.
-- **Kiểm tra kết quả tự động:** assertion so sánh trạng thái, sự kiện, dữ liệu và bất biến với oracle.
-- **Kiểm tra mô hình và hệ thống:** dùng cùng mô hình để sinh chuỗi sự kiện rồi so sánh phản hồi của hệ thống với hành vi được mô hình cho phép.
+- **Manual design from models:** suited when models are small, change rarely, or require specialist assessment of each scenario.
+- **Test case generation from models:** tools generate transition sequences, condition combinations, or paths per coverage criteria.
+- **Data generation and system driving:** tools generate data, invoke APIs, or trigger events to bring the system to target states.
+- **Automated outcome checking:** assertions compare states, events, data, and invariants against oracles.
+- **Model-and-system checking:** use the same model to generate event sequences and compare system responses against model-permitted behaviors.
 
-Khi tự động hóa, cần quan tâm đến khả năng tái lập, thời gian chạy, độ ổn định của môi trường và cách chẩn đoán lỗi. Một test case sinh tự động nhưng khó hiểu hoặc khó tái hiện có thể làm giảm giá trị của bộ kiểm thử.
+When automating, attend to reproducibility, runtime, environment stability, and failure diagnostics. Auto-generated test cases that are hard to understand or reproduce can reduce a suite's value.
 
-Không nên dùng cùng một hàm triển khai nghiệp vụ làm cả mã sản phẩm và oracle mà không có kiểm chứng độc lập. Nếu cả hai cùng chứa một lỗi, so sánh sẽ không phát hiện được sai lệch. Với logic quan trọng, nên có ví dụ chuẩn, công thức độc lập hoặc xác nhận từ chuyên gia.
+Do not use the same business implementation function as both production code and test oracle without independent verification. If both share a bug, comparisons will fail to spot the discrepancy. For critical logic, maintain reference examples, independent formulas, or expert confirmation.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Pitfalls
 
-- **Mô hình quá chi tiết:** mô tả mọi thao tác kỹ thuật làm mô hình khó hiểu và khó bảo trì. Chỉ giữ chi tiết cần thiết cho mục tiêu kiểm thử.
-- **Mô hình quá đơn giản:** bỏ qua trạng thái lỗi, điều kiện bảo vệ, thời gian hoặc quyền truy cập khiến kiểm thử thiếu giá trị.
-- **Nhầm trạng thái với sự kiện:** PAID là trạng thái; PaymentSucceeded là sự kiện có thể làm trạng thái thay đổi. Phân biệt rõ giúp thiết kế test case chính xác.
-- **Chỉ kiểm tra trạng thái cuối:** một quy trình có thể kết thúc đúng nhưng tạo sự kiện trùng hoặc trạng thái trung gian sai. Kiểm tra các bước quan trọng và tác động phụ.
-- **Chỉ kiểm tra chuyển trạng thái hợp lệ:** cần xác minh cả sự kiện không được phép, quyền không hợp lệ và thứ tự sai.
-- **Không kiểm tra guard ở hai phía:** kiểm tra điều kiện đúng mà bỏ qua điều kiện sai hoặc sát ngưỡng sẽ bỏ sót lỗi quyết định.
-- **Bỏ qua vòng lặp và timeout:** thử lại vô hạn, callback lặp hoặc chờ không kết thúc có thể gây lỗi nghiêm trọng.
-- **Tin mô hình mà không xác nhận:** mô hình sai sẽ tạo ra expected result sai. Cần người có thẩm quyền và nguồn yêu cầu xác nhận.
-- **Theo đuổi bao phủ đường đi tuyệt đối:** số đường đi có thể tăng không giới hạn khi có vòng lặp. Chọn mục tiêu theo rủi ro và tiêu chí có thể đo.
-- **Không cập nhật mô hình:** mô hình cũ khiến test case xác nhận hành vi đã hết hiệu lực. Gắn cập nhật mô hình với quản lý thay đổi.
+- **Overly detailed models:** describing every technical operation makes models hard to read and maintain. Retain only details needed for testing goals.
+- **Overly simplistic models:** omitting error states, guard conditions, timing, or access permissions leaves tests lacking value.
+- **Confusing state with event:** PAID is a state; PaymentSucceeded is an event that can cause a state change. Clear distinction enables accurate test case design.
+- **Checking only final state:** a workflow may end in the right state while emitting duplicate events or faulty intermediate states. Check key steps and side effects.
+- **Testing only valid transitions:** also verify disallowed events, invalid permissions, and wrong event orders.
+- **Not testing guards on both sides:** testing true conditions while ignoring false or near-threshold conditions misses decision bugs.
+- **Ignoring loops and timeouts:** infinite retries, duplicate callbacks, or unbounded waits can cause severe failures.
+- **Trusting the model without verification:** a flawed model generates flawed expected results. Require confirmation from authoritative owners and requirement sources.
+- **Chasing absolute path coverage:** paths can grow unboundedly with loops. Choose targets based on risk and measurable criteria.
+- **Failing to update models:** stale models cause test cases to verify expired behavior. Tie model updates to change management.
 
-## 11. Checklist trước khi sử dụng mô hình
+## 11. Checklist Before Using Models
 
-- [ ] Mục tiêu, đối tượng và ranh giới kiểm thử đã rõ.
-- [ ] Mô hình dựa trên yêu cầu hoặc quy tắc có nguồn và phiên bản xác định.
-- [ ] Trạng thái, sự kiện, guard, hành động và điểm kết thúc được định nghĩa rõ khi dùng state machine.
-- [ ] Các điều kiện và kết quả trong bảng quyết định không mơ hồ.
-- [ ] Luồng có nhánh lỗi, vòng lặp, timeout và bước bù trừ phù hợp với rủi ro.
-- [ ] Các trạng thái hoặc nhánh không thể đạt đến đã được xem xét.
-- [ ] Có nguồn xác nhận expected result và người chịu trách nhiệm phê duyệt.
-- [ ] Tiêu chí bao phủ phù hợp với rủi ro và có thể đo được.
-- [ ] Dữ liệu và môi trường cho phép tái lập chuỗi kiểm thử.
-- [ ] Có kiểm tra bất biến, tác động phụ và sự kiện lặp khi phù hợp.
-- [ ] Mô hình, test case và oracle được cập nhật khi yêu cầu thay đổi.
+- [ ] Objectives, target, and testing boundaries are clear.
+- [ ] The model rests on requirements or rules with defined sources and versions.
+- [ ] States, events, guards, actions, and endpoints are clearly defined when using state machines.
+- [ ] Conditions and outcomes in decision tables are unambiguous.
+- [ ] Flows include error branches, loops, timeouts, and compensation steps suited to risk.
+- [ ] Unreachable states or branches have been examined.
+- [ ] Expected result confirmation sources and approving owners exist.
+- [ ] Coverage criteria align with risk and are measurable.
+- [ ] Data and environments allow reproducing test sequences.
+- [ ] Invariants, side effects, and duplicate events are checked where appropriate.
+- [ ] Models, test cases, and oracles are updated when requirements change.
 
-## 12. Mối liên hệ giữa mô hình và bằng chứng kiểm thử
+## 12. Relationship Between Models and Test Evidence
 
-Quy trình có thể được tóm tắt như sau:
+The workflow can be summarized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu, rủi ro và quy tắc đã xác nhận"]
-    B["Chọn mô hình<br/>Trạng thái, quy tắc hoặc luồng"]
-    C["Rà soát mô hình và nguồn xác nhận"]
-    D["Chọn tiêu chí bao phủ"]
-    E["Thiết kế chuỗi kiểm thử và dữ liệu"]
-    F["Thực thi trên hệ thống"]
-    G["So sánh kết quả với oracle"]
-    H{"Đạt và đủ bằng chứng?"}
-    I["Ghi nhận lỗi hoặc khoảng trống mô hình"]
-    J["Cập nhật mô hình, test case và phạm vi"]
+    A["Confirmed requirements, risks, and rules"]
+    B["Select model<br/>State, rule, or flow"]
+    C["Review model and confirmation sources"]
+    D["Choose coverage criteria"]
+    E["Design test sequences and data"]
+    F["Execute against system"]
+    G["Compare results with oracle"]
+    H{"Passed with sufficient evidence?"}
+    I["Log defect or model gap"]
+    J["Update model, test cases, and scope"]
     B --> C --> D --> E --> F --> G --> H
     A --> B
-    H -->|Có| J
-    H -->|Không| I --> J
-    J -. "Thay đổi tiếp theo" .-> B
+    H -->|Yes| J
+    H -->|No| I --> J
+    J -. "Subsequent change" .-> B
 ~~~
 
-Kiểm thử dựa trên mô hình giúp nhóm chuyển một mô tả nghiệp vụ phức tạp thành những điều kiện có thể kiểm tra và đo lường. Khi mô hình đúng, có nguồn xác nhận rõ và được duy trì cùng sản phẩm, nhóm dễ nhận ra trạng thái bị bỏ sót, tổ hợp quy tắc sai và nhánh quy trình chưa được xác minh. Kết quả kiểm thử khi đó phản ánh được cả hành vi cục bộ lẫn cách các phần phối hợp trong toàn bộ luồng.
+Model-based testing helps teams convert complex business descriptions into testable, measurable conditions. When a model is accurate, clearly validated, and maintained alongside the product, the team easily spots missed states, faulty rule combinations, and unverified workflow branches. Test results then reflect both local behavior and how parts coordinate across the entire flow.

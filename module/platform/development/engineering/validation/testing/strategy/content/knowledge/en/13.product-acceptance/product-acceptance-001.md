@@ -1,413 +1,413 @@
-# Xác định người đại diện nhu cầu sử dụng và quyền chấp nhận
+# Identifying User Need Representatives and Acceptance Authority
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, quyết định chấp nhận sản phẩm cần dựa trên hai điều kiện khác nhau: nhóm đã hiểu đúng nhu cầu của những người sẽ sử dụng hoặc chịu ảnh hưởng bởi sản phẩm, và người có thẩm quyền đã xem xét bằng chứng để quyết định sản phẩm có thể được chấp nhận hay không. Vì vậy, cần xác định rõ **ai đại diện cho nhu cầu sử dụng** và **ai có quyền chấp nhận** trước khi tổ chức kiểm thử chấp nhận.
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, the product acceptance decision must be based on two distinct conditions: the team has properly understood the needs of those who will use or be affected by the product, and the authorized person has reviewed the evidence to decide whether the product can be accepted. Therefore, it is necessary to clearly identify **who represents user needs** and **who holds acceptance authority** before organizing acceptance testing.
 
-Hai vai trò này có thể do cùng một người đảm nhiệm trong một dự án nhỏ, nhưng thường thuộc về những người khác nhau. Người trực tiếp sử dụng sản phẩm có thể hiểu rõ công việc hằng ngày nhưng không có quyền ký nghiệm thu hợp đồng. Người đại diện khách hàng có thể được ủy quyền chấp nhận nhưng không trực tiếp thực hiện mọi tác vụ. Nếu nhóm nhầm lẫn hai vai trò, sản phẩm có thể được chấp nhận dù nhu cầu của một nhóm người dùng quan trọng chưa được kiểm tra, hoặc kết quả kiểm thử bị tranh cãi vì người ký không có thẩm quyền.
+These two roles may be filled by the same person in a small project, but they usually belong to different people. A direct end user may understand daily work thoroughly yet have no authority to sign contractual acceptance. A customer representative may be authorized to grant acceptance yet not directly perform every task. If the team confuses these two roles, the product may be accepted even though the needs of an important user group have not been verified, or test results may be disputed because the signatory lacked authority.
 
-## 1. Phân biệt người đại diện nhu cầu và người có quyền chấp nhận
+## 1. Distinguishing Need Representatives and Acceptance Authority
 
-### Người đại diện nhu cầu sử dụng
+### User Need Representative
 
-Người đại diện nhu cầu sử dụng (user representative) là người cung cấp góc nhìn có cơ sở về công việc, mục tiêu, khó khăn, điều kiện và kỳ vọng của một hoặc nhiều nhóm người dùng. Họ giúp nhóm phát triển hiểu sản phẩm cần hỗ trợ điều gì trong thực tế.
+A user need representative (user representative) is someone who provides an informed perspective on the work, goals, pain points, conditions, and expectations of one or more user groups. They help the development team understand what the product needs to support in practice.
 
-Người đại diện có thể là:
+A representative may be:
 
-- Người dùng trực tiếp có kinh nghiệm thực hiện công việc.
-- Chuyên gia nghiệp vụ hoặc nhân viên chủ chốt hiểu quy trình và các trường hợp ngoại lệ.
-- Đại diện của một nhóm người dùng, chi nhánh, khu vực hoặc vai trò cụ thể.
-- Product owner hoặc business analyst có trách nhiệm tổng hợp và làm rõ nhu cầu.
-- Đại diện hỗ trợ khách hàng, vận hành hoặc đối tác, khi họ hiểu rõ tác động của sản phẩm đến công việc liên quan.
+- An experienced direct user who performs the work.
+- A business expert or key staff member who understands the workflow and exception cases.
+- A representative of a specific user group, branch, region, or role.
+- A product owner or business analyst responsible for synthesizing and clarifying needs.
+- A customer support, operations, or partner representative, when they understand the product's impact on related work.
 
-Người đại diện không nhất thiết là người quản lý cao nhất. Một quản lý có thể hiểu mục tiêu và chính sách, nhưng nhân viên trực tiếp thực hiện tác vụ mới biết những bước khó, cách xử lý ngoại lệ và giới hạn của môi trường làm việc. Với sản phẩm phục vụ nhiều nhóm, thường cần nhiều đại diện thay vì một người duy nhất.
+A representative is not necessarily the highest-level manager. A manager may understand objectives and policies, but the staff directly performing the tasks know the difficult steps, how exceptions are handled, and the constraints of the working environment. For products serving multiple groups, multiple representatives are usually needed rather than a single person.
 
-### Người có quyền chấp nhận
+### Acceptance Authority
 
-Người có quyền chấp nhận (acceptance authority) là cá nhân hoặc vai trò được giao quyền đưa ra quyết định chính thức rằng sản phẩm, phiên bản hoặc phạm vi bàn giao đáp ứng điều kiện chấp nhận đã thống nhất.
+An acceptance authority is an individual or role granted the authority to make the formal decision that a product, release, or delivery scope meets the agreed acceptance conditions.
 
-Tùy bối cảnh, người này có thể là:
+Depending on the context, this person may be:
 
-- Đại diện khách hàng được ghi rõ trong hợp đồng hoặc thỏa thuận nghiệm thu.
-- Product owner chịu trách nhiệm về kết quả sản phẩm và được tổ chức ủy quyền.
-- Chủ sở hữu nghiệp vụ hoặc người bảo trợ có quyền phê duyệt kết quả.
-- Hội đồng hoặc nhóm phê duyệt nếu quyết định cần nhiều chức năng cùng tham gia.
+- A customer representative specified in the contract or acceptance agreement.
+- A product owner accountable for product outcomes and authorized by the organization.
+- A business owner or sponsor with authority to approve outcomes.
+- An approval board or group if the decision requires multiple functions to participate together.
 
-Quyền chấp nhận phải được xác định bằng quy định, hợp đồng, cơ chế ủy quyền hoặc quyết định quản trị phù hợp. Không nên suy ra quyền này chỉ từ chức danh, mức độ tham gia cuộc họp hoặc việc một người đã gửi phản hồi.
+Acceptance authority must be established through appropriate regulations, contracts, delegation mechanisms, or governance decisions. This authority should not be inferred merely from job title, meeting attendance, or the fact that someone submitted feedback.
 
-### Hai vai trò có thể giao nhau nhưng không đồng nhất
+### The Two Roles May Overlap but Are Not Identical
 
-| Khía cạnh | Đại diện nhu cầu sử dụng | Người có quyền chấp nhận |
+| Aspect | User Need Representative | Acceptance Authority |
 |---|---|---|
-| Trách nhiệm chính | Giúp xác định và xác nhận nhu cầu, công việc, bối cảnh và kỳ vọng | Ra quyết định chấp nhận dựa trên tiêu chí và bằng chứng |
-| Góc nhìn | Công việc thực tế và trải nghiệm của nhóm người dùng được đại diện | Mục tiêu sản phẩm, cam kết, phạm vi và mức rủi ro được phép chấp nhận |
-| Hoạt động điển hình | Phỏng vấn, review quy trình, thử nghiệm prototype, thực hiện tác vụ, phản hồi UAT | Xem xét kết quả, xác nhận điều kiện nghiệm thu, chấp nhận hoặc từ chối, ghi nhận ngoại lệ |
-| Bằng chứng đóng góp | Kịch bản sử dụng, quan sát, phản hồi, vấn đề và tiêu chí nghiệp vụ | Biên bản quyết định, xác nhận tiêu chí, phê duyệt hoặc lý do từ chối |
-| Giới hạn | Có thể không có quyền ký nghiệm thu hoặc chấp nhận rủi ro | Có thể không trực tiếp hiểu mọi chi tiết công việc của từng nhóm người dùng |
+| Primary responsibility | Help identify and confirm needs, work, context, and expectations | Make acceptance decisions based on criteria and evidence |
+| Perspective | Actual work and experience of the represented user group | Product goals, commitments, scope, and acceptable risk level |
+| Typical activities | Interviews, workflow reviews, prototype testing, task execution, UAT feedback | Reviewing results, confirming acceptance conditions, accepting or rejecting, recording exceptions |
+| Evidence contributed | Usage scenarios, observations, feedback, issues, and business criteria | Decision record, criteria confirmation, approval, or rejection rationale |
+| Limitations | May lack authority to sign acceptance or accept risks | May not directly understand every operational detail of each user group |
 
-Người dùng đại diện có thể đề xuất sản phẩm chưa phù hợp; người có quyền chấp nhận phải xem xét phản hồi đó cùng các tiêu chí đã thống nhất. Ngược lại, việc người có thẩm quyền ký chấp nhận không tự chứng minh rằng mọi nhóm người dùng đều có trải nghiệm tốt. Cần có bằng chứng đại diện đủ tin cậy để hỗ trợ quyết định.
+A user representative may advise that the product is not yet suitable; the acceptance authority must review that feedback alongside the agreed criteria. Conversely, an authorized person signing acceptance does not by itself prove that every user group has a good experience. Sufficiently reliable representative evidence is needed to support the decision.
 
-## 2. Vì sao phải xác định đúng người tham gia?
+## 2. Why Must the Right Participants Be Identified?
 
-Chọn sai người tham gia có thể khiến nhóm thu thập thông tin không đại diện, bỏ sót nhu cầu hoặc ra quyết định vượt quá thẩm quyền.
+Choosing the wrong participants can cause the team to gather unrepresentative information, miss needs, or make decisions beyond their authority.
 
-Những rủi ro thường gặp gồm:
+Common risks include:
 
-- Chỉ hỏi quản lý hoặc người bảo trợ, nên bỏ qua khó khăn của người trực tiếp thao tác.
-- Chỉ mời người dùng thường xuyên, nên không thấy vấn đề của người dùng ít kinh nghiệm hoặc chỉ sử dụng trong tình huống đặc biệt.
-- Chỉ mời một bộ phận, trong khi sản phẩm ảnh hưởng đến nhiều vai trò hoặc đơn vị.
-- Dùng một người đại diện cho tất cả nhóm mà không xác minh họ có hiểu công việc của từng nhóm hay không.
-- Để người thực hiện test tự tuyên bố chấp nhận thay cho khách hàng hoặc chủ sở hữu nghiệp vụ.
-- Có nhiều người đưa ra ý kiến nhưng không ai được giao quyền quyết định cuối cùng.
-- Người có quyền chấp nhận không được cung cấp tiêu chí, bằng chứng, giới hạn kiểm thử hoặc rủi ro còn tồn dư.
+- Asking only managers or sponsors, thereby overlooking the difficulties of direct operators.
+- Inviting only frequent users, thereby missing issues faced by inexperienced users or those who only use the product in special situations.
+- Inviting only one department, when the product affects multiple roles or units.
+- Using one person to represent all groups without verifying whether they understand each group's work.
+- Letting test executors declare acceptance on behalf of the customer or business owner.
+- Having many people give opinions while no one is assigned final decision-making authority.
+- Failing to provide the acceptance authority with criteria, evidence, testing limitations, or residual risks.
 
-Xác định đúng người giúp nhóm phân biệt phản hồi cá nhân với nhu cầu chung, nhận diện xung đột giữa các nhóm, làm rõ tiêu chí trước khi test và tránh tranh chấp vào thời điểm bàn giao.
+Identifying the right people helps the team distinguish individual feedback from shared needs, spot conflicts between groups, clarify criteria before testing, and avoid disputes at handover time.
 
-## 3. Xác định các nhóm người dùng và bên liên quan
+## 3. Identifying User Groups and Stakeholders
 
-Trước khi chọn đại diện, hãy lập bản đồ những người sử dụng, nhận kết quả hoặc chịu ảnh hưởng từ sản phẩm. Không chỉ xem ai đăng nhập vào ứng dụng; một quy trình có thể ảnh hưởng đến người phê duyệt, người nhận thông báo, nhân viên hỗ trợ, bộ phận vận hành, khách hàng cuối và đối tác.
+Before selecting representatives, map out those who use, receive outputs from, or are affected by the product. Do not only look at who logs into the application; a workflow can affect approvers, notification recipients, support staff, operations teams, end customers, and partners.
 
-### Phân nhóm theo công việc và bối cảnh
+### Grouping by Work and Context
 
-Có thể phân nhóm theo:
+Groups can be categorized by:
 
-- **Vai trò:** người tạo, người xem, người phê duyệt, người quản trị, người hỗ trợ hoặc người vận hành.
-- **Tác vụ:** công việc chính, công việc phụ, xử lý ngoại lệ và tác vụ có hậu quả cao.
-- **Tần suất:** sử dụng hằng ngày, thỉnh thoảng, theo mùa vụ hoặc chỉ khi có sự cố.
-- **Kinh nghiệm:** người mới, người thành thạo, chuyên gia nghiệp vụ và người cần hỗ trợ.
-- **Môi trường:** văn phòng, hiện trường, thiết bị di động, mạng yếu, nhiều ca làm hoặc nhiều múi giờ.
-- **Đặc điểm tiếp cận:** thiết bị hỗ trợ, khả năng tiếp cận, ngôn ngữ và điều kiện thao tác khác nhau.
-- **Mức ảnh hưởng:** người trực tiếp dùng, người nhận kết quả, người quản lý rủi ro và người chịu trách nhiệm khi quy trình thất bại.
+- **Role:** creator, viewer, approver, administrator, support agent, or operator.
+- **Task:** primary work, secondary work, exception handling, and high-consequence tasks.
+- **Frequency:** daily, occasional, seasonal, or incident-only use.
+- **Experience:** novice, proficient, business expert, and users needing assistance.
+- **Environment:** office, field, mobile device, weak network, multiple shifts, or multiple time zones.
+- **Accessibility characteristics:** assistive devices, accessibility needs, languages, and different operating conditions.
+- **Impact level:** direct users, output recipients, risk managers, and those accountable when the workflow fails.
 
-Các nhóm này không nhất thiết tạo thành những phân khúc loại trừ lẫn nhau. Một người có thể đảm nhiệm nhiều vai trò; một vai trò có thể có nhiều kiểu người dùng. Mục tiêu là nhận diện sự khác biệt có thể làm thay đổi yêu cầu hoặc kết quả chấp nhận.
+These groups do not necessarily form mutually exclusive segments. One person may hold multiple roles; one role may include several types of users. The goal is to identify differences that could change requirements or acceptance outcomes.
 
-### Xác định ai cần được đại diện
+### Identifying Who Needs to Be Represented
 
-Với mỗi nhóm, ghi rõ công việc, nhu cầu, quyết định họ đưa ra, vấn đề nếu sản phẩm không hoạt động và bằng chứng cần thu thập. Ưu tiên nhóm có tác vụ trọng yếu, tần suất cao, rủi ro lớn hoặc điều kiện sử dụng khác biệt.
+For each group, document their work, needs, decisions they make, problems if the product fails, and evidence that needs to be collected. Prioritize groups with critical tasks, high frequency, major risks, or distinct usage conditions.
 
-| Nhóm liên quan | Điều cần hiểu hoặc xác nhận | Đại diện phù hợp có thể là |
+| Stakeholder Group | What Needs to Be Understood or Confirmed | Suitable Representatives May Be |
 |---|---|---|
-| Người dùng trực tiếp | Có hoàn thành tác vụ chính và ngoại lệ được không? | Người thực hiện công việc hằng ngày, có mức kinh nghiệm đa dạng |
-| Chủ sở hữu nghiệp vụ | Quy trình và kết quả có đáp ứng mục tiêu nghiệp vụ không? | Chủ quy trình hoặc chuyên gia nghiệp vụ được giao trách nhiệm |
-| Khách hàng hoặc đơn vị đặt hàng | Phạm vi bàn giao có đáp ứng cam kết không? | Đại diện khách hàng được chỉ định |
-| Vận hành và hỗ trợ | Sản phẩm có thể vận hành, giám sát và hỗ trợ không? | Đại diện vận hành, help desk hoặc quản trị hệ thống |
-| Bảo mật và tuân thủ | Các điều kiện kiểm soát bắt buộc có được đáp ứng không? | Người phụ trách bảo mật, quyền riêng tư hoặc tuân thủ |
-| Người dùng có nhu cầu tiếp cận khác nhau | Luồng thao tác có sử dụng được trong điều kiện của họ không? | Người dùng thực tế hoặc chuyên gia có kinh nghiệm tiếp cận |
-| Đối tác tích hợp | Trao đổi dữ liệu và quy trình phối hợp có hoạt động đúng không? | Đầu mối kỹ thuật hoặc nghiệp vụ của đối tác |
+| Direct users | Can primary tasks and exceptions be completed? | People performing daily work, with diverse experience levels |
+| Business owners | Do workflows and outcomes meet business objectives? | Designated process owners or business experts |
+| Customer or commissioning unit | Does the delivery scope meet commitments? | Designated customer representative |
+| Operations and support | Can the product be operated, monitored, and supported? | Operations, help desk, or system administration representatives |
+| Security and compliance | Are mandatory control conditions met? | Security, privacy, or compliance leads |
+| Users with diverse accessibility needs | Are workflows usable under their conditions? | Actual users or specialists with accessibility experience |
+| Integration partners | Do data exchange and coordinated workflows work properly? | Partner technical or business points of contact |
 
-Không phải dự án nào cũng cần tất cả nhóm. Chọn nhóm theo phạm vi, tác động và nghĩa vụ của sản phẩm; nếu một nhóm bị loại khỏi hoạt động xác nhận, ghi rõ lý do và rủi ro liên quan.
+Not every project needs all groups. Select groups based on the product's scope, impact, and obligations; if a group is excluded from validation activities, document the reason and associated risks.
 
-## 4. Tiêu chí chọn người đại diện nhu cầu sử dụng
+## 4. Criteria for Selecting User Need Representatives
 
-Một người có chức danh phù hợp chưa chắc là đại diện tốt. Cần đánh giá khả năng họ phản ánh chính xác công việc và sự đa dạng trong nhóm mà họ đại diện.
+Someone with a suitable job title is not necessarily a good representative. Evaluate their ability to accurately reflect the work and diversity within the group they represent.
 
-### Hiểu công việc thực tế
+### Understand the Actual Work
 
-Người đại diện nên trực tiếp thực hiện công việc hoặc có bằng chứng đáng tin cậy về quy trình. Họ cần hiểu các bước chính, ngoại lệ, điểm nghẽn, công cụ liên quan và hậu quả khi xảy ra sai sót. Nếu họ chỉ biết quy trình trên tài liệu, hãy bổ sung quan sát người dùng thực tế.
+Representatives should directly perform the work or have reliable evidence of the workflow. They need to understand the main steps, exceptions, bottlenecks, related tools, and consequences when errors occur. If they only know the workflow on paper, supplement with observation of actual users.
 
-### Đại diện đúng phạm vi
+### Represent the Right Scope
 
-Xác định người đó đại diện cho vai trò, địa điểm, nhóm khách hàng hay loại tác vụ nào. Tránh tuyên bố một người đại diện cho “tất cả người dùng” khi họ chỉ có kinh nghiệm trong một môi trường hoặc một phân khúc.
+Specify which role, location, customer segment, or task type the person represents. Avoid claiming that one person represents "all users" when they only have experience in one environment or segment.
 
-### Có khả năng cung cấp phản hồi cụ thể
+### Ability to Provide Specific Feedback
 
-Đại diện tốt có thể mô tả tình huống, dữ liệu, điều kiện và kết quả mong muốn; phân biệt điều bắt buộc với điều ưu tiên; đưa ra ví dụ thực tế và giải thích vì sao một vấn đề ảnh hưởng đến công việc. Phản hồi như “giao diện không tốt” cần được làm rõ bằng tác vụ, bước gây khó và hệ quả quan sát được.
+A good representative can describe situations, data, conditions, and expected outcomes; distinguish mandatory requirements from preferences; give concrete examples; and explain why an issue affects their work. Feedback such as "the UI is bad" needs to be clarified with the task, the step causing difficulty, and the observable consequence.
 
-### Có đủ thời gian và quyền tham gia
+### Sufficient Time and Authority to Participate
 
-Người đại diện cần được bố trí thời gian cho phỏng vấn, review, thử nghiệm và phản hồi. Quản lý của họ nên biết và hỗ trợ việc tham gia. Nếu họ không thể tham gia ở các mốc quan trọng, cần có người thay thế và quy trình chuyển giao thông tin.
+Representatives need allocated time for interviews, reviews, testing, and feedback. Their managers should be aware and support their participation. If they cannot attend key milestones, a backup person and an information handover process are needed.
 
-### Hạn chế thiên lệch
+### Minimize Bias
 
-Không chỉ chọn những người luôn đồng ý với nhóm phát triển hoặc có quan hệ gần với người ra quyết định. Nên có góc nhìn khác nhau, kể cả phản hồi trái chiều. Với nhóm đông hoặc phân tán, kết hợp nhiều người đại diện và dữ liệu quan sát để tránh phụ thuộc vào ý kiến của một cá nhân.
+Do not select only people who always agree with the development team or are close to the decision-maker. Include diverse perspectives, including dissenting feedback. For large or distributed groups, combine multiple representatives and observational data to avoid relying on a single individual's opinion.
 
-## 5. Chọn đại diện theo mức độ rủi ro và tính đa dạng
+## 5. Selecting Representatives Based on Risk and Diversity
 
-Không phải lúc nào cũng có thể mời toàn bộ người dùng tham gia. Mẫu tham gia cần phản ánh các tình huống có khả năng làm thay đổi thiết kế hoặc quyết định chấp nhận.
+It is not always possible to invite all users to participate. The participant sample must reflect situations likely to change the design or the acceptance decision.
 
-Hãy ưu tiên:
+Prioritize:
 
-- Người thực hiện tác vụ có hậu quả cao nếu sai.
-- Người dùng có tần suất và khối lượng công việc lớn.
-- Người dùng mới hoặc ít kinh nghiệm nếu sản phẩm phải dễ tiếp cận với nhóm này.
-- Nhóm làm việc ở môi trường khác biệt như hiện trường, thiết bị cũ hoặc mạng không ổn định.
-- Người dùng có nhu cầu tiếp cận hoặc phương thức thao tác khác nhau.
-- Nhóm ít được đại diện nhưng chịu ảnh hưởng đáng kể từ sản phẩm.
-- Người xử lý ngoại lệ, khiếu nại, hoàn tiền hoặc tình huống khôi phục.
+- People performing tasks with high consequences if done wrong.
+- Users with high frequency and high workload volume.
+- New or inexperienced users if the product must be approachable for this group.
+- Groups working in distinct environments such as the field, legacy devices, or unstable networks.
+- Users with different accessibility needs or interaction methods.
+- Underrepresented groups that are significantly affected by the product.
+- People handling exceptions, complaints, refunds, or recovery situations.
 
-Ví dụ, ứng dụng quản lý kho được dùng bởi nhân viên nhập hàng, nhân viên kiểm kê, quản lý kho và bộ phận kế toán. Chỉ mời quản lý kho sẽ không đủ để xác nhận thao tác quét mã, nhập số lượng, xử lý hàng thiếu hoặc làm việc khi mất mạng. Cần chọn người đại diện theo các tác vụ và điều kiện này.
+For example, a warehouse management application is used by receiving clerks, inventory counters, warehouse managers, and the accounting department. Inviting only warehouse managers is not enough to confirm barcode scanning, quantity entry, shortage handling, or working offline. Representatives must be selected to cover these tasks and conditions.
 
-### Kiểm tra tính đại diện
+### Checking Representativeness
 
-Trước khi bắt đầu, hãy đối chiếu danh sách người tham gia với bản đồ nhóm người dùng:
+Before starting, cross-check the participant list against the user group map:
 
-- Nhóm nào có người tham gia và nhóm nào chưa có?
-- Người tham gia có thực sự thực hiện tác vụ trong phạm vi không?
-- Có đủ tình huống bình thường và ngoại lệ không?
-- Có khác biệt đáng kể về kinh nghiệm, thiết bị, địa điểm hoặc khả năng tiếp cận không?
-- Nhóm nào bị bỏ sót có thể làm thay đổi quyết định chấp nhận?
+- Which groups have participants and which do not?
+- Do participants actually perform the tasks in scope?
+- Are both normal and exception scenarios adequately covered?
+- Are there significant differences in experience, devices, locations, or accessibility?
+- Could any omitted group change the acceptance decision?
 
-Không có một cỡ mẫu cố định phù hợp cho mọi hoạt động. Phỏng vấn khám phá, kiểm thử khả năng sử dụng định tính, khảo sát định lượng và nghiệm thu theo hợp đồng có mục tiêu khác nhau. Cần chọn số người và cách lấy mẫu theo câu hỏi, độ đa dạng, mức rủi ro và độ tin cậy cần có; không nên tuyên bố kết quả đại diện thống kê nếu phương pháp lấy mẫu không hỗ trợ kết luận đó.
+There is no single fixed sample size suitable for all activities. Exploratory interviews, qualitative usability testing, quantitative surveys, and contractual acceptance have different goals. Choose the number of participants and sampling method based on the questions, diversity, risk level, and required confidence; do not claim statistically representative results if the sampling method does not support that conclusion.
 
-## 6. Xác định người có quyền chấp nhận
+## 6. Identifying the Acceptance Authority
 
-Người có quyền chấp nhận phải được xác định trước khi thực hiện kiểm thử chấp nhận, tốt nhất từ giai đoạn làm rõ yêu cầu và thỏa thuận phạm vi. Việc này giúp nhóm biết ai duyệt tiêu chí, ai xem xét bằng chứng và ai ra quyết định cuối cùng.
+The acceptance authority must be identified before conducting acceptance testing, ideally during requirements clarification and scope agreement. This ensures the team knows who approves criteria, who reviews evidence, and who makes the final decision.
 
-### Căn cứ xác định thẩm quyền
+### Basis for Establishing Authority
 
-Quyền chấp nhận có thể được xác định từ:
+Acceptance authority may be established from:
 
-- Hợp đồng, statement of work hoặc thỏa thuận nghiệm thu.
-- Quy chế quản trị sản phẩm hoặc quy trình phê duyệt nội bộ.
-- Quyết định ủy quyền bằng văn bản.
-- Vai trò chủ sở hữu sản phẩm hoặc chủ sở hữu nghiệp vụ được tổ chức công nhận.
-- Quy định về an toàn, bảo mật, tuân thủ hoặc vận hành yêu cầu một vai trò chuyên trách phê duyệt.
+- Contracts, statements of work, or acceptance agreements.
+- Product governance charters or internal approval processes.
+- Written delegation decisions.
+- Product owner or business owner roles recognized by the organization.
+- Safety, security, compliance, or operational regulations requiring approval by a specialized role.
 
-Nếu có nhiều cấp phê duyệt, cần xác định phạm vi quyết định của từng cấp. Ví dụ, chủ sở hữu nghiệp vụ xác nhận quy trình, đại diện khách hàng chấp nhận bàn giao theo hợp đồng, còn người phụ trách vận hành xác nhận điều kiện đưa dịch vụ vào vận hành. Một vai trò không tự động thay thế quyền của vai trò khác.
+If there are multiple approval levels, define the decision scope of each level. For example, the business owner confirms the workflow, the customer representative accepts contractual delivery, and the operations lead confirms conditions for putting the service into operation. One role does not automatically replace another role's authority.
 
-### Quy định rõ phạm vi quyền
+### Clearly Defining the Scope of Authority
 
-Với người có quyền chấp nhận, cần làm rõ:
+For the acceptance authority, clarify:
 
-- Họ được quyền chấp nhận sản phẩm, tính năng, phiên bản hay một phần phạm vi nào?
-- Họ có quyền chấp nhận có điều kiện hay chấp nhận ngoại lệ không?
-- Những tiêu chí nào là bắt buộc và không thể miễn trừ?
-- Khi có rủi ro còn lại, ai có quyền chấp thuận và theo quy trình nào?
-- Nếu người được ủy quyền vắng mặt, ai là người thay thế?
-- Quyết định được ghi nhận ở đâu và có cần chữ ký hoặc phê duyệt điện tử không?
+- Which product, feature, release, or portion of scope are they authorized to accept?
+- Do they have authority to grant conditional acceptance or accept exceptions?
+- Which criteria are mandatory and non-waivable?
+- When residual risk exists, who has authority to approve it and under what process?
+- If the authorized person is absent, who is the delegate/backup?
+- Where is the decision recorded, and is a physical or electronic signature required?
 
-Không nên để nhóm dự án tự quyết định rằng một người có thẩm quyền chỉ vì người đó tham gia cuộc họp nghiệm thu. Nếu chưa rõ quyền, phải làm rõ với chủ thể sở hữu hợp đồng hoặc quy trình quản trị trước khi dựa vào chữ ký đó.
+Do not let the project team assume someone has authority simply because they attend acceptance meetings. If authority is unclear, clarify it with the owner of the contract or governance process before relying on that signature.
 
-## 7. Phân biệt người tham gia kiểm thử, người đề xuất và người quyết định
+## 7. Distinguishing Test Participants, Proposers, and Decision-Makers
 
-Một quy trình chấp nhận thường có nhiều vai trò. Tách vai trò giúp tránh xung đột và đảm bảo người quyết định nhận được thông tin phù hợp.
+An acceptance process typically involves multiple roles. Separating roles helps avoid conflicts of interest and ensures decision-makers receive appropriate information.
 
-| Vai trò | Trách nhiệm thường gặp | Có quyền chấp nhận không? |
+| Role | Typical Responsibilities | Has Acceptance Authority? |
 |---|---|---|
-| Người dùng đại diện | Thực hiện tác vụ, mô tả nhu cầu, phản hồi về mức phù hợp | Không mặc định; chỉ khi được ủy quyền rõ |
-| Tester/QA | Thiết kế và thực hiện kiểm thử, báo cáo bằng chứng và giới hạn | Không mặc định; thường tư vấn về chất lượng kiểm thử |
-| Business analyst | Làm rõ yêu cầu, quy tắc và truy vết tiêu chí | Theo quyền được giao; không mặc định |
-| Product owner/chủ sở hữu nghiệp vụ | Ưu tiên nhu cầu, xác nhận giá trị và tiêu chí sản phẩm | Có thể có, nếu được tổ chức ủy quyền |
-| Đại diện khách hàng | Xác nhận phạm vi bàn giao và nghĩa vụ với khách hàng | Có thể có, theo hợp đồng hoặc ủy quyền |
-| Vận hành | Xem xét khả năng triển khai, giám sát, hỗ trợ và khôi phục | Có thể có quyền duyệt điều kiện vận hành hoặc quyền chặn theo chính sách |
-| Bảo mật/tuân thủ | Xem xét kiểm soát và nghĩa vụ chuyên môn | Có thể có quyền phê duyệt hoặc quyền phủ quyết trong phạm vi được quy định |
-| Quản lý dự án/release manager | Điều phối lịch, rủi ro, nguồn lực và quyết định phát hành | Không mặc định có quyền chấp nhận nghiệp vụ |
+| User representative | Perform tasks, describe needs, provide feedback on suitability | Not by default; only when explicitly delegated |
+| Tester/QA | Design and execute tests, report evidence and limitations | Not by default; usually advises on test quality |
+| Business analyst | Clarify requirements, rules, and criteria traceability | Per assigned authority; not by default |
+| Product owner/business owner | Prioritize needs, confirm product value and criteria | May have it, if authorized by the organization |
+| Customer representative | Confirm delivery scope and customer obligations | May have it, per contract or delegation |
+| Operations | Review deployability, monitoring, support, and recovery | May have approval authority for operational conditions or blocking authority per policy |
+| Security/compliance | Review controls and specialized obligations | May have approval or veto authority within defined scope |
+| Project manager/release manager | Coordinate schedule, risks, resources, and release decisions | Does not hold business acceptance authority by default |
 
-Tester có trách nhiệm trình bày kết quả trung thực, bao gồm test chưa chạy, lỗi còn mở, điều kiện môi trường và giới hạn bằng chứng. Tester không nên thay người dùng quyết định rằng sản phẩm đáp ứng nhu cầu, cũng không nên tự nhận quyền chấp nhận rủi ro nếu chưa được giao.
+Testers are responsible for presenting results truthfully, including unexecuted tests, open defects, environmental conditions, and evidence limitations. Testers should not decide on behalf of users that the product meets needs, nor assume authority to accept risks unless delegated.
 
-## 8. Thiết lập ma trận trách nhiệm và quyền quyết định
+## 8. Establishing a Responsibility and Decision Matrix
 
-Ma trận trách nhiệm giúp mọi người biết ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần được tham vấn và ai cần được thông báo. Có thể dùng RACI hoặc bảng phân quyền tương đương.
+A responsibility matrix helps everyone know who executes, who is ultimately accountable, who must be consulted, and who must be informed. RACI or an equivalent authorization table may be used.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Hoạt động | Người dùng đại diện | QA/Test Lead | Product Owner | Đại diện khách hàng có thẩm quyền | Vận hành/Bảo mật |
+| Activity | User Representative | QA/Test Lead | Product Owner | Authorized Customer Representative | Operations/Security |
 |---|---|---|---|---|---|
-| Xác định nhóm người dùng và tác vụ | C | R | A | C | C |
-| Làm rõ tiêu chí chấp nhận nghiệp vụ | C | C | A/R | C | C |
-| Thiết kế và thực hiện test | C | A/R | C | I | C |
-| Xác nhận trải nghiệm và tác vụ | R | C | A | C | I |
-| Tổng hợp bằng chứng và rủi ro | C | R | A | I | C |
-| Quyết định chấp nhận bàn giao | C | C | C | A/R | C hoặc A theo phạm vi |
-| Xác nhận điều kiện vận hành/bảo mật | I | C | C | I | A/R trong phạm vi chuyên môn |
+| Identify user groups and tasks | C | R | A | C | C |
+| Clarify business acceptance criteria | C | C | A/R | C | C |
+| Design and execute tests | C | A/R | C | I | C |
+| Confirm experience and tasks | R | C | A | C | I |
+| Consolidate evidence and risks | C | R | A | I | C |
+| Make delivery acceptance decision | C | C | C | A/R | C or A per scope |
+| Confirm operational/security conditions | I | C | C | I | A/R within specialized scope |
 
-Ký hiệu: **R** (Responsible) là người thực hiện; **A** (Accountable) là người chịu trách nhiệm cuối cùng hoặc có quyền quyết định; **C** (Consulted) là người được tham vấn; **I** (Informed) là người được thông báo. Bảng chỉ là ví dụ. Mỗi hoạt động nên có một đầu mối A rõ ràng; quyền phê duyệt thực tế phải tuân theo hợp đồng và quy chế của tổ chức.
+Notation: **R** (Responsible) is the person doing the work; **A** (Accountable) is the person ultimately accountable or holding decision authority; **C** (Consulted) is the person consulted; **I** (Informed) is the person informed. This table is only an example. Each activity should have one clear A point of contact; actual approval authority must follow the organization's contracts and regulations.
 
-Nếu một hội đồng có quyền chấp nhận tập thể, cần quy định thành phần, điều kiện đủ số người, cách biểu quyết, xử lý bất đồng và người ghi biên bản. Không nên ghi nhiều người cùng là A mà không giải thích cơ chế quyết định.
+If a board holds collective acceptance authority, specify its composition, quorum requirements, voting method, disagreement handling, and minute-taker. Avoid listing multiple people as A without explaining the decision mechanism.
 
-## 9. Kết nối đại diện người dùng với tiêu chí chấp nhận
+## 9. Connecting User Representatives with Acceptance Criteria
 
-Đại diện nhu cầu cần tham gia từ lúc hình thành yêu cầu, không chỉ xuất hiện vào buổi UAT cuối cùng. Họ giúp chuyển công việc thực tế thành kịch bản, dữ liệu và kết quả có thể quan sát.
+Need representatives must participate from the time requirements are formed, not merely show up at the final UAT session. They help translate actual work into observable scenarios, data, and outcomes.
 
-Một tiêu chí chấp nhận tốt nên mô tả:
+A good acceptance criterion should describe:
 
-- Vai trò người dùng và mục tiêu tác vụ.
-- Điều kiện trước khi bắt đầu.
-- Dữ liệu và bối cảnh sử dụng.
-- Hành động hoặc luồng cần thực hiện.
-- Kết quả mong đợi và các ngoại lệ.
-- Điều kiện chất lượng liên quan như thời gian, khả năng tiếp cận, độ chính xác hoặc thông báo lỗi.
-- Bằng chứng và cách xác định đạt/không đạt.
+- User role and task objective.
+- Preconditions before starting.
+- Data and usage context.
+- Action or flow to be executed.
+- Expected outcomes and exceptions.
+- Relevant quality conditions such as timing, accessibility, accuracy, or error messages.
+- Evidence and how pass/fail is determined.
 
-Ví dụ, yêu cầu “nhân viên kho có thể xác nhận phiếu nhập” còn quá chung. Có thể làm rõ thành:
+For example, the requirement "warehouse staff can confirm receiving slips" is too general. It can be clarified into:
 
-> Khi nhân viên có quyền của kho A mở phiếu nhập đã được phân công, họ có thể kiểm tra mã hàng, số lượng và đơn vị rồi xác nhận phiếu. Hệ thống hiển thị kết quả rõ ràng, ghi nhận người xác nhận và chỉ cập nhật tồn kho một lần. Nhân viên thuộc kho B hoặc người không có quyền xác nhận không thể thực hiện thao tác này.
+> When staff with Warehouse A permissions open an assigned receiving slip, they can verify item codes, quantities, and units, then confirm the slip. The system displays a clear result, records the confirmer, and updates inventory only once. Staff belonging to Warehouse B or users without confirmation permission cannot perform this action.
 
-Đại diện nhân viên kho cần xác nhận kịch bản phản ánh đúng công việc; chủ sở hữu nghiệp vụ làm rõ quy tắc; QA thiết kế kiểm tra; người có thẩm quyền chấp nhận xác nhận tiêu chí và bằng chứng nào là đủ cho quyết định.
+Warehouse staff representatives need to confirm the scenario reflects real work; the business owner clarifies rules; QA designs checks; the acceptance authority confirms the criteria and what evidence is sufficient for a decision.
 
-### Phân biệt phản hồi, yêu cầu thay đổi và tiêu chí đạt
+### Distinguishing Feedback, Change Requests, and Pass Criteria
 
-Không phải mọi đề xuất của người dùng đều tự động trở thành yêu cầu bắt buộc. Nhóm cần ghi nhận nguồn phản hồi, lý do, mức ảnh hưởng và người quyết định ưu tiên. Nếu phản hồi làm thay đổi phạm vi hoặc tiêu chí chấp nhận, cần cập nhật tài liệu và đánh giá tác động trước khi kết luận test.
+Not every user suggestion automatically becomes a mandatory requirement. The team needs to record the feedback source, rationale, impact, and who prioritizes it. If feedback changes scope or acceptance criteria, update the documentation and assess impact before concluding testing.
 
-Tương tự, một tiêu chí được người dùng đồng ý không đồng nghĩa sản phẩm đã đạt. Cần thực hiện kịch bản, lưu kết quả và đối chiếu với tiêu chí. Ý kiến của đại diện cung cấp bối cảnh; bằng chứng kiểm thử xác nhận hành vi; người có thẩm quyền đưa ra quyết định theo quy trình.
+Similarly, a criterion agreed upon by users does not mean the product has passed. The scenario must be executed, results recorded, and checked against criteria. Representatives' opinions provide context; test evidence confirms behavior; the authorized person makes the decision per the process.
 
-## 10. Tổ chức kiểm thử chấp nhận và ra quyết định
+## 10. Organizing Acceptance Testing and Decision-Making
 
-Một quy trình chấp nhận rõ ràng có thể gồm các bước sau:
+A clear acceptance process may consist of the following steps:
 
-### Bước 1: Xác nhận người tham gia và quyền hạn
+### Step 1: Confirm Participants and Authority
 
-Lập danh sách nhóm người dùng, đại diện, người thay thế, người thực hiện kiểm thử, người xem xét và người có quyền chấp nhận. Ghi rõ phạm vi đại diện và nguồn ủy quyền.
+List user groups, representatives, backups, test executors, reviewers, and acceptance authorities. Clearly record representation scope and source of delegation.
 
-### Bước 2: Thống nhất phạm vi và tiêu chí
+### Step 2: Agree on Scope and Criteria
 
-Xác định tính năng, quy trình, phiên bản, môi trường, dữ liệu, điều kiện trước, tiêu chí bắt buộc, tiêu chí mong muốn và các trường hợp ngoài phạm vi. Làm rõ điều kiện nào không thể miễn trừ.
+Define features, workflows, versions, environments, data, preconditions, mandatory criteria, desirable criteria, and out-of-scope cases. Clarify which conditions cannot be waived.
 
-### Bước 3: Chuẩn bị kịch bản và môi trường
+### Step 3: Prepare Scenarios and Environment
 
-Đảm bảo kịch bản phản ánh tác vụ thực tế, tài khoản đúng vai trò, dữ liệu an toàn, thiết bị và môi trường phù hợp. Hướng dẫn người tham gia cách báo lỗi và ghi nhận quan sát mà không hướng dẫn họ theo một kết quả mong muốn.
+Ensure scenarios reflect real tasks, accounts have the right roles, data is safe, and devices and environments are suitable. Instruct participants on how to report defects and record observations without steering them toward a desired outcome.
 
-### Bước 4: Thực hiện và ghi nhận bằng chứng
+### Step 4: Execute and Record Evidence
 
-Người dùng đại diện thực hiện tác vụ hoặc đánh giá prototype/sản phẩm. QA ghi nhận kết quả, bước thất bại, lỗi, dữ liệu, thời gian, môi trường và phản hồi. Phân biệt lỗi có thể tái hiện với ý kiến hoặc đề xuất cần phân tích thêm.
+User representatives perform tasks or evaluate the prototype/product. QA records results, failed steps, defects, data, timing, environment, and feedback. Distinguish reproducible defects from opinions or suggestions requiring further analysis.
 
-### Bước 5: Đánh giá tiêu chí và rủi ro
+### Step 5: Evaluate Criteria and Risks
 
-Đối chiếu từng tiêu chí với bằng chứng. Xem xét lỗi còn mở, mức độ ảnh hưởng, giới hạn kiểm thử, yêu cầu chưa được kiểm tra và rủi ro tồn dư. Nếu có khác biệt giữa các nhóm người dùng, không gộp thành một kết luận chung mà không giải thích.
+Compare each criterion against evidence. Review open defects, impact levels, testing limitations, untested requirements, and residual risks. If there are differences across user groups, do not merge them into one general conclusion without explanation.
 
-### Bước 6: Trình quyết định cho đúng người
+### Step 6: Present the Decision to the Right Person
 
-Chuẩn bị báo cáo tóm tắt gồm phạm vi, kết quả, tiêu chí đạt/chưa đạt, lỗi còn mở, ngoại lệ, giới hạn và khuyến nghị. Người có quyền chấp nhận xem xét và ghi quyết định: chấp nhận, từ chối, hoặc chấp nhận có điều kiện nếu quy trình cho phép.
+Prepare a summary report containing scope, results, met/unmet criteria, open defects, exceptions, limitations, and recommendations. The acceptance authority reviews and records the decision: accept, reject, or conditionally accept if the process permits.
 
-### Bước 7: Theo dõi điều kiện và hành động sau quyết định
+### Step 7: Track Conditions and Post-Decision Actions
 
-Nếu chấp nhận có điều kiện, ghi rõ điều kiện, người chịu trách nhiệm, thời hạn, cách xác minh và hậu quả nếu không hoàn thành. Nếu từ chối, ghi lý do, yêu cầu khắc phục và tiêu chí cần kiểm tra lại. Quyết định phải được lưu ở nơi có thể truy vết.
+If conditionally accepted, record the conditions, accountable person, deadline, verification method, and consequences if not completed. If rejected, record the reason, remediation requirements, and criteria to re-test. The decision must be stored in a traceable location.
 
-## 11. Chấp nhận có điều kiện và xử lý bất đồng
+## 11. Conditional Acceptance and Handling Disagreements
 
-Một số tổ chức cho phép chấp nhận có điều kiện khi còn vấn đề không chặn việc sử dụng hoặc có biện pháp giảm thiểu. Hình thức này chỉ hợp lệ khi quy trình, hợp đồng và thẩm quyền cho phép.
+Some organizations allow conditional acceptance when remaining issues do not block usage or have mitigation measures. This form is only valid when permitted by process, contract, and authority.
 
-Một quyết định chấp nhận có điều kiện cần ghi:
+A conditional acceptance decision must record:
 
-- Tiêu chí hoặc vấn đề chưa đạt.
-- Tác động và rủi ro còn lại.
-- Lý do vẫn tiếp tục chấp nhận trong phạm vi xác định.
-- Biện pháp giảm thiểu hoặc giới hạn sử dụng.
-- Người có thẩm quyền chấp nhận rủi ro.
-- Người chịu trách nhiệm khắc phục và thời hạn.
-- Điều kiện kích hoạt đánh giá lại, dừng sử dụng hoặc rollback.
+- Unmet criteria or issues.
+- Impact and residual risks.
+- Rationale for continuing acceptance within the defined scope.
+- Mitigation measures or usage restrictions.
+- Person with authority to accept the risk.
+- Person responsible for remediation and deadline.
+- Conditions triggering re-evaluation, suspension of use, or rollback.
 
-Không được dùng chấp nhận có điều kiện để bỏ qua yêu cầu pháp lý, an toàn, bảo mật hoặc tiêu chí không thể miễn trừ. Nếu có tranh luận về rủi ro, chuyển đến cấp có thẩm quyền theo quy trình; tester hoặc đại diện người dùng không tự quyết định ngoại lệ.
+Conditional acceptance must not be used to bypass legal, safety, security requirements, or non-waivable criteria. If there is debate over risk, escalate to the authorized level per the process; testers or user representatives do not unilaterally grant exceptions.
 
-### Khi các nhóm người dùng có nhu cầu xung đột
+### When User Groups Have Conflicting Needs
 
-Ví dụ, nhân viên kho muốn ít bước thao tác hơn, trong khi bộ phận kiểm soát cần xác nhận kép cho giao dịch giá trị cao. Đây không chỉ là tranh luận về giao diện; nó liên quan đến năng suất và kiểm soát rủi ro. Nhóm cần:
+For example, warehouse staff want fewer operational steps, while the control department requires dual confirmation for high-value transactions. This is not merely a UI debate; it involves productivity and risk control. The team needs to:
 
-1. Ghi rõ nhu cầu và hậu quả của từng phía.
-2. Xác định nghĩa vụ hoặc kiểm soát bắt buộc.
-3. Dùng prototype hoặc thử nghiệm để so sánh các phương án.
-4. Đánh giá rủi ro, chi phí và tác động đến các nhóm.
-5. Trình người có quyền quyết định để chọn phương án và ghi lý do.
+1. Record the needs and consequences for each side.
+2. Identify mandatory obligations or controls.
+3. Use prototypes or trials to compare options.
+4. Assess risks, costs, and impact on groups.
+5. Present to the decision authority to choose an option and record the rationale.
 
-Không nên chọn ý kiến của người có chức vụ cao hơn mà bỏ qua bằng chứng sử dụng. Cũng không nên để một nhóm người dùng tự miễn trừ kiểm soát bắt buộc chỉ vì thao tác thuận tiện hơn.
+Do not pick the opinion of a higher-ranking person while ignoring usage evidence. Nor should one user group be allowed to unilaterally waive mandatory controls merely for operational convenience.
 
-## 12. Ví dụ xuyên suốt: chấp nhận ứng dụng quản lý kho
+## 12. End-to-End Example: Accepting a Warehouse Management Application
 
-Giả sử tổ chức triển khai ứng dụng quản lý nhập, xuất và kiểm kê cho nhiều kho. Người dùng gồm nhân viên kho, trưởng ca, kế toán kho và bộ phận vận hành. Đợt bàn giao cần xác nhận quy trình nhập hàng, quyền xác nhận và khả năng làm việc khi mạng gián đoạn.
+Suppose an organization deploys an inbound, outbound, and inventory counting application across multiple warehouses. Users include warehouse staff, shift supervisors, warehouse accountants, and operations. This delivery needs to confirm the receiving workflow, confirmation permissions, and ability to work during network interruptions.
 
-### Chọn đại diện nhu cầu
+### Selecting Need Representatives
 
-- Mời nhân viên nhập hàng có kinh nghiệm và nhân viên mới để thực hiện quét mã, nhập số lượng và xử lý hàng thiếu.
-- Mời trưởng ca xác nhận luồng phê duyệt và xử lý sai lệch.
-- Mời kế toán kho kiểm tra báo cáo và đối soát.
-- Mời vận hành đánh giá cảnh báo, đồng bộ dữ liệu và khả năng hỗ trợ khi mất kết nối.
-- Nếu ứng dụng dùng trên thiết bị cầm tay hoặc trong môi trường mạng yếu, chọn người làm việc trong điều kiện đó để thử nghiệm.
+- Invite both experienced receiving clerks and new staff to perform barcode scanning, quantity entry, and shortage handling.
+- Invite shift supervisors to confirm approval flows and discrepancy handling.
+- Invite warehouse accountants to check reports and reconciliation.
+- Invite operations to evaluate alerts, data synchronization, and supportability during connection loss.
+- If the app runs on handheld devices or in weak network environments, select people who work under those conditions to test.
 
-Mỗi đại diện được ghi rõ phạm vi: ví dụ nhân viên nhập hàng đại diện cho tác vụ nhận hàng tại kho có thiết bị quét mã; họ không mặc nhiên đại diện cho quy trình kế toán hoặc tất cả địa điểm.
+Each representative has a clearly recorded scope: for instance, receiving clerks represent receiving tasks at warehouses with barcode scanners; they do not inherently represent accounting workflows or all locations.
 
-### Xác định người có quyền chấp nhận
+### Identifying the Acceptance Authority
 
-Giả sử hợp đồng quy định đại diện khách hàng được chỉ định ký nghiệm thu. Product owner chịu trách nhiệm xác nhận giá trị và phạm vi sản phẩm; trưởng vận hành xác nhận điều kiện hỗ trợ; bộ phận bảo mật xác nhận các kiểm soát thuộc phạm vi chuyên môn. Người ký nghiệm thu cuối cùng là đại diện khách hàng theo ủy quyền trong hợp đồng, sau khi nhận các xác nhận bắt buộc.
+Suppose the contract specifies that the designated customer representative signs acceptance. The product owner is responsible for confirming product value and scope; the operations lead confirms support conditions; security confirms controls within its specialized scope. The final acceptance signatory is the customer representative under contractual delegation, after receiving the mandatory confirmations.
 
-### Tiêu chí và bằng chứng
+### Criteria and Evidence
 
-| Tiêu chí | Người cung cấp góc nhìn | Bằng chứng | Người xem xét/quyết định |
+| Criterion | Perspective Provider | Evidence | Reviewer/Decision-Maker |
 |---|---|---|---|
-| Nhân viên nhập hàng hoàn thành quy trình nhập đúng | Nhân viên kho đại diện | Quan sát tác vụ, kết quả phiếu và dữ liệu tồn kho | Chủ sở hữu nghiệp vụ/Product owner |
-| Chỉ người có quyền mới xác nhận phiếu | Trưởng ca và chuyên gia phân quyền | Test vai trò hợp lệ/không hợp lệ, log và trạng thái dữ liệu | Chủ sở hữu nghiệp vụ và bảo mật theo phạm vi |
-| Số lượng và đơn vị được ghi nhận chính xác | Nhân viên kho, kế toán kho | Kịch bản dữ liệu biên và đối soát | Chủ sở hữu nghiệp vụ |
-| Hệ thống xử lý được mất kết nối theo quy tắc | Nhân viên hiện trường, vận hành | Thử nghiệm mất mạng, đồng bộ lại và kiểm tra trùng | Vận hành và Product owner |
-| Phạm vi bàn giao đáp ứng hợp đồng | Đại diện khách hàng | Báo cáo test, lỗi còn mở và ma trận tiêu chí | Đại diện khách hàng có quyền ký nghiệm thu |
+| Receiving clerks complete the receiving workflow correctly | Representative warehouse staff | Task observation, slip results, and inventory data | Business owner/Product owner |
+| Only authorized personnel confirm slips | Shift supervisors and authorization specialist | Valid/invalid role tests, logs, and data state | Business owner and security per scope |
+| Quantities and units are recorded accurately | Warehouse staff, warehouse accountants | Boundary data scenarios and reconciliation | Business owner |
+| System handles disconnection per rules | Field staff, operations | Network loss testing, resync, and duplicate checks | Operations and Product owner |
+| Delivery scope meets contract | Customer representative | Test report, open defects, and criteria matrix | Customer representative authorized to sign acceptance |
 
-### Ra quyết định
+### Making the Decision
 
-Giả sử các luồng nhập hàng và phân quyền đạt, nhưng kiểm tra đồng bộ khi mất mạng chỉ hoàn thành trên một loại thiết bị. Báo cáo phải nêu rõ phạm vi thiết bị đã kiểm tra và phần chưa có bằng chứng. Người có quyền chấp nhận xem xét rủi ro, điều kiện triển khai và cam kết hỗ trợ trước khi quyết định. Nếu chấp nhận có điều kiện được phép, cần ghi giới hạn thiết bị, biện pháp giảm thiểu, thời hạn bổ sung kiểm tra và người chịu trách nhiệm. Nếu đây là tiêu chí bắt buộc trong hợp đồng, không thể tự bỏ qua bằng một ghi chú chung.
+Suppose receiving and permission flows pass, but offline sync testing is only completed on one device type. The report must clearly state the scope of devices tested and what lacks evidence. The acceptance authority reviews the risks, deployment conditions, and support commitments before deciding. If conditional acceptance is permitted, record device restrictions, mitigation measures, deadline for additional testing, and accountable person. If this is a mandatory contractual criterion, it cannot be waived with a generic note.
 
-## 13. Bằng chứng và hồ sơ quyết định chấp nhận
+## 13. Acceptance Decision Evidence and Records
 
-Hồ sơ cần đủ để một người không tham gia trực tiếp vẫn hiểu ai đã xác nhận điều gì và quyết định dựa trên cơ sở nào.
+Records must be sufficient for someone not directly involved to understand who confirmed what and on what basis the decision was made.
 
-Một bộ hồ sơ có thể gồm:
+A record package may include:
 
-- Danh sách nhóm người dùng, người đại diện và phạm vi đại diện.
-- Vai trò, nguồn ủy quyền và người có quyền chấp nhận.
-- Phiên bản sản phẩm, phạm vi bàn giao và môi trường kiểm thử.
-- Tiêu chí chấp nhận đã thống nhất và lịch sử thay đổi.
-- Kịch bản, dữ liệu, kết quả, lỗi và phản hồi của người tham gia.
-- Báo cáo kiểm thử, giới hạn bằng chứng và rủi ro tồn dư.
-- Biên bản quyết định: chấp nhận, từ chối hoặc chấp nhận có điều kiện.
-- Ngoại lệ, người phê duyệt, hành động, thời hạn và bằng chứng hoàn tất.
+- List of user groups, representatives, and representation scope.
+- Roles, source of delegation, and acceptance authorities.
+- Product version, delivery scope, and test environment.
+- Agreed acceptance criteria and change history.
+- Scenarios, data, results, defects, and participant feedback.
+- Test report, evidence limitations, and residual risks.
+- Decision record: accepted, rejected, or conditionally accepted.
+- Exceptions, approvers, actions, deadlines, and completion evidence.
 
-Phản hồi người dùng có thể chứa thông tin cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm. Chỉ lưu thông tin cần thiết, kiểm soát quyền truy cập, che dữ liệu nhận diện khi phù hợp và tuân thủ chính sách lưu giữ. Khi trích dẫn ý kiến, cần có ngữ cảnh đủ để không làm sai ý người tham gia.
+User feedback may contain personal information or sensitive business data. Store only necessary information, control access, mask identifying data where appropriate, and comply with retention policies. When quoting opinions, provide enough context so as not to distort the participant's meaning.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Chọn quản lý làm đại diện duy nhất.** Quản lý có thể hiểu mục tiêu nhưng không biết mọi khó khăn thao tác. Hãy bổ sung người trực tiếp thực hiện công việc và các nhóm có điều kiện sử dụng khác nhau.
+**Choosing a manager as the sole representative.** Managers may understand goals but do not know every operational difficulty. Include people directly doing the work and groups with different usage conditions.
 
-**Coi một người dùng tích cực là đại diện cho tất cả.** Mức kinh nghiệm, thiết bị, tần suất và bối cảnh khác nhau có thể tạo nhu cầu khác nhau. Ghi rõ phạm vi đại diện và chọn thêm người khi cần.
+**Treating one active user as representative of all.** Differences in experience, devices, frequency, and context can create different needs. Clearly document representation scope and add participants when needed.
 
-**Chỉ mời người dùng vào cuối dự án.** Khi đó, phát hiện nhu cầu sai có thể gây thay đổi lớn. Hãy tham gia người đại diện từ lúc làm rõ yêu cầu, review prototype và định nghĩa tiêu chí.
+**Inviting users only at the end of the project.** By then, discovering misunderstood needs can cause major rework. Involve representatives from requirements clarification, prototype reviews, and criteria definition.
 
-**Để người tham gia UAT tự động trở thành người ký nghiệm thu.** Người thực hiện test cung cấp bằng chứng và phản hồi; quyền ký phải đến từ hợp đồng hoặc ủy quyền rõ ràng.
+**Letting UAT participants automatically become acceptance signatories.** Test executors provide evidence and feedback; signing authority must come from a contract or explicit delegation.
 
-**Không xác định người quyết định cuối cùng.** Nhiều ý kiến được thu thập nhưng không có cơ chế giải quyết bất đồng sẽ khiến quyết định bị trì hoãn hoặc tranh cãi. Chỉ định người có quyền và quy trình thay thế từ sớm.
+**Not identifying the final decision-maker.** Collecting many opinions without a mechanism to resolve disagreements delays or causes disputes over decisions. Appoint the authority and backup process early.
 
-**Coi chữ ký là bằng chứng duy nhất về chất lượng.** Chữ ký ghi nhận quyết định, không thay thế kết quả test, phản hồi người dùng, tiêu chí và rủi ro. Người ký cần được cung cấp hồ sơ đầy đủ.
+**Treating a signature as the sole evidence of quality.** A signature records a decision; it does not replace test results, user feedback, criteria, and risks. Signatories must be provided with complete records.
 
-**Không phân biệt ý kiến, yêu cầu và tiêu chí đạt.** Ý kiến cần được phân tích; yêu cầu cần được ưu tiên và phê duyệt; tiêu chí đạt cần có kết quả kiểm chứng. Trộn lẫn chúng làm thay đổi phạm vi không kiểm soát.
+**Failing to distinguish opinions, requirements, and pass criteria.** Opinions need analysis; requirements need prioritization and approval; pass criteria require verification results. Mixing them causes uncontrolled scope changes.
 
-**Chấp nhận ngoại lệ không đúng thẩm quyền.** Người không được giao quyền có thể đồng ý về mặt sử dụng nhưng không thể miễn trừ nghĩa vụ hợp đồng hoặc kiểm soát bắt buộc. Phải chuyển đến người có quyền theo quy trình.
+**Accepting exceptions without proper authority.** Unauthorized individuals may agree on usability, but cannot waive contractual obligations or mandatory controls. Escalate to the authorized person per process.
 
-**Không lưu phạm vi đại diện và rủi ro nhóm bị bỏ sót.** Báo cáo “người dùng đã xác nhận” quá chung chung. Cần nêu nhóm nào tham gia, nhóm nào chưa, tác vụ nào được thử và giới hạn kết luận.
+**Failing to record representation scope and omitted group risks.** Reporting "users confirmed" is too vague. State which groups participated, which did not, which tasks were tried, and the limits of the conclusion.
 
-## 15. Checklist xác định đại diện và quyền chấp nhận
+## 15. Checklist for Identifying Representatives and Acceptance Authority
 
-Khi bắt đầu:
+At project start:
 
-- [ ] Đã lập bản đồ nhóm người dùng và bên liên quan chịu ảnh hưởng.
-- [ ] Đã xác định tác vụ, bối cảnh, tần suất và rủi ro của từng nhóm.
-- [ ] Mỗi đại diện có phạm vi đại diện rõ và có hiểu biết thực tế phù hợp.
-- [ ] Các nhóm ít được đại diện hoặc có điều kiện sử dụng khác biệt đã được xem xét.
-- [ ] Có người thay thế hoặc cách tiếp tục khi đại diện không thể tham gia.
+- [ ] Mapped user groups and affected stakeholders.
+- [ ] Identified tasks, context, frequency, and risks for each group.
+- [ ] Each representative has a clear representation scope and appropriate practical understanding.
+- [ ] Underrepresented groups or those with distinct usage conditions have been considered.
+- [ ] Backup personnel or a continuation plan exists when representatives cannot participate.
 
-Trước kiểm thử chấp nhận:
+Before acceptance testing:
 
-- [ ] Người có quyền chấp nhận được xác định bằng hợp đồng, quy chế hoặc ủy quyền.
-- [ ] Phạm vi quyền, tiêu chí bắt buộc và quyền chấp nhận ngoại lệ đã rõ.
-- [ ] Vai trò người dùng, QA, Product owner, khách hàng, vận hành và chuyên gia kiểm soát được phân định.
-- [ ] Tiêu chí chấp nhận gắn với tác vụ, điều kiện, kết quả và bằng chứng.
-- [ ] Người quyết định đã thống nhất cách xử lý lỗi, bất đồng và chấp nhận có điều kiện.
+- [ ] Acceptance authority is established via contract, charter, or delegation.
+- [ ] Scope of authority, mandatory criteria, and exception approval rights are clear.
+- [ ] Roles of users, QA, Product owner, customer, operations, and control specialists are defined.
+- [ ] Acceptance criteria are tied to tasks, conditions, outcomes, and evidence.
+- [ ] Decision-makers have agreed on handling defects, disagreements, and conditional acceptance.
 
-Khi kết thúc:
+At completion:
 
-- [ ] Kết quả và phản hồi được lưu cùng nhóm người tham gia và bối cảnh thử nghiệm.
-- [ ] Phạm vi đã được xác nhận và các nhóm chưa được đại diện được nêu rõ.
-- [ ] Lỗi, tiêu chí chưa đạt, giới hạn và rủi ro tồn dư được báo cáo.
-- [ ] Quyết định được ghi bởi đúng người có thẩm quyền và có thể truy vết.
-- [ ] Điều kiện, ngoại lệ, người phụ trách và thời hạn được theo dõi đến khi hoàn tất.
+- [ ] Results and feedback are stored along with participant groups and test context.
+- [ ] Confirmed scope and unrepresented groups are clearly stated.
+- [ ] Defects, unmet criteria, limitations, and residual risks are reported.
+- [ ] The decision is recorded by the proper authorized person and is traceable.
+- [ ] Conditions, exceptions, owners, and deadlines are tracked to completion.
 
-## 16. Tự kiểm tra mức độ hiểu
+## 16. Self-Check
 
-**Tình huống 1:** Nhân viên kho trực tiếp thử ứng dụng và xác nhận thao tác nhập hàng phù hợp. Họ là người đại diện nhu cầu sử dụng cho tác vụ đó. Nếu hợp đồng quy định giám đốc vận hành của khách hàng ký nghiệm thu, nhân viên kho không tự động có quyền ký thay.
+**Scenario 1:** Warehouse staff directly test the app and confirm the receiving operation is suitable. They are the user need representatives for that task. If the contract specifies that the customer's operations director signs acceptance, warehouse staff do not automatically have authority to sign on their behalf.
 
-**Tình huống 2:** Product owner được giao quyền chấp nhận tính năng, nhưng chưa có người dùng đại diện thử luồng thực tế. Quyền quyết định đã rõ, nhưng bằng chứng về tính phù hợp với công việc còn thiếu. Cần bổ sung người dùng đại diện hoặc bằng chứng sử dụng phù hợp trước khi kết luận.
+**Scenario 2:** The Product owner is delegated acceptance authority for the feature, but no user representative has tested the actual flow yet. Decision authority is clear, but evidence of fitness for the work is missing. User representatives or appropriate usage evidence must be added before concluding.
 
-**Tình huống 3:** Một đại diện khách hàng ký nghiệm thu dù còn lỗi bảo mật thuộc tiêu chí bắt buộc không thể miễn trừ. Chữ ký đó không tự làm cho vi phạm trở nên chấp nhận được. Cần xử lý theo quy trình bảo mật và thẩm quyền được quy định.
+**Scenario 3:** A customer representative signs acceptance despite an open security defect violating a non-waivable mandatory criterion. That signature does not automatically make the violation acceptable. It must be handled according to security processes and designated authority.
 
-**Tình huống 4:** Người dùng tại văn phòng xác nhận ứng dụng dễ dùng, nhưng nhân viên hiện trường dùng thiết bị cũ và mạng yếu không thể hoàn tất tác vụ. Kết quả từ nhóm văn phòng không đại diện cho bối cảnh hiện trường. Cần bổ sung nhóm người dùng và điều kiện thử nghiệm còn thiếu, sau đó đánh giá tác động.
+**Scenario 4:** Office users confirm the app is easy to use, but field staff using legacy devices and weak networks cannot complete tasks. Results from the office group do not represent the field context. Missing user groups and test conditions must be added, followed by an impact assessment.
 
-**Tình huống 5:** Có ba nhóm đưa ra ưu tiên khác nhau và không thống nhất về một quy tắc. Nhóm cần ghi nhận tác động từng phía, xác định nghĩa vụ bắt buộc, thử nghiệm phương án nếu có thể và chuyển quyết định đến người có quyền. Không nên lấy ý kiến đa số hoặc chức danh cao nhất làm căn cứ duy nhất.
+**Scenario 5:** Three groups propose different priorities and disagree on a rule. The team needs to record each side's impact, identify mandatory obligations, test options if possible, and escalate the decision to the authorized person. Majority opinion or highest job title should not be used as the sole basis.
 
-Khi chuẩn bị chấp nhận sản phẩm, hãy tự hỏi: **ai thực sự hiểu công việc và đại diện cho nhóm người dùng nào, ai được ủy quyền quyết định, và người đó sẽ dựa vào bằng chứng nào?** Nếu ba câu hỏi này chưa có câu trả lời rõ ràng, quy trình chấp nhận vẫn còn khoảng trống về đại diện hoặc thẩm quyền.
+When preparing for product acceptance, ask yourself: **who truly understands the work and represents which user group, who is authorized to decide, and what evidence will that person rely on?** If these three questions do not have clear answers, the acceptance process still has gaps in representation or authority.
 
-## Kết luận
+## Conclusion
 
-Người đại diện nhu cầu sử dụng giúp nhóm hiểu công việc và đánh giá sản phẩm trong bối cảnh thực tế; người có quyền chấp nhận đưa ra quyết định chính thức dựa trên tiêu chí, bằng chứng và phạm vi thẩm quyền. Hai vai trò có thể giao nhau nhưng cần được xác định riêng, cùng với nhóm người dùng được đại diện, người tham gia kiểm thử, người xem xét và người quyết định. Khi quyền hạn, tiêu chí, bằng chứng và cách xử lý ngoại lệ được thống nhất từ sớm, quyết định chấp nhận trở nên minh bạch, có thể truy vết và phản ánh tốt hơn nhu cầu thực tế.
+User need representatives help the team understand the work and evaluate the product in real-world contexts; the acceptance authority makes formal decisions based on criteria, evidence, and scope of authority. The two roles may overlap but must be identified separately, alongside represented user groups, test participants, reviewers, and decision-makers. When authority, criteria, evidence, and exception handling are agreed upon early, acceptance decisions become transparent, traceable, and better reflective of actual needs.

@@ -1,19 +1,19 @@
-# Phân biệt heap với BST và với một dãy đã sắp xếp
+# Distinguishing Heaps from BSTs and Sorted Sequences
 
-## 1. Ba cách tổ chức dữ liệu, ba mục tiêu khác nhau
+## 1. Three Data Organizations, Three Different Goals
 
-Giả sử một ứng dụng quản lý các số ưu tiên: 4, 9, 7, 15, 12, 10. Có ít nhất ba cách tổ chức tập dữ liệu này:
+Suppose an application manages priority numbers: 4, 9, 7, 15, 12, 10. There are at least three ways to organize this dataset:
 
-- **Heap:** giữ phần tử nhỏ nhất hoặc lớn nhất ở vị trí dễ lấy nhất; phù hợp với hàng đợi ưu tiên.
-- **Binary Search Tree (BST):** giữ quan hệ thứ tự giữa cây con trái, nút và cây con phải; phù hợp với tìm kiếm theo khóa và duyệt theo thứ tự.
-- **Dãy đã sắp xếp (sorted array/list):** lưu tất cả phần tử theo thứ tự toàn cục; phù hợp với tìm nhị phân và quét một khoảng.
+- **Heap:** keeps the smallest or largest element in the most accessible position; fits priority queues.
+- **Binary Search Tree (BST):** preserves ordering across left subtree, node, and right subtree; fits key-based search and ordered traversal.
+- **Sorted array/list:** stores all elements in global order; fits binary search and range scans.
 
-Cả ba đều có thể lưu cùng một tập giá trị, nhưng **bất biến mà chúng duy trì khác nhau**. Vì vậy, chi phí tìm, chèn, xóa, lấy min/max và truy vấn khoảng cũng khác nhau.
+All three can store the same set of values, yet **the invariants they maintain differ**. Consequently, the costs of search, insertion, deletion, min/max retrieval, and range queries also differ.
 
 ~~~text
-Cùng tập khóa: {4, 7, 9, 10, 12, 15}
+Same set of keys: {4, 7, 9, 10, 12, 15}
 
-MIN-HEAP (mảng level-order):
+MIN-HEAP (level-order array):
 [4, 9, 7, 15, 12, 10]
 
 BST:
@@ -27,42 +27,42 @@ SORTED ARRAY:
 [4, 7, 9, 10, 12, 15]
 ~~~
 
-Trong ví dụ, heap đặt 4 ở gốc và chỉ yêu cầu cha không lớn hơn con. BST sắp thứ tự theo các nhánh trái/phải. Dãy đã sắp xếp đặt toàn bộ phần tử theo thứ tự từ trái sang phải.
+In the example, the heap places 4 at the root and only requires parents not to exceed children. The BST orders keys across left/right branches. The sorted array places all elements in order from left to right.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Heap và hàng đợi ưu tiên** này giúp chọn đúng giữa heap, BST và dãy đã sắp xếp theo loại truy vấn của ứng dụng.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to select appropriate structures. This lesson in the **Heaps and Priority Queues** chapter helps choose properly among heaps, BSTs, and sorted sequences based on an application's query workload.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phát biểu chính xác bất biến heap, BST và sorted array.
-2. Giải thích vì sao heap không giữ thứ tự toàn cục như BST hoặc dãy đã sắp xếp.
-3. So sánh chi phí peek, insert, extract, search, delete, update và range scan.
-4. Phân biệt tìm min/max với tìm một khóa bất kỳ.
-5. Chọn cấu trúc cho hàng đợi ưu tiên, từ điển có thứ tự và truy vấn theo khoảng.
-6. Viết ví dụ Python với heapq, bisect và BST.
-7. Nhận diện các trường hợp cần thêm chỉ mục hoặc kết hợp nhiều cấu trúc.
+1. State the exact invariants of heaps, BSTs, and sorted arrays.
+2. Explain why a heap does not maintain global order like a BST or sorted sequence.
+3. Compare costs of peek, insert, extract, search, delete, update, and range scan.
+4. Distinguish finding min/max from searching for an arbitrary key.
+5. Choose structures for priority queues, ordered dictionaries, and range queries.
+6. Write Python examples with `heapq`, `bisect`, and a BST.
+7. Identify cases needing an extra index or combining multiple structures.
 
-## 2. Heap: ưu tiên ở gốc, không sắp xếp toàn bộ
+## 2. Heap: Priority at Root, Not Fully Sorted
 
-**Binary heap** là một cây nhị phân gần đầy đủ (complete binary tree) thỏa mãn **heap-order property**. Nó thường được lưu bằng mảng.
+A **binary heap** is a complete binary tree satisfying the **heap-order property**. It is commonly stored in an array.
 
-Có hai loại chính:
+There are two main kinds:
 
-- **Min-heap:** khóa ở cha nhỏ hơn hoặc bằng khóa ở mỗi con.
-- **Max-heap:** khóa ở cha lớn hơn hoặc bằng khóa ở mỗi con.
+- **Min-heap:** each parent's key is less than or equal to each child's key.
+- **Max-heap:** each parent's key is greater than or equal to each child's key.
 
-Với min-heap:
+For a min-heap:
 
 \[
 key(parent(v))\le key(v).
 \]
 
-Với max-heap:
+For a max-heap:
 
 \[
 key(parent(v))\ge key(v).
 \]
 
-### 2.1. Min-heap
+### 2.1. Min-Heap
 
 ~~~text
           4
@@ -71,25 +71,25 @@ key(parent(v))\ge key(v).
       / \   /
      15 12 10
 
-Mảng level-order:
+Level-order array:
 [4, 9, 7, 15, 12, 10]
 ~~~
 
-Kiểm tra:
+Check:
 
-- 4 ≤ 9 và 4 ≤ 7.
-- 9 ≤ 15 và 9 ≤ 12.
+- 4 ≤ 9 and 4 ≤ 7.
+- 9 ≤ 15 and 9 ≤ 12.
 - 7 ≤ 10.
 
-Do đó, phần tử nhỏ nhất toàn heap nằm ở gốc: **4**.
+Thus the smallest element in the entire heap sits at the root: **4**.
 
-### 2.2. Heap không có thứ tự giữa anh em
+### 2.2. A Heap Has No Order Between Siblings
 
-Ở gốc, 9 và 7 đều là con hợp lệ của 4. Heap không yêu cầu con trái nhỏ hơn con phải; ở đây 9 > 7 vẫn hoàn toàn đúng.
+At the root, 9 and 7 are both valid children of 4. A heap does not require the left child to be smaller than the right child; here `9 > 7` is completely valid.
 
-Tương tự, heap không yêu cầu mọi nút bên trái nhỏ hơn mọi nút bên phải như BST. Nó chỉ áp dụng quan hệ giữa **cha và từng con trực tiếp**.
+Similarly, a heap does not require every node on the left to be smaller than every node on the right like a BST. It enforces ordering only between **a parent and each direct child**.
 
-Tính chất cha–con kéo theo rằng trong min-heap, một tổ tiên không lớn hơn hậu duệ của nó trên đường đi. Nhưng hai nhánh khác nhau vẫn có thể đan xen giá trị.
+The parent–child property implies that in a min-heap, an ancestor is no larger than its descendants along a path. Yet two different branches can interleave values.
 
 ~~~text
           4
@@ -97,9 +97,9 @@ Tính chất cha–con kéo theo rằng trong min-heap, một tổ tiên không 
        9     7
 ~~~
 
-Ở hình này, cây con trái có 9, cây con phải có 7. Không thể kết luận rằng “mọi khóa trái nhỏ hơn mọi khóa phải”.
+In this diagram, the left subtree has 9 and the right subtree has 7. You cannot conclude that "every left key is smaller than every right key."
 
-### 2.3. Max-heap
+### 2.3. Max-Heap
 
 ~~~text
           15
@@ -108,19 +108,19 @@ Tính chất cha–con kéo theo rằng trong min-heap, một tổ tiên không 
       / \    /
      4   9  7
 
-Mảng:
+Array:
 [15, 12, 10, 4, 9, 7]
 ~~~
 
-Phần tử lớn nhất nằm ở gốc. Max-heap thường dùng khi cần lấy ưu tiên cao nhất; min-heap dùng khi cần lấy giá trị nhỏ nhất tiếp theo.
+The largest element sits at the root. Max-heaps are commonly used when extracting the highest priority; min-heaps when extracting the next smallest value.
 
-## 3. BST: thứ tự toàn cục theo các miền cây con
+## 3. BST: Global Order Across Subtree Ranges
 
-**Binary Search Tree** giữ bất biến:
+A **Binary Search Tree** maintains the invariant:
 
-- Mọi khóa trong cây con trái nhỏ hơn khóa nút.
-- Mọi khóa trong cây con phải lớn hơn khóa nút.
-- Quy tắc khóa trùng phải được xác định rõ; ví dụ trong bài này dùng khóa duy nhất.
+- Every key in the left subtree is smaller than the node's key.
+- Every key in the right subtree is larger than the node's key.
+- Duplicate key rules must be specified clearly; examples in this lesson use unique keys.
 
 ~~~text
              9
@@ -130,30 +130,30 @@ Phần tử lớn nhất nằm ở gốc. Max-heap thường dùng khi cần l�
             7 10  15
 ~~~
 
-BST không yêu cầu hai cây con có số nút bằng nhau, nhưng quan hệ thứ tự phải đúng cho **toàn bộ cây con**, không chỉ hai con trực tiếp.
+A BST does not require both subtrees to have equal node counts, yet the ordering relation must hold for the **entire subtree**, not just the two direct children.
 
-### 3.1. Duyệt inorder cho thứ tự tăng
+### 3.1. Inorder Traversal Produces Ascending Order
 
-Với BST có khóa duy nhất, duyệt:
+In a BST with unique keys, traversing:
 
-1. Cây con trái.
-2. Nút hiện tại.
-3. Cây con phải.
+1. Left subtree.
+2. Current node.
+3. Right subtree.
 
-sẽ trả về các khóa tăng dần:
+returns keys in ascending order:
 
 \[
 4,\ 7,\ 9,\ 10,\ 12,\ 15.
 \]
 
-Đây là khác biệt quan trọng với heap: **BST có thể xuất toàn bộ khóa theo thứ tự bằng inorder**, còn heap không đảm bảo thứ tự đó.
+This is a major difference from a heap: **a BST can output all keys in sorted order via inorder traversal**, whereas a heap offers no such guarantee.
 
-### 3.2. Chiều cao BST ảnh hưởng hiệu năng
+### 3.2. BST Height Affects Performance
 
-Nếu BST cân bằng, chiều cao h = O(log n), nên tìm/chèn/xóa thường O(log n). Nhưng BST thông thường không tự cân bằng:
+If a BST is balanced, height h = O(log n), so search/insert/delete are typically O(log n). However, a plain BST does not self-balance:
 
 ~~~text
-Chèn 4, 7, 9, 10, 12, 15 theo thứ tự tăng:
+Insert 4, 7, 9, 10, 12, 15 in ascending order:
 
 4
  \
@@ -168,54 +168,54 @@ Chèn 4, 7, 9, 10, 12, 15 theo thứ tự tăng:
             15
 ~~~
 
-Cây trở thành chuỗi có chiều cao n−1. Tìm kiếm và cập nhật trong trường hợp xấu nhất mất O(n). AVL, Red-Black tree và các BST tự cân bằng dùng thêm quy tắc để giới hạn chiều cao.
+The tree degenerates into a chain of height n−1. Search and updates take O(n) in the worst case. AVL, Red-Black trees, and other self-balancing BSTs apply extra rules to bound height.
 
-## 4. Dãy đã sắp xếp: thứ tự nằm ngay trong vị trí
+## 4. Sorted Sequence: Order Lives in the Positions
 
-Một **sorted array** lưu phần tử theo thứ tự không giảm hoặc tăng nghiêm ngặt tùy chính sách khóa:
+A **sorted array** stores elements in non-decreasing or strictly increasing order depending on the key policy:
 
 ~~~text
 Index:  0  1  2   3   4   5
 Value: [4, 7, 9, 10, 12, 15]
 ~~~
 
-Mỗi phần tử ở vị trí i không lớn hơn phần tử ở vị trí i+1. Vì mảng có truy cập ngẫu nhiên O(1), ta có thể dùng **binary search** để tìm vị trí của một khóa trong O(log n).
+Each element at position i is no greater than the element at position i+1. Because an array has O(1) random access, we can use **binary search** to locate a key's position in O(log n).
 
-### 4.1. Đánh đổi khi chèn
+### 4.1. Insertion Trade-Off
 
-Muốn chèn 8 vào giữa 7 và 9:
+To insert 8 between 7 and 9:
 
 ~~~text
-Trước: [4, 7, 9, 10, 12, 15]
+Before: [4, 7, 9, 10, 12, 15]
 
-Sau:   [4, 7, 8, 9, 10, 12, 15]
-                   <- các phần tử phía sau phải dịch
+After:  [4, 7, 8, 9, 10, 12, 15]
+                   <- trailing elements must shift
 ~~~
 
-Tìm vị trí chèn mất O(log n), nhưng dịch các phần tử để tạo ô trống có thể mất O(n). Vì thế, sorted array phù hợp khi đọc/tìm kiếm nhiều và cập nhật ít hoặc theo lô.
+Finding the insertion slot takes O(log n), yet shifting elements to open a slot can take O(n). Thus sorted arrays suit read/search-heavy workloads with infrequent or batched updates.
 
-### 4.2. Xóa cũng cần dịch
+### 4.2. Deletion Also Requires Shifting
 
-Xóa 9 khỏi:
+Deleting 9 from:
 
 ~~~text
 [4, 7, 9, 10, 12, 15]
 ~~~
 
-cần dồn 10, 12, 15 sang trái để lấp khoảng trống. Tìm vị trí O(log n), nhưng dịch phần tử O(n).
+requires shifting 10, 12, 15 left to close the gap. Finding the slot is O(log n), yet shifting elements is O(n).
 
-## 5. Ba bất biến không thể đánh đồng
+## 5. Three Invariants That Cannot Be Conflated
 
-| Cấu trúc | Bất biến chính | Điều được đảm bảo trực tiếp |
+| Structure | Core Invariant | What Is Directly Guaranteed |
 | --- | --- | --- |
-| **Min-heap** | Cha ≤ từng con; hình dạng complete | Min ở gốc |
-| **Max-heap** | Cha ≥ từng con; hình dạng complete | Max ở gốc |
-| **BST** | Mọi khóa trái < nút < mọi khóa phải theo toàn cây con | Tìm theo thứ tự và inorder có thứ tự |
-| **Sorted array** | Phần tử được lưu theo thứ tự toàn cục | Binary search và quét tuần tự có thứ tự |
+| **Min-heap** | Parent ≤ each child; complete shape | Min at root |
+| **Max-heap** | Parent ≥ each child; complete shape | Max at root |
+| **BST** | All left keys < node < all right keys across entire subtrees | Ordered search and sorted inorder traversal |
+| **Sorted array** | Elements stored in global sorted order | Binary search and ordered sequential scan |
 
-Một heap không phải BST chỉ vì nó là cây. Một BST không phải heap chỉ vì gốc tình cờ là khóa nhỏ nhất. Một mảng không phải heap chỉ vì phần tử đầu là min.
+A heap is not a BST merely because it is a tree. A BST is not a heap merely because its root happens to be the smallest key. An array is not a heap merely because its first element is the minimum.
 
-### 5.1. Cùng gốc nhưng chưa chắc cùng cấu trúc
+### 5.1. Same Root Does Not Imply Same Structure
 
 ~~~text
 Min-heap:
@@ -233,102 +233,84 @@ BST:
          7 10  15
 ~~~
 
-Min-heap chỉ cho biết gốc 4 là nhỏ nhất và quan hệ cha–con đúng. BST cho biết khóa 4 nằm ở miền trái của 9, 7 nằm giữa 4 và 9, v.v. Cấu trúc nào đúng phụ thuộc câu hỏi ứng dụng cần trả lời.
+A min-heap tells us only that root 4 is smallest and parent–child relations hold. A BST tells us key 4 sits in 9's left range, 7 sits between 4 and 9, and so on. Which structure is right depends on the questions the application must answer.
 
-## 6. Bảng so sánh thao tác
+## 6. Operation Comparison Table
 
-Giả định:
+Assumptions:
 
-- Heap là **binary heap** lưu bằng mảng.
-- BST trong cột trung bình là cây cân bằng hoặc kỳ vọng cân bằng; cột xấu nhất cho BST thường không tự cân bằng.
-- Sorted array là mảng động đã duy trì thứ tự.
-- Các khóa duy nhất, trừ khi ghi chú khác.
+- Heap is an array-backed **binary heap**.
+- BST in the balanced column is a self-balancing or expected-balanced tree; unbalanced worst case applies to plain non-self-balancing BSTs.
+- Sorted array is a dynamic array maintaining sorted order.
+- Keys are unique unless noted otherwise.
 
-| Thao tác | Binary heap | BST cân bằng | Sorted array |
+| Operation | Binary heap | Balanced BST | Sorted array |
 | --- | --- | --- | --- |
-| Xem min (min-heap) | **O(1)** | O(log n) nếu không cache min; O(1) nếu giữ con trỏ min | **O(1)** ở đầu |
-| Xem max (max-heap) | **O(1)** | O(log n) nếu không cache max; O(1) nếu giữ con trỏ max | **O(1)** ở cuối |
-| Lấy và xóa min (min-heap) | **O(log n)** | O(log n) để tìm/xóa min | O(n) để xóa đầu trong mảng liên tiếp |
-| Lấy và xóa max (max-heap) | **O(log n)** | O(log n) để tìm/xóa max | **O(1)** nếu bỏ phần tử cuối |
-| Chèn | O(log n) | O(log n) | O(n) do dịch |
-| Tìm khóa bất kỳ | O(n) | O(log n) | O(log n) |
-| Xóa khóa bất kỳ | O(n) để tìm vị trí + O(log n) sửa heap | O(log n) | O(n) |
-| Duyệt toàn bộ theo thứ tự | Không trực tiếp; thường O(n log n) nếu lấy dần | O(n) inorder | O(n) |
-| Range scan | Không thuận tiện; có thể phải xét O(n) hoặc sắp kết quả | O(log n + k) nếu cân bằng | O(log n + k) |
-| Build từ n phần tử | **O(n)** bằng heapify | O(n log n) nếu chèn lần lượt; O(n) nếu xây cân bằng từ dãy đã sắp | O(n log n) để sort tổng quát |
+| Peek min (min-heap) | **O(1)** | O(log n) without cached min; O(1) with min pointer | **O(1)** at front |
+| Peek max (max-heap) | **O(1)** | O(log n) without cached max; O(1) with max pointer | **O(1)** at end |
+| Pop min (min-heap) | **O(log n)** | O(log n) to locate/remove min | O(n) to remove front in contiguous array |
+| Pop max (max-heap) | **O(log n)** | O(log n) to locate/remove max | **O(1)** if popping last element |
+| Insert | O(log n) | O(log n) | O(n) due to shifting |
+| Search arbitrary key | O(n) | O(log n) | O(log n) |
+| Delete arbitrary key | O(n) to locate + O(log n) repair heap | O(log n) | O(n) |
+| Traverse all in order | Not direct; typically O(n log n) via repeated pops | O(n) inorder | O(n) |
+| Range scan | Inconvenient; may need O(n) inspection or sorting results | O(log n + k) if balanced | O(log n + k) |
+| Build from n elements | **O(n)** via heapify | O(n log n) via sequential inserts; O(n) if built balanced from sorted sequence | O(n log n) for general sort |
 
-Trong bảng, k là số phần tử được trả về trong khoảng.
+In the table, `k` is the number of elements returned in the range.
 
-### 6.1. Ghi chú về lấy min khỏi sorted array
+### 6.1. Note on Extracting Min from a Sorted Array
 
-Với mảng tăng dần lưu liên tiếp, xóa min ở đầu phải dịch n−1 phần tử còn lại sang trái nên O(n). Ngược lại, xóa max ở cuối thường chỉ cần bỏ phần tử cuối, O(1) trong mô hình mảng động. Nếu ứng dụng chỉ cần **đọc min hoặc max** thì cả hai đều O(1).
+In a contiguous ascending array, deleting min at the front must shift the remaining n−1 elements left, taking O(n). Conversely, deleting max at the end typically just drops the last element in O(1) in a dynamic array model. If the application only needs to **read min or max**, both are O(1).
 
-Một deque hoặc cấu trúc khác có thể tối ưu đầu/cuối nhưng sẽ thay đổi hợp đồng truy cập ngẫu nhiên và binary search; không còn là sorted array liên tiếp chuẩn như đang so sánh.
+A deque or other structure could optimize both ends yet would alter random access and binary search contracts; it would no longer be the standard contiguous sorted array compared here.
 
-### 6.2. BST không cân bằng
+### 6.2. Unbalanced BST
 
-Nếu BST có chiều cao h:
+If a BST has height h:
 
-- Tìm/chèn/xóa: O(h).
-- Xấu nhất h=n−1 ⇒ O(n).
-- Cân bằng h=O(log n) ⇒ O(log n).
+- Search/insert/delete: O(h).
+- Worst case h=n−1 ⇒ O(n).
+- Balanced h=O(log n) ⇒ O(log n).
 
-Không nên ghi “BST luôn O(log n)” nếu đề bài không nói cây tự cân bằng hoặc có giả định phân bố đầu vào.
+Never write "BST is always O(log n)" unless the problem specifies self-balancing or input distribution assumptions.
 
-## 7. Tìm min/max khác với tìm khóa bất kỳ
+## 7. Finding Min/Max Differs from Searching an Arbitrary Key
 
-Đây là khác biệt dễ bị nhầm nhất khi so sánh heap với BST.
+This is the most common source of confusion when comparing heaps with BSTs.
 
-### 7.1. Min-heap
+### 7.1. Min-Heap
 
-Min nằm ở gốc nên:
+The minimum sits at the root, so:
 
-- Xem min: O(1).
-- Lấy và xóa min: O(log n), vì sau khi bỏ gốc cần đưa phần tử cuối lên và sift down.
-- Tìm một khóa bất kỳ: O(n) trong trường hợp tổng quát, vì heap không sắp xếp các nhánh theo khóa.
+- Peek min: O(1).
+- Pop min: O(log n), because after removing the root we move the last element up and sift down.
+- Search arbitrary key: O(n) in general, because a heap does not partition branches by key.
 
 ### 7.2. BST
 
-Trong BST:
+In a BST:
 
-- Min là nút ngoài cùng bên trái.
-- Max là nút ngoài cùng bên phải.
-- Tìm khóa bất kỳ đi trái/phải theo so sánh.
+- Min is the leftmost node.
+- Max is the rightmost node.
+- Searching an arbitrary key branches left or right by comparison.
 
-Với cây cân bằng, các thao tác này O(log n). Với BST suy biến, có thể O(n).
+In a balanced tree, these operations are O(log n). In a degenerate BST, they can be O(n).
 
-### 7.3. Sorted array
+### 7.3. Sorted Array
 
-Trong mảng tăng dần:
+In an ascending array:
 
-- Min ở index 0.
-- Max ở index n−1.
-- Tìm khóa bất kỳ bằng binary search O(log n).
-- Quét mọi khóa trong khoảng liên tiếp rất thuận tiện.
+- Min is at index 0.
+- Max is at index n−1.
+- Searching an arbitrary key via binary search is O(log n).
+- Scanning all keys within a contiguous range is very convenient.
 
-**Kết luận:** Heap tối ưu việc lấy phần tử ưu tiên ở một đầu; BST tối ưu thao tác từ điển có thứ tự; sorted array tối ưu truy vấn đọc theo vị trí và khoảng khi ít cập nhật.
+**Conclusion:** Heaps optimize extracting the priority element at one end; BSTs optimize ordered dictionary operations; sorted arrays optimize positional and range reads when updates are rare.
 
-## 8. Vì sao heap không tìm nhanh một khóa bất kỳ?
+## 8. Why Can't a Heap Quickly Find an Arbitrary Key?
 
-Xét min-heap:
-
-~~~text
-             2
-           /   \
-          8     5
-         / \   / \
-        12  9  7  6
-~~~
-
-Muốn tìm khóa 7:
-
-- Tại gốc 2, biết 7 không nhỏ hơn 2 nhưng không biết nên bỏ hẳn nhánh trái hay phải.
-- Nhánh trái có thể chứa 7 hoặc không; nhánh phải cũng vậy.
-- Heap-order chỉ cho phép loại bỏ một nhánh khi có thể chứng minh mọi nút trong nhánh đó không thể chứa khóa cần tìm. Với min-heap, nếu nút hiện tại lớn hơn khóa cần tìm thì các hậu duệ của nó cũng lớn hơn; nhưng nếu nút nhỏ hơn khóa cần tìm, không thể kết luận nhánh nào chứa nó.
-
-Trong trường hợp xấu nhất vẫn phải thăm O(n) nút.
-
-Ví dụ:
+Consider the min-heap:
 
 ~~~text
              2
@@ -338,11 +320,29 @@ Ví dụ:
         12  9  7  6
 ~~~
 
-Tìm 7 có thể đi tới nhánh phải, nhưng nếu tìm 9 hoặc 12 ta phải xem nhánh trái; heap không cho phép định tuyến duy nhất như BST.
+To search for key 7:
 
-## 9. Vì sao BST không lấy min/max nhanh như heap?
+- At root 2, knowing 7 is not smaller than 2 does not tell us whether to prune the left or right branch.
+- The left branch might contain 7 or not; the right branch might as well.
+- Heap-order lets us prune a branch only when we can prove no node in that branch can hold the target key. In a min-heap, if the current node exceeds the target key then its descendants also exceed it; yet if the current node is smaller than the target key, neither branch can be ruled out.
 
-BST không giữ phần tử nhỏ nhất ở root. Với cây:
+In the worst case, O(n) nodes must be visited.
+
+Example:
+
+~~~text
+             2
+           /   \
+          8     5
+         / \   / \
+        12  9  7  6
+~~~
+
+Searching for 7 might hit the right branch, while searching for 9 or 12 requires checking the left branch; a heap offers no unique routing like a BST.
+
+## 9. Why Doesn't a BST Get Min/Max as Fast as a Heap?
+
+A BST does not keep the smallest element at the root. In the tree:
 
 ~~~text
           9
@@ -352,13 +352,13 @@ BST không giữ phần tử nhỏ nhất ở root. Với cây:
          7 10  15
 ~~~
 
-Để tìm min, phải đi theo con trái: 9 → 4. Với cây lớn, đường này dài O(h). Nếu cây cân bằng, O(log n); nếu suy biến, O(n).
+To find the minimum, you must follow left children: `9 → 4`. In a large tree, this path has length O(h). If balanced, O(log n); if degenerate, O(n).
 
-Có thể cache một con trỏ tới nút min/max để đọc O(1), nhưng khi chèn/xóa nút cực trị phải cập nhật con trỏ đó. Cấu trúc vẫn cần giữ bất biến BST và chi phí cập nhật tương ứng.
+You can cache a pointer to the min/max node for O(1) reads, yet inserting or deleting the extremum must update that pointer. The structure still incurs BST invariant and update costs.
 
-## 10. Dãy đã sắp xếp: binary search nhanh nhưng cập nhật đắt
+## 10. Sorted Sequence: Fast Binary Search, Expensive Updates
 
-Binary search loại bỏ một nửa khoảng tìm kiếm sau mỗi lần so sánh:
+Binary search halves the search interval on each comparison:
 
 ~~~text
 [4, 7, 9, 10, 12, 15]
@@ -366,69 +366,69 @@ Binary search loại bỏ một nửa khoảng tìm kiếm sau mỗi lần so s�
         mid=9
 ~~~
 
-Nếu tìm 12:
+To search for 12:
 
-1. So sánh với 9, đi nửa phải.
-2. So sánh với 12, tìm thấy.
+1. Compare with 9, go to the right half.
+2. Compare with 12, found.
 
-Số phép so sánh O(log n). Nhưng nếu chèn 11, phải dịch 12 và 15 để mở chỗ. Tìm vị trí nhanh không đồng nghĩa với chèn nhanh.
+Number of comparisons is O(log n). Yet to insert 11, 12 and 15 must shift to open a slot. Fast position lookup does not imply fast insertion.
 
-### 10.1. Sorted array và range query
+### 10.1. Sorted Array and Range Queries
 
-Muốn lấy các khóa trong [a,b]:
+To retrieve keys in `[a,b]`:
 
-1. Binary search vị trí đầu tiên ≥ a.
-2. Quét tới khi khóa > b.
+1. Binary search the first position ≥ a.
+2. Scan until key > b.
 
-Chi phí:
+Cost:
 
 \[
 O(\log n+k).
 \]
 
-Đây là lợi thế lớn nếu dữ liệu hiếm thay đổi và thường xuyên cần xuất một dải liên tiếp.
+This is a major advantage when data rarely changes and contiguous ranges are queried often.
 
-## 11. So sánh theo từng loại workload
+## 11. Comparing by Workload Type
 
-| Nhu cầu chính | Lựa chọn thường phù hợp | Lý do |
+| Primary Need | Typically Suitable Choice | Reason |
 | --- | --- | --- |
-| Liên tục lấy công việc có ưu tiên cao nhất/thấp nhất | Heap | Peek O(1), insert/extract O(log n) |
-| Tìm, chèn, xóa theo khóa và duyệt theo thứ tự | BST tự cân bằng | Các thao tác O(log n), inorder O(n) |
-| Dữ liệu ít đổi, tìm kiếm và range scan nhiều | Sorted array | Binary search O(log n), scan O(log n+k) |
-| Cần cả lookup theo ID lẫn lấy min ưu tiên | Hash map + heap | Hash map định vị, heap quản lý ưu tiên |
-| Cần top-k phần tử | Heap | Giữ k phần tử hoặc trích xuất k lần |
-| Cần median/rank và truy vấn thứ tự | Cây cân bằng có metadata hoặc hai heap | Phụ thuộc thao tác rank/select |
+| Repeatedly extract highest/lowest-priority job | Heap | O(1) peek, O(log n) insert/extract |
+| Search, insert, delete by key and ordered traversal | Self-balancing BST | O(log n) operations, O(n) inorder |
+| Mostly static data, frequent search and range scans | Sorted array | O(log n) binary search, O(log n+k) scan |
+| Need both lookup by ID and min priority extraction | Hash map + heap | Hash map locates, heap manages priority |
+| Need top-k elements | Heap | Retain k elements or extract k times |
+| Need median/rank and order queries | Balanced tree with metadata or two heaps | Depends on rank/select operations |
 
-### 11.1. Hàng đợi ưu tiên
+### 11.1. Priority Queue
 
-Một bộ lập lịch cần xử lý công việc có thời điểm/độ ưu tiên nhỏ nhất trước:
+A scheduler must process the job with the earliest time/smallest priority first:
 
-- Thêm công việc: heap insert O(log n).
-- Xem công việc kế tiếp: peek O(1).
-- Lấy công việc kế tiếp: extract O(log n).
+- Add job: heap insert O(log n).
+- Inspect next job: peek O(1).
+- Extract next job: extract O(log n).
 
-Nếu dùng sorted array, lấy min ở đầu dễ đọc nhưng xóa đầu cần dịch O(n); thêm công việc vào đúng vị trí cũng O(n).
+With a sorted array, reading min at the front is easy, yet deleting the front requires O(n) shifting, and inserting at the right position is also O(n).
 
-### 11.2. Từ điển có thứ tự
+### 11.2. Ordered Dictionary
 
-Một ứng dụng quản lý ID cần:
+An ID-management application needs:
 
-- Tìm ID bất kỳ.
-- Chèn/xóa ID.
-- Liệt kê ID tăng dần.
-- Tìm ID kế tiếp hoặc trước đó.
+- Lookup arbitrary ID.
+- Insert/delete ID.
+- List IDs in ascending order.
+- Find next or previous ID.
 
-BST tự cân bằng phù hợp hơn heap vì nó duy trì quan hệ thứ tự giữa toàn bộ khóa. Sorted array cũng phù hợp nếu dữ liệu ít cập nhật.
+A self-balancing BST fits better than a heap because it maintains ordering across all keys. A sorted array also works if updates are infrequent.
 
-### 11.3. Bảng điểm ít cập nhật
+### 11.3. Rarely Updated Leaderboard
 
-Nếu dữ liệu được nạp theo lô rồi chủ yếu đọc, sorted array hoặc danh sách đã sắp có thể đơn giản và hiệu quả. Nếu cập nhật liên tục, chi phí dịch phần tử cần được cân nhắc.
+If data is batch-loaded and mainly read afterward, a sorted array or sorted list can be simple and effective. If updates happen continuously, element-shifting costs must be considered.
 
-## 12. Heap array và công thức chỉ số
+## 12. Heap Arrays and Index Formulas
 
-Binary heap thường dùng mảng vì hình dạng complete cho phép suy ra con/cha từ index mà không cần lưu pointer.
+Binary heaps usually use arrays because complete shape allows deriving children/parents from indices without storing pointers.
 
-Với mảng 0-based, nút ở index i có:
+For a 0-based array, a node at index i has:
 
 \[
 left(i)=2i+1,\qquad right(i)=2i+2,
@@ -439,11 +439,11 @@ parent(i)=\left\lfloor\frac{i-1}{2}\right\rfloor
 \quad (i>0).
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
-Mảng: [4, 9, 7, 15, 12, 10]
-Index: 0  1  2   3   4   5
+Array: [4, 9, 7, 15, 12, 10]
+Index:  0  1  2   3   4   5
 
           4(0)
          /    \
@@ -452,76 +452,76 @@ Index: 0  1  2   3   4   5
     15(3)12(4)10(5)
 ~~~
 
-Heap không cần giữ các khoảng trống trong mảng; đây là lý do bất biến **complete tree** quan trọng với binary heap.
+A heap needs no gaps in the array; this is why the **complete tree** invariant matters for binary heaps.
 
-## 13. Các thao tác heap và vì sao O(log n)
+## 13. Heap Operations and Why They Are O(log n)
 
-Với n phần tử, chiều cao complete binary tree là O(log n).
+With n elements, the height of a complete binary tree is O(log n).
 
 ### 13.1. Insert
 
-1. Thêm phần tử vào cuối mảng.
-2. Sift up: so sánh với cha và đổi chỗ khi vi phạm heap-order.
-3. Dừng khi đúng vị trí hoặc tới root.
+1. Append element at the end of the array.
+2. Sift up: compare with parent and swap when heap-order is violated.
+3. Stop when in valid position or at root.
 
-Mỗi bước đi lên một mức, tối đa O(log n).
+Each step moves up one level, at most O(log n).
 
-### 13.2. Extract min
+### 13.2. Extract Min
 
-1. Lưu phần tử gốc để trả về.
-2. Đưa phần tử cuối mảng lên gốc.
-3. Xóa ô cuối.
-4. Sift down: đổi với con nhỏ hơn nếu vi phạm min-heap.
-5. Dừng khi đúng heap-order.
+1. Save root element to return.
+2. Move last array element to root.
+3. Pop last slot.
+4. Sift down: swap with smaller child if min-heap order is violated.
+5. Stop when heap-order holds.
 
-Đường đi xuống tối đa O(log n).
+Downward path is at most O(log n).
 
 ### 13.3. Heapify
 
-Xây heap từ một mảng chưa sắp xếp bằng phương pháp bottom-up có thể đạt **O(n)**, không phải O(n log n). Các nút gần lá có ít tầng phải sift; chỉ một số ít nút gần gốc cần đi xa.
+Building a heap from an unsorted array bottom-up achieves **O(n)**, not O(n log n). Nodes near leaves have very few levels to sift; only a few nodes near the root can travel far.
 
-## 14. BST: thao tác phụ thuộc chiều cao
+## 14. BST: Height-Dependent Operations
 
-Trong BST:
+In a BST:
 
-- **Search:** so sánh với nút hiện tại, đi trái hoặc phải.
-- **Insert:** tìm vị trí null phù hợp, gắn nút mới.
-- **Delete:** xử lý lá, một con hoặc hai con.
-- **Inorder:** trả tất cả khóa tăng dần.
+- **Search:** compare with current node, branch left or right.
+- **Insert:** find appropriate null slot, attach new node.
+- **Delete:** handle leaf, one child, or two children.
+- **Inorder:** return all keys in ascending order.
 
-Nếu cây tự cân bằng, các thao tác search/insert/delete O(log n). Với BST không cân bằng, chúng O(h), có thể O(n).
+If self-balancing, search/insert/delete take O(log n). In an unbalanced BST, they take O(h), which can be O(n).
 
-### 14.1. Xóa nút có hai con
+### 14.1. Deleting a Node with Two Children
 
-Một cách phổ biến:
+One common approach:
 
-1. Tìm successor inorder (nút nhỏ nhất của cây con phải).
-2. Thay khóa/payload của nút cần xóa bằng successor hoặc chuyển nút successor lên.
-3. Xóa successor ở vị trí cũ; vị trí cũ có tối đa một con.
+1. Find the inorder successor (smallest node in the right subtree).
+2. Replace the deleted node's key/payload with the successor's, or relocate the successor node up.
+3. Delete the successor from its old slot; that old slot has at most one child.
 
-Đây là thao tác có ý nghĩa thứ tự mà heap không cung cấp trực tiếp.
+This is an order-based operation that a heap does not directly support.
 
-## 15. Sorted array: thao tác và giới hạn
+## 15. Sorted Array: Operations and Limits
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 | --- | --- |
-| Truy cập phần tử index i | O(1) |
-| Tìm bằng binary search | O(log n) |
-| Lấy phần tử nhỏ nhất/lớn nhất | O(1) |
-| Chèn đúng vị trí | O(n) |
-| Xóa phần tử bất kỳ | O(n) |
-| Quét toàn bộ | O(n) |
-| Quét khoảng có k kết quả | O(log n+k) |
+| Access element at index i | O(1) |
+| Search via binary search | O(log n) |
+| Get min/max element | O(1) |
+| Insert in sorted position | O(n) |
+| Delete arbitrary element | O(n) |
+| Full scan | O(n) |
+| Range scan with k results | O(log n+k) |
 
-Mảng động có thể cần cấp phát và copy toàn bộ khi hết capacity. Chi phí chèn đã O(n) do dịch phần tử; resize có thể làm một lần chèn cụ thể đắt hơn nữa, dù append cuối mảng động có amortized O(1).
+Dynamic arrays may need to reallocate and copy everything when capacity fills. Insertion is already O(n) due to shifting; resizing can make a particular insertion even costlier, even though appending at the end of a dynamic array is amortized O(1).
 
-## 16. Python: cùng một tập khóa với heap, sorted array và BST
+## 16. Python: Same Key Set with Heap, Sorted Array, and BST
 
-Ví dụ dùng khóa duy nhất và Python 3.10 trở lên. Ta dùng:
+The example uses unique keys and Python 3.10+. We use:
 
-- heapq cho min-heap.
-- bisect cho sorted array.
-- Một BST đơn giản để minh họa bất biến thứ tự.
+- `heapq` for min-heap.
+- `bisect` for sorted array.
+- A simple BST to illustrate the ordering invariant.
 
 ~~~python
 import heapq
@@ -530,7 +530,7 @@ from bisect import bisect_left, insort
 
 values = [9, 4, 15, 7, 12, 10]
 
-# 1) Min-heap: phần tử nhỏ nhất luôn ở index 0.
+# 1) Min-heap: smallest element is always at index 0.
 heap = values.copy()
 heapq.heapify(heap)  # O(n)
 assert heap[0] == 4
@@ -539,12 +539,12 @@ heapq.heappush(heap, 6)  # O(log n)
 smallest = heapq.heappop(heap)  # O(log n)
 assert smallest == 4
 
-# 2) Sorted array: duy trì thứ tự toàn cục.
+# 2) Sorted array: maintains global order.
 ordered = sorted(values)
 index = bisect_left(ordered, 10)  # O(log n)
 assert ordered[index] == 10
 
-insort(ordered, 6)  # O(n) do dịch phần tử
+insort(ordered, 6)  # O(n) due to element shifting
 assert ordered == [4, 6, 7, 9, 10, 12, 15]
 
 # Range query [7, 12].
@@ -553,7 +553,7 @@ hi = bisect_left(ordered, 13)
 assert ordered[lo:hi] == [7, 9, 10, 12]
 ~~~
 
-### 16.1. BST minh họa
+### 16.1. Illustrative BST
 
 ~~~python
 class BSTNode:
@@ -571,7 +571,7 @@ def bst_insert(root, key):
     elif key > root.key:
         root.right = bst_insert(root.right, key)
     else:
-        raise ValueError("không cho phép khóa trùng")
+        raise ValueError("duplicate keys not allowed")
     return root
 
 
@@ -600,312 +600,312 @@ assert not bst_contains(root, 99)
 assert list(bst_inorder(root)) == [4, 7, 9, 10, 12, 15]
 ~~~
 
-**Lưu ý:** Đây là BST không tự cân bằng. Với thứ tự đầu vào bất lợi, nó có thể suy biến và các thao tác O(n). Không lấy ví dụ nhỏ này làm bảo đảm O(log n).
+**Note:** This is a non-self-balancing BST. Under adverse insertion orders, it can degenerate and operations become O(n). Do not take this small example as an O(log n) guarantee.
 
-## 17. Tìm và xóa một phần tử bất kỳ trong heap
+## 17. Searching and Deleting an Arbitrary Element in a Heap
 
-Heap tối ưu truy cập gốc, không tối ưu tìm theo giá trị tùy ý.
+Heaps optimize root access, not arbitrary-value lookup.
 
-### 17.1. Tìm kiếm
+### 17.1. Search
 
-Nếu không có chỉ mục phụ, thao tác contains(x) phải có thể duyệt cả mảng heap: O(n).
+Without an auxiliary index, `contains(x)` may have to scan the entire heap array: O(n).
 
-### 17.2. Xóa một phần tử theo index
+### 17.2. Deleting an Element by Index
 
-Nếu đã biết index i:
+If index i is already known:
 
-1. Thay phần tử i bằng phần tử cuối.
-2. Bỏ phần tử cuối.
-3. Nếu phần tử mới vi phạm với cha, sift up; nếu vi phạm với con, sift down.
+1. Replace element i with the last element.
+2. Drop the last element.
+3. If the new element violates order with its parent, sift up; if it violates order with children, sift down.
 
-Sửa heap-order tốn O(log n). Nhưng nếu chỉ biết **giá trị x**, phải tìm index trước, thường O(n).
+Restoring heap-order costs O(log n). Yet if only **value x** is known, finding its index first typically takes O(n).
 
-### 17.3. Index map
+### 17.3. Index Map
 
-Một ứng dụng cần cập nhật ưu tiên theo task ID có thể duy trì:
+An application needing priority updates by task ID can maintain:
 
-- Heap lưu (priority, task_id).
-- Hash map task_id → heap_index.
+- Heap storing `(priority, task_id)`.
+- Hash map `task_id → heap_index`.
 
-Mỗi lần đổi chỗ trong heap phải cập nhật map. Khi đó tìm task theo ID kỳ vọng O(1), sau đó thay priority và sift up/down O(log n). Đổi lại, cài đặt phức tạp hơn và phải giữ bất biến map/heap đồng bộ.
+Every swap inside the heap must update the map. Then locating a task by ID is expected O(1), followed by priority change and sift up/down in O(log n). The trade-off is greater implementation complexity and keeping the map/heap invariants synchronized.
 
-## 18. Cập nhật khóa/ưu tiên: ba cấu trúc khác nhau
+## 18. Updating Keys/Priorities: Three Different Structures
 
-Giả sử giá trị ưu tiên của một phần tử đổi từ 30 xuống 5:
+Suppose an element's priority changes from 30 down to 5:
 
-- **Heap:** cần biết vị trí phần tử, cập nhật khóa rồi sift up trong min-heap. Nếu không có index map, tìm phần tử trước có thể O(n).
-- **BST:** thay khóa làm mất vị trí theo thứ tự; thường xóa khóa cũ rồi chèn khóa mới, mỗi thao tác O(h).
-- **Sorted array:** tìm vị trí cũ, xóa và dịch phần tử, sau đó chèn lại đúng vị trí; tổng O(n).
+- **Heap:** must know element position, update key, then sift up in a min-heap. Without an index map, finding the element first can take O(n).
+- **BST:** changing the key invalidates ordered position; typically delete old key then insert new key, each taking O(h).
+- **Sorted array:** locate old position, delete and shift elements, then re-insert at new sorted position; total O(n).
 
-Không nên sửa trực tiếp giá trị khóa bên trong heap hoặc BST mà bỏ qua việc phục hồi bất biến. Việc thay đổi key có thể làm phần tử nằm sai vị trí.
+Never mutate key values directly inside a heap or BST while skipping invariant restoration. Key changes can leave an element in an invalid position.
 
-## 19. Duyệt theo thứ tự và lấy nhiều phần tử nhỏ nhất
+## 19. Ordered Traversal and Retrieving Multiple Smallest Elements
 
 ### 19.1. BST
 
-Inorder trả toàn bộ n khóa theo thứ tự trong O(n). Nếu cây cân bằng và chỉ cần k khóa nhỏ nhất, có thể duyệt inorder rồi dừng sau k kết quả, với chi phí xấp xỉ O(log n+k) nếu dùng stack để bắt đầu từ min.
+Inorder returns all n keys in sorted order in O(n). If balanced and only the k smallest keys are needed, an inorder traversal can stop after k outputs, taking roughly O(log n+k) using a stack starting from the minimum.
 
-### 19.2. Sorted array
+### 19.2. Sorted Array
 
-Dãy đã có thứ tự; lấy k phần tử nhỏ nhất là đọc k phần tử đầu, O(k), không cần sắp xếp lại.
+The sequence is already sorted; getting the k smallest elements reads the first k items in O(k) without re-sorting.
 
 ### 19.3. Heap
 
-Heap không có thứ tự toàn cục. Gọi heappop k lần sẽ trả k phần tử nhỏ nhất theo thứ tự, chi phí O(k log n) với heap còn n phần tử (cận thường dùng). Nếu cần toàn bộ n phần tử tăng dần, có thể pop n lần O(n log n) hoặc dùng thuật toán heapsort.
+A heap lacks global order. Calling `heappop` k times returns the k smallest elements in order, costing O(k log n) for a heap of size n (standard bound). If all n elements are needed ascending, pop n times in O(n log n) or run heapsort.
 
-Không được lấy heap[:k] rồi kết luận đó là k phần tử nhỏ nhất; các vị trí tiếp theo trong mảng heap không nhất thiết được sắp.
+Never slice `heap[:k]` and assume those are the k smallest elements; subsequent slots in a heap array are not necessarily sorted.
 
-## 20. Tình huống chọn cấu trúc
+## 20. Structure-Selection Scenarios
 
-### 20.1. Bộ lập lịch công việc
+### 20.1. Job Scheduler
 
-Yêu cầu: luôn xử lý công việc có deadline hoặc độ ưu tiên gần nhất trước; công việc mới có thể đến bất kỳ lúc nào.
+Requirement: always process the job with the earliest deadline or highest priority first; new jobs can arrive anytime.
 
-**Chọn heap** vì:
+**Choose a heap** because:
 
-- Thêm O(log n).
-- Xem phần tử kế tiếp O(1).
-- Lấy phần tử kế tiếp O(log n).
+- Insert O(log n).
+- Peek next O(1).
+- Extract next O(log n).
 
-Nếu cần hủy công việc tùy ý theo ID, có thể kết hợp hash map và index map.
+If arbitrary cancellation by ID is needed, combine a hash map and an index map.
 
-### 20.2. Danh mục sản phẩm có truy vấn khoảng giá
+### 20.2. Product Catalog with Price Range Queries
 
-Yêu cầu: tìm theo mã sản phẩm, liệt kê giá trong [a,b], lấy sản phẩm kế tiếp theo thứ tự giá.
+Requirement: lookup by product code, list prices in `[a,b]`, retrieve next product in price order.
 
-**Chọn BST tự cân bằng** hoặc sorted array tùy tần suất cập nhật:
+**Choose a self-balancing BST** or sorted array depending on update frequency:
 
-- Nhiều insert/delete: BST tự cân bằng.
-- Ít thay đổi, đọc nhiều: sorted array.
-- Heap không phù hợp làm chỉ mục range theo giá vì không giữ thứ tự toàn cục.
+- Frequent inserts/deletes: self-balancing BST.
+- Rare updates, frequent reads: sorted array.
+- A heap is unsuitable as a price-range index because it lacks global order.
 
-### 20.3. Bộ nhớ đệm cần lấy phần tử nhỏ nhất
+### 20.3. Cache Evicting the Smallest Element
 
-Nếu chính sách luôn loại bỏ phần tử có timestamp/priority nhỏ nhất, min-heap phù hợp. Nếu cần đồng thời tìm và xóa theo key, có thể phối hợp hash map để định vị.
+If eviction policy always removes the element with the smallest timestamp/priority, a min-heap fits. If lookup and deletion by key are also needed, pair with a hash map to locate entries.
 
 ### 20.4. Top-k
 
-Muốn tìm k phần tử lớn nhất trong một luồng n phần tử, có thể giữ **min-heap kích thước k**:
+To find the k largest elements in an n-element stream, maintain a **min-heap of size k**:
 
-- Nạp k phần tử đầu.
-- Với mỗi phần tử mới, nếu lớn hơn root thì thay root và sift down.
-- Cuối cùng heap giữ k phần tử lớn nhất.
+- Load the first k elements.
+- For each new element, if larger than the root, replace the root and sift down.
+- At the end, the heap holds the k largest elements.
 
-Chi phí O(n log k), bộ nhớ O(k). Sorted array có thể duy trì k phần tử nhưng mỗi lần chèn có thể O(k); BST cân bằng cũng là một lựa chọn nếu cần thêm thao tác theo thứ tự.
+Cost is O(n log k), space is O(k). A sorted array can hold k elements yet each insert can take O(k); a balanced BST is also an option if extra ordered operations are required.
 
-## 21. Mini project: chọn cấu trúc cho bảng điều phối
+## 21. Mini Project: Choosing Structures for a Dispatch Console
 
-**Bối cảnh:** Một hệ thống có danh sách tác vụ. Mỗi tác vụ có task_id, priority, created_at. Nhóm phát triển cần hỗ trợ ba màn hình:
+**Context:** A system manages a list of tasks. Each task has `task_id`, `priority`, and `created_at`. The team needs to support three views:
 
-1. **Next task:** lấy tác vụ ưu tiên cao nhất (priority nhỏ nhất).
-2. **Task lookup:** tìm một tác vụ theo task_id.
-3. **Priority range:** liệt kê các tác vụ có priority trong [low, high] theo thứ tự tăng.
+1. **Next task:** extract the highest-priority task (smallest priority).
+2. **Task lookup:** find a task by `task_id`.
+3. **Priority range:** list tasks with priority in `[low, high]` in ascending order.
 
-Không có một cấu trúc đơn lẻ tối ưu cả ba yêu cầu.
+No single structure optimizes all three requirements alone.
 
-### 21.1. Thiết kế A — chỉ dùng heap
+### 21.1. Design A — Heap Only
 
-- Heap chứa (priority, sequence, task_id) để xử lý ưu tiên; sequence giúp xử lý ổn định khi priority bằng nhau.
-- Peek và pop nhanh.
-- Tìm task_id bất kỳ hoặc range theo priority không thuận tiện.
-- Có thể thêm hash map task_id → vị trí heap để hỗ trợ cập nhật/hủy.
+- Heap holds `(priority, sequence, task_id)` for priority processing; `sequence` keeps ties stable.
+- Fast peek and pop.
+- Arbitrary `task_id` lookup and priority range queries are inconvenient.
+- A `task_id → heap position` hash map can be added for updates/cancellations.
 
-### 21.2. Thiết kế B — chỉ dùng BST cân bằng
+### 21.2. Design B — Balanced BST Only
 
-- Khóa có thể là (priority, sequence) để tạo thứ tự duy nhất.
-- Tìm min ở nút trái nhất.
-- Inorder trả task theo priority.
-- Range query thuận tiện.
-- Lookup theo task_id cần một chỉ mục phụ nếu không muốn tìm theo priority.
+- Key can be `(priority, sequence)` to establish unique order.
+- Min sits at the leftmost node.
+- Inorder yields tasks by priority.
+- Range queries are convenient.
+- Lookup by `task_id` requires a secondary index unless searching by priority.
 
-### 21.3. Thiết kế C — sorted array
+### 21.3. Design C — Sorted Array
 
-- Binary search tìm priority và range.
-- Đọc min ở đầu O(1).
-- Chèn/xóa cần dịch O(n), không phù hợp nếu tác vụ đến liên tục với tốc độ cao.
+- Binary search locates priorities and ranges.
+- Reading min at the front is O(1).
+- Insert/delete requires O(n) shifting, unsuitable if tasks arrive continuously at high rates.
 
-### 21.4. Gợi ý thiết kế kết hợp
+### 21.4. Suggested Combined Design
 
-Một hệ thống có thể dùng:
+A system can use:
 
-- **Heap** cho next task.
-- **Hash map** cho lookup theo task_id.
-- **BST cân bằng hoặc sorted index** cho priority range.
+- **Heap** for next task.
+- **Hash map** for lookup by `task_id`.
+- **Balanced BST or sorted index** for priority ranges.
 
-Nếu có nhiều bản sao chỉ mục, cần quy định một thao tác cập nhật là một transaction logic: thay priority phải cập nhật heap, map và cây chỉ mục nhất quán. Không được để một cấu trúc báo priority mới trong khi cấu trúc khác vẫn giữ priority cũ.
+With multiple index copies, treat every update as a logical transaction: changing priority must update the heap, map, and index tree consistently. Never leave one structure reporting the new priority while another retains the old priority.
 
-### 21.5. Tiêu chí hoàn thành
+### 21.5. Completion Criteria
 
-Project đạt yêu cầu khi:
+The project succeeds when:
 
-- Đặc tả rõ tie-breaking khi priority bằng nhau.
-- Giải thích vì sao heap không thay thế được index range.
-- So sánh được chi phí khi insert, pop, lookup và range query.
-- Nếu dùng nhiều cấu trúc, có quy trình cập nhật đồng bộ.
-- Kiểm thử task trùng priority, cập nhật priority, hủy task và heap rỗng.
+- Tie-breaking for equal priorities is explicitly specified.
+- Why a heap cannot replace a range index is clearly explained.
+- Costs of insert, pop, lookup, and range query are compared.
+- If using multiple structures, a synchronized update procedure exists.
+- Tests cover duplicate priorities, priority updates, task cancellation, and empty heaps.
 
-## 22. Các lỗi suy luận thường gặp
+## 22. Common Reasoning Mistakes
 
-| Nhận định sai | Điều đúng |
+| Wrong Claim | Correct Fact |
 | --- | --- |
-| Heap luôn được sắp xếp | Heap chỉ giữ thứ tự cha–con |
-| Con trái heap nhỏ hơn con phải | Không có yêu cầu này |
-| Tìm khóa bất kỳ trong heap là O(log n) | Thường O(n), trừ khi có chỉ mục phụ |
-| BST luôn O(log n) | Chỉ khi cây được giữ cân bằng hoặc có giả định phù hợp |
-| Sorted array chèn O(log n) vì dùng binary search | Tìm vị trí O(log n), dịch phần tử O(n) |
-| Phần tử đầu heap là min và mảng còn lại tăng dần | Chỉ gốc được bảo đảm là min; phần còn lại không có thứ tự toàn cục |
-| Lấy k phần tử đầu mảng heap là top-k | Phải dùng heap operations hoặc thuật toán phù hợp |
-| Heap và BST đều là cây nên thay thế nhau | Bất biến và truy vấn tối ưu khác nhau |
-| Sorted array luôn tốt hơn BST vì binary search nhanh | Cập nhật mảng có chi phí dịch O(n) |
-| Có thể sửa trực tiếp priority trong heap | Phải phục hồi heap-order, thường sift up/down |
+| Heaps are always sorted | Heaps only maintain parent–child order |
+| Left child in a heap is smaller than right child | No such requirement |
+| Searching an arbitrary key in a heap is O(log n) | Typically O(n) unless a secondary index exists |
+| BST is always O(log n) | Only when kept balanced or under suitable input assumptions |
+| Sorted array insertion is O(log n) via binary search | Finding slot is O(log n), shifting elements is O(n) |
+| First heap element is min and rest are ascending | Only the root is guaranteed min; the rest lack global order |
+| Taking the first k elements of a heap array yields top-k | Must use heap operations or an appropriate algorithm |
+| Heaps and BSTs are both trees so they are interchangeable | Their invariants and optimal queries differ |
+| Sorted arrays always beat BSTs because binary search is fast | Array updates incur O(n) shifting |
+| Priority can be mutated directly in a heap | Heap-order must be restored, usually via sift up/down |
 
-## 23. Bài tập tự luyện và gợi ý
+## 23. Practice Exercises and Hints
 
-### Bài 1 — Nhận diện bất biến
+### Exercise 1 — Identifying Invariants
 
-Cho mảng [3, 8, 5, 12, 10, 9]. Nó có thể là min-heap không? Có phải sorted array không?
+Given array `[3, 8, 5, 12, 10, 9]`, can it be a min-heap? Is it a sorted array?
 
-**Gợi ý:** Có thể là min-heap vì mỗi cha không lớn hơn con; không phải sorted array vì 8 > 5.
+**Hint:** It can be a min-heap because every parent is no larger than its children; it is not a sorted array because 8 > 5.
 
-### Bài 2 — Tìm arbitrary key trong heap
+### Exercise 2 — Searching Arbitrary Key in a Heap
 
-Vì sao heap không thể dùng binary search để tìm khóa 17 như sorted array?
+Why can't a heap use binary search to find key 17 like a sorted array?
 
-**Gợi ý:** Không có thứ tự toàn cục trái/phải; chỉ biết quan hệ cha–con.
+**Hint:** There is no global left/right ordering; only parent–child relations are known.
 
-### Bài 3 — Min và max
+### Exercise 3 — Min and Max
 
-Trong min-heap, thao tác nào lấy min nhanh? Muốn lấy max có được O(1) không?
+In a min-heap, which operation retrieves min quickly? Can we retrieve max in O(1)?
 
-**Gợi ý:** Min ở root O(1); max có thể nằm ở bất kỳ lá nào, thường phải xét O(n) lá.
+**Hint:** Min is at the root in O(1); max can sit at any leaf, typically requiring checking up to O(n) leaves.
 
-### Bài 4 — BST suy biến
+### Exercise 4 — Degenerate BST
 
-Chèn 1,2,3,4,5 theo thứ tự vào BST thường. Chiều cao theo cạnh là bao nhiêu? Tìm 5 mất bao nhiêu bước?
+Insert 1,2,3,4,5 in order into a plain BST. What is the height in edges? How many steps to find 5?
 
-**Gợi ý:** h=4; tìm 5 đi qua 5 nút, O(n).
+**Hint:** h=4; finding 5 visits 5 nodes, O(n).
 
-### Bài 5 — Sorted array insertion
+### Exercise 5 — Sorted Array Insertion
 
-Chèn 13 vào [2,5,8,10,15,20]. Tìm vị trí cần chèn mất O(log n); dịch bao nhiêu phần tử trong cách lưu mảng liên tiếp?
+Insert 13 into `[2,5,8,10,15,20]`. Finding the insertion slot takes O(log n); how many elements shift in a contiguous array?
 
-**Gợi ý:** Chèn trước 15; dịch 15 và 20, tức hai phần tử trong ví dụ. Trường hợp xấu nhất dịch O(n).
+**Hint:** Insert before 15; shift 15 and 20, i.e. two elements in this example. Worst case shifts O(n).
 
-### Bài 6 — Range query
+### Exercise 6 — Range Query
 
-Một sorted array có n phần tử và truy vấn trả k phần tử trong [a,b]. Chi phí tiệm cận?
+A sorted array has n elements and a query returns k elements in `[a,b]`. Asymptotic cost?
 
-**Gợi ý:** O(log n+k).
+**Hint:** O(log n+k).
 
-### Bài 7 — Inorder
+### Exercise 7 — Inorder
 
-Vì sao inorder của BST cho kết quả tăng dần, còn duyệt heap theo preorder không có bảo đảm đó?
+Why does BST inorder traversal yield ascending output while heap preorder traversal has no such guarantee?
 
-**Gợi ý:** BST duy trì miền khóa trái < nút < phải; heap chỉ duy trì cha–con.
+**Hint:** BST maintains left < node < right key ranges; a heap maintains only parent–child order.
 
-### Bài 8 — Lấy min liên tục
+### Exercise 8 — Continuous Min Extraction
 
-So sánh lấy rồi xóa min trong min-heap và sorted array.
+Compare extracting and removing min in a min-heap vs. a sorted array.
 
-**Gợi ý:** Heap O(log n) mỗi lần; sorted array đọc min O(1) nhưng xóa đầu phải dịch O(n).
+**Hint:** Heap takes O(log n) each time; a sorted array reads min in O(1) yet deleting the front requires O(n) shifting.
 
-### Bài 9 — Build heap
+### Exercise 9 — Build Heap
 
-Vì sao heapify bottom-up có thể O(n), trong khi chèn n phần tử riêng lẻ có thể O(n log n)?
+Why can bottom-up heapify be O(n), while inserting n elements individually can be O(n log n)?
 
-**Gợi ý:** Phần lớn nút gần lá có chiều cao sift rất nhỏ; tổng công việc theo các mức là O(n).
+**Hint:** Most nodes are near leaves with very small sift heights; total work across levels is O(n).
 
-### Bài 10 — Tìm max trong min-heap
+### Exercise 10 — Finding Max in a Min-Heap
 
-Nếu min-heap có n phần tử, các ứng viên cho max nằm ở đâu? Chi phí tổng quát?
+If a min-heap has n elements, where do candidates for max reside? General cost?
 
-**Gợi ý:** Max nằm ở một lá; phải xét tối đa O(n) lá.
+**Hint:** Max resides at a leaf; up to O(n) leaves must be inspected.
 
-### Bài 11 — Cập nhật priority
+### Exercise 11 — Priority Update
 
-Một task đang ở index i trong min-heap và priority giảm. Cần làm gì sau khi thay giá trị?
+A task at index i in a min-heap has its priority decreased. What must happen after updating the value?
 
-**Gợi ý:** Sift up; nếu priority tăng thì thường sift down. Cần cập nhật index map nếu có.
+**Hint:** Sift up; if priority increases, typically sift down. Update the index map if one exists.
 
-### Bài 12 — Tìm task theo ID
+### Exercise 12 — Finding Task by ID
 
-Vì sao heap kết hợp hash map task_id → heap_index hữu ích?
+Why is a heap paired with a `task_id → heap_index` hash map useful?
 
-**Gợi ý:** Hash map định vị task kỳ vọng O(1), sau đó sửa heap O(log n).
+**Hint:** Hash map locates the task in expected O(1), then heap repair takes O(log n).
 
-### Bài 13 — Cấu trúc cho leaderboard
+### Exercise 13 — Leaderboard Structure
 
-Bảng xếp hạng thay đổi liên tục và cần tìm rank/khoảng điểm. Chỉ dùng heap có đủ không?
+A leaderboard updates continuously and needs rank/score-range queries. Is a heap alone enough?
 
-**Gợi ý:** Không thuận tiện cho rank/range; cân nhắc cây cân bằng có metadata thứ tự hoặc index đã sắp.
+**Hint:** Inconvenient for rank/range; consider a balanced tree with order-statistic metadata or a sorted index.
 
-### Bài 14 — Cùng gốc không cùng bất biến
+### Exercise 14 — Same Root, Different Invariant
 
-Một cây có root 1 và mọi cha ≤ con. Điều đó có đủ để kết luận nó là BST không?
+A tree has root 1 and every parent ≤ child. Is that enough to conclude it is a BST?
 
-**Gợi ý:** Không. Cần kiểm tra toàn bộ miền khóa của cây con trái/phải.
+**Hint:** No. You must check full left/right subtree key ranges.
 
-### Bài 15 — Dãy đã sắp xếp và append
+### Exercise 15 — Sorted Sequence and Append
 
-Nếu thêm một khóa lớn hơn mọi khóa hiện có vào cuối sorted array, chi phí có thể là gì? Nếu thêm khóa vào giữa?
+If inserting a key larger than all existing keys at the end of a sorted array, what can the cost be? What if inserting into the middle?
 
-**Gợi ý:** Append cuối có thể amortized O(1) nếu capacity còn; chèn giữa cần dịch O(n).
+**Hint:** Appending at the end can be amortized O(1) if capacity allows; inserting in the middle requires O(n) shifting.
 
-### Bài 16 — Top-k
+### Exercise 16 — Top-k
 
-Muốn giữ 10 điểm cao nhất trong luồng một triệu điểm, nên dùng heap kích thước bao nhiêu và độ phức tạp gần đúng?
+To retain the 10 highest scores in a stream of one million scores, what heap size and approximate complexity should be used?
 
-**Gợi ý:** Min-heap kích thước 10; O(n log 10), bộ nhớ O(10).
+**Hint:** Min-heap of size 10; O(n log 10), space O(10).
 
-### Bài 17 — Khóa trùng
+### Exercise 17 — Duplicate Keys
 
-Một hàng đợi ưu tiên có nhiều task cùng priority. Làm sao đảm bảo thứ tự ổn định giữa chúng?
+A priority queue has many tasks sharing the same priority. How do you ensure stable order among them?
 
-**Gợi ý:** Thêm sequence number tăng dần vào tuple (priority, sequence, task_id).
+**Hint:** Add an increasing sequence number to the tuple `(priority, sequence, task_id)`.
 
-### Bài 18 — BST cân bằng
+### Exercise 18 — Balanced BST
 
-Nếu đề bài chỉ nói BST mà không nói AVL/Red-Black hoặc cân bằng, có thể khẳng định search O(log n) không?
+If a problem mentions only "BST" without specifying AVL/Red-Black or balancing, can you claim O(log n) search?
 
-**Gợi ý:** Không; xấu nhất O(n).
+**Hint:** No; worst case is O(n).
 
-### Bài 19 — Chọn cấu trúc
+### Exercise 19 — Choosing a Structure
 
-Ứng dụng cần insert nhiều, luôn pop min và hiếm khi search arbitrary key. Chọn gì?
+An application needs frequent inserts, always pops min, and rarely searches arbitrary keys. What should you choose?
 
-**Gợi ý:** Min-heap.
+**Hint:** Min-heap.
 
-### Bài 20 — Thiết kế phối hợp
+### Exercise 20 — Combined Design
 
-Ứng dụng cần pop min, lookup theo ID và range query theo priority. Đề xuất các cấu trúc kết hợp và nêu rủi ro cập nhật.
+An application needs pop min, lookup by ID, and range queries by priority. Propose combined structures and state the update risk.
 
-**Gợi ý:** Heap + hash map + BST cân bằng/sorted index; phải cập nhật đồng bộ các chỉ mục khi priority thay đổi hoặc task bị xóa.
+**Hint:** Heap + hash map + balanced BST/sorted index; all indices must update synchronously whenever priority changes or a task is deleted.
 
-## 24. Checklist lựa chọn và tổng kết
+## 24. Selection Checklist and Summary
 
-Trước khi chọn heap, BST hay sorted array, hãy hỏi:
+Before choosing a heap, BST, or sorted array, ask:
 
-1. **Truy vấn chính:** lấy min/max, tìm khóa bất kỳ hay lấy một khoảng?
-2. **Tần suất cập nhật:** insert/delete liên tục hay dữ liệu gần như tĩnh?
-3. **Thứ tự cần thiết:** chỉ cần phần tử ưu tiên kế tiếp hay cần toàn bộ dữ liệu có thứ tự?
-4. **Tìm arbitrary key:** có cần tìm một khóa bất kỳ nhanh không?
-5. **Range query:** có cần liệt kê các khóa trong [a,b]?
-6. **Chiều cao:** BST có tự cân bằng hay có thể suy biến?
-7. **Heap type:** min-heap hay max-heap?
-8. **Tie-breaking:** các phần tử cùng ưu tiên được xử lý theo quy tắc nào?
-9. **Update key:** có cần index map để định vị phần tử trong heap?
-10. **Bộ nhớ:** mảng liên tiếp hay node có con trỏ?
-11. **Nhiều yêu cầu:** có cần phối hợp heap với hash map hoặc cây chỉ mục?
-12. **Bất biến:** mọi thao tác có giữ đúng heap-order, BST-order hoặc sorted order?
+1. **Primary query:** get min/max, search arbitrary key, or fetch a range?
+2. **Update frequency:** continuous inserts/deletes or nearly static data?
+3. **Ordering needed:** only the next priority item, or all data ordered?
+4. **Arbitrary key search:** is fast lookup of an arbitrary key needed?
+5. **Range query:** do keys in `[a,b]` need to be listed?
+6. **Height:** is the BST self-balancing or can it degenerate?
+7. **Heap type:** min-heap or max-heap?
+8. **Tie-breaking:** by what rule are equal-priority elements handled?
+9. **Key updates:** is an index map needed to locate elements in the heap?
+10. **Memory:** contiguous array or pointer-linked nodes?
+11. **Multiple requirements:** should a heap be paired with a hash map or index tree?
+12. **Invariants:** does every operation preserve heap-order, BST-order, or sorted order?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- **Heap:** cha–con có thứ tự; min/max nằm ở root; không sắp xếp toàn bộ khóa.
-- **BST:** cây con trái nhỏ hơn nút, cây con phải lớn hơn; inorder cho thứ tự tăng.
-- **Sorted array:** mọi phần tử được lưu theo thứ tự; binary search O(log n), nhưng chèn/xóa giữa mảng O(n).
-- Heap phù hợp với **priority queue**; BST cân bằng phù hợp với **từ điển có thứ tự**; sorted array phù hợp với **đọc nhiều, cập nhật ít và range scan**.
-- Đừng nhầm tìm vị trí với chèn: binary search O(log n) không làm cho việc dịch mảng trở thành O(log n).
-- Đừng nhầm lấy min với tìm khóa bất kỳ: heap làm việc đầu tiên rất tốt, việc thứ hai thường O(n).
-- Nếu một ứng dụng cần nhiều kiểu truy vấn, có thể dùng nhiều cấu trúc phối hợp và giữ chúng đồng bộ.
+- **Heap:** parent–child ordered; min/max at root; does not sort all keys.
+- **BST:** left subtree smaller than node, right subtree larger; inorder yields ascending order.
+- **Sorted array:** all elements stored in order; O(log n) binary search, yet O(n) mid-array insert/delete.
+- Heaps fit **priority queues**; balanced BSTs fit **ordered dictionaries**; sorted arrays fit **read-heavy, update-light, and range-scan workloads**.
+- Do not confuse finding a slot with inserting: O(log n) binary search does not make array shifting O(log n).
+- Do not confuse finding min with finding an arbitrary key: heaps excel at the former, while the latter is typically O(n).
+- If an application needs multiple query types, combine multiple structures and keep them synchronized.
 
-**Kết luận:** Heap, BST và dãy đã sắp xếp đều có thể lưu cùng một tập khóa nhưng duy trì những bất biến khác nhau. Heap ưu tiên lấy min/max, BST duy trì thứ tự để tìm và duyệt theo khóa, còn sorted array cho phép tìm nhị phân và quét khoảng với chi phí cập nhật cao. Hãy bắt đầu từ các truy vấn ứng dụng thực sự cần, sau đó chọn cấu trúc có bất biến hỗ trợ trực tiếp những truy vấn ấy; nếu cần nhiều mục tiêu cùng lúc, hãy cân nhắc phối hợp các chỉ mục thay vì kỳ vọng một cấu trúc tối ưu mọi thao tác.
+**Conclusion:** Heaps, BSTs, and sorted sequences can all store the same set of keys while maintaining different invariants. Heaps prioritize retrieving min/max, BSTs maintain order for key-based search and traversal, and sorted arrays support binary search and range scans with high update costs. Start from the queries the application genuinely needs, then choose the structure whose invariant directly supports them; when multiple goals coexist, consider combining indices rather than expecting one structure to optimize every operation.

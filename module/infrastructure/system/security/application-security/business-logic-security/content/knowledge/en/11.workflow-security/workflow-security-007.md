@@ -1,127 +1,127 @@
-# Workflow abandonment: bảo vệ hệ thống khi quy trình bị bỏ dở
+# Workflow abandonment: protecting systems when workflows are abandoned
 
-Trong chương **Workflow Security**, workflow abandonment là tình huống một quy trình đã bắt đầu nhưng không được người dùng hoặc một thành phần hệ thống tiếp tục đến kết quả cuối cùng. Người dùng có thể đóng trình duyệt, đổi ý, mất kết nối hoặc không quay lại bước xác minh. Một worker cũng có thể dừng sau khi đã giữ tài nguyên nhưng chưa ghi nhận kết quả.
+In the **Workflow Security** chapter, workflow abandonment is the situation where an initiated workflow is not continued to its final outcome by the user or a system component. The user may close the browser, change their mind, lose connectivity, or fail to return for a verification step. A worker may also stop after reserving resources without recording an outcome.
 
-Với module bảo vệ logic nghiệp vụ, mục tiêu không chỉ là xóa dữ liệu nháp. Một quy trình bỏ dở có thể giữ hàng tồn, mã giảm giá, hạn mức hoặc quyền sử dụng tài nguyên; nó cũng có thể đã gửi một yêu cầu có tác dụng bên ngoài. Kẻ lạm dụng có thể chủ động tạo nhiều quy trình rồi bỏ chúng ở đúng bước để làm cạn tài nguyên hoặc khai thác việc thu hồi sai.
+For the business logic protection module, the goal is not merely deleting draft data. An abandoned workflow can hold inventory, discount codes, quotas, or resource usage rights; it may also have sent a request with external side effects. An abuser can intentionally create many workflows and abandon them at the exact right step to exhaust resources or exploit faulty reclamation.
 
-Bài học sử dụng ví dụ checkout có giữ hàng tạm thời. Trọng tâm là phân biệt trạng thái người dùng, thời hạn giữ tài nguyên và kết quả thực tế; từ đó thiết kế hết hạn, tiếp tục, hủy và đối soát mà vẫn giữ các business invariants.
+This lesson uses a checkout example with temporary inventory holds. The focus is distinguishing user presence, resource hold limits, and actual outcomes; and from there designing expiration, resumption, cancellation, and reconciliation while preserving business invariants.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định tài nguyên và nghĩa vụ còn tồn tại trong một workflow bỏ dở.
-- Thiết kế thời hạn, gia hạn và điều kiện tiếp tục do máy chủ kiểm soát.
-- Thu hồi tài nguyên mà không tạo tranh chấp với bước thanh toán hoặc hoàn tất.
-- Xử lý timeout, worker chạy lại và kết quả bên ngoài đến muộn.
-- Kiểm thử hành vi cố ý giữ tài nguyên, gia hạn và lặp thao tác thu hồi.
+- Identify remaining resources and obligations in an abandoned workflow.
+- Design server-controlled durations, extensions, and resumption conditions.
+- Reclaim resources without creating races with payment or completion steps.
+- Handle timeouts, restarted workers, and late external outcomes.
+- Test intentional resource hoarding, extension abuse, and repeated reclamation.
 
-## 1. Bỏ màn hình không đồng nghĩa quy trình đã thất bại
+## 1. Leaving the screen does not mean the workflow failed
 
-Xét luồng đặt hàng:
+Consider an order flow:
 
 ```text
-Tạo checkout → Giữ hàng → Khởi tạo thanh toán → Xác nhận kết quả → Hoàn tất
+Create checkout → Hold inventory → Initiate payment → Confirm outcome → Complete
 ```
 
-Người dùng đóng tab sau bước giữ hàng. Máy chủ không nhận được tín hiệu đáng tin cậy nào cho biết họ sẽ không quay lại. Người dùng có thể mở checkout trên điện thoại hoặc chỉ vừa mất mạng.
+The user closes the tab after holding inventory. The server receives no reliable signal indicating they will not return. The user might open the checkout on their phone or may simply have lost connectivity temporarily.
 
-Ngược lại, nếu tab bị đóng sau khi yêu cầu thanh toán đã được gửi, giao dịch bên ngoài có thể vẫn thành công. Việc frontend không gọi endpoint cuối không chứng minh tiền chưa được thu.
+Conversely, if the tab is closed after the payment request was sent, the external transaction may still succeed. The frontend failing to call the final endpoint does not prove funds were not captured.
 
-Cần tách ba khái niệm:
+Three concepts must be separated:
 
-| Khái niệm | Ý nghĩa | Có đủ để giải phóng mọi tài nguyên không? |
+| Concept | Meaning | Sufficient to release all resources? |
 | --- | --- | --- |
-| Không còn tương tác | Không thấy thao tác mới từ người dùng trong một khoảng thời gian | Không |
-| Hết thời hạn giữ chỗ | Đã đến hạn mà chính sách cho phép giữ tài nguyên tạm thời | Chỉ khi thỏa điều kiện thu hồi của tài nguyên và bước hiện tại |
-| Đã có kết quả cuối cùng | Biết chắc quy trình hoàn tất, hủy hoặc thất bại theo nguồn có thẩm quyền | Có thể chuyển đổi hoặc giải phóng các tài nguyên tương ứng |
+| No further interaction | No new user action observed for a period of time | No |
+| Resource hold expired | The time window policy permits temporary resource holding has elapsed | Only when release conditions of the resource and current step are met |
+| Final outcome reached | Definitely known the workflow completed, cancelled, or failed per authoritative source | May convert or release corresponding resources |
 
-Không dùng sự kiện đóng tab, callback JavaScript khi rời trang hoặc trạng thái mất kết nối làm nguồn quyết định duy nhất. Những tín hiệu đó có thể thiếu, bị gửi lặp hoặc do client cố tình điều khiển.
+Do not use tab-close events, JavaScript unload callbacks, or disconnect status as the sole decision source. Those signals can be missing, duplicated, or deliberately manipulated by the client.
 
-## 2. Những gì có thể bị giữ lại trong một workflow
+## 2. What can remain held inside a workflow
 
-Trước khi chọn một con số timeout, hãy lập danh mục tài nguyên và nghĩa vụ của từng bước.
+Before picking a timeout number, inventory the resources and obligations of each step.
 
-| Tài nguyên hoặc dữ liệu | Rủi ro khi quy trình bị bỏ dở | Điều cần xác định |
+| Resource or data | Risk when workflow is abandoned | What must be defined |
 | --- | --- | --- |
-| Hàng tồn đang giữ | Hàng không bán được cho người khác | Thời hạn giữ, quyền gia hạn và cách thu hồi |
-| Lượt sử dụng mã giảm giá | Khách khác không dùng được mã dù chưa có đơn | Khi nào giữ tạm, tiêu thụ thật hoặc trả lại lượt |
-| Hạn mức mua hoặc hạn mức nghiệp vụ | Hạn mức bị chiếm bởi yêu cầu không hoàn tất | Phân biệt phần đang giữ và phần đã sử dụng |
-| Chỗ ngồi hoặc lịch hẹn | Chiếm chỗ làm giảm khả năng phục vụ | Quy tắc giữ chỗ, hàng chờ và thời điểm xác nhận |
-| Yêu cầu thanh toán hoặc ủy quyền bên ngoài | Tiền hoặc hạn mức có thể đã bị tác động | Trạng thái thao tác bên ngoài và quy trình đối soát |
-| Tệp tải lên và dữ liệu nháp | Tăng dung lượng và thời gian lưu dữ liệu | Chính sách lưu, truy cập và xóa sau khi hết nghĩa vụ |
-| Thông điệp đang chờ xử lý | Worker cũ có thể tiếp tục sau khi quy trình đã đổi | Định danh thao tác, phiên bản và điều kiện thực thi |
+| Held inventory | Items cannot be sold to others | Hold duration, extension rights, and reclamation method |
+| Promo code usage | Other customers cannot use codes even without orders | When temporarily held, genuinely consumed, or usage restored |
+| Purchase or business limits | Limits occupied by incomplete requests | Distinguish held portion from used portion |
+| Seats or appointments | Occupied slots reduce service capacity | Hold rules, queues, and confirmation timing |
+| External payment or authorization requests | Funds or limits may have been affected | External operation status and reconciliation process |
+| Uploaded files and draft data | Increases storage usage and data retention | Storage, access, and post-obligation deletion policies |
+| Pending queued messages | Old worker may resume after workflow changed | Operation identifier, version, and execution conditions |
 
-Một workflow có thể giữ nhiều tài nguyên với thời hạn khác nhau. Giữ hàng hết hạn không có nghĩa được xóa ngay bằng chứng thanh toán hoặc bản ghi idempotency.
+One workflow may hold multiple resources with different lifetimes. An inventory hold expiring does not mean payment evidence or idempotency records can be deleted immediately.
 
-Các thời hạn cụ thể là quyết định của sản phẩm dựa trên đặc điểm tài nguyên, trải nghiệm người dùng và nghĩa vụ đối soát. Không có một giá trị TTL duy nhất an toàn cho mọi quy trình.
+Specific durations are product decisions based on resource characteristics, UX, and reconciliation obligations. There is no single TTL value safe for every workflow.
 
-## 3. Mô hình lạm dụng: tạo nhiều quy trình rồi dừng đúng lúc
+## 3. Abuse pattern: creating many workflows and stopping at the right moment
 
-Một kịch bản thường gặp:
+A common scenario:
 
-1. Chủ thể tạo checkout cho một mặt hàng khan hiếm.
-2. Hệ thống giữ số lượng hàng trước khi khách cam kết thanh toán.
-3. Chủ thể không hoàn tất, nhưng gọi gia hạn hoặc liên tục tạo checkout mới.
-4. Nhiều phần hàng bị giữ, khiến khách hợp lệ thấy hết hàng.
+1. An actor creates checkouts for a scarce item.
+2. The system holds item quantities before the customer commits to payment.
+3. The actor does not complete checkout, instead calling extensions or continuously creating new checkouts.
+4. Many units are held, causing legitimate customers to see out-of-stock.
 
-Đây là lạm dụng quy tắc nghiệp vụ ngay cả khi mọi yêu cầu đều có cú pháp hợp lệ và mỗi tài khoản không vượt một giới hạn rất nhỏ.
+This is business logic abuse even when every request is syntactically valid and each account stays under a tiny threshold.
 
-Các biến thể khác gồm:
+Other variants include:
 
-- Tạo nhiều bản nháp để chiếm lượt khuyến mãi toàn hệ thống.
-- Dùng nhiều tab hoặc nhiều tài khoản để vượt giới hạn giữ chỗ theo một session.
-- Giả lập heartbeat để không bao giờ bị coi là không hoạt động.
-- Gọi thu hồi nhiều lần để số lượng hàng được cộng trả nhiều lần.
-- Tiếp tục một checkout đã hết hạn nhưng vẫn dùng giá hoặc quyền cũ.
-- Khiến worker cũ thực hiện thanh toán sau khi người dùng đã tạo quy trình mới.
+- Creating many drafts to consume system-wide promotion quotas.
+- Using multiple tabs or accounts to bypass per-session hold limits.
+- Simulating heartbeats to never be considered inactive.
+- Calling release repeatedly so item counts are added back multiple times.
+- Resuming an expired checkout while still using old prices or permissions.
+- Causing an old worker to execute payment after the user already created a new workflow.
 
-Vì vậy, bảo vệ abandonment cần đồng thời kiểm soát lúc cấp tài nguyên, lúc gia hạn, lúc thực hiện tác dụng phụ và lúc thu hồi. Một job dọn dữ liệu ban đêm chỉ giải quyết được một phần nhỏ.
+Therefore, abandonment protection must simultaneously control allocation, extension, side-effect execution, and reclamation. A nightly cleanup job addresses only a small fraction of the problem.
 
-## 4. Định nghĩa trạng thái và điều kiện thu hồi
+## 4. Defining states and reclamation conditions
 
-Ví dụ checkout có thể dùng các trạng thái sau:
+A checkout example might use these states:
 
-| Trạng thái | Ý nghĩa | Xử lý khi quá thời hạn tương ứng |
+| State | Meaning | Handling when corresponding deadline passes |
 | --- | --- | --- |
-| `DRAFT` | Chưa giữ tài nguyên quan trọng | Đóng bản nháp theo chính sách |
-| `HELD` | Đang giữ hàng, chưa ghi nhận ý định gửi thanh toán | Có thể hết hạn và trả tài nguyên cục bộ nếu các guard còn đúng |
-| `PAYMENT_PENDING` | Đã ghi ý định thanh toán bền vững, có thể đang gửi hoặc chờ kết quả | Đối soát hoặc hủy thao tác theo giao thức; không tự kết luận chưa thanh toán |
-| `RECONCILING` | Đang làm rõ kết quả bên ngoài | Tiếp tục đối soát và quản lý tài nguyên liên quan |
-| `COMPLETED` | Đơn và thanh toán đã được xác nhận theo quy trình | Không xử lý bằng cơ chế hết hạn giữ chỗ |
-| `EXPIRED` | Đã hết hạn theo nhánh cho phép | Thu hồi phải đã hoàn tất hoặc được theo dõi rõ bằng quy trình riêng |
-| `CANCELLED` | Đã hủy theo quy tắc của bước tương ứng | Không đồng nghĩa mọi hiệu ứng bên ngoài tự biến mất |
-| `FAILED` | Đã xác nhận thất bại cuối cùng | Giải phóng các phần giữ còn lại theo quy tắc |
+| `DRAFT` | Not yet holding critical resources | Close draft per policy |
+| `HELD` | Holding inventory, no payment dispatch intent recorded yet | Can expire and return local resources if guards still hold |
+| `PAYMENT_PENDING` | Durable payment intent recorded, may be sending or awaiting result | Reconcile or cancel operation per protocol; do not assume unpaid |
+| `RECONCILING` | Clarifying external outcome | Continue reconciling and managing related resources |
+| `COMPLETED` | Order and payment confirmed per workflow | Not handled by hold expiration mechanism |
+| `EXPIRED` | Expired along a permitted branch | Reclamation must be completed or explicitly tracked via dedicated process |
+| `CANCELLED` | Cancelled per rules of the corresponding step | Does not mean all external effects vanish automatically |
+| `FAILED` | Confirmed definite failure | Release remaining holds per rules |
 
-Vòng đời của phần giữ tài nguyên nên được biểu diễn riêng, chẳng hạn:
+The lifecycle of resource holds should be modeled separately, for example:
 
 ```text
 HELD → CONSUMED
 HELD → RELEASED
 ```
 
-`CONSUMED` nghĩa là phần giữ đã được chuyển thành nghĩa vụ hoặc phân bổ chính thức của đơn. `RELEASED` nghĩa là phần giữ đã được trả lại. Không được thực hiện cả hai nhánh cho cùng một phần giữ.
+`CONSUMED` means the hold converted into an official order commitment or allocation. `RELEASED` means the hold was returned. Both branches must never execute for the same hold.
 
-Trong ví dụ một cơ sở dữ liệu, việc chuyển checkout từ `HELD` sang `EXPIRED` và giải phóng phần giữ được commit cùng nhau. Nếu tài nguyên nằm ở dịch vụ khác, cần trạng thái hoặc tác vụ thu hồi đang chờ, chẳng hạn `RELEASE_PENDING`; không báo tài nguyên đã trả chỉ vì đã gửi thông điệp.
+In a single-database example, transitioning checkout from `HELD` to `EXPIRED` and releasing the hold commit together. If resources reside in another service, a pending reclamation state or task such as `RELEASE_PENDING` is needed; never report resources returned simply because a message was sent.
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> HELD: giữ hàng hợp lệ
-    DRAFT --> EXPIRED: hết hạn bản nháp
-    HELD --> EXPIRED: hết hạn và thu hồi cục bộ
-    HELD --> CANCELLED: hủy trước khi gửi thanh toán
-    HELD --> PAYMENT_PENDING: ghi ý định thanh toán
-    PAYMENT_PENDING --> COMPLETED: xác nhận thành công
-    PAYMENT_PENDING --> RECONCILING: chưa rõ kết quả
-    PAYMENT_PENDING --> FAILED: xác nhận thất bại cuối cùng
-    RECONCILING --> COMPLETED: đối soát thành công
-    RECONCILING --> FAILED: đối soát thất bại cuối cùng
+    DRAFT --> HELD: valid inventory hold
+    DRAFT --> EXPIRED: draft expires
+    HELD --> EXPIRED: expire and reclaim locally
+    HELD --> CANCELLED: cancel before sending payment
+    HELD --> PAYMENT_PENDING: record payment intent
+    PAYMENT_PENDING --> COMPLETED: confirm success
+    PAYMENT_PENDING --> RECONCILING: unknown outcome
+    PAYMENT_PENDING --> FAILED: confirm final failure
+    RECONCILING --> COMPLETED: reconciliation succeeds
+    RECONCILING --> FAILED: reconciliation fails finally
 ```
 
-Sơ đồ chỉ biểu diễn một phạm vi nghiệp vụ. Nếu có hủy ủy quyền, hoàn tiền hoặc hủy đơn đã xác nhận, cần các hành động và bằng chứng riêng thay vì quay thẳng về `DRAFT`.
+The diagram only depicts one business scope. If authorization voids, refunds, or cancelling confirmed orders exist, dedicated actions and evidence are needed rather than returning directly to `DRAFT`.
 
-## 5. Các invariant cần giữ khi quy trình bị bỏ dở
+## 5. Invariants to preserve when workflows are abandoned
 
-Với một SKU trong ví dụ, có thể mô hình hóa:
+For a SKU in the example, model:
 
 ```text
 sellable = onHand - committed - held
@@ -131,28 +131,28 @@ held >= 0
 committed >= 0
 ```
 
-Trong đó:
+Where:
 
-- `onHand`: lượng hàng làm cơ sở phân bổ trong mô hình kho đang dùng.
-- `committed`: lượng đã cam kết cho đơn hợp lệ.
-- `held`: lượng còn được giữ bởi các reservation chưa tiêu thụ hoặc giải phóng.
+- `onHand`: baseline quantity available for allocation in the inventory model in use.
+- `committed`: quantity committed to valid orders.
+- `held`: quantity still held by unconsumed and unreleased reservations.
 
-Khi một reservation được tiêu thụ, lượng tương ứng chuyển từ `held` sang `committed`, không trở lại lượng có thể bán. Khi được giải phóng, lượng tương ứng rời `held` và có thể trở lại `sellable` theo mô hình kho.
+When a reservation is consumed, the corresponding quantity moves from `held` to `committed`, never returning to sellable stock. When released, the corresponding quantity leaves `held` and can return to `sellable` per the inventory model.
 
-Các invariant bổ sung:
+Additional invariants:
 
-1. Một reservation chỉ được giải phóng hoặc tiêu thụ một lần.
-2. Checkout không được hoàn tất bằng một reservation đã được trả lại.
-3. Một thao tác thanh toán đang có kết quả chưa rõ không bị coi là chưa từng xảy ra chỉ vì người dùng không tương tác.
-4. Thời hạn và quyết định gia hạn do máy chủ kiểm soát.
-5. Worker, callback và yêu cầu tiếp tục phải khớp đúng checkout, tổ chức và thế hệ thao tác.
-6. Kết quả retry không tạo một checkout hoặc phần giữ mới ngoài ý định ban đầu.
+1. A reservation is released or consumed at most once.
+2. Checkout must not complete using an already-returned reservation.
+3. A payment operation with an unknown outcome is not treated as never having occurred merely because the user stopped interacting.
+4. Deadlines and extension decisions are server-controlled.
+5. Workers, callbacks, and resume requests must match the exact checkout, organization, and operation generation.
+6. Retry results must not create a new checkout or hold beyond the original intent.
 
-Một reservation đã đến thời hạn nhưng chưa được xử lý thu hồi vẫn cần được biểu diễn nhất quán trong số liệu. Không được loại nó khỏi phép tính `held` ở một chỗ trong khi vẫn cho checkout tiêu thụ nó ở chỗ khác.
+An expired reservation not yet processed for reclamation must still be represented consistently in counts. Do not exclude it from `held` calculations in one place while still letting checkout consume it elsewhere.
 
-## 6. Thiết kế lease: thời hạn giữ quyền sử dụng tạm thời
+## 6. Designing leases: time-limited temporary usage rights
 
-Lease là quyền giữ tài nguyên trong một khoảng thời gian có giới hạn. Dữ liệu có thể gồm:
+A lease is a right to hold a resource for a bounded period. Data may include:
 
 ```text
 reservationId
@@ -160,94 +160,94 @@ workflowId, tenantId, resourceId, quantity
 state
 createdAt
 expiresAt
-version hoặc generation
+version or generation
 releasedAt / consumedAt
 ```
 
-Máy chủ tính `expiresAt`. Client có thể hiển thị bộ đếm nhưng không được tự kéo dài thời hạn bằng cách gửi một timestamp tương lai.
+The server computes `expiresAt`. The client may show a countdown but must not extend the deadline by sending a future timestamp.
 
-Một quy tắc rõ ràng là:
+An unambiguous rule is:
 
 ```text
-còn hiệu lực khi now < expiresAt
-hết hạn khi now >= expiresAt
+valid when now < expiresAt
+expired when now >= expiresAt
 ```
 
-Các đường hoàn tất, gia hạn và cleanup phải dùng cùng ý nghĩa ở ranh giới này. Chọn nguồn thời gian có thẩm quyền và ngữ nghĩa timestamp phù hợp với cơ sở dữ liệu; không dựa vào đồng hồ trình duyệt hoặc các phép so sánh lệch nhau giữa nhiều máy.
+Completion, extension, and cleanup paths must share the exact same boundary semantics. Pick an authoritative time source and timestamp semantics aligned with the database; do not rely on browser clocks or skewed comparisons across machines.
 
-Phân biệt ba loại thời hạn:
+Distinguish three types of limits:
 
-| Thời hạn | Mục đích |
+| Limit | Purpose |
 | --- | --- |
-| Thời gian không hoạt động | Quyết định có nên nhắc hoặc đóng một bản nháp ít ràng buộc |
-| Thời hạn giữ tài nguyên | Giới hạn một phần tài nguyên được giữ tạm |
-| Thời hạn chờ kết quả bên ngoài | Kích hoạt kiểm tra hoặc đối soát, không tự chứng minh thất bại |
+| Inactivity duration | Decide whether to remind or close a low-commitment draft |
+| Resource hold duration | Bound how long a resource allocation is temporarily held |
+| External outcome wait limit | Trigger checks or reconciliation, does not itself prove failure |
 
-Không dùng cùng một cột thời gian với ba ý nghĩa khác nhau mà không có quy tắc theo từng trạng thái.
+Do not reuse one timestamp column with three different meanings without per-state rules.
 
-### Gia hạn không được biến thành giữ vô thời hạn
+### Extensions must not turn into infinite holds
 
-Một chính sách gia hạn có thể yêu cầu:
+An extension policy may require:
 
-- Người gọi có quyền trên chính workflow và tài nguyên đó.
-- Workflow vẫn ở trạng thái được gia hạn và lease chưa hết hạn.
-- Có tiến triển nghiệp vụ được máy chủ xác minh nếu chính sách yêu cầu.
-- Không vượt số lần gia hạn hoặc thời gian sống tối đa kể từ lúc cấp ban đầu.
-- Không vượt giới hạn giữ tài nguyên của chủ thể và toàn hệ thống.
+- Caller has permission on that exact workflow and resource.
+- Workflow remains in an extendable state and the lease has not expired.
+- Server-verified business progress if policy requires it.
+- Does not exceed extension count limits or maximum lifetime since initial grant.
+- Does not exceed actor-level and system-wide resource hold limits.
 
-Ví dụ cách chặn thời gian sống vô hạn:
+Example of capping infinite lifetimes:
 
 ```text
 newExpiresAt = min(now + extension, createdAt + maximumLifetime)
 ```
 
-Công thức chỉ là một phần của kiểm tra. Nếu `newExpiresAt` không còn sau `now`, hoặc lease đã hết hạn, không được âm thầm hồi sinh reservation cũ. Việc cấp lại phải kiểm tra tồn kho, giá và quyền như một lần cấp mới theo chính sách.
+The formula is only part of the check. If `newExpiresAt` is no longer after `now`, or the lease already expired, do not silently revive the old reservation. Re-issuing must verify inventory, price, and permissions like a fresh allocation per policy.
 
-Heartbeat, mở lại màn hình hoặc gọi API đọc không tự chứng minh tiến triển. Nếu mọi request đều làm trượt `expiresAt`, một client tự động có thể giữ tài nguyên mãi.
+Heartbeats, reopening the screen, or calling read APIs do not by themselves prove progress. If every request slides `expiresAt`, an automated client can hold resources forever.
 
-## 7. Cleanup phải cạnh tranh an toàn với hoàn tất và gia hạn
+## 7. Cleanup must race safely with completion and extension
 
-Giả sử checkout C đang `HELD` và gần hết hạn:
-
-```text
-Luồng A: đọc C, thấy được phép bắt đầu thanh toán
-Luồng B: đọc C, thấy đã đến hạn thu hồi
-Luồng B: trả hàng về kho
-Luồng A: gửi yêu cầu thanh toán và ghi nhận đơn
-```
-
-Hệ thống có thể nhận tiền cho lượng hàng đã được cấp cho khách khác. Kiểm tra thời gian ở đầu request rồi ghi dữ liệu không điều kiện ở cuối không giải quyết được tranh chấp này.
-
-Cần một ranh giới quyết định duy nhất. Chẳng hạn mọi thao tác trên checkout cùng khóa hàng workflow trước khi quyết định:
+Suppose checkout C is `HELD` and near expiration:
 
 ```text
-bắt đầu thanh toán:
-  khóa workflow
-  kiểm tra quyền, state = HELD, version và lease còn hiệu lực
-  xác minh các reservation còn HELD và thuộc đúng nội dung
-  ghi operationId và ý định thanh toán bền vững
-  chuyển sang PAYMENT_PENDING
+Thread A: reads C, sees payment may begin
+Thread B: reads C, sees reclamation deadline passed
+Thread B: returns inventory to stock
+Thread A: sends payment request and records order
+```
+
+The system could accept money for inventory already given to another customer. Checking time at the start of a request and writing unconditionally at the end does not resolve this race.
+
+A single decision boundary is required. For example, all operations on the checkout lock the workflow row before deciding:
+
+```text
+start payment:
+  lock workflow
+  check permissions, state = HELD, version, and valid lease
+  verify reservations are still HELD and belong to exact content
+  write operationId and durable payment intent
+  transition to PAYMENT_PENDING
   commit
 
-thu hồi hết hạn:
-  khóa workflow
-  đọc lại state và thời gian có thẩm quyền
-  chỉ thu hồi nhánh HELD nếu đã hết hạn
-  và chưa có ý định thanh toán cần xử lý
-  giải phóng các reservation đúng một lần
-  chuyển sang EXPIRED
+reclaim expired:
+  lock workflow
+  re-read authoritative state and time
+  only reclaim HELD branch if expired
+  and no pending payment intent exists to handle
+  release reservations exactly once
+  transition to EXPIRED
   commit
 ```
 
-Nếu nhánh thanh toán thắng, cleanup không còn được áp dụng quy tắc thu hồi trực tiếp của `HELD`. Nếu cleanup thắng, bước thanh toán không còn có reservation hợp lệ để tiêu thụ.
+If the payment branch wins, cleanup may no longer apply direct `HELD` reclamation rules. If cleanup wins, the payment step no longer has valid reservations to consume.
 
-Gia hạn cũng phải tham gia cùng giao thức. Job có thể tìm thấy checkout đến hạn từ một truy vấn trước đó, nhưng sau khi giành quyền xử lý phải kiểm tra lại vì một yêu cầu hợp lệ có thể đã gia hạn.
+Extensions must also participate in the same protocol. A job may have found due checkouts from an earlier query, yet after acquiring processing rights must re-check because a valid request may have extended it.
 
-Có thể dùng cập nhật có điều kiện theo trạng thái, phiên bản và thời hạn thay cho khóa bi quan. Điều bắt buộc là chỉ một quyết định cạnh tranh được commit, và mọi đường ghi đều tuân thủ cơ chế đã chọn.
+Conditional updates on state, version, and deadline can replace pessimistic locking. What is mandatory is that only one competing decision commits, and every write path obeys the chosen mechanism.
 
-## 8. Thu hồi đúng một lần trong cơ sở dữ liệu cục bộ
+## 8. Reclaiming exactly once in a local database
 
-SQL sau minh họa cấu trúc transaction; cú pháp và cách khóa cụ thể cần phù hợp hệ quản trị cơ sở dữ liệu đang dùng.
+The SQL below illustrates the transaction structure; exact syntax and locking must fit the database management system in use.
 
 ```sql
 BEGIN;
@@ -258,11 +258,11 @@ WHERE id = :checkout_id
   AND tenant_id = :authorized_tenant_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra lại:
+-- Application re-checks:
 -- state = HELD
 -- expires_at <= :authoritative_now
--- không có ý định thanh toán chưa được xử lý
--- rồi khóa và đọc các reservation liên quan.
+-- no unhandled payment intent exists
+-- then locks and reads related reservations.
 
 UPDATE reservation
 SET state = 'RELEASED',
@@ -273,14 +273,14 @@ WHERE id = :reservation_id
   AND tenant_id = :authorized_tenant_id
   AND state = 'HELD';
 
--- Chỉ điều chỉnh lượng giữ nếu UPDATE reservation tác động đúng một hàng.
+-- Adjust held quantity only if UPDATE reservation affected exactly one row.
 UPDATE inventory
 SET held_qty = held_qty - :reserved_quantity
 WHERE sku_id = :sku_id
   AND tenant_id = :authorized_tenant_id
   AND held_qty >= :reserved_quantity;
 
--- Yêu cầu đúng một hàng inventory được cập nhật; nếu không thì rollback.
+-- Require exactly one inventory row updated; otherwise roll back.
 
 UPDATE checkout
 SET state = 'EXPIRED',
@@ -290,19 +290,19 @@ WHERE id = :checkout_id
   AND state = 'HELD'
   AND version = :locked_version;
 
--- Ghi audit, trạng thái thu hồi và outbox bắt buộc trong cùng transaction.
+-- Write mandatory audit, release state, and outbox in the same transaction.
 COMMIT;
 ```
 
-Ứng dụng phải rẽ nhánh theo số hàng cập nhật của từng câu lệnh. Nếu reservation đã `RELEASED` hoặc `CONSUMED`, không chạy phép trừ `held_qty` lần nữa. Nếu điều kiện inventory không khớp, đó có thể là lỗi nhất quán cần rollback và điều tra, không phải lý do để bỏ qua rồi báo thành công.
+The application must branch on the updated row count of each statement. If the reservation is already `RELEASED` or `CONSUMED`, do not run the `held_qty` subtraction again. If the inventory condition does not match, that may be a consistency error requiring rollback and investigation, not a reason to skip and report success.
 
-Với checkout nhiều reservation, phải xử lý đầy đủ tập tài nguyên theo giao thức khóa thống nhất và chỉ đánh dấu hết hạn khi điều kiện của mô hình cục bộ đã hoàn thành. Các thao tác tạo giữ, tiêu thụ và giải phóng cần cùng bảo vệ số liệu kho.
+For checkouts with multiple reservations, process the full resource set under a consistent locking protocol and mark expired only once local model conditions complete. Creating holds, consuming, and releasing must collectively protect inventory figures.
 
-Không dùng cờ trong bộ nhớ worker để nhớ “đã cộng trả hàng”. Worker có thể restart, có nhiều bản sao hoặc nhận lại cùng công việc. Trạng thái bền vững và cập nhật có điều kiện mới là căn cứ chống thu hồi lặp.
+Do not use an in-memory worker flag to remember "already returned stock." Workers can restart, have multiple replicas, or receive the same job again. Durable state and conditional updates are the basis against duplicate reclamation.
 
-## 9. Minh họa Java: chọn hành động khi đến hạn
+## 9. Java illustration: choosing action when deadline passes
 
-Đoạn mã sau phân biệt việc được hết hạn cục bộ với việc cần đối soát. Đây là hàm quyết định trên dữ liệu máy chủ đã tải; nó không thay thế transaction, kiểm tra quyền hoặc thao tác giải phóng. Ví dụ dùng switch expression của Java 14 trở lên.
+The code below distinguishes local expiration from needing reconciliation. This is a decision function over loaded server data; it does not replace transactions, permission checks, or release operations. The example uses Java 14+ switch expressions.
 
 ```java
 import java.time.Instant;
@@ -354,26 +354,26 @@ final class AbandonmentPolicy {
 }
 ```
 
-`deadline` có ý nghĩa theo trạng thái: hạn bản nháp, hạn giữ hàng hoặc thời điểm cần đối soát thanh toán. Tầng dữ liệu phải chọn đúng trường tương ứng. Không truyền tùy ý thời hạn giữ hàng cũ làm bằng chứng một thanh toán đang chờ đã thất bại.
+`deadline` carries per-state meaning: draft limit, hold limit, or timestamp when payment reconciliation is needed. The data layer must pass the corresponding field. Never arbitrarily pass an old hold deadline as evidence that a pending payment failed.
 
-Hàm giả định invariant của trạng thái được duy trì: nếu đã ghi ý định thanh toán thì workflow không còn được giữ ở `HELD`. Service thực thi vẫn phải kiểm tra reservation, operation và phiên bản sau khi giành quyền cập nhật. Phát hiện `HELD` nhưng tồn tại một thanh toán chưa rõ kết quả là tình trạng cần xử lý nhất quán, không được dùng kết quả `EXPIRE_LOCAL` để bỏ qua mâu thuẫn.
+The function assumes the state invariant is maintained: once payment intent is recorded, the workflow may no longer stay in `HELD`. The executing service still must verify reservations, operations, and versions after acquiring update rights. Discovering `HELD` alongside an unknown-outcome payment is an inconsistent state needing resolution, never using `EXPIRE_LOCAL` to ignore the contradiction.
 
-Các trạng thái cuối trả `NO_OP` đối với tác vụ deadline này. Nếu có tài nguyên chưa thu hồi hoặc nghĩa vụ đối soát sau trạng thái cuối, chúng phải có tiến trình theo dõi riêng; `NO_OP` không chứng minh toàn hệ thống không còn việc phải làm.
+Terminal states return `NO_OP` for this deadline task. If unreclaimed resources or post-terminal reconciliation obligations exist, they must have dedicated tracking processes; `NO_OP` does not prove no work remains across the entire system.
 
-## 10. Worker cũ và công việc chạy sau khi lease đã đổi
+## 10. Stale workers and work executing after lease changes
 
-Một worker có thể đọc một workflow, dừng lâu vì lỗi mạng rồi tiếp tục sau khi workflow đã hết hạn hoặc được cấp lại. Nếu worker chỉ giữ ID, nó có thể áp dụng quyết định cũ lên phiên bản mới.
+A worker may read a workflow, pause long due to network issues, and then resume after the workflow expired or was reassigned. If the worker only holds an ID, it can apply a stale decision onto a new version.
 
-Ví dụ:
+Example:
 
 ```text
-Worker A nhận công việc cho generation 8
-Lease của A hết hạn
-Worker B nhận generation 9 và xử lý theo dữ liệu mới
-Worker A tiếp tục từ dữ liệu generation 8
+Worker A receives work for generation 8
+A's lease expires
+Worker B receives generation 9 and processes per new data
+Worker A resumes from generation 8 data
 ```
 
-Một cơ chế thường dùng là token thế hệ hoặc fencing token tăng đơn điệu. Khi worker ghi kết quả, bên có thẩm quyền kiểm tra nó vẫn có thế hệ phù hợp. Cập nhật nội bộ có thể kèm điều kiện:
+A common mechanism is a monotonically increasing generation token or fencing token. When the worker writes results, the authoritative target checks it still holds the matching generation. Internal updates can include a condition:
 
 ```sql
 UPDATE workflow_task
@@ -384,193 +384,193 @@ WHERE id = :task_id
   AND state = :expected_state;
 ```
 
-Không cập nhật hàng nào thì worker không còn được coi là chủ sở hữu hợp lệ của quyết định đó. Nó không được lấy phiên bản mới rồi tự thử lại một ý định có thể đã lỗi thời.
+If zero rows update, the worker is no longer considered a valid owner of that decision. It must not fetch the new version and automatically retry an intent that may already be obsolete.
 
-Token chỉ có tác dụng tại nơi kiểm tra nó. Nếu worker gọi một API thanh toán bên ngoài không hiểu fencing token, việc kiểm tra thế hệ trong cơ sở dữ liệu sau lời gọi không hoàn tác được tiền đã thu.
+A token only works where it is checked. If a worker calls an external payment API that does not understand fencing tokens, checking generation in the database after the call cannot undo captured funds.
 
-Với hiệu ứng bên ngoài, cần định danh thao tác ổn định, cơ chế idempotency của bên nhận nếu có, outbox và đối soát phù hợp. Lease của worker hết hạn không tự chứng minh worker cũ chưa từng gửi yêu cầu.
+For external effects, stable operation identifiers, recipient idempotency if available, outbox, and proper reconciliation are needed. Worker lease expiration does not by itself prove the old worker never sent the request.
 
-Phân biệt lease giữ hàng với lease phân công worker. Gia hạn quyền xử lý một tác vụ không được âm thầm gia hạn quyền chiếm hàng của khách hàng.
+Distinguish inventory-hold leases from worker-assignment leases. Extending processing authority for a task must never silently extend the customer's inventory-holding right.
 
-## 11. Kết quả thanh toán đến sau khi người dùng bỏ dở
+## 11. Payment results arriving after user abandonment
 
-Khi có bằng chứng kết quả bên ngoài, cần đối chiếu:
+When external outcome evidence arrives, reconcile:
 
-- Tổ chức, checkout và giao dịch liên quan.
-- Định danh thao tác đã được tạo trước khi gửi.
-- Số tiền, loại tiền và phiên bản nội dung tương ứng.
-- Nguồn thông báo, tính xác thực và trạng thái đã xử lý sự kiện.
-- Kết quả hiện tại của thao tác và các quyết định đối soát trước đó.
+- Organization, checkout, and related transaction.
+- Operation identifier created before dispatch.
+- Corresponding amount, currency, and content revision.
+- Notification source, authenticity, and event-processed state.
+- Current operation outcome and prior reconciliation decisions.
 
-Không chỉ tìm checkout bằng email hoặc giỏ hàng hiện tại rồi đánh dấu thành công. Người dùng có thể đã tạo checkout khác sau khi phiên trước hết hạn.
+Do not simply look up a checkout by email or current cart and mark it succeeded. The user may have created another checkout after the previous session expired.
 
-Một số tình huống cần phân biệt:
+Distinguish scenarios:
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling approach |
 | --- | --- |
-| Người dùng đóng tab nhưng thanh toán thành công | Hoàn tất thao tác đúng định danh theo dữ liệu có thẩm quyền; không phụ thuộc frontend quay lại |
-| Timeout khi gửi, chưa biết kết quả | Giữ trạng thái chưa rõ và đối soát, không tự trả tài nguyên theo nhánh chưa gửi |
-| Xác nhận thất bại cuối cùng | Giải phóng phần giữ theo giao thức và ghi kết quả bền vững |
-| Callback thành công gửi lại | Không tiêu thụ reservation hoặc ghi nhận tiền thêm lần nữa |
-| Thành công đến cho thao tác cũ trong trạng thái bất thường | Ghi nhận bằng chứng, đối soát và thực hiện quy trình khắc phục phù hợp; không bỏ qua chỉ vì workflow đã đóng |
+| User closed tab but payment succeeded | Complete the exact identified operation using authoritative data; do not depend on frontend return |
+| Timeout on send, outcome unknown | Retain unknown state and reconcile, do not release resources along the not-sent branch |
+| Confirmed definite failure | Release holds per protocol and persist outcome durably |
+| Success callback redelivered | Do not consume reservation or record funds a second time |
+| Success arrives for an old operation in an abnormal state | Record evidence, reconcile, and run appropriate remediation; do not ignore just because workflow closed |
 
-Nếu hệ thống thực sự nhận tiền sau khi hàng không còn có thể phân bổ, đó là ngoại lệ nghiệp vụ cần xử lý như cấp hàng theo chính sách hoặc hoàn tiền. Không sửa dữ liệu để giả vờ chưa từng nhận tiền và cũng không gán kết quả đó cho checkout mới.
+If the system genuinely receives funds after inventory can no longer be allocated, that is a business exception requiring handling such as fulfilling per policy or refunding. Do not alter data to pretend funds were never received, and do not assign that outcome to a new checkout.
 
-Trước khi giải phóng tài nguyên của một thao tác đã gửi, cần căn cứ rằng hiệu ứng không xảy ra hoặc đã được vô hiệu hóa theo giao thức. “Không nhận callback sau một khoảng thời gian” không phải căn cứ đủ.
+Before releasing resources of a dispatched operation, require grounds that the effect did not occur or was invalidated per protocol. "No callback received after some time" is not sufficient grounds.
 
-## 12. Tiếp tục, hủy và tạo lại là ba ý định khác nhau
+## 12. Resumption, cancellation, and recreation are three distinct intents
 
-### Tiếp tục workflow còn hiệu lực
+### Resuming a still-valid workflow
 
-Khi người dùng mở lại liên kết, máy chủ kiểm tra quyền trên đối tượng, trạng thái, phiên bản và thời hạn. Máy chủ trả trạng thái thật, không tiếp tục dựa trên màn hình cuối mà trình duyệt nhớ.
+When the user reopens the link, the server checks object-level permissions, state, version, and deadline. The server returns real state rather than resuming based on the last screen the browser remembers.
 
-Nếu vẫn được tiếp tục, chỉ cho phép những hành động hiện tại hợp lệ. Có thể phải kiểm tra lại giá, điều kiện giảm giá hoặc xác minh đã hết hạn theo chính sách; thời hạn giữ tài nguyên không tự bảo đảm mọi dữ liệu khác vẫn hợp lệ.
+If still resumable, permit only currently valid actions. Price, discount eligibility, or expired verifications may need re-checking per policy; valid resource hold duration does not guarantee all other data remains valid.
 
-### Hủy chủ động
+### Explicit cancellation
 
-Hủy là hành động có xác thực, quyền theo đối tượng và điều kiện theo trạng thái. Hủy một checkout `HELD` trước khi ghi ý định thanh toán khác với yêu cầu hủy khi thanh toán đang chờ.
+Cancellation requires authentication, object-level permission, and state-dependent conditions. Cancelling a `HELD` checkout before recording payment intent differs from requesting cancellation while payment is pending.
 
-Với thao tác bên ngoài đang diễn ra, API có thể ghi nhận yêu cầu hủy và chuyển sang quá trình xử lý tương ứng. Không trả thông điệp “đã hủy hoàn toàn” nếu hệ thống mới chỉ bắt đầu xin hủy ở nhà cung cấp.
+With an external operation in progress, the API can record the cancellation request and enter the corresponding processing flow. Do not return "completely cancelled" if the system has only just begun requesting cancellation at the provider.
 
-### Tạo lại sau khi hết hạn
+### Recreating after expiration
 
-Một checkout mới cần một lần kiểm tra tài nguyên, giá, quyền và khuyến mãi mới. Không hồi sinh reservation đã giải phóng bằng cách đặt lại trạng thái cũ.
+A new checkout requires a fresh check of resources, price, permissions, and promotions. Do not resurrect a released reservation by resetting the old status.
 
-Có thể cho người dùng sao chép nội dung giỏ hàng, nhưng dữ liệu đã sao chép là đề xuất đầu vào, không phải quyền tiếp tục sử dụng giá hoặc phần giữ cũ. Quy trình cũ vẫn cần được lưu đủ để xử lý retry và kết quả đến muộn.
+Users may be allowed to copy cart contents, but copied data is an input suggestion, not authority to keep using old prices or holds. The old workflow must still be retained long enough to handle retries and late outcomes.
 
-## 13. Kiểm soát việc giữ tài nguyên ngay từ lúc cấp
+## 13. Control resource holding right at allocation time
 
-Thu hồi tốt vẫn không đủ nếu một chủ thể có thể liên tục chiếm lại toàn bộ tài nguyên vừa được giải phóng.
+Good reclamation is still insufficient if one actor can continuously re-grab all resources right as they are released.
 
-Các lớp kiểm soát có thể gồm:
+Control layers can include:
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 | --- | --- |
-| Giới hạn số workflow hoặc lượng tài nguyên đang giữ | Hạn chế lượng chiếm dụng đồng thời |
-| Giới hạn tần suất tạo và gia hạn | Ngăn quay vòng giữ chỗ liên tục |
-| Thời gian sống tối đa | Chặn giữ mãi bằng heartbeat hoặc gia hạn |
-| Hạn mức theo tài nguyên khan hiếm | Hạn chế một nhóm chủ thể làm cạn một SKU hoặc một lịch hẹn |
-| Cấp tài nguyên ở thời điểm cần thiết | Tránh giữ tài nguyên hiếm ngay từ một bước nháp ít cam kết |
-| Hàng chờ hoặc cơ chế phân bổ phù hợp | Giảm cạnh tranh giành tài nguyên bằng tốc độ gửi request |
-| Kiểm tra rủi ro ở bước cấp hoặc gia hạn | Tăng chi phí lạm dụng theo dấu hiệu thực tế |
+| Limit concurrent workflows or held quantities | Bound simultaneous occupancy |
+| Rate limit creations and extensions | Prevent continuous hold cycling |
+| Maximum lifetime | Block eternal holds via heartbeats or extensions |
+| Quotas on scarce resources | Prevent a group of actors from exhausting one SKU or appointment slot |
+| Allocate resources when needed | Avoid holding scarce resources at a low-commitment draft step |
+| Queues or appropriate allocation mechanisms | Reduce contention for grabbing resources via request speed |
+| Risk checks at allocation or extension | Increase abuse cost based on real signals |
 
-Không chỉ đếm theo session nếu người dùng có thể tạo session mới dễ dàng. Tùy mô hình, có thể kết hợp tài khoản, tổ chức, đối tượng nghiệp vụ và tín hiệu rủi ro. IP dùng chung hoặc thiết bị dùng chung không nên bị coi là bằng chứng chắc chắn của cùng một người.
+Do not count solely by session if users can easily create new sessions. Depending on the model, combine account, organization, business object, and risk signals. Shared IPs or shared devices should not be treated as conclusive proof of the same person.
 
-Việc kiểm tra hạn mức rồi cấp reservation cũng cần chống cạnh tranh. Hai request cùng thấy “đang giữ 0” không được cùng vượt mức cho phép. Giới hạn phải dựa trên dữ liệu có thẩm quyền, kể cả phần giữ đang chờ kết quả bên ngoài.
+Checking quotas and then granting reservations also needs race protection. Two requests both reading "currently holding 0" must not both exceed the permitted limit. Limits must rely on authoritative data, including holds awaiting external outcomes.
 
-Theo dõi tổng thời gian và lượng tài nguyên bị giữ thường hữu ích hơn chỉ đếm số checkout hết hạn. Một khách hợp lệ có thể bỏ vài bản nháp; một chủ thể khác có thể liên tục giữ lượng tài nguyên lớn mà mỗi lần vẫn trông bình thường.
+Tracking total duration and quantity of held resources is often more informative than just counting expired checkouts. A legitimate customer may abandon a few drafts; another actor may continuously hold large quantities while looking normal on any single request.
 
-## 14. Cleanup bền vững: quét lại, retry và theo dõi thu hồi
+## 14. Durable cleanup: rescanning, retrying, and tracking reclamation
 
-Job cleanup không nên xem một danh sách ID tìm được ban đầu là quyết định cuối cùng. Danh sách chỉ là ứng viên; mỗi workflow phải được đọc lại và xác minh khi thực thi.
+A cleanup job must not treat an initially queried ID list as final authority. The list is only candidates; each workflow must be re-read and verified at execution time.
 
-Một thiết kế vận hành có thể có:
+An operational design can include:
 
-- Truy vấn ứng viên theo trạng thái và thời hạn với chỉ mục phù hợp.
-- Xử lý theo lô giới hạn, tránh khóa một tập lớn trong thời gian dài.
-- Nhận quyền xử lý và kiểm tra lại điều kiện trước khi cập nhật.
-- Retry có kiểm soát cho lỗi tạm thời.
-- Quét bù định kỳ để tìm đối tượng bị bỏ sót khi worker dừng.
-- Theo dõi các thao tác thu hồi liên dịch vụ đến khi có xác nhận.
-- Đưa lỗi không thể xử lý tự động vào hàng đợi điều tra hoặc đối soát.
+- Querying candidates by state and deadline with appropriate indexes.
+- Processing in bounded batches, avoiding long locks over large sets.
+- Claiming processing rights and re-checking conditions before updating.
+- Controlled retries for transient errors.
+- Periodic sweeping to catch items missed when workers stopped.
+- Tracking cross-service reclamation operations until confirmed.
+- Routing unresolvable errors to an investigation or reconciliation queue.
 
-TTL của bộ nhớ đệm không thực hiện các bước này. Một key Redis hoặc bản ghi cache biến mất không đồng nghĩa hàng trong cơ sở dữ liệu đã được trả lại, mã giảm giá đã được phục hồi hoặc thanh toán bên ngoài đã được hủy.
+Cache TTLs do not perform these steps. A Redis key or cache entry disappearing does not mean inventory in the database was returned, promo codes were restored, or external payments were voided.
 
-Nếu dịch vụ kho riêng xử lý thông điệp giải phóng, cần định danh reservation ổn định và thao tác giải phóng idempotent ở chính dịch vụ đó. Transaction ghi trạng thái checkout không tự tạo transaction nguyên tử với cơ sở dữ liệu kho.
+If a separate inventory service handles release messages, a stable reservation identifier and idempotent release operation are required in that service itself. A transaction recording checkout state does not automatically create an atomic transaction with the inventory database.
 
-Không xóa workflow trước rồi mới gửi yêu cầu thu hồi. Nếu mất bằng chứng liên kết, ứng dụng có thể không còn biết phải trả tài nguyên nào hoặc đối chiếu callback nào.
+Do not delete the workflow first and send reclamation requests afterward. Losing linking evidence can leave the application unable to tell which resources to return or which callbacks to reconcile.
 
-## 15. Idempotency, lưu vết và xóa dữ liệu
+## 15. Idempotency, trails, and data deletion
 
-Một yêu cầu tạo checkout có thể đã thành công nhưng phản hồi bị mất. Nếu checkout sau đó hết hạn, client retry cùng idempotency key không nên tự động tạo một checkout mới và giữ hàng lần nữa.
+A checkout creation request may have succeeded while the response was lost. If the checkout subsequently expires, a client retrying with the same idempotency key should not automatically create a new checkout and hold inventory again.
 
-Quy tắc cần rõ ràng:
+Rules must be clear:
 
 ```text
-cùng ý định đã định danh → trả kết quả hoặc đối tượng tương ứng đã có
-ý định mới → key và kiểm tra cấp tài nguyên mới theo hợp đồng API
+same identified intent → return existing corresponding result or object
+new intent → new key and fresh resource-allocation checks per API contract
 ```
 
-Khi quy trình đã hết hạn, API có thể cho biết đối tượng cũ đã hết hạn hoặc trả kết quả đã lưu kèm cách truy vấn trạng thái hiện tại. Không dùng kết quả cũ để khẳng định reservation hiện vẫn còn hiệu lực.
+When the workflow has expired, the API can indicate the old object expired or return the saved result together with how to query current state. Do not use the old result to assert the reservation is still valid today.
 
-Cần giữ đủ dữ liệu hoặc tombstone theo chính sách để:
+Retain enough data or tombstones per policy to:
 
-- Nhận diện thao tác đã tạo hoặc đã giải phóng.
-- Chống xử lý lại sự kiện và yêu cầu lặp trong cửa sổ được hỗ trợ.
-- Đối chiếu kết quả đến muộn theo định danh cũ.
-- Giải thích các quyết định tài nguyên và thanh toán.
+- Recognize already-created or already-released operations.
+- Prevent reprocessing duplicate events and requests within the supported window.
+- Reconcile late outcomes by old identifiers.
+- Explain resource and payment decisions.
 
-Thời gian lưu idempotency, sự kiện đã xử lý, dữ liệu thanh toán và bản nháp có thể khác nhau. Xóa dữ liệu nhạy cảm không cần thiết theo chính sách lưu trữ, đồng thời giữ các định danh và bằng chứng tối thiểu cần cho invariant và nghĩa vụ đối soát.
+Retention periods for idempotency, processed events, payment data, and drafts may differ. Delete unnecessary sensitive data per retention policy while preserving minimal identifiers and evidence needed for invariants and reconciliation obligations.
 
-Một cache idempotency hết hạn không được làm mất các ràng buộc lâu dài như “reservation này chỉ được giải phóng một lần” hoặc “thao tác thanh toán này không tạo thêm đơn”. Những ràng buộc đó cần dữ liệu nghiệp vụ bền vững phù hợp.
+An expired idempotency cache must not drop long-term constraints such as "this reservation is released at most once" or "this payment operation creates no additional order." Those constraints require appropriate durable business data.
 
-## 16. Kiểm thử những tình huống bỏ dở và tranh chấp
+## 16. Testing abandonment and race scenarios
 
-### Kiểm thử thời hạn và tiếp tục
+### Testing expiration and resumption
 
-| Tình huống | Kết quả cần giữ |
+| Scenario | Result to preserve |
 | --- | --- |
-| Đóng tab khi đang `HELD` | Không phụ thuộc tín hiệu từ trình duyệt; máy chủ xử lý theo lease |
-| Gọi tiếp tục trước hạn | Kiểm tra quyền và điều kiện hiện tại, không tạo reservation trùng |
-| Gọi đúng tại `expiresAt` | Hành vi khớp quy tắc `now >= expiresAt` đã công bố |
-| Client gửi thời hạn tương lai hoặc đồng hồ giả | Không thay đổi thời hạn có thẩm quyền |
-| Gọi gia hạn sau khi đã giải phóng | Không hồi sinh reservation cũ |
-| Heartbeat liên tục vượt thời gian sống tối đa | Không giữ tài nguyên vô hạn |
-| Mở checkout của người hoặc tổ chức khác | Bị chặn theo quyền đối tượng |
+| Close tab while `HELD` | Does not depend on browser signals; server handles by lease |
+| Call resume before deadline | Verify permissions and current conditions, do not create duplicate reservation |
+| Call exactly at `expiresAt` | Behavior matches published `now >= expiresAt` rule |
+| Client sends future deadline or forged clock | Does not alter authoritative deadline |
+| Call extension after already released | Does not resurrect old reservation |
+| Continuous heartbeats exceeding max lifetime | Does not hold resources infinitely |
+| Open another person's or org's checkout | Blocked by object-level authorization |
 
-### Kiểm thử tính nguyên tử và xử lý lặp
+### Testing atomicity and duplicate handling
 
-| Tình huống | Kết quả cần giữ |
+| Scenario | Result to preserve |
 | --- | --- |
-| Hai worker cùng thu hồi một reservation | Chỉ một lần chuyển sang `RELEASED`, số lượng trả đúng một lần |
-| Crash giữa cập nhật reservation và inventory | Transaction rollback hoặc hoàn tất nguyên tử theo thiết kế |
-| Cleanup đọc ứng viên rồi người dùng gia hạn hợp lệ | Cleanup kiểm tra lại và không dùng deadline cũ |
-| Cleanup chạy đồng thời với bắt đầu thanh toán | Chỉ một nhánh giành quyền quyết định, không vừa trả hàng vừa bắt đầu thanh toán hợp lệ |
-| Hoàn tất chạy đồng thời với giải phóng | Không vừa `CONSUMED` vừa `RELEASED` cho cùng reservation |
-| Retry tạo checkout bằng key cũ sau hết hạn | Không âm thầm tạo phần giữ mới |
-| Thông điệp giải phóng gửi lặp | Dịch vụ giữ tài nguyên không trả thêm lần nữa |
+| Two workers concurrently reclaim one reservation | Transitions to `RELEASED` only once, quantity returned exactly once |
+| Crash between reservation and inventory updates | Transaction rolls back or completes atomically per design |
+| Cleanup reads candidate then user validly extends | Cleanup re-checks and does not use stale deadline |
+| Cleanup runs concurrently with payment start | Only one branch wins decision rights, never both returning stock and starting valid payment |
+| Completion runs concurrently with release | Never both `CONSUMED` and `RELEASED` for the same reservation |
+| Retry creating checkout with old key after expiration | Does not silently create a new hold |
+| Release message delivered repeatedly | Resource-holding service does not return stock a second time |
 
-### Kiểm thử hiệu ứng ngoài và worker cũ
+### Testing external effects and stale workers
 
-- Gửi thanh toán thành công nhưng làm mất phản hồi: không giải phóng chỉ vì timeout.
-- Worker generation cũ tiếp tục sau khi worker mới nhận việc: cập nhật lỗi thời bị chặn ở nơi có thẩm quyền.
-- Callback thành công đến sau khi người dùng đã tạo checkout mới: chỉ đối chiếu với operation cũ.
-- Callback lặp hoặc đến sai thứ tự: không tạo thêm đơn hoặc tiêu thụ tài nguyên lần nữa.
-- Dịch vụ kho tạm ngừng khi nhận yêu cầu giải phóng: tiến trình vẫn theo dõi tài nguyên chưa được trả.
-- Job cleanup dừng một khoảng thời gian rồi chạy lại: xử lý bù được các phần giữ quá hạn.
-- Tạo và gia hạn đồng thời từ nhiều session: vẫn giữ hạn mức tổng của chủ thể và tài nguyên.
+- Send payment successfully but lose response: do not release solely because of timeout.
+- Old-generation worker resumes after new worker claimed work: stale updates blocked at authoritative target.
+- Success callback arrives after user already created a new checkout: reconcile only against the old operation.
+- Duplicate or out-of-order callbacks: do not create extra orders or consume resources again.
+- Inventory service temporarily down when receiving release request: process keeps tracking unreturned resources.
+- Cleanup job stops for a period and restarts: catches up on overdue holds.
+- Concurrent creations and extensions across multiple sessions: overall actor and resource limits still hold.
 
-Với kiểm thử thời gian, dùng đồng hồ kiểm soát được ở tầng chính sách và kiểm thử tích hợp ranh giới transaction với nguồn thời gian thực tế của hệ thống. Chỉ chờ bằng `sleep` rồi kiểm tra một request tuần tự không chứng minh tranh chấp đã được giải quyết.
+For time tests, use a controllable clock at the policy layer and integration-test transaction boundaries against the system's real time source. Merely waiting with `sleep` and checking a sequential request does not prove races are resolved.
 
-Khi thao tác bị từ chối, kiểm tra cả reservation, inventory, outbox, giao dịch thanh toán và audit thành công. HTTP trả lỗi không đủ nếu tác dụng phụ đã được tạo trước đó.
+When an operation is rejected, check reservation, inventory, outbox, payment transactions, and success audits as well. An HTTP error is insufficient if side effects were created beforehand.
 
-## 17. Quan sát để phân biệt bỏ dở tự nhiên và lạm dụng
+## 17. Observability to distinguish natural abandonment from abuse
 
-Các số liệu nên gắn với tài nguyên và giai đoạn:
+Metrics should attach to resources and stages:
 
-| Số liệu | Điều nó giúp phát hiện |
+| Metric | What it helps detect |
 | --- | --- |
-| Số lượng và tổng thời gian tài nguyên đang bị giữ | Mức chiếm dụng thực tế |
-| Phần giữ quá hạn nhưng chưa thu hồi xong | Độ trễ cleanup hoặc lỗi liên dịch vụ |
-| Tỷ lệ tạo, gia hạn và hoàn tất theo nhóm chủ thể | Hành vi giữ tài nguyên nhưng hiếm khi hoàn tất |
-| Số lần gia hạn và cấp lại cho cùng tài nguyên | Vòng lặp giữ chỗ liên tục |
-| Tuổi của thao tác đang đối soát | Rủi ro kết quả bên ngoài chưa rõ kéo dài |
-| Số cập nhật bị chặn vì version hoặc generation cũ | Tranh chấp, worker chậm hoặc thiết kế nhận việc có vấn đề |
-| Chênh lệch giữa reservation và số liệu kho | Invariant dữ liệu bị vi phạm |
+| Count and total duration of held resources | Actual occupancy levels |
+| Overdue holds not yet finished reclaiming | Cleanup lag or cross-service errors |
+| Creation, extension, and completion rates per actor group | Behavior of holding resources while rarely completing |
+| Extension and re-allocation counts for the same resource | Continuous hold-cycling loops |
+| Age of operations undergoing reconciliation | Risk of prolonged unknown external outcomes |
+| Updates blocked due to stale version or generation | Contention, slow workers, or flawed work-claiming design |
+| Discrepancy between reservations and inventory figures | Violated data invariants |
 
-Audit nên ghi workflow, reservation, operation, chủ thể, trạng thái trước–sau, phiên bản, thời hạn được dùng và lý do quyết định. Ghi rõ “đã yêu cầu thu hồi” khác với “đã xác nhận trả tài nguyên”.
+Audits should record workflow, reservation, operation, actor, before–after states, versions, deadline used, and decision reason. Clearly distinguish "reclamation requested" from "resource return confirmed."
 
-Tỷ lệ bỏ dở cao cũng có thể xuất phát từ trải nghiệm khó dùng hoặc lỗi thanh toán. Dùng các tín hiệu kết hợp để điều tra và điều chỉnh chính sách, thay vì coi mọi checkout hết hạn là hành vi tấn công.
+High abandonment rates can also stem from poor UX or payment failures. Use combined signals to investigate and tune policy, rather than treating every expired checkout as an attack.
 
-## 18. Cách áp dụng cho một workflow của bạn
+## 18. How to apply this to your workflow
 
-1. Liệt kê mọi điểm quy trình tạo tài nguyên tạm, quyền tạm hoặc nghĩa vụ bên ngoài.
-2. Với từng điểm, xác định điều kiện hoàn tất, hủy, hết hạn và đối soát.
-3. Định nghĩa invariant giữa tài nguyên còn giữ, đã tiêu thụ và đã giải phóng.
-4. Chọn thời hạn và giới hạn gia hạn do máy chủ kiểm soát; phân biệt hạn giữ tài nguyên với hạn chờ kết quả.
-5. Thiết kế một giao thức nhất quán cho cấp, gia hạn, tiêu thụ và thu hồi.
-6. Gắn worker, sự kiện và yêu cầu retry với đúng đối tượng, phiên bản và định danh thao tác.
-7. Giữ bằng chứng đủ lâu để tiếp tục, đối soát và chống xử lý lặp; xóa dữ liệu theo chính sách riêng.
-8. Kiểm thử bỏ dở ở từng ranh giới, bao gồm trước commit, sau commit và sau khi đã gửi hiệu ứng ra ngoài.
+1. List every point where the workflow creates temporary resources, temporary privileges, or external obligations.
+2. For each point, define completion, cancellation, expiration, and reconciliation conditions.
+3. Define invariants across held, consumed, and released resources.
+4. Choose server-controlled durations and extension caps; distinguish resource hold limits from outcome wait limits.
+5. Design a consistent protocol for allocation, extension, consumption, and reclamation.
+6. Bind workers, events, and retry requests to exact objects, versions, and operation identifiers.
+7. Retain evidence long enough for resumption, reconciliation, and deduplication; delete data under a separate policy.
+8. Test abandonment at every boundary, including before commit, after commit, and after dispatching external effects.
 
-Một workflow an toàn phải giữ được các quy tắc nghiệp vụ cả khi không ai tiếp tục bấm nút. Quyền giữ tài nguyên cần có giới hạn, thu hồi cần được thực thi đúng một lần, và kết quả chưa rõ cần được đối soát thay vì bị biến thành thất bại chỉ bằng một bộ đếm thời gian.
+A secure workflow must uphold business rules even when nobody keeps clicking buttons. Resource holds need limits, reclamation must execute at most once, and unknown outcomes must be reconciled rather than turned into failures by a timer alone.

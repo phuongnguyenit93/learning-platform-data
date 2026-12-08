@@ -1,40 +1,40 @@
-# Route table, next hop và luồng định tuyến trong Alibaba Cloud VPC
+# Route Tables, Next Hops, and Routing Flows in Alibaba Cloud VPC
 
-> **Chương:** Nền tảng mạng VPC  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Phạm vi:** Hiểu cách một ứng dụng Java/Spring Boot trên Alibaba Cloud gửi và nhận gói tin giữa các vSwitch, ECS, RDS, OSS, Internet và các mạng riêng khác. Từ đó thiết kế kết nối an toàn, có khả năng mở rộng, quan sát được và kiểm soát chi phí.
+> **Chapter:** VPC Networking Fundamentals  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Scope:** Understand how a Java/Spring Boot application on Alibaba Cloud sends and receives packets across vSwitches, ECS, RDS, OSS, the Internet, and other private networks—enabling secure, scalable, observable, and cost-controlled connectivity design.
 
-## 1. Vì sao lập trình viên Java cần hiểu định tuyến?
+## 1. Why Do Java Developers Need to Understand Routing?
 
-Khi ứng dụng Spring Boot đang chạy bình thường ở máy cá nhân nhưng bị `ConnectException` hoặc `SocketTimeoutException` sau khi triển khai lên Alibaba Cloud, nguyên nhân có thể nằm ở mạng. JDBC URL đúng và mật khẩu MySQL chính xác vẫn chưa bảo đảm gói tin tới được RDS; ngược lại, một route table đúng cũng không bảo đảm Security Group, Network ACL hoặc dịch vụ database cho phép truy cập.
+When a Spring Boot application works normally on a local machine yet throws `ConnectException` or `SocketTimeoutException` after deploying to Alibaba Cloud, the root cause may lie in the network. A valid JDBC URL and correct MySQL password still do not guarantee packets reach RDS; conversely, a valid route table does not guarantee Security Groups, Network ACLs, or the database service permit access.
 
-**Route table** là tập quy tắc chỉ đường cho lưu lượng IP trong **Virtual Private Cloud (VPC)**. Mỗi route entry mô tả một tập địa chỉ đích (*destination CIDR*) và cách chuyển tiếp gói tin đến đích đó (*next hop*). Route table giúp trả lời những câu hỏi thiết thực:
+A **route table** is a set of rules directing IP traffic within a **Virtual Private Cloud (VPC)**. Each route entry specifies a destination address range (*destination CIDR*) and how packets are forwarded toward that destination (*next hop*). Route tables answer practical questions:
 
-- ECS `10.20.1.12` có thể truy cập RDS `10.20.10.20` trong cùng VPC bằng đường nội bộ hay không?
-- Spring Boot chạy ở vSwitch riêng tư gửi HTTPS tới một API ngoài Internet qua đâu?
-- Một dịch vụ trong VPC A truy cập IP riêng của VPC B cần route nào ở phía đi và phía về?
-- Nếu kết nối thất bại, nên kiểm tra route, NAT, Security Group, DNS hay cấu hình Java?
-- Route mặc định `0.0.0.0/0` tạo tác động gì tới bảo mật, tính sẵn sàng và chi phí egress?
+- Can ECS `10.20.1.12` reach RDS `10.20.10.20` in the same VPC over the internal path?
+- Where does Spring Boot running in a private vSwitch send HTTPS traffic to an external Internet API?
+- What forward and return routes does a service in VPC A need to reach a private IP in VPC B?
+- If a connection fails, should you inspect routes, NAT, Security Groups, DNS, or Java configuration?
+- What impact does a default route `0.0.0.0/0` have on security, availability, and egress costs?
 
-Sau bài học, người học có thể đọc một route table, giải thích **CIDR và chọn tuyến**, phân biệt **local/system route** với **custom route**, lựa chọn next hop cho các loại kết nối, truy vết luồng hai chiều và thiết kế bài lab cho Spring Boot + RDS + Internet NAT Gateway.
+After this lesson, learners can read a route table, explain **CIDRs and route selection**, distinguish **local/system routes** from **custom routes**, select next hops for different connectivity types, trace bidirectional flows, and design a lab for Spring Boot + RDS + Internet NAT Gateway.
 
-Tính năng và giới hạn định tuyến trong Alibaba Cloud phụ thuộc loại route table, dịch vụ, Region và cấu hình. Các địa chỉ/tên tài nguyên trong bài chỉ dùng để minh họa; khi áp dụng thực tế, phải xác minh loại next hop, route priority và khả năng hỗ trợ trên tài liệu hiện hành của Alibaba Cloud.
+Routing features and limits in Alibaba Cloud depend on route table type, service, Region, and configuration. Addresses and resource names in this lesson are illustrative; when applying in practice, verify next-hop types, route priorities, and supported capabilities in current Alibaba Cloud documentation.
 
-## 2. VPC, vSwitch, route table và next hop liên hệ ra sao?
+## 2. How Do VPC, vSwitch, Route Table, and Next Hop Relate?
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **VPC** | Mạng riêng logic của tài khoản hoặc tổ chức trên Alibaba Cloud | `vpc-orders` có CIDR `10.20.0.0/16` |
-| **vSwitch** | Phân đoạn IP trong VPC, thuộc một Zone | `vsw-app-a` với `10.20.1.0/24` |
-| **Route table** | Tập route entry áp dụng cho traffic của vSwitch liên kết | `rt-app` |
-| **Destination CIDR** | Dải IP đích mà route khớp | `10.60.0.0/16` hoặc `0.0.0.0/0` |
-| **Next hop** | Đích chuyển tiếp kế tiếp theo loại route được hỗ trợ | NAT Gateway, VPC peering, Transit Router, VPN hoặc local |
-| **System route** | Tuyến do nền tảng quản lý, phục vụ các chức năng mạng cần thiết | Tuyến nội bộ tương ứng CIDR VPC |
-| **Custom route** | Tuyến do người vận hành tạo theo nhu cầu kết nối | `0.0.0.0/0 → NAT Gateway` |
+| **VPC** | Account or organization logical private network on Alibaba Cloud | `vpc-orders` with CIDR `10.20.0.0/16` |
+| **vSwitch** | IP segment inside a VPC, belonging to one Zone | `vsw-app-a` with `10.20.1.0/24` |
+| **Route table** | Set of route entries applied to traffic of associated vSwitches | `rt-app` |
+| **Destination CIDR** | Destination IP range matched by a route | `10.60.0.0/16` or `0.0.0.0/0` |
+| **Next hop** | Next forwarding target based on supported route types | NAT Gateway, VPC peering, Transit Router, VPN, or local |
+| **System route** | Platform-managed route serving required network functions | Internal route corresponding to VPC CIDR |
+| **Custom route** | Operator-created route for connectivity needs | `0.0.0.0/0 → NAT Gateway` |
 
-Một vSwitch liên kết với **một route table tại một thời điểm**. Một route table có thể liên kết với **nhiều vSwitch**, nên sửa bảng đó có thể thay đổi đường đi của mọi workload thuộc các vSwitch liên quan.
+A vSwitch is associated with **one route table at a time**. One route table can be associated with **multiple vSwitches**, so modifying that table can change traffic paths for all workloads in the associated vSwitches.
 
-Thông thường, VPC có route table mặc định, và vSwitch được liên kết với bảng phù hợp nếu chưa đổi sang custom route table. Alibaba Cloud quản lý một số system routes; bạn không tự sửa mọi tuyến hệ thống theo cách sửa custom route. Trước khi tạo route mới, hãy kiểm tra những route hệ thống đã tồn tại và xem vSwitch thực sự đang liên kết với bảng nào.
+Typically, a VPC has a default route table, and a vSwitch is associated with the appropriate table unless switched to a custom route table. Alibaba Cloud manages certain system routes; you do not manually edit every system route the way you edit custom routes. Before creating new routes, inspect existing system routes and check which route table a vSwitch is actually associated with.
 
 ```mermaid
 flowchart TB
@@ -46,184 +46,184 @@ flowchart TB
     C --> RTD["RT-data"]
     RTA --> NAT["NAT Gateway"]
     RTA --> WAN["VPN / Peering / CEN"]
-    RTD --> LOCAL["Đường nội bộ cần thiết"]
+    RTD --> LOCAL["Required internal paths"]
 ```
 
-Ở sơ đồ trên, hai vSwitch ứng dụng dùng chung `RT-app`; vSwitch dữ liệu dùng bảng riêng. Việc tách bảng giúp kiểm soát tuyến khác nhau, **không tự tạo tường lửa**. Vẫn phải kiểm tra Security Group, Network ACL, whitelist của RDS và quyền ứng dụng.
+In the diagram above, the two application vSwitches share `RT-app`; the data vSwitch uses a separate table. Separating tables helps enforce distinct routing paths, **not create a firewall by itself**. You must still verify Security Groups, Network ACLs, RDS whitelists, and application permissions.
 
-### 2.1. Route table VPC khác route table của hệ điều hành ECS
+### 2.1. VPC Route Table vs. ECS Operating System Route Table
 
-Khi chạy `ip route` trên Linux ECS, bạn xem bảng định tuyến **trong máy ảo**. Nó mô tả network interface, default gateway của máy và tuyến do hệ điều hành biết. Nhưng route entry của VPC được quản lý ở **mạng Alibaba Cloud**, không nhất thiết hiển thị trong `ip route` của ECS.
+When running `ip route` on Linux ECS, you are inspecting the routing table **inside the virtual machine**. It describes network interfaces, the host's default gateway, and routes known to the OS. However, VPC route entries are managed in the **Alibaba Cloud network plane** and do not necessarily appear in `ip route` on the ECS instance.
 
-Vì vậy:
+Therefore:
 
-- `ip route get 10.20.10.20` giúp hiểu Linux muốn gửi traffic tới giao diện/gateway nào.
-- Alibaba Cloud VPC Console/API/IaC cho biết **route table nào đang gắn với vSwitch** và next hop của VPC.
-- Kiểm tra TCP và log dịch vụ giúp xác định luồng có thực sự đến đích và được ứng dụng chấp nhận hay không.
+- `ip route get 10.20.10.20` helps show which interface/gateway Linux intends to send traffic to.
+- Alibaba Cloud VPC Console/API/IaC shows **which route table is attached to the vSwitch** and the VPC next hops.
+- TCP checks and service logs confirm whether traffic actually reaches the destination and is accepted by the application.
 
-Không lấy ảnh chụp `ip route` trên ECS làm bằng chứng duy nhất rằng custom route table trong VPC đã chính xác.
+Do not use a screenshot of `ip route` on ECS as sole proof that a VPC custom route table is correct.
 
-## 3. Cấu trúc route entry và CIDR
+## 3. Route Entry Structure and CIDR
 
-Giả sử vSwitch `vsw-app-a` sử dụng bảng tuyến minh họa:
+Suppose `vsw-app-a` uses an illustrative route table:
 
-| Destination CIDR | Next hop | Vai trò |
+| Destination CIDR | Next hop | Role |
 | --- | --- | --- |
-| `10.20.0.0/16` | Local/system route | Kết nối các địa chỉ thuộc mạng VPC |
-| `10.60.0.0/16` | VPN/đường riêng phù hợp | Kết nối tới mạng on-premises |
-| `172.16.0.0/16` | VPC peering hoặc CEN/Transit Router | Kết nối tới VPC khác |
-| `0.0.0.0/0` | Internet NAT Gateway | Lưu lượng ra ngoài không khớp tuyến cụ thể hơn |
+| `10.20.0.0/16` | Local/system route | Connects addresses belonging to the VPC network |
+| `10.60.0.0/16` | VPN / appropriate private path | Connects to on-premises network |
+| `172.16.0.0/16` | VPC peering or CEN/Transit Router | Connects to another VPC |
+| `0.0.0.0/0` | Internet NAT Gateway | Outbound traffic not matching a more specific route |
 
-Đây là **bảng khái niệm**, không phải cấu hình mặc định bắt buộc cho mọi VPC. Alibaba Cloud có các loại route table và next hop khác nhau; bảng thực tế có thể có nhiều system routes hoặc route được phân phối tự động theo cấu hình.
+This is a **conceptual table**, not a mandatory default configuration for every VPC. Alibaba Cloud has different route table and next-hop types; real tables may contain multiple system routes or automatically propagated routes depending on configuration.
 
-**CIDR** gồm địa chỉ mạng và số bit prefix:
+A **CIDR** consists of a network address and prefix bit length:
 
-- `10.20.0.0/16` đại diện dải `10.20.0.0` đến `10.20.255.255`.
-- `10.20.1.0/24` là mạng nhỏ hơn nằm trong `10.20.0.0/16`.
-- `10.60.8.0/24` cụ thể hơn `10.60.0.0/16`.
-- `0.0.0.0/0` khớp mọi địa chỉ **IPv4** và là default route thường gặp.
+- `10.20.0.0/16` represents `10.20.0.0` through `10.20.255.255`.
+- `10.20.1.0/24` is a smaller network inside `10.20.0.0/16`.
+- `10.60.8.0/24` is more specific than `10.60.0.0/16`.
+- `0.0.0.0/0` matches all **IPv4** addresses and is a common default route.
 
-Khi kiểm tra route, so khớp **IP đích**, không phải URL hay tên domain. Với URL `https://api.example.com`, DNS phải phân giải ra IP trước; sau đó hệ thống mạng mới xác định route theo IP đó.
+When checking routes, matching uses the **destination IP**, not a URL or domain name. For `https://api.example.com`, DNS must resolve to an IP first; the network then selects the route based on that IP.
 
-### 3.1. Longest prefix match
+### 3.1. Longest Prefix Match
 
-Theo nguyên tắc IP routing, khi nhiều tuyến hợp lệ cùng khớp một đích, tuyến có prefix dài hơn (cụ thể hơn) được chọn. Ví dụ một gói tin đi tới `10.60.8.7` có thể khớp:
+Under IP routing principles, when multiple valid routes match a destination, the route with the longer (more specific) prefix is chosen. For instance, a packet bound for `10.60.8.7` might match:
 
 ```text
-10.60.0.0/16     → kết nối VPN
+10.60.0.0/16     → VPN connection
 0.0.0.0/0        → NAT Gateway
 ```
 
-`10.60.0.0/16` cụ thể hơn `0.0.0.0/0`, nên về nguyên lý gói tin đi tới next hop của mạng riêng. Còn `203.0.113.10` (địa chỉ tài liệu minh họa) chỉ khớp `0.0.0.0/0` trong bảng ví dụ.
+`10.60.0.0/16` is more specific than `0.0.0.0/0`, so in principle the packet goes to the private network next hop. Meanwhile, `203.0.113.10` (an illustrative documentation address) only matches `0.0.0.0/0` in the example table.
 
 ```mermaid
 flowchart TD
-  D["IP đích: 10.60.8.7"] --> M{"Route phù hợp"}
+  D["Destination IP: 10.60.8.7"] --> M{"Matching routes"}
   M --> P1["0.0.0.0/0 → NAT"]
   M --> P2["10.60.0.0/16 → VPN"]
-  P1 --> L["Chọn prefix cụ thể nhất"]
+  P1 --> L["Select most specific prefix"]
   P2 --> L
   L --> VPN["Next hop: VPN"]
 ```
 
-**Giới hạn áp dụng:** trong sản phẩm cloud, việc route trùng destination, route chồng lấn, system route, route tự động quảng bá hoặc thứ tự ưu tiên có thể có ràng buộc riêng. Không suy rằng mọi route chồng lấn đều được tạo hoặc route do người dùng tạo sẽ ghi đè một system route. Phải xem luật route selection và trạng thái route của dịch vụ đang dùng.
+**Scope limitations:** in cloud products, duplicate destination routes, overlapping routes, system routes, automatically propagated routes, or priority order may have specific constraints. Do not assume any overlapping route can be created or that a user-created route overrides a system route. Check the route selection rules and route status for the service in use.
 
-### 3.2. Default route không đồng nghĩa với Internet connectivity
+### 3.2. A Default Route Does Not Equal Internet Connectivity
 
-Đặt `0.0.0.0/0 → NAT Gateway` chỉ mô tả next hop cho các IP không khớp route cụ thể hơn. ECS có thể vẫn không kết nối Internet nếu:
+Setting `0.0.0.0/0 → NAT Gateway` only defines the next hop for IPs that do not match a more specific route. An ECS instance can still lack Internet connectivity if:
 
-- NAT Gateway thiếu EIP hoặc thiếu quy tắc **SNAT** cho địa chỉ nguồn.
-- Route table không gắn với đúng vSwitch nguồn.
-- Security Group hoặc Network ACL chặn luồng.
-- Next hop không hoạt động hoặc dịch vụ từ chối kết nối.
-- DNS phân giải sai hoặc application đang dùng proxy/endpoint khác.
+- The NAT Gateway lacks an EIP or lacks an **SNAT** rule covering the source address.
+- The route table is not attached to the correct source vSwitch.
+- Security Groups or Network ACLs block the flow.
+- The next hop is unhealthy or the target service refuses the connection.
+- DNS resolution fails or the application uses a different proxy/endpoint.
 
-Default route cũng không biến ECS private thành một máy chủ mà Internet có thể chủ động kết nối. Egress outbound và ingress inbound là hai bài toán khác nhau.
+A default route also does not turn a private ECS instance into a server that the Internet can proactively connect into. Outbound egress and inbound ingress are two separate problems.
 
-### 3.3. IPv4 và IPv6
+### 3.3. IPv4 and IPv6
 
-`0.0.0.0/0` là default route **IPv4**. IPv6 dùng định dạng khác, chẳng hạn `::/0`; khả năng dùng IPv6 và các loại next hop phụ thuộc sản phẩm/Region. Không suy rằng cấu hình IPv4 kiểm soát tất cả lưu lượng IPv6.
+`0.0.0.0/0` is the **IPv4** default route. IPv6 uses a different format, such as `::/0`; IPv6 support and next-hop types depend on the product/Region. Do not assume IPv4 settings govern all IPv6 traffic.
 
-## 4. Các loại next hop và trường hợp sử dụng
+## 4. Next-Hop Types and Use Cases
 
-Next hop trong VPC có thể là một tài nguyên mạng được cloud quản lý, một kết nối, hoặc một đối tượng định tuyến phù hợp. Không nhất thiết là địa chỉ IP của một router truyền thống.
+A next hop in a VPC can be a cloud-managed network resource, a connection, or an appropriate routing object—not necessarily a traditional router IP address.
 
-| Loại next hop hoặc kết nối | Khi nào cần | Điểm cần kiểm chứng |
+| Next-Hop or Connection Type | When Needed | What to Verify |
 | --- | --- | --- |
-| **Local/system** | Gói trong cùng VPC | Tuyến nội bộ hiện hành, SG/NACL của hai đầu |
-| **Internet NAT Gateway** | ECS private thực hiện HTTPS outbound | EIP, SNAT entry, route table association, phí |
-| **VPC peering** | Hai VPC trao đổi traffic private | CIDR, route hai phía, security policy |
-| **Cloud Enterprise Network (CEN) / Transit Router** | Kết nối nhiều VPC và hệ thống on-prem | Attachment, Transit Router route table, propagation/association |
-| **VPN Gateway hoặc kết nối chuyên dụng** | VPC ↔ văn phòng/trung tâm dữ liệu | Tunnel/link, CIDR, route về, firewall |
-| **Thiết bị chuyển tiếp trên ECS/ENI** nếu được hỗ trợ | Firewall ảo, network appliance chuyên dụng | IP forwarding, stateful NAT, HA và giới hạn sản phẩm |
+| **Local/system** | Packets within the same VPC | Active internal routes, SG/NACL on both ends |
+| **Internet NAT Gateway** | Private ECS performing outbound HTTPS | EIP, SNAT entry, route table association, fees |
+| **VPC peering** | Two VPCs exchanging private traffic | CIDRs, bidirectional routes, security policies |
+| **Cloud Enterprise Network (CEN) / Transit Router** | Connecting multiple VPCs and on-prem systems | Attachment, Transit Router route table, propagation/association |
+| **VPN Gateway or dedicated connection** | VPC ↔ office/data center | Tunnel/link, CIDRs, return routes, firewalls |
+| **Forwarding appliance on ECS/ENI** (if supported) | Virtual firewall, specialized network appliance | IP forwarding, stateful NAT, HA, and product limits |
 
-Danh sách là ví dụ **kiến trúc định tuyến**. Không phải tất cả mục đều xuất hiện trong trường **Next Hop Type** của mọi loại route table Alibaba Cloud. Ví dụ, VPC route table và Transit Router route table là hai lớp cấu hình khác nhau. Khi tạo route, tra cứu loại next hop được tài liệu và Console hỗ trợ cho bảng đang chỉnh.
+This list shows **routing architecture examples**. Not all items appear in the **Next Hop Type** field of every Alibaba Cloud route table type. For instance, a VPC route table and a Transit Router route table are two different configuration layers. When creating a route, check the next-hop types supported in documentation and the Console for the specific table being edited.
 
-### 4.1. NAT Gateway: route, SNAT và EIP là ba phần khác nhau
+### 4.1. NAT Gateway: Route, SNAT, and EIP Are Three Separate Parts
 
-Với ECS không có EIP riêng cần ra Internet, kiến trúc thông thường bao gồm:
+For an ECS without its own EIP to reach the Internet, a typical architecture includes:
 
-1. Một **Internet NAT Gateway** gắn đúng VPC.
-2. EIP công cộng phù hợp cho NAT.
-3. **SNAT entry** áp dụng cho địa chỉ nguồn/vSwitch/ECS phù hợp.
-4. Route từ vSwitch nguồn tới NAT Gateway, thường có đích `0.0.0.0/0`.
-5. Quy tắc network security cho phép outbound traffic cần thiết và đường trả về.
+1. An **Internet NAT Gateway** attached to the right VPC.
+2. Suitable public EIP(s) for NAT.
+3. An **SNAT entry** covering the appropriate source address/vSwitch/ECS.
+4. A route from the source vSwitch to the NAT Gateway, typically targeting `0.0.0.0/0`.
+5. Network security rules allowing required outbound traffic and return traffic.
 
 ```mermaid
 flowchart LR
-  A["ECS private\n10.20.1.12"] --> R["Route 0.0.0.0/0"]
+  A["Private ECS\n10.20.1.12"] --> R["Route 0.0.0.0/0"]
   R --> N["NAT Gateway\nSNAT + EIP"]
   N --> I["External HTTPS API"]
   I --> N
   N --> A
 ```
 
-NAT dịch địa chỉ, route chỉ đường. Nếu có route nhưng thiếu SNAT tương ứng, ứng dụng vẫn có thể timeout. Nếu có NAT/SNAT nhưng route table của vSwitch chỉ tới next hop khác, traffic cũng không đi đúng đường. Lưu lượng qua NAT/EIP có thể phát sinh phí theo quy tắc hiện hành.
+NAT translates addresses; routes direct traffic. If there is a route but no matching SNAT entry, the application can still time out. If NAT/SNAT exists but the vSwitch route table points to a different next hop, traffic will not take the right path either. Traffic through NAT/EIP may incur charges under current billing rules.
 
-### 4.2. VPC peering và kết nối qua Transit Router
+### 4.2. VPC Peering and Transit Router Connectivity
 
-Giả sử:
+Suppose:
 
-- VPC A: `10.20.0.0/16`, chứa `order-service`.
-- VPC B: `172.16.0.0/16`, chứa một API báo cáo.
-- Ứng dụng A gọi `172.16.2.8:8443` qua private network.
+- VPC A: `10.20.0.0/16`, hosting `order-service`.
+- VPC B: `172.16.0.0/16`, hosting a reporting API.
+- Application A calls `172.16.2.8:8443` over the private network.
 
-Cần xác nhận kết nối A–B đang hoạt động và route từ vSwitch A tới CIDR của B. **Chiều ngược lại** cần có route về mạng A, hoặc cơ chế phân phối tuyến phù hợp; cả hai phía phải cho phép giao tiếp. Với **CEN Transit Router**, kiểm tra cả route table ở VPC và route table/attachment/propagation của Transit Router. Không coi Transit Router chỉ là một IP gateway.
+You must confirm the A–B connection is active and a route exists from vSwitch A to B's CIDR. **In the reverse direction**, there must be a route back to network A, or appropriate route distribution mechanisms; both sides must permit communication. With **CEN Transit Router**, inspect both VPC route tables and Transit Router route tables/attachments/propagation. Do not treat Transit Router as merely a single IP gateway.
 
-Nếu CIDR hai VPC chồng lấn, nhiều mô hình peering hoặc định tuyến riêng không thể định tuyến trực tiếp như mong muốn. Thiết kế kế hoạch địa chỉ từ đầu là việc quan trọng, đặc biệt khi môi trường dev, staging, production và on-prem phải kết nối lâu dài.
+If the two VPCs have overlapping CIDRs, many peering or private routing models cannot route directly as desired. Early address planning is critical, especially when dev, staging, production, and on-prem environments must remain interconnected long term.
 
-### 4.3. VPN và kết nối mạng on-premises
+### 4.3. VPN and On-Premises Network Connectivity
 
-Ví dụ trung tâm dữ liệu có CIDR `10.60.0.0/16`. VPC ứng dụng có thể cần route tới gateway/attachment được cấu hình cho VPN hoặc kết nối chuyên dụng. Tuy nhiên, chỉ thêm một route ở Alibaba Cloud không tạo kết nối: phải có tunnel/link, cấu hình bảo mật, route phía mạng on-prem và đường trả về.
+For example, a data center has CIDR `10.60.0.0/16`. The application VPC may need a route to the gateway/attachment configured for VPN or a dedicated connection. However, adding a route on Alibaba Cloud alone does not create connectivity: there must be an active tunnel/link, security settings, routes on the on-prem side, and a return path.
 
-Trong môi trường dùng BGP hoặc quảng bá route tự động, phải xem bảng route **thực tế có hiệu lực**, không giả định tất cả tuyến đều được tạo thủ công. Mất VPN tunnel hoặc sự cố next hop có thể khiến route không còn usable dù CIDR vẫn đúng trong bản thiết kế.
+In environments using BGP or automatic route propagation, inspect the **effective active route table** rather than assuming all routes are manually created. A dropped VPN tunnel or unhealthy next hop can make a route unusable even when the CIDR looks right in the design doc.
 
-## 5. Luồng định tuyến của một ứng dụng Java
+## 5. Routing Flows of a Java Application
 
-Đặt `order-service` Spring Boot trên ECS `10.20.1.12`, trong VPC `10.20.0.0/16`. Ứng dụng phục vụ HTTPS qua ALB, dùng RDS MySQL private, lưu tệp lên OSS và gọi một API công cộng khi cần gửi thông báo.
+Place a Spring Boot `order-service` on ECS `10.20.1.12` inside VPC `10.20.0.0/16`. The application serves HTTPS via ALB, uses a private RDS MySQL database, stores files in OSS, and calls a public API when sending notifications.
 
 ```mermaid
 flowchart TB
-  User["Client Internet"] -->|HTTPS 443| ALB["ALB public"]
+  User["Internet Client"] -->|HTTPS 443| ALB["Public ALB"]
   subgraph VPC["VPC 10.20.0.0/16"]
     App["Spring Boot ECS\n10.20.1.12"]
-    DB[("RDS private\n10.20.10.20")]
+    DB[("Private RDS\n10.20.10.20")]
     RT["RT-app"]
     NAT["Internet NAT\nEIP + SNAT"]
     ALB -->|Backend TCP 8080| App
     App -->|MySQL 3306| DB
-    App -. "Chọn route theo IP đích" .-> RT
+    App -. "Select route by dst IP" .-> RT
     RT -->|0.0.0.0/0| NAT
   end
   NAT -->|HTTPS 443| PublicAPI["External API"]
-  App -->|Endpoint phù hợp| OSS["OSS"]
+  App -->|Appropriate endpoint| OSS["OSS"]
 ```
 
-Sơ đồ là mô hình logic, không phải cấu hình hạ tầng có thể triển khai nguyên trạng. ALB, ECS, RDS, OSS và NAT có thêm điều kiện về Region, endpoint, listener, backend server group, security rule và tài khoản. Đặc biệt, truy cập OSS có thể đi qua **endpoint nội bộ** phù hợp nếu được dịch vụ hỗ trợ; không mặc định traffic OSS phải đi qua NAT.
+This diagram is a logical model, not an infrastructure configuration ready to deploy verbatim. ALB, ECS, RDS, OSS, and NAT have additional requirements regarding Region, endpoints, listeners, backend server groups, security rules, and accounts. In particular, OSS access can go over an appropriate **internal endpoint** if supported by the service; do not assume OSS traffic must go through NAT.
 
-### 5.1. Luồng vào: Internet → ALB → ECS
+### 5.1. Inbound Flow: Internet → ALB → ECS
 
-1. Client gửi request HTTPS tới DNS/IP public của ALB.
-2. ALB nhận traffic theo listener, chọn target còn khỏe mạnh.
-3. ALB kết nối tới port backend của Spring Boot trong VPC.
-4. Security Group/NACL cho phép ALB đi tới backend; ứng dụng xử lý request.
-5. Response quay lại thông qua kết nối của ALB theo cơ chế dịch vụ.
+1. The client sends an HTTPS request to the ALB's public DNS/IP.
+2. The ALB receives traffic on the listener and selects a healthy target.
+3. The ALB connects to the Spring Boot backend port inside the VPC.
+4. Security Groups/NACLs permit ALB to reach the backend; the application processes the request.
+5. The response returns through the ALB connection according to the service's mechanism.
 
-**Phân biệt tầng:** route table chuyển gói IP theo đích, còn ALB chọn backend ở tầng cân bằng tải/proxy. Đường route đúng không tự tạo listener `443` hay target group port `8080`. Nếu ALB báo backend unhealthy, xem listener, health check path, Security Group, ECS process và kết nối nội bộ.
+**Layer distinction:** route tables forward IP packets by destination, whereas ALB selects backends at the load-balancing/proxy layer. A correct route does not automatically create a `443` listener or target group port `8080`. If ALB reports backends as unhealthy, check listener settings, health check path, Security Groups, ECS processes, and internal connectivity.
 
-### 5.2. Luồng nội bộ: ECS → RDS
+### 5.2. Internal Flow: ECS → RDS
 
-Ứng dụng ở `10.20.1.12` gọi RDS private `10.20.10.20`. Địa chỉ DB thuộc VPC `10.20.0.0/16` nên route nội bộ của VPC thường xử lý; không cần chuyển qua NAT Gateway để tới RDS cùng VPC.
+The application at `10.20.1.12` calls private RDS `10.20.10.20`. The DB address belongs to VPC `10.20.0.0/16`, so the VPC's internal route typically handles it; there is no need to route through a NAT Gateway to reach RDS in the same VPC.
 
-Để truy cập thực sự thành công, cần kiểm tra:
+For access to actually succeed, verify:
 
-- ECS và RDS có kết nối mạng nội bộ phù hợp, cùng VPC hoặc một kết nối riêng được hỗ trợ.
-- Endpoint DNS của RDS phân giải đúng và cổng database có listener.
-- Security Group/allowlist của RDS cho phép IP nguồn.
-- Network ACL (nếu cấu hình) không chặn luồng và cổng phản hồi.
-- Thông số JDBC, TLS, database name, username, password và pool hoạt động.
+- ECS and RDS have valid internal network connectivity, either in the same VPC or over a supported private connection.
+- The RDS DNS endpoint resolves accurately and the database port is listening.
+- The RDS Security Group/allowlist permits the source IP.
+- Network ACLs (if configured) do not block the flow or response ports.
+- JDBC parameters, TLS, database name, username, password, and connection pool work properly.
 
-Cấu hình Spring Boot minh họa:
+Illustrative Spring Boot configuration:
 
 ```properties
 spring.datasource.url=${DB_JDBC_URL}
@@ -234,352 +234,352 @@ spring.datasource.hikari.maximum-pool-size=10
 management.endpoints.web.exposure.include=health,info
 ```
 
-Đây là cấu hình qua biến môi trường, không chứa bí mật thật. Nếu TCP kết nối tới RDS nhưng JDBC trả lỗi xác thực SQL, route đã hoàn thành phần việc của nó; cần xử lý quyền database thay vì mở rộng route.
+This uses environment variables and contains no real secrets. If TCP connects to RDS yet JDBC returns an SQL authentication error, routing has already done its job; resolve database permissions instead of widening routes.
 
-### 5.3. Luồng ra: ECS private → Internet
+### 5.3. Outbound Flow: Private ECS → Internet
 
-Giả sử Spring Boot gọi `https://api.example.com`; DNS trả về IP công cộng không thuộc các dải route riêng. VPC chọn default route tới Internet NAT Gateway khi có cấu hình phù hợp.
+Suppose Spring Boot calls `https://api.example.com`; DNS returns a public IP outside private route ranges. The VPC selects the default route to the Internet NAT Gateway when configured properly.
 
 ```mermaid
 sequenceDiagram
   participant APP as Spring Boot ECS
   participant RT as VPC route table
   participant NAT as NAT Gateway
-  participant API as API Internet
-  APP->>RT: Gói tới IP đích công cộng:443
+  participant API as Internet API
+  APP->>RT: Packet to public dst IP:443
   Note over RT: Route 0.0.0.0/0
-  RT->>NAT: Chuyển tới next hop
-  NAT->>API: Dịch nguồn qua SNAT/EIP
+  RT->>NAT: Forward to next hop
+  NAT->>API: Translate source via SNAT/EIP
   API-->>NAT: HTTPS response
-  NAT-->>APP: Chuyển trả theo trạng thái NAT
+  NAT-->>APP: Return via NAT state
 ```
 
-Nếu `curl`/`WebClient` timeout, kiểm tra lần lượt DNS, route association, next hop, SNAT/EIP, Security Group/NACL, TLS và endpoint bên ngoài. Một timeout HTTP dài hơn không giải quyết được việc thiếu tuyến hay thiếu SNAT.
+If `curl`/`WebClient` times out, check DNS, route association, next hop, SNAT/EIP, Security Group/NACL, TLS, and the external endpoint in sequence. A longer HTTP timeout will not fix a missing route or missing SNAT entry.
 
-## 6. Đọc luồng theo destination IP
+## 6. Reading Flows by Destination IP
 
-Xét bảng minh họa:
+Consider an illustrative table:
 
 ```text
-Route table của vSwitch ứng dụng:
+Route table of application vSwitch:
   10.20.0.0/16    -> Local/system
-  10.60.0.0/16    -> VPN / kết nối private
+  10.60.0.0/16    -> VPN / private interconnect
   172.16.0.0/16   -> VPC peering / Transit Router
   0.0.0.0/0       -> NAT Gateway
 ```
 
-| Destination | Route phù hợp nhất trong ví dụ | Kết luận |
+| Destination | Best-Matching Route in Example | Conclusion |
 | --- | --- | --- |
-| `10.20.10.20:3306` | `10.20.0.0/16` | Đi trong VPC tới RDS |
-| `10.60.8.7:443` | `10.60.0.0/16` | Đi qua kết nối mạng riêng |
-| `172.16.2.8:8443` | `172.16.0.0/16` | Đi tới VPC khác |
-| `203.0.113.10:443` | `0.0.0.0/0` | Về next hop NAT theo bảng mẫu |
-| `10.80.1.2:443` | `0.0.0.0/0` nếu không có route cụ thể hơn | Địa chỉ private ngoài VPC **không tự có đường riêng** |
+| `10.20.10.20:3306` | `10.20.0.0/16` | Travels within VPC to RDS |
+| `10.60.8.7:443` | `10.60.0.0/16` | Travels over private network interconnect |
+| `172.16.2.8:8443` | `172.16.0.0/16` | Travels to another VPC |
+| `203.0.113.10:443` | `0.0.0.0/0` | Goes to NAT next hop per sample table |
+| `10.80.1.2:443` | `0.0.0.0/0` if no more specific route exists | A private IP outside the VPC **does not automatically have a private path** |
 
-`203.0.113.0/24` là dải địa chỉ dành cho tài liệu; dùng để suy luận CIDR, không dùng làm endpoint kiểm tra Internet thật.
+`203.0.113.0/24` is a documentation-reserved address range; use it for CIDR reasoning, not as a live Internet test endpoint.
 
-Điểm cuối đáng chú ý: `10.80.1.2` là địa chỉ private, nhưng nếu không có route tới mạng đó thì một default route vẫn có thể khớp. NAT Internet không tự tạo đường vào mạng private ở tổ chức khác. Cần kết nối riêng hoặc route thích hợp.
+Note the last entry: `10.80.1.2` is a private address, yet without a specific route to that network, a default route can still match it. An Internet NAT Gateway does not automatically build a path into another organization's private network. A dedicated interconnect or proper route is required.
 
-### 6.1. Route cụ thể hơn có thể thay đổi đường đi
+### 6.1. A More Specific Route Can Change the Path
 
-Giả sử có route `10.60.8.0/24` qua một next hop riêng bên cạnh `10.60.0.0/16`. Nếu Alibaba Cloud cho phép cấu hình đó và cả hai tuyến đang hoạt động, lưu lượng tới `10.60.8.7` ưu tiên tuyến /24 về nguyên tắc IP routing. Nhưng quy tắc route conflict và ưu tiên giữa system/user/propagated routes có thể hạn chế tình huống này: đọc tài liệu route selection của sản phẩm trước khi thiết kế.
+Suppose there is a `10.60.8.0/24` route through a dedicated next hop alongside `10.60.0.0/16`. If Alibaba Cloud allows that configuration and both routes are active, traffic to `10.60.8.7` prefers the `/24` route by IP routing rules. However, route conflict rules and precedence among system/user/propagated routes can constrain this behavior: read the product's route selection documentation before designing around it.
 
-### 6.2. Đường đi có thể thay đổi khi association thay đổi
+### 6.2. Traffic Paths Can Change When Associations Change
 
-Nếu `vsw-app-a` trước đây gắn `RT-app`, rồi bị gắn sang `RT-data` không có default route NAT, ECS chạy trong đó có thể mất khả năng gọi HTTPS ra Internet, dù địa chỉ private của ECS không đổi. Do vậy, **route table association** là một thành phần cấu hình có tác động lớn cần theo dõi và review.
+If `vsw-app-a` was previously attached to `RT-app` and is switched to `RT-data` without a NAT default route, ECS instances running in it can lose outbound HTTPS access to the Internet even though their private IPs stay unchanged. Therefore, **route table association** is a high-impact configuration item that must be monitored and reviewed.
 
-## 7. Đường về, bất đối xứng và trạng thái của thiết bị trung gian
+## 7. Return Paths, Asymmetry, and Middlebox State
 
-Trong một kết nối TCP, gói tin cần đi từ nguồn đến đích và phần phản hồi cần quay về đúng nơi. Với kết nối VPC A và VPC B, chỉ cấu hình route A → B có thể chưa đủ.
+In a TCP connection, packets must travel from source to destination and responses must return to the right place. When connecting VPC A and VPC B, configuring only the A → B route may not suffice.
 
 ```mermaid
 flowchart LR
-  A["VPC A\n10.20.0.0/16"] -->|"Route đến 172.16.0.0/16"| LINK["Peering / CEN"]
+  A["VPC A\n10.20.0.0/16"] -->|"Route to 172.16.0.0/16"| LINK["Peering / CEN"]
   LINK --> B["VPC B\n172.16.0.0/16"]
-  B -->|"Route về 10.20.0.0/16"| LINK
+  B -->|"Route back to 10.20.0.0/16"| LINK
   LINK --> A
 ```
 
-Lần lượt kiểm tra:
+Verify in order:
 
-1. **Forward path:** route từ vSwitch nguồn tới CIDR đích.
-2. **Return path:** route từ mạng đích về mạng nguồn, có tính cả IP sau NAT nếu dùng.
-3. **Filtering:** Security Group, NACL và firewall ở cả hai đầu.
-4. **NAT state:** một middlebox dùng NAT/stateful firewall có nhìn thấy luồng phản hồi tương ứng không?
-5. **Application:** server có lắng nghe đúng IP/port; TLS và authentication có hợp lệ?
+1. **Forward path:** route from source vSwitch to destination CIDR.
+2. **Return path:** route from destination network back to source network, accounting for post-NAT IPs if used.
+3. **Filtering:** Security Groups, NACLs, and firewalls on both ends.
+4. **NAT state:** does a middlebox running NAT or stateful firewall see the corresponding return flow?
+5. **Application:** is the server listening on the right IP/port, and are TLS and authentication valid?
 
-**Asymmetric routing** nghĩa là đường đi và đường về qua những thành phần khác nhau. Điều này có thể gây lỗi ở stateful firewall hoặc NAT dù mỗi phía tưởng như có route. Khi dùng nhiều đường VPN, nhiều thiết bị trung gian hoặc mạng hybrid, cần kiểm tra điều này trong thiết kế.
+**Asymmetric routing** means forward and return paths traverse different components. This can break stateful firewalls or NAT even when each side appears to have a route. When using multiple VPN links, multiple middleboxes, or hybrid networks, account for this in the design.
 
-### 7.1. Route tới next hop không khả dụng
+### 7.1. Route Pointing to an Unavailable Next Hop
 
-Một bảng route có destination đúng nhưng next hop có thể đã bị xóa, ngắt kết nối, lỗi hoặc trạng thái không phù hợp. Triệu chứng là các luồng tới CIDR đó thất bại. Hãy kiểm tra **trạng thái của kết nối/route/attachment** thực tế chứ không chỉ nhìn hàng CIDR trong bảng kế hoạch.
+A route table may show the right destination while its next hop has been deleted, disconnected, failed, or entered an invalid state. The symptom is that flows to that CIDR fail. Check the **actual status of the connection/route/attachment**, not just the CIDR row in a design spreadsheet.
 
-## 8. Routing khác filtering, NAT, DNS và quyền cloud
+## 8. Routing vs. Filtering, NAT, DNS, and Cloud Permissions
 
-| Thành phần | Trả lời câu hỏi | Không tự giải quyết |
+| Component | Question It Answers | What It Does Not Solve Automatically |
 | --- | --- | --- |
-| **VPC route table** | Gói IP đi theo next hop nào? | Quyền truy cập API/dữ liệu |
-| **Security Group** | Instance/ENI được nhận/gửi traffic nào? | Tạo route xuyên mạng |
-| **Network ACL** | Lưu lượng tại ranh giới vSwitch có được phép? | Kết nối tới VPC khác |
-| **NAT Gateway** | Gói được dịch địa chỉ thế nào? | Tự động tạo đủ SNAT/EIP/route |
-| **ALB** | Request HTTP(S) được chuyển tới backend nào? | Sửa lỗi route hay backend |
-| **DNS** | Hostname ánh xạ tới IP nào? | Làm cho IP đó truy cập được |
-| **RDS allowlist + DB account** | Ai có thể kết nối và đăng nhập database? | Sửa đường route từ ECS |
-| **RAM policy** | Danh tính nào được gọi API Alibaba Cloud? | Cấp quyền SQL của MySQL |
-| **OSS bucket policy** | Ai được thao tác object/bucket? | Sửa endpoint, NAT hoặc DNS |
+| **VPC route table** | Which next hop do IP packets follow? | API/data access permissions |
+| **Security Group** | Which traffic may an instance/ENI receive/send? | Creating cross-network routes |
+| **Network ACL** | Is traffic permitted at the vSwitch boundary? | Connecting to another VPC |
+| **NAT Gateway** | How are packet addresses translated? | Automatically creating SNAT/EIP/routes |
+| **ALB** | Which backend receives an HTTP(S) request? | Fixing broken routes or unhealthy backends |
+| **DNS** | Which IP does a hostname map to? | Making that IP reachable |
+| **RDS allowlist + DB account** | Who can connect and log in to the database? | Fixing routes from ECS |
+| **RAM policy** | Which identity can call Alibaba Cloud APIs? | Granting MySQL SQL privileges |
+| **OSS bucket policy** | Who can operate on objects/buckets? | Fixing endpoints, NAT, or DNS |
 
-Security Group là cơ chế kiểm soát kết nối ở mức instance/ENI; trạng thái kết nối có thể ảnh hưởng xử lý traffic trả về. Network ACL thường áp dụng quy tắc stateless ở mức vSwitch nên phải xem chiều đi và chiều về theo thiết kế. Không mặc định chính sách ở một lớp sẽ làm cho lớp khác tự động hợp lệ.
+Security Groups control connectivity at the instance/ENI level; connection state tracking can affect return traffic handling. Network ACLs typically apply stateless rules at the vSwitch level, so both forward and return directions must be accounted for in the design. Never assume policy at one layer automatically satisfies another layer.
 
-### 8.1. “Public subnet” không phải khái niệm có thể sao chép máy móc
+### 8.1. "Public Subnet" Cannot Be Copied Mechanically
 
-Các cloud khác có thể dùng Internet Gateway và public subnet theo cơ chế khác Alibaba Cloud. Trong Alibaba Cloud:
+Other clouds may implement Internet Gateways and public subnets differently from Alibaba Cloud. In Alibaba Cloud:
 
-- ECS có kết nối public/EIP có thể ra hoặc được truy cập qua mạng công cộng theo cấu hình và chính sách của dịch vụ.
-- ECS dùng IP riêng có thể egress qua Internet NAT Gateway với EIP và SNAT được khai báo.
-- Ứng dụng nằm sau ALB có thể giữ IP private và chỉ nhận traffic từ backend routing của ALB.
-- Một vSwitch có route `0.0.0.0/0` không mặc nhiên khiến ECS trong đó public-accessible từ Internet.
+- An ECS with public connectivity/EIP can reach or be reached over the public network per service configuration and policies.
+- An ECS using private IPs can egress via an Internet NAT Gateway with declared EIP and SNAT rules.
+- Applications behind an ALB can keep private IPs and accept traffic solely from ALB backend routing.
+- A vSwitch with a `0.0.0.0/0` route does not automatically make ECS instances inside it publicly reachable from the Internet.
 
-Thiết kế theo **tính năng thực tế của Alibaba Cloud**, thay vì đổi tên thành phần từ sơ đồ của nhà cung cấp khác.
+Design around **actual Alibaba Cloud capabilities** instead of renaming components from another provider's diagram.
 
-### 8.2. OSS và managed services không nhất thiết nằm trong CIDR VPC
+### 8.2. OSS and Managed Services Do Not Necessarily Reside Inside the VPC CIDR
 
-Ứng dụng có thể sử dụng OSS SDK qua endpoint công cộng hoặc endpoint nội bộ phù hợp với Region và sản phẩm. Không suy rằng địa chỉ của OSS luôn thuộc `10.20.0.0/16` hoặc mọi truy cập OSS bắt buộc ra NAT. Cần xác minh endpoint, DNS, kết nối VPC và chính sách tính phí được công bố.
+Applications can use the OSS SDK through public or internal endpoints suitable for the Region and product. Do not assume OSS addresses always lie inside `10.20.0.0/16` or that all OSS access must exit through NAT. Verify endpoints, DNS, VPC connectivity, and published billing rules.
 
-## 9. Thiết kế route table cho các nhóm workload
+## 9. Designing Route Tables for Workload Groups
 
-Một hệ thống có backend, worker và database có nhu cầu network khác nhau:
+A system with backends, workers, and databases has varying network needs:
 
-| Nhóm tài nguyên | Luồng cần thiết | Phương án route gợi ý |
+| Resource Group | Required Flows | Suggested Route Plan |
 | --- | --- | --- |
-| **API Spring Boot** | RDS private, OSS endpoint phù hợp, API Internet đã phê duyệt | System local + NAT egress khi cần + route private nếu có |
-| **Worker xử lý nội bộ** | DB, queue và dịch vụ nội bộ | Ưu tiên route nội bộ; chỉ thêm Internet egress khi có yêu cầu rõ |
-| **Data tier** | Kết nối từ ứng dụng, backup, monitoring theo dịch vụ | Không thêm default egress nếu không phục vụ use case |
-| **Mạng hybrid** | API nội bộ tới on-prem/VPC khác | Route theo CIDR đích và đường về qua VPN/CEN |
+| **Spring Boot API** | Private RDS, appropriate OSS endpoint, approved Internet APIs | System local + NAT egress when needed + private routes if any |
+| **Internal worker** | DB, queue, and internal services | Prefer internal routes; add Internet egress only with clear requirement |
+| **Data tier** | App connections, backups, monitoring per service | Do not add default egress if no use case requires it |
+| **Hybrid network** | Internal APIs to on-prem/other VPCs | Routes by destination CIDR and return paths via VPN/CEN |
 
-**Các nguyên tắc thiết kế:**
+**Design principles:**
 
-- **Chia theo luồng thực tế:** vSwitch có cùng định tuyến có thể chia sẻ bảng; nhu cầu khác nên tách bảng để giới hạn phạm vi thay đổi.
-- **Giữ CIDR không chồng lấn:** khi nhiều VPC/mạng on-prem dự kiến kết nối nhau, một kế hoạch địa chỉ nhất quán giúp tránh phải NAT chồng lấn phức tạp.
-- **Bảo mật theo nhiều lớp:** thiếu Internet route giảm một số đường egress nhưng không thay cho SG/NACL, RAM và phân quyền Spring Security.
-- **Tính khả dụng của next hop:** hai Zone ứng dụng vẫn có thể phụ thuộc cùng một next hop; phải đánh giá HA của NAT/router/firewall và các giới hạn theo Zone.
-- **Kiểm soát chi phí:** NAT, EIP, data transfer, ALB, gateway, logging và kết nối giữa mạng/Region có thể tính phí riêng.
-- **Giữ lịch sử thay đổi:** gắn owner, mục đích cho custom route, xem số vSwitch bị ảnh hưởng và kế hoạch rollback trước khi thay cấu hình.
+- **Group by actual traffic flows:** vSwitches sharing identical routing can share a table; differing requirements should use separate tables to limit change blast radius.
+- **Keep CIDRs non-overlapping:** when multiple VPCs/on-prem networks will connect, a consistent address plan avoids complex overlapping-NAT setups.
+- **Defense in depth:** lacking an Internet route reduces some egress paths, but does not replace SGs/NACLs, RAM, or Spring Security authorization.
+- **Next-hop availability:** two application Zones may still depend on a single next hop; evaluate HA of NAT/routers/firewalls and Zone-specific limits.
+- **Cost control:** NAT, EIPs, data transfer, ALB, gateways, logging, and inter-network/inter-Region traffic can incur separate charges.
+- **Change tracking:** attach owners and purposes to custom routes, check affected vSwitch counts, and prepare rollback plans before modifying configurations.
 
-Đặc biệt, đường egress mặc định không phải bộ lọc domain. Nếu muốn chỉ cho phép ứng dụng gọi một vài API bên ngoài, cần thêm kiểm soát phù hợp ở firewall/proxy/ACL/application chứ không dựa riêng vào `0.0.0.0/0`.
+Specifically, a default egress path is not a domain filter. If you want an application to call only a few external APIs, add appropriate controls via firewalls/proxies/ACLs/application logic rather than relying solely on `0.0.0.0/0`.
 
-## 10. Lab: Spring Boot ở ECS private, RDS nội bộ và HTTPS outbound
+## 10. Lab: Spring Boot on Private ECS, Internal RDS, and Outbound HTTPS
 
-### 10.1. Mục tiêu và thiết kế
+### 10.1. Goals and Design
 
-Dùng tài khoản/Region lab với ngân sách hữu hạn. Mục tiêu là chứng minh ba đường đi riêng:
+Use a lab account/Region with a capped budget. The goal is to demonstrate three distinct paths:
 
-1. Client → ALB → ECS Spring Boot.
-2. ECS Spring Boot → RDS private qua VPC.
-3. ECS Spring Boot → API HTTPS công cộng qua NAT.
+1. Client → ALB → Spring Boot ECS.
+2. Spring Boot ECS → Private RDS over VPC.
+3. Spring Boot ECS → Public HTTPS API via NAT.
 
-Bảng thiết kế địa chỉ:
+Address design table:
 
 ```text
 VPC:                10.20.0.0/16
 vSwitch-app:        10.20.1.0/24
 vSwitch-data:       10.20.10.0/24
-ECS Spring Boot:    10.20.1.x (IP thực tế do nền tảng cấp)
-RDS MySQL:          private endpoint thuộc mạng phù hợp
+ECS Spring Boot:    10.20.1.x (actual IP assigned by platform)
+RDS MySQL:          private endpoint in matching network
 
 RT-app:
-  local CIDR VPC    -> system local route
-  0.0.0.0/0         -> NAT Gateway (khi cần Internet egress)
+  local VPC CIDR    -> system local route
+  0.0.0.0/0         -> NAT Gateway (when Internet egress is needed)
 
 RT-data:
-  local CIDR VPC    -> system local route
-  không bổ sung route Internet mặc định nếu không có use case
+  local VPC CIDR    -> system local route
+  do not add default Internet route if there is no use case
 ```
 
-Sơ đồ là gợi ý, không yêu cầu đúng địa chỉ này. Chọn CIDR không trùng môi trường đang có và chỉ tạo tài nguyên trong Region/dịch vụ đã kiểm tra tính phí.
+This layout is a suggestion, not a strict address requirement. Choose CIDRs that do not conflict with existing environments and provision resources only in Regions/services whose pricing has been verified.
 
-### 10.2. Các bước thực hành
+### 10.2. Practice Steps
 
-1. Tạo **VPC**, vSwitch ứng dụng và data với CIDR hợp lệ.
-2. Quan sát **default route table** và các system route đã được nền tảng cung cấp.
-3. Tạo **custom route table** cho ứng dụng; liên kết đúng vSwitch-app. Ghi lại table ID, vSwitch ID và CIDR.
-4. Tạo ECS ở vSwitch-app và ứng dụng Spring Boot có `/actuator/health`. Chỉ cho phép traffic quản trị từ nguồn được phê duyệt; không mở SSH cho toàn Internet để tiện lab.
-5. Tạo RDS MySQL có private endpoint phù hợp và giới hạn allowlist/SG chỉ cho traffic cần thiết từ ứng dụng.
-6. Kiểm tra kết nối RDS, tạo một bảng dữ liệu giả để chứng minh JDBC hoạt động.
-7. Khi thật sự cần test Internet egress, tạo Internet NAT Gateway, EIP và SNAT entry cho dải IP của app.
-8. Thêm route mặc định tới NAT Gateway trên **RT-app**, kiểm tra vSwitch association.
-9. Gọi HTTPS tới một endpoint kiểm thử đáng tin cậy; ghi kết quả, route và thời điểm.
-10. Kiểm tra traffic backend qua ALB hoặc kênh truy cập nội bộ được kiểm soát.
-11. Chụp lại topology, bảng tuyến, kết quả kiểm thử và dự toán chi phí, sau đó **xóa tài nguyên lab không còn dùng** theo thứ tự phụ thuộc.
+1. Create the **VPC**, application vSwitch, and data vSwitch with valid CIDRs.
+2. Inspect the **default route table** and the system routes provided by the platform.
+3. Create a **custom route table** for the application and associate it with `vSwitch-app`. Record table ID, vSwitch ID, and CIDR.
+4. Create an ECS instance in `vSwitch-app` and deploy a Spring Boot app exposing `/actuator/health`. Allow administrative traffic only from approved sources; do not open SSH to the entire Internet for lab convenience.
+5. Create an RDS MySQL instance with an appropriate private endpoint and restrict its allowlist/SG to only required traffic from the app.
+6. Test RDS connectivity and create a dummy table to verify JDBC works.
+7. Only when ready to test Internet egress, create an Internet NAT Gateway, EIP, and SNAT entry for the app IP range.
+8. Add the default route to the NAT Gateway on **RT-app** and verify vSwitch association.
+9. Call HTTPS to a trusted test endpoint; record the output, route, and timestamp.
+10. Test backend traffic through ALB or a controlled internal access channel.
+11. Capture the topology, route tables, test results, and cost estimate, then **delete unused lab resources** in dependency order.
 
-Không mở public endpoint của RDS chỉ để debug; kiểm tra kết nối từ một ECS nằm trong mạng được phép.
+Do not expose a public RDS endpoint solely to debug; test connectivity from an ECS inside the permitted network.
 
-### 10.3. Các lệnh Linux kiểm tra từ ECS
+### 10.3. Linux Diagnostic Commands from ECS
 
 ```bash
-# IP/interface và route bên trong ECS
+# IPs/interfaces and routes inside ECS
 ip -br addr
 ip route
 
-# Đường theo quan điểm hệ điều hành tới một IP mẫu
+# Path from the OS perspective to a sample IP
 ip route get 10.20.10.20
 
-# Kiểm tra DNS và cổng RDS; thay DB_HOST bằng endpoint thật
+# Check DNS and RDS port; replace DB_HOST with real endpoint
 getent hosts "$DB_HOST"
 nc -vz "$DB_HOST" 3306
 
-# Kiểm tra HTTPS ra Internet từ ECS
+# Check outbound HTTPS to the Internet from ECS
 curl -v --connect-timeout 5 --max-time 15 https://example.com/
 
-# Health check Spring Boot nội bộ
+# Internal Spring Boot health check
 curl -fsS http://127.0.0.1:8080/actuator/health
 ```
 
-Các công cụ như `nc` có thể cần cài thêm tùy image ECS. Đừng đưa access token/secret thật vào lệnh thử hoặc log. Nếu dùng `traceroute`/`mtr`, nhớ rằng thiết bị cloud có thể không phản hồi các gói chẩn đoán theo cách mạng vật lý truyền thống.
+Tools such as `nc` may require installation depending on the ECS image. Never put real access tokens/secrets into test commands or logs. When using `traceroute`/`mtr`, remember cloud network devices may not respond to diagnostic probes like traditional physical networks.
 
-**Phân biệt bằng chứng:** `ip route`/`ip route get` chỉ mô tả host Linux. Để chứng minh custom route `0.0.0.0/0 → NAT`, phải kiểm tra route table gắn với vSwitch trên Alibaba Cloud và các thành phần SNAT/EIP thực sự.
+**Evidence distinction:** `ip route`/`ip route get` only describe the Linux host. To prove the custom route `0.0.0.0/0 → NAT`, you must inspect the route table attached to the vSwitch in Alibaba Cloud and the actual SNAT/EIP components.
 
-### 10.4. Diễn tập lỗi trong lab
+### 10.4. Failure Drills in the Lab
 
-| Thay đổi hoặc giả lập lỗi | Dự kiến quan sát | Kết luận |
+| Change or Simulated Fault | Expected Observation | Conclusion |
 | --- | --- | --- |
-| Tháo route mặc định ra NAT từ RT-app | Outbound tới Internet không còn đường phù hợp | Route quyết định đường chuyển gói |
-| Giữ route nhưng vô hiệu SNAT entry của nguồn lab | Outbound không thành công | Route và SNAT là hai điều kiện riêng |
-| Chặn kết nối TCP tới RDS từ nguồn ứng dụng | JDBC lỗi/timeout theo loại chặn | SG/allowlist khác route |
-| Dùng DNS endpoint RDS sai | Phân giải sai IP/không phân giải | Route không thay DNS |
-| Dùng mật khẩu database sai | TCP có thể kết nối nhưng SQL authentication lỗi | Tách tầng mạng và tầng database |
-| Gắn vSwitch-app vào route table thiếu egress | Traffic đổi theo association | Route table association tác động toàn vSwitch |
+| Remove default NAT route from RT-app | Outbound to Internet loses valid route | Routes determine packet forwarding path |
+| Keep route but disable lab source SNAT entry | Outbound fails | Route and SNAT are two separate requirements |
+| Block TCP connection to RDS from app source | JDBC errors/timeouts per block type | SG/allowlist is distinct from routing |
+| Use wrong RDS DNS endpoint | Resolves wrong IP / fails resolution | Routes do not replace DNS |
+| Use wrong database password | TCP may connect, but SQL authentication fails | Separates network layer from database layer |
+| Associate vSwitch-app with a table lacking egress | Traffic follows the new association | Route table association affects the whole vSwitch |
 
-Mỗi lần chỉ thay đổi **một yếu tố**, ghi lại trạng thái ban đầu, quan sát lỗi và khôi phục ngay trước khi thử tình huống kế. Không diễn tập bằng cách ngắt kết nối trong production.
+Change **one factor at a time**, record initial state, observe the failure, and restore immediately before testing the next scenario. Never run disconnection drills in production.
 
-## 11. Chẩn đoán lỗi theo luồng đi và về
+## 11. Troubleshooting Along Forward and Return Paths
 
-Khi nhận lỗi từ Spring Boot, điều tra theo đúng thứ tự tầng mạng:
+When receiving errors from Spring Boot, investigate in network-layer order:
 
-1. **Nguồn thật:** request phát từ ECS, container/pod hay Function Compute? IP nguồn và vSwitch/VPC là gì?
-2. **Đích thật:** hostname nào, DNS trả IP nào, cổng/protocol nào?
-3. **Route table nguồn:** có route cho destination IP không, prefix cụ thể nhất là gì?
-4. **Next hop:** NAT/peering/Transit Router/VPN có đúng loại và trạng thái không?
-5. **Đường về:** có return route, trạng thái NAT hoặc đường chiều về phù hợp không?
-6. **Security filtering:** SG, NACL, RDS allowlist, firewall hai phía?
-7. **Dịch vụ:** có listener/target healthy, DNS/TLS, database auth, RAM hay OSS bucket policy đúng không?
-8. **Bằng chứng:** error code, request ID, thời gian, thay đổi cấu hình mới, metric và log của dịch vụ.
+1. **Actual source:** did the request originate from ECS, container/pod, or Function Compute? What are the source IP and vSwitch/VPC?
+2. **Actual destination:** what is the hostname, what IP does DNS return, and what port/protocol is used?
+3. **Source route table:** is there a route for the destination IP, and what is the most specific prefix?
+4. **Next hop:** are NAT/peering/Transit Router/VPN of the right type and healthy?
+5. **Return path:** is there a valid return route, NAT state, or return path?
+6. **Security filtering:** SGs, NACLs, RDS allowlist, firewalls on both ends?
+7. **Service:** are listener/target healthy, and are DNS/TLS, database auth, RAM, or OSS bucket policies valid?
+8. **Evidence:** error code, request ID, timestamp, recent configuration changes, service metrics, and logs.
 
 ```mermaid
 flowchart TD
-  A["Java connection thất bại"] --> DNS{"DNS trả IP đúng?"}
-  DNS -->|Không| F1["Sửa endpoint / resolver"]
-  DNS -->|Có| RT{"VPC có route khớp?"}
-  RT -->|Không| F2["Kiểm tra route table / association"]
-  RT -->|Có| NH{"Next hop + đường về đúng?"}
-  NH -->|Không| F3["Kiểm tra trạng thái gateway / SNAT / return route"]
-  NH -->|Có| SEC{"SG / NACL / allowlist cho phép?"}
-  SEC -->|Không| F4["Sửa rule đúng phạm vi"]
-  SEC -->|Có| APP{"TLS / listener / auth đúng?"}
-  APP -->|Không| F5["Điều tra ứng dụng / DB / API"]
-  APP -->|Có| OK["Đối chiếu metric và thử lại"]
+  A["Java connection fails"] --> DNS{"DNS returns right IP?"}
+  DNS -->|No| F1["Fix endpoint / resolver"]
+  DNS -->|Yes| RT{"VPC has matching route?"}
+  RT -->|No| F2["Check route table / association"]
+  RT -->|Yes| NH{"Next hop + return path valid?"}
+  NH -->|No| F3["Check gateway status / SNAT / return route"]
+  NH -->|Yes| SEC{"SG / NACL / allowlist allows?"}
+  SEC -->|No| F4["Fix rule in proper scope"]
+  SEC -->|Yes| APP{"TLS / listener / auth valid?"}
+  APP -->|No| F5["Investigate app / DB / API"]
+  APP -->|Yes| OK["Compare metrics and retry"]
 ```
 
-### 11.1. Ma trận lỗi phổ biến
+### 11.1. Common Error Matrix
 
-| Triệu chứng | Nguyên nhân nên kiểm tra | Bằng chứng |
+| Symptom | Causes to Check | Evidence |
 | --- | --- | --- |
-| ECS gọi RDS cùng VPC timeout | SG/allowlist, endpoint, NACL, DB health | TCP test, RDS log, config DB |
-| ECS private không gọi được Internet | Route 0/0, NAT/SNAT/EIP, egress rule | RT-vSwitch, SNAT entries, curl |
-| VPC A không trả lời VPC B | Reverse route, firewall, transit config | Route hai phía, CEN attachment |
-| Chỉ lỗi sau khi đổi vSwitch | Association khác, CIDR, SG mới | Route table trước/sau và vSwitch ID |
-| Chỉ lỗi tại một Zone | Next hop, vSwitch hoặc cấu hình theo Zone | So sánh route, trạng thái target |
-| OSS trả HTTP 403 AccessDenied | IAM/RAM, bucket policy, credential, object | Request ID, action và principal |
-| Java báo `UnknownHostException` | DNS, hostname, resolver | `getent hosts` và tên endpoint |
-| ALB trả 502 | Backend unhealthy, port hoặc ứng dụng lỗi | Health check/log ECS |
-| Chi phí egress tăng | NAT/EIP/băng thông hoặc traffic thay đổi | Cost breakdown theo dịch vụ |
+| ECS calling RDS in same VPC times out | SG/allowlist, endpoint, NACL, DB health | TCP test, RDS logs, DB config |
+| Private ECS cannot reach Internet | `0/0` route, NAT/SNAT/EIP, egress rule | RT-vSwitch, SNAT entries, curl |
+| VPC A does not reply to VPC B | Reverse route, firewall, transit config | Routes on both sides, CEN attachment |
+| Fails only after switching vSwitch | Different association, CIDR, new SG | Route table before/after and vSwitch ID |
+| Fails only in one Zone | Zone-specific next hop, vSwitch, or config | Compare routes, target status |
+| OSS returns HTTP 403 AccessDenied | IAM/RAM, bucket policy, credentials, object | Request ID, action, and principal |
+| Java reports `UnknownHostException` | DNS, hostname, resolver | `getent hosts` and endpoint name |
+| ALB returns 502 | Backend unhealthy, wrong port, or app crash | Health check / ECS logs |
+| Egress cost spikes | NAT/EIP/bandwidth or traffic pattern change | Per-service cost breakdown |
 
-`HTTP 403` thường chứng tỏ đã có phản hồi ở tầng ứng dụng/API, còn `SocketTimeoutException` có thể do mạng, server không trả lời hoặc quá tải. Không suy ra nguyên nhân chỉ từ exception; phải đối chiếu IP đích, route và response path.
+`HTTP 403` usually shows a response was received at the application/API layer, whereas `SocketTimeoutException` can result from network issues, an unresponsive server, or overload. Do not deduce root cause from the exception alone; verify destination IP, route, and response path.
 
-### 11.2. Quan sát và theo dõi thay đổi
+### 11.2. Observability and Change Tracking
 
-Các nguồn dữ liệu có thể hữu ích tùy Region và dịch vụ:
+Useful data sources depending on Region and service:
 
-- **VPC Flow Logs:** metadata luồng khi tính năng này được hỗ trợ và bật, không thay packet capture đầy đủ.
-- **CloudMonitor:** metric cho ECS, NAT, ALB và các sản phẩm tích hợp theo khả năng được cung cấp.
-- **Simple Log Service (SLS):** log ứng dụng Spring Boot và các dịch vụ hỗ trợ gửi log.
-- **ActionTrail:** lịch sử các thao tác quản trị và thay đổi cấu hình cloud theo khả năng sản phẩm.
+- **VPC Flow Logs:** flow metadata when supported and enabled; does not replace full packet capture.
+- **CloudMonitor:** metrics for ECS, NAT, ALB, and integrated products per provided capabilities.
+- **Simple Log Service (SLS):** Spring Boot application logs and logs from supported services.
+- **ActionTrail:** audit history of administrative operations and cloud configuration changes per product capabilities.
 
-Ghi timestamp, resource ID, IP nguồn/đích, port, request ID/trace ID và cấu hình liên quan. Không ghi password, access key hoặc payload nhạy cảm vào báo cáo.
+Record timestamps, resource IDs, source/destination IPs, ports, request IDs/trace IDs, and relevant configurations. Never include passwords, access keys, or sensitive payloads in reports.
 
-## 12. Vận hành và thay đổi route table an toàn
+## 12. Operating and Changing Route Tables Safely
 
-Một route table dùng chung có thể ảnh hưởng nhiều vSwitch và instance. Trước khi sửa route production, cần trả lời:
+A shared route table can impact many vSwitches and instances. Before modifying production routes, answer:
 
-- Route table này hiện đang gắn với **những vSwitch nào**?
-- Route entry muốn thay là **system route** hay **custom route**?
-- Có luồng RDS, ALB health check, SSH quản trị an toàn, OSS hoặc kết nối on-prem phụ thuộc không?
-- Route mới ảnh hưởng cả chiều đi lẫn chiều về ra sao?
-- Next hop mới có tính sẵn sàng theo Zone và đáp ứng yêu cầu hiệu năng không?
-- Phí NAT/EIP, inter-region transfer, VPN/CEN, flow logs có thay đổi không?
-- Có cấu hình backup và phương án rollback rõ ràng không?
+- **Which vSwitches** is this route table currently attached to?
+- Is the route entry to change a **system route** or a **custom route**?
+- Do RDS flows, ALB health checks, secure admin SSH, OSS, or on-prem links depend on it?
+- How does the new route affect both forward and return paths?
+- Does the new next hop meet Zone availability and performance requirements?
+- Will NAT/EIP, inter-region transfer, VPN/CEN, or flow log fees change?
+- Are configuration backups and a clear rollback plan in place?
 
-Nếu dùng Terraform hoặc công cụ **Infrastructure as Code**, lưu cấu hình route và association có version, review plan trước khi áp dụng, kiểm tra trên staging trước, rồi chạy smoke test kết nối. Schema tài nguyên Terraform có thể thay đổi theo phiên bản Alibaba Cloud provider; xem tài liệu provider hiện tại thay vì sao chép ví dụ cũ.
+When using Terraform or **Infrastructure as Code**, version-control route and association configurations, review plans before applying, test on staging first, and run connectivity smoke tests. Terraform resource schemas may change across Alibaba Cloud provider versions; consult current provider docs rather than copying old examples.
 
-**Sau khi thay đổi**, kiểm tra từ đúng mạng nguồn: health Spring Boot, JDBC truy vấn RDS, kết nối tới các API phụ thuộc, luồng private tới VPC/on-prem và outbound qua NAT nếu có. Một lệnh đọc JSON route thành công không chứng minh dữ liệu thật đi đúng đường.
+**After making changes**, test from the exact source network: Spring Boot health, JDBC queries to RDS, connections to dependent APIs, private flows to VPC/on-prem, and outbound via NAT if applicable. Successfully reading route JSON does not prove real data travels the intended path.
 
-## 13. Bài tập tình huống và câu hỏi tự kiểm tra
+## 13. Scenario Exercises and Self-Check Questions
 
-### Tình huống A — RDS timeout dù route local hợp lệ
+### Scenario A — RDS Timeout Despite Valid Local Route
 
-`order-service` ở ECS `10.20.1.12` không kết nối được RDS `10.20.10.20:3306`; route table có system local cho `10.20.0.0/16`. Có nên thêm `0.0.0.0/0` tới NAT để khắc phục không?
+`order-service` on ECS `10.20.1.12` cannot reach RDS `10.20.10.20:3306`; the route table has a system local route for `10.20.0.0/16`. Should you add `0.0.0.0/0` to NAT to fix it?
 
-**Hướng giải:** không có lý do dùng NAT để sửa kết nối tới private IP cùng VPC. Kiểm tra private endpoint, SG/RDS allowlist/NACL, port/listener, trạng thái database và tài khoản SQL. Nếu TCP đã thành công nhưng auth SQL thất bại, xử lý ở tầng database.
+**Resolution:** there is no reason to use NAT to fix a connection to a private IP in the same VPC. Check the private endpoint, SG/RDS allowlist/NACL, port/listener, database health, and SQL account. If TCP succeeds yet SQL auth fails, fix it at the database layer.
 
-### Tình huống B — Có default route nhưng egress thất bại
+### Scenario B — Default Route Exists, Yet Egress Fails
 
-ECS private có `0.0.0.0/0 → NAT Gateway` nhưng không gọi được HTTPS bên ngoài.
+A private ECS has `0.0.0.0/0 → NAT Gateway` but cannot call external HTTPS.
 
-**Hướng giải:** xem vSwitch association, EIP và SNAT rule áp dụng cho IP nguồn, SG/NACL, DNS, next hop status, yêu cầu phía đích và trả lời từ NAT. Route đúng là điều kiện cần, không phải điều kiện đủ.
+**Resolution:** check vSwitch association, EIP and SNAT rules covering the source IP, SG/NACL, DNS, next-hop status, destination requirements, and NAT return path. A valid route is necessary, not sufficient.
 
-### Tình huống C — Kết nối hai VPC chỉ một chiều
+### Scenario C — One-Way Connectivity Between Two VPCs
 
-VPC A `10.20.0.0/16` có route tới VPC B `172.16.0.0/16`, nhưng B không có đường về A.
+VPC A `10.20.0.0/16` has a route to VPC B `172.16.0.0/16`, but B has no route back to A.
 
-**Hướng giải:** traffic có thể đến được một phía, nhưng TCP không hoàn thành vì phản hồi thiếu route; kiểm tra return path và firewall ở cả hai VPC. Với CEN, xem thêm Transit Router route table, attachments và route propagation.
+**Resolution:** traffic may reach one direction, yet TCP cannot complete because responses lack a route; check the return path and firewalls in both VPCs. With CEN, also check Transit Router route tables, attachments, and route propagation.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Một vSwitch liên kết với bao nhiêu route table tại một thời điểm?
-2. Vì sao default route `0.0.0.0/0` không ghi đè route `10.20.0.0/16` trong ví dụ?
-3. Route table khác với Security Group và NAT Gateway ở chức năng nào?
-4. Khi nào cần tạo custom route table riêng thay vì dùng chung?
-5. Vì sao một ECS có IP private không mặc nhiên truy cập được mọi IP private khác?
-6. Điều gì xảy ra nếu có route tới VPC khác nhưng mạng đích không có return route?
-7. Lệnh `ip route get` trên ECS có chứng minh custom route table của VPC đúng không?
-8. Vì sao `HTTP 403` khi gọi OSS cần kiểm tra RAM/bucket policy thay vì chỉ route?
-9. Khi thay route `0.0.0.0/0`, chi phí và phạm vi ảnh hưởng cần được đánh giá như thế nào?
-10. Thiết kế đa Zone có bảo đảm HA nếu toàn bộ egress dùng chung một next hop không?
+1. How many route tables can a vSwitch be associated with at one time?
+2. Why does the default route `0.0.0.0/0` not override `10.20.0.0/16` in the example?
+3. How does a route table differ functionally from a Security Group and a NAT Gateway?
+4. When is it necessary to create a separate custom route table instead of sharing one?
+5. Why can an ECS with a private IP not automatically reach every other private IP?
+6. What happens if there is a route to another VPC, yet the target network has no return route?
+7. Does `ip route get` on ECS prove the VPC's custom route table is correct?
+8. Why does `HTTP 403` when calling OSS require checking RAM/bucket policies instead of only routes?
+9. When changing the `0.0.0.0/0` route, how should costs and blast radius be evaluated?
+10. Does a multi-Zone design guarantee HA if all egress shares a single next hop?
 
-## 14. Đồ án tổng hợp và tiêu chí hoàn thành
+## 14. Capstone Project and Completion Criteria
 
-**Đề bài:** Thiết kế một hệ thống `order-service` có hai bản sao Spring Boot trên hai vSwitch, RDS private, OSS và một đường outbound HTTPS được phê duyệt. Hệ thống dự kiến kết nối thêm một VPC hoặc mạng on-prem trong tương lai. Hãy xây dựng bảng tuyến, mô tả luồng và kế hoạch kiểm thử.
+**Prompt:** Design an `order-service` system with two Spring Boot replicas across two vSwitches, private RDS, OSS, and an approved outbound HTTPS path. The system is expected to connect to another VPC or on-prem network in the future. Build the route tables, flow descriptions, and test plan.
 
-**Yêu cầu bàn giao:**
+**Deliverables:**
 
-1. Sơ đồ VPC/vSwitch/route table/next hop cho từng nhóm workload và dải CIDR không chồng lấn.
-2. Ma trận `source IP → destination IP:port → route table → route entry → next hop → return path`.
-3. Bằng chứng kết nối Spring Boot tới RDS và HTTPS outbound; giải thích vì sao mỗi luồng chọn tuyến đó.
-4. Bảng lỗi route/SNAT/SG/DNS với cách chứng minh và khôi phục trong lab.
-5. Đánh giá Security Group/NACL, Internet egress, khả năng sẵn sàng của next hop và chi phí dự kiến.
-6. Ghi lại chủ sở hữu route, quy trình review thay đổi và thao tác dọn dẹp tài nguyên lab.
+1. Diagram of VPC/vSwitch/route tables/next hops for each workload group and non-overlapping CIDR ranges.
+2. Matrix of `source IP → destination IP:port → route table → route entry → next hop → return path`.
+3. Evidence of Spring Boot connecting to RDS and outbound HTTPS; explain why each flow selects its route.
+4. Fault table covering route/SNAT/SG/DNS with methods to prove and recover each in the lab.
+5. Assessment of Security Groups/NACLs, Internet egress, next-hop availability, and expected costs.
+6. Documentation of route owners, change-review workflow, and lab resource cleanup steps.
 
-**Đạt bài** khi người học xác định đúng route table của vSwitch nguồn, suy ra next hop từ destination CIDR, kiểm tra được cả chiều đi và chiều về, phân biệt routing với permission/filtering, chẩn đoán lỗi mạng ở tầng phù hợp và giải thích tác động vận hành.
+**Pass criteria:** learner correctly identifies the source vSwitch's route table, derives next hops from destination CIDRs, verifies both forward and return directions, distinguishes routing from permissions/filtering, diagnoses network faults at the appropriate layer, and explains operational impacts.
 
-## 15. Hướng đọc tài liệu chính thức
+## 15. Guide to Reading Official Documentation
 
-Khi cấu hình thật, nên đối chiếu các nhóm tài liệu Alibaba Cloud sau:
+When configuring in production, cross-reference these Alibaba Cloud documentation groups:
 
-- **VPC — Route tables / Manage route entries:** bảng mặc định và tùy chỉnh, system route, liên kết vSwitch, trạng thái next hop và giới hạn.
-- **VPC — Route priority / Route selection:** longest-prefix, route conflicts, route quảng bá tự động và luật riêng của loại kết nối.
-- **Internet NAT Gateway — SNAT / EIP / Route:** cấu hình đường egress của ECS private.
-- **VPC Peering / CEN Transit Router / VPN Gateway:** route hai chiều, attachment và cơ chế propagation.
-- **Security Groups / Network ACLs / ALB:** kiểm soát nguồn/đích, cổng, health check và ranh giới với định tuyến.
-- **RDS private connectivity / OSS endpoints:** chọn endpoint đúng theo VPC, Region, cách dùng SDK Java.
-- **VPC Flow Logs / CloudMonitor / ActionTrail:** công cụ quan sát và kiểm tra thay đổi cấu hình.
+- **VPC — Route tables / Manage route entries:** default and custom tables, system routes, vSwitch associations, next-hop status, and limits.
+- **VPC — Route priority / Route selection:** longest-prefix match, route conflicts, automatically propagated routes, and connection-type rules.
+- **Internet NAT Gateway — SNAT / EIP / Route:** configuring egress paths for private ECS instances.
+- **VPC Peering / CEN Transit Router / VPN Gateway:** bidirectional routes, attachments, and propagation mechanisms.
+- **Security Groups / Network ACLs / ALB:** source/destination controls, ports, health checks, and boundaries with routing.
+- **RDS private connectivity / OSS endpoints:** selecting proper endpoints by VPC, Region, and Java SDK usage.
+- **VPC Flow Logs / CloudMonitor / ActionTrail:** observability and configuration-change auditing tools.
 
-Khi một request Java không tới được nơi cần tới, hãy đi theo câu hỏi cố định: **IP đích là gì → vSwitch nguồn gắn route table nào → entry nào khớp → next hop là gì → đường về có tồn tại → lớp nào còn có thể chặn?** Cách truy vết này giúp tìm nguyên nhân chính xác trước khi sửa route, tăng timeout hoặc mở thêm quyền.
+Whenever a Java request fails to reach its target, follow a fixed chain of questions: **What is the destination IP → which route table is attached to the source vSwitch → which entry matches → what is the next hop → does the return path exist → which layer could still be blocking it?** Tracing in this order pinpoints root causes before modifying routes, increasing timeouts, or opening broader permissions.

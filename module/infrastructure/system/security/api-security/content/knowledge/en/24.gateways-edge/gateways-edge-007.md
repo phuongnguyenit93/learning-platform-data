@@ -1,68 +1,68 @@
-# Failover không làm mất kiểm soát
+# Failover without losing security controls
 
-Failover giúp API tiếp tục phục vụ khi gateway, load balancer, availability zone, region hoặc dịch vụ phụ thuộc gặp sự cố. Tuy nhiên, chuyển traffic sang một node hay một đường mạng khác có thể vô tình làm thay đổi các kiểm soát bảo mật đang được áp dụng. Một gateway dự phòng có thể thiếu policy mới, một region khác có thể chưa nhận trạng thái thu hồi token, một rate limiter local có thể cấp lại toàn bộ quota, hoặc traffic có thể đi thẳng vào origin và bỏ qua WAF.
+Failover keeps APIs available when a gateway, load balancer, availability zone, region, or dependent service fails. However, shifting traffic to another node or network path can inadvertently alter which security controls are enforced. A standby gateway might lack the latest policies, another region might lag on token revocations, local rate limiters might reset full quotas, or traffic might hit the origin directly and bypass the WAF.
 
-Trong bảo mật API, failover chỉ thành công khi hệ thống duy trì được các security invariant trong chế độ bình thường và chế độ dự phòng. Availability không được tạo ra bằng cách bỏ qua authentication, authorization, tenant isolation, validation, rate limit hoặc audit. Nếu không thể duy trì một kiểm soát bắt buộc, hệ thống cần chuyển sang degraded mode có giới hạn hoặc từ chối thao tác theo chính sách đã định.
+In API security, failover succeeds only when the system preserves its security invariants across both normal and failover modes. Availability must never be bought by bypassing authentication, authorization, tenant isolation, validation, rate limiting, or auditing. When a mandatory control cannot be upheld, the system must enter a constrained degraded mode or reject operations according to defined policy.
 
-## 1. Hiểu failover trong kiến trúc API
+## 1. Understanding failover in API architecture
 
-Failover là quá trình chuyển xử lý sang thành phần dự phòng khi thành phần đang hoạt động không còn đáp ứng yêu cầu về sức khỏe, khả năng phục vụ hoặc kết nối. Việc chuyển có thể diễn ra tự động bởi load balancer, DNS, service mesh, gateway cluster hoặc do operator kích hoạt.
+Failover is the process of shifting processing to a backup component when the active component no longer meets health, availability, or connectivity requirements. Switching may happen automatically via load balancers, DNS, service meshes, gateway clusters, or be triggered by operators.
 
-Các phạm vi failover thường gặp:
+Common failover scopes:
 
-| Phạm vi | Ví dụ | Rủi ro bảo mật cần kiểm soát |
+| Scope | Example | Security risks to control |
 |---|---|---|
-| Gateway instance | Chuyển từ gateway A sang gateway B | Policy, plugin và config giữa các node phải tương đương |
-| Availability zone | Chuyển sang zone khác | Secret, certificate, session và rate limit phải sẵn sàng |
-| Region | Chuyển từ region chính sang region dự phòng | Token revocation, tenant state, audit và dữ liệu nghiệp vụ có thể bị trễ |
-| Upstream service | Chuyển sang provider hoặc replica khác | Endpoint thay thế phải có trust, identity và contract phù hợp |
-| Control plane | Dùng config cache khi config service lỗi | Cache cũ có thể thiếu rule bảo mật mới |
-| Data store | Chuyển sang replica database hoặc cache | Replica lag có thể làm sai quyền, trạng thái hoặc quota |
+| Gateway instance | Switching from gateway A to gateway B | Policies, plugins, and configs must match across nodes |
+| Availability zone | Shifting to another zone | Secrets, certificates, sessions, and rate limits must be available |
+| Region | Shifting from primary region to standby region | Token revocation, tenant state, audits, and business data may lag |
+| Upstream service | Switching to another provider or replica | Replacement endpoints must have appropriate trust, identity, and contracts |
+| Control plane | Using cached config during config-service outage | Stale caches may omit new security rules |
+| Data store | Failing over to replica databases or caches | Replica lag can produce stale permissions, state, or quotas |
 
-Failover khác với load balancing thông thường. Load balancing phân phối request giữa các node đủ điều kiện; failover phản ứng với sự cố hoặc suy giảm dịch vụ và có thể thay đổi đường đi, dữ liệu hoặc chính sách được sử dụng. Cả hai đều cần bảo đảm mọi node nhận traffic đã được cấu hình và kiểm tra theo cùng baseline bảo mật.
+Failover differs from ordinary load balancing. Load balancing distributes requests across eligible nodes; failover responds to outages or degradation and may change routing paths, data sources, or active policies. Both require ensuring every traffic-serving node is configured and verified against the same security baseline.
 
-### 1.1. Phân biệt failover, fallback và degraded mode
+### 1.1. Distinguishing failover, fallback, and degraded mode
 
-- **Failover:** chuyển xử lý sang một thành phần dự phòng.
-- **Fallback:** dùng hành vi hoặc nguồn thay thế khi chức năng chính không khả dụng, ví dụ trả dữ liệu cache có thời hạn.
-- **Degraded mode:** tiếp tục cung cấp một tập chức năng bị giới hạn trong khi một số dependency hoặc kiểm soát không sẵn sàng.
+- **Failover:** shifting execution to a backup component.
+- **Fallback:** using an alternate behavior or source when primary functionality is unavailable, such as serving time-bounded cached data.
+- **Degraded mode:** continuing to provide a restricted subset of capabilities while specific dependencies or controls are unavailable.
 
-Ba cơ chế này cần được thiết kế riêng. Chuyển sang gateway dự phòng không đồng nghĩa được phép bỏ qua xác thực. Dùng cache không đồng nghĩa dữ liệu cache còn đủ mới để quyết định quyền. Degraded mode không nên mở rộng quyền hoặc tạo side effect không thể đối soát.
+These three mechanisms must be designed separately. Shifting to a backup gateway never implies skipping authentication. Using a cache never implies cached data is fresh enough for authorization decisions. Degraded mode must never broaden permissions or create unreconcilable side effects.
 
-## 2. Xác định security invariant phải giữ khi failover
+## 2. Defining security invariants preserved during failover
 
-Trước khi chọn cơ chế chuyển traffic, hãy xác định những điều kiện bảo mật không được thay đổi giữa các đường xử lý.
+Before selecting traffic-switching mechanisms, identify the security conditions that must never change across processing paths.
 
-Các invariant quan trọng:
+Key invariants:
 
-1. Mỗi request được xác thực bằng cùng trust model và kiểm tra credential tương đương.
-2. Function authorization và object/tenant authorization vẫn được thực thi.
-3. Validation, giới hạn kích thước và kiểm tra trạng thái nghiệp vụ không bị bỏ qua.
-4. Rate limit, quota và concurrency limit không bị nhân lên ngoài mức dung sai đã thiết kế.
-5. TLS, mTLS, certificate validation và outbound allowlist vẫn có hiệu lực.
-6. Secret và signing key chỉ được truy cập bởi workload identity có quyền phù hợp.
-7. Audit event được ghi với request ID, actor, tenant, action và kết quả có thể truy vết.
-8. Retry hoặc chuyển vùng không tạo side effect trùng.
-9. Traffic không thể đi vòng qua gateway/WAF để truy cập origin ngoài chính sách.
-10. Nếu không thể xác minh một kiểm soát bắt buộc, hệ thống áp dụng fail-safe đã định nghĩa.
+1. Every request is authenticated under the same trust model and equivalent credential checks.
+2. Functional authorization and object/tenant authorization continue to execute.
+3. Validation, size limits, and business-state checks are never bypassed.
+4. Rate limits, quotas, and concurrency caps do not multiply beyond designed tolerances.
+5. TLS, mTLS, certificate validation, and outbound allowlists remain active.
+6. Secrets and signing keys are accessible only to workload identities with appropriate permissions.
+7. Audit events are recorded with traceable request IDs, actors, tenants, actions, and outcomes.
+8. Retries or regional shifts do not create duplicate side effects.
+9. Traffic cannot bypass gateways/WAFs to reach origins against policy.
+10. When a mandatory control cannot be verified, the system applies its defined fail-safe behavior.
 
-Một quy tắc hữu ích là lập bảng so sánh các invariant giữa primary và standby. Nếu một kiểm soát chỉ tồn tại ở primary, standby chưa đủ điều kiện nhận traffic production.
+A practical rule is maintaining a comparison table of invariants between primary and standby. If a control exists only on primary, standby is not ready to serve production traffic.
 
-## 3. Các kiểu failover và trade-off
+## 3. Failover models and trade-offs
 
-| Kiểu triển khai | Cách hoạt động | Ưu điểm | Điểm cần chú ý |
+| Deployment model | How it works | Pros | Considerations |
 |---|---|---|---|
-| Active-passive | Một cụm phục vụ chính, cụm còn lại chờ | Dễ xác định vai trò và phạm vi ghi | Standby có thể bị stale config hoặc chưa được kiểm thử dưới tải |
-| Active-active | Nhiều cụm cùng nhận traffic | Tăng khả năng chịu lỗi và phân phối tải | Cần đồng bộ policy, key, quota, revocation và audit |
-| Zone failover | Chuyển sang zone khác trong cùng region | Thường có độ trễ và khác biệt dữ liệu thấp hơn | Phụ thuộc vào replication và network giữa zone |
-| Regional failover | Chuyển sang region địa lý khác | Chịu được sự cố diện rộng | Có thể có replica lag, khác biệt pháp lý và data residency |
-| Upstream failover | Chuyển sang provider/endpoint thay thế | Giữ được một chức năng khi dependency lỗi | Provider thay thế phải được thẩm định và có contract tương thích |
+| Active-passive | One cluster handles live load; another stands by | Clear role and write boundaries | Standby may drift to stale configs or lack load testing |
+| Active-active | Multiple clusters handle traffic concurrently | High fault tolerance and load distribution | Requires syncing policies, keys, quotas, revocations, and audits |
+| Zone failover | Shift to another zone within the same region | Typically lower latency and smaller data divergence | Depends on inter-zone replication and networking |
+| Regional failover | Shift to a different geographic region | Survives wide-area outages | Faces replica lag, legal differences, and data residency |
+| Upstream failover | Switch to an alternate provider/endpoint | Preserves capability during dependency outages | Replacement providers must be vetted with compatible contracts |
 
-Không có kiểu failover nào tự động an toàn. Active-active có thể làm quota bị tính riêng trên từng region; active-passive có thể chạy standby với policy cũ; regional failover có thể dùng dữ liệu membership chưa cập nhật. Các trade-off cần được ghi rõ trong thiết kế và runbook.
+No failover model is automatically secure. Active-active can cause quotas to be tracked separately per region; active-passive can leave standby running old policies; regional failover can read stale membership data. Document trade-offs clearly in designs and runbooks.
 
-## 4. Kiến trúc failover có kiểm soát
+## 4. Controlled failover architecture
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ~~~mermaid
 flowchart TD
@@ -83,436 +83,436 @@ flowchart TD
     H --> G2
 ~~~
 
-Trong kiến trúc thực tế, policy có thể được phân phối qua control plane, config repository hoặc policy service; audit có thể được buffer khi đường truyền gián đoạn. Dù triển khai theo cách nào, cần có một nguồn policy được quản lý và một cơ chế xác minh node đã nạp đúng version trước khi nhận traffic.
+In practice, policies may be distributed via a control plane, config repository, or policy service; audits may be buffered during link interruptions. Whatever implementation is chosen, maintain a managed policy source and a mechanism to verify nodes loaded the right version before serving traffic.
 
-### 4.1. Tách data plane và control plane
+### 4.1. Separating data plane and control plane
 
-Data plane xử lý request thực tế: routing, TLS termination, authentication, rate limiting, filtering và forwarding. Control plane quản lý route, certificate, policy, feature và cấu hình của data plane.
+The data plane handles live requests: routing, TLS termination, authentication, rate limiting, filtering, and forwarding. The control plane manages routes, certificates, policies, features, and data-plane configs.
 
-Khi control plane lỗi, data plane có thể tiếp tục dùng cấu hình đã được xác minh gần nhất trong một khoảng thời gian. Tuy nhiên:
+When the control plane fails, the data plane can continue running the most recently verified configuration for a bounded period. However:
 
-- Cấu hình cache cần có version, thời điểm nạp và thời hạn hợp lệ.
-- Policy hết hạn hoặc bị thu hồi phải có hành vi rõ ràng.
-- Thay đổi khẩn cấp như thu hồi key hoặc tắt endpoint nhạy cảm cần đường phân phối ưu tiên.
-- Không cho phép data plane tự chuyển sang policy mặc định rộng quyền khi không liên lạc được control plane.
-- Node mới không được nhận traffic nếu chưa nạp và xác minh policy bắt buộc.
+- Cached configs must carry a version, load timestamp, and validity TTL.
+- Expired or revoked policies must trigger explicit behavior.
+- Emergency changes like key revocations or disabling sensitive endpoints need a priority distribution channel.
+- Never allow the data plane to revert to a permissive default policy when unreachable from the control plane.
+- New nodes must not receive traffic until mandatory policies are loaded and verified.
 
-Nếu không thể xác định cấu hình hiện tại có còn hợp lệ hay không, readiness cần phản ánh điều đó để traffic manager không gửi request đến node chưa đủ điều kiện.
+If the validity of the current config cannot be confirmed, readiness checks must reflect that so the traffic manager withholds traffic from unready nodes.
 
-## 5. Authentication phải nhất quán giữa các node
+## 5. Authentication must stay consistent across nodes
 
-Failover không được làm thay đổi ý nghĩa của credential. Một token hợp lệ ở primary phải được đánh giá theo cùng issuer, audience, thuật toán, thời hạn và trust anchor ở standby.
+Failover must never alter credential semantics. A token valid on primary must be evaluated under identical issuer, audience, algorithms, lifetimes, and trust anchors on standby.
 
-### 5.1. JWT và signing key
+### 5.1. JWTs and signing keys
 
-Nếu gateway xác minh JWT offline bằng JWKS hoặc public key, mọi node cần có cấu hình issuer/audience và danh sách thuật toán được phép tương đương. Cần:
+If gateways verify JWTs offline via JWKS or public keys, every node needs identical issuer/audience settings and allowed algorithm lists:
 
-- Chỉ chấp nhận thuật toán đã cấu hình; không suy đoán thuật toán từ header token.
-- Xác minh chữ ký, issuer, audience, expiration và not-before.
-- Kiểm tra key ID và chỉ dùng key thuộc issuer đã tin cậy.
-- Đồng bộ key rotation để cả primary và standby chấp nhận key mới trong thời gian chuyển tiếp được định nghĩa.
-- Loại bỏ key cũ sau khi hết cửa sổ token hợp lệ và theo quy trình thu hồi.
-- Không lấy JWKS URL tùy ý từ token.
+- Accept only configured algorithms; never infer algorithms from token headers.
+- Verify signature, issuer, audience, expiration, and not-before.
+- Validate key IDs and accept keys exclusively from trusted issuers.
+- Synchronize key rotations so primary and standby both accept new keys during defined transition windows.
+- Retire old keys once valid token windows expire and per revocation procedures.
+- Never fetch JWKS URLs arbitrarily specified inside tokens.
 
-Không chia sẻ private signing key cho mọi gateway nếu gateway chỉ cần xác minh chữ ký. Ưu tiên public key/JWKS cho verification và giữ private key trong KMS/HSM hoặc identity provider có quyền ký.
+Never distribute private signing keys to gateways that only need signature verification. Prefer public keys/JWKS for verification and keep private keys inside KMS/HSM or the authorized identity provider.
 
-### 5.2. Token revocation và session state
+### 5.2. Token revocation and session state
 
-JWT offline có thể tiếp tục hợp lệ đến khi hết hạn nếu hệ thống không có cơ chế kiểm tra thu hồi hoặc version session. Nếu primary nhận thông tin user bị khóa nhưng standby chưa nhận event, failover có thể cho phép token cũ tiếp tục hoạt động.
+Offline JWTs remain valid until expiration unless the system checks revocation or session versions. If primary receives a user-lock event while standby has not received it, failover may let old tokens keep working.
 
-Các lựa chọn:
+Options:
 
-- Access token ngắn hạn và refresh token được quản lý tập trung.
-- Token introspection cho action cần trạng thái mới nhất.
-- Denylist hoặc session version được chia sẻ với mức nhất quán phù hợp.
-- Event thu hồi được phát và xác nhận trên các region.
-- Step-up hoặc xác minh lại cho thao tác có tác động cao khi trạng thái session không chắc chắn.
+- Short-lived access tokens paired with centrally managed refresh tokens.
+- Token introspection for actions requiring up-to-date state.
+- Shared denylists or session versions with appropriate consistency guarantees.
+- Revocation events broadcast and acknowledged across regions.
+- Step-up or re-authentication for high-impact operations when session state is uncertain.
 
-Không dùng cache revocation không giới hạn thời gian. Cần xác định độ trễ tối đa được chấp nhận và hành vi khi nguồn revocation không khả dụng. Với action nhạy cảm, nếu không thể xác minh trạng thái thu hồi theo yêu cầu, có thể phải từ chối hoặc chuyển manual review.
+Never cache revocation status indefinitely. Define maximum acceptable lag and behavior when revocation sources are unavailable. For sensitive actions, if revocation status cannot be verified as required, reject or route to manual review.
 
-### 5.3. Session cookie và sticky session
+### 5.3. Session cookies and sticky sessions
 
-Sticky session có thể giảm việc chuyển request giữa node, nhưng không nên là cơ chế bảo mật duy nhất. Nếu node chứa session bị hỏng, failover phải có thể xác minh session qua kho dùng chung hoặc yêu cầu đăng nhập lại theo chính sách.
+Sticky sessions reduce cross-node request hopping, yet should never be the sole security mechanism. If the node holding a session fails, failover must either verify the session via a shared store or require re-authentication per policy.
 
-Không sao chép session state bằng một cookie tự tạo không có chữ ký hoặc mã hóa phù hợp. Cookie cần giữ Secure, HttpOnly và SameSite theo loại client; session ID cần đủ entropy, rotation sau xác thực và thu hồi khi logout hoặc có sự cố.
+Never replicate session state in an unsigned or unencrypted custom cookie. Cookies must retain `Secure`, `HttpOnly`, and `SameSite` per client type; session IDs require sufficient entropy, post-authentication rotation, and revocation on logout or incidents.
 
-## 6. Authorization và tenant isolation khi chuyển vùng
+## 6. Authorization and tenant isolation during regional shifts
 
-Gateway có thể kiểm tra scope tổng quát, nhưng object authorization thường cần được thực thi ở application/domain service. Failover gateway không được trở thành con đường bỏ qua lớp kiểm tra sâu hơn.
+The gateway can enforce broad scopes, but object authorization must typically execute in application/domain services. Gateway failover must never become a way to bypass deeper checks.
 
-Các nguyên tắc:
+Principles:
 
-- Policy theo principal, action, object và context phải nhất quán giữa primary/standby.
-- Tenant context phải đến từ credential hoặc membership đã xác minh.
-- Không tin X-Tenant-ID hoặc header nội bộ do client gửi trực tiếp.
-- Service nhận request cần xác minh nguồn gateway bằng mTLS hoặc workload identity.
-- Tenant/object filter phải được áp dụng tại service hoặc repository phù hợp.
-- Policy cache cần tenant scope và version; không dùng cache của tenant này cho tenant khác.
+- Principal, action, object, and context policies must match between primary and standby.
+- Tenant context must derive from verified credentials or memberships.
+- Never trust `X-Tenant-ID` or internal headers sent directly by clients.
+- Receiving services must authenticate the gateway source via mTLS or workload identity.
+- Tenant/object filters must be enforced in the appropriate service or repository.
+- Policy caches must be scoped by tenant and version; never serve one tenant's cache to another.
 
-### 6.1. Không tin header nội bộ nếu không xác minh nguồn
+### 6.1. Never trust internal headers without source verification
 
-Gateway thường thêm các header như X-Authenticated-User, X-Tenant-ID hoặc X-Forwarded-For. Nếu origin có thể được truy cập trực tiếp từ Internet hoặc mạng không tin cậy, attacker có thể tự gửi các header đó để giả principal hoặc tenant.
+Gateways often attach headers like `X-Authenticated-User`, `X-Tenant-ID`, or `X-Forwarded-For`. If origins are directly reachable from the Internet or untrusted networks, attackers can supply those headers themselves to spoof principals or tenants.
 
-Để bảo vệ:
+Protections:
 
-1. Origin chỉ nhận traffic từ gateway hoặc service identity được phép.
-2. Gateway xóa header định danh do client gửi rồi tự tạo header mới.
-3. Kết nối gateway-to-origin dùng mTLS hoặc cơ chế workload identity phù hợp.
-4. Application xác minh caller gateway và định dạng/nguồn của security context.
-5. Với action nhạy cảm, application vẫn xác minh permission và object scope theo dữ liệu tin cậy.
+1. Origins accept traffic exclusively from authorized gateways or service identities.
+2. Gateways strip client-supplied identity headers before generating fresh ones.
+3. Gateway-to-origin connections use mTLS or an equivalent workload identity mechanism.
+4. Applications verify the calling gateway and the format/origin of security context.
+5. For sensitive actions, applications still verify permissions and object scope against trusted data.
 
-Failover sang gateway khác phải giữ cùng hành vi xóa/ghi đè header. Không để standby thiếu một plugin hoặc rule làm client tự giả mạo context.
+Failing over to another gateway must preserve the exact same header-stripping and overwriting behavior. Never leave a standby node missing a plugin or rule that lets clients forge context.
 
-### 6.2. Replica lag của membership và ownership
+### 6.2. Replication lag in memberships and ownership
 
-Trong multi-region, membership, owner, assignment hoặc trạng thái khóa user có thể được replicate bất đồng bộ. Nếu failover sang region có dữ liệu cũ, user đã bị thu hồi quyền có thể vẫn được phép thao tác.
+In multi-region setups, memberships, ownership, assignments, or user lock states may replicate asynchronously. Failing over to a region with stale data may allow a revoked user to keep operating.
 
-Xác định dữ liệu nào cần strong consistency:
+Identify data requiring strong consistency:
 
-- Thay đổi role và permission quản trị.
-- Thu hồi tenant membership hoặc API key.
-- Thay đổi owner, assignment hoặc quyền chia sẻ.
-- Trạng thái khóa tài khoản hoặc hạn chế bảo mật.
-- Approval và trạng thái giao dịch tài chính.
+- Administrative role and permission changes.
+- Tenant membership or API key revocations.
+- Ownership, assignment, or sharing permission changes.
+- Account lock states or security restrictions.
+- Approvals and financial transaction states.
 
-Nếu không thể bảo đảm dữ liệu đủ mới, hạn chế action dựa trên dữ liệu đó hoặc yêu cầu xác minh qua nguồn có tính nhất quán cao hơn. Không tự giả định replication đã hoàn tất chỉ vì node standby đang healthy.
+When data freshness cannot be guaranteed, restrict actions relying on that data or require verification against a higher-consistency source. Never assume replication has caught up merely because standby nodes report healthy.
 
-## 7. Rate limit, quota và abuse control khi failover
+## 7. Rate limits, quotas, and abuse controls during failover
 
-Một lỗi thường gặp là rate limiter lưu counter trong bộ nhớ từng gateway. Khi primary có 100 request/phút và standby cũng có 100 request/phút, failover hoặc active-active có thể làm tổng giới hạn tăng gấp đôi. Attacker có thể cố tình tạo lỗi để nhận thêm ngân sách.
+A common flaw is rate limiters storing counters in each gateway's local memory. When primary allows 100 requests/minute and standby also allows 100 requests/minute, failover or active-active setups can double the effective limit. Attackers can deliberately trigger failures to gain extra budget.
 
-### 7.1. Chọn cách duy trì quota
+### 7.1. Choosing how to preserve quotas
 
-| Cách triển khai | Hành vi khi failover | Lưu ý |
+| Implementation | Behavior during failover | Notes |
 |---|---|---|
-| Counter tập trung | Các gateway dùng chung bucket | Cần HA, atomic update và xử lý latency |
-| Counter replicate | Bucket được đồng bộ giữa vùng | Có thể overshoot khi replication trễ |
-| Budget phân bổ theo region | Mỗi region có một phần quota | Tổng budget bị giới hạn nếu cấp phát đúng |
-| Local fallback budget | Node dùng ngân sách dự phòng giới hạn | Cần TTL, cap và metric; không reset vô hạn |
-| Fail closed | Từ chối khi không kiểm tra được quota | Phù hợp với action có rủi ro hoặc chi phí cao |
+| Centralized counter | Gateways share one bucket | Requires HA, atomic updates, and latency handling |
+| Replicated counter | Buckets sync across regions | Can overshoot when replication lags |
+| Regional budget allocation | Each region receives a slice of quota | Total budget stays bounded if allocated properly |
+| Local fallback budget | Nodes use a capped emergency budget | Requires TTL, caps, and metrics; never reset infinitely |
+| Fail closed | Reject when quota cannot be verified | Fits high-risk or high-cost actions |
 
-Với hard quota, cần tính đến consistency và overshoot. Nếu dùng local fallback, cấp một ngân sách nhỏ có thời hạn, gắn với tenant/action và giới hạn tổng toàn hệ thống. Không cấp lại đầy đủ quota cho mỗi lần gateway restart.
+For hard quotas, account for consistency and overshoot. When using local fallbacks, grant a small time-bounded budget tied to tenant/action with a system-wide cap. Never reset full quotas every time a gateway restarts.
 
-### 7.2. Giữ nguyên các chiều rate limit
+### 7.2. Preserving rate-limit dimensions
 
-Rate limit có thể dựa trên:
+Rate limits may key on:
 
-- Tenant và plan.
-- User hoặc API client.
-- Endpoint/action và cost unit.
-- IP hoặc network signal như một lớp bổ sung.
-- Global capacity và upstream provider.
+- Tenant and plan.
+- User or API client.
+- Endpoint/action and cost units.
+- IP or network signals as a supplemental layer.
+- Global capacity and upstream providers.
 
-Failover không được làm mất các chiều này hoặc chuyển tất cả traffic sang một bucket chung. IP cần được lấy từ proxy tin cậy; không tin X-Forwarded-For do client tự gửi. Các key của rate limit không nên chứa email hoặc dữ liệu cá nhân trực tiếp.
+Failover must never drop these dimensions or collapse all traffic into one shared bucket. IPs must come from trusted proxies; never trust client-supplied `X-Forwarded-For`. Rate-limit keys should not store raw emails or personal data directly.
 
-### 7.3. Abuse control và challenge
+### 7.3. Abuse controls and challenges
 
-Các tín hiệu như credential stuffing, enumeration, scraping, tốc độ request và challenge state cần được chia sẻ hoặc đánh giá lại theo policy. Nếu primary đã challenge một session, standby không nên bỏ qua chỉ vì không có local state. Challenge token phải được ràng buộc với principal, tenant, action, thời hạn và trạng thái dùng một lần; kho trạng thái phải chống replay giữa các node/region theo yêu cầu.
+Signals such as credential stuffing, enumeration, scraping, request velocity, and challenge state must be shared or re-evaluated per policy. If primary challenged a session, standby must not skip it merely due to missing local state. Challenge tokens must bind to principal, tenant, action, expiry, and single-use state; state stores must prevent replay across nodes/regions as required.
 
-Nếu risk service không sẵn sàng, chọn fallback theo action. Đọc dữ liệu công khai có thể tiếp tục dưới rate limit dự phòng; refund, thay đổi credential hoặc cấp quyền có thể cần fail closed hoặc manual review.
+If risk services are unavailable, choose action-specific fallbacks. Public reads may proceed under emergency rate limits; refunds, credential changes, or privilege grants may require failing closed or manual review.
 
-## 8. WAF, routing và bảo vệ origin
+## 8. WAF, routing, and protecting the origin
 
-Failover ở edge có thể tạo đường đi mới đến origin. Một cấu hình DNS hoặc load balancer sai có thể khiến traffic bỏ qua WAF, bot protection, request size limit hoặc TLS policy.
+Edge failover can introduce new routes to the origin. Misconfigured DNS or load balancers can let traffic bypass WAF, bot protection, request size limits, or TLS policies.
 
-### 8.1. Origin không được mở đường vòng
+### 8.1. Origins must never expose bypass paths
 
-- Firewall/security group chỉ cho phép nguồn gateway/load balancer được phê duyệt.
-- Origin không có public ingress nếu kiến trúc yêu cầu chỉ gateway được truy cập.
-- Dùng mTLS hoặc identity giữa edge và origin.
-- Gateway dự phòng phải nằm trong allowlist của origin.
-- Kiểm tra IPv4, IPv6, hostname phụ và port quản trị để tránh đường vòng.
-- Không để DNS failover trỏ thẳng đến application node nếu node đó không có cùng lớp kiểm soát.
+- Firewalls/security groups permit only approved gateway/load-balancer sources.
+- Origins have no public ingress when architecture mandates gateway-only access.
+- Use mTLS or workload identity between edge and origin.
+- Standby gateways must be included in the origin's allowlist.
+- Audit IPv4, IPv6, secondary hostnames, and management ports to prevent bypass paths.
+- Never point DNS failover directly at application nodes lacking equivalent edge controls.
 
-### 8.2. Đồng bộ WAF và API policy
+### 8.2. Synchronizing WAF and API policies
 
-Primary và standby cần cùng baseline cho:
+Primary and standby require identical baselines for:
 
-- Request size, header size và body parsing.
-- Allowed HTTP methods, path normalization và content types.
-- IP/network policy và bot controls.
-- Rate limit, burst và connection limits.
-- API schema hoặc rule phát hiện payload bất thường.
-- Denylist, allowlist và emergency block.
+- Request size, header size, and body parsing.
+- Allowed HTTP methods, path normalization, and content types.
+- IP/network policies and bot controls.
+- Rate limits, bursts, and connection caps.
+- API schemas or anomaly detection rules.
+- Denylists, allowlists, and emergency blocks.
 
-WAF không thay thế authorization ở application. Một request không bị WAF chặn vẫn cần authentication, function permission, object authorization và validation.
+A WAF does not replace application authorization. Requests passing the WAF still require authentication, functional permissions, object authorization, and validation.
 
-### 8.3. Path normalization và routing
+### 8.3. Path normalization and routing
 
-Gateway và origin cần hiểu path nhất quán. Nếu primary normalize path khác standby, một route bị chặn ở primary có thể map sang endpoint nhạy cảm ở standby. Kiểm tra:
+Gateway and origin must interpret paths identically. If primary normalizes paths differently from standby, a route blocked on primary might map to a sensitive endpoint on standby. Check:
 
-- Encoded slash, dot segment và repeated slash.
-- Case sensitivity theo framework.
-- Trailing slash và path parameter.
-- Header override hoặc method override.
+- Encoded slashes, dot segments, and repeated slashes.
+- Framework case sensitivity.
+- Trailing slashes and path parameters.
+- Header overrides or method overrides.
 - Duplicate HTTP headers.
-- HTTP/2 to HTTP/1 translation.
+- HTTP/2-to-HTTP/1 translation.
 
-Không chỉ dựa vào rule theo chuỗi path thô nếu router phía sau diễn giải path khác. Cần contract test qua cả gateway và origin để bảo đảm route cuối cùng và policy tương ứng.
+Never rely solely on raw path string rules if backend routers interpret paths differently. Run contract tests through both gateway and origin to verify final routing and matching policies.
 
-## 9. TLS, mTLS và certificate trong failover
+## 9. TLS, mTLS, and certificates during failover
 
-Gateway dự phòng cần có certificate, private key access, trust store và cấu hình TLS tương đương. Không được dùng chứng thư hết hạn, hostname không khớp hoặc tắt xác minh peer để nhanh chóng khôi phục traffic.
+Standby gateways need equivalent certificates, private-key access, trust stores, and TLS configurations. Never deploy expired certificates, mismatched hostnames, or disable peer verification to restore traffic quickly.
 
-Kiểm soát cần có:
+Required controls:
 
-- Certificate cho đúng hostname/SAN của endpoint dự phòng.
-- Private key được quản lý trong KMS/HSM hoặc secret store phù hợp.
-- Rotation và overlap window để tránh primary và standby dùng key khác nhau ngoài kế hoạch.
-- Trust store và CA bundle được cập nhật đồng bộ.
-- mTLS cho gateway-to-origin và service-to-service khi được yêu cầu.
-- Không cho phép downgrade sang HTTP chỉ vì HTTPS endpoint gặp sự cố.
-- Theo dõi expiry và lỗi handshake trên từng node/region.
+- Certificates matching the standby endpoint's exact hostnames/SANs.
+- Private keys managed in KMS/HSM or proper secret stores.
+- Rotation and overlap windows so primary and standby do not diverge unintentionally.
+- Synchronized trust stores and CA bundles.
+- mTLS for gateway-to-origin and service-to-service where required.
+- Never allow downgrading to HTTP simply because an HTTPS endpoint fails.
+- Monitor expiration and handshake failures per node/region.
 
-Nếu failover chuyển sang hostname khác, client cần xác minh certificate của hostname mới. Không hướng dẫn client bỏ qua certificate warning hoặc dùng trust-all trong HTTP client.
+If failover shifts traffic to a different hostname, clients must verify the new hostname's certificate. Never instruct clients to ignore certificate warnings or enable trust-all HTTP clients.
 
-## 10. Health check và điều kiện nhận traffic
+## 10. Health checks and traffic eligibility
 
-Health check quyết định node nào được nhận request. Nếu chỉ kiểm tra TCP port hoặc process còn sống, traffic manager có thể gửi request đến node chưa nạp policy, thiếu key hoặc không kết nối được dependency bắt buộc.
+Health checks decide which nodes receive traffic. Checking only TCP ports or process liveness lets traffic managers route requests to nodes lacking policies, missing keys, or disconnected from mandatory dependencies.
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** process còn hoạt động và không bị deadlock.
-- **Readiness:** node đã sẵn sàng phục vụ request theo các điều kiện bắt buộc.
-- **Dependency health:** trạng thái của database, policy store, identity provider hoặc upstream.
+- **Liveness:** process is running and not deadlocked.
+- **Readiness:** node is ready to serve requests meeting all mandatory conditions.
+- **Dependency health:** status of databases, policy stores, identity providers, or upstreams.
 
-Readiness cho gateway/API có thể kiểm tra:
+Gateway/API readiness can verify:
 
-- Route và policy version đã được nạp, xác minh.
-- TLS certificate còn hiệu lực và key material sẵn sàng.
-- Authentication/JWKS/introspection dependency ở trạng thái phù hợp.
-- Rate limiter và quota store sẵn sàng hoặc fallback đã được kích hoạt đúng.
-- Kết nối origin và service identity hoạt động.
-- Audit pipeline hoặc buffer có khả năng ghi nhận event.
+- Route and policy versions are loaded and verified.
+- TLS certificates are valid and key material is accessible.
+- Authentication/JWKS/introspection dependencies are healthy.
+- Rate limiter and quota stores are available or fallbacks are properly active.
+- Origin connectivity and service identities work.
+- Audit pipelines or buffers can accept events.
 
-Không cần để mọi dependency phụ trợ làm node mất readiness nếu có fallback an toàn đã thiết kế. Nhưng dependency cần thiết cho security invariant phải được xem xét nghiêm túc. Health endpoint không được tiết lộ secret, token, topology nội bộ hoặc chi tiết nhạy cảm cho người gọi công khai.
+Not every auxiliary dependency must mark a node unready when safe designed fallbacks exist. However, dependencies essential to security invariants must be enforced strictly. Health endpoints must never expose secrets, tokens, internal topology, or sensitive details to public callers.
 
-### 10.1. Tránh health-check storm
+### 10.1. Avoiding health-check storms
 
-Khi một dependency lỗi, mọi gateway có thể đồng thời probe liên tục hoặc cùng reconnect, làm dependency quá tải hơn. Dùng interval, timeout, jitter và circuit breaker phù hợp. Health check nên nhẹ và không tạo side effect nghiệp vụ.
+When a dependency fails, all gateways probing or reconnecting simultaneously can worsen dependency overload. Use appropriate intervals, timeouts, jitter, and circuit breakers. Health checks should be lightweight and create no business side effects.
 
-### 10.2. Không failover chỉ dựa vào một lỗi thoáng qua
+### 10.2. Never fail over on a single transient error
 
-Một timeout đơn lẻ có thể do mạng tạm thời. Chuyển vùng liên tục có thể tạo flapping, làm mất cache, tăng retry và khiến request đi qua nhiều node khác nhau. Dùng ngưỡng, cửa sổ đánh giá, hysteresis và cooldown để quyết định failover. Với sự cố bảo mật, có thể cần một quy trình emergency override riêng có audit.
+A single timeout may stem from momentary network jitter. Rapidly switching regions causes flapping, drops caches, amplifies retries, and scatters requests across nodes. Use thresholds, evaluation windows, hysteresis, and cooldowns to trigger failover. For security incidents, maintain a separate audited emergency override procedure.
 
-## 11. Retry, idempotency và state consistency
+## 11. Retries, idempotency, and state consistency
 
-Client, gateway hoặc service mesh có thể retry request khi timeout hoặc connection reset. Một request đã được xử lý ở primary có thể chưa kịp trả response trước khi traffic chuyển sang standby. Nếu standby thực hiện lại side effect, hệ thống có thể tạo thanh toán, refund, đơn hàng hoặc email trùng.
+Clients, gateways, or service meshes may retry requests on timeouts or connection resets. A request committed on primary may fail to return its response before traffic shifts to standby. If standby re-executes the side effect, the system may create duplicate payments, refunds, orders, or emails.
 
-### 11.1. Retry chỉ khi an toàn
+### 11.1. Retry only when safe
 
-- Không retry mù quáng các thao tác ghi.
-- Dùng idempotency key ổn định cho cùng một operation.
-- Gắn key với principal/tenant và loại action.
-- Lưu kết quả idempotency ở nơi primary và standby cùng tra cứu được.
-- Kiểm tra cùng key không được dùng với payload khác.
-- Đặt retry budget, exponential backoff và jitter.
-- Tôn trọng deadline và Retry-After.
+- Never blindly retry write operations.
+- Use stable idempotency keys per logical operation.
+- Bind keys to principal/tenant and action type.
+- Store idempotency outcomes where both primary and standby can query them.
+- Reject reuse of the same key with a different payload.
+- Enforce retry budgets, exponential backoff, and jitter.
+- Honor deadlines and `Retry-After`.
 
-Một request GET có thể retry nếu semantics và rate policy cho phép. Một request POST chuyển tiền chỉ được retry khi API/provider hỗ trợ idempotency hoặc hệ thống có cơ chế tra cứu operation để xác định kết quả trước khi gửi lại.
+A `GET` request can be retried if semantics and rate policies allow. A `POST` money transfer may be retried only when the API/provider supports idempotency or provides an operation-lookup mechanism to determine status before resending.
 
-### 11.2. Xử lý kết quả không xác định
+### 11.2. Handling indeterminate outcomes
 
-Nếu gateway mất kết nối sau khi application đã commit nhưng trước khi response đến client, client không biết operation thành công hay chưa. Không nên kết luận thất bại chỉ từ timeout.
+If the gateway drops the connection after the application committed yet before the client received the response, the client does not know whether the operation succeeded. Never infer failure solely from a timeout.
 
-Thiết kế operation resource:
+Design an operation resource:
 
-1. Tạo operation ID duy nhất.
-2. Ghi nhận request và idempotency key trước side effect.
-3. Thực hiện thay đổi theo transaction/state machine.
-4. Cho phép client truy vấn trạng thái operation theo quyền.
-5. Dùng outbox/inbox hoặc deduplication cho event.
-6. Đối soát với provider nếu kết quả bên ngoài chưa rõ.
+1. Generate a unique operation ID.
+2. Persist the request and idempotency key prior to side effects.
+3. Execute state changes via transactions/state machines.
+4. Allow authorized clients to poll operation status.
+5. Use outbox/inbox or deduplication for events.
+6. Reconcile with external providers when external status is unclear.
 
-### 11.3. Đồng bộ dữ liệu khi chuyển region
+### 11.3. Data consistency during regional failover
 
-Failover region có thể đọc replica chưa nhận dữ liệu mới nhất. Cần phân loại dữ liệu:
+Regional failover may read replicas lacking the latest writes. Classify data:
 
-- Dữ liệu có thể eventual consistency, ví dụ một số metric hoặc báo cáo.
-- Dữ liệu cần consistency cao, ví dụ balance, payment state, role revocation hoặc idempotency record.
-- Dữ liệu có thể tái tạo từ event log hoặc provider.
+- Eventually consistent data, such as certain metrics or reports.
+- High-consistency data, such as balances, payment states, role revocations, or idempotency records.
+- Data reconstructible from event logs or providers.
 
-Không để replica lag làm lùi trạng thái payment hoặc cho phép một operation đã hoàn tất được chạy lại. Với dữ liệu quan trọng, dùng replication/consensus phù hợp hoặc chặn thao tác ghi cho đến khi hệ thống xác định được trạng thái an toàn.
+Never allow replica lag to roll back payment state or permit a completed operation to execute again. For critical data, use appropriate replication/consensus or block writes until safe state is confirmed.
 
-## 12. Fail-open và fail-closed theo từng kiểm soát
+## 12. Fail-open vs. fail-closed per control
 
-Fail-open cho phép request tiếp tục khi một kiểm soát không khả dụng; fail-closed từ chối hoặc tạm dừng. Không nên chọn một chiến lược chung cho toàn hệ thống.
+Fail-open permits requests when a control is unavailable; fail-closed rejects or pauses them. Do not choose a single blanket strategy for the entire system.
 
-| Kiểm soát bị lỗi | Hành vi có thể phù hợp | Lý do |
+| Failed control | Potentially suitable behavior | Rationale |
 |---|---|---|
-| Authentication verifier | Từ chối hoặc yêu cầu xác thực lại | Không thể xác minh danh tính |
-| Revocation check | Từ chối action nhạy cảm; có thể dùng token ngắn hạn theo policy cho tác vụ rủi ro thấp | Tránh tiếp tục chấp nhận credential đã thu hồi |
-| Object authorization data | Từ chối thao tác trên object chưa xác minh | Tránh truy cập chéo user/tenant |
-| Rate limit store | Dùng fallback budget nhỏ có hạn hoặc từ chối | Không để quota nhân lên theo node |
-| WAF/policy engine | Dùng policy đã xác minh trong thời hạn hoặc rút node khỏi traffic | Không chuyển sang route mặc định rộng quyền |
-| Audit pipeline | Buffer bền vững có giới hạn; với action cần audit bắt buộc có thể tạm dừng | Giữ bằng chứng và khả năng điều tra |
-| Non-critical analytics | Có thể bỏ qua tạm thời | Không ảnh hưởng trực tiếp security invariant |
-| Payment provider | Giữ trạng thái pending, không tự kết luận thành công | Tránh sai lệch tài chính |
+| Authentication verifier | Reject or require re-authentication | Cannot verify identity |
+| Revocation check | Reject sensitive actions; short-lived tokens per policy for low-risk reads | Avoids accepting revoked credentials |
+| Object authorization data | Reject operations on unverified objects | Prevents cross-user/tenant access |
+| Rate limit store | Bounded small fallback budget or reject | Prevents quotas multiplying per node |
+| WAF/policy engine | Run last verified policy within TTL or drain node from traffic | Avoids falling back to permissive defaults |
+| Audit pipeline | Durable bounded buffer; pause actions requiring mandatory audit | Preserves evidence and forensics |
+| Non-critical analytics | Temporarily skip | Does not directly affect security invariants |
+| Payment provider | Hold in pending state; never assume success | Prevents financial discrepancies |
 
-Quyết định cần dựa trên tác động, yêu cầu pháp lý và khả năng khôi phục. Nếu buffer audit đầy hoặc không thể ghi event bắt buộc, cần có ngưỡng chuyển sang degraded mode hoặc từ chối action nhạy cảm.
+Decisions must account for impact, compliance requirements, and recoverability. If audit buffers fill up or mandatory events cannot be recorded, trigger degraded mode or reject sensitive actions.
 
-## 13. Audit và observability xuyên suốt failover
+## 13. Auditing and observability across failover
 
-Khi request chuyển node hoặc region, nhóm vận hành vẫn phải truy vết được toàn bộ hành trình. Dùng request ID/correlation ID ổn định và ghi thêm node, region, gateway version, policy version cùng failover event.
+When requests shift nodes or regions, operators must still trace the full journey. Use stable request/correlation IDs and record node, region, gateway version, policy version, and failover events.
 
-Audit event cho action bảo mật nên có:
+Security audit events should capture:
 
-- Actor hoặc service identity.
-- Tenant và object reference theo chính sách dữ liệu.
+- Actor or service identity.
+- Tenant and safe object reference per data policy.
 - Action/endpoint template.
-- Kết quả authentication và authorization ở dạng reason code.
-- Node, region, route và policy version.
-- Thời điểm, request ID, trace ID và operation ID.
-- Kết quả side effect hoặc trạng thái pending.
-- Lý do failover/degraded mode nếu có.
+- Authentication and authorization outcomes as reason codes.
+- Node, region, route, and policy version.
+- Timestamp, request ID, trace ID, and operation ID.
+- Side-effect outcome or pending status.
+- Failover/degraded-mode reason if applicable.
 
-Không ghi access token, API key, session cookie hoặc payload nhạy cảm. Nếu audit pipeline tạm thời không liên lạc được, buffer phải được bảo vệ, có giới hạn dung lượng và cơ chế gửi lại chống trùng. Không coi log thường là bằng chứng thay thế audit bất biến nếu yêu cầu nghiệp vụ cần audit có kiểm soát chặt hơn.
+Never log access tokens, API keys, session cookies, or sensitive payloads. If the audit pipeline is temporarily unreachable, buffers must be protected, capacity-bounded, and support deduplicated retries. Never treat ordinary logs as an immutable audit substitute when business compliance demands stricter audit controls.
 
-### 13.1. Metric cần theo dõi
+### 13.1. Metrics to monitor
 
-- Tỷ lệ traffic theo gateway, zone và region.
-- Failover count, failover duration và flapping.
-- Policy/config version mismatch giữa node.
-- Authentication/authorization denial theo node.
-- Rate limit decision và local fallback budget consumption.
-- TLS handshake error và certificate expiry.
+- Traffic distribution across gateways, zones, and regions.
+- Failover counts, duration, and flapping.
+- Policy/config version mismatches across nodes.
+- Authentication/authorization denials per node.
+- Rate-limit decisions and local fallback budget consumption.
+- TLS handshake errors and certificate expirations.
 - Revocation propagation lag.
-- Readiness failure và dependency health.
-- Retry count, idempotency conflict và duplicate event.
-- Audit buffer depth, delivery lag và dropped event.
-- Upstream timeout, circuit breaker state và error rate.
+- Readiness failures and dependency health.
+- Retry counts, idempotency conflicts, and duplicate events.
+- Audit buffer depth, delivery lag, and dropped events.
+- Upstream timeouts, circuit breaker states, and error rates.
 
-Dashboard nên giúp so sánh primary và standby. Nếu sau failover tỷ lệ 401/403, 429 hoặc request thành công thay đổi bất thường, cần kiểm tra xem policy có bị mất hoặc quota có bị reset không.
+Dashboards should compare primary and standby side by side. If 401/403, 429, or success rates shift anomalously after failover, investigate whether policies were dropped or quotas reset.
 
-## 14. Runbook failover an toàn
+## 14. Safe failover runbook
 
-Runbook cần mô tả cả thao tác kỹ thuật lẫn các điều kiện bảo mật trước, trong và sau khi chuyển traffic.
+Runbooks must specify both technical steps and security conditions before, during, and after traffic shifts.
 
-### 14.1. Trước failover
+### 14.1. Before failover
 
-1. Xác định phạm vi sự cố và node/region bị ảnh hưởng.
-2. Kiểm tra standby có đúng image, patch, policy và config version.
-3. Xác minh certificate, trust store và workload identity.
-4. Kiểm tra authentication, revocation, tenant data và quota dependency.
-5. Xác nhận WAF, route, origin allowlist và security group.
-6. Kiểm tra audit pipeline/buffer và khả năng truy vết.
-7. Xác định operation đang chạy hoặc đang pending.
-8. Chọn failover mode và mức degraded mode cho từng nhóm action.
+1. Identify incident scope and affected nodes/regions.
+2. Verify standby runs the approved image, patches, policies, and config versions.
+3. Verify certificates, trust stores, and workload identities.
+4. Check authentication, revocation, tenant data, and quota dependencies.
+5. Confirm WAF, routes, origin allowlists, and security groups.
+6. Verify audit pipelines/buffers and traceability.
+7. Identify in-flight or pending operations.
+8. Select failover mode and degraded-mode levels per action group.
 
-### 14.2. Trong khi failover
+### 14.2. During failover
 
-1. Chuyển traffic theo từng bước hoặc theo tỷ lệ nếu hệ thống hỗ trợ.
-2. Không mở direct-origin access để né gateway.
-3. Theo dõi readiness và policy version của node nhận traffic.
-4. Kiểm tra authentication, authorization và rate limit bằng request kiểm thử được kiểm soát.
-5. Giữ nguyên idempotency key và operation ID.
-6. Theo dõi retry, duplicate và trạng thái giao dịch không xác định.
-7. Kích hoạt fail-closed/manual review cho action không thể xác minh an toàn.
-8. Ghi lại thời điểm, người thực hiện và quyết định trong audit.
+1. Shift traffic incrementally or by percentage where supported.
+2. Never open direct-origin access to bypass the gateway.
+3. Watch readiness and policy versions on receiving nodes.
+4. Verify authentication, authorization, and rate limits with controlled test requests.
+5. Preserve idempotency keys and operation IDs.
+6. Monitor retries, duplicates, and indeterminate transactions.
+7. Trigger fail-closed/manual review for actions that cannot be verified safely.
+8. Log timestamps, operators, and decisions in audit trails.
 
-### 14.3. Sau failover
+### 14.3. After failover
 
-1. Xác minh mọi node nhận traffic đã dùng đúng policy/config.
-2. Đối chiếu quota, revocation, session và state cần consistency cao.
-3. Đối soát operation tài chính và event bất đồng bộ.
-4. Kiểm tra audit event không bị mất hoặc trùng.
-5. Xác minh origin vẫn chỉ nhận traffic từ gateway hợp lệ.
-6. Theo dõi metric và error rate trong thời gian ổn định.
-7. Chỉ failback khi primary được vá, đồng bộ và kiểm thử.
-8. Ghi nhận nguyên nhân và cập nhật test/runbook.
+1. Verify all traffic-serving nodes run identical expected policies/configs.
+2. Reconcile quotas, revocations, sessions, and high-consistency state.
+3. Reconcile financial operations and asynchronous events.
+4. Confirm zero lost or duplicate audit events.
+5. Confirm origins still accept traffic exclusively from valid gateways.
+6. Monitor metrics and error rates during stabilization.
+7. Fail back only after primary is patched, synchronized, and tested.
+8. Document root cause and update tests/runbooks.
 
-Failback cũng là một lần chuyển trạng thái có rủi ro. Không tự động chuyển về primary chỉ vì health check xanh nếu policy, data replication hoặc certificate chưa được xác minh.
+Failback is also a risky state transition. Never automatically revert to primary just because health checks turn green if policies, data replication, or certificates remain unverified.
 
-## 15. Ví dụ: failover giữa hai gateway cluster
+## 15. Example: failing over between two gateway clusters
 
-Giả sử API có primary cluster tại region A và standby tại region B. Cả hai nhận traffic qua global traffic manager. Gateway xác minh JWT, áp dụng WAF/rate limit và forward request đến application service.
+Suppose an API runs a primary cluster in Region A and standby in Region B behind a global traffic manager. Gateways verify JWTs, enforce WAF/rate limits, and forward requests to application services.
 
-| Kiểm soát | Region A | Điều kiện Region B trước khi nhận traffic |
+| Control | Region A | Region B readiness requirement before traffic |
 |---|---|---|
-| JWT issuer/audience | Policy version 12 | Cùng policy hoặc version tương thích đã được phê duyệt |
-| JWKS/public keys | Key set K1/K2 | Có K1/K2 và quy tắc rotation giống nhau |
-| Revocation | Event stream hiện tại | Lag trong ngưỡng; action nhạy cảm có nguồn xác minh bổ sung |
-| Tenant policy | Policy version 45 | Đã nạp và xác minh version 45 |
-| Rate limit | Distributed bucket | Dùng chung bucket hoặc budget region được cấp |
-| WAF | Ruleset 31 | Cùng ruleset và emergency block |
-| TLS/mTLS | Certificate set C7 | Certificate hợp lệ, trust chain và SAN đúng |
-| Audit | Pipeline A | Pipeline B hoặc durable buffer đã kiểm thử |
-| Idempotency | Store dùng chung | Có thể tra cứu cùng operation/key |
+| JWT issuer/audience | Policy version 12 | Identical policy or approved compatible version |
+| JWKS/public keys | Key set K1/K2 | Has K1/K2 and identical rotation rules |
+| Revocation | Live event stream | Lag within threshold; sensitive actions use secondary verification |
+| Tenant policy | Policy version 45 | Version 45 loaded and verified |
+| Rate limit | Distributed bucket | Shared bucket or allocated regional budget |
+| WAF | Ruleset 31 | Identical ruleset and emergency blocks |
+| TLS/mTLS | Certificate set C7 | Valid certificates, trust chains, and matching SANs |
+| Audit | Pipeline A | Pipeline B or tested durable buffer |
+| Idempotency | Shared store | Able to query shared operations/keys |
 
-Nếu region B chưa có revocation state mới nhất hoặc không truy cập được idempotency store, có thể cho phép một số thao tác đọc ít rủi ro theo policy nhưng phải chặn refund, thay đổi role hoặc chuyển tiền. Khi các dependency bắt buộc phục hồi, mở dần nhóm action theo runbook.
+If Region B lacks the latest revocation state or cannot reach the idempotency store, low-risk reads may proceed under policy while blocking refunds, role changes, or transfers. Once mandatory dependencies recover, re-enable action groups gradually per runbook.
 
-## 16. Kiểm thử failover và chaos engineering
+## 16. Failover testing and chaos engineering
 
-Failover cần được kiểm thử định kỳ trong môi trường có kiểm soát. Một sơ đồ kiến trúc hoặc health check xanh không chứng minh standby có cùng security posture.
+Failover must be tested periodically in controlled environments. An architecture diagram or green health check does not prove standby shares the same security posture.
 
-| Nhóm test | Cách thử | Kết quả mong đợi |
+| Test category | Method | Expected result |
 |---|---|---|
-| Gateway loss | Dừng primary gateway | Traffic chuyển sang standby có policy tương đương |
-| Policy drift | Làm standby chạy config cũ | Readiness từ chối hoặc cảnh báo; không nhận traffic ngoài policy |
-| Token revocation | Thu hồi user rồi failover ngay | Token bị từ chối theo consistency requirement |
-| Key rotation | Thay JWKS/signing key trong lúc chuyển node | Key hợp lệ được chấp nhận; key hết hiệu lực bị loại đúng thời điểm |
-| Tenant isolation | Gửi tenant header giả qua standby | Không thể giả tenant hoặc truy cập chéo |
-| Rate limit | Tạo tải ở primary rồi chuyển standby | Quota không bị reset hoặc nhân lên ngoài dung sai |
-| WAF bypass | Thử truy cập origin trực tiếp | Origin từ chối nguồn không được phép |
-| TLS/mTLS | Dùng cert hết hạn hoặc sai SAN | Handshake bị từ chối |
-| Retry/replay | Timeout sau commit rồi retry qua standby | Không tạo side effect trùng |
-| Replica lag | Làm chậm replication của permission/state | Action yêu cầu consistency cao bị hạn chế |
-| Audit outage | Ngắt audit pipeline | Buffer/fail-safe hoạt động theo policy, không âm thầm mất event |
-| Upstream failover | Chuyển sang provider dự phòng | Endpoint, credential, schema và response validation vẫn đúng |
-| Health check | Làm một dependency security bắt buộc lỗi | Node không được đánh dấu ready sai |
-| Failback | Khôi phục primary với config/data cũ | Không chuyển về trước khi đồng bộ và xác minh |
+| Gateway loss | Terminate primary gateway | Traffic shifts to standby with equivalent policies |
+| Policy drift | Leave standby on stale config | Readiness rejects or alerts; no traffic served outside policy |
+| Token revocation | Revoke user then fail over immediately | Token rejected per consistency requirements |
+| Key rotation | Rotate JWKS/signing keys during node shift | Valid keys accepted; retired keys dropped on schedule |
+| Tenant isolation | Send forged tenant header through standby | Cannot spoof tenant or access cross-tenant data |
+| Rate limits | Generate load on primary then fail over to standby | Quotas do not reset or multiply beyond tolerance |
+| WAF bypass | Attempt direct origin access | Origin rejects unauthorized sources |
+| TLS/mTLS | Present expired or wrong-SAN certs | Handshake rejected |
+| Retry/replay | Timeout post-commit then retry via standby | No duplicate side effects created |
+| Replica lag | Delay permission/state replication | High-consistency actions restricted |
+| Audit outage | Sever audit pipeline | Buffer/fail-safe operates per policy; no silent drops |
+| Upstream failover | Switch to backup provider | Endpoint, credentials, schema, and response validation remain intact |
+| Health check | Break a mandatory security dependency | Node is never falsely marked ready |
+| Failback | Restore primary with stale config/data | Traffic does not return before sync and verification |
 
-### 16.1. Kiểm thử negative path
+### 16.1. Negative-path testing
 
-Ngoài việc xác minh request hợp lệ thành công, cần xác minh request không hợp lệ vẫn bị chặn trên mọi đường:
+Beyond verifying valid requests succeed, verify invalid requests remain blocked across all paths:
 
-- Anonymous gọi endpoint cần authentication.
-- User không có function permission gọi action nhạy cảm.
-- User cùng tenant nhưng không có quyền trên object.
-- Token đã thu hồi hoặc sai audience.
-- Request vượt quota hoặc gửi batch quá lớn.
-- Origin nhận header identity do client tự giả.
-- Request có path encoding khác biệt giữa gateway và application.
+- Anonymous calls to authenticated endpoints.
+- Users lacking functional permission calling sensitive actions.
+- Same-tenant users lacking object permissions.
+- Revoked tokens or wrong audiences.
+- Requests exceeding quotas or sending oversized batches.
+- Origins receiving client-forged identity headers.
+- Requests with path-encoding discrepancies between gateway and application.
 
-Chạy cùng test suite trên primary và standby, qua cả gateway, load balancer và đường mạng dự phòng. Không chỉ test trực tiếp vào application service nếu production traffic đi qua nhiều lớp.
+Run identical test suites against primary and standby, traversing gateways, load balancers, and backup network paths. Never test solely against the application service when production traffic crosses multiple layers.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-- **Standby chỉ kiểm tra process sống:** node chưa nạp policy vẫn nhận traffic.
-- **Failover làm mất authorization:** gateway dự phòng chỉ xác thực token mà không áp dụng permission tương đương.
-- **Tin header từ client:** origin chấp nhận tenant/user header không được xác minh.
-- **Origin mở công khai:** attacker bỏ qua WAF và gateway bằng cách gọi trực tiếp.
-- **Rate limit local bị reset:** mỗi node cấp lại quota đầy đủ khi failover.
-- **Revocation bị trễ:** token đã thu hồi vẫn được chấp nhận ở region khác.
-- **Config cache vô thời hạn:** policy cũ tiếp tục hoạt động khi control plane lỗi.
-- **Tắt TLS verification:** dùng kết nối không an toàn để khôi phục dịch vụ.
-- **Retry mọi request:** tạo thanh toán, refund hoặc message trùng.
-- **Health check quá nông:** chỉ kiểm tra port mà không xác minh security dependency.
-- **Fail-open toàn hệ thống:** dependency lỗi khiến mọi thao tác được phép.
-- **Fail-closed không phân loại:** cả thao tác ít rủi ro cũng bị dừng không cần thiết.
-- **Audit bị mất khi chuyển vùng:** không thể điều tra ai đã thực hiện action.
-- **Failback quá sớm:** primary trở lại với dữ liệu hoặc config cũ.
-- **Không kiểm thử định kỳ:** standby chỉ được phát hiện sai lệch khi có incident thật.
+- **Standby checks only process liveness:** nodes without loaded policies still receive traffic.
+- **Failover drops authorization:** backup gateways validate tokens without enforcing equivalent permissions.
+- **Trusting client headers:** origins accept unverified tenant/user headers.
+- **Publicly exposed origins:** attackers bypass WAF and gateway via direct calls.
+- **Local rate limits reset:** each node grants fresh full quotas on failover.
+- **Delayed revocations:** revoked tokens remain accepted in another region.
+- **Infinite config caching:** stale policies keep running during control-plane outages.
+- **Disabling TLS verification:** restoring traffic over insecure connections.
+- **Retrying everything:** creating duplicate payments, refunds, or messages.
+- **Shallow health checks:** probing only ports without verifying security dependencies.
+- **Global fail-open:** dependency failure permits all operations.
+- **Undifferentiated fail-closed:** halting low-risk operations needlessly.
+- **Lost audits during regional shifts:** inability to investigate who performed an action.
+- **Premature failback:** primary returns with stale data or configs.
+- **Skipping periodic drills:** standby drift goes unnoticed until a real incident.
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-release checklist
 
-- [ ] Có sơ đồ failover cho gateway, edge, zone, region và upstream dependency.
-- [ ] Security invariant được xác định cho primary, standby và degraded mode.
-- [ ] Standby dùng image, patch, route, WAF và policy version đã được phê duyệt.
-- [ ] Authentication, issuer/audience, JWKS và key rotation nhất quán.
-- [ ] Token revocation/session state có consistency requirement và giới hạn propagation lag.
-- [ ] Function, object và tenant authorization vẫn được thực thi ở application.
-- [ ] Header identity/tenant do client gửi bị xóa hoặc ghi đè; origin xác minh gateway.
-- [ ] Origin chỉ nhận traffic từ gateway/load balancer được phép.
-- [ ] Rate limit, quota và concurrency không bị reset hoặc nhân theo số node/region.
-- [ ] TLS/mTLS, certificate, trust store và hostname verification được giữ nguyên.
-- [ ] Health check phân biệt liveness/readiness và kiểm tra security dependency bắt buộc.
-- [ ] Fail-open/fail-closed được chọn riêng cho authentication, authorization, quota, audit và nghiệp vụ.
-- [ ] Retry có budget, backoff, deadline và idempotency cho side effect.
-- [ ] Replica lag không làm lùi trạng thái permission, payment hoặc idempotency.
-- [ ] Audit/trace giữ request ID, actor, tenant, region và policy version.
-- [ ] Có runbook trước, trong, sau failover và quy trình failback.
-- [ ] Đã test gateway loss, policy drift, revocation, quota, WAF bypass, TLS, replay và audit outage.
-- [ ] Có cảnh báo khi primary/standby khác policy hoặc hành vi bảo mật.
+- [ ] Failover diagrams exist for gateways, edge, zones, regions, and upstream dependencies.
+- [ ] Security invariants are defined for primary, standby, and degraded modes.
+- [ ] Standby runs approved images, patches, routes, WAF rules, and policy versions.
+- [ ] Authentication, issuer/audience, JWKS, and key rotation are consistent.
+- [ ] Token revocation/session state defines consistency requirements and propagation lag caps.
+- [ ] Function, object, and tenant authorization continue enforcing inside the application.
+- [ ] Client-sent identity/tenant headers are stripped or overwritten; origins authenticate gateways.
+- [ ] Origins accept traffic solely from permitted gateways/load balancers.
+- [ ] Rate limits, quotas, and concurrency never reset or multiply across nodes/regions.
+- [ ] TLS/mTLS, certificates, trust stores, and hostname verification are preserved.
+- [ ] Health checks separate liveness/readiness and verify mandatory security dependencies.
+- [ ] Fail-open/fail-closed policies are chosen separately for authentication, authorization, quotas, audits, and business flows.
+- [ ] Retries enforce budgets, backoff, deadlines, and idempotency for side effects.
+- [ ] Replica lag cannot roll back permissions, payments, or idempotency state.
+- [ ] Audits/traces retain request ID, actor, tenant, region, and policy version.
+- [ ] Runbooks cover before, during, and after failover plus failback procedures.
+- [ ] Tests cover gateway loss, policy drift, revocation, quotas, WAF bypass, TLS, replay, and audit outages.
+- [ ] Alerts detect policy or security behavior divergence between primary and standby.
 
-Failover không làm mất kiểm soát khi mọi node và mọi đường dự phòng đều thực thi cùng các security invariant, hoặc chủ động giới hạn chức năng khi không thể xác minh chúng. Thiết kế tốt phải tính đến policy/config drift, token revocation, quota phân tán, tenant state, retry, audit và đường truy cập origin; đồng thời kiểm thử cả failover lẫn failback trước khi có sự cố thực tế.
+Failover preserves control when every node and backup path enforces the exact same security invariants, or proactively restricts capabilities when they cannot be verified. Sound designs account for policy/config drift, token revocation, distributed quotas, tenant state, retries, auditing, and origin access paths—while testing both failover and failback before real incidents occur.
